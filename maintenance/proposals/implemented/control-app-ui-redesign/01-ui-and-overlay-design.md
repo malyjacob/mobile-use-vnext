@@ -1,6 +1,6 @@
 # 分册 01：界面架构、交互设计与悬浮窗视觉对齐
 
-状态：提案，未实现。
+状态：已实现（实现提交 `2ca0b9d`，2026-11-29）。
 基线提交：`b350f4206697f147c745ee40d3aee85a00c14c45`（分支 `master`，`2026-11-29`；代码前进后须重新核对）。
 适用范围：控制 App 主界面信息架构、路由页面、外观主题与原生 `StatusOverlay` 视觉对齐（方案 B）。
 影响范围：`android-control/web/src/`、`ThemePreference.java`、`OverlayPalette.java`、`StatusOverlay.java`、`android-control/app/src/main/res/`。
@@ -30,7 +30,7 @@
 引入纯 Java `ThemeLogic`（白名单归一化 `system` / `light` / `dark` 与 `resolveDark(mode, systemDark)`，供 JVM 单测）与 Android 侧 `ThemePreference` 包装类，读写私有 `SharedPreferences("control_ui", MODE_PRIVATE)` 中的单一键 `theme_mode`：
 
 - 允许取值白名单：`system`（默认）、`light`、`dark`。非法或缺失值一律回退 `system`。
-- **存储隔离**：严禁写入 `control-lifecycle`（[ControlService.java:57](../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlService.java#L57)）或 `overlay_ui`（[StatusOverlay.java:54](../../../android-control/app/src/main/java/com/mobileuse/vnext/StatusOverlay.java#L54)），不参与任何会话授权或服务同步。
+- **存储隔离**：严禁写入 `control-lifecycle`（[ControlService.java:57](../../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlService.java#L57)）或 `overlay_ui`（[StatusOverlay.java:54](../../../../android-control/app/src/main/java/com/mobileuse/vnext/StatusOverlay.java#L54)），不参与任何会话授权或服务同步。
 - **联动范围**：切换主题后必须同时更新：
   1. WebView 内 `ControlUI.config({ resolvedDark, themeMode, ... })`；
   2. `MainActivity` 的系统状态栏/导航栏图标深浅色（`WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS` / `APPEARANCE_LIGHT_NAVIGATION_BARS`）与根窗口底色；
@@ -71,7 +71,7 @@
 4. **操作屏幕（Mode Switcher）**：
    - 并排两张模式卡：`虚拟屏` 与 `主屏共享`（主屏卡使用琥珀色警戒边框与提示）。
    - **安全不对称确认**：
-     - 点击 `主屏共享`：JS 调 `ControlNative.selectMode('primary')` → Java 弹出原生 `AlertDialog`（复用 [MainActivity.java:94-99](../../../android-control/app/src/main/java/com/mobileuse/vnext/MainActivity.java#L94-L99) 权威确认边界与 [strings.xml:14-15](../../../android-control/app/src/main/res/values/strings.xml#L14-L15) 文案）；点击“取消”不产生任何状态变更；点击“使用主屏（共享）”才发送 `ControlService.selectModeIntent(..., MODE_PRIMARY)`。
+     - 点击 `主屏共享`：JS 调 `ControlNative.selectMode('primary')` → Java 弹出原生 `AlertDialog`（复用 [MainActivity.java:94-99](../../../../android-control/app/src/main/java/com/mobileuse/vnext/MainActivity.java#L94-L99) 权威确认边界与 [strings.xml:14-15](../../../../android-control/app/src/main/res/values/strings.xml#L14-L15) 文案）；点击“取消”不产生任何状态变更；点击“使用主屏（共享）”才发送 `ControlService.selectModeIntent(..., MODE_PRIMARY)`。
      - 从主屏切回 `虚拟屏`：JS 调 `ControlNative.selectMode('virtual')` → Java 直接向 `ControlService` 提交切换（触发立即 STOP 原主屏会话并零阻力降权回虚拟屏）。
 5. **系统就绪条（System Readiness Bar）**：
    - 正常状态下折叠为单行卡片，展示「系统就绪 · 全部就绪」及 4 枚紧凑状态芯片（`后台`、`通知`、`悬浮`、`屏幕`）。
@@ -92,7 +92,7 @@
   - 顶栏：返回按钮、`Agent 消息` 标题、`全部已读` 按钮（`unread === 0` 时禁用）。
   - 分段过滤：`全部（N）` / `未读（M）`。
   - 频道关闭提示条：仅当 `!messageNotificationsEnabled` 时显示，点击跳转 `openMessageNotificationSettings()`。
-  - 消息列表：只接收元数据与截断摘要（`id`、`seq`、`createdAt`、`read`、`snippet`），避免传全量正文；未读行显示蓝色圆点与加粗摘要；处于 `/messages` 时监听快照 `messages.revision` 变化并自动触发 `ControlNative.requestMessages()` 刷新列表（对齐 [MessageCenterUi.java:42-45](../../../android-control/app/src/main/java/com/mobileuse/vnext/MessageCenterUi.java#L42-L45) 语义）。
+  - 消息列表：只接收元数据与截断摘要（`id`、`seq`、`createdAt`、`read`、`snippet`），避免传全量正文；未读行显示蓝色圆点与加粗摘要；处于 `/messages` 时监听快照 `messages.revision` 变化并自动触发 `ControlNative.requestMessages()` 刷新列表（对齐基线 `MessageCenterUi.java:42-45` 的 revision 刷新语义；该文件已由本次实现删除））。
   - 底部隐私注记：`消息正文与已读状态仅保存在本机，不会同步给服务或日志`。
 - **`/messages/:id`**：
   - 进入页时先展示加载态或立即渲染来自 `ControlNative.requestMessageDetail(id)` 的单条完整数据；Java 侧在读取该条时于 `MessageStore` 原子标记本地已读并回推更新后的未读数。
@@ -126,13 +126,13 @@
 
 ## 3. 原生悬浮窗视觉对齐（方案 B）
 
-保持 [StatusOverlay.java](../../../android-control/app/src/main/java/com/mobileuse/vnext/StatusOverlay.java) 的全部结构与交互不变：
+保持 [StatusOverlay.java](../../../../android-control/app/src/main/java/com/mobileuse/vnext/StatusOverlay.java) 的全部结构与交互不变：
 
 - 保留四种形态枚举 `Form { ball, edge_handle, bar, window }`、`FLAG_NOT_FOCUSABLE`、小米边缘返回手势排除矩形（`setSystemGestureExclusionRects`）、拖动阈值与吸边逻辑、`overlay_ui` 位置偏好、以及 `MainActivity` 可见时 `setTemporarilyHidden(true)` 与 `InputChannel` 瞬态错误恢复。
 - **视觉对齐改造**：
   - 新增纯 Java 色彩映射类 `OverlayPalette`（可通过 JVM 单测覆盖），以 `(resolvedDark, statusTone)` 为输入输出对应的背景色、1dp 描边色、主/副文字色与停止/次级按钮底色，色值与 [control-app-preview.html](preview/control-app-preview.html) 中的设计 Token 一致；
-  - **悬浮球（48dp）**：替代原硬编码蓝渐变（[overlay_ball_background.xml](../../../android-control/app/src/main/res/drawable/overlay_ball_background.xml)），改为中性卡片底 + 2dp 语义状态色环（`blue`/`green`/`amber`/`red`/`neutral`），中心两行展示「虚/主 + 两字短状态」，右上角保留未读红点角标；
-  - **贴边把手（40dp）**：移除 [StatusOverlay.java:94](../../../android-control/app/src/main/java/com/mobileuse/vnext/StatusOverlay.java#L94) 的硬编码 `0xFF334155`，使用 `OverlayPalette` 的表面底色与对应侧半圆角 1dp 语义状态描边；保留内侧留白以避让小米返回条（[StatusOverlay.java:102-104](../../../android-control/app/src/main/java/com/mobileuse/vnext/StatusOverlay.java#L102-L104)）；
+  - **悬浮球（48dp）**：替代原硬编码蓝渐变（[overlay_ball_background.xml](../../../../android-control/app/src/main/res/drawable/overlay_ball_background.xml)），改为中性卡片底 + 2dp 语义状态色环（`blue`/`green`/`amber`/`red`/`neutral`），中心两行展示「虚/主 + 两字短状态」，右上角保留未读红点角标；
+  - **贴边把手（40dp）**：移除 [StatusOverlay.java:94](../../../../android-control/app/src/main/java/com/mobileuse/vnext/StatusOverlay.java#L94) 的硬编码 `0xFF334155`，使用 `OverlayPalette` 的表面底色与对应侧半圆角 1dp 语义状态描边；保留内侧留白以避让小米返回条（[StatusOverlay.java:102-104](../../../../android-control/app/src/main/java/com/mobileuse/vnext/StatusOverlay.java#L102-L104)）；
   - **状态条 / 展开窗**：圆角维持 20dp，标题左侧新增动态着色的状态小圆点，详情区改用柔和次级表面底色块与 12dp 圆角按钮，停止按钮与次级按钮采用语义淡底配高对比文字；动态生成按钮 `GradientDrawable` 时保留 `stopPending` 下的禁用态视觉区分；
   - **主题变更响应**：在 `StatusOverlay.render(ControlState)` 与 `ControlService.onConfigurationChanged(Configuration newConfig)` 中显式传入新配置读取 `ThemePreference.isDark(context, newConfig)`；当深浅色切换时动态刷新背景 `GradientDrawable` 与文字色，并在 `Bar`/`Window` 复用视图时平滑更新而不销毁窗口位置。
 

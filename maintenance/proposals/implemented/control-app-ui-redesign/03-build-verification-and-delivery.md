@@ -1,6 +1,6 @@
 # 分册 03：构建流水线、验证计划、交付门禁与实施顺序
 
-状态：提案，未实现。
+状态：已实现（实现提交 `2ca0b9d`，2026-11-29）。
 基线提交：`b350f4206697f147c745ee40d3aee85a00c14c45`（分支 `master`，`2026-11-29`；代码前进后须重新核对）。
 适用范围：前端与 APK 联合构建、测试矩阵（单元/反向对照与实机闭环）、发布三项交付与 S0–S9 实施顺序。
 影响范围：`android-control/web/`、`android-control/build.ps1`、`android-control/test.ps1`、`.gitignore`、`release/versions.json` 及生成文件、`docs/`。
@@ -42,7 +42,7 @@
 
 ### 6.2 构建产物流向与干净工作树保障
 
-- Vite `build.outDir` 设为 `../build/web-assets/ui`（位于已被 `.gitignore:21` 忽略的 `android-control/build/` 内），**绝不输出到 `app/src/main/assets/`**；`android-control/web/tsconfig.json` 关闭 `incremental`（或将 `tsBuildInfoFile` 指向 `../build/web-cache/`），避免 `tsc` 在源码目录写出缓存文件导致 `build-release.ps1`（[scripts/build-release.ps1:210-221](../../../scripts/build-release.ps1#L210-L221)）判定 `source_dirty=true`。
+- Vite `build.outDir` 设为 `../build/web-assets/ui`（位于已被 `.gitignore:21` 忽略的 `android-control/build/` 内），**绝不输出到 `app/src/main/assets/`**；`android-control/web/tsconfig.json` 关闭 `incremental`（或将 `tsBuildInfoFile` 指向 `../build/web-cache/`），避免 `tsc` 在源码目录写出缓存文件导致 `build-release.ps1`（[scripts/build-release.ps1:210-221](../../../../scripts/build-release.ps1#L210-L221)）判定 `source_dirty=true`。
 - `android-control/build.ps1` 执行流程：
   1. 校验 `node` / `pnpm` 存在；
   2. 先清空并重建 `build/web-assets/`（防止旧内容哈希资产残留打入 APK），再执行 `pnpm --dir <web> install --frozen-lockfile` 与 `pnpm --dir <web> build`；

@@ -1,6 +1,6 @@
 # 分册 02：WebView 壳、0ms STOP 兜底、资产拦截与桥接契约
 
-状态：提案，未实现。
+状态：已实现（实现提交 `2ca0b9d`，2026-11-29）。
 基线提交：`b350f4206697f147c745ee40d3aee85a00c14c45`（分支 `master`，`2026-11-29`；代码前进后须重新核对）。
 适用范围：`MainActivity` 容器重构、原生冷启动/故障遮罩、无 AndroidX 同源资源拦截、安全配置与 Java/JS 双向桥接契约。
 影响范围：`MainActivity.java`、`AndroidManifest.xml`、`DiagnosticLog.java`、新增 `WebAssetPath.java`、`WebAssetInterceptor.java`、`UiSnapshotCodec.java`、`UiSnapshotMapper.java`、`ControlBridge.java`、`ThemeLogic.java`、`ThemePreference.java`。
@@ -45,16 +45,16 @@ MainActivity.onCreate()
               └─ 若 onRenderProcessGone: 从父容器移除并 destroy 旧 WebView；用户点"重新加载界面"时创建全新 WebView 实例重建并重新挂载
 ```
 
-**不变量**：原生层的 `停止操作` 按钮仅在 `backgroundRunning && !stopPending` 时启用（与 [MainActivity.java:301](../../../android-control/app/src/main/java/com/mobileuse/vnext/MainActivity.java#L301) 一致），点击直接调用 `startService(new Intent(this, ControlService.class).setAction(ControlService.ACTION_STOP))`（不使用 `startForegroundService` 避免在服务停止态误拉起），**绝不经过 JS 或等待 WebView 状态**。
+**不变量**：原生层的 `停止操作` 按钮仅在 `backgroundRunning && !stopPending` 时启用（与 [MainActivity.java:301](../../../../android-control/app/src/main/java/com/mobileuse/vnext/MainActivity.java#L301) 一致），点击直接调用 `startService(new Intent(this, ControlService.class).setAction(ControlService.ACTION_STOP))`（不使用 `startForegroundService` 避免在服务停止态误拉起），**绝不经过 JS 或等待 WebView 状态**。
 
 ### 1.3 生命周期、配置变更、Insets 与深链防重放
 
 - **`AndroidManifest.xml`**：为 `MainActivity` 添加 `android:configChanges="uiMode|orientation|screenSize|screenLayout|smallestScreenSize|density|fontScale"`，防止切换深浅色或旋转屏幕时销毁并重新拉起 `WebView`（消除闪屏和状态闪回）。
 - **`onConfigurationChanged(Configuration newConfig)`**：保持 `ensurePrimaryDisplay("onConfigurationChanged")`；同时传入 `newConfig` 更新系统窗口 Insets、系统栏图标色、根窗口底色、原生遮罩主题，并向 JS 推送 `ControlUI.config(...)`。
 - **`WindowInsets` 单一消费策略**：外层 `FrameLayout` 根容器**不调用 `setPadding`**（仅随当前主题设置窗口背景色防止白屏闪烁）；`native_fallback_layer` 独立应用 `WindowInsets`（`systemBars() | displayCutout()`）内边距；`WebView` 保持全屏边到边，通过 `ControlUI.config({ insets })` 接收换算后的 CSS 像素安全区，杜绝双重留白。
-- **主屏校验不弱化**：继续在 `onCreate`、`onStart`、`onResume`、`onNewIntent`、`onConfigurationChanged`、`onWindowFocusChanged` 全部入口执行 `ensurePrimaryDisplay(...)`（[MainActivity.java:183-193](../../../android-control/app/src/main/java/com/mobileuse/vnext/MainActivity.java#L183-L193)）。
+- **主屏校验不弱化**：继续在 `onCreate`、`onStart`、`onResume`、`onNewIntent`、`onConfigurationChanged`、`onWindowFocusChanged` 全部入口执行 `ensurePrimaryDisplay(...)`（[MainActivity.java:183-193](../../../../android-control/app/src/main/java/com/mobileuse/vnext/MainActivity.java#L183-L193)）。
 - **订阅与刷新时机**：`onStart` 订阅 `ControlApplication` 并在 `ControlState`/消息版本/权限状态/主题状态变化时推送更新；`onResume` 与 `onRequestPermissionsResult` 主动重采集本机权限与双通知频道状态并刷新推送（若 `backgroundRunning` 为真同时发 `ACTION_REFRESH` 通知服务重发布）；`onStop` 取消订阅；`onDestroy` 先移除 `JavascriptInterface`、停载并从父容器摘除后调用 `webView.destroy()`。
-- **深链 Intent 处理**：保留 `ACTION_OPEN_MESSAGE_CENTER`、`ACTION_OPEN_MESSAGE` 及 `EXTRA_MESSAGE_ID`（[MainActivity.java:35-37](../../../android-control/app/src/main/java/com/mobileuse/vnext/MainActivity.java#L35-L37)）。`WebView` 始终固定加载 `https://appassets.local/`，所有深链统一经由 `pendingNavigationRoute`（未就绪时暂存，`pageReady()` 时投递并清空）或 `ControlUI.navigate(...)`（`onNewIntent` 且已就绪时立即投递）驱动 SPA 跳转，避免双重导航。消息 ID 格式不合法或已在存储中不存在时，退化为导航至 `/messages`（保持 [MessageCenterUi.java:57-60](../../../android-control/app/src/main/java/com/mobileuse/vnext/MessageCenterUi.java#L57-L60) 语义）。
+- **深链 Intent 处理**：保留 `ACTION_OPEN_MESSAGE_CENTER`、`ACTION_OPEN_MESSAGE` 及 `EXTRA_MESSAGE_ID`（[MainActivity.java:35-37](../../../../android-control/app/src/main/java/com/mobileuse/vnext/MainActivity.java#L35-L37)）。`WebView` 始终固定加载 `https://appassets.local/`，所有深链统一经由 `pendingNavigationRoute`（未就绪时暂存，`pageReady()` 时投递并清空）或 `ControlUI.navigate(...)`（`onNewIntent` 且已就绪时立即投递）驱动 SPA 跳转，避免双重导航。消息 ID 格式不合法或已在存储中不存在时，退化为导航至 `/messages`（保持基线 `MessageCenterUi.java:57-60` 的退化语义；该文件已由本次实现删除）。
 
 ---
 
@@ -143,7 +143,7 @@ Java 端通过 `JSONObject.quote(...)` 或规范化序列化构造安全载荷�
 
 ### 3.3 `UiSnapshot` 结构（纯 Java `UiSnapshotCodec` + Android `UiSnapshotMapper`）
 
-为保证与 [android-control/test.ps1](../../../android-control/test.ps1) 纯 JDK 环境（无 `android.jar`、无 `org.json`）兼容，快照构造拆为两层：
+为保证与 [android-control/test.ps1](../../../../android-control/test.ps1) 纯 JDK 环境（无 `android.jar`、无 `org.json`）兼容，快照构造拆为两层：
 - **`UiSnapshotCodec`（纯 Java，零 Android/org.json 依赖）**：接收纯 Java 不可变 `UiSnapshotCodec.Input` 数据记录，以纯 Java 状态判定与 RFC 8259 字符串转义序列化输出 `UiSnapshot` JSON 及安全运行摘要文本，由 `test.ps1` 直接做 JVM 单元测试。
 - **`UiSnapshotMapper`（Android 侧薄适配）**：将 `ControlState`、共享的 `ControlApplication.messages()`（`MessageStore` 的 `unreadCount()` / `totalCount()` / `revision()`，确保在 `!backgroundRunning` 时仍准确透出本机消息计数）、本机权限/频道开关与 `ThemePreference` 映射为 `UiSnapshotCodec.Input`。
 
@@ -203,13 +203,13 @@ Java 端通过 `JSONObject.quote(...)` 或规范化序列化构造安全载荷�
 ```
 
 **强约束**：
-1. 当 `!state.fresh()` 时，`control.availability`、`control.session`、`control.work`、`control.cleanup` 必须全部为 `null`（继承 [ControlState.java:88-108](../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlState.java#L88-L108) 防缓存泄露不变式），`statusKind` 取 `"stale"` 或 `"inactive"`，`connection.ageSec` 取 `-1`（稳定整数秒避免毫秒微抖击穿快照 JSON 去重）。
+1. 当 `!state.fresh()` 时，`control.availability`、`control.session`、`control.work`、`control.cleanup` 必须全部为 `null`（继承 [ControlState.java:88-108](../../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlState.java#L88-L108) 防缓存泄露不变式），`statusKind` 取 `"stale"` 或 `"inactive"`，`connection.ageSec` 取 `-1`（稳定整数秒避免毫秒微抖击穿快照 JSON 去重）。
 2. `statusKind` 为有限受控枚举：`inactive` / `stop_pending` / `stale` / `recovering` / `blocked` / `standby` / `starting` / `ended` / `active_idle` / `working`，前端只据此枚举与 `tone`/`pulse` 决定视觉表现，不反解析文案。
 3. 永远不出现 `control_token`、`connection.json` 路径、服务端消息队列或消息正文。
 
 ### 3.4 诊断日志白名单扩展
 
-在 [DiagnosticLog.java:27-44](../../../android-control/app/src/main/java/com/mobileuse/vnext/DiagnosticLog.java#L27-L44) 中按需新增至多两个受控事件枚举：
+在 [DiagnosticLog.java:27-44](../../../../android-control/app/src/main/java/com/mobileuse/vnext/DiagnosticLog.java#L27-L44) 中按需新增至多两个受控事件枚举：
 
 - `WEBVIEW_RENDER_GONE("control.webview.render_gone")`
 - `WEBVIEW_MAIN_FRAME_ERROR("control.webview.main_frame_error")`

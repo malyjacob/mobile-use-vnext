@@ -1,7 +1,8 @@
 # 提案总览：控制 App 现代化 UI 重设计、原生 STOP 兜底与悬浮窗视觉对齐
 
-状态：提案，未实现。
+状态：已实现（实现提交 `2ca0b9de2a06cf54af755334691b8e4d9aff1751`，2026-11-29）。
 基线提交：`b350f4206697f147c745ee40d3aee85a00c14c45`（分支 `master`，`2026-11-29`）。
+实现与验证：[验证记录](../../../verification/control-app-ui-redesign.md)。
 适用范围：控制 App（`android-control`，包名 `com.mobileuse.vnext`）主界面、消息中心、原生悬浮窗视觉对齐及 Android 构建链。
 影响范围：`android-control/web/`（新增前端源码）、`android-control/app/src/main/`（`MainActivity`、WebView 壳/桥接/资产拦截/快照编解码与映射/主题逻辑与偏好、`StatusOverlay` 视觉资源、`AndroidManifest.xml`、`res/`）、`android-control/build.ps1`、`android-control/test.ps1`、`.gitignore`、`release/versions.json` 及生成文件、`docs/control-protocol.md`、`docs/phone-operations.md`、`docs/release.md`、`docs/runbook.md`。
 契约（`/api/*` 字段与 `contract_version`）：不改变。`/api/*`、`/v1/control/sync`、`/v1/control/stop`、`contract_version`（保持 `37`）与工具目录指纹不变；随发行仅递增 `release_version`（`0.41.0` → `0.42.0`）与 `android_version_code`（`43` → `44`）。
@@ -27,27 +28,27 @@
 
 ### 1.1 现象与代价
 
-1. **信息密度失衡与交互笨重**：当前主界面是单列 `ScrollView` 长列表（[activity_main.xml:1-93](../../../android-control/app/src/main/res/layout/activity_main.xml#L1-L93)），将核心控制状态、4 段长篇本地状态说明（后台、通知、悬浮窗、停止）、7 个动作按钮、屏幕参数与服务连接信息纵向平铺。正常待命状态下，“消息中心”及连接详情等核心入口在常见手机视口下会被推到首屏折叠线以下，必须向下滚动才能看到。
-2. **消息中心阅读体验受限**：[MessageCenterUi.java:108-242](../../../android-control/app/src/main/java/com/mobileuse/vnext/MessageCenterUi.java#L108-L242) 通过嵌套 `AlertDialog` 承载列表与全文详情，不支持“全部/未读”筛选与一键复制，且每次 `revision` 变化全量 `removeAllViews()` 重建行视图（[MessageCenterUi.java:153-176](../../../android-control/app/src/main/java/com/mobileuse/vnext/MessageCenterUi.java#L153-L176)）。
-3. **视觉语言割裂且缺少深色模式**：[styles.xml:9-15](../../../android-control/app/src/main/res/values/styles.xml#L9-L15) 固定继承 `Theme.Material.Light.NoActionBar` 与 `#FAFAFA` 背景，不支持深色模式；[StatusOverlay.java:93-98](../../../android-control/app/src/main/java/com/mobileuse/vnext/StatusOverlay.java#L93-L98) 与 `overlay_*.xml` 使用独立硬编码色值，和主界面无统一设计系统。
+1. **信息密度失衡与交互笨重**：当前主界面是单列 `ScrollView` 长列表（[activity_main.xml:1-93](../../../../android-control/app/src/main/res/layout/activity_main.xml#L1-L93)），将核心控制状态、4 段长篇本地状态说明（后台、通知、悬浮窗、停止）、7 个动作按钮、屏幕参数与服务连接信息纵向平铺。正常待命状态下，“消息中心”及连接详情等核心入口在常见手机视口下会被推到首屏折叠线以下，必须向下滚动才能看到。
+2. **消息中心阅读体验受限**：基线 `MessageCenterUi.java:108-242`（已由本次实现删除）通过嵌套 `AlertDialog` 承载列表与全文详情，不支持“全部/未读”筛选与一键复制，且每次 `revision` 变化全量 `removeAllViews()` 重建行视图（`MessageCenterUi.java:153-176`）。
+3. **视觉语言割裂且缺少深色模式**：[styles.xml:9-15](../../../../android-control/app/src/main/res/values/styles.xml#L9-L15) 固定继承 `Theme.Material.Light.NoActionBar` 与 `#FAFAFA` 背景，不支持深色模式；[StatusOverlay.java:93-98](../../../../android-control/app/src/main/java/com/mobileuse/vnext/StatusOverlay.java#L93-L98) 与 `overlay_*.xml` 使用独立硬编码色值，和主界面无统一设计系统。
 4. **Java View 代码迭代成本高**：主界面的任何现代排版、响应式抽屉、状态过渡或深浅色适配都要在无 AndroidX/ConstraintLayout 的原始 Java 8 View API 中手工编写与维护。
 
 ### 1.2 证据链
 
-- 主界面布局与长列表平铺：[activity_main.xml:1-93](../../../android-control/app/src/main/res/layout/activity_main.xml#L1-L93)、[MainActivity.java:251-325](../../../android-control/app/src/main/java/com/mobileuse/vnext/MainActivity.java#L251-L325)。
-- 每次打开 App 自动启动后台（无需独立阻塞式 `/setup` 向导）：[MainActivity.java:116-118](../../../android-control/app/src/main/java/com/mobileuse/vnext/MainActivity.java#L116-L118)。
-- 主屏共享必须由主屏原生确认对话框授权，外部 Intent/缓存/Agent 均不能授予：[MainActivity.java:27-30](../../../android-control/app/src/main/java/com/mobileuse/vnext/MainActivity.java#L27-L30)、[MainActivity.java:94-99](../../../android-control/app/src/main/java/com/mobileuse/vnext/MainActivity.java#L94-L99)、[PrimaryDisplayUi.java:11-32](../../../android-control/app/src/main/java/com/mobileuse/vnext/PrimaryDisplayUi.java#L11-L32)。
-- 现有独立双通知频道（`agent-control` 管后台与停止入口、`agent-messages` 管 Agent 消息通知）：[ControlService.java:50-56](../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlService.java#L50-L56)、[ControlService.java:138-149](../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlService.java#L138-L149)、[ControlService.java:702-709](../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlService.java#L702-L709)。
-- 本地消息上限为 256 条、UTF-8 正文总计 1 MiB（`1 << 20`），已读状态仅保存在本机 `files/messages.json`：[MessageList.java:16-17](../../../android-control/app/src/main/java/com/mobileuse/vnext/MessageList.java#L16-L17)、[MessageStore.java:22-33](../../../android-control/app/src/main/java/com/mobileuse/vnext/MessageStore.java#L22-L33)。
-- 现有原生 SDK 构建链为 `aapt2 → javac --release 8 → d8 → zipalign → apksigner`：[android-control/build.ps1:11-110](../../../android-control/build.ps1#L11-L110)；纯 JVM 测试入口为 [android-control/test.ps1:1-40](../../../android-control/test.ps1#L1-L40)。
-- 发布清单要求源码树干净（忽略 `build/` 与 `.state/`）：[scripts/build-release.ps1:191-221](../../../scripts/build-release.ps1#L191-L221)。
+- 主界面布局与长列表平铺：[activity_main.xml:1-93](../../../../android-control/app/src/main/res/layout/activity_main.xml#L1-L93)、[MainActivity.java:251-325](../../../../android-control/app/src/main/java/com/mobileuse/vnext/MainActivity.java#L251-L325)。
+- 每次打开 App 自动启动后台（无需独立阻塞式 `/setup` 向导）：[MainActivity.java:116-118](../../../../android-control/app/src/main/java/com/mobileuse/vnext/MainActivity.java#L116-L118)。
+- 主屏共享必须由主屏原生确认对话框授权，外部 Intent/缓存/Agent 均不能授予：[MainActivity.java:27-30](../../../../android-control/app/src/main/java/com/mobileuse/vnext/MainActivity.java#L27-L30)、[MainActivity.java:94-99](../../../../android-control/app/src/main/java/com/mobileuse/vnext/MainActivity.java#L94-L99)、[PrimaryDisplayUi.java:11-32](../../../../android-control/app/src/main/java/com/mobileuse/vnext/PrimaryDisplayUi.java#L11-L32)。
+- 现有独立双通知频道（`agent-control` 管后台与停止入口、`agent-messages` 管 Agent 消息通知）：[ControlService.java:50-56](../../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlService.java#L50-L56)、[ControlService.java:138-149](../../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlService.java#L138-L149)、[ControlService.java:702-709](../../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlService.java#L702-L709)。
+- 本地消息上限为 256 条、UTF-8 正文总计 1 MiB（`1 << 20`），已读状态仅保存在本机 `files/messages.json`：[MessageList.java:16-17](../../../../android-control/app/src/main/java/com/mobileuse/vnext/MessageList.java#L16-L17)、[MessageStore.java:22-33](../../../../android-control/app/src/main/java/com/mobileuse/vnext/MessageStore.java#L22-L33)。
+- 现有原生 SDK 构建链为 `aapt2 → javac --release 8 → d8 → zipalign → apksigner`：[android-control/build.ps1:11-110](../../../../android-control/build.ps1#L11-L110)；纯 JVM 测试入口为 [android-control/test.ps1:1-40](../../../../android-control/test.ps1#L1-L40)。
+- 发布清单要求源码树干净（忽略 `build/` 与 `.state/`）：[scripts/build-release.ps1:191-221](../../../../scripts/build-release.ps1#L191-L221)。
 
 ### 1.3 为什么直觉会出错
 
 1. **为什么不直接引入 Jetpack Compose / Gradle**：引入 Kotlin + Gradle + AndroidX 会彻底替换现有秒级原生 SDK 工具链，并将 APK 体积由 104 KB 膨胀至数 MB，与仓库“原生工具链轻量构建、小包体、AI 友好的标准前端栈”目标背道而驰。
-2. **为什么不保留独立 `/setup` 向导页**：实机日常使用中后台在 `onCreate` 自动启动且权限由部署预授（[MainActivity.java:116-118](../../../android-control/app/src/main/java/com/mobileuse/vnext/MainActivity.java#L116-L118)、[docs/runbook.md:102-103](../../../docs/runbook.md#L102-L103)）。若因某一项权限被撤销而强制跳转 `/setup`，反而会在紧急时刻遮挡当前控制状态、STOP 按钮与消息入口。改为首页顶部按需浮出修复卡更安全且零阻塞。
+2. **为什么不保留独立 `/setup` 向导页**：实机日常使用中后台在 `onCreate` 自动启动且权限由部署预授（[MainActivity.java:116-118](../../../../android-control/app/src/main/java/com/mobileuse/vnext/MainActivity.java#L116-L118)、[docs/runbook.md:102-103](../../../../docs/runbook.md#L102-L103)）。若因某一项权限被撤销而强制跳转 `/setup`，反而会在紧急时刻遮挡当前控制状态、STOP 按钮与消息入口。改为首页顶部按需浮出修复卡更安全且零阻塞。
 3. **为什么不能用 AndroidX `WebViewAssetLoader` 或 `file://` 加载前端资产**：本仓库不引入 AndroidX，因此不存在 `androidx.webkit.WebViewAssetLoader`；若改用 `file:///android_asset/` 并开启文件访问权限，会扩大攻击面且易触发现代 SPA 路由与 ESM 模块 CORS 限制。正确做法是在 `WebViewClient.shouldInterceptRequest` 中实现不到百行的原生同源资源拦截器，映射虚拟源 `https://appassets.local/`。
-4. **为什么消息列表不能一次把全量正文传给 WebView**：本地存储上限允许 256 条共 1 MiB 正文（[MessageList.java:16-17](../../../android-control/app/src/main/java/com/mobileuse/vnext/MessageList.java#L16-L17)）。每次状态变化或切页都通过 `evaluateJavascript` 传输 1 MiB JSON 会导致明显掉帧与 GC 抖动。改为列表只传元数据 + 单行摘要、详情页按 `id` 按需拉取全文，可彻底消除桥接阻塞。
+4. **为什么消息列表不能一次把全量正文传给 WebView**：本地存储上限允许 256 条共 1 MiB 正文（[MessageList.java:16-17](../../../../android-control/app/src/main/java/com/mobileuse/vnext/MessageList.java#L16-L17)）。每次状态变化或切页都通过 `evaluateJavascript` 传输 1 MiB JSON 会导致明显掉帧与 GC 抖动。改为列表只传元数据 + 单行摘要、详情页按 `id` 按需拉取全文，可彻底消除桥接阻塞。
 5. **为什么 STOP 不能只放在 WebView 首屏**：系统 `WebView` 冷启动拉起 Chromium 渲染进程有百毫秒级延迟，且存在 `onRenderProcessGone` 异常退出风险。必须由原生壳先挂载带当前状态与 STOP 按钮的零延迟兜底遮罩，待 JS `pageReady()` 回调后再无缝切至 WebView。
 
 ---
@@ -67,7 +68,7 @@
 3. **不改变** `/api/*`、`/v1/control/sync`、`/v1/control/stop`、`contract_version`（保持 `37`）与工具目录指纹。
 4. **不改变** `ControlService`、`VirtualDisplayHost`、`RootDisplayConnection`、`RootDisplayMain` 的会话、O/P、STOP 与显示执行权威。
 5. **不提供**消息删除/清空入口，**不向服务端或日志上报**消息正文、已读状态或 `control_token`。
-6. **不把**控制界面投放到虚拟屏，**不修改**基线 [ControlState.java:380](../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlState.java#L380) 与 [docs/control-protocol.md:201](../../../docs/control-protocol.md#L201) 既有的 `"终止进程"` / `"强制停止应用"` 文案差异（维持各自既有定义）。
+6. **不把**控制界面投放到虚拟屏，**不修改**基线 [ControlState.java:380](../../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlState.java#L380) 与 [docs/control-protocol.md:201](../../../../docs/control-protocol.md#L201) 既有的 `"终止进程"` / `"强制停止应用"` 文案差异（维持各自既有定义）。
 
 ---
 
@@ -110,9 +111,53 @@
 
 ---
 
-## 11. 实现结果（归档时补写）
+## 11. 实现结果
 
-> 归档时移动本目录至 `maintenance/proposals/implemented/control-app-ui-redesign/`，重写相对链接并补写实现提交 hash、§11.1 已落地与 §11.2 与提案不同或未执行表，以及 `maintenance/verification/control-app-ui-redesign.md`。
+实现提交：`2ca0b9de2a06cf54af755334691b8e4d9aff1751`（单提交，含代码、`docs/`、`release/versions.json` 与生成文件）。
+验证记录：[control-app-ui-redesign](../../../verification/control-app-ui-redesign.md)。
+
+### 11.1 已落地
+
+| 提案条目 | 代码落点 |
+| --- | --- |
+| §0/§3 R3：React 19 + Vite + TypeScript + Tailwind v4 单页界面 | `android-control/web/src/{App,Home,Messages,RuntimeSheet,ui}.tsx`、`styles.css`、`bridge/{types,mock}.ts`；`pnpm-lock.yaml` 入库 |
+| 01 §1.2 三态外观与跨表面同步 | `ThemeLogic.java`（纯 Java 归一化/`resolveDark`）、`ThemePreference.java`（`SharedPreferences("control_ui")`）、`values/styles.xml` + `values-night/styles.xml`、`App.tsx`（`config()` → `.dark` + CSS 变量） |
+| 01 §2 三条路由 + 运行详情抽屉 + 异常优先首页 | `App.tsx`（history 路由、抽屉、幂等 `navigate`）、`Home.tsx`（修复横幅/英雄卡/模式双卡/就绪条/消息入口/触发行/固定 STOP 栏）、`RuntimeSheet.tsx` |
+| 01 §2.2 消息中心与详情 | `Messages.tsx`、`ControlBridge.pushMessages/pushMessageDetail`、`MessageList.oneLineSnippet`（120 码点） |
+| 01 §2.4 预测性返回 | `MainActivity.updateBackCallback/unregisterBackCallback`、`ControlBridge.setCanGoBack`、`App.tsx`（`back()` 返回是否消费） |
+| 01 §2.5 无障碍 | 全部交互元素为 `<button>`/`role="button"`、受控中文标签原样渲染、`aria-live` 在主状态与连接 pill |
+| 01 §3 悬浮窗视觉对齐（方案 B） | `OverlayPalette.java`（5 色调 × 2 主题 × `stopPending`）、`ControlTone.java`、`StatusOverlay.applyChrome/applyCompactChrome/applyStatusChrome`、`overlay_*.xml`、`values/colors_overlay.xml` |
+| 02 §1 双层壳与 0ms STOP 兜底 | `activity_main.xml`、`MainActivity.loadWebView/onPageReady/presentReadyPage/onMainFrameError/onRendererExit/destroyWebView/showFallback/renderFallback`；回退层 STOP 直发 `ACTION_STOP` |
+| 02 §1.3 生命周期、Insets、深链 | `MainActivity`（`configChanges`、单一 Insets 消费、`pendingNavigationRoute`、`onResume`/`onRequestPermissionsResult` 重采集）、`AndroidManifest.xml` |
+| 02 §2.1/§2.2 资产拦截 | `WebAssetPath.java`、`WebAssetInterceptor.java`（CSP/`nosniff`/`Cache-Control`、`shouldOverrideUrlLoading` 恒 `true`） |
+| 02 §2.3 WebSettings 最小权限 | `MainActivity.configureWebSettings`、`QuietChromeClient` |
+| 02 §3.1 JS→Native 15 入口 | `ControlBridge.java` |
+| 02 §3.2 Native→JS 回调 | `MainActivity.sendControlUi/pushSnapshot/pushConfig`、`ControlBridge.pushMessages/pushMessageDetail` |
+| 02 §3.3 `UiSnapshot` 与失鲜不变式 | `UiSnapshotCodec.java`、`UiSnapshotMapper.java`（含三类固定串脱敏） |
+| 02 §3.4 诊断白名单 | `DiagnosticLog.Event.WEBVIEW_MAIN_FRAME_ERROR`、`WEBVIEW_RENDER_GONE` |
+| 03 §6.1/§6.2 构建集成 | `android-control/build.ps1`（node/pnpm 校验 → 清空 `web-assets` → `install --frozen-lockfile` → `build` → `index.html`/无 `.map`/`.js`+`.css` 断言 → `aapt2 -A` → 512 KiB 门限）、`android-control/test.ps1`、`.gitignore` |
+| 03 §6.1 JVM 单测 | `tests/com/mobileuse/vnext/{WebAssetPath,ThemeLogic,OverlayPalette,UiSnapshotCodec}Test.java` |
+| 03 §6.1 版本 | `release/versions.json`（`0.42.0` / `37` / `44`）与生成常量 |
+| 03 §6.3 `docs/` 同步 | `docs/release.md`、`docs/runbook.md`、`docs/phone-operations.md`；`docs/architecture.md`、`docs/interface.md`、`docs/control-protocol.md` 仅同步版本示例 |
+| 03 §8.1 实机前删除项 | `MessageCenterUi.java`、`res/values/ids.xml` 及已无引用的原生文案/样式 |
+
+### 11.2 与提案不同或未执行
+
+| 项 | 结论与理由 |
+| --- | --- |
+| 02 §3.3 示例 JSON 的键集合 | **偏离（补键）**：实际实现另增 `mode.selectedLabel`、`session.modeLabel`、`work.appKindLabel`、`work.kindLabel` 与 `cleanup.stateLabel`。原因：抽屉与英雄卡要求渲染中文受控标签而前端不得自建「协议枚举→中文」映射；`kindLabel` 是审查发现的必需项（`work.kind` 原值 `act`/`observe` 属协议码）。示例未回写提案正文，以本表为准。 |
+| 02 §3.3 强约束 1 的置空范围 | **偏离（收紧）**：`!fresh` 时除提案列出的 `availability`/`session`/`work`/`cleanup` 四项外，`lastEndedSessionSummary` 与 `lastObservedWorkSummary` 也输出 `null`。理由：两条历史摘要同样来自 `ControlState` 缓存的服务事实，按同一防缓存泄露不变式一并置空。已在 `UiSnapshotCodec` 类注释与单测中固定。 |
+| 02 §3.3 `cleanup` 四个分项 | **实现选择**：`state` 保留协议原值并配 `stateLabel` 中文标签，四个分项 `execution`/`tasks`/`recents`/`display` 直接传 `ControlState.cleanupLabel` 的中文标签，前端原样渲染。 |
+| 03 §6.2 `aapt2 link -A` | **补丁**：本机 `aapt2 2.20-13193326` 在 Windows 下把 `-A` 资产条目写成 `assets/ui\...`，`AssetManager.open("ui/index.html")` 取不到；`build.ps1` 在链接后把资产条目名归一化为 `/` 并断言 `assets/ui/index.html` 已入包。 |
+| 03 §8.2 第 2 项「主屏共享确认后真正切入主屏」 | **部分执行**：只实测了原生确认框弹出与「取消」零副作用；切入主屏会改变在用设备的主屏归属，未执行。 |
+| 03 §8.2 第 2 项「悬浮窗四态」 | **部分执行**：实测悬浮球（方案 B 视觉与两行短状态）；把手/条/窗三态未实机驱动（本机 OEM 过滤合成点击，见验证记录 §3.4 末段），配色由 `OverlayPalette` 单测覆盖。 |
+| 03 §8.2 第 2 项「复制全文 / 复制摘要」 | **部分执行**：按钮存在与桥接入口已验证；剪贴板内容无法从外部读取（`dumpsys clipboard` 不可用），未取得内容证据。 |
+| 03 §8.2 第 3 项 主机工具替换与双端探针 | **未执行**：用户当次明确「服务端与 MCP 适配器不用测试」；手机侧 MCP 适配器仍随整组部署覆盖并启动（未使用 `-SkipPhoneMcp`）。 |
+| 03 §8.1 第 3 项 Go 全量回归 | **未执行**：用户当次明确本次不改服务端。 |
+| `docs/control-protocol.md` 的「强制停止应用」 | **不修**：按本提案 §2 非目标 6「维持各自既有定义」，独立文档审计将该差异判为已裁决不修。 |
+| 原生 `strings.xml` / `styles.xml` 残留 | **清理**：随 `MessageCenterUi` 与旧 `activity_main.xml` 删除后，移除已无引用的文案与样式，`app_name` 等仍被引用的保留。 |
+| 观察到的既有异常 | **不修并留痕**：`ControlService.sendStop()` 无 `stopPending` 守卫，1 Hz tick 每秒重发停止并记 `stop_superseded`；基线 `b350f42` 相同，本次未触及 STOP 语义，记入验证记录 §5。 |
+
 
 ---
 
