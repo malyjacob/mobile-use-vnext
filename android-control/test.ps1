@@ -1,5 +1,5 @@
 # 控制 App 的测试入口：纯 JVM 单测 + 前端 tsc/Vitest。
-# 加 -SkipWeb 只运行 6 个纯 JVM 测试。
+# 加 -SkipWeb 只运行 7 个纯 JVM 测试。
 param(
     [string]$JdkRoot = 'D:/Android/Jdk/17',
     [switch]$SkipWeb
@@ -15,12 +15,14 @@ $messageListSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vn
 $webAssetPathSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/WebAssetPath.java'
 $themeLogicSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/ThemeLogic.java'
 $overlayPaletteSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/OverlayPalette.java'
+$overlayLogicSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/OverlayLogic.java'
 $uiSnapshotCodecSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/UiSnapshotCodec.java'
 $gateTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/control/DisplayAttemptGateTest.java'
 $messageListTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/MessageListTest.java'
 $webAssetPathTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/WebAssetPathTest.java'
 $themeLogicTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/ThemeLogicTest.java'
 $overlayPaletteTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/OverlayPaletteTest.java'
+$overlayLogicTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/OverlayLogicTest.java'
 $uiSnapshotCodecTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/UiSnapshotCodecTest.java'
 $testDirectory = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot 'build/test'))
 $classesDirectory = Join-Path $testDirectory 'classes'
@@ -44,6 +46,7 @@ $sources = @(
     $webAssetPathSource,
     $themeLogicSource,
     $overlayPaletteSource,
+    $overlayLogicSource,
     $uiSnapshotCodecSource
 )
 $tests = @(
@@ -52,6 +55,7 @@ $tests = @(
     $webAssetPathTest,
     $themeLogicTest,
     $overlayPaletteTest,
+    $overlayLogicTest,
     $uiSnapshotCodecTest
 )
 
@@ -94,6 +98,11 @@ if ($LASTEXITCODE -ne 0) {
 & $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.OverlayPaletteTest
 if ($LASTEXITCODE -ne 0) {
     throw "OverlayPaletteTest failed with exit code $LASTEXITCODE"
+}
+
+& $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.OverlayLogicTest
+if ($LASTEXITCODE -ne 0) {
+    throw "OverlayLogicTest failed with exit code $LASTEXITCODE"
 }
 
 & $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.UiSnapshotCodecTest

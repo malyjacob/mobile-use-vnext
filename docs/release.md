@@ -36,9 +36,9 @@
 | `android_version_code` | Android versionCode，写入 `AndroidManifest.xml` 与清单 |
 | `source_commit` | 该版本号冻结时的基线提交（仅供校验）；清单记录构建时的 HEAD |
 
-当前版本源为 `release_version=0.42.0`、`contract_version=37`、`android_version_code=44`；三者
+当前版本源为 `release_version=0.43.0`、`contract_version=37`、`android_version_code=45`；三者
 在 `release/versions.json` 中手改，Go、Java 和 XML 构建常量由生成脚本写入。版本源当前记录
-的冻结基线为 `050cfe3`（Git 展开为 `050cfe34b67f03f3d5c4297b8e9039de5fabfb1f`）；
+的冻结基线为 `99f0b32`（Git 展开为 `99f0b32f84cb46ec61dbb499824668e9dc2398bf`）；
 发布清单的 `source_commit` 记录
 实际构建时的干净实现 `HEAD`，不复制这个冻结基线。
 
@@ -84,9 +84,9 @@
 `android-control/web/`（React 19、Vite、TypeScript、Tailwind CSS v4），`pnpm-lock.yaml`
 随源码提交锁定依赖，依赖树 `node_modules/` 不入库，构建产物只写 `android-control/build/`。
 
-`android-control/test.ps1` 是控制 App 的测试入口：6 个纯 JVM 单元测试
+`android-control/test.ps1` 是控制 App 的测试入口：7 个纯 JVM 单元测试
 （`DisplayAttemptGateTest`、`MessageListTest`、`WebAssetPathTest`、`ThemeLogicTest`、
-`OverlayPaletteTest`、`UiSnapshotCodecTest`）先全部通过，再执行
+`OverlayPaletteTest`、`OverlayLogicTest`、`UiSnapshotCodecTest`）先全部通过，再执行
 `pnpm --dir android-control/web exec tsc --noEmit` 与 `pnpm --dir android-control/web test`
 （Vitest）。`-SkipWeb` 只运行 JVM 部分；node/pnpm 不可解析或
 `android-control/web/node_modules` 缺失时以错误退出，不静默跳过。
@@ -97,7 +97,7 @@
 {
   "format": "mobile-use-vnext-release",
   "version": 1,
-  "release_version": "0.42.0",
+  "release_version": "0.43.0",
   "contract_version": 37,
   "source_commit": "<40 位提交>",
   "source_dirty": false,
@@ -106,7 +106,7 @@
   "go_experiment": "jsonv2",
   "build_target": {"goos": "linux", "goarch": "arm64", "cgo_enabled": false},
   "mcp": {"sdk": "github.com/modelcontextprotocol/go-sdk v1.8.0", "protocol": "2026-07-28"},
-  "android": {"package": "com.mobileuse.vnext", "version_name": "0.42.0", "version_code": 44},
+  "android": {"package": "com.mobileuse.vnext", "version_name": "0.43.0", "version_code": 45},
   "tool_catalog": {"count": 13, "sha256": "…"},
   "artifacts": [{"name": "device-service", "path": "device-service", "sha256": "…", "bytes": 0}]
 }

@@ -6,6 +6,10 @@
 -->
 <resources>
     <color name="overlay_surface">#FFFFFFFF</color>
+    <color name="overlay_panel_surface">#F2FFFFFF</color>
+    <color name="overlay_edge_surface">#94FFFFFF</color>
+    <color name="overlay_edge_border">#240F172A</color>
+    <color name="overlay_edge_arrow">#B80F172A</color>
     <color name="overlay_border">#FFE6E9EF</color>
     <color name="overlay_text_primary">#FF0F172A</color>
     <color name="overlay_text_secondary">#FF475569</color>

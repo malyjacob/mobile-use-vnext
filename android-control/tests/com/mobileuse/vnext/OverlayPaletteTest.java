@@ -17,6 +17,7 @@ public final class OverlayPaletteTest {
         stopPendingIsVisiblyDisabled();
         tokensMatchThePreviewDesign();
         unknownToneFallsBackToNeutral();
+        edgeColorsStayTranslucentAndReadable();
         System.out.println("OverlayPaletteTest passed");
     }
 
@@ -98,6 +99,101 @@ public final class OverlayPaletteTest {
             check(sameColors(neutral, OverlayPalette.of(dark, "PURPLE", false)),
                     "unknown tone falls back to neutral");
         }
+    }
+
+    private static void edgeColorsStayTranslucentAndReadable() {
+        int combinations = 0;
+        for (boolean dark : new boolean[] {false, true}) {
+            String theme = dark ? "dark" : "light";
+            int referenceBase = dark ? 0xFF141821 : 0xFFFFFFFF;
+            int unreadDot = dark ? 0xFFEF4444 : 0xFFDC2626;
+            OverlayPalette.EdgeColors neutral =
+                    OverlayPalette.edgeOf(dark, OverlayPalette.TONE_NEUTRAL);
+            if (dark) {
+                check(neutral.surface == 0x94141821, "dark neutral edge surface token");
+                check(neutral.border == 0x29FFFFFF, "dark neutral edge border token");
+                check(neutral.arrow == 0xC7F1F5F9, "dark neutral edge arrow token");
+            } else {
+                check(neutral.surface == 0x94FFFFFF, "light neutral edge surface token");
+                check(neutral.border == 0x240F172A, "light neutral edge border token");
+                check(neutral.arrow == 0xB80F172A, "light neutral edge arrow token");
+            }
+            check(neutral.unreadDot == unreadDot,
+                    "neutral unread dot is the theme red: " + theme);
+            assertEdgeArrowReadable(neutral, referenceBase, "neutral/" + theme);
+            combinations++;
+
+            int surfaceToken = dark ? 0xAD141821 : 0xA8FFFFFF;
+            for (String tone : TONES) {
+                if (OverlayPalette.TONE_NEUTRAL.equals(tone)) {
+                    continue;
+                }
+                String label = theme + "/" + tone;
+                OverlayPalette.EdgeColors edge = OverlayPalette.edgeOf(dark, tone);
+                OverlayPalette.Colors colors = OverlayPalette.of(dark, tone, false);
+                check(edge.surface == surfaceToken, "semantic edge surface token: " + label);
+                check(edge.border == (0x73000000 | (colors.accent & 0x00FFFFFF)),
+                        "semantic edge border is the 45% accent: " + label);
+                check((edge.border >>> 24) == 0x73,
+                        "semantic edge border alpha is 0x73: " + label);
+                check(edge.arrow == colors.accent,
+                        "semantic edge arrow is the opaque accent: " + label);
+                check((edge.arrow >>> 24) == 0xFF,
+                        "semantic edge arrow stays opaque: " + label);
+                check(edge.unreadDot == unreadDot,
+                        "semantic unread dot is the theme red: " + label);
+                check((edge.unreadDot >>> 24) == 0xFF,
+                        "unread dot stays opaque: " + label);
+                check((edge.surface >>> 24) != 0xFF,
+                        "edge surface stays translucent: " + label);
+                // 反向对照：EdgeColors 的新增不得把既有 Colors 的不透明契约改坏。
+                assertOpaque(colors, "colors untouched by edgeOf " + label);
+                assertEdgeArrowReadable(edge, referenceBase, label);
+                combinations++;
+            }
+        }
+        check(combinations == 10, "2 themes x 5 tones = 10 edge palettes");
+        for (boolean dark : new boolean[] {false, true}) {
+            OverlayPalette.EdgeColors neutral =
+                    OverlayPalette.edgeOf(dark, OverlayPalette.TONE_NEUTRAL);
+            check(sameEdgeColors(neutral, OverlayPalette.edgeOf(dark, null)),
+                    "null tone falls back to the neutral edge palette");
+            check(sameEdgeColors(neutral, OverlayPalette.edgeOf(dark, "purple")),
+                    "unknown tone falls back to the neutral edge palette");
+            check(sameEdgeColors(neutral, OverlayPalette.edgeOf(dark, "PURPLE")),
+                    "case variant falls back to the neutral edge palette");
+        }
+    }
+
+    /** 半透明表面与箭头按同一参考底合成后，箭头仍需保持至少 3.0 的对比度。 */
+    private static void assertEdgeArrowReadable(OverlayPalette.EdgeColors edge, int referenceBase,
+            String label) {
+        int surfaceOnBase = composite(edge.surface, referenceBase);
+        int arrowOnBase = composite(edge.arrow, surfaceOnBase);
+        check(contrast(surfaceOnBase, arrowOnBase) >= MIN_ACCENT_CONTRAST,
+                "edge arrow must stay visible over its translucent surface: " + label + " "
+                        + edge);
+    }
+
+    /** 把带 alpha 的 {@code foreground} 叠到不透明 {@code background} 上，得到可测对比度的底色。 */
+    private static int composite(int foreground, int background) {
+        int alpha = foreground >>> 24;
+        int inverse = 255 - alpha;
+        int red = ((foreground >> 16) & 0xFF) * alpha + ((background >> 16) & 0xFF) * inverse;
+        int green = ((foreground >> 8) & 0xFF) * alpha + ((background >> 8) & 0xFF) * inverse;
+        int blue = (foreground & 0xFF) * alpha + (background & 0xFF) * inverse;
+        return 0xFF000000
+                | (((red + 127) / 255) << 16)
+                | (((green + 127) / 255) << 8)
+                | ((blue + 127) / 255);
+    }
+
+    private static boolean sameEdgeColors(OverlayPalette.EdgeColors left,
+            OverlayPalette.EdgeColors right) {
+        return left.surface == right.surface
+                && left.border == right.border
+                && left.arrow == right.arrow
+                && left.unreadDot == right.unreadDot;
     }
 
     private static void assertOpaque(OverlayPalette.Colors colors, String label) {

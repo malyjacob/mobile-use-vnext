@@ -1,0 +1,1918 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mobile Use 悬浮控件重设计 · 交互预览（R2 精简 3 态）</title>
+  <style>
+    :root {
+      --wb-bg: #F1F5F9;
+      --wb-card: #FFFFFF;
+      --wb-surface-2: #F8FAFC;
+      --wb-border: #CBD5E1;
+      --wb-text: #0F172A;
+      --wb-text-2: #475569;
+      --wb-text-3: #64748B;
+      --wb-primary: #2563EB;
+      --wb-primary-soft: rgba(37, 99, 235, 0.10);
+      --wb-shadow: 0 4px 20px rgba(15, 23, 42, 0.06);
+      --wb-log-bg: #0F172A;
+      --wb-log-text: #E2E8F0;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --wb-bg: #090C12;
+        --wb-card: #121722;
+        --wb-surface-2: #181F2E;
+        --wb-border: rgba(255, 255, 255, 0.12);
+        --wb-text: #F1F5F9;
+        --wb-text-2: #94A3B8;
+        --wb-text-3: #64748B;
+        --wb-primary: #3B82F6;
+        --wb-primary-soft: rgba(59, 130, 246, 0.16);
+        --wb-shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
+        --wb-log-bg: #07090D;
+        --wb-log-text: #CBD5E1;
+      }
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      margin: 0;
+      padding: 20px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: var(--wb-bg);
+      color: var(--wb-text);
+      line-height: 1.45;
+    }
+
+    /* OverlayPalette.java 1:1 Tokens */
+    .overlay-scope[data-theme="light"] {
+      --ov-surface: #FFFFFF;
+      --ov-surface-2: #F1F3F6;
+      --ov-surface-3: #E6E9EF;
+      --ov-border: rgba(15, 23, 42, 0.08);
+      --ov-text: #0F172A;
+      --ov-text-2: #475569;
+      --ov-text-3: #64748B;
+      --ov-blue: #2563EB;
+      --ov-green: #16A34A;
+      --ov-amber: #D97706;
+      --ov-red: #DC2626;
+      --ov-neutral: #64748B;
+      --ov-stop-surface: rgba(220, 38, 38, 0.10);
+      --ov-stop-text: #DC2626;
+      --ov-stop-disabled-surface: #E6E9EF;
+      --ov-stop-disabled-text: rgba(15, 23, 42, 0.30);
+      --ov-shadow: 0 4px 16px rgba(15, 23, 42, 0.14), 0 1px 3px rgba(15, 23, 42, 0.08);
+      --ov-ball-shadow: 0 4px 12px rgba(15, 23, 42, 0.16);
+      --ov-edge-neutral-bg: rgba(255, 255, 255, 0.58);
+      --ov-edge-neutral-border: rgba(15, 23, 42, 0.14);
+      --ov-edge-neutral-arrow: rgba(15, 23, 42, 0.72);
+      --ov-edge-tone-bg: rgba(255, 255, 255, 0.66);
+      color-scheme: light;
+    }
+
+    .overlay-scope[data-theme="dark"] {
+      --ov-surface: #141821;
+      --ov-surface-2: #1B202C;
+      --ov-surface-3: #242B3A;
+      --ov-border: rgba(255, 255, 255, 0.09);
+      --ov-text: #F1F5F9;
+      --ov-text-2: #94A3B8;
+      --ov-text-3: #64748B;
+      --ov-blue: #3B82F6;
+      --ov-green: #22C55E;
+      --ov-amber: #F59E0B;
+      --ov-red: #EF4444;
+      --ov-neutral: #64748B;
+      --ov-stop-surface: rgba(239, 68, 68, 0.18);
+      --ov-stop-text: #EF4444;
+      --ov-stop-disabled-surface: #242B3A;
+      --ov-stop-disabled-text: rgba(241, 245, 249, 0.30);
+      --ov-shadow: 0 8px 24px rgba(0, 0, 0, 0.45), 0 1px 4px rgba(0, 0, 0, 0.25);
+      --ov-ball-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+      --ov-edge-neutral-bg: rgba(20, 24, 33, 0.58);
+      --ov-edge-neutral-border: rgba(255, 255, 255, 0.16);
+      --ov-edge-neutral-arrow: rgba(241, 245, 249, 0.78);
+      --ov-edge-tone-bg: rgba(20, 24, 33, 0.68);
+      color-scheme: dark;
+    }
+
+    .workbench {
+      max-width: 1180px;
+      margin: 0 auto;
+      display: grid;
+      grid-template-columns: 392px minmax(0, 1fr);
+      gap: 24px;
+      align-items: start;
+    }
+
+    @media (max-width: 920px) {
+      .workbench {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .page-header {
+      max-width: 1180px;
+      margin: 0 auto 18px auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .page-header h1 {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+
+    .page-header p {
+      margin: 4px 0 0 0;
+      font-size: 13px;
+      color: var(--wb-text-2);
+    }
+
+    .badge-route {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 11px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      background: var(--wb-primary-soft);
+      color: var(--wb-primary);
+      border: 1px solid rgba(59, 130, 246, 0.25);
+    }
+
+    /* Phone Stage */
+    .phone-column {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .phone-bezel {
+      padding: 14px;
+      border-radius: 36px;
+      background: #11151E;
+      box-shadow: 0 22px 48px rgba(0, 0, 0, 0.28), inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+      user-select: none;
+    }
+
+    .phone-screen {
+      position: relative;
+      width: 360px;
+      height: 740px;
+      border-radius: 26px;
+      overflow: hidden;
+      background: #F6F7F9;
+      transition: background 200ms ease;
+    }
+
+    .phone-screen[data-wallpaper="light-app"] {
+      background: #F4F6F9;
+      color: #0F172A;
+    }
+
+    .phone-screen[data-wallpaper="dark-app"] {
+      background: #0D1117;
+      color: #E2E8F0;
+    }
+
+    .phone-screen[data-wallpaper="blue-wall"] {
+      background:
+        radial-gradient(circle at 20% 28%, rgba(255, 255, 255, 0.48) 0%, transparent 48%),
+        radial-gradient(circle at 78% 66%, rgba(30, 58, 138, 0.45) 0%, transparent 56%),
+        linear-gradient(155deg, #9BB6DE 0%, #6D8CC2 46%, #4565A3 100%);
+      color: #0F172A;
+    }
+
+    /* Mock underlying system bars */
+    .status-bar {
+      height: 28px;
+      padding: 0 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      font-weight: 600;
+      opacity: 0.78;
+      pointer-events: none;
+    }
+
+    .nav-pill-bar {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 20px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+    }
+
+    .nav-pill {
+      width: 112px;
+      height: 4px;
+      border-radius: 999px;
+      background: currentColor;
+      opacity: 0.28;
+    }
+
+    /* Safe viewport container (inside status bar and nav bar) */
+    .safe-viewport {
+      position: absolute;
+      top: 28px;
+      left: 0;
+      right: 0;
+      bottom: 20px;
+    }
+
+    /* Mock Underlying App UI (for testing click-through + auto-collapse) */
+    .mock-app {
+      height: 100%;
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      cursor: default;
+    }
+
+    .mock-app-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 12px;
+      border-radius: 14px;
+      background: rgba(255, 255, 255, 0.72);
+      border: 1px solid rgba(15, 23, 42, 0.08);
+      backdrop-filter: blur(8px);
+    }
+
+    .phone-screen[data-wallpaper="dark-app"] .mock-app-header,
+    .phone-screen[data-wallpaper="dark-app"] .mock-card {
+      background: rgba(255, 255, 255, 0.06);
+      border-color: rgba(255, 255, 255, 0.09);
+    }
+
+    .phone-screen[data-wallpaper="blue-wall"] .mock-app-header,
+    .phone-screen[data-wallpaper="blue-wall"] .mock-card {
+      background: rgba(255, 255, 255, 0.34);
+      border-color: rgba(255, 255, 255, 0.38);
+      color: #0F172A;
+    }
+
+    .mock-title {
+      font-size: 14px;
+      font-weight: 700;
+    }
+
+    .mock-sub {
+      font-size: 11px;
+      opacity: 0.72;
+    }
+
+    .mock-card {
+      padding: 14px;
+      border-radius: 16px;
+      background: rgba(255, 255, 255, 0.78);
+      border: 1px solid rgba(15, 23, 42, 0.08);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .mock-btn-row {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .mock-btn {
+      border: 1px solid rgba(15, 23, 42, 0.12);
+      background: rgba(255, 255, 255, 0.85);
+      color: #0F172A;
+      border-radius: 10px;
+      padding: 7px 11px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: transform 90ms ease, background 120ms ease;
+    }
+
+    .mock-btn:active {
+      transform: scale(0.96);
+    }
+
+    .phone-screen[data-wallpaper="dark-app"] .mock-btn {
+      background: rgba(255, 255, 255, 0.10);
+      border-color: rgba(255, 255, 255, 0.14);
+      color: #F1F5F9;
+    }
+
+    .mock-counter {
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+      opacity: 0.82;
+    }
+
+    .mock-spacer {
+      flex: 1;
+      border-radius: 16px;
+      border: 1px dashed rgba(100, 116, 139, 0.25);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 20px;
+      font-size: 12px;
+      opacity: 0.72;
+    }
+
+    /* 22dp edge gesture exclusion reference guides */
+    .gesture-guide {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 22px;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 150ms ease;
+      z-index: 15;
+    }
+
+    .gesture-guide.visible {
+      opacity: 1;
+    }
+
+    .gesture-guide.left {
+      left: 0;
+      background: rgba(245, 158, 11, 0.14);
+      border-right: 1px dashed rgba(245, 158, 11, 0.75);
+    }
+
+    .gesture-guide.right {
+      right: 0;
+      background: rgba(245, 158, 11, 0.14);
+      border-left: 1px dashed rgba(245, 158, 11, 0.75);
+    }
+
+    .gesture-guide span {
+      position: absolute;
+      top: 8px;
+      left: 2px;
+      right: 2px;
+      font-size: 9px;
+      font-weight: 700;
+      text-align: center;
+      color: #B45309;
+      background: rgba(255, 255, 255, 0.82);
+      border-radius: 4px;
+      padding: 1px 0;
+    }
+
+    /* Edge snap highlight while dragging ball */
+    .snap-cue {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 16px;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 120ms ease;
+      z-index: 18;
+    }
+
+    .snap-cue.left {
+      left: 0;
+      background: linear-gradient(90deg, rgba(37, 99, 235, 0.32), transparent);
+    }
+
+    .snap-cue.right {
+      right: 0;
+      background: linear-gradient(270deg, rgba(37, 99, 235, 0.32), transparent);
+    }
+
+    .snap-cue.active {
+      opacity: 1;
+    }
+
+    /* Click-through ripple & toast */
+    .click-ripple {
+      position: absolute;
+      width: 28px;
+      height: 28px;
+      margin-left: -14px;
+      margin-top: -14px;
+      border-radius: 999px;
+      border: 2px solid #2563EB;
+      background: rgba(37, 99, 235, 0.18);
+      pointer-events: none;
+      z-index: 25;
+      animation: tapRipple 460ms ease-out forwards;
+    }
+
+    @keyframes tapRipple {
+      0% { transform: scale(0.4); opacity: 0.95; }
+      100% { transform: scale(2.1); opacity: 0; }
+    }
+
+    .phone-toast {
+      position: absolute;
+      left: 50%;
+      bottom: 18px;
+      transform: translateX(-50%) translateY(10px);
+      background: rgba(15, 23, 42, 0.88);
+      color: #F8FAFC;
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 500;
+      white-space: nowrap;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 150ms ease, transform 150ms ease;
+      z-index: 40;
+    }
+
+    .phone-toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    /* ============ THE 3 OVERLAY FORMS ============ */
+    .overlay-layer {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      z-index: 30;
+    }
+
+    .overlay-node {
+      position: absolute;
+      pointer-events: auto;
+      touch-action: none;
+      user-select: none;
+    }
+
+    /* 1. Edge Handle (14dp x 60dp, slim translucent tab, wide chevron only, zero text) */
+    .ov-edge {
+      width: 14px;
+      height: 60px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      padding: 0;
+      backdrop-filter: blur(8px);
+      transition: background 140ms ease, border-color 140ms ease, transform 120ms ease;
+    }
+
+    .ov-edge[data-side="right"] {
+      border-radius: 10px 0 0 10px;
+      border-width: 1px 0 1px 1px;
+      border-style: solid;
+    }
+
+    .ov-edge[data-side="left"] {
+      border-radius: 0 10px 10px 0;
+      border-width: 1px 1px 1px 0;
+      border-style: solid;
+    }
+
+    .ov-edge:active {
+      transform: scale(0.95);
+    }
+
+    .ov-edge-arrow {
+      width: 10px;
+      height: 26px;
+      display: block;
+    }
+
+    .ov-edge-dot {
+      position: absolute;
+      top: 6px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 5px;
+      height: 5px;
+      border-radius: 999px;
+      background: var(--ov-red);
+      box-shadow: 0 0 0 1.5px var(--ov-surface);
+    }
+
+    /* 2. Ball (48dp x 48dp, preserved from current implementation) */
+    .ov-ball {
+      width: 48px;
+      height: 48px;
+      border-radius: 999px;
+      background: var(--ov-surface);
+      border: 2px solid var(--tone-accent, var(--ov-neutral));
+      box-shadow: var(--ov-ball-shadow);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      cursor: grab;
+      position: relative;
+    }
+
+    .ov-ball:active {
+      cursor: grabbing;
+    }
+
+    .ov-ball-mode {
+      font-size: 11px;
+      font-weight: 700;
+      line-height: 1.1;
+      color: var(--ov-text);
+    }
+
+    .ov-ball-status {
+      font-size: 11px;
+      font-weight: 700;
+      line-height: 1.15;
+      color: var(--tone-accent, var(--ov-neutral));
+    }
+
+    .ov-ball-badge {
+      position: absolute;
+      top: -2px;
+      right: -2px;
+      min-width: 16px;
+      max-width: 26px;
+      height: 16px;
+      padding: 0 4px;
+      border-radius: 999px;
+      background: var(--ov-red);
+      color: #FFFFFF;
+      font-size: 9px;
+      font-weight: 700;
+      line-height: 16px;
+      text-align: center;
+      font-variant-numeric: tabular-nums;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+    }
+
+    /* 3. Minimal Panel (260dp wide, single compact action row, optional subtitle) */
+    .ov-panel {
+      width: 260px;
+      border-radius: 18px;
+      padding: 10px;
+      background: var(--ov-surface);
+      border: 1px solid var(--ov-border);
+      box-shadow: var(--ov-shadow);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      animation: panelPop 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
+    }
+
+    @keyframes panelPop {
+      from { transform: scale(0.92); opacity: 0.5; }
+      to { transform: scale(1); opacity: 1; }
+    }
+
+    .ov-panel-head {
+      height: 32px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      cursor: grab;
+      padding-left: 4px;
+    }
+
+    .ov-panel-head:active {
+      cursor: grabbing;
+    }
+
+    .ov-dot-wrap {
+      position: relative;
+      width: 8px;
+      height: 8px;
+      flex-shrink: 0;
+    }
+
+    .ov-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 999px;
+      background: var(--tone-accent, var(--ov-neutral));
+    }
+
+    .ov-dot-pulse {
+      position: absolute;
+      inset: 0;
+      border-radius: 999px;
+      background: var(--tone-accent, var(--ov-neutral));
+      animation: pulseRing 1.8s cubic-bezier(0.2, 0.8, 0.2, 1) infinite;
+    }
+
+    @keyframes pulseRing {
+      0% { transform: scale(0.95); opacity: 0.72; }
+      75% { transform: scale(2.1); opacity: 0; }
+      100% { transform: scale(2.1); opacity: 0; }
+    }
+
+    .ov-panel-title {
+      flex: 1;
+      min-width: 0;
+      font-size: 13.5px;
+      font-weight: 700;
+      color: var(--ov-text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .ov-icon-group {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+
+    .ov-icon-btn {
+      width: 30px;
+      height: 30px;
+      border: none;
+      border-radius: 9px;
+      background: var(--ov-surface-2);
+      color: var(--ov-text-2);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      padding: 0;
+      transition: background 120ms ease, transform 90ms ease;
+    }
+
+    .ov-icon-btn:hover {
+      background: var(--ov-surface-3);
+      color: var(--ov-text);
+    }
+
+    .ov-icon-btn:active {
+      transform: scale(0.92);
+    }
+
+    .ov-panel-sub {
+      background: var(--ov-surface-2);
+      color: var(--ov-text-2);
+      border-radius: 10px;
+      padding: 6px 9px;
+      font-size: 12px;
+      line-height: 1.35;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+
+    .ov-panel-actions {
+      width: 100%;
+      min-width: 0;
+      height: 38px;
+      display: flex;
+      align-items: stretch;
+      gap: 6px;
+    }
+
+    .ov-btn {
+      border: none;
+      border-radius: 10px;
+      font-size: 12px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      cursor: pointer;
+      padding: 0 8px;
+      min-width: 0;
+      transition: opacity 120ms ease, transform 90ms ease, filter 120ms ease;
+      white-space: nowrap;
+    }
+
+    .ov-btn:active:not(:disabled) {
+      transform: scale(0.96);
+    }
+
+    .ov-btn-stop {
+      flex: 1;
+      background: var(--ov-stop-surface);
+      color: var(--ov-stop-text);
+    }
+
+    .ov-btn-stop:disabled {
+      background: var(--ov-stop-disabled-surface);
+      color: var(--ov-stop-disabled-text);
+      cursor: not-allowed;
+    }
+
+    .ov-btn-sec {
+      flex-shrink: 0;
+      background: var(--ov-surface-2);
+      color: var(--ov-text-2);
+      position: relative;
+      padding: 0 9px;
+    }
+
+    .ov-btn-sec:hover {
+      background: var(--ov-surface-3);
+      color: var(--ov-text);
+    }
+
+    .ov-msg-badge {
+      position: absolute;
+      top: -5px;
+      right: -4px;
+      min-width: 15px;
+      height: 15px;
+      padding: 0 4px;
+      border-radius: 999px;
+      background: var(--ov-red);
+      color: #FFFFFF;
+      font-size: 9px;
+      font-weight: 700;
+      line-height: 15px;
+      text-align: center;
+      font-variant-numeric: tabular-nums;
+      box-shadow: 0 0 0 1.5px var(--ov-surface);
+    }
+
+    /* Right Workbench Controls */
+    .panel-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .wb-card {
+      background: var(--wb-card);
+      border: 1px solid var(--wb-border);
+      border-radius: 16px;
+      padding: 16px;
+      box-shadow: var(--wb-shadow);
+    }
+
+    .wb-card-title {
+      margin: 0 0 12px 0;
+      font-size: 14px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .wb-card-sub {
+      font-size: 12px;
+      font-weight: 400;
+      color: var(--wb-text-2);
+    }
+
+    .ctrl-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 12px;
+    }
+
+    .ctrl-group-label {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--wb-text-2);
+      margin-bottom: 6px;
+    }
+
+    .seg-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .seg-btn {
+      border: 1px solid var(--wb-border);
+      background: var(--wb-surface-2);
+      color: var(--wb-text-2);
+      border-radius: 9px;
+      padding: 6px 11px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 120ms ease;
+    }
+
+    .seg-btn:hover {
+      color: var(--wb-text);
+      border-color: var(--wb-primary);
+    }
+
+    .seg-btn.active {
+      background: var(--wb-primary);
+      color: #FFFFFF;
+      border-color: var(--wb-primary);
+    }
+
+    .preset-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
+      gap: 8px;
+    }
+
+    .preset-btn {
+      text-align: left;
+      border: 1px solid var(--wb-border);
+      background: var(--wb-surface-2);
+      color: var(--wb-text);
+      border-radius: 10px;
+      padding: 8px 10px;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      transition: border-color 120ms ease, background 120ms ease;
+    }
+
+    .preset-btn:hover {
+      border-color: var(--wb-primary);
+    }
+
+    .preset-btn.active {
+      border-color: var(--wb-primary);
+      background: var(--wb-primary-soft);
+    }
+
+    .preset-top {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12.5px;
+      font-weight: 700;
+    }
+
+    .preset-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 999px;
+      flex-shrink: 0;
+    }
+
+    .preset-desc {
+      font-size: 11px;
+      color: var(--wb-text-2);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .toggle-row {
+      margin-top: 12px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 14px;
+      font-size: 12.5px;
+      color: var(--wb-text-2);
+    }
+
+    .toggle-row label {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+    }
+
+    /* 1:1 3-Form Comparison Strip */
+    .compare-strip {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 22px;
+      padding: 18px;
+      border-radius: 12px;
+      border: 1px solid var(--wb-border);
+      background: linear-gradient(145deg, rgba(148, 163, 184, 0.14), rgba(59, 130, 246, 0.10));
+    }
+
+    .compare-item {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .compare-caption {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--wb-text-2);
+    }
+
+    .compare-edge-slot {
+      width: 36px;
+      height: 70px;
+      border-radius: 10px;
+      background: linear-gradient(160deg, #8BA8D6, #5676B0);
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      overflow: hidden;
+      position: relative;
+    }
+
+    .compare-edge-slot[data-side="left"] {
+      justify-content: flex-start;
+    }
+
+    /* Static preview overrides inside compare strip */
+    .compare-strip .ov-panel,
+    .compare-strip .ov-ball,
+    .compare-strip .ov-edge {
+      position: relative;
+      animation: none;
+    }
+
+    /* Interaction Log */
+    .log-box {
+      background: var(--wb-log-bg);
+      color: var(--wb-log-text);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11.5px;
+      height: 132px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .log-line {
+      opacity: 0.92;
+      word-break: break-word;
+    }
+
+    .log-time {
+      color: #64748B;
+      margin-right: 6px;
+    }
+
+    .hint-list {
+      margin: 0;
+      padding-left: 18px;
+      font-size: 12px;
+      color: var(--wb-text-2);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+  </style>
+</head>
+<body>
+  <header class="page-header">
+    <div>
+      <h1>Mobile Use 悬浮控件重设计 · 交互预览</h1>
+      <p>极简 3 态模型（贴边半透明宽箭头 ↔ 悬浮球 ↔ 极简悬浮面板）· 与 <code>OverlayPalette.java</code> 同源色板</p>
+    </div>
+    <span class="badge-route">R2 · 精简 3 态</span>
+  </header>
+
+  <main class="workbench">
+    <!-- Left: Interactive 360x740 Phone Frame -->
+    <section class="phone-column">
+      <div class="phone-bezel">
+        <div id="phoneScreen" class="phone-screen overlay-scope" data-theme="light" data-wallpaper="blue-wall">
+          <div class="status-bar">
+            <span>00:04</span>
+            <span>5G · 92%</span>
+          </div>
+
+          <div id="safeViewport" class="safe-viewport">
+            <!-- Mock underlying app UI -->
+            <div id="mockApp" class="mock-app">
+              <div class="mock-app-header">
+                <div>
+                  <div class="mock-title">下层宿主应用（模拟目标屏）</div>
+                  <div class="mock-sub">测试展开面板后点击空白/按钮的自动缩回与透传</div>
+                </div>
+                <span class="mock-counter" id="mockTapCounter">点击 0 次</span>
+              </div>
+
+              <div class="mock-card">
+                <div class="mock-title">透传测试区</div>
+                <div class="mock-sub">展开悬浮面板时点击这里：面板应自动缩回悬浮球，且按钮照常响应。</div>
+                <div class="mock-btn-row">
+                  <button type="button" class="mock-btn" data-mock-action="点赞内容">点赞内容</button>
+                  <button type="button" class="mock-btn" data-mock-action="打开设置">打开设置</button>
+                  <button type="button" class="mock-btn" data-mock-action="刷新列表">刷新列表</button>
+                </div>
+              </div>
+
+              <div class="mock-spacer" data-mock-action="空白背景区域">
+                <div>
+                  <div style="font-weight: 700; margin-bottom: 4px;">交互手势提示</div>
+                  <div>1. 贴边箭头：轻点直接展开面板；上下拖调高度；向内拉出 &gt;44px 变球</div>
+                  <div>2. 悬浮球：轻点展开面板；拖至左右 16px 内松手自动吸边收起</div>
+                  <div>3. 悬浮面板：拖标题栏移动；点屏外自动缩回球</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 22dp edge gesture zone visual guides -->
+            <div id="guideLeft" class="gesture-guide left"><span>22dp</span></div>
+            <div id="guideRight" class="gesture-guide right"><span>22dp</span></div>
+
+            <!-- Edge snap cues -->
+            <div id="snapCueLeft" class="snap-cue left"></div>
+            <div id="snapCueRight" class="snap-cue right"></div>
+
+            <!-- Overlay host -->
+            <div id="overlayLayer" class="overlay-layer"></div>
+          </div>
+
+          <div id="phoneToast" class="phone-toast"></div>
+          <div class="nav-pill-bar"><div class="nav-pill"></div></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Right: Controls, 1:1 Comparison Strip & Log -->
+    <section class="panel-stack">
+      <div class="wb-card">
+        <h2 class="wb-card-title">
+          <span>形态、主题与背景控制</span>
+          <span class="wb-card-sub">1:1 dp 比例（360×740dp 视口）</span>
+        </h2>
+
+        <div class="ctrl-grid">
+          <div>
+            <div class="ctrl-group-label">当前形态（可在手机里直接点/拖切换）</div>
+            <div class="seg-row" id="formControls">
+              <button type="button" class="seg-btn" data-form="edge_handle">贴边把手</button>
+              <button type="button" class="seg-btn" data-form="ball">悬浮球</button>
+              <button type="button" class="seg-btn" data-form="panel">极简面板</button>
+            </div>
+          </div>
+
+          <div>
+            <div class="ctrl-group-label">贴边侧 &amp; 悬浮窗主题</div>
+            <div class="seg-row">
+              <button type="button" class="seg-btn" data-side="right">右侧贴边</button>
+              <button type="button" class="seg-btn" data-side="left">左侧贴边</button>
+              <button type="button" class="seg-btn" data-theme-btn="light">浅色</button>
+              <button type="button" class="seg-btn" data-theme-btn="dark">深色</button>
+            </div>
+          </div>
+
+          <div>
+            <div class="ctrl-group-label">下层背景（检验贴边半透明对比度）</div>
+            <div class="seg-row" id="wallpaperControls">
+              <button type="button" class="seg-btn" data-wall="blue-wall">浅蓝壁纸</button>
+              <button type="button" class="seg-btn" data-wall="light-app">浅色应用</button>
+              <button type="button" class="seg-btn" data-wall="dark-app">深色应用</button>
+            </div>
+          </div>
+
+          <div>
+            <div class="ctrl-group-label">未读消息数（测试角标/红点）</div>
+            <div class="seg-row" id="unreadControls">
+              <button type="button" class="seg-btn" data-unread="0">0 条</button>
+              <button type="button" class="seg-btn" data-unread="2">2 条</button>
+              <button type="button" class="seg-btn" data-unread="120">99+</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="toggle-row">
+          <label>
+            <input type="checkbox" id="toggleGuide" />
+            显示 22dp 系统边缘返回手势参考区
+          </label>
+          <label>
+            <input type="checkbox" id="toggleOutsideCollapse" checked />
+            展开后点击屏幕其他处自动缩回球（<code>FLAG_WATCH_OUTSIDE_TOUCH</code>）
+          </label>
+        </div>
+      </div>
+
+      <div class="wb-card">
+        <h2 class="wb-card-title">
+          <span>状态预设（验证语义色与信息精简度）</span>
+          <span class="wb-card-sub">待命态隐藏副文案行，拒绝重复与键值墙</span>
+        </h2>
+        <div class="preset-grid" id="presetGrid"></div>
+      </div>
+
+      <div class="wb-card">
+        <h2 class="wb-card-title">
+          <span>三态同屏对照（当前主题 × 当前状态）</span>
+          <span class="wb-card-sub">无需来回切换即可横向对比尺寸与密度</span>
+        </h2>
+        <div id="compareStrip" class="compare-strip overlay-scope" data-theme="light"></div>
+      </div>
+
+      <div class="wb-card">
+        <h2 class="wb-card-title">
+          <span>交互事件日志</span>
+          <button type="button" id="clearLogBtn" class="seg-btn" style="padding: 3px 9px; font-size: 11px;">清空</button>
+        </h2>
+        <div id="eventLog" class="log-box"></div>
+        <ul class="hint-list" style="margin-top: 10px;">
+          <li><strong>贴边轻点直达面板</strong>：相比“贴边 → 球 → 面板”两步，轻点 1 下直接露出「停止操作」更利于急停；如想恢复悬浮球，点右上角球图标或将箭头向内拉出即可。</li>
+          <li><strong>零冗余信息</strong>：标题只显示 1 次；正常待命隐藏副文案；完整清理五项/诊断键值留在控制 App 抽屉中。</li>
+        </ul>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    (function () {
+      'use strict';
+
+      var PRESETS = [
+        {
+          id: 'idle',
+          name: '虚拟屏 · 待命',
+          desc: 'neutral · 隐藏副行',
+          tone: 'neutral',
+          modeChar: '虚',
+          shortStatus: '待命',
+          title: '虚拟屏 · 待命',
+          subtitle: null,
+          pulse: false,
+          stopPending: false,
+          backgroundRunning: true
+        },
+        {
+          id: 'acting',
+          name: 'Agent · 正在操作',
+          desc: 'blue · 脉冲 · 含阶段副行',
+          tone: 'blue',
+          modeChar: '虚',
+          shortStatus: '运行',
+          title: 'Agent · 正在操作',
+          subtitle: '阶段：正在操作（采集中）',
+          pulse: true,
+          stopPending: false,
+          backgroundRunning: true
+        },
+        {
+          id: 'active_idle',
+          name: 'Agent · 会话有效',
+          desc: 'green · 当前无操作',
+          tone: 'green',
+          modeChar: '虚',
+          shortStatus: '空闲',
+          title: 'Agent · 会话有效',
+          subtitle: '来源 P1 · claude · 当前无设备操作',
+          pulse: false,
+          stopPending: false,
+          backgroundRunning: true
+        },
+        {
+          id: 'primary_observe',
+          name: '主屏共享 · 正在观察',
+          desc: 'amber · 主屏警戒色',
+          tone: 'amber',
+          modeChar: '主',
+          shortStatus: '运行',
+          title: 'Agent · 正在观察',
+          subtitle: '主屏共享 · 阶段：读取节点树',
+          pulse: true,
+          stopPending: false,
+          backgroundRunning: true
+        },
+        {
+          id: 'stop_pending',
+          name: '停止待同步',
+          desc: 'red · 停止按钮低对比禁用',
+          tone: 'red',
+          modeChar: '虚',
+          shortStatus: '停中',
+          title: '停止待同步',
+          subtitle: '序号 7 · 正在同步服务',
+          pulse: true,
+          stopPending: true,
+          backgroundRunning: true
+        },
+        {
+          id: 'stale',
+          name: '连接中断 · 状态未知',
+          desc: 'red · 失鲜不沿用旧 active',
+          tone: 'red',
+          modeChar: '虚',
+          shortStatus: '断线',
+          title: '连接中断 · 状态未知',
+          subtitle: '连接重试中 · 停止入口仍可用',
+          pulse: false,
+          stopPending: false,
+          backgroundRunning: true
+        },
+        {
+          id: 'blocked',
+          name: '控制不可用',
+          desc: 'red · 明确阻断原因',
+          tone: 'red',
+          modeChar: '虚',
+          shortStatus: '阻塞',
+          title: '控制不可用',
+          subtitle: '原因：通知权限未就绪',
+          pulse: false,
+          stopPending: false,
+          backgroundRunning: true
+        }
+      ];
+
+      var TONE_COLORS = {
+        light: {
+          blue: '#2563EB',
+          green: '#16A34A',
+          amber: '#D97706',
+          red: '#DC2626',
+          neutral: '#64748B',
+          edgeToneBorder: {
+            blue: 'rgba(37, 99, 235, 0.45)',
+            green: 'rgba(22, 163, 74, 0.45)',
+            amber: 'rgba(217, 119, 6, 0.45)',
+            red: 'rgba(220, 38, 38, 0.45)'
+          }
+        },
+        dark: {
+          blue: '#3B82F6',
+          green: '#22C55E',
+          amber: '#F59E0B',
+          red: '#EF4444',
+          neutral: '#64748B',
+          edgeToneBorder: {
+            blue: 'rgba(59, 130, 246, 0.45)',
+            green: 'rgba(34, 197, 94, 0.45)',
+            amber: 'rgba(245, 158, 11, 0.45)',
+            red: 'rgba(239, 68, 68, 0.45)'
+          }
+        }
+      };
+
+      var state = {
+        form: 'edge_handle', // 'edge_handle' | 'ball' | 'panel'
+        side: 'right',       // 'left' | 'right'
+        theme: 'light',      // 'light' | 'dark'
+        wallpaper: 'blue-wall',
+        presetId: 'idle',
+        unread: 2,
+        posX: 300,           // normalized/absolute within 360px safe viewport
+        posY: 140,
+        showGuide: false,
+        autoCollapseOutside: true,
+        mockTapCount: 0
+      };
+
+      var phoneScreen = document.getElementById('phoneScreen');
+      var safeViewport = document.getElementById('safeViewport');
+      var overlayLayer = document.getElementById('overlayLayer');
+      var compareStrip = document.getElementById('compareStrip');
+      var presetGrid = document.getElementById('presetGrid');
+      var eventLog = document.getElementById('eventLog');
+      var mockTapCounter = document.getElementById('mockTapCounter');
+      var phoneToast = document.getElementById('phoneToast');
+      var guideLeft = document.getElementById('guideLeft');
+      var guideRight = document.getElementById('guideRight');
+      var snapCueLeft = document.getElementById('snapCueLeft');
+      var snapCueRight = document.getElementById('snapCueRight');
+      var toastTimer = null;
+
+      function currentPreset() {
+        for (var i = 0; i < PRESETS.length; i++) {
+          if (PRESETS[i].id === state.presetId) return PRESETS[i];
+        }
+        return PRESETS[0];
+      }
+
+      function toneAccent(tone) {
+        return TONE_COLORS[state.theme][tone] || TONE_COLORS[state.theme].neutral;
+      }
+
+      function addLog(message) {
+        var now = new Date();
+        var hh = String(now.getHours()).padStart(2, '0');
+        var mm = String(now.getMinutes()).padStart(2, '0');
+        var ss = String(now.getSeconds()).padStart(2, '0');
+        var line = document.createElement('div');
+        line.className = 'log-line';
+        var timeSpan = document.createElement('span');
+        timeSpan.className = 'log-time';
+        timeSpan.textContent = hh + ':' + mm + ':' + ss;
+        line.appendChild(timeSpan);
+        line.appendChild(document.createTextNode(message));
+        eventLog.insertBefore(line, eventLog.firstChild);
+        while (eventLog.children.length > 40) {
+          eventLog.removeChild(eventLog.lastChild);
+        }
+      }
+
+      function showToast(text) {
+        phoneToast.textContent = text;
+        phoneToast.classList.add('show');
+        if (toastTimer) clearTimeout(toastTimer);
+        toastTimer = setTimeout(function () {
+          phoneToast.classList.remove('show');
+        }, 1450);
+      }
+
+      function svgArrow(direction, color) {
+        var d = direction === 'left'
+          ? 'M7.2 4.5 L2.8 13 L7.2 21.5'
+          : 'M2.8 4.5 L7.2 13 L2.8 21.5';
+        return '<svg class="ov-edge-arrow" viewBox="0 0 10 26" fill="none" xmlns="http://www.w3.org/2000/svg">'
+          + '<path d="' + d + '" stroke="' + color + '" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>'
+          + '</svg>';
+      }
+
+      function svgBallIcon() {
+        return '<svg width="16" height="16" viewBox="0 0 16 16" fill="none">'
+          + '<circle cx="8" cy="8" r="5.2" stroke="currentColor" stroke-width="1.6"/>'
+          + '<circle cx="8" cy="8" r="1.8" fill="currentColor"/>'
+          + '</svg>';
+      }
+
+      function svgDockIcon(side) {
+        if (side === 'left') {
+          return '<svg width="16" height="16" viewBox="0 0 16 16" fill="none">'
+            + '<path d="M3 3V13" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>'
+            + '<path d="M10.5 4.5L6.5 8L10.5 11.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>'
+            + '</svg>';
+        }
+        return '<svg width="16" height="16" viewBox="0 0 16 16" fill="none">'
+          + '<path d="M13 3V13" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>'
+          + '<path d="M5.5 4.5L9.5 8L5.5 11.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>'
+          + '</svg>';
+      }
+
+      function svgStopIcon() {
+        return '<svg width="13" height="13" viewBox="0 0 14 14" fill="none">'
+          + '<rect x="2.5" y="2.5" width="9" height="9" rx="2.2" fill="currentColor"/>'
+          + '</svg>';
+      }
+
+      function svgMailIcon() {
+        return '<svg width="14" height="14" viewBox="0 0 16 16" fill="none">'
+          + '<rect x="2" y="3.5" width="12" height="9" rx="2" stroke="currentColor" stroke-width="1.4"/>'
+          + '<path d="M2.8 4.8L8 8.6L13.2 4.8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>'
+          + '</svg>';
+      }
+
+      function svgAppIcon() {
+        return '<svg width="14" height="14" viewBox="0 0 16 16" fill="none">'
+          + '<rect x="2.5" y="2.5" width="11" height="11" rx="2.6" stroke="currentColor" stroke-width="1.4"/>'
+          + '<path d="M6.2 6.2H10.2V10.2M10 6.4L5.6 10.8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>'
+          + '</svg>';
+      }
+
+      function buildEdgeElement(preset, side) {
+        var el = document.createElement('div');
+        el.className = 'ov-edge';
+        el.setAttribute('data-side', side);
+        var isNeutral = preset.tone === 'neutral';
+        var accent = toneAccent(preset.tone);
+        if (isNeutral) {
+          el.style.background = 'var(--ov-edge-neutral-bg)';
+          el.style.borderColor = 'var(--ov-edge-neutral-border)';
+        } else {
+          el.style.background = 'var(--ov-edge-tone-bg)';
+          el.style.borderColor = TONE_COLORS[state.theme].edgeToneBorder[preset.tone];
+        }
+        var arrowColor = isNeutral
+          ? (state.theme === 'light' ? 'rgba(15, 23, 42, 0.72)' : 'rgba(241, 245, 249, 0.78)')
+          : accent;
+        var dir = side === 'right' ? 'left' : 'right';
+        var html = svgArrow(dir, arrowColor);
+        if (state.unread > 0) {
+          html += '<span class="ov-edge-dot" aria-label="有未读消息"></span>';
+        }
+        el.innerHTML = html;
+        return el;
+      }
+
+      function buildBallElement(preset) {
+        var el = document.createElement('div');
+        el.className = 'ov-ball';
+        el.style.setProperty('--tone-accent', toneAccent(preset.tone));
+        var html = '<span class="ov-ball-mode">' + preset.modeChar + '</span>'
+          + '<span class="ov-ball-status">' + preset.shortStatus + '</span>';
+        if (state.unread > 0) {
+          var badgeText = state.unread > 99 ? '99+' : String(state.unread);
+          html += '<span class="ov-ball-badge">' + badgeText + '</span>';
+        }
+        el.innerHTML = html;
+        return el;
+      }
+
+      function buildPanelElement(preset, side, interactive) {
+        var el = document.createElement('div');
+        el.className = 'ov-panel';
+        el.style.setProperty('--tone-accent', toneAccent(preset.tone));
+
+        var head = document.createElement('div');
+        head.className = 'ov-panel-head';
+        var dotWrap = '<div class="ov-dot-wrap">'
+          + (preset.pulse ? '<span class="ov-dot-pulse"></span>' : '')
+          + '<div class="ov-dot"></div>'
+          + '</div>';
+        var titleSpan = document.createElement('span');
+        titleSpan.className = 'ov-panel-title';
+        titleSpan.textContent = preset.title;
+
+        var iconGroup = document.createElement('div');
+        iconGroup.className = 'ov-icon-group';
+
+        var toBallBtn = document.createElement('button');
+        toBallBtn.type = 'button';
+        toBallBtn.className = 'ov-icon-btn';
+        toBallBtn.title = '缩为悬浮球';
+        toBallBtn.setAttribute('aria-label', '缩为悬浮球');
+        toBallBtn.innerHTML = svgBallIcon();
+
+        var toEdgeBtn = document.createElement('button');
+        toEdgeBtn.type = 'button';
+        toEdgeBtn.className = 'ov-icon-btn';
+        toEdgeBtn.title = '贴边收起';
+        toEdgeBtn.setAttribute('aria-label', '贴边收起');
+        toEdgeBtn.innerHTML = svgDockIcon(side);
+
+        if (interactive) {
+          toBallBtn.addEventListener('pointerdown', function (e) { e.stopPropagation(); });
+          toEdgeBtn.addEventListener('pointerdown', function (e) { e.stopPropagation(); });
+          toBallBtn.addEventListener('click', function (e) {
+            e.stopPropagation();
+            switchForm('ball', '点击缩为悬浮球');
+          });
+          toEdgeBtn.addEventListener('click', function (e) {
+            e.stopPropagation();
+            var rect = el.getBoundingClientRect();
+            var hostRect = safeViewport.getBoundingClientRect();
+            var centerX = rect.left - hostRect.left + rect.width / 2;
+            state.side = centerX >= hostRect.width / 2 ? 'right' : 'left';
+            switchForm('edge_handle', '点击贴边收起（' + (state.side === 'right' ? '右侧' : '左侧') + '）');
+          });
+        }
+
+        iconGroup.appendChild(toBallBtn);
+        iconGroup.appendChild(toEdgeBtn);
+        head.innerHTML = dotWrap;
+        head.appendChild(titleSpan);
+        head.appendChild(iconGroup);
+        el.appendChild(head);
+
+        if (preset.subtitle) {
+          var sub = document.createElement('div');
+          sub.className = 'ov-panel-sub';
+          sub.textContent = preset.subtitle;
+          el.appendChild(sub);
+        }
+
+        var actions = document.createElement('div');
+        actions.className = 'ov-panel-actions';
+
+        var stopBtn = document.createElement('button');
+        stopBtn.type = 'button';
+        stopBtn.className = 'ov-btn ov-btn-stop';
+        stopBtn.disabled = preset.stopPending || !preset.backgroundRunning;
+        stopBtn.innerHTML = svgStopIcon() + '<span>' + (preset.stopPending ? '停止中' : '停止操作') + '</span>';
+
+        var msgBtn = document.createElement('button');
+        msgBtn.type = 'button';
+        msgBtn.className = 'ov-btn ov-btn-sec';
+        msgBtn.setAttribute('aria-label', '消息中心');
+        var badgeHtml = state.unread > 0
+          ? '<span class="ov-msg-badge">' + (state.unread > 99 ? '99+' : String(state.unread)) + '</span>'
+          : '';
+        msgBtn.innerHTML = svgMailIcon() + '<span>消息</span>' + badgeHtml;
+
+        var appBtn = document.createElement('button');
+        appBtn.type = 'button';
+        appBtn.className = 'ov-btn ov-btn-sec';
+        appBtn.setAttribute('aria-label', '打开控制 App');
+        appBtn.innerHTML = svgAppIcon() + '<span>控制</span>';
+
+        if (interactive) {
+          stopBtn.addEventListener('click', function (e) {
+            e.stopPropagation();
+            if (stopBtn.disabled) return;
+            state.presetId = 'stop_pending';
+            addLog('点击「停止操作」→ 进入停止待同步（禁用防连点）');
+            showToast('已请求停止操作');
+            renderAll();
+          });
+          msgBtn.addEventListener('click', function (e) {
+            e.stopPropagation();
+            addLog('点击「消息」→ 打开控制 App 消息中心（/messages）');
+            showToast('打开消息中心');
+          });
+          appBtn.addEventListener('click', function (e) {
+            e.stopPropagation();
+            addLog('点击「控制」→ 打开控制 App 主界面');
+            showToast('打开控制 App');
+          });
+        }
+
+        actions.appendChild(stopBtn);
+        actions.appendChild(msgBtn);
+        actions.appendChild(appBtn);
+        el.appendChild(actions);
+
+        return el;
+      }
+
+      function formDimensions(form, preset) {
+        if (form === 'edge_handle') return { w: 14, h: 60 };
+        if (form === 'ball') return { w: 48, h: 48 };
+        var h = preset.subtitle ? 126 : 92;
+        return { w: 260, h: h };
+      }
+
+      function computeAnchoredXY(form, preset) {
+        var vw = 360;
+        var vh = 692; // 740 - 28 - 20
+        var dim = formDimensions(form, preset);
+        var x = state.posX;
+        var y = state.posY;
+        if (form === 'edge_handle') {
+          x = state.side === 'right' ? vw - dim.w : 0;
+        } else if (form === 'panel') {
+          var margin = 12;
+          if (state.side === 'right') {
+            x = Math.min(x, vw - dim.w - margin);
+            if (x > vw - dim.w - margin * 2) x = vw - dim.w - margin;
+          } else {
+            x = Math.max(margin, x);
+          }
+          x = Math.max(margin, Math.min(vw - dim.w - margin, x));
+        } else {
+          x = Math.max(4, Math.min(vw - dim.w - 4, x));
+        }
+        y = Math.max(8, Math.min(vh - dim.h - 8, y));
+        return { x: Math.round(x), y: Math.round(y), w: dim.w, h: dim.h };
+      }
+
+      function switchForm(nextForm, reason) {
+        var preset = currentPreset();
+        var vw = 360;
+        if (nextForm === 'panel') {
+          // Anchor panel cleanly near current side
+          state.posX = state.side === 'right' ? (vw - 260 - 12) : 12;
+        } else if (nextForm === 'ball' && state.form === 'edge_handle') {
+          state.posX = state.side === 'right' ? (vw - 48 - 16) : 16;
+        } else if (nextForm === 'ball' && state.form === 'panel') {
+          state.posX = state.side === 'right' ? (vw - 48 - 12) : 12;
+        }
+        state.form = nextForm;
+        if (reason) addLog(reason);
+        renderAll();
+      }
+
+      function attachDrag(node, dragTarget, form) {
+        var startX = 0;
+        var startY = 0;
+        var originX = 0;
+        var originY = 0;
+        var dragging = false;
+        var pointerId = null;
+        var vw = 360;
+        var vh = 692;
+
+        dragTarget.addEventListener('pointerdown', function (e) {
+          if (e.button !== 0) return;
+          if (e.target.closest('button')) return;
+          pointerId = e.pointerId;
+          dragTarget.setPointerCapture(pointerId);
+          startX = e.clientX;
+          startY = e.clientY;
+          originX = parseFloat(node.style.left) || 0;
+          originY = parseFloat(node.style.top) || 0;
+          dragging = false;
+        });
+
+        dragTarget.addEventListener('pointermove', function (e) {
+          if (pointerId === null || e.pointerId !== pointerId) return;
+          var dx = e.clientX - startX;
+          var dy = e.clientY - startY;
+          if (!dragging && (Math.abs(dx) > 6 || Math.abs(dy) > 6)) {
+            dragging = true;
+          }
+          if (!dragging) return;
+
+          var rect = node.getBoundingClientRect();
+          var w = rect.width;
+          var h = rect.height;
+
+          var nextX = originX + dx;
+          var nextY = Math.max(8, Math.min(vh - h - 8, originY + dy));
+
+          if (form === 'edge_handle') {
+            // Allow visual horizontal pull preview up to 54px inward, keep vertical free
+            var pullDelta = state.side === 'right'
+              ? Math.max(-56, Math.min(0, dx))
+              : Math.max(0, Math.min(56, dx));
+            nextX = originX + pullDelta;
+            node.style.left = Math.round(nextX) + 'px';
+            node.style.top = Math.round(nextY) + 'px';
+            return;
+          }
+
+          nextX = Math.max(0, Math.min(vw - w, nextX));
+          node.style.left = Math.round(nextX) + 'px';
+          node.style.top = Math.round(nextY) + 'px';
+
+          if (form === 'ball') {
+            snapCueLeft.classList.toggle('active', nextX <= 16);
+            snapCueRight.classList.toggle('active', nextX + w >= vw - 16);
+          }
+        });
+
+        function finishPointer(e, cancelled) {
+          if (pointerId === null || e.pointerId !== pointerId) return;
+          try { dragTarget.releasePointerCapture(pointerId); } catch (_) {}
+          pointerId = null;
+          snapCueLeft.classList.remove('active');
+          snapCueRight.classList.remove('active');
+
+          if (cancelled) {
+            renderOverlay();
+            return;
+          }
+
+          if (!dragging) {
+            if (form === 'edge_handle') {
+              switchForm('panel', '轻点贴边把手 → 1 步直达极简面板');
+            } else if (form === 'ball') {
+              state.side = (originX + 24) >= vw / 2 ? 'right' : 'left';
+              switchForm('panel', '轻点悬浮球 → 展开极简面板');
+            }
+            return;
+          }
+
+          var currentX = parseFloat(node.style.left) || 0;
+          var currentY = parseFloat(node.style.top) || 0;
+          var w = node.getBoundingClientRect().width;
+          state.posY = Math.round(currentY);
+
+          if (form === 'edge_handle') {
+            var pulledInward = state.side === 'right'
+              ? (originX - currentX > 44)
+              : (currentX - originX > 44);
+            if (pulledInward) {
+              state.posX = state.side === 'right' ? vw - 48 - 20 : 20;
+              switchForm('ball', '向内拉出贴边把手（>44px）→ 恢复悬浮球');
+            } else {
+              state.posX = state.side === 'right' ? vw - 14 : 0;
+              addLog('沿边拖动调整贴边把手高度（y=' + state.posY + '）');
+              renderOverlay();
+            }
+            return;
+          }
+
+          if (form === 'ball') {
+            if (currentX <= 16) {
+              state.side = 'left';
+              switchForm('edge_handle', '悬浮球贴近左边松手 → 自动收起为左侧箭头');
+              return;
+            }
+            if (currentX + w >= vw - 16) {
+              state.side = 'right';
+              switchForm('edge_handle', '悬浮球贴近右边松手 → 自动收起为右侧箭头');
+              return;
+            }
+            state.posX = Math.round(currentX);
+            state.side = (currentX + w / 2) >= vw / 2 ? 'right' : 'left';
+            addLog('拖动悬浮球至 (' + state.posX + ', ' + state.posY + ')');
+            renderOverlay();
+            return;
+          }
+
+          if (form === 'panel') {
+            state.posX = Math.round(currentX);
+            state.side = (currentX + w / 2) >= vw / 2 ? 'right' : 'left';
+            addLog('拖动悬浮面板至 (' + state.posX + ', ' + state.posY + ')');
+            renderOverlay();
+          }
+        }
+
+        dragTarget.addEventListener('pointerup', function (e) { finishPointer(e, false); });
+        dragTarget.addEventListener('pointercancel', function (e) { finishPointer(e, true); });
+      }
+
+      function renderOverlay() {
+        var preset = currentPreset();
+        overlayLayer.innerHTML = '';
+        var pos = computeAnchoredXY(state.form, preset);
+
+        var node;
+        if (state.form === 'edge_handle') {
+          node = buildEdgeElement(preset, state.side);
+          attachDrag(node, node, 'edge_handle');
+        } else if (state.form === 'ball') {
+          node = buildBallElement(preset);
+          attachDrag(node, node, 'ball');
+        } else {
+          node = buildPanelElement(preset, state.side, true);
+          attachDrag(node, node.querySelector('.ov-panel-head'), 'panel');
+        }
+
+        node.classList.add('overlay-node');
+        node.style.left = pos.x + 'px';
+        node.style.top = pos.y + 'px';
+        overlayLayer.appendChild(node);
+      }
+
+      function renderCompareStrip() {
+        var preset = currentPreset();
+        compareStrip.setAttribute('data-theme', state.theme);
+        compareStrip.innerHTML = '';
+
+        // 1. Edge handle item
+        var edgeItem = document.createElement('div');
+        edgeItem.className = 'compare-item';
+        var edgeSlot = document.createElement('div');
+        edgeSlot.className = 'compare-edge-slot';
+        edgeSlot.setAttribute('data-side', state.side);
+        edgeSlot.appendChild(buildEdgeElement(preset, state.side));
+        var edgeCap = document.createElement('span');
+        edgeCap.className = 'compare-caption';
+        edgeCap.textContent = '贴边把手（14×60dp）';
+        edgeItem.appendChild(edgeSlot);
+        edgeItem.appendChild(edgeCap);
+
+        // 2. Ball item
+        var ballItem = document.createElement('div');
+        ballItem.className = 'compare-item';
+        ballItem.appendChild(buildBallElement(preset));
+        var ballCap = document.createElement('span');
+        ballCap.className = 'compare-caption';
+        ballCap.textContent = '悬浮球（48×48dp）';
+        ballItem.appendChild(ballCap);
+
+        // 3. Panel item
+        var panelItem = document.createElement('div');
+        panelItem.className = 'compare-item';
+        panelItem.appendChild(buildPanelElement(preset, state.side, false));
+        var panelCap = document.createElement('span');
+        panelCap.className = 'compare-caption';
+        panelCap.textContent = preset.subtitle ? '极简面板（含动态副行）' : '极简面板（待命零冗余）';
+        panelItem.appendChild(panelCap);
+
+        compareStrip.appendChild(edgeItem);
+        compareStrip.appendChild(ballItem);
+        compareStrip.appendChild(panelItem);
+      }
+
+      function renderPresets() {
+        presetGrid.innerHTML = '';
+        for (var i = 0; i < PRESETS.length; i++) {
+          (function (p) {
+            var btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'preset-btn' + (p.id === state.presetId ? ' active' : '');
+            btn.innerHTML = '<div class="preset-top">'
+              + '<span class="preset-dot" style="background:' + toneAccent(p.tone) + '"></span>'
+              + '<span>' + p.name + '</span>'
+              + '</div>'
+              + '<div class="preset-desc">' + p.desc + '</div>';
+            btn.addEventListener('click', function () {
+              state.presetId = p.id;
+              addLog('切换状态预设：' + p.name);
+              renderAll();
+            });
+            presetGrid.appendChild(btn);
+          })(PRESETS[i]);
+        }
+      }
+
+      function syncButtons() {
+        phoneScreen.setAttribute('data-theme', state.theme);
+        phoneScreen.setAttribute('data-wallpaper', state.wallpaper);
+        guideLeft.classList.toggle('visible', state.showGuide);
+        guideRight.classList.toggle('visible', state.showGuide);
+
+        document.querySelectorAll('[data-form]').forEach(function (btn) {
+          btn.classList.toggle('active', btn.getAttribute('data-form') === state.form);
+        });
+        document.querySelectorAll('[data-side]').forEach(function (btn) {
+          btn.classList.toggle('active', btn.getAttribute('data-side') === state.side);
+        });
+        document.querySelectorAll('[data-theme-btn]').forEach(function (btn) {
+          btn.classList.toggle('active', btn.getAttribute('data-theme-btn') === state.theme);
+        });
+        document.querySelectorAll('[data-wall]').forEach(function (btn) {
+          btn.classList.toggle('active', btn.getAttribute('data-wall') === state.wallpaper);
+        });
+        document.querySelectorAll('[data-unread]').forEach(function (btn) {
+          btn.classList.toggle('active', Number(btn.getAttribute('data-unread')) === state.unread);
+        });
+      }
+
+      function renderAll() {
+        syncButtons();
+        renderPresets();
+        renderOverlay();
+        renderCompareStrip();
+      }
+
+      // Mock App click & outside-touch simulation (FLAG_NOT_FOCUSABLE | FLAG_WATCH_OUTSIDE_TOUCH)
+      document.getElementById('mockApp').addEventListener('click', function (e) {
+        var hostRect = safeViewport.getBoundingClientRect();
+        var ripple = document.createElement('div');
+        ripple.className = 'click-ripple';
+        ripple.style.left = (e.clientX - hostRect.left) + 'px';
+        ripple.style.top = (e.clientY - hostRect.top) + 'px';
+        safeViewport.appendChild(ripple);
+        setTimeout(function () {
+          if (ripple.parentNode) ripple.parentNode.removeChild(ripple);
+        }, 480);
+
+        var actionEl = e.target.closest('[data-mock-action]');
+        var actionName = actionEl ? actionEl.getAttribute('data-mock-action') : '应用区域';
+        state.mockTapCount += 1;
+        mockTapCounter.textContent = '点击 ' + state.mockTapCount + ' 次';
+
+        if (state.form === 'panel' && state.autoCollapseOutside) {
+          switchForm('ball', '点击外部「' + actionName + '」→ 透传点击 + 面板自动缩回悬浮球');
+          showToast('已点击「' + actionName + '」，面板已缩回球');
+        } else {
+          addLog('点击下层应用「' + actionName + '」（无焦点抢占）');
+          showToast('下层应用响应：' + actionName);
+        }
+      });
+
+      // Workbench controls wiring
+      document.querySelectorAll('[data-form]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          switchForm(btn.getAttribute('data-form'), '工作台切换形态：' + btn.textContent);
+        });
+      });
+
+      document.querySelectorAll('[data-side]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          state.side = btn.getAttribute('data-side');
+          state.posX = state.side === 'right' ? 300 : 12;
+          addLog('切换停靠侧：' + btn.textContent);
+          renderAll();
+        });
+      });
+
+      document.querySelectorAll('[data-theme-btn]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          state.theme = btn.getAttribute('data-theme-btn');
+          addLog('切换悬浮窗主题：' + btn.textContent);
+          renderAll();
+        });
+      });
+
+      document.querySelectorAll('[data-wall]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          state.wallpaper = btn.getAttribute('data-wall');
+          addLog('切换模拟背景：' + btn.textContent);
+          renderAll();
+        });
+      });
+
+      document.querySelectorAll('[data-unread]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          state.unread = Number(btn.getAttribute('data-unread'));
+          addLog('调整未读消息数：' + state.unread);
+          renderAll();
+        });
+      });
+
+      document.getElementById('toggleGuide').addEventListener('change', function (e) {
+        state.showGuide = e.target.checked;
+        syncButtons();
+      });
+
+      document.getElementById('toggleOutsideCollapse').addEventListener('change', function (e) {
+        state.autoCollapseOutside = e.target.checked;
+        addLog('外部点击自动缩回球：' + (state.autoCollapseOutside ? '开启' : '关闭'));
+      });
+
+      document.getElementById('clearLogBtn').addEventListener('click', function () {
+        eventLog.innerHTML = '';
+      });
+
+      addLog('预览就绪：点击/拖动左侧手机内控件体验交互');
+      renderAll();
+    })();
+  </script>
+</body>
+</html>

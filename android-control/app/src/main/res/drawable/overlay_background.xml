@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 状态条/展开窗兜底形状：20dp 圆角中性卡片；运行期用 OverlayPalette 的 surface/border 覆盖。 -->
+<!-- 面板兜底形状；运行期用 OverlayPalette 的 surface/border 覆盖。 -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
     android:shape="rectangle">
-    <solid android:color="@color/overlay_surface" />
+    <solid android:color="@color/overlay_panel_surface" />
     <stroke
         android:width="1dp"
         android:color="@color/overlay_border" />
-    <corners android:radius="20dp" />
+    <corners android:radius="18dp" />
 </shape>

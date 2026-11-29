@@ -1,5 +1,6 @@
 package com.mobileuse.vnext;
 
+import android.animation.ValueAnimator;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
@@ -9,11 +10,13 @@ import android.graphics.Insets;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.LayerDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.hardware.display.DisplayManager;
 import android.provider.Settings;
 import android.text.SpannableString;
 import android.text.Spanned;
+import android.text.TextUtils;
 import android.text.style.ForegroundColorSpan;
 import android.view.Display;
 import android.view.Gravity;
@@ -24,24 +27,17 @@ import android.view.ViewConfiguration;
 import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.view.WindowMetrics;
+import android.view.animation.LinearInterpolator;
+import android.view.animation.PathInterpolator;
 import android.widget.Button;
+import android.widget.ImageView;
 import android.widget.TextView;
 import java.util.Collections;
-import java.util.Locale;
 
-/**
- * 主线程拥有的四态主屏入口；只渲染服务快照，所有停止仍调用同一个服务回调。
- * 偏好仅含 UI 形态/边缘/归一化位置，绝不保存会话或主屏共享授权。
- * MainActivity 的完整界面处于 started 时仅临时隐藏窗口，不改变这些 UI 偏好。
- *
- * <p>视觉层：所有背景/描边/文字/按钮色只来自 {@link OverlayPalette#of(boolean, String, boolean)}
- * 的 {@link OverlayPalette.Colors}，色调来自 {@link ControlTone#tone(ControlState)}，深浅色来自
- * {@link ThemePreference#isDark(Context, Configuration)}；XML 形状只作首帧兜底。主题/旋转变化只
- * 重刷 drawable 与文字色，不重建窗口，因此不会丢失用户位置或形态。
- */
+/** 主屏悬浮入口由主线程持有，只渲染服务快照并调用服务提供的停止回调。 */
 final class StatusOverlay implements AutoCloseable {
-    private enum Form { ball, edge_handle, bar, window }
-    /** 按钮按下涟漪只叠加透明度遮罩，不含任何语义色。 */
+    private enum Form { ball, edge_handle, panel }
+
     private static final int PRESSED_RIPPLE_ALPHA = 0x1F000000;
     private final Context context;
     private final WindowManager windows;
@@ -57,15 +53,19 @@ final class StatusOverlay implements AutoCloseable {
     private Configuration configuration;
     private boolean temporarilyHidden;
     private String issue;
+    private View dragHandle;
     private float downX, downY;
     private int initialX, initialY;
     private boolean dragging;
-    // 只在主题/色调/停止态变化时重建 drawable；每秒发布快照只更新文字，不触发重排。
-    private boolean chromeReady;
+    private ValueAnimator pulseAnimator;
+    private Form chromeForm;
+    private boolean chromeRight;
     private boolean chromeDark;
-    private String chromeTone = OverlayPalette.TONE_NEUTRAL;
+    private int chromeDensityDpi;
+    private String chromeTone;
     private boolean chromeStopPending;
     private boolean chromeStopEnabled;
+    private OverlayPalette.Colors chromeColors;
 
     StatusOverlay(Context service, Runnable stop) {
         Display display = service.getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY);
@@ -73,96 +73,110 @@ final class StatusOverlay implements AutoCloseable {
                 .createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null);
         windows = context.getSystemService(WindowManager.class);
         preferences = service.getSharedPreferences("overlay_ui", Context.MODE_PRIVATE);
-        form = Form.valueOf(preferences.getString("form", "ball"));
+        form = Form.valueOf(OverlayLogic.parseForm(preferences.getString("form", "ball")));
         right = preferences.getBoolean("right", true);
         positionX = preferences.getFloat("x", 1f);
         positionY = preferences.getFloat("y", .15f);
         this.stop = stop;
     }
 
-    /** 每拍复查授权，恢复用户最近形态；新建窗口在添加前即应用临时隐藏，避免前台闪现。 */
     void refreshPermission() {
         if (!Settings.canDrawOverlays(context)) {
             close();
             issue = "悬浮窗未授权；请允许显示在其他应用上层。通知栏仍可停止。";
         } else if (root == null) {
-            attach();
+            attach(null, 0, 0);
         }
     }
 
-    private boolean compact() {
-        return form == Form.ball || form == Form.edge_handle;
-    }
-
-    private void attach() {
+    private void attach(Form previous, int previousY, int releaseX) {
+        resetDrag();
         int layout = form == Form.ball ? R.layout.overlay_ball
                 : form == Form.edge_handle ? R.layout.overlay_edge_handle : R.layout.overlay_status;
         View view = LayoutInflater.from(context).inflate(layout, null);
-        // 真正缩小 WM 窗口及触摸矩形；NOT_FOCUSABLE 保留用户应用/输入法焦点。
-        placement = new WindowManager.LayoutParams(width(), compact() ? dp(48)
-                : WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
+        Rect bounds = availableBounds();
+        int flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
+        if (form == Form.panel) {
+            flags |= WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH;
+        }
+        placement = new WindowManager.LayoutParams(width(bounds), windowHeight(bounds),
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, flags, PixelFormat.TRANSLUCENT);
         placement.gravity = Gravity.TOP | Gravity.LEFT;
         placement.setTitle("MobileUseStatusOverlay:" + form.name());
         placement.setFitInsetsTypes(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-        if (compact()) {
-            // 只申请小窗口自身的手势区域；小米 GestureStub 仍保留最外侧返回区。
-            view.setSystemGestureExclusionRects(Collections.singletonList(new Rect(0, 0, width(), dp(48))));
-            view.setOnClickListener(handle -> change(Form.bar));
-            view.setOnTouchListener(this::drag);
-            if (form == Form.edge_handle) {
-                TextView label = view.findViewById(R.id.overlay_compact_text);
-                label.setMaxLines(2);
-                label.setTextSize(10);
-                // 本机返回触摸条宽约 22dp；40dp 把手将箭头/抓取区留在内侧，
-                // 不扩大透明触摸区，也不禁用用户整条屏边的返回手势。
-                label.setPadding(right ? 0 : dp(18), 0, right ? dp(18) : 0, 0);
-            }
+        if (form == Form.panel) {
+            bindPanel(view);
         } else {
-            View title = view.findViewById(R.id.overlay_title);
-            title.setOnClickListener(handle -> change(form == Form.bar ? Form.window : Form.bar));
-            title.setOnTouchListener(this::drag);
-            view.findViewById(R.id.overlay_details).setVisibility(form == Form.window ? View.VISIBLE : View.GONE);
-            ((TextView) view.findViewById(R.id.overlay_progress)).setLines(1);
-            ((TextView) view.findViewById(R.id.overlay_detail_text)).setLines(8);
-            view.findViewById(R.id.overlay_stop).setOnClickListener(button -> stop.run());
-            view.findViewById(R.id.overlay_ball).setOnClickListener(button -> change(Form.ball));
-            view.findViewById(R.id.overlay_edge).setOnClickListener(button -> {
-                right = placement.x + placement.width / 2 >= availableBounds().width() / 2;
-                change(Form.edge_handle);
+            setGestureExclusion(view);
+            view.setOnClickListener(handle -> {
+                if (root == view && !temporarilyHidden) change(Form.panel);
             });
-            view.findViewById(R.id.overlay_messages).setOnClickListener(button -> PrimaryDisplayUi.open(context,
-                    PrimaryDisplayUi.controlIntent(context).setAction(MainActivity.ACTION_OPEN_MESSAGE_CENTER)));
-            view.findViewById(R.id.overlay_open).setOnClickListener(button -> PrimaryDisplayUi.open(context,
-                    PrimaryDisplayUi.controlIntent(context)));
+            view.setOnTouchListener(this::drag);
         }
-        // 添加窗口前先按当前调色板着色，避免首帧闪历史蓝/白底。
-        applyChrome(view, true);
+
+        if (form == Form.panel) renderContents(view);
+        int height = measureHeight(view, bounds);
+        if (previous == null) {
+            restorePosition(bounds, height);
+            if (form == Form.panel) right = sideForPosition(bounds);
+        } else {
+            placeTransition(previous, previousY, releaseX, bounds, height);
+            rememberPosition(bounds, height);
+        }
+        chromeForm = null;
+        applyChrome(view);
+        if (form != Form.panel) renderContents(view);
+
         try {
             view.setVisibility(temporarilyHidden ? View.GONE : View.VISIBLE);
             windows.addView(view, placement);
             root = view;
             issue = null;
-            if (state != null) render(state);
-            // GONE 时高度为 0，不能在此计算位置；恢复显示后由 setTemporarilyHidden 重新布局。
-            view.post(() -> {
-                if (root == view && !temporarilyHidden) {
-                    reposition();
-                }
-            });
+            updatePulse();
+            // 校正实际高度与预测量的差异，保留展开时已经写入的横向锚点。
+            view.post(() -> clampPanelHeight(view));
         } catch (SecurityException | WindowManager.BadTokenException error) {
             issue = "系统未允许显示悬浮窗；请检查悬浮权限及小米后台弹出界面设置。通知栏仍可停止。";
         } catch (RuntimeException error) {
             if (!isInputChannelInitializationFailure(error)) {
                 throw error;
             }
-            // WindowManagerGlobal 已在 setView 失败时回滚本次 addView；这是本机观察到的
-            // 瞬态 InputChannel 初始化失败。保留服务、通知 STOP 与心跳，下一拍刷新会自然重建窗口。
+            // WindowManagerGlobal 已回滚失败的 addView，下一拍刷新会重新尝试。
             issue = "系统窗口输入通道暂未就绪；通知栏仍可停止，将继续刷新悬浮窗。";
         }
     }
 
-    /** 只放过本机已观察到的瞬态输入通道初始化失败，其他运行时异常仍由服务暴露并处理。 */
+    private void bindPanel(View view) {
+        view.setOnTouchListener((panel, event) -> {
+            if (event.getActionMasked() == MotionEvent.ACTION_OUTSIDE
+                    && root == view && !temporarilyHidden && !dragging && form == Form.panel) {
+                change(Form.ball);
+            }
+            // WindowManager 仍会将实际触摸派发给下层应用。这里只处理外部点击通知。
+            return false;
+        });
+        view.addOnLayoutChangeListener((panel, left, top, right, bottom,
+                oldLeft, oldTop, oldRight, oldBottom) -> {
+            if (bottom - top != oldBottom - oldTop) clampPanelHeight(panel);
+        });
+        // 子按钮先接收触摸。标题、状态点和顶栏的留白都由顶栏处理拖动。
+        view.findViewById(R.id.overlay_header).setOnTouchListener(this::drag);
+        view.findViewById(R.id.overlay_ball).setOnClickListener(button -> change(Form.ball));
+        view.findViewById(R.id.overlay_edge).setOnClickListener(button -> change(Form.edge_handle));
+        Button stopButton = view.findViewById(R.id.overlay_stop);
+        Button messages = view.findViewById(R.id.overlay_messages);
+        Button open = view.findViewById(R.id.overlay_open);
+        // singleLine 默认开启横向滚动。关闭滚动后，自动字号按按钮实际宽度测量。
+        stopButton.setHorizontallyScrolling(false);
+        messages.setHorizontallyScrolling(false);
+        open.setHorizontallyScrolling(false);
+        stopButton.setOnClickListener(button -> stop.run());
+        messages.setOnClickListener(button -> PrimaryDisplayUi.open(context,
+                PrimaryDisplayUi.controlIntent(context).setAction(MainActivity.ACTION_OPEN_MESSAGE_CENTER)));
+        open.setOnClickListener(button -> PrimaryDisplayUi.open(context, PrimaryDisplayUi.controlIntent(context)));
+    }
+
+    /** 只接受已知的瞬态输入通道初始化失败，其他运行时异常仍由服务处理。 */
     private static boolean isInputChannelInitializationFailure(RuntimeException error) {
         for (Throwable cause = error; cause != null; cause = cause.getCause()) {
             if (cause instanceof RuntimeException
@@ -173,16 +187,64 @@ final class StatusOverlay implements AutoCloseable {
         return false;
     }
 
-    private int width() {
-        return Math.min(dp(form == Form.ball ? 48 : form == Form.edge_handle ? 40 : 288),
-                availableBounds().width());
+    private void setGestureExclusion(View view) {
+        view.setSystemGestureExclusionRects(Collections.singletonList(
+                new Rect(0, 0, placement.width, placement.height)));
+    }
+
+    private int width(Rect bounds) {
+        int widthDp = form == Form.ball ? OverlayLogic.BALL_SIZE_DP
+                : form == Form.edge_handle ? OverlayLogic.EDGE_WIDTH_DP : OverlayLogic.PANEL_WIDTH_DP;
+        return Math.min(dp(widthDp), bounds.width());
+    }
+
+    private int windowHeight(Rect bounds) {
+        if (form == Form.panel) return WindowManager.LayoutParams.WRAP_CONTENT;
+        int heightDp = form == Form.ball ? OverlayLogic.BALL_SIZE_DP : OverlayLogic.EDGE_HEIGHT_DP;
+        return Math.min(dp(heightDp), bounds.height());
+    }
+
+    private int measureHeight(View view, Rect bounds) {
+        if (form != Form.panel) return placement.height;
+        view.measure(View.MeasureSpec.makeMeasureSpec(placement.width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(bounds.height(), View.MeasureSpec.AT_MOST));
+        return view.getMeasuredHeight();
+    }
+
+    private void placeTransition(Form previous, int y, int releaseX, Rect bounds, int height) {
+        OverlayLogic.Anchor anchor;
+        if (form == Form.panel) {
+            anchor = OverlayLogic.anchorForTransition(right, y, placement.width, height,
+                    bounds.width(), bounds.height(), dp(OverlayLogic.PANEL_MARGIN_DP));
+        } else if (form == Form.edge_handle) {
+            anchor = new OverlayLogic.Anchor(edgeX(bounds), y);
+        } else if (previous == Form.edge_handle) {
+            anchor = OverlayLogic.pulledBallAnchor(right, releaseX, y, dp(OverlayLogic.BALL_SIZE_DP),
+                    bounds.width(), bounds.height(), dp(OverlayLogic.BALL_EDGE_MARGIN_DP));
+        } else {
+            anchor = OverlayLogic.ballAnchor(right, y, dp(OverlayLogic.BALL_SIZE_DP),
+                    bounds.width(), bounds.height(), dp(OverlayLogic.PANEL_MARGIN_DP));
+        }
+        placement.x = OverlayLogic.clamp(anchor.x, bounds.width() - placement.width);
+        placement.y = OverlayLogic.clamp(anchor.y, bounds.height() - height);
     }
 
     private void change(Form next) {
-        rememberPosition();
+        if (root != null) change(next, placement.x);
+    }
+
+    private void change(Form next, int releaseX) {
+        Rect bounds = availableBounds();
+        rememberPosition(bounds, currentHeight());
+        Form previous = form;
+        int y = placement.y;
+        // 面板和把手沿用当前侧别，使面板图标与收起方向一致；窄屏下不从居中位置重新推断。
+        if (previous == Form.ball) {
+            right = next == Form.edge_handle ? isRightOfCenter(bounds) : sideForPosition(bounds);
+        }
         close();
         form = next;
-        attach();
+        attach(previous, y, releaseX);
         save();
     }
 
@@ -190,221 +252,239 @@ final class StatusOverlay implements AutoCloseable {
     boolean visible() { return ready() && !temporarilyHidden && root.getVisibility() == View.VISIBLE; }
     String issue() { return issue; }
 
-    /**
-     * 只临时切换窗口可见性，供 MainActivity 的 onStart/onStop 使用。
-     * 不修改 form/right/positionX/positionY，也不写入 SharedPreferences；恢复后按原位置重新布局。
-     */
+    /** MainActivity 在前台时临时隐藏入口，保留形态、侧边和位置偏好。 */
     void setTemporarilyHidden(boolean hidden) {
-        if (temporarilyHidden == hidden) {
-            return;
-        }
+        if (hidden) resetDrag();
+        if (temporarilyHidden == hidden) return;
         temporarilyHidden = hidden;
         View view = root;
-        if (view == null) {
-            return;
-        }
+        if (hidden) cancelPulse();
+        if (view == null) return;
         view.setVisibility(hidden ? View.GONE : View.VISIBLE);
         if (!hidden) {
-            // GONE 期间高度为 0；等 VISIBLE 完成布局后再按保存的比例恢复实际位置。
-            view.post(() -> {
-                if (root == view && !temporarilyHidden && view.getVisibility() == View.VISIBLE) {
-                    reposition();
-                }
-            });
+            reposition();
+            updatePulse();
         }
     }
 
-    /**
-     * 仅更新内容，不展开、不写偏好、不移动、不请求焦点。
-     * 未读徽标只来自本机 MessageStore 快照；停止入口始终保留。
-     */
     void render(ControlState snapshot) {
         render(snapshot, null);
     }
 
-    /**
-     * 显式按新配置重渲染：{@code onConfigurationChanged} 必须传入 {@code newConfig}，避免在旧
-     * {@code Configuration} 上读取系统深浅色。{@code null} 表示按当前资源配置读取，供每秒刷新复用。
-     */
     void render(ControlState snapshot, Configuration newConfiguration) {
         state = snapshot;
         if (newConfiguration != null) {
-            // 拷贝一份，避免后续复用/修改同一个 Configuration 对象造成深色判定漂移。
             configuration = new Configuration(newConfiguration);
         }
         if (root == null) return;
-        applyChrome(root, false);
-        OverlayPalette.Colors colors = palette();
-        if (compact()) {
-            renderCompact(colors);
-            return;
-        }
-        renderStatus();
+        applyChrome(root);
+        renderContents(root);
+        updatePulse();
     }
 
-    /** 四种形态共用的取色入口：ControlTone → OverlayPalette。 */
-    private OverlayPalette.Colors palette() {
-        return OverlayPalette.of(dark(), tone(), state != null && state.stopPending);
+    private boolean stopEnabled() {
+        return state != null && state.backgroundRunning && !state.stopPending;
     }
 
-    private boolean dark() {
-        return ThemePreference.isDark(context, configuration);
-    }
-
-    private String tone() {
-        return state == null ? OverlayPalette.TONE_NEUTRAL : ControlTone.tone(state);
-    }
-
-    /**
-     * 只在主题、语义色、停止态或停止可用性变化时重建背景/按钮 drawable 与文字色；
-     * 同一快照每秒重发时这里直接返回，不触碰窗口位置。
-     */
-    private void applyChrome(View view, boolean force) {
-        boolean dark = dark();
-        String tone = tone();
+    private void applyChrome(View view) {
+        boolean dark = ThemePreference.isDark(context, configuration);
+        String tone = state == null ? OverlayPalette.TONE_NEUTRAL : ControlTone.tone(state);
+        int densityDpi = context.getResources().getDisplayMetrics().densityDpi;
         boolean stopPending = state != null && state.stopPending;
-        boolean stopEnabled = state != null && state.backgroundRunning && !stopPending;
-        if (!force && chromeReady && dark == chromeDark && stopPending == chromeStopPending
-                && stopEnabled == chromeStopEnabled && tone.equals(chromeTone)) {
+        boolean stopEnabled = stopEnabled();
+        if (chromeForm == form && chromeRight == right && chromeDark == dark && chromeDensityDpi == densityDpi
+                && tone.equals(chromeTone) && chromeStopPending == stopPending && chromeStopEnabled == stopEnabled) {
             return;
         }
-        OverlayPalette.Colors colors = OverlayPalette.of(dark, tone, stopPending);
-        if (compact()) {
-            applyCompactChrome(view, colors);
+        if (form == Form.edge_handle) {
+            applyEdgeChrome(view, OverlayPalette.edgeOf(dark, tone));
         } else {
-            // 非 stopPending 但按钮不可用（后台已停）也使用低对比禁用组合，避免可点错觉。
-            OverlayPalette.Colors stopColors = stopEnabled
-                    ? colors : OverlayPalette.of(dark, tone, true);
-            applyStatusChrome(view, colors, stopColors);
+            chromeColors = OverlayPalette.of(dark, tone, stopPending);
+            if (form == Form.ball) {
+                applyBallChrome(view, chromeColors);
+            } else {
+                OverlayPalette.Colors stopColors = stopEnabled ? chromeColors : OverlayPalette.of(dark, tone, true);
+                applyPanelChrome(view, chromeColors, stopColors);
+            }
         }
-        chromeReady = true;
+        chromeForm = form;
+        chromeRight = right;
         chromeDark = dark;
+        chromeDensityDpi = densityDpi;
         chromeTone = tone;
         chromeStopPending = stopPending;
         chromeStopEnabled = stopEnabled;
     }
 
-    /** 悬浮球：中性卡片底 + 2dp 语义状态环；贴边把手：表面底 + 对应侧半圆角 + 1dp 描边。 */
-    private void applyCompactChrome(View view, OverlayPalette.Colors colors) {
-        GradientDrawable background = new GradientDrawable();
-        if (form == Form.ball) {
-            background.setShape(GradientDrawable.OVAL);
-            background.setColor(colors.surface);
-            background.setStroke(dp(2), colors.accent);
-        } else {
-            background.setColor(colors.surface);
-            float radius = dp(24);
-            background.setCornerRadii(right ? new float[]{radius, radius, 0, 0, 0, 0, radius, radius}
-                    : new float[]{0, 0, radius, radius, radius, radius, 0, 0});
-            background.setStroke(dp(1), colors.border);
-        }
+    private void applyEdgeChrome(View view, OverlayPalette.EdgeColors colors) {
+        GradientDrawable shape = rounded(colors.surface, 0);
+        float radius = dp(10);
+        shape.setCornerRadii(right ? new float[]{radius, radius, 0, 0, 0, 0, radius, radius}
+                : new float[]{0, 0, radius, radius, radius, radius, 0, 0});
+        int stroke = dp(1);
+        shape.setStroke(stroke, colors.border);
+        LayerDrawable background = new LayerDrawable(new GradientDrawable[]{shape});
+        // 把屏边侧的描边移出窗口，窗口本身仍保持 14dp 宽。
+        background.setLayerInset(0, right ? 0 : -stroke, 0, right ? -stroke : 0, 0);
         view.setBackground(background);
+        ImageView arrow = view.findViewById(R.id.overlay_edge_arrow);
+        arrow.setImageResource(right ? R.drawable.ic_overlay_chevron_left : R.drawable.ic_overlay_chevron_right);
+        arrow.setImageTintList(ColorStateList.valueOf(colors.arrow));
+        view.findViewById(R.id.overlay_edge_unread).setBackground(circle(colors.unreadDot));
+    }
+
+    private void applyBallChrome(View view, OverlayPalette.Colors colors) {
+        GradientDrawable background = circle(colors.surface);
+        background.setStroke(dp(2), colors.accent);
+        view.setBackground(background);
+        view.setForeground(new RippleDrawable(rippleColor(colors.primaryText), null, circle(colors.surface)));
         ((TextView) view.findViewById(R.id.overlay_compact_text)).setTextColor(colors.primaryText);
         TextView badge = view.findViewById(R.id.overlay_compact_unread);
-        if (badge != null) {
-            GradientDrawable badgeBackground = new GradientDrawable();
-            badgeBackground.setShape(GradientDrawable.OVAL);
-            badgeBackground.setColor(colors.unreadBadge);
-            badge.setBackground(badgeBackground);
-            badge.setTextColor(Color.WHITE);
-        }
-    }
-
-    /** 状态条/展开窗：20dp 卡片、标题状态点、柔和详情块与 12dp 圆角语义按钮。 */
-    private void applyStatusChrome(View view, OverlayPalette.Colors colors,
-            OverlayPalette.Colors stopColors) {
-        GradientDrawable background = new GradientDrawable();
-        background.setColor(colors.surface);
-        background.setStroke(dp(1), colors.border);
-        background.setCornerRadius(dp(20));
-        view.setBackground(background);
-
-        ((TextView) view.findViewById(R.id.overlay_title)).setTextColor(colors.primaryText);
-        ((TextView) view.findViewById(R.id.overlay_progress)).setTextColor(colors.secondaryText);
-        TextView detail = view.findViewById(R.id.overlay_detail_text);
-        detail.setTextColor(colors.secondaryText);
-        detail.setBackground(rounded(colors.buttonSurface));
-        int pad = dp(8);
-        detail.setPadding(pad, pad, pad, pad);
-
-        View toneDot = view.findViewById(R.id.overlay_tone_dot);
-        GradientDrawable dot = new GradientDrawable();
-        dot.setShape(GradientDrawable.OVAL);
-        dot.setColor(colors.accent);
-        toneDot.setBackground(dot);
-
-        TextView badge = view.findViewById(R.id.overlay_unread);
-        GradientDrawable badgeBackground = new GradientDrawable();
-        badgeBackground.setColor(colors.unreadBadge);
-        badgeBackground.setCornerRadius(dp(8));
-        badge.setBackground(badgeBackground);
+        badge.setBackground(circle(colors.unreadBadge));
         badge.setTextColor(Color.WHITE);
-
-        styleButton(view.findViewById(R.id.overlay_stop), stopColors.stopSurface, stopColors.stopText);
-        styleButton(view.findViewById(R.id.overlay_ball), colors.buttonSurface, colors.buttonText);
-        styleButton(view.findViewById(R.id.overlay_edge), colors.buttonSurface, colors.buttonText);
-        styleButton(view.findViewById(R.id.overlay_messages), colors.buttonSurface, colors.buttonText);
-        styleButton(view.findViewById(R.id.overlay_open), colors.buttonSurface, colors.buttonText);
     }
 
-    private GradientDrawable rounded(int color) {
+    private void applyPanelChrome(View view, OverlayPalette.Colors colors, OverlayPalette.Colors stopColors) {
+        GradientDrawable background = rounded(colors.surface, 18);
+        background.setStroke(dp(1), colors.border);
+        view.setBackground(background);
+        ((TextView) view.findViewById(R.id.overlay_title)).setTextColor(colors.primaryText);
+        view.findViewById(R.id.overlay_tone_dot).setBackground(circle(colors.accent));
+        view.findViewById(R.id.overlay_pulse).setBackground(circle(colors.accent));
+        TextView subtitle = view.findViewById(R.id.overlay_subtitle);
+        subtitle.setTextColor(colors.secondaryText);
+        subtitle.setBackground(rounded(colors.buttonSurface, 10));
+        styleBadge(view.findViewById(R.id.overlay_unread), colors.unreadBadge);
+
+        ImageView dock = view.findViewById(R.id.overlay_edge);
+        dock.setImageResource(right ? R.drawable.ic_overlay_dock_right : R.drawable.ic_overlay_dock_left);
+        styleIconButton(dock, colors);
+        styleIconButton(view.findViewById(R.id.overlay_ball), colors);
+        styleTextButton(view.findViewById(R.id.overlay_stop), stopColors.stopSurface, stopColors.stopText);
+        styleTextButton(view.findViewById(R.id.overlay_messages), colors.buttonSurface, colors.buttonText);
+        styleTextButton(view.findViewById(R.id.overlay_open), colors.buttonSurface, colors.buttonText);
+    }
+
+    private void styleBadge(TextView badge, int color) {
+        badge.setBackground(rounded(color, 8));
+        // OverlayPalette.Colors.unreadBadge 使用固定白色前景。
+        badge.setTextColor(Color.WHITE);
+    }
+
+    private void styleIconButton(ImageView button, OverlayPalette.Colors colors) {
+        styleButton(button, colors.buttonSurface, colors.buttonText);
+        button.setImageTintList(ColorStateList.valueOf(colors.buttonText));
+    }
+
+    private void styleTextButton(Button button, int surface, int text) {
+        styleButton(button, surface, text);
+        button.setTextColor(text);
+        button.setCompoundDrawableTintList(ColorStateList.valueOf(text));
+    }
+
+    private void styleButton(View button, int surface, int text) {
+        button.setBackgroundTintList(null);
+        button.setBackground(new RippleDrawable(rippleColor(text), rounded(surface, 10), null));
+    }
+
+    private static ColorStateList rippleColor(int text) {
+        return ColorStateList.valueOf(PRESSED_RIPPLE_ALPHA | (text & 0x00FFFFFF));
+    }
+
+    private GradientDrawable rounded(int color, int radius) {
         GradientDrawable shape = new GradientDrawable();
         shape.setColor(color);
-        shape.setCornerRadius(dp(12));
+        shape.setCornerRadius(dp(radius));
         return shape;
     }
 
-    /** 纯色圆角按钮 + 透明遮罩涟漪；文字色始终由调色板给出（含 stopPending 禁用态）。 */
-    private void styleButton(Button button, int surface, int text) {
-        RippleDrawable ripple = new RippleDrawable(
-                ColorStateList.valueOf(PRESSED_RIPPLE_ALPHA | (text & 0x00FFFFFF)),
-                rounded(surface), null);
-        // 清掉 AppTheme 的按钮底色 tint，避免系统主题色污染 OverlayPalette 语义色。
-        button.setBackgroundTintList(null);
-        button.setBackground(ripple);
-        button.setTextColor(text);
+    private static GradientDrawable circle(int color) {
+        GradientDrawable shape = new GradientDrawable();
+        shape.setShape(GradientDrawable.OVAL);
+        shape.setColor(color);
+        return shape;
     }
 
-    private void renderCompact(OverlayPalette.Colors colors) {
+    private void renderContents(View view) {
+        int unread = state == null ? 0 : state.unreadMessages;
+        if (form == Form.edge_handle) {
+            view.findViewById(R.id.overlay_edge_unread).setVisibility(unread > 0 ? View.VISIBLE : View.GONE);
+            view.setContentDescription(context.getString(unread > 0
+                    ? R.string.overlay_edge_unread_description : R.string.overlay_edge_description));
+        } else if (form == Form.ball && state != null) {
+            renderBall(view, unread);
+        } else if (form == Form.panel) {
+            renderPanel(view, unread);
+        }
+    }
+
+    private void renderBall(View view, int unread) {
         String status = compactStatus();
         String mode = ServiceClient.MODE_PRIMARY.equals(state.selectedMode) ? "主" : "虚";
-        String prefix = form == Form.edge_handle ? (right ? "‹ " : "› ") : "";
-        String line = prefix + mode + String.format(Locale.CHINA, "%n") + status;
-        SpannableString styled = new SpannableString(line);
-        int accentStart = line.length() - status.length();
-        styled.setSpan(new ForegroundColorSpan(colors.primaryText), 0, accentStart,
+        SpannableString label = new SpannableString(mode + "\n" + status);
+        label.setSpan(new ForegroundColorSpan(chromeColors.accent), 2, label.length(),
                 Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        styled.setSpan(new ForegroundColorSpan(colors.accent), accentStart, line.length(),
-                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        ((TextView) root.findViewById(R.id.overlay_compact_text)).setText(styled);
-        updateBadge(root.findViewById(R.id.overlay_compact_unread), state.unreadMessages);
-        root.setContentDescription(state.primaryText() + "；点击展开为条后可停止；拖动可移动");
+        ((TextView) view.findViewById(R.id.overlay_compact_text)).setText(label);
+        updateBadge(view.findViewById(R.id.overlay_compact_unread), unread);
+        view.setContentDescription(context.getString(R.string.overlay_ball_description, state.primaryText()));
     }
 
-    private void renderStatus() {
-        ((TextView) root.findViewById(R.id.overlay_title)).setText(state.overlayTitle());
-        ((TextView) root.findViewById(R.id.overlay_progress)).setText(state.overlayProgress());
-        ((TextView) root.findViewById(R.id.overlay_detail_text)).setText(state.overlayDetail());
-        updateBadge(root.findViewById(R.id.overlay_unread), state.unreadMessages);
-        ((Button) root.findViewById(R.id.overlay_messages)).setText(
-                context.getString(R.string.message_center_button, state.unreadMessages));
-        Button button = root.findViewById(R.id.overlay_stop);
-        button.setText(state.stopPending ? "停止中" : "停止操作");
-        // 停止随时可用：它不依赖连接、契约版本或服务可用性；禁用时保持调色板的低对比态。
-        button.setEnabled(state.backgroundRunning && !state.stopPending);
+    private void renderPanel(View view, int unread) {
+        Button stopButton = view.findViewById(R.id.overlay_stop);
+        stopButton.setEnabled(stopEnabled());
+        if (state == null) return;
+
+        TextView title = view.findViewById(R.id.overlay_title);
+        String titleText = state.overlayTitle();
+        setTextIfChanged(title, titleText);
+        TextView subtitle = view.findViewById(R.id.overlay_subtitle);
+        String subtitleText = panelSubtitle(titleText);
+        subtitle.setVisibility(subtitleText == null ? View.GONE : View.VISIBLE);
+        setTextIfChanged(subtitle, subtitleText == null ? "" : subtitleText);
+        updateBadge(view.findViewById(R.id.overlay_unread), unread);
+        view.findViewById(R.id.overlay_messages).setContentDescription(unread > 0
+                ? context.getString(R.string.overlay_messages_unread_description, unread)
+                : context.getString(R.string.overlay_messages_description));
+        setTextIfChanged(stopButton, context.getString(state.stopPending
+                ? R.string.overlay_stopping : R.string.stop_operation));
     }
 
-    private void updateBadge(TextView badge, int unread) {
-        if (badge == null) return;
-        if (unread <= 0) {
-            badge.setVisibility(View.GONE);
-            return;
+    private String panelSubtitle(String title) {
+        OverlayLogic.SubtitleInput input = new OverlayLogic.SubtitleInput();
+        input.stopPending = state.stopPending;
+        input.stopSeq = state.stopSeq;
+        input.stopError = state.stopError != null;
+        input.fresh = state.fresh();
+        input.backgroundRunning = state.backgroundRunning;
+        input.availabilityState = state.availability();
+        String reason = state.availabilityReason();
+        input.availabilityReasonLabel = reason == null || reason.trim().isEmpty()
+                ? null : ControlState.reasonLabel(reason.trim());
+        ServiceClient.Session session = state.session();
+        input.hasSession = session != null;
+        if (session != null) {
+            input.sessionState = session.state;
+            input.sessionModeLabel = ControlState.modeLabel(session.mode);
+            input.sessionOrigin = session.origin;
         }
-        badge.setText(unread > 99 ? "99+" : String.valueOf(unread));
-        badge.setVisibility(View.VISIBLE);
+        ServiceClient.Work work = state.work();
+        input.hasWork = work != null;
+        input.primaryMode = ServiceClient.MODE_PRIMARY.equals(state.selectedMode);
+        input.workText = ControlState.workText(work);
+        input.phaseLabel = work == null ? null : ControlState.phaseLabel(work.phase);
+        input.title = title;
+        return OverlayLogic.panelSubtitle(input);
     }
 
-    /** 把手内侧只有两字宽；用完整短词避免“运行中”被省略成“运…”。 */
+    private static void setTextIfChanged(TextView view, String text) {
+        if (!TextUtils.equals(view.getText(), text)) view.setText(text);
+    }
+
+    private static void updateBadge(TextView badge, int unread) {
+        badge.setVisibility(unread > 0 ? View.VISIBLE : View.GONE);
+        if (unread > 0) setTextIfChanged(badge, unread > 99 ? "99+" : String.valueOf(unread));
+    }
+
     private String compactStatus() {
         if (state.stopPending) return "停中";
         if (!state.fresh()) return "断线";
@@ -415,80 +495,190 @@ final class StatusOverlay implements AutoCloseable {
         if (session == null) return "待命";
         if ("starting".equals(session.state)) return "准备";
         if ("ended".equals(session.state)) return "结束";
-        ServiceClient.Work work = state.work();
-        return work == null ? "空闲" : "运行";
+        return state.work() == null ? "空闲" : "运行";
     }
 
-    /** 只有球/把手或大形态标题注册拖动；超过系统 slop 才移动，拖动结束不合成点击。 */
+    private void updatePulse() {
+        if (form != Form.panel || temporarilyHidden || root == null || state == null
+                || !ControlTone.pulse(state) || !ValueAnimator.areAnimatorsEnabled()) {
+            cancelPulse();
+            return;
+        }
+        if (pulseAnimator != null) return;
+        View ring = root.findViewById(R.id.overlay_pulse);
+        PathInterpolator easing = new PathInterpolator(.2f, .8f, .2f, 1f);
+        ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
+        animator.setDuration(1800);
+        animator.setRepeatCount(ValueAnimator.INFINITE);
+        animator.setInterpolator(new LinearInterpolator());
+        animator.addUpdateListener(value -> {
+            float progress = easing.getInterpolation(Math.min(1f, value.getAnimatedFraction() / .75f));
+            float scale = .95f + (2.1f - .95f) * progress;
+            ring.setScaleX(scale);
+            ring.setScaleY(scale);
+            ring.setAlpha(.72f * (1f - progress));
+        });
+        pulseAnimator = animator;
+        ring.setVisibility(View.VISIBLE);
+        animator.start();
+    }
+
+    private void cancelPulse() {
+        if (pulseAnimator == null) return;
+        pulseAnimator.cancel();
+        pulseAnimator = null;
+        View ring = root.findViewById(R.id.overlay_pulse);
+        ring.setVisibility(View.INVISIBLE);
+        ring.setScaleX(1f);
+        ring.setScaleY(1f);
+        ring.setAlpha(0f);
+    }
+
+    private void resetDrag() {
+        dragHandle = null;
+        dragging = false;
+    }
+
     private boolean drag(View handle, MotionEvent event) {
+        if (root == null || temporarilyHidden || (handle != root && handle.getParent() != root)) return false;
+        if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            dragHandle = handle;
+            dragging = false;
+            downX = event.getRawX();
+            downY = event.getRawY();
+            initialX = placement.x;
+            initialY = placement.y;
+            return true;
+        }
+        if (dragHandle != handle) return false;
         switch (event.getActionMasked()) {
-            case MotionEvent.ACTION_DOWN:
-                downX = event.getRawX(); downY = event.getRawY();
-                initialX = placement.x; initialY = placement.y;
-                dragging = false;
-                return true;
             case MotionEvent.ACTION_MOVE:
-                float dx = event.getRawX() - downX, dy = event.getRawY() - downY;
-                int slop = ViewConfiguration.get(context).getScaledTouchSlop();
-                dragging |= Math.abs(dx) > slop || Math.abs(dy) > slop;
-                if (dragging) {
-                    placement.x = initialX + Math.round(dx);
-                    placement.y = initialY + Math.round(dy);
-                    clamp();
-                }
+                moveDrag(event, availableBounds());
                 return true;
             case MotionEvent.ACTION_UP:
-                if (!dragging) {
-                    handle.performClick();
-                } else {
-                    // 沿边只改变高度；向屏内拖出一个球的距离后，在手势结束恢复球。
-                    boolean pulled = form == Form.edge_handle && (right
-                            ? initialX - placement.x > dp(48) : placement.x - initialX > dp(48));
-                    boolean atEdge = placement.x <= dp(16)
-                            || placement.x + placement.width >= availableBounds().width() - dp(16);
-                    if (form == Form.ball && atEdge) {
-                        right = placement.x > availableBounds().width() / 2;
-                        change(Form.edge_handle);
-                    } else if (pulled) {
-                        change(Form.ball);
-                    } else {
-                        if (form == Form.edge_handle) placement.x = right ? availableBounds().width() - placement.width : 0;
-                        clamp(); rememberPosition(); save();
-                    }
+                try {
+                    finishDrag(handle, event);
+                } finally {
+                    resetDrag();
                 }
                 return true;
             case MotionEvent.ACTION_CANCEL:
-                // 系统取消拖动时不触发点击；保存最终合法位置。
-                if (form == Form.edge_handle) placement.x = right ? availableBounds().width() - placement.width : 0;
-                clamp(); rememberPosition(); save();
+                if (dragging) saveDraggedPosition(availableBounds());
+                resetDrag();
                 return true;
-            default: return false;
+            default:
+                return true;
         }
     }
 
-    /** 只在用户转换/拖动或主屏配置变化时调用，按新的系统栏/挖孔可用边界恢复比例。 */
+    private int moveDrag(MotionEvent event, Rect bounds) {
+        float dx = event.getRawX() - downX;
+        float dy = event.getRawY() - downY;
+        int slop = ViewConfiguration.get(context).getScaledTouchSlop();
+        dragging |= Math.abs(dx) > slop || Math.abs(dy) > slop;
+        int releaseX = initialX + Math.round(dx);
+        if (dragging) {
+            int x = form == Form.edge_handle ? edgeX(bounds) : releaseX;
+            moveWindow(x, initialY + Math.round(dy), bounds, currentHeight());
+            if (form != Form.edge_handle) updateSide(bounds);
+        }
+        return releaseX;
+    }
+
+    private void finishDrag(View handle, MotionEvent event) {
+        Rect bounds = availableBounds();
+        int releaseX = moveDrag(event, bounds);
+        if (!dragging) {
+            if (form != Form.panel) handle.performClick();
+        } else if (form == Form.ball && OverlayLogic.shouldDock(placement.x, placement.width,
+                bounds.width(), dp(OverlayLogic.DOCK_THRESHOLD_DP))) {
+            change(Form.edge_handle);
+        } else if (form == Form.edge_handle && OverlayLogic.shouldRestoreBall(
+                right ? initialX - releaseX : releaseX - initialX, dp(OverlayLogic.PULL_OUT_THRESHOLD_DP))) {
+            // 把手的窗口保持贴边，松手的横坐标由屏幕手势独立计算。
+            change(Form.ball, releaseX);
+        } else {
+            saveDraggedPosition(bounds);
+        }
+    }
+
+    private void saveDraggedPosition(Rect bounds) {
+        int height = currentHeight();
+        moveWindow(placement.x, placement.y, bounds, height);
+        rememberPosition(bounds, height);
+        save();
+    }
+
     void reposition() {
         if (root == null || temporarilyHidden) return;
         Rect bounds = availableBounds();
-        placement.width = width();
-        placement.x = form == Form.edge_handle ? (right ? bounds.width() - placement.width : 0)
-                : Math.round(positionX * Math.max(0, bounds.width() - placement.width));
-        placement.y = Math.round(positionY * Math.max(0, bounds.height() - root.getHeight()));
-        clamp();
-    }
-
-    private void clamp() {
-        Rect bounds = availableBounds();
-        placement.x = Math.max(0, Math.min(placement.x, bounds.width() - placement.width));
-        placement.y = Math.max(0, Math.min(placement.y, bounds.height() - root.getHeight()));
+        placement.width = width(bounds);
+        placement.height = windowHeight(bounds);
+        restorePosition(bounds, measureHeight(root, bounds));
+        if (form == Form.edge_handle) {
+            setGestureExclusion(root);
+        } else {
+            updateSide(bounds);
+            if (form == Form.ball) setGestureExclusion(root);
+        }
         windows.updateViewLayout(root, placement);
     }
 
-    private void rememberPosition() {
-        if (root == null) return;
-        Rect bounds = availableBounds();
+    private void restorePosition(Rect bounds, int height) {
+        int roomX = bounds.width() - placement.width;
+        int roomY = bounds.height() - height;
+        placement.x = form == Form.edge_handle ? edgeX(bounds)
+                : OverlayLogic.clamp(Math.round(positionX * roomX), roomX);
+        placement.y = OverlayLogic.clamp(Math.round(positionY * roomY), roomY);
+    }
+
+    private void clampPanelHeight(View view) {
+        if (root != view || form != Form.panel || temporarilyHidden || view.getHeight() <= 0) return;
+        int y = OverlayLogic.clamp(placement.y, availableBounds().height() - view.getHeight());
+        if (y != placement.y) {
+            placement.y = y;
+            windows.updateViewLayout(view, placement);
+        }
+    }
+
+    private int edgeX(Rect bounds) {
+        return right ? bounds.width() - placement.width : 0;
+    }
+
+    private boolean isRightOfCenter(Rect bounds) {
+        return 2 * placement.x + placement.width > bounds.width();
+    }
+
+    private boolean sideForPosition(Rect bounds) {
+        return 2 * placement.x + placement.width == bounds.width() ? right : isRightOfCenter(bounds);
+    }
+
+    private void updateSide(Rect bounds) {
+        boolean side = sideForPosition(bounds);
+        if (side != right) {
+            right = side;
+            if (form == Form.panel) applyChrome(root);
+        }
+    }
+
+    private int currentHeight() {
+        if (form != Form.panel) return placement.height;
+        return root.getHeight() > 0 ? root.getHeight() : root.getMeasuredHeight();
+    }
+
+    private void moveWindow(int x, int y, Rect bounds, int height) {
+        x = OverlayLogic.clamp(x, bounds.width() - placement.width);
+        y = OverlayLogic.clamp(y, bounds.height() - height);
+        if (placement.x != x || placement.y != y) {
+            placement.x = x;
+            placement.y = y;
+            windows.updateViewLayout(root, placement);
+        }
+    }
+
+    private void rememberPosition(Rect bounds, int height) {
         positionX = (float) placement.x / Math.max(1, bounds.width() - placement.width);
-        positionY = (float) placement.y / Math.max(1, bounds.height() - root.getHeight());
+        positionY = (float) placement.y / Math.max(1, bounds.height() - height);
     }
 
     private void save() {
@@ -504,9 +694,16 @@ final class StatusOverlay implements AutoCloseable {
         bounds.inset(insets.left, insets.top, insets.right, insets.bottom);
         return bounds;
     }
-    private int dp(int value) { return Math.round(value * context.getResources().getDisplayMetrics().density); }
+
+    private int dp(int value) {
+        return Math.round(value * context.getResources().getDisplayMetrics().density);
+    }
 
     @Override public void close() {
-        if (root != null) { windows.removeView(root); root = null; }
+        resetDrag();
+        cancelPulse();
+        View view = root;
+        root = null;
+        if (view != null) windows.removeView(view);
     }
 }

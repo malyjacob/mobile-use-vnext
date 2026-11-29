@@ -1342,7 +1342,7 @@ raw `swipe` 保持原 from/to 与显式 `duration_ms`（省略默认 300ms），
 无认证，只表示进程可应答，不代表设备就绪或资源干净：
 
 ```json
-{"status":"ok","contract_version":"37","service_instance_id":"…","release_version":"0.42.0"}
+{"status":"ok","contract_version":"37","service_instance_id":"…","release_version":"0.43.0"}
 ```
 
 ## 11. 数据对象

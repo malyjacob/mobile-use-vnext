@@ -75,6 +75,29 @@ final class OverlayPalette {
     private static final int DARK_STOP_DISABLED_TEXT =
             blend(DARK_TEXT, 77, DARK_STOP_DISABLED_SURFACE);
 
+    // ---- 贴边把手半透明 Token（提案 §5.3）：surface/border/arrow 允许 alpha < 0xFF ----
+    /** 浅色 neutral 耳片底：约 58% 白。 */
+    private static final int LIGHT_EDGE_NEUTRAL_SURFACE = 0x94FFFFFF;
+    /** 浅色 neutral 描边：14% 深墨。 */
+    private static final int LIGHT_EDGE_NEUTRAL_BORDER = 0x240F172A;
+    /** 浅色 neutral 箭头：72% 深墨。 */
+    private static final int LIGHT_EDGE_NEUTRAL_ARROW = 0xB80F172A;
+    /** 深色 neutral 耳片底：约 58% 深炭。 */
+    private static final int DARK_EDGE_NEUTRAL_SURFACE = 0x94141821;
+    /** 深色 neutral 描边：16% 白。 */
+    private static final int DARK_EDGE_NEUTRAL_BORDER = 0x29FFFFFF;
+    /** 深色 neutral 箭头：78% 亮灰白。 */
+    private static final int DARK_EDGE_NEUTRAL_ARROW = 0xC7F1F5F9;
+    /** 浅色语义色耳片底：约 66% 白。 */
+    private static final int LIGHT_EDGE_TONE_SURFACE = 0xA8FFFFFF;
+    /** 深色语义色耳片底：约 68% 深炭。 */
+    private static final int DARK_EDGE_TONE_SURFACE = 0xAD141821;
+    /** 语义色描边 alpha：对应 accent 45%。 */
+    private static final int EDGE_TONE_BORDER_ALPHA = 0x73;
+    /** 未读红点：浅色取 --app-red，深色取深色 --app-red，始终不透明。 */
+    private static final int LIGHT_EDGE_UNREAD_DOT = 0xFFDC2626;
+    private static final int DARK_EDGE_UNREAD_DOT = 0xFFEF4444;
+
     private OverlayPalette() {
     }
 
@@ -123,6 +146,58 @@ final class OverlayPalette {
                     + ", stopText=" + hex(stopText) + ", buttonSurface=" + hex(buttonSurface)
                     + ", buttonText=" + hex(buttonText) + ", unreadBadge=" + hex(unreadBadge) + '}';
         }
+    }
+
+    /**
+     * 贴边把手的半透明着色方案。与 {@link Colors} 分开：{@code Colors} 保持全不透明供卡片、
+     * 悬浮球与原生回退层使用，本结构的 {@code surface}/{@code border}/{@code arrow} 允许
+     * alpha &lt; 0xFF 以透出下层应用，只有未读红点保持不透明。
+     */
+    static final class EdgeColors {
+        /** 耳片底色，浅色约 58–66% 白、深色约 58–68% 深炭。 */
+        public final int surface;
+        /** 屏内侧 1dp 描边；neutral 为低 alpha 墨/白，语义色为对应 accent 45% alpha。 */
+        public final int border;
+        /** 10dp × 26dp 向内箭头；neutral 为 72–78% 高对比墨/亮灰白，语义色为对应 accent。 */
+        public final int arrow;
+        /** 顶部 5dp 未读红点，始终不透明。 */
+        public final int unreadDot;
+
+        EdgeColors(int surface, int border, int arrow, int unreadDot) {
+            this.surface = surface;
+            this.border = border;
+            this.arrow = arrow;
+            this.unreadDot = unreadDot;
+        }
+
+        @Override public String toString() {
+            return "EdgeColors{surface=" + hex(surface) + ", border=" + hex(border)
+                    + ", arrow=" + hex(arrow) + ", unreadDot=" + hex(unreadDot) + '}';
+        }
+    }
+
+    /**
+     * 按主题与语义色给出贴边把手的半透明着色；未知或 {@code null} tone 回退 neutral。
+     * 色值见 {@code maintenance/proposals/overlay-redesign/README.md} §5.3。
+     */
+    static EdgeColors edgeOf(boolean dark, String tone) {
+        String normalizedTone = isKnownTone(tone) ? tone : TONE_NEUTRAL;
+        int unreadDot = dark ? DARK_EDGE_UNREAD_DOT : LIGHT_EDGE_UNREAD_DOT;
+        if (TONE_NEUTRAL.equals(normalizedTone)) {
+            return new EdgeColors(
+                    dark ? DARK_EDGE_NEUTRAL_SURFACE : LIGHT_EDGE_NEUTRAL_SURFACE,
+                    dark ? DARK_EDGE_NEUTRAL_BORDER : LIGHT_EDGE_NEUTRAL_BORDER,
+                    dark ? DARK_EDGE_NEUTRAL_ARROW : LIGHT_EDGE_NEUTRAL_ARROW,
+                    unreadDot);
+        }
+        int accent = accent(dark, normalizedTone);
+        int border = (EDGE_TONE_BORDER_ALPHA << 24) | (accent & 0x00FFFFFF);
+        int arrow = 0xFF000000 | (accent & 0x00FFFFFF);
+        return new EdgeColors(
+                dark ? DARK_EDGE_TONE_SURFACE : LIGHT_EDGE_TONE_SURFACE,
+                border,
+                arrow,
+                unreadDot);
     }
 
     /** 是否为受控语义色；{@code null} 或任意未知值返回 false，{@code of} 据此回退 neutral。 */

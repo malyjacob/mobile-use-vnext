@@ -1,85 +1,109 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!--
-  状态条 / 展开窗：20dp 圆角由运行期 OverlayPalette 背景覆盖；标题左侧动态状态圆点、
-  详情区柔和次级表面色块与 12dp 圆角按钮均在 StatusOverlay.applyStatusChrome 中按主题/色调着色。
--->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="vertical"
     android:padding="10dp"
+    android:clipChildren="false"
+    android:clipToPadding="false"
     android:background="@drawable/overlay_background"
+    android:contentDescription="@string/overlay_panel_description"
     android:elevation="8dp">
 
     <LinearLayout
-        android:id="@+id/overlay_handle"
+        android:id="@+id/overlay_header"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="vertical">
+        android:layout_height="32dp"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:paddingStart="4dp"
+        android:clipChildren="false"
+        android:clipToPadding="false">
 
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
+        <FrameLayout
+            android:layout_width="8dp"
+            android:layout_height="8dp"
+            android:layout_marginEnd="8dp"
+            android:clipChildren="false"
+            android:clipToPadding="false"
+            android:importantForAccessibility="noHideDescendants">
+
+            <View
+                android:id="@+id/overlay_pulse"
+                android:layout_width="8dp"
+                android:layout_height="8dp"
+                android:visibility="invisible" />
 
             <View
                 android:id="@+id/overlay_tone_dot"
                 android:layout_width="8dp"
-                android:layout_height="8dp"
-                android:layout_marginStart="6dp"
-                android:layout_marginEnd="4dp"
-                android:background="@color/overlay_accent_neutral"
-                android:importantForAccessibility="no" />
-
-            <TextView
-                android:id="@+id/overlay_title"
-                android:layout_width="0dp"
-                android:layout_height="48dp"
-                android:layout_weight="1"
-                android:clickable="true"
-                android:focusable="false"
-                android:gravity="center_vertical"
-                android:paddingHorizontal="6dp"
-                android:textSize="14sp"
-                android:textStyle="bold"
-                android:textColor="@color/overlay_text_primary"
-                android:maxLines="1"
-                android:ellipsize="end"
-                android:contentDescription="切换 Agent 状态条或详情；拖动可移动位置" />
-
-            <TextView
-                android:id="@+id/overlay_unread"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="4dp"
-                android:layout_marginEnd="6dp"
-                android:paddingHorizontal="5dp"
-                android:paddingVertical="2dp"
-                android:background="@drawable/overlay_badge_background"
-                android:textColor="@color/overlay_badge_text"
-                android:textSize="10sp"
-                android:textStyle="bold"
-                android:visibility="gone" />
-        </LinearLayout>
+                android:layout_height="8dp" />
+        </FrameLayout>
 
         <TextView
-            android:id="@+id/overlay_progress"
-            android:layout_width="match_parent"
+            android:id="@+id/overlay_title"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:paddingHorizontal="6dp"
-            android:paddingBottom="8dp"
-            android:textSize="12sp"
-            android:textColor="@color/overlay_text_secondary"
-            android:maxLines="1"
-            android:ellipsize="end" />
+            android:layout_weight="1"
+            android:layout_marginEnd="8dp"
+            android:singleLine="true"
+            android:ellipsize="end"
+            android:includeFontPadding="false"
+            android:accessibilityHeading="true"
+            android:textSize="13.5sp"
+            android:textStyle="bold"
+            android:textColor="@color/overlay_text_primary" />
+
+        <ImageButton
+            android:id="@+id/overlay_ball"
+            android:layout_width="30dp"
+            android:layout_height="30dp"
+            android:layout_marginEnd="4dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:padding="0dp"
+            android:scaleType="center"
+            android:src="@drawable/ic_overlay_ball"
+            android:tint="@color/overlay_text_secondary"
+            android:background="@drawable/overlay_secondary_button_background"
+            android:contentDescription="@string/overlay_to_ball" />
+
+        <ImageButton
+            android:id="@+id/overlay_edge"
+            android:layout_width="30dp"
+            android:layout_height="30dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:padding="0dp"
+            android:scaleType="center"
+            android:src="@drawable/ic_overlay_dock_right"
+            android:tint="@color/overlay_text_secondary"
+            android:background="@drawable/overlay_secondary_button_background"
+            android:contentDescription="@string/overlay_to_edge" />
     </LinearLayout>
+
+    <TextView
+        android:id="@+id/overlay_subtitle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:paddingHorizontal="9dp"
+        android:paddingVertical="6dp"
+        android:includeFontPadding="false"
+        android:maxLines="2"
+        android:ellipsize="end"
+        android:textSize="12sp"
+        android:textColor="@color/overlay_text_secondary"
+        android:visibility="gone" />
 
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="48dp"
+        android:layout_height="38dp"
+        android:layout_marginTop="8dp"
+        android:orientation="horizontal"
         android:baselineAligned="false"
-        android:orientation="horizontal">
+        android:clipChildren="false"
+        android:clipToPadding="false">
 
         <Button
             android:id="@+id/overlay_stop"
@@ -89,75 +113,104 @@
             android:layout_marginEnd="6dp"
             android:minWidth="0dp"
             android:minHeight="0dp"
-            android:padding="0dp"
+            android:paddingHorizontal="6dp"
+            android:paddingVertical="0dp"
+            android:autoSizeTextType="uniform"
+            android:autoSizeMinTextSize="8sp"
+            android:autoSizeMaxTextSize="12sp"
+            android:autoSizeStepGranularity="0.5sp"
+            android:singleLine="true"
+            android:ellipsize="end"
+            android:textAllCaps="false"
+            android:letterSpacing="0"
+            android:drawableStart="@drawable/ic_overlay_stop"
+            android:drawableTint="@color/overlay_stop_text"
+            android:drawablePadding="3dp"
+            android:stateListAnimator="@null"
             android:background="@drawable/overlay_danger_button_background"
-            android:text="停止操作"
-            android:textSize="13sp"
+            android:text="@string/stop_operation"
+            android:textSize="12sp"
             android:textColor="@color/overlay_stop_text" />
 
-        <Button
-            android:id="@+id/overlay_ball"
+        <FrameLayout
             android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:layout_weight="1"
+            android:layout_weight="0.62"
             android:layout_marginEnd="6dp"
-            android:minWidth="0dp"
-            android:minHeight="0dp"
-            android:padding="0dp"
-            android:background="@drawable/overlay_secondary_button_background"
-            android:text="缩为球"
-            android:textSize="13sp"
-            android:textColor="@color/overlay_text_secondary" />
+            android:clipChildren="false"
+            android:clipToPadding="false">
 
-        <Button
-            android:id="@+id/overlay_edge"
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_weight="1"
-            android:minWidth="0dp"
-            android:minHeight="0dp"
-            android:padding="0dp"
-            android:background="@drawable/overlay_secondary_button_background"
-            android:text="贴边收起"
-            android:textSize="13sp"
-            android:textColor="@color/overlay_text_secondary" />
-    </LinearLayout>
+            <Button
+                android:id="@+id/overlay_messages"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:paddingHorizontal="5dp"
+                android:paddingVertical="0dp"
+                android:autoSizeTextType="uniform"
+                android:autoSizeMinTextSize="9sp"
+                android:autoSizeMaxTextSize="12sp"
+                android:autoSizeStepGranularity="0.5sp"
+                android:singleLine="true"
+                android:ellipsize="end"
+                android:textAllCaps="false"
+                android:letterSpacing="0"
+                android:drawableStart="@drawable/ic_overlay_mail"
+                android:drawableTint="@color/overlay_text_secondary"
+                android:drawablePadding="3dp"
+                android:stateListAnimator="@null"
+                android:background="@drawable/overlay_secondary_button_background"
+                android:text="@string/overlay_messages"
+                android:contentDescription="@string/overlay_messages_description"
+                android:textSize="12sp"
+                android:textColor="@color/overlay_text_secondary" />
 
-    <LinearLayout
-        android:id="@+id/overlay_details"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="vertical"
-        android:paddingHorizontal="6dp"
-        android:visibility="gone">
-
-        <TextView
-            android:id="@+id/overlay_detail_text"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:padding="8dp"
-            android:background="@color/overlay_button_surface"
-            android:textSize="14sp"
-            android:textColor="@color/overlay_text_secondary"
-            android:maxLines="8"
-            android:ellipsize="end" />
-
-        <Button
-            android:id="@+id/overlay_messages"
-            android:layout_width="match_parent"
-            android:layout_height="48dp"
-            android:layout_marginTop="8dp"
-            android:background="@drawable/overlay_secondary_button_background"
-            android:text="@string/message_center_button_initial"
-            android:textColor="@color/overlay_text_secondary" />
+            <TextView
+                android:id="@+id/overlay_unread"
+                android:layout_width="wrap_content"
+                android:layout_height="15dp"
+                android:layout_gravity="top|end"
+                android:layout_marginTop="-5dp"
+                android:layout_marginEnd="-4dp"
+                android:minWidth="15dp"
+                android:paddingHorizontal="4dp"
+                android:gravity="center"
+                android:singleLine="true"
+                android:includeFontPadding="false"
+                android:importantForAccessibility="no"
+                android:background="@drawable/overlay_badge_background"
+                android:textSize="9sp"
+                android:textStyle="bold"
+                android:textColor="@color/overlay_badge_text"
+                android:visibility="gone" />
+        </FrameLayout>
 
         <Button
             android:id="@+id/overlay_open"
-            android:layout_width="match_parent"
-            android:layout_height="48dp"
-            android:layout_marginTop="8dp"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="0.62"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:paddingHorizontal="5dp"
+            android:paddingVertical="0dp"
+            android:autoSizeTextType="uniform"
+            android:autoSizeMinTextSize="9sp"
+            android:autoSizeMaxTextSize="12sp"
+            android:autoSizeStepGranularity="0.5sp"
+            android:singleLine="true"
+            android:ellipsize="end"
+            android:textAllCaps="false"
+            android:letterSpacing="0"
+            android:drawableStart="@drawable/ic_overlay_app"
+            android:drawableTint="@color/overlay_text_secondary"
+            android:drawablePadding="3dp"
+            android:stateListAnimator="@null"
             android:background="@drawable/overlay_secondary_button_background"
-            android:text="打开控制 App"
+            android:text="@string/overlay_open"
+            android:contentDescription="@string/overlay_open_description"
+            android:textSize="12sp"
             android:textColor="@color/overlay_text_secondary" />
     </LinearLayout>
 </LinearLayout>

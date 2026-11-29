@@ -1,45 +1,28 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!--
-  贴边把手 40dp：表面底色 + 对应侧 24dp 半圆角 + 1dp 语义描边（运行期由 OverlayPalette 着色）。
-  内侧 18dp 留白由 StatusOverlay 的 label.setPadding(...) 保持，用于避让小米返回触摸条。
--->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:layout_width="40dp"
-    android:layout_height="48dp"
+    android:layout_width="14dp"
+    android:layout_height="60dp"
     android:background="@drawable/overlay_edge_background"
     android:clickable="true"
     android:focusable="true"
-    android:foreground="?android:attr/selectableItemBackgroundBorderless"
-    android:elevation="6dp"
-    android:contentDescription="Agent 贴边状态，点击展开">
+    android:contentDescription="@string/overlay_edge_description">
 
-    <TextView
-        android:id="@+id/overlay_compact_text"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:gravity="center"
-        android:includeFontPadding="false"
-        android:maxLines="2"
-        android:ellipsize="end"
-        android:text="› 虚"
-        android:textColor="@color/overlay_text_primary"
-        android:textSize="10sp"
-        android:textStyle="bold" />
+    <ImageView
+        android:id="@+id/overlay_edge_arrow"
+        android:layout_width="10dp"
+        android:layout_height="26dp"
+        android:layout_gravity="center"
+        android:src="@drawable/ic_overlay_chevron_left"
+        android:tint="@color/overlay_edge_arrow"
+        android:importantForAccessibility="no" />
 
-    <TextView
-        android:id="@+id/overlay_compact_unread"
-        android:layout_width="14dp"
-        android:layout_height="14dp"
-        android:layout_gravity="top|end"
-        android:layout_marginTop="1dp"
-        android:layout_marginEnd="1dp"
-        android:gravity="center"
-        android:includeFontPadding="false"
-        android:background="@drawable/overlay_compact_badge_background"
-        android:ellipsize="end"
-        android:maxLines="1"
-        android:textColor="@color/overlay_badge_text"
-        android:textSize="8sp"
-        android:textStyle="bold"
+    <View
+        android:id="@+id/overlay_edge_unread"
+        android:layout_width="5dp"
+        android:layout_height="5dp"
+        android:layout_gravity="top|center_horizontal"
+        android:layout_marginTop="6dp"
+        android:background="@drawable/overlay_badge_background"
+        android:importantForAccessibility="no"
         android:visibility="gone" />
 </FrameLayout>

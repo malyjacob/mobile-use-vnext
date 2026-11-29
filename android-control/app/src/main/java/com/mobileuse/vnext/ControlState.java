@@ -181,128 +181,11 @@ final class ControlState {
     }
 
     /**
-     * 展开详情：同一不可变快照中的停止同步、连接新鲜度、可用性、会话、工作、五项清理、
-     * 所选模式与通知/悬浮风险。历史摘要只在快照新鲜且当前无会话/工作时追加。
-     */
-    String overlayDetail() {
-        StringBuilder detail = new StringBuilder(primaryText());
-        detail.append("\n停止同步：").append(stopPending ? "待同步" : "已同步");
-        if (stopPending) {
-            detail.append(" · 序号 ").append(stopSeq)
-                    .append(stopError == null ? " · 正在同步服务" : " · 上次同步失败，重试中");
-        }
-        if (!fresh()) {
-            detail.append("\n连接：已中断 · ").append(connectionTitle);
-            if (hasText(connectionDetail)) {
-                detail.append(" · ").append(connectionDetail);
-            }
-            detail.append("\n可用性：未知");
-            detail.append("\n会话：未知（不沿用缓存）");
-            detail.append("\n设备操作：未知");
-            detail.append("\n资源清理：未知");
-            appendLocalFacts(detail);
-            return detail.toString();
-        }
-        detail.append("\n连接：已连接 · ")
-                .append(Math.max(0, lastSyncElapsedMs / 1000))
-                .append(" 秒前成功同步（").append(STALE_AFTER_MS / 1000).append(" 秒失鲜）");
-        detail.append("\n可用性：").append(availabilityLabel(control.availability.state));
-        if (hasText(control.availability.reason)) {
-            detail.append(" · 原因：").append(reasonLabel(control.availability.reason.trim()));
-        }
-        appendSession(detail, control.session);
-        appendWork(detail, control.work);
-        detail.append(cleanupText(control.cleanup));
-        appendLocalFacts(detail);
-        if (control.session == null && control.work == null) {
-            if (hasText(lastEndedSessionSummary)) {
-                detail.append("\n上次会话：").append(lastEndedSessionSummary);
-            }
-            if (hasText(lastObservedWorkSummary)) {
-                detail.append("\n上次操作：").append(lastObservedWorkSummary);
-            }
-        }
-        return detail.toString();
-    }
-
-    private static void appendSession(StringBuilder detail, ServiceClient.Session session) {
-        if (session == null) {
-            detail.append("\n会话：无");
-            return;
-        }
-        detail.append("\n会话：").append(modeLabel(session.mode));
-        if (hasText(session.origin)) {
-            detail.append(" · 来源 ").append(session.origin.trim());
-        }
-        if (hasText(session.agent)) {
-            detail.append(" · ").append(session.agent.trim());
-        }
-        detail.append(" · ").append(sessionStateLabel(session.state));
-        if (hasText(session.startedAt)) {
-            detail.append("\n开始：").append(timeLabel(session.startedAt));
-        }
-        if ("ended".equals(session.state)) {
-            if (hasText(session.endedAt)) {
-                detail.append("\n结束：").append(timeLabel(session.endedAt));
-            }
-            detail.append(reasonLine("结束原因", session.reason));
-        } else {
-            if (hasText(session.expiresAt)) {
-                detail.append("\n有效至：").append(timeLabel(session.expiresAt));
-            }
-            detail.append(reasonLine("原因", session.reason));
-        }
-    }
-
-    private static void appendWork(StringBuilder detail, ServiceClient.Work work) {
-        if (work == null) {
-            detail.append("\n设备操作：无");
-            return;
-        }
-        detail.append("\n设备操作：").append(workText(work));
-        detail.append("\n阶段：").append(phaseLabel(work.phase));
-    }
-
-    private void appendLocalFacts(StringBuilder detail) {
-        detail.append("\n所选模式：").append(modeLabel(selectedMode));
-        if (cleanupUnconfirmed) {
-            detail.append("\n本机退休显示：仍有尝试等待真实终结或物理收尾");
-        }
-        detail.append("\n通知：").append(notificationsEnabled
-                ? "可用" : "不可用 · 停止入口可能不可见");
-        if (overlayIssue != null) {
-            detail.append("\n悬浮窗：不可用 · ").append(overlayIssue);
-        } else if (overlayReady) {
-            detail.append("\n悬浮窗：可用")
-                    .append(overlayVisible ? "（已显示）" : "（完整控制界面打开时隐藏）");
-        } else {
-            detail.append("\n悬浮窗：准备中或不可用");
-        }
-    }
-
-    /**
      * Retired cleanup never rewrites a fresh current projection. The compatibility method
      * only lets local history mark an otherwise stale/unknown view.
      */
     boolean cleanupRisk() {
         return cleanupUnconfirmed && !fresh();
-    }
-
-    private static String cleanupText(ServiceClient.Cleanup cleanup) {
-        if (cleanup == null) {
-            return "\n资源清理：不适用";
-        }
-        StringBuilder text = new StringBuilder("\n资源清理：").append(cleanupLabel(cleanup.state));
-        appendPart(text, "执行链", cleanup.execution);
-        appendPart(text, "任务", cleanup.tasks);
-        appendPart(text, "最近任务", cleanup.recents);
-        appendPart(text, "显示", cleanup.display);
-        return text.toString();
-    }
-
-    private static void appendPart(StringBuilder text, String label, String value) {
-        text.append(" · ").append(label).append(' ')
-                .append(hasText(value) ? cleanupLabel(value.trim()) : "不适用");
     }
 
     /** 选择值和会话 mode 都已在协议/Intent 边界校验；各入口统一使用可辨认的模式名称。 */
@@ -544,10 +427,6 @@ final class ControlState {
             case "contract_mismatch": return "共同契约版本不匹配";
             default: return "其他原因";
         }
-    }
-
-    private static String reasonLine(String label, String reason) {
-        return hasText(reason) ? "\n" + label + "：" + reasonLabel(reason.trim()) : "";
     }
 
     private static String reasonSuffix(String reason) {

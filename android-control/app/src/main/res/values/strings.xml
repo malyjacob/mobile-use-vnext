@@ -7,14 +7,25 @@
     <string name="primary_confirmation_title">共享本机主屏给 Agent？</string>
     <string name="primary_confirmation_detail">Agent 将能够观察本机主屏显示的内容，并点击、输入或操作你正在使用的应用。你和 Agent 共用同一块屏幕，操作会影响当前应用。\n\n确认后会先停止当前会话，再等待新的主屏会话。你可随时通过悬浮窗、通知或本 App 停止操作；停止不会关闭你的主屏应用。后台重启后会恢复为虚拟屏，需重新确认主屏共享。</string>
 
-    <!-- 常驻通知与悬浮入口共用的消息入口文案。 -->
-    <string name="message_center_button">消息中心（未读 %1$d）</string>
-    <string name="message_center_button_initial">消息中心</string>
+    <!-- 消息通知文案。 -->
     <string name="message_notification_title">Agent 消息</string>
     <string name="message_channel_name">Agent 消息</string>
     <string name="message_channel_description">新 Agent 消息通知；点击打开消息详情</string>
 
     <string name="stop_operation">停止操作</string>
+
+    <string name="overlay_stopping">停止中</string>
+    <string name="overlay_ball_description">%1$s；轻点展开，拖动可移动</string>
+    <string name="overlay_edge_description">贴边把手；轻点展开，可沿屏边拖动</string>
+    <string name="overlay_edge_unread_description">贴边把手，有未读消息；轻点展开，可沿屏边拖动</string>
+    <string name="overlay_panel_description">Agent 状态面板；拖动顶栏可移动</string>
+    <string name="overlay_to_ball">缩为球</string>
+    <string name="overlay_to_edge">贴边收起</string>
+    <string name="overlay_messages">消息</string>
+    <string name="overlay_messages_description">打开消息中心</string>
+    <string name="overlay_messages_unread_description">打开消息中心，未读 %1$d 条</string>
+    <string name="overlay_open">控制</string>
+    <string name="overlay_open_description">打开控制 App</string>
 
     <!-- 原生回退层：WebView 未就绪或渲染进程退出时仍提供状态与停止入口。 -->
     <string name="fallback_loading">正在加载控制界面…</string>
