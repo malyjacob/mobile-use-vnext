@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.mobileuse.vnext"
-    android:versionCode="43"
+    android:versionCode="44"
     android:versionName="@string/app_version">
 
     <uses-sdk android:minSdkVersion="36" android:targetSdkVersion="36" />
@@ -17,6 +17,7 @@
         android:name=".ControlApplication"
         android:allowBackup="false"
         android:debuggable="true"
+        android:enableOnBackInvokedCallback="true"
         android:icon="@drawable/ic_control"
         android:label="@string/app_name"
         android:networkSecurityConfig="@xml/network_security_config"
@@ -26,6 +27,7 @@
 
         <!-- singleTask 统一所有控制 Intent 的任务栈；实际主屏归属仍由 MainActivity 运行时校验。 -->
         <activity android:name=".MainActivity" android:exported="true"
+            android:configChanges="uiMode|orientation|screenSize|screenLayout|smallestScreenSize|density|fontScale"
             android:launchMode="singleTask">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- 状态条未读角标兜底形状；运行期底色由 OverlayPalette.Colors.unreadBadge 覆盖。 -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
     android:shape="rectangle">
-    <solid android:color="#FEE2E2" />
+    <solid android:color="@color/overlay_unread_badge" />
     <corners android:radius="8dp" />
 </shape>

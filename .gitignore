@@ -23,6 +23,9 @@ android-control/app/build/
 *.jks
 *.keystore
 
+# Front-end dependency tree and local front-end caches
+node_modules/
+
 # Editor/OS noise
 .vscode/
 .idea/

@@ -11,7 +11,7 @@ Agent 宿主接入见[Agent 接入指南](integration.md)。
 | `device-service` | chroot `/opt/mobile-use-vnext/device-service`，root | 唯一业务权威：会话、O/P、工作位置、STOP、收尾、恢复、消息队列 |
 | `u2.jar` + `app_process` | Android 侧，服务按固定哈希推送并启动 | 层级采集与显示绑定文本 RPC |
 | `RootDisplayMain` 助手 | Android 侧，root，`nohup setsid` 脱离服务 | 虚拟屏创建/释放的 Binder 入口 |
-| 控制 App `com.mobileuse.vnext` | Android 前台服务 + Activity | 控制同步、模式选择、本地停止、虚拟屏、通知/悬浮与消息中心 |
+| 控制 App `com.mobileuse.vnext` | Android 前台服务 + Activity（系统 WebView） | 控制同步、模式选择、本地停止、虚拟屏、通知/悬浮、控制界面与消息中心 |
 | Android 侧 adb 服务 | `127.0.0.1:5555` | 服务执行 ADB 命令的传输依赖 |
 | 手机 MCP 适配器 `device-mcp` | chroot `/opt/mobile-use-vnext/device-mcp`，默认部署启动 | 手机 `127.0.0.1:18882/mcp`；Android/手机内 MCP 宿主使用 |
 
@@ -20,6 +20,14 @@ Agent 宿主接入见[Agent 接入指南](integration.md)。
 - u2 server 与 root 显示助手只由服务管理。不要手工再启动第二个 u2/helper，也不要按包名
   或宽泛 `pkill` 清理。
 - 控制 App 与设备服务是配对关系；App 不是第二份执行权威，只拥有自己的显示资源与停止通道。
+- 主界面是系统 WebView 内的单页应用，运行期资产只从虚拟同源 `https://appassets.local/`
+  读取：只有 `/`、`/messages` 与 `/messages/<M id>` 返回入口文档；静态资产先按同源、方法与
+  路径编码双重校验，再按扩展名白名单映射到 APK 内资产，响应附带 CSP 与 `nosniff`。原生
+  回退层在主文档加载失败或渲染进程退出时接管，并保留不经 WebView 脚本的停止入口。
+- 界面外观为「自动（跟随系统）」/「浅色」/「深色」三态，存于 App 私有 `SharedPreferences("control_ui")`
+  的 `theme_mode`，非法值回退跟随系统，并与 `control-lifecycle`、`overlay_ui` 分开存放。
+  它只决定 WebView 界面、系统栏图标深浅、原生回退层、主屏确认对话框与悬浮窗的配色，不改变
+  授权、准入、STOP 或任何服务事实，也不上报服务。
 
 ## 2. 文件、权限与容量
 
@@ -231,8 +239,9 @@ versionName/versionCode 一致：
 | 手机适配器启动即退出 | `18882` 被占用、配置错误或二进制不匹配 | 只保留一个适配器进程；检查 `mcp-config.json` 与日志 |
 | MCP 客户端 401 | 用了主机 token、agent token，或 token 已轮换 | 手机路径填 `mcp_token`；主机适配器填其 `http.token`；重启客户端 |
 | 手机适配器 403 | 客户端发送了 `Origin` 但未在 `allowed_origins` | 部署时用 `-McpAllowedOrigins` 精确放行并重启适配器 |
-| 消息中心无新消息 | 服务队列、App 同步或消息频道 | 看 `notify` 是否 `pending`、App 是否运行；消息频道关闭不影响私存 |
-| 通知栏没有停止按钮 | 通知权限/频道关闭或 FGS 未运行 | 恢复通知权限；App 内按钮与悬浮入口仍可用 |
+| 消息中心无新消息 | 服务队列、App 同步或消息频道 | 看 `notify` 是否 `pending`、App 是否运行；列表只显示元数据与单行摘要，详情按需读取本机正文；消息频道关闭不影响私存 |
+| 控制界面空白或提示加载失败 | 系统 WebView 不可用、资产读取失败或渲染进程退出 | 原生回退层接管并显示主状态与「停止操作」；点「重新加载界面」重建 WebView；对应诊断事件为 `control.webview.main_frame_error` 或 `control.webview.render_gone` |
+| 通知栏没有停止按钮 | 通知权限/频道关闭或 FGS 未运行 | 恢复通知权限；App 内按钮、原生回退层与悬浮入口仍可用 |
 
 日志：
 
@@ -246,7 +255,8 @@ adb shell su -c 'tail -n 100 /data/data/com.mobileuse.vnext/files/diagnostics.lo
 
 ## 10. 紧急停止
 
-1. **首选 App 内停止按钮**：本地立即撤权并释放自有显示，再独立同步服务。
+1. **首选 App 内停止按钮**：本地立即撤权并释放自有显示，再独立同步服务。界面加载失败或
+   渲染进程退出时，原生回退层的「停止操作」直接向 `ControlService` 发 `ACTION_STOP`。
 2. **常驻通知或悬浮入口**：同一停止回调；悬浮入口不可用时通知仍应可用。
 3. **独立最小停止**（App 不可用时由运维使用 control token）：
 
@@ -273,6 +283,10 @@ adb shell su -c 'tail -n 100 /data/data/com.mobileuse.vnext/files/diagnostics.lo
   `mcp-config.json` 或 `config.json` 复制到应用可读目录。
 - root 私有文件保持 `0600`/`0700`；不复制令牌到 `/sdcard`、共享目录或其他应用可读位置。
 - 控制 App 只从私有 `connection.json` 读取 control token；Activity/通知/悬浮都只消费
-  同一份服务快照。
+  同一份服务快照。WebView 界面只接收只读界面快照（`statusKind`/`tone`/`pulse` 与受控中文
+  标签）与消息列表摘要；快照不含 control token、`connection.json`、显示控制权或消息正文，
+  正文只在打开详情时按消息 ID 从本机读取。界面只能提交固定动作（启动、停止、选模式、主题、
+  设置页、消息读取/已读/复制、运行摘要复制），主屏共享确认与执行权威仍在 `MainActivity` 与
+  `ControlService`。
 - 不手工启动第二份服务、u2 或显示助手；不以清除数据、卸载 App 或删账本解决配对/恢复。
 - 日志、诊断与工单中不出现令牌、树、输入正文、命令、消息正文、截图或原始响应。

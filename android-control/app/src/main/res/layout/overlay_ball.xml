@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  悬浮球 48dp：中性卡片底 + 2dp 语义状态色环（运行期由 OverlayPalette 着色），中心两行
+  「虚/主 + 两字短状态」，右上角未读红点角标。点击/拖动/手势排除区语义全部保留在 StatusOverlay。
+-->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="48dp"
     android:layout_height="48dp"
@@ -18,9 +22,9 @@
         android:includeFontPadding="false"
         android:maxLines="2"
         android:ellipsize="end"
-        android:text="运行中"
-        android:textColor="#FFFFFF"
-        android:textSize="12sp"
+        android:text="待命"
+        android:textColor="@color/overlay_text_primary"
+        android:textSize="11sp"
         android:textStyle="bold" />
 
     <TextView
@@ -38,7 +42,7 @@
         android:background="@drawable/overlay_compact_badge_background"
         android:ellipsize="end"
         android:maxLines="1"
-        android:textColor="#FFFFFF"
+        android:textColor="@color/overlay_badge_text"
         android:textSize="9sp"
         android:textStyle="bold"
         android:visibility="gone" />

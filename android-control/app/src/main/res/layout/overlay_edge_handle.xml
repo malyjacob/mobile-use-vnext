@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  贴边把手 40dp：表面底色 + 对应侧 24dp 半圆角 + 1dp 语义描边（运行期由 OverlayPalette 着色）。
+  内侧 18dp 留白由 StatusOverlay 的 label.setPadding(...) 保持，用于避让小米返回触摸条。
+-->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="40dp"
     android:layout_height="48dp"
@@ -15,11 +19,11 @@
         android:layout_height="match_parent"
         android:gravity="center"
         android:includeFontPadding="false"
-        android:maxLines="1"
+        android:maxLines="2"
         android:ellipsize="end"
-        android:text="›"
-        android:textColor="#FFFFFF"
-        android:textSize="22sp"
+        android:text="› 虚"
+        android:textColor="@color/overlay_text_primary"
+        android:textSize="10sp"
         android:textStyle="bold" />
 
     <TextView
@@ -34,7 +38,7 @@
         android:background="@drawable/overlay_compact_badge_background"
         android:ellipsize="end"
         android:maxLines="1"
-        android:textColor="#FFFFFF"
+        android:textColor="@color/overlay_badge_text"
         android:textSize="8sp"
         android:textStyle="bold"
         android:visibility="gone" />

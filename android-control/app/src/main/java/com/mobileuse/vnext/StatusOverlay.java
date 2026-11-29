@@ -2,12 +2,19 @@ package com.mobileuse.vnext;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.content.res.ColorStateList;
+import android.content.res.Configuration;
+import android.graphics.Color;
 import android.graphics.Insets;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.hardware.display.DisplayManager;
 import android.provider.Settings;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.ForegroundColorSpan;
 import android.view.Display;
 import android.view.Gravity;
 import android.view.LayoutInflater;
@@ -26,9 +33,16 @@ import java.util.Locale;
  * 主线程拥有的四态主屏入口；只渲染服务快照，所有停止仍调用同一个服务回调。
  * 偏好仅含 UI 形态/边缘/归一化位置，绝不保存会话或主屏共享授权。
  * MainActivity 的完整界面处于 started 时仅临时隐藏窗口，不改变这些 UI 偏好。
+ *
+ * <p>视觉层：所有背景/描边/文字/按钮色只来自 {@link OverlayPalette#of(boolean, String, boolean)}
+ * 的 {@link OverlayPalette.Colors}，色调来自 {@link ControlTone#tone(ControlState)}，深浅色来自
+ * {@link ThemePreference#isDark(Context, Configuration)}；XML 形状只作首帧兜底。主题/旋转变化只
+ * 重刷 drawable 与文字色，不重建窗口，因此不会丢失用户位置或形态。
  */
 final class StatusOverlay implements AutoCloseable {
     private enum Form { ball, edge_handle, bar, window }
+    /** 按钮按下涟漪只叠加透明度遮罩，不含任何语义色。 */
+    private static final int PRESSED_RIPPLE_ALPHA = 0x1F000000;
     private final Context context;
     private final WindowManager windows;
     private final SharedPreferences preferences;
@@ -40,11 +54,18 @@ final class StatusOverlay implements AutoCloseable {
     private float positionX;
     private float positionY;
     private ControlState state;
+    private Configuration configuration;
     private boolean temporarilyHidden;
     private String issue;
     private float downX, downY;
     private int initialX, initialY;
     private boolean dragging;
+    // 只在主题/色调/停止态变化时重建 drawable；每秒发布快照只更新文字，不触发重排。
+    private boolean chromeReady;
+    private boolean chromeDark;
+    private String chromeTone = OverlayPalette.TONE_NEUTRAL;
+    private boolean chromeStopPending;
+    private boolean chromeStopEnabled;
 
     StatusOverlay(Context service, Runnable stop) {
         Display display = service.getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY);
@@ -90,12 +111,6 @@ final class StatusOverlay implements AutoCloseable {
             view.setOnClickListener(handle -> change(Form.bar));
             view.setOnTouchListener(this::drag);
             if (form == Form.edge_handle) {
-                GradientDrawable background = new GradientDrawable();
-                background.setColor(0xFF334155);
-                float radius = dp(24);
-                background.setCornerRadii(right ? new float[]{radius,radius,0,0,0,0,radius,radius}
-                        : new float[]{0,0,radius,radius,radius,radius,0,0});
-                view.setBackground(background);
                 TextView label = view.findViewById(R.id.overlay_compact_text);
                 label.setMaxLines(2);
                 label.setTextSize(10);
@@ -121,6 +136,8 @@ final class StatusOverlay implements AutoCloseable {
             view.findViewById(R.id.overlay_open).setOnClickListener(button -> PrimaryDisplayUi.open(context,
                     PrimaryDisplayUi.controlIntent(context)));
         }
+        // 添加窗口前先按当前调色板着色，避免首帧闪历史蓝/白底。
+        applyChrome(view, true);
         try {
             view.setVisibility(temporarilyHidden ? View.GONE : View.VISIBLE);
             windows.addView(view, placement);
@@ -202,19 +219,169 @@ final class StatusOverlay implements AutoCloseable {
      * 未读徽标只来自本机 MessageStore 快照；停止入口始终保留。
      */
     void render(ControlState snapshot) {
+        render(snapshot, null);
+    }
+
+    /**
+     * 显式按新配置重渲染：{@code onConfigurationChanged} 必须传入 {@code newConfig}，避免在旧
+     * {@code Configuration} 上读取系统深浅色。{@code null} 表示按当前资源配置读取，供每秒刷新复用。
+     */
+    void render(ControlState snapshot, Configuration newConfiguration) {
         state = snapshot;
+        if (newConfiguration != null) {
+            // 拷贝一份，避免后续复用/修改同一个 Configuration 对象造成深色判定漂移。
+            configuration = new Configuration(newConfiguration);
+        }
         if (root == null) return;
+        applyChrome(root, false);
+        OverlayPalette.Colors colors = palette();
         if (compact()) {
-            String status = compactStatus();
-            String mode = ServiceClient.MODE_PRIMARY.equals(state.selectedMode) ? "主" : "虚";
-            String compactLine = String.format(Locale.CHINA, "%n");
-            ((TextView) root.findViewById(R.id.overlay_compact_text)).setText(form == Form.edge_handle
-                    ? (right ? "‹ " : "› ") + mode + compactLine + status
-                    : mode + compactLine + status);
-            updateBadge(root.findViewById(R.id.overlay_compact_unread), state.unreadMessages);
-            root.setContentDescription(state.primaryText() + "；点击展开为条后可停止；拖动可移动");
+            renderCompact(colors);
             return;
         }
+        renderStatus();
+    }
+
+    /** 四种形态共用的取色入口：ControlTone → OverlayPalette。 */
+    private OverlayPalette.Colors palette() {
+        return OverlayPalette.of(dark(), tone(), state != null && state.stopPending);
+    }
+
+    private boolean dark() {
+        return ThemePreference.isDark(context, configuration);
+    }
+
+    private String tone() {
+        return state == null ? OverlayPalette.TONE_NEUTRAL : ControlTone.tone(state);
+    }
+
+    /**
+     * 只在主题、语义色、停止态或停止可用性变化时重建背景/按钮 drawable 与文字色；
+     * 同一快照每秒重发时这里直接返回，不触碰窗口位置。
+     */
+    private void applyChrome(View view, boolean force) {
+        boolean dark = dark();
+        String tone = tone();
+        boolean stopPending = state != null && state.stopPending;
+        boolean stopEnabled = state != null && state.backgroundRunning && !stopPending;
+        if (!force && chromeReady && dark == chromeDark && stopPending == chromeStopPending
+                && stopEnabled == chromeStopEnabled && tone.equals(chromeTone)) {
+            return;
+        }
+        OverlayPalette.Colors colors = OverlayPalette.of(dark, tone, stopPending);
+        if (compact()) {
+            applyCompactChrome(view, colors);
+        } else {
+            // 非 stopPending 但按钮不可用（后台已停）也使用低对比禁用组合，避免可点错觉。
+            OverlayPalette.Colors stopColors = stopEnabled
+                    ? colors : OverlayPalette.of(dark, tone, true);
+            applyStatusChrome(view, colors, stopColors);
+        }
+        chromeReady = true;
+        chromeDark = dark;
+        chromeTone = tone;
+        chromeStopPending = stopPending;
+        chromeStopEnabled = stopEnabled;
+    }
+
+    /** 悬浮球：中性卡片底 + 2dp 语义状态环；贴边把手：表面底 + 对应侧半圆角 + 1dp 描边。 */
+    private void applyCompactChrome(View view, OverlayPalette.Colors colors) {
+        GradientDrawable background = new GradientDrawable();
+        if (form == Form.ball) {
+            background.setShape(GradientDrawable.OVAL);
+            background.setColor(colors.surface);
+            background.setStroke(dp(2), colors.accent);
+        } else {
+            background.setColor(colors.surface);
+            float radius = dp(24);
+            background.setCornerRadii(right ? new float[]{radius, radius, 0, 0, 0, 0, radius, radius}
+                    : new float[]{0, 0, radius, radius, radius, radius, 0, 0});
+            background.setStroke(dp(1), colors.border);
+        }
+        view.setBackground(background);
+        ((TextView) view.findViewById(R.id.overlay_compact_text)).setTextColor(colors.primaryText);
+        TextView badge = view.findViewById(R.id.overlay_compact_unread);
+        if (badge != null) {
+            GradientDrawable badgeBackground = new GradientDrawable();
+            badgeBackground.setShape(GradientDrawable.OVAL);
+            badgeBackground.setColor(colors.unreadBadge);
+            badge.setBackground(badgeBackground);
+            badge.setTextColor(Color.WHITE);
+        }
+    }
+
+    /** 状态条/展开窗：20dp 卡片、标题状态点、柔和详情块与 12dp 圆角语义按钮。 */
+    private void applyStatusChrome(View view, OverlayPalette.Colors colors,
+            OverlayPalette.Colors stopColors) {
+        GradientDrawable background = new GradientDrawable();
+        background.setColor(colors.surface);
+        background.setStroke(dp(1), colors.border);
+        background.setCornerRadius(dp(20));
+        view.setBackground(background);
+
+        ((TextView) view.findViewById(R.id.overlay_title)).setTextColor(colors.primaryText);
+        ((TextView) view.findViewById(R.id.overlay_progress)).setTextColor(colors.secondaryText);
+        TextView detail = view.findViewById(R.id.overlay_detail_text);
+        detail.setTextColor(colors.secondaryText);
+        detail.setBackground(rounded(colors.buttonSurface));
+        int pad = dp(8);
+        detail.setPadding(pad, pad, pad, pad);
+
+        View toneDot = view.findViewById(R.id.overlay_tone_dot);
+        GradientDrawable dot = new GradientDrawable();
+        dot.setShape(GradientDrawable.OVAL);
+        dot.setColor(colors.accent);
+        toneDot.setBackground(dot);
+
+        TextView badge = view.findViewById(R.id.overlay_unread);
+        GradientDrawable badgeBackground = new GradientDrawable();
+        badgeBackground.setColor(colors.unreadBadge);
+        badgeBackground.setCornerRadius(dp(8));
+        badge.setBackground(badgeBackground);
+        badge.setTextColor(Color.WHITE);
+
+        styleButton(view.findViewById(R.id.overlay_stop), stopColors.stopSurface, stopColors.stopText);
+        styleButton(view.findViewById(R.id.overlay_ball), colors.buttonSurface, colors.buttonText);
+        styleButton(view.findViewById(R.id.overlay_edge), colors.buttonSurface, colors.buttonText);
+        styleButton(view.findViewById(R.id.overlay_messages), colors.buttonSurface, colors.buttonText);
+        styleButton(view.findViewById(R.id.overlay_open), colors.buttonSurface, colors.buttonText);
+    }
+
+    private GradientDrawable rounded(int color) {
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(color);
+        shape.setCornerRadius(dp(12));
+        return shape;
+    }
+
+    /** 纯色圆角按钮 + 透明遮罩涟漪；文字色始终由调色板给出（含 stopPending 禁用态）。 */
+    private void styleButton(Button button, int surface, int text) {
+        RippleDrawable ripple = new RippleDrawable(
+                ColorStateList.valueOf(PRESSED_RIPPLE_ALPHA | (text & 0x00FFFFFF)),
+                rounded(surface), null);
+        // 清掉 AppTheme 的按钮底色 tint，避免系统主题色污染 OverlayPalette 语义色。
+        button.setBackgroundTintList(null);
+        button.setBackground(ripple);
+        button.setTextColor(text);
+    }
+
+    private void renderCompact(OverlayPalette.Colors colors) {
+        String status = compactStatus();
+        String mode = ServiceClient.MODE_PRIMARY.equals(state.selectedMode) ? "主" : "虚";
+        String prefix = form == Form.edge_handle ? (right ? "‹ " : "› ") : "";
+        String line = prefix + mode + String.format(Locale.CHINA, "%n") + status;
+        SpannableString styled = new SpannableString(line);
+        int accentStart = line.length() - status.length();
+        styled.setSpan(new ForegroundColorSpan(colors.primaryText), 0, accentStart,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        styled.setSpan(new ForegroundColorSpan(colors.accent), accentStart, line.length(),
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        ((TextView) root.findViewById(R.id.overlay_compact_text)).setText(styled);
+        updateBadge(root.findViewById(R.id.overlay_compact_unread), state.unreadMessages);
+        root.setContentDescription(state.primaryText() + "；点击展开为条后可停止；拖动可移动");
+    }
+
+    private void renderStatus() {
         ((TextView) root.findViewById(R.id.overlay_title)).setText(state.overlayTitle());
         ((TextView) root.findViewById(R.id.overlay_progress)).setText(state.overlayProgress());
         ((TextView) root.findViewById(R.id.overlay_detail_text)).setText(state.overlayDetail());
@@ -223,7 +390,7 @@ final class StatusOverlay implements AutoCloseable {
                 context.getString(R.string.message_center_button, state.unreadMessages));
         Button button = root.findViewById(R.id.overlay_stop);
         button.setText(state.stopPending ? "停止中" : "停止操作");
-        // 停止随时可用：它不依赖连接、契约版本或服务可用性。
+        // 停止随时可用：它不依赖连接、契约版本或服务可用性；禁用时保持调色板的低对比态。
         button.setEnabled(state.backgroundRunning && !state.stopPending);
     }
 

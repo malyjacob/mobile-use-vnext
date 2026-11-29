@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  状态条 / 展开窗：20dp 圆角由运行期 OverlayPalette 背景覆盖；标题左侧动态状态圆点、
+  详情区柔和次级表面色块与 12dp 圆角按钮均在 StatusOverlay.applyStatusChrome 中按主题/色调着色。
+-->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
@@ -19,6 +23,15 @@
             android:gravity="center_vertical"
             android:orientation="horizontal">
 
+            <View
+                android:id="@+id/overlay_tone_dot"
+                android:layout_width="8dp"
+                android:layout_height="8dp"
+                android:layout_marginStart="6dp"
+                android:layout_marginEnd="4dp"
+                android:background="@color/overlay_accent_neutral"
+                android:importantForAccessibility="no" />
+
             <TextView
                 android:id="@+id/overlay_title"
                 android:layout_width="0dp"
@@ -30,7 +43,7 @@
                 android:paddingHorizontal="6dp"
                 android:textSize="14sp"
                 android:textStyle="bold"
-                android:textColor="#0F172A"
+                android:textColor="@color/overlay_text_primary"
                 android:maxLines="1"
                 android:ellipsize="end"
                 android:contentDescription="切换 Agent 状态条或详情；拖动可移动位置" />
@@ -44,7 +57,7 @@
                 android:paddingHorizontal="5dp"
                 android:paddingVertical="2dp"
                 android:background="@drawable/overlay_badge_background"
-                android:textColor="#991B1B"
+                android:textColor="@color/overlay_badge_text"
                 android:textSize="10sp"
                 android:textStyle="bold"
                 android:visibility="gone" />
@@ -57,7 +70,7 @@
             android:paddingHorizontal="6dp"
             android:paddingBottom="8dp"
             android:textSize="12sp"
-            android:textColor="#475569"
+            android:textColor="@color/overlay_text_secondary"
             android:maxLines="1"
             android:ellipsize="end" />
     </LinearLayout>
@@ -80,7 +93,7 @@
             android:background="@drawable/overlay_danger_button_background"
             android:text="停止操作"
             android:textSize="13sp"
-            android:textColor="#B91C1C" />
+            android:textColor="@color/overlay_stop_text" />
 
         <Button
             android:id="@+id/overlay_ball"
@@ -94,7 +107,7 @@
             android:background="@drawable/overlay_secondary_button_background"
             android:text="缩为球"
             android:textSize="13sp"
-            android:textColor="#1E3A8A" />
+            android:textColor="@color/overlay_text_secondary" />
 
         <Button
             android:id="@+id/overlay_edge"
@@ -107,7 +120,7 @@
             android:background="@drawable/overlay_secondary_button_background"
             android:text="贴边收起"
             android:textSize="13sp"
-            android:textColor="#1E3A8A" />
+            android:textColor="@color/overlay_text_secondary" />
     </LinearLayout>
 
     <LinearLayout
@@ -122,9 +135,10 @@
             android:id="@+id/overlay_detail_text"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:paddingTop="8dp"
+            android:padding="8dp"
+            android:background="@color/overlay_button_surface"
             android:textSize="14sp"
-            android:textColor="#334155"
+            android:textColor="@color/overlay_text_secondary"
             android:maxLines="8"
             android:ellipsize="end" />
 
@@ -132,12 +146,18 @@
             android:id="@+id/overlay_messages"
             android:layout_width="match_parent"
             android:layout_height="48dp"
-            android:text="@string/message_center_button_initial" />
+            android:layout_marginTop="8dp"
+            android:background="@drawable/overlay_secondary_button_background"
+            android:text="@string/message_center_button_initial"
+            android:textColor="@color/overlay_text_secondary" />
 
         <Button
             android:id="@+id/overlay_open"
             android:layout_width="match_parent"
             android:layout_height="48dp"
-            android:text="打开控制 App" />
+            android:layout_marginTop="8dp"
+            android:background="@drawable/overlay_secondary_button_background"
+            android:text="打开控制 App"
+            android:textColor="@color/overlay_text_secondary" />
     </LinearLayout>
 </LinearLayout>

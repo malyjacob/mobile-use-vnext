@@ -1,23 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- 停止按钮兜底形状；运行期按 OverlayPalette 的 stopSurface/stopText 覆盖（含 stopPending 禁用色）。 -->
 <ripple xmlns:android="http://schemas.android.com/apk/res/android"
-    android:color="#33B91C1C">
+    android:color="@color/overlay_ripple">
     <item>
         <selector>
             <item android:state_enabled="false">
                 <shape android:shape="rectangle">
-                    <solid android:color="#F8FAFC" />
+                    <solid android:color="@color/overlay_button_surface" />
                     <stroke
                         android:width="1dp"
-                        android:color="#E2E8F0" />
+                        android:color="@color/overlay_border" />
                     <corners android:radius="12dp" />
                 </shape>
             </item>
             <item>
                 <shape android:shape="rectangle">
-                    <solid android:color="#FEE2E2" />
+                    <solid android:color="@color/overlay_stop_surface" />
                     <stroke
                         android:width="1dp"
-                        android:color="#FCA5A5" />
+                        android:color="@color/overlay_stop_surface" />
                     <corners android:radius="12dp" />
                 </shape>
             </item>

@@ -768,7 +768,13 @@ public final class ControlService extends Service {
 
     @Override public void onConfigurationChanged(Configuration configuration) {
         super.onConfigurationChanged(configuration);
+        if (overlay == null) {
+            return;
+        }
         overlay.reposition();
+        // 显式传入新配置：旋转/系统深浅色切换后立即按新 Configuration 重刷悬浮窗调色板与文字，
+        // 只更新 drawable/文字色，不关闭或重建窗口，用户位置与形态保持不变。
+        overlay.render(application.state(), configuration);
     }
 
     private Notification notification(String text) {

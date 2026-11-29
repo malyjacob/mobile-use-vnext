@@ -1,23 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- 次级按钮兜底形状；运行期按 OverlayPalette 的 buttonSurface/buttonText 覆盖。 -->
 <ripple xmlns:android="http://schemas.android.com/apk/res/android"
-    android:color="#33475569">
+    android:color="@color/overlay_ripple">
     <item>
         <selector>
             <item android:state_enabled="false">
                 <shape android:shape="rectangle">
-                    <solid android:color="#F1F5F9" />
+                    <solid android:color="@color/overlay_button_surface" />
                     <stroke
                         android:width="1dp"
-                        android:color="#CBD5E1" />
+                        android:color="@color/overlay_border" />
                     <corners android:radius="12dp" />
                 </shape>
             </item>
             <item>
                 <shape android:shape="rectangle">
-                    <solid android:color="#E2E8F0" />
+                    <solid android:color="@color/overlay_button_surface" />
                     <stroke
                         android:width="1dp"
-                        android:color="#CBD5E1" />
+                        android:color="@color/overlay_border" />
                     <corners android:radius="12dp" />
                 </shape>
             </item>

@@ -36,9 +36,9 @@
 | `android_version_code` | Android versionCode，写入 `AndroidManifest.xml` 与清单 |
 | `source_commit` | 该版本号冻结时的基线提交（仅供校验）；清单记录构建时的 HEAD |
 
-当前版本源为 `release_version=0.41.0`、`contract_version=37`、`android_version_code=43`；三者
+当前版本源为 `release_version=0.42.0`、`contract_version=37`、`android_version_code=44`；三者
 在 `release/versions.json` 中手改，Go、Java 和 XML 构建常量由生成脚本写入。版本源当前记录
-的冻结基线为 `43807f2`（Git 展开为 `43807f245b5d740731f119b5f4f4d7f56884fcb8`）；
+的冻结基线为 `050cfe3`（Git 展开为 `050cfe34b67f03f3d5c4297b8e9039de5fabfb1f`）；
 发布清单的 `source_commit` 记录
 实际构建时的干净实现 `HEAD`，不复制这个冻结基线。
 
@@ -63,11 +63,33 @@
 `build-release.ps1`：
 
 1. 校验版本源与生成常量一致；
-2. 构建 linux/arm64、`CGO_ENABLED=0` 的 `device-service` 与 `device-mcp`，并构建 APK；
+2. 构建 linux/arm64、`CGO_ENABLED=0` 的 `device-service` 与 `device-mcp`，并构建含前端
+   产物 `assets/ui/` 的 APK；
 3. 收集固定制品与 `service.sh`；产物复制到 `build/release/`；
 4. 计算每个产物的 SHA-256 与字节数；
 5. 记录源码提交与脏标记、Go 版本、MCP SDK/协议、Android 包名/版本、工具目录指纹；
 6. 写入 `build/release/manifest.json`。
+
+控制 App 的 APK 由 `android-control/build.ps1` 构建（`build-release.ps1` 调用该入口）：先
+校验 `node`/`pnpm` 可解析，清空并重建 `android-control/build/web-assets/`，执行
+`pnpm --dir android-control/web install --frozen-lockfile` 与
+`pnpm --dir android-control/web build`，断言 `android-control/build/web-assets/ui/index.html`
+存在、`android-control/build/web-assets/ui/assets/` 下至少各有一个 `.js` 与一个 `.css`、且
+`android-control/build/web-assets/` 树内没有 `.map`；`aapt2 link` 以
+`-A android-control/build/web-assets` 把 `ui/` 打入 APK 的 `assets/ui/`（Windows 下 aapt2
+会用反斜杠分隔该条目，构建脚本在链接后把资产条目名归一化为 `/` 并断言 `assets/ui/index.html`
+已入包，否则 `AssetManager` 查不到资产），之后
+`javac --release 8` → `d8` → `zipalign` → `apksigner` 的顺序不变，签名校验后 `control.apk`
+超过 524288 字节（512 KiB）直接失败。构建主机因此需要 Node 24 与 pnpm 11；前端源码位于
+`android-control/web/`（React 19、Vite、TypeScript、Tailwind CSS v4），`pnpm-lock.yaml`
+随源码提交锁定依赖，依赖树 `node_modules/` 不入库，构建产物只写 `android-control/build/`。
+
+`android-control/test.ps1` 是控制 App 的测试入口：6 个纯 JVM 单元测试
+（`DisplayAttemptGateTest`、`MessageListTest`、`WebAssetPathTest`、`ThemeLogicTest`、
+`OverlayPaletteTest`、`UiSnapshotCodecTest`）先全部通过，再执行
+`pnpm --dir android-control/web exec tsc --noEmit` 与 `pnpm --dir android-control/web test`
+（Vitest）。`-SkipWeb` 只运行 JVM 部分；node/pnpm 不可解析或
+`android-control/web/node_modules` 缺失时以错误退出，不静默跳过。
 
 清单形状：
 
@@ -75,7 +97,7 @@
 {
   "format": "mobile-use-vnext-release",
   "version": 1,
-  "release_version": "0.41.0",
+  "release_version": "0.42.0",
   "contract_version": 37,
   "source_commit": "<40 位提交>",
   "source_dirty": false,
@@ -84,7 +106,7 @@
   "go_experiment": "jsonv2",
   "build_target": {"goos": "linux", "goarch": "arm64", "cgo_enabled": false},
   "mcp": {"sdk": "github.com/modelcontextprotocol/go-sdk v1.8.0", "protocol": "2026-07-28"},
-  "android": {"package": "com.mobileuse.vnext", "version_name": "0.41.0", "version_code": 43},
+  "android": {"package": "com.mobileuse.vnext", "version_name": "0.42.0", "version_code": 44},
   "tool_catalog": {"count": 13, "sha256": "…"},
   "artifacts": [{"name": "device-service", "path": "device-service", "sha256": "…", "bytes": 0}]
 }

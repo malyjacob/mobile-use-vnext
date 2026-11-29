@@ -56,7 +56,7 @@ Android 侧，只与服务通信。Windows 主机只负责构建与下发，不�
 ## 3. 部署与升级
 
 前置：`adb devices` 能看到 `127.0.0.1:5555` 且状态为 `device`；本机有 Go 1.27.1、Android
-SDK/JDK（构建 App 用）；chroot 已存在且可 `su` 进入。
+SDK/JDK（构建 App 用）与 Node 24、pnpm 11（构建控制 App 界面用）；chroot 已存在且可 `su` 进入。
 
 ```powershell
 ./scripts/build-release.ps1                   # 整组产物 + build/release/manifest.json
@@ -87,7 +87,8 @@ source_commit/source_dirty、构建目标、两个 exe 的路径/大小/SHA-256 
 
 1. 校验 `release/versions.json` 与生成常量一致（`generate-version.ps1 -Check`）；
 2. 构建 linux/arm64、`CGO_ENABLED=0` 的 `device-service` 与 `device-mcp`；
-3. 构建 `control.apk`；`-SkipAndroid` 只用于开发，清单标记 `complete=false` 且不可部署；
+3. 构建 `control.apk`（内含前端 `assets/ui/` 产物，需要 Node 24 与 pnpm 11）；`-SkipAndroid`
+   只用于开发，清单标记 `complete=false` 且不可部署；
 4. 收集 `u2.jar`、`applist.dex`、`service.sh`，计算每个产物的 SHA-256 与大小；
 5. 记录源码提交/脏标记、Go 版本、MCP SDK `v1.8.0`/协议 `2026-07-28`、Android
    包名/versionName/versionCode 与工具目录指纹，写入 `build/release/manifest.json`。
@@ -167,8 +168,11 @@ adb shell su -c 'pkill -f "^/opt/mobile-use-vnext/device-mcp " || true'
 连续 6 秒无成功响应即判失鲜；失鲜期间 `start` 会以 `control_unavailable` 被拒
 （`can_start=false`），同步恢复后自动解除。`availability` 是 App 上报事实的投影，
 失鲜不一定马上把它改成 `blocked`；准入判断以 `can_start` 与 `blocking_code` 为准。
-同一份快照驱动完整界面、常驻通知与悬浮入口；`notify` 消息另走独立消息通知频道，打开 App
-的消息详情只在本机标记已读。
+同一份快照驱动 WebView 界面、常驻通知与悬浮入口。界面由系统 WebView 内的单页应用承载，
+原生回退层在 `pageReady` 之前先显示主状态文案与停止/启动按钮；主文档加载失败或渲染进程
+退出时回退层重新显示并提供「重新加载界面」。回退层的「停止操作」直接向 `ControlService`
+发 `ACTION_STOP`，不经过 WebView 脚本。`notify` 消息另走独立消息通知频道，打开 App 的消息
+详情只在本机标记已读。
 
 ## 5. 健康检查与就绪
 
@@ -457,12 +461,17 @@ go run ./scripts/mcp-probe -config .state/mcp-config.json -binary build/device-m
 
 - Agent 调用 `POST /api/notify` 后，消息先进入服务有界队列；App 每秒同步取下未确认消息，
   写入私有 `messages.json` 后在下一次同步确认。确认只释放服务端队列，不代表已显示/已读。
-- 新消息发到独立通知频道 `agent-messages`；点击通知打开对应消息详情。打开消息中心或详情
-  即在本机标记已读并更新角标，不向服务或 Agent 回报。
+- 消息中心是界面内的单页应用路由 `/messages`：列表只承载元数据与单行摘要，摘要按
+  Unicode 码点截断至 120 个；正文按消息 ID 按需从本机存储读取，显示在 `/messages/<M id>`
+  详情页。列表提供「全部」/「未读」过滤与「全部已读」，详情页提供「复制全文」，运行详情
+  抽屉提供「复制摘要」。
+- 新消息发到独立通知频道 `agent-messages`；点击通知打开对应消息详情，消息已在本机淘汰时
+  回落到列表。打开详情或点「全部已读」才在本机标记已读并更新角标，单纯浏览列表不改变已读；
+  任何已读都不向服务或 Agent 回报。
 - 服务重启后未确认消息按原 ID 重发；App 按 ID 去重，不会重复列表项或重复通知。App 私有
   消息与已读不因服务实例变化、App 覆盖安装或 Activity 重建而清空。
 - 不把消息正文写入服务日志、App 诊断、账本或发布清单。需要排查投递时只看受控计数/ID 与
-  App 消息中心列表，不导出正文。
+  App 消息列表的摘要，不导出正文。
 
 ```bash
 # 服务侧队列规模（不打印正文）

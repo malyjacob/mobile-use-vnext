@@ -38,6 +38,8 @@ final class DiagnosticLog {
         STOP_SEQ_ADVANCED("control.stop.seq_advanced"),
         MESSAGE_STORE_LOAD_FAILED("message.store_load_failed"),
         MESSAGE_STORE_SAVE_FAILED("message.store_save_failed"),
+        WEBVIEW_RENDER_GONE("control.webview.render_gone"),
+        WEBVIEW_MAIN_FRAME_ERROR("control.webview.main_frame_error"),
         REQUEST_FAILED("request.failed"), REQUEST_RECOVERED("request.recovered");
         final String wire;
         Event(String wire) { this.wire = wire; }

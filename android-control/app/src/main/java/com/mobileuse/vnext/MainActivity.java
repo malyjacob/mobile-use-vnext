@@ -1,122 +1,118 @@
 package com.mobileuse.vnext;
 
 import android.Manifest;
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.NotificationManager;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Insets;
+import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
+import android.text.TextUtils;
 import android.util.Log;
+import android.util.TypedValue;
+import android.view.ContextThemeWrapper;
 import android.view.Display;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.webkit.ConsoleMessage;
+import android.webkit.JsPromptResult;
+import android.webkit.JsResult;
+import android.webkit.WebChromeClient;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.TextView;
 import android.widget.Toast;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
 
-import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
-import java.util.Locale;
+import org.json.JSONObject;
 
-/**
- * 用户主屏上的模式选择、状态、消息入口与停止界面。只订阅服务快照，通过显式 action 提交用户选择。
- * 主屏共享必须由本页确认对话框授权；不从启动 Intent / extras、缓存状态或 Agent 响应自动选择。
- * 所有打开路径显式指定 Display.DEFAULT_DISPLAY，但 Activity 仍校验实际 displayId；
- * 误落到虚拟屏时只结束违规任务，不重定向或授予主屏共享。
- * onStart/onStop 决定完整界面是否占用主屏，并据此临时隐藏/恢复悬浮入口；列表与详情 Dialog
- * 不会停止 Activity，因此显示期间保持隐藏。离开/重建后的后台、通知、停止及虚拟屏仍由服务管理。
- */
+/** Main-display WebView shell with an independent native status and STOP surface. */
 public final class MainActivity extends Activity {
     static final String ACTION_OPEN_MESSAGE_CENTER = "com.mobileuse.vnext.OPEN_MESSAGE_CENTER";
     static final String ACTION_OPEN_MESSAGE = "com.mobileuse.vnext.OPEN_MESSAGE";
     static final String EXTRA_MESSAGE_ID = "com.mobileuse.vnext.EXTRA_MESSAGE_ID";
     private static final String TAG = "MainActivity";
-    private static final int NOTIFICATION_PERMISSION = 1;
-    private final DateTimeFormatter syncTime = DateTimeFormatter
-            .ofPattern("yyyy-MM-dd HH:mm:ss", Locale.CHINA).withZone(ZoneId.systemDefault());
-    // 只标识本 Activity 实例；集合计数可避免配置重建时旧 onStop 清掉新 onStart。
+    private static final String PENDING_ROUTE = "pendingNavigationRoute";
+    private static final int CONTROL_NOTIFICATION_PERMISSION = 1;
+    private static final int MESSAGE_NOTIFICATION_PERMISSION = 2;
+    private static final int SAFE_INSET_TYPES = WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout();
+    private static final int SYSTEM_BAR_APPEARANCE = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+            | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final Object lifecycleIdentity = new Object();
     private final ControlApplication.Listener listener = this::render;
+    private final OnBackInvokedCallback webBack = () -> sendControlUi("back", "");
     private ControlApplication application;
-    private MessageCenterUi messageCenter;
-    private TextView backgroundStatus;
-    private TextView notificationStatus;
-    private TextView overlayStatus;
-    private TextView stopStatus;
-    private TextView stopSync;
-    private TextView modeStatus;
-    private TextView modeDetail;
-    private TextView displayStatus;
-    private TextView controlPrimary;
-    private TextView controlDetail;
-    private TextView serviceStatus;
-    private TextView serviceDetail;
-    private TextView lastSync;
-    private Button start;
-    private Button stop;
-    private Button selectPrimary;
-    private Button selectVirtual;
+    private FrameLayout root;
+    private View fallback;
+    private TextView fallbackBadge;
+    private TextView fallbackPrimary;
+    private TextView fallbackDetail;
+    private Button fallbackStop;
+    private Button fallbackStart;
+    private Button fallbackReload;
+    private WebView webView;
+    private AlertDialog primaryConfirmation;
+    private Insets safeInsets = Insets.NONE;
+    private boolean started;
+    private boolean destroyed;
+    private boolean webReady;
+    private boolean webFailed;
+    private boolean canGoBackFromJs;
+    private boolean backRegistered;
+    private boolean resolvedDark;
+    private int backgroundColor;
+    private String pendingNavigationRoute;
+    private String lastSnapshotJson;
 
     @Override public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         if (!ensurePrimaryDisplay("onCreate")) {
             return;
         }
+        getWindow().setDecorFitsSystemWindows(false);
         setContentView(R.layout.activity_main);
         application = (ControlApplication) getApplication();
-        messageCenter = new MessageCenterUi(this, application.messages());
-        applySystemInsets();
-        ((TextView) findViewById(R.id.version)).setText(
-                getString(R.string.version_label, getString(R.string.app_version)));
-        backgroundStatus = findViewById(R.id.background_status);
-        notificationStatus = findViewById(R.id.notification_status);
-        overlayStatus = findViewById(R.id.overlay_status);
-        stopStatus = findViewById(R.id.stop_status);
-        stopSync = findViewById(R.id.stop_sync);
-        modeStatus = findViewById(R.id.mode_status);
-        modeDetail = findViewById(R.id.mode_detail);
-        displayStatus = findViewById(R.id.virtual_display_status);
-        controlPrimary = findViewById(R.id.control_primary);
-        controlDetail = findViewById(R.id.control_detail);
-        serviceStatus = findViewById(R.id.service_status);
-        serviceDetail = findViewById(R.id.service_detail);
-        lastSync = findViewById(R.id.last_sync);
-        start = findViewById(R.id.start_background);
-        stop = findViewById(R.id.stop);
-        selectPrimary = findViewById(R.id.select_primary);
-        selectVirtual = findViewById(R.id.select_virtual);
-        findViewById(R.id.open_messages).setOnClickListener(view -> messageCenter.showList());
-        selectPrimary.setOnClickListener(view -> new AlertDialog.Builder(this)
-                .setTitle(R.string.primary_confirmation_title)
-                .setMessage(R.string.primary_confirmation_detail)
-                .setNegativeButton(android.R.string.cancel, null)
-                .setPositiveButton(R.string.use_primary, (dialog, which) -> selectMode(ServiceClient.MODE_PRIMARY))
-                .show());
-        selectVirtual.setOnClickListener(view -> selectMode(ServiceClient.MODE_VIRTUAL));
-        start.setOnClickListener(view -> startBackground());
-        stop.setOnClickListener(view -> startService(
-                new Intent(this, ControlService.class).setAction(ControlService.ACTION_STOP)));
-        findViewById(R.id.grant_notifications).setOnClickListener(view -> {
-            if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, NOTIFICATION_PERMISSION);
-            } else {
-                openNotificationSettings();
-            }
-        });
-        findViewById(R.id.notification_settings).setOnClickListener(view -> openNotificationSettings());
-        findViewById(R.id.overlay_settings).setOnClickListener(view -> PrimaryDisplayUi.open(this,
-                new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                        Uri.parse("package:" + getPackageName()))));
-        // 用户打开 App 即恢复后台；通知授权仍由单独按钮请求，不阻塞前台服务启动。
+        root = findViewById(R.id.root);
+        fallback = findViewById(R.id.native_fallback_layer);
+        fallbackBadge = findViewById(R.id.fallback_badge);
+        fallbackPrimary = findViewById(R.id.fallback_primary);
+        fallbackDetail = findViewById(R.id.fallback_detail);
+        fallbackStop = findViewById(R.id.fallback_stop);
+        fallbackStart = findViewById(R.id.fallback_start);
+        fallbackReload = findViewById(R.id.fallback_reload);
+        fallbackStop.setOnClickListener(view -> requestStop());
+        fallbackStart.setOnClickListener(view -> startBackground());
+        fallbackReload.setOnClickListener(view -> loadWebView());
+        bindInsets();
+        applyTheme(getResources().getConfiguration());
+        if (savedInstanceState == null) {
+            consumeNavigationIntent(getIntent());
+        } else {
+            pendingNavigationRoute = savedInstanceState.getString(PENDING_ROUTE);
+        }
+        showFallback(false);
         if (!application.state().backgroundRunning) {
             startBackground();
         }
-        messageCenter.handleIntent(getIntent());
+        // Initialize Chromium after the first traversal has drawn the native controls.
+        root.postOnAnimation(() -> root.post(this::loadWebView));
     }
 
     @Override protected void onStart() {
@@ -124,7 +120,11 @@ public final class MainActivity extends Activity {
         if (!ensurePrimaryDisplay("onStart") || application == null) {
             return;
         }
+        started = true;
         application.reportMainActivityVisibility(lifecycleIdentity, true);
+        if (webReady) {
+            presentReadyPage();
+        }
         application.subscribe(listener);
     }
 
@@ -137,6 +137,9 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onStop() {
+        started = false;
+        unregisterBackCallback();
+        dismissPrimaryConfirmation();
         if (application != null) {
             application.unsubscribe(listener);
             application.reportMainActivityVisibility(lifecycleIdentity, false);
@@ -146,16 +149,31 @@ public final class MainActivity extends Activity {
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        if (!ensurePrimaryDisplay("onNewIntent") || messageCenter == null) {
+        if (!ensurePrimaryDisplay("onNewIntent") || application == null) {
             return;
         }
         setIntent(intent);
-        messageCenter.handleIntent(intent);
+        consumeNavigationIntent(intent);
+    }
+
+    @Override protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        outState.putString(PENDING_ROUTE, pendingNavigationRoute);
     }
 
     @Override public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
-        ensurePrimaryDisplay("onConfigurationChanged");
+        if (!ensurePrimaryDisplay("onConfigurationChanged") || root == null) {
+            return;
+        }
+        boolean wasDark = resolvedDark;
+        applyTheme(newConfig);
+        if (wasDark != resolvedDark && primaryConfirmation != null) {
+            dismissPrimaryConfirmation();
+            selectMode(ServiceClient.MODE_PRIMARY);
+        }
+        pushConfig(newConfig);
+        pushCurrentSnapshot();
     }
 
     @Override public void onWindowFocusChanged(boolean hasFocus) {
@@ -166,20 +184,17 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
-        // 正常路径由 onStop 清理；这里只幂等移除本实例，避免创建失败等销毁路径遗留可见 token。
+        destroyed = true;
+        unregisterBackCallback();
+        destroyWebView(false);
+        dismissPrimaryConfirmation();
         if (application != null) {
+            application.unsubscribe(listener);
             application.reportMainActivityVisibility(lifecycleIdentity, false);
-        }
-        if (messageCenter != null) {
-            messageCenter.destroy();
         }
         super.onDestroy();
     }
 
-    /**
-     * API 36 没有可覆写的 Activity 显示屏迁移回调，因此在每个可能导致界面重新可见的生命周期入口复查。
-     * 违规时只结束当前任务并记录日志；不启动主屏副本，也不改变主屏共享授权。
-     */
     private boolean ensurePrimaryDisplay(String lifecycleEvent) {
         if (PrimaryDisplayUi.isPrimary(this)) {
             return true;
@@ -192,135 +207,498 @@ public final class MainActivity extends Activity {
         return false;
     }
 
-    private void startBackground() {
+    private void loadWebView() {
+        if (destroyed || isFinishing()) {
+            return;
+        }
+        unregisterBackCallback();
+        destroyWebView(false);
+        showFallback(false);
+        View placeholder = root.findViewById(R.id.control_webview);
+        if (placeholder != null) {
+            root.removeView(placeholder);
+        }
         try {
-            startForegroundService(new Intent(this, ControlService.class).setAction(ControlService.ACTION_START));
-        } catch (IllegalStateException | SecurityException error) {
-            Toast.makeText(this, "无法启动后台：" + error.getMessage(), Toast.LENGTH_LONG).show();
+            WebView view = new WebView(this);
+            webView = view;
+            view.setId(R.id.control_webview);
+            view.setSaveEnabled(false);
+            view.setBackgroundColor(backgroundColor);
+            view.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            configureWebSettings(view.getSettings());
+            view.setWebViewClient(new WebAssetInterceptor(getAssets(), this::onMainFrameError, this::onRendererExit));
+            view.setWebChromeClient(new QuietChromeClient());
+            view.addJavascriptInterface(new ControlBridge(this, application, view), ControlBridge.NAME);
+            root.addView(view, 0, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            view.loadUrl(WebAssetInterceptor.ENTRY_URL);
+        } catch (RuntimeException unavailable) {
+            // The system WebView provider can be unavailable even when the activity starts normally.
+            DiagnosticLog.event(DiagnosticLog.Event.WEBVIEW_MAIN_FRAME_ERROR, null, "asset_error");
+            destroyWebView(false);
+            showFallback(true);
         }
     }
 
-    /** 只提交显式服务 action；模式状态、代次更新及独立 STOP 都由服务主线程执行。 */
-    private void selectMode(String mode) {
+    @SuppressWarnings("deprecation")
+    private static void configureWebSettings(WebSettings settings) {
+        settings.setJavaScriptEnabled(true);
+        // The page applies the system font scale from ControlUI.config.
+        settings.setTextZoom(100);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(false);
+        settings.setAllowFileAccessFromFileURLs(false);
+        settings.setAllowUniversalAccessFromFileURLs(false);
+        settings.setDomStorageEnabled(false);
+        settings.setDatabaseEnabled(false);
+        settings.setGeolocationEnabled(false);
+        settings.setJavaScriptCanOpenWindowsAutomatically(false);
+        settings.setSupportMultipleWindows(false);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        settings.setSaveFormData(false);
+        WebView.setWebContentsDebuggingEnabled(false);
+        if (Build.VERSION.SDK_INT >= 33) {
+            settings.setAlgorithmicDarkeningAllowed(false);
+        }
+    }
+
+    private static final class QuietChromeClient extends WebChromeClient {
+        @Override public boolean onJsAlert(WebView view, String url, String message, JsResult result) {
+            result.cancel();
+            return true;
+        }
+
+        @Override public boolean onJsConfirm(WebView view, String url, String message, JsResult result) {
+            result.cancel();
+            return true;
+        }
+
+        @Override public boolean onJsPrompt(WebView view, String url, String message, String defaultValue,
+                JsPromptResult result) {
+            result.cancel();
+            return true;
+        }
+
+        @Override public boolean onConsoleMessage(ConsoleMessage message) {
+            return true;
+        }
+    }
+
+    private void onMainFrameError(WebView source, String code) {
+        mainHandler.post(() -> {
+            if (destroyed || source != webView || webFailed) {
+                return;
+            }
+            DiagnosticLog.event(DiagnosticLog.Event.WEBVIEW_MAIN_FRAME_ERROR, null, code);
+            showFallback(true);
+        });
+    }
+
+    private void onRendererExit(WebView source, boolean crashed) {
+        if (source != webView) {
+            return;
+        }
+        DiagnosticLog.event(DiagnosticLog.Event.WEBVIEW_RENDER_GONE, null, crashed ? "crashed" : "oom_killed");
+        unregisterBackCallback();
+        destroyWebView(true);
+        showFallback(true);
+    }
+
+    private void destroyWebView(boolean rendererGone) {
+        WebView oldView = webView;
+        webView = null;
+        webReady = false;
+        canGoBackFromJs = false;
+        lastSnapshotJson = null;
+        if (oldView == null) {
+            return;
+        }
+        if (!rendererGone) {
+            oldView.removeJavascriptInterface(ControlBridge.NAME);
+            oldView.stopLoading();
+        }
+        if (oldView.getParent() == root) {
+            root.removeView(oldView);
+        }
+        oldView.destroy();
+    }
+
+    private void showFallback(boolean failed) {
+        webFailed = failed;
+        webReady = false;
+        canGoBackFromJs = false;
+        unregisterBackCallback();
+        dismissPrimaryConfirmation();
+        if (webView != null) {
+            webView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        }
+        fallback.animate().cancel();
+        fallback.setAlpha(1f);
+        fallback.setVisibility(View.VISIBLE);
+        fallback.requestApplyInsets();
+        fallbackBadge.setText(failed ? R.string.fallback_error : R.string.fallback_loading);
+        fallbackReload.setVisibility(failed ? View.VISIBLE : View.GONE);
+        renderFallback(application.state());
+    }
+
+    private void hideFallback() {
+        if (fallback.getVisibility() != View.VISIBLE) {
+            return;
+        }
+        if (ValueAnimator.areAnimatorsEnabled()) {
+            fallback.animate().alpha(0f).setDuration(160).withEndAction(this::finishHidingFallback).start();
+        } else {
+            finishHidingFallback();
+        }
+    }
+
+    private void finishHidingFallback() {
+        if (webView != null && webReady && !webFailed) {
+            fallback.setVisibility(View.GONE);
+            webView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+            updateBackCallback();
+        }
+    }
+
+    private void renderFallback(ControlState state) {
+        setTextIfChanged(fallbackPrimary, state.primaryText());
+        setTextIfChanged(fallbackDetail, connectionLine(state));
+        fallbackStop.setVisibility(state.backgroundRunning ? View.VISIBLE : View.GONE);
+        fallbackStop.setEnabled(state.backgroundRunning && !state.stopPending);
+        fallbackStart.setVisibility(state.backgroundRunning ? View.GONE : View.VISIBLE);
+        fallbackStart.setEnabled(!state.backgroundRunning);
+    }
+
+    /** 回退层副文案：标题与详情都可能为空，避免把 {@code null} 拼进界面。 */
+    private static String connectionLine(ControlState state) {
+        if (state.connectionTitle == null) {
+            return state.connectionDetail == null ? "" : state.connectionDetail;
+        }
+        return state.connectionDetail == null
+                ? state.connectionTitle : state.connectionTitle + "\n" + state.connectionDetail;
+    }
+
+    private static void setTextIfChanged(TextView view, String value) {
+        if (!TextUtils.equals(view.getText(), value)) {
+            view.setText(value);
+        }
+    }
+
+    private void bindInsets() {
+        root.setOnApplyWindowInsetsListener((view, insets) -> {
+            Insets current = insets.getInsets(SAFE_INSET_TYPES);
+            if (!current.equals(safeInsets)) {
+                safeInsets = current;
+                pushConfig(getResources().getConfiguration());
+            }
+            return insets;
+        });
+        fallback.setOnApplyWindowInsetsListener((view, insets) -> {
+            applyFallbackPadding(insets.getInsets(SAFE_INSET_TYPES));
+            return WindowInsets.CONSUMED;
+        });
+        root.requestApplyInsets();
+    }
+
+    private void applyFallbackPadding(Insets insets) {
+        int horizontal = dp(24);
+        fallback.setPadding(insets.left + horizontal, insets.top + dp(16),
+                insets.right + horizontal, insets.bottom + dp(16));
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    private void applyTheme(Configuration config) {
+        resolvedDark = ThemePreference.isDark(this, config);
+        TypedValue background = new TypedValue();
+        themedContext().getTheme().resolveAttribute(android.R.attr.colorBackground, background, true);
+        backgroundColor = background.data;
+        getWindow().setBackgroundDrawable(new ColorDrawable(backgroundColor));
+        WindowInsetsController controller = getWindow().getInsetsController();
+        if (controller != null) {
+            controller.setSystemBarsAppearance(resolvedDark ? 0 : SYSTEM_BAR_APPEARANCE, SYSTEM_BAR_APPEARANCE);
+        }
+        root.setBackgroundColor(backgroundColor);
+        if (webView != null) {
+            webView.setBackgroundColor(backgroundColor);
+        }
+        fallback.setBackgroundColor(backgroundColor);
+        OverlayPalette.Colors colors = OverlayPalette.of(resolvedDark, OverlayPalette.TONE_NEUTRAL, false);
+        OverlayPalette.Colors disabled = OverlayPalette.of(resolvedDark, OverlayPalette.TONE_NEUTRAL, true);
+        fallbackBadge.setTextColor(colors.secondaryText);
+        fallbackPrimary.setTextColor(colors.primaryText);
+        fallbackDetail.setTextColor(colors.secondaryText);
+        fallbackBadge.setTextSize(14);
+        fallbackPrimary.setTextSize(23);
+        fallbackDetail.setTextSize(16);
+        styleFallbackButton(fallbackStop, colors.stopSurface, colors.stopText, disabled);
+        styleFallbackButton(fallbackStart, colors.buttonSurface, colors.primaryText, disabled);
+        styleFallbackButton(fallbackReload, colors.buttonSurface, colors.primaryText, disabled);
+        applyFallbackPadding(safeInsets);
+        root.requestApplyInsets();
+    }
+
+    private void styleFallbackButton(Button button, int surface, int text, OverlayPalette.Colors disabled) {
+        int[][] states = {{-android.R.attr.state_enabled}, {}};
+        button.setBackgroundTintList(new ColorStateList(states, new int[]{disabled.stopSurface, surface}));
+        button.setTextColor(new ColorStateList(states, new int[]{disabled.stopText, text}));
+        button.setTextSize(16);
+        button.setMinHeight(dp(48));
+    }
+
+    private ContextThemeWrapper themedContext() {
+        return new ContextThemeWrapper(this, resolvedDark ? R.style.AppThemeDark : R.style.AppThemeLight);
+    }
+
+    void onPageReady(WebView source) {
+        if (destroyed || isFinishing() || source != webView || webFailed || webReady) {
+            return;
+        }
+        webReady = true;
+        if (started) {
+            presentReadyPage();
+        }
+    }
+
+    private void presentReadyPage() {
+        pushConfig(getResources().getConfiguration());
+        // A new WebView starts with no sent snapshot, so its first snapshot always goes out.
+        pushCurrentSnapshot();
+        flushPendingNavigation();
+        hideFallback();
+        updateBackCallback();
+    }
+
+    private void consumeNavigationIntent(Intent intent) {
+        if (intent == null) {
+            return;
+        }
+        String action = intent.getAction();
+        if (ACTION_OPEN_MESSAGE_CENTER.equals(action)) {
+            pendingNavigationRoute = "/messages";
+        } else if (ACTION_OPEN_MESSAGE.equals(action)) {
+            String id = intent.getStringExtra(EXTRA_MESSAGE_ID);
+            pendingNavigationRoute = ControlBridge.isMessageId(id) && application.messages().find(id) != null
+                    ? "/messages/" + id : "/messages";
+        }
+        flushPendingNavigation();
+    }
+
+    private void flushPendingNavigation() {
+        if (pendingNavigationRoute != null && sendControlUi("navigate", JSONObject.quote(pendingNavigationRoute))) {
+            pendingNavigationRoute = null;
+        }
+    }
+
+    boolean canHandleBridgeCommand(WebView source) {
+        return source == webView && canSendControlUi();
+    }
+
+    void setCanGoBackFromJs(WebView source, boolean enabled) {
+        if (source == webView && !webFailed && !destroyed) {
+            canGoBackFromJs = enabled;
+            updateBackCallback();
+        }
+    }
+
+    private void updateBackCallback() {
+        if (!canSendControlUi() || !canGoBackFromJs || primaryConfirmation != null
+                || fallback.getVisibility() == View.VISIBLE) {
+            unregisterBackCallback();
+        } else if (!backRegistered) {
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, webBack);
+            backRegistered = true;
+        }
+    }
+
+    private void unregisterBackCallback() {
+        if (backRegistered) {
+            getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(webBack);
+            backRegistered = false;
+        }
+    }
+
+    private void render(ControlState state) {
+        if (fallback.getVisibility() == View.VISIBLE) {
+            renderFallback(state);
+        }
+        pushSnapshot(state);
+    }
+
+    void pushCurrentSnapshot() {
+        pushSnapshot(application.state());
+    }
+
+    private void pushSnapshot(ControlState state) {
+        if (!canSendControlUi()) {
+            return;
+        }
+        String json = UiSnapshotCodec.snapshotJson(UiSnapshotMapper.map(this, state, application.messages()));
+        if (!json.equals(lastSnapshotJson) && sendControlUi("snapshot", json)) {
+            lastSnapshotJson = json;
+        }
+    }
+
+    private void pushConfig(Configuration configuration) {
+        if (!canSendControlUi()) {
+            return;
+        }
+        float density = getResources().getDisplayMetrics().density;
+        String json = "{\"themeMode\":" + JSONObject.quote(ThemePreference.read(this))
+                + ",\"resolvedDark\":" + resolvedDark + ",\"fontScale\":" + configuration.fontScale
+                + ",\"reducedMotion\":" + !ValueAnimator.areAnimatorsEnabled()
+                + ",\"insets\":{\"top\":" + safeInsets.top / density + ",\"right\":" + safeInsets.right / density
+                + ",\"bottom\":" + safeInsets.bottom / density + ",\"left\":" + safeInsets.left / density + "}}";
+        sendControlUi("config", json);
+    }
+
+    private boolean canSendControlUi() {
+        return started && webReady && webView != null && !webFailed && !destroyed && !isFinishing();
+    }
+
+    boolean sendControlUi(String method, String json) {
+        if (!canSendControlUi()) {
+            return false;
+        }
+        // Method names are fixed Java literals; the argument is JSON or empty for back().
+        webView.evaluateJavascript("window.ControlUI?." + method + "?.(" + json + ");", null);
+        return true;
+    }
+
+    void showToast(String text) {
+        if (!sendControlUi("toast", JSONObject.quote(text))) {
+            Toast.makeText(this, text, Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    void startBackground() {
+        if (application.state().backgroundRunning) {
+            return;
+        }
+        try {
+            startForegroundService(new Intent(this, ControlService.class).setAction(ControlService.ACTION_START));
+        } catch (IllegalStateException | SecurityException unavailable) {
+            showToast("无法启动后台服务");
+        }
+    }
+
+    void requestStop() {
+        ControlState state = application.state();
+        if (state.backgroundRunning && !state.stopPending) {
+            startService(new Intent(this, ControlService.class).setAction(ControlService.ACTION_STOP));
+        }
+    }
+
+    void selectMode(String mode) {
+        ControlState state = application.state();
+        if (!state.backgroundRunning || mode.equals(state.selectedMode) || primaryConfirmation != null) {
+            return;
+        }
+        if (ServiceClient.MODE_VIRTUAL.equals(mode)) {
+            submitMode(ServiceClient.MODE_VIRTUAL);
+            return;
+        }
+        AlertDialog dialog = new AlertDialog.Builder(themedContext())
+                .setTitle(R.string.primary_confirmation_title)
+                .setMessage(R.string.primary_confirmation_detail)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.use_primary, (confirmed, which) -> {
+                    if (canSendControlUi() && application.state().backgroundRunning
+                            && ensurePrimaryDisplay("confirmPrimaryMode")) {
+                        submitMode(ServiceClient.MODE_PRIMARY);
+                    }
+                }).create();
+        dialog.setOnDismissListener(dismissed -> {
+            if (primaryConfirmation == dialog) {
+                primaryConfirmation = null;
+                updateBackCallback();
+            }
+        });
+        primaryConfirmation = dialog;
+        unregisterBackCallback();
+        dialog.show();
+    }
+
+    private void dismissPrimaryConfirmation() {
+        if (primaryConfirmation != null) {
+            primaryConfirmation.dismiss();
+            primaryConfirmation = null;
+        }
+    }
+
+    private void submitMode(String mode) {
         try {
             startForegroundService(ControlService.selectModeIntent(this, mode));
-        } catch (IllegalStateException | SecurityException error) {
-            Toast.makeText(this, "无法切换屏幕模式：" + error.getMessage(), Toast.LENGTH_LONG).show();
+        } catch (IllegalStateException | SecurityException unavailable) {
+            showToast("无法切换屏幕模式");
         }
+    }
+
+    void setThemeMode(String mode) {
+        ThemePreference.write(this, mode);
+        Configuration config = getResources().getConfiguration();
+        applyTheme(config);
+        pushConfig(config);
+        pushCurrentSnapshot();
+        refreshRunningService();
     }
 
     private void refreshLocalState() {
+        pushConfig(getResources().getConfiguration());
         render(application.state());
+        refreshRunningService();
+    }
+
+    void refreshRunningService() {
         if (application.state().backgroundRunning) {
             startService(new Intent(this, ControlService.class).setAction(ControlService.ACTION_REFRESH));
         }
     }
 
-    @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode == NOTIFICATION_PERMISSION
-                || requestCode == MessageCenterUi.PERMISSION_REQUEST) {
-            refreshLocalState();
+    void openOverlaySettings() {
+        PrimaryDisplayUi.open(this, new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:" + getPackageName())));
+    }
+
+    void openNotificationSettings(String channelId) {
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
+            openNotificationSettingsPage(channelId);
+        } else {
+            int request = ControlService.CHANNEL_ID.equals(channelId)
+                    ? CONTROL_NOTIFICATION_PERMISSION : MESSAGE_NOTIFICATION_PERMISSION;
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, request);
         }
     }
 
-    private void openNotificationSettings() {
+    @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (application == null || (requestCode != CONTROL_NOTIFICATION_PERMISSION
+                && requestCode != MESSAGE_NOTIFICATION_PERMISSION)) {
+            return;
+        }
+        refreshLocalState();
+        if (grantResults.length == 0) {
+            return;
+        }
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
+            openNotificationSettingsPage(requestCode == CONTROL_NOTIFICATION_PERMISSION
+                    ? ControlService.CHANNEL_ID : ControlService.CHANNEL_ID_MESSAGES);
+        } else if (!shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)) {
+            openNotificationSettingsPage(null);
+        }
+    }
+
+    private void openNotificationSettingsPage(String channelId) {
         NotificationManager manager = getSystemService(NotificationManager.class);
-        Intent settings = new Intent(manager.getNotificationChannel(ControlService.CHANNEL_ID) == null
-                ? Settings.ACTION_APP_NOTIFICATION_SETTINGS : Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS);
+        boolean channelExists = channelId != null && manager.getNotificationChannel(channelId) != null;
+        Intent settings = new Intent(channelExists
+                ? Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS : Settings.ACTION_APP_NOTIFICATION_SETTINGS);
         settings.putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
-        settings.putExtra(Settings.EXTRA_CHANNEL_ID, ControlService.CHANNEL_ID);
+        if (channelExists) {
+            settings.putExtra(Settings.EXTRA_CHANNEL_ID, channelId);
+        }
         PrimaryDisplayUi.open(this, settings);
-    }
-
-    /** Android 16 强制边到边布局，主动避开状态栏、导航栏和挖孔区域。 */
-    private void applySystemInsets() {
-        View root = findViewById(R.id.root);
-        int left = root.getPaddingLeft();
-        int top = root.getPaddingTop();
-        int right = root.getPaddingRight();
-        int bottom = root.getPaddingBottom();
-        root.setOnApplyWindowInsetsListener((view, windowInsets) -> {
-            Insets insets = windowInsets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-            view.setPadding(left + insets.left, top + insets.top, right + insets.right, bottom + insets.bottom);
-            return windowInsets;
-        });
-        root.requestApplyInsets();
-    }
-
-    private void render(ControlState state) {
-        messageCenter.render(state);
-        boolean primary = ServiceClient.MODE_PRIMARY.equals(state.selectedMode);
-        modeStatus.setText(getString(R.string.mode_selection_value, ControlState.modeLabel(state.selectedMode))
-                + (state.modeReady ? "" : " · 停止待同步"));
-        modeStatus.setTextColor(getColor(!state.modeReady || primary ? R.color.status_warning : R.color.text_secondary));
-        modeDetail.setText(primary ? R.string.primary_mode_detail : R.string.virtual_mode_detail);
-        selectPrimary.setEnabled(state.backgroundRunning && !primary);
-        selectVirtual.setEnabled(state.backgroundRunning && primary);
-        renderControl(state);
-        backgroundStatus.setText(state.backgroundRunning
-                ? getString(R.string.background_running) : getString(R.string.background_stopped));
-        backgroundStatus.setTextColor(getColor(state.backgroundRunning ? R.color.status_ok : R.color.status_warning));
-        boolean permission = checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED;
-        notificationStatus.setText(!permission ? "通知权限未授权：通知停止入口不可见，请授权或打开通知设置。"
-                : !state.backgroundRunning ? "通知权限已授权，启动后台后检查通知频道。"
-                : state.notificationsEnabled ? "通知权限已授权，后台通知频道可见。"
-                : "通知权限已授权，但系统通知 / 后台通知频道已关闭。请打开通知设置。");
-        overlayStatus.setText(!Settings.canDrawOverlays(this)
-                ? "悬浮窗未授权：点击下方授权按钮，在列表选择“Mobile Use 控制”，允许显示在其他应用上层。通知栏仍提供停止入口。"
-                : !state.backgroundRunning ? "悬浮窗已授权，启动后台后显示。"
-                : state.overlayReady && !state.overlayVisible
-                        ? "主屏悬浮入口已就绪；完整控制界面打开时临时隐藏，离开 App 后恢复原形态、屏幕边缘和位置。"
-                : state.overlayReady ? "主屏悬浮入口已显示：支持条、窗、球、贴边把手。"
-                        + "球或贴边把手先点开为条，再点“停止操作”；条 / 窗和通知栏可直接停止。"
-                : state.overlayIssue != null ? state.overlayIssue : "悬浮入口正在准备，请稍后查看。");
-        stopStatus.setText(state.stopReady
-                ? (state.overlayVisible ? "停止可用：主屏悬浮窗、常驻通知和 App 按钮均已就绪。"
-                : state.overlayReady ? "停止可用：悬浮入口随完整控制界面临时隐藏；常驻通知按钮和 App 内按钮可用。"
-                : "停止可用：常驻通知按钮和 App 内按钮均已就绪。")
-                : state.backgroundRunning ? "通知停止不可用；App 内仍可请求停止并同步。"
-                : "停止不可用：请先启动后台。");
-        VirtualDisplayHost.Descriptor display = primary ? state.primaryDisplay : state.display;
-        stopSync.setText(state.stopPending
-                ? (state.stopError == null ? "已阻止本地旧命令 · 停止待同步…"
-                : "已阻止本地旧命令 · 停止待同步，正在按同一意图重试。"
-                + String.format(Locale.CHINA, "%n") + state.stopError)
-                : state.cleanupRisk() ? "控制已停止 · 资源清理未确认；旧命令不会再执行。"
-                : primary ? "主屏共享中，可随时停止。" : "本地可随时停止；停止不等待服务响应。");
-        stopSync.setTextColor(getColor(state.stopPending || state.cleanupRisk()
-                ? R.color.status_warning : R.color.text_secondary));
-        String screen = display == null ? (primary ? "主屏共享暂不可用：主屏未启用或未处于亮屏状态。"
-                : "虚拟屏幕未创建 / 已释放")
-                : ControlState.modeLabel(state.selectedMode)
-                + String.format(Locale.CHINA, " · ID %d%n%d × %d · %d dpi · 旋转 %d°%n代次 %s",
-                        display.displayId, display.width, display.height, display.densityDpi,
-                        display.rotation * 90, display.generation);
-        displayStatus.setText(state.displayError == null ? screen : screen + String.format("%n")
-                + state.displayError);
-        start.setEnabled(!state.backgroundRunning);
-        stop.setEnabled(state.backgroundRunning && !state.stopPending);
-        serviceStatus.setText(state.connectionTitle);
-        serviceStatus.setTextColor(getColor(state.fresh() ? R.color.status_ok : R.color.status_warning));
-        serviceDetail.setText(state.connectionDetail);
-        lastSync.setText(state.fresh() ? getString(R.string.sync_age_seconds,
-                Math.max(0, state.lastSyncElapsedMs / 1000)) : getString(R.string.never_synced));
-    }
-
-    /**
-     * 最低控制视图：只显示 availability/session/work/cleanup 与本机事实。
-     * 失鲜或版本不匹配时显示未知/不可用，不回显缓存中的会话或进度。
-     */
-    private void renderControl(ControlState state) {
-        String text = state.primaryText();
-        controlPrimary.setText(text);
-        int color = R.color.text_secondary;
-        if (state.stopPending || !state.fresh() || "blocked".equals(state.availability())) {
-            color = R.color.status_error;
-        } else if ("recovering".equals(state.availability()) || state.cleanupRisk()
-                || !state.activeSession()) {
-            color = R.color.status_warning;
-        } else color = R.color.status_ok;
-        controlPrimary.setTextColor(getColor(color));
-        controlDetail.setText(state.overlayDetail());
     }
 }

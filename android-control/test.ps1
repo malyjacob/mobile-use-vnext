@@ -1,5 +1,8 @@
+# 控制 App 的测试入口：纯 JVM 单测 + 前端 tsc/Vitest。
+# 加 -SkipWeb 只运行 6 个纯 JVM 测试。
 param(
-    [string]$JdkRoot = 'D:/Android/Jdk/17'
+    [string]$JdkRoot = 'D:/Android/Jdk/17',
+    [switch]$SkipWeb
 )
 
 $ErrorActionPreference = 'Stop'
@@ -9,22 +12,61 @@ $javac = Join-Path $JdkRoot 'bin/javac.exe'
 $java = Join-Path $JdkRoot 'bin/java.exe'
 $gateSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/DisplayAttemptGate.java'
 $messageListSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/MessageList.java'
+$webAssetPathSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/WebAssetPath.java'
+$themeLogicSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/ThemeLogic.java'
+$overlayPaletteSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/OverlayPalette.java'
+$uiSnapshotCodecSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/UiSnapshotCodec.java'
 $gateTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/control/DisplayAttemptGateTest.java'
 $messageListTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/MessageListTest.java'
+$webAssetPathTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/WebAssetPathTest.java'
+$themeLogicTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/ThemeLogicTest.java'
+$overlayPaletteTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/OverlayPaletteTest.java'
+$uiSnapshotCodecTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/UiSnapshotCodecTest.java'
 $testDirectory = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot 'build/test'))
 $classesDirectory = Join-Path $testDirectory 'classes'
+$webDirectory = Join-Path $PSScriptRoot 'web'
 
-foreach ($required in @($javac, $java, $gateSource, $messageListSource, $gateTest, $messageListTest)) {
+if (-not $SkipWeb) {
+    $nodeCommand = Get-Command node -ErrorAction SilentlyContinue
+    $pnpmCommand = Get-Command pnpm -ErrorAction SilentlyContinue
+    if ($null -eq $nodeCommand -or $null -eq $pnpmCommand) {
+        throw "前端测试需要 Node 24 与 pnpm 11，但当前主机未找到 node 或 pnpm。请安装 Node 24 / pnpm 11 后重试，或显式使用 -SkipWeb 只运行纯 JVM 测试。"
+    }
+    $webNodeModules = Join-Path $webDirectory 'node_modules'
+    if (-not (Test-Path -LiteralPath $webNodeModules -PathType Container)) {
+        throw "前端依赖未安装：$webNodeModules 不存在。请先执行 pnpm --dir android-control/web install，或显式使用 -SkipWeb 只运行纯 JVM 测试。"
+    }
+}
+
+$sources = @(
+    $gateSource,
+    $messageListSource,
+    $webAssetPathSource,
+    $themeLogicSource,
+    $overlayPaletteSource,
+    $uiSnapshotCodecSource
+)
+$tests = @(
+    $gateTest,
+    $messageListTest,
+    $webAssetPathTest,
+    $themeLogicTest,
+    $overlayPaletteTest,
+    $uiSnapshotCodecTest
+)
+
+foreach ($required in ($sources + $tests)) {
     if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
         throw "Required JVM test file is missing: $required"
     }
 }
 
-# Compile only the production gates/lists and their pure JVM tests. No Android SDK,
-# device, or dependency download. Do not clean any path; all generated files stay in build/test.
+# Compile only the pure-Java production logic and its JVM tests. This phase needs
+# no Android SDK, device, or dependency download. Do not clean any path; all
+# generated files stay in build/test.
 New-Item -ItemType Directory -Path $classesDirectory -Force | Out-Null
 & $javac "-J-Djava.io.tmpdir=$testDirectory" --release 8 -encoding UTF-8 `
-    -d $classesDirectory $gateSource $messageListSource $gateTest $messageListTest
+    -d $classesDirectory $sources $tests
 if ($LASTEXITCODE -ne 0) {
     throw "JVM test compilation failed with exit code $LASTEXITCODE"
 }
@@ -37,4 +79,36 @@ if ($LASTEXITCODE -ne 0) {
 & $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.MessageListTest
 if ($LASTEXITCODE -ne 0) {
     throw "MessageListTest failed with exit code $LASTEXITCODE"
+}
+
+& $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.WebAssetPathTest
+if ($LASTEXITCODE -ne 0) {
+    throw "WebAssetPathTest failed with exit code $LASTEXITCODE"
+}
+
+& $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.ThemeLogicTest
+if ($LASTEXITCODE -ne 0) {
+    throw "ThemeLogicTest failed with exit code $LASTEXITCODE"
+}
+
+& $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.OverlayPaletteTest
+if ($LASTEXITCODE -ne 0) {
+    throw "OverlayPaletteTest failed with exit code $LASTEXITCODE"
+}
+
+& $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.UiSnapshotCodecTest
+if ($LASTEXITCODE -ne 0) {
+    throw "UiSnapshotCodecTest failed with exit code $LASTEXITCODE"
+}
+
+# Front-end checks run only after every JVM test passed; never silently skip them.
+if (-not $SkipWeb) {
+    & pnpm --dir $webDirectory exec tsc --noEmit
+    if ($LASTEXITCODE -ne 0) {
+        throw "Front-end TypeScript check 'tsc --noEmit' failed with exit code $LASTEXITCODE"
+    }
+    & pnpm --dir $webDirectory test
+    if ($LASTEXITCODE -ne 0) {
+        throw "Front-end Vitest suite failed with exit code $LASTEXITCODE"
+    }
 }

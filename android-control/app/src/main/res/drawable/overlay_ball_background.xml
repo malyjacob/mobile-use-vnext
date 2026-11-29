@@ -1,12 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- 悬浮球兜底形状：中性卡片底 + 2dp 状态色环；色环运行期由 OverlayPalette.Colors.accent 覆盖。 -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
     android:shape="oval">
-    <gradient
-        android:angle="315"
-        android:startColor="#2563EB"
-        android:centerColor="#1D4ED8"
-        android:endColor="#1E3A8A" />
+    <solid android:color="@color/overlay_surface" />
     <stroke
         android:width="2dp"
-        android:color="#BFDBFE" />
+        android:color="@color/overlay_border" />
 </shape>
