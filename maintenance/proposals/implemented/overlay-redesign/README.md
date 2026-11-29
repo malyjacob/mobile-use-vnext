@@ -1,7 +1,8 @@
 # 提案：控制 App 悬浮控件精简三态与交互重设计
 
-状态：提案，未实现。
+状态：已实现（实现提交 `5a53f827230e191644bd15fcad846123f80cbe79`，2026-11-30）。
 基线提交：`99f0b32f84cb46ec61dbb499824668e9dc2398bf`（分支 `master`，`2026-11-30`）。
+实现与验证：[验证记录](../../../verification/overlay-redesign.md)。
 适用范围：控制 App（`android-control`，`com.mobileuse.vnext`）主屏原生悬浮控件 `StatusOverlay` 及其视觉调色板、布局/矢量资源与单元测试。
 影响范围：`android-control/app/src/main/java/com/mobileuse/vnext/`（`StatusOverlay.java`、`OverlayPalette.java`、新增 `OverlayLogic.java`、`ControlState.java`）、`android-control/app/src/main/res/`（`layout/`、`drawable/`、`values/`）、`android-control/tests/`（`OverlayPaletteTest.java`、新增 `OverlayLogicTest.java`）、`android-control/test.ps1`、`release/versions.json` 及生成文件、`docs/`（`architecture.md`、`control-protocol.md`、`interface.md`、`release.md`、`phone-operations.md`）。
 契约（`/api/*` 字段与 `contract_version`）：不改变。`/api/*`、`/v1/control/sync`、`/v1/control/stop`、`contract_version`（保持 `37`）与工具目录指纹不变；随发行仅递增 `release_version`（`0.42.0` → `0.43.0`）与 `android_version_code`（`44` → `45`）。
@@ -34,16 +35,16 @@
 ### 1.2 证据链
 
 - **贴边把手尺寸、不透明底色与挤裁实现**：
-  - 窗口宽高固定 `width()=dp(40)`、高 `dp(48)`，且内侧保留 `18dp` padding：[StatusOverlay.java:102-120](../../../android-control/app/src/main/java/com/mobileuse/vnext/StatusOverlay.java#L102-L120)、[StatusOverlay.java:176-179](../../../android-control/app/src/main/java/com/mobileuse/vnext/StatusOverlay.java#L176-L179)。
-  - 贴边背景使用 `colors.surface` 不透明底 + `dp(24)` 半圆角 + `dp(1)` 描边：[StatusOverlay.java:288-300](../../../android-control/app/src/main/java/com/mobileuse/vnext/StatusOverlay.java#L288-L300)、[overlay_edge_handle.xml:1-45](../../../android-control/app/src/main/res/layout/overlay_edge_handle.xml#L1-L45)。
-  - 文案固定拼入 `"‹ "` / `"› "` 与两行状态文本：[StatusOverlay.java:368-380](../../../android-control/app/src/main/java/com/mobileuse/vnext/StatusOverlay.java#L368-L380)。
+  - 窗口宽高固定 `width()=dp(40)`、高 `dp(48)`，且内侧保留 `18dp` padding：[StatusOverlay.java:102-120](../../../../android-control/app/src/main/java/com/mobileuse/vnext/StatusOverlay.java#L102-L120)、[StatusOverlay.java:176-179](../../../../android-control/app/src/main/java/com/mobileuse/vnext/StatusOverlay.java#L176-L179)。
+  - 贴边背景使用 `colors.surface` 不透明底 + `dp(24)` 半圆角 + `dp(1)` 描边：[StatusOverlay.java:288-300](../../../../android-control/app/src/main/java/com/mobileuse/vnext/StatusOverlay.java#L288-L300)、[overlay_edge_handle.xml:1-45](../../../../android-control/app/src/main/res/layout/overlay_edge_handle.xml#L1-L45)。
+  - 文案固定拼入 `"‹ "` / `"› "` 与两行状态文本：[StatusOverlay.java:368-380](../../../../android-control/app/src/main/java/com/mobileuse/vnext/StatusOverlay.java#L368-L380)。
 - **悬浮栏 / 悬浮窗文案重复与 8 行截断**：
-  - `ControlState.overlayProgress()` 在 `stopPending || !fresh() || control.session == null` 时直接返回 `primaryText()`：[ControlState.java:172-181](../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlState.java#L172-L181)，导致与 `overlayTitle()`（[ControlState.java:161-169](../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlState.java#L161-L169)）逐字重复。WebView 已单独做过防重（[App.test.tsx:108](../../../android-control/web/src/tests/App.test.tsx#L108)），但原生 `StatusOverlay.renderStatus()` 直接把两者同时填进两行 `TextView`：[StatusOverlay.java:384-387](../../../android-control/app/src/main/java/com/mobileuse/vnext/StatusOverlay.java#L384-L387)。
-  - `ControlState.overlayDetail()` 以 `new StringBuilder(primaryText())` 开头并拼接停止同步/连接/可用性/会话/工作/清理/本机能力等 10 余行：[ControlState.java:187-281](../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlState.java#L187-L281)；而 `StatusOverlay` 对其硬限制 `setLines(8)` 与 `maxLines="8"`：[StatusOverlay.java:127](../../../android-control/app/src/main/java/com/mobileuse/vnext/StatusOverlay.java#L127)、[overlay_status.xml:134-143](../../../android-control/app/src/main/res/layout/overlay_status.xml#L134-L143)。
-  - `bar` / `window` 按钮布局堆叠：[overlay_status.xml:78-162](../../../android-control/app/src/main/res/layout/overlay_status.xml#L78-L162)。
+  - `ControlState.overlayProgress()` 在 `stopPending || !fresh() || control.session == null` 时直接返回 `primaryText()`：[ControlState.java:172-181](../../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlState.java#L172-L181)，导致与 `overlayTitle()`（[ControlState.java:161-169](../../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlState.java#L161-L169)）逐字重复。WebView 已单独做过防重（[App.test.tsx:108](../../../../android-control/web/src/tests/App.test.tsx#L108)），但原生 `StatusOverlay.renderStatus()` 直接把两者同时填进两行 `TextView`：[StatusOverlay.java:384-387](../../../../android-control/app/src/main/java/com/mobileuse/vnext/StatusOverlay.java#L384-L387)。
+  - `ControlState.overlayDetail()` 以 `new StringBuilder(primaryText())` 开头并拼接停止同步/连接/可用性/会话/工作/清理/本机能力等 10 余行：[ControlState.java:187-281](../../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlState.java#L187-L281)；而 `StatusOverlay` 对其硬限制 `setLines(8)` 与 `maxLines="8"`：[StatusOverlay.java:127](../../../../android-control/app/src/main/java/com/mobileuse/vnext/StatusOverlay.java#L127)、[overlay_status.xml:134-143](../../../../android-control/app/src/main/res/layout/overlay_status.xml#L134-L143)。
+  - `bar` / `window` 按钮布局堆叠：[overlay_status.xml:78-162](../../../../android-control/app/src/main/res/layout/overlay_status.xml#L78-L162)。
 - **现有交互与持久化约束**：
-  - `Form.valueOf(preferences.getString("form", "ball"))` 直接枚举反序列化：[StatusOverlay.java:43](../../../android-control/app/src/main/java/com/mobileuse/vnext/StatusOverlay.java#L43)、[StatusOverlay.java:75-79](../../../android-control/app/src/main/java/com/mobileuse/vnext/StatusOverlay.java#L75-L79)。
-  - 紧凑态单击一律切 `Form.bar`，`bar` 单击标题才切 `Form.window`；贴边恢复球靠横拉 `> dp(48)`：[StatusOverlay.java:111-124](../../../android-control/app/src/main/java/com/mobileuse/vnext/StatusOverlay.java#L111-L124)、[StatusOverlay.java:444-454](../../../android-control/app/src/main/java/com/mobileuse/vnext/StatusOverlay.java#L444-L454)。
+  - `Form.valueOf(preferences.getString("form", "ball"))` 直接枚举反序列化：[StatusOverlay.java:43](../../../../android-control/app/src/main/java/com/mobileuse/vnext/StatusOverlay.java#L43)、[StatusOverlay.java:75-79](../../../../android-control/app/src/main/java/com/mobileuse/vnext/StatusOverlay.java#L75-L79)。
+  - 紧凑态单击一律切 `Form.bar`，`bar` 单击标题才切 `Form.window`；贴边恢复球靠横拉 `> dp(48)`：[StatusOverlay.java:111-124](../../../../android-control/app/src/main/java/com/mobileuse/vnext/StatusOverlay.java#L111-L124)、[StatusOverlay.java:444-454](../../../../android-control/app/src/main/java/com/mobileuse/vnext/StatusOverlay.java#L444-L454)。
   - 既有共享调用方：`UiSnapshotMapper.java:30` 读取 `state.overlayProgress()`；`MainActivity.java:428-429` 消费 `OverlayPalette.of(resolvedDark, OverlayPalette.TONE_NEUTRAL, ...)`；`OverlayPaletteTest.java:103-112` 强制断言 `OverlayPalette.Colors` 全部 10 个色值 `alpha == 0xFF`。`ControlService.java:172, 741-777, 810` 通过 `refreshPermission()`、`setTemporarilyHidden()`、`render()`、`reposition()`、`close()` 驱动悬浮窗。
 
 ### 1.3 为什么直觉会出错
@@ -349,20 +350,40 @@ static String panelSubtitle(Input in) {
 
 ---
 
-## 11. 实现结果（归档时补写）
+## 11. 实现结果
 
-实现提交：`<hash>`。实现与验证记录：`../../../verification/overlay-redesign.md`
-（本节在归档移动之后补写，届时文件在 `implemented/` 下，故链接比新建时多一层）。
+实现提交：`5a53f827230e191644bd15fcad846123f80cbe79`（单提交，含代码、`docs/`、`release/versions.json` 与生成文件）。
+实现与验证记录：[overlay-redesign 验证记录](../../../verification/overlay-redesign.md)。
 
 ### 11.1 已落地
 
 | 提案条目 | 落点 |
 | --- | --- |
+| §0/§3 R2：三态模型与 `overlay_ui` 迁移 | `OverlayLogic.parseForm`（`"ball"`/`null`/未知 → `ball`，`"edge_handle"` 保持，`"panel"`/`"bar"`/`"window"` → `panel`）；`StatusOverlay.Form { ball, edge_handle, panel }`，构造时经 `parseForm` 归一化，`attach()` 按形态选择 `overlay_ball`/`overlay_edge_handle`/`overlay_status`。 |
+| §4.2 贴边把手几何与外观 | `overlay_edge_handle.xml`（14dp × 60dp、零 `TextView`、`10dp × 26dp` 向内箭头 + `5dp` 顶部未读红点）；`OverlayPalette.EdgeColors` 与 `edgeOf(dark, tone)`（5 色调 × 深浅主题半透明）；`StatusOverlay.applyEdgeChrome`（`LayerDrawable` 将屏边侧描边 `inset -dp(1)` 隐藏）；`setGestureExclusion` 仅覆盖把手自身窗口矩形。 |
+| §4.3 260dp 极简面板与去重副文案 | `overlay_status.xml`（260dp 单卡、32dp 顶栏 + 单行标题 + 2 图标按钮、`overlay_subtitle` 默认 `GONE`、38dp 单行操作区、`消息` 右上角浮标容器；旧 `overlay_details` 诊断墙与 288dp 大面板删除）；`OverlayLogic.panelSubtitle`（待命/`recovering` 返回 `null`，所有非空分支经 `dedupe` 不等于主标题）；`StatusOverlay.renderPanel`（标题只渲染一次，副文案按 `null` 隐藏）。 |
+| §4.4 交互与外部点击缩球 | `StatusOverlay.change`（三态转场与同侧保持）、`drag`/`finishDrag`（ball 吸边、edge 沿边拖动与拉出、panel 顶栏拖动）、`bindPanel`（`ACTION_OUTSIDE` 缩球与顶栏整行拖动）；`FLAG_NOT_FOCUSABLE` + `FLAG_WATCH_OUTSIDE_TOUCH`；`OverlayLogic.anchorForTransition`/`ballAnchor`/`pulledBallAnchor` 过渡锚点与 `shouldDock`/`shouldRestoreBall` 阈值。 |
+| §4.5 脉冲动效与生命周期 | `StatusOverlay.updatePulse`/`cancelPulse`（仅 `panel` + `ControlTone.pulse(state)` + `!temporarilyHidden` + `ValueAnimator.areAnimatorsEnabled()` 时运行；切形态、隐藏、关闭或失活时取消并隐藏光环；每秒 `render` 不从头重播）。 |
+| §4.6 既有契约不回归 | `ControlState.overlayProgress` 未改（`UiSnapshotMapper` 与 WebView 继续消费）；`OverlayPalette.Colors` 仍为 10 色全不透明（`OverlayPaletteTest` 既有断言保留）；`ControlService` 的 `refreshPermission`/`setTemporarilyHidden`/`render`/`reposition`/`ready`/`visible`/`issue`/`close` 八入口不变。 |
+| §6.1 `ControlState.overlayDetail` 与私有辅助清理 | `ControlState.overlayDetail()` 与 `appendSession`/`appendWork`/`appendLocalFacts`/`cleanupText`/`appendPart`/`reasonLine` 6 个私有辅助删除（`ControlState.java` 净减 121 行）；`timeLabel`/`cleanupLabel`/`overlayTitle`/`overlayProgress` 保留。 |
+| §6.1 布局、矢量与文案资源 | 8 个 `ic_overlay_*.xml` 矢量（`chevron_left`、`chevron_right`、`ball`、`dock_left`、`dock_right`、`stop`、`mail`、`app`）；`overlay_background.xml` 18dp 圆角与 `overlay_edge_background.xml` 10dp 圆角；`colors_overlay.xml` 新增贴边语义色，`strings.xml` 清理按钮文案。 |
+| §8.1 `OverlayLogicTest` 与 `test.ps1` | `tests/com/mobileuse/vnext/OverlayLogicTest.java`（`parseForm` 迁移、`panelSubtitle` 待命/去重/停止/断线/阻塞/主屏、吸边与拉出阈值、锚点边界钳位及反向对照）；`OverlayPaletteTest` 扩充 `EdgeColors` 10 组 alpha/对比度断言；`test.ps1` 接入 `OverlayLogic` 并更新为 7 个纯 JVM 测试。 |
+| §6.5 版本与文档 | `release/versions.json` `0.43.0` / `37` / `45`（`source_commit=99f0b32`）与 `GeneratedVersion.java`、`version_generated.go`、`strings_version.xml`、`AndroidManifest.xml` 生成文件；`README.md`、`docs/architecture.md`、`docs/control-protocol.md`、`docs/interface.md` 版本示例与 `docs/release.md` 版本/测试清单同步。 |
 
 ### 11.2 与提案不同或未执行
 
 | 项 | 结论与理由 |
 | --- | --- |
+| `anchorForTransition` 右贴公式 | **偏离（加固）**：右贴 x 在 `max(margin, boundsWidth - panelWidth - margin)` 基础上追加 `[0, boundsWidth - panelWidth]` 上界钳位，并在窄视口（可移动宽度 `< 2 × margin`）把两侧边距压到可移动宽度一半，保持左右对称。理由：提案 §5.4 伪代码只有下界、无上界/对称处理；窄视口下会算出负 x 或同侧收起跳到对侧，独立实现审查发现项。 |
+| `panelSubtitle` 的“不等于主标题”守卫 | **实现收紧**：提案伪代码只在末尾对最终结果写 `!= title`；实现统一经 `dedupe(result, title)`，对 `stopPending`、`!fresh`、`blocked`、`starting`、`ended`、无工作、有工作等所有非空返回分支都执行“不等于主标题”守卫，空白结果也返回 `null`。 |
+| 大字号下操作行 | **偏离（加固）**：三按钮布局权重 `1 / 0.62 / 0.62`，内边距收紧（`停止` 6dp、`消息`/`控制` 5dp），启用 `autoSizeTextType="uniform"`（`停止` 8–12sp、`消息`/`控制` 9–12sp）并在 `bindPanel` 对三按钮 `setHorizontallyScrolling(false)`。理由：独立审查发现默认/放大字号下 `消息`/`控制` 会截断。 |
+| 极小可用区域 | **偏离（加固）**：`StatusOverlay.windowHeight(bounds)` 对球/把手按 `min(dp(48/60), bounds.height())` 收窄，宽度同样按 `min(dp(...), bounds.width())`；`setGestureExclusion` 直接使用最终 `placement.width`/`placement.height`（而非固定 dp 值）。理由：多窗口/极小可用区域下防止窗口越界。 |
+| 窗口 inset 可见性口径 | **不修（基线既有局限）**：`availableBounds()` 使用 `getInsetsIgnoringVisibility(WindowInsets.Type.systemBars() + WindowInsets.Type.displayCutout())` 扣除不可见 inset，而窗口 `setFitInsetsTypes(...)` 默认按可见 inset 适配，两者口径不同属基线既有行为；本次未改，独立审查确认非本次回归。 |
+| 真机旋转 | **未执行（改用等价配置变更）**：本机 MIUI 拒绝 `settings put system user_rotation` / `cmd window user-rotation`，无法触发真实旋转；改用 `wm size 2400x1080` 触发同一次配置变更，验证 panel 重排不越界、无崩溃（见验证记录 §7 第 12 项）。 |
+| 未实机执行项 | **未实机执行**：断网失鲜 >6s、运行态（active work）脉冲、主屏共享未构造；`stopPending` 脉冲已实测（220ms 内截到“停止待同步”与状态点脉冲光环）。 |
+| 整组发布构建/清单核验、手机整组覆盖部署（含手机 MCP 适配器）、Windows 主机工具替换、双端探针、Go 全量测试 | **未执行（用户当次调整范围）**：用户当次明确“本任务不涉及服务本身改动，服务端以及 MCP 适配器不用测试”，交付范围调整为 APK 覆盖部署 + 实机交互闭环；`/api/*` 与契约 `37` 未变。 |
+| “控制”拉起 `MainActivity` 后 WebView 路由 | **既有行为（未改）**：点“控制”拉起 `MainActivity` 后 WebView 保留上次路由（消息页）是既有 `MainActivity`/WebView 行为，本次未改。 |
+| `message_center_button` / `message_center_button_initial` | **实现清理**：确认无引用后删除。 |
 
 ---
 
