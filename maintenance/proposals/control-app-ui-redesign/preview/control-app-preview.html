@@ -1,0 +1,2094 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mobile Use 控制 App · UI 交互预览</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    /* Standalone Workbench Fallback Variables (when opened directly in a browser) */
+    :root {
+      --background: #F1F5F9;
+      --card: #FFFFFF;
+      --border: #CBD5E1;
+      --foreground: #0F172A;
+      --muted-foreground: #475569;
+      --primary: #2563EB;
+      --primary-foreground: #FFFFFF;
+      --secondary: #E2E8F0;
+      --secondary-foreground: #0F172A;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --background: #090C12;
+        --card: #121722;
+        --border: rgba(255, 255, 255, 0.12);
+        --foreground: #F1F5F9;
+        --muted-foreground: #94A3B8;
+        --primary: #3B82F6;
+        --primary-foreground: #FFFFFF;
+        --secondary: #1E2534;
+        --secondary-foreground: #E2E8F0;
+      }
+    }
+
+    /* Scoped Mobile App Theme Tokens (Light & Dark independent of workbench theme) */
+    .phone-app[data-theme="light"],
+    .overlay-surface[data-theme="light"] {
+      --app-bg: #F6F7F9;
+      --app-surface: #FFFFFF;
+      --app-surface-2: #F1F3F6;
+      --app-surface-3: #E6E9EF;
+      --app-border: rgba(15, 23, 42, 0.08);
+      --app-border-strong: rgba(15, 23, 42, 0.15);
+      --app-text: #0F172A;
+      --app-text-2: #475569;
+      --app-text-3: #64748B;
+      --app-blue: #2563EB;
+      --app-blue-soft: rgba(37, 99, 235, 0.10);
+      --app-green: #16A34A;
+      --app-green-soft: rgba(22, 163, 74, 0.11);
+      --app-amber: #D97706;
+      --app-amber-soft: rgba(217, 119, 6, 0.12);
+      --app-red: #DC2626;
+      --app-red-soft: rgba(220, 38, 38, 0.10);
+      --app-neutral-soft: rgba(100, 116, 139, 0.12);
+      --app-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 4px 14px rgba(15, 23, 42, 0.04);
+      --app-sheet-shadow: 0 -10px 30px rgba(15, 23, 42, 0.14);
+      --app-dock-bg: rgba(246, 247, 249, 0.90);
+      --app-dialog-bg: #FFFFFF;
+      --app-status-ink: #0F172A;
+      color-scheme: light;
+    }
+
+    .phone-app[data-theme="dark"],
+    .overlay-surface[data-theme="dark"] {
+      --app-bg: #0B0D12;
+      --app-surface: #141821;
+      --app-surface-2: #1B202C;
+      --app-surface-3: #242B3A;
+      --app-border: rgba(255, 255, 255, 0.09);
+      --app-border-strong: rgba(255, 255, 255, 0.18);
+      --app-text: #F1F5F9;
+      --app-text-2: #94A3B8;
+      --app-text-3: #64748B;
+      --app-blue: #3B82F6;
+      --app-blue-soft: rgba(59, 130, 246, 0.18);
+      --app-green: #22C55E;
+      --app-green-soft: rgba(34, 197, 94, 0.16);
+      --app-amber: #F59E0B;
+      --app-amber-soft: rgba(245, 158, 11, 0.17);
+      --app-red: #EF4444;
+      --app-red-soft: rgba(239, 68, 68, 0.18);
+      --app-neutral-soft: rgba(148, 163, 184, 0.14);
+      --app-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 6px 18px rgba(0, 0, 0, 0.25);
+      --app-sheet-shadow: 0 -12px 32px rgba(0, 0, 0, 0.55);
+      --app-dock-bg: rgba(11, 13, 18, 0.90);
+      --app-dialog-bg: #1A1F2B;
+      --app-status-ink: #F1F5F9;
+      color-scheme: dark;
+    }
+
+    .phone-shell {
+      transition: width 220ms cubic-bezier(0.2, 0.8, 0.2, 1), height 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+    }
+
+    .app-scroll::-webkit-scrollbar {
+      width: 4px;
+    }
+    .app-scroll::-webkit-scrollbar-thumb {
+      background: rgba(100, 116, 139, 0.25);
+      border-radius: 999px;
+    }
+
+    @keyframes pulseRing {
+      0% { transform: scale(0.95); opacity: 0.75; }
+      70% { transform: scale(1.65); opacity: 0; }
+      100% { transform: scale(1.65); opacity: 0; }
+    }
+    .pulse-ring {
+      animation: pulseRing 1.8s cubic-bezier(0.2, 0.8, 0.2, 1) infinite;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .pulse-ring, .animate-spin { animation: none !important; }
+    }
+
+    .sheet-enter {
+      animation: sheetUp 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+    }
+    @keyframes sheetUp {
+      from { transform: translateY(24px); opacity: 0.6; }
+      to { transform: translateY(0); opacity: 1; }
+    }
+
+    .page-enter {
+      animation: pageFade 180ms ease-out;
+    }
+    @keyframes pageFade {
+      from { opacity: 0.7; transform: translateX(8px); }
+      to { opacity: 1; transform: translateX(0); }
+    }
+
+    .tabular-nums { font-variant-numeric: tabular-nums; }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-0">
+  <div class="max-w-[1320px] mx-auto px-4 py-5 md:px-6 md:py-6">
+    <!-- Top Workbench Header -->
+    <header class="flex flex-wrap items-center justify-between gap-3 pb-4 mb-5 border-b border-[var(--border)]">
+      <div>
+        <div class="flex items-center gap-2.5">
+          <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-[var(--secondary)] text-[var(--secondary-foreground)] border border-[var(--border)]">
+            UI 交互原型预览
+          </span>
+          <h1 class="text-base md:text-lg font-semibold tracking-tight text-[var(--foreground)]">
+            Mobile Use 控制 App（com.mobileuse.vnext）
+          </h1>
+        </div>
+        <p class="text-xs text-[var(--muted-foreground)] mt-1">
+          冷静仪表盘 · 异常优先首页 · 原生冷启动/崩溃 STOP 兜底 · 四态原生悬浮窗对齐（方案 B）
+        </p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2 text-xs">
+        <div class="inline-flex rounded-lg border border-[var(--border)] bg-[var(--card)] p-0.5">
+          <button type="button" data-size-btn="390x844" class="px-2.5 py-1 rounded-md font-medium transition-colors">
+            390×844 标准屏
+          </button>
+          <button type="button" data-size-btn="360x780" class="px-2.5 py-1 rounded-md font-medium transition-colors">
+            360×780 紧凑屏
+          </button>
+        </div>
+        <div class="inline-flex rounded-lg border border-[var(--border)] bg-[var(--card)] p-0.5">
+          <button type="button" data-theme-btn="system" class="px-2.5 py-1 rounded-md font-medium transition-colors">
+            跟随系统
+          </button>
+          <button type="button" data-theme-btn="light" class="px-2.5 py-1 rounded-md font-medium transition-colors">
+            浅色
+          </button>
+          <button type="button" data-theme-btn="dark" class="px-2.5 py-1 rounded-md font-medium transition-colors">
+            深色
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Two-Column Workbench -->
+    <div class="grid grid-cols-1 lg:grid-cols-[auto_minmax(0,1fr)] gap-6 items-start">
+      <!-- Left: Phone Device Mockup -->
+      <div class="flex flex-col items-center">
+        <div id="phoneShell"
+             class="phone-shell relative rounded-[44px] p-[10px] bg-[#181A20] shadow-2xl border border-white/10 select-none"
+             style="width: 410px; height: 864px;">
+          <!-- Inner Screen -->
+          <div id="phoneApp"
+               data-theme="light"
+               class="phone-app relative w-full h-full rounded-[34px] overflow-hidden flex flex-col"
+               style="background: var(--app-bg); color: var(--app-text); font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei', sans-serif;">
+
+            <!-- Android Status Bar + Punch Hole -->
+            <div class="relative shrink-0 h-11 px-6 flex items-center justify-between text-xs font-medium z-20"
+                 style="color: var(--app-status-ink);">
+              <span class="tabular-nums font-semibold tracking-tight">21:32</span>
+              <!-- Punch hole camera -->
+              <div class="absolute left-1/2 -translate-x-1/2 top-2.5 w-4 h-4 rounded-full bg-[#090B0E] border border-white/10"></div>
+              <div class="flex items-center gap-1.5 opacity-90">
+                <!-- Signal -->
+                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor">
+                  <rect x="2" y="15" width="3" height="6" rx="1"/>
+                  <rect x="7.5" y="11" width="3" height="10" rx="1"/>
+                  <rect x="13" y="7" width="3" height="14" rx="1"/>
+                  <rect x="18.5" y="3" width="3" height="18" rx="1"/>
+                </svg>
+                <!-- Wi-Fi -->
+                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+                  <path d="M2 8.5a15.5 15.5 0 0 1 20 0"/>
+                  <path d="M5.5 12.5a10.5 10.5 0 0 1 13 0"/>
+                  <path d="M9 16.5a5.5 5.5 0 0 1 6 0"/>
+                  <circle cx="12" cy="20" r="1.2" fill="currentColor" stroke="none"/>
+                </svg>
+                <!-- Battery -->
+                <div class="flex items-center gap-0.5">
+                  <span class="text-[11px] tabular-nums">86%</span>
+                  <svg class="w-4 h-3.5" viewBox="0 0 24 14" fill="none">
+                    <rect x="1" y="2" width="19" height="10" rx="2.5" stroke="currentColor" stroke-width="1.6"/>
+                    <rect x="3" y="4" width="13.5" height="6" rx="1" fill="currentColor"/>
+                    <rect x="21" y="5" width="2" height="4" rx="0.8" fill="currentColor"/>
+                  </svg>
+                </div>
+              </div>
+            </div>
+
+            <!-- Main WebView Content Mount -->
+            <div id="phoneViewport" class="relative flex-1 min-h-0 flex flex-col overflow-hidden"></div>
+
+            <!-- In-Phone Toast -->
+            <div id="phoneToast"
+                 class="pointer-events-none absolute bottom-12 left-1/2 -translate-x-1/2 z-50 px-3.5 py-2 rounded-full text-xs font-medium shadow-lg opacity-0 transition-all duration-200 whitespace-nowrap"
+                 style="background: var(--app-text); color: var(--app-bg);">
+            </div>
+
+            <!-- Native Cold-Start / Crash Overlay Mount -->
+            <div id="nativeFallbackMount" class="hidden absolute inset-0 top-11 bottom-7 z-40"></div>
+
+            <!-- Native AlertDialog Mount (Primary Screen Confirmation) -->
+            <div id="nativeDialogMount" class="hidden absolute inset-0 z-40"></div>
+
+            <!-- Runtime Details Bottom Sheet Mount -->
+            <div id="drawerMount" class="hidden absolute inset-0 top-11 bottom-7 z-30"></div>
+
+            <!-- Android Predictive Back Gesture Bar -->
+            <div class="shrink-0 h-7 px-5 flex items-center justify-between border-t z-20"
+                 style="background: var(--app-bg); border-color: var(--app-border);">
+              <span id="routeBadge" class="text-[11px] font-mono opacity-60">route: /</span>
+              <button type="button" id="androidBackBtn"
+                      title="模拟 Android 16 预测性返回手势"
+                      class="group flex items-center gap-1.5 px-3 py-1 rounded-full transition-colors hover:opacity-100 opacity-75">
+                <span class="w-24 h-1 rounded-full transition-transform group-active:scale-95"
+                      style="background: var(--app-text-2);"></span>
+              </button>
+              <button type="button" id="backHintBtn"
+                      class="text-[11px] font-medium px-1.5 py-0.5 rounded hover:underline"
+                      style="color: var(--app-blue);">
+                返回
+              </button>
+            </div>
+          </div>
+        </div>
+        <p class="text-xs text-[var(--muted-foreground)] mt-2.5 text-center">
+          提示：手机画面内所有按钮、消息、抽屉、弹窗与底部返回手势均可直接点击交互
+        </p>
+      </div>
+
+      <!-- Right: Workbench Controller + Native Overlay Preview -->
+      <div class="space-y-4">
+        <!-- Scenario Switcher -->
+        <section class="rounded-xl bg-[var(--card)] border border-[var(--border)] p-4">
+          <div class="flex items-center justify-between gap-2 mb-3">
+            <div>
+              <h2 class="text-sm font-semibold text-[var(--foreground)]">1. 模拟控制状态（9 种真实场景）</h2>
+              <p class="text-xs text-[var(--muted-foreground)]">
+                点击切换 `ControlState`，左侧手机屏与下方原生悬浮窗实时联动
+              </p>
+            </div>
+            <span id="activePresetLabel" class="text-xs font-mono px-2 py-0.5 rounded bg-[var(--secondary)] text-[var(--secondary-foreground)]"></span>
+          </div>
+          <div id="presetGrid" class="grid grid-cols-2 sm:grid-cols-3 gap-2"></div>
+        </section>
+
+        <!-- Quick Simulation Controls -->
+        <section class="rounded-xl bg-[var(--card)] border border-[var(--border)] p-4">
+          <h2 class="text-sm font-semibold text-[var(--foreground)] mb-3">2. 交互与兜底验证</h2>
+          <div class="flex flex-wrap gap-2">
+            <button type="button" id="simPushMsgBtn"
+                    class="px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--border)] bg-[var(--secondary)] text-[var(--secondary-foreground)] hover:opacity-90 transition-opacity">
+              + 推送新 Agent 消息
+            </button>
+            <button type="button" id="simColdStartBtn"
+                    class="px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--border)] bg-[var(--secondary)] text-[var(--secondary-foreground)] hover:opacity-90 transition-opacity">
+              预览冷启动原生 STOP 遮罩
+            </button>
+            <button type="button" id="simCrashBtn"
+                    class="px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--border)] bg-[var(--secondary)] text-[var(--secondary-foreground)] hover:opacity-90 transition-opacity">
+              模拟 WebView 崩溃兜底
+            </button>
+            <button type="button" id="simToggleMsgChannelBtn"
+                    class="px-3 py-1.5 rounded-lg text-xs font-medium border border-[var(--border)] bg-[var(--secondary)] text-[var(--secondary-foreground)] hover:opacity-90 transition-opacity">
+              切换消息频道开关
+            </button>
+          </div>
+        </section>
+
+        <!-- Native Floating Overlay Preview (Option B) -->
+        <section class="rounded-xl bg-[var(--card)] border border-[var(--border)] p-4">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <div>
+              <h2 class="text-sm font-semibold text-[var(--foreground)]">3. 原生悬浮窗四态对齐预览（方案 B）</h2>
+              <p class="text-xs text-[var(--muted-foreground)]">
+                保持 `StatusOverlay.java` 交互与防误触几何不变，色值/圆角/状态环与主界面同步对齐
+              </p>
+            </div>
+            <span class="text-xs px-2 py-0.5 rounded-full bg-[var(--secondary)] text-[var(--muted-foreground)] border border-[var(--border)]">
+              原生 View · 非 WebView
+            </span>
+          </div>
+          <div id="overlayPreviewMount" class="overlay-surface" data-theme="light"></div>
+        </section>
+
+        <!-- Design Summary Notes -->
+        <section class="rounded-xl bg-[var(--card)] border border-[var(--border)] p-4 text-xs text-[var(--muted-foreground)] space-y-1.5">
+          <div class="font-semibold text-[var(--foreground)]">已按共识体现的结构要点</div>
+          <ul class="list-disc pl-4 space-y-1">
+            <li><strong>无 `/setup` 独立页</strong>：权限或后台异常时在首页顶部动态浮出修复卡；一切正常时“系统就绪”收拢为紧凑单行条，不抢首屏空间。</li>
+            <li><strong>主屏共享边界</strong>：点击“主屏共享”固定弹出原生 <code>AlertDialog</code>；从主屏切回“虚拟屏”零阻力立即降权切换。</li>
+            <li><strong>冷启动 & 崩溃 0ms STOP</strong>：WebView 就绪前或渲染进程异常时由原生遮罩接管，随时可点停。</li>
+            <li><strong>消息中心分级加载</strong>：列表只传元数据与两行摘要，点进详情按需拉取全文，已读仅本机保存且同步更新悬浮球角标。</li>
+          </ul>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // ---------- State & Presets ----------
+      const INITIAL_MESSAGES = [
+        {
+          id: 'M18',
+          seq: 18,
+          createdAt: '2026-11-29 21:29:14',
+          receivedAt: '2026-11-29 21:29:15',
+          read: false,
+          text: '已完成订单筛选条件设置（日期：近 7 天，状态：待付款），当前页面存在 2 笔待确认账单。\n\n为避免误触发支付流程，我已暂停进一步点击操作，请你在确认金额后告知下一步指令。'
+        },
+        {
+          id: 'M17',
+          seq: 17,
+          createdAt: '2026-11-29 21:14:02',
+          receivedAt: '2026-11-29 21:14:03',
+          read: false,
+          text: '应用列表检查完毕：目标应用已在虚拟屏 12 中启动并进入首页。'
+        },
+        {
+          id: 'M16',
+          seq: 16,
+          createdAt: '2026-11-29 20:41:50',
+          receivedAt: '2026-11-29 20:41:51',
+          read: true,
+          text: '上一次会话已正常结束，虚拟屏与受管任务已完成清理确认。\n如需再次在主屏协作，请在控制 App 中重新确认主屏共享。'
+        }
+      ];
+
+      const PRESETS = {
+        standby: {
+          label: '虚拟屏 · 待命',
+          tag: '正常折叠',
+          state: {
+            backgroundRunning: true,
+            connected: true,
+            fresh: true,
+            ageSec: 1,
+            availability: 'ready',
+            availabilityReason: null,
+            selectedMode: 'virtual',
+            modeReady: true,
+            stopPending: false,
+            stopSeq: 4,
+            stopError: null,
+            notificationsControl: true,
+            notificationsMessages: true,
+            overlayGranted: true,
+            overlayReady: true,
+            overlayVisible: false,
+            overlayIssue: null,
+            displayError: null,
+            cleanupUnconfirmed: false,
+            session: null,
+            work: null,
+            cleanup: null,
+            display: { id: 12, width: 1080, height: 2400, dpi: 420, rotation: 0, generation: '8f0b2e2e-1a2b-4c3d-8e9f' },
+            primaryDisplay: { id: 0, width: 1080, height: 2400, dpi: 420, rotation: 0, generation: '8f0b2e2e-1a2b-4c3d-8e9f' },
+            lastEndedSessionSummary: '虚拟屏 · 已结束 · local-agent · 20:41 UTC · Agent 正常释放',
+            lastObservedWorkSummary: '正在操作 · 阶段 提交观察'
+          }
+        },
+        acting: {
+          label: '正在操作 (act)',
+          tag: '执行中',
+          state: {
+            backgroundRunning: true,
+            connected: true,
+            fresh: true,
+            ageSec: 0,
+            availability: 'ready',
+            availabilityReason: null,
+            selectedMode: 'virtual',
+            modeReady: true,
+            stopPending: false,
+            stopSeq: 4,
+            stopError: null,
+            notificationsControl: true,
+            notificationsMessages: true,
+            overlayGranted: true,
+            overlayReady: true,
+            overlayVisible: false,
+            overlayIssue: null,
+            displayError: null,
+            cleanupUnconfirmed: false,
+            session: { origin: 'P14_3', agent: 'local-agent', mode: 'virtual', state: 'active', startedAt: '21:26:10 UTC', expiresAt: '21:34:10 UTC', reason: null },
+            work: { kind: 'act', appKind: null, phase: 'act.capture', phaseLabel: '采集中' },
+            cleanup: null,
+            display: { id: 12, width: 1080, height: 2400, dpi: 420, rotation: 0, generation: '3b19c401-7d2a-4b90-a12f' },
+            primaryDisplay: { id: 0, width: 1080, height: 2400, dpi: 420, rotation: 0, generation: '3b19c401-7d2a-4b90-a12f' },
+            lastEndedSessionSummary: null,
+            lastObservedWorkSummary: null
+          }
+        },
+        appOpen: {
+          label: '应用操作 (app)',
+          tag: '打开应用',
+          state: {
+            backgroundRunning: true,
+            connected: true,
+            fresh: true,
+            ageSec: 1,
+            availability: 'ready',
+            availabilityReason: null,
+            selectedMode: 'virtual',
+            modeReady: true,
+            stopPending: false,
+            stopSeq: 4,
+            stopError: null,
+            notificationsControl: true,
+            notificationsMessages: true,
+            overlayGranted: true,
+            overlayReady: true,
+            overlayVisible: false,
+            overlayIssue: null,
+            displayError: null,
+            cleanupUnconfirmed: false,
+            session: { origin: 'P14_7', agent: 'local-agent', mode: 'virtual', state: 'active', startedAt: '21:28:05 UTC', expiresAt: '21:35:05 UTC', reason: null },
+            work: { kind: 'app', appKind: 'open', phase: 'app.open.capture', phaseLabel: '采集中' },
+            cleanup: null,
+            display: { id: 12, width: 1080, height: 2400, dpi: 420, rotation: 0, generation: '3b19c401-7d2a-4b90-a12f' },
+            primaryDisplay: { id: 0, width: 1080, height: 2400, dpi: 420, rotation: 0, generation: '3b19c401-7d2a-4b90-a12f' },
+            lastEndedSessionSummary: null,
+            lastObservedWorkSummary: null
+          }
+        },
+        activeIdle: {
+          label: '会话有效 · 空闲',
+          tag: '已激活',
+          state: {
+            backgroundRunning: true,
+            connected: true,
+            fresh: true,
+            ageSec: 1,
+            availability: 'ready',
+            availabilityReason: null,
+            selectedMode: 'virtual',
+            modeReady: true,
+            stopPending: false,
+            stopSeq: 4,
+            stopError: null,
+            notificationsControl: true,
+            notificationsMessages: true,
+            overlayGranted: true,
+            overlayReady: true,
+            overlayVisible: false,
+            overlayIssue: null,
+            displayError: null,
+            cleanupUnconfirmed: false,
+            session: { origin: 'P14_9', agent: 'local-agent', mode: 'virtual', state: 'active', startedAt: '21:29:00 UTC', expiresAt: '21:36:00 UTC', reason: null },
+            work: null,
+            cleanup: null,
+            display: { id: 12, width: 1080, height: 2400, dpi: 420, rotation: 0, generation: '3b19c401-7d2a-4b90-a12f' },
+            primaryDisplay: { id: 0, width: 1080, height: 2400, dpi: 420, rotation: 0, generation: '3b19c401-7d2a-4b90-a12f' },
+            lastEndedSessionSummary: null,
+            lastObservedWorkSummary: '正在观察 · 阶段 提交观察'
+          }
+        },
+        primaryShared: {
+          label: '主屏共享中',
+          tag: '琥珀警戒',
+          state: {
+            backgroundRunning: true,
+            connected: true,
+            fresh: true,
+            ageSec: 1,
+            availability: 'ready',
+            availabilityReason: null,
+            selectedMode: 'primary',
+            modeReady: true,
+            stopPending: false,
+            stopSeq: 5,
+            stopError: null,
+            notificationsControl: true,
+            notificationsMessages: true,
+            overlayGranted: true,
+            overlayReady: true,
+            overlayVisible: false,
+            overlayIssue: null,
+            displayError: null,
+            cleanupUnconfirmed: false,
+            session: { origin: 'P15_1', agent: 'local-agent', mode: 'primary', state: 'active', startedAt: '21:30:12 UTC', expiresAt: '21:35:12 UTC', reason: null },
+            work: { kind: 'observe', appKind: null, phase: 'observe.tree', phaseLabel: '读取节点树' },
+            cleanup: null,
+            display: null,
+            primaryDisplay: { id: 0, width: 1080, height: 2400, dpi: 420, rotation: 0, generation: '99a2d10e-0041-4f8b-92c0' },
+            lastEndedSessionSummary: null,
+            lastObservedWorkSummary: null
+          }
+        },
+        stopPending: {
+          label: '停止待同步',
+          tag: '阻断本地旧命令',
+          state: {
+            backgroundRunning: true,
+            connected: true,
+            fresh: true,
+            ageSec: 2,
+            availability: 'ready',
+            availabilityReason: null,
+            selectedMode: 'virtual',
+            modeReady: false,
+            stopPending: true,
+            stopSeq: 6,
+            stopError: '连接超时：本机服务正在完成旧收尾，将在 1 秒后按序号 6 自动重试。',
+            notificationsControl: true,
+            notificationsMessages: true,
+            overlayGranted: true,
+            overlayReady: true,
+            overlayVisible: false,
+            overlayIssue: null,
+            displayError: null,
+            cleanupUnconfirmed: true,
+            session: null,
+            work: null,
+            cleanup: { state: 'pending', execution: 'pending', tasks: 'confirmed', recents: 'confirmed', display: 'confirmed' },
+            display: null,
+            primaryDisplay: { id: 0, width: 1080, height: 2400, dpi: 420, rotation: 0, generation: '99a2d10e-0041-4f8b-92c0' },
+            lastEndedSessionSummary: '虚拟屏 · 已结束 · local-agent · 21:31 UTC · 用户停止',
+            lastObservedWorkSummary: null
+          }
+        },
+        disconnected: {
+          label: '连接中断 · 未知',
+          tag: '超过 6 秒失鲜',
+          state: {
+            backgroundRunning: true,
+            connected: false,
+            fresh: false,
+            ageSec: -1,
+            availability: null,
+            availabilityReason: null,
+            selectedMode: 'virtual',
+            modeReady: true,
+            stopPending: false,
+            stopSeq: 6,
+            stopError: null,
+            notificationsControl: true,
+            notificationsMessages: true,
+            overlayGranted: true,
+            overlayReady: true,
+            overlayVisible: false,
+            overlayIssue: null,
+            displayError: null,
+            cleanupUnconfirmed: false,
+            session: null,
+            work: null,
+            cleanup: null,
+            display: null,
+            primaryDisplay: { id: 0, width: 1080, height: 2400, dpi: 420, rotation: 0, generation: '8f0b2e2e-1a2b-4c3d-8e9f' },
+            lastEndedSessionSummary: null,
+            lastObservedWorkSummary: null
+          }
+        },
+        permissionAlert: {
+          label: '权限异常展开',
+          tag: '顶部修复卡',
+          state: {
+            backgroundRunning: true,
+            connected: true,
+            fresh: true,
+            ageSec: 1,
+            availability: 'blocked',
+            availabilityReason: 'stop_unavailable',
+            selectedMode: 'virtual',
+            modeReady: true,
+            stopPending: false,
+            stopSeq: 4,
+            stopError: null,
+            notificationsControl: false,
+            notificationsMessages: false,
+            overlayGranted: false,
+            overlayReady: false,
+            overlayVisible: false,
+            overlayIssue: '悬浮窗未授权；请允许显示在其他应用上层。',
+            displayError: null,
+            cleanupUnconfirmed: false,
+            session: null,
+            work: null,
+            cleanup: null,
+            display: null,
+            primaryDisplay: { id: 0, width: 1080, height: 2400, dpi: 420, rotation: 0, generation: '8f0b2e2e-1a2b-4c3d-8e9f' },
+            lastEndedSessionSummary: null,
+            lastObservedWorkSummary: null
+          }
+        },
+        bgStopped: {
+          label: '后台未运行',
+          tag: '待启动',
+          state: {
+            backgroundRunning: false,
+            connected: false,
+            fresh: false,
+            ageSec: -1,
+            availability: null,
+            availabilityReason: null,
+            selectedMode: 'virtual',
+            modeReady: false,
+            stopPending: false,
+            stopSeq: 0,
+            stopError: null,
+            notificationsControl: true,
+            notificationsMessages: true,
+            overlayGranted: true,
+            overlayReady: false,
+            overlayVisible: false,
+            overlayIssue: null,
+            displayError: null,
+            cleanupUnconfirmed: false,
+            session: null,
+            work: null,
+            cleanup: null,
+            display: null,
+            primaryDisplay: null,
+            lastEndedSessionSummary: null,
+            lastObservedWorkSummary: null
+          }
+        }
+      };
+
+      const app = {
+        presetKey: 'standby',
+        state: structuredClone(PRESETS.standby.state),
+        messages: structuredClone(INITIAL_MESSAGES),
+        route: '/', // '/', '/messages', '/messages/:id'
+        selectedMessageId: null,
+        messageFilter: 'all', // 'all' | 'unread'
+        drawerOpen: false,
+        readinessExpanded: false,
+        nativeDialogOpen: false,
+        nativeFallback: null, // null | 'cold_start' | 'crash'
+        themeMode: 'light', // 'system' | 'light' | 'dark'
+        phoneSize: '390x844',
+        overlayTab: 'all',
+        msgSeqCounter: 19,
+        toastTimer: null,
+        stopConfirmTimer: null
+      };
+
+      // ---------- Helpers ----------
+      function resolvedTheme() {
+        if (app.themeMode === 'system') {
+          if (document.documentElement.classList.contains('dark')) return 'dark';
+          if (document.documentElement.classList.contains('light')) return 'light';
+          return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        }
+        return app.themeMode;
+      }
+
+      function unreadCount() {
+        return app.messages.filter(m => !m.read).length;
+      }
+
+      function escapeHtml(str) {
+        return String(str)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
+      function oneLineSnippet(text, maxLen = 74) {
+        const flat = text.replace(/\s+/g, ' ').trim();
+        return flat.length > maxLen ? flat.slice(0, maxLen - 1) + '…' : flat;
+      }
+
+      function showToast(msg) {
+        const el = document.getElementById('phoneToast');
+        el.textContent = msg;
+        el.style.opacity = '1';
+        el.style.transform = 'translate(-50%, -4px)';
+        clearTimeout(app.toastTimer);
+        app.toastTimer = setTimeout(() => {
+          el.style.opacity = '0';
+          el.style.transform = 'translate(-50%, 6px)';
+        }, 2000);
+      }
+
+      function derivePresentation(s) {
+        if (!s.backgroundRunning) {
+          return {
+            tone: 'neutral',
+            pulse: false,
+            primaryText: '后台未运行',
+            subline: '启动后台后每秒与本机服务同步控制视图；离开页面或锁屏仍持续运行。',
+            connBadge: '未启动',
+            compactStatus: '停用',
+            overlayProgress: '后台未启动'
+          };
+        }
+        if (s.stopPending) {
+          return {
+            tone: 'red',
+            pulse: true,
+            primaryText: '已阻止本地旧命令 · 停止待同步',
+            subline: s.stopError || ('正在向服务确认停止意图（序号 ' + s.stopSeq + '）…'),
+            connBadge: s.fresh ? '已连接' : '连接中断',
+            compactStatus: '停中',
+            overlayProgress: '已阻止本地旧命令 · 停止待同步'
+          };
+        }
+        if (!s.fresh) {
+          return {
+            tone: 'red',
+            pulse: false,
+            primaryText: '连接中断 · 服务状态未知',
+            subline: '连续 6 秒未收到本机服务响应，不沿用缓存会话；停止按钮仍可随时触发。',
+            connBadge: '连接中断',
+            compactStatus: '断线',
+            overlayProgress: '连接中断 · 状态未知'
+          };
+        }
+        if (s.availability === 'recovering') {
+          return {
+            tone: 'amber',
+            pulse: true,
+            primaryText: '正在核验当前控制能力',
+            subline: '服务正在恢复或核对当前显示与账本归属，请稍候。',
+            connBadge: '已连接',
+            compactStatus: '核验',
+            overlayProgress: '正在核验当前控制能力'
+          };
+        }
+        if (s.availability === 'blocked') {
+          const reasonMap = {
+            stop_unavailable: '通知权限或“Agent 后台与停止”频道已关闭，普通准入已被安全拦截。',
+            device_locked: '设备当前处于锁屏状态，服务不绕过锁屏。'
+          };
+          return {
+            tone: 'red',
+            pulse: false,
+            primaryText: '控制不可用 · 查看原因',
+            subline: reasonMap[s.availabilityReason] || '请展开下方修复卡或运行详情核对原因。',
+            connBadge: '已连接',
+            compactStatus: '阻塞',
+            overlayProgress: '控制不可用 · 查看原因'
+          };
+        }
+        const modeLabel = s.selectedMode === 'primary' ? '主屏共享' : '虚拟屏';
+        if (!s.session) {
+          return {
+            tone: s.selectedMode === 'primary' ? 'amber' : 'neutral',
+            pulse: false,
+            primaryText: modeLabel + ' · 待命',
+            subline: s.selectedMode === 'primary'
+              ? '已授权主屏共享；当前无 Agent 会话，可随时停止或切回虚拟屏。'
+              : '当前无活动 Agent 会话；收到任务时将在隔离虚拟屏中执行。',
+            connBadge: '已连接',
+            compactStatus: '待命',
+            overlayProgress: modeLabel + ' · 待命'
+          };
+        }
+        if (s.session.state === 'starting') {
+          return {
+            tone: 'amber',
+            pulse: true,
+            primaryText: s.session.agent + ' · 正在准备',
+            subline: '正在分配虚拟屏并核验输入窗口，请稍候…',
+            connBadge: '已连接',
+            compactStatus: '准备',
+            overlayProgress: '阶段：正在准备'
+          };
+        }
+        if (s.session.state === 'ended') {
+          return {
+            tone: 'neutral',
+            pulse: false,
+            primaryText: '上次会话已结束',
+            subline: s.lastEndedSessionSummary || '当前已无活动会话。',
+            connBadge: '已连接',
+            compactStatus: '结束',
+            overlayProgress: '上次会话已结束'
+          };
+        }
+        if (!s.work) {
+          return {
+            tone: s.selectedMode === 'primary' ? 'amber' : 'green',
+            pulse: false,
+            primaryText: s.session.agent + ' · 会话有效，当前无设备操作',
+            subline: '来源 ' + s.session.origin + ' · 有效至 ' + s.session.expiresAt,
+            connBadge: '已连接',
+            compactStatus: '空闲',
+            overlayProgress: '阶段：空闲'
+          };
+        }
+        const workTitleMap = {
+          act: '正在操作',
+          observe: '正在观察',
+          snap: '正在截图',
+          wait_for: '正在等待界面',
+          shell: '正在执行命令',
+          app: 'app · ' + (s.work.appKind === 'open' ? '打开应用' : '应用操作')
+        };
+        const workTitle = workTitleMap[s.work.kind] || '正在执行设备操作';
+        return {
+          tone: s.selectedMode === 'primary' ? 'amber' : 'blue',
+          pulse: true,
+          primaryText: s.session.agent + ' · ' + workTitle,
+          subline: '阶段：' + s.work.phaseLabel + ' · 来源 ' + s.session.origin + (s.selectedMode === 'primary' ? ' · 主屏共享中' : ''),
+          connBadge: '已连接',
+          compactStatus: '运行',
+          overlayProgress: '阶段：' + workTitle + '（' + s.work.phaseLabel + '）'
+        };
+      }
+
+      function toneColors(tone) {
+        switch (tone) {
+          case 'blue':  return { fg: 'var(--app-blue)', bg: 'var(--app-blue-soft)' };
+          case 'green': return { fg: 'var(--app-green)', bg: 'var(--app-green-soft)' };
+          case 'amber': return { fg: 'var(--app-amber)', bg: 'var(--app-amber-soft)' };
+          case 'red':   return { fg: 'var(--app-red)', bg: 'var(--app-red-soft)' };
+          default:      return { fg: 'var(--app-text-3)', bg: 'var(--app-neutral-soft)' };
+        }
+      }
+
+      // ---------- Actions ----------
+      function loadPreset(key) {
+        clearTimeout(app.stopConfirmTimer);
+        app.presetKey = key;
+        app.state = structuredClone(PRESETS[key].state);
+        app.nativeDialogOpen = false;
+        app.nativeFallback = null;
+        if (key === 'permissionAlert') {
+          app.readinessExpanded = true;
+        }
+        renderAll();
+      }
+
+      function triggerStop() {
+        if (!app.state.backgroundRunning || app.state.stopPending) return;
+        app.state.stopPending = true;
+        app.state.modeReady = false;
+        app.state.stopSeq += 1;
+        app.state.stopError = null;
+        app.state.session = null;
+        app.state.work = null;
+        app.state.display = null;
+        app.nativeFallback = null;
+        showToast('已立即阻止本地旧命令，正在同步停止…');
+        renderAll();
+
+        clearTimeout(app.stopConfirmTimer);
+        app.stopConfirmTimer = setTimeout(() => {
+          app.state.stopPending = false;
+          app.state.modeReady = true;
+          app.state.cleanupUnconfirmed = false;
+          app.state.cleanup = null;
+          showToast('服务已确认停止边界');
+          renderAll();
+        }, 1600);
+      }
+
+      function startBackground() {
+        app.state.backgroundRunning = true;
+        app.state.connected = true;
+        app.state.fresh = true;
+        app.state.ageSec = 0;
+        app.state.availability = 'ready';
+        app.state.modeReady = !app.state.stopPending;
+        app.state.overlayReady = app.state.overlayGranted;
+        app.state.primaryDisplay = { id: 0, width: 1080, height: 2400, dpi: 420, rotation: 0, generation: '8f0b2e2e-1a2b-4c3d-8e9f' };
+        app.nativeFallback = null;
+        showToast('前台控制服务已启动并开始同步');
+        renderAll();
+      }
+
+      function selectVirtualMode() {
+        if (!app.state.backgroundRunning) {
+          showToast('请先启动后台服务');
+          return;
+        }
+        if (app.state.selectedMode === 'virtual') return;
+        app.state.selectedMode = 'virtual';
+        app.state.session = null;
+        app.state.work = null;
+        app.state.stopPending = true;
+        app.state.modeReady = false;
+        app.state.stopSeq += 1;
+        showToast('已切换回虚拟屏，正在结束原主屏会话…');
+        renderAll();
+        clearTimeout(app.stopConfirmTimer);
+        app.stopConfirmTimer = setTimeout(() => {
+          app.state.stopPending = false;
+          app.state.modeReady = true;
+          app.state.display = { id: 13, width: 1080, height: 2400, dpi: 420, rotation: 0, generation: '4c81e0b2-9a14-4d30-9f11' };
+          showToast('虚拟屏已就绪');
+          renderAll();
+        }, 1200);
+      }
+
+      function requestPrimaryMode() {
+        if (!app.state.backgroundRunning) {
+          showToast('请先启动后台服务');
+          return;
+        }
+        if (app.state.selectedMode === 'primary') return;
+        app.nativeDialogOpen = true;
+        renderNativeDialog();
+      }
+
+      function confirmPrimaryMode() {
+        app.nativeDialogOpen = false;
+        app.state.selectedMode = 'primary';
+        app.state.session = null;
+        app.state.work = null;
+        app.state.display = null;
+        app.state.stopPending = true;
+        app.state.modeReady = false;
+        app.state.stopSeq += 1;
+        showToast('已授权主屏共享，正在等待新会话…');
+        renderAll();
+        clearTimeout(app.stopConfirmTimer);
+        app.stopConfirmTimer = setTimeout(() => {
+          app.state.stopPending = false;
+          app.state.modeReady = true;
+          renderAll();
+        }, 1100);
+      }
+
+      function handleBackGesture() {
+        if (app.nativeDialogOpen) {
+          app.nativeDialogOpen = false;
+          renderNativeDialog();
+          return;
+        }
+        if (app.drawerOpen) {
+          app.drawerOpen = false;
+          renderDrawer();
+          updateRouteIndicators();
+          return;
+        }
+        if (app.route.startsWith('/messages/')) {
+          app.route = '/messages';
+          app.selectedMessageId = null;
+          renderViewport();
+          updateRouteIndicators();
+          return;
+        }
+        if (app.route === '/messages') {
+          app.route = '/';
+          renderViewport();
+          updateRouteIndicators();
+          return;
+        }
+        showToast('已在主页（再滑一次退出 App，后台服务继续运行）');
+      }
+
+      function openMessages() {
+        app.drawerOpen = false;
+        app.route = '/messages';
+        app.selectedMessageId = null;
+        renderAll();
+      }
+
+      function openMessageDetail(id) {
+        const msg = app.messages.find(m => m.id === id);
+        if (!msg) return;
+        msg.read = true;
+        app.selectedMessageId = id;
+        app.route = '/messages/' + id;
+        renderAll();
+      }
+
+      function markAllRead() {
+        app.messages.forEach(m => { m.read = true; });
+        showToast('已将本机全部消息标为已读');
+        renderAll();
+      }
+
+      function cycleTheme() {
+        const order = ['system', 'light', 'dark'];
+        app.themeMode = order[(order.indexOf(app.themeMode) + 1) % order.length];
+        renderAll();
+      }
+
+      function copyText(text, toastMsg) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).catch(() => {});
+        }
+        showToast(toastMsg);
+      }
+
+      // ---------- Render Home / Messages / Detail ----------
+      function renderViewport() {
+        const viewport = document.getElementById('phoneViewport');
+        if (app.route === '/') {
+          viewport.innerHTML = buildHomeHtml();
+          bindHomeEvents();
+        } else if (app.route === '/messages') {
+          viewport.innerHTML = buildMessagesHtml();
+          bindMessagesEvents();
+        } else if (app.route.startsWith('/messages/')) {
+          viewport.innerHTML = buildDetailHtml();
+          bindDetailEvents();
+        }
+      }
+
+      function buildHomeHtml() {
+        const s = app.state;
+        const p = derivePresentation(s);
+        const tc = toneColors(p.tone);
+        const unread = unreadCount();
+        const latestMsg = app.messages[0];
+        const themeLabel = app.themeMode === 'system' ? '自动' : (app.themeMode === 'dark' ? '深色' : '浅色');
+
+        const alerts = [];
+        if (s.backgroundRunning && !s.notificationsControl) {
+          alerts.push({
+            tone: 'red',
+            title: '控制通知权限或频道已关闭',
+            desc: '通知栏停止入口不可见，服务已安全暂停新会话准入。',
+            actionId: 'fixControlNotif',
+            actionText: '去授权通知'
+          });
+        }
+        if (s.backgroundRunning && !s.overlayGranted) {
+          alerts.push({
+            tone: 'amber',
+            title: '悬浮窗权限未授予',
+            desc: '离开本页后将缺少悬浮停止入口（通知栏停止仍可用）。',
+            actionId: 'fixOverlay',
+            actionText: '开启悬浮窗'
+          });
+        }
+        if (s.displayError) {
+          alerts.push({
+            tone: 'red',
+            title: '屏幕命令受阻',
+            desc: s.displayError,
+            actionId: 'openDetailsFromAlert',
+            actionText: '查看详情'
+          });
+        }
+
+        const alertsHtml = alerts.map(a => {
+          const ac = toneColors(a.tone);
+          return `
+            <div class="rounded-2xl p-3.5 border flex items-start justify-between gap-3"
+                 style="background: ${ac.bg}; border-color: ${ac.fg}33;">
+              <div class="min-w-0">
+                <div class="text-xs font-semibold flex items-center gap-1.5" style="color: ${ac.fg};">
+                  <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
+                    <line x1="12" y1="9" x2="12" y2="13"/><circle cx="12" cy="17" r="0.8" fill="currentColor"/>
+                  </svg>
+                  <span>${escapeHtml(a.title)}</span>
+                </div>
+                <p class="text-xs mt-1 leading-relaxed" style="color: var(--app-text-2);">${escapeHtml(a.desc)}</p>
+              </div>
+              <button type="button" data-alert-action="${a.actionId}"
+                      class="shrink-0 px-3 py-1.5 rounded-xl text-xs font-semibold transition-opacity active:opacity-80"
+                      style="background: var(--app-surface); color: ${ac.fg}; border: 1px solid ${ac.fg}44;">
+                ${escapeHtml(a.actionText)}
+              </button>
+            </div>
+          `;
+        }).join('');
+
+        const pills = [
+          { label: '后台', ok: s.backgroundRunning, text: s.backgroundRunning ? '运行' : '未启' },
+          { label: '通知', ok: s.notificationsControl, text: s.notificationsControl ? '就绪' : '关闭' },
+          { label: '悬浮', ok: s.overlayGranted && s.overlayReady, text: s.overlayGranted ? (s.overlayReady ? '就绪' : '待命') : '未授' },
+          { label: '屏幕', ok: s.selectedMode === 'primary' ? !!s.primaryDisplay : true, text: s.selectedMode === 'primary' ? (s.primaryDisplay ? '主屏' : '息屏') : (s.display ? 'ID ' + s.display.id : '待建') }
+        ];
+        const allOk = pills.every(x => x.ok);
+
+        const readinessItemsHtml = pills.map(item => {
+          const c = item.ok ? 'var(--app-green)' : 'var(--app-amber)';
+          return `
+            <span class="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-full"
+                  style="background: var(--app-surface-2); color: var(--app-text-2);">
+              <span class="w-1.5 h-1.5 rounded-full" style="background: ${c};"></span>
+              ${item.label}·${item.text}
+            </span>
+          `;
+        }).join('');
+
+        const readinessDetailHtml = app.readinessExpanded ? `
+          <div class="mt-3 pt-3 border-t grid grid-cols-2 gap-2 text-xs" style="border-color: var(--app-border);">
+            <div class="rounded-xl p-2.5" style="background: var(--app-surface-2);">
+              <div class="font-medium" style="color: var(--app-text);">控制通知频道</div>
+              <div class="text-[11px] mt-0.5" style="color: var(--app-text-3);">
+                ${s.notificationsControl ? '已开启 · 通知栏停止可达' : '未开启 · 无法展示停止入口'}
+              </div>
+              <button type="button" id="openControlNotifBtn" class="mt-2 text-[11px] font-semibold" style="color: var(--app-blue);">
+                通知设置 →
+              </button>
+            </div>
+            <div class="rounded-xl p-2.5" style="background: var(--app-surface-2);">
+              <div class="font-medium" style="color: var(--app-text);">主屏悬浮入口</div>
+              <div class="text-[11px] mt-0.5" style="color: var(--app-text-3);">
+                ${s.overlayGranted ? '已授权 · 打开本页时自动隐身' : '未授权 · 仅靠通知栏停止'}
+              </div>
+              <button type="button" id="openOverlaySettingsBtn" class="mt-2 text-[11px] font-semibold" style="color: var(--app-blue);">
+                悬浮窗设置 →
+              </button>
+            </div>
+            <div class="rounded-xl p-2.5 col-span-2 flex items-center justify-between gap-2" style="background: var(--app-surface-2);">
+              <div>
+                <div class="font-medium" style="color: var(--app-text);">Agent 消息通知频道</div>
+                <div class="text-[11px]" style="color: var(--app-text-3);">
+                  ${s.notificationsMessages ? '已开启 · 新消息将弹出系统提醒' : '已关闭 · 仍保存在本机消息中心'}
+                </div>
+              </div>
+              <button type="button" id="openMsgNotifBtn" class="shrink-0 text-[11px] font-semibold" style="color: var(--app-blue);">
+                频道设置 →
+              </button>
+            </div>
+          </div>
+        ` : '';
+
+        const isVirtual = s.selectedMode === 'virtual';
+        const isPrimary = s.selectedMode === 'primary';
+
+        return `
+          <!-- App Top Bar -->
+          <div class="shrink-0 px-4 pt-1 pb-2.5 flex items-center justify-between gap-2 border-b"
+               style="background: var(--app-bg); border-color: var(--app-border);">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <div class="w-8 h-8 rounded-xl flex items-center justify-center shrink-0"
+                   style="background: var(--app-blue-soft); color: var(--app-blue);">
+                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="6" y="2" width="12" height="20" rx="2.5"/>
+                  <line x1="10" y1="18" x2="14" y2="18"/>
+                </svg>
+              </div>
+              <div class="min-w-0">
+                <div class="text-sm font-semibold tracking-tight truncate">Mobile Use 控制</div>
+                <div class="text-[11px] font-mono" style="color: var(--app-text-3);">v0.42.0 · 契约 37</div>
+              </div>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium"
+                    style="background: ${tc.bg}; color: ${tc.fg};">
+                <span class="w-1.5 h-1.5 rounded-full" style="background: ${tc.fg};"></span>
+                ${escapeHtml(p.connBadge)}
+              </span>
+              <button type="button" id="cycleThemeBtn"
+                      title="切换界面主题（跟随系统 / 浅色 / 深色）"
+                      class="inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-medium border transition-colors"
+                      style="background: var(--app-surface); border-color: var(--app-border); color: var(--app-text-2);">
+                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <circle cx="12" cy="12" r="4"/>
+                  <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+                </svg>
+                <span>${themeLabel}</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Scrollable Content -->
+          <div class="app-scroll flex-1 overflow-y-auto px-4 py-3.5 space-y-3">
+            ${alertsHtml}
+
+            <!-- Hero Status Card -->
+            <section class="rounded-[20px] p-4 border"
+                     style="background: var(--app-surface); border-color: var(--app-border); box-shadow: var(--app-shadow);">
+              <div class="flex items-center justify-between gap-2 mb-3">
+                <div class="flex items-center gap-2">
+                  <div class="relative w-3 h-3 flex items-center justify-center">
+                    ${p.pulse ? `<span class="pulse-ring absolute inset-0 rounded-full" style="background: ${tc.fg};"></span>` : ''}
+                    <span class="relative w-2.5 h-2.5 rounded-full" style="background: ${tc.fg};"></span>
+                  </div>
+                  <span class="text-xs font-semibold px-2 py-0.5 rounded-full"
+                        style="background: ${isPrimary ? 'var(--app-amber-soft)' : 'var(--app-surface-2)'}; color: ${isPrimary ? 'var(--app-amber)' : 'var(--app-text-2)'};">
+                    ${isPrimary ? '主屏共享' : '虚拟屏'}
+                  </span>
+                </div>
+                <span class="text-[11px] tabular-nums" style="color: var(--app-text-3);">
+                  ${s.backgroundRunning ? (s.fresh ? (s.ageSec + ' 秒前同步') : '同步失鲜（>6s）') : '未连接服务'}
+                </span>
+              </div>
+
+              <div class="text-[22px] leading-snug font-bold tracking-tight" style="color: var(--app-text);">
+                ${escapeHtml(p.primaryText)}
+              </div>
+              <p class="text-xs leading-relaxed mt-1.5" style="color: var(--app-text-2);">
+                ${escapeHtml(p.subline)}
+              </p>
+
+              ${(s.cleanupUnconfirmed || (!s.session && s.lastEndedSessionSummary)) ? `
+                <button type="button" id="heroHistoryHint"
+                        class="mt-3 w-full text-left px-3 py-2 rounded-xl text-[11px] flex items-center justify-between gap-2 border"
+                        style="background: var(--app-surface-2); border-color: var(--app-border); color: var(--app-text-2);">
+                  <span class="truncate">${s.cleanupUnconfirmed ? '提示：仍有退休资源待核验 · 不影响新会话' : escapeHtml(s.lastEndedSessionSummary)}</span>
+                  <span class="shrink-0 font-medium" style="color: var(--app-blue);">详情</span>
+                </button>
+              ` : ''}
+            </section>
+
+            <!-- Mode Selector -->
+            <section class="rounded-[20px] p-3.5 border"
+                     style="background: var(--app-surface); border-color: var(--app-border); box-shadow: var(--app-shadow);">
+              <div class="flex items-center justify-between mb-2.5 px-0.5">
+                <span class="text-xs font-semibold" style="color: var(--app-text-2);">操作屏幕</span>
+                <span class="text-[11px]" style="color: var(--app-text-3);">
+                  ${s.modeReady ? '可即时切换' : '停止同步后恢复切换'}
+                </span>
+              </div>
+              <div class="grid grid-cols-2 gap-2.5">
+                <button type="button" id="selectVirtualBtn"
+                        class="text-left rounded-2xl p-3 border transition-all active:scale-[0.98]"
+                        style="background: ${isVirtual ? 'var(--app-blue-soft)' : 'var(--app-surface-2)'};
+                               border-color: ${isVirtual ? 'var(--app-blue)' : 'var(--app-border)'};">
+                  <div class="flex items-center justify-between">
+                    <span class="text-xs font-semibold" style="color: ${isVirtual ? 'var(--app-blue)' : 'var(--app-text)'};">虚拟屏</span>
+                    ${isVirtual ? `<span class="w-2 h-2 rounded-full" style="background: var(--app-blue);"></span>` : ''}
+                  </div>
+                  <div class="text-[11px] mt-1 leading-snug" style="color: var(--app-text-2);">
+                    独立后台运行，不打扰主屏
+                  </div>
+                </button>
+
+                <button type="button" id="selectPrimaryBtn"
+                        class="text-left rounded-2xl p-3 border transition-all active:scale-[0.98]"
+                        style="background: ${isPrimary ? 'var(--app-amber-soft)' : 'var(--app-surface-2)'};
+                               border-color: ${isPrimary ? 'var(--app-amber)' : 'var(--app-border)'};">
+                  <div class="flex items-center justify-between">
+                    <span class="text-xs font-semibold" style="color: ${isPrimary ? 'var(--app-amber)' : 'var(--app-text)'};">主屏共享</span>
+                    ${isPrimary ? `<span class="w-2 h-2 rounded-full" style="background: var(--app-amber);"></span>` : ''}
+                  </div>
+                  <div class="text-[11px] mt-1 leading-snug" style="color: var(--app-text-2);">
+                    共享当前屏幕，需每次确认
+                  </div>
+                </button>
+              </div>
+            </section>
+
+            <!-- Compact Readiness Bar (Exception-first) -->
+            <section class="rounded-[20px] p-3.5 border"
+                     style="background: var(--app-surface); border-color: var(--app-border); box-shadow: var(--app-shadow);">
+              <button type="button" id="toggleReadinessBtn"
+                      class="w-full flex items-center justify-between gap-2 text-left">
+                <div class="flex items-center gap-2 min-w-0">
+                  <span class="text-xs font-semibold shrink-0" style="color: var(--app-text-2);">系统就绪</span>
+                  <span class="text-[11px] font-medium" style="color: ${allOk ? 'var(--app-green)' : 'var(--app-amber)'};">
+                    ${allOk ? '全部就绪' : '存在异常项'}
+                  </span>
+                </div>
+                <svg class="w-4 h-4 shrink-0 transition-transform ${app.readinessExpanded ? 'rotate-180' : ''}"
+                     style="color: var(--app-text-3);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <polyline points="6 9 12 15 18 9"/>
+                </svg>
+              </button>
+              <div class="flex flex-wrap gap-1.5 mt-2.5">
+                ${readinessItemsHtml}
+              </div>
+              ${readinessDetailHtml}
+            </section>
+
+            <!-- Agent Messages Entry -->
+            <button type="button" id="openMessagesBtn"
+                    class="w-full text-left rounded-[20px] p-3.5 border transition-transform active:scale-[0.99]"
+                    style="background: var(--app-surface); border-color: var(--app-border); box-shadow: var(--app-shadow);">
+              <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2">
+                  <svg class="w-4 h-4" style="color: var(--app-blue);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+                  </svg>
+                  <span class="text-sm font-semibold">Agent 消息</span>
+                  ${unread > 0 ? `
+                    <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold tabular-nums"
+                          style="background: var(--app-blue); color: #FFFFFF;">
+                      未读 ${unread}
+                    </span>
+                  ` : `
+                    <span class="text-[11px]" style="color: var(--app-text-3);">共 ${app.messages.length} 条</span>
+                  `}
+                </div>
+                <svg class="w-4 h-4" style="color: var(--app-text-3);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <polyline points="9 18 15 12 9 6"/>
+                </svg>
+              </div>
+              <div class="mt-2 text-xs leading-relaxed line-clamp-2" style="color: var(--app-text-2);">
+                ${latestMsg ? escapeHtml(oneLineSnippet(latestMsg.text, 64)) : '暂无 Agent 消息；Agent 发来的通知会保存在本机。'}
+              </div>
+              ${!s.notificationsMessages ? `
+                <div class="mt-2 text-[11px] font-medium" style="color: var(--app-amber);">
+                  消息通知频道已关闭（不影响本机接收与查看）
+                </div>
+              ` : ''}
+            </button>
+
+            <!-- Runtime Details Drawer Trigger -->
+            <button type="button" id="openDrawerBtn"
+                    class="w-full text-left rounded-[20px] px-4 py-3 border flex items-center justify-between gap-2 transition-transform active:scale-[0.99]"
+                    style="background: var(--app-surface); border-color: var(--app-border); box-shadow: var(--app-shadow);">
+              <div>
+                <div class="text-xs font-semibold">运行详情与屏幕参数</div>
+                <div class="text-[11px] font-mono mt-0.5" style="color: var(--app-text-3);">
+                  ${s.display ? ('VD ID ' + s.display.id + ' · ' + s.display.width + '×' + s.display.height + ' · ' + s.display.dpi + 'dpi')
+                    : (isPrimary && s.primaryDisplay ? ('主屏 ID 0 · ' + s.primaryDisplay.width + '×' + s.primaryDisplay.height) : '虚拟屏未创建 · 查看连接与清理明细')}
+                </div>
+              </div>
+              <svg class="w-4 h-4 shrink-0" style="color: var(--app-text-3);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="6 15 12 9 18 15"/>
+              </svg>
+            </button>
+          </div>
+
+          <!-- Sticky Bottom STOP Dock -->
+          <div class="shrink-0 px-4 pt-2.5 pb-3 border-t backdrop-blur-md"
+               style="background: var(--app-dock-bg); border-color: var(--app-border);">
+            ${!s.backgroundRunning ? `
+              <button type="button" id="dockActionBtn"
+                      class="w-full h-12 rounded-2xl text-sm font-semibold text-white flex items-center justify-center gap-2 transition-transform active:scale-[0.98]"
+                      style="background: var(--app-blue);">
+                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
+                  <polygon points="6 4 20 12 6 20 6 4"/>
+                </svg>
+                启动后台服务
+              </button>
+            ` : s.stopPending ? `
+              <button type="button" disabled
+                      class="w-full h-12 rounded-2xl text-sm font-semibold flex items-center justify-center gap-2 opacity-80 cursor-not-allowed"
+                      style="background: var(--app-red-soft); color: var(--app-red); border: 1px solid var(--app-red);">
+                <svg class="w-4 h-4 animate-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4">
+                  <path d="M21 12a9 9 0 1 1-6.219-8.56"/>
+                </svg>
+                正在停止，等待服务同步…
+              </button>
+            ` : `
+              <button type="button" id="dockActionBtn"
+                      class="w-full h-12 rounded-2xl text-sm font-semibold text-white flex items-center justify-center gap-2 shadow-sm transition-transform active:scale-[0.98]"
+                      style="background: var(--app-red);">
+                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
+                  <rect x="5" y="5" width="14" height="14" rx="2.5"/>
+                </svg>
+                停止操作
+              </button>
+            `}
+          </div>
+        `;
+      }
+
+      function buildMessagesHtml() {
+        const unread = unreadCount();
+        const filtered = app.messageFilter === 'unread'
+          ? app.messages.filter(m => !m.read)
+          : app.messages;
+
+        const listHtml = filtered.length === 0 ? `
+          <div class="py-16 px-6 text-center">
+            <div class="w-12 h-12 rounded-2xl mx-auto flex items-center justify-center mb-3"
+                 style="background: var(--app-surface-2); color: var(--app-text-3);">
+              <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+              </svg>
+            </div>
+            <div class="text-sm font-semibold">${app.messageFilter === 'unread' ? '没有未读消息' : '暂无 Agent 消息'}</div>
+            <p class="text-xs mt-1" style="color: var(--app-text-3);">Agent 通过 notify 发来的消息会保存在本机</p>
+          </div>
+        ` : filtered.map(m => `
+          <button type="button" data-msg-id="${m.id}"
+                  class="w-full text-left rounded-2xl p-3.5 border transition-transform active:scale-[0.99]"
+                  style="background: var(--app-surface); border-color: ${!m.read ? 'var(--app-blue)44' : 'var(--app-border)'}; box-shadow: var(--app-shadow);">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2">
+                ${!m.read
+                  ? `<span class="w-2 h-2 rounded-full" style="background: var(--app-blue);"></span>`
+                  : `<span class="w-2 h-2 rounded-full opacity-25" style="background: var(--app-text-3);"></span>`}
+                <span class="text-[11px] font-mono" style="color: var(--app-text-3);">${escapeHtml(m.id)}</span>
+                <span class="text-[11px]" style="color: var(--app-text-3);">${m.read ? '已读' : '未读'}</span>
+              </div>
+              <span class="text-[11px] tabular-nums" style="color: var(--app-text-3);">${escapeHtml(m.createdAt.slice(11, 16))}</span>
+            </div>
+            <div class="mt-1.5 text-[13px] leading-relaxed ${!m.read ? 'font-semibold' : ''}"
+                 style="color: ${!m.read ? 'var(--app-text)' : 'var(--app-text-2)'};">
+              ${escapeHtml(oneLineSnippet(m.text, 82))}
+            </div>
+          </button>
+        `).join('');
+
+        return `
+          <div class="page-enter flex flex-col h-full">
+            <div class="shrink-0 px-3 py-2.5 flex items-center justify-between gap-2 border-b"
+                 style="background: var(--app-bg); border-color: var(--app-border);">
+              <div class="flex items-center gap-1.5">
+                <button type="button" id="msgBackBtn"
+                        class="w-9 h-9 rounded-xl flex items-center justify-center hover:opacity-80"
+                        style="color: var(--app-text);">
+                  <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <polyline points="15 18 9 12 15 6"/>
+                  </svg>
+                </button>
+                <span class="text-base font-semibold">Agent 消息</span>
+              </div>
+              <button type="button" id="markAllReadBtn" ${unread === 0 ? 'disabled' : ''}
+                      class="px-3 py-1.5 rounded-xl text-xs font-semibold transition-opacity ${unread === 0 ? 'opacity-40 cursor-not-allowed' : ''}"
+                      style="background: var(--app-surface); color: var(--app-blue); border: 1px solid var(--app-border);">
+                全部已读
+              </button>
+            </div>
+
+            <div class="px-4 pt-3 pb-2 flex items-center gap-2">
+              <div class="inline-flex p-0.5 rounded-xl border" style="background: var(--app-surface-2); border-color: var(--app-border);">
+                <button type="button" data-filter="all"
+                        class="px-3 py-1 rounded-lg text-xs font-medium transition-colors"
+                        style="background: ${app.messageFilter === 'all' ? 'var(--app-surface)' : 'transparent'}; color: ${app.messageFilter === 'all' ? 'var(--app-text)' : 'var(--app-text-2)'};">
+                  全部（${app.messages.length}）
+                </button>
+                <button type="button" data-filter="unread"
+                        class="px-3 py-1 rounded-lg text-xs font-medium transition-colors"
+                        style="background: ${app.messageFilter === 'unread' ? 'var(--app-surface)' : 'transparent'}; color: ${app.messageFilter === 'unread' ? 'var(--app-text)' : 'var(--app-text-2)'};">
+                  未读（${unread}）
+                </button>
+              </div>
+            </div>
+
+            ${!app.state.notificationsMessages ? `
+              <div class="mx-4 mb-2 rounded-xl px-3 py-2 text-[11px] flex items-center justify-between gap-2 border"
+                   style="background: var(--app-amber-soft); border-color: var(--app-amber)44; color: var(--app-amber);">
+                <span>“Agent 消息”系统通知频道已关闭</span>
+                <button type="button" id="enableMsgChannelInListBtn" class="font-semibold underline shrink-0">去开启</button>
+              </div>
+            ` : ''}
+
+            <div class="app-scroll flex-1 overflow-y-auto px-4 py-2 space-y-2.5">
+              ${listHtml}
+            </div>
+
+            <div class="shrink-0 px-4 py-2.5 text-[11px] text-center border-t"
+                 style="color: var(--app-text-3); border-color: var(--app-border);">
+              消息正文与已读状态仅保存在本机，不会同步给服务或日志
+            </div>
+          </div>
+        `;
+      }
+
+      function buildDetailHtml() {
+        const m = app.messages.find(x => x.id === app.selectedMessageId);
+        if (!m) {
+          return `
+            <div class="p-6 text-center">
+              <p class="text-sm">消息已不存在</p>
+              <button type="button" id="detailBackBtn" class="mt-3 text-xs font-semibold" style="color: var(--app-blue);">返回消息列表</button>
+            </div>
+          `;
+        }
+        return `
+          <div class="page-enter flex flex-col h-full">
+            <div class="shrink-0 px-3 py-2.5 flex items-center justify-between gap-2 border-b"
+                 style="background: var(--app-bg); border-color: var(--app-border);">
+              <div class="flex items-center gap-1.5">
+                <button type="button" id="detailBackBtn"
+                        class="w-9 h-9 rounded-xl flex items-center justify-center"
+                        style="color: var(--app-text);">
+                  <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <polyline points="15 18 9 12 15 6"/>
+                  </svg>
+                </button>
+                <span class="text-base font-semibold">消息详情</span>
+              </div>
+              <button type="button" id="copyMessageBtn"
+                      class="px-3 py-1.5 rounded-xl text-xs font-semibold border"
+                      style="background: var(--app-surface); border-color: var(--app-border); color: var(--app-blue);">
+                复制全文
+              </button>
+            </div>
+
+            <div class="app-scroll flex-1 overflow-y-auto p-4 space-y-3">
+              <div class="rounded-2xl p-3.5 border text-xs space-y-1.5"
+                   style="background: var(--app-surface-2); border-color: var(--app-border); color: var(--app-text-2);">
+                <div class="flex justify-between"><span>消息 ID</span><span class="font-mono">${escapeHtml(m.id)} (seq ${m.seq})</span></div>
+                <div class="flex justify-between"><span>创建时间</span><span class="tabular-nums">${escapeHtml(m.createdAt)}</span></div>
+                <div class="flex justify-between"><span>本机收到</span><span class="tabular-nums">${escapeHtml(m.receivedAt)}</span></div>
+              </div>
+
+              <div class="rounded-[20px] p-4 border text-sm leading-relaxed whitespace-pre-wrap select-text"
+                   style="background: var(--app-surface); border-color: var(--app-border); color: var(--app-text); box-shadow: var(--app-shadow);">${escapeHtml(m.text)}</div>
+            </div>
+          </div>
+        `;
+      }
+
+      // ---------- Drawer / Native Dialog / Fallback ----------
+      function renderDrawer() {
+        const mount = document.getElementById('drawerMount');
+        if (!app.drawerOpen) {
+          mount.classList.add('hidden');
+          mount.innerHTML = '';
+          return;
+        }
+        const s = app.state;
+        const disp = s.selectedMode === 'primary' ? s.primaryDisplay : s.display;
+        const cleanup = s.cleanup;
+        const cleanupMap = { complete: '已确认', confirmed: '已确认', pending: '进行中', unconfirmed: '未确认', not_applicable: '不适用' };
+
+        mount.classList.remove('hidden');
+        mount.innerHTML = `
+          <div id="drawerScrim" class="absolute inset-0 bg-black/45 transition-opacity"></div>
+          <div class="sheet-enter absolute inset-x-0 bottom-0 max-h-[82%] rounded-t-[24px] flex flex-col border-t"
+               style="background: var(--app-surface); border-color: var(--app-border); box-shadow: var(--app-sheet-shadow);">
+            <div class="shrink-0 pt-2.5 pb-3 px-4 border-b" style="border-color: var(--app-border);">
+              <div class="w-9 h-1 rounded-full mx-auto mb-2.5 opacity-30" style="background: var(--app-text-3);"></div>
+              <div class="flex items-center justify-between">
+                <span class="text-sm font-semibold">运行详情</span>
+                <div class="flex items-center gap-2">
+                  <button type="button" id="copySummaryBtn"
+                          class="px-2.5 py-1 rounded-lg text-xs font-medium border"
+                          style="background: var(--app-surface-2); border-color: var(--app-border); color: var(--app-blue);">
+                    复制摘要
+                  </button>
+                  <button type="button" id="closeDrawerBtn"
+                          class="px-2.5 py-1 rounded-lg text-xs font-medium"
+                          style="background: var(--app-surface-2); color: var(--app-text-2);">
+                    关闭
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div class="app-scroll flex-1 overflow-y-auto p-4 space-y-3 text-xs">
+              ${drawerGroup('连接与版本', [
+                ['连接状态', s.backgroundRunning ? (s.fresh ? '已连接（' + s.ageSec + ' 秒前）' : '已中断（失鲜）') : '后台未启动'],
+                ['共同契约', '37 · App v0.42.0'],
+                ['停止同步', s.stopPending ? ('待同步 · seq ' + s.stopSeq) : '已同步 · seq ' + s.stopSeq]
+              ])}
+
+              ${drawerGroup('会话与当前工作', [
+                ['可用性', s.fresh ? (s.availability || '未知') : '未知'],
+                ['当前会话', s.session ? (s.session.agent + ' · ' + s.session.origin + ' · ' + s.session.state) : '无'],
+                ['设备操作', s.work ? (s.work.kind + (s.work.appKind ? '.' + s.work.appKind : '') + ' · ' + s.work.phaseLabel) : '无'],
+                ['历史摘要', s.lastEndedSessionSummary || '—']
+              ])}
+
+              ${drawerGroup('屏幕描述', [
+                ['所选模式', s.selectedMode === 'primary' ? '主屏共享' : '虚拟屏'],
+                ['显示参数', disp ? ('ID ' + disp.id + ' · ' + disp.width + '×' + disp.height + ' · ' + disp.dpi + 'dpi') : '未创建 / 不可用'],
+                ['代次 (gen)', disp ? disp.generation : '—']
+              ])}
+
+              ${drawerGroup('资源清理与本机能力', [
+                ['清理总态', cleanup ? (cleanupMap[cleanup.state] || cleanup.state) : '不适用'],
+                ['分项核验', cleanup ? ('执行链:' + (cleanupMap[cleanup.execution] || '-') + ' · 任务:' + (cleanupMap[cleanup.tasks] || '-') + ' · 最近任务:' + (cleanupMap[cleanup.recents] || '-') + ' · 显示:' + (cleanupMap[cleanup.display] || '-')) : '无待清理记录'],
+                ['控制通知', s.notificationsControl ? '可用' : '不可用'],
+                ['悬浮入口', s.overlayGranted ? (s.overlayReady ? '就绪（当前界面隐身）' : '准备中') : '未授权']
+              ])}
+
+              <div class="text-[11px] text-center pt-1" style="color: var(--app-text-3);">
+                不包含消息正文、节点树、输入正文或 control_token
+              </div>
+            </div>
+          </div>
+        `;
+
+        document.getElementById('drawerScrim').onclick = () => { app.drawerOpen = false; renderDrawer(); updateRouteIndicators(); };
+        document.getElementById('closeDrawerBtn').onclick = () => { app.drawerOpen = false; renderDrawer(); updateRouteIndicators(); };
+        document.getElementById('copySummaryBtn').onclick = () => {
+          const p = derivePresentation(s);
+          const summary = [
+            '状态: ' + p.primaryText,
+            '模式: ' + (s.selectedMode === 'primary' ? '主屏共享' : '虚拟屏'),
+            '停止序列: ' + s.stopSeq + (s.stopPending ? ' (pending)' : ''),
+            '契约: 37 / App v0.42.0'
+          ].join('\n');
+          copyText(summary, '已复制运行摘要（不含敏感正文）');
+        };
+      }
+
+      function drawerGroup(title, rows) {
+        return `
+          <div class="rounded-2xl p-3 border space-y-2" style="background: var(--app-surface-2); border-color: var(--app-border);">
+            <div class="font-semibold text-[11px] uppercase tracking-wider" style="color: var(--app-text-3);">${escapeHtml(title)}</div>
+            ${rows.map(([k, v]) => `
+              <div class="flex items-start justify-between gap-3">
+                <span class="shrink-0" style="color: var(--app-text-2);">${escapeHtml(k)}</span>
+                <span class="text-right font-mono break-all" style="color: var(--app-text);">${escapeHtml(v)}</span>
+              </div>
+            `).join('')}
+          </div>
+        `;
+      }
+
+      function renderNativeDialog() {
+        const mount = document.getElementById('nativeDialogMount');
+        if (!app.nativeDialogOpen) {
+          mount.classList.add('hidden');
+          mount.innerHTML = '';
+          return;
+        }
+        mount.classList.remove('hidden');
+        mount.innerHTML = `
+          <div class="absolute inset-0 bg-black/55 flex items-center justify-center p-5">
+            <div class="w-full rounded-[24px] p-5 border shadow-2xl"
+                 style="background: var(--app-dialog-bg); border-color: var(--app-border-strong); color: var(--app-text);">
+              <div class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-medium mb-2.5"
+                   style="background: var(--app-amber-soft); color: var(--app-amber);">
+                Android 原生确认框 · 授权边界
+              </div>
+              <h3 class="text-base font-bold leading-snug">共享本机主屏给 Agent？</h3>
+              <p class="text-xs leading-relaxed mt-2.5" style="color: var(--app-text-2);">
+                Agent 将能够观察本机主屏显示的内容，并点击、输入或操作你正在使用的应用。你和 Agent 共用同一块屏幕，操作会影响当前应用。
+              </p>
+              <p class="text-xs leading-relaxed mt-2" style="color: var(--app-text-2);">
+                确认后会先停止当前会话，再等待新的主屏会话。你可随时停止操作；后台重启后会恢复为虚拟屏。
+              </p>
+              <div class="mt-5 flex items-center justify-end gap-2">
+                <button type="button" id="cancelPrimaryBtn"
+                        class="px-4 py-2 rounded-xl text-xs font-semibold"
+                        style="color: var(--app-text-2); background: var(--app-surface-2);">
+                  取消
+                </button>
+                <button type="button" id="confirmPrimaryBtn"
+                        class="px-4 py-2 rounded-xl text-xs font-semibold text-white"
+                        style="background: var(--app-amber);">
+                  使用主屏（共享）
+                </button>
+              </div>
+            </div>
+          </div>
+        `;
+        document.getElementById('cancelPrimaryBtn').onclick = () => {
+          app.nativeDialogOpen = false;
+          renderNativeDialog();
+        };
+        document.getElementById('confirmPrimaryBtn').onclick = confirmPrimaryMode;
+      }
+
+      function renderNativeFallback() {
+        const mount = document.getElementById('nativeFallbackMount');
+        if (!app.nativeFallback) {
+          mount.classList.add('hidden');
+          mount.innerHTML = '';
+          return;
+        }
+        const isCrash = app.nativeFallback === 'crash';
+        const p = derivePresentation(app.state);
+        mount.classList.remove('hidden');
+        mount.innerHTML = `
+          <div class="w-full h-full flex flex-col justify-between p-5" style="background: var(--app-bg); color: var(--app-text);">
+            <div class="pt-6 space-y-3">
+              <div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium"
+                   style="background: ${isCrash ? 'var(--app-red-soft)' : 'var(--app-surface-2)'}; color: ${isCrash ? 'var(--app-red)' : 'var(--app-text-2)'};">
+                ${isCrash ? 'WebView 渲染进程已退出 · 原生安全接管' : 'WebView 正在初始化 · 原生安全遮罩（0ms STOP）'}
+              </div>
+              <div class="text-xl font-bold">${escapeHtml(p.primaryText)}</div>
+              <p class="text-xs leading-relaxed" style="color: var(--app-text-2);">
+                ${isCrash
+                  ? '控制服务与停止通道未受影响。你可以直接点击下方原生按钮立即停止，或尝试重新加载控制界面。'
+                  : '在 WebView 首帧就绪前，原生层直接展示当前控制状态与立即可用的停止按钮。'}
+              </p>
+            </div>
+            <div class="space-y-2.5">
+              ${app.state.backgroundRunning ? (app.state.stopPending ? `
+                <button type="button" disabled
+                        class="w-full h-12 rounded-2xl text-sm font-semibold opacity-80 cursor-not-allowed"
+                        style="background: var(--app-red-soft); color: var(--app-red); border: 1px solid var(--app-red);">
+                  正在停止，等待服务同步…
+                </button>
+              ` : `
+                <button type="button" id="fallbackStopBtn"
+                        class="w-full h-12 rounded-2xl text-sm font-semibold text-white"
+                        style="background: var(--app-red);">
+                  原生立即停止操作
+                </button>
+              `) : ''}
+              <button type="button" id="fallbackRestoreBtn"
+                      class="w-full h-11 rounded-2xl text-xs font-semibold border"
+                      style="background: var(--app-surface); border-color: var(--app-border); color: var(--app-text);">
+                ${isCrash ? '重新加载 WebView 界面' : '模拟首帧 pageReady() 完成（撤去遮罩）'}
+              </button>
+            </div>
+          </div>
+        `;
+        const stopBtn = document.getElementById('fallbackStopBtn');
+        if (stopBtn) stopBtn.onclick = triggerStop;
+        document.getElementById('fallbackRestoreBtn').onclick = () => {
+          app.nativeFallback = null;
+          renderNativeFallback();
+        };
+      }
+
+      // ---------- Floating Overlay Preview (Option B) ----------
+      function renderOverlayPreview() {
+        const mount = document.getElementById('overlayPreviewMount');
+        mount.setAttribute('data-theme', resolvedTheme());
+
+        const s = app.state;
+        const p = derivePresentation(s);
+        const tc = toneColors(p.tone);
+        const unread = unreadCount();
+        const modeChar = s.selectedMode === 'primary' ? '主' : '虚';
+
+        mount.innerHTML = `
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <!-- Ball & Edge Handle -->
+            <div class="rounded-xl p-3 border flex items-center justify-around gap-3"
+                 style="background: var(--app-bg); border-color: var(--app-border);">
+              <div class="flex flex-col items-center gap-1.5">
+                <div class="relative w-12 h-12 rounded-full flex flex-col items-center justify-center border-2 shadow-md"
+                     style="background: var(--app-surface); border-color: ${tc.fg}; color: var(--app-text);">
+                  <span class="text-[11px] font-bold leading-none">${modeChar}</span>
+                  <span class="text-[10px] leading-tight mt-0.5" style="color: ${tc.fg};">${p.compactStatus}</span>
+                  ${unread > 0 ? `
+                    <span class="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold text-white flex items-center justify-center"
+                          style="background: var(--app-red);">
+                      ${unread > 99 ? '99+' : unread}
+                    </span>
+                  ` : ''}
+                </div>
+                <span class="text-[11px]" style="color: var(--app-text-3);">悬浮球 48dp</span>
+              </div>
+
+              <div class="flex flex-col items-center gap-1.5">
+                <div class="relative w-10 h-12 rounded-l-full flex flex-col items-center justify-center border shadow-md pl-1"
+                     style="background: var(--app-surface); border-color: ${tc.fg}; color: var(--app-text);">
+                  <span class="text-[10px] font-bold leading-none">‹ ${modeChar}</span>
+                  <span class="text-[9px] leading-tight mt-0.5" style="color: ${tc.fg};">${p.compactStatus}</span>
+                  ${unread > 0 ? `
+                    <span class="absolute -top-1 left-0 w-2.5 h-2.5 rounded-full" style="background: var(--app-red);"></span>
+                  ` : ''}
+                </div>
+                <span class="text-[11px]" style="color: var(--app-text-3);">贴边把手 40dp</span>
+              </div>
+            </div>
+
+            <!-- Bar Form -->
+            <div class="rounded-xl p-3 border flex flex-col justify-between gap-2"
+                 style="background: var(--app-bg); border-color: var(--app-border);">
+              <div class="rounded-2xl p-2.5 border shadow-md"
+                   style="background: var(--app-surface); border-color: var(--app-border); color: var(--app-text);">
+                <div class="flex items-center justify-between gap-2">
+                  <div class="flex items-center gap-1.5 min-w-0">
+                    <span class="w-2 h-2 rounded-full shrink-0" style="background: ${tc.fg};"></span>
+                    <span class="text-xs font-semibold truncate">${escapeHtml(p.primaryText)}</span>
+                  </div>
+                  ${unread > 0 ? `
+                    <span class="px-1.5 py-0.5 rounded-full text-[10px] font-semibold shrink-0"
+                          style="background: var(--app-blue-soft); color: var(--app-blue);">
+                      ${unread}
+                    </span>
+                  ` : ''}
+                </div>
+                <div class="text-[11px] truncate mt-0.5" style="color: var(--app-text-2);">
+                  ${escapeHtml(p.overlayProgress)}
+                </div>
+                <div class="grid grid-cols-3 gap-1.5 mt-2">
+                  <button type="button" data-overlay-stop
+                          class="h-8 rounded-xl text-[11px] font-semibold"
+                          style="background: var(--app-red-soft); color: var(--app-red);">
+                    ${s.stopPending ? '停止中' : '停止操作'}
+                  </button>
+                  <button type="button" class="h-8 rounded-xl text-[11px] font-medium"
+                          style="background: var(--app-surface-2); color: var(--app-text-2);">
+                    缩为球
+                  </button>
+                  <button type="button" class="h-8 rounded-xl text-[11px] font-medium"
+                          style="background: var(--app-surface-2); color: var(--app-text-2);">
+                    贴边
+                  </button>
+                </div>
+              </div>
+              <span class="text-[11px] text-center" style="color: var(--app-text-3);">状态条（点击标题展开为窗）</span>
+            </div>
+
+            <!-- Expanded Window Form -->
+            <div class="sm:col-span-2 rounded-xl p-3 border"
+                 style="background: var(--app-bg); border-color: var(--app-border);">
+              <div class="max-w-[300px] mx-auto rounded-2xl p-3 border shadow-md space-y-2"
+                   style="background: var(--app-surface); border-color: var(--app-border); color: var(--app-text);">
+                <div class="flex items-center justify-between gap-2">
+                  <div class="flex items-center gap-1.5 min-w-0">
+                    <span class="w-2 h-2 rounded-full shrink-0" style="background: ${tc.fg};"></span>
+                    <span class="text-xs font-semibold truncate">${escapeHtml(p.primaryText)}</span>
+                  </div>
+                  <span class="text-[10px] px-1.5 py-0.5 rounded" style="background: var(--app-surface-2); color: var(--app-text-3);">展开窗</span>
+                </div>
+                <div class="rounded-xl p-2 text-[11px] space-y-0.5 font-mono" style="background: var(--app-surface-2); color: var(--app-text-2);">
+                  <div>停止同步：${s.stopPending ? '待同步' : '已同步'}</div>
+                  <div>连接：${s.fresh ? ('已连接 · ' + s.ageSec + 's 前') : '中断/未启动'}</div>
+                  <div>所选模式：${s.selectedMode === 'primary' ? '主屏共享' : '虚拟屏'}</div>
+                </div>
+                <div class="grid grid-cols-3 gap-1.5">
+                  <button type="button" data-overlay-stop
+                          class="h-8 rounded-xl text-[11px] font-semibold"
+                          style="background: var(--app-red-soft); color: var(--app-red);">
+                    停止操作
+                  </button>
+                  <button type="button" id="overlayOpenMessagesBtn"
+                          class="h-8 rounded-xl text-[11px] font-medium"
+                          style="background: var(--app-surface-2); color: var(--app-blue);">
+                    消息(${unread})
+                  </button>
+                  <button type="button" id="overlayOpenHomeBtn"
+                          class="h-8 rounded-xl text-[11px] font-medium"
+                          style="background: var(--app-surface-2); color: var(--app-text);">
+                    打开 App
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
+
+        mount.querySelectorAll('[data-overlay-stop]').forEach(btn => {
+          btn.onclick = triggerStop;
+        });
+        const msgBtn = document.getElementById('overlayOpenMessagesBtn');
+        if (msgBtn) msgBtn.onclick = openMessages;
+        const homeBtn = document.getElementById('overlayOpenHomeBtn');
+        if (homeBtn) homeBtn.onclick = () => {
+          app.route = '/';
+          app.drawerOpen = false;
+          renderAll();
+          showToast('已从悬浮窗返回控制页');
+        };
+      }
+
+      // ---------- Bind Events ----------
+      function bindHomeEvents() {
+        const cycleBtn = document.getElementById('cycleThemeBtn');
+        if (cycleBtn) cycleBtn.onclick = cycleTheme;
+
+        const vBtn = document.getElementById('selectVirtualBtn');
+        if (vBtn) vBtn.onclick = selectVirtualMode;
+
+        const pBtn = document.getElementById('selectPrimaryBtn');
+        if (pBtn) pBtn.onclick = requestPrimaryMode;
+
+        const toggleReadiness = document.getElementById('toggleReadinessBtn');
+        if (toggleReadiness) toggleReadiness.onclick = () => {
+          app.readinessExpanded = !app.readinessExpanded;
+          renderViewport();
+        };
+
+        const openMsg = document.getElementById('openMessagesBtn');
+        if (openMsg) openMsg.onclick = openMessages;
+
+        const openDrawer = document.getElementById('openDrawerBtn');
+        if (openDrawer) openDrawer.onclick = () => {
+          app.drawerOpen = true;
+          renderDrawer();
+          updateRouteIndicators();
+        };
+
+        const heroHint = document.getElementById('heroHistoryHint');
+        if (heroHint) heroHint.onclick = () => {
+          app.drawerOpen = true;
+          renderDrawer();
+          updateRouteIndicators();
+        };
+
+        const dockBtn = document.getElementById('dockActionBtn');
+        if (dockBtn) {
+          dockBtn.onclick = () => {
+            if (!app.state.backgroundRunning) startBackground();
+            else triggerStop();
+          };
+        }
+
+        const cNotif = document.getElementById('openControlNotifBtn');
+        if (cNotif) cNotif.onclick = () => {
+          app.state.notificationsControl = true;
+          if (app.state.availability === 'blocked') app.state.availability = 'ready';
+          showToast('已模拟恢复控制通知频道');
+          renderAll();
+        };
+        const oSet = document.getElementById('openOverlaySettingsBtn');
+        if (oSet) oSet.onclick = () => {
+          app.state.overlayGranted = true;
+          app.state.overlayReady = true;
+          app.state.overlayIssue = null;
+          showToast('已模拟授予悬浮窗权限');
+          renderAll();
+        };
+        const mNotif = document.getElementById('openMsgNotifBtn');
+        if (mNotif) mNotif.onclick = () => {
+          app.state.notificationsMessages = true;
+          showToast('已模拟开启 Agent 消息频道');
+          renderAll();
+        };
+
+        document.querySelectorAll('[data-alert-action]').forEach(btn => {
+          btn.onclick = () => {
+            const action = btn.getAttribute('data-alert-action');
+            if (action === 'fixControlNotif') {
+              app.state.notificationsControl = true;
+              if (app.state.availability === 'blocked') app.state.availability = 'ready';
+              showToast('已模拟授予控制通知权限');
+              renderAll();
+            } else if (action === 'fixOverlay') {
+              app.state.overlayGranted = true;
+              app.state.overlayReady = true;
+              app.state.overlayIssue = null;
+              showToast('已模拟授予悬浮窗权限');
+              renderAll();
+            } else if (action === 'openDetailsFromAlert') {
+              app.drawerOpen = true;
+              renderDrawer();
+              updateRouteIndicators();
+            }
+          };
+        });
+      }
+
+      function bindMessagesEvents() {
+        document.getElementById('msgBackBtn').onclick = () => {
+          app.route = '/';
+          renderAll();
+        };
+        document.getElementById('markAllReadBtn').onclick = markAllRead;
+        document.querySelectorAll('[data-filter]').forEach(btn => {
+          btn.onclick = () => {
+            app.messageFilter = btn.getAttribute('data-filter');
+            renderViewport();
+          };
+        });
+        document.querySelectorAll('[data-msg-id]').forEach(btn => {
+          btn.onclick = () => openMessageDetail(btn.getAttribute('data-msg-id'));
+        });
+        const fixCh = document.getElementById('enableMsgChannelInListBtn');
+        if (fixCh) fixCh.onclick = () => {
+          app.state.notificationsMessages = true;
+          showToast('已模拟开启消息通知频道');
+          renderAll();
+        };
+      }
+
+      function bindDetailEvents() {
+        document.getElementById('detailBackBtn').onclick = () => {
+          app.route = '/messages';
+          app.selectedMessageId = null;
+          renderAll();
+        };
+        const copyBtn = document.getElementById('copyMessageBtn');
+        if (copyBtn) {
+          copyBtn.onclick = () => {
+            const m = app.messages.find(x => x.id === app.selectedMessageId);
+            if (m) copyText(m.text, '已复制消息全文');
+          };
+        }
+      }
+
+      function updateRouteIndicators() {
+        const label = app.drawerOpen ? (app.route + ' (抽屉)') : app.route;
+        document.getElementById('routeBadge').textContent = 'route: ' + label;
+      }
+
+      function updateWorkbenchControls() {
+        document.getElementById('phoneApp').setAttribute('data-theme', resolvedTheme());
+
+        const shell = document.getElementById('phoneShell');
+        if (app.phoneSize === '360x780') {
+          shell.style.width = '380px';
+          shell.style.height = '800px';
+        } else {
+          shell.style.width = '410px';
+          shell.style.height = '864px';
+        }
+
+        document.querySelectorAll('[data-size-btn]').forEach(btn => {
+          const active = btn.getAttribute('data-size-btn') === app.phoneSize;
+          btn.style.background = active ? 'var(--primary)' : 'transparent';
+          btn.style.color = active ? 'var(--primary-foreground)' : 'var(--muted-foreground)';
+        });
+
+        document.querySelectorAll('[data-theme-btn]').forEach(btn => {
+          const active = btn.getAttribute('data-theme-btn') === app.themeMode;
+          btn.style.background = active ? 'var(--primary)' : 'transparent';
+          btn.style.color = active ? 'var(--primary-foreground)' : 'var(--muted-foreground)';
+        });
+
+        const grid = document.getElementById('presetGrid');
+        grid.innerHTML = Object.entries(PRESETS).map(([key, item]) => {
+          const active = app.presetKey === key;
+          return `
+            <button type="button" data-preset="${key}"
+                    class="text-left rounded-lg px-3 py-2 border transition-colors"
+                    style="background: ${active ? 'var(--primary)' : 'var(--secondary)'};
+                           border-color: ${active ? 'var(--primary)' : 'var(--border)'};
+                           color: ${active ? 'var(--primary-foreground)' : 'var(--foreground)'};">
+              <div class="text-xs font-semibold truncate">${escapeHtml(item.label)}</div>
+              <div class="text-[11px] opacity-80 truncate">${escapeHtml(item.tag)}</div>
+            </button>
+          `;
+        }).join('');
+
+        grid.querySelectorAll('[data-preset]').forEach(btn => {
+          btn.onclick = () => loadPreset(btn.getAttribute('data-preset'));
+        });
+
+        document.getElementById('activePresetLabel').textContent = PRESETS[app.presetKey].label;
+      }
+
+      function renderAll() {
+        updateWorkbenchControls();
+        renderViewport();
+        renderDrawer();
+        renderNativeDialog();
+        renderNativeFallback();
+        renderOverlayPreview();
+        updateRouteIndicators();
+      }
+
+      // ---------- Workbench Global Listeners ----------
+      document.querySelectorAll('[data-size-btn]').forEach(btn => {
+        btn.onclick = () => {
+          app.phoneSize = btn.getAttribute('data-size-btn');
+          updateWorkbenchControls();
+        };
+      });
+
+      document.querySelectorAll('[data-theme-btn]').forEach(btn => {
+        btn.onclick = () => {
+          app.themeMode = btn.getAttribute('data-theme-btn');
+          renderAll();
+        };
+      });
+
+      document.getElementById('androidBackBtn').onclick = handleBackGesture;
+      document.getElementById('backHintBtn').onclick = handleBackGesture;
+
+      document.getElementById('simPushMsgBtn').onclick = () => {
+        const seq = app.msgSeqCounter++;
+        const id = 'M' + seq;
+        app.messages.unshift({
+          id,
+          seq,
+          createdAt: '2026-11-29 21:33:10',
+          receivedAt: '2026-11-29 21:33:11',
+          read: false,
+          text: '新到达的 Agent 通知（' + id + '）：已定位目标界面，正在等待你的下一步确认。'
+        });
+        showToast('收到新消息 ' + id);
+        renderAll();
+      };
+
+      document.getElementById('simColdStartBtn').onclick = () => {
+        app.nativeFallback = 'cold_start';
+        renderNativeFallback();
+      };
+
+      document.getElementById('simCrashBtn').onclick = () => {
+        app.nativeFallback = 'crash';
+        renderNativeFallback();
+      };
+
+      document.getElementById('simToggleMsgChannelBtn').onclick = () => {
+        app.state.notificationsMessages = !app.state.notificationsMessages;
+        showToast(app.state.notificationsMessages ? '消息频道已开启' : '消息频道已关闭');
+        renderAll();
+      };
+
+      window.addEventListener('themechange', () => {
+        if (app.themeMode === 'system') renderAll();
+      });
+
+      if (window.matchMedia) {
+        const mq = window.matchMedia('(prefers-color-scheme: dark)');
+        if (mq.addEventListener) {
+          mq.addEventListener('change', () => { if (app.themeMode === 'system') renderAll(); });
+        }
+      }
+
+      renderAll();
+    })();
+  </script>
+</body>
+</html>
