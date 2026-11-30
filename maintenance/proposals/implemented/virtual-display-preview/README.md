@@ -1,7 +1,8 @@
 # 提案：虚拟屏实时只读预览（独立悬浮小窗、控制页入口与独立预览页）
 
-状态：提案，未实现。
+状态：已实现（实现提交 `10e7132436e87268019ef3a8c7dbbf442c95372c`，2026-11-30）。
 基线提交：`5a877263972b737b75337dce84d3fdd8c1b4a022`（分支 `master`，`2026-11-30`）。
+实现与验证：[验证记录](../../../verification/virtual-display-preview.md)。
 适用范围：控制 App（`android-control`，`com.mobileuse.vnext`）虚拟屏消费底座、独立画中画悬浮预览窗、三态悬浮面板快捷入口、WebView 主页预览卡片及原生独立预览页。
 影响范围：`android-control/app/src/main/java/com/mobileuse/vnext/`（新增 `PreviewLogic.java`、`PreviewPreference.java`、`VirtualDisplayRenderer.java`、`VirtualDisplayPreviewOverlay.java`、`VirtualDisplayPreviewActivity.java`；修改 `VirtualDisplayHost.java`、`ControlApplication.java`、`ControlService.java`、`StatusOverlay.java`、`ControlBridge.java`、`MainActivity.java`、`UiSnapshotMapper.java`、`UiSnapshotCodec.java`、`DiagnosticLog.java`）、`android-control/app/src/main/AndroidManifest.xml`、`android-control/app/src/main/res/`（`layout/`、`drawable/`、`values/`）、`android-control/web/src/`（`bridge/types.ts`、`bridge/mock.ts`、`Home.tsx`、`ui.tsx`、`styles.css`、`tests/App.test.tsx`）、`android-control/tests/`（新增 `PreviewLogicTest.java`、更新 `UiSnapshotCodecTest.java`）、`android-control/test.ps1`、`release/versions.json` 及生成文件、`README.md`、`docs/`（`architecture.md`、`control-protocol.md`、`interface.md`、`phone-operations.md`、`release.md`）。
 契约（`/api/*` 字段与 `contract_version`）：不改变。`/api/*`、`/v1/control/sync`、`/v1/control/stop`、`contract_version`（保持 `37`）与 MCP 工具目录指纹均不变；WebView 桥接保持 `BRIDGE_VERSION = 1`（在 `local` 下增补向后兼容字段，并在 `ControlNative` 新增固定方法）；随发行递增 `release_version`（`0.43.0` → `0.44.0`）与 `android_version_code`（`45` → `46`），同步更新 `source_commit` 冻结基线。
@@ -30,27 +31,27 @@
 ### 1.2 证据链
 
 - **虚拟屏画面消费链路已在控制 App 进程内**：
-  - `VirtualDisplayHost.create(...)` 在控制 App 主进程内创建 `ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3)`，将其 `Surface` 通过 `RootDisplayConnection` 送往 `RootDisplayMain` 创建虚拟屏（[VirtualDisplayHost.java:123-139](../../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayHost.java#L123-L139)）；每帧到达由 `drain()` 调用 `acquireLatestImage()` 后直接 `close()` 丢弃（[VirtualDisplayHost.java:215-222](../../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayHost.java#L215-L222)）。
-  - `VirtualDisplayHost` 依赖 `createSettled()` 在本地取消/释放前持续保留消费侧与回调资源，直到 `RootDisplayMain` 返回终态或 Binder 死亡（[VirtualDisplayHost.java:399-401](../../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayHost.java#L399-L401)、[RootDisplayMain.java:27-29, 385-386](../../../android-control/app/src/main/java/com/mobileuse/vnext/RootDisplayMain.java#L27-L29)）。
-  - `RootDisplayMain.createDisplay(...)` 使用 `PUBLIC | OWN_CONTENT_ONLY | DESTROY_CONTENT_ON_REMOVAL | TRUSTED` 标志创建名为 `"MobileUseAgent"` 的虚拟屏（[RootDisplayMain.java:296-303](../../../android-control/app/src/main/java/com/mobileuse/vnext/RootDisplayMain.java#L296-L303)），`RootDisplayProtocol` 仅定义 `CREATE`/`CLOSE`/`VERIFY` 三种事务（[RootDisplayProtocol.java:11-13](../../../android-control/app/src/main/java/com/mobileuse/vnext/RootDisplayProtocol.java#L11-L13)）。
+  - `VirtualDisplayHost.create(...)` 在控制 App 主进程内创建 `ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3)`，将其 `Surface` 通过 `RootDisplayConnection` 送往 `RootDisplayMain` 创建虚拟屏（[VirtualDisplayHost.java:123-139](../../../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayHost.java#L123-L139)）；每帧到达由 `drain()` 调用 `acquireLatestImage()` 后直接 `close()` 丢弃（[VirtualDisplayHost.java:215-222](../../../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayHost.java#L215-L222)）。
+  - `VirtualDisplayHost` 依赖 `createSettled()` 在本地取消/释放前持续保留消费侧与回调资源，直到 `RootDisplayMain` 返回终态或 Binder 死亡（[VirtualDisplayHost.java:399-401](../../../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayHost.java#L399-L401)、[RootDisplayMain.java:27-29, 385-386](../../../../android-control/app/src/main/java/com/mobileuse/vnext/RootDisplayMain.java#L27-L29)）。
+  - `RootDisplayMain.createDisplay(...)` 使用 `PUBLIC | OWN_CONTENT_ONLY | DESTROY_CONTENT_ON_REMOVAL | TRUSTED` 标志创建名为 `"MobileUseAgent"` 的虚拟屏（[RootDisplayMain.java:296-303](../../../../android-control/app/src/main/java/com/mobileuse/vnext/RootDisplayMain.java#L296-L303)），`RootDisplayProtocol` 仅定义 `CREATE`/`CLOSE`/`VERIFY` 三种事务（[RootDisplayProtocol.java:11-13](../../../../android-control/app/src/main/java/com/mobileuse/vnext/RootDisplayProtocol.java#L11-L13)）。
 - **服务端截图与隔离约束独立于 App 消费侧**：
-  - Go 服务端通过 `screencap -p -d <sfid>` 从 SurfaceFlinger 读取虚拟屏图像（[device.go:589-616](../../../internal/android/device.go#L589-L616)），不占用 App 侧 `Surface` 生产者-消费者队列。
-  - `Device.Capture(...)` 明确禁止虚拟屏节点树出现 `com.mobileuse.vnext`（[device.go:863-870](../../../internal/android/device.go#L863-L870)）；`PrimaryDisplayUi` 强制控制 UI 仅驻留 `Display.DEFAULT_DISPLAY`（[PrimaryDisplayUi.java:14-32](../../../android-control/app/src/main/java/com/mobileuse/vnext/PrimaryDisplayUi.java#L14-L32)、[MainActivity.java:198-208](../../../android-control/app/src/main/java/com/mobileuse/vnext/MainActivity.java#L198-L208)）。
+  - Go 服务端通过 `screencap -p -d <sfid>` 从 SurfaceFlinger 读取虚拟屏图像（[device.go:589-616](../../../../internal/android/device.go#L589-L616)），不占用 App 侧 `Surface` 生产者-消费者队列。
+  - `Device.Capture(...)` 明确禁止虚拟屏节点树出现 `com.mobileuse.vnext`（[device.go:863-870](../../../../internal/android/device.go#L863-L870)）；`PrimaryDisplayUi` 强制控制 UI 仅驻留 `Display.DEFAULT_DISPLAY`（[PrimaryDisplayUi.java:14-32](../../../../android-control/app/src/main/java/com/mobileuse/vnext/PrimaryDisplayUi.java#L14-L32)、[MainActivity.java:198-208](../../../../android-control/app/src/main/java/com/mobileuse/vnext/MainActivity.java#L198-L208)）。
 - **虚拟屏生命周期与控制视图同步边界**：
-  - `engine` 仅在虚拟屏会话 `start` 时下发 `create_display`（[start.go:114-124](../../../internal/engine/start.go#L114-L124)）；本地 STOP、切主屏共享或服务实例变更时 `ControlService` 立即调用 `displays.release()`（[ControlService.java:234, 524](../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlService.java#L234)），待命、主屏共享与已结束态下 `displays.descriptor()` 为 `null`（[VirtualDisplayHost.java:226-245](../../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayHost.java#L226-L245)）。
+  - `engine` 仅在虚拟屏会话 `start` 时下发 `create_display`（[start.go:114-124](../../../../internal/engine/start.go#L114-L124)）；本地 STOP、切主屏共享或服务实例变更时 `ControlService` 立即调用 `displays.release()`（[ControlService.java:234, 524](../../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlService.java#L234)），待命、主屏共享与已结束态下 `displays.descriptor()` 为 `null`（[VirtualDisplayHost.java:226-245](../../../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayHost.java#L226-L245)）。
 - **现有悬浮控件、WebView 与构建边界**：
-  - `StatusOverlay` 挂载于 `Display.DEFAULT_DISPLAY` 的 `TYPE_APPLICATION_OVERLAY` 窗口（[StatusOverlay.java:71-73](../../../android-control/app/src/main/java/com/mobileuse/vnext/StatusOverlay.java#L71-L73)），仅 `panel` 附加 `FLAG_WATCH_OUTSIDE_TOUCH` 用于点外缩回球（[StatusOverlay.java:98-101, 150-157](../../../android-control/app/src/main/java/com/mobileuse/vnext/StatusOverlay.java#L98-L101)），顶栏为 `260dp` 卡片内的 `32dp` 行（[overlay_status.xml:13-83](../../../android-control/app/src/main/res/layout/overlay_status.xml#L13-L83)）。
-  - `ControlApplication` 当前只维护单个 `visibleMainActivities` 集合，`ControlService` 据此直接调用 `overlay.setTemporarilyHidden(visible)`（[ControlApplication.java:18, 65-93](../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlApplication.java#L18)、[ControlService.java:741, 761-767](../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlService.java#L741)）。
-  - 主界面是 `MainActivity` 托管的系统 WebView SPA（[MainActivity.java:221-263](../../../android-control/app/src/main/java/com/mobileuse/vnext/MainActivity.java#L221-L263)），通过 `ControlBridge` 与 `UiSnapshotCodec`/`UiSnapshotMapper` 双向通信（[ControlBridge.java:19-125](../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlBridge.java#L19-L125)、[UiSnapshotMapper.java:20-68](../../../android-control/app/src/main/java/com/mobileuse/vnext/UiSnapshotMapper.java#L20-L68)、[UiSnapshotCodec.java:29-30, 70-116, 442-458](../../../android-control/app/src/main/java/com/mobileuse/vnext/UiSnapshotCodec.java#L29-L30)）。
-  - `Home.tsx` 当前在 `Modes`（「操作屏幕」）下方直接排布 `Readiness`、`Agent 消息` 与 `运行详情`（[Home.tsx:181-205](../../../android-control/web/src/Home.tsx#L181-L205)）。
-  - 构建锁定 `minSdk=36 / targetSdk=36`，且 `control.apk` 有 `524288` 字节（512 KiB）硬上限（[build.ps1:158, 188](../../../android-control/build.ps1#L158)）。
+  - `StatusOverlay` 挂载于 `Display.DEFAULT_DISPLAY` 的 `TYPE_APPLICATION_OVERLAY` 窗口（[StatusOverlay.java:71-73](../../../../android-control/app/src/main/java/com/mobileuse/vnext/StatusOverlay.java#L71-L73)），仅 `panel` 附加 `FLAG_WATCH_OUTSIDE_TOUCH` 用于点外缩回球（[StatusOverlay.java:98-101, 150-157](../../../../android-control/app/src/main/java/com/mobileuse/vnext/StatusOverlay.java#L98-L101)），顶栏为 `260dp` 卡片内的 `32dp` 行（[overlay_status.xml:13-83](../../../../android-control/app/src/main/res/layout/overlay_status.xml#L13-L83)）。
+  - `ControlApplication` 当前只维护单个 `visibleMainActivities` 集合，`ControlService` 据此直接调用 `overlay.setTemporarilyHidden(visible)`（[ControlApplication.java:18, 65-93](../../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlApplication.java#L18)、[ControlService.java:741, 761-767](../../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlService.java#L741)）。
+  - 主界面是 `MainActivity` 托管的系统 WebView SPA（[MainActivity.java:221-263](../../../../android-control/app/src/main/java/com/mobileuse/vnext/MainActivity.java#L221-L263)），通过 `ControlBridge` 与 `UiSnapshotCodec`/`UiSnapshotMapper` 双向通信（[ControlBridge.java:19-125](../../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlBridge.java#L19-L125)、[UiSnapshotMapper.java:20-68](../../../../android-control/app/src/main/java/com/mobileuse/vnext/UiSnapshotMapper.java#L20-L68)、[UiSnapshotCodec.java:29-30, 70-116, 442-458](../../../../android-control/app/src/main/java/com/mobileuse/vnext/UiSnapshotCodec.java#L29-L30)）。
+  - `Home.tsx` 当前在 `Modes`（「操作屏幕」）下方直接排布 `Readiness`、`Agent 消息` 与 `运行详情`（[Home.tsx:181-205](../../../../android-control/web/src/Home.tsx#L181-L205)）。
+  - 构建锁定 `minSdk=36 / targetSdk=36`，且 `control.apk` 有 `524288` 字节（512 KiB）硬上限（[build.ps1:158, 188](../../../../android-control/build.ps1#L158)）。
 
 ### 1.3 为什么直觉会出错
 
-1. **不能直接把 `VirtualDisplay` 的底层 `Surface` 换成悬浮窗 `TextureView`/`SurfaceView` 的 `Surface`**：`VirtualDisplay` 需要一条从 `CREATE` 到 `close` 全程有效且独立的 `Surface`（[RootDisplayMain.java:385-386](../../../android-control/app/src/main/java/com/mobileuse/vnext/RootDisplayMain.java#L385-L386)）。一旦把窗口 UI 的 `Surface` 直接交给系统虚拟屏，用户收起悬浮窗、切进独立预览页或系统重建窗口时就会销毁 `Surface`，导致虚拟屏失效并意外中断 Agent 会话（违背 [docs/architecture.md:97](../../../docs/architecture.md#L97)）。正确做法是**固定以 `SurfaceTexture` 的 `Surface` 作为虚拟屏唯一永久消费者**，预览窗口只作为可随时挂接/摘除的 EGL 渲染输出目标。
+1. **不能直接把 `VirtualDisplay` 的底层 `Surface` 换成悬浮窗 `TextureView`/`SurfaceView` 的 `Surface`**：`VirtualDisplay` 需要一条从 `CREATE` 到 `close` 全程有效且独立的 `Surface`（[RootDisplayMain.java:385-386](../../../../android-control/app/src/main/java/com/mobileuse/vnext/RootDisplayMain.java#L385-L386)）。一旦把窗口 UI 的 `Surface` 直接交给系统虚拟屏，用户收起悬浮窗、切进独立预览页或系统重建窗口时就会销毁 `Surface`，导致虚拟屏失效并意外中断 Agent 会话（违背 [docs/architecture.md:97](../../../../docs/architecture.md#L97)）。正确做法是**固定以 `SurfaceTexture` 的 `Surface` 作为虚拟屏唯一永久消费者**，预览窗口只作为可随时挂接/摘除的 EGL 渲染输出目标。
 2. **不能把 30 FPS 画面通过 `ControlBridge` + Base64 塞进 WebView SPA**：即便每帧 720p JPEG 也有 50–150 KiB，每秒 30 次跨 JS 桥序列化与解码会制造严重的 CPU/内存/GC 抖动，并拖慢控制界面响应。独立预览页必须使用原生 `VirtualDisplayPreviewActivity` + `TextureView` 共享同一 GPU 纹理输出。
 3. **悬浮预览窗不能使用 `SurfaceView`**：在 `WindowManager` 悬浮窗中拖动、圆角裁剪或拖柄连续缩放时，`SurfaceView` 的独立 SurfaceFlinger 挖洞合成层在部分 Android ROM（含小米 HyperOS）上会出现黑边滞后、穿帮或闪烁；`TextureView` 参与常规硬件加速视图树合成，支持圆角裁切、平滑缩放和自由拖动。
-4. **不能把实时画面塞进现行 `StatusOverlay` 面板**：`StatusOverlay` 的 `panel` 带有 `FLAG_WATCH_OUTSIDE_TOUCH`，点击面板外部会自动缩回悬浮球（[StatusOverlay.java:150-157](../../../android-control/app/src/main/java/com/mobileuse/vnext/StatusOverlay.java#L150-L157)），无法满足“边用主屏其他应用、边在角落盯住虚拟屏”的核心场景。
+4. **不能把实时画面塞进现行 `StatusOverlay` 面板**：`StatusOverlay` 的 `panel` 带有 `FLAG_WATCH_OUTSIDE_TOUCH`，点击面板外部会自动缩回悬浮球（[StatusOverlay.java:150-157](../../../../android-control/app/src/main/java/com/mobileuse/vnext/StatusOverlay.java#L150-L157)），无法满足“边用主屏其他应用、边在角落盯住虚拟屏”的核心场景。
 5. **不能共用单一 `mainActivityVisible()` 同时隐藏所有悬浮窗**：控制 App 首页本身就是观察/管理台，用户希望打开控制 App 时**预览悬浮窗继续浮着**，同时隐藏三态 `StatusOverlay`；只有进入 `VirtualDisplayPreviewActivity` 时才把悬浮预览窗也隐藏（避免自己看自己/双路渲染）。因此 `ControlApplication` 必须拆出独立可见性信号。
 6. **点悬浮预览窗 `×` 收起不能用简单布尔值，也不能改写持久化总开关**：若用全局布尔值记录收起，则一次 `×` 后跨会话都会再也弹不出来；若覆盖持久化总开关，则与用户期望“本会话暂时不看，下次虚拟屏启动仍自动弹出”相悖。必须把临时收起绑定到**当前虚拟屏代次 `Descriptor.generation`**（即 `dismissedGeneration`），新会话更换 `generation` 时自动失效。
 
@@ -76,7 +77,7 @@
 
 - **不改变** Go 服务端（`cmd/`、`internal/`）、`/api/*`、`/v1/control/*`、`contract_version`（保持 `37`）或 13 个 MCP 工具。
 - **不向虚拟屏注入**任何点击、滑动、按键或文本（严格只读监控，保持 `internal/engine` 为唯一执行权威）。
-- **不在画面上叠画** Agent 坐标、ref 框、节点树或工作输入正文（遵守 [docs/control-protocol.md:114](../../../docs/control-protocol.md#L114)）。
+- **不在画面上叠画** Agent 坐标、ref 框、节点树或工作输入正文（遵守 [docs/control-protocol.md:114](../../../../docs/control-protocol.md#L114)）。
 - **不绕过** Android 系统 `FLAG_SECURE` 保护窗口黑屏机制，也不提供截屏保存、录像或帧数据日志输出。
 - **不修改** `StatusOverlay` 三态交互状态机与既有 `overlay_ui` / `control_ui` 偏好语义。
 
@@ -294,8 +295,8 @@ static WindowSize computeWindowSize(int requestedWidthDp, int displayW, int disp
 | --- | --- |
 | 唯一权威（`AGENTS.md` #1） | 不变：预览纯只读，无输入通道、无会话权威，不修改 `/v1/control/*` 与 `/api/*` |
 | STOP 不等待（`AGENTS.md` #2） | 更便捷且一致：悬浮预览窗顶栏与独立预览页底栏的一键 `停止` 都直接调用 `ControlService` 同一个 `requestStop(STOP_REASON_USER)`，0ms 本地撤权、不阻塞网络/渲染线程 |
-| 会话韧性（[docs/architecture.md:97](../../../docs/architecture.md#L97)） | 不变：`VirtualDisplayHost` 的 `SurfaceTexture` 底座完全独立于预览 `TextureView` 的 `EGLSurface`，任意 UI 开关、崩溃或 EGL 降级均不破坏虚拟屏 |
-| 隔离约束（[device.go:863](../../../internal/android/device.go#L863)） | 不变：`VirtualDisplayPreviewOverlay` 与 `VirtualDisplayPreviewActivity` 均强绑定 `Display.DEFAULT_DISPLAY`，绝不出现在虚拟屏 |
+| 会话韧性（[docs/architecture.md:97](../../../../docs/architecture.md#L97)） | 不变：`VirtualDisplayHost` 的 `SurfaceTexture` 底座完全独立于预览 `TextureView` 的 `EGLSurface`，任意 UI 开关、崩溃或 EGL 降级均不破坏虚拟屏 |
+| 隔离约束（[device.go:863](../../../../internal/android/device.go#L863)） | 不变：`VirtualDisplayPreviewOverlay` 与 `VirtualDisplayPreviewActivity` 均强绑定 `Display.DEFAULT_DISPLAY`，绝不出现在虚拟屏 |
 | 升级保留 App 私有数据（`AGENTS.md` #19） | 兼容：新增独立 `preview_ui` 偏好文件，缺失字段全部安全落回默认值，不触碰 `messages.json`、`control-lifecycle` 或 `overlay_ui` |
 | APK 体积上限（`512 KiB`） | 可控：全部使用 Android 原生 `EGL14`/`GLES20`/`TextureView`，增量约 15–25 KiB（基线约 `211 KiB`，远低于 `512 KiB` 门限） |
 
@@ -385,7 +386,7 @@ static WindowSize computeWindowSize(int requestedWidthDp, int displayW, int disp
 
 ### 9.2 未决
 
-- **本提案确认**：需待独立只读审阅收敛后，由用户明确确认方可进入实施阶段。
+- **本提案确认**：用户已确认进入实施；实现审查与文档审计结论见[验证记录](../../../verification/virtual-display-preview.md)。
 
 ---
 
@@ -405,20 +406,35 @@ static WindowSize computeWindowSize(int requestedWidthDp, int displayW, int disp
 
 ---
 
-## 11. 实现结果（归档时补写）
+## 11. 实现结果
 
-实现提交：`<hash>`。实现与验证记录：`../../../verification/virtual-display-preview.md`
-（本节在归档移动之后补写，届时文件在 `implemented/` 下，故链接比新建时多一层）。
+实现提交：`10e7132436e87268019ef3a8c7dbbf442c95372c`。实现与验证记录：[virtual-display-preview.md](../../../verification/virtual-display-preview.md)。
 
 ### 11.1 已落地
 
 | 提案条目 | 落点 |
 | --- | --- |
+| §5.1 GPU 直绘消费底座 | `VirtualDisplayRenderer.java`：`SurfaceTexture(false)` + `EGL14/GLES20`、1×1 Pbuffer 排空、双 Sink 30/60 FPS、强制不透明输出；`VirtualDisplayHost.java` 异步 attach 确认后再 CREATE，失败/300ms 超时回退 ImageReader，已交付消费面按退休结算释放 |
+| §5.2/§5.4 双可见性与中途关闭 | `ControlApplication.java` 拆分主页/预览页可见性；`ControlService.java` 预览判据（含 `fresh && !stopPending`）、`dismissedGeneration`、`ACTION_SHOW_PREVIEW`、息屏上报；预览页原地空态、悬浮窗移除与面板触摸协调 |
+| §6.1 悬浮窗 | `VirtualDisplayPreviewOverlay.java`、`overlay_preview.xml`、透明底细 L 拖柄、拖动/双击三档/自由缩放、`×` 代次收起、只读 |
+| §6.1 独立预览页 | `VirtualDisplayPreviewActivity.java`、`activity_virtual_display_preview.xml`、`AndroidManifest.xml` 非导出声明 |
+| §6.1 面板入口 | `StatusOverlay.java` + `overlay_status.xml` 的 `overlay_pip`，仅在 virtual 且已建屏时显示 |
+| §6.1 桥接/前端 | `ControlBridge`/`MainActivity`/`UiSnapshotMapper`/`UiSnapshotCodec`；`Home.tsx` 卡片四态与胶囊开关、`types.ts`/`mock.ts`/`styles.css`/`App.test.tsx` |
+| §4.3 纯 Java 决策与单测 | `PreviewLogic.java`、`PreviewPreference.java`、`PreviewLogicTest.java`、`UiSnapshotCodecTest` 补充断言 |
+| 版本与文档 | `release/versions.json` 0.44.0/46 与生成文件、README 与 `docs/` 同步、独立文档审计 CLEAN |
 
 ### 11.2 与提案不同或未执行
 
 | 项 | 结论与理由 |
 | --- | --- |
+| 服务端/MCP 适配器测试与整组发布 | 用户当次范围明确排除（本任务不涉及服务改动）；未执行 Go 测试、`build-release`/`verify-manifest`/`deploy`、主机工具与双端探针，仅覆盖安装 `control.apk`。 |
+| GPU 消费面释放时机 | 提案 §5.1 写“`createSettled()` 后销毁该代次纹理”；实机证明这会让预览永久无帧（`BufferQueue abandoned`）。实现改为 GPU 永久 SurfaceTexture 活到该 Attempt 退休清理确认/驱逐/Host close 5s 兜底；ImageReader 仍按 `createSettled()` 关闭。 |
+| 异步 attach 确认 | 提案 §5.1 要求主线程 0ms 创建 Surface；为同时满足 STOP 不被阻塞且 attach 失败时不把失效 Surface 交给 CREATE，改为 GL 线程准备并确认 attach，主线程重验 STOP/命令代次后再派发，300ms 后回退 ImageReader。 |
+| 几何边界 | §4.3 的等比/74% 与 §5.3 的 64dp/96dp 下限在极端 bounds 下不可同时满足；实现按 §5.3 公式优先并以单测锁定。 |
+| STOP 空态原因 | 独立页停止后显示「虚拟屏已关闭」+受控原因；会话投影已清空时回落通用原因，未保证总是显示「用户停止」。 |
+| 面板展开时的预览窗 | 两个悬浮窗重叠时预览窗改为一律 `FLAG_NOT_TOUCHABLE`，触摸交给面板；面板收起后恢复，避免点击被预览窗截获。 |
+| 透明混合与手势复验 | 曾观察到预览与主屏画面混合；已加入强制 `alpha=1.0` 与 `TextureView.setOpaque(true)`，用户复测正常，根因未逐帧确认；面板协调修复后未再逐项手势复验。 |
+| 未实机项 | 真实旋转、息屏恢复、悬浮窗权限撤销、深浅色切换、`FLAG_SECURE`、EGL 初始化失败强制回退、Activity/服务重建竞态未实机执行。 |
 
 ---
 
