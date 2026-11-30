@@ -211,8 +211,8 @@ func TestExecutorRoutesEveryShortCommand(t *testing.T) {
 
 	t.Run("remote hash", func(t *testing.T) {
 		d, recording := newRecording()
-		if got := d.remoteHash(t.Context()); got != U2JarSHA256 {
-			t.Fatalf("remoteHash=%q", got)
+		if got := d.remoteHashOf(t.Context(), d.remoteJarPath); got != U2JarSHA256 {
+			t.Fatalf("remote hash=%q", got)
 		}
 		if recording.count("shell", "sha256sum") != 1 {
 			t.Fatalf("calls=%+v", recording.calls)

@@ -89,12 +89,18 @@ type Device struct {
 	// mu serializes server lifecycle operations. It is never held across a
 	// caller-provided capture or input path.
 	mu      sync.Mutex
-	server  *serverProcess
+	server  u2Handle
 	execMu  sync.RWMutex
 	shellV2 bool
 	// exec is the short-command boundary. New installs the ADB implementation;
 	// tests replace it to observe routing without a device.
-	exec    shortCommandExecutor
+	exec shortCommandExecutor
+	// transport copies fixed local artifacts to their device paths. New
+	// installs the ADB implementation; 04 supplies another one.
+	transport artifactTransport
+	// u2 owns the long-lived uiautomator process. New installs the ADB
+	// implementation; tests replace it to check the lifecycle boundary.
+	u2      u2Launcher
 	helperA struct {
 		path string
 		uid  int
@@ -169,6 +175,8 @@ func New(cfg Config, log *eventlog.Logger) (*Device, error) {
 	}
 	d.client = &http.Client{Timeout: timeout}
 	d.exec = &adbExecutor{device: d}
+	d.transport = &adbArtifactTransport{device: d}
+	d.u2 = &adbU2Launcher{device: d}
 	return d, nil
 }
 
@@ -236,13 +244,21 @@ func (d *Device) command(ctx context.Context, exe string, args ...string) (*exec
 }
 
 // boundedBuffer keeps the first maxOutput bytes and reports overflow.
+//
+// The os/exec copy goroutine writes into it for as long as the child process
+// lives, so every access is serialised: callers read locked copies and never the
+// live buffer. Reads that need bytes and the overflow flag as one fact use
+// snapshot.
 type boundedBuffer struct {
+	mu       sync.Mutex
 	buf      bytes.Buffer
 	limit    int
 	overflow bool
 }
 
 func (b *boundedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	n := len(p)
 	if room := b.limit - b.buf.Len(); room < n {
 		if room > 0 {
@@ -259,7 +275,27 @@ func (b *boundedBuffer) Write(p []byte) (int, error) {
 	return n, nil
 }
 
-func (b *boundedBuffer) Bytes() []byte { return b.buf.Bytes() }
+// Bytes returns one locked copy of the retained prefix.
+func (b *boundedBuffer) Bytes() []byte {
+	if b == nil {
+		return nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]byte(nil), b.buf.Bytes()...)
+}
+
+// snapshot returns the retained prefix and the overflow flag read under one
+// lock, so a readiness poll sees a consistent pair while output is still being
+// written.
+func (b *boundedBuffer) snapshot() ([]byte, bool) {
+	if b == nil {
+		return nil, false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]byte(nil), b.buf.Bytes()...), b.overflow
+}
 
 // run executes one bounded process and returns stdout, stderr and exit code.
 // stderr is kept only for the caller's evidence and never for errors or logs.
@@ -974,20 +1010,6 @@ func verifyLocalJar(path string) (string, error) {
 		return "", newErr(CodeArtifact, "the local u2 artifact has an unexpected SHA-256", nil)
 	}
 	return sum, nil
-}
-
-// remoteHash reads the device copy's SHA-256, returning "" when it is absent or
-// unreadable; a missing remote file is expected before the first push.
-func (d *Device) remoteHash(ctx context.Context) string {
-	result, err := d.Shell(ctx, "sha256sum "+d.remoteJarPath)
-	if err != nil || result.ExitCode != 0 {
-		return ""
-	}
-	sum := firstField(result.Stdout)
-	if !isHex64(sum) {
-		return ""
-	}
-	return strings.ToLower(sum)
 }
 
 func isHex64(value string) bool {

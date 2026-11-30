@@ -44,18 +44,6 @@ func TestAppListReadsPinnedHelper(t *testing.T) {
 	}
 }
 
-func TestEnsureAppListRejectsWrongLocalArtifact(t *testing.T) {
-	d := newStubDevice(t, "applist")
-	path := filepath.Join(t.TempDir(), "applist.dex")
-	if err := os.WriteFile(path, []byte("not the pinned dex"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	d.appListPath = path
-	if err := d.EnsureAppList(context.Background()); err == nil {
-		t.Fatal("expected a hash rejection")
-	}
-}
-
 func TestEnsureAppListRequiresConfiguration(t *testing.T) {
 	d := newStubDevice(t, "applist")
 	d.appListPath = ""

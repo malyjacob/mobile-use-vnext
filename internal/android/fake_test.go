@@ -26,7 +26,7 @@ const fakeCallCountEnv = "MOBILE_USE_FAKE_ADB_CALLS"
 // fakeTranscripts is every replay the tests can select.
 var fakeTranscripts = []string{
 	"argv-record", "exit3", "remote-hash", "screenshot", "input",
-	"input-exit", "input-transport", "hang", "probe", "capture",
+	"input-exit", "input-transport", "hang", "probe", "capture", "u2-chatty",
 	"applist", "launch", "launch-rejected", "launch-exit",
 	"launch-missing", "launch-transport",
 	"focus-exit", "shell", "identity-comma", "identity-lines",
@@ -136,7 +136,8 @@ func parseStubArgv() stubArgv {
 // runStub replays the invocation and returns its exit status.
 func runStub(transcript string) int {
 	invocation := parseStubArgv()
-	if path := os.Getenv("MOBILE_USE_FAKE_ADB_ARGV"); path != "" && invocation.verb == "shell" {
+	if path := os.Getenv("MOBILE_USE_FAKE_ADB_ARGV"); path != "" &&
+		(invocation.verb == "shell" || invocation.verb == "push") {
 		_ = os.WriteFile(path, []byte(strings.Join(os.Args[1:], "\n")+"\n"), 0o644)
 	}
 	if path := os.Getenv(fakeCallCountEnv); path != "" {
@@ -202,6 +203,16 @@ func replayShell(transcript, command string) int {
 		_, _ = os.Stdout.WriteString(answer.stdout)
 		_, _ = os.Stderr.WriteString(answer.stderr)
 		return answer.exit
+	}
+	if transcript == "u2-chatty" {
+		// A chatty long-lived shell: the os/exec copy goroutine keeps writing
+		// while the caller polls readiness, which is the pattern the locked
+		// boundedBuffer must survive.
+		for i := 0; i < 200; i++ {
+			_, _ = os.Stdout.WriteString("chatty\n")
+			time.Sleep(5 * time.Millisecond)
+		}
+		return 0
 	}
 	if transcript == "shell" {
 		switch {

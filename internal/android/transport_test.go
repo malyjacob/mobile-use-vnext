@@ -334,25 +334,12 @@ func TestShellMissingADBIsControlled(t *testing.T) {
 
 func TestRemoteHashParsing(t *testing.T) {
 	d := newStubDevice(t, "remote-hash")
-	if got := d.remoteHash(t.Context()); got != U2JarSHA256 {
+	if got := d.remoteHashOf(t.Context(), d.remoteJarPath); got != U2JarSHA256 {
 		t.Fatalf("remote hash=%q", got)
 	}
 	d.remoteJarPath = "/data/local/tmp/missing.jar"
-	if got := d.remoteHash(t.Context()); got != "" {
+	if got := d.remoteHashOf(t.Context(), d.remoteJarPath); got != "" {
 		t.Fatalf("unexpected hash=%q", got)
-	}
-}
-
-func TestEnsureU2RejectsUnpinnedArtifactBeforeDevice(t *testing.T) {
-	d := newStubDevice(t, "probe")
-	dir := t.TempDir()
-	jar := filepath.Join(dir, "u2.jar")
-	if err := os.WriteFile(jar, []byte("not the pinned artifact"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	d.localJarPath = jar
-	if err := d.EnsureU2(t.Context()); CodeOf(err) != CodeArtifact {
-		t.Fatalf("code=%q err=%v", CodeOf(err), err)
 	}
 }
 

@@ -34,8 +34,9 @@ type appListEntry struct {
 	sortKey string
 }
 
-// EnsureAppList verifies the pinned local helper and pushes it when the device
-// copy is absent or differs. A stale remote copy is replaced, never trusted.
+// EnsureAppList verifies the pinned local helper and ensures the device copy
+// matches it. A stale remote copy is replaced, never trusted; a matching copy is
+// reused without a transfer.
 func (d *Device) EnsureAppList(ctx context.Context) error {
 	if d == nil {
 		return errNilDevice
@@ -50,42 +51,7 @@ func (d *Device) EnsureAppList(ctx context.Context) error {
 	if sum != AppListDexSHA256 {
 		return newErr(CodeArtifact, "the app list helper has an unexpected SHA-256", nil)
 	}
-	if d.remoteHashOf(ctx, d.remoteAppListPath) == AppListDexSHA256 {
-		return nil
-	}
-	started := time.Now()
-	exe, err := d.exePath()
-	if err != nil {
-		return err
-	}
-	result, err := d.run(ctx, 60*time.Second, exe,
-		d.adbArgs("push", d.appListPath, d.remoteAppListPath)...)
-	if err != nil || result.ExitCode != 0 {
-		return newErr(CodeArtifact, "the app list helper could not be pushed", nil)
-	}
-	if d.remoteHashOf(ctx, d.remoteAppListPath) != AppListDexSHA256 {
-		return newErr(CodeArtifact, "the pushed app list helper did not verify", nil)
-	}
-	d.logEvent(eventlog.Info, "android.applist.pushed",
-		eventlog.Int("count", 1), eventlog.Duration("ms", time.Since(started)))
-	return nil
-}
-
-// remoteHashOf reads one device copy's SHA-256, returning "" when it is absent
-// or unreadable. A missing remote file is expected before the first push.
-func (d *Device) remoteHashOf(ctx context.Context, path string) string {
-	if path == "" {
-		return ""
-	}
-	result, err := d.Shell(ctx, "sha256sum "+shellQuote(path))
-	if err != nil || result.ExitCode != 0 {
-		return ""
-	}
-	sum := firstField(result.Stdout)
-	if !isHex64(sum) {
-		return ""
-	}
-	return strings.ToLower(sum)
+	return d.ensurePinnedArtifact(ctx, appListArtifact(d.appListPath, d.remoteAppListPath))
 }
 
 // AppList reads the launchable applications of the current user. The helper
