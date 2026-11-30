@@ -31,7 +31,7 @@ var fakeTranscripts = []string{
 	"launch-missing", "launch-transport",
 	"focus-exit", "shell", "identity-comma", "identity-lines",
 	"features-missing", "features-partial", "identity-bad-device",
-	"identity-bad-boot",
+	"identity-bad-boot", "features-exit", "features-transport",
 	"task-move", "task-move-exit", "task-move-transport",
 	"task-remove-exit", "task-remove-transport",
 	"processes", "processes-empty", "processes-unreadable",
@@ -169,6 +169,14 @@ func runStub(transcript string) int {
 			_, _ = os.Stdout.WriteString("cmd,stat_v2\n")
 		case "features-partial":
 			_, _ = os.Stdout.WriteString("cmd,shell_v2_extra\n")
+		case "features-exit":
+			// A device-directed failure: no adb diagnostic, so the command is a
+			// completed read with a non-zero status.
+			_, _ = os.Stderr.WriteString("unexpected failure\n")
+			return 3
+		case "features-transport":
+			_, _ = os.Stderr.WriteString("adb: device offline\n")
+			return 1
 		case "identity-bad-device", "identity-bad-boot":
 			_, _ = os.Stdout.WriteString("shell_v2\n")
 		default:

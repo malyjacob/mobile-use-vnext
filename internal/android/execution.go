@@ -45,7 +45,7 @@ func (d *Device) ExecutionIdentity(ctx context.Context) (device.BootIdentity, er
 	if d == nil {
 		return device.BootIdentity{}, errNilDevice
 	}
-	if err := d.verifyShellV2(ctx); err != nil {
+	if err := d.executor().VerifyReceiptCapability(ctx); err != nil {
 		return device.BootIdentity{}, err
 	}
 
@@ -58,7 +58,7 @@ func (d *Device) ExecutionIdentity(ctx context.Context) (device.BootIdentity, er
 		return device.BootIdentity{}, err
 	}
 	if !bootIDPattern.MatchString(bootID) {
-		d.setShellV2(false)
+		d.executor().InvalidateReceiptCapability()
 		return device.BootIdentity{}, newErr(CodeAvailability,
 			"the Android boot identity is unreadable", nil)
 	}
@@ -103,7 +103,7 @@ func (d *Device) readExecutionToken(ctx context.Context, command string) (string
 		return "", err
 	}
 	if receipt != device.DispatchTerminated || result.ExitCode != 0 {
-		d.setShellV2(false)
+		d.executor().InvalidateReceiptCapability()
 		return "", newErr(CodeAvailability, "the device identity is unreadable", nil)
 	}
 	token := strings.TrimSpace(string(result.Stdout))
@@ -111,45 +111,21 @@ func (d *Device) readExecutionToken(ctx context.Context, command string) (string
 		strings.IndexFunc(token, func(r rune) bool {
 			return unicode.IsSpace(r) || unicode.IsControl(r)
 		}) >= 0 {
-		d.setShellV2(false)
+		d.executor().InvalidateReceiptCapability()
 		return "", newErr(CodeAvailability, "the device identity is malformed", nil)
 	}
 	return token, nil
 }
 
-// runShellV2 executes one command after ExecutionIdentity has proved that the
-// transport forwards remote exits. A completed call is terminated even when its
-// device exit status is non-zero; transport, cancellation and local failures
-// remain unknown unless they are provably pre-dispatch.
+// runShellV2 delegates one receipted short command to the configured executor,
+// after ExecutionIdentity has proved that the transport forwards remote exits.
+// The receipt rules live in the executor so a second transport can replace them
+// without changing any caller.
 func (d *Device) runShellV2(ctx context.Context, timeout time.Duration, command string) (
 	ShellResult, device.DispatchReceipt, error,
 ) {
 	if d == nil {
 		return ShellResult{}, device.DispatchNotDispatched, errNilDevice
 	}
-	if command == "" {
-		return ShellResult{}, device.DispatchNotDispatched,
-			newErr(CodeInvalidArgs, "empty shell command", nil)
-	}
-	if err := contextError(ctx); err != nil {
-		return ShellResult{}, device.DispatchNotDispatched, err
-	}
-	if !d.shellV2Confirmed() {
-		return ShellResult{}, device.DispatchNotDispatched,
-			newErr(CodeAvailability, "the input transport has not negotiated shell v2", nil)
-	}
-	exe, err := d.exePath()
-	if err != nil {
-		return ShellResult{}, device.DispatchNotDispatched, err
-	}
-	result, started, err := d.runInputModeStarted(ctx, timeout, nil, true,
-		exe, d.adbArgs("shell", command)...)
-	if err != nil {
-		if !started {
-			return result, device.DispatchNotDispatched, err
-		}
-		d.setShellV2(false)
-		return result, device.DispatchUnknown, err
-	}
-	return result, device.DispatchTerminated, nil
+	return d.executor().RunReceipted(ctx, timeout, command)
 }

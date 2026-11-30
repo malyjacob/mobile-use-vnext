@@ -92,6 +92,9 @@ type Device struct {
 	server  *serverProcess
 	execMu  sync.RWMutex
 	shellV2 bool
+	// exec is the short-command boundary. New installs the ADB implementation;
+	// tests replace it to observe routing without a device.
+	exec    shortCommandExecutor
 	helperA struct {
 		path string
 		uid  int
@@ -165,6 +168,7 @@ func New(cfg Config, log *eventlog.Logger) (*Device, error) {
 		base:              fmt.Sprintf("http://127.0.0.1:%d", port),
 	}
 	d.client = &http.Client{Timeout: timeout}
+	d.exec = &adbExecutor{device: d}
 	return d, nil
 }
 
@@ -396,18 +400,14 @@ func (d *Device) Shell(ctx context.Context, command string) (ShellResult, error)
 	return d.shellWith(ctx, d.timeout, command)
 }
 
+// shellWith delegates one plain short command to the configured executor. The
+// nil check stays here so a nil receiver reports the same controlled error it
+// always did.
 func (d *Device) shellWith(ctx context.Context, timeout time.Duration, command string) (ShellResult, error) {
 	if d == nil {
 		return ShellResult{}, errNilDevice
 	}
-	if command == "" {
-		return ShellResult{}, newErr(CodeInvalidArgs, "empty shell command", nil)
-	}
-	exe, err := d.exePath()
-	if err != nil {
-		return ShellResult{}, err
-	}
-	return d.run(ctx, timeout, exe, d.adbArgs("shell", command)...)
+	return d.executor().RunShell(ctx, timeout, command)
 }
 
 // shellChecked runs one shell command and reports a non-zero device status as a
