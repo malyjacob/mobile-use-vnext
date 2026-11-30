@@ -1,12 +1,14 @@
 # 提案：抽出 Android 短命令执行边界
 
-状态：提案，未实现。
+状态：已实现（实现提交 `ffd0095`，2026-12-01）。
+确认：2026-12-01 用户确认按修订稿开工，并调整当次范围——只做定向测试，不执行全量 `go test ./...`；实机探针 APK 用后卸载。
 基线提交：`8b46b45c444822c7ce83987865fa72730bcb37cf`（分支 `master`，2026-12-01）。
+实现与验证记录：[01-command-execution-boundary.md](../../../verification/shizuku-self-deploy/01-command-execution-boundary.md)。
 适用范围：现有 ADB 后端的短命令，包含有回执与普通两类。以输入、应用强停为主验收路径，覆盖同一执行入口的现有调用者。
 影响范围：`internal/android` 的执行与传输代码及测试，涉及引擎调用的回归验证。
 契约（`/api/*` 字段与 `contract_version`）：不改变。
 
-本文定位以基线为准。开工前重新核对 `execution.go`、`device.go`、`shell.go`、`foreground.go`、`force_stop.go`、`launch.go` 和 `process.go`。阶段安排见[专题路线图](README.md)。
+本文定位以基线为准。开工前重新核对 `execution.go`、`device.go`、`shell.go`、`foreground.go`、`force_stop.go`、`launch.go` 和 `process.go`。阶段安排见[专题路线图](../../shizuku-self-deploy/README.md)。
 
 开工复核：起草基线 `e7fb865` 之后到当前 `HEAD` 只有 `maintenance/` 下的专题文档提交，`internal/android` 无改动，本文引用的函数与行号仍成立；§1.2 的 8 处 `runShellV2` 调用者、`shellWith`/`shellChecked` 调用者与第三条 `runShellScript` 路径已在 `HEAD` 上按文件逐一复核。改前基线测试结果记入阶段验证记录。
 
@@ -22,10 +24,10 @@
 
 ### 1.2 证据链
 
-- `ExecutionIdentity` 先查 ADB 的 `shell_v2` 特性，再读取设备序列和开机 ID。`runShellV2` 对空命令、**派发前**取消、能力未确认和执行文件解析异常返回未派发；匹配到已启动后的传输异常或取消返回未知，并使已确认的能力失效。 [execution.go:44](../../../internal/android/execution.go#L44) · [execution.go:124](../../../internal/android/execution.go#L124)
-- `runInputModeStarted` 以本地进程 `Start` 为保守边界，在已协商的 shell 路径上区分远端退出与 ADB 传输诊断。`Start` 之前的 `contextError` 是“包装层检查通过、启动前取消”仍归未派发的唯一保证。stdout、stderr 受现有大小上限限制。 [device.go:285](../../../internal/android/device.go#L285)
-- 输入会将已确认的非零退出转换为输入错误。强停保留 `Receipt`、`HasExitCode` 和 `ExitCode`，将设备是否确实停止留给引擎核验。 [foreground.go:194](../../../internal/android/foreground.go#L194) · [force_stop.go:33](../../../internal/android/force_stop.go#L33) · [app_kill.go:101](../../../internal/engine/app_kill.go#L101)
-- 全包 grep 核实 `runShellV2` 共服务 8 处有回执调用：`execution.go:101`（读 `ro.serialno`/`boot_id`）、`foreground.go:198`（输入）、`force_stop.go:51`（强停）、`launch.go:82/123/146/214`（启动/聚焦/移除/迁移任务）和 `process.go:441`（`KillProcess`）；20 余处只读/非回执短命令走 `shellWith`/`shellChecked`（`device.go:399/415`，包括 `Identity`、`LogicalSize`、`ProbeDisplay`、`TaskList`、`PackageIdentity`、`PackageProcesses`、`AppList`、`ForegroundService`、`MediaPlayback`、`remoteHashOf`、`stopRemote` 等）。另一条独立路径是 `runShellScript`：直接把脚本交给 `adb shell "sh -c '…'"` 并可能带 stdin，共 10 处调用（`shell.go:100/136/143/177/229/295/303/363/391/406`，含受管 shell 与 `RootAvailable`），既不过 `shellWith` 也不过 `runShellV2`。 [device.go:399](../../../internal/android/device.go#L399) · [execution.go:101](../../../internal/android/execution.go#L101) · [launch.go:82](../../../internal/android/launch.go#L82) · [process.go:441](../../../internal/android/process.go#L441) · [shell.go:74](../../../internal/android/shell.go#L74)
+- `ExecutionIdentity` 先查 ADB 的 `shell_v2` 特性，再读取设备序列和开机 ID。`runShellV2` 对空命令、**派发前**取消、能力未确认和执行文件解析异常返回未派发；匹配到已启动后的传输异常或取消返回未知，并使已确认的能力失效。 [execution.go:44](../../../../internal/android/execution.go#L44) · [execution.go:124](../../../../internal/android/execution.go#L124)
+- `runInputModeStarted` 以本地进程 `Start` 为保守边界，在已协商的 shell 路径上区分远端退出与 ADB 传输诊断。`Start` 之前的 `contextError` 是“包装层检查通过、启动前取消”仍归未派发的唯一保证。stdout、stderr 受现有大小上限限制。 [device.go:285](../../../../internal/android/device.go#L285)
+- 输入会将已确认的非零退出转换为输入错误。强停保留 `Receipt`、`HasExitCode` 和 `ExitCode`，将设备是否确实停止留给引擎核验。 [foreground.go:194](../../../../internal/android/foreground.go#L194) · [force_stop.go:33](../../../../internal/android/force_stop.go#L33) · [app_kill.go:101](../../../../internal/engine/app_kill.go#L101)
+- 全包 grep 核实 `runShellV2` 共服务 8 处有回执调用：`execution.go:101`（读 `ro.serialno`/`boot_id`）、`foreground.go:198`（输入）、`force_stop.go:51`（强停）、`launch.go:82/123/146/214`（启动/聚焦/移除/迁移任务）和 `process.go:441`（`KillProcess`）；20 余处只读/非回执短命令走 `shellWith`/`shellChecked`（`device.go:399/415`，包括 `Identity`、`LogicalSize`、`ProbeDisplay`、`TaskList`、`PackageIdentity`、`PackageProcesses`、`AppList`、`ForegroundService`、`MediaPlayback`、`remoteHashOf`、`stopRemote` 等）。另一条独立路径是 `runShellScript`：直接把脚本交给 `adb shell "sh -c '…'"` 并可能带 stdin，共 10 处调用（`shell.go:100/136/143/177/229/295/303/363/391/406`，含受管 shell 与 `RootAvailable`），既不过 `shellWith` 也不过 `runShellV2`。 [device.go:399](../../../../internal/android/device.go#L399) · [execution.go:101](../../../../internal/android/execution.go#L101) · [launch.go:82](../../../../internal/android/launch.go#L82) · [process.go:441](../../../../internal/android/process.go#L441) · [shell.go:74](../../../../internal/android/shell.go#L74)
 
 ### 1.3 为什么直觉会出错
 
@@ -208,6 +210,36 @@ InvalidateReceiptCapability()
 5. 反向对照：临时改坏已启动传输失败分支，确认既有回执断言转红，复原后复跑全绿，把两次命令与结果写进验证记录。
 6. 实机闭环：先跑 `./scripts/build-probe.ps1` 生成探针 APK 并记录产物哈希，安装后按 §8.2 顺序执行，最后无论结果如何都卸载探针；记录真实结果与允许差异。由主 agent 亲自执行。
 7. 全量 `go test ./...` 由主 agent 单次执行（引擎部分最慢，超时 15 分钟）；随后提交实现，归档提案并补 §11，向 02、04、06 交接实际执行入口、接口签名与已验证判据。
+
+---
+
+## 11. 实现结果（归档时补写）
+
+实现提交为 `ffd0095`（`refactor(android): 抽出短命令执行边界（契约 37 不变）`）。定向测试、反向对照与无 root 真机闭环见
+[实现与验证记录](../../../verification/shizuku-self-deploy/01-command-execution-boundary.md)。
+
+### 11.1 已落地
+
+| 提案条目 | 代码落点 |
+| --- | --- |
+| 内部执行器接口 4 方法（`RunShell`、`VerifyReceiptCapability`、`InvalidateReceiptCapability`、`RunReceipted`）与 ADB 实现 | `internal/android/executor.go` |
+| 能力协商与判断、argv 构造、一次启动、传输诊断与能力失效搬入执行器 | `internal/android/executor.go`；`runInputModeStarted` 保留在 `internal/android/device.go`，只被调用 |
+| `Device` 组装执行器，`shellWith`/`shellChecked`/`runShellV2` 委托 | `internal/android/device.go`、`internal/android/execution.go` |
+| 身份与能力校验经同一接口，失效归属按 §5 第 3 步 | `internal/android/execution.go` |
+| 调用者签名、命令构造、超时预算与结果映射不变 | `internal/android/foreground.go`、`force_stop.go`、`launch.go`、`process.go`（未改） |
+| 路由与次数、能力门与失效归属、已启动失败失效、派发前取消四组用例 | `internal/android/executor_test.go` |
+| `features-exit`、`features-transport` 两条 transcript 与四条 verify 自清分支取证 | `internal/android/fake_test.go`、`internal/android/executor_test.go` |
+| env 门控的真机闭环入口（默认跳过） | `internal/android/live_device_test.go` |
+
+### 11.2 与提案不同或未执行
+
+| 项 | 结论与理由 |
+| --- | --- |
+| 全量 `go test ./...` | 用户明确调整当次范围，只执行定向测试：`go test ./internal/android` 全包与引擎相关子集；偏离已写入实现提交说明。 |
+| 反向对照的落点 | 按提案改坏 `RunReceipted` 的已启动传输失败分支；4 条既有/新增断言转红，复原后全包全绿，两次命令与结果记入验证记录。 |
+| 实机任务移除的收敛 | 该 ROM 异步完成任务移除，首次立即复读仍能看到任务；用例改为 3 秒内有界轮询（实测 770ms），判据仍是任务列表不再出现。 |
+| `KillProcess` 与受管强停的实机覆盖 | 按提案非目标未在无 root 机执行（需 `su` 与虚拟屏 root helper）；由 stub 单元与引擎子集回归覆盖，留 06 处理。 |
+| `runShellScript`（带 stdin 的受管 shell） | 按提案未改，留给 06 决定扩展本接口还是另立边界。 |
 
 ---
 

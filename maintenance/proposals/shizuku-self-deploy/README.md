@@ -50,13 +50,16 @@
 
 | 阶段与文件名 | 依赖 | 阶段出口 |
 | --- | --- | --- |
-| 01 · [01-command-execution-boundary.md](01-command-execution-boundary.md) | 无 | 在现有 ADB 后端收拢输入和强停共用的短命令路径。证明派发前取消、远端确认退出和派发后断连三种情况仍得到原有回执，派发次数与重试规则保持一致。 |
+| 01 · [01-command-execution-boundary.md](../implemented/shizuku-self-deploy/01-command-execution-boundary.md) | 无 | 在现有 ADB 后端收拢输入和强停共用的短命令路径。证明派发前取消、远端确认退出和派发后断连三种情况仍得到原有回执，派发次数与重试规则保持一致。 |
 | 02 · [02-uiautomator-artifact-and-lifecycle.md](02-uiautomator-artifact-and-lifecycle.md) | 01 | 在现有 ADB 后端隔离固定制品的校验和传输，以及 uiautomator 的启动、就绪、退出和停止。验证重复准备只保有一个实例，准备结束后可调用 RPC，停止后可核验进程退出。 |
 | 03 · [03-apk-runtime-probe.md](03-apk-runtime-probe.md) | 无，可与 01、02 并行 | 用最小签名 APK 验证两个 Go 进程能以 App 身份运行并使用私有状态目录，验证本项目 App 自己获授权后能经 UserService 执行 UID 2000 命令，并通过数据流返回截图字节。探针结果用于确定 04 的通信接口与 07 的打包方式。 |
 | 04 · [04-shizuku-device-backend.md](04-shizuku-device-backend.md) | 01、02、03 | 接入 Shizuku 设备后端，跑通主屏会话、固定 uiautomator、观察、截图、点击和文本。验证连接丢失时的派发回执、STOP 优先撤权和主屏收尾。 |
 | 05 · [05-shizuku-virtual-display-and-preview.md](05-shizuku-virtual-display-and-preview.md) | 04 | 接通显示助手、App 的 `Surface`、显示代次和释放凭据，复用现有实时预览。验证正常关闭、STOP 后迟到创建、助手死亡，以及隐藏 IME 和采用系统默认 IME 策略两种路径。 |
 | 06 · [06-app-lifecycle-and-managed-shell.md](06-app-lifecycle-and-managed-shell.md) | 04，虚拟屏实机验收依赖 05 | 验证应用启动、任务迁移和关闭、强停及其归属和播放保护。覆盖普通受管 shell 的执行、超时与清理，以及显式 root 请求被拒绝。 |
 | 07 · [07-single-apk-deployment-and-release.md](07-single-apk-deployment-and-release.md) | 04、05、06 | 完成同一签名 APK 的内置制品校验、配对配置、手机 MCP 启停、故障恢复和覆盖升级。断开电脑后，从安装开始验证授权、MCP 调用、虚拟屏操作和 STOP 的全链路。 |
+
+阶段 01 已实现（提交 `ffd0095`），验证与证据边界见
+[01 验证记录](../../verification/shizuku-self-deploy/01-command-execution-boundary.md)，交接入口见该提案 §5 与 §11。
 
 ## 施工顺序
 
