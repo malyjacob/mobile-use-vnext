@@ -1,16 +1,18 @@
 # 提案：归拢固定制品与 uiautomator 进程生命周期
 
-状态：提案，未实现。
-基线提交：`e7fb865f694003b4fe887be77c2c730d9313799b`（分支 `master`，2026-12-01）。
+状态：已实现（实现提交 `9faa59c`，2026-12-01）。
+确认：2026-12-01 用户确认按修订稿开工；当次范围为定向测试（不跑全量 `go test ./...`）、实机 A + B、`-race` 走 WSL2 的 Linux Go 1.27.1。
+实现与验证记录：[02-uiautomator-artifact-and-lifecycle.md](../../../verification/shizuku-self-deploy/02-uiautomator-artifact-and-lifecycle.md)。
+基线提交：`e7fb865f694003b4fe887be77c2c730d9313799b`（分支 `master`，2026-12-01）。提案修订提交：`bdb35d3`。
 适用范围：现有 ADB 后端的固定 `u2.jar`、`applist.dex` 部署及 uiautomator 准备和停止。
 影响范围：`internal/android` 及设备服务启动、关闭路径的回归验证。
 契约（`/api/*` 字段与 `contract_version`）：不改变。
 
-本文定位以基线为准。实施依赖[01 短命令执行边界](../implemented/shizuku-self-deploy/01-command-execution-boundary.md)。开工前按已纳入 01 的基线重新核对 `u2.go`、`applist.go`、`device.go`、`rpc.go` 和 `cmd/device-service/main.go`。阶段安排见[专题路线图](README.md)。
+本文定位以基线为准。实施依赖[01 短命令执行边界](01-command-execution-boundary.md)。开工前按已纳入 01 的基线重新核对 `u2.go`、`applist.go`、`device.go`、`rpc.go` 和 `cmd/device-service/main.go`。阶段安排见[专题路线图](../../shizuku-self-deploy/README.md)。
 
 **开工复核（2026-12-01，`HEAD` = `28db856`，提交树干净；当前工作区的未提交实现不作为本提案证据）。**
 
-- **前置交付**：01 已实现并归档（实现提交 `ffd0095`），`internal/android/executor.go` 提供 `shortCommandExecutor` 四方法（`RunShell`、`VerifyReceiptCapability`、`InvalidateReceiptCapability`、`RunReceipted`），01 在 `Device` 上新增 `exec` 字段、`New` 中组装与 `shellWith` 委托；`execMu`/`shellV2` 属 `e7fb865` 已有字段，不属 01 新增。证据见[01 验证记录](../../verification/shizuku-self-deploy/01-command-execution-boundary.md)。本阶段只消费该边界，不再改其语义。
+- **前置交付**：01 已实现并归档（实现提交 `ffd0095`），`internal/android/executor.go` 提供 `shortCommandExecutor` 四方法（`RunShell`、`VerifyReceiptCapability`、`InvalidateReceiptCapability`、`RunReceipted`），01 在 `Device` 上新增 `exec` 字段、`New` 中组装与 `shellWith` 委托；`execMu`/`shellV2` 属 `e7fb865` 已有字段，不属 01 新增。证据见[01 验证记录](../../../verification/shizuku-self-deploy/01-command-execution-boundary.md)。本阶段只消费该边界，不再改其语义。
 - **基线复核**：`u2.go`、`applist.go`、`rpc.go` 自 `e7fb865` 起无改动；`device.go` 只新增 `exec` 字段与委托，`cmd/device-service/main.go` 无改动。§1.2 引用的函数仍成立，仅 `boundedBuffer` 因新增字段下移到 `device.go:239`，本文引用已按当前行号改写。`remoteHash`（`device.go:981`）、`remoteHashOf`（`applist.go:76`）、`pushJar`（`u2.go:219`）、`stopRemote`（`u2.go:240`）、`waitReady`（`u2.go:121`）、`stopServerLocked`（`u2.go:274`）、`EnsureU2`（`u2.go:147`）、`StopU2`（`u2.go:255`）、准备入口（`main.go:144`）均在当前 `HEAD` 上逐处复核。
 - **竞态先红**：§1.2 断言的并发数据竞争已在当前 `HEAD` 复现。等价夹具为“长寿命服务进程持续写 stdout + 就绪端点不应答”，`go test -race ./internal/android` 报 `WARNING: DATA RACE`：写方是 `os/exec` 的拷贝协程经 `boundedBuffer.Write`（`device.go:245`），读方是 `waitReady` 的 `process.stdout.overflow` 与 `Bytes()`（`u2.go:128-129`）。该报告是本节缺陷的复现证据，修复后由 `-race` 用例锁死。
 - **同类路径**：`runInputModeStarted`（`device.go:304-324`）同样把 `outBuf`/`errBuf` 交给 `cmd.Stdout`/`cmd.Stderr`，并在 `cmd.Wait()` 返回后经 `Bytes()` 读取。该处 `cmd.WaitDelay = time.Second`：若子进程留下的管道持有者超过该窗口，`Wait` 以 `ErrWaitDelay` 返回时拷贝协程可能仍在收尾，`Bytes()` 与拷贝写入构成与 §1.2 同型的访问。修复用同一把锁覆盖两个调用点；该路径不单独构造 `-race` 用例（触发它需要子进程或其遗留后代持续持有 stdout 管道的写端），反向对照②以访问器层面的竞争证明锁的必要性，`runInputModeStarted` 的调用点由源码核对。
@@ -30,11 +32,11 @@
 
 ### 1.2 证据链
 
-- `serverProcess` 持有本地 `exec.Cmd`、stdin、有界输出和退出通知。`startServerProcess` 明确让进程存活时间独立于准备调用。对照源码实锤一处并发数据竞争：`u2.go:50-53` 将 `outBuf := &boundedBuffer{limit: 64 << 10}` 交给 `cmd.Stdout` 由 `os/exec` 后台拷贝协程持续写入，同时 `u2.go:128-129` `waitReady` 在调用方协程无锁读取 `process.stdout.overflow` 与 `process.stdout.Bytes()`，而 `device.go:239` 的 `boundedBuffer` 无互斥锁（02 实施时加锁并用 `go test -race` 锁死；开工复核已复现，同类路径见开工复核末项）。 [u2.go:15](../../../internal/android/u2.go#L15) · [u2.go:35](../../../internal/android/u2.go#L35) · [u2.go:128](../../../internal/android/u2.go#L128) · [device.go:239](../../../internal/android/device.go#L239)
-- `EnsureU2` 先核固定本地 JAR，再调用 `stopRemote`（`u2.go:240`，匹配 ADB 专用 `u2ProcessPattern = "^app_process / com.wetest.uia2.Main$"`）、核对远端哈希（`device.go:981` `remoteHash` 与 `applist.go:76` `remoteHashOf` 是同一流程的两份实现；后者带路径参数、空值保护与引号，前者固定读 JAR 路径）、必要时推送（`u2.go:219` `pushJar` 与 `applist.go:57-68` 同流程）和启动，最后等 `/ping`。失败后包含本地与设备侧清理。 [u2.go:147](../../../internal/android/u2.go#L147) · [u2.go:219](../../../internal/android/u2.go#L219) · [u2.go:240](../../../internal/android/u2.go#L240) · [device.go:981](../../../internal/android/device.go#L981)
-- `EnsureAppList` 单独核验 DEX，远端哈希相同直接使用，推送后再复核。它按自己的调用入口准备；`shell.go:93/105` 已复用 `remoteHashOf`。 [applist.go:39](../../../internal/android/applist.go#L39) · [applist.go:76](../../../internal/android/applist.go#L76) · [shell.go:93](../../../internal/android/shell.go#L93)
-- `stopServerLocked` 的布尔值表示处理了本地句柄，等候被取消或耗尽时也可能返回真。阶段验证应分别检查设备侧进程和 RPC。 [u2.go:255](../../../internal/android/u2.go#L255) · [u2.go:274](../../../internal/android/u2.go#L274)
-- 服务准备入口在 `Prepare` 和 `EnsureU2` 成功后才设置设备就绪并重试恢复。 [main.go:144](../../../cmd/device-service/main.go#L144)
+- `serverProcess` 持有本地 `exec.Cmd`、stdin、有界输出和退出通知。`startServerProcess` 明确让进程存活时间独立于准备调用。对照源码实锤一处并发数据竞争：`u2.go:50-53` 将 `outBuf := &boundedBuffer{limit: 64 << 10}` 交给 `cmd.Stdout` 由 `os/exec` 后台拷贝协程持续写入，同时 `u2.go:128-129` `waitReady` 在调用方协程无锁读取 `process.stdout.overflow` 与 `process.stdout.Bytes()`，而 `device.go:239` 的 `boundedBuffer` 无互斥锁（02 实施时加锁并用 `go test -race` 锁死；开工复核已复现，同类路径见开工复核末项）。 [u2.go:15](../../../../internal/android/u2.go#L15) · [u2.go:35](../../../../internal/android/u2.go#L35) · [u2.go:128](../../../../internal/android/u2.go#L128) · [device.go:239](../../../../internal/android/device.go#L239)
+- `EnsureU2` 先核固定本地 JAR，再调用 `stopRemote`（`u2.go:240`，匹配 ADB 专用 `u2ProcessPattern = "^app_process / com.wetest.uia2.Main$"`）、核对远端哈希（`device.go:981` `remoteHash` 与 `applist.go:76` `remoteHashOf` 是同一流程的两份实现；后者带路径参数、空值保护与引号，前者固定读 JAR 路径）、必要时推送（`u2.go:219` `pushJar` 与 `applist.go:57-68` 同流程）和启动，最后等 `/ping`。失败后包含本地与设备侧清理。 [u2.go:147](../../../../internal/android/u2.go#L147) · [u2.go:219](../../../../internal/android/u2.go#L219) · [u2.go:240](../../../../internal/android/u2.go#L240) · [device.go:981](../../../../internal/android/device.go#L981)
+- `EnsureAppList` 单独核验 DEX，远端哈希相同直接使用，推送后再复核。它按自己的调用入口准备；`shell.go:93/105` 已复用 `remoteHashOf`。 [applist.go:39](../../../../internal/android/applist.go#L39) · [applist.go:76](../../../../internal/android/applist.go#L76) · [shell.go:93](../../../../internal/android/shell.go#L93)
+- `stopServerLocked` 的布尔值表示处理了本地句柄，等候被取消或耗尽时也可能返回真。阶段验证应分别检查设备侧进程和 RPC。 [u2.go:255](../../../../internal/android/u2.go#L255) · [u2.go:274](../../../../internal/android/u2.go#L274)
+- 服务准备入口在 `Prepare` 和 `EnsureU2` 成功后才设置设备就绪并重试恢复。 [main.go:144](../../../../cmd/device-service/main.go#L144)
 
 ### 1.3 为什么直觉会出错
 
@@ -92,7 +94,7 @@
 
 ### 6.2 配置与取值
 
-复用固定制品及其现有 SHA-256、设备路径、RPC 地址、缓冲限制和超时。等价迁移的预算清单：`adb push` 60 秒（仅在调用方上下文无 deadline 时生效；`prepareDevice` 的 45 秒上下文会先截断它）；准备前的 `StopRemote` 3 秒；启动失败收尾为两次独立的有界等待——本地 `Stop` 2 秒 + `StopRemote` 2 秒；健康句柄失效重建的本地 `Stop` 2 秒；`StopU2` 的本地 `Stop` 3 秒；`serverProcess.Stop` 内在强制 `Kill` 后至多再等 5 秒回收；`stopServerLocked` 的 `/ping` 等待上界 10 秒；就绪窗 `max(30s, d.timeout)`；准备入口 45 秒（等价时序迁移；`device.go:299-303` 的“调用方 deadline 优先”规则不变）。不新增请求字段、配置项或契约字段。 [u2.go:147](../../../internal/android/u2.go#L147) · [main.go:144](../../../cmd/device-service/main.go#L144)
+复用固定制品及其现有 SHA-256、设备路径、RPC 地址、缓冲限制和超时。等价迁移的预算清单：`adb push` 60 秒（仅在调用方上下文无 deadline 时生效；`prepareDevice` 的 45 秒上下文会先截断它）；准备前的 `StopRemote` 3 秒；启动失败收尾为两次独立的有界等待——本地 `Stop` 2 秒 + `StopRemote` 2 秒；健康句柄失效重建的本地 `Stop` 2 秒；`StopU2` 的本地 `Stop` 3 秒；`serverProcess.Stop` 内在强制 `Kill` 后至多再等 5 秒回收；`stopServerLocked` 的 `/ping` 等待上界 10 秒；就绪窗 `max(30s, d.timeout)`；准备入口 45 秒（等价时序迁移；`device.go:299-303` 的“调用方 deadline 优先”规则不变）。不新增请求字段、配置项或契约字段。 [u2.go:147](../../../../internal/android/u2.go#L147) · [main.go:144](../../../../cmd/device-service/main.go#L144)
 
 ### 6.3 日志与可观测性
 
@@ -205,3 +207,32 @@
 4. 迁移长进程句柄：抽出 `u2Launcher`/`u2Handle` 与 ADB 实现，改接 `EnsureU2`/`StopU2`/`waitReady`/健康复用/停止等待，补重复准备单实例、`Start` 不清理远端、准备后 RPC 与停止用例。
 5. 跑定向测试、`-race`、`go build`/`go vet`（含 linux/arm64 交叉构建），再按 §8.2 执行实机 A + B；主机测试与实机由主 agent 亲自执行。
 6. 同步 `docs/`（如涉及）并完成独立只读文档审计，提交实现；随后归档提案、补 §11 与验证记录，向 04 交接已验证的等待、关闭、竞态修复与错误语义。
+
+---
+
+## 11. 实现结果
+
+实现提交为 `9faa59c`（`refactor(android): 归拢固定制品与 u2 生命周期（契约 37 不变）`），提案修订提交 `bdb35d3`。定向测试、反向对照、实机 A/B 与 `-race` 见[实现与验证记录](../../../verification/shizuku-self-deploy/02-uiautomator-artifact-and-lifecycle.md)。
+
+### 11.1 已落地
+
+| 提案条目 | 代码落点 |
+| --- | --- |
+| 并发修复：`boundedBuffer` 加锁并提供受锁副本/快照；`waitReady`、`ExitStatus`、`runInputModeStarted` 只读副本 | `internal/android/device.go`（`boundedBuffer.Write`/`Bytes`/`snapshot`）、`internal/android/u2.go`（`serverProcess.ExitStatus`、`waitReady`） |
+| 制品传输接口与共享流程（远端哈希 → 一次推送 → 复核），JAR/DEX 各自保留本地校验、错误码、事件与调用时机 | `internal/android/artifact.go`（`artifactTransport`、`adbArtifactTransport`、`pinnedArtifact`、`ensurePinnedArtifact`、`remoteHashOf`）、`internal/android/applist.go`（`EnsureAppList`）、`internal/android/u2.go`（`EnsureU2`） |
+| 启动器与句柄接口及 ADB 实现；`Start` 只启动 | `internal/android/u2.go`（`u2Launcher`、`u2Handle`、`adbU2Launcher`、`serverProcess`） |
+| 就绪、健康复用与停止等待统一读句柄基址 | `internal/android/u2.go`（`waitReady`、`EnsureU2` 复用分支、`stopServerLocked`） |
+| `Device` 组装 `transport`/`u2`；删除重复的远端哈希读取 | `internal/android/device.go`（字段与 `New`；删除 `remoteHash`） |
+| 设备服务启动/关闭调用链复核（接线未改） | `cmd/device-service/main.go`（未改） |
+| 单元与集成用例、stub 夹具扩展、env 门控实机用例 | `internal/android/artifact_test.go`、`lifecycle_test.go`、`fake_test.go`、`transport_test.go`、`applist_test.go`、`executor_test.go`、`live_u2_test.go` |
+
+### 11.2 与提案不同或未执行
+
+| 项 | 结论与理由 |
+| --- | --- |
+| 全量 `go test ./...` | 用户 2026-12-01 调整当次范围，只执行定向测试（`internal/android` 全包、`-race`、引擎 6 条会话生命周期冒烟、`go build`/`go vet`/交叉构建）；已写入实现提交说明。 |
+| `runInputModeStarted` 同型访问的 `-race` 用例 | 未单独构造：触发需要子进程或其遗留后代持续持有 stdout 管道写端；同一把锁覆盖该调用点，反向对照②在访问器层面证明锁的必要性，调用点由源码核对（§8.1 已写明）。 |
+| 实机 A4 的“未推送”证据 | 实现为远端文件 mtime 比对（第一次准备后等待大于 1 秒再取值）：原计划的“远端哈希不变”不能证明未推送。制品复用分支由 §8.1 的两个复用用例覆盖，A3/A5 只覆盖“缺失 → 一次推送”。 |
+| 实机 B 的优雅关闭 | Windows 宿主经控制台中断（SIGINT）触发现有优雅关闭并通过（日志 `android.u2.stopped` → `service.stop`），随后无残留本地 adb shell 子进程、设备端实例为 0、`/ping` 不再返回 `pong`。提案中的强杀分支未执行。 |
+| `StopU2` 的返回值 | 保持原签名与语义（只返回 `error`；内部 `stopServerLocked` 的布尔值表示处理了本地句柄），未改公开面。 |
+| 流程偏差 | 实现与提案送审并行开始，用户指出后暂停并回到“审阅收敛后确认再实现”的流程；实现提交在复检收敛与用户确认后落盘，偏差已写入实现提交说明。 |
