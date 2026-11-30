@@ -102,6 +102,7 @@ export interface Snapshot {
     overlayReady: boolean;
     overlayVisible: boolean;
     overlayIssue: Text;
+    previewEnabled: boolean;
     stopReady: boolean;
     stopPending: boolean;
     stopSeq: number;
@@ -118,6 +119,8 @@ export interface ControlNative {
   startBackground(): void;
   requestStop(): void;
   selectMode(mode: ScreenMode): void;
+  setPreviewEnabled(enabled: boolean): void;
+  openVirtualDisplayPreview(): void;
   setTheme(mode: ThemeMode): void;
   openControlNotificationSettings(): void;
   openMessageNotificationSettings(): void;

@@ -1,5 +1,5 @@
 # 控制 App 的测试入口：纯 JVM 单测 + 前端 tsc/Vitest。
-# 加 -SkipWeb 只运行 7 个纯 JVM 测试。
+# 加 -SkipWeb 只运行 8 个纯 JVM 测试。
 param(
     [string]$JdkRoot = 'D:/Android/Jdk/17',
     [switch]$SkipWeb
@@ -16,6 +16,7 @@ $webAssetPathSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/v
 $themeLogicSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/ThemeLogic.java'
 $overlayPaletteSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/OverlayPalette.java'
 $overlayLogicSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/OverlayLogic.java'
+$previewLogicSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/PreviewLogic.java'
 $uiSnapshotCodecSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/UiSnapshotCodec.java'
 $gateTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/control/DisplayAttemptGateTest.java'
 $messageListTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/MessageListTest.java'
@@ -24,6 +25,7 @@ $themeLogicTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/ThemeLogicT
 $overlayPaletteTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/OverlayPaletteTest.java'
 $overlayLogicTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/OverlayLogicTest.java'
 $uiSnapshotCodecTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/UiSnapshotCodecTest.java'
+$previewLogicTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/PreviewLogicTest.java'
 $testDirectory = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot 'build/test'))
 $classesDirectory = Join-Path $testDirectory 'classes'
 $webDirectory = Join-Path $PSScriptRoot 'web'
@@ -47,6 +49,7 @@ $sources = @(
     $themeLogicSource,
     $overlayPaletteSource,
     $overlayLogicSource,
+    $previewLogicSource,
     $uiSnapshotCodecSource
 )
 $tests = @(
@@ -56,7 +59,8 @@ $tests = @(
     $themeLogicTest,
     $overlayPaletteTest,
     $overlayLogicTest,
-    $uiSnapshotCodecTest
+    $uiSnapshotCodecTest,
+    $previewLogicTest
 )
 
 foreach ($required in ($sources + $tests)) {
@@ -108,6 +112,11 @@ if ($LASTEXITCODE -ne 0) {
 & $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.UiSnapshotCodecTest
 if ($LASTEXITCODE -ne 0) {
     throw "UiSnapshotCodecTest failed with exit code $LASTEXITCODE"
+}
+
+& $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.PreviewLogicTest
+if ($LASTEXITCODE -ne 0) {
+    throw "PreviewLogicTest failed with exit code $LASTEXITCODE"
 }
 
 # Front-end checks run only after every JVM test passed; never silently skip them.

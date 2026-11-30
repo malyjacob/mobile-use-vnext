@@ -1,0 +1,2909 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mobile Use 虚拟屏实时预览 · 交互预览（R2 独立悬浮小窗 + 控制页开关 + 独立预览页）</title>
+  <style>
+    :root {
+      --wb-bg: #F1F5F9;
+      --wb-card: #FFFFFF;
+      --wb-surface-2: #F8FAFC;
+      --wb-border: #CBD5E1;
+      --wb-text: #0F172A;
+      --wb-text-2: #475569;
+      --wb-text-3: #64748B;
+      --wb-primary: #2563EB;
+      --wb-primary-soft: rgba(37, 99, 235, 0.10);
+      --wb-shadow: 0 4px 20px rgba(15, 23, 42, 0.06);
+      --wb-log-bg: #0F172A;
+      --wb-log-text: #E2E8F0;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --wb-bg: #090C12;
+        --wb-card: #121722;
+        --wb-surface-2: #181F2E;
+        --wb-border: rgba(255, 255, 255, 0.12);
+        --wb-text: #F1F5F9;
+        --wb-text-2: #94A3B8;
+        --wb-text-3: #64748B;
+        --wb-primary: #3B82F6;
+        --wb-primary-soft: rgba(59, 130, 246, 0.16);
+        --wb-shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
+        --wb-log-bg: #07090D;
+        --wb-log-text: #CBD5E1;
+      }
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      margin: 0;
+      padding: 20px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: var(--wb-bg);
+      color: var(--wb-text);
+      line-height: 1.45;
+    }
+
+    /* OverlayPalette.java + styles.css 1:1 Tokens */
+    .phone-scope[data-theme="light"] {
+      --app-bg: #F6F7F9;
+      --app-surface: #FFFFFF;
+      --app-surface-2: #F1F3F6;
+      --app-surface-3: #E6E9EF;
+      --app-border: rgba(15, 23, 42, 0.08);
+      --app-text: #0F172A;
+      --app-text-2: #475569;
+      --app-text-3: #64748B;
+      --app-blue: #2563EB;
+      --app-green: #16A34A;
+      --app-amber: #D97706;
+      --app-red: #DC2626;
+      --app-neutral: #64748B;
+      --blue-ink: #1D4ED8;
+      --green-ink: #166534;
+      --amber-ink: #92400E;
+      --red-ink: #B91C1C;
+      --blue-soft: rgba(37, 99, 235, 0.10);
+      --green-soft: rgba(22, 163, 74, 0.11);
+      --amber-soft: rgba(217, 119, 6, 0.12);
+      --red-soft: rgba(220, 38, 38, 0.10);
+      --neutral-soft: rgba(100, 116, 139, 0.12);
+      --card-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 4px 14px rgba(15, 23, 42, 0.04);
+      --dock-bg: rgba(246, 247, 249, 0.90);
+      --solid-blue: #2563EB;
+      --solid-red: #DC2626;
+
+      --ov-surface: #FFFFFF;
+      --ov-surface-2: #F1F3F6;
+      --ov-surface-3: #E6E9EF;
+      --ov-border: rgba(15, 23, 42, 0.08);
+      --ov-text: #0F172A;
+      --ov-text-2: #475569;
+      --ov-text-3: #64748B;
+      --ov-blue: #2563EB;
+      --ov-green: #16A34A;
+      --ov-amber: #D97706;
+      --ov-red: #DC2626;
+      --ov-neutral: #64748B;
+      --ov-stop-surface: rgba(220, 38, 38, 0.10);
+      --ov-stop-text: #DC2626;
+      --ov-stop-disabled-surface: #E6E9EF;
+      --ov-stop-disabled-text: rgba(15, 23, 42, 0.30);
+      --ov-shadow: 0 4px 16px rgba(15, 23, 42, 0.14), 0 1px 3px rgba(15, 23, 42, 0.08);
+      --ov-pip-shadow: 0 10px 28px rgba(15, 23, 42, 0.24), 0 2px 6px rgba(15, 23, 42, 0.12);
+      --ov-ball-shadow: 0 4px 12px rgba(15, 23, 42, 0.16);
+      --ov-edge-neutral-bg: rgba(255, 255, 255, 0.58);
+      --ov-edge-neutral-border: rgba(15, 23, 42, 0.14);
+      --ov-edge-neutral-arrow: rgba(15, 23, 42, 0.72);
+      --ov-edge-tone-bg: rgba(255, 255, 255, 0.66);
+      color-scheme: light;
+    }
+
+    .phone-scope[data-theme="dark"] {
+      --app-bg: #0B0D12;
+      --app-surface: #141821;
+      --app-surface-2: #1B202C;
+      --app-surface-3: #242B3A;
+      --app-border: rgba(255, 255, 255, 0.09);
+      --app-text: #F1F5F9;
+      --app-text-2: #94A3B8;
+      --app-text-3: #94A3B8;
+      --app-blue: #3B82F6;
+      --app-green: #22C55E;
+      --app-amber: #F59E0B;
+      --app-red: #EF4444;
+      --app-neutral: #64748B;
+      --blue-ink: #93C5FD;
+      --green-ink: #4ADE80;
+      --amber-ink: #FBBF24;
+      --red-ink: #FCA5A5;
+      --blue-soft: rgba(59, 130, 246, 0.18);
+      --green-soft: rgba(34, 197, 94, 0.16);
+      --amber-soft: rgba(245, 158, 11, 0.17);
+      --red-soft: rgba(239, 68, 68, 0.18);
+      --neutral-soft: rgba(148, 163, 184, 0.14);
+      --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.30), 0 6px 18px rgba(0, 0, 0, 0.25);
+      --dock-bg: rgba(11, 13, 18, 0.90);
+      --solid-blue: #2563EB;
+      --solid-red: #DC2626;
+
+      --ov-surface: #141821;
+      --ov-surface-2: #1B202C;
+      --ov-surface-3: #242B3A;
+      --ov-border: rgba(255, 255, 255, 0.09);
+      --ov-text: #F1F5F9;
+      --ov-text-2: #94A3B8;
+      --ov-text-3: #64748B;
+      --ov-blue: #3B82F6;
+      --ov-green: #22C55E;
+      --ov-amber: #F59E0B;
+      --ov-red: #EF4444;
+      --ov-neutral: #64748B;
+      --ov-stop-surface: rgba(239, 68, 68, 0.18);
+      --ov-stop-text: #EF4444;
+      --ov-stop-disabled-surface: #242B3A;
+      --ov-stop-disabled-text: rgba(241, 245, 249, 0.30);
+      --ov-shadow: 0 8px 24px rgba(0, 0, 0, 0.45), 0 1px 4px rgba(0, 0, 0, 0.25);
+      --ov-pip-shadow: 0 12px 32px rgba(0, 0, 0, 0.58), 0 2px 6px rgba(0, 0, 0, 0.32);
+      --ov-ball-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+      --ov-edge-neutral-bg: rgba(20, 24, 33, 0.58);
+      --ov-edge-neutral-border: rgba(255, 255, 255, 0.16);
+      --ov-edge-neutral-arrow: rgba(241, 245, 249, 0.78);
+      --ov-edge-tone-bg: rgba(20, 24, 33, 0.68);
+      color-scheme: dark;
+    }
+
+    .tone-blue { --tone: var(--app-blue); --tone-ink: var(--blue-ink); --tone-soft: var(--blue-soft); }
+    .tone-green { --tone: var(--app-green); --tone-ink: var(--green-ink); --tone-soft: var(--green-soft); }
+    .tone-amber { --tone: var(--app-amber); --tone-ink: var(--amber-ink); --tone-soft: var(--amber-soft); }
+    .tone-red { --tone: var(--app-red); --tone-ink: var(--red-ink); --tone-soft: var(--red-soft); }
+    .tone-neutral { --tone: var(--app-neutral); --tone-ink: var(--app-text-2); --tone-soft: var(--neutral-soft); }
+
+    .page-header {
+      max-width: 1220px;
+      margin: 0 auto 18px auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .page-header h1 {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+
+    .page-header p {
+      margin: 4px 0 0 0;
+      font-size: 13px;
+      color: var(--wb-text-2);
+    }
+
+    .badge-route {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 11px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      background: var(--wb-primary-soft);
+      color: var(--wb-primary);
+      border: 1px solid rgba(59, 130, 246, 0.25);
+    }
+
+    .workbench {
+      max-width: 1220px;
+      margin: 0 auto;
+      display: grid;
+      grid-template-columns: 392px minmax(0, 1fr);
+      gap: 24px;
+      align-items: start;
+    }
+
+    @media (max-width: 960px) {
+      .workbench {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    /* Phone Stage */
+    .phone-column {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .phone-bezel {
+      padding: 14px;
+      border-radius: 36px;
+      background: #11151E;
+      box-shadow: 0 22px 48px rgba(0, 0, 0, 0.28), inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+      user-select: none;
+    }
+
+    .phone-screen {
+      position: relative;
+      width: 360px;
+      height: 740px;
+      border-radius: 26px;
+      overflow: hidden;
+      background: var(--app-bg);
+      color: var(--app-text);
+      transition: background 180ms ease;
+    }
+
+    .phone-screen[data-scene="other-app"][data-wallpaper="light-app"] {
+      background: #F4F6F9;
+      color: #0F172A;
+    }
+
+    .phone-screen[data-scene="other-app"][data-wallpaper="dark-app"] {
+      background: #0D1117;
+      color: #E2E8F0;
+    }
+
+    .phone-screen[data-scene="other-app"][data-wallpaper="blue-wall"] {
+      background:
+        radial-gradient(circle at 20% 28%, rgba(255, 255, 255, 0.48) 0%, transparent 48%),
+        radial-gradient(circle at 78% 66%, rgba(30, 58, 138, 0.45) 0%, transparent 56%),
+        linear-gradient(155deg, #9BB6DE 0%, #6D8CC2 46%, #4565A3 100%);
+      color: #0F172A;
+    }
+
+    .status-bar {
+      position: relative;
+      z-index: 2;
+      height: 28px;
+      padding: 0 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      font-weight: 600;
+      opacity: 0.78;
+      pointer-events: none;
+    }
+
+    .nav-pill-bar {
+      position: absolute;
+      z-index: 2;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 20px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+    }
+
+    .nav-pill {
+      width: 112px;
+      height: 4px;
+      border-radius: 999px;
+      background: currentColor;
+      opacity: 0.28;
+    }
+
+    .safe-viewport {
+      position: absolute;
+      top: 28px;
+      left: 0;
+      right: 0;
+      bottom: 20px;
+    }
+
+    .scene-view {
+      position: absolute;
+      inset: 0;
+      display: none;
+    }
+
+    .scene-view.active {
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* Scene A: Mock 3rd-party App */
+    .mock-app {
+      height: 100%;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      cursor: default;
+    }
+
+    .mock-app-header,
+    .mock-card {
+      padding: 12px;
+      border-radius: 16px;
+      background: rgba(255, 255, 255, 0.80);
+      border: 1px solid rgba(15, 23, 42, 0.08);
+      backdrop-filter: blur(8px);
+    }
+
+    .mock-app-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 9px 12px;
+      border-radius: 14px;
+    }
+
+    .phone-screen[data-wallpaper="dark-app"] .mock-app-header,
+    .phone-screen[data-wallpaper="dark-app"] .mock-card {
+      background: rgba(255, 255, 255, 0.06);
+      border-color: rgba(255, 255, 255, 0.09);
+    }
+
+    .phone-screen[data-wallpaper="blue-wall"] .mock-app-header,
+    .phone-screen[data-wallpaper="blue-wall"] .mock-card {
+      background: rgba(255, 255, 255, 0.36);
+      border-color: rgba(255, 255, 255, 0.42);
+      color: #0F172A;
+    }
+
+    .mock-title { font-size: 13.5px; font-weight: 700; }
+    .mock-sub { font-size: 11px; opacity: 0.72; margin-top: 2px; }
+
+    .mock-btn-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+    .mock-btn {
+      border: 1px solid rgba(15, 23, 42, 0.12);
+      background: rgba(255, 255, 255, 0.88);
+      color: #0F172A;
+      border-radius: 10px;
+      padding: 6px 10px;
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .mock-btn:active { transform: scale(0.96); }
+
+    .phone-screen[data-wallpaper="dark-app"] .mock-btn {
+      background: rgba(255, 255, 255, 0.11);
+      border-color: rgba(255, 255, 255, 0.15);
+      color: #F1F5F9;
+    }
+
+    .mock-counter { font-size: 11.5px; font-variant-numeric: tabular-nums; opacity: 0.82; }
+
+    .mock-spacer {
+      flex: 1;
+      border-radius: 16px;
+      border: 1px dashed rgba(100, 116, 139, 0.28);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 18px;
+      font-size: 11.5px;
+      opacity: 0.76;
+      gap: 6px;
+    }
+
+    /* Scene B: Control App Home Replica */
+    .control-app {
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      background: var(--app-bg);
+      color: var(--app-text);
+    }
+
+    .home-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 4px 14px 10px;
+      border-bottom: 1px solid var(--app-border);
+      flex: none;
+    }
+
+    .app-mark {
+      width: 30px;
+      height: 30px;
+      border-radius: 11px;
+      display: grid;
+      place-items: center;
+      background: var(--blue-soft);
+      color: var(--blue-ink);
+      flex: none;
+    }
+
+    .home-title-wrap { min-width: 0; }
+    .home-title-wrap h2 { margin: 0; font-size: 13.5px; font-weight: 700; letter-spacing: -0.01em; }
+    .home-title-wrap p { margin: 0; font-size: 10.5px; color: var(--app-text-3); font-family: ui-monospace, monospace; }
+
+    .app-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 8px;
+      border-radius: 999px;
+      font-size: 10.5px;
+      font-weight: 600;
+      background: var(--tone-soft);
+      color: var(--tone-ink);
+    }
+    .app-pill i {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--tone);
+      flex: none;
+    }
+
+    .app-theme-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      height: 30px;
+      padding: 0 9px;
+      border-radius: 999px;
+      border: 1px solid var(--app-border);
+      background: var(--app-surface);
+      color: var(--app-text-2);
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .home-scroll {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      scrollbar-width: thin;
+    }
+
+    .app-card {
+      border: 1px solid var(--app-border);
+      border-radius: 18px;
+      padding: 12px;
+      background: var(--app-surface);
+      box-shadow: var(--card-shadow);
+      flex: none;
+    }
+
+    .repair-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: 14px;
+      border: 1px solid color-mix(in srgb, var(--app-amber), transparent 68%);
+      background: var(--amber-soft);
+      color: var(--amber-ink);
+      font-size: 11.5px;
+      flex: none;
+    }
+
+    .repair-banner strong { display: block; font-size: 12px; }
+    .repair-banner span { display: block; font-size: 10.5px; opacity: 0.9; margin-top: 2px; }
+    .repair-banner button {
+      flex: none;
+      border: 1px solid color-mix(in srgb, var(--app-amber), transparent 55%);
+      background: var(--app-surface);
+      color: var(--amber-ink);
+      border-radius: 10px;
+      padding: 5px 9px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .hero-card { padding: 13px; }
+    .hero-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+    .hero-dot-wrap { display: flex; align-items: center; gap: 7px; }
+    .hero-dot {
+      position: relative;
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--tone);
+    }
+    .hero-dot .ring {
+      position: absolute;
+      inset: 0;
+      border-radius: 50%;
+      background: var(--tone);
+      animation: pulseRing 1.8s cubic-bezier(0.2, 0.8, 0.2, 1) infinite;
+    }
+    .mode-chip {
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      background: var(--app-surface-2);
+      color: var(--app-text-2);
+    }
+    .mode-chip.primary-mode { background: var(--amber-soft); color: var(--amber-ink); }
+    .hero-title { margin: 0; font-size: 17px; font-weight: 700; line-height: 1.3; letter-spacing: -0.02em; }
+    .hero-sub { margin: 5px 0 0; font-size: 11px; color: var(--app-text-2); }
+
+    .card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 8px;
+      font-size: 11.5px;
+    }
+    .card-head h3 { margin: 0; font-size: 11.5px; font-weight: 600; color: var(--app-text-2); }
+    .card-head span { font-size: 10.5px; color: var(--app-text-3); }
+
+    .mode-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .mode-btn {
+      padding: 10px;
+      border-radius: 14px;
+      border: 1px solid var(--app-border);
+      background: var(--app-surface-2);
+      color: var(--app-text);
+      text-align: left;
+      cursor: pointer;
+    }
+    .mode-btn strong { display: block; font-size: 12px; font-weight: 700; }
+    .mode-btn small { display: block; margin-top: 3px; font-size: 10.5px; color: var(--app-text-2); line-height: 1.3; }
+    .mode-btn[aria-pressed="true"].m-virtual {
+      border-color: var(--app-blue);
+      background: var(--blue-soft);
+      color: var(--blue-ink);
+    }
+    .mode-btn[aria-pressed="true"].m-primary {
+      border-color: var(--app-amber);
+      background: var(--amber-soft);
+      color: var(--amber-ink);
+    }
+    .mode-btn[aria-pressed="true"] strong::after {
+      content: "";
+      display: inline-block;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: currentColor;
+      margin-left: 5px;
+      vertical-align: middle;
+    }
+
+    /* New: Virtual Display Live Preview Entry Card */
+    .preview-entry-card {
+      padding: 0;
+      display: flex;
+      align-items: stretch;
+      overflow: hidden;
+      transition: border-color 150ms ease, background 150ms ease;
+    }
+    .preview-entry-card.can-enter {
+      border-color: color-mix(in srgb, var(--app-blue), transparent 55%);
+    }
+    .preview-entry-main {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 12px;
+      border: none;
+      background: transparent;
+      color: inherit;
+      text-align: left;
+      cursor: pointer;
+    }
+    .preview-entry-main:disabled {
+      cursor: default;
+    }
+    .preview-entry-card.can-enter .preview-entry-main:hover {
+      background: var(--blue-soft);
+    }
+    .preview-icon-box {
+      width: 34px;
+      height: 34px;
+      border-radius: 11px;
+      display: grid;
+      place-items: center;
+      flex: none;
+      background: var(--app-surface-2);
+      color: var(--app-text-2);
+    }
+    .preview-entry-card.can-enter .preview-icon-box {
+      background: var(--blue-soft);
+      color: var(--blue-ink);
+    }
+    .preview-entry-copy {
+      flex: 1;
+      min-width: 0;
+    }
+    .preview-entry-title-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .preview-entry-title-row strong {
+      font-size: 12.5px;
+      font-weight: 700;
+    }
+    .preview-state-tag {
+      padding: 1px 6px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 600;
+      background: var(--neutral-soft);
+      color: var(--app-text-2);
+    }
+    .preview-state-tag.live {
+      background: var(--blue-soft);
+      color: var(--blue-ink);
+    }
+    .preview-state-tag.warn {
+      background: var(--amber-soft);
+      color: var(--amber-ink);
+    }
+    .preview-entry-desc {
+      margin-top: 3px;
+      font-size: 11px;
+      color: var(--app-text-2);
+      line-height: 1.35;
+    }
+    .preview-entry-arrow {
+      color: var(--blue-ink);
+      flex: none;
+      transition: opacity 150ms ease;
+    }
+    .preview-entry-card:not(.can-enter) .preview-entry-arrow {
+      opacity: 0.25;
+      color: var(--app-text-3);
+    }
+    .preview-switch-zone {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      padding: 10px 12px 10px 10px;
+      border-left: 1px solid var(--app-border);
+      flex: none;
+    }
+    .pill-switch {
+      position: relative;
+      width: 44px;
+      height: 25px;
+      border-radius: 999px;
+      border: 1px solid var(--app-border);
+      background: var(--app-surface-3);
+      padding: 0;
+      cursor: pointer;
+      transition: background 160ms ease, border-color 160ms ease;
+    }
+    .pill-switch::after {
+      content: "";
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 19px;
+      height: 19px;
+      border-radius: 50%;
+      background: #FFFFFF;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
+      transition: transform 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+    }
+    .pill-switch[aria-checked="true"] {
+      background: var(--solid-blue);
+      border-color: var(--solid-blue);
+    }
+    .pill-switch[aria-checked="true"]::after {
+      transform: translateX(19px);
+    }
+
+    .mini-row-card {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 12px;
+    }
+    .mini-row-card strong { font-size: 12.5px; }
+    .mini-row-card small { display: block; font-size: 10.5px; color: var(--app-text-3); margin-top: 2px; }
+
+    .stop-dock {
+      flex: none;
+      padding: 9px 14px 11px;
+      border-top: 1px solid var(--app-border);
+      background: var(--dock-bg);
+      backdrop-filter: blur(12px);
+    }
+    .dock-stop-btn {
+      width: 100%;
+      height: 42px;
+      border: none;
+      border-radius: 14px;
+      background: var(--solid-red);
+      color: #FFFFFF;
+      font-size: 13px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      cursor: pointer;
+    }
+    .dock-stop-btn.pending {
+      background: var(--red-soft);
+      color: var(--red-ink);
+      border: 1px solid var(--app-red);
+      cursor: default;
+    }
+
+    /* Scene C: Standalone Native Preview Activity */
+    .preview-activity {
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      background: var(--app-bg);
+      color: var(--app-text);
+    }
+    .preview-act-topbar {
+      flex: none;
+      height: 48px;
+      padding: 0 10px 0 6px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      border-bottom: 1px solid var(--app-border);
+      background: var(--app-surface);
+    }
+    .act-icon-btn {
+      width: 36px;
+      height: 36px;
+      border: none;
+      border-radius: 10px;
+      background: transparent;
+      color: var(--app-text);
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      flex: none;
+    }
+    .act-icon-btn:hover { background: var(--app-surface-2); }
+    .act-title-block { flex: 1; min-width: 0; }
+    .act-title-block h2 {
+      margin: 0;
+      font-size: 14px;
+      font-weight: 700;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .act-title-block span {
+      display: block;
+      font-size: 10.5px;
+      color: var(--app-text-3);
+      font-family: ui-monospace, monospace;
+    }
+    .act-pip-btn {
+      height: 30px;
+      padding: 0 10px;
+      border-radius: 9px;
+      border: 1px solid var(--app-border);
+      background: var(--app-surface-2);
+      color: var(--app-text);
+      font-size: 11.5px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      cursor: pointer;
+      flex: none;
+    }
+    .act-stage {
+      flex: 1;
+      min-height: 0;
+      padding: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+      background: radial-gradient(circle at 50% 35%, rgba(59, 130, 246, 0.08), transparent 65%);
+    }
+    .act-frame-shell {
+      position: relative;
+      border-radius: 16px;
+      overflow: hidden;
+      border: 1.5px solid var(--ov-border);
+      box-shadow: var(--ov-pip-shadow);
+      background: #0B0F17;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .act-frame-shell canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    .readonly-pill {
+      position: absolute;
+      top: 8px;
+      right: 8px;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: rgba(15, 23, 42, 0.68);
+      color: rgba(248, 250, 252, 0.92);
+      font-size: 10px;
+      font-weight: 600;
+      backdrop-filter: blur(6px);
+      pointer-events: none;
+    }
+    .act-empty-card {
+      width: 100%;
+      max-width: 292px;
+      padding: 20px 18px;
+      border-radius: 18px;
+      border: 1px solid var(--app-border);
+      background: var(--app-surface);
+      box-shadow: var(--card-shadow);
+      text-align: center;
+    }
+    .act-empty-icon {
+      width: 44px;
+      height: 44px;
+      border-radius: 14px;
+      margin: 0 auto 10px;
+      display: grid;
+      place-items: center;
+      background: var(--neutral-soft);
+      color: var(--app-text-2);
+    }
+    .act-empty-card h3 { margin: 0; font-size: 15px; font-weight: 700; }
+    .act-empty-card p { margin: 6px 0 14px; font-size: 12px; color: var(--app-text-2); }
+    .act-back-cta {
+      height: 36px;
+      padding: 0 16px;
+      border-radius: 10px;
+      border: none;
+      background: var(--solid-blue);
+      color: #FFFFFF;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .preview-act-bottom {
+      flex: none;
+      padding: 10px 14px 12px;
+      border-top: 1px solid var(--app-border);
+      background: var(--app-surface);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .act-status-line {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+    }
+    .act-status-left {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+    }
+    .act-status-left strong {
+      font-size: 12.5px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* Overlay Layer (StatusOverlay + VirtualDisplayPreviewOverlay) */
+    .overlay-layer {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      z-index: 20;
+    }
+
+    /* Existing StatusOverlay 3-state */
+    .overlay-root {
+      position: absolute;
+      pointer-events: auto;
+      user-select: none;
+      touch-action: none;
+      display: none;
+    }
+
+    .edge-handle {
+      width: 14px;
+      height: 60px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+      cursor: pointer;
+      backdrop-filter: blur(8px);
+    }
+    .edge-handle.side-right {
+      border-radius: 10px 0 0 10px;
+      border: 1px solid var(--edge-border);
+      border-right: none;
+    }
+    .edge-handle.side-left {
+      border-radius: 0 10px 10px 0;
+      border: 1px solid var(--edge-border);
+      border-left: none;
+    }
+    .edge-unread-dot {
+      position: absolute;
+      top: 6px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      display: none;
+    }
+
+    .ball-view {
+      width: 48px;
+      height: 48px;
+      border-radius: 50%;
+      background: var(--ov-surface);
+      border: 2px solid var(--ov-neutral);
+      box-shadow: var(--ov-ball-shadow);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      position: relative;
+    }
+    .ball-text {
+      text-align: center;
+      font-size: 11px;
+      font-weight: 700;
+      line-height: 1.12;
+      color: var(--ov-text);
+      pointer-events: none;
+    }
+    .ball-text .status-line { display: block; font-size: 10.5px; }
+    .ball-unread {
+      position: absolute;
+      top: -2px;
+      right: -2px;
+      min-width: 16px;
+      height: 16px;
+      padding: 0 4px;
+      border-radius: 999px;
+      background: var(--ov-red);
+      color: #FFFFFF;
+      font-size: 9px;
+      font-weight: 700;
+      display: none;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .panel-view {
+      width: 260px;
+      padding: 10px;
+      border-radius: 18px;
+      background: var(--ov-surface);
+      border: 1px solid var(--ov-border);
+      box-shadow: var(--ov-shadow);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .panel-header {
+      height: 32px;
+      padding-left: 4px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      cursor: grab;
+    }
+    .panel-header:active { cursor: grabbing; }
+    .pulse-box { position: relative; width: 8px; height: 8px; flex: none; }
+    .panel-tone-dot, .panel-pulse-ring {
+      position: absolute;
+      inset: 0;
+      border-radius: 50%;
+      background: var(--ov-neutral);
+    }
+    .panel-pulse-ring {
+      opacity: 0;
+      pointer-events: none;
+    }
+    .panel-pulse-ring.active {
+      animation: pulseRing 1.8s cubic-bezier(0.2, 0.8, 0.2, 1) infinite;
+    }
+    @keyframes pulseRing {
+      0% { transform: scale(0.95); opacity: 0.72; }
+      75%, 100% { transform: scale(2.1); opacity: 0; }
+    }
+    .panel-title {
+      flex: 1;
+      min-width: 0;
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--ov-text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .panel-icon-btn {
+      width: 28px;
+      height: 28px;
+      border: none;
+      border-radius: 9px;
+      background: var(--ov-surface-2);
+      color: var(--ov-text-2);
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      flex: none;
+      transition: background 120ms ease, color 120ms ease;
+    }
+    .panel-icon-btn.pip-active {
+      background: var(--blue-soft);
+      color: var(--blue-ink);
+    }
+    .panel-subtitle {
+      padding: 6px 9px;
+      border-radius: 10px;
+      background: var(--ov-surface-2);
+      color: var(--ov-text-2);
+      font-size: 11.5px;
+      line-height: 1.35;
+      display: none;
+    }
+    .panel-actions {
+      height: 36px;
+      display: flex;
+      gap: 6px;
+    }
+    .panel-btn {
+      border: none;
+      border-radius: 10px;
+      font-size: 12px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      cursor: pointer;
+      position: relative;
+      padding: 0 6px;
+    }
+    .panel-btn-stop {
+      flex: 1;
+      background: var(--ov-stop-surface);
+      color: var(--ov-stop-text);
+    }
+    .panel-btn-stop.disabled {
+      background: var(--ov-stop-disabled-surface);
+      color: var(--ov-stop-disabled-text);
+      cursor: default;
+    }
+    .panel-btn-secondary {
+      flex: 0.62;
+      background: var(--ov-surface-2);
+      color: var(--ov-text-2);
+      font-weight: 600;
+    }
+    .panel-unread-badge {
+      position: absolute;
+      top: -5px;
+      right: -4px;
+      min-width: 15px;
+      height: 15px;
+      padding: 0 4px;
+      border-radius: 999px;
+      background: var(--ov-red);
+      color: #FFFFFF;
+      font-size: 9px;
+      font-weight: 700;
+      display: none;
+      align-items: center;
+      justify-content: center;
+    }
+
+    /* New: Independent R2 VirtualDisplayPreviewOverlay */
+    .pip-overlay {
+      position: absolute;
+      pointer-events: auto;
+      user-select: none;
+      touch-action: none;
+      display: none;
+      flex-direction: column;
+      border-radius: 14px;
+      overflow: hidden;
+      background: var(--ov-surface);
+      border: 1.5px solid var(--ov-blue);
+      box-shadow: var(--ov-pip-shadow);
+      z-index: 30;
+    }
+    .pip-topbar {
+      height: 28px;
+      padding: 0 4px 0 8px;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      background: var(--ov-surface);
+      border-bottom: 1px solid var(--ov-border);
+      cursor: grab;
+      flex: none;
+    }
+    .pip-topbar:active { cursor: grabbing; }
+    .pip-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--ov-blue);
+      flex: none;
+    }
+    .pip-status-label {
+      flex: 1;
+      min-width: 0;
+      font-size: 10.5px;
+      font-weight: 700;
+      color: var(--ov-text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .pip-stop-btn {
+      height: 20px;
+      padding: 0 6px;
+      border: none;
+      border-radius: 6px;
+      background: var(--ov-stop-surface);
+      color: var(--ov-stop-text);
+      font-size: 10px;
+      font-weight: 700;
+      cursor: pointer;
+      flex: none;
+    }
+    .pip-stop-btn.disabled {
+      background: var(--ov-stop-disabled-surface);
+      color: var(--ov-stop-disabled-text);
+      cursor: default;
+    }
+    .pip-close-btn {
+      width: 20px;
+      height: 20px;
+      border: none;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--ov-text-2);
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      flex: none;
+    }
+    .pip-close-btn:hover { background: var(--ov-surface-2); }
+
+    .pip-video-wrap {
+      position: relative;
+      background: #0B0F17;
+      flex: none;
+      cursor: grab;
+      overflow: hidden;
+    }
+    .pip-video-wrap:active { cursor: grabbing; }
+    .pip-video-wrap canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    .pip-size-pill {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      transform: translate(-50%, -50%);
+      padding: 4px 8px;
+      border-radius: 999px;
+      background: rgba(15, 23, 42, 0.78);
+      color: #F8FAFC;
+      font-size: 10px;
+      font-weight: 600;
+      font-family: ui-monospace, monospace;
+      white-space: nowrap;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 150ms ease;
+    }
+    .pip-size-pill.visible { opacity: 1; }
+
+    .pip-resize-handle {
+      position: absolute;
+      right: 0;
+      bottom: 0;
+      width: 22px;
+      height: 22px;
+      cursor: nwse-resize;
+      display: flex;
+      align-items: flex-end;
+      justify-content: flex-end;
+      padding: 4px;
+      background: linear-gradient(135deg, transparent 50%, rgba(15, 23, 42, 0.42) 100%);
+      z-index: 5;
+    }
+    .pip-resize-grip {
+      width: 9px;
+      height: 9px;
+      border-right: 2px solid rgba(255, 255, 255, 0.90);
+      border-bottom: 2px solid rgba(255, 255, 255, 0.90);
+      border-bottom-right-radius: 2px;
+    }
+
+    /* Toast inside phone */
+    .phone-toast {
+      position: absolute;
+      left: 50%;
+      bottom: 62px;
+      transform: translateX(-50%);
+      padding: 6px 12px;
+      border-radius: 12px;
+      background: rgba(15, 23, 42, 0.88);
+      color: #F8FAFC;
+      font-size: 11px;
+      font-weight: 600;
+      white-space: nowrap;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 150ms ease;
+      z-index: 40;
+    }
+    .phone-toast.visible { opacity: 1; }
+
+    /* Right Column: Workbench Controls */
+    .controls-panel {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .wb-card {
+      background: var(--wb-card);
+      border: 1px solid var(--wb-border);
+      border-radius: 16px;
+      padding: 15px 16px;
+      box-shadow: var(--wb-shadow);
+    }
+    .wb-card h2 {
+      margin: 0 0 10px 0;
+      font-size: 13.5px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .wb-section-sub {
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--wb-text-3);
+    }
+    .chip-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+    }
+    .chip {
+      border: 1px solid var(--wb-border);
+      background: var(--wb-surface-2);
+      color: var(--wb-text-2);
+      border-radius: 9px;
+      padding: 6px 10px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .chip.active {
+      background: var(--wb-primary-soft);
+      border-color: var(--wb-primary);
+      color: var(--wb-primary);
+    }
+    .control-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+    @media (max-width: 600px) {
+      .control-grid { grid-template-columns: 1fr; }
+    }
+    .telemetry-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px;
+    }
+    @media (max-width: 640px) {
+      .telemetry-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    .tel-item {
+      padding: 8px 10px;
+      border-radius: 10px;
+      background: var(--wb-surface-2);
+      border: 1px solid var(--wb-border);
+    }
+    .tel-item span { display: block; font-size: 11px; color: var(--wb-text-3); }
+    .tel-item strong { display: block; margin-top: 2px; font-size: 12px; color: var(--wb-text); font-family: ui-monospace, monospace; }
+
+    .guide-list {
+      margin: 0;
+      padding-left: 18px;
+      font-size: 12px;
+      color: var(--wb-text-2);
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .guide-list strong { color: var(--wb-text); }
+
+    .event-log {
+      background: var(--wb-log-bg);
+      color: var(--wb-log-text);
+      border-radius: 11px;
+      padding: 10px 12px;
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 11.5px;
+      height: 156px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .log-line { display: flex; gap: 8px; }
+    .log-ts { color: #64748B; flex: none; }
+    .clear-btn {
+      border: 1px solid var(--wb-border);
+      background: transparent;
+      color: var(--wb-text-2);
+      border-radius: 7px;
+      padding: 3px 8px;
+      font-size: 11px;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <header class="page-header">
+    <div>
+      <h1>Mobile Use 虚拟屏实时预览 · 交互原型工作台</h1>
+      <p>R2 独立画中画悬浮窗（自由拖动 + 双击三档 + 右下角自由缩放 + 一键 STOP）· 控制页胶囊开关与入口 · 独立全屏预览页（30/60 FPS GPU 硬件直绘模拟）</p>
+    </div>
+    <span class="badge-route">R2 方案 · 契约 37 不变 · 仅只读监控</span>
+  </header>
+
+  <main class="workbench">
+    <!-- Left: 360x740dp Phone Stage -->
+    <section class="phone-column">
+      <div class="phone-bezel">
+        <div class="phone-screen phone-scope" id="phoneScreen" data-theme="light" data-scene="other-app" data-wallpaper="light-app">
+          <div class="status-bar">
+            <span>20:48</span>
+            <span>5G · 92%</span>
+          </div>
+
+          <div class="safe-viewport" id="safeViewport">
+            <!-- Scene A: Third-party primary display App -->
+            <div class="scene-view active" id="sceneOtherApp">
+              <div class="mock-app" id="mockAppRoot">
+                <div class="mock-app-header">
+                  <div>
+                    <div class="mock-title">主屏其他应用（测试点击透传）</div>
+                    <div class="mock-sub">模拟用户在主屏正常浏览/操作其它应用</div>
+                  </div>
+                  <span class="mock-counter" id="clickCounter">点击 0 次</span>
+                </div>
+
+                <div class="mock-card">
+                  <div class="mock-title">双悬浮窗共处与交互验证</div>
+                  <div class="mock-sub">
+                    1) <b>预览悬浮窗</b>按 <code>FLAG_NOT_FOCUSABLE</code> 悬停，点空白处<b>不会自动收起</b>；<br />
+                    2) <b>三态面板</b>带 <code>ACTION_OUTSIDE</code>，点面板外会自动缩球并把点击传给下层；<br />
+                    3) 拖动预览窗右上/主体可移位，<b>双击画面</b>切小/中/大三档，拖<b>右下角抓手</b>自由缩放。
+                  </div>
+                  <div class="mock-btn-row">
+                    <button class="mock-btn" id="mockBtnA" type="button">下层按钮 A</button>
+                    <button class="mock-btn" id="mockBtnB" type="button">下层按钮 B</button>
+                    <button class="mock-btn" id="mockGoControlBtn" type="button">打开控制 App</button>
+                  </div>
+                </div>
+
+                <div class="mock-spacer">
+                  <span>主屏空白内容区</span>
+                  <span>可从右侧工作台切换「状态预设 / 横竖屏 / FLAG_SECURE / 息屏」</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Scene B: Control App Home -->
+            <div class="scene-view" id="sceneControlApp">
+              <div class="control-app">
+                <header class="home-header">
+                  <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+                    <span class="app-mark">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2" width="10" height="20" rx="2.5"/><path d="M11 18h2"/></svg>
+                    </span>
+                    <div class="home-title-wrap">
+                      <h2>Mobile Use 控制</h2>
+                      <p>v0.44.0 · 契约 37</p>
+                    </div>
+                  </div>
+                  <div style="display:flex;align-items:center;gap:6px;">
+                    <span class="app-pill" id="homeConnPill"><i aria-hidden="true"></i><span id="homeConnText">已连接</span></span>
+                    <button class="app-theme-btn" id="homeThemeBtn" type="button">浅色</button>
+                  </div>
+                </header>
+
+                <div class="home-scroll">
+                  <div class="repair-banner" id="homeRepairBanner" style="display:none;">
+                    <div>
+                      <strong>悬浮窗权限未授予</strong>
+                      <span>悬浮预览窗已隐藏；仍可点击下方卡片进入页内预览。</span>
+                    </div>
+                    <button type="button" id="homeGrantOverlayBtn">模拟授权</button>
+                  </div>
+
+                  <section class="app-card hero-card">
+                    <div class="hero-top">
+                      <div class="hero-dot-wrap">
+                        <span class="hero-dot" id="homeHeroDot"><span class="ring" id="homeHeroPulse"></span></span>
+                        <span class="mode-chip" id="homeModeChip">虚拟屏</span>
+                      </div>
+                      <span style="font-size:10.5px;color:var(--app-text-3);" id="homeFreshText">1 秒前同步</span>
+                    </div>
+                    <h3 class="hero-title" id="homeHeroTitle">Agent · 正在操作</h3>
+                    <p class="hero-sub" id="homeHeroSub">阶段：正在操作（采集中） · 来源 P1</p>
+                  </section>
+
+                  <section class="app-card">
+                    <div class="card-head">
+                      <h3>操作屏幕</h3>
+                      <span id="homeModeReadyText">可即时切换</span>
+                    </div>
+                    <div class="mode-grid">
+                      <button class="mode-btn m-virtual" id="homeModeVirtual" type="button" aria-pressed="true">
+                        <strong>虚拟屏</strong>
+                        <small>独立后台运行，不打扰主屏</small>
+                      </button>
+                      <button class="mode-btn m-primary" id="homeModePrimary" type="button" aria-pressed="false">
+                        <strong>主屏共享</strong>
+                        <small>共享当前屏幕，需原生确认</small>
+                      </button>
+                    </div>
+                  </section>
+
+                  <!-- New Card: Virtual Display Live Preview -->
+                  <section class="app-card preview-entry-card" id="homePreviewCard" aria-label="虚拟屏实时预览">
+                    <button class="preview-entry-main" id="homePreviewEnterBtn" type="button">
+                      <span class="preview-icon-box">
+                        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="14" rx="2.5"/><path d="M8 21h8"/><path d="M12 18v3"/><path d="M9.5 11.5l2 2 3.5-4"/></svg>
+                      </span>
+                      <div class="preview-entry-copy">
+                        <div class="preview-entry-title-row">
+                          <strong>虚拟屏实时预览</strong>
+                          <span class="preview-state-tag" id="homePreviewTag">可预览</span>
+                        </div>
+                        <div class="preview-entry-desc" id="homePreviewDesc">点击进入全屏实时监控（只读）</div>
+                      </div>
+                      <svg class="preview-entry-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>
+                    </button>
+                    <div class="preview-switch-zone">
+                      <button class="pill-switch" id="homePreviewSwitch" type="button" role="switch" aria-checked="true" aria-label="开启虚拟屏实时预览"></button>
+                    </div>
+                  </section>
+
+                  <section class="app-card mini-row-card">
+                    <div>
+                      <strong>Agent 消息</strong>
+                      <small>未读 <span id="homeMsgUnread">2</span> 条 · 共 5 条</small>
+                    </div>
+                    <span style="font-size:11px;color:var(--blue-ink);font-weight:600;">查看</span>
+                  </section>
+
+                  <section class="app-card mini-row-card">
+                    <div>
+                      <strong>运行详情</strong>
+                      <small id="homeDisplayMeta">ID 12 · 1080×2400 · 420dpi</small>
+                    </div>
+                    <span style="font-size:11px;color:var(--app-text-3);">抽屉</span>
+                  </section>
+                </div>
+
+                <footer class="stop-dock">
+                  <button class="dock-stop-btn" id="homeStopBtn" type="button">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2.5"/></svg>
+                    <span id="homeStopLabel">停止操作</span>
+                  </button>
+                </footer>
+              </div>
+            </div>
+
+            <!-- Scene C: Standalone Native Preview Activity -->
+            <div class="scene-view" id="scenePreviewPage">
+              <div class="preview-activity">
+                <header class="preview-act-topbar">
+                  <button class="act-icon-btn" id="actBackBtn" type="button" title="返回控制界面">
+                    <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+                  </button>
+                  <div class="act-title-block">
+                    <h2>虚拟屏实时预览</h2>
+                    <span id="actMetaLine">GPU 直绘 · 60 FPS · 1080×2400</span>
+                  </div>
+                  <button class="act-pip-btn" id="actToPipBtn" type="button" title="切回悬浮小窗模式">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><rect x="11" y="11" width="8" height="6" rx="1" fill="currentColor" fill-opacity="0.22"/></svg>
+                    小窗
+                  </button>
+                </header>
+
+                <div class="act-stage" id="actStage">
+                  <div class="act-frame-shell" id="actFrameShell">
+                    <canvas id="actCanvas"></canvas>
+                    <span class="readonly-pill">只读监控</span>
+                  </div>
+
+                  <div class="act-empty-card" id="actEmptyCard" style="display:none;">
+                    <div class="act-empty-icon">
+                      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M4 20l16-16"/></svg>
+                    </div>
+                    <h3 id="actEmptyTitle">虚拟屏已关闭</h3>
+                    <p id="actEmptyDesc">当前会话已结束（用户停止），虚拟屏资源已释放。</p>
+                    <button class="act-back-cta" id="actEmptyBackBtn" type="button">返回控制界面</button>
+                  </div>
+                </div>
+
+                <footer class="preview-act-bottom">
+                  <div class="act-status-line">
+                    <div class="act-status-left">
+                      <span class="hero-dot" id="actStatusDot" style="width:8px;height:8px;"></span>
+                      <strong id="actStatusText">Agent · 正在操作（采集中）</strong>
+                    </div>
+                    <span style="font-size:11px;color:var(--app-text-3);" id="actFpsLabel">60 FPS</span>
+                  </div>
+                  <button class="dock-stop-btn" id="actStopBtn" type="button">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2.5"/></svg>
+                    <span id="actStopLabel">停止操作</span>
+                  </button>
+                </footer>
+              </div>
+            </div>
+
+            <!-- Overlay Layer -->
+            <div class="overlay-layer" id="overlayLayer">
+              <!-- Existing StatusOverlay (3-state) -->
+              <div class="overlay-root" id="statusOverlayRoot">
+                <div class="edge-handle side-right" id="edgeView" style="display:none;">
+                  <span class="edge-unread-dot" id="edgeUnread"></span>
+                  <svg id="edgeArrow" width="10" height="26" viewBox="0 0 10 26" fill="none">
+                    <path d="M7.5 3.5L2.5 13L7.5 22.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                  </svg>
+                </div>
+
+                <div class="ball-view" id="ballView" style="display:none;">
+                  <div class="ball-text" id="ballText"></div>
+                  <span class="ball-unread" id="ballUnread"></span>
+                </div>
+
+                <div class="panel-view" id="panelView" style="display:none;">
+                  <div class="panel-header" id="panelHeader">
+                    <span class="pulse-box">
+                      <span class="panel-pulse-ring" id="panelPulseRing"></span>
+                      <span class="panel-tone-dot" id="panelToneDot"></span>
+                    </span>
+                    <span class="panel-title" id="panelTitle">Agent · 正在操作</span>
+                    <button class="panel-icon-btn" id="panelPipBtn" type="button" title="显示/隐藏虚拟屏预览小窗" style="display:none;">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4.5" width="19" height="15" rx="2.5"/><rect x="11.5" y="10.5" width="7.5" height="6" rx="1.2" fill="currentColor" fill-opacity="0.25"/></svg>
+                    </button>
+                    <button class="panel-icon-btn" id="panelToBallBtn" type="button" title="缩为悬浮球">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="7"/></svg>
+                    </button>
+                    <button class="panel-icon-btn" id="panelToEdgeBtn" type="button" title="贴边收起">
+                      <svg id="panelEdgeIcon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h10"/><path d="M11 8l4 4-4 4"/><path d="M19 5v14"/></svg>
+                    </button>
+                  </div>
+                  <div class="panel-subtitle" id="panelSubtitle"></div>
+                  <div class="panel-actions">
+                    <button class="panel-btn panel-btn-stop" id="panelStopBtn" type="button">停止操作</button>
+                    <button class="panel-btn panel-btn-secondary" id="panelMsgBtn" type="button">
+                      消息
+                      <span class="panel-unread-badge" id="panelUnread"></span>
+                    </button>
+                    <button class="panel-btn panel-btn-secondary" id="panelOpenBtn" type="button">控制</button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- New: Independent R2 VirtualDisplayPreviewOverlay -->
+              <div class="pip-overlay" id="pipOverlay">
+                <div class="pip-topbar" id="pipTopbar">
+                  <span class="pip-dot" id="pipDot"></span>
+                  <span class="pip-status-label" id="pipStatusLabel">正在操作</span>
+                  <button class="pip-stop-btn" id="pipStopBtn" type="button">停止</button>
+                  <button class="pip-close-btn" id="pipCloseBtn" type="button" title="本次会话收起预览（不关闭总开关）">
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12"/><path d="M18 6L6 18"/></svg>
+                  </button>
+                </div>
+                <div class="pip-video-wrap" id="pipVideoWrap">
+                  <canvas id="pipCanvas"></canvas>
+                  <div class="pip-size-pill" id="pipSizePill">168 × 373 dp</div>
+                  <div class="pip-resize-handle" id="pipResizeHandle" title="按住拖拉自由缩放">
+                    <span class="pip-resize-grip"></span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="phone-toast" id="phoneToast"></div>
+          </div>
+
+          <div class="nav-pill-bar"><span class="nav-pill"></span></div>
+        </div>
+      </div>
+      <div style="font-size:12px;color:var(--wb-text-2);text-align:center;">
+        提示：预览窗可拖顶栏或画面移动；<b>双击画面</b>切小/中/大三档；拖<b>右下角抓手</b>自由缩放
+      </div>
+    </section>
+
+    <!-- Right: Workbench Controls & Live Telemetry -->
+    <section class="controls-panel">
+      <div class="wb-card">
+        <h2>1. 画面场景与视觉主题 <span class="wb-section-sub">验证双窗显隐耦合</span></h2>
+        <div class="control-grid">
+          <div>
+            <div style="font-size:11.5px;color:var(--wb-text-3);margin-bottom:6px;">当前前台界面</div>
+            <div class="chip-group" id="sceneGroup">
+              <button class="chip active" data-scene="other-app" type="button">第三方主屏 App</button>
+              <button class="chip" data-scene="control-app" type="button">控制 App 主页</button>
+              <button class="chip" data-scene="preview-page" type="button">独立预览页</button>
+            </div>
+          </div>
+          <div>
+            <div style="font-size:11.5px;color:var(--wb-text-3);margin-bottom:6px;">主题与壁纸</div>
+            <div class="chip-group" id="themeGroup">
+              <button class="chip active" data-theme="light" type="button">浅色</button>
+              <button class="chip" data-theme="dark" type="button">深色</button>
+              <button class="chip active" data-wallpaper="light-app" type="button">浅白页</button>
+              <button class="chip" data-wallpaper="dark-app" type="button">深黑页</button>
+              <button class="chip" data-wallpaper="blue-wall" type="button">浅蓝壁纸</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="wb-card">
+        <h2>2. 运行状态与虚拟屏生命周期 <span class="wb-section-sub">测试自动弹出与边界守卫</span></h2>
+        <div class="chip-group" id="presetGroup" style="margin-bottom:10px;">
+          <button class="chip active" data-preset="working" type="button">虚拟屏 · 正在操作</button>
+          <button class="chip" data-preset="idle" type="button">虚拟屏 · 会话空闲</button>
+          <button class="chip" data-preset="standby" type="button">虚拟屏 · 待命(未建屏)</button>
+          <button class="chip" data-preset="primary" type="button">主屏共享 · 正在操作</button>
+          <button class="chip" data-preset="stop_pending" type="button">停止待同步(stopPending)</button>
+          <button class="chip" data-preset="ended" type="button">上次会话已结束</button>
+          <button class="chip" data-preset="disconnected" type="button">连接中断</button>
+        </div>
+        <div class="chip-group" id="deviceToggles">
+          <button class="chip active" id="orientPortraitBtn" type="button">竖屏 9:20 (1080×2400)</button>
+          <button class="chip" id="orientLandscapeBtn" type="button">横屏 20:9 (2400×1080)</button>
+          <button class="chip" id="flagSecureBtn" type="button">模拟 FLAG_SECURE 黑屏</button>
+          <button class="chip" id="screenOffBtn" type="button">模拟息屏 (0 FPS)</button>
+          <button class="chip active" id="overlayPermBtn" type="button">悬浮窗权限：已授</button>
+          <button class="chip" id="newSessionBtn" type="button" style="border-color:var(--wb-primary);color:var(--wb-primary);">模拟新虚拟屏会话启动</button>
+        </div>
+      </div>
+
+      <div class="wb-card">
+        <h2>3. 实时状态观测 <span class="wb-section-sub">单路 GPU 输出 · 零重复渲染</span></h2>
+        <div class="telemetry-grid">
+          <div class="tel-item"><span>胶囊总开关（持久化）</span><strong id="telSwitch">开启</strong></div>
+          <div class="tel-item"><span>本次会话临时收起</span><strong id="telDismissed">false</strong></div>
+          <div class="tel-item"><span>悬浮预览窗显隐</span><strong id="telPipVisible">显示中</strong></div>
+          <div class="tel-item"><span>StatusOverlay 显隐</span><strong id="telStatusOverlay">ball · 显示</strong></div>
+          <div class="tel-item"><span>GPU 渲染目标与帧率</span><strong id="telGpuSink">悬浮窗 · 30 FPS</strong></div>
+          <div class="tel-item"><span>悬浮窗尺寸（dp）</span><strong id="telPipSize">168 × 373</strong></div>
+        </div>
+      </div>
+
+      <div class="wb-card">
+        <h2>4. 核心交互验看清单</h2>
+        <ul class="guide-list">
+          <li><strong>三态耦合与双窗规则</strong>：切到「控制 App 主页」时，三态悬浮球自动隐藏，而<b>虚拟屏预览小窗继续浮在上方</b>；点击主页卡片进入「独立预览页」时，两个悬浮窗同时隐藏，画面以 60 FPS 直出；点返回或「小窗」立即恢复。</li>
+          <li><strong>胶囊开关 vs 临时「×」</strong>：点预览小窗右上角 <code>×</code> 只在本会话内收起小窗，<b>不关闭控制页的胶囊开关</b>；点击「模拟新虚拟屏会话启动」会重置临时收起并自动弹出；也可展开三态面板点顶栏小窗图标随时拉回。</li>
+          <li><strong>一触急停（STOP）与空态停留</strong>：在独立预览页或小窗直接点「停止」，立即切为低对比「停止中」防重态；若停在独立预览页，页面保留并显示「虚拟屏已关闭」提示，不突然闪退。</li>
+          <li><strong>只读与比例缩放</strong>：单击预览画面不会穿透操控虚拟屏；双击切换 <code>116 / 168 / 224 dp</code> 三档；拖动右下角抓手可无级等比缩放到 <code>[96, 280] dp</code>。</li>
+        </ul>
+      </div>
+
+      <div class="wb-card">
+        <h2>
+          5. 交互事件日志
+          <button class="clear-btn" id="clearLogBtn" type="button">清空</button>
+        </h2>
+        <div class="event-log" id="eventLog"></div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    (function () {
+      const VIEW_W = 360;
+      const VIEW_H = 692; // 740 - 28(status) - 20(nav)
+      const PIP_TOPBAR_H = 28;
+      const PIP_MIN_W = 96;
+      const PIP_MAX_W = 280;
+      const PRESETS = [
+        { name: '小档', width: 116 },
+        { name: '中档', width: 168 },
+        { name: '大档', width: 224 }
+      ];
+
+      const STATUS_PRESETS = {
+        working: {
+          mode: 'virtual',
+          hasVirtualDisplay: true,
+          stopPending: false,
+          fresh: true,
+          tone: 'blue',
+          pulse: true,
+          heroTitle: 'Agent · 正在操作',
+          heroSub: '阶段：正在操作（采集中） · 来源 P1',
+          panelTitle: 'Agent · 正在操作',
+          panelSubtitle: '阶段：正在操作（采集中）',
+          pipStatus: '正在操作',
+          ballStatus: '运行',
+          reasonLabel: ''
+        },
+        idle: {
+          mode: 'virtual',
+          hasVirtualDisplay: true,
+          stopPending: false,
+          fresh: true,
+          tone: 'green',
+          pulse: false,
+          heroTitle: 'Agent · 会话有效，当前无设备操作',
+          heroSub: '虚拟屏 · 来源 P1',
+          panelTitle: 'Agent · 会话有效，当前无设备操作',
+          panelSubtitle: '虚拟屏 · 来源 P1',
+          pipStatus: '会话空闲',
+          ballStatus: '空闲',
+          reasonLabel: ''
+        },
+        standby: {
+          mode: 'virtual',
+          hasVirtualDisplay: false,
+          stopPending: false,
+          fresh: true,
+          tone: 'neutral',
+          pulse: false,
+          heroTitle: '虚拟屏 · 待命',
+          heroSub: '等待 Agent 建立会话',
+          panelTitle: '虚拟屏 · 待命',
+          panelSubtitle: '',
+          pipStatus: '待命',
+          ballStatus: '待命',
+          reasonLabel: '虚拟屏尚未创建'
+        },
+        primary: {
+          mode: 'primary',
+          hasVirtualDisplay: false,
+          stopPending: false,
+          fresh: true,
+          tone: 'amber',
+          pulse: true,
+          heroTitle: 'Agent · 正在操作',
+          heroSub: '主屏共享 · 阶段：正在操作（采集中）',
+          panelTitle: 'Agent · 正在操作',
+          panelSubtitle: '主屏共享 · 阶段：正在操作（采集中）',
+          pipStatus: '主屏共享',
+          ballStatus: '运行',
+          reasonLabel: '当前为主屏共享模式'
+        },
+        stop_pending: {
+          mode: 'virtual',
+          hasVirtualDisplay: false,
+          stopPending: true,
+          fresh: true,
+          tone: 'red',
+          pulse: false,
+          heroTitle: '已阻止本地旧命令 · 停止待同步',
+          heroSub: '序号 12 · 正在同步服务',
+          panelTitle: '停止待同步',
+          panelSubtitle: '序号 12 · 正在同步服务',
+          pipStatus: '停止中',
+          ballStatus: '停中',
+          reasonLabel: '用户停止'
+        },
+        ended: {
+          mode: 'virtual',
+          hasVirtualDisplay: false,
+          stopPending: false,
+          fresh: true,
+          tone: 'neutral',
+          pulse: false,
+          heroTitle: '上次会话已结束 · Agent 正常释放',
+          heroSub: '上次模式：虚拟屏',
+          panelTitle: '上次会话已结束 · Agent 正常释放',
+          panelSubtitle: '上次模式：虚拟屏',
+          pipStatus: '已结束',
+          ballStatus: '结束',
+          reasonLabel: '会话已结束'
+        },
+        disconnected: {
+          mode: 'virtual',
+          hasVirtualDisplay: false,
+          stopPending: false,
+          fresh: false,
+          tone: 'red',
+          pulse: false,
+          heroTitle: '连接中断 · 服务状态未知',
+          heroSub: '连接重试中 · 停止入口仍可用',
+          panelTitle: '连接中断 · 状态未知',
+          panelSubtitle: '连接重试中 · 停止入口仍可用',
+          pipStatus: '断线',
+          ballStatus: '断线',
+          reasonLabel: '连接中断'
+        }
+      };
+
+      const state = {
+        scene: 'other-app',
+        previousNonPreviewScene: 'control-app',
+        theme: 'light',
+        wallpaper: 'light-app',
+        presetKey: 'working',
+        orientation: 'portrait', // portrait (1080x2400) | landscape (2400x1080)
+        flagSecure: false,
+        screenOff: false,
+        overlayGranted: true,
+        unread: 2,
+
+        // Persisted preview preference & per-session dismissal
+        previewEnabled: true,
+        dismissedForSession: false,
+
+        // StatusOverlay 3-state
+        statusForm: 'ball', // edge_handle | ball | panel
+        statusSideRight: true,
+        statusNormX: 0.96,
+        statusNormY: 0.14,
+
+        // VirtualDisplayPreviewOverlay geometry
+        pipWidth: 168,
+        pipNormX: 0.94,
+        pipNormY: 0.56,
+        pipPresetIndex: 1,
+
+        clickCount: 0,
+        lastToastTimer: null,
+        sizePillTimer: null
+      };
+
+      // DOM refs
+      const phoneScreen = document.getElementById('phoneScreen');
+      const safeViewport = document.getElementById('safeViewport');
+      const sceneOtherApp = document.getElementById('sceneOtherApp');
+      const sceneControlApp = document.getElementById('sceneControlApp');
+      const scenePreviewPage = document.getElementById('scenePreviewPage');
+      const phoneToast = document.getElementById('phoneToast');
+
+      const statusOverlayRoot = document.getElementById('statusOverlayRoot');
+      const edgeView = document.getElementById('edgeView');
+      const edgeArrow = document.getElementById('edgeArrow');
+      const edgeUnread = document.getElementById('edgeUnread');
+      const ballView = document.getElementById('ballView');
+      const ballText = document.getElementById('ballText');
+      const ballUnread = document.getElementById('ballUnread');
+      const panelView = document.getElementById('panelView');
+      const panelHeader = document.getElementById('panelHeader');
+      const panelToneDot = document.getElementById('panelToneDot');
+      const panelPulseRing = document.getElementById('panelPulseRing');
+      const panelTitle = document.getElementById('panelTitle');
+      const panelSubtitle = document.getElementById('panelSubtitle');
+      const panelPipBtn = document.getElementById('panelPipBtn');
+      const panelToBallBtn = document.getElementById('panelToBallBtn');
+      const panelToEdgeBtn = document.getElementById('panelToEdgeBtn');
+      const panelEdgeIcon = document.getElementById('panelEdgeIcon');
+      const panelStopBtn = document.getElementById('panelStopBtn');
+      const panelMsgBtn = document.getElementById('panelMsgBtn');
+      const panelUnread = document.getElementById('panelUnread');
+      const panelOpenBtn = document.getElementById('panelOpenBtn');
+
+      const pipOverlay = document.getElementById('pipOverlay');
+      const pipTopbar = document.getElementById('pipTopbar');
+      const pipDot = document.getElementById('pipDot');
+      const pipStatusLabel = document.getElementById('pipStatusLabel');
+      const pipStopBtn = document.getElementById('pipStopBtn');
+      const pipCloseBtn = document.getElementById('pipCloseBtn');
+      const pipVideoWrap = document.getElementById('pipVideoWrap');
+      const pipCanvas = document.getElementById('pipCanvas');
+      const pipSizePill = document.getElementById('pipSizePill');
+      const pipResizeHandle = document.getElementById('pipResizeHandle');
+
+      const homeConnPill = document.getElementById('homeConnPill');
+      const homeConnText = document.getElementById('homeConnText');
+      const homeThemeBtn = document.getElementById('homeThemeBtn');
+      const homeRepairBanner = document.getElementById('homeRepairBanner');
+      const homeHeroDot = document.getElementById('homeHeroDot');
+      const homeHeroPulse = document.getElementById('homeHeroPulse');
+      const homeModeChip = document.getElementById('homeModeChip');
+      const homeFreshText = document.getElementById('homeFreshText');
+      const homeHeroTitle = document.getElementById('homeHeroTitle');
+      const homeHeroSub = document.getElementById('homeHeroSub');
+      const homeModeReadyText = document.getElementById('homeModeReadyText');
+      const homeModeVirtual = document.getElementById('homeModeVirtual');
+      const homeModePrimary = document.getElementById('homeModePrimary');
+      const homePreviewCard = document.getElementById('homePreviewCard');
+      const homePreviewEnterBtn = document.getElementById('homePreviewEnterBtn');
+      const homePreviewTag = document.getElementById('homePreviewTag');
+      const homePreviewDesc = document.getElementById('homePreviewDesc');
+      const homePreviewSwitch = document.getElementById('homePreviewSwitch');
+      const homeDisplayMeta = document.getElementById('homeDisplayMeta');
+      const homeStopBtn = document.getElementById('homeStopBtn');
+      const homeStopLabel = document.getElementById('homeStopLabel');
+
+      const actMetaLine = document.getElementById('actMetaLine');
+      const actStage = document.getElementById('actStage');
+      const actFrameShell = document.getElementById('actFrameShell');
+      const actCanvas = document.getElementById('actCanvas');
+      const actEmptyCard = document.getElementById('actEmptyCard');
+      const actEmptyTitle = document.getElementById('actEmptyTitle');
+      const actEmptyDesc = document.getElementById('actEmptyDesc');
+      const actStatusDot = document.getElementById('actStatusDot');
+      const actStatusText = document.getElementById('actStatusText');
+      const actFpsLabel = document.getElementById('actFpsLabel');
+      const actStopBtn = document.getElementById('actStopBtn');
+      const actStopLabel = document.getElementById('actStopLabel');
+
+      const eventLog = document.getElementById('eventLog');
+
+      function log(message) {
+        const now = new Date();
+        const ts = now.toTimeString().slice(0, 8);
+        const row = document.createElement('div');
+        row.className = 'log-line';
+        const tsEl = document.createElement('span');
+        tsEl.className = 'log-ts';
+        tsEl.textContent = ts;
+        const msgEl = document.createElement('span');
+        msgEl.textContent = message;
+        row.appendChild(tsEl);
+        row.appendChild(msgEl);
+        eventLog.prepend(row);
+        while (eventLog.children.length > 60) {
+          eventLog.removeChild(eventLog.lastChild);
+        }
+      }
+
+      function showToast(text) {
+        phoneToast.textContent = text;
+        phoneToast.classList.add('visible');
+        clearTimeout(state.lastToastTimer);
+        state.lastToastTimer = setTimeout(() => {
+          phoneToast.classList.remove('visible');
+        }, 1800);
+      }
+
+      function currentPreset() {
+        return STATUS_PRESETS[state.presetKey];
+      }
+
+      function displayAspect() {
+        return state.orientation === 'portrait' ? (9 / 20) : (20 / 9);
+      }
+
+      function displayDimsText() {
+        return state.orientation === 'portrait' ? '1080×2400' : '2400×1080';
+      }
+
+      function pipVisible() {
+        const p = currentPreset();
+        return state.previewEnabled
+          && p.mode === 'virtual'
+          && p.hasVirtualDisplay
+          && !state.dismissedForSession
+          && state.overlayGranted
+          && state.scene !== 'preview-page';
+      }
+
+      function statusOverlayVisible() {
+        return state.overlayGranted && state.scene === 'other-app';
+      }
+
+      function canEnterPreviewPage() {
+        const p = currentPreset();
+        return state.previewEnabled && p.mode === 'virtual' && p.hasVirtualDisplay;
+      }
+
+      function toneColor(tone) {
+        const dark = state.theme === 'dark';
+        switch (tone) {
+          case 'blue': return dark ? '#3B82F6' : '#2563EB';
+          case 'green': return dark ? '#22C55E' : '#16A34A';
+          case 'amber': return dark ? '#F59E0B' : '#D97706';
+          case 'red': return dark ? '#EF4444' : '#DC2626';
+          default: return '#64748B';
+        }
+      }
+
+      function clamp(val, min, max) {
+        return Math.max(min, Math.min(max, val));
+      }
+
+      function computePipDimensions(requestedWidth) {
+        const aspect = displayAspect();
+        const maxVideoH = Math.min(Math.floor(VIEW_H * 0.74), VIEW_H - PIP_TOPBAR_H - 16);
+        const maxWByHeight = Math.floor(maxVideoH * aspect);
+        const maxW = Math.min(PIP_MAX_W, VIEW_W - 16, maxWByHeight);
+        const minW = Math.min(PIP_MIN_W, maxW);
+        const w = clamp(Math.round(requestedWidth), minW, maxW);
+        const h = Math.round(w / aspect);
+        return { width: w, videoHeight: h, totalHeight: h + PIP_TOPBAR_H, maxWidth: maxW };
+      }
+
+      function nextPreset(currentWidthDp, maxWidthDp) {
+        for (let i = 0; i < PRESETS.length; i++) {
+          const target = Math.min(PRESETS[i].width, maxWidthDp);
+          if (currentWidthDp < target - 4) {
+            return { index: i, name: PRESETS[i].name, width: target };
+          }
+        }
+        const first = Math.min(PRESETS[0].width, maxWidthDp);
+        return { index: 0, name: PRESETS[0].name, width: first };
+      }
+
+      function showSizePill(text) {
+        pipSizePill.textContent = text;
+        pipSizePill.classList.add('visible');
+        clearTimeout(state.sizePillTimer);
+        state.sizePillTimer = setTimeout(() => {
+          pipSizePill.classList.remove('visible');
+        }, 1200);
+      }
+
+      function setScene(next) {
+        if (next === state.scene) return;
+        if (state.scene !== 'preview-page') {
+          state.previousNonPreviewScene = state.scene;
+        }
+        state.scene = next;
+        log('切换场景 → ' + (next === 'other-app' ? '第三方主屏 App' : next === 'control-app' ? '控制 App 主页' : '独立预览页'));
+        render();
+      }
+
+      function triggerStop(sourceLabel) {
+        const p = currentPreset();
+        if (p.stopPending) return;
+        state.presetKey = 'stop_pending';
+        log('触发一键停止 STOP（来源：' + sourceLabel + '）→ stopPending=true，虚拟屏释放');
+        showToast('已请求停止操作');
+        render();
+      }
+
+      function render() {
+        const p = currentPreset();
+        const accent = toneColor(p.tone);
+
+        phoneScreen.dataset.theme = state.theme;
+        phoneScreen.dataset.scene = state.scene;
+        phoneScreen.dataset.wallpaper = state.wallpaper;
+
+        sceneOtherApp.classList.toggle('active', state.scene === 'other-app');
+        sceneControlApp.classList.toggle('active', state.scene === 'control-app');
+        scenePreviewPage.classList.toggle('active', state.scene === 'preview-page');
+
+        // Sync workbench chips
+        document.querySelectorAll('#sceneGroup .chip').forEach(el => {
+          el.classList.toggle('active', el.dataset.scene === state.scene);
+        });
+        document.querySelectorAll('#themeGroup .chip[data-theme]').forEach(el => {
+          el.classList.toggle('active', el.dataset.theme === state.theme);
+        });
+        document.querySelectorAll('#themeGroup .chip[data-wallpaper]').forEach(el => {
+          el.classList.toggle('active', el.dataset.wallpaper === state.wallpaper);
+        });
+        document.querySelectorAll('#presetGroup .chip').forEach(el => {
+          el.classList.toggle('active', el.dataset.preset === state.presetKey);
+        });
+        document.getElementById('orientPortraitBtn').classList.toggle('active', state.orientation === 'portrait');
+        document.getElementById('orientLandscapeBtn').classList.toggle('active', state.orientation === 'landscape');
+        document.getElementById('flagSecureBtn').classList.toggle('active', state.flagSecure);
+        document.getElementById('screenOffBtn').classList.toggle('active', state.screenOff);
+        const permBtn = document.getElementById('overlayPermBtn');
+        permBtn.classList.toggle('active', state.overlayGranted);
+        permBtn.textContent = '悬浮窗权限：' + (state.overlayGranted ? '已授' : '未授');
+
+        renderStatusOverlay(p, accent);
+        renderPipOverlay(p, accent);
+        renderHomeScene(p, accent);
+        renderPreviewActivity(p, accent);
+        renderTelemetry(p);
+      }
+
+      function renderStatusOverlay(p, accent) {
+        const visible = statusOverlayVisible();
+        statusOverlayRoot.style.display = visible ? 'block' : 'none';
+        if (!visible) return;
+
+        edgeView.style.display = state.statusForm === 'edge_handle' ? 'flex' : 'none';
+        ballView.style.display = state.statusForm === 'ball' ? 'flex' : 'none';
+        panelView.style.display = state.statusForm === 'panel' ? 'flex' : 'none';
+
+        let w = 48;
+        let h = 48;
+        if (state.statusForm === 'edge_handle') {
+          w = 14;
+          h = 60;
+          edgeView.className = 'edge-handle ' + (state.statusSideRight ? 'side-right' : 'side-left');
+          const dark = state.theme === 'dark';
+          const isNeutral = p.tone === 'neutral';
+          edgeView.style.background = isNeutral
+            ? (dark ? 'rgba(20, 24, 33, 0.58)' : 'rgba(255, 255, 255, 0.58)')
+            : (dark ? 'rgba(20, 24, 33, 0.68)' : 'rgba(255, 255, 255, 0.66)');
+          edgeView.style.setProperty('--edge-border', isNeutral
+            ? (dark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.14)')
+            : accent + '73');
+          edgeArrow.style.color = isNeutral
+            ? (dark ? 'rgba(241,245,249,0.78)' : 'rgba(15,23,42,0.72)')
+            : accent;
+          edgeArrow.style.transform = state.statusSideRight ? 'none' : 'scaleX(-1)';
+          edgeUnread.style.display = state.unread > 0 ? 'block' : 'none';
+          edgeUnread.style.background = state.theme === 'dark' ? '#EF4444' : '#DC2626';
+        } else if (state.statusForm === 'ball') {
+          w = 48;
+          h = 48;
+          ballView.style.borderColor = accent;
+          const modeChar = p.mode === 'primary' ? '主' : '虚';
+          ballText.innerHTML = '<span>' + modeChar + '</span><span class="status-line" style="color:' + accent + '">' + p.ballStatus + '</span>';
+          ballUnread.style.display = state.unread > 0 ? 'flex' : 'none';
+          ballUnread.textContent = String(state.unread);
+        } else {
+          w = 260;
+          panelToneDot.style.background = accent;
+          panelPulseRing.style.background = accent;
+          panelPulseRing.classList.toggle('active', Boolean(p.pulse));
+          panelTitle.textContent = p.panelTitle;
+          if (p.panelSubtitle) {
+            panelSubtitle.style.display = 'block';
+            panelSubtitle.textContent = p.panelSubtitle;
+          } else {
+            panelSubtitle.style.display = 'none';
+          }
+          const showPipToggle = p.mode === 'virtual' && p.hasVirtualDisplay;
+          panelPipBtn.style.display = showPipToggle ? 'grid' : 'none';
+          panelPipBtn.classList.toggle('pip-active', showPipToggle && state.previewEnabled && !state.dismissedForSession);
+          panelEdgeIcon.style.transform = state.statusSideRight ? 'none' : 'scaleX(-1)';
+          panelStopBtn.classList.toggle('disabled', p.stopPending);
+          panelStopBtn.textContent = p.stopPending ? '停止中' : '停止操作';
+          panelUnread.style.display = state.unread > 0 ? 'flex' : 'none';
+          panelUnread.textContent = String(state.unread);
+          h = panelView.offsetHeight || 104;
+        }
+
+        const roomX = Math.max(0, VIEW_W - w);
+        const roomY = Math.max(0, VIEW_H - h);
+        const x = state.statusForm === 'edge_handle'
+          ? (state.statusSideRight ? VIEW_W - w : 0)
+          : clamp(Math.round(state.statusNormX * roomX), 0, roomX);
+        const y = clamp(Math.round(state.statusNormY * roomY), 0, roomY);
+        statusOverlayRoot.style.left = x + 'px';
+        statusOverlayRoot.style.top = y + 'px';
+      }
+
+      function renderPipOverlay(p, accent) {
+        const show = pipVisible();
+        pipOverlay.style.display = show ? 'flex' : 'none';
+        if (!show) return;
+
+        const dims = computePipDimensions(state.pipWidth);
+        state.pipWidth = dims.width;
+
+        pipOverlay.style.width = dims.width + 'px';
+        pipOverlay.style.borderColor = accent;
+        pipVideoWrap.style.width = dims.width + 'px';
+        pipVideoWrap.style.height = dims.videoHeight + 'px';
+
+        pipDot.style.background = accent;
+        pipStatusLabel.textContent = p.pipStatus;
+        pipStopBtn.classList.toggle('disabled', p.stopPending);
+        pipStopBtn.textContent = p.stopPending ? '停止中' : '停止';
+
+        const roomX = Math.max(0, VIEW_W - dims.width);
+        const roomY = Math.max(0, VIEW_H - dims.totalHeight);
+        const x = clamp(Math.round(state.pipNormX * roomX), 0, roomX);
+        const y = clamp(Math.round(state.pipNormY * roomY), 0, roomY);
+        pipOverlay.style.left = x + 'px';
+        pipOverlay.style.top = y + 'px';
+      }
+
+      function renderHomeScene(p, accent) {
+        homeThemeBtn.textContent = state.theme === 'dark' ? '深色' : '浅色';
+        homeRepairBanner.style.display = state.overlayGranted ? 'none' : 'flex';
+
+        homeConnPill.className = 'app-pill tone-' + p.tone;
+        homeConnText.textContent = p.fresh ? '已连接' : '连接中断';
+        homeHeroDot.style.background = accent;
+        homeHeroPulse.style.background = accent;
+        homeHeroPulse.style.display = p.pulse ? 'block' : 'none';
+        homeModeChip.textContent = p.mode === 'primary' ? '主屏共享' : '虚拟屏';
+        homeModeChip.classList.toggle('primary-mode', p.mode === 'primary');
+        homeFreshText.textContent = p.fresh ? '1 秒前同步' : '同步失鲜（>6s）';
+        homeHeroTitle.textContent = p.heroTitle;
+        homeHeroSub.textContent = p.heroSub;
+
+        homeModeReadyText.textContent = p.stopPending ? '等待停止同步' : '可即时切换';
+        homeModeVirtual.setAttribute('aria-pressed', String(p.mode === 'virtual'));
+        homeModePrimary.setAttribute('aria-pressed', String(p.mode === 'primary'));
+
+        // New preview card
+        const enterable = canEnterPreviewPage();
+        homePreviewCard.classList.toggle('can-enter', enterable);
+        homePreviewEnterBtn.disabled = !enterable;
+        homePreviewSwitch.setAttribute('aria-checked', String(state.previewEnabled));
+
+        if (!state.previewEnabled) {
+          homePreviewTag.className = 'preview-state-tag';
+          homePreviewTag.textContent = '已关闭';
+          homePreviewDesc.textContent = '打开右侧开关后，虚拟屏启动将自动弹出预览悬浮窗';
+        } else if (p.mode !== 'virtual') {
+          homePreviewTag.className = 'preview-state-tag warn';
+          homePreviewTag.textContent = '主屏模式';
+          homePreviewDesc.textContent = '主屏共享模式下不提供虚拟屏预览';
+        } else if (!p.hasVirtualDisplay) {
+          homePreviewTag.className = 'preview-state-tag';
+          homePreviewTag.textContent = '待建屏';
+          homePreviewDesc.textContent = '偏好已开启，等待虚拟屏创建后自动弹出或点击进入';
+        } else {
+          homePreviewTag.className = 'preview-state-tag live';
+          homePreviewTag.textContent = '可进入';
+          homePreviewDesc.textContent = '虚拟屏运行中（' + displayDimsText() + '）· 点击进入全屏监控';
+        }
+
+        homeDisplayMeta.textContent = p.hasVirtualDisplay
+          ? 'ID 12 · ' + displayDimsText() + ' · 420dpi'
+          : (p.mode === 'primary' ? '主屏 ID 0 · 1080×2400' : '虚拟屏未创建 · 查看连接与清理明细');
+
+        homeStopBtn.classList.toggle('pending', p.stopPending);
+        homeStopBtn.disabled = p.stopPending;
+        homeStopLabel.textContent = p.stopPending ? '正在停止，等待服务同步…' : '停止操作';
+      }
+
+      function renderPreviewActivity(p, accent) {
+        const hasVd = p.mode === 'virtual' && p.hasVirtualDisplay;
+        actFrameShell.style.display = hasVd ? 'flex' : 'none';
+        actEmptyCard.style.display = hasVd ? 'none' : 'block';
+
+        const fps = !hasVd || state.screenOff ? 0 : 60;
+        actMetaLine.textContent = hasVd
+          ? ('GPU 直绘 · ' + (state.screenOff ? '息屏 0 FPS' : '60 FPS') + ' · ' + displayDimsText())
+          : '虚拟屏未激活 · 无渲染流';
+
+        if (hasVd) {
+          const maxW = 336;
+          const maxH = 512;
+          const aspect = displayAspect();
+          let w = maxW;
+          let h = Math.round(w / aspect);
+          if (h > maxH) {
+            h = maxH;
+            w = Math.round(h * aspect);
+          }
+          actFrameShell.style.width = w + 'px';
+          actFrameShell.style.height = h + 'px';
+        } else {
+          actEmptyTitle.textContent = '虚拟屏已关闭';
+          actEmptyDesc.textContent = '原因：' + (p.reasonLabel || '当前无活动虚拟屏') + '。页面已原地保留，避免突然闪跳。';
+        }
+
+        actStatusDot.style.background = accent;
+        actStatusText.textContent = p.heroTitle;
+        actFpsLabel.textContent = fps + ' FPS';
+        actStopBtn.classList.toggle('pending', p.stopPending);
+        actStopBtn.disabled = p.stopPending;
+        actStopLabel.textContent = p.stopPending ? '正在停止，等待服务同步…' : '停止操作';
+      }
+
+      function renderTelemetry(p) {
+        document.getElementById('telSwitch').textContent = state.previewEnabled ? '开启' : '关闭';
+        document.getElementById('telDismissed').textContent = String(state.dismissedForSession);
+        const pipShow = pipVisible();
+        document.getElementById('telPipVisible').textContent = pipShow
+          ? '显示中'
+          : (!state.overlayGranted ? '无悬浮权限' : state.scene === 'preview-page' ? '全屏页接管中' : state.dismissedForSession ? '本次已收起' : '未激活');
+
+        document.getElementById('telStatusOverlay').textContent = statusOverlayVisible()
+          ? (state.statusForm + ' · 显示')
+          : (!state.overlayGranted ? '未授权' : 'ControlUI 前台隐藏');
+
+        let gpuSink = '空闲 drain · 0 FPS';
+        if (p.mode === 'virtual' && p.hasVirtualDisplay && !state.screenOff) {
+          if (state.scene === 'preview-page') {
+            gpuSink = '独立预览页 · 60 FPS';
+          } else if (pipShow) {
+            gpuSink = '悬浮预览窗 · 30 FPS';
+          }
+        } else if (state.screenOff && p.hasVirtualDisplay) {
+          gpuSink = '息屏暂停 · 0 FPS';
+        }
+        document.getElementById('telGpuSink').textContent = gpuSink;
+
+        const dims = computePipDimensions(state.pipWidth);
+        document.getElementById('telPipSize').textContent = dims.width + ' × ' + dims.videoHeight;
+      }
+
+      // Smooth simulated GPU frame rendering (virtual display content)
+      let animTick = 0;
+      let lastFrameTime = 0;
+      function drawSimulatedVirtualScreen(canvas, targetFps, now) {
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        const rect = canvas.getBoundingClientRect();
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const w = Math.max(1, Math.round(rect.width * dpr));
+        const h = Math.max(1, Math.round(rect.height * dpr));
+        if (canvas.width !== w || canvas.height !== h) {
+          canvas.width = w;
+          canvas.height = h;
+        }
+        ctx.save();
+        ctx.scale(dpr, dpr);
+        const cw = rect.width;
+        const ch = rect.height;
+
+        if (state.screenOff) {
+          ctx.fillStyle = '#07090D';
+          ctx.fillRect(0, 0, cw, ch);
+          ctx.fillStyle = 'rgba(241, 245, 249, 0.70)';
+          ctx.font = '600 ' + Math.max(10, Math.round(cw * 0.065)) + 'px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText('主屏已息屏 · 停帧省电 (0 FPS)', cw / 2, ch / 2);
+          ctx.restore();
+          return;
+        }
+
+        if (state.flagSecure) {
+          ctx.fillStyle = '#05070B';
+          ctx.fillRect(0, 0, cw, ch);
+          ctx.strokeStyle = 'rgba(245, 158, 11, 0.55)';
+          ctx.lineWidth = 1.5;
+          const boxW = Math.min(cw * 0.78, 200);
+          const boxH = Math.min(ch * 0.24, 84);
+          ctx.strokeRect((cw - boxW) / 2, (ch - boxH) / 2, boxW, boxH);
+          ctx.fillStyle = '#FBBF24';
+          ctx.font = '700 ' + Math.max(10, Math.round(cw * 0.068)) + 'px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText('FLAG_SECURE 隐私保护', cw / 2, ch / 2 - 4);
+          ctx.fillStyle = 'rgba(226, 232, 240, 0.72)';
+          ctx.font = '500 ' + Math.max(9, Math.round(cw * 0.052)) + 'px sans-serif';
+          ctx.fillText('系统禁止抓取受保护窗口', cw / 2, ch / 2 + 14);
+          ctx.restore();
+          return;
+        }
+
+        const p = currentPreset();
+        const isWorking = p.presetKey === 'working' || state.presetKey === 'working';
+        const phase = isWorking ? (now / 1000) : 1.2;
+
+        // Simulated virtual Android app UI
+        const grad = ctx.createLinearGradient(0, 0, 0, ch);
+        grad.addColorStop(0, '#111827');
+        grad.addColorStop(1, '#1E293B');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, cw, ch);
+
+        // Top app bar
+        const barH = Math.max(22, ch * 0.09);
+        ctx.fillStyle = '#1E3A8A';
+        ctx.fillRect(0, 0, cw, barH);
+        ctx.fillStyle = '#F8FAFC';
+        ctx.font = '700 ' + Math.max(9, Math.round(cw * 0.062)) + 'px sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillText('虚拟屏 · 目标应用', 10, barH * 0.65);
+
+        // Animated scrolling cards
+        const pad = Math.max(8, cw * 0.06);
+        const cardH = Math.max(26, ch * 0.14);
+        const gap = Math.max(6, ch * 0.025);
+        const scrollOffset = isWorking ? ((Math.sin(phase * 1.4) * 0.5 + 0.5) * (cardH * 1.4)) : 0;
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, barH, cw, ch - barH);
+        ctx.clip();
+
+        for (let i = 0; i < 6; i++) {
+          const y = barH + pad + i * (cardH + gap) - scrollOffset;
+          const activeCard = isWorking && (Math.floor(phase * 0.9) % 4 === i);
+          ctx.fillStyle = activeCard ? 'rgba(59, 130, 246, 0.28)' : 'rgba(255, 255, 255, 0.08)';
+          ctx.strokeStyle = activeCard ? '#60A5FA' : 'rgba(255, 255, 255, 0.12)';
+          ctx.lineWidth = 1;
+          roundRect(ctx, pad, y, cw - pad * 2, cardH, 8);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = '#E2E8F0';
+          ctx.font = '600 ' + Math.max(8, Math.round(cw * 0.056)) + 'px sans-serif';
+          ctx.fillText('商品订单 #' + (104 + i), pad + 8, y + cardH * 0.44);
+
+          ctx.fillStyle = '#94A3B8';
+          ctx.font = '500 ' + Math.max(7.5, Math.round(cw * 0.048)) + 'px sans-serif';
+          ctx.fillText(activeCard ? 'Agent 正在校验节点…' : '待处理 · 点击查看详情', pad + 8, y + cardH * 0.76);
+        }
+
+        // Animated Agent tap ripple inside virtual display (purely illustrative of Agent work)
+        if (isWorking) {
+          const ripplePhase = (phase * 0.9) % 1;
+          const targetIdx = Math.floor(phase * 0.9) % 4;
+          const tapX = cw * 0.62;
+          const tapY = barH + pad + targetIdx * (cardH + gap) - scrollOffset + cardH * 0.52;
+          ctx.beginPath();
+          ctx.arc(tapX, tapY, 4 + ripplePhase * 16, 0, Math.PI * 2);
+          ctx.strokeStyle = 'rgba(96, 165, 250, ' + (1 - ripplePhase).toFixed(2) + ')';
+          ctx.lineWidth = 2;
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.arc(tapX, tapY, 3.5, 0, Math.PI * 2);
+          ctx.fillStyle = '#60A5FA';
+          ctx.fill();
+        }
+        ctx.restore();
+
+        // Subtle FPS overlay tag at bottom-left
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.68)';
+        roundRect(ctx, 6, ch - 20, 48, 14, 7);
+        ctx.fill();
+        ctx.fillStyle = '#93C5FD';
+        ctx.font = '600 8.5px ui-monospace, monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(targetFps + ' FPS', 30, ch - 10);
+
+        ctx.restore();
+      }
+
+      function roundRect(ctx, x, y, w, h, r) {
+        const radius = Math.min(r, w / 2, h / 2);
+        ctx.beginPath();
+        ctx.moveTo(x + radius, y);
+        ctx.arcTo(x + w, y, x + w, y + h, radius);
+        ctx.arcTo(x + w, y + h, x, y + h, radius);
+        ctx.arcTo(x, y + h, x, y, radius);
+        ctx.arcTo(x, y, x + w, y, radius);
+        ctx.closePath();
+      }
+
+      function animationLoop(now) {
+        const p = currentPreset();
+        const hasVd = p.mode === 'virtual' && p.hasVirtualDisplay;
+        if (hasVd) {
+          if (state.scene === 'preview-page') {
+            if (now - lastFrameTime >= 16) {
+              lastFrameTime = now;
+              drawSimulatedVirtualScreen(actCanvas, state.screenOff ? 0 : 60, now);
+            }
+          } else if (pipVisible()) {
+            if (now - lastFrameTime >= 33) {
+              lastFrameTime = now;
+              drawSimulatedVirtualScreen(pipCanvas, state.screenOff ? 0 : 30, now);
+            }
+          }
+        }
+        requestAnimationFrame(animationLoop);
+      }
+      requestAnimationFrame(animationLoop);
+
+      // Click-through test on Scene A
+      document.getElementById('mockAppRoot').addEventListener('click', (e) => {
+        if (state.statusForm === 'panel' && statusOverlayVisible()) {
+          state.statusForm = 'ball';
+          log('点击面板外 → StatusOverlay 缩回悬浮球，且下层点击透传生效');
+          render();
+        }
+        if (e.target.id === 'mockBtnA' || e.target.id === 'mockBtnB') {
+          state.clickCount++;
+          document.getElementById('clickCounter').textContent = '点击 ' + state.clickCount + ' 次';
+          log('下层应用按钮被点击（预览悬浮窗保持不收起）');
+        } else if (e.target.id === 'mockGoControlBtn') {
+          setScene('control-app');
+        }
+      });
+
+      // StatusOverlay interactions (edge_handle / ball / panel)
+      function attachDrag(el, onTap, onDragMove, onDragEnd) {
+        let down = false;
+        let moved = false;
+        let sx = 0;
+        let sy = 0;
+        el.addEventListener('pointerdown', (e) => {
+          if (e.button !== 0 || e.target.closest('button')) return;
+          down = true;
+          moved = false;
+          sx = e.clientX;
+          sy = e.clientY;
+          el.setPointerCapture(e.pointerId);
+        });
+        el.addEventListener('pointermove', (e) => {
+          if (!down) return;
+          const dx = e.clientX - sx;
+          const dy = e.clientY - sy;
+          if (!moved && (Math.abs(dx) > 5 || Math.abs(dy) > 5)) {
+            moved = true;
+          }
+          if (moved && onDragMove) {
+            onDragMove(dx, dy, e);
+          }
+        });
+        const finish = (e) => {
+          if (!down) return;
+          down = false;
+          if (moved) {
+            if (onDragEnd) onDragEnd(e.clientX - sx, e.clientY - sy, e);
+          } else if (onTap) {
+            onTap(e);
+          }
+        };
+        el.addEventListener('pointerup', finish);
+        el.addEventListener('pointercancel', finish);
+      }
+
+      let statusStartX = 0;
+      let statusStartY = 0;
+      function beginStatusCapture() {
+        statusStartX = parseInt(statusOverlayRoot.style.left || '0', 10);
+        statusStartY = parseInt(statusOverlayRoot.style.top || '0', 10);
+      }
+
+      edgeView.addEventListener('pointerdown', beginStatusCapture);
+      attachDrag(
+        edgeView,
+        () => {
+          state.statusForm = 'panel';
+          log('轻点贴边把手 → 直接展开极简面板');
+          render();
+        },
+        (dx, dy) => {
+          const newY = clamp(statusStartY + dy, 0, VIEW_H - 60);
+          statusOverlayRoot.style.top = newY + 'px';
+          state.statusNormY = newY / Math.max(1, VIEW_H - 60);
+        },
+        (dx) => {
+          const inward = state.statusSideRight ? -dx : dx;
+          if (inward > 44) {
+            state.statusForm = 'ball';
+            const rx = state.statusSideRight ? VIEW_W - 48 - 20 : 20;
+            state.statusNormX = rx / (VIEW_W - 48);
+            log('贴边把手向内拉出 >44dp → 恢复悬浮球');
+            render();
+          }
+        }
+      );
+
+      ballView.addEventListener('pointerdown', beginStatusCapture);
+      attachDrag(
+        ballView,
+        () => {
+          state.statusForm = 'panel';
+          log('轻点悬浮球 → 展开极简面板');
+          render();
+        },
+        (dx, dy) => {
+          const x = clamp(statusStartX + dx, 0, VIEW_W - 48);
+          const y = clamp(statusStartY + dy, 0, VIEW_H - 48);
+          statusOverlayRoot.style.left = x + 'px';
+          statusOverlayRoot.style.top = y + 'px';
+          state.statusNormX = x / (VIEW_W - 48);
+          state.statusNormY = y / (VIEW_H - 48);
+          state.statusSideRight = (x + 24) > (VIEW_W / 2);
+        },
+        (dx) => {
+          const x = parseInt(statusOverlayRoot.style.left || '0', 10);
+          if (x <= 16 || x + 48 >= VIEW_W - 16) {
+            state.statusSideRight = (x + 24) > (VIEW_W / 2);
+            state.statusForm = 'edge_handle';
+            log('悬浮球拖至屏边 <=16dp → 吸边收起');
+            render();
+          }
+        }
+      );
+
+      panelHeader.addEventListener('pointerdown', beginStatusCapture);
+      attachDrag(
+        panelHeader,
+        null,
+        (dx, dy) => {
+          const h = panelView.offsetHeight || 104;
+          const x = clamp(statusStartX + dx, 0, VIEW_W - 260);
+          const y = clamp(statusStartY + dy, 0, VIEW_H - h);
+          statusOverlayRoot.style.left = x + 'px';
+          statusOverlayRoot.style.top = y + 'px';
+          state.statusNormX = x / Math.max(1, VIEW_W - 260);
+          state.statusNormY = y / Math.max(1, VIEW_H - h);
+          state.statusSideRight = (x + 130) > (VIEW_W / 2);
+        }
+      );
+
+      panelToBallBtn.addEventListener('click', () => {
+        state.statusForm = 'ball';
+        log('三态面板 → 缩为悬浮球');
+        render();
+      });
+      panelToEdgeBtn.addEventListener('click', () => {
+        state.statusForm = 'edge_handle';
+        log('三态面板 → 贴边收起');
+        render();
+      });
+      panelPipBtn.addEventListener('click', () => {
+        if (state.previewEnabled && !state.dismissedForSession) {
+          state.dismissedForSession = true;
+          log('三态面板快捷按钮 → 临时收起虚拟屏预览小窗');
+        } else {
+          state.previewEnabled = true;
+          state.dismissedForSession = false;
+          log('三态面板快捷按钮 → 重新唤出虚拟屏预览小窗');
+        }
+        render();
+      });
+      panelStopBtn.addEventListener('click', () => triggerStop('三态面板'));
+      panelMsgBtn.addEventListener('click', () => {
+        showToast('跳转消息中心（模拟）');
+        setScene('control-app');
+      });
+      panelOpenBtn.addEventListener('click', () => setScene('control-app'));
+
+      // VirtualDisplayPreviewOverlay interactions
+      let pipDragStartX = 0;
+      let pipDragStartY = 0;
+      let lastCanvasTapAt = 0;
+      let singleTapTimer = null;
+
+      function attachPipMoveDrag(handle, allowDoubleTap) {
+        let down = false;
+        let moved = false;
+        let sx = 0;
+        let sy = 0;
+        handle.addEventListener('pointerdown', (e) => {
+          if (e.button !== 0 || e.target.closest('button') || e.target.closest('#pipResizeHandle')) return;
+          down = true;
+          moved = false;
+          sx = e.clientX;
+          sy = e.clientY;
+          pipDragStartX = parseInt(pipOverlay.style.left || '0', 10);
+          pipDragStartY = parseInt(pipOverlay.style.top || '0', 10);
+          handle.setPointerCapture(e.pointerId);
+        });
+        handle.addEventListener('pointermove', (e) => {
+          if (!down) return;
+          const dx = e.clientX - sx;
+          const dy = e.clientY - sy;
+          if (!moved && (Math.abs(dx) > 5 || Math.abs(dy) > 5)) {
+            moved = true;
+          }
+          if (moved) {
+            const dims = computePipDimensions(state.pipWidth);
+            const roomX = Math.max(0, VIEW_W - dims.width);
+            const roomY = Math.max(0, VIEW_H - dims.totalHeight);
+            const nx = clamp(pipDragStartX + dx, 0, roomX);
+            const ny = clamp(pipDragStartY + dy, 0, roomY);
+            pipOverlay.style.left = nx + 'px';
+            pipOverlay.style.top = ny + 'px';
+            state.pipNormX = roomX === 0 ? 0 : nx / roomX;
+            state.pipNormY = roomY === 0 ? 0 : ny / roomY;
+          }
+        });
+        const end = (e) => {
+          if (!down) return;
+          down = false;
+          if (moved) {
+            log('拖动悬浮预览窗 → 记住新位置');
+            return;
+          }
+          if (!allowDoubleTap) return;
+          const now = Date.now();
+          if (now - lastCanvasTapAt < 280) {
+            clearTimeout(singleTapTimer);
+            lastCanvasTapAt = 0;
+            const currentDims = computePipDimensions(state.pipWidth);
+            const next = nextPreset(currentDims.width, currentDims.maxWidth);
+            state.pipPresetIndex = next.index;
+            state.pipWidth = next.width;
+            render();
+            const dims = computePipDimensions(state.pipWidth);
+            showSizePill(dims.width + ' × ' + dims.videoHeight + ' dp · ' + next.name);
+            log('双击预览窗画面 → 切换' + next.name + '（' + dims.width + '×' + dims.videoHeight + 'dp）');
+          } else {
+            lastCanvasTapAt = now;
+            singleTapTimer = setTimeout(() => {
+              showToast('只读监控模式 · 不向虚拟屏注入触摸');
+              log('单击预览窗画面 → 拦截透传（仅只读监控）');
+            }, 280);
+          }
+        };
+        handle.addEventListener('pointerup', end);
+        handle.addEventListener('pointercancel', end);
+      }
+
+      attachPipMoveDrag(pipTopbar, false);
+      attachPipMoveDrag(pipVideoWrap, true);
+
+      // Bottom-right corner resize handle
+      (function () {
+        let resizing = false;
+        let sx = 0;
+        let startW = 168;
+        pipResizeHandle.addEventListener('pointerdown', (e) => {
+          if (e.button !== 0) return;
+          e.stopPropagation();
+          resizing = true;
+          sx = e.clientX;
+          startW = state.pipWidth;
+          pipResizeHandle.setPointerCapture(e.pointerId);
+        });
+        pipResizeHandle.addEventListener('pointermove', (e) => {
+          if (!resizing) return;
+          const dx = e.clientX - sx;
+          state.pipWidth = computePipDimensions(startW + dx).width;
+          renderPipOverlay(currentPreset(), toneColor(currentPreset().tone));
+          const dims = computePipDimensions(state.pipWidth);
+          document.getElementById('telPipSize').textContent = dims.width + ' × ' + dims.videoHeight;
+          showSizePill('自定义 ' + dims.width + ' × ' + dims.videoHeight + ' dp');
+        });
+        const finishResize = () => {
+          if (!resizing) return;
+          resizing = false;
+          const dims = computePipDimensions(state.pipWidth);
+          log('右下角自由缩放 → 记忆宽度 ' + dims.width + ' dp（' + dims.width + '×' + dims.videoHeight + 'dp）');
+        };
+        pipResizeHandle.addEventListener('pointerup', finishResize);
+        pipResizeHandle.addEventListener('pointercancel', finishResize);
+      })();
+
+      pipStopBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        triggerStop('悬浮预览窗');
+      });
+      pipCloseBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        state.dismissedForSession = true;
+        log('点击悬浮预览窗「×」→ 仅本次会话临时收起，不关闭胶囊总开关');
+        render();
+      });
+
+      // Home Scene interactions
+      homeThemeBtn.addEventListener('click', () => {
+        state.theme = state.theme === 'dark' ? 'light' : 'dark';
+        log('控制 App 切换主题 → ' + (state.theme === 'dark' ? '深色' : '浅色'));
+        render();
+      });
+      document.getElementById('homeGrantOverlayBtn').addEventListener('click', () => {
+        state.overlayGranted = true;
+        log('模拟授予悬浮窗权限 → 预览小窗恢复可见');
+        render();
+      });
+      homeModeVirtual.addEventListener('click', () => {
+        state.presetKey = 'standby';
+        log('控制 App 选择模式 → 虚拟屏（待命）');
+        render();
+      });
+      homeModePrimary.addEventListener('click', () => {
+        state.presetKey = 'primary';
+        log('控制 App 选择模式 → 主屏共享（虚拟屏关闭，不可预览）');
+        render();
+      });
+      homePreviewSwitch.addEventListener('click', (e) => {
+        e.stopPropagation();
+        state.previewEnabled = !state.previewEnabled;
+        if (state.previewEnabled) {
+          state.dismissedForSession = false;
+          log('胶囊总开关 → 开启（已持久化记住）');
+        } else {
+          log('胶囊总开关 → 关闭（已持久化记住）');
+        }
+        render();
+      });
+      homePreviewEnterBtn.addEventListener('click', () => {
+        if (!canEnterPreviewPage()) return;
+        setScene('preview-page');
+      });
+      homeStopBtn.addEventListener('click', () => triggerStop('控制 App 首页'));
+
+      // Standalone Preview Activity interactions
+      document.getElementById('actBackBtn').addEventListener('click', () => {
+        setScene('control-app');
+      });
+      document.getElementById('actEmptyBackBtn').addEventListener('click', () => {
+        setScene('control-app');
+      });
+      document.getElementById('actToPipBtn').addEventListener('click', () => {
+        state.previewEnabled = true;
+        state.dismissedForSession = false;
+        setScene('other-app');
+        log('独立预览页点「小窗」→ 切回主屏并恢复独立悬浮预览窗');
+      });
+      actStopBtn.addEventListener('click', () => triggerStop('独立预览页'));
+
+      // Workbench Controls
+      document.querySelectorAll('#sceneGroup .chip').forEach(btn => {
+        btn.addEventListener('click', () => setScene(btn.dataset.scene));
+      });
+      document.querySelectorAll('#themeGroup .chip[data-theme]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.theme = btn.dataset.theme;
+          log('切换主题 → ' + state.theme);
+          render();
+        });
+      });
+      document.querySelectorAll('#themeGroup .chip[data-wallpaper]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.wallpaper = btn.dataset.wallpaper;
+          if (state.scene !== 'other-app') setScene('other-app');
+          else render();
+        });
+      });
+      document.querySelectorAll('#presetGroup .chip').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.presetKey = btn.dataset.preset;
+          log('切换状态预设 → ' + btn.textContent);
+          render();
+        });
+      });
+      document.getElementById('orientPortraitBtn').addEventListener('click', () => {
+        state.orientation = 'portrait';
+        log('虚拟屏方向切换 → 竖屏 9:20 (1080×2400)');
+        render();
+      });
+      document.getElementById('orientLandscapeBtn').addEventListener('click', () => {
+        state.orientation = 'landscape';
+        log('虚拟屏方向切换 → 横屏 20:9 (2400×1080)');
+        render();
+      });
+      document.getElementById('flagSecureBtn').addEventListener('click', () => {
+        state.flagSecure = !state.flagSecure;
+        log('FLAG_SECURE 隐私界面模拟 → ' + (state.flagSecure ? '开启' : '关闭'));
+        render();
+      });
+      document.getElementById('screenOffBtn').addEventListener('click', () => {
+        state.screenOff = !state.screenOff;
+        log('主屏息屏停帧模拟 → ' + (state.screenOff ? '息屏 0 FPS' : '亮屏恢复渲染'));
+        render();
+      });
+      document.getElementById('overlayPermBtn').addEventListener('click', () => {
+        state.overlayGranted = !state.overlayGranted;
+        log('悬浮窗权限切换 → ' + (state.overlayGranted ? '已授权' : '已撤销'));
+        render();
+      });
+      document.getElementById('newSessionBtn').addEventListener('click', () => {
+        state.dismissedForSession = false;
+        state.presetKey = 'working';
+        log('模拟新虚拟屏会话启动 → 重置临时收起；' + (state.previewEnabled ? '胶囊为开，自动弹出预览窗' : '胶囊为关，保持静默'));
+        render();
+      });
+      document.getElementById('clearLogBtn').addEventListener('click', () => {
+        eventLog.innerHTML = '';
+      });
+
+      log('工作台就绪：当前为 R2 独立画中画悬浮窗 + 胶囊总开关（开） + 30/60 FPS GPU 模拟');
+      render();
+    })();
+  </script>
+</body>
+</html>

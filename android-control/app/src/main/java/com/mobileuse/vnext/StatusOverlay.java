@@ -43,6 +43,9 @@ final class StatusOverlay implements AutoCloseable {
     private final WindowManager windows;
     private final SharedPreferences preferences;
     private final Runnable stop;
+    private final Runnable previewToggle;
+    private boolean previewAvailable;
+    private boolean previewActive;
     private View root;
     private WindowManager.LayoutParams placement;
     private Form form;
@@ -65,9 +68,11 @@ final class StatusOverlay implements AutoCloseable {
     private String chromeTone;
     private boolean chromeStopPending;
     private boolean chromeStopEnabled;
+    private boolean chromePreviewAvailable;
+    private boolean chromePreviewActive;
     private OverlayPalette.Colors chromeColors;
 
-    StatusOverlay(Context service, Runnable stop) {
+    StatusOverlay(Context service, Runnable stop, Runnable previewToggle) {
         Display display = service.getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY);
         context = service.createDisplayContext(display)
                 .createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null);
@@ -78,6 +83,12 @@ final class StatusOverlay implements AutoCloseable {
         positionX = preferences.getFloat("x", 1f);
         positionY = preferences.getFloat("y", .15f);
         this.stop = stop;
+        this.previewToggle = previewToggle;
+    }
+
+    void setPreview(boolean available, boolean active) {
+        previewAvailable = available;
+        previewActive = active;
     }
 
     void refreshPermission() {
@@ -161,6 +172,7 @@ final class StatusOverlay implements AutoCloseable {
         });
         // 子按钮先接收触摸。标题、状态点和顶栏的留白都由顶栏处理拖动。
         view.findViewById(R.id.overlay_header).setOnTouchListener(this::drag);
+        view.findViewById(R.id.overlay_pip).setOnClickListener(button -> previewToggle.run());
         view.findViewById(R.id.overlay_ball).setOnClickListener(button -> change(Form.ball));
         view.findViewById(R.id.overlay_edge).setOnClickListener(button -> change(Form.edge_handle));
         Button stopButton = view.findViewById(R.id.overlay_stop);
@@ -252,6 +264,11 @@ final class StatusOverlay implements AutoCloseable {
     boolean visible() { return ready() && !temporarilyHidden && root.getVisibility() == View.VISIBLE; }
     String issue() { return issue; }
 
+    /** 三态面板是否正展开且可见；预览窗据此让出触摸，避免两个悬浮窗互相截获点击。 */
+    boolean panelOpen() {
+        return form == Form.panel && visible();
+    }
+
     /** MainActivity 在前台时临时隐藏入口，保留形态、侧边和位置偏好。 */
     void setTemporarilyHidden(boolean hidden) {
         if (hidden) resetDrag();
@@ -293,7 +310,8 @@ final class StatusOverlay implements AutoCloseable {
         boolean stopPending = state != null && state.stopPending;
         boolean stopEnabled = stopEnabled();
         if (chromeForm == form && chromeRight == right && chromeDark == dark && chromeDensityDpi == densityDpi
-                && tone.equals(chromeTone) && chromeStopPending == stopPending && chromeStopEnabled == stopEnabled) {
+                && tone.equals(chromeTone) && chromeStopPending == stopPending && chromeStopEnabled == stopEnabled
+                && chromePreviewAvailable == previewAvailable && chromePreviewActive == previewActive) {
             return;
         }
         if (form == Form.edge_handle) {
@@ -314,6 +332,8 @@ final class StatusOverlay implements AutoCloseable {
         chromeTone = tone;
         chromeStopPending = stopPending;
         chromeStopEnabled = stopEnabled;
+        chromePreviewAvailable = previewAvailable;
+        chromePreviewActive = previewActive;
     }
 
     private void applyEdgeChrome(View view, OverlayPalette.EdgeColors colors) {
@@ -359,6 +379,9 @@ final class StatusOverlay implements AutoCloseable {
         ImageView dock = view.findViewById(R.id.overlay_edge);
         dock.setImageResource(right ? R.drawable.ic_overlay_dock_right : R.drawable.ic_overlay_dock_left);
         styleIconButton(dock, colors);
+        ImageView pip = view.findViewById(R.id.overlay_pip);
+        styleIconButton(pip, colors);
+        if (previewActive) pip.setImageTintList(ColorStateList.valueOf(colors.accent));
         styleIconButton(view.findViewById(R.id.overlay_ball), colors);
         styleTextButton(view.findViewById(R.id.overlay_stop), stopColors.stopSurface, stopColors.stopText);
         styleTextButton(view.findViewById(R.id.overlay_messages), colors.buttonSurface, colors.buttonText);
@@ -419,7 +442,7 @@ final class StatusOverlay implements AutoCloseable {
     }
 
     private void renderBall(View view, int unread) {
-        String status = compactStatus();
+        String status = state.compactStatus();
         String mode = ServiceClient.MODE_PRIMARY.equals(state.selectedMode) ? "主" : "虚";
         SpannableString label = new SpannableString(mode + "\n" + status);
         label.setSpan(new ForegroundColorSpan(chromeColors.accent), 2, label.length(),
@@ -430,6 +453,9 @@ final class StatusOverlay implements AutoCloseable {
     }
 
     private void renderPanel(View view, int unread) {
+        View pip = view.findViewById(R.id.overlay_pip);
+        pip.setVisibility(previewAvailable ? View.VISIBLE : View.GONE);
+        pip.setSelected(previewActive);
         Button stopButton = view.findViewById(R.id.overlay_stop);
         stopButton.setEnabled(stopEnabled());
         if (state == null) return;
@@ -483,19 +509,6 @@ final class StatusOverlay implements AutoCloseable {
     private static void updateBadge(TextView badge, int unread) {
         badge.setVisibility(unread > 0 ? View.VISIBLE : View.GONE);
         if (unread > 0) setTextIfChanged(badge, unread > 99 ? "99+" : String.valueOf(unread));
-    }
-
-    private String compactStatus() {
-        if (state.stopPending) return "停中";
-        if (!state.fresh()) return "断线";
-        if (state.cleanupRisk()) return "清理";
-        if ("recovering".equals(state.availability())) return "核验";
-        if ("blocked".equals(state.availability())) return "阻塞";
-        ServiceClient.Session session = state.session();
-        if (session == null) return "待命";
-        if ("starting".equals(session.state)) return "准备";
-        if ("ended".equals(session.state)) return "结束";
-        return state.work() == null ? "空闲" : "运行";
     }
 
     private void updatePulse() {

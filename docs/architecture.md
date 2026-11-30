@@ -58,6 +58,9 @@ cmd/device-mcp
 
 - 控制 App 只拥有自己的虚拟屏物理资源与显示生命周期，执行服务下发的
   `create_display`/`close_display`/`cancel_create`；它不能接纳会话、签发观察或自行执行输入。
+- 虚拟屏运行期，控制 App 可把同一虚拟屏输出只读渲染到主屏悬浮小窗或独立预览页。该通路只
+  消费显示帧，不向虚拟屏注入点击、滑动、按键或文本，也不产生会话、观察或命令，因此不构成
+  第二份执行权威；停止入口仍回到 `ControlService` 的同一本地 STOP。
 - HTTP 认证通过后，工具请求仍必须由 engine 的准入、认领、提交条件逐项通过。
 - 客户端持有的 O/P 编号只是引用；编号形状不授予任何权限，归属由认证身份与服务端记录决定
   （`operationState.Agent`、`observationState.Agent`）。
@@ -1018,7 +1021,7 @@ text 完成事件记 `focus_dispatch`/`write_dispatch`/`submit_dispatch` 与受�
 ### 发布
 
 `release/versions.json` 是发行号、共同契约号与 Android versionCode 的唯一来源；当前为
-`release_version=0.43.0`、`contract_version=37`、`android_version_code=45`，构建生成
+`release_version=0.44.0`、`contract_version=37`、`android_version_code=46`，构建生成
 Go/Java 常量。`scripts/build-release.ps1` 产出整组产物与 `build/release/manifest.json`
 （源码提交、Go 版本、MCP SDK/协议、各产物 SHA-256/大小、Android 包名/版本、工具目录指纹）。
 工具目录固定为 `scripts/toolcatalog` 投影的 13 个工具。工具说明自包含关键调用规则，完整图例

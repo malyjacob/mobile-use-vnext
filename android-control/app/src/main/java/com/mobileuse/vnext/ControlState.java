@@ -181,6 +181,39 @@ final class ControlState {
     }
 
     /**
+     * 悬浮球与预览小窗共用的两字短状态。只依赖同一份本机/服务快照事实，
+     * 不新增判据，也不把服务原文回显到界面或日志。
+     */
+    String compactStatus() {
+        if (stopPending) {
+            return "停中";
+        }
+        if (!fresh()) {
+            return "断线";
+        }
+        if (cleanupRisk()) {
+            return "清理";
+        }
+        if ("recovering".equals(availability())) {
+            return "核验";
+        }
+        if ("blocked".equals(availability())) {
+            return "阻塞";
+        }
+        ServiceClient.Session session = session();
+        if (session == null) {
+            return "待命";
+        }
+        if ("starting".equals(session.state)) {
+            return "准备";
+        }
+        if ("ended".equals(session.state)) {
+            return "结束";
+        }
+        return work() == null ? "空闲" : "运行";
+    }
+
+    /**
      * Retired cleanup never rewrites a fresh current projection. The compatibility method
      * only lets local history mark an otherwise stale/unknown view.
      */

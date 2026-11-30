@@ -11,7 +11,7 @@ Agent 宿主接入见[Agent 接入指南](integration.md)。
 | `device-service` | chroot `/opt/mobile-use-vnext/device-service`，root | 唯一业务权威：会话、O/P、工作位置、STOP、收尾、恢复、消息队列 |
 | `u2.jar` + `app_process` | Android 侧，服务按固定哈希推送并启动 | 层级采集与显示绑定文本 RPC |
 | `RootDisplayMain` 助手 | Android 侧，root，`nohup setsid` 脱离服务 | 虚拟屏创建/释放的 Binder 入口 |
-| 控制 App `com.mobileuse.vnext` | Android 前台服务 + Activity（系统 WebView） | 控制同步、模式选择、本地停止、虚拟屏、通知/悬浮、控制界面与消息中心 |
+| 控制 App `com.mobileuse.vnext` | Android 前台服务 + Activity（系统 WebView） | 控制同步、模式选择、本地停止、虚拟屏、通知/悬浮、控制界面、消息中心与虚拟屏只读预览 |
 | Android 侧 adb 服务 | `127.0.0.1:5555` | 服务执行 ADB 命令的传输依赖 |
 | 手机 MCP 适配器 `device-mcp` | chroot `/opt/mobile-use-vnext/device-mcp`，默认部署启动 | 手机 `127.0.0.1:18882/mcp`；Android/手机内 MCP 宿主使用 |
 
@@ -28,6 +28,18 @@ Agent 宿主接入见[Agent 接入指南](integration.md)。
   的 `theme_mode`，非法值回退跟随系统，并与 `control-lifecycle`、`overlay_ui` 分开存放。
   它只决定 WebView 界面、系统栏图标深浅、原生回退层、主屏确认对话框与悬浮窗的配色，不改变
   授权、准入、STOP 或任何服务事实，也不上报服务。
+- 虚拟屏运行期可以在控制主页「虚拟屏实时预览」卡片打开只读预览：右侧胶囊开关持久化到独立
+  `SharedPreferences("preview_ui")` 的 `enabled`（默认关闭），开关下方不重复渲染提示；仅当
+  开关开启、当前为虚拟屏模式且虚拟屏已创建时，卡片主体可进入驻留主屏的
+  `VirtualDisplayPreviewActivity`。开关开启、悬浮窗权限可用、控制同步未失鲜且本地 STOP 未待同步时，
+  主屏另有独立悬浮预览小窗：
+  外置 `28dp` 顶栏显示受控短状态、一键「停止」与按当前虚拟屏代次生效的「×」临时收起，画布
+  支持单指拖动、双击在 `116/168/224dp` 三档间切换、右下角拖柄在 `[96,280]dp` 内等比缩放；
+  小窗宽度与归一化位置也只存于 `preview_ui`。
+- 悬浮小窗与独立预览页都只消费虚拟屏画面：不注入点击、滑动、按键或文本，不改变执行权威，
+  不绕过 `FLAG_SECURE`，不提供截屏保存或录像。打开控制主页/消息页时三态状态悬浮窗隐藏而预览
+  小窗保留；进入独立预览页时两者同时隐藏，由预览页单路承接；虚拟屏中途关闭或 STOP 后独立页
+  原地显示「虚拟屏已关闭」、受控原因与「返回控制」，不自动关闭页面。
 
 ## 2. 文件、权限与容量
 
@@ -48,6 +60,7 @@ Agent 宿主接入见[Agent 接入指南](integration.md)。
 | `/data/data/com.mobileuse.vnext/files/connection.json` | App 的 `base_url` + control token | App UID 私有，`0600` |
 | `/data/data/com.mobileuse.vnext/files/messages.json` | App 消息、本地已读 | App UID 私有，`0600` |
 | `/data/data/com.mobileuse.vnext/files/diagnostics.log` | App 受控诊断 | App UID 私有，有界 |
+| `/data/data/com.mobileuse.vnext/shared_prefs/preview_ui.xml` | 只读预览总开关、小窗宽度与归一化位置 | App UID 私有 |
 
 - 不要手工编辑账本、消息文件、`config.json` 或 App 私有文件；不要删除状态目录来“重置”。
 - 账本只保存归属与资源证据，不保存树、输入正文、命令或消息；消息正文只存在于消息文件与
@@ -159,8 +172,9 @@ versionName/versionCode 一致：
   普通准入会被 `stop_unavailable` 拦住，直到恢复。
 - 消息通知频道 `agent-messages` 独立；关闭它只影响新消息提示，不改变控制同步、消息列表或
   停止通道。消息仍保存在 App 私存。
-- 悬浮窗权限影响悬浮入口，不影响常驻通知与 App 内停止按钮；部署会用 appops 授予，但用户
-  仍可在系统设置中撤销。
+- 悬浮窗权限影响悬浮入口（含三态状态悬浮窗与虚拟屏只读预览小窗），不影响常驻通知、App 内
+  停止按钮与独立预览页；权限缺失时预览小窗隐藏，仍可从控制主页进入独立预览页。部署会用
+  appops 授予，但用户仍可在系统设置中撤销。
 - MIUI/Android 的后台限制、省电策略与“屏幕用时限制”可能挂起新装 App 或拦 Activity；
   部署脚本会 `pm unsuspend` 并重试，但系统策略仍需用户/运维确认。
 - Doze、锁屏与熄屏没有被绕过；App 上报 `power_interactive`/`keyguard_locked`，服务按
@@ -240,6 +254,8 @@ versionName/versionCode 一致：
 | MCP 客户端 401 | 用了主机 token、agent token，或 token 已轮换 | 手机路径填 `mcp_token`；主机适配器填其 `http.token`；重启客户端 |
 | 手机适配器 403 | 客户端发送了 `Origin` 但未在 `allowed_origins` | 部署时用 `-McpAllowedOrigins` 精确放行并重启适配器 |
 | 消息中心无新消息 | 服务队列、App 同步或消息频道 | 看 `notify` 是否 `pending`、App 是否运行；列表只显示元数据与单行摘要，详情按需读取本机正文；消息频道关闭不影响私存 |
+| 虚拟屏预览小窗不显示 | 预览总开关关闭、悬浮窗权限未授予、非虚拟屏模式、虚拟屏未创建、独立预览页在前台、控制同步失鲜/断线、本地 STOP 待同步，或本会话点过「×」 | 在控制主页开启预览开关；确认悬浮窗权限与连接新鲜度；等待 STOP 同步完成；从主页进入独立预览页；三态面板顶栏的预览图标可按当前虚拟屏代次重新拉回小窗 |
+| 虚拟屏预览画面黑屏 | 虚拟屏内是 `FLAG_SECURE` 受保护窗口；或 `egl_surface_failed`/`egl_swap_failed` 使当前输出槽位被移除（窗口仍在、黑屏或停在旧帧）；或 `egl_init_failed` 回退到无预览的 ImageReader 消费底座 | 受保护窗口按系统策略不显示；窗口输出失败可关闭并重新打开该预览窗口以重建槽位；初始化失败不影响虚拟屏与 Agent 操作；诊断事件 `preview.renderer_error` 的受控短码可区分上述 EGL 失败路径；`FLAG_SECURE` 黑屏不产生该事件 |
 | 控制界面空白或提示加载失败 | 系统 WebView 不可用、资产读取失败或渲染进程退出 | 原生回退层接管并显示主状态与「停止操作」；点「重新加载界面」重建 WebView；对应诊断事件为 `control.webview.main_frame_error` 或 `control.webview.render_gone` |
 | 通知栏没有停止按钮 | 通知权限/频道关闭或 FGS 未运行 | 恢复通知权限；App 内按钮、原生回退层与悬浮入口仍可用 |
 
@@ -283,10 +299,10 @@ adb shell su -c 'tail -n 100 /data/data/com.mobileuse.vnext/files/diagnostics.lo
   `mcp-config.json` 或 `config.json` 复制到应用可读目录。
 - root 私有文件保持 `0600`/`0700`；不复制令牌到 `/sdcard`、共享目录或其他应用可读位置。
 - 控制 App 只从私有 `connection.json` 读取 control token；Activity/通知/悬浮都只消费
-  同一份服务快照。WebView 界面只接收只读界面快照（`statusKind`/`tone`/`pulse` 与受控中文
-  标签）与消息列表摘要；快照不含 control token、`connection.json`、显示控制权或消息正文，
+  同一份服务快照。WebView 界面只接收只读界面快照（`statusKind`/`tone`/`pulse`、`local.previewEnabled`
+  与受控中文标签）与消息列表摘要；快照不含 control token、`connection.json`、显示控制权或消息正文，
   正文只在打开详情时按消息 ID 从本机读取。界面只能提交固定动作（启动、停止、选模式、主题、
-  设置页、消息读取/已读/复制、运行摘要复制），主屏共享确认与执行权威仍在 `MainActivity` 与
-  `ControlService`。
+  预览开关、进入预览页、设置页、消息读取/已读/复制、运行摘要复制），主屏共享确认与执行权威
+  仍在 `MainActivity` 与 `ControlService`。虚拟屏预览只读消费显示帧，不向虚拟屏注入输入。
 - 不手工启动第二份服务、u2 或显示助手；不以清除数据、卸载 App 或删账本解决配对/恢复。
 - 日志、诊断与工单中不出现令牌、树、输入正文、命令、消息正文、截图或原始响应。

@@ -10,6 +10,7 @@ import android.os.HandlerThread;
 import android.os.IBinder;
 import android.util.DisplayMetrics;
 import android.view.Display;
+import android.view.Surface;
 
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -23,6 +24,7 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
 
 /**
  * Unique logical owner of the current managed display plus independent retired attempts.
@@ -38,11 +40,15 @@ final class VirtualDisplayHost implements AutoCloseable {
     private static final int CLEANUP_THREADS = 2;
     private static final int CLEANUP_QUEUE_CAPACITY = 6;
     private static final int MAX_RELEASED_CALLBACKS = 3;
+    private static final long PREVIEW_PREPARE_TIMEOUT_MS = 300;
+    private static final long RENDERER_CLOSE_TIMEOUT_MS = 5000;
 
     private final DisplayManager manager;
     private final Handler main;
     private final Listener listener;
     private final String appInstance;
+    private final VirtualDisplayRenderer renderer;
+    private final Runnable forceRendererClose = this::closeRenderer;
     private final HandlerThread frames = new HandlerThread("control-display-frames");
     private final AtomicInteger cleanupThreadSequence = new AtomicInteger();
     // Two workers plus six queued slots accept at most eight tasks. execute() uses
@@ -56,8 +62,12 @@ final class VirtualDisplayHost implements AutoCloseable {
     private final Object readerLock = new Object();
     private final ArrayList<Attempt> retiring = new ArrayList<>(MAX_RETIRED);
     private final LinkedHashMap<String, Offered> offers = new LinkedHashMap<>();
+    // 被驱逐但仍持有未结算 GPU 消费者的 Attempt；Host 关闭判断必须看见它们。
+    private final ArrayList<Attempt> evictedGpuPending = new ArrayList<>(MAX_RETIRED);
     private Attempt current;
     private boolean closed;
+    private boolean rendererCloseRequested;
+    private boolean rendererClosed;
     private String issue;
 
     private final DisplayManager.DisplayListener displayListener = new DisplayManager.DisplayListener() {
@@ -71,7 +81,9 @@ final class VirtualDisplayHost implements AutoCloseable {
         }
     };
 
-    VirtualDisplayHost(Context context, Handler handler, String instance, Listener changed) {
+    VirtualDisplayHost(Context context, Handler handler, String instance, Listener changed,
+            VirtualDisplayRenderer renderer) {
+        this.renderer = renderer;
         manager = context.getSystemService(DisplayManager.class);
         main = handler;
         appInstance = instance;
@@ -81,7 +93,8 @@ final class VirtualDisplayHost implements AutoCloseable {
     }
 
     /** Main-thread command entry. The create command ID is the physical generation. */
-    void create(String command, int width, int height, int density, Completion completion) {
+    void create(String command, int width, int height, int density, BooleanSupplier mayDispatch,
+            Completion completion) {
         checkCleanup();
         if (closed) throw new IllegalStateException("display_command_closed");
         if (width <= 0 || height <= 0 || density <= 0) {
@@ -119,30 +132,21 @@ final class VirtualDisplayHost implements AutoCloseable {
                 throw new IllegalStateException("display_attempt_retired");
             }
         }
-        Attempt attempt = new Attempt(command, completion);
-        ImageReader reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3);
-        android.view.Surface allocationSurface;
-        try {
-            reader.setOnImageAvailableListener(source -> drain(attempt, source),
-                    new Handler(frames.getLooper()));
-            allocationSurface = reader.getSurface();
-        } catch (RuntimeException allocationFailure) {
-            reader.close();
-            throw allocationFailure;
-        }
-        attempt.reader = reader;
+        Attempt attempt = new Attempt(command, mayDispatch, completion);
         current = attempt;
         issue = null;
         listener.onDisplayChanged(null);
-        try {
-            attempt.connection.requestCreate(allocationSurface, width, height, density,
-                    (id, error) -> main.post(() -> finishCreate(attempt, id, error)));
-        } catch (RuntimeException requestFailure) {
-            current = null;
-            closeReader(attempt);
-            throw requestFailure;
-        }
         Offered bootstrap = offers.remove(command);
+        if (renderer != null && gpuConsumptionSlotAvailable()
+                && renderer.prepareConsumptionSurface(attempt.generation, width, height,
+                        attempt.preparationCancelled::get,
+                        prepared -> main.post(() -> finishPreparation(attempt, width, height, density, prepared)))) {
+            attempt.gpuOwned = true;
+            attempt.prepareTimeout = () -> finishPreparation(attempt, width, height, density, null);
+            main.postDelayed(attempt.prepareTimeout, PREVIEW_PREPARE_TIMEOUT_MS);
+        } else {
+            dispatchPreparedCreate(attempt, width, height, density, null);
+        }
         if (bootstrap != null) attempt.connection.attach(bootstrap.endpoint);
         main.postDelayed(() -> {
             if (current == attempt && !attempt.ready) {
@@ -150,6 +154,50 @@ final class VirtualDisplayHost implements AutoCloseable {
                 retire(attempt, "display_create_timeout", null);
             }
         }, RootDisplayProtocol.DEADLINE_MS);
+    }
+
+    private void finishPreparation(Attempt attempt, int width, int height, int density,
+            VirtualDisplayRenderer.Generation prepared) {
+        if (attempt.prepareTimeout == null || current != attempt || closed || attempt.cancelled) return;
+        clearPreparationTimeout(attempt);
+        if (prepared == null) attempt.preparationCancelled.set(true);
+        dispatchPreparedCreate(attempt, width, height, density, prepared);
+    }
+
+    private void clearPreparationTimeout(Attempt attempt) {
+        if (attempt.prepareTimeout != null) {
+            main.removeCallbacks(attempt.prepareTimeout);
+            attempt.prepareTimeout = null;
+        }
+    }
+
+    private void dispatchPreparedCreate(Attempt attempt, int width, int height, int density,
+            VirtualDisplayRenderer.Generation prepared) {
+        if (current != attempt || closed || attempt.cancelled) return;
+        if (!attempt.mayDispatch.getAsBoolean()) {
+            retire(attempt, null, null);
+            return;
+        }
+        try {
+            Surface surface;
+            if (prepared != null) {
+                renderer.activateGeneration(prepared);
+                surface = prepared.surface;
+            } else {
+                // CREATE has not been submitted. Any late GPU result is released on the GL queue.
+                if (attempt.gpuOwned) {
+                    renderer.releaseGeneration(attempt.generation);
+                    attempt.gpuOwned = false;
+                }
+                surface = createImageReaderSurface(attempt, width, height);
+            }
+            attempt.connection.requestCreate(surface, width, height, density,
+                    (id, error) -> main.post(() -> finishCreate(attempt, id, error)));
+        } catch (RuntimeException failure) {
+            // An asynchronous preparation has no synchronous caller left to report allocation errors.
+            attempt.complete("display_command_failed");
+            retire(attempt, "display_command_failed", null);
+        }
     }
 
     /** Bootstrap offers are bounded and keyed by their exact create command identity. */
@@ -181,7 +229,7 @@ final class VirtualDisplayHost implements AutoCloseable {
         if (id > 0) attempt.id = id;
         if (current != attempt) {
             if (attempt.cancelled) attempt.complete("display_create_cancelled");
-            closeReaderIfCreateSettled(attempt);
+            releaseConsumptionIfCreateSettled(attempt);
             checkCleanup();
             return;
         }
@@ -210,6 +258,31 @@ final class VirtualDisplayHost implements AutoCloseable {
             return;
         }
         completion.complete(null);
+    }
+
+    private Surface createImageReaderSurface(Attempt attempt, int width, int height) {
+        ImageReader reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3);
+        try {
+            reader.setOnImageAvailableListener(source -> drain(attempt, source),
+                    new Handler(frames.getLooper()));
+            Surface surface = reader.getSurface();
+            synchronized (readerLock) {
+                attempt.reader = reader;
+            }
+            return surface;
+        } catch (RuntimeException allocationFailure) {
+            reader.close();
+            throw allocationFailure;
+        }
+    }
+
+    private boolean gpuConsumptionSlotAvailable() {
+        // 新 CREATE 已让旧 current 退休。预留一格，使以后驱逐记录时无需放弃在途消费面。
+        int held = evictedGpuPending.size();
+        for (Attempt old : retiring) {
+            if (awaitingGpuSettlement(old)) held++;
+        }
+        return held < MAX_RETIRED;
     }
 
     private void drain(Attempt attempt, ImageReader source) {
@@ -302,10 +375,15 @@ final class VirtualDisplayHost implements AutoCloseable {
 
     private void retire(Attempt attempt, String reason, Completion released) {
         boolean wasCurrent = current == attempt;
-        if (wasCurrent) current = null;
+        if (wasCurrent) {
+            current = null;
+            if (attempt.gpuOwned) renderer.deactivateGeneration(attempt.generation);
+        }
         addReleased(attempt, released);
         if (!attempt.cancelled) {
             attempt.cancelled = true;
+            attempt.preparationCancelled.set(true);
+            clearPreparationTimeout(attempt);
             if (!retiring.contains(attempt) && !attempt.evicted) {
                 makeRetiredRoom();
                 retiring.add(attempt);
@@ -323,7 +401,7 @@ final class VirtualDisplayHost implements AutoCloseable {
     private void checkCleanup() {
         ArrayList<Attempt> complete = new ArrayList<>();
         for (Attempt old : retiring) {
-            closeReaderIfCreateSettled(old);
+            releaseConsumptionIfCreateSettled(old);
             boolean cleanupConfirmed = old.connection.cleanupConfirmed();
             if (!cleanupConfirmed && !old.connection.helperAlive() && !old.cleanupQueued
                     && !old.cleanupStopped.get()) {
@@ -352,6 +430,8 @@ final class VirtualDisplayHost implements AutoCloseable {
         }
         for (Attempt old : complete) {
             retiring.remove(old);
+            // 虚拟屏已释放、清理已确认，现在才让渲染器回收这一代永久消费者。
+            releaseGpuConsumption(old);
             if (old.id > 0) {
                 DiagnosticLog.event(DiagnosticLog.Event.DISPLAY_RELEASED, null,
                         "display_release_confirmed", -1, old.id, old.generation);
@@ -370,7 +450,7 @@ final class VirtualDisplayHost implements AutoCloseable {
                 retire(attempt, "display_helper_died", null);
             }
         }
-        closeReaderIfCreateSettled(attempt);
+        releaseConsumptionIfCreateSettled(attempt);
         checkCleanup();
     }
 
@@ -396,8 +476,77 @@ final class VirtualDisplayHost implements AutoCloseable {
         }
     }
 
-    private void closeReaderIfCreateSettled(Attempt attempt) {
-        if (attempt.connection.createSettled()) closeReader(attempt);
+    /**
+     * 消费资源的释放时机按底座区分：
+     * <ul>
+     *   <li>ImageReader 沿用 CREATE 结算后的关闭时机；</li>
+     *   <li>GPU SurfaceTexture 是虚拟屏运行期的永久消费者，必须活到该 Attempt 退休清理完成，
+     *       否则预览永远收不到新帧（提前释放会看到 BufferQueue abandoned，画面全黑）。</li>
+     * </ul>
+     */
+    private void releaseConsumptionIfCreateSettled(Attempt attempt) {
+        if (attempt.consumptionReleased || !attempt.connection.createSettled()) return;
+        if (!attempt.gpuOwned) {
+            attempt.consumptionReleased = true;
+            closeReader(attempt);
+            return;
+        }
+        // 未就绪且已失去 current 的代次在结算后即可回收。
+        // 已就绪的代次等退休清理确认，或在清理记录被驱逐后按结算结果回收。
+        if (attempt.evicted || (current != attempt && !attempt.ready)) {
+            releaseGpuConsumption(attempt);
+        }
+    }
+
+    /** GPU 代次的唯一释放入口；重复调用安全。 */
+    private void releaseGpuConsumption(Attempt attempt) {
+        if (attempt == null) return;
+        evictedGpuPending.remove(attempt);
+        if (!attempt.gpuOwned || attempt.consumptionReleased) return;
+        attempt.consumptionReleased = true;
+        if (!rendererClosed && renderer != null) renderer.releaseGeneration(attempt.generation);
+        requestRendererClose();
+    }
+
+    private void requestRendererClose() {
+        if (renderer == null || !rendererCloseRequested || rendererClosed) return;
+        if (awaitingGpuSettlement(current)) {
+            scheduleRendererClose();
+            return;
+        }
+        for (Attempt old : retiring) {
+            if (awaitingGpuSettlement(old)) {
+                scheduleRendererClose();
+                return;
+            }
+        }
+        // 驱逐记录不再出现在 retiring 中，但未结算的 GPU 消费者仍要守住 CREATE 窗口。
+        for (Attempt pending : evictedGpuPending) {
+            if (awaitingGpuSettlement(pending)) {
+                scheduleRendererClose();
+                return;
+            }
+        }
+        closeRenderer();
+    }
+
+    private static boolean awaitingGpuSettlement(Attempt attempt) {
+        return attempt != null && attempt.gpuOwned && !attempt.consumptionReleased;
+    }
+
+    private void scheduleRendererClose() {
+        // 保留仍在等待 CREATE 结算的消费者。最终收口使用同一个五秒期限，不因回调而延期。
+        if (!main.hasCallbacks(forceRendererClose)) {
+            main.postDelayed(forceRendererClose, RENDERER_CLOSE_TIMEOUT_MS);
+        }
+    }
+
+    private void closeRenderer() {
+        if (rendererClosed) return;
+        rendererClosed = true;
+        evictedGpuPending.clear();
+        main.removeCallbacks(forceRendererClose);
+        renderer.close();
     }
 
     private void makeRetiredRoom() {
@@ -411,8 +560,8 @@ final class VirtualDisplayHost implements AutoCloseable {
         evicted.connection.cancel();
         evicted.evicted = true;
         retiring.remove(0);
-        // A dispatched CREATE stays live until its exact result or helper death.
-        closeReaderIfCreateSettled(evicted);
+        releaseConsumptionIfCreateSettled(evicted);
+        if (awaitingGpuSettlement(evicted)) evictedGpuPending.add(evicted);
         settleReleased(evicted, "display_release_cleanup_stopped");
     }
 
@@ -432,32 +581,46 @@ final class VirtualDisplayHost implements AutoCloseable {
     }
 
     @Override public void close() {
+        if (closed) return;
         closed = true;
         release();
         manager.unregisterDisplayListener(displayListener);
         frames.quitSafely();
         checkCleanup();
+        if (renderer != null) {
+            renderer.clearSink(VirtualDisplayRenderer.SINK_ACTIVITY);
+            renderer.clearSink(VirtualDisplayRenderer.SINK_PIP);
+        }
+        // 退休集合整理完毕后才检查未结算的 CREATE，避免在驱逐旧代次时提前关闭。
+        rendererCloseRequested = true;
+        requestRendererClose();
     }
 
     private final class Attempt {
         final String command;
         final String generation;
         final RootDisplayConnection connection;
+        final BooleanSupplier mayDispatch;
         final Completion completion;
         final AtomicBoolean completionOnce = new AtomicBoolean();
+        final AtomicBoolean preparationCancelled = new AtomicBoolean();
         final ArrayList<Completion> released = new ArrayList<>(MAX_RELEASED_CALLBACKS);
         final AtomicBoolean cleanupStopped = new AtomicBoolean();
         ImageReader reader;
+        boolean gpuOwned;
+        boolean consumptionReleased;
         int id = -1;
         boolean ready;
         boolean cancelled;
         boolean evicted;
         boolean cleanupQueued;
         long verifyEpoch;
+        Runnable prepareTimeout;
 
-        Attempt(String commandId, Completion done) {
+        Attempt(String commandId, BooleanSupplier dispatchAllowed, Completion done) {
             command = commandId;
             generation = commandId;
+            mayDispatch = dispatchAllowed;
             completion = done;
             connection = new RootDisplayConnection(commandId, appInstance,
                     () -> main.post(() -> helperChanged(this)));

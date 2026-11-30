@@ -263,6 +263,84 @@ button:focus-visible { outline: 2px solid var(--app-blue); outline-offset: 2px; 
 }
 .mode-card small { color: var(--app-text-2); }
 
+/* 虚拟屏实时预览：独立于「操作屏幕」的入口卡片与持久化胶囊开关 */
+.preview-entry-card {
+  display: flex;
+  align-items: stretch;
+  padding: 0;
+  overflow: hidden;
+  transition: border-color 150ms ease, background 150ms ease;
+}
+.preview-entry-card.can-enter { border-color: color-mix(in srgb, var(--app-blue), transparent 55%); }
+.preview-entry-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  padding: 0.75rem;
+  border: none;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+}
+.preview-entry-main:disabled { cursor: default; opacity: 1; }
+.preview-entry-card.can-enter .preview-entry-main:hover { background: var(--blue-soft); }
+.preview-icon-box {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 2.125rem;
+  height: 2.125rem;
+  border-radius: 0.6875rem;
+  background: var(--app-surface-2);
+  color: var(--app-text-2);
+}
+.preview-entry-card.can-enter .preview-icon-box { background: var(--blue-soft); color: var(--blue-ink); }
+.preview-entry-copy { display: block; flex: 1; min-width: 0; }
+.preview-title { display: block; font-size: 0.78125rem; font-weight: 700; }
+.preview-entry-desc {
+  display: block;
+  margin-top: 0.1875rem;
+  color: var(--app-text-2);
+  font-size: 0.6875rem;
+  line-height: 1.35;
+}
+.preview-arrow { color: var(--blue-ink); flex: none; }
+.preview-entry-card:not(.can-enter) .preview-arrow { color: var(--app-text-3); opacity: 0.35; }
+.preview-switch-zone {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  padding: 0.625rem 0.75rem;
+  border-left: 1px solid var(--app-border);
+}
+.pill-switch {
+  position: relative;
+  width: 2.75rem;
+  height: 1.5625rem;
+  padding: 0;
+  border: 1px solid var(--app-border);
+  border-radius: 999px;
+  background: var(--app-surface-2);
+  transition: background 160ms ease, border-color 160ms ease;
+}
+.pill-switch::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 1.1875rem;
+  height: 1.1875rem;
+  border-radius: 50%;
+  background: #FFFFFF;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
+  transition: transform 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.pill-switch[aria-checked='true'] { background: var(--solid-blue); border-color: var(--solid-blue); }
+.pill-switch[aria-checked='true']::after { transform: translateX(1.1875rem); }
+
 .readiness-toggle { width: 100%; display: flex; align-items: center; gap: 0.5rem; text-align: left; font-size: 0.75rem; }
 .readiness-chip { background: var(--app-surface-2); color: var(--app-text-2); font-weight: 500; }
 .settings-grid {

@@ -105,6 +105,40 @@ function Modes({ mode, running }: { mode?: Snapshot['mode']; running?: boolean }
   );
 }
 
+function PreviewCard({ snapshot }: Pick<HomeProps, 'snapshot'>) {
+  const { local, mode } = snapshot ?? {};
+  const enabled = local?.previewEnabled === true;
+  const canEnter = enabled && mode?.selected === 'virtual' && mode?.display != null;
+  const description = !enabled
+    ? '开关已关闭；开启后可在悬浮小窗或全屏页实时查看虚拟屏'
+    : mode?.selected !== 'virtual'
+      ? '主屏共享模式无需虚拟屏预览'
+      : mode?.display == null
+        ? '虚拟屏尚未创建；Agent 启动会话后即可预览'
+        : '点击进入全屏实时监控（只读）';
+  return (
+    <section className={`card preview-entry-card${canEnter ? ' can-enter' : ''}`} aria-label="虚拟屏实时预览">
+      <button type="button" className="preview-entry-main" disabled={!canEnter}
+        onClick={() => { if (canEnter) window.ControlNative?.openVirtualDisplayPreview(); }}>
+        <span className="preview-icon-box"><Icon name="preview" /></span>
+        <span className="preview-entry-copy">
+          <span className="preview-title">虚拟屏实时预览</span>
+          <span className="preview-entry-desc">{description}</span>
+        </span>
+        <Icon name="right" className="preview-arrow" />
+      </button>
+      <div className="preview-switch-zone">
+        <button type="button" className="pill-switch" role="switch" aria-checked={enabled}
+          aria-label="开启虚拟屏实时预览"
+          onClick={event => {
+            event.stopPropagation();
+            window.ControlNative?.setPreviewEnabled(!enabled);
+          }} />
+      </div>
+    </section>
+  );
+}
+
 function Readiness({ snapshot }: Pick<HomeProps, 'snapshot'>) {
   const [expanded, setExpanded] = useState(false);
   const { local, mode } = snapshot ?? {};
@@ -182,6 +216,7 @@ export function Home({ snapshot, counts, latest, themeMode, cycleTheme, openMess
         <RepairBanners snapshot={snapshot} openDrawer={openDrawer} />
         <Hero snapshot={snapshot} openDrawer={openDrawer} />
         <Modes mode={mode} running={running} />
+        <PreviewCard snapshot={snapshot} />
         <Readiness snapshot={snapshot} />
         <button className="card message-entry text-left" onClick={openMessages} aria-label="Agent 消息">
           <span className="flex items-center gap-2 font-semibold text-sm">

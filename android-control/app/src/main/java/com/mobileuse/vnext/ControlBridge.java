@@ -61,6 +61,14 @@ final class ControlBridge {
         });
     }
 
+    @JavascriptInterface public void setPreviewEnabled(boolean enabled) {
+        mainHandler.post(() -> runIfReady(() -> activity.setPreviewEnabled(enabled)));
+    }
+
+    @JavascriptInterface public void openVirtualDisplayPreview() {
+        mainHandler.post(() -> runIfReady(activity::openVirtualDisplayPreview));
+    }
+
     @JavascriptInterface public void setTheme(String mode) {
         mainHandler.post(() -> {
             if (ThemeLogic.isKnownMode(mode)) {

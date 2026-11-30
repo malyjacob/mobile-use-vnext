@@ -645,6 +645,39 @@ public final class MainActivity extends Activity {
         refreshRunningService();
     }
 
+    /** 持久化虚拟屏实时预览开关，并通知运行中的控制服务刷新或收回预览窗口。 */
+    void setPreviewEnabled(boolean enabled) {
+        if (PreviewPreference.isEnabled(this) == enabled) {
+            return;
+        }
+        PreviewPreference.setEnabled(this, enabled);
+        pushCurrentSnapshot();
+        ControlState state = application.state();
+        if (!state.backgroundRunning) {
+            return;
+        }
+        try {
+            startService(new Intent(this, ControlService.class)
+                    .setAction(enabled ? ControlService.ACTION_SHOW_PREVIEW : ControlService.ACTION_REFRESH));
+        } catch (IllegalStateException | SecurityException unavailable) {
+            showToast("无法更新预览状态");
+        }
+    }
+
+    /** 校验准入后打开驻留主屏的独立虚拟屏预览页。 */
+    void openVirtualDisplayPreview() {
+        if (!ensurePrimaryDisplay("openVirtualDisplayPreview")) {
+            return;
+        }
+        ControlState state = application.state();
+        if (!PreviewLogic.canEnterPreviewPage(PreviewPreference.isEnabled(this),
+                state.selectedMode, state.display != null)) {
+            showToast("当前不可进入虚拟屏预览");
+            return;
+        }
+        startActivity(new Intent(this, VirtualDisplayPreviewActivity.class));
+    }
+
     private void refreshLocalState() {
         pushConfig(getResources().getConfiguration());
         render(application.state());

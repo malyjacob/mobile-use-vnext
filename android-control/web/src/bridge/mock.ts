@@ -17,7 +17,7 @@ const base: Snapshot = {
     lastEndedSessionSummary: '虚拟屏 · 已结束 · local-agent · Agent 正常释放', lastObservedWorkSummary: '正在观察 · 阶段 提交观察' },
   local: { backgroundRunning: true, notificationPermissionGranted: true, controlNotificationsEnabled: true,
     messageNotificationsEnabled: true, overlayGranted: true, overlayReady: true, overlayVisible: false,
-    overlayIssue: null, stopReady: true, stopPending: false, stopSeq: 4, stopError: null, cleanupUnconfirmed: false },
+    overlayIssue: null, previewEnabled: true, stopReady: true, stopPending: false, stopSeq: 4, stopError: null, cleanupUnconfirmed: false },
   messages: { unread: 2, total: 3, revision: 5 },
   theme: { mode: 'system', resolvedDark: false },
 };
@@ -152,6 +152,11 @@ export function installMock() {
       if (mode === 'primary') confirmPrimaryMode();
       else setMode(mode);
     },
+    setPreviewEnabled: enabled => {
+      state.local.previewEnabled = enabled;
+      pushSnapshot();
+    },
+    openVirtualDisplayPreview: () => toast('已打开预览'),
     startBackground: () => usePreset(presets.standby),
     requestStop: () => usePreset(presets.stopPending),
     setTheme: mode => { theme = mode; sendTheme(); },

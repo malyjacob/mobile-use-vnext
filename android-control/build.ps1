@@ -185,8 +185,8 @@ try {
     Invoke-AndroidTool (Join-Path $buildTools 'apksigner.bat') @('verify', '--verbose', $apk)
     Invoke-AndroidTool (Join-Path $buildTools 'zipalign.exe') @('-c', '4', $apk)
     $apkBytes = (Get-Item -LiteralPath $apk).Length
-    if ($apkBytes -gt 524288) {
-        throw "Control APK is $apkBytes bytes, above the 524288-byte (512 KiB) hard limit."
+    if ($apkBytes -ge 524288) {
+        throw "Control APK is $apkBytes bytes, at or above the 524288-byte (512 KiB) hard limit."
     }
     $webAssetFileCount = @(Get-ChildItem -LiteralPath $webAssetsDirectory -Recurse -File).Count
     Write-Output "Control APK: $apk"

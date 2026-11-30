@@ -19,6 +19,7 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
+import android.provider.Settings;
 import android.util.DisplayMetrics;
 import android.view.Display;
 
@@ -44,6 +45,8 @@ public final class ControlService extends Service {
     static final String ACTION_START = "com.mobileuse.vnext.START";
     static final String ACTION_STOP = "com.mobileuse.vnext.STOP";
     static final String ACTION_REFRESH = "com.mobileuse.vnext.REFRESH";
+    // 清零本会话的预览收起状态并立即重发状态；不改变 preview_ui.enabled 持久化开关。
+    static final String ACTION_SHOW_PREVIEW = "com.mobileuse.vnext.SHOW_PREVIEW";
     // 模式入口仅供本 App 的显式服务 Intent 使用；服务不导出，也不读取 Activity 的外部 extras。
     private static final String ACTION_SELECT_PRIMARY = "com.mobileuse.vnext.SELECT_PRIMARY";
     private static final String ACTION_SELECT_VIRTUAL = "com.mobileuse.vnext.SELECT_VIRTUAL";
@@ -76,10 +79,16 @@ public final class ControlService extends Service {
     // 以下都由主线程拥有，并在发出同步时冻结副本；成功响应只清理本次实际携带的项。
     private final ControlApplication.MainActivityVisibilityListener mainActivityVisibilityListener =
             this::onMainActivityVisibility;
+    private final ControlApplication.PreviewActivityVisibilityListener previewActivityVisibilityListener =
+            this::onPreviewActivityVisibility;
     private ControlApplication application;
     private ServiceClient client;
     private VirtualDisplayHost displays;
+    private VirtualDisplayRenderer renderer;
     private StatusOverlay overlay;
+    private VirtualDisplayPreviewOverlay previewOverlay;
+    // 只记住当前虚拟屏代次的临时收起；新 generation 自动失效，不改写持久化总开关。
+    private String dismissedGeneration;
     private NotificationManager notifications;
     private PowerManager powerManager;
     private KeyguardManager keyguardManager;
@@ -164,13 +173,28 @@ public final class ControlService extends Service {
         wakeLock = powerManager.newWakeLock(
                 PowerManager.PARTIAL_WAKE_LOCK, "MobileUse:control-sync");
         wakeLock.acquire();
+        // 渲染器在本服务实例内唯一：虚拟屏消费底座与两个预览出口共用同一条 GL 线程。
+        renderer = new VirtualDisplayRenderer();
+        application.setRenderer(renderer);
         displays = new VirtualDisplayHost(this, main, application.instanceId, error -> {
             if (destroyed) return;
             displayError = error;
             publishState();
-        });
-        overlay = new StatusOverlay(this, () -> requestStop(ServiceClient.STOP_REASON_USER));
+        }, renderer);
+        overlay = new StatusOverlay(this, () -> requestStop(ServiceClient.STOP_REASON_USER),
+                this::togglePreview);
+        previewOverlay = new VirtualDisplayPreviewOverlay(this, renderer,
+                new VirtualDisplayPreviewOverlay.Listener() {
+                    @Override public void onStop() {
+                        requestStop(ServiceClient.STOP_REASON_USER);
+                    }
+
+                    @Override public void onDismiss(String generation) {
+                        dismissPreview(generation);
+                    }
+                });
         application.subscribeMainActivityVisibility(mainActivityVisibilityListener);
+        application.subscribePreviewActivityVisibility(previewActivityVisibilityListener);
         publishState();
         main.post(tick);
     }
@@ -193,6 +217,10 @@ public final class ControlService extends Service {
             }
         } else if (intent != null && ACTION_STOP.equals(intent.getAction())) {
             requestStop(ServiceClient.STOP_REASON_USER);
+        } else if (intent != null && ACTION_SHOW_PREVIEW.equals(intent.getAction())) {
+            // 主页胶囊重开、独立预览页“小窗”与三态面板快捷拉回共用：只清本会话临时收起。
+            dismissedGeneration = null;
+            publishState();
         } else if (intent != null && ACTION_SELECT_PRIMARY.equals(intent.getAction())) {
             selectMode(ServiceClient.MODE_PRIMARY);
         } else if (intent != null && ACTION_SELECT_VIRTUAL.equals(intent.getAction())) {
@@ -255,8 +283,10 @@ public final class ControlService extends Service {
                 .commit()) {
             stopError = "停止意图保存失败；本次运行仍保持本地停止，请恢复存储后再重启后台。";
         }
-        publishState();
+        // 先派发独立停止请求，再发布状态/移除预览窗：窗口移除触碰 TextureView 销毁锁存时，
+        // 不会再占住停止意图进入专用 worker 的时机；停止本身仍不等设备或清理。
         sendStop();
+        publishState();
     }
 
     private void sendSync() {
@@ -587,6 +617,7 @@ public final class ControlService extends Service {
                 }
                 long epoch = commandEpoch;
                 displays.create(command.id, command.width, command.height, command.densityDpi,
+                        () -> !destroyed && !stopPending && commandEpoch == epoch,
                         result -> finishDisplayCommand(command, epoch, true, result));
                 return;
             }
@@ -738,10 +769,15 @@ public final class ControlService extends Service {
         long age = lastSyncElapsedMs < 0 ? -1 : now - lastSyncElapsedMs;
         boolean fresh = connected && age >= 0 && age <= ControlState.STALE_AFTER_MS;
         // 生命周期回调之外，每次发布也重读最新 Activity 可见性，覆盖服务/Activity 的任意启动先后。
-        overlay.setTemporarilyHidden(application.mainActivityVisible());
+        // 预览页与主页同属控制界面：任一在前台时三态状态悬浮窗都让位。
+        overlay.setTemporarilyHidden(application.controlUiVisible());
         boolean visible = notificationsEnabled();
         overlay.refreshPermission();
         VirtualDisplayHost.Descriptor display = displays.descriptor();
+        boolean previewAvailable = ServiceClient.MODE_VIRTUAL.equals(selectedMode) && display != null;
+        // 是否弹出独立预览悬浮窗只由纯 Java 判据决定：开关、模式、建屏、权限、预览页与代次收起；
+        // 另加服务侧受权条件：本地 STOP 待同步或控制视图失鲜时不得继续展示旧画面。
+        boolean showPreview = previewShouldShow(display, fresh);
         // 持有当前会话的虚拟屏不是清理风险；只有尚未确认释放的旧尝试才算本地风险。
         boolean cleanupPending = displays.cleanupPending();
         int unreadMessages = messageStore == null ? 0 : messageStore.unreadCount();
@@ -752,9 +788,32 @@ public final class ControlService extends Service {
                 fresh ? latestControl : null, unreadMessages,
                 lastEndedSessionSummary, lastObservedWorkSummary);
         application.publish(snapshot);
+        // 渲染器只在息屏时停止绘制；帧队列仍被排空，亮屏后无需重建 EGL 资源。
+        if (renderer != null) {
+            renderer.setPowerInteractive(powerManager != null && powerManager.isInteractive());
+        }
+        previewOverlay.render(snapshot, display, showPreview, null);
+        // 三态面板展开时预览窗只显示不接收触摸：重叠区域的点击必须交给面板按钮，
+        // 面板收起后恢复预览窗的拖动/双击/缩放。每秒发布时同步一次即可。
+        previewOverlay.setTouchable(!overlay.panelOpen());
+        overlay.setPreview(previewAvailable, previewOverlay != null && previewOverlay.isShowing());
         overlay.render(snapshot);
         // 前台通知与 Activity、悬浮窗共用同一快照主文案。
         notifications.notify(NOTIFICATION_ID, notification(snapshot.summary()));
+    }
+
+    /** 独立预览悬浮窗的显示判据；所有输入都来自本机当前事实，不写回任何授权。 */
+    private boolean previewShouldShow(VirtualDisplayHost.Descriptor display, boolean fresh) {
+        return fresh && !stopPending
+                && PreviewLogic.shouldShowFloatingPreview(PreviewPreference.isEnabled(this), selectedMode,
+                        display != null, display == null ? null : display.generation, dismissedGeneration,
+                        Settings.canDrawOverlays(this), application.previewPageVisible());
+    }
+
+    /** 配置变更时复用同一失鲜判据，不依赖上一次发布留下的布尔值。 */
+    private boolean controlFresh() {
+        return connected && latestControl != null && lastSyncElapsedMs >= 0
+                && SystemClock.elapsedRealtime() - lastSyncElapsedMs <= ControlState.STALE_AFTER_MS;
     }
 
     /** Activity 生命周期变化时立即切换窗口，并由同一次发布同步界面与通知文案。 */
@@ -762,7 +821,35 @@ public final class ControlService extends Service {
         if (destroyed || overlay == null) {
             return;
         }
-        overlay.setTemporarilyHidden(visible);
+        publishState();
+    }
+
+    private void onPreviewActivityVisibility(boolean visible) {
+        if (destroyed) {
+            return;
+        }
+        // 预览页进入/退出会同时改变三态窗与预览窗的可见性，立即按当前事实重算一次。
+        publishState();
+    }
+
+    /** 三态面板的预览开关：显示中则按当前代次临时收起，否则打开总开关并立即拉回。 */
+    private void togglePreview() {
+        VirtualDisplayHost.Descriptor display = displays.descriptor();
+        if (previewOverlay != null && previewOverlay.isShowing()) {
+            dismissedGeneration = display == null ? null : display.generation;
+        } else {
+            PreviewPreference.setEnabled(this, true);
+            dismissedGeneration = null;
+        }
+        publishState();
+    }
+
+    /** 点 × 只把当前虚拟屏代次记为临时收起；持久化总开关不受影响。 */
+    private void dismissPreview(String generation) {
+        if (generation == null || generation.isEmpty()) {
+            return;
+        }
+        dismissedGeneration = generation;
         publishState();
     }
 
@@ -774,6 +861,10 @@ public final class ControlService extends Service {
         overlay.reposition();
         // 显式传入新配置：旋转/系统深浅色切换后立即按新 Configuration 重刷悬浮窗调色板与文字，
         // 只更新 drawable/文字色，不关闭或重建窗口，用户位置与形态保持不变。
+        // 独立预览窗同样按新配置重算位置/尺寸与调色板；是否显示仍由同一判据决定。
+        VirtualDisplayHost.Descriptor display = displays.descriptor();
+        previewOverlay.render(application.state(), display,
+                previewShouldShow(display, controlFresh()), configuration);
         overlay.render(application.state(), configuration);
     }
 
@@ -806,7 +897,11 @@ public final class ControlService extends Service {
         foreground = false;
         commandEpoch++;
         application.unsubscribeMainActivityVisibility(mainActivityVisibilityListener);
+        application.unsubscribePreviewActivityVisibility(previewActivityVisibilityListener);
         main.removeCallbacksAndMessages(null);
+        // 先移除两个 UI 出口，再让 Host 释放显示；Host 负责在 createSettled 后关闭渲染器。
+        previewOverlay.close();
+        application.setRenderer(null);
         overlay.close();
         displays.close();
         client.close();

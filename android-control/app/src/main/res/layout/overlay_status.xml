@@ -55,6 +55,21 @@
             android:textColor="@color/overlay_text_primary" />
 
         <ImageButton
+            android:id="@+id/overlay_pip"
+            android:layout_width="30dp"
+            android:layout_height="30dp"
+            android:layout_marginEnd="4dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:padding="7dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_overlay_pip"
+            android:tint="@color/overlay_text_secondary"
+            android:background="@drawable/overlay_secondary_button_background"
+            android:contentDescription="@string/overlay_pip_description"
+            android:visibility="gone" />
+
+        <ImageButton
             android:id="@+id/overlay_ball"
             android:layout_width="30dp"
             android:layout_height="30dp"

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.mobileuse.vnext"
-    android:versionCode="45"
+    android:versionCode="46"
     android:versionName="@string/app_version">
 
     <uses-sdk android:minSdkVersion="36" android:targetSdkVersion="36" />
@@ -34,6 +34,9 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity android:name=".VirtualDisplayPreviewActivity" android:exported="false"
+            android:launchMode="singleTop"
+            android:configChanges="uiMode|orientation|screenSize|screenLayout|smallestScreenSize|density|fontScale" />
         <!-- 停止 PendingIntent 显式指向本服务；外部应用不能发送控制 action。 -->
         <service android:name=".ControlService" android:exported="false"
             android:stopWithTask="false" android:foregroundServiceType="specialUse">

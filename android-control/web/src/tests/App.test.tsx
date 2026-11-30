@@ -13,7 +13,8 @@ Object.defineProperties(HTMLDialogElement.prototype, {
 
 const native = {
   pageReady: vi.fn(), requestSnapshot: vi.fn(), startBackground: vi.fn(), requestStop: vi.fn(),
-  selectMode: vi.fn(), setTheme: vi.fn(), openControlNotificationSettings: vi.fn(),
+  selectMode: vi.fn(), setPreviewEnabled: vi.fn(), openVirtualDisplayPreview: vi.fn(), setTheme: vi.fn(),
+  openControlNotificationSettings: vi.fn(),
   openMessageNotificationSettings: vi.fn(), openOverlaySettings: vi.fn(), requestMessages: vi.fn(),
   requestMessageDetail: vi.fn(), markAllRead: vi.fn(), copyMessage: vi.fn(), copyRuntimeSummary: vi.fn(),
   setCanGoBack: vi.fn(),
@@ -185,6 +186,71 @@ describe('控制状态', () => {
     act(() => window.ControlUI!.snapshot(presets.bgStopped));
     click('启动后台服务');
     expect(native.startBackground).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('虚拟屏实时预览', () => {
+  function card() {
+    return container.querySelector('[aria-label="虚拟屏实时预览"]') as HTMLElement;
+  }
+  function entry() {
+    return card().querySelector('.preview-entry-main') as HTMLButtonElement;
+  }
+  function pill() {
+    return card().querySelector('[role="switch"]') as HTMLButtonElement;
+  }
+
+  it('开关只提交预览开关，不触发进入预览页', () => {
+    render(presets.standby);
+    expect(card().getAttribute('aria-label')).toBe('虚拟屏实时预览');
+    expect(pill().getAttribute('aria-label')).toBe('开启虚拟屏实时预览');
+    expect(pill().getAttribute('aria-checked')).toBe('true');
+    act(() => pill().click());
+    expect(native.setPreviewEnabled).toHaveBeenCalledExactlyOnceWith(false);
+    expect(native.openVirtualDisplayPreview).not.toHaveBeenCalled();
+    act(() => window.ControlUI!.snapshot({ ...presets.standby, local: { ...presets.standby.local, previewEnabled: false } }));
+    expect(pill().getAttribute('aria-checked')).toBe('false');
+    act(() => pill().click());
+    expect(native.setPreviewEnabled).toHaveBeenLastCalledWith(true);
+    expect(native.openVirtualDisplayPreview).not.toHaveBeenCalled();
+  });
+
+  it('可进入时点击卡片主体打开原生预览页', () => {
+    render(presets.standby);
+    expect(card().textContent).toContain('点击进入全屏实时监控（只读）');
+    expect(entry().disabled).toBe(false);
+    act(() => entry().click());
+    expect(native.openVirtualDisplayPreview).toHaveBeenCalledTimes(1);
+    expect(native.setPreviewEnabled).not.toHaveBeenCalled();
+  });
+
+  it('开关关闭、主屏共享、虚拟屏未建时禁用并解释', () => {
+    const cases = [
+      [{ ...presets.standby, local: { ...presets.standby.local, previewEnabled: false } },
+        '开关已关闭；开启后可在悬浮小窗或全屏页实时查看虚拟屏'],
+      [presets.primaryShared, '主屏共享模式无需虚拟屏预览'],
+      [{ ...presets.standby,
+        mode: { ...presets.standby.mode, selected: 'primary', selectedLabel: '主屏共享' } },
+        '主屏共享模式无需虚拟屏预览'],
+      [{ ...presets.standby, mode: { ...presets.standby.mode, display: null } },
+        '虚拟屏尚未创建；Agent 启动会话后即可预览'],
+    ] as const;
+    render(presets.standby);
+    for (const [snapshot, copy] of cases) {
+      act(() => window.ControlUI!.snapshot(snapshot));
+      expect(card().textContent).toContain(copy);
+      expect(entry().disabled).toBe(true);
+      act(() => entry().click());
+      expect(native.openVirtualDisplayPreview).not.toHaveBeenCalled();
+    }
+  });
+
+  it('预览卡片与开关区域不出现“已记住”文案', () => {
+    render(presets.standby);
+    expect(card().textContent).not.toContain('已记住');
+    expect(card().querySelector('.preview-switch-zone')?.textContent).not.toContain('已记住');
+    act(() => window.ControlUI!.snapshot({ ...presets.standby, local: { ...presets.standby.local, previewEnabled: false } }));
+    expect(card().textContent).not.toContain('已记住');
   });
 });
 

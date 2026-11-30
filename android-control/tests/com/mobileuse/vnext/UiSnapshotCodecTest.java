@@ -14,6 +14,7 @@ public final class UiSnapshotCodecTest {
         ageSecondsAreIntegral();
         primaryModeRaisesNeutralAndGreenToAmber();
         snapshotCarriesLabelsAndChannelsIndependently();
+        previewEnabledSerializesAsLocalBoolean();
         nullKeysAreEmittedNotOmitted();
         jsonEscapesQuotesBackslashesAndControlChars();
         runtimeSummaryStaysWithinControlledFacts();
@@ -212,6 +213,60 @@ public final class UiSnapshotCodecTest {
                 "theme object carries the normalized mode");
         check(json.contains("\"messages\":{\"unread\":2,\"total\":3,\"revision\":5}"),
                 "message counters are plain numbers");
+    }
+
+    private static void previewEnabledSerializesAsLocalBoolean() {
+        UiSnapshotCodec.Input input = fresh("virtual");
+        input.previewEnabled = true;
+        String enabledJson = UiSnapshotCodec.snapshotJson(input);
+        check(enabledJson.startsWith(
+                "{\"bridgeVersion\":1,\"appVersion\":\"0.42.0\",\"contractVersion\":\"37\","),
+                "previewEnabled must not disturb the existing top-level prefix");
+        check(enabledJson.contains("\"overlayIssue\":null"),
+                "existing local keys stay present");
+        check(enabledJson.contains("\"previewEnabled\":true"),
+                "previewEnabled=true is emitted as a JSON boolean");
+        int localStart = enabledJson.indexOf("\"local\":{");
+        int messagesStart = enabledJson.indexOf(",\"messages\":{");
+        int previewAt = enabledJson.indexOf("\"previewEnabled\":");
+        check(localStart >= 0 && messagesStart > localStart,
+                "the local object exists before the messages object");
+        check(previewAt > localStart && previewAt < messagesStart,
+                "previewEnabled is serialized under local, not at the root");
+        check(countOf(enabledJson, "\"previewEnabled\"") == 1,
+                "previewEnabled appears exactly once");
+        check(countOf(enabledJson, "\"bridgeVersion\"") == 1,
+                "bridgeVersion stays a single root key");
+        check(countOf(enabledJson, "\"appVersion\"") == 1,
+                "appVersion stays a single root key");
+
+        input.previewEnabled = false;
+        String disabledJson = UiSnapshotCodec.snapshotJson(input);
+        check(disabledJson.contains("\"previewEnabled\":false"),
+                "previewEnabled=false is an explicit JSON boolean, never omitted");
+        check(!disabledJson.contains("\"previewEnabled\":true"),
+                "switching the switch off removes the true value from the payload");
+        check(disabledJson.contains("\"bridgeVersion\":1"),
+                "bridgeVersion stays 1 when previewEnabled is false");
+        check(disabledJson.contains("\"local\":{"),
+                "the local object remains present when previewEnabled is false");
+
+        // runtimeSummary() 是六组受控摘要，不因本机新增开关而增加第七组或新键。
+        String summary = UiSnapshotCodec.runtimeSummary(input);
+        check(!summary.contains("previewEnabled"),
+                "the runtime summary does not leak the local preview switch");
+        check(summary.split("\n", -1).length == 6,
+                "the runtime summary keeps exactly six groups");
+        // 反向对照：只在开关关闭时断言会漏掉“打开时混入摘要”的回归；两种取值必须全文一致。
+        UiSnapshotCodec.Input enabledInput = fresh("virtual");
+        enabledInput.previewEnabled = true;
+        String enabledSummary = UiSnapshotCodec.runtimeSummary(enabledInput);
+        check(!enabledSummary.contains("previewEnabled"),
+                "the enabled switch must not leak into the runtime summary either");
+        check(enabledSummary.split("\n", -1).length == 6,
+                "the enabled runtime summary keeps exactly six groups");
+        check(enabledSummary.equals(summary),
+                "the runtime summary is identical regardless of the local preview switch");
     }
 
     private static void nullKeysAreEmittedNotOmitted() {

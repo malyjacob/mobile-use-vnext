@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/preview_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:splitMotionEvents="false"
+    android:elevation="8dp">
+
+    <LinearLayout
+        android:id="@+id/preview_topbar"
+        android:layout_width="match_parent"
+        android:layout_height="28dp"
+        android:gravity="center_vertical"
+        android:paddingStart="7dp"
+        android:paddingEnd="2dp"
+        android:baselineAligned="false"
+        android:splitMotionEvents="false">
+
+        <View
+            android:id="@+id/preview_tone_dot"
+            android:layout_width="6dp"
+            android:layout_height="6dp"
+            android:layout_marginEnd="4dp"
+            android:importantForAccessibility="no" />
+
+        <TextView
+            android:id="@+id/preview_status"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:gravity="center_vertical"
+            android:includeFontPadding="false"
+            android:maxLines="1"
+            android:ellipsize="end"
+            android:autoSizeTextType="uniform"
+            android:autoSizeMinTextSize="9sp"
+            android:autoSizeMaxTextSize="11sp"
+            android:autoSizeStepGranularity="1sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/preview_stop"
+            android:layout_width="34dp"
+            android:layout_height="22dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:padding="0dp"
+            android:includeFontPadding="false"
+            android:maxLines="1"
+            android:autoSizeTextType="uniform"
+            android:autoSizeMinTextSize="8sp"
+            android:autoSizeMaxTextSize="11sp"
+            android:autoSizeStepGranularity="1sp"
+            android:letterSpacing="0"
+            android:stateListAnimator="@null"
+            android:background="@drawable/overlay_danger_button_background"
+            android:text="@string/preview_stop"
+            android:textStyle="bold" />
+
+        <ImageButton
+            android:id="@+id/preview_close"
+            android:layout_width="24dp"
+            android:layout_height="match_parent"
+            android:padding="4dp"
+            android:scaleType="fitCenter"
+            android:background="@drawable/overlay_secondary_button_background"
+            android:src="@drawable/ic_overlay_close"
+            android:contentDescription="@string/preview_close_description" />
+    </LinearLayout>
+
+    <FrameLayout
+        android:id="@+id/preview_canvas_frame"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:splitMotionEvents="false">
+
+        <TextureView
+            android:id="@+id/preview_canvas"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:importantForAccessibility="no" />
+
+        <TextView
+            android:id="@+id/preview_size_hint"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="4dp"
+            android:maxLines="1"
+            android:textSize="10sp"
+            android:textStyle="bold"
+            android:importantForAccessibility="no"
+            android:visibility="gone" />
+
+        <ImageView
+            android:id="@+id/preview_resize_handle"
+            android:layout_width="22dp"
+            android:layout_height="22dp"
+            android:layout_gravity="bottom|right"
+            android:padding="4dp"
+            android:src="@drawable/preview_resize_grip"
+            android:importantForAccessibility="no" />
+    </FrameLayout>
+</LinearLayout>

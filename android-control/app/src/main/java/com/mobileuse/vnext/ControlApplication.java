@@ -14,10 +14,15 @@ public final class ControlApplication extends Application {
     final String instanceId = UUID.randomUUID().toString();
     private final Set<Listener> listeners = new LinkedHashSet<>();
     private final Set<MainActivityVisibilityListener> visibilityListeners = new LinkedHashSet<>();
+    private final Set<PreviewActivityVisibilityListener> previewVisibilityListeners = new LinkedHashSet<>();
     // onStart 加入、onStop 删除独立 Activity token；配置重建时旧 onStop 不会覆盖新 onStart。
     private final Set<Object> visibleMainActivities = new LinkedHashSet<>();
+    // 独立预览页与主页分开记录：进入预览页要同时隐藏状态悬浮窗，退出后按当前条件恢复。
+    private final Set<Object> visiblePreviewActivities = new LinkedHashSet<>();
     private MessageStore messageStore;
     private ControlState state = ControlState.inactive();
+    // 渲染器只由 ControlService 创建与关闭；Activity 只借用当前活动实例，不自行创建 EGL 资源。
+    private VirtualDisplayRenderer renderer;
 
     @Override public void onCreate() {
         super.onCreate();
@@ -36,6 +41,10 @@ public final class ControlApplication extends Application {
 
     interface MainActivityVisibilityListener {
         void onMainActivityVisibility(boolean visible);
+    }
+
+    interface PreviewActivityVisibilityListener {
+        void onPreviewActivityVisibility(boolean visible);
     }
 
     ControlState state() {
@@ -81,7 +90,34 @@ public final class ControlApplication extends Application {
     }
 
     /**
-     * Service 当前是唯一订阅者。订阅后执行一次状态发布即可取得当前值；
+     * 独立预览页的可见性单独成通道：主页可见时只隐藏三态悬浮窗、保留预览悬浮窗；
+     * 预览页可见时两个悬浮窗都隐藏，由预览页单路承接渲染。
+     */
+    void reportPreviewActivityVisibility(Object activityIdentity, boolean visible) {
+        boolean changed = visible
+                ? visiblePreviewActivities.add(activityIdentity)
+                : visiblePreviewActivities.remove(activityIdentity);
+        if (!changed) {
+            return;
+        }
+        boolean current = previewPageVisible();
+        for (PreviewActivityVisibilityListener listener
+                : previewVisibilityListeners.toArray(new PreviewActivityVisibilityListener[0])) {
+            listener.onPreviewActivityVisibility(current);
+        }
+    }
+
+    boolean previewPageVisible() {
+        return !visiblePreviewActivities.isEmpty();
+    }
+
+    /** 任一控制界面在前台时，三态状态悬浮窗都应让位。 */
+    boolean controlUiVisible() {
+        return mainActivityVisible() || previewPageVisible();
+    }
+
+    /**
+     * Service 是唯一订阅者。订阅后执行一次状态发布即可取得当前值；
      * 之后的 onStart/onStop 变化由回调推送，不存在静态 Service 引用或轮询。
      */
     void subscribeMainActivityVisibility(MainActivityVisibilityListener listener) {
@@ -90,5 +126,21 @@ public final class ControlApplication extends Application {
 
     void unsubscribeMainActivityVisibility(MainActivityVisibilityListener listener) {
         visibilityListeners.remove(listener);
+    }
+
+    void subscribePreviewActivityVisibility(PreviewActivityVisibilityListener listener) {
+        previewVisibilityListeners.add(listener);
+    }
+
+    void unsubscribePreviewActivityVisibility(PreviewActivityVisibilityListener listener) {
+        previewVisibilityListeners.remove(listener);
+    }
+
+    VirtualDisplayRenderer renderer() {
+        return renderer;
+    }
+
+    void setRenderer(VirtualDisplayRenderer latest) {
+        renderer = latest;
     }
 }
