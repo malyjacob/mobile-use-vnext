@@ -20,11 +20,11 @@
 
 ### 1.2 证据链
 
-- 设备准备、启动固定 uiautomator 和恢复在服务组装处串联。现有 `prepareDevice` 首次成功后返回，Shizuku 连通性变化需要独立接线。 [config.go:46](../../../cmd/device-service/config.go#L46) · [main.go:144](../../../cmd/device-service/main.go#L144)
-- ADB 执行身份绑定设备序列和开机 ID。命令回执承载执行证据。有回执的点击与基于 RPC 的写字走不同验证路径，后者需要完整匹配的回复。 [execution.go:44](../../../internal/android/execution.go#L44) · [foreground.go:194](../../../internal/android/foreground.go#L194) · [text.go:225](../../../internal/android/text.go#L225)
+- 设备准备、启动固定 uiautomator 和恢复在服务组装处串联。现有 `prepareDevice`（`cmd/device-service/main.go:144-172`）在第 160 行首次 `Prepare + EnsureU2` 成功后直接 `return` 退出（一次性协程，无法响应运行期 Shizuku 断连与重连）；同时 `cmd/device-service/config.go:70` 与 `internal/android/device.go:114` 当前强校验 `adb.serial` 非空。 [config.go:46](../../../cmd/device-service/config.go#L46) · [config.go:70](../../../cmd/device-service/config.go#L70) · [main.go:144](../../../cmd/device-service/main.go#L144) · [device.go:114](../../../internal/android/device.go#L114)
+- ADB 执行身份绑定设备序列和开机 ID。已在 OnePlus PKR110 只读实测：UID `2000` 可直接读出 `ro.serialno`（16 字符）与 `/proc/sys/kernel/random/boot_id`（36 字符）；Shizuku 下由 UserService `Process.waitFor()` 直接传递精确 OS 退出码，无需 ADB `shell_v2` 协商。有回执的点击与基于 RPC 的写字走不同验证路径，后者需要完整匹配的回复。 [execution.go:44](../../../internal/android/execution.go#L44) · [foreground.go:194](../../../internal/android/foreground.go#L194) · [text.go:225](../../../internal/android/text.go#L225)
 - 截图使用 SurfaceFlinger 显示 ID、PNG 校验和 24 MiB 源上限。树与文字使用现有 JSON-RPC 解析。 [device.go:581](../../../internal/android/device.go#L581) · [rpc.go:63](../../../internal/android/rpc.go#L63)
-- 固定 `u2.jar` 的 DEX 静态检查显示，`AutomatorHttpServer` 走 `NanoHTTPD(int)`。该构造路径未指定 hostname，监听分支可用 `InetSocketAddress(int)` 绑定。Go 客户端使用回环目标这一事实不足以证明入口隔离。 [固定制品与哈希](../../../third_party/uiautomator/README.md#artifacts-and-checksums) · [device.go:103](../../../internal/android/device.go#L103)
-- `SetDeviceReady(false)` 会使现有「工作仍获授权」检查失败，并清除当前输入身份。该方法本身不撤销会话，单纯把就绪标记恢复为真不足以证明旧工作已隔离。STOP 现用独立入口执行撤权，收尾在返回路径外推进。 [engine.go:782](../../../internal/engine/engine.go#L782) · [operations.go:460](../../../internal/engine/operations.go#L460) · [control.go:408](../../../internal/engine/control.go#L408)
+- 对 `third_party/uiautomator/u2.jar` 的 `classes6.dex`（`com.wetest.uia2.Main.main`）反汇编核实：其本质仅是实例化 `AutomatorServiceImpl`、`JsonRpcServer` 与 `Main$1` 错误解析器，再挂给无认证且绑定 `*:9008` 的 `AutomatorHttpServer`（`NanoHTTPD(int)`），且当前仓库不含 `scripts/prepare-u2-server.ps1`。因此可在**零修改 `u2.jar`**（原 SHA-256 `28361193...` 不变）的前提下，由控制 App 提供轻量包装入口 `ShizukuU2Main` 直接调用 `JsonRpcServer.handle(InputStream, OutputStream)`，完全不创建 `AutomatorHttpServer`/`NanoHTTPD`。 [固定制品与哈希](../../../third_party/uiautomator/README.md#artifacts-and-checksums) · [device.go:103](../../../internal/android/device.go#L103)
+- `SetDeviceReady(false)`（`engine.go:782-793`）只清除 `deviceReady` 与 `InputIdentity`，不撤销 `e.session`、不取消 `e.work`、也不触发 `launchCleanup`，单纯把就绪标记恢复为真不足以证明旧工作已隔离；Shizuku 失联需新增专用失联撤权入口复用 `revokeSessionLocked` 与有界收尾。STOP 现用独立入口执行撤权，收尾在返回路径外推进。 [engine.go:782](../../../internal/engine/engine.go#L782) · [operations.go:460](../../../internal/engine/operations.go#L460) · [control.go:408](../../../internal/engine/control.go#L408)
 - 无线调试启动的 Shizuku 能为获授权 App 提供 UID 2000 的 UserService。服务断开和重启需要处理绑定生命周期。03 的 App 身份、退出与数据流证据是本阶段前置。 [Shizuku UserService](https://github.com/RikkaApps/Shizuku-API#user-service) · [Shizuku 绑定与生命周期 API](https://github.com/RikkaApps/Shizuku-API/blob/master/api/src/main/java/rikka/shizuku/Shizuku.java)
 
 ### 1.3 为什么直觉会出错
@@ -51,7 +51,7 @@ Binder 调用中断时，原语可能已经启动，也可能仍在 Android 上�
 
 ### 4.1 就绪与身份
 
-- 后端由服务私有配置显式选择，ADB 配置沿用原默认。Shizuku 模式要求受信任的本机桥接连接、当前 App 的授权、UID 2000、本机设备及开机身份，以及当前通道对应的 uiautomator 就绪。具备这些证据后，服务可以向引擎上报设备已准备。
+- `cmd/device-service/config.go` 增加显式 `backend` 字段（缺省仍为 `adb` 保持向后兼容，`shizuku` 模式读取独立私有配置段且不要求 `adb.serial`）。Shizuku 模式要求受信任的本机桥接连接、当前 App 的授权、UID 2000、`Process.waitFor()` 退出码能力、本机设备及开机身份，以及当前通道对应的 uiautomator 就绪（无需 ADB `shell_v2` 协商）。具备这些证据后，服务可以向引擎上报设备已准备。
 - 主屏会话仍检查配对、App 同步、STOP、模式与交互条件。HTTP `/health`、单次 `/ping` 或仅有 UserService Binder 均不足以使 `can_start=true`。
 - 每次有效绑定关联一个私有连接代次。IPC 请求、进程句柄、结果、故障和准备就绪都归属该代次。App 或 UserService 的回调传递设备事实，Go 引擎决定公开状态。
 
@@ -70,14 +70,14 @@ Binder 调用中断时，原语可能已经启动，也可能仍在 Android 上�
 ### 4.3 STOP、失联与恢复
 
 - 用户 STOP 走现有独立控制入口。它先撤权、封闭派发、取消工作，再触发收尾。验证独立于慢命令、数据流、Shizuku RPC 和物理进程退出。
-- 当前通道的 Binder 死亡、确认授权失效或认证 IPC 断开会先封闭该通道的派发能力，再由引擎取消旧工作并终结已有会话，拟复用 `device_unavailable` 作为原因。沿用会话撤权、O 退休和有界收尾，保留已派发而未确认的物理事实。
+- `cmd/device-service/main.go` 将一次性 `prepareDevice` 改为常驻**连接代次协调循环**，按代次受理 `connected(gen)` / `disconnected(gen)` 并忽略旧代次的迟到事件。引擎新增专用失联撤权入口（如 `HandleDeviceDisconnected`）：短锁内置 `deviceReady=false`、递增 `deviceIdentityRevision`，当前通道的 Binder 死亡、确认授权失效或认证 IPC 断开时先封闭该通道的派发能力，若存在未结束会话则调用 `revokeSessionLocked("device_unavailable", now)`，并在锁外触发 `launchCleanup` 与 `persistAsync`，沿用会话撤权、O 退休和有界收尾，保留已派发而未确认的物理事实。
 - 新通道重新验证授权、身份和固定 uiautomator 后才重新报告就绪。控制 App 的现有门禁仍生效。恢复后用新 P 启动新会话，旧会话和旧工作仍归退休路径。单个命令超时且缺少通道失效证据时，沿用该操作自己的超时判据。
 
 ### 4.4 入口与数据
 
-- Go 和控制 App 的桥接由受认证的本机 IPC 承载，App 用自己取得的授权绑定 UserService。桥接只执行适配器所需原语。设备端执行身份、会话标识和完整回复须归属当前通道。
+- Go 和控制 App 的桥接由受认证的本机 IPC 承载，App 用自己取得的授权绑定 UserService。具体载体依 03 在 Android 16 SELinux Enforcing 下实测在两条候选间拍板：I1（App 私有目录 `AF_UNIX` 套接字 + `0600` + `SO_PEERCRED` + 令牌）或 I2（`127.0.0.1:<ephemeral>` HTTP + 256 位随机 Bearer 令牌）；App → Go 异步事件（Shizuku 就绪/失联及 05 活跃显示助手死亡）可复用桥接长连或 Go 既有控制回环认证入口（`127.0.0.1:18880` + `control_token`）。桥接只执行适配器所需原语，设备端执行身份、会话标识和完整回复须归属当前通道。
 - 截图和固定制品走有界字节流。复用原格式、哈希校验、输出上限和错误分类。大块数据不经单次 Binder 消息。
-- 普通应用或局域网客户端不能调用本阶段新增的设备原语接口，也不能经该后端的 uiautomator 入口绕过引擎。先确定固定制品的安全承载方式，再运行该阶段主屏实机验收。回环绑址、临时端口或外层代理各自不足以消除仍开放的同一底层入口。
+- 普通应用或局域网客户端不能调用本阶段新增的设备原语接口，也不能经该后端的 uiautomator 入口绕过引擎。固定 `u2.jar` 入口隔离首选 **U2（零修改 `u2.jar` + `ShizukuU2Main` 包装入口 + `127.0.0.1:0` 随机回环端口 + 256 位随机 Bearer 令牌）**：Shizuku 侧以 `CLASSPATH=<control.apk>:/data/local/tmp/u2.jar app_process` 启动 `ShizukuU2Main`，直接实例化 `u2.jar` 中的 `AutomatorServiceImpl`、`JsonRpcServer` 与 `Main$1` 并调 `JsonRpcServer.handle`，完全不创建 `AutomatorHttpServer`/`NanoHTTPD`（根除 `0.0.0.0:9008`）；256 位随机令牌经 stdin 传入（不进 argv/env/日志），请求常时间校验 `Authorization: Bearer <secret>`（缺/错令牌一律 `401`），Go 端复用现有 `rpc.go` 客户端仅增加 Bearer 头与动态回环端口。同时保留彻底无端口的 U1（经管道/Binder `ParcelFileDescriptor` 流收发 JSON-RPC 帧）作为备选。
 
 ## 5. 算法
 
@@ -93,15 +93,15 @@ Binder 调用中断时，原语可能已经启动，也可能仍在 Android 上�
 
 | 范围 | 改动 |
 | --- | --- |
-| `internal/android` | 承接 01、02 的执行和进程边界，增加 Shizuku 适配以及有界制品和截图流入口。复用现有设备事实解析、输入命令构造、RPC 和文本结果核验。 |
-| `cmd/device-service/config.go`、`main.go` | 组装显式选择的后端，接收当前通道的就绪与失联事实。保留原 ADB 准备流程。 |
-| `internal/engine` | 在 Shizuku 后端失联通知下复用撤权、退休和清理入口。普通派发、收尾及公开状态由引擎持有。 |
-| `android-control/` | 加入项目 App 的 Shizuku 授权、UserService 和受控本机桥接。原有 STOP 和控制同步入口继续使用。 |
-| `third_party/uiautomator/` | 核对所选承载的入口隔离。若需要修改固定制品，由 §9.2 记录并确认补丁与文档范围。 |
+| `internal/android` | 承接 01、02 的执行和进程边界，`rpc.go` 支持可选 Bearer 头与动态回环地址；增加 Shizuku 适配、身份探测及有界制品和截图流入口。复用现有设备事实解析、输入命令构造、RPC 和文本结果核验。 |
+| `cmd/device-service/config.go`、`main.go` | 增加显式 `backend` 字段（缺省 `adb`，`shizuku` 模式不要求 `adb.serial`）；将一次性 `prepareDevice` 改为常驻连接代次协调循环，按代次接收就绪与失联事实。保留原 ADB 准备流程。 |
+| `internal/engine` | 新增 `HandleDeviceDisconnected` 专用失联撤权入口，在 Shizuku 后端失联通知下短锁撤权（`device_unavailable`）并在锁外触发 `launchCleanup` 与 `persistAsync`。普通派发、收尾及公开状态由引擎持有。 |
+| `android-control/` | 新增 `ShizukuU2Main` 包装入口（替代 `AutomatorHttpServer`、支持 U2/U1）、项目 App 的 Shizuku 授权、UserService 和受控本机桥接。原有 STOP 和控制同步入口继续使用。 |
+| `third_party/uiautomator/` | **保持 `u2.jar` 零修改**（原 SHA-256 `28361193...` 不变），仅核对制品校验逻辑与 `ShizukuU2Main` 包装加载兼容。 |
 
 ### 6.2 配置与取值
 
-后端选择、IPC 地址与凭据属于私有配置，沿用服务回环监听与 token 分工。按 03 记录确定 IPC 具体承载，延续现有调用超时和数据大小上限，连接代次仅为内部状态。固定制品通过已验证的字节流交给设备侧落位，App 私有配置、密钥和账本由 App UID 存储。
+后端选择（`backend` 缺省 `adb`）、IPC 地址与凭据属于私有配置，沿用服务回环监听与 token 分工。按 03 实测确定 Go ↔ App 本机 IPC 具体载体，延续现有调用超时和数据大小上限，连接代次仅为内部状态。`ShizukuU2Main` 的 Bearer 令牌和动态端口由当次准备随机生成且仅经 stdin/本机受认证通道传递，不落盘、不进日志与命令行参数。固定制品通过已验证的字节流交给设备侧落位，App 私有配置、密钥和账本由 App UID 存储。
 
 ### 6.3 日志与可观测性
 
@@ -147,16 +147,16 @@ Binder 调用中断时，原语可能已经启动，也可能仍在 Android 上�
 | --- | --- |
 | 复用 `TestInputReceiptSeparatesRemoteExitFromTransport` 所代表的矩阵 | 命令启动前拒绝、完整零/非零退出、提交后断连得到各自回执，执行原语次数符合判据。 |
 | `TestSetTextRequiresCompleteMatchingResult`、`TestSetTextReceiptUnknownAfterAmbiguousTransport` | 固定 RPC 文本结果判定在新后端保持原行为。 |
-| 通道代次与重连 | 旧就绪、旧断连和迟到结果不改变新代次。失败处理一次。 |
+| 通道代次与重连 | 常驻协调循环丢弃旧代次迟到的就绪、断连和动作结果，不改变新代次；`HandleDeviceDisconnected` 在活动会话期间立即撤权为 `device_unavailable` 并保留未知执行事实，失败处理一次。 |
 | STOP 与失联竞态 | 连接阻塞时 STOP 能撤权。已确认执行事实保留，旧观察和结果不能越过提交门禁。复用 `TestStopDuringDispatchedActKeepsUncertain` 与 `TestStartProbeCannotReviveStoppedSession` 的原有口径。 |
-| 制品、截图与受控入口 | 校验错误、提前关闭、超长流和未获准调用均拒绝。 |
+| 制品、截图与受控入口 | 校验错误、提前关闭、超长流和未获准调用均拒绝；`ShizukuU2Main` 缺/错 Bearer 令牌访问 `/ping` 与 `/jsonrpc/0` 返回 `401` 且未监听 `0.0.0.0:9008`。 |
 | 反向对照 | 临时移除关键的代次检查，旧回复测试必须失败。将提交后断连误报为未派发，回执用例也必须失败。 |
 
 ### 8.2 实机/系统级
 
 在 Android 16 OnePlus 上以本项目 App 自己授权的 Shizuku 后端进行限定验收：
 
-1. 核对 UID 2000、后端类型、当前 uiautomator 实例和固定制品校验，确认该闭环的 Android 执行全部来自 Shizuku 通道。由隔离的探针确认原始 RPC 没有暴露为可绕过引擎的入口。
+1. 核对 UID 2000、后端类型、当前 uiautomator 实例和固定制品校验（`u2.jar` 保持原固定 SHA-256 `28361193...`），确认该闭环的 Android 执行全部来自 Shizuku 通道；实机核查 `0.0.0.0:9008` 未开放、未携带 Bearer 令牌访问 `ShizukuU2Main` 动态回环端口返回 `401`，确保原始 RPC 没有暴露为可绕过引擎的入口。
 2. 通过主屏 `start`、`observe`、`snap` 读取测试 App。以测试按钮计数器核验点击实际到达，以编辑框回读核验文本写入。
 3. 在受控工作进行时用 App STOP，分别检查用户停止响应、旧工作归属、观察发布以及主屏收尾。核对用户主屏和测试任务仍按主屏语义处理。
 4. 用受控故障覆盖绑定后断开或撤权，记录忙时回执、回收、新通道就绪及新会话。精确派发窗口由确定性测试补充。
@@ -174,13 +174,14 @@ Binder 调用中断时，原语可能已经启动，也可能仍在 Android 上�
 | --- | --- |
 | 开工条件 | 01、02、03 的依赖接口和验证结果齐备。 |
 | 首个闭环 | Android 16、ARM64、OnePlus 主屏模式。 |
-| 后端边界 | Go 引擎管理权限和会话，项目 App 绑定 Shizuku，连接以 UID 2000 执行原语。旧 ADB 配置和后端继续支持。 |
+| 后端边界 | Go 引擎管理权限和会话，项目 App 绑定 Shizuku，连接以 UID 2000 执行原语。旧 ADB 配置（`backend` 缺省 `adb`）和后端继续支持。 |
+| `u2.jar` 入口隔离 | 保持 `u2.jar` 零修改，通过控制 App 内的 `ShizukuU2Main` 包装入口直接调用 `JsonRpcServer.handle`，不启动 `AutomatorHttpServer`/`NanoHTTPD`（首选 U2：`127.0.0.1:0` + 256 位随机 Bearer 令牌）。 |
 | 整组发布 | 07 集中交付。 |
 
 ### 9.2 未决
 
-- **IPC 载体。** 实现者在开工前根据 03 证据选定载体、连接认证与数据流关闭方式，并写入当前提案正式确认稿。以受认证的本机场景和可复现失败边界为依据。
-- **固定 uiautomator 的 RPC 入口隔离。** 实现者在审阅收敛前给出可验证方案及制品影响。若需为固定制品增加私有承载或鉴权，先由用户确认补丁范围及其与 02、07 的依赖，固定 JSON-RPC 行为继续作为验收依据。
+- **Go ↔ 控制 App 本机 IPC 载体与异步事件归口。** 实现者在开工前根据 03 在 Android 16 SELinux Enforcing 下的实测在 I1（私有 `AF_UNIX` + `SO_PEERCRED` + 令牌）与 I2（回环 HTTP + 256 位 Bearer）间拍板，同时确定 App → Go 异步事件通道（复用桥接长连或 Go 既有控制回环入口）并写入当前提案正式确认稿。
+- **`ShizukuU2Main` 承载变体最终确认。** 开工确认首选 U2（`127.0.0.1:0` + 256 位 Bearer 令牌）或彻底无端口的 U1（管道/Binder 流），并在目标机实测 `ShizukuU2Main` 随父管道 EOF 自动退出。
 - **失联终态。** 由用户在本提案确认时一并确认 `device_unavailable` 终态及重新开始会话的语义。实现者同步受影响的正式契约表述。
 
 ## 10. 实施顺序

@@ -21,11 +21,11 @@
 ### 1.2 证据链
 
 - `app` 的 `find/list/open` 主屏、虚拟屏共享，`claim/handoff/close/kill` 在主屏模式静态拒绝。任务迁移在派发前保存迁移责任并重验原任务。关闭只构建已确认移除的 `owned` 任务所对应的关闭资格。 [app.go:135](../../../internal/engine/app.go#L135) · [app_transfer.go:417](../../../internal/engine/app_transfer.go#L417) · [app_close.go:179](../../../internal/engine/app_close.go#L179)
-- 强停实际派发一次 `am force-stop --user <id> <pkg>`。现有 `killGuard` 检查任务归属、前台服务、播放、root、执行身份、安装身份和进程清单。该守卫在认领 O 前与派发前各执行一次。 [app_kill.go:23](../../../internal/engine/app_kill.go#L23) · [app_kill.go:318](../../../internal/engine/app_kill.go#L318) · [force_stop.go:33](../../../internal/android/force_stop.go#L33)
-- `PackageProcesses` 用完整 Android 用户 UID 过滤进程，并核对 PID 与 `start ticks`。直接读取未覆盖的 PID 目前可走 root 分支，所需字段缺失时保留未知。 [process.go:87](../../../internal/android/process.go#L87) · [process.go:246](../../../internal/android/process.go#L246)
+- 强停实际派发一次 `am force-stop --user <id> <pkg>`（本身不走 `su`）。全引擎仅两处调用 `RootAvailable`（`app_kill.go:351` 与 `engine/shell.go:264`）。现有 `killGuard` 检查任务归属、前台服务、播放、root、执行身份、安装身份和进程清单，在认领 O 前与派发前各执行一次；另 `app_kill.go:103` 目前对所有 `DispatchNotDispatched` 一律返回 `409 stopped`，未区分 STOP 撤权（`workRevoked`）与非 STOP 的派发前通道断开。 [app_kill.go:23](../../../internal/engine/app_kill.go#L23) · [app_kill.go:103](../../../internal/engine/app_kill.go#L103) · [app_kill.go:318](../../../internal/engine/app_kill.go#L318) · [app_kill.go:351](../../../internal/engine/app_kill.go#L351) · [force_stop.go:33](../../../internal/android/force_stop.go#L33)
+- `PackageProcesses` 用完整 Android 用户 UID 过滤进程，并核对 PID 与 `start ticks`。直接读取未覆盖的 PID 时，`readTicksBatch`（`process.go:258-271`）会自动补跑一轮 `su -c`，所需字段缺失时保留未知；Shizuku 无 root 后端应直接跳过该 `su` 退路并保持缺字段即 `ReadFailed=true` / 未知。 [process.go:87](../../../internal/android/process.go#L87) · [process.go:246](../../../internal/android/process.go#L246)
 - AOSP 的 Android shell 声明 `FORCE_STOP_PACKAGES`。调研阶段的 OnePlus 权限读取已发现该授予项，也读到了跨 UID 进程的 `stat`。这证明存在候选能力，完整的本项目授权、任务和进程验收仍在本阶段执行。 [AOSP Shell Manifest](https://raw.githubusercontent.com/aosp-mirror/platform_frameworks_base/android-16.0.0_r3/packages/Shell/AndroidManifest.xml) · [AOSP ActivityManagerService](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/android16-release/services/core/java/com/android/server/am/ActivityManagerService.java)
-- `Shell` 先确认 O/P 所在会话，然后保存 runner 归属，再进入可能派发的边界。命令经 stdin 写入受管目录。设备侧 runner 以进程组运行，有启动、结算、输出证据和独立的时限监管。 [engine/shell.go:232](../../../internal/engine/shell.go#L232) · [android/shell.go:114](../../../internal/android/shell.go#L114) · [shellrunner.sh:15](../../../internal/android/shellrunner.sh#L15)
-- 存活探测 `shellIdentityAlive` 返回布尔值，传输或解析失败也会返回假，终止和等待调用点会据此确认结束。该分支是有待先红复现的基线疑点。现行契约要求证据不足时保留未知。 [android/shell.go:266](../../../internal/android/shell.go#L266) · [android/shell.go:357](../../../internal/android/shell.go#L357) · [接口说明](../../../docs/interface.md#post-apishell)
+- `Shell` 先确认 O/P 所在会话，然后保存 runner 归属，再进入可能派发的边界。命令经 stdin 写入受管目录（`android/shell.go:31-32` 使用 `/data/local/tmp/mobile-use-shell-runner.sh` 与 `/data/local/tmp/mobile-use-shell/<runID>`）。设备侧 runner 以进程组运行，有启动、结算、输出证据和独立的时限监管；`EnsureShellRunner`、`PrepareManagedShell`（`:136`）与 `ReadManagedShellOutput`（`:254`，现行走 `adb exec-out dd`）在 Shizuku 下须切换到 04 有界字节流通道。 [engine/shell.go:232](../../../internal/engine/shell.go#L232) · [android/shell.go:31](../../../internal/android/shell.go#L31) · [android/shell.go:114](../../../internal/android/shell.go#L114) · [android/shell.go:254](../../../internal/android/shell.go#L254) · [shellrunner.sh:15](../../../internal/android/shellrunner.sh#L15)
+- 对照源码已实锤一组受管 shell 存活与终止基线缺陷（开工时按缺陷流程先红复现修复）：① `android/shell.go:357-376` 的 `shellIdentityAlive` 返回二值 `bool`，把传输失败/非零退出/解析失败一律当作 `false`（已消失），`[ -r /proc/$pid/stat ]` 混淆 `EACCES` 与 `ENOENT`，使用 `awk '{print $22}'` 遇含空格 `comm` 会错位解析失败（对照 `process.go:344` `parseStartTicks` 从最后 `')'` 后切片），且未按注释校验 `boot_id` 也未检查受管 `PGID` 进程组；② `android/shell.go:298-334` 的 `TerminateManagedShell` 在升级 `kill -KILL -PGID`（`:318`）前未复核 `(boot_id, PGID/identity)`，且 `finishTermination`（`:328`）写死 `Signal: "TERM"`；③ `android/shell.go:228` `InspectManagedShell` 的 `snapshot.Alive` 仅测 `[ -d "/proc/$p" ]`，配合 `engine/shell.go:843` `confirmUnresolvedShell` 的 `case !snapshot.HasStart || !snapshot.Alive:` 会在启动超时 `$dir/start` 尚未落盘（`!HasStart && !HasDone`）时直接放行屏障并 `rm -rf $dir`；④ `shellrunner.sh:47-54`、`:83`、`:99` 中 watchdog 在 `sleep 2` 后未复查 `$dir/done`/`$dir/exit` 或 `start_ticks` 直接发 `kill -KILL -$group`，`:83` 同样用 `awk '{print $22}'`，`:99` 等待循环仅看 leader `/proc/$pid` 可能漏掉同 `PGID` 存活子进程。 [android/shell.go:228](../../../internal/android/shell.go#L228) · [android/shell.go:298](../../../internal/android/shell.go#L298) · [android/shell.go:357](../../../internal/android/shell.go#L357) · [engine/shell.go:843](../../../internal/engine/shell.go#L843) · [shellrunner.sh:47](../../../internal/android/shellrunner.sh#L47) · [接口说明](../../../docs/interface.md#post-apishell)
 
 ### 1.3 为什么直觉会出错
 
@@ -63,16 +63,16 @@ App 与 UserService 提供设备事实和命令回执。任务和关闭资格的
 
 ### 4.2 `app.kill` 能力与派发
 
-1. 在现有两次 `killGuard` 中，用内部强停能力检查承接当前后端。在 ADB 路径沿用原 root 门禁及其错误。在 Shizuku 路径，同一已认证连接与执行身份必须确认具备目标用户下的强停授权。通过只读的系统权限检查取证，能力查询本身零强停。UID 2000、用户已同意 Shizuku 或样机曾经成功都不足以替代本次核验。
+1. 在现有两次 `killGuard` 中，用内部强停能力检查承接当前后端。在 ADB 路径沿用原 root 门禁及其错误（`409 root_unavailable`）。在 Shizuku 路径，同一已认证连接与执行身份必须确认具备目标用户下的强停授权：首选在当前 UserService 内直接调用只读系统接口 `IPackageManager.checkUidPermission("android.permission.FORCE_STOP_PACKAGES", Process.myUid())`（若目标 `androidUserID` 与当前用户不同，则叠加核验 `INTERACT_ACROSS_USERS_FULL` / `INTERACT_ACROSS_USERS`），避免解析大段 `dumpsys package` 文本；能力查询本身零强停。UID 2000、用户已同意 Shizuku 或样机曾经成功都不足以替代本次核验。
 2. 保留控制 App 排除及同包他屏任务防护。保持「全设备同包任务盘点 → owned 或匹配的有效关闭资格 → 未释放迁移保护 → 前台服务与播放 → 安装、用户、boot、PID 和 start ticks」的原有判据。`allow_stop_playback` 继续只放行有证据的在播或前台服务状态，未知仍拒绝。关闭资格维持原 5 分钟规则及撤销条件。
-3. 进程清单限定经包管理器验证的完整用户 UID。Shizuku 路径使用该连接的普通读取能力，缺少任一必要进程身份时保持未知。原 ADB 的 root 补读继续由对应后端执行。进程正常增减沿用现有处理，最终记录派发前的 `target_pids`。
-4. Shizuku 权限、用户范围或身份在认领前不可确认时，使用现有 `503 device_unavailable`，保留 O。认领后、派发前重验失败时按现有已认领而未执行语义收口。原动作、连接代次、目标用户及安装身份最终重验后，最多提交一次包级强停。
+3. 进程清单限定经包管理器验证的完整用户 UID。Shizuku 路径使用该连接的普通读取能力并跳过 `readTicksBatch` 的 `su -c` 补读（`process.go:265`），任一目标 PID 或必要进程身份不可读时即保持未知、零强停。原 ADB 的 root 补读继续由对应后端执行。进程正常增减沿用现有处理，最终记录派发前的 `target_pids`。
+4. Shizuku 权限、用户范围或身份在认领前不可确认时，使用现有 `503 device_unavailable`，保留 O。认领后、派发前重验失败时按现有已认领而未执行语义收口。对 `app_kill.go:103` 的 `DispatchNotDispatched` 做来源分流：STOP 撤权（`workRevoked`）返回 `409 stopped`，非 STOP 导致的派发前通道不可用返回 `503 device_unavailable`。原动作、连接代次、目标用户及安装身份最终重验后，最多提交一次包级强停。
 5. 「完整退出码为零并在有效工作窗口确认」沿原 `executed` 判据。非零退出或派发后断连按现有强停不确定口径处理，不自动重发。后验任务和进程可分别已知、仍存活、已重启或未知，保留已确认的命令事实。
 
 ### 4.3 受管 shell 的授权、运行与输出
 
 - `root=true` 在 Shizuku 无 root 路径返回 `409 root_unavailable`。资格检查发生在写 runner 制品、命令文件或开始执行之前。普通 ADB 仍使用其现有显式 root 路径。
-- `root=false` 经 UID 2000 运行当前固定 runner。命令正文按原边界从有界 stdin 或字节流进入，保留现有参数约束。App 和 UserService 只在获得 Go 本次工作授权后转运原语，运行目录继续按精确 runner ID 匹配。
+- `root=false` 经 UID 2000（`u:r:shell:s0`）复用 `/data/local/tmp/mobile-use-shell-runner.sh` 与 `/data/local/tmp/mobile-use-shell/<runID>` 运行当前固定 runner（`command` 保持 `chmod 600`）。`EnsureShellRunner`、`PrepareManagedShell` 和 `ReadManagedShellOutput` 均经 04 有界字节流通道读写，命令正文按原边界写入且不经命令行参数或单次 Binder 字符串，输出保持有界读取与截断证据。App 和 UserService 只在获得 Go 本次工作授权后转运原语，运行目录继续按精确 runner ID 匹配。
 - 复用先落账、再跨可能派发边界的顺序。每个 P 最多交付一次运行尝试。准备失败与明确未启动按现有未执行路径处理。连接丢失但无法确定 runner 是否启动时保留 `uncertain/unknown`。
 - 继续保持 O/P 只定位原会话的语义。普通 shell 不认领已有 O，也不补发观察。原始退出码、输出可得性和截断分别保留。自行 `exit 124` 仍是自然退出，真实监管超时还须具备终止证据。命令默认作用屏按现有 Android 语义，显式显示选择由命令本身承担。
 
@@ -85,6 +85,8 @@ App 与 UserService 提供设备事实和命令回执。任务和关闭资格的
 | 已核对的旧设备进程组确实消失，或同一设备有可信的开机身份变化 | 按原恢复路径保留其终止/已消失事实。未知的退出方式和退出码继续未知。 |
 | 通道中断、不可读、字段缺失、ID 已被其他实例占用且原组尚无法确认，或只能证明 leader 不见 | 保留未确认。只有已核验的目标组可收到补偿信号。 |
 
+- Go 端将存活探测升级为 `alive` / `gone` / `unknown` 三态，综合校验 `boot_id` + leader `start_ticks`（复用 `parseStartTicks` 从最后 `')'` 后解析）+ 目标 `PGID` 存活成员（如扫描 `/proc/[0-9]*/stat` 或 `ps -A -o PID,PGID`），严格区分 `ENOENT` 与 `EACCES`/传输/解析异常。`TerminateManagedShell` 在 `TERM → KILL` 升级前复核 `(boot_id, PGID/identity)` 并如实记录终结信号（`TERM` / `KILL`）；修复 `confirmUnresolvedShell`（`engine/shell.go:843`）避免 `!HasStart && !HasDone` 提前结案和删除目录。
+- `shellrunner.sh` 保持 `version=1` 与现有 `start_v1`/`done_v1` 协议格式和账本字段不变，仅在脚本内部修掉含空格 `comm` 安全解析 `start_ticks`、等待循环关注受管 `PGID`、以及 watchdog 发 `KILL` 前复查 `$dir/done`/`$dir/exit` 与身份三处问题。
 - 本阶段沿用引擎独立清理及 runner 设备侧时限。PID、PGID、启动 ticks 和 boot ID 应对应同一尝试，执行方须与已绑定的设备一致。通过 Shizuku 新代次恢复时，只允许对原目标重新核验和有界清理，原 P 的工作资格不会恢复。
 - STOP 先关闭派发与原工作，清理不占用 STOP 返回。当前活动会话 `shell_pending` 按原截止窗口处理，撤权后仍按最多 5 秒逻辑交接。到界的未确认事实留在旧记录，目录处理继续服从原证据与有界预算。
 - 受管组之外的脱离进程继续按现有 shell 能力边界处理。阶段验证只报告可证明的原受管链结果。
@@ -101,7 +103,7 @@ App 与 UserService 提供设备事实和命令回执。任务和关闭资格的
 
 1. 确认可用会话、后端及请求权限。写下 runner 归属，再由 04 通道准备固定 runner 与命令数据。
 2. 经该通道启动一次，读取持久 runner 的 `start`、`done` 和有界输出。保留明确未启动和可能已启动的区别。
-3. 逾期、STOP 或重连时按原 run ID 核对设备、boot 和进程组。将存活证据处理为已匹配、已消失和未知三态。用确定性测试核对基线的读取失败路径。若仍会误确认，先红复现，再按仓库缺陷流程修复对应分支。
+3. 逾期、STOP 或重连时按原 run ID 核对设备、boot 和进程组。基于已实锤的基线缺陷群先红复现，再将存活证据修复为 `alive` / `gone` / `unknown` 三态，同步修复 `TerminateManagedShell` 的 `KILL` 前身份复核与真实信号上报、`confirmUnresolvedShell`（`engine/shell.go:843`）的 `!HasStart && !HasDone` 屏障保护，以及保持 `shellrunner.sh` `version=1` 和 `start_v1`/`done_v1` 格式不变的脚本内修。
 4. 只有符合现有终止判据时确认结果。未确认时按原预算收口，交还逻辑位置并保留恢复证据。只回收已结算且有权处理的确切运行目录。
 
 ## 6. 实现方案
@@ -110,10 +112,10 @@ App 与 UserService 提供设备事实和命令回执。任务和关闭资格的
 
 | 范围 | 改动 |
 | --- | --- |
-| `internal/engine/app.go`、`app_transfer.go`、`app_close.go`、`app_kill.go` | 复核应用路由、模式、任务与强停守卫。强停处使用后端能力接口，原归属与双重检查负责行权。 |
-| `internal/android/launch.go`、`applist.go`、`package_identity.go`、`process.go`、`force_stop.go` | 接回 04 的短执行与制品边界。保留现有命令、精确用户参数和回执。隔离仅 ADB/root 使用的补读。 |
-| `internal/engine/shell.go`、`internal/android/shell.go`、固定 runner | 沿用 runner 和账本入口。接通命令写入、运行及有界输出通道。按先红复现的范围修复存活三态确认。 |
-| App 和 Shizuku 执行桥接 | 传递受控原语、数据流、runner 身份及设备事实，复用 04 的认证与代次检查。 |
+| `internal/engine/app.go`、`app_transfer.go`、`app_close.go`、`app_kill.go` | 复核应用路由、模式、任务与强停守卫。`killGuard` 拆出后端强停能力接口替换 `app_kill.go:351` 的 `RootAvailable`，`app_kill.go:103` 按 `workRevoked` 分流 `DispatchNotDispatched`；原归属与双重检查负责行权。 |
+| `internal/android/launch.go`、`applist.go`、`package_identity.go`、`process.go`、`force_stop.go` | 接回 04 的短执行与制品边界。保留现有命令、精确用户参数和回执。隔离 `readTicksBatch`（`process.go:265`）等仅 ADB/root 使用的 `su` 补读。 |
+| `internal/engine/shell.go`、`internal/android/shell.go`、`shellrunner.sh` | `EnsureShellRunner`、`PrepareManagedShell` 与 `ReadManagedShellOutput` 接通 04 有界字节流通道。先红修复已实锤的 4 处存活/终止基线缺陷，同时保持 `shellrunner.sh` `version=1` 与 `start_v1`/`done_v1` 格式和账本字段不变。 |
+| App 和 Shizuku 执行桥接 | 提供 `IPackageManager.checkUidPermission` 只读强停能力查询接口、有界字节流与受控原语通道，复用 04 的认证与代次检查。 |
 
 ### 6.2 配置与取值
 
@@ -162,15 +164,15 @@ Shizuku 下可以完成现有任务生命周期与普通受管 shell 闭环，�
 | --- | --- |
 | `TestAppOpenCreatesTaskOnVirtualDisplay`、`TestAppClaimMovesPrimaryTaskAsBorrowed`、`TestAppHandoffMovesTaskBackAndDropsOwnership`、`TestAppCloseRemovesExactOwnedTask` | 保持目标显示、迁移责任和任务归属语义。主屏拒绝虚拟屏专属动作。 |
 | `TestAppCloseThenKillPackageUsesEligibility`、`TestAppKillRefusalsKeepObservation`、`TestAppKillPlaybackRetryParameter` | 关闭资格、O 的消费时机和播放保护维持原范围。权限未知、他屏任务、PID 或安装身份不足均零强停。 |
-| `TestAppKillStopAfterDispatchStaysUncertain`、`TestAppKillFinalReadUnknownKeepsCommandFact` | 单次强停，执行回执与后验状态分别保留。 |
+| `TestAppKillStopAfterDispatchStaysUncertain`、`TestAppKillFinalReadUnknownKeepsCommandFact` | 单次强停，执行回执与后验状态分别保留；补充 `DispatchNotDispatched` 区分 STOP（`409 stopped`）与非 STOP 派发前通道失联（`503 device_unavailable`）。 |
 | `TestPrepareAndStartManagedShell`、`TestShellRootDeniedDoesNotDispatch`、`TestShellDuplicatePDispatchOnce`、`TestShellKeepsReadyObservation` | 字节准确交付，显式 root 零运行启动。同一 P 仅一次，保持原 O。 |
 | `TestShellNonZeroAndSelfExit124StayExited`、`TestShellTimeoutCloseOutKeepsExecutionUnconfirmed`、`TestShellRecoveryBootChangeNeedsNoSignal` | 原退出码、超时和掉线语义分别验证。过期身份不被发送终止信号。 |
-| 先红与反向对照 | 注入身份读取 EACCES、超时或无效内容，先证明错误确认结案的基线行为。修复后必须保留未知。另去掉强停的同用户或已获准校验，零派发断言应失败。 |
+| 先红与反向对照 | 先红复现并验证：① `shellIdentityAlive` 三态（`EACCES`、传输/非零退出、含空格 `comm`、`boot_id` 校验、leader 退而同 `PGID` 子进程存活）修复后均保留未知或正确判活；② `TerminateManagedShell` 升级 `KILL` 前复核且如实记录 `Signal="KILL"`；③ `confirmUnresolvedShell` 在 `!HasStart && !HasDone` 时不提前结案/不删目录；④ `shellrunner.sh` watchdog 发 `KILL` 前复查退出/完成状态及 `PGID` 等待。另去掉强停的同用户或已获准校验，零派发断言应失败。 |
 
 ### 8.2 实机/系统级
 
 1. 04 后可以验证 AppList、主屏 `open` 和普通 shell。目标机检查 UID 2000、正常/非零退出、有界输出、`root=true` 拒绝和新旧 P 执行次数。覆盖超时、STOP、绑定断开及重新连接后精确受管组收尾。
-2. 05 通过后，用仓库受控测试目标跑虚拟屏 `open/claim/handoff/close/kill`。核对主屏与虚拟屏之间的展示和归属变化、借用保护、关闭资格及强停后真实的任务/进程证据。使用测试目标的前台服务或播放场景核验 `allow_stop_playback`。
+2. 05 通过后，在 OnePlus ColorOS 16 上使用**普通三方/夹具应用（`u:r:untrusted_app:s0`）**验证 UID `2000`（`u:r:shell:s0`）对 `ps -A -o PID,UID,NAME` 和 `/proc/<pid>/stat` 的完整可读性，并核验 `IPackageManager.checkUidPermission(FORCE_STOP_PACKAGES)` 实时读取结果；用受控测试目标跑虚拟屏 `open/claim/handoff/close/kill`，核对主屏与虚拟屏之间的展示和归属变化、借用保护、关闭资格及强停后真实的任务/进程证据，并使用测试目标的前台服务或播放场景核验 `allow_stop_playback`。
 3. 定向故障注入覆盖权限拒绝、只读取到部分进程、当次工作被撤销、任务/显示 ID 复用、启动回执缺失和恢复。记录设备原生结果与注入结果。旧 ADB 后端执行受影响回归。
 
 ### 8.3 记录
@@ -189,9 +191,9 @@ Shizuku 下可以完成现有任务生命周期与普通受管 shell 闭环，�
 
 ### 9.2 未决
 
-- **ROM 权限读法。** 实现者开工时复核 04 的后端和 OnePlus 对本机用户、强停权限、任务及进程的只读取证。提交验证记录前标明证据窗口。若目标用户、权限或关键身份不可确认，该组合保守拒绝，交由用户在阶段确认时决定受支持范围。
-- **存活探测疑点。** 实现者先红确认读取故障的基线路径，再按仓库流程记录代码归因、同类读取与 watchdog 信号核查。修复遵循现有「未确认即未知」口径。若证据要求调整 runner 记录格式或公有语义，先修订提案并由用户确认。
-- **公开语义。** `503 device_unavailable` 与契约版本安排随本提案一并由用户确认。
+- **ROM 权限与三方应用进程可见性实测。** 实现者开工时复核 04 的后端，并在 OnePlus ColorOS 16 上核实 UID `2000` 经 `IPackageManager.checkUidPermission` 核验 `FORCE_STOP_PACKAGES`（及必要时的跨用户权限），以及读取普通 `untrusted_app` 夹具进程列表与 `/proc/<pid>/stat` 的实际结果。提交验证记录前标明证据窗口；若目标用户、权限或关键身份不可确认，该组合保守拒绝，交由用户在阶段确认时决定受支持范围。
+- **已实锤受管 shell 存活与终止缺陷群。** 已从源码确认 4 处基线缺陷：`android/shell.go:357` `shellIdentityAlive`、`android/shell.go:298` `TerminateManagedShell`、`android/shell.go:228` `InspectManagedShell` 配合 `engine/shell.go:843` `confirmUnresolvedShell`，以及 `shellrunner.sh:47-54`/`:83`/`:99`。开工时按仓库缺陷流程先红复现，记录代码归因与同类核查，并在保持 `shellrunner.sh` `version=1` 与 `start_v1`/`done_v1` 格式和账本字段不变的前提下完成修复；仅当目标机工具链限制导致必须调整 runner 格式时，先修订提案并由用户确认。
+- **公开语义与错误分流确认。** 在 06 开工确认时一并敲定 `app.kill` 能力不可确认与非 STOP 派发前通道失联统一映射为 `503 device_unavailable`，以及契约版本沿用安排。
 
 ## 10. 实施顺序
 

@@ -10,20 +10,20 @@
 
 ## 0. 摘要
 
-在 `internal/android` 内为有回执的 Android 短命令建立一个可替换的执行边界。现有 ADB 实现继续负责协商 `shell_v2`、启动子进程、识别传输错误并产生回执。输入和强停沿用各自的命令构造与结果解释。这个阶段以现有 ADB 后端的行为一致为验收出口。
+在 `internal/android` 内为有回执及普通 Android 短命令一并建立一个可替换的 3 方法执行边界（`RunShell` / `VerifyReceiptCapability` & `InvalidateReceiptCapability` / `RunReceipted`）。现有 ADB 实现继续负责协商 `shell_v2`、启动子进程、识别传输错误并产生回执。输入、强停及其他调用方沿用各自的命令构造与结果解释，避免 02 和 04 再次对 `shellWith` 做二次抽象。这个阶段以现有 ADB 后端的行为一致为验收出口。
 
 ## 1. 问题
 
 ### 1.1 现象与代价
 
-现有输入和强停都通过 `runShellV2` 发出 Android 命令，但这个入口也具体负责 ADB 能力状态、CLI 参数和进程启动证据。若直接添加 Shizuku 分支，各调用者可能分别处理取消、错误和退出码。同一个「调用失败」会因此出现多种回执解释，影响引擎对 `outcome` 和收尾事实的判断。
+现有输入和强停等 8 处调用都通过 `runShellV2` 发出有回执 Android 命令，同时还有 20+ 处只读/非回执短命令走 `shellWith`/`shellChecked`，两类入口都直接绑定了 ADB 能力状态、CLI 参数和进程启动证据。若仅抽象 `runShellV2` 或直接添加 Shizuku 分支，02（`remoteHashOf`/`stopRemote`）与 04（只读短命令）仍需二次拆分，不同调用者也可能分别处理取消、错误和退出码。
 
 ### 1.2 证据链
 
 - `ExecutionIdentity` 先查 ADB 的 `shell_v2` 特性，再读取设备序列和开机 ID。`runShellV2` 对空命令、取消、能力未确认和执行文件解析异常返回未派发。匹配到已启动后的传输异常时返回未知，并使已确认的能力失效。 [execution.go:44](../../../internal/android/execution.go#L44) · [execution.go:124](../../../internal/android/execution.go#L124)
 - `runInputModeStarted` 以本地进程 `Start` 为保守边界，在已协商的 shell 路径上区分远端退出与 ADB 传输诊断。stdout、stderr 受现有大小上限限制。 [device.go:285](../../../internal/android/device.go#L285)
 - 输入会将已确认的非零退出转换为输入错误。强停保留 `Receipt`、`HasExitCode` 和 `ExitCode`，将设备是否确实停止留给引擎核验。 [foreground.go:194](../../../internal/android/foreground.go#L194) · [force_stop.go:33](../../../internal/android/force_stop.go#L33) · [app_kill.go:101](../../../internal/engine/app_kill.go#L101)
-- 同一入口还服务于设备身份读取、应用启动、任务聚焦、移除、迁移及精确 PID 信号。迁移共用入口时须核对这些调用。 [execution.go:100](../../../internal/android/execution.go#L100) · [launch.go:64](../../../internal/android/launch.go#L64) · [process.go:401](../../../internal/android/process.go#L401)
+- 全包 grep 核实 `runShellV2` 共服务 8 处有回执调用：`execution.go:101`（读 `ro.serialno`/`boot_id`）、`foreground.go:198`（输入）、`force_stop.go:51`（强停）、`launch.go:82/123/146/214`（启动/聚焦/移除/迁移任务）和 `process.go:441`（`KillProcess`）；另有 20+ 处只读/非回执短命令走 `shellWith`/`shellChecked`（`device.go:399/415`，包括 `Identity`、`LogicalSize`、`ProbeDisplay`、`TaskList`、`PackageIdentity`、`PackageProcesses`、`AppList`、`ForegroundService`、`MediaPlayback`、`remoteHashOf`、`stopRemote` 等）。统一收拢两类短命令可避免 02 和 04 返工。 [device.go:399](../../../internal/android/device.go#L399) · [execution.go:101](../../../internal/android/execution.go#L101) · [launch.go:82](../../../internal/android/launch.go#L82) · [process.go:441](../../../internal/android/process.go#L441)
 
 ### 1.3 为什么直觉会出错
 
@@ -31,9 +31,9 @@
 
 ## 2. 目标与非目标
 
-- 用一处内部入口承载短命令的执行和 `device.DispatchReceipt`，使后续后端能提供等价的执行事实。
-- 保持现有 ADB 输入、强停和其他调用者的命令参数、错误分类、超时、派发次数和输出约束。
-- 阶段范围限于当前共用短命令路径。截图字节、固定制品传输和长寿命 uiautomator 进程各按后续提案处理。Shizuku 接入、强停 root 门禁和公开契约也各有对应阶段。
+- 用一处极窄的 3 方法内部执行器接口一并承载普通短命令与有回执短命令的执行及 `device.DispatchReceipt`，使 02 和 04 能直接复用而无需二次改造 `shellWith`。
+- 保持现有 ADB 输入、强停及其他只读/任务调用者的命令参数、错误分类、超时、派发次数和输出约束。
+- 阶段范围限于现有短命令路径（`runShellV2` 与 `shellWith`/`shellChecked`）。截图字节、固定制品传输和长寿命 uiautomator 进程各按后续提案处理。Shizuku 接入、强停 root 门禁和公开契约也各有对应阶段。
 
 ## 3. 路线对比
 
@@ -56,10 +56,10 @@
 
 ## 5. 算法
 
-1. 调用者完成原有参数校验，构造同一条命令，使用原上下文和超时调用短命令入口。
-2. ADB 实现检查执行前置条件。构造固定序列的 ADB argv，用现有受限输出及等待逻辑启动一次子进程。
-3. 由设备传输和退出证据产生回执。遇到已启动后的歧义按基线降为未知。
-4. 将结果交还调用者。输入、强停、任务操作和身份读取各自复用原有结果映射。
+1. 调用者完成原有参数校验，构造同一条命令，使用原上下文和超时调用短命令执行器接口：普通短命令走 `RunShell(ctx, timeout, command)`，有回执短命令走 `RunReceipted(ctx, timeout, command)`，身份与能力校验走 `VerifyReceiptCapability(ctx)` / `InvalidateReceiptCapability()`。
+2. `adbExecutor` 在 `RunShell` 内完整保留现有 `remoteExitKnown=false` 与 `isADBFailureStderr` 行为；在 `RunReceipted` 内检查 `shell_v2` 能力前置，构造固定序列的 ADB argv，用现有受限输出及等待逻辑启动一次子进程。
+3. 由设备传输和退出证据产生回执。遇到已启动后的歧义按基线降为 `DispatchUnknown`，并在需要时调用 `InvalidateReceiptCapability()` 使能力失效。
+4. 将结果交还调用者。输入、强停、任务操作、身份读取与所有 `shellWith`/`shellChecked` 调用方各自复用原有结果映射。
 
 边界的输入仅含上下文、命令和现有执行预算。返回复用 `ShellResult`、`device.DispatchReceipt` 和错误。保留现有 deadline 优先级、等待边界及错误码，回执入口自身没有重试。
 
@@ -69,9 +69,9 @@
 
 | 文件 | 改动 |
 | --- | --- |
-| `internal/android/execution.go` 与同包 ADB 执行代码 | 界定内部短命令入口，把特性协商、ADB argv 和进程证据归到 ADB 实现。按需要移动现有实现，复用执行器。 |
-| `internal/android/device.go` | 在 `Device` 组装现有 ADB 执行能力。复用 `runInputModeStarted` 的边界和输出限制。 |
-| `internal/android/foreground.go`、`force_stop.go`、`launch.go`、`process.go` | 接到同一入口。保留设备动作参数校验、输出消费和回执解释。 |
+| `internal/android/execution.go` 与同包 ADB 执行代码 | 抽出 3 方法内部执行器接口（`RunShell`、`VerifyReceiptCapability`/`InvalidateReceiptCapability`、`RunReceipted`），由 `adbExecutor` 承接 ADB 特性协商、argv 构造和进程证据。 |
+| `internal/android/device.go` | 在 `Device` 组装 `adbExecutor`；`shellWith`/`shellChecked` 委托 `RunShell`，`runShellV2` 委托 `RunReceipted`，复用 `runInputModeStarted` 的边界和输出限制。 |
+| `internal/android/foreground.go`、`force_stop.go`、`launch.go`、`process.go` | 经统一执行器接口运行，保留设备动作参数校验、输出消费和回执解释。 |
 | `internal/android/*_test.go` | 使用现有 fake ADB 和针对性回归覆盖调用边界。 |
 
 ### 6.2 配置与取值
@@ -125,7 +125,7 @@
 
 ### 8.2 实机/系统级
 
-用现有 ADB 后端和仓库测试目标跑一次输入与受管强停闭环。强停选择具有现有引擎授权的测试目标，核对任务归属、目标进程与结果事实。断连、取消和非零远端退出矩阵由可控测试覆盖。实机条件不足时记录实际缺口及影响。
+区分设备环境按现有 ADB 后端执行实机核验：若在已有 root 测试机上运行，跑一次完整输入与受管强停闭环，强停选择具有现有引擎授权的测试目标，核对任务归属、目标进程与结果事实；若在无 root `OnePlus PKR110` 上运行，由于现行 ADB 后端的 `app.kill` 依赖虚拟屏 root helper 与 `RootAvailable`（`su`），实机覆盖现行 ADB 非 root 路径（`ExecutionIdentity` + 主屏 `input` + `LaunchApp`/`FocusTask`），强停由确定性 Go 单元/引擎集成回归锁住，并在验证记录中明确标明无 root 实机边界。断连、取消和非零远端退出矩阵由可控测试覆盖。
 
 ### 8.3 记录
 
@@ -143,7 +143,7 @@
 
 ### 9.2 未决
 
-实现者在开工复核中确定最小文件切分与测试替换入口，并在阶段验证记录注明最终入口。若发现共用调用者的语义必须改变，按专题流程在执行前修订对应判据。
+实现者在开工复核中确定 3 方法执行器接口（`RunShell` / `VerifyReceiptCapability` & `InvalidateReceiptCapability` / `RunReceipted`）的最小文件切分、测试替换入口与实机机型选择（root 机 vs 无 root `OnePlus PKR110` 的非 root 口径），并在阶段验证记录注明最终入口与实机边界。若发现共用调用者的语义必须改变，按专题流程在执行前修订对应判据。
 
 ## 10. 实施顺序
 

@@ -20,9 +20,9 @@
 
 ### 1.2 证据链
 
-- `serverProcess` 持有本地 `exec.Cmd`、stdin、有界输出和退出通知。`startServerProcess` 明确让进程存活时间独立于准备调用。 [u2.go:15](../../../internal/android/u2.go#L15) · [u2.go:35](../../../internal/android/u2.go#L35)
-- `EnsureU2` 先核固定本地 JAR，再处理旧进程、远端哈希、必要时推送和启动，最后等 `/ping`。失败后包含本地与设备侧清理。 [u2.go:147](../../../internal/android/u2.go#L147) · [u2.go:219](../../../internal/android/u2.go#L219)
-- `EnsureAppList` 单独核验 DEX，远端哈希相同直接使用，推送后再复核。它按自己的调用入口准备。 [applist.go:39](../../../internal/android/applist.go#L39) · [applist.go:76](../../../internal/android/applist.go#L76)
+- `serverProcess` 持有本地 `exec.Cmd`、stdin、有界输出和退出通知。`startServerProcess` 明确让进程存活时间独立于准备调用。对照源码实锤一处并发数据竞争：`u2.go:50-53` 将 `outBuf := &boundedBuffer{limit: 64 << 10}` 交给 `cmd.Stdout` 由 `os/exec` 后台拷贝协程持续写入，同时 `u2.go:128-129` `waitReady` 在调用方协程无锁读取 `process.stdout.overflow` 与 `process.stdout.Bytes()`，而 `device.go:235-258` 的 `boundedBuffer` 无互斥锁（02 实施时加锁并用 `go test -race` 锁死）。 [u2.go:15](../../../internal/android/u2.go#L15) · [u2.go:35](../../../internal/android/u2.go#L35) · [u2.go:128](../../../internal/android/u2.go#L128) · [device.go:235](../../../internal/android/device.go#L235)
+- `EnsureU2` 先核固定本地 JAR，再调用 `stopRemote`（`u2.go:240`，匹配 ADB 专用 `u2ProcessPattern = "^app_process / com.wetest.uia2.Main$"`）、核对远端哈希（`device.go:981` `remoteHash` 与 `applist.go:76` `remoteHashOf` 完全重复）、必要时推送（`u2.go:219` `pushJar` 与 `applist.go:57-68` 同流程）和启动，最后等 `/ping`。失败后包含本地与设备侧清理。 [u2.go:147](../../../internal/android/u2.go#L147) · [u2.go:219](../../../internal/android/u2.go#L219) · [u2.go:240](../../../internal/android/u2.go#L240) · [device.go:981](../../../internal/android/device.go#L981)
+- `EnsureAppList` 单独核验 DEX，远端哈希相同直接使用，推送后再复核。它按自己的调用入口准备；`shell.go:93/105` 已复用 `remoteHashOf`。 [applist.go:39](../../../internal/android/applist.go#L39) · [applist.go:76](../../../internal/android/applist.go#L76) · [shell.go:93](../../../internal/android/shell.go#L93)
 - `stopServerLocked` 的布尔值表示处理了本地句柄，等候被取消或耗尽时也可能返回真。阶段验证应分别检查设备侧进程和 RPC。 [u2.go:255](../../../internal/android/u2.go#L255) · [u2.go:274](../../../internal/android/u2.go#L274)
 - 服务准备入口在 `Prepare` 和 `EnsureU2` 成功后才设置设备就绪并重试恢复。 [main.go:144](../../../cmd/device-service/main.go#L144)
 
@@ -57,12 +57,12 @@
 
 ## 5. 算法
 
-1. 对请求准备的固定制品做本地哈希检查。对 uiautomator，在原生命周期串行边界内检查已有实例和 RPC，就绪则复用。需重新准备时先处理原句柄及固定进程匹配。
-2. 读取设备固定制品路径的哈希。若缺失或不匹配，由后端复制到原路径，复核哈希。应用列表 DEX 到此具备调用前置，uiautomator JAR 到此具备启动前置。
-3. 通过 ADB 建立一次长期进程句柄。保留准备与进程各自的生命周期，继续使用 `/ping`、现有退出诊断和准备预算。
-4. 停止时按现有顺序处理本地句柄和设备侧精确清理。核验只使用该进程及端口的实际证据，设备状态不可读时保留未确认。
+1. 对请求准备的固定制品做本地哈希检查。对 uiautomator，在原生命周期串行边界内检查已有句柄与 RPC，就绪则复用。需重新准备时先处理原句柄并调用 `u2Launcher.StopRemote`（ADB 后端保留 `pkill -f`）。
+2. 统一通过 `remoteHashOf` 与共享的 `ensurePinnedArtifact` 流程读取设备固定制品路径哈希；若缺失或不匹配，经极简内部传输接口 `artifactTransport.PushFile(ctx, localPath, remotePath)`（ADB 走 `adb push`，04 Shizuku 接有界字节流）复制到原路径并复核哈希。JAR 与 DEX 各自保留原本地哈希校验、错误码、白名单事件和调用时机。
+3. 通过 `u2Launcher.Start(ctx, remoteJarPath)` 建立一次长期 `u2Handle`（提供 `Endpoint() (baseURL, bearerToken string)`、`ExitStatus() (exited, failedFast bool, err error)` 与 `Stop(killAfter time.Duration)`；02 的 ADB 实现 `Endpoint()` 返回原 `d.endpoint()` 与空令牌，零行为变化，04 Shizuku U2 直接返回动态回环端口与 256 位 Bearer 令牌）。保留准备与进程各自的生命周期，继续使用 `/ping`、现有退出诊断和准备预算。
+4. 停止时按现有顺序处理本地句柄和 `u2Launcher.StopRemote` 精确清理。核验只使用该进程及端口的实际证据，设备状态不可读时保留未确认。
 
-失败后的下一次准备仍沿用现有入口及重试节奏。把进程输出的并发写入、就绪读取和退出通知纳入同一生命周期边界，保留原有输出上限和诊断判据。
+失败后的下一次准备仍沿用现有入口及重试节奏。为 `boundedBuffer` 加互斥锁（或经受锁诊断快照方法读取），消除 `waitReady` 与后台写入的并发数据竞争，保留原有输出上限和诊断判据。
 
 ## 6. 实现方案
 
@@ -70,9 +70,9 @@
 
 | 文件 | 改动 |
 | --- | --- |
-| `internal/android/u2.go` | 保留 `EnsureU2`、`StopU2` 的调用入口。收拢 ADB 持有的长进程句柄及启动、退出证据。 |
-| `internal/android/applist.go` 和同包制品传输代码 | JAR 与 DEX 复用适用的远端哈希和固定制品复制逻辑，继续各自负责本地哈希、错误及调用时机。 |
-| `internal/android/device.go`、`rpc.go` | 核对已有本地和远端路径、适配器所有权、HTTP 就绪与响应语义。 |
+| `internal/android/u2.go` | 保留 `EnsureU2`、`StopU2` 的调用入口。抽出 `u2Launcher`（`Start`、`StopRemote`）与 `u2Handle`（`Endpoint`、`ExitStatus`、`Stop`）接口，收拢 ADB 持有的长进程句柄及启动、退出证据；`waitReady` 改用受锁 `boundedBuffer` 快照。 |
+| `internal/android/applist.go` 和同包制品传输代码 | 消除 `device.go:981` `remoteHash` 与 `remoteHashOf`、`pushJar` 与 `EnsureAppList` 的重复，抽出 `artifactTransport.PushFile` 与共享 `ensurePinnedArtifact`，JAR 与 DEX 继续各自负责本地哈希、错误、事件及调用时机。 |
+| `internal/android/device.go`、`rpc.go` | 为 `boundedBuffer` 加互斥锁；核对已有本地和远端路径、适配器所有权、HTTP 就绪与响应语义。 |
 | `internal/android/lifecycle_test.go`、`transport_test.go`、`applist_test.go` | 复用故障夹具和生命周期回归，补齐能证明制品与进程边界的用例。 |
 | `cmd/device-service/main.go` | 验证现有启动、关闭和恢复调用链。按实际需要调整接线。 |
 
@@ -121,12 +121,12 @@
 | --- | --- |
 | `TestEnsureU2RejectsUnpinnedArtifactBeforeDevice`、`TestEnsureAppListRejectsWrongLocalArtifact` | 错误本地哈希零设备操作。 |
 | 固定远端哈希匹配和缺失两路 | 匹配零推送。缺失一次推送并复验，复验失败时拒绝启动或使用。 |
-| `TestEnsureU2StartsAndStopsWithStubTransport`、`TestEnsureU2ClearsReadyStateOnCancellation`、`TestStopU2WithNoServerIsIdempotent` | 保持生命周期和失败清理行为，覆盖重复准备、准备后的 RPC 与停止。 |
+| `TestEnsureU2StartsAndStopsWithStubTransport`、`TestEnsureU2ClearsReadyStateOnCancellation`、`TestStopU2WithNoServerIsIdempotent` | 保持生命周期和失败清理行为，覆盖重复准备、准备后的 RPC 与停止；运行 `go test -race ./internal/android/...` 覆盖 `waitReady` 期间 `serverProcess` 并发 stdout 写入，验证数据竞争修复。 |
 | 反向对照 | 测试夹具模拟推送命令返回成功、远端复验失败。移去传输后的哈希检查时，拒绝使用的断言应失败。 |
 
 ### 8.2 实机/系统级
 
-在受控测试机上由设备服务启动固定 uiautomator。校验受管实例只有一个，准备完成后通过现有观察入口证明 RPC 可用。关闭设备服务后独立核对本地句柄、远端精确进程及 RPC 状态。DEX 通过现有应用列表入口验证。仅在验证记录中保存哈希判定和实例证据，原始输出不入库。
+可在当前无 root `OnePlus PKR110`（或受控测试机）上通过现行 ADB 完整执行全部 02 实机验证（无需 root）：由设备服务（主机侧运行时配合标准 `adb forward tcp:9008 tcp:9008`）启动固定 uiautomator，校验受管实例只有一个，准备完成后通过现有观察入口证明 RPC 可用。关闭设备服务后独立核对本地句柄、远端精确进程及 RPC 状态。DEX 通过现有应用列表入口验证。仅在验证记录中保存哈希判定和实例证据，原始输出不入库。
 
 ### 8.3 记录
 
@@ -144,7 +144,7 @@
 
 ### 9.2 未决
 
-实施者在开工时对照 01 的实际接口确定传输共享范围，按需要选择最小的内部进程句柄形态。向 04 交接已经验证的等待、关闭和错误语义。
+实施者在开工时对照 01 的实际接口确认 `artifactTransport.PushFile` 的传输共享范围；`u2Handle.Endpoint()` 与 `u2Launcher.StopRemote()` 已前置对齐 04 的 `ShizukuU2Main`（U2）动态回环与 Bearer 需求，向 04 交接已经验证的等待、关闭、竞态修复与错误语义。
 
 ## 10. 实施顺序
 

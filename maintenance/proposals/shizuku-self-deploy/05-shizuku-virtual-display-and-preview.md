@@ -23,8 +23,8 @@
 - Go 先排入尚不可投递的 `create_display`，保存账本，再启动助手，最后重验工作授权并开放命令投递。得到 App 成功回执后，服务仍探测显示并在 `activateSession` 中重验归属。 [start.go:114](../../../internal/engine/start.go#L114) · [start.go:264](../../../internal/engine/start.go#L264) · [control.go:221](../../../internal/engine/control.go#L221)
 - 当前 helper 用 `su` 启动，helper 入口要求 UID 0，App 的事件 Binder 也只收 UID 0。系统显示创建使用现有可信显示标志和 App 包名。AOSP 会校验非 root 发起者的调用包名与 UID 归属。 [helper.go:34](../../../internal/android/helper.go#L34) · [RootDisplayMain.java:106](../../../android-control/app/src/main/java/com/mobileuse/vnext/RootDisplayMain.java#L106) · [RootDisplayMain.java:283](../../../android-control/app/src/main/java/com/mobileuse/vnext/RootDisplayMain.java#L283) · [RootDisplayConnection.java:30](../../../android-control/app/src/main/java/com/mobileuse/vnext/RootDisplayConnection.java#L30) · [AOSP 显示服务](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-16.0.0_r3/services/core/java/com/android/server/display/DisplayManagerService.java)
 - 创建和复核当前都要求读到 `IME_HIDE`，App 侧成功回调同样检查这个值。AOSP 把设置 IME 策略作为窗口管理权限检查。 [RootDisplayMain.java:209](../../../android-control/app/src/main/java/com/mobileuse/vnext/RootDisplayMain.java#L209) · [RootDisplayConnection.java:263](../../../android-control/app/src/main/java/com/mobileuse/vnext/RootDisplayConnection.java#L263) · [AOSP 窗口管理服务](https://android.googlesource.com/platform/frameworks/base/+/android-16.0.0_r2/services/core/java/com/android/server/wm/WindowManagerService.java)
-- 现有 App 以创建命令 ID 作为显示代次。退休会使预览失效，已就绪的 GPU 消费端保留到对应清理结算，App 可用原 callback token 补偿释放。 [VirtualDisplayHost.java:95](../../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayHost.java#L95) · [VirtualDisplayHost.java:376](../../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayHost.java#L376) · [VirtualDisplayHost.java:487](../../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayHost.java#L487) · [RootDisplayConnection.java:375](../../../android-control/app/src/main/java/com/mobileuse/vnext/RootDisplayConnection.java#L375)
-- 现有 `ProbeDisplay` 将逻辑 ID 与全局唯一的 `MobileUseAgent` SurfaceFlinger 标签结合；多个同名候选会返回不可确认。开始等待路径把负创建回执映射为 `not_executed`，而 App 可产生超时或助手死亡等负回执。 [device.go:627](../../../internal/android/device.go#L627) · [device.go:706](../../../internal/android/device.go#L706) · [start.go:303](../../../internal/engine/start.go#L303) · [RootDisplayConnection.java:332](../../../android-control/app/src/main/java/com/mobileuse/vnext/RootDisplayConnection.java#L332)
+- 现有 App 以创建命令 ID 作为显示代次。退休会使预览失效，已就绪的 GPU 消费端保留到对应清理结算，App 可用原 callback token 补偿释放。对照源码核实：`VirtualDisplayHost.java:107` 的 `long epoch = existing.verifyEpoch++;` 为后缀自增，导致同命令 `VERIFY` 在 `:116` 与 `:251` 的 `verifyEpoch != epoch` 恒为真并始终回 `display_create_cancelled`（已确认的基线缺陷，开工时按仓库流程先红复现修复）；同时 `RootDisplayConnection.java:497` 的 `Capability.release()` 当前是在 App UID 下直接调用 `IDisplayManager.releaseVirtualDisplay(token)`，其在 Android 16 上对 UID `2000` 所建屏幕是否被系统放行尚需实测。 [VirtualDisplayHost.java:95](../../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayHost.java#L95) · [VirtualDisplayHost.java:376](../../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayHost.java#L376) · [VirtualDisplayHost.java:487](../../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayHost.java#L487) · [RootDisplayConnection.java:375](../../../android-control/app/src/main/java/com/mobileuse/vnext/RootDisplayConnection.java#L375) · [RootDisplayConnection.java:497](../../../android-control/app/src/main/java/com/mobileuse/vnext/RootDisplayConnection.java#L497)
+- 现有 `ProbeDisplay(ctx, displayID)` 在引擎内共有 8 处调用（`start.go`、`capture.go`、`act.go`、`snap.go`、`openapp.go`、`wait_for.go`、`cleanup.go`），均未传 `generation`，将逻辑 ID 与全局唯一的 `MobileUseAgent` SurfaceFlinger 标签结合，多个同名候选会返回不可确认。`start.go:310` 对所有 `CreateResult=false`（包括 `display_create_timeout`、`display_helper_died`、`display_create_unconfirmed`）一律映射为 `not_executed` 且不附带 `Cleanup`；`control.go:76` 的 `SyncApp` 收到 `display=null` 时只更新 `e.app.Display`，不会主动撤销已激活会话。 [device.go:627](../../../internal/android/device.go#L627) · [device.go:706](../../../internal/android/device.go#L706) · [start.go:303](../../../internal/engine/start.go#L303) · [control.go:76](../../../internal/engine/control.go#L76) · [RootDisplayConnection.java:332](../../../android-control/app/src/main/java/com/mobileuse/vnext/RootDisplayConnection.java#L332)
 - 调研期间，目标 OnePlus 的普通 ADB shell 已能创建可信虚拟屏、设置并读回 IME 隐藏、截图和释放。该结果只作 UID 2000 能力前置。Shizuku App 绑定、回调身份、预览和异常收尾都需要本阶段单独实测。
 
 ### 1.3 为什么直觉会出错
@@ -43,9 +43,9 @@
 | --- | --- | --- | --- |
 | R1 暂用主屏 | 沿用 04 的主屏会话 | 最小实现量，虚拟屏功能留待之后 | 两种显示模式无法等价替换，现有虚拟屏使用场景缺失 |
 | R2 让 04 的常驻 UserService 同时持有显示 token | 设备执行与显示资源共用进程，按请求释放具体 token | 复用一个绑定，要在同进程内隔离卡住的系统调用及退休代次 | 结束单个显示可能牵连整个设备通道，token 退役与进程退役分离 |
-| R3 每个创建尝试使用独立的 Shizuku 显示助手 | App 通过 Shizuku 绑定该命令的助手，由对应进程持有显示 callback token | 有额外进程启动与精确清理成本，需要验证按尝试分离服务 | 绑定标记复用或迟到实例误接入时，可能影响错误的代次 |
+| R3 每个创建尝试使用独立的 Shizuku 显示助手 | App 通过 `Shizuku.UserServiceArgs` 为该命令分配独立 `tag`、`processNameSuffix` 与 `daemon(false)` 绑定助手，由对应进程持有显示 callback token | 有额外进程启动与精确清理成本，需要验证按尝试分离服务、冷启动满足 `StartDisplayHelper` 的 10 秒预算且 `unbindUserService(..., remove=true)` 不牵连 04 常驻执行服务 | 绑定标记复用或迟到实例误接入时，可能影响错误的代次 |
 
-建议 R3。它接近现有一尝试一助手的生命周期，便于隔离阻塞与死亡。以每次尝试独立绑定的证据作为开工前置。 [Shizuku UserService 绑定和销毁语义](https://github.com/RikkaApps/Shizuku-API/blob/master/api/src/main/java/rikka/shizuku/Shizuku.java)
+建议 R3。它接近现有一尝试一助手的生命周期，便于隔离阻塞与死亡。以每次尝试独立绑定、不牵连 04 常驻通道且冷启动耗时稳定落在 10 秒预算（`start.go:153`）内的实测证据作为开工前置。 [Shizuku UserService 绑定和销毁语义](https://github.com/RikkaApps/Shizuku-API/blob/master/api/src/main/java/rikka/shizuku/Shizuku.java)
 
 ## 4. 判据
 
@@ -64,23 +64,23 @@
 | CREATE 已派发或可能已派发，随后超时、Binder 死亡、回复缺失或结果不完整 | 用现有 `uncertain` 保留创建事实未知。保留可能已分配的显示或释放凭据，进入该尝试的收尾。 |
 | 完整创建回执、正逻辑 ID、App 验证显示存在，且 Go 探测能绑定同一代次 | 再重验工作、STOP、会话及代次，成功时才激活会话。关联的 IME 结果独立记录。 |
 
-首次创建同一屏时尝试一次隐藏并读回。确认隐藏才记录 `hidden_confirmed`。明确拒绝设置时按系统默认行为运行。设置或读回证据不全时记录 `unconfirmed`。后两类都要求显示归属、可用性和发布门禁通过才可继续。复核时确认屏幕和代次，更新能实际读到的 IME 状态。Shizuku 路径既不更改系统默认输入法，也不要求键盘一定出现在某块屏幕。root 后端保持现有隐藏判据。
+首次创建同一屏时尝试一次隐藏并读回。在 OnePlus PKR110 上 `com.android.shell` 已具备 `INTERNAL_SYSTEM_WINDOW`，正常路径可确认 `hidden_confirmed`。明确拒绝设置时按系统默认行为运行；设置或读回证据不全时记录 `unconfirmed`。后两类都要求显示归属、可用性和发布门禁通过才可继续，降级或未确认状态仅体现在白名单诊断日志与控制 App 本地诊断摘要中，不新增或修改 `/api/*` 契约字段。复核时确认屏幕和代次，更新能实际读到的 IME 状态。Shizuku 路径既不更改系统默认输入法，也不要求键盘一定出现在某块屏幕。root 后端保持现有隐藏判据。
 
-沿用既有 App 命令回执形态。具体方案首选用受控的现有创建未确认标识承载 `uncertain`，并在 Shizuku `waitForDisplay` 映射中明确处理。超时或助手死亡一类消息须依据本次 CREATE 是否跨过派发边界判定，不能凭名称固定认作零派发。
+沿用既有 App 命令回执形态。`waitForDisplay`（`start.go:310`）须依据 `DisplayAttemptGate` 是否跨过 `CREATE` 派发边界区分零派发拒绝（`!gate.dispatched()`，映射为 `OutcomeNotExecuted`）与派发后超时、助手死亡、回复缺失或未确认（`gate.dispatched()`，映射为 `OutcomeUncertain` 并像 `start.go:188-195` 一样附带 `Cleanup` 视图）。具体方案首选用受控的现有创建未确认标识承载 `uncertain`，并在 `waitForDisplay` 与 Shizuku 映射中明确处理；是否将此派发边界映射统一收口到 root 与 Shizuku 两条路径（以对齐硬约束 #8），在开工确认时定案。
 
 ### 4.3 显示身份与采集
 
-- 为 Shizuku 新建屏采用由创建命令 UUID 派生的专属名称，候选为 `MobileUseAgent-<create-command-uuid>`。App 验证 `display ID + 专属名称 + 持有的助手`。Go 用已有代次在逻辑显示和 SurfaceFlinger 结果中验证同一身份，得到唯一的 64 位 SFID。名称是设备侧身份线索，公开 generation 仍使用现有创建命令 ID。
-- 对 Shizuku 显示的启动探测、后续截图和输入准入以及退休核验，应传递内部目标代次，避免只按 ID 或全局单个匹配认屏。读不到完整结果、存在歧义或无法关联时返回现有不可用/未确认。主屏和现有 root 标签继续走其原有探测路径。
+- 为 Shizuku 新建屏采用由创建命令 UUID 派生的专属名称，候选为 `MobileUseAgent-<create-command-uuid>`（共 51 字符）。App 验证 `display ID + 专属名称 + 持有的助手`。Go 用已有代次在逻辑显示和 SurfaceFlinger 结果中验证同一身份，得到唯一的 64 位 SFID。开工前须在 ColorOS 16 上核实 `dumpsys display` 与 `dumpsys SurfaceFlinger --display-id` 是否完整显示 51 字符而不截断；若存在截断则改用更短前缀或去连字符 UUID 等紧凑唯一格式。名称是设备侧身份线索，公开 generation 仍使用现有创建命令 ID。
+- 引擎内 8 处 `ProbeDisplay` 调用点（`start.go`、`capture.go`、`act.go`、`snap.go`、`openapp.go`、`wait_for.go`、`cleanup.go`）统一传递内部目标 `generation`，从而同时覆盖启动探测、截图/输入准入、两代共存、数字 `displayID` 被复用以及 `CREATE` 超时未拿到 `displayID`（`displayID == 0`）时按专属名称核验孤屏。读不到完整结果、存在歧义或无法关联时返回现有不可用/未确认。主屏和现有 root 标签继续走其原有探测路径。
 - 旧屏仍在列表里时，可按明确的不同身份观测新屏。数字 ID 被复用时禁止将旧回执、截图或收尾凭据用于新屏。只能依据完整、明确的设备事实确认旧目标不存在。
 
 ### 4.4 STOP、迟到结果与物理释放
 
 1. 本地 STOP 先使原尝试与预览失效。Go 继续走独立 STOP 入口，撤权、封闭派发、取消工作后安排有界收尾。Binder 释放、设备探测、渲染锁和进程退出均不进入 STOP 的等待链。
 2. 已提交 CREATE 的尝试保留 `Surface` 和自己的释放凭据，直到明确结算或原助手死亡。保留可能迟到的正 ID 供原尝试清理，原会话和预览都不因此重新生效。未派发时才按原有快速路径释放准备资源。
-3. 收尾按 App 实例和原创建命令取消，或按 App 实例、原显示 ID、代次及该次 callback token 释放。助手先处理该尝试的显式释放或终止。使用 Shizuku 的解绑时要求观察实际销毁，绑定或解绑成功本身不证明 Android 释放。
-4. 对已取得释放凭据的死亡路径，只在有界清理线程用该凭据补偿。Android 屏幕消失按原有双次明确缺席口径核验。无可信 ID 的尝试按专属名称核对可读的逻辑显示和 SurfaceFlinger 事实，无法确认则保留 `unconfirmed`。对旧目标的物理核验超时走退休路径，逻辑交接继续遵守 5 秒上限。
-5. 显示助手死亡只影响其尝试。已激活时，由 App 沿受认证的本机通道报告关联本次尝试的丢失事实。引擎重验当前绑定后撤销该会话，保留已确认动作结果，按原目标收尾。04 的设备通道仍可用时继续用于核验和后续新会话。04 主通道失联时按 04 的会话终态与重连规则处理。Go 重启后若原 App 仍持有本次尝试，继续用原控制命令及代次精确关闭。若 App 已变更实例，借助真实 Binder 死亡和探测证据核对，新的 App 实例不认领旧释放权。
+3. 收尾按 App 实例和原创建命令取消，或按 App 实例、原显示 ID、代次及该次 callback token 释放。释放链分层处理：正常 `CLOSE` 路径由 UID `2000` 显示助手在退出前先显式调用 `IDisplayManager.releaseVirtualDisplay(displayToken)` 再退出；异常死亡路径依靠 `IVirtualDisplayCallback.binderDied` 触发系统自动回收。使用 Shizuku 的解绑时要求观察实际销毁，绑定或解绑成功本身不证明 Android 释放。
+4. App 侧 `Capability.release()`（App UID `10xxx` 跨 UID 调用）须在 Android 16 目标机实测验证是否被 `DisplayManagerService` 放行：若放行则保留为辅助补偿，若被拒绝则不以其作为清理确认门槛，改以助手显式释放或 `binderDied` 配合 Go 双次明确缺席 `ProbeDisplay` 确认（必要时结合 04 通道核验）。无可信 ID 的尝试按专属名称核对可读的逻辑显示和 SurfaceFlinger 事实，无法确认则保留 `unconfirmed`。对旧目标的物理核验超时走退休路径，逻辑交接继续遵守 5 秒上限。
+5. 显示助手死亡只影响其尝试。对照当前 `SyncApp`（`control.go:76`）收到 `display=null` 不主动撤权的现状，已激活时须由 App 沿 04 本机认证 IPC 上报关联 `(connection_gen, app_instance, create_command_id, display_id)` 的丢屏事实，引擎重验当前绑定与归属后立即撤销该会话并启动收尾，不等下一次 MCP 工具调用；同时保留已确认动作结果，按原目标收尾。04 的设备通道仍可用时继续用于核验和后续新会话。04 主通道失联时按 04 的会话终态与重连规则处理。Go 重启后若原 App 仍持有本次尝试，继续用原控制命令及代次精确关闭。若 App 已变更实例，借助真实 Binder 死亡和探测证据核对，新的 App 实例不认领旧释放权。
 
 AOSP 使用 callback token 定位释放对象，并处理 token 的死亡。目标机上的显式释放、助手死亡和 App 侧补偿是否有足够证据，必须分别验证。 [AOSP DisplayManagerService](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-16.0.0_r3/services/core/java/com/android/server/display/DisplayManagerService.java) · [AOSP VirtualDisplayAdapter](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-16.0.0_r3/services/core/java/com/android/server/display/VirtualDisplayAdapter.java)
 
@@ -102,9 +102,9 @@ AOSP 使用 callback token 定位释放对象，并处理 token 的死亡。目�
 
 | 范围 | 改动 |
 | --- | --- |
-| `internal/engine/start.go`、显示探测及退休调用点 | 保留账本和命令投递顺序。为 Shizuku 路径传递内部探测目标代次，并让未确认创建回执能区分执行事实。 |
-| `internal/android/helper.go`、`device.go` 及 04 后端 | 保留旧助手入口，新增对 App 的精确助手准备调用。支持以代次筛选的逻辑显示及 SFID 探测。 |
-| `ControlService`、`VirtualDisplayHost`、`RootDisplayConnection` 和显示助手私有协议 | 复用现有创建窗口、校验与回收流程，引入 Shizuku 绑定、当前尝试鉴权、条件化 IME 和单尝试销毁。 |
+| `internal/engine/`（`start.go`、`capture.go`、`act.go`、`snap.go`、`openapp.go`、`wait_for.go`、`cleanup.go`、`control.go`） | 保留账本和命令投递顺序。为 8 处 `ProbeDisplay` 调用点统一传递内部目标 `generation`，完善 `waitForDisplay` 基于派发边界的 `OutcomeUncertain` + `Cleanup` 映射，并接入经 04 本机认证 IPC 主动上报丢屏事实的即时撤权入口。 |
+| `internal/android/helper.go`、`device.go` 及 04 后端 | 保留旧助手入口，新增对 App 的精确助手准备调用。支持以代次筛选的逻辑显示及 SFID 探测，并在 `displayID == 0` 孤屏清理时支持按专属名称核验。 |
+| `ControlService`、`VirtualDisplayHost`、`RootDisplayConnection` 和显示助手私有协议 | 先红复现并修复 `VirtualDisplayHost.java:107` 的 `verifyEpoch` 基线缺陷；复用现有创建窗口、校验与回收流程，引入 Shizuku 按次独立绑定、当前尝试鉴权、条件化 IME、UID `2000` 助手 `CLOSE` 前显式释放及异常 `binderDied` 回收。 |
 | `VirtualDisplayRenderer`、预览页和悬浮预览 | 验证同代消费端、转屏以及现有界面接线。只有涉及适配的路径需要改动。 |
 
 ### 6.2 配置与取值
@@ -153,19 +153,19 @@ AOSP 使用 callback token 定位释放对象，并处理 token 的死亡。目�
 | 用例 | 期望 |
 | --- | --- |
 | 复用 `TestCreateCommandSingleDeliveryAndMatchingReceipt`、`TestStopPassesLedgerWaitAndPreventsCreateDispatch` | 落账与准备未完成时零 CREATE，重复命令只有原尝试。 |
-| `DisplayAttemptGateTest` 与 App/助手集成用例 | JVM 层核对单次派发、取消和结算。集成用例核对错 UID、错误尝试、迟到绑定和助手死亡，验证 Surface 保留到规定证据出现。 |
-| 创建及重验矩阵 | IME 确认、明确拒绝、读回不明分别记录。完整显示证据门槛一致。同代重验不再派发 CREATE。 |
+| `DisplayAttemptGateTest` 与 App/助手集成用例 | JVM 层核对单次派发、取消和结算；补充 `VirtualDisplayHost` 同命令 `VERIFY` 先红回归（验证 `verifyEpoch` 递增与匹配）。集成用例核对错 UID、错误尝试、迟到绑定、UID `2000` 助手 `CLOSE` 前显式释放和助手死亡，验证 Surface 保留到规定证据出现。 |
+| 创建及重验矩阵 | IME 确认、明确拒绝、读回不明分别记录，且不改变 `/api/*` 契约字段。完整显示证据门槛一致。同代重验不再派发 CREATE。 |
 | `TestCaptureCommitRejectsExpiryAndDisplayGenerationChange`、`TestRetiredDisplayReusePreventsTaskDeletion`、`TestImageUsesRuntimeDisplaySurfaceID` | 两代共存、ID 复用和部分探测结果不会让旧截图、旧输入或旧清理越界。 |
-| 创建回执及反向对照 | 已派发后杀助手或丢回复应为 `uncertain`。将其改为明确未派发时测试失败。移除显示代次校验时，旧回调或双屏用例必须失败。 |
+| 创建回执、主动丢屏与反向对照 | `waitForDisplay` 覆盖派发前 `OutcomeNotExecuted` vs 派发后 `OutcomeUncertain`（附带 `Cleanup` 视图），已派发后杀助手或丢回复应为 `uncertain`，将其改为明确未派发时测试失败；验证 04 本机认证 IPC 主动上报助手死亡立即撤销匹配活跃会话且忽略旧退休尝试；移除显示代次校验时，旧回调或双屏用例必须失败。 |
 | `PreviewLogicTest` 与渲染生命周期回归 | 现有浮窗及独立页逻辑可用，旧画面失效后只回收对应代次资源。 |
 
 ### 8.2 实机/系统级
 
 在通过 04 的 OnePlus 上，用本项目 App 的 Shizuku 通道运行虚拟屏闭环。
 
-1. 核对专用助手身份、创建次数、逻辑 ID 与同代 SFID。让受控测试目标在虚拟屏呈现动态内容，确认独立预览页与悬浮预览按现有模式显示，截图来自同一个屏幕，并以按钮计数和文本回读确认定向输入。
+1. 核对 R3 按次独立绑定（`tag`、`processNameSuffix`、`daemon(false)`）冷启动耗时满足 10 秒预算且 `unbindUserService(remove=true)` 不牵连 04 常驻通道；核对 ColorOS 16 `dumpsys display` 与 `SurfaceFlinger --display-id` 对专属名称（51 字符 `MobileUseAgent-<uuid>`）的完整无截断输出、创建次数、逻辑 ID 与同代 SFID。让受控测试目标在虚拟屏呈现动态内容，确认独立预览页与悬浮预览按现有模式显示，截图来自同一个屏幕，并以按钮计数和文本回读确认定向输入。
 2. 实测 IME 隐藏并读回。用受控测试夹具模拟权限拒绝和不完整读回，检查默认行为与未知状态。记录实机原生结果和注入故障的区别。
-3. 分别练习正常结束、STOP 早于 CREATE、STOP 晚于 CREATE、助手死亡和 Go 重启。延迟窗口用确定性夹具复现。核对主屏未被替代、旧代次无法发布、预览及时失效、准确的 token 被释放以及本次显示的最终证据。
+3. 分别练习正常结束、STOP 早于 CREATE、STOP 晚于 CREATE、助手死亡和 Go 重启。延迟窗口用确定性夹具复现。核对主屏未被替代、旧代次无法发布、预览及时失效、UID `2000` 助手 `CLOSE` 前显式释放、助手死亡 `binderDied` 自动回收与 App UID `10xxx` 跨 UID `Capability.release()` 的 Android 16 实际放行结果，以及本次显示的最终证据。
 4. 在旧屏仍退休的受控窗口验证新代次探测，确认两代各用自己的 SFID 和释放凭据。保留原本清理未知的记录。显示助手故障时核对 04 的普通执行通道和当前进程事实。
 5. 运行受影响的 root 显示路径与现有主屏回归。测试目标的布置和本阶段的显示证据单独记录，06 的应用生命周期闭环按其提案验收。
 
@@ -186,9 +186,9 @@ AOSP 使用 callback token 定位释放对象，并处理 token 的死亡。目�
 
 ### 9.2 未决
 
-- **绑定与释放隔离。** 实现者在 04 交接后、05 正式确认前确定每次尝试的 Shizuku 绑定标记、子进程分离和可信回调方式。用同机探针确认销毁单一 attempt 不终止 04 的执行服务，以及 App 端的释放凭据在目标 ROM 可用。若无法建立这个隔离，再确认 R2 的受控替代方案。
-- **显示代次的关联证据。** 实现者在 05 正式确认前核对目标 ROM 是否在逻辑显示和 SurfaceFlinger 输出中无歧义地给出专属名称。若格式不支持，提出同代次关联的替代证据以及需要调整的探测范围。
-- **重验边界。** 实现者开工前核对现有同命令 `verifyEpoch` 递增与比较，先用确定性用例确认原行为。若发现基线缺陷，按仓库流程先红复现并分诊。创建后证据不足的 `uncertain` 映射随本提案由用户确认。
+- **绑定、冷启耗时与跨 UID 释放。** 实现者在 04 交接后、05 正式确认前确定每次尝试的 `Shizuku.UserServiceArgs` 独立 `tag`、`processNameSuffix`、`daemon(false)` 与可信回调方式。用同机探针确认 `unbindUserService(..., remove=true)` 不终止 04 的常驻执行服务、冷启动耗时稳定落在 10 秒预算内，并实测 Android 16 上 App UID `10xxx` 跨 UID 调用 `Capability.release()` 是否被 `DisplayManagerService` 放行（正常 `CLOSE` 统一由 UID `2000` 助手先显式释放再退出）。若无法建立该进程隔离，再确认 R2 的受控替代方案。
+- **显示名称长度与代次关联证据。** 实现者在 05 正式确认前核对 ColorOS 16 是否在 `dumpsys display` 和 `SurfaceFlinger --display-id` 输出中完整展示 51 字符 `MobileUseAgent-<uuid>` 而不截断。若存在截断或格式不支持，改用更短前缀或去连字符 UUID 等紧凑唯一命名，并给出同代次关联的替代证据。
+- **基线缺陷与跨后端收口确认。** `VirtualDisplayHost.java:107` 的 `verifyEpoch++` 后缀自增已确认为基线缺陷，开工时按仓库流程先红复现修复。同时在 05 开工确认时由用户拍板两项收口范围：`waitForDisplay`（`start.go:310`）基于派发边界的 `OutcomeUncertain` + `Cleanup` 映射是否统一覆盖 root 与 Shizuku 两条路径（以对齐硬约束 #8），以及 IME 降级提示是否仅保留在白名单日志与控制 App 本地诊断摘要中。
 
 ## 10. 实施顺序
 
