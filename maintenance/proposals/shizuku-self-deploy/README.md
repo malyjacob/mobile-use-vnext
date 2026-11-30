@@ -8,6 +8,44 @@
 
 控制 App 托管进程与配对配置，提供停止通知和预览。Shizuku UserService 执行需要 Android shell 权限的操作。会话、租约、O/P、派发授权和收尾归属仍由 Go 引擎管理。现有 root/ADB 部署入口继续受支持，手机 ADB 回环用于研发验证。
 
+## 目标测试机环境
+
+### 2026-12-01 只读快照
+
+本节记录当前连接的一加无 root 样机。通过 ADB 按 `model:PKR110` 选中唯一在线目标，读取系统属性、运行身份、包状态和显示摘要。
+
+| 项目 | 读取结果 |
+| --- | --- |
+| 机型 | 一加 Ace 5 Pro（`OnePlus PKR110`），设备代号 `OP60EBL1` |
+| 处理器与内存 | Qualcomm `SM8750`，板级代号 `sun`，CPU 0–7 在线，ABI `arm64-v8a`，内核报告内存 `15108 MiB`，内存页 `4096` 字节 |
+| 系统与内核 | Android 16（API 36），ColorOS 属性 `V16.1.0`，系统构建 `PKR110_16.0.10.500(CN01)`，安全补丁 `2026-08-01`，内核 `6.6.118` |
+| 调试与隔离 | 系统构建类型 `user`，`ro.debuggable=0`，SELinux `Enforcing`。当前 Android 用户为 `0`。ADB shell 为 UID `2000`、SELinux 域 `u:r:shell:s0`，有效 Linux capabilities 为零，shell 的 `PATH` 中未找到 `su`。USB 调试和无线调试的设置均为开启 |
+| 存储与可用命令 | `/data/local/tmp` 为 F2FS。shell 的 `PATH` 中有 `app_process`、`am`、`cmd`、`dumpsys`、`screencap`、`input`、`toybox`、`setsid`、`nohup`，无系统 `adb` |
+| 物理屏与显示状态 | 分辨率 `1264×2780`，密度 `560 dpi`，未设 `wm` 覆盖值。SurfaceFlinger 当时列出两个显示条目，包含主屏，均未匹配 `MobileUseAgent`。阶段 05 应按当次显示归属绑定截图、输入与释放 |
+| Shizuku | 版本 `13.6.0.r1086.2650830c`。`shizuku_server` 以 UID `2000` 运行，SELinux 域为 `u:r:shell:s0`，当时也观察到一个 UID `2000` 的 UserService |
+| 本项目控制 App | 当前用户下未安装 `com.mobileuse.vnext`。本项目的 Shizuku 授权、App UID 启动与私有目录仍需现场验证 |
+| 研发 ADB 回环 | `/data/local/tmp/mobile-use-adb-loopback/adb` 可执行，版本 `37.0.0p1-android-tools`（ADB `1.0.41`）。当时回环端口 `15037` 正在监听，TLS 配对及传输情况见下方历史探针。此夹具只服务于研发验证 |
+
+包管理器中实际观察到 `com.android.shell` 持有以下权限。第 04–06 阶段仍须在本项目建立的 Shizuku 连接中，按相应场景核对权限和实际调用结果。
+
+| 相关功能 | 观察到的权限 |
+| --- | --- |
+| 可信显示、截图和系统诊断 | `ADD_TRUSTED_DISPLAY`、`INTERNAL_SYSTEM_WINDOW`、`CAPTURE_VIDEO_OUTPUT`、`DUMP` |
+| 输入和应用生命周期 | `INJECT_EVENTS`、`MANAGE_ACTIVITY_TASKS`、`SET_ACTIVITY_WATCHER`、`FORCE_STOP_PACKAGES` |
+| 包和运行时权限管理 | `INSTALL_PACKAGES`、`GRANT_RUNTIME_PERMISSIONS` |
+
+本次抽查中，shell 可读一个系统应用样本的 `/proc/<pid>/stat`。[06 应用与受管 shell](06-app-lifecycle-and-managed-shell.md)仍需用夹具应用验证进程身份、强停判据、任务归属及受管 shell 的取消和收尾。
+
+开工时先在 `adb devices -l` 中按 `model:PKR110` 选定目标，多机连接时显式选择设备。在本机核对 `getprop ro.build.version.sdk`、`id -u`、`id -Z`、`getenforce` 及 `pm path --user 0 com.mobileuse.vnext`。Shizuku 运行状态、项目 App 授权、调试连接和显示列表以当次读取为准。入库记录仅保留与验证相关的环境摘要和结果。
+
+### 同一台样机的历史探针
+
+| 验证路径 | 当时的实际结果 | 后续验收 |
+| --- | --- | --- |
+| 两个 Go 二进制与存储 | `device-service` 和 `device-mcp` 的 `0.44.0` 源码构建产物，以 UID `2000` 在 chroot 外的临时目录完成版本查询。独立 F2FS 探针确认了 `flock` 冲突、临时文件同步、原子重命名和父目录同步 | [03 APK 探针](03-apk-runtime-probe.md)验证普通 App UID 下的原生启动、私有目录和本项目 Shizuku 数据流。[07 单 APK 交付](07-single-apk-deployment-and-release.md)验证正式进程托管、重启、账本恢复及手机 HTTP MCP |
+| 可信虚拟屏、截图与 IME | 独立 ADB shell 探针以 UID `2000` 使用项目的显示标志创建 `MobileUseAgent`，找到逻辑显示与 SurfaceFlinger 条目，取得 `600×900` PNG，IME 策略读回经历 `1 → 2 → 1`，精确释放后两处显示条目均消失。定向输入命令退出码为 `0`，当时未装输入夹具，目标 App 是否收到输入仍未确认 | [05 虚拟屏与预览](05-shizuku-virtual-display-and-preview.md)验证经项目 Shizuku 绑定的定向输入、App 实时预览、IME 降级及异常收尾 |
+| 研发 ADB 回环 | 使用手机侧 ADB 客户端及独立密钥完成无线 TLS 配对。`get-state` 为 `device`，嵌套 shell 为 UID `2000`。`exec-out`、退出码传递、`push`/`pull` 均通过。诊断 ADB 服务重启后可用原配对重连。该构建缺少 mDNS 自动发现，连接端口可能变化 | [04 设备后端](04-shizuku-device-backend.md)另行验证项目 Shizuku 通道的主屏闭环。[07 单 APK 交付](07-single-apk-deployment-and-release.md)验证手机内无电脑部署流程 |
+
 ## 提案拆分与阶段出口
 
 | 阶段与文件名 | 依赖 | 阶段出口 |
