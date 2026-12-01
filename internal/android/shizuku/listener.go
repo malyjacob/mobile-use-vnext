@@ -636,6 +636,9 @@ func validateRequest(req Request, payload io.Reader) error {
 	if req.TimeoutMS < 0 || req.TimeoutMS > timeoutLimit(req.Kind) {
 		return fixedError(CodeInvalidArgument, "the bridge request timeout is out of range", nil)
 	}
+	if req.Kind == KindPrepareDisplay && (!displayUUID.MatchString(req.AppInstance) || !displayUUID.MatchString(req.CreateCommand)) {
+		return fixedError(CodeInvalidArgument, "the display preparation identities must be UUIDs", nil)
+	}
 	if req.Size < 0 {
 		return fixedError(CodeInvalidArgument, "the bridge request size is negative", nil)
 	}
@@ -691,14 +694,16 @@ func (c *Channel) writeInvitation(ctx context.Context, requestID uint64) error {
 // the App.
 func writeRequest(conn net.Conn, req Request, payload io.Reader, generation device.TransportGeneration, requestID uint64) (bool, error) {
 	body, err := json.Marshal(wireRequest{
-		Kind:       req.Kind,
-		TimeoutMS:  req.TimeoutMS,
-		Command:    req.Command,
-		SFID:       req.SFID,
-		Size:       req.Size,
-		Bearer:     req.Bearer,
-		Generation: uint64(generation),
-		RequestID:  requestID,
+		Kind:          req.Kind,
+		TimeoutMS:     req.TimeoutMS,
+		Command:       req.Command,
+		SFID:          req.SFID,
+		Size:          req.Size,
+		Bearer:        req.Bearer,
+		AppInstance:   req.AppInstance,
+		CreateCommand: req.CreateCommand,
+		Generation:    uint64(generation),
+		RequestID:     requestID,
 	})
 	if err != nil {
 		return false, fixedError(CodeInvalidArgument, "the bridge request could not be encoded", nil)

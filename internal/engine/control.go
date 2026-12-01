@@ -40,6 +40,10 @@ func (e *Engine) SyncApp(ctx context.Context, req *protocol.AppSyncRequest) (*pr
 			return nil, protocol.Invalid("虚拟显示不能是主屏")
 		}
 	}
+	if lost := req.DisplayLost; lost != nil && (lost.CreateCommandID == "" || len(lost.CreateCommandID) > 64 ||
+		lost.Generation == "" || len(lost.Generation) > 64 || lost.DisplayID < 0) {
+		return nil, protocol.Invalid("invalid display_lost identity")
+	}
 	if req.StopPending != nil {
 		if req.StopPending.Seq <= 0 || len(req.StopPending.Reason) > 64 {
 			return nil, protocol.Invalid("stop_pending 无效")
@@ -65,6 +69,8 @@ func (e *Engine) SyncApp(ctx context.Context, req *protocol.AppSyncRequest) (*pr
 	now := time.Now()
 	var revoked *sessionState
 	var instanceRevoked *sessionState
+	var lostSession *sessionState
+	var lostCleanup *cleanupState
 	var needRecovery bool
 	var messagesChanged bool
 
@@ -100,13 +106,38 @@ func (e *Engine) SyncApp(ctx context.Context, req *protocol.AppSyncRequest) (*pr
 				eventlog.Str("command_id", e.session.CreateCommand))
 		}
 	}
-	e.acceptCommandResultsLocked(req)
+	session := e.session
+	wasStarting := session != nil && session.State == SessionStarting
 	if req.StopPending != nil {
-		accepted, session := e.bindStopLocked(req.AppInstanceID, req.StopPending.Seq, req.StopPending.Reason, now)
+		accepted, stopped := e.bindStopLocked(req.AppInstanceID, req.StopPending.Seq, req.StopPending.Reason, now)
 		if accepted {
-			revoked = session
+			revoked = stopped
 		}
 	}
+	if lost := req.DisplayLost; lost != nil {
+		state := "display_lost_unmatched"
+		if session != nil && session.Mode == "virtual" &&
+			session.AppInstanceID == req.AppInstanceID && e.app.InstanceID == req.AppInstanceID &&
+			(session.CreateCommand == lost.CreateCommandID || session.Display.Generation == lost.Generation) &&
+			(wasStarting || lost.DisplayID == 0 || session.Display.ID == lost.DisplayID) {
+			switch {
+			case session == revoked:
+				// STOP owns the terminal state. Keep loss as cleanup evidence.
+				session.DisplayLost = true
+				state = "display_lost_after_stop"
+			case session.State == SessionStarting || session.State == SessionActive:
+				session.DisplayLost = true
+				lostSession = e.revokeSessionLocked("display_lost", now)
+				lostCleanup = e.beginCleanupLocked(lostSession, "display_lost")
+				state = "display_lost"
+			}
+		}
+		if e.log != nil {
+			e.log.Event(eventlog.Debug, "control.display_reported",
+				eventlog.Str("state", state), eventlog.Int("display_id", lost.DisplayID))
+		}
+	}
+	e.acceptCommandResultsLocked(req)
 	if e.recovering && !e.recoveryLoading && e.recovery == nil && e.blockedReason == "" {
 		ready, _ := e.appReadyLocked(now)
 		if ready && e.cleanup == nil {
@@ -139,6 +170,9 @@ func (e *Engine) SyncApp(ctx context.Context, req *protocol.AppSyncRequest) (*pr
 
 	if revoked != nil {
 		e.launchCleanup(revoked, "user_stop")
+	}
+	if lostCleanup != nil {
+		e.launchPreparedCleanup(lostSession, "display_lost", lostCleanup)
 	}
 	if instanceRevoked != nil {
 		e.launchCleanup(instanceRevoked, "app_restarted")
@@ -203,6 +237,9 @@ func (e *Engine) acceptCommandResultsLocked(req *protocol.AppSyncRequest) {
 				e.session.CreateCommand == command.Command.ID {
 				value := result.OK
 				e.session.CreateResult = &value
+				if e.session.CreateDispatched == nil && result.Dispatched != nil {
+					e.session.CreateDispatched = new(*result.Dispatched)
+				}
 				if result.ErrorCode != nil {
 					e.session.CreateError = *result.ErrorCode
 				}
@@ -243,6 +280,9 @@ func (e *Engine) pendingCommandsLocked(now time.Time) []protocol.AppCommand {
 			continue
 		}
 		command.DeliveredAt = now
+		if command.Kind == "create_display" {
+			e.session.CreateDelivered = true
+		}
 		out = append(out, command.Command)
 		if e.log != nil {
 			e.log.Event(eventlog.Debug, "control.command_delivered",
@@ -675,6 +715,31 @@ func (e *Engine) restoreRecoveryLocked(record *Ledger) {
 			e.transfers = append(e.transfers, &transferState{record: copy, durable: true})
 		}
 	}
+}
+
+// enqueueCancelCreateCommand requests release of the original create attempt.
+func (e *Engine) enqueueCancelCreateCommand(createCommand, appInstance string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.enqueueCancelCreateCommandLocked(createCommand, appInstance, time.Now())
+}
+
+func (e *Engine) enqueueCancelCreateCommandLocked(createCommand, appInstance string, now time.Time) {
+	if createCommand == "" || appInstance == "" {
+		return
+	}
+	for _, pending := range e.commands {
+		if pending.Kind == "cancel_create" && pending.Command.TargetCreateCommandID == createCommand &&
+			pending.AppInstance == appInstance {
+			return
+		}
+	}
+	e.commands = append(e.commands, &appCommand{
+		Command: protocol.AppCommand{ID: NewUUID(), Kind: "cancel_create", TargetAppInstanceID: appInstance,
+			TargetCreateCommandID: createCommand},
+		RequestedAt: now, Kind: "cancel_create", AppInstance: appInstance, Ready: true,
+	})
+	e.broadcastAppLocked()
 }
 
 // enqueueCloseCommand adds one precise close command for the original display.

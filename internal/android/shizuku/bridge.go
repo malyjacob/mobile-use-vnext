@@ -8,7 +8,10 @@
 // device output are never logged or embedded in errors.
 package shizuku
 
-import "errors"
+import (
+	"errors"
+	"regexp"
+)
 
 // Request kinds accepted by the bridge. The adapter validates the meaning of
 // each kind; the bridge only enforces the common framing bounds.
@@ -17,6 +20,7 @@ const (
 	KindCheckPermission = "check_permission"
 	KindCommand         = "command"
 	KindScreenshot      = "screenshot"
+	KindPrepareDisplay  = "prepare_display"
 	KindPushU2          = "push_u2"
 	KindStartU2         = "start_u2"
 	KindStopU2          = "stop_u2"
@@ -107,12 +111,14 @@ var ErrUnsupportedPlatform = fixedError(CodeUnsupported,
 // Request is one device primitive sent to the App bridge. Generation and the
 // request identifier are assigned by Channel.Call and are not caller fields.
 type Request struct {
-	Kind      string
-	TimeoutMS int
-	Command   string
-	SFID      string
-	Size      int
-	Bearer    string
+	Kind          string
+	TimeoutMS     int
+	Command       string
+	SFID          string
+	Size          int
+	Bearer        string
+	AppInstance   string
+	CreateCommand string
 }
 
 // Reply is one validated bridge reply. ExitCode, ExitZero and ExitSeven stay
@@ -130,14 +136,16 @@ type Reply struct {
 
 // wireRequest is the frozen request JSON body. Every member is present.
 type wireRequest struct {
-	Kind       string `json:"kind"`
-	TimeoutMS  int    `json:"timeout_ms"`
-	Command    string `json:"command"`
-	SFID       string `json:"sfid"`
-	Size       int    `json:"size"`
-	Bearer     string `json:"bearer"`
-	Generation uint64 `json:"generation"`
-	RequestID  uint64 `json:"request_id"`
+	Kind          string `json:"kind"`
+	TimeoutMS     int    `json:"timeout_ms"`
+	Command       string `json:"command"`
+	SFID          string `json:"sfid"`
+	Size          int    `json:"size"`
+	Bearer        string `json:"bearer"`
+	AppInstance   string `json:"app_instance"`
+	CreateCommand string `json:"create_command"`
+	Generation    uint64 `json:"generation"`
+	RequestID     uint64 `json:"request_id"`
 }
 
 // wireReply is the frozen reply JSON body. Pointer members preserve a missing
@@ -155,11 +163,13 @@ type wireReply struct {
 	RequestID  uint64 `json:"request_id"`
 }
 
+var displayUUID = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
 // validKind reports whether the bridge knows one request kind.
 func validKind(kind string) bool {
 	switch kind {
 	case KindVerify, KindCheckPermission, KindCommand, KindScreenshot,
-		KindPushU2, KindStartU2, KindStopU2:
+		KindPushU2, KindStartU2, KindStopU2, KindPrepareDisplay:
 		return true
 	}
 	return false

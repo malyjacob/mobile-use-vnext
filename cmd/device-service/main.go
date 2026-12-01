@@ -82,7 +82,8 @@ func run() int {
 
 	engineConfig := engine.DefaultConfig(instanceID, cfg.AgentName)
 	engineConfig.ControlPackage = cfg.ControlPackage
-	engineConfig.ShizukuPrimaryOnly = cfg.Backend == backendShizuku
+	engineConfig.ShizukuBackend = cfg.Backend == backendShizuku
+	engineConfig.ShizukuVirtualDisplay = cfg.Backend == backendShizuku
 	if err := engineConfig.Settle.Validate(); err != nil {
 		fmt.Fprintf(os.Stderr, "device-service: settle policy rejected: %v\n", err)
 		return 2

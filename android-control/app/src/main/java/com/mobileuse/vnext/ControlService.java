@@ -109,6 +109,8 @@ public final class ControlService extends Service {
     private String serviceInstanceId;
     private String stopError;
     private String displayError;
+    // 显式丢屏事实：保留到携带它的同步请求成功后清除。
+    private ServiceClient.DisplayLost pendingDisplayLost;
     private boolean connected;
     private long lastSyncElapsedMs = -1;
     private long lastRevision = -1;
@@ -176,11 +178,20 @@ public final class ControlService extends Service {
         // 渲染器在本服务实例内唯一：虚拟屏消费底座与两个预览出口共用同一条 GL 线程。
         renderer = new VirtualDisplayRenderer();
         application.setRenderer(renderer);
-        displays = new VirtualDisplayHost(this, main, application.instanceId, error -> {
-            if (destroyed) return;
-            displayError = error;
-            publishState();
-        }, renderer);
+        displays = new VirtualDisplayHost(this, main, application.instanceId,
+                new VirtualDisplayHost.Listener() {
+                    @Override public void onDisplayChanged(String error) {
+                        if (destroyed) return;
+                        displayError = error;
+                        publishState();
+                    }
+
+                    @Override public void onDisplayLost(int displayId, String generation) {
+                        if (destroyed) return;
+                        pendingDisplayLost = new ServiceClient.DisplayLost(generation, displayId, generation);
+                        publishState();
+                    }
+                }, renderer);
         overlay = new StatusOverlay(this, () -> requestStop(ServiceClient.STOP_REASON_USER),
                 this::togglePreview);
         previewOverlay = new VirtualDisplayPreviewOverlay(this, renderer,
@@ -303,6 +314,7 @@ public final class ControlService extends Service {
         ServiceClient.SyncRequest request = new ServiceClient.SyncRequest(selectedMode, modeGeneration,
                 !stopPending, foreground && visible, visible, foreground,
                 powerInteractive, keyguardLocked, primaryDisplay(), displays.descriptor(),
+                pendingDisplayLost,
                 new ArrayList<>(pendingResults.values()), messageAcksForRequest(),
                 stopPending ? stopSeq : null, pendingStopReason);
         syncWorker.execute(() -> {
@@ -336,6 +348,9 @@ public final class ControlService extends Service {
         // 响应内新执行的命令还未上报；只能确认发出请求时已带上的那一批结果。
         for (ServiceClient.CommandResult sent : request.results) {
             pendingResults.remove(sent.id, sent);
+        }
+        if (request.displayLost != null && request.displayLost == pendingDisplayLost) {
+            pendingDisplayLost = null;
         }
         if (response.stop != null && stopPending && response.stop.seq == stopSeq
                 && ServiceClient.isStopState(response.stop.state)) {
@@ -618,9 +633,14 @@ public final class ControlService extends Service {
                     throw new IllegalStateException("stop_channel_unavailable");
                 }
                 long epoch = commandEpoch;
+                DisplayHelperProvider provider = displayHelperProvider();
+                IBinder prepared = provider == null ? null : provider.takePreparedDisplay(command.id);
+                Runnable releaseBinding = prepared == null ? null
+                        : () -> provider.releaseDisplay(command.id);
                 displays.create(command.id, command.width, command.height, command.densityDpi,
                         () -> !destroyed && !stopPending && commandEpoch == epoch,
-                        result -> finishDisplayCommand(command, epoch, true, result));
+                        (result, dispatched) -> finishDisplayCommand(command, epoch, true, result, dispatched),
+                        prepared, releaseBinding);
                 return;
             }
             if (!freshControlView(SystemClock.elapsedRealtime())) {
@@ -637,8 +657,12 @@ public final class ControlService extends Service {
                     throw new IllegalStateException("cancel_create_foreign_instance");
                 }
                 long epoch = commandEpoch;
+                DisplayHelperProvider provider = displayHelperProvider();
+                if (provider != null) {
+                    provider.discardPreparedDisplay(command.targetCreateCommandId);
+                }
                 displays.cancelCreate(command.targetCreateCommandId,
-                        result -> finishDisplayCommand(command, epoch, false, result));
+                        result -> finishDisplayCommand(command, epoch, false, result, null));
                 return;
             }
             // close_display 只回收命令精确指向的、本实例持有的那个屏幕。缺少目标时拒绝执行，
@@ -650,7 +674,7 @@ public final class ControlService extends Service {
             if (application.instanceId.equals(command.targetAppInstanceId)) {
                 long epoch = commandEpoch;
                 displays.releaseTarget(command.targetDisplayId, command.targetGeneration,
-                        result -> finishDisplayCommand(command, epoch, false, result));
+                        result -> finishDisplayCommand(command, epoch, false, result, null));
                 return;
             }
             // 更早 App 实例的资源归属已随其实例失效；不得触碰本实例的屏幕，
@@ -662,7 +686,8 @@ public final class ControlService extends Service {
             error = failure.getMessage() == null ? "display_command_failed" : failure.getMessage();
             displayError = displayErrorText(error);
         }
-        pendingResults.put(command.id, new ServiceClient.CommandResult(command.id, error == null, error));
+        pendingResults.put(command.id, new ServiceClient.CommandResult(command.id, error == null, error,
+                command.createsDisplay() ? Boolean.FALSE : null));
         DiagnosticLog.event(DiagnosticLog.Event.COMMAND_END, command.id,
                 error == null ? null : "display_command_failed");
     }
@@ -709,21 +734,37 @@ public final class ControlService extends Service {
 
     /** 异步完成只对原命令代次权威；迟到结果不能恢复运行态、发布成功或操作更新的屏幕。 */
     private void finishDisplayCommand(ServiceClient.Command command, long epoch,
-            boolean created, String error) {
+            boolean created, String error, Boolean dispatched) {
         if (destroyed || epoch != commandEpoch || stopPending) {
             DiagnosticLog.event(DiagnosticLog.Event.COMMAND_END, command.id, "display_command_cancelled");
             // 仍按原命令回执失败：本地处理已取消，不能留给服务一个永远不回执的命令。
             if (!destroyed) {
                 pendingResults.put(command.id, new ServiceClient.CommandResult(
-                        command.id, false, "display_command_cancelled"));
+                        command.id, false, "display_command_cancelled", dispatched));
             }
             return;
         }
         displayError = error == null ? null : displayErrorText(error);
-        pendingResults.put(command.id, new ServiceClient.CommandResult(command.id, error == null, error));
+        pendingResults.put(command.id, new ServiceClient.CommandResult(command.id, error == null, error,
+                created ? dispatched : null));
         DiagnosticLog.event(DiagnosticLog.Event.COMMAND_END, command.id,
                 error == null ? null : "display_command_failed");
         publishState();
+    }
+
+    private DisplayHelperProvider displayHelperProvider() {
+        return application == null ? null : application.displayHelperProvider();
+    }
+
+    private boolean acceptsDisplayInput(int displayId) {
+        VirtualDisplayHost host = displays;
+        return host != null && host.acceptsDisplayInput(displayId);
+    }
+
+    /** 请求层门禁：携带显示代次的命令/截图必须匹配当前活动尝试的 App 实例与创建 UUID。 */
+    private boolean acceptsDisplayRequest(String appInstance, String createCommand) {
+        VirtualDisplayHost host = displays;
+        return host != null && host.acceptsDisplayRequest(appInstance, createCommand);
     }
 
     /** 权限、全局开关及本频道都必须可见，FGS 单独运行不代表用户能从通知停止。 */
@@ -936,6 +977,19 @@ public final class ControlService extends Service {
         try {
             Class<?> development = Class.forName("com.mobileuse.vnext.ShizukuDevelopment");
             development.getMethod("start", Context.class).invoke(null, this);
+            // 定向输入的 App 侧授权：请求层核对 App 实例与创建命令 UUID，
+            // 执行层再核对当前 Shizuku 虚拟尝试的正显示 ID。
+            development.getMethod("setDisplayInputGuard", DisplayInputGuard.class)
+                    .invoke(null, new DisplayInputGuard() {
+                        @Override public boolean acceptsDisplayInput(int displayId) {
+                            return ControlService.this.acceptsDisplayInput(displayId);
+                        }
+
+                        @Override public boolean acceptsDisplayRequest(
+                                String appInstance, String createCommand) {
+                            return ControlService.this.acceptsDisplayRequest(appInstance, createCommand);
+                        }
+                    });
         } catch (ReflectiveOperationException | LinkageError ignored) {
             // 标准 APK：没有开发组件。
         }

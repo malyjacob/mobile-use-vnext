@@ -69,27 +69,26 @@ func (e *Engine) App(ctx context.Context, agent, p string, req *protocol.AppRequ
 	switch req.Kind {
 	case protocol.AppKindFind, protocol.AppKindList:
 		e.setOperationReference(op, referenceKind(req.Reference))
-		if e.cfg.ShizukuPrimaryOnly {
+		if e.cfg.ShizukuBackend {
 			return e.finishAppQueryError(op, "admission", appKindOnly(req.Kind), shizukuAppUnavailable()), nil
 		}
 		return e.appQuery(ctx, op, req)
 	case protocol.AppKindOpen:
 		e.setOperationReference(op, protocol.RecoveryReferenceO)
-		if e.cfg.ShizukuPrimaryOnly {
+		if e.cfg.ShizukuBackend {
 			return e.finishAppError(op, "admission", appKindOnly(req.Kind), shizukuAppUnavailable())
 		}
 		return e.appOpen(ctx, op, req)
+	}
+	e.setOperationReference(op, protocol.RecoveryReferenceO)
+	switch req.Kind {
 	case protocol.AppKindClaim:
-		e.setOperationReference(op, protocol.RecoveryReferenceO)
 		return e.appClaim(ctx, op, req)
 	case protocol.AppKindHandoff:
-		e.setOperationReference(op, protocol.RecoveryReferenceO)
 		return e.appHandoff(ctx, op, req)
 	case protocol.AppKindClose:
-		e.setOperationReference(op, protocol.RecoveryReferenceO)
 		return e.appClose(ctx, op, req)
 	case protocol.AppKindKill:
-		e.setOperationReference(op, protocol.RecoveryReferenceO)
 		return e.appKill(ctx, op, req)
 	}
 	return nil, protocol.Invalid("不支持的 app kind").WithDetail("allowed_kinds", protocol.AppKinds)
@@ -142,9 +141,9 @@ func (e *Engine) appStaticCheckLocked(agent, observationID string, now time.Time
 	return obs, session, nil
 }
 
-// appModeGuardLocked rejects a virtual-only kind on the primary display before
-// any observation is claimed. find/list/open are shared; the four window/
-// process kinds are virtual only.
+// appModeGuardLocked checks the display mode and backend before any
+// observation is claimed. The four window and process kinds require an ADB
+// virtual session.
 func (e *Engine) appModeGuardLocked(session *sessionState, kind string) *protocol.APIError {
 	switch kind {
 	case protocol.AppKindFind, protocol.AppKindList, protocol.AppKindOpen:
@@ -153,6 +152,9 @@ func (e *Engine) appModeGuardLocked(session *sessionState, kind string) *protoco
 	if session == nil || session.Mode != "virtual" {
 		return protocol.NewError(409, protocol.CodeWindowActionPrimary,
 			"主屏模式不支持该应用生命周期操作")
+	}
+	if e.cfg.ShizukuBackend && session.State != SessionEnded {
+		return shizukuAppUnavailable()
 	}
 	return nil
 }
@@ -484,7 +486,7 @@ func (e *Engine) acquireAppQueryWork(op *operationState, parent context.Context)
 		}
 	}
 	timeout := e.cfg.WorkTimeout + 10*time.Second
-	ctx, cancel := context.WithTimeout(e.bindDeviceGenerationLocked(parent), timeout)
+	ctx, cancel := context.WithTimeout(e.bindWorkDeviceLocked(parent, e.session), timeout)
 	if e.maintenanceCancel != nil {
 		e.maintenanceCancel()
 	}

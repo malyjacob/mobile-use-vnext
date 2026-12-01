@@ -198,7 +198,7 @@ func TestExecutorRoutesEveryShortCommand(t *testing.T) {
 
 	t.Run("display probe", func(t *testing.T) {
 		d, recording := newRecording()
-		if _, err := d.ProbeDisplay(t.Context(), 0); err != nil {
+		if _, err := d.ProbeDisplay(t.Context(), device.DisplayTarget{}); err != nil {
 			t.Fatalf("ProbeDisplay: %v", err)
 		}
 		if got := recording.count("shell", "dumpsys display"); got != 1 {

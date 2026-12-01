@@ -36,7 +36,8 @@
   "keyguard_locked": false,
   "primary_display": {"display_id":0,"width":1080,"height":2400,"density_dpi":420,"rotation":0,"generation":"8f0b2e2e-1a2b-4c3d-8e9f-0a1b2c3d4e5f","ime_hide":false},
   "display": null,
-  "command_results": [{"command_id":"3b1...","ok":true,"error_code":null}],
+  "command_results": [{"command_id":"3b1...","ok":true,"error_code":null,"dispatched":false}],
+  "display_lost": {"create_command_id":"3b1...","display_id":12,"generation":"3b1..."},
   "message_acks": ["M12"]
 }
 ```
@@ -57,7 +58,9 @@
 | power_interactive / keyguard_locked | 否 | `true`/`false`；未知为 `null` 或省略 |
 | primary_display | virtual 模式应有 | 主屏实际逻辑尺寸；出现时校验形状（无效返回 `422 invalid_request`）；`display_id` 必须为 0；virtual 模式缺失不单独阻断准入；可选 `ime_hide`（布尔） |
 | display | 有自有虚拟屏时 | 本次 App 实际持有的虚拟屏；可选 `ime_hide`（布尔） |
-| command_results | 否 | 对上一拍命令的回执；省略/null 按 `[]` 处理 |
+| command_results | 否 | 对上一拍命令的回执，元素 `{command_id, ok, error_code, dispatched?}`；省略/null 按 `[]` 处理 |
+| command_results[].dispatched | 否 | 仅 `create_display` 回执可有：App 能否证明未跨过 CREATE 派发边界；`false` 表示确定未派发，`true` 或省略按不确定处理 |
+| display_lost | 否 | 已就绪后该次尝试显示丢失的私有事实，`{create_command_id, display_id, generation}`；App 保留至对应同步成功 |
 | stop_pending | 否 | 未被服务受理的本地停止意图 |
 | message_acks | 否 | App 已保存的消息 ID，至多 32 个；省略/null 按 `[]` 处理；未知或已释放的 ID 忽略 |
 
@@ -70,6 +73,14 @@
 物理存在；`display` 只表示当前 attempt，且只在系统仍报告该显示时出现。退休 attempt 不回退为
 `display`；`display=null` 也不表示设备上已没有旧残留。`mode_ready` 只表达当前模式与当前控制
 能力，不因 retired history 或本地 `cleanupPending()` 变假。
+
+`display_lost` 是仅经 App→Go 私有控制同步传递的丢屏事实，不属于 `/api/*` 公开字段：App 在
+该次尝试已就绪后检测到其显示丢失（DisplayManager 移除、助手 Binder 死亡等）时上报，复用既有
+`app_instance_id`，`create_command_id`、`display_id`、`generation` 标识该次尝试的身份。App
+保留该事实并在对应同步成功后停止上报。服务在短锁内按 App 实例、创建命令与代次匹配：命中
+`starting` 会话时否决激活并终结启动，命中 `active` 会话时立即撤销并启动收尾，均不等下一次
+工具调用；旧代次、旧 App 实例或不匹配的事件只记诊断。同一拍既有 STOP 又有丢屏时，保留 STOP
+的终态与原因，丢屏只作为资源结算证据。`/v1/control/sync` 的严格 JSON 规则不变。
 
 响应：
 
@@ -140,18 +151,27 @@ App 必须拒绝无法解析、未知 kind、缺字段或 `contract_version` 不
 ```
 
 - `create_display` 的 `id` 同时是该 attempt 的 display generation；Java attempt、engine
-  session、账本与关闭目标使用同一个值。服务在命令就绪前通过 ADB 启动该 attempt 的 root
-  helper；CREATE/VERIFY 使用带 token 的异步请求/回调，App 主线程只校验当前或退休 attempt，
-  不因 Binder 永久不返回而把新 attempt 排在同一阻塞队列后面。
-- App 收到 `create_display` 后由 attempt helper 创建虚拟屏，先确认 IME HIDE，再在下一次同步
-  中报告当前 `display`。retiring 非空不拒绝新 create；同一 create command 不得重复创建。
+  session、账本与关闭目标使用同一个值。root 后端在命令就绪前通过 ADB 启动该 attempt 的 root
+  helper；Shizuku 后端先经私有 `prepare_display` 为该 attempt 独立绑定显示 UserService，绑定
+  成功后才投递 `create_display`。CREATE/VERIFY 使用带 token 的异步请求/回调，App 主线程只校验
+  当前或退休 attempt，不因 Binder 永久不返回而把新 attempt 排在同一阻塞队列后面。
+- App 收到 `create_display` 后由 attempt helper 创建虚拟屏：root 后端先确认 IME HIDE；Shizuku
+  后端优先设置隐藏策略，明确拒绝时采用系统默认、读回不完整时记为未知，降级不影响创建成功。
+  创建结果在下一次同步中报告为当前 `display`。retiring 非空不拒绝新 create；同一 create
+  command 不得重复创建。
+- 创建回执按派发三态判定启动结果：`command_results` 的可选 `dispatched=false` 表示 App 能
+  证明未跨过 CREATE 派发边界，服务映射启动结果为 `not_executed`；`dispatched=true` 或省略按
+  `uncertain` 处理并保留原会话收尾。派发前的失败（如准备失败）报 `not_executed`。
 - `close_display` 只释放属于 `target_app_instance_id` + `target_display_id` +
   `target_generation` 的精确资源，可命中当前或退休 attempt；不关闭用户主屏 task。
 - `cancel_create` 只按 `target_app_instance_id` + `target_create_command_id` 封闭该次创建
   尝试的本地派发与后续发布；成功只表示 App 本地处理结果，不证明已经跨派发边界的 CREATE
   被撤回。其它命令不得携带 `target_create_command_id`。
-- 回执 `{command_id, ok, error_code}` 只确认 App 本地处理结果，不证明物理资源已释放；
+- 回执 `{command_id, ok, error_code, dispatched?}` 只确认 App 本地处理结果，不证明物理资源已释放；
   服务仍核验 `dumpsys display`/SurfaceFlinger 与 App 在同步中报告的 `display` 事实。
+- 显示与任务/recents 分开结算：显示需在同一传输代次下取得两次明确缺席，并具备原 CREATE 已终结
+  的证据（匹配的创建回执、匹配的 `display_lost` 事实或原会话已知正显示 ID）；缺少枚举/回收能力时
+  任务与 recents 如实为 `unconfirmed`，不阻塞显示结算。
 - App 不执行任意 shell、intent、键值或坐标；命令集合固定为上述三种。
 
 ## 4. 独立 STOP
@@ -244,5 +264,8 @@ App 只能从 `control` 与本机事实构造界面，不显示 Agent step，也
 - 服务重启后的旧 session 转退休记录；版本 3/4/5 中已发出预算且仍为 `pending` 的旧补偿先持久化为 `unconfirmed`。
   retired/旧 cleanup 不作为 App 的模式准备或新 create 门禁，当前 descriptor 与当前能力就绪
   后可建立新 attempt。
+- 会话因 `display_lost` 终结：`starting` 尚未激活的尝试被否决并终结启动，`active` 会话立即撤销
+  并启动独立收尾，不等待下一次工具调用；旧代次、旧 App 实例或不匹配的丢屏事件只记诊断、不改变
+  当前会话。丢屏与 STOP 同拍时保留 STOP 终态。终结后按当前 App/设备/能力与新的 P 重新建立会话。
 - 服务重启后未确认的 Agent 消息按原 ID 继续投递；App 的消息与本地已读属于 App 私有数据，
   不因服务实例变化或 App 重建被清空，也不会恢复任何旧命令或主屏授权。

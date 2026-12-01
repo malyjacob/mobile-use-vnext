@@ -1,7 +1,7 @@
 # 运行手册
 
 §1–§12 面向已有 root 与 Debian 13 chroot 的 ADB 部署环境。路径与端口来自
-`scripts/deploy.ps1`、`scripts/service.sh` 与服务私有配置的默认值。Shizuku 主屏开发运行见 §13。
+`scripts/deploy.ps1`、`scripts/service.sh` 与服务私有配置的默认值。Shizuku 开发运行（含虚拟屏）见 §13。
 本页覆盖环境、部署、启动停止、健康检查与故障处置。架构与契约分别见
 [架构](architecture.md)、[接口契约](interface.md)；Agent 宿主接入见
 [Agent 接入指南](integration.md)；日常运维与容量/凭据见[手机侧运维](phone-operations.md)。
@@ -147,8 +147,8 @@ adb -s 127.0.0.1:5555 shell su -c 'chroot /data/local/chroots/debian13 /bin/sh -
   `http://127.0.0.1:18880/health`；失败退出 1。
 - `stop`：先 `SIGTERM`，最多 10 秒，再 `SIGKILL`；被强杀时退出 1。
 - 显示助手由服务以 `nohup setsid` 脱离后启动，服务崩溃时它和已创建的虚拟屏可以继续存活；
-  恢复流程会通过配对 App 精确 `close_display`。不要手工再起第二个 helper，也不要靠杀
-  `app_process` 绕过恢复门禁。
+  恢复流程会通过配对 App 精确 `close_display`，显式释放先于助手退出。Shizuku 虚拟屏的显示 UserService
+  按次独立绑定、随该次尝试释放。不要手工再起第二个 helper，也不要靠杀 `app_process` 绕过恢复门禁。
 - `status`：进程匹配且健康才退出 0。
 - 进程退出码：`2` 配置被拒、`3` 进程锁被占用、`4` 账本目录不可用、`5` ADB/Android 配置
   被拒。端口监听失败、设备未就绪等会在日志里留下事件。
@@ -269,6 +269,9 @@ adb -s 127.0.0.1:5555 shell su -c 'tail -n 100 /data/data/com.mobileuse.vnext/fi
 | --- | --- | --- |
 | 刚装完 App 没有心跳，`can_start=false`（`control_sync_pending`/`control_unavailable`） | MIUI 在新包首次组件启动前挂起（suspended），或系统“屏幕用时限制”拦截 Activity（`MST_LimitActivity`） | 关闭系统的屏幕用时限制；`su -c 'pm unsuspend --user 0 com.mobileuse.vnext'`，再 `su -c 'am start-foreground-service -n com.mobileuse.vnext/.ControlService -a com.mobileuse.vnext.START'`；`deploy.ps1` 已自动重试 |
 | `start` 报显示不可用/创建未确认 | App 未运行、通知/停止通道不可用、模式未就绪、虚拟屏 helper 未起来 | 先看 `status.blocking_code`；确认 App 通知与悬浮窗授权、`stop_ready`、`mode_ready`；再看日志 `android.display_helper.*` |
+| Shizuku 虚拟屏准备失败，`start` 为 `not_executed` | `prepare_display` 未成功绑定专用显示 UserService，或回执执行 UID 不是 2000，CREATE 未投递 | 重新确认 Shizuku 授权与绑定，等待 `can_start=true` 用新 P 重试；`not_executed` 表示未跨过 CREATE 派发边界，不要当成已创建 |
+| 活动会话被终结，原因为 `display_lost` | App 在已就绪后检测到该次尝试显示丢失（DisplayManager 移除、助手 Binder 死亡），经控制同步上报 `display_lost` | 属预期即时撤权；按当前 App/设备/能力用新 P 重新建立会话，旧 cleanup 按显示独立缺席判据结算；旧代次/旧实例事件只记诊断 |
+| Shizuku 上 `app`/`shell` 返回 `501 unsupported_feature` | 该后端不提供应用生命周期操作（或虚拟会话的窗口类操作）与受管 shell | 改用主屏会话或不依赖这些能力；`find/list/open`、虚拟会话的 `claim/handoff/close/kill` 与 `shell` 均在认领 O 前拒绝，O 保持 ready，不用重放同一操作 |
 | `dumpsys SurfaceFlinger` 的层 id 解析失败或溢出 | 虚拟屏 SFID 可能超出 `int64` 范围 | 服务按 `uint64` 解析并原样传给 `screencap -d`；不要改成 `int64`/`int`，不要回退到 display 0。只读核对用 `dumpsys SurfaceFlinger --display-id` |
 | u2 启动失败或采集报 `hierarchy_unavailable` | 旧 `app_process` 仍在跑旧 JAR、JAR 哈希不符、端口未就绪 | 重启服务触发 `EnsureU2`（校验本地哈希 → 停旧 server → 比对/推送远端 → `/ping`）；JAR 替换后必须重启，进程不会热加载。服务只 `pkill` 固定模式 `^app_process / com.wetest.uia2.Main$`，不影响其他进程 |
 | 虚拟屏没有子节点，疑似采集失败 | 空虚拟屏是合法画面 | 公开树只有合成根、无 `children`，是正常空树；不要把它当失败，也不要伪造子节点。空树仍可 `observe`/`end` |
@@ -515,7 +518,7 @@ adb -s 127.0.0.1:5555 shell su -c 'ls -l /data/data/com.mobileuse.vnext/files/me
    不阻止 `can_start=true`。
 5. 若当前 `can_start=false`，按 `blocking_code` 修当前能力；不以重启、删账本或清 App 数据绕过。
 
-## 13. Shizuku 主屏开发运行
+## 13. Shizuku 开发运行
 
 Android 16 ARM64 手机上先启动 Shizuku。主机使用控制 App 的签名构建入口：
 
@@ -524,6 +527,9 @@ pwsh -File android-control/build.ps1 -ShizukuDevelopment
 ```
 
 `android-control/build/control-shizuku.apk` 同包同签名，包含 ARM64 设备服务与固定 u2 JAR。
+同一 Shizuku 开发构建同时允许 `primary` 与 `virtual` 会话。开发 APK 与内嵌 Go 设备服务必须来自
+同一源码提交（配套只支持同一次构建），包名与控制证书不变、`versionCode` 不变；显示助手与按次绑定的
+显示 UserService 是开发构件，不是正式发布产物。
 对已确认的目标设备用 `adb -s <serial> install -r` 覆盖安装，保留 App 私有数据。
 通过 `run-as com.mobileuse.vnext` 将 UTF-8 JSON 写入 App 的 `files/` 目录，文件权限用 `0600`。
 
@@ -532,10 +538,28 @@ pwsh -File android-control/build.ps1 -ShizukuDevelopment
 | `shizuku-development.json` | `port` 为 1–65535 的空闲回环端口。`agent_token` 用于工具 HTTP 认证。`bridge_token` 为独立的 64 位小写十六进制令牌。可选 `timeout_seconds` 为 1–15 的整数，缺省为 8。 |
 | `connection.json` | `base_url` 为同端口的 `http://127.0.0.1:<port>`，`token` 用于 App 控制认证。 |
 
-三种令牌必须两两不同。写入配置后打开控制 App，授予项目 Shizuku 权限和通知权限，再确认主屏共享。
-App 在 `files/shizuku-runtime/` 生成私有服务配置、账本和桥接套接字。工具使用设备端配置的回环端口，
-主机可用 `adb forward` 转发。以认证的 `POST /api/status {}` 检查准入，用 `POST /api/start {}`
-建立会话。停止操作沿用控制 App 中的 STOP 入口。设备通道因失联结束会话时，先恢复项目 Shizuku
-授权或绑定，等待 `can_start=true`，再用新的 P 建立主屏会话。
+三种令牌必须两两不同。写入配置后打开控制 App，授予项目 Shizuku 权限和通知权限，再确认目标模式
+（主屏共享或虚拟屏）。App 在 `files/shizuku-runtime/` 生成私有服务配置、账本和桥接套接字。工具使用
+设备端配置的回环端口，主机可用 `adb forward` 转发。以认证的 `POST /api/status {}` 检查准入，用
+`POST /api/start {}` 建立会话。
 
-开发 APK 支持主屏观察、截图和输入。能力门禁与失联结果见[接口契约](interface.md)。
+虚拟屏启动时观察以下受控事件与结果：
+
+- 两阶段准备：Go 经桥接发送私有 `prepare_display`（携 App 实例 UUID 与创建命令 UUID，要求回执
+  UID 2000），App 为该次尝试独立绑定专用显示 UserService 后才投递 `create_display`；成功回执带
+  显示 `MobileUseAgent-<创建命令 UUID>`。
+- 准备失败：`create_display` 未派发，`start` 结果为 `not_executed`；只按 `dispatched=false` 或派发
+  前失败判定，不要把准备失败当作已创建。
+- 丢屏：App 在已就绪后检测到该次尝试显示丢失时，经 `POST /v1/control/sync` 上报 `display_lost`
+  （`create_command_id`、`display_id`、`generation`）；引擎在短锁内否决 `starting` 激活或撤销
+  `active` 会话并收尾，诊断记录 `display_lost`。旧代次、旧 App 实例或不匹配事件只记诊断。
+- IME：Shizuku 路径优先隐藏并读回；明确拒绝时采用系统默认，读回不完整时记为未知。降级或未确认只
+  写入白名单诊断日志与 App 本地诊断摘要，不是创建成功的条件。
+- 定向输入：`input -d <正 ID>` 为私有桥接命令，须与当前活动尝试（已 ready、Shizuku 尝试、助手存活、
+  App 实例与创建命令一致）完全匹配，仅接受 `-d 0..9999`；`-d 0` 保持主屏原行为，正 ID 不降级为
+  主屏，STOP、丢屏、解绑或连接代次变化后立即失效。
+
+停止操作沿用控制 App 中的 STOP 入口。设备通道因失联结束会话时，先恢复项目 Shizuku 授权或绑定，
+等待 `can_start=true`，再用新的 P 建立会话。
+
+开发构建的观察、截图、输入、预览与能力门禁见[接口契约](interface.md)与[控制端协议](control-protocol.md)。

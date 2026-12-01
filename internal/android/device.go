@@ -710,63 +710,97 @@ func (d *Device) screenshotTimeout() time.Duration {
 	return d.timeout
 }
 
-// ProbeDisplay resolves whether the logical display still exists and its
-// SurfaceFlinger layer id. It never falls back to display 0.
-func (d *Device) ProbeDisplay(ctx context.Context, displayID int) (device.DisplayState, error) {
+// ProbeDisplay resolves the original display and its SurfaceFlinger layer.
+func (d *Device) ProbeDisplay(ctx context.Context, target device.DisplayTarget) (device.DisplayState, error) {
 	if d == nil {
 		return device.DisplayState{}, errNilDevice
 	}
-	if displayID < 0 {
-		return device.DisplayState{}, newErr(CodeInvalidArgs, "invalid display id", nil)
+	if target.Primary() {
+		return d.probePrimaryDisplay(ctx)
 	}
+	if !target.Virtual() || target.ID < 0 {
+		return device.DisplayState{}, newErr(CodeInvalidArgs, "invalid display target", nil)
+	}
+	expected := "MobileUseAgent"
+	if d.backend == backendShizuku {
+		if !uuidPattern.MatchString(target.Generation) {
+			return device.DisplayState{}, newErr(CodeInvalidArgs, "display generation must be a UUID", nil)
+		}
+		expected += "-" + target.Generation
+	}
+	var logicalName string
+	if target.ID > 0 {
+		present, name, err := d.probeLogicalDisplay(ctx, target.ID)
+		if err != nil || !present {
+			return device.DisplayState{}, err
+		}
+		logicalName = name
+	}
+	listing, err := d.shellChecked(ctx, "dumpsys SurfaceFlinger --display-id")
+	if err != nil {
+		return device.DisplayState{}, newErr(CodeDisplayUnknown, "the display surface listing is unreadable", nil)
+	}
+	records, readable := parseDisplayRecords(string(listing.Stdout))
+	if !readable {
+		return device.DisplayState{}, newErr(CodeDisplayUnknown, "the display surface listing is unreadable", nil)
+	}
+	var matches []uint64
+	for _, record := range records {
+		if record.name == expected {
+			matches = append(matches, record.sfid)
+		}
+	}
+	switch len(matches) {
+	case 0:
+		if target.ID == 0 {
+			return device.DisplayState{}, nil
+		}
+	case 1:
+		if logicalName == "" || logicalName == expected {
+			return device.DisplayState{Exists: true, SFID: matches[0]}, nil
+		}
+		return device.DisplayState{}, newErr(CodeDisplayUnknown, "the display identifiers disagree", nil)
+	default:
+		return device.DisplayState{}, newErr(CodeDisplayUnknown, "more than one managed display surface is present", nil)
+	}
+	// The listings may change independently. Re-read DisplayManager before
+	// deciding whether the logical ID is absent, reused, or still registering.
+	present, name, err := d.probeLogicalDisplay(ctx, target.ID)
+	if err != nil || !present {
+		return device.DisplayState{}, err
+	}
+	if name != "" && name != expected {
+		return device.DisplayState{}, nil
+	}
+	return device.DisplayState{}, newErr(CodeDisplayUnknown, "the managed display surface is not listed yet", nil)
+}
+
+func (d *Device) probePrimaryDisplay(ctx context.Context) (device.DisplayState, error) {
 	listing, err := d.shellChecked(ctx, "dumpsys SurfaceFlinger --display-id")
 	if err != nil {
 		return device.DisplayState{}, err
 	}
-	sfids := parseDisplayIDs(string(listing.Stdout))
-	var state device.DisplayState
-	if displayID == 0 {
-		sfid, ok := sfids.primaryID()
-		if !ok {
-			return device.DisplayState{}, nil
-		}
-		logical, err := d.shellChecked(ctx, "dumpsys display")
-		if err != nil {
-			return device.DisplayState{}, err
-		}
-		if _, ok := parsePrimaryDisplayInfo(string(logical.Stdout)); !ok {
-			return device.DisplayState{}, nil
-		}
-		state.Exists = true
-		state.SFID = sfid
-		return state, nil
+	sfid, ok := parseDisplayIDs(string(listing.Stdout)).primaryID()
+	if !ok {
+		return device.DisplayState{}, nil
 	}
 	logical, err := d.shellChecked(ctx, "dumpsys display")
 	if err != nil {
 		return device.DisplayState{}, err
 	}
+	if _, ok := parsePrimaryDisplayInfo(string(logical.Stdout)); !ok {
+		return device.DisplayState{}, nil
+	}
+	return device.DisplayState{Exists: true, SFID: sfid}, nil
+}
+
+func (d *Device) probeLogicalDisplay(ctx context.Context, displayID int) (bool, string, error) {
+	logical, err := d.shellChecked(ctx, "dumpsys display")
+	if err != nil || !displayIDMentioned(string(logical.Stdout)) {
+		return false, "", newErr(CodeDisplayUnknown, "the logical display listing is unreadable", nil)
+	}
 	text := string(logical.Stdout)
-	if !displayIDPresent(text, displayID) {
-		if !displayIDMentioned(text) {
-			return device.DisplayState{}, newErr(CodeDisplayUnknown,
-				"the display state is unreadable", nil)
-		}
-		// The logical display is definitively not in the display list. A
-		// SurfaceFlinger layer may still belong to another managed display.
-		return device.DisplayState{Exists: false}, nil
-	}
-	sfid, ok := sfids.virtualID()
-	if !ok {
-		if len(sfids.virtual) > 1 {
-			return device.DisplayState{}, newErr(CodeDisplayUnknown,
-				"more than one managed display surface is present", nil)
-		}
-		return device.DisplayState{}, newErr(CodeDisplayUnknown,
-			"the managed display surface is not listed yet", nil)
-	}
-	state.Exists = true
-	state.SFID = sfid
-	return state, nil
+	return displayIDPresent(text, displayID), logicalDisplayName(text, displayID), nil
 }
 
 // displayIDs holds the SurfaceFlinger ids grouped by display kind.
@@ -788,15 +822,31 @@ func single(values []uint64) (uint64, bool) {
 	return values[0], true
 }
 
-// parseDisplayIDs reads `dumpsys SurfaceFlinger --display-id`. The primary is
-// the HWC display 0 entry; a virtual display is either the HWC entry flagged as
-// a virtual display or a "Virtual display" layer reporting MobileUseAgent.
+// parseDisplayIDs groups the primary and legacy managed surfaces.
 func parseDisplayIDs(output string) displayIDs {
-	var (
-		ids      displayIDs
-		primary  []uint64
-		virtuals []uint64
-	)
+	var ids displayIDs
+	records, _ := parseDisplayRecords(output)
+	for _, record := range records {
+		if record.primary {
+			ids.primary = append(ids.primary, record.sfid)
+		} else if record.name == "MobileUseAgent" {
+			ids.virtual = append(ids.virtual, record.sfid)
+		}
+	}
+	return ids
+}
+
+type displayRecord struct {
+	sfid    uint64
+	primary bool
+	name    string
+}
+
+// parseDisplayRecords reads `dumpsys SurfaceFlinger --display-id` and reports
+// whether the listing has enough structure to certify a missing name.
+func parseDisplayRecords(output string) ([]displayRecord, bool) {
+	var records []displayRecord
+	complete := true
 	for _, line := range strings.Split(output, "\n") {
 		line = strings.TrimSpace(line)
 		if !strings.HasPrefix(line, "Display ") {
@@ -804,23 +854,26 @@ func parseDisplayIDs(output string) displayIDs {
 		}
 		fields := strings.Fields(line)
 		if len(fields) < 3 {
+			complete = false
 			continue
 		}
-		id, err := strconv.ParseUint(fields[1], 10, 64)
+		sfid, err := strconv.ParseUint(fields[1], 10, 64)
 		if err != nil {
+			complete = false
 			continue
 		}
-		rest := strings.TrimSpace(strings.TrimPrefix(line, "Display "+fields[1]))
-		switch {
-		case strings.HasPrefix(rest, "(HWC display 0)"):
-			primary = append(primary, id)
-		case strings.Contains(rest, "displayName=\"MobileUseAgent\""):
-			virtuals = append(virtuals, id)
+		descriptor := strings.TrimSpace(strings.TrimPrefix(line, "Display "+fields[1]))
+		record := displayRecord{sfid: sfid, primary: strings.HasPrefix(descriptor, "(HWC display 0)")}
+		if _, value, found := strings.Cut(descriptor, `displayName="`); found {
+			var closed bool
+			record.name, _, closed = strings.Cut(value, `"`)
+			complete = complete && closed
+		} else if strings.HasPrefix(descriptor, "(Virtual display)") {
+			complete = false
 		}
+		records = append(records, record)
 	}
-	ids.primary = primary
-	ids.virtual = virtuals
-	return ids
+	return records, complete && len(records) > 0
 }
 
 // primaryDisplayInfo is the effective logical display info of display 0.
@@ -888,10 +941,33 @@ func parseDisplayInfoFields(text string) (width, height, rotation int, awake boo
 	return width, height, rotation, awake
 }
 
+// logicalDisplayName reads the name of the same logical ID from a complete
+// DisplayInfo record. Conflicting names leave its identity unknown.
+func logicalDisplayName(output string, displayID int) string {
+	id := fmt.Sprintf("displayId %d,", displayID)
+	var name string
+	for _, line := range strings.Split(output, "\n") {
+		_, info, ok := strings.Cut(line, `DisplayInfo{"`)
+		if !ok {
+			continue
+		}
+		candidate, fields, ok := strings.Cut(info, `",`)
+		if !ok || candidate == "" || !strings.HasSuffix(strings.TrimSpace(fields), "}") || !strings.Contains(fields, id) {
+			continue
+		}
+		if name != "" && name != candidate {
+			return ""
+		}
+		name = candidate
+	}
+	return name
+}
+
 // displayIDPresent reports whether the logical dump names the display id.
 func displayIDPresent(output string, displayID int) bool {
 	needles := []string{
 		fmt.Sprintf("mDisplayId=%d\n", displayID),
+		fmt.Sprintf("mDisplayId=%d\r\n", displayID),
 		fmt.Sprintf("mDisplayId=%d ", displayID),
 		fmt.Sprintf("displayId %d,", displayID),
 		fmt.Sprintf("mDisplayId %d,", displayID),

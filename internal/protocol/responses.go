@@ -2,6 +2,7 @@ package protocol
 
 import (
 	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"strconv"
@@ -1232,9 +1233,65 @@ func (d AppDisplay) Validate() error {
 
 // AppCommandResult acknowledges one delivered display command.
 type AppCommandResult struct {
-	CommandID string  `json:"command_id"`
-	OK        bool    `json:"ok"`
-	ErrorCode *string `json:"error_code"`
+	CommandID  string  `json:"command_id"`
+	OK         bool    `json:"ok"`
+	ErrorCode  *string `json:"error_code"`
+	Dispatched *bool   `json:"dispatched,omitempty"`
+}
+
+func (r *AppCommandResult) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	var wire struct {
+		CommandID  member[string] `json:"command_id"`
+		OK         member[bool]   `json:"ok"`
+		ErrorCode  *string        `json:"error_code"`
+		Dispatched member[bool]   `json:"dispatched"`
+	}
+	if err := decodeControlObject(dec, "command result", &wire); err != nil {
+		return err
+	}
+	if !wire.CommandID.Present || !wire.OK.Present {
+		return errors.New("command result identity and status are required")
+	}
+	*r = AppCommandResult{CommandID: wire.CommandID.Value, OK: wire.OK.Value, ErrorCode: wire.ErrorCode}
+	if wire.Dispatched.Present {
+		r.Dispatched = &wire.Dispatched.Value
+	}
+	return nil
+}
+
+// AppDisplayLost reports the original display identity after its release.
+type AppDisplayLost struct {
+	CreateCommandID string `json:"create_command_id"`
+	DisplayID       int    `json:"display_id"`
+	Generation      string `json:"generation"`
+}
+
+func (l *AppDisplayLost) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	var wire struct {
+		CreateCommandID member[string] `json:"create_command_id"`
+		DisplayID       member[int]    `json:"display_id"`
+		Generation      member[string] `json:"generation"`
+	}
+	if err := decodeControlObject(dec, "display loss", &wire); err != nil {
+		return err
+	}
+	if !wire.CreateCommandID.Present || !wire.DisplayID.Present || !wire.Generation.Present {
+		return errors.New("display loss identity is required")
+	}
+	*l = AppDisplayLost{
+		CreateCommandID: wire.CreateCommandID.Value,
+		DisplayID:       wire.DisplayID.Value,
+		Generation:      wire.Generation.Value,
+	}
+	return nil
+}
+
+func decodeControlObject(dec *jsontext.Decoder, what string, dst any) error {
+	raw, err := readObjectValue(dec, what)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(raw, dst, json.RejectUnknownMembers(true))
 }
 
 // AppStopPending is the local stop intent awaiting service acceptance.
@@ -1268,6 +1325,7 @@ type AppSyncRequest struct {
 	KeyguardLocked       *bool              `json:"keyguard_locked"`
 	PrimaryDisplay       *AppDisplay        `json:"primary_display"`
 	Display              *AppDisplay        `json:"display"`
+	DisplayLost          *AppDisplayLost    `json:"display_lost,omitempty"`
 	CommandResults       []AppCommandResult `json:"command_results"`
 	StopPending          *AppStopPending    `json:"stop_pending"`
 	// MessageAcks releases messages the App has durably stored. Unknown or

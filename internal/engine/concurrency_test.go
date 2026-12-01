@@ -17,7 +17,7 @@ type hookedDevice struct {
 	Device
 	tap     func(context.Context, int, int, int) error
 	capture func(context.Context, device.Display) (device.Capture, error)
-	probe   func(context.Context, int) (device.DisplayState, error)
+	probe   func(context.Context, device.DisplayTarget) (device.DisplayState, error)
 	tasks   func(context.Context) ([]device.Task, error)
 	helper  func(context.Context, string, string) error
 }
@@ -45,11 +45,11 @@ func (d *hookedDevice) Capture(ctx context.Context, display device.Display) (dev
 	}
 	return d.Device.Capture(ctx, display)
 }
-func (d *hookedDevice) ProbeDisplay(ctx context.Context, id int) (device.DisplayState, error) {
+func (d *hookedDevice) ProbeDisplay(ctx context.Context, target device.DisplayTarget) (device.DisplayState, error) {
 	if d.probe != nil {
-		return d.probe(ctx, id)
+		return d.probe(ctx, target)
 	}
-	return d.Device.ProbeDisplay(ctx, id)
+	return d.Device.ProbeDisplay(ctx, target)
 }
 func (d *hookedDevice) TaskList(ctx context.Context) ([]device.Task, error) {
 	if d.tasks != nil {
@@ -206,7 +206,7 @@ func TestStartProbeCannotReviveStoppedSession(t *testing.T) {
 	var once sync.Once
 	defer once.Do(func() { close(release) })
 	var probeOnce sync.Once
-	h.engine.dev = &hookedDevice{Device: h.device, probe: func(context.Context, int) (device.DisplayState, error) {
+	h.engine.dev = &hookedDevice{Device: h.device, probe: func(context.Context, device.DisplayTarget) (device.DisplayState, error) {
 		probeOnce.Do(func() { close(entered) })
 		<-release
 		return device.DisplayState{Exists: true, SFID: 1}, nil
@@ -580,13 +580,13 @@ func TestStopBeforeDisplayProbeNeverAdmitsStart(t *testing.T) {
 	var probeMu sync.Mutex
 	probes := 0
 	h.engine.dev = &hookedDevice{Device: base,
-		probe: func(ctx context.Context, id int) (device.DisplayState, error) {
+		probe: func(ctx context.Context, target device.DisplayTarget) (device.DisplayState, error) {
 			probeMu.Lock()
-			if id != 0 {
+			if target.ID != 0 {
 				probes++
 			}
 			probeMu.Unlock()
-			return base.ProbeDisplay(ctx, id)
+			return base.ProbeDisplay(ctx, target)
 		},
 		helper: func(ctx context.Context, commandID, appInstanceID string) error {
 			enterOnce.Do(func() { close(entered) })

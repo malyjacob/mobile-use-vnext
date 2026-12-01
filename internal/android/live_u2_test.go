@@ -170,7 +170,7 @@ func TestLiveADBU2ArtifactAndLifecycle(t *testing.T) {
 	}
 
 	// The observation entry proves the RPC is usable after EnsureU2 returned.
-	display, err := d.ProbeDisplay(ctx, 0)
+	display, err := d.ProbeDisplay(ctx, device.DisplayTarget{})
 	if err != nil {
 		t.Fatalf("ProbeDisplay: %v", err)
 	}

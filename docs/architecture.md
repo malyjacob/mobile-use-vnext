@@ -54,6 +54,13 @@ cmd/device-mcp
   数据连接。UID 2000 的 UserService 执行有界短命令和定向截图，包装进程从固定 JAR 提供
   仅绑定本机回环的认证 u2 RPC。服务校验执行身份、退出码和制品摘要，确认 RPC 就绪并重验授权后
   才发布该代次。配置与构建入口见[运行手册](runbook.md)。
+- Shizuku 虚拟屏的创建分两阶段：Go 服务经已认证桥接发送私有 `prepare_display` 请求（携带 App
+  实例 UUID 与创建命令 UUID，要求回执执行 UID 2000），App 为该次尝试**独立绑定**一个专用
+  Shizuku 显示 UserService（独立 `tag`、`processNameSuffix`、`daemon(false)`、`version` 1）；
+  绑定成功后才投递 `create_display`。显示助手（UID 2000、归属 `com.android.shell`）创建可信
+  虚拟屏，显示名称取 `MobileUseAgent-<创建命令 UUID>`，flags 含 PUBLIC、OWN_CONTENT_ONLY、
+  DESTROY_CONTENT_ON_REMOVAL 与 TRUSTED，优先设置 IME 隐藏策略。成功回执后该次尝试接管 App
+  侧绑定与释放凭据；一次准备只被一次 CREATE 消费。该显示 UserService 属开发构件。
 - Shizuku 工作接纳时冻结连接代次，设备原语和 RPC 使用该代次的连接和端点。失联封闭派发，
   引擎撤销活动或启动中的会话。原工作回执仍按其派发和结果证据判定，观察提交受原会话和原代次
   约束。新连接通过准备后可用新的 P 建立会话。STOP 继续走独立的 App worker 与
@@ -86,6 +93,9 @@ engine 的状态锁只做有限内存检查与转换：锁内不等待 ADB、u2 
 
 - `start` 先登记 P、取得工作位置，再创建 `starting` 会话；虚拟屏要等 App 创建回执、App
   上报的显示描述、以及 `dumpsys`/SurfaceFlinger 的显示存在与 SFID 三者一致后才转 `active`。
+  Shizuku 虚拟屏先经私有 `prepare_display` 为该次尝试独立绑定专用显示 UserService，绑定成功后
+  才投递 `create_display`；显示名称取 `MobileUseAgent-<创建命令 UUID>`，一次准备只被一次 CREATE
+  消费。创建回执按 `dispatched` 三态区分 `not_executed` 与 `uncertain`。
 - `start` 初始化、激活与首个 full 观察成功发布使用 `StartSessionTTL=5min`：接纳时以
   `started_at + 5min` 初始化，后两个续期点取 `max(expires_at, now + 5min)`。其他普通工作只在
   既有触发点（`act` 认领、`wait_for` 准入、成功发布新 O、`shell` 派发边界）按
@@ -866,11 +876,19 @@ P 已无法定位时，`end(P)` 返回 `409 operation_unknown`、`phase=referenc
   核验证据；只有原补偿仍运行且预算足够时才继续核验。主动补偿停止后，可信迟到回执
   仍可更新原事实，但不重新派发、不延长期限、不改原 P outcome。
 - `primary` 模式：`tasks`/`recents`/`display` 全为 `not_applicable`，从不关闭用户应用。
+- 丢屏即时撤权：App 上报匹配的 `display_lost` 时，`starting` 会话否决激活并终结启动，`active`
+  会话立即撤销并启动独立收尾，不等待下一次工具调用；旧代次、旧 App 实例或不匹配事件只记诊断。
+  丢屏与 STOP 同拍时保留 STOP 终态与原因，丢屏只作资源结算证据。
+- 显示结算独立于任务/recents：显示需在同一传输代次下连续两次探测到明确缺席，并具备原 CREATE
+  已终结的证据（匹配的创建回执、匹配的 `display_lost` 或原会话已知正显示 ID）才转 `confirmed`。
+  缺少显示枚举或任务回收能力时，任务与 recents 如实为 `unconfirmed`，不阻塞显示结算；执行复核
+  不重置已确认的显示结论。
 - 虚拟屏且显示身份未知：只接纳与原创建命令身份匹配的描述；无匹配描述时保留
   `unconfirmed`。只有派发前参数拒绝可证明未创建；空 descriptor 或创建超时不能证明资源释放。
 - 显示身份已知：App 实例未更换时下发精确 `close_display`（带
   `target_app_instance_id`/`target_display_id`/`target_generation`）。有界任务处理后请求
-  精确关闭；即使显示已先关闭，仍执行原 ID 的 recent-only 路径。
+  精确关闭；即使显示已先关闭，仍执行原 ID 的 recent-only 路径。显式释放显示优先于显示助手退出，
+  服务不把助手进程存活当作显示仍存在，也不把助手退出当作显示已释放。
 - 任务补偿以原已登记 ID 与当前 live task ID 的并集为候选，先排除根级 `task_transfers`
   保护池中的任务，再每次删除前重验 boot、App 实例、原 display/generation、目标 ID 与当前
   资源冲突。live 或 recents 命中的原归属 ID 实际派发 `RemoveTask`，删除返回不等于成功，

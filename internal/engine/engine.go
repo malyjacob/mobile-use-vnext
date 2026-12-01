@@ -100,7 +100,8 @@ type Config struct {
 	MaxOperations                int           // bounded P records
 	MaxAcceptanceAge             time.Duration // 5min P acceptance window
 	ControlPackage               string        // paired control App package
-	ShizukuPrimaryOnly           bool          // the Shizuku backend serves only primary UI work
+	ShizukuBackend               bool          // use the generation-bound Shizuku transport
+	ShizukuVirtualDisplay        bool          // allow virtual sessions over Shizuku
 	MaxAppsBytes                 int           // 32 KiB apps result budget
 	AppListTTL                   time.Duration // 60s trusted app-list cache
 	ShellTimeout                 time.Duration // 30s managed shell execution budget
@@ -242,7 +243,7 @@ type Device interface {
 	EnsureU2(ctx context.Context) error
 	StopU2(ctx context.Context) error
 	LogicalSize(ctx context.Context) (width, height, density int, err error)
-	ProbeDisplay(ctx context.Context, displayID int) (device.DisplayState, error)
+	ProbeDisplay(ctx context.Context, target device.DisplayTarget) (device.DisplayState, error)
 	Capture(ctx context.Context, display device.Display) (device.Capture, error)
 	// CaptureImage reads one raw source image bound to the current target
 	// display surface. The engine decides whether to attach, discard or report
@@ -258,6 +259,7 @@ type Device interface {
 	GetTextOnDisplay(ctx context.Context, target device.TextTarget) (device.TextResult, error)
 	SetTextOnDisplay(ctx context.Context, target device.TextTarget, text string) (device.TextResult, error)
 	StartDisplayHelper(ctx context.Context, commandID, appInstanceID string) error
+	PrepareShizukuDisplay(ctx context.Context, commandID, appInstanceID string) error
 	AppList(ctx context.Context) ([]device.AppEntry, error)
 	ResolveLauncher(ctx context.Context, pkg string) (string, bool, error)
 	LaunchApp(ctx context.Context, displayID int, component string) (device.LaunchResult, error)
@@ -502,6 +504,9 @@ type sessionState struct {
 	Revision         int
 	CreateCommand    string
 	CreateResult     *bool
+	CreateDispatched *bool
+	CreateDelivered  bool
+	DisplayLost      bool
 	CreateError      string
 	ExpireTimer      *time.Timer
 	CleanupStarted   bool
@@ -772,7 +777,7 @@ func (e *Engine) availabilityLocked(now time.Time) (string, string) {
 	if !e.app.Background || !e.app.Notifications || !e.app.StopReady {
 		return AvailabilityBlocked, protocol.CodeStopUnavailable
 	}
-	if !e.app.ModeReady || (e.cfg.ShizukuPrimaryOnly && e.app.Mode != "primary") {
+	if !e.app.ModeReady || (e.cfg.ShizukuBackend && !e.cfg.ShizukuVirtualDisplay && e.app.Mode != "primary") {
 		return AvailabilityBlocked, protocol.CodeModeNotSelected
 	}
 	if e.app.Power != nil && !*e.app.Power {
@@ -810,7 +815,7 @@ func (e *Engine) appReadyLocked(now time.Time) (bool, string) {
 	if !e.app.Background || !e.app.Notifications || !e.app.StopReady {
 		return false, protocol.CodeStopUnavailable
 	}
-	if !e.app.ModeReady || (e.cfg.ShizukuPrimaryOnly && e.app.Mode != "primary") {
+	if !e.app.ModeReady || (e.cfg.ShizukuBackend && !e.cfg.ShizukuVirtualDisplay && e.app.Mode != "primary") {
 		return false, protocol.CodeModeNotSelected
 	}
 	if e.app.Power != nil && !*e.app.Power {
@@ -1028,7 +1033,7 @@ func (e *Engine) revokeSessionLocked(reason string, now time.Time) *sessionState
 		e.current.RetiredAt = now
 	}
 	if session.CreateCommand != "" && session.CreateResult == nil {
-		e.commands = append(e.commands, &appCommand{Command: protocol.AppCommand{ID: NewUUID(), Kind: "cancel_create", TargetAppInstanceID: session.AppInstanceID, TargetCreateCommandID: session.CreateCommand}, Kind: "cancel_create", AppInstance: session.AppInstanceID, RequestedAt: now, Ready: true})
+		e.enqueueCancelCreateCommandLocked(session.CreateCommand, session.AppInstanceID, now)
 	}
 	e.removeCommandLocked(session.CreateCommand)
 	if e.work != nil {

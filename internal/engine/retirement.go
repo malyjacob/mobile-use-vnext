@@ -211,6 +211,9 @@ func (e *Engine) freezeWorkLocked(work *workState) {
 		if work.DispatchUnknown || work.UI != nil && work.UI.record.State != uiStateNotDispatched {
 			op.Outcome = OutcomeUncertain
 		}
+		if op.Kind == WorkStart && op.SessionOrigin != "" {
+			op.Outcome = revokedCreateOutcome(e.sessionByOriginLocked(op.SessionOrigin))
+		}
 		if op.KnownOutcome != "" {
 			op.Outcome = op.KnownOutcome
 		}
@@ -602,7 +605,6 @@ func (e *Engine) confirmRetiredShellLocked(run *shellState) {
 			if r.session.Mode == "virtual" {
 				r.cleanup.Tasks = protocol.CleanupUnconfirmed
 				r.cleanup.Recents = protocol.CleanupUnconfirmed
-				r.cleanup.Display = protocol.CleanupUnconfirmed
 				r.cleanup.needsExecutionRecheck = true
 			}
 			if r.cleanup.State != protocol.CleanupPending {
@@ -707,7 +709,7 @@ func (e *Engine) resolveRetiredExecution(ctx context.Context, r *retiredState) {
 			r.cleanup.evidenceRevision++
 			r.cleanup.needsExecutionRecheck = true
 			if r.session.Mode == "virtual" {
-				r.cleanup.Tasks, r.cleanup.Recents, r.cleanup.Display = protocol.CleanupUnconfirmed, protocol.CleanupUnconfirmed, protocol.CleanupUnconfirmed
+				r.cleanup.Tasks, r.cleanup.Recents = protocol.CleanupUnconfirmed, protocol.CleanupUnconfirmed
 			}
 		}
 		// The boot boundary is end evidence, not an original RPC receipt.

@@ -334,10 +334,16 @@ try {
         if ($aidlFiles.Count -eq 0) {
             throw "Development AIDL sources are missing under: $aidlRoot"
         }
-        Invoke-AndroidTool (Join-Path $buildTools 'aidl.exe') (
-            @('-I', $aidlRoot, '-I', (Join-Path $SdkRoot "platforms/$Platform"),
-                '-o', $generatedDirectory) + $aidlFiles.FullName
-        )
+        # aidl.exe accepts one INPUT plus an optional positional OUTPUT; passing
+        # several AIDL files in one invocation makes it treat the last one as
+        # OUTPUT (build-tools 36.0.0), overwriting a source file. Generate each
+        # contract in its own invocation against the shared output directory.
+        foreach ($aidlFile in $aidlFiles) {
+            Invoke-AndroidTool (Join-Path $buildTools 'aidl.exe') @(
+                '-I', $aidlRoot, '-I', (Join-Path $SdkRoot "platforms/$Platform"),
+                '-o', $generatedDirectory, $aidlFile.FullName
+            )
+        }
     }
 
     $sourceFiles = @(Get-ChildItem -LiteralPath (Join-Path $appDirectory 'java'),

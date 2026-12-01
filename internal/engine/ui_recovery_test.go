@@ -251,9 +251,9 @@ func TestLegacyUIRecoveryPersistsRetiredBeforeCompensation(t *testing.T) {
 	base := newFakeDevice()
 	dev := &hookedDevice{
 		Device: base,
-		probe: func(ctx context.Context, id int) (device.DisplayState, error) {
+		probe: func(ctx context.Context, target device.DisplayTarget) (device.DisplayState, error) {
 			deviceIO.Store(true)
-			return base.ProbeDisplay(ctx, id)
+			return base.ProbeDisplay(ctx, target)
 		},
 		tasks: func(ctx context.Context) ([]device.Task, error) {
 			deviceIO.Store(true)

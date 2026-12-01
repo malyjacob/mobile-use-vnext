@@ -15,6 +15,7 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
@@ -52,6 +53,7 @@ final class AppShizukuBridge implements Runnable {
     private static final int MAX_RUN_TIMEOUT_MS = 15000;
     private static final int MAX_START_U2_TIMEOUT_MS = 30000;
     private static final int MAX_PUSH_U2_TIMEOUT_MS = 60000;
+    private static final int MAX_PREPARE_DISPLAY_TIMEOUT_MS = 10000;
     private static final int MAX_UPLOAD = 32 << 20;
     private static final int MAX_COMMAND_CHARS = 4096;
 
@@ -61,6 +63,7 @@ final class AppShizukuBridge implements Runnable {
     private final ShizukuVerifyHooks hooks;
     private final DevLog log;
     private final Runnable permissionDenied;
+    private final ShizukuDevelopment.DisplayPreparation displayPreparation;
 
     private final Object stateLock = new Object();
     private final Set<LocalSocket> activeSockets =
@@ -75,13 +78,15 @@ final class AppShizukuBridge implements Runnable {
     private volatile LocalSocket controlSocket;
 
     AppShizukuBridge(String socketPath, String bridgeToken, ShizukuUserServiceSession session,
-            ShizukuVerifyHooks hooks, DevLog log, Runnable permissionDenied) {
+            ShizukuVerifyHooks hooks, DevLog log, Runnable permissionDenied,
+            ShizukuDevelopment.DisplayPreparation displayPreparation) {
         this.socketPath = socketPath;
         this.bridgeToken = bridgeToken;
         this.session = session;
         this.hooks = hooks;
         this.log = log;
         this.permissionDenied = permissionDenied;
+        this.displayPreparation = displayPreparation;
         this.thread.setDaemon(true);
         this.calls = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
                 new ArrayBlockingQueue<Runnable>(1), new ThreadFactory() {
@@ -240,8 +245,11 @@ final class AppShizukuBridge implements Runnable {
             String command = request.optString("command", "");
             String sfid = request.optString("sfid", "");
             String bearer = request.optString("bearer", "");
+            String createCommand = request.optString("create_command", "");
+            String appInstance = request.optString("app_instance", "");
             int size = request.optInt("size", -1);
-            if (!validParameters(kind, command, sfid, bearer, size)) {
+            if (!validParameters(kind, command, sfid, bearer, size,
+                    createCommand, appInstance)) {
                 writeReply(output, rejection("unknown"), linkGeneration, requestId);
                 return;
             }
@@ -253,8 +261,27 @@ final class AppShizukuBridge implements Runnable {
             if (!linkUp || closing || generation != linkGeneration) {
                 return;
             }
+            if ("prepare_display".equals(kind)) {
+                // Hand the consumed data connection to a dedicated preparation
+                // thread so the single command executor is never held for the
+                // eight-second bind window.
+                final LocalSocket preparedData = data;
+                data = null;
+                startPrepareDisplay(preparedData, linkGeneration, requestId,
+                        createCommand, appInstance, timeoutMs);
+                return;
+            }
+            if (("command".equals(kind) || "screenshot".equals(kind))
+                    && !createCommand.isEmpty()) {
+                DisplayInputGuard guard = ShizukuDevelopment.currentInputGuard();
+                if (guard == null || !guard.acceptsDisplayRequest(appInstance, createCommand)) {
+                    writeReply(output, rejection("rejected"), linkGeneration, requestId);
+                    log.record("display_request_rejected", requestId, null);
+                    return;
+                }
+            }
             ShizukuPrimitive.Result result = ShizukuPrimitive.execute(session, kind, timeoutMs,
-                    command, sfid, bearer, upload);
+                    command, sfid, bearer, upload, ShizukuDevelopment.currentInputGuard());
             if (!linkUp || closing) {
                 log.record("bridge_reply_dropped", requestId, result.status);
                 return;
@@ -285,6 +312,54 @@ final class AppShizukuBridge implements Runnable {
             closeQuietly(data);
             callActive = false;
         }
+    }
+
+    /**
+     * Runs one display preparation on its own thread. The data connection is
+     * already consumed and owned by this thread; the single command executor
+     * returns immediately and wrapper-exit monitoring never sees this as a
+     * primitive call.
+     */
+    private void startPrepareDisplay(final LocalSocket data, final long linkGeneration,
+            final long requestId, final String createCommand, final String appInstance,
+            final int timeoutMs) {
+        Thread thread = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    boolean prepared = false;
+                    if (linkUp && !closing && generation == linkGeneration) {
+                        prepared = displayPreparation != null
+                                && displayPreparation.prepareDisplay(
+                                        createCommand, appInstance, timeoutMs);
+                    }
+                    if (!linkUp || closing || generation != linkGeneration) {
+                        log.record("bridge_reply_dropped", requestId,
+                                prepared ? "ok" : "rejected");
+                        return;
+                    }
+                    OutputStream output = data.getOutputStream();
+                    ShizukuPrimitive.Result result = prepared
+                            ? displayPrepared() : rejection("rejected");
+                    writeReply(output, result, linkGeneration, requestId);
+                    log.record("display_prepare_reply", requestId, result.status);
+                } catch (Throwable error) {
+                    log.record("display_prepare_failed", requestId, null);
+                } finally {
+                    activeSockets.remove(data);
+                    closeQuietly(data);
+                }
+            }
+        }, "shizuku-display-prepare");
+        thread.setDaemon(true);
+        thread.start();
+    }
+
+    private static ShizukuPrimitive.Result displayPrepared() {
+        ShizukuPrimitive.Result result = new ShizukuPrimitive.Result();
+        result.status = "ok";
+        result.uid = 2000;
+        return result;
     }
 
     /**
@@ -326,7 +401,10 @@ final class AppShizukuBridge implements Runnable {
     }
 
     private static boolean validParameters(String kind, String command, String sfid,
-            String bearer, int size) {
+            String bearer, int size, String createCommand, String appInstance) {
+        if ("prepare_display".equals(kind)) {
+            return isUuid(createCommand) && isUuid(appInstance) && size == 0;
+        }
         if ("command".equals(kind)) {
             return command != null && !command.isEmpty()
                     && command.length() <= MAX_COMMAND_CHARS && command.indexOf(0) < 0
@@ -344,11 +422,22 @@ final class AppShizukuBridge implements Runnable {
         return size == 0;
     }
 
+    private static boolean isUuid(String value) {
+        if (value == null || value.length() != 36) {
+            return false;
+        }
+        try {
+            return UUID.fromString(value).toString().equalsIgnoreCase(value);
+        } catch (IllegalArgumentException rejected) {
+            return false;
+        }
+    }
+
     private static boolean isKnownKind(String kind) {
         return "verify".equals(kind) || "check_permission".equals(kind)
                 || "command".equals(kind) || "screenshot".equals(kind)
                 || "push_u2".equals(kind) || "start_u2".equals(kind)
-                || "stop_u2".equals(kind);
+                || "stop_u2".equals(kind) || "prepare_display".equals(kind);
     }
 
     private static boolean validTimeout(String kind, int timeoutMs) {
@@ -360,6 +449,9 @@ final class AppShizukuBridge implements Runnable {
         }
         if ("push_u2".equals(kind)) {
             return timeoutMs <= MAX_PUSH_U2_TIMEOUT_MS;
+        }
+        if ("prepare_display".equals(kind)) {
+            return timeoutMs <= MAX_PREPARE_DISPLAY_TIMEOUT_MS;
         }
         return timeoutMs <= MAX_RUN_TIMEOUT_MS;
     }

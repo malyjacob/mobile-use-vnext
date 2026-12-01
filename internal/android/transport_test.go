@@ -57,14 +57,14 @@ func TestPrepareAndIdentity(t *testing.T) {
 func TestProbeDisplayPrimaryAndVirtual(t *testing.T) {
 	d := newStubDevice(t, "probe")
 	ctx := t.Context()
-	primary, err := d.ProbeDisplay(ctx, 0)
+	primary, err := d.ProbeDisplay(ctx, device.DisplayTarget{})
 	if err != nil {
 		t.Fatalf("ProbeDisplay(0): %v", err)
 	}
 	if !primary.Exists || primary.SFID != 4630946540531149187 {
 		t.Fatalf("primary=%+v", primary)
 	}
-	virtual, err := d.ProbeDisplay(ctx, 61)
+	virtual, err := d.ProbeDisplay(ctx, device.DisplayTarget{ID: 61, Generation: "create-61"})
 	if err != nil {
 		t.Fatalf("ProbeDisplay(61): %v", err)
 	}
@@ -72,7 +72,7 @@ func TestProbeDisplayPrimaryAndVirtual(t *testing.T) {
 		t.Fatalf("virtual=%+v", virtual)
 	}
 	// A display with no SurfaceFlinger layer never falls back to id 0.
-	absent, err := d.ProbeDisplay(ctx, 62)
+	absent, err := d.ProbeDisplay(ctx, device.DisplayTarget{ID: 62, Generation: "create-62"})
 	if err != nil {
 		t.Fatalf("ProbeDisplay(62): %v", err)
 	}

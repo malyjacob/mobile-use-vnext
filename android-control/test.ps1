@@ -18,6 +18,7 @@ $overlayPaletteSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse
 $overlayLogicSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/OverlayLogic.java'
 $previewLogicSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/PreviewLogic.java'
 $uiSnapshotCodecSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/UiSnapshotCodec.java'
+$verifyEpochSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/VerifyEpoch.java'
 $gateTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/control/DisplayAttemptGateTest.java'
 $messageListTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/MessageListTest.java'
 $webAssetPathTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/WebAssetPathTest.java'
@@ -26,6 +27,7 @@ $overlayPaletteTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/Overlay
 $overlayLogicTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/OverlayLogicTest.java'
 $uiSnapshotCodecTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/UiSnapshotCodecTest.java'
 $previewLogicTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/PreviewLogicTest.java'
+$verifyEpochTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/VerifyEpochTest.java'
 $testDirectory = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot 'build/test'))
 $classesDirectory = Join-Path $testDirectory 'classes'
 $webDirectory = Join-Path $PSScriptRoot 'web'
@@ -50,7 +52,8 @@ $sources = @(
     $overlayPaletteSource,
     $overlayLogicSource,
     $previewLogicSource,
-    $uiSnapshotCodecSource
+    $uiSnapshotCodecSource,
+    $verifyEpochSource
 )
 $tests = @(
     $gateTest,
@@ -60,7 +63,8 @@ $tests = @(
     $overlayPaletteTest,
     $overlayLogicTest,
     $uiSnapshotCodecTest,
-    $previewLogicTest
+    $previewLogicTest,
+    $verifyEpochTest
 )
 
 foreach ($required in ($sources + $tests)) {
@@ -117,6 +121,11 @@ if ($LASTEXITCODE -ne 0) {
 & $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.PreviewLogicTest
 if ($LASTEXITCODE -ne 0) {
     throw "PreviewLogicTest failed with exit code $LASTEXITCODE"
+}
+
+& $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.VerifyEpochTest
+if ($LASTEXITCODE -ne 0) {
+    throw "VerifyEpochTest failed with exit code $LASTEXITCODE"
 }
 
 # Front-end checks run only after every JVM test passed; never silently skip them.

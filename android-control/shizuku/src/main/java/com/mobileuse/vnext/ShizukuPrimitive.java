@@ -57,7 +57,8 @@ final class ShizukuPrimitive {
     }
 
     static Result execute(ShizukuUserServiceSession session, String kind, int timeoutMs,
-            String command, String sfid, String bearer, byte[] upload) {
+            String command, String sfid, String bearer, byte[] upload,
+            DisplayInputGuard displayInputGuard) {
         Result result = new Result();
 
         if (!validTimeout(kind, timeoutMs)) {
@@ -78,6 +79,10 @@ final class ShizukuPrimitive {
         if ("check_permission".equals(kind)) {
             result.status = "ok";
             result.uid = session.boundUid();
+            return result;
+        }
+        if ("command".equals(kind) && !displayInputAllowed(command, displayInputGuard)) {
+            result.status = "rejected";
             return result;
         }
 
@@ -272,6 +277,39 @@ final class ShizukuPrimitive {
         } catch (RuntimeException error) {
             return 0;
         }
+    }
+
+    /**
+     * Only {@code input -d <positive>} needs an active display attempt. A
+     * missing guard rejects every positive ID; {@code -d 0} and every other
+     * command shape stay on their existing paths.
+     */
+    private static boolean displayInputAllowed(String command, DisplayInputGuard guard) {
+        int displayId = displayIdForCommand(command);
+        if (displayId <= 0) {
+            return true;
+        }
+        return guard != null && guard.acceptsDisplayInput(displayId);
+    }
+
+    private static int displayIdForCommand(String command) {
+        if (command == null || !command.startsWith("input -d ")) {
+            return 0;
+        }
+        int tokenEnd = command.indexOf(' ', 9);
+        String token = tokenEnd < 0 ? command.substring(9) : command.substring(9, tokenEnd);
+        if (token.isEmpty() || token.length() > 9) {
+            return 0;
+        }
+        int value = 0;
+        for (int i = 0; i < token.length(); i++) {
+            char character = token.charAt(i);
+            if (character < '0' || character > '9') {
+                return 0;
+            }
+            value = value * 10 + (character - '0');
+        }
+        return value;
     }
 
     private static boolean validTimeout(String kind, int timeoutMs) {

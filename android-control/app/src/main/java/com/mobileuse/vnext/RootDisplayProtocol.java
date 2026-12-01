@@ -22,6 +22,10 @@ final class RootDisplayProtocol {
     static final int RESULT_VERIFY_UNAVAILABLE = 4;
     static final int RESULT_HELPER_UNAVAILABLE = 5;
     static final int IME_HIDE = 2;
+    static final int IME_DEFAULT = 1;
+    static final int IME_UNKNOWN = -1;
+    static final int IME_MODE_REQUIRE_HIDE = 0;
+    static final int IME_MODE_ALLOW_DEGRADE = 1;
     static final long DEADLINE_MS = 8000;
     private RootDisplayProtocol() { }
 }

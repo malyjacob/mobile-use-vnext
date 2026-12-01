@@ -244,7 +244,6 @@ func (e *Engine) persistUIReceipt(token *uiDispatchState) {
 			if r.session.Mode == "virtual" {
 				r.cleanup.Tasks = protocol.CleanupUnconfirmed
 				r.cleanup.Recents = protocol.CleanupUnconfirmed
-				r.cleanup.Display = protocol.CleanupUnconfirmed
 				r.cleanup.needsExecutionRecheck = true
 			}
 			if r.cleanup.State != protocol.CleanupPending {
@@ -330,7 +329,13 @@ func (e *Engine) verifyClosedExecutionTarget(ctx context.Context, target cleanup
 		return protocol.CleanupNotApplicable, protocol.CleanupNotApplicable, protocol.CleanupNotApplicable
 	}
 	tasks, recents, display := protocol.CleanupUnconfirmed, protocol.CleanupUnconfirmed, protocol.CleanupUnconfirmed
-	if target.display.ID <= 0 {
+	ctx = e.bindCleanupReadGeneration(ctx)
+	if displayAbsenceTerminal(target) {
+		if absent, known := e.displayConfirmedAbsent(ctx, cleanupDisplayTarget(target)); known && absent {
+			display = protocol.CleanupConfirmed
+		}
+	}
+	if target.display.ID <= 0 || (e.cfg.ShizukuBackend && device.TransportGenerationOf(ctx) == 0) {
 		return tasks, recents, display
 	}
 	if live, err := e.tasksOnDisplayByTaskList(ctx, target.display.ID); err == nil && len(live) == 0 {
@@ -344,9 +349,6 @@ func (e *Engine) verifyClosedExecutionTarget(ctx context.Context, target cleanup
 				break
 			}
 		}
-	}
-	if absent, known := e.displayConfirmedAbsent(ctx, target.display.ID); known && absent {
-		display = protocol.CleanupConfirmed
 	}
 	return tasks, recents, display
 }

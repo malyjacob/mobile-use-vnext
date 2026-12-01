@@ -33,8 +33,14 @@ import java.util.function.BooleanSupplier;
  * reports back by token. STOP only invalidates ownership and requests exact termination.
  */
 final class VirtualDisplayHost implements AutoCloseable {
-    interface Listener { void onDisplayChanged(String error); }
+    interface Listener {
+        void onDisplayChanged(String error);
+
+        /** Structured loss fact for the authenticated control sync. */
+        default void onDisplayLost(int displayId, String generation) { }
+    }
     interface Completion { void complete(String error); }
+    interface CreateCompletion { void complete(String error, boolean dispatched); }
 
     private static final int MAX_RETIRED = 8;
     private static final int CLEANUP_THREADS = 2;
@@ -94,7 +100,7 @@ final class VirtualDisplayHost implements AutoCloseable {
 
     /** Main-thread command entry. The create command ID is the physical generation. */
     void create(String command, int width, int height, int density, BooleanSupplier mayDispatch,
-            Completion completion) {
+            CreateCompletion completion, IBinder preparedEndpoint, Runnable releaseBinding) {
         checkCleanup();
         if (closed) throw new IllegalStateException("display_command_closed");
         if (width <= 0 || height <= 0 || density <= 0) {
@@ -104,7 +110,7 @@ final class VirtualDisplayHost implements AutoCloseable {
         if (existing != null) {
             if (existing.command.equals(command)) {
                 if (!existing.ready) throw new IllegalStateException("display_create_in_progress");
-                long epoch = existing.verifyEpoch++;
+                long epoch = existing.verifyEpoch.begin();
                 AtomicBoolean verifyDone = new AtomicBoolean();
                 existing.connection.requestVerify(error -> {
                     if (verifyDone.compareAndSet(false, true)) {
@@ -113,10 +119,10 @@ final class VirtualDisplayHost implements AutoCloseable {
                 });
                 main.postDelayed(() -> {
                     if (!verifyDone.compareAndSet(false, true)) return;
-                    if (current != existing || existing.verifyEpoch != epoch) {
-                        completion.complete("display_create_cancelled");
+                    if (current != existing || !existing.verifyEpoch.isCurrent(epoch)) {
+                        completion.complete("display_create_cancelled", existing.connection.dispatched());
                     } else {
-                        completion.complete("display_verify_timeout");
+                        completion.complete("display_verify_timeout", existing.connection.dispatched());
                         retire(existing, "display_verify_timeout", null);
                     }
                 }, RootDisplayProtocol.DEADLINE_MS);
@@ -132,10 +138,14 @@ final class VirtualDisplayHost implements AutoCloseable {
                 throw new IllegalStateException("display_attempt_retired");
             }
         }
-        Attempt attempt = new Attempt(command, mayDispatch, completion);
+        Attempt attempt = new Attempt(command, mayDispatch, completion, preparedEndpoint, releaseBinding);
+        attempt.width = width;
+        attempt.height = height;
+        attempt.density = density;
         current = attempt;
         issue = null;
         listener.onDisplayChanged(null);
+        if (preparedEndpoint != null) attempt.connection.attach(preparedEndpoint);
         Offered bootstrap = offers.remove(command);
         if (renderer != null && gpuConsumptionSlotAvailable()
                 && renderer.prepareConsumptionSurface(attempt.generation, width, height,
@@ -233,7 +243,22 @@ final class VirtualDisplayHost implements AutoCloseable {
             checkCleanup();
             return;
         }
-        if (failure != null || id <= 0 || !attempt.connection.helperAlive() || !present(id)) {
+        if (failure == null && id > 0 && attempt.connection.helperAlive()) {
+            if (attempt.shizuku) {
+                Display visible = manager.getDisplay(id);
+                if (visible != null) {
+                    attempt.visible = true;
+                    if (!attempt.displayName.equals(visible.getName())) {
+                        failure = "display_create_unconfirmed";
+                    }
+                }
+            } else if (!present(id)) {
+                failure = "display_create_unconfirmed";
+            }
+        } else if (failure == null) {
+            failure = "display_create_unconfirmed";
+        }
+        if (failure != null || id <= 0) {
             String reason = failure == null ? "display_create_unconfirmed" : failure;
             attempt.complete(reason);
             retire(attempt, reason, null);
@@ -241,23 +266,29 @@ final class VirtualDisplayHost implements AutoCloseable {
         }
         attempt.ready = true;
         issue = null;
-        DiagnosticLog.event(DiagnosticLog.Event.DISPLAY_CREATED, null, "ime_hide_confirmed", -1,
-                id, attempt.generation);
+        DiagnosticLog.event(DiagnosticLog.Event.DISPLAY_CREATED, null,
+                attempt.connection.imeOutcome(), -1, id, attempt.generation);
+        if (attempt.shizuku) {
+            // 里程碑 0 的 App 可见性事实：App 进程能否通过 DisplayManager
+            // 读取 UID 2000 创建的显示。仅记录布尔结论。
+            DiagnosticLog.event(DiagnosticLog.Event.DISPLAY_VISIBLE, null,
+                    attempt.visible ? "visible" : "hidden", -1, id, attempt.generation);
+        }
         attempt.complete(null);
         listener.onDisplayChanged(null);
     }
 
-    private void finishVerify(Attempt attempt, long epoch, Completion completion, String error) {
-        if (current != attempt || attempt.verifyEpoch != epoch) {
-            completion.complete("display_create_cancelled");
+    private void finishVerify(Attempt attempt, long epoch, CreateCompletion completion, String error) {
+        if (current != attempt || !attempt.verifyEpoch.isCurrent(epoch)) {
+            completion.complete("display_create_cancelled", attempt.connection.dispatched());
             return;
         }
         if (error != null) {
-            completion.complete(error);
+            completion.complete(error, attempt.connection.dispatched());
             retire(attempt, error, null);
             return;
         }
-        completion.complete(null);
+        completion.complete(null, attempt.connection.dispatched());
     }
 
     private Surface createImageReaderSurface(Attempt attempt, int width, int height) {
@@ -301,7 +332,25 @@ final class VirtualDisplayHost implements AutoCloseable {
         Attempt candidate = current;
         if (candidate == null) return null;
         if (!candidate.ready) return null;
-        if (candidate.id <= 0 || !present(candidate.id)) {
+        if (candidate.id <= 0) {
+            lost(candidate);
+            return null;
+        }
+        if (candidate.shizuku) {
+            if (!candidate.connection.helperAlive()) {
+                lost(candidate);
+                return null;
+            }
+            int rotation = 0;
+            Display visible = manager.getDisplay(candidate.id);
+            if (visible != null && visible.isValid()) {
+                candidate.visible = true;
+                rotation = visible.getRotation();
+            }
+            return new Descriptor(candidate.id, candidate.width, candidate.height,
+                    candidate.density, rotation, candidate.generation);
+        }
+        if (!present(candidate.id)) {
             lost(candidate);
             return null;
         }
@@ -389,6 +438,15 @@ final class VirtualDisplayHost implements AutoCloseable {
                 retiring.add(attempt);
             }
             attempt.connection.cancel();
+            attempt.connection.releaseBinding();
+            if (attempt.shizuku && !attempt.compensationQueued) {
+                attempt.compensationQueued = true;
+                try {
+                    cleanup.execute(attempt.connection::diagnosticRelease);
+                } catch (RejectedExecutionException ignored) {
+                    // The diagnostic fact stays unconfirmed; it is never a release gate.
+                }
+            }
             if (!attempt.ready) attempt.complete("display_create_cancelled");
         }
         if (wasCurrent && reason != null) {
@@ -424,7 +482,7 @@ final class VirtualDisplayHost implements AutoCloseable {
                     // Capacity stop is terminal for this record; facts stay unconfirmed.
                 }
             }
-            if (cleanupConfirmed && (old.id <= 0 || !present(old.id))) {
+            if (cleanupConfirmed && (old.id <= 0 || old.connection.shizukuMode() || !present(old.id))) {
                 complete.add(old);
             }
         }
@@ -454,12 +512,38 @@ final class VirtualDisplayHost implements AutoCloseable {
         checkCleanup();
     }
 
+    boolean acceptsDisplayInput(int displayId) {
+        Attempt candidate = current;
+        return candidate != null && candidate.ready && candidate.shizuku
+                && candidate.id == displayId && candidate.connection.helperAlive();
+    }
+
+    /**
+     * 请求层显示代次门禁：命令或截图携带的 App 实例与创建命令 UUID 必须属于
+     * 当前活动的 Shizuku 尝试。STOP、丢屏、解绑或连接代次变化都会退休该尝试，
+     * 因此旧创建 UUID 无法借被复用的同值显示 ID 通过。
+     */
+    boolean acceptsDisplayRequest(String requestAppInstance, String createCommand) {
+        Attempt candidate = current;
+        return candidate != null && candidate.ready && candidate.shizuku
+                && candidate.generation.equals(createCommand)
+                && appInstance.equals(requestAppInstance)
+                && candidate.connection.helperAlive();
+    }
+
     private void lost(Attempt attempt) {
         if (attempt.id > 0) {
             DiagnosticLog.event(DiagnosticLog.Event.DISPLAY_LOST, null, "system_display_lost", -1,
                     attempt.id, attempt.generation);
+            reportLoss(attempt);
         }
         retire(attempt, "display_lost", null);
+    }
+
+    private void reportLoss(Attempt attempt) {
+        if (attempt.lossReported || attempt.id <= 0) return;
+        attempt.lossReported = true;
+        listener.onDisplayLost(attempt.id, attempt.generation);
     }
 
     private boolean present(int id) {
@@ -558,6 +642,7 @@ final class VirtualDisplayHost implements AutoCloseable {
         // Stop any queued/running cleanup from starting new work before exact CLOSE.
         evicted.cleanupStopped.set(true);
         evicted.connection.cancel();
+        evicted.connection.releaseBinding();
         evicted.evicted = true;
         retiring.remove(0);
         releaseConsumptionIfCreateSettled(evicted);
@@ -601,7 +686,9 @@ final class VirtualDisplayHost implements AutoCloseable {
         final String generation;
         final RootDisplayConnection connection;
         final BooleanSupplier mayDispatch;
-        final Completion completion;
+        final CreateCompletion createCompletion;
+        final boolean shizuku;
+        final String displayName;
         final AtomicBoolean completionOnce = new AtomicBoolean();
         final AtomicBoolean preparationCancelled = new AtomicBoolean();
         final ArrayList<Completion> released = new ArrayList<>(MAX_RELEASED_CALLBACKS);
@@ -609,25 +696,44 @@ final class VirtualDisplayHost implements AutoCloseable {
         ImageReader reader;
         boolean gpuOwned;
         boolean consumptionReleased;
+        boolean visible;
+        boolean lossReported;
+        boolean compensationQueued;
         int id = -1;
+        int width;
+        int height;
+        int density;
         boolean ready;
         boolean cancelled;
         boolean evicted;
         boolean cleanupQueued;
-        long verifyEpoch;
+        final VerifyEpoch verifyEpoch = new VerifyEpoch();
         Runnable prepareTimeout;
 
-        Attempt(String commandId, BooleanSupplier dispatchAllowed, Completion done) {
+        Attempt(String commandId, BooleanSupplier dispatchAllowed, CreateCompletion done,
+                IBinder preparedEndpoint, Runnable releaseBinding) {
             command = commandId;
             generation = commandId;
             mayDispatch = dispatchAllowed;
-            completion = done;
-            connection = new RootDisplayConnection(commandId, appInstance,
-                    () -> main.post(() -> helperChanged(this)));
+            createCompletion = done;
+            shizuku = preparedEndpoint != null;
+            if (shizuku) {
+                displayName = "MobileUseAgent-" + commandId;
+                connection = new RootDisplayConnection(commandId, appInstance,
+                        () -> main.post(() -> helperChanged(this)), 2000, true, releaseBinding,
+                        displayName, "com.android.shell",
+                        RootDisplayProtocol.IME_MODE_ALLOW_DEGRADE);
+            } else {
+                displayName = "MobileUseAgent";
+                connection = new RootDisplayConnection(commandId, appInstance,
+                        () -> main.post(() -> helperChanged(this)));
+            }
         }
 
         void complete(String error) {
-            if (completionOnce.compareAndSet(false, true)) completion.complete(error);
+            if (completionOnce.compareAndSet(false, true)) {
+                createCompletion.complete(error, connection.dispatched());
+            }
         }
     }
 

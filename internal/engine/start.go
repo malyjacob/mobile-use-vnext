@@ -128,7 +128,8 @@ func (e *Engine) Start(ctx context.Context, agent, p string) (finalResult *proto
 	// The ordinary work position serializes projector state, not the state lock.
 	work.Projector.Reset()
 
-	identity, identityErr := e.dev.ExecutionIdentity(work.Ctx)
+	startCtx := device.WithDisplayGeneration(device.WithAppInstance(work.Ctx, appInstance), commandID)
+	identity, identityErr := e.dev.ExecutionIdentity(startCtx)
 	if identityErr == nil && validUIIdentity(identity) {
 		e.mu.Lock()
 		if e.session == session && e.workAuthorizedLocked(work, time.Now()) {
@@ -152,8 +153,13 @@ func (e *Engine) Start(ctx context.Context, agent, p string) (finalResult *proto
 	}
 	e.setOperationPhase(op, "display_create")
 	if mode == "virtual" {
-		helperCtx, helperCancel := context.WithTimeout(work.Ctx, 10*time.Second)
-		helperErr := e.dev.StartDisplayHelper(helperCtx, session.CreateCommand, appInstance)
+		helperCtx, helperCancel := context.WithTimeout(startCtx, 10*time.Second)
+		var helperErr error
+		if e.cfg.ShizukuVirtualDisplay {
+			helperErr = e.dev.PrepareShizukuDisplay(helperCtx, commandID, appInstance)
+		} else {
+			helperErr = e.dev.StartDisplayHelper(helperCtx, commandID, appInstance)
+		}
 		helperCancel()
 		if helperErr != nil {
 			e.abortStart(session, "display_helper_failed")
@@ -179,10 +185,11 @@ func (e *Engine) Start(ctx context.Context, agent, p string) (finalResult *proto
 			e.mu.Lock()
 			result.IncludeSession = true
 			result.Session = e.sessionViewLocked(session)
+			result.Cleanup = cleanupViewOf(e.cleanupForSessionLocked(session))
 			e.mu.Unlock()
 			return result, nil
 		}
-		probe, probeErr := e.waitDisplayExists(work.Ctx, display.ID,
+		probe, probeErr := e.waitDisplayExists(startCtx, displayTarget(display),
 			remainingStartBudget(session, e.cfg.StartTimeout))
 		if probeErr != nil || !probe.Exists {
 			e.abortStart(session, "display_create_unconfirmed")
@@ -201,9 +208,9 @@ func (e *Engine) Start(ctx context.Context, agent, p string) (finalResult *proto
 			return e.finishRevokedStart(op, session), nil
 		}
 	} else {
-		probe, probeErr := e.waitDisplayExists(work.Ctx, 0, 4*time.Second)
+		probe, probeErr := e.waitDisplayExists(startCtx, device.DisplayTarget{}, 4*time.Second)
 		if probeErr != nil || !probe.Exists {
-			if e.cfg.ShizukuPrimaryOnly && e.workRevoked(work) {
+			if e.cfg.ShizukuBackend && e.workRevoked(work) {
 				return e.finishRevokedStart(op, session), nil
 			}
 			e.abortStart(session, "primary_unavailable")
@@ -223,12 +230,13 @@ func (e *Engine) Start(ctx context.Context, agent, p string) (finalResult *proto
 
 	e.noteKnownOutcome(op, OutcomeExecuted)
 	e.setOperationPhase(op, "first_observation")
-	public, _, obsErr := e.captureAndPublish(work.Ctx, work, session, true, false, "start", nil)
+	public, _, obsErr := e.captureAndPublish(startCtx, work, session, true, false, "start", nil)
 	result := newResult(op)
 	result.Outcome = OutcomeExecuted
 	e.mu.Lock()
 	result.IncludeSession = true
 	result.Session = e.sessionViewLocked(session)
+	result.Cleanup = cleanupViewOf(e.cleanupForSessionLocked(session))
 	e.mu.Unlock()
 	if obsErr != nil {
 		result.Observation = &protocol.Observation{
@@ -246,7 +254,7 @@ func (e *Engine) Start(ctx context.Context, agent, p string) (finalResult *proto
 		// step: an active session recovers with observe(P), a revoked one is a
 		// closure/status fact. Record which fact this is before planning.
 		e.mu.Lock()
-		if e.session != nil && e.session.State == SessionEnded {
+		if session.State == SessionEnded {
 			op.InputState = protocol.RecoveryInputRevoked
 		} else {
 			op.InputState = protocol.RecoveryInputRetired
@@ -279,16 +287,28 @@ func (e *Engine) activateSession(work *workState, session *sessionState, display
 }
 
 func (e *Engine) finishRevokedStart(op *operationState, session *sessionState) *protocol.Result {
-	if e.cfg.ShizukuPrimaryOnly {
+	if e.cfg.ShizukuBackend {
 		e.abortStart(session, protocol.CodeStopped)
 	}
-	result := e.finishWithError(op, "display_create", protocol.NewError(409, protocol.CodeStopped, "启动已撤销"))
+	e.mu.Lock()
+	outcome := revokedCreateOutcome(session)
+	e.mu.Unlock()
+	result := e.finishWithError(op, "display_create", protocol.NewErrorOutcome(409, protocol.CodeStopped, "启动已撤销", outcome))
 	e.mu.Lock()
 	result.IncludeSession = true
 	result.Session = e.sessionViewLocked(e.sessionByEpochLocked(session.Epoch))
 	result.Cleanup = cleanupViewOf(e.cleanupForSessionLocked(session))
 	e.mu.Unlock()
 	return result
+}
+
+// revokedCreateOutcome projects only the dispatch facts of the original start.
+// The caller holds the state lock.
+func revokedCreateOutcome(session *sessionState) string {
+	if session != nil && session.CreateDelivered && (session.CreateDispatched == nil || *session.CreateDispatched) {
+		return OutcomeUncertain
+	}
+	return OutcomeNotExecuted
 }
 
 // remainingStartBudget returns the time left in the create phase, with a small
@@ -307,14 +327,21 @@ func (e *Engine) waitForDisplay(work *workState, session *sessionState) (device.
 	deadline := time.Now().Add(e.cfg.StartTimeout)
 	for {
 		if e.workRevoked(work) {
-			return device.Display{}, protocol.NewError(409, protocol.CodeStopped, "启动已撤销")
+			e.mu.Lock()
+			outcome := revokedCreateOutcome(session)
+			e.mu.Unlock()
+			return device.Display{}, protocol.NewErrorOutcome(409, protocol.CodeStopped, "启动已撤销", outcome)
 		}
 		e.mu.Lock()
 		if session.CreateResult != nil && !*session.CreateResult {
 			code := session.CreateError
+			outcome := OutcomeUncertain
+			if session.CreateDispatched != nil && !*session.CreateDispatched {
+				outcome = OutcomeNotExecuted
+			}
 			e.mu.Unlock()
 			apiErr := protocol.NewErrorOutcome(503, protocol.CodeDisplayCreate,
-				"控制端未能创建虚拟屏", OutcomeNotExecuted)
+				"控制端未能创建虚拟屏", outcome)
 			if code != "" {
 				apiErr.WithDetail("app_code", controlledAppCode(code))
 			}

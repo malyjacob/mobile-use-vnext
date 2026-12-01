@@ -382,10 +382,36 @@ func (d *Device) callShizuku(ctx context.Context, session *shizukuSession,
 		return shizuku.Reply{}, false,
 			newErr(CodeAvailability, "the Shizuku generation closed before dispatch", nil)
 	}
+	if req.Kind == shizukuKindCommand || req.Kind == shizukuKindScreenshot {
+		req.AppInstance = device.AppInstanceOf(ctx)
+		req.CreateCommand = device.DisplayGenerationOf(ctx)
+	}
 	if req.TimeoutMS <= 0 {
 		req.TimeoutMS = durationMillisecondsWithin(d.timeout, shizukuCommandTimeoutMS)
 	}
 	return session.bridge.Call(ctx, req, payload)
+}
+
+// PrepareShizukuDisplay binds one create command to its control App instance
+// on the current authenticated Shizuku connection.
+func (d *Device) PrepareShizukuDisplay(ctx context.Context, commandID, appInstanceID string) error {
+	if !uuidPattern.MatchString(commandID) || !uuidPattern.MatchString(appInstanceID) {
+		return newErr(CodeInvalidArgs, "display preparation identities must be UUIDs", nil)
+	}
+	session, err := d.shizukuSessionFor(ctx)
+	if err != nil {
+		return err
+	}
+	reply, delivered, callErr := d.callShizuku(ctx, session, shizuku.Request{
+		Kind: shizuku.KindPrepareDisplay, CreateCommand: commandID, AppInstance: appInstanceID, TimeoutMS: 8000,
+	}, nil)
+	if callErr != nil || !delivered || !d.sessionIsCurrent(session) {
+		return newErr(CodeAvailability, "the Shizuku display preparation result is unknown", nil)
+	}
+	if reply.Status != shizukuStatusOK || reply.UID != shizukuUID {
+		return newErr(CodeHelper, "the Shizuku display preparation was not confirmed", nil)
+	}
+	return nil
 }
 
 // durationMilliseconds converts one budget to the bridge's integer millisecond

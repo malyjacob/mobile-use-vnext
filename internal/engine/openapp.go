@@ -115,7 +115,7 @@ func (e *Engine) appOpen(ctx context.Context, op *operationState, req *protocol.
 	}
 
 	probeCtx, cancel := context.WithTimeout(work.Ctx, 5*time.Second)
-	displayState, probeErr := e.dev.ProbeDisplay(probeCtx, session.Display.ID)
+	displayState, probeErr := e.dev.ProbeDisplay(probeCtx, displayTarget(session.Display))
 	cancel()
 	if probeErr != nil || !displayState.Exists {
 		return e.finishAppError(op, "revalidate",

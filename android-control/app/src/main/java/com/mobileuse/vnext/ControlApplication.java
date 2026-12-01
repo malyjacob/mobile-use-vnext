@@ -23,6 +23,8 @@ public final class ControlApplication extends Application {
     private ControlState state = ControlState.inactive();
     // 渲染器只由 ControlService 创建与关闭；Activity 只借用当前活动实例，不自行创建 EGL 资源。
     private VirtualDisplayRenderer renderer;
+    // 仅显式 Shizuku 开发 APK 注册；标准 ADB APK 保持 null。
+    private DisplayHelperProvider displayHelperProvider;
 
     @Override public void onCreate() {
         super.onCreate();
@@ -142,5 +144,13 @@ public final class ControlApplication extends Application {
 
     void setRenderer(VirtualDisplayRenderer latest) {
         renderer = latest;
+    }
+
+    void setDisplayHelperProvider(DisplayHelperProvider provider) {
+        displayHelperProvider = provider;
+    }
+
+    DisplayHelperProvider displayHelperProvider() {
+        return displayHelperProvider;
     }
 }

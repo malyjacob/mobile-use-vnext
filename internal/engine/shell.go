@@ -248,7 +248,7 @@ func (e *Engine) Shell(ctx context.Context, agent, p string, req *protocol.Shell
 	if admissionErr != nil {
 		return e.finishWithError(op, "admission", admissionErr), nil
 	}
-	if e.cfg.ShizukuPrimaryOnly {
+	if e.cfg.ShizukuBackend {
 		if req.Root {
 			return e.finishWithError(op, "admission",
 				protocol.NewError(409, protocol.CodeRootUnavailable, "未取得 root 权限")), nil

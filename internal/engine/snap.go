@@ -122,7 +122,7 @@ func (e *Engine) admitSnap(parent context.Context, agent, p, reference string) s
 	if e.maintenanceCancel != nil {
 		e.maintenanceCancel()
 	}
-	workCtx, cancel := context.WithTimeout(e.bindDeviceGenerationLocked(parentCtx), timeout)
+	workCtx, cancel := context.WithTimeout(e.bindWorkDeviceLocked(parentCtx, target.session), timeout)
 	work := &workState{
 		OperationID: op.ID, Agent: op.Agent, Kind: WorkSnap, Phase: "admitted",
 		Start: now, Deadline: now.Add(timeout), Ctx: workCtx, Cancel: cancel,
@@ -141,13 +141,13 @@ func (e *Engine) runSnap(work *workState, op *operationState) (*protocol.Result,
 	e.setOperationPhase(op, "capture")
 	e.setWorkPhase(work, "snap.capture")
 	probeCtx, cancel := context.WithTimeout(work.Ctx, 5*time.Second)
-	probe, probeErr := e.dev.ProbeDisplay(probeCtx, work.Display.ID)
+	probe, probeErr := e.dev.ProbeDisplay(probeCtx, displayTarget(work.Display))
 	cancel()
 	if probeErr != nil || !probe.Exists || probe.SFID == 0 {
 		return e.finishSnapPhase(op, work, "failed",
 			protocol.NewError(503, protocol.CodeDisplayUnavailable, "目标屏幕不可用")), nil
 	}
-	attempt, imageErr := e.readImageForAcquisitionOnDisplay(work.Ctx, work, work.Display.ID,
+	attempt, imageErr := e.readImageForAcquisitionOnDisplay(work.Ctx, work, displayTarget(work.Display),
 		"snap", probe.SFID)
 	if imageErr != nil {
 		return e.finishSnapPhase(op, work, "failed", imageErr), nil

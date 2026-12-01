@@ -467,6 +467,7 @@ final class ServiceClient implements AutoCloseable {
         final Boolean keyguardLocked;
         final VirtualDisplayHost.Descriptor primaryDisplay;
         final VirtualDisplayHost.Descriptor display;
+        final DisplayLost displayLost;
         final List<CommandResult> results;
         final List<String> messageAcks;
         final Long stopSeq;
@@ -475,7 +476,8 @@ final class ServiceClient implements AutoCloseable {
         SyncRequest(String selectedMode, String modeGeneration, boolean modeReady, boolean stopReady,
                 boolean notificationsEnabled, boolean backgroundRunning, Boolean powerInteractive,
                 Boolean keyguardLocked, VirtualDisplayHost.Descriptor primaryDisplay,
-                VirtualDisplayHost.Descriptor display, List<CommandResult> results,
+                VirtualDisplayHost.Descriptor display, DisplayLost displayLost,
+                List<CommandResult> results,
                 List<String> messageAcks, Long stopSeq, String stopReason) {
             this.selectedMode = selectedMode;
             this.modeGeneration = modeGeneration;
@@ -487,6 +489,7 @@ final class ServiceClient implements AutoCloseable {
             this.keyguardLocked = keyguardLocked;
             this.primaryDisplay = primaryDisplay;
             this.display = display;
+            this.displayLost = displayLost;
             this.results = Collections.unmodifiableList(new ArrayList<>(results));
             LinkedHashSet<String> uniqueAcks = new LinkedHashSet<>();
             if (messageAcks != null) {
@@ -528,6 +531,7 @@ final class ServiceClient implements AutoCloseable {
                         .put("primary_display", primaryDisplay == null
                                 ? JSONObject.NULL : primaryDisplay.toJson())
                         .put("display", display == null ? JSONObject.NULL : display.toJson())
+                        .put("display_lost", displayLost == null ? JSONObject.NULL : displayLost.toJson())
                         .put("command_results", array)
                         .put("message_acks", ackArray)
                         .put("stop_pending", stopSeq == null ? JSONObject.NULL
@@ -574,21 +578,50 @@ final class ServiceClient implements AutoCloseable {
         }
     }
 
+    /** 一次显式丢屏事实；由 App 保留到对应同步成功后清除。 */
+    static final class DisplayLost {
+        final String createCommandId;
+        final int displayId;
+        final String generation;
+
+        DisplayLost(String createCommandId, int displayId, String generation) {
+            this.createCommandId = createCommandId;
+            this.displayId = displayId;
+            this.generation = generation;
+        }
+
+        JSONObject toJson() throws JSONException {
+            return new JSONObject().put("create_command_id", createCommandId)
+                    .put("display_id", displayId).put("generation", generation);
+        }
+    }
+
     /** 回执只确认 App 本地处理结果，不证明物理资源已释放。 */
     static final class CommandResult {
         final String id;
         final boolean success;
         final String errorCode;
+        // 仅 create_display 携带：App 是否跨过 CREATE 派发边界。
+        final Boolean dispatched;
 
         CommandResult(String id, boolean success, String errorCode) {
+            this(id, success, errorCode, null);
+        }
+
+        CommandResult(String id, boolean success, String errorCode, Boolean dispatched) {
             this.id = id;
             this.success = success;
             this.errorCode = errorCode;
+            this.dispatched = dispatched;
         }
 
         JSONObject toJson() throws JSONException {
-            return new JSONObject().put("command_id", id).put("ok", success)
+            JSONObject json = new JSONObject().put("command_id", id).put("ok", success)
                     .put("error_code", errorCode == null ? JSONObject.NULL : errorCode);
+            if (dispatched != null) {
+                json.put("dispatched", dispatched.booleanValue());
+            }
+            return json;
         }
     }
 

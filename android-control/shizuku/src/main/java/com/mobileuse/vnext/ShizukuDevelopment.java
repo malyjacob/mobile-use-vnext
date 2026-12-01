@@ -1,6 +1,7 @@
 package com.mobileuse.vnext;
 
 import android.content.Context;
+import android.os.IBinder;
 import android.os.SystemClock;
 import android.system.ErrnoException;
 import android.system.Os;
@@ -13,6 +14,9 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
@@ -36,9 +40,12 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * prepares the runtime directory, observes the Shizuku binder and the Go child;
  * it never exposes a token through argv, stderr or a UI surface.
  */
-public final class ShizukuDevelopment {
+public final class ShizukuDevelopment implements DisplayHelperProvider {
 
     private static final Object INSTANCE_LOCK = new Object();
+    private static final ShizukuDevelopment INSTANCE = new ShizukuDevelopment();
+    private static final int MAX_CANCELLED_DISPLAYS = 64;
+    private static volatile DisplayInputGuard inputGuard;
     private static Controller active;
 
     private ShizukuDevelopment() {
@@ -59,6 +66,9 @@ public final class ShizukuDevelopment {
             }
             Controller controller = new Controller(application);
             active = controller;
+            if (application instanceof ControlApplication) {
+                ((ControlApplication) application).setDisplayHelperProvider(INSTANCE);
+            }
             controller.start();
         }
     }
@@ -75,7 +85,43 @@ public final class ShizukuDevelopment {
         }
     }
 
-    private static final class Controller {
+    /** Reflective entry point used by {@code ControlService} to gate directed input. */
+    public static void setDisplayInputGuard(DisplayInputGuard guard) {
+        inputGuard = guard;
+    }
+
+    static DisplayInputGuard currentInputGuard() {
+        return inputGuard;
+    }
+
+    @Override
+    public IBinder takePreparedDisplay(String createCommandId) {
+        Controller controller = active;
+        return controller == null ? null : controller.takePreparedDisplay(createCommandId);
+    }
+
+    @Override
+    public void discardPreparedDisplay(String createCommandId) {
+        Controller controller = active;
+        if (controller != null) {
+            controller.discardPreparedDisplay(createCommandId);
+        }
+    }
+
+    @Override
+    public void releaseDisplay(String createCommandId) {
+        Controller controller = active;
+        if (controller != null) {
+            controller.releaseDisplay(createCommandId);
+        }
+    }
+
+    /** One authenticated bridge request; it runs on a dedicated preparation thread. */
+    interface DisplayPreparation {
+        boolean prepareDisplay(String createCommandId, String appInstanceId, long timeoutMs);
+    }
+
+    private static final class Controller implements DisplayPreparation {
 
         private static final String RUNTIME_DIRECTORY = "shizuku-runtime";
         private static final String U2_ASSET = "shizuku/u2.jar";
@@ -116,6 +162,21 @@ public final class ShizukuDevelopment {
         private long lastBindAttempt;
         private long lastPermissionCheck;
         private volatile AppShizukuBridge bridge;
+        private final Object displayLock = new Object();
+        private final Map<String, ShizukuDisplaySession> preparedDisplays =
+                new LinkedHashMap<String, ShizukuDisplaySession>();
+        private final Map<String, ShizukuDisplaySession> activeDisplays =
+                new LinkedHashMap<String, ShizukuDisplaySession>();
+        // Cancel markers close the race between an asynchronous prepare and a
+        // cancel/STOP that arrives before the prepared registry entry exists.
+        private final Map<String, Boolean> cancelledDisplays =
+                new LinkedHashMap<String, Boolean>(16, 0.75f, true) {
+                    @Override
+                    protected boolean removeEldestEntry(Map.Entry<String, Boolean> eldest) {
+                        return size() > MAX_CANCELLED_DISPLAYS;
+                    }
+                };
+        private long displaySequence;
 
         Controller(Context context) {
             this.context = context;
@@ -162,7 +223,11 @@ public final class ShizukuDevelopment {
             synchronized (lifecycleLock) {
                 stopped = true;
             }
+            if (context instanceof ControlApplication) {
+                ((ControlApplication) context).setDisplayHelperProvider(null);
+            }
             worker.shutdownNow();
+            clearDisplaySessions();
             closeBridge("development_stop");
             Process process;
             synchronized (processLock) {
@@ -183,6 +248,156 @@ public final class ShizukuDevelopment {
                 // Go removes its own socket on exit; this is best effort.
             }
             log.record("development_stop");
+        }
+
+        @Override
+        public boolean prepareDisplay(String createCommandId, String appInstanceId, long timeoutMs) {
+            if (!isUuid(createCommandId) || !isUuid(appInstanceId)) {
+                return false;
+            }
+            ShizukuDisplaySession candidate;
+            long sequence;
+            synchronized (displayLock) {
+                if (stopped || preparedDisplays.containsKey(createCommandId)
+                        || activeDisplays.containsKey(createCommandId)
+                        || cancelledDisplays.containsKey(createCommandId)) {
+                    return false;
+                }
+                sequence = ++displaySequence;
+                candidate = new ShizukuDisplaySession(context, log, createCommandId,
+                        appInstanceId, sequence, new DisplayLostListener(createCommandId));
+            }
+            if (!candidate.beginBind()) {
+                candidate.discard();
+                return false;
+            }
+            boolean ready = candidate.awaitBound(timeoutMs);
+            synchronized (displayLock) {
+                if (ready && !stopped && !cancelledDisplays.containsKey(createCommandId)) {
+                    preparedDisplays.put(createCommandId, candidate);
+                    log.record("display_prepared", sequence, null);
+                    return true;
+                }
+            }
+            candidate.discard();
+            log.record("display_prepare_failed", sequence, candidate.failureCode());
+            return false;
+        }
+
+        IBinder takePreparedDisplay(String createCommandId) {
+            if (createCommandId == null) {
+                return null;
+            }
+            ShizukuDisplaySession prepared;
+            ShizukuDisplaySession unusable = null;
+            synchronized (displayLock) {
+                prepared = preparedDisplays.remove(createCommandId);
+                if (prepared == null) {
+                    return null;
+                }
+                if (!prepared.isBound()) {
+                    unusable = prepared;
+                    prepared = null;
+                } else {
+                    activeDisplays.put(createCommandId, prepared);
+                }
+            }
+            if (unusable != null) {
+                unusable.discard();
+                return null;
+            }
+            log.record("display_taken", 0L, null);
+            return prepared.endpoint();
+        }
+
+        void discardPreparedDisplay(String createCommandId) {
+            if (createCommandId == null) {
+                return;
+            }
+            ShizukuDisplaySession removed;
+            synchronized (displayLock) {
+                rememberCancelledLocked(createCommandId);
+                removed = preparedDisplays.remove(createCommandId);
+                if (removed == null) {
+                    removed = activeDisplays.remove(createCommandId);
+                }
+            }
+            if (removed != null) {
+                removed.discard();
+            }
+        }
+
+        void releaseDisplay(String createCommandId) {
+            if (createCommandId == null) {
+                return;
+            }
+            ShizukuDisplaySession removed;
+            synchronized (displayLock) {
+                rememberCancelledLocked(createCommandId);
+                removed = preparedDisplays.remove(createCommandId);
+                if (removed == null) {
+                    removed = activeDisplays.remove(createCommandId);
+                }
+            }
+            if (removed != null) {
+                removed.discard();
+                log.record("display_released");
+            }
+        }
+
+        private void rememberCancelledLocked(String createCommandId) {
+            cancelledDisplays.put(createCommandId, Boolean.TRUE);
+        }
+
+        private void clearDisplaySessions() {
+            ArrayList<ShizukuDisplaySession> snapshot = new ArrayList<ShizukuDisplaySession>();
+            synchronized (displayLock) {
+                snapshot.addAll(preparedDisplays.values());
+                snapshot.addAll(activeDisplays.values());
+                preparedDisplays.clear();
+                activeDisplays.clear();
+            }
+            for (ShizukuDisplaySession display : snapshot) {
+                display.discard();
+            }
+        }
+
+        private void onDisplaySessionLost(String createCommandId) {
+            ShizukuDisplaySession lost;
+            synchronized (displayLock) {
+                lost = preparedDisplays.remove(createCommandId);
+                if (lost == null) {
+                    lost = activeDisplays.remove(createCommandId);
+                }
+            }
+            if (lost != null) {
+                log.record("display_helper_lost");
+                lost.discard();
+            }
+        }
+
+        private static boolean isUuid(String value) {
+            if (value == null || value.length() != 36) {
+                return false;
+            }
+            try {
+                return java.util.UUID.fromString(value).toString().equalsIgnoreCase(value);
+            } catch (IllegalArgumentException rejected) {
+                return false;
+            }
+        }
+
+        private final class DisplayLostListener implements ShizukuDisplaySession.Listener {
+            private final String commandId;
+
+            DisplayLostListener(String commandId) {
+                this.commandId = commandId;
+            }
+
+            @Override
+            public void onDisplayHelperLost() {
+                onDisplaySessionLost(commandId);
+            }
         }
 
         private void tickSafely() {
@@ -250,6 +465,7 @@ public final class ShizukuDevelopment {
                             bridge = null;
                         }
                     }
+                    clearDisplaySessions();
                 }
                 installBridge(new AppShizukuBridge(socketFile.getAbsolutePath(), config.bridgeToken,
                         session, hooks, log, new Runnable() {
@@ -257,7 +473,7 @@ public final class ShizukuDevelopment {
                             public void run() {
                                 onPermissionDeniedFromBridge();
                             }
-                        }));
+                        }, this));
             }
             monitorWrapperExit();
             long now = SystemClock.elapsedRealtime();
@@ -385,6 +601,7 @@ public final class ShizukuDevelopment {
             if (current != null) {
                 current.close();
                 log.record("bridge_close", 0L, code);
+                clearDisplaySessions();
             }
         }
 

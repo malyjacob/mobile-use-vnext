@@ -16,16 +16,23 @@ import (
 	"github.com/malyjacob/mobile-use-vnext/internal/treetext"
 )
 
+func displayTarget(display device.Display) device.DisplayTarget {
+	if display.ID == 0 || display.Generation == "" {
+		return device.DisplayTarget{}
+	}
+	return device.DisplayTarget{ID: display.ID, Generation: display.Generation}
+}
+
 // waitDisplayExists polls the display identity for a bounded grace period.
 // SurfaceFlinger/DisplayManager can expose a newly created display a moment
 // after the App reports it; a single transient miss is not absence.
-func (e *Engine) waitDisplayExists(ctx context.Context, displayID int,
+func (e *Engine) waitDisplayExists(ctx context.Context, target device.DisplayTarget,
 	timeout time.Duration) (device.DisplayState, error) {
 	deadline := time.Now().Add(timeout)
 	var lastErr error
 	for {
 		probeCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
-		state, err := e.dev.ProbeDisplay(probeCtx, displayID)
+		state, err := e.dev.ProbeDisplay(probeCtx, target)
 		cancel()
 		if err == nil && state.Exists {
 			return state, nil
@@ -46,7 +53,11 @@ func (e *Engine) waitDisplayExists(ctx context.Context, displayID int,
 
 // displayConfirmedAbsent requires two consecutive definitive absence probes so
 // a transient listing gap is never reported as physical release.
-func (e *Engine) displayConfirmedAbsent(ctx context.Context, displayID int) (bool, bool) {
+func (e *Engine) displayConfirmedAbsent(ctx context.Context, target device.DisplayTarget) (bool, bool) {
+	ctx = e.bindCleanupReadGeneration(ctx)
+	if e.cfg.ShizukuBackend && device.TransportGenerationOf(ctx) == 0 {
+		return false, false
+	}
 	for attempt := 0; attempt < 2; attempt++ {
 		if attempt > 0 {
 			timer := time.NewTimer(250 * time.Millisecond)
@@ -57,7 +68,7 @@ func (e *Engine) displayConfirmedAbsent(ctx context.Context, displayID int) (boo
 				return false, false
 			}
 		}
-		absent, known := e.displayAbsent(ctx, displayID)
+		absent, known := e.displayAbsent(ctx, target)
 		if !known {
 			return false, false
 		}
@@ -148,7 +159,7 @@ func (e *Engine) captureAndPublish(ctx context.Context, work *workState, session
 	}
 	session = snapshot
 	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	probe, probeErr := e.dev.ProbeDisplay(probeCtx, session.Display.ID)
+	probe, probeErr := e.dev.ProbeDisplay(probeCtx, displayTarget(session.Display))
 	cancel()
 	if probeErr != nil || !probe.Exists {
 		coreErr := protocol.NewError(503, protocol.CodeDisplayUnavailable, "目标屏幕不可用")
@@ -1206,16 +1217,16 @@ func (e *Engine) publicCandidate(cap device.Capture, projection *Projection) (*p
 // different surfaces.
 func (e *Engine) readImageForAcquisition(ctx context.Context, work *workState,
 	session *sessionState, phase string, sfid uint64) (*imageAttempt, *protocol.APIError) {
-	return e.readImageForAcquisitionOnDisplay(ctx, work, session.Display.ID, phase, sfid)
+	return e.readImageForAcquisitionOnDisplay(ctx, work, displayTarget(session.Display), phase, sfid)
 }
 
 // readImageForAcquisitionOnDisplay is the same verified read bound to an
-// explicit logical display id. Snap uses the id fixed at admission instead of a
+// explicit display target. Snap uses the target fixed at admission instead of a
 // live session snapshot.
 func (e *Engine) readImageForAcquisitionOnDisplay(ctx context.Context, work *workState,
-	displayID int, phase string, sfid uint64) (*imageAttempt, *protocol.APIError) {
+	target device.DisplayTarget, phase string, sfid uint64) (*imageAttempt, *protocol.APIError) {
 	attempt := e.readImage(ctx, work, phase, sfid)
-	if attempt.read && !e.verifyImageTarget(ctx, displayID, sfid) {
+	if attempt.read && !e.verifyImageTarget(ctx, target, sfid) {
 		attempt.meta, attempt.data, attempt.read = nil, nil, false
 		attempt.err = protocol.NewError(503, protocol.CodeImageCapture, "截图期间目标屏幕身份已变化")
 		return attempt, protocol.NewError(503, protocol.CodeDisplayUnavailable, "目标屏幕不可用")
@@ -1252,10 +1263,10 @@ func (e *Engine) readImage(ctx context.Context, work *workState, phase string,
 
 // verifyImageTarget re-reads the display identity after the image read so the
 // image and the tree belong to the same target surface.
-func (e *Engine) verifyImageTarget(ctx context.Context, displayID int, sfid uint64) bool {
+func (e *Engine) verifyImageTarget(ctx context.Context, target device.DisplayTarget, sfid uint64) bool {
 	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	state, err := e.dev.ProbeDisplay(probeCtx, displayID)
+	state, err := e.dev.ProbeDisplay(probeCtx, target)
 	return err == nil && state.Exists && state.SFID == sfid
 }
 

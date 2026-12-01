@@ -140,11 +140,11 @@ func (f *fakeDevice) StopU2(context.Context) error   { return nil }
 func (f *fakeDevice) LogicalSize(context.Context) (int, int, int, error) {
 	return f.width, f.height, f.density, nil
 }
-func (f *fakeDevice) ProbeDisplay(_ context.Context, id int) (device.DisplayState, error) {
+func (f *fakeDevice) ProbeDisplay(_ context.Context, target device.DisplayTarget) (device.DisplayState, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.probeCalls++
-	if id == 0 {
+	if target.Primary() {
 		return device.DisplayState{Exists: true, SFID: 1}, nil
 	}
 	sfid := f.sfid
@@ -209,6 +209,9 @@ func (f *fakeDevice) StartDisplayHelper(context.Context, string, string) error {
 	f.helperCalls++
 	f.mu.Unlock()
 	return nil
+}
+func (f *fakeDevice) PrepareShizukuDisplay(ctx context.Context, commandID, appInstanceID string) error {
+	return f.StartDisplayHelper(ctx, commandID, appInstanceID)
 }
 func (f *fakeDevice) ExecutionIdentity(context.Context) (device.BootIdentity, error) {
 	f.mu.Lock()

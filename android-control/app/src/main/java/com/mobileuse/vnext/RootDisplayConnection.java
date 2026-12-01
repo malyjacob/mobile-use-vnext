@@ -22,15 +22,25 @@ final class RootDisplayConnection {
     private final String commandId;
     private final String appInstance;
     private final Listener listener;
+    private final int eventUid;
+    private final boolean allowImeDegrade;
+    private final boolean shizukuMode;
+    private final Runnable releaseBinding;
+    private final String displayName;
+    private final String ownerPackage;
+    private final int imeMode;
     private final Binder lifetime = new Binder();
     private final DisplayAttemptGate gate = new DisplayAttemptGate();
     private final Object stateLock = new Object();
     private final AtomicBoolean deathCleanupStarted = new AtomicBoolean();
+    private final AtomicBoolean bindingReleased = new AtomicBoolean();
+    private final AtomicBoolean compensationAttempted = new AtomicBoolean();
     private final IBinder.DeathRecipient helperDied = this::onHelperDied;
+    private volatile String imeOutcome = "ime_unknown";
     private final Binder events = new Binder() {
         @Override protected boolean onTransact(int code, Parcel data, Parcel reply, int flags)
                 throws RemoteException {
-            if (Binder.getCallingUid() != 0) throw new SecurityException("display_root_required");
+            if (Binder.getCallingUid() != eventUid) throw new SecurityException("display_helper_uid_required");
             data.enforceInterface(RootDisplayProtocol.EVENTS);
             if (!commandId.equals(data.readString()) || !appInstance.equals(data.readString())) {
                 throw new SecurityException("display_attempt_mismatch");
@@ -81,9 +91,23 @@ final class RootDisplayConnection {
     private int displayId = -1;
 
     RootDisplayConnection(String command, String instance, Listener changed) {
+        this(command, instance, changed, 0, false, null, "MobileUseAgent",
+                "com.mobileuse.vnext", RootDisplayProtocol.IME_MODE_REQUIRE_HIDE);
+    }
+
+    RootDisplayConnection(String command, String instance, Listener changed,
+            int expectedEventUid, boolean allowImeDegrade, Runnable releaseBinding,
+            String displayName, String ownerPackage, int imeMode) {
         commandId = command;
         appInstance = instance;
         listener = changed;
+        eventUid = expectedEventUid;
+        this.allowImeDegrade = allowImeDegrade;
+        shizukuMode = allowImeDegrade;
+        this.releaseBinding = releaseBinding;
+        this.displayName = displayName;
+        this.ownerPackage = ownerPackage;
+        this.imeMode = imeMode;
     }
 
     /** The bootstrap offer may precede CREATE or arrive while CREATE waits asynchronously. */
@@ -227,6 +251,9 @@ final class RootDisplayConnection {
             request.writeInt(pending.width);
             request.writeInt(pending.height);
             request.writeInt(pending.density);
+            request.writeString(displayName);
+            request.writeString(ownerPackage);
+            request.writeInt(imeMode);
             if (!root.transact(RootDisplayProtocol.CREATE, request, null, IBinder.FLAG_ONEWAY)) {
                 terminal = true;
             }
@@ -271,12 +298,19 @@ final class RootDisplayConnection {
             createRequest = null;
             gate.settle();
             completed = pending;
-            if (status == RootDisplayProtocol.RESULT_OK && id > 0
-                    && policy == RootDisplayProtocol.IME_HIDE && capability != null
-                    && !gate.cancelled() && !stopped) {
+            boolean displayCreated = status == RootDisplayProtocol.RESULT_OK && id > 0
+                    && capability != null && !gate.cancelled() && !stopped;
+            if (displayCreated && (allowImeDegrade || policy == RootDisplayProtocol.IME_HIDE)) {
                 displayId = id;
                 resultId = id;
                 error = null;
+                if (policy == RootDisplayProtocol.IME_HIDE) {
+                    imeOutcome = "ime_hide_confirmed";
+                } else if (policy == RootDisplayProtocol.IME_DEFAULT) {
+                    imeOutcome = "ime_default";
+                } else {
+                    imeOutcome = "ime_unconfirmed";
+                }
             } else {
                 error = createError(status == RootDisplayProtocol.RESULT_OK
                         ? RootDisplayProtocol.RESULT_CREATE_FAILED : status);
@@ -294,8 +328,16 @@ final class RootDisplayConnection {
             if (pending == null || pending.token != token) return;
             completed = takeVerifyLocked();
             if (status == RootDisplayProtocol.RESULT_OK
-                    && policy == RootDisplayProtocol.IME_HIDE && !gate.cancelled()) {
+                    && (allowImeDegrade || policy == RootDisplayProtocol.IME_HIDE)
+                    && !gate.cancelled()) {
                 error = null;
+                if (policy == RootDisplayProtocol.IME_HIDE) {
+                    imeOutcome = "ime_hide_confirmed";
+                } else if (policy == RootDisplayProtocol.IME_DEFAULT) {
+                    imeOutcome = "ime_default";
+                } else {
+                    imeOutcome = "ime_unconfirmed";
+                }
             } else if (status == RootDisplayProtocol.RESULT_CANCELLED) {
                 error = "display_create_cancelled";
             } else if (status == RootDisplayProtocol.RESULT_HELPER_UNAVAILABLE) {
@@ -366,6 +408,11 @@ final class RootDisplayConnection {
 
     boolean cleanupConfirmed() {
         synchronized (stateLock) {
+            if (shizukuMode) {
+                // The display callback token dies with the helper process, so the
+                // system reaps the display. The App-side release is diagnostic.
+                return gate.cancelledBeforeDispatch() || rootDead;
+            }
             return gate.cancelledBeforeDispatch()
                     || (rootDead && deathCleanupConfirmed);
         }
@@ -386,9 +433,45 @@ final class RootDisplayConnection {
         if (!deathCleanupStarted.compareAndSet(false, true)) return;
         boolean confirmed = cap == null || cap.release();
         synchronized (stateLock) {
-            deathCleanupConfirmed = confirmed;
+            deathCleanupConfirmed = shizukuMode || confirmed;
         }
         listener.onHelperChanged();
+    }
+
+    /** Releases the App-side Shizuku binding for this attempt; idempotent and non-blocking. */
+    void releaseBinding() {
+        Runnable action = releaseBinding;
+        if (action == null || !bindingReleased.compareAndSet(false, true)) return;
+        action.run();
+    }
+
+    boolean dispatched() {
+        return gate.dispatched();
+    }
+
+    String imeOutcome() {
+        return imeOutcome;
+    }
+
+    boolean shizukuMode() {
+        return shizukuMode;
+    }
+
+    /**
+     * One diagnostic attempt of the App-UID cross-UID release. The result is a
+     * local fact only: the display's physical release is proven by the helper
+     * exit, binder death and the service-side absence probe.
+     */
+    void diagnosticRelease() {
+        if (!shizukuMode || !compensationAttempted.compareAndSet(false, true)) return;
+        Capability capabilityNow;
+        synchronized (stateLock) {
+            capabilityNow = capability;
+        }
+        boolean allowed = capabilityNow != null && capabilityNow.release();
+        DiagnosticLog.event(DiagnosticLog.Event.DISPLAY_RELEASED, null,
+                allowed ? "app_compensation_allowed" : "app_compensation_denied",
+                -1, displayId, commandId);
     }
 
     boolean helperAlive() {

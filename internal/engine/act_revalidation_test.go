@@ -42,16 +42,16 @@ func newRevalDevice() *revalDevice {
 	return &revalDevice{fakeDevice: newFakeDevice()}
 }
 
-func (d *revalDevice) ProbeDisplay(ctx context.Context, id int) (device.DisplayState, error) {
+func (d *revalDevice) ProbeDisplay(ctx context.Context, target device.DisplayTarget) (device.DisplayState, error) {
 	d.recMu.Lock()
 	hook := d.onProbe
 	d.recMu.Unlock()
 	if hook != nil {
-		if state, err, handled := hook(ctx, id); handled {
+		if state, err, handled := hook(ctx, target.ID); handled {
 			return state, err
 		}
 	}
-	return d.fakeDevice.ProbeDisplay(ctx, id)
+	return d.fakeDevice.ProbeDisplay(ctx, target)
 }
 
 func (d *revalDevice) Capture(ctx context.Context, display device.Display) (device.Capture, error) {

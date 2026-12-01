@@ -540,7 +540,7 @@ func (e *Engine) captureForActRevalidation(work *workState) (
 		return nil, nil, protocol.NewError(409, protocol.CodeSessionEnded, "原会话已结束")
 	}
 	probeCtx, cancel := context.WithTimeout(work.Ctx, 5*time.Second)
-	state, err := e.dev.ProbeDisplay(probeCtx, session.Display.ID)
+	state, err := e.dev.ProbeDisplay(probeCtx, displayTarget(session.Display))
 	cancel()
 	if e.workRevoked(work) || work.Ctx.Err() != nil {
 		return nil, nil, stoppedActRevalidation()

@@ -147,9 +147,9 @@ func (d *ordinaryAdmissionIODevice) Capture(ctx context.Context, display device.
 	return d.Device.Capture(ctx, display)
 }
 
-func (d *ordinaryAdmissionIODevice) ProbeDisplay(ctx context.Context, id int) (device.DisplayState, error) {
+func (d *ordinaryAdmissionIODevice) ProbeDisplay(ctx context.Context, target device.DisplayTarget) (device.DisplayState, error) {
 	d.touched()
-	return d.Device.ProbeDisplay(ctx, id)
+	return d.Device.ProbeDisplay(ctx, target)
 }
 
 func (d *ordinaryAdmissionIODevice) Tap(ctx context.Context, id, x, y int) (device.DispatchReceipt, error) {

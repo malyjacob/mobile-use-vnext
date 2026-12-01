@@ -31,7 +31,8 @@ final class DiagnosticLog {
         STOP_REQUESTED("control.stop.requested"), STOP_CONFIRMED("control.stop.confirmed"),
         RESPONSE_DISCARDED("control.response.discarded"),
         COMMAND_START("command.start"), COMMAND_END("command.end"),
-        DISPLAY_CREATED("display.created"), DISPLAY_RELEASED("display.released"),
+        DISPLAY_CREATED("display.created"), DISPLAY_VISIBLE("display.visible"),
+        DISPLAY_RELEASED("display.released"),
         DISPLAY_LOST("display.lost"),
         // 虚拟屏只读预览：仅记受控短码（EGL/窗口失败原因），绝不记图像、尺寸或坐标。
         PREVIEW_RENDERER_ERROR("preview.renderer_error"),

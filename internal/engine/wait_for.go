@@ -267,7 +267,7 @@ func (e *Engine) pollWaitConditions(work *workState, session *sessionState,
 					return protocol.WaitTriggerTimeout, e.terminalReuse(run), nil
 				}
 				probeCtx, cancel := context.WithTimeout(work.Ctx, remProbe)
-				state, probeErr := e.dev.ProbeDisplay(probeCtx, session.Display.ID)
+				state, probeErr := e.dev.ProbeDisplay(probeCtx, displayTarget(session.Display))
 				cancel()
 				switch {
 				case probeErr == nil && state.Exists:
@@ -408,7 +408,7 @@ func (e *Engine) completeWaitCapture(ctx context.Context, work *workState,
 	publication := &waitPublication{}
 
 	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	probe, probeErr := e.dev.ProbeDisplay(probeCtx, session.Display.ID)
+	probe, probeErr := e.dev.ProbeDisplay(probeCtx, displayTarget(session.Display))
 	cancel()
 	if probeErr != nil || !probe.Exists {
 		coreErr := protocol.NewError(503, protocol.CodeDisplayUnavailable, "目标屏幕不可用")

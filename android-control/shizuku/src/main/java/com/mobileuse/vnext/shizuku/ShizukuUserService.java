@@ -67,6 +67,9 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
     private static final int MAX_COORDINATE = 1000000;
     private static final int MIN_SWIPE_MS = 50;
     private static final int MAX_SWIPE_MS = 2000;
+    // 执行侧只做有界格式白名单：0 保持 04 的主屏行为，正 ID 的实际授权由
+    // App 执行代理的活动尝试记录决定；这里不接受超过 9999 的显示 ID。
+    private static final int MAX_INPUT_DISPLAY_ID = 9999;
 
     private static final Pattern TOKEN_PATTERN = Pattern.compile("^[0-9a-f]{64}$");
     private static final Pattern DECIMAL_PATTERN = Pattern.compile("^[0-9]{1,20}$");
@@ -342,14 +345,14 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
     private static String[] parseInput(String command) {
         String[] parts = command.split(" ", -1);
         if (parts.length < 5 || !"input".equals(parts[0]) || !"-d".equals(parts[1])
-                || !"0".equals(parts[2])) {
+                || parseDisplayId(parts[2]) < 0) {
             return null;
         }
         if ("tap".equals(parts[3]) && parts.length == 6) {
             if (!validCoordinate(parts[4]) || !validCoordinate(parts[5])) {
                 return null;
             }
-            return argv("/system/bin/input", "-d", "0", "tap", parts[4], parts[5]);
+            return argv("/system/bin/input", "-d", parts[2], "tap", parts[4], parts[5]);
         }
         if ("swipe".equals(parts[3]) && parts.length == 9) {
             if (!validCoordinate(parts[4]) || !validCoordinate(parts[5])
@@ -360,14 +363,29 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
             if (duration < MIN_SWIPE_MS || duration > MAX_SWIPE_MS) {
                 return null;
             }
-            return argv("/system/bin/input", "-d", "0", "swipe",
+            return argv("/system/bin/input", "-d", parts[2], "swipe",
                     parts[4], parts[5], parts[6], parts[7], parts[8]);
         }
         if ("keyevent".equals(parts[3]) && parts.length == 5
                 && KEY_PATTERN.matcher(parts[4]).matches()) {
-            return argv("/system/bin/input", "-d", "0", "keyevent", parts[4]);
+            return argv("/system/bin/input", "-d", parts[2], "keyevent", parts[4]);
         }
         return null;
+    }
+
+    /** Returns -1 for a malformed or out-of-range display id; 0..9999 otherwise. */
+    private static int parseDisplayId(String value) {
+        if (value == null || value.isEmpty() || value.length() > 4) {
+            return -1;
+        }
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c < '0' || c > '9') {
+                return -1;
+            }
+        }
+        int displayId = Integer.parseInt(value);
+        return displayId <= MAX_INPUT_DISPLAY_ID ? displayId : -1;
     }
 
     private static String[] parseScreenshot(String arg) {

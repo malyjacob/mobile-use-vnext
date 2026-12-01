@@ -377,7 +377,7 @@ func TestRecoveryRevalidatesAppAfterDeviceWait(t *testing.T) {
 	entered, release := make(chan struct{}), make(chan struct{})
 	// StartRecovery has no App, so it must not probe before the sync below.
 	probeCalls := 0
-	dev := &hookedDevice{Device: base, probe: func(ctx context.Context, id int) (device.DisplayState, error) {
+	dev := &hookedDevice{Device: base, probe: func(ctx context.Context, target device.DisplayTarget) (device.DisplayState, error) {
 		probeCalls++
 		if probeCalls == 1 {
 			close(entered)
@@ -387,7 +387,7 @@ func TestRecoveryRevalidatesAppAfterDeviceWait(t *testing.T) {
 				return device.DisplayState{}, ctx.Err()
 			}
 		}
-		return base.ProbeDisplay(ctx, id)
+		return base.ProbeDisplay(ctx, target)
 	}}
 	e := recoveryEngine(t, oldLedger(), dev)
 	if err := e.StartRecovery(context.Background()); err != nil {

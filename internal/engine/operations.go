@@ -251,6 +251,16 @@ func (e *Engine) setOperationReference(op *operationState, reference string) {
 	e.mu.Unlock()
 }
 
+// bindWorkDeviceLocked freezes the identities of the transport, App and display.
+func (e *Engine) bindWorkDeviceLocked(ctx context.Context, session *sessionState) context.Context {
+	ctx = device.WithAppInstance(e.bindDeviceGenerationLocked(ctx), e.app.InstanceID)
+	generation := ""
+	if session != nil && session.State != SessionEnded && session.Mode == "virtual" {
+		generation = session.Display.Generation
+	}
+	return device.WithDisplayGeneration(ctx, generation)
+}
+
 // acquireWork takes the single ordinary device work position. Device I/O and
 // tree work happen outside the state lock.
 func (e *Engine) acquireWork(op *operationState, kind string) (*workState, *protocol.APIError) {
@@ -292,7 +302,7 @@ func (e *Engine) acquireWork(op *operationState, kind string) (*workState, *prot
 	if e.maintenanceCancel != nil {
 		e.maintenanceCancel()
 	}
-	ctx, cancel := context.WithTimeout(e.bindDeviceGenerationLocked(context.Background()), timeout)
+	ctx, cancel := context.WithTimeout(e.bindWorkDeviceLocked(context.Background(), e.session), timeout)
 	work := &workState{
 		OperationID: op.ID, Agent: op.Agent, Kind: kind, Phase: "admitted",
 		Start: time.Now(), Deadline: time.Now().Add(timeout), Ctx: ctx, Cancel: cancel, Projector: e.projector,
@@ -382,7 +392,7 @@ func (e *Engine) acquireWaitWork(op *operationState, agent, reference string,
 	if e.maintenanceCancel != nil {
 		e.maintenanceCancel()
 	}
-	ctx, cancel := context.WithTimeout(e.bindDeviceGenerationLocked(parent), workTimeout)
+	ctx, cancel := context.WithTimeout(e.bindWorkDeviceLocked(parent, target.session), workTimeout)
 	work := &workState{
 		OperationID: op.ID, Agent: op.Agent, Kind: WorkWaitFor, Phase: "admitted",
 		Start: now, Deadline: now.Add(workTimeout), Ctx: ctx, Cancel: cancel,
@@ -461,7 +471,7 @@ func sessionBeforeDeadline(session *sessionState, now time.Time) bool {
 func (e *Engine) workAuthorizedLocked(work *workState, now time.Time) bool {
 	return work != nil && e.work == work && !work.Revoked && !e.shuttingDown && e.deviceReady &&
 		!e.deviceDisconnectedLocked() && work.Ctx.Err() == nil &&
-		(!e.cfg.ShizukuPrimaryOnly || device.TransportGenerationOf(work.Ctx) == e.deviceGeneration) &&
+		(!e.cfg.ShizukuBackend || device.TransportGenerationOf(work.Ctx) == e.deviceGeneration) &&
 		e.session != nil && e.session.State != SessionEnded && e.session.Epoch == work.SessionEpoch && sessionBeforeDeadline(e.session, now) &&
 		e.session.AppInstanceID == e.app.InstanceID && e.session.ModeGeneration == e.app.ModeGeneration &&
 		e.session.Mode == e.app.Mode

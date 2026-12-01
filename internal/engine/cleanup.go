@@ -23,7 +23,7 @@ type cleanupTarget struct {
 	createCommand string
 	identity      device.BootIdentity
 	createResult  *bool
-	createError   string
+	displayLost   bool
 	tasks         []taskEntry
 }
 
@@ -35,7 +35,7 @@ func targetOf(session *sessionState) cleanupTarget {
 	target := cleanupTarget{
 		epoch: session.Epoch, origin: session.Origin, agent: session.Agent,
 		mode: session.Mode, appInstance: session.AppInstanceID, display: session.Display,
-		createResult: session.CreateResult, createError: session.CreateError,
+		createResult: session.CreateResult, displayLost: session.DisplayLost,
 		tasks: tasks, createCommand: session.CreateCommand, identity: session.InputIdentity,
 	}
 	return target
@@ -252,37 +252,34 @@ func (e *Engine) performCleanupAttempt(ctx context.Context, target cleanupTarget
 		return
 	}
 	displayID, generation := target.display.ID, target.display.Generation
+	if cleanup.Display != protocol.CleanupConfirmed {
+		cleanup.Display = protocol.CleanupUnconfirmed
+	}
 	if displayID == 0 {
-		e.mu.Lock()
-		if e.app.InstanceID == target.appInstance && e.app.Display != nil && e.app.Display.Generation == target.createCommand {
-			displayID, generation = e.app.Display.ID, e.app.Display.Generation
+		cleanup.Tasks, cleanup.Recents = protocol.CleanupUnconfirmed, protocol.CleanupUnconfirmed
+		if target.createCommand != "" {
+			e.enqueueCancelCreateCommand(target.createCommand, target.appInstance)
+			e.confirmCleanupDisplay(ctx, target, cleanup)
 		}
-		e.mu.Unlock()
-		if displayID == 0 {
-			cleanup.Tasks, cleanup.Recents = protocol.CleanupUnconfirmed, protocol.CleanupUnconfirmed
-			cleanup.Display = protocol.CleanupUnconfirmed
-			if target.createResult != nil && !*target.createResult && (target.createError == "display_dimensions_invalid" || target.createError == "display_arguments_invalid") {
-				cleanup.Tasks, cleanup.Recents, cleanup.Display = protocol.CleanupNotApplicable, protocol.CleanupNotApplicable, protocol.CleanupConfirmed
-			}
-			return
-		}
+		return
 	}
-	target.display.ID, target.display.Generation = displayID, generation
 	e.mu.Lock()
-	if r := e.retiredForCleanupLockedByTarget(target); r != nil && r.session.Display.ID == 0 {
-		r.session.Display.ID = displayID
-		r.session.Display.Generation = generation
-	}
 	conflict := e.cleanupDisplayConflictLocked(target.epoch, displayID)
 	appInstance := e.app.InstanceID
 	e.mu.Unlock()
 	if conflict {
-		cleanup.Tasks, cleanup.Recents, cleanup.Display = protocol.CleanupUnconfirmed, protocol.CleanupUnconfirmed, protocol.CleanupUnconfirmed
+		cleanup.Tasks, cleanup.Recents = protocol.CleanupUnconfirmed, protocol.CleanupUnconfirmed
 		cleanup.Error = &protocol.Error{Code: "cleanup_identity_conflict", Message: "旧清理目标与当前归属冲突"}
+		e.confirmCleanupDisplay(ctx, target, cleanup)
 		return
 	}
-	identity, identityErr := e.cleanupIdentity(ctx)
-	destructive := identityErr == nil && validUIIdentity(target.identity) && identity == target.identity
+	// Shizuku closes the App-owned display. Task lifecycle dispatch is outside
+	// this backend's enabled capabilities.
+	destructive := false
+	if !e.cfg.ShizukuBackend {
+		identity, identityErr := e.cleanupIdentity(ctx)
+		destructive = identityErr == nil && validUIIdentity(target.identity) && identity == target.identity
+	}
 	if destructive {
 		tasksOK, recentsOK, ids := e.removeOwnedTasksIdentity(ctx, displayID, cleanupTasksOfTarget(target, cleanup), target.identity, target.epoch)
 		cleanup.checkedTaskIDs = ids
@@ -302,17 +299,25 @@ func (e *Engine) performCleanupAttempt(ctx context.Context, target cleanupTarget
 		for _, t := range target.tasks {
 			ids = append(ids, t.TaskID)
 		}
-		cleanup.Tasks, cleanup.Recents, _ = e.verifyClosedExecutionTarget(ctx, target, ids)
+		var display string
+		cleanup.Tasks, cleanup.Recents, display = e.verifyClosedExecutionTarget(ctx, target, ids)
+		if display == protocol.CleanupConfirmed {
+			cleanup.Display = display
+		}
 	}
 	// Closing is bound by original App/create generation, even if a numerical
 	// display ID is reused. Task deletion still needs a same-boot identity.
 	if target.appInstance == appInstance && generation != "" {
 		e.enqueueCloseCommand(displayID, generation, appInstance)
 	}
-	if cleanup.Display != protocol.CleanupConfirmed {
-		cleanup.Display = protocol.CleanupUnconfirmed
+	e.confirmCleanupDisplay(ctx, target, cleanup)
+}
+
+func (e *Engine) confirmCleanupDisplay(ctx context.Context, target cleanupTarget, cleanup *cleanupState) {
+	if cleanup.Display == protocol.CleanupConfirmed {
+		return
 	}
-	if absent, known := e.displayConfirmedAbsent(ctx, displayID); known && absent {
+	if absent, known := e.displayConfirmedAbsent(ctx, cleanupDisplayTarget(target)); known && absent && displayAbsenceTerminal(target) {
 		cleanup.Display = protocol.CleanupConfirmed
 	}
 }
@@ -358,12 +363,29 @@ func (e *Engine) tasksOnDisplay(ctx context.Context, displayID int) []int {
 	return ids
 }
 
-// displayAbsent probes the original display. known=false means the device could
-// not answer; that is never treated as absence.
-func (e *Engine) displayAbsent(ctx context.Context, displayID int) (bool, bool) {
+func cleanupDisplayTarget(target cleanupTarget) device.DisplayTarget {
+	generation := target.createCommand
+	if generation == "" && target.display.ID > 0 {
+		// Older ledgers can record the display generation separately.
+		generation = target.display.Generation
+	}
+	return device.DisplayTarget{ID: target.display.ID, Generation: generation}
+}
+
+func displayAbsenceTerminal(target cleanupTarget) bool {
+	return target.createResult != nil || target.displayLost || target.display.ID > 0
+}
+
+// displayAbsent probes the original virtual display. Unknown results do not
+// establish physical absence.
+func (e *Engine) displayAbsent(ctx context.Context, target device.DisplayTarget) (bool, bool) {
+	if !target.Virtual() {
+		return false, false
+	}
+	ctx = e.bindCleanupReadGeneration(ctx)
 	probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	state, err := e.dev.ProbeDisplay(probeCtx, displayID)
+	state, err := e.dev.ProbeDisplay(probeCtx, target)
 	if err != nil {
 		return false, false
 	}
@@ -407,7 +429,10 @@ func (e *Engine) finishCleanup(target cleanupTarget, cleanup *cleanupState, resu
 	result.needsExecutionRecheck = result.needsExecutionRecheck || (r == nil && result.evidenceRevision != e.executionEvidenceRevision) ||
 		(r != nil && result.evidenceRevision != cleanup.evidenceRevision)
 	if result.needsExecutionRecheck && target.mode == "virtual" {
-		result.Tasks, result.Recents, result.Display = protocol.CleanupUnconfirmed, protocol.CleanupUnconfirmed, protocol.CleanupUnconfirmed
+		result.Tasks, result.Recents = protocol.CleanupUnconfirmed, protocol.CleanupUnconfirmed
+	}
+	if cleanup.Display == protocol.CleanupConfirmed {
+		result.Display = protocol.CleanupConfirmed
 	}
 	complete := !result.needsExecutionRecheck && (r != nil || !e.uiPendingLocked()) && result.Execution != protocol.CleanupUnconfirmed &&
 		result.Display != protocol.CleanupUnconfirmed &&
@@ -650,9 +675,6 @@ func filterCommands(commands []*appCommand, target cleanupTarget) []*appCommand 
 			out = append(out, command)
 			continue
 		}
-		if command.Kind == "cancel_create" && command.Command.TargetCreateCommandID == target.createCommand {
-			continue
-		}
 		if command.Kind == "create_display" && command.Command.ID == target.createCommand {
 			continue
 		}
@@ -721,15 +743,19 @@ func (e *Engine) readCleanupRecents(ctx context.Context) (map[int]bool, bool) {
 	return e.dev.RecentTaskIDs(ctx)
 }
 
-func (e *Engine) cleanupIdentity(ctx context.Context) (device.BootIdentity, error) {
-	// For read-only boot comparison, a fresh connection can provide evidence
-	// about the original device. Preserve any generation already bound to ctx.
-	if e.cfg.ShizukuPrimaryOnly && device.TransportGenerationOf(ctx) == 0 {
+// bindCleanupReadGeneration binds read-only evidence to the current transport
+// if the caller has not already selected a generation.
+func (e *Engine) bindCleanupReadGeneration(ctx context.Context) context.Context {
+	if e.cfg.ShizukuBackend && device.TransportGenerationOf(ctx) == 0 {
 		e.mu.Lock()
 		ctx = e.bindDeviceGenerationLocked(ctx)
 		e.mu.Unlock()
 	}
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	return ctx
+}
+
+func (e *Engine) cleanupIdentity(ctx context.Context) (device.BootIdentity, error) {
+	ctx, cancel := context.WithTimeout(e.bindCleanupReadGeneration(ctx), 2*time.Second)
 	defer cancel()
 	return e.dev.ExecutionIdentity(ctx)
 }
