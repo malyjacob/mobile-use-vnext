@@ -115,55 +115,44 @@ pgid_alive() {
   return 1
 }
 
-# Device-authoritative deadline supervision. It only fires when the service
-# has not already finalized the run; the service's own wait is the backstop.
+read_live_watchdog_group() {
+  [ -r "$dir/start" ] || return 1
+  IFS='	' read -r _tag _spid _spgid _sticks _sboot < "$dir/start" 2>/dev/null || return 1
+  [ "$_tag" = "start_v1" ] || return 1
+  case "$_spid" in ''|*[!0-9]*|0) return 1 ;; esac
+  case "$_spgid" in ''|*[!0-9]*|0) return 1 ;; esac
+  case "$_sticks" in ''|*[!0-9]*|0) return 1 ;; esac
+  [ -n "$_sboot" ] || return 1
+  _lboot=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)
+  [ "$_lboot" = "$_sboot" ] || return 1
+  pgid_alive "$_spid" "$_spgid" "$_sticks"
+}
+
+# Keep the device deadline even if a service stop request loses its connection
+# before the service can finish terminating the group.
 (
   waited=0
   while [ "$waited" -lt "$deadline" ]; do
-    if [ -e "$dir/done" ] || [ -e "$dir/exit" ] || [ -e "$dir/stop" ]; then
+    if [ -e "$dir/done" ]; then
       exit 0
     fi
     sleep 1 2>/dev/null || exit 0
     waited=$((waited+1))
   done
-  if [ -e "$dir/done" ] || [ -e "$dir/exit" ] || [ -e "$dir/stop" ]; then
+  if [ -e "$dir/done" ]; then
     exit 0
   fi
-  printf 'timeout\n' > "$dir/reason"
-  : > "$dir/stop"
-  group=$(cat "$dir/cmdpid" 2>/dev/null)
-  case "$group" in ''|*[!0-9]*) exit 0 ;; esac
-  if [ -r "$dir/start" ]; then
-    IFS='	' read -r _tag _spid _spgid _sticks _sboot < "$dir/start" 2>/dev/null
-    if [ "$_tag" = "start_v1" ] && [ -n "$_spgid" ]; then
-      group="$_spgid"
-      _lboot=""
-      if [ -r /proc/sys/kernel/random/boot_id ]; then
-        _lboot=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)
-      fi
-      if [ -n "$_sboot" ] && [ "$_lboot" != "$_sboot" ]; then
-        exit 0
-      fi
-      if [ -n "$_sticks" ] && ! pgid_alive "$_spid" "$_spgid" "$_sticks"; then
-        exit 0
-      fi
-    fi
+  read_live_watchdog_group || exit 0
+  if [ ! -e "$dir/stop" ]; then
+    printf 'timeout\n' > "$dir/reason"
+    : > "$dir/stop"
   fi
-  kill -TERM -"$group" 2>/dev/null
+  kill -TERM -"$_spgid" 2>/dev/null
   sleep 2
-  if [ -e "$dir/done" ] || [ -e "$dir/exit" ]; then
+  if [ -e "$dir/done" ]; then
     exit 0
   fi
-  [ -r "$dir/start" ] || exit 0
-  IFS='	' read -r _tag _spid _spgid _sticks _sboot < "$dir/start" 2>/dev/null
-  [ "$_tag" = "start_v1" ] || exit 0
-  case "$_spid" in ''|*[!0-9]*|0) exit 0 ;; esac
-  case "$_spgid" in ''|*[!0-9]*|0) exit 0 ;; esac
-  case "$_sticks" in ''|*[!0-9]*|0) exit 0 ;; esac
-  [ -n "$_sboot" ] && [ -r /proc/sys/kernel/random/boot_id ] || exit 0
-  _lboot=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)
-  [ "$_lboot" = "$_sboot" ] || exit 0
-  pgid_alive "$_spid" "$_spgid" "$_sticks" || exit 0
+  read_live_watchdog_group || exit 0
   kill -KILL -"$_spgid" 2>/dev/null
 ) &
 watchdog=$!
@@ -203,19 +192,30 @@ fi
 tmp="$dir/.start.tmp"
 printf 'start_v1\t%s\t%s\t%s\t%s\n' "$pid" "$pid" "$ticks" "$boot" > "$tmp" && mv "$tmp" "$dir/start"
 
-# Wait for a natural exit, an explicit stop request, or the recorded process
-# group disappearing. Never wait forever on a pipe that a detached background
-# child may keep open: that child is outside the managed chain.
+# Both stop and leader exit can precede the end of the managed group. Give an
+# issued KILL time to take effect, then leave no done receipt if the group
+# still cannot be proved gone.
+watchdog_grace_until=""
 while :; do
-  if [ -r "$dir/exit" ] || [ -r "$dir/stop" ]; then
-    break
-  fi
-  if [ -n "$pid" ]; then
+  if [ -n "$pid" ] && [ -n "$ticks" ] && [ -n "$boot" ]; then
     if ! pgid_alive "$pid" "$pid" "$ticks"; then
       break
     fi
-  elif ! kill -0 "$reader" 2>/dev/null; then
+  elif [ -n "$pid" ] && [ -r "$dir/exit" ] && ! kill -0 -"$pid" 2>/dev/null; then
+    # A quick command can exit before start_ticks is read. A surviving
+    # same-group child would keep the group addressable under our UID.
     break
+  elif [ -z "$pid" ] && ! kill -0 "$reader" 2>/dev/null; then
+    break
+  fi
+  if ! kill -0 "$watchdog" 2>/dev/null; then
+    IFS=' ' read -r uptime _ < /proc/uptime || exit 1
+    now=${uptime%%.*}
+    case "$now" in ''|*[!0-9]*) exit 1 ;; esac
+    if [ -z "$watchdog_grace_until" ]; then
+      watchdog_grace_until=$((now+3))
+    fi
+    [ "$now" -lt "$watchdog_grace_until" ] || exit 1
   fi
   sleep 0.05 2>/dev/null || sleep 1
 done

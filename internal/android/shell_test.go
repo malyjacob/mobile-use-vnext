@@ -544,6 +544,35 @@ func TestTerminateManagedShellKillSignalAndReverify(t *testing.T) {
 	})
 }
 
+func TestInspectManagedShellRequiresGoneGroupForDoneReceipt(t *testing.T) {
+	for _, reason := range []string{"timeout", "cancelled", "exited"} {
+		for _, mode := range []string{"ok", "eacces", "enoent"} {
+			t.Run(reason+"/"+mode, func(t *testing.T) {
+				exitCode := ""
+				if reason == "exited" {
+					exitCode = "7"
+				}
+				d, _ := newShellFakeDevice(t, fakeShellADBConfig{
+					BootID:    shellFakeBootID,
+					StatMode:  mode,
+					StatLine:  statLineWithPGID(123, "sh", "S", 123, 456),
+					HasStart:  true,
+					StartLine: "start_v1\t123\t123\t456\t" + shellFakeBootID,
+					HasDone:   true,
+					DoneLine:  "done_v1\t" + reason + "\t" + exitCode + "\t0\t0",
+				})
+				snapshot, err := d.InspectManagedShell(t.Context(), testRunID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if snapshot.HasDone != (mode == "enoent") {
+					t.Fatalf("HasDone=%v with group liveness %s", snapshot.HasDone, snapshot.Liveness)
+				}
+			})
+		}
+	}
+}
+
 func TestInspectManagedShellTriState(t *testing.T) {
 	startLine := "start_v1\t123\t123\t456\t" + shellFakeBootID
 	cases := []struct {

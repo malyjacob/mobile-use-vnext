@@ -359,7 +359,11 @@ func (d *Device) InspectManagedShell(ctx context.Context, runID string) (device.
 		if reply.Status != shizukuStatusOK || reply.ExitCode == nil || *reply.ExitCode != 0 {
 			return device.ShellSnapshot{}, newErr(CodeAvailability, "shell metadata could not be read", nil)
 		}
-		return parseShellSnapshot(string(reply.Stdout))
+		snapshot, err := parseShellSnapshot(string(reply.Stdout))
+		if err != nil {
+			return snapshot, err
+		}
+		return verifyShellDoneReceipt(snapshot), nil
 	}
 	script := "d=" + shellQuote(dir) + "\n" +
 		"printf 'inspect_v2:1\\n'\n" +
@@ -403,7 +407,21 @@ func (d *Device) InspectManagedShell(ctx context.Context, runID string) (device.
 			snapshot.Alive = snapshot.Liveness == device.ShellLivenessAlive
 		}
 	}
-	return snapshot, nil
+	return verifyShellDoneReceipt(snapshot), nil
+}
+
+// Older version-1 runners can write a receipt before their group stops. An
+// early natural exit can lack a start sample; keep its exit code unless there
+// is a recorded group that still needs to be resolved.
+func verifyShellDoneReceipt(snapshot device.ShellSnapshot) device.ShellSnapshot {
+	if !snapshot.HasDone || snapshot.Liveness == device.ShellLivenessGone {
+		return snapshot
+	}
+	if snapshot.HasStart || snapshot.Done.Reason == "timeout" || snapshot.Done.Reason == "cancelled" {
+		snapshot.HasDone = false
+		snapshot.Done = device.ShellDone{}
+	}
+	return snapshot
 }
 
 // ReadManagedShellOutput reads the bounded output prefix. The device file is

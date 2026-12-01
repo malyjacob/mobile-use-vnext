@@ -1000,6 +1000,7 @@ func TestShizukuManagedShellFullPrimitives(t *testing.T) {
 	var pushedRunnerBytes []byte
 	var preparedCommandBytes []byte
 	var livenessState = "alive"
+	var doneLine string
 	var termKilled bool
 
 	cmdBytes := []byte("printf 'hi'\n\x00\x01\xff\n")
@@ -1062,7 +1063,7 @@ func TestShizukuManagedShellFullPrimitives(t *testing.T) {
 				}
 				stdout := "version:1\n" +
 					"start:" + startLine + "\n" +
-					"done:\n" +
+					"done:" + doneLine + "\n" +
 					"pid:123\n" +
 					"alive:" + aliveBit + "\n" +
 					"liveness:" + livenessState + "\n"
@@ -1113,22 +1114,26 @@ func TestShizukuManagedShellFullPrimitives(t *testing.T) {
 		t.Fatalf("start=%+v", start)
 	}
 
-	// Verify InspectManagedShell maps liveness:unknown / gone / alive cleanly.
+	// An old runner can report a natural exit while its process group is alive.
+	// Both the unknown and alive states must hide that receipt from callers.
+	doneLine = "done_v1\texited\t7\t0\t0"
 	livenessState = "unknown"
 	snap, err := d.InspectManagedShell(ctx, testRunID)
-	if err != nil || snap.Liveness != device.ShellLivenessUnknown || snap.Alive {
+	if err != nil || snap.Liveness != device.ShellLivenessUnknown || snap.Alive || snap.HasDone {
 		t.Fatalf("unknown inspect snap=%+v err=%v", snap, err)
 	}
 	livenessState = "gone"
 	snap, err = d.InspectManagedShell(ctx, testRunID)
-	if err != nil || snap.Liveness != device.ShellLivenessGone || snap.Alive {
+	if err != nil || snap.Liveness != device.ShellLivenessGone || snap.Alive ||
+		!snap.HasDone || snap.Done.ExitCode == nil || *snap.Done.ExitCode != 7 {
 		t.Fatalf("gone inspect snap=%+v err=%v", snap, err)
 	}
 	livenessState = "alive"
 	snap, err = d.InspectManagedShell(ctx, testRunID)
-	if err != nil || snap.Liveness != device.ShellLivenessAlive || !snap.Alive {
+	if err != nil || snap.Liveness != device.ShellLivenessAlive || !snap.Alive || snap.HasDone {
 		t.Fatalf("alive inspect snap=%+v err=%v", snap, err)
 	}
+	doneLine = ""
 
 	// Verify 69632 B output normal EOF.
 	gotOut, err := d.ReadManagedShellOutput(ctx, testRunID)
