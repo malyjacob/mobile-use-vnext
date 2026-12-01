@@ -10,7 +10,7 @@ cmd/device-service
   ├─ 私有配置、进程锁、信号、启动顺序、退出
   ├─ internal/httpapi    认证与 /api/<tool>、/v1/control/*
   ├─ internal/engine     唯一业务权威（会话、O/P、工作位置、STOP、收尾、恢复、消息队列）
-  ├─ internal/android    ADB、u2 JSON-RPC、固定 JAR、root 显示助手
+  ├─ internal/android    ADB/Shizuku 设备原语、u2 JSON-RPC、固定 JAR、root 显示助手
   ├─ internal/observation 公开树构造、保号、full/delta 纯算法
   ├─ internal/imaging    图片等比缩小与单次 JPEG 编码（纯算法）
   ├─ internal/store      私有恢复账本与消息文件（原子文件、单写者）
@@ -45,10 +45,19 @@ cmd/device-mcp
   投递正文，正文不进入账本。
 - `internal/eventlog` 只接收批准字段；队列有界（1024），满时丢弃并计数，不阻塞 STOP。
 
-进程启动顺序（`cmd/device-service/main.go`）：读取并校验私有配置 → 在固定运行目录取得
-`flock` 进程锁 → 创建账本存储 → 构造 android 适配器 → `engine.StartRecovery` → 启动时钟 →
-监听 HTTP → 后台 `Prepare` + `EnsureU2`，成功后才 `SetDeviceReady(true)`。第二个实例拿不到
-锁时退出（退出码 3），不会接触账本、App 或设备。
+设备服务读取私有配置，在固定运行目录取得 `flock` 进程锁，随后加载账本、组装设备后端和
+引擎并启动 HTTP 服务。第二个实例拿不到锁时以退出码 3 退出，避免同时访问同一账本和设备。
+
+- `backend=adb` 为默认后端。后台 `Prepare` 和 `EnsureU2` 成功后，引擎打开设备准入。
+- `backend=shizuku` 由控制 App 持有 Shizuku 授权，设备服务在 App 私有目录监听 Unix 套接字。
+  控制连接校验对端 UID 和独立桥接令牌，关联到唯一的连接代次。每次设备原语使用该代次的一次性
+  数据连接。UID 2000 的 UserService 执行有界短命令和定向截图，包装进程从固定 JAR 提供
+  仅绑定本机回环的认证 u2 RPC。服务校验执行身份、退出码和制品摘要，确认 RPC 就绪并重验授权后
+  才发布该代次。配置与构建入口见[运行手册](runbook.md)。
+- Shizuku 工作接纳时冻结连接代次，设备原语和 RPC 使用该代次的连接和端点。失联封闭派发，
+  引擎撤销活动或启动中的会话。原工作回执仍按其派发和结果证据判定，观察提交受原会话和原代次
+  约束。新连接通过准备后可用新的 P 建立会话。STOP 继续走独立的 App worker 与
+  `/v1/control/stop`。
 
 ## 2. 唯一权威
 
@@ -56,8 +65,9 @@ cmd/device-mcp
 `internal/engine` 的互斥状态持有。HTTP 层、控制 App 与其他接入适配器都不保存第二份执行
 权威：
 
-- 控制 App 只拥有自己的虚拟屏物理资源与显示生命周期，执行服务下发的
-  `create_display`/`close_display`/`cancel_create`；它不能接纳会话、签发观察或自行执行输入。
+- 控制 App 拥有自己的虚拟屏物理资源与显示生命周期，执行服务下发的
+  `create_display`/`close_display`/`cancel_create`。Shizuku 通道执行 Go 服务交付的设备原语，
+  会话接纳、观察签发和输入授权仍由引擎决定。
 - 虚拟屏运行期，控制 App 可把同一虚拟屏输出只读渲染到主屏悬浮小窗或独立预览页。该通路只
   消费显示帧，不向虚拟屏注入点击、滑动、按键或文本，也不产生会话、观察或命令，因此不构成
   第二份执行权威；停止入口仍回到 `ControlService` 的同一本地 STOP。
@@ -89,9 +99,9 @@ engine 的状态锁只做有限内存检查与转换：锁内不等待 ADB、u2 
 - 会话只因外部原因或启动阶段失败结束：显式 `end`（`client_end`）、STOP（`reason` 原样记入，
   独立 STOP 缺省或超长时用 `user_stop`）、
   租约到期（`lease_expired`）、App 实例变化（`app_restarted`）、
-  服务退出/重启（`service_shutdown`；恢复旧归属记 `service_restarted`），以及
-  `display_create_unconfirmed` 等启动失败。原因写入 `session.reason`；工具级期限不是会话事实，
-  不撤销或冻结会话。
+  服务退出/重启（`service_shutdown`；恢复旧归属记 `service_restarted`）、Shizuku 通道失联
+  （`device_unavailable`），以及 `display_create_unconfirmed` 等启动失败。原因写入
+  `session.reason`。工具级期限独立于会话租约。
 - 控制视图只投影当前会话；新会话开始后，旧会话不再占用当前槽位，只作为 engine 的有界
   历史记录。`status()` 可给出本 Agent 最近的原会话，`status(O)`/`status(P)` 只按其仍保留的
   原归属路由查询，缺失时不改绑到其它会话。公开 `cleanup` 必须与同一帧中的 `session` 同属

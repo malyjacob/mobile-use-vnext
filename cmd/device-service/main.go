@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/malyjacob/mobile-use-vnext/internal/android"
+	"github.com/malyjacob/mobile-use-vnext/internal/android/shizuku"
 	"github.com/malyjacob/mobile-use-vnext/internal/device"
 	"github.com/malyjacob/mobile-use-vnext/internal/engine"
 	"github.com/malyjacob/mobile-use-vnext/internal/eventlog"
@@ -59,16 +60,21 @@ func run() int {
 		fmt.Fprintln(os.Stderr, "device-service: message directory unavailable")
 		return 4
 	}
-	deviceAdapter, err := android.New(android.Config{
+	adapterConfig := android.Config{
 		AdbPath:        cfg.ADB.Path,
 		Serial:         cfg.ADB.Serial,
 		U2Port:         cfg.ADB.U2Port,
 		LocalJarPath:   cfg.U2JarPath,
-		RemoteJarPath:  "/data/local/tmp/u2.jar",
 		AppListDexPath: cfg.AppListDexPath,
 		ControlPackage: cfg.ControlPackage,
-		Timeout:        cfg.adbTimeout(),
-	}, logger)
+		Timeout:        cfg.commandTimeout(),
+	}
+	var deviceAdapter *android.Device
+	if cfg.Backend == backendShizuku {
+		deviceAdapter, err = android.NewShizuku(adapterConfig, logger)
+	} else {
+		deviceAdapter, err = android.New(adapterConfig, logger)
+	}
 	if err != nil {
 		logger.Event(eventlog.Error, "service.start_failed", eventlog.Str("code", "device_config"))
 		return 5
@@ -76,6 +82,7 @@ func run() int {
 
 	engineConfig := engine.DefaultConfig(instanceID, cfg.AgentName)
 	engineConfig.ControlPackage = cfg.ControlPackage
+	engineConfig.ShizukuPrimaryOnly = cfg.Backend == backendShizuku
 	if err := engineConfig.Settle.Validate(); err != nil {
 		fmt.Fprintf(os.Stderr, "device-service: settle policy rejected: %v\n", err)
 		return 2
@@ -99,6 +106,15 @@ func run() int {
 	if err := eng.StartRecovery(ctx); err != nil {
 		logger.Event(eventlog.Error, "recovery.failed", eventlog.Str("code", "recovery"))
 	}
+	var bridge *shizuku.Listener
+	if cfg.Backend == backendShizuku {
+		bridge, err = shizuku.Listen(cfg.Shizuku.SocketPath, cfg.Shizuku.Token)
+		if err != nil {
+			logger.Event(eventlog.Error, "service.start_failed", eventlog.Str("code", "device_config"))
+			return 5
+		}
+		defer bridge.Close()
+	}
 	eng.StartClock()
 	eng.SetDeviceReady(false)
 
@@ -117,7 +133,19 @@ func run() int {
 	logger.Event(eventlog.Info, "service.start", eventlog.Str("version", cfg.ReleaseVersion),
 		eventlog.Bool("ready", false))
 
-	go prepareDevice(ctx, cfg, deviceAdapter, eng, logger)
+	var stopBridge context.CancelFunc
+	var bridgeDone chan struct{}
+	if bridge != nil {
+		var bridgeCtx context.Context
+		bridgeCtx, stopBridge = context.WithCancel(context.Background())
+		bridgeDone = make(chan struct{})
+		go func() {
+			defer close(bridgeDone)
+			coordinateShizuku(bridgeCtx, bridge, deviceAdapter, eng, logger)
+		}()
+	} else {
+		go prepareDevice(ctx, deviceAdapter, eng, logger)
+	}
 
 	select {
 	case <-ctx.Done():
@@ -132,7 +160,16 @@ func run() int {
 	_ = server.Shutdown(shutdownCtx)
 	eng.Shutdown(shutdownCtx)
 	stopCtx, stopCancel := context.WithTimeout(context.Background(), 5*time.Second)
-	_ = deviceAdapter.StopU2(stopCtx)
+	if stopBridge != nil {
+		stopBridge()
+		select {
+		case <-bridgeDone:
+		case <-stopCtx.Done():
+		}
+		_ = bridge.Close()
+	} else {
+		_ = deviceAdapter.StopU2(stopCtx)
+	}
 	stopCancel()
 	logger.Event(eventlog.Info, "service.stop")
 	logger.Close()
@@ -141,7 +178,7 @@ func run() int {
 
 // prepareDevice starts the fixed u2 artifact only after the fixed JAR and ADB
 // transport are verified. Failures keep ordinary admission closed.
-func prepareDevice(ctx context.Context, cfg *Config, dev *android.Device,
+func prepareDevice(ctx context.Context, dev *android.Device,
 	eng *engine.Engine, logger *eventlog.Logger) {
 	for {
 		if ctx.Err() != nil {

@@ -1,7 +1,9 @@
 package android
 
 import (
+	"bytes"
 	"context"
+	"image/png"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -187,6 +189,17 @@ func TestLiveADBU2ArtifactAndLifecycle(t *testing.T) {
 		t.Fatal("the hierarchy capture carried no node")
 	}
 	t.Logf("hierarchy nodes=%d", len(capture.Nodes))
+
+	image, err := d.CaptureImage(ctx, display.SFID)
+	if err != nil {
+		t.Fatalf("CaptureImage: %v", err)
+	}
+	imageConfig, err := png.DecodeConfig(bytes.NewReader(image.Data))
+	if err != nil || image.CapturedAt.IsZero() || imageConfig.Width != width || imageConfig.Height != height {
+		t.Fatalf("screenshot width=%d height=%d timestamp=%t err=%v",
+			imageConfig.Width, imageConfig.Height, !image.CapturedAt.IsZero(), err)
+	}
+	t.Logf("screenshot PNG %dx%d", imageConfig.Width, imageConfig.Height)
 
 	// A second preparation reuses the healthy server: one instance, and the
 	// device copy is not rewritten. The device reports mtime in whole seconds, so

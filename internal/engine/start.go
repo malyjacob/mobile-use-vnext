@@ -131,7 +131,9 @@ func (e *Engine) Start(ctx context.Context, agent, p string) (finalResult *proto
 	identity, identityErr := e.dev.ExecutionIdentity(work.Ctx)
 	if identityErr == nil && validUIIdentity(identity) {
 		e.mu.Lock()
-		session.InputIdentity = identity
+		if e.session == session && e.workAuthorizedLocked(work, time.Now()) {
+			session.InputIdentity = identity
+		}
 		e.mu.Unlock()
 	}
 	// Save original ownership and the create intent before touching Android.
@@ -201,6 +203,9 @@ func (e *Engine) Start(ctx context.Context, agent, p string) (finalResult *proto
 	} else {
 		probe, probeErr := e.waitDisplayExists(work.Ctx, 0, 4*time.Second)
 		if probeErr != nil || !probe.Exists {
+			if e.cfg.ShizukuPrimaryOnly && e.workRevoked(work) {
+				return e.finishRevokedStart(op, session), nil
+			}
 			e.abortStart(session, "primary_unavailable")
 			return e.finishWithError(op, "display_bind",
 				protocol.NewErrorOutcome(503, protocol.CodeDisplayUnavailable,
@@ -231,12 +236,7 @@ func (e *Engine) Start(ctx context.Context, agent, p string) (finalResult *proto
 		}
 		switch obsErr.Code {
 		case "control_ui_on_virtual_display", protocol.CodeDisplayUnavailable, protocol.CodeStaleScreen:
-			e.mu.Lock()
-			e.revokeSessionLocked(obsErr.Code, time.Now())
-			session = e.session
-			e.broadcastAppLocked()
-			e.mu.Unlock()
-			e.startCleanup(session, obsErr.Code)
+			e.abortStart(session, obsErr.Code)
 			e.mu.Lock()
 			result.Session = e.sessionViewLocked(session)
 			result.Cleanup = cleanupViewOf(e.cleanupForSessionLocked(session))
@@ -279,6 +279,9 @@ func (e *Engine) activateSession(work *workState, session *sessionState, display
 }
 
 func (e *Engine) finishRevokedStart(op *operationState, session *sessionState) *protocol.Result {
+	if e.cfg.ShizukuPrimaryOnly {
+		e.abortStart(session, protocol.CodeStopped)
+	}
 	result := e.finishWithError(op, "display_create", protocol.NewError(409, protocol.CodeStopped, "启动已撤销"))
 	e.mu.Lock()
 	result.IncludeSession = true
@@ -359,16 +362,16 @@ func (e *Engine) removeCommandLocked(commandID string) {
 
 func (e *Engine) abortStart(session *sessionState, reason string) {
 	e.mu.Lock()
-	if e.session == session {
+	var cleanup *cleanupState
+	if e.session == session && session.State != SessionEnded {
+		if e.deviceDisconnectedLocked() {
+			reason = protocol.CodeDeviceUnavailable
+		}
 		e.revokeSessionLocked(reason, time.Now())
+		cleanup = e.beginCleanupLocked(session, reason)
 	}
-	e.broadcastAppLocked()
 	e.mu.Unlock()
-	e.startCleanup(session, reason)
-}
-
-func (e *Engine) startCleanup(session *sessionState, reason string) {
-	e.launchCleanup(session, reason)
+	e.launchPreparedCleanup(session, reason, cleanup)
 }
 
 func startBlockedError(reason string) *protocol.APIError {

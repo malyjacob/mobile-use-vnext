@@ -43,8 +43,8 @@ func (r *liveRecorder) VerifyReceiptCapability(ctx context.Context) error {
 	return r.inner.VerifyReceiptCapability(ctx)
 }
 
-func (r *liveRecorder) InvalidateReceiptCapability() {
-	r.inner.InvalidateReceiptCapability()
+func (r *liveRecorder) InvalidateReceiptCapability(ctx context.Context) {
+	r.inner.InvalidateReceiptCapability(ctx)
 }
 
 func (r *liveRecorder) RunReceipted(ctx context.Context, timeout time.Duration, command string) (

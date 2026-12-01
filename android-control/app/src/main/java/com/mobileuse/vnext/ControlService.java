@@ -197,6 +197,8 @@ public final class ControlService extends Service {
         application.subscribePreviewActivityVisibility(previewActivityVisibilityListener);
         publishState();
         main.post(tick);
+        // 仅显式 Shizuku 开发 APK 打包该组件；标准 ADB APK 的类查找失败即跳过。
+        startShizukuDevelopment();
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
@@ -896,6 +898,9 @@ public final class ControlService extends Service {
         destroyed = true;
         foreground = false;
         commandEpoch++;
+        // 开发组件的停止与前台服务生命周期解耦：立即关闭桥接和控制进程，
+        // UserService 的精确 stopU2/解绑在独立线程上完成，不阻塞 STOP 收尾。
+        stopShizukuDevelopment();
         application.unsubscribeMainActivityVisibility(mainActivityVisibilityListener);
         application.unsubscribePreviewActivityVisibility(previewActivityVisibilityListener);
         main.removeCallbacksAndMessages(null);
@@ -921,5 +926,27 @@ public final class ControlService extends Service {
 
     @Override public IBinder onBind(Intent intent) {
         return null;
+    }
+
+    /**
+     * 显式 Shizuku 开发 APK 才包含 com.mobileuse.vnext.ShizukuDevelopment。
+     * 标准 ADB 构建用反射保持共享 ControlService 可编译，且不会加载 Shizuku API。
+     */
+    private void startShizukuDevelopment() {
+        try {
+            Class<?> development = Class.forName("com.mobileuse.vnext.ShizukuDevelopment");
+            development.getMethod("start", Context.class).invoke(null, this);
+        } catch (ReflectiveOperationException | LinkageError ignored) {
+            // 标准 APK：没有开发组件。
+        }
+    }
+
+    private void stopShizukuDevelopment() {
+        try {
+            Class<?> development = Class.forName("com.mobileuse.vnext.ShizukuDevelopment");
+            development.getMethod("stop").invoke(null);
+        } catch (ReflectiveOperationException | LinkageError ignored) {
+            // 标准 APK：没有开发组件。
+        }
     }
 }

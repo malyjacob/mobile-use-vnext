@@ -1,7 +1,8 @@
-// Package android is the ADB transport, fixed uiautomator RPC client and
-// artifact manager for one explicitly selected phone. It holds no session or
-// action authority: callers decide what to observe and act on, this package
-// only performs bounded device I/O and reports controlled facts.
+// Package android is the device transport (ADB or the authenticated Shizuku
+// bridge), fixed uiautomator RPC client and artifact manager for one explicitly
+// selected phone. It holds no session or action authority: callers decide what
+// to observe and act on, this package only performs bounded device I/O and
+// reports controlled facts.
 package android
 
 import (
@@ -44,11 +45,11 @@ const (
 
 // Config selects the transport and the fixed artifacts.
 type Config struct {
-	AdbPath        string        // executable, default "adb"
-	Serial         string        // explicit device serial; never auto-selected
-	U2Port         int           // default 9008
+	AdbPath        string        // ADB executable; default "adb" (ADB backend only)
+	Serial         string        // explicit ADB device serial; never auto-selected
+	U2Port         int           // ADB u2 port; default 9008 (ADB backend only)
 	LocalJarPath   string        // artifact to verify and push
-	RemoteJarPath  string        // default /data/local/tmp/u2.jar
+	RemoteJarPath  string        // ADB remote path; default /data/local/tmp/u2.jar
 	AppListDexPath string        // fixed app discovery helper to verify and push
 	RemoteAppList  string        // default /data/local/tmp/mobile-use-applist.dex
 	ControlPackage string        // default "com.mobileuse.vnext"
@@ -63,9 +64,19 @@ type ShellResult struct {
 	ExitCode int
 }
 
+// backendKind selects which device transport one Device speaks. It is fixed at
+// construction; a Shizuku device never falls back to ADB.
+type backendKind uint8
+
+const (
+	backendADB backendKind = iota
+	backendShizuku
+)
+
 // Device is one configured phone transport. It performs no automatic display
 // selection and no retries.
 type Device struct {
+	backend           backendKind
 	adbPath           string
 	serial            string
 	u2Port            int
@@ -86,20 +97,31 @@ type Device struct {
 	// tests with a stubbed adb; it is nil in production.
 	testEnv []string
 
-	// mu serializes server lifecycle operations. It is never held across a
-	// caller-provided capture or input path.
+	// mu serializes ADB server lifecycle operations. It is never held across a
+	// caller-provided capture or input path. The Shizuku backend keeps its own
+	// generation-scoped state and never holds this lock across device I/O.
 	mu      sync.Mutex
 	server  u2Handle
 	execMu  sync.RWMutex
 	shellV2 bool
-	// exec is the short-command boundary. New installs the ADB implementation;
-	// tests replace it to observe routing without a device.
+	// shizukuMu publishes the one authenticated Shizuku connection. It is only
+	// held for bounded memory work: never across Bind, RPC or process I/O.
+	shizukuMu sync.RWMutex
+	shizuku   *shizukuSession
+	// shizukuLifecycle serializes preparation and clean-up of the current
+	// generation. RPC and binding never take it, and its acquisition is
+	// cancellation-aware so a stop request stays bounded.
+	shizukuLifecycle chan struct{}
+	// exec is the short-command boundary. New installs the ADB implementation and
+	// NewShizuku the bridge implementation; tests replace it to observe routing
+	// without a device.
 	exec shortCommandExecutor
-	// transport copies fixed local artifacts to their device paths. New
-	// installs the ADB implementation; 04 supplies another one.
+	// transport copies fixed local artifacts to their device paths. New installs
+	// the ADB implementation and NewShizuku the bridge implementation.
 	transport artifactTransport
 	// u2 owns the long-lived uiautomator process. New installs the ADB
-	// implementation; tests replace it to check the lifecycle boundary.
+	// implementation and NewShizuku the bridge implementation; tests replace it
+	// to check the lifecycle boundary.
 	u2      u2Launcher
 	helperA struct {
 		path string
@@ -218,9 +240,16 @@ func (d *Device) adbArgs(verb string, rest ...string) []string {
 
 // exePath resolves the adb executable once so a missing binary is reported as a
 // controlled availability error instead of a path-dependent exec failure.
+//
+// A Shizuku device has no adb executable at all: any caller that still reaches
+// this ADB-only boundary is refused here instead of resolving a host binary and
+// silently falling back to the other backend.
 func (d *Device) exePath() (string, error) {
 	if d == nil {
 		return "", errNilDevice
+	}
+	if d.backend == backendShizuku {
+		return "", errNoADBOnShizuku
 	}
 	if strings.ContainsRune(d.adbPath, '/') || strings.ContainsRune(d.adbPath, '\\') {
 		return d.adbPath, nil
@@ -465,6 +494,9 @@ func (d *Device) Prepare(ctx context.Context) error {
 	if d == nil {
 		return errNilDevice
 	}
+	if d.backend == backendShizuku {
+		return d.prepareShizuku(ctx)
+	}
 	started := time.Now()
 	exe, err := d.exePath()
 	if err != nil {
@@ -622,6 +654,9 @@ const maxScreenshotBytes = 24 << 20
 // id is an unsigned 64-bit value (it exceeds int64 on this device). CapturedAt
 // is the start of the device read, so later encode/delivery work cannot make
 // the source look newer than it is.
+//
+// The transport only produces source bytes; the 24 MiB bound and PNG signature
+// check are shared by every backend after the read.
 func (d *Device) CaptureImage(ctx context.Context, sfid uint64) (device.ImageSource, error) {
 	if d == nil {
 		return device.ImageSource{}, errNilDevice
@@ -629,26 +664,43 @@ func (d *Device) CaptureImage(ctx context.Context, sfid uint64) (device.ImageSou
 	if sfid == 0 {
 		return device.ImageSource{}, newErr(CodeInvalidArgs, "invalid display surface id", nil)
 	}
-	exe, err := d.exePath()
-	if err != nil {
-		return device.ImageSource{}, err
-	}
 	started := time.Now()
-	result, err := d.run(ctx, d.screenshotTimeout(), exe,
-		d.adbArgs("exec-out", "screencap", "-p", "-d", fmt.Sprintf("%d", sfid))...)
-	if err != nil {
-		return device.ImageSource{}, err
+	var raw []byte
+	if d.backend == backendShizuku {
+		captured, err := d.captureShizukuImage(ctx, sfid)
+		if err != nil {
+			return device.ImageSource{}, err
+		}
+		raw = captured
+	} else {
+		exe, err := d.exePath()
+		if err != nil {
+			return device.ImageSource{}, err
+		}
+		result, err := d.run(ctx, d.screenshotTimeout(), exe,
+			d.adbArgs("exec-out", "screencap", "-p", "-d", fmt.Sprintf("%d", sfid))...)
+		if err != nil {
+			return device.ImageSource{}, err
+		}
+		if result.ExitCode != 0 {
+			return device.ImageSource{}, exitDetail(result.ExitCode)
+		}
+		raw = result.Stdout
 	}
-	if result.ExitCode != 0 {
-		return device.ImageSource{}, exitDetail(result.ExitCode)
-	}
-	if len(result.Stdout) > maxScreenshotBytes {
+	return d.finishScreenshot(raw, started)
+}
+
+// finishScreenshot applies the shared source bounds and format contract to the
+// bytes one transport read: at most 24 MiB and a PNG signature. The bytes are
+// returned as one immutable source, never re-read or re-encoded here.
+func (d *Device) finishScreenshot(raw []byte, started time.Time) (device.ImageSource, error) {
+	if len(raw) > maxScreenshotBytes {
 		return device.ImageSource{}, newErr(CodeOutputTooBig, "the screenshot exceeds the source limit", nil)
 	}
-	if !bytes.HasPrefix(result.Stdout, []byte("\x89PNG\r\n\x1a\n")) {
+	if !bytes.HasPrefix(raw, []byte("\x89PNG\r\n\x1a\n")) {
 		return device.ImageSource{}, newErr(CodeAvailability, "the screenshot is not a PNG image", nil)
 	}
-	return device.ImageSource{Data: result.Stdout, CapturedAt: started}, nil
+	return device.ImageSource{Data: raw, CapturedAt: started}, nil
 }
 
 func (d *Device) screenshotTimeout() time.Duration {

@@ -229,6 +229,12 @@ func (d *Device) SetTextOnDisplay(ctx context.Context, target device.TextTarget,
 	if err := validateTextTarget(target); err != nil {
 		return device.TextResult{Receipt: device.DispatchNotDispatched}, err
 	}
+	// A text replacement changes device state, so the Shizuku path rechecks the
+	// live permission under the same generation before any RPC is wrapped and
+	// sent. A refusal here never dispatched the write.
+	if err := d.beforeShizukuTextWrite(ctx); err != nil {
+		return device.TextResult{Receipt: device.DispatchNotDispatched}, err
+	}
 	started := time.Now()
 	value, err := d.rpc(ctx, "setTextOnDisplay", textArguments(target, &text), d.timeout)
 	if err != nil {

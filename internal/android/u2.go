@@ -213,16 +213,27 @@ func (p *serverProcess) Stop(killAfter time.Duration) {
 // waitReady polls the handle's endpoint until the server answers, the process
 // proves it cannot start, or the deadline passes. Startup diagnostics are read
 // only through the handle's locked snapshot and are never logged.
+//
+// A Shizuku handle owns a dynamic loopback port and bearer; that endpoint is
+// the only address polled. The ADB backend keeps its static fallback.
 func (d *Device) waitReady(ctx context.Context, handle u2Handle, deadline time.Duration) error {
 	end := time.Now().Add(deadline)
 	for {
-		base := d.endpoint()
+		base, bearer := "", ""
 		if handle != nil {
-			if endpoint, _ := handle.Endpoint(); endpoint != "" {
-				base = endpoint
-			}
+			base, bearer = handle.Endpoint()
 		}
-		if d.ping(ctx, d.client, base) {
+		if d.backend == backendShizuku {
+			if base == "" {
+				return newErr(CodeServerStart, "the u2 server published no endpoint", nil)
+			}
+			if _, err := d.shizukuSessionFor(ctx); err != nil {
+				return err
+			}
+		} else if base == "" {
+			base = d.endpoint()
+		}
+		if d.ping(ctx, d.client, base, bearer) {
 			return nil
 		}
 		if handle != nil {
@@ -248,6 +259,9 @@ func (d *Device) EnsureU2(ctx context.Context) error {
 	if d == nil {
 		return errNilDevice
 	}
+	if d.backend == backendShizuku {
+		return d.ensureShizukuU2(ctx)
+	}
 	if err := contextError(ctx); err != nil {
 		return err
 	}
@@ -261,7 +275,7 @@ func (d *Device) EnsureU2(ctx context.Context) error {
 
 	if d.server != nil {
 		if exited, _, _ := d.server.ExitStatus(); !exited {
-			if base, _ := d.server.Endpoint(); d.ping(ctx, d.client, base) {
+			if base, bearer := d.server.Endpoint(); d.ping(ctx, d.client, base, bearer) {
 				d.logEvent(eventlog.Debug, "android.u2.ready", eventlog.Duration("ms", time.Since(started)))
 				return nil
 			}
@@ -316,6 +330,9 @@ func (d *Device) StopU2(ctx context.Context) error {
 	if d == nil {
 		return errNilDevice
 	}
+	if d.backend == backendShizuku {
+		return d.stopShizukuU2(ctx)
+	}
 	d.mu.Lock()
 	stopped := d.stopServerLocked(ctx, 3*time.Second)
 	remoteErr := d.launcher().StopRemote(ctx, 3*time.Second)
@@ -336,12 +353,12 @@ func (d *Device) stopServerLocked(ctx context.Context, killAfter time.Duration) 
 	if d.server == nil {
 		return false
 	}
-	base, _ := d.server.Endpoint()
+	base, bearer := d.server.Endpoint()
 	d.server.Stop(killAfter)
 	d.server = nil
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
-		if !d.ping(ctx, d.client, base) {
+		if !d.ping(ctx, d.client, base, bearer) {
 			return true
 		}
 		select {

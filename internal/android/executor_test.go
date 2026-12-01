@@ -66,7 +66,7 @@ func (r *recordingExecutor) VerifyReceiptCapability(_ context.Context) error {
 	return r.verifyErr
 }
 
-func (r *recordingExecutor) InvalidateReceiptCapability() {
+func (r *recordingExecutor) InvalidateReceiptCapability(context.Context) {
 	r.calls = append(r.calls, recordedCall{method: "invalidate"})
 	r.invalidations++
 }

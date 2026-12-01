@@ -47,10 +47,48 @@ var errRPCMalformed = newErr(CodeRPC, "the server response is not a JSON-RPC res
 // rpc sends one method call and returns its decoded result. It never retries:
 // a lost response is an uncertain outcome for the caller to record.
 func (d *Device) rpc(ctx context.Context, method string, params []any, timeout time.Duration) (any, error) {
-	return d.rpcWith(ctx, d.client, d.endpoint(), method, params, timeout)
+	target, err := d.rpcTarget(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return d.rpcWith(ctx, d.client, target, method, params, timeout)
 }
 
-// endpoint is the JSON-RPC base URL; tests may override it.
+// rpcTarget is one authenticated JSON-RPC endpoint snapshot. The bearer is
+// empty only for the ADB backend.
+type rpcTarget struct {
+	base   string
+	bearer string
+}
+
+// rpcTarget resolves the endpoint for this call. A Shizuku call is bound to the
+// generation carried by ctx and never falls back to the static ADB address or a
+// newer generation's endpoint. The lock is only held for the memory snapshot;
+// no device or network I/O happens here.
+func (d *Device) rpcTarget(ctx context.Context) (rpcTarget, error) {
+	if d == nil {
+		return rpcTarget{}, errNilDevice
+	}
+	if d.backend == backendShizuku {
+		session, err := d.shizukuSessionFor(ctx)
+		if err != nil {
+			return rpcTarget{}, err
+		}
+		base, bearer := session.endpoint()
+		if d.testBase != "" {
+			base = d.testBase
+		}
+		if base == "" {
+			return rpcTarget{}, newErr(CodeServerStopped,
+				"the Shizuku RPC endpoint is not ready", nil)
+		}
+		return rpcTarget{base: base, bearer: bearer}, nil
+	}
+	return rpcTarget{base: d.endpoint()}, nil
+}
+
+// endpoint is the static ADB JSON-RPC base URL; tests may override it. The
+// Shizuku backend never calls this function.
 func (d *Device) endpoint() string {
 	if d.testBase != "" {
 		return d.testBase
@@ -60,7 +98,9 @@ func (d *Device) endpoint() string {
 
 // rpcWith performs the HTTP exchange against one endpoint. It is separated so
 // tests can point it at an httptest server without a device.
-func (d *Device) rpcWith(ctx context.Context, client *http.Client, base, method string, params []any, timeout time.Duration) (value any, err error) {
+func (d *Device) rpcWith(ctx context.Context, client *http.Client, target rpcTarget,
+	method string, params []any, timeout time.Duration,
+) (value any, err error) {
 	if ctx == nil {
 		return nil, errContextEnded
 	}
@@ -85,13 +125,15 @@ func (d *Device) rpcWith(ctx context.Context, client *http.Client, base, method 
 		ctx, cancel = context.WithTimeout(ctx, timeout)
 		defer cancel()
 	}
-	request, requestErr := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimSuffix(base, "/")+"/jsonrpc/0", bytes.NewReader(body))
+	request, requestErr := http.NewRequestWithContext(ctx, http.MethodPost,
+		strings.TrimSuffix(target.base, "/")+"/jsonrpc/0", bytes.NewReader(body))
 	if requestErr != nil {
 		return nil, newErr(CodeInvalidArgs, "the RPC request could not be built", nil)
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Accept-Encoding", "")
 	request.Header.Set("User-Agent", "mobile-use-vnext")
+	setBearer(request, target.bearer)
 
 	client = withShortTransport(client, timeout)
 	response, doErr := client.Do(request)
@@ -132,20 +174,41 @@ func (d *Device) rpcWith(ctx context.Context, client *http.Client, base, method 
 }
 
 // withShortTransport returns a client with the configured timeout that ignores
-// proxy environment variables, so a loopback JSON-RPC endpoint is never routed
-// through an unrelated proxy.
+// proxy environment variables and never follows a redirect, so a loopback
+// JSON-RPC endpoint is neither routed through an unrelated proxy nor moved to a
+// different host by the server.
 func withShortTransport(client *http.Client, timeout time.Duration) *http.Client {
 	cloned := *client
 	cloned.Timeout = timeout
-	if cloned.Transport == nil {
-		if transport, ok := http.DefaultTransport.(*http.Transport); ok {
-			copied := transport.Clone()
-			copied.Proxy = nil
-			copied.DialContext = (&net.Dialer{Timeout: timeout}).DialContext
-			cloned.Transport = copied
+	if cloned.CheckRedirect == nil {
+		cloned.CheckRedirect = func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
 		}
 	}
+	transport := cloned.Transport
+	if transport == nil {
+		transport = &http.Transport{
+			Proxy:       nil,
+			DialContext: (&net.Dialer{Timeout: timeout}).DialContext,
+		}
+	}
+	if base, ok := transport.(*http.Transport); ok {
+		copied := base.Clone()
+		copied.Proxy = nil
+		copied.DialContext = (&net.Dialer{Timeout: timeout}).DialContext
+		cloned.Transport = copied
+	} else {
+		cloned.Transport = transport
+	}
 	return &cloned
+}
+
+// setBearer attaches the generation bearer to one loopback request. The ADB
+// backend has no token and sends no Authorization header.
+func setBearer(request *http.Request, bearer string) {
+	if bearer != "" {
+		request.Header.Set("Authorization", "Bearer "+bearer)
+	}
 }
 
 // classifyRPCError maps the server's error object to a stable code. The message
@@ -182,7 +245,7 @@ func rpcTransportError(ctx context.Context, err error) error {
 }
 
 // ping performs the readiness GET. It reports true only for a 200 "pong".
-func (d *Device) ping(ctx context.Context, client *http.Client, base string) bool {
+func (d *Device) ping(ctx context.Context, client *http.Client, base, bearer string) bool {
 	if ctx == nil || d == nil {
 		return false
 	}
@@ -198,6 +261,7 @@ func (d *Device) ping(ctx context.Context, client *http.Client, base string) boo
 	}
 	request.Header.Set("Accept-Encoding", "")
 	request.Header.Set("User-Agent", "mobile-use-vnext")
+	setBearer(request, bearer)
 	response, err := withShortTransport(client, timeout).Do(request)
 	if err != nil {
 		return false
@@ -216,12 +280,18 @@ func (d *Device) ping(ctx context.Context, client *http.Client, base string) boo
 	return strings.TrimSpace(string(body)) == "pong"
 }
 
-// U2Ready reports whether the RPC endpoint answers.
+// U2Ready reports whether the RPC endpoint for the caller's generation answers.
+// A Shizuku call without a current generation is not ready and performs no
+// device or network I/O.
 func (d *Device) U2Ready(ctx context.Context) bool {
 	if d == nil {
 		return false
 	}
-	return d.ping(ctx, d.client, d.endpoint())
+	target, err := d.rpcTarget(ctx)
+	if err != nil {
+		return false
+	}
+	return d.ping(ctx, d.client, target.base, target.bearer)
 }
 
 // asciiJSON converts every non-ASCII rune in a JSON document to a unicode

@@ -1,7 +1,7 @@
 # 运行手册
 
-面向已有一台 root 手机、已存在 Debian 13 chroot 的受控环境。所有路径与端口来自
-`scripts/deploy.ps1`、`scripts/service.sh` 与服务私有配置的默认值；换机型或 chroot 前先核对。
+§1–§12 面向已有 root 与 Debian 13 chroot 的 ADB 部署环境。路径与端口来自
+`scripts/deploy.ps1`、`scripts/service.sh` 与服务私有配置的默认值。Shizuku 主屏开发运行见 §13。
 本页覆盖环境、部署、启动停止、健康检查与故障处置。架构与契约分别见
 [架构](architecture.md)、[接口契约](interface.md)；Agent 宿主接入见
 [Agent 接入指南](integration.md)；日常运维与容量/凭据见[手机侧运维](phone-operations.md)。
@@ -514,3 +514,28 @@ adb -s 127.0.0.1:5555 shell su -c 'ls -l /data/data/com.mobileuse.vnext/files/me
 4. 按 `status.cleanup` 记录执行链、task/recents/display；`unconfirmed` 作为原会话事实保留，
    不阻止 `can_start=true`。
 5. 若当前 `can_start=false`，按 `blocking_code` 修当前能力；不以重启、删账本或清 App 数据绕过。
+
+## 13. Shizuku 主屏开发运行
+
+Android 16 ARM64 手机上先启动 Shizuku。主机使用控制 App 的签名构建入口：
+
+```powershell
+pwsh -File android-control/build.ps1 -ShizukuDevelopment
+```
+
+`android-control/build/control-shizuku.apk` 同包同签名，包含 ARM64 设备服务与固定 u2 JAR。
+对已确认的目标设备用 `adb -s <serial> install -r` 覆盖安装，保留 App 私有数据。
+通过 `run-as com.mobileuse.vnext` 将 UTF-8 JSON 写入 App 的 `files/` 目录，文件权限用 `0600`。
+
+| 文件 | 字段 |
+| --- | --- |
+| `shizuku-development.json` | `port` 为 1–65535 的空闲回环端口。`agent_token` 用于工具 HTTP 认证。`bridge_token` 为独立的 64 位小写十六进制令牌。可选 `timeout_seconds` 为 1–15 的整数，缺省为 8。 |
+| `connection.json` | `base_url` 为同端口的 `http://127.0.0.1:<port>`，`token` 用于 App 控制认证。 |
+
+三种令牌必须两两不同。写入配置后打开控制 App，授予项目 Shizuku 权限和通知权限，再确认主屏共享。
+App 在 `files/shizuku-runtime/` 生成私有服务配置、账本和桥接套接字。工具使用设备端配置的回环端口，
+主机可用 `adb forward` 转发。以认证的 `POST /api/status {}` 检查准入，用 `POST /api/start {}`
+建立会话。停止操作沿用控制 App 中的 STOP 入口。设备通道因失联结束会话时，先恢复项目 Shizuku
+授权或绑定，等待 `can_start=true`，再用新的 P 建立主屏会话。
+
+开发 APK 支持主屏观察、截图和输入。能力门禁与失联结果见[接口契约](interface.md)。

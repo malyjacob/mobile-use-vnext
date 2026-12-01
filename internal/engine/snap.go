@@ -122,7 +122,7 @@ func (e *Engine) admitSnap(parent context.Context, agent, p, reference string) s
 	if e.maintenanceCancel != nil {
 		e.maintenanceCancel()
 	}
-	workCtx, cancel := context.WithTimeout(parentCtx, timeout)
+	workCtx, cancel := context.WithTimeout(e.bindDeviceGenerationLocked(parentCtx), timeout)
 	work := &workState{
 		OperationID: op.ID, Agent: op.Agent, Kind: WorkSnap, Phase: "admitted",
 		Start: now, Deadline: now.Add(timeout), Ctx: workCtx, Cancel: cancel,
@@ -218,7 +218,7 @@ func (e *Engine) snapUncommittedOutcomeLocked(work *workState, now time.Time) (s
 	session := e.session
 	if e.work != work ||
 		session == nil || session.State == SessionEnded ||
-		session.Epoch != work.SessionEpoch || e.shuttingDown || !e.deviceReady ||
+		session.Epoch != work.SessionEpoch || e.shuttingDown || !e.deviceReady || e.deviceDisconnectedLocked() ||
 		session.AppInstanceID != e.app.InstanceID ||
 		session.ModeGeneration != e.app.ModeGeneration || session.Mode != e.app.Mode ||
 		!sessionBeforeDeadline(session, now) {

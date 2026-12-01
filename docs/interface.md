@@ -249,6 +249,15 @@ HTTP 状态映射（默认由 `protocol.Status` 按 code 决定；认领前的 t
   `display_unavailable`），`outcome` 为 `not_executed` 或 `uncertain`，响应可能带
   `session`（已结束）与 `cleanup`。
 
+Shizuku 后端仅可建立主屏会话。选择虚拟屏时，`start` 返回 `mode_not_selected`。
+当前设备通道失联时，引擎结束原会话，`session.reason=device_unavailable`，旧 O 退役。
+通道恢复并通过准备前，`status()` 报告 `can_start=false` 和 `blocking_code=device_unavailable`，
+账本硬错误优先。重新就绪后用新的 P 调用 `start`。已派发操作仍依据原回执判定执行结果。
+
+Shizuku 下，`app` 的 `find`、`list`、`open` 返回 `501 unsupported_feature`，其余应用操作走
+主屏模式门禁。有效会话上的 `shell` 返回 `501 unsupported_feature`，显式 `root=true` 返回
+`409 root_unavailable`。这些拒绝发生在设备派发和 O 认领之前。
+
 ## 4. `POST /api/status`
 
 请求是以下三种之一：

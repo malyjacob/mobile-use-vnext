@@ -69,9 +69,15 @@ func (e *Engine) App(ctx context.Context, agent, p string, req *protocol.AppRequ
 	switch req.Kind {
 	case protocol.AppKindFind, protocol.AppKindList:
 		e.setOperationReference(op, referenceKind(req.Reference))
+		if e.cfg.ShizukuPrimaryOnly {
+			return e.finishAppQueryError(op, "admission", appKindOnly(req.Kind), shizukuAppUnavailable()), nil
+		}
 		return e.appQuery(ctx, op, req)
 	case protocol.AppKindOpen:
 		e.setOperationReference(op, protocol.RecoveryReferenceO)
+		if e.cfg.ShizukuPrimaryOnly {
+			return e.finishAppError(op, "admission", appKindOnly(req.Kind), shizukuAppUnavailable())
+		}
 		return e.appOpen(ctx, op, req)
 	case protocol.AppKindClaim:
 		e.setOperationReference(op, protocol.RecoveryReferenceO)
@@ -87,6 +93,10 @@ func (e *Engine) App(ctx context.Context, agent, p string, req *protocol.AppRequ
 		return e.appKill(ctx, op, req)
 	}
 	return nil, protocol.Invalid("不支持的 app kind").WithDetail("allowed_kinds", protocol.AppKinds)
+}
+
+func shizukuAppUnavailable() *protocol.APIError {
+	return protocol.NewError(501, protocol.CodeUnsupported, "当前设备后端不提供该应用操作")
 }
 
 // setOperationAppKind records the app branch before terminal facts are available.
@@ -474,7 +484,7 @@ func (e *Engine) acquireAppQueryWork(op *operationState, parent context.Context)
 		}
 	}
 	timeout := e.cfg.WorkTimeout + 10*time.Second
-	ctx, cancel := context.WithTimeout(parent, timeout)
+	ctx, cancel := context.WithTimeout(e.bindDeviceGenerationLocked(parent), timeout)
 	if e.maintenanceCancel != nil {
 		e.maintenanceCancel()
 	}

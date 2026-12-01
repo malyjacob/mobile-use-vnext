@@ -555,7 +555,9 @@ func (e *Engine) avoidLedgerInstanceTagsLocked(record *Ledger) {
 func (e *Engine) driveRecovery(ctx context.Context) {
 	e.mu.Lock()
 	record := e.recovery
-	if record == nil || e.recoveryRunning || e.recoveryLoading || e.shuttingDown {
+	generation := device.TransportGenerationOf(ctx)
+	if record == nil || e.recoveryRunning || e.recoveryLoading || e.shuttingDown ||
+		(generation != 0 && generation != e.deviceGeneration) {
 		e.mu.Unlock()
 		return
 	}

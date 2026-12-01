@@ -64,9 +64,10 @@ func CodeOf(err error) string {
 }
 
 var (
-	errNilDevice    = newErr(CodeInvalidArgs, "device handle is not initialized", nil)
-	errContextEnded = newErr(CodeCancelled, "the operation context ended", nil)
-	errADBMissing   = newErr(CodeAvailability, "the adb executable is not available", nil)
+	errNilDevice      = newErr(CodeInvalidArgs, "device handle is not initialized", nil)
+	errContextEnded   = newErr(CodeCancelled, "the operation context ended", nil)
+	errADBMissing     = newErr(CodeAvailability, "the adb executable is not available", nil)
+	errNoADBOnShizuku = newErr(CodeAvailability, "the Shizuku backend has no adb transport", nil)
 )
 
 // contextError converts a finished context into the controlled cancellation

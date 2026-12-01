@@ -2,7 +2,8 @@ param(
     [string]$SdkRoot = 'D:\Android\Sdk',
     [string]$JdkRoot = 'D:\Android\Jdk\17',
     [string]$Platform = 'android-37.0',
-    [string]$BuildToolsVersion = '36.0.0'
+    [string]$BuildToolsVersion = '36.0.0',
+    [switch]$Isolated
 )
 
 $ErrorActionPreference = 'Stop'
@@ -20,6 +21,11 @@ function Invoke-AndroidTool {
 
 $appDirectory = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../android-control/test-target/app/src/main'))
 $buildDirectory = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../android-control/build-probe'))
+# The Shizuku runtime probe uses a different package and signing identity.
+# Keep both generated APKs and keystores when validating them on the same host.
+if ($Isolated) {
+    $buildDirectory = Join-Path $buildDirectory 'test-target'
+}
 $workDirectory = [System.IO.Path]::GetFullPath((Join-Path $buildDirectory 'work'))
 $signingDirectory = Join-Path $buildDirectory 'signing'
 $classesDirectory = Join-Path $workDirectory 'classes'

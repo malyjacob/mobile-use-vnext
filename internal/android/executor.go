@@ -24,16 +24,19 @@ type shortCommandExecutor interface {
 	// VerifyReceiptCapability proves the transport can report a remote exit.
 	VerifyReceiptCapability(ctx context.Context) error
 	// InvalidateReceiptCapability drops a confirmed capability after an
-	// ambiguous failure. It is idempotent and performs no I/O.
-	InvalidateReceiptCapability()
+	// ambiguous failure. It is idempotent and performs no I/O. The context
+	// selects the generation whose capability is cleared, so a late failure
+	// from old work cannot clear a newer generation.
+	InvalidateReceiptCapability(ctx context.Context)
 	// RunReceipted runs one command whose dispatch receipt is reported.
 	RunReceipted(ctx context.Context, timeout time.Duration, command string) (
 		ShellResult, device.DispatchReceipt, error)
 }
 
 // adbExecutor runs short commands through one selected adb child process. It
-// owns the capability gate and the receipt rules; the capability value itself
-// stays on the Device so both implementations share one truth per device.
+// owns the capability gate and the receipt rules; the ADB capability value stays
+// on the Device, while the Shizuku implementation keeps an equivalent value on
+// the authenticated generation.
 type adbExecutor struct {
 	device *Device
 }
@@ -68,7 +71,7 @@ func (x *adbExecutor) VerifyReceiptCapability(ctx context.Context) error {
 
 // InvalidateReceiptCapability clears the confirmed capability. Callers use it
 // when a command may have reached the device without a readable exit status.
-func (x *adbExecutor) InvalidateReceiptCapability() {
+func (x *adbExecutor) InvalidateReceiptCapability(_ context.Context) {
 	if x == nil || x.device == nil {
 		return
 	}
@@ -106,7 +109,7 @@ func (x *adbExecutor) RunReceipted(ctx context.Context, timeout time.Duration, c
 		if !started {
 			return result, device.DispatchNotDispatched, err
 		}
-		x.InvalidateReceiptCapability()
+		x.InvalidateReceiptCapability(ctx)
 		return result, device.DispatchUnknown, err
 	}
 	return result, device.DispatchTerminated, nil

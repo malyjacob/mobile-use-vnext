@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/malyjacob/mobile-use-vnext/internal/device"
 	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
 )
 
@@ -291,7 +292,7 @@ func (e *Engine) acquireWork(op *operationState, kind string) (*workState, *prot
 	if e.maintenanceCancel != nil {
 		e.maintenanceCancel()
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	ctx, cancel := context.WithTimeout(e.bindDeviceGenerationLocked(context.Background()), timeout)
 	work := &workState{
 		OperationID: op.ID, Agent: op.Agent, Kind: kind, Phase: "admitted",
 		Start: time.Now(), Deadline: time.Now().Add(timeout), Ctx: ctx, Cancel: cancel, Projector: e.projector,
@@ -381,7 +382,7 @@ func (e *Engine) acquireWaitWork(op *operationState, agent, reference string,
 	if e.maintenanceCancel != nil {
 		e.maintenanceCancel()
 	}
-	ctx, cancel := context.WithTimeout(parent, workTimeout)
+	ctx, cancel := context.WithTimeout(e.bindDeviceGenerationLocked(parent), workTimeout)
 	work := &workState{
 		OperationID: op.ID, Agent: op.Agent, Kind: WorkWaitFor, Phase: "admitted",
 		Start: now, Deadline: now.Add(workTimeout), Ctx: ctx, Cancel: cancel,
@@ -459,8 +460,9 @@ func sessionBeforeDeadline(session *sessionState, now time.Time) bool {
 
 func (e *Engine) workAuthorizedLocked(work *workState, now time.Time) bool {
 	return work != nil && e.work == work && !work.Revoked && !e.shuttingDown && e.deviceReady &&
-		work.Ctx.Err() == nil && e.session != nil && e.session.State != SessionEnded &&
-		e.session.Epoch == work.SessionEpoch && sessionBeforeDeadline(e.session, now) &&
+		!e.deviceDisconnectedLocked() && work.Ctx.Err() == nil &&
+		(!e.cfg.ShizukuPrimaryOnly || device.TransportGenerationOf(work.Ctx) == e.deviceGeneration) &&
+		e.session != nil && e.session.State != SessionEnded && e.session.Epoch == work.SessionEpoch && sessionBeforeDeadline(e.session, now) &&
 		e.session.AppInstanceID == e.app.InstanceID && e.session.ModeGeneration == e.app.ModeGeneration &&
 		e.session.Mode == e.app.Mode
 }

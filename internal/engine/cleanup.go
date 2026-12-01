@@ -722,6 +722,13 @@ func (e *Engine) readCleanupRecents(ctx context.Context) (map[int]bool, bool) {
 }
 
 func (e *Engine) cleanupIdentity(ctx context.Context) (device.BootIdentity, error) {
+	// For read-only boot comparison, a fresh connection can provide evidence
+	// about the original device. Preserve any generation already bound to ctx.
+	if e.cfg.ShizukuPrimaryOnly && device.TransportGenerationOf(ctx) == 0 {
+		e.mu.Lock()
+		ctx = e.bindDeviceGenerationLocked(ctx)
+		e.mu.Unlock()
+	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	return e.dev.ExecutionIdentity(ctx)

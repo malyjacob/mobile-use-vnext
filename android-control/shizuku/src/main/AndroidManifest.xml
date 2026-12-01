@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Development-only manifest for the Shizuku APK built by
+    `android-control/build.ps1 -ShizukuDevelopment`.
+
+    It is the standard control manifest plus the pinned Shizuku provider
+    declarations and `extractNativeLibs`. The plain aapt2 pipeline does not
+    merge AAR manifests, so `ShizukuProvider`, the V3 meta-data and the API_V23
+    permission are written here explicitly, with a literal authority. The
+    versionCode/versionName are omitted because the build injects them from
+    `release/versions.json` (single version source).
+
+    `debuggable=true` is required for the documented `run-as` deployment of the
+    private development configuration. No development action is exposed through
+    an Intent or an exported component: the verification hooks are private
+    files under the app's `files/` directory only.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.mobileuse.vnext">
+
+    <uses-sdk android:minSdkVersion="36" android:targetSdkVersion="36" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- Declared by the pinned provider AAR, which this plain aapt2 build does not merge. -->
+    <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
+
+    <application
+        android:name=".ControlApplication"
+        android:allowBackup="false"
+        android:debuggable="true"
+        android:enableOnBackInvokedCallback="true"
+        android:extractNativeLibs="true"
+        android:icon="@drawable/ic_control"
+        android:label="@string/app_name"
+        android:networkSecurityConfig="@xml/network_security_config"
+        android:supportsRtl="true"
+        android:theme="@style/AppTheme"
+        android:usesCleartextTraffic="false">
+
+        <!-- singleTask 统一所有控制 Intent 的任务栈；实际主屏归属仍由 MainActivity 运行时校验。 -->
+        <activity android:name=".MainActivity" android:exported="true"
+            android:configChanges="uiMode|orientation|screenSize|screenLayout|smallestScreenSize|density|fontScale"
+            android:launchMode="singleTask">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".VirtualDisplayPreviewActivity" android:exported="false"
+            android:launchMode="singleTop"
+            android:configChanges="uiMode|orientation|screenSize|screenLayout|smallestScreenSize|density|fontScale" />
+        <!-- 停止 PendingIntent 显式指向本服务；外部应用不能发送控制 action。 -->
+        <service android:name=".ControlService" android:exported="false"
+            android:stopWithTask="false" android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-controlled local agent virtual display host, continuous local heartbeat and immediately accessible stop action" />
+        </service>
+
+        <!-- Also supplied by the pinned provider AAR manifest; written explicitly here. -->
+        <meta-data
+            android:name="moe.shizuku.client.V3_SUPPORT"
+            android:value="true" />
+
+        <!-- Literal authority; the provider AAR does not declare the provider itself. -->
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="com.mobileuse.vnext.shizuku"
+            android:enabled="true"
+            android:exported="true"
+            android:multiprocess="false"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+    </application>
+</manifest>

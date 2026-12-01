@@ -100,6 +100,7 @@ type Config struct {
 	MaxOperations                int           // bounded P records
 	MaxAcceptanceAge             time.Duration // 5min P acceptance window
 	ControlPackage               string        // paired control App package
+	ShizukuPrimaryOnly           bool          // the Shizuku backend serves only primary UI work
 	MaxAppsBytes                 int           // 32 KiB apps result budget
 	AppListTTL                   time.Duration // 60s trusted app-list cache
 	ShellTimeout                 time.Duration // 30s managed shell execution budget
@@ -377,6 +378,9 @@ type Engine struct {
 	recoveryLoading           bool
 	recoveryRunning           bool
 	deviceReady               bool
+	deviceGeneration          device.TransportGeneration
+	deviceGenerationDone      <-chan struct{}
+	deviceLinkLost            bool
 	deviceIdentityRevision    uint64
 	ui                        *uiDispatchState
 	legacyUI                  *LedgerUICheckpoint
@@ -743,6 +747,9 @@ func (e *Engine) availabilityLocked(now time.Time) (string, string) {
 	if e.ledgerUnsafe {
 		return AvailabilityBlocked, "ledger_unavailable"
 	}
+	if e.deviceDisconnectedLocked() {
+		return AvailabilityRecovering, protocol.CodeDeviceUnavailable
+	}
 	if e.recovering || e.recovery != nil {
 		if e.recoveryReason != "" {
 			return AvailabilityRecovering, e.recoveryReason
@@ -765,7 +772,7 @@ func (e *Engine) availabilityLocked(now time.Time) (string, string) {
 	if !e.app.Background || !e.app.Notifications || !e.app.StopReady {
 		return AvailabilityBlocked, protocol.CodeStopUnavailable
 	}
-	if !e.app.ModeReady {
+	if !e.app.ModeReady || (e.cfg.ShizukuPrimaryOnly && e.app.Mode != "primary") {
 		return AvailabilityBlocked, protocol.CodeModeNotSelected
 	}
 	if e.app.Power != nil && !*e.app.Power {
@@ -803,7 +810,7 @@ func (e *Engine) appReadyLocked(now time.Time) (bool, string) {
 	if !e.app.Background || !e.app.Notifications || !e.app.StopReady {
 		return false, protocol.CodeStopUnavailable
 	}
-	if !e.app.ModeReady {
+	if !e.app.ModeReady || (e.cfg.ShizukuPrimaryOnly && e.app.Mode != "primary") {
 		return false, protocol.CodeModeNotSelected
 	}
 	if e.app.Power != nil && !*e.app.Power {
@@ -830,6 +837,10 @@ func (e *Engine) appReadyLocked(now time.Time) (bool, string) {
 
 // canStartLocked is the full start admission gate including the work position.
 func (e *Engine) canStartLocked(now time.Time) (bool, string) {
+	if e.deviceDisconnectedLocked() {
+		_, reason := e.availabilityLocked(now)
+		return false, reason
+	}
 	if e.work != nil && !(e.work.Revoked && !e.work.RevokedAt.IsZero() && !now.Before(e.work.RevokedAt.Add(retirementHandover))) {
 		return false, protocol.CodeDeviceBusy
 	}

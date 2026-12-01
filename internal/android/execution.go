@@ -58,7 +58,7 @@ func (d *Device) ExecutionIdentity(ctx context.Context) (device.BootIdentity, er
 		return device.BootIdentity{}, err
 	}
 	if !bootIDPattern.MatchString(bootID) {
-		d.executor().InvalidateReceiptCapability()
+		d.executor().InvalidateReceiptCapability(ctx)
 		return device.BootIdentity{}, newErr(CodeAvailability,
 			"the Android boot identity is unreadable", nil)
 	}
@@ -103,7 +103,7 @@ func (d *Device) readExecutionToken(ctx context.Context, command string) (string
 		return "", err
 	}
 	if receipt != device.DispatchTerminated || result.ExitCode != 0 {
-		d.executor().InvalidateReceiptCapability()
+		d.executor().InvalidateReceiptCapability(ctx)
 		return "", newErr(CodeAvailability, "the device identity is unreadable", nil)
 	}
 	token := strings.TrimSpace(string(result.Stdout))
@@ -111,7 +111,7 @@ func (d *Device) readExecutionToken(ctx context.Context, command string) (string
 		strings.IndexFunc(token, func(r rune) bool {
 			return unicode.IsSpace(r) || unicode.IsControl(r)
 		}) >= 0 {
-		d.executor().InvalidateReceiptCapability()
+		d.executor().InvalidateReceiptCapability(ctx)
 		return "", newErr(CodeAvailability, "the device identity is malformed", nil)
 	}
 	return token, nil

@@ -30,7 +30,7 @@ func (r *remoteDigests) RunShell(_ context.Context, _ time.Duration, command str
 
 func (r *remoteDigests) VerifyReceiptCapability(context.Context) error { return nil }
 
-func (r *remoteDigests) InvalidateReceiptCapability() {}
+func (r *remoteDigests) InvalidateReceiptCapability(context.Context) {}
 
 func (r *remoteDigests) RunReceipted(context.Context, time.Duration, string) (
 	ShellResult, device.DispatchReceipt, error,
