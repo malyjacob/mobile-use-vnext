@@ -1,7 +1,7 @@
 # 提案：接入 Shizuku 设备后端并验收主屏会话
 
-状态：部分实现，主屏闭环及通知 STOP 已验证，项目解绑撤权尚未通过。
-实现提交：`6be3970d1fc2b6ca493215a4a1cfaeb8dd97f996`。
+状态：已实现，主屏闭环、通知 STOP 与项目解绑撤权已验证；其余实机范围按用户收敛未执行。
+实现提交：`6be3970d1fc2b6ca493215a4a1cfaeb8dd97f996`。失联修复提交：`a138322c66eac07c6fbe4aec299df459f3f1008c`。
 基线提交：`d48739c08c27fcc2bc5e7a2355da81cce193708f`（分支 `master`，2026-12-01）。
 适用范围：Android 16、ARM64、已启动并授权 Shizuku 的 OnePlus PKR110，主屏模式和开发集成入口。
 影响范围：`internal/android`、`cmd/device-service`、引擎的失联与后端能力门禁、控制 App 的 Shizuku 接入和开发构建。
@@ -210,8 +210,8 @@ Shizuku 模式仅在私有桥接通过认证、App 取得服务端实时 `checkS
 
 ### 11.1 已落地
 
-接入 I1 私有 Unix 套接字、可选择的 Shizuku 后端和 U2 认证回环包装。控制 App 开发 APK 复用控制签名。OnePlus 主屏 `start`、`observe`、`snap`、点击和中文读回通过，通知 STOP 在暂缓的点击回复前撤权。两条包装路径的缺失和错误 Bearer 均被拒绝。标准 APK 与开发 APK 构建、必要的 Go 定向检查已通过。详见[验证记录](../../../verification/shizuku-self-deploy/04-shizuku-device-backend.md)。
+接入 I1 私有 Unix 套接字、可选择的 Shizuku 后端和 U2 认证回环包装。控制 App 开发 APK 复用控制签名。OnePlus 主屏 `start`、`observe`、`snap`、点击和中文读回通过，通知 STOP 在暂缓的点击回复前撤权。两条包装路径的缺失和错误 Bearer 均被拒绝。标准 APK 与开发 APK 构建、必要的 Go 定向检查已通过。项目解绑缺口由修复提交 `a138322` 关闭：App 关闭桥接前先 `shutdownInput`/`shutdownOutput` 再 `close`，Go 的 `Channel.monitor` 约 0.4 ms 内读到 EOF；同一实机样本 503 ms 内结束为 `device_unavailable`，在途点击保持 `uncertain` 且无新 O，旧 O 被拒，解除暂停后以新 P 开始新会话。详见[验证记录](../../../verification/shizuku-self-deploy/04-shizuku-device-backend.md)。
 
 ### 11.2 与提案不同或未执行
 
-项目解绑时 App 关闭通道并解除 UserService 绑定，但 Go 未在样本内把活动会话终结为 `device_unavailable`。同进程失联撤权、旧 O 退休与新 P 续接仍待修复和复验。按用户最后指示收敛为最小实机闭环，授权撤销、免唤屏、虚拟屏拒绝及 ADB 实机回归未补跑，手机保留控制 App 与探针。正式文档独立审核推迟到 07。
+项目解绑时的会话撤权已由修复提交 `a138322` 复验通过，原始 App 侧只 `close` 导致 Go 收不到 EOF 的缺口关闭。按用户最后指示收敛为最小实机闭环，授权撤销、免唤屏、虚拟屏拒绝及 ADB 实机回归未补跑，手机保留控制 App 与探针。正式文档独立审核推迟到 07。

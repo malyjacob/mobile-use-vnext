@@ -67,7 +67,7 @@
 阶段 03 已实现（提交 `1d06abf`），验证与证据边界见
 [03 验证记录](../../verification/shizuku-self-deploy/03-apk-runtime-probe.md)，交接入口见该提案 §5 与 §11。
 
-阶段 04 主屏闭环与通知 STOP 已验证（提交 `6be3970`）。项目解绑撤权未通过，详见
+阶段 04 主屏闭环、通知 STOP 与项目解绑撤权已验证（实现提交 `6be3970`，失联修复提交 `a138322`），详见
 [04 验证记录](../../verification/shizuku-self-deploy/04-shizuku-device-backend.md)。
 
 ## 施工顺序
