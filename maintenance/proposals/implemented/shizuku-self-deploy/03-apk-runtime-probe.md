@@ -1,17 +1,19 @@
 # 提案：验证签名 APK 内的 Go 运行与 Shizuku 通道
 
-状态：提案，未实现。
+状态：已实现（实现提交 `1d06abf`，2026-12-01）。
+实现与验证记录：[03-apk-runtime-probe.md](../../../verification/shizuku-self-deploy/03-apk-runtime-probe.md)。
+提案修订提交：`9841acd`。
 讨论确认（2026-12-01）：结果回传采用“屏幕摘要 + App 内只读回环结果页”；安装与 Shizuku 授权弹窗由实现 agent 经 `adb exec-out screencap` 与 `adb shell input tap` 确认，识别失败即停并转人工；App 私有 `AF_UNIX` 的同 UID 对端使用独立只读 Go 探针；验证后停进程、解绑、删临时运行目录，卸载探针 APK 由主机执行；若 R2 被拒即停下、保留证据并汇报。
 基线提交：`a03026d`（分支 `master`，2026-12-01）。
 适用范围：Android 16、ARM64 的无 root 目标机与诊断 APK。
 影响范围：独立 APK 探针、当前 Go 制品的打包与启动验证、专题验证记录。
 契约（`/api/*` 字段与 `contract_version`）：不改变。
 
-本文定位以基线为准。开工前重新核对 `scripts/build-release.ps1`、`android-control/build.ps1`、设备服务及 MCP 的配置、退出码和 Shizuku API。阶段安排见[专题路线图](README.md)。
+本文定位以基线为准。开工前重新核对 `scripts/build-release.ps1`、`android-control/build.ps1`、设备服务及 MCP 的配置、退出码和 Shizuku API。阶段安排见[专题路线图](../../shizuku-self-deploy/README.md)。
 
 **开工复核（2026-12-01，`HEAD` = `a03026d`，提交树干净；`docs/`、`release/versions.json` 本轮均不改）。**
 
-- **前置交付**：01 已实现并归档（`ffd0095`，[01 验证记录](../../verification/shizuku-self-deploy/01-command-execution-boundary.md)），02 已实现并归档（`9faa59c`，[02 验证记录](../../verification/shizuku-self-deploy/02-uiautomator-artifact-and-lifecycle.md)）。本阶段无编码前置；两者只改 `internal/android` 与其测试（`cmd/` 未改），未改本文用到的配置字段、退出码、`/health` 和 MCP HTTP 入口语义。
+- **前置交付**：01 已实现并归档（`ffd0095`，[01 验证记录](../../../verification/shizuku-self-deploy/01-command-execution-boundary.md)），02 已实现并归档（`9faa59c`，[02 验证记录](../../../verification/shizuku-self-deploy/02-uiautomator-artifact-and-lifecycle.md)）。本阶段无编码前置；两者只改 `internal/android` 与其测试（`cmd/` 未改），未改本文用到的配置字段、退出码、`/health` 和 MCP HTTP 入口语义。
 - **基线复核（当前行号）**：`cmd/device-service/main.go:27`（入口 `run`）、`:46`（进程锁失败返回 3）、`:105`（HTTP 服务）、`:144-172`（后台准备重试循环，失败每 5 秒重试）；`cmd/device-service/config.go:18-39`（配置字段）、`:70`（`adb.serial` 必填）、`:85-90`（agent/control 令牌必须不同）、`:97-108`（`u2_jar_path` 与 `applist_dex_path` 必须存在）、`:112`（运行目录 `0700`）；`cmd/device-service/lock_linux.go:18-31`（`LOCK_EX|LOCK_NB`）；`internal/httpapi/server.go:24`（契约头名）、`:104-114`（`GET /health` 返回 `status`/`contract_version`/`service_instance_id`/`release_version`）、`:120-139`（普通路由 Bearer、契约头与可选 P，缺失或不匹配返回 409）；`internal/mcp/http.go:34-48`（未认证 401 + `WWW-Authenticate: Bearer`）；`internal/mcp/server.go:58-64`（`serverInfo.name = mobile-use-vnext`、`SupportedProtocolVersions` 仅 `2026-07-28`）；`cmd/device-mcp/main.go:64-74`（`-transport http` 只补监听地址）、`cmd/device-mcp/config.go:89-91`（MCP 令牌必须不同于 agent 令牌）；`internal/android/device.go:617-619`（`maxScreenshotBytes = 24 << 20`，原 §1.2 引用的 `:581` 已前移）；`scripts/build-release.ps1:120`（调用 `scripts/build.ps1`）；`scripts/build.ps1:43-62`（`GOEXPERIMENT=jsonv2`、`CGO_ENABLED=0`、`linux/arm64`、`-ldflags` 注入发行号）；`android-control/build.ps1:104/149/157/170/181`（aapt2 → javac → d8 → zipalign → apksigner）；`android-control/app/src/main/AndroidManifest.xml:19`（控制 App 当前 `debuggable="true"`，探针必须为 `false`）。
 - **工具链实测**：JDK 17；`platforms/android-37.0/android.jar` 与同目录 `framework.aidl`；build-tools 36.0.0 的 `aapt2`/`d8`/`zipalign`（支持 `-P <pagesize_kb>`）/`apksigner`/`aidl`。实测 `aidl.exe -I <aidl 根> -I platforms/android-37.0` 能编译引用 `android.os.ParcelFileDescriptor` 的接口；`void destroy() = 16777114;` 生成 `TRANSACTION_destroy = FIRST_CALL_TRANSACTION + 16777114 = 16777115`，与 Shizuku 服务端的保留事务号一致。Go 1.27.1 交叉构建 `cmd/device-service` 与 `cmd/device-mcp` 成功（本次只证明可构建，制品哈希在探针构建时记录）。
 - **目标机只读快照**：无 root `OnePlus PKR110`，API 36，构建类型 `user`，`Enforcing`，`1264×2780`，屏幕亮且无锁屏；ADB shell 为 UID `2000`、`u:r:shell:s0`。Shizuku `13.6.0.r1086.2650830c` 以 ADB 模式运行（`shizuku_server` UID `2000`），另有他方 UserService 在运行；`com.mobileuse.vnext` 与本探针均未安装。抽查已装 Shizuku 的 `lib/arm64/*.so` 为 `-rwxr-xr-x`、标签 `apk_data_file`，这是 R2 的先验，不是本项目的验收结论。
@@ -46,12 +48,12 @@
 
 ### 1.2 证据链
 
-- 当前发布把 Android APK、Go 产物和固定制品作为独立输入管理。控制 App 目前启用 `debuggable` 以支持开发部署；`android-control/build.ps1` 采用纯 `javac` + `d8` + `aapt2` + `zipalign` + `apksigner` 构建（无 Gradle），因此 **AAR 清单与 POM 都不会被合并**。`cmd/device-service/config.go:97-108` 的 `loadConfig` 对 `u2_jar_path` 与 `applist_dex_path` 执行 `os.Stat`，`:70` 又要求非空 `adb.serial`，`:85-90` 要求 agent 与 control 令牌不同；探针隔离配置因此需要占位制品文件、一个不可用的 `adb.path` 和一个占位串号。 [build-release.ps1:120](../../../scripts/build-release.ps1#L120) · [android-control/build.ps1:104](../../../android-control/build.ps1#L104) · [AndroidManifest.xml:19](../../../android-control/app/src/main/AndroidManifest.xml#L19) · [device-service/config.go:70](../../../cmd/device-service/config.go#L70) · [device-service/config.go:85](../../../cmd/device-service/config.go#L85) · [device-service/config.go:97](../../../cmd/device-service/config.go#L97)
-- `device-service` 在访问账本与设备前取得固定运行目录内核锁，配置提供显式运行目录、固定制品路径和回环端口；准备阶段是后台重试循环，失效 `adb.path` 会让它每 5 秒写一次失败事件，因此子进程必须把 stdout/stderr 落文件而非留管道。`device-mcp` 已支持独立的认证回环 HTTP 入口，未认证请求由 `internal/mcp/http.go:34-48` 直接 401。 [main.go:27](../../../cmd/device-service/main.go#L27) · [main.go:144](../../../cmd/device-service/main.go#L144) · [lock_linux.go:18](../../../cmd/device-service/lock_linux.go#L18) · [device-service/config.go:18](../../../cmd/device-service/config.go#L18) · [device-mcp/config.go:31](../../../cmd/device-mcp/config.go#L31) · [http.go:34](../../../internal/mcp/http.go#L34)
+- 当前发布把 Android APK、Go 产物和固定制品作为独立输入管理。控制 App 目前启用 `debuggable` 以支持开发部署；`android-control/build.ps1` 采用纯 `javac` + `d8` + `aapt2` + `zipalign` + `apksigner` 构建（无 Gradle），因此 **AAR 清单与 POM 都不会被合并**。`cmd/device-service/config.go:97-108` 的 `loadConfig` 对 `u2_jar_path` 与 `applist_dex_path` 执行 `os.Stat`，`:70` 又要求非空 `adb.serial`，`:85-90` 要求 agent 与 control 令牌不同；探针隔离配置因此需要占位制品文件、一个不可用的 `adb.path` 和一个占位串号。 [build-release.ps1:120](../../../../scripts/build-release.ps1#L120) · [android-control/build.ps1:104](../../../../android-control/build.ps1#L104) · [AndroidManifest.xml:19](../../../../android-control/app/src/main/AndroidManifest.xml#L19) · [device-service/config.go:70](../../../../cmd/device-service/config.go#L70) · [device-service/config.go:85](../../../../cmd/device-service/config.go#L85) · [device-service/config.go:97](../../../../cmd/device-service/config.go#L97)
+- `device-service` 在访问账本与设备前取得固定运行目录内核锁，配置提供显式运行目录、固定制品路径和回环端口；准备阶段是后台重试循环，失效 `adb.path` 会让它每 5 秒写一次失败事件，因此子进程必须把 stdout/stderr 落文件而非留管道。`device-mcp` 已支持独立的认证回环 HTTP 入口，未认证请求由 `internal/mcp/http.go:34-48` 直接 401。 [main.go:27](../../../../cmd/device-service/main.go#L27) · [main.go:144](../../../../cmd/device-service/main.go#L144) · [lock_linux.go:18](../../../../cmd/device-service/lock_linux.go#L18) · [device-service/config.go:18](../../../../cmd/device-service/config.go#L18) · [device-mcp/config.go:31](../../../../cmd/device-mcp/config.go#L31) · [http.go:34](../../../../internal/mcp/http.go#L34)
 - 对话阶段在目标 OnePlus 上以 ADB shell 实测两个 Go 产物的版本查询、F2FS 基本文件操作和虚拟屏截图。该环境的执行 UID 是 2000，不能作为普通 App UID 或本项目 Shizuku 授权链的验收证据。
 - Android 限制从 App 可写私有目录直接执行代码。APK 本机库提取选项提供一个候选安装位置，其是否能启动这两个 Go 程序由本阶段实测；同时 04 阶段需在 Android 16 ColorOS `SELinux=Enforcing` 下裁决 Go ↔ 控制 App 本机认证 IPC 载体（I1 私有目录 `AF_UNIX` 套接字 + `0600` + `SO_PEERCRED` vs I2 回环 HTTP + Bearer），可由本阶段同 UID 探针顺带取证。目标机上已装 Shizuku 的 `lib/arm64` 条目为 `0755`/`apk_data_file`，只说明该安装器会提取本机库，不说明本项目签名包能执行。 [App 可执行文件限制](https://developer.android.com/about/versions/10/behavior-changes-10#app-home-directory-execute-permission) · [APK 本机库提取](https://developer.android.com/guide/topics/manifest/application-element#extractNativeLibs)
-- 以 ADB 启动的 Shizuku UserService 可由获授权 App 绑定并以 UID 2000 运行。官方示例中 UserService 必须实现 `IBinder`（通常 `extends IYourInterface.Stub`），保留销毁事务在 AIDL 中写 `void destroy() = 16777114;`，服务端按 `16777115` 调用；v13 起服务类还可带 `Context` 构造，`UserServiceArgs` 需要 `ComponentName` 与 `tag`/`version`/`processNameSuffix`。现行截图源上限为 24 MiB，Binder 单事务不适合承载整个截图字节数组，因此字节走 `ParcelFileDescriptor` 管道。 [Shizuku API](https://github.com/RikkaApps/Shizuku-API#user-service) · [截图上限](../../../internal/android/device.go#L619) · [Binder 事务大小限制](https://developer.android.com/reference/android/os/TransactionTooLargeException)
-- MCP Streamable 入口不校验路径，但要求 `Content-Type: application/json` 和同时含 `application/json`、`text/event-stream` 的 `Accept`；项目把服务器版本收窄为仅 `2026-07-28`，legacy `initialize` 按 SDK 规则协商回 `2025-11-25`，服务端名固定为 `mobile-use-vnext`。 [http.go:34](../../../internal/mcp/http.go#L34) · [server.go:58](../../../internal/mcp/server.go#L58) · [go-sdk shared.go:76-99](https://github.com/modelcontextprotocol/go-sdk)
+- 以 ADB 启动的 Shizuku UserService 可由获授权 App 绑定并以 UID 2000 运行。官方示例中 UserService 必须实现 `IBinder`（通常 `extends IYourInterface.Stub`），保留销毁事务在 AIDL 中写 `void destroy() = 16777114;`，服务端按 `16777115` 调用；v13 起服务类还可带 `Context` 构造，`UserServiceArgs` 需要 `ComponentName` 与 `tag`/`version`/`processNameSuffix`。现行截图源上限为 24 MiB，Binder 单事务不适合承载整个截图字节数组，因此字节走 `ParcelFileDescriptor` 管道。 [Shizuku API](https://github.com/RikkaApps/Shizuku-API#user-service) · [截图上限](../../../../internal/android/device.go#L619) · [Binder 事务大小限制](https://developer.android.com/reference/android/os/TransactionTooLargeException)
+- MCP Streamable 入口不校验路径，但要求 `Content-Type: application/json` 和同时含 `application/json`、`text/event-stream` 的 `Accept`；项目把服务器版本收窄为仅 `2026-07-28`，legacy `initialize` 按 SDK 规则协商回 `2025-11-25`，服务端名固定为 `mobile-use-vnext`。 [http.go:34](../../../../internal/mcp/http.go#L34) · [server.go:58](../../../../internal/mcp/server.go#L58) · [go-sdk shared.go:76-99](https://github.com/modelcontextprotocol/go-sdk)
 
 ### 1.3 为什么直觉会出错
 
@@ -231,3 +233,37 @@ Shizuku 授权分两轮采集：**第一轮**在未授权状态请求一次并�
 3. 第一轮实机：安装并启动探针，点拒绝；采集 App 身份、Go 进程、私有状态、锁竞争与 AF_UNIX 事实，验证本轮自清理（停进程、端口关闭、`probe.done`）。
 4. 第二轮实机：主机确认无残留进程后重新启动，点允许；覆盖 Shizuku 身份、精确退出码、解绑/重绑与有界数据流；跨 App 与主机侧交叉核对，本轮结束同样自清理。
 5. 主机核对无残留进程与端口后卸载探针，记录可复现证据，归档后交接 04 与 07。
+
+## 11. 实现结果
+
+### 11.1 已落地
+
+| 提案条目 | 代码落点 |
+| --- | --- |
+| 独立诊断 APK（`com.mobileuse.vnext.probe`，`debuggable=false`、`extractNativeLibs=true`、仅 arm64） | [AndroidManifest.xml](../../../../android-control/runtime-probe/app/src/main/AndroidManifest.xml) · [build.ps1](../../../../android-control/runtime-probe/build.ps1)（aapt2 版本注入、`zipalign -P 16`、`apksigner`） |
+| 两个真实 Go 制品与 STORED 打包、三 ELF 哈希 | [build.ps1](../../../../android-control/runtime-probe/build.ps1)（复用 [scripts/build.ps1](../../../../scripts/build.ps1)；`libdevice_service.so`/`libdevice_mcp.so`/`libunixprobe.so`） |
+| 私有运行目录、占位制品、失效 `adb.path`、锁竞争 | [ProbeRunner.prepareRun](../../../../android-control/runtime-probe/app/src/main/java/com/mobileuse/vnext/probe/ProbeRunner.java) · [writeServiceConfig](../../../../android-control/runtime-probe/app/src/main/java/com/mobileuse/vnext/probe/ProbeRunner.java) · [runServiceChecks](../../../../android-control/runtime-probe/app/src/main/java/com/mobileuse/vnext/probe/ProbeRunner.java) · [readLockPid](../../../../android-control/runtime-probe/app/src/main/java/com/mobileuse/vnext/probe/ProbeRunner.java) |
+| `/health`、`status` 的 `can_start=false`、MCP `401`/legacy `initialize` | [runServiceChecks](../../../../android-control/runtime-probe/app/src/main/java/com/mobileuse/vnext/probe/ProbeRunner.java) · [runMcpChecks](../../../../android-control/runtime-probe/app/src/main/java/com/mobileuse/vnext/probe/ProbeRunner.java) · [recordInitialize](../../../../android-control/runtime-probe/app/src/main/java/com/mobileuse/vnext/probe/ProbeRunner.java) |
+| 私有 `files/` 下 AF_UNIX（Go 监听 + App 连接，`0600` + 双向 `SO_PEERCRED`） | [unixprobe/main.go](../../../../android-control/runtime-probe/go/unixprobe/main.go) · [runUnixProbe](../../../../android-control/runtime-probe/app/src/main/java/com/mobileuse/vnext/probe/ProbeRunner.java) |
+| Shizuku 授权/拒绝、UserService（`daemon(false)` + tag/suffix）、精确退出码、解绑/重绑 | [runShizukuChecks](../../../../android-control/runtime-probe/app/src/main/java/com/mobileuse/vnext/probe/ProbeRunner.java) · [ProbeUserService.exitCode](../../../../android-control/runtime-probe/app/src/main/java/com/mobileuse/vnext/probe/ProbeUserService.java) · [IProbeUserService.aidl](../../../../android-control/runtime-probe/app/src/main/aidl/com/mobileuse/vnext/probe/IProbeUserService.aidl) |
+| `ParcelFileDescriptor` 有界数据流（完整/超限/提前关闭）与真实截图 | [ProbeUserService.streamSample/streamScreenshot](../../../../android-control/runtime-probe/app/src/main/java/com/mobileuse/vnext/probe/ProbeUserService.java) · [recordSample/recordScreenshot](../../../../android-control/runtime-probe/app/src/main/java/com/mobileuse/vnext/probe/ProbeRunner.java) · [BoundedStreamReader](../../../../android-control/runtime-probe/app/src/main/java/com/mobileuse/vnext/probe/BoundedStreamReader.java) · [StreamVerdict](../../../../android-control/runtime-probe/app/src/main/java/com/mobileuse/vnext/probe/StreamVerdict.java) |
+| App 侧停止、端口关闭、清理 | [stopService/stopMcp/cleanupFiles](../../../../android-control/runtime-probe/app/src/main/java/com/mobileuse/vnext/probe/ProbeRunner.java)；主机卸载由 [run.ps1](../../../../android-control/runtime-probe/run.ps1) `-Uninstall` 执行 |
+| 屏幕摘要 + 只读结果页（`19884`，仅 GET） | [ProbeActivity](../../../../android-control/runtime-probe/app/src/main/java/com/mobileuse/vnext/probe/ProbeActivity.java) · [ProbeResultServer](../../../../android-control/runtime-probe/app/src/main/java/com/mobileuse/vnext/probe/ProbeResultServer.java) · [ProbeReport](../../../../android-control/runtime-probe/app/src/main/java/com/mobileuse/vnext/probe/ProbeReport.java) |
+| 主机 JVM 单测与反向对照 | [test.ps1](../../../../android-control/runtime-probe/test.ps1) · [BoundedStreamReaderTest](../../../../android-control/runtime-probe/tests/com/mobileuse/vnext/probe/BoundedStreamReaderTest.java) · [StreamVerdictTest](../../../../android-control/runtime-probe/tests/com/mobileuse/vnext/probe/StreamVerdictTest.java) |
+| 固定依赖与哈希核验 | [third_party/shizuku-api/13.1.5](../../../../third_party/shizuku-api/13.1.5/manifest.json) · [README](../../../../third_party/shizuku-api/README.md) |
+
+### 11.2 与提案不同或未执行
+
+| 项 | 结论与理由 |
+| --- | --- |
+| 新增 `run.ps1` 主机驱动（§6.1 未列） | 已落地。用户 2026-12-01 要求把安装拦截与授权弹窗自动化；脚本用 `uiautomator dump` 的文本/边界定位并点击，不猜坐标；结果与主机核对落 `build-probe/runs/`。 |
+| 结果页新增 `shizuku.permission_requested` 字段 | 已落地。用于区分“启动前已授权”与“本次请求后授权”，不改既有字段语义。 |
+| 数据流判定新增 `length_mismatch`/`read_error` 两个安全分类 | 已落地。四个必需判定（`complete`/`over_limit`/`truncated`/`checksum_mismatch`/`outcome_missing`）不变；新分类只覆盖更长的流与读错误。 |
+| `probe.extract_native_libs` 的来源 | 由 `nativeLibraryDir` 中三个 `.so` 是否存在推导（无公开 API 读取清单值）；清单的 `extractNativeLibs=true` 由主机 `aapt2 dump xmltree` 另行核验。 |
+| 首次手动“拒绝”记 `timeout` 而非 `denied` | 操作事实：手动 `uiautomator dump` 耗时使 30 秒等待先到期；改由脚本在 1–3 秒内点击后得到 `denied`。探针的未授权路径仍是有界失败，判据未改。 |
+| 未执行：Shizuku 服务端整体失联/Binder 死亡 | 会中断他方 App 的 UserService，按 §7.2 留待 04 决定。 |
+| 未执行：App 作为文件系统 AF_UNIX 服务端 | `LocalServerSocket` 只支持抽象命名空间；本轮只验证“Go 监听 + App 连接”。 |
+| 未执行：`destroyForcibly()` 强制停止路径 | 两轮均为优雅退出（`sigterm`/`destroy` 均 exit 0）。 |
+| 未执行：全库 `go test ./...`、屏幕输入/应用生命周期/虚拟屏/STOP/无电脑部署 | 用户当次范围与阶段边界；分别属 04–07。 |
+
+实现提交：`1d06abf`。验证记录：[03-apk-runtime-probe.md](../../../verification/shizuku-self-deploy/03-apk-runtime-probe.md)。

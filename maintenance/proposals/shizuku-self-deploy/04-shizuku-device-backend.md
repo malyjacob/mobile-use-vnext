@@ -6,7 +6,7 @@
 影响范围：`internal/android`、`cmd/device-service`、引擎的设备失联处理、控制 App 的 Shizuku 连接与本地通信。
 契约（`/api/*` 字段与 `contract_version`）：字段、枚举和版本拟沿用基线。Shizuku 通道失联后终结已有会话、要求新会话的行为在本提案明确约定。
 
-本文定位以基线为准。开工前以已纳入 01–03 的实现及验证记录重新核对执行接口、进程句柄、打包入口和数据流。阶段安排见[专题路线图](README.md)，前置提案为[01 短命令](01-command-execution-boundary.md)、[02 固定制品与进程](02-uiautomator-artifact-and-lifecycle.md)和[03 APK 探针](03-apk-runtime-probe.md)。
+本文定位以基线为准。开工前以已纳入 01–03 的实现及验证记录重新核对执行接口、进程句柄、打包入口和数据流。阶段安排见[专题路线图](README.md)，前置提案为[01 短命令](../implemented/shizuku-self-deploy/01-command-execution-boundary.md)、[02 固定制品与进程](../implemented/shizuku-self-deploy/02-uiautomator-artifact-and-lifecycle.md)和[03 APK 探针](../implemented/shizuku-self-deploy/03-apk-runtime-probe.md)。
 
 ## 0. 摘要
 

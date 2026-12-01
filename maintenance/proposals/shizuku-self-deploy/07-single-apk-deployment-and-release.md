@@ -6,7 +6,7 @@
 影响范围：控制 App 前台服务和配置、Go 进程托管与启动验证、APK 打包和发布清单、正式操作文档与实机验证。
 契约（`/api/*` 字段与 `contract_version`）：07 拟沿用 04–06 确认后的工具与字段。运行安装、后台恢复和默认启动方式是本阶段的交付行为。版本值从唯一版本源生成。
 
-本文定位以基线为准。开工以[04 设备后端](04-shizuku-device-backend.md)、[05 虚拟屏与预览](05-shizuku-virtual-display-and-preview.md)和[06 应用与受管 shell](06-app-lifecycle-and-managed-shell.md)已验收为直接前置，并读取[03 APK 探针](03-apk-runtime-probe.md)的原生启动与存储证据。阶段安排见[专题路线图](README.md)。
+本文定位以基线为准。开工以[04 设备后端](04-shizuku-device-backend.md)、[05 虚拟屏与预览](05-shizuku-virtual-display-and-preview.md)和[06 应用与受管 shell](06-app-lifecycle-and-managed-shell.md)已验收为直接前置，并读取[03 APK 探针](../implemented/shizuku-self-deploy/03-apk-runtime-probe.md)的原生启动与存储证据。阶段安排见[专题路线图](README.md)。
 
 ## 0. 摘要
 
