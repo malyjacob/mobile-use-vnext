@@ -153,6 +153,71 @@ func TestShellRecoveryTerminatesLiveRunner(t *testing.T) {
 	assertCanStart(t, e)
 }
 
+func TestShizukuRetiredShellWaitsForReconnect(t *testing.T) {
+	dev := &reconnectingShellDevice{fakeDevice: shellRecoveryDevice(true, defaultShellStart())}
+	dev.shell.terminate = device.ShellTermination{Confirmed: true}
+	e := recoveryEngine(t, nil, dev.fakeDevice)
+	e.dev = dev
+	e.cfg.ShizukuBackend = true
+	e.cfg.CleanupTimeout = 5 * time.Second
+	generationDone := make(chan struct{})
+	e.SetDeviceGenerationReady(1, generationDone)
+	close(generationDone)
+
+	now := time.Now()
+	session := &sessionState{Origin: "Pold", Agent: "agent", Mode: "primary", State: SessionEnded, Epoch: 1}
+	e.mu.Lock()
+	e.session = session
+	e.shell = &shellState{Origin: session.Origin, RunnerID: "test-run", State: ShellUnknown,
+		Start: defaultShellStart(), HasStart: true, StartedAt: now}
+	cleanup := e.beginCleanupLocked(session, protocol.CodeDeviceUnavailable)
+	e.mu.Unlock()
+	e.HandleDeviceDisconnected(1)
+	e.runCleanupChain(targetOf(session), cleanup)
+
+	// A reconnect can finish after the three usual 0/200/800 ms attempts.
+	// The retired chain should still hold its original cleanup budget.
+	select {
+	case <-cleanup.done:
+		t.Fatal("cleanup finished before the replacement Shizuku link was ready")
+	case <-time.After(1300 * time.Millisecond):
+	}
+	if !e.SetDeviceGenerationReady(2, make(chan struct{})) {
+		t.Fatal("replacement generation rejected")
+	}
+	select {
+	case <-cleanup.done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("reconnected cleanup did not finish")
+	}
+	result, _ := e.Status("agent", "")
+	if result.Cleanup == nil || result.Cleanup.Execution != protocol.CleanupConfirmed {
+		t.Fatalf("cleanup after reconnect = %+v", result.Cleanup)
+	}
+	_, _, _, _, terminate, remove := dev.shellCalls()
+	if terminate != 1 || remove != 1 {
+		t.Fatalf("want one termination and removal, got %d and %d", terminate, remove)
+	}
+}
+
+type reconnectingShellDevice struct {
+	*fakeDevice
+}
+
+func (d *reconnectingShellDevice) InspectManagedShell(ctx context.Context, runID string) (device.ShellSnapshot, error) {
+	if device.TransportGenerationOf(ctx) != 2 {
+		return device.ShellSnapshot{}, errors.New("replacement connection is not ready")
+	}
+	return d.fakeDevice.InspectManagedShell(ctx, runID)
+}
+
+func (d *reconnectingShellDevice) TerminateManagedShell(ctx context.Context, runID string, root bool, reason string) (device.ShellTermination, error) {
+	if device.TransportGenerationOf(ctx) != 2 {
+		return device.ShellTermination{}, errors.New("termination was not bound to the replacement connection")
+	}
+	return d.fakeDevice.TerminateManagedShell(ctx, runID, root, reason)
+}
+
 // Case 12b: a natural exit receipt is proven executed; no signal is sent.
 func TestShellRecoveryDoneReceiptNeedsNoSignal(t *testing.T) {
 	dev := shellRecoveryDevice(true, device.ShellStart{

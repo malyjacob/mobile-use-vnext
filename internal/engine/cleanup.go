@@ -178,11 +178,17 @@ func (e *Engine) performCleanup(ctx context.Context, target cleanupTarget, clean
 			}
 			timer.Stop()
 		}
+		if attempt > 0 && e.cfg.ShizukuBackend {
+			// The first pass can request App-side display closure while the bridge
+			// is down. Preserve the remaining retries for the retired shell until
+			// a replacement transport is ready, within the original budget.
+			e.waitForRetiredShellTransport(ctx, r)
+		}
 		if ctx.Err() != nil {
 			break
 		}
 		e.mu.Lock()
-		if r != nil && e.retiredForCleanupLocked(r.cleanup) != r {
+		if e.retiredForCleanupLocked(r.cleanup) != r {
 			e.mu.Unlock()
 			return
 		}
@@ -192,6 +198,11 @@ func (e *Engine) performCleanup(ctx context.Context, target cleanupTarget, clean
 		}
 		ioCtx, ioCancel := context.WithCancel(ctx)
 		if !busy {
+			if e.cfg.ShizukuBackend {
+				// Use the same prepared link for the identity reads and mutations
+				// in this attempt. Disconnect cancels it before another is used.
+				ioCtx = e.bindDeviceGenerationLocked(ioCtx)
+			}
 			e.maintenanceCancel = ioCancel
 			e.maintenanceOwner = cleanup
 		}
@@ -235,6 +246,25 @@ func (e *Engine) performCleanup(ctx context.Context, target cleanupTarget, clean
 	}
 	if cleanup.Error == nil {
 		cleanup.Error = &protocol.Error{Code: "cleanup_budget_exhausted", Message: "原会话自动清理预算已结束"}
+	}
+}
+
+func (e *Engine) waitForRetiredShellTransport(ctx context.Context, r *retiredState) {
+	for {
+		e.mu.Lock()
+		wait := e.retiredForCleanupLocked(r.cleanup) == r && r.cleanup.State == protocol.CleanupPending &&
+			r.shell != nil && !r.shell.provenGone() &&
+			(!e.deviceReady || e.deviceDisconnectedLocked())
+		changed := e.appChangeLocked()
+		e.mu.Unlock()
+		if !wait {
+			return
+		}
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			return
+		}
 	}
 }
 

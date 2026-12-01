@@ -647,26 +647,47 @@ func (e *Engine) applyFrozenResult(op *operationState, result **protocol.Result)
 	*result = v
 }
 
+// claimRetiredShellTermination spends the closed-out runner's final signal
+// attempt only after a live snapshot. An unavailable probe can be retried, and
+// the context stays bound to the transport used for that snapshot.
+func (e *Engine) claimRetiredShellTermination(ctx context.Context, r *retiredState, run *shellState) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if ctx.Err() != nil || e.retiredForCleanupLocked(r.cleanup) != r ||
+		r.cleanup.State != protocol.CleanupPending || r.shell != run || run.provenGone() {
+		return false
+	}
+	if e.cfg.ShizukuBackend && (!e.deviceReady || e.deviceDisconnectedLocked() ||
+		device.TransportGenerationOf(ctx) != e.deviceGeneration) {
+		return false
+	}
+	if run.State == ShellUnknown {
+		if run.orphanTried {
+			return false
+		}
+		run.orphanTried = true
+	}
+	return true
+}
+
 // resolveRetiredExecution consumes exact original end evidence without replay.
-// A chain that was closed out as unconfirmed gets exactly one more termination
-// attempt in this process; the attempt never rewrites the frozen P outcome.
+// A chain that was closed out as unconfirmed gets one more termination attempt
+// after its identity is confirmed. The attempt never rewrites the frozen P outcome.
 func (e *Engine) resolveRetiredExecution(ctx context.Context, r *retiredState) {
 	e.mu.Lock()
 	run := r.shell
 	attempt := run != nil && !run.provenGone()
 	runState := ""
+	var recordedStart device.ShellStart
+	var hasRecordedStart bool
 	if run != nil {
 		runState = run.State
-	}
-	if attempt && run.State == ShellUnknown {
-		if run.orphanTried {
-			attempt = false
-		}
-		run.orphanTried = true
+		recordedStart, hasRecordedStart = run.Start, run.HasStart
 	}
 	e.mu.Unlock()
 	if attempt {
-		inspectCtx, inspectCancel := context.WithTimeout(e.bindCleanupReadGeneration(ctx), 2*time.Second)
+		ctx = e.bindCleanupReadGeneration(ctx)
+		inspectCtx, inspectCancel := context.WithTimeout(ctx, 2*time.Second)
 		snapshot, err := e.dev.InspectManagedShell(inspectCtx, run.RunnerID)
 		inspectCancel()
 		if err == nil {
@@ -677,11 +698,15 @@ func (e *Engine) resolveRetiredExecution(ctx context.Context, r *retiredState) {
 				if runState == ShellPreparing {
 					e.completeShellRecovery(run, terminationNotStarted, nil, device.ShellDone{})
 				}
-			case run.HasStart && !sameShellIdentity(run.Start, snapshot.Start),
+			case hasRecordedStart && !sameShellIdentity(recordedStart, snapshot.Start),
 				snapshot.EffectiveLiveness() == device.ShellLivenessGone:
 				e.completeShellRecovery(run, terminationUnknown, nil, device.ShellDone{})
-			case snapshot.EffectiveLiveness() == device.ShellLivenessAlive:
-				stopCtx, stopCancel := context.WithTimeout(e.bindCleanupReadGeneration(ctx), 2*time.Second)
+			case snapshot.EffectiveLiveness() == device.ShellLivenessAlive && e.claimRetiredShellTermination(ctx, r, run):
+				budget := 2 * time.Second
+				if e.cfg.ShizukuBackend {
+					budget = e.cfg.ShellConfirmTimeout + 3*time.Second
+				}
+				stopCtx, stopCancel := context.WithTimeout(e.bindCleanupReadGeneration(ctx), budget)
 				termination, err := e.dev.TerminateManagedShell(stopCtx, run.RunnerID, run.Root, terminationCancelled)
 				stopCancel()
 				if err == nil && termination.Confirmed {
