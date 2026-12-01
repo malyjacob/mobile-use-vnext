@@ -465,9 +465,29 @@ final class AppShizukuBridge implements Runnable {
         }
     }
 
+    /**
+     * Releases one socket of this generation.
+     *
+     * <p>A thread blocked in a read on this socket holds its own reference to
+     * the file description, so {@code close()} from another thread neither
+     * wakes that read nor sends EOF to the peer. Both halves are shut down
+     * first: {@code shutdownInput} wakes the blocked reader and
+     * {@code shutdownOutput} makes the Go control reader observe the end of the
+     * generation. {@code close} then releases the descriptor.
+     */
     private static void closeQuietly(LocalSocket socket) {
         if (socket == null) {
             return;
+        }
+        try {
+            socket.shutdownInput();
+        } catch (Throwable ignored) {
+            // Already closed, unconnected, or ended by the peer.
+        }
+        try {
+            socket.shutdownOutput();
+        } catch (Throwable ignored) {
+            // Already closed, unconnected, or ended by the peer.
         }
         try {
             socket.close();
