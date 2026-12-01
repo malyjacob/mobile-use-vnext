@@ -106,7 +106,8 @@ final class ShizukuDevelopmentConfig {
     }
 
     /** The private Go service configuration described by the task contract. */
-    JSONObject serviceConfig(File runtimeDirectory, File u2Jar) throws JSONException {
+    JSONObject serviceConfig(File runtimeDirectory, File u2Jar, File appListDex)
+            throws JSONException {
         JSONObject root = new JSONObject();
         root.put("backend", "shizuku");
 
@@ -123,6 +124,7 @@ final class ShizukuDevelopmentConfig {
         root.put("tokens", tokens);
 
         root.put("u2_jar_path", u2Jar.getAbsolutePath());
+        root.put("applist_dex_path", appListDex.getAbsolutePath());
 
         JSONObject shizuku = new JSONObject();
         shizuku.put("socket_path", new File(runtimeDirectory, "control.sock").getAbsolutePath());

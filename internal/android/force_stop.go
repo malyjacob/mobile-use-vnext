@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/malyjacob/mobile-use-vnext/internal/android/shizuku"
 	"github.com/malyjacob/mobile-use-vnext/internal/device"
 	"github.com/malyjacob/mobile-use-vnext/internal/eventlog"
 )
@@ -21,6 +22,51 @@ import (
 // maps a completed non-zero exit or an unknown receipt to an uncertain outcome
 // instead of sending the command twice. No package name, command, user id or
 // device output is ever logged; the event carries a state token and a duration.
+
+// ForceStopAvailable reports whether package force-stop can be attempted for
+// the given Android user on the current device backend. On ADB it requires root;
+// on Shizuku it queries the current generation's UserService with zero caching.
+func (d *Device) ForceStopAvailable(ctx context.Context, androidUserID int) (bool, error) {
+	if d == nil {
+		return false, errNilDevice
+	}
+	if androidUserID < 0 {
+		return false, newErr(CodeInvalidArgs, "invalid Android user id", nil)
+	}
+	if err := contextError(ctx); err != nil {
+		return false, err
+	}
+	if d.backend != backendShizuku {
+		return d.RootAvailable(ctx)
+	}
+	session, err := d.shizukuSessionFor(ctx)
+	if err != nil {
+		return false, err
+	}
+	reply, delivered, callErr := d.callShizuku(ctx, session, shizuku.Request{
+		Kind:      shizukuKindCheckForceStop,
+		Command:   strconv.Itoa(androidUserID),
+		TimeoutMS: durationMillisecondsWithin(d.processTimeout(), shizukuCommandTimeoutMS),
+	}, nil)
+	if callErr != nil {
+		_, err := shizukuCallError(ctx, delivered, callErr)
+		return false, err
+	}
+	if reply.Status != shizukuStatusOK || reply.ExitCode == nil {
+		if reply.Status == shizukuStatusRejected {
+			return false, newErr(CodeAvailability, "the Shizuku force-stop capability check was rejected", nil)
+		}
+		return false, newErr(CodeAvailability, "the Shizuku force-stop capability is unknown", nil)
+	}
+	switch *reply.ExitCode {
+	case 0:
+		return true, nil
+	case 1:
+		return false, nil
+	default:
+		return false, newErr(CodeAvailability, "the Shizuku force-stop capability is unknown", nil)
+	}
+}
 
 // ForceStopPackage sends one force-stop for one package under one Android user.
 //

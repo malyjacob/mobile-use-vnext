@@ -284,6 +284,7 @@ type Device interface {
 	TaskSnapshot(ctx context.Context) (device.TaskSnapshot, error)
 	PackageIdentity(ctx context.Context, pkg string, androidUserID int) (device.PackageIdentity, error)
 	PackageProcesses(ctx context.Context, pkg string, androidUserID int) (device.PackageProcesses, error)
+	ForceStopAvailable(ctx context.Context, androidUserID int) (bool, error)
 	ForceStopPackage(ctx context.Context, pkg string, androidUserID int) (device.ForceStopResult, error)
 	KillProcess(ctx context.Context, pid int, startTicks uint64) (device.DispatchReceipt, error)
 	MediaPlayback(ctx context.Context) (device.MediaState, error)

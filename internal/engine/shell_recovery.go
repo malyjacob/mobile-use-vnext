@@ -16,11 +16,15 @@ import (
 func (e *Engine) resolveRecoveryShellChain(ctx context.Context) (bool, string) {
 	e.mu.Lock()
 	run := e.shell
+	runState := ""
+	if run != nil {
+		runState = run.State
+	}
 	e.mu.Unlock()
 	if run == nil || run.settled() {
 		return true, ""
 	}
-	inspectCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	inspectCtx, cancel := context.WithTimeout(e.bindCleanupReadGeneration(ctx), 8*time.Second)
 	snapshot, err := e.dev.InspectManagedShell(inspectCtx, run.RunnerID)
 	cancel()
 	if err != nil {
@@ -33,17 +37,22 @@ func (e *Engine) resolveRecoveryShellChain(ctx context.Context) (bool, string) {
 		e.completeShellRecovery(run, snapshot.Done.Reason, snapshot.Done.ExitCode, snapshot.Done)
 		return true, ""
 	case !snapshot.HasStart:
-		// The runner never recorded a start: the command provably never ran.
-		e.completeShellRecovery(run, terminationNotStarted, nil, device.ShellDone{})
-		return true, ""
+		if runState == ShellPreparing {
+			// Ownership was recorded before any device write; nothing could have started.
+			e.completeShellRecovery(run, terminationNotStarted, nil, device.ShellDone{})
+			return true, ""
+		}
+		return false, "shell_chain_unconfirmed"
 	case run.HasStart && !sameShellIdentity(run.Start, snapshot.Start):
 		// A different boot id or different PID start ticks means the recorded
 		// process cannot be this one; a reused PID is not our chain.
 		e.completeShellRecovery(run, terminationUnknown, nil, snapshot.Done)
 		return true, ""
-	case !snapshot.Alive:
+	case snapshot.EffectiveLiveness() == device.ShellLivenessGone:
 		e.completeShellRecovery(run, terminationUnknown, nil, snapshot.Done)
 		return true, ""
+	case snapshot.EffectiveLiveness() != device.ShellLivenessAlive:
+		return false, "shell_chain_unconfirmed"
 	}
 	termination, termErr := e.terminateShellRun(run, terminationCancelled)
 	if termErr != nil {

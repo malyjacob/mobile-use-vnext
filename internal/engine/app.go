@@ -69,15 +69,9 @@ func (e *Engine) App(ctx context.Context, agent, p string, req *protocol.AppRequ
 	switch req.Kind {
 	case protocol.AppKindFind, protocol.AppKindList:
 		e.setOperationReference(op, referenceKind(req.Reference))
-		if e.cfg.ShizukuBackend {
-			return e.finishAppQueryError(op, "admission", appKindOnly(req.Kind), shizukuAppUnavailable()), nil
-		}
 		return e.appQuery(ctx, op, req)
 	case protocol.AppKindOpen:
 		e.setOperationReference(op, protocol.RecoveryReferenceO)
-		if e.cfg.ShizukuBackend {
-			return e.finishAppError(op, "admission", appKindOnly(req.Kind), shizukuAppUnavailable())
-		}
 		return e.appOpen(ctx, op, req)
 	}
 	e.setOperationReference(op, protocol.RecoveryReferenceO)
@@ -92,10 +86,6 @@ func (e *Engine) App(ctx context.Context, agent, p string, req *protocol.AppRequ
 		return e.appKill(ctx, op, req)
 	}
 	return nil, protocol.Invalid("不支持的 app kind").WithDetail("allowed_kinds", protocol.AppKinds)
-}
-
-func shizukuAppUnavailable() *protocol.APIError {
-	return protocol.NewError(501, protocol.CodeUnsupported, "当前设备后端不提供该应用操作")
 }
 
 // setOperationAppKind records the app branch before terminal facts are available.
@@ -141,9 +131,8 @@ func (e *Engine) appStaticCheckLocked(agent, observationID string, now time.Time
 	return obs, session, nil
 }
 
-// appModeGuardLocked checks the display mode and backend before any
-// observation is claimed. The four window and process kinds require an ADB
-// virtual session.
+// appModeGuardLocked checks the display mode before any observation is claimed.
+// The four window and process kinds require a virtual session.
 func (e *Engine) appModeGuardLocked(session *sessionState, kind string) *protocol.APIError {
 	switch kind {
 	case protocol.AppKindFind, protocol.AppKindList, protocol.AppKindOpen:
@@ -152,9 +141,6 @@ func (e *Engine) appModeGuardLocked(session *sessionState, kind string) *protoco
 	if session == nil || session.Mode != "virtual" {
 		return protocol.NewError(409, protocol.CodeWindowActionPrimary,
 			"主屏模式不支持该应用生命周期操作")
-	}
-	if e.cfg.ShizukuBackend && session.State != SessionEnded {
-		return shizukuAppUnavailable()
 	}
 	return nil
 }

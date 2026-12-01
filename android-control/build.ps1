@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$SdkRoot = 'D:\Android\Sdk',
     [string]$JdkRoot = 'D:\Android\Jdk\17',
     [string]$Platform = 'android-37.0',
@@ -81,9 +81,12 @@ foreach ($required in @($androidJar, (Join-Path $javaBin 'javac.exe'),
 $dependencyManifest = Join-Path $repository 'third_party/shizuku-api/13.1.5/manifest.json'
 $annotationJar = Join-Path $repository 'third_party/shizuku-api/13.1.5/annotation-1.3.0.jar'
 $u2JarSource = Join-Path $repository 'third_party/uiautomator/u2.jar'
+$appListDexSource = Join-Path $repository 'third_party/android-applist/applist.dex'
 $deviceGoSource = Join-Path $repository 'internal/android/device.go'
+$appListGoSource = Join-Path $repository 'internal/android/applist.go'
 $dependencyClassJars = @()
 $u2Sha256 = ''
+$appListSha256 = ''
 
 if ($ShizukuDevelopment) {
     foreach ($required in @(
@@ -93,15 +96,17 @@ if ($ShizukuDevelopment) {
             $dependencyManifest,
             $annotationJar,
             $u2JarSource,
+            $appListDexSource,
             $deviceGoSource,
+            $appListGoSource,
             (Join-Path $buildTools 'aidl.exe'),
             (Join-Path $SdkRoot "platforms/$Platform/framework.aidl"))) {
         if (-not (Test-Path -LiteralPath $required)) {
             throw "Required development build input is missing: $required"
         }
     }
-    # The pinned artifact hash is owned by internal/android/device.go; use the
-    # same constant here instead of maintaining a second hand-copied value.
+    # The pinned artifact hashes are owned by internal/android/device.go and applist.go;
+    # use the same constants here instead of maintaining second hand-copied values.
     $deviceGoText = [System.IO.File]::ReadAllText($deviceGoSource)
     if ($deviceGoText -match 'U2JarSHA256\s*=\s*"([0-9a-f]{64})"') {
         $u2Sha256 = $Matches[1]
@@ -111,6 +116,16 @@ if ($ShizukuDevelopment) {
     $u2SourceHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $u2JarSource).Hash.ToLowerInvariant()
     if ($u2SourceHash -ne $u2Sha256) {
         throw "third_party/uiautomator/u2.jar does not match the pinned U2JarSHA256: $u2SourceHash"
+    }
+    $appListGoText = [System.IO.File]::ReadAllText($appListGoSource)
+    if ($appListGoText -match 'AppListDexSHA256\s*=\s*"([0-9a-f]{64})"') {
+        $appListSha256 = $Matches[1]
+    } else {
+        throw "internal/android/applist.go does not declare AppListDexSHA256"
+    }
+    $appListSourceHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $appListDexSource).Hash.ToLowerInvariant()
+    if ($appListSourceHash -ne $appListSha256) {
+        throw "third_party/android-applist/applist.dex does not match the pinned AppListDexSHA256: $appListSourceHash"
     }
     $versions = Get-Content -LiteralPath (Join-Path $repository 'release/versions.json') -Raw | ConvertFrom-Json
     $releaseVersion = [string]$versions.release_version
@@ -269,6 +284,11 @@ try {
             -Destination (Join-Path $packageAssetsDirectory 'shizuku/u2.jar') -Force
         if ($null -eq (Get-Item -LiteralPath (Join-Path $packageAssetsDirectory 'shizuku/u2.jar'))) {
             throw "Development asset staging did not produce assets/shizuku/u2.jar"
+        }
+        Copy-Item -LiteralPath $appListDexSource `
+            -Destination (Join-Path $packageAssetsDirectory 'shizuku/applist.dex') -Force
+        if ($null -eq (Get-Item -LiteralPath (Join-Path $packageAssetsDirectory 'shizuku/applist.dex'))) {
+            throw "Development asset staging did not produce assets/shizuku/applist.dex"
         }
         $assetsInput = $packageAssetsDirectory
     }
@@ -450,7 +470,7 @@ try {
             if ($library.CompressedLength -ne $library.Length) {
                 throw "Development APK native entry is not STORED: $($library.FullName)"
             }
-            foreach ($asset in @('classes.dex', 'assets/ui/index.html', 'assets/shizuku/u2.jar')) {
+            foreach ($asset in @('classes.dex', 'assets/ui/index.html', 'assets/shizuku/u2.jar', 'assets/shizuku/applist.dex')) {
                 if ($null -eq $checkArchive.GetEntry($asset)) {
                     throw "Development APK is missing: $asset"
                 }
@@ -459,6 +479,11 @@ try {
             $u2PackagedHash = Get-ZipEntrySha256 $u2Entry
             if ($u2PackagedHash -ne $u2Sha256) {
                 throw "Packaged assets/shizuku/u2.jar does not match the pinned U2JarSHA256: $u2PackagedHash"
+            }
+            $appListEntry = $checkArchive.GetEntry('assets/shizuku/applist.dex')
+            $appListPackagedHash = Get-ZipEntrySha256 $appListEntry
+            if ($appListPackagedHash -ne $appListSha256) {
+                throw "Packaged assets/shizuku/applist.dex does not match the pinned AppListDexSHA256: $appListPackagedHash"
             }
             $libraryEntry = $checkArchive.GetEntry('lib/arm64-v8a/libdevice_service.so')
             $libraryPackagedHash = Get-ZipEntrySha256 $libraryEntry
@@ -507,8 +532,8 @@ try {
         Write-Output ("Shizuku development APK size: {0} bytes (no 512 KiB assertion); front-end artifacts: {1} files" -f
             $apkBytes, $webAssetFileCount)
         Write-Output "Shizuku development APK sha256: $apkHash"
-        Write-Output ("Shizuku development APK version: {0} versionCode={1}; u2.jar sha256={2}; device-service sha256={3}" -f
-            $releaseVersion, $androidVersionCode, $u2Sha256, $deviceServiceHash)
+        Write-Output ("Shizuku development APK version: {0} versionCode={1}; u2.jar sha256={2}; applist.dex sha256={3}; device-service sha256={4}" -f
+            $releaseVersion, $androidVersionCode, $u2Sha256, $appListSha256, $deviceServiceHash)
     } else {
         if ($apkBytes -ge 524288) {
             throw "Control APK is $apkBytes bytes, at or above the 524288-byte (512 KiB) hard limit."

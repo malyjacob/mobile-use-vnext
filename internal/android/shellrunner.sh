@@ -30,6 +30,91 @@ printf '1\n' > "$dir/version"
 out="$dir/output"
 : > "$out" || exit 2
 
+read_start_ticks() {
+  _p="$1"
+  [ -n "$_p" ] && [ -r "/proc/$_p/stat" ] || return 1
+  IFS= read -r _line < "/proc/$_p/stat" 2>/dev/null || return 1
+  case "$_line" in
+    *'('*')'*) ;;
+    *) return 1 ;;
+  esac
+  _tail=${_line##*\)}
+  set -f
+  set -- $_tail
+  set +f
+  if [ "$#" -ge 20 ]; then
+    shift 19
+    case "$1" in
+      ''|*[!0-9]*|0) return 1 ;;
+      *) printf '%s\n' "$1"; return 0 ;;
+    esac
+  fi
+  return 1
+}
+
+pgid_alive() {
+  _pid="$1"
+  _pgid_want="$2"
+  _ticks_want="$3"
+  [ -n "$_pgid_want" ] || return 1
+
+  if [ -n "$_pid" ] && IFS= read -r _line < "/proc/$_pid/stat" 2>/dev/null; then
+    case "$_line" in
+      *'('*')'*)
+        _tail=${_line##*\)}
+        set -f
+        set -- $_tail
+        set +f
+        if [ "$#" -ge 20 ]; then
+          _state="$1"
+          _pgid="$3"
+          shift 19
+          _pticks="$1"
+          if [ "$_state" != "Z" ] && [ "$_state" != "X" ] && [ "$_pgid" = "$_pgid_want" ]; then
+            if [ -n "$_ticks_want" ] && [ "$_pticks" = "$_ticks_want" ]; then
+              return 0
+            fi
+          fi
+        fi
+        ;;
+    esac
+  fi
+
+  for _f in /proc/[0-9]*/stat; do
+    [ -r "$_f" ] || continue
+    IFS= read -r _line < "$_f" 2>/dev/null || continue
+    case "$_line" in
+      *'('*')'*) ;;
+      *) continue ;;
+    esac
+    _tail=${_line##*\)}
+    set -f
+    set -- $_tail
+    set +f
+    [ "$#" -ge 20 ] || continue
+    _state="$1"
+    _pgid="$3"
+    shift 19
+    _pticks="$1"
+    [ "$_state" != "Z" ] && [ "$_state" != "X" ] || continue
+    [ "$_pgid" = "$_pgid_want" ] || continue
+    if [ "$_f" = "/proc/$_pid/stat" ]; then
+      if [ -n "$_ticks_want" ] && [ "$_pticks" = "$_ticks_want" ]; then
+        return 0
+      fi
+      continue
+    fi
+    if [ -n "$_ticks_want" ]; then
+      if [ "$_pticks" -ge "$_ticks_want" ] 2>/dev/null; then
+        return 0
+      fi
+      continue
+    fi
+    return 0
+  done
+  return 1
+}
+
 # Device-authoritative deadline supervision. It only fires when the service
 # has not already finalized the run; the service's own wait is the backstop.
 (
@@ -48,9 +133,38 @@ out="$dir/output"
   : > "$dir/stop"
   group=$(cat "$dir/cmdpid" 2>/dev/null)
   case "$group" in ''|*[!0-9]*) exit 0 ;; esac
+  if [ -r "$dir/start" ]; then
+    IFS='	' read -r _tag _spid _spgid _sticks _sboot < "$dir/start" 2>/dev/null
+    if [ "$_tag" = "start_v1" ] && [ -n "$_spgid" ]; then
+      group="$_spgid"
+      _lboot=""
+      if [ -r /proc/sys/kernel/random/boot_id ]; then
+        _lboot=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)
+      fi
+      if [ -n "$_sboot" ] && [ "$_lboot" != "$_sboot" ]; then
+        exit 0
+      fi
+      if [ -n "$_sticks" ] && ! pgid_alive "$_spid" "$_spgid" "$_sticks"; then
+        exit 0
+      fi
+    fi
+  fi
   kill -TERM -"$group" 2>/dev/null
   sleep 2
-  kill -KILL -"$group" 2>/dev/null
+  if [ -e "$dir/done" ] || [ -e "$dir/exit" ]; then
+    exit 0
+  fi
+  [ -r "$dir/start" ] || exit 0
+  IFS='	' read -r _tag _spid _spgid _sticks _sboot < "$dir/start" 2>/dev/null
+  [ "$_tag" = "start_v1" ] || exit 0
+  case "$_spid" in ''|*[!0-9]*|0) exit 0 ;; esac
+  case "$_spgid" in ''|*[!0-9]*|0) exit 0 ;; esac
+  case "$_sticks" in ''|*[!0-9]*|0) exit 0 ;; esac
+  [ -n "$_sboot" ] && [ -r /proc/sys/kernel/random/boot_id ] || exit 0
+  _lboot=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)
+  [ "$_lboot" = "$_sboot" ] || exit 0
+  pgid_alive "$_spid" "$_spgid" "$_sticks" || exit 0
+  kill -KILL -"$_spgid" 2>/dev/null
 ) &
 watchdog=$!
 
@@ -79,8 +193,8 @@ if [ -r "$dir/cmdpid" ]; then
   pid=$(cat "$dir/cmdpid" 2>/dev/null)
 fi
 ticks=""
-if [ -n "$pid" ] && [ -r "/proc/$pid/stat" ]; then
-  ticks=$(awk '{print $22}' "/proc/$pid/stat" 2>/dev/null)
+if [ -n "$pid" ]; then
+  ticks=$(read_start_ticks "$pid" 2>/dev/null)
 fi
 boot=""
 if [ -r /proc/sys/kernel/random/boot_id ]; then
@@ -90,13 +204,17 @@ tmp="$dir/.start.tmp"
 printf 'start_v1\t%s\t%s\t%s\t%s\n' "$pid" "$pid" "$ticks" "$boot" > "$tmp" && mv "$tmp" "$dir/start"
 
 # Wait for a natural exit, an explicit stop request, or the recorded process
-# disappearing. Never wait forever on a pipe that a detached background child
-# may keep open: that child is outside the managed chain.
+# group disappearing. Never wait forever on a pipe that a detached background
+# child may keep open: that child is outside the managed chain.
 while :; do
   if [ -r "$dir/exit" ] || [ -r "$dir/stop" ]; then
     break
   fi
-  if [ -n "$pid" ] && [ ! -d "/proc/$pid" ]; then
+  if [ -n "$pid" ]; then
+    if ! pgid_alive "$pid" "$pid" "$ticks"; then
+      break
+    fi
+  elif ! kill -0 "$reader" 2>/dev/null; then
     break
   fi
   sleep 0.05 2>/dev/null || sleep 1

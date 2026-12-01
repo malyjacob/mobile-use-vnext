@@ -637,7 +637,7 @@ func TestAppKillUnconfirmedReceiptStaysHonest(t *testing.T) {
 		h.device.mu.Unlock()
 		result := h.callApp("Pkillnotdispatched", v31KillTask(observation, 77))
 		if result.Outcome != OutcomeNotExecuted || result.Error == nil ||
-			result.Error.Code != protocol.CodeStopped {
+			result.Error.Code != protocol.CodeDeviceUnavailable {
 			t.Fatalf("not dispatched result=%+v", result)
 		}
 		app := result.App
@@ -647,6 +647,33 @@ func TestAppKillUnconfirmedReceiptStaysHonest(t *testing.T) {
 		}
 		if stops := h.forceStops(); len(stops) != 1 {
 			t.Fatalf("not dispatched calls=%+v", stops)
+		}
+	})
+
+	t.Run("not dispatched after stop", func(t *testing.T) {
+		h, observation := newRunning(t)
+		notDispatched := device.DispatchNotDispatched
+		h.device.mu.Lock()
+		h.device.forceStopReceipt = &notDispatched
+		h.device.processes = device.PackageProcesses{AppUID: 10123}
+		h.device.forceStopHook = func() {
+			h.engine.mu.Lock()
+			h.engine.revokeSessionLocked("user_stop", time.Now())
+			h.engine.mu.Unlock()
+		}
+		h.device.mu.Unlock()
+		result := h.callApp("Pkillnotdispatchedstop", v31KillTask(observation, 77))
+		if result.Outcome != OutcomeNotExecuted || result.Error == nil ||
+			result.Error.Code != protocol.CodeStopped {
+			t.Fatalf("not dispatched after stop result=%+v", result)
+		}
+		app := result.App
+		if app.HasKilledPIDs || app.HasRemainingPIDs || app.HasRestarted ||
+			app.PackageState != "" {
+			t.Fatalf("not_executed leaked later facts: %+v", app)
+		}
+		if stops := h.forceStops(); len(stops) != 1 {
+			t.Fatalf("not dispatched after stop calls=%+v", stops)
 		}
 	})
 }

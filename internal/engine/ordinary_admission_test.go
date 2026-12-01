@@ -172,6 +172,11 @@ func (d *ordinaryAdmissionIODevice) RootAvailable(ctx context.Context) (bool, er
 	return d.Device.RootAvailable(ctx)
 }
 
+func (d *ordinaryAdmissionIODevice) ForceStopAvailable(ctx context.Context, androidUserID int) (bool, error) {
+	d.touched()
+	return d.Device.ForceStopAvailable(ctx, androidUserID)
+}
+
 func (d *ordinaryAdmissionIODevice) PrepareManagedShell(ctx context.Context, runID string, command []byte) error {
 	d.touched()
 	return d.Device.PrepareManagedShell(ctx, runID, command)

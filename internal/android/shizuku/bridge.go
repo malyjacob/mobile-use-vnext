@@ -18,12 +18,20 @@ import (
 const (
 	KindVerify          = "verify"
 	KindCheckPermission = "check_permission"
+	KindCheckForceStop  = "check_force_stop"
 	KindCommand         = "command"
 	KindScreenshot      = "screenshot"
 	KindPrepareDisplay  = "prepare_display"
 	KindPushU2          = "push_u2"
+	KindPushArtifact    = "push_artifact"
 	KindStartU2         = "start_u2"
 	KindStopU2          = "stop_u2"
+	KindShellPrepare    = "shell_prepare"
+	KindShellStart      = "shell_start"
+	KindShellInspect    = "shell_inspect"
+	KindShellReadOutput = "shell_read_output"
+	KindShellTerminate  = "shell_terminate"
+	KindShellRemove     = "shell_remove"
 )
 
 // Reply status values. They are the complete wire enumeration.
@@ -37,16 +45,18 @@ const (
 // Protocol bounds. The request JSON frame is 1..4096 bytes; stdout, stderr and
 // screenshot payloads have separate caps; every round gets a bounded budget.
 const (
-	maxRequestJSON = 4096
-	maxReplyJSON   = 8 << 10
-	maxStdout      = 8 << 20
-	maxStderr      = 64 << 10
-	maxScreenshot  = 24 << 20
-	maxUpload      = 32 << 20
-	maxCommandMS   = 15_000
-	maxStartMS     = 30_000
-	maxPushMS      = 60_000
-	maxHandshake   = 256
+	maxRequestJSON        = 4096
+	maxReplyJSON          = 8 << 10
+	maxStdout             = 8 << 20
+	maxStderr             = 64 << 10
+	maxScreenshot         = 24 << 20
+	maxUpload             = 32 << 20
+	maxShellCommandUpload = 64 << 10
+	maxCommandMS          = 30_000
+	maxPrepareDisplayMS   = 15_000
+	maxStartMS            = 30_000
+	maxPushMS             = 60_000
+	maxHandshake          = 256
 )
 
 // Error codes are stable short tokens. Error messages are fixed phrases and
@@ -168,8 +178,10 @@ var displayUUID = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]
 // validKind reports whether the bridge knows one request kind.
 func validKind(kind string) bool {
 	switch kind {
-	case KindVerify, KindCheckPermission, KindCommand, KindScreenshot,
-		KindPushU2, KindStartU2, KindStopU2, KindPrepareDisplay:
+	case KindVerify, KindCheckPermission, KindCheckForceStop, KindCommand, KindScreenshot,
+		KindPushU2, KindPushArtifact, KindStartU2, KindStopU2, KindPrepareDisplay,
+		KindShellPrepare, KindShellStart, KindShellInspect, KindShellReadOutput,
+		KindShellTerminate, KindShellRemove:
 		return true
 	}
 	return false

@@ -654,6 +654,10 @@ func (e *Engine) resolveRetiredExecution(ctx context.Context, r *retiredState) {
 	e.mu.Lock()
 	run := r.shell
 	attempt := run != nil && !run.provenGone()
+	runState := ""
+	if run != nil {
+		runState = run.State
+	}
 	if attempt && run.State == ShellUnknown {
 		if run.orphanTried {
 			attempt = false
@@ -662,7 +666,7 @@ func (e *Engine) resolveRetiredExecution(ctx context.Context, r *retiredState) {
 	}
 	e.mu.Unlock()
 	if attempt {
-		inspectCtx, inspectCancel := context.WithTimeout(ctx, 2*time.Second)
+		inspectCtx, inspectCancel := context.WithTimeout(e.bindCleanupReadGeneration(ctx), 2*time.Second)
 		snapshot, err := e.dev.InspectManagedShell(inspectCtx, run.RunnerID)
 		inspectCancel()
 		if err == nil {
@@ -670,11 +674,14 @@ func (e *Engine) resolveRetiredExecution(ctx context.Context, r *retiredState) {
 			case snapshot.HasDone:
 				e.completeShellRecovery(run, snapshot.Done.Reason, snapshot.Done.ExitCode, snapshot.Done)
 			case !snapshot.HasStart:
-				e.completeShellRecovery(run, terminationNotStarted, nil, device.ShellDone{})
-			case run.HasStart && !sameShellIdentity(run.Start, snapshot.Start), !snapshot.Alive:
+				if runState == ShellPreparing {
+					e.completeShellRecovery(run, terminationNotStarted, nil, device.ShellDone{})
+				}
+			case run.HasStart && !sameShellIdentity(run.Start, snapshot.Start),
+				snapshot.EffectiveLiveness() == device.ShellLivenessGone:
 				e.completeShellRecovery(run, terminationUnknown, nil, device.ShellDone{})
-			default:
-				stopCtx, stopCancel := context.WithTimeout(ctx, 2*time.Second)
+			case snapshot.EffectiveLiveness() == device.ShellLivenessAlive:
+				stopCtx, stopCancel := context.WithTimeout(e.bindCleanupReadGeneration(ctx), 2*time.Second)
 				termination, err := e.dev.TerminateManagedShell(stopCtx, run.RunnerID, run.Root, terminationCancelled)
 				stopCancel()
 				if err == nil && termination.Confirmed {
@@ -692,7 +699,7 @@ func (e *Engine) resolveRetiredExecution(ctx context.Context, r *retiredState) {
 		gone := run.provenGone()
 		e.mu.Unlock()
 		if gone {
-			removeCtx, removeCancel := context.WithTimeout(ctx, 2*time.Second)
+			removeCtx, removeCancel := context.WithTimeout(e.bindCleanupReadGeneration(ctx), 2*time.Second)
 			_ = e.dev.RemoveManagedShell(removeCtx, run.RunnerID, run.Root)
 			removeCancel()
 		}

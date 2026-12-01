@@ -95,6 +95,23 @@ func (f *fakeDevice) PackageIdentity(_ context.Context, pkg string, androidUserI
 	}, nil
 }
 
+// ForceStopAvailable reports whether package force-stop is available for the
+// target Android user.
+func (f *fakeDevice) ForceStopAvailable(ctx context.Context, androidUserID int) (bool, error) {
+	f.mu.Lock()
+	f.forceStopAvailableCalls = append(f.forceStopAvailableCalls, androidUserID)
+	denied := f.forceStopDenied
+	availErr := f.forceStopAvailableErr
+	f.mu.Unlock()
+	if availErr != nil {
+		return false, availErr
+	}
+	if denied {
+		return false, nil
+	}
+	return f.RootAvailable(ctx)
+}
+
 // ForceStopPackage records the one package-level dispatch. A successful
 // default dispatch also models Android removing the package's tasks and
 // processes for that user.

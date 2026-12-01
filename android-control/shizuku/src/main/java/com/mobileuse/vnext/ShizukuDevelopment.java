@@ -128,6 +128,10 @@ public final class ShizukuDevelopment implements DisplayHelperProvider {
         private static final String U2_SHA256 =
                 "28361193de3d13303543c13bdc7268c22edecabfa4e68e6fbdfc35fffe1406a3";
         private static final long U2_MAX_BYTES = 8L * 1024L * 1024L;
+        private static final String APPLIST_ASSET = "shizuku/applist.dex";
+        private static final String APPLIST_SHA256 =
+                "63818f32f7263d6be9136b2c5cb08c32e6eb1473c10ca1908f63f98c1f94dba8";
+        private static final long APPLIST_MAX_BYTES = 1024L * 1024L;
         private static final long TICK_MS = 500L;
         private static final long IDLE_PERMISSION_MS = 2000L;
         private static final long BIND_RETRY_MS = 1000L;
@@ -140,6 +144,7 @@ public final class ShizukuDevelopment implements DisplayHelperProvider {
         private final File runtimeDirectory;
         private final File stateDirectory;
         private final File u2Jar;
+        private final File appListDex;
         private final File serviceConfig;
         private final File socketFile;
         private final File serviceLog;
@@ -184,6 +189,7 @@ public final class ShizukuDevelopment implements DisplayHelperProvider {
             this.runtimeDirectory = new File(filesDirectory, RUNTIME_DIRECTORY);
             this.stateDirectory = new File(runtimeDirectory, "state");
             this.u2Jar = new File(runtimeDirectory, "u2.jar");
+            this.appListDex = new File(runtimeDirectory, "applist.dex");
             this.serviceConfig = new File(runtimeDirectory, "service.json");
             this.socketFile = new File(runtimeDirectory, "control.sock");
             this.serviceLog = new File(runtimeDirectory, "service.log");
@@ -510,6 +516,7 @@ public final class ShizukuDevelopment implements DisplayHelperProvider {
                     }
                 }
                 ensureU2();
+                ensureAppList();
                 if (!serviceConfigWritten) {
                     writeServiceConfig();
                     serviceConfigWritten = true;
@@ -674,31 +681,40 @@ public final class ShizukuDevelopment implements DisplayHelperProvider {
             }
         }
 
-        /**
-         * Extract the pinned uiautomator JAR from the APK into the private
-         * runtime directory, verifying the exact bytes before use. The build
-         * embeds the same pinned file at assets/shizuku/u2.jar.
-         */
         private void ensureU2() throws IOException {
-            if (u2Jar.isFile()) {
-                if (U2_SHA256.equals(sha256(u2Jar))) {
-                    chmod(u2Jar, 0600);
+            ensurePinnedAsset(u2Jar, U2_ASSET, U2_SHA256, U2_MAX_BYTES, "u2", "u2_extracted");
+        }
+
+        private void ensureAppList() throws IOException {
+            ensurePinnedAsset(appListDex, APPLIST_ASSET, APPLIST_SHA256, APPLIST_MAX_BYTES,
+                    "applist", "applist_extracted");
+        }
+
+        /**
+         * Extract one pinned asset from the APK into the private runtime
+         * directory, verifying the exact bytes before use.
+         */
+        private void ensurePinnedAsset(File target, String assetName, String expectedSha256,
+                long maxBytes, String codePrefix, String extractedEvent) throws IOException {
+            if (target.isFile()) {
+                if (expectedSha256.equals(sha256(target))) {
+                    chmod(target, 0600);
                     return;
                 }
-                if (!u2Jar.delete()) {
-                    throw new IOException("u2_replace");
+                if (!target.delete()) {
+                    throw new IOException(codePrefix + "_replace");
                 }
             }
-            File temporary = new File(runtimeDirectory, "u2.jar.tmp");
+            File temporary = new File(runtimeDirectory, target.getName() + ".tmp");
             if (temporary.exists() && !temporary.delete()) {
-                throw new IOException("u2_tmp");
+                throw new IOException(codePrefix + "_tmp");
             }
             MessageDigest digest = sha256Digest();
             long total = 0L;
             InputStream input = null;
             FileOutputStream output = null;
             try {
-                input = context.getAssets().open(U2_ASSET);
+                input = context.getAssets().open(assetName);
                 output = new FileOutputStream(temporary);
                 byte[] buffer = new byte[64 * 1024];
                 while (true) {
@@ -707,8 +723,8 @@ public final class ShizukuDevelopment implements DisplayHelperProvider {
                         break;
                     }
                     total += read;
-                    if (total > U2_MAX_BYTES) {
-                        throw new IOException("u2_size");
+                    if (total > maxBytes) {
+                        throw new IOException(codePrefix + "_size");
                     }
                     output.write(buffer, 0, read);
                     digest.update(buffer, 0, read);
@@ -718,24 +734,24 @@ public final class ShizukuDevelopment implements DisplayHelperProvider {
                 closeQuietly(input);
                 closeQuietly(output);
             }
-            if (!U2_SHA256.equals(BridgeFrames.toHex(digest.digest()))) {
+            if (!expectedSha256.equals(BridgeFrames.toHex(digest.digest()))) {
                 temporary.delete();
-                throw new IOException("u2_hash");
+                throw new IOException(codePrefix + "_hash");
             }
-            if (u2Jar.exists() && !u2Jar.delete()) {
-                throw new IOException("u2_replace");
+            if (target.exists() && !target.delete()) {
+                throw new IOException(codePrefix + "_replace");
             }
-            if (!temporary.renameTo(u2Jar)) {
-                throw new IOException("u2_rename");
+            if (!temporary.renameTo(target)) {
+                throw new IOException(codePrefix + "_rename");
             }
-            chmod(u2Jar, 0600);
-            log.record("u2_extracted", total, null);
+            chmod(target, 0600);
+            log.record(extractedEvent, total, null);
         }
 
         private void writeServiceConfig() throws IOException {
             JSONObject service;
             try {
-                service = config.serviceConfig(runtimeDirectory, u2Jar);
+                service = config.serviceConfig(runtimeDirectory, u2Jar, appListDex);
             } catch (Throwable error) {
                 throw new IOException("config_build");
             }
@@ -780,7 +796,11 @@ public final class ShizukuDevelopment implements DisplayHelperProvider {
             return "mkdir".equals(code) || "chmod".equals(code)
                     || "u2_size".equals(code) || "u2_hash".equals(code)
                     || "u2_replace".equals(code) || "u2_tmp".equals(code)
-                    || "u2_rename".equals(code) || "config_build".equals(code)
+                    || "u2_rename".equals(code)
+                    || "applist_size".equals(code) || "applist_hash".equals(code)
+                    || "applist_replace".equals(code) || "applist_tmp".equals(code)
+                    || "applist_rename".equals(code)
+                    || "config_build".equals(code)
                     || "config_tmp".equals(code) || "config_replace".equals(code)
                     || "config_rename".equals(code) || "sha256".equals(code);
         }

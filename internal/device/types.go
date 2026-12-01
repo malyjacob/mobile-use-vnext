@@ -347,6 +347,16 @@ type ShellDone struct {
 	Truncated *bool
 }
 
+// ShellLiveness is the tri-state liveness evidence of a managed shell
+// process group.
+type ShellLiveness string
+
+const (
+	ShellLivenessUnknown ShellLiveness = "unknown"
+	ShellLivenessAlive   ShellLiveness = "alive"
+	ShellLivenessGone    ShellLiveness = "gone"
+)
+
 // ShellSnapshot is one bounded read of a managed runner directory. Has* flags
 // distinguish a missing fact from a zero value.
 type ShellSnapshot struct {
@@ -359,6 +369,20 @@ type ShellSnapshot struct {
 	// prefix (the runner file is bounded to one extra block).
 	OutputTruncated bool
 	Alive           bool
+	Liveness        ShellLiveness
+}
+
+// EffectiveLiveness returns Liveness when explicitly populated with one of the
+// three valid states, or falls back to Alive for legacy callers.
+func (s ShellSnapshot) EffectiveLiveness() ShellLiveness {
+	switch s.Liveness {
+	case ShellLivenessUnknown, ShellLivenessAlive, ShellLivenessGone:
+		return s.Liveness
+	}
+	if s.Alive {
+		return ShellLivenessAlive
+	}
+	return ShellLivenessGone
 }
 
 // ShellTermination is the result of an exact termination attempt. Confirmed is

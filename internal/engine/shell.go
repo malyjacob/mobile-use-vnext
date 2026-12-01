@@ -248,13 +248,9 @@ func (e *Engine) Shell(ctx context.Context, agent, p string, req *protocol.Shell
 	if admissionErr != nil {
 		return e.finishWithError(op, "admission", admissionErr), nil
 	}
-	if e.cfg.ShizukuBackend {
-		if req.Root {
-			return e.finishWithError(op, "admission",
-				protocol.NewError(409, protocol.CodeRootUnavailable, "未取得 root 权限")), nil
-		}
+	if e.cfg.ShizukuBackend && req.Root {
 		return e.finishWithError(op, "admission",
-			protocol.NewError(501, protocol.CodeUnsupported, "当前设备后端不提供受管 shell")), nil
+			protocol.NewError(409, protocol.CodeRootUnavailable, "未取得 root 权限")), nil
 	}
 
 	work, busy := e.acquireWork(op, WorkShell)
@@ -673,7 +669,7 @@ func (e *Engine) confirmShellBarrier(run *shellState, termination string, exitCo
 // readShellOutput reads the retained prefix exactly once. An unreadable output
 // is reported in shell.output_error and never changes the end fact.
 func (e *Engine) readShellOutput(run *shellState) (*string, *bool, *protocol.Error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	ctx, cancel := context.WithTimeout(e.bindCleanupReadGeneration(context.Background()), 12*time.Second)
 	defer cancel()
 	data, err := e.dev.ReadManagedShellOutput(ctx, run.RunnerID)
 	if err != nil {
@@ -718,7 +714,7 @@ func (e *Engine) readShellOutput(run *shellState) (*string, *bool, *protocol.Err
 // terminateShellRun stops the exact recorded process group with an independent
 // bounded context. Cancelling the work context never cancels this confirmation.
 func (e *Engine) terminateShellRun(run *shellState, reason string) (device.ShellTermination, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), e.cfg.ShellConfirmTimeout+3*time.Second)
+	ctx, cancel := context.WithTimeout(e.bindCleanupReadGeneration(context.Background()), e.cfg.ShellConfirmTimeout+3*time.Second)
 	defer cancel()
 	e.mu.Lock()
 	if !run.settled() {
@@ -729,7 +725,7 @@ func (e *Engine) terminateShellRun(run *shellState, reason string) (device.Shell
 }
 
 func (e *Engine) removeManagedShellDir(run *shellState) {
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	ctx, cancel := context.WithTimeout(e.bindCleanupReadGeneration(context.Background()), 8*time.Second)
 	defer cancel()
 	_ = e.dev.RemoveManagedShell(ctx, run.RunnerID, run.Root)
 }
@@ -839,7 +835,7 @@ func (e *Engine) confirmUnresolvedShell(ctx context.Context) {
 		return
 	}
 
-	inspectCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	inspectCtx, cancel := context.WithTimeout(e.bindCleanupReadGeneration(ctx), 8*time.Second)
 	snapshot, err := e.dev.InspectManagedShell(inspectCtx, run.RunnerID)
 	cancel()
 	if err != nil {
@@ -848,8 +844,12 @@ func (e *Engine) confirmUnresolvedShell(ctx context.Context) {
 	switch {
 	case snapshot.HasDone:
 		e.completeUnresolvedShell(run, snapshot.Done)
-	case !snapshot.HasStart || !snapshot.Alive:
+	case !snapshot.HasStart:
+		return
+	case snapshot.EffectiveLiveness() == device.ShellLivenessGone:
 		e.completeUnresolvedShell(run, device.ShellDone{})
+	case snapshot.EffectiveLiveness() != device.ShellLivenessAlive:
+		return
 	default:
 		if !sessionGone && !cleanupActive {
 			return

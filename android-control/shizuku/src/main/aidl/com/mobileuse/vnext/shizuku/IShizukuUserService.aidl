@@ -29,4 +29,13 @@ interface IShizukuUserService {
     int u2Port() = 5;
 
     boolean stopU2() = 6;
+
+    int checkForceStopPermission(int targetUserId) = 7;
+
+    boolean pushArtifact(String target, in ParcelFileDescriptor input, int size) = 8;
+
+    int shellPrepare(String runId, in ParcelFileDescriptor input, int size) = 9;
+
+    int shellAction(String op, String arg, int timeoutMs, in ParcelFileDescriptor stdout,
+            in ParcelFileDescriptor stderr) = 10;
 }

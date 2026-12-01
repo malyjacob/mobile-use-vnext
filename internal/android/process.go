@@ -239,10 +239,22 @@ func startTicksScript(pids []int) string {
 	return builder.String()
 }
 
-// readTicksBatch runs the two-pass start-tick read and returns every record it
-// could parse. ok is false only when no pass completed, so an absent PID means
-// "the exact instance has no readable stat" rather than "the device was never
-// read".
+// procStatCommand builds the structured Shizuku proc_stat primitive argument.
+func procStatCommand(pids []int) string {
+	var builder strings.Builder
+	builder.WriteString("proc_stat")
+	for _, pid := range pids {
+		builder.WriteByte(' ')
+		builder.WriteString(strconv.Itoa(pid))
+	}
+	return builder.String()
+}
+
+// readTicksBatch runs the start-tick read and returns every record it
+// could parse. On ADB it runs a second su -c pass for unreadable entries; on
+// Shizuku it uses the structured proc_stat primitive with no root fallback.
+// ok is false only when no pass completed, so an absent PID means "the exact
+// instance has no readable stat" rather than "the device was never read".
 func (d *Device) readTicksBatch(ctx context.Context, pids []int) (map[int]uint64, bool) {
 	if d == nil {
 		return nil, false
@@ -255,17 +267,23 @@ func (d *Device) readTicksBatch(ctx context.Context, pids []int) (map[int]uint64
 	}
 	ticks := make(map[int]uint64, len(pids))
 	answered := false
-	if output, ok := d.runProcScript(ctx, startTicksScript(pids), false); ok {
+	cmd := startTicksScript(pids)
+	if d.backend == backendShizuku {
+		cmd = procStatCommand(pids)
+	}
+	if output, ok := d.runProcScript(ctx, cmd, false); ok {
 		answered = true
 		for pid, value := range parseStartTicksOutput(output) {
 			ticks[pid] = value
 		}
 	}
-	if missing := missingPIDs(pids, ticks); len(missing) > 0 {
-		if output, ok := d.runProcScript(ctx, startTicksScript(missing), true); ok {
-			answered = true
-			for pid, value := range parseStartTicksOutput(output) {
-				ticks[pid] = value
+	if d.backend != backendShizuku {
+		if missing := missingPIDs(pids, ticks); len(missing) > 0 {
+			if output, ok := d.runProcScript(ctx, startTicksScript(missing), true); ok {
+				answered = true
+				for pid, value := range parseStartTicksOutput(output) {
+					ticks[pid] = value
+				}
 			}
 		}
 	}
@@ -303,7 +321,13 @@ func missingPIDs(pids []int, ticks map[int]uint64) []int {
 // runProcScript runs one fixed /proc read script directly or through the existing
 // root path. Output stays device data and is never logged.
 func (d *Device) runProcScript(ctx context.Context, script string, root bool) (string, bool) {
+	if d == nil {
+		return "", false
+	}
 	if root {
+		if d.backend == backendShizuku {
+			return "", false
+		}
 		script = "su -c " + shellQuote(script)
 	}
 	result, err := d.shellWith(ctx, d.processTimeout(), script)
@@ -338,23 +362,52 @@ func parseStartTicksOutput(output string) map[int]uint64 {
 	return ticks
 }
 
-// parseStartTicks reads field 22 (starttime) of one /proc/<pid>/stat line. comm
-// is enclosed in parentheses and may contain spaces, so the fields are counted
-// from the last ')'; a malformed or truncated line is not a zero tick.
+func parseProcStatTail(tail string) (state byte, pgid int, ticks uint64, ok bool) {
+	fields := strings.Fields(tail)
+	if len(fields) <= startTimeFieldOffset || len(fields[0]) != 1 {
+		return 0, 0, 0, false
+	}
+	parsedPGID, pgidErr := strconv.Atoi(fields[2])
+	if pgidErr != nil || parsedPGID < 0 {
+		return 0, 0, 0, false
+	}
+	parsedTicks, err := strconv.ParseUint(fields[startTimeFieldOffset], 10, 64)
+	if err != nil || parsedTicks == 0 {
+		return 0, 0, 0, false
+	}
+	return fields[0][0], parsedPGID, parsedTicks, true
+}
+
+// parseProcStatFields extracts pid, state, pgid, and field 22 (starttime) from
+// one /proc/<pid>/stat line, slicing after the last ')' so spaces and
+// parentheses in comm never shift field indices.
+func parseProcStatFields(statLine string) (pid int, state byte, pgid int, ticks uint64, ok bool) {
+	open := strings.IndexByte(statLine, '(')
+	closing := strings.LastIndexByte(statLine, ')')
+	if open <= 0 || closing <= open {
+		return 0, 0, 0, 0, false
+	}
+	parsedPID, pidErr := strconv.Atoi(strings.TrimSpace(statLine[:open]))
+	if pidErr != nil || parsedPID <= 0 {
+		return 0, 0, 0, 0, false
+	}
+	state, pgid, ticks, ok = parseProcStatTail(statLine[closing+1:])
+	if !ok {
+		return 0, 0, 0, 0, false
+	}
+	return parsedPID, state, pgid, ticks, true
+}
+
+// parseStartTicks reads field 22 (starttime) of one /proc/<pid>/stat line (or
+// its post-pid tail from parseStartTicksOutput). comm is enclosed in parentheses
+// and may contain spaces, so fields are counted from the last ')'.
 func parseStartTicks(statLine string) (uint64, bool) {
 	closing := strings.LastIndexByte(statLine, ')')
 	if closing < 0 {
 		return 0, false
 	}
-	fields := strings.Fields(statLine[closing+1:])
-	if len(fields) <= startTimeFieldOffset {
-		return 0, false
-	}
-	ticks, err := strconv.ParseUint(fields[startTimeFieldOffset], 10, 64)
-	if err != nil || ticks == 0 {
-		return 0, false
-	}
-	return ticks, true
+	_, _, ticks, ok := parseProcStatTail(statLine[closing+1:])
+	return ticks, ok
 }
 
 // processIdentityScript prints the comm and real UID of one PID as two lines.

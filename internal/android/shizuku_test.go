@@ -1,6 +1,7 @@
 package android
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -821,5 +822,420 @@ func TestShizukuEnsureU2UsesOnePushedJarAndDynamicEndpoint(t *testing.T) {
 	}
 	if handle := d.shizuku.handle(); handle != nil {
 		t.Fatal("StopU2 must release the generation handle")
+	}
+}
+
+// TestShizukuForceStopAvailable covers granted/denied/unknown replies,
+// stale-generation zero-dispatch, and zero cross-call / cross-generation caching.
+func TestShizukuForceStopAvailable(t *testing.T) {
+	d := newShizukuTestDevice(t)
+	var status string
+	var exitCode *int
+	var callErr error
+	var delivered bool
+
+	bridge1, ctx1 := bindTestGeneration(t, d, 21,
+		func(_ context.Context, req shizuku.Request, _ io.Reader) (shizuku.Reply, bool, error) {
+			if req.Kind != shizukuKindCheckForceStop {
+				t.Fatalf("kind=%q want %q", req.Kind, shizukuKindCheckForceStop)
+			}
+			if callErr != nil {
+				return shizuku.Reply{}, delivered, callErr
+			}
+			return shizuku.Reply{Status: status, ExitCode: exitCode}, true, nil
+		})
+
+	// Granted (exit_code=0).
+	status, exitCode = shizukuStatusOK, intPointer(0)
+	ok, err := d.ForceStopAvailable(ctx1, 0)
+	if err != nil || !ok {
+		t.Fatalf("granted: ok=%v err=%v", ok, err)
+	}
+	if calls := bridge1.callsOf(shizukuKindCheckForceStop); len(calls) != 1 || calls[0].Command != "0" {
+		t.Fatalf("calls=%+v", calls)
+	}
+
+	// No caching within the same generation: second call reflects denied (exit_code=1).
+	status, exitCode = shizukuStatusOK, intPointer(1)
+	ok, err = d.ForceStopAvailable(ctx1, 10)
+	if err != nil || ok {
+		t.Fatalf("denied: ok=%v err=%v", ok, err)
+	}
+	if calls := bridge1.callsOf(shizukuKindCheckForceStop); len(calls) != 2 || calls[1].Command != "10" {
+		t.Fatalf("calls=%+v", calls)
+	}
+
+	// Unknown / rejected / missing exit / transport errors.
+	for _, tc := range []struct {
+		name      string
+		status    string
+		exit      *int
+		delivered bool
+		callErr   error
+		wantCode  string
+	}{
+		{"rejected", shizukuStatusRejected, nil, true, nil, CodeAvailability},
+		{"unknown status", shizukuStatusUnknown, nil, true, nil, CodeAvailability},
+		{"unexpected exit code 2", shizukuStatusOK, intPointer(2), true, nil, CodeAvailability},
+		{"missing exit code", shizukuStatusOK, nil, true, nil, CodeAvailability},
+		{"delivered transport error", "", nil, true, io.ErrUnexpectedEOF, CodeTransport},
+		{"undelivered error", "", nil, false, io.ErrUnexpectedEOF, CodeAvailability},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			status, exitCode, delivered, callErr = tc.status, tc.exit, tc.delivered, tc.callErr
+			got, err := d.ForceStopAvailable(ctx1, 0)
+			if got || CodeOf(err) != tc.wantCode {
+				t.Fatalf("got=%v code=%q err=%v want false/%s", got, CodeOf(err), err, tc.wantCode)
+			}
+		})
+	}
+	callErr = nil
+
+	// Stale / missing generation dispatches nothing; new generation queries fresh.
+	before := bridge1.callCount("")
+	if got, err := d.ForceStopAvailable(context.Background(), 0); got || CodeOf(err) != CodeAvailability {
+		t.Fatalf("missing gen: got=%v code=%q err=%v", got, CodeOf(err), err)
+	}
+	if got, err := d.ForceStopAvailable(device.WithTransportGeneration(context.Background(), 99), 0); got || CodeOf(err) != CodeAvailability {
+		t.Fatalf("wrong gen: got=%v code=%q err=%v", got, CodeOf(err), err)
+	}
+	if got, err := d.ForceStopAvailable(ctx1, -1); got || CodeOf(err) != CodeInvalidArgs {
+		t.Fatalf("invalid user: got=%v code=%q err=%v", got, CodeOf(err), err)
+	}
+	if bridge1.callCount("") != before {
+		t.Fatalf("stale/invalid calls reached bridge: %d != %d", bridge1.callCount(""), before)
+	}
+
+	bridge1.closeChannel()
+	bridge2, ctx2 := bindTestGeneration(t, d, 22,
+		func(_ context.Context, req shizuku.Request, _ io.Reader) (shizuku.Reply, bool, error) {
+			return shizuku.Reply{Status: shizukuStatusOK, ExitCode: intPointer(0)}, true, nil
+		})
+	if got, err := d.ForceStopAvailable(ctx1, 0); got || CodeOf(err) != CodeAvailability {
+		t.Fatalf("superseded gen: got=%v code=%q err=%v", got, CodeOf(err), err)
+	}
+	if got, err := d.ForceStopAvailable(ctx2, 0); !got || err != nil {
+		t.Fatalf("new gen: got=%v err=%v", got, err)
+	}
+	if bridge2.callCount(shizukuKindCheckForceStop) != 1 {
+		t.Fatalf("new gen calls=%d want 1", bridge2.callCount(shizukuKindCheckForceStop))
+	}
+}
+
+// TestShizukuReadTicksBatchUsesProcStatWithoutSu proves Shizuku reads /proc/<pid>/stat
+// via the structured `proc_stat` command, never invokes `su -c` on pass 2, and
+// runProcScript rejects root=true before touching the bridge.
+func TestShizukuReadTicksBatchUsesProcStatWithoutSu(t *testing.T) {
+	d := newShizukuTestDevice(t)
+	bridge, ctx := bindTestGeneration(t, d, 23,
+		func(_ context.Context, req shizuku.Request, _ io.Reader) (shizuku.Reply, bool, error) {
+			if req.Kind != shizukuKindCommand {
+				t.Fatalf("unexpected kind %q", req.Kind)
+			}
+			if strings.Contains(req.Command, "su -c") {
+				t.Fatalf("Shizuku must never invoke su -c: %q", req.Command)
+			}
+			if req.Command != "proc_stat 101 202" {
+				t.Fatalf("command=%q want %q", req.Command, "proc_stat 101 202")
+			}
+			out := "stat " + processStatFixture(101, "com.example.app (work)", 98765) + "\n" +
+				"stat 202 -\n"
+			return shizuku.Reply{Status: shizukuStatusOK, ExitCode: intPointer(0), Stdout: []byte(out)}, true, nil
+		})
+
+	ticks, ok := d.readTicksBatch(ctx, []int{101, 202})
+	if !ok || ticks[101] != 98765 || len(ticks) != 1 {
+		t.Fatalf("ticks=%v ok=%v", ticks, ok)
+	}
+	if got := bridge.callCount(""); got != 1 {
+		t.Fatalf("bridge calls=%d want 1 (no su -c pass 2)", got)
+	}
+
+	if out, ok := d.runProcScript(ctx, "proc_stat 101", true); ok || out != "" {
+		t.Fatalf("runProcScript(root=true) must fail on Shizuku, got ok=%v out=%q", ok, out)
+	}
+	if got := bridge.callCount(""); got != 1 {
+		t.Fatalf("runProcScript(root=true) dispatched %d bridge calls", got-1)
+	}
+}
+
+// TestShizukuRootAvailableAndRootShellPreDispatchRejection covers zero-dispatch
+// RootAvailable and pre-dispatch root=true rejections on all managed shell entrypoints.
+func TestShizukuRootAvailableAndRootShellPreDispatchRejection(t *testing.T) {
+	d := newShizukuTestDevice(t)
+	if avail, err := d.RootAvailable(context.Background()); err != nil || avail {
+		t.Fatalf("unbound RootAvailable: avail=%v err=%v", avail, err)
+	}
+
+	bridge, ctx := bindTestGeneration(t, d, 24,
+		func(_ context.Context, req shizuku.Request, _ io.Reader) (shizuku.Reply, bool, error) {
+			t.Fatalf("unexpected bridge call: %+v", req)
+			return shizuku.Reply{}, false, nil
+		})
+
+	if avail, err := d.RootAvailable(ctx); err != nil || avail {
+		t.Fatalf("bound RootAvailable: avail=%v err=%v", avail, err)
+	}
+	if _, err := d.StartManagedShell(ctx, testRunID, true, 30*time.Second); CodeOf(err) != CodeRootDenied {
+		t.Fatalf("StartManagedShell(root=true) code=%q err=%v", CodeOf(err), err)
+	}
+	if term, err := d.TerminateManagedShell(ctx, testRunID, true, "cancelled"); !term.Unknown || term.Confirmed || CodeOf(err) != CodeRootDenied {
+		t.Fatalf("TerminateManagedShell(root=true) term=%+v code=%q err=%v", term, CodeOf(err), err)
+	}
+	if err := d.RemoveManagedShell(ctx, testRunID, true); CodeOf(err) != CodeRootDenied {
+		t.Fatalf("RemoveManagedShell(root=true) code=%q err=%v", CodeOf(err), err)
+	}
+	if got := bridge.callCount(""); got != 0 {
+		t.Fatalf("dispatched %d bridge calls, want zero", got)
+	}
+}
+
+// TestShizukuManagedShellFullPrimitives covers EnsureShellRunner, PrepareManagedShell
+// binary streaming, StartManagedShell, InspectManagedShell tri-state liveness,
+// ReadManagedShellOutput 69632 B normal EOF, TerminateManagedShell, and RemoveManagedShell.
+func TestShizukuManagedShellFullPrimitives(t *testing.T) {
+	d := newShizukuTestDevice(t)
+	runnerWant := sha256Hex([]byte(runnerScript))
+	var runnerPushed bool
+	var pushedRunnerBytes []byte
+	var preparedCommandBytes []byte
+	var livenessState = "alive"
+	var termKilled bool
+
+	cmdBytes := []byte("printf 'hi'\n\x00\x01\xff\n")
+	output69632 := bytes.Repeat([]byte("A"), ShellOutputLimit+4096) // 69632 B
+	startLine := "start_v1\t123\t123\t456\t" + shellFakeBootID
+
+	bridge, ctx := bindTestGeneration(t, d, 25,
+		func(_ context.Context, req shizuku.Request, payload io.Reader) (shizuku.Reply, bool, error) {
+			switch req.Kind {
+			case shizukuKindCommand:
+				if req.Command == "sha256sum "+shellQuote(defaultShellRunnerPath) {
+					if !runnerPushed {
+						return shizuku.Reply{Status: shizukuStatusOK, ExitCode: intPointer(1)}, true, nil
+					}
+					return shizuku.Reply{
+						Status:   shizukuStatusOK,
+						ExitCode: intPointer(0),
+						Stdout:   []byte(runnerWant + "  " + defaultShellRunnerPath + "\n"),
+					}, true, nil
+				}
+			case shizukuKindPushArtifact:
+				if req.Command != "shell_runner" {
+					t.Fatalf("push_artifact target=%q want shell_runner", req.Command)
+				}
+				raw, err := io.ReadAll(payload)
+				if err != nil {
+					t.Fatalf("read runner payload: %v", err)
+				}
+				if len(raw) != req.Size {
+					t.Fatalf("runner payload len=%d size=%d", len(raw), req.Size)
+				}
+				pushedRunnerBytes = raw
+				runnerPushed = true
+				return shizuku.Reply{Status: shizukuStatusOK}, true, nil
+			case shizukuKindShellPrepare:
+				if req.Command != testRunID {
+					t.Fatalf("shell_prepare command=%q want %q", req.Command, testRunID)
+				}
+				raw, err := io.ReadAll(payload)
+				if err != nil {
+					t.Fatalf("read command payload: %v", err)
+				}
+				if len(raw) != req.Size {
+					t.Fatalf("command payload len=%d size=%d", len(raw), req.Size)
+				}
+				preparedCommandBytes = raw
+				return shizuku.Reply{Status: shizukuStatusOK, ExitCode: intPointer(0)}, true, nil
+			case shizukuKindShellStart:
+				if req.Command != testRunID+" 30" {
+					t.Fatalf("shell_start command=%q want %q", req.Command, testRunID+" 30")
+				}
+				return shizuku.Reply{Status: shizukuStatusOK, ExitCode: intPointer(0)}, true, nil
+			case shizukuKindShellInspect:
+				if req.Command != testRunID {
+					t.Fatalf("shell_inspect command=%q", req.Command)
+				}
+				aliveBit := "0"
+				if livenessState == "alive" {
+					aliveBit = "1"
+				}
+				stdout := "version:1\n" +
+					"start:" + startLine + "\n" +
+					"done:\n" +
+					"pid:123\n" +
+					"alive:" + aliveBit + "\n" +
+					"liveness:" + livenessState + "\n"
+				return shizuku.Reply{Status: shizukuStatusOK, ExitCode: intPointer(0), Stdout: []byte(stdout)}, true, nil
+			case shizukuKindShellReadOutput:
+				if req.Command != testRunID {
+					t.Fatalf("shell_read_output command=%q", req.Command)
+				}
+				return shizuku.Reply{Status: shizukuStatusOK, ExitCode: intPointer(0), Stdout: output69632}, true, nil
+			case shizukuKindShellTerminate:
+				switch {
+				case strings.HasPrefix(req.Command, testRunID+" 123 123 456 "+shellFakeBootID):
+					return shizuku.Reply{Status: shizukuStatusOK, ExitCode: intPointer(0), Stdout: []byte(livenessState + "\n")}, true, nil
+				case req.Command == testRunID+" TERM 123 cancelled":
+					return shizuku.Reply{Status: shizukuStatusOK, ExitCode: intPointer(0)}, true, nil
+				case req.Command == testRunID+" KILL 123":
+					termKilled = true
+					livenessState = "gone"
+					return shizuku.Reply{Status: shizukuStatusOK, ExitCode: intPointer(0)}, true, nil
+				default:
+					t.Fatalf("unexpected shell_terminate command=%q", req.Command)
+				}
+			case shizukuKindShellRemove:
+				if req.Command != testRunID {
+					t.Fatalf("shell_remove command=%q", req.Command)
+				}
+				return shizuku.Reply{Status: shizukuStatusOK, ExitCode: intPointer(0)}, true, nil
+			}
+			t.Fatalf("unexpected request: %+v", req)
+			return shizuku.Reply{}, false, nil
+		})
+
+	if err := d.PrepareManagedShell(ctx, testRunID, cmdBytes); err != nil {
+		t.Fatalf("PrepareManagedShell: %v", err)
+	}
+	if string(pushedRunnerBytes) != runnerScript {
+		t.Fatal("pushed runner bytes did not match embedded shellrunner.sh")
+	}
+	if !bytes.Equal(preparedCommandBytes, cmdBytes) {
+		t.Fatalf("prepared command bytes=%x want %x", preparedCommandBytes, cmdBytes)
+	}
+
+	start, err := d.StartManagedShell(ctx, testRunID, false, 30*time.Second)
+	if err != nil {
+		t.Fatalf("StartManagedShell: %v", err)
+	}
+	if !start.HasIdentity || start.PID != 123 || start.PGID != 123 || start.StartTicks != 456 || start.BootID != shellFakeBootID {
+		t.Fatalf("start=%+v", start)
+	}
+
+	// Verify InspectManagedShell maps liveness:unknown / gone / alive cleanly.
+	livenessState = "unknown"
+	snap, err := d.InspectManagedShell(ctx, testRunID)
+	if err != nil || snap.Liveness != device.ShellLivenessUnknown || snap.Alive {
+		t.Fatalf("unknown inspect snap=%+v err=%v", snap, err)
+	}
+	livenessState = "gone"
+	snap, err = d.InspectManagedShell(ctx, testRunID)
+	if err != nil || snap.Liveness != device.ShellLivenessGone || snap.Alive {
+		t.Fatalf("gone inspect snap=%+v err=%v", snap, err)
+	}
+	livenessState = "alive"
+	snap, err = d.InspectManagedShell(ctx, testRunID)
+	if err != nil || snap.Liveness != device.ShellLivenessAlive || !snap.Alive {
+		t.Fatalf("alive inspect snap=%+v err=%v", snap, err)
+	}
+
+	// Verify 69632 B output normal EOF.
+	gotOut, err := d.ReadManagedShellOutput(ctx, testRunID)
+	if err != nil {
+		t.Fatalf("ReadManagedShellOutput: %v", err)
+	}
+	if len(gotOut) != 69632 || !bytes.Equal(gotOut, output69632) {
+		t.Fatalf("output len=%d want 69632", len(gotOut))
+	}
+
+	// Verify TerminateManagedShell escalates to KILL and reports Signal=="KILL".
+	term, err := d.TerminateManagedShell(ctx, testRunID, false, "cancelled")
+	if err != nil {
+		t.Fatalf("TerminateManagedShell: %v", err)
+	}
+	if !termKilled || !term.Confirmed || !term.IdentityMatch || term.Unknown || term.Signal != "KILL" {
+		t.Fatalf("term=%+v termKilled=%v", term, termKilled)
+	}
+
+	if err := d.RemoveManagedShell(ctx, testRunID, false); err != nil {
+		t.Fatalf("RemoveManagedShell: %v", err)
+	}
+	if bridge.callCount(shizukuKindShellRemove) != 1 {
+		t.Fatalf("remove calls=%d want 1", bridge.callCount(shizukuKindShellRemove))
+	}
+}
+
+// TestShizukuAppListPushAndReadAndTimeout30s covers applist.dex push via
+// KindPushArtifact ("applist_dex"), AppList command execution, and 30s command timeout.
+func TestShizukuAppListPushAndReadAndTimeout30s(t *testing.T) {
+	d, err := NewShizuku(Config{
+		AppListDexPath: pinnedAppListPath(t),
+		Timeout:        45 * time.Second,
+	}, nil)
+	if err != nil {
+		t.Fatalf("NewShizuku: %v", err)
+	}
+	if d.remoteAppListPath != shizukuRemoteAppListDex {
+		t.Fatalf("remoteAppListPath=%q want %q", d.remoteAppListPath, shizukuRemoteAppListDex)
+	}
+
+	var dexPushed bool
+	var observedTimeouts []int
+	bridge, ctx := bindTestGeneration(t, d, 26,
+		func(_ context.Context, req shizuku.Request, payload io.Reader) (shizuku.Reply, bool, error) {
+			if req.Kind == shizukuKindCommand {
+				observedTimeouts = append(observedTimeouts, req.TimeoutMS)
+			}
+			switch req.Kind {
+			case shizukuKindCommand:
+				switch req.Command {
+				case "sha256sum " + shellQuote(shizukuRemoteAppListDex):
+					if !dexPushed {
+						return shizuku.Reply{Status: shizukuStatusOK, ExitCode: intPointer(1)}, true, nil
+					}
+					return shizuku.Reply{
+						Status:   shizukuStatusOK,
+						ExitCode: intPointer(0),
+						Stdout:   []byte(AppListDexSHA256 + "  " + shizukuRemoteAppListDex + "\n"),
+					}, true, nil
+				case "CLASSPATH=" + shellQuote(shizukuRemoteAppListDex) + " /system/bin/app_process /system/bin " + appListMainClass + " 2>/dev/null":
+					return shizuku.Reply{
+						Status:   shizukuStatusOK,
+						ExitCode: intPointer(0),
+						Stdout:   []byte(appListFixture),
+					}, true, nil
+				case "dumpsys activity services":
+					return shizuku.Reply{
+						Status:   shizukuStatusOK,
+						ExitCode: intPointer(0),
+						Stdout:   []byte(serviceForegroundFixture(false)),
+					}, true, nil
+				}
+			case shizukuKindPushArtifact:
+				if req.Command != "applist_dex" {
+					t.Fatalf("target=%q want applist_dex", req.Command)
+				}
+				raw, err := io.ReadAll(payload)
+				if err != nil {
+					t.Fatalf("read payload: %v", err)
+				}
+				if len(raw) != req.Size || sha256Hex(raw) != AppListDexSHA256 {
+					t.Fatalf("payload len=%d size=%d sha=%s", len(raw), req.Size, sha256Hex(raw))
+				}
+				dexPushed = true
+				return shizuku.Reply{Status: shizukuStatusOK}, true, nil
+			}
+			t.Fatalf("unexpected request: %+v", req)
+			return shizuku.Reply{}, false, nil
+		})
+
+	entries, err := d.AppList(ctx)
+	if err != nil {
+		t.Fatalf("AppList: %v", err)
+	}
+	if len(entries) != 2 || entries[0].Package != "com.example.two" || entries[1].Package != "com.example.one" {
+		t.Fatalf("entries=%+v", entries)
+	}
+	if !dexPushed || bridge.callCount(shizukuKindPushArtifact) != 1 {
+		t.Fatalf("dexPushed=%v pushCalls=%d", dexPushed, bridge.callCount(shizukuKindPushArtifact))
+	}
+	// Verify 20s AppList timeout and 30s clamped ForegroundService timeout (45s config -> 30_000 ms).
+	if _, err := d.ForegroundService(ctx, "com.example.app"); err != nil {
+		t.Fatalf("ForegroundService: %v", err)
+	}
+	if len(observedTimeouts) != 4 || observedTimeouts[0] != 30_000 || observedTimeouts[1] != 30_000 ||
+		observedTimeouts[2] != 20_000 || observedTimeouts[3] != 30_000 {
+		t.Fatalf("observedTimeouts=%v, want [30000 30000 20000 30000]", observedTimeouts)
 	}
 }

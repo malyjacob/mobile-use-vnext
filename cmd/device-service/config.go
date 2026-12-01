@@ -102,13 +102,11 @@ func loadConfig(path string) (*Config, error) {
 	if _, err := os.Stat(cfg.U2JarPath); err != nil {
 		return nil, errors.New("u2 jar artifact is missing")
 	}
-	if cfg.Backend == backendADB {
-		if cfg.AppListDexPath == "" {
-			cfg.AppListDexPath = filepath.Join(filepath.Dir(cfg.U2JarPath), "applist.dex")
-		}
-		if _, err := os.Stat(cfg.AppListDexPath); err != nil {
-			return nil, errors.New("app list artifact is missing")
-		}
+	if cfg.AppListDexPath == "" {
+		cfg.AppListDexPath = filepath.Join(filepath.Dir(cfg.U2JarPath), "applist.dex")
+	}
+	if _, err := os.Stat(cfg.AppListDexPath); err != nil {
+		return nil, errors.New("app list artifact is missing")
 	}
 	if cfg.ReleaseVersion == "" {
 		cfg.ReleaseVersion = protocol.ReleaseVersion

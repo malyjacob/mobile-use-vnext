@@ -273,13 +273,8 @@ func (e *Engine) performCleanupAttempt(ctx context.Context, target cleanupTarget
 		e.confirmCleanupDisplay(ctx, target, cleanup)
 		return
 	}
-	// Shizuku closes the App-owned display. Task lifecycle dispatch is outside
-	// this backend's enabled capabilities.
-	destructive := false
-	if !e.cfg.ShizukuBackend {
-		identity, identityErr := e.cleanupIdentity(ctx)
-		destructive = identityErr == nil && validUIIdentity(target.identity) && identity == target.identity
-	}
+	identity, identityErr := e.cleanupIdentity(ctx)
+	destructive := identityErr == nil && validUIIdentity(target.identity) && identity == target.identity
 	if destructive {
 		tasksOK, recentsOK, ids := e.removeOwnedTasksIdentity(ctx, displayID, cleanupTasksOfTarget(target, cleanup), target.identity, target.epoch)
 		cleanup.checkedTaskIDs = ids
@@ -542,7 +537,7 @@ func (e *Engine) removeRecoveryTasks(ctx context.Context, displayID int) (bool, 
 		}
 		for _, task := range tasks {
 			if task.TaskID > 0 && !e.transferProtected(task.TaskID) {
-				_, _ = e.dev.RemoveTask(ctx, task.TaskID)
+				_ = e.cleanupRemoveTask(ctx, task.TaskID)
 			}
 		}
 		timer := time.NewTimer(120 * time.Millisecond)
@@ -728,7 +723,7 @@ func (e *Engine) cleanupTaskConflictLocked(epoch int64, id int) bool {
 }
 
 func (e *Engine) readCleanupRecents(ctx context.Context) (map[int]bool, bool) {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	ctx, cancel := context.WithTimeout(e.bindCleanupReadGeneration(ctx), 2*time.Second)
 	defer cancel()
 	if reader, ok := e.dev.(interface {
 		ReadRecentTasks(context.Context) device.RecentTasksResult
@@ -760,17 +755,17 @@ func (e *Engine) cleanupIdentity(ctx context.Context) (device.BootIdentity, erro
 	return e.dev.ExecutionIdentity(ctx)
 }
 func (e *Engine) cleanupTaskList(ctx context.Context) ([]device.Task, error) {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	ctx, cancel := context.WithTimeout(e.bindCleanupReadGeneration(ctx), 2*time.Second)
 	defer cancel()
 	return e.dev.TaskList(ctx)
 }
 func (e *Engine) cleanupLiveTasks(ctx context.Context, id int) ([]device.Task, bool) {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	ctx, cancel := context.WithTimeout(e.bindCleanupReadGeneration(ctx), 2*time.Second)
 	defer cancel()
 	return e.dev.TasksOnDisplay(ctx, id)
 }
 func (e *Engine) cleanupRemoveTask(ctx context.Context, id int) error {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	ctx, cancel := context.WithTimeout(e.bindCleanupReadGeneration(ctx), 2*time.Second)
 	defer cancel()
 	result, err := e.dev.RemoveTask(ctx, id)
 	if err != nil {

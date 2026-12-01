@@ -2,7 +2,9 @@ package com.mobileuse.vnext.shizuku;
 
 import android.content.Context;
 import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
 import android.os.Binder;
+import android.os.IBinder;
 import android.os.ParcelFileDescriptor;
 import android.os.Process;
 import android.os.SystemClock;
@@ -19,6 +21,8 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
@@ -45,13 +49,17 @@ import java.util.regex.Pattern;
  */
 public final class ShizukuUserService extends IShizukuUserService.Stub {
 
-    private static final String U2_DIRECTORY = "/data/local/tmp/mobile-use-vnext-shizuku";
-    private static final String U2_JAR = U2_DIRECTORY + "/u2.jar";
-    private static final long U2_JAR_BYTES = 3306229L;
-    private static final String U2_JAR_SHA256 =
-            "28361193de3d13303543c13bdc7268c22edecabfa4e68e6fbdfc35fffe1406a3";
+    private static final String U2_DIRECTORY = ShizukuServiceRules.U2_DIRECTORY;
+    private static final String U2_JAR = ShizukuServiceRules.U2_JAR;
+    private static final long U2_JAR_BYTES = ShizukuServiceRules.U2_JAR_BYTES;
+    private static final String U2_JAR_SHA256 = ShizukuServiceRules.U2_JAR_SHA256;
+    private static final String APPLIST_DEX = ShizukuServiceRules.APPLIST_DEX;
+    private static final long APPLIST_DEX_BYTES = ShizukuServiceRules.APPLIST_DEX_BYTES;
+    private static final String APPLIST_DEX_SHA256 = ShizukuServiceRules.APPLIST_DEX_SHA256;
+    private static final String SHELL_RUNNER = ShizukuServiceRules.SHELL_RUNNER;
+    private static final String SHELL_ROOT = ShizukuServiceRules.SHELL_ROOT;
 
-    private static final int MAX_RUN_TIMEOUT_MS = 15000;
+    private static final int MAX_RUN_TIMEOUT_MS = 30000;
     private static final int MAX_START_TIMEOUT_MS = 30000;
     private static final int STDOUT_LIMIT = 8 << 20;
     private static final int STDERR_LIMIT = 64 << 10;
@@ -59,22 +67,18 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
     private static final int PROBE_LIMIT = 4096;
     private static final int MAX_PORT_LINE = 64;
     private static final int AUX_DRAIN_LIMIT = 64 << 10;
+    private static final int PROC_READ_LIMIT = 4096;
+    private static final int SHELL_OUTPUT_READ_LIMIT = ShizukuServiceRules.SHELL_OUTPUT_READ_LIMIT;
 
     private static final int RESULT_REJECTED = -1;
     private static final int RESULT_UNKNOWN = -2;
     private static final int RESULT_OVERFLOW = -3;
-
-    private static final int MAX_COORDINATE = 1000000;
-    private static final int MIN_SWIPE_MS = 50;
-    private static final int MAX_SWIPE_MS = 2000;
-    // 执行侧只做有界格式白名单：0 保持 04 的主屏行为，正 ID 的实际授权由
-    // App 执行代理的活动尝试记录决定；这里不接受超过 9999 的显示 ID。
-    private static final int MAX_INPUT_DISPLAY_ID = 9999;
+    private static final int RESULT_ESRCH = 3;
 
     private static final Pattern TOKEN_PATTERN = Pattern.compile("^[0-9a-f]{64}$");
     private static final Pattern DECIMAL_PATTERN = Pattern.compile("^[0-9]{1,20}$");
-    private static final Pattern KEY_PATTERN = Pattern.compile("^[A-Z0-9_]{1,64}$");
 
+    private final Context appContext;
     private final int appUid;
     private final String appApkPath;
 
@@ -94,6 +98,7 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
         if (apkPath == null || apkPath.isEmpty()) {
             throw new IllegalArgumentException("package code path is required");
         }
+        appContext = context;
         appUid = application.uid;
         appApkPath = apkPath;
     }
@@ -137,13 +142,26 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
             return RESULT_REJECTED;
         }
         if ("command".equals(kind)) {
+            if (ShizukuServiceRules.isAppListCommand(arg)) {
+                return runAppList(timeoutMs, stdout, stderr);
+            }
+            if (arg.startsWith("proc_stat")) {
+                int[] pids = ShizukuServiceRules.parseProcStatPids(arg);
+                if (pids == null) {
+                    closeQuietly(stdout);
+                    closeQuietly(stderr);
+                    return RESULT_REJECTED;
+                }
+                return runProcStat(pids, stdout, stderr);
+            }
             String[] argv = parseCommand(arg);
             if (argv == null) {
                 closeQuietly(stdout);
                 closeQuietly(stderr);
                 return RESULT_REJECTED;
             }
-            return runProcess(argv, timeoutMs, stdout, stderr, STDOUT_LIMIT, STDERR_LIMIT);
+            return runProcess(new ProcessBuilder(argv), timeoutMs, stdout, stderr,
+                    STDOUT_LIMIT, STDERR_LIMIT, false);
         }
         if ("screenshot".equals(kind)) {
             String[] argv = parseScreenshot(arg);
@@ -152,7 +170,8 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
                 closeQuietly(stderr);
                 return RESULT_REJECTED;
             }
-            return runProcess(argv, timeoutMs, stdout, stderr, SCREENSHOT_LIMIT, STDERR_LIMIT);
+            return runProcess(new ProcessBuilder(argv), timeoutMs, stdout, stderr,
+                    SCREENSHOT_LIMIT, STDERR_LIMIT, false);
         }
         if ("probe".equals(kind)) {
             String[] argv = parseProbe(arg);
@@ -161,7 +180,8 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
                 closeQuietly(stderr);
                 return RESULT_REJECTED;
             }
-            return runProcess(argv, timeoutMs, stdout, stderr, PROBE_LIMIT, PROBE_LIMIT);
+            return runProcess(new ProcessBuilder(argv), timeoutMs, stdout, stderr,
+                    PROBE_LIMIT, PROBE_LIMIT, false);
         }
         closeQuietly(stdout);
         closeQuietly(stderr);
@@ -281,6 +301,185 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
         return stopHeldU2();
     }
 
+    @Override
+    public int checkForceStopPermission(int targetUserId) {
+        if (!isAppCaller()) {
+            return RESULT_REJECTED;
+        }
+        if (targetUserId < 0 || targetUserId > ShizukuServiceRules.MAX_USER_ID) {
+            return RESULT_REJECTED;
+        }
+        int selfUid = Process.myUid();
+        int selfUserId = selfUid / 100000;
+        long identity = Binder.clearCallingIdentity();
+        try {
+            try {
+                Class<?> smClass = Class.forName("android.os.ServiceManager");
+                Method getService = smClass.getMethod("getService", String.class);
+                IBinder binder = (IBinder) getService.invoke(null, "package");
+                if (binder == null) {
+                    return RESULT_UNKNOWN;
+                }
+                Class<?> stubClass = Class.forName("android.content.pm.IPackageManager$Stub");
+                Method asInterface = stubClass.getMethod("asInterface", IBinder.class);
+                Object pm = asInterface.invoke(null, binder);
+                if (pm == null) {
+                    return RESULT_UNKNOWN;
+                }
+                Method checkUidPermission = pm.getClass().getMethod(
+                        "checkUidPermission", String.class, int.class);
+                int forceStop = ((Integer) checkUidPermission.invoke(
+                        pm, "android.permission.FORCE_STOP_PACKAGES", selfUid)).intValue();
+                if (forceStop != PackageManager.PERMISSION_GRANTED) {
+                    return 1;
+                }
+                if (targetUserId != selfUserId) {
+                    int acrossFull = ((Integer) checkUidPermission.invoke(
+                            pm, "android.permission.INTERACT_ACROSS_USERS_FULL", selfUid))
+                            .intValue();
+                    if (acrossFull != PackageManager.PERMISSION_GRANTED) {
+                        int across = ((Integer) checkUidPermission.invoke(
+                                pm, "android.permission.INTERACT_ACROSS_USERS", selfUid))
+                                .intValue();
+                        if (across != PackageManager.PERMISSION_GRANTED) {
+                            return 1;
+                        }
+                    }
+                }
+                return 0;
+            } catch (InvocationTargetException e) {
+                Throwable cause = e.getCause();
+                if (!(cause instanceof SecurityException)
+                        && !(cause instanceof ReflectiveOperationException)) {
+                    return RESULT_UNKNOWN;
+                }
+            } catch (SecurityException e) {
+                // Fall back to Context.checkPermission below only when reflection is blocked.
+            } catch (ReflectiveOperationException e) {
+                // Fall back to Context.checkPermission below only when reflection is blocked.
+            } catch (RuntimeException e) {
+                return RESULT_UNKNOWN;
+            }
+
+            try {
+                int selfPid = Process.myPid();
+                if (appContext.checkPermission("android.permission.FORCE_STOP_PACKAGES",
+                        selfPid, selfUid) != PackageManager.PERMISSION_GRANTED) {
+                    return 1;
+                }
+                if (targetUserId != selfUserId) {
+                    if (appContext.checkPermission("android.permission.INTERACT_ACROSS_USERS_FULL",
+                            selfPid, selfUid) != PackageManager.PERMISSION_GRANTED
+                            && appContext.checkPermission(
+                                    "android.permission.INTERACT_ACROSS_USERS",
+                                    selfPid, selfUid) != PackageManager.PERMISSION_GRANTED) {
+                        return 1;
+                    }
+                }
+                return 0;
+            } catch (RuntimeException e) {
+                return RESULT_UNKNOWN;
+            }
+        } finally {
+            Binder.restoreCallingIdentity(identity);
+        }
+    }
+
+    @Override
+    public boolean pushArtifact(String target, ParcelFileDescriptor input, int size) {
+        if (!isAppCaller()) {
+            closeQuietly(input);
+            return false;
+        }
+        if (input == null || !ShizukuServiceRules.isValidArtifactTarget(target)
+                || !ShizukuServiceRules.isValidArtifactSize(target, size)) {
+            closeQuietly(input);
+            return false;
+        }
+        if ("applist_dex".equals(target)) {
+            return installArtifactFromPfd(input, new File(U2_DIRECTORY), 0700,
+                    APPLIST_DEX, U2_DIRECTORY + "/.applist.dex.tmp.",
+                    APPLIST_DEX_BYTES, APPLIST_DEX_SHA256, 0644);
+        }
+        if (!ensurePlainDirectory(new File(SHELL_ROOT), 0755)) {
+            closeQuietly(input);
+            return false;
+        }
+        return installArtifactFromPfd(input, null, 0,
+                SHELL_RUNNER, "/data/local/tmp/.mobile-use-shell-runner.sh.tmp.",
+                size, null, 0755);
+    }
+
+    @Override
+    public int shellPrepare(String runId, ParcelFileDescriptor input, int size) {
+        if (!isAppCaller()) {
+            closeQuietly(input);
+            return RESULT_REJECTED;
+        }
+        if (input == null || !ShizukuServiceRules.isLowerUuid(runId)
+                || !ShizukuServiceRules.isValidShellCommandSize(size)) {
+            closeQuietly(input);
+            return RESULT_REJECTED;
+        }
+        return prepareShellCommand(runId, input, size);
+    }
+
+    @Override
+    public int shellAction(String op, String arg, int timeoutMs, ParcelFileDescriptor stdout,
+            ParcelFileDescriptor stderr) {
+        if (!isAppCaller()) {
+            closeQuietly(stdout);
+            closeQuietly(stderr);
+            return RESULT_REJECTED;
+        }
+        if (op == null || arg == null || stdout == null || stderr == null
+                || timeoutMs < 1 || timeoutMs > MAX_RUN_TIMEOUT_MS) {
+            closeQuietly(stdout);
+            closeQuietly(stderr);
+            return RESULT_REJECTED;
+        }
+        ParcelFileDescriptor.AutoCloseOutputStream stdoutStream = null;
+        ParcelFileDescriptor.AutoCloseOutputStream stderrStream = null;
+        try {
+            try {
+                stdoutStream = new ParcelFileDescriptor.AutoCloseOutputStream(stdout);
+            } catch (RuntimeException e) {
+                closeQuietly(stdout);
+                closeQuietly(stderr);
+                return RESULT_REJECTED;
+            }
+            try {
+                stderrStream = new ParcelFileDescriptor.AutoCloseOutputStream(stderr);
+            } catch (RuntimeException e) {
+                closeQuietly(stderr);
+                return RESULT_REJECTED;
+            }
+
+            if ("start".equals(op)) {
+                return handleShellStart(arg);
+            }
+            if ("inspect".equals(op)) {
+                return handleShellInspect(arg, stdoutStream);
+            }
+            if ("read_output".equals(op)) {
+                return handleShellReadOutput(arg, stdoutStream);
+            }
+            if ("check".equals(op)) {
+                return handleShellCheck(arg, stdoutStream);
+            }
+            if ("signal".equals(op)) {
+                return handleShellSignal(arg);
+            }
+            if ("remove".equals(op)) {
+                return handleShellRemove(arg);
+            }
+            return RESULT_REJECTED;
+        } finally {
+            closeQuietly(stdoutStream);
+            closeQuietly(stderrStream);
+        }
+    }
+
     // ------------------------------------------------------------------ callers
 
     private boolean isAppCaller() {
@@ -302,90 +501,7 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
     // -------------------------------------------------------------- run surface
 
     private static String[] parseCommand(String command) {
-        if (command.equals("getprop ro.product.model")) {
-            return argv("/system/bin/getprop", "ro.product.model");
-        }
-        if (command.equals("getprop ro.build.version.release")) {
-            return argv("/system/bin/getprop", "ro.build.version.release");
-        }
-        if (command.equals("getprop ro.build.version.sdk")) {
-            return argv("/system/bin/getprop", "ro.build.version.sdk");
-        }
-        if (command.equals("getprop ro.serialno")) {
-            return argv("/system/bin/getprop", "ro.serialno");
-        }
-        if (command.equals("wm size")) {
-            return argv("/system/bin/wm", "size");
-        }
-        if (command.equals("wm density")) {
-            return argv("/system/bin/wm", "density");
-        }
-        if (command.equals("cat /proc/sys/kernel/random/boot_id")) {
-            return argv("/system/bin/cat", "/proc/sys/kernel/random/boot_id");
-        }
-        if (command.equals("dumpsys SurfaceFlinger --display-id")) {
-            return argv("/system/bin/dumpsys", "SurfaceFlinger", "--display-id");
-        }
-        if (command.equals("dumpsys display")) {
-            return argv("/system/bin/dumpsys", "display");
-        }
-        if (command.equals("dumpsys window displays")) {
-            return argv("/system/bin/dumpsys", "window", "displays");
-        }
-        if (command.equals("dumpsys activity activities")) {
-            return argv("/system/bin/dumpsys", "activity", "activities");
-        }
-        if (command.equals("sha256sum " + U2_JAR)
-                || command.equals("sha256sum '" + U2_JAR + "'")) {
-            return argv("/system/bin/sha256sum", U2_JAR);
-        }
-        return parseInput(command);
-    }
-
-    private static String[] parseInput(String command) {
-        String[] parts = command.split(" ", -1);
-        if (parts.length < 5 || !"input".equals(parts[0]) || !"-d".equals(parts[1])
-                || parseDisplayId(parts[2]) < 0) {
-            return null;
-        }
-        if ("tap".equals(parts[3]) && parts.length == 6) {
-            if (!validCoordinate(parts[4]) || !validCoordinate(parts[5])) {
-                return null;
-            }
-            return argv("/system/bin/input", "-d", parts[2], "tap", parts[4], parts[5]);
-        }
-        if ("swipe".equals(parts[3]) && parts.length == 9) {
-            if (!validCoordinate(parts[4]) || !validCoordinate(parts[5])
-                    || !validCoordinate(parts[6]) || !validCoordinate(parts[7])) {
-                return null;
-            }
-            int duration = parseDecimalInt(parts[8]);
-            if (duration < MIN_SWIPE_MS || duration > MAX_SWIPE_MS) {
-                return null;
-            }
-            return argv("/system/bin/input", "-d", parts[2], "swipe",
-                    parts[4], parts[5], parts[6], parts[7], parts[8]);
-        }
-        if ("keyevent".equals(parts[3]) && parts.length == 5
-                && KEY_PATTERN.matcher(parts[4]).matches()) {
-            return argv("/system/bin/input", "-d", parts[2], "keyevent", parts[4]);
-        }
-        return null;
-    }
-
-    /** Returns -1 for a malformed or out-of-range display id; 0..9999 otherwise. */
-    private static int parseDisplayId(String value) {
-        if (value == null || value.isEmpty() || value.length() > 4) {
-            return -1;
-        }
-        for (int i = 0; i < value.length(); i++) {
-            char c = value.charAt(i);
-            if (c < '0' || c > '9') {
-                return -1;
-            }
-        }
-        int displayId = Integer.parseInt(value);
-        return displayId <= MAX_INPUT_DISPLAY_ID ? displayId : -1;
+        return ShizukuServiceRules.parseCommand(command);
     }
 
     private static String[] parseScreenshot(String arg) {
@@ -409,32 +525,74 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
         return null;
     }
 
-    private static boolean validCoordinate(String value) {
-        int coordinate = parseDecimalInt(value);
-        return coordinate >= 0 && coordinate <= MAX_COORDINATE;
-    }
-
-    private static int parseDecimalInt(String value) {
-        if (value == null || value.isEmpty() || value.length() > 7) {
-            return -1;
-        }
-        for (int i = 0; i < value.length(); i++) {
-            char c = value.charAt(i);
-            if (c < '0' || c > '9') {
-                return -1;
-            }
-        }
-        return Integer.parseInt(value);
-    }
-
     private static String[] argv(String... values) {
         return values;
     }
 
+    private int runAppList(int timeoutMs, ParcelFileDescriptor stdout,
+            ParcelFileDescriptor stderr) {
+        if (!isPinnedFileReady(APPLIST_DEX, APPLIST_DEX_BYTES, APPLIST_DEX_SHA256, 0022)) {
+            closeQuietly(stdout);
+            closeQuietly(stderr);
+            return RESULT_REJECTED;
+        }
+        ProcessBuilder builder = new ProcessBuilder(
+                "/system/bin/app_process", "/system/bin",
+                ShizukuServiceRules.APPLIST_MAIN_CLASS);
+        builder.environment().put("CLASSPATH", APPLIST_DEX);
+        builder.redirectError(new File("/dev/null"));
+        return runProcess(builder, timeoutMs, stdout, stderr, STDOUT_LIMIT, STDERR_LIMIT, true);
+    }
+
+    private int runProcStat(int[] pids, ParcelFileDescriptor stdout,
+            ParcelFileDescriptor stderr) {
+        ParcelFileDescriptor.AutoCloseOutputStream stdoutStream = null;
+        ParcelFileDescriptor.AutoCloseOutputStream stderrStream = null;
+        try {
+            try {
+                stdoutStream = new ParcelFileDescriptor.AutoCloseOutputStream(stdout);
+            } catch (RuntimeException e) {
+                closeQuietly(stdout);
+                closeQuietly(stderr);
+                return RESULT_REJECTED;
+            }
+            try {
+                stderrStream = new ParcelFileDescriptor.AutoCloseOutputStream(stderr);
+            } catch (RuntimeException e) {
+                closeQuietly(stdoutStream);
+                closeQuietly(stderr);
+                return RESULT_REJECTED;
+            }
+            StringBuilder out = new StringBuilder(pids.length * 160);
+            for (int pid : pids) {
+                String statLine = readSingleLineProcFile("/proc/" + pid + "/stat");
+                out.append("stat ").append(pid).append(' ');
+                if (statLine != null) {
+                    out.append(statLine);
+                } else {
+                    out.append('-');
+                }
+                out.append('\n');
+            }
+            byte[] payload = out.toString().getBytes(StandardCharsets.UTF_8);
+            if (payload.length > STDOUT_LIMIT) {
+                return RESULT_OVERFLOW;
+            }
+            stdoutStream.write(payload);
+            stdoutStream.flush();
+            return 0;
+        } catch (IOException e) {
+            return RESULT_UNKNOWN;
+        } finally {
+            closeQuietly(stdoutStream);
+            closeQuietly(stderrStream);
+        }
+    }
+
     // ---------------------------------------------------------- process streams
 
-    private int runProcess(String[] argv, int timeoutMs, ParcelFileDescriptor stdout,
-            ParcelFileDescriptor stderr, int stdoutLimit, int stderrLimit) {
+    private int runProcess(ProcessBuilder builder, int timeoutMs, ParcelFileDescriptor stdout,
+            ParcelFileDescriptor stderr, int stdoutLimit, int stderrLimit, boolean discardStderr) {
         ParcelFileDescriptor.AutoCloseOutputStream stdoutStream = null;
         ParcelFileDescriptor.AutoCloseOutputStream stderrStream = null;
         java.lang.Process process = null;
@@ -458,24 +616,29 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
                 return RESULT_REJECTED;
             }
             try {
-                process = new ProcessBuilder(argv).start();
+                process = builder.start();
             } catch (IOException e) {
                 return RESULT_REJECTED;
             }
 
             stdoutDrain = new StreamDrain(process.getInputStream(), stdoutStream, stdoutLimit);
-            stderrDrain = new StreamDrain(process.getErrorStream(), stderrStream, stderrLimit);
             stdoutThread = new Thread(stdoutDrain, "mu04-stdout");
-            stderrThread = new Thread(stderrDrain, "mu04-stderr");
             stdoutThread.setDaemon(true);
-            stderrThread.setDaemon(true);
             stdoutThread.start();
-            stderrThread.start();
+            if (!discardStderr) {
+                stderrDrain = new StreamDrain(process.getErrorStream(), stderrStream, stderrLimit);
+                stderrThread = new Thread(stderrDrain, "mu04-stderr");
+                stderrThread.setDaemon(true);
+                stderrThread.start();
+            } else {
+                closeQuietly(stderrStream);
+                stderrStream = null;
+            }
 
             long deadline = SystemClock.elapsedRealtime() + timeoutMs;
             boolean exited = false;
             while (true) {
-                if (stdoutDrain.overflow || stderrDrain.overflow) {
+                if (stdoutDrain.overflow || (stderrDrain != null && stderrDrain.overflow)) {
                     destroyProcess(process);
                     return RESULT_OVERFLOW;
                 }
@@ -498,11 +661,13 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
 
             joinQuietly(stdoutThread, 2000L);
             joinQuietly(stderrThread, 2000L);
-            if (stdoutDrain.overflow || stderrDrain.overflow) {
+            if (stdoutDrain.overflow || (stderrDrain != null && stderrDrain.overflow)) {
                 return RESULT_OVERFLOW;
             }
-            if (stdoutThread.isAlive() || stderrThread.isAlive()
-                    || stdoutDrain.failed || stderrDrain.failed) {
+            if (stdoutThread.isAlive()
+                    || (stderrThread != null && stderrThread.isAlive())
+                    || stdoutDrain.failed
+                    || (stderrDrain != null && stderrDrain.failed)) {
                 return RESULT_UNKNOWN;
             }
             if (!exited) {
@@ -607,6 +772,18 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
     // ------------------------------------------------------------- fixed artifact
 
     private boolean installPinnedJar(ParcelFileDescriptor input) {
+        return installArtifactFromPfd(input, new File(U2_DIRECTORY), 0700,
+                U2_JAR, U2_DIRECTORY + "/.u2.jar.tmp.",
+                U2_JAR_BYTES, U2_JAR_SHA256, 0600);
+    }
+
+    private boolean isPinnedJarReady() {
+        return isPinnedFileReady(U2_JAR, U2_JAR_BYTES, U2_JAR_SHA256, 0022);
+    }
+
+    private boolean installArtifactFromPfd(ParcelFileDescriptor input, File directory, int dirMode,
+            String targetPath, String tempPrefix, long expectedSize, String expectedSha256,
+            int finalMode) {
         ParcelFileDescriptor.AutoCloseInputStream source = null;
         try {
             source = new ParcelFileDescriptor.AutoCloseInputStream(input);
@@ -615,17 +792,16 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
             return false;
         }
 
-        File directory = new File(U2_DIRECTORY);
-        if (!ensurePlainDirectory(directory, 0700)) {
+        if (directory != null && !ensurePlainDirectory(directory, dirMode)) {
             closeQuietly(source);
             return false;
         }
-        if (!plainFileOrAbsent(U2_JAR)) {
+        if (!plainFileOrAbsent(targetPath)) {
             closeQuietly(source);
             return false;
         }
 
-        String temporary = U2_DIRECTORY + "/.u2.jar.tmp." + randomHex(8);
+        String temporary = tempPrefix + randomHex(8);
         FileDescriptor descriptor = null;
         FileOutputStream output = null;
         boolean renamed = false;
@@ -638,8 +814,8 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
             output = new FileOutputStream(descriptor);
             descriptor = null;
 
-            MessageDigest digest = sha256();
-            long remaining = U2_JAR_BYTES;
+            MessageDigest digest = expectedSha256 != null ? sha256() : null;
+            long remaining = expectedSize;
             byte[] buffer = new byte[64 << 10];
             while (remaining > 0L) {
                 int read = source.read(buffer, 0, (int) Math.min(buffer.length, remaining));
@@ -647,27 +823,33 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
                     return false;
                 }
                 output.write(buffer, 0, read);
-                digest.update(buffer, 0, read);
+                if (digest != null) {
+                    digest.update(buffer, 0, read);
+                }
                 remaining -= read;
+            }
+            if (source.read() >= 0) {
+                return false;
             }
             output.flush();
             output.getFD().sync();
-            if (!digestMatches(digest.digest(), U2_JAR_SHA256)) {
+            if (digest != null && !digestMatches(digest.digest(), expectedSha256)) {
                 return false;
             }
             closeQuietly(output);
             output = null;
 
-            Os.rename(temporary, U2_JAR);
+            Os.rename(temporary, targetPath);
             renamed = true;
-            Os.chmod(U2_JAR, 0600);
-            StructStat stat = Os.lstat(U2_JAR);
+            Os.chmod(targetPath, finalMode);
+            StructStat stat = Os.lstat(targetPath);
             if (!OsConstants.S_ISREG(stat.st_mode) || OsConstants.S_ISLNK(stat.st_mode)
                     || stat.st_uid != Process.myUid() || (stat.st_mode & 0022) != 0
-                    || stat.st_size != U2_JAR_BYTES) {
+                    || stat.st_size != expectedSize) {
                 return false;
             }
-            installed = digestMatches(sha256File(new File(U2_JAR)), U2_JAR_SHA256);
+            installed = expectedSha256 == null
+                    || digestMatches(sha256File(new File(targetPath)), expectedSha256);
             return installed;
         } catch (ErrnoException e) {
             return false;
@@ -685,35 +867,716 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
             closeQuietly(source);
             if (!installed) {
                 if (renamed) {
-                    File target = new File(U2_JAR);
+                    File target = new File(targetPath);
                     if (target.exists()) {
                         target.delete();
                     }
                 }
                 File temporaryFile = new File(temporary);
                 if (temporaryFile.exists()) {
-                    // The delete is best effort; the renamed target is still
-                    // covered by the caller's post-copy digest verification.
                     temporaryFile.delete();
                 }
             }
         }
     }
 
-    private boolean isPinnedJarReady() {
+    private boolean isPinnedFileReady(String path, long expectedSize, String expectedSha256,
+            int forbiddenModeBits) {
         try {
-            StructStat stat = Os.lstat(U2_JAR);
+            StructStat stat = Os.lstat(path);
             if (!OsConstants.S_ISREG(stat.st_mode) || OsConstants.S_ISLNK(stat.st_mode)
-                    || stat.st_uid != Process.myUid() || (stat.st_mode & 0022) != 0
-                    || stat.st_size != U2_JAR_BYTES) {
+                    || stat.st_uid != Process.myUid()
+                    || (stat.st_mode & forbiddenModeBits) != 0
+                    || stat.st_size != expectedSize) {
                 return false;
             }
-            return digestMatches(sha256File(new File(U2_JAR)), U2_JAR_SHA256);
+            return expectedSha256 == null
+                    || digestMatches(sha256File(new File(path)), expectedSha256);
         } catch (ErrnoException e) {
             return false;
         } catch (IOException e) {
             return false;
         }
+    }
+
+    // -------------------------------------------------------------- managed shell
+
+    private static final String[] STALE_SHELL_FILES = {
+        "command", "start", "done", "exit", "cmdpid", "stop", "reason", "output", ".command.tmp"
+    };
+
+    private int prepareShellCommand(String runId, ParcelFileDescriptor input, int size) {
+        ParcelFileDescriptor.AutoCloseInputStream source = null;
+        try {
+            source = new ParcelFileDescriptor.AutoCloseInputStream(input);
+        } catch (RuntimeException e) {
+            closeQuietly(input);
+            return RESULT_REJECTED;
+        }
+
+        if (!ensurePlainDirectory(new File(SHELL_ROOT), 0755)) {
+            closeQuietly(source);
+            return RESULT_REJECTED;
+        }
+        String dir = SHELL_ROOT + "/" + runId;
+        if (!ensurePlainDirectory(new File(dir), 0755)) {
+            closeQuietly(source);
+            return RESULT_REJECTED;
+        }
+        try {
+            Os.chmod(dir, 0755);
+        } catch (ErrnoException e) {
+            closeQuietly(source);
+            return RESULT_UNKNOWN;
+        }
+        for (String name : STALE_SHELL_FILES) {
+            if (!unlinkIfExists(dir + "/" + name)) {
+                closeQuietly(source);
+                return RESULT_UNKNOWN;
+            }
+        }
+
+        String temporary = dir + "/.command.tmp";
+        String commandPath = dir + "/command";
+        FileDescriptor descriptor = null;
+        FileOutputStream output = null;
+        boolean written = false;
+        try {
+            descriptor = Os.open(temporary,
+                    OsConstants.O_WRONLY | OsConstants.O_CREAT | OsConstants.O_EXCL
+                            | OsConstants.O_NOFOLLOW,
+                    0600);
+            output = new FileOutputStream(descriptor);
+            descriptor = null;
+
+            int remaining = size;
+            byte[] buffer = new byte[16 << 10];
+            while (remaining > 0) {
+                int read = source.read(buffer, 0, Math.min(buffer.length, remaining));
+                if (read < 0) {
+                    return RESULT_UNKNOWN;
+                }
+                output.write(buffer, 0, read);
+                remaining -= read;
+            }
+            if (source.read() >= 0) {
+                return RESULT_UNKNOWN;
+            }
+            output.flush();
+            output.getFD().sync();
+            closeQuietly(output);
+            output = null;
+
+            Os.rename(temporary, commandPath);
+            Os.chmod(commandPath, 0600);
+            StructStat stat = Os.lstat(commandPath);
+            if (!OsConstants.S_ISREG(stat.st_mode) || OsConstants.S_ISLNK(stat.st_mode)
+                    || stat.st_uid != Process.myUid() || (stat.st_mode & 0077) != 0
+                    || stat.st_size != size) {
+                return RESULT_UNKNOWN;
+            }
+            written = true;
+            return 0;
+        } catch (ErrnoException e) {
+            return RESULT_UNKNOWN;
+        } catch (IOException e) {
+            return RESULT_UNKNOWN;
+        } finally {
+            closeQuietly(output);
+            if (descriptor != null) {
+                try {
+                    Os.close(descriptor);
+                } catch (ErrnoException ignored) {
+                    // Best effort on an already unusable descriptor.
+                }
+            }
+            closeQuietly(source);
+            if (!written) {
+                unlinkIfExists(temporary);
+            }
+        }
+    }
+
+    private int handleShellStart(String arg) {
+        ShizukuServiceRules.ShellStartArgs parsed = ShizukuServiceRules.parseShellStartArg(arg);
+        if (parsed == null) {
+            return RESULT_REJECTED;
+        }
+        if (!isPlainDirectoryPresent(SHELL_ROOT) || !isExecutableRunnerReady()) {
+            return RESULT_REJECTED;
+        }
+        String dir = SHELL_ROOT + "/" + parsed.runId;
+        if (!isPlainDirectoryPresent(dir)) {
+            return RESULT_REJECTED;
+        }
+        if (!isPreparedCommandReady(dir + "/command")) {
+            return RESULT_REJECTED;
+        }
+        try {
+            ProcessBuilder builder = new ProcessBuilder(
+                    "/system/bin/setsid", "/system/bin/sh", SHELL_RUNNER,
+                    dir, Integer.toString(parsed.deadlineSeconds));
+            File devNull = new File("/dev/null");
+            builder.redirectInput(devNull);
+            builder.redirectOutput(devNull);
+            builder.redirectError(devNull);
+            final java.lang.Process process = builder.start();
+            Thread reaper = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        process.waitFor();
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+            }, "mu06-shell-reaper");
+            reaper.setDaemon(true);
+            reaper.start();
+            return 0;
+        } catch (IOException e) {
+            return RESULT_REJECTED;
+        }
+    }
+
+    private int handleShellInspect(String runId, OutputStream stdoutStream) {
+        if (!ShizukuServiceRules.isLowerUuid(runId)) {
+            return RESULT_REJECTED;
+        }
+        int rootState = checkPlainDirectoryState(SHELL_ROOT);
+        if (rootState == DIR_INVALID) {
+            return RESULT_REJECTED;
+        }
+        String dir = SHELL_ROOT + "/" + runId;
+        int dirState = rootState == DIR_MISSING ? DIR_MISSING : checkPlainDirectoryState(dir);
+        if (dirState == DIR_INVALID) {
+            return RESULT_REJECTED;
+        }
+
+        String versionText = null;
+        String startText = null;
+        String doneText = null;
+        String pidText = null;
+        if (dirState == DIR_PRESENT) {
+            FileReadResult versionRead = readBoundedRegularFile(dir + "/version", PROC_READ_LIMIT);
+            FileReadResult startRead = readBoundedRegularFile(dir + "/start", PROC_READ_LIMIT);
+            FileReadResult doneRead = readBoundedRegularFile(dir + "/done", PROC_READ_LIMIT);
+            FileReadResult pidRead = readBoundedRegularFile(dir + "/cmdpid", PROC_READ_LIMIT);
+            if (versionRead.status == READ_ERROR || startRead.status == READ_ERROR
+                    || doneRead.status == READ_ERROR || pidRead.status == READ_ERROR) {
+                return RESULT_UNKNOWN;
+            }
+            versionText = versionRead.status == READ_OK ? trimAscii(versionRead.text) : null;
+            startText = startRead.status == READ_OK ? trimAscii(startRead.text) : null;
+            doneText = doneRead.status == READ_OK ? trimAscii(doneRead.text) : null;
+            pidText = pidRead.status == READ_OK ? trimAscii(pidRead.text) : null;
+        }
+
+        String liveness = "unknown";
+        if (startText != null && !startText.isEmpty()) {
+            ShizukuServiceRules.ShellStartRecord start =
+                    ShizukuServiceRules.parseShellStartLine(startText);
+            if (start != null) {
+                String liveBootId = readLiveBootId();
+                liveness = probeShellLiveness(
+                        start.pid, start.pgid, start.startTicks, start.bootId, liveBootId);
+            }
+        }
+
+        StringBuilder out = new StringBuilder(256);
+        if (versionText != null) {
+            out.append("version:").append(versionText).append('\n');
+        }
+        out.append("start:").append(startText == null ? "" : startText).append('\n');
+        out.append("done:").append(doneText == null ? "" : doneText).append('\n');
+        out.append("pid:").append(pidText == null ? "" : pidText).append('\n');
+        out.append("alive:").append("alive".equals(liveness) ? '1' : '0').append('\n');
+        out.append("liveness:").append(liveness).append('\n');
+
+        try {
+            stdoutStream.write(out.toString().getBytes(StandardCharsets.UTF_8));
+            stdoutStream.flush();
+            return 0;
+        } catch (IOException e) {
+            return RESULT_UNKNOWN;
+        }
+    }
+
+    private int handleShellReadOutput(String runId, OutputStream stdoutStream) {
+        if (!ShizukuServiceRules.isLowerUuid(runId)) {
+            return RESULT_REJECTED;
+        }
+        int rootState = checkPlainDirectoryState(SHELL_ROOT);
+        if (rootState == DIR_INVALID) {
+            return RESULT_REJECTED;
+        }
+        if (rootState == DIR_MISSING) {
+            return flushEmptyOutput(stdoutStream);
+        }
+        String dir = SHELL_ROOT + "/" + runId;
+        int dirState = checkPlainDirectoryState(dir);
+        if (dirState == DIR_INVALID) {
+            return RESULT_REJECTED;
+        }
+        if (dirState == DIR_MISSING) {
+            return flushEmptyOutput(stdoutStream);
+        }
+
+        String outputPath = dir + "/output";
+        FileDescriptor fd = null;
+        FileInputStream input = null;
+        try {
+            try {
+                fd = Os.open(outputPath, OsConstants.O_RDONLY | OsConstants.O_NOFOLLOW, 0);
+            } catch (ErrnoException e) {
+                if (e.errno == OsConstants.ENOENT) {
+                    return flushEmptyOutput(stdoutStream);
+                }
+                if (e.errno == OsConstants.ELOOP) {
+                    return RESULT_REJECTED;
+                }
+                return RESULT_UNKNOWN;
+            }
+            StructStat stat = Os.fstat(fd);
+            if (!OsConstants.S_ISREG(stat.st_mode) || stat.st_uid != Process.myUid()) {
+                return RESULT_REJECTED;
+            }
+            input = new FileInputStream(fd);
+            fd = null;
+
+            int remaining = SHELL_OUTPUT_READ_LIMIT;
+            byte[] buffer = new byte[16 << 10];
+            while (remaining > 0) {
+                int read = input.read(buffer, 0, Math.min(buffer.length, remaining));
+                if (read < 0) {
+                    break;
+                }
+                if (read > 0) {
+                    stdoutStream.write(buffer, 0, read);
+                    remaining -= read;
+                }
+            }
+            stdoutStream.flush();
+            return 0;
+        } catch (ErrnoException e) {
+            return RESULT_UNKNOWN;
+        } catch (IOException e) {
+            return RESULT_UNKNOWN;
+        } finally {
+            closeQuietly(input);
+            if (fd != null) {
+                try {
+                    Os.close(fd);
+                } catch (ErrnoException ignored) {
+                    // Best effort.
+                }
+            }
+        }
+    }
+
+    private static int flushEmptyOutput(OutputStream stdoutStream) {
+        try {
+            stdoutStream.flush();
+            return 0;
+        } catch (IOException e) {
+            return RESULT_UNKNOWN;
+        }
+    }
+
+    private int handleShellCheck(String arg, OutputStream stdoutStream) {
+        ShizukuServiceRules.ShellCheckArgs parsed = ShizukuServiceRules.parseShellCheckArg(arg);
+        if (parsed == null) {
+            return RESULT_REJECTED;
+        }
+        String liveness = probeShellLiveness(
+                parsed.pid, parsed.pgid, parsed.startTicks, parsed.bootId, readLiveBootId());
+        try {
+            stdoutStream.write((liveness + "\n").getBytes(StandardCharsets.US_ASCII));
+            stdoutStream.flush();
+            return 0;
+        } catch (IOException e) {
+            return RESULT_UNKNOWN;
+        }
+    }
+
+    private int handleShellSignal(String arg) {
+        ShizukuServiceRules.ShellSignalArgs parsed = ShizukuServiceRules.parseShellSignalArg(arg);
+        if (parsed == null) {
+            return RESULT_REJECTED;
+        }
+        if (!isPlainDirectoryPresent(SHELL_ROOT)) {
+            return RESULT_REJECTED;
+        }
+        String dir = SHELL_ROOT + "/" + parsed.runId;
+        if (!isPlainDirectoryPresent(dir)) {
+            return RESULT_REJECTED;
+        }
+        if ("TERM".equals(parsed.signal)) {
+            String reason = parsed.reason != null ? parsed.reason : "cancelled";
+            if (!writeOwnedSmallFile(dir + "/reason",
+                    (reason + "\n").getBytes(StandardCharsets.US_ASCII))) {
+                return RESULT_UNKNOWN;
+            }
+            if (!writeOwnedSmallFile(dir + "/stop", new byte[0])) {
+                return RESULT_UNKNOWN;
+            }
+        }
+        int sig = "KILL".equals(parsed.signal) ? OsConstants.SIGKILL : OsConstants.SIGTERM;
+        try {
+            Os.kill(-parsed.pgid, sig);
+            return 0;
+        } catch (ErrnoException e) {
+            if (e.errno == OsConstants.ESRCH) {
+                return RESULT_ESRCH;
+            }
+            return RESULT_UNKNOWN;
+        }
+    }
+
+    private int handleShellRemove(String runId) {
+        if (!ShizukuServiceRules.isLowerUuid(runId)) {
+            return RESULT_REJECTED;
+        }
+        int rootState = checkPlainDirectoryState(SHELL_ROOT);
+        if (rootState == DIR_INVALID) {
+            return RESULT_REJECTED;
+        }
+        if (rootState == DIR_MISSING) {
+            return 0;
+        }
+        String dir = SHELL_ROOT + "/" + runId;
+        int dirState = checkPlainDirectoryState(dir);
+        if (dirState == DIR_INVALID) {
+            return RESULT_REJECTED;
+        }
+        if (dirState == DIR_MISSING) {
+            return 0;
+        }
+        return deleteDirectorySafely(new File(dir)) ? 0 : RESULT_UNKNOWN;
+    }
+
+    private static boolean deleteDirectorySafely(File directory) {
+        String path = directory.getAbsolutePath();
+        try {
+            StructStat stat = Os.lstat(path);
+            if (OsConstants.S_ISLNK(stat.st_mode)) {
+                return false;
+            }
+            if (!OsConstants.S_ISDIR(stat.st_mode) || stat.st_uid != Process.myUid()) {
+                return false;
+            }
+            String[] children = directory.list();
+            if (children == null) {
+                return false;
+            }
+            for (String child : children) {
+                String childPath = path + "/" + child;
+                StructStat childStat = Os.lstat(childPath);
+                if (OsConstants.S_ISLNK(childStat.st_mode)) {
+                    Os.remove(childPath);
+                } else if (OsConstants.S_ISDIR(childStat.st_mode)) {
+                    if (!deleteDirectorySafely(new File(childPath))) {
+                        return false;
+                    }
+                } else {
+                    Os.remove(childPath);
+                }
+            }
+            Os.remove(path);
+            return true;
+        } catch (ErrnoException e) {
+            return e.errno == OsConstants.ENOENT;
+        }
+    }
+
+    private static String probeShellLiveness(int pid, int pgid, long startTicks,
+            String recordedBootId, String liveBootId) {
+        if (liveBootId == null || !ShizukuServiceRules.isLowerUuid(liveBootId)
+                || recordedBootId == null || !ShizukuServiceRules.isLowerUuid(recordedBootId)) {
+            return "unknown";
+        }
+        if (!liveBootId.equals(recordedBootId)) {
+            return "gone";
+        }
+
+        FileReadResult leaderRead = readProcStatFile("/proc/" + pid + "/stat");
+        if (leaderRead.status == READ_ERROR) {
+            return "unknown";
+        }
+        if (leaderRead.status == READ_OK) {
+            ShizukuServiceRules.ProcStat leaderStat =
+                    ShizukuServiceRules.parseProcStat(leaderRead.text);
+            if (leaderStat == null) {
+                return "unknown";
+            }
+            if (leaderStat.state != 'Z' && leaderStat.state != 'X') {
+                if (startTicks == 0L) {
+                    return "unknown";
+                }
+                if (leaderStat.startTicks == startTicks && leaderStat.pgid == pgid) {
+                    return "alive";
+                }
+            }
+        }
+
+        String[] entries = new File("/proc").list();
+        if (entries == null) {
+            return "unknown";
+        }
+        int selfUid = Process.myUid();
+        boolean sawUnreadableSameUid = false;
+        for (String entry : entries) {
+            int entryPid = ShizukuServiceRules.parsePositiveInt(entry, Integer.MAX_VALUE);
+            if (entryPid < 1) {
+                continue;
+            }
+            FileReadResult read = readProcStatFile("/proc/" + entryPid + "/stat");
+            if (read.status == READ_MISSING) {
+                continue;
+            }
+            if (read.status == READ_ERROR) {
+                if (isProcEntryPossiblySameUid("/proc/" + entryPid, selfUid)) {
+                    sawUnreadableSameUid = true;
+                }
+                continue;
+            }
+            ShizukuServiceRules.ProcStat stat = ShizukuServiceRules.parseProcStat(read.text);
+            if (stat == null || stat.state == 'Z' || stat.state == 'X') {
+                continue;
+            }
+            if (stat.pgid != pgid) {
+                continue;
+            }
+            if (entryPid == pid) {
+                if (startTicks == 0L) {
+                    return "unknown";
+                }
+                if (stat.startTicks != startTicks) {
+                    continue;
+                }
+            } else if (startTicks > 0L && stat.startTicks < startTicks) {
+                continue;
+            }
+            return "alive";
+        }
+        return sawUnreadableSameUid ? "unknown" : "gone";
+    }
+
+    private static boolean isProcEntryPossiblySameUid(String procDir, int selfUid) {
+        try {
+            StructStat stat = Os.lstat(procDir);
+            return stat.st_uid == selfUid;
+        } catch (ErrnoException e) {
+            return e.errno != OsConstants.ENOENT && e.errno != OsConstants.ESRCH;
+        }
+    }
+
+    private static String readLiveBootId() {
+        FileReadResult read = readProcStatFile("/proc/sys/kernel/random/boot_id");
+        if (read.status != READ_OK || read.text == null) {
+            return null;
+        }
+        String trimmed = trimAscii(read.text).toLowerCase();
+        return ShizukuServiceRules.isLowerUuid(trimmed) ? trimmed : null;
+    }
+
+    private static String readSingleLineProcFile(String path) {
+        FileReadResult read = readProcStatFile(path);
+        if (read.status != READ_OK || read.text == null) {
+            return null;
+        }
+        String trimmed = trimAscii(read.text);
+        if (trimmed.isEmpty() || trimmed.indexOf('\n') >= 0 || trimmed.indexOf('\r') >= 0) {
+            return null;
+        }
+        return trimmed;
+    }
+
+    private static final int READ_OK = 0;
+    private static final int READ_MISSING = 1;
+    private static final int READ_ERROR = 2;
+
+    private static final class FileReadResult {
+        final int status;
+        final String text;
+
+        FileReadResult(int status, String text) {
+            this.status = status;
+            this.text = text;
+        }
+    }
+
+    private static FileReadResult readProcStatFile(String path) {
+        return readSmallFile(path, PROC_READ_LIMIT, false);
+    }
+
+    private static FileReadResult readBoundedRegularFile(String path, int maxBytes) {
+        return readSmallFile(path, maxBytes, true);
+    }
+
+    private static FileReadResult readSmallFile(String path, int maxBytes, boolean requireOwnedRegular) {
+        FileDescriptor fd = null;
+        FileInputStream input = null;
+        try {
+            try {
+                fd = Os.open(path, OsConstants.O_RDONLY | OsConstants.O_NOFOLLOW, 0);
+            } catch (ErrnoException e) {
+                if (e.errno == OsConstants.ENOENT || e.errno == OsConstants.ESRCH) {
+                    return new FileReadResult(READ_MISSING, null);
+                }
+                return new FileReadResult(READ_ERROR, null);
+            }
+            if (requireOwnedRegular) {
+                StructStat stat = Os.fstat(fd);
+                if (!OsConstants.S_ISREG(stat.st_mode) || stat.st_uid != Process.myUid()) {
+                    return new FileReadResult(READ_ERROR, null);
+                }
+            }
+            input = new FileInputStream(fd);
+            fd = null;
+            byte[] buffer = new byte[maxBytes + 1];
+            int total = 0;
+            while (total < buffer.length) {
+                int read = input.read(buffer, total, buffer.length - total);
+                if (read < 0) {
+                    break;
+                }
+                total += read;
+            }
+            if (total > maxBytes) {
+                return new FileReadResult(READ_ERROR, null);
+            }
+            return new FileReadResult(READ_OK, new String(buffer, 0, total, StandardCharsets.UTF_8));
+        } catch (ErrnoException e) {
+            if (e.errno == OsConstants.ENOENT || e.errno == OsConstants.ESRCH) {
+                return new FileReadResult(READ_MISSING, null);
+            }
+            return new FileReadResult(READ_ERROR, null);
+        } catch (IOException e) {
+            return new FileReadResult(READ_ERROR, null);
+        } finally {
+            closeQuietly(input);
+            if (fd != null) {
+                try {
+                    Os.close(fd);
+                } catch (ErrnoException ignored) {
+                    // Best effort.
+                }
+            }
+        }
+    }
+
+    private static boolean writeOwnedSmallFile(String path, byte[] data) {
+        if (!plainFileOrAbsent(path)) {
+            return false;
+        }
+        FileDescriptor fd = null;
+        FileOutputStream output = null;
+        try {
+            fd = Os.open(path,
+                    OsConstants.O_WRONLY | OsConstants.O_CREAT | OsConstants.O_TRUNC
+                            | OsConstants.O_NOFOLLOW,
+                    0600);
+            StructStat stat = Os.fstat(fd);
+            if (!OsConstants.S_ISREG(stat.st_mode) || stat.st_uid != Process.myUid()) {
+                return false;
+            }
+            output = new FileOutputStream(fd);
+            fd = null;
+            if (data.length > 0) {
+                output.write(data);
+            }
+            output.flush();
+            output.getFD().sync();
+            Os.chmod(path, 0600);
+            return true;
+        } catch (ErrnoException e) {
+            return false;
+        } catch (IOException e) {
+            return false;
+        } finally {
+            closeQuietly(output);
+            if (fd != null) {
+                try {
+                    Os.close(fd);
+                } catch (ErrnoException ignored) {
+                    // Best effort.
+                }
+            }
+        }
+    }
+
+    private static boolean isExecutableRunnerReady() {
+        try {
+            StructStat stat = Os.lstat(SHELL_RUNNER);
+            return OsConstants.S_ISREG(stat.st_mode)
+                    && !OsConstants.S_ISLNK(stat.st_mode)
+                    && stat.st_uid == Process.myUid()
+                    && (stat.st_mode & 0022) == 0
+                    && (stat.st_mode & 0100) != 0
+                    && stat.st_size >= 1L
+                    && stat.st_size <= ShizukuServiceRules.MAX_SHELL_RUNNER_BYTES;
+        } catch (ErrnoException e) {
+            return false;
+        }
+    }
+
+    private static boolean isPreparedCommandReady(String path) {
+        try {
+            StructStat stat = Os.lstat(path);
+            return OsConstants.S_ISREG(stat.st_mode)
+                    && !OsConstants.S_ISLNK(stat.st_mode)
+                    && stat.st_uid == Process.myUid()
+                    && (stat.st_mode & 0077) == 0
+                    && stat.st_size >= 1L
+                    && stat.st_size <= ShizukuServiceRules.MAX_SHELL_COMMAND_BYTES;
+        } catch (ErrnoException e) {
+            return false;
+        }
+    }
+
+    private static boolean unlinkIfExists(String path) {
+        try {
+            Os.remove(path);
+            return true;
+        } catch (ErrnoException e) {
+            return e.errno == OsConstants.ENOENT;
+        }
+    }
+
+    private static final int DIR_PRESENT = 0;
+    private static final int DIR_MISSING = 1;
+    private static final int DIR_INVALID = 2;
+
+    private static int checkPlainDirectoryState(String path) {
+        try {
+            StructStat stat = Os.lstat(path);
+            if (OsConstants.S_ISDIR(stat.st_mode)
+                    && !OsConstants.S_ISLNK(stat.st_mode)
+                    && stat.st_uid == Process.myUid()
+                    && (stat.st_mode & 0022) == 0) {
+                return DIR_PRESENT;
+            }
+            return DIR_INVALID;
+        } catch (ErrnoException e) {
+            return e.errno == OsConstants.ENOENT ? DIR_MISSING : DIR_INVALID;
+        }
+    }
+
+    private static boolean isPlainDirectoryPresent(String path) {
+        return checkPlainDirectoryState(path) == DIR_PRESENT;
+    }
+
+    private static String trimAscii(String value) {
+        int start = 0;
+        int end = value.length();
+        while (start < end && value.charAt(start) <= ' ') {
+            start++;
+        }
+        while (end > start && value.charAt(end - 1) <= ' ') {
+            end--;
+        }
+        return value.substring(start, end);
     }
 
     private static boolean ensurePlainDirectory(File directory, int mode) {

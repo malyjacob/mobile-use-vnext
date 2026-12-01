@@ -15,7 +15,6 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
@@ -48,14 +47,15 @@ final class AppShizukuBridge implements Runnable {
     private static final int DATA_READ_TIMEOUT_MS = 10000;
     private static final long RECONNECT_DELAY_MS = 500L;
     private static final long HOLD_POLL_MS = 50L;
-    // Per-kind budgets are frozen: normal primitives and verify ≤15 s, startU2
-    // ≤30 s, pushU2 ≤60 s. The Go side applies the same bounds before dispatch.
-    private static final int MAX_RUN_TIMEOUT_MS = 15000;
-    private static final int MAX_START_U2_TIMEOUT_MS = 30000;
-    private static final int MAX_PUSH_U2_TIMEOUT_MS = 60000;
-    private static final int MAX_PREPARE_DISPLAY_TIMEOUT_MS = 10000;
-    private static final int MAX_UPLOAD = 32 << 20;
-    private static final int MAX_COMMAND_CHARS = 4096;
+    // Per-kind budgets: normal primitives, verify, and shell ops ≤30 s,
+    // prepare_display ≤10 s, startU2 ≤30 s, pushU2/pushArtifact ≤60 s.
+    private static final int MAX_RUN_TIMEOUT_MS = ShizukuBridgeRules.MAX_RUN_TIMEOUT_MS;
+    private static final int MAX_START_U2_TIMEOUT_MS = ShizukuBridgeRules.MAX_START_U2_TIMEOUT_MS;
+    private static final int MAX_PUSH_U2_TIMEOUT_MS = ShizukuBridgeRules.MAX_PUSH_TIMEOUT_MS;
+    private static final int MAX_PREPARE_DISPLAY_TIMEOUT_MS =
+            ShizukuBridgeRules.MAX_PREPARE_DISPLAY_TIMEOUT_MS;
+    private static final int MAX_UPLOAD = ShizukuBridgeRules.MAX_UPLOAD;
+    private static final int MAX_COMMAND_CHARS = ShizukuBridgeRules.MAX_COMMAND_CHARS;
 
     private final String socketPath;
     private final String bridgeToken;
@@ -254,7 +254,7 @@ final class AppShizukuBridge implements Runnable {
                 return;
             }
             byte[] upload = BridgeFrames.EMPTY;
-            if ("push_u2".equals(kind) && size > 0) {
+            if (ShizukuBridgeRules.hasUploadPayload(kind, size)) {
                 upload = BridgeFrames.readExact(input, size);
             }
 
@@ -402,42 +402,12 @@ final class AppShizukuBridge implements Runnable {
 
     private static boolean validParameters(String kind, String command, String sfid,
             String bearer, int size, String createCommand, String appInstance) {
-        if ("prepare_display".equals(kind)) {
-            return isUuid(createCommand) && isUuid(appInstance) && size == 0;
-        }
-        if ("command".equals(kind)) {
-            return command != null && !command.isEmpty()
-                    && command.length() <= MAX_COMMAND_CHARS && command.indexOf(0) < 0
-                    && size == 0;
-        }
-        if ("screenshot".equals(kind)) {
-            return BridgeFrames.isDecimal(sfid, 20) && size == 0;
-        }
-        if ("start_u2".equals(kind)) {
-            return BridgeFrames.isLowerHex64(bearer) && size == 0;
-        }
-        if ("push_u2".equals(kind)) {
-            return size >= 0 && size <= MAX_UPLOAD;
-        }
-        return size == 0;
-    }
-
-    private static boolean isUuid(String value) {
-        if (value == null || value.length() != 36) {
-            return false;
-        }
-        try {
-            return UUID.fromString(value).toString().equalsIgnoreCase(value);
-        } catch (IllegalArgumentException rejected) {
-            return false;
-        }
+        return ShizukuBridgeRules.validParameters(
+                kind, command, sfid, bearer, size, createCommand, appInstance);
     }
 
     private static boolean isKnownKind(String kind) {
-        return "verify".equals(kind) || "check_permission".equals(kind)
-                || "command".equals(kind) || "screenshot".equals(kind)
-                || "push_u2".equals(kind) || "start_u2".equals(kind)
-                || "stop_u2".equals(kind) || "prepare_display".equals(kind);
+        return ShizukuBridgeRules.isKnownKind(kind);
     }
 
     private static boolean validTimeout(String kind, int timeoutMs) {
@@ -447,7 +417,7 @@ final class AppShizukuBridge implements Runnable {
         if ("start_u2".equals(kind)) {
             return timeoutMs <= MAX_START_U2_TIMEOUT_MS;
         }
-        if ("push_u2".equals(kind)) {
+        if ("push_u2".equals(kind) || "push_artifact".equals(kind)) {
             return timeoutMs <= MAX_PUSH_U2_TIMEOUT_MS;
         }
         if ("prepare_display".equals(kind)) {

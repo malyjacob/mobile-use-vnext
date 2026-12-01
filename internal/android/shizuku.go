@@ -1,6 +1,7 @@
 package android
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -10,7 +11,6 @@ import (
 	"net/http"
 	"os"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -22,18 +22,29 @@ import (
 // The Shizuku backend keeps every artifact under one project-private directory.
 // The remote path is fixed and is never derived from configuration or caller
 // input; the App copies it into its own temporary file before the atomic move.
-const shizukuRemoteJar = "/data/local/tmp/mobile-use-vnext-shizuku/u2.jar"
+const (
+	shizukuRemoteJar        = "/data/local/tmp/mobile-use-vnext-shizuku/u2.jar"
+	shizukuRemoteAppListDex = "/data/local/tmp/mobile-use-vnext-shizuku/applist.dex"
+)
 
 // Request kinds of the authenticated Go <-> App bridge. They are the bridge
 // package's frozen tokens so the adapter cannot drift from the wire contract.
 const (
 	shizukuKindVerify          = shizuku.KindVerify
 	shizukuKindCheckPermission = shizuku.KindCheckPermission
+	shizukuKindCheckForceStop  = shizuku.KindCheckForceStop
 	shizukuKindCommand         = shizuku.KindCommand
 	shizukuKindScreenshot      = shizuku.KindScreenshot
 	shizukuKindPushU2          = shizuku.KindPushU2
+	shizukuKindPushArtifact    = shizuku.KindPushArtifact
 	shizukuKindStartU2         = shizuku.KindStartU2
 	shizukuKindStopU2          = shizuku.KindStopU2
+	shizukuKindShellPrepare    = shizuku.KindShellPrepare
+	shizukuKindShellStart      = shizuku.KindShellStart
+	shizukuKindShellInspect    = shizuku.KindShellInspect
+	shizukuKindShellReadOutput = shizuku.KindShellReadOutput
+	shizukuKindShellTerminate  = shizuku.KindShellTerminate
+	shizukuKindShellRemove     = shizuku.KindShellRemove
 )
 
 // Reply statuses.
@@ -49,6 +60,8 @@ const (
 	shizukuUID = 2000
 	// shizukuArtifactLimit bounds the fixed JAR copy before it is streamed.
 	shizukuArtifactLimit = 32 << 20
+	// shizukuShellRunnerLimit bounds the fixed shell runner upload.
+	shizukuShellRunnerLimit = 64 << 10
 	// shizukuStartTimeout bounds the wrapper start request. It is the startup
 	// budget, not a per-command budget.
 	shizukuStartTimeout = 30 * time.Second
@@ -57,7 +70,7 @@ const (
 	// The bridge accepts a bounded per-kind budget. Clamping here keeps an
 	// unusually large caller configuration from turning a valid device request
 	// into a framing rejection.
-	shizukuCommandTimeoutMS = 15_000
+	shizukuCommandTimeoutMS = 30_000
 	shizukuStartTimeoutMS   = 30_000
 	shizukuUploadTimeoutMS  = 60_000
 )
@@ -194,14 +207,6 @@ func NewShizuku(cfg Config, log *eventlog.Logger) (*Device, error) {
 	if !validPackageName(control) {
 		return nil, newErr(CodeInvalidArgs, "invalid control package name", nil)
 	}
-	remoteAppList := cfg.RemoteAppList
-	if remoteAppList == "" {
-		remoteAppList = defaultRemoteAppListDex
-	}
-	if !strings.HasPrefix(remoteAppList, "/") ||
-		strings.ContainsAny(remoteAppList, " \t\r\n'\"`$;&|<>()") {
-		return nil, newErr(CodeInvalidArgs, "invalid remote app list path", nil)
-	}
 	timeout := cfg.Timeout
 	if timeout <= 0 {
 		timeout = defaultTimeout
@@ -211,7 +216,7 @@ func NewShizuku(cfg Config, log *eventlog.Logger) (*Device, error) {
 		localJarPath:      cfg.LocalJarPath,
 		remoteJarPath:     shizukuRemoteJar,
 		appListPath:       cfg.AppListDexPath,
-		remoteAppListPath: remoteAppList,
+		remoteAppListPath: shizukuRemoteAppListDex,
 		controlPackage:    control,
 		timeout:           timeout,
 		maxOutput:         defaultMaxOutput,
@@ -689,7 +694,7 @@ func (x *shizukuExecutor) copyCommandResult(reply shizuku.Reply) (ShellResult, d
 	return result, device.DispatchTerminated, nil
 }
 
-// shizukuArtifactTransport streams the fixed JAR over the authenticated bridge.
+// shizukuArtifactTransport streams fixed artifacts over the authenticated bridge.
 // It never chooses a path and never retries a copy.
 type shizukuArtifactTransport struct {
 	device *Device
@@ -702,7 +707,16 @@ func (t *shizukuArtifactTransport) PushFile(ctx context.Context, localPath, remo
 	if localPath == "" || remotePath == "" {
 		return newErr(CodeInvalidArgs, "the artifact path is not configured", nil)
 	}
-	if remotePath != shizukuRemoteJar {
+	var kind, target string
+	var maxBytes int64
+	switch remotePath {
+	case shizukuRemoteJar:
+		kind, maxBytes = shizukuKindPushU2, shizukuArtifactLimit
+	case shizukuRemoteAppListDex:
+		kind, target, maxBytes = shizukuKindPushArtifact, "applist_dex", shizukuArtifactLimit
+	case defaultShellRunnerPath:
+		kind, target, maxBytes = shizukuKindPushArtifact, "shell_runner", shizukuShellRunnerLimit
+	default:
 		return newErr(CodeInvalidArgs, "the Shizuku artifact path is not fixed", nil)
 	}
 	session, err := t.device.shizukuSessionFor(ctx)
@@ -711,17 +725,44 @@ func (t *shizukuArtifactTransport) PushFile(ctx context.Context, localPath, remo
 	}
 	file, err := os.Open(localPath)
 	if err != nil {
-		return newErr(CodeArtifact, "the local u2 artifact could not be read", err)
+		return newErr(CodeArtifact, "the local artifact could not be read", err)
 	}
 	defer func() { _ = file.Close() }()
 	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() < 0 || info.Size() > shizukuArtifactLimit {
-		return newErr(CodeArtifact, "the local u2 artifact is invalid", err)
+	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > maxBytes {
+		return newErr(CodeArtifact, "the local artifact is invalid", err)
 	}
-	reply, delivered, callErr := t.device.callShizuku(ctx, session, shizuku.Request{
-		Kind: shizukuKindPushU2, Size: int(info.Size()),
+	return t.device.pushShizukuUpload(ctx, session, shizuku.Request{
+		Kind:      kind,
+		Command:   target,
+		Size:      int(info.Size()),
 		TimeoutMS: durationMillisecondsWithin(artifactPushTimeout, shizukuUploadTimeoutMS),
 	}, file)
+}
+
+// pushShizukuArtifactBytes streams an embedded or in-memory fixed artifact
+// (such as shellrunner.sh) over the authenticated bridge.
+func (d *Device) pushShizukuArtifactBytes(ctx context.Context, target string, data []byte) error {
+	if d == nil {
+		return errNilDevice
+	}
+	if (target != "applist_dex" && target != "shell_runner") || len(data) == 0 || len(data) > shizukuShellRunnerLimit {
+		return newErr(CodeInvalidArgs, "the Shizuku artifact upload is invalid", nil)
+	}
+	session, err := d.shizukuSessionFor(ctx)
+	if err != nil {
+		return err
+	}
+	return d.pushShizukuUpload(ctx, session, shizuku.Request{
+		Kind:      shizukuKindPushArtifact,
+		Command:   target,
+		Size:      len(data),
+		TimeoutMS: durationMillisecondsWithin(artifactPushTimeout, shizukuUploadTimeoutMS),
+	}, bytes.NewReader(data))
+}
+
+func (d *Device) pushShizukuUpload(ctx context.Context, session *shizukuSession, req shizuku.Request, payload io.Reader) error {
+	reply, delivered, callErr := d.callShizuku(ctx, session, req, payload)
 	if callErr != nil {
 		if ctx != nil && ctx.Err() != nil {
 			_, err := shizukuCallError(ctx, delivered, callErr)
@@ -729,18 +770,10 @@ func (t *shizukuArtifactTransport) PushFile(ctx context.Context, localPath, remo
 		}
 		return errArtifactCopy
 	}
-	switch reply.Status {
-	case shizukuStatusOK:
+	if reply.Status == shizukuStatusOK {
 		return nil
-	case shizukuStatusRejected:
-		return errArtifactCopy
-	case shizukuStatusUnknown:
-		return errArtifactCopy
-	case shizukuStatusOverflow:
-		return errArtifactCopy
-	default:
-		return errArtifactCopy
 	}
+	return errArtifactCopy
 }
 
 // shizukuU2Launcher starts and stops the wrapper process of the caller's

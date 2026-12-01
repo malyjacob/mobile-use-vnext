@@ -119,14 +119,17 @@ type fakeDevice struct {
 	packageIdentityUnknown bool
 	packageIdentityErr     error
 	packageIdentityCalls   []packageIdentityCall
-	forceStopCalls         []forceStopCall
-	forceStopReceipt       *device.DispatchReceipt
-	forceStopExitCode      int
-	forceStopExitCodeSet   bool
-	forceStopErr           error
-	forceStopNoop          bool
-	forceStopHook          func()
-	processHook            func(call int)
+	forceStopCalls          []forceStopCall
+	forceStopReceipt        *device.DispatchReceipt
+	forceStopExitCode       int
+	forceStopExitCodeSet    bool
+	forceStopErr            error
+	forceStopNoop           bool
+	forceStopHook           func()
+	forceStopAvailableCalls []int
+	forceStopDenied         bool
+	forceStopAvailableErr   error
+	processHook             func(call int)
 	processScript          []processStep
 }
 

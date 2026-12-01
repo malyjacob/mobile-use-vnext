@@ -185,3 +185,14 @@ func TestForceStopPackageUserAppearsInArgvOnlyAsADecimal(t *testing.T) {
 		t.Fatalf("argv=%q", command)
 	}
 }
+
+func TestForceStopAvailableADBDelegatesToRoot(t *testing.T) {
+	d := newStubDevice(t, "shell")
+	avail, err := d.ForceStopAvailable(t.Context(), 0)
+	if err != nil || !avail {
+		t.Fatalf("avail=%v err=%v", avail, err)
+	}
+	if _, err := d.ForceStopAvailable(t.Context(), -1); CodeOf(err) != CodeInvalidArgs {
+		t.Fatalf("invalid user code=%q err=%v", CodeOf(err), err)
+	}
+}

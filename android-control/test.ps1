@@ -1,4 +1,4 @@
-# 控制 App 的测试入口：纯 JVM 单测 + 前端 tsc/Vitest。
+﻿# 控制 App 的测试入口：纯 JVM 单测 + 前端 tsc/Vitest。
 # 加 -SkipWeb 只运行 8 个纯 JVM 测试。
 param(
     [string]$JdkRoot = 'D:/Android/Jdk/17',
@@ -19,6 +19,8 @@ $overlayLogicSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/v
 $previewLogicSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/PreviewLogic.java'
 $uiSnapshotCodecSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/UiSnapshotCodec.java'
 $verifyEpochSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/VerifyEpoch.java'
+$shizukuServiceRulesSource = Join-Path $PSScriptRoot 'shizuku/src/main/java/com/mobileuse/vnext/shizuku/ShizukuServiceRules.java'
+$shizukuBridgeRulesSource = Join-Path $PSScriptRoot 'shizuku/src/main/java/com/mobileuse/vnext/ShizukuBridgeRules.java'
 $gateTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/control/DisplayAttemptGateTest.java'
 $messageListTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/MessageListTest.java'
 $webAssetPathTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/WebAssetPathTest.java'
@@ -28,6 +30,8 @@ $overlayLogicTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/OverlayLo
 $uiSnapshotCodecTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/UiSnapshotCodecTest.java'
 $previewLogicTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/PreviewLogicTest.java'
 $verifyEpochTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/VerifyEpochTest.java'
+$shizukuRulesTest = Join-Path $PSScriptRoot 'app/src/test/java/com/mobileuse/vnext/shizuku/ShizukuRulesTest.java'
+$shizukuBridgeRulesTest = Join-Path $PSScriptRoot 'app/src/test/java/com/mobileuse/vnext/ShizukuBridgeRulesTest.java'
 $testDirectory = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot 'build/test'))
 $classesDirectory = Join-Path $testDirectory 'classes'
 $webDirectory = Join-Path $PSScriptRoot 'web'
@@ -53,7 +57,9 @@ $sources = @(
     $overlayLogicSource,
     $previewLogicSource,
     $uiSnapshotCodecSource,
-    $verifyEpochSource
+    $verifyEpochSource,
+    $shizukuServiceRulesSource,
+    $shizukuBridgeRulesSource
 )
 $tests = @(
     $gateTest,
@@ -64,7 +70,9 @@ $tests = @(
     $overlayLogicTest,
     $uiSnapshotCodecTest,
     $previewLogicTest,
-    $verifyEpochTest
+    $verifyEpochTest,
+    $shizukuRulesTest,
+    $shizukuBridgeRulesTest
 )
 
 foreach ($required in ($sources + $tests)) {
@@ -126,6 +134,16 @@ if ($LASTEXITCODE -ne 0) {
 & $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.VerifyEpochTest
 if ($LASTEXITCODE -ne 0) {
     throw "VerifyEpochTest failed with exit code $LASTEXITCODE"
+}
+
+& $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.shizuku.ShizukuRulesTest
+if ($LASTEXITCODE -ne 0) {
+    throw "ShizukuRulesTest failed with exit code $LASTEXITCODE"
+}
+
+& $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.ShizukuBridgeRulesTest
+if ($LASTEXITCODE -ne 0) {
+    throw "ShizukuBridgeRulesTest failed with exit code $LASTEXITCODE"
 }
 
 # Front-end checks run only after every JVM test passed; never silently skip them.

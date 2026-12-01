@@ -14,15 +14,17 @@ import java.security.MessageDigest;
  *
  * <p>The wire format is frozen with the Go service: one ASCII line with a
  * 256-byte ceiling for handshakes and invitations, one big-endian uint32 JSON
- * length plus 1..4096 JSON bytes for every request, a reply JSON frame, the two
- * declared payloads and a final four-byte zero proof. Frames are read exactly;
- * truncation, oversize and invalid bytes fail closed and never execute work.
+ * length plus 1..4096 JSON bytes for every request, a 1..8192 reply JSON frame,
+ * the two declared payloads and a final four-byte zero proof. Frames are read
+ * exactly; truncation, oversize and invalid bytes fail closed and never execute
+ * work.
  */
 final class BridgeFrames {
 
     static final Charset UTF_8 = Charset.forName("UTF-8");
-    static final int MAX_HANDSHAKE_BYTES = 256;
-    static final int MAX_JSON_BYTES = 4096;
+    static final int MAX_HANDSHAKE_BYTES = ShizukuBridgeRules.MAX_HANDSHAKE_BYTES;
+    static final int MAX_REQUEST_JSON_BYTES = ShizukuBridgeRules.MAX_REQUEST_JSON_BYTES;
+    static final int MAX_REPLY_JSON_BYTES = ShizukuBridgeRules.MAX_REPLY_JSON_BYTES;
     static final byte[] EMPTY = new byte[0];
 
     private BridgeFrames() {
@@ -68,7 +70,7 @@ final class BridgeFrames {
 
     static JSONObject readJsonFrame(InputStream input) throws IOException {
         long length = readUnsignedFrameLength(input);
-        if (length < 1L || length > MAX_JSON_BYTES) {
+        if (length < 1L || length > MAX_REQUEST_JSON_BYTES) {
             throw new IOException("json_length");
         }
         byte[] payload = readExact(input, (int) length);
@@ -94,7 +96,7 @@ final class BridgeFrames {
 
     static void writeJsonFrame(OutputStream output, JSONObject json) throws IOException {
         byte[] payload = json.toString().getBytes(UTF_8);
-        if (payload.length < 1 || payload.length > MAX_JSON_BYTES) {
+        if (payload.length < 1 || payload.length > MAX_REPLY_JSON_BYTES) {
             throw new IOException("json_length");
         }
         writeInt(output, payload.length);

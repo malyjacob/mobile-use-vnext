@@ -101,8 +101,7 @@ func (e *Engine) appKill(_ context.Context, op *operationState, req *protocol.Ap
 	result, _ := e.dev.ForceStopPackage(work.Ctx, final.Package, final.AndroidUserID)
 	confirmed := e.recordKillReceipt(work, op, epoch, display, final, result)
 	if result.Receipt == device.DispatchNotDispatched {
-		return e.finishAppError(op, "dispatch", view,
-			protocol.NewError(409, protocol.CodeStopped, "包级强停未派发"))
+		return e.finishAppError(op, "dispatch", view, e.killNotDispatchedError(work))
 	}
 
 	sample := e.sampleKillResult(work, final)
@@ -140,8 +139,8 @@ func killPackageTasks(all []device.Task, pkg string) []device.Task {
 func (e *Engine) freezeKillTarget(work *workState, epoch int64, display device.Display,
 	target *protocol.AppTarget, view *protocol.AppView) (killPlan, *protocol.APIError) {
 	var plan killPlan
-	if e.workRevoked(work) {
-		return plan, stoppedKill()
+	if apiErr := e.killRevokedError(work); apiErr != nil {
+		return plan, apiErr
 	}
 	all, apiErr := e.readKillTasks(work.Ctx)
 	if apiErr != nil {
@@ -263,7 +262,52 @@ func stoppedKill() *protocol.APIError {
 	return protocol.NewError(409, protocol.CodeStopped, "包级强停已撤销")
 }
 
+func unavailableKill() *protocol.APIError {
+	return protocol.NewError(503, protocol.CodeDeviceUnavailable, "设备连接不可用，包级强停未派发")
+}
+
+func (e *Engine) killDisconnectRevokedLocked(work *workState) bool {
+	if !e.deviceReady || e.deviceDisconnectedLocked() {
+		return true
+	}
+	if work != nil && e.cfg.ShizukuBackend && device.TransportGenerationOf(work.Ctx) != e.deviceGeneration {
+		return true
+	}
+	var session *sessionState
+	if work != nil && work.SessionEpoch != 0 {
+		session = e.sessionByEpochLocked(work.SessionEpoch)
+	}
+	if session == nil {
+		session = e.session
+	}
+	return session != nil && session.Reason == protocol.CodeDeviceUnavailable
+}
+
+func (e *Engine) killRevokedError(work *workState) *protocol.APIError {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.workAuthorizedLocked(work, time.Now()) {
+		return nil
+	}
+	if e.killDisconnectRevokedLocked(work) {
+		return unavailableKill()
+	}
+	return stoppedKill()
+}
+
+func (e *Engine) killNotDispatchedError(work *workState) *protocol.APIError {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.workAuthorizedLocked(work, time.Now()) && !e.killDisconnectRevokedLocked(work) {
+		return stoppedKill()
+	}
+	return unavailableKill()
+}
+
 func (e *Engine) killBindingErrorLocked(work *workState, epoch int64, display device.Display, now time.Time) *protocol.APIError {
+	if e.killDisconnectRevokedLocked(work) {
+		return unavailableKill()
+	}
 	if e.session == nil {
 		return stoppedKill()
 	}
@@ -317,8 +361,8 @@ func validKillPackageIdentity(identity device.PackageIdentity, pkg string, user 
 // the frozen device, installation and process identities.
 func (e *Engine) killGuard(work *workState, epoch int64, display device.Display,
 	req *protocol.AppRequest, plan killPlan) (killPlan, *protocol.APIError) {
-	if e.workRevoked(work) {
-		return plan, stoppedKill()
+	if apiErr := e.killRevokedError(work); apiErr != nil {
+		return plan, apiErr
 	}
 	all, apiErr := e.readKillTasks(work.Ctx)
 	if apiErr != nil {
@@ -348,9 +392,16 @@ func (e *Engine) killGuard(work *workState, epoch int64, display device.Display,
 		return plan, protocol.NewError(409, protocol.CodeKillPlayback, "应用有前台服务或正在播放；需要显式允许才能中断").
 			WithDetail("retry_parameter", "allow_stop_playback")
 	}
-	root, rootErr := e.dev.RootAvailable(work.Ctx)
-	if rootErr != nil || !root {
-		return plan, protocol.NewError(409, protocol.CodeRootUnavailable, "root 不可用，拒绝强停应用")
+	canForceStop, forceStopErr := e.dev.ForceStopAvailable(work.Ctx, plan.AndroidUserID)
+	if !e.cfg.ShizukuBackend {
+		if forceStopErr != nil || !canForceStop {
+			return plan, protocol.NewError(409, protocol.CodeRootUnavailable, "root 不可用，拒绝强停应用")
+		}
+	} else if forceStopErr != nil || !canForceStop {
+		if apiErr := e.killRevokedError(work); apiErr != nil {
+			return plan, apiErr
+		}
+		return plan, protocol.NewError(503, protocol.CodeDeviceUnavailable, "无法确认强停能力，拒绝强停应用")
 	}
 
 	execution, apiErr := e.transferIdentity(work.Ctx)

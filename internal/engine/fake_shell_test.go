@@ -33,6 +33,7 @@ type fakeShellHooks struct {
 	hasStart     bool
 	startInfo    device.ShellStart
 	alive        bool
+	liveness     device.ShellLiveness
 	hasDone      bool
 	done         device.ShellDone
 
@@ -110,10 +111,20 @@ func (f *fakeDevice) InspectManagedShell(ctx context.Context, runID string) (dev
 		f.shell.mu.Unlock()
 		return device.ShellSnapshot{}, err
 	}
+	alive := f.shell.alive && f.shell.hasStart
+	liveness := f.shell.liveness
+	if liveness == "" {
+		if alive {
+			liveness = device.ShellLivenessAlive
+		} else {
+			liveness = device.ShellLivenessGone
+		}
+	}
 	snapshot := device.ShellSnapshot{
 		HasStart: f.shell.hasStart, Start: f.shell.startInfo,
 		HasDone: f.shell.hasDone, Done: f.shell.done,
-		Alive: f.shell.alive && f.shell.hasStart,
+		Alive:    alive,
+		Liveness: liveness,
 	}
 	f.shell.mu.Unlock()
 	return snapshot, nil

@@ -642,25 +642,77 @@ func validateRequest(req Request, payload io.Reader) error {
 	if req.Size < 0 {
 		return fixedError(CodeInvalidArgument, "the bridge request size is negative", nil)
 	}
-	if req.Kind == KindPushU2 {
+	switch req.Kind {
+	case KindPushU2:
 		if req.Size == 0 || req.Size > maxUpload {
 			return fixedError(CodeInvalidArgument, "the bridge upload size is out of range", nil)
 		}
 		if payload == nil {
 			return fixedError(CodeInvalidArgument, "the bridge upload payload is missing", nil)
 		}
-	} else if req.Size != 0 {
-		return fixedError(CodeInvalidArgument, "the bridge request size is only valid for an upload", nil)
+	case KindPushArtifact:
+		if req.Command != "applist_dex" && req.Command != "shell_runner" {
+			return fixedError(CodeInvalidArgument, "the bridge artifact target is not supported", nil)
+		}
+		if req.Size == 0 || req.Size > maxUpload {
+			return fixedError(CodeInvalidArgument, "the bridge upload size is out of range", nil)
+		}
+		if payload == nil {
+			return fixedError(CodeInvalidArgument, "the bridge upload payload is missing", nil)
+		}
+	case KindShellPrepare:
+		if !displayUUID.MatchString(req.Command) {
+			return fixedError(CodeInvalidArgument, "the shell run identity must be a UUID", nil)
+		}
+		if req.Size == 0 || req.Size > maxShellCommandUpload {
+			return fixedError(CodeInvalidArgument, "the bridge upload size is out of range", nil)
+		}
+		if payload == nil {
+			return fixedError(CodeInvalidArgument, "the bridge upload payload is missing", nil)
+		}
+	default:
+		if req.Size != 0 {
+			return fixedError(CodeInvalidArgument, "the bridge request size is only valid for an upload", nil)
+		}
+		if payload != nil {
+			return fixedError(CodeInvalidArgument, "the bridge request payload is only valid for an upload", nil)
+		}
+		if requiresInlineCommand(req.Kind) && !validInlineCommand(req.Command) {
+			return fixedError(CodeInvalidArgument, "the bridge request command is invalid", nil)
+		}
 	}
 	return nil
 }
 
+func requiresInlineCommand(kind string) bool {
+	switch kind {
+	case KindCheckForceStop, KindShellStart, KindShellInspect,
+		KindShellReadOutput, KindShellTerminate, KindShellRemove:
+		return true
+	}
+	return false
+}
+
+func validInlineCommand(command string) bool {
+	return command != "" && !strings.ContainsAny(command, "\x00\r\n")
+}
+
+func hasUploadPayload(kind string) bool {
+	switch kind {
+	case KindPushU2, KindPushArtifact, KindShellPrepare:
+		return true
+	}
+	return false
+}
+
 func timeoutLimit(kind string) int {
 	switch kind {
-	case KindPushU2:
+	case KindPushU2, KindPushArtifact:
 		return maxPushMS
 	case KindStartU2:
 		return maxStartMS
+	case KindPrepareDisplay:
+		return maxPrepareDisplayMS
 	default:
 		return maxCommandMS
 	}
@@ -688,10 +740,10 @@ func (c *Channel) writeInvitation(ctx context.Context, requestID uint64) error {
 	return nil
 }
 
-// writeRequest writes the length-prefixed request JSON and, for push_u2 only,
-// exactly Size raw payload bytes. The boolean turns true when the first write
-// of the frame is attempted, because a partial write may already be visible to
-// the App.
+// writeRequest writes the length-prefixed request JSON and, for upload kinds
+// (push_u2, push_artifact, shell_prepare), exactly Size raw payload bytes. The
+// boolean turns true when the first write of the frame is attempted, because a
+// partial write may already be visible to the App.
 func writeRequest(conn net.Conn, req Request, payload io.Reader, generation device.TransportGeneration, requestID uint64) (bool, error) {
 	body, err := json.Marshal(wireRequest{
 		Kind:          req.Kind,
@@ -719,7 +771,7 @@ func writeRequest(conn net.Conn, req Request, payload io.Reader, generation devi
 	if err := writeAll(conn, body); err != nil {
 		return true, fixedError(CodeUnavailable, "the bridge request could not be sent", err)
 	}
-	if req.Kind == KindPushU2 {
+	if hasUploadPayload(req.Kind) {
 		copied, copyErr := io.CopyN(conn, payload, int64(req.Size))
 		if copyErr != nil || copied != int64(req.Size) {
 			return true, fixedError(CodeUnavailable, "the bridge request payload could not be sent", copyErr)

@@ -161,7 +161,7 @@ func readRequest(conn net.Conn) (wireRequest, []byte, error) {
 		return wireRequest{}, nil, err
 	}
 	var payload []byte
-	if request.Kind == KindPushU2 {
+	if hasUploadPayload(request.Kind) {
 		payload = make([]byte, request.Size)
 		if _, err := io.ReadFull(conn, payload); err != nil {
 			return wireRequest{}, nil, err

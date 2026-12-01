@@ -27,13 +27,13 @@ import java.util.concurrent.TimeUnit;
  */
 final class ShizukuPrimitive {
 
-    static final int MAX_UPLOAD = 32 << 20;
-    // Frozen per-kind budgets: normal run and verify ≤15 s, startU2 ≤30 s,
-    // pushU2 ≤60 s. The bridge validates the same bounds first; this is the
-    // execution-side backstop that keeps a malformed frame away from Binder.
-    private static final int MAX_RUN_TIMEOUT_MS = 15000;
-    private static final int MAX_START_TIMEOUT_MS = 30000;
-    private static final int MAX_PUSH_TIMEOUT_MS = 60000;
+    static final int MAX_UPLOAD = ShizukuBridgeRules.MAX_UPLOAD;
+    // Per-kind budgets: normal run, verify, and shell ops ≤30 s, startU2 ≤30 s,
+    // pushU2/pushArtifact ≤60 s. The bridge validates the same bounds first;
+    // this is the execution-side backstop that keeps malformed frames away from Binder.
+    private static final int MAX_RUN_TIMEOUT_MS = ShizukuBridgeRules.MAX_RUN_TIMEOUT_MS;
+    private static final int MAX_START_TIMEOUT_MS = ShizukuBridgeRules.MAX_START_U2_TIMEOUT_MS;
+    private static final int MAX_PUSH_TIMEOUT_MS = ShizukuBridgeRules.MAX_PUSH_TIMEOUT_MS;
     private static final int MAX_STDOUT = 8 << 20;
     private static final int MAX_STDERR = 64 << 10;
     private static final int MAX_SCREENSHOT = 24 << 20;
@@ -111,6 +111,28 @@ final class ShizukuPrimitive {
             // Any explicit stop path disables the unexpected-exit watch; a false
             // boolean is a controlled rejection, never an accidental disconnect.
             session.noteWrapperStopped();
+        } else if ("check_force_stop".equals(kind)) {
+            checkForceStop(service, command, result);
+        } else if ("push_artifact".equals(kind)) {
+            pushArtifact(service, command, upload, timeoutMs, result);
+        } else if ("shell_prepare".equals(kind)) {
+            shellPrepare(service, command, upload, timeoutMs, result);
+        } else if ("shell_start".equals(kind)) {
+            runShellAction(service, "start", command, timeoutMs, result);
+        } else if ("shell_inspect".equals(kind)) {
+            runShellAction(service, "inspect", command, timeoutMs, result);
+        } else if ("shell_read_output".equals(kind)) {
+            runShellAction(service, "read_output", command, timeoutMs, result);
+        } else if ("shell_terminate".equals(kind)) {
+            ShizukuBridgeRules.ShellTerminateAction action =
+                    ShizukuBridgeRules.resolveShellTerminateAction(command);
+            if (action == null) {
+                result.status = "rejected";
+            } else {
+                runShellAction(service, action.op, action.arg, timeoutMs, result);
+            }
+        } else if ("shell_remove".equals(kind)) {
+            runShellAction(service, "remove", command, timeoutMs, result);
         }
         return result;
     }
@@ -142,6 +164,23 @@ final class ShizukuPrimitive {
     private static void runOnce(IShizukuUserService service, String kind, String argument,
             int timeoutMs, int stdoutCap, int stderrCap, Result result) {
         Run run = run(service, kind, argument, timeoutMs, stdoutCap, stderrCap);
+        applyRunResult(run, result);
+    }
+
+    private static void runShellAction(IShizukuUserService service, String op, String argument,
+            int timeoutMs, Result result) {
+        Run run = executeWithPipes(timeoutMs, MAX_STDOUT, MAX_STDERR, new PipeCall() {
+            @Override
+            public int call(ParcelFileDescriptor stdout, ParcelFileDescriptor stderr)
+                    throws RemoteException {
+                return service.shellAction(op, argument == null ? "" : argument,
+                        timeoutMs, stdout, stderr);
+            }
+        });
+        applyRunResult(run, result);
+    }
+
+    private static void applyRunResult(Run run, Result result) {
         if (run.error) {
             result.status = "unknown";
             return;
@@ -164,11 +203,91 @@ final class ShizukuPrimitive {
         result.stderr = run.stderr;
     }
 
-    private static void push(IShizukuUserService service, byte[] upload, int timeoutMs,
+    private static void checkForceStop(IShizukuUserService service, String command, Result result) {
+        int targetUserId = ShizukuBridgeRules.parseForceStopUserId(command);
+        if (targetUserId < 0) {
+            result.status = "rejected";
+            return;
+        }
+        int outcome;
+        try {
+            outcome = service.checkForceStopPermission(targetUserId);
+        } catch (RemoteException error) {
+            result.status = "unknown";
+            return;
+        } catch (RuntimeException error) {
+            result.status = "unknown";
+            return;
+        }
+        if (outcome == 0 || outcome == 1) {
+            result.status = "ok";
+            result.exitCode = Integer.valueOf(outcome);
+        } else if (outcome == -1) {
+            result.status = "rejected";
+        } else {
+            result.status = "unknown";
+        }
+    }
+
+    private static void push(final IShizukuUserService service, byte[] upload, int timeoutMs,
             Result result) {
+        int rc = streamUpload("shizuku-push-u2", upload, timeoutMs, new UploadCall() {
+            @Override
+            public int accept(ParcelFileDescriptor readSide, int size) throws RemoteException {
+                return service.pushU2(readSide, size) ? 0 : -1;
+            }
+        });
+        result.status = rc == 0 ? "ok" : (rc == -1 ? "rejected" : "unknown");
+    }
+
+    private static void pushArtifact(final IShizukuUserService service, final String target,
+            byte[] upload, int timeoutMs, Result result) {
+        if (target == null || upload == null) {
+            result.status = "rejected";
+            return;
+        }
+        int rc = streamUpload("shizuku-push-artifact", upload, timeoutMs, new UploadCall() {
+            @Override
+            public int accept(ParcelFileDescriptor readSide, int size) throws RemoteException {
+                return service.pushArtifact(target, readSide, size) ? 0 : -1;
+            }
+        });
+        result.status = rc == 0 ? "ok" : (rc == -1 ? "rejected" : "unknown");
+    }
+
+    private static void shellPrepare(final IShizukuUserService service, final String runId,
+            byte[] upload, int timeoutMs, Result result) {
+        if (runId == null || upload == null || upload.length == 0) {
+            result.status = "rejected";
+            return;
+        }
+        int rc = streamUpload("shizuku-shell-prepare", upload, timeoutMs, new UploadCall() {
+            @Override
+            public int accept(ParcelFileDescriptor readSide, int size) throws RemoteException {
+                return service.shellPrepare(runId, readSide, size);
+            }
+        });
+        if (rc == 0) {
+            result.status = "ok";
+            result.exitCode = Integer.valueOf(0);
+        } else if (rc == -1) {
+            result.status = "rejected";
+        } else {
+            result.status = "unknown";
+        }
+    }
+
+    private interface UploadCall {
+        int accept(ParcelFileDescriptor readSide, int size) throws RemoteException;
+    }
+
+    private static int streamUpload(String threadName, final byte[] upload, int timeoutMs,
+            UploadCall call) {
+        final byte[] payload = upload == null ? EMPTY : upload;
         ParcelFileDescriptor[] pipe = null;
         final boolean[] writerFailed = new boolean[1];
         Thread writer = null;
+        int rc = -2;
         try {
             pipe = ParcelFileDescriptor.createPipe();
             final ParcelFileDescriptor writeSide = pipe[1];
@@ -178,8 +297,8 @@ final class ShizukuPrimitive {
                     FileOutputStream output = null;
                     try {
                         output = new FileOutputStream(writeSide.getFileDescriptor());
-                        if (upload.length > 0) {
-                            output.write(upload);
+                        if (payload.length > 0) {
+                            output.write(payload);
                         }
                         output.flush();
                     } catch (IOException error) {
@@ -189,28 +308,25 @@ final class ShizukuPrimitive {
                         closeQuietly(writeSide);
                     }
                 }
-            }, "shizuku-push-u2");
+            }, threadName);
             writer.setDaemon(true);
             writer.start();
 
-            boolean accepted;
             try {
-                accepted = service.pushU2(pipe[0], upload.length);
+                rc = call.accept(pipe[0], payload.length);
             } catch (RemoteException error) {
                 closeQuietly(pipe[1]);
-                result.status = "unknown";
-                return;
+                return -2;
             } catch (RuntimeException error) {
                 closeQuietly(pipe[1]);
-                result.status = "unknown";
-                return;
+                return -2;
             }
-            result.status = accepted ? "ok" : "rejected";
-            if (!accepted) {
+            if (rc != 0) {
                 closeQuietly(pipe[1]);
             }
+            return rc;
         } catch (IOException error) {
-            result.status = "unknown";
+            return -2;
         } finally {
             if (writer != null) {
                 try {
@@ -224,8 +340,8 @@ final class ShizukuPrimitive {
                 }
             }
             closeQuietly(pipe == null ? null : pipe[0]);
-            if (writerFailed[0] && "ok".equals(result.status)) {
-                result.status = "unknown";
+            if (writerFailed[0] && rc == 0) {
+                rc = -2;
             }
         }
     }
@@ -319,14 +435,30 @@ final class ShizukuPrimitive {
         if ("start_u2".equals(kind)) {
             return timeoutMs <= MAX_START_TIMEOUT_MS;
         }
-        if ("push_u2".equals(kind)) {
+        if ("push_u2".equals(kind) || "push_artifact".equals(kind)) {
             return timeoutMs <= MAX_PUSH_TIMEOUT_MS;
         }
         return timeoutMs <= MAX_RUN_TIMEOUT_MS;
     }
 
-    private static Run run(IShizukuUserService service, String kind, String argument,
-            int timeoutMs, int stdoutCap, int stderrCap) {
+    private interface PipeCall {
+        int call(ParcelFileDescriptor stdout, ParcelFileDescriptor stderr) throws RemoteException;
+    }
+
+    private static Run run(final IShizukuUserService service, final String kind,
+            final String argument, final int timeoutMs, int stdoutCap, int stderrCap) {
+        return executeWithPipes(timeoutMs, stdoutCap, stderrCap, new PipeCall() {
+            @Override
+            public int call(ParcelFileDescriptor stdout, ParcelFileDescriptor stderr)
+                    throws RemoteException {
+                return service.run(kind, argument == null ? "" : argument,
+                        timeoutMs, stdout, stderr);
+            }
+        });
+    }
+
+    private static Run executeWithPipes(int timeoutMs, int stdoutCap, int stderrCap,
+            PipeCall pipeCall) {
         Run outcome = new Run();
         ParcelFileDescriptor[] stdoutPipe = null;
         ParcelFileDescriptor[] stderrPipe = null;
@@ -342,8 +474,7 @@ final class ShizukuPrimitive {
 
             int exit;
             try {
-                exit = service.run(kind, argument == null ? "" : argument, timeoutMs,
-                        stdoutPipe[1], stderrPipe[1]);
+                exit = pipeCall.call(stdoutPipe[1], stderrPipe[1]);
             } catch (RemoteException error) {
                 outcome.error = true;
                 exit = -2;

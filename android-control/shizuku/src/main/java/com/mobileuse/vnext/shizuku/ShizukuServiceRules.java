@@ -1,0 +1,684 @@
+package com.mobileuse.vnext.shizuku;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.regex.Pattern;
+
+/**
+ * Pure-Java validation, parsing, and whitelist rules shared by the Shizuku
+ * user service and bridge layers.
+ *
+ * <p>Has zero dependencies on {@code android.*} or {@code org.json.*} so it can
+ * be exercised directly on the host JVM.</p>
+ */
+public final class ShizukuServiceRules {
+
+    public static final String U2_DIRECTORY = "/data/local/tmp/mobile-use-vnext-shizuku";
+    public static final String U2_JAR = U2_DIRECTORY + "/u2.jar";
+    public static final long U2_JAR_BYTES = 3306229L;
+    public static final String U2_JAR_SHA256 =
+            "28361193de3d13303543c13bdc7268c22edecabfa4e68e6fbdfc35fffe1406a3";
+
+    public static final String APPLIST_DEX = U2_DIRECTORY + "/applist.dex";
+    public static final long APPLIST_DEX_BYTES = 4316L;
+    public static final String APPLIST_DEX_SHA256 =
+            "63818f32f7263d6be9136b2c5cb08c32e6eb1473c10ca1908f63f98c1f94dba8";
+    public static final String APPLIST_MAIN_CLASS = "com.mobileuse.applist.AppList";
+
+    public static final String SHELL_RUNNER = "/data/local/tmp/mobile-use-shell-runner.sh";
+    public static final String SHELL_ROOT = "/data/local/tmp/mobile-use-shell";
+
+    public static final int MAX_SHELL_COMMAND_BYTES = 65536;
+    public static final int MAX_SHELL_RUNNER_BYTES = 65536;
+    public static final int SHELL_OUTPUT_READ_LIMIT = 69632;
+    public static final int MAX_PROC_STAT_PIDS = 128;
+
+    public static final int MAX_USER_ID = 99999;
+    public static final int MAX_COORDINATE = 1000000;
+    public static final int MIN_SWIPE_MS = 50;
+    public static final int MAX_SWIPE_MS = 2000;
+    public static final int MAX_INPUT_DISPLAY_ID = 9999;
+    public static final int MAX_APP_DISPLAY_ID = 999999;
+    public static final int MAX_TASK_ID = 999999999;
+    public static final int MAX_SHELL_DEADLINE_SECONDS = 86400;
+
+    private static final Pattern KEY_PATTERN = Pattern.compile("^[A-Z0-9_]{1,64}$");
+    private static final Pattern LAUNCHER_COMPONENT_PATTERN =
+            Pattern.compile("^[A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)*/[A-Za-z0-9_.$]+$");
+    private static final Pattern SHELL_REASON_PATTERN = Pattern.compile("^[a-z0-9_-]{1,32}$");
+    private static final int PROC_STAT_STATE_OFFSET = 0;
+    private static final int PROC_STAT_PGID_OFFSET = 2;
+    private static final int PROC_STAT_START_TICKS_OFFSET = 19;
+
+    private static final Map<String, String[]> FIXED_COMMANDS;
+
+    static {
+        Map<String, String[]> commands = new HashMap<String, String[]>();
+        commands.put("getprop ro.product.model", argv("/system/bin/getprop", "ro.product.model"));
+        commands.put("getprop ro.build.version.release",
+                argv("/system/bin/getprop", "ro.build.version.release"));
+        commands.put("getprop ro.build.version.sdk",
+                argv("/system/bin/getprop", "ro.build.version.sdk"));
+        commands.put("getprop ro.serialno", argv("/system/bin/getprop", "ro.serialno"));
+        commands.put("wm size", argv("/system/bin/wm", "size"));
+        commands.put("wm density", argv("/system/bin/wm", "density"));
+        commands.put("cat /proc/sys/kernel/random/boot_id",
+                argv("/system/bin/cat", "/proc/sys/kernel/random/boot_id"));
+        commands.put("dumpsys SurfaceFlinger --display-id",
+                argv("/system/bin/dumpsys", "SurfaceFlinger", "--display-id"));
+        commands.put("dumpsys display", argv("/system/bin/dumpsys", "display"));
+        commands.put("dumpsys window displays", argv("/system/bin/dumpsys", "window", "displays"));
+        commands.put("dumpsys activity activities",
+                argv("/system/bin/dumpsys", "activity", "activities"));
+        commands.put("dumpsys activity recents",
+                argv("/system/bin/dumpsys", "activity", "recents"));
+        commands.put("dumpsys media_session", argv("/system/bin/dumpsys", "media_session"));
+        commands.put("dumpsys activity services",
+                argv("/system/bin/dumpsys", "activity", "services"));
+        commands.put("am stack list", argv("/system/bin/am", "stack", "list"));
+        commands.put("ps -A -o PID,UID,NAME",
+                argv("/system/bin/ps", "-A", "-o", "PID,UID,NAME"));
+        commands.put("sha256sum " + U2_JAR, argv("/system/bin/sha256sum", U2_JAR));
+        commands.put("sha256sum '" + U2_JAR + "'", argv("/system/bin/sha256sum", U2_JAR));
+        commands.put("sha256sum " + APPLIST_DEX, argv("/system/bin/sha256sum", APPLIST_DEX));
+        commands.put("sha256sum '" + APPLIST_DEX + "'",
+                argv("/system/bin/sha256sum", APPLIST_DEX));
+        commands.put("sha256sum " + SHELL_RUNNER, argv("/system/bin/sha256sum", SHELL_RUNNER));
+        commands.put("sha256sum '" + SHELL_RUNNER + "'",
+                argv("/system/bin/sha256sum", SHELL_RUNNER));
+        FIXED_COMMANDS = Collections.unmodifiableMap(commands);
+    }
+
+    private ShizukuServiceRules() {
+    }
+
+    /** Parsed numeric identity fields from one {@code /proc/<pid>/stat} line. */
+    public static final class ProcStat {
+        public final int pid;
+        public final char state;
+        public final int pgid;
+        public final long startTicks;
+
+        public ProcStat(int pid, char state, int pgid, long startTicks) {
+            this.pid = pid;
+            this.state = state;
+            this.pgid = pgid;
+            this.startTicks = startTicks;
+        }
+    }
+
+    /** Parsed {@code start_v1} line from a managed shell run directory. */
+    public static final class ShellStartRecord {
+        public final int pid;
+        public final int pgid;
+        public final long startTicks;
+        public final String bootId;
+
+        public ShellStartRecord(int pid, int pgid, long startTicks, String bootId) {
+            this.pid = pid;
+            this.pgid = pgid;
+            this.startTicks = startTicks;
+            this.bootId = bootId;
+        }
+    }
+
+    /** Parsed arguments for {@code shellAction("start", ...)}. */
+    public static final class ShellStartArgs {
+        public final String runId;
+        public final int deadlineSeconds;
+
+        public ShellStartArgs(String runId, int deadlineSeconds) {
+            this.runId = runId;
+            this.deadlineSeconds = deadlineSeconds;
+        }
+    }
+
+    /** Parsed arguments for {@code shellAction("check", ...)}. */
+    public static final class ShellCheckArgs {
+        public final String runId;
+        public final int pid;
+        public final int pgid;
+        public final long startTicks;
+        public final String bootId;
+
+        public ShellCheckArgs(String runId, int pid, int pgid, long startTicks, String bootId) {
+            this.runId = runId;
+            this.pid = pid;
+            this.pgid = pgid;
+            this.startTicks = startTicks;
+            this.bootId = bootId;
+        }
+    }
+
+    /** Parsed arguments for {@code shellAction("signal", ...)}. */
+    public static final class ShellSignalArgs {
+        public final String runId;
+        public final String signal;
+        public final int pgid;
+        public final String reason;
+
+        public ShellSignalArgs(String runId, String signal, int pgid, String reason) {
+            this.runId = runId;
+            this.signal = signal;
+            this.pgid = pgid;
+            this.reason = reason;
+        }
+    }
+
+    /** Strict lowercase 8-4-4-4-12 UUID matching {@code shellRunDir} and {@code boot_id}. */
+    public static boolean isLowerUuid(String value) {
+        return isUuidWithCase(value, false);
+    }
+
+    /** Case-insensitive 8-4-4-4-12 UUID matching display preparation identities. */
+    public static boolean isUuid(String value) {
+        return isUuidWithCase(value, true);
+    }
+
+    private static boolean isUuidWithCase(String value, boolean allowUpper) {
+        if (value == null || value.length() != 36) {
+            return false;
+        }
+        for (int i = 0; i < 36; i++) {
+            char c = value.charAt(i);
+            if (i == 8 || i == 13 || i == 18 || i == 23) {
+                if (c != '-') {
+                    return false;
+                }
+            } else {
+                boolean lowerHex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+                boolean upperHex = allowUpper && (c >= 'A' && c <= 'F');
+                if (!lowerHex && !upperHex) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    public static boolean isValidPackageName(String pkg) {
+        if (pkg == null || pkg.isEmpty() || pkg.length() > 256) {
+            return false;
+        }
+        if (pkg.charAt(0) == '.' || pkg.charAt(pkg.length() - 1) == '.') {
+            return false;
+        }
+        for (int i = 0; i < pkg.length(); i++) {
+            char c = pkg.charAt(i);
+            boolean ok = (c >= 'a' && c <= 'z')
+                    || (c >= 'A' && c <= 'Z')
+                    || (c >= '0' && c <= '9')
+                    || c == '.' || c == '_';
+            if (!ok) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    public static boolean isValidLauncherComponent(String component) {
+        return component != null
+                && !component.isEmpty()
+                && component.length() <= 512
+                && LAUNCHER_COMPONENT_PATTERN.matcher(component).matches();
+    }
+
+    public static boolean isValidShellReason(String reason) {
+        return reason != null && SHELL_REASON_PATTERN.matcher(reason).matches();
+    }
+
+    public static boolean isValidArtifactTarget(String target) {
+        return "applist_dex".equals(target) || "shell_runner".equals(target);
+    }
+
+    public static boolean isValidArtifactSize(String target, int size) {
+        if ("applist_dex".equals(target)) {
+            return size == (int) APPLIST_DEX_BYTES;
+        }
+        if ("shell_runner".equals(target)) {
+            return size >= 1 && size <= MAX_SHELL_RUNNER_BYTES;
+        }
+        return false;
+    }
+
+    public static boolean isValidShellCommandSize(int size) {
+        return size >= 1 && size <= MAX_SHELL_COMMAND_BYTES;
+    }
+
+    public static boolean isAppListCommand(String command) {
+        if (command == null) {
+            return false;
+        }
+        if ("applist".equals(command)) {
+            return true;
+        }
+        String baseUnquoted = "CLASSPATH=" + APPLIST_DEX
+                + " /system/bin/app_process /system/bin " + APPLIST_MAIN_CLASS;
+        String baseQuoted = "CLASSPATH='" + APPLIST_DEX
+                + "' /system/bin/app_process /system/bin " + APPLIST_MAIN_CLASS;
+        return command.equals(baseUnquoted)
+                || command.equals(baseUnquoted + " 2>/dev/null")
+                || command.equals(baseQuoted)
+                || command.equals(baseQuoted + " 2>/dev/null");
+    }
+
+    public static int[] parseProcStatPids(String command) {
+        if (command == null || !command.startsWith("proc_stat ")) {
+            return null;
+        }
+        String[] parts = command.split(" ", -1);
+        if (parts.length < 2 || parts.length - 1 > MAX_PROC_STAT_PIDS) {
+            return null;
+        }
+        int[] pids = new int[parts.length - 1];
+        for (int i = 1; i < parts.length; i++) {
+            int pid = parsePositiveInt(parts[i], Integer.MAX_VALUE);
+            if (pid < 1) {
+                return null;
+            }
+            pids[i - 1] = pid;
+        }
+        return pids;
+    }
+
+    /**
+     * Validates and resolves one whitelisted command string into an explicit
+     * executable argv, or returns {@code null} when rejected (or handled by
+     * {@link #isAppListCommand} / {@link #parseProcStatPids}).
+     */
+    public static String[] parseCommand(String command) {
+        if (command == null || command.isEmpty() || command.indexOf('\0') >= 0
+                || command.indexOf('\n') >= 0 || command.indexOf('\r') >= 0) {
+            return null;
+        }
+        String[] fixed = FIXED_COMMANDS.get(command);
+        if (fixed != null) {
+            return fixed.clone();
+        }
+        String[] parts = command.split(" ", -1);
+        String[] inputArgv = parseInput(parts);
+        if (inputArgv != null) {
+            return inputArgv;
+        }
+        return parseAppLifecycleCommand(parts);
+    }
+
+    private static String[] parseInput(String[] parts) {
+        if (parts.length < 5 || !"input".equals(parts[0]) || !"-d".equals(parts[1])) {
+            return null;
+        }
+        int displayId = parseNonNegativeInt(parts[2], MAX_INPUT_DISPLAY_ID);
+        if (displayId < 0) {
+            return null;
+        }
+        if ("tap".equals(parts[3]) && parts.length == 6) {
+            if (!validCoordinate(parts[4]) || !validCoordinate(parts[5])) {
+                return null;
+            }
+            return argv("/system/bin/input", "-d", parts[2], "tap", parts[4], parts[5]);
+        }
+        if ("swipe".equals(parts[3]) && parts.length == 9) {
+            if (!validCoordinate(parts[4]) || !validCoordinate(parts[5])
+                    || !validCoordinate(parts[6]) || !validCoordinate(parts[7])) {
+                return null;
+            }
+            int duration = parseNonNegativeInt(parts[8], MAX_SWIPE_MS);
+            if (duration < MIN_SWIPE_MS) {
+                return null;
+            }
+            return argv("/system/bin/input", "-d", parts[2], "swipe",
+                    parts[4], parts[5], parts[6], parts[7], parts[8]);
+        }
+        if ("keyevent".equals(parts[3]) && parts.length == 5
+                && KEY_PATTERN.matcher(parts[4]).matches()) {
+            return argv("/system/bin/input", "-d", parts[2], "keyevent", parts[4]);
+        }
+        return null;
+    }
+
+    private static String[] parseAppLifecycleCommand(String[] parts) {
+        // cmd package resolve-activity --brief --user 0 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p <pkg>
+        if (parts.length == 12
+                && "cmd".equals(parts[0]) && "package".equals(parts[1])
+                && "resolve-activity".equals(parts[2]) && "--brief".equals(parts[3])
+                && "--user".equals(parts[4]) && "0".equals(parts[5])
+                && "-a".equals(parts[6]) && "android.intent.action.MAIN".equals(parts[7])
+                && "-c".equals(parts[8]) && "android.intent.category.LAUNCHER".equals(parts[9])
+                && "-p".equals(parts[10])) {
+            String pkg = unwrapSingleQuotedPackage(parts[11]);
+            if (pkg == null) {
+                return null;
+            }
+            return argv("/system/bin/cmd", "package", "resolve-activity", "--brief",
+                    "--user", "0", "-a", "android.intent.action.MAIN",
+                    "-c", "android.intent.category.LAUNCHER", "-p", pkg);
+        }
+        // am start -W --display <displayID> -n <component> -f 0x18000000
+        if (parts.length == 9
+                && "am".equals(parts[0]) && "start".equals(parts[1])
+                && "-W".equals(parts[2]) && "--display".equals(parts[3])
+                && "-n".equals(parts[5]) && "-f".equals(parts[7])
+                && "0x18000000".equals(parts[8])) {
+            if (parseNonNegativeInt(parts[4], MAX_APP_DISPLAY_ID) < 0
+                    || !isValidLauncherComponent(parts[6])) {
+                return null;
+            }
+            return argv("/system/bin/am", "start", "-W", "--display", parts[4],
+                    "-n", parts[6], "-f", "0x18000000");
+        }
+        // am task focus <taskID>
+        if (parts.length == 4 && "am".equals(parts[0])
+                && "task".equals(parts[1]) && "focus".equals(parts[2])) {
+            if (parsePositiveInt(parts[3], MAX_TASK_ID) < 1) {
+                return null;
+            }
+            return argv("/system/bin/am", "task", "focus", parts[3]);
+        }
+        // am stack remove <taskID>
+        if (parts.length == 4 && "am".equals(parts[0])
+                && "stack".equals(parts[1]) && "remove".equals(parts[2])) {
+            if (parsePositiveInt(parts[3], MAX_TASK_ID) < 1) {
+                return null;
+            }
+            return argv("/system/bin/am", "stack", "remove", parts[3]);
+        }
+        // am display move-stack <rootID> <targetDisplayID>
+        if (parts.length == 5 && "am".equals(parts[0])
+                && "display".equals(parts[1]) && "move-stack".equals(parts[2])) {
+            if (parsePositiveInt(parts[3], MAX_TASK_ID) < 1
+                    || parseNonNegativeInt(parts[4], MAX_APP_DISPLAY_ID) < 0) {
+                return null;
+            }
+            return argv("/system/bin/am", "display", "move-stack", parts[3], parts[4]);
+        }
+        // dumpsys package <pkg>
+        if (parts.length == 3 && "dumpsys".equals(parts[0]) && "package".equals(parts[1])) {
+            String pkg = unwrapSingleQuotedPackage(parts[2]);
+            if (pkg == null) {
+                return null;
+            }
+            return argv("/system/bin/dumpsys", "package", pkg);
+        }
+        // cmd package list packages -U --user <userID> <pkg>
+        if (parts.length == 8 && "cmd".equals(parts[0]) && "package".equals(parts[1])
+                && "list".equals(parts[2]) && "packages".equals(parts[3])
+                && "-U".equals(parts[4]) && "--user".equals(parts[5])) {
+            if (parseUserId(parts[6]) < 0) {
+                return null;
+            }
+            String pkg = unwrapSingleQuotedPackage(parts[7]);
+            if (pkg == null) {
+                return null;
+            }
+            return argv("/system/bin/cmd", "package", "list", "packages", "-U",
+                    "--user", parts[6], pkg);
+        }
+        // pm list packages -U --user <userID> <pkg>
+        if (parts.length == 7 && "pm".equals(parts[0]) && "list".equals(parts[1])
+                && "packages".equals(parts[2]) && "-U".equals(parts[3])
+                && "--user".equals(parts[4])) {
+            if (parseUserId(parts[5]) < 0) {
+                return null;
+            }
+            String pkg = unwrapSingleQuotedPackage(parts[6]);
+            if (pkg == null) {
+                return null;
+            }
+            return argv("/system/bin/pm", "list", "packages", "-U", "--user", parts[5], pkg);
+        }
+        // am force-stop --user <userID> <pkg>
+        if (parts.length == 5 && "am".equals(parts[0])
+                && "force-stop".equals(parts[1]) && "--user".equals(parts[2])) {
+            if (parseUserId(parts[3]) < 0) {
+                return null;
+            }
+            String pkg = unwrapSingleQuotedPackage(parts[4]);
+            if (pkg == null) {
+                return null;
+            }
+            return argv("/system/bin/am", "force-stop", "--user", parts[3], pkg);
+        }
+        return null;
+    }
+
+    /**
+     * Parses {@code /proc/<pid>/stat} safely by slicing after the last {@code ')'}
+     * so spaces and parentheses in {@code comm} never shift field indices.
+     */
+    public static ProcStat parseProcStat(String statLine) {
+        if (statLine == null) {
+            return null;
+        }
+        String trimmed = trimCrLf(statLine);
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        int open = trimmed.indexOf('(');
+        int close = trimmed.lastIndexOf(')');
+        if (open <= 0 || close <= open) {
+            return null;
+        }
+        String pidText = trimmed.substring(0, open).trim();
+        int pid = parsePositiveInt(pidText, Integer.MAX_VALUE);
+        if (pid < 1) {
+            return null;
+        }
+        List<String> fields = splitWhitespace(trimmed.substring(close + 1));
+        if (fields.size() <= PROC_STAT_START_TICKS_OFFSET) {
+            return null;
+        }
+        String stateToken = fields.get(PROC_STAT_STATE_OFFSET);
+        if (stateToken.length() != 1) {
+            return null;
+        }
+        char state = stateToken.charAt(0);
+        int pgid = parseNonNegativeInt(fields.get(PROC_STAT_PGID_OFFSET), Integer.MAX_VALUE);
+        if (pgid < 0) {
+            return null;
+        }
+        long startTicks = parsePositiveLong(fields.get(PROC_STAT_START_TICKS_OFFSET));
+        if (startTicks <= 0L) {
+            return null;
+        }
+        return new ProcStat(pid, state, pgid, startTicks);
+    }
+
+    /** Parses one {@code start_v1<TAB>pid<TAB>pgid<TAB>start_ticks<TAB>boot_id} line. */
+    public static ShellStartRecord parseShellStartLine(String line) {
+        if (line == null) {
+            return null;
+        }
+        String trimmed = trimCrLf(line);
+        String[] parts = trimmed.split("\t", -1);
+        if (parts.length != 5 || !"start_v1".equals(parts[0])) {
+            return null;
+        }
+        int pid = parsePositiveInt(parts[1], Integer.MAX_VALUE);
+        int pgid = parsePositiveInt(parts[2], Integer.MAX_VALUE);
+        if (pid < 1 || pgid < 1) {
+            return null;
+        }
+        long ticks = 0L;
+        if (!parts[3].isEmpty()) {
+            ticks = parsePositiveLong(parts[3]);
+            if (ticks <= 0L) {
+                return null;
+            }
+        }
+        String bootId = parts[4].trim();
+        if (bootId.isEmpty() || bootId.length() > 64) {
+            return null;
+        }
+        return new ShellStartRecord(pid, pgid, ticks, bootId);
+    }
+
+    public static ShellStartArgs parseShellStartArg(String arg) {
+        if (arg == null) {
+            return null;
+        }
+        String[] parts = arg.split(" ", -1);
+        if (parts.length != 2 || !isLowerUuid(parts[0])) {
+            return null;
+        }
+        int deadlineSeconds = parsePositiveInt(parts[1], MAX_SHELL_DEADLINE_SECONDS);
+        if (deadlineSeconds < 1) {
+            return null;
+        }
+        return new ShellStartArgs(parts[0], deadlineSeconds);
+    }
+
+    public static ShellCheckArgs parseShellCheckArg(String arg) {
+        if (arg == null) {
+            return null;
+        }
+        String[] parts = arg.split(" ", -1);
+        if (parts.length != 5 || !isLowerUuid(parts[0])) {
+            return null;
+        }
+        int pid = parsePositiveInt(parts[1], Integer.MAX_VALUE);
+        int pgid = parsePositiveInt(parts[2], Integer.MAX_VALUE);
+        if (pid < 1 || pgid < 1) {
+            return null;
+        }
+        long startTicks = parseNonNegativeLong(parts[3]);
+        if (startTicks < 0L) {
+            return null;
+        }
+        String bootId = parts[4];
+        if (!isLowerUuid(bootId)) {
+            return null;
+        }
+        return new ShellCheckArgs(parts[0], pid, pgid, startTicks, bootId);
+    }
+
+    public static ShellSignalArgs parseShellSignalArg(String arg) {
+        if (arg == null) {
+            return null;
+        }
+        String[] parts = arg.split(" ", -1);
+        if (parts.length < 3 || parts.length > 4 || !isLowerUuid(parts[0])) {
+            return null;
+        }
+        String signal = parts[1];
+        if (!"TERM".equals(signal) && !"KILL".equals(signal)) {
+            return null;
+        }
+        int pgid = parsePositiveInt(parts[2], Integer.MAX_VALUE);
+        if (pgid < 1) {
+            return null;
+        }
+        String reason = null;
+        if (parts.length == 4) {
+            if (!isValidShellReason(parts[3])) {
+                return null;
+            }
+            reason = parts[3];
+        }
+        return new ShellSignalArgs(parts[0], signal, pgid, reason);
+    }
+
+    public static int parseUserId(String value) {
+        return parseNonNegativeInt(value, MAX_USER_ID);
+    }
+
+    public static int parsePositiveInt(String value, int maxVal) {
+        int parsed = parseNonNegativeInt(value, maxVal);
+        return parsed > 0 ? parsed : -1;
+    }
+
+    public static int parseNonNegativeInt(String value, int maxVal) {
+        if (value == null || value.isEmpty() || value.length() > 10) {
+            return -1;
+        }
+        long acc = 0L;
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c < '0' || c > '9') {
+                return -1;
+            }
+            acc = acc * 10L + (c - '0');
+            if (acc > maxVal) {
+                return -1;
+            }
+        }
+        return (int) acc;
+    }
+
+    public static long parsePositiveLong(String value) {
+        long parsed = parseNonNegativeLong(value);
+        return parsed > 0L ? parsed : -1L;
+    }
+
+    public static long parseNonNegativeLong(String value) {
+        if (value == null || value.isEmpty() || value.length() > 19) {
+            return -1L;
+        }
+        long acc = 0L;
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c < '0' || c > '9') {
+                return -1L;
+            }
+            long digit = c - '0';
+            if (acc > (Long.MAX_VALUE - digit) / 10L) {
+                return -1L;
+            }
+            acc = acc * 10L + digit;
+        }
+        return acc;
+    }
+
+    private static String unwrapSingleQuotedPackage(String token) {
+        if (token == null || token.isEmpty()) {
+            return null;
+        }
+        String raw = token;
+        if (raw.length() >= 2 && raw.charAt(0) == '\'' && raw.charAt(raw.length() - 1) == '\'') {
+            raw = raw.substring(1, raw.length() - 1);
+        }
+        return isValidPackageName(raw) ? raw : null;
+    }
+
+    private static boolean validCoordinate(String value) {
+        return parseNonNegativeInt(value, MAX_COORDINATE) >= 0;
+    }
+
+    private static List<String> splitWhitespace(String text) {
+        List<String> out = new ArrayList<String>(24);
+        int i = 0;
+        int n = text.length();
+        while (i < n) {
+            while (i < n && text.charAt(i) <= ' ') {
+                i++;
+            }
+            if (i >= n) {
+                break;
+            }
+            int start = i;
+            while (i < n && text.charAt(i) > ' ') {
+                i++;
+            }
+            out.add(text.substring(start, i));
+        }
+        return out;
+    }
+
+    private static String trimCrLf(String value) {
+        int end = value.length();
+        while (end > 0) {
+            char c = value.charAt(end - 1);
+            if (c != '\n' && c != '\r') {
+                break;
+            }
+            end--;
+        }
+        return end == value.length() ? value : value.substring(0, end);
+    }
+
+    private static String[] argv(String... values) {
+        return values;
+    }
+}
