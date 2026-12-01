@@ -1,12 +1,13 @@
 # 提案：接入 Shizuku 虚拟屏与实时预览
 
-状态：提案，未实现。
+状态：已实现，Shizuku 主屏与虚拟屏会话、实时预览、定向输入、用户 STOP 与丢屏撤权已验证；实机未覆盖项见 §11.2。
+实现提交：`b2f47499221b20debea9e0a3b5f3dbd89c8ea851`。
 基线提交：`509e7e741d9543478a223898a3246e85db884918`（分支 `master`，2026-12-01）。前置 04 实现提交 `6be3970`，桥接关闭修复 `a138322`。
 适用范围：已通过 04 验收的 Shizuku 后端、Android 16 ARM64 目标机、虚拟屏会话及控制 App 实时预览。
 影响范围：控制 App 显示助手和 Surface 生命周期、`internal/android` 显示探测、`internal/engine` 创建回执与定向收尾、私有控制同步与 04 桥接的显示事实、相关验证与正式文档。
 契约（`/api/*` 字段与 `contract_version`）：沿用现有公开结构和状态值，契约 37 与发行号不变。私有控制同步与 04 桥接按 §6.1、§6.5 扩展，不新增或修改 `/api/*` 字段。Shizuku 路径允许 IME 策略降级，创建后证据不足时按现有 `uncertain` 表达。已激活的虚拟屏经证据确认丢失时撤销该会话。
 
-本文定位以基线为准。实施依赖[04 Shizuku 设备后端](../implemented/shizuku-self-deploy/04-shizuku-device-backend.md)。开工前已按 04 已验收的连接身份、IPC 和固定 uiautomator 入口复核当前代码，并按 2026-12-01 开工讨论修订。阶段安排见[专题路线图](README.md)。
+本文定位以基线为准。实施依赖[04 Shizuku 设备后端](04-shizuku-device-backend.md)。开工前已按 04 已验收的连接身份、IPC 和固定 uiautomator 入口复核当前代码，并按 2026-12-01 开工讨论修订。阶段安排见[专题路线图](../../shizuku-self-deploy/README.md)。
 
 ## 0. 摘要
 
@@ -20,15 +21,15 @@
 
 ### 1.2 证据链
 
-- Go 先排入尚不可投递的 `create_display`，保存账本，再启动助手，最后重验工作授权并开放命令投递。得到 App 成功回执后，服务仍探测显示并在 `activateSession` 中重验归属。 [start.go:114](../../../internal/engine/start.go#L114) · [start.go:139](../../../internal/engine/start.go#L139) · [start.go:155](../../../internal/engine/start.go#L155) · [start.go:264](../../../internal/engine/start.go#L264)
-- 当前 helper 用 `su -c` 启动，入口要求 UID 0，App 的事件 Binder 也只收 UID 0。系统显示创建使用现有可信显示标志、固定名称 `MobileUseAgent` 和 App 包名。AOSP 会校验非 root 发起者的调用包名与 UID 归属。 [helper.go:34](../../../internal/android/helper.go#L34) · [helper.go:57](../../../internal/android/helper.go#L57) · [RootDisplayMain.java:107](../../../android-control/app/src/main/java/com/mobileuse/vnext/RootDisplayMain.java#L107) · [RootDisplayMain.java:296](../../../android-control/app/src/main/java/com/mobileuse/vnext/RootDisplayMain.java#L296) · [RootDisplayConnection.java:33](../../../android-control/app/src/main/java/com/mobileuse/vnext/RootDisplayConnection.java#L33) · [AOSP 显示服务](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-16.0.0_r3/services/core/java/com/android/server/display/DisplayManagerService.java)
-- 创建和复核当前都要求读到 `IME_HIDE`，App 侧成功回调同样检查这个值。AOSP 把设置 IME 策略作为窗口管理权限检查。 [RootDisplayMain.java:308](../../../android-control/app/src/main/java/com/mobileuse/vnext/RootDisplayMain.java#L308) · [RootDisplayConnection.java:274](../../../android-control/app/src/main/java/com/mobileuse/vnext/RootDisplayConnection.java#L274) · [AOSP 窗口管理服务](https://android.googlesource.com/platform/frameworks/base/+/android-16.0.0_r2/services/core/java/com/android/server/wm/WindowManagerService.java)
-- 现有 App 以创建命令 ID 作为显示代次。退休会使预览失效，已就绪的 GPU 消费端保留到对应清理结算，App 可用原 callback token 补偿释放。对照源码核实：`VirtualDisplayHost.java:107` 的 `long epoch = existing.verifyEpoch++;` 为后缀自增，导致同命令 `VERIFY` 在 `:116` 与 `:251` 的 `verifyEpoch != epoch` 恒为真并始终回 `display_create_cancelled`（已确认的基线缺陷，开工时按仓库流程先红复现修复）；同时 `RootDisplayConnection.java:497` 的 `Capability.release()` 当前是在 App UID 下直接调用 `IDisplayManager.releaseVirtualDisplay(token)`，其在 Android 16 上对 UID `2000` 所建屏幕是否被系统放行尚需实测。 [VirtualDisplayHost.java:107](../../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayHost.java#L107) · [VirtualDisplayHost.java:251](../../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayHost.java#L251) · [VirtualDisplayHost.java:487](../../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayHost.java#L487) · [RootDisplayConnection.java:497](../../../android-control/app/src/main/java/com/mobileuse/vnext/RootDisplayConnection.java#L497)
-- 现有 `ProbeDisplay(ctx, displayID)` 在引擎内共有 **9 个直接调用点、6 个文件**（`capture.go` 3 处、`wait_for.go` 2 处，`act.go`、`snap.go`、`openapp.go`、`cleanup.go` 各 1 处；`start.go` 只经 `capture.go:28` 的 `waitDisplayExists` 间接调用），均未传 `generation`，将逻辑 ID 与全局唯一的 `MobileUseAgent` 标签结合，多个同名候选会返回不可确认。`start.go:313-321` 对所有 `CreateResult=false`（包括 `display_create_timeout`、`display_helper_died`、`display_create_unconfirmed`）一律映射为 `not_executed` 且不附带 `Cleanup`；Go 现有 `AppCommandResult` 只有 `command_id/ok/error_code`，无法判断 App 是否跨过 CREATE 派发边界；`control.go:76-93` 的 `SyncApp` 收到 `display=null` 时只更新 `e.app.Display`，不会主动撤销已激活会话。 [capture.go:22](../../../internal/engine/capture.go#L22) · [capture.go:151](../../../internal/engine/capture.go#L151) · [capture.go:1258](../../../internal/engine/capture.go#L1258) · [wait_for.go:270](../../../internal/engine/wait_for.go#L270) · [wait_for.go:411](../../../internal/engine/wait_for.go#L411) · [act.go:543](../../../internal/engine/act.go#L543) · [snap.go:144](../../../internal/engine/snap.go#L144) · [openapp.go:118](../../../internal/engine/openapp.go#L118) · [cleanup.go:366](../../../internal/engine/cleanup.go#L366) · [device.go:715](../../../internal/android/device.go#L715) · [device.go:794](../../../internal/android/device.go#L794) · [start.go:306](../../../internal/engine/start.go#L306) · [responses.go:1233](../../../internal/protocol/responses.go#L1233) · [control.go:76](../../../internal/engine/control.go#L76)
-- 04 的 Shizuku 控制长连**没有 App→Go 消息通道**（`Channel.monitor` 把对端任何字节视为关闭），App→Go 的既有本机认证事实通道是 HTTP 控制同步。`AppSyncRequest` 目前没有显示丢失字段；因此丢屏上报必须扩展控制同步，而不是复用桥接。 [listener.go:501](../../../internal/android/shizuku/listener.go#L501) · [responses.go:1256](../../../internal/protocol/responses.go#L1256) · [control.go:16](../../../internal/engine/control.go#L16)
-- Shizuku 后端当前以 `Config.ShizukuPrimaryOnly` 同时承担“仅主屏”和传输代次校验，`engine.go:775/813` 在虚拟模式下直接返回 `mode_not_selected`；要接通虚拟屏必须拆分能力标记并保留传输代次校验。 [engine.go:103](../../../internal/engine/engine.go#L103) · [engine.go:775](../../../internal/engine/engine.go#L775) · [engine.go:813](../../../internal/engine/engine.go#L813) · [operations.go:464](../../../internal/engine/operations.go#L464) · [main.go:85](../../../cmd/device-service/main.go#L85)
-- Shizuku 执行服务的固定命令白名单已有显示 dump 与定向截图，缺显示创建、释放和正逻辑 ID 输入的支撑；输入目前只接受 `input -d 0`，无法向虚拟显示定向输入。 [ShizukuUserService.java:301](../../../android-control/shizuku/src/main/java/com/mobileuse/vnext/shizuku/ShizukuUserService.java#L301) · [ShizukuUserService.java:342](../../../android-control/shizuku/src/main/java/com/mobileuse/vnext/shizuku/ShizukuUserService.java#L342)
-- 2026-12-01 开工讨论前，主 agent 已在唯一在线 PKR110 上用 UID 2000 的独立 `app_process` 能力预探（不使用 root、不安装新包；预探确实创建过显示、设置过 IME 并启动过受控任务，故不称“只读”）。原始输出不入库；实施期先写 [05 验证记录](../../verification/shizuku-self-deploy/05-shizuku-virtual-display-and-preview.md) 草稿，归档时入库正式记录（该文件在实现提交/归档阶段创建）：
+- Go 先排入尚不可投递的 `create_display`，保存账本，再启动助手，最后重验工作授权并开放命令投递。得到 App 成功回执后，服务仍探测显示并在 `activateSession` 中重验归属。 [start.go:114](../../../../internal/engine/start.go#L114) · [start.go:139](../../../../internal/engine/start.go#L139) · [start.go:155](../../../../internal/engine/start.go#L155) · [start.go:264](../../../../internal/engine/start.go#L264)
+- 当前 helper 用 `su -c` 启动，入口要求 UID 0，App 的事件 Binder 也只收 UID 0。系统显示创建使用现有可信显示标志、固定名称 `MobileUseAgent` 和 App 包名。AOSP 会校验非 root 发起者的调用包名与 UID 归属。 [helper.go:34](../../../../internal/android/helper.go#L34) · [helper.go:57](../../../../internal/android/helper.go#L57) · [RootDisplayMain.java:107](../../../../android-control/app/src/main/java/com/mobileuse/vnext/RootDisplayMain.java#L107) · [RootDisplayMain.java:296](../../../../android-control/app/src/main/java/com/mobileuse/vnext/RootDisplayMain.java#L296) · [RootDisplayConnection.java:33](../../../../android-control/app/src/main/java/com/mobileuse/vnext/RootDisplayConnection.java#L33) · [AOSP 显示服务](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-16.0.0_r3/services/core/java/com/android/server/display/DisplayManagerService.java)
+- 创建和复核当前都要求读到 `IME_HIDE`，App 侧成功回调同样检查这个值。AOSP 把设置 IME 策略作为窗口管理权限检查。 [RootDisplayMain.java:308](../../../../android-control/app/src/main/java/com/mobileuse/vnext/RootDisplayMain.java#L308) · [RootDisplayConnection.java:274](../../../../android-control/app/src/main/java/com/mobileuse/vnext/RootDisplayConnection.java#L274) · [AOSP 窗口管理服务](https://android.googlesource.com/platform/frameworks/base/+/android-16.0.0_r2/services/core/java/com/android/server/wm/WindowManagerService.java)
+- 现有 App 以创建命令 ID 作为显示代次。退休会使预览失效，已就绪的 GPU 消费端保留到对应清理结算，App 可用原 callback token 补偿释放。对照源码核实：`VirtualDisplayHost.java:107` 的 `long epoch = existing.verifyEpoch++;` 为后缀自增，导致同命令 `VERIFY` 在 `:116` 与 `:251` 的 `verifyEpoch != epoch` 恒为真并始终回 `display_create_cancelled`（已确认的基线缺陷，开工时按仓库流程先红复现修复）；同时 `RootDisplayConnection.java:497` 的 `Capability.release()` 当前是在 App UID 下直接调用 `IDisplayManager.releaseVirtualDisplay(token)`，其在 Android 16 上对 UID `2000` 所建屏幕是否被系统放行尚需实测。 [VirtualDisplayHost.java:107](../../../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayHost.java#L107) · [VirtualDisplayHost.java:251](../../../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayHost.java#L251) · [VirtualDisplayHost.java:487](../../../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayHost.java#L487) · [RootDisplayConnection.java:497](../../../../android-control/app/src/main/java/com/mobileuse/vnext/RootDisplayConnection.java#L497)
+- 现有 `ProbeDisplay(ctx, displayID)` 在引擎内共有 **9 个直接调用点、6 个文件**（`capture.go` 3 处、`wait_for.go` 2 处，`act.go`、`snap.go`、`openapp.go`、`cleanup.go` 各 1 处；`start.go` 只经 `capture.go:28` 的 `waitDisplayExists` 间接调用），均未传 `generation`，将逻辑 ID 与全局唯一的 `MobileUseAgent` 标签结合，多个同名候选会返回不可确认。`start.go:313-321` 对所有 `CreateResult=false`（包括 `display_create_timeout`、`display_helper_died`、`display_create_unconfirmed`）一律映射为 `not_executed` 且不附带 `Cleanup`；Go 现有 `AppCommandResult` 只有 `command_id/ok/error_code`，无法判断 App 是否跨过 CREATE 派发边界；`control.go:76-93` 的 `SyncApp` 收到 `display=null` 时只更新 `e.app.Display`，不会主动撤销已激活会话。 [capture.go:22](../../../../internal/engine/capture.go#L22) · [capture.go:151](../../../../internal/engine/capture.go#L151) · [capture.go:1258](../../../../internal/engine/capture.go#L1258) · [wait_for.go:270](../../../../internal/engine/wait_for.go#L270) · [wait_for.go:411](../../../../internal/engine/wait_for.go#L411) · [act.go:543](../../../../internal/engine/act.go#L543) · [snap.go:144](../../../../internal/engine/snap.go#L144) · [openapp.go:118](../../../../internal/engine/openapp.go#L118) · [cleanup.go:366](../../../../internal/engine/cleanup.go#L366) · [device.go:715](../../../../internal/android/device.go#L715) · [device.go:794](../../../../internal/android/device.go#L794) · [start.go:306](../../../../internal/engine/start.go#L306) · [responses.go:1233](../../../../internal/protocol/responses.go#L1233) · [control.go:76](../../../../internal/engine/control.go#L76)
+- 04 的 Shizuku 控制长连**没有 App→Go 消息通道**（`Channel.monitor` 把对端任何字节视为关闭），App→Go 的既有本机认证事实通道是 HTTP 控制同步。`AppSyncRequest` 目前没有显示丢失字段；因此丢屏上报必须扩展控制同步，而不是复用桥接。 [listener.go:501](../../../../internal/android/shizuku/listener.go#L501) · [responses.go:1256](../../../../internal/protocol/responses.go#L1256) · [control.go:16](../../../../internal/engine/control.go#L16)
+- Shizuku 后端当前以 `Config.ShizukuPrimaryOnly` 同时承担“仅主屏”和传输代次校验，`engine.go:775/813` 在虚拟模式下直接返回 `mode_not_selected`；要接通虚拟屏必须拆分能力标记并保留传输代次校验。 [engine.go:103](../../../../internal/engine/engine.go#L103) · [engine.go:775](../../../../internal/engine/engine.go#L775) · [engine.go:813](../../../../internal/engine/engine.go#L813) · [operations.go:464](../../../../internal/engine/operations.go#L464) · [main.go:85](../../../../cmd/device-service/main.go#L85)
+- Shizuku 执行服务的固定命令白名单已有显示 dump 与定向截图，缺显示创建、释放和正逻辑 ID 输入的支撑；输入目前只接受 `input -d 0`，无法向虚拟显示定向输入。 [ShizukuUserService.java:301](../../../../android-control/shizuku/src/main/java/com/mobileuse/vnext/shizuku/ShizukuUserService.java#L301) · [ShizukuUserService.java:342](../../../../android-control/shizuku/src/main/java/com/mobileuse/vnext/shizuku/ShizukuUserService.java#L342)
+- 2026-12-01 开工讨论前，主 agent 已在唯一在线 PKR110 上用 UID 2000 的独立 `app_process` 能力预探（不使用 root、不安装新包；预探确实创建过显示、设置过 IME 并启动过受控任务，故不称“只读”）。原始输出不入库；实施期先写 [05 验证记录](../../../verification/shizuku-self-deploy/05-shizuku-virtual-display-and-preview.md) 草稿，归档时入库正式记录（该文件在实现提交/归档阶段创建）：
 
 | 预探项 | 实测结果 |
 | --- | --- |
@@ -60,7 +61,7 @@
 | R2 让 04 的常驻 UserService 同时持有显示 token | 设备执行与显示资源共用进程，按请求释放具体 token | 复用一个绑定，要在同进程内隔离卡住的系统调用及退休代次 | 结束单个显示可能牵连整个设备通道，token 退役与进程退役分离 |
 | R3 每个创建尝试使用独立的 Shizuku 显示助手 | App 通过 `Shizuku.UserServiceArgs` 为该命令分配独立 `tag`、`processNameSuffix` 与 `daemon(false)` 绑定助手，由对应进程持有显示 callback token | 有额外进程启动与精确清理成本，需要验证按尝试分离服务、冷启动满足预算且 `unbindUserService(..., remove=true)` 不牵连 04 常驻执行服务 | 绑定标记复用或迟到实例误接入时，可能影响错误的代次 |
 
-采用 R3（2026-12-01 开工讨论确认）。它是唯一能按尝试隔离阻塞、死亡和释放凭据的路线。绑定形状以固定依赖的 `Shizuku.UserServiceArgs`（`tag`、`processNameSuffix`、`daemon(false)`、`version`）与 `unbindUserService(args, connection, remove=true)` 为准，目标机行为以里程碑 0 的实测结论判定。R3 的进程隔离、冷启动耗时、`remove=true` 不牵连常驻执行服务，以及 App UID 跨 UID 释放的实机证据按 §9.2 在实现首个里程碑内关闭；若无法建立该进程隔离，停止实现并回到讨论确认 R2 的受控替代方案。 [固定 Shizuku API 13.1.5](../../../third_party/shizuku-api/README.md)
+采用 R3（2026-12-01 开工讨论确认）。它是唯一能按尝试隔离阻塞、死亡和释放凭据的路线。绑定形状以固定依赖的 `Shizuku.UserServiceArgs`（`tag`、`processNameSuffix`、`daemon(false)`、`version`）与 `unbindUserService(args, connection, remove=true)` 为准，目标机行为以里程碑 0 的实测结论判定。R3 的进程隔离、冷启动耗时、`remove=true` 不牵连常驻执行服务，以及 App UID 跨 UID 释放的实机证据按 §9.2 在实现首个里程碑内关闭；若无法建立该进程隔离，停止实现并回到讨论确认 R2 的受控替代方案。 [固定 Shizuku API 13.1.5](../../../../third_party/shizuku-api/README.md)
 
 ## 4. 判据
 
@@ -155,7 +156,7 @@ AOSP 使用 callback token 定位释放对象，并处理 token 的死亡。目�
 | 外层启动工作截止 | `start` 接纳普通 work | `StartTimeout + WorkTimeout`（40 秒） | 内层窗口一并结束，按既有最外层超时语义表达；内部窗口不能延长总时限 |
 | 收尾 | STOP/end 之后独立执行 | 逻辑交接 5 秒上限，清理有界 | 保持退休/未确认事实，不永久封锁新会话 |
 
-App 的 8 秒本地窗口从建立本地尝试开始，覆盖 Surface 准备与尚未派发的窗口；Go 的 10 秒准备往返包含 8 秒绑定等待，差值留给准备回执与短锁重验。GPU 准备仍用 300 ms 退路。两阶段准备把 Shizuku 绑定冷启动放在 CREATE 窗口之前，但准备占用创建命令 20 秒投递 TTL 的一部分；实机记录绑定冷启动、整轮准备与创建各段耗时，以 04 后端复核边界。 [start.go:155](../../../internal/engine/start.go#L155) · [operations.go:277](../../../internal/engine/operations.go#L277) · [control.go:232](../../../internal/engine/control.go#L232) · [RootDisplayProtocol.java:25](../../../android-control/app/src/main/java/com/mobileuse/vnext/RootDisplayProtocol.java#L25) · [VirtualDisplayHost.java:43](../../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayHost.java#L43)
+App 的 8 秒本地窗口从建立本地尝试开始，覆盖 Surface 准备与尚未派发的窗口；Go 的 10 秒准备往返包含 8 秒绑定等待，差值留给准备回执与短锁重验。GPU 准备仍用 300 ms 退路。两阶段准备把 Shizuku 绑定冷启动放在 CREATE 窗口之前，但准备占用创建命令 20 秒投递 TTL 的一部分；实机记录绑定冷启动、整轮准备与创建各段耗时，以 04 后端复核边界。 [start.go:155](../../../../internal/engine/start.go#L155) · [operations.go:277](../../../../internal/engine/operations.go#L277) · [control.go:232](../../../../internal/engine/control.go#L232) · [RootDisplayProtocol.java:25](../../../../android-control/app/src/main/java/com/mobileuse/vnext/RootDisplayProtocol.java#L25) · [VirtualDisplayHost.java:43](../../../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayHost.java#L43)
 
 ### 6.3 日志与可观测性
 
@@ -281,3 +282,27 @@ Shizuku 的 IME 策略降级、创建证据不足结果和按代次精确探测�
 5. 主 agent 完成 §8.2 实机闭环、反向对照与受影响的 root/主屏回归；写入验证记录草稿（归档时入库正式记录）。
 6. 同步受影响的正式文档；涉及 `docs/` 时先完成独立只读文档审计，再提交实现。
 7. 实现提交落盘后移动提案到 `maintenance/proposals/implemented/shizuku-self-deploy/`，补 §11 与验证记录链接，另作归档提交，向 06、07 交接显示与释放证据。
+
+## 11. 落地与差异
+
+实现提交：`b2f47499221b20debea9e0a3b5f3dbd89c8ea851`。验证记录：[05 虚拟屏与实时预览](../../../verification/shizuku-self-deploy/05-shizuku-virtual-display-and-preview.md)。
+
+### 11.1 已落地
+
+- 开发 APK 的 Shizuku 路径接通虚拟屏：04 认证桥接新增 `prepare_display`，按次独立绑定 UID 2000 显示 UserService（独立 `tag`/`processNameSuffix`、`daemon(false)`、version 1），绑定成功后才投递 `create_display`；可信显示名称 `MobileUseAgent-<创建命令 UUID>`、owner `com.android.shell`、IME 隐藏优先并在拒绝时降级；CLOSE 前显式释放，助手死亡由 `binderDied` 与 Go 探测回收。
+- Go 引擎拆分 Shizuku 后端与虚拟屏能力标记；全部 `ProbeDisplay` 调用点改用 `displayTarget`，按专属名称与代次匹配并核验 `displayID==0` 孤屏；收尾只读探测绑定当前传输代次。
+- 创建回执 `AppCommandResult.dispatched` 三态映射：`false→not_executed`，`true`/省略→`uncertain` 并附原会话 `Cleanup`；派发前准备失败报 `not_executed`。
+- `display_lost` 经认证控制同步上报；锁内按 App 实例/创建命令/代次匹配，启动窗口否决激活、已激活会话即时撤权；STOP 与丢屏同拍保留 STOP 终态，丢屏只作资源结算证据。
+- 显示与任务/recents 独立结算：同一传输代次下两次明确缺席且原 CREATE 已终结才转 `confirmed`；缺少枚举/回收能力时任务与 recents 如实为 `unconfirmed`，执行复核不重置已确认显示结论。
+- 06 生命周期四操作在 Shizuku 虚拟会话认领 O 前拒绝；主屏会话保持既有 `window_action_not_supported_on_primary_display`。
+- 定向输入 `input -d <正 ID>` 需匹配当前活动尝试的 App 实例与创建命令 UUID，执行服务白名单 `0..9999`，正 ID 不降级为主屏。
+- `verifyEpoch` 先红修复（预增量）并接入 JVM 用例；`build.ps1` 修复多 AIDL 输入被 `aidl.exe` 当作 OUTPUT 覆盖源码的问题，改为逐文件调用。
+- 正式文档同步 `architecture.md`、`control-protocol.md`、`interface.md`、`runbook.md`、`phone-operations.md`、`release.md`；独立只读文档审计结论“无阻断”。
+
+### 11.2 与提案不同或未执行
+
+- 全库测试与 Go 引擎测试按用户确认跳过；新增引擎用例只经 `go vet` 编译，未运行。创建回执三态、同拍 STOP 与丢屏、06 门禁与显示缺席判据由这些用例与代码复核覆盖。
+- 实机未覆盖：派发三态计数（0/1/1）、回执缺失与重复投递、准备取消竞态与 8 秒回收、IME 明确拒绝/读回不完整的注入、启动窗口丢屏与同拍 STOP、Go 重启恢复、无 root 目标机上的 root 显示路径、Linux 下 AF_UNIX 往返（Windows 仅 `net.Pipe` 帧测试）。
+- 数字 ID 复用与两代自然共存未在目标机构造：宿主按一次尝试串行创建并在收尾后释放；由 `internal/android/display_generation_test.go` 夹具覆盖并在验证记录标注夹具证据。连续四次尝试分别观察到独立名称、逻辑 ID、SurfaceFlinger 条目与 `:displayN` 进程。
+- Shizuku 虚拟会话缺少任务枚举/回收能力时，收尾在有限预算内以 `cleanup_budget_exhausted`/`unconfirmed` 保留任务与 recents 事实，不阻塞显示结算；该状态由 06 接通。
+- 里程碑 0 四项事实按提案关闭：绑定冷启动 221–353 ms、`unbindUserService(remove=true)` 不牵连 04 常驻服务、App 可见 UID 2000 显示、App UID 跨 UID `Capability.release()` 放行。
