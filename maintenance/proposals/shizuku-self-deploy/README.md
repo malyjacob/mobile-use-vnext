@@ -34,7 +34,7 @@
 | 输入和应用生命周期 | `INJECT_EVENTS`、`MANAGE_ACTIVITY_TASKS`、`SET_ACTIVITY_WATCHER`、`FORCE_STOP_PACKAGES` |
 | 包和运行时权限管理 | `INSTALL_PACKAGES`、`GRANT_RUNTIME_PERMISSIONS` |
 
-本次抽查中，shell 可读一个系统应用样本的 `/proc/<pid>/stat`。[06 应用与受管 shell](06-app-lifecycle-and-managed-shell.md)仍需用夹具应用验证进程身份、强停判据、任务归属及受管 shell 的取消和收尾。
+本次抽查中，shell 可读一个系统应用样本的 `/proc/<pid>/stat`。普通三方夹具的进程身份、强停判据、任务归属及受管 shell 收尾见 [06 验证记录](../../verification/shizuku-self-deploy/06-app-lifecycle-and-managed-shell.md)。
 
 开工时先在 `adb devices -l` 中按 `model:PKR110` 选定目标，多机连接时显式选择设备。在本机核对 `getprop ro.build.version.sdk`、`id -u`、`id -Z`、`getenforce` 及 `pm path --user 0 com.mobileuse.vnext`。Shizuku 运行状态、项目 App 授权、调试连接和显示列表以当次读取为准。入库记录仅保留与验证相关的环境摘要和结果。
 
@@ -55,7 +55,7 @@
 | 03 · [03-apk-runtime-probe.md](../implemented/shizuku-self-deploy/03-apk-runtime-probe.md) | 无，可与 01、02 并行 | 用最小签名 APK 验证两个 Go 进程能以 App 身份运行并使用私有状态目录，验证本项目 App 自己获授权后能经 UserService 执行 UID 2000 命令，并通过数据流返回截图字节。探针结果用于确定 04 的通信接口与 07 的打包方式。 |
 | 04 · [04-shizuku-device-backend.md](../implemented/shizuku-self-deploy/04-shizuku-device-backend.md) | 01、02、03 | 接入 Shizuku 设备后端，跑通主屏会话、固定 uiautomator、观察、截图、点击和文本。验证连接丢失时的派发回执、STOP 优先撤权和主屏收尾。 |
 | 05 · [05-shizuku-virtual-display-and-preview.md](../implemented/shizuku-self-deploy/05-shizuku-virtual-display-and-preview.md) | 04 | 接通显示助手、App 的 `Surface`、显示代次和释放凭据，复用现有实时预览。验证正常关闭、STOP 后迟到创建、助手死亡，以及隐藏 IME 和采用系统默认 IME 策略两种路径。 |
-| 06 · [06-app-lifecycle-and-managed-shell.md](06-app-lifecycle-and-managed-shell.md) | 04，虚拟屏实机验收依赖 05 | 验证应用启动、任务迁移和关闭、强停及其归属和播放保护。覆盖普通受管 shell 的执行、超时与清理，以及显式 root 请求被拒绝。 |
+| 06 · [06-app-lifecycle-and-managed-shell.md](../implemented/shizuku-self-deploy/06-app-lifecycle-and-managed-shell.md) | 04，虚拟屏实机验收依赖 05 | 验证应用启动、任务迁移和关闭、强停及其归属和播放保护。覆盖普通受管 shell 的执行、超时与清理，以及显式 root 请求被拒绝。 |
 | 07 · [07-single-apk-deployment-and-release.md](07-single-apk-deployment-and-release.md) | 04、05、06 | 完成同一签名 APK 的内置制品校验、配对配置、手机 MCP 启停、故障恢复和覆盖升级。断开电脑后，从安装开始验证授权、MCP 调用、虚拟屏操作和 STOP 的全链路。 |
 
 阶段 01 已实现（提交 `ffd0095`），验证与证据边界见
@@ -73,6 +73,9 @@
 阶段 05 虚拟屏闭环、实时预览、定向输入、用户 STOP 与丢屏撤权已验证（实现提交 `b2f4749`），详见
 [05 验证记录](../../verification/shizuku-self-deploy/05-shizuku-virtual-display-and-preview.md)。
 派发三态计数、IME 故障注入、启动窗口丢屏与同拍 STOP 等实机未执行项、夹具证据与证据边界见该记录。
+
+阶段 06 已在 OnePlus 验证主屏与虚拟屏应用生命周期、播放保护和多进程强停、会话任务清理，以及受管 shell 的退出、超时、通知 STOP 和断连收尾。续验修复退休 shell 断连续接与强停前置读错分流。定向测试、个别偶发现象和留给 07 的正式文档同步与审计见
+[06 验证记录](../../verification/shizuku-self-deploy/06-app-lifecycle-and-managed-shell.md)。
 
 ## 施工顺序
 

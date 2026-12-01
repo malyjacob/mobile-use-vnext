@@ -6,7 +6,7 @@
 影响范围：控制 App 前台服务和配置、Go 进程托管与启动验证、APK 打包和发布清单、正式操作文档与实机验证。
 契约（`/api/*` 字段与 `contract_version`）：07 拟沿用 04–06 确认后的工具与字段。运行安装、后台恢复和默认启动方式是本阶段的交付行为。版本值从唯一版本源生成。
 
-本文定位以基线为准。开工以[04 设备后端](../implemented/shizuku-self-deploy/04-shizuku-device-backend.md)、[05 虚拟屏与预览](05-shizuku-virtual-display-and-preview.md)和[06 应用与受管 shell](06-app-lifecycle-and-managed-shell.md)已验收为直接前置，并读取[03 APK 探针](../implemented/shizuku-self-deploy/03-apk-runtime-probe.md)的原生启动与存储证据。阶段安排见[专题路线图](README.md)。
+本文定位以基线为准。开工以[04 设备后端](../implemented/shizuku-self-deploy/04-shizuku-device-backend.md)、[05 虚拟屏与预览](../implemented/shizuku-self-deploy/05-shizuku-virtual-display-and-preview.md)和[06 应用与受管 shell](../implemented/shizuku-self-deploy/06-app-lifecycle-and-managed-shell.md)已验收为直接前置，并读取[03 APK 探针](../implemented/shizuku-self-deploy/03-apk-runtime-probe.md)的原生启动与存储证据。阶段安排见[专题路线图](README.md)。
 
 ## 0. 摘要
 
@@ -213,7 +213,7 @@ APK 增加两份 Go 产物及固定制品。首次启动增加校验与进程准
 
 1. 核对 03–06 的运行、IPC、生命周期证据和未决项，确定 APK/内嵌制品、配置及两进程的托管边界。
 2. 实现组包、配置源、前台启动入口和进程监督，分别验证自动检查、单进程重启、用户关闭与权限变化。
-3. 完成针对性回归和全量验证，同步正式文档并通过独立文档审计，提交实现。
+3. 完成针对性回归和全量验证，合并同步 06 延后的 Shizuku 应用生命周期、受管 shell、强停错误分流与收尾说明，并与 07 正式文档一同通过独立审计，提交实现。
 4. 从该实现提交构建手机整组产物，核验 APK 和内外部清单。完成无电脑首装、覆盖升级和手机实机闭环。
 5. 从同一实现提交构建替换 Windows 两个工具。核验落盘工具和配套清单后运行主机 stdio 和手机 HTTP MCP 独立探针。记录实际配套产物与依赖方切换事实。
 6. 按专题流程归档提案、验证记录和路线图链接。
