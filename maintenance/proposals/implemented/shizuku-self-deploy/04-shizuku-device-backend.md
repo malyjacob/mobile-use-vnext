@@ -1,12 +1,13 @@
 # 提案：接入 Shizuku 设备后端并验收主屏会话
 
-状态：提案，未实现。
+状态：部分实现，主屏闭环及通知 STOP 已验证，项目解绑撤权尚未通过。
+实现提交：`6be3970d1fc2b6ca493215a4a1cfaeb8dd97f996`。
 基线提交：`d48739c08c27fcc2bc5e7a2355da81cce193708f`（分支 `master`，2026-12-01）。
 适用范围：Android 16、ARM64、已启动并授权 Shizuku 的 OnePlus PKR110，主屏模式和开发集成入口。
 影响范围：`internal/android`、`cmd/device-service`、引擎的失联与后端能力门禁、控制 App 的 Shizuku 接入和开发构建。
 契约（`/api/*` 字段与 `contract_version`）：沿用字段、错误码和契约 37。Shizuku 后端失联将原会话终结为 `device_unavailable`，重新准备后可发起新会话。
 
-本文定位以基线为准。代码前进后须复核设备组装、引擎准入、会话撤权和控制 App 构建入口。阶段安排见[专题路线图](README.md)。
+本文定位以基线为准。代码前进后须复核设备组装、引擎准入、会话撤权和控制 App 构建入口。阶段安排见[专题路线图](../../shizuku-self-deploy/README.md)。
 
 ## 0. 摘要
 
@@ -22,14 +23,14 @@
 
 | 证据 | 对 04 的约束 |
 | --- | --- |
-| 01 的实现提交 `ffd0095` 已在基线。`Device` 经 `shortCommandExecutor` 读取身份并执行普通及有回执短命令。ADB 的单次派发、成功与非零退出实测，以及取消和传输错误对照均有记录。 [执行接口](../../../internal/android/executor.go#L21) · [身份入口](../../../internal/android/execution.go#L44) · [01 归档](../implemented/shizuku-self-deploy/01-command-execution-boundary.md) · [01 验证](../../verification/shizuku-self-deploy/01-command-execution-boundary.md) | Shizuku 可直接实现同一短命令接口。`ExecutionIdentity` 先核实退出码能力，再读并校验设备/开机身份。ADB 的 `shell_v2` 由其执行器自行处理。 |
-| 02 的实现提交 `9faa59c` 已在基线。`ensurePinnedArtifact` 统一远端摘要复用与推送后复核。`u2Handle.Endpoint()` 交付基址及 Bearer 槽位，准备和停止已使用句柄基址。ADB 一次启动、重复准备复用、准备之后 RPC 和停止已实测。 [制品边界](../../../internal/android/artifact.go) · [进程边界](../../../internal/android/u2.go#L20) · [02 归档](../implemented/shizuku-self-deploy/02-uiautomator-artifact-and-lifecycle.md) · [02 验证](../../verification/shizuku-self-deploy/02-uiautomator-artifact-and-lifecycle.md) | `rpc`、`U2Ready` 仍取静态地址，`ping` 及客户端未消费 Bearer。Shizuku 调用、就绪探测、复用与停止须绑定同一代次句柄。ADB 静态端点继续用于原路径。 [RPC](../../../internal/android/rpc.go#L49) · [就绪](../../../internal/android/rpc.go#L184) · [生命周期](../../../internal/android/u2.go#L216) |
-| 03 的实现提交 `1d06abf` 已在基线。目标机实测同 App UID 的 Go 监听及 Java 连接可使用 `files/` 下 `0600` 的文件系统 Unix 套接字，双方均可读取对端 UID。已签名探针从 `nativeLibraryDir` 启动 ARM64 Go；其 UserService 回报 UID 2000、`waitFor()` 的 `0` 和 `7`、受限 PFD 流及真实 PNG。 [03 归档](../implemented/shizuku-self-deploy/03-apk-runtime-probe.md) · [03 验证](../../verification/shizuku-self-deploy/03-apk-runtime-probe.md) | 采用同向 Unix 套接字和 PFD。03 的授权属于探针包。04 必须取得 `com.mobileuse.vnext` 独立授权并实测运行期断开及重新绑定。 |
-| `device-service` 现行配置与 adapter 均强制 ADB 串号，一次 `Prepare + EnsureU2` 成功即结束。截图直接 `exec-out`，保有 24 MiB 源上限、SurfaceFlinger ID 和 PNG 校验。 [配置](../../../cmd/device-service/config.go#L70) · [组装](../../../cmd/device-service/main.go#L41) · [准备循环](../../../cmd/device-service/main.go#L142) · [截图](../../../internal/android/device.go#L617) | 显式选择 Shizuku，并把截图取字节的传输与公共校验分开。保持运行目录锁先于设备和 App 接触。 |
-| `SetDeviceReady(false)` 只清就绪及输入身份。`revokeSessionLocked` 才退休 O、取消 work。STOP 有独立 HTTP 路由和 App worker，现行主屏任务、recents、显示收尾为 `not_applicable`。 [就绪](../../../internal/engine/engine.go#L782) · [撤权](../../../internal/engine/engine.go#L1001) · [提交门槛](../../../internal/engine/operations.go#L460) · [STOP](../../../internal/engine/control.go#L406) · [主屏收尾](../../../internal/engine/cleanup.go#L46) · [App STOP](../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlService.java#L448) | 失联使用专用短锁入口；STOP 独立运行。已确认的执行、旧工作的未知状态和物理收尾各自保留。 |
-| 固定 `u2.jar` 本地 SHA-256 为 `28361193de3d13303543c13bdc7268c22edecabfa4e68e6fbdfc35fffe1406a3`。`dexdump -d` 确认 `classes6.dex` 中 `Main.main` 调用 `runServer(9008)`。`runServer` 经 `InstrumentShellWrapper` 初始化 Context 和 UiDevice，调用 `wakeUp`，配置 `ObjectMapper`、`AutomatorServiceImpl`、`AutomatorService` 接口和 `Main$1` 错误解析器，设置临时目录，再启动 `AutomatorHttpServer`。`classes8.dex` 的原 HTTP `serve` 调用 `JsonRpcServer` 继承的 `JsonRpcBasicServer.handleRequest(InputStream, OutputStream)`。`classes6.dex` 的 `Main$1.resolveError` 会调用 `Throwable.printStackTrace()`。 | 包装入口复刻必要初始化和固定流式 RPC 调用，省去唤屏和原 HTTP 监听，使用受控错误解析器。实际 RPC、认证和 EOF 退出在本阶段实测。 [制品](../../../third_party/uiautomator/README.md#artifacts-and-checksums) |
-| `javap -c -p` 确认固定 `api-13.1.5.aar!/classes.jar` 中 `Shizuku.checkSelfPermission()` 会直接复用已授权缓存；同版本 API 提供 `Shizuku.getBinder()`，固定 AIDL 提供 `IShizukuService.Stub.asInterface(...).checkSelfPermission()`。 | App 在这个固定依赖边界从服务端读取实时许可。客户端 API 只用于请求授权及接收回调。运行期拒绝和撤权列入实测。 [固定依赖](../../../third_party/shizuku-api/README.md) |
-| 当前控制 APK 在标准构建中有 512 KiB 断言。03 从 APK 提取的 ARM64 ELF 数 MiB，且固定 JAR 为 3,306,229 字节。 [控制构建](../../../android-control/build.ps1#L188) · [03 验证](../../verification/shizuku-self-deploy/03-apk-runtime-probe.md#2-单元集成与构建自检) | 复用同一构建脚本与签名，增加显式 Shizuku 开发产物。开发 APK 允许超过 512 KiB，实际大小随构建记录。 |
+| 01 的实现提交 `ffd0095` 已在基线。`Device` 经 `shortCommandExecutor` 读取身份并执行普通及有回执短命令。ADB 的单次派发、成功与非零退出实测，以及取消和传输错误对照均有记录。 [执行接口](../../../../internal/android/executor.go#L21) · [身份入口](../../../../internal/android/execution.go#L44) · [01 归档](01-command-execution-boundary.md) · [01 验证](../../../verification/shizuku-self-deploy/01-command-execution-boundary.md) | Shizuku 可直接实现同一短命令接口。`ExecutionIdentity` 先核实退出码能力，再读并校验设备/开机身份。ADB 的 `shell_v2` 由其执行器自行处理。 |
+| 02 的实现提交 `9faa59c` 已在基线。`ensurePinnedArtifact` 统一远端摘要复用与推送后复核。`u2Handle.Endpoint()` 交付基址及 Bearer 槽位，准备和停止已使用句柄基址。ADB 一次启动、重复准备复用、准备之后 RPC 和停止已实测。 [制品边界](../../../../internal/android/artifact.go) · [进程边界](../../../../internal/android/u2.go#L20) · [02 归档](02-uiautomator-artifact-and-lifecycle.md) · [02 验证](../../../verification/shizuku-self-deploy/02-uiautomator-artifact-and-lifecycle.md) | `rpc`、`U2Ready` 仍取静态地址，`ping` 及客户端未消费 Bearer。Shizuku 调用、就绪探测、复用与停止须绑定同一代次句柄。ADB 静态端点继续用于原路径。 [RPC](../../../../internal/android/rpc.go#L49) · [就绪](../../../../internal/android/rpc.go#L184) · [生命周期](../../../../internal/android/u2.go#L216) |
+| 03 的实现提交 `1d06abf` 已在基线。目标机实测同 App UID 的 Go 监听及 Java 连接可使用 `files/` 下 `0600` 的文件系统 Unix 套接字，双方均可读取对端 UID。已签名探针从 `nativeLibraryDir` 启动 ARM64 Go；其 UserService 回报 UID 2000、`waitFor()` 的 `0` 和 `7`、受限 PFD 流及真实 PNG。 [03 归档](03-apk-runtime-probe.md) · [03 验证](../../../verification/shizuku-self-deploy/03-apk-runtime-probe.md) | 采用同向 Unix 套接字和 PFD。03 的授权属于探针包。04 必须取得 `com.mobileuse.vnext` 独立授权并实测运行期断开及重新绑定。 |
+| `device-service` 现行配置与 adapter 均强制 ADB 串号，一次 `Prepare + EnsureU2` 成功即结束。截图直接 `exec-out`，保有 24 MiB 源上限、SurfaceFlinger ID 和 PNG 校验。 [配置](../../../../cmd/device-service/config.go#L70) · [组装](../../../../cmd/device-service/main.go#L41) · [准备循环](../../../../cmd/device-service/main.go#L142) · [截图](../../../../internal/android/device.go#L617) | 显式选择 Shizuku，并把截图取字节的传输与公共校验分开。保持运行目录锁先于设备和 App 接触。 |
+| `SetDeviceReady(false)` 只清就绪及输入身份。`revokeSessionLocked` 才退休 O、取消 work。STOP 有独立 HTTP 路由和 App worker，现行主屏任务、recents、显示收尾为 `not_applicable`。 [就绪](../../../../internal/engine/engine.go#L782) · [撤权](../../../../internal/engine/engine.go#L1001) · [提交门槛](../../../../internal/engine/operations.go#L460) · [STOP](../../../../internal/engine/control.go#L406) · [主屏收尾](../../../../internal/engine/cleanup.go#L46) · [App STOP](../../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlService.java#L448) | 失联使用专用短锁入口；STOP 独立运行。已确认的执行、旧工作的未知状态和物理收尾各自保留。 |
+| 固定 `u2.jar` 本地 SHA-256 为 `28361193de3d13303543c13bdc7268c22edecabfa4e68e6fbdfc35fffe1406a3`。`dexdump -d` 确认 `classes6.dex` 中 `Main.main` 调用 `runServer(9008)`。`runServer` 经 `InstrumentShellWrapper` 初始化 Context 和 UiDevice，调用 `wakeUp`，配置 `ObjectMapper`、`AutomatorServiceImpl`、`AutomatorService` 接口和 `Main$1` 错误解析器，设置临时目录，再启动 `AutomatorHttpServer`。`classes8.dex` 的原 HTTP `serve` 调用 `JsonRpcServer` 继承的 `JsonRpcBasicServer.handleRequest(InputStream, OutputStream)`。`classes6.dex` 的 `Main$1.resolveError` 会调用 `Throwable.printStackTrace()`。 | 包装入口复刻必要初始化和固定流式 RPC 调用，省去唤屏和原 HTTP 监听，使用受控错误解析器。实际 RPC、认证和 EOF 退出在本阶段实测。 [制品](../../../../third_party/uiautomator/README.md#artifacts-and-checksums) |
+| `javap -c -p` 确认固定 `api-13.1.5.aar!/classes.jar` 中 `Shizuku.checkSelfPermission()` 会直接复用已授权缓存；同版本 API 提供 `Shizuku.getBinder()`，固定 AIDL 提供 `IShizukuService.Stub.asInterface(...).checkSelfPermission()`。 | App 在这个固定依赖边界从服务端读取实时许可。客户端 API 只用于请求授权及接收回调。运行期拒绝和撤权列入实测。 [固定依赖](../../../../third_party/shizuku-api/README.md) |
+| 当前控制 APK 在标准构建中有 512 KiB 断言。03 从 APK 提取的 ARM64 ELF 数 MiB，且固定 JAR 为 3,306,229 字节。 [控制构建](../../../../android-control/build.ps1#L188) · [03 验证](../../../verification/shizuku-self-deploy/03-apk-runtime-probe.md#2-单元集成与构建自检) | 复用同一构建脚本与签名，增加显式 Shizuku 开发产物。开发 APK 允许超过 512 KiB，实际大小随构建记录。 |
 
 开工快照：工作区干净，01–03 已归档。ADB 按 `model:PKR110` 唯一选中在线机，SDK 为 36，ADB shell UID `2000`、SELinux 域 `u:r:shell:s0`、`Enforcing`。可观察到 `shizuku_server`，当前用户无 `com.mobileuse.vnext`，未发现项目虚拟屏。服务端存在只证明 Shizuku 已运行。
 
@@ -204,3 +205,13 @@ Shizuku 模式仅在私有桥接通过认证、App 取得服务端实时 `checkS
 3. 并入 Go RPC 和引擎的设备失联与代次，落实主屏能力边界和 STOP/失联竞态，运行单测、反向对照和定向回归。
 4. 主 agent 完成 OnePlus 闭环和 ADB 实机回归。同步正式文档，单独完成只读文档审计再提交实现。
 5. 移动并更新提案链接、补 §11 和验证记录，另作归档提交，向 05/06 交接已通过的判据。
+
+## 11. 实施结果
+
+### 11.1 已落地
+
+接入 I1 私有 Unix 套接字、可选择的 Shizuku 后端和 U2 认证回环包装。控制 App 开发 APK 复用控制签名。OnePlus 主屏 `start`、`observe`、`snap`、点击和中文读回通过，通知 STOP 在暂缓的点击回复前撤权。两条包装路径的缺失和错误 Bearer 均被拒绝。标准 APK 与开发 APK 构建、必要的 Go 定向检查已通过。详见[验证记录](../../../verification/shizuku-self-deploy/04-shizuku-device-backend.md)。
+
+### 11.2 与提案不同或未执行
+
+项目解绑时 App 关闭通道并解除 UserService 绑定，但 Go 未在样本内把活动会话终结为 `device_unavailable`。同进程失联撤权、旧 O 退休与新 P 续接仍待修复和复验。按用户最后指示收敛为最小实机闭环，授权撤销、免唤屏、虚拟屏拒绝及 ADB 实机回归未补跑，手机保留控制 App 与探针。正式文档独立审核推迟到 07。

@@ -44,7 +44,7 @@
 | --- | --- | --- |
 | 两个 Go 二进制与存储 | `device-service` 和 `device-mcp` 的 `0.44.0` 源码构建产物，以 UID `2000` 在 chroot 外的临时目录完成版本查询。独立 F2FS 探针确认了 `flock` 冲突、临时文件同步、原子重命名和父目录同步 | [03 APK 探针](../implemented/shizuku-self-deploy/03-apk-runtime-probe.md)验证普通 App UID 下的原生启动、私有目录和本项目 Shizuku 数据流。[07 单 APK 交付](07-single-apk-deployment-and-release.md)验证正式进程托管、重启、账本恢复及手机 HTTP MCP |
 | 可信虚拟屏、截图与 IME | 独立 ADB shell 探针以 UID `2000` 使用项目的显示标志创建 `MobileUseAgent`，找到逻辑显示与 SurfaceFlinger 条目，取得 `600×900` PNG，IME 策略读回经历 `1 → 2 → 1`，精确释放后两处显示条目均消失。定向输入命令退出码为 `0`，当时未装输入夹具，目标 App 是否收到输入仍未确认 | [05 虚拟屏与预览](05-shizuku-virtual-display-and-preview.md)验证经项目 Shizuku 绑定的定向输入、App 实时预览、IME 降级及异常收尾 |
-| 研发 ADB 回环 | 使用手机侧 ADB 客户端及独立密钥完成无线 TLS 配对。`get-state` 为 `device`，嵌套 shell 为 UID `2000`。`exec-out`、退出码传递、`push`/`pull` 均通过。诊断 ADB 服务重启后可用原配对重连。该构建缺少 mDNS 自动发现，连接端口可能变化 | [04 设备后端](04-shizuku-device-backend.md)另行验证项目 Shizuku 通道的主屏闭环。[07 单 APK 交付](07-single-apk-deployment-and-release.md)验证手机内无电脑部署流程 |
+| 研发 ADB 回环 | 使用手机侧 ADB 客户端及独立密钥完成无线 TLS 配对。`get-state` 为 `device`，嵌套 shell 为 UID `2000`。`exec-out`、退出码传递、`push`/`pull` 均通过。诊断 ADB 服务重启后可用原配对重连。该构建缺少 mDNS 自动发现，连接端口可能变化 | [04 设备后端](../implemented/shizuku-self-deploy/04-shizuku-device-backend.md)另行验证项目 Shizuku 通道的主屏闭环。[07 单 APK 交付](07-single-apk-deployment-and-release.md)验证手机内无电脑部署流程 |
 
 ## 提案拆分与阶段出口
 
@@ -53,7 +53,7 @@
 | 01 · [01-command-execution-boundary.md](../implemented/shizuku-self-deploy/01-command-execution-boundary.md) | 无 | 在现有 ADB 后端收拢输入和强停共用的短命令路径。证明派发前取消、远端确认退出和派发后断连三种情况仍得到原有回执，派发次数与重试规则保持一致。 |
 | 02 · [02-uiautomator-artifact-and-lifecycle.md](../implemented/shizuku-self-deploy/02-uiautomator-artifact-and-lifecycle.md) | 01 | 在现有 ADB 后端隔离固定制品的校验和传输，以及 uiautomator 的启动、就绪、退出和停止。验证重复准备只保有一个实例，准备结束后可调用 RPC，停止后可核验进程退出。 |
 | 03 · [03-apk-runtime-probe.md](../implemented/shizuku-self-deploy/03-apk-runtime-probe.md) | 无，可与 01、02 并行 | 用最小签名 APK 验证两个 Go 进程能以 App 身份运行并使用私有状态目录，验证本项目 App 自己获授权后能经 UserService 执行 UID 2000 命令，并通过数据流返回截图字节。探针结果用于确定 04 的通信接口与 07 的打包方式。 |
-| 04 · [04-shizuku-device-backend.md](04-shizuku-device-backend.md) | 01、02、03 | 接入 Shizuku 设备后端，跑通主屏会话、固定 uiautomator、观察、截图、点击和文本。验证连接丢失时的派发回执、STOP 优先撤权和主屏收尾。 |
+| 04 · [04-shizuku-device-backend.md](../implemented/shizuku-self-deploy/04-shizuku-device-backend.md) | 01、02、03 | 接入 Shizuku 设备后端，跑通主屏会话、固定 uiautomator、观察、截图、点击和文本。验证连接丢失时的派发回执、STOP 优先撤权和主屏收尾。 |
 | 05 · [05-shizuku-virtual-display-and-preview.md](05-shizuku-virtual-display-and-preview.md) | 04 | 接通显示助手、App 的 `Surface`、显示代次和释放凭据，复用现有实时预览。验证正常关闭、STOP 后迟到创建、助手死亡，以及隐藏 IME 和采用系统默认 IME 策略两种路径。 |
 | 06 · [06-app-lifecycle-and-managed-shell.md](06-app-lifecycle-and-managed-shell.md) | 04，虚拟屏实机验收依赖 05 | 验证应用启动、任务迁移和关闭、强停及其归属和播放保护。覆盖普通受管 shell 的执行、超时与清理，以及显式 root 请求被拒绝。 |
 | 07 · [07-single-apk-deployment-and-release.md](07-single-apk-deployment-and-release.md) | 04、05、06 | 完成同一签名 APK 的内置制品校验、配对配置、手机 MCP 启停、故障恢复和覆盖升级。断开电脑后，从安装开始验证授权、MCP 调用、虚拟屏操作和 STOP 的全链路。 |
@@ -66,6 +66,9 @@
 
 阶段 03 已实现（提交 `1d06abf`），验证与证据边界见
 [03 验证记录](../../verification/shizuku-self-deploy/03-apk-runtime-probe.md)，交接入口见该提案 §5 与 §11。
+
+阶段 04 主屏闭环与通知 STOP 已验证（提交 `6be3970`）。项目解绑撤权未通过，详见
+[04 验证记录](../../verification/shizuku-self-deploy/04-shizuku-device-backend.md)。
 
 ## 施工顺序
 

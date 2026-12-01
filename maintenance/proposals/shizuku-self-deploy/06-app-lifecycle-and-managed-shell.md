@@ -6,7 +6,7 @@
 影响范围：`internal/android` 的任务、权限与受管执行适配，`internal/engine` 的强停准入和执行恢复，受控测试目标及相关正式文档。
 契约（`/api/*` 字段与 `contract_version`）：复用现有请求、回执与终态字段，拟沿用版本。Shizuku 下 `app.kill` 改用实际强停能力与身份核验，证据缺失沿现有不可用错误收口。`shell(root=true)` 在无 root 后端沿用 `root_unavailable`。
 
-本文定位以基线为准。代码开工依赖[04 设备后端](04-shizuku-device-backend.md)，虚拟屏实机验收依赖[05 虚拟屏与预览](05-shizuku-virtual-display-and-preview.md)。开工前核对两份提案已交付的接口和证据。阶段安排见[专题路线图](README.md)。
+本文定位以基线为准。代码开工依赖[04 设备后端](../implemented/shizuku-self-deploy/04-shizuku-device-backend.md)，虚拟屏实机验收依赖[05 虚拟屏与预览](05-shizuku-virtual-display-and-preview.md)。开工前核对两份提案已交付的接口和证据。阶段安排见[专题路线图](README.md)。
 
 ## 0. 摘要
 

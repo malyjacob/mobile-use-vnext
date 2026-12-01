@@ -6,7 +6,7 @@
 影响范围：控制 App 显示助手和 Surface 生命周期、`internal/android` 显示探测、`internal/engine` 创建回执与定向收尾、相关验证与正式文档。
 契约（`/api/*` 字段与 `contract_version`）：复用现有公开结构和状态值，拟沿用版本。Shizuku 路径允许 IME 策略降级，创建后证据不足时按现有 `uncertain` 表达。已激活的虚拟屏经证据确认丢失时撤销该会话。私有 Binder 接线由本阶段协同更新。
 
-本文定位以基线为准。实施依赖[04 Shizuku 设备后端](04-shizuku-device-backend.md)。开工前按 04 已验收的连接身份、IPC 和固定 uiautomator 入口重新核对。阶段安排见[专题路线图](README.md)。
+本文定位以基线为准。实施依赖[04 Shizuku 设备后端](../implemented/shizuku-self-deploy/04-shizuku-device-backend.md)。开工前按 04 已验收的连接身份、IPC 和固定 uiautomator 入口重新核对。阶段安排见[专题路线图](README.md)。
 
 ## 0. 摘要
 
