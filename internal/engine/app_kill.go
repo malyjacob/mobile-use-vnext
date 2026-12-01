@@ -52,11 +52,11 @@ func (e *Engine) appKill(_ context.Context, op *operationState, req *protocol.Ap
 	view.Package = req.Target.App
 	plan, targetErr := e.freezeKillTarget(work, epoch, display, req.Target, view)
 	if targetErr != nil {
-		return e.finishAppError(op, "preflight", view, targetErr)
+		return e.finishAppError(op, "preflight", view, e.killEvidenceError(work, targetErr))
 	}
 	plan, guardErr := e.killGuard(work, epoch, display, req, plan)
 	if guardErr != nil {
-		return e.finishAppError(op, "preflight", view, guardErr)
+		return e.finishAppError(op, "preflight", view, e.killEvidenceError(work, guardErr))
 	}
 	view.TargetPIDs = processPIDs(plan.Processes)
 	view.HasTargetPIDs = true
@@ -77,7 +77,7 @@ func (e *Engine) appKill(_ context.Context, op *operationState, req *protocol.Ap
 
 	final, guardErr := e.killGuard(work, epoch, display, req, plan)
 	if guardErr != nil {
-		return e.finishAppError(op, "revalidate", view, guardErr)
+		return e.finishAppError(op, "revalidate", view, e.killEvidenceError(work, guardErr))
 	}
 	view.TargetPIDs = processPIDs(final.Processes)
 
@@ -293,6 +293,17 @@ func (e *Engine) killRevokedError(work *workState) *protocol.APIError {
 		return unavailableKill()
 	}
 	return stoppedKill()
+}
+
+// A cancelled Shizuku read can look like missing task, playback, or identity
+// evidence. The original revocation takes precedence before any dispatch.
+func (e *Engine) killEvidenceError(work *workState, readErr *protocol.APIError) *protocol.APIError {
+	if e.cfg.ShizukuBackend {
+		if revoked := e.killRevokedError(work); revoked != nil {
+			return revoked
+		}
+	}
+	return readErr
 }
 
 func (e *Engine) killNotDispatchedError(work *workState) *protocol.APIError {

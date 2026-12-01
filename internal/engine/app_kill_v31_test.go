@@ -565,6 +565,75 @@ func TestAppKillStopBeforeDispatchNeverSignals(t *testing.T) {
 	}
 }
 
+func TestShizukuAppKillRevocationDuringEvidenceRead(t *testing.T) {
+	for _, stage := range []string{"tasks", "playback", "execution_identity", "processes"} {
+		for _, reason := range []string{"user_stop", protocol.CodeDeviceUnavailable} {
+			t.Run(stage+"/"+reason, func(t *testing.T) {
+				h := newHarness(t)
+				first := h.startSession()
+				task := v31Task(77, 12, "com.example.app")
+				h.addTask(task)
+				h.ownTask(task, TaskOwned, nil)
+				h.engine.cfg.ShizukuBackend = true
+				h.engine.dev = &killRevocationDevice{Device: h.device, stage: stage, revoke: func() {
+					h.engine.mu.Lock()
+					h.engine.revokeSessionLocked(reason, time.Now())
+					h.engine.mu.Unlock()
+				}}
+				want := protocol.CodeStopped
+				if reason == protocol.CodeDeviceUnavailable {
+					want = protocol.CodeDeviceUnavailable
+				}
+				result := h.callApp("Pkillrevoked", v31KillTask(first.Observation, task.TaskID))
+				if result.Outcome != OutcomeNotExecuted || result.Error == nil || result.Error.Code != want {
+					t.Fatalf("kill after %s during %s = %v, want not_executed/%s", reason, stage, result.Error, want)
+				}
+				if stops := h.forceStops(); len(stops) != 0 {
+					t.Fatalf("revoked kill dispatched %+v", stops)
+				}
+			})
+		}
+	}
+}
+
+type killRevocationDevice struct {
+	Device
+	stage  string
+	revoke func()
+}
+
+func (d *killRevocationDevice) TaskSnapshot(ctx context.Context) (device.TaskSnapshot, error) {
+	if d.stage == "tasks" {
+		d.revoke()
+		return device.TaskSnapshot{}, context.Canceled
+	}
+	return d.Device.TaskSnapshot(ctx)
+}
+
+func (d *killRevocationDevice) MediaPlayback(ctx context.Context) (device.MediaState, error) {
+	if d.stage == "playback" {
+		d.revoke()
+		return device.MediaState{}, context.Canceled
+	}
+	return d.Device.MediaPlayback(ctx)
+}
+
+func (d *killRevocationDevice) ExecutionIdentity(ctx context.Context) (device.BootIdentity, error) {
+	if d.stage == "execution_identity" {
+		d.revoke()
+		return device.BootIdentity{}, context.Canceled
+	}
+	return d.Device.ExecutionIdentity(ctx)
+}
+
+func (d *killRevocationDevice) PackageProcesses(ctx context.Context, pkg string, androidUserID int) (device.PackageProcesses, error) {
+	if d.stage == "processes" {
+		d.revoke()
+		return device.PackageProcesses{}, context.Canceled
+	}
+	return d.Device.PackageProcesses(ctx, pkg, androidUserID)
+}
+
 // TestAppKillUnconfirmedReceiptStaysHonest proves an unknown or failed
 // force-stop command is uncertain and is never dispatched twice.
 func TestAppKillUnconfirmedReceiptStaysHonest(t *testing.T) {
