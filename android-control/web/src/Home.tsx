@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { MessageSummary, SelfDeploy, Snapshot, ThemeMode } from './bridge/types';
+import type { MessageSummary, SelfDeploy, SelfDeployRole, Snapshot, ThemeMode, Tone } from './bridge/types';
 import { displaySummary, Icon, settingActions, shortTime } from './ui';
 
 interface HomeProps {
@@ -189,7 +189,127 @@ function Readiness({ snapshot }: Pick<HomeProps, 'snapshot'>) {
 
 const TOKEN_MASK = '••••••';
 
-function accessBadge(deploy?: SelfDeploy, running?: boolean) {
+interface LayerChip {
+  key: string;
+  label: string;
+  tone: Tone;
+}
+
+function shizukuChip(deploy: SelfDeploy | undefined, published: boolean): LayerChip {
+  if (!published || !deploy) return { key: 'shizuku', label: 'Shizuku 状态未知', tone: 'neutral' };
+  const { state, stateLabel } = deploy.shizuku;
+  const tone: Tone = state === 'ready' ? 'green'
+    : state === 'denied' || state === 'unavailable' || state === 'stopped' ? 'red'
+    : 'amber';
+  return { key: 'shizuku', label: stateLabel ?? 'Shizuku 状态未知', tone };
+}
+
+function bridgeChip(deploy: SelfDeploy | undefined, published: boolean): LayerChip {
+  if (!published || !deploy) return { key: 'bridge', label: '桥接状态未知', tone: 'neutral' };
+  const { bridge, bridgeLabel } = deploy.shizuku;
+  const tone: Tone = bridge === 'connected' ? 'green' : bridge === 'lost' ? 'red' : 'amber';
+  return { key: 'bridge', label: bridgeLabel ?? '桥接状态未知', tone };
+}
+
+function roleChip(
+  key: string,
+  title: string,
+  role: SelfDeployRole | undefined,
+  published: boolean,
+  isService: boolean,
+  serviceState: SelfDeployRole['state'] | undefined,
+  configReady: boolean,
+  rotating: boolean,
+): LayerChip {
+  if (!published || !role) return { key, label: `${title} · 状态未知`, tone: 'neutral' };
+  const parts = [title, role.stateLabel ?? '状态未知'];
+  if (role.retries > 0) parts.push(`重试 ${role.retries}`);
+  if (role.faultLabel) parts.push(role.faultLabel);
+  let tone: Tone = 'amber';
+  if (role.state === 'running') tone = 'green';
+  else if (role.state === 'failed') tone = 'red';
+  else if (role.state === 'stopped') {
+    if (!isService && serviceState === 'failed') tone = 'neutral';
+    else if (!configReady || rotating || (!isService && serviceState !== 'running')) tone = 'amber';
+    else tone = 'red';
+  }
+  return { key, label: parts.join(' · '), tone };
+}
+
+function firstAbnormalSummary(deploy: SelfDeploy, serviceTone: Tone, mcpTone: Tone): string {
+  if (deploy.faultLabel) return deploy.faultLabel;
+  if (deploy.service.state === 'failed') return deploy.service.faultLabel ?? '本机服务故障';
+  if (deploy.mcp.state === 'failed') return deploy.mcp.faultLabel ?? 'HTTP-MCP 故障';
+  if (deploy.shizuku.state !== 'ready') return deploy.shizuku.stateLabel ?? 'Shizuku 状态异常';
+  if (deploy.shizuku.bridge === 'lost') return '桥接已断开';
+  if (!deploy.shizuku.userService) return 'UserService 未连接';
+  if (serviceTone === 'red' && deploy.service.state === 'stopped') return '本机服务已停止';
+  if (mcpTone === 'red' && deploy.mcp.state === 'stopped') return 'HTTP-MCP 已停止';
+  return '组件启动中';
+}
+
+function classifyDeployLayers(deploy?: SelfDeploy, running?: boolean) {
+  const isRunning = running === true;
+  const published = isRunning && deploy?.published === true;
+  const configReady = deploy?.configReady === true;
+  const rotating = deploy?.rotating === true;
+
+  const service = roleChip('service', '本机服务', deploy?.service, published, true, deploy?.service.state, configReady, rotating);
+  const mcp = roleChip('mcp', 'HTTP-MCP', deploy?.mcp, published, false, deploy?.service.state, configReady, rotating);
+  const chips: LayerChip[] = [
+    shizukuChip(deploy, published),
+    {
+      key: 'userService',
+      label: published ? (deploy!.shizuku.userService ? 'UserService · 已连接' : 'UserService · 未连接') : 'UserService · 状态未知',
+      tone: !published ? 'neutral' : deploy!.shizuku.userService ? 'green' : 'amber',
+    },
+    bridgeChip(deploy, published),
+    service,
+    mcp,
+  ];
+
+  const allHealthy = published
+    && configReady
+    && !rotating
+    && deploy!.faultCode == null
+    && deploy!.shizuku.state === 'ready'
+    && deploy!.shizuku.userService
+    && deploy!.shizuku.bridge === 'connected'
+    && deploy!.service.state === 'running' && deploy!.service.fault == null
+    && deploy!.mcp.state === 'running' && deploy!.mcp.fault == null;
+  const abnormal = isRunning && !allHealthy;
+
+  let summary = '双服务已停止';
+  let summaryTone: Tone = 'neutral';
+  if (allHealthy) {
+    summary = 'Shizuku 与双服务正常';
+    summaryTone = 'green';
+  } else if (isRunning) {
+    if (!published || !deploy) {
+      summary = '等待监督器同步';
+      summaryTone = 'amber';
+    } else if (rotating) {
+      summary = '接入密钥重置中';
+      summaryTone = 'amber';
+    } else if (chips.some(chip => chip.tone === 'red') || deploy.faultCode != null) {
+      summary = firstAbnormalSummary(deploy, service.tone, mcp.tone);
+      summaryTone = 'red';
+    } else if (deploy.shizuku.state === 'permission_required' || deploy.shizuku.state === 'denied') {
+      summary = deploy.shizuku.stateLabel ?? '需要 Shizuku 授权';
+      summaryTone = 'amber';
+    } else if (!configReady) {
+      summary = '配置准备中';
+      summaryTone = 'amber';
+    } else {
+      summary = firstAbnormalSummary(deploy, service.tone, mcp.tone);
+      summaryTone = 'amber';
+    }
+  }
+
+  return { published, chips, allHealthy, abnormal, summary, summaryTone };
+}
+
+function accessBadge(deploy: SelfDeploy | undefined, running: boolean | undefined, allHealthy: boolean): { tone: Tone; label: string } {
   if (!running) return { tone: 'neutral', label: '后台未运行' };
   if (!deploy?.published) return { tone: 'neutral', label: '状态未知' };
   if (deploy.rotating) return { tone: 'amber', label: '重置中…' };
@@ -197,13 +317,14 @@ function accessBadge(deploy?: SelfDeploy, running?: boolean) {
     return { tone: 'red', label: '服务异常' };
   }
   if (!deploy.configReady) return { tone: 'amber', label: '配置准备中' };
-  if (deploy.service.state === 'running' && deploy.mcp.state === 'running'
-    && deploy.shizuku.state === 'ready') {
-    return { tone: 'green', label: '服务就绪' };
-  }
   if (deploy.shizuku.state === 'permission_required' || deploy.shizuku.state === 'denied') {
     return { tone: 'amber', label: '等待授权' };
   }
+  if (deploy.shizuku.state === 'unavailable' || deploy.shizuku.state === 'stopped') {
+    return { tone: 'red', label: '组件异常' };
+  }
+  if (deploy.shizuku.bridge === 'lost') return { tone: 'red', label: '桥接断开' };
+  if (allHealthy) return { tone: 'green', label: '服务就绪' };
   return { tone: 'amber', label: '服务启动中' };
 }
 
@@ -211,7 +332,9 @@ function AccessCard({ snapshot, accessToken, tokenWaiting, requestAccessToken, c
   const deploy = snapshot?.selfDeploy;
   const running = snapshot?.local.backgroundRunning === true;
   const rotating = deploy?.rotating === true;
-  const badge = accessBadge(deploy, running);
+  const layers = classifyDeployLayers(deploy, running);
+  const badge = accessBadge(deploy, running, layers.allHealthy);
+  const [layersExpanded, setLayersExpanded] = useState(false);
   const [rotatedHint, setRotatedHint] = useState(false);
   const [rotationPending, setRotationPending] = useState(false);
   const [rotateOpen, setRotateOpen] = useState(false);
@@ -221,6 +344,10 @@ function AccessCard({ snapshot, accessToken, tokenWaiting, requestAccessToken, c
   const shutdownDialog = useRef<HTMLDialogElement>(null);
   const busy = rotating || rotationPending;
   const tokenReady = running && deploy?.published === true && deploy.configReady === true && !busy;
+
+  useEffect(() => {
+    setLayersExpanded(false);
+  }, [running, layers.abnormal]);
 
   // 已发出轮换请求但监督器尚未回帧时，按钮立即进入“重置中…”；5s 无回帧则复位可重试。
   useEffect(() => {
@@ -268,8 +395,13 @@ function AccessCard({ snapshot, accessToken, tokenWaiting, requestAccessToken, c
     deploy?.mcp.state === 'failed'
       ? { name: 'HTTP-MCP', role: deploy.mcp } : null,
   ].filter((item): item is { name: string; role: NonNullable<SelfDeploy['service']> } => item != null);
+  const topFault = layers.published && deploy?.faultLabel
+    && deploy.faultLabel !== deploy.service.faultLabel
+    && deploy.faultLabel !== deploy.mcp.faultLabel
+    ? deploy.faultLabel : null;
   const shizukuNeedsPermission = deploy?.shizuku.state === 'permission_required'
     || deploy?.shizuku.state === 'denied';
+  const showLayers = layers.abnormal || layersExpanded;
 
   return (
     <section className="card access-card" aria-label="接入信息" data-status={badge.tone}>
@@ -279,36 +411,47 @@ function AccessCard({ snapshot, accessToken, tokenWaiting, requestAccessToken, c
       </div>
 
       <div className="access-endpoints">
-        <div className="access-row">
-          <span className="access-label">HTTP-MCP</span>
+        <div className="access-endpoint-item">
+          <div className="access-endpoint-head">
+            <span className="access-label">HTTP-MCP<span className="access-rec-badge">推荐</span></span>
+            <button className="small-action" onClick={() => window.ControlNative?.copyMcpUrl()}
+              aria-label="复制 HTTP-MCP 地址">复制</button>
+          </div>
           <code className="access-url">{deploy?.mcpUrl ?? 'http://127.0.0.1:18882/mcp'}</code>
-          <button className="small-action" onClick={() => window.ControlNative?.copyMcpUrl()}
-            aria-label="复制 HTTP-MCP 地址">复制</button>
         </div>
-        <div className="access-row">
-          <span className="access-label">裸 HTTP</span>
+        <div className="access-endpoint-item">
+          <div className="access-endpoint-head">
+            <span className="access-label">裸 HTTP</span>
+            <button className="small-action" onClick={() => window.ControlNative?.copyHttpUrl()}
+              aria-label="复制裸 HTTP 地址">复制</button>
+          </div>
           <code className="access-url">{deploy?.httpUrl ?? 'http://127.0.0.1:18880'}</code>
-          <button className="small-action" onClick={() => window.ControlNative?.copyHttpUrl()}
-            aria-label="复制裸 HTTP 地址">复制</button>
         </div>
       </div>
 
-      <div className="access-row access-token-row">
-        <span className="access-label">接入密钥</span>
+      <div className="access-token-box">
+        <div className="access-token-head">
+          <span className="access-label">接入密钥</span>
+          <span className="access-actions">
+            <button className="small-action" aria-label={accessToken ? '隐藏接入密钥' : '查看接入密钥'}
+              disabled={tokenWaiting || (!accessToken && !tokenReady)} onClick={requestReveal}>
+              {accessToken ? '隐藏' : tokenWaiting ? '读取中…' : '查看'}
+            </button>
+            <button className="small-action" aria-label="复制接入密钥" disabled={!tokenReady}
+              onClick={copyAccessToken}>复制</button>
+            <button className="small-action" aria-label="重新生成接入密钥" disabled={!tokenReady}
+              onClick={() => setRotateOpen(true)}>{busy ? '重置中…' : '重新生成'}</button>
+          </span>
+        </div>
         <code className={`access-token${accessToken ? '' : ' is-masked'}`}>{accessToken || TOKEN_MASK}</code>
-        <span className="access-actions">
-          <button className="small-action" aria-label={accessToken ? '隐藏接入密钥' : '查看接入密钥'}
-            disabled={tokenWaiting || (!accessToken && !tokenReady)} onClick={requestReveal}>
-            {accessToken ? '隐藏' : tokenWaiting ? '读取中…' : '查看'}
-          </button>
-          <button className="small-action" aria-label="复制接入密钥" disabled={!tokenReady}
-            onClick={copyAccessToken}>复制</button>
-          <button className="small-action" aria-label="重新生成接入密钥" disabled={!tokenReady}
-            onClick={() => setRotateOpen(true)}>{busy ? '重置中…' : '重新生成'}</button>
-        </span>
+        {rotatedHint && <p className="access-hint tone-green tone-ink" role="status">已生成新接入密钥</p>}
       </div>
 
-      {rotatedHint && <p className="access-hint tone-green tone-ink" role="status">已生成新接入密钥</p>}
+      {topFault && (
+        <div className="access-alert tone-red">
+          <span>监督异常：{topFault}</span>
+        </div>
+      )}
 
       {failures.map(({ name, role }) => (
         <div className="access-alert tone-red" key={name}>
@@ -327,20 +470,38 @@ function AccessCard({ snapshot, accessToken, tokenWaiting, requestAccessToken, c
         </div>
       )}
 
-      <div className="access-layers secondary">
-        <span>Shizuku：{deploy?.shizuku.stateLabel ?? '状态未知'}</span>
-        <span>UserService：{deploy?.shizuku.userService ? '已连接' : '未连接'}</span>
-        <span>{deploy?.shizuku.bridgeLabel ?? '桥接状态未知'}</span>
-      </div>
-      <div className="access-layers secondary">
-        <span>本机服务：{deploy?.service.stateLabel ?? '状态未知'}{deploy && deploy.service.retries > 0 ? ` · 重试 ${deploy.service.retries}` : ''}{deploy?.service.faultLabel ? ` · ${deploy.service.faultLabel}` : ''}</span>
-        <span>HTTP-MCP：{deploy?.mcp.stateLabel ?? '状态未知'}{deploy && deploy.mcp.retries > 0 ? ` · 重试 ${deploy.mcp.retries}` : ''}{deploy?.mcp.faultLabel ? ` · ${deploy.mcp.faultLabel}` : ''}</span>
+      <div className="access-layers-box">
+        {layers.abnormal ? (
+          <div className="access-layers-head">
+            <span className="secondary font-semibold">组件状态</span>
+            <span className={`tone-${layers.summaryTone} tone-ink text-[0.6875rem] truncate`}>{layers.summary}</span>
+          </div>
+        ) : (
+          <button type="button" className="access-layers-toggle" aria-expanded={layersExpanded}
+            aria-controls="access-component-layers" onClick={() => setLayersExpanded(value => !value)}>
+            <span className="secondary font-semibold shrink-0">组件状态</span>
+            <span className={`tone-${layers.summaryTone} tone-ink text-[0.6875rem] truncate`}>{layers.summary}</span>
+            <Icon name={layersExpanded ? 'up' : 'down'} className="muted ml-auto" />
+          </button>
+        )}
+        {showLayers && (
+          <div id="access-component-layers" className="access-layers-chips">
+            {layers.chips.map(({ key, label, tone }) => (
+              <span className={`pill access-layer-chip tone-${tone}`} key={key}>
+                <i aria-hidden="true" />{label}
+              </span>
+            ))}
+          </div>
+        )}
       </div>
 
       <div className="access-secondary">
-        <button className="access-shutdown" disabled={!running}
+        <div className="min-w-0">
+          <div className="access-shutdown-title">关闭后台服务</div>
+          <div className="muted text-[0.6875rem] leading-snug mt-0.5">停止双服务与前台服务；重新打开 App 可恢复</div>
+        </div>
+        <button className="small-action access-danger shrink-0" disabled={!running}
           onClick={() => setShutdownOpen(true)}>关闭后台</button>
-        <span className="muted text-[0.6875rem]">停止双服务与前台服务；重新打开 App 可恢复</span>
       </div>
 
       {rotateOpen && (

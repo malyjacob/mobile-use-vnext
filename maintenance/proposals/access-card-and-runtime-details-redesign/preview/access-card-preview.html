@@ -1,0 +1,1327 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mobile Use 控制 App · 「接入信息」与「运行详情」优化预览（路线 B）</title>
+  <style>
+    :root {
+      --wb-bg: #F1F5F9;
+      --wb-card: #FFFFFF;
+      --wb-surface-2: #F8FAFC;
+      --wb-border: #CBD5E1;
+      --wb-text: #0F172A;
+      --wb-text-2: #475569;
+      --wb-text-3: #64748B;
+      --wb-primary: #2563EB;
+      --wb-primary-fg: #FFFFFF;
+      --wb-shadow: 0 4px 20px rgba(15, 23, 42, 0.06);
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --wb-bg: #090C12;
+        --wb-card: #121722;
+        --wb-surface-2: #181F2E;
+        --wb-border: rgba(255, 255, 255, 0.12);
+        --wb-text: #F1F5F9;
+        --wb-text-2: #94A3B8;
+        --wb-text-3: #94A3B8;
+        --wb-primary: #3B82F6;
+        --wb-primary-fg: #FFFFFF;
+        --wb-shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
+      }
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      margin: 0;
+      padding: 20px 16px 32px;
+      font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+      font-variant-numeric: tabular-nums;
+      background: var(--wb-bg);
+      color: var(--wb-text);
+      line-height: 1.45;
+    }
+
+    .wb-wrap {
+      max-width: 1020px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .wb-card {
+      background: var(--wb-card);
+      border: 1px solid var(--wb-border);
+      border-radius: 16px;
+      padding: 14px 16px;
+      box-shadow: var(--wb-shadow);
+    }
+
+    .wb-top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .wb-title {
+      margin: 0;
+      font-size: 14px;
+      font-weight: 700;
+    }
+
+    .wb-sub {
+      margin: 3px 0 0;
+      font-size: 12px;
+      color: var(--wb-text-2);
+    }
+
+    .wb-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px 18px;
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px solid var(--wb-border);
+      font-size: 12px;
+    }
+
+    .wb-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .wb-group-label {
+      color: var(--wb-text-2);
+      font-weight: 600;
+      margin-right: 2px;
+    }
+
+    .wb-btn {
+      padding: 5px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--wb-border);
+      background: transparent;
+      color: var(--wb-text-2);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .wb-btn.is-active {
+      background: var(--wb-primary);
+      border-color: var(--wb-primary);
+      color: var(--wb-primary-fg);
+    }
+
+    .wb-stage {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-start;
+      justify-content: center;
+      gap: 24px;
+    }
+
+    .wb-col {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      max-width: 100%;
+    }
+
+    .wb-col-label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--wb-text-2);
+    }
+
+    .wb-col-label.is-primary {
+      color: var(--wb-primary);
+    }
+
+    /* 1:1 Control App WebView tokens */
+    .mu-phone {
+      --mu-scale: 1;
+      font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+    }
+    .mu-phone[data-mu-theme="dark"] {
+      --mu-bg: #0B0D12;
+      --mu-surface: #141821;
+      --mu-surface-2: #1B202C;
+      --mu-border: rgba(255, 255, 255, 0.09);
+      --mu-text: #F1F5F9;
+      --mu-text-2: #94A3B8;
+      --mu-text-3: #94A3B8;
+      --mu-blue: #3B82F6;
+      --mu-green: #22C55E;
+      --mu-amber: #F59E0B;
+      --mu-red: #EF4444;
+      --mu-neutral: #64748B;
+      --mu-blue-ink: #93C5FD;
+      --mu-green-ink: #4ADE80;
+      --mu-amber-ink: #FBBF24;
+      --mu-red-ink: #FCA5A5;
+      --mu-blue-soft: rgba(59, 130, 246, 0.18);
+      --mu-green-soft: rgba(34, 197, 94, 0.16);
+      --mu-amber-soft: rgba(245, 158, 11, 0.17);
+      --mu-red-soft: rgba(239, 68, 68, 0.18);
+      --mu-neutral-soft: rgba(148, 163, 184, 0.14);
+      --mu-card-shadow: 0 1px 2px rgba(0, 0, 0, 0.30), 0 6px 18px rgba(0, 0, 0, 0.25);
+      --mu-sheet-shadow: 0 -12px 32px rgba(0, 0, 0, 0.55);
+      --mu-dock-bg: rgba(11, 13, 18, 0.92);
+      --mu-solid-blue: #2563EB;
+      --mu-solid-red: #DC2626;
+    }
+    .mu-phone[data-mu-theme="light"] {
+      --mu-bg: #F6F7F9;
+      --mu-surface: #FFFFFF;
+      --mu-surface-2: #F1F3F6;
+      --mu-border: rgba(15, 23, 42, 0.08);
+      --mu-text: #0F172A;
+      --mu-text-2: #475569;
+      --mu-text-3: #64748B;
+      --mu-blue: #2563EB;
+      --mu-green: #16A34A;
+      --mu-amber: #D97706;
+      --mu-red: #DC2626;
+      --mu-neutral: #64748B;
+      --mu-blue-ink: #1D4ED8;
+      --mu-green-ink: #166534;
+      --mu-amber-ink: #92400E;
+      --mu-red-ink: #B91C1C;
+      --mu-blue-soft: rgba(37, 99, 235, 0.10);
+      --mu-green-soft: rgba(22, 163, 74, 0.11);
+      --mu-amber-soft: rgba(217, 119, 6, 0.12);
+      --mu-red-soft: rgba(220, 38, 38, 0.10);
+      --mu-neutral-soft: rgba(100, 116, 139, 0.12);
+      --mu-card-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 4px 14px rgba(15, 23, 42, 0.04);
+      --mu-sheet-shadow: 0 -10px 30px rgba(15, 23, 42, 0.14);
+      --mu-dock-bg: rgba(246, 247, 249, 0.92);
+      --mu-solid-blue: #2563EB;
+      --mu-solid-red: #DC2626;
+    }
+
+    .mu-tone-blue { --t: var(--mu-blue); --t-ink: var(--mu-blue-ink); --t-soft: var(--mu-blue-soft); }
+    .mu-tone-green { --t: var(--mu-green); --t-ink: var(--mu-green-ink); --t-soft: var(--mu-green-soft); }
+    .mu-tone-amber { --t: var(--mu-amber); --t-ink: var(--mu-amber-ink); --t-soft: var(--mu-amber-soft); }
+    .mu-tone-red { --t: var(--mu-red); --t-ink: var(--mu-red-ink); --t-soft: var(--mu-red-soft); }
+    .mu-tone-neutral { --t: var(--mu-neutral); --t-ink: var(--mu-text-2); --t-soft: var(--mu-neutral-soft); }
+
+    .mu-shell {
+      position: relative;
+      background: var(--mu-bg);
+      color: var(--mu-text);
+      border: 1px solid var(--mu-border);
+      border-radius: 24px;
+      overflow: hidden;
+      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.25);
+      transition: width 180ms ease;
+    }
+
+    .mu-scroll-body {
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 11px;
+    }
+
+    .mu-card {
+      border: 1px solid var(--mu-border);
+      border-radius: 18px;
+      padding: 14px;
+      background: var(--mu-surface);
+      box-shadow: var(--mu-card-shadow);
+      overflow-wrap: anywhere;
+    }
+
+    .mu-card-context {
+      opacity: 0.78;
+    }
+
+    .mu-card-trigger {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      text-align: left;
+      cursor: pointer;
+      color: inherit;
+    }
+
+    .mu-card-trigger:hover {
+      border-color: var(--mu-blue);
+    }
+
+    .mu-row-between {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .mu-card-title {
+      margin: 0;
+      font-size: calc(14px * var(--mu-scale));
+      font-weight: 600;
+    }
+
+    .mu-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: calc(11px * var(--mu-scale));
+      line-height: 1.45;
+      font-weight: 600;
+      background: var(--t-soft);
+      color: var(--t-ink);
+    }
+
+    .mu-pill i {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--t);
+      flex: none;
+    }
+
+    .mu-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      min-height: 30px;
+      padding: 4px 10px;
+      border: 1px solid var(--mu-border);
+      border-radius: 10px;
+      background: var(--mu-surface);
+      color: var(--mu-blue-ink);
+      font-size: calc(12px * var(--mu-scale));
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    .mu-btn:hover:not(:disabled) { border-color: var(--mu-blue); }
+    .mu-btn:active:not(:disabled) { opacity: 0.8; }
+    .mu-btn:disabled { opacity: 0.5; cursor: default; }
+
+    .mu-btn-danger {
+      color: var(--mu-red-ink);
+      border-color: color-mix(in srgb, var(--mu-red), transparent 60%);
+      background: transparent;
+    }
+
+    .mu-subbox {
+      border-radius: 14px;
+      background: var(--mu-surface-2);
+      border: 1px solid color-mix(in srgb, var(--mu-border), transparent 35%);
+    }
+
+    .mu-endpoint-item {
+      padding: 9px 11px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .mu-endpoint-item + .mu-endpoint-item {
+      border-top: 1px solid var(--mu-border);
+    }
+
+    .mu-endpoint-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      min-height: 30px;
+    }
+
+    .mu-endpoint-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: calc(12px * var(--mu-scale));
+      font-weight: 600;
+      color: var(--mu-text-2);
+    }
+
+    .mu-badge-rec {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px 6px;
+      border-radius: 999px;
+      font-size: calc(11px * var(--mu-scale));
+      line-height: 1.3;
+      font-weight: 600;
+      background: var(--mu-blue-soft);
+      color: var(--mu-blue-ink);
+    }
+
+    .mu-code-line {
+      font-family: ui-monospace, 'SFMono-Regular', Consolas, monospace;
+      font-size: calc(12px * var(--mu-scale));
+      line-height: 1.45;
+      color: var(--mu-text);
+      overflow-wrap: anywhere;
+      user-select: all;
+    }
+
+    .mu-token-box {
+      padding: 9px 11px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+
+    .mu-token-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .mu-token-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .mu-token-slot {
+      padding: 7px 9px;
+      border-radius: 10px;
+      background: color-mix(in srgb, var(--mu-surface), transparent 35%);
+      border: 1px solid var(--mu-border);
+      font-family: ui-monospace, 'SFMono-Regular', Consolas, monospace;
+      font-size: calc(12px * var(--mu-scale));
+      line-height: 1.5;
+      color: var(--mu-text);
+      overflow-wrap: anywhere;
+    }
+
+    .mu-token-slot.is-masked {
+      color: var(--mu-text-3);
+      letter-spacing: 0.18em;
+      user-select: none;
+    }
+
+    .mu-alert {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 10px;
+      border-radius: 12px;
+      background: var(--t-soft);
+      color: var(--t-ink);
+      font-size: calc(12px * var(--mu-scale));
+      font-weight: 500;
+    }
+
+    .mu-layers-box {
+      border-radius: 12px;
+      background: var(--mu-surface-2);
+      padding: 8px 10px;
+    }
+
+    .mu-layers-head {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: transparent;
+      border: none;
+      padding: 0;
+      color: inherit;
+      text-align: left;
+      font-size: calc(12px * var(--mu-scale));
+    }
+
+    .mu-layers-toggle { cursor: pointer; }
+
+    .mu-chips-wrap {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 9px;
+      padding-top: 8px;
+      border-top: 1px solid var(--mu-border);
+    }
+
+    .mu-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: calc(11px * var(--mu-scale));
+      font-weight: 500;
+      background: var(--t-soft);
+      color: var(--t-ink);
+    }
+
+    .mu-chip.is-ok {
+      background: var(--mu-surface);
+      border: 1px solid var(--mu-border);
+      color: var(--mu-text-2);
+    }
+
+    .mu-chip i {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--t);
+      flex: none;
+    }
+
+    .mu-shutdown-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding-top: 10px;
+      border-top: 1px solid var(--mu-border);
+    }
+
+    .mu-dock {
+      padding: 10px 14px 12px;
+      border-top: 1px solid var(--mu-border);
+      background: var(--mu-dock-bg);
+    }
+
+    .mu-dock-btn {
+      display: flex;
+      width: 100%;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      min-height: 44px;
+      border-radius: 14px;
+      color: #FFFFFF;
+      font-size: calc(14px * var(--mu-scale));
+      font-weight: 700;
+      border: none;
+      cursor: pointer;
+    }
+
+    .mu-dock-stop { background: var(--mu-solid-red); }
+    .mu-dock-start { background: var(--mu-solid-blue); }
+
+    /* Legacy comparison styles */
+    .legacy-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      flex-wrap: wrap;
+      font-size: calc(12px * var(--mu-scale));
+    }
+    .legacy-url {
+      flex: 1;
+      min-width: 0;
+      overflow-wrap: anywhere;
+      font-family: ui-monospace, monospace;
+      font-size: calc(11px * var(--mu-scale));
+    }
+    .legacy-token {
+      flex: 1;
+      min-width: 0;
+      overflow-wrap: anywhere;
+      font-family: ui-monospace, monospace;
+      font-size: calc(12px * var(--mu-scale));
+      letter-spacing: 0.12em;
+      color: var(--mu-text-3);
+    }
+
+    /* Dialog & RuntimeSheet Drawer inside phone frame */
+    .mu-modal-backdrop {
+      position: absolute;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.52);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 20;
+    }
+    .mu-modal-backdrop[hidden] { display: none; }
+    .mu-modal {
+      width: 100%;
+      max-width: 316px;
+      border-radius: 18px;
+      padding: 16px;
+      background: var(--mu-surface);
+      border: 1px solid var(--mu-border);
+      color: var(--mu-text);
+      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
+    }
+
+    .mu-sheet-overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.48);
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      z-index: 22;
+    }
+    .mu-sheet-overlay[hidden] { display: none; }
+    .mu-sheet {
+      width: 100%;
+      max-height: 86%;
+      display: flex;
+      flex-direction: column;
+      border-radius: 22px 22px 0 0;
+      border-top: 1px solid var(--mu-border);
+      background: var(--mu-surface);
+      box-shadow: var(--mu-sheet-shadow);
+    }
+    .mu-sheet-header {
+      padding: 10px 14px 10px;
+      border-bottom: 1px solid var(--mu-border);
+    }
+    .mu-sheet-handle {
+      display: block;
+      width: 34px;
+      height: 4px;
+      margin: 0 auto 8px;
+      border-radius: 999px;
+      background: var(--mu-text-3);
+      opacity: 0.35;
+    }
+    .mu-sheet-body {
+      padding: 12px 14px 16px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .mu-sheet-group {
+      padding: 10px 12px;
+      border-radius: 14px;
+      border: 1px solid var(--mu-border);
+      background: var(--mu-surface-2);
+      font-size: calc(12px * var(--mu-scale));
+    }
+    .mu-sheet-group h3 {
+      margin: 0;
+      font-size: calc(12px * var(--mu-scale));
+      color: var(--mu-text-3);
+      font-weight: 600;
+    }
+    .mu-sheet-group dl {
+      margin: 8px 0 0;
+    }
+    .mu-sheet-group dl > div {
+      display: grid;
+      grid-template-columns: minmax(0, auto) minmax(0, 1fr);
+      gap: 10px;
+    }
+    .mu-sheet-group dl > div + div {
+      margin-top: 5px;
+    }
+    .mu-sheet-group dt { color: var(--mu-text-2); }
+    .mu-sheet-group dd {
+      margin: 0;
+      text-align: right;
+      font-family: ui-monospace, monospace;
+      overflow-wrap: anywhere;
+    }
+
+    .mu-toast {
+      position: absolute;
+      left: 50%;
+      bottom: 68px;
+      transform: translateX(-50%);
+      max-width: calc(100% - 28px);
+      padding: 7px 14px;
+      border-radius: 12px;
+      background: var(--mu-text);
+      color: var(--mu-bg);
+      font-size: 12px;
+      font-weight: 500;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 150ms ease;
+      z-index: 30;
+      white-space: nowrap;
+    }
+    .mu-toast.is-visible { opacity: 1; }
+  </style>
+</head>
+<body>
+  <div class="wb-wrap">
+    <section class="wb-card">
+      <div class="wb-top">
+        <div>
+          <h1 class="wb-title">「接入信息」卡片与「运行详情」抽屉优化预览（路线 B）</h1>
+          <p class="wb-sub">离线静态交互原型 · 可点击查看密钥、展开组件状态、关闭后台与打开下方「运行详情」抽屉</p>
+        </div>
+        <div class="wb-group">
+          <button type="button" data-compare="single" class="wb-btn ctrl-compare">仅看新设计</button>
+          <button type="button" data-compare="split" class="wb-btn ctrl-compare">现状 vs 优化后</button>
+          <button type="button" id="btn-open-sheet-top" class="wb-btn">打开运行详情</button>
+        </div>
+      </div>
+
+      <div class="wb-toolbar">
+        <div class="wb-group">
+          <span class="wb-group-label">运行状态:</span>
+          <button type="button" data-preset="ready" class="wb-btn ctrl-preset">服务就绪</button>
+          <button type="button" data-preset="auth" class="wb-btn ctrl-preset">Shizuku 需授权</button>
+          <button type="button" data-preset="fault" class="wb-btn ctrl-preset">服务异常</button>
+          <button type="button" data-preset="stopped" class="wb-btn ctrl-preset">后台未运行</button>
+        </div>
+        <div class="wb-group">
+          <span class="wb-group-label">主题:</span>
+          <button type="button" data-theme="dark" class="wb-btn ctrl-theme">深色</button>
+          <button type="button" data-theme="light" class="wb-btn ctrl-theme">浅色</button>
+        </div>
+        <div class="wb-group">
+          <span class="wb-group-label">视口:</span>
+          <button type="button" data-width="352" class="wb-btn ctrl-width">352px 窄屏</button>
+          <button type="button" data-width="390" class="wb-btn ctrl-width">390px 标准</button>
+          <button type="button" id="btn-scale" class="wb-btn">大字号 1.15×</button>
+        </div>
+      </div>
+    </section>
+
+    <div class="wb-stage">
+      <!-- Legacy reference -->
+      <div id="legacy-column" class="wb-col" hidden>
+        <span class="wb-col-label">现状（对应截屏布局）</span>
+        <div class="mu-phone" data-mu-theme="dark">
+          <div id="legacy-shell" class="mu-shell" style="width: 352px;">
+            <div class="mu-scroll-body">
+              <div class="mu-card mu-card-context">
+                <div class="mu-row-between" style="font-size: calc(13px * var(--mu-scale)); font-weight: 600;">
+                  <span>Agent 消息 <span style="font-weight: 400; color: var(--mu-text-3);">共 2 条</span></span>
+                  <span style="color: var(--mu-text-3);">›</span>
+                </div>
+                <div style="margin-top: 6px; font-size: calc(12px * var(--mu-scale)); color: var(--mu-text-2);">13:31 · 验收测试消息</div>
+              </div>
+
+              <section class="mu-card" style="display: flex; flex-direction: column; gap: 10px;">
+                <div class="mu-row-between">
+                  <h2 class="mu-card-title">接入信息</h2>
+                  <span class="mu-pill mu-tone-green"><i aria-hidden="true"></i>服务就绪</span>
+                </div>
+                <div class="mu-subbox" style="padding: 8px; display: flex; flex-direction: column; gap: 6px;">
+                  <div class="legacy-row">
+                    <span style="color: var(--mu-text-2); flex: none;">HTTP-MCP</span>
+                    <code class="legacy-url">http://127.0.0.1:18882/mcp</code>
+                    <button type="button" class="mu-btn">复制</button>
+                  </div>
+                  <div class="legacy-row">
+                    <span style="color: var(--mu-text-2); flex: none;">裸 HTTP</span>
+                    <code class="legacy-url">http://127.0.0.1:18880</code>
+                    <button type="button" class="mu-btn">复制</button>
+                  </div>
+                </div>
+                <div class="mu-subbox legacy-row" style="padding: 8px;">
+                  <span style="color: var(--mu-text-2); flex: none;">接入密钥</span>
+                  <code class="legacy-token">••••••</code>
+                  <span style="display: flex; gap: 6px; flex-wrap: wrap;">
+                    <button type="button" class="mu-btn">查看</button>
+                    <button type="button" class="mu-btn">复制</button>
+                    <button type="button" class="mu-btn">重新生成</button>
+                  </span>
+                </div>
+                <div style="display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: calc(11px * var(--mu-scale)); color: var(--mu-text-2);">
+                  <span>Shizuku：Shizuku 已授权</span>
+                  <span>UserService：已连接</span>
+                  <span>桥接已连接</span>
+                </div>
+                <div style="display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: calc(11px * var(--mu-scale)); color: var(--mu-text-2);">
+                  <span>本机服务：运行中</span>
+                  <span>HTTP-MCP：运行中</span>
+                </div>
+                <div class="mu-shutdown-row" style="padding-top: 6px;">
+                  <span style="color: var(--mu-red-ink); font-size: calc(12px * var(--mu-scale)); font-weight: 600; padding: 4px 6px;">关闭后台</span>
+                  <span style="color: var(--mu-text-3); font-size: calc(11px * var(--mu-scale));">停止双服务与前台服务；重新打开 App 可恢复</span>
+                </div>
+              </section>
+            </div>
+            <div class="mu-dock">
+              <button type="button" class="mu-dock-btn mu-dock-stop" disabled>停止操作</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Redesigned view -->
+      <div class="wb-col">
+        <span id="new-column-label" class="wb-col-label is-primary" hidden>优化后（路线 B + 运行详情补齐）</span>
+        <div class="mu-phone" data-mu-theme="dark">
+          <div id="new-shell" class="mu-shell" style="width: 352px;">
+            <div class="mu-scroll-body">
+              <div class="mu-card mu-card-context">
+                <div class="mu-row-between" style="font-size: calc(13px * var(--mu-scale)); font-weight: 600;">
+                  <span>Agent 消息 <span style="font-weight: 400; color: var(--mu-text-3);">共 2 条</span></span>
+                  <span style="color: var(--mu-text-3);">›</span>
+                </div>
+                <div style="margin-top: 6px; font-size: calc(12px * var(--mu-scale)); color: var(--mu-text-2);">13:31 · 验收测试消息</div>
+              </div>
+
+              <!-- Redesigned AccessCard -->
+              <section class="mu-card" aria-label="接入信息" style="display: flex; flex-direction: column; gap: 10px;">
+                <div class="mu-row-between">
+                  <h2 class="mu-card-title">接入信息</h2>
+                  <span id="card-badge" class="mu-pill mu-tone-green"><i aria-hidden="true"></i><span id="card-badge-text">服务就绪</span></span>
+                </div>
+
+                <div class="mu-subbox">
+                  <div class="mu-endpoint-item">
+                    <div class="mu-endpoint-top">
+                      <span class="mu-endpoint-label">HTTP-MCP <span class="mu-badge-rec">推荐</span></span>
+                      <button type="button" id="btn-copy-mcp" class="mu-btn">复制</button>
+                    </div>
+                    <code class="mu-code-line">http://127.0.0.1:18882/mcp</code>
+                  </div>
+                  <div class="mu-endpoint-item">
+                    <div class="mu-endpoint-top">
+                      <span class="mu-endpoint-label">裸 HTTP</span>
+                      <button type="button" id="btn-copy-http" class="mu-btn">复制</button>
+                    </div>
+                    <code class="mu-code-line">http://127.0.0.1:18880</code>
+                  </div>
+                </div>
+
+                <div class="mu-subbox mu-token-box">
+                  <div class="mu-token-top">
+                    <span class="mu-endpoint-label">接入密钥</span>
+                    <div class="mu-token-actions">
+                      <button type="button" id="btn-reveal" class="mu-btn">查看</button>
+                      <button type="button" id="btn-copy-token" class="mu-btn">复制</button>
+                      <button type="button" id="btn-rotate" class="mu-btn">重新生成</button>
+                    </div>
+                  </div>
+                  <div id="token-slot" class="mu-token-slot is-masked">••••••</div>
+                  <p id="rotated-hint" hidden style="margin: 0; font-size: calc(12px * var(--mu-scale)); color: var(--mu-green-ink);">已生成新接入密钥</p>
+                </div>
+
+                <div id="alert-fault" hidden class="mu-alert mu-tone-red">
+                  <span>本机服务：服务端口监听失败</span>
+                  <button type="button" id="btn-retry" class="mu-btn" style="color: var(--mu-red-ink); border-color: color-mix(in srgb, var(--mu-red), transparent 55%);">重试</button>
+                </div>
+
+                <div id="alert-shizuku" hidden class="mu-alert mu-tone-amber">
+                  <span>需要 Shizuku 授权</span>
+                  <button type="button" id="btn-grant" class="mu-btn" style="color: var(--mu-amber-ink); border-color: color-mix(in srgb, var(--mu-amber), transparent 55%);">去授权</button>
+                </div>
+
+                <!-- Route B: collapsed when healthy/stopped, auto-expanded (non-collapsible header) when running & abnormal -->
+                <div class="mu-layers-box">
+                  <button type="button" id="layers-toggle" class="mu-layers-head mu-layers-toggle" aria-expanded="false">
+                    <span style="display: flex; align-items: center; gap: 8px; min-width: 0;">
+                      <span style="font-weight: 600; color: var(--mu-text-2);">组件状态</span>
+                      <span id="layers-summary-toggle" style="color: var(--mu-green-ink);">Shizuku 与双服务正常</span>
+                    </span>
+                    <svg id="layers-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color: var(--mu-text-3); flex: none; transition: transform 150ms ease;">
+                      <path d="m6 9 6 6 6-6" />
+                    </svg>
+                  </button>
+                  <div id="layers-static-head" class="mu-layers-head" hidden>
+                    <span style="display: flex; align-items: center; gap: 8px; min-width: 0;">
+                      <span style="font-weight: 600; color: var(--mu-text-2);">组件状态</span>
+                      <span id="layers-summary-static" style="color: var(--mu-amber-ink);">需要 Shizuku 授权</span>
+                    </span>
+                  </div>
+                  <div id="layers-chips" hidden class="mu-chips-wrap"></div>
+                </div>
+
+                <div class="mu-shutdown-row">
+                  <div style="min-width: 0;">
+                    <div style="font-size: calc(12px * var(--mu-scale)); font-weight: 600; color: var(--mu-text-2);">关闭后台服务</div>
+                    <div style="font-size: calc(11px * var(--mu-scale)); color: var(--mu-text-3); margin-top: 2px;">停止双服务与前台服务；重新打开 App 可恢复</div>
+                  </div>
+                  <button type="button" id="btn-shutdown" class="mu-btn mu-btn-danger" style="flex: none;">关闭后台</button>
+                </div>
+              </section>
+
+              <!-- RuntimeSheet trigger -->
+              <button type="button" id="btn-open-sheet" class="mu-card mu-card-trigger">
+                <div>
+                  <div style="font-size: calc(13px * var(--mu-scale)); font-weight: 600;">运行详情</div>
+                  <div style="margin-top: 3px; font-family: ui-monospace, monospace; font-size: calc(11px * var(--mu-scale)); color: var(--mu-text-3);">虚拟屏未创建 · 查看连接与清理明细</div>
+                </div>
+                <span style="color: var(--mu-text-3);">^</span>
+              </button>
+            </div>
+
+            <div class="mu-dock">
+              <button type="button" id="btn-dock" class="mu-dock-btn mu-dock-stop">停止操作</button>
+            </div>
+
+            <!-- Rotate dialog -->
+            <div id="dialog-rotate" hidden class="mu-modal-backdrop">
+              <div class="mu-modal">
+                <h3 style="margin: 0; font-size: 15px; font-weight: 700;">重新生成接入密钥？</h3>
+                <p style="margin: 8px 0 0; font-size: 13px; line-height: 1.55; color: var(--mu-text-2);">当前活动会话将被中止，原有密钥立即失效，所有已连接 Agent 需更换新密钥。内部通道、账本与消息保留。</p>
+                <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px;">
+                  <button type="button" id="rotate-cancel" class="mu-btn">取消</button>
+                  <button type="button" id="rotate-confirm" class="mu-btn mu-btn-danger">确认重新生成</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Shutdown dialog -->
+            <div id="dialog-shutdown" hidden class="mu-modal-backdrop">
+              <div class="mu-modal">
+                <h3 style="margin: 0; font-size: 15px; font-weight: 700;">关闭后台？</h3>
+                <p style="margin: 8px 0 0; font-size: 13px; line-height: 1.55; color: var(--mu-text-2);">将停止两个本机服务与前台服务，所有 Agent 连接会断开；接入密钥、账本与消息保留，重新打开本 App 即可恢复。只结束当前会话请使用「停止操作」。</p>
+                <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px;">
+                  <button type="button" id="shutdown-cancel" class="mu-btn">取消</button>
+                  <button type="button" id="shutdown-confirm" class="mu-btn mu-btn-danger">确认关闭后台</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- RuntimeSheet drawer preview -->
+            <div id="runtime-sheet" hidden class="mu-sheet-overlay">
+              <div class="mu-sheet" role="dialog" aria-label="运行详情">
+                <header class="mu-sheet-header">
+                  <span class="mu-sheet-handle" aria-hidden="true"></span>
+                  <div class="mu-row-between">
+                    <h2 style="margin: 0; font-size: 14px; font-weight: 600;">运行详情</h2>
+                    <div style="display: flex; gap: 8px;">
+                      <button type="button" id="btn-copy-summary" class="mu-btn" style="background: var(--mu-surface-2);">复制摘要</button>
+                      <button type="button" id="btn-close-sheet" class="mu-btn" style="background: var(--mu-surface-2); color: var(--mu-text-2);">关闭</button>
+                    </div>
+                  </div>
+                </header>
+                <div class="mu-sheet-body">
+                  <section class="mu-sheet-group">
+                    <h3>连接与版本</h3>
+                    <dl>
+                      <div><dt>连接状态</dt><dd id="rs-conn">已连接 · 共同契约 37</dd></div>
+                      <div><dt>App 版本</dt><dd>0.46.0</dd></div>
+                      <div><dt>共同契约</dt><dd>37</dd></div>
+                    </dl>
+                  </section>
+                  <section class="mu-sheet-group">
+                    <h3>会话与当前工作</h3>
+                    <dl>
+                      <div><dt>可用性</dt><dd id="rs-avail">就绪</dd></div>
+                      <div><dt>当前会话</dt><dd>无</dd></div>
+                    </dl>
+                  </section>
+                  <section class="mu-sheet-group">
+                    <h3>屏幕描述</h3>
+                    <dl>
+                      <div><dt>所选模式</dt><dd>虚拟屏</dd></div>
+                      <div><dt>显示参数</dt><dd>无</dd></div>
+                    </dl>
+                  </section>
+                  <section class="mu-sheet-group">
+                    <h3>资源清理与本机能力</h3>
+                    <dl>
+                      <div><dt>清理总态</dt><dd>无</dd></div>
+                      <div><dt>后台运行</dt><dd id="rs-bg">是</dd></div>
+                    </dl>
+                  </section>
+                  <section class="mu-sheet-group" style="border-color: color-mix(in srgb, var(--mu-blue), transparent 65%);">
+                    <h3 style="color: var(--mu-blue-ink);">自部署与组件状态（本次新增）</h3>
+                    <dl id="rs-selfdeploy-dl"></dl>
+                  </section>
+                </div>
+              </div>
+            </div>
+
+            <div id="mu-toast" class="mu-toast" role="status"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const SAMPLE_TOKEN = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+
+    const PRESETS = {
+      ready: {
+        running: true,
+        badgeTone: 'green',
+        badgeText: '服务就绪',
+        summaryTone: 'var(--mu-green-ink)',
+        summaryText: 'Shizuku 与双服务正常',
+        abnormal: false,
+        faultAlert: false,
+        shizukuAlert: false,
+        chips: [
+          { label: 'Shizuku 已授权', tone: 'green', ok: true },
+          { label: 'UserService · 已连接', tone: 'green', ok: true },
+          { label: '桥接已连接', tone: 'green', ok: true },
+          { label: '本机服务 · 运行中', tone: 'green', ok: true },
+          { label: 'HTTP-MCP · 运行中', tone: 'green', ok: true },
+        ],
+        sheet: [
+          ['后台监督', '已发布 · 配置就绪'],
+          ['Shizuku', 'Shizuku 已授权'],
+          ['UserService', '已连接'],
+          ['本地桥接', '桥接已连接'],
+          ['本机服务', '运行中'],
+          ['HTTP-MCP', '运行中'],
+          ['密钥状态', '已就绪'],
+          ['监督故障', '无'],
+        ],
+      },
+      auth: {
+        running: true,
+        badgeTone: 'amber',
+        badgeText: '等待授权',
+        summaryTone: 'var(--mu-amber-ink)',
+        summaryText: '需要 Shizuku 授权',
+        abnormal: true,
+        faultAlert: false,
+        shizukuAlert: true,
+        chips: [
+          { label: '需要 Shizuku 授权', tone: 'amber', ok: false },
+          { label: 'UserService · 未连接', tone: 'amber', ok: false },
+          { label: '桥接未连接', tone: 'amber', ok: false },
+          { label: '本机服务 · 运行中', tone: 'green', ok: true },
+          { label: 'HTTP-MCP · 运行中', tone: 'green', ok: true },
+        ],
+        sheet: [
+          ['后台监督', '已发布 · 配置就绪'],
+          ['Shizuku', '需要 Shizuku 授权'],
+          ['UserService', '未连接'],
+          ['本地桥接', '桥接未连接'],
+          ['本机服务', '运行中'],
+          ['HTTP-MCP', '运行中'],
+          ['密钥状态', '已就绪'],
+          ['监督故障', '无'],
+        ],
+      },
+      fault: {
+        running: true,
+        badgeTone: 'red',
+        badgeText: '服务异常',
+        summaryTone: 'var(--mu-red-ink)',
+        summaryText: '服务端口监听失败',
+        abnormal: true,
+        faultAlert: true,
+        shizukuAlert: false,
+        chips: [
+          { label: 'Shizuku 已授权', tone: 'green', ok: true },
+          { label: 'UserService · 已连接', tone: 'green', ok: true },
+          { label: '桥接已连接', tone: 'green', ok: true },
+          { label: '本机服务 · 故障 · 重试 2 · 服务端口监听失败', tone: 'red', ok: false },
+          { label: 'HTTP-MCP · 已停止', tone: 'neutral', ok: false },
+        ],
+        sheet: [
+          ['后台监督', '已发布 · 配置就绪'],
+          ['Shizuku', 'Shizuku 已授权'],
+          ['UserService', '已连接'],
+          ['本地桥接', '桥接已连接'],
+          ['本机服务', '故障 · 重试 2 · 服务端口监听失败'],
+          ['HTTP-MCP', '已停止'],
+          ['密钥状态', '已就绪'],
+          ['监督故障', '服务端口监听失败'],
+        ],
+      },
+      stopped: {
+        running: false,
+        badgeTone: 'neutral',
+        badgeText: '后台未运行',
+        summaryTone: 'var(--mu-text-3)',
+        summaryText: '双服务已停止',
+        abnormal: false,
+        faultAlert: false,
+        shizukuAlert: false,
+        chips: [
+          { label: 'Shizuku 状态未知', tone: 'neutral', ok: false },
+          { label: 'UserService · 状态未知', tone: 'neutral', ok: false },
+          { label: '桥接状态未知', tone: 'neutral', ok: false },
+          { label: '本机服务 · 状态未知', tone: 'neutral', ok: false },
+          { label: 'HTTP-MCP · 状态未知', tone: 'neutral', ok: false },
+        ],
+        sheet: [
+          ['后台监督', '后台未运行'],
+          ['Shizuku', 'Shizuku 状态未知'],
+          ['UserService', '未知'],
+          ['本地桥接', '桥接状态未知'],
+          ['本机服务', '状态未知'],
+          ['HTTP-MCP', '状态未知'],
+          ['密钥状态', '未就绪'],
+          ['监督故障', '无'],
+        ],
+      },
+    };
+
+    const state = {
+      preset: 'ready',
+      theme: 'dark',
+      width: 352,
+      largeScale: false,
+      compare: 'single',
+      tokenRevealed: false,
+      rotating: false,
+      rotatedHint: false,
+      userExpanded: false,
+      sheetOpen: false,
+    };
+
+    let toastTimer;
+    function showToast(text) {
+      const el = document.getElementById('mu-toast');
+      el.textContent = text;
+      el.classList.add('is-visible');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.remove('is-visible'), 1800);
+    }
+
+    function render() {
+      const p = PRESETS[state.preset];
+
+      document.querySelectorAll('.ctrl-compare').forEach(b => b.classList.toggle('is-active', b.dataset.compare === state.compare));
+      document.querySelectorAll('.ctrl-preset').forEach(b => b.classList.toggle('is-active', b.dataset.preset === state.preset));
+      document.querySelectorAll('.ctrl-theme').forEach(b => b.classList.toggle('is-active', b.dataset.theme === state.theme));
+      document.querySelectorAll('.ctrl-width').forEach(b => b.classList.toggle('is-active', Number(b.dataset.width) === state.width));
+      document.getElementById('btn-scale').classList.toggle('is-active', state.largeScale);
+
+      document.getElementById('legacy-column').hidden = state.compare !== 'split';
+      document.getElementById('new-column-label').hidden = state.compare !== 'split';
+
+      document.querySelectorAll('.mu-phone').forEach(el => {
+        el.setAttribute('data-mu-theme', state.theme);
+        el.style.setProperty('--mu-scale', state.largeScale ? '1.15' : '1');
+      });
+      document.getElementById('legacy-shell').style.width = `${state.width}px`;
+      document.getElementById('new-shell').style.width = `${state.width}px`;
+
+      const badge = document.getElementById('card-badge');
+      badge.className = `mu-pill mu-tone-${state.rotating ? 'amber' : p.badgeTone}`;
+      document.getElementById('card-badge-text').textContent = state.rotating ? '重置中…' : p.badgeText;
+
+      const tokenReady = p.running && !state.rotating;
+      const btnReveal = document.getElementById('btn-reveal');
+      const btnCopyToken = document.getElementById('btn-copy-token');
+      const btnRotate = document.getElementById('btn-rotate');
+      const tokenSlot = document.getElementById('token-slot');
+
+      btnReveal.textContent = state.tokenRevealed ? '隐藏' : '查看';
+      btnReveal.disabled = !state.tokenRevealed && !tokenReady;
+      btnCopyToken.disabled = !tokenReady;
+      btnRotate.textContent = state.rotating ? '重置中…' : '重新生成';
+      btnRotate.disabled = !tokenReady;
+
+      if (state.tokenRevealed && p.running && !state.rotating) {
+        tokenSlot.textContent = SAMPLE_TOKEN;
+        tokenSlot.classList.remove('is-masked');
+      } else {
+        tokenSlot.textContent = '••••••';
+        tokenSlot.classList.add('is-masked');
+      }
+
+      document.getElementById('rotated-hint').hidden = !state.rotatedHint;
+      document.getElementById('alert-fault').hidden = !p.faultAlert;
+      document.getElementById('alert-shizuku').hidden = !p.shizukuAlert;
+
+      const toggleBtn = document.getElementById('layers-toggle');
+      const staticHead = document.getElementById('layers-static-head');
+      const effectiveAbnormal = state.rotating || p.abnormal;
+      const effectiveSummaryText = state.rotating ? '接入密钥重置中' : p.summaryText;
+      const effectiveSummaryTone = state.rotating ? 'var(--mu-amber-ink)' : p.summaryTone;
+      const effectiveChips = state.rotating ? [
+        { label: 'Shizuku 已授权', tone: 'green', ok: true },
+        { label: 'UserService · 已连接', tone: 'green', ok: true },
+        { label: '桥接已连接', tone: 'green', ok: true },
+        { label: '本机服务 · 已停止', tone: 'amber', ok: false },
+        { label: 'HTTP-MCP · 已停止', tone: 'amber', ok: false },
+      ] : p.chips;
+      const effectiveSheet = state.rotating ? [
+        ['后台监督', '已发布 · 配置就绪'],
+        ['Shizuku', 'Shizuku 已授权'],
+        ['UserService', '已连接'],
+        ['本地桥接', '桥接已连接'],
+        ['本机服务', '已停止'],
+        ['HTTP-MCP', '已停止'],
+        ['密钥状态', '重置中'],
+        ['监督故障', '无'],
+      ] : p.sheet;
+
+      const showDetails = effectiveAbnormal || state.userExpanded;
+
+      if (effectiveAbnormal) {
+        toggleBtn.hidden = true;
+        staticHead.hidden = false;
+        document.getElementById('layers-summary-static').textContent = effectiveSummaryText;
+        document.getElementById('layers-summary-static').style.color = effectiveSummaryTone;
+      } else {
+        toggleBtn.hidden = false;
+        staticHead.hidden = true;
+        toggleBtn.setAttribute('aria-expanded', String(showDetails));
+        document.getElementById('layers-summary-toggle').textContent = effectiveSummaryText;
+        document.getElementById('layers-summary-toggle').style.color = effectiveSummaryTone;
+        document.getElementById('layers-chevron').style.transform = showDetails ? 'rotate(180deg)' : 'rotate(0deg)';
+      }
+
+      const chipsWrap = document.getElementById('layers-chips');
+      chipsWrap.hidden = !showDetails;
+      chipsWrap.replaceChildren();
+      for (const chip of effectiveChips) {
+        const span = document.createElement('span');
+        span.className = `mu-chip mu-tone-${chip.tone}${chip.ok ? ' is-ok' : ''}`;
+        const dot = document.createElement('i');
+        dot.setAttribute('aria-hidden', 'true');
+        span.appendChild(dot);
+        span.appendChild(document.createTextNode(chip.label));
+        chipsWrap.appendChild(span);
+      }
+
+      document.getElementById('btn-shutdown').disabled = !p.running;
+      const dockBtn = document.getElementById('btn-dock');
+      dockBtn.className = `mu-dock-btn ${p.running ? 'mu-dock-stop' : 'mu-dock-start'}`;
+      dockBtn.textContent = p.running ? '停止操作' : '启动后台服务';
+
+      // RuntimeSheet sync
+      document.getElementById('runtime-sheet').hidden = !state.sheetOpen;
+      document.getElementById('rs-conn').textContent = p.running ? '已连接 · 共同契约 37' : '未启动';
+      document.getElementById('rs-avail').textContent = p.running ? '就绪' : '未知';
+      document.getElementById('rs-bg').textContent = p.running ? '是' : '否';
+      const dl = document.getElementById('rs-selfdeploy-dl');
+      dl.replaceChildren();
+      for (const [k, v] of effectiveSheet) {
+        const row = document.createElement('div');
+        const dt = document.createElement('dt');
+        dt.textContent = k;
+        const dd = document.createElement('dd');
+        dd.textContent = v;
+        row.appendChild(dt);
+        row.appendChild(dd);
+        dl.appendChild(row);
+      }
+    }
+
+    document.querySelectorAll('.ctrl-compare').forEach(btn => {
+      btn.addEventListener('click', () => { state.compare = btn.dataset.compare; render(); });
+    });
+    document.querySelectorAll('.ctrl-preset').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.preset = btn.dataset.preset;
+        state.userExpanded = false;
+        state.rotatedHint = false;
+        if (state.preset === 'stopped') state.tokenRevealed = false;
+        render();
+      });
+    });
+    document.querySelectorAll('.ctrl-theme').forEach(btn => {
+      btn.addEventListener('click', () => { state.theme = btn.dataset.theme; render(); });
+    });
+    document.querySelectorAll('.ctrl-width').forEach(btn => {
+      btn.addEventListener('click', () => { state.width = Number(btn.dataset.width); render(); });
+    });
+    document.getElementById('btn-scale').addEventListener('click', () => {
+      state.largeScale = !state.largeScale;
+      render();
+    });
+
+    document.getElementById('btn-copy-mcp').addEventListener('click', () => showToast('已复制 HTTP-MCP 地址'));
+    document.getElementById('btn-copy-http').addEventListener('click', () => showToast('已复制裸 HTTP 地址'));
+    document.getElementById('btn-copy-token').addEventListener('click', () => showToast('已复制接入密钥'));
+    document.getElementById('btn-reveal').addEventListener('click', () => {
+      state.tokenRevealed = !state.tokenRevealed;
+      render();
+    });
+
+    document.getElementById('layers-toggle').addEventListener('click', () => {
+      state.userExpanded = !state.userExpanded;
+      render();
+    });
+
+    document.getElementById('btn-rotate').addEventListener('click', () => {
+      document.getElementById('dialog-rotate').hidden = false;
+    });
+    document.getElementById('rotate-cancel').addEventListener('click', () => {
+      document.getElementById('dialog-rotate').hidden = true;
+    });
+    document.getElementById('rotate-confirm').addEventListener('click', () => {
+      document.getElementById('dialog-rotate').hidden = true;
+      state.tokenRevealed = false;
+      state.rotatedHint = false;
+      state.rotating = true;
+      render();
+      setTimeout(() => {
+        state.rotating = false;
+        state.rotatedHint = true;
+        render();
+      }, 900);
+    });
+
+    document.getElementById('btn-shutdown').addEventListener('click', () => {
+      document.getElementById('dialog-shutdown').hidden = false;
+    });
+    document.getElementById('shutdown-cancel').addEventListener('click', () => {
+      document.getElementById('dialog-shutdown').hidden = true;
+    });
+    document.getElementById('shutdown-confirm').addEventListener('click', () => {
+      document.getElementById('dialog-shutdown').hidden = true;
+      state.preset = 'stopped';
+      state.tokenRevealed = false;
+      state.rotatedHint = false;
+      state.userExpanded = false;
+      render();
+      showToast('已关闭后台服务');
+    });
+
+    document.getElementById('btn-retry').addEventListener('click', () => {
+      state.preset = 'ready';
+      state.userExpanded = false;
+      render();
+      showToast('已触发重试，服务恢复就绪');
+    });
+    document.getElementById('btn-grant').addEventListener('click', () => {
+      state.preset = 'ready';
+      state.userExpanded = false;
+      render();
+      showToast('Shizuku 已授权');
+    });
+
+    document.getElementById('btn-open-sheet').addEventListener('click', () => {
+      state.sheetOpen = true;
+      render();
+    });
+    document.getElementById('btn-open-sheet-top').addEventListener('click', () => {
+      state.sheetOpen = !state.sheetOpen;
+      render();
+    });
+    document.getElementById('btn-close-sheet').addEventListener('click', () => {
+      state.sheetOpen = false;
+      render();
+    });
+    document.getElementById('btn-copy-summary').addEventListener('click', () => {
+      showToast('已复制运行摘要（仍保持 6 组受控文本）');
+    });
+
+    document.getElementById('btn-dock').addEventListener('click', () => {
+      if (PRESETS[state.preset].running) {
+        showToast('已发送停止操作指令（不影响后台服务）');
+      } else {
+        state.preset = 'ready';
+        state.userExpanded = false;
+        render();
+        showToast('后台服务已重新启动');
+      }
+    });
+
+    render();
+  </script>
+</body>
+</html>

@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef } from 'react';
-import type { Snapshot } from './bridge/types';
+import type { SelfDeployRole, Snapshot } from './bridge/types';
 import { displaySummary } from './ui';
 
 type Row = [label: string, value: string | number | null | undefined];
@@ -17,6 +17,14 @@ function Group({ title, rows, empty = '无' }: { title: string; rows: Row[]; emp
 
 function yesNo(value?: boolean) {
   return value === undefined ? '未知' : value ? '是' : '否';
+}
+
+function roleSummary(role: SelfDeployRole | undefined, published: boolean) {
+  if (!role || !published) return '状态未知';
+  const parts = [role.stateLabel ?? '状态未知'];
+  if (role.retries > 0) parts.push(`重试 ${role.retries}`);
+  if (role.faultLabel) parts.push(role.faultLabel);
+  return parts.join(' · ');
 }
 
 export function RuntimeSheet({ snapshot, close, toast }: { snapshot?: Snapshot; close(): void; toast: string }) {
@@ -38,6 +46,9 @@ export function RuntimeSheet({ snapshot, close, toast }: { snapshot?: Snapshot; 
   const { session, work, availability, cleanup } = control ?? {};
   const primary = mode?.selected === 'primary';
   const display = primary ? mode.primaryDisplay : mode?.display;
+  const running = local?.backgroundRunning === true;
+  const deploy = snapshot?.selfDeploy;
+  const published = Boolean(snapshot && running && deploy?.published);
 
   return (
     <dialog ref={dialog} className="sheet-overlay" aria-labelledby="runtime-heading"
@@ -106,6 +117,16 @@ export function RuntimeSheet({ snapshot, close, toast }: { snapshot?: Snapshot; 
             ['悬浮窗就绪', yesNo(local?.overlayReady)],
             ['悬浮窗可见', yesNo(local?.overlayVisible)],
             ['悬浮窗问题', local?.overlayIssue],
+          ]} />
+          <Group title="自部署与组件状态" rows={[
+            ['后台监督', !snapshot ? '未知' : !running ? '后台未运行' : !published ? '未发布' : deploy!.configReady ? '已发布 · 配置就绪' : '已发布 · 配置准备中'],
+            ['Shizuku', !snapshot ? '未知' : !published ? 'Shizuku 状态未知' : (deploy!.shizuku.stateLabel ?? '未知')],
+            ['UserService', !snapshot || !published ? '未知' : (deploy!.shizuku.userService ? '已连接' : '未连接')],
+            ['本地桥接', !snapshot ? '未知' : !published ? '桥接状态未知' : (deploy!.shizuku.bridgeLabel ?? '未知')],
+            ['本机服务', !snapshot ? '未知' : roleSummary(deploy?.service, published)],
+            ['HTTP-MCP', !snapshot ? '未知' : roleSummary(deploy?.mcp, published)],
+            ['密钥状态', !snapshot ? '未知' : !published ? '未就绪' : deploy!.rotating ? '重置中' : deploy!.configReady ? '已就绪' : '配置准备中'],
+            ['监督故障', !snapshot || !published ? null : (deploy!.faultLabel ?? null)],
           ]} />
         </div>
       </div>

@@ -629,4 +629,211 @@ describe('接入信息', () => {
     click('复制接入密钥');
     expect(native.copyAccessToken).not.toHaveBeenCalled();
   });
+
+  it('路线 B 健康态默认折叠且去重文案，点击可展开并随状态变化复位', () => {
+    render(presets.standby);
+    expect(card().textContent).toContain('推荐');
+    expect(card().textContent).toContain('关闭后台服务');
+    expect(card().textContent).not.toContain('Shizuku：Shizuku');
+    const toggle = button('组件状态');
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(toggle.getAttribute('aria-controls')).toBe('access-component-layers');
+    expect(card().querySelector('#access-component-layers')).toBeNull();
+    expect(card().textContent).toContain('Shizuku 与双服务正常');
+
+    click('组件状态');
+    expect(button('组件状态').getAttribute('aria-expanded')).toBe('true');
+    const layers = card().querySelector('#access-component-layers')!;
+    expect(layers.textContent).toContain('Shizuku 已授权');
+    expect(layers.textContent).toContain('UserService · 已连接');
+    expect(layers.textContent).toContain('桥接已连接');
+    expect(layers.textContent).toContain('本机服务 · 运行中');
+    expect(layers.textContent).toContain('HTTP-MCP · 运行中');
+    expect(layers.textContent).not.toContain('Shizuku：Shizuku');
+
+    click('组件状态');
+    expect(card().querySelector('#access-component-layers')).toBeNull();
+
+    // 停服态下手动展开后，切回运行健康态应自动复位为收起。
+    act(() => window.ControlUI!.snapshot(presets.bgStopped));
+    expect(button('组件状态').getAttribute('aria-expanded')).toBe('false');
+    expect(card().textContent).toContain('双服务已停止');
+    click('组件状态');
+    const stoppedLayers = card().querySelector('#access-component-layers')!;
+    expect(stoppedLayers.textContent).toContain('Shizuku 状态未知');
+    expect(stoppedLayers.textContent).toContain('UserService · 状态未知');
+    expect(stoppedLayers.textContent).toContain('桥接状态未知');
+    expect(stoppedLayers.textContent).toContain('本机服务 · 状态未知');
+    expect(stoppedLayers.textContent).toContain('HTTP-MCP · 状态未知');
+
+    act(() => window.ControlUI!.snapshot(presets.standby));
+    expect(button('组件状态').getAttribute('aria-expanded')).toBe('false');
+    expect(card().querySelector('#access-component-layers')).toBeNull();
+  });
+
+  it('冷启动与轮换期间依赖 stopped 不误判红灯', () => {
+    const deploy = presets.standby.selfDeploy;
+    render({
+      ...presets.standby,
+      selfDeploy: {
+        ...deploy,
+        configReady: true,
+        service: { ...deploy.service, state: 'starting', stateLabel: '启动中' },
+        mcp: { ...deploy.mcp, state: 'stopped', stateLabel: '已停止' },
+      },
+    });
+    expect(card().getAttribute('data-status')).toBe('amber');
+    expect(card().textContent).toContain('服务启动中');
+    expect([...card().querySelectorAll('button')].some(el => el.textContent?.startsWith('组件状态'))).toBe(false);
+    const layers = card().querySelector('#access-component-layers')!;
+    const chips = [...layers.querySelectorAll('.access-layer-chip')];
+    const mcpChip = chips.find(el => el.textContent?.includes('HTTP-MCP'))!;
+    expect(mcpChip.classList.contains('tone-amber')).toBe(true);
+    expect(mcpChip.classList.contains('tone-red')).toBe(false);
+
+    act(() => window.ControlUI!.snapshot({
+      ...presets.standby,
+      selfDeploy: {
+        ...deploy,
+        rotating: true,
+        service: { ...deploy.service, state: 'stopped', stateLabel: '已停止' },
+        mcp: { ...deploy.mcp, state: 'stopped', stateLabel: '已停止' },
+      },
+    }));
+    expect(card().getAttribute('data-status')).toBe('amber');
+    expect(card().textContent).toContain('接入密钥重置中');
+    const rotateChips = [...card().querySelectorAll('#access-component-layers .access-layer-chip')];
+    expect(rotateChips.every(el => !el.classList.contains('tone-red'))).toBe(true);
+  });
+
+  it('组件异常、桥接断开、未连接 UserService 与顶层故障自动展开并对齐顶角徽标', () => {
+    render(presets.selfDeployFailed);
+    expect(card().getAttribute('data-status')).toBe('red');
+    expect(card().textContent).toContain('服务端口监听失败');
+    const failedChips = [...card().querySelectorAll('#access-component-layers .access-layer-chip')];
+    expect(failedChips.find(el => el.textContent?.includes('本机服务'))?.classList.contains('tone-red')).toBe(true);
+    expect(failedChips.find(el => el.textContent?.includes('HTTP-MCP'))?.classList.contains('tone-neutral')).toBe(true);
+
+    // Shizuku 被拒时头行保留明确拒绝文案；configReady=true 时顶角显示等待授权。
+    act(() => window.ControlUI!.snapshot(presets.shizukuDenied));
+    expect(card().textContent).toContain('Shizuku 授权被拒绝');
+    expect(card().textContent).toContain('配置准备中');
+    expect(card().textContent).toContain('去授权');
+
+    const deploy = presets.standby.selfDeploy;
+    act(() => window.ControlUI!.snapshot({
+      ...presets.standby,
+      selfDeploy: {
+        ...deploy,
+        shizuku: { state: 'denied', stateLabel: 'Shizuku 授权被拒绝', userService: false, bridge: 'idle', bridgeLabel: '桥接未连接' },
+      },
+    }));
+    expect(card().textContent).toContain('Shizuku 授权被拒绝');
+    expect(card().textContent).toContain('等待授权');
+
+    // 仅 bridge 断开时，顶角不再误报服务就绪。
+    act(() => window.ControlUI!.snapshot({
+      ...presets.standby,
+      selfDeploy: {
+        ...deploy,
+        shizuku: { ...deploy.shizuku, bridge: 'lost', bridgeLabel: '桥接已断开' },
+      },
+    }));
+    expect(card().getAttribute('data-status')).toBe('red');
+    expect(card().textContent).toContain('桥接断开');
+    expect(card().textContent).not.toContain('服务就绪');
+    expect(card().querySelector('#access-component-layers')?.textContent).toContain('桥接已断开');
+
+    // 仅 userService 未连接时，顶角降级等待启动并自动展开。
+    act(() => window.ControlUI!.snapshot({
+      ...presets.standby,
+      selfDeploy: {
+        ...deploy,
+        shizuku: { ...deploy.shizuku, userService: false },
+      },
+    }));
+    expect(card().getAttribute('data-status')).toBe('amber');
+    expect(card().textContent).toContain('服务启动中');
+    expect(card().textContent).not.toContain('服务就绪');
+    expect(card().querySelector('#access-component-layers')?.textContent).toContain('UserService · 未连接');
+
+    // 仅顶层配置/制品故障（无角色故障）时额外渲染受控监督告警。
+    act(() => window.ControlUI!.snapshot({
+      ...presets.standby,
+      selfDeploy: {
+        ...deploy,
+        configReady: false,
+        faultCode: 'config_write_failed',
+        faultLabel: '配置准备失败',
+      },
+    }));
+    expect(card().textContent).toContain('监督异常：配置准备失败');
+
+    // 恢复健康态后自动回归默认收起。
+    act(() => window.ControlUI!.snapshot(presets.standby));
+    expect(card().getAttribute('data-status')).toBe('green');
+    expect(button('组件状态').getAttribute('aria-expanded')).toBe('false');
+    expect(card().querySelector('#access-component-layers')).toBeNull();
+  });
+
+  it('运行详情抽屉补齐自部署与组件状态第五分组且不泄露入口与令牌', () => {
+    function sheetRows(dialog: Element) {
+      const group = [...dialog.querySelectorAll('.sheet-group')]
+        .find(el => el.querySelector('h3')?.textContent === '自部署与组件状态');
+      if (!group) throw new Error('找不到自部署与组件状态分组');
+      return Object.fromEntries(
+        [...group.querySelectorAll('dl > div')].map(row => [
+          row.querySelector('dt')?.textContent ?? '',
+          row.querySelector('dd')?.textContent ?? '',
+        ]),
+      );
+    }
+
+    render();
+    click('运行详情');
+    let rows = sheetRows(container.querySelector('dialog')!);
+    expect(rows['后台监督']).toBe('未知');
+    expect(rows['UserService']).toBe('未知');
+    expect(rows['监督故障']).toBe('无');
+
+    act(() => window.ControlUI!.snapshot(presets.standby));
+    const dialog = container.querySelector('dialog')!;
+    expect(dialog.textContent).toContain('自部署与组件状态');
+    rows = sheetRows(dialog);
+    expect(rows['后台监督']).toBe('已发布 · 配置就绪');
+    expect(rows['Shizuku']).toBe('Shizuku 已授权');
+    expect(rows['UserService']).toBe('已连接');
+    expect(rows['本地桥接']).toBe('桥接已连接');
+    expect(rows['本机服务']).toBe('运行中');
+    expect(rows['HTTP-MCP']).toBe('运行中');
+    expect(rows['密钥状态']).toBe('已就绪');
+    expect(rows['监督故障']).toBe('无');
+    expect(dialog.textContent).not.toContain('18882');
+    expect(dialog.textContent).not.toContain('18880');
+    expect(dialog.textContent).not.toContain(TOKEN);
+
+    act(() => window.ControlUI!.snapshot(presets.selfDeployFailed));
+    rows = sheetRows(container.querySelector('dialog')!);
+    expect(rows['本机服务']).toBe('故障 · 重试 2 · 服务端口监听失败');
+    expect(rows['HTTP-MCP']).toBe('已停止');
+    expect(rows['监督故障']).toBe('服务端口监听失败');
+
+    // 未发布 / 后台停服时严禁把 userService 或状态错标为已连接。
+    act(() => window.ControlUI!.snapshot({
+      ...presets.bgStopped,
+      selfDeploy: {
+        ...presets.bgStopped.selfDeploy,
+        shizuku: { ...presets.bgStopped.selfDeploy.shizuku, userService: true },
+      },
+    }));
+    rows = sheetRows(container.querySelector('dialog')!);
+    expect(rows['后台监督']).toBe('后台未运行');
+    expect(rows['Shizuku']).toBe('Shizuku 状态未知');
+    expect(rows['UserService']).toBe('未知');
+    expect(rows['本地桥接']).toBe('桥接状态未知');
+    expect(rows['本机服务']).toBe('状态未知');
+    expect(rows['HTTP-MCP']).toBe('状态未知');
+    expect(rows['密钥状态']).toBe('未就绪');
+    expect(rows['监督故障']).toBe('无');
+  });
 });
