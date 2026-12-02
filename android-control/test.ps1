@@ -19,6 +19,7 @@ $overlayLogicSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/v
 $previewLogicSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/PreviewLogic.java'
 $uiSnapshotCodecSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/UiSnapshotCodec.java'
 $verifyEpochSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/VerifyEpoch.java'
+$stopSyncPolicySource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/StopSyncPolicy.java'
 $shizukuServiceRulesSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuServiceRules.java'
 $shizukuBridgeRulesSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/ShizukuBridgeRules.java'
 $selfDeployStatusSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/SelfDeployStatus.java'
@@ -37,6 +38,7 @@ $overlayLogicTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/OverlayLo
 $uiSnapshotCodecTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/UiSnapshotCodecTest.java'
 $previewLogicTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/PreviewLogicTest.java'
 $verifyEpochTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/VerifyEpochTest.java'
+$stopSyncPolicyTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/StopSyncPolicyTest.java'
 $shizukuRulesTest = Join-Path $PSScriptRoot 'app/src/test/java/com/mobileuse/vnext/shizuku/ShizukuRulesTest.java'
 $shizukuBridgeRulesTest = Join-Path $PSScriptRoot 'app/src/test/java/com/mobileuse/vnext/ShizukuBridgeRulesTest.java'
 $selfDeployPolicyTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/SelfDeployPolicyTest.java'
@@ -68,6 +70,7 @@ $sources = @(
     $previewLogicSource,
     $uiSnapshotCodecSource,
     $verifyEpochSource,
+    $stopSyncPolicySource,
     $shizukuServiceRulesSource,
     $shizukuBridgeRulesSource,
     $selfDeployStatusSource,
@@ -88,6 +91,7 @@ $tests = @(
     $uiSnapshotCodecTest,
     $previewLogicTest,
     $verifyEpochTest,
+    $stopSyncPolicyTest,
     $shizukuRulesTest,
     $shizukuBridgeRulesTest,
     $selfDeployPolicyTest,
@@ -154,6 +158,11 @@ if ($LASTEXITCODE -ne 0) {
 & $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.VerifyEpochTest
 if ($LASTEXITCODE -ne 0) {
     throw "VerifyEpochTest failed with exit code $LASTEXITCODE"
+}
+
+& $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.StopSyncPolicyTest
+if ($LASTEXITCODE -ne 0) {
+    throw "StopSyncPolicyTest failed with exit code $LASTEXITCODE"
 }
 
 & $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.shizuku.ShizukuRulesTest

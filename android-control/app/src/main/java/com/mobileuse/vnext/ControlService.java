@@ -664,7 +664,7 @@ public final class ControlService extends Service {
     }
 
     private void sendStop() {
-        if (stopInFlight || !foreground) {
+        if (!StopSyncPolicy.shouldSend(stopPending, stopSeq, stopInFlight, foreground)) {
             return;
         }
         stopInFlight = true;
