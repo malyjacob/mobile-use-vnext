@@ -33,7 +33,7 @@
    旧会话撤权后转退休记录，旧 cleanup、执行/任务/recents/display、legacy UI、补偿停止或
    记录容量不构成永久准入封锁；未确认事实如实保留，旧逻辑交接最多 5 秒。
 10. **日志白名单**：只记批准的事件、ID、枚举、布尔与数值。禁止树/差异/输入正文/命令/
-    消息正文/截图/凭据/原始响应/异常字符串。MCP stdout 只承载协议，诊断走 stderr。
+    消息正文/截图/凭据/原始响应/异常字符串。托管 Go 进程的 stdout 只交付启动就绪回执，诊断走 stderr。
 11. **文档边界**：`docs/` 只写已实现架构、现行契约、运行说明与工程规范；
     `maintenance/` 承载提案/流程规范/决策/验证记录/未决项；原始截图、节点树、日志与个人
     信息不入库。
@@ -75,11 +75,11 @@
     重大修订交审阅者复检。结论收敛后再呈交用户确认。提案审阅与第 15 条正式文档审计各自
     执行。subagent 默认不再委派。
 19. **发布交付默认范围**：涉及发布的提案须写明并在实施阶段完成三项交付，分别为核验清单后
-    手机整组覆盖部署（含手机 MCP、保留 App 私有数据）、覆盖变更行为的最小实机闭环、同一
-    源码提交构建替换 Windows 主机的 `build/device-mcp.exe` 与 `build/mcp-probe.exe`。
-    核验主机清单并用本次新产物运行独立探针，分别验证主机 stdio 与手机 HTTP MCP。
-    依赖的 Agent、其托管 MCP 进程和重连默认由用户处理。独立探针只证明本次产物及入口，
-    验证记录须区分磁盘替换、独立进程验证与依赖方切换。用户可明确调整当次交付范围。
+    手机单 APK 覆盖安装（含手机 HTTP MCP、保留 App 私有数据）、覆盖变更行为的最小实机闭环、
+    同一源码提交构建替换 Windows 主机的 `build/mcp-probe.exe`。核验主机清单后以新探针经
+    `adb forward` 转发手机服务端口和 HTTP MCP 端口，独立验证手机 HTTP MCP。
+    依赖 Agent 的配置和重连默认由用户处理。验证记录须区分磁盘替换、独立进程验证与依赖方切换。
+    用户可明确调整当次交付范围。
 20. **提案前先讨论**：起草提案前，必须先与用户讨论问题定义、范围、取舍与路线方向，
     取得明确共识；讨论阶段不落文件。未取得共识不得写提案。用户明确要求跳过讨论的除外，
     并在对话或提交信息中记录理由。
@@ -103,7 +103,7 @@
 
 ```text
 cmd/device-service/     设备服务进程组装、启动、退出
-cmd/device-mcp/         MCP 双入口进程（stdio / Streamable HTTP）
+cmd/device-mcp/         手机 Streamable HTTP MCP 适配器进程
 internal/protocol/      公共数据、严格 JSON 接入、错误码与可读排版
 internal/device/        原始设备事实类型（不执行 I/O、不持运行状态）
 internal/observation/   公开树构造、保守保号、full/delta 计算与还原
@@ -131,11 +131,10 @@ Go 工具链锁定 1.27 系列并启用 `GOEXPERIMENT=jsonv2`。常规构建目�
 GOEXPERIMENT=jsonv2 GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build ./...
 ```
 
-Go 服务、Java App 与固定 JAR 独立构建，发布包由 `scripts/build-release.ps1` 组装；
-`build/release/manifest.json` 记录源码提交、共同 `contract_version`、发行号、每个产物的
-SHA-256/大小、Android 版本与工具目录指纹。默认部署安装并启动手机 MCP 适配器，主机自建
-适配器仍可选。部署先用 `scripts/verify-manifest.ps1` 核验，再覆盖安装并保留 App 私有数据；
-MCP 宿主必须重启实际进程以重新发现工具。
+`scripts/build-release.ps1` 将 Go 设备服务、手机 HTTP MCP 和固定制品装入正式签名的控制 APK。
+`build/release/manifest.json` 记录源码提交、发行号、共同 `contract_version`、APK 的 SHA-256
+与大小、Android 版本、签名证书和工具目录指纹。先用 `scripts/verify-manifest.ps1` 核验，再以
+同签名覆盖安装并保留 App 私有数据。打开控制 App 后由其启动手机 HTTP MCP。
 
 ## 提交与验证记录
 
