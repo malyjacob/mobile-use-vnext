@@ -15,6 +15,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.Closeable;
 import java.io.File;
 import java.io.FileDescriptor;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.FilterInputStream;
 import java.io.IOException;
@@ -66,6 +67,13 @@ public final class ShizukuU2Main {
     private static final String PING_PATH = "/ping";
     private static final String RPC_PATH = "/jsonrpc/0";
     private static final int ERROR_CODE = -32001;
+    // The wrapper belongs to the Shizuku server instance that started it. A
+    // mode switch or server restart leaves an orphaned wrapper behind; that
+    // wrapper would keep the process-wide UiAutomation and block the new
+    // generation. Watch the recorded server PID and leave once it changes.
+    private static final String SERVER_PROCESS = "shizuku_server";
+    private static final long SERVER_CHECK_INTERVAL_MS = 5000L;
+    private static final int SERVER_MISS_LIMIT = 2;
 
     private ShizukuU2Main() {
     }
@@ -122,6 +130,7 @@ public final class ShizukuU2Main {
             }, "mu04-lifetime");
             lifetime.setDaemon(true);
             lifetime.start();
+            startGenerationWatchdog();
             Looper.loop();
             System.exit(1);
         } catch (Throwable error) {
@@ -210,6 +219,95 @@ public final class ShizukuU2Main {
         };
         return Proxy.newProxyInstance(errorResolverClass.getClassLoader(),
                 new Class<?>[] {errorResolverClass}, handler);
+    }
+
+    /**
+     * Starts the generation watchdog for a fully started wrapper. The recorded
+     * server PID is the only generation identity the wrapper can observe; a
+     * restart, mode switch or PID reuse ends this wrapper instead of leaving an
+     * orphan that holds UiAutomation and blocks the next generation.
+     */
+    private static void startGenerationWatchdog() {
+        final long serverPid = findShizukuServerPid();
+        if (serverPid <= 0L) {
+            return;
+        }
+        Thread watchdog = new Thread(() -> {
+            int misses = 0;
+            while (true) {
+                try {
+                    Thread.sleep(SERVER_CHECK_INTERVAL_MS);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+                if (isShizukuServer(serverPid)) {
+                    misses = 0;
+                    continue;
+                }
+                misses++;
+                if (misses >= SERVER_MISS_LIMIT) {
+                    System.exit(0);
+                }
+            }
+        }, "mu04-generation");
+        watchdog.setDaemon(true);
+        watchdog.start();
+    }
+
+    private static long findShizukuServerPid() {
+        String[] entries = new File("/proc").list();
+        if (entries == null) {
+            return -1L;
+        }
+        for (String entry : entries) {
+            if (!isDecimal(entry)) {
+                continue;
+            }
+            if (!SERVER_PROCESS.equals(readProcessName(entry))) {
+                continue;
+            }
+            try {
+                return Long.parseLong(entry);
+            } catch (NumberFormatException ignored) {
+                return -1L;
+            }
+        }
+        return -1L;
+    }
+
+    private static boolean isShizukuServer(long pid) {
+        return SERVER_PROCESS.equals(readProcessName(Long.toString(pid)));
+    }
+
+    private static String readProcessName(String pid) {
+        try (FileInputStream input = new FileInputStream("/proc/" + pid + "/cmdline")) {
+            byte[] buffer = new byte[64];
+            int read = input.read(buffer);
+            if (read <= 0) {
+                return null;
+            }
+            int end = 0;
+            while (end < read && buffer[end] != 0) {
+                end++;
+            }
+            return new String(buffer, 0, end, StandardCharsets.US_ASCII);
+        } catch (Throwable error) {
+            return null;
+        }
+    }
+
+    private static boolean isDecimal(String value) {
+        if (value == null || value.isEmpty() || value.length() > 10) {
+            return false;
+        }
+        for (int i = 0; i < value.length(); i++) {
+            char character = value.charAt(i);
+            if (character < '0' || character > '9') {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static String prepareTmpDirectory(int uid) throws IOException {
