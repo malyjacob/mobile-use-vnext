@@ -3,6 +3,7 @@
 **涉及实机**：是。代码基线 `3ff039269fdf374281510f0190056d95877316a0`，本次无源码改动，未修改 `docs/`。
 构建产物为 `0.46.0`、契约 `37`、Android `versionCode=48`，以 [release/versions.json](../../release/versions.json) 为唯一版本源。
 设备为 Redmi `24117RK2CC`（zorn），Android 16 / API 36，arm64，Magisk root；Shizuku `13.6.0.r1086.2650830c`。
+后续停服 422 修复提交为 `f23e1709aee8232dde7e096833920f098b4bff2e`，专项记录见 [stop-sync-idle-422-fix.md](stop-sync-idle-422-fix.md)。
 
 ## 1. 结论分层
 
@@ -12,7 +13,7 @@
 | 已核验 | APK/主机探针哈希、双清单、工具目录 13 项指纹一致；APK 与主机清单 `source_commit` 均为 `3ff0392` |
 | 已安装 | 红米全新安装 `versionName=0.46.0`、`versionCode=48`；安装后 `base.apk` 哈希与发布清单一致，App 私有目录 `0700`、配置 `0600` |
 | 已实测 | Shizuku 改为 ADB/shell 启动后 `can_start=true`；手机 HTTP MCP 与 13 工具全套探针 `RESULT PASS` |
-| 已知缺陷 | 停服同步在空闲时每秒发送 `stop_seq=0`，服务返回 `422 invalid_request`；本次只记录、未修复 |
+| 既有缺陷 | 停服同步在空闲时每秒发送 `stop_seq=0`，服务返回 `422 invalid_request`；已在后续提交 `f23e170` 修复，见[专项记录](stop-sync-idle-422-fix.md) |
 | 未执行 | 全量 Go 测试、Android JVM/Web 测试、真实用户 STOP 闭环、重启后的 Shizuku 复启；见 §8 |
 
 ## 2. 环境与构建
@@ -101,7 +102,7 @@ ADB 启动的 Shizuku 不是跨重启持久化的；当前 Shizuku 仍配置了�
 
 - 不阻断本次部署：`status.can_start` 为真，MCP 探针 `RESULT PASS`，会话 `start/observe/snap/act/end/cancel` 均通过。
 - 本次未执行真实用户 STOP 的实机闭环；服务端在 `seq>=1` 时受理属于代码路径判断，不是本次实测结论。
-- 本次没有修改源码，也没有修复该缺陷。按缺陷流程，修复前应先补一个能证明 `stop_seq=0` 被发送/被拒绝的先红用例，再决定是给 `sendStop()` 增加 `stopPending` 前置条件，还是调整停止载体；不得在验证记录里把“未修复”写成“已解决”。
+- 该缺陷已在后续提交 `f23e170` 修复：`StopSyncPolicy` 要求 `stopPending && stopSeq>0`，并由 `sendStop()` 统一使用；先红用例、重建与实机复测见[专项记录](stop-sync-idle-422-fix.md)。
 
 ## 7. 手机 HTTP MCP 实机闭环
 
@@ -123,8 +124,8 @@ build/mcp-probe.exe -transport http-remote -config <临时私有配置> \
 
 ## 8. 未执行与遗留
 
-- 未运行全量 Go 测试（`scripts/test-nonengine.ps1`、`scripts/test-engine.ps1`）与 Android `test.ps1`；本次无源码改动，验证范围为构建、清单、安装和实机 MCP 闭环。
-- 未执行真实用户 STOP 的实机闭环，未修复 §6 的 422。
+- 未运行全量 Go 测试（`scripts/test-nonengine.ps1`、`scripts/test-engine.ps1`）；本次部署本身无源码改动，验证范围为构建、清单、安装和实机 MCP 闭环。后续 422 修复已另行运行完整的 `android-control/test.ps1`，见[专项记录](stop-sync-idle-422-fix.md)。
+- 未执行受控真实用户 STOP 的实机闭环；§6 的 422 已由后续提交 `f23e170` 修复并复测，专项记录区分了纯策略用例、App 自身产生的停止确认与未构造的受控 STOP。
 - 未验证重启后 Shizuku 的复启行为；§5.4 是部署边界说明，不是已测结论。
 - 未修改 `docs/`，因此未触发文档审计。`docs/release.md` 仍留有版本 `0.44.0` 的示例，而当前版本源为 `0.46.0`；该既有文档漂移不在本次部署范围内，后续改 `docs/` 时需按文档审计门禁处理。
 - 本记录提交发生在构建与安装之后，属于文档提交；发布清单的 `source_commit` 仍是构建提交 `3ff0392`。`verify-manifest.ps1` 要求清单提交与当前 HEAD 严格相等，因此在本记录提交后直接重跑会判失败；再次正式部署时应从当时的 HEAD 重新构建。
