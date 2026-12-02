@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"sync"
 
+	"github.com/malyjacob/mobile-use-vnext/internal/device"
 	"github.com/malyjacob/mobile-use-vnext/internal/engine"
 )
 
@@ -334,6 +335,13 @@ func validateEvidence(record *engine.Ledger) error {
 	if record.Cleanup != nil {
 		if err := validateCheckedTaskIDs(record.Cleanup.CheckedTaskIDs); err != nil {
 			return err
+		}
+	}
+	if shell := record.Shell; shell != nil {
+		switch shell.Dir {
+		case "", device.ShellScopeShell, device.ShellScopeRoot:
+		default:
+			return errors.New("ledger shell workspace scope is invalid")
 		}
 	}
 	return nil

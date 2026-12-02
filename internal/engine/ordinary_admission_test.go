@@ -172,9 +172,9 @@ func (d *ordinaryAdmissionIODevice) ForceStopAvailable(ctx context.Context, andr
 	return d.Device.ForceStopAvailable(ctx, androidUserID)
 }
 
-func (d *ordinaryAdmissionIODevice) PrepareManagedShell(ctx context.Context, runID string, command []byte) error {
+func (d *ordinaryAdmissionIODevice) PrepareManagedShell(ctx context.Context, runID string, command []byte, scope string) error {
 	d.touched()
-	return d.Device.PrepareManagedShell(ctx, runID, command)
+	return d.Device.PrepareManagedShell(ctx, runID, command, scope)
 }
 
 func TestOrdinaryAdmissionLedgerFailureBlocksWithoutDeviceIOOrClaim(t *testing.T) {

@@ -200,18 +200,18 @@ type reconnectingShellDevice struct {
 	*fakeDevice
 }
 
-func (d *reconnectingShellDevice) InspectManagedShell(ctx context.Context, runID string) (device.ShellSnapshot, error) {
+func (d *reconnectingShellDevice) InspectManagedShell(ctx context.Context, runID string, scope string) (device.ShellSnapshot, error) {
 	if device.TransportGenerationOf(ctx) != 2 {
 		return device.ShellSnapshot{}, errors.New("replacement connection is not ready")
 	}
-	return d.fakeDevice.InspectManagedShell(ctx, runID)
+	return d.fakeDevice.InspectManagedShell(ctx, runID, scope)
 }
 
-func (d *reconnectingShellDevice) TerminateManagedShell(ctx context.Context, runID string, root bool, reason string) (device.ShellTermination, error) {
+func (d *reconnectingShellDevice) TerminateManagedShell(ctx context.Context, runID string, scope string, reason string) (device.ShellTermination, error) {
 	if device.TransportGenerationOf(ctx) != 2 {
 		return device.ShellTermination{}, errors.New("termination was not bound to the replacement connection")
 	}
-	return d.fakeDevice.TerminateManagedShell(ctx, runID, root, reason)
+	return d.fakeDevice.TerminateManagedShell(ctx, runID, scope, reason)
 }
 
 // Case 12b: a natural exit receipt is proven executed; no signal is sent.
@@ -448,4 +448,34 @@ func TestShellRecoveryPromotesShellChainCleanup(t *testing.T) {
 			t.Fatalf("UI input uncertainty must stay unconfirmed: %+v", retired.Record.Cleanup)
 		}
 	})
+}
+
+// TestShellRecoveryUsesRecordedWorkspaceScope proves a durable root-scoped run
+// is inspected in its original device domain, never the current generation's
+// other domain.
+func TestShellRecoveryUsesRecordedWorkspaceScope(t *testing.T) {
+	record := shellOnlyLedger()
+	record.Shell.Dir = device.ShellScopeRoot
+	dev := shellRecoveryDevice(false, device.ShellStart{
+		HasIdentity: true, PID: 100, PGID: 100, StartTicks: 7, BootID: "boot-old",
+	})
+	e := recoveryEngine(t, record, dev)
+	if err := e.StartRecovery(context.Background()); err != nil {
+		t.Fatalf("StartRecovery: %v", err)
+	}
+	syncRecovery(t, e, readySync())
+	waitRecoveryAttempt(t, e)
+	waitRetiredCleanupStopped(t, e, "Pold")
+	assertCanStart(t, e)
+	dev.shell.mu.Lock()
+	scopes := append([]string(nil), dev.shell.inspectScopes...)
+	dev.shell.mu.Unlock()
+	if len(scopes) == 0 {
+		t.Fatal("recovery never inspected the recorded runner")
+	}
+	for _, scope := range scopes {
+		if scope != device.ShellScopeRoot {
+			t.Fatalf("recovery inspected scope %q, want root", scope)
+		}
+	}
 }

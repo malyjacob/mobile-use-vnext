@@ -48,7 +48,7 @@ func (f *fakeShizukuBridge) Call(ctx context.Context, req shizuku.Request, paylo
 	f.mu.Unlock()
 	if handler == nil {
 		return shizuku.Reply{
-			Status: shizukuStatusOK, UID: shizukuUID,
+			Status: shizukuStatusOK, UID: shizukuShellUID, HasUID: true,
 			ExitCode: intPointer(0), ExitZero: intPointer(0), ExitSeven: intPointer(7),
 		}, false, nil
 	}
@@ -140,9 +140,9 @@ func TestShizukuPrepareUsesOnlyBoundChannel(t *testing.T) {
 		func(_ context.Context, req shizuku.Request, _ io.Reader) (shizuku.Reply, bool, error) {
 			switch req.Kind {
 			case shizukuKindCheckPermission:
-				return shizuku.Reply{Status: shizukuStatusOK}, false, nil
+				return shizuku.Reply{Status: shizukuStatusOK, UID: shizukuShellUID, HasUID: true}, false, nil
 			case shizukuKindVerify:
-				return shizuku.Reply{Status: shizukuStatusOK, UID: shizukuUID,
+				return shizuku.Reply{Status: shizukuStatusOK, UID: shizukuShellUID, HasUID: true,
 					ExitCode: intPointer(0), ExitZero: intPointer(0), ExitSeven: intPointer(7)}, false, nil
 			case shizukuKindCommand:
 				switch {
@@ -195,7 +195,7 @@ func TestShizukuStaleGenerationDispatchesNothing(t *testing.T) {
 	d := newShizukuTestDevice(t)
 	bridge, current := bindTestGeneration(t, d, 7,
 		func(context.Context, shizuku.Request, io.Reader) (shizuku.Reply, bool, error) {
-			return shizuku.Reply{Status: shizukuStatusOK}, false, nil
+			return shizuku.Reply{Status: shizukuStatusOK, UID: shizukuShellUID, HasUID: true}, false, nil
 		})
 	if err := d.CheckShizukuPermission(current); err != nil {
 		t.Fatalf("current permission: %v", err)
@@ -251,7 +251,7 @@ func TestShizukuStaleGenerationDispatchesNothing(t *testing.T) {
 func TestShizukuLateOldDoneCannotClearNewGeneration(t *testing.T) {
 	d := newShizukuTestDevice(t)
 	permit := func(context.Context, shizuku.Request, io.Reader) (shizuku.Reply, bool, error) {
-		return shizuku.Reply{Status: shizukuStatusOK}, false, nil
+		return shizuku.Reply{Status: shizukuStatusOK, UID: shizukuShellUID, HasUID: true}, false, nil
 	}
 	oldBridge, oldCtx := bindTestGeneration(t, d, 1, permit)
 	if err := d.CheckShizukuPermission(oldCtx); err != nil {
@@ -310,7 +310,7 @@ func TestShizukuPostSubmitDisconnectIsUnknown(t *testing.T) {
 				func(_ context.Context, req shizuku.Request, _ io.Reader) (shizuku.Reply, bool, error) {
 					switch req.Kind {
 					case shizukuKindVerify:
-						return shizuku.Reply{Status: shizukuStatusOK, UID: shizukuUID,
+						return shizuku.Reply{Status: shizukuStatusOK, UID: shizukuShellUID, HasUID: true,
 							ExitCode: intPointer(0), ExitZero: intPointer(0), ExitSeven: intPointer(7)}, false, nil
 					case shizukuKindCommand:
 						switch {
@@ -361,7 +361,7 @@ func TestShizukuCapabilityBelongsToGeneration(t *testing.T) {
 	handler := func(_ context.Context, req shizuku.Request, _ io.Reader) (shizuku.Reply, bool, error) {
 		switch req.Kind {
 		case shizukuKindVerify:
-			return shizuku.Reply{Status: shizukuStatusOK, UID: shizukuUID,
+			return shizuku.Reply{Status: shizukuStatusOK, UID: shizukuShellUID, HasUID: true,
 				ExitCode: intPointer(0), ExitZero: intPointer(0), ExitSeven: intPointer(7)}, false, nil
 		case shizukuKindCommand:
 			switch {
@@ -425,7 +425,7 @@ func TestShizukuTextWriteChecksPermissionBeforeRPC(t *testing.T) {
 			if req.Kind == shizukuKindCheckPermission {
 				record("permission")
 				if permit {
-					return shizuku.Reply{Status: shizukuStatusOK}, false, nil
+					return shizuku.Reply{Status: shizukuStatusOK, UID: shizukuShellUID, HasUID: true}, false, nil
 				}
 				return shizuku.Reply{Status: shizukuStatusRejected}, false, nil
 			}
@@ -489,7 +489,7 @@ func TestShizukuRPCAndPingUseGenerationBearerWithoutRedirect(t *testing.T) {
 	d := newShizukuTestDevice(t)
 	_, ctx := bindTestGeneration(t, d, 9,
 		func(context.Context, shizuku.Request, io.Reader) (shizuku.Reply, bool, error) {
-			return shizuku.Reply{Status: shizukuStatusOK}, false, nil
+			return shizuku.Reply{Status: shizukuStatusOK, UID: shizukuShellUID, HasUID: true}, false, nil
 		})
 	const bearer = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
 	var (
@@ -602,7 +602,7 @@ func TestShizukuScreenshotSharesPNGAndSizeContract(t *testing.T) {
 func TestShizukuVerifyRequiresTrustedUIDAndBothExits(t *testing.T) {
 	d := newShizukuTestDevice(t)
 	badUID := func(context.Context, shizuku.Request, io.Reader) (shizuku.Reply, bool, error) {
-		return shizuku.Reply{Status: shizukuStatusOK, UID: 2001,
+		return shizuku.Reply{Status: shizukuStatusOK, UID: 2001, HasUID: true,
 			ExitCode: intPointer(0), ExitZero: intPointer(0), ExitSeven: intPointer(7)}, false, nil
 	}
 	bridge, ctx := bindTestGeneration(t, d, 11, badUID)
@@ -614,7 +614,7 @@ func TestShizukuVerifyRequiresTrustedUIDAndBothExits(t *testing.T) {
 	}
 	bridge.handler = func(_ context.Context, req shizuku.Request, _ io.Reader) (shizuku.Reply, bool, error) {
 		if req.Kind == shizukuKindVerify {
-			return shizuku.Reply{Status: shizukuStatusOK, UID: shizukuUID,
+			return shizuku.Reply{Status: shizukuStatusOK, UID: shizukuShellUID, HasUID: true,
 				ExitZero: intPointer(0)}, false, nil
 		}
 		return shizuku.Reply{Status: shizukuStatusOK, ExitCode: intPointer(0),
@@ -675,7 +675,7 @@ type shizukuU2Fixture struct {
 func (f *shizukuU2Fixture) handle(_ context.Context, req shizuku.Request, payload io.Reader) (shizuku.Reply, bool, error) {
 	switch req.Kind {
 	case shizukuKindCheckPermission:
-		return shizuku.Reply{Status: shizukuStatusOK}, false, nil
+		return shizuku.Reply{Status: shizukuStatusOK, UID: shizukuShellUID, HasUID: true}, false, nil
 	case shizukuKindStopU2:
 		f.mu.Lock()
 		if f.started {
@@ -944,9 +944,10 @@ func TestShizukuReadTicksBatchUsesProcStatWithoutSu(t *testing.T) {
 	}
 }
 
-// TestShizukuRootShellPreDispatchRejection covers pre-dispatch root=true
-// rejections on all managed shell entrypoints.
-func TestShizukuRootShellPreDispatchRejection(t *testing.T) {
+// TestShizukuManagedShellRequiresLockedIdentity covers pre-dispatch scope
+// rejection on all managed shell entrypoints while the generation has not
+// locked a trusted identity.
+func TestShizukuManagedShellRequiresLockedIdentity(t *testing.T) {
 	d := newShizukuTestDevice(t)
 	bridge, ctx := bindTestGeneration(t, d, 24,
 		func(_ context.Context, req shizuku.Request, _ io.Reader) (shizuku.Reply, bool, error) {
@@ -954,18 +955,32 @@ func TestShizukuRootShellPreDispatchRejection(t *testing.T) {
 			return shizuku.Reply{}, false, nil
 		})
 
-	if _, err := d.StartManagedShell(ctx, testRunID, true, 30*time.Second); CodeOf(err) != CodeRootDenied {
-		t.Fatalf("StartManagedShell(root=true) code=%q err=%v", CodeOf(err), err)
+	if _, err := d.StartManagedShell(ctx, testRunID, device.ShellScopeShell, 30*time.Second); CodeOf(err) != CodeAvailability {
+		t.Fatalf("StartManagedShell(unlocked) code=%q err=%v", CodeOf(err), err)
 	}
-	if term, err := d.TerminateManagedShell(ctx, testRunID, true, "cancelled"); !term.Unknown || term.Confirmed || CodeOf(err) != CodeRootDenied {
-		t.Fatalf("TerminateManagedShell(root=true) term=%+v code=%q err=%v", term, CodeOf(err), err)
+	if term, err := d.TerminateManagedShell(ctx, testRunID, device.ShellScopeShell, "cancelled"); !term.Unknown || term.Confirmed || CodeOf(err) != CodeAvailability {
+		t.Fatalf("TerminateManagedShell(unlocked) term=%+v code=%q err=%v", term, CodeOf(err), err)
 	}
-	if err := d.RemoveManagedShell(ctx, testRunID, true); CodeOf(err) != CodeRootDenied {
-		t.Fatalf("RemoveManagedShell(root=true) code=%q err=%v", CodeOf(err), err)
+	if err := d.RemoveManagedShell(ctx, testRunID, device.ShellScopeShell); CodeOf(err) != CodeAvailability {
+		t.Fatalf("RemoveManagedShell(unlocked) code=%q err=%v", CodeOf(err), err)
 	}
 	if got := bridge.callCount(""); got != 0 {
 		t.Fatalf("dispatched %d bridge calls, want zero", got)
 	}
+}
+
+// lockBoundIdentity records a trusted identity on the generation bound to ctx.
+func lockBoundIdentity(t *testing.T, d *Device, uid int) {
+	t.Helper()
+	d.shizukuMu.RLock()
+	session := d.shizuku
+	d.shizukuMu.RUnlock()
+	if session == nil {
+		t.Fatal("no bound Shizuku session")
+	}
+	session.mu.Lock()
+	session.hasUID, session.uid = true, uid
+	session.mu.Unlock()
 }
 
 // TestShizukuManagedShellFullPrimitives covers EnsureShellRunner, PrepareManagedShell
@@ -1074,7 +1089,8 @@ func TestShizukuManagedShellFullPrimitives(t *testing.T) {
 			return shizuku.Reply{}, false, nil
 		})
 
-	if err := d.PrepareManagedShell(ctx, testRunID, cmdBytes); err != nil {
+	lockBoundIdentity(t, d, shizukuShellUID)
+	if err := d.PrepareManagedShell(ctx, testRunID, cmdBytes, device.ShellScopeShell); err != nil {
 		t.Fatalf("PrepareManagedShell: %v", err)
 	}
 	if string(pushedRunnerBytes) != runnerScript {
@@ -1084,7 +1100,7 @@ func TestShizukuManagedShellFullPrimitives(t *testing.T) {
 		t.Fatalf("prepared command bytes=%x want %x", preparedCommandBytes, cmdBytes)
 	}
 
-	start, err := d.StartManagedShell(ctx, testRunID, false, 30*time.Second)
+	start, err := d.StartManagedShell(ctx, testRunID, device.ShellScopeShell, 30*time.Second)
 	if err != nil {
 		t.Fatalf("StartManagedShell: %v", err)
 	}
@@ -1096,25 +1112,25 @@ func TestShizukuManagedShellFullPrimitives(t *testing.T) {
 	// Both the unknown and alive states must hide that receipt from callers.
 	doneLine = "done_v1\texited\t7\t0\t0"
 	livenessState = "unknown"
-	snap, err := d.InspectManagedShell(ctx, testRunID)
+	snap, err := d.InspectManagedShell(ctx, testRunID, device.ShellScopeShell)
 	if err != nil || snap.Liveness != device.ShellLivenessUnknown || snap.Alive || snap.HasDone {
 		t.Fatalf("unknown inspect snap=%+v err=%v", snap, err)
 	}
 	livenessState = "gone"
-	snap, err = d.InspectManagedShell(ctx, testRunID)
+	snap, err = d.InspectManagedShell(ctx, testRunID, device.ShellScopeShell)
 	if err != nil || snap.Liveness != device.ShellLivenessGone || snap.Alive ||
 		!snap.HasDone || snap.Done.ExitCode == nil || *snap.Done.ExitCode != 7 {
 		t.Fatalf("gone inspect snap=%+v err=%v", snap, err)
 	}
 	livenessState = "alive"
-	snap, err = d.InspectManagedShell(ctx, testRunID)
+	snap, err = d.InspectManagedShell(ctx, testRunID, device.ShellScopeShell)
 	if err != nil || snap.Liveness != device.ShellLivenessAlive || !snap.Alive || snap.HasDone {
 		t.Fatalf("alive inspect snap=%+v err=%v", snap, err)
 	}
 	doneLine = ""
 
 	// Verify 69632 B output normal EOF.
-	gotOut, err := d.ReadManagedShellOutput(ctx, testRunID)
+	gotOut, err := d.ReadManagedShellOutput(ctx, testRunID, device.ShellScopeShell)
 	if err != nil {
 		t.Fatalf("ReadManagedShellOutput: %v", err)
 	}
@@ -1123,7 +1139,7 @@ func TestShizukuManagedShellFullPrimitives(t *testing.T) {
 	}
 
 	// Verify TerminateManagedShell escalates to KILL and reports Signal=="KILL".
-	term, err := d.TerminateManagedShell(ctx, testRunID, false, "cancelled")
+	term, err := d.TerminateManagedShell(ctx, testRunID, device.ShellScopeShell, "cancelled")
 	if err != nil {
 		t.Fatalf("TerminateManagedShell: %v", err)
 	}
@@ -1131,7 +1147,7 @@ func TestShizukuManagedShellFullPrimitives(t *testing.T) {
 		t.Fatalf("term=%+v termKilled=%v", term, termKilled)
 	}
 
-	if err := d.RemoveManagedShell(ctx, testRunID, false); err != nil {
+	if err := d.RemoveManagedShell(ctx, testRunID, device.ShellScopeShell); err != nil {
 		t.Fatalf("RemoveManagedShell: %v", err)
 	}
 	if bridge.callCount(shizukuKindShellRemove) != 1 {

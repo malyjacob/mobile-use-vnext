@@ -8,6 +8,7 @@ import android.os.RemoteException;
 import android.os.SystemClock;
 
 import com.mobileuse.vnext.shizuku.IShizukuDisplayService;
+import com.mobileuse.vnext.shizuku.ShizukuServiceRules;
 
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -20,7 +21,7 @@ import rikka.shizuku.Shizuku;
  * callback can only ever speak for its captured local generation. The session
  * waits at most eight seconds for {@code onServiceConnected}, then calls
  * {@code endpoint(command, instance)} on the returned Binder and verifies that
- * the service reports UID 2000. Unbinding is asynchronous and idempotent with
+ * the service reports UID 0 or 2000. Unbinding is asynchronous and idempotent with
  * {@code remove=true}; the caller never blocks on the Shizuku server.</p>
  */
 final class ShizukuDisplaySession {
@@ -50,7 +51,7 @@ final class ShizukuDisplaySession {
     private IBinder serviceBinder;
     private IBinder.DeathRecipient deathRecipient;
     private IBinder endpoint;
-    private int remoteUid;
+    private int remoteUid = -1;
     private long localGeneration;
     private boolean binding;
     private boolean bound;
@@ -173,6 +174,10 @@ final class ShizukuDisplaySession {
         IBinder boundEndpoint;
         try {
             uid = current.uid();
+            if (!ShizukuServiceRules.isTrustedUid(uid)) {
+                failAwait("display_uid_rejected");
+                return false;
+            }
             boundEndpoint = current.endpoint(createCommandId, appInstanceId);
         } catch (RemoteException | RuntimeException failure) {
             failAwait("display_endpoint_unavailable");
@@ -182,8 +187,6 @@ final class ShizukuDisplaySession {
         synchronized (lock) {
             if (stopped || generation != localGeneration || service != current) {
                 rejected = "display_service_lost";
-            } else if (uid != 2000) {
-                rejected = "display_uid_rejected";
             } else if (boundEndpoint == null || !boundEndpoint.pingBinder()) {
                 rejected = "display_endpoint_unavailable";
             } else {
@@ -202,22 +205,13 @@ final class ShizukuDisplaySession {
         return true;
     }
 
-    IBinder endpoint() {
+    DisplayHelperProvider.PreparedDisplay preparedDisplay() {
         synchronized (lock) {
-            return endpoint;
-        }
-    }
-
-    int uid() {
-        synchronized (lock) {
-            return remoteUid;
-        }
-    }
-
-    boolean isBound() {
-        synchronized (lock) {
-            return !stopped && bound && endpoint != null
-                    && serviceBinder != null && serviceBinder.isBinderAlive();
+            if (stopped || !bound || endpoint == null || serviceBinder == null
+                    || !serviceBinder.isBinderAlive()) {
+                return null;
+            }
+            return new DisplayHelperProvider.PreparedDisplay(endpoint, remoteUid);
         }
     }
 
@@ -256,6 +250,7 @@ final class ShizukuDisplaySession {
             serviceBinder = null;
             deathRecipient = null;
             endpoint = null;
+            remoteUid = -1;
             lock.notifyAll();
         }
         if (capturedBinder != null && capturedRecipient != null) {
@@ -352,6 +347,7 @@ final class ShizukuDisplaySession {
             serviceBinder = null;
             deathRecipient = null;
             endpoint = null;
+            remoteUid = -1;
             if (failureCode == null) {
                 failureCode = code;
             }

@@ -74,6 +74,8 @@ export interface SelfDeploy {
   shizuku: {
     state: ShizukuState;
     stateLabel: Text;
+    mode: 'root' | 'shell' | 'unknown';
+    modeLabel: Text;
     userService: boolean;
     bridge: BridgeState;
     bridgeLabel: Text;

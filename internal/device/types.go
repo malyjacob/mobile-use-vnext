@@ -325,6 +325,15 @@ type AppEntry struct {
 	Package string
 }
 
+// Managed shell workspace scopes. The empty string is not a scope: it is the
+// historical ledger default that means the shell domain. A root-scoped run is
+// physically separate from a shell-scoped run even when the caller did not ask
+// for root privileges.
+const (
+	ShellScopeShell = "shell"
+	ShellScopeRoot  = "root"
+)
+
 // ShellStart is the managed runner's start evidence: the user command's
 // process identity and the boot/session facts used to avoid PID reuse.
 type ShellStart struct {

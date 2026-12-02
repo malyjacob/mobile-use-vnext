@@ -56,9 +56,6 @@ import java.util.concurrent.Semaphore;
  */
 public final class ShizukuU2Main {
 
-    private static final String U2_DIRECTORY = "/data/local/tmp/mobile-use-vnext-shizuku";
-    private static final String TMP_DIRECTORY = U2_DIRECTORY + "/u2-tmp";
-
     private static final int MAX_TOKEN_BYTES = 64;
     private static final int MAX_HEADER_BYTES = 8 << 10;
     private static final int MAX_REQUEST_BYTES = 64 << 10;
@@ -86,13 +83,18 @@ public final class ShizukuU2Main {
         System.setErr(sink);
 
         try {
+            int uid = Process.myUid();
+            if (!ShizukuServiceRules.isTrustedUid(uid)) {
+                System.exit(1);
+                return;
+            }
             String bearer = readToken(System.in);
             if (bearer == null) {
                 System.exit(1);
                 return;
             }
 
-            Object jsonRpc = initializeAutomator();
+            Object jsonRpc = initializeAutomator(uid);
             ServerSocket server = new ServerSocket();
             server.setReuseAddress(false);
             server.bind(new InetSocketAddress(
@@ -129,7 +131,7 @@ public final class ShizukuU2Main {
 
     // ------------------------------------------------------------------- setup
 
-    private static Object initializeAutomator() throws Exception {
+    private static Object initializeAutomator(int uid) throws Exception {
         if (Looper.myLooper() == null) {
             Class<?> wrapperClass = Class.forName("uiautomator.InstrumentShellWrapper");
             Object wrapper = wrapperClass.getMethod("getInstance").invoke(null);
@@ -139,7 +141,7 @@ public final class ShizukuU2Main {
             throw new IllegalStateException("main looper is unavailable");
         }
 
-        System.setProperty("java.io.tmpdir", prepareTmpDirectory());
+        System.setProperty("java.io.tmpdir", prepareTmpDirectory(uid));
 
         Class<?> implementationClass =
                 Class.forName("com.wetest.uia2.stub.AutomatorServiceImpl");
@@ -210,10 +212,11 @@ public final class ShizukuU2Main {
                 new Class<?>[] {errorResolverClass}, handler);
     }
 
-    private static String prepareTmpDirectory() throws IOException {
-        ensureDirectory(U2_DIRECTORY, 0700);
-        ensureDirectory(TMP_DIRECTORY, 0700);
-        return TMP_DIRECTORY;
+    private static String prepareTmpDirectory(int uid) throws IOException {
+        String tmpDirectory = ShizukuServiceRules.u2TmpDirectoryForUid(uid);
+        ensureDirectory(ShizukuServiceRules.u2DirectoryForUid(uid), 0700);
+        ensureDirectory(tmpDirectory, 0700);
+        return tmpDirectory;
     }
 
     private static void ensureDirectory(String path, int mode) throws IOException {

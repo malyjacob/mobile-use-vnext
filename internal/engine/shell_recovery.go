@@ -25,7 +25,7 @@ func (e *Engine) resolveRecoveryShellChain(ctx context.Context) (bool, string) {
 		return true, ""
 	}
 	inspectCtx, cancel := context.WithTimeout(e.bindCleanupReadGeneration(ctx), 8*time.Second)
-	snapshot, err := e.dev.InspectManagedShell(inspectCtx, run.RunnerID)
+	snapshot, err := e.dev.InspectManagedShell(inspectCtx, run.RunnerID, run.Dir)
 	cancel()
 	if err != nil {
 		// No conclusion may be drawn from an unreadable runner directory.

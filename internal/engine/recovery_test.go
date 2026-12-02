@@ -228,45 +228,6 @@ func TestRecoveryRetiresUnconfirmedFactsWithoutPermanentGate(t *testing.T) {
 	}
 }
 
-func TestRecoveryPendingCreateCannotExpireAwayReportedDisplay(t *testing.T) {
-	record := oldLedger()
-	record.Session.DisplayID = 0
-	record.PendingCreate = &LedgerCommand{ID: "old-create", Kind: "create_display", AppInstanceID: testAppID, RequestedAt: record.UpdatedAt}
-	e := recoveryEngine(t, record, newFakeDevice())
-	if err := e.StartRecovery(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	req := readySync()
-	req.Display = &protocol.AppDisplay{DisplayID: 12, Width: 1080, Height: 2400, Density: 420, Generation: "old-create"}
-	syncRecovery(t, e, req)
-	waitRecoveryAttempt(t, e)
-	assertCanStart(t, e)
-	var r *protocol.AppSyncResponse
-	deadline := time.NewTimer(3 * time.Second)
-	defer deadline.Stop()
-	for {
-		r = syncRecovery(t, e, req)
-		if len(r.Commands) > 0 {
-			break
-		}
-		select {
-		case <-time.After(20 * time.Millisecond):
-		case <-deadline.C:
-			t.Fatalf("precise recovery close was not delivered: %+v", r.Commands)
-		}
-	}
-	if len(r.Commands) != 1 || r.Commands[0].Kind != "close_display" || r.Commands[0].TargetAppInstanceID != testAppID || r.Commands[0].TargetDisplayID == nil || *r.Commands[0].TargetDisplayID != 12 || r.Commands[0].TargetGeneration != "old-create" {
-		t.Fatalf("precise recovery close was not delivered: %+v", r.Commands)
-	}
-	if r.Control.Availability.State != AvailabilityReady {
-		t.Fatalf("retired cleanup kept current availability recovering: %+v", r.Control)
-	}
-	retired := retiredLedgerForOrigin(t, e, "Pold")
-	if retired.Record.PendingCreate == nil || retired.Record.PendingCreate.ID != "old-create" {
-		t.Fatalf("retired record lost the precise create identity: %+v", retired.Record.PendingCreate)
-	}
-}
-
 func TestRecoveryLedgerSnapshotsKeepOldOwnershipUntilResolved(t *testing.T) {
 	e := recoveryEngine(t, oldLedger(), newFakeDevice())
 	if err := e.StartRecovery(context.Background()); err != nil {

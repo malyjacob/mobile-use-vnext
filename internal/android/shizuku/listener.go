@@ -823,14 +823,32 @@ func readReply(conn net.Conn, kind string, generation device.TransportGeneration
 	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
 		return Reply{}, formatError()
 	}
+	// The App must omit the member when it has no identity to report. An
+	// explicit null is not a declared nullable shape and is refused before the
+	// pointer decoding can turn it into the same state as an absent member.
+	var members map[string]json.RawMessage
+	if err := json.Unmarshal(body, &members); err != nil {
+		return Reply{}, formatError()
+	}
+	if raw, present := members["uid"]; present && bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		return Reply{}, formatError()
+	}
 	if !validStatus(wire.Status) {
 		return Reply{}, formatError()
 	}
 	if wire.Generation != uint64(generation) || wire.RequestID != requestID {
 		return Reply{}, formatError()
 	}
-	if wire.StdoutSize < 0 || wire.StderrSize < 0 || wire.UID < 0 || wire.Port < 0 || wire.Port > 65535 {
+	if wire.StdoutSize < 0 || wire.StderrSize < 0 || wire.Port < 0 || wire.Port > 65535 {
 		return Reply{}, formatError()
+	}
+	var uid int
+	hasUID := wire.UID != nil
+	if hasUID {
+		if *wire.UID < 0 {
+			return Reply{}, formatError()
+		}
+		uid = *wire.UID
 	}
 	stdoutCap := maxStdout
 	if kind == KindScreenshot {
@@ -859,7 +877,8 @@ func readReply(conn net.Conn, kind string, generation device.TransportGeneration
 		ExitCode:  wire.ExitCode,
 		Stdout:    stdout,
 		Stderr:    stderr,
-		UID:       wire.UID,
+		UID:       uid,
+		HasUID:    hasUID,
 		ExitZero:  wire.ExitZero,
 		ExitSeven: wire.ExitSeven,
 		Port:      wire.Port,

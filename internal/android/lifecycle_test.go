@@ -106,10 +106,10 @@ func lifecycleBridge(t *testing.T, port int) func(context.Context, shizuku.Reque
 	return func(_ context.Context, req shizuku.Request, _ io.Reader) (shizuku.Reply, bool, error) {
 		switch req.Kind {
 		case shizukuKindVerify:
-			return shizuku.Reply{Status: shizukuStatusOK, UID: shizukuUID,
+			return shizuku.Reply{Status: shizukuStatusOK, UID: shizukuShellUID, HasUID: true,
 				ExitZero: intPointer(0), ExitSeven: intPointer(7)}, false, nil
 		case shizukuKindCheckPermission:
-			return shizuku.Reply{Status: shizukuStatusOK}, false, nil
+			return shizuku.Reply{Status: shizukuStatusOK, UID: shizukuShellUID, HasUID: true}, false, nil
 		case shizukuKindStartU2:
 			return shizuku.Reply{Status: shizukuStatusOK, Port: port,
 				ExitCode: intPointer(0)}, false, nil

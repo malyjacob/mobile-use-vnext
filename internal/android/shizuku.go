@@ -22,9 +22,20 @@ import (
 // The Shizuku backend keeps every artifact under one project-private directory.
 // The remote path is fixed and is never derived from configuration or caller
 // input; the App copies it into its own temporary file before the atomic move.
+// The root-scoped paths are a separate domain so a UID 0 process never shares
+// files with the UID 2000 shell identity.
 const (
-	shizukuRemoteJar        = "/data/local/tmp/mobile-use-vnext-shizuku/u2.jar"
-	shizukuRemoteAppListDex = "/data/local/tmp/mobile-use-vnext-shizuku/applist.dex"
+	shizukuRemoteJar         = "/data/local/tmp/mobile-use-vnext-shizuku/u2.jar"
+	shizukuRemoteAppListDex  = "/data/local/tmp/mobile-use-vnext-shizuku/applist.dex"
+	shizukuRemoteJarRoot     = "/data/local/tmp/mobile-use-vnext-shizuku-root/u2.jar"
+	shizukuRemoteAppListRoot = "/data/local/tmp/mobile-use-vnext-shizuku-root/applist.dex"
+)
+
+// The only trusted Shizuku execution identities: the platform shell user and
+// the root user. Every other UID, and every missing identity, is refused.
+const (
+	shizukuShellUID = 2000
+	shizukuRootUID  = 0
 )
 
 // Request kinds of the authenticated Go <-> App bridge. They are the bridge
@@ -56,8 +67,6 @@ const (
 )
 
 const (
-	// shizukuUID is the shell identity the trusted UserService must report.
-	shizukuUID = 2000
 	// shizukuArtifactLimit bounds the fixed JAR copy before it is streamed.
 	shizukuArtifactLimit = 32 << 20
 	// shizukuShellRunnerLimit bounds the fixed shell runner upload.
@@ -74,6 +83,25 @@ const (
 	shizukuStartTimeoutMS   = 30_000
 	shizukuUploadTimeoutMS  = 60_000
 )
+
+// isTrustedShizukuUID reports whether one process identity belongs to the
+// symmetric trusted set {0, 2000}.
+func isTrustedShizukuUID(uid int) bool {
+	return uid == shizukuRootUID || uid == shizukuShellUID
+}
+
+// shizukuModeName maps one trusted identity to the closed mode enumeration used
+// by the event log and UI projection.
+func shizukuModeName(uid int) string {
+	switch uid {
+	case shizukuRootUID:
+		return "root"
+	case shizukuShellUID:
+		return "shell"
+	default:
+		return "unknown"
+	}
+}
 
 // shizukuBridge is the subset of one authenticated control channel the adapter
 // consumes. The concrete *shizuku.Channel is wrapped in shizukuChannelBridge so
@@ -111,6 +139,8 @@ type shizukuSession struct {
 
 	mu       sync.Mutex
 	verified bool
+	hasUID   bool
+	uid      int
 	base     string
 	bearer   string
 	server   *shizukuU2Process
@@ -154,6 +184,41 @@ func (s *shizukuSession) setCapability(verified bool) {
 	s.mu.Lock()
 	s.verified = verified
 	s.mu.Unlock()
+}
+
+// lockedUID returns the identity this generation proved, when one was proved.
+func (s *shizukuSession) lockedUID() (int, bool) {
+	if s == nil {
+		return -1, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.uid, s.hasUID
+}
+
+// lockOrMatchUID binds the first trusted identity of this generation and
+// refuses any later missing or drifting identity. A refusal also clears the
+// receipt capability so no later command can run on an unverified identity.
+func (s *shizukuSession) lockOrMatchUID(reply shizuku.Reply) error {
+	if s == nil {
+		return errNilDevice
+	}
+	if !reply.HasUID || !isTrustedShizukuUID(reply.UID) {
+		s.setCapability(false)
+		return newErr(CodeAvailability, "the Shizuku execution identity is untrusted", nil)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.hasUID {
+		s.hasUID = true
+		s.uid = reply.UID
+		return nil
+	}
+	if s.uid != reply.UID {
+		s.verified = false
+		return newErr(CodeAvailability, "the Shizuku execution identity changed", nil)
+	}
+	return nil
 }
 
 // handle returns the started wrapper process of this generation.
@@ -365,6 +430,46 @@ func (d *Device) sessionIsCurrent(session *shizukuSession) bool {
 	return current
 }
 
+// RootAvailable reports whether the generation carried by ctx proved the root
+// identity. It is a pure in-memory read: no device work is performed.
+func (d *Device) RootAvailable(ctx context.Context) bool {
+	session, err := d.shizukuSessionFor(ctx)
+	if err != nil {
+		return false
+	}
+	uid, ok := session.lockedUID()
+	return ok && uid == shizukuRootUID
+}
+
+// remoteJarPathFor selects the fixed JAR path of the generation carried by ctx.
+// A test context without a bound generation keeps the configured path, and a
+// non-default configured path is never rewritten.
+func (d *Device) remoteJarPathFor(ctx context.Context) string {
+	if d.remoteJarPath != shizukuRemoteJar {
+		return d.remoteJarPath
+	}
+	if session, err := d.shizukuSessionFor(ctx); err == nil {
+		if uid, ok := session.lockedUID(); ok && uid == shizukuRootUID {
+			return shizukuRemoteJarRoot
+		}
+	}
+	return d.remoteJarPath
+}
+
+// remoteAppListPathFor selects the fixed app-list helper path of the
+// generation carried by ctx.
+func (d *Device) remoteAppListPathFor(ctx context.Context) string {
+	if d.remoteAppListPath != shizukuRemoteAppListDex {
+		return d.remoteAppListPath
+	}
+	if session, err := d.shizukuSessionFor(ctx); err == nil {
+		if uid, ok := session.lockedUID(); ok && uid == shizukuRootUID {
+			return shizukuRemoteAppListRoot
+		}
+	}
+	return d.remoteAppListPath
+}
+
 // callShizuku forwards one request on the session's own channel. No device
 // mutex is held across the call.
 func (d *Device) callShizuku(ctx context.Context, session *shizukuSession,
@@ -406,7 +511,10 @@ func (d *Device) PrepareShizukuDisplay(ctx context.Context, commandID, appInstan
 	if callErr != nil || !delivered || !d.sessionIsCurrent(session) {
 		return newErr(CodeAvailability, "the Shizuku display preparation result is unknown", nil)
 	}
-	if reply.Status != shizukuStatusOK || reply.UID != shizukuUID {
+	if reply.Status != shizukuStatusOK {
+		return newErr(CodeHelper, "the Shizuku display preparation was not confirmed", nil)
+	}
+	if err := session.lockOrMatchUID(reply); err != nil {
 		return newErr(CodeHelper, "the Shizuku display preparation was not confirmed", nil)
 	}
 	return nil
@@ -460,16 +568,24 @@ func (d *Device) prepareShizuku(ctx context.Context) error {
 	if _, _, _, _, _, _, err := d.Identity(ctx); err != nil {
 		return err
 	}
-	d.logEvent(eventlog.Info, "android.transport.prepared",
+	fields := []eventlog.Field{
 		eventlog.Str("state", "shizuku"),
-		eventlog.Duration("ms", time.Since(started)))
+	}
+	if session, err := d.shizukuSessionFor(ctx); err == nil {
+		if uid, ok := session.lockedUID(); ok {
+			fields = append(fields, eventlog.Str("mode", shizukuModeName(uid)))
+		}
+	}
+	fields = append(fields, eventlog.Duration("ms", time.Since(started)))
+	d.logEvent(eventlog.Info, "android.transport.prepared", fields...)
 	return nil
 }
 
 // CheckShizukuPermission asks the App's trusted UserService for the live
-// permission of this binding. Only status=ok is a permit; a rejection or an
-// unknown reply is a controlled availability failure. No UID is required for
-// this probe; the verify kind carries the trusted UID.
+// permission of this binding. Only status=ok with a trusted identity is a
+// permit; a rejection, an unknown reply or a missing/untrusted identity is a
+// controlled availability failure. The first trusted identity locks this
+// generation.
 func (d *Device) CheckShizukuPermission(ctx context.Context) error {
 	if d == nil {
 		return errNilDevice
@@ -487,6 +603,9 @@ func (d *Device) CheckShizukuPermission(ctx context.Context) error {
 	}
 	switch reply.Status {
 	case shizukuStatusOK:
+		if err := session.lockOrMatchUID(reply); err != nil {
+			return err
+		}
 		return nil
 	case shizukuStatusRejected:
 		return newErr(CodeAvailability, "the Shizuku permission is not granted", nil)
@@ -546,8 +665,14 @@ func (x *shizukuExecutor) VerifyReceiptCapability(ctx context.Context) error {
 		_, err := shizukuCallError(ctx, delivered, callErr)
 		return err
 	}
-	if reply.Status != shizukuStatusOK || reply.UID != shizukuUID ||
-		reply.ExitZero == nil || *reply.ExitZero != 0 ||
+	if reply.Status != shizukuStatusOK {
+		session.setCapability(false)
+		return newErr(CodeAvailability, "the Shizuku receipt capability is unverified", nil)
+	}
+	if err := session.lockOrMatchUID(reply); err != nil {
+		return err
+	}
+	if reply.ExitZero == nil || *reply.ExitZero != 0 ||
 		reply.ExitSeven == nil || *reply.ExitSeven != 7 {
 		session.setCapability(false)
 		return newErr(CodeAvailability, "the Shizuku receipt capability is unverified", nil)
@@ -697,11 +822,11 @@ func (t *shizukuArtifactTransport) PushFile(ctx context.Context, localPath, remo
 	var kind, target string
 	var maxBytes int64
 	switch remotePath {
-	case shizukuRemoteJar:
+	case shizukuRemoteJar, shizukuRemoteJarRoot:
 		kind, maxBytes = shizukuKindPushU2, shizukuArtifactLimit
-	case shizukuRemoteAppListDex:
+	case shizukuRemoteAppListDex, shizukuRemoteAppListRoot:
 		kind, target, maxBytes = shizukuKindPushArtifact, "applist_dex", shizukuArtifactLimit
-	case defaultShellRunnerPath:
+	case defaultShellRunnerPath, rootShellRunnerPath:
 		kind, target, maxBytes = shizukuKindPushArtifact, "shell_runner", shizukuShellRunnerLimit
 	default:
 		return newErr(CodeInvalidArgs, "the Shizuku artifact path is not fixed", nil)
@@ -773,7 +898,7 @@ func (l *shizukuU2Launcher) Start(ctx context.Context, remoteJarPath string) (u2
 	if l == nil || l.device == nil {
 		return nil, errNilDevice
 	}
-	if remoteJarPath != shizukuRemoteJar {
+	if remoteJarPath != l.device.remoteJarPathFor(ctx) {
 		return nil, newErr(CodeInvalidArgs, "the Shizuku artifact path is not fixed", nil)
 	}
 	return l.device.startShizukuU2(ctx)
@@ -1038,7 +1163,7 @@ func (d *Device) ensureShizukuU2(ctx context.Context) error {
 		return err
 	}
 
-	if err := d.ensurePinnedArtifact(ctx, u2Artifact(d.localJarPath, d.remoteJarPath)); err != nil {
+	if err := d.ensurePinnedArtifact(ctx, u2Artifact(d.localJarPath, d.remoteJarPathFor(ctx))); err != nil {
 		return err
 	}
 

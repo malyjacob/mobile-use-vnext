@@ -476,3 +476,45 @@ func TestLedgerRejectsOversizedSnapshot(t *testing.T) {
 		t.Fatal("oversized snapshot was saved")
 	}
 }
+
+// TestLedgerShellWorkspaceScopeWhitelist accepts the historical empty scope and
+// the two explicit domains, and rejects every other value including one nested
+// in a retired record.
+func TestLedgerShellWorkspaceScopeWhitelist(t *testing.T) {
+	for _, scope := range []string{"", "shell", "root"} {
+		ledger := newTestLedgerStore(t)
+		record := validTestLedger(5)
+		record.Shell.Dir = scope
+		if _, err := ledger.Save(context.Background(), record); err != nil {
+			t.Fatalf("Save(%q): %v", scope, err)
+		}
+		loaded, err := ledger.Load()
+		if err != nil {
+			t.Fatalf("Load(%q): %v", scope, err)
+		}
+		if loaded.Shell == nil || loaded.Shell.Dir != scope {
+			t.Fatalf("loaded shell dir=%+v want %q", loaded.Shell, scope)
+		}
+	}
+
+	ledger := newTestLedgerStore(t)
+	record := validTestLedger(5)
+	record.Shell.Dir = "rooty"
+	if _, err := ledger.Save(context.Background(), record); err == nil {
+		t.Fatal("invalid shell scope was saved")
+	}
+	if _, err := os.Stat(ledger.path); !os.IsNotExist(err) {
+		t.Fatalf("failed Save wrote a ledger: %v", err)
+	}
+
+	ledger = newTestLedgerStore(t)
+	nested := validTestLedger(5)
+	nested.Shell.Dir = "other"
+	nested.Retired = nil
+	record = validTestLedger(5)
+	record.Shell = nil
+	record.Retired = []engine.LedgerRetired{{Record: nested}}
+	if _, err := ledger.Save(context.Background(), record); err == nil {
+		t.Fatal("invalid nested retired shell scope was saved")
+	}
+}

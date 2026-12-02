@@ -12,6 +12,8 @@ import android.util.DisplayMetrics;
 import android.view.Display;
 import android.view.Surface;
 
+import com.mobileuse.vnext.shizuku.ShizukuServiceRules;
+
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -100,7 +102,10 @@ final class VirtualDisplayHost implements AutoCloseable {
 
     /** Main-thread command entry. The create command ID is the physical generation. */
     void create(String command, int width, int height, int density, BooleanSupplier mayDispatch,
-            CreateCompletion completion, IBinder preparedEndpoint, Runnable releaseBinding) {
+            CreateCompletion completion, IBinder preparedEndpoint, int uid, Runnable releaseBinding) {
+        if (preparedEndpoint != null && !ShizukuServiceRules.isTrustedUid(uid)) {
+            throw new IllegalArgumentException("display_uid_rejected");
+        }
         checkCleanup();
         if (closed) throw new IllegalStateException("display_command_closed");
         if (width <= 0 || height <= 0 || density <= 0) {
@@ -138,7 +143,8 @@ final class VirtualDisplayHost implements AutoCloseable {
                 throw new IllegalStateException("display_attempt_retired");
             }
         }
-        Attempt attempt = new Attempt(command, mayDispatch, completion, preparedEndpoint, releaseBinding);
+        Attempt attempt = new Attempt(command, mayDispatch, completion, preparedEndpoint, uid,
+                releaseBinding);
         attempt.width = width;
         attempt.height = height;
         attempt.density = density;
@@ -270,7 +276,7 @@ final class VirtualDisplayHost implements AutoCloseable {
                 attempt.connection.imeOutcome(), -1, id, attempt.generation);
         if (attempt.shizuku) {
             // 里程碑 0 的 App 可见性事实：App 进程能否通过 DisplayManager
-            // 读取 UID 2000 创建的显示。仅记录布尔结论。
+            // 读取 Shizuku 显示助手创建的显示。仅记录布尔结论。
             DiagnosticLog.event(DiagnosticLog.Event.DISPLAY_VISIBLE, null,
                     attempt.visible ? "visible" : "hidden", -1, id, attempt.generation);
         }
@@ -711,7 +717,7 @@ final class VirtualDisplayHost implements AutoCloseable {
         Runnable prepareTimeout;
 
         Attempt(String commandId, BooleanSupplier dispatchAllowed, CreateCompletion done,
-                IBinder preparedEndpoint, Runnable releaseBinding) {
+                IBinder preparedEndpoint, int uid, Runnable releaseBinding) {
             command = commandId;
             generation = commandId;
             mayDispatch = dispatchAllowed;
@@ -719,9 +725,10 @@ final class VirtualDisplayHost implements AutoCloseable {
             shizuku = preparedEndpoint != null;
             if (shizuku) {
                 displayName = "MobileUseAgent-" + commandId;
+                String ownerPackage = uid == 0 ? "com.mobileuse.vnext" : "com.android.shell";
                 connection = new RootDisplayConnection(commandId, appInstance,
-                        () -> main.post(() -> helperChanged(this)), 2000, true, releaseBinding,
-                        displayName, "com.android.shell",
+                        () -> main.post(() -> helperChanged(this)), uid, true, releaseBinding,
+                        displayName, ownerPackage,
                         RootDisplayProtocol.IME_MODE_ALLOW_DEGRADE);
             } else {
                 displayName = "MobileUseAgent";

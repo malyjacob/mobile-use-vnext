@@ -14,7 +14,8 @@ const selfDeploy: SelfDeploy = {
   faultLabel: null,
   mcpUrl: 'http://127.0.0.1:18882/mcp',
   httpUrl: 'http://127.0.0.1:18880',
-  shizuku: { state: 'ready', stateLabel: 'Shizuku 已授权', userService: true, bridge: 'connected', bridgeLabel: '桥接已连接' },
+  shizuku: { state: 'ready', stateLabel: 'Shizuku 已授权', mode: 'shell', modeLabel: 'Shell (UID 2000)',
+    userService: true, bridge: 'connected', bridgeLabel: '桥接已连接' },
   service: idleRole,
   mcp: idleRole,
 };
@@ -55,6 +56,10 @@ const offline = { ...base.connection, connected: false, fresh: false, ageSec: -1
 
 export const presets: Record<string, Snapshot> = {
   standby: base,
+  shizukuRoot: { ...base, selfDeploy: { ...selfDeploy,
+    shizuku: { ...selfDeploy.shizuku, mode: 'root', modeLabel: 'Root (UID 0)' } } },
+  shizukuModeUnknown: { ...base, selfDeploy: { ...selfDeploy,
+    shizuku: { ...selfDeploy.shizuku, mode: 'unknown', modeLabel: '未知' } } },
   acting: { ...base, statusKind: 'working', tone: 'blue', pulse: true, primaryText: 'local-agent · 正在操作',
     overlayProgress: '阶段：正在操作（采集中）', control: { ...base.control, session: active, work: acting } },
   appOpen: { ...base, statusKind: 'working', tone: 'blue', pulse: true, primaryText: 'local-agent · app · 打开应用',
@@ -89,7 +94,8 @@ export const presets: Record<string, Snapshot> = {
     connection: { ...offline, title: '未启动' }, mode: { ...base.mode, ready: false, display: null, primaryDisplay: null },
     local: { ...base.local, backgroundRunning: false, overlayReady: false, stopReady: false, stopSeq: 0 }, control: staleControl,
     selfDeploy: { ...selfDeploy, published: false, backgroundWanted: false, configReady: false,
-      shizuku: { state: 'unknown', stateLabel: 'Shizuku 状态未知', userService: false, bridge: 'unknown', bridgeLabel: '桥接状态未知' },
+      shizuku: { state: 'unknown', stateLabel: 'Shizuku 状态未知', mode: 'unknown', modeLabel: '未知',
+        userService: false, bridge: 'unknown', bridgeLabel: '桥接状态未知' },
       service: { ...idleRole, state: 'unknown', stateLabel: '状态未知' },
       mcp: { ...idleRole, state: 'unknown', stateLabel: '状态未知' } } },
   selfDeployFailed: { ...base, statusKind: 'blocked', tone: 'red', primaryText: '控制不可用 · 查看原因',
@@ -98,7 +104,8 @@ export const presets: Record<string, Snapshot> = {
       mcp: { ...idleRole, state: 'stopped', stateLabel: '已停止' } } },
   shizukuDenied: { ...base, statusKind: 'standby', tone: 'amber',
     selfDeploy: { ...selfDeploy, configReady: false,
-      shizuku: { state: 'denied', stateLabel: 'Shizuku 授权被拒绝', userService: false, bridge: 'lost', bridgeLabel: '桥接已断开' },
+      shizuku: { state: 'denied', stateLabel: 'Shizuku 授权被拒绝', mode: 'unknown', modeLabel: '未知',
+        userService: false, bridge: 'lost', bridgeLabel: '桥接已断开' },
       service: { ...idleRole, state: 'starting', stateLabel: '启动中' },
       mcp: { ...idleRole, state: 'stopped', stateLabel: '已停止' } } },
   recovering: { ...base, statusKind: 'recovering', tone: 'amber', primaryText: '正在核验当前控制能力',
@@ -193,8 +200,7 @@ export function installMock() {
     shutdownBackground: () => { usePreset(presets.bgStopped); toast('后台已关闭'); },
     retrySelfDeploy: () => { usePreset(presets.standby); toast('已重新启动自部署服务'); },
     requestShizukuPermission: () => {
-      state.selfDeploy = { ...state.selfDeploy, configReady: true,
-        shizuku: { state: 'ready', stateLabel: 'Shizuku 已授权', userService: true, bridge: 'connected', bridgeLabel: '桥接已连接' } };
+      state.selfDeploy = { ...state.selfDeploy, configReady: true, shizuku: { ...selfDeploy.shizuku } };
       pushSnapshot();
       toast('Shizuku 已授权');
     },

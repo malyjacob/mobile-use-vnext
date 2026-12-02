@@ -45,7 +45,8 @@ func serveShizukuChannel(ctx context.Context, channel *shizuku.Channel, dev *and
 		published := false
 		channel.Guard(func() {
 			if ctx.Err() == nil {
-				published = eng.SetDeviceGenerationReady(generation, channel.Done())
+				published = eng.SetDeviceGenerationReadyWithCapabilities(
+					generation, dev.RootAvailable(bound), channel.Done())
 			}
 		})
 		if published {

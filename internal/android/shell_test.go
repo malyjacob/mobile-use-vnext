@@ -14,7 +14,7 @@ const (
 )
 
 func TestShellRunDirValidation(t *testing.T) {
-	if _, err := shellRunDir(testRunID); err != nil {
+	if _, err := shellRunDir(testRunID, device.ShellScopeShell); err != nil {
 		t.Fatalf("valid id rejected: %v", err)
 	}
 	for _, bad := range []string{
@@ -22,7 +22,7 @@ func TestShellRunDirValidation(t *testing.T) {
 		"0F0E0D0C-0B0A-4908-8706-050403020100",
 		"0f0e0d0c-0b0a-4908-8706-05040302010g",
 	} {
-		if _, err := shellRunDir(bad); err == nil {
+		if _, err := shellRunDir(bad, device.ShellScopeShell); err == nil {
 			t.Fatalf("invalid id accepted: %q", bad)
 		}
 	}

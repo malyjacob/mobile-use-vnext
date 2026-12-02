@@ -10,7 +10,17 @@ import android.os.IBinder;
  */
 public interface DisplayHelperProvider {
 
-    IBinder takePreparedDisplay(String createCommandId);
+    final class PreparedDisplay {
+        public final IBinder endpoint;
+        public final int uid;
+
+        PreparedDisplay(IBinder endpoint, int uid) {
+            this.endpoint = endpoint;
+            this.uid = uid;
+        }
+    }
+
+    PreparedDisplay takePreparedDisplay(String createCommandId);
 
     void discardPreparedDisplay(String createCommandId);
 

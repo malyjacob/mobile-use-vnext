@@ -4,6 +4,8 @@ import android.net.Credentials;
 import android.net.LocalSocket;
 import android.net.LocalSocketAddress;
 
+import com.mobileuse.vnext.shizuku.ShizukuServiceRules;
+
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -58,6 +60,7 @@ final class AppShizukuBridge implements Runnable {
     private final String socketPath;
     private final String bridgeToken;
     private final ShizukuUserServiceSession session;
+    private final int expectedUid;
     private final SelfDeployLog log;
     private final Runnable permissionDenied;
     private final SelfDeployShizuku.DisplayPreparation displayPreparation;
@@ -75,11 +78,12 @@ final class AppShizukuBridge implements Runnable {
     private volatile LocalSocket controlSocket;
 
     AppShizukuBridge(String socketPath, String bridgeToken, ShizukuUserServiceSession session,
-            SelfDeployLog log, Runnable permissionDenied,
+            int expectedUid, SelfDeployLog log, Runnable permissionDenied,
             SelfDeployShizuku.DisplayPreparation displayPreparation) {
         this.socketPath = socketPath;
         this.bridgeToken = bridgeToken;
         this.session = session;
+        this.expectedUid = expectedUid;
         this.log = log;
         this.permissionDenied = permissionDenied;
         this.displayPreparation = displayPreparation;
@@ -103,6 +107,10 @@ final class AppShizukuBridge implements Runnable {
         return thread.isAlive() && !closing;
     }
 
+    boolean isRunningForUid(int uid) {
+        return expectedUid == uid && isRunning();
+    }
+
     boolean isLinked() {
         return linkUp && !closing;
     }
@@ -114,8 +122,18 @@ final class AppShizukuBridge implements Runnable {
 
     @Override
     public void run() {
+        int boundUid = session.boundUid();
+        if (!ShizukuServiceRules.isTrustedUid(boundUid)) {
+            log.record("untrusted_uid");
+            close();
+            return;
+        }
+        if (boundUid != expectedUid) {
+            closeForUidChange();
+            return;
+        }
         int attempts = 0;
-        while (!closing) {
+        while (matchesExpectedUid()) {
             LocalSocket socket = null;
             long linkGeneration = -1L;
             try {
@@ -170,6 +188,24 @@ final class AppShizukuBridge implements Runnable {
         thread.interrupt();
     }
 
+    private boolean matchesExpectedUid() {
+        if (closing) {
+            return false;
+        }
+        int boundUid = session.boundUid();
+        int serverUid = session.serverUid();
+        if (boundUid != expectedUid || (serverUid >= 0 && serverUid != expectedUid)) {
+            closeForUidChange();
+            return false;
+        }
+        return !closing;
+    }
+
+    private void closeForUidChange() {
+        close();
+        log.record("uid_changed");
+    }
+
     private void readInvitations(LocalSocket socket, long linkGeneration) throws IOException {
         InputStream input = socket.getInputStream();
         while (!closing && linkUp) {
@@ -204,7 +240,7 @@ final class AppShizukuBridge implements Runnable {
         callActive = true;
         LocalSocket data = null;
         try {
-            if (!linkUp || linkGeneration < 0L) {
+            if (!linkUp || generation != linkGeneration) {
                 return;
             }
             data = connect();
@@ -276,9 +312,17 @@ final class AppShizukuBridge implements Runnable {
                     return;
                 }
             }
+            if (!matchesExpectedUid() || !linkUp || generation != linkGeneration) {
+                return;
+            }
             ShizukuPrimitive.Result result = ShizukuPrimitive.execute(session, kind, timeoutMs,
-                    command, sfid, bearer, upload, SelfDeployShizuku.currentInputGuard());
-            if (!linkUp || closing) {
+                    expectedUid, command, sfid, bearer, upload,
+                    SelfDeployShizuku.currentInputGuard());
+            if (result.uid >= 0 && result.uid != expectedUid) {
+                closeForUidChange();
+                return;
+            }
+            if (!linkUp || closing || generation != linkGeneration) {
                 log.record("bridge_reply_dropped", requestId, result.status);
                 return;
             }
@@ -308,26 +352,39 @@ final class AppShizukuBridge implements Runnable {
         Thread thread = new Thread(new Runnable() {
             @Override
             public void run() {
+                boolean keepPrepared = false;
+                int uid = -1;
                 try {
-                    boolean prepared = false;
-                    if (linkUp && !closing && generation == linkGeneration) {
-                        prepared = displayPreparation != null
-                                && displayPreparation.prepareDisplay(
-                                        createCommand, appInstance, timeoutMs);
+                    if (!linkUp || generation != linkGeneration || !matchesExpectedUid()) {
+                        return;
                     }
-                    if (!linkUp || closing || generation != linkGeneration) {
-                        log.record("bridge_reply_dropped", requestId,
-                                prepared ? "ok" : "rejected");
+                    if (displayPreparation != null) {
+                        uid = displayPreparation.prepareDisplay(createCommand, appInstance, timeoutMs,
+                                expectedUid);
+                        if (uid != expectedUid) {
+                            displayPreparation.discardPreparedDisplay(createCommand);
+                            if (uid >= 0) {
+                                log.record("display_uid_rejected", requestId, null);
+                            }
+                        }
+                    }
+                    if ((uid == expectedUid && !matchesExpectedUid())
+                            || !linkUp || closing || generation != linkGeneration) {
+                        log.record("bridge_reply_dropped", requestId, null);
                         return;
                     }
                     OutputStream output = data.getOutputStream();
-                    ShizukuPrimitive.Result result = prepared
-                            ? displayPrepared() : rejection("rejected");
+                    ShizukuPrimitive.Result result = uid == expectedUid
+                            ? displayPrepared(uid) : rejection("rejected");
                     writeReply(output, result, linkGeneration, requestId);
+                    keepPrepared = uid == expectedUid;
                     log.record("display_prepare_reply", requestId, result.status);
                 } catch (Throwable error) {
                     log.record("display_prepare_failed", requestId, null);
                 } finally {
+                    if (uid == expectedUid && !keepPrepared) {
+                        displayPreparation.discardPreparedDisplay(createCommand);
+                    }
                     activeSockets.remove(data);
                     closeQuietly(data);
                 }
@@ -337,10 +394,10 @@ final class AppShizukuBridge implements Runnable {
         thread.start();
     }
 
-    private static ShizukuPrimitive.Result displayPrepared() {
+    private static ShizukuPrimitive.Result displayPrepared(int uid) {
         ShizukuPrimitive.Result result = new ShizukuPrimitive.Result();
         result.status = "ok";
-        result.uid = 2000;
+        result.uid = uid;
         return result;
     }
 
@@ -380,18 +437,25 @@ final class AppShizukuBridge implements Runnable {
             long linkGeneration, long requestId) throws IOException, JSONException {
         byte[] stdout = result.stdout == null ? BridgeFrames.EMPTY : result.stdout;
         byte[] stderr = result.stderr == null ? BridgeFrames.EMPTY : result.stderr;
-        if (!"ok".equals(result.status)) {
+        int uid = ShizukuServiceRules.isTrustedUid(result.uid) ? result.uid : -1;
+        String status = result.status == null ? "unknown" : result.status;
+        if ("ok".equals(status) && uid < 0) {
+            status = "unknown";
+        }
+        if (!"ok".equals(status)) {
             stdout = BridgeFrames.EMPTY;
             stderr = BridgeFrames.EMPTY;
         }
         JSONObject reply = new JSONObject();
-        reply.put("status", result.status == null ? "unknown" : result.status);
+        reply.put("status", status);
         if (result.exitCode != null) {
             reply.put("exit_code", result.exitCode.intValue());
         }
         reply.put("stdout_size", stdout.length);
         reply.put("stderr_size", stderr.length);
-        reply.put("uid", result.uid);
+        if (uid >= 0) {
+            reply.put("uid", uid);
+        }
         if (result.exitZero != null) {
             reply.put("exit_zero", result.exitZero.intValue());
         }

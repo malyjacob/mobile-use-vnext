@@ -13,6 +13,10 @@ import (
 	"github.com/malyjacob/mobile-use-vnext/internal/device"
 )
 
+func intPtr(value int) *int {
+	return &value
+}
+
 func pipeWriteRequest(t *testing.T, req Request, payload []byte, generation device.TransportGeneration, requestID uint64) (wireRequest, []byte) {
 	t.Helper()
 	var reader io.Reader
@@ -247,7 +251,7 @@ func TestBridgeProposal06PipeFraming(t *testing.T) {
 				Status:     StatusOK,
 				ExitCode:   &exitZero,
 				StdoutSize: len(stdout),
-				UID:        2000,
+				UID:        intPtr(2000),
 				Generation: 7,
 				RequestID:  13,
 			})
@@ -301,5 +305,90 @@ func TestShellSnapshotEffectiveLiveness(t *testing.T) {
 		if got := tc.snap.EffectiveLiveness(); got != tc.want {
 			t.Fatalf("%s: EffectiveLiveness() = %q, want %q", tc.name, got, tc.want)
 		}
+	}
+}
+
+// TestReadReplyUIDPresence proves the bridge distinguishes an absent identity,
+// the legitimate root zero, an untrusted positive value and every malformed
+// declaration (explicit null, negative).
+func TestReadReplyUIDPresence(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		status  string
+		uid     string
+		wantUID int
+		wantHas bool
+		wantErr bool
+	}{
+		{name: "root zero", status: StatusOK, uid: "0", wantUID: 0, wantHas: true},
+		{name: "shell", status: StatusOK, uid: "2000", wantUID: 2000, wantHas: true},
+		{name: "untrusted positive", status: StatusOK, uid: "2001", wantUID: 2001, wantHas: true},
+		{name: "omitted on rejection", status: StatusRejected, wantHas: false},
+		{name: "explicit null", status: StatusOK, uid: "null", wantErr: true},
+		{name: "negative", status: StatusOK, uid: "-1", wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clientConn, serverConn := net.Pipe()
+			defer clientConn.Close()
+			deadline := time.Now().Add(2 * time.Second)
+			_ = clientConn.SetDeadline(deadline)
+			_ = serverConn.SetDeadline(deadline)
+
+			writeErr := make(chan error, 1)
+			go func() {
+				defer serverConn.Close()
+				members := map[string]json.RawMessage{
+					"status":      json.RawMessage(`"` + tc.status + `"`),
+					"stdout_size": json.RawMessage(`0`),
+					"stderr_size": json.RawMessage(`0`),
+					"port":        json.RawMessage(`0`),
+					"generation":  json.RawMessage(`3`),
+					"request_id":  json.RawMessage(`9`),
+				}
+				if tc.uid != "" {
+					members["uid"] = json.RawMessage(tc.uid)
+				}
+				body, err := json.Marshal(members)
+				if err != nil {
+					writeErr <- err
+					return
+				}
+				var hdr [4]byte
+				binary.BigEndian.PutUint32(hdr[:], uint32(len(body)))
+				if err := writeAll(serverConn, hdr[:]); err != nil {
+					writeErr <- err
+					return
+				}
+				if err := writeAll(serverConn, body); err != nil {
+					writeErr <- err
+					return
+				}
+				var terminator [4]byte
+				writeErr <- writeAll(serverConn, terminator[:])
+			}()
+
+			reply, err := readReply(clientConn, KindCommand, 3, 9)
+			if tc.wantErr {
+				// readReply refuses the frame before draining the payload; close
+				// the peer so the scripted writer can finish instead of blocking
+				// on the synchronous pipe.
+				_ = clientConn.Close()
+				<-writeErr
+				if err == nil || CodeOf(err) != CodeProtocol {
+					t.Fatalf("err=%v want protocol error", err)
+				}
+				return
+			}
+			if err := <-writeErr; err != nil {
+				t.Fatalf("server write: %v", err)
+			}
+			if err != nil {
+				t.Fatalf("readReply: %v", err)
+			}
+			if reply.HasUID != tc.wantHas || (tc.wantHas && reply.UID != tc.wantUID) {
+				t.Fatalf("reply uid=%d has=%v want %d/%v", reply.UID, reply.HasUID,
+					tc.wantUID, tc.wantHas)
+			}
+		})
 	}
 }

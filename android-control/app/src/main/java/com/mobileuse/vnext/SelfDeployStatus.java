@@ -67,14 +67,32 @@ public final class SelfDeployStatus {
 
     /** Shizuku binder, user service and authenticated AF_UNIX bridge facts. */
     public static final class Shizuku {
+        public static final String MODE_ROOT = "root";
+        public static final String MODE_SHELL = "shell";
+        public static final String MODE_UNKNOWN = "unknown";
+
         public final String state;
         public final boolean userService;
         public final String bridge;
+        public final String mode;
 
         public Shizuku(String state, boolean userService, String bridge) {
+            this(state, userService, bridge, MODE_UNKNOWN);
+        }
+
+        public Shizuku(String state, boolean userService, String bridge, String mode) {
             this.state = state == null ? SHIZUKU_UNAVAILABLE : state;
             this.userService = userService;
             this.bridge = bridge == null ? BRIDGE_IDLE : bridge;
+            this.mode = mode == null ? MODE_UNKNOWN : mode;
+        }
+
+        static String modeForUid(int uid) {
+            switch (uid) {
+                case 0: return MODE_ROOT;
+                case 2000: return MODE_SHELL;
+                default: return MODE_UNKNOWN;
+            }
         }
 
         public static Shizuku stopped() {

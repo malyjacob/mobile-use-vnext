@@ -51,7 +51,7 @@ func (d *Device) EnsureAppList(ctx context.Context) error {
 	if sum != AppListDexSHA256 {
 		return newErr(CodeArtifact, "the app list helper has an unexpected SHA-256", nil)
 	}
-	return d.ensurePinnedArtifact(ctx, appListArtifact(d.appListPath, d.remoteAppListPath))
+	return d.ensurePinnedArtifact(ctx, appListArtifact(d.appListPath, d.remoteAppListPathFor(ctx)))
 }
 
 // AppList reads the launchable applications of the current user. The helper
@@ -65,7 +65,8 @@ func (d *Device) AppList(ctx context.Context) ([]device.AppEntry, error) {
 	if err := d.EnsureAppList(ctx); err != nil {
 		return nil, err
 	}
-	command := "CLASSPATH=" + shellQuote(d.remoteAppListPath) +
+	remoteAppListPath := d.remoteAppListPathFor(ctx)
+	command := "CLASSPATH=" + shellQuote(remoteAppListPath) +
 		" /system/bin/app_process /system/bin " + appListMainClass + " 2>/dev/null"
 	result, err := d.shellWith(ctx, appListTimeout, command)
 	if err != nil {

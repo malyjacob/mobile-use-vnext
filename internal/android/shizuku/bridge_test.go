@@ -283,7 +283,7 @@ func TestCallRoundTripAndInvitationSingleUse(t *testing.T) {
 			Status:     StatusOK,
 			ExitCode:   &exitCode,
 			StdoutSize: len("hello"),
-			UID:        2000,
+			UID:        intPtr(2000),
 			Generation: uint64(app.generation),
 			RequestID:  requestID,
 		}, []byte("hello"), nil)
@@ -300,7 +300,7 @@ func TestCallRoundTripAndInvitationSingleUse(t *testing.T) {
 	if reply.Status != StatusOK || string(reply.Stdout) != "hello" || len(reply.Stderr) != 0 {
 		t.Fatalf("unexpected reply: %+v", reply)
 	}
-	if reply.UID != 2000 || reply.ExitCode == nil || *reply.ExitCode != 0 {
+	if !reply.HasUID || reply.UID != 2000 || reply.ExitCode == nil || *reply.ExitCode != 0 {
 		t.Fatalf("unexpected reply facts: %+v", reply)
 	}
 	if err := <-appErr; err != nil {
@@ -316,6 +316,10 @@ func TestCallRoundTripAndInvitationSingleUse(t *testing.T) {
 	if n, err := duplicate.Read(make([]byte, 1)); err == nil {
 		t.Fatalf("duplicate invitation received %d bytes", n)
 	}
+}
+
+func intPtr(value int) *int {
+	return &value
 }
 
 func TestPushPayloadFraming(t *testing.T) {
@@ -350,7 +354,7 @@ func TestPushPayloadFraming(t *testing.T) {
 		appErr <- writeReply(conn, wireReply{
 			Status:     StatusOK,
 			StdoutSize: 0,
-			UID:        2000,
+			UID:        intPtr(2000),
 			Generation: uint64(app.generation),
 			RequestID:  requestID,
 		}, nil, nil)

@@ -8,6 +8,7 @@ import android.os.RemoteException;
 import android.os.SystemClock;
 
 import com.mobileuse.vnext.shizuku.IShizukuUserService;
+import com.mobileuse.vnext.shizuku.ShizukuServiceRules;
 
 import moe.shizuku.server.IShizukuService;
 import rikka.shizuku.Shizuku;
@@ -301,23 +302,22 @@ final class ShizukuUserServiceSession {
 
     int boundUid() {
         IShizukuUserService current = acquire();
-        if (current != null) {
-            try {
-                int uid = current.uid();
-                if (uid > 0) {
-                    return uid;
-                }
-            } catch (RemoteException error) {
-                // Fall through to the shell service UID below.
-            } catch (RuntimeException error) {
-                // Fall through to the shell service UID below.
-            }
+        if (current == null) {
+            return -1;
         }
         try {
-            int uid = Shizuku.getUid();
-            return uid > 0 ? uid : 0;
+            int uid = current.uid();
+            return ShizukuServiceRules.isTrustedUid(uid) && current == acquire() ? uid : -1;
+        } catch (RemoteException | RuntimeException error) {
+            return -1;
+        }
+    }
+
+    int serverUid() {
+        try {
+            return Shizuku.getUid();
         } catch (Throwable error) {
-            return 0;
+            return -1;
         }
     }
 

@@ -48,23 +48,29 @@ cmd/device-mcp
 设备服务读取私有配置，在固定运行目录取得 `flock` 进程锁，随后加载账本、组装设备后端和
 引擎并启动 HTTP 服务。第二个实例拿不到锁时以退出码 3 退出，避免同时访问同一账本和设备。
 
-- `backend=adb` 为默认后端。后台 `Prepare` 和 `EnsureU2` 成功后，引擎打开设备准入。
-- `backend=shizuku` 由控制 App 持有 Shizuku 授权，设备服务在 App 私有目录监听 Unix 套接字。
-  控制连接校验对端 UID 和独立桥接令牌，关联到唯一的连接代次。每次设备原语使用该代次的一次性
-  数据连接。UID 2000 的 UserService 执行有界短命令和定向截图，包装进程从固定 JAR 提供
-  仅绑定本机回环的认证 u2 RPC。服务校验执行身份、退出码和制品摘要，确认 RPC 就绪并重验授权后
-  才发布该代次。配置与构建入口见[运行手册](runbook.md)。
+- 设备运行后端为 `shizuku`。控制 App 持有 Shizuku 授权，设备服务在 App 私有目录监听 Unix 套接字。
+  控制连接校验对端 UID 和独立桥接令牌，关联到唯一的传输代次。每次设备原语使用该代次的一次性
+  数据连接。UserService 与 DisplayService 的执行 UID 仅接受 `0`（Root）和 `2000`（Shell）；
+  缺失 UID、显式 `null`、负数和其余 UID 均不能证明执行身份。`-1` 是失败或未知哨兵。
+  每代首次通过校验的合法 UID 被锁定，代次内漂移立即使执行能力失效。UserService 执行有界短命令
+  和定向截图，包装进程从固定 JAR 提供仅绑定本机回环的认证 u2 RPC。传输准备日志
+  `android.transport.prepared` 的 `mode` 记录 `root` 或 `shell`。服务校验退出码和制品摘要、
+  确认 RPC 就绪并重验授权后才发布该代次。配置与构建入口见[运行手册](runbook.md)。
+- Shizuku 设备资源按实际执行 UID 分域。固定命令白名单按 UID 校验制品与 runner 路径，受管文件和
+  目录的属主须为进程自身 UID，且不得向组或其他用户开放写权限（`st_uid == Process.myUid()`、
+  `(mode & 0022) == 0`）。两域各自写入和清理，固定路径见[手机侧运维](phone-operations.md#2-文件权限与容量)。
 - Shizuku 虚拟屏的创建分两阶段：Go 服务经已认证桥接发送私有 `prepare_display` 请求（携带 App
-  实例 UUID 与创建命令 UUID，要求回执执行 UID 2000），App 为该次尝试**独立绑定**一个专用
-  Shizuku 显示 UserService（独立 `tag`、`processNameSuffix`、`daemon(false)`、`version` 1）；
-  绑定成功后才投递 `create_display`。显示助手（UID 2000、归属 `com.android.shell`）创建可信
-  虚拟屏，显示名称取 `MobileUseAgent-<创建命令 UUID>`，flags 含 PUBLIC、OWN_CONTENT_ONLY、
+  实例 UUID 与创建命令 UUID），App 为该次尝试**独立绑定**一个专用显示 UserService（独立
+  `tag`、`processNameSuffix`、`daemon(false)`、`version` 1）。显示服务的实际 UID 须与当前
+  代次锁定的 UID 一致，准备成功后才投递 `create_display`。创建端按该 UID 设置 `ownerPackage`
+  与回调来源校验，UID 2000 对应 `com.android.shell`，UID 0 对应 `com.mobileuse.vnext`。
+  显示名称取 `MobileUseAgent-<创建命令 UUID>`，flags 含 PUBLIC、OWN_CONTENT_ONLY、
   DESTROY_CONTENT_ON_REMOVAL 与 TRUSTED，优先设置 IME 隐藏策略。成功回执后该次尝试接管 App
-  侧绑定与释放凭据；一次准备只被一次 CREATE 消费。该显示 UserService 属开发构件。
-- Shizuku 工作接纳时冻结连接代次，设备原语和 RPC 使用该代次的连接和端点。失联封闭派发，
-  引擎撤销活动或启动中的会话。原工作回执仍按其派发和结果证据判定，观察提交受原会话和原代次
-  约束。新连接通过准备后可用新的 P 建立会话。STOP 继续走独立的 App worker 与
-  `/v1/control/stop`。
+  侧绑定与释放凭据；一次准备只被一次 CREATE 消费。
+- Shizuku 工作接纳时冻结传输代次，设备原语和 RPC 使用该代次的连接和端点。失联或接入模式切换
+  断开旧通道时封闭派发，引擎撤销活动或启动中的会话。原工作回执仍按其派发和结果证据判定，
+  观察提交受原会话和原代次约束。新代次重新核验执行 UID 和能力后，可用新的 P 建立会话。
+  STOP 继续走独立的 App worker 与 `/v1/control/stop`。
 
 ## 2. 唯一权威
 
@@ -868,7 +874,11 @@ P 已无法定位时，`end(P)` 返回 `409 operation_unknown`、`phase=referenc
 - `execution`：UI 子步骤只在调用仍未返回时保持 `unconfirmed`；调用返回即关闭窗口，
   缺少可用结束回执时持久记为 `unknown`，不再单独使 `execution=unconfirmed`。
   受管 shell 则须精确链被证明结束或未启动（`confirmed`/`aborted`）才解除 `unconfirmed`；
-  以 `unknown` 封闭并释放工作位置不证明链已消失，不能据此写成 `confirmed`。
+  以 `unknown` 封闭并释放工作位置不证明链已消失，不能据此写成 `confirmed`。运行记录的 `Dir`
+  由派发代次的 UID 决定：UID 0 记 `root`，UID 2000 记 `shell`，历史空值按 `shell` 恢复。
+  请求中的 `root` 布尔值只用于能力准入。清理沿用原目录域，当前 UID 与原域不匹配时拒绝设备操作，
+  不跨域强杀进程或删除文件。缺少结束证据时在清理预算内以 `execution=unconfirmed` 收口，
+  不阻塞新会话准入。
   每个 UI 子步骤由引擎绑定原会话、P、step 和设备启动身份；主 outcome、任务归属、
   文字读回与调用终结分别判定，原 P 的 `uncertain` 不追认。shell 只解除自己的 runner 责任；
   迟到 UI 返回只补原执行事实，不发布 O 或恢复输入权。

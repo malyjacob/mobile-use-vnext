@@ -688,7 +688,7 @@ func (e *Engine) resolveRetiredExecution(ctx context.Context, r *retiredState) {
 	if attempt {
 		ctx = e.bindCleanupReadGeneration(ctx)
 		inspectCtx, inspectCancel := context.WithTimeout(ctx, 2*time.Second)
-		snapshot, err := e.dev.InspectManagedShell(inspectCtx, run.RunnerID)
+		snapshot, err := e.dev.InspectManagedShell(inspectCtx, run.RunnerID, run.Dir)
 		inspectCancel()
 		if err == nil {
 			switch {
@@ -704,7 +704,7 @@ func (e *Engine) resolveRetiredExecution(ctx context.Context, r *retiredState) {
 			case snapshot.EffectiveLiveness() == device.ShellLivenessAlive && e.claimRetiredShellTermination(ctx, r, run):
 				budget := e.cfg.ShellConfirmTimeout + 3*time.Second
 				stopCtx, stopCancel := context.WithTimeout(e.bindCleanupReadGeneration(ctx), budget)
-				termination, err := e.dev.TerminateManagedShell(stopCtx, run.RunnerID, run.Root, terminationCancelled)
+				termination, err := e.dev.TerminateManagedShell(stopCtx, run.RunnerID, run.Dir, terminationCancelled)
 				stopCancel()
 				if err == nil && termination.Confirmed {
 					reason := terminationCancelled
@@ -722,7 +722,7 @@ func (e *Engine) resolveRetiredExecution(ctx context.Context, r *retiredState) {
 		e.mu.Unlock()
 		if gone {
 			removeCtx, removeCancel := context.WithTimeout(e.bindCleanupReadGeneration(ctx), 2*time.Second)
-			_ = e.dev.RemoveManagedShell(removeCtx, run.RunnerID, run.Root)
+			_ = e.dev.RemoveManagedShell(removeCtx, run.RunnerID, run.Dir)
 			removeCancel()
 		}
 	}

@@ -227,6 +227,7 @@ final class UiSnapshotCodec {
         public final String shizukuState;
         public final boolean shizukuUserService;
         public final String shizukuBridge;
+        public final String shizukuMode;
         public final String serviceState;
         public final int serviceRetries;
         public final String serviceFault;
@@ -238,9 +239,9 @@ final class UiSnapshotCodec {
 
         public SelfDeployView(boolean published, boolean backgroundWanted, boolean configReady,
                 boolean rotating, String faultCode, String shizukuState, boolean shizukuUserService,
-                String shizukuBridge, String serviceState, int serviceRetries, String serviceFault,
-                boolean serviceRetryable, String mcpState, int mcpRetries, String mcpFault,
-                boolean mcpRetryable) {
+                String shizukuBridge, String shizukuMode, String serviceState, int serviceRetries,
+                String serviceFault, boolean serviceRetryable, String mcpState, int mcpRetries,
+                String mcpFault, boolean mcpRetryable) {
             this.published = published;
             this.backgroundWanted = backgroundWanted;
             this.configReady = configReady;
@@ -249,6 +250,7 @@ final class UiSnapshotCodec {
             this.shizukuState = shizukuState;
             this.shizukuUserService = shizukuUserService;
             this.shizukuBridge = shizukuBridge;
+            this.shizukuMode = shizukuMode;
             this.serviceState = serviceState;
             this.serviceRetries = serviceRetries;
             this.serviceFault = serviceFault;
@@ -262,6 +264,7 @@ final class UiSnapshotCodec {
         static SelfDeployView unpublished() {
             return new SelfDeployView(false, false, false, false, null,
                     SelfDeployUi.STATE_UNKNOWN, false, SelfDeployUi.STATE_UNKNOWN,
+                    SelfDeployStatus.Shizuku.MODE_UNKNOWN,
                     SelfDeployUi.STATE_UNKNOWN, 0, null, false,
                     SelfDeployUi.STATE_UNKNOWN, 0, null, false);
         }
@@ -527,6 +530,11 @@ final class UiSnapshotCodec {
         shizuku.bool("userService", published && deploy.shizukuUserService);
         shizuku.string("bridge", bridge);
         shizuku.string("bridgeLabel", SelfDeployUi.bridgeLabel(bridge));
+        String mode = published && view.backgroundRunning && deploy.backgroundWanted
+                && deploy.shizukuUserService && SelfDeployStatus.SHIZUKU_READY.equals(shizukuState)
+                ? SelfDeployUi.shizukuMode(deploy.shizukuMode) : SelfDeployStatus.Shizuku.MODE_UNKNOWN;
+        shizuku.string("mode", mode);
+        shizuku.string("modeLabel", SelfDeployUi.shizukuModeLabel(mode));
         shizuku.end();
 
         appendRole(node, "service", published, deploy == null ? null : deploy.serviceState,

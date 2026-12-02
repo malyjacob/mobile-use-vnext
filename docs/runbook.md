@@ -21,7 +21,8 @@
 | 主机转发端口 | `18881` → `18880`（直连 HTTP）；`18883` → `18882`（手机 MCP） |
 | 控制 App | `com.mobileuse.vnext`，固定连接 `http://127.0.0.1:18880` |
 | 固定制品 | `third_party/uiautomator/u2.jar`、`third_party/android-applist/applist.dex`（SHA-256 固定，替换前必须核对） |
-| 受管执行临时资源 | `/data/local/tmp/mobile-use-shell-runner.sh`（固定脚本）与 `/data/local/tmp/mobile-use-shell/<run-id>/`（单次运行目录，确认结束后移除） |
+| 受管执行临时资源（Shizuku Shell，UID 2000） | `/data/local/tmp/mobile-use-shell-runner.sh`（固定脚本）与 `/data/local/tmp/mobile-use-shell/<run-id>/`（单次运行目录） |
+| 受管执行临时资源（Shizuku Root，UID 0） | `/data/local/tmp/mobile-use-shell-runner-root.sh`（固定脚本）与 `/data/local/tmp/mobile-use-shell-root/<run-id>/`（单次运行目录） |
 
 服务进程在 chroot 内运行，ADB/u2 通过 Android 侧 `adb`/`app_process` 工作；控制 App 运行在
 Android 侧，只与服务通信。Windows 主机只负责构建与下发，不参与设备服务运行时状态。默认部署
@@ -269,9 +270,9 @@ adb -s 127.0.0.1:5555 shell su -c 'tail -n 100 /data/data/com.mobileuse.vnext/fi
 | --- | --- | --- |
 | 刚装完 App 没有心跳，`can_start=false`（`control_sync_pending`/`control_unavailable`） | MIUI 在新包首次组件启动前挂起（suspended），或系统“屏幕用时限制”拦截 Activity（`MST_LimitActivity`） | 关闭系统的屏幕用时限制；`su -c 'pm unsuspend --user 0 com.mobileuse.vnext'`，再 `su -c 'am start-foreground-service -n com.mobileuse.vnext/.ControlService -a com.mobileuse.vnext.START'`；`deploy.ps1` 已自动重试 |
 | `start` 报显示不可用/创建未确认 | App 未运行、通知/停止通道不可用、模式未就绪、虚拟屏 helper 未起来 | 先看 `status.blocking_code`；确认 App 通知与悬浮窗授权、`stop_ready`、`mode_ready`；再看日志 `android.display_helper.*` |
-| Shizuku 虚拟屏准备失败，`start` 为 `not_executed` | `prepare_display` 未成功绑定专用显示 UserService，或回执执行 UID 不是 2000，CREATE 未投递 | 重新确认 Shizuku 授权与绑定，等待 `can_start=true` 用新 P 重试；`not_executed` 表示未跨过 CREATE 派发边界，不要当成已创建 |
+| Shizuku 虚拟屏准备失败，`start` 为 `not_executed` | `prepare_display` 未成功绑定专用显示 UserService，或回执 UID 缺失、不受信任或与当前代次不一致，CREATE 未投递 | 重新确认 Shizuku 授权、绑定和接入模式，等待 `can_start=true` 用新 P 重试；`not_executed` 表示未跨过 CREATE 派发边界 |
 | 活动会话被终结，原因为 `display_lost` | App 在已就绪后检测到该次尝试显示丢失（DisplayManager 移除、助手 Binder 死亡），经控制同步上报 `display_lost` | 属预期即时撤权；按当前 App/设备/能力用新 P 重新建立会话，旧 cleanup 按显示独立缺席判据结算；旧代次/旧实例事件只记诊断 |
-| Shizuku 上 `app`/`shell` 返回 `501 unsupported_feature` | 该后端不提供应用生命周期操作（或虚拟会话的窗口类操作）与受管 shell | 改用主屏会话或不依赖这些能力；`find/list/open`、虚拟会话的 `claim/handoff/close/kill` 与 `shell` 均在认领 O 前拒绝，O 保持 ready，不用重放同一操作 |
+| Shizuku 上 `shell(root=true)` 返回 `409 root_unavailable` | 当前就绪代次没有锁定 UID 0，请求在占工作位、派发和消费 O 前拒绝 | 在控制 App 查看「接入模式」。命令需要 root 时，恢复 Shizuku Root 模式并重新建立会话；接受当前 UID 的命令可用 `root=false` |
 | `dumpsys SurfaceFlinger` 的层 id 解析失败或溢出 | 虚拟屏 SFID 可能超出 `int64` 范围 | 服务按 `uint64` 解析并原样传给 `screencap -d`；不要改成 `int64`/`int`，不要回退到 display 0。只读核对用 `dumpsys SurfaceFlinger --display-id` |
 | u2 启动失败或采集报 `hierarchy_unavailable` | 旧 `app_process` 仍在跑旧 JAR、JAR 哈希不符、端口未就绪 | 重启服务触发 `EnsureU2`（校验本地哈希 → 停旧 server → 比对/推送远端 → `/ping`）；JAR 替换后必须重启，进程不会热加载。服务只 `pkill` 固定模式 `^app_process / com.wetest.uia2.Main$`，不影响其他进程 |
 | 虚拟屏没有子节点，疑似采集失败 | 空虚拟屏是合法画面 | 公开树只有合成根、无 `children`，是正常空树；不要把它当失败，也不要伪造子节点。空树仍可 `observe`/`end` |
@@ -545,9 +546,10 @@ pwsh -File android-control/build.ps1 -ShizukuDevelopment
 
 虚拟屏启动时观察以下受控事件与结果：
 
-- 两阶段准备：Go 经桥接发送私有 `prepare_display`（携 App 实例 UUID 与创建命令 UUID，要求回执
-  UID 2000），App 为该次尝试独立绑定专用显示 UserService 后才投递 `create_display`；成功回执带
-  显示 `MobileUseAgent-<创建命令 UUID>`。
+- 两阶段准备：Go 经桥接发送私有 `prepare_display`（携 App 实例 UUID 与创建命令 UUID）。
+  App 为该次尝试独立绑定专用显示 UserService，实际执行 UID 必须为 0 或 2000，且与当前传输代次
+  锁定的 UID 一致，准备成功后才投递 `create_display`。UID 0 使用 `ownerPackage=com.mobileuse.vnext`，
+  UID 2000 使用 `ownerPackage=com.android.shell`。成功回执带显示名 `MobileUseAgent-<创建命令 UUID>`。
 - 准备失败：`create_display` 未派发，`start` 结果为 `not_executed`；只按 `dispatched=false` 或派发
   前失败判定，不要把准备失败当作已创建。
 - 丢屏：App 在已就绪后检测到该次尝试显示丢失时，经 `POST /v1/control/sync` 上报 `display_lost`
@@ -559,7 +561,12 @@ pwsh -File android-control/build.ps1 -ShizukuDevelopment
   App 实例与创建命令一致）完全匹配，仅接受 `-d 0..9999`；`-d 0` 保持主屏原行为，正 ID 不降级为
   主屏，STOP、丢屏、解绑或连接代次变化后立即失效。
 
-停止操作沿用控制 App 中的 STOP 入口。设备通道因失联结束会话时，先恢复项目 Shizuku 授权或绑定，
-等待 `can_start=true`，再用新的 P 建立会话。
+在控制 App 的「接入信息 → 组件状态」或「运行详情 → 自部署与组件状态」查看「接入模式」。
+该行显示 `Root (UID 0)`、`Shell (UID 2000)` 或「未知」，自部署状态未发布或后台停服时显示「未知」。
+
+停止操作沿用控制 App 中的 STOP 入口。失联或切换 Shizuku 接入模式导致旧通道断开时，原会话随即
+撤权。恢复 Shizuku 授权或绑定后，新代次重新核验 UID；等待 `can_start=true`，再用新的 P 建立会话。
+另一 UID 遗留的受管 shell 保留原域归属，当前代次不跨域强杀或删除；缺少结束证据时在既有清理预算内
+记为 `execution=unconfirmed`，也不阻塞新会话准入。
 
 开发构建的观察、截图、输入、预览与能力门禁见[接口契约](interface.md)与[控制端协议](control-protocol.md)。

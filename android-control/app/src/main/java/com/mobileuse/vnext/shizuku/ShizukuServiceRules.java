@@ -18,11 +18,16 @@ public final class ShizukuServiceRules {
 
     public static final String U2_DIRECTORY = "/data/local/tmp/mobile-use-vnext-shizuku";
     public static final String U2_JAR = U2_DIRECTORY + "/u2.jar";
+    public static final String U2_DIRECTORY_ROOT = "/data/local/tmp/mobile-use-vnext-shizuku-root";
+    public static final String U2_JAR_ROOT = U2_DIRECTORY_ROOT + "/u2.jar";
+    private static final String U2_TMP_DIRECTORY = U2_DIRECTORY + "/u2-tmp";
+    private static final String U2_TMP_DIRECTORY_ROOT = U2_DIRECTORY_ROOT + "/u2-tmp";
     public static final long U2_JAR_BYTES = 3306229L;
     public static final String U2_JAR_SHA256 =
             "28361193de3d13303543c13bdc7268c22edecabfa4e68e6fbdfc35fffe1406a3";
 
     public static final String APPLIST_DEX = U2_DIRECTORY + "/applist.dex";
+    public static final String APPLIST_DEX_ROOT = U2_DIRECTORY_ROOT + "/applist.dex";
     public static final long APPLIST_DEX_BYTES = 4316L;
     public static final String APPLIST_DEX_SHA256 =
             "63818f32f7263d6be9136b2c5cb08c32e6eb1473c10ca1908f63f98c1f94dba8";
@@ -30,6 +35,13 @@ public final class ShizukuServiceRules {
 
     public static final String SHELL_RUNNER = "/data/local/tmp/mobile-use-shell-runner.sh";
     public static final String SHELL_ROOT = "/data/local/tmp/mobile-use-shell";
+
+    public static final String SHELL_RUNNER_ROOT = "/data/local/tmp/mobile-use-shell-runner-root.sh";
+    public static final String SHELL_ROOT_ROOT = "/data/local/tmp/mobile-use-shell-root";
+    private static final String SHELL_RUNNER_TMP_PREFIX =
+            "/data/local/tmp/.mobile-use-shell-runner.sh.tmp.";
+    private static final String SHELL_RUNNER_TMP_PREFIX_ROOT =
+            "/data/local/tmp/.mobile-use-shell-runner-root.sh.tmp.";
 
     public static final int MAX_SHELL_COMMAND_BYTES = 65536;
     public static final int MAX_SHELL_RUNNER_BYTES = 65536;
@@ -81,18 +93,55 @@ public final class ShizukuServiceRules {
         commands.put("am stack list", argv("/system/bin/am", "stack", "list"));
         commands.put("ps -A -o PID,UID,NAME",
                 argv("/system/bin/ps", "-A", "-o", "PID,UID,NAME"));
-        commands.put("sha256sum " + U2_JAR, argv("/system/bin/sha256sum", U2_JAR));
-        commands.put("sha256sum '" + U2_JAR + "'", argv("/system/bin/sha256sum", U2_JAR));
-        commands.put("sha256sum " + APPLIST_DEX, argv("/system/bin/sha256sum", APPLIST_DEX));
-        commands.put("sha256sum '" + APPLIST_DEX + "'",
-                argv("/system/bin/sha256sum", APPLIST_DEX));
-        commands.put("sha256sum " + SHELL_RUNNER, argv("/system/bin/sha256sum", SHELL_RUNNER));
-        commands.put("sha256sum '" + SHELL_RUNNER + "'",
-                argv("/system/bin/sha256sum", SHELL_RUNNER));
+        for (String path : new String[] {U2_JAR, APPLIST_DEX, SHELL_RUNNER,
+                U2_JAR_ROOT, APPLIST_DEX_ROOT, SHELL_RUNNER_ROOT}) {
+            commands.put("sha256sum " + path, argv("/system/bin/sha256sum", path));
+            commands.put("sha256sum '" + path + "'", argv("/system/bin/sha256sum", path));
+        }
         FIXED_COMMANDS = Collections.unmodifiableMap(commands);
     }
 
     private ShizukuServiceRules() {
+    }
+
+    public static boolean isTrustedUid(int uid) {
+        return uid == 0 || uid == 2000;
+    }
+
+    public static String u2DirectoryForUid(int uid) {
+        return pathForUid(uid, U2_DIRECTORY, U2_DIRECTORY_ROOT);
+    }
+
+    public static String u2TmpDirectoryForUid(int uid) {
+        return pathForUid(uid, U2_TMP_DIRECTORY, U2_TMP_DIRECTORY_ROOT);
+    }
+
+    public static String u2JarForUid(int uid) {
+        return pathForUid(uid, U2_JAR, U2_JAR_ROOT);
+    }
+
+    public static String appListDexForUid(int uid) {
+        return pathForUid(uid, APPLIST_DEX, APPLIST_DEX_ROOT);
+    }
+
+    public static String shellRunnerForUid(int uid) {
+        return pathForUid(uid, SHELL_RUNNER, SHELL_RUNNER_ROOT);
+    }
+
+    public static String shellRootForUid(int uid) {
+        return pathForUid(uid, SHELL_ROOT, SHELL_ROOT_ROOT);
+    }
+
+    public static String shellRunnerTmpPrefixForUid(int uid) {
+        return pathForUid(uid, SHELL_RUNNER_TMP_PREFIX, SHELL_RUNNER_TMP_PREFIX_ROOT);
+    }
+
+    private static String pathForUid(int uid, String shellPath, String rootPath) {
+        switch (uid) {
+            case 0: return rootPath;
+            case 2000: return shellPath;
+            default: return null;
+        }
     }
 
     /** Parsed numeric identity fields from one {@code /proc/<pid>/stat} line. */
@@ -249,15 +298,20 @@ public final class ShizukuServiceRules {
     }
 
     public static boolean isAppListCommand(String command) {
-        if (command == null) {
+        return isAppListCommand(command, 2000) || isAppListCommand(command, 0);
+    }
+
+    public static boolean isAppListCommand(String command, int uid) {
+        String dex = appListDexForUid(uid);
+        if (command == null || dex == null) {
             return false;
         }
         if ("applist".equals(command)) {
             return true;
         }
-        String baseUnquoted = "CLASSPATH=" + APPLIST_DEX
+        String baseUnquoted = "CLASSPATH=" + dex
                 + " /system/bin/app_process /system/bin " + APPLIST_MAIN_CLASS;
-        String baseQuoted = "CLASSPATH='" + APPLIST_DEX
+        String baseQuoted = "CLASSPATH='" + dex
                 + "' /system/bin/app_process /system/bin " + APPLIST_MAIN_CLASS;
         return command.equals(baseUnquoted)
                 || command.equals(baseUnquoted + " 2>/dev/null")
@@ -290,12 +344,24 @@ public final class ShizukuServiceRules {
      * {@link #isAppListCommand} / {@link #parseProcStatPids}).
      */
     public static String[] parseCommand(String command) {
-        if (command == null || command.isEmpty() || command.indexOf('\0') >= 0
-                || command.indexOf('\n') >= 0 || command.indexOf('\r') >= 0) {
+        return parseCommand(command, 2000);
+    }
+
+    public static String[] parseCommand(String command, int uid) {
+        if (!isTrustedUid(uid) || command == null || command.isEmpty()
+                || command.indexOf('\0') >= 0 || command.indexOf('\n') >= 0
+                || command.indexOf('\r') >= 0) {
             return null;
         }
         String[] fixed = FIXED_COMMANDS.get(command);
         if (fixed != null) {
+            if ("/system/bin/sha256sum".equals(fixed[0])) {
+                String path = fixed[1];
+                if (!path.equals(u2JarForUid(uid)) && !path.equals(appListDexForUid(uid))
+                        && !path.equals(shellRunnerForUid(uid))) {
+                    return null;
+                }
+            }
             return fixed.clone();
         }
         String[] parts = command.split(" ", -1);

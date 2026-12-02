@@ -836,13 +836,15 @@ public final class ControlService extends Service {
                 }
                 long epoch = commandEpoch;
                 DisplayHelperProvider provider = displayHelperProvider();
-                IBinder prepared = provider == null ? null : provider.takePreparedDisplay(command.id);
+                DisplayHelperProvider.PreparedDisplay prepared = provider == null
+                        ? null : provider.takePreparedDisplay(command.id);
                 Runnable releaseBinding = prepared == null ? null
                         : () -> provider.releaseDisplay(command.id);
                 displays.create(command.id, command.width, command.height, command.densityDpi,
                         () -> !destroyed && !stopPending && commandEpoch == epoch,
                         (result, dispatched) -> finishDisplayCommand(command, epoch, true, result, dispatched),
-                        prepared, releaseBinding);
+                        prepared == null ? null : prepared.endpoint,
+                        prepared == null ? -1 : prepared.uid, releaseBinding);
                 return;
             }
             if (!freshControlView(SystemClock.elapsedRealtime())) {

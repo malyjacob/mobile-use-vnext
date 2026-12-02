@@ -15,6 +15,7 @@ public final class ShizukuRulesTest {
     public static void main(String[] args) {
         testCommandWhitelist();
         testCommandRejections();
+        testUidScopedPathsAndCommands();
         testAppListAndProcStatCommands();
         testProcStatParsing();
         testUuidValidation();
@@ -93,6 +94,67 @@ public final class ShizukuRulesTest {
         for (String command : rejected) {
             check(ShizukuServiceRules.parseCommand(command) == null,
                     "command must be rejected: " + command);
+        }
+    }
+
+    private static void testUidScopedPathsAndCommands() {
+        String localTmp = "/data/local/tmp/";
+        for (int uid : new int[] {0, 2000}) {
+            String suffix = uid == 0 ? "-root" : "";
+            int otherUid = uid == 0 ? 2000 : 0;
+            String directory = localTmp + "mobile-use-vnext-shizuku" + suffix;
+            String jar = directory + "/u2.jar";
+            String dex = directory + "/applist.dex";
+            String runner = localTmp + "mobile-use-shell-runner" + suffix + ".sh";
+            check(ShizukuServiceRules.isTrustedUid(uid), "trusted UID " + uid);
+            check(directory.equals(ShizukuServiceRules.u2DirectoryForUid(uid)), "u2 directory");
+            check((directory + "/u2-tmp").equals(ShizukuServiceRules.u2TmpDirectoryForUid(uid)),
+                    "u2 temporary directory");
+            check(jar.equals(ShizukuServiceRules.u2JarForUid(uid)), "u2 jar");
+            check(dex.equals(ShizukuServiceRules.appListDexForUid(uid)), "applist dex");
+            check(runner.equals(ShizukuServiceRules.shellRunnerForUid(uid)), "shell runner");
+            check((localTmp + "mobile-use-shell" + suffix)
+                    .equals(ShizukuServiceRules.shellRootForUid(uid)), "shell root");
+            check((localTmp + ".mobile-use-shell-runner" + suffix + ".sh.tmp.")
+                    .equals(ShizukuServiceRules.shellRunnerTmpPrefixForUid(uid)), "runner temp");
+
+            for (String path : new String[] {jar, dex, runner}) {
+                for (String argument : new String[] {path, "'" + path + "'"}) {
+                    String command = "sha256sum " + argument;
+                    check(Arrays.equals(new String[] {"/system/bin/sha256sum", path},
+                            ShizukuServiceRules.parseCommand(command, uid)),
+                            "checksum accepted in owning UID: " + command);
+                    check(ShizukuServiceRules.parseCommand(command, otherUid) == null,
+                            "checksum rejected across UID: " + command);
+                }
+            }
+            check(ShizukuServiceRules.parseCommand("wm size", uid) != null, "shared command");
+            check(ShizukuServiceRules.isAppListCommand("applist", uid), "shared applist token");
+            for (String classpath : new String[] {dex, "'" + dex + "'"}) {
+                for (String redirect : new String[] {"", " 2>/dev/null"}) {
+                    String command = "CLASSPATH=" + classpath + " /system/bin/app_process"
+                            + " /system/bin com.mobileuse.applist.AppList" + redirect;
+                    check(ShizukuServiceRules.isAppListCommand(command), "known applist form");
+                    check(ShizukuServiceRules.isAppListCommand(command, uid), "own applist form");
+                    check(!ShizukuServiceRules.isAppListCommand(command, otherUid),
+                            "applist form rejected across UID");
+                }
+            }
+        }
+        for (int uid : new int[] {-1, 2001}) {
+            check(!ShizukuServiceRules.isTrustedUid(uid), "untrusted UID " + uid);
+            check(ShizukuServiceRules.u2DirectoryForUid(uid) == null
+                    && ShizukuServiceRules.u2TmpDirectoryForUid(uid) == null
+                    && ShizukuServiceRules.u2JarForUid(uid) == null
+                    && ShizukuServiceRules.appListDexForUid(uid) == null
+                    && ShizukuServiceRules.shellRunnerForUid(uid) == null
+                    && ShizukuServiceRules.shellRootForUid(uid) == null
+                    && ShizukuServiceRules.shellRunnerTmpPrefixForUid(uid) == null,
+                    "no path for untrusted UID");
+            check(ShizukuServiceRules.parseCommand("wm size", uid) == null,
+                    "untrusted UID cannot use shared commands");
+            check(!ShizukuServiceRules.isAppListCommand("applist", uid),
+                    "untrusted UID cannot use applist token");
         }
     }
 

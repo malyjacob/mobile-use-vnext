@@ -596,8 +596,8 @@ describe('接入信息', () => {
       ...presets.standby,
       selfDeploy: {
         ...deploy,
-        shizuku: { state: 'permission_required', stateLabel: '需要 Shizuku 授权', userService: false,
-          bridge: 'idle', bridgeLabel: '桥接未连接' },
+        shizuku: { state: 'permission_required', stateLabel: '需要 Shizuku 授权', mode: 'unknown', modeLabel: '未知',
+          userService: false, bridge: 'idle', bridgeLabel: '桥接未连接' },
       },
     });
     expect(card().textContent).toContain('等待授权');
@@ -671,6 +671,45 @@ describe('接入信息', () => {
     expect(card().querySelector('#access-component-layers')).toBeNull();
   });
 
+  it.each([
+    ['Root (UID 0)', presets.shizukuRoot],
+    ['Shell (UID 2000)', presets.standby],
+  ] as const)('就绪的 Shizuku 以绿色显示 %s', (label, snapshot) => {
+    render(snapshot);
+    expect(card().getAttribute('data-status')).toBe('green');
+    click('组件状态');
+    const chips = card().querySelectorAll('#access-component-layers .access-layer-chip');
+    expect(chips).toHaveLength(6);
+    expect(chips[5].textContent).toBe(`接入模式 · ${label}`);
+    expect(chips[5].classList.contains('tone-green')).toBe(true);
+  });
+
+  it('已发布且 Shizuku 就绪但模式未知时，自动展开并显示琥珀色摘要与芯片', () => {
+    render(presets.shizukuModeUnknown);
+    expect(card().getAttribute('data-status')).toBe('amber');
+    expect(card().textContent).not.toContain('Shizuku 与双服务正常');
+    expect(card().textContent).not.toContain('组件启动中');
+    const summary = card().querySelector('.access-layers-head .tone-amber');
+    expect(summary?.textContent).toBe('Shizuku 接入模式未知');
+    const chip = card().querySelector('#access-component-layers .access-layer-chip:last-child');
+    expect(chip?.textContent).toBe('接入模式 · 未知');
+    expect(chip?.classList.contains('tone-amber')).toBe(true);
+  });
+
+  it.each([
+    ['后台停服且未发布', false, false, presets.shizukuRoot.selfDeploy.shizuku],
+    ['后台停服但旧快照仍标记已发布', false, true, presets.standby.selfDeploy.shizuku],
+    ['后台运行但未同步', true, false, presets.standby.selfDeploy.shizuku],
+  ] as const)('%s时以灰色显示接入模式未知', (_, running, published, shizuku) => {
+    const snapshot = running ? presets.standby : presets.bgStopped;
+    render({ ...snapshot, selfDeploy: { ...snapshot.selfDeploy, published, shizuku } });
+    if (!running) click('组件状态');
+    const chip = card().querySelector('#access-component-layers .access-layer-chip:last-child');
+    expect(chip?.textContent).toBe('接入模式 · 未知');
+    expect(chip?.classList.contains('tone-neutral')).toBe(true);
+    expect(card().textContent).not.toContain(shizuku.modeLabel);
+  });
+
   it('冷启动与轮换期间依赖 stopped 不误判红灯', () => {
     const deploy = presets.standby.selfDeploy;
     render({
@@ -719,13 +758,16 @@ describe('接入信息', () => {
     expect(card().textContent).toContain('Shizuku 授权被拒绝');
     expect(card().textContent).toContain('配置准备中');
     expect(card().textContent).toContain('去授权');
+    const deniedModeChip = card().querySelector('#access-component-layers .access-layer-chip:last-child');
+    expect(deniedModeChip?.textContent).toBe('接入模式 · 未知');
+    expect(deniedModeChip?.classList.contains('tone-neutral')).toBe(true);
 
     const deploy = presets.standby.selfDeploy;
     act(() => window.ControlUI!.snapshot({
       ...presets.standby,
       selfDeploy: {
         ...deploy,
-        shizuku: { state: 'denied', stateLabel: 'Shizuku 授权被拒绝', userService: false, bridge: 'idle', bridgeLabel: '桥接未连接' },
+        shizuku: { ...presets.shizukuDenied.selfDeploy.shizuku, bridge: 'idle', bridgeLabel: '桥接未连接' },
       },
     }));
     expect(card().textContent).toContain('Shizuku 授权被拒绝');
@@ -793,6 +835,7 @@ describe('接入信息', () => {
     click('运行详情');
     let rows = sheetRows(container.querySelector('dialog')!);
     expect(rows['后台监督']).toBe('未知');
+    expect(rows['接入模式']).toBe('未知');
     expect(rows['UserService']).toBe('未知');
     expect(rows['监督故障']).toBe('无');
 
@@ -802,6 +845,7 @@ describe('接入信息', () => {
     rows = sheetRows(dialog);
     expect(rows['后台监督']).toBe('已发布 · 配置就绪');
     expect(rows['Shizuku']).toBe('Shizuku 已授权');
+    expect(rows['接入模式']).toBe('Shell (UID 2000)');
     expect(rows['UserService']).toBe('已连接');
     expect(rows['本地桥接']).toBe('桥接已连接');
     expect(rows['本机服务']).toBe('运行中');
@@ -812,23 +856,30 @@ describe('接入信息', () => {
     expect(dialog.textContent).not.toContain('18880');
     expect(dialog.textContent).not.toContain(TOKEN);
 
+    act(() => window.ControlUI!.snapshot(presets.shizukuRoot));
+    expect(sheetRows(dialog)['接入模式']).toBe('Root (UID 0)');
+
+    act(() => window.ControlUI!.snapshot(presets.shizukuModeUnknown));
+    expect(sheetRows(dialog)['接入模式']).toBe('未知');
+
     act(() => window.ControlUI!.snapshot(presets.selfDeployFailed));
     rows = sheetRows(container.querySelector('dialog')!);
     expect(rows['本机服务']).toBe('故障 · 重试 2 · 服务端口监听失败');
     expect(rows['HTTP-MCP']).toBe('已停止');
     expect(rows['监督故障']).toBe('服务端口监听失败');
 
-    // 未发布 / 后台停服时严禁把 userService 或状态错标为已连接。
+    // 停服后屏蔽旧快照中的 Shizuku 模式与连接状态。
     act(() => window.ControlUI!.snapshot({
       ...presets.bgStopped,
       selfDeploy: {
         ...presets.bgStopped.selfDeploy,
-        shizuku: { ...presets.bgStopped.selfDeploy.shizuku, userService: true },
+        shizuku: presets.shizukuRoot.selfDeploy.shizuku,
       },
     }));
     rows = sheetRows(container.querySelector('dialog')!);
     expect(rows['后台监督']).toBe('后台未运行');
     expect(rows['Shizuku']).toBe('Shizuku 状态未知');
+    expect(rows['接入模式']).toBe('未知');
     expect(rows['UserService']).toBe('未知');
     expect(rows['本地桥接']).toBe('桥接状态未知');
     expect(rows['本机服务']).toBe('状态未知');

@@ -204,6 +204,15 @@ function shizukuChip(deploy: SelfDeploy | undefined, published: boolean): LayerC
   return { key: 'shizuku', label: stateLabel ?? 'Shizuku 状态未知', tone };
 }
 
+function shizukuModeChip(deploy: SelfDeploy | undefined, published: boolean): LayerChip {
+  const key = 'shizukuMode';
+  if (!published || !deploy) return { key, label: '接入模式 · 未知', tone: 'neutral' };
+  const { mode, state } = deploy.shizuku;
+  if (mode === 'root') return { key, label: '接入模式 · Root (UID 0)', tone: 'green' };
+  if (mode === 'shell') return { key, label: '接入模式 · Shell (UID 2000)', tone: 'green' };
+  return { key, label: '接入模式 · 未知', tone: state === 'ready' ? 'amber' : 'neutral' };
+}
+
 function bridgeChip(deploy: SelfDeploy | undefined, published: boolean): LayerChip {
   if (!published || !deploy) return { key: 'bridge', label: '桥接状态未知', tone: 'neutral' };
   const { bridge, bridgeLabel } = deploy.shizuku;
@@ -241,6 +250,7 @@ function firstAbnormalSummary(deploy: SelfDeploy, serviceTone: Tone, mcpTone: To
   if (deploy.service.state === 'failed') return deploy.service.faultLabel ?? '本机服务故障';
   if (deploy.mcp.state === 'failed') return deploy.mcp.faultLabel ?? 'HTTP-MCP 故障';
   if (deploy.shizuku.state !== 'ready') return deploy.shizuku.stateLabel ?? 'Shizuku 状态异常';
+  if ((deploy.shizuku.mode ?? 'unknown') === 'unknown') return 'Shizuku 接入模式未知';
   if (deploy.shizuku.bridge === 'lost') return '桥接已断开';
   if (!deploy.shizuku.userService) return 'UserService 未连接';
   if (serviceTone === 'red' && deploy.service.state === 'stopped') return '本机服务已停止';
@@ -266,6 +276,7 @@ function classifyDeployLayers(deploy?: SelfDeploy, running?: boolean) {
     bridgeChip(deploy, published),
     service,
     mcp,
+    shizukuModeChip(deploy, published),
   ];
 
   const allHealthy = published
@@ -273,6 +284,7 @@ function classifyDeployLayers(deploy?: SelfDeploy, running?: boolean) {
     && !rotating
     && deploy!.faultCode == null
     && deploy!.shizuku.state === 'ready'
+    && (deploy!.shizuku.mode === 'root' || deploy!.shizuku.mode === 'shell')
     && deploy!.shizuku.userService
     && deploy!.shizuku.bridge === 'connected'
     && deploy!.service.state === 'running' && deploy!.service.fault == null

@@ -40,7 +40,7 @@ final class SelfDeployUi {
                 ? SelfDeployStatus.Role.stopped() : status.mcp;
         return new UiSnapshotCodec.SelfDeployView(true, status.backgroundWanted,
                 status.configReady, status.rotating, status.faultCode,
-                shizuku.state, shizuku.userService, shizuku.bridge,
+                shizuku.state, shizuku.userService, shizuku.bridge, shizuku.mode,
                 service.state, service.retries, service.fault, service.retryable,
                 mcp.state, mcp.retries, mcp.fault, mcp.retryable);
     }
@@ -96,6 +96,22 @@ final class SelfDeployUi {
                 return raw;
             default:
                 return STATE_UNKNOWN;
+        }
+    }
+
+    static String shizukuMode(String raw) {
+        if (SelfDeployStatus.Shizuku.MODE_ROOT.equals(raw)
+                || SelfDeployStatus.Shizuku.MODE_SHELL.equals(raw)) {
+            return raw;
+        }
+        return SelfDeployStatus.Shizuku.MODE_UNKNOWN;
+    }
+
+    static String shizukuModeLabel(String mode) {
+        switch (shizukuMode(mode)) {
+            case SelfDeployStatus.Shizuku.MODE_ROOT: return "Root (UID 0)";
+            case SelfDeployStatus.Shizuku.MODE_SHELL: return "Shell (UID 2000)";
+            default: return "未知";
         }
     }
 

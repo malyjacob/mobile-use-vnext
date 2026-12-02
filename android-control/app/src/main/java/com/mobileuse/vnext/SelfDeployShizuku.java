@@ -1,10 +1,10 @@
 package com.mobileuse.vnext;
 
 import android.content.Context;
-import android.os.IBinder;
 import android.os.SystemClock;
 
-import java.io.File;
+import com.mobileuse.vnext.shizuku.ShizukuServiceRules;
+
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -51,7 +51,10 @@ final class SelfDeployShizuku implements DisplayHelperProvider {
 
     /** One authenticated bridge request; it runs on a dedicated preparation thread. */
     interface DisplayPreparation {
-        boolean prepareDisplay(String createCommandId, String appInstanceId, long timeoutMs);
+        int prepareDisplay(String createCommandId, String appInstanceId, long timeoutMs,
+                int expectedUid);
+
+        void discardPreparedDisplay(String createCommandId);
     }
 
     private final Context context;
@@ -76,14 +79,13 @@ final class SelfDeployShizuku implements DisplayHelperProvider {
             };
 
     private volatile boolean stopped;
-    private volatile String state = SelfDeployStatus.SHIZUKU_STOPPED;
-    private volatile boolean userServiceBound;
-    private volatile String bridgeState = SelfDeployStatus.BRIDGE_IDLE;
+    private volatile SelfDeployStatus.Shizuku status = SelfDeployStatus.Shizuku.stopped();
     private volatile boolean permissionDenied;
     private AppShizukuBridge bridge;
     private long lastBindAttempt;
     private long lastPermissionCheck;
     private long displaySequence;
+    private long displayEpoch;
 
     SelfDeployShizuku(Context context, SelfDeployConfig config, SelfDeployLog log,
             Listener listener) {
@@ -140,30 +142,28 @@ final class SelfDeployShizuku implements DisplayHelperProvider {
     }
 
     @Override
-    public IBinder takePreparedDisplay(String createCommandId) {
+    public PreparedDisplay takePreparedDisplay(String createCommandId) {
         if (createCommandId == null) {
             return null;
         }
         ShizukuDisplaySession prepared;
-        ShizukuDisplaySession unusable = null;
+        PreparedDisplay display;
         synchronized (displayLock) {
             prepared = preparedDisplays.remove(createCommandId);
             if (prepared == null) {
                 return null;
             }
-            if (!prepared.isBound()) {
-                unusable = prepared;
-                prepared = null;
-            } else {
+            display = prepared.preparedDisplay();
+            if (display != null) {
                 activeDisplays.put(createCommandId, prepared);
             }
         }
-        if (unusable != null) {
-            unusable.discard();
+        if (display == null) {
+            prepared.discard();
             return null;
         }
         log.record("display_taken");
-        return prepared.endpoint();
+        return display;
     }
 
     @Override
@@ -196,37 +196,49 @@ final class SelfDeployShizuku implements DisplayHelperProvider {
         }
     }
 
-    boolean prepareDisplay(String createCommandId, String appInstanceId, long timeoutMs) {
+    private int prepareDisplay(String createCommandId, String appInstanceId, long timeoutMs,
+            int expectedUid) {
         if (!isUuid(createCommandId) || !isUuid(appInstanceId)) {
-            return false;
+            return -1;
         }
         ShizukuDisplaySession candidate;
         long sequence;
+        long epoch;
         synchronized (displayLock) {
             if (stopped || preparedDisplays.containsKey(createCommandId)
                     || activeDisplays.containsKey(createCommandId)
                     || cancelledDisplays.containsKey(createCommandId)) {
-                return false;
+                return -1;
             }
             sequence = ++displaySequence;
+            epoch = displayEpoch;
             candidate = new ShizukuDisplaySession(context, log, createCommandId,
                     appInstanceId, sequence, new DisplayLostListener(createCommandId));
         }
         if (!candidate.beginBind()) {
             candidate.discard();
-            return false;
+            return -1;
         }
-        boolean ready = candidate.awaitBound(timeoutMs);
-        synchronized (displayLock) {
-            if (ready && !stopped && !cancelledDisplays.containsKey(createCommandId)) {
-                preparedDisplays.put(createCommandId, candidate);
-                log.record("display_prepared", sequence, null);
-                return true;
+        PreparedDisplay display = candidate.awaitBound(timeoutMs) ? candidate.preparedDisplay() : null;
+        if (display != null && display.uid != expectedUid) {
+            candidate.discard();
+            return display.uid;
+        }
+        if (display != null) {
+            synchronized (displayLock) {
+                if (!stopped && epoch == displayEpoch && candidate.preparedDisplay() != null
+                        && !cancelledDisplays.containsKey(createCommandId)
+                        && !preparedDisplays.containsKey(createCommandId)
+                        && !activeDisplays.containsKey(createCommandId)) {
+                    preparedDisplays.put(createCommandId, candidate);
+                    log.record("display_prepared", sequence, null);
+                    return display.uid;
+                }
             }
         }
         candidate.discard();
         log.record("display_prepare_failed", sequence, candidate.failureCode());
-        return false;
+        return -1;
     }
 
     private void rememberCancelledLocked(String createCommandId) {
@@ -236,6 +248,7 @@ final class SelfDeployShizuku implements DisplayHelperProvider {
     private void clearDisplaySessions() {
         ArrayList<ShizukuDisplaySession> snapshot = new ArrayList<ShizukuDisplaySession>();
         synchronized (displayLock) {
+            displayEpoch++;
             snapshot.addAll(preparedDisplays.values());
             snapshot.addAll(activeDisplays.values());
             preparedDisplays.clear();
@@ -322,6 +335,7 @@ final class SelfDeployShizuku implements DisplayHelperProvider {
         }
         permissionDenied = false;
         if (!session.isBound()) {
+            closeBridge("user_service_lost");
             long now = SystemClock.elapsedRealtime();
             if (!session.isBinding()) {
                 if (now - lastBindAttempt >= BIND_RETRY_MS) {
@@ -335,29 +349,38 @@ final class SelfDeployShizuku implements DisplayHelperProvider {
             updateState(SelfDeployStatus.SHIZUKU_CONNECTING, false, SelfDeployStatus.BRIDGE_IDLE);
             return;
         }
-        if (bridge == null || !bridge.isRunning()) {
-            AppShizukuBridge current = bridge;
-            if (current != null) {
-                current.close();
-                synchronized (lifecycleLock) {
-                    if (bridge == current) {
-                        bridge = null;
-                    }
-                }
-                clearDisplaySessions();
-            }
+        int boundUid = session.boundUid();
+        int serverUid = session.serverUid();
+        if (!ShizukuServiceRules.isTrustedUid(boundUid)
+                || (serverUid >= 0 && serverUid != boundUid)) {
+            String code = ShizukuServiceRules.isTrustedUid(boundUid)
+                    ? "uid_changed" : "untrusted_uid";
+            log.record(code);
+            closeBridge(code);
+            updateState(SelfDeployStatus.SHIZUKU_CONNECTING, false, SelfDeployStatus.BRIDGE_IDLE);
+            session.unbindIfBound();
+            return;
+        }
+        AppShizukuBridge current = bridge;
+        if (current == null || !current.isRunningForUid(boundUid)) {
+            closeBridge("bridge_restart");
             installBridge(new AppShizukuBridge(config.socketFile.getAbsolutePath(),
-                    config.internalToken, session, log, new Runnable() {
+                    config.internalToken, session, boundUid, log, new Runnable() {
                         @Override
                         public void run() {
                             onPermissionDeniedFromBridge();
                         }
                     }, new DisplayPreparation() {
                         @Override
-                        public boolean prepareDisplay(String createCommandId,
-                                String appInstanceId, long timeoutMs) {
+                        public int prepareDisplay(String createCommandId,
+                                String appInstanceId, long timeoutMs, int expectedUid) {
                             return SelfDeployShizuku.this.prepareDisplay(createCommandId,
-                                    appInstanceId, timeoutMs);
+                                    appInstanceId, timeoutMs, expectedUid);
+                        }
+
+                        @Override
+                        public void discardPreparedDisplay(String createCommandId) {
+                            SelfDeployShizuku.this.discardPreparedDisplay(createCommandId);
                         }
                     }));
         }
@@ -375,9 +398,10 @@ final class SelfDeployShizuku implements DisplayHelperProvider {
                 return;
             }
         }
-        String currentBridge = bridge != null && bridge.isLinked()
+        current = bridge;
+        String currentBridge = current != null && current.isLinked()
                 ? SelfDeployStatus.BRIDGE_CONNECTED : SelfDeployStatus.BRIDGE_IDLE;
-        updateState(SelfDeployStatus.SHIZUKU_READY, true, currentBridge);
+        updateState(SelfDeployStatus.SHIZUKU_READY, true, currentBridge, boundUid);
     }
 
     private void closeBridge(String code) {
@@ -447,21 +471,34 @@ final class SelfDeployShizuku implements DisplayHelperProvider {
     }
 
     private void updateState(String nextState, boolean bound, String nextBridge) {
-        boolean changed = !nextState.equals(state) || userServiceBound != bound
-                || !nextBridge.equals(bridgeState);
-        state = nextState;
-        userServiceBound = bound;
-        bridgeState = nextBridge;
-        if (changed) {
-            Listener current = listener;
-            if (current != null) {
-                current.onShizukuStateChanged();
+        updateState(nextState, bound, nextBridge, -1);
+    }
+
+    private void updateState(String nextState, boolean bound, String nextBridge, int uid) {
+        String mode = SelfDeployStatus.Shizuku.MODE_UNKNOWN;
+        if (SelfDeployStatus.SHIZUKU_READY.equals(nextState) && bound) {
+            mode = SelfDeployStatus.Shizuku.modeForUid(uid);
+        }
+        SelfDeployStatus.Shizuku current = status;
+        if (!nextState.equals(current.state) || bound != current.userService
+                || !nextBridge.equals(current.bridge) || !mode.equals(current.mode)) {
+            status = new SelfDeployStatus.Shizuku(nextState, bound, nextBridge, mode);
+            if (listener != null) {
+                listener.onShizukuStateChanged();
             }
         }
     }
 
     SelfDeployStatus.Shizuku status() {
-        return new SelfDeployStatus.Shizuku(state, userServiceBound, bridgeState);
+        SelfDeployStatus.Shizuku current = status;
+        if (stopped) {
+            return SelfDeployStatus.Shizuku.stopped();
+        }
+        if (current.userService && !session.isBound()) {
+            return new SelfDeployStatus.Shizuku(SelfDeployStatus.SHIZUKU_CONNECTING, false,
+                    SelfDeployStatus.BRIDGE_IDLE);
+        }
+        return current;
     }
 
     private final class SessionListener implements ShizukuUserServiceSession.Listener {
@@ -472,6 +509,8 @@ final class SelfDeployShizuku implements DisplayHelperProvider {
                 public void run() {
                     log.record("user_service_lost");
                     closeBridge("user_service_lost");
+                    updateState(SelfDeployStatus.SHIZUKU_CONNECTING, false,
+                            SelfDeployStatus.BRIDGE_IDLE);
                     session.unbindIfBound();
                 }
             });

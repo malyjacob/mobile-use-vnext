@@ -222,6 +222,16 @@ func (e *Engine) closeOutUnresolvedShell(run *shellState) {
 		eventlog.Str("termination", terminationUnknown))
 }
 
+// shellDirScope maps the generation capability to the device workspace scope.
+// A root generation always uses the root domain even when the caller did not
+// ask for root privileges.
+func shellDirScope(rootAvailable bool) string {
+	if rootAvailable {
+		return device.ShellScopeRoot
+	}
+	return device.ShellScopeShell
+}
+
 // Shell runs one managed command. The reference only locates the original
 // session: it may name a retired/claimed/expired O of the live session or a P
 // whose SessionOrigin is that session. The command text is passed to the
@@ -248,7 +258,12 @@ func (e *Engine) Shell(ctx context.Context, agent, p string, req *protocol.Shell
 	if admissionErr != nil {
 		return e.finishWithError(op, "admission", admissionErr), nil
 	}
-	if req.Root {
+	// A quick capability read keeps the idle non-root rejection ahead of the
+	// work slot while preserving the existing busy precedence.
+	e.mu.Lock()
+	rootAvailablePre := e.deviceReady && !e.deviceLinkLost && e.deviceRootAvailable
+	e.mu.Unlock()
+	if req.Root && !rootAvailablePre {
 		return e.finishWithError(op, "admission",
 			protocol.NewError(409, protocol.CodeRootUnavailable, "未取得 root 权限")), nil
 	}
@@ -274,13 +289,25 @@ func (e *Engine) Shell(ctx context.Context, agent, p string, req *protocol.Shell
 	run.DeadlineAt = run.StartedAt.Add(e.cfg.ShellTimeout)
 
 	// Ownership is durable before any device write. A failed durable write
-	// means the command is not dispatched at all.
+	// means the command is not dispatched at all. The scope is frozen from the
+	// same locked read that revalidates the session and the live capability.
 	e.mu.Lock()
 	if !e.workAuthorizedLocked(work, time.Now()) || e.session == nil || e.session.Epoch != session.Epoch {
 		e.mu.Unlock()
 		return e.finishWithError(op, "admission",
 			protocol.NewError(409, protocol.CodeStopped, "命令未派发：原会话已撤销")), nil
 	}
+	if !e.deviceReady || e.deviceDisconnectedLocked() {
+		e.mu.Unlock()
+		return e.finishWithError(op, "admission",
+			protocol.NewError(503, protocol.CodeDeviceUnavailable, "设备未就绪")), nil
+	}
+	if req.Root && !e.deviceRootAvailable {
+		e.mu.Unlock()
+		return e.finishWithError(op, "admission",
+			protocol.NewError(409, protocol.CodeRootUnavailable, "未取得 root 权限")), nil
+	}
+	run.Dir = shellDirScope(e.deviceRootAvailable)
 	op.SessionOrigin = session.Origin
 	e.shell = run
 	e.mu.Unlock()
@@ -323,7 +350,7 @@ func (e *Engine) Shell(ctx context.Context, agent, p string, req *protocol.Shell
 	}
 
 	prepareCtx, cancelPrepare := context.WithTimeout(work.Ctx, 30*time.Second)
-	prepareErr := e.dev.PrepareManagedShell(prepareCtx, run.RunnerID, []byte(req.Command))
+	prepareErr := e.dev.PrepareManagedShell(prepareCtx, run.RunnerID, []byte(req.Command), run.Dir)
 	cancelPrepare()
 	if prepareErr != nil {
 		if e.workRevoked(work) {
@@ -335,7 +362,7 @@ func (e *Engine) Shell(ctx context.Context, agent, p string, req *protocol.Shell
 	}
 
 	startCtx, cancelStart := context.WithTimeout(work.Ctx, e.cfg.ShellStartTimeout+20*time.Second)
-	start, startErr := e.dev.StartManagedShell(startCtx, run.RunnerID, run.Root, e.cfg.ShellTimeout)
+	start, startErr := e.dev.StartManagedShell(startCtx, run.RunnerID, run.Dir, e.cfg.ShellTimeout)
 	cancelStart()
 	if startErr != nil {
 		if errors.Is(startErr, device.ErrShellNotStarted) {
@@ -453,7 +480,7 @@ func (e *Engine) awaitManagedShell(work *workState, run *shellState, deadline ti
 			return shellWait{revoked: true}
 		}
 		inspectCtx, cancel := context.WithTimeout(work.Ctx, 8*time.Second)
-		snapshot, err := e.dev.InspectManagedShell(inspectCtx, run.RunnerID)
+		snapshot, err := e.dev.InspectManagedShell(inspectCtx, run.RunnerID, run.Dir)
 		cancel()
 		if err == nil {
 			e.recordShellSnapshot(run, snapshot)
@@ -659,7 +686,7 @@ func (e *Engine) confirmShellBarrier(run *shellState, termination string, exitCo
 func (e *Engine) readShellOutput(run *shellState) (*string, *bool, *protocol.Error) {
 	ctx, cancel := context.WithTimeout(e.bindCleanupReadGeneration(context.Background()), 12*time.Second)
 	defer cancel()
-	data, err := e.dev.ReadManagedShellOutput(ctx, run.RunnerID)
+	data, err := e.dev.ReadManagedShellOutput(ctx, run.RunnerID, run.Dir)
 	if err != nil {
 		truncated := run.Truncated
 		if truncated == nil && run.HasDone {
@@ -709,13 +736,13 @@ func (e *Engine) terminateShellRun(run *shellState, reason string) (device.Shell
 		run.State, run.Phase = ShellTerminating, "terminating"
 	}
 	e.mu.Unlock()
-	return e.dev.TerminateManagedShell(ctx, run.RunnerID, run.Root, reason)
+	return e.dev.TerminateManagedShell(ctx, run.RunnerID, run.Dir, reason)
 }
 
 func (e *Engine) removeManagedShellDir(run *shellState) {
 	ctx, cancel := context.WithTimeout(e.bindCleanupReadGeneration(context.Background()), 8*time.Second)
 	defer cancel()
-	_ = e.dev.RemoveManagedShell(ctx, run.RunnerID, run.Root)
+	_ = e.dev.RemoveManagedShell(ctx, run.RunnerID, run.Dir)
 }
 
 // finishShellResult records the operation facts. A managed command never
@@ -824,7 +851,7 @@ func (e *Engine) confirmUnresolvedShell(ctx context.Context) {
 	}
 
 	inspectCtx, cancel := context.WithTimeout(e.bindCleanupReadGeneration(ctx), 8*time.Second)
-	snapshot, err := e.dev.InspectManagedShell(inspectCtx, run.RunnerID)
+	snapshot, err := e.dev.InspectManagedShell(inspectCtx, run.RunnerID, run.Dir)
 	cancel()
 	if err != nil {
 		return

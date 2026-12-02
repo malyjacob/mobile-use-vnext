@@ -116,11 +116,12 @@ func TestPrepareShizukuDisplayRequiresShellReply(t *testing.T) {
 	for _, tc := range []struct {
 		name, status, code string
 		uid                int
+		hasUID             bool
 		callErr            error
 	}{
-		{name: "shell", status: shizuku.StatusOK, uid: 2000},
-		{name: "wrong UID", status: shizuku.StatusOK, uid: 1000, code: CodeHelper},
-		{name: "rejected", status: shizuku.StatusRejected, uid: 2000, code: CodeHelper},
+		{name: "shell", status: shizuku.StatusOK, uid: 2000, hasUID: true},
+		{name: "wrong UID", status: shizuku.StatusOK, uid: 1000, hasUID: true, code: CodeHelper},
+		{name: "rejected", status: shizuku.StatusRejected, uid: 2000, hasUID: true, code: CodeHelper},
 		{name: "transport unknown", callErr: errors.New("untrusted exception"), code: CodeAvailability},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -129,7 +130,7 @@ func TestPrepareShizukuDisplayRequiresShellReply(t *testing.T) {
 				if req != (shizuku.Request{Kind: shizuku.KindPrepareDisplay, AppInstance: displayTestApp, CreateCommand: displayTestCommand, TimeoutMS: 8000}) || payload != nil {
 					t.Fatal("unexpected display preparation request")
 				}
-				return shizuku.Reply{Status: tc.status, UID: tc.uid}, true, tc.callErr
+				return shizuku.Reply{Status: tc.status, UID: tc.uid, HasUID: tc.hasUID}, true, tc.callErr
 			})
 			err := d.PrepareShizukuDisplay(ctx, displayTestCommand, displayTestApp)
 			if (err != nil) != (tc.code != "") || CodeOf(err) != tc.code || bridge.callCount(shizuku.KindPrepareDisplay) != 1 {

@@ -11,6 +11,16 @@ import (
 // SetDeviceGenerationReady publishes the prepared transport generation. The
 // transport holds its generation open for this short, in-memory transition.
 func (e *Engine) SetDeviceGenerationReady(generation device.TransportGeneration, done <-chan struct{}) bool {
+	return e.SetDeviceGenerationReadyWithCapabilities(generation, false, done)
+}
+
+// SetDeviceGenerationReadyWithCapabilities publishes the prepared generation
+// together with the root capability proved by that exact generation. The
+// capability is a generation-local fact: a later disconnect or a newer
+// generation always starts from false.
+func (e *Engine) SetDeviceGenerationReadyWithCapabilities(generation device.TransportGeneration,
+	rootAvailable bool, done <-chan struct{},
+) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if generation <= e.deviceGeneration || e.shuttingDown {
@@ -19,6 +29,7 @@ func (e *Engine) SetDeviceGenerationReady(generation device.TransportGeneration,
 	e.deviceGeneration = generation
 	e.deviceGenerationDone = done
 	e.deviceReady = true
+	e.deviceRootAvailable = rootAvailable
 	e.deviceLinkLost = false
 	e.deviceIdentityRevision++
 	e.broadcastAppLocked()
@@ -37,6 +48,7 @@ func (e *Engine) HandleDeviceDisconnected(generation device.TransportGeneration)
 	}
 	e.deviceGeneration = generation
 	e.deviceReady = false
+	e.deviceRootAvailable = false
 	e.deviceLinkLost = true
 	e.deviceIdentityRevision++
 	now := time.Now()

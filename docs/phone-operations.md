@@ -11,7 +11,7 @@ Agent 宿主接入见[Agent 接入指南](integration.md)。
 | `device-service` | chroot `/opt/mobile-use-vnext/device-service`，root | 唯一业务权威：会话、O/P、工作位置、STOP、收尾、恢复、消息队列 |
 | `u2.jar` + `app_process` | Android 侧，服务按固定哈希推送并启动 | 层级采集与显示绑定文本 RPC |
 | `RootDisplayMain` 助手 | Android 侧，root，`nohup setsid` 脱离服务 | 主屏共享（ADB）后端虚拟屏创建/释放的 Binder 入口 |
-| Shizuku 显示 UserService | Android 侧，UID 2000，开发构件 | Shizuku 虚拟屏按次独立绑定的专用显示服务；创建可信虚拟屏（归属 `com.android.shell`），随该次尝试释放 |
+| Shizuku 显示 UserService | Android 侧，Root（UID 0）或 Shell（UID 2000） | 按次独立绑定，为该次尝试创建可信虚拟屏并随之释放。显示助手按实际 UID 设置 `ownerPackage`，UID 0 对应 `com.mobileuse.vnext`，UID 2000 对应 `com.android.shell` |
 | 控制 App `com.mobileuse.vnext` | Android 前台服务 + Activity（系统 WebView） | 控制同步、模式选择、本地停止、虚拟屏、通知/悬浮、控制界面、消息中心与虚拟屏只读预览 |
 | Android 侧 adb 服务 | `127.0.0.1:5555` | 服务执行 ADB 命令的传输依赖 |
 | 手机 MCP 适配器 `device-mcp` | chroot `/opt/mobile-use-vnext/device-mcp`，默认部署启动 | 手机 `127.0.0.1:18882/mcp`；Android/手机内 MCP 宿主使用 |
@@ -26,6 +26,10 @@ Agent 宿主接入见[Agent 接入指南](integration.md)。
   结束而解绑。二者都不以“助手仍在运行”当作显示仍存在，也不以“助手已退出”当作显示已释放；
   显示是否释放以 `cleanup.display` 与显式关闭证据为准。
 - 控制 App 与设备服务是配对关系；App 不是第二份执行权威，只拥有自己的显示资源与停止通道。
+- 「接入信息 → 组件状态」抽屉与「运行详情 → 自部署与组件状态」均显示「接入模式」：
+  `Root (UID 0)`、`Shell (UID 2000)` 或「未知」。自部署状态未发布或后台停服时显示「未知」。
+  该信息在控制 App 快照中使用 `selfDeploy.shizuku.mode`（`root`、`shell`、`unknown`）与
+  `selfDeploy.shizuku.modeLabel`，属于 App 本地界面数据，在 `/api/*` 中没有对应字段。
 - 主界面是系统 WebView 内的单页应用，运行期资产只从虚拟同源 `https://appassets.local/`
   读取：只有 `/`、`/messages` 与 `/messages/<M id>` 返回入口文档；静态资产先按同源、方法与
   路径编码双重校验，再按扩展名白名单映射到 APK 内资产，响应附带 CSP 与 `nosniff`。原生
@@ -68,6 +72,14 @@ Agent 宿主接入见[Agent 接入指南](integration.md)。
 | `/data/data/com.mobileuse.vnext/files/diagnostics.log` | App 受控诊断 | App UID 私有，有界 |
 | `/data/data/com.mobileuse.vnext/shared_prefs/preview_ui.xml` | 只读预览总开关、小窗宽度与归一化位置 | App UID 私有 |
 | `/data/data/com.mobileuse.vnext/files/shizuku-runtime/` | Shizuku 开发构建的私有服务配置、账本与桥接套接字 | App UID 私有 |
+
+| Shizuku 接入模式 | 固定制品与 u2 临时目录 | 固定 runner 脚本 | 受管 shell 工作目录根 |
+| --- | --- | --- | --- |
+| Shell（UID 2000） | `/data/local/tmp/mobile-use-vnext-shizuku/` 下的 `u2.jar`、`applist.dex`、`u2-tmp` | `/data/local/tmp/mobile-use-shell-runner.sh` | `/data/local/tmp/mobile-use-shell/` |
+| Root（UID 0） | `/data/local/tmp/mobile-use-vnext-shizuku-root/` 下的 `u2.jar`、`applist.dex`、`u2-tmp` | `/data/local/tmp/mobile-use-shell-runner-root.sh` | `/data/local/tmp/mobile-use-shell-root/` |
+
+分域资源由对应的执行 UID 管理。受管文件和目录须由进程自身 UID 持有，且 `(mode & 0022) == 0`。
+两套路径各自写入和清理，切换接入模式时保留另一域的文件。
 
 - 不要手工编辑账本、消息文件、`config.json` 或 App 私有文件；不要删除状态目录来“重置”。
 - 账本只保存归属与资源证据，不保存树、输入正文、命令或消息；消息正文只存在于消息文件与
@@ -219,8 +231,10 @@ versionName/versionCode 一致：
   的引用；`prepared`/`may_dispatch`/`unknown` 的出站记录不得为腾空间丢弃。
 - 服务日志只在 `service.sh start` 时轮转（`.log.1`、`.log.1.old`）；长期不重启时需外部
   轮转或监控磁盘，不要删除正在写入的日志。
-- 受管 shell 的单次运行目录位于 `/data/local/tmp/mobile-use-shell/<run-id>/`；确认结束后
-  由服务收尾移除。`status` 仍显示 shell 未结束/未确认时不要手工删目录或杀进程。
+- 受管 shell 在 §2 对应工作目录根下创建 `<run-id>/`，确认结束后由服务收尾移除。工作域由派发代次
+  的执行 UID 决定。切换接入模式后，另一 UID 遗留的命令和目录仍由原域管理，当前代次不跨 UID
+  强杀进程或删除目录。没有结束证据时，清理在既有预算内记 `execution=unconfirmed`，也不阻塞
+  新会话准入。`status` 仍显示 shell 未结束/未确认时不要手工删目录或杀进程。
 - 磁盘/权限导致账本写失败时，可用性转 `blocked`（`ledger_unavailable`）；消息文件写失败
   只记录受控事件并继续运行期交付，不改变 STOP、清理或准入。先修文件系统/权限，不要删文件
   绕过。
@@ -259,7 +273,7 @@ versionName/versionCode 一致：
 | 采集返回 `display_unavailable` | 当前目标显示探测失败 | 确认 SurfaceFlinger/`dumpsys display` 与 App 当前 `display`；不要手工关闭用户主屏 |
 | 活动会话被终结，原因为 `display_lost` | App 在已就绪后检测到该次尝试显示丢失（DisplayManager 移除、助手 Binder 死亡）并经控制同步上报 | 属预期即时撤权；按当前 App/设备能力用新 P 重新建立会话，旧 cleanup 按显示独立缺席判据结算，不用旧代次继续定向输入 |
 | Shizuku 显示解绑或连接代次变化后 `input -d` 失效 | 正显示 ID 只在当前活动尝试内有效，STOP/丢屏/解绑/代次变化后立即失效 | 重新 `start` 建立会话后再取 `observation.screen.display_id`；不要把 `-d 0` 当作正 ID 的降级 |
-| Shizuku 上应用操作/受管 shell 返回 `unsupported_feature` | 该后端不提供应用生命周期操作或受管 shell | 改用主屏会话或不依赖该能力；拒绝发生在认领 O 前，O 保持 `ready` |
+| Shizuku 上 `shell(root=true)` 返回 `409 root_unavailable` | 当前就绪代次没有锁定 UID 0 | 在 App 确认「接入模式」。命令需要 root 时，恢复 Shizuku Root 模式并重新建立会话；`root=false` 复用当前代次的 UID |
 | 控制 App 崩溃或反复重启 | 权限、系统挂起或旧版本缺陷 | 更新到配套 App；`pm unsuspend`；查看 App 诊断日志的受控事件 |
 | 主机 `/health` 不通 | adb 转发失效或服务未启动 | 重建 `adb forward`；`service.sh status`；核对端口 |
 | 主机 `18883/mcp` 不通 | 手机适配器未运行、转发失效或端口冲突 | 看 `device-mcp.log` 与 `pgrep`；重建 `adb forward tcp:18883 tcp:18882` |

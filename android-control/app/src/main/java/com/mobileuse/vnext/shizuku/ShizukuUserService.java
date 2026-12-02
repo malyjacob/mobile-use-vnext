@@ -34,7 +34,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
 /**
- * UID 2000 user service for the Shizuku 04 device backend.
+ * Root or Shell user service for the Shizuku 04 device backend.
  *
  * <p>Shizuku API v13 constructs this class with a package Context. The Context
  * is the only source of the project App UID and the control APK path; both are
@@ -49,15 +49,10 @@ import java.util.regex.Pattern;
  */
 public final class ShizukuUserService extends IShizukuUserService.Stub {
 
-    private static final String U2_DIRECTORY = ShizukuServiceRules.U2_DIRECTORY;
-    private static final String U2_JAR = ShizukuServiceRules.U2_JAR;
     private static final long U2_JAR_BYTES = ShizukuServiceRules.U2_JAR_BYTES;
     private static final String U2_JAR_SHA256 = ShizukuServiceRules.U2_JAR_SHA256;
-    private static final String APPLIST_DEX = ShizukuServiceRules.APPLIST_DEX;
     private static final long APPLIST_DEX_BYTES = ShizukuServiceRules.APPLIST_DEX_BYTES;
     private static final String APPLIST_DEX_SHA256 = ShizukuServiceRules.APPLIST_DEX_SHA256;
-    private static final String SHELL_RUNNER = ShizukuServiceRules.SHELL_RUNNER;
-    private static final String SHELL_ROOT = ShizukuServiceRules.SHELL_ROOT;
 
     private static final int MAX_RUN_TIMEOUT_MS = 30000;
     private static final int MAX_START_TIMEOUT_MS = 30000;
@@ -81,12 +76,29 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
     private final Context appContext;
     private final int appUid;
     private final String appApkPath;
+    private final int serviceUid;
+    private final String u2Directory;
+    private final String u2Jar;
+    private final String appListDex;
+    private final String shellRunner;
+    private final String shellRoot;
+    private final String shellRunnerTmpPrefix;
 
     private final Object u2Lock = new Object();
     private U2Runtime u2Runtime;
 
     /** Shizuku API v13 constructor. Shizuku supplies the package Context. */
     public ShizukuUserService(Context context) {
+        serviceUid = Process.myUid();
+        if (!ShizukuServiceRules.isTrustedUid(serviceUid)) {
+            throw new IllegalStateException("user_service_uid_rejected");
+        }
+        u2Directory = ShizukuServiceRules.u2DirectoryForUid(serviceUid);
+        u2Jar = ShizukuServiceRules.u2JarForUid(serviceUid);
+        appListDex = ShizukuServiceRules.appListDexForUid(serviceUid);
+        shellRunner = ShizukuServiceRules.shellRunnerForUid(serviceUid);
+        shellRoot = ShizukuServiceRules.shellRootForUid(serviceUid);
+        shellRunnerTmpPrefix = ShizukuServiceRules.shellRunnerTmpPrefixForUid(serviceUid);
         if (context == null) {
             throw new IllegalArgumentException("context is required");
         }
@@ -142,7 +154,7 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
             return RESULT_REJECTED;
         }
         if ("command".equals(kind)) {
-            if (ShizukuServiceRules.isAppListCommand(arg)) {
+            if (ShizukuServiceRules.isAppListCommand(arg, serviceUid)) {
                 return runAppList(timeoutMs, stdout, stderr);
             }
             if (arg.startsWith("proc_stat")) {
@@ -154,7 +166,7 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
                 }
                 return runProcStat(pids, stdout, stderr);
             }
-            String[] argv = parseCommand(arg);
+            String[] argv = ShizukuServiceRules.parseCommand(arg, serviceUid);
             if (argv == null) {
                 closeQuietly(stdout);
                 closeQuietly(stderr);
@@ -229,7 +241,7 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
                 ProcessBuilder builder = new ProcessBuilder(
                         "/system/bin/app_process", "/",
                         "com.mobileuse.vnext.shizuku.ShizukuU2Main");
-                builder.environment().put("CLASSPATH", appApkPath + ":" + U2_JAR);
+                builder.environment().put("CLASSPATH", appApkPath + ":" + u2Jar);
                 builder.redirectErrorStream(false);
                 process = builder.start();
             } catch (IOException e) {
@@ -397,16 +409,16 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
             return false;
         }
         if ("applist_dex".equals(target)) {
-            return installArtifactFromPfd(input, new File(U2_DIRECTORY), 0700,
-                    APPLIST_DEX, U2_DIRECTORY + "/.applist.dex.tmp.",
+            return installArtifactFromPfd(input, new File(u2Directory), 0700,
+                    appListDex, u2Directory + "/.applist.dex.tmp.",
                     APPLIST_DEX_BYTES, APPLIST_DEX_SHA256, 0644);
         }
-        if (!ensurePlainDirectory(new File(SHELL_ROOT), 0755)) {
+        if (!ensurePlainDirectory(new File(shellRoot), 0755)) {
             closeQuietly(input);
             return false;
         }
         return installArtifactFromPfd(input, null, 0,
-                SHELL_RUNNER, "/data/local/tmp/.mobile-use-shell-runner.sh.tmp.",
+                shellRunner, shellRunnerTmpPrefix,
                 size, null, 0755);
     }
 
@@ -500,10 +512,6 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
 
     // -------------------------------------------------------------- run surface
 
-    private static String[] parseCommand(String command) {
-        return ShizukuServiceRules.parseCommand(command);
-    }
-
     private static String[] parseScreenshot(String arg) {
         if (!DECIMAL_PATTERN.matcher(arg).matches()) {
             return null;
@@ -531,7 +539,7 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
 
     private int runAppList(int timeoutMs, ParcelFileDescriptor stdout,
             ParcelFileDescriptor stderr) {
-        if (!isPinnedFileReady(APPLIST_DEX, APPLIST_DEX_BYTES, APPLIST_DEX_SHA256, 0022)) {
+        if (!isPinnedFileReady(appListDex, APPLIST_DEX_BYTES, APPLIST_DEX_SHA256, 0022)) {
             closeQuietly(stdout);
             closeQuietly(stderr);
             return RESULT_REJECTED;
@@ -539,7 +547,7 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
         ProcessBuilder builder = new ProcessBuilder(
                 "/system/bin/app_process", "/system/bin",
                 ShizukuServiceRules.APPLIST_MAIN_CLASS);
-        builder.environment().put("CLASSPATH", APPLIST_DEX);
+        builder.environment().put("CLASSPATH", appListDex);
         builder.redirectError(new File("/dev/null"));
         return runProcess(builder, timeoutMs, stdout, stderr, STDOUT_LIMIT, STDERR_LIMIT, true);
     }
@@ -772,13 +780,13 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
     // ------------------------------------------------------------- fixed artifact
 
     private boolean installPinnedJar(ParcelFileDescriptor input) {
-        return installArtifactFromPfd(input, new File(U2_DIRECTORY), 0700,
-                U2_JAR, U2_DIRECTORY + "/.u2.jar.tmp.",
+        return installArtifactFromPfd(input, new File(u2Directory), 0700,
+                u2Jar, u2Directory + "/.u2.jar.tmp.",
                 U2_JAR_BYTES, U2_JAR_SHA256, 0600);
     }
 
     private boolean isPinnedJarReady() {
-        return isPinnedFileReady(U2_JAR, U2_JAR_BYTES, U2_JAR_SHA256, 0022);
+        return isPinnedFileReady(u2Jar, U2_JAR_BYTES, U2_JAR_SHA256, 0022);
     }
 
     private boolean installArtifactFromPfd(ParcelFileDescriptor input, File directory, int dirMode,
@@ -914,11 +922,11 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
             return RESULT_REJECTED;
         }
 
-        if (!ensurePlainDirectory(new File(SHELL_ROOT), 0755)) {
+        if (!ensurePlainDirectory(new File(shellRoot), 0755)) {
             closeQuietly(source);
             return RESULT_REJECTED;
         }
-        String dir = SHELL_ROOT + "/" + runId;
+        String dir = shellRoot + "/" + runId;
         if (!ensurePlainDirectory(new File(dir), 0755)) {
             closeQuietly(source);
             return RESULT_REJECTED;
@@ -1002,10 +1010,10 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
         if (parsed == null) {
             return RESULT_REJECTED;
         }
-        if (!isPlainDirectoryPresent(SHELL_ROOT) || !isExecutableRunnerReady()) {
+        if (!isPlainDirectoryPresent(shellRoot) || !isExecutableRunnerReady()) {
             return RESULT_REJECTED;
         }
-        String dir = SHELL_ROOT + "/" + parsed.runId;
+        String dir = shellRoot + "/" + parsed.runId;
         if (!isPlainDirectoryPresent(dir)) {
             return RESULT_REJECTED;
         }
@@ -1014,7 +1022,7 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
         }
         try {
             ProcessBuilder builder = new ProcessBuilder(
-                    "/system/bin/setsid", "/system/bin/sh", SHELL_RUNNER,
+                    "/system/bin/setsid", "/system/bin/sh", shellRunner,
                     dir, Integer.toString(parsed.deadlineSeconds));
             File devNull = new File("/dev/null");
             builder.redirectInput(devNull);
@@ -1043,11 +1051,11 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
         if (!ShizukuServiceRules.isLowerUuid(runId)) {
             return RESULT_REJECTED;
         }
-        int rootState = checkPlainDirectoryState(SHELL_ROOT);
+        int rootState = checkPlainDirectoryState(shellRoot);
         if (rootState == DIR_INVALID) {
             return RESULT_REJECTED;
         }
-        String dir = SHELL_ROOT + "/" + runId;
+        String dir = shellRoot + "/" + runId;
         int dirState = rootState == DIR_MISSING ? DIR_MISSING : checkPlainDirectoryState(dir);
         if (dirState == DIR_INVALID) {
             return RESULT_REJECTED;
@@ -1106,14 +1114,14 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
         if (!ShizukuServiceRules.isLowerUuid(runId)) {
             return RESULT_REJECTED;
         }
-        int rootState = checkPlainDirectoryState(SHELL_ROOT);
+        int rootState = checkPlainDirectoryState(shellRoot);
         if (rootState == DIR_INVALID) {
             return RESULT_REJECTED;
         }
         if (rootState == DIR_MISSING) {
             return flushEmptyOutput(stdoutStream);
         }
-        String dir = SHELL_ROOT + "/" + runId;
+        String dir = shellRoot + "/" + runId;
         int dirState = checkPlainDirectoryState(dir);
         if (dirState == DIR_INVALID) {
             return RESULT_REJECTED;
@@ -1204,10 +1212,10 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
         if (parsed == null) {
             return RESULT_REJECTED;
         }
-        if (!isPlainDirectoryPresent(SHELL_ROOT)) {
+        if (!isPlainDirectoryPresent(shellRoot)) {
             return RESULT_REJECTED;
         }
-        String dir = SHELL_ROOT + "/" + parsed.runId;
+        String dir = shellRoot + "/" + parsed.runId;
         if (!isPlainDirectoryPresent(dir)) {
             return RESULT_REJECTED;
         }
@@ -1237,14 +1245,14 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
         if (!ShizukuServiceRules.isLowerUuid(runId)) {
             return RESULT_REJECTED;
         }
-        int rootState = checkPlainDirectoryState(SHELL_ROOT);
+        int rootState = checkPlainDirectoryState(shellRoot);
         if (rootState == DIR_INVALID) {
             return RESULT_REJECTED;
         }
         if (rootState == DIR_MISSING) {
             return 0;
         }
-        String dir = SHELL_ROOT + "/" + runId;
+        String dir = shellRoot + "/" + runId;
         int dirState = checkPlainDirectoryState(dir);
         if (dirState == DIR_INVALID) {
             return RESULT_REJECTED;
@@ -1506,9 +1514,9 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
         }
     }
 
-    private static boolean isExecutableRunnerReady() {
+    private boolean isExecutableRunnerReady() {
         try {
-            StructStat stat = Os.lstat(SHELL_RUNNER);
+            StructStat stat = Os.lstat(shellRunner);
             return OsConstants.S_ISREG(stat.st_mode)
                     && !OsConstants.S_ISLNK(stat.st_mode)
                     && stat.st_uid == Process.myUid()

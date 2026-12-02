@@ -250,17 +250,14 @@ HTTP 状态映射（默认由 `protocol.Status` 按 code 决定；认领前的 t
   `session`（已结束）与 `cleanup`。`not_executed` 表示 App 证明未跨过 CREATE 派发边界（含准备
   阶段失败）；`uncertain` 表示 `dispatched=true` 或未声明，结果附带原会话 `Cleanup`。
 
-Shizuku 后端在同一开发构建内同时允许 `primary` 与 `virtual` 会话。`primary` 使用主屏
-（display 0）；`virtual` 经两阶段创建虚拟屏，创建结果按上一段的三态表达。当前设备通道失联时，
-引擎结束原会话，`session.reason=device_unavailable`，旧 O 退役。
-通道恢复并通过准备前，`status()` 报告 `can_start=false` 和 `blocking_code=device_unavailable`，
-账本硬错误优先。重新就绪后用新的 P 调用 `start`。已派发操作仍依据原回执判定执行结果。
+Shizuku Root（UID 0）和 Shizuku Shell（UID 2000）均支持 `primary` 与 `virtual` 会话。`primary`
+使用主屏（display 0）；`virtual` 经两阶段创建虚拟屏，创建结果按上一段的三态表达。设备通道因
+失联或 Shizuku 接入模式切换而断开时，引擎结束原会话，`session.reason=device_unavailable`，旧 O 退役。
+新代次通过准备前，`status()` 报告 `can_start=false` 和 `blocking_code=device_unavailable`，账本硬错误
+优先。重新就绪后用新的 P 调用 `start`。已派发操作仍依据原回执判定执行结果。
 
-Shizuku 后端上 `app` 的 `find`、`list`、`open` 返回 `501 unsupported_feature`；`claim`、`handoff`、
-`close`、`kill` 在 Shizuku 主屏会话返回既有的 `409 window_action_not_supported_on_primary_display`，
-在 Shizuku 虚拟会话返回 `501 unsupported_feature`。这些拒绝都发生在设备派发和 O 认领之前，O 保持
-`ready`。有效会话上的 `shell` 返回 `501 unsupported_feature`，显式 `root=true` 返回
-`409 root_unavailable`。这些拒绝发生在设备派发和 O 认领之前。
+Shizuku 上的 `app` 按 §12 的应用操作契约处理。两种接入模式均支持有效会话内的受管 `shell`，
+`root` 请求的准入与执行身份见 [§12](#post-apishell)。
 
 ## 4. `POST /api/status`
 
@@ -2034,8 +2031,11 @@ STOP 撤权后的迟到结果不发布新观察。
 ```
 
 `reference` 为 O/P，只定位原活动会话；可以是该会话已消费/过期/退役的 O，或首次树失败的启动 P。
-`command` 非空、≤4096 个 Unicode 码点且不含 NUL；`root=false` 使用设备 shell 身份，
-`root=true` 明确请求 root，不自动降级/提权重试。命令在 Android shell 环境执行，不进入 chroot。
+`command` 非空、≤4096 个 Unicode 码点且不含 NUL。`root=false` 表示不要求 root，复用当前
+Shizuku 代次的执行身份：Root 模式为 UID 0，Shell 模式为 UID 2000。`root=true` 要求当前就绪代次
+锁定 UID 0。会话准入通过后、占工作位前，若无此能力返回 `409 root_unavailable`，不派发也不消费 O。
+两种取值均不调用 `su`，也不会自动切换执行 UID。命令在 Android shell 环境执行，
+不进入 chroot。
 
 受管命令**不绑定会话显示屏**。`input` 一类命令作用于默认显示（`display 0`，即手机本身），
 在虚拟屏会话里回执仍是 `outcome=executed`、`termination=exited`、`exit_code=0`，但会话屏
@@ -2078,8 +2078,9 @@ STOP 撤权后的迟到结果不发布新观察。
 `reference=P`、`input_state=revoked`、`cause=executed_revoked` 并带会话视图。`shell` 不产生
 `retry`。未确认的执行链只在 `run.DeadlineAt + ShellConfirmTimeout + 3s` 内关闭普通准入；
 到界后以 `termination=unknown` 结案让位，普通工具照常接纳，收尾链至多再作一次精确终止尝试，
-未证明进程消失前 `cleanup.execution` 保持 `unconfirmed`。退休后按有限交接处理，`status`
-只查询事实，不推动补偿。命令正文、输出与异常文本不进入日志或账本。
+未证明进程消失前 `cleanup.execution` 保持 `unconfirmed`。Shizuku 切换 UID 后，旧运行仍归原目录域，
+当前代次不跨域强杀或删除。缺少结束证据时，退休清理在既有预算内以 `execution=unconfirmed` 收口，
+不阻塞新会话准入。`status` 只查询事实，不推动补偿。命令正文、输出与异常文本不进入日志或账本。
 
 ## 13. 端点与能力边界
 
@@ -2096,9 +2097,8 @@ STOP 撤权后的迟到结果不发布新观察。
 | MCP stdio / Streamable HTTP、Go client | 由独立入口提供，见 [MCP 入口](mcp.md) 与 [Go 客户端](client.md)；不改变本页 `/api/*` 契约 |
 | `/v1/control/sync`、`/v1/control/stop`、`create_display`/`close_display`/`cancel_create` | 定义于 [控制端协议](control-protocol.md) |
 | `selected_mode=primary` | 使用主屏（display 0），不创建虚拟屏 |
-| Shizuku 虚拟模式 | 同一 Shizuku 开发构建同时允许 `primary` 与 `virtual` 会话；`virtual` 经两阶段准备创建虚拟屏，创建结果按 §3 的 `not_executed`/`uncertain` 三态表达 |
-| Shizuku 上的 `app` | `find`/`list`/`open` 返回 `501 unsupported_feature`；`claim`/`handoff`/`close`/`kill` 在主屏会话返回 `409 window_action_not_supported_on_primary_display`、在虚拟会话返回 `501 unsupported_feature`，均在认领 O 之前拒绝且 O 保持 `ready` |
-| Shizuku 上的 `shell` | 有效会话返回 `501 unsupported_feature`；显式 `root=true` 返回 `409 root_unavailable` |
+| Shizuku 虚拟模式 | Root（UID 0）和 Shell（UID 2000）均支持 `primary` 与 `virtual` 会话；`virtual` 经两阶段准备创建虚拟屏，创建结果按 §3 的 `not_executed`/`uncertain` 三态表达 |
+| Shizuku 上的 `shell` | `root=false` 沿用当前代次的 UID；`root=true` 要求当前就绪代次锁定 UID 0；会话准入通过后、占工作位前缺少该能力则返回 `409 root_unavailable`，不派发或消费 O |
 | Shizuku 定向输入 | `input -d <正 ID>` 为 App 私有桥接命令，须与当前活动尝试完全匹配，仅接受 `-d 0..9999`；`-d 0` 保持主屏原行为 |
 
 未注册的 `/api/<tool>` 路径由 Go `ServeMux` 返回默认的纯文本 `404 page not found`，不是本页

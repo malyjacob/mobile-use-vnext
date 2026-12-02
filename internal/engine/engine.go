@@ -266,12 +266,14 @@ type Device interface {
 	// Managed shell runner. The concrete adapter writes the exact command
 	// bytes, starts the detached runner and reports bounded evidence; the
 	// engine owns admission, ownership persistence and the outcome mapping.
-	PrepareManagedShell(ctx context.Context, runID string, command []byte) error
-	StartManagedShell(ctx context.Context, runID string, root bool, deadline time.Duration) (device.ShellStart, error)
-	InspectManagedShell(ctx context.Context, runID string) (device.ShellSnapshot, error)
-	ReadManagedShellOutput(ctx context.Context, runID string) ([]byte, error)
-	TerminateManagedShell(ctx context.Context, runID string, root bool, reason string) (device.ShellTermination, error)
-	RemoveManagedShell(ctx context.Context, runID string, root bool) error
+	// The explicit scope selects the physical device workspace and must match
+	// the identity locked by the current transport generation.
+	PrepareManagedShell(ctx context.Context, runID string, command []byte, scope string) error
+	StartManagedShell(ctx context.Context, runID, scope string, deadline time.Duration) (device.ShellStart, error)
+	InspectManagedShell(ctx context.Context, runID, scope string) (device.ShellSnapshot, error)
+	ReadManagedShellOutput(ctx context.Context, runID, scope string) ([]byte, error)
+	TerminateManagedShell(ctx context.Context, runID, scope string, reason string) (device.ShellTermination, error)
+	RemoveManagedShell(ctx context.Context, runID, scope string) error
 
 	// App lifecycle primitives. They report bounded dispatch facts only; the
 	// engine decides ownership, guards, outcome and every exclusion.
@@ -376,6 +378,7 @@ type Engine struct {
 	recoveryLoading           bool
 	recoveryRunning           bool
 	deviceReady               bool
+	deviceRootAvailable       bool
 	deviceGeneration          device.TransportGeneration
 	deviceGenerationDone      <-chan struct{}
 	deviceLinkLost            bool

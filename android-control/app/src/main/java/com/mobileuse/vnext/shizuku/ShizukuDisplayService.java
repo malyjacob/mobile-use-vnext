@@ -11,7 +11,7 @@ import com.mobileuse.vnext.DisplayHelperCore;
 import java.util.UUID;
 
 /**
- * UID 2000 Shizuku display user service for one create attempt.
+ * Root or Shell Shizuku display user service for one create attempt.
  *
  * <p>Shizuku constructs this class with a package Context. The App UID is
  * captured once at construction; every app-facing entry compares the Binder
@@ -28,7 +28,8 @@ public final class ShizukuDisplayService extends IShizukuDisplayService.Stub {
 
     /** Shizuku API v13 constructor. Shizuku supplies the package Context. */
     public ShizukuDisplayService(Context context) {
-        if (Process.myUid() != Process.SHELL_UID) {
+        int uid = Process.myUid();
+        if (uid != Process.SHELL_UID && uid != Process.ROOT_UID) {
             throw new IllegalStateException("display_helper_uid_rejected");
         }
         if (context == null) {

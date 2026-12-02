@@ -21,7 +21,7 @@ type fakeShellHooks struct {
 	startErr      error
 	start         device.ShellStart
 	startCalls    int
-	startRoots    []bool
+	startScopes   []string
 	startDeadline []time.Duration
 
 	inspectErr   error
@@ -33,9 +33,10 @@ type fakeShellHooks struct {
 	hasDone      bool
 	done         device.ShellDone
 
-	output    []byte
-	outputErr error
-	readCalls int
+	output        []byte
+	outputErr     error
+	readCalls     int
+	inspectScopes []string
 
 	terminate        device.ShellTermination
 	terminateErr     error
@@ -55,7 +56,7 @@ func defaultShellStart() device.ShellStart {
 	}
 }
 
-func (f *fakeDevice) PrepareManagedShell(ctx context.Context, runID string, command []byte) error {
+func (f *fakeDevice) PrepareManagedShell(ctx context.Context, runID string, command []byte, scope string) error {
 	f.shell.mu.Lock()
 	f.shell.prepareCalls++
 	f.shell.commands = append(f.shell.commands, append([]byte(nil), command...))
@@ -69,12 +70,12 @@ func (f *fakeDevice) PrepareManagedShell(ctx context.Context, runID string, comm
 	return err
 }
 
-func (f *fakeDevice) StartManagedShell(ctx context.Context, runID string, root bool,
+func (f *fakeDevice) StartManagedShell(ctx context.Context, runID string, scope string,
 	deadline time.Duration) (device.ShellStart, error) {
 	f.shell.mu.Lock()
 	defer f.shell.mu.Unlock()
 	f.shell.startCalls++
-	f.shell.startRoots = append(f.shell.startRoots, root)
+	f.shell.startScopes = append(f.shell.startScopes, scope)
 	f.shell.startDeadline = append(f.shell.startDeadline, deadline)
 	if f.shell.startErr != nil {
 		return device.ShellStart{}, f.shell.startErr
@@ -89,9 +90,10 @@ func (f *fakeDevice) StartManagedShell(ctx context.Context, runID string, root b
 	return start, nil
 }
 
-func (f *fakeDevice) InspectManagedShell(ctx context.Context, runID string) (device.ShellSnapshot, error) {
+func (f *fakeDevice) InspectManagedShell(ctx context.Context, runID string, scope string) (device.ShellSnapshot, error) {
 	f.shell.mu.Lock()
 	f.shell.inspectCalls++
+	f.shell.inspectScopes = append(f.shell.inspectScopes, scope)
 	if f.shell.inspectErr != nil {
 		err := f.shell.inspectErr
 		f.shell.mu.Unlock()
@@ -116,7 +118,7 @@ func (f *fakeDevice) InspectManagedShell(ctx context.Context, runID string) (dev
 	return snapshot, nil
 }
 
-func (f *fakeDevice) ReadManagedShellOutput(ctx context.Context, runID string) ([]byte, error) {
+func (f *fakeDevice) ReadManagedShellOutput(ctx context.Context, runID string, scope string) ([]byte, error) {
 	f.shell.mu.Lock()
 	defer f.shell.mu.Unlock()
 	f.shell.readCalls++
@@ -126,7 +128,7 @@ func (f *fakeDevice) ReadManagedShellOutput(ctx context.Context, runID string) (
 	return append([]byte(nil), f.shell.output...), nil
 }
 
-func (f *fakeDevice) TerminateManagedShell(ctx context.Context, runID string, root bool,
+func (f *fakeDevice) TerminateManagedShell(ctx context.Context, runID string, scope string,
 	reason string) (device.ShellTermination, error) {
 	f.shell.mu.Lock()
 	f.shell.terminateCalls++
@@ -148,7 +150,7 @@ func (f *fakeDevice) TerminateManagedShell(ctx context.Context, runID string, ro
 	return f.shell.terminate, nil
 }
 
-func (f *fakeDevice) RemoveManagedShell(ctx context.Context, runID string, root bool) error {
+func (f *fakeDevice) RemoveManagedShell(ctx context.Context, runID string, scope string) error {
 	f.shell.mu.Lock()
 	defer f.shell.mu.Unlock()
 	f.shell.removeCalls++

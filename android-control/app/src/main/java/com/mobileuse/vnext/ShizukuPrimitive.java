@@ -4,6 +4,7 @@ import android.os.ParcelFileDescriptor;
 import android.os.RemoteException;
 
 import com.mobileuse.vnext.shizuku.IShizukuUserService;
+import com.mobileuse.vnext.shizuku.ShizukuServiceRules;
 
 import java.io.ByteArrayOutputStream;
 import java.io.FileInputStream;
@@ -50,14 +51,14 @@ final class ShizukuPrimitive {
         Integer exitZero;
         Integer exitSeven;
         int port;
-        int uid;
+        int uid = -1;
         byte[] stdout = EMPTY;
         byte[] stderr = EMPTY;
         boolean permissionLost;
     }
 
     static Result execute(ShizukuUserServiceSession session, String kind, int timeoutMs,
-            String command, String sfid, String bearer, byte[] upload,
+            int expectedUid, String command, String sfid, String bearer, byte[] upload,
             DisplayInputGuard displayInputGuard) {
         Result result = new Result();
 
@@ -71,27 +72,26 @@ final class ShizukuPrimitive {
             result.permissionLost = true;
             return result;
         }
-        if (!permission.booleanValue()) {
-            result.status = "rejected";
-            result.permissionLost = true;
+        if ("check_permission".equals(kind) || !permission.booleanValue()) {
+            result.uid = session.boundUid();
+            result.permissionLost = !permission.booleanValue();
+            if (result.uid >= 0 && result.uid == expectedUid) {
+                result.status = result.permissionLost ? "rejected" : "ok";
+            }
             return result;
         }
-        if ("check_permission".equals(kind)) {
-            result.status = "ok";
-            result.uid = session.boundUid();
+        IShizukuUserService service = session.acquire();
+        if (service == null) {
+            return result;
+        }
+        result.uid = uidOf(service);
+        if (result.uid < 0 || result.uid != expectedUid) {
             return result;
         }
         if ("command".equals(kind) && !displayInputAllowed(command, displayInputGuard)) {
             result.status = "rejected";
             return result;
         }
-
-        IShizukuUserService service = session.acquire();
-        if (service == null) {
-            result.status = "unknown";
-            return result;
-        }
-        result.uid = uidOf(service);
 
         if ("verify".equals(kind)) {
             verify(service, timeoutMs, result);
@@ -387,11 +387,9 @@ final class ShizukuPrimitive {
     private static int uidOf(IShizukuUserService service) {
         try {
             int uid = service.uid();
-            return uid > 0 ? uid : 0;
-        } catch (RemoteException error) {
-            return 0;
-        } catch (RuntimeException error) {
-            return 0;
+            return ShizukuServiceRules.isTrustedUid(uid) ? uid : -1;
+        } catch (RemoteException | RuntimeException error) {
+            return -1;
         }
     }
 

@@ -121,6 +121,7 @@ export function RuntimeSheet({ snapshot, close, toast }: { snapshot?: Snapshot; 
           <Group title="自部署与组件状态" rows={[
             ['后台监督', !snapshot ? '未知' : !running ? '后台未运行' : !published ? '未发布' : deploy!.configReady ? '已发布 · 配置就绪' : '已发布 · 配置准备中'],
             ['Shizuku', !snapshot ? '未知' : !published ? 'Shizuku 状态未知' : (deploy!.shizuku.stateLabel ?? '未知')],
+            ['接入模式', published ? (deploy!.shizuku.modeLabel ?? '未知') : '未知'],
             ['UserService', !snapshot || !published ? '未知' : (deploy!.shizuku.userService ? '已连接' : '未连接')],
             ['本地桥接', !snapshot ? '未知' : !published ? '桥接状态未知' : (deploy!.shizuku.bridgeLabel ?? '未知')],
             ['本机服务', !snapshot ? '未知' : roleSummary(deploy?.service, published)],

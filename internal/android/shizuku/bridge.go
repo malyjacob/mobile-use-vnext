@@ -132,13 +132,15 @@ type Request struct {
 }
 
 // Reply is one validated bridge reply. ExitCode, ExitZero and ExitSeven stay
-// nil when the App did not report them.
+// nil when the App did not report them. HasUID distinguishes an absent identity
+// from the trusted root UID zero.
 type Reply struct {
 	Status    string
 	ExitCode  *int
 	Stdout    []byte
 	Stderr    []byte
 	UID       int
+	HasUID    bool
 	ExitZero  *int
 	ExitSeven *int
 	Port      int
@@ -159,13 +161,15 @@ type wireRequest struct {
 }
 
 // wireReply is the frozen reply JSON body. Pointer members preserve a missing
-// exit value instead of turning it into a known zero.
+// value instead of turning it into a known zero. The UID is a pointer because
+// root is the legitimate identity zero: an absent member and an explicit null
+// are both rejected as malformed where an identity is required.
 type wireReply struct {
 	Status     string `json:"status"`
 	ExitCode   *int   `json:"exit_code"`
 	StdoutSize int    `json:"stdout_size"`
 	StderrSize int    `json:"stderr_size"`
-	UID        int    `json:"uid"`
+	UID        *int   `json:"uid,omitempty"`
 	ExitZero   *int   `json:"exit_zero"`
 	ExitSeven  *int   `json:"exit_seven"`
 	Port       int    `json:"port"`

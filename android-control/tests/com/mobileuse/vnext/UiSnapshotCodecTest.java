@@ -16,6 +16,7 @@ public final class UiSnapshotCodecTest {
         snapshotCarriesLabelsAndChannelsIndependently();
         previewEnabledSerializesAsLocalBoolean();
         selfDeployProjectionIsControlledAndTokenFree();
+        shizukuModeRequiresPublishedReadyBinding();
         selfDeployStaysOutOfRuntimeSummary();
         diagnosticRedactionCoversCredentialTerms();
         accessTokenRequestGateRejectsLateOrCancelledResults();
@@ -296,7 +297,7 @@ public final class UiSnapshotCodecTest {
                 "selfDeploy top-level controlled projection");
         check(json.contains("\"shizuku\":{\"state\":\"ready\",\"stateLabel\":"
                         + "\"Shizuku 已授权\",\"userService\":true,\"bridge\":\"connected\","
-                        + "\"bridgeLabel\":\"桥接已连接\"}"),
+                        + "\"bridgeLabel\":\"桥接已连接\",\"mode\":\"unknown\",\"modeLabel\":\"未知\"}"),
                 "shizuku layer stays separate from role states");
         check(json.contains("\"service\":{\"state\":\"running\",\"stateLabel\":\"运行中\","
                         + "\"retries\":0,\"fault\":null,\"faultLabel\":null,\"retryable\":false}"),
@@ -307,7 +308,7 @@ public final class UiSnapshotCodecTest {
 
         // 恶意/误塞上游：每个自由字符串都含令牌，状态与故障码不在白名单内。
         SelfDeployStatus hostile = new SelfDeployStatus(true,
-                new SelfDeployStatus.Shizuku(token, true, token),
+                new SelfDeployStatus.Shizuku(token, true, token, token),
                 new SelfDeployStatus.Role(token, 99, token, true),
                 new SelfDeployStatus.Role(token, 1, token, true),
                 true, true, token);
@@ -348,13 +349,58 @@ public final class UiSnapshotCodecTest {
                 "free text is rejected as a fault code");
     }
 
+    private static void shizukuModeRequiresPublishedReadyBinding() {
+        UiSnapshotCodec.Input input = fresh("virtual");
+        for (int uid : new int[] {0, 2000, -1, 2001}) {
+            String mode = uid == 0 ? "root" : uid == 2000 ? "shell" : "unknown";
+            String label = uid == 0 ? "Root (UID 0)" : uid == 2000 ? "Shell (UID 2000)" : "未知";
+            String actualMode = SelfDeployStatus.Shizuku.modeForUid(uid);
+            check(mode.equals(actualMode), "mode derived from bound UID " + uid);
+            input.selfDeploy = shizukuView(SelfDeployStatus.SHIZUKU_READY, true, actualMode);
+            checkShizukuMode(input, mode, label);
+        }
+
+        String hostile = "root /data/local/tmp/private";
+        input.selfDeploy = shizukuView(SelfDeployStatus.SHIZUKU_READY, true, hostile);
+        checkShizukuMode(input, "unknown", "未知");
+        check(!UiSnapshotCodec.snapshotJson(input).contains(hostile), "hostile mode is filtered");
+        check("unknown".equals(SelfDeployUi.shizukuMode(null)), "missing mode is unknown");
+
+        input.selfDeploy = shizukuView(SelfDeployStatus.SHIZUKU_STOPPED, true, "root");
+        checkShizukuMode(input, "unknown", "未知");
+        input.selfDeploy = shizukuView(SelfDeployStatus.SHIZUKU_READY, false, "shell");
+        checkShizukuMode(input, "unknown", "未知");
+        input.selfDeploy = UiSnapshotCodec.SelfDeployView.unpublished();
+        check(UiSnapshotCodec.snapshotJson(input).contains("\"published\":false"),
+                "unpublished view remains unpublished");
+        checkShizukuMode(input, "unknown", "未知");
+        input.selfDeploy = shizukuView(SelfDeployStatus.SHIZUKU_READY, true, "root");
+        input.backgroundRunning = false;
+        checkShizukuMode(input, "unknown", "未知");
+    }
+
+    private static UiSnapshotCodec.SelfDeployView shizukuView(
+            String state, boolean bound, String mode) {
+        return SelfDeployUi.view(new SelfDeployStatus(true,
+                new SelfDeployStatus.Shizuku(state, bound, SelfDeployStatus.BRIDGE_CONNECTED, mode),
+                null, null, false, true, null));
+    }
+
+    private static void checkShizukuMode(UiSnapshotCodec.Input input, String mode, String label) {
+        String json = UiSnapshotCodec.snapshotJson(input);
+        int start = json.indexOf("\"shizuku\":{");
+        check(start >= 0 && json.substring(start, json.indexOf('}', start))
+                        .contains("\"mode\":\"" + mode + "\",\"modeLabel\":\"" + label + "\""),
+                "Shizuku snapshot publishes " + mode + " / " + label);
+    }
+
     /** 自部署层不进「复制摘要」：摘要仍恰好六组，且不因令牌字段改变。 */
     private static void selfDeployStaysOutOfRuntimeSummary() {
         final String token =
                 "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
         SelfDeployStatus healthy = new SelfDeployStatus(true,
                 new SelfDeployStatus.Shizuku(SelfDeployStatus.SHIZUKU_READY, true,
-                        SelfDeployStatus.BRIDGE_CONNECTED),
+                        SelfDeployStatus.BRIDGE_CONNECTED, SelfDeployStatus.Shizuku.MODE_ROOT),
                 new SelfDeployStatus.Role(SelfDeployStatus.ROLE_RUNNING, 0, null, false),
                 new SelfDeployStatus.Role(SelfDeployStatus.ROLE_RUNNING, 0, null, false),
                 false, true, null);
@@ -367,7 +413,7 @@ public final class UiSnapshotCodecTest {
                 "summary does not advertise endpoints either");
 
         SelfDeployStatus hostile = new SelfDeployStatus(true,
-                new SelfDeployStatus.Shizuku(token, true, token),
+                new SelfDeployStatus.Shizuku(token, true, token, token),
                 new SelfDeployStatus.Role(token, 0, token, true),
                 new SelfDeployStatus.Role(token, 0, token, true),
                 false, true, token);

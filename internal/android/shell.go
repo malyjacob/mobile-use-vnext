@@ -33,7 +33,24 @@ const (
 
 	defaultShellRunnerPath = "/data/local/tmp/mobile-use-shell-runner.sh"
 	defaultShellRoot       = "/data/local/tmp/mobile-use-shell"
+	// The root-scoped runner and run directory are a separate domain: a UID 0
+	// process never reads, rewrites or removes the UID 2000 copies.
+	rootShellRunnerPath = "/data/local/tmp/mobile-use-shell-runner-root.sh"
+	rootShellRoot       = "/data/local/tmp/mobile-use-shell-root"
 )
+
+// shellScopeUID maps one managed-shell scope to the trusted device identity.
+// The empty scope is the historical ledger default and means the shell domain.
+func shellScopeUID(scope string) (int, bool) {
+	switch scope {
+	case "", device.ShellScopeShell:
+		return shizukuShellUID, true
+	case device.ShellScopeRoot:
+		return shizukuRootUID, true
+	default:
+		return -1, false
+	}
+}
 
 // ErrShellNotStarted means the runner directory exists but the command was
 // provably never started. Its identity is shared with the device contract so
@@ -50,8 +67,12 @@ var ErrShellStartUnconfirmed = device.ErrShellStartUnconfirmed
 var runnerScript string
 
 // shellRunDir validates one service-generated runner id and returns its fixed
-// device directory. Names are never derived from user input.
-func shellRunDir(runID string) (string, error) {
+// device directory for the requested scope. Names are never derived from user
+// input.
+func shellRunDir(runID, scope string) (string, error) {
+	if _, ok := shellScopeUID(scope); !ok {
+		return "", newErr(CodeInvalidArgs, "invalid shell scope", nil)
+	}
 	if len(runID) != 36 {
 		return "", newErr(CodeInvalidArgs, "invalid shell run id", nil)
 	}
@@ -68,7 +89,33 @@ func shellRunDir(runID string) (string, error) {
 			}
 		}
 	}
+	if scope == device.ShellScopeRoot {
+		return rootShellRoot + "/" + runID, nil
+	}
 	return defaultShellRoot + "/" + runID, nil
+}
+
+// shellPathsForScope resolves the fixed runner and run-directory roots of one
+// scope and requires the current generation to have locked the matching UID.
+// A cross-UID request is refused before any device work.
+func (d *Device) shellPathsForScope(ctx context.Context, scope string) (string, string, error) {
+	uid, ok := shellScopeUID(scope)
+	if !ok {
+		return "", "", newErr(CodeInvalidArgs, "invalid shell scope", nil)
+	}
+	session, err := d.shizukuSessionFor(ctx)
+	if err != nil {
+		return "", "", err
+	}
+	locked, hasUID := session.lockedUID()
+	if !hasUID || locked != uid {
+		return "", "", newErr(CodeAvailability,
+			"the managed shell scope does not match the Shizuku identity", nil)
+	}
+	if uid == shizukuRootUID {
+		return rootShellRunnerPath, rootShellRoot, nil
+	}
+	return defaultShellRunnerPath, defaultShellRoot, nil
 }
 
 // shellQuote wraps one device-side token in single quotes, escaping embedded
@@ -81,14 +128,19 @@ func shellQuote(value string) string {
 // group; the caller re-verifies liveness to distinguish an exit race from error.
 var errSignalESRCH = errors.New("shell process group not found")
 
-// EnsureShellRunner verifies or installs the fixed runner script. The device
-// copy must match the embedded bytes; a stale copy is replaced, never trusted.
-func (d *Device) EnsureShellRunner(ctx context.Context) error {
+// EnsureShellRunner verifies or installs the fixed runner script for one
+// scope. The device copy must match the embedded bytes; a stale copy is
+// replaced, never trusted.
+func (d *Device) EnsureShellRunner(ctx context.Context, scope string) error {
 	if d == nil {
 		return errNilDevice
 	}
+	runnerPath, _, err := d.shellPathsForScope(ctx, scope)
+	if err != nil {
+		return err
+	}
 	want := sha256Hex([]byte(runnerScript))
-	if d.remoteHashOf(ctx, defaultShellRunnerPath) == want {
+	if d.remoteHashOf(ctx, runnerPath) == want {
 		return nil
 	}
 	if err := d.pushShizukuArtifactBytes(ctx, "shell_runner", []byte(runnerScript)); err != nil {
@@ -97,7 +149,7 @@ func (d *Device) EnsureShellRunner(ctx context.Context) error {
 		}
 		return err
 	}
-	if d.remoteHashOf(ctx, defaultShellRunnerPath) != want {
+	if d.remoteHashOf(ctx, runnerPath) != want {
 		return newErr(CodeArtifact, "the shell runner did not verify", nil)
 	}
 	d.logEvent(eventlog.Debug, "android.shell.runner_pushed", eventlog.Int("count", 1))
@@ -106,20 +158,23 @@ func (d *Device) EnsureShellRunner(ctx context.Context) error {
 
 // PrepareManagedShell creates the run directory and writes the exact command
 // bytes. The caller must persist its ownership before calling this.
-func (d *Device) PrepareManagedShell(ctx context.Context, runID string, command []byte) error {
+func (d *Device) PrepareManagedShell(ctx context.Context, runID string, command []byte, scope string) error {
 	if d == nil {
 		return errNilDevice
 	}
 	if len(command) == 0 {
 		return newErr(CodeInvalidArgs, "empty shell command", nil)
 	}
-	if _, err := shellRunDir(runID); err != nil {
+	if _, err := shellRunDir(runID, scope); err != nil {
 		return err
 	}
 	if len(command) > shizukuShellRunnerLimit {
 		return newErr(CodeInvalidArgs, "shell command exceeds upload limit", nil)
 	}
-	if err := d.EnsureShellRunner(ctx); err != nil {
+	if _, _, err := d.shellPathsForScope(ctx, scope); err != nil {
+		return err
+	}
+	if err := d.EnsureShellRunner(ctx, scope); err != nil {
 		return err
 	}
 	session, err := d.shizukuSessionFor(ctx)
@@ -144,16 +199,17 @@ func (d *Device) PrepareManagedShell(ctx context.Context, runID string, command 
 
 // StartManagedShell detaches the runner and waits for bounded start evidence.
 // It returns ErrShellNotStarted when the runner provably never ran the command
-// and ErrShellStartUnconfirmed when no conclusion is possible.
-func (d *Device) StartManagedShell(ctx context.Context, runID string, root bool, deadline time.Duration) (device.ShellStart, error) {
+// and ErrShellStartUnconfirmed when no conclusion is possible. The scope must
+// match the identity locked by this generation.
+func (d *Device) StartManagedShell(ctx context.Context, runID string, scope string, deadline time.Duration) (device.ShellStart, error) {
 	if d == nil {
 		return device.ShellStart{}, errNilDevice
 	}
-	if _, err := shellRunDir(runID); err != nil {
+	if _, err := shellRunDir(runID, scope); err != nil {
 		return device.ShellStart{}, err
 	}
-	if root {
-		return device.ShellStart{}, newErr(CodeRootDenied, "the Shizuku backend does not support root shell", nil)
+	if _, _, err := d.shellPathsForScope(ctx, scope); err != nil {
+		return device.ShellStart{}, err
 	}
 	seconds := int(deadline / time.Second)
 	if seconds <= 0 {
@@ -183,7 +239,7 @@ func (d *Device) StartManagedShell(ctx context.Context, runID string, root bool,
 	}
 	deadlineAt := time.Now().Add(ShellStartTimeout)
 	for {
-		snapshot, inspectErr := d.InspectManagedShell(ctx, runID)
+		snapshot, inspectErr := d.InspectManagedShell(ctx, runID, scope)
 		if inspectErr != nil {
 			return device.ShellStart{}, inspectErr
 		}
@@ -208,11 +264,14 @@ func (d *Device) StartManagedShell(ctx context.Context, runID string, root bool,
 
 // InspectManagedShell reads bounded runner metadata. It never reads the
 // output prefix; callers do that once after the run is final.
-func (d *Device) InspectManagedShell(ctx context.Context, runID string) (device.ShellSnapshot, error) {
+func (d *Device) InspectManagedShell(ctx context.Context, runID string, scope string) (device.ShellSnapshot, error) {
 	if d == nil {
 		return device.ShellSnapshot{}, errNilDevice
 	}
-	if _, err := shellRunDir(runID); err != nil {
+	if _, err := shellRunDir(runID, scope); err != nil {
+		return device.ShellSnapshot{}, err
+	}
+	if _, _, err := d.shellPathsForScope(ctx, scope); err != nil {
 		return device.ShellSnapshot{}, err
 	}
 	session, err := d.shizukuSessionFor(ctx)
@@ -254,11 +313,14 @@ func verifyShellDoneReceipt(snapshot device.ShellSnapshot) device.ShellSnapshot 
 
 // ReadManagedShellOutput reads the bounded output prefix. The device file is
 // capped at one block over the limit, so a truncation fact is provable.
-func (d *Device) ReadManagedShellOutput(ctx context.Context, runID string) ([]byte, error) {
+func (d *Device) ReadManagedShellOutput(ctx context.Context, runID string, scope string) ([]byte, error) {
 	if d == nil {
 		return nil, errNilDevice
 	}
-	if _, err := shellRunDir(runID); err != nil {
+	if _, err := shellRunDir(runID, scope); err != nil {
+		return nil, err
+	}
+	if _, _, err := d.shellPathsForScope(ctx, scope); err != nil {
 		return nil, err
 	}
 	session, err := d.shizukuSessionFor(ctx)
@@ -282,18 +344,17 @@ func (d *Device) ReadManagedShellOutput(ctx context.Context, runID string) ([]by
 
 // TerminateManagedShell stops the exact recorded process group and confirms
 // its disappearance. It never signals a bare PID or a package name.
-func (d *Device) TerminateManagedShell(ctx context.Context, runID string, root bool, reason string) (device.ShellTermination, error) {
+func (d *Device) TerminateManagedShell(ctx context.Context, runID string, scope string, reason string) (device.ShellTermination, error) {
 	if d == nil {
 		return device.ShellTermination{Unknown: true}, errNilDevice
 	}
-	if _, err := shellRunDir(runID); err != nil {
+	if _, err := shellRunDir(runID, scope); err != nil {
 		return device.ShellTermination{Unknown: true}, err
 	}
-	if root {
-		return device.ShellTermination{Unknown: true},
-			newErr(CodeRootDenied, "the Shizuku backend does not support root shell", nil)
+	if _, _, err := d.shellPathsForScope(ctx, scope); err != nil {
+		return device.ShellTermination{Unknown: true}, err
 	}
-	snapshot, inspectErr := d.InspectManagedShell(ctx, runID)
+	snapshot, inspectErr := d.InspectManagedShell(ctx, runID, scope)
 	if inspectErr != nil {
 		return device.ShellTermination{Unknown: true}, inspectErr
 	}
@@ -304,7 +365,7 @@ func (d *Device) TerminateManagedShell(ctx context.Context, runID string, root b
 		return device.ShellTermination{Unknown: true}, nil
 	}
 	start := snapshot.Start
-	switch shellRunIdentityAlive(ctx, d, runID, start) {
+	switch shellRunIdentityAlive(ctx, d, runID, scope, start) {
 	case device.ShellLivenessGone:
 		result := device.ShellTermination{Confirmed: true, AlreadyGone: true, IdentityMatch: true}
 		if snapshot.HasDone && snapshot.Done.ExitCode != nil {
@@ -318,21 +379,21 @@ func (d *Device) TerminateManagedShell(ctx context.Context, runID string, root b
 	reason = shellReason(reason)
 	if err := d.signalManagedShell(ctx, runID, "TERM", start.PGID, reason); err != nil {
 		if errors.Is(err, errSignalESRCH) {
-			if shellRunIdentityAlive(ctx, d, runID, start) == device.ShellLivenessGone {
-				return d.finishTermination(ctx, runID, start, "TERM"), nil
+			if shellRunIdentityAlive(ctx, d, runID, scope, start) == device.ShellLivenessGone {
+				return d.finishTermination(ctx, runID, scope, start, "TERM"), nil
 			}
 			return device.ShellTermination{Unknown: true, IdentityMatch: true, Signal: "TERM"},
 				newErr(CodeAvailability, "shell termination signal failed", nil)
 		}
 		return device.ShellTermination{Unknown: true, IdentityMatch: true}, err
 	}
-	if d.waitShellGone(ctx, runID, start, ShellTermWait) == device.ShellLivenessGone {
-		return d.finishTermination(ctx, runID, start, "TERM"), nil
+	if d.waitShellGone(ctx, runID, scope, start, ShellTermWait) == device.ShellLivenessGone {
+		return d.finishTermination(ctx, runID, scope, start, "TERM"), nil
 	}
 
 	// Re-verify (boot_id, PGID/identity) before escalating to KILL. Unknown or
 	// changed identity never receives SIGKILL.
-	reSnap, reInspectErr := d.InspectManagedShell(ctx, runID)
+	reSnap, reInspectErr := d.InspectManagedShell(ctx, runID, scope)
 	if reInspectErr != nil {
 		return device.ShellTermination{Unknown: true, IdentityMatch: true, Signal: "TERM"}, nil
 	}
@@ -341,11 +402,11 @@ func (d *Device) TerminateManagedShell(ctx context.Context, runID string, root b
 	}
 	recheck := reSnap.Liveness
 	if recheck == "" {
-		recheck = shellRunIdentityAlive(ctx, d, runID, start)
+		recheck = shellRunIdentityAlive(ctx, d, runID, scope, start)
 	}
 	switch recheck {
 	case device.ShellLivenessGone:
-		return d.finishTermination(ctx, runID, start, "TERM"), nil
+		return d.finishTermination(ctx, runID, scope, start, "TERM"), nil
 	case device.ShellLivenessAlive:
 	default:
 		return device.ShellTermination{Unknown: true, IdentityMatch: true, Signal: "TERM"}, nil
@@ -353,16 +414,16 @@ func (d *Device) TerminateManagedShell(ctx context.Context, runID string, root b
 
 	if err := d.signalManagedShell(ctx, runID, "KILL", start.PGID, ""); err != nil {
 		if errors.Is(err, errSignalESRCH) {
-			if shellRunIdentityAlive(ctx, d, runID, start) == device.ShellLivenessGone {
-				return d.finishTermination(ctx, runID, start, "KILL"), nil
+			if shellRunIdentityAlive(ctx, d, runID, scope, start) == device.ShellLivenessGone {
+				return d.finishTermination(ctx, runID, scope, start, "KILL"), nil
 			}
 			return device.ShellTermination{Unknown: true, IdentityMatch: true, Signal: "KILL"},
 				newErr(CodeAvailability, "shell termination signal failed", nil)
 		}
 		return device.ShellTermination{Unknown: true, IdentityMatch: true, Signal: "KILL"}, err
 	}
-	if d.waitShellGone(ctx, runID, start, ShellKillWait) == device.ShellLivenessGone {
-		return d.finishTermination(ctx, runID, start, "KILL"), nil
+	if d.waitShellGone(ctx, runID, scope, start, ShellKillWait) == device.ShellLivenessGone {
+		return d.finishTermination(ctx, runID, scope, start, "KILL"), nil
 	}
 	return device.ShellTermination{Unknown: true, IdentityMatch: true, Signal: "KILL"}, nil
 }
@@ -398,19 +459,19 @@ func (d *Device) signalManagedShell(ctx context.Context, runID string, sig strin
 	return newErr(CodeAvailability, "shell termination signal failed", nil)
 }
 
-func (d *Device) finishTermination(ctx context.Context, runID string, start device.ShellStart, signal string) device.ShellTermination {
+func (d *Device) finishTermination(ctx context.Context, runID, scope string, start device.ShellStart, signal string) device.ShellTermination {
 	result := device.ShellTermination{Confirmed: true, IdentityMatch: true, Signal: signal}
-	snapshot, err := d.InspectManagedShell(ctx, runID)
+	snapshot, err := d.InspectManagedShell(ctx, runID, scope)
 	if err == nil && snapshot.HasDone && snapshot.Done.ExitCode != nil {
 		result.ExitCode = snapshot.Done.ExitCode
 	}
 	return result
 }
 
-func (d *Device) waitShellGone(ctx context.Context, runID string, start device.ShellStart, timeout time.Duration) device.ShellLiveness {
+func (d *Device) waitShellGone(ctx context.Context, runID, scope string, start device.ShellStart, timeout time.Duration) device.ShellLiveness {
 	deadlineAt := time.Now().Add(timeout)
 	for {
-		state := shellRunIdentityAlive(ctx, d, runID, start)
+		state := shellRunIdentityAlive(ctx, d, runID, scope, start)
 		if state == device.ShellLivenessGone {
 			return device.ShellLivenessGone
 		}
@@ -422,21 +483,24 @@ func (d *Device) waitShellGone(ctx context.Context, runID string, start device.S
 		case <-timer.C:
 		case <-ctx.Done():
 			timer.Stop()
-			return shellRunIdentityAlive(ctx, d, runID, start)
+			return shellRunIdentityAlive(ctx, d, runID, scope, start)
 		}
 	}
 }
 
 // shellRunIdentityAlive probes tri-state liveness (alive/gone/unknown) of a
 // managed shell process group through the authenticated bridge.
-func shellRunIdentityAlive(ctx context.Context, d *Device, runID string, start device.ShellStart) device.ShellLiveness {
+func shellRunIdentityAlive(ctx context.Context, d *Device, runID, scope string, start device.ShellStart) device.ShellLiveness {
 	if d == nil {
 		return device.ShellLivenessUnknown
 	}
 	if !start.HasIdentity || start.PID <= 0 || start.PGID <= 0 || !bootIDPattern.MatchString(start.BootID) {
 		return device.ShellLivenessUnknown
 	}
-	if _, err := shellRunDir(runID); err != nil {
+	if _, err := shellRunDir(runID, scope); err != nil {
+		return device.ShellLivenessUnknown
+	}
+	if _, _, err := d.shellPathsForScope(ctx, scope); err != nil {
 		return device.ShellLivenessUnknown
 	}
 	session, err := d.shizukuSessionFor(ctx)
@@ -464,15 +528,15 @@ func shellRunIdentityAlive(ctx context.Context, d *Device, runID string, start d
 }
 
 // RemoveManagedShell deletes one run directory. The name is re-validated.
-func (d *Device) RemoveManagedShell(ctx context.Context, runID string, root bool) error {
+func (d *Device) RemoveManagedShell(ctx context.Context, runID string, scope string) error {
 	if d == nil {
 		return errNilDevice
 	}
-	if _, err := shellRunDir(runID); err != nil {
+	if _, err := shellRunDir(runID, scope); err != nil {
 		return err
 	}
-	if root {
-		return newErr(CodeRootDenied, "the Shizuku backend does not support root shell", nil)
+	if _, _, err := d.shellPathsForScope(ctx, scope); err != nil {
+		return err
 	}
 	session, err := d.shizukuSessionFor(ctx)
 	if err != nil {
