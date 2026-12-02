@@ -435,13 +435,15 @@ Supervisor.tick(gen):
 | 关闭后台、密钥管理与界面 | [ControlService.onStartCommand](../../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlService.java#L266) 处理启动意图，[shutdownBackground 与 rotateAccessToken](../../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlService.java#L366) 经撤权后停服或轮换。[AccessCard](../../../../android-control/web/src/Home.tsx#L210) 提供接入信息、按需查看复制和重新生成入口。 |
 | 旧发布入口退场与 Windows 远程探针 | 实现提交移除旧外置部署脚本、Shizuku 开发构建路径和 MCP stdio。[主机构建](../../../../scripts/build-host-tools.ps1) 仅交付 `mcp-probe.exe`，[runAdapterMode](../../../../scripts/mcp-probe/main.go#L131) 对接手机 HTTP MCP。正式签名覆盖升级与 Windows 双端口独立探针通过，手机 Agent 也完成本机接入实跑。 |
 
+2026-12-03 续验中，用户拔线后运行 Termux，主屏和虚拟屏均返回 `RESULT PASS`。主代理核对断连和导出的结果，并独立验证 Shizuku 撤权再授权、ColorOS 两档策略下的桌面退场、最近任务移除和系统强停，以及 App「关闭后台」后双端口离线与恢复。详见[验证记录](../../../verification/shizuku-self-deploy/07-single-apk-deployment-and-release.md)。
+
 ### 11.2 与提案不同或未执行
 
 | 项 | 结论与理由 |
 | --- | --- |
-| 无电脑 Termux 确定性闭环与故障演练 | 断开电脑后的主屏、虚拟屏完整闭环及 Shizuku 撤权再授权未执行，原验证任务在这些场景前停止。Termux 使用 Android ARM64 PIE（含系统链接器参数归一化）在 USB 连接时测得双端口鉴权通过。另有手机 Agent 本机实跑证据，报告未记载 USB 状态。进程崩溃与同签名升级由独立实机夹具验证。 |
-| 轮换鉴权、界面及停服窗口 | 手机 Agent 实测旧 MCP 连接获 `unauthorized`、换新密钥恢复。用户取消在两个端口用旧、新令牌做原始 HTTP 状态码对照。弹窗和轮换自动复遮罩未单独实机观察，轮换前后消息和账本也无单独对照。停服时确认 `18882` 拒绝连接，`18880` 缺少带外观测。 |
-| ColorOS 双电池策略 | 原验证任务停止前未执行默认策略与允许后台运行或后台锁定的后台存活对照。手机 Agent 的显式关闭后台和重开 App 已实测。 |
+| Termux 构建与故障演练的连接方式 | Termux 探针采用 Android ARM64 PIE 并归一化系统链接器参数，使 Android 16 可启动。主屏与虚拟屏闭环在断开电脑时运行。Shizuku 授权、ColorOS 策略和关闭后台的对照经 USB 采样，单进程故障和同签名升级由独立实机夹具验证。 |
+| 轮换鉴权对照 | 手机 Agent 实测旧 MCP 连接获 `unauthorized`、换新密钥恢复。用户确认二次弹窗与轮换确认后的自动复遮罩，并取消在两个端口用旧、新令牌做原始 HTTP 状态码对照。轮换后仍可见旧会话的结束记录，消息及账本没有逐项比对。 |
+| ColorOS 观测范围 | 对照系统默认和「允许后台运行」时均保持最近任务未锁定，每个持续态对照约 12–13 秒。最近任务锁定和更长时间的后台存活不在此对照的证明范围内。 |
 | Windows 依赖宿主切换 | Windows 磁盘探针与主机清单一致，独立远程验证已通过。归档时仍有旧 `device-mcp` 进程，依赖宿主切换按定稿由用户处理。 |
 | 手机 Agent 复核时的受管 shell 异常 | 两次 `shell_result_unconfirmed` 后观察到受管命令启动和会话准入失败，重启后台后恢复。异常发生在主要验收调用完成以后，触发条件和根因尚未确定，详见[验证记录](../../../verification/shizuku-self-deploy/07-single-apk-deployment-and-release.md)。 |
 | 正式文档同步及后续提案 | 按定稿 §6.5 将正式文档同步和独立审计留给提案 C。Shizuku Root 和 Go ADB 清理为独立提案，本次归档以 07 交付为范围。 |

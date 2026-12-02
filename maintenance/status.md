@@ -1,6 +1,6 @@
 # 项目实施状态
 
-2026-12-02，Shizuku 07 正式签名单 APK `0.45.0`（契约 37，versionCode 47）完成清单核验与 OnePlus 同签名覆盖安装，保留 App 私有数据。Windows 远程探针通过，手机 Agent 本机直连并实测 STOP、密钥轮换后的 MCP 重连和后台关闭后恢复。断开电脑后的 Termux 完整闭环、ColorOS 双电池策略及双端口轮换状态码对照未验证。 [07 验证记录](verification/shizuku-self-deploy/07-single-apk-deployment-and-release.md) · [07 归档提案](proposals/implemented/shizuku-self-deploy/07-single-apk-deployment-and-release.md)
+2026-12-03，Shizuku 07 正式签名单 APK `0.45.0`（契约 37，versionCode 47）完成清单核验与 OnePlus 同签名覆盖安装，保留 App 私有数据。Windows 远程探针、断开电脑后的 Termux 主屏与虚拟屏闭环、Shizuku 撤权再授权、ColorOS 两档电池策略及 App 关闭后台后的双端口恢复均已实测。手机 Agent 验证了 STOP 和密钥轮换后的 MCP 重连，双端口轮换状态码对照由用户取消。 [07 验证记录](verification/shizuku-self-deploy/07-single-apk-deployment-and-release.md) · [07 归档提案](proposals/implemented/shizuku-self-deploy/07-single-apk-deployment-and-release.md)
 
 2026-12-02，Shizuku 开发包（0.44.0，契约 37）在 OnePlus PKR110 验证主屏与虚拟屏应用生命周期、两进程强停、通知 STOP、断连续接与任务回收。引擎定向回归及 Linux AF_UNIX 实跑通过。正式文档同步、独立审计与整组发布归 07。 [06 验证记录](verification/shizuku-self-deploy/06-app-lifecycle-and-managed-shell.md) · [06 归档提案](proposals/implemented/shizuku-self-deploy/06-app-lifecycle-and-managed-shell.md)
 

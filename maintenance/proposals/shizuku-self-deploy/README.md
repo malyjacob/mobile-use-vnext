@@ -76,7 +76,7 @@
 
 阶段 06 已在 OnePlus 验证主屏与虚拟屏应用生命周期、播放保护和多进程强停、会话任务清理，以及受管 shell 的退出、超时、通知 STOP 和断连收尾。续验修复退休 shell 断连续接与强停前置读错分流。定向测试与个别偶发现象见 [06 验证记录](../../verification/shizuku-self-deploy/06-app-lifecycle-and-managed-shell.md)。
 
-阶段 07 已交付 `0.45.0`（契约 37）的正式签名单 APK 和同源 Windows 远程探针（实现提交 `fc9f010`）。OnePlus 同签名覆盖安装、Windows 双端口探针和手机 Agent 本机接入均已实测，未执行项见 [07 验证记录](../../verification/shizuku-self-deploy/07-single-apk-deployment-and-release.md)。正式文档同步及审计按 07 定稿留给独立提案。
+阶段 07 已交付 `0.45.0`（契约 37）的正式签名单 APK 和同源 Windows 远程探针（实现提交 `fc9f010`）。OnePlus 同签名覆盖安装、Windows 双端口探针、断开电脑后的 Termux 主屏与虚拟屏闭环、Shizuku 再授权及 ColorOS 两档电池策略均已实测，证据边界见 [07 验证记录](../../verification/shizuku-self-deploy/07-single-apk-deployment-and-release.md)。正式文档同步及审计按 07 定稿留给独立提案。
 
 ## 施工顺序
 

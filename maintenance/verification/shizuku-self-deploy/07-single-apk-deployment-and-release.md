@@ -21,7 +21,9 @@
 
 ## Termux 本机鉴权
 
-主代理在 USB 仍连接时从 Termux 发起手机回环请求。本地验收探针改用 `GOOS=android GOARCH=arm64 CGO_ENABLED=0` 和 `-buildmode=pie`，解决非 PIE 的 `unexpected e_type: 2`。通过 `/system/bin/linker64` 启动时，两个探针仅在检测到 linker 参数前缀时跳过附加的程序路径，解决 `FAIL invalid_arguments`。手机运行 `bash "$D/termux-check.sh" refresh "$D"`（`D` 为探针下载目录），用原有凭据得到 `auth service=200 mcp=200 expected=200` 与 `PASS auth`，错误令牌对两端均为 `401`。调整限于本地验收工具。断开电脑后的 Termux 确定性主屏与虚拟屏闭环、Shizuku 撤权再授权演练未执行。
+主代理在 USB 仍连接时从 Termux 发起手机回环请求。本地验收探针改用 `GOOS=android GOARCH=arm64 CGO_ENABLED=0` 和 `-buildmode=pie`，解决非 PIE 的 `unexpected e_type: 2`。通过 `/system/bin/linker64` 启动时，两个探针仅在检测到 linker 参数前缀时跳过附加的程序路径，解决 `FAIL invalid_arguments`。手机运行 `bash "$D/termux-check.sh" refresh "$D"`（`D` 为探针下载目录），用原有凭据得到 `auth service=200 mcp=200 expected=200` 与 `PASS auth`，错误令牌对两端均为 `401`。调整限于本地验收工具。
+
+2026-12-03，主代理准备探针、核对电脑侧断连并在重新连接后读取通过项。用户在手机使用本地凭据、拔掉 USB，依次在虚拟屏与主屏模式运行 `bash "$D/termux-check.sh" smoke virtual` 和 `bash "$D/termux-check.sh" smoke primary`，再运行 `bash "$D/termux-check.sh" export "$D"`。用户确认仍拔线时，主机 `adb devices -l` 没有 PKR110。两份新导出均返回 `RESULT PASS`，`start` 分别确认 `virtual` 和 `primary`，通过了远程发现、鉴权与 Origin 对照、13 项工具目录核验、`observe`、`snap`、`act`（BACK）、`end` 及取消后恢复准入。离线闭环使用本机回环。以下故障及系统策略补验通过 USB 采样，单独记录。
 
 ## 手机端 Agent 补验
 
@@ -32,7 +34,21 @@
 | 工具发现、虚拟屏与受管操作 | 发现 13 个工具。虚拟屏 `start → observe(image=true) → snap` 成功。首帧 `fg=none`、仅有根节点、截图全黑，先用 `app open` 打开目标应用后，滚动和点按均交付更新后的观察。`app find/list/open` 通过。普通 `shell` 以 UID 2000 成功，`root=true` 返回 `root_unavailable`，随后仍可执行会话操作。 |
 | 正常结束与消息 | `end` 初次返回 `cleanup pending`，随后查询得到 `complete`，执行、任务、最近任务和显示均 `confirmed`，可重新开始。`notify` 成功保存并入队，人工随后确认消息已显示并阅读。 |
 | 主屏与 STOP | 人工切到主屏后，`start` 返回 `mode=primary`、显示 0。在途 `wait_for` 返回 `control_revoked`，原会话以 `user_stop` 结束，同一密钥重新开会话成功。App 重开后观察到恢复虚拟屏，符合[主屏共享授权的重建规则](../../../docs/control-protocol.md#L260)。 |
-| 密钥轮换 | 旧 MCP 客户端收到 `unauthorized`，换新密钥后 `status` 恢复。用户取消双端口带旧、新令牌的原始 HTTP 状态码对照，匿名请求的 `401/405` 只记作当时端口可达的旁证。二次确认弹窗和明文是否在轮换时自动复遮罩均未单独核验。 |
-| 关闭后台与重新打开 | 点击「关闭后台」后 `18882` 返回 `ECONNREFUSED`；重开控制 App 后，无需再次更换密钥即可调用 `status` 并创建会话。`18880` 在停服窗口内缺少独立观测，报告仅确认其在关闭前及重开后可达。ColorOS 默认电池策略与允许后台运行或后台锁定策略的对照未执行。 |
+| 密钥轮换 | 旧 MCP 客户端收到 `unauthorized`，换新密钥后 `status` 恢复，且仍可见轮换前会话以 `service_restarted` 收尾的记录。用户于 2026-12-03 确认，当次轮换看到了二次确认弹窗，确认后此前展开的密钥自动回到遮罩。用户取消双端口带旧、新令牌的原始 HTTP 状态码对照，匿名请求的 `401/405` 只作端口可达的旁证。 |
+| 关闭后台与重新打开 | 点击「关闭后台」后 `18882` 返回 `ECONNREFUSED`；重开控制 App 后，无需再次更换密钥即可调用 `status` 并创建会话。`18880` 在停服窗口内缺少独立观测，该次报告仅确认其在关闭前及重开后可达，停服窗口由下节独立补验。 |
 
 报告附记两次受管 `shell` 调用超时，分别发生于一次短管道命令和一次读取本机 HTTP 响应头的命令，均返回 `shell_result_unconfirmed`。随后出现 `shell_start_failed`、收尾未确认及 `device_unavailable`，首次还观察到 `app_list_unavailable`。据报告，STOP 或仅重开控制 App 后仍有准入失败，重启后台进程后恢复。这些现象记为受管执行链待归因问题，现有两次观测不足以确定触发条件或将故障归因到 07 的发布改动。上述发布路径结果来自故障前已完成的调用。
+
+## Shizuku 授权与 ColorOS 16 续验
+
+2026-12-03，主代理用临时 `adb forward tcp:0 tcp:18880` 与 `adb forward tcp:0 tcp:18882` 分别采样 `/health` 和无令牌 `/mcp`。`200/401` 表示两个 HTTP 监听器均有响应。另检查控制 App、两条 Go 进程以及最近任务归属。用户仅对本项目切换 Shizuku 权限、电池策略和最近任务，验后确认恢复原系统偏好。每次临时转发均清理。验后通过 `adb shell pm path` 定位安装包并计算 SHA-256，与正式发布清单中的 APK 哈希一致。
+
+- **Shizuku 撤权、再授权**：先确认 `/health` 为 `0.45.0`、契约 `37`。用户撤销「Mobile Use 控制」的单 App 授权后，两个端口均不可达，Shizuku 服务继续运行。重新授权并打开控制 App 后，两个 Go 进程恢复，`/health` 返回同版本和新服务实例，`/mcp` 返回 `401`。其后的 Termux 主屏和虚拟屏独立鉴权闭环均通过。
+- **系统电池策略对照**：两档均保持最近任务未锁定，用 `KEYCODE_HOME` 退到桌面，人工划掉本项目卡片，再从在线基线执行 `adb shell am force-stop com.mobileuse.vnext`。每个持续态取约 12–13 秒观测窗口。
+
+| ColorOS 设置 | 退到桌面 | 划掉最近任务卡片 | 系统强停 | 重新打开 |
+| --- | --- | --- | --- | --- |
+| 系统默认 | 控制 App 和双 Go 进程保持，两个端口持续有响应。 | 最近任务条目消失，控制 App 与双 Go 进程消失，两个端口不可达。 | 在线基线到强停后，两条 Go 进程和端口持续离线。 | 两个端口恢复。 |
+| 允许后台运行、最近任务未锁定 | 控制 App 和双 Go 进程保持，两个端口持续有响应。 | 最近任务条目消失，控制 App 与双 Go 进程消失，两个端口不可达。 | 在线基线到强停后，两条 Go 进程和端口持续离线。 | 两个端口恢复。 |
+
+- **App「关闭后台」**：恢复原电池设置后，用户点击并确认。约 13 秒内双端口均不可达，双 Go 进程退出，控制 Activity 仍保留。向同一前台 Activity 发启动 Intent 后双端口未恢复。退到桌面后，通过 Launcher 类别重新打开 App，复测得到 `200/401`。本次端口恢复与上节使用现有密钥的手机 Agent 恢复证据分别记录。
