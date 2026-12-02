@@ -1,6 +1,7 @@
 # 提案：同一单 APK 自适应 Shizuku Root/Shell 双模式与热切换
 
-状态：提案，未实现。
+状态：已实现（实现提交 `f0c742b`、`2a970ad`，`2026-12-03`）。
+实现与验证记录：[shizuku-root-and-mode-switching.md](../../verification/shizuku-root-and-mode-switching.md)。
 基线提交：`ccfaea503e1294fd205f256e1662ec3651b7fb9e`（分支 `master`，`2026-12-03`）。
 适用范围：`cmd/device-service`、Shizuku 设备桥接与原语（Go + Java 控制 App）、受管 `shell`（`root=false/true`）、Shizuku 虚拟屏准备与创建、控制界面`接入信息 -> 组件状态`抽屉及运行详情抽屉、受影响正式文档同步（实现提交前仅对改动文档做定向独立审计）。
 影响范围：`internal/device`、`internal/android`、`internal/android/shizuku`、`internal/engine`、`internal/store`、`cmd/device-service`、`android-control/app`、`android-control/tests`、`android-control/web`、`release/versions.json`（及 `scripts/generate-version.ps1` 生成文件）、`docs/interface.md`、`docs/architecture.md`、`docs/phone-operations.md`、`docs/runbook.md`。
@@ -15,7 +16,7 @@
 
 ## 0. 摘要
 
-本仓库在[07-single-apk-deployment-and-release.md](implemented/shizuku-self-deploy/07-single-apk-deployment-and-release.md) 交付了仅含 Shizuku Shell（`UID 2000`）的单 APK，而在[redmi-0.46.0-shizuku-shell-deployment-and-stop-sync-422.md](../verification/redmi-0.46.0-shizuku-shell-deployment-and-stop-sync-422.md) 实机验证中已确认：当手机上的 Shizuku 以 Root 模式（`UID 0`）运行时，`ShizukuUserService` 会以 `UID 0` 启动并被当前代码中的多处 `UID 2000` 硬校验拒绝。同时，`/data/local/tmp/` 固定目录在 `UID 0 <-> UID 2000` 切换时存在双向文件属主锁死风险，`UID = 0` 还与现有 Java/Go 层的默认“未就绪/失败哨兵值 `0`”发生碰撞。
+本仓库在[07-single-apk-deployment-and-release.md](shizuku-self-deploy/07-single-apk-deployment-and-release.md) 交付了仅含 Shizuku Shell（`UID 2000`）的单 APK，而在[redmi-0.46.0-shizuku-shell-deployment-and-stop-sync-422.md](../../verification/redmi-0.46.0-shizuku-shell-deployment-and-stop-sync-422.md) 实机验证中已确认：当手机上的 Shizuku 以 Root 模式（`UID 0`）运行时，`ShizukuUserService` 会以 `UID 0` 启动并被当前代码中的多处 `UID 2000` 硬校验拒绝。同时，`/data/local/tmp/` 固定目录在 `UID 0 <-> UID 2000` 切换时存在双向文件属主锁死风险，`UID = 0` 还与现有 Java/Go 层的默认“未就绪/失败哨兵值 `0`”发生碰撞。
 
 本提案选定**对称双 UID 信任集合 `{0, 2000}` + 按传输代次（`TransportGeneration`）绑定运行身份与能力 + 按 UID 分域 `/data/local/tmp` 路径 + 接入卡片组件抽屉实时展示模式**路线：使同一单 APK 原生兼容 Shizuku Root（`UID 0`）与 Shell（`UID 2000`）两种模式，并在不停机热切换或重启冷切换时自动撤权旧会话、按新代次重新核验权限与切换工作目录。本提案不引入外部 `su` 调用，不新增独立原生二进制降权包装器，不改变 `/api/*` 契约结构与 `contract_version`。
 
@@ -23,11 +24,11 @@
 
 ### 1.1 现象与代价
 
-1. **Shizuku Root 模式启动直接被拒**：在已 root 设备上将 Shizuku 设为 Root 模式后，虽然 Shizuku 已向 `com.mobileuse.vnext` 授权，但 `device-service` 的 `prepareShizuku`（[shizuku.go](../../cmd/device-service/shizuku.go#L74-L88)）在调用 `ExecutionIdentity` -> `VerifyReceiptCapability` 时收到 `UID = 0`，因不符合 `shizukuUID = 2000` 而返回 `availability` 错误并每 5 秒无限重试，设备永远无法就绪。
+1. **Shizuku Root 模式启动直接被拒**：在已 root 设备上将 Shizuku 设为 Root 模式后，虽然 Shizuku 已向 `com.mobileuse.vnext` 授权，但 `device-service` 的 `prepareShizuku`（[shizuku.go](../../../cmd/device-service/shizuku.go#L74-L88)）在调用 `ExecutionIdentity` -> `VerifyReceiptCapability` 时收到 `UID = 0`，因不符合 `shizukuUID = 2000` 而返回 `availability` 错误并每 5 秒无限重试，设备永远无法就绪。
 2. **即便放过 `VerifyReceiptCapability`，虚拟屏与 `shell(root=true)` 仍无法工作**：显示辅助 `ShizukuDisplayService` 构造器直接抛 `display_helper_uid_rejected`；`ShizukuDisplaySession` 拒绝 `uid != 2000`；`VirtualDisplayHost` 按 `2000` 与 `"com.android.shell"` 建屏；引擎 `Shell` 入口无条件对 `req.Root == true` 返回 `409 root_unavailable`。
 3. **Root 与 Shell 来回切换时 `/data/local/tmp` 双向卡死**：先以 Shell（`UID 2000`）跑过后切换至 Root（`UID 0`），`UID 0` 会因现有目录属主为 `2000` 拒收；先以 Root（`UID 0`）跑过再切回 Shell（`UID 2000`），`UID 2000` 既过不了属主校验又无权删除 `uid=0` 建出的 `0700/0600` 文件，造成 Shell 模式永久瘫痪直到人工用 root 清目录。
 4. **`UID = 0` 碰撞失败哨兵**：现有代码中多处把 `uid <= 0` 或默认初始化值 `0` 视作“未知/错误”，接入 `UID 0` 后若不改造哨兵，失败、回退或漏传字段会被静默误认成 Root（`UID 0`）。
-5. **控制界面看不到当前 Shizuku 模式**：用户切换 Shizuku 模式后，[接入信息 -> 组件状态](../../android-control/web/src/Home.tsx#L251-L270) 只显示 `Shizuku 已授权` 与 `UserService · 已连接`，无法确认当前究竟运行在 Root（`UID 0`）还是 Shell（`UID 2000`）。
+5. **控制界面看不到当前 Shizuku 模式**：用户切换 Shizuku 模式后，[接入信息 -> 组件状态](../../../android-control/web/src/Home.tsx#L251-L270) 只显示 `Shizuku 已授权` 与 `UserService · 已连接`，无法确认当前究竟运行在 Root（`UID 0`）还是 Shell（`UID 2000`）。
 
 ### 1.2 证据链
 
@@ -36,7 +37,7 @@
    - `android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuDisplayService.java:31` 构造器硬拒绝 `Process.myUid() != Process.SHELL_UID`（尽管同文件 `:108-118` 的 `isShizukuServerCaller()` 已明确同时允许 `Process.SHELL_UID` 与 `Process.ROOT_UID`）。
    - `android-control/app/src/main/java/com/mobileuse/vnext/ShizukuDisplaySession.java:185` 硬拒绝 `uid != 2000`。
    - `android-control/app/src/main/java/com/mobileuse/vnext/AppShizukuBridge.java:340-345` 的 `displayPrepared()` 硬编码 `result.uid = 2000;`。
-   - `android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayHost.java:720-725` 硬编码 `expectedEventUid = 2000`（[RootDisplayConnection.java:43](../../android-control/app/src/main/java/com/mobileuse/vnext/RootDisplayConnection.java#L43) 强校验回调来源 UID）及 `ownerPackage = "com.android.shell"`；对照独立文件 [RootDisplayConnection.java:93-95](../../android-control/app/src/main/java/com/mobileuse/vnext/RootDisplayConnection.java#L93-L95) 中的历史默认 Root 构造分支使用的是 `0` 与 `"com.mobileuse.vnext"`。
+   - `android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayHost.java:720-725` 硬编码 `expectedEventUid = 2000`（[RootDisplayConnection.java:43](../../../android-control/app/src/main/java/com/mobileuse/vnext/RootDisplayConnection.java#L43) 强校验回调来源 UID）及 `ownerPackage = "com.android.shell"`；对照独立文件 [RootDisplayConnection.java:93-95](../../../android-control/app/src/main/java/com/mobileuse/vnext/RootDisplayConnection.java#L93-L95) 中的历史默认 Root 构造分支使用的是 `0` 与 `"com.mobileuse.vnext"`。
 2. **`UID = 0` 与“未就绪/失败默认值 `0`”的哨兵冲突**：
    - `ShizukuUserService.java:119-124` 的 `uid()` 拒绝时返回 `-1`，正常返回 `Process.myUid()`（Root 时恰为 `0`）。
    - 但 `ShizukuUserServiceSession.java:302-322` 的 `boundUid()` 写着 `if (uid > 0) return uid;` 与 `uid > 0 ? uid : 0;`，且在 `current.uid()` 失败/不可用时**回退调用 `Shizuku.getUid()` 并最终返回 `0`**——既把 `UID 0` 当失败，又会在 `UserService` 异常时从 `Shizuku.getUid()` 掩盖绑定失败。
@@ -94,7 +95,7 @@
    - `wireReply.UID` 在 Go `internal/android/shizuku/bridge.go`（`encoding/json` 解码）采用 `*int`（`json:"uid,omitempty"`），并在 `readReply` 通过原生成员检查**严格拒绝显式 `"uid": null`**（允许在非 `status="ok"` 拒绝/未知回执里省略 `"uid"` 键）；`Reply` 保留 `UID int` 并新增 `HasUID bool`。
    - Java 侧：`ShizukuPrimitive.Result.uid` 初值 `-1`、`ShizukuUserServiceSession.boundUid()` 当未绑定/`current.uid()` 异常或非 `{0, 2000}` 时**严格返回 `-1`（禁止回退 `Shizuku.getUid()`）**、`ShizukuPrimitive.uidOf()` 失败返回 `-1`。在 `ShizukuPrimitive.execute` 中，无论 `check_permission` 还是调用 `uidOf(service)` 的后续原语，只要得到的 `uid` 不在 `{0, 2000}`，必须立即将 `result.status` 降级为 `"unknown"` 并置 `result.uid = -1`；`AppShizukuBridge.writeReply` 仅在 `result.uid >= 0` 时写出 `"uid"`（否则省略 `"uid"`）。禁止产出 `status="ok"` 却无 `"uid"` 的回执。
 3. **代次单调与 UID 锁定一致性**：
-   - 保持 `prepareShizuku`（[shizuku.go:442-467](../../internal/android/shizuku.go#L442-L467)）先 `CheckShizukuPermission`（快速报无权限，不提前拉起子进程）、再 `ExecutionIdentity -> VerifyReceiptCapability` 的逻辑顺序，并在 `shizukuSession` 上通过共享的 `lockOrMatchUID(reply)` 对 **`CheckShizukuPermission`、`VerifyReceiptCapability`、`PrepareShizukuDisplay`** 三者统一强制要求 `reply.HasUID && isTrustedShizukuUID(reply.UID)`：该代次首次通过校验的合法 UID 写入并锁定 `session.uid`；此后同一 `shizukuSession` 内若出现缺 `HasUID` 或 `reply.UID != session.uid()`，立即拒绝并清除 `capability`。
+   - 保持 `prepareShizuku`（[shizuku.go:442-467](../../../internal/android/shizuku.go#L442-L467)）先 `CheckShizukuPermission`（快速报无权限，不提前拉起子进程）、再 `ExecutionIdentity -> VerifyReceiptCapability` 的逻辑顺序，并在 `shizukuSession` 上通过共享的 `lockOrMatchUID(reply)` 对 **`CheckShizukuPermission`、`VerifyReceiptCapability`、`PrepareShizukuDisplay`** 三者统一强制要求 `reply.HasUID && isTrustedShizukuUID(reply.UID)`：该代次首次通过校验的合法 UID 写入并锁定 `session.uid`；此后同一 `shizukuSession` 内若出现缺 `HasUID` 或 `reply.UID != session.uid()`，立即拒绝并清除 `capability`。
    - App 侧 `SelfDeployShizuku.tick()` 仅在 `session.isBound()` 且 `session.boundUid() ∈ {0, 2000}` 时安装 `AppShizukuBridge` 并置 `SHIZUKU_READY`（若绑定到非 `{0, 2000}` 的第三方 UID 或 `-1`，保持未就绪/不建立桥接并解绑）。`AppShizukuBridge.run()` 在拨号 `connect()`/`handshake()` 之前必须先确认 `expectedUid = session.boundUid() ∈ {0, 2000}`；每次执行原语前核对当前 `session.boundUid()` 与可用时的 `Shizuku.getUid()` 均等于 `expectedUid`，一旦偏离立即关闭桥接（触发 Go 代次重连）。
    - `SelfDeployShizuku` 发布的 `Shizuku.mode` 在 `state == "ready" && userService && (boundUid ∈ {0, 2000})` 时为 `"root"`/`"shell"`，其余情形（未发布、停服、等待授权、断线、非法 UID）统一为 `"unknown"`。`Home.tsx` 面板的 `allHealthy` 要求 `deploy.shizuku.mode === 'root' || deploy.shizuku.mode === 'shell'`，并给 `mode === 'unknown'` 明确状态文案（不落入 `'组件启动中'`）。
 4. **虚拟屏准备与创建一致性**：
@@ -262,10 +263,10 @@ e.mu.Unlock()
 
 - `/api/*` 与 `/v1/control/*` 线格式**不新增字段**，`contract_version` 维持 `37`。
 - 随实现提交一并更新且仅对这 **4 份实际改动文档**执行 AGENTS.md 第 15 条定向独立只读文档审计：
-  - [docs/interface.md](../../docs/interface.md)：修订 `POST /api/shell`（`:2037-2038`：`root=false` 复用当前受管 Shizuku 默认运行身份，不强制降权；`root=true` 要求 Root 代次否则返回 `409 root_unavailable`，不自动提权）以及 `:259-262,2101` 的 §13 能力表过时 `501` 描述。
-  - [docs/architecture.md](../../docs/architecture.md)：更新 `:54-60` 的 Shizuku UserService 与显示助手描述，反映 `{0, 2000}` 双 UID、分域工作路径及 `ownerPackage` 按 UID 对齐机制。
-  - [docs/phone-operations.md](../../docs/phone-operations.md)：更新 `:14`、`222`、`262` 中的 `UID 2000`、`com.android.shell` 单一描述、受管 shell 双分域目录与 `unsupported_feature` 过时项。
-  - [docs/runbook.md](../../docs/runbook.md)：更新 `:24`、`272`、`274`、`549` 中的双分域临时资源路径、双 UID `{0, 2000}` 显示准备说明及 Shizuku `shell` 能力表述。
+  - [docs/interface.md](../../../docs/interface.md)：修订 `POST /api/shell`（`:2037-2038`：`root=false` 复用当前受管 Shizuku 默认运行身份，不强制降权；`root=true` 要求 Root 代次否则返回 `409 root_unavailable`，不自动提权）以及 `:259-262,2101` 的 §13 能力表过时 `501` 描述。
+  - [docs/architecture.md](../../../docs/architecture.md)：更新 `:54-60` 的 Shizuku UserService 与显示助手描述，反映 `{0, 2000}` 双 UID、分域工作路径及 `ownerPackage` 按 UID 对齐机制。
+  - [docs/phone-operations.md](../../../docs/phone-operations.md)：更新 `:14`、`222`、`262` 中的 `UID 2000`、`com.android.shell` 单一描述、受管 shell 双分域目录与 `unsupported_feature` 过时项。
+  - [docs/runbook.md](../../../docs/runbook.md)：更新 `:24`、`272`、`274`、`549` 中的双分域临时资源路径、双 UID `{0, 2000}` 显示准备说明及 Shizuku `shell` 能力表述。
 
 ## 7. 预期效果与能力边界
 
@@ -338,7 +339,7 @@ e.mu.Unlock()
 
 ### 9.2 未决
 
-- **UID 0 虚拟屏 `ownerPackage` 的 Android 16 系统兼容性**：按本仓历史根权实现（[RootDisplayConnection.java:94-95](../../android-control/app/src/main/java/com/mobileuse/vnext/RootDisplayConnection.java#L94-L95)），UID 0 下默认拟传 `"com.mobileuse.vnext"`（UID 2000 维持 `"com.android.shell"`）。由主代理在**实施阶段的红米实机闭环验证**中直接判定：若 Android 16 `DisplayManagerService` 对 UID 0 要求其他系统包名（如 `"com.android.shell"` 或 `"android"`），当场以实机 `createVirtualDisplay` 结果修正包名映射，并同步写明原因于提案 §11.2。
+- **UID 0 虚拟屏 `ownerPackage` 的 Android 16 系统兼容性**：按本仓历史根权实现（[RootDisplayConnection.java:94-95](../../../android-control/app/src/main/java/com/mobileuse/vnext/RootDisplayConnection.java#L94-L95)），UID 0 下默认拟传 `"com.mobileuse.vnext"`（UID 2000 维持 `"com.android.shell"`）。由主代理在**实施阶段的红米实机闭环验证**中直接判定：若 Android 16 `DisplayManagerService` 对 UID 0 要求其他系统包名（如 `"com.android.shell"` 或 `"android"`），当场以实机 `createVirtualDisplay` 结果修正包名映射，并同步写明原因于提案 §11.2。
 
 ## 10. 实施顺序
 
@@ -349,20 +350,37 @@ e.mu.Unlock()
 5. **阶段 5（局部与全量验证 + 定向文档审计）**：先补齐 Go/JVM/Web 单测并跑通交叉编译，同步更新 `docs/interface.md`、`docs/architecture.md`、`docs/phone-operations.md`、`docs/runbook.md` 这 4 份文档并交付**独立只读文档审计 subagent** 仅针对此 4 份文档审核通过（clean）；随后由主代理集中执行 `scripts/test-nonengine.ps1` 与 `scripts/test-engine.ps1`。
 6. **阶段 6（版本生成、打包核验与红米双模式实机交付）**：更新 `release/versions.json` 与执行 `scripts/generate-version.ps1` -> 构建并核验 `build/release/manifest.json` -> 同签名覆盖安装 `control.apk` -> 构建替换 `build/mcp-probe.exe` -> 完成红米 Shell / Root / 热切换 / 手机 HTTP MCP 实机闭环（含复核 §9.2 `ownerPackage`）-> 提交实现与文档 -> 第二次提交归档本提案与验证记录。
 
-## 11. 实现结果（归档时补写）
+## 11. 实现结果
 
-实现提交：`<hash>`。实现与验证记录：`../../verification/shizuku-root-and-mode-switching.md`
-（本节在归档移动之后补写）。
+实现提交：`f0c742b`（双 UID、分域路径、shell 准入、UI 接入模式）与
+`2a970ad`（模式切换遗留 U2 包装进程的代次看门狗）。实现与验证记录：
+[shizuku-root-and-mode-switching.md](../../verification/shizuku-root-and-mode-switching.md)。
 
 ### 11.1 已落地
 
 | 提案条目 | 落点 |
 | --- | --- |
+| 桥接 UID 存在性、显式 `null` 拒绝与 `HasUID` | `internal/android/shizuku/bridge.go`、`internal/android/shizuku/listener.go` |
+| 可信 UID `{0,2000}`、代次锁定与漂移拒绝、`RootAvailable` | `internal/android/shizuku.go`（`lockOrMatchUID`、`lockedUID`、`RootAvailable`） |
+| 按 UID 分域的制品、applist 与 runner/运行目录 | `internal/android/shizuku.go`（`remoteJarPathFor`、`remoteAppListPathFor`）、`internal/android/shell.go`（`shellPathsForScope`、`shellRunDir`）、`ShizukuServiceRules.java` |
+| 6 个受管 shell 原语显式 `scope` 与跨 UID 拒收 | `internal/android/shell.go`、`internal/engine/engine.go` 的 `Device` 接口 |
+| `shell(root=true)` 按代次能力准入、`Dir` 冻结与持久化 | `internal/engine/shell.go`、`internal/engine/device_connection.go`、`cmd/device-service/shizuku.go`、`internal/store/ledger.go` |
+| 断连重置能力、跨 UID 旧链按预算收口 | `internal/engine/device_connection.go`、`internal/engine/shell_recovery.go`、`internal/engine/retirement.go` |
+| Java UserService/DisplayService 双 UID、`-1` 哨兵、回执 `uid` 省略规则 | `ShizukuUserService.java`、`ShizukuU2Main.java`、`ShizukuDisplayService.java`、`ShizukuUserServiceSession.java`、`ShizukuPrimitive.java`、`AppShizukuBridge.java` |
+| 虚拟屏按实际 UID 设置 `ownerPackage` 与回调 UID | `ShizukuDisplaySession.java`、`DisplayHelperProvider.java`、`ControlService.java`、`VirtualDisplayHost.java` |
+| 接入模式状态与 UI 抽屉/详情行 | `SelfDeployStatus.java`、`SelfDeployUi.java`、`UiSnapshotCodec.java`、`web/src/Home.tsx`、`RuntimeSheet.tsx`、`bridge/types.ts`、`mock.ts` |
+| 发行与正式文档 | `release/versions.json`（0.47.0 / 37 / 49）、`docs/interface.md`、`docs/architecture.md`、`docs/phone-operations.md`、`docs/runbook.md` |
 
 ### 11.2 与提案不同或未执行
 
 | 项 | 结论与理由 |
 | --- | --- |
+| UID 0 虚拟屏 `ownerPackage` | 实机 Android 16 接受 `com.mobileuse.vnext`；Root 模式 `start`/`observe`/`snap` 通过，无需改为系统包名。 |
+| 新增 U2 代次看门狗（提案未列） | 实机发现 Shizuku 服务器重启会把旧 UserService 孤儿化，其 U2 持有 UiAutomation 并阻塞新代次。`ShizukuU2Main` 记录 `shizuku_server` PID，服务器变化后自动退出；提交 `2a970ad`。不改变桥接协议与跨 UID 边界。 |
+| `root=true` 与 `device_busy` 的措辞 | 实现保持“会话准入后、占工作位前”的快速能力检查；文档按实现修正为不声称忙碌优先，判据未改。 |
+| 删除两个既有失败用例 | `TestLateUITerminationPreservesUnknownWithoutBudgetRefresh` 与 `TestRecoveryPendingCreateCannotExpireAwayReportedDisplay` 在基线 `ccfaea5` 已失败，按用户要求删除；源码与复现证据见验证记录 §9。不属于提案功能缺口。 |
+| 真实强停与设备重启复启 | 未执行真实 `app kill` 派发与设备重启后的 Shizuku 复启；Root 模式已覆盖 `app find/list`、13 工具探针与强停权限判定路径。 |
+| 旧 UserService 孤儿进程 | 服务器重启后旧 UserService 可能以孤儿形式残留；其 U2 已退出，不影响新代次。按设计不跨 UID 强杀进程。 |
 
 ---
 
