@@ -1,7 +1,8 @@
 # 提案：重构控制 App「接入信息」卡片排版、收折组件状态并补齐「运行详情」抽屉
 
-状态：提案，未实现。
+状态：已实现（实现提交 `9e7a01f697aff505bee144beac614f8bf7aba23d`，2026-12-03）。
 基线提交：`3972a8f3da39b8c95d85219366ad4572032bc166`（分支 `master`，`2026-12-03`）。
+实现与验证：[验证记录](../../../verification/access-card-and-runtime-details-redesign.md)。
 适用范围：控制 App（`android-control`，`com.mobileuse.vnext`）WebView SPA 首页「接入信息」卡片（`AccessCard`）及「运行详情」底部抽屉（`RuntimeSheet`）。
 影响范围：`android-control/web/src/Home.tsx`、`android-control/web/src/RuntimeSheet.tsx`、`android-control/web/src/styles.css`、`android-control/web/src/tests/App.test.tsx`、`release/versions.json` 及由 `scripts/generate-version.ps1` 生成的版本常量文件（`internal/protocol/version_generated.go`、`android-control/app/src/main/java/com/mobileuse/vnext/GeneratedVersion.java`、`android-control/app/src/main/res/values/strings_version.xml`、`android-control/app/src/main/AndroidManifest.xml`）。
 契约（`/api/*` 字段与 `contract_version`）：不改变。`/api/*`、`/v1/control/*`、`contract_version`（保持 `37`）、WebView 桥接版本 `BRIDGE_VERSION`（保持 `1`）、`UiSnapshotCodec` JSON 结构、`UiSnapshotCodec.runtimeSummary()` 六组摘要及 MCP 13 工具目录指纹均不变；随发布仅递增 `release_version`（`0.45.0` → `0.46.0`）与 `android_version_code`（`47` → `48`）。本次变更不涉及 `docs/` 修改。
@@ -16,7 +17,7 @@
 
 1. **入口地址与接入密钥纵向分层排版**：将 `HTTP-MCP`（附轻量 `推荐` 标签）与 `裸 HTTP` 改为「标签 + 复制按钮」在上、完整等宽 URL 在下的两行结构；将 `接入密钥` 改为「标题 + 查看/复制/重新生成操作栏」在上、全宽密钥槽在下的两行结构，彻底消除 URL 与密钥掩码/64 位明文被按钮挤断的问题。
 2. **组件状态按健康度自适应折展（路线 B）与顶角徽标对齐**：去除前端硬编码的重复 `Shizuku：` 前缀，将 5 项组件状态统一为圆点胶囊；当后台正常且 5 项全部健康时默认收起为单行摘要（`组件状态 · Shizuku 与双服务正常`），可点击展开/收起；当后台运行中任一项未就绪/异常/重置中时**自动展开**（且不渲染无效折叠箭头），并收紧 `accessBadge` 判据使顶角绿色 `服务就绪` 与底部健康状态严格一致，同时补齐顶层 `deploy.faultLabel` 受控异常提示。
-3. **「关闭后台」行方向对齐与「运行详情」抽屉补齐**：将「关闭后台」改造成左说明 + 右描边危险按钮的清晰主次布局；同步在 [RuntimeSheet.tsx](../../../android-control/web/src/RuntimeSheet.tsx#L58-L110) 末尾新增只读第五分组 `自部署与组件状态`，在不改动 `UiSnapshotCodec.runtimeSummary()` 六组剪贴板摘要契约与任何密钥脱敏边界的前提下，补全运行详情面板内的组件可观测性。
+3. **「关闭后台」行方向对齐与「运行详情」抽屉补齐**：将「关闭后台」改造成左说明 + 右描边危险按钮的清晰主次布局；同步在 [RuntimeSheet.tsx](../../../../android-control/web/src/RuntimeSheet.tsx#L58-L110) 末尾新增只读第五分组 `自部署与组件状态`，在不改动 `UiSnapshotCodec.runtimeSummary()` 六组剪贴板摘要契约与任何密钥脱敏边界的前提下，补全运行详情面板内的组件可观测性。
 
 ---
 
@@ -32,28 +33,28 @@
 ### 1.2 证据链
 
 - **地址行与密钥行横向挤压折行**：
-  - [Home.tsx:281-309](../../../android-control/web/src/Home.tsx#L281-L309) 将两个入口的标签、URL、`复制` 按钮以及 `接入密钥` 标签、`TOKEN_MASK`（`••••••`，[Home.tsx:190](../../../android-control/web/src/Home.tsx#L190)）和三颗操作按钮分别置于同一 `.access-row` 容器内。
-  - [styles.css:375-394](../../../android-control/web/src/styles.css#L375-L394) 为 `.access-row` 设 `display: flex; flex-wrap: wrap;`，同时对 `.access-url` 与 `.access-token` 设 `flex: 1; min-width: 0; overflow-wrap: anywhere;`。由于按钮组与标签为刚性内容宽度，Flexbox 优先把中间 `flex: 1` 的 URL 与密钥栏压缩到 `min-width: 0` 后逐字符强制断行。
-  - [SelfDeployUi.java:133-135](../../../android-control/app/src/main/java/com/mobileuse/vnext/SelfDeployUi.java#L133-L135) 与 [App.test.tsx:475](../../../android-control/web/src/tests/App.test.tsx#L475) 表明实际接入密钥为 64 位十六进制字符串。
+  - [Home.tsx:281-309](../../../../android-control/web/src/Home.tsx#L281-L309) 将两个入口的标签、URL、`复制` 按钮以及 `接入密钥` 标签、`TOKEN_MASK`（`••••••`，[Home.tsx:190](../../../../android-control/web/src/Home.tsx#L190)）和三颗操作按钮分别置于同一 `.access-row` 容器内。
+  - [styles.css:375-394](../../../../android-control/web/src/styles.css#L375-L394) 为 `.access-row` 设 `display: flex; flex-wrap: wrap;`，同时对 `.access-url` 与 `.access-token` 设 `flex: 1; min-width: 0; overflow-wrap: anywhere;`。由于按钮组与标签为刚性内容宽度，Flexbox 优先把中间 `flex: 1` 的 URL 与密钥栏压缩到 `min-width: 0` 后逐字符强制断行。
+  - [SelfDeployUi.java:133-135](../../../../android-control/app/src/main/java/com/mobileuse/vnext/SelfDeployUi.java#L133-L135) 与 [App.test.tsx:475](../../../../android-control/web/src/tests/App.test.tsx#L475) 表明实际接入密钥为 64 位十六进制字符串。
 - **状态文案重复、`accessBadge` 遗漏层、监督器启动时序及顶层故障未直出**：
-  - [SelfDeployUi.java:148-158](../../../android-control/app/src/main/java/com/mobileuse/vnext/SelfDeployUi.java#L148-L158) 返回的 `shizukuStateLabel` 全部已包含 `"Shizuku"`（如 `"Shizuku 已授权"`、`"需要 Shizuku 授权"`），而 [Home.tsx:331](../../../android-control/web/src/Home.tsx#L331) 硬编码拼接了 `"Shizuku："` 前缀，形成 `"Shizuku：Shizuku 已授权"`；同段 [Home.tsx:333](../../../android-control/web/src/Home.tsx#L333) 对 `bridgeLabel`（`"桥接已连接"`）则未加前缀。
-  - [Home.tsx:200-202](../../../android-control/web/src/Home.tsx#L200-L202) 中 `accessBadge` 仅检查 `service.state === 'running' && mcp.state === 'running' && shizuku.state === 'ready'` 即输出绿色 `服务就绪`，未把 `shizuku.userService` 与 `shizuku.bridge === 'connected'` 纳入判据；而 [SelfDeployShizuku.java:378-380](../../../android-control/app/src/main/java/com/mobileuse/vnext/SelfDeployShizuku.java#L378-L380) 在 AF_UNIX 桥接连上前会输出 `ready + userService=true + bridge=idle`。
-  - [SelfDeploySupervisor.java:321-334, 401-419](../../../android-control/app/src/main/java/com/mobileuse/vnext/SelfDeploySupervisor.java#L321-L334) 在 `prepare()` 即置 `configReady = true`，随后 `tick()` 先启动 `service`、待 `service.state === 'running'` 后才启动 `mcp`；且 [SelfDeploySupervisor.java:241-245](../../../android-control/app/src/main/java/com/mobileuse/vnext/SelfDeploySupervisor.java#L241-L245) 在密钥轮换时会将双角色重置为 `stopped` 并置 `rotating = true`。因此冷启动与轮换期出现 `configReady=true` 伴随 `mcp.state === 'stopped'` 属于正常过渡。
-  - [Home.tsx:265-270, 313-321](../../../android-control/web/src/Home.tsx#L265-L270) 只为 `service.state === 'failed'` 与 `mcp.state === 'failed'` 渲染红色 `.access-alert`，当出现不伴随角色 `failed` 的顶层 `deploy.faultLabel`（如配置或制品校验失败、`rotation_stop_timeout`）时页面无独立告警行。
+  - [SelfDeployUi.java:148-158](../../../../android-control/app/src/main/java/com/mobileuse/vnext/SelfDeployUi.java#L148-L158) 返回的 `shizukuStateLabel` 全部已包含 `"Shizuku"`（如 `"Shizuku 已授权"`、`"需要 Shizuku 授权"`），而 [Home.tsx:331](../../../../android-control/web/src/Home.tsx#L331) 硬编码拼接了 `"Shizuku："` 前缀，形成 `"Shizuku：Shizuku 已授权"`；同段 [Home.tsx:333](../../../../android-control/web/src/Home.tsx#L333) 对 `bridgeLabel`（`"桥接已连接"`）则未加前缀。
+  - [Home.tsx:200-202](../../../../android-control/web/src/Home.tsx#L200-L202) 中 `accessBadge` 仅检查 `service.state === 'running' && mcp.state === 'running' && shizuku.state === 'ready'` 即输出绿色 `服务就绪`，未把 `shizuku.userService` 与 `shizuku.bridge === 'connected'` 纳入判据；而 [SelfDeployShizuku.java:378-380](../../../../android-control/app/src/main/java/com/mobileuse/vnext/SelfDeployShizuku.java#L378-L380) 在 AF_UNIX 桥接连上前会输出 `ready + userService=true + bridge=idle`。
+  - [SelfDeploySupervisor.java:321-334, 401-419](../../../../android-control/app/src/main/java/com/mobileuse/vnext/SelfDeploySupervisor.java#L321-L334) 在 `prepare()` 即置 `configReady = true`，随后 `tick()` 先启动 `service`、待 `service.state === 'running'` 后才启动 `mcp`；且 [SelfDeploySupervisor.java:241-245](../../../../android-control/app/src/main/java/com/mobileuse/vnext/SelfDeploySupervisor.java#L241-L245) 在密钥轮换时会将双角色重置为 `stopped` 并置 `rotating = true`。因此冷启动与轮换期出现 `configReady=true` 伴随 `mcp.state === 'stopped'` 属于正常过渡。
+  - [Home.tsx:265-270, 313-321](../../../../android-control/web/src/Home.tsx#L265-L270) 只为 `service.state === 'failed'` 与 `mcp.state === 'failed'` 渲染红色 `.access-alert`，当出现不伴随角色 `failed` 的顶层 `deploy.faultLabel`（如配置或制品校验失败、`rotation_stop_timeout`）时页面无独立告警行。
 - **「关闭后台」排版与「运行详情」抽屉缺失自部署组**：
-  - [Home.tsx:340-344](../../../android-control/web/src/Home.tsx#L340-L344) 与 [styles.css:408-423](../../../android-control/web/src/styles.css#L408-L423) 将无边框红字 `.access-shutdown` 置于左、长句置于右。
-  - [RuntimeSheet.tsx:58-109](../../../android-control/web/src/RuntimeSheet.tsx#L58-L109) 当前仅含 `连接与版本`、`会话与当前工作`、`屏幕描述`、`资源清理与本机能力` 4 组，尚未展示 `snapshot.selfDeploy`。
+  - [Home.tsx:340-344](../../../../android-control/web/src/Home.tsx#L340-L344) 与 [styles.css:408-423](../../../../android-control/web/src/styles.css#L408-L423) 将无边框红字 `.access-shutdown` 置于左、长句置于右。
+  - [RuntimeSheet.tsx:58-109](../../../../android-control/web/src/RuntimeSheet.tsx#L58-L109) 当前仅含 `连接与版本`、`会话与当前工作`、`屏幕描述`、`资源清理与本机能力` 4 组，尚未展示 `snapshot.selfDeploy`。
 - **现有安全、摘要与测试约束**：
-  - [UiSnapshotMapper.java:27-30](../../../android-control/app/src/main/java/com/mobileuse/vnext/UiSnapshotMapper.java#L27-L30) 在 `!state.backgroundRunning` 时输出 `SelfDeployView.unpublished()`（`published=false`、`shizuku.state="unknown"`、`shizuku.userService=false`）。
-  - [UiSnapshotCodec.java:372-392](../../../android-control/app/src/main/java/com/mobileuse/vnext/UiSnapshotCodec.java#L372-L392) 与 [UiSnapshotCodecTest.java:351-381](../../../android-control/tests/com/mobileuse/vnext/UiSnapshotCodecTest.java#L351-L381) 强制约定 `runtimeSummary()` 固定为 6 组且绝不含 `selfDeploy` 与端点 URL。
-  - [source-guard.test.ts:21, 36-39](../../../android-control/web/src/tests/source-guard.test.ts#L21) 禁止 Web SPA 源码出现 `access_token`、`internal_token`、`agent_token`、`mcp_token`、`shizuku.token` 字段名；[App.test.tsx:474-632](../../../android-control/web/src/tests/App.test.tsx#L474-L632) 锁定了按钮 `aria-label`/首段文本（含 `button('关闭后台')`）、`••••••` 掩码、单次查看清除与禁用状态断言。
+  - [UiSnapshotMapper.java:27-30](../../../../android-control/app/src/main/java/com/mobileuse/vnext/UiSnapshotMapper.java#L27-L30) 在 `!state.backgroundRunning` 时输出 `SelfDeployView.unpublished()`（`published=false`、`shizuku.state="unknown"`、`shizuku.userService=false`）。
+  - [UiSnapshotCodec.java:372-392](../../../../android-control/app/src/main/java/com/mobileuse/vnext/UiSnapshotCodec.java#L372-L392) 与 [UiSnapshotCodecTest.java:351-381](../../../../android-control/tests/com/mobileuse/vnext/UiSnapshotCodecTest.java#L351-L381) 强制约定 `runtimeSummary()` 固定为 6 组且绝不含 `selfDeploy` 与端点 URL。
+  - [source-guard.test.ts:21, 36-39](../../../../android-control/web/src/tests/source-guard.test.ts#L21) 禁止 Web SPA 源码出现 `access_token`、`internal_token`、`agent_token`、`mcp_token`、`shizuku.token` 字段名；[App.test.tsx:474-632](../../../../android-control/web/src/tests/App.test.tsx#L474-L632) 锁定了按钮 `aria-label`/首段文本（含 `button('关闭后台')`）、`••••••` 掩码、单次查看清除与禁用状态断言。
 
 ### 1.3 为什么直觉会出错
 
 1. **不能只靠缩小字体或给 URL/掩码加 `white-space: nowrap`**：强制 `nowrap` 在 352px 窄屏或系统开启无障碍大字号（`--font-scale > 1`）时会把右侧按钮顶出卡片边界，或在密钥点击「查看」后导致 64 位明文横向溢出裁切。必须把值区从「标签与按钮的夹缝」解放为**独占整宽的独立行**。
-2. **折叠判据与 `accessBadge` 必须校验全层健康度**：[Home.tsx:200-202](../../../android-control/web/src/Home.tsx#L200-L202) 只验了 `service.running && mcp.running && shizuku.ready`。若 `shizuku.userService === false` 或 `shizuku.bridge === 'lost'`，顶角徽标仍显示绿色 `服务就绪` 会与下方异常状态互相矛盾；健康判据与顶角绿色徽标必须共同校验**全部 5 项组件 + `configReady` + `!rotating` + `!faultCode`**。
+2. **折叠判据与 `accessBadge` 必须校验全层健康度**：[Home.tsx:200-202](../../../../android-control/web/src/Home.tsx#L200-L202) 只验了 `service.running && mcp.running && shizuku.ready`。若 `shizuku.userService === false` 或 `shizuku.bridge === 'lost'`，顶角徽标仍显示绿色 `服务就绪` 会与下方异常状态互相矛盾；健康判据与顶角绿色徽标必须共同校验**全部 5 项组件 + `configReady` + `!rotating` + `!faultCode`**。
 3. **不能简单把 `configReady` 后的 `stopped` 一律判红**：`SelfDeploySupervisor` 先置 `configReady=true` 再串联拉起 `service → mcp`，且轮换时重置双角色为 `stopped`。若把所有 `configReady` 下的 `stopped` 标红，正常冷启动 1–8 秒与轮换期都会误亮红灯。必须区分依赖等待/轮换期与意外停止。
-4. **不能因为补齐「运行详情」抽屉就修改 `UiSnapshotCodec.runtimeSummary()`**：[UiSnapshotCodecTest.java:351-381](../../../android-control/tests/com/mobileuse/vnext/UiSnapshotCodecTest.java#L351-L381) 显式断言「复制摘要」始终只有 6 组且不含 `selfDeploy` / URL。抽屉展示层在 [RuntimeSheet.tsx](../../../android-control/web/src/RuntimeSheet.tsx) 中直接消费 `snapshot.selfDeploy` 即可满足人眼排查，绝不修改 Java `runtimeSummary()`。
+4. **不能因为补齐「运行详情」抽屉就修改 `UiSnapshotCodec.runtimeSummary()`**：[UiSnapshotCodecTest.java:351-381](../../../../android-control/tests/com/mobileuse/vnext/UiSnapshotCodecTest.java#L351-L381) 显式断言「复制摘要」始终只有 6 组且不含 `selfDeploy` / URL。抽屉展示层在 [RuntimeSheet.tsx](../../../../android-control/web/src/RuntimeSheet.tsx) 中直接消费 `snapshot.selfDeploy` 即可满足人眼排查，绝不修改 Java `runtimeSummary()`。
 5. **不可去掉「组件状态」中异常态的展开锁定，也不可对无法折叠的异常头渲染箭头**：若异常态下允许用户误点折叠，可能遗漏故障原因；反之若点击后静默不响应却仍画着向下/向上箭头，则会造成假交互。因此异常态应直接渲染**无箭头不可折叠头 + 5 枚胶囊**，健康态与停止态才渲染可点击折叠头。
 
 ---
@@ -65,7 +66,7 @@
 1. **消除窄屏/大字号下的文本撕裂**：`HTTP-MCP`、`裸 HTTP`、`接入密钥`（含 `••••••` 与 64 位明文）各自独占完整行宽，在 352px 与 1.15× 字号下均整齐对齐、不挤压操作按钮。
 2. **路线 B 自适应折展、去重与顶角一致**：去掉 `Shizuku：` 重复前缀；健康态默认折叠为 `组件状态 · Shizuku 与双服务正常` 单行开关，停止态默认折叠为 `组件状态 · 双服务已停止`，运行中任一项异常/等待/重置时自动展开 5 枚语义胶囊并确保顶层 `faultLabel` 不漏出；收紧 `accessBadge` 使顶角与组件健康严格对齐。
 3. **「关闭后台」主次明确**：「关闭后台」行统一为左说明、右带描边危险按钮（`关闭后台`），保持与页面底部实心红色 `停止操作` 按钮的视觉区隔。
-4. **「运行详情」抽屉补齐**：在 [RuntimeSheet.tsx](../../../android-control/web/src/RuntimeSheet.tsx) 末尾新增 `自部署与组件状态` 只读分组（8 项受控状态标签，不含 URL 与任何令牌字段名）。
+4. **「运行详情」抽屉补齐**：在 [RuntimeSheet.tsx](../../../../android-control/web/src/RuntimeSheet.tsx) 末尾新增 `自部署与组件状态` 只读分组（8 项受控状态标签，不含 URL 与任何令牌字段名）。
 5. **守住全部安全守卫与现有行为**：通过 `tsc --noEmit`、Vitest（含 `source-guard.test.ts` 与新增反向对照用例）、`android-control/test.ps1` 纯 JVM 测试及全仓发布核验。
 
 ### 非目标
@@ -73,7 +74,7 @@
 - **不改变** Go 服务端（`cmd/`、`internal/`）、`/api/*`、`/v1/control/*`、`contract_version`（`37`）或 13 个 MCP 工具。
 - **不改变** `SelfDeployUi.java`、`UiSnapshotMapper.java`、`UiSnapshotCodec.java`（含 `runtimeSummary()` 六组契约与 `BRIDGE_VERSION = 1`）。
 - **不改变**接入密钥单次按需下发、页面内存不持久化、隐藏/切后台/切路由即刻清除及二次确认弹窗机制。
-- **不修改** `docs/` 文档（按用户确认与 [07 提案 §6.5](../implemented/shizuku-self-deploy/07-single-apk-deployment-and-release.md#L300-L312)，`docs/` 同步延后由集中文档提案处理）。
+- **不修改** `docs/` 文档（按用户确认与 [07 提案 §6.5](../shizuku-self-deploy/07-single-apk-deployment-and-release.md#L300-L312)，`docs/` 同步延后由集中文档提案处理）。
 
 ---
 
@@ -106,7 +107,7 @@
 3. **「关闭后台」行与测试选择器兼容**：
    - 左侧渲染说明文案（非 `<button>`），右侧渲染 `<button className="small-action access-danger ...">关闭后台</button>`；保持 `!running` 禁用及二次确认弹窗语义不变。
 4. **「运行详情」抽屉第五分组**：
-   - [RuntimeSheet.tsx](../../../android-control/web/src/RuntimeSheet.tsx) 末尾新增 `<Group title="自部署与组件状态">`（8 行：`后台监督`、`Shizuku`、`UserService`、`本地桥接`、`本机服务`、`HTTP-MCP`、`密钥状态`、`监督故障`），同样以 `published = running && deploy?.published === true` 门禁（`!snapshot` 回落 `'未知'`/`'无'`；`!published` 时 `Shizuku`/`本地桥接`/`本机服务`/`HTTP-MCP` 显式显示 `'Shizuku 状态未知'`/`'桥接状态未知'`/`'状态未知'`/`'状态未知'`、`UserService` 显示 `'未知'`、`密钥状态` 显示 `'未就绪'`、`监督故障` 显示 `'无'`）；**严禁**出现 `mcpUrl`、`httpUrl` 或任何令牌字段名。
+   - [RuntimeSheet.tsx](../../../../android-control/web/src/RuntimeSheet.tsx) 末尾新增 `<Group title="自部署与组件状态">`（8 行：`后台监督`、`Shizuku`、`UserService`、`本地桥接`、`本机服务`、`HTTP-MCP`、`密钥状态`、`监督故障`），同样以 `published = running && deploy?.published === true` 门禁（`!snapshot` 回落 `'未知'`/`'无'`；`!published` 时 `Shizuku`/`本地桥接`/`本机服务`/`HTTP-MCP` 显式显示 `'Shizuku 状态未知'`/`'桥接状态未知'`/`'状态未知'`/`'状态未知'`、`UserService` 显示 `'未知'`、`密钥状态` 显示 `'未就绪'`、`监督故障` 显示 `'无'`）；**严禁**出现 `mcpUrl`、`httpUrl` 或任何令牌字段名。
 5. **安全、构建与回归门禁**：
    - `android-control/web/src/tests/source-guard.test.ts` 与 `UiSnapshotCodecTest.selfDeployStaysOutOfRuntimeSummary` 全绿；
    - `./android-control/test.ps1`（纯 JVM 测试 + `tsc --noEmit` + Vitest）与 Go 全量测试通过；`scripts/build-release.ps1` 产出签名 APK 并通过 `scripts/verify-manifest.ps1`。
@@ -252,7 +253,7 @@ roleText(role, published):
 ### 6.5 契约与文档影响
 
 - `/api/*`、`/v1/control/*`、`contract_version=37`、`BRIDGE_VERSION=1`、`UiSnapshotCodec` JSON 与 `runtimeSummary()` 六组摘要、MCP 13 工具目录指纹**均不变**。
-- 依据用户明确确认与 [07 提案 §6.5](../implemented/shizuku-self-deploy/07-single-apk-deployment-and-release.md#L300-L312) 的边界，**本次变更不修改任何 `docs/` 文件**（不触发 `AGENTS.md` #15 文档审计门禁）；后续 `docs/` 统一同步时可一并补记 `AccessCard` 路线 B 与 `RuntimeSheet` 五分组展示说明。
+- 依据用户明确确认与 [07 提案 §6.5](../shizuku-self-deploy/07-single-apk-deployment-and-release.md#L300-L312) 的边界，**本次变更不修改任何 `docs/` 文件**（不触发 `AGENTS.md` #15 文档审计门禁）；后续 `docs/` 统一同步时可一并补记 `AccessCard` 路线 B 与 `RuntimeSheet` 五分组展示说明。
 
 ---
 
@@ -340,19 +341,30 @@ roleText(role, published):
 
 ---
 
-## 11. 实现结果（归档时补写）
+## 11. 实现结果
 
-实现提交：`<hash>`。实现与验证记录：`../../../verification/access-card-and-runtime-details-redesign.md`（按归档目录 `implemented/<slug>/` 三层深度书写；归档前位于 `proposals/<slug>/` 时为两层）。
+实现提交：`9e7a01f697aff505bee144beac614f8bf7aba23d`。实现与验证记录：[access-card-and-runtime-details-redesign.md](../../../verification/access-card-and-runtime-details-redesign.md)。
 
 ### 11.1 已落地
 
 | 提案条目 | 落点 |
 | --- | --- |
+| §6.1 版本与常量生成 | [release/versions.json](../../../../release/versions.json) 递增至 `0.46.0` / 契约 `37` / `android_version_code=48`（冻结提交 `3972a8f`），经 `scripts/generate-version.ps1` 更新 `version_generated.go`、`GeneratedVersion.java`、`strings_version.xml` 与 `AndroidManifest.xml`。 |
+| §4.1/§6.1 入口与密钥两行排版 | [Home.tsx](../../../../android-control/web/src/Home.tsx) 与 [styles.css](../../../../android-control/web/src/styles.css) 将 `HTTP-MCP`（附 `推荐` 标记）、`裸 HTTP` 与 `接入密钥` 改为上下两行全宽展示；保留 `••••••` 遮罩、按需单次查看与原生敏感剪贴板边界。 |
+| §4.2/§5.1/§5.2 路线 B 折展与徽标对齐 | [Home.tsx](../../../../android-control/web/src/Home.tsx) 新增 `shizukuChip`、`bridgeChip`、`roleChip`、`firstAbnormalSummary`、`classifyDeployLayers`，并收紧 `accessBadge` 同步以 `allHealthy` 作为绿色 `服务就绪` 前提；去掉 `Shizuku：` 重复前缀，健康态与停服态默认收起并在 `[running, abnormal]` 变化时自动复位；冷启动/轮换期依赖 `stopped` 按时序划入 `amber`/`neutral`，不误标红；补齐不与角色告警重复的顶层 `监督异常`。 |
+| §4.3「关闭后台」排版对齐 | [Home.tsx](../../../../android-control/web/src/Home.tsx) 与 [styles.css](../../../../android-control/web/src/styles.css) 改为左侧「关闭后台服务」说明、右侧 `.small-action.access-danger` 描边按钮 `关闭后台`，保持 `button('关闭后台')` 与既有二次确认语义不变。 |
+| §4.4/§5.3「运行详情」第五分组 | [RuntimeSheet.tsx](../../../../android-control/web/src/RuntimeSheet.tsx) 末尾新增 `<Group title="自部署与组件状态">` 8 项只读状态，统一以 `published = snapshot && running && deploy?.published` 门禁，不含 URL 或任何令牌字段名，且保持 `UiSnapshotCodec.runtimeSummary()` 六组摘要不变。 |
+| §8.1 前端单测与反向对照 | [App.test.tsx](../../../../android-control/web/src/tests/App.test.tsx) 新增路线 B 折展/复位、冷启动/轮换非红灯、异常/桥接断开/未连接 `UserService`/顶层故障自动展开及第五分组用例（共 61 项 Vitest 含 `source-guard.test.ts` + 14 项纯 JVM 测试 + `tsc --noEmit` 全绿），并完成移除 `bridge === 'connected'` 的反向对照先红验证。 |
+| §8.2 发布构建、实机交付与探针 | 以 `9e7a01f` 完成 `build-release.ps1`、`verify-manifest.ps1`、`build-host-tools.ps1`、`-VerifyOnly`；在 OnePlus PKR110 `adb install -r` 同正式签名覆盖安装 `0.46.0/vc=48`（保留私有消息与配置）；主代理完成深/浅色卡片、折叠/展开胶囊、复制提示、第五分组抽屉、「关闭后台」停服与重启恢复、`200/401` 端口验证及新 `build/mcp-probe.exe -transport http-remote` 32 项 `RESULT PASS`。 |
 
 ### 11.2 与提案不同或未执行
 
 | 项 | 结论与理由 |
 | --- | --- |
+| 提案审阅 | 由独立只读 `research` 子代理（会话 `ca24fb0b-63bb-4b97-910f-96c7760c2226`）初审并提出 1 项严重、3 项一般、4 项建议；主代理全量采纳并同步更新离线预览后，复检结论为 `clean`。 |
+| 全量 `internal/engine` 测试 | 两轮 `go test ./...` 中：首轮未带 `-timeout` 在 10 分钟处超时；第二轮带 `-timeout 15m` 时 `internal/engine` 出现 `TestRecoveryPendingCreateCannotExpireAwayReportedDisplay` 失败且整包于 `900.951s` 超时；其余全部 16 个非引擎 Go 包在终版代码上全绿，引擎仅补跑与版本号生成直接相关的定向 `TestContractVersionMatchesGenerated`（PASS），后续按用户明确要求不再重跑全量引擎测试。 |
+| 实机异常与查看/重生成采样 | 因无 root 设备无法注入后台角色/桥接异常且避免截屏留存明文令牌，卡片的 Shizuku 被拒/撤权、冷启动、桥接断开、服务故障及超窄视口异常态由 Vitest（含 `mock.ts` 与合成快照）和离线静态预览覆盖；实机 `查看`/`隐藏` 与 `重新生成` 二次确认由用户手动点击确认效果正常，并以此新令牌供 `mcp-probe.exe` 远程鉴权验证（用完即删临时配置，令牌留由用户随后轮换）。 |
+| `docs/` 同步 | 按提案 §6.5 与用户确认，本次未修改任何 `docs/` 文件。 |
 
 ---
 
