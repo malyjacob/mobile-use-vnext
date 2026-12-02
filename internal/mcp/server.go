@@ -2,7 +2,7 @@
 // fixed tool catalog, performs strict admission with the shared protocol
 // decoders, allocates the operation ID before each work call, projects results
 // as readable text plus canonical structured JSON, and bounds cancellation
-// cleanup. Both the stdio and Streamable HTTP entry points share these rules.
+// cleanup. The Streamable HTTP entry point applies these rules.
 package mcp
 
 import (

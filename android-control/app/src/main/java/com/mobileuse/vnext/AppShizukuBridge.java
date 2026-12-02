@@ -1,0 +1,504 @@
+package com.mobileuse.vnext;
+
+import android.net.Credentials;
+import android.net.LocalSocket;
+import android.net.LocalSocketAddress;
+
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * Authenticated AF_UNIX bridge to the Go device service.
+ *
+ * <p>The App is always the client: Go owns the listening filesystem socket and
+ * issues one `call <request_id>` invitation per primitive on the authenticated
+ * control connection. Each invitation gets a fresh data connection carrying
+ * `MU04D <token> <generation> <request_id>`, a bounded request JSON frame and,
+ * for `push_u2`, the declared raw bytes. The reply is a JSON frame, the declared
+ * stdout/stderr bytes and a four-byte zero proof.
+ *
+ * <p>Both directions check the peer UID against this app UID and compare the
+ * bridge token in constant time. A generation that is closed by the control
+ * connection, a permission denial or a teardown never executes work or writes a
+ * late reply into the new generation.
+ */
+final class AppShizukuBridge implements Runnable {
+
+    private static final String CONTROL_HELLO = "MU04C ";
+    private static final String DATA_HELLO = "MU04D ";
+    private static final String INVITATION = "call ";
+    private static final int HANDSHAKE_TIMEOUT_MS = 10000;
+    private static final int DATA_READ_TIMEOUT_MS = 10000;
+    private static final long RECONNECT_DELAY_MS = 500L;
+    // Per-kind budgets: normal primitives, verify, and shell ops ≤30 s,
+    // prepare_display ≤10 s, startU2 ≤30 s, pushU2/pushArtifact ≤60 s.
+    private static final int MAX_RUN_TIMEOUT_MS = ShizukuBridgeRules.MAX_RUN_TIMEOUT_MS;
+    private static final int MAX_START_U2_TIMEOUT_MS = ShizukuBridgeRules.MAX_START_U2_TIMEOUT_MS;
+    private static final int MAX_PUSH_U2_TIMEOUT_MS = ShizukuBridgeRules.MAX_PUSH_TIMEOUT_MS;
+    private static final int MAX_PREPARE_DISPLAY_TIMEOUT_MS =
+            ShizukuBridgeRules.MAX_PREPARE_DISPLAY_TIMEOUT_MS;
+    private static final int MAX_UPLOAD = ShizukuBridgeRules.MAX_UPLOAD;
+    private static final int MAX_COMMAND_CHARS = ShizukuBridgeRules.MAX_COMMAND_CHARS;
+
+    private final String socketPath;
+    private final String bridgeToken;
+    private final ShizukuUserServiceSession session;
+    private final SelfDeployLog log;
+    private final Runnable permissionDenied;
+    private final SelfDeployShizuku.DisplayPreparation displayPreparation;
+
+    private final Object stateLock = new Object();
+    private final Set<LocalSocket> activeSockets =
+            Collections.synchronizedSet(new HashSet<LocalSocket>());
+    private final Thread thread = new Thread(this, "shizuku-bridge");
+    private final ExecutorService calls;
+
+    private volatile boolean closing;
+    private volatile boolean linkUp;
+    private volatile boolean callActive;
+    private volatile long generation = -1L;
+    private volatile LocalSocket controlSocket;
+
+    AppShizukuBridge(String socketPath, String bridgeToken, ShizukuUserServiceSession session,
+            SelfDeployLog log, Runnable permissionDenied,
+            SelfDeployShizuku.DisplayPreparation displayPreparation) {
+        this.socketPath = socketPath;
+        this.bridgeToken = bridgeToken;
+        this.session = session;
+        this.log = log;
+        this.permissionDenied = permissionDenied;
+        this.displayPreparation = displayPreparation;
+        this.thread.setDaemon(true);
+        this.calls = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
+                new ArrayBlockingQueue<Runnable>(1), new ThreadFactory() {
+                    @Override
+                    public Thread newThread(Runnable task) {
+                        Thread worker = new Thread(task, "shizuku-bridge-call");
+                        worker.setDaemon(true);
+                        return worker;
+                    }
+                });
+    }
+
+    void start() {
+        thread.start();
+    }
+
+    boolean isRunning() {
+        return thread.isAlive() && !closing;
+    }
+
+    boolean isLinked() {
+        return linkUp && !closing;
+    }
+
+    /** True while one primitive is executing; the wrapper-exit watch stays out of it. */
+    boolean isCallActive() {
+        return callActive;
+    }
+
+    @Override
+    public void run() {
+        int attempts = 0;
+        while (!closing) {
+            LocalSocket socket = null;
+            long linkGeneration = -1L;
+            try {
+                socket = connect();
+                linkGeneration = handshake(socket);
+                synchronized (stateLock) {
+                    if (closing) {
+                        break;
+                    }
+                    controlSocket = socket;
+                    generation = linkGeneration;
+                    linkUp = true;
+                }
+                log.record("bridge_ready", linkGeneration, null);
+                readInvitations(socket, linkGeneration);
+            } catch (Throwable error) {
+                attempts++;
+                if (linkGeneration >= 0L || attempts % 20 == 1) {
+                    log.record("bridge_link_lost", linkGeneration, null);
+                }
+            } finally {
+                synchronized (stateLock) {
+                    linkUp = false;
+                    if (controlSocket == socket) {
+                        controlSocket = null;
+                    }
+                }
+                closeQuietly(socket);
+                abortActive();
+            }
+            if (!closing) {
+                sleepQuietly(RECONNECT_DELAY_MS);
+            }
+        }
+        calls.shutdownNow();
+    }
+
+    /** Closes this generation and every in-flight primitive; safe to call repeatedly. */
+    void close() {
+        synchronized (stateLock) {
+            if (closing) {
+                return;
+            }
+            closing = true;
+            linkUp = false;
+        }
+        LocalSocket current = controlSocket;
+        controlSocket = null;
+        closeQuietly(current);
+        abortActive();
+        calls.shutdownNow();
+        thread.interrupt();
+    }
+
+    private void readInvitations(LocalSocket socket, long linkGeneration) throws IOException {
+        InputStream input = socket.getInputStream();
+        while (!closing && linkUp) {
+            String line = BridgeFrames.readLine(input, BridgeFrames.MAX_HANDSHAKE_BYTES);
+            if (line == null) {
+                return;
+            }
+            if (!line.startsWith(INVITATION)) {
+                throw new IOException("invite_invalid");
+            }
+            long requestId = BridgeFrames.parseDecimal(line.substring(INVITATION.length()));
+            final long invited = requestId;
+            final long inviteGeneration = linkGeneration;
+            try {
+                calls.execute(new Runnable() {
+                    @Override
+                    public void run() {
+                        handleCall(inviteGeneration, invited);
+                    }
+                });
+            } catch (RejectedExecutionException busy) {
+                log.record("bridge_busy", requestId, null);
+                throw new IOException("call_queue_full");
+            }
+        }
+    }
+
+    private void handleCall(long linkGeneration, long requestId) {
+        if (closing) {
+            return;
+        }
+        callActive = true;
+        LocalSocket data = null;
+        try {
+            if (!linkUp || linkGeneration < 0L) {
+                return;
+            }
+            data = connect();
+            data.setSoTimeout(DATA_READ_TIMEOUT_MS);
+            activeSockets.add(data);
+
+            OutputStream output = data.getOutputStream();
+            InputStream input = data.getInputStream();
+            output.write((DATA_HELLO + bridgeToken + " " + linkGeneration + " " + requestId + "\n")
+                    .getBytes(BridgeFrames.UTF_8));
+            output.flush();
+            if (!linkUp || closing) {
+                return;
+            }
+
+            JSONObject request = BridgeFrames.readJsonFrame(input);
+            String kind = request.optString("kind", "");
+            int timeoutMs = request.optInt("timeout_ms", 0);
+            long requestGeneration = request.optLong("generation", -1L);
+            long echoedRequestId = request.optLong("request_id", -1L);
+            if (requestGeneration != linkGeneration || echoedRequestId != requestId) {
+                log.record("bridge_stale", requestId, null);
+                return;
+            }
+            if (!isKnownKind(kind)) {
+                writeReply(output, rejection("unknown"), linkGeneration, requestId);
+                return;
+            }
+            if (timeoutMs < 1 || !validTimeout(kind, timeoutMs)) {
+                writeReply(output, rejection("unknown"), linkGeneration, requestId);
+                return;
+            }
+
+            String command = request.optString("command", "");
+            String sfid = request.optString("sfid", "");
+            String bearer = request.optString("bearer", "");
+            String createCommand = request.optString("create_command", "");
+            String appInstance = request.optString("app_instance", "");
+            int size = request.optInt("size", -1);
+            if (!validParameters(kind, command, sfid, bearer, size,
+                    createCommand, appInstance)) {
+                writeReply(output, rejection("unknown"), linkGeneration, requestId);
+                return;
+            }
+            byte[] upload = BridgeFrames.EMPTY;
+            if (ShizukuBridgeRules.hasUploadPayload(kind, size)) {
+                upload = BridgeFrames.readExact(input, size);
+            }
+
+            if (!linkUp || closing || generation != linkGeneration) {
+                return;
+            }
+            if ("prepare_display".equals(kind)) {
+                // Hand the consumed data connection to a dedicated preparation
+                // thread so the single command executor is never held for the
+                // eight-second bind window.
+                final LocalSocket preparedData = data;
+                data = null;
+                startPrepareDisplay(preparedData, linkGeneration, requestId,
+                        createCommand, appInstance, timeoutMs);
+                return;
+            }
+            if (("command".equals(kind) || "screenshot".equals(kind))
+                    && !createCommand.isEmpty()) {
+                DisplayInputGuard guard = SelfDeployShizuku.currentInputGuard();
+                if (guard == null || !guard.acceptsDisplayRequest(appInstance, createCommand)) {
+                    writeReply(output, rejection("rejected"), linkGeneration, requestId);
+                    log.record("display_request_rejected", requestId, null);
+                    return;
+                }
+            }
+            ShizukuPrimitive.Result result = ShizukuPrimitive.execute(session, kind, timeoutMs,
+                    command, sfid, bearer, upload, SelfDeployShizuku.currentInputGuard());
+            if (!linkUp || closing) {
+                log.record("bridge_reply_dropped", requestId, result.status);
+                return;
+            }
+            writeReply(output, result, linkGeneration, requestId);
+            log.record("bridge_reply", requestId, result.status);
+            if (result.permissionLost) {
+                permissionDenied.run();
+            }
+        } catch (Throwable error) {
+            log.record("bridge_call_failed", requestId, null);
+        } finally {
+            activeSockets.remove(data);
+            closeQuietly(data);
+            callActive = false;
+        }
+    }
+
+    /**
+     * Runs one display preparation on its own thread. The data connection is
+     * already consumed and owned by this thread; the single command executor
+     * returns immediately and wrapper-exit monitoring never sees this as a
+     * primitive call.
+     */
+    private void startPrepareDisplay(final LocalSocket data, final long linkGeneration,
+            final long requestId, final String createCommand, final String appInstance,
+            final int timeoutMs) {
+        Thread thread = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    boolean prepared = false;
+                    if (linkUp && !closing && generation == linkGeneration) {
+                        prepared = displayPreparation != null
+                                && displayPreparation.prepareDisplay(
+                                        createCommand, appInstance, timeoutMs);
+                    }
+                    if (!linkUp || closing || generation != linkGeneration) {
+                        log.record("bridge_reply_dropped", requestId,
+                                prepared ? "ok" : "rejected");
+                        return;
+                    }
+                    OutputStream output = data.getOutputStream();
+                    ShizukuPrimitive.Result result = prepared
+                            ? displayPrepared() : rejection("rejected");
+                    writeReply(output, result, linkGeneration, requestId);
+                    log.record("display_prepare_reply", requestId, result.status);
+                } catch (Throwable error) {
+                    log.record("display_prepare_failed", requestId, null);
+                } finally {
+                    activeSockets.remove(data);
+                    closeQuietly(data);
+                }
+            }
+        }, "shizuku-display-prepare");
+        thread.setDaemon(true);
+        thread.start();
+    }
+
+    private static ShizukuPrimitive.Result displayPrepared() {
+        ShizukuPrimitive.Result result = new ShizukuPrimitive.Result();
+        result.status = "ok";
+        result.uid = 2000;
+        return result;
+    }
+
+    private static boolean validParameters(String kind, String command, String sfid,
+            String bearer, int size, String createCommand, String appInstance) {
+        return ShizukuBridgeRules.validParameters(
+                kind, command, sfid, bearer, size, createCommand, appInstance);
+    }
+
+    private static boolean isKnownKind(String kind) {
+        return ShizukuBridgeRules.isKnownKind(kind);
+    }
+
+    private static boolean validTimeout(String kind, int timeoutMs) {
+        if (timeoutMs < 1) {
+            return false;
+        }
+        if ("start_u2".equals(kind)) {
+            return timeoutMs <= MAX_START_U2_TIMEOUT_MS;
+        }
+        if ("push_u2".equals(kind) || "push_artifact".equals(kind)) {
+            return timeoutMs <= MAX_PUSH_U2_TIMEOUT_MS;
+        }
+        if ("prepare_display".equals(kind)) {
+            return timeoutMs <= MAX_PREPARE_DISPLAY_TIMEOUT_MS;
+        }
+        return timeoutMs <= MAX_RUN_TIMEOUT_MS;
+    }
+
+    private static ShizukuPrimitive.Result rejection(String status) {
+        ShizukuPrimitive.Result result = new ShizukuPrimitive.Result();
+        result.status = status;
+        return result;
+    }
+
+    private static void writeReply(OutputStream output, ShizukuPrimitive.Result result,
+            long linkGeneration, long requestId) throws IOException, JSONException {
+        byte[] stdout = result.stdout == null ? BridgeFrames.EMPTY : result.stdout;
+        byte[] stderr = result.stderr == null ? BridgeFrames.EMPTY : result.stderr;
+        if (!"ok".equals(result.status)) {
+            stdout = BridgeFrames.EMPTY;
+            stderr = BridgeFrames.EMPTY;
+        }
+        JSONObject reply = new JSONObject();
+        reply.put("status", result.status == null ? "unknown" : result.status);
+        if (result.exitCode != null) {
+            reply.put("exit_code", result.exitCode.intValue());
+        }
+        reply.put("stdout_size", stdout.length);
+        reply.put("stderr_size", stderr.length);
+        reply.put("uid", result.uid);
+        if (result.exitZero != null) {
+            reply.put("exit_zero", result.exitZero.intValue());
+        }
+        if (result.exitSeven != null) {
+            reply.put("exit_seven", result.exitSeven.intValue());
+        }
+        reply.put("port", result.port);
+        reply.put("generation", linkGeneration);
+        reply.put("request_id", requestId);
+        BridgeFrames.writeJsonFrame(output, reply);
+        if (stdout.length > 0) {
+            output.write(stdout);
+        }
+        if (stderr.length > 0) {
+            output.write(stderr);
+        }
+        BridgeFrames.writeZeroProof(output);
+        output.flush();
+    }
+
+    private LocalSocket connect() throws IOException {
+        LocalSocket socket = new LocalSocket();
+        boolean established = false;
+        try {
+            socket.connect(new LocalSocketAddress(socketPath,
+                    LocalSocketAddress.Namespace.FILESYSTEM));
+            socket.setSoTimeout(HANDSHAKE_TIMEOUT_MS);
+            Credentials peer = socket.getPeerCredentials();
+            if (peer == null || peer.getUid() != android.os.Process.myUid()) {
+                throw new IOException("peer_uid");
+            }
+            established = true;
+            return socket;
+        } finally {
+            if (!established) {
+                closeQuietly(socket);
+            }
+        }
+    }
+
+    private long handshake(LocalSocket socket) throws IOException {
+        OutputStream output = socket.getOutputStream();
+        InputStream input = socket.getInputStream();
+        output.write((CONTROL_HELLO + bridgeToken + "\n").getBytes(BridgeFrames.UTF_8));
+        output.flush();
+        String line = BridgeFrames.readLine(input, BridgeFrames.MAX_HANDSHAKE_BYTES);
+        if (line == null) {
+            throw new IOException("handshake_eof");
+        }
+        String[] parts = line.split(" ", -1);
+        if (parts.length != 3 || !"ready".equals(parts[0])) {
+            throw new IOException("handshake_invalid");
+        }
+        long linkGeneration = BridgeFrames.parseDecimal(parts[1]);
+        if (!BridgeFrames.constantTimeEquals(parts[2], bridgeToken)) {
+            throw new IOException("handshake_token");
+        }
+        socket.setSoTimeout(0);
+        return linkGeneration;
+    }
+
+    private void abortActive() {
+        List<LocalSocket> snapshots;
+        synchronized (activeSockets) {
+            snapshots = new ArrayList<LocalSocket>(activeSockets);
+        }
+        for (LocalSocket socket : snapshots) {
+            closeQuietly(socket);
+        }
+    }
+
+    private static void sleepQuietly(long millis) {
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /**
+     * Releases one socket of this generation.
+     *
+     * <p>A thread blocked in a read on this socket holds its own reference to
+     * the file description, so {@code close()} from another thread neither
+     * wakes that read nor sends EOF to the peer. Both halves are shut down
+     * first: {@code shutdownInput} wakes the blocked reader and
+     * {@code shutdownOutput} makes the Go control reader observe the end of the
+     * generation. {@code close} then releases the descriptor.
+     */
+    private static void closeQuietly(LocalSocket socket) {
+        if (socket == null) {
+            return;
+        }
+        try {
+            socket.shutdownInput();
+        } catch (Throwable ignored) {
+            // Already closed, unconnected, or ended by the peer.
+        }
+        try {
+            socket.shutdownOutput();
+        } catch (Throwable ignored) {
+            // Already closed, unconnected, or ended by the peer.
+        }
+        try {
+            socket.close();
+        } catch (Throwable ignored) {
+            // Already closed by the peer or by this generation's teardown.
+        }
+    }
+}

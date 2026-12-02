@@ -53,6 +53,51 @@ final class ControlBridge {
         mainHandler.post(() -> runIfReady(activity::requestStop));
     }
 
+    @JavascriptInterface public void shutdownBackground() {
+        mainHandler.post(() -> runIfReady(activity::shutdownBackground));
+    }
+
+    @JavascriptInterface public void retrySelfDeploy() {
+        mainHandler.post(() -> runIfReady(activity::retrySelfDeploy));
+    }
+
+    @JavascriptInterface public void requestShizukuPermission() {
+        mainHandler.post(() -> runIfReady(activity::requestShizukuPermission));
+    }
+
+    /** 单次查看：明文只经 ControlUI.accessToken 进入页面内存。 */
+    @JavascriptInterface public void requestAccessToken() {
+        mainHandler.post(() -> runIfReady(activity::requestAccessToken));
+    }
+
+    /** 复制不经过 JS：原生取到令牌后直接写敏感剪贴板。 */
+    @JavascriptInterface public void copyAccessToken() {
+        mainHandler.post(() -> runIfReady(activity::copyAccessToken));
+    }
+
+    /** 用户隐藏或切走页面时取消尚未完成的查看请求，迟到明文由序号校验丢弃。 */
+    @JavascriptInterface public void cancelAccessTokenRequest() {
+        mainHandler.post(() -> runIfReady(activity::cancelAccessTokenRequest));
+    }
+
+    @JavascriptInterface public void rotateAccessToken() {
+        mainHandler.post(() -> runIfReady(activity::rotateAccessToken));
+    }
+
+    @JavascriptInterface public void copyMcpUrl() {
+        mainHandler.post(() -> runIfReady(() -> {
+            copyToClipboard("HTTP-MCP 地址", SelfDeployUi.MCP_URL, false);
+            activity.showToast("已复制 HTTP-MCP 地址");
+        }));
+    }
+
+    @JavascriptInterface public void copyHttpUrl() {
+        mainHandler.post(() -> runIfReady(() -> {
+            copyToClipboard("裸 HTTP 地址", SelfDeployUi.HTTP_URL, false);
+            activity.showToast("已复制裸 HTTP 地址");
+        }));
+    }
+
     @JavascriptInterface public void selectMode(String mode) {
         mainHandler.post(() -> {
             if (ServiceClient.MODE_VIRTUAL.equals(mode) || ServiceClient.MODE_PRIMARY.equals(mode)) {

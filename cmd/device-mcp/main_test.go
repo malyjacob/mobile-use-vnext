@@ -102,7 +102,7 @@ func TestRunRejectsInvalidResultModeWithExitTwo(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			var stdout bytes.Buffer
 			var stderr bytes.Buffer
-			code := run(test.args, &stdout, &stderr, func(key string) (string, bool) {
+			code := run(test.args, strings.NewReader(""), &stdout, &stderr, func(key string) (string, bool) {
 				value, present := test.environment[key]
 				return value, present
 			})
@@ -129,7 +129,7 @@ func TestLogMCPStartIncludesResultMode(t *testing.T) {
 			t.Parallel()
 			var output bytes.Buffer
 			logger := slog.New(slog.NewTextHandler(&output, nil))
-			logMCPStart(logger, "stdio", mode)
+			logMCPStart(logger, "http", mode)
 			logged := output.String()
 			if !strings.Contains(logged, "msg=mcp.start") {
 				t.Fatalf("log = %q, want mcp.start", logged)

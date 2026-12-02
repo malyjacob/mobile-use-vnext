@@ -46,7 +46,7 @@ var legacyToolNames = []string{"apps", "open_app"}
 
 // probe carries the connected session and the typed service client used for
 // independent status polling. compatInitialize optionally reads one
-// compatibility initialize result; it is set for every real transport and is
+// compatibility initialize result; it is set for the http-remote entry and is
 // nil for the service-only p-recovery entry.
 type probe struct {
 	reporter         *reporter
@@ -243,10 +243,10 @@ func (p *probe) instructionsCheck() bool {
 }
 
 // compatibilityInstructionsCheck is the additional initialize-era check. It
-// reads exactly one compatibility initialize result (a legacy stdio session or
-// a single stateless HTTP initialize request) and proves it carries the same
-// instructions. It is skipped only when the probe has no compatibility reader
-// (the service-only p-recovery entry).
+// reads exactly one compatibility initialize result (a single stateless HTTP
+// initialize request) and proves it carries the same instructions. It is
+// skipped only when the probe has no compatibility reader (the service-only
+// p-recovery entry).
 func (p *probe) compatibilityInstructionsCheck(ctx context.Context) bool {
 	if p.compatInitialize == nil {
 		p.reporter.skip("instructions_compat", "no_secondary_transport")

@@ -56,7 +56,7 @@ const (
 func loadConfig(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("read config: %w", err)
+		return nil, errors.New("read config: the private service config is unavailable")
 	}
 	var cfg Config
 	if err := json.Unmarshal(data, &cfg); err != nil {
@@ -86,9 +86,8 @@ func loadConfig(path string) (*Config, error) {
 	if cfg.Tokens.Agent == cfg.Tokens.Control {
 		return nil, errors.New("agent and control tokens must differ")
 	}
-	if cfg.Backend == backendShizuku &&
-		(cfg.Shizuku.Token == cfg.Tokens.Agent || cfg.Shizuku.Token == cfg.Tokens.Control) {
-		return nil, errors.New("shizuku token must differ from agent and control tokens")
+	if cfg.Backend == backendShizuku && cfg.Shizuku.Token == cfg.Tokens.Agent {
+		return nil, errors.New("shizuku token must differ from the agent token")
 	}
 	if cfg.AgentName == "" {
 		cfg.AgentName = "agent"
@@ -112,7 +111,7 @@ func loadConfig(path string) (*Config, error) {
 		cfg.ReleaseVersion = protocol.ReleaseVersion
 	}
 	if err := os.MkdirAll(cfg.StateDir, 0o700); err != nil {
-		return nil, fmt.Errorf("create state dir: %w", err)
+		return nil, errors.New("create state dir: the state directory is unavailable")
 	}
 	return &cfg, nil
 }

@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"syscall"
@@ -17,25 +19,51 @@ import (
 	"github.com/malyjacob/mobile-use-vnext/internal/httpapi"
 	"github.com/malyjacob/mobile-use-vnext/internal/imaging"
 	"github.com/malyjacob/mobile-use-vnext/internal/observation"
+	"github.com/malyjacob/mobile-use-vnext/internal/process"
 	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
 	"github.com/malyjacob/mobile-use-vnext/internal/store"
 )
 
+const (
+	// The supervisor bounds a background shutdown at 6s. New HTTP admission is
+	// closed immediately; the engine revokes the session at its first lock
+	// acquisition and the device stop owns the 4s tail. The engine's final
+	// durable save and the device stop then overlap inside one 5.5s deadline,
+	// leaving 500ms against the supervisor's hard kill.
+	httpShutdownBudget       = 500 * time.Millisecond
+	engineShutdownBudget     = 500 * time.Millisecond
+	engineCleanupGrace       = 750 * time.Millisecond
+	deviceStopBudget         = 4 * time.Second
+	bridgeStopBudget         = 4 * time.Second
+	gracefulShutdownDeadline = 5500 * time.Millisecond
+)
+
 func main() {
-	os.Exit(run())
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
-func run() int {
-	configPath := flag.String("config", "/opt/mobile-use-vnext/config.json", "private service config")
-	showVersion := flag.Bool("version", false, "print release version")
-	flag.Parse()
+// run is the process entry point behind main. args, stdin, stdout and stderr
+// are explicit so the startup contract can be tested without a second process.
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	flags := flag.NewFlagSet("device-service", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	configPath := flags.String("config", "/opt/mobile-use-vnext/config.json", "private service config")
+	watchStdinEOF := flags.Bool("watch-stdin-eof", false,
+		"exit gracefully when the supervisor's keepalive stdin closes")
+	showVersion := flags.Bool("version", false, "print release version")
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
 	if *showVersion {
-		fmt.Println(protocol.ReleaseVersion)
+		fmt.Fprintln(stdout, protocol.ReleaseVersion)
 		return 0
 	}
 	cfg, err := loadConfig(*configPath)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "device-service: configuration rejected: %v\n", err)
+		fmt.Fprintf(stderr, "device-service: configuration rejected: %v\n", err)
 		return 2
 	}
 
@@ -43,21 +71,21 @@ func run() int {
 	// handshake or any Android artifact is touched.
 	lock, err := acquireProcessLock(cfg.StateDir)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "device-service: process lock unavailable")
+		fmt.Fprintln(stderr, "device-service: process lock unavailable")
 		return 3
 	}
 	defer lock.Release()
 
 	instanceID := engine.NewUUID()
-	logger := eventlog.New(os.Stderr, instanceID)
+	logger := eventlog.New(stderr, instanceID)
 	ledger, err := store.New(cfg.StateDir)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "device-service: ledger directory unavailable")
+		fmt.Fprintln(stderr, "device-service: ledger directory unavailable")
 		return 4
 	}
 	messages, err := store.NewMessages(cfg.StateDir)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "device-service: message directory unavailable")
+		fmt.Fprintln(stderr, "device-service: message directory unavailable")
 		return 4
 	}
 	adapterConfig := android.Config{
@@ -85,11 +113,11 @@ func run() int {
 	engineConfig.ShizukuBackend = cfg.Backend == backendShizuku
 	engineConfig.ShizukuVirtualDisplay = cfg.Backend == backendShizuku
 	if err := engineConfig.Settle.Validate(); err != nil {
-		fmt.Fprintf(os.Stderr, "device-service: settle policy rejected: %v\n", err)
+		fmt.Fprintf(stderr, "device-service: settle policy rejected: %v\n", err)
 		return 2
 	}
 	if err := engineConfig.Wait.Validate(); err != nil {
-		fmt.Fprintf(os.Stderr, "device-service: wait policy rejected: %v\n", err)
+		fmt.Fprintf(stderr, "device-service: wait policy rejected: %v\n", err)
 		return 2
 	}
 	eng := engine.New(engineConfig, logger,
@@ -101,10 +129,15 @@ func run() int {
 
 	ctx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stopSignals()
+	processCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if *watchStdinEOF {
+		go process.WatchStdinEOF(processCtx, stdin, cancel)
+	}
 
 	// Read the durable ownership before serving anything; ordinary admission
 	// stays closed until the device and paired App facts are valid.
-	if err := eng.StartRecovery(ctx); err != nil {
+	if err := eng.StartRecovery(processCtx); err != nil {
 		logger.Event(eventlog.Error, "recovery.failed", eventlog.Str("code", "recovery"))
 	}
 	var bridge *shizuku.Listener
@@ -129,8 +162,30 @@ func run() int {
 		ReleaseVersion:    cfg.ReleaseVersion,
 	}, eng, logger)
 
+	// Bind before announcing readiness. A failed bind is a structural startup
+	// failure with its own exit code, never an asynchronous event that lets the
+	// process walk the normal stop path and return success.
+	listener, err := server.Listen()
+	if err != nil {
+		logger.Event(eventlog.Error, "service.start_failed", eventlog.Str("code", "listen"))
+		stopServerAndEngine(server, eng)
+		logger.Event(eventlog.Info, "service.stop")
+		logger.Close()
+		return 6
+	}
+	if err := process.WriteReady(stdout, process.NewReadyReceipt(
+		"device-service", instanceID, listener.Addr().String(),
+		cfg.ReleaseVersion, protocol.ContractVersion)); err != nil {
+		logger.Event(eventlog.Error, "service.start_failed", eventlog.Str("code", "readiness"))
+		_ = listener.Close()
+		stopServerAndEngine(server, eng)
+		logger.Event(eventlog.Info, "service.stop")
+		logger.Close()
+		return 1
+	}
+
 	serveErr := make(chan error, 1)
-	go func() { serveErr <- server.ListenAndServe() }()
+	go func() { serveErr <- server.Serve(listener) }()
 	logger.Event(eventlog.Info, "service.start", eventlog.Str("version", cfg.ReleaseVersion),
 		eventlog.Bool("ready", false))
 
@@ -145,22 +200,67 @@ func run() int {
 			coordinateShizuku(bridgeCtx, bridge, deviceAdapter, eng, logger)
 		}()
 	} else {
-		go prepareDevice(ctx, deviceAdapter, eng, logger)
+		go prepareDevice(processCtx, deviceAdapter, eng, logger)
 	}
 
+	exitCode := 0
 	select {
-	case <-ctx.Done():
-	case err := <-serveErr:
-		if err != nil {
+	case <-processCtx.Done():
+	case serveErrValue := <-serveErr:
+		if serveErrValue != nil {
 			logger.Event(eventlog.Error, "service.serve_failed", eventlog.Str("code", "listener"))
+			exitCode = 1
 		}
 	}
+	cancel()
+	stopService(server, eng, deviceAdapter, bridge, stopBridge, bridgeDone)
+	logger.Event(eventlog.Info, "service.stop")
+	logger.Close()
+	return exitCode
+}
 
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
-	defer cancel()
-	_ = server.Shutdown(shutdownCtx)
-	eng.Shutdown(shutdownCtx)
-	stopCtx, stopCancel := context.WithTimeout(context.Background(), 5*time.Second)
+// stopService runs the bounded EOF/SIGTERM tail. It starts the engine shutdown
+// (the session is revoked at its first lock acquisition), closes the HTTP
+// listener immediately, and lets the engine's final ledger save overlap the 4s
+// device stop so both fit under the supervisor's 6s hard kill.
+func stopService(server *httpapi.Server, eng *engine.Engine, deviceAdapter *android.Device,
+	bridge *shizuku.Listener, stopBridge context.CancelFunc, bridgeDone chan struct{}) {
+	started := time.Now()
+
+	// Revoke and begin cleanup before anything else waits. The caller context
+	// bounds only the engine's cleanup wait; its final durable save uses the
+	// engine's own LedgerTimeout and runs concurrently with the device stop.
+	engineDone := make(chan struct{})
+	go func() {
+		defer close(engineDone)
+		engineCtx, engineCancel := context.WithTimeout(context.Background(), engineShutdownBudget)
+		defer engineCancel()
+		eng.Shutdown(engineCtx)
+	}()
+
+	// Shutdown closes the listener synchronously at entry, so this call stops
+	// new HTTP admission immediately; only already accepted handlers get the
+	// drain budget.
+	httpCtx, httpCancel := context.WithTimeout(context.Background(), httpShutdownBudget)
+	_ = server.Shutdown(httpCtx)
+	httpCancel()
+
+	// Give the engine's revocation and initial cleanup a short head start. If
+	// the engine already finished its wait, do not delay the device stop.
+	grace := engineCleanupGrace - time.Since(started)
+	if grace < 0 {
+		grace = 0
+	}
+	select {
+	case <-engineDone:
+	case <-time.After(grace):
+	}
+
+	stopBudget := deviceStopBudget
+	if stopBridge != nil {
+		stopBudget = bridgeStopBudget
+	}
+	stopCtx, stopCancel := context.WithTimeout(context.Background(), stopBudget)
 	if stopBridge != nil {
 		stopBridge()
 		select {
@@ -172,9 +272,28 @@ func run() int {
 		_ = deviceAdapter.StopU2(stopCtx)
 	}
 	stopCancel()
-	logger.Event(eventlog.Info, "service.stop")
-	logger.Close()
-	return 0
+
+	// Wait for the engine tail only inside the graceful deadline. If a slow
+	// ledger save is still running, the supervisor would kill the process at
+	// 6s anyway; do not stretch the window ourselves.
+	remaining := gracefulShutdownDeadline - time.Since(started)
+	if remaining > 0 {
+		select {
+		case <-engineDone:
+		case <-time.After(remaining):
+		}
+	}
+}
+
+// stopServerAndEngine is the bind/readiness failure tail. No device work has
+// started, so only the accept boundary and the empty engine state need closing.
+func stopServerAndEngine(server *httpapi.Server, eng *engine.Engine) {
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), httpShutdownBudget)
+	_ = server.Shutdown(shutdownCtx)
+	cancel()
+	engineCtx, engineCancel := context.WithTimeout(context.Background(), engineShutdownBudget)
+	eng.Shutdown(engineCtx)
+	engineCancel()
 }
 
 // prepareDevice starts the fixed u2 artifact only after the fixed JAR and ADB

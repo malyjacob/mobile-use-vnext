@@ -5,16 +5,12 @@ import android.content.Context;
 import android.content.pm.PackageManager;
 import android.provider.Settings;
 
-import java.util.regex.Pattern;
-
 /**
  * Adapts the current service projection and local UI facts to the bridge codec.
  * The bridge omits the credential field name, private config filename, and app-private paths.
  * Other error text stays intact so it can still explain what failed and how to recover.
  */
 final class UiSnapshotMapper {
-    private static final Pattern PRIVATE_PATH = Pattern.compile("files/[A-Za-z0-9_./%+\\\\-]++");
-
     private UiSnapshotMapper() {}
 
     static UiSnapshotCodec.Input map(Context context, ControlState state, MessageStore messages) {
@@ -28,6 +24,10 @@ final class UiSnapshotMapper {
         input.serviceInstanceId = state.serviceInstanceId;
         input.primaryText = state.primaryText();
         input.overlayProgress = state.overlayProgress();
+        // 自部署是 App 本机监督事实，不是引擎快照：连接失鲜时仍按本地实际状态展示，
+        // 但后台未运行时一律标记为未发布，避免把旧监督器实例的终态当成当前事实。
+        input.selfDeploy = state.backgroundRunning
+                ? SelfDeployUi.view(state.selfDeploy) : UiSnapshotCodec.SelfDeployView.unpublished();
         if (input.fresh) {
             input.availabilityReason = redactDiagnosticText(state.availabilityReason());
             input.availabilityLabel = ControlState.availabilityLabel(input.availabilityState);
@@ -69,8 +69,7 @@ final class UiSnapshotMapper {
     }
 
     private static String redactDiagnosticText(String text) {
-        return text == null ? null : PRIVATE_PATH.matcher(text).replaceAll("本机私有配置")
-                .replace("control_token", "令牌").replace("connection.json", "连接配置");
+        return DiagnosticTextRedactor.redact(text);
     }
 
     private static UiSnapshotCodec.CleanupView mapCleanup(ServiceClient.Cleanup cleanup) {

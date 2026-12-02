@@ -1,5 +1,5 @@
-﻿# 控制 App 的测试入口：纯 JVM 单测 + 前端 tsc/Vitest。
-# 加 -SkipWeb 只运行 8 个纯 JVM 测试。
+# 控制 App 的测试入口：纯 JVM 单测 + 前端 tsc/Vitest。
+# 加 -SkipWeb 只运行纯 JVM 测试。
 param(
     [string]$JdkRoot = 'D:/Android/Jdk/17',
     [switch]$SkipWeb
@@ -19,8 +19,15 @@ $overlayLogicSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/v
 $previewLogicSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/PreviewLogic.java'
 $uiSnapshotCodecSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/UiSnapshotCodec.java'
 $verifyEpochSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/VerifyEpoch.java'
-$shizukuServiceRulesSource = Join-Path $PSScriptRoot 'shizuku/src/main/java/com/mobileuse/vnext/shizuku/ShizukuServiceRules.java'
-$shizukuBridgeRulesSource = Join-Path $PSScriptRoot 'shizuku/src/main/java/com/mobileuse/vnext/ShizukuBridgeRules.java'
+$shizukuServiceRulesSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuServiceRules.java'
+$shizukuBridgeRulesSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/ShizukuBridgeRules.java'
+$selfDeployStatusSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/SelfDeployStatus.java'
+$selfDeployUiSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/SelfDeployUi.java'
+$diagnosticRedactorSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/DiagnosticTextRedactor.java'
+$selfDeployPolicySource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/SelfDeployPolicy.java'
+$selfDeployTokensSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/SelfDeployTokens.java'
+$selfDeployConfigDocumentSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/SelfDeployConfigDocument.java'
+$selfDeployRecoverySource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/SelfDeployRecovery.java'
 $gateTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/control/DisplayAttemptGateTest.java'
 $messageListTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/MessageListTest.java'
 $webAssetPathTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/WebAssetPathTest.java'
@@ -32,6 +39,9 @@ $previewLogicTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/PreviewLo
 $verifyEpochTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/VerifyEpochTest.java'
 $shizukuRulesTest = Join-Path $PSScriptRoot 'app/src/test/java/com/mobileuse/vnext/shizuku/ShizukuRulesTest.java'
 $shizukuBridgeRulesTest = Join-Path $PSScriptRoot 'app/src/test/java/com/mobileuse/vnext/ShizukuBridgeRulesTest.java'
+$selfDeployPolicyTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/SelfDeployPolicyTest.java'
+$selfDeployTokensTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/SelfDeployTokensTest.java'
+$selfDeployRecoveryTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/SelfDeployRecoveryTest.java'
 $testDirectory = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot 'build/test'))
 $classesDirectory = Join-Path $testDirectory 'classes'
 $webDirectory = Join-Path $PSScriptRoot 'web'
@@ -59,7 +69,14 @@ $sources = @(
     $uiSnapshotCodecSource,
     $verifyEpochSource,
     $shizukuServiceRulesSource,
-    $shizukuBridgeRulesSource
+    $shizukuBridgeRulesSource,
+    $selfDeployStatusSource,
+    $selfDeployUiSource,
+    $diagnosticRedactorSource,
+    $selfDeployPolicySource,
+    $selfDeployTokensSource,
+    $selfDeployConfigDocumentSource,
+    $selfDeployRecoverySource
 )
 $tests = @(
     $gateTest,
@@ -72,7 +89,10 @@ $tests = @(
     $previewLogicTest,
     $verifyEpochTest,
     $shizukuRulesTest,
-    $shizukuBridgeRulesTest
+    $shizukuBridgeRulesTest,
+    $selfDeployPolicyTest,
+    $selfDeployTokensTest,
+    $selfDeployRecoveryTest
 )
 
 foreach ($required in ($sources + $tests)) {
@@ -144,6 +164,21 @@ if ($LASTEXITCODE -ne 0) {
 & $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.ShizukuBridgeRulesTest
 if ($LASTEXITCODE -ne 0) {
     throw "ShizukuBridgeRulesTest failed with exit code $LASTEXITCODE"
+}
+
+& $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.SelfDeployPolicyTest
+if ($LASTEXITCODE -ne 0) {
+    throw "SelfDeployPolicyTest failed with exit code $LASTEXITCODE"
+}
+
+& $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.SelfDeployTokensTest
+if ($LASTEXITCODE -ne 0) {
+    throw "SelfDeployTokensTest failed with exit code $LASTEXITCODE"
+}
+
+& $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.SelfDeployRecoveryTest
+if ($LASTEXITCODE -ne 0) {
+    throw "SelfDeployRecoveryTest failed with exit code $LASTEXITCODE"
 }
 
 # Front-end checks run only after every JVM test passed; never silently skip them.

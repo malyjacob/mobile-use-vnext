@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import type { MessageSummary, Snapshot, ThemeMode } from './bridge/types';
+import { useEffect, useRef, useState } from 'react';
+import type { MessageSummary, SelfDeploy, Snapshot, ThemeMode } from './bridge/types';
 import { displaySummary, Icon, settingActions, shortTime } from './ui';
 
 interface HomeProps {
@@ -7,6 +7,11 @@ interface HomeProps {
   counts?: Snapshot['messages'];
   latest?: MessageSummary;
   themeMode: ThemeMode;
+  accessToken?: string;
+  tokenWaiting: boolean;
+  requestAccessToken(): void;
+  clearAccessToken(): void;
+  copyAccessToken(): void;
   cycleTheme(): void;
   openMessages(): void;
   openDrawer(): void;
@@ -182,7 +187,200 @@ function Readiness({ snapshot }: Pick<HomeProps, 'snapshot'>) {
   );
 }
 
-export function Home({ snapshot, counts, latest, themeMode, cycleTheme, openMessages, openDrawer }: HomeProps) {
+const TOKEN_MASK = '••••••';
+
+function accessBadge(deploy?: SelfDeploy, running?: boolean) {
+  if (!running) return { tone: 'neutral', label: '后台未运行' };
+  if (!deploy?.published) return { tone: 'neutral', label: '状态未知' };
+  if (deploy.rotating) return { tone: 'amber', label: '重置中…' };
+  if (deploy.faultCode || deploy.service.state === 'failed' || deploy.mcp.state === 'failed') {
+    return { tone: 'red', label: '服务异常' };
+  }
+  if (!deploy.configReady) return { tone: 'amber', label: '配置准备中' };
+  if (deploy.service.state === 'running' && deploy.mcp.state === 'running'
+    && deploy.shizuku.state === 'ready') {
+    return { tone: 'green', label: '服务就绪' };
+  }
+  if (deploy.shizuku.state === 'permission_required' || deploy.shizuku.state === 'denied') {
+    return { tone: 'amber', label: '等待授权' };
+  }
+  return { tone: 'amber', label: '服务启动中' };
+}
+
+function AccessCard({ snapshot, accessToken, tokenWaiting, requestAccessToken, clearAccessToken, copyAccessToken }: Pick<HomeProps, 'snapshot' | 'accessToken' | 'tokenWaiting' | 'requestAccessToken' | 'clearAccessToken' | 'copyAccessToken'>) {
+  const deploy = snapshot?.selfDeploy;
+  const running = snapshot?.local.backgroundRunning === true;
+  const rotating = deploy?.rotating === true;
+  const badge = accessBadge(deploy, running);
+  const [rotatedHint, setRotatedHint] = useState(false);
+  const [rotationPending, setRotationPending] = useState(false);
+  const [rotateOpen, setRotateOpen] = useState(false);
+  const [shutdownOpen, setShutdownOpen] = useState(false);
+  const wasRotating = useRef(false);
+  const rotateDialog = useRef<HTMLDialogElement>(null);
+  const shutdownDialog = useRef<HTMLDialogElement>(null);
+  const busy = rotating || rotationPending;
+  const tokenReady = running && deploy?.published === true && deploy.configReady === true && !busy;
+
+  // 已发出轮换请求但监督器尚未回帧时，按钮立即进入“重置中…”；5s 无回帧则复位可重试。
+  useEffect(() => {
+    if (!rotationPending) return;
+    const timer = window.setTimeout(() => setRotationPending(false), 5000);
+    return () => window.clearTimeout(timer);
+  }, [rotationPending]);
+
+  // 页面卸载（切走路由/详情）也要取消原生未完成请求；页面状态由 App 路由统一清理。
+  useEffect(() => () => window.ControlNative?.cancelAccessTokenRequest(), []);
+
+  // 轮换一开始立即清空页面明文；轮换结束只提示一次，不自动再次揭示。
+  useEffect(() => {
+    if (rotating) {
+      wasRotating.current = true;
+      setRotatedHint(false);
+      clearAccessToken();
+    } else if (wasRotating.current) {
+      wasRotating.current = false;
+      setRotationPending(false);
+      // 只有双进程均就绪才提示成功；故障/重试中保持安静，由下方故障行解释。
+      setRotatedHint(deploy?.service.state === 'running' && deploy?.mcp.state === 'running');
+    }
+  }, [rotating, clearAccessToken]);
+
+  useEffect(() => {
+    if (rotateOpen) rotateDialog.current?.showModal();
+  }, [rotateOpen]);
+
+  useEffect(() => {
+    if (shutdownOpen) shutdownDialog.current?.showModal();
+  }, [shutdownOpen]);
+
+  function requestReveal() {
+    if (accessToken) {
+      clearAccessToken();
+      return;
+    }
+    requestAccessToken();
+  }
+
+  const failures = [
+    deploy?.service.state === 'failed'
+      ? { name: '本机服务', role: deploy.service } : null,
+    deploy?.mcp.state === 'failed'
+      ? { name: 'HTTP-MCP', role: deploy.mcp } : null,
+  ].filter((item): item is { name: string; role: NonNullable<SelfDeploy['service']> } => item != null);
+  const shizukuNeedsPermission = deploy?.shizuku.state === 'permission_required'
+    || deploy?.shizuku.state === 'denied';
+
+  return (
+    <section className="card access-card" aria-label="接入信息" data-status={badge.tone}>
+      <div className="access-head">
+        <h2 className="font-semibold text-sm">接入信息</h2>
+        <span className={`pill tone-${badge.tone}`}><i aria-hidden="true" />{badge.label}</span>
+      </div>
+
+      <div className="access-endpoints">
+        <div className="access-row">
+          <span className="access-label">HTTP-MCP</span>
+          <code className="access-url">{deploy?.mcpUrl ?? 'http://127.0.0.1:18882/mcp'}</code>
+          <button className="small-action" onClick={() => window.ControlNative?.copyMcpUrl()}
+            aria-label="复制 HTTP-MCP 地址">复制</button>
+        </div>
+        <div className="access-row">
+          <span className="access-label">裸 HTTP</span>
+          <code className="access-url">{deploy?.httpUrl ?? 'http://127.0.0.1:18880'}</code>
+          <button className="small-action" onClick={() => window.ControlNative?.copyHttpUrl()}
+            aria-label="复制裸 HTTP 地址">复制</button>
+        </div>
+      </div>
+
+      <div className="access-row access-token-row">
+        <span className="access-label">接入密钥</span>
+        <code className={`access-token${accessToken ? '' : ' is-masked'}`}>{accessToken || TOKEN_MASK}</code>
+        <span className="access-actions">
+          <button className="small-action" aria-label={accessToken ? '隐藏接入密钥' : '查看接入密钥'}
+            disabled={tokenWaiting || (!accessToken && !tokenReady)} onClick={requestReveal}>
+            {accessToken ? '隐藏' : tokenWaiting ? '读取中…' : '查看'}
+          </button>
+          <button className="small-action" aria-label="复制接入密钥" disabled={!tokenReady}
+            onClick={copyAccessToken}>复制</button>
+          <button className="small-action" aria-label="重新生成接入密钥" disabled={!tokenReady}
+            onClick={() => setRotateOpen(true)}>{busy ? '重置中…' : '重新生成'}</button>
+        </span>
+      </div>
+
+      {rotatedHint && <p className="access-hint tone-green tone-ink" role="status">已生成新接入密钥</p>}
+
+      {failures.map(({ name, role }) => (
+        <div className="access-alert tone-red" key={name}>
+          <span>{name}：{role.faultLabel ?? '受控故障'}</span>
+          {role.retryable && (
+            <button className="small-action" aria-label={`重试${name}`}
+              onClick={() => window.ControlNative?.retrySelfDeploy()}>重试</button>
+          )}
+        </div>
+      ))}
+
+      {shizukuNeedsPermission && (
+        <div className="access-alert tone-amber">
+          <span>{deploy?.shizuku.stateLabel ?? 'Shizuku 未授权'}</span>
+          <button className="small-action" onClick={() => window.ControlNative?.requestShizukuPermission()}>去授权</button>
+        </div>
+      )}
+
+      <div className="access-layers secondary">
+        <span>Shizuku：{deploy?.shizuku.stateLabel ?? '状态未知'}</span>
+        <span>UserService：{deploy?.shizuku.userService ? '已连接' : '未连接'}</span>
+        <span>{deploy?.shizuku.bridgeLabel ?? '桥接状态未知'}</span>
+      </div>
+      <div className="access-layers secondary">
+        <span>本机服务：{deploy?.service.stateLabel ?? '状态未知'}{deploy && deploy.service.retries > 0 ? ` · 重试 ${deploy.service.retries}` : ''}{deploy?.service.faultLabel ? ` · ${deploy.service.faultLabel}` : ''}</span>
+        <span>HTTP-MCP：{deploy?.mcp.stateLabel ?? '状态未知'}{deploy && deploy.mcp.retries > 0 ? ` · 重试 ${deploy.mcp.retries}` : ''}{deploy?.mcp.faultLabel ? ` · ${deploy.mcp.faultLabel}` : ''}</span>
+      </div>
+
+      <div className="access-secondary">
+        <button className="access-shutdown" disabled={!running}
+          onClick={() => setShutdownOpen(true)}>关闭后台</button>
+        <span className="muted text-[0.6875rem]">停止双服务与前台服务；重新打开 App 可恢复</span>
+      </div>
+
+      {rotateOpen && (
+        <dialog ref={rotateDialog} className="access-dialog" aria-labelledby="rotate-token-title"
+          onCancel={event => { event.preventDefault(); setRotateOpen(false); }}>
+          <h2 id="rotate-token-title">重新生成接入密钥？</h2>
+          <p>当前活动会话将被中止，原有密钥立即失效，所有已连接 Agent 需更换新密钥。内部通道、账本与消息保留。</p>
+          <div className="access-dialog-actions">
+            <button className="small-action" onClick={() => setRotateOpen(false)}>取消</button>
+            <button className="small-action access-danger" onClick={() => {
+              setRotateOpen(false);
+              setRotatedHint(false);
+              setRotationPending(true);
+              clearAccessToken();
+              window.ControlNative?.rotateAccessToken();
+            }}>确认重新生成</button>
+          </div>
+        </dialog>
+      )}
+
+      {shutdownOpen && (
+        <dialog ref={shutdownDialog} className="access-dialog" aria-labelledby="shutdown-title"
+          onCancel={event => { event.preventDefault(); setShutdownOpen(false); }}>
+          <h2 id="shutdown-title">关闭后台？</h2>
+          <p>将停止两个本机服务与前台服务，所有 Agent 连接会断开；接入密钥、账本与消息保留，重新打开本 App 即可恢复。只结束当前会话请使用「停止操作」。</p>
+          <div className="access-dialog-actions">
+            <button className="small-action" onClick={() => setShutdownOpen(false)}>取消</button>
+            <button className="small-action access-danger" onClick={() => {
+              setShutdownOpen(false);
+              clearAccessToken();
+              window.ControlNative?.shutdownBackground();
+            }}>确认关闭后台</button>
+          </div>
+        </dialog>
+      )}
+    </section>
+  );
+}
+
+export function Home({ snapshot, counts, latest, themeMode, accessToken, tokenWaiting, requestAccessToken, clearAccessToken, copyAccessToken, cycleTheme, openMessages, openDrawer }: HomeProps) {
   const { local, mode, connection } = snapshot ?? {};
   const running = local?.backgroundRunning;
   // 服务 onDestroy 会以 backgroundRunning=false 保留 stopPending；此时必须仍能启动后台，否则没有入口。
@@ -232,6 +430,9 @@ export function Home({ snapshot, counts, latest, themeMode, cycleTheme, openMess
             <span className="tone-amber tone-ink mt-2 block text-[0.6875rem]">消息通知频道已关闭，仍可在本机查看</span>
           )}
         </button>
+        <AccessCard snapshot={snapshot} accessToken={accessToken} tokenWaiting={tokenWaiting}
+          requestAccessToken={requestAccessToken} clearAccessToken={clearAccessToken}
+          copyAccessToken={copyAccessToken} />
         <button className="card runtime-trigger" onClick={openDrawer}>
           <span><strong>运行详情</strong><small className="muted font-mono">{display ? displaySummary(display, primary)
             : primary ? '主屏不可用' : mode?.selected === 'virtual' ? '虚拟屏未创建 · 查看连接与清理明细' : '屏幕状态未知'}</small></span>

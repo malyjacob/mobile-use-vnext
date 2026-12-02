@@ -13,6 +13,10 @@ Object.defineProperties(HTMLDialogElement.prototype, {
 
 const native = {
   pageReady: vi.fn(), requestSnapshot: vi.fn(), startBackground: vi.fn(), requestStop: vi.fn(),
+  shutdownBackground: vi.fn(), retrySelfDeploy: vi.fn(), requestShizukuPermission: vi.fn(),
+  requestAccessToken: vi.fn(), copyAccessToken: vi.fn(),
+  cancelAccessTokenRequest: vi.fn(), rotateAccessToken: vi.fn(),
+  copyMcpUrl: vi.fn(), copyHttpUrl: vi.fn(),
   selectMode: vi.fn(), setPreviewEnabled: vi.fn(), openVirtualDisplayPreview: vi.fn(), setTheme: vi.fn(),
   openControlNotificationSettings: vi.fn(),
   openMessageNotificationSettings: vi.fn(), openOverlaySettings: vi.fn(), requestMessages: vi.fn(),
@@ -464,5 +468,165 @@ describe('消息中心', () => {
     expect(container.textContent).toContain('消息已不存在');
     click('返回消息列表');
     expect(location.pathname).toBe('/messages');
+  });
+});
+
+describe('接入信息', () => {
+  const TOKEN = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+
+  function card() {
+    const element = container.querySelector('[aria-label="接入信息"]') as HTMLElement | null;
+    if (!element) throw new Error('找不到接入信息卡片');
+    return element;
+  }
+
+  function openDialog() {
+    const dialog = container.querySelector('dialog[open]') as HTMLDialogElement | null;
+    if (!dialog) throw new Error('找不到打开的确认框');
+    return dialog;
+  }
+
+  it('默认遮罩接入密钥并展示两条回环入口与就绪徽标', () => {
+    render(presets.standby);
+    expect(card().textContent).toContain('服务就绪');
+    expect(card().textContent).toContain('http://127.0.0.1:18882/mcp');
+    expect(card().textContent).toContain('http://127.0.0.1:18880');
+    expect(card().textContent).toContain('••••••');
+    expect(card().textContent).not.toContain(TOKEN);
+  });
+
+  it('查看只请求一次，明文只进入页面内存；隐藏、切后台与换路由立即清除', () => {
+    render(presets.standby);
+    click('查看');
+    expect(native.requestAccessToken).toHaveBeenCalledTimes(1);
+    expect(button('读取中…').disabled).toBe(true);
+    act(() => window.ControlUI!.accessToken(TOKEN));
+    expect(card().textContent).toContain(TOKEN);
+    click('隐藏');
+    expect(card().textContent).not.toContain(TOKEN);
+    expect(native.cancelAccessTokenRequest).toHaveBeenCalledTimes(1);
+
+    // 未完成的「查看」在切后台时取消；随后到达的迟到明文不得重新揭示。
+    click('查看');
+    expect(native.requestAccessToken).toHaveBeenCalledTimes(2);
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+    act(() => window.ControlUI!.accessToken(TOKEN));
+    expect(card().textContent).not.toContain(TOKEN);
+    visibility.mockReturnValue('visible');
+
+    click('查看');
+    act(() => window.ControlUI!.accessToken(TOKEN));
+    expect(card().textContent).toContain(TOKEN);
+    act(() => window.ControlUI!.navigate('/messages'));
+    expect(container.textContent).not.toContain(TOKEN);
+  });
+
+  it('复制只调用原生，不把明文带进 DOM', () => {
+    render(presets.standby);
+    click('复制接入密钥');
+    expect(native.copyAccessToken).toHaveBeenCalledTimes(1);
+    click('复制 HTTP-MCP 地址');
+    click('复制裸 HTTP 地址');
+    expect(native.copyMcpUrl).toHaveBeenCalledTimes(1);
+    expect(native.copyHttpUrl).toHaveBeenCalledTimes(1);
+    expect(container.textContent).not.toContain(TOKEN);
+  });
+
+  it('重新生成必须二次确认，旋转中禁用并在完成后提示且不复遮罩', () => {
+    render(presets.standby);
+    click('查看');
+    act(() => window.ControlUI!.accessToken(TOKEN));
+    click('重新生成');
+    const first = openDialog();
+    expect(first.textContent).toContain('当前活动会话将被中止');
+    click('取消', first);
+    expect(native.rotateAccessToken).not.toHaveBeenCalled();
+
+    click('重新生成');
+    const second = openDialog();
+    click('确认重新生成', second);
+    expect(native.rotateAccessToken).toHaveBeenCalledTimes(1);
+    expect(card().textContent).not.toContain(TOKEN);
+    // 请求一发出就进入“重置中…”并禁用，防止连点再次派发。
+    expect(button('重置中…').disabled).toBe(true);
+
+    act(() => window.ControlUI!.snapshot({
+      ...presets.standby, selfDeploy: { ...presets.standby.selfDeploy, rotating: true },
+    }));
+    expect(card().textContent).toContain('重置中');
+    expect(button('重置中…').disabled).toBe(true);
+    click('重置中…', card());
+    expect(native.rotateAccessToken).toHaveBeenCalledTimes(1);
+
+    act(() => window.ControlUI!.snapshot({
+      ...presets.standby, selfDeploy: { ...presets.standby.selfDeploy, rotating: false },
+    }));
+    expect(card().textContent).toContain('已生成新接入密钥');
+    expect(card().textContent).not.toContain(TOKEN);
+  });
+
+  it('服务故障显示受控标签，只有可重试时才提供重试', () => {
+    const deploy = presets.standby.selfDeploy;
+    const failed = {
+      ...presets.standby,
+      selfDeploy: {
+        ...deploy,
+        faultCode: TOKEN,
+        service: { ...deploy.service, state: 'failed' as const, fault: TOKEN, faultLabel: null, retryable: true },
+      },
+    };
+    render(failed);
+    expect(card().textContent).toContain('服务异常');
+    expect(card().textContent).toContain('受控故障');
+    expect(card().textContent).not.toContain(TOKEN);
+    click('重试本机服务');
+    expect(native.retrySelfDeploy).toHaveBeenCalledTimes(1);
+
+    act(() => window.ControlUI!.snapshot({
+      ...failed, selfDeploy: { ...failed.selfDeploy, service: { ...failed.selfDeploy.service, retryable: false } },
+    }));
+    expect([...card().querySelectorAll('button')]
+      .some(element => element.getAttribute('aria-label') === '重试本机服务')).toBe(false);
+  });
+
+  it('Shizuku 未授权时提供去授权入口', () => {
+    const deploy = presets.standby.selfDeploy;
+    render({
+      ...presets.standby,
+      selfDeploy: {
+        ...deploy,
+        shizuku: { state: 'permission_required', stateLabel: '需要 Shizuku 授权', userService: false,
+          bridge: 'idle', bridgeLabel: '桥接未连接' },
+      },
+    });
+    expect(card().textContent).toContain('等待授权');
+    click('去授权');
+    expect(native.requestShizukuPermission).toHaveBeenCalledTimes(1);
+  });
+
+  it('关闭后台位于独立次要入口，二次确认且不触发停止操作', () => {
+    render(presets.standby);
+    expect(button('停止操作')).toBeDefined();
+    click('关闭后台');
+    const dialog = openDialog();
+    expect(dialog.textContent).toContain('只结束当前会话请使用「停止操作」');
+    click('取消', dialog);
+    expect(native.shutdownBackground).not.toHaveBeenCalled();
+
+    click('关闭后台');
+    click('确认关闭后台', openDialog());
+    expect(native.shutdownBackground).toHaveBeenCalledTimes(1);
+    expect(native.requestStop).not.toHaveBeenCalled();
+  });
+
+  it('后台未运行时禁用密钥与关闭后台入口', () => {
+    render(presets.bgStopped);
+    expect(button('查看接入密钥').disabled).toBe(true);
+    expect(button('复制接入密钥').disabled).toBe(true);
+    expect(button('重新生成接入密钥').disabled).toBe(true);
+    expect(button('关闭后台').disabled).toBe(true);
+    click('复制接入密钥');
+    expect(native.copyAccessToken).not.toHaveBeenCalled();
   });
 });

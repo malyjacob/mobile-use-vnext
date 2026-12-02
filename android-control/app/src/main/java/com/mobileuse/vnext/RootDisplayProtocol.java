@@ -4,10 +4,6 @@ package com.mobileuse.vnext;
 final class RootDisplayProtocol {
     static final String DESCRIPTOR = "com.mobileuse.vnext.RootDisplay.v2";
     static final String EVENTS = "com.mobileuse.vnext.RootDisplayEvents.v2";
-    static final String ACTION_ATTACH = "com.mobileuse.vnext.ATTACH_DISPLAY_HELPER";
-    static final String EXTRA_ENDPOINT = "display_helper";
-    static final String EXTRA_COMMAND = "display_command";
-    static final String EXTRA_INSTANCE = "display_app_instance";
     static final int CREATE = 1;
     static final int CLOSE = 2;
     static final int VERIFY = 3;

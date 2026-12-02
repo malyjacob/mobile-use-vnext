@@ -23,6 +23,9 @@ package com.mobileuse.vnext;
  *       数值、版本常量与截断的实例 ID，不包含消息正文、{@code control_token}、
  *       {@code connection.json}、连接标题/详情、服务错误原文与历史摘要原文——
  *       这些字段可能夹带服务或客户端提供的任意文本，剪贴板摘要不复制它们。</li>
+ *   <li><b>自部署不夹带凭据</b>：{@code selfDeploy} 与引擎 {@code control} 并列输出，
+ *       只承载白名单状态/故障码、布尔、数值与固定回环 URL；任何令牌、路径或异常原文
+ *       都会在 {@link SelfDeployUi} 的过滤处被判为未知并丢弃，也不进入运行摘要。</li>
  * </ol>
  */
 final class UiSnapshotCodec {
@@ -86,6 +89,7 @@ final class UiSnapshotCodec {
         public CleanupView cleanup;
         public String lastEndedSessionSummary;
         public String lastObservedWorkSummary;
+        public SelfDeployView selfDeploy;
         public String selectedMode;
         public String selectedModeLabel;
         public boolean modeReady;
@@ -210,6 +214,60 @@ final class UiSnapshotCodec {
     }
 
     /**
+     * 自部署监督器投影的受控视图。字段只承载受控枚举/布尔/数值/受控短码，
+     * 令牌、文件路径、配置正文与异常原文都没有入口；序列化时还会再过
+     * {@link SelfDeployUi} 的状态与故障码白名单。
+     */
+    static final class SelfDeployView {
+        public final boolean published;
+        public final boolean backgroundWanted;
+        public final boolean configReady;
+        public final boolean rotating;
+        public final String faultCode;
+        public final String shizukuState;
+        public final boolean shizukuUserService;
+        public final String shizukuBridge;
+        public final String serviceState;
+        public final int serviceRetries;
+        public final String serviceFault;
+        public final boolean serviceRetryable;
+        public final String mcpState;
+        public final int mcpRetries;
+        public final String mcpFault;
+        public final boolean mcpRetryable;
+
+        public SelfDeployView(boolean published, boolean backgroundWanted, boolean configReady,
+                boolean rotating, String faultCode, String shizukuState, boolean shizukuUserService,
+                String shizukuBridge, String serviceState, int serviceRetries, String serviceFault,
+                boolean serviceRetryable, String mcpState, int mcpRetries, String mcpFault,
+                boolean mcpRetryable) {
+            this.published = published;
+            this.backgroundWanted = backgroundWanted;
+            this.configReady = configReady;
+            this.rotating = rotating;
+            this.faultCode = faultCode;
+            this.shizukuState = shizukuState;
+            this.shizukuUserService = shizukuUserService;
+            this.shizukuBridge = shizukuBridge;
+            this.serviceState = serviceState;
+            this.serviceRetries = serviceRetries;
+            this.serviceFault = serviceFault;
+            this.serviceRetryable = serviceRetryable;
+            this.mcpState = mcpState;
+            this.mcpRetries = mcpRetries;
+            this.mcpFault = mcpFault;
+            this.mcpRetryable = mcpRetryable;
+        }
+
+        static SelfDeployView unpublished() {
+            return new SelfDeployView(false, false, false, false, null,
+                    SelfDeployUi.STATE_UNKNOWN, false, SelfDeployUi.STATE_UNKNOWN,
+                    SelfDeployUi.STATE_UNKNOWN, 0, null, false,
+                    SelfDeployUi.STATE_UNKNOWN, 0, null, false);
+        }
+    }
+
+    /**
      * 受控状态判定，优先级从高到低：后台未运行 → 停止待同步 → 失鲜 → 核验中 → 不可用 →
      * 会话准备/结束/有效+有工作/有效无工作 → 待命。前端只据该枚举决定视觉。
      */
@@ -296,6 +354,7 @@ final class UiSnapshotCodec {
         appendConnection(root, view);
         appendMode(root, view);
         appendControl(root, view);
+        appendSelfDeploy(root, view);
         appendLocal(root, view);
         Json messages = root.child("messages");
         messages.number("unread", view.messageUnread);
@@ -438,6 +497,62 @@ final class UiSnapshotCodec {
         control.string("lastEndedSessionSummary", view.lastEndedSessionSummary);
         control.string("lastObservedWorkSummary", view.lastObservedWorkSummary);
         control.end();
+    }
+
+    /**
+     * 自部署层：与引擎 control 层并列，不覆盖 statusKind/tone，也不进入主文案。
+     * 所有字符串在写出前都经过 {@link SelfDeployUi} 白名单，固定 URL 只取本地常量。
+     */
+    private static void appendSelfDeploy(Json root, Input view) {
+        SelfDeployView deploy = view == null ? null : view.selfDeploy;
+        boolean published = deploy != null && deploy.published;
+        Json node = root.child("selfDeploy");
+        node.bool("published", published);
+        node.bool("backgroundWanted", published && deploy.backgroundWanted);
+        node.bool("configReady", published && deploy.configReady);
+        node.bool("rotating", published && deploy.rotating);
+        String faultCode = published ? SelfDeployUi.fault(deploy.faultCode) : null;
+        node.string("faultCode", faultCode);
+        node.string("faultLabel", SelfDeployUi.faultLabel(faultCode));
+        node.string("mcpUrl", SelfDeployUi.MCP_URL);
+        node.string("httpUrl", SelfDeployUi.HTTP_URL);
+
+        Json shizuku = node.child("shizuku");
+        String shizukuState = published
+                ? SelfDeployUi.shizukuState(deploy.shizukuState) : SelfDeployUi.STATE_UNKNOWN;
+        String bridge = published
+                ? SelfDeployUi.bridge(deploy.shizukuBridge) : SelfDeployUi.STATE_UNKNOWN;
+        shizuku.string("state", shizukuState);
+        shizuku.string("stateLabel", SelfDeployUi.shizukuStateLabel(shizukuState));
+        shizuku.bool("userService", published && deploy.shizukuUserService);
+        shizuku.string("bridge", bridge);
+        shizuku.string("bridgeLabel", SelfDeployUi.bridgeLabel(bridge));
+        shizuku.end();
+
+        appendRole(node, "service", published, deploy == null ? null : deploy.serviceState,
+                deploy == null ? 0 : deploy.serviceRetries,
+                deploy == null ? null : deploy.serviceFault,
+                deploy != null && deploy.serviceRetryable);
+        appendRole(node, "mcp", published, deploy == null ? null : deploy.mcpState,
+                deploy == null ? 0 : deploy.mcpRetries,
+                deploy == null ? null : deploy.mcpFault,
+                deploy != null && deploy.mcpRetryable);
+        node.end();
+    }
+
+    private static void appendRole(Json parent, String key, boolean published, String rawState,
+            int rawRetries, String rawFault, boolean rawRetryable) {
+        String state = published ? SelfDeployUi.roleState(rawState) : SelfDeployUi.STATE_UNKNOWN;
+        String fault = published ? SelfDeployUi.fault(rawFault) : null;
+        Json role = parent.child(key);
+        role.string("state", state);
+        role.string("stateLabel", SelfDeployUi.roleStateLabel(state));
+        role.number("retries", published ? Math.max(0, Math.min(5, rawRetries)) : 0);
+        role.string("fault", fault);
+        role.string("faultLabel", SelfDeployUi.faultLabel(fault));
+        role.bool("retryable", published && SelfDeployStatus.ROLE_FAILED.equals(state)
+                && rawRetryable);
+        role.end();
     }
 
     private static void appendLocal(Json root, Input view) {

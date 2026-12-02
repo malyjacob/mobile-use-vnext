@@ -21,7 +21,7 @@ const (
 const (
 	// ResultModeHeader is the HTTP request header that selects a result mode.
 	ResultModeHeader = "X-Mobile-Use-Result-Mode"
-	// ResultModeEnv is the stdio default result mode environment variable.
+	// ResultModeEnv is the adapter's default result mode environment variable.
 	ResultModeEnv = "MOBILE_USE_MCP_RESULT_MODE"
 )
 
@@ -60,7 +60,7 @@ func (m ResultMode) String() string {
 
 // ResultModeFromHeader selects a request mode from header. An absent header
 // uses defaultMode; a present header must have exactly one exact mode value.
-// Callers can pass nil for stdio requests.
+// Callers can pass an empty header.
 func ResultModeFromHeader(header http.Header, defaultMode ResultMode) (ResultMode, error) {
 	if !defaultMode.valid() {
 		return ResultModeBoth, errInvalidResultMode

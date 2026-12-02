@@ -4,9 +4,7 @@ import (
 	"context"
 	json "encoding/json/v2"
 	"io"
-	"net"
 	"net/http"
-	"os/exec"
 	"strconv"
 	"strings"
 	"time"
@@ -16,8 +14,6 @@ import (
 
 const (
 	connectTimeout   = 30 * time.Second
-	listenerTimeout  = 10 * time.Second
-	childStopTimeout = 5 * time.Second
 	resultModeHeader = "X-Mobile-Use-Result-Mode"
 
 	// compatibilityProtocolVersion is the newest handshake-era protocol
@@ -33,21 +29,6 @@ func newMCPClient() *sdk.Client {
 		Name:    "mobile-use-mcp-probe",
 		Version: "1",
 	}, nil)
-}
-
-// compatibilityStdioInitialize opens a short-lived stdio child pinned to the
-// compatibility protocol version and returns its initialize result. The child
-// performs no tool call.
-func compatibilityStdioInitialize(binaryPath, configPath, resultMode string) func(context.Context) (*sdk.InitializeResult, *checkError) {
-	return func(ctx context.Context) (*sdk.InitializeResult, *checkError) {
-		session, stop, failure := connectStdioAdapterVersion(ctx, binaryPath, configPath, resultMode,
-			&sdk.ClientSessionOptions{ProtocolVersion: compatibilityProtocolVersion})
-		if failure != nil {
-			return nil, failure
-		}
-		defer stop()
-		return session.InitializeResult(), nil
-	}
 }
 
 // compatibilityHTTPInitialize sends one initialize request to the stateless HTTP
@@ -132,48 +113,7 @@ func readInitializeResponse(response *http.Response) (*sdk.InitializeResult, *ch
 	}, nil
 }
 
-// connectStdioAdapter starts the adapter with the stdio transport and performs
-// the MCP initialize handshake. The returned stop function closes the session
-// and guarantees the child process is gone.
-func connectStdioAdapter(ctx context.Context, binaryPath, configPath,
-	resultMode string) (*sdk.ClientSession, func(), *checkError) {
-	return connectStdioAdapterVersion(ctx, binaryPath, configPath, resultMode, nil)
-}
-
-// connectStdioAdapterVersion is connectStdioAdapter with explicit client session
-// options. A second, short-lived child is used only to read the compatibility
-// initialize result; it performs no tool call.
-func connectStdioAdapterVersion(ctx context.Context, binaryPath, configPath,
-	resultMode string, options *sdk.ClientSessionOptions) (*sdk.ClientSession, func(), *checkError) {
-	command := exec.Command(binaryPath, stdioAdapterArgs(configPath, resultMode)...)
-	command.Stderr = io.Discard
-	connectCtx, cancel := context.WithTimeout(ctx, connectTimeout)
-	defer cancel()
-	session, err := newMCPClient().Connect(connectCtx, &sdk.CommandTransport{Command: command}, options)
-	if err != nil {
-		if command.Process != nil {
-			_ = command.Process.Kill()
-		}
-		return nil, nil, failf("stdio_connect_failed")
-	}
-	stop := func() {
-		_ = session.Close()
-		if command.Process != nil {
-			_ = command.Process.Kill()
-		}
-	}
-	return session, stop, nil
-}
-
-func stdioAdapterArgs(configPath, resultMode string) []string {
-	return []string{
-		"-transport", "stdio",
-		"-config", configPath,
-		"-result-mode", resultMode,
-	}
-}
-
-// bearerTransport adds the private host-side MCP credential to every request.
+// bearerTransport adds the private MCP credential to every request.
 type bearerTransport struct {
 	base       http.RoundTripper
 	token      string
@@ -191,67 +131,6 @@ func (t *bearerTransport) RoundTrip(request *http.Request) (*http.Response, erro
 		base = http.DefaultTransport
 	}
 	return base.RoundTrip(clone)
-}
-
-// childProcess is one adapter process started by the probe (HTTP transport).
-// It owns the Wait call so the process is always reaped.
-type childProcess struct {
-	command *exec.Cmd
-	done    chan struct{}
-}
-
-// startHTTPChild starts the adapter with the HTTP transport and waits up to
-// ten seconds for its loopback TCP listener. A child that exits early is
-// reported as a connect failure.
-func startHTTPChild(ctx context.Context, binaryPath, configPath, listen string) (*childProcess, *checkError) {
-	command := exec.Command(binaryPath, "-transport", "http", "-config", configPath)
-	command.Stdout = io.Discard
-	command.Stderr = io.Discard
-	if err := command.Start(); err != nil {
-		return nil, failf("http_child_start_failed")
-	}
-	child := &childProcess{command: command, done: make(chan struct{})}
-	go func() {
-		_ = command.Wait()
-		close(child.done)
-	}()
-	if !child.waitListening(ctx, listen) {
-		child.stop()
-		return nil, failf("http_listen_failed", field("listen", listen))
-	}
-	return child, nil
-}
-
-func (c *childProcess) waitListening(ctx context.Context, listen string) bool {
-	deadline := time.Now().Add(listenerTimeout)
-	for {
-		connection, err := net.DialTimeout("tcp", listen, 250*time.Millisecond)
-		if err == nil {
-			_ = connection.Close()
-			return true
-		}
-		select {
-		case <-c.done:
-			return false
-		case <-ctx.Done():
-			return false
-		default:
-		}
-		if time.Now().After(deadline) {
-			return false
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-}
-
-func (c *childProcess) stop() {
-	if c.command != nil && c.command.Process != nil {
-		_ = c.command.Process.Kill()
-	}
-	select {
-	case <-c.done:
-	case <-time.After(childStopTimeout):
-	}
 }
 
 // connectHTTPAdapter connects the MCP client to the already listening HTTP

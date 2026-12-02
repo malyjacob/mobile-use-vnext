@@ -25,6 +25,8 @@ public final class ControlApplication extends Application {
     private VirtualDisplayRenderer renderer;
     // 仅显式 Shizuku 开发 APK 注册；标准 ADB APK 保持 null。
     private DisplayHelperProvider displayHelperProvider;
+    // 唯一控制界面订阅者；令牌只在此处瞬时传递，不落字段。
+    private AccessTokenListener accessTokenListener;
 
     @Override public void onCreate() {
         super.onCreate();
@@ -47,6 +49,14 @@ public final class ControlApplication extends Application {
 
     interface PreviewActivityVisibilityListener {
         void onPreviewActivityVisibility(boolean visible);
+    }
+
+    /**
+     * 按需查看/复制接入密钥的单次通道。Service 只在配置就绪且用户显式请求时回传一次；
+     * 本类不保存令牌，也不把它放进任何状态快照。
+     */
+    interface AccessTokenListener {
+        void onAccessTokenDelivered(long requestId, String token);
     }
 
     ControlState state() {
@@ -136,6 +146,28 @@ public final class ControlApplication extends Application {
 
     void unsubscribePreviewActivityVisibility(PreviewActivityVisibilityListener listener) {
         previewVisibilityListeners.remove(listener);
+    }
+
+    /** 单订阅者：新 Activity 在 onStart 订阅，onStop 注销；无订阅时下发被静默丢弃。 */
+    void subscribeAccessToken(AccessTokenListener listener) {
+        accessTokenListener = listener;
+    }
+
+    void unsubscribeAccessToken(AccessTokenListener listener) {
+        if (accessTokenListener == listener) {
+            accessTokenListener = null;
+        }
+    }
+
+    /**
+     * Service 在主线程调用。这里只做一次性转发，不缓存令牌；requestId 由请求方生成，
+     * 用于让 Activity 丢弃迟到或不属于当前请求的结果。
+     */
+    void deliverAccessToken(long requestId, String token) {
+        AccessTokenListener listener = accessTokenListener;
+        if (listener != null && token != null && !token.isEmpty()) {
+            listener.onAccessTokenDelivered(requestId, token);
+        }
     }
 
     VirtualDisplayRenderer renderer() {

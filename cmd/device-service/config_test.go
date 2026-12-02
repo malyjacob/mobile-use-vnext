@@ -95,3 +95,102 @@ func TestLoadConfigDeviceBackends(t *testing.T) {
 		}
 	})
 }
+
+// TestLoadConfigErrorsNeverEchoPathsOrCredentials keeps configuration failure
+// diagnostics inside the fixed controlled vocabulary: a private path can name a
+// user directory and an origin-shaped value can contain a mistaken credential.
+func TestLoadConfigErrorsNeverEchoPathsOrCredentials(t *testing.T) {
+	missingPath := filepath.Join(t.TempDir(), "private-service-config.json")
+	_, err := loadConfig(missingPath)
+	if err == nil {
+		t.Fatal("missing config was accepted")
+	}
+	if strings.Contains(err.Error(), missingPath) || strings.Contains(err.Error(), "private-service-config") {
+		t.Fatalf("configuration error leaked a path: %v", err)
+	}
+
+	directory := t.TempDir()
+	jar := filepath.Join(directory, "u2.jar")
+	if err := os.WriteFile(jar, []byte("fixture"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	blocked := filepath.Join(directory, "blocked-state")
+	if err := os.WriteFile(blocked, []byte("not a directory"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(directory, "service.json")
+	body, err := json.Marshal(map[string]any{
+		"backend":          backendADB,
+		"server":           map[string]any{"port": 18880},
+		"state_dir":        blocked,
+		"adb":              map[string]any{"serial": "fixture"},
+		"tokens":           map[string]string{"agent": "agent", "control": "control"},
+		"u2_jar_path":      jar,
+		"applist_dex_path": jar,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(configPath, body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = loadConfig(configPath)
+	if err == nil {
+		t.Fatal("file state_dir was accepted")
+	}
+	if strings.Contains(err.Error(), blocked) || strings.Contains(err.Error(), "blocked-state") {
+		t.Fatalf("state directory error leaked a path: %v", err)
+	}
+}
+
+// TestShizukuTokenIsolation permits the internal token to serve both the
+// control HTTP boundary and the same-UID bridge while keeping the external
+// access token strictly out of that internal path.
+func TestShizukuTokenIsolation(t *testing.T) {
+	directory := t.TempDir()
+	jar := filepath.Join(directory, "u2.jar")
+	dex := filepath.Join(directory, "applist.dex")
+	for _, path := range []string{jar, dex} {
+		if err := os.WriteFile(path, []byte("fixture"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	configPath := filepath.Join(directory, "service.json")
+	internalToken := strings.Repeat("b", 64)
+	externalToken := strings.Repeat("a", 64)
+	values := map[string]any{
+		"backend":     backendShizuku,
+		"server":      map[string]any{"port": 18880},
+		"tokens":      map[string]string{"agent": externalToken, "control": internalToken},
+		"state_dir":   filepath.Join(directory, "state"),
+		"u2_jar_path": jar,
+		"shizuku":     map[string]any{"socket_path": filepath.Join(directory, "control.sock"), "token": internalToken},
+	}
+	load := func(t *testing.T) (*Config, error) {
+		t.Helper()
+		body, err := json.Marshal(values)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(configPath, body, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return loadConfig(configPath)
+	}
+
+	cfg, err := load(t)
+	if err != nil {
+		t.Fatalf("internal token shared by control and bridge was rejected: %v", err)
+	}
+	if cfg.Shizuku.Token != cfg.Tokens.Control {
+		t.Fatal("internal token identity changed")
+	}
+
+	values["shizuku"] = map[string]any{
+		"socket_path": filepath.Join(directory, "control.sock"),
+		"token":       externalToken,
+	}
+	if _, err := load(t); err == nil || err.Error() != "shizuku token must differ from the agent token" {
+		t.Fatalf("external token accepted on the internal bridge: %v", err)
+	}
+}

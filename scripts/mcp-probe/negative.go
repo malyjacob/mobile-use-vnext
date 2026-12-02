@@ -11,6 +11,11 @@ import (
 
 const initializeBody = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2026-07-28","capabilities":{},"clientInfo":{"name":"mcp-probe","version":"1"}}}`
 
+// wrongBearerToken is deliberately not any configured credential: the HTTP-MCP
+// bearer now shares the external access token with the service, so only a token
+// that matches neither boundary proves the rejection.
+const wrongBearerToken = "mobile-use-deliberately-wrong-token"
+
 // newRawHTTPClient builds a bounded client for the raw authentication checks.
 // It never follows a redirect and never uses an environment proxy.
 func newRawHTTPClient() *http.Client {
@@ -93,15 +98,15 @@ func runNegativeHTTPChecks(ctx context.Context, cfg *config, reporter *reporter)
 	}
 	reporter.pass("origin_allowed", field("status", strconv.Itoa(status)))
 
-	status, err = rawPost(ctx, client, endpoint, initializeBody, cfg.Service.AgentToken, "")
+	status, err = rawPost(ctx, client, endpoint, initializeBody, wrongBearerToken, "")
 	if err != nil {
-		reporter.fail("agent_token_rejected", "request_failed")
+		reporter.fail("wrong_token_rejected", "request_failed")
 		return false
 	}
 	if status != http.StatusUnauthorized {
-		reporter.fail("agent_token_rejected", "unexpected_status", field("status", strconv.Itoa(status)))
+		reporter.fail("wrong_token_rejected", "unexpected_status", field("status", strconv.Itoa(status)))
 		return false
 	}
-	reporter.pass("agent_token_rejected", "status=401")
+	reporter.pass("wrong_token_rejected", "status=401")
 	return true
 }

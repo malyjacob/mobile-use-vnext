@@ -15,6 +15,10 @@ public final class UiSnapshotCodecTest {
         primaryModeRaisesNeutralAndGreenToAmber();
         snapshotCarriesLabelsAndChannelsIndependently();
         previewEnabledSerializesAsLocalBoolean();
+        selfDeployProjectionIsControlledAndTokenFree();
+        selfDeployStaysOutOfRuntimeSummary();
+        diagnosticRedactionCoversCredentialTerms();
+        accessTokenRequestGateRejectsLateOrCancelledResults();
         nullKeysAreEmittedNotOmitted();
         jsonEscapesQuotesBackslashesAndControlChars();
         runtimeSummaryStaysWithinControlledFacts();
@@ -267,6 +271,179 @@ public final class UiSnapshotCodecTest {
                 "the enabled runtime summary keeps exactly six groups");
         check(enabledSummary.equals(summary),
                 "the runtime summary is identical regardless of the local preview switch");
+    }
+
+    /**
+     * 自部署层只输出白名单状态、受控标签、固定回环 URL 与布尔/数值；
+     * 反向对照：把 64 位令牌塞进上游每一个字符串字段，快照仍不得出现它。
+     */
+    private static void selfDeployProjectionIsControlledAndTokenFree() {
+        final String token =
+                "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        SelfDeployStatus healthy = new SelfDeployStatus(true,
+                new SelfDeployStatus.Shizuku(SelfDeployStatus.SHIZUKU_READY, true,
+                        SelfDeployStatus.BRIDGE_CONNECTED),
+                new SelfDeployStatus.Role(SelfDeployStatus.ROLE_RUNNING, 0, null, false),
+                new SelfDeployStatus.Role(SelfDeployStatus.ROLE_RUNNING, 0, null, false),
+                false, true, null);
+        UiSnapshotCodec.Input input = fresh("virtual");
+        input.selfDeploy = SelfDeployUi.view(healthy);
+        String json = UiSnapshotCodec.snapshotJson(input);
+        check(json.contains("\"selfDeploy\":{\"published\":true,\"backgroundWanted\":true,"
+                        + "\"configReady\":true,\"rotating\":false,\"faultCode\":null,"
+                        + "\"faultLabel\":null,\"mcpUrl\":\"http://127.0.0.1:18882/mcp\","
+                        + "\"httpUrl\":\"http://127.0.0.1:18880\""),
+                "selfDeploy top-level controlled projection");
+        check(json.contains("\"shizuku\":{\"state\":\"ready\",\"stateLabel\":"
+                        + "\"Shizuku 已授权\",\"userService\":true,\"bridge\":\"connected\","
+                        + "\"bridgeLabel\":\"桥接已连接\"}"),
+                "shizuku layer stays separate from role states");
+        check(json.contains("\"service\":{\"state\":\"running\",\"stateLabel\":\"运行中\","
+                        + "\"retries\":0,\"fault\":null,\"faultLabel\":null,\"retryable\":false}"),
+                "role layer carries controlled state/label/fault");
+        check(countOf(json, "\"selfDeploy\"") == 1, "selfDeploy appears exactly once");
+        check(json.contains("\"statusKind\":\"standby\""),
+                "selfDeploy must not overwrite the engine status kind");
+
+        // 恶意/误塞上游：每个自由字符串都含令牌，状态与故障码不在白名单内。
+        SelfDeployStatus hostile = new SelfDeployStatus(true,
+                new SelfDeployStatus.Shizuku(token, true, token),
+                new SelfDeployStatus.Role(token, 99, token, true),
+                new SelfDeployStatus.Role(token, 1, token, true),
+                true, true, token);
+        input.selfDeploy = SelfDeployUi.view(hostile);
+        String hostileJson = UiSnapshotCodec.snapshotJson(input);
+        check(!hostileJson.contains(token), "no 64-hex token may enter the snapshot");
+        check(!hostileJson.contains("access_token"), "snapshot has no credential field name");
+        check(!hostileJson.contains("internal_token"), "snapshot has no internal credential name");
+        check(hostileJson.contains("\"state\":\"unknown\""),
+                "unknown upstream state degrades to a controlled unknown");
+        check(hostileJson.contains("\"retries\":5"),
+                "role retry counters clamp to the documented 0..5 range");
+        check(hostileJson.contains("\"retryable\":false"),
+                "retryable is only true for a controlled failed state");
+        check(hostileJson.contains("\"faultCode\":null"),
+                "unknown top-level fault degrades to null");
+        check(hostileJson.contains("\"rotating\":true"),
+                "rotating stays a boolean and carries no text");
+        // 原生兜底壳只用同一份受控摘要；令牌同样不能出现。
+        check(SelfDeployUi.summary(healthy).equals(
+                        "自部署：服务运行中 · HTTP-MCP运行中 · Shizuku 已授权 · 桥接已连接"),
+                "healthy summary is controlled and readable");
+        check(SelfDeployUi.summary(SelfDeployStatus.inactive()).equals("自部署：后台未运行"),
+                "inactive summary states the background is off");
+        String hostileSummary = SelfDeployUi.summary(hostile);
+        check(!hostileSummary.contains(token), "native fallback summary never carries a token");
+        check(hostileSummary.startsWith("自部署："), "native fallback keeps its controlled prefix");
+        // 受控故障码族仍然可用，说明白名单不是把所有故障码都清空。
+        check(SelfDeployUi.fault("service_exit_6") != null, "known service exit code passes");
+        check(SelfDeployUi.fault("manifest_missing_entry") != null,
+                "known manifest fault passes");
+        check(SelfDeployUi.fault("stop_timeout") != null,
+                "role stop timeout stays a controlled fault");
+        check(SelfDeployUi.fault("rotation_stop_timeout") != null,
+                "rotation stop timeout stays a controlled fault");
+        check(SelfDeployUi.fault(token) == null, "token is rejected as a fault code");
+        check(SelfDeployUi.fault("service_exit_6 secret") == null,
+                "free text is rejected as a fault code");
+    }
+
+    /** 自部署层不进「复制摘要」：摘要仍恰好六组，且不因令牌字段改变。 */
+    private static void selfDeployStaysOutOfRuntimeSummary() {
+        final String token =
+                "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        SelfDeployStatus healthy = new SelfDeployStatus(true,
+                new SelfDeployStatus.Shizuku(SelfDeployStatus.SHIZUKU_READY, true,
+                        SelfDeployStatus.BRIDGE_CONNECTED),
+                new SelfDeployStatus.Role(SelfDeployStatus.ROLE_RUNNING, 0, null, false),
+                new SelfDeployStatus.Role(SelfDeployStatus.ROLE_RUNNING, 0, null, false),
+                false, true, null);
+        UiSnapshotCodec.Input input = fresh("virtual");
+        input.selfDeploy = SelfDeployUi.view(healthy);
+        String withHealthy = UiSnapshotCodec.runtimeSummary(input);
+        check(withHealthy.split("\n", -1).length == 6,
+                "selfDeploy must not add a seventh summary group");
+        check(!withHealthy.contains(SelfDeployUi.MCP_URL),
+                "summary does not advertise endpoints either");
+
+        SelfDeployStatus hostile = new SelfDeployStatus(true,
+                new SelfDeployStatus.Shizuku(token, true, token),
+                new SelfDeployStatus.Role(token, 0, token, true),
+                new SelfDeployStatus.Role(token, 0, token, true),
+                false, true, token);
+        input.selfDeploy = SelfDeployUi.view(hostile);
+        String withHostile = UiSnapshotCodec.runtimeSummary(input);
+        check(!withHostile.contains(token), "runtime summary never carries a token");
+        check(withHostile.split("\n", -1).length == 6,
+                "hostile selfDeploy still yields six groups");
+        check(withHostile.equals(withHealthy),
+                "runtime summary is identical regardless of selfDeploy content");
+    }
+
+    /** 诊断文本脱敏覆盖提案 §4.5 列出的全部路径、文件名与令牌字段名。 */
+    private static void diagnosticRedactionCoversCredentialTerms() {
+        check(DiagnosticTextRedactor.redact(null) == null, "null diagnostic text stays null");
+        String raw = "读取 files/self-deploy/config.json 失败；access_token 与 internal_token "
+                + "不得出现，agent_token/mcp_token/shizuku.token 同样处理；"
+                + "另见 files/connection.json、mcp-config.json、runtime-mode.json、"
+                + "shizuku-development.json 与 self-deploy/state/recovery-ledger.json。";
+        String redacted = DiagnosticTextRedactor.redact(raw);
+        for (String needle : new String[] {"self-deploy/", "config.json", "connection.json",
+                "mcp-config.json", "runtime-mode.json", "shizuku-development.json",
+                "access_token", "internal_token", "agent_token", "mcp_token",
+                "shizuku.token"}) {
+            check(!redacted.contains(needle), "redaction removed " + needle);
+        }
+        check(redacted.contains("令牌"), "credential names collapse to the controlled label");
+        check(redacted.contains("本机私有配置"), "private paths collapse to a controlled label");
+        check(DiagnosticTextRedactor.redact("连接超时，请重试。").equals("连接超时，请重试。"),
+                "benign recovery text stays readable");
+        check(DiagnosticTextRedactor.redact("files/self-deploy/").equals("本机私有配置"),
+                "bare self-deploy directory is redacted");
+    }
+
+    /** 迟到/取消/复制与查看切换的序号闸门：只有当前待处理请求的单次结果可以通过。 */
+    private static void accessTokenRequestGateRejectsLateOrCancelledResults() {
+        AccessTokenRequestGate gate = new AccessTokenRequestGate();
+        check(gate.cancel() == null, "cancel without a pending request is a no-op");
+        check(gate.accept(0L, "unsolicited") == null,
+                "result without a request is dropped");
+        check(gate.accept(1L, "unsolicited") == null,
+                "nonzero result without a request is dropped");
+
+        long first = gate.begin(false);
+        check(gate.waiting(), "begin marks the gate as waiting");
+        check(gate.accept(first - 1L, "stale") == null,
+                "earlier sequence is dropped");
+        AccessTokenRequestGate.Accepted accepted = gate.accept(first, "reveal-token");
+        check(accepted != null && !accepted.copy,
+                "the current reveal request accepts its result");
+        check(gate.accept(first, "reveal-token") == null,
+                "the same result is not accepted twice");
+        check(!gate.waiting(), "accept consumes the pending request");
+
+        long copy = gate.begin(true);
+        AccessTokenRequestGate.Accepted copied = gate.accept(copy, "copy-token");
+        check(copied != null && copied.copy,
+                "copy purpose stays attached to its request");
+
+        long cancelled = gate.begin(false);
+        AccessTokenRequestGate.Cancelled cancellation = gate.cancel();
+        check(cancellation != null && !cancellation.copy,
+                "cancel reports the pending reveal purpose");
+        check(gate.accept(cancelled, "late") == null,
+                "late plaintext after cancel is dropped");
+
+        // 新请求覆盖旧请求：旧请求的迟到结果不得被错当作新请求的结果。
+        long superseded = gate.begin(false);
+        long newer = gate.begin(true);
+        check(gate.accept(superseded, "old") == null,
+                "superseded request result is dropped");
+        AccessTokenRequestGate.Accepted latest = gate.accept(newer, "new");
+        check(latest != null && latest.copy,
+                "the newest request accepts its own result");
+        check(gate.accept(newer, "new") == null,
+                "newest result is single-use");
     }
 
     private static void nullKeysAreEmittedNotOmitted() {

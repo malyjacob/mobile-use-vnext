@@ -27,6 +27,9 @@ export function App() {
   const drawerRef = useRef(false);
   const traversing = useRef(false);
   const [snapshot, setSnapshot] = useState<Snapshot>();
+  const [accessToken, setAccessToken] = useState<string>();
+  const [tokenWaiting, setTokenWaiting] = useState(false);
+  const tokenWaitingRef = useRef(false);
   const [messages, setMessages] = useState<MessagesPayload>();
   const [detail, setDetail] = useState<MessageDetail>();
   const [environment, setEnvironment] = useState<UiEnvironment>();
@@ -41,13 +44,37 @@ export function App() {
     setDrawer(open);
   }, []);
 
+  const clearAccessToken = useCallback(() => {
+    tokenWaitingRef.current = false;
+    setTokenWaiting(false);
+    setAccessToken(undefined);
+    // 同时取消原生未完成的单次请求，迟到结果不会再揭示明文。
+    window.ControlNative?.cancelAccessTokenRequest();
+  }, []);
+
+  const requestAccessToken = useCallback(() => {
+    tokenWaitingRef.current = true;
+    setTokenWaiting(true);
+    setAccessToken(undefined);
+    window.ControlNative?.requestAccessToken();
+  }, []);
+
+  // 复制由原生直接写敏感剪贴板；若页面正在等待「查看」，一并结束等待态（原生会取消旧请求）。
+  const copyAccessToken = useCallback(() => {
+    tokenWaitingRef.current = false;
+    setTokenWaiting(false);
+    window.ControlNative?.copyAccessToken();
+  }, []);
+
   const updateRoute = useCallback((path: string) => {
     if (path === routeRef.current) return;
     routeRef.current = path;
+    // 明文接入密钥不跟随路由：切走消息页/详情即从内存清除并取消未完成请求。
+    clearAccessToken();
     showDrawer(false);
     setDetail(undefined);
     setRoute(path);
-  }, [showDrawer]);
+  }, [clearAccessToken, showDrawer]);
 
   const goToParent = useCallback(() => {
     if (traversing.current) return;
@@ -95,15 +122,27 @@ export function App() {
   useLayoutEffect(() => {
     // 推送可能丢失一次；页面重新可见时主动补取，避免界面停在旧快照上。
     const requestVisibleSnapshot = () => {
-      if (document.visibilityState === 'visible') window.ControlNative?.requestSnapshot();
+      if (document.visibilityState === 'visible') {
+        window.ControlNative?.requestSnapshot();
+      } else {
+        // 退后台/切走页面：立即丢弃已揭示的明文并取消未完成请求。
+        clearAccessToken();
+      }
     };
     document.addEventListener('visibilitychange', requestVisibleSnapshot);
     return () => document.removeEventListener('visibilitychange', requestVisibleSnapshot);
-  }, []);
+  }, [clearAccessToken]);
 
   useLayoutEffect(() => {
     const ui: ControlUI = {
       snapshot: setSnapshot,
+      accessToken: token => {
+        // 只接受当前未取消的「查看」请求；迟到或未经请求的明文一律丢弃。
+        if (!tokenWaitingRef.current) return;
+        tokenWaitingRef.current = false;
+        setTokenWaiting(false);
+        setAccessToken(token);
+      },
       messages: payload => setMessages(previous =>
         previous && previous.revision > payload.revision ? previous : payload),
       messageDetail: payload => {
@@ -180,13 +219,28 @@ export function App() {
   const snapshotCounts = snapshot?.messages;
   const counts = messages && (!snapshotCounts || messages.revision >= snapshotCounts.revision)
     ? messages : snapshotCounts;
+  // 轮换一开始即丢弃页面明文；轮换结束后只由卡片提示，不自动重新揭示。
+  const rotating = snapshot?.selfDeploy?.rotating === true;
+  useEffect(() => {
+    if (rotating) clearAccessToken();
+  }, [rotating, clearAccessToken]);
+
+  // 页面侧等待上限与原生 8s 超时对齐；超时后取消原生 pending，迟到结果不得再现。
+  useEffect(() => {
+    if (!tokenWaiting) return;
+    const timer = window.setTimeout(clearAccessToken, 8000);
+    return () => window.clearTimeout(timer);
+  }, [tokenWaiting, clearAccessToken]);
 
   return (
     <>
       <div className="app-frame">
         {route === '/' ? (
           <Home snapshot={snapshot} counts={counts} latest={messages?.revision === counts?.revision ? messages?.items[0] : undefined}
-            themeMode={themeMode} cycleTheme={cycleTheme} openMessages={() => navigate('/messages')}
+            themeMode={themeMode} accessToken={accessToken} tokenWaiting={tokenWaiting}
+            requestAccessToken={requestAccessToken} clearAccessToken={clearAccessToken}
+            copyAccessToken={copyAccessToken}
+            cycleTheme={cycleTheme} openMessages={() => navigate('/messages')}
             openDrawer={() => showDrawer(true)} />
         ) : (
           <MessagePage messageId={messageId} detail={detail} payload={messages} counts={counts}

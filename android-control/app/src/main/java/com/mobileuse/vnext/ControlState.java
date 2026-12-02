@@ -42,6 +42,11 @@ final class ControlState {
     final String lastEndedSessionSummary;
     /** 只读展示用：最近一次观察到的设备工作摘要，不参与主文案、授权或准入。 */
     final String lastObservedWorkSummary;
+    /**
+     * App 本机自部署监督器投影：Shizuku、两个 Go 角色与配置/轮换事实分层展示。
+     * 它不是引擎准入层，也不参与 {@link #primaryText()} 或会话判定。
+     */
+    final SelfDeployStatus selfDeploy;
 
     ControlState(boolean backgroundRunning, boolean notificationsEnabled, boolean overlayReady,
             boolean overlayVisible, String overlayIssue, boolean stopReady,
@@ -52,6 +57,23 @@ final class ControlState {
             String connectionTitle, String connectionDetail, String serviceInstanceId,
             ServiceClient.ControlView control, int unreadMessages,
             String lastEndedSessionSummary, String lastObservedWorkSummary) {
+        this(backgroundRunning, notificationsEnabled, overlayReady, overlayVisible, overlayIssue,
+                stopReady, stopPending, stopSeq, stopError, selectedMode, primaryDisplay, display,
+                displayError, cleanupUnconfirmed, connected, lastSyncElapsedMs, connectionTitle,
+                connectionDetail, serviceInstanceId, control, unreadMessages,
+                lastEndedSessionSummary, lastObservedWorkSummary, SelfDeployStatus.inactive());
+    }
+
+    ControlState(boolean backgroundRunning, boolean notificationsEnabled, boolean overlayReady,
+            boolean overlayVisible, String overlayIssue, boolean stopReady,
+            boolean stopPending, long stopSeq, String stopError,
+            String selectedMode, VirtualDisplayHost.Descriptor primaryDisplay,
+            VirtualDisplayHost.Descriptor display, String displayError, boolean cleanupUnconfirmed,
+            boolean connected, long lastSyncElapsedMs,
+            String connectionTitle, String connectionDetail, String serviceInstanceId,
+            ServiceClient.ControlView control, int unreadMessages,
+            String lastEndedSessionSummary, String lastObservedWorkSummary,
+            SelfDeployStatus selfDeploy) {
         this.backgroundRunning = backgroundRunning;
         this.notificationsEnabled = notificationsEnabled;
         this.overlayReady = overlayReady;
@@ -76,13 +98,14 @@ final class ControlState {
         this.unreadMessages = unreadMessages;
         this.lastEndedSessionSummary = lastEndedSessionSummary;
         this.lastObservedWorkSummary = lastObservedWorkSummary;
+        this.selfDeploy = selfDeploy == null ? SelfDeployStatus.inactive() : selfDeploy;
     }
 
     static ControlState inactive() {
         return new ControlState(false, false, false, false, null, false, false, 0, null,
                 ServiceClient.MODE_VIRTUAL, null, null, null, false,
                 false, -1, "后台未启动", "点击“启动后台”后持续同步；离开页面不影响服务。", null, null,
-                0, null, null);
+                0, null, null, SelfDeployStatus.inactive());
     }
 
     /** 连接失鲜或协议失败后不再使用缓存 control；只有新鲜成功响应才可回答服务事实。 */
@@ -150,6 +173,23 @@ final class ControlState {
     /** 常驻通知与悬浮入口共用的短文案；与主文案同一事实来源。 */
     String summary() {
         return primaryText();
+    }
+
+    /** 原生兜底壳的自部署分层行；与 Web 接入卡片同一份受控投影，不含令牌。 */
+    String selfDeployLine() {
+        if (!backgroundRunning) {
+            return SelfDeployUi.summary(SelfDeployStatus.inactive());
+        }
+        // 前台服务已运行但监督器尚未发布第一帧时，不谎报“后台未运行”。
+        if (!selfDeploy.backgroundWanted) {
+            return "自部署：正在启动";
+        }
+        return SelfDeployUi.summary(selfDeploy);
+    }
+
+    /** 接入卡片「查看/复制」是否具备本机前提：后台运行、配置就绪且未在轮换。 */
+    boolean accessTokenReady() {
+        return backgroundRunning && selfDeploy.configReady && !selfDeploy.rotating;
     }
 
     boolean activeSession() {

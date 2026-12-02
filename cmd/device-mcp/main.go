@@ -1,8 +1,9 @@
-// Command device-mcp is the MCP adapter. Both transports share one tool
-// registration, schema, strict admission and result projection from
-// internal/mcp. stdout carries only MCP protocol frames in stdio mode; every
-// diagnostic goes to stderr. The service Agent credential stays in the private
-// configuration and is never a tool parameter or a log field.
+// Command device-mcp is the MCP adapter. It exposes one Streamable HTTP entry
+// and shares one tool registration, schema, strict admission and result
+// projection from internal/mcp. stdout carries only the single readiness line
+// after the listener binds; every diagnostic goes to stderr. The service Agent
+// credential stays in the private configuration and is never a tool parameter
+// or a log field.
 package main
 
 import (
@@ -23,18 +24,28 @@ import (
 
 	"github.com/malyjacob/mobile-use-vnext/internal/client"
 	mcpserver "github.com/malyjacob/mobile-use-vnext/internal/mcp"
+	"github.com/malyjacob/mobile-use-vnext/internal/process"
 	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
 )
 
+const (
+	// The supervisor waits 3s for this role during a background shutdown; the
+	// HTTP drain must finish inside that window.
+	httpShutdownBudget = 2 * time.Second
+)
+
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, os.LookupEnv))
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr, os.LookupEnv))
 }
 
-func run(args []string, stdout, stderr io.Writer, lookupEnv func(string) (string, bool)) int {
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer,
+	lookupEnv func(string) (string, bool)) int {
 	flags := flag.NewFlagSet("device-mcp", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	configPath := flags.String("config", "", "private MCP adapter config")
-	transport := flags.String("transport", "", "transport override: stdio or http")
+	transport := flags.String("transport", "", "transport override: http")
+	watchStdinEOF := flags.Bool("watch-stdin-eof", false,
+		"exit gracefully when the supervisor's keepalive stdin closes")
 	resultModeValue := flags.String("result-mode", "", "default result mode: both, text, or structured")
 	showVersion := flags.Bool("version", false, "print release version")
 	if err := flags.Parse(args); err != nil {
@@ -56,24 +67,22 @@ func run(args []string, stdout, stderr io.Writer, lookupEnv func(string) (string
 		fmt.Fprintln(stderr, "device-mcp: -config is required")
 		return 2
 	}
+	if *transport != "" && *transport != "http" {
+		fmt.Fprintln(stderr, "device-mcp: -transport must be http")
+		return 2
+	}
 	cfg, err := loadConfig(*configPath)
 	if err != nil {
 		fmt.Fprintln(stderr, "device-mcp: configuration rejected:", err)
 		return 2
 	}
-	if *transport != "" {
-		if *transport != "stdio" && *transport != "http" {
-			fmt.Fprintln(stderr, "device-mcp: -transport must be stdio or http")
-			return 2
-		}
-		cfg.Transport = *transport
-	}
-	if cfg.Transport == "http" && cfg.HTTP.Listen == "" {
-		fmt.Fprintln(stderr, "device-mcp: http transport requires http.listen")
-		return 2
-	}
 
 	logger := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	instanceID, err := process.NewUUID()
+	if err != nil {
+		logger.Error("mcp.start_failed", "code", "instance_id")
+		return 1
+	}
 	service, err := client.New(client.Config{
 		BaseURL: cfg.Service.BaseURL, AgentToken: cfg.Service.AgentToken,
 	})
@@ -90,17 +99,14 @@ func run(args []string, stdout, stderr io.Writer, lookupEnv func(string) (string
 		return 3
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	signalCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if cfg.Transport == "stdio" {
-		logMCPStart(logger, "stdio", resultMode)
-		if err := server.Run(ctx, &sdk.StdioTransport{}); err != nil && !errors.Is(err, context.Canceled) {
-			logger.Error("mcp.stopped", "code", "stdio")
-			return 1
-		}
-		return 0
+	ctx, cancel := context.WithCancel(signalCtx)
+	defer cancel()
+	if *watchStdinEOF {
+		go process.WatchStdinEOF(ctx, stdin, cancel)
 	}
-	return serveHTTP(ctx, cfg, server, logger, resultMode)
+	return serveHTTP(ctx, cfg, server, logger, resultMode, stdout, instanceID)
 }
 
 func configuredResultMode(flags *flag.FlagSet, flagValue string, lookupEnv func(string) (string, bool)) (mcpserver.ResultMode, error) {
@@ -129,7 +135,8 @@ func logMCPStart(logger *slog.Logger, transport string, resultMode mcpserver.Res
 // serveHTTP runs the Streamable HTTP entry behind its own bearer identity and
 // origin allowlist. The MCP session is stateless per request, so one client
 // cannot inherit another client's MCP session or tool ownership.
-func serveHTTP(ctx context.Context, cfg *Config, server *sdk.Server, logger *slog.Logger, resultMode mcpserver.ResultMode) int {
+func serveHTTP(ctx context.Context, cfg *Config, server *sdk.Server, logger *slog.Logger,
+	resultMode mcpserver.ResultMode, stdout io.Writer, instanceID string) int {
 	handler := mcpserver.NewHTTPHandler(server, mcpserver.HTTPConfig{
 		Token:          cfg.HTTP.Token,
 		AllowedOrigins: cfg.HTTP.AllowedOrigins,
@@ -146,19 +153,27 @@ func serveHTTP(ctx context.Context, cfg *Config, server *sdk.Server, logger *slo
 		logger.Error("mcp.start_failed", "code", "listen")
 		return 4
 	}
+	if err := process.WriteReady(stdout, process.NewReadyReceipt(
+		"device-mcp", instanceID, listener.Addr().String(),
+		protocol.ReleaseVersion, protocol.ContractVersion)); err != nil {
+		logger.Error("mcp.start_failed", "code", "readiness")
+		_ = listener.Close()
+		return 1
+	}
 	logMCPStart(logger, "http", resultMode)
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- httpServer.Serve(listener) }()
+	exitCode := 0
 	select {
 	case <-ctx.Done():
 	case err := <-serveErr:
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logger.Error("mcp.stopped", "code", "http")
-			return 1
+			exitCode = 1
 		}
 	}
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), httpShutdownBudget)
 	defer cancel()
 	_ = httpServer.Shutdown(shutdownCtx)
-	return 0
+	return exitCode
 }

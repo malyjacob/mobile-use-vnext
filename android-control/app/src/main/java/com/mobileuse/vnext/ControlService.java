@@ -45,6 +45,16 @@ public final class ControlService extends Service {
     static final String ACTION_START = "com.mobileuse.vnext.START";
     static final String ACTION_STOP = "com.mobileuse.vnext.STOP";
     static final String ACTION_REFRESH = "com.mobileuse.vnext.REFRESH";
+    // 关闭后台：停双 Go 进程与前台服务；必须先同步 commit background_wanted=false。
+    static final String ACTION_SHUTDOWN_BACKGROUND = "com.mobileuse.vnext.SHUTDOWN_BACKGROUND";
+    // 仅轮换对外 access_token，保留 internal_token、账本与消息。
+    static final String ACTION_ROTATE_ACCESS_TOKEN = "com.mobileuse.vnext.ROTATE_ACCESS_TOKEN";
+    // 用户手动重试已进入 failed / retryable 的受管角色。
+    static final String ACTION_RETRY_SELF_DEPLOY = "com.mobileuse.vnext.RETRY_SELF_DEPLOY";
+    // 按需单次下发 access_token；只经 ControlApplication.deliverAccessToken。
+    static final String ACTION_REQUEST_ACCESS_TOKEN = "com.mobileuse.vnext.REQUEST_ACCESS_TOKEN";
+    static final String EXTRA_ACCESS_TOKEN_REQUEST_ID =
+            "com.mobileuse.vnext.EXTRA_ACCESS_TOKEN_REQUEST_ID";
     // 清零本会话的预览收起状态并立即重发状态；不改变 preview_ui.enabled 持久化开关。
     static final String ACTION_SHOW_PREVIEW = "com.mobileuse.vnext.SHOW_PREVIEW";
     // 模式入口仅供本 App 的显式服务 Intent 使用；服务不导出，也不读取 Activity 的外部 extras。
@@ -69,6 +79,11 @@ public final class ControlService extends Service {
     // 用户停止绝不提交到 syncWorker；慢同步和普通命令都不能占用这条网络通道。
     private final ExecutorService stopWorker = Executors.newSingleThreadExecutor(
             task -> new Thread(task, "control-stop"));
+    // 关闭后台与轮换各自串行；绝不占用主线程或停止链路。
+    private final ExecutorService shutdownWorker = Executors.newSingleThreadExecutor(
+            task -> new Thread(task, "control-shutdown"));
+    private final ExecutorService supervisorWorker = Executors.newSingleThreadExecutor(
+            task -> new Thread(task, "control-rotate"));
     // 本实例已派发过的命令 ID；同 ID 重复投递不再执行，直到收到服务已移除该命令。
     private final Set<String> executedCommands = new HashSet<>();
     private final Map<String, ServiceClient.CommandResult> pendingResults = new LinkedHashMap<>();
@@ -83,6 +98,7 @@ public final class ControlService extends Service {
             this::onPreviewActivityVisibility;
     private ControlApplication application;
     private ServiceClient client;
+    private SelfDeploySupervisor supervisor;
     private VirtualDisplayHost displays;
     private VirtualDisplayRenderer renderer;
     private StatusOverlay overlay;
@@ -94,10 +110,11 @@ public final class ControlService extends Service {
     private KeyguardManager keyguardManager;
     private PowerManager.WakeLock wakeLock;
     private boolean foreground;
+    private boolean heavyInitialized;
     private boolean destroyed;
     private boolean syncInFlight;
     private boolean stopInFlight;
-    private boolean stopPending;
+    private volatile boolean stopPending;
     // 停止同步至多一个请求在途；失败按原意图同一 seq 重试，不每秒换新身份。
     private boolean stopDelivered;
     private long stopSeq;
@@ -122,6 +139,10 @@ public final class ControlService extends Service {
     // 仅用于控制视图显示，不持久化、不参与主文案、授权或准入判断。
     private String lastEndedSessionSummary;
     private String lastObservedWorkSummary;
+    // 主线程拥有的监督代次；关闭后台/轮换都会递增，使旧退避与旧回调失效。
+    private long supervisionGen;
+    private boolean rotationInFlight;
+    private boolean shuttingDownBackground;
 
     private final Runnable tick = new Runnable() {
         @Override public void run() {
@@ -142,6 +163,20 @@ public final class ControlService extends Service {
         DiagnosticLog.initialize(this, application.instanceId);
         DiagnosticLog.event(DiagnosticLog.Event.STARTED, null, null);
         messageStore = application.messages();
+        // 系统 START_STICKY 重建时后台意图可能已被用户关闭：先读持久化事实，
+        // 为 false 时绝不初始化前台通知、唤醒锁、渲染器、悬浮窗或双 Go 进程。
+        if (!ControlLifecycle.readBackgroundWanted(this)) {
+            return;
+        }
+        initializeForeground();
+    }
+
+    /** 首次显式启动或已获授权的重建才初始化全部前台资源。 */
+    private void initializeForeground() {
+        if (heavyInitialized || destroyed) {
+            return;
+        }
+        heavyInitialized = true;
         client = new ServiceClient(application.instanceId, GeneratedVersion.RELEASE_VERSION);
         notifications = getSystemService(NotificationManager.class);
         powerManager = getSystemService(PowerManager.class);
@@ -206,43 +241,195 @@ public final class ControlService extends Service {
                 });
         application.subscribeMainActivityVisibility(mainActivityVisibilityListener);
         application.subscribePreviewActivityVisibility(previewActivityVisibilityListener);
+        supervisor = new SelfDeploySupervisor(this, new SelfDeploySupervisor.Callbacks() {
+            @Override public boolean backgroundWanted() {
+                return ControlLifecycle.readBackgroundWanted(ControlService.this);
+            }
+
+            @Override public void onStatusChanged() {
+                main.post(ControlService.this::publishState);
+            }
+        });
+        SelfDeployShizuku.setDisplayInputGuard(new DisplayInputGuard() {
+            @Override public boolean acceptsDisplayInput(int displayId) {
+                return ControlService.this.acceptsDisplayInput(displayId);
+            }
+
+            @Override public boolean acceptsDisplayRequest(String appInstance, String createCommand) {
+                return ControlService.this.acceptsDisplayRequest(appInstance, createCommand);
+            }
+        });
         publishState();
         main.post(tick);
-        // 仅显式 Shizuku 开发 APK 打包该组件；标准 ADB APK 的类查找失败即跳过。
-        startShizukuDevelopment();
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent != null && RootDisplayProtocol.ACTION_ATTACH.equals(intent.getAction())) {
-            String command = intent.getStringExtra(RootDisplayProtocol.EXTRA_COMMAND);
-            String instance = intent.getStringExtra(RootDisplayProtocol.EXTRA_INSTANCE);
-            IBinder endpoint = intent.getExtras() == null ? null
-                    : intent.getExtras().getBinder(RootDisplayProtocol.EXTRA_ENDPOINT);
-            if (command != null && instance != null && endpoint != null) {
-                if (!destroyed && application.instanceId.equals(instance) && !stopPending
-                        && ServiceClient.MODE_VIRTUAL.equals(selectedMode)) {
-                    displays.connect(command, endpoint);
-                } else {
-                    // A bootstrap for an old App/STOP epoch cannot create resources. Close
-                    // only its own capability, independently of the current display.
-                    RootDisplayConnection.closeEndpoint(endpoint, command, instance);
-                }
+        String action = intent == null ? null : intent.getAction();
+        if (shuttingDownBackground) {
+            ControlLifecycle.commitBackgroundWanted(this, false);
+            return START_NOT_STICKY;
+        }
+        // intent==null 是系统重建；没有显式 ACTION_START 且后台意图已关闭时不得拉起任何 Go 进程。
+        if (intent == null || (!ControlLifecycle.readBackgroundWanted(this)
+                && !ACTION_START.equals(action))) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        if (ACTION_SHUTDOWN_BACKGROUND.equals(action)) {
+            shuttingDownBackground = true;
+            ControlLifecycle.commitBackgroundWanted(this, false);
+            supervisionGen++;
+            if (displays != null) {
+                requestStop(ServiceClient.STOP_REASON_USER, true);
             }
-        } else if (intent != null && ACTION_STOP.equals(intent.getAction())) {
+            shutdownWorker.execute(this::shutdownBackground);
+            return START_NOT_STICKY;
+        }
+        if (ACTION_ROTATE_ACCESS_TOKEN.equals(action)) {
+            if (rotationInFlight || (supervisor != null && supervisor.isRotating())) {
+                return START_STICKY;
+            }
+            rotationInFlight = true;
+            supervisionGen++;
+            if (displays != null) {
+                requestStop(ServiceClient.STOP_REASON_USER, true);
+            }
+            final long generation = supervisionGen;
+            supervisorWorker.execute(() -> rotateAccessToken(generation));
+            return START_STICKY;
+        }
+        if (ACTION_RETRY_SELF_DEPLOY.equals(action)) {
+            if (supervisor != null) {
+                supervisor.ensureStarted(supervisionGen);
+                supervisor.requestRefresh(supervisionGen);
+                supervisor.retry(supervisionGen);
+            }
+            publishState();
+            return START_STICKY;
+        }
+        if (ACTION_REQUEST_ACCESS_TOKEN.equals(action)) {
+            deliverAccessTokenOnce(intent.getLongExtra(EXTRA_ACCESS_TOKEN_REQUEST_ID, 0L));
+            return START_STICKY;
+        }
+        if (ACTION_START.equals(action)) {
+            // MainActivity 已先同步 commit(true)；这里幂等补齐并确保前台资源就绪。
+            ControlLifecycle.commitBackgroundWanted(this, true);
+            initializeForeground();
+        }
+        if (ACTION_STOP.equals(action)) {
             requestStop(ServiceClient.STOP_REASON_USER);
-        } else if (intent != null && ACTION_SHOW_PREVIEW.equals(intent.getAction())) {
+        } else if (ACTION_SHOW_PREVIEW.equals(action)) {
             // 主页胶囊重开、独立预览页“小窗”与三态面板快捷拉回共用：只清本会话临时收起。
             dismissedGeneration = null;
             publishState();
-        } else if (intent != null && ACTION_SELECT_PRIMARY.equals(intent.getAction())) {
+        } else if (ACTION_SELECT_PRIMARY.equals(action)) {
             selectMode(ServiceClient.MODE_PRIMARY);
-        } else if (intent != null && ACTION_SELECT_VIRTUAL.equals(intent.getAction())) {
+        } else if (ACTION_SELECT_VIRTUAL.equals(action)) {
             selectMode(ServiceClient.MODE_VIRTUAL);
         } else {
-            // Activity 返回或授权通知后只刷新进程内状态；不会创建第二条网络轮询。
+            // Activity 返回、授权通知或 ACTION_REFRESH 都只刷新进程内状态，
+            // 并请监督线程重新发布一次 Shizuku/双进程投影；不新增网络轮询。
+            if (supervisor != null) {
+                supervisor.requestRefresh(supervisionGen);
+            }
             publishState();
         }
+        if (supervisor != null) {
+            supervisor.ensureStarted(supervisionGen);
+        }
         return START_STICKY;
+    }
+
+    /**
+     * 仅在后台意图仍为 true 且配置组已就绪时按需单次回传 access_token。
+     * 令牌不进入 Snapshot、状态投影、日志或 SharedPreferences；requestId 原样回显，
+     * 让 MainActivity 丢弃已被新请求/隐藏取代的迟到明文。
+     */
+    private void deliverAccessTokenOnce(long requestId) {
+        if (!ControlLifecycle.readBackgroundWanted(this)) {
+            return;
+        }
+        SelfDeploySupervisor current = supervisor;
+        String token = current == null || !current.configReady() ? null : current.accessToken();
+        if (token == null || !SelfDeployTokens.isLowerHex64(token)) {
+            return;
+        }
+        String deliver = token;
+        main.post(() -> {
+            if (!destroyed && application != null) {
+                application.deliverAccessToken(requestId, deliver);
+            }
+        });
+    }
+
+    /** 关闭后台的独立工作线程：2s 撤权 + 3s/6s 关双进程，绝不阻塞主线程。 */
+    private void shutdownBackground() {
+        awaitStopWorkerBounded(2000L);
+        SelfDeploySupervisor current = supervisor;
+        if (current != null) {
+            current.stopAll(3000L, 6000L, null);
+        }
+        main.post(() -> {
+            if (destroyed) {
+                return;
+            }
+            stopForeground(STOP_FOREGROUND_REMOVE);
+            stopSelf();
+        });
+    }
+
+    /** 轮换的独立工作线程：先有界撤权停双进程，再由监督器原子替换并重启。 */
+    private void rotateAccessToken(long generation) {
+        awaitStopWorkerBounded(2000L);
+        SelfDeploySupervisor current = supervisor;
+        if (current == null) {
+            main.post(() -> {
+                rotationInFlight = false;
+                publishState();
+            });
+            return;
+        }
+        current.rotateAccessToken(generation, () -> main.post(() -> {
+            rotationInFlight = false;
+            publishState();
+        }));
+    }
+
+    /**
+     * 在有界时间内等待既有 STOP 链路确认。超时不阻塞后续停服；
+     * 同时清除 persisted stop_pending，避免下次重开被旧意图永久阻塞。
+     * 调用方已在主线程建立新的停止意图并提交到 stopWorker。
+     */
+    private void awaitStopWorkerBounded(long timeoutMs) {
+        long deadline = SystemClock.elapsedRealtime() + Math.max(0L, timeoutMs);
+        while (stopPending && SystemClock.elapsedRealtime() < deadline) {
+            try {
+                Thread.sleep(50L);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+        if (stopPending) {
+            main.post(this::forceClearStopPending);
+        }
+    }
+
+    /** 停服/轮换超时后的本地止损：不伪装服务已受理，只保证下次重开可准入。 */
+    private void forceClearStopPending() {
+        if (destroyed) {
+            return;
+        }
+        stopPending = false;
+        stopError = null;
+        pendingStopReason = ServiceClient.STOP_REASON_USER;
+        commandEpoch++;
+        getSharedPreferences(PREFERENCES, MODE_PRIVATE).edit()
+                .putBoolean(STOP_PENDING, false)
+                .putString(STOP_PENDING_REASON, ServiceClient.STOP_REASON_USER)
+                .putLong(STOP_SEQ, stopSeq)
+                .commit();
+        publishState();
     }
 
     /** Activity 只能提交明确的用户选择；动作值私有，外部 Intent 或 Agent 命令均不能授予主屏访问。 */
@@ -270,6 +457,10 @@ public final class ControlService extends Service {
      * STOP 不等待同步、设备工作或清理：这里只做本地失效与持久化，网络在专用 worker。
      */
     private void requestStop(String reason) {
+        requestStop(reason, false);
+    }
+
+    private void requestStop(String reason, boolean newIntent) {
         DiagnosticLog.event(DiagnosticLog.Event.STOP_REQUESTED, null, reason);
         commandEpoch++;
         displays.release();
@@ -282,7 +473,7 @@ public final class ControlService extends Service {
                 ? ServiceClient.STOP_REASON_USER : reason;
         stopError = null;
         // 新意图必须取得新的进程内单调序号；只有本次运行中尚未送达的同一意图才可复用序号。
-        if (!alreadyPending || stopDelivered) {
+        if (newIntent || !alreadyPending || stopDelivered) {
             stopSeq++;
             DiagnosticLog.event(DiagnosticLog.Event.STOP_SEQ_ADVANCED, null, null);
         }
@@ -302,8 +493,18 @@ public final class ControlService extends Service {
         publishState();
     }
 
+    private boolean localModeReady() {
+        return !stopPending && !shuttingDownBackground && !rotationInFlight
+                && (supervisor == null || !supervisor.isRotating());
+    }
+
     private void sendSync() {
         if (syncInFlight || !foreground) {
+            return;
+        }
+        // 配置组与两枚令牌尚未就绪时不发控制同步，避免把尚无端口的启动窗口
+        // 误报成连接失败；监督器就绪后的下一拍会自然恢复。
+        if (supervisor != null && !supervisor.configReady()) {
             return;
         }
         syncInFlight = true;
@@ -312,7 +513,7 @@ public final class ControlService extends Service {
         Boolean powerInteractive = powerManager == null ? null : powerManager.isInteractive();
         Boolean keyguardLocked = keyguardManager == null ? null : keyguardManager.isKeyguardLocked();
         ServiceClient.SyncRequest request = new ServiceClient.SyncRequest(selectedMode, modeGeneration,
-                !stopPending, foreground && visible, visible, foreground,
+                localModeReady(), foreground && visible, visible, foreground,
                 powerInteractive, keyguardLocked, primaryDisplay(), displays.descriptor(),
                 pendingDisplayLost,
                 new ArrayList<>(pendingResults.values()), messageAcksForRequest(),
@@ -533,9 +734,10 @@ public final class ControlService extends Service {
 
     /** 每次请求重读配置，部署或换凭据无需重启 Activity/服务。 */
     private ConnectionConfig loadConfig() throws ConnectionConfig.ConfigException {
-        ConnectionConfig config = ConnectionConfig.load(new File(getFilesDir(), "connection.json"));
+        ConnectionConfig config = ConnectionConfig.load(new File(getFilesDir(),
+                "self-deploy/connection.json"));
         if (config == null) {
-            throw new ConnectionConfig.ConfigException("尚未配置连接；请由部署流程写入 files/connection.json。");
+            throw new ConnectionConfig.ConfigException("尚未配置连接；请打开控制 App 完成自部署初始化。");
         }
         return config;
     }
@@ -804,7 +1006,8 @@ public final class ControlService extends Service {
     }
 
     private void publishState() {
-        if (destroyed) {
+        if (destroyed || !heavyInitialized || application == null || overlay == null
+                || displays == null || messageStore == null) {
             return;
         }
         long now = SystemClock.elapsedRealtime();
@@ -829,7 +1032,8 @@ public final class ControlService extends Service {
                 selectedMode, primaryDisplay(), display, displayError, cleanupPending,
                 fresh, fresh ? age : -1, connectionTitle, connectionDetail, serviceInstanceId,
                 fresh ? latestControl : null, unreadMessages,
-                lastEndedSessionSummary, lastObservedWorkSummary);
+                lastEndedSessionSummary, lastObservedWorkSummary,
+                supervisor == null ? SelfDeployStatus.inactive() : supervisor.status());
         application.publish(snapshot);
         // 渲染器只在息屏时停止绘制；帧队列仍被排空，亮屏后无需重建 EGL 资源。
         if (renderer != null) {
@@ -939,68 +1143,54 @@ public final class ControlService extends Service {
         destroyed = true;
         foreground = false;
         commandEpoch++;
-        // 开发组件的停止与前台服务生命周期解耦：立即关闭桥接和控制进程，
-        // UserService 的精确 stopU2/解绑在独立线程上完成，不阻塞 STOP 收尾。
-        stopShizukuDevelopment();
-        application.unsubscribeMainActivityVisibility(mainActivityVisibilityListener);
-        application.unsubscribePreviewActivityVisibility(previewActivityVisibilityListener);
+        if (supervisor != null) {
+            // 立即关闭两个保活写端并强杀残留子进程；UserService 的精确 stopU2/解绑
+            // 在独立线程完成，不阻塞 STOP 收尾。
+            supervisor.shutdownNow();
+        }
+        SelfDeployShizuku.setDisplayInputGuard(null);
+        if (application != null) {
+            application.unsubscribeMainActivityVisibility(mainActivityVisibilityListener);
+            application.unsubscribePreviewActivityVisibility(previewActivityVisibilityListener);
+        }
         main.removeCallbacksAndMessages(null);
         // 先移除两个 UI 出口，再让 Host 释放显示；Host 负责在 createSettled 后关闭渲染器。
-        previewOverlay.close();
-        application.setRenderer(null);
-        overlay.close();
-        displays.close();
-        client.close();
+        if (previewOverlay != null) {
+            previewOverlay.close();
+        }
+        if (application != null) {
+            application.setRenderer(null);
+        }
+        if (overlay != null) {
+            overlay.close();
+        }
+        if (displays != null) {
+            displays.close();
+        }
+        if (client != null) {
+            client.close();
+        }
         syncWorker.shutdownNow();
         stopWorker.shutdownNow();
-        if (wakeLock.isHeld()) {
-            wakeLock.release();
+        shutdownWorker.shutdownNow();
+        supervisorWorker.shutdownNow();
+        if (wakeLock != null) {
+            try {
+                if (wakeLock.isHeld()) {
+                    wakeLock.release();
+                }
+            } catch (Throwable ignored) {
+                // The system may already have released it during process teardown.
+            }
         }
         stopForeground(STOP_FOREGROUND_REMOVE);
-        application.publish(new ControlState(false, notificationsEnabled(), false, false, null, false,
-                stopPending, stopSeq, stopError, selectedMode, null, null, null, true,
-                false, -1, "后台已结束",
-                "重新启动后台后恢复同步，并默认使用虚拟屏。", null, null,
-                messageStore == null ? 0 : messageStore.unreadCount(), null, null));
+        if (application != null) {
+            application.publish(ControlState.inactive());
+        }
         super.onDestroy();
     }
 
     @Override public IBinder onBind(Intent intent) {
         return null;
-    }
-
-    /**
-     * 显式 Shizuku 开发 APK 才包含 com.mobileuse.vnext.ShizukuDevelopment。
-     * 标准 ADB 构建用反射保持共享 ControlService 可编译，且不会加载 Shizuku API。
-     */
-    private void startShizukuDevelopment() {
-        try {
-            Class<?> development = Class.forName("com.mobileuse.vnext.ShizukuDevelopment");
-            development.getMethod("start", Context.class).invoke(null, this);
-            // 定向输入的 App 侧授权：请求层核对 App 实例与创建命令 UUID，
-            // 执行层再核对当前 Shizuku 虚拟尝试的正显示 ID。
-            development.getMethod("setDisplayInputGuard", DisplayInputGuard.class)
-                    .invoke(null, new DisplayInputGuard() {
-                        @Override public boolean acceptsDisplayInput(int displayId) {
-                            return ControlService.this.acceptsDisplayInput(displayId);
-                        }
-
-                        @Override public boolean acceptsDisplayRequest(
-                                String appInstance, String createCommand) {
-                            return ControlService.this.acceptsDisplayRequest(appInstance, createCommand);
-                        }
-                    });
-        } catch (ReflectiveOperationException | LinkageError ignored) {
-            // 标准 APK：没有开发组件。
-        }
-    }
-
-    private void stopShizukuDevelopment() {
-        try {
-            Class<?> development = Class.forName("com.mobileuse.vnext.ShizukuDevelopment");
-            development.getMethod("stop").invoke(null);
-        } catch (ReflectiveOperationException | LinkageError ignored) {
-            // 标准 APK：没有开发组件。
-        }
     }
 }

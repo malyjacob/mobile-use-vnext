@@ -24,20 +24,6 @@ func TestParseResultMode(t *testing.T) {
 	}
 }
 
-func TestStdioResultModePassThrough(t *testing.T) {
-	args := stdioAdapterArgs("private.json", resultModeText)
-	joined := strings.Join(args, "\x00")
-	for _, want := range []string{
-		"-transport\x00stdio",
-		"-config\x00private.json",
-		"-result-mode\x00text",
-	} {
-		if !strings.Contains(joined, want) {
-			t.Fatalf("stdio args omit %q: %#v", want, args)
-		}
-	}
-}
-
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) {

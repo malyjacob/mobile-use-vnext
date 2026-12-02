@@ -3,10 +3,10 @@ package com.mobileuse.vnext;
 import android.os.IBinder;
 
 /**
- * Process-local bridge from {@code ControlService} to the development-only
- * Shizuku display registry. A prepared endpoint is consumed exactly once by
- * the matching display attempt; the registry keeps the session alive until the
- * attempt releases it.
+ * Process-local bridge from {@code ControlService} to the Shizuku display
+ * registry. A prepared endpoint is consumed exactly once by the matching
+ * display attempt; the registry keeps the session alive until the attempt
+ * releases it.
  */
 public interface DisplayHelperProvider {
 

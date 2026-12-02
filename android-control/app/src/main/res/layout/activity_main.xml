@@ -56,6 +56,14 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
                     android:accessibilityLiveRegion="polite" />
+
+                <TextView
+                    android:id="@+id/fallback_selfdeploy"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:accessibilityLiveRegion="polite"
+                    android:text="@string/fallback_selfdeploy_loading" />
             </LinearLayout>
         </ScrollView>
 
@@ -65,6 +73,13 @@
             android:layout_height="wrap_content"
             android:minHeight="48dp"
             android:text="@string/stop_operation" />
+
+        <Button
+            android:id="@+id/fallback_shutdown"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="44dp"
+            android:text="@string/fallback_shutdown_background" />
 
         <Button
             android:id="@+id/fallback_start"

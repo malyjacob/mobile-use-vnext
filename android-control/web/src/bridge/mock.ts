@@ -1,9 +1,26 @@
-import type { MessageDetail, MessagesPayload, ScreenMode, Snapshot, ThemeMode } from './types';
+import type { MessageDetail, MessagesPayload, ScreenMode, SelfDeploy, Snapshot, ThemeMode } from './types';
 
 const display = { displayId: 12, width: 1080, height: 2400, densityDpi: 420, rotation: 0, generation: '8f0b2e2e-1a2b-4c3d-8e9f' };
+const DEV_ACCESS_TOKEN = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+const idleRole: SelfDeploy['service'] = {
+  state: 'running', stateLabel: '运行中', retries: 0, fault: null, faultLabel: null, retryable: false,
+};
+const selfDeploy: SelfDeploy = {
+  published: true,
+  backgroundWanted: true,
+  configReady: true,
+  rotating: false,
+  faultCode: null,
+  faultLabel: null,
+  mcpUrl: 'http://127.0.0.1:18882/mcp',
+  httpUrl: 'http://127.0.0.1:18880',
+  shizuku: { state: 'ready', stateLabel: 'Shizuku 已授权', userService: true, bridge: 'connected', bridgeLabel: '桥接已连接' },
+  service: idleRole,
+  mcp: idleRole,
+};
 const base: Snapshot = {
   bridgeVersion: 1,
-  appVersion: '0.42.0',
+  appVersion: '0.44.0',
   contractVersion: '37',
   statusKind: 'standby',
   tone: 'neutral',
@@ -20,6 +37,7 @@ const base: Snapshot = {
     overlayIssue: null, previewEnabled: true, stopReady: true, stopPending: false, stopSeq: 4, stopError: null, cleanupUnconfirmed: false },
   messages: { unread: 2, total: 3, revision: 5 },
   theme: { mode: 'system', resolvedDark: false },
+  selfDeploy,
 };
 
 const active: NonNullable<Snapshot['control']['session']> = {
@@ -69,7 +87,20 @@ export const presets: Record<string, Snapshot> = {
     // 后台未运行即 connected=false → 失鲜，原生主文案与进度行同为此句。
     overlayProgress: '连接中断 · 服务状态未知',
     connection: { ...offline, title: '未启动' }, mode: { ...base.mode, ready: false, display: null, primaryDisplay: null },
-    local: { ...base.local, backgroundRunning: false, overlayReady: false, stopReady: false, stopSeq: 0 }, control: staleControl },
+    local: { ...base.local, backgroundRunning: false, overlayReady: false, stopReady: false, stopSeq: 0 }, control: staleControl,
+    selfDeploy: { ...selfDeploy, published: false, backgroundWanted: false, configReady: false,
+      shizuku: { state: 'unknown', stateLabel: 'Shizuku 状态未知', userService: false, bridge: 'unknown', bridgeLabel: '桥接状态未知' },
+      service: { ...idleRole, state: 'unknown', stateLabel: '状态未知' },
+      mcp: { ...idleRole, state: 'unknown', stateLabel: '状态未知' } } },
+  selfDeployFailed: { ...base, statusKind: 'blocked', tone: 'red', primaryText: '控制不可用 · 查看原因',
+    selfDeploy: { ...selfDeploy, faultCode: 'service_exit_6', faultLabel: '服务端口监听失败',
+      service: { state: 'failed', stateLabel: '故障', retries: 2, fault: 'service_exit_6', faultLabel: '服务端口监听失败', retryable: false },
+      mcp: { ...idleRole, state: 'stopped', stateLabel: '已停止' } } },
+  shizukuDenied: { ...base, statusKind: 'standby', tone: 'amber',
+    selfDeploy: { ...selfDeploy, configReady: false,
+      shizuku: { state: 'denied', stateLabel: 'Shizuku 授权被拒绝', userService: false, bridge: 'lost', bridgeLabel: '桥接已断开' },
+      service: { ...idleRole, state: 'starting', stateLabel: '启动中' },
+      mcp: { ...idleRole, state: 'stopped', stateLabel: '已停止' } } },
   recovering: { ...base, statusKind: 'recovering', tone: 'amber', primaryText: '正在核验当前控制能力',
     overlayProgress: '正在核验当前控制能力',
     control: { ...base.control, availability: { state: 'recovering', reason: null, label: '核验中' } } },
@@ -159,6 +190,38 @@ export function installMock() {
     openVirtualDisplayPreview: () => toast('已打开预览'),
     startBackground: () => usePreset(presets.standby),
     requestStop: () => usePreset(presets.stopPending),
+    shutdownBackground: () => { usePreset(presets.bgStopped); toast('后台已关闭'); },
+    retrySelfDeploy: () => { usePreset(presets.standby); toast('已重新启动自部署服务'); },
+    requestShizukuPermission: () => {
+      state.selfDeploy = { ...state.selfDeploy, configReady: true,
+        shizuku: { state: 'ready', stateLabel: 'Shizuku 已授权', userService: true, bridge: 'connected', bridgeLabel: '桥接已连接' } };
+      pushSnapshot();
+      toast('Shizuku 已授权');
+    },
+    requestAccessToken: () => {
+      if (!state.local.backgroundRunning || !state.selfDeploy.configReady) return toast('接入密钥尚未就绪');
+      window.ControlUI?.accessToken(DEV_ACCESS_TOKEN);
+    },
+    copyAccessToken: () => toast('已复制接入密钥'),
+    cancelAccessTokenRequest: () => {},
+    rotateAccessToken: () => {
+      if (state.selfDeploy.rotating) return;
+      state.selfDeploy = { ...state.selfDeploy, rotating: true };
+      pushSnapshot();
+      window.setTimeout(() => {
+        state.selfDeploy = { ...state.selfDeploy, rotating: false };
+        pushSnapshot();
+        toast('已生成新接入密钥');
+      }, 800);
+    },
+    copyMcpUrl: () => {
+      void navigator.clipboard?.writeText(state.selfDeploy.mcpUrl)
+        .then(() => toast('已复制 HTTP-MCP 地址'), () => toast('无法访问剪贴板'));
+    },
+    copyHttpUrl: () => {
+      void navigator.clipboard?.writeText(state.selfDeploy.httpUrl)
+        .then(() => toast('已复制裸 HTTP 地址'), () => toast('无法访问剪贴板'));
+    },
     setTheme: mode => { theme = mode; sendTheme(); },
     openControlNotificationSettings: () => {
       state.local.controlNotificationsEnabled = true;

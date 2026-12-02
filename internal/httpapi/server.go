@@ -46,7 +46,8 @@ type Server struct {
 	handler  http.Handler
 }
 
-// New creates the HTTP server. The caller starts ListenAndServe.
+// New creates the HTTP server. The caller obtains a listener with Listen and
+// then runs Serve.
 func New(cfg Config, eng *engine.Engine, log *eventlog.Logger) *Server {
 	s := &Server{cfg: cfg, engine: eng, log: log, delivery: &deliveryLimiter{}}
 	mux := http.NewServeMux()
@@ -81,15 +82,23 @@ func New(cfg Config, eng *engine.Engine, log *eventlog.Logger) *Server {
 // Handler exposes the routes for tests.
 func (s *Server) Handler() http.Handler { return s.handler }
 
-// ListenAndServe binds the configured loopback address and serves until closed.
-func (s *Server) ListenAndServe() error {
+// Listen binds the configured loopback address synchronously. A bind failure is
+// returned to the process assembly, which owns the structural exit code; no
+// serving goroutine sees the error first.
+func (s *Server) Listen() (net.Listener, error) {
 	address := net.JoinHostPort(s.cfg.Host, fmt.Sprintf("%d", s.cfg.Port))
 	listener, err := net.Listen("tcp", address)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	s.http.Addr = address
-	err = s.http.Serve(listener)
+	return listener, nil
+}
+
+// Serve serves on an already bound listener until Shutdown. A normal close is
+// reported as nil; every other unexpected listener failure is returned.
+func (s *Server) Serve(listener net.Listener) error {
+	err := s.http.Serve(listener)
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
 	}

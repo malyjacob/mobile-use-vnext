@@ -44,6 +44,11 @@
     <!-- 原生回退层：WebView 未就绪或渲染进程退出时仍提供状态与停止入口。 -->
     <string name="fallback_loading">正在加载控制界面…</string>
     <string name="fallback_error">控制界面加载失败</string>
+    <string name="fallback_selfdeploy_loading">自部署：状态未知</string>
     <string name="fallback_start_background">启动后台服务</string>
     <string name="fallback_reload">重新加载界面</string>
+    <string name="fallback_shutdown_background">关闭后台</string>
+    <string name="shutdown_background_title">关闭后台？</string>
+    <string name="shutdown_background_detail">将停止两个本机服务与前台服务，所有 Agent 连接会断开；接入密钥、会话账本与消息会保留，重新打开本 App 即可恢复。\n\n只结束当前会话请使用「停止操作」。</string>
+    <string name="shutdown_background_confirm">关闭后台</string>
 </resources>

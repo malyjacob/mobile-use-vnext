@@ -13,7 +13,7 @@ import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 
 /**
- * 私有 files/connection.json 的读取边界；不缓存配置，允许部署后立即重新配对。
+ * 私有 files/self-deploy/connection.json 的读取边界；不缓存配置，允许配置更新后立即重新配对。
  * 仅接受手机本机 HTTP 服务地址，避免把 Bearer 凭据发送到其他主机。
  * 任何解析错误只提供固定说明，不向界面或日志输出配置原文。
  */

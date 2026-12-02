@@ -48,6 +48,40 @@ export interface UiEnvironment {
   insets: { top: number; right: number; bottom: number; left: number };
 }
 
+export type ShizukuState = 'unavailable' | 'permission_required' | 'connecting' | 'ready' | 'denied' | 'stopped' | 'unknown';
+export type BridgeState = 'idle' | 'connected' | 'lost' | 'unknown';
+export type RoleState = 'stopped' | 'starting' | 'running' | 'backoff' | 'failed' | 'unknown';
+
+export interface SelfDeployRole {
+  state: RoleState;
+  stateLabel: Text;
+  retries: number;
+  fault: Text;
+  faultLabel: Text;
+  retryable: boolean;
+}
+
+/** 自部署监督器投影；不含令牌、路径或异常原文。 */
+export interface SelfDeploy {
+  published: boolean;
+  backgroundWanted: boolean;
+  configReady: boolean;
+  rotating: boolean;
+  faultCode: Text;
+  faultLabel: Text;
+  mcpUrl: string;
+  httpUrl: string;
+  shizuku: {
+    state: ShizukuState;
+    stateLabel: Text;
+    userService: boolean;
+    bridge: BridgeState;
+    bridgeLabel: Text;
+  };
+  service: SelfDeployRole;
+  mcp: SelfDeployRole;
+}
+
 export interface Snapshot {
   bridgeVersion: 1;
   appVersion: Text;
@@ -111,6 +145,7 @@ export interface Snapshot {
   };
   messages: MessageCounts;
   theme: { mode: ThemeMode; resolvedDark: boolean };
+  selfDeploy: SelfDeploy;
 }
 
 export interface ControlNative {
@@ -118,6 +153,16 @@ export interface ControlNative {
   requestSnapshot(): void;
   startBackground(): void;
   requestStop(): void;
+  shutdownBackground(): void;
+  retrySelfDeploy(): void;
+  requestShizukuPermission(): void;
+  requestAccessToken(): void;
+  copyAccessToken(): void;
+  /** 取消尚未完成的单次查看请求；迟到的原生明文不得再进入页面。 */
+  cancelAccessTokenRequest(): void;
+  rotateAccessToken(): void;
+  copyMcpUrl(): void;
+  copyHttpUrl(): void;
   selectMode(mode: ScreenMode): void;
   setPreviewEnabled(enabled: boolean): void;
   openVirtualDisplayPreview(): void;
@@ -141,6 +186,8 @@ export interface ControlUI {
   config(env: UiEnvironment): void;
   back(): boolean;
   toast(text: string): void;
+  /** 单次按需下发的明文接入密钥；页面收到后只保存在内存，隐藏/切走即清空。 */
+  accessToken(token: string): void;
 }
 
 declare global {

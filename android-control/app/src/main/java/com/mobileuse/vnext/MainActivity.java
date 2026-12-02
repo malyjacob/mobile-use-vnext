@@ -5,6 +5,9 @@ import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.NotificationManager;
+import android.content.ClipData;
+import android.content.ClipDescription;
+import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
@@ -16,6 +19,8 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PersistableBundle;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.text.TextUtils;
 import android.util.Log;
@@ -41,6 +46,10 @@ import android.window.OnBackInvokedDispatcher;
 
 import org.json.JSONObject;
 
+import java.util.regex.Pattern;
+
+import rikka.shizuku.Shizuku;
+
 /** Main-display WebView shell with an independent native status and STOP surface. */
 public final class MainActivity extends Activity {
     static final String ACTION_OPEN_MESSAGE_CENTER = "com.mobileuse.vnext.OPEN_MESSAGE_CENTER";
@@ -50,6 +59,10 @@ public final class MainActivity extends Activity {
     private static final String PENDING_ROUTE = "pendingNavigationRoute";
     private static final int CONTROL_NOTIFICATION_PERMISSION = 1;
     private static final int MESSAGE_NOTIFICATION_PERMISSION = 2;
+    private static final int SHIZUKU_PERMISSION_REQUEST = 0x5348;
+    private static final long ACCESS_TOKEN_WAIT_MS = 8000L;
+    private static final long BACKGROUND_START_COALESCE_MS = 1000L;
+    private static final Pattern ACCESS_TOKEN_FORMAT = Pattern.compile("[0-9a-f]{64}");
     private static final int SAFE_INSET_TYPES = WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout();
     private static final int SYSTEM_BAR_APPEARANCE = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
             | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
@@ -58,17 +71,25 @@ public final class MainActivity extends Activity {
     private final Object lifecycleIdentity = new Object();
     private final ControlApplication.Listener listener = this::render;
     private final OnBackInvokedCallback webBack = () -> sendControlUi("back", "");
+    private final Shizuku.OnRequestPermissionResultListener shizukuPermissionListener =
+            this::onShizukuPermissionResult;
+    private final ControlApplication.AccessTokenListener accessTokenListener =
+            this::onAccessTokenDelivered;
+    private final Runnable accessTokenTimeout = this::onAccessTokenTimeout;
     private ControlApplication application;
     private FrameLayout root;
     private View fallback;
     private TextView fallbackBadge;
     private TextView fallbackPrimary;
     private TextView fallbackDetail;
+    private TextView fallbackSelfDeploy;
     private Button fallbackStop;
+    private Button fallbackShutdown;
     private Button fallbackStart;
     private Button fallbackReload;
     private WebView webView;
     private AlertDialog primaryConfirmation;
+    private AlertDialog shutdownConfirmation;
     private Insets safeInsets = Insets.NONE;
     private boolean started;
     private boolean destroyed;
@@ -77,9 +98,13 @@ public final class MainActivity extends Activity {
     private boolean canGoBackFromJs;
     private boolean backRegistered;
     private boolean resolvedDark;
+    private boolean shizukuPermissionListenerRegistered;
     private int backgroundColor;
     private String pendingNavigationRoute;
     private String lastSnapshotJson;
+    private long lastBackgroundStartElapsed = -1L;
+    // 页面请求与 Service 回传共享的单调序号闸门；迟到/取消后的明文一律丢弃。
+    private final AccessTokenRequestGate accessTokenGate = new AccessTokenRequestGate();
 
     @Override public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -95,9 +120,12 @@ public final class MainActivity extends Activity {
         fallbackPrimary = findViewById(R.id.fallback_primary);
         fallbackDetail = findViewById(R.id.fallback_detail);
         fallbackStop = findViewById(R.id.fallback_stop);
+        fallbackShutdown = findViewById(R.id.fallback_shutdown);
         fallbackStart = findViewById(R.id.fallback_start);
         fallbackReload = findViewById(R.id.fallback_reload);
+        fallbackSelfDeploy = findViewById(R.id.fallback_selfdeploy);
         fallbackStop.setOnClickListener(view -> requestStop());
+        fallbackShutdown.setOnClickListener(view -> confirmShutdownBackground());
         fallbackStart.setOnClickListener(view -> startBackground());
         fallbackReload.setOnClickListener(view -> loadWebView());
         bindInsets();
@@ -108,9 +136,9 @@ public final class MainActivity extends Activity {
             pendingNavigationRoute = savedInstanceState.getString(PENDING_ROUTE);
         }
         showFallback(false);
-        if (!application.state().backgroundRunning) {
-            startBackground();
-        }
+        // 与 startForegroundService() 同一生命周期入口：先同步落盘 background_wanted=true，
+        // 再提交启动；页面重建/重复打开由 1s 窗口合并，Service 侧再按代次合并。
+        ensureBackgroundStart(false);
         // Initialize Chromium after the first traversal has drawn the native controls.
         root.postOnAnimation(() -> root.post(this::loadWebView));
     }
@@ -122,6 +150,10 @@ public final class MainActivity extends Activity {
         }
         started = true;
         application.reportMainActivityVisibility(lifecycleIdentity, true);
+        // 用户把 App 带回前台即表达“后台应当运行”；先同步 commit 再合并提交启动。
+        ensureBackgroundStart(false);
+        application.subscribeAccessToken(accessTokenListener);
+        registerShizukuPermissionListener();
         if (webReady) {
             presentReadyPage();
         }
@@ -140,7 +172,11 @@ public final class MainActivity extends Activity {
         started = false;
         unregisterBackCallback();
         dismissPrimaryConfirmation();
+        dismissShutdownConfirmation();
+        clearPendingAccessToken();
+        unregisterShizukuPermissionListener();
         if (application != null) {
+            application.unsubscribeAccessToken(accessTokenListener);
             application.unsubscribe(listener);
             application.reportMainActivityVisibility(lifecycleIdentity, false);
         }
@@ -188,7 +224,11 @@ public final class MainActivity extends Activity {
         unregisterBackCallback();
         destroyWebView(false);
         dismissPrimaryConfirmation();
+        dismissShutdownConfirmation();
+        clearPendingAccessToken();
+        unregisterShizukuPermissionListener();
         if (application != null) {
+            application.unsubscribeAccessToken(accessTokenListener);
             application.unsubscribe(listener);
             application.reportMainActivityVisibility(lifecycleIdentity, false);
         }
@@ -329,6 +369,7 @@ public final class MainActivity extends Activity {
         canGoBackFromJs = false;
         unregisterBackCallback();
         dismissPrimaryConfirmation();
+        dismissShutdownConfirmation();
         if (webView != null) {
             webView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         }
@@ -363,8 +404,12 @@ public final class MainActivity extends Activity {
     private void renderFallback(ControlState state) {
         setTextIfChanged(fallbackPrimary, state.primaryText());
         setTextIfChanged(fallbackDetail, connectionLine(state));
+        setTextIfChanged(fallbackSelfDeploy, state.selfDeployLine());
         fallbackStop.setVisibility(state.backgroundRunning ? View.VISIBLE : View.GONE);
         fallbackStop.setEnabled(state.backgroundRunning && !state.stopPending);
+        // 「停止操作」只撤当前会话；「关闭后台」停双服务与前台服务，二者不能互相替代。
+        fallbackShutdown.setVisibility(state.backgroundRunning ? View.VISIBLE : View.GONE);
+        fallbackShutdown.setEnabled(state.backgroundRunning);
         fallbackStart.setVisibility(state.backgroundRunning ? View.GONE : View.VISIBLE);
         fallbackStart.setEnabled(!state.backgroundRunning);
     }
@@ -430,10 +475,14 @@ public final class MainActivity extends Activity {
         fallbackBadge.setTextColor(colors.secondaryText);
         fallbackPrimary.setTextColor(colors.primaryText);
         fallbackDetail.setTextColor(colors.secondaryText);
+        fallbackSelfDeploy.setTextColor(colors.secondaryText);
         fallbackBadge.setTextSize(14);
         fallbackPrimary.setTextSize(23);
         fallbackDetail.setTextSize(16);
+        fallbackSelfDeploy.setTextSize(13);
         styleFallbackButton(fallbackStop, colors.stopSurface, colors.stopText, disabled);
+        // 次要入口：关闭后台使用普通按钮底色，视觉上不与红色停止主操作混淆。
+        styleFallbackButton(fallbackShutdown, colors.buttonSurface, colors.primaryText, disabled);
         styleFallbackButton(fallbackStart, colors.buttonSurface, colors.primaryText, disabled);
         styleFallbackButton(fallbackReload, colors.buttonSurface, colors.primaryText, disabled);
         applyFallbackPadding(safeInsets);
@@ -505,7 +554,7 @@ public final class MainActivity extends Activity {
 
     private void updateBackCallback() {
         if (!canSendControlUi() || !canGoBackFromJs || primaryConfirmation != null
-                || fallback.getVisibility() == View.VISIBLE) {
+                || shutdownConfirmation != null || fallback.getVisibility() == View.VISIBLE) {
             unregisterBackCallback();
         } else if (!backRegistered) {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, webBack);
@@ -573,14 +622,262 @@ public final class MainActivity extends Activity {
         }
     }
 
+    /**
+     * 唯一后台启动入口：先同步 {@code commit(background_wanted=true)}，再提交前台服务；
+     * 1s 窗口内合并重复调用，避免 onCreate/onStart 与页面重建各拉一次。
+     */
+    private void ensureBackgroundStart(boolean force) {
+        if (destroyed || isFinishing()) {
+            return;
+        }
+        // commit() 必须先于 startForegroundService()：Service 的 onCreate 会立即读该值，
+        // apply() 的异步落盘可能让 Service 读到旧 false 并直接 stopSelf()。
+        if (!ControlLifecycle.commitBackgroundWanted(this, true)) {
+            showToast("无法保存后台启动状态");
+            return;
+        }
+        long now = SystemClock.elapsedRealtime();
+        if (!force && lastBackgroundStartElapsed >= 0
+                && now - lastBackgroundStartElapsed < BACKGROUND_START_COALESCE_MS) {
+            return;
+        }
+        lastBackgroundStartElapsed = now;
+        try {
+            startForegroundService(new Intent(this, ControlService.class)
+                    .setAction(ControlService.ACTION_START));
+        } catch (IllegalStateException | SecurityException unavailable) {
+            showToast("无法启动后台服务");
+        }
+    }
+
     void startBackground() {
-        if (application.state().backgroundRunning) {
+        ensureBackgroundStart(true);
+    }
+
+    /**
+     * 「关闭后台」只走 startService()（不是 startForegroundService）：请求由 Service
+     * 主线程同步落盘 false、递增托管代次并有界停双进程；Activity 不写该偏好。
+     */
+    void shutdownBackground() {
+        clearPendingAccessToken();
+        try {
+            startService(new Intent(this, ControlService.class)
+                    .setAction(ControlService.ACTION_SHUTDOWN_BACKGROUND));
+        } catch (IllegalStateException | SecurityException unavailable) {
+            showToast("无法关闭后台服务");
+        }
+    }
+
+    void retrySelfDeploy() {
+        ControlState state = application.state();
+        if (!state.backgroundRunning) {
+            showToast("后台未运行");
             return;
         }
         try {
-            startForegroundService(new Intent(this, ControlService.class).setAction(ControlService.ACTION_START));
+            startService(new Intent(this, ControlService.class)
+                    .setAction(ControlService.ACTION_RETRY_SELF_DEPLOY));
         } catch (IllegalStateException | SecurityException unavailable) {
-            showToast("无法启动后台服务");
+            showToast("无法重试自部署");
+        }
+    }
+
+    /** Web 已做二次确认；这里只做本机前提检查并派发串行轮换请求。 */
+    void rotateAccessToken() {
+        ControlState state = application.state();
+        if (!state.backgroundRunning) {
+            showToast("后台未运行");
+            return;
+        }
+        if (state.selfDeploy.rotating) {
+            return;
+        }
+        clearPendingAccessToken();
+        try {
+            startService(new Intent(this, ControlService.class)
+                    .setAction(ControlService.ACTION_ROTATE_ACCESS_TOKEN));
+        } catch (IllegalStateException | SecurityException unavailable) {
+            showToast("无法重新生成接入密钥");
+        }
+    }
+
+    /**
+     * Shizuku 授权必须由 Activity 发起；这里只打开系统/Shizuku 授权请求，
+     * 不创建会话、不改变引擎准入。授权结果回调后刷新本地投影并让监督器重评。
+     */
+    void requestShizukuPermission() {
+        try {
+            if (!Shizuku.pingBinder()) {
+                showToast("Shizuku 服务未运行，请先启动 Shizuku");
+                refreshLocalState();
+                return;
+            }
+            if (Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED) {
+                showToast("Shizuku 已授权");
+                refreshRunningService();
+                return;
+            }
+            Shizuku.requestPermission(SHIZUKU_PERMISSION_REQUEST);
+        } catch (RuntimeException | LinkageError unavailable) {
+            showToast("无法请求 Shizuku 授权");
+        }
+    }
+
+    private void registerShizukuPermissionListener() {
+        if (shizukuPermissionListenerRegistered) {
+            return;
+        }
+        try {
+            Shizuku.addRequestPermissionResultListener(shizukuPermissionListener);
+            shizukuPermissionListenerRegistered = true;
+        } catch (RuntimeException | LinkageError unavailable) {
+            // Shizuku 未安装/服务未运行时注册可能失败；授权入口会给出受控提示。
+        }
+    }
+
+    private void unregisterShizukuPermissionListener() {
+        if (!shizukuPermissionListenerRegistered) {
+            return;
+        }
+        shizukuPermissionListenerRegistered = false;
+        try {
+            Shizuku.removeRequestPermissionResultListener(shizukuPermissionListener);
+        } catch (RuntimeException | LinkageError unavailable) {
+            // 服务已退出时注销失败不影响本机状态。
+        }
+    }
+
+    private void onShizukuPermissionResult(int requestCode, int grantResult) {
+        if (requestCode != SHIZUKU_PERMISSION_REQUEST) {
+            return;
+        }
+        mainHandler.post(() -> {
+            if (destroyed) {
+                return;
+            }
+            refreshLocalState();
+            // 监督器在 ACTION_REFRESH / 500ms tick 内重评 binder/UserService/桥接状态。
+            refreshRunningService();
+            showToast(grantResult == PackageManager.PERMISSION_GRANTED
+                    ? "Shizuku 已授权" : "Shizuku 授权未通过");
+        });
+    }
+
+    void requestAccessToken() {
+        requestAccessToken(false);
+    }
+
+    void copyAccessToken() {
+        requestAccessToken(true);
+    }
+
+    /** 页面隐藏/切路由/超时：取消本机待处理请求，Service 的迟到回传按序号丢弃。 */
+    void cancelAccessTokenRequest() {
+        clearPendingAccessToken();
+    }
+
+    /**
+     * 按需单次获取接入密钥。每次请求分配新的单调序号并随 Intent 下发；Service 回传时
+     * 原样带回该序号，Activity 只接受当前 pending 的序号，迟到结果一律丢弃。
+     */
+    private void requestAccessToken(boolean copy) {
+        ControlState state = application.state();
+        if (!state.accessTokenReady()) {
+            showToast(state.selfDeploy.rotating ? "接入密钥正在重置" : "接入密钥尚未就绪");
+            return;
+        }
+        clearPendingAccessToken();
+        long requestId = accessTokenGate.begin(copy);
+        mainHandler.postDelayed(accessTokenTimeout, ACCESS_TOKEN_WAIT_MS);
+        try {
+            startService(new Intent(this, ControlService.class)
+                    .setAction(ControlService.ACTION_REQUEST_ACCESS_TOKEN)
+                    .putExtra(ControlService.EXTRA_ACCESS_TOKEN_REQUEST_ID, requestId));
+        } catch (IllegalStateException | SecurityException unavailable) {
+            clearPendingAccessToken();
+            showToast("无法读取接入密钥");
+        }
+    }
+
+    private void onAccessTokenDelivered(long requestId, String token) {
+        mainHandler.post(() -> {
+            if (destroyed) {
+                return;
+            }
+            AccessTokenRequestGate.Accepted accepted = accessTokenGate.accept(requestId, token);
+            if (accepted == null) {
+                // 无请求、已隐藏/超时/取消或序号不匹配：不把旧结果重新揭示给当前页面。
+                return;
+            }
+            if (token == null || !ACCESS_TOKEN_FORMAT.matcher(token).matches()) {
+                showToast("接入密钥格式异常");
+                return;
+            }
+            if (accepted.copy) {
+                // 复制不经过 WebView：原生直接写带 EXTRA_IS_SENSITIVE 的剪贴板。
+                copyToClipboard("接入密钥", token, true);
+                showToast("已复制接入密钥");
+                return;
+            }
+            if (!sendControlUi("accessToken", JSONObject.quote(token))) {
+                showToast("控制界面不可用，请重试");
+            }
+        });
+    }
+
+    private void onAccessTokenTimeout() {
+        AccessTokenRequestGate.Cancelled cancelled = accessTokenGate.cancel();
+        if (cancelled == null || destroyed) {
+            return;
+        }
+        showToast(cancelled.copy ? "未能读取接入密钥，请稍后重试" : "接入密钥读取超时，请重试");
+    }
+
+    private void clearPendingAccessToken() {
+        accessTokenGate.cancel();
+        mainHandler.removeCallbacks(accessTokenTimeout);
+    }
+
+    private void copyToClipboard(String label, String text, boolean sensitive) {
+        ClipData clip = ClipData.newPlainText(label, text);
+        if (sensitive) {
+            PersistableBundle extras = new PersistableBundle();
+            extras.putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true);
+            clip.getDescription().setExtras(extras);
+        }
+        try {
+            getSystemService(ClipboardManager.class).setPrimaryClip(clip);
+        } catch (RuntimeException unavailable) {
+            showToast("剪贴板不可用");
+        }
+    }
+
+    private void confirmShutdownBackground() {
+        if (shutdownConfirmation != null || !application.state().backgroundRunning) {
+            return;
+        }
+        AlertDialog dialog = new AlertDialog.Builder(themedContext())
+                .setTitle(R.string.shutdown_background_title)
+                .setMessage(R.string.shutdown_background_detail)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.shutdown_background_confirm,
+                        (confirmed, which) -> shutdownBackground())
+                .create();
+        dialog.setOnDismissListener(dismissed -> {
+            if (shutdownConfirmation == dialog) {
+                shutdownConfirmation = null;
+                updateBackCallback();
+            }
+        });
+        shutdownConfirmation = dialog;
+        unregisterBackCallback();
+        dialog.show();
+    }
+
+    private void dismissShutdownConfirmation() {
+        if (shutdownConfirmation != null) {
+            shutdownConfirmation.dismiss();
+            shutdownConfirmation = null;
         }
     }
 

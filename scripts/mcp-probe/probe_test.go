@@ -36,15 +36,15 @@ func writeTestConfig(t *testing.T, body string) string {
 	return path
 }
 
-const validStdioConfig = `{
+const validHTTPConfig = `{
   "service": {"base_url": "http://127.0.0.1:18881", "agent_token": "agent-token"},
-  "transport": "stdio",
-  "http": {"listen": "127.0.0.1:18882", "token": "mcp-token", "allowed_origins": ["http://127.0.0.1:3000"]}
+  "transport": "http",
+  "http": {"listen": "127.0.0.1:18882", "token": "agent-token", "allowed_origins": ["http://127.0.0.1:3000"]}
 }`
 
 func TestLoadConfig(t *testing.T) {
-	t.Run("valid stdio", func(t *testing.T) {
-		cfg, err := loadConfig(writeTestConfig(t, validStdioConfig), modeStdio)
+	t.Run("valid http", func(t *testing.T) {
+		cfg, err := loadConfig(writeTestConfig(t, validHTTPConfig))
 		if err != nil {
 			t.Fatalf("loadConfig: %v", err)
 		}
@@ -52,35 +52,44 @@ func TestLoadConfig(t *testing.T) {
 			t.Fatalf("unexpected config projection")
 		}
 	})
+	t.Run("stdio transport rejected", func(t *testing.T) {
+		body := strings.Replace(validHTTPConfig, `"transport": "http"`, `"transport": "stdio"`, 1)
+		_, err := loadConfig(writeTestConfig(t, body))
+		if err == nil || err.Error() != errConfigTransport.Error() {
+			t.Fatalf("err = %v, want %v", err, errConfigTransport)
+		}
+	})
 	t.Run("unknown member rejected", func(t *testing.T) {
-		body := strings.Replace(validStdioConfig, `"transport": "stdio",`, `"transport": "stdio", "extra": 1,`, 1)
-		if _, err := loadConfig(writeTestConfig(t, body), modeStdio); err == nil {
+		body := strings.Replace(validHTTPConfig, `"transport": "http",`, `"transport": "http", "extra": 1,`, 1)
+		if _, err := loadConfig(writeTestConfig(t, body)); err == nil {
 			t.Fatal("unknown member was accepted")
 		}
 	})
 	t.Run("duplicate member rejected", func(t *testing.T) {
-		body := strings.Replace(validStdioConfig, `"transport": "stdio",`,
-			`"transport": "stdio", "transport": "http",`, 1)
-		if _, err := loadConfig(writeTestConfig(t, body), modeStdio); err == nil {
+		body := strings.Replace(validHTTPConfig, `"transport": "http",`,
+			`"transport": "http", "transport": "http",`, 1)
+		if _, err := loadConfig(writeTestConfig(t, body)); err == nil {
 			t.Fatal("duplicate member was accepted")
 		}
 	})
-	t.Run("shared tokens rejected for http mode", func(t *testing.T) {
-		body := strings.Replace(validStdioConfig, `"token": "mcp-token"`, `"token": "agent-token"`, 1)
-		_, err := loadConfig(writeTestConfig(t, body), modeHTTP)
-		if err == nil || err.Error() != errHTTPTokenNotDistinct.Error() {
-			t.Fatalf("err = %v, want %v", err, errHTTPTokenNotDistinct)
+	t.Run("shared access token accepted", func(t *testing.T) {
+		cfg, err := loadConfig(writeTestConfig(t, validHTTPConfig))
+		if err != nil {
+			t.Fatalf("shared token rejected: %v", err)
+		}
+		if cfg.HTTP.Token != cfg.Service.AgentToken {
+			t.Fatal("shared token identity changed")
 		}
 	})
 	t.Run("remote service rejected", func(t *testing.T) {
-		body := strings.Replace(validStdioConfig, `http://127.0.0.1:18881`, `http://192.0.2.10:18881`, 1)
-		if _, err := loadConfig(writeTestConfig(t, body), modeStdio); err == nil {
+		body := strings.Replace(validHTTPConfig, `http://127.0.0.1:18881`, `http://192.0.2.10:18881`, 1)
+		if _, err := loadConfig(writeTestConfig(t, body)); err == nil {
 			t.Fatal("remote service URL was accepted")
 		}
 	})
 	t.Run("http mode needs a listener", func(t *testing.T) {
-		body := strings.Replace(validStdioConfig, `"listen": "127.0.0.1:18882"`, `"listen": ""`, 1)
-		_, err := loadConfig(writeTestConfig(t, body), modeHTTP)
+		body := strings.Replace(validHTTPConfig, `"listen": "127.0.0.1:18882"`, `"listen": ""`, 1)
+		_, err := loadConfig(writeTestConfig(t, body))
 		if err == nil || err.Error() != errHTTPListenInvalid.Error() {
 			t.Fatalf("err = %v, want %v", err, errHTTPListenInvalid)
 		}
@@ -396,7 +405,7 @@ func TestNegativeHTTPChecks(t *testing.T) {
 		"PASS auth_missing status=401",
 		"PASS origin_denied status=403",
 		"PASS origin_allowed status=200",
-		"PASS agent_token_rejected status=401",
+		"PASS wrong_token_rejected status=401",
 	} {
 		if !strings.Contains(output.String(), want) {
 			t.Fatalf("missing %q in:\n%s", want, output.String())
@@ -405,7 +414,7 @@ func TestNegativeHTTPChecks(t *testing.T) {
 
 	leaky := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		header := request.Header.Get("Authorization")
-		if header != "Bearer "+mcpToken && header != "Bearer agent-token" {
+		if header != "Bearer "+mcpToken && header != "Bearer "+wrongBearerToken {
 			writer.WriteHeader(http.StatusUnauthorized)
 			return
 		}
@@ -419,10 +428,10 @@ func TestNegativeHTTPChecks(t *testing.T) {
 	cfg.HTTP.Listen = strings.TrimPrefix(leaky.URL, "http://")
 	var leakOutput bytes.Buffer
 	if runNegativeHTTPChecks(ctx, cfg, newReporter(&leakOutput)) {
-		t.Fatalf("agent token leak was accepted:\n%s", leakOutput.String())
+		t.Fatalf("wrong token was accepted:\n%s", leakOutput.String())
 	}
-	if !strings.Contains(leakOutput.String(), "FAIL agent_token_rejected") {
-		t.Fatalf("missing agent token failure:\n%s", leakOutput.String())
+	if !strings.Contains(leakOutput.String(), "FAIL wrong_token_rejected") {
+		t.Fatalf("missing wrong token failure:\n%s", leakOutput.String())
 	}
 }
 
@@ -2781,7 +2790,7 @@ func recoveryConfig(server *httptest.Server) *config {
 	cfg := &config{}
 	cfg.Service.BaseURL = server.URL
 	cfg.Service.AgentToken = "test-agent-token"
-	cfg.Transport = "stdio"
+	cfg.Transport = "http"
 	cfg.HTTP.Listen = "127.0.0.1:18882"
 	cfg.HTTP.Token = "mcp-token"
 	cfg.HTTP.AllowedOrigins = []string{"http://127.0.0.1:3000"}

@@ -2,7 +2,6 @@ package main
 
 import (
 	"errors"
-	"fmt"
 	"net"
 	"net/url"
 	"os"
@@ -37,20 +36,18 @@ func loadConfig(path string) (*Config, error) {
 	if err := protocol.Decode(data, &cfg); err != nil {
 		return nil, errors.New("config: unknown, duplicate or mistyped member")
 	}
-	if cfg.Transport != "stdio" && cfg.Transport != "http" {
-		return nil, errors.New("config: transport must be stdio or http")
+	if cfg.Transport != "http" {
+		return nil, errors.New("config: transport must be http")
 	}
 	if err := validateService(cfg.Service.BaseURL, cfg.Service.AgentToken); err != nil {
 		return nil, err
 	}
-	if cfg.Transport == "http" {
-		if err := validateHTTP(cfg.HTTP.Listen, cfg.HTTP.Token, cfg.Service.AgentToken); err != nil {
+	if err := validateHTTP(cfg.HTTP.Listen, cfg.HTTP.Token); err != nil {
+		return nil, err
+	}
+	for _, origin := range cfg.HTTP.AllowedOrigins {
+		if err := validateOrigin(origin); err != nil {
 			return nil, err
-		}
-		for _, origin := range cfg.HTTP.AllowedOrigins {
-			if err := validateOrigin(origin); err != nil {
-				return nil, err
-			}
 		}
 	}
 	return &cfg, nil
@@ -80,14 +77,12 @@ func validateService(raw, token string) error {
 	return nil
 }
 
-// validateHTTP requires a loopback listener and a host-side bearer token that
-// is distinct from the service Agent credential.
-func validateHTTP(listen, token, agentToken string) error {
+// validateHTTP requires a loopback listener. The HTTP-MCP bearer carries the
+// same external access token as the service Agent credential, so equality is
+// valid; the internal control token is never accepted here.
+func validateHTTP(listen, token string) error {
 	if strings.TrimSpace(token) == "" {
 		return errors.New("config: http token is required")
-	}
-	if token == agentToken {
-		return errors.New("config: the MCP bearer token must differ from the service agent token")
 	}
 	host, _, err := net.SplitHostPort(listen)
 	if err != nil {
@@ -100,17 +95,19 @@ func validateHTTP(listen, token, agentToken string) error {
 	return nil
 }
 
-// validateOrigin accepts only a scheme, host and optional port.
+// validateOrigin accepts only a scheme, host and optional port. The rejected
+// value is never echoed: private configuration can contain a mistaken
+// credential in an origin-shaped field.
 func validateOrigin(origin string) error {
 	parsed, err := url.Parse(origin)
 	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
-		return fmt.Errorf("config: allowed origin %q is invalid", origin)
+		return errors.New("config: allowed origin is invalid")
 	}
 	if parsed.Scheme != "http" && parsed.Scheme != "https" {
 		return errors.New("config: allowed origins must use http or https")
 	}
 	if parsed.Path != "" || parsed.RawQuery != "" || parsed.Fragment != "" || parsed.User != nil {
-		return fmt.Errorf("config: allowed origin %q must be scheme://host[:port] only", origin)
+		return errors.New("config: allowed origin must be scheme://host[:port] only")
 	}
 	return nil
 }

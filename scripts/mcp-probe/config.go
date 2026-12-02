@@ -28,24 +28,24 @@ type config struct {
 // Fixed configuration reasons. None of them echoes the file content, a URL or
 // a credential.
 var (
-	errConfigUnreadable     = errors.New("config_unreadable")
-	errConfigInvalid        = errors.New("config_invalid")
-	errConfigTransport      = errors.New("config_transport_invalid")
-	errAgentTokenMissing    = errors.New("agent_token_missing")
-	errServiceURLInvalid    = errors.New("service_url_invalid")
-	errServiceURLScheme     = errors.New("service_url_scheme")
-	errServiceURLExtra      = errors.New("service_url_extra")
-	errServiceURLNotLocal   = errors.New("service_url_not_loopback")
-	errHTTPTokenMissing     = errors.New("http_token_missing")
-	errHTTPTokenNotDistinct = errors.New("http_token_not_distinct")
-	errHTTPListenInvalid    = errors.New("http_listen_invalid")
-	errHTTPListenNotLocal   = errors.New("http_listen_not_loopback")
-	errOriginInvalid        = errors.New("allowed_origin_invalid")
+	errConfigUnreadable   = errors.New("config_unreadable")
+	errConfigInvalid      = errors.New("config_invalid")
+	errConfigTransport    = errors.New("config_transport_invalid")
+	errAgentTokenMissing  = errors.New("agent_token_missing")
+	errServiceURLInvalid  = errors.New("service_url_invalid")
+	errServiceURLScheme   = errors.New("service_url_scheme")
+	errServiceURLExtra    = errors.New("service_url_extra")
+	errServiceURLNotLocal = errors.New("service_url_not_loopback")
+	errHTTPTokenMissing   = errors.New("http_token_missing")
+	errHTTPListenInvalid  = errors.New("http_listen_invalid")
+	errHTTPListenNotLocal = errors.New("http_listen_not_loopback")
+	errOriginInvalid      = errors.New("allowed_origin_invalid")
 )
 
 // loadConfig reads the private configuration strictly: unknown members,
-// duplicate names and type mismatches are rejected before any connection.
-func loadConfig(path, mode string) (*config, error) {
+// duplicate names and type mismatches are rejected before any connection. The
+// phone adapter is HTTP-only, so every probe entry shares the same HTTP shape.
+func loadConfig(path string) (*config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, errConfigUnreadable
@@ -54,25 +54,18 @@ func loadConfig(path, mode string) (*config, error) {
 	if err := json.Unmarshal(data, &cfg, json.RejectUnknownMembers(true)); err != nil {
 		return nil, errConfigInvalid
 	}
-	if cfg.Transport != "stdio" && cfg.Transport != "http" {
-		return nil, errConfigTransport
-	}
-	// The phone forwarding entry is an HTTP MCP endpoint; a stdio configuration
-	// cannot describe it and must never be silently treated as remote HTTP.
-	if mode == modeHTTPRemote && cfg.Transport != "http" {
+	if cfg.Transport != "http" {
 		return nil, errConfigTransport
 	}
 	if err := validateService(cfg.Service.BaseURL, cfg.Service.AgentToken); err != nil {
 		return nil, err
 	}
-	if mode == modeHTTP || mode == modeHTTPRemote || cfg.Transport == "http" {
-		if err := validateHTTP(cfg.HTTP.Listen, cfg.HTTP.Token, cfg.Service.AgentToken); err != nil {
+	if err := validateHTTP(cfg.HTTP.Listen, cfg.HTTP.Token); err != nil {
+		return nil, err
+	}
+	for _, origin := range cfg.HTTP.AllowedOrigins {
+		if err := validateOrigin(origin); err != nil {
 			return nil, err
-		}
-		for _, origin := range cfg.HTTP.AllowedOrigins {
-			if err := validateOrigin(origin); err != nil {
-				return nil, err
-			}
 		}
 	}
 	return &cfg, nil
@@ -126,14 +119,11 @@ func validateService(raw, token string) error {
 	return nil
 }
 
-// validateHTTP requires a loopback listener and a host-side bearer token that
-// is distinct from the service Agent credential.
-func validateHTTP(listen, token, agentToken string) error {
+// validateHTTP requires a loopback listener. The MCP bearer is the same
+// external access token as the service Agent credential, so equality is valid.
+func validateHTTP(listen, token string) error {
 	if strings.TrimSpace(token) == "" {
 		return errHTTPTokenMissing
-	}
-	if token == agentToken {
-		return errHTTPTokenNotDistinct
 	}
 	host, _, err := net.SplitHostPort(listen)
 	if err != nil {

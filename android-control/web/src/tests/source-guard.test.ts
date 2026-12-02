@@ -16,6 +16,10 @@ const forbidden = [
   ['new Function', /\bnew\s+Function\b/],
 ] as const;
 
+// 接入密钥只允许经 ControlUI.accessToken 单次进入页面内存；快照/投影源码不得引用
+// 令牌字段名，避免有人把令牌塞回 Snapshot、运行摘要或页面状态。
+const credentialField = /(?:access_token|internal_token|agent_token|mcp_token|shizuku\.token)/;
+
 describe('源码安全守卫', () => {
   it('扫描范围覆盖 Web SPA 源码', () => {
     // 防止 glob 失效后守卫静默空转。
@@ -27,5 +31,10 @@ describe('源码安全守卫', () => {
   it.each(forbidden)('src 下的源码不含 %s', (needle, pattern) => {
     const offenders = files.filter(([, source]) => pattern.test(source)).map(([path]) => path);
     expect(offenders, `${needle} 出现在：${offenders.join(', ')}`).toEqual([]);
+  });
+
+  it('快照与页面源码不引用令牌字段名', () => {
+    const offenders = files.filter(([, source]) => credentialField.test(source)).map(([path]) => path);
+    expect(offenders, `令牌字段名出现在：${offenders.join(', ')}`).toEqual([]);
   });
 });
