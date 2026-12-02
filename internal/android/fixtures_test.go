@@ -1,275 +1,27 @@
 package android
 
 import (
-	"crypto/sha256"
+	"context"
 	"encoding/base64"
-	"encoding/hex"
-	"os"
-	"path/filepath"
-	"runtime"
+	"errors"
+	"io"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/malyjacob/mobile-use-vnext/internal/android/shizuku"
+	"github.com/malyjacob/mobile-use-vnext/internal/device"
 )
 
-// Process-level tests run the real transport against a stubbed adb process, so
-// argv shape, exit handling and parsing are exercised without a device.
+// Shared fixtures for the transport-contract tests.
 //
-// The stub is an identical copy of the running test binary plus a sentinel
-// environment entry. When the sentinel is present the binary replays one
-// recorded transcript instead of running the suite. The sentinel carries a
-// short digest of the transcript name and never any user text.
-const fakeSentinelEnv = "MOBILE_USE_ADB_STUB"
-const fakeCallCountEnv = "MOBILE_USE_FAKE_ADB_CALLS"
+// The scripted executor replaces the authenticated bridge only at the
+// short-command boundary; no process, socket or device is created. Every
+// expected outcome still crosses the package's real receipt rules.
 
-// fakeTranscripts is every replay the tests can select.
-var fakeTranscripts = []string{
-	"argv-record", "exit3", "remote-hash", "screenshot", "input",
-	"input-exit", "input-transport", "hang", "probe", "capture", "u2-chatty",
-	"applist", "launch", "launch-rejected", "launch-exit",
-	"launch-missing", "launch-transport",
-	"focus-exit", "shell", "identity-comma", "identity-lines",
-	"features-missing", "features-partial", "identity-bad-device",
-	"identity-bad-boot", "features-exit", "features-transport",
-	"task-move", "task-move-exit", "task-move-transport",
-	"task-remove-exit", "task-remove-transport",
-	"processes", "processes-empty", "processes-unreadable",
-	"processes-ticks-changed", "processes-root", "processes-no-root",
-	"processes-kill-no-root", "processes-kill-denied",
-	"media-playing", "media-stopped", "media-unknown",
-	"fgs-hit", "fgs-none", "fgs-unknown",
-	"tasks", "tasks-incomplete",
-	"package-identity", "package-identity-empty-signature",
-	"package-identity-not-installed", "package-identity-user10",
-	"package-identity-uid-mismatch", "package-identity-ambiguous",
-	"package-processes-user10", "package-processes-identity-unknown",
-	"force-stop", "force-stop-exit", "force-stop-transport",
-}
-
-// fakeDigestOf returns the sentinel value for one transcript.
-func fakeDigestOf(name string) string {
-	digest := sha256.Sum256([]byte(name))
-	return hex.EncodeToString(digest[:])[:16]
-}
-
-// fakeTranscriptOf returns the transcript name for one sentinel value.
-func fakeTranscriptOf(sentinel string) (string, bool) {
-	for _, name := range fakeTranscripts {
-		if fakeDigestOf(name) == sentinel {
-			return name, true
-		}
-	}
-	return "", false
-}
-
-// exeSuffix is the platform executable suffix.
-func exeSuffix() string {
-	if runtime.GOOS == "windows" {
-		return ".exe"
-	}
-	return ""
-}
-
-// fakeEnv returns the environment for one stubbed invocation.
-func fakeEnv(transcript string) []string {
-	env := make([]string, 0, len(os.Environ())+2)
-	for _, entry := range os.Environ() {
-		if strings.HasPrefix(entry, fakeSentinelEnv+"=") ||
-			strings.HasPrefix(entry, "MOBILE_USE_FAKE_ADB_ARGV=") ||
-			strings.HasPrefix(entry, fakeCallCountEnv+"=") {
-			continue
-		}
-		env = append(env, entry)
-	}
-	return append(env, fakeSentinelEnv+"="+fakeDigestOf(transcript))
-}
-
-// fakeADB stages the stub for one transcript and returns its path. A named
-// launcher is used on POSIX so argv[0] reads like adb; Windows uses the copy.
-func fakeADB(t *testing.T, transcript string) string {
-	t.Helper()
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatalf("resolve test binary: %v", err)
-	}
-	raw, err := os.ReadFile(self)
-	if err != nil {
-		t.Fatalf("read test binary: %v", err)
-	}
-	dir := t.TempDir()
-	path := filepath.Join(dir, "adb-"+fakeDigestOf(transcript)+exeSuffix())
-	if err := os.WriteFile(path, raw, 0o755); err != nil {
-		t.Fatalf("stage stub: %v", err)
-	}
-	return path
-}
-
-// TestMain dispatches a stubbed invocation before running the normal tests.
-func TestMain(m *testing.M) {
-	if sentinel := os.Getenv(fakeSentinelEnv); sentinel != "" {
-		if transcript, ok := fakeTranscriptOf(sentinel); ok {
-			os.Exit(runStub(transcript))
-		}
-		os.Exit(2)
-	}
-	os.Exit(m.Run())
-}
-
-// stubArgv is the parsed `adb -s <serial> <verb> <rest...>` invocation.
-type stubArgv struct {
-	serial string
-	verb   string
-	rest   []string
-	ok     bool
-}
-
-// parseStubArgv reads one invocation.
-func parseStubArgv() stubArgv {
-	args := os.Args[1:]
-	if len(args) >= 3 && args[0] == "-s" {
-		return stubArgv{serial: args[1], verb: args[2], rest: args[3:], ok: true}
-	}
-	return stubArgv{}
-}
-
-// runStub replays the invocation and returns its exit status.
-func runStub(transcript string) int {
-	invocation := parseStubArgv()
-	if path := os.Getenv("MOBILE_USE_FAKE_ADB_ARGV"); path != "" &&
-		(invocation.verb == "shell" || invocation.verb == "push") {
-		_ = os.WriteFile(path, []byte(strings.Join(os.Args[1:], "\n")+"\n"), 0o644)
-	}
-	if path := os.Getenv(fakeCallCountEnv); path != "" {
-		file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
-		if err == nil {
-			_, _ = file.WriteString("1")
-			_ = file.Close()
-		}
-	}
-	if !invocation.ok {
-		return 2
-	}
-	command := strings.Join(invocation.rest, " ")
-	switch invocation.verb {
-	case "push":
-		if transcript, ok := fakeTranscriptOf(os.Getenv(fakeSentinelEnv)); ok && transcript == "probe" {
-			_ = os.WriteFile(filepath.Join(os.TempDir(), "mobile-use-stub-"+fakeDigestOf(transcript)), nil, 0o600)
-		}
-		return 0
-	case "get-state":
-		_, _ = os.Stdout.WriteString("device\n")
-		return 0
-	case "features":
-		switch transcript {
-		case "identity-comma":
-			_, _ = os.Stdout.WriteString("cmd,shell_v2,stat_v2\n")
-		case "identity-lines":
-			_, _ = os.Stdout.WriteString("cmd\nshell_v2\nstat_v2\n")
-		case "features-missing":
-			_, _ = os.Stdout.WriteString("cmd,stat_v2\n")
-		case "features-partial":
-			_, _ = os.Stdout.WriteString("cmd,shell_v2_extra\n")
-		case "features-exit":
-			// A device-directed failure: no adb diagnostic, so the command is a
-			// completed read with a non-zero status.
-			_, _ = os.Stderr.WriteString("unexpected failure\n")
-			return 3
-		case "features-transport":
-			_, _ = os.Stderr.WriteString("adb: device offline\n")
-			return 1
-		case "identity-bad-device", "identity-bad-boot":
-			_, _ = os.Stdout.WriteString("shell_v2\n")
-		default:
-			_, _ = os.Stdout.WriteString("shell_v2\n")
-		}
-		return 0
-	case "exec-out":
-		if transcript == "shell" {
-			_, _ = os.Stdout.WriteString("hi\n")
-			return 0
-		}
-		_, _ = os.Stdout.Write(pngFixture)
-		return 0
-	case "shell":
-		return replayShell(transcript, command)
-	}
-	return 2
-}
-
-// replayShell answers one shell command for one transcript.
-func replayShell(transcript, command string) int {
-	if answer, found := transcriptShell(transcript, command); found {
-		_, _ = os.Stdout.WriteString(answer.stdout)
-		_, _ = os.Stderr.WriteString(answer.stderr)
-		return answer.exit
-	}
-	if transcript == "u2-chatty" {
-		// A chatty long-lived shell: the os/exec copy goroutine keeps writing
-		// while the caller polls readiness, which is the pattern the locked
-		// boundedBuffer must survive.
-		for i := 0; i < 200; i++ {
-			_, _ = os.Stdout.WriteString("chatty\n")
-			time.Sleep(5 * time.Millisecond)
-		}
-		return 0
-	}
-	if transcript == "shell" {
-		switch {
-		case strings.Contains(command, "sha256sum"):
-			_, _ = os.Stdout.WriteString(sha256Hex([]byte(runnerScript)) + "  " + defaultShellRunnerPath + "\n")
-			return 0
-		case strings.Contains(command, "wc -c <"):
-			_, _ = os.Stdout.WriteString("3\n")
-			return 0
-		case strings.Contains(command, "cat >"):
-			return 0
-		case strings.Contains(command, "setsid"):
-			return 0
-		case strings.Contains(command, "version:"):
-			_, _ = os.Stdout.WriteString("version:1\n" +
-				"start:start_v1\t123\t123\t456\tboot\n" +
-				"done:\npid:123\nalive:1\n")
-			return 0
-		case strings.Contains(command, "/proc/123/stat"):
-			_, _ = os.Stdout.WriteString("456\n")
-			return 0
-		case strings.Contains(command, "kill -"):
-			return 0
-		case strings.Contains(command, "id -u"):
-			_, _ = os.Stdout.WriteString("0\n")
-			return 0
-		case strings.Contains(command, "printf"):
-			return 0
-		}
-		return 0
-	}
-	switch transcript {
-	case "remote-hash":
-		if strings.Contains(command, "missing.jar") {
-			return 1
-		}
-		_, _ = os.Stdout.WriteString(U2JarSHA256 + "  /data/local/tmp/u2.jar\n")
-		return 0
-	case "probe":
-		// The remote copy is stale until the artifact has been pushed, so the
-		// push path runs and is then confirmed by this same command.
-		if strings.HasPrefix(command, "sha256sum ") && os.Getenv("MOBILE_USE_STUB_STALE_REMOTE") == "" {
-			_, _ = os.Stdout.WriteString(U2JarSHA256 + "  /data/local/tmp/u2.jar\n")
-			return 0
-		}
-	case "exit3":
-		_, _ = os.Stdout.WriteString("out\n")
-		_, _ = os.Stderr.WriteString("err\n")
-		return 3
-	case "hang":
-		time.Sleep(30 * time.Second)
-		return 0
-	}
-	return 0
-}
-
-// stubAnswer is one recorded shell answer.
+// stubAnswer is one recorded device answer for a command substring.
 type stubAnswer struct {
 	contains string
 	stdout   string
@@ -277,7 +29,8 @@ type stubAnswer struct {
 	exit     int
 }
 
-// stubTranscripts maps a transcript to its recorded answers.
+// stubTranscripts maps a transcript to its recorded answers, preferring the
+// longest matching substring.
 var stubTranscripts = map[string][]stubAnswer{
 	"launch": {
 		{contains: "resolve-activity", stdout: "com.example.app/.MainActivity\n"},
@@ -293,9 +46,9 @@ var stubTranscripts = map[string][]stubAnswer{
 		{contains: "com.mobileuse.applist.AppList", stdout: appListFixture},
 	},
 	"probe": {
+		{contains: "getprop ro.serialno", stdout: "device-test\n"},
+		{contains: "/proc/sys/kernel/random/boot_id", stdout: testBootID + "\n"},
 		{contains: "-U --user 0", stdout: "package:" + defaultControlPackage + " uid:10354\n"},
-		{contains: "pkill", exit: 1},
-		{contains: "su -c", stdout: "Shell output must never be logged\n"},
 		{contains: "SurfaceFlinger --display-id", stdout: probeSurfaceFlinger},
 		{contains: "dumpsys display", stdout: probeDisplay},
 		{contains: "dumpsys activity activities", stdout: probeActivities},
@@ -356,21 +109,7 @@ var stubTranscripts = map[string][]stubAnswer{
 		{contains: "dumpsys package ", stdout: standardPackageDump},
 		{contains: "list packages -U", stdout: "package:com.example.app uid:10140\n"},
 		{contains: "ps -A -o PID,UID,NAME", stdout: processListingFixture},
-		{contains: "for p in 101 202; do", stdout: processTicksFixture},
-		{contains: "for p in 101; do",
-			stdout: "stat " + processStatFixture(101, "com.example.app", 98765) + "\n"},
-		{contains: "grep '^Name:'", stdout: "com.example.app\n10140\n"},
-		{contains: "su -c 'kill -9", stdout: ""},
-	},
-	"processes-kill-no-root": {
-		{contains: "for p in 101; do", stdout: "stat 101 -\n"},
-		{contains: "su -c 'for p in 101; do", stderr: "su: not found\n", exit: 127},
-	},
-	"processes-kill-denied": {
-		{contains: "for p in 101; do",
-			stdout: "stat " + processStatFixture(101, "com.example.app", 98765) + "\n"},
-		{contains: "grep '^Name:'", stdout: "com.example.app\n10140\n"},
-		{contains: "su -c 'kill -9", stderr: "su: permission denied\n", exit: 1},
+		{contains: "proc_stat", stdout: processTicksFixture},
 	},
 	"processes-empty": {
 		{contains: "cat /proc/sys/kernel/random/boot_id", stdout: testBootID + "\n"},
@@ -385,25 +124,8 @@ var stubTranscripts = map[string][]stubAnswer{
 		{contains: "list packages -U", stdout: "package records unavailable\n"},
 	},
 	"processes-ticks-changed": {
-		{contains: "for p in 101; do", stdout: "stat " + processStatFixture(101,
+		{contains: "proc_stat", stdout: "stat " + processStatFixture(101,
 			"com.example.app", 11111) + "\n"},
-	},
-	"processes-root": {
-		{contains: "cat /proc/sys/kernel/random/boot_id", stdout: testBootID + "\n"},
-		{contains: "dumpsys package ", stdout: standardPackageDump},
-		{contains: "list packages -U", stdout: "package:com.example.app uid:10140\n"},
-		{contains: "ps -A -o PID,UID,NAME", stdout: processListingFixture},
-		// The direct read sees neither /proc entry; the root path reads both.
-		{contains: "for p in 101 202; do", stdout: "stat 101 -\nstat 202 -\n"},
-		{contains: "su -c 'for p in 101 202; do", stdout: processTicksFixture},
-	},
-	"processes-no-root": {
-		{contains: "cat /proc/sys/kernel/random/boot_id", stdout: testBootID + "\n"},
-		{contains: "dumpsys package ", stdout: standardPackageDump},
-		{contains: "list packages -U", stdout: "package:com.example.app uid:10140\n"},
-		{contains: "ps -A -o PID,UID,NAME", stdout: processListingFixture},
-		{contains: "for p in 101 202; do", stdout: "stat 101 -\nstat 202 -\n"},
-		{contains: "su -c 'for p in 101 202; do", stderr: "su: not found\n", exit: 127},
 	},
 	"media-playing": {
 		{contains: "dumpsys media_session", stdout: mediaPlayingFixture},
@@ -474,7 +196,7 @@ var stubTranscripts = map[string][]stubAnswer{
 			})},
 		{contains: "list packages -U --user 10", stdout: "package:com.example.app uid:1010317\n"},
 		{contains: "ps -A -o PID,UID,NAME", stdout: userProcessListingFixture},
-		{contains: "for p in 101 202; do", stdout: userProcessTicksFixture},
+		{contains: "proc_stat", stdout: userProcessTicksFixture},
 	},
 	"package-processes-identity-unknown": {
 		{contains: "cat /proc/sys/kernel/random/boot_id", stdout: testBootID + "\n"},
@@ -491,6 +213,13 @@ var stubTranscripts = map[string][]stubAnswer{
 	},
 	"force-stop-transport": {
 		{contains: "am force-stop", stderr: "adb: device offline\n", exit: 1},
+	},
+	"exit3": {
+		{contains: "", stdout: "out\n", stderr: "err\n", exit: 3},
+	},
+	"remote-hash": {
+		{contains: "missing.jar", exit: 1},
+		{contains: "sha256sum", stdout: U2JarSHA256 + "  /data/local/tmp/u2.jar\n"},
 	},
 }
 
@@ -517,6 +246,182 @@ func transcriptShell(transcript, command string) (stubAnswer, bool) {
 	return best, found
 }
 
+// transcriptExecutor is the short-command boundary fixture. It answers the
+// scripted transcript and applies the same receipt rules as the authenticated
+// executor: capability gating, delivered-after-start unknown, and a completed
+// non-zero device exit as a terminated fact.
+type transcriptExecutor struct {
+	transcript string
+
+	mu       sync.Mutex
+	verified bool
+	calls    int
+	commands []string
+}
+
+func (x *transcriptExecutor) VerifyReceiptCapability(ctx context.Context) error {
+	if err := contextError(ctx); err != nil {
+		return err
+	}
+	x.mu.Lock()
+	x.verified = true
+	x.mu.Unlock()
+	return nil
+}
+
+func (x *transcriptExecutor) InvalidateReceiptCapability(context.Context) {
+	if x == nil {
+		return
+	}
+	x.mu.Lock()
+	x.verified = false
+	x.mu.Unlock()
+}
+
+func (x *transcriptExecutor) capability() bool {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	return x.verified
+}
+
+func (x *transcriptExecutor) RunShell(ctx context.Context, _ time.Duration, command string) (ShellResult, error) {
+	result, _, err := x.run(ctx, command, false)
+	return result, err
+}
+
+func (x *transcriptExecutor) RunReceipted(ctx context.Context, _ time.Duration, command string) (
+	ShellResult, device.DispatchReceipt, error,
+) {
+	if x == nil {
+		return ShellResult{}, device.DispatchNotDispatched, errNilDevice
+	}
+	if command == "" {
+		return ShellResult{}, device.DispatchNotDispatched,
+			newErr(CodeInvalidArgs, "empty shell command", nil)
+	}
+	if err := contextError(ctx); err != nil {
+		return ShellResult{}, device.DispatchNotDispatched, err
+	}
+	if !x.capability() {
+		return ShellResult{}, device.DispatchNotDispatched,
+			newErr(CodeAvailability, "the command transport is not verified", nil)
+	}
+	return x.run(ctx, command, true)
+}
+
+func (x *transcriptExecutor) run(ctx context.Context, command string, receipted bool) (
+	ShellResult, device.DispatchReceipt, error,
+) {
+	var result ShellResult
+	if err := contextError(ctx); err != nil {
+		return result, device.DispatchNotDispatched, err
+	}
+	x.mu.Lock()
+	x.calls++
+	x.commands = append(x.commands, command)
+	x.mu.Unlock()
+	if x.transcript == "hang" {
+		<-ctx.Done()
+		x.InvalidateReceiptCapability(ctx)
+		return result, device.DispatchUnknown, contextError(ctx)
+	}
+	answer, found := transcriptShell(x.transcript, command)
+	if !found {
+		answer = stubAnswer{}
+	}
+	if ctx.Err() != nil {
+		x.InvalidateReceiptCapability(ctx)
+		return result, device.DispatchUnknown, contextError(ctx)
+	}
+	if strings.Contains(answer.stderr, "adb: ") {
+		// The transport failed after the command could have left the host.
+		x.InvalidateReceiptCapability(ctx)
+		if receipted {
+			return result, device.DispatchUnknown,
+				newErr(CodeTransport, "the adb transport failed", nil)
+		}
+		return result, device.DispatchNotDispatched,
+			newErr(CodeTransport, "the adb transport failed", nil)
+	}
+	result.ExitCode = answer.exit
+	result.Stdout = []byte(answer.stdout)
+	result.Stderr = []byte(answer.stderr)
+	if receipted {
+		return result, device.DispatchTerminated, nil
+	}
+	return result, device.DispatchTerminated, nil
+}
+
+func (x *transcriptExecutor) callCount() int {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	return x.calls
+}
+
+// scriptedBridgeHandler answers the bridge request kinds that do not cross the
+// short-command boundary.
+func scriptedBridgeHandler(transcript string) func(context.Context, shizuku.Request, io.Reader) (shizuku.Reply, bool, error) {
+	return func(ctx context.Context, req shizuku.Request, _ io.Reader) (shizuku.Reply, bool, error) {
+		switch req.Kind {
+		case shizukuKindVerify:
+			return shizuku.Reply{Status: shizukuStatusOK, UID: shizukuUID,
+				ExitZero: intPointer(0), ExitSeven: intPointer(7)}, false, nil
+		case shizukuKindCheckPermission:
+			return shizuku.Reply{Status: shizukuStatusOK}, false, nil
+		case shizuku.KindPrepareDisplay:
+			return shizuku.Reply{Status: shizukuStatusOK, UID: shizukuUID}, false, nil
+		case shizukuKindScreenshot:
+			return shizuku.Reply{Status: shizukuStatusOK, ExitCode: intPointer(0),
+				Stdout: append([]byte(nil), pngFixture...)}, false, nil
+		case shizukuKindCommand:
+			if transcript == "hang" {
+				<-ctx.Done()
+				return shizuku.Reply{}, true, ctx.Err()
+			}
+			answer, found := transcriptShell(transcript, req.Command)
+			if !found {
+				answer = stubAnswer{}
+			}
+			if strings.Contains(answer.stderr, "adb: ") {
+				return shizuku.Reply{}, true, errors.New("scripted transport failure")
+			}
+			exit := answer.exit
+			return shizuku.Reply{Status: shizukuStatusOK, ExitCode: &exit,
+				Stdout: []byte(answer.stdout), Stderr: []byte(answer.stderr)}, false, nil
+		default:
+			return shizuku.Reply{Status: shizukuStatusOK, ExitCode: intPointer(0)}, false, nil
+		}
+	}
+}
+
+// newStubDevice builds one scripted Shizuku device. The bridge is bound at
+// generation 1 so RPC, screenshots, preparation and artifact reads cross the
+// same generation gate as production; short commands use the scripted executor
+// so their assertions do not need to model a bridge payload.
+func newStubDevice(t *testing.T, transcript string) *Device {
+	t.Helper()
+	d, _ := newStubDeviceWithContext(t, transcript)
+	return d
+}
+
+func newStubDeviceWithContext(t *testing.T, transcript string) (*Device, context.Context) {
+	t.Helper()
+	d, err := NewShizuku(Config{Timeout: 2 * time.Second}, nil)
+	if err != nil {
+		t.Fatalf("NewShizuku: %v", err)
+	}
+	bridge, ctx := bindTestGeneration(t, d, 1, scriptedBridgeHandler(transcript))
+	_ = bridge
+	d.exec = &transcriptExecutor{transcript: transcript, verified: true}
+	return d, ctx
+}
+
+// generationContext selects the scripted generation. Every stub device is bound
+// at generation 1, matching the generation gate production callers use.
+func generationContext() context.Context {
+	return device.WithTransportGeneration(context.Background(), 1)
+}
+
 // appListFixture is the helper's package<TAB>base64(label) output.
 var appListFixture = "com.example.two\t" +
 	base64.StdEncoding.EncodeToString([]byte("Example")) + "\n" +
@@ -525,13 +430,13 @@ var appListFixture = "com.example.two\t" +
 	"com.example.two\t" +
 	base64.StdEncoding.EncodeToString([]byte("Duplicate")) + "\n"
 
-// pngFixture is the exec-out payload used to prove the screenshot path.
+// pngFixture is the screenshot payload used to prove the image path.
 var pngFixture = append([]byte("\x89PNG\r\n\x1a\n"), []byte("stub-bytes")...)
 
-// stubbed outputs for the read-only commands.
+// Stubbed outputs for the read-only commands.
 const (
 	probeSurfaceFlinger = "Display 4630946540531149187 (HWC display 0): port=131 pnpId=QCM displayName=\"\"\n" +
-		"Display 1152921504722368738 (Virtual display): displayName=\"MobileUseAgent\"\n"
+		"Display 1152921504722368738 (Virtual display): displayName=\"MobileUseAgent-01234567-89ab-4cde-8fab-0123456789ab\"\n"
 	probeDisplay = "Display Devices:\n  mDisplayId=0\n" +
 		"    mOverrideDisplayInfo=DisplayInfo{\"built-in\", displayId 0, real 1080 x 2400, rotation 0, state ON, type INTERNAL}\n" +
 		"  mDisplayId=61\n"

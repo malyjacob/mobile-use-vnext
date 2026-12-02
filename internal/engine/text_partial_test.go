@@ -394,12 +394,13 @@ func TestPublishTextPartialCaptureRejectsOtherDisplayInstance(t *testing.T) {
 	h := newHarness(t)
 	h.startSession()
 	e := h.engine
+	workCtx := generationContextFor(e)
 	e.mu.Lock()
 	session := *e.session
 	work := &workState{
 		OperationID: "PpartialStale", Agent: "agent", Kind: WorkAct,
 		SessionEpoch: session.Epoch, Start: time.Now(),
-		Deadline: time.Now().Add(time.Minute), Ctx: context.Background(),
+		Deadline: time.Now().Add(time.Minute), Ctx: workCtx,
 	}
 	e.work = work
 	e.mu.Unlock()

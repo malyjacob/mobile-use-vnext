@@ -13,32 +13,8 @@ import (
 	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
 )
 
-// These tests run the real os/exec transport against the stubbed adb process so
-// argv shape, exit handling, parsing and the read-only paths are exercised
-// without a device.
-
-func newStubDevice(t *testing.T, transcript string) *Device {
-	t.Helper()
-	d, err := New(Config{
-		AdbPath: fakeADB(t, transcript),
-		Serial:  "127.0.0.1:5555",
-		Timeout: 10 * time.Second,
-	}, nil)
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	d.testEnv = envFor(transcript)
-	return d
-}
-
-// envFor returns the stub sentinel for one transcript.
-func envFor(transcript string) []string {
-	return []string{fakeSentinelEnv + "=" + fakeDigestOf(transcript)}
-}
-
 func TestPrepareAndIdentity(t *testing.T) {
-	d := newStubDevice(t, "probe")
-	ctx := t.Context()
+	d, ctx := newStubDeviceWithContext(t, "probe")
 	if err := d.Prepare(ctx); err != nil {
 		t.Fatalf("Prepare: %v", err)
 	}
@@ -55,8 +31,7 @@ func TestPrepareAndIdentity(t *testing.T) {
 }
 
 func TestProbeDisplayPrimaryAndVirtual(t *testing.T) {
-	d := newStubDevice(t, "probe")
-	ctx := t.Context()
+	d, ctx := newStubDeviceWithContext(t, "probe")
 	primary, err := d.ProbeDisplay(ctx, device.DisplayTarget{})
 	if err != nil {
 		t.Fatalf("ProbeDisplay(0): %v", err)
@@ -64,7 +39,8 @@ func TestProbeDisplayPrimaryAndVirtual(t *testing.T) {
 	if !primary.Exists || primary.SFID != 4630946540531149187 {
 		t.Fatalf("primary=%+v", primary)
 	}
-	virtual, err := d.ProbeDisplay(ctx, device.DisplayTarget{ID: 61, Generation: "create-61"})
+	virtual, err := d.ProbeDisplay(ctx, device.DisplayTarget{ID: 61,
+		Generation: "01234567-89ab-4cde-8fab-0123456789ab"})
 	if err != nil {
 		t.Fatalf("ProbeDisplay(61): %v", err)
 	}
@@ -72,7 +48,8 @@ func TestProbeDisplayPrimaryAndVirtual(t *testing.T) {
 		t.Fatalf("virtual=%+v", virtual)
 	}
 	// A display with no SurfaceFlinger layer never falls back to id 0.
-	absent, err := d.ProbeDisplay(ctx, device.DisplayTarget{ID: 62, Generation: "create-62"})
+	absent, err := d.ProbeDisplay(ctx, device.DisplayTarget{ID: 62,
+		Generation: "01234567-89ab-4cde-8fab-0123456789ab"})
 	if err != nil {
 		t.Fatalf("ProbeDisplay(62): %v", err)
 	}
@@ -82,14 +59,14 @@ func TestProbeDisplayPrimaryAndVirtual(t *testing.T) {
 }
 
 func TestCaptureIsReadOnlyAndFiltered(t *testing.T) {
-	d := newStubDevice(t, "capture")
+	d, ctx := newStubDeviceWithContext(t, "capture")
 	// The hierarchy source is served by an in-process RPC endpoint.
 	server := newCaptureServer(t, captureXML)
 	defer server.Close()
 	d.testBase = server.URL
 
 	display := device.Display{ID: 0, SFID: 4630946540531149187, Width: 1080, Height: 2400, Density: 450, Generation: "g1"}
-	capture, err := d.Capture(t.Context(), display)
+	capture, err := d.Capture(ctx, display)
 	if err != nil {
 		t.Fatalf("Capture: %v", err)
 	}
@@ -117,13 +94,13 @@ func TestCaptureIsReadOnlyAndFiltered(t *testing.T) {
 	// the capture is rejected instead of filtering the control nodes out.
 	server.SetXML(`<hierarchy rotation="0"><node class="android.widget.Button" package="` +
 		d.controlPackage + `" display-id="61" visible-to-user="true" bounds="[0,0][10,10]" /></hierarchy>`)
-	if _, err := d.Capture(t.Context(), device.Display{ID: 61, Width: 1080, Height: 2400}); CodeOf(err) != CodeDisplayAbsent {
+	if _, err := d.Capture(ctx, device.Display{ID: 61, Width: 1080, Height: 2400}); CodeOf(err) != CodeDisplayAbsent {
 		t.Fatalf("code=%q err=%v", CodeOf(err), err)
 	}
 }
 
 func TestCaptureConnectsMultipleTopLevelWindows(t *testing.T) {
-	d := newStubDevice(t, "capture")
+	d, ctx := newStubDeviceWithContext(t, "capture")
 	server := newCaptureServer(t, `<hierarchy rotation="0">`+
 		`<node class="android.widget.FrameLayout" package="com.example.status" display-id="0" visible-to-user="true" bounds="[0,0][1080,120]">`+
 		`<node class="android.widget.TextView" package="com.example.status" text="status" visible-to-user="true" bounds="[0,0][1080,120]" />`+
@@ -135,7 +112,7 @@ func TestCaptureConnectsMultipleTopLevelWindows(t *testing.T) {
 	defer server.Close()
 	d.testBase = server.URL
 
-	capture, err := d.Capture(t.Context(), device.Display{ID: 0, Width: 1080, Height: 2400})
+	capture, err := d.Capture(ctx, device.Display{ID: 0, Width: 1080, Height: 2400})
 	if err != nil {
 		t.Fatalf("Capture: %v", err)
 	}
@@ -175,8 +152,8 @@ func TestCaptureConnectsMultipleTopLevelWindows(t *testing.T) {
 }
 
 func TestTaskListUsesCurrentTasks(t *testing.T) {
-	d := newStubDevice(t, "capture")
-	tasks, err := d.TaskList(t.Context())
+	d, ctx := newStubDeviceWithContext(t, "capture")
+	tasks, err := d.TaskList(ctx)
 	if err != nil {
 		t.Fatalf("TaskList: %v", err)
 	}
@@ -186,8 +163,8 @@ func TestTaskListUsesCurrentTasks(t *testing.T) {
 }
 
 func TestCaptureImageReturnsPNGWithReadStart(t *testing.T) {
-	d := newStubDevice(t, "screenshot")
-	raw, err := d.CaptureImage(t.Context(), 4630946540531149187)
+	d, ctx := newStubDeviceWithContext(t, "screenshot")
+	raw, err := d.CaptureImage(ctx, 4630946540531149187)
 	if err != nil {
 		t.Fatalf("CaptureImage: %v", err)
 	}
@@ -199,67 +176,16 @@ func TestCaptureImageReturnsPNGWithReadStart(t *testing.T) {
 	}
 }
 
-func TestInputArgvOnTheWire(t *testing.T) {
-	cases := []struct {
-		command string
-		argv    string
-	}{
-		{"tap", "input -d 61 tap 100 200"},
-		{"long_press", "input -d 61 swipe 100 200 100 200 700"},
-		{"swipe", "input -d 61 swipe 10 20 30 40 300"},
-		{"swipe_fast", "input -d 61 swipe 10 20 30 40 50"},
-		{"swipe_slow", "input -d 61 swipe 10 20 30 40 2000"},
-		{"key", "input -d 61 keyevent BACK"},
-	}
-	for _, testCase := range cases {
-		d := newStubDevice(t, "input")
-		record := filepath.Join(t.TempDir(), "argv.txt")
-		d.testEnv = append(d.testEnv, "MOBILE_USE_FAKE_ADB_ARGV="+record)
-		ctx := t.Context()
-		d.setShellV2(true)
-		var receipt device.DispatchReceipt
-		var err error
-		switch testCase.command {
-		case "tap":
-			receipt, err = d.Tap(ctx, 61, 100, 200)
-		case "long_press":
-			receipt, err = d.LongPress(ctx, 61, 100, 200)
-		case "swipe":
-			receipt, err = d.Swipe(ctx, 61, 10, 20, 30, 40, 300)
-		case "swipe_fast":
-			receipt, err = d.Swipe(ctx, 61, 10, 20, 30, 40, 50)
-		case "swipe_slow":
-			receipt, err = d.Swipe(ctx, 61, 10, 20, 30, 40, 2000)
-		case "key":
-			receipt, err = d.Key(ctx, 61, "BACK")
-		}
-		if err != nil || receipt != device.DispatchTerminated {
-			t.Fatalf("%s: receipt=%d err=%v", testCase.command, receipt, err)
-		}
-		raw, readErr := os.ReadFile(record)
-		if readErr != nil {
-			t.Fatalf("%s: argv: %v", testCase.command, readErr)
-		}
-		lines := strings.Split(strings.TrimRight(string(raw), "\n"), "\n")
-		want := []string{"-s", "127.0.0.1:5555", "shell", testCase.argv}
-		if strings.Join(lines, "|") != strings.Join(want, "|") {
-			t.Fatalf("%s: argv=%q want %q", testCase.command, lines, want)
-		}
-	}
-}
-
 func TestSwipeDurationBounds(t *testing.T) {
-	d := newStubDevice(t, "input")
-	ctx := t.Context()
+	d, ctx := newStubDeviceWithContext(t, "input")
 	for _, invalid := range []int{-1, 0, 49, 2001, 10000} {
 		receipt, err := d.Swipe(ctx, 61, 10, 20, 30, 40, invalid)
 		if err == nil || CodeOf(err) != CodeInvalidArgs {
 			t.Fatalf("duration %d: receipt=%d err=%v want code %s", invalid, receipt, err, CodeInvalidArgs)
 		}
 	}
-	// A valid duration reaches the transport; the stub accepts it and the
-	// receipt is the ordinary terminated fact.
-	d.setShellV2(true)
+	// A valid duration reaches the transport; the scripted executor accepts it
+	// and the receipt is the ordinary terminated fact.
 	for _, valid := range []int{50, 300, 2000} {
 		receipt, err := d.Swipe(ctx, 61, 10, 20, 30, 40, valid)
 		if err != nil || receipt != device.DispatchTerminated {
@@ -268,41 +194,23 @@ func TestSwipeDurationBounds(t *testing.T) {
 	}
 }
 
-func TestShellPassesOneCommandArgument(t *testing.T) {
-	d := newStubDevice(t, "argv-record")
-	record := filepath.Join(t.TempDir(), "argv.txt")
-	d.testEnv = append(d.testEnv, "MOBILE_USE_FAKE_ADB_ARGV="+record)
-	if _, err := d.Shell(context.Background(), "input -d 4 tap 1 2"); err != nil {
-		t.Fatalf("Shell: %v", err)
-	}
-	raw, err := os.ReadFile(record)
-	if err != nil {
-		t.Fatalf("argv: %v", err)
-	}
-	lines := strings.Split(strings.TrimRight(string(raw), "\n"), "\n")
-	want := []string{"-s", "127.0.0.1:5555", "shell", "input -d 4 tap 1 2"}
-	if strings.Join(lines, " ") != strings.Join(want, " ") {
-		t.Fatalf("argv=%q want %q", lines, want)
-	}
-}
-
 func TestShellReportsExitCode(t *testing.T) {
-	d := newStubDevice(t, "exit3")
-	result, err := d.Shell(t.Context(), "true")
+	d, ctx := newStubDeviceWithContext(t, "exit3")
+	result, err := d.Shell(ctx, "true")
 	if err != nil {
 		t.Fatalf("Shell: %v", err)
 	}
 	if result.ExitCode != 3 || strings.TrimSpace(string(result.Stdout)) != "out" {
 		t.Fatalf("result=%+v", result)
 	}
-	if _, err := d.shellChecked(t.Context(), "true"); CodeOf(err) != CodeExitCode {
+	if _, err := d.shellChecked(ctx, "true"); CodeOf(err) != CodeExitCode {
 		t.Fatalf("checked code=%q", CodeOf(err))
 	}
 }
 
 func TestShellTimeoutIsControlled(t *testing.T) {
-	d := newStubDevice(t, "hang")
-	ctx, cancel := context.WithTimeout(t.Context(), 700*time.Millisecond)
+	d, base := newStubDeviceWithContext(t, "hang")
+	ctx, cancel := context.WithTimeout(base, 700*time.Millisecond)
 	defer cancel()
 	started := time.Now()
 	_, err := d.shellWith(ctx, 700*time.Millisecond, "true")
@@ -314,45 +222,14 @@ func TestShellTimeoutIsControlled(t *testing.T) {
 	}
 }
 
-func TestShellMissingADBIsControlled(t *testing.T) {
-	d, err := New(Config{AdbPath: filepath.Join(t.TempDir(), "nope"), Serial: "s"}, nil)
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	if _, err := d.Shell(t.Context(), "true"); CodeOf(err) != CodeAvailability {
-		t.Fatalf("code=%q err=%v", CodeOf(err), err)
-	}
-	name := "definitely-not-adb-xyz" + exeSuffix()
-	missing, err := New(Config{AdbPath: name, Serial: "s"}, nil)
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	if _, err := missing.Shell(t.Context(), "true"); CodeOf(err) != CodeAvailability {
-		t.Fatalf("code=%q", CodeOf(err))
-	}
-}
-
 func TestRemoteHashParsing(t *testing.T) {
-	d := newStubDevice(t, "remote-hash")
-	if got := d.remoteHashOf(t.Context(), d.remoteJarPath); got != U2JarSHA256 {
+	d, ctx := newStubDeviceWithContext(t, "remote-hash")
+	if got := d.remoteHashOf(ctx, d.remoteJarPath); got != U2JarSHA256 {
 		t.Fatalf("remote hash=%q", got)
 	}
 	d.remoteJarPath = "/data/local/tmp/missing.jar"
-	if got := d.remoteHashOf(t.Context(), d.remoteJarPath); got != "" {
+	if got := d.remoteHashOf(ctx, d.remoteJarPath); got != "" {
 		t.Fatalf("unexpected hash=%q", got)
-	}
-}
-
-func TestStartDisplayHelperRejectsNonUUIDBeforeShell(t *testing.T) {
-	d := newStubDevice(t, "probe")
-	record := filepath.Join(t.TempDir(), "argv.txt")
-	d.testEnv = append(d.testEnv, "MOBILE_USE_FAKE_ADB_ARGV="+record)
-	err := d.StartDisplayHelper(t.Context(), "not-a-uuid; touch /data/local/tmp/x", "00000000-0000-0000-0000-000000000002")
-	if CodeOf(err) != CodeInvalidArgs {
-		t.Fatalf("code=%q err=%v", CodeOf(err), err)
-	}
-	if _, statErr := os.Stat(record); statErr == nil {
-		t.Fatal("a rejected helper identity must not run a shell command")
 	}
 }
 

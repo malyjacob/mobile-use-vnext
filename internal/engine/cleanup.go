@@ -178,7 +178,7 @@ func (e *Engine) performCleanup(ctx context.Context, target cleanupTarget, clean
 			}
 			timer.Stop()
 		}
-		if attempt > 0 && e.cfg.ShizukuBackend {
+		if attempt > 0 {
 			// The first pass can request App-side display closure while the bridge
 			// is down. Preserve the remaining retries for the retired shell until
 			// a replacement transport is ready, within the original budget.
@@ -198,11 +198,9 @@ func (e *Engine) performCleanup(ctx context.Context, target cleanupTarget, clean
 		}
 		ioCtx, ioCancel := context.WithCancel(ctx)
 		if !busy {
-			if e.cfg.ShizukuBackend {
-				// Use the same prepared link for the identity reads and mutations
-				// in this attempt. Disconnect cancels it before another is used.
-				ioCtx = e.bindDeviceGenerationLocked(ioCtx)
-			}
+			// Use the same prepared link for the identity reads and mutations in
+			// this attempt. Disconnect cancels it before another is used.
+			ioCtx = e.bindDeviceGenerationLocked(ioCtx)
 			e.maintenanceCancel = ioCancel
 			e.maintenanceOwner = cleanup
 		}
@@ -771,7 +769,7 @@ func (e *Engine) readCleanupRecents(ctx context.Context) (map[int]bool, bool) {
 // bindCleanupReadGeneration binds read-only evidence to the current transport
 // if the caller has not already selected a generation.
 func (e *Engine) bindCleanupReadGeneration(ctx context.Context) context.Context {
-	if e.cfg.ShizukuBackend && device.TransportGenerationOf(ctx) == 0 {
+	if device.TransportGenerationOf(ctx) == 0 {
 		e.mu.Lock()
 		ctx = e.bindDeviceGenerationLocked(ctx)
 		e.mu.Unlock()

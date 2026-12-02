@@ -335,7 +335,7 @@ func (e *Engine) verifyClosedExecutionTarget(ctx context.Context, target cleanup
 			display = protocol.CleanupConfirmed
 		}
 	}
-	if target.display.ID <= 0 || (e.cfg.ShizukuBackend && device.TransportGenerationOf(ctx) == 0) {
+	if target.display.ID <= 0 || device.TransportGenerationOf(ctx) == 0 {
 		return tasks, recents, display
 	}
 	if live, err := e.tasksOnDisplayByTaskList(ctx, target.display.ID); err == nil && len(live) == 0 {

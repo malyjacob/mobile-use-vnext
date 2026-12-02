@@ -3,7 +3,6 @@ package android
 import (
 	"bytes"
 	"context"
-	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -109,18 +108,12 @@ func bindTestGeneration(t *testing.T, d *Device, generation uint64,
 	return bridge, device.WithTransportGeneration(context.Background(), device.TransportGeneration(generation))
 }
 
-// TestNewShizukuIsInertAndNeverFallsBackToADB proves the constructor performs
-// no I/O, does not require a serial and refuses every adb-only boundary.
-func TestNewShizukuIsInertAndNeverFallsBackToADB(t *testing.T) {
+// TestNewShizukuIsInertAndNeverFallsBack proves the constructor performs no
+// I/O and refuses every operation that requires a bound channel.
+func TestNewShizukuIsInertAndNeverFallsBack(t *testing.T) {
 	d := newShizukuTestDevice(t)
-	if d.backend != backendShizuku || d.serial != "" || d.adbPath != "" {
-		t.Fatalf("backend=%v serial=%q adb=%q", d.backend, d.serial, d.adbPath)
-	}
 	if d.remoteJarPath != shizukuRemoteJar {
 		t.Fatalf("remote jar=%q want %q", d.remoteJarPath, shizukuRemoteJar)
-	}
-	if _, err := d.exePath(); !errors.Is(err, errNoADBOnShizuku) {
-		t.Fatalf("exePath err=%v, want the Shizuku ADB guard", err)
 	}
 	if err := d.Prepare(t.Context()); CodeOf(err) != CodeAvailability {
 		t.Fatalf("Prepare code=%q err=%v", CodeOf(err), err)
@@ -923,8 +916,7 @@ func TestShizukuForceStopAvailable(t *testing.T) {
 }
 
 // TestShizukuReadTicksBatchUsesProcStatWithoutSu proves Shizuku reads /proc/<pid>/stat
-// via the structured `proc_stat` command, never invokes `su -c` on pass 2, and
-// runProcScript rejects root=true before touching the bridge.
+// via the structured `proc_stat` command and never invokes `su -c`.
 func TestShizukuReadTicksBatchUsesProcStatWithoutSu(t *testing.T) {
 	d := newShizukuTestDevice(t)
 	bridge, ctx := bindTestGeneration(t, d, 23,
@@ -950,32 +942,18 @@ func TestShizukuReadTicksBatchUsesProcStatWithoutSu(t *testing.T) {
 	if got := bridge.callCount(""); got != 1 {
 		t.Fatalf("bridge calls=%d want 1 (no su -c pass 2)", got)
 	}
-
-	if out, ok := d.runProcScript(ctx, "proc_stat 101", true); ok || out != "" {
-		t.Fatalf("runProcScript(root=true) must fail on Shizuku, got ok=%v out=%q", ok, out)
-	}
-	if got := bridge.callCount(""); got != 1 {
-		t.Fatalf("runProcScript(root=true) dispatched %d bridge calls", got-1)
-	}
 }
 
-// TestShizukuRootAvailableAndRootShellPreDispatchRejection covers zero-dispatch
-// RootAvailable and pre-dispatch root=true rejections on all managed shell entrypoints.
-func TestShizukuRootAvailableAndRootShellPreDispatchRejection(t *testing.T) {
+// TestShizukuRootShellPreDispatchRejection covers pre-dispatch root=true
+// rejections on all managed shell entrypoints.
+func TestShizukuRootShellPreDispatchRejection(t *testing.T) {
 	d := newShizukuTestDevice(t)
-	if avail, err := d.RootAvailable(context.Background()); err != nil || avail {
-		t.Fatalf("unbound RootAvailable: avail=%v err=%v", avail, err)
-	}
-
 	bridge, ctx := bindTestGeneration(t, d, 24,
 		func(_ context.Context, req shizuku.Request, _ io.Reader) (shizuku.Reply, bool, error) {
 			t.Fatalf("unexpected bridge call: %+v", req)
 			return shizuku.Reply{}, false, nil
 		})
 
-	if avail, err := d.RootAvailable(ctx); err != nil || avail {
-		t.Fatalf("bound RootAvailable: avail=%v err=%v", avail, err)
-	}
 	if _, err := d.StartManagedShell(ctx, testRunID, true, 30*time.Second); CodeOf(err) != CodeRootDenied {
 		t.Fatalf("StartManagedShell(root=true) code=%q err=%v", CodeOf(err), err)
 	}

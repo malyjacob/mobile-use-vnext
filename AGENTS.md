@@ -95,9 +95,12 @@
     模型。指定模型不可用、路由失败或名单为空时，立即停止并汇报，等用户决定；不得以
     “指定模型不可用”等理由擅自改用名单外模型。
 24. **全量测试、实机部署与验证由主代理亲自处理**：项目的全量运行测试、实机部署与验证
-    必须由主代理亲自执行，不得委派 subagent 代跑或代判。引擎部分测试通常最久，单次
-    命令的超时设为 15 分钟；安排在代码与文档收敛后集中执行，不得反复多次重跑同一部分
-    来“碰结果”。等待测试时按第 21 条停下等待，不轮询、不无事找事。
+    必须由主代理亲自执行，不得委派 subagent 代跑或代判。全量测试分为两份脚本：
+    非引擎 Go 包由 `scripts/test-nonengine.ps1` 执行（脚本显式排除 `internal/engine`）；
+    `internal/engine` 由 `scripts/test-engine.ps1` 按 `Test` 后首字母分 6 组并行执行
+    （单组超时 20 分钟，分组互斥且并集覆盖全部顶层用例）。两份脚本安排在代码与文档
+    收敛后集中执行，不得反复多次重跑同一部分来“碰结果”。等待测试时按第 21 条停下
+    等待，不轮询、不无事找事。
 
 ## 目录
 
@@ -109,7 +112,7 @@ internal/device/        原始设备事实类型（不执行 I/O、不持运行�
 internal/observation/   公开树构造、保守保号、full/delta 计算与还原
 internal/imaging/       图片等比缩小与单次 JPEG 编码（纯算法）
 internal/engine/        唯一业务入口：会话、O/P、工作位置、STOP、收尾、恢复、消息队列
-internal/android/       ADB、u2 RPC、制品管理与受管执行链
+internal/android/       Shizuku、u2 RPC、制品管理与受管执行链
 internal/httpapi/       认证 HTTP 接入、/api/<tool>、控制端同步与最小 STOP
 internal/client/        强类型 HTTP 客户端（发送前 P、结构化结果、图片字节）
 internal/mcp/           13 工具注册/schema/投影、取消包装、HTTP 认证与 Origin

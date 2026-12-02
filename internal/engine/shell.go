@@ -248,7 +248,7 @@ func (e *Engine) Shell(ctx context.Context, agent, p string, req *protocol.Shell
 	if admissionErr != nil {
 		return e.finishWithError(op, "admission", admissionErr), nil
 	}
-	if e.cfg.ShizukuBackend && req.Root {
+	if req.Root {
 		return e.finishWithError(op, "admission",
 			protocol.NewError(409, protocol.CodeRootUnavailable, "未取得 root 权限")), nil
 	}
@@ -260,18 +260,6 @@ func (e *Engine) Shell(ctx context.Context, agent, p string, req *protocol.Shell
 	}
 	defer e.releaseWork(work)
 	e.setOperationPhase(op, "admission")
-
-	// The root probe is a read-only capability check; it neither starts a
-	// shell nor touches the reading boundary.
-	if req.Root {
-		probeCtx, cancel := context.WithTimeout(work.Ctx, 5*time.Second)
-		available, rootErr := e.dev.RootAvailable(probeCtx)
-		cancel()
-		if rootErr != nil || !available {
-			return e.finishWithError(op, "admission",
-				protocol.NewError(409, protocol.CodeRootUnavailable, "未取得 root 权限")), nil
-		}
-	}
 
 	runID := NewUUID()
 	run := &shellState{

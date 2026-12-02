@@ -4,7 +4,7 @@
 # Usage: shellrunner.sh <private-dir> <deadline-seconds>
 #
 # The service has already written <private-dir>/command. This script detaches
-# from the adb shell, runs the command in its own session, keeps a bounded
+# from the invoking shell, runs the command in its own session, keeps a bounded
 # output prefix (64 KiB + one block), drains the rest without closing the
 # producer pipe while the managed command runs, and writes atomic metadata.
 #

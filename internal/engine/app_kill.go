@@ -270,7 +270,7 @@ func (e *Engine) killDisconnectRevokedLocked(work *workState) bool {
 	if !e.deviceReady || e.deviceDisconnectedLocked() {
 		return true
 	}
-	if work != nil && e.cfg.ShizukuBackend && device.TransportGenerationOf(work.Ctx) != e.deviceGeneration {
+	if work != nil && device.TransportGenerationOf(work.Ctx) != e.deviceGeneration {
 		return true
 	}
 	var session *sessionState
@@ -295,13 +295,11 @@ func (e *Engine) killRevokedError(work *workState) *protocol.APIError {
 	return stoppedKill()
 }
 
-// A cancelled Shizuku read can look like missing task, playback, or identity
-// evidence. The original revocation takes precedence before any dispatch.
+// A cancelled read can look like missing task, playback, or identity evidence.
+// The original revocation takes precedence before any dispatch.
 func (e *Engine) killEvidenceError(work *workState, readErr *protocol.APIError) *protocol.APIError {
-	if e.cfg.ShizukuBackend {
-		if revoked := e.killRevokedError(work); revoked != nil {
-			return revoked
-		}
+	if revoked := e.killRevokedError(work); revoked != nil {
+		return revoked
 	}
 	return readErr
 }
@@ -404,11 +402,7 @@ func (e *Engine) killGuard(work *workState, epoch int64, display device.Display,
 			WithDetail("retry_parameter", "allow_stop_playback")
 	}
 	canForceStop, forceStopErr := e.dev.ForceStopAvailable(work.Ctx, plan.AndroidUserID)
-	if !e.cfg.ShizukuBackend {
-		if forceStopErr != nil || !canForceStop {
-			return plan, protocol.NewError(409, protocol.CodeRootUnavailable, "root 不可用，拒绝强停应用")
-		}
-	} else if forceStopErr != nil || !canForceStop {
+	if forceStopErr != nil || !canForceStop {
 		if apiErr := e.killRevokedError(work); apiErr != nil {
 			return plan, apiErr
 		}

@@ -24,8 +24,8 @@ import (
 // device output is ever logged; the event carries a state token and a duration.
 
 // ForceStopAvailable reports whether package force-stop can be attempted for
-// the given Android user on the current device backend. On ADB it requires root;
-// on Shizuku it queries the current generation's UserService with zero caching.
+// the given Android user: it queries the current generation's UserService with
+// zero caching.
 func (d *Device) ForceStopAvailable(ctx context.Context, androidUserID int) (bool, error) {
 	if d == nil {
 		return false, errNilDevice
@@ -35,9 +35,6 @@ func (d *Device) ForceStopAvailable(ctx context.Context, androidUserID int) (boo
 	}
 	if err := contextError(ctx); err != nil {
 		return false, err
-	}
-	if d.backend != backendShizuku {
-		return d.RootAvailable(ctx)
 	}
 	session, err := d.shizukuSessionFor(ctx)
 	if err != nil {

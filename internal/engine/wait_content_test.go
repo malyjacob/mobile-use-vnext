@@ -205,7 +205,7 @@ func TestWaitForStableAttemptedFailureAtDeadlineClearsConsecutive(t *testing.T) 
 		},
 	)
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(generationContextFor(h.engine))
 	work := &workState{
 		OperationID: "Pdeadline", Agent: "agent", Kind: WorkWaitFor,
 		Phase: "wait_for.poll", Start: time.Now(), Projector: h.engine.projector,

@@ -131,10 +131,10 @@ func TestAppKillTaskEntryWholePackageFacts(t *testing.T) {
 		t.Fatalf("force-stop calls=%+v", stops)
 	}
 	h.device.mu.Lock()
-	removes, signals := len(h.device.removeCalls), len(h.device.killCalls)
+	removes := len(h.device.removeCalls)
 	h.device.mu.Unlock()
-	if removes != 0 || signals != 0 {
-		t.Fatalf("package force-stop dispatched removes=%d signals=%d", removes, signals)
+	if removes != 0 {
+		t.Fatalf("package force-stop dispatched removes=%d", removes)
 	}
 	h.engine.mu.Lock()
 	entry := h.engine.sessionTaskLocked(h.engine.session, 77)
@@ -574,7 +574,6 @@ func TestShizukuAppKillRevocationDuringEvidenceRead(t *testing.T) {
 				task := v31Task(77, 12, "com.example.app")
 				h.addTask(task)
 				h.ownTask(task, TaskOwned, nil)
-				h.engine.cfg.ShizukuBackend = true
 				h.engine.dev = &killRevocationDevice{Device: h.device, stage: stage, revoke: func() {
 					h.engine.mu.Lock()
 					h.engine.revokeSessionLocked(reason, time.Now())

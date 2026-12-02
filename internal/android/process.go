@@ -28,7 +28,7 @@ const (
 	processReadFloor = 10 * time.Second
 	// applicationUIDMin is the first application UID; applicationUIDMax is the
 	// first UID above the application range. A record outside the range is a
-	// system or isolated identity this primitive never signals.
+	// system or isolated identity.
 	applicationUIDMin = 10000
 	applicationUIDMax = 100000
 	// maxProcessInstances bounds one batched identity read. A package with more
@@ -37,13 +37,7 @@ const (
 	// startTimeFieldOffset is the index of /proc/<pid>/stat field 22 inside the
 	// tail after the last ')': field 3 (state) starts at index 0.
 	startTimeFieldOffset = 19
-	// processNameTimeout is the bound of the exact identity re-read.
-	processNameTimeout = 8 * time.Second
 )
-
-// processNamePattern accepts a package process name as printed by ps: the
-// package itself or one of its `:suffix` processes.
-var processNamePattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.]*(?::[A-Za-z0-9_.]+)?$`)
 
 // psRowPattern matches one `ps -A -o PID,UID,NAME` row. The NAME column is the
 // remainder of the line, so a comm that contains spaces is kept intact.
@@ -224,21 +218,6 @@ func (d *Device) readBootID(ctx context.Context) (string, bool) {
 	return bootID, true
 }
 
-// startTicksScript prints one `stat <pid> <raw /proc/<pid>/stat>` record per PID.
-// The raw line is parsed on the host because the comm field may contain spaces
-// and parentheses; only the numeric fields are ever used.
-func startTicksScript(pids []int) string {
-	var builder strings.Builder
-	builder.WriteString("for p in")
-	for _, pid := range pids {
-		builder.WriteString(" ")
-		builder.WriteString(strconv.Itoa(pid))
-	}
-	builder.WriteString("; do if [ -r /proc/$p/stat ]; then printf 'stat %s ' \"$p\"; " +
-		"cat /proc/$p/stat; else printf 'stat %s -\\n' \"$p\"; fi; done")
-	return builder.String()
-}
-
 // procStatCommand builds the structured Shizuku proc_stat primitive argument.
 func procStatCommand(pids []int) string {
 	var builder strings.Builder
@@ -250,10 +229,9 @@ func procStatCommand(pids []int) string {
 	return builder.String()
 }
 
-// readTicksBatch runs the start-tick read and returns every record it
-// could parse. On ADB it runs a second su -c pass for unreadable entries; on
-// Shizuku it uses the structured proc_stat primitive with no root fallback.
-// ok is false only when no pass completed, so an absent PID means "the exact
+// readTicksBatch runs the start-tick read and returns every record it could
+// parse. It uses the structured proc_stat primitive with no root fallback. ok is
+// false only when the pass did not complete, so an absent PID means "the exact
 // instance has no readable stat" rather than "the device was never read".
 func (d *Device) readTicksBatch(ctx context.Context, pids []int) (map[int]uint64, bool) {
 	if d == nil {
@@ -266,29 +244,12 @@ func (d *Device) readTicksBatch(ctx context.Context, pids []int) (map[int]uint64
 		return nil, false
 	}
 	ticks := make(map[int]uint64, len(pids))
-	answered := false
-	cmd := startTicksScript(pids)
-	if d.backend == backendShizuku {
-		cmd = procStatCommand(pids)
-	}
-	if output, ok := d.runProcScript(ctx, cmd, false); ok {
-		answered = true
-		for pid, value := range parseStartTicksOutput(output) {
-			ticks[pid] = value
-		}
-	}
-	if d.backend != backendShizuku {
-		if missing := missingPIDs(pids, ticks); len(missing) > 0 {
-			if output, ok := d.runProcScript(ctx, startTicksScript(missing), true); ok {
-				answered = true
-				for pid, value := range parseStartTicksOutput(output) {
-					ticks[pid] = value
-				}
-			}
-		}
-	}
-	if !answered {
+	output, ok := d.runProcScript(ctx, procStatCommand(pids))
+	if !ok {
 		return nil, false
+	}
+	for pid, value := range parseStartTicksOutput(output) {
+		ticks[pid] = value
 	}
 	return ticks, true
 }
@@ -318,17 +279,11 @@ func missingPIDs(pids []int, ticks map[int]uint64) []int {
 	return missing
 }
 
-// runProcScript runs one fixed /proc read script directly or through the existing
-// root path. Output stays device data and is never logged.
-func (d *Device) runProcScript(ctx context.Context, script string, root bool) (string, bool) {
+// runProcScript runs one fixed /proc read script through the authenticated
+// bridge. Output stays device data and is never logged.
+func (d *Device) runProcScript(ctx context.Context, script string) (string, bool) {
 	if d == nil {
 		return "", false
-	}
-	if root {
-		if d.backend == backendShizuku {
-			return "", false
-		}
-		script = "su -c " + shellQuote(script)
 	}
 	result, err := d.shellWith(ctx, d.processTimeout(), script)
 	if err != nil || result.ExitCode != 0 {
@@ -362,6 +317,8 @@ func parseStartTicksOutput(output string) map[int]uint64 {
 	return ticks
 }
 
+// parseProcStatTail reads state, pgid and start ticks from the tail after the
+// comm field.
 func parseProcStatTail(tail string) (state byte, pgid int, ticks uint64, ok bool) {
 	fields := strings.Fields(tail)
 	if len(fields) <= startTimeFieldOffset || len(fields[0]) != 1 {
@@ -378,26 +335,6 @@ func parseProcStatTail(tail string) (state byte, pgid int, ticks uint64, ok bool
 	return fields[0][0], parsedPGID, parsedTicks, true
 }
 
-// parseProcStatFields extracts pid, state, pgid, and field 22 (starttime) from
-// one /proc/<pid>/stat line, slicing after the last ')' so spaces and
-// parentheses in comm never shift field indices.
-func parseProcStatFields(statLine string) (pid int, state byte, pgid int, ticks uint64, ok bool) {
-	open := strings.IndexByte(statLine, '(')
-	closing := strings.LastIndexByte(statLine, ')')
-	if open <= 0 || closing <= open {
-		return 0, 0, 0, 0, false
-	}
-	parsedPID, pidErr := strconv.Atoi(strings.TrimSpace(statLine[:open]))
-	if pidErr != nil || parsedPID <= 0 {
-		return 0, 0, 0, 0, false
-	}
-	state, pgid, ticks, ok = parseProcStatTail(statLine[closing+1:])
-	if !ok {
-		return 0, 0, 0, 0, false
-	}
-	return parsedPID, state, pgid, ticks, true
-}
-
 // parseStartTicks reads field 22 (starttime) of one /proc/<pid>/stat line (or
 // its post-pid tail from parseStartTicksOutput). comm is enclosed in parentheses
 // and may contain spaces, so fields are counted from the last ')'.
@@ -408,110 +345,6 @@ func parseStartTicks(statLine string) (uint64, bool) {
 	}
 	_, _, ticks, ok := parseProcStatTail(statLine[closing+1:])
 	return ticks, ok
-}
-
-// processIdentityScript prints the comm and real UID of one PID as two lines.
-// The comm is truncated by the kernel, so it is only used to prove that the exact
-// instance is still an application process.
-func processIdentityScript(pid int) string {
-	path := "/proc/" + strconv.Itoa(pid) + "/status"
-	return "if [ -r " + path + " ]; then " +
-		"grep '^Name:' " + path + " | head -n 1 | cut -f2; " +
-		"grep '^Uid:' " + path + " | head -n 1 | cut -f2; " +
-		"else echo -; echo -; fi"
-}
-
-// readProcessIdentity re-reads the live comm and real UID of one PID.
-func (d *Device) readProcessIdentity(ctx context.Context, pid int) (string, int, bool) {
-	script := processIdentityScript(pid)
-	output, ok := d.runProcScript(ctx, script, false)
-	if !ok {
-		output, ok = d.runProcScript(ctx, script, true)
-	}
-	if !ok {
-		return "", 0, false
-	}
-	lines := strings.Split(strings.ReplaceAll(output, "\r\n", "\n"), "\n")
-	if len(lines) < 2 {
-		return "", 0, false
-	}
-	name := strings.TrimSpace(lines[0])
-	uid, err := strconv.Atoi(strings.TrimSpace(lines[1]))
-	if err != nil || name == "" || name == "-" {
-		return "", 0, false
-	}
-	return name, uid, true
-}
-
-// KillProcess sends one exact `kill -9` to a verified application process.
-//
-// The live instance is revalidated first: its start ticks must still equal the
-// recorded identity (a reused PID has a different start time) and the live record
-// must still be an application process with a package-shaped comm. The frozen
-// signature carries only PID and start ticks, so the package/UID binding itself
-// belongs to the enumeration that produced the PID; this primitive refuses rather
-// than guessing. A refused identity or an unprovable read never signals.
-func (d *Device) KillProcess(ctx context.Context, pid int, startTicks uint64) (
-	device.DispatchReceipt, error,
-) {
-	if d == nil {
-		return device.DispatchNotDispatched, errNilDevice
-	}
-	if pid <= 0 || startTicks == 0 {
-		return device.DispatchNotDispatched,
-			newErr(CodeInvalidArgs, "invalid process identity", nil)
-	}
-	if err := contextError(ctx); err != nil {
-		return device.DispatchNotDispatched, err
-	}
-	started := time.Now()
-	refuse := func(reason, message string) (device.DispatchReceipt, error) {
-		d.logEvent(eventlog.Warn, "android.process.kill_refused",
-			eventlog.Str("state", "refused"),
-			eventlog.Str("reason", reason),
-			eventlog.Duration("ms", time.Since(started)))
-		return device.DispatchNotDispatched, newErr(CodeAvailability, message, nil)
-	}
-
-	ticks, ok := d.readTicksBatch(ctx, []int{pid})
-	if !ok {
-		return refuse("identity_unreadable", "the process identity could not be revalidated")
-	}
-	live, present := ticks[pid]
-	if !present {
-		return refuse("instance_gone", "the process instance is gone")
-	}
-	if live != startTicks {
-		return refuse("identity_changed", "the process identity changed")
-	}
-	name, uid, ok := d.readProcessIdentity(ctx, pid)
-	if !ok {
-		return refuse("identity_unreadable", "the process identity could not be revalidated")
-	}
-	if uid < applicationUIDMin || uid >= applicationUIDMax || !processNamePattern.MatchString(name) {
-		return refuse("not_application", "the process is not an application process")
-	}
-	shell, receipt, err := d.runShellV2(ctx, processNameTimeout,
-		"su -c "+shellQuote("kill -9 "+strconv.Itoa(pid)))
-	if err != nil {
-		d.logKill(receipt, started)
-		return receipt, err
-	}
-	if receipt != device.DispatchTerminated || shell.ExitCode != 0 {
-		// The command boundary never proved the signal was delivered.
-		d.logKill(device.DispatchUnknown, started)
-		return device.DispatchUnknown,
-			newErr(CodeAvailability, "the process termination was not confirmed", nil)
-	}
-	d.logKill(receipt, started)
-	return receipt, nil
-}
-
-// logKill records the one-shot kill boundary with whitelisted fields only.
-func (d *Device) logKill(receipt device.DispatchReceipt, started time.Time) {
-	d.logEvent(eventlog.Info, "android.process.kill",
-		eventlog.Str("state", receiptName(receipt)),
-		eventlog.Duration("ms", time.Since(started)))
 }
 
 // mediaSessionHeaders are the fixed header tokens of a readable

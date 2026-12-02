@@ -1,18 +1,14 @@
 package android
 
 import (
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/malyjacob/mobile-use-vnext/internal/device"
 )
 
 func TestSwipeRejectsNegativeEndpointBeforeTransport(t *testing.T) {
-	calls := filepath.Join(t.TempDir(), "calls")
 	d := newStubDevice(t, "input")
-	d.testEnv = append(d.testEnv, "MOBILE_USE_FAKE_ADB_CALLS="+calls)
-	d.setShellV2(true)
+	scripted := d.exec.(*transcriptExecutor)
 
 	cases := []struct {
 		name   string
@@ -35,11 +31,7 @@ func TestSwipeRejectsNegativeEndpointBeforeTransport(t *testing.T) {
 		})
 	}
 
-	raw, err := os.ReadFile(calls)
-	if err == nil && len(raw) != 0 {
-		t.Fatalf("negative endpoint reached transport %d time(s)", len(raw))
-	}
-	if err != nil && !os.IsNotExist(err) {
-		t.Fatalf("read transport call count: %v", err)
+	if scripted.callCount() != 0 {
+		t.Fatalf("negative endpoint reached transport %d time(s)", scripted.callCount())
 	}
 }

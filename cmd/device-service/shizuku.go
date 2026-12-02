@@ -13,7 +13,7 @@ import (
 
 // coordinateShizuku serializes publication and loss of each authenticated
 // connection while preparation runs outside its event loop.
-func coordinateShizuku(ctx context.Context, listener *shizuku.Listener, dev *android.Device,
+func coordinateShizuku(ctx context.Context, listener shizukuListener, dev *android.Device,
 	eng *engine.Engine, logger *eventlog.Logger) {
 	for ctx.Err() == nil {
 		channel, err := listener.Accept(ctx)

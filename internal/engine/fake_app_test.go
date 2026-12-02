@@ -117,28 +117,6 @@ func (f *fakeDevice) PackageProcesses(_ context.Context, pkg string, androidUser
 	return result, nil
 }
 
-// KillProcess simulates one exact signal and removes the matching instance.
-func (f *fakeDevice) KillProcess(_ context.Context, pid int, startTicks uint64) (device.DispatchReceipt, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.killCalls = append(f.killCalls, pid)
-	receipt := device.DispatchTerminated
-	if f.killReceipt != nil {
-		receipt = *f.killReceipt
-	}
-	if receipt == device.DispatchTerminated && f.killErr == nil {
-		kept := f.processes.Instances[:0]
-		for _, instance := range f.processes.Instances {
-			if instance.PID == pid && instance.StartTicks == startTicks {
-				continue
-			}
-			kept = append(kept, instance)
-		}
-		f.processes.Instances = kept
-	}
-	return receipt, f.killErr
-}
-
 // MediaPlayback returns the scripted media fact.
 func (f *fakeDevice) MediaPlayback(context.Context) (device.MediaState, error) {
 	f.mu.Lock()

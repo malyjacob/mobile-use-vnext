@@ -22,11 +22,11 @@ type hookedDevice struct {
 	helper  func(context.Context, string, string) error
 }
 
-func (d *hookedDevice) StartDisplayHelper(ctx context.Context, commandID, appInstanceID string) error {
+func (d *hookedDevice) PrepareShizukuDisplay(ctx context.Context, commandID, appInstanceID string) error {
 	if d.helper != nil {
 		return d.helper(ctx, commandID, appInstanceID)
 	}
-	return d.Device.StartDisplayHelper(ctx, commandID, appInstanceID)
+	return d.Device.PrepareShizukuDisplay(ctx, commandID, appInstanceID)
 }
 
 func (d *hookedDevice) Tap(ctx context.Context, id, x, y int) (device.DispatchReceipt, error) {
@@ -591,7 +591,7 @@ func TestStopBeforeDisplayProbeNeverAdmitsStart(t *testing.T) {
 		helper: func(ctx context.Context, commandID, appInstanceID string) error {
 			enterOnce.Do(func() { close(entered) })
 			<-release
-			return base.StartDisplayHelper(ctx, commandID, appInstanceID)
+			return base.PrepareShizukuDisplay(ctx, commandID, appInstanceID)
 		}}
 	done := make(chan callResult, 1)
 	go func() {

@@ -10,33 +10,11 @@ import (
 	"github.com/malyjacob/mobile-use-vnext/internal/device"
 )
 
-const (
-	shellV2Feature    = "shell_v2"
-	maxDeviceIDLength = 128
-)
+const maxDeviceIDLength = 128
 
 var bootIDPattern = regexp.MustCompile(
 	`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`,
 )
-
-func (d *Device) setShellV2(confirmed bool) {
-	if d == nil {
-		return
-	}
-	d.execMu.Lock()
-	d.shellV2 = confirmed
-	d.execMu.Unlock()
-}
-
-func (d *Device) shellV2Confirmed() bool {
-	if d == nil {
-		return false
-	}
-	d.execMu.RLock()
-	confirmed := d.shellV2
-	d.execMu.RUnlock()
-	return confirmed
-}
 
 // ExecutionIdentity verifies the input transport and returns the private
 // identity needed to recognize a later Android boot. Raw values are returned
@@ -68,35 +46,6 @@ func (d *Device) ExecutionIdentity(ctx context.Context) (device.BootIdentity, er
 	}, nil
 }
 
-// verifyShellV2 accepts only a complete feature token. adb versions differ in
-// whether features are comma-separated or emitted one per line.
-func (d *Device) verifyShellV2(ctx context.Context) error {
-	exe, err := d.exePath()
-	if err != nil {
-		d.setShellV2(false)
-		return err
-	}
-	result, err := d.run(ctx, d.timeout, exe, d.adbArgs("features")...)
-	if err != nil {
-		d.setShellV2(false)
-		return err
-	}
-	if result.ExitCode != 0 {
-		d.setShellV2(false)
-		return newErr(CodeAvailability, "the adb shell capability is unreadable", nil)
-	}
-	for _, token := range strings.FieldsFunc(string(result.Stdout), func(r rune) bool {
-		return r == ',' || unicode.IsSpace(r)
-	}) {
-		if token == shellV2Feature {
-			d.setShellV2(true)
-			return nil
-		}
-	}
-	d.setShellV2(false)
-	return newErr(CodeAvailability, "the device does not negotiate shell v2", nil)
-}
-
 func (d *Device) readExecutionToken(ctx context.Context, command string) (string, error) {
 	result, receipt, err := d.runShellV2(ctx, d.timeout, command)
 	if err != nil {
@@ -119,8 +68,7 @@ func (d *Device) readExecutionToken(ctx context.Context, command string) (string
 
 // runShellV2 delegates one receipted short command to the configured executor,
 // after ExecutionIdentity has proved that the transport forwards remote exits.
-// The receipt rules live in the executor so a second transport can replace them
-// without changing any caller.
+// The receipt rules live in the executor.
 func (d *Device) runShellV2(ctx context.Context, timeout time.Duration, command string) (
 	ShellResult, device.DispatchReceipt, error,
 ) {

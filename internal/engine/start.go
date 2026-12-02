@@ -154,12 +154,7 @@ func (e *Engine) Start(ctx context.Context, agent, p string) (finalResult *proto
 	e.setOperationPhase(op, "display_create")
 	if mode == "virtual" {
 		helperCtx, helperCancel := context.WithTimeout(startCtx, 10*time.Second)
-		var helperErr error
-		if e.cfg.ShizukuVirtualDisplay {
-			helperErr = e.dev.PrepareShizukuDisplay(helperCtx, commandID, appInstance)
-		} else {
-			helperErr = e.dev.StartDisplayHelper(helperCtx, commandID, appInstance)
-		}
+		helperErr := e.dev.PrepareShizukuDisplay(helperCtx, commandID, appInstance)
 		helperCancel()
 		if helperErr != nil {
 			e.abortStart(session, "display_helper_failed")
@@ -210,7 +205,7 @@ func (e *Engine) Start(ctx context.Context, agent, p string) (finalResult *proto
 	} else {
 		probe, probeErr := e.waitDisplayExists(startCtx, device.DisplayTarget{}, 4*time.Second)
 		if probeErr != nil || !probe.Exists {
-			if e.cfg.ShizukuBackend && e.workRevoked(work) {
+			if e.workRevoked(work) {
 				return e.finishRevokedStart(op, session), nil
 			}
 			e.abortStart(session, "primary_unavailable")
@@ -287,9 +282,7 @@ func (e *Engine) activateSession(work *workState, session *sessionState, display
 }
 
 func (e *Engine) finishRevokedStart(op *operationState, session *sessionState) *protocol.Result {
-	if e.cfg.ShizukuBackend {
-		e.abortStart(session, protocol.CodeStopped)
-	}
+	e.abortStart(session, protocol.CodeStopped)
 	e.mu.Lock()
 	outcome := revokedCreateOutcome(session)
 	e.mu.Unlock()

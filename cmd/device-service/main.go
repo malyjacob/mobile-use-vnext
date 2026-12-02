@@ -33,10 +33,23 @@ const (
 	httpShutdownBudget       = 500 * time.Millisecond
 	engineShutdownBudget     = 500 * time.Millisecond
 	engineCleanupGrace       = 750 * time.Millisecond
-	deviceStopBudget         = 4 * time.Second
 	bridgeStopBudget         = 4 * time.Second
 	gracefulShutdownDeadline = 5500 * time.Millisecond
 )
+
+// shizukuListener is the authenticated accept boundary the coordinator uses.
+// The production implementation is *shizuku.Listener; tests replace
+// listenShizuku on platforms where the AF_UNIX listener is unavailable.
+type shizukuListener interface {
+	Accept(ctx context.Context) (*shizuku.Channel, error)
+	Close() error
+}
+
+// listenShizuku is the injectable listener constructor. It never falls back to
+// another transport.
+var listenShizuku = func(socketPath, token string) (shizukuListener, error) {
+	return shizuku.Listen(socketPath, token)
+}
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
@@ -89,20 +102,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 4
 	}
 	adapterConfig := android.Config{
-		AdbPath:        cfg.ADB.Path,
-		Serial:         cfg.ADB.Serial,
-		U2Port:         cfg.ADB.U2Port,
 		LocalJarPath:   cfg.U2JarPath,
 		AppListDexPath: cfg.AppListDexPath,
 		ControlPackage: cfg.ControlPackage,
 		Timeout:        cfg.commandTimeout(),
 	}
-	var deviceAdapter *android.Device
-	if cfg.Backend == backendShizuku {
-		deviceAdapter, err = android.NewShizuku(adapterConfig, logger)
-	} else {
-		deviceAdapter, err = android.New(adapterConfig, logger)
-	}
+	deviceAdapter, err := android.NewShizuku(adapterConfig, logger)
 	if err != nil {
 		logger.Event(eventlog.Error, "service.start_failed", eventlog.Str("code", "device_config"))
 		return 5
@@ -110,8 +115,6 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 
 	engineConfig := engine.DefaultConfig(instanceID, cfg.AgentName)
 	engineConfig.ControlPackage = cfg.ControlPackage
-	engineConfig.ShizukuBackend = cfg.Backend == backendShizuku
-	engineConfig.ShizukuVirtualDisplay = cfg.Backend == backendShizuku
 	if err := engineConfig.Settle.Validate(); err != nil {
 		fmt.Fprintf(stderr, "device-service: settle policy rejected: %v\n", err)
 		return 2
@@ -140,17 +143,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if err := eng.StartRecovery(processCtx); err != nil {
 		logger.Event(eventlog.Error, "recovery.failed", eventlog.Str("code", "recovery"))
 	}
-	var bridge *shizuku.Listener
-	if cfg.Backend == backendShizuku {
-		bridge, err = shizuku.Listen(cfg.Shizuku.SocketPath, cfg.Shizuku.Token)
-		if err != nil {
-			logger.Event(eventlog.Error, "service.start_failed", eventlog.Str("code", "device_config"))
-			return 5
-		}
-		defer bridge.Close()
+	var bridge shizukuListener
+	bridge, err = listenShizuku(cfg.Shizuku.SocketPath, cfg.Shizuku.Token)
+	if err != nil {
+		logger.Event(eventlog.Error, "service.start_failed", eventlog.Str("code", "device_config"))
+		return 5
 	}
+	defer func() { _ = bridge.Close() }()
 	eng.StartClock()
-	eng.SetDeviceReady(false)
 
 	server := httpapi.New(httpapi.Config{
 		Host:              cfg.Server.Host,
@@ -190,18 +190,13 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		eventlog.Bool("ready", false))
 
 	var stopBridge context.CancelFunc
-	var bridgeDone chan struct{}
-	if bridge != nil {
-		var bridgeCtx context.Context
-		bridgeCtx, stopBridge = context.WithCancel(context.Background())
-		bridgeDone = make(chan struct{})
-		go func() {
-			defer close(bridgeDone)
-			coordinateShizuku(bridgeCtx, bridge, deviceAdapter, eng, logger)
-		}()
-	} else {
-		go prepareDevice(processCtx, deviceAdapter, eng, logger)
-	}
+	bridgeDone := make(chan struct{})
+	var bridgeCtx context.Context
+	bridgeCtx, stopBridge = context.WithCancel(context.Background())
+	go func() {
+		defer close(bridgeDone)
+		coordinateShizuku(bridgeCtx, bridge, deviceAdapter, eng, logger)
+	}()
 
 	exitCode := 0
 	select {
@@ -213,7 +208,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 	}
 	cancel()
-	stopService(server, eng, deviceAdapter, bridge, stopBridge, bridgeDone)
+	stopService(server, eng, bridge, stopBridge, bridgeDone)
 	logger.Event(eventlog.Info, "service.stop")
 	logger.Close()
 	return exitCode
@@ -223,8 +218,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 // (the session is revoked at its first lock acquisition), closes the HTTP
 // listener immediately, and lets the engine's final ledger save overlap the 4s
 // device stop so both fit under the supervisor's 6s hard kill.
-func stopService(server *httpapi.Server, eng *engine.Engine, deviceAdapter *android.Device,
-	bridge *shizuku.Listener, stopBridge context.CancelFunc, bridgeDone chan struct{}) {
+func stopService(server *httpapi.Server, eng *engine.Engine,
+	bridge shizukuListener, stopBridge context.CancelFunc, bridgeDone chan struct{}) {
 	started := time.Now()
 
 	// Revoke and begin cleanup before anything else waits. The caller context
@@ -256,21 +251,13 @@ func stopService(server *httpapi.Server, eng *engine.Engine, deviceAdapter *andr
 	case <-time.After(grace):
 	}
 
-	stopBudget := deviceStopBudget
-	if stopBridge != nil {
-		stopBudget = bridgeStopBudget
+	stopCtx, stopCancel := context.WithTimeout(context.Background(), bridgeStopBudget)
+	stopBridge()
+	select {
+	case <-bridgeDone:
+	case <-stopCtx.Done():
 	}
-	stopCtx, stopCancel := context.WithTimeout(context.Background(), stopBudget)
-	if stopBridge != nil {
-		stopBridge()
-		select {
-		case <-bridgeDone:
-		case <-stopCtx.Done():
-		}
-		_ = bridge.Close()
-	} else {
-		_ = deviceAdapter.StopU2(stopCtx)
-	}
+	_ = bridge.Close()
 	stopCancel()
 
 	// Wait for the engine tail only inside the graceful deadline. If a slow
@@ -294,38 +281,6 @@ func stopServerAndEngine(server *httpapi.Server, eng *engine.Engine) {
 	engineCtx, engineCancel := context.WithTimeout(context.Background(), engineShutdownBudget)
 	eng.Shutdown(engineCtx)
 	engineCancel()
-}
-
-// prepareDevice starts the fixed u2 artifact only after the fixed JAR and ADB
-// transport are verified. Failures keep ordinary admission closed.
-func prepareDevice(ctx context.Context, dev *android.Device,
-	eng *engine.Engine, logger *eventlog.Logger) {
-	for {
-		if ctx.Err() != nil {
-			return
-		}
-		attemptCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
-		err := dev.Prepare(attemptCtx)
-		if err == nil {
-			err = dev.EnsureU2(attemptCtx)
-		}
-		cancel()
-		if err == nil {
-			eng.SetDeviceReady(true)
-			logger.Event(eventlog.Info, "device.ready")
-			eng.RetryRecovery(context.Background())
-			return
-		}
-		logger.Event(eventlog.Warn, "device.prepare_failed",
-			eventlog.Str("code", android.CodeOf(err)))
-		timer := time.NewTimer(5 * time.Second)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return
-		case <-timer.C:
-		}
-	}
 }
 
 // observationProjector adapts the pure projection package to the engine's

@@ -54,46 +54,33 @@ func (d *Device) rpc(ctx context.Context, method string, params []any, timeout t
 	return d.rpcWith(ctx, d.client, target, method, params, timeout)
 }
 
-// rpcTarget is one authenticated JSON-RPC endpoint snapshot. The bearer is
-// empty only for the ADB backend.
+// rpcTarget is one authenticated JSON-RPC endpoint snapshot.
 type rpcTarget struct {
 	base   string
 	bearer string
 }
 
-// rpcTarget resolves the endpoint for this call. A Shizuku call is bound to the
-// generation carried by ctx and never falls back to the static ADB address or a
-// newer generation's endpoint. The lock is only held for the memory snapshot;
-// no device or network I/O happens here.
+// rpcTarget resolves the endpoint for this call. A call is bound to the
+// generation carried by ctx and never falls back to a newer generation's
+// endpoint. The lock is only held for the memory snapshot; no device or network
+// I/O happens here.
 func (d *Device) rpcTarget(ctx context.Context) (rpcTarget, error) {
 	if d == nil {
 		return rpcTarget{}, errNilDevice
 	}
-	if d.backend == backendShizuku {
-		session, err := d.shizukuSessionFor(ctx)
-		if err != nil {
-			return rpcTarget{}, err
-		}
-		base, bearer := session.endpoint()
-		if d.testBase != "" {
-			base = d.testBase
-		}
-		if base == "" {
-			return rpcTarget{}, newErr(CodeServerStopped,
-				"the Shizuku RPC endpoint is not ready", nil)
-		}
-		return rpcTarget{base: base, bearer: bearer}, nil
+	session, err := d.shizukuSessionFor(ctx)
+	if err != nil {
+		return rpcTarget{}, err
 	}
-	return rpcTarget{base: d.endpoint()}, nil
-}
-
-// endpoint is the static ADB JSON-RPC base URL; tests may override it. The
-// Shizuku backend never calls this function.
-func (d *Device) endpoint() string {
+	base, bearer := session.endpoint()
 	if d.testBase != "" {
-		return d.testBase
+		base = d.testBase
 	}
-	return d.base
+	if base == "" {
+		return rpcTarget{}, newErr(CodeServerStopped,
+			"the Shizuku RPC endpoint is not ready", nil)
+	}
+	return rpcTarget{base: base, bearer: bearer}, nil
 }
 
 // rpcWith performs the HTTP exchange against one endpoint. It is separated so
@@ -203,8 +190,7 @@ func withShortTransport(client *http.Client, timeout time.Duration) *http.Client
 	return &cloned
 }
 
-// setBearer attaches the generation bearer to one loopback request. The ADB
-// backend has no token and sends no Authorization header.
+// setBearer attaches the generation bearer to one loopback request.
 func setBearer(request *http.Request, bearer string) {
 	if bearer != "" {
 		request.Header.Set("Authorization", "Bearer "+bearer)

@@ -91,7 +91,7 @@ func TestTextRPCDescriptionOnlyTargetArgumentOrder(t *testing.T) {
 	target.Description = "Description-only field"
 	d := rpcDevice(t, server)
 
-	read, err := d.GetTextOnDisplay(t.Context(), target)
+	read, err := d.GetTextOnDisplay(generationContext(), target)
 	if err != nil {
 		t.Fatalf("GetTextOnDisplay: %v", err)
 	}
@@ -105,7 +105,7 @@ func TestTextRPCDescriptionOnlyTargetArgumentOrder(t *testing.T) {
 	requireTextArguments(t, get.request.Params, target, nil)
 
 	replacement := "replacement"
-	written, err := d.SetTextOnDisplay(t.Context(), target, replacement)
+	written, err := d.SetTextOnDisplay(generationContext(), target, replacement)
 	if err != nil {
 		t.Fatalf("SetTextOnDisplay: %v", err)
 	}
@@ -173,7 +173,7 @@ func TestGetTextRPCRejectsMalformedAndCancelledResponses(t *testing.T) {
 			defer server.Close()
 
 			d := rpcDevice(t, server)
-			if _, err := d.GetTextOnDisplay(t.Context(), target); CodeOf(err) != testCase.code {
+			if _, err := d.GetTextOnDisplay(generationContext(), target); CodeOf(err) != testCase.code {
 				t.Fatalf("code = %q error = %v, want %q", CodeOf(err), err, testCase.code)
 			}
 			if got := hits.Load(); got != 1 {
@@ -195,7 +195,7 @@ func TestGetTextRPCRejectsMalformedAndCancelledResponses(t *testing.T) {
 		defer close(release)
 
 		d := rpcDevice(t, server)
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := context.WithCancel(generationContext())
 		defer cancel()
 		done := make(chan error, 1)
 		go func() {
@@ -254,7 +254,7 @@ func TestSetTextRPCPreservesEdgeCaseBody(t *testing.T) {
 			defer server.Close()
 
 			d := rpcDevice(t, server)
-			result, err := d.SetTextOnDisplay(t.Context(), target, testCase.text)
+			result, err := d.SetTextOnDisplay(generationContext(), target, testCase.text)
 			if err != nil {
 				t.Fatalf("SetTextOnDisplay: %v", err)
 			}
@@ -307,7 +307,7 @@ func TestSetTextReceiptUnknownAfterAmbiguousTransport(t *testing.T) {
 		defer server.Close()
 
 		d := rpcDevice(t, server)
-		result, err := d.SetTextOnDisplay(t.Context(), target, "replacement")
+		result, err := d.SetTextOnDisplay(generationContext(), target, "replacement")
 		if err == nil || CodeOf(err) != CodeServerStopped {
 			t.Fatalf("code = %q error = %v", CodeOf(err), err)
 		}
@@ -333,7 +333,7 @@ func TestSetTextReceiptUnknownAfterAmbiguousTransport(t *testing.T) {
 
 		d := rpcDevice(t, server)
 		d.timeout = 100 * time.Millisecond
-		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(generationContext(), 2*time.Second)
 		defer cancel()
 		type outcome struct {
 			result device.TextResult
@@ -379,7 +379,7 @@ func TestSetTextReceiptUnknownAfterAmbiguousTransport(t *testing.T) {
 		defer close(release)
 
 		d := rpcDevice(t, server)
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := context.WithCancel(generationContext())
 		defer cancel()
 		type outcome struct {
 			result device.TextResult
@@ -454,10 +454,10 @@ func TestTextTargetValidationBoundaries(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			target := textTargetFixture()
 			testCase.mutate(&target)
-			if _, err := d.GetTextOnDisplay(t.Context(), target); CodeOf(err) != CodeInvalidArgs {
+			if _, err := d.GetTextOnDisplay(generationContext(), target); CodeOf(err) != CodeInvalidArgs {
 				t.Fatalf("get code = %q error = %v", CodeOf(err), err)
 			}
-			result, err := d.SetTextOnDisplay(t.Context(), target, "replacement")
+			result, err := d.SetTextOnDisplay(generationContext(), target, "replacement")
 			if CodeOf(err) != CodeInvalidArgs || result.Receipt != device.DispatchNotDispatched {
 				t.Fatalf("set result = %+v code = %q error = %v", result, CodeOf(err), err)
 			}
@@ -471,7 +471,7 @@ func TestTextTargetValidationBoundaries(t *testing.T) {
 	target.ResourceID = ""
 	target.ClassName = ""
 	target.Description = ""
-	read, err := d.GetTextOnDisplay(t.Context(), target)
+	read, err := d.GetTextOnDisplay(generationContext(), target)
 	if err != nil || read.CandidateCount != 1 || read.Value == nil || *read.Value != "old" {
 		t.Fatalf("identity-empty get result = %+v error = %v", read, err)
 	}
@@ -479,7 +479,7 @@ func TestTextTargetValidationBoundaries(t *testing.T) {
 	requireTextArguments(t, get.request.Params, target, nil)
 
 	replacement := "replacement"
-	written, err := d.SetTextOnDisplay(t.Context(), target, replacement)
+	written, err := d.SetTextOnDisplay(generationContext(), target, replacement)
 	if err != nil || written.Receipt != device.DispatchTerminated ||
 		written.CandidateCount != 1 || !written.Issued || !written.Accepted {
 		t.Fatalf("identity-empty set result = %+v error = %v", written, err)
@@ -520,7 +520,7 @@ func TestSetTextRPCRejectsIncompleteOrContradictoryResults(t *testing.T) {
 			}))
 			defer server.Close()
 			d := rpcDevice(t, server)
-			result, err := d.SetTextOnDisplay(t.Context(), target, "new")
+			result, err := d.SetTextOnDisplay(generationContext(), target, "new")
 			if err == nil || !errors.Is(err, device.ErrTextResultInvalid) {
 				t.Fatalf("error = %v, want ErrTextResultInvalid", err)
 			}
@@ -553,7 +553,7 @@ func TestSetTextRPCAcceptsTheTwoCompleteHelperShapes(t *testing.T) {
 			}))
 			defer server.Close()
 			d := rpcDevice(t, server)
-			result, err := d.SetTextOnDisplay(t.Context(), target, "new")
+			result, err := d.SetTextOnDisplay(generationContext(), target, "new")
 			if err != nil {
 				t.Fatalf("SetTextOnDisplay: %v", err)
 			}
@@ -592,7 +592,7 @@ func TestGetTextRPCRequiresCountAndValue(t *testing.T) {
 			}))
 			defer server.Close()
 			d := rpcDevice(t, server)
-			if _, err := d.GetTextOnDisplay(t.Context(), target); err == nil ||
+			if _, err := d.GetTextOnDisplay(generationContext(), target); err == nil ||
 				!errors.Is(err, device.ErrTextResultInvalid) {
 				t.Fatalf("error = %v, want ErrTextResultInvalid", err)
 			}

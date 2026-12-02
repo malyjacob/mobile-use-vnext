@@ -55,13 +55,10 @@ func (c *artifactCopy) PushFile(_ context.Context, localPath, remotePath string)
 }
 
 // artifactDevice returns one Device whose transport facts are fully scripted:
-// no adb process and no device is touched.
+// no bridge payload and no device is touched.
 func artifactDevice(t *testing.T) (*Device, *remoteDigests, *artifactCopy) {
 	t.Helper()
-	d, err := New(Config{Serial: "artifact-fixture"}, nil)
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
+	d, _ := newStubDeviceWithContext(t, "artifact")
 	remote := &remoteDigests{digests: map[string]string{}}
 	copyFixture := &artifactCopy{}
 	d.exec = remote
@@ -121,7 +118,7 @@ func TestEnsureU2RejectsCopyThatDoesNotVerify(t *testing.T) {
 	launcher := &fakeU2Launcher{base: "http://127.0.0.1:1"}
 	d.u2 = launcher
 
-	err := d.EnsureU2(t.Context())
+	err := d.EnsureU2(generationContext())
 	if CodeOf(err) != CodeArtifact {
 		t.Fatalf("code=%q err=%v", CodeOf(err), err)
 	}
@@ -133,12 +130,6 @@ func TestEnsureU2RejectsCopyThatDoesNotVerify(t *testing.T) {
 	}
 	if launcher.starts != 0 {
 		t.Fatalf("starts=%d want zero after an unverified copy", launcher.starts)
-	}
-	d.mu.Lock()
-	tracked := d.server != nil
-	d.mu.Unlock()
-	if tracked {
-		t.Fatal("an unverified copy must not leave a tracked server")
 	}
 }
 
@@ -227,34 +218,11 @@ func TestEnsureU2RejectsUnpinnedArtifactBeforeDevice(t *testing.T) {
 	launcher := &fakeU2Launcher{base: "http://127.0.0.1:1"}
 	d.u2 = launcher
 
-	if err := d.EnsureU2(t.Context()); CodeOf(err) != CodeArtifact {
+	if err := d.EnsureU2(generationContext()); CodeOf(err) != CodeArtifact {
 		t.Fatalf("code=%q err=%v", CodeOf(err), err)
 	}
 	if len(remote.shells) != 0 || len(copyFixture.calls) != 0 || launcher.starts != 0 {
 		t.Fatalf("a rejected local JAR must not touch the device: shells=%v copies=%v starts=%d",
 			remote.shells, copyFixture.calls, launcher.starts)
-	}
-}
-
-// TestArtifactTransportPushArgv proves the ADB transport copies with one
-// `adb push` argv set and never through a shell.
-func TestArtifactTransportPushArgv(t *testing.T) {
-	d := newStubDevice(t, "probe")
-	record := filepath.Join(t.TempDir(), "argv.txt")
-	d.testEnv = append(d.testEnv, "MOBILE_USE_FAKE_ADB_ARGV="+record)
-	jar := makePinnedJar(t)
-	remote := "/data/local/tmp/u2.jar"
-
-	if err := d.artifacts().PushFile(t.Context(), jar, remote); err != nil {
-		t.Fatalf("PushFile: %v", err)
-	}
-	raw, err := os.ReadFile(record)
-	if err != nil {
-		t.Fatalf("read argv: %v", err)
-	}
-	got := strings.Split(strings.TrimRight(string(raw), "\n"), "\n")
-	want := []string{"-s", "127.0.0.1:5555", "push", jar, remote}
-	if strings.Join(got, " ") != strings.Join(want, " ") {
-		t.Fatalf("argv=%q want %q", got, want)
 	}
 }

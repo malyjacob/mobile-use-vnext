@@ -28,7 +28,7 @@ func recoveryEngine(t *testing.T, record *Ledger, dev Device) *Engine {
 	cfg.CleanupTimeout = 200 * time.Millisecond
 	cfg.LedgerTimeout = 200 * time.Millisecond
 	e := New(cfg, nil, dev, &fakeStore{record: record}, &testProjector{builder: observation.NewBuilder()}, testDiffer{})
-	e.SetDeviceReady(true)
+	e.SetDeviceGenerationReady(1, nil)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()

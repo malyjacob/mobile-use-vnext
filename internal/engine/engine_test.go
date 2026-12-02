@@ -98,9 +98,6 @@ type fakeDevice struct {
 	processErr    error
 	processFail   bool
 	processCalls  int
-	killCalls     []int
-	killReceipt   *device.DispatchReceipt
-	killErr       error
 	media         device.MediaState
 	service       device.ServiceState
 	mediaErr      error
@@ -110,15 +107,15 @@ type fakeDevice struct {
 	// inventory scripts are consumed one step per read and fall back to the
 	// mutable base state once exhausted; the package identity is derived from
 	// the requested package/user unless a test overrides it.
-	taskSnapshotCalls      int
-	taskSnapshotIncomplete bool
-	taskSnapshotErr        error
-	taskSnapshotScript     []taskSnapshotStep
-	packageIdentity        *device.PackageIdentity
-	packageIdentityScript  []device.PackageIdentity
-	packageIdentityUnknown bool
-	packageIdentityErr     error
-	packageIdentityCalls   []packageIdentityCall
+	taskSnapshotCalls       int
+	taskSnapshotIncomplete  bool
+	taskSnapshotErr         error
+	taskSnapshotScript      []taskSnapshotStep
+	packageIdentity         *device.PackageIdentity
+	packageIdentityScript   []device.PackageIdentity
+	packageIdentityUnknown  bool
+	packageIdentityErr      error
+	packageIdentityCalls    []packageIdentityCall
 	forceStopCalls          []forceStopCall
 	forceStopReceipt        *device.DispatchReceipt
 	forceStopExitCode       int
@@ -130,7 +127,7 @@ type fakeDevice struct {
 	forceStopDenied         bool
 	forceStopAvailableErr   error
 	processHook             func(call int)
-	processScript          []processStep
+	processScript           []processStep
 }
 
 func newFakeDevice() *fakeDevice {
@@ -207,14 +204,11 @@ func (f *fakeDevice) TaskList(context.Context) ([]device.Task, error) {
 	}
 	return append([]device.Task(nil), f.tasks...), nil
 }
-func (f *fakeDevice) StartDisplayHelper(context.Context, string, string) error {
+func (f *fakeDevice) PrepareShizukuDisplay(context.Context, string, string) error {
 	f.mu.Lock()
 	f.helperCalls++
 	f.mu.Unlock()
 	return nil
-}
-func (f *fakeDevice) PrepareShizukuDisplay(ctx context.Context, commandID, appInstanceID string) error {
-	return f.StartDisplayHelper(ctx, commandID, appInstanceID)
 }
 func (f *fakeDevice) ExecutionIdentity(context.Context) (device.BootIdentity, error) {
 	f.mu.Lock()
@@ -531,7 +525,7 @@ func newHarnessWithLogger(t *testing.T, startClock bool, log *eventlog.Logger) *
 	projector := &testProjector{builder: observation.NewBuilder()}
 	store := &fakeStore{}
 	eng := New(cfg, log, dev, store, projector, testDiffer{})
-	eng.SetDeviceReady(true)
+	eng.SetDeviceGenerationReady(1, nil)
 	if startClock {
 		eng.StartClock()
 	}
@@ -547,6 +541,16 @@ func newHarnessWithLogger(t *testing.T, startClock bool, log *eventlog.Logger) *
 	}
 	h.sync(nil, nil)
 	return h
+}
+
+// generationContextFor returns the current device generation bound to a fresh
+// context. Tests that construct a work record directly use it so the record
+// declares the same transport generation production admissions bind.
+func generationContextFor(e *Engine) context.Context {
+	e.mu.Lock()
+	generation := e.deviceGeneration
+	e.mu.Unlock()
+	return device.WithTransportGeneration(context.Background(), generation)
 }
 
 func (h *harness) sync(display *protocol.AppDisplay, stop *protocol.AppStopPending) *protocol.AppSyncResponse {
@@ -909,7 +913,7 @@ func TestStartRejectedWithoutPairedApp(t *testing.T) {
 	dev := newFakeDevice()
 	cfg := DefaultConfig("instance-test", "agent")
 	eng := New(cfg, nil, dev, &fakeStore{}, &testProjector{builder: observation.NewBuilder()}, testDiffer{})
-	eng.SetDeviceReady(true)
+	eng.SetDeviceGenerationReady(1, nil)
 	result, apiErr := eng.Start(context.Background(), "agent", "P1")
 	if apiErr != nil {
 		t.Fatalf("transport error: %v", apiErr)

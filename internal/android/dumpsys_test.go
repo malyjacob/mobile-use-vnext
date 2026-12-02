@@ -1,7 +1,6 @@
 package android
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/malyjacob/mobile-use-vnext/internal/device"
@@ -568,29 +567,5 @@ func TestParseWMSizeAndDensity(t *testing.T) {
 	}
 	if _, ok := parseWMDensity(""); ok {
 		t.Fatal("unparseable wm density must fail")
-	}
-}
-
-func TestParseControlIdentity(t *testing.T) {
-	paths := "package:/data/app/~~abc==/com.mobileuse.control-xyz==/base.apk\n"
-	packages := "package:com.mobileuse.control.debug uid:10499\npackage:com.mobileuse.control uid:10354\n"
-	apk, uid, err := parseControlIdentity(paths, packages, "com.mobileuse.control")
-	if err != nil || apk != "/data/app/~~abc==/com.mobileuse.control-xyz==/base.apk" || uid != 10354 {
-		t.Fatalf("apk=%q uid=%d err=%v", apk, uid, err)
-	}
-	if _, _, err := parseControlIdentity("package:/data/app/x/split.apk\n", packages, "com.mobileuse.control"); err == nil {
-		t.Fatal("missing base.apk must be rejected")
-	}
-	if _, _, err := parseControlIdentity(paths, "package:com.mobileuse.control uid:1000\n", "com.mobileuse.control"); err == nil {
-		t.Fatal("a system UID must be rejected")
-	}
-	if _, _, err := parseControlIdentity(paths, packages+"package:com.mobileuse.control uid:10355\n", "com.mobileuse.control"); err == nil {
-		t.Fatal("two UIDs must be rejected")
-	}
-	if _, _, err := parseControlIdentity(paths, "package:com.mobileuse.control.debug uid:10354\n", "com.mobileuse.control"); err == nil {
-		t.Fatal("a substring package must not satisfy the identity filter")
-	}
-	if _, _, err := parseControlIdentity(paths, "package:"+strings.TrimSpace("")+" uid:x\n", "com.mobileuse.control"); err == nil {
-		t.Fatal("a malformed uid must be rejected")
 	}
 }

@@ -13,10 +13,6 @@ import (
 type fakeShellHooks struct {
 	mu sync.Mutex
 
-	rootDenied bool
-	rootErr    error
-	rootCalls  int
-
 	prepareErr   error
 	prepareCalls int
 	commands     [][]byte
@@ -57,16 +53,6 @@ func defaultShellStart() device.ShellStart {
 	return device.ShellStart{
 		HasIdentity: true, PID: 4242, PGID: 4242, StartTicks: 99, BootID: "boot-test",
 	}
-}
-
-func (f *fakeDevice) RootAvailable(ctx context.Context) (bool, error) {
-	f.shell.mu.Lock()
-	defer f.shell.mu.Unlock()
-	f.shell.rootCalls++
-	if f.shell.rootErr != nil {
-		return false, f.shell.rootErr
-	}
-	return !f.shell.rootDenied, nil
 }
 
 func (f *fakeDevice) PrepareManagedShell(ctx context.Context, runID string, command []byte) error {

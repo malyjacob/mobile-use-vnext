@@ -470,14 +470,11 @@ func TestShellTimeoutOutcome(t *testing.T) {
 	}
 }
 
-// Case 6: root denial is a user-facing admission rejection that never touches
-// the runner or the ready observation.
-func TestShellRootDeniedDoesNotDispatch(t *testing.T) {
+// Case 6: root is a user-facing admission rejection that never touches the
+// runner or the ready observation.
+func TestShellRootRejectedWithoutDispatch(t *testing.T) {
 	h := newHarness(t)
 	first := h.startSession()
-	h.device.shell.mu.Lock()
-	h.device.shell.rootDenied = true
-	h.device.shell.mu.Unlock()
 	result, _ := h.engine.Shell(context.Background(), "agent", "Psh", &protocol.ShellRequest{
 		Reference: first.Observation.ID, Command: "id", Root: true,
 	})

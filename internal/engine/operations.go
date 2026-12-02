@@ -471,7 +471,7 @@ func sessionBeforeDeadline(session *sessionState, now time.Time) bool {
 func (e *Engine) workAuthorizedLocked(work *workState, now time.Time) bool {
 	return work != nil && e.work == work && !work.Revoked && !e.shuttingDown && e.deviceReady &&
 		!e.deviceDisconnectedLocked() && work.Ctx.Err() == nil &&
-		(!e.cfg.ShizukuBackend || device.TransportGenerationOf(work.Ctx) == e.deviceGeneration) &&
+		device.TransportGenerationOf(work.Ctx) == e.deviceGeneration &&
 		e.session != nil && e.session.State != SessionEnded && e.session.Epoch == work.SessionEpoch && sessionBeforeDeadline(e.session, now) &&
 		e.session.AppInstanceID == e.app.InstanceID && e.session.ModeGeneration == e.app.ModeGeneration &&
 		e.session.Mode == e.app.Mode

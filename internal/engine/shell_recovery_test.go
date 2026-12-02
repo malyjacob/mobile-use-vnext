@@ -158,11 +158,7 @@ func TestShizukuRetiredShellWaitsForReconnect(t *testing.T) {
 	dev.shell.terminate = device.ShellTermination{Confirmed: true}
 	e := recoveryEngine(t, nil, dev.fakeDevice)
 	e.dev = dev
-	e.cfg.ShizukuBackend = true
 	e.cfg.CleanupTimeout = 5 * time.Second
-	generationDone := make(chan struct{})
-	e.SetDeviceGenerationReady(1, generationDone)
-	close(generationDone)
 
 	now := time.Now()
 	session := &sessionState{Origin: "Pold", Agent: "agent", Mode: "primary", State: SessionEnded, Epoch: 1}

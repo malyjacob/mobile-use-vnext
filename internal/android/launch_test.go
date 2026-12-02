@@ -27,7 +27,6 @@ func TestResolveLauncherRejectsInvalidPackage(t *testing.T) {
 
 func TestLaunchFocusAndRemoveDispatch(t *testing.T) {
 	d := newStubDevice(t, "launch")
-	d.setShellV2(true)
 	ctx := context.Background()
 	result, err := d.LaunchApp(ctx, 82, "com.example.app/.MainActivity")
 	if err != nil || result.State != device.LaunchAccepted {
@@ -57,7 +56,6 @@ func TestLaunchFocusAndRemoveDispatch(t *testing.T) {
 func TestLaunchAndFocusReceiptsSeparateDispatchFromResult(t *testing.T) {
 	t.Run("launch semantic rejection", func(t *testing.T) {
 		d := newStubDevice(t, "launch-rejected")
-		d.setShellV2(true)
 		result, err := d.LaunchApp(t.Context(), 82, "com.example.app/.MainActivity")
 		if err != nil || result.State != device.LaunchRejected ||
 			result.Receipt != device.DispatchTerminated {
@@ -67,7 +65,6 @@ func TestLaunchAndFocusReceiptsSeparateDispatchFromResult(t *testing.T) {
 
 	t.Run("launch remote exit", func(t *testing.T) {
 		d := newStubDevice(t, "launch-exit")
-		d.setShellV2(true)
 		result, err := d.LaunchApp(t.Context(), 82, "com.example.app/.MainActivity")
 		if err != nil || result.State != device.LaunchRejected ||
 			result.Receipt != device.DispatchTerminated || result.ExitCode != 5 {
@@ -77,7 +74,6 @@ func TestLaunchAndFocusReceiptsSeparateDispatchFromResult(t *testing.T) {
 
 	t.Run("launch missing status", func(t *testing.T) {
 		d := newStubDevice(t, "launch-missing")
-		d.setShellV2(true)
 		result, err := d.LaunchApp(t.Context(), 82, "com.example.app/.MainActivity")
 		if err != nil || result.State != device.LaunchUnknown ||
 			result.Receipt != device.DispatchTerminated {
@@ -87,7 +83,6 @@ func TestLaunchAndFocusReceiptsSeparateDispatchFromResult(t *testing.T) {
 
 	t.Run("launch transport", func(t *testing.T) {
 		d := newStubDevice(t, "launch-transport")
-		d.setShellV2(true)
 		result, err := d.LaunchApp(t.Context(), 82, "com.example.app/.MainActivity")
 		if CodeOf(err) != CodeTransport || result.State != device.LaunchUnknown ||
 			result.Receipt != device.DispatchUnknown {
@@ -97,7 +92,6 @@ func TestLaunchAndFocusReceiptsSeparateDispatchFromResult(t *testing.T) {
 
 	t.Run("focus remote exit", func(t *testing.T) {
 		d := newStubDevice(t, "focus-exit")
-		d.setShellV2(true)
 		receipt, err := d.FocusTask(t.Context(), 42)
 		if receipt != device.DispatchTerminated || CodeOf(err) != CodeExitCode {
 			t.Fatalf("receipt=%d code=%q err=%v", receipt, CodeOf(err), err)
@@ -121,7 +115,6 @@ func TestRemoveTaskReceipts(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			d := newStubDevice(t, tc.transcript)
-			d.setShellV2(true)
 			result, err := d.RemoveTask(t.Context(), tc.taskID)
 			if result.Receipt != tc.receipt {
 				t.Fatalf("receipt=%d want=%d", result.Receipt, tc.receipt)
@@ -156,7 +149,6 @@ func TestMoveTaskReceipts(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			d := newStubDevice(t, tc.transcript)
-			d.setShellV2(true)
 			result, err := d.MoveTask(t.Context(), tc.rootID, tc.leafID, tc.target)
 			if result.Receipt != tc.receipt {
 				t.Fatalf("receipt=%d want=%d", result.Receipt, tc.receipt)
@@ -174,7 +166,6 @@ func TestMoveTaskReceipts(t *testing.T) {
 
 func TestMoveTaskDoesNotClaimSourceDisplay(t *testing.T) {
 	d := newStubDevice(t, "task-move")
-	d.setShellV2(true)
 	result, err := d.MoveTask(t.Context(), 42, 43, 61)
 	if err != nil {
 		t.Fatalf("MoveTask: %v", err)

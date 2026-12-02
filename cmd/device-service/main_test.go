@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net"
@@ -13,14 +14,37 @@ import (
 	"testing"
 	"time"
 
+	"github.com/malyjacob/mobile-use-vnext/internal/android/shizuku"
 	"github.com/malyjacob/mobile-use-vnext/internal/engine"
 	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
 )
 
-// writeServiceConfig creates one minimally valid development config. The ADB
-// executable deliberately does not exist: startup must reach the HTTP listen
-// decision without requiring a device, and cleanup must fail its bounded device
-// stop quickly.
+// inertShizukuListener blocks its accept loop until shutdown and then reports
+// the cancelled context. It lets the process-level startup contract run on a
+// platform where the AF_UNIX bridge listener is unavailable.
+type inertShizukuListener struct{}
+
+func (inertShizukuListener) Accept(ctx context.Context) (*shizuku.Channel, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func (inertShizukuListener) Close() error { return nil }
+
+// useInertShizukuListener replaces the listener constructor for one test. The
+// production constructor is restored before the test ends.
+func useInertShizukuListener(t *testing.T) {
+	t.Helper()
+	previous := listenShizuku
+	listenShizuku = func(string, string) (shizukuListener, error) {
+		return inertShizukuListener{}, nil
+	}
+	t.Cleanup(func() { listenShizuku = previous })
+}
+
+// writeServiceConfig creates one minimally valid development config. The
+// Shizuku socket is never opened: startup must reach the HTTP listen decision
+// without requiring a device.
 func writeServiceConfig(t *testing.T, port int) string {
 	t.Helper()
 	directory := t.TempDir()
@@ -32,12 +56,12 @@ func writeServiceConfig(t *testing.T, port int) string {
 		}
 	}
 	body := map[string]any{
-		"backend":   "adb",
+		"backend":   "shizuku",
 		"server":    map[string]any{"host": "127.0.0.1", "port": port},
 		"state_dir": filepath.Join(directory, "state"),
-		"adb": map[string]any{
-			"path": "mobile-use-test-missing-adb", "serial": "fixture",
-			"u2_port": 9008, "timeout_seconds": 1,
+		"shizuku": map[string]any{
+			"socket_path": filepath.Join(directory, "control.sock"),
+			"token":       strings.Repeat("d", 64),
 		},
 		"tokens": map[string]any{
 			"agent": "agent-token-not-for-stdout", "control": "control-token-not-for-stdout",
@@ -61,6 +85,7 @@ func writeServiceConfig(t *testing.T, port int) string {
 // bind failure only as an event and run returned success. The structural exit
 // code for a synchronous bind failure is 6.
 func TestRunReturnsSixWhenLoopbackPortIsAlreadyBound(t *testing.T) {
+	useInertShizukuListener(t)
 	occupied, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("occupy loopback port: %v", err)
@@ -138,6 +163,7 @@ type readyReceipt struct {
 // startup contract: exactly one stdout line after the bind, then the same
 // graceful exit as SIGTERM when the keepalive write end closes.
 func TestRunWritesSingleReadyLineAndExitsZeroOnStdinEOF(t *testing.T) {
+	useInertShizukuListener(t)
 	port := reserveLoopbackPort(t)
 	configPath := writeServiceConfig(t, port)
 	stdinReader, stdinWriter := io.Pipe()
@@ -170,7 +196,7 @@ func TestRunWritesSingleReadyLineAndExitsZeroOnStdinEOF(t *testing.T) {
 	}
 	for _, secret := range []string{
 		"agent-token-not-for-stdout", "control-token-not-for-stdout",
-		"mobile-use-test-missing-adb", "service.json",
+		"control.sock", "service.json",
 	} {
 		if strings.Contains(text, secret) {
 			t.Fatalf("readiness line leaked %q: %q", secret, text)
@@ -194,14 +220,14 @@ func TestRunWritesSingleReadyLineAndExitsZeroOnStdinEOF(t *testing.T) {
 }
 
 // TestDeviceServiceShutdownBudgetsFitSupervisorWindow keeps the static budget
-// split honest. The engine tail includes its fixed ledger timeout; the device
-// tail includes the cleanup head start plus StopU2; both run concurrently and
-// must finish before the internal deadline, which itself leaves margin inside
-// the supervisor's 6s hard kill.
+// split honest. The engine tail includes its fixed ledger timeout; the bridge
+// tail includes the cleanup head start plus the bridge stop; both run
+// concurrently and must finish before the internal deadline, which itself
+// leaves margin inside the supervisor's 6s hard kill.
 func TestDeviceServiceShutdownBudgetsFitSupervisorWindow(t *testing.T) {
 	engineLedger := engine.DefaultConfig("test", "agent").LedgerTimeout
 	engineTail := engineShutdownBudget + engineLedger
-	deviceTail := engineCleanupGrace + deviceStopBudget
+	deviceTail := engineCleanupGrace + bridgeStopBudget
 	effective := engineTail
 	if deviceTail > effective {
 		effective = deviceTail
@@ -215,7 +241,7 @@ func TestDeviceServiceShutdownBudgetsFitSupervisorWindow(t *testing.T) {
 	if httpShutdownBudget > engineCleanupGrace {
 		t.Fatalf("HTTP drain budget %v outlasts the engine cleanup grace %v", httpShutdownBudget, engineCleanupGrace)
 	}
-	if bridgeStopBudget > deviceStopBudget {
-		t.Fatalf("bridge stop budget %v exceeds the device stop budget", bridgeStopBudget)
+	if bridgeStopBudget > 4*time.Second {
+		t.Fatalf("bridge stop budget %v exceeds the 4s device stop budget", bridgeStopBudget)
 	}
 }

@@ -23,13 +23,7 @@ type Config struct {
 		Port int    `json:"port"`
 	} `json:"server"`
 	StateDir string `json:"state_dir"`
-	ADB      struct {
-		Path           string `json:"path"`
-		Serial         string `json:"serial"`
-		U2Port         int    `json:"u2_port"`
-		TimeoutSeconds int    `json:"timeout_seconds"`
-	} `json:"adb"`
-	Shizuku struct {
+	Shizuku  struct {
 		SocketPath     string `json:"socket_path"`
 		Token          string `json:"token"`
 		TimeoutSeconds int    `json:"timeout_seconds"`
@@ -46,10 +40,9 @@ type Config struct {
 }
 
 const (
-	backendADB     = "adb"
 	backendShizuku = "shizuku"
 	// A larger base timeout would grow the synchronous acquisition budget past
-	// the fixed HTTP window. Both backends share this ceiling.
+	// the fixed HTTP window. The device bridge shares this ceiling.
 	maxDeviceTimeoutSeconds = 15
 )
 
@@ -59,7 +52,9 @@ func loadConfig(path string) (*Config, error) {
 		return nil, errors.New("read config: the private service config is unavailable")
 	}
 	var cfg Config
-	if err := json.Unmarshal(data, &cfg); err != nil {
+	// The private config is a closed schema: unknown members (including a stale
+	// "adb" object), duplicate names and trailing values are rejected.
+	if err := json.Unmarshal(data, &cfg, json.RejectUnknownMembers(true)); err != nil {
 		return nil, errors.New("config is not valid JSON")
 	}
 	if cfg.Server.Host == "" {
@@ -75,7 +70,7 @@ func loadConfig(path string) (*Config, error) {
 		return nil, errors.New("state_dir is required")
 	}
 	if cfg.Backend == "" {
-		cfg.Backend = backendADB
+		cfg.Backend = backendShizuku
 	}
 	if err := cfg.validateBackend(); err != nil {
 		return nil, err
@@ -86,7 +81,7 @@ func loadConfig(path string) (*Config, error) {
 	if cfg.Tokens.Agent == cfg.Tokens.Control {
 		return nil, errors.New("agent and control tokens must differ")
 	}
-	if cfg.Backend == backendShizuku && cfg.Shizuku.Token == cfg.Tokens.Agent {
+	if cfg.Shizuku.Token == cfg.Tokens.Agent {
 		return nil, errors.New("shizuku token must differ from the agent token")
 	}
 	if cfg.AgentName == "" {
@@ -117,32 +112,18 @@ func loadConfig(path string) (*Config, error) {
 }
 
 func (c *Config) validateBackend() error {
-	var timeout *int
-	switch c.Backend {
-	case backendADB:
-		if c.ADB.Path == "" {
-			c.ADB.Path = "adb"
-		}
-		if strings.TrimSpace(c.ADB.Serial) == "" {
-			return errors.New("adb serial is required")
-		}
-		if c.ADB.U2Port == 0 {
-			c.ADB.U2Port = 9008
-		}
-		timeout = &c.ADB.TimeoutSeconds
-	case backendShizuku:
-		path := c.Shizuku.SocketPath
-		if !filepath.IsAbs(path) || path != filepath.Clean(path) || strings.ContainsRune(path, 0) {
-			return errors.New("shizuku socket_path must be a clean absolute path")
-		}
-		token := c.Shizuku.Token
-		if _, err := hex.DecodeString(token); err != nil || len(token) != 64 || token != strings.ToLower(token) {
-			return errors.New("shizuku token must be 64 lowercase hexadecimal digits")
-		}
-		timeout = &c.Shizuku.TimeoutSeconds
-	default:
-		return errors.New("backend must be adb or shizuku")
+	if c.Backend != backendShizuku {
+		return errors.New("backend must be shizuku")
 	}
+	path := c.Shizuku.SocketPath
+	if !filepath.IsAbs(path) || path != filepath.Clean(path) || strings.ContainsRune(path, 0) {
+		return errors.New("shizuku socket_path must be a clean absolute path")
+	}
+	token := c.Shizuku.Token
+	if _, err := hex.DecodeString(token); err != nil || len(token) != 64 || token != strings.ToLower(token) {
+		return errors.New("shizuku token must be 64 lowercase hexadecimal digits")
+	}
+	timeout := &c.Shizuku.TimeoutSeconds
 	if *timeout <= 0 {
 		*timeout = 8
 	}
@@ -153,10 +134,7 @@ func (c *Config) validateBackend() error {
 }
 
 func (c *Config) commandTimeout() time.Duration {
-	if c.Backend == backendShizuku {
-		return time.Duration(c.Shizuku.TimeoutSeconds) * time.Second
-	}
-	return time.Duration(c.ADB.TimeoutSeconds) * time.Second
+	return time.Duration(c.Shizuku.TimeoutSeconds) * time.Second
 }
 
 func (c *Config) address() string {

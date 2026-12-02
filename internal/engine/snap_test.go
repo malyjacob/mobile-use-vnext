@@ -29,7 +29,7 @@ func snapHarness(t *testing.T, startClock bool, encoder ImageEncoder) *harness {
 		opts = append(opts, WithImageEncoder(encoder))
 	}
 	eng := New(cfg, nil, dev, store, projector, testDiffer{}, opts...)
-	eng.SetDeviceReady(true)
+	eng.SetDeviceGenerationReady(1, nil)
 	if startClock {
 		eng.StartClock()
 	}
@@ -317,8 +317,8 @@ func TestSnapAdmissionRejections(t *testing.T) {
 	t.Run("device not ready", func(t *testing.T) {
 		h, _ := imageTestHarness(t)
 		start := h.startSession()
-		h.engine.SetDeviceReady(false)
-		defer h.engine.SetDeviceReady(true)
+		h.engine.setDeviceReadyForTest(false)
+		defer h.engine.setDeviceReadyForTest(true)
 		result, apiErr := snapCall(h, nil, "", start.Observation.ID)
 		if apiErr != nil {
 			t.Fatalf("snap returned access error: %v", apiErr)

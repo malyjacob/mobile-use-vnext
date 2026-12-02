@@ -16,7 +16,7 @@ import (
 
 // The managed shell runner is a fixed script plus one UUID-named directory per
 // run. The service writes the user command as stdin bytes and verifies the
-// device copy by length; the command text never appears in an argv or a log.
+// device copy by length; the command text never appears in a request or a log.
 
 const (
 	// ShellRunnerVersion is the device runner metadata protocol.
@@ -71,19 +71,10 @@ func shellRunDir(runID string) (string, error) {
 	return defaultShellRoot + "/" + runID, nil
 }
 
-// runShellScript executes one management script through the device shell. The
-// script is a service constant and contains no user text. Input bytes, when
-// present, are stdin to that script.
-func (d *Device) runShellScript(ctx context.Context, timeout time.Duration, script string, input []byte) (ShellResult, error) {
-	if d == nil {
-		return ShellResult{}, errNilDevice
-	}
-	exe, err := d.exePath()
-	if err != nil {
-		return ShellResult{}, err
-	}
-	return d.runInput(ctx, timeout, input, exe,
-		d.adbArgs("shell", "sh -c "+shellQuote(script))...)
+// shellQuote wraps one device-side token in single quotes, escaping embedded
+// quotes so the device shell receives it literally.
+func shellQuote(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
 }
 
 // errSignalESRCH marks a signal dispatch where kill reported no matching process
@@ -100,23 +91,11 @@ func (d *Device) EnsureShellRunner(ctx context.Context) error {
 	if d.remoteHashOf(ctx, defaultShellRunnerPath) == want {
 		return nil
 	}
-	if d.backend == backendShizuku {
-		if err := d.pushShizukuArtifactBytes(ctx, "shell_runner", []byte(runnerScript)); err != nil {
-			if errors.Is(err, errArtifactCopy) {
-				return newErr(CodeArtifact, "the shell runner could not be written", nil)
-			}
-			return err
-		}
-	} else {
-		script := "umask 022; mkdir -p " + shellQuote(defaultShellRoot) +
-			"; chmod 755 " + shellQuote(defaultShellRoot) +
-			"; cat > " + shellQuote(defaultShellRunnerPath) +
-			"; chmod 755 " + shellQuote(defaultShellRunnerPath)
-		if result, err := d.runShellScript(ctx, 15*time.Second, script, []byte(runnerScript)); err != nil {
-			return err
-		} else if result.ExitCode != 0 {
+	if err := d.pushShizukuArtifactBytes(ctx, "shell_runner", []byte(runnerScript)); err != nil {
+		if errors.Is(err, errArtifactCopy) {
 			return newErr(CodeArtifact, "the shell runner could not be written", nil)
 		}
+		return err
 	}
 	if d.remoteHashOf(ctx, defaultShellRunnerPath) != want {
 		return newErr(CodeArtifact, "the shell runner did not verify", nil)
@@ -134,59 +113,31 @@ func (d *Device) PrepareManagedShell(ctx context.Context, runID string, command 
 	if len(command) == 0 {
 		return newErr(CodeInvalidArgs, "empty shell command", nil)
 	}
-	dir, err := shellRunDir(runID)
-	if err != nil {
+	if _, err := shellRunDir(runID); err != nil {
 		return err
 	}
-	if d.backend == backendShizuku && len(command) > shizukuShellRunnerLimit {
+	if len(command) > shizukuShellRunnerLimit {
 		return newErr(CodeInvalidArgs, "shell command exceeds upload limit", nil)
 	}
 	if err := d.EnsureShellRunner(ctx); err != nil {
 		return err
 	}
-	if d.backend == backendShizuku {
-		session, err := d.shizukuSessionFor(ctx)
-		if err != nil {
-			return err
-		}
-		reply, delivered, callErr := d.callShizuku(ctx, session, shizuku.Request{
-			Kind:      shizukuKindShellPrepare,
-			Command:   runID,
-			Size:      len(command),
-			TimeoutMS: durationMillisecondsWithin(15*time.Second, shizukuCommandTimeoutMS),
-		}, bytes.NewReader(command))
-		if callErr != nil {
-			_, err := shizukuCallError(ctx, delivered, callErr)
-			return err
-		}
-		if reply.Status != shizukuStatusOK || reply.ExitCode == nil || *reply.ExitCode != 0 {
-			return newErr(CodeArtifact, "the shell command could not be written", nil)
-		}
-		return nil
-	}
-	script := "umask 022; mkdir -p " + shellQuote(dir) +
-		"; chmod 755 " + shellQuote(dir) +
-		"; rm -f " + shellQuote(dir+"/command") + " " + shellQuote(dir+"/start") +
-		" " + shellQuote(dir+"/done") + " " + shellQuote(dir+"/exit") +
-		" " + shellQuote(dir+"/cmdpid") + " " + shellQuote(dir+"/stop") +
-		" " + shellQuote(dir+"/reason") + " " + shellQuote(dir+"/output") +
-		"; umask 077; cat > " + shellQuote(dir+"/command") +
-		"; chmod 600 " + shellQuote(dir+"/command")
-	result, err := d.runShellScript(ctx, 15*time.Second, script, command)
+	session, err := d.shizukuSessionFor(ctx)
 	if err != nil {
 		return err
 	}
-	if result.ExitCode != 0 {
+	reply, delivered, callErr := d.callShizuku(ctx, session, shizuku.Request{
+		Kind:      shizukuKindShellPrepare,
+		Command:   runID,
+		Size:      len(command),
+		TimeoutMS: durationMillisecondsWithin(15*time.Second, shizukuCommandTimeoutMS),
+	}, bytes.NewReader(command))
+	if callErr != nil {
+		_, err := shizukuCallError(ctx, delivered, callErr)
+		return err
+	}
+	if reply.Status != shizukuStatusOK || reply.ExitCode == nil || *reply.ExitCode != 0 {
 		return newErr(CodeArtifact, "the shell command could not be written", nil)
-	}
-	check, err := d.runShellScript(ctx, 8*time.Second,
-		"wc -c < "+shellQuote(dir+"/command"), nil)
-	if err != nil {
-		return err
-	}
-	got, convErr := strconv.Atoi(strings.TrimSpace(string(check.Stdout)))
-	if convErr != nil || got != len(command) {
-		return newErr(CodeArtifact, "the device command copy did not verify", nil)
 	}
 	return nil
 }
@@ -198,58 +149,37 @@ func (d *Device) StartManagedShell(ctx context.Context, runID string, root bool,
 	if d == nil {
 		return device.ShellStart{}, errNilDevice
 	}
-	dir, err := shellRunDir(runID)
-	if err != nil {
+	if _, err := shellRunDir(runID); err != nil {
 		return device.ShellStart{}, err
 	}
-	if d.backend == backendShizuku && root {
+	if root {
 		return device.ShellStart{}, newErr(CodeRootDenied, "the Shizuku backend does not support root shell", nil)
 	}
 	seconds := int(deadline / time.Second)
 	if seconds <= 0 {
 		seconds = 30
 	}
-	if d.backend == backendShizuku {
-		if seconds > 86400 {
-			seconds = 86400
-		}
-		session, err := d.shizukuSessionFor(ctx)
-		if err != nil {
-			return device.ShellStart{}, err
-		}
-		reply, delivered, callErr := d.callShizuku(ctx, session, shizuku.Request{
-			Kind:      shizukuKindShellStart,
-			Command:   runID + " " + strconv.Itoa(seconds),
-			TimeoutMS: durationMillisecondsWithin(10*time.Second, shizukuCommandTimeoutMS),
-		}, nil)
-		if callErr != nil {
-			_, err := shizukuCallError(ctx, delivered, callErr)
-			return device.ShellStart{}, err
-		}
-		if reply.Status == shizukuStatusRejected {
-			return device.ShellStart{}, ErrShellNotStarted
-		}
-		if reply.Status != shizukuStatusOK || reply.ExitCode == nil || *reply.ExitCode != 0 {
-			return device.ShellStart{}, newErr(CodeAvailability, "managed shell could not start", nil)
-		}
-	} else {
-		inner := "setsid /system/bin/sh " + shellQuote(defaultShellRunnerPath) + " " +
-			shellQuote(dir) + " " + strconv.Itoa(seconds) +
-			" </dev/null >/dev/null 2>&1 &"
-		script := inner
-		if root {
-			script = "su -c " + shellQuote(inner)
-		}
-		result, err := d.runShellScript(ctx, 10*time.Second, script, nil)
-		if err != nil {
-			return device.ShellStart{}, err
-		}
-		if result.ExitCode != 0 {
-			if root {
-				return device.ShellStart{}, newErr(CodeRootDenied, "root shell could not start", nil)
-			}
-			return device.ShellStart{}, newErr(CodeAvailability, "managed shell could not start", nil)
-		}
+	if seconds > 86400 {
+		seconds = 86400
+	}
+	session, err := d.shizukuSessionFor(ctx)
+	if err != nil {
+		return device.ShellStart{}, err
+	}
+	reply, delivered, callErr := d.callShizuku(ctx, session, shizuku.Request{
+		Kind:      shizukuKindShellStart,
+		Command:   runID + " " + strconv.Itoa(seconds),
+		TimeoutMS: durationMillisecondsWithin(10*time.Second, shizukuCommandTimeoutMS),
+	}, nil)
+	if callErr != nil {
+		_, err := shizukuCallError(ctx, delivered, callErr)
+		return device.ShellStart{}, err
+	}
+	if reply.Status == shizukuStatusRejected {
+		return device.ShellStart{}, ErrShellNotStarted
+	}
+	if reply.Status != shizukuStatusOK || reply.ExitCode == nil || *reply.ExitCode != 0 {
+		return device.ShellStart{}, newErr(CodeAvailability, "managed shell could not start", nil)
 	}
 	deadlineAt := time.Now().Add(ShellStartTimeout)
 	for {
@@ -276,136 +206,34 @@ func (d *Device) StartManagedShell(ctx context.Context, runID string, root bool,
 	}
 }
 
-// procProbeSnippet emits boot_id, leader stat/errno state, and any live /proc
-// entries sharing spgid so Go can perform safe tri-state liveness evaluation.
-func procProbeSnippet(pidExpr, pgidExpr string) string {
-	return "printf 'boot:'; cat /proc/sys/kernel/random/boot_id 2>/dev/null; printf '\\n'\n" +
-		"_spid=" + pidExpr + "\n" +
-		"_spgid=" + pgidExpr + "\n" +
-		"if [ -n \"$_spid\" ] && [ -n \"$_spgid\" ]; then\n" +
-		"  if [ -r \"/proc/$_spid/stat\" ]; then\n" +
-		"    _ls=$(cat \"/proc/$_spid/stat\" 2>/dev/null)\n" +
-		"    if [ -n \"$_ls\" ]; then\n" +
-		"      printf 'leader:ok %s\\n' \"$_ls\"\n" +
-		"    elif [ -d \"/proc/$_spid\" ]; then\n" +
-		"      printf 'leader:eacces\\n'\n" +
-		"    else\n" +
-		"      printf 'leader:enoent\\n'\n" +
-		"    fi\n" +
-		"  elif [ -d \"/proc/$_spid\" ]; then\n" +
-		"    printf 'leader:eacces\\n'\n" +
-		"  else\n" +
-		"    printf 'leader:enoent\\n'\n" +
-		"  fi\n" +
-		"  _myuid=$(id -u 2>/dev/null)\n" +
-		"  for _f in /proc/[0-9]*/stat; do\n" +
-		"    [ -e \"$_f\" ] || continue\n" +
-		"    if [ ! -r \"$_f\" ]; then\n" +
-		"      _pd=${_f%/stat}\n" +
-		"      if [ -d \"$_pd\" ]; then\n" +
-		"        _pu=$(stat -c '%u' \"$_pd\" 2>/dev/null)\n" +
-		"        if [ -z \"$_pu\" ] || [ \"$_pu\" = \"$_myuid\" ]; then\n" +
-		"          printf 'pgid_err:1\\n'\n" +
-		"        fi\n" +
-		"      fi\n" +
-		"      continue\n" +
-		"    fi\n" +
-		"    IFS= read -r _line < \"$_f\" 2>/dev/null || {\n" +
-		"      _pd=${_f%/stat}\n" +
-		"      if [ -d \"$_pd\" ]; then\n" +
-		"        _pu=$(stat -c '%u' \"$_pd\" 2>/dev/null)\n" +
-		"        if [ -z \"$_pu\" ] || [ \"$_pu\" = \"$_myuid\" ]; then\n" +
-		"          printf 'pgid_err:1\\n'\n" +
-		"        fi\n" +
-		"      fi\n" +
-		"      continue\n" +
-		"    }\n" +
-		"    case \"$_line\" in *'('*')'*) ;; *) continue ;; esac\n" +
-		"    _tail=${_line##*\\)}\n" +
-		"    set -f\n" +
-		"    set -- $_tail\n" +
-		"    set +f\n" +
-		"    if [ \"$#\" -ge 3 ] && [ \"$3\" = \"$_spgid\" ]; then\n" +
-		"      printf 'pgid_stat:%s\\n' \"$_line\"\n" +
-		"    fi\n" +
-		"  done\n" +
-		"fi\n"
-}
-
 // InspectManagedShell reads bounded runner metadata. It never reads the
 // output prefix; callers do that once after the run is final.
 func (d *Device) InspectManagedShell(ctx context.Context, runID string) (device.ShellSnapshot, error) {
 	if d == nil {
 		return device.ShellSnapshot{}, errNilDevice
 	}
-	dir, err := shellRunDir(runID)
+	if _, err := shellRunDir(runID); err != nil {
+		return device.ShellSnapshot{}, err
+	}
+	session, err := d.shizukuSessionFor(ctx)
 	if err != nil {
 		return device.ShellSnapshot{}, err
 	}
-	if d.backend == backendShizuku {
-		session, err := d.shizukuSessionFor(ctx)
-		if err != nil {
-			return device.ShellSnapshot{}, err
-		}
-		reply, delivered, callErr := d.callShizuku(ctx, session, shizuku.Request{
-			Kind:      shizukuKindShellInspect,
-			Command:   runID,
-			TimeoutMS: durationMillisecondsWithin(8*time.Second, shizukuCommandTimeoutMS),
-		}, nil)
-		if callErr != nil {
-			_, err := shizukuCallError(ctx, delivered, callErr)
-			return device.ShellSnapshot{}, err
-		}
-		if reply.Status != shizukuStatusOK || reply.ExitCode == nil || *reply.ExitCode != 0 {
-			return device.ShellSnapshot{}, newErr(CodeAvailability, "shell metadata could not be read", nil)
-		}
-		snapshot, err := parseShellSnapshot(string(reply.Stdout))
-		if err != nil {
-			return snapshot, err
-		}
-		return verifyShellDoneReceipt(snapshot), nil
-	}
-	script := "d=" + shellQuote(dir) + "\n" +
-		"printf 'inspect_v2:1\\n'\n" +
-		"if [ -e \"$d/start\" ] && [ ! -r \"$d/start\" ]; then printf 'read_err:start\\n'; fi\n" +
-		"if [ -e \"$d/done\" ] && [ ! -r \"$d/done\" ]; then printf 'read_err:done\\n'; fi\n" +
-		"printf 'version:'; cat \"$d/version\" 2>/dev/null; printf '\\n'\n" +
-		"printf 'start:'; cat \"$d/start\" 2>/dev/null; printf '\\n'\n" +
-		"printf 'done:'; cat \"$d/done\" 2>/dev/null; printf '\\n'\n" +
-		"printf 'pid:'; cat \"$d/cmdpid\" 2>/dev/null; printf '\\n'\n" +
-		"_st=$(cat \"$d/start\" 2>/dev/null)\n" +
-		"_tag=''; _sp=''; _sg=''\n" +
-		"if [ -n \"$_st\" ]; then\n" +
-		"  IFS='\t' read -r _tag _sp _sg _sk _sb <<EOF\n$_st\nEOF\n" +
-		"fi\n" +
-		"if [ \"$_tag\" = 'start_v1' ]; then\n" +
-		procProbeSnippet("\"$_sp\"", "\"$_sg\"") +
-		"else\n" +
-		"  printf 'boot:'; cat /proc/sys/kernel/random/boot_id 2>/dev/null; printf '\\n'\n" +
-		"fi\n"
-	result, err := d.runShellScript(ctx, 8*time.Second, script, nil)
-	if err != nil {
+	reply, delivered, callErr := d.callShizuku(ctx, session, shizuku.Request{
+		Kind:      shizukuKindShellInspect,
+		Command:   runID,
+		TimeoutMS: durationMillisecondsWithin(8*time.Second, shizukuCommandTimeoutMS),
+	}, nil)
+	if callErr != nil {
+		_, err := shizukuCallError(ctx, delivered, callErr)
 		return device.ShellSnapshot{}, err
 	}
-	if result.ExitCode != 0 {
+	if reply.Status != shizukuStatusOK || reply.ExitCode == nil || *reply.ExitCode != 0 {
 		return device.ShellSnapshot{}, newErr(CodeAvailability, "shell metadata could not be read", nil)
 	}
-	text := string(result.Stdout)
-	if strings.Contains(text, "read_err:") {
-		return device.ShellSnapshot{}, newErr(CodeAvailability, "shell metadata could not be read", nil)
-	}
-	snapshot, err := parseShellSnapshot(text)
+	snapshot, err := parseShellSnapshot(string(reply.Stdout))
 	if err != nil {
 		return snapshot, err
-	}
-	if snapshot.Liveness == "" && hasShellProbeMarkers(text) {
-		if !snapshot.HasStart {
-			snapshot.Liveness = device.ShellLivenessUnknown
-			snapshot.Alive = false
-		} else {
-			snapshot.Liveness = evalShellProcProbe(snapshot.Start, text)
-			snapshot.Alive = snapshot.Liveness == device.ShellLivenessAlive
-		}
 	}
 	return verifyShellDoneReceipt(snapshot), nil
 }
@@ -430,42 +258,26 @@ func (d *Device) ReadManagedShellOutput(ctx context.Context, runID string) ([]by
 	if d == nil {
 		return nil, errNilDevice
 	}
-	dir, err := shellRunDir(runID)
+	if _, err := shellRunDir(runID); err != nil {
+		return nil, err
+	}
+	session, err := d.shizukuSessionFor(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if d.backend == backendShizuku {
-		session, err := d.shizukuSessionFor(ctx)
-		if err != nil {
-			return nil, err
-		}
-		reply, delivered, callErr := d.callShizuku(ctx, session, shizuku.Request{
-			Kind:      shizukuKindShellReadOutput,
-			Command:   runID,
-			TimeoutMS: durationMillisecondsWithin(10*time.Second, shizukuCommandTimeoutMS),
-		}, nil)
-		if callErr != nil {
-			_, err := shizukuCallError(ctx, delivered, callErr)
-			return nil, err
-		}
-		if reply.Status != shizukuStatusOK || reply.ExitCode == nil || *reply.ExitCode != 0 {
-			return nil, newErr(CodeAvailability, "shell output could not be read", nil)
-		}
-		return append([]byte(nil), reply.Stdout...), nil
+	reply, delivered, callErr := d.callShizuku(ctx, session, shizuku.Request{
+		Kind:      shizukuKindShellReadOutput,
+		Command:   runID,
+		TimeoutMS: durationMillisecondsWithin(10*time.Second, shizukuCommandTimeoutMS),
+	}, nil)
+	if callErr != nil {
+		_, err := shizukuCallError(ctx, delivered, callErr)
+		return nil, err
 	}
-	exe, exeErr := d.exePath()
-	if exeErr != nil {
-		return nil, exeErr
-	}
-	result, runErr := d.run(ctx, 10*time.Second, exe,
-		d.adbArgs("exec-out", "dd bs=4096 count=17 if="+shellQuote(dir+"/output")+" 2>/dev/null")...)
-	if runErr != nil {
-		return nil, runErr
-	}
-	if result.ExitCode != 0 {
+	if reply.Status != shizukuStatusOK || reply.ExitCode == nil || *reply.ExitCode != 0 {
 		return nil, newErr(CodeAvailability, "shell output could not be read", nil)
 	}
-	return result.Stdout, nil
+	return append([]byte(nil), reply.Stdout...), nil
 }
 
 // TerminateManagedShell stops the exact recorded process group and confirms
@@ -474,11 +286,10 @@ func (d *Device) TerminateManagedShell(ctx context.Context, runID string, root b
 	if d == nil {
 		return device.ShellTermination{Unknown: true}, errNilDevice
 	}
-	dir, err := shellRunDir(runID)
-	if err != nil {
+	if _, err := shellRunDir(runID); err != nil {
 		return device.ShellTermination{Unknown: true}, err
 	}
-	if d.backend == backendShizuku && root {
+	if root {
 		return device.ShellTermination{Unknown: true},
 			newErr(CodeRootDenied, "the Shizuku backend does not support root shell", nil)
 	}
@@ -505,7 +316,7 @@ func (d *Device) TerminateManagedShell(ctx context.Context, runID string, root b
 	}
 
 	reason = shellReason(reason)
-	if err := d.signalManagedShell(ctx, runID, dir, root, "TERM", start.PGID, reason); err != nil {
+	if err := d.signalManagedShell(ctx, runID, "TERM", start.PGID, reason); err != nil {
 		if errors.Is(err, errSignalESRCH) {
 			if shellRunIdentityAlive(ctx, d, runID, start) == device.ShellLivenessGone {
 				return d.finishTermination(ctx, runID, start, "TERM"), nil
@@ -540,7 +351,7 @@ func (d *Device) TerminateManagedShell(ctx context.Context, runID string, root b
 		return device.ShellTermination{Unknown: true, IdentityMatch: true, Signal: "TERM"}, nil
 	}
 
-	if err := d.signalManagedShell(ctx, runID, dir, root, "KILL", start.PGID, ""); err != nil {
+	if err := d.signalManagedShell(ctx, runID, "KILL", start.PGID, ""); err != nil {
 		if errors.Is(err, errSignalESRCH) {
 			if shellRunIdentityAlive(ctx, d, runID, start) == device.ShellLivenessGone {
 				return d.finishTermination(ctx, runID, start, "KILL"), nil
@@ -556,58 +367,35 @@ func (d *Device) TerminateManagedShell(ctx context.Context, runID string, root b
 	return device.ShellTermination{Unknown: true, IdentityMatch: true, Signal: "KILL"}, nil
 }
 
-func (d *Device) signalManagedShell(ctx context.Context, runID, dir string, root bool, sig string, pgid int, reason string) error {
-	if d.backend == backendShizuku {
-		session, err := d.shizukuSessionFor(ctx)
-		if err != nil {
-			return err
-		}
-		cmd := runID + " " + sig + " " + strconv.Itoa(pgid)
-		if sig == "TERM" {
-			cmd += " " + reason
-		}
-		reply, delivered, callErr := d.callShizuku(ctx, session, shizuku.Request{
-			Kind:      shizukuKindShellTerminate,
-			Command:   cmd,
-			TimeoutMS: durationMillisecondsWithin(8*time.Second, shizukuCommandTimeoutMS),
-		}, nil)
-		if callErr != nil {
-			_, err := shizukuCallError(ctx, delivered, callErr)
-			return err
-		}
-		if reply.Status == shizukuStatusOK && reply.ExitCode != nil {
-			if *reply.ExitCode == 0 {
-				return nil
-			}
-			if *reply.ExitCode == 3 {
-				return errSignalESRCH
-			}
-		}
-		return newErr(CodeAvailability, "shell termination signal failed", nil)
+// signalManagedShell sends one exact signal through the authenticated bridge.
+// The TERM reason is carried inside the signed request, never in a shell argv.
+func (d *Device) signalManagedShell(ctx context.Context, runID string, sig string, pgid int, reason string) error {
+	session, err := d.shizukuSessionFor(ctx)
+	if err != nil {
+		return err
 	}
+	cmd := runID + " " + sig + " " + strconv.Itoa(pgid)
 	if sig == "TERM" {
-		writeScript := "printf '%s\\n' " + shellQuote(reason) + " > " + shellQuote(dir+"/reason") +
-			"; : > " + shellQuote(dir+"/stop")
-		writeRes, err := d.runShellScript(ctx, 8*time.Second, writeScript, nil)
-		if err != nil {
-			return err
+		cmd += " " + reason
+	}
+	reply, delivered, callErr := d.callShizuku(ctx, session, shizuku.Request{
+		Kind:      shizukuKindShellTerminate,
+		Command:   cmd,
+		TimeoutMS: durationMillisecondsWithin(8*time.Second, shizukuCommandTimeoutMS),
+	}, nil)
+	if callErr != nil {
+		_, err := shizukuCallError(ctx, delivered, callErr)
+		return err
+	}
+	if reply.Status == shizukuStatusOK && reply.ExitCode != nil {
+		if *reply.ExitCode == 0 {
+			return nil
 		}
-		if writeRes.ExitCode != 0 {
-			return newErr(CodeAvailability, "shell stop marker could not be written", nil)
+		if *reply.ExitCode == 3 {
+			return errSignalESRCH
 		}
 	}
-	script := "kill -" + sig + " -" + strconv.Itoa(pgid) + " 2>/dev/null"
-	if root {
-		script = "su -c " + shellQuote(script)
-	}
-	result, runErr := d.runShellScript(ctx, 8*time.Second, script, nil)
-	if runErr != nil {
-		return runErr
-	}
-	if result.ExitCode != 0 {
-		return errSignalESRCH
-	}
-	return nil
+	return newErr(CodeAvailability, "shell termination signal failed", nil)
 }
 
 func (d *Device) finishTermination(ctx context.Context, runID string, start device.ShellStart, signal string) device.ShellTermination {
@@ -639,12 +427,8 @@ func (d *Device) waitShellGone(ctx context.Context, runID string, start device.S
 	}
 }
 
-// shellIdentityAlive probes tri-state liveness (alive/gone/unknown) of a
-// managed shell process group on the ADB backend.
-func shellIdentityAlive(ctx context.Context, d *Device, start device.ShellStart) device.ShellLiveness {
-	return shellRunIdentityAlive(ctx, d, "", start)
-}
-
+// shellRunIdentityAlive probes tri-state liveness (alive/gone/unknown) of a
+// managed shell process group through the authenticated bridge.
 func shellRunIdentityAlive(ctx context.Context, d *Device, runID string, start device.ShellStart) device.ShellLiveness {
 	if d == nil {
 		return device.ShellLivenessUnknown
@@ -652,130 +436,31 @@ func shellRunIdentityAlive(ctx context.Context, d *Device, runID string, start d
 	if !start.HasIdentity || start.PID <= 0 || start.PGID <= 0 || !bootIDPattern.MatchString(start.BootID) {
 		return device.ShellLivenessUnknown
 	}
-	if d.backend == backendShizuku {
-		if _, err := shellRunDir(runID); err != nil {
-			return device.ShellLivenessUnknown
-		}
-		session, err := d.shizukuSessionFor(ctx)
-		if err != nil {
-			return device.ShellLivenessUnknown
-		}
-		cmd := runID + " " + strconv.Itoa(start.PID) + " " + strconv.Itoa(start.PGID) +
-			" " + strconv.FormatUint(start.StartTicks, 10) + " " + strings.ToLower(start.BootID)
-		reply, _, callErr := d.callShizuku(ctx, session, shizuku.Request{
-			Kind:      shizukuKindShellTerminate,
-			Command:   cmd,
-			TimeoutMS: durationMillisecondsWithin(8*time.Second, shizukuCommandTimeoutMS),
-		}, nil)
-		if callErr != nil || reply.Status != shizukuStatusOK || reply.ExitCode == nil || *reply.ExitCode != 0 {
-			return device.ShellLivenessUnknown
-		}
-		switch strings.TrimSpace(string(reply.Stdout)) {
-		case string(device.ShellLivenessAlive):
-			return device.ShellLivenessAlive
-		case string(device.ShellLivenessGone):
-			return device.ShellLivenessGone
-		default:
-			return device.ShellLivenessUnknown
-		}
-	}
-	script := "printf 'probe_v2:1\\n'\n" + procProbeSnippet(strconv.Itoa(start.PID), strconv.Itoa(start.PGID))
-	result, err := d.runShellScript(ctx, 8*time.Second, script, nil)
-	if err != nil || result.ExitCode != 0 {
+	if _, err := shellRunDir(runID); err != nil {
 		return device.ShellLivenessUnknown
 	}
-	return evalShellProcProbe(start, string(result.Stdout))
-}
-
-func hasShellProbeMarkers(text string) bool {
-	return strings.Contains(text, "inspect_v2:") ||
-		strings.Contains(text, "probe_v2:") ||
-		strings.Contains(text, "boot:")
-}
-
-func evalShellProcProbe(start device.ShellStart, text string) device.ShellLiveness {
-	if !start.HasIdentity || start.PID <= 0 || start.PGID <= 0 || !bootIDPattern.MatchString(start.BootID) {
+	session, err := d.shizukuSessionFor(ctx)
+	if err != nil {
 		return device.ShellLivenessUnknown
 	}
-	var (
-		hasBoot              bool
-		liveBoot             string
-		leaderOK             bool
-		leaderLine           string
-		leaderEACCES         bool
-		leaderENOENT         bool
-		pgidLines            []string
-		sawUnreadableSameUID bool
-	)
-	for _, rawLine := range strings.Split(text, "\n") {
-		line := strings.TrimRight(rawLine, "\r")
-		switch {
-		case strings.HasPrefix(line, "boot:"):
-			hasBoot = true
-			liveBoot = strings.ToLower(strings.TrimSpace(strings.TrimPrefix(line, "boot:")))
-		case strings.HasPrefix(line, "leader:ok "):
-			leaderOK = true
-			leaderLine = strings.TrimPrefix(line, "leader:ok ")
-		case line == "leader:eacces":
-			leaderEACCES = true
-		case line == "leader:enoent":
-			leaderENOENT = true
-		case strings.HasPrefix(line, "pgid_stat:"):
-			pgidLines = append(pgidLines, strings.TrimPrefix(line, "pgid_stat:"))
-		case strings.HasPrefix(line, "pgid_err:"):
-			sawUnreadableSameUID = true
-		}
-	}
-	if !hasBoot || !bootIDPattern.MatchString(liveBoot) {
+	cmd := runID + " " + strconv.Itoa(start.PID) + " " + strconv.Itoa(start.PGID) +
+		" " + strconv.FormatUint(start.StartTicks, 10) + " " + strings.ToLower(start.BootID)
+	reply, _, callErr := d.callShizuku(ctx, session, shizuku.Request{
+		Kind:      shizukuKindShellTerminate,
+		Command:   cmd,
+		TimeoutMS: durationMillisecondsWithin(8*time.Second, shizukuCommandTimeoutMS),
+	}, nil)
+	if callErr != nil || reply.Status != shizukuStatusOK || reply.ExitCode == nil || *reply.ExitCode != 0 {
 		return device.ShellLivenessUnknown
 	}
-	if !strings.EqualFold(liveBoot, start.BootID) {
-		return device.ShellLivenessGone
-	}
-	if leaderEACCES {
-		return device.ShellLivenessUnknown
-	}
-	if leaderOK {
-		pid, state, pgid, ticks, ok := parseProcStatFields(leaderLine)
-		if !ok || pid != start.PID {
-			return device.ShellLivenessUnknown
-		}
-		if state != 'Z' && state != 'X' {
-			if start.StartTicks == 0 {
-				return device.ShellLivenessUnknown
-			}
-			if ticks == start.StartTicks && pgid == start.PGID {
-				return device.ShellLivenessAlive
-			}
-		}
-	} else if !leaderENOENT {
-		return device.ShellLivenessUnknown
-	}
-	for _, entry := range pgidLines {
-		pid, state, pgid, ticks, ok := parseProcStatFields(entry)
-		if !ok {
-			sawUnreadableSameUID = true
-			continue
-		}
-		if state == 'Z' || state == 'X' || pgid != start.PGID {
-			continue
-		}
-		if start.StartTicks == 0 {
-			return device.ShellLivenessUnknown
-		}
-		if pid == start.PID {
-			if ticks != start.StartTicks {
-				continue
-			}
-		} else if ticks < start.StartTicks {
-			continue
-		}
+	switch strings.TrimSpace(string(reply.Stdout)) {
+	case string(device.ShellLivenessAlive):
 		return device.ShellLivenessAlive
-	}
-	if sawUnreadableSameUID {
+	case string(device.ShellLivenessGone):
+		return device.ShellLivenessGone
+	default:
 		return device.ShellLivenessUnknown
 	}
-	return device.ShellLivenessGone
 }
 
 // RemoveManagedShell deletes one run directory. The name is re-validated.
@@ -783,62 +468,29 @@ func (d *Device) RemoveManagedShell(ctx context.Context, runID string, root bool
 	if d == nil {
 		return errNilDevice
 	}
-	dir, err := shellRunDir(runID)
-	if err != nil {
+	if _, err := shellRunDir(runID); err != nil {
 		return err
 	}
-	if d.backend == backendShizuku && root {
+	if root {
 		return newErr(CodeRootDenied, "the Shizuku backend does not support root shell", nil)
 	}
-	if d.backend == backendShizuku {
-		session, err := d.shizukuSessionFor(ctx)
-		if err != nil {
-			return err
-		}
-		reply, delivered, callErr := d.callShizuku(ctx, session, shizuku.Request{
-			Kind:      shizukuKindShellRemove,
-			Command:   runID,
-			TimeoutMS: durationMillisecondsWithin(8*time.Second, shizukuCommandTimeoutMS),
-		}, nil)
-		if callErr != nil {
-			_, err := shizukuCallError(ctx, delivered, callErr)
-			return err
-		}
-		if reply.Status != shizukuStatusOK || reply.ExitCode == nil || *reply.ExitCode != 0 {
-			return newErr(CodeAvailability, "shell run directory could not be removed", nil)
-		}
-		return nil
-	}
-	script := "rm -rf " + shellQuote(dir)
-	if root {
-		script = "su -c " + shellQuote(script)
-	}
-	result, err := d.runShellScript(ctx, 8*time.Second, script, nil)
+	session, err := d.shizukuSessionFor(ctx)
 	if err != nil {
 		return err
 	}
-	if result.ExitCode != 0 {
+	reply, delivered, callErr := d.callShizuku(ctx, session, shizuku.Request{
+		Kind:      shizukuKindShellRemove,
+		Command:   runID,
+		TimeoutMS: durationMillisecondsWithin(8*time.Second, shizukuCommandTimeoutMS),
+	}, nil)
+	if callErr != nil {
+		_, err := shizukuCallError(ctx, delivered, callErr)
+		return err
+	}
+	if reply.Status != shizukuStatusOK || reply.ExitCode == nil || *reply.ExitCode != 0 {
 		return newErr(CodeAvailability, "shell run directory could not be removed", nil)
 	}
 	return nil
-}
-
-// RootAvailable probes the current device shell identity without changing it.
-func (d *Device) RootAvailable(ctx context.Context) (bool, error) {
-	if d == nil {
-		return false, errNilDevice
-	}
-	if d.backend == backendShizuku {
-		return false, nil
-	}
-	result, err := d.runShellScript(ctx, 5*time.Second, "su -c 'id -u'", nil)
-	if err != nil {
-		return false, err
-	}
-	if result.ExitCode != 0 {
-		return false, nil
-	}
-	return strings.TrimSpace(string(result.Stdout)) == "0", nil
 }
 
 func shellReason(reason string) string {

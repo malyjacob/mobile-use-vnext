@@ -212,7 +212,6 @@ func NewShizuku(cfg Config, log *eventlog.Logger) (*Device, error) {
 		timeout = defaultTimeout
 	}
 	d := &Device{
-		backend:           backendShizuku,
 		localJarPath:      cfg.LocalJarPath,
 		remoteJarPath:     shizukuRemoteJar,
 		appListPath:       cfg.AppListDexPath,
@@ -264,9 +263,6 @@ func (d *Device) BindShizukuChannel(channel *shizuku.Channel) error {
 func (d *Device) bindShizukuBridge(bridge shizukuBridge) error {
 	if d == nil {
 		return errNilDevice
-	}
-	if d.backend != backendShizuku {
-		return newErr(CodeInvalidArgs, "the device is not a Shizuku backend", nil)
 	}
 	if bridge == nil {
 		return newErr(CodeInvalidArgs, "no Shizuku channel was supplied", nil)
@@ -344,9 +340,6 @@ func (d *Device) watchShizukuSession(session *shizukuSession) {
 func (d *Device) shizukuSessionFor(ctx context.Context) (*shizukuSession, error) {
 	if d == nil {
 		return nil, errNilDevice
-	}
-	if d.backend != backendShizuku {
-		return nil, newErr(CodeInvalidArgs, "the device is not a Shizuku backend", nil)
 	}
 	generation := device.TransportGenerationOf(ctx)
 	if generation == 0 {
@@ -481,9 +474,6 @@ func (d *Device) CheckShizukuPermission(ctx context.Context) error {
 	if d == nil {
 		return errNilDevice
 	}
-	if d.backend != backendShizuku {
-		return newErr(CodeInvalidArgs, "the device is not a Shizuku backend", nil)
-	}
 	session, err := d.shizukuSessionFor(ctx)
 	if err != nil {
 		return err
@@ -506,13 +496,10 @@ func (d *Device) CheckShizukuPermission(ctx context.Context) error {
 }
 
 // beforeShizukuTextWrite rechecks the live permission for one state-changing
-// text request. The ADB backend has no equivalent gate.
+// text request.
 func (d *Device) beforeShizukuTextWrite(ctx context.Context) error {
 	if d == nil {
 		return errNilDevice
-	}
-	if d.backend != backendShizuku {
-		return nil
 	}
 	return d.CheckShizukuPermission(ctx)
 }

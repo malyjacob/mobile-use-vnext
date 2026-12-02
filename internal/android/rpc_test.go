@@ -16,10 +16,11 @@ import (
 // rpcDevice builds a transport whose JSON-RPC endpoint is a test server.
 func rpcDevice(t *testing.T, server *httptest.Server) *Device {
 	t.Helper()
-	d, err := New(Config{Serial: "127.0.0.1:5555", Timeout: 2 * time.Second}, nil)
+	d, err := NewShizuku(Config{Timeout: 2 * time.Second}, nil)
 	if err != nil {
-		t.Fatalf("New: %v", err)
+		t.Fatalf("NewShizuku: %v", err)
 	}
+	bindTestGeneration(t, d, 1, scriptedBridgeHandler("rpc"))
 	d.testBase = server.URL
 	return d
 }
@@ -52,7 +53,7 @@ func TestRPCRequestEncodingAndResultDecoding(t *testing.T) {
 	defer server.Close()
 
 	d := rpcDevice(t, server)
-	value, err := d.rpc(context.Background(), "getTextOnDisplay", []any{7, "pkg", "id", "cls", "", "[0,0][10,10]", 100, 200}, time.Second)
+	value, err := d.rpc(generationContext(), "getTextOnDisplay", []any{7, "pkg", "id", "cls", "", "[0,0][10,10]", 100, 200}, time.Second)
 	if err != nil {
 		t.Fatalf("rpc: %v", err)
 	}
@@ -85,7 +86,7 @@ func TestRPCErrorIsSanitized(t *testing.T) {
 	defer server.Close()
 
 	d := rpcDevice(t, server)
-	_, err := d.rpc(context.Background(), "setTextOnDisplay", []any{secret}, time.Second)
+	_, err := d.rpc(generationContext(), "setTextOnDisplay", []any{secret}, time.Second)
 	if err == nil {
 		t.Fatal("expected an error")
 	}
@@ -108,7 +109,7 @@ func TestRPCClassifiesDisconnectedService(t *testing.T) {
 	}))
 	defer server.Close()
 	d := rpcDevice(t, server)
-	if _, err := d.rpc(context.Background(), "dumpWindowHierarchy", []any{true, 50}, time.Second); CodeOf(err) != CodeServerStopped {
+	if _, err := d.rpc(generationContext(), "dumpWindowHierarchy", []any{true, 50}, time.Second); CodeOf(err) != CodeServerStopped {
 		t.Fatalf("code=%q", CodeOf(err))
 	}
 }
@@ -119,7 +120,7 @@ func TestRPCMalformedResponseIsControlled(t *testing.T) {
 			_, _ = io.WriteString(w, body)
 		}))
 		d := rpcDevice(t, server)
-		_, err := d.rpc(context.Background(), "m", nil, time.Second)
+		_, err := d.rpc(generationContext(), "m", nil, time.Second)
 		server.Close()
 		if err == nil || CodeOf(err) != CodeRPC {
 			t.Fatalf("body %q: err=%v code=%q", body, err, CodeOf(err))
@@ -133,7 +134,7 @@ func TestRPCNonOKStatusIsControlled(t *testing.T) {
 	}))
 	defer server.Close()
 	d := rpcDevice(t, server)
-	if _, err := d.rpc(context.Background(), "m", nil, time.Second); CodeOf(err) != CodeRPC {
+	if _, err := d.rpc(generationContext(), "m", nil, time.Second); CodeOf(err) != CodeRPC {
 		t.Fatalf("code=%q", CodeOf(err))
 	}
 }
@@ -142,15 +143,16 @@ func TestRPCUnreachableIsServerStopped(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	url := server.URL
 	server.Close()
-	d, err := New(Config{Serial: "s", Timeout: 500 * time.Millisecond}, nil)
+	d, err := NewShizuku(Config{Timeout: 500 * time.Millisecond}, nil)
 	if err != nil {
-		t.Fatalf("New: %v", err)
+		t.Fatalf("NewShizuku: %v", err)
 	}
+	bindTestGeneration(t, d, 1, scriptedBridgeHandler("rpc"))
 	d.testBase = url
-	if _, err := d.rpc(context.Background(), "m", nil, 500*time.Millisecond); CodeOf(err) != CodeServerStopped {
+	if _, err := d.rpc(generationContext(), "m", nil, 500*time.Millisecond); CodeOf(err) != CodeServerStopped {
 		t.Fatalf("code=%q", CodeOf(err))
 	}
-	if d.U2Ready(context.Background()) {
+	if d.U2Ready(generationContext()) {
 		t.Fatal("an unreachable endpoint must not be ready")
 	}
 }
@@ -166,7 +168,7 @@ func TestRPCCancellationIsControlled(t *testing.T) {
 	defer close(release)
 
 	d := rpcDevice(t, server)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(generationContext())
 	go func() {
 		<-started
 		cancel()
@@ -185,7 +187,7 @@ func TestPingReadiness(t *testing.T) {
 		_, _ = io.WriteString(w, "pong")
 	}))
 	defer pong.Close()
-	if !rpcDevice(t, pong).U2Ready(context.Background()) {
+	if !rpcDevice(t, pong).U2Ready(generationContext()) {
 		t.Fatal("pong must be ready")
 	}
 
@@ -193,7 +195,7 @@ func TestPingReadiness(t *testing.T) {
 		_, _ = io.WriteString(w, "nope")
 	}))
 	defer wrongBody.Close()
-	if rpcDevice(t, wrongBody).U2Ready(context.Background()) {
+	if rpcDevice(t, wrongBody).U2Ready(generationContext()) {
 		t.Fatal("a non-pong body must not be ready")
 	}
 
@@ -202,7 +204,7 @@ func TestPingReadiness(t *testing.T) {
 		_, _ = io.WriteString(w, "pong")
 	}))
 	defer errorStatus.Close()
-	if rpcDevice(t, errorStatus).U2Ready(context.Background()) {
+	if rpcDevice(t, errorStatus).U2Ready(generationContext()) {
 		t.Fatal("a non-200 status must not be ready")
 	}
 }
@@ -225,7 +227,7 @@ func TestDumpWindowHierarchyParams(t *testing.T) {
 	defer server.Close()
 
 	d := rpcDevice(t, server)
-	if _, err := d.rpc(context.Background(), "dumpWindowHierarchy", []any{true, maxHierarchyDepth}, time.Second); err != nil {
+	if _, err := d.rpc(generationContext(), "dumpWindowHierarchy", []any{true, maxHierarchyDepth}, time.Second); err != nil {
 		t.Fatalf("rpc: %v", err)
 	}
 	if len(params) != 2 || params[0] != true || params[1] != float64(50) {
@@ -265,7 +267,7 @@ func TestTextRPCArgumentOrder(t *testing.T) {
 		Width:       1080,
 		Height:      2400,
 	}
-	read, err := d.GetTextOnDisplay(context.Background(), target)
+	read, err := d.GetTextOnDisplay(generationContext(), target)
 	if err != nil {
 		t.Fatalf("GetTextOnDisplay: %v", err)
 	}
@@ -275,7 +277,7 @@ func TestTextRPCArgumentOrder(t *testing.T) {
 	if read.Receipt != device.DispatchUnknown {
 		t.Fatalf("read receipt=%d", read.Receipt)
 	}
-	written, err := d.SetTextOnDisplay(context.Background(), target, "hello")
+	written, err := d.SetTextOnDisplay(generationContext(), target, "hello")
 	if err != nil {
 		t.Fatalf("SetTextOnDisplay: %v", err)
 	}
@@ -324,10 +326,10 @@ func TestTextRPCRejectsIncompleteTargetBeforeDevice(t *testing.T) {
 	defer server.Close()
 	d := rpcDevice(t, server)
 	target := device.TextTarget{DisplayID: 1, Width: 10, Height: 10}
-	if _, err := d.GetTextOnDisplay(context.Background(), target); CodeOf(err) != CodeInvalidArgs {
+	if _, err := d.GetTextOnDisplay(generationContext(), target); CodeOf(err) != CodeInvalidArgs {
 		t.Fatalf("code=%q", CodeOf(err))
 	}
-	result, err := d.SetTextOnDisplay(context.Background(), target, "hello")
+	result, err := d.SetTextOnDisplay(generationContext(), target, "hello")
 	if CodeOf(err) != CodeInvalidArgs || result.Receipt != device.DispatchNotDispatched {
 		t.Fatalf("set result=%+v code=%q err=%v", result, CodeOf(err), err)
 	}
@@ -367,7 +369,7 @@ func TestSetTextRequiresCompleteMatchingResult(t *testing.T) {
 			}))
 			defer server.Close()
 			d := rpcDevice(t, server)
-			result, err := d.SetTextOnDisplay(t.Context(), target, "hello")
+			result, err := d.SetTextOnDisplay(generationContext(), target, "hello")
 			if err == nil || result.Receipt != device.DispatchUnknown {
 				t.Fatalf("result=%+v err=%v", result, err)
 			}
@@ -388,7 +390,7 @@ func TestSetTextSemanticRejectionStillTerminates(t *testing.T) {
 		Width:     1080,
 		Height:    2400,
 	}
-	result, err := d.SetTextOnDisplay(t.Context(), target, "hello")
+	result, err := d.SetTextOnDisplay(generationContext(), target, "hello")
 	if err != nil || result.Receipt != device.DispatchTerminated ||
 		result.Issued || result.Accepted || result.CandidateCount != 0 {
 		t.Fatalf("result=%+v err=%v", result, err)

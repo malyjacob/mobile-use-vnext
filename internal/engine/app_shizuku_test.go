@@ -10,7 +10,6 @@ import (
 
 func TestShizukuWindowOperationsRejectBeforeClaim(t *testing.T) {
 	cfg := DefaultConfig("instance-test", "agent")
-	cfg.ShizukuBackend, cfg.ShizukuVirtualDisplay = true, true
 	e := New(cfg, nil, nil, nil, nil, nil)
 	deadline := time.Now().Add(time.Minute)
 	e.session = &sessionState{Origin: "Pstart", Agent: "agent", Mode: "primary", State: SessionActive, Epoch: 1, ExpiresAt: deadline}
@@ -35,9 +34,8 @@ func TestShizukuWindowOperationsRejectBeforeClaim(t *testing.T) {
 
 func TestShizukuVirtualAppAndShellAdmissionEnabled(t *testing.T) {
 	cfg := DefaultConfig("instance-test", "agent")
-	cfg.ShizukuBackend, cfg.ShizukuVirtualDisplay = true, true
 	e := New(cfg, nil, nil, nil, nil, nil)
-	e.SetDeviceReady(true)
+	e.SetDeviceGenerationReady(1, nil)
 	deadline := time.Now().Add(time.Minute)
 	e.app = appState{
 		InstanceID: "app-1", Mode: "virtual", ModeGeneration: "mode-1",

@@ -100,8 +100,6 @@ type Config struct {
 	MaxOperations                int           // bounded P records
 	MaxAcceptanceAge             time.Duration // 5min P acceptance window
 	ControlPackage               string        // paired control App package
-	ShizukuBackend               bool          // use the generation-bound Shizuku transport
-	ShizukuVirtualDisplay        bool          // allow virtual sessions over Shizuku
 	MaxAppsBytes                 int           // 32 KiB apps result budget
 	AppListTTL                   time.Duration // 60s trusted app-list cache
 	ShellTimeout                 time.Duration // 30s managed shell execution budget
@@ -258,7 +256,6 @@ type Device interface {
 	Key(ctx context.Context, displayID int, key string) (device.DispatchReceipt, error)
 	GetTextOnDisplay(ctx context.Context, target device.TextTarget) (device.TextResult, error)
 	SetTextOnDisplay(ctx context.Context, target device.TextTarget, text string) (device.TextResult, error)
-	StartDisplayHelper(ctx context.Context, commandID, appInstanceID string) error
 	PrepareShizukuDisplay(ctx context.Context, commandID, appInstanceID string) error
 	AppList(ctx context.Context) ([]device.AppEntry, error)
 	ResolveLauncher(ctx context.Context, pkg string) (string, bool, error)
@@ -275,7 +272,6 @@ type Device interface {
 	ReadManagedShellOutput(ctx context.Context, runID string) ([]byte, error)
 	TerminateManagedShell(ctx context.Context, runID string, root bool, reason string) (device.ShellTermination, error)
 	RemoveManagedShell(ctx context.Context, runID string, root bool) error
-	RootAvailable(ctx context.Context) (bool, error)
 
 	// App lifecycle primitives. They report bounded dispatch facts only; the
 	// engine decides ownership, guards, outcome and every exclusion.
@@ -286,7 +282,6 @@ type Device interface {
 	PackageProcesses(ctx context.Context, pkg string, androidUserID int) (device.PackageProcesses, error)
 	ForceStopAvailable(ctx context.Context, androidUserID int) (bool, error)
 	ForceStopPackage(ctx context.Context, pkg string, androidUserID int) (device.ForceStopResult, error)
-	KillProcess(ctx context.Context, pid int, startTicks uint64) (device.DispatchReceipt, error)
 	MediaPlayback(ctx context.Context) (device.MediaState, error)
 	ForegroundService(ctx context.Context, pkg string) (device.ServiceState, error)
 }
@@ -778,7 +773,7 @@ func (e *Engine) availabilityLocked(now time.Time) (string, string) {
 	if !e.app.Background || !e.app.Notifications || !e.app.StopReady {
 		return AvailabilityBlocked, protocol.CodeStopUnavailable
 	}
-	if !e.app.ModeReady || (e.cfg.ShizukuBackend && !e.cfg.ShizukuVirtualDisplay && e.app.Mode != "primary") {
+	if !e.app.ModeReady {
 		return AvailabilityBlocked, protocol.CodeModeNotSelected
 	}
 	if e.app.Power != nil && !*e.app.Power {
@@ -790,9 +785,10 @@ func (e *Engine) availabilityLocked(now time.Time) (string, string) {
 	return AvailabilityReady, ""
 }
 
-// SetDeviceReady records the result of ADB/u2 preparation. A missing device
-// keeps ordinary admission closed while control sync and status stay available.
-func (e *Engine) SetDeviceReady(ready bool) {
+// setDeviceReadyForTest records the reversible readiness state of an already
+// active test session. Production readiness changes only through
+// SetDeviceGenerationReady and HandleDeviceDisconnected.
+func (e *Engine) setDeviceReadyForTest(ready bool) {
 	e.mu.Lock()
 	if e.deviceReady != ready {
 		e.deviceIdentityRevision++
@@ -816,7 +812,7 @@ func (e *Engine) appReadyLocked(now time.Time) (bool, string) {
 	if !e.app.Background || !e.app.Notifications || !e.app.StopReady {
 		return false, protocol.CodeStopUnavailable
 	}
-	if !e.app.ModeReady || (e.cfg.ShizukuBackend && !e.cfg.ShizukuVirtualDisplay && e.app.Mode != "primary") {
+	if !e.app.ModeReady {
 		return false, protocol.CodeModeNotSelected
 	}
 	if e.app.Power != nil && !*e.app.Power {

@@ -55,7 +55,7 @@ func (e *Engine) waitDisplayExists(ctx context.Context, target device.DisplayTar
 // a transient listing gap is never reported as physical release.
 func (e *Engine) displayConfirmedAbsent(ctx context.Context, target device.DisplayTarget) (bool, bool) {
 	ctx = e.bindCleanupReadGeneration(ctx)
-	if e.cfg.ShizukuBackend && device.TransportGenerationOf(ctx) == 0 {
+	if device.TransportGenerationOf(ctx) == 0 {
 		return false, false
 	}
 	for attempt := 0; attempt < 2; attempt++ {

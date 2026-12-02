@@ -87,7 +87,7 @@ func imageHarness(t *testing.T, encoder ImageEncoder) *harness {
 		opts = append(opts, WithImageEncoder(encoder))
 	}
 	eng := New(cfg, nil, dev, store, projector, testDiffer{}, opts...)
-	eng.SetDeviceReady(true)
+	eng.SetDeviceGenerationReady(1, nil)
 	eng.StartClock()
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)

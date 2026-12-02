@@ -62,7 +62,6 @@ func TestPackageProcessesReadFailuresAreUnknown(t *testing.T) {
 		transcript string
 	}{
 		{"package uid unreadable", "processes-unreadable"},
-		{"start ticks need an unavailable root", "processes-no-root"},
 		{"installed identity unreadable", "package-processes-identity-unknown"},
 	}
 	for _, tc := range cases {
@@ -79,21 +78,6 @@ func TestPackageProcessesReadFailuresAreUnknown(t *testing.T) {
 				t.Fatalf("instances=%+v", got.Instances)
 			}
 		})
-	}
-}
-
-func TestPackageProcessesRootFallback(t *testing.T) {
-	d := newStubDevice(t, "processes-root")
-	got, err := d.PackageProcesses(t.Context(), "com.example.app", 0)
-	if err != nil {
-		t.Fatalf("PackageProcesses: %v", err)
-	}
-	if !got.Known || got.ReadFailed || len(got.Instances) != 2 {
-		t.Fatalf("known=%v read_failed=%v instances=%+v",
-			got.Known, got.ReadFailed, got.Instances)
-	}
-	if got.Instances[0].StartTicks != 98765 || got.Instances[1].StartTicks != 98800 {
-		t.Fatalf("instances=%+v", got.Instances)
 	}
 }
 
@@ -144,77 +128,6 @@ func TestPackageProcessesRejectsInvalidUser(t *testing.T) {
 		if got.AndroidUserID != user || got.Known || !got.ReadFailed {
 			t.Fatalf("user %d: %+v", user, got)
 		}
-	}
-}
-
-func TestKillProcessDispatchesExactInstance(t *testing.T) {
-	d := newStubDevice(t, "processes")
-	d.setShellV2(true)
-	receipt, err := d.KillProcess(t.Context(), 101, 98765)
-	if err != nil {
-		t.Fatalf("KillProcess: %v", err)
-	}
-	if receipt != device.DispatchTerminated {
-		t.Fatalf("receipt=%d", receipt)
-	}
-}
-
-func TestKillProcessRefusesChangedInstance(t *testing.T) {
-	d := newStubDevice(t, "processes-ticks-changed")
-	d.setShellV2(true)
-	receipt, err := d.KillProcess(t.Context(), 101, 98765)
-	if receipt != device.DispatchNotDispatched {
-		t.Fatalf("receipt=%d, a changed instance must never signal", receipt)
-	}
-	if CodeOf(err) != CodeAvailability {
-		t.Fatalf("code=%q err=%v", CodeOf(err), err)
-	}
-}
-
-func TestKillProcessRefusesUnverifiedIdentity(t *testing.T) {
-	d := newStubDevice(t, "processes-kill-no-root")
-	d.setShellV2(true)
-	receipt, err := d.KillProcess(t.Context(), 101, 98765)
-	if receipt != device.DispatchNotDispatched {
-		t.Fatalf("receipt=%d, an unverified identity must never signal", receipt)
-	}
-	if CodeOf(err) != CodeAvailability {
-		t.Fatalf("code=%q err=%v", CodeOf(err), err)
-	}
-}
-
-// TestKillProcessUnconfirmedDispatch proves a rejected su never becomes a
-// terminated receipt: nothing at the command boundary proved the signal landed.
-func TestKillProcessUnconfirmedDispatch(t *testing.T) {
-	d := newStubDevice(t, "processes-kill-denied")
-	d.setShellV2(true)
-	receipt, err := d.KillProcess(t.Context(), 101, 98765)
-	if receipt != device.DispatchUnknown {
-		t.Fatalf("receipt=%d", receipt)
-	}
-	if CodeOf(err) != CodeAvailability {
-		t.Fatalf("code=%q err=%v", CodeOf(err), err)
-	}
-}
-
-func TestKillProcessRejectsInvalidIdentity(t *testing.T) {
-	d := newStubDevice(t, "processes")
-	d.setShellV2(true)
-	for _, tc := range []struct {
-		name  string
-		pid   int
-		ticks uint64
-	}{
-		{"zero pid", 0, 98765},
-		{"negative pid", -1, 98765},
-		{"missing start ticks", 101, 0},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			receipt, err := d.KillProcess(t.Context(), tc.pid, tc.ticks)
-			if receipt != device.DispatchNotDispatched || CodeOf(err) != CodeInvalidArgs {
-				t.Fatalf("receipt=%d code=%q err=%v", receipt, CodeOf(err), err)
-			}
-		})
 	}
 }
 

@@ -167,11 +167,6 @@ func (d *ordinaryAdmissionIODevice) ResolveLauncher(ctx context.Context, pkg str
 	return d.Device.ResolveLauncher(ctx, pkg)
 }
 
-func (d *ordinaryAdmissionIODevice) RootAvailable(ctx context.Context) (bool, error) {
-	d.touched()
-	return d.Device.RootAvailable(ctx)
-}
-
 func (d *ordinaryAdmissionIODevice) ForceStopAvailable(ctx context.Context, androidUserID int) (bool, error) {
 	d.touched()
 	return d.Device.ForceStopAvailable(ctx, androidUserID)
@@ -245,7 +240,7 @@ func TestOrdinaryAdmissionLedgerFailureBlocksWithoutDeviceIOOrClaim(t *testing.T
 					&protocol.ShellRequest{
 						Reference: first.Observation.ID,
 						Command:   "synthetic",
-						Root:      true,
+						Root:      false,
 					})
 			},
 		},

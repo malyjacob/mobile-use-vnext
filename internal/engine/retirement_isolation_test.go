@@ -312,7 +312,7 @@ func instanceTagRecoveryEngine(t *testing.T, instanceID string, record *Ledger) 
 	dev.displayExists = false
 	e := New(cfg, nil, dev, &fakeStore{record: record},
 		&testProjector{builder: observation.NewBuilder()}, testDiffer{})
-	e.SetDeviceReady(true)
+	e.SetDeviceGenerationReady(1, nil)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()

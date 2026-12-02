@@ -593,7 +593,7 @@ func TestTextFinishedUncertainLiveOverrides(t *testing.T) {
 
 	t.Run("device_unavailable", func(t *testing.T) {
 		h, _ := newFinished(t)
-		h.engine.SetDeviceReady(false)
+		h.engine.setDeviceReadyForTest(false)
 		status, apiErr := h.engine.Status("agent", "PtextLive")
 		if apiErr != nil {
 			t.Fatalf("status: %+v", apiErr)
@@ -602,7 +602,7 @@ func TestTextFinishedUncertainLiveOverrides(t *testing.T) {
 			status.BlockingCode != protocol.CodeDeviceUnavailable {
 			t.Fatalf("device recovery = %+v blocking=%q", status.Recovery, status.BlockingCode)
 		}
-		h.engine.SetDeviceReady(true)
+		h.engine.setDeviceReadyForTest(true)
 		status, apiErr = h.engine.Status("agent", "PtextLive")
 		if apiErr != nil {
 			t.Fatalf("status after device: %+v", apiErr)

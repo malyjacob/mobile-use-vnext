@@ -126,7 +126,7 @@ func newUIRecoveryTestEngine(record *Ledger, dev Device) (*Engine, *uiRecoveryTe
 	cfg := DefaultConfig("new", "agent")
 	cfg.LedgerTimeout = time.Second
 	e := New(cfg, nil, dev, store, nil, nil)
-	e.SetDeviceReady(true)
+	e.SetDeviceGenerationReady(1, nil)
 	e.mu.Lock()
 	e.recovering = true
 	e.recovery = record

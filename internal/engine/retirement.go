@@ -657,8 +657,8 @@ func (e *Engine) claimRetiredShellTermination(ctx context.Context, r *retiredSta
 		r.cleanup.State != protocol.CleanupPending || r.shell != run || run.provenGone() {
 		return false
 	}
-	if e.cfg.ShizukuBackend && (!e.deviceReady || e.deviceDisconnectedLocked() ||
-		device.TransportGenerationOf(ctx) != e.deviceGeneration) {
+	if !e.deviceReady || e.deviceDisconnectedLocked() ||
+		device.TransportGenerationOf(ctx) != e.deviceGeneration {
 		return false
 	}
 	if run.State == ShellUnknown {
@@ -702,10 +702,7 @@ func (e *Engine) resolveRetiredExecution(ctx context.Context, r *retiredState) {
 				snapshot.EffectiveLiveness() == device.ShellLivenessGone:
 				e.completeShellRecovery(run, terminationUnknown, nil, device.ShellDone{})
 			case snapshot.EffectiveLiveness() == device.ShellLivenessAlive && e.claimRetiredShellTermination(ctx, r, run):
-				budget := 2 * time.Second
-				if e.cfg.ShizukuBackend {
-					budget = e.cfg.ShellConfirmTimeout + 3*time.Second
-				}
+				budget := e.cfg.ShellConfirmTimeout + 3*time.Second
 				stopCtx, stopCancel := context.WithTimeout(e.bindCleanupReadGeneration(ctx), budget)
 				termination, err := e.dev.TerminateManagedShell(stopCtx, run.RunnerID, run.Root, terminationCancelled)
 				stopCancel()

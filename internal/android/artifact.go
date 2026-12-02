@@ -22,37 +22,12 @@ var errArtifactCopy = errors.New("the artifact copy did not complete")
 //
 // The fixed-artifact policy stays with the caller: local digest verification,
 // reuse of a matching device copy, re-verification after the copy and the
-// controlled error/event mapping are the same for every backend. A second
-// transport (04) only replaces how the bytes travel.
+// controlled error/event mapping are shared. The transport only replaces how
+// the bytes travel.
 type artifactTransport interface {
 	// PushFile copies localPath to remotePath. It reports an unsuccessful
 	// attempt as errArtifactCopy and never retries.
 	PushFile(ctx context.Context, localPath, remotePath string) error
-}
-
-// adbArtifactTransport copies one file with `adb push` as exactly one argv set;
-// the host never builds a shell command line for an artifact.
-type adbArtifactTransport struct {
-	device *Device
-}
-
-func (t *adbArtifactTransport) PushFile(ctx context.Context, localPath, remotePath string) error {
-	if t == nil || t.device == nil {
-		return errNilDevice
-	}
-	if localPath == "" || remotePath == "" {
-		return newErr(CodeInvalidArgs, "the artifact path is not configured", nil)
-	}
-	d := t.device
-	exe, err := d.exePath()
-	if err != nil {
-		return err
-	}
-	result, err := d.run(ctx, artifactPushTimeout, exe, d.adbArgs("push", localPath, remotePath)...)
-	if err != nil || result.ExitCode != 0 {
-		return errArtifactCopy
-	}
-	return nil
 }
 
 // pinnedArtifact is one fixed local file whose device copy must carry a pinned
@@ -139,8 +114,9 @@ func (d *Device) remoteHashOf(ctx context.Context, path string) string {
 	return strings.ToLower(sum)
 }
 
-// artifacts returns the configured artifact transport. New always installs the
-// ADB implementation; the fallback keeps a Device built outside New working.
+// artifacts returns the configured artifact transport. NewShizuku always
+// installs the bridge implementation; the fallback keeps a Device built outside
+// it working.
 func (d *Device) artifacts() artifactTransport {
 	if d == nil {
 		return nil
@@ -148,5 +124,5 @@ func (d *Device) artifacts() artifactTransport {
 	if d.transport != nil {
 		return d.transport
 	}
-	return &adbArtifactTransport{device: d}
+	return &shizukuArtifactTransport{device: d}
 }

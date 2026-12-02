@@ -3,14 +3,17 @@ package android
 import (
 	"context"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
+	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/malyjacob/mobile-use-vnext/internal/android/shizuku"
 )
 
 // captureServer is an in-process uiautomator JSON-RPC endpoint that serves one
@@ -78,101 +81,148 @@ func quoteJSON(value string) string {
 	return builder.String()
 }
 
-// TestEnsureU2StartsAndStopsWithStubTransport drives the server lifecycle
-// against the stub adb process and an in-process endpoint.
-func TestEnsureU2StartsAndStopsWithStubTransport(t *testing.T) {
-	d := newStubDevice(t, "probe")
+// serverPort returns the listening port of an httptest server URL.
+func serverPort(t *testing.T, serverURL string) int {
+	t.Helper()
+	parsed, err := url.Parse(serverURL)
+	if err != nil {
+		t.Fatalf("parse server URL: %v", err)
+	}
+	_, rawPort, err := net.SplitHostPort(parsed.Host)
+	if err != nil {
+		t.Fatalf("split server address: %v", err)
+	}
+	port, err := strconv.Atoi(rawPort)
+	if err != nil {
+		t.Fatalf("parse server port: %v", err)
+	}
+	return port
+}
+
+// lifecycleBridge answers the wrapper lifecycle request kinds with the port of
+// the in-process RPC endpoint. The start reply is the only place a dynamic
+// endpoint is published.
+func lifecycleBridge(t *testing.T, port int) func(context.Context, shizuku.Request, io.Reader) (shizuku.Reply, bool, error) {
+	return func(_ context.Context, req shizuku.Request, _ io.Reader) (shizuku.Reply, bool, error) {
+		switch req.Kind {
+		case shizukuKindVerify:
+			return shizuku.Reply{Status: shizukuStatusOK, UID: shizukuUID,
+				ExitZero: intPointer(0), ExitSeven: intPointer(7)}, false, nil
+		case shizukuKindCheckPermission:
+			return shizuku.Reply{Status: shizukuStatusOK}, false, nil
+		case shizukuKindStartU2:
+			return shizuku.Reply{Status: shizukuStatusOK, Port: port,
+				ExitCode: intPointer(0)}, false, nil
+		case shizukuKindStopU2:
+			return shizuku.Reply{Status: shizukuStatusOK, ExitCode: intPointer(0)}, false, nil
+		case shizukuKindCommand:
+			return shizuku.Reply{Status: shizukuStatusOK, ExitCode: intPointer(0)}, false, nil
+		default:
+			return shizuku.Reply{Status: shizukuStatusOK, ExitCode: intPointer(0)}, false, nil
+		}
+	}
+}
+
+// lifecycleDevice returns a bound Device whose wrapper endpoint is an
+// in-process RPC server and whose artifacts are scripted.
+func lifecycleDevice(t *testing.T) (*Device, *fakeShizukuBridge, *artifactCopy, *captureServer, context.Context) {
+	t.Helper()
 	server := newCaptureServer(t, captureXML)
-	d.testBase = server.URL
-	defer server.Close()
+	t.Cleanup(server.Close)
+	port := serverPort(t, server.URL)
+	d, err := NewShizuku(Config{Timeout: 2 * time.Second}, nil)
+	if err != nil {
+		t.Fatalf("NewShizuku: %v", err)
+	}
 	d.localJarPath = makePinnedJar(t)
+	d.exec = &remoteDigests{digests: map[string]string{d.remoteJarPath: expectedArtifactDigest()}}
+	bridge, ctx := bindTestGeneration(t, d, 1, lifecycleBridge(t, port))
+	transport := &artifactCopy{}
+	d.transport = transport
+	return d, bridge, transport, server, ctx
+}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
-	// A stale shell record whose process already exited must be replaced.
-	d.mu.Lock()
-	stale := &serverProcess{done: make(chan struct{})}
-	close(stale.done)
-	d.server = stale
-	d.mu.Unlock()
+// TestEnsureU2ReusesHealthyServer proves a second preparation keeps exactly one
+// handle and one start request: it reuses the answering server instead of
+// starting another one.
+func TestEnsureU2ReusesHealthyServer(t *testing.T) {
+	d, bridge, transport, _, ctx := lifecycleDevice(t)
 
 	if err := d.EnsureU2(ctx); err != nil {
 		t.Fatalf("EnsureU2: %v", err)
 	}
-	d.mu.Lock()
-	running := d.server != nil && d.server != stale
-	d.mu.Unlock()
-	if !running {
-		t.Fatal("a started server must be tracked for StopU2")
+	if err := d.EnsureU2(ctx); err != nil {
+		t.Fatalf("EnsureU2 again: %v", err)
 	}
-	if !d.U2Ready(ctx) {
-		t.Fatal("the endpoint must answer while the server is tracked")
+	if got := bridge.callCount(shizukuKindStartU2); got != 1 {
+		t.Fatalf("start requests=%d want one managed instance", got)
 	}
-	// RPC stays usable after the preparation call returned.
-	if _, err := d.rpc(ctx, "dumpWindowHierarchy", []any{true, 1}, time.Second); err != nil {
-		t.Fatalf("RPC after preparation returned: %v", err)
+	if len(transport.calls) != 0 {
+		t.Fatalf("a matching device copy must not be transferred: %v", transport.calls)
 	}
-	// Model the device process exiting when the local shell is released.
+	session, err := d.shizukuSessionFor(ctx)
+	if err != nil {
+		t.Fatalf("session: %v", err)
+	}
+	if session.handle() == nil {
+		t.Fatal("the started server must stay tracked for StopU2")
+	}
+}
+
+// TestStopU2StopsLocalHandleAndRemote proves the stop path releases the tracked
+// handle and asks the App to stop the same generation.
+func TestStopU2StopsLocalHandleAndRemote(t *testing.T) {
+	d, bridge, _, server, ctx := lifecycleDevice(t)
+	if err := d.EnsureU2(ctx); err != nil {
+		t.Fatalf("EnsureU2: %v", err)
+	}
+	// Model the device process exiting when the stop request lands.
 	server.signalStopped()
 
-	stoppedAt := time.Now()
+	started := time.Now()
 	if err := d.StopU2(ctx); err != nil {
 		t.Fatalf("StopU2: %v", err)
 	}
-	if elapsed := time.Since(stoppedAt); elapsed > 9*time.Second {
+	if elapsed := time.Since(started); elapsed > 9*time.Second {
 		t.Fatalf("StopU2 waited for the full bound: %v", elapsed)
 	}
-	d.mu.Lock()
-	released := d.server == nil
-	d.mu.Unlock()
-	if !released {
-		t.Fatal("StopU2 must release the local process")
+	if got := bridge.callCount(shizukuKindStopU2); got < 1 {
+		t.Fatalf("stop requests=%d want at least one", got)
+	}
+	session, err := d.shizukuSessionFor(ctx)
+	if err != nil {
+		t.Fatalf("session: %v", err)
+	}
+	if session.handle() != nil {
+		t.Fatal("StopU2 must release the local handle")
 	}
 }
 
-// TestEnsureU2ClearsReadyStateOnCancellation proves a context end during
-// startup releases the local shell instead of leaking it.
-func TestEnsureU2ClearsReadyStateOnCancellation(t *testing.T) {
-	d := newStubDevice(t, "probe")
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusServiceUnavailable)
-	}))
-	defer server.Close()
-	d.testBase = server.URL
-	d.localJarPath = makePinnedJar(t)
-
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	err := d.EnsureU2(ctx)
-	if err == nil {
-		t.Fatal("a server that never becomes ready must fail")
-	}
-	if CodeOf(err) != CodeServerStart && CodeOf(err) != CodeCancelled {
-		t.Fatalf("code=%q", CodeOf(err))
-	}
-	d.mu.Lock()
-	released := d.server == nil
-	d.mu.Unlock()
-	if !released {
-		t.Fatal("a failed start must not leave the local shell tracked")
-	}
-}
-
-// TestStopU2WithNoServerIsIdempotent ensures the idle stop only pkilis the
-// fixed pattern.
-func TestStopU2WithNoServerIsIdempotent(t *testing.T) {
-	d := newStubDevice(t, "probe")
-	if err := d.StopU2(t.Context()); err != nil {
+// TestStopU2WithNoHandleIsIdempotent ensures the idle stop performs one
+// same-generation stop request and remains repeatable.
+func TestStopU2WithNoHandleIsIdempotent(t *testing.T) {
+	d, bridge, _, _, ctx := lifecycleDevice(t)
+	if err := d.StopU2(ctx); err != nil {
 		t.Fatalf("StopU2: %v", err)
 	}
-	if err := d.StopU2(t.Context()); err != nil {
+	if err := d.StopU2(ctx); err != nil {
 		t.Fatalf("StopU2 twice: %v", err)
+	}
+	if got := bridge.callCount(shizukuKindStopU2); got != 2 {
+		t.Fatalf("stop requests=%d want one per call", got)
 	}
 }
 
-// fakeU2Handle is a controllable process handle. Its endpoint is an in-process
-// server, so readiness stays real HTTP without a device.
+// TestU2LauncherStartUsesFixedPath proves the launcher seam only accepts the
+// fixed Shizuku artifact path.
+func TestU2LauncherStartUsesFixedPath(t *testing.T) {
+	d, _, _, _, ctx := lifecycleDevice(t)
+	if _, err := d.launcher().Start(ctx, "/data/local/tmp/other.jar"); CodeOf(err) != CodeInvalidArgs {
+		t.Fatalf("code=%q err=%v", CodeOf(err), err)
+	}
+}
+
+// fakeU2Handle is a controllable process handle kept for the artifact tests.
 type fakeU2Handle struct {
 	base       string
 	exited     bool
@@ -187,7 +237,7 @@ func (h *fakeU2Handle) ExitStatus() (bool, bool, error) { return h.exited, h.fai
 
 func (h *fakeU2Handle) Stop(time.Duration) { h.stops++ }
 
-// fakeU2Launcher records the lifecycle calls EnsureU2 and StopU2 make.
+// fakeU2Launcher records lifecycle calls made through the launcher seam.
 type fakeU2Launcher struct {
 	base     string
 	startErr error
@@ -215,184 +265,4 @@ func (l *fakeU2Launcher) StopRemote(_ context.Context, timeout time.Duration) er
 	l.stops++
 	l.stopTimer = append(l.stopTimer, timeout)
 	return l.stopErr
-}
-
-// lifecycleDevice returns a Device whose handle and transport are scripted, so
-// the preparation path runs without a device or an adb process.
-func lifecycleDevice(t *testing.T) (*Device, *fakeU2Launcher, *artifactCopy, *captureServer) {
-	t.Helper()
-	d := newStubDevice(t, "probe")
-	d.localJarPath = makePinnedJar(t)
-	server := newCaptureServer(t, captureXML)
-	t.Cleanup(server.Close)
-	launcher := &fakeU2Launcher{base: server.URL}
-	transport := &artifactCopy{}
-	d.u2 = launcher
-	d.transport = transport
-	return d, launcher, transport, server
-}
-
-// TestEnsureU2ReusesHealthyServer proves a second preparation keeps exactly one
-// handle and one transfer decision: it reuses the answering server instead of
-// starting another one.
-func TestEnsureU2ReusesHealthyServer(t *testing.T) {
-	d, launcher, transport, _ := lifecycleDevice(t)
-	ctx := t.Context()
-
-	if err := d.EnsureU2(ctx); err != nil {
-		t.Fatalf("EnsureU2: %v", err)
-	}
-	if err := d.EnsureU2(ctx); err != nil {
-		t.Fatalf("EnsureU2 again: %v", err)
-	}
-	if launcher.starts != 1 {
-		t.Fatalf("starts=%d want one managed instance", launcher.starts)
-	}
-	if launcher.stops != 1 {
-		t.Fatalf("remote stops=%v want the single pre-push stop", launcher.stopTimer)
-	}
-	if len(transport.calls) != 0 {
-		t.Fatalf("a matching device copy must not be transferred: %v", transport.calls)
-	}
-	d.mu.Lock()
-	handle := d.server
-	d.mu.Unlock()
-	if handle == nil || launcher.handles[0].stops != 0 {
-		t.Fatalf("the reused handle must stay tracked and unstopped: %+v", launcher.handles[0])
-	}
-}
-
-// TestStopU2StopsLocalHandleAndRemote proves the stop path releases the tracked
-// handle and confirms the remote clean-up separately.
-func TestStopU2StopsLocalHandleAndRemote(t *testing.T) {
-	d, launcher, _, server := lifecycleDevice(t)
-	ctx := t.Context()
-	if err := d.EnsureU2(ctx); err != nil {
-		t.Fatalf("EnsureU2: %v", err)
-	}
-	// Model the device process exiting when the local shell is released.
-	server.signalStopped()
-
-	started := time.Now()
-	if err := d.StopU2(ctx); err != nil {
-		t.Fatalf("StopU2: %v", err)
-	}
-	if elapsed := time.Since(started); elapsed > 9*time.Second {
-		t.Fatalf("StopU2 waited for the full bound: %v", elapsed)
-	}
-	if launcher.handles[0].stops != 1 {
-		t.Fatalf("local handle stops=%d want one", launcher.handles[0].stops)
-	}
-	if launcher.stops != 2 {
-		t.Fatalf("remote stops=%v want one before the start and one for the stop", launcher.stopTimer)
-	}
-	d.mu.Lock()
-	tracked := d.server != nil
-	d.mu.Unlock()
-	if tracked {
-		t.Fatal("StopU2 must release the local handle")
-	}
-}
-
-// TestU2LauncherStartOnlyStarts proves Start issues one server-shell command and
-// performs no remote clean-up: killing the known pattern belongs to StopRemote
-// alone, so a re-preparation cannot hide an extra device round trip there.
-func TestU2LauncherStartOnlyStarts(t *testing.T) {
-	d := newStubDevice(t, "probe")
-	record := filepath.Join(t.TempDir(), "argv.txt")
-	d.testEnv = append(d.testEnv, "MOBILE_USE_FAKE_ADB_ARGV="+record)
-
-	handle, err := d.launcher().Start(t.Context(), d.remoteJarPath)
-	if err != nil {
-		t.Fatalf("Start: %v", err)
-	}
-	// The stub records its argv before replaying; releasing the handle waits for
-	// that process to exit, so the record is complete before it is read.
-	handle.Stop(2 * time.Second)
-
-	raw, err := os.ReadFile(record)
-	if err != nil {
-		t.Fatalf("read argv: %v", err)
-	}
-	got := strings.Split(strings.TrimRight(string(raw), "\n"), "\n")
-	if len(got) < 4 || got[2] != "shell" {
-		t.Fatalf("argv=%q want one shell invocation", got)
-	}
-	if strings.Contains(got[3], "pkill") {
-		t.Fatalf("Start must not clean up remotely: %q", got[3])
-	}
-	if !strings.Contains(got[3], "app_process / "+u2MainClass) {
-		t.Fatalf("argv=%q want the fixed server entry point", got)
-	}
-}
-
-// TestWaitReadyReadsChattyServerOutput drives the readiness poll against a
-// long-lived shell whose output keeps arriving from the os/exec copy goroutine.
-// Run under -race this is the regression for the unsynchronised boundedBuffer:
-// the poll must read only locked snapshots.
-func TestWaitReadyReadsChattyServerOutput(t *testing.T) {
-	d := newStubDevice(t, "u2-chatty")
-	never := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusServiceUnavailable)
-	}))
-	defer never.Close()
-	d.testBase = never.URL
-
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	handle, err := d.launcher().Start(ctx, d.remoteJarPath)
-	if err != nil {
-		t.Fatalf("Start: %v", err)
-	}
-	defer handle.Stop(2 * time.Second)
-
-	err = d.waitReady(ctx, handle, 400*time.Millisecond)
-	if err == nil {
-		t.Fatal("a server that never answers must not be reported ready")
-	}
-	if CodeOf(err) != CodeServerStart && CodeOf(err) != CodeCancelled {
-		t.Fatalf("code=%q err=%v", CodeOf(err), err)
-	}
-}
-
-// TestServerProcessFailedFastDiagnostics proves the documented startup failures
-// are classified by the handle instead of being read from the live buffer.
-func TestServerProcessFailedFastDiagnostics(t *testing.T) {
-	cases := []struct {
-		name     string
-		output   string
-		exited   bool
-		want     bool
-		overflow bool
-	}{
-		{name: "healthy startup output", output: "starting\n", want: false},
-		{name: "already registered", output: "Server already registered; exiting\n", want: true},
-		{name: "output overflow", overflow: true, want: true},
-		{name: "process exited", exited: true, want: false},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			process := &serverProcess{
-				stdout: &boundedBuffer{limit: 16},
-				stderr: &boundedBuffer{limit: 4096},
-				done:   make(chan struct{}),
-			}
-			if tc.exited {
-				close(process.done)
-			}
-			if tc.overflow {
-				_, _ = process.stdout.Write([]byte("0123456789abcdefXYZ"))
-			}
-			if tc.output != "" {
-				_, _ = process.stdout.Write([]byte(tc.output))
-			}
-			exited, failedFast, err := process.ExitStatus()
-			if exited != tc.exited || err != nil {
-				t.Fatalf("exited=%t err=%v want exited=%t", exited, err, tc.exited)
-			}
-			if failedFast != tc.want {
-				t.Fatalf("failedFast=%t want %t", failedFast, tc.want)
-			}
-		})
-	}
 }
