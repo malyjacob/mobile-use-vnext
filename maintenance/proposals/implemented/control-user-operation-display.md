@@ -1,12 +1,13 @@
 # 提案：向控制同步补充面向用户的受控操作摘要并重构首卡与悬浮栏展示
 
-状态：提案，未实现。
+状态：已实现（实现提交 `921b9ab98e6f27a6a6737e806efdf0de083b17f5`，2026-12-04）。
+实现与验证记录：[control-user-operation-display.md](../../verification/control-user-operation-display.md)（归档后文件位于 `maintenance/proposals/implemented/`，故链接比新建时多一层）。
 基线提交：`7ab789b53299dc7cb3b6a55dcf5ade35b27c7df1`（分支 `master`，`2026-12-04`；当前提案起草于以该基线检出的隔离 worktree 分支 `codex/control-operation-display`）。
 适用范围：`internal/engine` 设备/应用/命令操作投影、`POST /v1/control/sync` 响应中的 `control.work` 与新增 `control.last_work`、控制 App（`android-control`）主页第一张卡片（Hero Card）、三态悬浮面板（`StatusOverlay` `panel`）、常驻通知文案及「运行详情」抽屉联动。
 影响范围：`internal/protocol/responses.go`、`internal/protocol/control_wire_test.go`、`internal/engine/`（`engine.go`、`control.go`、`operations.go`、`retirement.go`、`act.go`、`scroll.go`、`openapp.go`、`app.go`、`app_query.go`、`app_transfer.go`、`app_close.go`、`app_kill.go`、`wait_for.go`、`observe.go`、`snap.go`、`start.go`、`shell.go` 及对应测试）、`android-control/app/src/main/java/com/mobileuse/vnext/`（`ServiceClient.java`、`ControlService.java`、`ControlState.java`、`ControlTone.java`、`OverlayLogic.java`、`StatusOverlay.java`、`UiSnapshotCodec.java`、`UiSnapshotMapper.java`、新增纯 Java `ControlCopy.java` 与 `ControlWireRules.java`）、`android-control/web/src/`（`Home.tsx`、`RuntimeSheet.tsx`、`styles.css`、`bridge/types.ts`、`bridge/mock.ts`、`tests/App.test.tsx`）、`android-control/tests/com/mobileuse/vnext/`、`android-control/test.ps1`、`release/versions.json` 及生成版本文件、`README.md`、`docs/`（`control-protocol.md`、`interface.md`、`architecture.md`、`phone-operations.md`、`client.md`、`integration.md`、`runbook.md`、`release.md`）。
-契约（`/api/*` 字段与 `contract_version`）：`/api/*` 请求/响应字段、严格接入校验、MCP 13 工具目录与 `result v4` 文本均不改变；仅扩展控制端心跳 `POST /v1/control/sync` 的 `control.work` 并新增 `control.last_work`。按 [发布规范](../../docs/release.md#2-单一版本源) 共同契约号规则，须递增 `contract_version`、`release_version` 与 `android_version_code`。说明：**当前隔壁 `master` 任务已完成并推进至 `da0d3b8`（`15ffa7c` 已将版本更新为 `release_version="0.50.0"`、`contract_version=39`、`android_version_code=52`，并改动了 `internal/engine/scroll.go`、`act.go`、`README.md` 及 7 份重叠 `docs/`）。本次会话仅在隔离分支提交定稿提案，暂不开展代码实现，亦不操作分支合并；后续开工确定采用“先在本 worktree 合入最新 `master`（`da0d3b8`）对齐基线，再基于最新 `scroll` 效果语义和 `0.50.0`/`39`/`52` 继续递增版本号、完成实现并一次性跑通全量/文档审计/实机验证，最后合回 `master`”**（本工作树检出基线 `7ab789b` 为 `contract_version=38`；本提案落盘不修改版本源）。
+契约（`/api/*` 字段与 `contract_version`）：`/api/*` 请求/响应字段、严格接入校验、MCP 13 工具目录与 `result v4` 文本均不改变；仅扩展控制端心跳 `POST /v1/control/sync` 的 `control.work` 并新增 `control.last_work`。按 [发布规范](../../../docs/release.md#2-单一版本源) 共同契约号规则，须递增 `contract_version`、`release_version` 与 `android_version_code`。说明：**当前隔壁 `master` 任务已完成并推进至 `da0d3b8`（`15ffa7c` 已将版本更新为 `release_version="0.50.0"`、`contract_version=39`、`android_version_code=52`，并改动了 `internal/engine/scroll.go`、`act.go`、`README.md` 及 7 份重叠 `docs/`）。本次会话仅在隔离分支提交定稿提案，暂不开展代码实现，亦不操作分支合并；后续开工确定采用“先在本 worktree 合入最新 `master`（`da0d3b8`）对齐基线，再基于最新 `scroll` 效果语义和 `0.50.0`/`39`/`52` 继续递增版本号、完成实现并一次性跑通全量/文档审计/实机验证，最后合回 `master`”**（本工作树检出基线 `7ab789b` 为 `contract_version=38`；本提案落盘不修改版本源）。
 
-本文引用的函数名、行号、常量与默认值均以该基线提交为准；实现落地前若代码已前进，须按当时的 `HEAD` 重新核对（重点：[responses.go](../../internal/protocol/responses.go)、[control.go](../../internal/engine/control.go)、[operations.go](../../internal/engine/operations.go)、[retirement.go](../../internal/engine/retirement.go)、[act.go](../../internal/engine/act.go)、[shell.go](../../internal/engine/shell.go)、[ControlService.java](../../android-control/app/src/main/java/com/mobileuse/vnext/ControlService.java)、[ControlState.java](../../android-control/app/src/main/java/com/mobileuse/vnext/ControlState.java)、[OverlayLogic.java](../../android-control/app/src/main/java/com/mobileuse/vnext/OverlayLogic.java)、[UiSnapshotCodec.java](../../android-control/app/src/main/java/com/mobileuse/vnext/UiSnapshotCodec.java)、[Home.tsx](../../android-control/web/src/Home.tsx)）。
+本文引用的函数名、行号、常量与默认值均以该基线提交为准；实现落地前若代码已前进，须按当时的 `HEAD` 重新核对（重点：[responses.go](../../../internal/protocol/responses.go)、[control.go](../../../internal/engine/control.go)、[operations.go](../../../internal/engine/operations.go)、[retirement.go](../../../internal/engine/retirement.go)、[act.go](../../../internal/engine/act.go)、[shell.go](../../../internal/engine/shell.go)、[ControlService.java](../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlService.java)、[ControlState.java](../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlState.java)、[OverlayLogic.java](../../../android-control/app/src/main/java/com/mobileuse/vnext/OverlayLogic.java)、[UiSnapshotCodec.java](../../../android-control/app/src/main/java/com/mobileuse/vnext/UiSnapshotCodec.java)、[Home.tsx](../../../android-control/web/src/Home.tsx)）。
 
 ---
 
@@ -36,24 +37,24 @@
 ### 1.2 证据链
 
 #### 通路一：引擎与控制同步投影通道
-1. `ControlWork` 结构体仅含 `operation_id`、`kind`、`app_kind`、`phase` 四个字段（[responses.go:1445-1450](../../internal/protocol/responses.go#L1445-L1450)）；`controlViewLocked` 从 `e.work` 构造 `ControlWork` 时未携带 `act` 子类型、目标标签、应用包名/名称、等待条件或滚动方向幅度，且未投影任何 `last_work`（[control.go:307-377](../../internal/engine/control.go#L307-L377)）。
-2. `Act` 获取工作位时只传入统一类别 `WorkAct`（[act.go:99](../../internal/engine/act.go#L99)），`revalidate` 与 `post_observation` 仅调 `setOperationPhase`（[act.go:127,252](../../internal/engine/act.go#L127)），未更新 `work.Phase`；只有 `captureAndPublish` 会把 `work.Phase` 推进为 `.capture`/`.baseline`/`.tree`/`.project`/`.image`/`.commit`（[capture.go:155,351,392,1114,1164,1251](../../internal/engine/capture.go#L155)）。
-3. `Shell` 仅在获取工作位时将 `work.Phase` 初始化为 `"admitted"`（[operations.go:322](../../internal/engine/operations.go#L322)），后续 `run.Phase` 推进到 `"dispatch"`、`"running"`、`"terminating"` 时均未同步到 `work.Phase`（[shell.go:534,594,1002](../../internal/engine/shell.go#L534)）。
-4. `appOpen`、`appKill`、`appClaim`、`appHandoff`、`appClose` 已掌握目标包名（含 `appKill` 在 `target.task_id` 路径下通过 `freezeKillTarget` 解析包名）或任务列表，`e.appsCache` 已缓存应用展示名（[openapp.go:41](../../internal/engine/openapp.go#L41)、[app_kill.go:52,149-171](../../internal/engine/app_kill.go#L52)、[app_query.go:75-79](../../internal/engine/app_query.go#L75-L79)、[app_transfer.go:199,559](../../internal/engine/app_transfer.go#L199)、[app_close.go:38,248-285](../../internal/engine/app_close.go#L38)），但均未写入 `workState` 或会话历史摘要。
-5. `resolveObservedPoint` 在认领前已解析坐标唯一命中的公开节点（`pointUnique`，[point.go:121-212](../../internal/engine/point.go#L121-L212)，具体 `case 1` 在 `L141-150`），`staticTapRefCheckWithOptions` 与 `resolveScrollPlan` 也已在认领前定位目标节点/容器（[tap_scope.go:2767-2831](../../internal/engine/tap_scope.go#L2767-L2831)、[scroll.go:508-517,931-967](../../internal/engine/scroll.go#L931-L967)）。
+1. `ControlWork` 结构体仅含 `operation_id`、`kind`、`app_kind`、`phase` 四个字段（[responses.go:1445-1450](../../../internal/protocol/responses.go#L1445-L1450)）；`controlViewLocked` 从 `e.work` 构造 `ControlWork` 时未携带 `act` 子类型、目标标签、应用包名/名称、等待条件或滚动方向幅度，且未投影任何 `last_work`（[control.go:307-377](../../../internal/engine/control.go#L307-L377)）。
+2. `Act` 获取工作位时只传入统一类别 `WorkAct`（[act.go:99](../../../internal/engine/act.go#L99)），`revalidate` 与 `post_observation` 仅调 `setOperationPhase`（[act.go:127,252](../../../internal/engine/act.go#L127)），未更新 `work.Phase`；只有 `captureAndPublish` 会把 `work.Phase` 推进为 `.capture`/`.baseline`/`.tree`/`.project`/`.image`/`.commit`（[capture.go:155,351,392,1114,1164,1251](../../../internal/engine/capture.go#L155)）。
+3. `Shell` 仅在获取工作位时将 `work.Phase` 初始化为 `"admitted"`（[operations.go:322](../../../internal/engine/operations.go#L322)），后续 `run.Phase` 推进到 `"dispatch"`、`"running"`、`"terminating"` 时均未同步到 `work.Phase`（[shell.go:534,594,1002](../../../internal/engine/shell.go#L534)）。
+4. `appOpen`、`appKill`、`appClaim`、`appHandoff`、`appClose` 已掌握目标包名（含 `appKill` 在 `target.task_id` 路径下通过 `freezeKillTarget` 解析包名）或任务列表，`e.appsCache` 已缓存应用展示名（[openapp.go:41](../../../internal/engine/openapp.go#L41)、[app_kill.go:52,149-171](../../../internal/engine/app_kill.go#L52)、[app_query.go:75-79](../../../internal/engine/app_query.go#L75-L79)、[app_transfer.go:199,559](../../../internal/engine/app_transfer.go#L199)、[app_close.go:38,248-285](../../../internal/engine/app_close.go#L38)），但均未写入 `workState` 或会话历史摘要。
+5. `resolveObservedPoint` 在认领前已解析坐标唯一命中的公开节点（`pointUnique`，[point.go:121-212](../../../internal/engine/point.go#L121-L212)，具体 `case 1` 在 `L141-150`），`staticTapRefCheckWithOptions` 与 `resolveScrollPlan` 也已在认领前定位目标节点/容器（[tap_scope.go:2767-2831](../../../internal/engine/tap_scope.go#L2767-L2831)、[scroll.go:508-517,931-967](../../../internal/engine/scroll.go#L931-L967)）。
 
 #### 通路二：控制 App 数据接收、文案映射与界面渲染通道
-1. `ControlService` 每 1000ms 调度一次 `sendSync()`（[ControlService.java:147-157](../../android-control/app/src/main/java/com/mobileuse/vnext/ControlService.java#L147-L157)）；收到同步后仅把 `"控制同步已确认（" + state + "）"` 写入 `connectionDetail`（[ControlService.java:804](../../android-control/app/src/main/java/com/mobileuse/vnext/ControlService.java#L804)），把 `ControlState.historyWork(response.control.work)` 存为 `lastObservedWorkSummary`（[ControlService.java:791-793](../../android-control/app/src/main/java/com/mobileuse/vnext/ControlService.java#L791-L793)），但后者仅展示在底部「运行详情」抽屉第 95 行（[RuntimeSheet.tsx:95](../../android-control/web/src/RuntimeSheet.tsx#L95)）。
-2. `ControlState.primaryText()` 拼入 `agent`（默认 `"agent"`，[config.go:88](../../cmd/device-service/config.go#L88)）与 `"app · "` 英文前缀及 `"会话有效，当前无设备操作"`（[ControlState.java:159-170,318-320](../../android-control/app/src/main/java/com/mobileuse/vnext/ControlState.java#L159-L170)）；`phaseLabel()` 把引擎相态直接译为 `"已接纳"`/`"采集中"`/`"读取节点树"`/`"构造公开树"`/`"提交观察"`（[ControlState.java:353-419](../../android-control/app/src/main/java/com/mobileuse/vnext/ControlState.java#L353-L419)）。
-3. 首页第一张卡片 `Hero` 在 `subline` 直接拼接 `overlayProgress`、`来源 ${session.origin}`、`有效至 ${session.expiresAt}`（原始 UTC 字符串），并在为空时回退显示 `connection.detail`（[Home.tsx:52-90](../../android-control/web/src/Home.tsx#L52-L90)）。
-4. 悬浮面板 `StatusOverlay.renderPanel` 调用 `OverlayLogic.panelSubtitle`（[StatusOverlay.java:463-503](../../android-control/app/src/main/java/com/mobileuse/vnext/StatusOverlay.java#L463-L503)），在空闲态输出 `虚拟屏 · 来源 P...`，在工作态输出 `阶段：...（读取节点树）`（[OverlayLogic.java:125-147](../../android-control/app/src/main/java/com/mobileuse/vnext/OverlayLogic.java#L125-L147)）。
+1. `ControlService` 每 1000ms 调度一次 `sendSync()`（[ControlService.java:147-157](../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlService.java#L147-L157)）；收到同步后仅把 `"控制同步已确认（" + state + "）"` 写入 `connectionDetail`（[ControlService.java:804](../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlService.java#L804)），把 `ControlState.historyWork(response.control.work)` 存为 `lastObservedWorkSummary`（[ControlService.java:791-793](../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlService.java#L791-L793)），但后者仅展示在底部「运行详情」抽屉第 95 行（[RuntimeSheet.tsx:95](../../../android-control/web/src/RuntimeSheet.tsx#L95)）。
+2. `ControlState.primaryText()` 拼入 `agent`（默认 `"agent"`，[config.go:88](../../../cmd/device-service/config.go#L88)）与 `"app · "` 英文前缀及 `"会话有效，当前无设备操作"`（[ControlState.java:159-170,318-320](../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlState.java#L159-L170)）；`phaseLabel()` 把引擎相态直接译为 `"已接纳"`/`"采集中"`/`"读取节点树"`/`"构造公开树"`/`"提交观察"`（[ControlState.java:353-419](../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlState.java#L353-L419)）。
+3. 首页第一张卡片 `Hero` 在 `subline` 直接拼接 `overlayProgress`、`来源 ${session.origin}`、`有效至 ${session.expiresAt}`（原始 UTC 字符串），并在为空时回退显示 `connection.detail`（[Home.tsx:52-90](../../../android-control/web/src/Home.tsx#L52-L90)）。
+4. 悬浮面板 `StatusOverlay.renderPanel` 调用 `OverlayLogic.panelSubtitle`（[StatusOverlay.java:463-503](../../../android-control/app/src/main/java/com/mobileuse/vnext/StatusOverlay.java#L463-L503)），在空闲态输出 `虚拟屏 · 来源 P...`，在工作态输出 `阶段：...（读取节点树）`（[OverlayLogic.java:125-147](../../../android-control/app/src/main/java/com/mobileuse/vnext/OverlayLogic.java#L125-L147)）。
 
 ### 1.3 为什么直觉会出错
 
 1. **只改控制 App 文案（不扩控制同步）无法解决“信息量不足”**：无论 WebView 与原生文案如何润色，只要 `control.work` 仍只有 `kind="act"` 和 `phase`，客户端就永远无法分辨点击、输入、滚动与按键，也无法知道目标控件、应用名或最近一次瞬间完成的动作结果。
-2. **不能直接把节点树/输入框 `Value`/`act(text)` 正文/`shell` 命令直接透出到控制端**：按 [AGENTS.md](../../AGENTS.md) 第 10 条与 [control-protocol.md:127](../../docs/control-protocol.md#L127)，输入正文和命令正文可能包含密码、私聊或凭据；且 Android `EditText` 的公开 `Label` 在未设占位提示时可能直接等于已有 `Value`（[read.go:162-165](../../internal/observation/read.go#L162-L165)），因此取控件标签时必须显式排除受保护节点及与 `Value` 相等的文本。
+2. **不能直接把节点树/输入框 `Value`/`act(text)` 正文/`shell` 命令直接透出到控制端**：按 [AGENTS.md](../../../AGENTS.md) 第 10 条与 [control-protocol.md:127](../../../docs/control-protocol.md#L127)，输入正文和命令正文可能包含密码、私聊或凭据；且 Android `EditText` 的公开 `Label` 在未设占位提示时可能直接等于已有 `Value`（[read.go:162-165](../../../internal/observation/read.go#L162-L165)），因此取控件标签时必须显式排除受保护节点及与 `Value` 相等的文本。
 3. **不能仅靠把心跳改成 200ms 高频轮询或阻塞长轮询来“抓快操作”**：一方面频繁心跳与主线程状态发布增加耗电与锁竞争；另一方面即便抓取到 250ms 的瞬间，人眼也来不及阅读。把**当前正在做的操作**与**会话内刚完成的最近一步结果（`last_work`）**一同由引擎投影，才能在 1 秒心跳下稳定且不漏步地向用户交代刚刚发生了什么。
-4. **不能把“正在准备/运行/已结束”的渲染判据拆成 Web 与悬浮窗两份规则**：现有 `ControlTone` 与 `UiSnapshotCodec` 保证色调和状态枚举唯一来源（[ControlTone.java:4-8](../../android-control/app/src/main/java/com/mobileuse/vnext/ControlTone.java#L4-L8)）；新用户向文案同样必须由纯 Java 单一模块生成并同时服务首卡、悬浮面板与常驻通知。
+4. **不能把“正在准备/运行/已结束”的渲染判据拆成 Web 与悬浮窗两份规则**：现有 `ControlTone` 与 `UiSnapshotCodec` 保证色调和状态枚举唯一来源（[ControlTone.java:4-8](../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlTone.java#L4-L8)）；新用户向文案同样必须由纯 Java 单一模块生成并同时服务首卡、悬浮面板与常驻通知。
 
 ---
 
@@ -82,7 +83,7 @@
 | --- | --- | --- | --- |
 | R1 仅改控制 App（不动引擎与同步协议） | 前端/Java 删除 `控制同步已确认`、`来源 P...`、UTC 时间与内部 `phase` 词，将现有 `lastObservedWorkSummary` 提至首卡空闲区 | 改动局限于 `android-control`，不改契约 | 服务端不传具体动作/目标/结果，`act` 仍只显示“正在操作”，快速点击仍被 1 秒心跳漏掉，治标不治本 |
 | **R2（选定）引擎补受控操作摘要与 `last_work` + 首卡紧凑焦点 & 悬浮栏重构** | 1. Go 引擎扩充 `ControlWork` 并增加会话内 `last_work`；<br>2. Java 纯逻辑层 `ControlCopy` 与 `ControlWireRules` 统一生成用户向主标题/细节/上一步摘要并校验字段边界；<br>3. 首卡改紧凑焦点，悬浮面板主标题+1–2行副文案对齐；技术细节留存「运行详情」 | 需扩展 `/v1/control/sync` 响应结构、递增共同 `contract_version`，并同步更新 Go/Java/Web 测试、`README.md` 与 `docs/` | 对完全无文本/无 `content-desc` 的自绘图标或空白坐标点击，仍只能退回“点击按钮/点击屏幕位置”；隔壁 `master` 已合入 `da0d3b8`（`0.50.0` / `39` / `52`），后续实施先在本 worktree 合并对齐 `master` 再从新版本继续递增，可避免冲突与重复全量验证 |
-| R3 在 R2 基础上改为事件长轮询推送 | 借 `e.appNotify`（[engine.go:912-917](../../internal/engine/engine.go#L912-L917)）挂起 `/v1/control/sync` 即时推送 | 改变心跳周期、6 秒失鲜判定与 STOP/命令并发交互 | 毫秒级切换的动作人眼来不及阅读，反而制造标题闪烁；并发与测试风险高 |
+| R3 在 R2 基础上改为事件长轮询推送 | 借 `e.appNotify`（[engine.go:912-917](../../../internal/engine/engine.go#L912-L917)）挂起 `/v1/control/sync` 即时推送 | 改变心跳周期、6 秒失鲜判定与 STOP/命令并发交互 | 毫秒级切换的动作人眼来不及阅读，反而制造标题闪烁；并发与测试风险高 |
 
 **选择理由**：用户已明确选定 **R2**（首卡采用紧凑焦点，悬浮栏保持现行紧凑尺寸与 1–2 行副文案，悬浮球维持现状，非敏感对象直接展示，`act(text)` 与 `shell` 仅展示受控摘要不露明文）。若未来有排障需要查看多步时间线，可在不改变首卡的前提下单独在「运行详情」抽屉追加，与本提案互不冲突。
 
@@ -95,11 +96,11 @@
 1. **受控同步投影边界与完整性**：
    - `ControlWork` 与 `ControlLastWork` 必须支持精确表达 `act` 的 6 种 `action`（`tap`/`long_press`/`text`/`swipe`/`scroll`/`key`）、`app` 的 7 种 `app_kind`、`wait_for` 的等待模式（`query`/`absent_query`/`both`/`stable`/`timeout`）、`observe`、`snap`、`start` 与 `shell`（区分 `shell`/`root`）；
    - 所有可选数值/布尔指针字段——`text_len`（`*int`）、`auto_submit`（`*bool`）、`command_len`（`*int`）、`timeout_sec`（`*int`）、`count`（`*int`）、`with_image`（`*bool`）、`exit_code`（`*int`）——均必须使用显式指针与 `MarshalJSONTo` 序列化，显式 `0` / `false` 不得被 `omitempty` 静默丢弃；
-   - `ControlWork` 与 `ControlLastWork` 的**全部值字段**（含 `OperationID`、`Kind`、`AppKind`、`Phase`、`Action`、`Target`、`TargetRole`、`Direction`、`Amount`、`Key`、`SubmitTarget`、`Status`、`Detail`、`FinishedAt` 及全部可选数值/布尔字段的存在位与值）必须以可比值语义（如展开为 `hasX bool` + `xVal T`，**禁止**在 `controlComparable` 中直接比较 `*int`/`*bool` 指针地址）纳入 `controlComparable`（[control.go:297](../../internal/engine/control.go#L297)），任一有效事实变化时 `control.revision` 严格递增；
+   - `ControlWork` 与 `ControlLastWork` 的**全部值字段**（含 `OperationID`、`Kind`、`AppKind`、`Phase`、`Action`、`Target`、`TargetRole`、`Direction`、`Amount`、`Key`、`SubmitTarget`、`Status`、`Detail`、`FinishedAt` 及全部可选数值/布尔字段的存在位与值）必须以可比值语义（如展开为 `hasX bool` + `xVal T`，**禁止**在 `controlComparable` 中直接比较 `*int`/`*bool` 指针地址）纳入 `controlComparable`（[control.go:297](../../../internal/engine/control.go#L297)），任一有效事实变化时 `control.revision` 严格递增；
    - `SyncApp` 全程仍不在状态锁内做设备 I/O、树算法或磁盘写入。
 2. **隐私与防泄露不变式**：
    - `act(text)` 的输入正文（`operation.Text`）、`shell` 命令正文（`req.Command`）、`Protected=true` 节点的任何文本、`RoleInput` 上与 `Node.Value` 相等的 `Label` 以及原始像素坐标（`x, y` / `from, to`）**永远不得**进入 `ControlWork`、`ControlLastWork`、`UiSnapshot`、`StatusOverlay` 或日志；
-   - 纯 Java 侧对来自服务的 `target` / `submit_target` 必须再经单行空白折叠、`DiagnosticTextRedactor.redact`（[DiagnosticTextRedactor.java:38](../../android-control/app/src/main/java/com/mobileuse/vnext/DiagnosticTextRedactor.java#L38)）与 `<= 24`（`submit_target <= 16`）字符截断，并以纯文本节点（禁用 `dangerouslySetInnerHTML`）渲染；
+   - 纯 Java 侧对来自服务的 `target` / `submit_target` 必须再经单行空白折叠、`DiagnosticTextRedactor.redact`（[DiagnosticTextRedactor.java:38](../../../android-control/app/src/main/java/com/mobileuse/vnext/DiagnosticTextRedactor.java#L38)）与 `<= 24`（`submit_target <= 16`）字符截断，并以纯文本节点（禁用 `dangerouslySetInnerHTML`）渲染；
    - 失鲜守卫保持不变：`!fresh` 时 `UiSnapshotCodec` 强制把输出的 `control.work`、`control.lastWork`、`lastWorkFocus`、`lastEndedSessionSummary`、`lastObservedWorkSummary` 一律置 `null`，绝不从缓存 `session`/`work`/`lastWork` 泄漏历史或活动操作内容；此时的 `heroSubline` 仅可依据 `statusKind` 返回固定受控失鲜提示（如 `stale` 态提示等待服务恢复同步）。
 3. **快速动作捕获与会话隔离**：
    - 活动/启动会话期间任一有效工作级操作（`start`、`observe`、`snap`、`wait_for`、`act`、`app`、`shell`）无论耗时多久（含毫秒级动作及活动期内在工作槽/运行阶段的失败，不含失败 `Start` 抢占、并发 `device_busy` 拒绝、以及 `SessionEnded` 后才抵达的迟到静态拒绝），在操作终结或工作槽冻结时均原子写入当前会话的 `session.LastWork`；`status`、`inspect`、`diagnose`、`keepalive`、`notify` 均**不得**覆盖 `session.LastWork`；
@@ -113,7 +114,7 @@
    - `StatusOverlay` 保持 `ball`（`48dp × 48dp`、`compactStatus()`）、`edge_handle`（`14dp × 60dp`）与 `panel`（`260dp` 宽、副文案 `maxLines="2"`）几何与交互不变；
    - `OverlayLogic.panelSubtitle` 对待命与核验态继续返回 `null`，对任何状态严格满足 `!subtitle.equals(title)`，且在活动/执行中仅呈现 1–2 行具体目标、受控摘要或上一步结果。
 6. **纯 Java 唯一文案权威**：
-   - `ControlCopy`（纯 Java，不依赖 `android.*`）为首卡 `primaryText`、`heroSubline`、`lastWorkFocus`、常驻通知及悬浮面板标题提供同一份受控映射，纳入 [android-control/test.ps1](../../android-control/test.ps1) 纯 JVM 单测覆盖。
+   - `ControlCopy`（纯 Java，不依赖 `android.*`）为首卡 `primaryText`、`heroSubline`、`lastWorkFocus`、常驻通知及悬浮面板标题提供同一份受控映射，纳入 [android-control/test.ps1](../../../android-control/test.ps1) 纯 JVM 单测覆盖。
 
 ---
 
@@ -187,9 +188,9 @@
    - 若 `node.Role == protocol.RoleInput`：优先读取 `node.Hint`（折叠空白并截断至 `<= 24` runes）；仅当 `Hint` 为空时扫描 `node.Label`，若 `node.Value != nil` 须对比空白规整值（`normalizeLabelPart(part) != normalizeLabelPart(*node.Value)`），仅保留不等于 `*node.Value` 的非空条目再拼接（若 `node.Value == nil` 则保留非空条目），确保绝不因 Android 把输入正文回填进 `Text` 或首尾空白差异而泄露用户输入；
    - 其余角色：按 `node.Label` 顺序拼接非空词（以空格分隔，折叠换行/制表符），若仍为空则回退 `node.Hint`；清理空白并截断至 `<= 24` runes（超出补 `…`）；
    - **`act(tap/long_press/text)` 选择顺序**：
-     - `UseRef=true`：对于 `act(text)` 先经过 `resolveEditableTextTarget`（[tap_scope.go:2835-2920](../../internal/engine/tap_scope.go#L2835-L2920)）解析实际命中的 `tap.targetRef` 节点；若实际目标节点（`*protocol.Node` 的 `Protected != nil && *Protected`）或引用的 `tap.delegateRaw` / `tap.colocatedRaw`（`*device.RawNode` 的 `HasPassword && Password`）任一受密码保护，立即返回 `""` 而不消费外层包装容器文案；未受保护时先调用 `extractSafeNodeLabel(targetNode)`，仅当其结果为空时才检查 `tapPlan.bubbleAncestorRef` / `carrierRef`（同样调用 `extractSafeNodeLabel`），或检查直接非上下文子节点并**对每个子节点递归调用 `extractSafeNodeLabel(child)`**（防止容器内部受保护节点或 `RoleInput` 已有输入泄露）；若仍无文本，保留 `target_role = targetNode.Role`；
-     - 坐标目标（`!UseRef`）：使用 `resolveObservedPoint` 的结果（[point.go:121-212](../../internal/engine/point.go#L121-L212)），仅当唯一命中单节点（`point.state == pointUnique`）时按上述受保护短路与 `extractSafeNodeLabel` 取该公开节点的安全标签/角色；`pointNone` / `pointSet` 时保持 `target=""`、`target_role=""`（UI 显示“屏幕位置”，绝不输出像素坐标）；
-   - **`act(text)` 提交目标**：若 `operation.IsSubmitTap()`，按 `planTextSubmitRef`（[text_submit.go:205-245](../../internal/engine/text_submit.go#L205-L245)）查 `operation.EffectiveSubmitRef()` 节点并取 `extractSafeNodeLabel(submitNode)`（允许与上方一致的非受保护 `carrierRef`/`bubbleAncestorRef`/直接子节点递归回退），截断至 `<= 16` runes 写入 `submit_target`；
+     - `UseRef=true`：对于 `act(text)` 先经过 `resolveEditableTextTarget`（[tap_scope.go:2835-2920](../../../internal/engine/tap_scope.go#L2835-L2920)）解析实际命中的 `tap.targetRef` 节点；若实际目标节点（`*protocol.Node` 的 `Protected != nil && *Protected`）或引用的 `tap.delegateRaw` / `tap.colocatedRaw`（`*device.RawNode` 的 `HasPassword && Password`）任一受密码保护，立即返回 `""` 而不消费外层包装容器文案；未受保护时先调用 `extractSafeNodeLabel(targetNode)`，仅当其结果为空时才检查 `tapPlan.bubbleAncestorRef` / `carrierRef`（同样调用 `extractSafeNodeLabel`），或检查直接非上下文子节点并**对每个子节点递归调用 `extractSafeNodeLabel(child)`**（防止容器内部受保护节点或 `RoleInput` 已有输入泄露）；若仍无文本，保留 `target_role = targetNode.Role`；
+     - 坐标目标（`!UseRef`）：使用 `resolveObservedPoint` 的结果（[point.go:121-212](../../../internal/engine/point.go#L121-L212)），仅当唯一命中单节点（`point.state == pointUnique`）时按上述受保护短路与 `extractSafeNodeLabel` 取该公开节点的安全标签/角色；`pointNone` / `pointSet` 时保持 `target=""`、`target_role=""`（UI 显示“屏幕位置”，绝不输出像素坐标）；
+   - **`act(text)` 提交目标**：若 `operation.IsSubmitTap()`，按 `planTextSubmitRef`（[text_submit.go:205-245](../../../internal/engine/text_submit.go#L205-L245)）查 `operation.EffectiveSubmitRef()` 节点并取 `extractSafeNodeLabel(submitNode)`（允许与上方一致的非受保护 `carrierRef`/`bubbleAncestorRef`/直接子节点递归回退），截断至 `<= 16` runes 写入 `submit_target`；
    - **`act(scroll)`**：显式保持 `target=""`、`target_role=""`，仅写入 `direction`（阅读方向）与 `amount`；
    - **`act(swipe)`**：计算 `dx = To.X - From.X`、`dy = To.Y - From.Y`；若 `abs(dy) >= abs(dx)`，则 `dy < 0` 记 `direction="up"`、`dy > 0` 记 `direction="down"`；否则 `dx < 0` 记 `direction="left"`、`dx > 0` 记 `direction="right"`（保持 `target=""`、`target_role=""`）；
    - **`shell`**：对入口 `req == nil` 做空指针保护（`req == nil` 时仅留 `kind="shell"` 直接进入错误处理）；否则仅填充 `action`（`"shell"` / `"root"`）与 `command_len`（来自 `shell.go:476` `CommandRunes`），严禁写入 `req.Command` 或任何命令片段；
@@ -232,7 +233,7 @@
 
 所有分支均由单一纯 Java 类 `ControlCopy`（零 Android / `ServiceClient` / `ControlState` 依赖，严格遵循 `javac --release 8` 语法集，禁用 `var`/`switch` 表达式/`String.isBlank`/`List.of`）计算，供 `ControlState`（含 `primaryText()` 与直接委托其实现的 `overlayTitle()`）、`StatusOverlay`、`UiSnapshotCodec`、WebView 首卡与常驻通知共同消费：
 
-> 优先级防踩踏规则：承袭既有安全优先序（[ControlState.java:141-147](../../android-control/app/src/main/java/com/mobileuse/vnext/ControlState.java#L141-L147)），**当 `stopPending == true` 时（哪怕后台已停止即 `statusKind == "inactive"`）**，首卡与悬浮栏主标题优先显示 `正在停止 Agent 操作`，副文案保留 `序号 <stopSeq> · ...` 与错误/重启后台继续同步提示，避免用户已按下停止键却误看到“后台服务未启动”而不知停止请求仍待同步；而 `statusKind` 枚举仍维持 `inactive` 以便首页保留底部「启动后台服务」入口（对应更新 `App.test.tsx:165-184` 的文案断言从 `'停止待同步'` 改为 `'正在停止 Agent 操作'` 并继续断言 `'序号 6'`）。
+> 优先级防踩踏规则：承袭既有安全优先序（[ControlState.java:141-147](../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlState.java#L141-L147)），**当 `stopPending == true` 时（哪怕后台已停止即 `statusKind == "inactive"`）**，首卡与悬浮栏主标题优先显示 `正在停止 Agent 操作`，副文案保留 `序号 <stopSeq> · ...` 与错误/重启后台继续同步提示，避免用户已按下停止键却误看到“后台服务未启动”而不知停止请求仍待同步；而 `statusKind` 枚举仍维持 `inactive` 以便首页保留底部「启动后台服务」入口（对应更新 `App.test.tsx:165-184` 的文案断言从 `'停止待同步'` 改为 `'正在停止 Agent 操作'` 并继续断言 `'序号 6'`）。
 
 | 状态 (`statusKind`) | 首卡 & 悬浮栏主标题 (`primaryText` / `overlayTitle`) | 首卡副文案 (`heroSubline`) | 首卡紧凑焦点条 (`lastWorkFocus`) | 悬浮面板副文案 (`OverlayLogic.panelSubtitle`) |
 | --- | --- | --- | --- | --- |
@@ -284,7 +285,7 @@
 | `android-control/app/src/main/java/com/mobileuse/vnext/UiSnapshotCodec.java`、`UiSnapshotMapper.java` | 将 `heroSubline`、`lastWorkFocus`、`work` 语义字段与 `lastWork`（含 `statusLabel`/`detailLabel`/`summary`）编入 `UiSnapshot`，并在 `!fresh` 时把 `control.work`、`control.lastWork`、`lastWorkFocus`、`lastEndedSessionSummary`、`lastObservedWorkSummary` 强制序列化为 `null`（`heroSubline` 仅按 `statusKind` 计算）；`UiSnapshotCodec.runtimeSummary()` 仅输出受控枚举与数字，**显式禁止**将 `target`、`submit_target` 与 `wait_for` 查询词写入摘要 |
 | `android-control/web/src/`（`bridge/types.ts`、`bridge/mock.ts`、`Home.tsx`、`RuntimeSheet.tsx`、`styles.css`、`tests/App.test.tsx`） | 第一张卡片 `Hero` 改造为紧凑焦点结构（移除 `控制同步已确认`、`来源 P...`、UTC `expiresAt`）；「运行详情」抽屉保留技术明细并补充 `lastWork` 摘要；更新全部预设与 Vitest 用例（含 `App.test.tsx:165-184` `stopPending` 文案对齐） |
 | `android-control/tests/com/mobileuse/vnext/`、`android-control/test.ps1` | 新增 `ControlCopyTest.java` 与 `ControlWireRulesTest.java`，并将 `ControlCopy.java`、`ControlWireRules.java` 及两份测试接入 `test.ps1`；更新 `OverlayLogicTest.java` 与 `UiSnapshotCodecTest.java` |
-| `release/versions.json` 及生成文件、`README.md`、`docs/` | 后续实施前先合入最新 `master`（`da0d3b8` 已含 `0.50.0`/`39`/`52`），在其基础上继续递增 `contract_version`、`release_version`、`android_version_code` 并运行 `scripts/generate-version.ps1`；同步修订 [README.md](../../README.md) 与 `docs/control-protocol.md`、`docs/interface.md`、`docs/architecture.md`、`docs/phone-operations.md`、`docs/client.md`、`docs/integration.md`、`docs/runbook.md`、`docs/release.md` |
+| `release/versions.json` 及生成文件、`README.md`、`docs/` | 后续实施前先合入最新 `master`（`da0d3b8` 已含 `0.50.0`/`39`/`52`），在其基础上继续递增 `contract_version`、`release_version`、`android_version_code` 并运行 `scripts/generate-version.ps1`；同步修订 [README.md](../../../README.md) 与 `docs/control-protocol.md`、`docs/interface.md`、`docs/architecture.md`、`docs/phone-operations.md`、`docs/client.md`、`docs/integration.md`、`docs/runbook.md`、`docs/release.md` |
 
 ### 6.2 配置与取值
 
@@ -294,7 +295,7 @@
 
 ### 6.3 日志与可观测性
 
-- 严格遵守 [AGENTS.md](../../AGENTS.md) 第 10 条日志白名单：`target`、`submit_target` 与 `wait_for` 查询词只留在内存态 `ControlView` 中供本地控制同步展示，**绝不写入** `eventlog`、恢复账本（`Ledger`）或发布清单；
+- 严格遵守 [AGENTS.md](../../../AGENTS.md) 第 10 条日志白名单：`target`、`submit_target` 与 `wait_for` 查询词只留在内存态 `ControlView` 中供本地控制同步展示，**绝不写入** `eventlog`、恢复账本（`Ledger`）或发布清单；
 - 控制同步中 `control.work` / `control.last_work` 的诊断与排障细节仍可在「运行详情」底部抽屉及 `UiSnapshotCodec.runtimeSummary()`（受控枚举形式）中读取。
 
 ### 6.4 与既有不变式的关系
@@ -310,18 +311,18 @@
 
 ### 6.5 契约与文档影响
 
-- **共同契约号**：扩展 `/v1/control/sync` 响应中的 `control.work` 与 `control.last_work` 字段属于控制同步契约变化，按 [docs/release.md#2](../../docs/release.md#L27-L30) 须递增共同 `contract_version`（本工作树检出基线 `38`，最新 `master` `da0d3b8` 已合入 `15ffa7c` 并升至 `39`；本次仅提交提案不合并、不改版本源，后续先在本 worktree 合并最新 `master`，再在合并后版本基础上继续顺延递增）。`/api/*` 工具面不变。
+- **共同契约号**：扩展 `/v1/control/sync` 响应中的 `control.work` 与 `control.last_work` 字段属于控制同步契约变化，按 [docs/release.md#2](../../../docs/release.md#L27-L30) 须递增共同 `contract_version`（本工作树检出基线 `38`，最新 `master` `da0d3b8` 已合入 `15ffa7c` 并升至 `39`；本次仅提交提案不合并、不改版本源，后续先在本 worktree 合并最新 `master`，再在合并后版本基础上继续顺延递增）。`/api/*` 工具面不变。
 - **需同步的 `docs/` 与根说明**：
-  1. [README.md](../../README.md)（同步头部发行版本号、共同契约 `contract_version`、`android_version_code` 与 `X-Mobile-Use-Contract` 请求头示例）；
-  2. [docs/control-protocol.md](../../docs/control-protocol.md)（§2 控制同步响应示例与字段表、§5 控制视图映射表与相态文案规则）；
-  3. [docs/interface.md](../../docs/interface.md)（§8 `POST /v1/control/sync` 响应示例与字段表，同步更新 `contract_version`）；
-  4. [docs/architecture.md](../../docs/architecture.md)（同步涉及 `control.work` / `last_work` 投影说明及版本号示例）；
-  5. [docs/phone-operations.md](../../docs/phone-operations.md)（核对首页状态卡与悬浮面板用户向描述一致）；
-  6. [docs/client.md](../../docs/client.md)（同步当前共同 `contract_version` 示例）；
-  7. [docs/integration.md](../../docs/integration.md)（同步 `X-Mobile-Use-Contract` 请求头/契约号示例）；
-  8. [docs/runbook.md](../../docs/runbook.md)（同步发行版本号与 `X-Mobile-Use-Contract` 示例）；
-  9. [docs/release.md](../../docs/release.md)（同步当前发行版本号、共同 `contract_version` 与 `android_version_code` 示例）。
-- 涉及 `docs/` 改动提交前须通过 [AGENTS.md](../../AGENTS.md) 第 15 条独立只读文档审计并取得 `clean` 结论。
+  1. [README.md](../../../README.md)（同步头部发行版本号、共同契约 `contract_version`、`android_version_code` 与 `X-Mobile-Use-Contract` 请求头示例）；
+  2. [docs/control-protocol.md](../../../docs/control-protocol.md)（§2 控制同步响应示例与字段表、§5 控制视图映射表与相态文案规则）；
+  3. [docs/interface.md](../../../docs/interface.md)（§8 `POST /v1/control/sync` 响应示例与字段表，同步更新 `contract_version`）；
+  4. [docs/architecture.md](../../../docs/architecture.md)（同步涉及 `control.work` / `last_work` 投影说明及版本号示例）；
+  5. [docs/phone-operations.md](../../../docs/phone-operations.md)（核对首页状态卡与悬浮面板用户向描述一致）；
+  6. [docs/client.md](../../../docs/client.md)（同步当前共同 `contract_version` 示例）；
+  7. [docs/integration.md](../../../docs/integration.md)（同步 `X-Mobile-Use-Contract` 请求头/契约号示例）；
+  8. [docs/runbook.md](../../../docs/runbook.md)（同步发行版本号与 `X-Mobile-Use-Contract` 示例）；
+  9. [docs/release.md](../../../docs/release.md)（同步当前发行版本号、共同 `contract_version` 与 `android_version_code` 示例）。
+- 涉及 `docs/` 改动提交前须通过 [AGENTS.md](../../../AGENTS.md) 第 15 条独立只读文档审计并取得 `clean` 结论。
 
 ---
 
@@ -367,7 +368,7 @@
 
 ### 8.2 实机/系统级
 
-按 [AGENTS.md](../../AGENTS.md) 第 19、24 条及 [docs/release.md](../../docs/release.md) 范围亲自执行（当前起草阶段尚未实施，**未执行**）：
+按 [AGENTS.md](../../../AGENTS.md) 第 19、24 条及 [docs/release.md](../../../docs/release.md) 范围亲自执行（当前起草阶段尚未实施，**未执行**）：
 
 1. **全量测试前置**：在干净工作树集中执行 `scripts/test-nonengine.ps1`、`scripts/test-engine.ps1` 与 `android-control/test.ps1`；
 2. **正式构建与清单核验**：执行 `scripts/generate-version.ps1 -Check`、`scripts/build-release.ps1`、`scripts/verify-manifest.ps1 -Manifest build/release/manifest.json`、`scripts/build-host-tools.ps1` 与 `scripts/build-host-tools.ps1 -VerifyOnly`；
@@ -399,7 +400,7 @@
 | 非敏感对象与隐私红线 | 点击/长按控件短名称、角色、应用名、按键、滚动方向幅度、等待词截断直接展示；`act(text)` 输入正文与 `shell` 命令正文绝不展示明文，只展示受控摘要 |
 | 无名称纯坐标操作表达 | **已定**（用户授权确定）：若坐标命中唯一非保护公开节点，显示该节点名/角色；若无唯一节点，统一显示 `点击屏幕位置` / `长按屏幕位置` / `向<方向>滑动屏幕`，不在首卡与悬浮栏暴露原始 `(x, y)` 像素坐标 |
 | 英文工具名与用户称呼 | **已定**（用户授权确定）：主视图不拼 `agent` 配置串与 `app` 英文单词（仅 `stopPending=true` 时在副文案保留 `序号 <N>` 供停止同步确认）；会话运行中称作 `Agent`（如 `Agent 运行中 · 等待下一步`），应用操作直接说 `正在打开 <应用>` 等自然中文 |
-| 后续分支合并与版本递增策略 | **已定**（本次仅提交提案，暂不实施亦不合并两分支）：采用**“先在 worktree 合并对齐最新 `master`，再实现、升版与一次性验证，最后合回 `master`”**路线。原因：<br>1. `master` 并行任务已稳定落地（`da0d3b8` / `15ffa7c` 已推进至 `0.50.0` / `contract_version=39` / `android_version_code=52`），且改动了 `internal/engine/scroll.go`、`act.go`、`release/versions.json`、生成版本常量、`README.md` 与 7 份共用 `docs/`；<br>2. 本提案 `last_work` 依赖最新 `scroll` 效果结论；先合并再实现可避免旧基线白解一轮冲突、二次重算版本与重跑 `AGENTS.md` #15/#19/#24 全量测试/文档审计/实机闭环；<br>3. 本分支当前仅含本提案文件，后续可低成本先合入最新 `master`，并在合并后的最新 [release/versions.json](../../release/versions.json) 基础上继续顺序递增版本号 |
+| 后续分支合并与版本递增策略 | **已定**（本次仅提交提案，暂不实施亦不合并两分支）：采用**“先在 worktree 合并对齐最新 `master`，再实现、升版与一次性验证，最后合回 `master`”**路线。原因：<br>1. `master` 并行任务已稳定落地（`da0d3b8` / `15ffa7c` 已推进至 `0.50.0` / `contract_version=39` / `android_version_code=52`），且改动了 `internal/engine/scroll.go`、`act.go`、`release/versions.json`、生成版本常量、`README.md` 与 7 份共用 `docs/`；<br>2. 本提案 `last_work` 依赖最新 `scroll` 效果结论；先合并再实现可避免旧基线白解一轮冲突、二次重算版本与重跑 `AGENTS.md` #15/#19/#24 全量测试/文档审计/实机闭环；<br>3. 本分支当前仅含本提案文件，后续可低成本先合入最新 `master`，并在合并后的最新 [release/versions.json](../../../release/versions.json) 基础上继续顺序递增版本号 |
 
 ### 9.2 未决
 
@@ -407,35 +408,59 @@
 
 | 项 | 谁来定 | 什么时候定 |
 | --- | --- | --- |
-| 合并后递增的目标 `contract_version`、`release_version` 与 `android_version_code` 具体数值 | 主代理读取在本 worktree 合入最新 `master` 后的 [release/versions.json](../../release/versions.json)（已知当前 `master` 为 `0.50.0` / `39` / `52`），在其基础上继续顺延递增（如契约号 `39 → 40`、`android_version_code` `52 → 53`，禁止覆盖或回退已合入版本） | 后续先完成分支合入、正式启动实现并运行 `scripts/generate-version.ps1` 前 |
+| 合并后递增的目标 `contract_version`、`release_version` 与 `android_version_code` 具体数值 | 主代理读取在本 worktree 合入最新 `master` 后的 [release/versions.json](../../../release/versions.json)（已知当前 `master` 为 `0.50.0` / `39` / `52`），在其基础上继续顺延递增（如契约号 `39 → 40`、`android_version_code` `52 → 53`，禁止覆盖或回退已合入版本） | 后续先完成分支合入、正式启动实现并运行 `scripts/generate-version.ps1` 前 |
 
 ---
 
 ## 10. 实施顺序
 
-1. **先在 worktree 合入最新 `master` 并确定顺延版本（后续启动实现时第一步；本次会话不执行合并）**：将最新 `master`（已含 `da0d3b8` / `15ffa7c`）并入本工作树 `codex/control-operation-display`，核对 `internal/engine/scroll.go`、`act.go` 最新行号与 `scroll` 效果判据语义（确保 `last_work.detail` 中的 `effect_observed`/`effect_not_observed`/`effect_unknown` 与 `15ffa7c` 后的最新 `scroll` 结论保持同一来源，不与 MCP `result v4` 分叉），确认从合并后的 [release/versions.json](../../release/versions.json)（当前 `0.50.0` / `39` / `52`）继续顺延递增目标版本号。
+1. **先在 worktree 合入最新 `master` 并确定顺延版本（后续启动实现时第一步；本次会话不执行合并）**：将最新 `master`（已含 `da0d3b8` / `15ffa7c`）并入本工作树 `codex/control-operation-display`，核对 `internal/engine/scroll.go`、`act.go` 最新行号与 `scroll` 效果判据语义（确保 `last_work.detail` 中的 `effect_observed`/`effect_not_observed`/`effect_unknown` 与 `15ffa7c` 后的最新 `scroll` 结论保持同一来源，不与 MCP `result v4` 分叉），确认从合并后的 [release/versions.json](../../../release/versions.json)（当前 `0.50.0` / `39` / `52`）继续顺延递增目标版本号。
 2. **协议与引擎投影（可先写先红单元测试）**：更新 `internal/protocol/responses.go`（`ControlWork` / `ControlLastWork` 与 `MarshalJSONTo`），在 `internal/engine` 实现 `extractSafeNodeLabel`、`controlActivity` 填充、`setWorkPhase` 补全与 `recordSessionLastWorkLocked`，运行 `internal/protocol` 与 `internal/engine` 定向单测。
 3. **控制 App 纯 Java 映射与原生客户端**：新增 `ControlCopy.java`、`ControlWireRules.java` 及 `ControlCopyTest.java`、`ControlWireRulesTest.java`，扩展 `ServiceClient.java`、`ControlState.java`、`OverlayLogic.java`、`StatusOverlay.java`、`UiSnapshotCodec.java`、`UiSnapshotMapper.java`，通过 `android-control/test.ps1 -SkipWeb` 验证。
 4. **Web SPA 首卡与抽屉更新**：更新 `bridge/types.ts`、`bridge/mock.ts`、`Home.tsx`、`RuntimeSheet.tsx`、`styles.css` 与 `App.test.tsx`，完整运行 `android-control/test.ps1`。
-5. **版本生成与正式文档同步**：运行 `scripts/generate-version.ps1` 更新版本常量，同步更新 [README.md](../../README.md) 与 `docs/`（`control-protocol.md`、`interface.md`、`architecture.md`、`phone-operations.md`、`client.md`、`integration.md`、`runbook.md`、`release.md`），提交独立只读文档审计 subagent 审核并修正至 `clean`。
+5. **版本生成与正式文档同步**：运行 `scripts/generate-version.ps1` 更新版本常量，同步更新 [README.md](../../../README.md) 与 `docs/`（`control-protocol.md`、`interface.md`、`architecture.md`、`phone-operations.md`、`client.md`、`integration.md`、`runbook.md`、`release.md`），提交独立只读文档审计 subagent 审核并修正至 `clean`。
 6. **主代理亲测全量与实机闭环**：集中执行 `scripts/test-nonengine.ps1`、`scripts/test-engine.ps1`、`android-control/test.ps1`；构建签名 APK 与 `mcp-probe.exe`，核验清单，覆盖安装到手机并完成独立探针与控制 UI 实机闭环验证；提交实现，随后按流程 §7.1 归档提案与验证记录。
 
 ---
 
 ## 11. 实现结果（归档时补写）
 
-实现提交：`<hash>`。实现与验证记录：`../../verification/control-user-operation-display.md`
-（本节在归档移动之后补写，届时文件在 `implemented/` 下，故链接比新建时多一层）。
+实现提交：`ec88973852498a7bef44a1c1132119bdab4da1e5`（`ec88973`，主实现）、
+`e8bd35e63bf26dc697402e1efdd88dcd658b39c9`（`e8bd35e`，shell runner 行尾修复）、
+`921b9ab98e6f27a6a6737e806efdf0de083b17f5`（`921b9ab`，首卡去噪与操作参数摘要）。
+实现与验证记录：[control-user-operation-display.md](../../verification/control-user-operation-display.md)。
 
 ### 11.1 已落地
 
 | 提案条目 | 落点 |
 | --- | --- |
+| `ControlWork`/`ControlLastWork` 字段与显式 `MarshalJSONTo` | `internal/protocol/responses.go`（`ControlWork`、`ControlLastWork`、`MarshalJSONTo`、`writeMembers`） |
+| `control.work`/`control.last_work` 投影与版本指纹值语义 | `internal/engine/control.go`（`controlViewLocked`、`controlActivityComparable`、`controlLastWorkComparable`、`controlComparable`） |
+| 安全短标签、应用名、wait/observe/shell 活动 | `internal/engine/control_activity.go`（`extractSafeNodeLabel`、`controlLabelForRef`/`controlLabelForPoint`、`controlActActivity`、`controlWaitActivity`、`resolveControlAppTargetLocked`） |
+| act 六分支与相态 | `internal/engine/act.go`（`Act`、`controlActBaseActivity`/`controlActActivity`、`setWorkPhase("act.revalidate"/"act.dispatch")`） |
+| app 七 kind 目标/窗口数 | `internal/engine/app.go`、`app_kill.go`、`app_close.go`、`app_transfer.go`（`setControlAppTarget`、`updateControlActivity`） |
+| wait/observe/snap/start/shell 投影 | `internal/engine/wait_for.go`、`observe.go`、`snap.go`、`start.go`、`shell.go`（`controlWaitActivity`、`setControlActivity`、shell 相态与长度） |
+| 四类终结/冻结路径 `recordSessionLastWorkLocked` 与守卫 | `internal/engine/control_activity.go`、`operations.go`、`retirement.go`、`shell.go`、`app.go`（`finishOperationLocked`、`freezeWorkLocked`、`freezeShell*`、`appQuery*`） |
+| scroll detail 复用效果结论 | `internal/engine/control_activity.go`（`controlLastWorkDetail` 读 `op.Effect`，与 `15ffa7c` 后的 `scroll` 效果同源） |
+| 控制 App 文案与严格解包 | `android-control/.../ControlCopy.java`、`ControlWireRules.java`、`ServiceClient.java`、`ControlService.java`、`ControlState.java`、`OverlayLogic.java`、`StatusOverlay.java` |
+| 快照与摘要 | `UiSnapshotCodec.java`、`UiSnapshotMapper.java`（`heroSubline`、`lastWork`、`lastWorkFocus`、`!fresh` 清空、`runtimeSummary` 排除原文） |
+| Web 首卡/抽屉 | `android-control/web/src/Home.tsx`、`RuntimeSheet.tsx`、`styles.css`、`bridge/types.ts`、`bridge/mock.ts`、`tests/App.test.tsx` |
+| 测试 | `internal/protocol/control_wire_test.go`、`internal/engine/control_activity_test.go`、`internal/android/shellrunner_test.go`、`ControlCopyTest.java`、`ControlWireRulesTest.java`、`OverlayLogicTest.java`、`UiSnapshotCodecTest.java`、`App.test.tsx`、`test.ps1` |
+| 版本与文档 | `release/versions.json` 及生成常量、`README.md`、8 份 `docs/` |
 
 ### 11.2 与提案不同或未执行
 
 | 项 | 结论与理由 |
 | --- | --- |
+| `control.last_work` 投影范围 | 仅在 `control.session != null` 时投影；会话结束且清理完成、`session=null` 后为 `null`，与提案一致。 |
+| `with_image` 发送语义 | 引擎仅在 `observe`/`wait_for` 显式请求截图时输出 `true`；显式 `false` 的线上保留由协议单测覆盖。 |
+| scroll `detail` | 直接复用 `15ffa7c` 后提交的 `op.Effect`（`observed`/`not_observed`/`unknown`），未另建判据；无法提交效果（撤权/冻结/派发未知）时记 `effect_unknown`。 |
+| 首卡历史噪音 | 实现中发现 `lastEndedSessionSummary` 仍显示 `agent`/时间戳；`921b9ab` 将首卡历史提示收窄为 `cleanupUnconfirmed` 的“仍有退休资源待核验”，已结束摘要只留运行详情。 |
+| 参数摘要 | `lastWorkSummary` 与运行详情补充 `text_len`、提交方式与 `command_len` 的受控摘要，满足快动作间隙仍可见字符数；`runtimeSummary` 仍排除 `target`/`submit_target`/等待查询词。 |
+| shell runner 行尾 | 实机探针暴露 Windows 检出 CRLF 被 `//go:embed` 原样安装；`e8bd35e` 归一化后修复，不影响提案契约。 |
+| 基线前移 | 提案起草于 `7ab789b`（契约 38）；实现前已在本 worktree 合入 `master` `da0d3b8`，并从 `0.51.0`/`40`/`53` 顺延。正文中“本次会话暂不开展实现/不合并”是起草时状态，已由 `ec88973`/`e8bd35e`/`921b9ab` 的实施与本记录取代。 |
+| 版本号 | 提案正文的 `0.50.0`/`39`/`52` 是起草时的 `master` 版本；最终实现与发布为 `0.51.0`/`40`/`53`，以 `release/versions.json` 为准。 |
+| 未执行 | 长按与 `app(claim/handoff/close/kill)` 实机 UI 未逐项构造；由 JVM/Vitest 与引擎单测覆盖。依赖 Agent 宿主的配置/重连由用户处理。 |
 
 ---
 
