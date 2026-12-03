@@ -61,10 +61,22 @@ var ErrShellNotStarted = device.ErrShellNotStarted
 // evidence was readable within the bounded window.
 var ErrShellStartUnconfirmed = device.ErrShellStartUnconfirmed
 
-// runnerScript is the fixed device-side script embedded at build time.
+// rawRunnerScript is the fixed device-side script embedded at build time. It is
+// normalized to canonical LF before hashing or installation because a Windows
+// checkout may materialize the text file with CRLF.
 //
 //go:embed shellrunner.sh
-var runnerScript string
+var rawRunnerScript string
+
+// runnerScript is the exact script bytes the service hashes and installs.
+var runnerScript = normalizeRunnerScript(rawRunnerScript)
+
+// normalizeRunnerScript removes carriage returns a Windows checkout can add to
+// the embedded text file. Android /system/bin/sh rejects such bytes before it
+// can read the first command.
+func normalizeRunnerScript(script string) string {
+	return strings.ReplaceAll(script, "\r", "")
+}
 
 // shellRunDir validates one service-generated runner id and returns its fixed
 // device directory for the requested scope. Names are never derived from user
