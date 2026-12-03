@@ -1,6 +1,7 @@
 # 提案：将 MCP 发现说明重写为面向调用方的精简英文指南
 
-状态：提案，未实现。
+状态：已实现（实现提交 `e31dd42`，`2026-12-03`；用户明确跳过独立提案审阅）。
+实现与验证记录：[mcp-discovery-caller-guide-slimming.md](../../verification/mcp-discovery-caller-guide-slimming.md)。
 基线提交：`03add4f68b0468a04a7380b06d9403aef14ee95f`（分支 `master`，`2026-12-03`）。
 适用范围：`internal/mcp` 发布的 `ServerInstructions`、13 个工具 `description` 及 `inputSchema` 字段 `description`、相关单测与探针校验、受影响正式文档及发布交付。
 影响范围：`internal/mcp/{schema.go,schema_test.go,catalog_test.go,server_test.go,result_parity_test.go}`、`scripts/mcp-probe/probe_test.go`、`docs/{mcp.md,integration.md}`、`release/versions.json`（及 `scripts/generate-version.ps1` 生成常量，按实际发布范围决定）。
@@ -27,18 +28,18 @@
 ### 1.2 证据链
 
 1. **字节与组成实测**（基线 `03add4f` 运行 `TestDiscoveryByteBudget` 与源码解析）：
-   - [schema.go:28-113](../../internal/mcp/schema.go#L28-L113)：`treeTextGuide` 为 `8,085 B`，含 `result v4` 外壳（`509 B`）、`obs` 推导细则（`1,648 B`）、其余块格式（`1,007 B`）、`tree v5` 与角色/动作/三态编解码规则（`2,675 B`）、`compact` 剪枝与历史 `chain` 兼容（`997 B`）、`inspect v3` 及 3 段完整多行示例（`1,049 B`）。
-   - [schema.go:119-129](../../internal/mcp/schema.go#L119-L129)：`callerGuidance` 为 `2,085 B`。
-   - [schema.go:146-656](../../internal/mcp/schema.go#L146-L656)：13 工具 `description` 合计 `10,521 B`（`act` `3,801 B`、`app` `2,384 B`、`shell` `809 B`、`wait_for` `599 B`、`inspect` `447 B`、`diagnose` `444 B`、`status` `350 B`、`start` `343 B`、`keepalive` `332 B`、`snap` `298 B`、`observe` `287 B`、`notify` `215 B`、`end` `212 B`）；`inputSchema` 内含 26 条属性 `description`（共 `1,069 B`）。
+   - [schema.go:28-113](../../../internal/mcp/schema.go#L28-L113)：`treeTextGuide` 为 `8,085 B`，含 `result v4` 外壳（`509 B`）、`obs` 推导细则（`1,648 B`）、其余块格式（`1,007 B`）、`tree v5` 与角色/动作/三态编解码规则（`2,675 B`）、`compact` 剪枝与历史 `chain` 兼容（`997 B`）、`inspect v3` 及 3 段完整多行示例（`1,049 B`）。
+   - [schema.go:119-129](../../../internal/mcp/schema.go#L119-L129)：`callerGuidance` 为 `2,085 B`。
+   - [schema.go:146-656](../../../internal/mcp/schema.go#L146-L656)：13 工具 `description` 合计 `10,521 B`（`act` `3,801 B`、`app` `2,384 B`、`shell` `809 B`、`wait_for` `599 B`、`inspect` `447 B`、`diagnose` `444 B`、`status` `350 B`、`start` `343 B`、`keepalive` `332 B`、`snap` `298 B`、`observe` `287 B`、`notify` `215 B`、`end` `212 B`）；`inputSchema` 内含 26 条属性 `description`（共 `1,069 B`）。
 2. **`act` 误导描述与预认领不变式**：
-   - [schema.go:351](../../internal/mcp/schema.go#L351)：`container` 描述写 `"目标容器的角色为 role=scroll。"`，而 `:294` 写 `"非滚动节点自动向上找最近滚动祖先"`。
-   - [act.go:338-480](../../internal/engine/act.go#L338-L480)：`staticActCheckLocked`、`staticActContentCheck` 与 `staticActContentCheckWithTap` 的全部静态拒绝均发生在 `claim` 之前，返回 `outcome=not_executed` 且不消费 `O`（含 `text_target_uncertain` 等）。
+   - [schema.go:351](../../../internal/mcp/schema.go#L351)：`container` 描述写 `"目标容器的角色为 role=scroll。"`，而 `:294` 写 `"非滚动节点自动向上找最近滚动祖先"`。
+   - [act.go:338-480](../../../internal/engine/act.go#L338-L480)：`staticActCheckLocked`、`staticActContentCheck` 与 `staticActContentCheckWithTap` 的全部静态拒绝均发生在 `claim` 之前，返回 `outcome=not_executed` 且不消费 `O`（含 `text_target_uncertain` 等）。
 3. **宿主剥离风险证据**：
-   - [mcp-tool-descriptions-governance.md:38-39](implemented/mcp-tool-descriptions-governance.md#L38-L39) 记录宿主将全局说明与工具 JSON 分开存储；[mcp-tool-call-guidance.md:5-10](../verification/mcp-tool-call-guidance.md#L5-L10) 验证在剥离全局说明后模型在等待与文本恢复上出现误用。
+   - [mcp-tool-descriptions-governance.md:38-39](mcp-tool-descriptions-governance.md#L38-L39) 记录宿主将全局说明与工具 JSON 分开存储；[mcp-tool-call-guidance.md:5-10](../../verification/mcp-tool-call-guidance.md#L5-L10) 验证在剥离全局说明后模型在等待与文本恢复上出现误用。
 4. **门禁与探针约束**：
-   - [schema_slimming_test.go:13-61](../../internal/mcp/schema_slimming_test.go#L13-L61)：`TestDiscoverySchemaStructureBaseline` 剥离全部 `"description"` 后冻结纯 Schema 结构摘要 `e0e0cdbbf44c159a31f6b200ee83a98c40b1d101d6d3a40fb5a043baf3265a37`。
-   - [schema_test.go:366-390](../../internal/mcp/schema_test.go#L366-L390) 与 [scripts/mcp-probe/catalog.go:100-108](../../scripts/mcp-probe/catalog.go#L100-L108)：严禁 `"quality"`、`"effect"`、`"observed"`、`"not_observed"`、`"unstable"`、`"tier"` 等内部结果词或其子串（如 `"effective"` 含 `"effect"`）出现在任意发现文本中。
-   - [schema_test.go:24-204,522-687](../../internal/mcp/schema_test.go#L24-L204)、[catalog_test.go:29-74](../../internal/mcp/catalog_test.go#L29-L74)、[server_test.go:424-431](../../internal/mcp/server_test.go#L424-L431)、[result_parity_test.go:652-673](../../internal/mcp/result_parity_test.go#L652-L673) 与 [scripts/mcp-probe/probe_test.go:2025-2037](../../scripts/mcp-probe/probe_test.go#L2025-L2037) 绑定了当前中文措辞、预算常数或旧目录指纹。
+   - [schema_slimming_test.go:13-61](../../../internal/mcp/schema_slimming_test.go#L13-L61)：`TestDiscoverySchemaStructureBaseline` 剥离全部 `"description"` 后冻结纯 Schema 结构摘要 `e0e0cdbbf44c159a31f6b200ee83a98c40b1d101d6d3a40fb5a043baf3265a37`。
+   - [schema_test.go:366-390](../../../internal/mcp/schema_test.go#L366-L390) 与 [scripts/mcp-probe/catalog.go:100-108](../../../scripts/mcp-probe/catalog.go#L100-L108)：严禁 `"quality"`、`"effect"`、`"observed"`、`"not_observed"`、`"unstable"`、`"tier"` 等内部结果词或其子串（如 `"effective"` 含 `"effect"`）出现在任意发现文本中。
+   - [schema_test.go:24-204,522-687](../../../internal/mcp/schema_test.go#L24-L204)、[catalog_test.go:29-74](../../../internal/mcp/catalog_test.go#L29-L74)、[server_test.go:424-431](../../../internal/mcp/server_test.go#L424-L431)、[result_parity_test.go:652-673](../../../internal/mcp/result_parity_test.go#L652-L673) 与 [scripts/mcp-probe/probe_test.go:2025-2037](../../../scripts/mcp-probe/probe_test.go#L2025-L2037) 绑定了当前中文措辞、预算常数或旧目录指纹。
 
 ### 1.3 为什么直觉会出错
 
@@ -71,11 +72,11 @@
 
 ### 4.1 发现预算与结构守卫
 
-1. **结构零改变**：[schema_slimming_test.go](../../internal/mcp/schema_slimming_test.go#L13-L40) 的 `TestDiscoverySchemaStructureBaseline` 保持原哈希 `e0e0cdbbf44c159a31f6b200ee83a98c40b1d101d6d3a40fb5a043baf3265a37` 不变；13 工具名称、顺序、`ReadOnlyHint`（`status`/`inspect`/`diagnose`/`snap`）及 `OutputSchema == nil` 不变。
-2. **字节预算**（[schema_test.go](../../internal/mcp/schema_test.go#L24-L25)，按 Go SDK 实际 `json.Marshal` 后的 UTF-8 字节计量）：
+1. **结构零改变**：[schema_slimming_test.go](../../../internal/mcp/schema_slimming_test.go#L13-L40) 的 `TestDiscoverySchemaStructureBaseline` 保持原哈希 `e0e0cdbbf44c159a31f6b200ee83a98c40b1d101d6d3a40fb5a043baf3265a37` 不变；13 工具名称、顺序、`ReadOnlyHint`（`status`/`inspect`/`diagnose`/`snap`）及 `OutputSchema == nil` 不变。
+2. **字节预算**（[schema_test.go](../../../internal/mcp/schema_test.go#L24-L25)，按 Go SDK 实际 `json.Marshal` 后的 UTF-8 字节计量）：
    - `toolsListByteBudget`: **`15000`**（自 `20500` 收紧，实测预计约 `13,400–13,700 B`）；
    - `baselineDiscoveryBytes`: **`17500`**（自 `31000` 收紧，实测预计约 `15,300–15,600 B`，较基线 `28,419 B` 降幅约 45%）。
-3. **禁止词门禁**：全部发现文本（`ServerInstructions` + 13 工具 `description` + 全部 Schema `description`）不得包含 [schema_test.go#L372-L384](../../internal/mcp/schema_test.go#L372-L384) 与 [scripts/mcp-probe/catalog.go#L102](../../scripts/mcp-probe/catalog.go#L102) 禁止的内部词及其大小写不敏感子串（含 `quality`、`effect`、`observed`、`not_observed`、`unstable`、`tier`、`default_center`、`carrier_node`、`center_span`、`shifted` 等），也不得泄漏内部实现词（如 `chroot` 之外的 `3×3`、`50%/25%/75%`、`ImageContent`、`result v3`、`actionable_until`）。
+3. **禁止词门禁**：全部发现文本（`ServerInstructions` + 13 工具 `description` + 全部 Schema `description`）不得包含 [schema_test.go#L372-L384](../../../internal/mcp/schema_test.go#L372-L384) 与 [scripts/mcp-probe/catalog.go#L102](../../../scripts/mcp-probe/catalog.go#L102) 禁止的内部词及其大小写不敏感子串（含 `quality`、`effect`、`observed`、`not_observed`、`unstable`、`tier`、`default_center`、`carrier_node`、`center_span`、`shifted` 等），也不得泄漏内部实现词（如 `chroot` 之外的 `3×3`、`50%/25%/75%`、`ImageContent`、`result v3`、`actionable_until`）。
 
 ### 4.2 候选英文发现文本（完整基线稿）
 
@@ -231,7 +232,7 @@ internal/mcp/schema.go:
 ### 6.5 契约与文档影响
 
 - `/api/*` 与 `/v1/control/*` 契约及 `contract_version=37` **不改变**。
-- 需同步 [docs/mcp.md](../../docs/mcp.md)（`ServerInstructions` 定位从“完整结果与树编解码图例”更新为“精简英文调用速查”、预算由 `20,500 B / 31,000 B` 更新为 `15,000 B / 17,500 B`、核对 `act.operation.container` 等文案）与 [docs/integration.md](../../docs/integration.md)（同步发现说明定位；如更新发行号则同步 [docs/release.md](../../docs/release.md) 中的示例版本号）。
+- 需同步 [docs/mcp.md](../../../docs/mcp.md)（`ServerInstructions` 定位从“完整结果与树编解码图例”更新为“精简英文调用速查”、预算由 `20,500 B / 31,000 B` 更新为 `15,000 B / 17,500 B`、核对 `act.operation.container` 等文案）与 [docs/integration.md](../../../docs/integration.md)（同步发现说明定位；如更新发行号则同步 [docs/release.md](../../../docs/release.md) 中的示例版本号）。
 - `docs/` 改动提交前须经独立只读文档审计 subagent 审校至 `AUDIT CLEAN`。
 
 ## 7. 预期效果与能力边界
@@ -322,3 +323,31 @@ internal/mcp/schema.go:
 - 运行期 MCP 投影行为：`result v4`、`tree v5`、`inspect v3`、`diagnostic v1`、`StructuredContent`、`ImageContent`、`ResultMode`（`text`/`both`/`structured`）与 `isError` / 取消策略。
 - 13 个工具名称、注册顺序、4 项 `readOnlyHint=true` 注解及纯 JSON Schema 结构（`TestDiscoverySchemaStructureBaseline` 哈希）。
 - `internal/engine`、`internal/protocol`、`internal/observation`、`internal/treetext`、`cmd/device-service` 与 Java 控制 App 逻辑。
+
+
+---
+
+## 11. 实现结果
+
+实现提交：`e31dd424b2d631b0d3fcc8617c02992e23ede18f`（`e31dd42`）。实现与验证记录：[mcp-discovery-caller-guide-slimming.md](../../verification/mcp-discovery-caller-guide-slimming.md)。
+
+### 11.1 已落地
+
+| 提案条目 | 落点 |
+| --- | --- |
+| 精简英文 `callerGuide` 替换 `treeTextGuide` / `callerGuidance`（1,866 B UTF-8） | [internal/mcp/schema.go](../../../internal/mcp/schema.go)（`callerGuide`、`ServerInstructions`） |
+| 13 个工具与 26 条入参属性重写为面向调用方的英文自包含说明，含 `start`/`act` 最小 `O`/`P`/树读法线索 | [internal/mcp/schema.go](../../../internal/mcp/schema.go)（`toolCatalog`、`inputSchema`） |
+| 修正 `act.operation.container` 描述以对齐服务端自动解析兼容滚动容器 | [internal/mcp/schema.go](../../../internal/mcp/schema.go) |
+| 收紧发现字节预算门禁（`tools/list <= 15,000 B`、`total < 17,500 B`），实测 `13,451 B` / `15,317 B`，保持纯 Schema 结构基线与隐藏词门禁 | [internal/mcp/schema_test.go](../../../internal/mcp/schema_test.go)、[internal/mcp/schema_slimming_test.go](../../../internal/mcp/schema_slimming_test.go) |
+| 同步目录与探针校验及新目录指纹 `0d15c894a903745b49dc1b6f59ee2c38e94e86f9cffdca7ad390282fdd25da92` | [internal/mcp/catalog_test.go](../../../internal/mcp/catalog_test.go)、[internal/mcp/server_test.go](../../../internal/mcp/server_test.go)、[internal/mcp/result_parity_test.go](../../../internal/mcp/result_parity_test.go)、[scripts/mcp-probe/probe_test.go](../../../scripts/mcp-probe/probe_test.go) |
+| 版本源更新（`0.48.0` / 契约 `37` / `versionCode 50`）与常量生成、7 份 `docs/` + `README.md` 同步 | [release/versions.json](../../../release/versions.json)、[docs/mcp.md](../../../docs/mcp.md)、[docs/integration.md](../../../docs/integration.md)、[docs/architecture.md](../../../docs/architecture.md)、[docs/release.md](../../../docs/release.md)、[docs/control-protocol.md](../../../docs/control-protocol.md)、[docs/interface.md](../../../docs/interface.md)、[docs/runbook.md](../../../docs/runbook.md)、[README.md](../../../README.md) |
+| 发布构建、双清单核验、主机 `build/mcp-probe.exe` 替换、红米 `17efb04a` 同签名覆盖安装与手机 HTTP MCP 实机探针闭环 | `e31dd42` 构建产物、[mcp-discovery-caller-guide-slimming.md](../../verification/mcp-discovery-caller-guide-slimming.md) |
+
+### 11.2 与提案不同或未执行
+
+| 项 | 结论与理由 |
+| --- | --- |
+| 独立提案审阅环节 | 按用户指示明确跳过。 |
+| 正式文档同步额外涵盖 `architecture.md` 等 7 份文件 | 除提案预列的 `docs/mcp.md`、`docs/integration.md`、`docs/release.md` 外，`docs/architecture.md`（发现角色边界 + 审计发现的清单脚本口径漂移）、`docs/control-protocol.md`、`docs/interface.md`、`docs/runbook.md` 与 `README.md` 含 `0.47.0`/`49` 或 instructions 说明同步，一并更新并经独立只读审计复检 `AUDIT CLEAN`。 |
+| 删除 `TestDiscoveryTreeExamplesDecodeAndApply` 与 `internal/mcp/schema_test.go` 未用 `observation` 导入 | 路线 A 将完整 `tree v5`/`inspect v3` 示例块从 `ServerInstructions` 迁出至正式文档，不再在发现文本内嵌多行树样例，保留其他编解码包对格式的单测覆盖。 |
+| `-suite app-lifecycle` 与 `-result-mode text|structured` 独立实机复跑 | 本次发现改版不改变运行期 `result v4`/`app` 执行语义，`http-remote` 实机已覆盖 `app_find`/`app_list`/`app_admission` 与 `both` 全流程，变更类与双单向结果模式仍由 Go/probe 单测全覆盖；依赖方宿主重连及测试后密钥轮换由用户处理。 |
