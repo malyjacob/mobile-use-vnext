@@ -301,6 +301,15 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 		state := e.inferScrollEffect(work, frame, postObs, public, scroll.direction)
 		if e.commitScrollEffect(work, op, state) {
 			result.Effect = &protocol.Effect{State: state}
+			// A decided effect makes a tree-only change hint redundant. The raw
+			// visual classification must also be empty: a delta frame may omit the
+			// repeated visual token, so public.Visual alone cannot guard image-heavy
+			// or media surfaces.
+			if (state == protocol.EffectObserved || state == protocol.EffectNotObserved) &&
+				postObs != nil && postObs.VisualKind == "" &&
+				public != nil && public.Visual == "" && public.Hint == protocol.HintSnap {
+				public.Hint = ""
+			}
 		} else {
 			// The effect was computed outside the state lock but its commit
 			// gate no longer holds (revoked/frozen): the first result must not

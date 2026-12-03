@@ -263,8 +263,9 @@ owned 他屏任务）。控制 App 包、前台服务/播放门禁、root
 呈现的紧凑投影，面向调用方阅读与上下文效率，不承诺与结构化 JSON 逐字段互相还原；
 `/api/*` 与 `both`/`structured` 的 `structuredContent` 完整无损保留 `Result` JSON，含全部
 审计字段、三态与空集合语义。完整时间戳、`observation.origin`、`observation.revision`、
-`observation.actionable_until`、`observation.quality`、`effect`、`session.agent` 与
-`inspection.origin` 只在 `structured`/`both` 的 JSON 中保留。
+`observation.actionable_until`、`observation.quality`、`session.agent` 与
+`inspection.origin` 只在 `structured`/`both` 的 JSON 中保留；`effect` 按下一节的明确态
+规则投影到文本。
 
 完整结果是 `(canonical A, CallToolResult.IsError, ImageContent)`。`A` 是去除图片 base64
 载体后的确定性 `Result` JSON；取消时还包含本节规定的 `error.details.mcp.*`。`result v4`
@@ -276,8 +277,10 @@ owned 他屏任务）。控制 App 包、前台服务/播放门禁、root
 `effect` 与 `observation.quality` 取自同一份 `Result`，适配器不重算或补投影这些事实：
 `effect` 只由 `scroll` 的操作结果与保留的 P 视图携带，带树的观察都携带
 `observation.quality`（未采样或重验交付为 `unknown`/`0`/`not_sampled`），只有没有树的失败
-观察不携带它。`structured`/`both` 的 `structuredContent` 携带完整对象；`text` 与
-`both` 的 `result v4` 文本省略两个整对象。成员与取值见 [接口契约 §11](interface.md#11-数据对象)。
+观察不携带它。`structured`/`both` 的 `structuredContent` 携带完整对象。`text` 与 `both` 的
+`result v4` 文本把 `effect` 的明确态投影为单行 `effect=observed` 或 `effect=not_observed`，
+`effect=unknown` 条件省略，低置信状态不进入调用方上下文；`observation.quality` 仍始终省略
+整对象。成员与取值见 [接口契约 §11](interface.md#11-数据对象)。
 
 复合 `text` 的 `text_input`、`act` 的 `auto_recovery`、`wait_for` 的 `wait`、`snap` 的顶层
 `image` 与 `app` 结果同样取自这一份 `Result`；文本行与块语法见 3.2。显式 `auto_submit=false` 和非法组合不会产生
@@ -355,7 +358,8 @@ end result
 
 成员按下列固定顺序投影，各自仅在该成员存在时出现，字段行与块按此顺序交错：
 
-1. 动作与状态控制标量：`text_input write=<write> submit=<submit>`、
+1. 动作与状态控制标量：`effect=<observed|not_observed>`（`unknown` 条件省略）、
+   `text_input write=<write> submit=<submit>`、
    `target_reference=<ref>`、`request_closed=<true|false>`（永不省略）、
    `blocking_operation_id=<P>`、`can_start=<true|false>`、`blocking_code=<code>`、
    `start_operation_id=<P>`、`observation_state=<state>`、`input_state=<state>`、
@@ -387,7 +391,7 @@ end result
 | `observation.revision` | 始终省略 | 内部递增版本号，操作与恢复都不依赖 |
 | `observation.actionable_until` | 始终省略 | 由本次采集的最早读取时刻加 60 秒输入期限推导，并受会话租期截断；截止由服务端精确裁定 |
 | `observation.quality` | 始终省略整对象 | 完整对象由结构化结果提供 |
-| `effect` | 始终省略整对象 | 完整对象由结构化结果提供 |
+| `effect` | 条件显式 | `state=observed`/`not_observed` 输出单行 `effect=<state>`；`state=unknown` 省略；对象形状不闭合、`state` 类型错误或不符合 token 词法时整对象按 `json v1 path="/effect"` 兜底。业务枚举仍为三态，文本词法保留其他合法 token |
 | `observation.screen` | 条件省略 | 仅当顶层 `session` 为空或缺席且观察带树；`screen` 存在且 `rotation != 0` 时 `rot=<1\|2\|3>` 恒输出 |
 | `image.media_type`、`observation.image.media_type` | 省略 | 仅 `image/jpeg`；非 JPEG 写 `media=<type>` |
 | `session.agent` | 始终省略 | 单一固定 Agent 名称，无决策价值 |
@@ -555,7 +559,10 @@ obs [<O>] [status=<partial|failed|…>] [fg=<前景>] [at=HH:MM:SS] [visual=<loa
   和有效图片事实[判定](interface.md#observation-与-quality)。`loading` 或符合等待条件的稀疏帧
   提示 `wait_for`，有图时也适用；`wait_for` 终帧仍为 `sparse_tree` 且无有效图时提示 `snap`。
   `snap` 表示用同一 O 只读截图核对（不消费 O、不发布新 O、不续租）；带有效图时不提示 `snap`。
-  `matched_base` 且无 `visual` 时不提示。
+  `matched_base` 且无 `visual` 时不提示。受控 `scroll` 已提交明确 `effect`（`observed` 或
+  `not_observed`）且后观察帧没有视觉分类、本次发布的 `visual` 也为空时，`unchanged` 或
+  `detail_only` 触发的 `hint=snap` 被抑制；`effect=unknown` 或后观察帧仍有视觉分类时按原
+  规则提示。完整守卫见[接口契约 §11](interface.md#11-数据对象)。
 - 例如 `obs O4821_80 fg=com.example.gallery at=22:05:18 visual=image_heavy(52%) hint=snap`。
 - `screen` 仅在顶层 `session` 非空或观察没有树时输出；`screen` 存在时，无论 `screen=` 是否
   省略，`rotation != 0` 都一律输出 `rot=<rotation>`。

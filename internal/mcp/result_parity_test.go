@@ -166,59 +166,79 @@ func TestAgentResultLosslessParity(t *testing.T) {
 	}
 }
 
-// TestEffectQualityModeParity proves text and both omit effect/quality from
-// readable text while structured and the structured half of both retain the
-// complete protocol.Result values, including samples=0 and not_sampled.
+// TestEffectQualityModeParity proves text and both omit quality and the
+// unconcluded unknown effect from readable text while structured and the
+// structured half of both retain the complete protocol.Result values, including
+// samples=0 and not_sampled. A concluded effect is explicit in text in every
+// mode.
 func TestEffectQualityModeParity(t *testing.T) {
-	source := &protocol.Result{
-		OperationID:     "P1",
-		Outcome:         "executed",
-		Phase:           "completed",
-		Effect:          &protocol.Effect{State: protocol.EffectUnknown},
-		TargetReference: "O1",
-		Observation: &protocol.Observation{
-			Status: "complete",
-			ID:     "O2",
-			Quality: &protocol.Quality{
-				State: protocol.QualityUnknown, Samples: 0, StopReason: protocol.QualityStopNotSampled,
-			},
-		},
+	cases := []struct {
+		name  string
+		state string
+		line  string
+	}{
+		{name: "unknown", state: protocol.EffectUnknown},
+		{name: "observed", state: protocol.EffectObserved, line: "\neffect=observed\n"},
+		{name: "not_observed", state: protocol.EffectNotObserved, line: "\neffect=not_observed\n"},
 	}
-	e := &execution{result: source}
-	canonical, err := canonicalResult(e)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want, err := decodeResultJSON(canonical)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, mode := range []ResultMode{ResultModeBoth, ResultModeText, ResultModeStructured} {
-		out := projectExecution(e, "act", mode)
-		if out.IsError {
-			t.Fatalf("mode %v: unexpected error", mode)
-		}
-		if mode == ResultModeStructured {
-			got, err := decodeResultJSON([]byte(testStructuredJSON(t, out)))
-			if err != nil || !reflect.DeepEqual(want, got) {
-				t.Fatalf("structured parity err=%v got=%#v", err, got)
+	for _, testCase := range cases {
+		testCase := testCase
+		t.Run(testCase.name, func(t *testing.T) {
+			source := &protocol.Result{
+				OperationID:     "P1",
+				Outcome:         "executed",
+				Phase:           "completed",
+				Effect:          &protocol.Effect{State: testCase.state},
+				TargetReference: "O1",
+				Observation: &protocol.Observation{
+					Status: "complete",
+					ID:     "O2",
+					Quality: &protocol.Quality{
+						State: protocol.QualityUnknown, Samples: 0, StopReason: protocol.QualityStopNotSampled,
+					},
+				},
 			}
-			continue
-		}
-		if mode == ResultModeBoth {
-			got, err := decodeResultJSON([]byte(testStructuredJSON(t, out)))
-			if err != nil || !reflect.DeepEqual(want, got) {
-				t.Fatalf("both structured parity err=%v got=%#v", err, got)
+			e := &execution{result: source}
+			canonical, err := canonicalResult(e)
+			if err != nil {
+				t.Fatal(err)
 			}
-		}
-		text := testTextContent(t, out)
-		wantText := expectedResultV4(t, canonical, false)
-		decoded, flag, err := decodeResultText(t, text)
-		if err != nil || flag || !sameJSONValue(wantText, decoded) {
-			t.Fatalf("text parity mode=%v err=%v", mode, err)
-		}
-		requireTestNotContains(t, text, "effect=")
-		requireTestNotContains(t, text, "quality=")
+			want, err := decodeResultJSON(canonical)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, mode := range []ResultMode{ResultModeBoth, ResultModeText, ResultModeStructured} {
+				out := projectExecution(e, "act", mode)
+				if out.IsError {
+					t.Fatalf("mode %v: unexpected error", mode)
+				}
+				if mode == ResultModeStructured {
+					got, err := decodeResultJSON([]byte(testStructuredJSON(t, out)))
+					if err != nil || !reflect.DeepEqual(want, got) {
+						t.Fatalf("structured parity err=%v got=%#v", err, got)
+					}
+					continue
+				}
+				if mode == ResultModeBoth {
+					got, err := decodeResultJSON([]byte(testStructuredJSON(t, out)))
+					if err != nil || !reflect.DeepEqual(want, got) {
+						t.Fatalf("both structured parity err=%v got=%#v", err, got)
+					}
+				}
+				text := testTextContent(t, out)
+				wantText := expectedResultV4(t, canonical, false)
+				decoded, flag, err := decodeResultText(t, text)
+				if err != nil || flag || !sameJSONValue(wantText, decoded) {
+					t.Fatalf("text parity mode=%v err=%v", mode, err)
+				}
+				if testCase.line == "" {
+					requireTestNotContains(t, text, "effect=")
+				} else {
+					requireTestContains(t, text, testCase.line)
+				}
+				requireTestNotContains(t, text, "quality=")
+			}
+		})
 	}
 }
 
@@ -652,7 +672,7 @@ func TestHTTPModesSelectProjectionPerCall(t *testing.T) {
 func TestCatalogFingerprintBaseline(t *testing.T) {
 	// Concise caller-oriented English discovery copy keeps request schemas
 	// structurally unchanged (verified by TestDiscoverySchemaStructureBaseline).
-	const baseline = "0c53df7a859153249fdf5cd412f9ead02793169562a893cfe4c8f87c52210f51"
+	const baseline = "a3ee45141cc06b702f0b0cc3e2d16bd8c34da024f1d17e20c09e554a9d33fcf5"
 	if got := CatalogFingerprint(); got != baseline {
 		t.Fatalf("catalog changed: %s", got)
 	}

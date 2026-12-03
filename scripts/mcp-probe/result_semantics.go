@@ -217,15 +217,39 @@ func exactObject(data []byte) (map[string]any, error) {
 
 // compareResultTextToStructured applies every declared result v4 omission to
 // the structured copy and then requires the two remaining objects to mean the
-// same thing. effect and observation.quality are deliberately structured-only;
-// the text parser rejects them before this comparison. Unknown/future members
-// are never stripped: a field that is not in the explicit omission table must
-// survive the text projection.
+// same thing. observation.quality is deliberately structured-only; the text
+// parser rejects it before this comparison. effect has a state-dependent
+// omission: the text layer omits it only when the structured state is unknown,
+// while a definite state must be projected and compared in depth. Unknown or
+// future members are never stripped: a field that is not in the explicit
+// omission table must survive the text projection.
 func compareResultTextToStructured(decoded *decodedTextResult,
 	structured map[string]any, view resultView, requestRef string) *checkError {
 	text := deepCloneObject(decoded.object)
 	want := deepCloneObject(structured)
-	delete(want, "effect")
+
+	// effect: only the unknown state is text-omitted. The parser has already
+	// rejected an explicit effect=unknown line, so a text effect that survives
+	// is one of the definite states and must be present on the structured side
+	// with the same shape.
+	_, textHasEffect := text["effect"]
+	wantEffect, wantHasEffect := want["effect"]
+	switch {
+	case textHasEffect:
+		if !wantHasEffect {
+			return failf("both_mode_effect_mismatch")
+		}
+		if state, ok := effectStateToken(wantEffect); ok && state == effectUnknown {
+			return failf("both_mode_effect_mismatch")
+		}
+		// Keep both sides for the deep comparison below: observed and
+		// not_observed must match exactly.
+	case wantHasEffect:
+		if state, ok := effectStateToken(wantEffect); !ok || state != effectUnknown {
+			return failf("both_mode_effect_mismatch")
+		}
+		delete(want, "effect")
+	}
 
 	// outcome: omitted only when !isError && executed && no operation_state.
 	if textOutcome, present := text["outcome"]; !present {

@@ -41,7 +41,7 @@ var v4ResultFields = func() map[string]resultV4FieldKind {
 	}
 	add("", "operation_id operation_state outcome phase target_reference request_closed blocking_operation_id can_start blocking_code start_operation_id observation_state input_state message_id saved", v4Token)
 	add("", "text_input session cleanup error recovery observation app notification diagnosis", v4Object)
-	add("", "effect", v4Omitted)
+	add("", "effect", v4Object)
 	add("effect.", "state", v4Token)
 	add("text_input.", "write submit", v4Token)
 	add("", "auto_recovery", v4Object)
@@ -139,7 +139,6 @@ func addErrorV4Fields(m map[string]resultV4FieldKind, prefix string) {
 // v4OmittedResultFields lists members that result v4 never renders, with the
 // reason required by the proposal's explicit omission table.
 var v4OmittedResultFields = map[string]string{
-	"effect":                       "model-facing text omits the evidence object; structured JSON retains it",
 	"observation.origin":           "same-session constant; session.origin carries it",
 	"observation.quality":          "model-facing text omits the sampling object; structured JSON retains it",
 	"observation.revision":         "internal revision; no caller decision depends on it",
@@ -396,8 +395,15 @@ func encodeResultText(raw []byte, isError bool, requestRef string) (string, erro
 		}
 		w.fallback("/"+pointerPart(name), rawValue)
 	}
-	if _, present := values["effect"]; present {
+	if rawValue, present := values["effect"]; present {
 		handled["effect"] = true
+		if line, ok := renderEffectV4(rawValue); ok {
+			if line != "" {
+				w.line(line)
+			}
+		} else {
+			w.fallback("/effect", rawValue)
+		}
 	}
 	if rawValue, present := values["text_input"]; present {
 		handled["text_input"] = true
@@ -542,6 +548,34 @@ func encodeResultText(raw []byte, isError bool, requestRef string) (string, erro
 
 	w.line("end result")
 	return w.String(), nil
+}
+
+// renderEffectV4 renders the explicit scroll-effect conclusion:
+//
+//	effect=observed | effect=not_observed | effect=<state>
+//
+// The documented shape is closed: a non-null object carrying exactly the single
+// state member (a repeated state fails) whose value is a non-empty token. An
+// unknown state is the text-layer conditional omission, so the renderer
+// succeeds without publishing a line. Every other shape fails as a whole, so
+// the json v1 fallback keeps /effect complete instead of splitting
+// /effect/state.
+func renderEffectV4(raw []byte) (string, bool) {
+	if rawIsNull(raw) {
+		return "", false
+	}
+	members, err := resultMembers(raw)
+	if err != nil || len(members) != 1 || members[0].name != "state" {
+		return "", false
+	}
+	state, ok := rawStringValue(members[0].value)
+	if !ok || !resultToken(state) {
+		return "", false
+	}
+	if state == protocol.EffectUnknown {
+		return "", true
+	}
+	return "effect=" + state, true
 }
 
 func renderTextInputV4(raw []byte) (string, bool) {

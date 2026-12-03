@@ -36,6 +36,12 @@ const (
 	qualityStopNotSampled = "not_sampled"
 	waitTriggerTimeout    = "timeout"
 
+	// The three published scroll-effect states. The text layer projects only the
+	// two definite states and omits unknown.
+	effectObserved    = "observed"
+	effectNotObserved = "not_observed"
+	effectUnknown     = "unknown"
+
 	textInputNotExecuted = "not_executed"
 	textInputUncertain   = "uncertain"
 	textInputExecuted    = "executed"
@@ -165,6 +171,18 @@ type qualityView struct {
 // carries it; a tap/key result must not.
 type effectView struct {
 	State string `json:"state"`
+}
+
+// effectStateToken reads the state of a decoded effect object. A non-object or
+// a non-string state is not a published token; callers that need the closed
+// shape must treat that as missing.
+func effectStateToken(value any) (string, bool) {
+	object, ok := value.(map[string]any)
+	if !ok {
+		return "", false
+	}
+	state, ok := object["state"].(string)
+	return state, ok
 }
 
 // waitView is the bounded condition-wait outcome. A frozen trigger and an
@@ -591,20 +609,25 @@ func checkObservationQualityOmitted(projected *callResult) *checkError {
 	return nil
 }
 
-// checkScrollEffect validates the structured effect fact and proves a text
-// projection omits it. Every structured scroll result must carry a valid state;
-// no structured non-scroll result may carry the member, even as explicit null.
+// checkScrollEffect validates the effect fact and proves the two channels keep
+// their different shapes. Every structured scroll result must carry a valid
+// three-state object; no structured non-scroll result may carry the member,
+// even as explicit null. The text layer omits unknown and keeps every other
+// published token, so a text scroll may omit effect entirely while any effect
+// it does carry must be a non-empty token other than unknown; a text non-scroll
+// result still must not carry one.
 func checkScrollEffect(projected *callResult, scroll bool) *checkError {
 	if projected.textOnly {
-		if _, present := lookupPath(projected.object, []string{"effect"}); present {
-			return failf("text_effect_unexpected")
+		value, present := lookupPath(projected.object, []string{"effect"})
+		if !present {
+			return nil
 		}
-		for _, text := range projected.texts {
-			for _, line := range strings.Split(strings.TrimSuffix(text, "\n"), "\n") {
-				if strings.HasPrefix(line, "effect=") || strings.HasPrefix(line, "effect.") {
-					return failf("text_effect_unexpected")
-				}
-			}
+		if !scroll {
+			return failf("effect_on_non_scroll")
+		}
+		state, ok := effectStateToken(value)
+		if !ok || !resultToken(state) || state == effectUnknown {
+			return failf("text_effect_state_invalid", field("state", state))
 		}
 		return nil
 	}

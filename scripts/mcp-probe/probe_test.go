@@ -1036,6 +1036,10 @@ func fakeResultText(payload map[string]any, isError bool) string {
 	}
 	builder.WriteByte('\n')
 
+	// effect is the first readable control scalar. The text layer projects only
+	// the definite states and omits unknown; any other shape falls back to the
+	// lossless json v1 line exactly like the live encoder.
+	writeFakeEffect(&builder, payload)
 	if input, ok := payload["text_input"].(map[string]any); ok {
 		builder.WriteString("text_input write=" + input["write"].(string) +
 			" submit=" + input["submit"].(string) + "\n")
@@ -1136,6 +1140,34 @@ func fakeResultText(payload map[string]any, isError bool) string {
 	}
 	builder.WriteString("end result\n")
 	return builder.String()
+}
+
+// writeFakeEffect renders the leading effect control scalar from the same
+// payload object the structured channel publishes. A definite closed object
+// becomes `effect=<state>`, unknown is omitted, and every other shape keeps the
+// documented lossless json v1 fallback.
+func writeFakeEffect(builder *strings.Builder, payload map[string]any) {
+	value, present := payload["effect"]
+	if !present {
+		return
+	}
+	if effect, ok := value.(map[string]any); ok && len(effect) == 1 {
+		state, _ := effect["state"].(string)
+		if resultToken(state) {
+			switch state {
+			case effectObserved, effectNotObserved:
+				builder.WriteString("effect=" + state + "\n")
+				return
+			case effectUnknown:
+				return
+			}
+		}
+	}
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		encoded = []byte("null")
+	}
+	builder.WriteString("json v1 path=" + strconv.Quote("/effect") + " value=" + string(encoded) + "\n")
 }
 
 // writeFakeAutoRecovery renders the fixed zero-dispatch recovery line from the
@@ -2010,7 +2042,7 @@ func TestAdapterChecksImageLeakFails(t *testing.T) {
 // TestInstructionsCheck proves the mandatory discovery check compares the live
 // instructions with the source accessor and rejects a missing payload.
 func TestInstructionsCheck(t *testing.T) {
-	for _, term := range []string{"QUALITY", "effect", "观察质量", "滚动效果"} {
+	for _, term := range []string{"QUALITY", "观察质量"} {
 		result := &sdk.InitializeResult{Instructions: mcpserver.ServerInstructions() + " " + term}
 		if failure := checkInstructions(result); failure == nil ||
 			failure.reason != "instructions_hidden_result_term" {
@@ -3144,6 +3176,20 @@ func scrollActArguments() map[string]any {
 	}
 }
 
+// textEffectLine reports whether one text channel carries the explicit
+// `effect=<state>` control scalar. A definite scroll effect must use this line;
+// the json v1 fallback is reserved for shapes the readable grammar cannot carry.
+func textEffectLine(projected *callResult, state string) bool {
+	for _, text := range projected.texts {
+		for _, line := range strings.Split(strings.TrimSuffix(text, "\n"), "\n") {
+			if line == "effect="+state {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // checkScrollActResult asserts the complete scroll projection. The positive
 // matrix and the reverse controls both call it, so omitting a member from the
 // fixture must fail the same assertion instead of a test-specific shortcut.
@@ -3162,14 +3208,16 @@ func checkScrollActResult(projected *callResult, mode string) *checkError {
 		return failure
 	}
 	if mode == resultModeText {
-		if view.Effect != nil {
-			return failf("text_effect_unexpected")
+		// The text channel carries the definite effect as its own line; the
+		// observed fixture must not degrade to the fallback or disappear.
+		if view.Effect == nil || view.Effect.State != effectObserved {
+			return failf("text_effect_missing")
+		}
+		if !textEffectLine(projected, effectObserved) {
+			return failf("text_effect_line_missing")
 		}
 		if view.Observation.Quality != nil {
 			return failf("observation_quality_unexpected")
-		}
-		if failure := checkEffectTextLine(projected); failure != nil {
-			return failure
 		}
 		if failure := checkQualityTextLine(projected); failure != nil {
 			return failure
@@ -3184,8 +3232,10 @@ func checkScrollActResult(projected *callResult, mode string) *checkError {
 		return failf("observation_quality_missing")
 	}
 	if mode == resultModeBoth {
-		if failure := checkEffectTextLine(projected); failure != nil {
-			return failure
+		if view.Effect.State == effectObserved || view.Effect.State == effectNotObserved {
+			if !textEffectLine(projected, view.Effect.State) {
+				return failf("text_effect_line_missing")
+			}
 		}
 		if failure := checkQualityTextLine(projected); failure != nil {
 			return failure
@@ -3205,8 +3255,9 @@ func checkScrollActResult(projected *callResult, mode string) *checkError {
 }
 
 // TestActScrollResultProjection drives one scroll act through the real adapter
-// and proves text omits effect/quality while structured and both retain them.
-// The parallel key act proves a non-scroll result never carries an effect.
+// and proves text carries the definite effect while omitting quality, and that
+// structured/both retain both facts. The parallel key act proves a non-scroll
+// result never carries an effect.
 func TestActScrollResultProjection(t *testing.T) {
 	for _, mode := range []string{resultModeBoth, resultModeText, resultModeStructured} {
 		t.Run(mode, func(t *testing.T) {
@@ -3227,8 +3278,8 @@ func TestActScrollResultProjection(t *testing.T) {
 				t.Fatalf("scroll projection: %s %v", failure.reason, failure.fields)
 			}
 			if mode == resultModeText {
-				if projected.view.Effect != nil {
-					t.Fatalf("text effect = %+v, want omitted", projected.view.Effect)
+				if projected.view.Effect == nil || projected.view.Effect.State != "observed" {
+					t.Fatalf("text effect = %+v, want observed", projected.view.Effect)
 				}
 				if projected.view.Observation.Quality != nil {
 					t.Fatalf("text quality = %+v, want omitted",
@@ -3769,12 +3820,12 @@ func TestProbeDecodesShellV2Frames(t *testing.T) {
 
 func TestProbeRejectsMalformedShellV2Frames(t *testing.T) {
 	cases := map[string]string{
-		"short":           "result v4 ok\n\nshell v2 termination=exited exit_code=0 truncated=false output_bytes=5\nabc\nend shell\nend result\n",
-		"missing end":     "result v4 ok\n\nshell v2 termination=exited exit_code=0 truncated=false output_bytes=0\n\nend result\n",
-		"zero with json":  "result v4 ok\n\nshell v2 termination=exited exit_code=0 truncated=false output_bytes=0 output_encoding=json\nend shell\nend result\n",
-		"raw cr":          "result v4 ok\n\nshell v2 termination=exited exit_code=0 truncated=false output_bytes=3\na\rb\nend shell\nend result\n",
-		"json unneeded":   "result v4 ok\n\nshell v2 termination=exited exit_code=0 truncated=false output_bytes=2 output_encoding=json\n\"ab\"\nend shell\nend result\n",
-		"json unescaped":  "result v4 ok\n\nshell v2 termination=exited exit_code=0 truncated=false output_bytes=3 output_encoding=json\n\"a\u2028b\"\nend shell\nend result\n",
+		"short":          "result v4 ok\n\nshell v2 termination=exited exit_code=0 truncated=false output_bytes=5\nabc\nend shell\nend result\n",
+		"missing end":    "result v4 ok\n\nshell v2 termination=exited exit_code=0 truncated=false output_bytes=0\n\nend result\n",
+		"zero with json": "result v4 ok\n\nshell v2 termination=exited exit_code=0 truncated=false output_bytes=0 output_encoding=json\nend shell\nend result\n",
+		"raw cr":         "result v4 ok\n\nshell v2 termination=exited exit_code=0 truncated=false output_bytes=3\na\rb\nend shell\nend result\n",
+		"json unneeded":  "result v4 ok\n\nshell v2 termination=exited exit_code=0 truncated=false output_bytes=2 output_encoding=json\n\"ab\"\nend shell\nend result\n",
+		"json unescaped": "result v4 ok\n\nshell v2 termination=exited exit_code=0 truncated=false output_bytes=3 output_encoding=json\n\"a\u2028b\"\nend shell\nend result\n",
 	}
 	for name, text := range cases {
 		t.Run(name, func(t *testing.T) {

@@ -117,6 +117,13 @@ var rmfCompositeInventory = map[string]string{
 	"Error":            "Code Message Details",
 	"Quality":          "State Samples StopReason",
 	"Effect":           "State",
+	"Observation":      "Status ID Origin Revision CapturedAt ActionableUntil Quality Screen Foreground Visual TreeChange Hint Tree Missing Image Error",
+	"Session":          "Origin State Mode Agent StartedAt ExpiresAt EndedAt Reason",
+	"NotificationView": "State Error",
+	"Recovery":         "Entry Reference InputState Cause",
+	"Cleanup":          "State Execution Tasks Recents Display Error",
+	"DiagnosisView":    "Summary Issues ErrorCounts TimingMS Timeline Coverage Truncated Operation Outcome",
+	"AppView":          "Kind Items TaskItems HasItems Total HasTotal Truncated CapturedAt DisplayID Foreground Package TaskID Ownership Reused StatePreserved HasStatePreserved SourceDisplayID ForegroundRestore Tasks HasTasks Complete AndroidUserID SourceTaskID TargetTaskIDs HasTargetTaskIDs RemainingTaskIDs HasRemainingTaskIDs TargetPIDs KilledPIDs RemainingPIDs HasTargetPIDs HasKilledPIDs HasRemainingPIDs Restarted HasRestarted PackageState",
 	"TextInputView":    "Write Submit",
 	"AutoRecoveryView": "Strategy OriginalRef RecoveredRef Attempts",
 	"WaitResult":       "Trigger Matched ElapsedMS",
@@ -222,17 +229,23 @@ func TestResultFieldManifest(t *testing.T) {
 	}
 }
 
-// TestResultV4QualityEffectOmissionManifest pins both parent objects as
-// omitted, proves their reflected members inherit that coverage, and verifies
-// non-default values remain absent from the readable projection.
+// TestResultV4QualityEffectOmissionManifest pins quality as the remaining
+// omitted parent, proves effect is a dedicated object projection whose single
+// member inherits its coverage, and verifies unknown stays out of the readable
+// text while observed and not_observed stay explicit.
 func TestResultV4QualityEffectOmissionManifest(t *testing.T) {
-	for _, path := range []string{"effect", "observation.quality"} {
-		if kind := v4ResultFields[path]; kind != v4Omitted {
-			t.Errorf("%s classification = %s, want v4Omitted", path, v4KindName(kind))
-		}
-		if reason := v4OmittedResultFields[path]; reason == "" {
-			t.Errorf("%s has no omission reason", path)
-		}
+	if kind := v4ResultFields["effect"]; kind != v4Object {
+		t.Errorf("effect classification = %s, want v4Object", v4KindName(kind))
+	}
+	if _, present := v4OmittedResultFields["effect"]; present {
+		t.Error("effect must not be declared omitted")
+	}
+	quality := "observation.quality"
+	if kind := v4ResultFields[quality]; kind != v4Omitted {
+		t.Errorf("%s classification = %s, want v4Omitted", quality, v4KindName(kind))
+	}
+	if reason := v4OmittedResultFields[quality]; reason == "" {
+		t.Errorf("%s has no omission reason", quality)
 	}
 
 	manifest := v4AnalyzeManifest()
@@ -273,6 +286,19 @@ func TestResultV4QualityEffectOmissionManifest(t *testing.T) {
 	}
 	requireTestNotContains(t, text, "effect=")
 	requireTestNotContains(t, text, "quality=")
+
+	observed, err := encodeResultText([]byte(`{"operation_id":"P1","outcome":"executed",`+
+		`"effect":{"state":"observed"}}`), false, "")
+	if err != nil {
+		t.Fatalf("encodeResultText: %v", err)
+	}
+	requireTestContains(t, observed, "\neffect=observed\n")
+	notObserved, err := encodeResultText([]byte(`{"operation_id":"P1","outcome":"executed",`+
+		`"effect":{"state":"not_observed"}}`), false, "")
+	if err != nil {
+		t.Fatalf("encodeResultText: %v", err)
+	}
+	requireTestContains(t, notObserved, "\neffect=not_observed\n")
 }
 
 // TestResultV4ManifestReverseControl proves the completeness gate fails when a
@@ -2081,7 +2107,7 @@ func v4ScanType(valueType reflect.Type, wirePath, coveredBy string, stack map[re
 				problems = append(problems, fmt.Sprintf("%s has no result v4 projection or omission declaration at %s", goPath, fieldPath))
 			}
 			childCoveredBy := coveredBy
-			if classified && (kind == v4JSON || kind == v4Block || kind == v4Omitted) {
+			if classified && (kind == v4JSON || kind == v4Block || kind == v4Omitted || kind == v4Object) {
 				childCoveredBy = fieldPath
 			}
 			manifest.fields = append(manifest.fields, rmfWireField{

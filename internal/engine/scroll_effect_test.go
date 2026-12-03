@@ -218,9 +218,10 @@ func requireEffectResult(t *testing.T, got scrollEffectResult, state, reason str
 	}
 }
 
-// TestScrollEffectNotObservedNeedsFullCoverageAndStable covers the only
-// sufficient not_observed definition. Reverse control: dropping the stable gate
-// makes the unstable case report not_observed.
+// TestScrollEffectNotObservedNeedsFullCoverageAndStable covers the sufficient
+// not_observed definition. A converged but unstable frame (>=2 samples) may now
+// prove stillness; a quality unknown with fewer than 2 samples may not.
+// Reverse control: dropping the unstable state makes the second case unknown.
 func TestScrollEffectNotObservedNeedsFullCoverageAndStable(t *testing.T) {
 	units := []rawNodeSpec{
 		textUnit(1000, 200, "alpha"), textUnit(1300, 200, "bravo"), textUnit(1600, 200, "charlie"),
@@ -236,13 +237,20 @@ func TestScrollEffectNotObservedNeedsFullCoverageAndStable(t *testing.T) {
 		State: protocol.QualityUnstable, Samples: 2, StopReason: protocol.QualityStopMaxSamples,
 	}
 	got = computeEffect(t, pre, post, unstable)
+	requireEffectResult(t, got, protocol.EffectNotObserved, "")
+
+	notSampled := &protocol.Quality{
+		State: protocol.QualityUnknown, Samples: 1, StopReason: protocol.QualityStopBudget,
+	}
+	got = computeEffect(t, pre, post, notSampled)
 	requireEffectResult(t, got, protocol.EffectUnknown, effectReasonUnstable)
 }
 
 // TestScrollEffectFixedTitlesDoNotProveNotObserved is the required negative
 // case: fixed titles survive while the rest of the content leaves the viewport,
-// so coverage is incomplete and the answer must stay unknown. Reverse control:
-// removing the coverage condition would report not_observed.
+// so coverage is incomplete and stillness must never be claimed. The two-way
+// turnover is positive evidence instead. Reverse control: removing P2 turns
+// this case back into unknown.
 func TestScrollEffectFixedTitlesDoNotProveNotObserved(t *testing.T) {
 	preUnits := []rawNodeSpec{
 		textUnit(200, 60, "title-one"), textUnit(280, 60, "title-two"),
@@ -256,7 +264,7 @@ func TestScrollEffectFixedTitlesDoNotProveNotObserved(t *testing.T) {
 	}
 	pre, post := effectInputs(t, effectPage(preUnits), effectPage(postUnits))
 	got := computeEffect(t, pre, post, stableQuality())
-	requireEffectResult(t, got, protocol.EffectUnknown, effectReasonCoverage)
+	requireEffectResult(t, got, protocol.EffectObserved, "")
 	if got.Anchors != 2 || got.Coverage != 33 {
 		t.Fatalf("anchors=%d coverage=%d, want 2/33", got.Anchors, got.Coverage)
 	}
@@ -727,8 +735,9 @@ func TestScrollEffectStillNotObserved(t *testing.T) {
 	})
 	t.Run("clipped_oversized_units", func(t *testing.T) {
 		// Both units exceed the viewport in both frames; their visible rectangle
-		// never changes. This is the documented clipping blind spot and stays
-		// not_observed.
+		// never changes, but their raw source rectangles move in the opposite
+		// direction. The old clipped-only rule called this not_observed; raw
+		// evidence now rejects the rebound as ambiguous motion.
 		preUnits := []rawNodeSpec{
 			{Parent: 1, Bounds: device.Rect{Left: 0, Top: -100, Right: 1080, Bottom: 2500},
 				Class: "android.widget.TextView", Text: "alpha"},
@@ -743,7 +752,7 @@ func TestScrollEffectStillNotObserved(t *testing.T) {
 		}
 		pre, post := effectInputs(t, effectPage(preUnits), effectPage(postUnits))
 		got := computeEffect(t, pre, post, stableQuality())
-		requireEffectResult(t, got, protocol.EffectNotObserved, "")
+		requireEffectResult(t, got, protocol.EffectUnknown, effectReasonMotion)
 	})
 	t.Run("not_observed_needs_stability", func(t *testing.T) {
 		units := []rawNodeSpec{textUnit(400, 200, "alpha"), textUnit(700, 200, "bravo")}
@@ -751,6 +760,333 @@ func TestScrollEffectStillNotObserved(t *testing.T) {
 		unstable := &protocol.Quality{State: protocol.QualityUnstable, Samples: 2,
 			StopReason: protocol.QualityStopMaxSamples}
 		got := computeEffect(t, pre, post, unstable)
-		requireEffectResult(t, got, protocol.EffectUnknown, effectReasonUnstable)
+		requireEffectResult(t, got, protocol.EffectNotObserved, "")
+	})
+	t.Run("quality_unknown_blocks_not_observed", func(t *testing.T) {
+		units := []rawNodeSpec{textUnit(400, 200, "alpha"), textUnit(700, 200, "bravo")}
+		pre, post := effectInputs(t, effectPage(units), effectPage(units))
+		for _, quality := range []*protocol.Quality{
+			{State: protocol.QualityUnknown, Samples: 1, StopReason: protocol.QualityStopBudget},
+			{State: protocol.QualityUnknown, Samples: 0, StopReason: protocol.QualityStopNotSampled},
+			{State: protocol.QualityUnknown, Samples: 1, StopReason: protocol.QualityStopUnreadable},
+		} {
+			got := computeEffect(t, pre, post, quality)
+			requireEffectResult(t, got, protocol.EffectUnknown, effectReasonUnstable)
+		}
+	})
+}
+
+// TestScrollEffectOversizedRawBoundsObserved covers the fixed clipping blind
+// spot: an oversized text unit whose visible rectangle is constant still
+// proves movement through its raw source rectangle.
+func TestScrollEffectOversizedRawBoundsObserved(t *testing.T) {
+	rawAlpha := device.Rect{Left: 0, Top: -100, Right: 1080, Bottom: 2500}
+	rawBravo := device.Rect{Left: 0, Top: -50, Right: 1080, Bottom: 2550}
+	postAlpha := device.Rect{Left: 0, Top: -150, Right: 1080, Bottom: 2450}
+	postBravo := device.Rect{Left: 0, Top: -100, Right: 1080, Bottom: 2500}
+	pre, post := effectInputs(t,
+		effectPage([]rawNodeSpec{
+			{Parent: 1, Bounds: rawAlpha, Class: "android.widget.TextView", Text: "alpha"},
+			{Parent: 1, Bounds: rawBravo, Class: "android.widget.TextView", Text: "bravo"},
+		}),
+		effectPage([]rawNodeSpec{
+			{Parent: 1, Bounds: postAlpha, Class: "android.widget.TextView", Text: "alpha"},
+			{Parent: 1, Bounds: postBravo, Class: "android.widget.TextView", Text: "bravo"},
+		}))
+	got := computeEffect(t, pre, post, stableQuality())
+	requireEffectResult(t, got, protocol.EffectObserved, "")
+	if got.Anchors != 2 {
+		t.Fatalf("anchors = %d, want 2", got.Anchors)
+	}
+}
+
+// TestScrollEffectSingleOversizedUnitObserved covers a single long article that
+// keeps moving after a short title has slid out of the viewport (excessPre=1,
+// excessPost=0): the single-dominant raw unit exemption still proves observed.
+func TestScrollEffectSingleOversizedUnitObserved(t *testing.T) {
+	articleRaw := device.Rect{Left: 0, Top: 1300, Right: 1080, Bottom: 5000}
+	articlePost := device.Rect{Left: 0, Top: 1250, Right: 1080, Bottom: 4950}
+	pre, post := effectInputs(t,
+		effectPage([]rawNodeSpec{
+			textUnit(1000, 100, "short-title"),
+			{Parent: 1, Bounds: articleRaw, Class: "android.widget.TextView", Text: "long-article"},
+		}),
+		effectPage([]rawNodeSpec{
+			{Parent: 1, Bounds: articlePost, Class: "android.widget.TextView", Text: "long-article"},
+		}))
+	got := computeEffect(t, pre, post, stableQuality())
+	requireEffectResult(t, got, protocol.EffectObserved, "")
+}
+
+// TestScrollEffectSingleLongArticleObserved covers the basic single dominant
+// content unit: one oversized article alone moves along the request direction.
+func TestScrollEffectSingleLongArticleObserved(t *testing.T) {
+	pre, post := effectInputs(t,
+		effectPage([]rawNodeSpec{
+			{Parent: 1, Bounds: device.Rect{Left: 0, Top: 400, Right: 1080, Bottom: 2300},
+				Class: "android.widget.TextView", Text: "long-article"},
+		}),
+		effectPage([]rawNodeSpec{
+			{Parent: 1, Bounds: device.Rect{Left: 0, Top: 350, Right: 1080, Bottom: 2250},
+				Class: "android.widget.TextView", Text: "long-article"},
+		}))
+	got := computeEffect(t, pre, post, stableQuality())
+	requireEffectResult(t, got, protocol.EffectObserved, "")
+}
+
+func controlUnit(top, height int, text string) rawNodeSpec {
+	spec := textUnit(top, height, text)
+	spec.Class = "android.widget.Button"
+	spec.Clickable = true
+	return spec
+}
+
+// TestScrollEffectTurnover covers the isolated four-pass classification on
+// feeds: static repeated controls never dilute the turnover denominator, an
+// isolated badge update beside them is tolerated, and same-key leftovers that
+// cancel in the multiset difference still block not_observed.
+func TestScrollEffectTurnover(t *testing.T) {
+	cardPage := func(cardTexts []string, iconText string) []rawNodeSpec {
+		var units []rawNodeSpec
+		for index, text := range cardTexts {
+			top := 100 + index*200
+			units = append(units, textUnit(top, 180, text))
+			for icon := 0; icon < 3; icon++ {
+				units = append(units, controlUnit(top+20+icon*50, 30, iconText))
+			}
+		}
+		return units
+	}
+
+	t.Run("zero_anchors_full_replacement", func(t *testing.T) {
+		pre, post := effectInputs(t,
+			effectPage([]rawNodeSpec{
+				textUnit(300, 400, "card-one"), textUnit(800, 400, "card-two"),
+			}),
+			effectPage([]rawNodeSpec{
+				textUnit(300, 400, "next-one"), textUnit(800, 400, "next-two"),
+			}))
+		got := computeEffect(t, pre, post, stableQuality())
+		requireEffectResult(t, got, protocol.EffectObserved, "")
+	})
+
+	t.Run("equal_height_cards_with_duplicate_icons", func(t *testing.T) {
+		pre, post := effectInputs(t,
+			effectPage(cardPage([]string{"card-a", "card-b", "card-c", "card-d"}, "like")),
+			effectPage(cardPage([]string{"next-a", "next-b", "next-c", "next-d"}, "like")))
+		got := computeEffect(t, pre, post, stableQuality())
+		requireEffectResult(t, got, protocol.EffectObserved, "")
+	})
+
+	t.Run("static_duplicate_controls", func(t *testing.T) {
+		units := []rawNodeSpec{
+			textUnit(100, 100, "title-a"), textUnit(220, 100, "title-b"),
+			controlUnit(400, 80, "like"), controlUnit(500, 80, "like"),
+			controlUnit(600, 80, "like"), controlUnit(700, 80, "like"),
+			controlUnit(800, 80, "like"),
+		}
+		pre, post := effectInputs(t, effectPage(units), effectPage(units))
+		got := computeEffect(t, pre, post, stableQuality())
+		requireEffectResult(t, got, protocol.EffectNotObserved, "")
+		if got.Anchors != 7 || got.Coverage != 100 {
+			t.Fatalf("anchors=%d coverage=%d, want the settled 7/100", got.Anchors, got.Coverage)
+		}
+	})
+
+	t.Run("badge_update_beside_static_duplicates", func(t *testing.T) {
+		var preUnits, postUnits []rawNodeSpec
+		for index := 0; index < 10; index++ {
+			preUnits = append(preUnits, controlUnit(300+index*80, 40, "like"))
+			postUnits = append(postUnits, controlUnit(300+index*80, 40, "like"))
+		}
+		preUnits = append(preUnits, textUnit(1200, 60, "9"))
+		postUnits = append(postUnits, textUnit(1200, 60, "10"))
+		pre, post := effectInputs(t, effectPage(preUnits), effectPage(postUnits))
+		got := computeEffect(t, pre, post, stableQuality())
+		requireEffectResult(t, got, protocol.EffectNotObserved, "")
+	})
+
+	t.Run("translated_repeated_buttons_block_not_observed", func(t *testing.T) {
+		labels := []rawNodeSpec{textUnit(100, 80, "fixed-a"), textUnit(220, 80, "fixed-b")}
+		var preUnits, postUnits []rawNodeSpec
+		preUnits = append(preUnits, labels...)
+		postUnits = append(postUnits, labels...)
+		for index := 0; index < 4; index++ {
+			preUnits = append(preUnits, controlUnit(500+index*150, 100, "go"))
+			postUnits = append(postUnits, controlUnit(600+index*150, 100, "go"))
+		}
+		pre, post := effectInputs(t, effectPage(preUnits), effectPage(postUnits))
+		got := computeEffect(t, pre, post, stableQuality())
+		requireEffectResult(t, got, protocol.EffectUnknown, effectReasonCoverage)
+	})
+
+	t.Run("in_place_slot_refresh_is_not_not_observed", func(t *testing.T) {
+		var preUnits, postUnits []rawNodeSpec
+		for index := 0; index < 5; index++ {
+			preUnits = append(preUnits, textUnit(300+index*150, 100, "slot-"+string(rune('a'+index))))
+			postUnits = append(postUnits, textUnit(300+index*150, 100, "next-"+string(rune('a'+index))))
+		}
+		pre, post := effectInputs(t, effectPage(preUnits), effectPage(postUnits))
+		got := computeEffect(t, pre, post, stableQuality())
+		if got.State == protocol.EffectNotObserved {
+			t.Fatalf("five in-place text updates must not prove stillness: %+v", got)
+		}
+		requireEffectResult(t, got, protocol.EffectObserved, "")
+	})
+
+	t.Run("translated_repeated_buttons_minor_shift_not_observed", func(t *testing.T) {
+		// Four repeated controls move only 2px, so they cannot be static pairs
+		// and their keys cancel in the multiset difference. One badge text update
+		// beside them must not be promoted to a full-turnover observation.
+		var preUnits, postUnits []rawNodeSpec
+		for index := 0; index < 4; index++ {
+			preUnits = append(preUnits, controlUnit(500+index*150, 100, "go"))
+			postUnits = append(postUnits, controlUnit(502+index*150, 100, "go"))
+		}
+		preUnits = append(preUnits, textUnit(1400, 60, "9"))
+		postUnits = append(postUnits, textUnit(1400, 60, "10"))
+		pre, post := effectInputs(t, effectPage(preUnits), effectPage(postUnits))
+		got := computeEffect(t, pre, post, stableQuality())
+		requireEffectResult(t, got, protocol.EffectUnknown, effectReasonCoverage)
+	})
+}
+
+// TestScrollEffectSingleDominantRejectsSameKeyLeftover proves the single-long
+// article path only accepts one-sided net turnover: a translated repeated
+// control whose keys cancel must block the exemption.
+func TestScrollEffectSingleDominantRejectsSameKeyLeftover(t *testing.T) {
+	preUnits := []rawNodeSpec{
+		{Parent: 1, Bounds: device.Rect{Left: 0, Top: 400, Right: 1080, Bottom: 2300},
+			Class: "android.widget.TextView", Text: "long-article"},
+	}
+	postUnits := []rawNodeSpec{
+		{Parent: 1, Bounds: device.Rect{Left: 0, Top: 350, Right: 1080, Bottom: 2250},
+			Class: "android.widget.TextView", Text: "long-article"},
+	}
+	for index := 0; index < 4; index++ {
+		preUnits = append(preUnits, controlUnit(300+index*150, 80, "go"))
+		postUnits = append(postUnits, controlUnit(302+index*150, 80, "go"))
+	}
+	pre, post := effectInputs(t, effectPage(preUnits), effectPage(postUnits))
+	got := computeEffect(t, pre, post, stableQuality())
+	requireEffectResult(t, got, protocol.EffectUnknown, effectReasonCoverage)
+}
+
+// TestScrollEffectInsufficientEligibleUnknown covers the insufficient-anchor
+// fallback after negative evidence: two edge-bound units leave no positive
+// candidate even though the matched set is complete.
+func TestScrollEffectInsufficientEligibleUnknown(t *testing.T) {
+	preUnits := []rawNodeSpec{
+		{Parent: 1, Bounds: device.Rect{Left: 0, Top: 0, Right: 1080, Bottom: 200},
+			Class: "android.widget.TextView", Text: "alpha"},
+		{Parent: 1, Bounds: device.Rect{Left: 0, Top: 2200, Right: 1080, Bottom: 2400},
+			Class: "android.widget.TextView", Text: "bravo"},
+	}
+	postUnits := []rawNodeSpec{
+		{Parent: 1, Bounds: device.Rect{Left: 0, Top: 10, Right: 1080, Bottom: 210},
+			Class: "android.widget.TextView", Text: "alpha"},
+		textUnit(2200, 200, "bravo"),
+	}
+	pre, post := effectInputs(t, effectPage(preUnits), effectPage(postUnits))
+	got := computeEffect(t, pre, post, stableQuality())
+	requireEffectResult(t, got, protocol.EffectUnknown, effectReasonInsufficient)
+}
+
+// TestScrollEffectPairingBudgetAbortsRepeatedBucket proves the duplicate-key
+// scan samples the fixed CPU budget instead of running a full quadratic scan
+// after a STOP or deadline.
+func TestScrollEffectPairingBudgetAbortsRepeatedBucket(t *testing.T) {
+	var preUnits, postUnits []scrollContentUnit
+	for index := 0; index < 200; index++ {
+		key := contentKey{Package: "com.example", Class: "android.widget.Button", Text: "like"}
+		preUnits = append(preUnits, scrollContentUnit{
+			key: key, rect: device.Rect{Left: 0, Top: index * 10, Right: 100, Bottom: index*10 + 8},
+			raw: device.Rect{Left: 0, Top: index * 10, Right: 100, Bottom: index*10 + 8}, hasRaw: true,
+		})
+		postUnits = append(postUnits, scrollContentUnit{
+			key: key, rect: device.Rect{Left: 0, Top: index*10 + 2, Right: 100, Bottom: index*10 + 10},
+			raw: device.Rect{Left: 0, Top: index*10 + 2, Right: 100, Bottom: index*10 + 10}, hasRaw: true,
+		})
+	}
+	_, exceeded := pairScrollContentUnits(preUnits, postUnits, func() bool { return true })
+	if !exceeded {
+		t.Fatal("pairing ignored an expired budget on a repeated-key bucket")
+	}
+}
+
+// TestScrollEffectResilientContainerMatch covers the second container level:
+// an ancestor title text refresh must not lose the same scroll scope.
+func TestScrollEffectResilientContainerMatch(t *testing.T) {
+	page := func(rootText string, delta int) []rawNodeSpec {
+		return []rawNodeSpec{
+			{Parent: -1, Bounds: screenRect(), Class: "android.widget.FrameLayout", Text: rootText},
+			{Parent: 0, Bounds: screenRect(), Class: "android.widget.ScrollView", Scrollable: true},
+			movedUnit(400, 200, "alpha", delta), movedUnit(700, 200, "bravo", delta),
+		}
+	}
+	pre, post := effectInputs(t, page("topbar-old", 0), page("topbar-new", -50))
+	got := computeEffect(t, pre, post, stableQuality())
+	requireEffectResult(t, got, protocol.EffectObserved, "")
+}
+
+// TestScrollEffectLocalDeformationTolerated covers the isolated node veto
+// removal: three moving anchors outvote one deformed badge at the consensus
+// boundary.
+func TestScrollEffectLocalDeformationTolerated(t *testing.T) {
+	preUnits := []rawNodeSpec{
+		textUnit(300, 200, "alpha"), textUnit(600, 200, "bravo"),
+		textUnit(900, 200, "charlie"), textUnit(1500, 200, "badge"),
+	}
+	postUnits := []rawNodeSpec{
+		movedUnit(300, 200, "alpha", -50), movedUnit(600, 200, "bravo", -50),
+		movedUnit(900, 200, "charlie", -50), textUnit(1500, 400, "badge"),
+	}
+	pre, post := effectInputs(t, effectPage(preUnits), effectPage(postUnits))
+	got := computeEffect(t, pre, post, stableQuality())
+	requireEffectResult(t, got, protocol.EffectObserved, "")
+}
+
+// TestScrollEffectEdgeJitterIsDeformation pins the opposite-edge jitter rule:
+// Left+1 and Right-1 is a 2px width deformation, never stillness.
+func TestScrollEffectEdgeJitterIsDeformation(t *testing.T) {
+	preUnits := []rawNodeSpec{textUnit(400, 200, "alpha"), textUnit(700, 200, "bravo")}
+	postUnits := []rawNodeSpec{
+		{Parent: 1, Bounds: device.Rect{Left: 1, Top: 400, Right: 1079, Bottom: 600},
+			Class: "android.widget.TextView", Text: "alpha"},
+		textUnit(700, 200, "bravo"),
+	}
+	pre, post := effectInputs(t, effectPage(preUnits), effectPage(postUnits))
+	got := computeEffect(t, pre, post, stableQuality())
+	requireEffectResult(t, got, protocol.EffectUnknown, effectReasonSize)
+}
+
+// TestScrollEffectDirectionAndThreshold covers the 4px floor and the request
+// direction guard. A 2px move and an opposite rebound never prove observed.
+func TestScrollEffectDirectionAndThreshold(t *testing.T) {
+	units := []rawNodeSpec{textUnit(400, 200, "alpha"), textUnit(700, 200, "bravo")}
+	t.Run("below_threshold", func(t *testing.T) {
+		postUnits := []rawNodeSpec{
+			movedUnit(400, 200, "alpha", -2), movedUnit(700, 200, "bravo", -2),
+		}
+		pre, post := effectInputs(t, effectPage(units), effectPage(postUnits))
+		got := computeEffect(t, pre, post, stableQuality())
+		requireEffectResult(t, got, protocol.EffectUnknown, effectReasonMotion)
+	})
+	t.Run("opposite_rebound", func(t *testing.T) {
+		postUnits := []rawNodeSpec{
+			movedUnit(400, 200, "alpha", 10), movedUnit(700, 200, "bravo", 10),
+		}
+		pre, post := effectInputs(t, effectPage(units), effectPage(postUnits))
+		got := computeEffect(t, pre, post, stableQuality())
+		requireEffectResult(t, got, protocol.EffectUnknown, effectReasonMotion)
+	})
+	t.Run("up_direction_sign", func(t *testing.T) {
+		postUnits := []rawNodeSpec{
+			movedUnit(400, 200, "alpha", 10), movedUnit(700, 200, "bravo", 10),
+		}
+		pre, post := effectInputsDirection(t, effectPage(units), effectPage(postUnits),
+			protocol.ScrollDirectionUp)
+		got := computeEffectDirection(t, pre, post, stableQuality(), protocol.ScrollDirectionUp)
+		requireEffectResult(t, got, protocol.EffectObserved, "")
 	})
 }

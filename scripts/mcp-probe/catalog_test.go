@@ -144,7 +144,7 @@ func TestCheckLiveCatalog(t *testing.T) {
 		tools := sourceCatalogTools(t)
 		tools[2].InputSchema = map[string]any{
 			"type": "object", "properties": map[string]any{
-				"flag": map[string]string{"type": "boolean", "description": "滚动效果"},
+				"flag": map[string]string{"type": "boolean", "description": "观察质量"},
 			},
 		}
 		if failure := checkLiveCatalog(tools); failure == nil ||

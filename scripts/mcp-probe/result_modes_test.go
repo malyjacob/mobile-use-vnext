@@ -295,7 +295,6 @@ func TestCheckScrollEffect(t *testing.T) {
 	cases := []struct {
 		name     string
 		textOnly bool
-		texts    []string
 		effect   *effectView
 		object   map[string]any
 		scroll   bool
@@ -303,21 +302,54 @@ func TestCheckScrollEffect(t *testing.T) {
 	}{
 		{
 			name: "text omits effect", textOnly: true,
-			texts:  []string{"result v4 ok\nobs O1\nend result\n"},
 			object: map[string]any{"observation": map[string]any{"id": "O1"}},
 			scroll: true,
 		},
 		{
-			name: "text carries effect line", textOnly: true,
-			texts:  []string{"result v4 ok\neffect=observed\nobs O1\nend result\n"},
-			object: map[string]any{"observation": map[string]any{"id": "O1"}},
-			scroll: true, reason: "text_effect_unexpected",
+			name: "text carries observed effect", textOnly: true,
+			object: map[string]any{
+				"effect":      map[string]any{"state": "observed"},
+				"observation": map[string]any{"id": "O1"},
+			},
+			scroll: true,
 		},
 		{
-			name: "text carries effect object", textOnly: true,
-			texts:  []string{"result v4 ok\nobs O1\nend result\n"},
+			name: "text carries not observed effect", textOnly: true,
+			object: map[string]any{
+				"effect":      map[string]any{"state": "not_observed"},
+				"observation": map[string]any{"id": "O1"},
+			},
+			scroll: true,
+		},
+		{
+			name: "text carries unknown effect", textOnly: true,
+			object: map[string]any{"effect": map[string]any{"state": "unknown"}},
+			scroll: true, reason: "text_effect_state_invalid",
+		},
+		{
+			name: "text effect state missing", textOnly: true,
+			object: map[string]any{"effect": map[string]any{}},
+			scroll: true, reason: "text_effect_state_invalid",
+		},
+		{
+			name: "text carries future state", textOnly: true,
+			object: map[string]any{"effect": map[string]any{"state": "moved"}},
+			scroll: true,
+		},
+		{
+			name: "text effect state empty", textOnly: true,
+			object: map[string]any{"effect": map[string]any{"state": ""}},
+			scroll: true, reason: "text_effect_state_invalid",
+		},
+		{
+			name: "text effect is not an object", textOnly: true,
+			object: map[string]any{"effect": "observed"},
+			scroll: true, reason: "text_effect_state_invalid",
+		},
+		{
+			name: "text non-scroll carries effect", textOnly: true,
 			object: map[string]any{"effect": map[string]any{"state": "observed"}},
-			scroll: true, reason: "text_effect_unexpected",
+			reason: "effect_on_non_scroll",
 		},
 		{name: "scroll observed", effect: &effectView{State: "observed"}, scroll: true},
 		{name: "scroll not observed", effect: &effectView{State: "not_observed"}, scroll: true},
@@ -342,7 +374,6 @@ func TestCheckScrollEffect(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			failure := checkScrollEffect(&callResult{
 				textOnly: testCase.textOnly,
-				texts:    testCase.texts,
 				view:     resultView{Effect: testCase.effect},
 				object:   testCase.object,
 			}, testCase.scroll)
@@ -359,26 +390,122 @@ func TestCheckScrollEffect(t *testing.T) {
 	}
 }
 
-func TestDecodeResultTextRejectsQualityAndEffect(t *testing.T) {
+// TestResultV4EffectLine pins the readable effect control scalar: only the two
+// definite states are projected, unknown is a mandatory text omission, and the
+// lossless json v1 fallback is accepted only when it does not carry unknown.
+func TestResultV4EffectLine(t *testing.T) {
+	legal := []struct {
+		name  string
+		text  string
+		state string
+	}{
+		{
+			name:  "observed",
+			text:  "result v4 ok\neffect=observed\nend result\n",
+			state: "observed",
+		},
+		{
+			name:  "not observed",
+			text:  "result v4 ok\neffect=not_observed\nend result\n",
+			state: "not_observed",
+		},
+		{
+			name:  "json fallback observed",
+			text:  "result v4 ok\njson v1 path=\"/effect\" value={\"state\":\"observed\"}\nend result\n",
+			state: "observed",
+		},
+		{
+			name: "effect leads the control scalars",
+			text: "result v4 ok\neffect=observed\n" +
+				"text_input write=executed submit=executed\ntarget_reference=n1\nend result\n",
+			state: "observed",
+		},
+		{
+			name:  "future legal token",
+			text:  "result v4 ok\neffect=future_state\nend result\n",
+			state: "future_state",
+		},
+	}
+	for _, testCase := range legal {
+		t.Run("legal/"+testCase.name, func(t *testing.T) {
+			decoded, failure := decodeResultText(testCase.text)
+			if failure != nil {
+				t.Fatalf("decode: %s %v", failure.reason, failure.fields)
+			}
+			state, found := lookupPath(decoded.object, []string{"effect", "state"})
+			if !found || state != testCase.state {
+				t.Fatalf("effect state = %v/%v, want %s", state, found, testCase.state)
+			}
+		})
+	}
+	rejected := []struct {
+		name   string
+		text   string
+		reason string
+	}{
+		{
+			name:   "unknown line",
+			text:   "result v4 ok\neffect=unknown\nend result\n",
+			reason: "text_result_effect_unknown_present",
+		},
+		{
+			name:   "unknown fallback",
+			text:   "result v4 ok\njson v1 path=\"/effect\" value={\"state\":\"unknown\"}\nend result\n",
+			reason: "text_result_effect_unknown_present",
+		},
+		{
+			name:   "empty token",
+			text:   "result v4 ok\neffect=\nend result\n",
+			reason: "text_result_value_invalid",
+		},
+		{
+			name:   "non-token value",
+			text:   "result v4 ok\neffect=observed extra\nend result\n",
+			reason: "text_result_value_invalid",
+		},
+		{
+			name:   "duplicate line",
+			text:   "result v4 ok\neffect=observed\neffect=not_observed\nend result\n",
+			reason: "text_result_path_duplicate",
+		},
+		{
+			name:   "duplicate fallback after line",
+			text:   "result v4 ok\neffect=observed\njson v1 path=\"/effect\" value={\"state\":\"observed\"}\nend result\n",
+			reason: "text_result_path_duplicate",
+		},
+		{
+			name:   "after text input",
+			text:   "result v4 ok\ntext_input write=executed submit=executed\neffect=observed\nend result\n",
+			reason: "text_result_order_invalid",
+		},
+		{
+			name:   "after target reference",
+			text:   "result v4 ok\ntarget_reference=n1\neffect=observed\nend result\n",
+			reason: "text_result_order_invalid",
+		},
+	}
+	for _, testCase := range rejected {
+		t.Run("rejected/"+testCase.name, func(t *testing.T) {
+			if _, failure := decodeResultText(testCase.text); failure == nil ||
+				failure.reason != testCase.reason {
+				t.Fatalf("failure = %v, want %s", failure, testCase.reason)
+			}
+		})
+	}
+}
+
+// TestResultV4RejectsQuality keeps the discovery/text quality gate independent
+// of the effect projection: quality never becomes a readable token or fallback.
+func TestResultV4RejectsQuality(t *testing.T) {
 	cases := []struct {
 		name   string
 		text   string
 		reason string
 	}{
 		{
-			name:   "effect line",
-			text:   "result v4 ok\neffect=observed\nobs O4821_85\nend result\n",
-			reason: "text_result_effect_present",
-		},
-		{
 			name:   "quality token",
 			text:   "result v4 ok\nobs O4821_85 quality=unstable(max_samples)\nend result\n",
 			reason: "text_result_obs_quality_present",
-		},
-		{
-			name:   "effect fallback",
-			text:   "result v4 ok\njson v1 path=\"/effect\" value={\"state\":\"observed\"}\nend result\n",
-			reason: "text_result_effect_present",
 		},
 		{
 			name: "quality fallback",
@@ -439,15 +566,15 @@ func TestProjectQualityAndEffectChannels(t *testing.T) {
 				t.Fatalf("project: %s", failure.reason)
 			}
 			if mode == resultModeText {
-				if projected.view.Effect != nil {
-					t.Fatalf("text effect = %+v, want omitted", projected.view.Effect)
+				if projected.view.Effect == nil || projected.view.Effect.State != "observed" {
+					t.Fatalf("text effect = %+v, want observed", projected.view.Effect)
+				}
+				if !textEffectLine(projected, "observed") {
+					t.Fatal("text effect line missing")
 				}
 				if projected.view.Observation.Quality != nil {
 					t.Fatalf("text quality = %+v, want omitted",
 						projected.view.Observation.Quality)
-				}
-				if failure := checkEffectTextLine(projected); failure != nil {
-					t.Fatalf("text effect line: %s", failure.reason)
 				}
 				if failure := checkQualityTextLine(projected); failure != nil {
 					t.Fatalf("text quality line: %s", failure.reason)
@@ -463,8 +590,8 @@ func TestProjectQualityAndEffectChannels(t *testing.T) {
 				t.Fatalf("quality = %+v", quality)
 			}
 			if mode == resultModeBoth {
-				if failure := checkEffectTextLine(projected); failure != nil {
-					t.Fatalf("both text effect: %s", failure.reason)
+				if !textEffectLine(projected, "observed") {
+					t.Fatal("both text effect line missing")
 				}
 				if failure := checkQualityTextLine(projected); failure != nil {
 					t.Fatalf("both text quality: %s", failure.reason)
@@ -473,16 +600,45 @@ func TestProjectQualityAndEffectChannels(t *testing.T) {
 		})
 	}
 
-	t.Run("both mode rejects readable effect", func(t *testing.T) {
-		withEffect := "result v4 ok\neffect=observed\n" +
-			"obs O4821_85\nend result\n"
+	t.Run("both mode rejects definite effect omitted from text", func(t *testing.T) {
+		withoutEffect := "result v4 ok\nobs O4821_85\nend result\n"
 		result := &sdk.CallToolResult{
-			Content:           []sdk.Content{&sdk.TextContent{Text: withEffect}},
+			Content:           []sdk.Content{&sdk.TextContent{Text: withoutEffect}},
 			StructuredContent: payload,
 		}
 		if _, failure := project(result, resultModeBoth); failure == nil ||
-			failure.reason != "text_result_effect_present" {
-			t.Fatalf("failure = %v, want text_result_effect_present", failure)
+			failure.reason != "both_mode_effect_mismatch" {
+			t.Fatalf("failure = %v, want both_mode_effect_mismatch", failure)
+		}
+	})
+
+	t.Run("both mode rejects mismatched definite effect", func(t *testing.T) {
+		mismatched := "result v4 ok\neffect=not_observed\nobs O4821_85\nend result\n"
+		result := &sdk.CallToolResult{
+			Content:           []sdk.Content{&sdk.TextContent{Text: mismatched}},
+			StructuredContent: payload,
+		}
+		if _, failure := project(result, resultModeBoth); failure == nil ||
+			failure.reason != "both_mode_object_mismatch" {
+			t.Fatalf("failure = %v, want both_mode_object_mismatch", failure)
+		}
+	})
+
+	t.Run("both mode rejects readable effect against unknown", func(t *testing.T) {
+		unknownPayload := map[string]any{
+			"operation_id": "P7391_12",
+			"outcome":      outcomeExecuted,
+			"effect":       map[string]any{"state": "unknown"},
+			"observation":  observation,
+		}
+		withEffect := "result v4 ok\neffect=observed\nobs O4821_85\nend result\n"
+		result := &sdk.CallToolResult{
+			Content:           []sdk.Content{&sdk.TextContent{Text: withEffect}},
+			StructuredContent: unknownPayload,
+		}
+		if _, failure := project(result, resultModeBoth); failure == nil ||
+			failure.reason != "both_mode_effect_mismatch" {
+			t.Fatalf("failure = %v, want both_mode_effect_mismatch", failure)
 		}
 	})
 
@@ -498,6 +654,52 @@ func TestProjectQualityAndEffectChannels(t *testing.T) {
 			t.Fatalf("failure = %v, want text_result_obs_quality_present", failure)
 		}
 	})
+}
+
+// TestProjectEffectChannels drives the two definite effect states through the
+// text and both channels and proves the unknown state is omitted from text
+// while the structured channel keeps all three.
+func TestProjectEffectChannels(t *testing.T) {
+	for _, state := range []string{"observed", "not_observed", "unknown"} {
+		t.Run(state, func(t *testing.T) {
+			payload := map[string]any{
+				"operation_id": "P7391_12",
+				"outcome":      outcomeExecuted,
+				"effect":       map[string]any{"state": state},
+			}
+			text := fakeResultText(payload, false)
+			projected, failure := project(&sdk.CallToolResult{
+				Content: []sdk.Content{&sdk.TextContent{Text: text}},
+			}, resultModeText)
+			if failure != nil {
+				t.Fatalf("text project: %s %v", failure.reason, failure.fields)
+			}
+			if state == "unknown" {
+				if projected.view.Effect != nil {
+					t.Fatalf("text effect = %+v, want omitted", projected.view.Effect)
+				}
+				if _, present := projected.object["effect"]; present {
+					t.Fatal("text object carries unknown effect")
+				}
+			} else {
+				if projected.view.Effect == nil || projected.view.Effect.State != state {
+					t.Fatalf("text effect = %+v, want %s", projected.view.Effect, state)
+				}
+				if !textEffectLine(projected, state) {
+					t.Fatalf("text effect line = missing, want effect=%s", state)
+				}
+				if _, present := projected.object["effect"]; !present {
+					t.Fatal("text object omits definite effect")
+				}
+			}
+			if _, failure := project(&sdk.CallToolResult{
+				Content:           []sdk.Content{&sdk.TextContent{Text: text}},
+				StructuredContent: payload,
+			}, resultModeBoth); failure != nil {
+				t.Fatalf("both project: %s %v", failure.reason, failure.fields)
+			}
+		})
+	}
 }
 
 func TestProjectResultModeViolations(t *testing.T) {
@@ -1761,6 +1963,7 @@ func TestCompareResultTextToStructuredOmissions(t *testing.T) {
 		},
 	}
 	text := "result v4 ok op=P7391_12\n" +
+		"effect=observed\n" +
 		"session active mode=virtual origin=P7391_12 started=22:05:10 expires=22:10:10\n" +
 		"obs O4821_85 fg=none at=22:08:55 screen=1080x2400@148\n" +
 		"\n" +
@@ -1783,7 +1986,7 @@ func TestCompareResultTextToStructuredOmissions(t *testing.T) {
 		t.Fatalf("declared omissions rejected: %s %v", failure.reason, failure.fields)
 	}
 
-	t.Run("quality and effect remain structured-only", func(t *testing.T) {
+	t.Run("quality remains structured-only", func(t *testing.T) {
 		structuredBad := deepCloneObject(structured)
 		structuredBad["observation"].(map[string]any)["quality"] = map[string]any{
 			"state": "unstable", "samples": 5, "stop_reason": "max_samples",
