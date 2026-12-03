@@ -15,7 +15,7 @@
 | 方法 | 所有业务端点只接受 `POST`；其他方法返回 `405`，错误码 `invalid_request` |
 | 认证 | `/api/*` 用 `agent_token`；`/v1/control/*` 用 `control_token`；`Authorization: Bearer <token>` |
 | 身份隔离 | agent token 不能访问 `/v1/control/*`，control token 不能访问 `/api/*`；错误为 `401 unauthorized` |
-| 普通契约 | `/api/*` 必须带 `X-Mobile-Use-Contract: 38`，精确相等；缺失或不匹配返回 `409 contract_mismatch` |
+| 普通契约 | `/api/*` 必须带 `X-Mobile-Use-Contract: 39`，精确相等；缺失或不匹配返回 `409 contract_mismatch` |
 | 预分配 P | `/api/*` 可带 `X-Mobile-Use-Operation: P…`；缺省由服务分配。`status` 不使用该头 |
 | 请求体 | 必须是一个 JSON 对象；大小上限：`start`/`status`/`end`/`wait_for` 16 KiB，`observe` 32 KiB，`snap` 8 KiB，`act` 64 KiB，`inspect`/`keepalive`/`diagnose`/`app` 8 KiB，`notify` 16 KiB，`shell` 32 KiB，`sync` 32 KiB，`stop` 8 KiB |
 | 响应 | `Content-Type: application/json; charset=utf-8`，`Cache-Control: no-store` |
@@ -1260,7 +1260,7 @@ raw `swipe` 保持原 from/to 与显式 `duration_ms`（省略默认 300ms），
 
 | 字段 | 必填 | 类型 | 说明 |
 | --- | --- | --- | --- |
-| `contract_version` | 是 | 字符串 | 必须为 `"38"`，否则 `409 contract_mismatch` |
+| `contract_version` | 是 | 字符串 | 必须为 `"39"`，否则 `409 contract_mismatch` |
 | `app_instance_id` | 是 | UUID | App 进程实例；变化会撤销旧归属 |
 | `app_version` | 否（App 应发送） | 字符串 | 仅发行标识 |
 | `selected_mode` | 是 | `virtual`/`primary` | 用户选择 |
@@ -1287,7 +1287,7 @@ raw `swipe` 保持原 from/to 与显式 `duration_ms`（省略默认 300ms），
 
 ```json
 {
-  "contract_version": "38",
+  "contract_version": "39",
   "service_instance_id": "…",
   "control": {
     "revision": 42,
@@ -1332,7 +1332,7 @@ raw `swipe` 保持原 from/to 与显式 `duration_ms`（省略默认 300ms），
 ## 9. `POST /v1/control/stop`
 
 ```json
-{"contract_version":"38","app_instance_id":"…","stop_seq":7,"reason":"user_stop"}
+{"contract_version":"39","app_instance_id":"…","stop_seq":7,"reason":"user_stop"}
 ```
 
 - **不校验普通契约**：`contract_version` 字段存在但不参与准入，服务与 App 契约版本
@@ -1342,7 +1342,7 @@ raw `swipe` 保持原 from/to 与显式 `duration_ms`（省略默认 300ms），
 - 重复或过期 `seq` 不报错，只返回 `state=duplicate`。
 
 ```json
-{"contract_version":"38","service_instance_id":"…","accepted":true,"stop_seq":7,"state":"revoked"}
+{"contract_version":"39","service_instance_id":"…","accepted":true,"stop_seq":7,"state":"revoked"}
 ```
 
 `accepted` 恒为 `true`；`state` 为 `revoked`（绑定时撤销了活动会话）、`recorded`
@@ -1355,7 +1355,7 @@ raw `swipe` 保持原 from/to 与显式 `duration_ms`（省略默认 300ms），
 无认证，只表示进程可应答，不代表设备就绪或资源干净：
 
 ```json
-{"status":"ok","contract_version":"38","service_instance_id":"…","release_version":"0.49.0"}
+{"status":"ok","contract_version":"39","service_instance_id":"…","release_version":"0.50.0"}
 ```
 
 ## 11. 数据对象
@@ -1470,15 +1470,22 @@ Observation 的编码顺序固定为 `status`、`id`、`origin`、`revision`、`
 
 衍生不变式：`matched_base` 且无 `visual` 时 `hint` 恒为空；本次观察已交付有效图片时 `hint`
 永不为 `snap`（客观事实 `visual` 与 `tree_change` 保持原样）；无树失败观察的 `visual`、
-`tree_change` 与 `hint` 全为空。`hint` 只是观察级只读建议，不进入 `recovery`、不改变 O 的
-状态机或输入授权；`snap` 不消费 O、不发布新 O、不续租。
+`tree_change` 与 `hint` 全为空。受控 `scroll` 的首次结果在 `effect` 已提交为 `observed` 或
+`not_observed`、后观察帧的真实视觉分类为空、本次发布的 `visual` 也为空（`visual` 可能因
+delta 同态而省略）且本次发布 `hint=snap` 时，清空该次返回的 `hint`；`tree_change` 与其余
+观察事实不变。`effect=unknown`、后观察帧存在任何视觉分类、本次发布 `visual` 非空或
+`tree_change` 未触发 `snap` 时不改动 `hint`。
+`hint` 只是观察级只读建议，不进入 `recovery`、不改变 O 的状态机或输入授权；`snap` 不消费 O、
+不发布新 O、不续租。
 
 ### Result 与 Effect
 
 ```json
 {"operation_id":"P7","operation_state":"finished","outcome":"executed",
- "phase":"finished","effect":{"state":"observed"},"target_reference":"O3"}
+ "phase":"finished","effect":{"state":"observed"}}
 ```
+
+上方是保留原 `scroll` 操作的 P 视图示例。
 
 `effect` 只有一个成员 `state`：`observed`/`not_observed`/`unknown`。对象在结果中的位置固定为
 `phase` 之后、`target_reference` 之前。只有首次受理的 `scroll` 结果与仍保留该原操作的 P 视图
@@ -1486,33 +1493,69 @@ Observation 的编码顺序固定为 `status`、`id`、`origin`、`revision`、`
 
 | 值 | 含义 |
 | --- | --- |
-| `observed` | 后观察中至少两个内部匹配内容单元沿请求轴同时满足屏幕位移与容器相对位移且同号对一致，同号比例达到固定门限；不要求全覆盖、不要求观察质量 `stable`、不要求与请求方向同号。只表示观察到内容位移，不证明动作因果、方向、距离或滚动成功 |
-| `not_observed` | 只在观察质量为 `stable`、至少 2 个匹配内容单元、前后内容单元计数相同且 100% 唯一匹配、容器四边与沿请求轴的中心位移及尺寸变化都不超过固定容差时成立；不证明到达边界或手势失败 |
-| `unknown` | 无后观察树、后观察失败或撤销、容器不唯一或已失去滚动能力、正交边或容器身份变化、匹配不足、无法解释的尺寸变化，或一致位移不足；不表示“未移动” |
+| `observed` | 后观察中至少两个唯一匹配内容单元沿请求轴同向位移达到 4px（屏幕位移与容器相对位移都要满足）、单个主导内容单元沿请求方向位移达到 4px，或同一容器内发生双向内容换血；不要求全覆盖、不要求观察质量 `stable`，也不要求容器四边不变。只表示观察到内容位移，不证明动作因果、方向、距离或滚动成功 |
+| `not_observed` | 仅在容器四边差都不超过 1px、全部唯一锚点与静止重复件尺寸刚性、观察质量 `stable` 或 `unstable`（真实采样至少 2 帧）、前后单元各至少 2 个且全部配对无剩余、唯一锚点与静止重复件合计至少 2 对、至多 1 个且不超过静止锚点 1/3 的原地改字、全部配对轴向中心位移不超过 1px 时成立；不证明到达边界或手势失败 |
+| `unknown` | 无后观察树、后观察失败或撤销、容器不唯一或已失去滚动能力、匹配不足、未解释的尺寸变化、换血不足或方向冲突；不表示“未移动” |
 
 固定判据由服务策略界定，不是请求字段。派发前的 `pre` 必须是最后一次重验读到的帧，`post` 是后
-观察帧；请求轴由 `direction` 决定。
+观察帧；请求轴由 `direction` 决定。方向对应的预期内容位移符号为：`down`/`right` 为负，
+`up`/`left` 为正。
 
-- **容器守卫**：`pre`/`post` 必须唯一匹配同一容器内容键与祖先链，且两侧公开节点都仍是
-  `scroll` 容器；纵向时左右边、横向时上下边的变化都不超过 1px，且两侧矩形有正面积交集。
-  轴向两边允许变化，但只有四边都不变时才可能推出 `not_observed`。
-- **匹配集**：受控日志中的 `anchors` 与 `coverage` 始终按完整唯一匹配集计数，不进入结果；
-  匹配不足 2 个即 `unknown/insufficient_anchors`。
-- **尺寸与轴向贴边**：宽高差都不超过 1px 才算尺寸稳定。正交轴尺寸变化，或轴向尺寸变化且
-  前后都不贴该轴的视口边缘，直接 `unknown/size_changed`；轴向贴边且仅轴向尺寸变化者只从
-  正证据中排除，不判 `size_changed`。轴向贴边的匹配对即使尺寸恰好相等也不计入正证据，
-  裁剪端点被屏幕或容器改动过的单元同样排除。
-- **正证据**：对每个计入正证据的匹配对同时要求屏幕轴向位移与容器相对轴向位移都达到 2px，
-  按两者的符号组合计数；`len(eligible)>=2` 且最大同号对不少于 2 个、占比不低于 75% 时为
-  `observed`。只满足一个参照的单元不进任何对，但仍留在分母中。
-- **负证据**：未命中正证据后依次要求容器四边不变、全部匹配对尺寸稳定；再要求观察质量
-  `stable`、前后单元计数相同且 100% 唯一匹配、至少两个单元、**全部**匹配对的屏幕轴向中心
-  位移不超过 1px，才返回 `not_observed`。负证据使用完整匹配集与绝对中心，不会因为正证据
-  候选不足而提前退出。
+- **容器条件**：`pre`/`post` 必须唯一匹配同一滚动范围。先按完整内容键（包含文本与描述）和
+  完整祖先内容键链匹配；零命中时再按结构键（包名/类名/resource-id）和结构祖先链匹配，
+  并同时要求后帧原始节点可滚动且可见、公开节点仍是 `scroll` 容器。第二级还要求两侧滚动
+  范围各自裁入自己的屏幕后，请求轴重叠不少于较短轴长的 50%，且正交两边差不超过
+  `max(8, min(前帧正交尺寸, 后帧正交尺寸)/50)` 像素（整数除法；纵向取宽度，横向取高度）。
+  任一级命中两个及以上即视为歧义。两级共用的最终守卫要求纵向左右边、横向上下边差都不
+  超过 1px，且两侧矩形有正面积交集。轴向两边允许变化，但只有四边差都不超过 1px 时才可能
+  推出 `not_observed`。
+- **内容单元**：取容器公开子树内非 `context`、非 `root`、非 `input`、未受保护、有非空
+  label 或公开 resource、裁入容器后有正面积、且没有自身也满足这些条件的后代的节点；
+  同时记录裁入容器后的可见矩形与未裁剪源矩形（`RawBounds` 非空时使用它，否则回退该
+  原始采集节点的 `Bounds`）。轴向中心用 `Top+(Bottom-Top)/2` 与
+  `Left+(Right-Left)/2`，避免负坐标截断偏差。
+- **四步隔离配对**：1）两侧都恰好出现一次的内容键配为唯一锚点；2）剩余重复键中，
+  可见矩形四边差不超过 1px 且尺寸刚性的单元配为静止重复件（先配 0px 完全重合，再配
+  1px 容差）；若两侧都有真实 `RawBounds`，源矩形也须满足同样条件。静止重复件永不进入
+  位移证据；3）前两步配对合计至少 3 对且双方各剩 1 个单元时（此计数不先按位移过滤），
+  若该对结构键、角色与交互性相同，可见矩形四边差不超过 1px 且尺寸刚性，两侧都有真实
+  `RawBounds` 时源矩形也满足同样条件，配为孤立原地改字；4）其余单元按内容键做多重集
+  统计，得到双向净换血。重复键的平移剩余在多重集中自然抵消，不会虚增换血。
+- **正证据**：唯一锚点有两条测量路径。
+  - 可见矩形路径：宽高差都不超过 1px，且前后两帧的请求轴两端都距各自视口边缘超过 1px、
+    请求轴端点都未被屏幕或容器裁剪。
+  - 源矩形路径：两侧都有真实 `RawBounds` 且源矩形尺寸刚性。容器四边差都不超过 1px 时，
+    至少一侧被裁剪即可；其余情况（含容器轴向伸缩或沿轴平移）两侧都必须被裁剪，避免
+    变化后的视口把静止底边单元变成假源锚点。
+  - 其余既未进入可见矩形路径、也不构成非边缘变形的单侧贴边裁剪只跳过，不计入分母。
+  - 每个测量对同时要求屏幕轴向位移与容器相对轴向位移都达到 4px，且符号与请求方向一致。
+    至少 2 个可测单元、至少 2 个同向位移，且同向数占“可测单元 + 非边缘变形单元”的比例
+    不低于 75% 时成立。
+  - 单主导内容单元：只有一个唯一锚点、没有静止重复件与原地改字、没有变形、没有双向
+    换血、双侧剩余都等于各自净换血数、该唯一单元可测且同向位移达到 4px，并满足该单元
+    至少一侧被裁剪或前帧源轴长至少为前帧容器轴长的二分之一时成立。
+  - 换血路径：双向净换血各至少 1 个，且（各至少 2 个，净换血总数 `excessPre+excessPost`
+    占非静止重复槽位 `len(preUnits)+len(postUnits)-2*len(staticDupMatched)` 的 40% 以上；
+    或没有任何唯一锚点、静止重复件与原地改字，且两侧剩余单元全部是净换血）。
+- **负证据**：未命中正证据后，只有容器四边差都不超过 1px、全部唯一锚点与静止重复件在
+  可见矩形上尺寸刚性（两侧都有真实 `RawBounds` 时源矩形也刚性）、观察质量为 `stable`
+  或 `unstable`（真实采样至少 2 帧）、前后单元各至少 2 个、唯一锚点与静止重复件合计至少
+  2 对、全部单元已配对无剩余、至多 1 个且不超过静止锚点 1/3 的原地改字、全部配对在可见
+  中心和双侧可见源中心上的轴向位移都不超过 1px，才返回 `not_observed`。单帧
+  `unknown(not_sampled|budget|unreadable)` 不得推出静止。
+- **日志计数**：无后观察树、后观察失败、撤销或 CPU 预算耗尽可先于匹配返回。正常
+  `anchors` 为全部唯一锚点数（包含因贴边或裁剪不能参与位移测量的配对），
+  `coverage=anchors*100/max(len(preUnits),len(postUnits))`；分母为 0 时记 `0`。结论为
+  `not_observed` 时 `anchors` 改为唯一锚点与静止重复件之和（原地改字不计），`coverage`
+  用同一分母重算。
+  末尾 `unknown` 的诊断原因按 `container_changed`、`size_changed`、
+  `incomplete_coverage`、`unstable_post_frame`、`insufficient_anchors`、
+  `ambiguous_motion` 的顺序记录，不进入结果。
 
-这些数值只界定状态含义，不承诺滚动距离、到达边界或业务成功。负证据只能证明这些可测矩形
-未见位移，不能证明原始内容静止：一个在视口内始终铺满容器的超界单元，可见矩形不变时即使
-真实内容移动也会得到 `not_observed`。
+这些数值只界定状态含义，不承诺滚动距离、到达边界或业务成功。零截图判据只能证明公开
+节点与源矩形的事实：完全不上报内容节点且源矩形不变的封闭 WebView/自绘 Canvas 仍得到
+`unknown`；容器或树的公开事实确实未动时可以得到 `not_observed`，但不证明其内部像素
+未变化。
 
 ### Node
 

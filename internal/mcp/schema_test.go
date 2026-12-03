@@ -86,8 +86,9 @@ func TestDiscoveryDropsResultV3AndObservationScreenPath(t *testing.T) {
 
 // TestDiscoveryOmitsObservationInternals scans every published description
 // and input-schema description together with both discovery instruction paths.
-// The two structured evidence objects remain in result JSON but their field
-// names are absent from the model-facing discovery surface.
+// The sampling quality object and the observation internals remain in result
+// JSON but their field names stay absent from the model-facing discovery
+// surface; the concluded scroll effect is expected discovery copy.
 func TestDiscoveryOmitsObservationInternals(t *testing.T) {
 	catalog, err := json.Marshal(CatalogSnapshot())
 	if err != nil {
@@ -96,12 +97,7 @@ func TestDiscoveryOmitsObservationInternals(t *testing.T) {
 	discovery := strings.ToLower(string(catalog) + "\n" + ServerInstructions())
 	for _, forbidden := range []string{
 		"quality",
-		"effect",
 		"观察质量",
-		"滚动效果",
-		"observed/not_observed/unknown",
-		"observed",
-		"not_observed",
 		"unstable",
 		"内容位移状态",
 		"默认中心", "default_center", "carrier_node", "center_span", "exact → near", "shifted", "tier",

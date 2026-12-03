@@ -1475,7 +1475,14 @@ func expectedResultV4(t *testing.T, raw []byte, isError bool, requestRef ...stri
 	if !ok {
 		t.Fatalf("result is not an object: %s", raw)
 	}
-	delete(root, "effect")
+	// Only the low-confidence unknown state is conditionally omitted from the
+	// text; observed/not_observed stay explicit and any other effect shape is
+	// kept intact by the whole-object json v1 fallback.
+	if effect, ok := root["effect"].(map[string]any); ok {
+		if state, _ := effect["state"].(string); state == protocol.EffectUnknown {
+			delete(root, "effect")
+		}
+	}
 	if outcome, _ := root["outcome"].(string); !isError && outcome == "executed" {
 		if state, _ := root["operation_state"].(string); state == "" {
 			delete(root, "outcome")

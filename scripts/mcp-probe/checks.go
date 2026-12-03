@@ -1072,19 +1072,6 @@ func checkQualityTextLine(projected *callResult) *checkError {
 	return nil
 }
 
-// checkEffectTextLine proves the v4 text projection never carries the
-// structured-only effect fact.
-func checkEffectTextLine(projected *callResult) *checkError {
-	for _, text := range projected.texts {
-		for _, line := range strings.Split(strings.TrimSuffix(text, "\n"), "\n") {
-			if strings.HasPrefix(line, "effect=") || strings.HasPrefix(line, "effect.") {
-				return failf("text_line_unexpected", field("line", "effect"))
-			}
-		}
-	}
-	return nil
-}
-
 func integerString(value *int) string {
 	if value == nil {
 		return "none"

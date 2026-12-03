@@ -91,9 +91,11 @@ MCP 适配器对每次工具调用提供 `both`、`text`、`structured` 三种�
 | `text`（默认） | 紧凑 `result v4` 文本与图片 | 不发送 | 默认模式；只读取文本通道的宿主 |
 | `structured` | 图片；`isError=true` 时附最小 `diagnostic v1` 文本 | 完整 `Result` JSON | 会把结构化结果交给模型或程序的宿主 |
 
-`text`/`both` 的文本是面向调用方的紧凑投影。文本省略整个 `observation.quality` 和
-`effect`，以及 `observation.origin`、`observation.revision`、`observation.actionable_until`、
-`session.agent`、`inspection.origin`、默认 JPEG `media_type`、日期与纳秒部分。
+`text`/`both` 的文本是面向调用方的紧凑投影。文本省略整个 `observation.quality`，并把
+`effect` 投影为明确态单行 `effect=observed`/`effect=not_observed`、条件省略
+`effect=unknown`；同时省略 `observation.origin`、`observation.revision`、
+`observation.actionable_until`、`session.agent`、`inspection.origin`、默认 JPEG
+`media_type`、日期与纳秒部分。
 `/api/*` 与 `both`/`structured` 的
 `structuredContent` 完整无损保留 `Result` JSON，含全部审计字段、三态与空集合语义。需要
 精确机器字段时使用 `structured` 或 `both`，逐项规则见 [MCP 入口](mcp.md)。
@@ -201,7 +203,7 @@ HTTP 宿主在原有 `Authorization` 头之外按需添加：
 
 ```text
 Authorization: Bearer <接入密钥>
-X-Mobile-Use-Contract: 38
+X-Mobile-Use-Contract: 39
 Content-Type: application/json; charset=utf-8
 ```
 
@@ -209,7 +211,7 @@ Content-Type: application/json; charset=utf-8
 $accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
     Authorization           = "Bearer $accessToken"
-    'X-Mobile-Use-Contract' = '38'
+    'X-Mobile-Use-Contract' = '39'
 }
 Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
   -Headers $headers -ContentType 'application/json' -Body '{}'
@@ -398,7 +400,7 @@ $snap.image.screen       # 准入时会话绑定显示的几何快照
 $accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
     Authorization           = "Bearer $accessToken"
-    'X-Mobile-Use-Contract' = '38'
+    'X-Mobile-Use-Contract' = '39'
 }
 $start = Invoke-RestMethod http://127.0.0.1:18881/api/start -Method Post `
   -Headers $headers -ContentType 'application/json' -Body '{}'

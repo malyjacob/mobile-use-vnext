@@ -236,10 +236,40 @@ func TestResultV4QualityEffectOmissionBoundaries(t *testing.T) {
 		`"quality":{"state":"unknown","samples":1,"stop_reason":"unreadable"}}}`), true)
 	requireTestNotContains(t, unknown, "quality=")
 
-	effect := assertResultTextParity(t, []byte(`{"outcome":"executed","effect":{"state":"observed"}}`), false)
-	requireTestNotContains(t, effect, "effect=")
+	observed := assertResultTextParity(t, []byte(`{"outcome":"executed","effect":{"state":"observed"}}`), false)
+	requireTestContains(t, observed, "\neffect=observed\n")
+	notObserved := assertResultTextParity(t, []byte(`{"outcome":"executed","effect":{"state":"not_observed"}}`), false)
+	requireTestContains(t, notObserved, "\neffect=not_observed\n")
 	unknownEffect := assertResultTextParity(t, []byte(`{"outcome":"uncertain","effect":{"state":"unknown"}}`), false)
 	requireTestNotContains(t, unknownEffect, "effect=")
+	// A future legal state token stays representable instead of being dropped.
+	future := assertResultTextParity(t, []byte(`{"outcome":"executed","effect":{"state":"future_state"}}`), false)
+	requireTestContains(t, future, "\neffect=future_state\n")
+	// Every shape outside the closed single-state-token object falls back as a
+	// whole through json v1; no effect= line is emitted and /effect/state is
+	// never split.
+	for _, rawEffect := range []string{
+		`null`,
+		`{}`,
+		`[]`,
+		`{"state":1}`,
+		`{"state":""}`,
+		`{"state":"not a token"}`,
+		`{"state":"observed","x":1}`,
+		`{"State":"observed"}`,
+	} {
+		t.Run("fallback/"+rawEffect, func(t *testing.T) {
+			text := assertResultTextParity(t, []byte(`{"operation_id":"P1","outcome":"executed","effect":`+rawEffect+`}`), false)
+			requireTestContains(t, text, `json v1 path="/effect" value=`)
+			requireTestNotContains(t, text, "effect=")
+			requireTestNotContains(t, text, `path="/effect/state"`)
+		})
+	}
+	// A repeated state member is invalid at the renderer boundary even though the
+	// outer decoder rejects duplicate names before reaching it.
+	if line, ok := renderEffectV4([]byte(`{"state":"observed","state":"observed"}`)); ok || line != "" {
+		t.Fatalf("repeated state rendered as %q, want whole-object rejection", line)
+	}
 }
 
 func TestResultV4ScreenAndRotationRules(t *testing.T) {

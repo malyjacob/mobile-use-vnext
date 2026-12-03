@@ -40,10 +40,11 @@ const (
 // integer percent, so the decision is exact integer arithmetic.
 const (
 	effectMinAnchors         = 2
-	effectMinDisplacementPx  = 2
+	effectMinDisplacementPx  = 4
 	effectConsensusPercent   = 75
 	effectNoMoveTolerancePx  = 1
 	effectMaxSizeDeltaPx     = 1
+	effectTurnoverMinPercent = 40
 	effectCPUBudgetMS        = 100
 	effectReasonPostFailed   = "post_observation_failed"
 	effectReasonContainer    = "container_changed"
@@ -2002,22 +2003,127 @@ func sameContentChain(a, b []contentKey) bool {
 	return true
 }
 
-// matchScrollContainer looks for exactly one post node with the same content
-// key and the same content-key ancestry as the pre container. Bounds are
-// ignored here; they are compared separately.
-func matchScrollContainer(pre *scrollFrame, post *device.Capture) (int, bool) {
+// structuralKeyOf is the bounds-free identity used by the resilient container
+// match. It deliberately drops Text and Description so a collapsing title or a
+// badge refresh on the container or an ancestor cannot hide the same scope.
+func structuralKeyOf(node *device.RawNode) contentKey {
+	return contentKey{
+		Package: node.Package, Class: node.ClassName, ResourceID: node.ResourceID,
+	}
+}
+
+// structuralChainOf returns the structural keys of the ancestors, nearest
+// first. It is bounded by the capture length so a malformed parent cycle cannot
+// loop.
+func structuralChainOf(capture *device.Capture, index int) []contentKey {
+	if capture == nil || index < 0 || index >= len(capture.Nodes) {
+		return nil
+	}
+	var chain []contentKey
+	parent := capture.Nodes[index].Parent
+	for count := 0; parent >= 0 && parent < len(capture.Nodes) && count < len(capture.Nodes); count++ {
+		chain = append(chain, structuralKeyOf(&capture.Nodes[parent]))
+		parent = capture.Nodes[parent].Parent
+	}
+	return chain
+}
+
+func sameStructuralChain(a, b []contentKey) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// publicNodesByRawIndex maps every published node to its raw index in one
+// traversal, so resilient matching never re-scans the whole public tree for
+// every candidate node.
+func publicNodesByRawIndex(projection *Projection) map[int]*protocol.Node {
+	mapping := make(map[int]*protocol.Node)
+	if projection == nil || projection.Tree == nil || projection.Tree.Root == nil {
+		return mapping
+	}
+	byRef := make(map[string]*protocol.Node, len(projection.Source))
+	var walk func(node *protocol.Node)
+	walk = func(node *protocol.Node) {
+		if node == nil {
+			return
+		}
+		byRef[node.Ref] = node
+		for _, child := range node.Children {
+			walk(child)
+		}
+	}
+	walk(projection.Tree.Root)
+	for ref, index := range projection.Source {
+		if node := byRef[ref]; node != nil {
+			mapping[index] = node
+		}
+	}
+	return mapping
+}
+
+// matchScrollContainer looks for exactly one post node that is the same scroll
+// scope. The exact pass keeps the full content key and content-key ancestry. A
+// zero-hit exact pass falls back to the structural key (package/class/resource)
+// with the structural ancestry, still gated by the published scroll capability
+// and the scope geometry. Two or more hits on either level are ambiguous and
+// never guessed.
+func matchScrollContainer(pre *scrollFrame, post *Projection, direction string) (int, bool) {
 	if pre == nil || pre.capture == nil || pre.containerIndex < 0 ||
-		pre.containerIndex >= len(pre.capture.Nodes) || post == nil {
+		pre.containerIndex >= len(pre.capture.Nodes) || post == nil || post.Capture == nil {
 		return -1, false
 	}
 	wantKey := contentKeyOf(&pre.capture.Nodes[pre.containerIndex])
 	wantChain := contentChainOf(pre.capture, pre.containerIndex)
 	found := -1
-	for index := range post.Nodes {
-		if contentKeyOf(&post.Nodes[index]) != wantKey {
+	for index := range post.Capture.Nodes {
+		if contentKeyOf(&post.Capture.Nodes[index]) != wantKey {
 			continue
 		}
-		if !sameContentChain(contentChainOf(post, index), wantChain) {
+		if !sameContentChain(contentChainOf(post.Capture, index), wantChain) {
+			continue
+		}
+		if found >= 0 {
+			return -1, false
+		}
+		found = index
+	}
+	if found >= 0 {
+		return found, true
+	}
+	prePublic := publicNodeByRawIndex(pre.projection, pre.containerIndex)
+	if prePublic == nil || prePublic.Bounds == nil {
+		return -1, false
+	}
+	preRect := rectFromBounds(prePublic.Bounds)
+	preScreen := pre.capture.Display.Bounds()
+	postScreen := post.Capture.Display.Bounds()
+	wantStruct := structuralKeyOf(&pre.capture.Nodes[pre.containerIndex])
+	wantStructChain := structuralChainOf(pre.capture, pre.containerIndex)
+	publicByRaw := publicNodesByRawIndex(post)
+	found = -1
+	for index := range post.Capture.Nodes {
+		raw := &post.Capture.Nodes[index]
+		if !raw.Scrollable || !raw.Visible {
+			continue
+		}
+		if structuralKeyOf(raw) != wantStruct {
+			continue
+		}
+		if !sameStructuralChain(structuralChainOf(post.Capture, index), wantStructChain) {
+			continue
+		}
+		public := publicByRaw[index]
+		if public == nil || !isScrollContainer(public) || public.Bounds == nil {
+			continue
+		}
+		if !sameScrollScope(preRect, rectFromBounds(public.Bounds), preScreen, postScreen, direction) {
 			continue
 		}
 		if found >= 0 {
@@ -2029,24 +2135,38 @@ func matchScrollContainer(pre *scrollFrame, post *device.Capture) (int, bool) {
 }
 
 // scrollContentUnit is one leaf content unit of the container subtree. Its
-// bounds are clipped to the container; only clipped size and center are used.
-// raw keeps the source rectangle before the screen and container clipping, so
-// the classification can prove that the axis endpoints did not move because of
-// a clipping window.
+// clipped rectangle is used for visible geometry, while raw keeps the source
+// rectangle before the screen and container clipping. hasRaw records whether
+// RawBounds carried real source geometry, so a missing RawBounds never turns a
+// display-clipped rectangle into false off-screen evidence.
 type scrollContentUnit struct {
-	key  contentKey
-	rect device.Rect
-	raw  device.Rect
+	key         contentKey
+	structKey   contentKey
+	role        protocol.Role
+	interactive bool
+	rect        device.Rect
+	raw         device.Rect
+	hasRaw      bool
 }
 
 func (u scrollContentUnit) width() int  { return u.rect.Width() }
 func (u scrollContentUnit) height() int { return u.rect.Height() }
 
+// axisCenter uses Top+(Bottom-Top)/2 so negative raw coordinates cannot be
+// skewed by integer division toward zero.
 func (u scrollContentUnit) axisCenter(vertical bool) int {
+	return boxAxisCenter(u.rect, vertical)
+}
+
+func (u scrollContentUnit) rawAxisCenter(vertical bool) int {
+	return boxAxisCenter(u.raw, vertical)
+}
+
+func (u scrollContentUnit) rawAxisExtent(vertical bool) int {
 	if vertical {
-		return (u.rect.Top + u.rect.Bottom) / 2
+		return u.raw.Height()
 	}
-	return (u.rect.Left + u.rect.Right) / 2
+	return u.raw.Width()
 }
 
 // axisClipped reports whether the axis endpoints differ from the source
@@ -2056,6 +2176,21 @@ func (u scrollContentUnit) axisClipped(vertical bool) bool {
 		return u.rect.Top != u.raw.Top || u.rect.Bottom != u.raw.Bottom
 	}
 	return u.rect.Left != u.raw.Left || u.rect.Right != u.raw.Right
+}
+
+// boxAxisCenter is the midpoint of one box along the request axis.
+func boxAxisCenter(rect device.Rect, vertical bool) int {
+	if vertical {
+		return rect.Top + (rect.Bottom-rect.Top)/2
+	}
+	return rect.Left + (rect.Right-rect.Left)/2
+}
+
+// rectRigid reports whether two rectangles keep the same width and height
+// within the fixed size tolerance.
+func rectRigid(a, b device.Rect) bool {
+	return absInt(a.Width()-b.Width()) <= effectMaxSizeDeltaPx &&
+		absInt(a.Height()-b.Height()) <= effectMaxSizeDeltaPx
 }
 
 // scrollContentUnits collects the leaf content units of one published container
@@ -2093,11 +2228,18 @@ func scrollContentUnits(projection *Projection, containerIndex int) []scrollCont
 				index >= 0 && index < len(projection.Capture.Nodes) {
 				raw := &projection.Capture.Nodes[index]
 				source := raw.RawBounds
-				if source.Empty() {
+				hasRaw := !source.Empty()
+				if !hasRaw {
 					source = raw.Bounds
 				}
 				units = append(units, scrollContentUnit{
-					key: contentKeyOf(raw), rect: clip, raw: source,
+					key:       contentKeyOf(raw),
+					structKey: structuralKeyOf(raw),
+					role:      node.Role,
+					// Public actions are the published interaction capability; an
+					// input role is interactive even when its action list is empty.
+					interactive: len(node.Actions) > 0 || node.Role == protocol.RoleInput,
+					rect:        clip, raw: source, hasRaw: hasRaw,
 				})
 			}
 		}
@@ -2134,31 +2276,221 @@ type matchedScrollUnit struct {
 	pre, post scrollContentUnit
 }
 
-// matchScrollUnits matches units by bounds-free content key. A key that is not
-// unique on either side never matches; partial coverage is allowed.
-func matchScrollUnits(pre, post []scrollContentUnit) []matchedScrollUnit {
+// scrollUnitPairing is the isolated four-pass classification of one frame pair.
+// unique anchors are the only displacement evidence; static duplicate pairs
+// only prove reproducible slots stood still; one isolated in-place update is a
+// tolerated live indicator.
+type scrollUnitPairing struct {
+	unique        []matchedScrollUnit
+	static        []matchedScrollUnit
+	inPlaceCount  int
+	settled       int
+	remAfterPre   int
+	remAfterPost  int
+	excessPre     int
+	excessPost    int
+	turnoverUnits int
+}
+
+// pairScrollContentUnits applies the four isolated matching passes in order:
+//  1. content keys that are exactly unique on both sides;
+//  2. repeated keys that occupy the same rectangle (0px first, then the fixed
+//     tolerance), never promoted into displacement anchors;
+//  3. one leftover pair whose text changed in place, only when at least three
+//     settled anchors surround it;
+//  4. the multiset difference of everything still unmatched, which is the
+//     turnover evidence.
+//
+// The budget callback is sampled inside the quadratic duplicate-key scan; a
+// pathological repeated bucket must return cpu_budget instead of running past
+// the fixed lock-free inference budget.
+func pairScrollContentUnits(pre, post []scrollContentUnit,
+	expired func() bool) (scrollUnitPairing, bool) {
+	pairing := scrollUnitPairing{}
+	preUsed := make([]bool, len(pre))
+	postUsed := make([]bool, len(post))
+	checks := 0
+	budgetExceeded := func() bool {
+		if expired == nil {
+			return false
+		}
+		checks++
+		if checks&63 != 0 {
+			return false
+		}
+		return expired()
+	}
+
+	// Pass 1: exactly unique content keys on both sides.
 	preCount := make(map[contentKey]int, len(pre))
-	for _, unit := range pre {
-		preCount[unit.key]++
-	}
 	postCount := make(map[contentKey]int, len(post))
-	postByKey := make(map[contentKey]scrollContentUnit, len(post))
-	for _, unit := range post {
-		postCount[unit.key]++
-		postByKey[unit.key] = unit
+	postByKey := make(map[contentKey]int, len(post))
+	for index := range pre {
+		preCount[pre[index].key]++
 	}
-	var matched []matchedScrollUnit
-	for _, unit := range pre {
-		if preCount[unit.key] != 1 || postCount[unit.key] != 1 {
+	for index := range post {
+		postCount[post[index].key]++
+		postByKey[post[index].key] = index
+	}
+	for index := range pre {
+		if budgetExceeded() {
+			return pairing, true
+		}
+		key := pre[index].key
+		if preCount[key] != 1 || postCount[key] != 1 {
 			continue
 		}
-		other, ok := postByKey[unit.key]
+		other, ok := postByKey[key]
 		if !ok {
 			continue
 		}
-		matched = append(matched, matchedScrollUnit{pre: unit, post: other})
+		preUsed[index], postUsed[other] = true, true
+		pairing.unique = append(pairing.unique,
+			matchedScrollUnit{pre: pre[index], post: post[other]})
 	}
-	return matched
+
+	// Pass 2: repeated keys sitting in the same clipped and raw rectangle are
+	// static duplicate slots, never displacement evidence. Two deterministic
+	// rounds (exact first, then the fixed tolerance) remove the order ambiguity
+	// a non-transitive tolerance alone would introduce.
+	preRemaining := make(map[contentKey][]int, len(pre))
+	postRemaining := make(map[contentKey][]int, len(post))
+	for index := range pre {
+		if !preUsed[index] {
+			preRemaining[pre[index].key] = append(preRemaining[pre[index].key], index)
+		}
+	}
+	for index := range post {
+		if !postUsed[index] {
+			postRemaining[post[index].key] = append(postRemaining[post[index].key], index)
+		}
+	}
+	for key, preIndexes := range preRemaining {
+		postIndexes, ok := postRemaining[key]
+		if !ok {
+			continue
+		}
+		postPaired := make([]bool, len(postIndexes))
+		matchStatic := func(index, postIndex int) {
+			preUsed[index], postUsed[postIndex] = true, true
+			pairing.static = append(pairing.static,
+				matchedScrollUnit{pre: pre[index], post: post[postIndex]})
+		}
+		for _, index := range preIndexes {
+			for position, postIndex := range postIndexes {
+				if budgetExceeded() {
+					return pairing, true
+				}
+				if postPaired[position] {
+					continue
+				}
+				if !rectsEqualWithin(pre[index].rect, post[postIndex].rect, 0) {
+					continue
+				}
+				if pre[index].hasRaw && post[postIndex].hasRaw &&
+					!rectsEqualWithin(pre[index].raw, post[postIndex].raw, 0) {
+					continue
+				}
+				postPaired[position] = true
+				matchStatic(index, postIndex)
+				break
+			}
+		}
+		for _, index := range preIndexes {
+			if preUsed[index] {
+				continue
+			}
+			for position, postIndex := range postIndexes {
+				if budgetExceeded() {
+					return pairing, true
+				}
+				if postPaired[position] {
+					continue
+				}
+				if !rectsEqualWithin(pre[index].rect, post[postIndex].rect,
+					effectNoMoveTolerancePx) ||
+					!rectRigid(pre[index].rect, post[postIndex].rect) {
+					continue
+				}
+				if pre[index].hasRaw && post[postIndex].hasRaw &&
+					(!rectsEqualWithin(pre[index].raw, post[postIndex].raw,
+						effectNoMoveTolerancePx) ||
+						!rectRigid(pre[index].raw, post[postIndex].raw)) {
+					continue
+				}
+				postPaired[position] = true
+				matchStatic(index, postIndex)
+				break
+			}
+		}
+	}
+	pairing.settled = len(pairing.unique) + len(pairing.static)
+
+	// Pass 3: one isolated in-place text update, only when the settled anchors
+	// dominate and exactly one unit is left on each side.
+	var remPre, remPost []int
+	for index := range pre {
+		if !preUsed[index] {
+			remPre = append(remPre, index)
+		}
+	}
+	for index := range post {
+		if !postUsed[index] {
+			remPost = append(remPost, index)
+		}
+	}
+	if pairing.settled >= 3 && len(remPre) == 1 && len(remPost) == 1 {
+		index, postIndex := remPre[0], remPost[0]
+		if pre[index].structKey == post[postIndex].structKey &&
+			pre[index].role == post[postIndex].role &&
+			pre[index].interactive == post[postIndex].interactive &&
+			rectsEqualWithin(pre[index].rect, post[postIndex].rect,
+				effectNoMoveTolerancePx) &&
+			rectRigid(pre[index].rect, post[postIndex].rect) &&
+			(!pre[index].hasRaw || !post[postIndex].hasRaw ||
+				(rectsEqualWithin(pre[index].raw, post[postIndex].raw,
+					effectNoMoveTolerancePx) &&
+					rectRigid(pre[index].raw, post[postIndex].raw))) {
+			preUsed[index], postUsed[postIndex] = true, true
+			pairing.inPlaceCount = 1
+		}
+	}
+
+	// Pass 4: the multiset difference of everything still unmatched. Same-key
+	// leftovers cancel each other, so a translated repeated key never becomes
+	// both an exit and an entry.
+	preRemCount := make(map[contentKey]int, len(pre))
+	postRemCount := make(map[contentKey]int, len(post))
+	for index := range pre {
+		if budgetExceeded() {
+			return pairing, true
+		}
+		if !preUsed[index] {
+			preRemCount[pre[index].key]++
+			pairing.remAfterPre++
+		}
+	}
+	for index := range post {
+		if budgetExceeded() {
+			return pairing, true
+		}
+		if !postUsed[index] {
+			postRemCount[post[index].key]++
+			pairing.remAfterPost++
+		}
+	}
+	for key, count := range preRemCount {
+		if count > postRemCount[key] {
+			pairing.excessPre += count - postRemCount[key]
+		}
+	}
+	for key, count := range postRemCount {
+		if count > preRemCount[key] {
+			pairing.excessPost += count - preRemCount[key]
+		}
+	}
+	pairing.turnoverUnits = len(pre) + len(post) - 2*len(pairing.static)
+	return pairing, false
 }
 
 // scrollEffectResult is the complete diagnostic of one effect inference. Only
@@ -2209,11 +2541,9 @@ func rectsEqualWithin(a, b device.Rect, tolerance int) bool {
 		absInt(a.Right-b.Right) <= tolerance && absInt(a.Bottom-b.Bottom) <= tolerance
 }
 
-// scrollEligibleUnit reports whether one matched pair may contribute positive
-// displacement evidence. A pair must be size stable, must not touch an axial
-// viewport edge in either frame, and must not have had its axis endpoints moved
-// by a clipping window. An equal-size clipped window can still drift with the
-// viewport, so equal size alone is not enough.
+// scrollEligibleUnit is case I of positive evidence: one matched pair inside
+// the viewport, size stable on the clipped rectangle, not touching an axial
+// viewport edge in either frame, and not clipped by the container window.
 func scrollEligibleUnit(pair matchedScrollUnit, preViewport, postViewport device.Rect,
 	vertical bool) bool {
 	if absInt(pair.post.width()-pair.pre.width()) > effectMaxSizeDeltaPx ||
@@ -2227,11 +2557,49 @@ func scrollEligibleUnit(pair matchedScrollUnit, preViewport, postViewport device
 	return !pair.pre.axisClipped(vertical) && !pair.post.axisClipped(vertical)
 }
 
-func scrollSign(value int) int {
-	if value < 0 {
-		return 0
+// scrollRawEligibleUnit is case II of positive evidence: an oversized text unit
+// whose clipped rectangle contributes no movement proof may use its unclipped
+// RawBounds. Both source rectangles must stay rigid; a static container accepts
+// one-sided clipping as proof that the OS reported real off-screen content,
+// while a resized container requires both frames clipped so a shrunken viewport
+// cannot expose a static bottom node as a false raw anchor.
+func scrollRawEligibleUnit(pair matchedScrollUnit, containerUnchanged, vertical bool) bool {
+	if !pair.pre.hasRaw || !pair.post.hasRaw {
+		return false
 	}
-	return 1
+	if !rectRigid(pair.pre.raw, pair.post.raw) {
+		return false
+	}
+	preClipped := pair.pre.axisClipped(vertical)
+	postClipped := pair.post.axisClipped(vertical)
+	if containerUnchanged {
+		return preClipped || postClipped
+	}
+	return preClipped && postClipped
+}
+
+// signedSign returns the direction of value: -1, 0 or +1.
+func signedSign(value int) int {
+	switch {
+	case value < 0:
+		return -1
+	case value > 0:
+		return 1
+	}
+	return 0
+}
+
+// expectedScrollSign maps the request direction to the expected content
+// displacement sign. A finger moving up (down scroll) moves content up
+// (negative), and the transposed horizontal directions follow the same rule.
+func expectedScrollSign(direction string) int {
+	switch direction {
+	case protocol.ScrollDirectionDown, protocol.ScrollDirectionRight:
+		return -1
+	case protocol.ScrollDirectionUp, protocol.ScrollDirectionLeft:
+		return 1
+	}
+	return 0
 }
 
 // computeScrollEffect is the pure CPU effect inference. It reads only the two
@@ -2258,9 +2626,15 @@ func computeScrollEffect(pre *scrollFrame, post *observationState,
 		result.Reason = effectReasonCPUBudget
 		return result
 	}
-	postIndex, matchedContainer := matchScrollContainer(pre, post.Projection.Capture)
+	postIndex, matchedContainer := matchScrollContainer(pre, post.Projection, direction)
 	if !matchedContainer {
-		result.Reason = effectReasonContainer
+		// A scan that ran out of budget must say so, not pretend the container
+		// changed.
+		if expired() {
+			result.Reason = effectReasonCPUBudget
+		} else {
+			result.Reason = effectReasonContainer
+		}
 		return result
 	}
 	if expired() {
@@ -2299,120 +2673,201 @@ func computeScrollEffect(pre *scrollFrame, post *observationState,
 		return result
 	}
 	units := max(len(preUnits), len(postUnits))
-	matched := matchScrollUnits(preUnits, postUnits)
-	// The published counters always describe the full matched set, never the
-	// filtered positive-evidence subset.
-	result.Anchors = len(matched)
-	if units > 0 {
-		result.Coverage = len(matched) * 100 / units
-	}
-	if len(matched) < effectMinAnchors {
-		result.Reason = effectReasonInsufficient
+	pairing, pairingBudgetExceeded := pairScrollContentUnits(preUnits, postUnits, expired)
+	if pairingBudgetExceeded {
+		result.Reason = effectReasonCPUBudget
 		return result
 	}
+	// The published counters describe the unique displacement anchors, except
+	// for a not_observed conclusion where they describe every settled anchor.
+	result.Anchors = len(pairing.unique)
+	if units > 0 {
+		result.Coverage = len(pairing.unique) * 100 / units
+	}
+	if expired() {
+		result.Reason = effectReasonCPUBudget
+		return result
+	}
+	// The full settled set (unique anchors and static repeated slots) must keep
+	// its visible and raw size; only the unique set contributes movement.
 	allUnitsRigid := true
 	maxMoveAll := 0
-	eligible := make([]matchedScrollUnit, 0, len(matched))
-	for _, pair := range matched {
-		widthDelta := absInt(pair.post.width() - pair.pre.width())
-		heightDelta := absInt(pair.post.height() - pair.pre.height())
+	updateRigidity := func(pair matchedScrollUnit) {
+		if !rectRigid(pair.pre.rect, pair.post.rect) ||
+			(pair.pre.hasRaw && pair.post.hasRaw &&
+				!rectRigid(pair.pre.raw, pair.post.raw)) {
+			allUnitsRigid = false
+		}
+		move := absInt(pair.post.axisCenter(vertical) - pair.pre.axisCenter(vertical))
+		if pair.pre.hasRaw && pair.post.hasRaw {
+			rawMove := absInt(pair.post.rawAxisCenter(vertical) -
+				pair.pre.rawAxisCenter(vertical))
+			if rawMove > move {
+				move = rawMove
+			}
+		}
+		if move > maxMoveAll {
+			maxMoveAll = move
+		}
+	}
+	for _, pair := range pairing.unique {
+		updateRigidity(pair)
+	}
+	for _, pair := range pairing.static {
+		updateRigidity(pair)
+	}
+	if expired() {
+		result.Reason = effectReasonCPUBudget
+		return result
+	}
+	// Positive evidence needs a measurement rectangle per pair: the clipped
+	// rectangle when the pair is fully inside and stable, or the raw source
+	// rectangle when a clipping window hides an oversized unit.
+	type eligibleScrollUnit struct {
+		preBox, postBox device.Rect
+	}
+	var eligible []eligibleScrollUnit
+	deformed := 0
+	for _, pair := range pairing.unique {
+		if scrollEligibleUnit(pair, preRect, postRect, vertical) {
+			eligible = append(eligible, eligibleScrollUnit{preBox: pair.pre.rect, postBox: pair.post.rect})
+			continue
+		}
+		if scrollRawEligibleUnit(pair, containerUnchanged, vertical) {
+			eligible = append(eligible, eligibleScrollUnit{preBox: pair.pre.raw, postBox: pair.post.raw})
+			continue
+		}
+		// A deformation away from the axial viewport edges cannot be explained
+		// by clipping, so it vetoes the consensus. A pure axial clipping change
+		// on an edge is safely skipped instead.
+		useRaw := pair.pre.hasRaw && pair.post.hasRaw &&
+			(pair.pre.axisClipped(vertical) || pair.post.axisClipped(vertical))
+		preBox, postBox := pair.pre.rect, pair.post.rect
+		if useRaw {
+			preBox, postBox = pair.pre.raw, pair.post.raw
+		}
+		widthDelta := absInt(postBox.Width() - preBox.Width())
+		heightDelta := absInt(postBox.Height() - preBox.Height())
 		axisDelta, orthogonalDelta := widthDelta, heightDelta
 		if vertical {
 			axisDelta, orthogonalDelta = heightDelta, widthDelta
 		}
-		if widthDelta > effectMaxSizeDeltaPx || heightDelta > effectMaxSizeDeltaPx {
-			allUnitsRigid = false
-		}
-		// Only an axial size change that touches an axial viewport edge may be
-		// excluded: an equal-size clipped window can drift with the viewport, and
-		// an interior deformation cannot be explained by clipping at all.
 		if orthogonalDelta > effectMaxSizeDeltaPx ||
 			(axisDelta > effectMaxSizeDeltaPx &&
 				!touchScrollAxisEdge(pair.pre.rect, preRect, vertical) &&
 				!touchScrollAxisEdge(pair.post.rect, postRect, vertical)) {
-			result.Reason = effectReasonSize
-			return result
-		}
-		delta := pair.post.axisCenter(vertical) - pair.pre.axisCenter(vertical)
-		if absInt(delta) > maxMoveAll {
-			maxMoveAll = absInt(delta)
-		}
-		if scrollEligibleUnit(pair, preRect, postRect, vertical) {
-			eligible = append(eligible, pair)
+			deformed++
 		}
 	}
 	if expired() {
 		result.Reason = effectReasonCPUBudget
 		return result
 	}
-	// Positive evidence needs both frames of reference: screen displacement alone
-	// would count content that merely follows the container, and container
-	// relative displacement alone would count a viewport that only changed size.
+	// Positive evidence needs both frames of reference and the requested
+	// direction: screen displacement alone would count content that merely
+	// follows the container, container-relative displacement alone would count a
+	// viewport that only changed size, and an opposite sign is a rebound.
 	preOrigin, postOrigin := preRect.Top, postRect.Top
 	if !vertical {
 		preOrigin, postOrigin = preRect.Left, postRect.Left
 	}
-	var buckets [2][2]int
-	for _, pair := range eligible {
-		absolute := pair.post.axisCenter(vertical) - pair.pre.axisCenter(vertical)
-		relative := (pair.post.axisCenter(vertical) - postOrigin) -
-			(pair.pre.axisCenter(vertical) - preOrigin)
+	expectedSign := expectedScrollSign(direction)
+	expectedMovers := 0
+	for _, unit := range eligible {
+		preCenter := boxAxisCenter(unit.preBox, vertical)
+		postCenter := boxAxisCenter(unit.postBox, vertical)
+		absolute := postCenter - preCenter
+		relative := (postCenter - postOrigin) - (preCenter - preOrigin)
 		if absInt(absolute) < effectMinDisplacementPx || absInt(relative) < effectMinDisplacementPx {
 			continue
 		}
-		buckets[scrollSign(absolute)][scrollSign(relative)]++
+		if signedSign(absolute) == expectedSign && signedSign(relative) == expectedSign {
+			expectedMovers++
+		}
 	}
 	if expired() {
 		result.Reason = effectReasonCPUBudget
 		return result
 	}
-	dominant := 0
-	for _, row := range buckets {
-		for _, count := range row {
-			if count > dominant {
-				dominant = count
-			}
-		}
-	}
-	if len(eligible) >= effectMinAnchors && dominant >= effectMinAnchors &&
-		dominant*100 >= len(eligible)*effectConsensusPercent {
-		if expired() {
-			result.Reason = effectReasonCPUBudget
-			return result
-		}
+	// P1: multi-anchor consensus or the single dominant content unit.
+	if len(eligible) >= effectMinAnchors && expectedMovers >= effectMinAnchors &&
+		expectedMovers*100 >= (len(eligible)+deformed)*effectConsensusPercent {
 		result.State = protocol.EffectObserved
 		result.Reason = ""
 		return result
 	}
-	// Negative evidence keeps the pre-proposal semantics: the four container
-	// edges and every matched unit must be stable, and it uses the full matched
-	// set with absolute centers. It cannot prove that raw content stood still
-	// when a clipping window hides it.
-	if !containerUnchanged {
-		result.Reason = effectReasonContainer
-		return result
+	if len(pairing.unique) == 1 && len(pairing.static) == 0 && pairing.inPlaceCount == 0 &&
+		deformed == 0 && len(eligible) == 1 && expectedMovers == 1 &&
+		(pairing.excessPre == 0 || pairing.excessPost == 0) &&
+		pairing.excessPre == pairing.remAfterPre &&
+		pairing.excessPost == pairing.remAfterPost {
+		pair := pairing.unique[0]
+		containerExtent := preRect.Height()
+		if !vertical {
+			containerExtent = preRect.Width()
+		}
+		if pair.pre.axisClipped(vertical) || pair.post.axisClipped(vertical) ||
+			int64(pair.pre.rawAxisExtent(vertical))*2 >= int64(containerExtent) {
+			result.State = protocol.EffectObserved
+			result.Reason = ""
+			return result
+		}
 	}
-	if !allUnitsRigid {
-		result.Reason = effectReasonSize
-		return result
+	// P2: two-way content turnover inside the same container. The duplicate
+	// static slots are removed from the denominator, and same-key leftovers
+	// cancel in the multiset difference so a translated repeated control never
+	// fabricates turnover. The zero-anchor branch requires every remaining unit
+	// to be a real net replacement, not a same-key leftover hiding inside a
+	// partially refreshed page.
+	if pairing.excessPre >= 1 && pairing.excessPost >= 1 {
+		if (pairing.excessPre >= 2 && pairing.excessPost >= 2 &&
+			pairing.turnoverUnits > 0 &&
+			(pairing.excessPre+pairing.excessPost)*100 >=
+				pairing.turnoverUnits*effectTurnoverMinPercent) ||
+			(len(pairing.unique) == 0 && len(pairing.static) == 0 &&
+				pairing.inPlaceCount == 0 &&
+				pairing.excessPre == pairing.remAfterPre &&
+				pairing.excessPost == pairing.remAfterPost) {
+			result.State = protocol.EffectObserved
+			result.Reason = ""
+			return result
+		}
 	}
-	if quality != nil && quality.State == protocol.QualityStable &&
-		len(preUnits) == len(postUnits) && len(matched) == len(preUnits) &&
-		len(matched) >= effectMinAnchors && maxMoveAll <= effectNoMoveTolerancePx {
+	// Negative evidence: every settled anchor is still, the container did not
+	// move, the post frame really converged (stable or at least two samples),
+	// and no unmatched unit hides a clipped movement.
+	stableFrame := quality != nil &&
+		(quality.State == protocol.QualityStable || quality.State == protocol.QualityUnstable)
+	if containerUnchanged && allUnitsRigid && stableFrame &&
+		len(preUnits) >= effectMinAnchors && len(postUnits) >= effectMinAnchors &&
+		pairing.settled >= effectMinAnchors &&
+		pairing.remAfterPre == 0 && pairing.remAfterPost == 0 &&
+		pairing.inPlaceCount <= 1 && pairing.inPlaceCount*3 <= pairing.settled &&
+		maxMoveAll <= effectNoMoveTolerancePx {
 		if expired() {
 			result.Reason = effectReasonCPUBudget
 			return result
 		}
 		result.State = protocol.EffectNotObserved
 		result.Reason = ""
+		result.Anchors = pairing.settled
+		if units > 0 {
+			result.Coverage = pairing.settled * 100 / units
+		}
 		return result
 	}
 	switch {
-	case len(preUnits) != len(postUnits) || len(matched) != units:
+	case !containerUnchanged:
+		result.Reason = effectReasonContainer
+	case deformed > 0 || !allUnitsRigid:
+		result.Reason = effectReasonSize
+	case len(preUnits) != len(postUnits) || pairing.settled != units ||
+		pairing.inPlaceCount > 0 || pairing.remAfterPre > 0 || pairing.remAfterPost > 0:
 		result.Reason = effectReasonCoverage
-	case quality == nil || quality.State != protocol.QualityStable:
+	case !stableFrame:
 		result.Reason = effectReasonUnstable
-	case len(eligible) < effectMinAnchors:
+	case pairing.settled < effectMinAnchors || len(preUnits) < effectMinAnchors ||
+		len(postUnits) < effectMinAnchors || len(eligible) < effectMinAnchors:
 		result.Reason = effectReasonInsufficient
 	default:
 		result.Reason = effectReasonMotion

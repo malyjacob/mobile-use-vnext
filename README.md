@@ -5,7 +5,7 @@ Java 控制 App（`com.mobileuse.vnext`）、Go 设备服务、Streamable HTTP M
 uiautomator 制品。控制 App 管理 Shizuku 授权和双 Go 进程，Go 引擎统一管理会话、观察、
 操作授权与收尾。
 
-- 发行版本 `0.49.0`，共同契约 `38`，Android versionCode `51`。版本定义见 [版本源](release/versions.json)。
+- 发行版本 `0.50.0`，共同契约 `39`，Android versionCode `52`。版本定义见 [版本源](release/versions.json)。
 - 手机需要 ARM64、Android 16（API 36）或更高版本，以及已启动并授权的 Shizuku。
 - Go 模块为 `github.com/malyjacob/mobile-use-vnext`，工具链为 Go 1.27.1，启用 `GOEXPERIMENT=jsonv2`。
 
@@ -15,7 +15,7 @@ uiautomator 制品。控制 App 管理 Shizuku 授权和双 Go 进程，Go 引�
 2. 启动 Shizuku，再打开「Mobile Use 控制」，授权 Shizuku 并启用停止通知。默认使用虚拟屏，
    切到主屏时在 App 中确认共享。Root（UID 0）和 Shell（UID 2000）均支持两种显示模式。
 3. 在「接入信息」复制接入密钥，用同一密钥为裸 HTTP 或 Streamable HTTP MCP 配置
-   `Authorization: Bearer <接入密钥>`。裸 HTTP 工具请求另带 `X-Mobile-Use-Contract: 38`。
+   `Authorization: Bearer <接入密钥>`。裸 HTTP 工具请求另带 `X-Mobile-Use-Contract: 39`。
 
 | 入口 | 手机本机 | Windows 经 ADB 转发 |
 | --- | --- | --- |
@@ -133,7 +133,7 @@ linux/arm64，构建禁用 CGO。Windows 交付为 `build/mcp-probe.exe` 和
 ## 接口
 
 Agent 工具（`POST /api/<tool>`，`Authorization: Bearer <接入密钥>`，
-`X-Mobile-Use-Contract: 38`）：
+`X-Mobile-Use-Contract: 39`）：
 
 | 工具 | 说明 |
 | --- | --- |

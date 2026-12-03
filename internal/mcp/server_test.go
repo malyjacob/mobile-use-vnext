@@ -583,8 +583,9 @@ func TestActScrollSchema(t *testing.T) {
 }
 
 // TestActScrollForwarded proves the admitted scroll branch reaches the device
-// service with the canonical container/direction/amount body, omits the two
-// evidence objects from readable text and retains them in structured content.
+// service with the canonical container/direction/amount body, projects the
+// concluded effect as an explicit text line and omits the quality evidence
+// object from readable text while retaining both in structured content.
 func TestActScrollForwarded(t *testing.T) {
 	fake := newTestDeviceService(t)
 	fake.setHandler("act", func(writer http.ResponseWriter, request *http.Request, body string) {
@@ -615,7 +616,7 @@ func TestActScrollForwarded(t *testing.T) {
 		t.Fatalf("scroll body changed: %+v", requests)
 	}
 	text := testTextContent(t, result)
-	requireTestNotContains(t, text, "effect=")
+	requireTestContains(t, text, "effect=observed\n")
 	requireTestNotContains(t, text, "quality=")
 	structured := testStructuredObject(t, result)
 	effect, _ := structured["effect"].(map[string]any)

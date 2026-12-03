@@ -99,7 +99,7 @@ func checkLiveCatalog(tools []*sdk.Tool) *checkError {
 
 func containsHiddenResultTerm(description string) bool {
 	folded := strings.ToLower(description)
-	for _, term := range []string{"quality", "effect", "观察质量", "滚动效果"} {
+	for _, term := range []string{"quality", "观察质量"} {
 		if strings.Contains(folded, term) {
 			return true
 		}

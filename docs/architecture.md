@@ -1019,18 +1019,18 @@ P 已无法定位时，`end(P)` 返回 `409 operation_unknown`、`phase=referenc
 | 层 | 字段 | 含义 |
 | --- | --- | --- |
 | 动作执行 | `outcome` | `executed` / `not_executed` / `uncertain` / `partial`；只描述本次输入是否已派发并有完成证据。`partial` 只由复合 `text` 产生，表示写入已确认、提交确定未派发且没有未知物理副作用，不是降级的 `executed` |
-| 滚动效果 | `effect.state` | `observed` / `not_observed` / `unknown`；只在 `scroll` 结果与仍保留该原操作的 P 视图中出现，只表示是否观察到容器内内容位移，不表示动作因果、方向、距离或到达边界。`observed` 要求屏幕位移与容器相对位移同时成立且同号对达到门限，`not_observed` 用完整匹配集与容器四边不变判据，二者都不证明原始内容静止 |
+| 滚动效果 | `effect.state` | `observed` / `not_observed` / `unknown`；只在 `scroll` 结果与仍保留该原操作的 P 视图中出现，只表示是否观察到容器内内容位移，不表示动作因果、方向、距离或到达边界。`observed` 由唯一锚点的 4px 同向位移共识、单个主导内容单元或双向内容换血成立；`not_observed` 要求容器四边差都不超过 1px、全部静止锚点刚性、观察质量 `stable` 或 `unstable` 且无未配对剩余；完整判据见[接口契约 §11](interface.md#11-数据对象)，二者都不证明原始内容静止 |
 | 观察 | `observation.status` | `complete` / `partial` / `failed`；后观察失败不改写已确认的 `executed` |
 | 条件等待 | `wait.trigger` / `wait.matched` / `wait.elapsed_ms` | 等待因哪个分支退出、最终发布帧上成立哪些单帧条件、整次调用耗时；不表示页面之后不再变化，也不替代 `observation.status` |
 | 观察质量 | `observation.quality` | `state` / `samples` / `stop_reason`；表示按该阶段的摘要判据是否收敛、经过多少有效采样，不限制输入授权 |
 | 树变化 | `observation.tree_change` | `unchanged` / `detail_only` / `matched_base`；只在 `act` 常规成功时比较动作前后树内容与公开语境，`matched_base` 表示前后有变、只是差分零差异命中历史基线，不是动作未生效；不证明像素变化或动作因果 |
-| 观察提示 | `observation.hint` | `snap` / `wait_for`；由已发布 `visual`、`tree_change` 与是否交付有效图片推导的只读核对建议；与 `recovery` 正交，不改变 O 状态与输入授权 |
+| 观察提示 | `observation.hint` | `snap` / `wait_for`；由已发布 `visual`、`tree_change` 与是否交付有效图片推导的只读核对建议；受控 `scroll` 明确 `effect` 且后帧无视觉分类时抑制树触发的 `snap`（见[接口契约 §11](interface.md#11-数据对象)）；与 `recovery` 正交，不改变 O 状态与输入授权 |
 | 图片 | `observation.image` | 本次附图的元数据或受控错误；图片失败不改写核心树与主动作 |
 | 会话 | `session.state` | `starting` / `active` / `ended` |
 | 物理收尾 | `cleanup.*` | 显示/任务/执行链是否确认释放 |
 
-`outcome`、`effect`、`wait`、`observation.quality`、`tree_change` 与 `hint` 各自独立：
-`executed + effect=unknown` 是合法结果；`unstable`/`unknown` 的观察仍可发布、仍可被认领，
+`outcome`、`effect`、`wait`、`observation.quality`、`tree_change` 与 `hint` 分别表达不同的
+事实层：`executed + effect=unknown` 是合法结果；`unstable`/`unknown` 的观察仍可发布、仍可被认领，
 是否执行由动作自己的判据决定；
 `effect`、`wait`、`quality`、`tree_change` 与 `hint` 都不改写 `outcome`、`observation.status`、
 错误或恢复入口，也不改变 O 的 `status`、`actionable_until` 与基线确认。`hint` 与 `recovery`
@@ -1045,8 +1045,11 @@ P 已无法定位时，`end(P)` 返回 `409 operation_unknown`、`phase=referenc
 `state=terminated|not_dispatched|unknown`；该事件不进入任何工具响应。受控滚动的规划、重验与
 效果事件只带 `operation_id`（必要时 `observation_id`）与受控枚举/布尔/计数，不记 ref、坐标、
 标签或树；`scroll.revalidate` 的 `start_scope_proven`/`end_scope_proven` 只描述两端，
-整段证明由独立的 `proven` 布尔值表达；`scroll.effect` 的 `anchors`/`coverage` 仍按完整
-匹配集计数；观察质量事件只记可取得的 `operation_id`、`observation_id`、阶段与受控枚举/数值。
+整段证明由独立的 `proven` 布尔值表达；`scroll.effect` 的 `anchors`/`coverage` 正常按全部
+唯一锚点计数（含无法参与位移测量的配对），`coverage` 的分母是两帧内容单元数的较大值，
+分母为 0 时记 `0`；结论为 `not_observed` 时 `anchors` 按唯一锚点与静止重复件之和
+（全部静止依据）计数，原地改字不计入；无后树、后观察失败、撤销或 CPU 预算耗尽可在匹配前
+返回。观察质量事件只记可取得的 `operation_id`、`observation_id`、阶段与受控枚举/数值。
 目标重验与 delta 选择按三个事件分别记录，键都在既有白名单内：`act.target` 记 `outcome`，仅唯一命中时
 附 `tier`（1–5），并在确实发生重验尝试时附 `attempt`（`1` 或 `2`）；`act.point` 记最终重验尝试的
 `attempt`，静态准入拒绝不附该键；delta 选择事件记 `baseline_pool`（`primary` 表示当前基线候选胜出，
@@ -1074,7 +1077,7 @@ text 完成事件记 `focus_dispatch`/`write_dispatch`/`submit_dispatch` 与受�
 ### 发布
 
 `release/versions.json` 是发行号、共同契约号与 Android versionCode 的唯一来源；当前为
-`release_version=0.49.0`、`contract_version=38`、`android_version_code=51`，构建生成
+`release_version=0.50.0`、`contract_version=39`、`android_version_code=52`，构建生成
 Go/Java/XML 常量。`scripts/build-release.ps1` 产出正式签名 APK 与 `build/release/manifest.json`，
 记录源码提交、Go 版本、MCP SDK/协议、APK 的 SHA-256 和大小、Android 包名/版本、签名证书和
 工具目录指纹。Windows 探针有独立清单，构建和验证流程见 [发布与回退](release.md)。
