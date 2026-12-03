@@ -93,3 +93,24 @@
 - 面板 24 字长目标使用 `wait_for` 长查询抓取；未额外构造长文案按钮页面。
 - 原始截图仅保存在被忽略的 `build/ui-verify/`，未入库；本记录不保存节点树、截图、坐标、
   输入/命令正文或凭据。
+
+## 6. master 合并后的重建与再安装
+
+`codex/control-operation-display` 已快进合入 `master`（`e7a0acf`，工作树干净、代码与
+`921b9ab` 相同，差异仅为归档文档）。按用户要求从 `master` 重建并再次覆盖安装：
+
+- `pwsh -NoProfile -File scripts/build-release.ps1`：
+  `source_commit=e7a0acf6a880a399247a4cda7074cb0c93743a4b`、`release=0.51.0`、
+  `contract=40`、`vc=53`；`control.apk` `22,891,749 B`、SHA-256
+  `2d652e32854f89c89181c0973fe0dda8d4a3e2825748c4df7da9417171e42d41`。
+- `verify-manifest`、`build-host-tools` 与 `-VerifyOnly` 均 `PASS`；本次主树构建的
+  `mcp-probe.exe` `9,989,120 B`、SHA-256
+  `b1f44425514095a5d62b814128bcd27009d22a3ebda705dc51a5e7a173449b5b`。
+- `adb install -r build/release/control.apk` 返回 `Success`；`versionCode=53`、
+  `versionName=0.51.0`；`/health` 返回 `0.51.0`/契约 `40`；三份私有配置修改时间仍为
+  `2026-12-03`，未卸载/未清库。
+- 主树 `build/mcp-probe.exe -transport http-remote` 再次 `RESULT PASS`，含
+  `shell_projection termination=exited exit_code=0 output=present`。
+
+本次重建与安装不改变任何源码或 `docs/`，仅记录最终安装制品的来源与哈希差异（Go/宿主
+构建在不同路径下不保证逐字节可复现，清单以本主树构建为准）。
