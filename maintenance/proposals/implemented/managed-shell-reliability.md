@@ -1,6 +1,7 @@
 # 提案：修复受管 shell 描述符泄漏、支持调用方指定执行预算并改用 `shell v2` 字节成帧文本
 
-状态：提案，未实现。
+状态：已实现（实现提交 `b5416fd`，`2026-12-04`）。
+实现与验证记录：[managed-shell-reliability.md](../../verification/managed-shell-reliability.md)。
 基线提交：`7d197f04c15381eb94cf1384d7f90579d0e21333`（分支 `master`，`2026-12-03`）。
 适用范围：Android Shizuku UserService 受管文件/进程描述符管理、`internal/engine` 受管 `shell` 调度与临时租期保护、`/api/shell` 与 Go 客户端 / 手机 HTTP MCP 的超时透传、MCP `shell v2` 文本编解码与 `result v4` 外层解析。
 影响范围：`android-control`（`ShizukuUserService.java`、新增纯 Java 可单测 FD 生命周期辅助类及 JVM 单测、`test.ps1`）、`internal/protocol`、`internal/engine`、`internal/android`、`internal/httpapi`、`internal/client`、`internal/mcp`、`cmd/device-mcp`、`scripts/mcp-probe`、`release/versions.json` 及生成文件、`docs/` 相关正式文档。
@@ -26,24 +27,24 @@
 
 ### 1.2 证据链
 
-- **先红的实机复现**：见 [OnePlus FD 泄漏复现与对照组记录](../verification/managed-shell-fd-leak-oneplus.md)（两条短命令均在约 `0.42s` 写出 `exited/0`、输出 `928 B` 与 `199 B`，进程 `/proc/<pid>/fd` 计数随调用持续飙升至 `32,766/32,768`）。
+- **先红的实机复现**：见 [OnePlus FD 泄漏复现与对照组记录](../../verification/managed-shell-fd-leak-oneplus.md)（两条短命令均在约 `0.42s` 写出 `exited/0`、输出 `928 B` 与 `199 B`，进程 `/proc/<pid>/fd` 计数随调用持续飙升至 `32,766/32,768`）。
 - **根因 1：Java `Os.open` + 非拥有包装流 + `fd = null` 导致 5 处永久泄漏**。在 Android `libcore` 中，`new FileInputStream(FileDescriptor)` 与 `new FileOutputStream(FileDescriptor)` 构造的包装对象**不持有 FD 所有权**（`isFdOwner = false`），调用 `stream.close()` 只关闭 Java 流状态而**不会对底层 POSIX FD 执行 `close(2)`**。`ShizukuUserService.java` 在 5 处执行 `descriptor = Os.open(...)` 后立即将其交给非拥有流并在下一行将原 `descriptor` 引用置 `null`，致使 `finally` 中的 `Os.close(descriptor)` 永远跳过，且其中两处在 `Os.rename` 之前只调用了 `closeQuietly(output)` 而未关闭 POSIX FD：
-  1. [installArtifactFromPfd](../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuUserService.java#L818-L875)：`#L818` `Os.open`、`#L822-823` `new FileOutputStream(descriptor); descriptor = null;`、`#L847-850` 在 `Os.rename` 前只关闭 `output`、`#L866-875` `finally` 空转；
-  2. [prepareShellCommand](../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuUserService.java#L949-L1005)：`#L953` `Os.open`、`#L957-958` `new FileOutputStream(descriptor); descriptor = null;`、`#L975-978` 在 `Os.rename` 前只关闭 `output`、`#L992-1005` `finally` 空转；
-  3. [handleShellReadOutput](../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuUserService.java#L1134-L1182)：`#L1138` `Os.open`、`#L1152-1153` `new FileInputStream(fd); fd = null;`、`#L1173-1182` `finally` 空转；
-  4. [readSmallFile](../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuUserService.java#L1425-L1475)：`#L1430` `Os.open`、`#L1443-1444` `new FileInputStream(fd); fd = null;`、`#L1465-1474` `finally` 空转。被 [readProcStatFile](../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuUserService.java#L1417-L1419)、全 `/proc` 扫描 [probeShellLiveness](../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuUserService.java#L1300-L1371)、`readLiveBootId`（`#L1382-1389`）、`readSingleLineProcFile`（`#L1391-1401`）与 `readBoundedRegularFile`（`#L1421-1423`）高频调用，是 3.2 万个 `/proc/*/stat` FD 的直接放大器；
-  5. [writeOwnedSmallFile](../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuUserService.java#L1477-L1515)：`#L1484` `Os.open`、`#L1492-1493` `new FileOutputStream(fd); fd = null;`、`#L1505-1514` `finally` 空转（用于写 `reason` 与 `stop` 标记）。
-  - **同类与构造核查**：[ShizukuPrimitive.java](../../android-control/app/src/main/java/com/mobileuse/vnext/ShizukuPrimitive.java#L299) 等对 `ParcelFileDescriptor`（`writeSide`/`readSide`）均在 `finally` 显式关闭，未见同类泄漏；`sha256File` 使用 `new FileInputStream(file)` 具有 FD 所有权；但 [runProcess](../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuUserService.java#L602-L704) 未像 `handleShellStart`（`#L1028`）那样把子进程 stdin 重定向到 `/dev/null` 或显式关闭 `getOutputStream()`，[startU2](../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuUserService.java#L251-L287) 失败分支销毁子进程时未显式关闭三个关联流，需同步加固。另注意 [android-control/test.ps1](../../android-control/test.ps1#L63-L191) 只在宿主 JDK 17 上编译纯 Java 类（无 `android.*`），因此无法直接对 `ShizukuUserService.java` 跑宿主单测，必须把 FD 所有权生命周期抽象到纯 Java 可测类。
+  1. [installArtifactFromPfd](../../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuUserService.java#L818-L875)：`#L818` `Os.open`、`#L822-823` `new FileOutputStream(descriptor); descriptor = null;`、`#L847-850` 在 `Os.rename` 前只关闭 `output`、`#L866-875` `finally` 空转；
+  2. [prepareShellCommand](../../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuUserService.java#L949-L1005)：`#L953` `Os.open`、`#L957-958` `new FileOutputStream(descriptor); descriptor = null;`、`#L975-978` 在 `Os.rename` 前只关闭 `output`、`#L992-1005` `finally` 空转；
+  3. [handleShellReadOutput](../../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuUserService.java#L1134-L1182)：`#L1138` `Os.open`、`#L1152-1153` `new FileInputStream(fd); fd = null;`、`#L1173-1182` `finally` 空转；
+  4. [readSmallFile](../../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuUserService.java#L1425-L1475)：`#L1430` `Os.open`、`#L1443-1444` `new FileInputStream(fd); fd = null;`、`#L1465-1474` `finally` 空转。被 [readProcStatFile](../../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuUserService.java#L1417-L1419)、全 `/proc` 扫描 [probeShellLiveness](../../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuUserService.java#L1300-L1371)、`readLiveBootId`（`#L1382-1389`）、`readSingleLineProcFile`（`#L1391-1401`）与 `readBoundedRegularFile`（`#L1421-1423`）高频调用，是 3.2 万个 `/proc/*/stat` FD 的直接放大器；
+  5. [writeOwnedSmallFile](../../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuUserService.java#L1477-L1515)：`#L1484` `Os.open`、`#L1492-1493` `new FileOutputStream(fd); fd = null;`、`#L1505-1514` `finally` 空转（用于写 `reason` 与 `stop` 标记）。
+  - **同类与构造核查**：[ShizukuPrimitive.java](../../../android-control/app/src/main/java/com/mobileuse/vnext/ShizukuPrimitive.java#L299) 等对 `ParcelFileDescriptor`（`writeSide`/`readSide`）均在 `finally` 显式关闭，未见同类泄漏；`sha256File` 使用 `new FileInputStream(file)` 具有 FD 所有权；但 [runProcess](../../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuUserService.java#L602-L704) 未像 `handleShellStart`（`#L1028`）那样把子进程 stdin 重定向到 `/dev/null` 或显式关闭 `getOutputStream()`，[startU2](../../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuUserService.java#L251-L287) 失败分支销毁子进程时未显式关闭三个关联流，需同步加固。另注意 [android-control/test.ps1](../../../android-control/test.ps1#L63-L191) 只在宿主 JDK 17 上编译纯 Java 类（无 `android.*`），因此无法直接对 `ShizukuUserService.java` 跑宿主单测，必须把 FD 所有权生命周期抽象到纯 Java 可测类。
 - **根因 2：各层硬编码超时与工作期限/持久化锁隐患**：
-  - 协议：`ShellRequest`（[surface.go](../../internal/protocol/surface.go#L113-L117)）只有 `reference`、`command`、`root`，无 `timeout`；参考可缺省整型实现见 [KeepaliveRequest](../../internal/protocol/surface.go#L130-L146) 与 [encode.go](../../internal/protocol/encode.go#L529-L556)。
-  - 引擎：`Config.ShellTimeout = 30s`、[engine.go](../../internal/engine/engine.go#L105)、[engine.go#L218](../../internal/engine/engine.go#L218)；`acquireWork` 对 `WorkShell` 固定 `65s`（[operations.go](../../internal/engine/operations.go#L300)）；`run.DeadlineAt` 初值在 [shell.go](../../internal/engine/shell.go#L326-L342) 用 `dispatchAt + ShellTimeout`（`30s`），`Prepare` 用 `30s`（`#L352`），`Start` 用 `ShellStartTimeout+20s = 23s`（`#L364`），`Inspect` 用 `8s`（`#L482`），`ReadOutput` 用 `12s`（`#L687`），`Terminate` 用 `8s`（`#L732`），`RemoveDir` 用 `8s`（`#L743`），但均与请求动态预算脱钩；[persistSync](../../internal/engine/control.go#L811-L835) 先阻塞获取 `e.persistMu.Lock()` 后才检查 `ctx.Err()`，慢存储/异步刷盘争用时可无视 STOP 或 `work_deadline` 卡死派发。
-  - `work_deadline` 与 `STOP` 混同：[workRevoked](../../internal/engine/operations.go#L438-L442) 通过 `workAuthorizedLocked`（`#L473`）把 `work.Ctx.Err() != nil` 一概判为撤销，使 [awaitManagedShell](../../internal/engine/shell.go#L479) 在预算耗尽无 STOP 时也走 `finishShellRevoked`（`termination=cancelled`、`phase=executed_revoked`）；[freezeWorkLocked](../../internal/engine/retirement.go#L220) 无条件写 `op.Error = CodeStopped`（`"control_revoked"`）；[applyFrozenResult](../../internal/engine/retirement.go#L647) 调用 `operationViewLocked` 时丢弃 `ShellView`；`detachWorkLocked`（[retirement.go](../../internal/engine/retirement.go#L126-L138)）亦未把已派发却在 `work_deadline` 超期的 `e.shell` 迁入 `e.shellOrphan`。
-  - 租约：现行只在派发前 `touchSessionLocked(dispatchAt)` 延长一次（[shell.go](../../internal/engine/shell.go#L326-L342)），结案（`#L753`）不续租；临近到期的长命令会在执行中途因 `housekeeping`（[engine.go](../../internal/engine/engine.go#L934)）`lease_expired` 被撤权。[Keepalive](../../internal/engine/keepalive.go#L48) 与 `act`（[act.go](../../internal/engine/act.go#L105)）直接操作 `session.ExpiresAt`。
-  - 传输：`httpapi` 服务器设固定 `WriteTimeout: 90s`（[server.go](../../internal/httpapi/server.go#L75)），`writeAPIError`（`#L547-562`）写错误前未像 `writeJSONDelivery`（[delivery.go](../../internal/httpapi/delivery.go#L81-L86)）那样重置写期限；`internal/client` 默认 `defaultTimeout = 90s`（[client.go](../../internal/client/client.go#L29)）在 `Config.Timeout <= 0` 时覆盖为 90 秒而丢弃了“调用方未显式设置超时”的区分；[cmd/device-mcp/main.go](../../cmd/device-mcp/main.go#L86) 传 `Timeout: 0` 且 `:144` 无全局 `WriteTimeout`，只要 `client` 对未显式限时的 `Shell` 按请求派生即可自动透传。
+  - 协议：`ShellRequest`（[surface.go](../../../internal/protocol/surface.go#L113-L117)）只有 `reference`、`command`、`root`，无 `timeout`；参考可缺省整型实现见 [KeepaliveRequest](../../../internal/protocol/surface.go#L130-L146) 与 [encode.go](../../../internal/protocol/encode.go#L529-L556)。
+  - 引擎：`Config.ShellTimeout = 30s`、[engine.go](../../../internal/engine/engine.go#L105)、[engine.go#L218](../../../internal/engine/engine.go#L218)；`acquireWork` 对 `WorkShell` 固定 `65s`（[operations.go](../../../internal/engine/operations.go#L300)）；`run.DeadlineAt` 初值在 [shell.go](../../../internal/engine/shell.go#L326-L342) 用 `dispatchAt + ShellTimeout`（`30s`），`Prepare` 用 `30s`（`#L352`），`Start` 用 `ShellStartTimeout+20s = 23s`（`#L364`），`Inspect` 用 `8s`（`#L482`），`ReadOutput` 用 `12s`（`#L687`），`Terminate` 用 `8s`（`#L732`），`RemoveDir` 用 `8s`（`#L743`），但均与请求动态预算脱钩；[persistSync](../../../internal/engine/control.go#L811-L835) 先阻塞获取 `e.persistMu.Lock()` 后才检查 `ctx.Err()`，慢存储/异步刷盘争用时可无视 STOP 或 `work_deadline` 卡死派发。
+  - `work_deadline` 与 `STOP` 混同：[workRevoked](../../../internal/engine/operations.go#L438-L442) 通过 `workAuthorizedLocked`（`#L473`）把 `work.Ctx.Err() != nil` 一概判为撤销，使 [awaitManagedShell](../../../internal/engine/shell.go#L479) 在预算耗尽无 STOP 时也走 `finishShellRevoked`（`termination=cancelled`、`phase=executed_revoked`）；[freezeWorkLocked](../../../internal/engine/retirement.go#L220) 无条件写 `op.Error = CodeStopped`（`"control_revoked"`）；[applyFrozenResult](../../../internal/engine/retirement.go#L647) 调用 `operationViewLocked` 时丢弃 `ShellView`；`detachWorkLocked`（[retirement.go](../../../internal/engine/retirement.go#L126-L138)）亦未把已派发却在 `work_deadline` 超期的 `e.shell` 迁入 `e.shellOrphan`。
+  - 租约：现行只在派发前 `touchSessionLocked(dispatchAt)` 延长一次（[shell.go](../../../internal/engine/shell.go#L326-L342)），结案（`#L753`）不续租；临近到期的长命令会在执行中途因 `housekeeping`（[engine.go](../../../internal/engine/engine.go#L934)）`lease_expired` 被撤权。[Keepalive](../../../internal/engine/keepalive.go#L48) 与 `act`（[act.go](../../../internal/engine/act.go#L105)）直接操作 `session.ExpiresAt`。
+  - 传输：`httpapi` 服务器设固定 `WriteTimeout: 90s`（[server.go](../../../internal/httpapi/server.go#L75)），`writeAPIError`（`#L547-562`）写错误前未像 `writeJSONDelivery`（[delivery.go](../../../internal/httpapi/delivery.go#L81-L86)）那样重置写期限；`internal/client` 默认 `defaultTimeout = 90s`（[client.go](../../../internal/client/client.go#L29)）在 `Config.Timeout <= 0` 时覆盖为 90 秒而丢弃了“调用方未显式设置超时”的区分；[cmd/device-mcp/main.go](../../../cmd/device-mcp/main.go#L86) 传 `Timeout: 0` 且 `:144` 无全局 `WriteTimeout`，只要 `client` 对未显式限时的 `Shell` 按请求派生即可自动透传。
 - **根因 3：`shell v1` 与外层 `result v4` 逐行耦合及转义缺陷**：
-  - [readableShell](../../internal/mcp/result_text.go#L2027-L2081) 按 `\n` 切片渲染 `output "..."`，其中 [quoteResult](../../internal/mcp/result_text.go#L202) 直接调用 `jsonv2.Marshal(s)`，**不会转义 `0x7F` (DEL)、`0x80..0x9F` (C1)、`unicode.Cf` 与 `\u2028`/`\u2029`**。
-  - 外层 `result v4` 解析/检验实现——[internal/mcp/result_text_test.go](../../internal/mcp/result_text_test.go#L57-L164)、[scripts/mcp-probe/result_v4.go](../../scripts/mcp-probe/result_v4.go#L44-L128) 与 [scripts/mcp-probe/result.go](../../scripts/mcp-probe/result.go#L818-L834)——目前先对整段文本 `strings.Split(text, "\n")` 并逐行禁止空行、行尾空格、字面 `\t` 及以 `end shell`/`end result` 截断块，若直接换成多行裸 `shell v2` 输出会立即误拒合法命令输出。
-  - 同时，改动 `internal/mcp/schema.go`（`shell` 参数与描述）直接受 [TestDiscoverySchemaStructureBaseline](../../internal/mcp/schema_slimming_test.go#L36)、[TestCatalogFingerprintBaseline](../../internal/mcp/result_parity_test.go#L655)、[TestServerInstructionsAreCallerOriented / TestDiscoveryOmitsObservationInternals](../../internal/mcp/schema_test.go#L23-L114)（含 discovery 字节预算与禁用词门禁）及 [scripts/mcp-probe/checks.go](../../scripts/mcp-probe/checks.go#L986) 约束。
+  - [readableShell](../../../internal/mcp/result_text.go#L2027-L2081) 按 `\n` 切片渲染 `output "..."`，其中 [quoteResult](../../../internal/mcp/result_text.go#L202) 直接调用 `jsonv2.Marshal(s)`，**不会转义 `0x7F` (DEL)、`0x80..0x9F` (C1)、`unicode.Cf` 与 `\u2028`/`\u2029`**。
+  - 外层 `result v4` 解析/检验实现——[internal/mcp/result_text_test.go](../../../internal/mcp/result_text_test.go#L57-L164)、[scripts/mcp-probe/result_v4.go](../../../scripts/mcp-probe/result_v4.go#L44-L128) 与 [scripts/mcp-probe/result.go](../../../scripts/mcp-probe/result.go#L818-L834)——目前先对整段文本 `strings.Split(text, "\n")` 并逐行禁止空行、行尾空格、字面 `\t` 及以 `end shell`/`end result` 截断块，若直接换成多行裸 `shell v2` 输出会立即误拒合法命令输出。
+  - 同时，改动 `internal/mcp/schema.go`（`shell` 参数与描述）直接受 [TestDiscoverySchemaStructureBaseline](../../../internal/mcp/schema_slimming_test.go#L36)、[TestCatalogFingerprintBaseline](../../../internal/mcp/result_parity_test.go#L655)、[TestServerInstructionsAreCallerOriented / TestDiscoveryOmitsObservationInternals](../../../internal/mcp/schema_test.go#L23-L114)（含 discovery 字节预算与禁用词门禁）及 [scripts/mcp-probe/checks.go](../../../scripts/mcp-probe/checks.go#L986) 约束。
 
 ### 1.3 为什么直觉会出错
 
@@ -308,7 +309,7 @@ T0  acquireShellWork(op, N+90s)
 
 ### 8.3 记录
 
-实施后所有实际命令行、提交 hash、环境信息、OnePlus `/proc/<pid>/fd` 前后对照与 `test-nonengine.ps1` / `test-engine.ps1` / `android-control/test.ps1` / `mcp-probe` 原始结果写入 `maintenance/verification/managed-shell-reliability.md`（并关联 [先红复现记录](../verification/managed-shell-fd-leak-oneplus.md)）。
+实施后所有实际命令行、提交 hash、环境信息、OnePlus `/proc/<pid>/fd` 前后对照与 `test-nonengine.ps1` / `test-engine.ps1` / `android-control/test.ps1` / `mcp-probe` 原始结果写入 `maintenance/verification/managed-shell-reliability.md`（并关联 [先红复现记录](../../verification/managed-shell-fd-leak-oneplus.md)）。
 
 ## 9. 已定与未决
 
@@ -329,7 +330,7 @@ T0  acquireShellWork(op, N+90s)
 
 ## 10. 实施顺序
 
-1. **按已定口径启动施工**：以 §9.1 已冻结的判据与版本号（`contract_version=38`、`release_version=0.49.0`、`android_version_code=51`）及 [OnePlus 先红复现](../verification/managed-shell-fd-leak-oneplus.md) 为基线直接开展实施。
+1. **按已定口径启动施工**：以 §9.1 已冻结的判据与版本号（`contract_version=38`、`release_version=0.49.0`、`android_version_code=51`）及 [OnePlus 先红复现](../../verification/managed-shell-fd-leak-oneplus.md) 为基线直接开展实施。
 2. **Java 先红与 FD 修复**：新增 `ManagedFdStream` 与 `ManagedFdStreamTest`，运行 `android-control/test.ps1` 验证旧逻辑必红；改造 `ShizukuUserService` 5 处 `Os.open`（含提前至 `Os.rename` 前释出）与 `runProcess`/`startU2` 子进程流防御。
 3. **Go 协议、引擎、传输、客户端同步（可按包分解后合并验证）**：
    - 先落 `internal/protocol` 严格 `timeout` 解码/编码单测；
@@ -338,19 +339,32 @@ T0  acquireShellWork(op, N+90s)
 4. **MCP Schema、`shell v2`、探针与版本文档收敛**：完成 `internal/mcp`、`scripts/mcp-probe`、outer parser 字节游标升级、discovery/指纹基线更新、`release/versions.json` 生成及 §6.5 `docs/` 同步；将 `docs/` 改动交独立只读文档审计 subagent 审查至 `clean`。
 5. **全量自测、独立提交实现、发布覆盖实测与归档**：主代理亲自先后运行 `android-control/test.ps1`、`scripts/test-nonengine.ps1`、`scripts/test-engine.ps1`；全部通过且文档审计 clean 后提交实现代码；同一源码提交构建正式单 APK 与 `build/mcp-probe.exe`，核验两份清单并按 §8.2 完成覆盖安装与实机闭环，写入 `maintenance/verification/managed-shell-reliability.md`；最后以单独提交按 `AGENTS.md` §16 补全 §11 并归档到 `implemented/`（同步重定链接）。
 
-## 11. 实现结果（归档时补写）
+## 11. 实现结果
 
-实现提交：`<hash>`。实现与验证记录：`../../verification/managed-shell-reliability.md`（本节在归档移动之后补写）。
+实现提交：`b5416fd`。实现与验证记录：[managed-shell-reliability.md](../../verification/managed-shell-reliability.md)。
 
 ### 11.1 已落地
 
 | 提案条目 | 落点 |
 | --- | --- |
+| Java FD 所有权与宿主可测 | 新增 `android-control/.../shizuku/ManagedFdStream.java` 与 `ManagedFdStreamTest.java`；`ShizukuUserService.java` 五处 `Os.open` 改用拥有权闭环（两处在 `Os.rename` 前释放），`runProcess` 重定向 stdin 并闭环三个子进程流，`destroyProcess` 兜底关闭；`android-control/test.ps1` 纳入新源码与单测 |
+| 协议 `timeout` 严格接入 | `internal/protocol/{requests,surface,encode}.go` 新增 `Min/Max/DefaultShellTimeoutSeconds`、`ShellRequest.Timeout/HasTimeout/EffectiveTimeout()`；`DecodeShell` 拒绝 `null`/类型混用/小数/越界/重复/尾随；`Encode` 仅在有 presence 时写字段 |
+| 引擎两段式保护与 `work_deadline` 消歧 | `internal/engine/{engine,operations,shell,retirement,control,keepalive,act,app,app_query,snap}.go`：`ShellWorkMargin`、`acquireShellWork`、`ProtectionUntil/Settled/Dispatched`、`effectiveSessionExpiryLocked`、可取消 `persistSync`、`dispatch_at+53s+timeout` 与 `start_at+timeout`、单次结案续租、派发前/后冻结分支、`op.Shell` 冻结视图与 `shellOrphan` 迁移；新增 `managed_shell_budget_test.go` 并调整 prewrite STOP 用例 |
+| HTTP / 客户端 / 手机 MCP 等待预算 | `internal/httpapi/server.go` 在严格解码后设置本请求写期限 `timeout+110s`、错误写 15s 并复位；`internal/client/client.go` 区分隐式/显式 `Config.Timeout`，`Shell` 默认 `timeout+150s`；`cmd/device-mcp` 不设固定超时，自动继承 |
+| MCP `shell v2`、Schema 与基线 | `internal/mcp/{schema,server,result_text}.go`：`shell.timeout` schema/描述、`shell v2` 字节成帧、`needsJSONOutputEncoding`、`quoteShellJSON`；`result_text_test.go` 增加字节游标归一化；`server.go` 透传 `timeout`；discovery 字节预算、纯 Schema SHA-256 与 catalog 指纹基线更新 |
+| 探针 | `scripts/mcp-probe/{result_v4,result,result_text,checks,probe_test}.go` 与新增 `result_shell_v2.go`：按字节消费 `shell v2`、严格转义校验、fake writer 与负例测试；`shell_projection` 改为 `shell v2` |
+| 版本与文档 | `release/versions.json` 及生成文件升到 `0.49.0/38/51`；同步 `README.md` 与 `docs/{interface,architecture,control-protocol,client,mcp,integration,runbook,release}.md`，独立只读审计两轮后 `CLEAN` |
 
 ### 11.2 与提案不同或未执行
 
 | 项 | 结论与理由 |
 | --- | --- |
+| `EffectiveTimeout()` 签名 | 返回 `(int, *APIError)` 而非裸 `int`，与 `KeepaliveRequest.EffectiveDurationMinutes()` 共用“缺省 + 范围”单点校验；拒绝语义不变 |
+| prewrite STOP 与 store 失败优先级 | `persistSync` 改为响应 `ctx.Done()` 后，STOP 取消先于 store 的后续失败，阻塞 prewrite 的终态统一为 `control_revoked`；原 `save_fails` 分支期望调整，另增无 STOP 的 `TestShellPreWriteFailureReportsDeviceUnavailable` 覆盖 `503 device_unavailable` |
+| Java 辅助类接口命名 | 实际为 `ManagedFdStream.closeStreamAndDescriptor()` / `openOwnedOutput()`，行为与提案的 `closeStreamAndFd()` 约束一致 |
+| 实机 `work_deadline` 冻结 | 需要工作位 `timeout+90s` 先于自然退出/监管超时/STOP 到达，实机单次会话难以自然构造；由 `TestShellWorkDeadlineFreezesUncertainWithoutRevocation` 断言 `uncertain`/`shell_result_unconfirmed`、`termination=unknown`、`op.Shell`、`shellOrphan` 与续租，实机已覆盖自然退出、监管超时、STOP、启动失败、输出不可用与取消 |
+| 直接 engine 调用的非法 `timeout` | HTTP/MCP 严格解码在 P 登记前拒绝；直接 `Engine.Shell` 调用在重复 P 重放判断之后校验，避免破坏既有 duplicate-P 语义。线缆路径满足“先拒绝、零副作用” |
+| 探针 `origin_allowed` | 正式 APK 的 MCP 来源白名单为空；首轮沿用旧测试来源得到 `403`，以空 `allowed_origins` 配置重跑后 `origin_denied=403` 与无 `Origin` 的 `origin_allowed=200` 均通过，详见验证记录 §6 |
 
 ---
 
