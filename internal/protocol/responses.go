@@ -1440,13 +1440,190 @@ type ControlSession struct {
 	Reason    string `json:"reason,omitempty"`
 }
 
+// Control target budgets. Both the service projection and the control App use
+// these fixed rune limits; the App enforces the same bounds again on receipt.
+const (
+	MaxControlTargetRunes       = 24
+	MaxControlSubmitTargetRunes = 16
+)
+
 // ControlWork is the current ordinary device work projection. AppKind names the
-// app-tool branch when Kind is "app"; it never carries device facts.
+// app-tool branch when Kind is "app"; it never carries device facts. The
+// semantic members describe one user-facing action: a closed action kind, a
+// non-sensitive short target, a role, a direction/amount, a key, input and
+// command lengths (never their text), a submit intent and a wait bound.
 type ControlWork struct {
 	OperationID string `json:"operation_id"`
 	Kind        string `json:"kind"`
 	AppKind     string `json:"app_kind,omitempty"`
 	Phase       string `json:"phase"`
+	Action      string `json:"action,omitempty"`
+	Target      string `json:"target,omitempty"`
+	TargetRole  Role   `json:"target_role,omitempty"`
+	Direction   string `json:"direction,omitempty"`
+	Amount      string `json:"amount,omitempty"`
+	Key         string `json:"key,omitempty"`
+	// TextLen is the rune count of one act(text) payload. Zero is an explicit
+	// clear and must stay on the wire; the pointer carries that presence.
+	TextLen    *int  `json:"-"`
+	AutoSubmit *bool `json:"-"`
+	// SubmitTarget is the safe short label of the submit tap target.
+	SubmitTarget string `json:"submit_target,omitempty"`
+	// CommandLen is the rune count of one shell payload; the command text never
+	// leaves the engine.
+	CommandLen *int `json:"-"`
+	TimeoutSec *int `json:"-"`
+	Count      *int `json:"-"`
+	WithImage  *bool `json:"-"`
+}
+
+// ControlLastWork is the most recently finished ordinary operation of the
+// current session. Status and Detail are closed vocabulary; FinishedAt is the
+// service clock and is shown only in the diagnostics drawer.
+type ControlLastWork struct {
+	ControlWork
+	Status     string `json:"status"`
+	Detail     string `json:"detail,omitempty"`
+	ExitCode   *int   `json:"-"`
+	FinishedAt string `json:"finished_at,omitempty"`
+}
+
+// MarshalJSONTo writes the explicit control work projection. Every optional
+// numeric/boolean member is emitted only when present, so an explicit 0/false
+// is never mistaken for an omitted value.
+func (w *ControlWork) MarshalJSONTo(enc *jsontext.Encoder) error {
+	if w == nil {
+		return writeNull(enc)
+	}
+	if err := enc.WriteToken(jsontext.BeginObject); err != nil {
+		return err
+	}
+	if err := w.writeMembers(enc); err != nil {
+		return err
+	}
+	return enc.WriteToken(jsontext.EndObject)
+}
+
+// writeMembers writes the shared work members into an open object.
+func (w *ControlWork) writeMembers(enc *jsontext.Encoder) error {
+	if err := writeStringMember(enc, "operation_id", w.OperationID); err != nil {
+		return err
+	}
+	if err := writeStringMember(enc, "kind", w.Kind); err != nil {
+		return err
+	}
+	if w.AppKind != "" {
+		if err := writeStringMember(enc, "app_kind", w.AppKind); err != nil {
+			return err
+		}
+	}
+	if err := writeStringMember(enc, "phase", w.Phase); err != nil {
+		return err
+	}
+	for _, member := range []struct{ name, value string }{
+		{"action", w.Action}, {"target", w.Target},
+	} {
+		if member.value != "" {
+			if err := writeStringMember(enc, member.name, member.value); err != nil {
+				return err
+			}
+		}
+	}
+	if w.TargetRole != "" {
+		if err := writeStringMember(enc, "target_role", string(w.TargetRole)); err != nil {
+			return err
+		}
+	}
+	for _, member := range []struct{ name, value string }{
+		{"direction", w.Direction}, {"amount", w.Amount}, {"key", w.Key},
+	} {
+		if member.value != "" {
+			if err := writeStringMember(enc, member.name, member.value); err != nil {
+				return err
+			}
+		}
+	}
+	if err := writeOptionalInt(enc, "text_len", w.TextLen); err != nil {
+		return err
+	}
+	if err := writeOptionalBool(enc, "auto_submit", w.AutoSubmit); err != nil {
+		return err
+	}
+	if w.SubmitTarget != "" {
+		if err := writeStringMember(enc, "submit_target", w.SubmitTarget); err != nil {
+			return err
+		}
+	}
+	if err := writeOptionalInt(enc, "command_len", w.CommandLen); err != nil {
+		return err
+	}
+	if err := writeOptionalInt(enc, "timeout_sec", w.TimeoutSec); err != nil {
+		return err
+	}
+	if err := writeOptionalInt(enc, "count", w.Count); err != nil {
+		return err
+	}
+	return writeOptionalBool(enc, "with_image", w.WithImage)
+}
+
+// MarshalJSONTo writes the last-work projection with its result members.
+func (l *ControlLastWork) MarshalJSONTo(enc *jsontext.Encoder) error {
+	if l == nil {
+		return writeNull(enc)
+	}
+	if err := enc.WriteToken(jsontext.BeginObject); err != nil {
+		return err
+	}
+	if err := l.ControlWork.writeMembers(enc); err != nil {
+		return err
+	}
+	if err := writeStringMember(enc, "status", l.Status); err != nil {
+		return err
+	}
+	if l.Detail != "" {
+		if err := writeStringMember(enc, "detail", l.Detail); err != nil {
+			return err
+		}
+	}
+	if err := writeOptionalInt(enc, "exit_code", l.ExitCode); err != nil {
+		return err
+	}
+	if l.FinishedAt != "" {
+		if err := writeStringMember(enc, "finished_at", l.FinishedAt); err != nil {
+			return err
+		}
+	}
+	return enc.WriteToken(jsontext.EndObject)
+}
+
+// writeStringMember writes one string member.
+func writeStringMember(enc *jsontext.Encoder, name, value string) error {
+	if err := writeName(enc, name); err != nil {
+		return err
+	}
+	return writeString(enc, value)
+}
+
+// writeOptionalInt writes one present int member.
+func writeOptionalInt(enc *jsontext.Encoder, name string, value *int) error {
+	if value == nil {
+		return nil
+	}
+	if err := writeName(enc, name); err != nil {
+		return err
+	}
+	return writeInt(enc, *value)
+}
+
+// writeOptionalBool writes one present bool member.
+func writeOptionalBool(enc *jsontext.Encoder, name string, value *bool) error {
+	if value == nil {
+		return nil
+	}
+	if err := writeName(enc, name); err != nil {
+		return err
+	}
+	return writeBool(enc, *value)
 }
 
 // ControlCleanup is the minimal cleanup summary.
@@ -1460,11 +1637,12 @@ type ControlCleanup struct {
 
 // ControlView is the single immutable control projection consumed by the App.
 type ControlView struct {
-	Revision     int64           `json:"revision"`
-	Availability Availability    `json:"availability"`
-	Session      *ControlSession `json:"session"`
-	Work         *ControlWork    `json:"work"`
-	Cleanup      *ControlCleanup `json:"cleanup"`
+	Revision     int64             `json:"revision"`
+	Availability Availability      `json:"availability"`
+	Session      *ControlSession   `json:"session"`
+	Work         *ControlWork      `json:"work"`
+	LastWork     *ControlLastWork  `json:"last_work"`
+	Cleanup      *ControlCleanup   `json:"cleanup"`
 }
 
 // AppStopAck is the minimal stop confirmation for the App.

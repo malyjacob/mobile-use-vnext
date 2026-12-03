@@ -40,6 +40,12 @@ func (e *Engine) appClose(ctx context.Context, op *operationState, req *protocol
 		return e.finishAppError(op, "preflight",
 			appViewWithDisplay(req.Kind, session.Display.ID), targetErr)
 	}
+	e.updateControlActivity(op, func(activity *controlActivity) {
+		activity.Count = controlInt(len(targets))
+		if activity.Target == "" && len(targets) > 0 {
+			activity.Target = e.resolveControlAppTargetLocked(targets[0].task.Package)
+		}
+	})
 	if len(targets) > e.cfg.MaxCloseTasks {
 		return e.finishAppError(op, "preflight",
 			appViewWithDisplay(req.Kind, session.Display.ID),

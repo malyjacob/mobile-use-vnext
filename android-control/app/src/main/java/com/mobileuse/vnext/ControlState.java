@@ -122,6 +122,10 @@ final class ControlState {
         return fresh() ? control.work : null;
     }
 
+    ServiceClient.LastWork lastWork() {
+        return fresh() ? control.lastWork : null;
+    }
+
     ServiceClient.Cleanup cleanup() {
         return fresh() ? control.cleanup : null;
     }
@@ -134,40 +138,42 @@ final class ControlState {
         return fresh() ? control.availability.reason : null;
     }
 
-    /**
-     * 主文案优先级：本地停止待同步 > 连接失鲜 > 当前可用性 > 当前会话/工作 > 待命。
-     * retired attempt 的清理事实只进入详情，不覆盖新 current。
-     */
+    String statusKind() {
+        ServiceClient.Session session = session();
+        return ControlCopy.statusKind(backgroundRunning, stopPending, fresh(), availability(),
+                session == null ? null : session.state, work() != null);
+    }
+
     String primaryText() {
-        if (stopPending) {
-            return "已阻止本地旧命令 · 停止待同步";
-        }
-        if (!fresh()) {
-            return "连接中断 · 服务状态未知";
-        }
-        String availability = control.availability.state;
-        if ("recovering".equals(availability)) {
-            return "正在核验当前控制能力";
-        }
-        if ("blocked".equals(availability)) {
-            return "控制不可用 · 查看原因";
-        }
-        ServiceClient.Session session = control.session;
-        if (session == null) {
-            return modeLabel(selectedMode) + " · 待命";
-        }
-        String agent = hasText(session.agent) ? session.agent.trim() : "Agent";
-        if ("starting".equals(session.state)) {
-            return agent + " · 正在准备";
-        }
-        if ("ended".equals(session.state)) {
-            return "上次会话已结束" + reasonSuffix(session.reason);
-        }
-        ServiceClient.Work work = control.work;
-        if (work == null) {
-            return agent + " · 会话有效，当前无设备操作";
-        }
-        return agent + " · " + workText(work);
+        return ControlCopy.primaryText(statusKind(), stopPending, primaryMode(), workView(work()));
+    }
+
+    String heroSubline() {
+        ServiceClient.Session session = session();
+        return ControlCopy.heroSubline(statusKind(), stopPending, primaryMode(), stopSeq, stopError,
+                availabilityReason(), session == null ? null : session.reason, workView(work()),
+                lastWork() != null);
+    }
+
+    String lastWorkFocus() {
+        return ControlCopy.lastWorkFocus(lastWorkView(lastWork()), statusKind());
+    }
+
+    boolean primaryMode() {
+        ServiceClient.Session session = session();
+        return ServiceClient.MODE_PRIMARY.equals(session == null ? selectedMode : session.mode);
+    }
+
+    static ControlCopy.WorkView workView(ServiceClient.Work work) {
+        return work == null ? null : new ControlCopy.WorkView(work.operationId, work.kind, work.appKind,
+                work.phase, work.action, work.target, work.targetRole, work.direction, work.amount,
+                work.key, work.textLen, work.autoSubmit, work.submitTarget, work.commandLen, work.timeoutSec,
+                work.count, work.withImage);
+    }
+
+    static ControlCopy.LastWorkView lastWorkView(ServiceClient.LastWork last) {
+        return last == null ? null : new ControlCopy.LastWorkView(workView(last), last.status, last.detail,
+                last.exitCode, last.finishedAt);
     }
 
     /** 常驻通知与悬浮入口共用的短文案；与主文案同一事实来源。 */
@@ -197,18 +203,12 @@ final class ControlState {
         return session != null && "active".equals(session.state);
     }
 
-    /** 悬浮标题：优先显示停止/断线，其次服务控制视图。 */
+    /** 悬浮标题与首卡使用相同文案。 */
     String overlayTitle() {
-        if (stopPending) {
-            return "停止待同步";
-        }
-        if (!fresh()) {
-            return "连接中断 · 状态未知";
-        }
         return primaryText();
     }
 
-    /** 悬浮进度行只表达 work 类别，不显示节点、坐标、输入正文或命令。 */
+    /** 供运行详情使用的进度行，不显示节点、坐标、输入正文或命令。 */
     String overlayProgress() {
         if (stopPending || !fresh() || control.session == null) {
             return primaryText();
@@ -412,6 +412,13 @@ final class ControlState {
                 case "commit": return "提交观察";
                 case "settle": return "等待稳定";
                 case "read": return "读取中";
+                case "baseline": return "基线确认";
+                case "revalidate": return "确认目标";
+                case "dispatch": return "已派发";
+                case "post_observation": return "后置观察";
+                case "preparing": return "准备中";
+                case "running": return "运行中";
+                case "terminating": return "结束中";
                 default: return "未知";
             }
         }
@@ -450,6 +457,19 @@ final class ControlState {
         return workText(work) + " · 阶段 " + phaseLabel(work.phase);
     }
 
+    /** 最近一步的排障摘要只展示受控动作及结果，不记录目标。 */
+    static String historyLastWork(ServiceClient.LastWork last) {
+        if (last == null) {
+            return null;
+        }
+        ControlCopy.LastWorkView view = lastWorkView(last);
+        String status = ControlCopy.lastWorkStatusLabel(view.status);
+        String detail = ControlCopy.lastWorkDetailLabel(view);
+        return workText(last) + " · " + ControlCopy.diagnosticAction(view) + " · " + status
+                + (detail == null || status.equals(detail) ? "" : " · " + detail)
+                + " · 阶段 " + phaseLabel(last.phase);
+    }
+
     static String cleanupLabel(String value) {
         if ("complete".equals(value) || "confirmed".equals(value)) {
             return "已确认";
@@ -471,39 +491,7 @@ final class ControlState {
 
     /** 只映射已知受控短码，未知值统一显示“其他原因”，不回显服务原文。 */
     static String reasonLabel(String reason) {
-        if (reason == null) {
-            return "其他原因";
-        }
-        switch (reason) {
-            case "user_stop": return "用户停止";
-            case "mode_changed": return "用户已切换屏幕模式";
-            case "client_cancelled": return "Agent 主动取消";
-            case "client_released": return "Agent 正常释放";
-            case "lease_expired": return "会话租约到期";
-            case "session_expired": return "会话已过期";
-            case "session_closed": return "会话已释放";
-            case "session_cancelled": return "会话已取消";
-            case "session_failed": return "会话执行失败";
-            case "control_unavailable": return "控制 App 不可用";
-            case "device_unavailable": return "设备连接不可用";
-            case "display_unavailable": return "目标屏幕不可用";
-            case "display_changed": return "目标屏幕状态已变化";
-            case "display_in_use": return "虚拟屏幕已被占用";
-            case "display_command_timeout": return "虚拟屏幕命令超时";
-            case "application_moved": return "目标应用已离开会话屏幕";
-            case "control_ui_on_virtual_display": return "控制界面仅可驻留主屏";
-            case "observation_failed": return "屏幕观察失败";
-            case "action_result_uncertain": return "动作结果不确定";
-            case "operation_cancelled": return "操作已取消";
-            case "cleanup_pending": return "资源清理未完成";
-            case "recovery_pending": return "恢复核验未完成";
-            case "contract_mismatch": return "共同契约版本不匹配";
-            default: return "其他原因";
-        }
-    }
-
-    private static String reasonSuffix(String reason) {
-        return hasText(reason) ? " · " + reasonLabel(reason.trim()) : "";
+        return ControlCopy.reasonLabel(reason);
     }
 
     private static boolean hasText(String value) {

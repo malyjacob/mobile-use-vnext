@@ -92,6 +92,7 @@ export interface Snapshot {
   tone: Tone;
   pulse: boolean;
   primaryText: Text;
+  heroSubline: Text;
   overlayProgress: Text;
   connection: {
     connected: boolean;
@@ -124,7 +125,38 @@ export interface Snapshot {
       reason: Text;
       reasonLabel: Text;
     } | null;
-    work: { operationId: Text; kind: Text; kindLabel: Text; appKind: Text; appKindLabel: Text; phase: Text; phaseLabel: Text } | null;
+    work: {
+      operationId: Text;
+      kind: Text;
+      kindLabel: Text;
+      appKind: Text;
+      appKindLabel: Text;
+      phase: Text;
+      phaseLabel: Text;
+      action?: Text;
+      target?: Text;
+      targetRole?: Text;
+      targetRoleLabel?: Text;
+      direction?: Text;
+      amount?: Text;
+      key?: Text;
+      textLen?: number | null;
+      autoSubmit?: boolean | null;
+      submitTarget?: Text;
+      commandLen?: number | null;
+      timeoutSec?: number | null;
+      count?: number | null;
+      withImage?: boolean | null;
+    } | null;
+    lastWork: (NonNullable<Snapshot['control']['work']> & {
+      status: Text;
+      statusLabel: Text;
+      detail: Text;
+      detailLabel: Text;
+      summary: Text;
+      finishedAt: Text;
+    }) | null;
+    lastWorkFocus: Text;
     cleanup: { state: Text; stateLabel: Text; execution: Text; tasks: Text; recents: Text; display: Text } | null;
     lastEndedSessionSummary: Text;
     lastObservedWorkSummary: Text;

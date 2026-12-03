@@ -76,20 +76,19 @@ function click(label: string, within?: ParentNode) {
 }
 
 describe('控制状态', () => {
-  // 期望值直接取自原生判据：UiSnapshotCodec.statusKind/tone/pulse 与 ControlState.primaryText()。
   const cases = [
-    ['bgStopped', 'inactive', '连接中断 · 服务状态未知', 'neutral', false],
-    ['stopPending', 'stop_pending', '已阻止本地旧命令 · 停止待同步', 'red', true],
-    ['disconnected', 'stale', '连接中断 · 服务状态未知', 'red', false],
-    ['recovering', 'recovering', '正在核验当前控制能力', 'amber', false],
-    ['permissionAlert', 'blocked', '控制不可用 · 查看原因', 'red', false],
+    ['bgStopped', 'inactive', '后台服务未启动', 'neutral', false],
+    ['stopPending', 'stop_pending', '正在停止 Agent 操作', 'red', true],
+    ['disconnected', 'stale', '服务连接中断', 'red', false],
+    ['recovering', 'recovering', '正在恢复服务状态', 'amber', false],
+    ['permissionAlert', 'blocked', '暂时无法控制设备', 'red', false],
     ['standby', 'standby', '虚拟屏 · 待命', 'neutral', false],
-    ['starting', 'starting', 'local-agent · 正在准备', 'blue', true],
-    ['ended', 'ended', '上次会话已结束', 'neutral', false],
-    ['activeIdle', 'active_idle', 'local-agent · 会话有效，当前无设备操作', 'green', false],
-    ['acting', 'working', 'local-agent · 正在操作', 'blue', true],
-    ['appOpen', 'working', 'local-agent · app · 打开应用', 'blue', true],
-    ['primaryShared', 'working', 'local-agent · 正在观察', 'blue', true],
+    ['starting', 'starting', '正在准备虚拟屏', 'blue', true],
+    ['ended', 'ended', 'Agent 会话已结束', 'neutral', false],
+    ['activeIdle', 'active_idle', 'Agent 运行中 · 等待下一步', 'green', false],
+    ['acting', 'working', '正在点击「发送」', 'blue', true],
+    ['appOpen', 'working', '正在打开 微信', 'blue', true],
+    ['primaryShared', 'working', '正在观察当前界面', 'blue', true],
   ] as const;
 
   it.each(cases)('渲染场景 %s', (preset, kind, text, tone, pulse) => {
@@ -110,7 +109,6 @@ describe('控制状态', () => {
   });
 
   it.each(['standby', 'disconnected', 'stopPending'] as const)('副文案不重复主文案 %s', preset => {
-    // 原生让 overlayProgress() 等于 primaryText() 时，标题下一行不再原样重复标题。
     render(presets[preset]);
     const hero = container.querySelector('.hero')!;
     const title = hero.querySelector('h2')!.textContent!;
@@ -118,9 +116,59 @@ describe('控制状态', () => {
     expect(hero.textContent!.split(title)).toHaveLength(2);
   });
 
-  it('与主文案不同的进度行仍然展示', () => {
+  it('待命状态省略同步回执与副文案', () => {
+    render(presets.standby);
+    const hero = container.querySelector('.hero')!;
+    expect(hero.querySelector('p')).toBeNull();
+    expect(hero.textContent).not.toContain('控制同步已确认');
+    expect(hero.textContent).not.toContain('来源 P');
+  });
+
+  it('执行中展示具体动作和原生副文案', () => {
     render(presets.acting);
-    expect(container.querySelector('.hero')!.textContent).toContain(presets.acting.overlayProgress!);
+    const hero = container.querySelector('.hero')!;
+    expect(hero.querySelector('h2')?.textContent).toBe('正在点击「发送」');
+    expect(hero.querySelector('p')?.textContent).toBe('正在确认目标');
+    expect(hero.textContent).not.toContain(presets.acting.overlayProgress!);
+    expect(hero.textContent).not.toContain(presets.acting.connection.detail!);
+    expect(hero.querySelector('.hero-last-work')).toBeNull();
+  });
+
+  it.each(['acting', 'activeIdle', 'ended'] as const)('状态卡省略原始会话来源和 UTC 截止时间 %s', preset => {
+    const snapshot = presets[preset];
+    render(snapshot);
+    const { origin, expiresAt } = snapshot.control.session!;
+    const hero = container.querySelector('.hero')!;
+    expect(hero.textContent).not.toContain(origin!);
+    expect(hero.textContent).not.toContain(expiresAt!);
+  });
+
+  it('等待下一步时展示刚刚完成的操作，点击打开详情', () => {
+    render(presets.activeIdle);
+    const hero = container.querySelector('.hero')!;
+    expect(hero.querySelector('p')).toBeNull();
+    expect(hero.querySelector('.hero-last-work .truncate')?.textContent).toBe('刚刚：点击「首页」 · 已完成');
+    click('刚刚：点击「首页」 · 已完成', hero);
+    expect(container.querySelector('dialog[open]')?.textContent).toContain('最近操作点击「首页」 · 已完成');
+  });
+
+  it('执行中按原生文案展示上一步', () => {
+    render(presets.appOpen);
+    const hero = container.querySelector('.hero')!;
+    expect(hero.querySelector('.hero-last-work .truncate')?.textContent).toBe('上一步：点击「首页」 · 已完成');
+    expect(hero.textContent!.split('正在打开 微信')).toHaveLength(2);
+  });
+
+  it('会话结束时显示最后操作，省略重复的历史提示', () => {
+    render(presets.ended);
+    const hero = container.querySelector('.hero')!;
+    expect(hero.querySelector('p')?.textContent).toBe('Agent 正常释放');
+    expect(hero.querySelector('.hero-last-work .truncate')?.textContent).toBe('最后操作：点击「首页」 · 已完成');
+    expect(hero.querySelector('.history-hint')).toBeNull();
+    act(() => window.ControlUI!.snapshot({
+      ...presets.ended, local: { ...presets.ended.local, cleanupUnconfirmed: true },
+    }));
+    expect(hero.querySelector('.history-hint')?.textContent).toContain('仍有退休资源待核验');
   });
 
   it('英雄卡播报区不含每秒变化的新鲜度文本', () => {
@@ -133,13 +181,16 @@ describe('控制状态', () => {
   });
 
   it('失鲜时控制事实与历史摘要均显示未知', () => {
-    render({ ...presets.disconnected, control: presets.acting.control });
+    render({ ...presets.disconnected, control: presets.appOpen.control });
     click('运行详情');
     const dialog = container.querySelector('dialog')!;
     expect(dialog.textContent).toContain('会话来源未知');
     expect(dialog.textContent).toContain('历史会话未知');
+    expect(dialog.textContent).toContain('最近操作未知');
     expect(dialog.textContent).toContain('清理总态未知');
     expect(dialog.textContent).not.toContain('P14_3');
+    expect(dialog.textContent).not.toContain('点击「首页」');
+    expect(container.querySelector('.hero-last-work')).toBeNull();
     expect(container.querySelector('.history-hint')).toBeNull();
   });
 
@@ -158,17 +209,20 @@ describe('控制状态', () => {
     click('正在停止，等待服务同步…');
     expect(button('正在停止，等待服务同步…').disabled).toBe(true);
     expect(native.requestStop).not.toHaveBeenCalled();
-    expect(container.querySelector('.hero')?.textContent).toContain(presets.stopPending.local.stopError);
+    const hero = container.querySelector('.hero')!;
+    expect(hero.querySelector('h2')?.textContent).toBe('正在停止 Agent 操作');
+    expect(hero.querySelector('p')?.textContent).toBe('序号 6 · 连接超时，将按停止序号 6 自动重试。');
+    expect(hero.textContent).not.toContain('来源 P');
     expect(container.querySelector('[aria-label="需要修复"]')).toBeNull();
   });
 
   it('后台已停但仍 stopPending 时仍可启动后台', () => {
     // 对应 ControlService.onDestroy：backgroundRunning=false 而 stopPending 保留。
-    const stopped = {
-      ...presets.stopPending,
-      connection: { ...presets.stopPending.connection, connected: false, fresh: false, ageSec: -1, title: '后台已结束', detail: '重新启动后台后恢复同步，并默认使用虚拟屏。', serviceInstanceId: null },
-      control: { availability: null, session: null, work: null, cleanup: null, lastEndedSessionSummary: null, lastObservedWorkSummary: null },
-      local: { ...presets.stopPending.local, backgroundRunning: false, overlayReady: false, stopReady: false },
+    const stopped: Snapshot = {
+      ...presets.bgStopped,
+      primaryText: presets.stopPending.primaryText,
+      heroSubline: '序号 6 · 后台未运行，重启后台后将继续同步停止',
+      local: { ...presets.bgStopped.local, stopPending: true, stopSeq: 6 },
     };
     render(stopped);
     const dock = button('启动后台服务');
@@ -177,7 +231,8 @@ describe('控制状态', () => {
     expect(native.startBackground).toHaveBeenCalledTimes(1);
     expect(native.requestStop).not.toHaveBeenCalled();
     const hero = container.querySelector('.hero')!;
-    expect(hero.querySelector('h2')?.textContent).toContain('停止待同步');
+    expect(hero.getAttribute('data-status')).toBe('inactive');
+    expect(hero.querySelector('h2')?.textContent).toBe('正在停止 Agent 操作');
     expect(hero.textContent).toContain('序号 6');
     click('运行详情');
     expect(container.querySelector('dialog')!.textContent).toContain('待同步 · seq 6');
@@ -349,16 +404,33 @@ describe('桥接与路由', () => {
     expect(dialog.textContent).toContain('显示未知');
   });
 
-  it('抽屉渲染受控中文操作标签，不泄露协议枚举', () => {
-    const work = presets.acting.control.work!;
+  it('抽屉同时展示中文操作标签和当前工作的技术字段', () => {
     render(presets.acting);
     click('运行详情');
     const dialog = container.querySelector('dialog')!;
-    const row = [...dialog.querySelectorAll('dl > div')]
-      .find(element => element.querySelector('dt')?.textContent === '设备操作')!;
-    expect(row.querySelector('dd')?.textContent).toBe('正在操作');
-    expect(row.textContent).not.toContain('act');
-    expect(dialog.textContent).not.toContain(work.kind);
+    expect(dialog.textContent).toContain('设备操作正在操作');
+    expect(dialog.textContent).toContain('当前阶段正在确认目标');
+    expect(dialog.textContent).toContain('操作阶段act.revalidate');
+    expect(dialog.textContent).toContain('操作 IDP14_5');
+    expect(dialog.textContent).toContain('会话来源P14_3');
+    expect(dialog.textContent).toContain('动作tap');
+    expect(dialog.textContent).toContain('目标发送');
+    expect(dialog.textContent).not.toContain('设备操作act');
+  });
+
+  it('抽屉补充最近操作的摘要、动作、目标和结果', () => {
+    const control = presets.activeIdle.control;
+    render({ ...presets.activeIdle, control: { ...control,
+      lastWork: { ...control.lastWork!, detailLabel: '页面已变化', submitTarget: '隐藏的提交目标' },
+    } });
+    click('运行详情');
+    const dialog = container.querySelector('dialog')!;
+    expect(dialog.textContent).toContain('最近操作点击「首页」 · 已完成');
+    expect(dialog.textContent).toContain('最近操作状态已完成 · 页面已变化');
+    expect(dialog.textContent).toContain('最近动作tap · 按钮');
+    expect(dialog.textContent).toContain('最近操作目标首页');
+    expect(dialog.textContent).toContain('最近操作 IDP14_4');
+    expect(dialog.textContent).not.toContain('隐藏的提交目标');
   });
 
   it('原生尚未提供操作标签时显示未知', () => {

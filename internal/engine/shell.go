@@ -339,12 +339,17 @@ func (e *Engine) freezeShellDeadlineLocked(work *workState, run *shellState) {
 			op.Outcome = OutcomeExecuted
 			op.Error = nil
 			op.Shell = &protocol.ShellView{Termination: run.Termination, ExitCode: run.ExitCode}
+			op.Activity.ShellTermination = run.Termination
+			op.Activity.ExitCode = cloneControlInt(run.ExitCode)
 		} else {
 			op.Outcome = OutcomeUncertain
 			op.Error = protocol.NewError(504, protocol.CodeShellUnknown,
 				"受管命令的工作期限已到，结束状态未确认").Public()
 			op.Shell = &protocol.ShellView{Termination: terminationUnknown}
+			op.Activity.ShellTermination = terminationUnknown
+			op.Activity.ExitCode = nil
 		}
+		e.recordSessionLastWorkLocked(op, controlCodeOf(op), op.FinishedAt)
 	}
 	if run == nil || run.OperationID != work.OperationID || run.settled() {
 		return
@@ -382,6 +387,9 @@ func (e *Engine) freezeShellNotDispatchedLocked(work *workState) {
 		op.HTTPStatus = apiErr.HTTPStatus
 	}
 	op.Shell = &protocol.ShellView{Termination: terminationNotStarted}
+	op.Activity.ShellTermination = terminationNotStarted
+	op.Activity.ExitCode = nil
+	e.recordSessionLastWorkLocked(op, controlCodeOf(op), op.FinishedAt)
 }
 
 // detachShellWorkLocked handles the shell-specific part of an abandoned work
@@ -430,6 +438,17 @@ func (e *Engine) Shell(ctx context.Context, agent, p string, req *protocol.Shell
 	if duplicate != nil {
 		return duplicate, nil
 	}
+	if req != nil {
+		// The request shape is known before admission; only the controlled
+		// length and the root flag are projected, never the command text.
+		activity := controlActivity{
+			Action: "shell", CommandLen: controlInt(len([]rune(req.Command))),
+		}
+		if req.Root {
+			activity.Action = "root"
+		}
+		e.setControlActivity(op, activity)
+	}
 	if req == nil || req.Command == "" {
 		return e.finishWithError(op, "admission", protocol.Invalid("shell 需要非空 command")), nil
 	}
@@ -465,6 +484,7 @@ func (e *Engine) Shell(ctx context.Context, agent, p string, req *protocol.Shell
 	// may renew the ordinary lease.
 	defer e.settleShellWorkOnExit(work)
 	e.setOperationPhase(op, "admission")
+	e.setWorkPhase(work, "shell.preparing")
 
 	runID := NewUUID()
 	run := &shellState{
@@ -538,6 +558,7 @@ func (e *Engine) Shell(ctx context.Context, agent, p string, req *protocol.Shell
 	run.DeadlineAt = dispatchAt.Add(shellStartAllowance + shellBudget)
 	e.shell = run
 	e.mu.Unlock()
+	e.setWorkPhase(work, "shell.dispatch")
 	e.logShell("shell.dispatch", run, eventlog.Str("phase", "dispatch"))
 
 	// The boundary is crossed; a revocation before prepare is provably not
@@ -594,6 +615,7 @@ func (e *Engine) Shell(ctx context.Context, agent, p string, req *protocol.Shell
 	run.State, run.Phase = ShellRunning, "running"
 	run.DeadlineAt = startEvidenceAt.Add(shellBudget)
 	e.mu.Unlock()
+	e.setWorkPhase(work, "shell.running")
 	e.persistAsync()
 
 	waited := e.awaitManagedShell(work, run, run.DeadlineAt)
@@ -762,6 +784,7 @@ func (e *Engine) finishShellDone(op *operationState, work *workState, run *shell
 // uncertain.
 func (e *Engine) finishShellTimeout(op *operationState, work *workState, run *shellState) *protocol.Result {
 	e.settleShellWork(work)
+	e.setWorkPhase(work, "shell.terminating")
 	termination, err := e.terminateShellRun(run, terminationTimeout)
 	if err != nil || !termination.Confirmed {
 		e.closeOutUnresolvedShell(run)
@@ -775,6 +798,7 @@ func (e *Engine) finishShellTimeout(op *operationState, work *workState, run *sh
 // unconfirmed stop closes out exactly like a timed-out chain.
 func (e *Engine) finishShellRevoked(op *operationState, work *workState, run *shellState) *protocol.Result {
 	e.settleShellWork(work)
+	e.setWorkPhase(work, "shell.terminating")
 	termination, err := e.terminateShellRun(run, terminationCancelled)
 	if err != nil || !termination.Confirmed {
 		e.closeOutUnresolvedShell(run)
@@ -1020,6 +1044,16 @@ func (e *Engine) finishShellResult(op *operationState, work *workState, result *
 	outcome string, apiErr *protocol.APIError) *protocol.Result {
 	if apiErr != nil {
 		result.Error = apiErr.Public()
+	}
+	if op != nil && result != nil && result.Shell != nil {
+		// The terminal summary keeps the controlled end fact. A frozen operation
+		// already recorded its own projection and never accepts a late value.
+		e.mu.Lock()
+		if !op.LastWorkRecorded {
+			op.Activity.ShellTermination = result.Shell.Termination
+			op.Activity.ExitCode = cloneControlInt(result.Shell.ExitCode)
+		}
+		e.mu.Unlock()
 	}
 	if work == nil || e.workRevoked(work) {
 		result.Recovery = e.finishOperation(op, outcome, "executed_revoked", apiErr)

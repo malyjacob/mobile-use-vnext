@@ -14,6 +14,7 @@ public final class UiSnapshotCodecTest {
         ageSecondsAreIntegral();
         primaryModeRaisesNeutralAndGreenToAmber();
         snapshotCarriesLabelsAndChannelsIndependently();
+        snapshotCarriesCurrentAndCompletedOperationFacts();
         previewEnabledSerializesAsLocalBoolean();
         selfDeployProjectionIsControlledAndTokenFree();
         shizukuModeRequiresPublishedReadyBinding();
@@ -80,6 +81,10 @@ public final class UiSnapshotCodecTest {
         input.fresh = false;
         input.session = session("active");
         input.work = work();
+        input.lastWork = lastWait();
+        input.lastWorkFocus = "上一步：" + input.lastWork.summary;
+        input.heroSubline = ControlCopy.heroSubline("stale", false, false, 0,
+                null, null, null, input.work, true);
         input.cleanup = cleanup();
         input.lastEndedSessionSummary = "虚拟屏 · 已结束 · 用户停止";
         input.lastObservedWorkSummary = "正在操作 · 阶段 采集中";
@@ -89,7 +94,11 @@ public final class UiSnapshotCodecTest {
         check(json.contains("\"availability\":null"), "stale availability is null");
         check(json.contains("\"session\":null"), "stale session is null");
         check(json.contains("\"work\":null"), "stale work is null");
+        check(json.contains("\"lastWork\":null"), "stale last work is null");
+        check(json.contains("\"lastWorkFocus\":null"), "stale last work focus is null");
         check(json.contains("\"cleanup\":null"), "stale cleanup is null");
+        check(json.contains("\"heroSubline\":\"正在等待本机服务恢复同步，状态暂不可确认\""),
+                "stale hero uses the copy derived only from stale status");
         check(json.contains("\"lastEndedSessionSummary\":null"),
                 "stale history session summary is null");
         check(json.contains("\"lastObservedWorkSummary\":null"),
@@ -98,6 +107,8 @@ public final class UiSnapshotCodecTest {
         check(!json.contains("P14_3"), "stale payload keeps no cached origin");
         check(!json.contains("local-agent"), "stale payload keeps no cached agent");
         check(!json.contains("P14_4"), "stale payload keeps no cached operation id");
+        check(!json.contains("P14_5"), "stale payload keeps no completed operation id");
+        check(!json.contains("WAIT_QUERY_MARKER"), "stale payload keeps no cached operation label");
         check(!json.contains("\"completed\""), "stale payload keeps no cached cleanup part");
     }
 
@@ -212,12 +223,34 @@ public final class UiSnapshotCodecTest {
         check(json.contains("\"primaryDisplay\":{\"displayId\":0,"), "primary display is nested");
         check(json.contains("\"work\":{\"operationId\":\"P14_4\",\"kind\":\"act\","
                 + "\"kindLabel\":\"正在操作\",\"appKind\":null,\"appKindLabel\":\"应用操作\","
-                + "\"phase\":\"act.capture\",\"phaseLabel\":\"采集中\"}"),
+                + "\"phase\":\"act.capture\",\"phaseLabel\":\"采集中\","),
                 "work object carries the controlled kind label next to the raw kind");
         check(json.contains("\"theme\":{\"mode\":\"system\",\"resolvedDark\":false}"),
                 "theme object carries the normalized mode");
         check(json.contains("\"messages\":{\"unread\":2,\"total\":3,\"revision\":5}"),
                 "message counters are plain numbers");
+    }
+
+    private static void snapshotCarriesCurrentAndCompletedOperationFacts() {
+        UiSnapshotCodec.Input input = fresh("virtual");
+        input.session = session("active");
+        input.work = work();
+        input.heroSubline = ControlCopy.workDetailLine(input.work);
+        input.lastWork = lastShell();
+        input.lastWorkFocus = "上一步：" + input.lastWork.summary;
+        String json = UiSnapshotCodec.snapshotJson(input);
+        check(json.contains("\"heroSubline\":\"清空内容 · 不提交\""), "hero detail at the root");
+        check(json.contains("\"action\":\"text\",\"target\":\"TARGET_MARKER\",\"targetRole\":\"input\","
+                + "\"targetRoleLabel\":\"输入框\""), "work action, safe target and role are serialized");
+        check(json.contains("\"textLen\":0,\"autoSubmit\":false,\"submitTarget\":\"SUBMIT_MARKER\""),
+                "explicit zero and false stay typed");
+        check(json.contains("\"lastWork\":{\"operationId\":\"P14_6\",\"kind\":\"shell\""), "lastWork is nested");
+        check(json.contains("\"commandLen\":0,\"timeoutSec\":null,\"count\":null,\"withImage\":null"),
+                "a zero command length is distinct from absent parameters");
+        check(json.contains("\"status\":\"succeeded\",\"statusLabel\":\"已完成\",\"detail\":\"shell_exited\","
+                + "\"detailLabel\":\"正常结束\",\"exitCode\":0,\"summary\":\"执行受管命令 · 正常结束\","
+                + "\"finishedAt\":\"2026-12-04T03:10:02Z\""), "lastWork carries the status and detail labels");
+        check(json.contains("\"lastWorkFocus\":\"上一步：执行受管命令 · 正常结束\""), "focus is under control");
     }
 
     private static void previewEnabledSerializesAsLocalBoolean() {
@@ -510,6 +543,9 @@ public final class UiSnapshotCodecTest {
         check(json.contains("\"appVersion\":null"), "null app version is emitted");
         check(json.contains("\"contractVersion\":null"), "null contract version is emitted");
         check(json.contains("\"primaryText\":null"), "null primary text is emitted");
+        check(json.contains("\"heroSubline\":null"), "null hero subline is emitted");
+        check(json.contains("\"lastWork\":null"), "null last work is emitted");
+        check(json.contains("\"lastWorkFocus\":null"), "null last work focus is emitted");
         check(json.contains("\"serviceInstanceId\":null"), "null instance id is emitted");
         check(json.contains("\"display\":null"), "null display is emitted");
         check(json.contains("\"primaryDisplay\":null"), "null primary display is emitted");
@@ -561,6 +597,8 @@ public final class UiSnapshotCodecTest {
         input.serviceInstanceId = "d0e1f2a3-b4c5-4d6e-8f90-1a2b3c4d5e6f";
         input.session = session("active");
         input.work = work();
+        input.lastWork = lastWait();
+        input.lastWorkFocus = "上一步：" + input.lastWork.summary;
         input.cleanup = cleanup();
         input.display = display(12, 1080, 2400, 420, 0, "3b19c401-abcd");
         input.primaryDisplay = display(0, 1080, 2400, 420, 0, "3b19c401-abcd");
@@ -592,6 +630,12 @@ public final class UiSnapshotCodecTest {
         check(summary.contains("会话：虚拟屏 · 会话有效"), "session line uses controlled labels");
         check(summary.contains("设备操作：act · 应用 应用操作 · 阶段 采集中"),
                 "work line uses controlled labels");
+        check(summary.split("\n", -1)[2].contains("最近操作 wait_for · 动作 等待目标出现"
+                + " · 状态 已完成 · 结果 已匹配 · 操作 P14_5"), "last result stays in the work group");
+        for (String marker : new String[] {"TARGET_MARKER", "SUBMIT_MARKER", "WAIT_QUERY_MARKER"}) {
+            check(UiSnapshotCodec.snapshotJson(input).contains(marker), "snapshot carries safe label " + marker);
+            check(!summary.contains(marker), "runtime summary excludes free label " + marker);
+        }
         check(summary.contains("资源清理：已确认"), "cleanup line uses controlled labels");
         check(summary.contains("本机能力：后台 运行"), "local line starts with background state");
         check(summary.contains("屏幕：虚拟屏 · 虚拟屏 ID 12"), "display line shows the mode and id");
@@ -605,6 +649,13 @@ public final class UiSnapshotCodecTest {
         }
         check(!summary.startsWith("\n"), "summary starts on its first group");
 
+        input.work = null;
+        input.lastWork = lastShell();
+        String terminalOnly = UiSnapshotCodec.runtimeSummary(input);
+        check(terminalOnly.split("\n", -1)[2].contains("最近操作 shell · 动作 执行受管命令"
+                + " · 状态 已完成 · 结果 正常结束 · 操作 P14_6 · 退出码 0"),
+                "a completed shell remains in the summary when no work is running");
+
         // 失鲜后摘要不得重复缓存中的会话/工作事实。
         input.fresh = false;
         String stale = UiSnapshotCodec.runtimeSummary(input);
@@ -612,6 +663,7 @@ public final class UiSnapshotCodecTest {
                 "stale summary states that nothing is reused");
         check(!stale.contains("local-agent"), "stale summary drops the cached agent");
         check(!stale.contains("P14_3"), "stale summary drops the cached origin");
+        check(!stale.contains("P14_6") && !stale.contains("正常结束"), "stale summary drops completed work");
         check(stale.contains("会话：未知（不沿用缓存）"), "stale session is unknown");
         check(stale.contains("设备操作：未知（不沿用缓存）"), "stale work is unknown");
         check(stale.contains("资源清理：未知（不沿用缓存）"), "stale cleanup is unknown");
@@ -629,6 +681,9 @@ public final class UiSnapshotCodecTest {
             boolean pulse) {
         String actualKind = UiSnapshotCodec.statusKind(input);
         check(kind.equals(actualKind), "expected statusKind " + kind + " but got " + actualKind);
+        check(actualKind.equals(ControlCopy.statusKind(input.backgroundRunning, input.stopPending,
+                input.fresh, input.availabilityState, input.session == null ? null : input.session.state,
+                input.work != null)), "copy and codec derive the same status for " + kind);
         String actualTone = UiSnapshotCodec.tone(input);
         check(tone.equals(actualTone), "expected tone " + tone + " but got " + actualTone);
         check(UiSnapshotCodec.pulse(input) == pulse, "pulse mismatch for " + kind);
@@ -689,8 +744,23 @@ public final class UiSnapshotCodecTest {
     }
 
     private static UiSnapshotCodec.WorkView work() {
-        return new UiSnapshotCodec.WorkView("P14_4", "act", "正在操作", null, "应用操作",
-                "act.capture", "采集中");
+        ControlCopy.WorkView text = new ControlCopy.WorkView("P14_4", "act", null, "act.capture", "text",
+                "TARGET_MARKER", "input", null, null, null, 0, false, "SUBMIT_MARKER", null, null, null, null);
+        return new UiSnapshotCodec.WorkView(text, "正在操作", "应用操作", "采集中");
+    }
+
+    private static UiSnapshotCodec.LastWorkView lastWait() {
+        ControlCopy.WorkView wait = new ControlCopy.WorkView("P14_5", "wait_for", null, "finished", "query",
+                "WAIT_QUERY_MARKER", null, null, null, null, null, null, null, null, 10, null, true);
+        return new UiSnapshotCodec.LastWorkView(new ControlCopy.LastWorkView(wait, "succeeded", "wait_matched",
+                null, "2026-12-04T03:10:00Z"), "正在等待界面", "应用操作", "已结束");
+    }
+
+    private static UiSnapshotCodec.LastWorkView lastShell() {
+        ControlCopy.WorkView shell = new ControlCopy.WorkView("P14_6", "shell", null, "finished", "shell",
+                null, null, null, null, null, null, null, null, 0, null, null, null);
+        return new UiSnapshotCodec.LastWorkView(new ControlCopy.LastWorkView(shell, "succeeded", "shell_exited",
+                0, "2026-12-04T03:10:02Z"), "正在执行命令", "应用操作", "已结束");
     }
 
     private static UiSnapshotCodec.CleanupView cleanup() {

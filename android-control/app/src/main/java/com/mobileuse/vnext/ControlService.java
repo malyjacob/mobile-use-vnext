@@ -790,6 +790,8 @@ public final class ControlService extends Service {
             }
             if (response.control.work != null) {
                 lastObservedWorkSummary = ControlState.historyWork(response.control.work);
+            } else if (response.control.lastWork != null) {
+                lastObservedWorkSummary = ControlState.historyLastWork(response.control.lastWork);
             }
             DiagnosticLog.event(DiagnosticLog.Event.CONTROL_UPDATED, response.serviceInstanceId,
                     response.control.availability.state, -1, -1, null);

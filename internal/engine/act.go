@@ -56,6 +56,9 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 		e.logTextFinished(op, finalResult)
 	}()
 	e.setOperationReference(op, protocol.RecoveryReferenceO)
+	// The request shape is known before static planning: a rejection still
+	// reports the action, text length and direction without inventing a target.
+	e.setControlActivity(op, controlActBaseActivity(&req.Operation))
 	if req.Operation.Type == "text" {
 		// Record the semantic action before the work position is taken so a
 		// static rejection, busy exit or frozen P still knows it was text.
@@ -80,6 +83,9 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 		}
 		return e.finishWithError(op, "admission", staticErr), nil
 	}
+	// The safe user-facing activity is fixed before the work position is taken:
+	// busy, revoked and post-failure exits still describe the same action.
+	e.setControlActivity(op, e.controlActActivity(staticObs, &req.Operation, point, scroll, tap, submit))
 	var tapTook time.Duration
 	tapProven := false
 	if tap != nil {
@@ -125,6 +131,7 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 	e.mu.Unlock()
 
 	e.setOperationPhase(op, "revalidate")
+	e.setWorkPhase(work, "act.revalidate")
 	revalidationStarted := time.Now()
 	originalRef := actOriginalRef(&req.Operation)
 	var retryReason string
@@ -198,6 +205,7 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 	if !e.commitActDispatch(work, op, obs, autoRecovery) {
 		return e.finishWithError(op, "revalidate", stoppedActRevalidation()), nil
 	}
+	e.setWorkPhase(work, "act.dispatch")
 	if autoRecovery != nil {
 		e.log.Event(eventlog.Debug, "act.auto_recovery",
 			eventlog.Str("strategy", autoRecovery.Strategy), eventlog.Int("attempt", autoRecovery.Attempts),

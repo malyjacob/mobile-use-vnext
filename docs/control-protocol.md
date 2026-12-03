@@ -23,9 +23,9 @@
 
 ```json
 {
-  "contract_version": "39",
+  "contract_version": "40",
   "app_instance_id": "0b0b8c0e-5f3d-4c1a-9b2e-7d6f1a2b3c4d",
-  "app_version": "0.50.0",
+  "app_version": "0.51.0",
   "selected_mode": "virtual",
   "mode_generation": "8f0b2e2e-1a2b-4c3d-8e9f-0a1b2c3d4e5f",
   "mode_ready": true,
@@ -46,7 +46,7 @@
 
 | 字段 | 必填 | 含义 |
 | --- | --- | --- |
-| contract_version | 是 | 共同普通契约；必须等于 `"39"` |
+| contract_version | 是 | 共同普通契约；必须等于 `"40"` |
 | app_instance_id | 是 | 本次 App 进程实例，UUID；重建即变化 |
 | app_version | 否（App 应发送） | 仅发行标识，不参与能力协商 |
 | selected_mode | 是 | `virtual` 或 `primary`；App 重建默认 virtual |
@@ -86,14 +86,18 @@
 
 ```json
 {
-  "contract_version": "39",
+  "contract_version": "40",
   "service_instance_id": "d0e1f2a3-b4c5-4d6e-8f90-1a2b3c4d5e6f",
   "control": {
     "revision": 42,
     "availability": {"state": "ready"},
     "session": {"origin":"P1","agent":"agent-short","mode":"virtual","state":"active",
       "started_at":"…","expires_at":"…"},
-    "work": {"operation_id":"P2","kind":"act","phase":"act.capture"},
+    "work": {"operation_id":"P2","kind":"act","phase":"act.dispatch","action":"text",
+      "target":"搜索框","text_len":6,"auto_submit":true,"submit_target":"搜索"},
+    "last_work": {"operation_id":"P1_2","kind":"act","phase":"finished","action":"tap",
+      "target":"首页","target_role":"button","status":"succeeded",
+      "finished_at":"2026-12-04T03:10:02Z"},
     "cleanup": null
   },
   "commands": [],
@@ -122,9 +126,29 @@
 - `session` 为 `null` 或 {origin, agent, mode, state, started_at, expires_at/ended_at, reason}。
   活动会话的 `expires_at` 是当前有效期限：受管 `shell` 运行期间取
   `max(常规租期, 工作位临时保护截止)`，结案后回落到常规租期。
-- `work` 为 `null` 或 {operation_id, kind, phase, app_kind?}，`kind` 为
-  `start`/`observe`/`snap`/`wait_for`/`act`/`app`/`shell`；`kind=app` 时 `app_kind` 为七种 kind 之一
-  （`find`/`list`/`open`/`claim`/`handoff`/`close`/`kill`）；不得携带节点、坐标、输入正文或命令。
+- `work` 为 `null` 或当前普通工作的受控投影。固定成员为
+  `operation_id`、`kind`、`phase` 与可选的 `app_kind`；`kind` 为
+  `start`/`observe`/`snap`/`wait_for`/`act`/`app`/`shell`，`kind=app` 时 `app_kind` 为七种 kind
+  之一（`find`/`list`/`open`/`claim`/`handoff`/`close`/`kill`）。可选语义成员：
+  `action`（`act` 的 `tap`/`long_press`/`text`/`swipe`/`scroll`/`key`；`wait_for` 的
+  `query`/`absent_query`/`both`/`stable`/`timeout`；`observe` 的 `capture`/`wait`；`shell` 的
+  `shell`/`root`；`start` 的 `virtual`/`primary`）、`target`（≤24 rune 的非敏感短标签）、
+  `target_role`（12 个 `protocol.Role` 之一）、`direction`（`up`/`down`/`left`/`right`）、
+  `amount`（`step`/`half`/`page`/`full`，仅 `act(scroll)`）、`key`、`text_len`（输入 rune 数，
+  显式 `0` 合法）、`auto_submit`（显式 `false` 合法）、`submit_target`（≤16 rune 的提交按钮
+  短标签）、`command_len`（命令 rune 数，显式 `0` 合法）、`timeout_sec`、`count`（`app(close)`
+  同包窗口数）与 `with_image`（仅 `observe`/`wait_for` 显式请求截图时为 `true`）。数值/布尔
+  成员以 presence 编码，省略表示无该事实，`0`/`false` 是真实值。投影不得携带节点、输入正文、
+  命令正文、受保护控件文本或原始坐标。
+- `last_work` 为 `null` 或当前会话最近一次已结束普通操作的同一组字段加
+  `status`/`detail`/`exit_code`/`finished_at`。`status` 为 `succeeded`/`partial`/`uncertain`/
+  `cancelled`/`failed`；`detail` 为受控短码（界面效果、等待结果、受管 shell 结束方式或
+  `protocol.Error.Code`）；`exit_code` 仅出现在 `shell_exited` 且显式 `0` 合法；`finished_at`
+  为服务时钟。只有 `start`/`observe`/`snap`/`wait_for`/`act`/`app`/`shell` 的终结写入；
+  `app(find)` 仅在当前会话 `active` 时写入（缓存命中同），`starting`/`ended` 不写；
+  `status`/`inspect`/`diagnose`/`keepalive`/`notify` 不写。新会话从 `null` 起算；会话清理完成、
+  `session=null` 时 `last_work` 同为 `null`。失败 `start` 抢占、`device_busy` 拒绝和
+  `SessionEnded` 后到达的静态拒绝不覆写已有记录。
 - `cleanup` 为 `null` 或 {state, execution, tasks, recents, display}；只表达最低摘要。
 - `commands` 只包含显示生命周期命令，每拍至多一条；每个命令 ID 只投递一次；原预算内的后续清理尝试使用新 ID。
 - `messages` 只包含尚未确认的 Agent 消息，按创建顺序，每拍至多 8 条且正文合计至多 32 KiB；
@@ -181,13 +205,13 @@ App 必须拒绝无法解析、未知 kind、缺字段或 `contract_version` 不
 `POST /v1/control/stop`
 
 ```json
-{"contract_version":"39","app_instance_id":"0b0b8c0e-5f3d-4c1a-9b2e-7d6f1a2b3c4d","stop_seq":7,"reason":"user_stop"}
+{"contract_version":"40","app_instance_id":"0b0b8c0e-5f3d-4c1a-9b2e-7d6f1a2b3c4d","stop_seq":7,"reason":"user_stop"}
 ```
 
 响应（最小，不含普通服务状态、消息或设备命令）：
 
 ```json
-{"contract_version":"39","service_instance_id":"d0e1f2a3-b4c5-4d6e-8f90-1a2b3c4d5e6f","accepted":true,"stop_seq":7,"state":"revoked"}
+{"contract_version":"40","service_instance_id":"d0e1f2a3-b4c5-4d6e-8f90-1a2b3c4d5e6f","accepted":true,"stop_seq":7,"state":"revoked"}
 ```
 
 - App 先在本地提高停止代次、拒绝旧命令/回调恢复权限，再在独立线程发起本请求；不等待
@@ -202,57 +226,55 @@ App 必须拒绝无法解析、未知 kind、缺字段或 `contract_version` 不
 ## 5. 最低控制视图文案映射
 
 App 只能从 `control` 与本机事实构造界面，不显示 Agent step，也不自行推断任务完成。
-控制视图采用以下最小映射：
+主标题、首卡副文案、紧凑焦点行与悬浮面板副文案由同一套受控映射生成，优先级为
+本地停止待同步、失鲜、可用性、会话/工作、待命。Web 首卡、紧凑焦点条与悬浮面板主视野
+不出现 `控制同步已确认`、`来源 P`、原始 UTC 截止串、`agent · app ·` 机械前缀或引擎管线词；
+WebView 不可用时的原生回退层与「运行详情」仍显示连接诊断（含同步握手回执）。
 
-| 事实 | 主文案 |
-| --- | --- |
-| 本地 stop pending 未确认 | 已阻止本地旧命令 · 停止待同步 |
-| 连接失鲜 | 连接中断 · 服务状态未知 |
-| availability=recovering | 正在核验当前控制能力 |
-| availability=blocked | 控制不可用 · 查看原因 |
-| availability=ready，session=null | 虚拟屏 · 待命 / 主屏共享 · 待命（按选定模式） |
-| session.state=ended | 上次会话已结束（附受控原因） |
-| session.state=starting | Agent · 正在准备 |
-| session.state=active，work=null | Agent · 会话有效，当前无设备操作 |
-| session.state=active，work.kind=act | Agent · 正在操作 |
-| session.state=active，work.kind=app，app_kind=find | Agent · app · 查找应用 |
-| session.state=active，work.kind=app，app_kind=list | Agent · app · 列出任务 |
-| session.state=active，work.kind=app，app_kind=open | Agent · app · 打开应用 |
-| session.state=active，work.kind=app，app_kind=claim | Agent · app · 认领任务 |
-| session.state=active，work.kind=app，app_kind=handoff | Agent · app · 交还任务 |
-| session.state=active，work.kind=app，app_kind=close | Agent · app · 关闭窗口 |
-| session.state=active，work.kind=app，app_kind=kill | Agent · app · 强制停止应用 |
-| session.state=active，work.kind=observe | Agent · 正在观察 |
-| session.state=active，work.kind=snap | Agent · 正在截图 |
-| session.state=active，work.kind=wait_for | Agent · 正在等待界面 |
-| session.state=active，work.kind=shell | Agent · 正在执行命令 |
+| 状态 | 主标题 | 首卡副文案 | 紧凑焦点行 |
+| --- | --- | --- | --- |
+| 后台未启动 | 后台服务未启动 | 点击底部「启动后台服务」后即可连接使用 | 无 |
+| 后台未启动但有停止待同步 | 正在停止 Agent 操作 | `序号 <seq> · <停止错误>` 或 `序号 <seq> · 后台未运行，重启后台后将继续同步停止` | 无 |
+| 停止待同步 | 正在停止 Agent 操作 | `序号 <seq> · <停止错误>` 或 `序号 <seq> · 正在通知服务停止并释放控制` | 无 |
+| 失鲜 | 服务连接中断 | 正在等待本机服务恢复同步，状态暂不可确认 | 无 |
+| 核验中 | 正在恢复服务状态 | 正在核验当前屏幕与控制能力 | 无 |
+| 阻塞 | 暂时无法控制设备 | `原因：<受控中文原因>`；无法给出受控原因时提示查看上方提示 | 无 |
+| 待命 | `<虚拟屏|主屏共享> · 待命` | 虚拟屏隐藏；主屏共享为 `共享当前主屏，Agent 启动后将直接操作` | 无 |
+| 准备 | 正在准备虚拟屏 / 正在准备主屏控制 | 正在创建独立虚拟屏并读取初始界面 / 正在连接主屏并读取初始界面 | 无 |
+| 执行中 | 具体用户动作（如 `正在点击「搜索」`） | 操作补充（如 `输入 6 字 · 并提交`、`Shell 权限 · 42 字符 · 运行中`） | 上一步：<动作> · <结果> |
+| 活动空闲 | Agent 运行中 · 等待下一步 | 无最近操作时 `会话已就绪，等待 Agent 发起操作` | 刚刚：<动作> · <结果> |
+| 已结束 | Agent 会话已结束 | 受控中文结束原因 | 最后操作：<动作> · <结果> |
 
-主文案按本地停止待同步、失鲜、当前可用性、当前会话/工作、待命的顺序决定；历史清理风险只进入详情。完整界面在短文案之外展开原
-会话、本机记录的最近一次已结束会话/设备工作、停止同步、模式选择、权限与清理五项；这些历史
-只用于说明，不改变授权、准入或主文案。
+具体操作文案由 `action`/`target`/`target_role` 等受控字段构造：点击/长按显示
+`正在点击「<target>」`、角色中文名或 `屏幕位置`；`act(text)` 只显示 `text_len` 与提交方式，
+绝不显示输入正文；`act(scroll)` 显示方向与幅度（如 `正在向下翻页`）；`act(swipe)` 显示滑动
+方向；`act(key)` 显示键名；`app` 的 `open`/`claim`/`handoff`/`close`/`kill` 显示应用短名或
+包名，`find` 显示查询词（若有），`list` 显示读取窗口列表；`wait_for` 显示等待条件；`shell`
+显示 `shell`/`root` 权限、命令 rune 数与受控相态，绝不显示命令正文。`target` 与
+`submit_target` 在服务端受保护节点短路、`RoleInput.Value` 规整去重、空白折叠与 24/16 rune
+截断；App 再按同一上限清洗后才渲染。原始像素坐标永远不进入控制视图。
 
-`work.phase` 只映射受控短码，未知值显示“未知”且不回显服务原文。相态有两种形态：裸短码
-（`admitted`、`read`、`dispatch`、`capture`、`observe`、`running`、`finished`）与 `<tool>.<step>`
-（例如 `act.settle.tree`、`app.open.capture`、`wait_for.poll`）。`wait_for` 的映射为：
+最近操作的 `status` 映射为 `已完成`/`部分完成`/`结果待确认`/`已取消`/`未完成`；`detail` 映射为
+`页面已滚动`/`未见页面滚动`/`页面已变化`/`未见变化`/`变化未确认`（滚动类）、`已匹配`/
+`界面已稳定`/`等待超时`（等待类）、`正常结束`/`退出码 <N>`/`已退出`/`执行超时`/`已取消`/
+`未启动`/`状态未知`（受管 shell）或受控错误码对应文案（如 `设备忙，未执行`、`会话已结束`、
+`已被停止`、`权限受限`、`未找到目标应用`）；未知错误码收敛为 `操作失败`，不回显原始码。
+滚动类 `detail` 与服务覆盖的 `scroll` 效果结论（`observed`/`not_observed`/`unknown`）同源。
 
-| `work.phase` | 显示文案 |
-| --- | --- |
-| `wait_for.poll` | 等待条件 |
-| `wait_for.capture`、`wait_for.tree`、`wait_for.image`、`wait_for.project` | 验证采集 |
-| `wait_for.commit` | 提交观察 |
+`work.phase` 同时用于首卡副文案与「运行详情」抽屉：非 `text` 的 `act` 在 `act.revalidate`
+显示“正在确认目标”、在 `act.capture` 显示“正在等待操作后界面稳定”，`shell.preparing`/
+`dispatch`/`running`/`terminating` 显示“准备中/已派发/运行中/结束中”；`act(text)` 优先显示
+输入参数摘要（字符数与提交方式），不再追加相态词。其余非 text 的 act 相态不增加首卡副文案。
+`last_work.phase` 只用于抽屉。两者都不进入主标题。相态有裸短码（`admitted`、`read`、
+`dispatch`、`capture`、`observe`、`running`、`finished`）与 `<tool>.<step>`（如
+`act.revalidate`、`act.dispatch`、`act.capture`、`act.tree`、`act.project`、`act.image`、
+`act.baseline`、`act.commit`、`app.open.capture`、`wait_for.poll`、`shell.preparing`、
+`shell.dispatch`、`shell.running`、`shell.terminating`）。已知步骤映射为受控中文；未列出的
+前缀或步骤一律显示“未知”，不回显服务原文。阶段文案不参与授权、准入或停止判定。
 
-`snap` 的映射为：
-
-| `work.phase` | 显示文案 |
-| --- | --- |
-| `snap.capture` | 读取屏幕 |
-| `snap.image` | 读取截图 |
-| `snap.commit` | 提交截图 |
-
-其余工具前缀（`start`、`observe`、`act`、`app`、`open_app`、`shell`，含 `app.open`
-这类工具加子步骤的前缀）按步骤短码映射：`capture` 采集中、`tree` 读取节点树、`image`
-读取截图、`project` 构造公开树、`commit` 提交观察、`settle` 等待稳定、`read` 读取中。
-未列出的前缀或步骤一律回落“未知”。阶段文案只用于说明当前步骤，不参与授权、准入或停止判定。
+「运行详情」抽屉保留 `operation_id`、相态、来源、`expires_at`、连接说明与最近操作技术字段；
+「复制摘要」只包含受控枚举、标签、数值与受控 ID，不包含 `target`、`submit_target`、等待查询
+词、输入正文、命令正文、消息正文或凭据。
 
 ## 6. 失鲜与服务/App 重建
 

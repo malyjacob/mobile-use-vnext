@@ -52,16 +52,14 @@ function RepairBanners({ snapshot, openDrawer }: Pick<HomeProps, 'snapshot' | 'o
 function Hero({ snapshot, openDrawer }: Pick<HomeProps, 'snapshot' | 'openDrawer'>) {
   const { connection, local, mode } = snapshot ?? {};
   const control = connection?.fresh ? snapshot?.control : undefined;
-  const session = control?.session;
+  const { session, lastWorkFocus } = control ?? {};
+  const title = snapshot?.primaryText ?? (snapshot ? '控制状态未知' : '正在连接…');
+  const subline = snapshot?.heroSubline;
   const historyHint = local?.cleanupUnconfirmed ? '仍有退休资源待核验' : control?.lastEndedSessionSummary;
+  const showHistory = historyHint && (!session || session.state === 'ended')
+    && (!subline || !historyHint.includes(subline));
   const freshness = connection?.fresh ? `${connection.ageSec} 秒前同步`
     : local?.backgroundRunning ? '同步失鲜（>6s）' : '未连接服务';
-  // 原生 overlayProgress() 在 stopPending / 失鲜 / 无会话时直接返回 primaryText()，相等时不再重复渲染。
-  const progress = snapshot && snapshot.overlayProgress !== snapshot.primaryText ? snapshot.overlayProgress : undefined;
-  const sessionSummary = [progress,
-    session?.origin && `来源 ${session.origin}`, session?.expiresAt && `有效至 ${session.expiresAt}`]
-    .filter(Boolean).join(' · ');
-  const subline = (local?.stopPending && local.stopError) || sessionSummary || connection?.detail;
   // 脉冲只由原生 pulse 决定：前端不复制 statusKind 判据。
   const pulse = snapshot?.pulse === true;
   return (
@@ -78,9 +76,14 @@ function Hero({ snapshot, openDrawer }: Pick<HomeProps, 'snapshot' | 'openDrawer
         </div>
         <span className="muted text-[0.6875rem] tabular-nums" aria-hidden="true">{freshness}</span>
       </div>
-      <h2 className="hero-title">{snapshot?.primaryText ?? (snapshot ? '控制状态未知' : '正在连接…')}</h2>
-      {subline && <p className="secondary mt-1.5 text-xs leading-relaxed">{subline}</p>}
-      {historyHint && (!session || session.state === 'ended') && (
+      <h2 className="hero-title">{title}</h2>
+      {subline && subline !== title && <p className="secondary mt-1.5 text-xs leading-relaxed">{subline}</p>}
+      {lastWorkFocus && lastWorkFocus !== title && (
+        <button type="button" className="hero-last-work" onClick={openDrawer}>
+          <span className="truncate">{lastWorkFocus}</span><span className="blue-ink shrink-0">详情</span>
+        </button>
+      )}
+      {showHistory && (
         <button className="history-hint" onClick={openDrawer}>
           <span className="truncate">{historyHint}</span><span className="blue-ink shrink-0">详情</span>
         </button>

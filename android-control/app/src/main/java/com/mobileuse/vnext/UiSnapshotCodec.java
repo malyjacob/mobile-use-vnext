@@ -12,11 +12,8 @@ package com.mobileuse.vnext;
  * <p>三条不变式：
  * <ol>
  *   <li><b>失鲜防缓存泄露</b>：{@code !fresh} 时 {@code control.availability}、
- *       {@code session}、{@code work}、{@code cleanup}、{@code lastEndedSessionSummary}、
- *       {@code lastObservedWorkSummary} 全部输出 {@code null}。提案第 02 册 §3.3 只枚举了
- *       前四项，这里按同一条不变式把两条历史摘要一并置空：它们同样来自失鲜前的旧快照，
- *       留在 JSON 里等于让前端继续展示缓存中的活动会话，与
- *       {@code ControlState} 的防缓存泄露语义冲突。</li>
+ *       {@code session}、{@code work}、{@code lastWork}、{@code lastWorkFocus}、{@code cleanup}
+ *       与两条历史摘要全部输出 {@code null}，防止前端继续展示缓存中的会话与操作。</li>
  *   <li><b>受控枚举</b>：{@code statusKind} 与 {@code tone} 只有有限取值，前端不反解析文案；
  *       {@code theme.mode} 经 {@link ThemeLogic#normalize} 归一化，非法值不会流到前端。</li>
  *   <li><b>摘要不夹带原文</b>：{@link #runtimeSummary} 只拼接受控中文标签、协议枚举、
@@ -80,12 +77,15 @@ final class UiSnapshotCodec {
         public long lastSyncElapsedMs;
         public String serviceInstanceId;
         public String primaryText;
+        public String heroSubline;
         public String overlayProgress;
         public String availabilityState;
         public String availabilityReason;
         public String availabilityLabel;
         public SessionView session;
         public WorkView work;
+        public LastWorkView lastWork;
+        public String lastWorkFocus;
         public CleanupView cleanup;
         public String lastEndedSessionSummary;
         public String lastObservedWorkSummary;
@@ -151,25 +151,51 @@ final class UiSnapshotCodec {
         }
     }
 
-    /** 当前设备工作位置投影：只有类别、可选 app 子类与阶段，不含节点/坐标/输入正文。 */
-    static final class WorkView {
-        public final String operationId;
-        public final String kind;
+    /** 当前设备工作位置与展示标签，不含节点、坐标、输入正文或命令。 */
+    static class WorkView extends ControlCopy.WorkView {
         public final String kindLabel;
-        public final String appKind;
         public final String appKindLabel;
-        public final String phase;
         public final String phaseLabel;
+        public final String targetRoleLabel;
 
         public WorkView(String operationId, String kind, String kindLabel, String appKind,
                 String appKindLabel, String phase, String phaseLabel) {
-            this.operationId = operationId;
-            this.kind = kind;
+            this(new ControlCopy.WorkView(operationId, kind, appKind, phase, null, null, null,
+                    null, null, null, null, null, null, null, null, null, null),
+                    kindLabel, appKindLabel, phaseLabel);
+        }
+
+        public WorkView(ControlCopy.WorkView work, String kindLabel, String appKindLabel,
+                String phaseLabel) {
+            super(work);
             this.kindLabel = kindLabel;
-            this.appKind = appKind;
             this.appKindLabel = appKindLabel;
-            this.phase = phase;
             this.phaseLabel = phaseLabel;
+            this.targetRoleLabel = work.targetRole == null ? null : ControlCopy.roleLabel(
+                    work.targetRole, "tap".equals(work.action) || "long_press".equals(work.action));
+        }
+    }
+
+    /** 已完成的设备操作及其受控结果。 */
+    static final class LastWorkView extends WorkView {
+        public final String status;
+        public final String statusLabel;
+        public final String detail;
+        public final String detailLabel;
+        public final Integer exitCode;
+        public final String summary;
+        public final String finishedAt;
+
+        public LastWorkView(ControlCopy.LastWorkView last, String kindLabel, String appKindLabel,
+                String phaseLabel) {
+            super(last, kindLabel, appKindLabel, phaseLabel);
+            this.status = last.status;
+            this.statusLabel = ControlCopy.lastWorkStatusLabel(last.status);
+            this.detail = last.detail;
+            this.detailLabel = ControlCopy.lastWorkDetailLabel(last);
+            this.exitCode = last.exitCode;
+            this.summary = ControlCopy.lastWorkSummary(last);
+            this.finishedAt = last.finishedAt;
         }
     }
 
@@ -353,6 +379,7 @@ final class UiSnapshotCodec {
         root.string("tone", tone(view));
         root.bool("pulse", pulse(view));
         root.string("primaryText", view.primaryText);
+        root.string("heroSubline", view.heroSubline);
         root.string("overlayProgress", view.overlayProgress);
         appendConnection(root, view);
         appendMode(root, view);
@@ -436,10 +463,12 @@ final class UiSnapshotCodec {
     private static void appendControl(Json root, Input view) {
         Json control = root.child("control");
         if (!view.fresh) {
-            // 失鲜后不回答服务事实：四个控制子项与两条历史摘要一并清空，防止前端展示缓存。
+            // 失鲜后清空控制投影与历史摘要，防止前端展示缓存。
             control.nullValue("availability");
             control.nullValue("session");
             control.nullValue("work");
+            control.nullValue("lastWork");
+            control.nullValue("lastWorkFocus");
             control.nullValue("cleanup");
             control.nullValue("lastEndedSessionSummary");
             control.nullValue("lastObservedWorkSummary");
@@ -476,15 +505,25 @@ final class UiSnapshotCodec {
             control.nullValue("work");
         } else {
             Json work = control.child("work");
-            work.string("operationId", view.work.operationId);
-            work.string("kind", view.work.kind);
-            work.string("kindLabel", view.work.kindLabel);
-            work.string("appKind", view.work.appKind);
-            work.string("appKindLabel", view.work.appKindLabel);
-            work.string("phase", view.work.phase);
-            work.string("phaseLabel", view.work.phaseLabel);
+            appendWorkFields(work, view.work);
             work.end();
         }
+        LastWorkView last = view.lastWork;
+        if (last == null) {
+            control.nullValue("lastWork");
+        } else {
+            Json lastWork = control.child("lastWork");
+            appendWorkFields(lastWork, last);
+            lastWork.string("status", last.status);
+            lastWork.string("statusLabel", last.statusLabel);
+            lastWork.string("detail", last.detail);
+            lastWork.string("detailLabel", last.detailLabel);
+            lastWork.optionalNumber("exitCode", last.exitCode);
+            lastWork.string("summary", last.summary);
+            lastWork.string("finishedAt", last.finishedAt);
+            lastWork.end();
+        }
+        control.string("lastWorkFocus", view.lastWorkFocus);
         if (view.cleanup == null) {
             control.nullValue("cleanup");
         } else {
@@ -500,6 +539,30 @@ final class UiSnapshotCodec {
         control.string("lastEndedSessionSummary", view.lastEndedSessionSummary);
         control.string("lastObservedWorkSummary", view.lastObservedWorkSummary);
         control.end();
+    }
+
+    private static void appendWorkFields(Json json, WorkView work) {
+        json.string("operationId", work.operationId);
+        json.string("kind", work.kind);
+        json.string("kindLabel", work.kindLabel);
+        json.string("appKind", work.appKind);
+        json.string("appKindLabel", work.appKindLabel);
+        json.string("phase", work.phase);
+        json.string("phaseLabel", work.phaseLabel);
+        json.string("action", work.action);
+        json.string("target", work.target);
+        json.string("targetRole", work.targetRole);
+        json.string("targetRoleLabel", work.targetRoleLabel);
+        json.string("direction", work.direction);
+        json.string("amount", work.amount);
+        json.string("key", work.key);
+        json.optionalNumber("textLen", work.textLen);
+        json.optionalBool("autoSubmit", work.autoSubmit);
+        json.string("submitTarget", work.submitTarget);
+        json.optionalNumber("commandLen", work.commandLen);
+        json.optionalNumber("timeoutSec", work.timeoutSec);
+        json.optionalNumber("count", work.count);
+        json.optionalBool("withImage", work.withImage);
     }
 
     /**
@@ -643,18 +706,50 @@ final class UiSnapshotCodec {
         WorkView work = view.work;
         if (work == null) {
             out.append(MISSING);
-            return;
+        } else {
+            out.append(textOr(work.kind, UNKNOWN));
+            if (hasText(work.appKindLabel)) {
+                out.append(" · 应用 ").append(oneLine(work.appKindLabel));
+            }
+            if (hasText(work.appKind)) {
+                out.append(" · 子类 ").append(oneLine(work.appKind));
+            }
+            out.append(" · 阶段 ").append(textOr(work.phaseLabel, textOr(work.phase, UNKNOWN)));
+            if (hasText(work.operationId)) {
+                out.append(" · 操作 ").append(oneLine(work.operationId));
+            }
         }
-        out.append(textOr(work.kind, UNKNOWN));
-        if (hasText(work.appKindLabel)) {
-            out.append(" · 应用 ").append(oneLine(work.appKindLabel));
+        if (view.lastWork != null) {
+            appendLastWorkSummary(out, view.lastWork);
         }
-        if (hasText(work.appKind)) {
-            out.append(" · 子类 ").append(oneLine(work.appKind));
+    }
+
+    private static void appendLastWorkSummary(StringBuilder out, LastWorkView last) {
+        // 首卡摘要会包含目标，复制摘要只取受控动作和结果标签。
+        out.append(" · 最近操作 ").append(controlledWorkKind(last.kind))
+                .append(" · 动作 ").append(ControlCopy.diagnosticAction(last))
+                .append(" · 状态 ").append(last.statusLabel);
+        if (last.detailLabel != null) {
+            out.append(" · 结果 ").append(last.detailLabel);
         }
-        out.append(" · 阶段 ").append(textOr(work.phaseLabel, textOr(work.phase, UNKNOWN)));
-        if (hasText(work.operationId)) {
-            out.append(" · 操作 ").append(oneLine(work.operationId));
+        if (last.operationId != null && last.operationId.matches("P[A-Za-z0-9_-]{1,63}")) {
+            out.append(" · 操作 ").append(last.operationId);
+        }
+        if (last.exitCode != null) {
+            out.append(" · 退出码 ").append(last.exitCode);
+        }
+    }
+
+    private static String controlledWorkKind(String kind) {
+        switch (kind == null ? "" : kind) {
+            case "act":
+            case "app":
+            case "observe":
+            case "snap":
+            case "start":
+            case "shell":
+            case "wait_for": return kind;
+            default: return UNKNOWN;
         }
     }
 
@@ -826,6 +921,22 @@ final class UiSnapshotCodec {
         void number(String key, long value) {
             name(key);
             out.append(value);
+        }
+
+        void optionalNumber(String key, Integer value) {
+            if (value == null) {
+                nullValue(key);
+            } else {
+                number(key, value);
+            }
+        }
+
+        void optionalBool(String key, Boolean value) {
+            if (value == null) {
+                nullValue(key);
+            } else {
+                bool(key, value);
+            }
         }
 
         void nullValue(String key) {

@@ -478,26 +478,27 @@ final class StatusOverlay implements AutoCloseable {
     private String panelSubtitle(String title) {
         OverlayLogic.SubtitleInput input = new OverlayLogic.SubtitleInput();
         input.stopPending = state.stopPending;
-        input.stopSeq = state.stopSeq;
-        input.stopError = state.stopError != null;
+        input.stopError = ControlCopy.singleLine(state.stopError) != null;
         input.fresh = state.fresh();
         input.backgroundRunning = state.backgroundRunning;
         input.availabilityState = state.availability();
         String reason = state.availabilityReason();
-        input.availabilityReasonLabel = reason == null || reason.trim().isEmpty()
-                ? null : ControlState.reasonLabel(reason.trim());
+        input.availabilityReasonLabel = ControlCopy.singleLine(reason) == null
+                ? null : ControlState.reasonLabel(reason);
         ServiceClient.Session session = state.session();
         input.hasSession = session != null;
         if (session != null) {
             input.sessionState = session.state;
             input.sessionModeLabel = ControlState.modeLabel(session.mode);
-            input.sessionOrigin = session.origin;
+            input.sessionReasonLabel = ControlState.reasonLabel(session.reason);
         }
         ServiceClient.Work work = state.work();
+        ServiceClient.LastWork lastWork = state.lastWork();
         input.hasWork = work != null;
-        input.primaryMode = ServiceClient.MODE_PRIMARY.equals(state.selectedMode);
-        input.workText = ControlState.workText(work);
-        input.phaseLabel = work == null ? null : ControlState.phaseLabel(work.phase);
+        input.primaryMode = state.primaryMode();
+        input.workDetailLine = ControlCopy.workDetailLine(ControlState.workView(work));
+        input.hasLastWork = lastWork != null;
+        input.lastWorkSummary = ControlCopy.lastWorkSummary(ControlState.lastWorkView(lastWork));
         input.title = title;
         return OverlayLogic.panelSubtitle(input);
     }

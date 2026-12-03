@@ -18,16 +18,16 @@ HTTP 服务验证发行产物。客户端连接方式见 [Agent 接入指南](in
 
 ## 2. 单一版本源
 
-[release/versions.json](../release/versions.json) 记录发行号 `0.50.0`、共同契约号 `39`、
-Android versionCode `52` 和版本冻结基线 `03add4f`。清单的 `source_commit` 是构建时的完整
+[release/versions.json](../release/versions.json) 记录发行号 `0.51.0`、共同契约号 `40`、
+Android versionCode `53` 和版本冻结基线 `1cb3139`。清单的 `source_commit` 是构建时的完整
 HEAD。发行号仅标识产物。普通接口和控制同步要求共同契约号精确匹配，最小 STOP 独立受理。
 MCP 的 `result v4`、`tree v5`、`inspect v3` 和 `shell v2` 是各自的文本编码版本。
 
 使用 `scripts/generate-version.ps1` 同步 Go、Java 和 XML 常量及 AndroidManifest 的 versionCode。
 生成文件随源码提交，使用 `scripts/generate-version.ps1 -Check` 检查一致性。新增或改变
 `/api/*` 请求/响应字段、严格接入规则或控制同步契约时，必须递增 `contract_version`；发行号与
-Android versionCode 随同一次发行递增。当前契约为 `contract_version=39`、
-`release_version=0.50.0`、`android_version_code=52`。
+Android versionCode 随同一次发行递增。当前契约为 `contract_version=40`、
+`release_version=0.51.0`、`android_version_code=53`。
 
 ## 3. 构建与清单
 

@@ -202,6 +202,8 @@ final class ServiceClient implements AutoCloseable {
             Session session = control.isNull("session") ? null
                     : session(control.getJSONObject("session"));
             Work work = control.isNull("work") ? null : work(control.getJSONObject("work"));
+            LastWork lastWork = control.isNull("last_work") ? null
+                    : lastWork(control.getJSONObject("last_work"));
             Cleanup cleanup = control.isNull("cleanup") ? null
                     : cleanup(control.getJSONObject("cleanup"));
             List<Command> commands = new ArrayList<>();
@@ -222,7 +224,7 @@ final class ServiceClient implements AutoCloseable {
                     : new StopState(json.getJSONObject("stop").getLong("seq"),
                             json.getJSONObject("stop").getString("state"));
             return new SyncResponse(serviceInstanceId, requestId,
-                    new ControlView(revision, availability, session, work, cleanup),
+                    new ControlView(revision, availability, session, work, lastWork, cleanup),
                     Collections.unmodifiableList(commands), Collections.unmodifiableList(messages), stop);
         } catch (JSONException | IllegalArgumentException error) {
             // Instant/UUID/枚举解析错误同属外部响应错误，不回显原始输入。
@@ -285,23 +287,47 @@ final class ServiceClient implements AutoCloseable {
                 nullableString(json, "ended_at"), nullableString(json, "reason"));
     }
 
-    /** work 只保留 P、类别、阶段与可选受控 app_kind；不解析节点、坐标、输入正文或命令。 */
-    private static Work work(JSONObject json) throws JSONException {
-        return new Work(text(json, "operation_id"), text(json, "kind"), text(json, "phase"),
-                optionalAppKind(json));
+    /** 工作只接收受控投影字段，不解析节点、坐标、输入正文或命令。 */
+    private static Work work(JSONObject json) {
+        // app_kind 沿用旧契约，缺失和显式 null 都可省略；新字段仅允许省略。
+        String appKind = json.isNull("app_kind") ? null : workText(json, "app_kind");
+        return new Work(requiredWorkText(json, "operation_id"), requiredWorkText(json, "kind"),
+                appKind, requiredWorkText(json, "phase"), workText(json, "action"),
+                workText(json, "target"), workText(json, "target_role"), workText(json, "direction"),
+                workText(json, "amount"), workText(json, "key"),
+                ControlWireRules.nonNegativeIntOrNull(json.opt("text_len"), "text_len", 1_000_000),
+                ControlWireRules.boolOrNull(json.opt("auto_submit"), "auto_submit"),
+                workText(json, "submit_target"),
+                ControlWireRules.nonNegativeIntOrNull(json.opt("command_len"), "command_len", 1_000_000),
+                ControlWireRules.positiveIntOrNull(json.opt("timeout_sec"), "timeout_sec", 86_400),
+                ControlWireRules.positiveIntOrNull(json.opt("count"), "count", 10_000),
+                ControlWireRules.boolOrNull(json.opt("with_image"), "with_image"));
     }
 
-    /**
-     * app_kind 是可选展示提示：缺失或显式 null 都合法，不使整份响应作废。
-     * 取值不在这里判定受控性；展示层只认七个受控子类，其余一律回落为通用文案。
-     */
-    private static String optionalAppKind(JSONObject json) throws JSONException {
-        String value = nullableString(json, "app_kind");
-        if (value == null) {
-            return null;
+    private static LastWork lastWork(JSONObject json) {
+        String finishedAt = workText(json, "finished_at");
+        if (finishedAt != null) {
+            try {
+                Instant.parse(finishedAt);
+            } catch (DateTimeParseException invalidTime) {
+                throw new IllegalArgumentException("invalid control work finish time");
+            }
         }
-        String trimmed = value.trim();
-        return trimmed.isEmpty() ? null : trimmed;
+        return new LastWork(work(json), ControlWireRules.requireStatus(json.opt("status")),
+                workText(json, "detail"), ControlWireRules.intOrNull(json.opt("exit_code"), "exit_code"),
+                finishedAt);
+    }
+
+    private static String workText(JSONObject json, String field) {
+        return ControlWireRules.textOrNull(json.opt(field), field);
+    }
+
+    private static String requiredWorkText(JSONObject json, String field) {
+        String value = workText(json, field);
+        if (value == null || value.isEmpty()) {
+            throw new IllegalArgumentException("missing control work field: " + field);
+        }
+        return value;
     }
 
     private static Cleanup cleanup(JSONObject json) throws JSONException {
@@ -665,14 +691,16 @@ final class ServiceClient implements AutoCloseable {
         final Availability availability;
         final Session session;
         final Work work;
+        final LastWork lastWork;
         final Cleanup cleanup;
 
         ControlView(long revision, Availability availability, Session session, Work work,
-                Cleanup cleanup) {
+                LastWork lastWork, Cleanup cleanup) {
             this.revision = revision;
             this.availability = availability;
             this.session = session;
             this.work = work;
+            this.lastWork = lastWork;
             this.cleanup = cleanup;
         }
 
@@ -683,6 +711,8 @@ final class ServiceClient implements AutoCloseable {
                             other.session == null ? null : other.session.identity())
                     && java.util.Objects.equals(work == null ? null : work.identity(),
                             other.work == null ? null : other.work.identity())
+                    && java.util.Objects.equals(lastWork == null ? null : lastWork.identity(),
+                            other.lastWork == null ? null : other.lastWork.identity())
                     && java.util.Objects.equals(cleanup == null ? null : cleanup.identity(),
                             other.cleanup == null ? null : other.cleanup.identity());
         }
@@ -739,23 +769,80 @@ final class ServiceClient implements AutoCloseable {
         }
     }
 
-    /** 当前设备工作位置；只有类别、可选 app 子类与阶段，不放节点、坐标、输入正文或命令。 */
-    static final class Work {
+    /** 当前设备工作位置，只包含同步协议的展示字段。 */
+    static class Work {
         final String operationId;
         final String kind;
-        final String phase;
-        /** 服务可选的 app 子类提示；缺失或未知时为 null，本地只作展示用。 */
         final String appKind;
+        final String phase;
+        final String action;
+        final String target;
+        final String targetRole;
+        final String direction;
+        final String amount;
+        final String key;
+        final Integer textLen;
+        final Boolean autoSubmit;
+        final String submitTarget;
+        final Integer commandLen;
+        final Integer timeoutSec;
+        final Integer count;
+        final Boolean withImage;
 
-        Work(String operationId, String kind, String phase, String appKind) {
+        Work(String operationId, String kind, String appKind, String phase, String action,
+                String target, String targetRole, String direction, String amount, String key,
+                Integer textLen, Boolean autoSubmit, String submitTarget, Integer commandLen,
+                Integer timeoutSec, Integer count, Boolean withImage) {
             this.operationId = operationId;
             this.kind = kind;
-            this.phase = phase;
             this.appKind = appKind;
+            this.phase = phase;
+            this.action = action;
+            this.target = target;
+            this.targetRole = targetRole;
+            this.direction = direction;
+            this.amount = amount;
+            this.key = key;
+            this.textLen = textLen;
+            this.autoSubmit = autoSubmit;
+            this.submitTarget = submitTarget;
+            this.commandLen = commandLen;
+            this.timeoutSec = timeoutSec;
+            this.count = count;
+            this.withImage = withImage;
+        }
+
+        private Work(Work work) {
+            this(work.operationId, work.kind, work.appKind, work.phase, work.action, work.target,
+                    work.targetRole, work.direction, work.amount, work.key, work.textLen,
+                    work.autoSubmit, work.submitTarget, work.commandLen, work.timeoutSec, work.count,
+                    work.withImage);
         }
 
         String identity() {
-            return operationId + '|' + kind + '|' + phase + '|' + appKind;
+            return ControlWireRules.workIdentity(operationId, kind, appKind, phase, action, target,
+                    targetRole, direction, amount, key, textLen, autoSubmit, submitTarget, commandLen,
+                    timeoutSec, count, withImage);
+        }
+    }
+
+    /** 服务报告的最近一步结果，和当前工作一样按投影值比较。 */
+    static final class LastWork extends Work {
+        final String status;
+        final String detail;
+        final Integer exitCode;
+        final String finishedAt;
+
+        LastWork(Work work, String status, String detail, Integer exitCode, String finishedAt) {
+            super(work);
+            this.status = status;
+            this.detail = detail;
+            this.exitCode = exitCode;
+            this.finishedAt = finishedAt;
+        }
+
+        @Override String identity() {
+            return ControlWireRules.lastWorkIdentity(super.identity(), status, detail, exitCode, finishedAt);
         }
     }
 

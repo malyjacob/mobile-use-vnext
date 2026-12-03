@@ -27,11 +27,12 @@ const base: Snapshot = {
   tone: 'neutral',
   pulse: false,
   primaryText: '虚拟屏 · 待命',
-  // 原生 overlayProgress() 在无会话时直接返回 primaryText()。
+  heroSubline: null,
   overlayProgress: '虚拟屏 · 待命',
   connection: { connected: true, fresh: true, title: '已连接 · 共同契约 37', detail: '控制同步已确认（ready）', ageSec: 1, serviceInstanceId: 'd0e1f2a3-b4c5-4d6e-8f90-1a2b3c4d5e6f' },
   mode: { selected: 'virtual', selectedLabel: '虚拟屏', ready: true, display, primaryDisplay: { ...display, displayId: 0 }, displayError: null },
-  control: { availability: { state: 'ready', reason: null, label: '就绪' }, session: null, work: null, cleanup: null,
+  control: { availability: { state: 'ready', reason: null, label: '就绪' }, session: null, work: null,
+    lastWork: null, lastWorkFocus: null, cleanup: null,
     lastEndedSessionSummary: '虚拟屏 · 已结束 · local-agent · Agent 正常释放', lastObservedWorkSummary: '正在观察 · 阶段 提交观察' },
   local: { backgroundRunning: true, notificationPermissionGranted: true, controlNotificationsEnabled: true,
     messageNotificationsEnabled: true, overlayGranted: true, overlayReady: true, overlayVisible: false,
@@ -43,16 +44,24 @@ const base: Snapshot = {
 
 const active: NonNullable<Snapshot['control']['session']> = {
   origin: 'P14_3', agent: 'local-agent', mode: 'virtual', modeLabel: '虚拟屏', state: 'active', stateLabel: '会话有效',
-  startedAt: '21:26:10 UTC', expiresAt: '21:34:10 UTC', endedAt: null, reason: null, reasonLabel: null,
+  startedAt: '21:26:10 UTC', expiresAt: '2026-12-04T21:34:10Z', endedAt: null, reason: null, reasonLabel: null,
 };
 const acting: NonNullable<Snapshot['control']['work']> = {
-  operationId: 'P14_4', kind: 'act', kindLabel: '正在操作', appKind: null, appKindLabel: null,
-  phase: 'act.capture', phaseLabel: '采集中',
+  operationId: 'P14_5', kind: 'act', kindLabel: '正在操作', appKind: null, appKindLabel: null,
+  phase: 'act.revalidate', phaseLabel: '正在确认目标',
+  action: 'tap', target: '发送', targetRole: 'button', targetRoleLabel: '按钮',
 };
-const staleControl = { availability: null, session: null, work: null, cleanup: null,
-  lastEndedSessionSummary: null, lastObservedWorkSummary: null };
+const lastWork: NonNullable<Snapshot['control']['lastWork']> = {
+  ...acting, operationId: 'P14_4', target: '首页', phase: 'finished', phaseLabel: '已结束',
+  status: 'succeeded', statusLabel: '已完成', detail: null, detailLabel: null,
+  summary: '点击「首页」 · 已完成', finishedAt: '21:29:14 UTC',
+};
+const staleControl: Snapshot['control'] = { availability: null, session: null, work: null, lastWork: null,
+  lastWorkFocus: null, cleanup: null, lastEndedSessionSummary: null, lastObservedWorkSummary: null };
 const offline = { ...base.connection, connected: false, fresh: false, ageSec: -1,
   title: '连接中断', detail: '等待本机服务响应', serviceInstanceId: null };
+const stopError = '连接超时，将按停止序号 6 自动重试。';
+const endedReason = 'Agent 正常释放';
 
 export const presets: Record<string, Snapshot> = {
   standby: base,
@@ -60,37 +69,36 @@ export const presets: Record<string, Snapshot> = {
     shizuku: { ...selfDeploy.shizuku, mode: 'root', modeLabel: 'Root (UID 0)' } } },
   shizukuModeUnknown: { ...base, selfDeploy: { ...selfDeploy,
     shizuku: { ...selfDeploy.shizuku, mode: 'unknown', modeLabel: '未知' } } },
-  acting: { ...base, statusKind: 'working', tone: 'blue', pulse: true, primaryText: 'local-agent · 正在操作',
-    overlayProgress: '阶段：正在操作（采集中）', control: { ...base.control, session: active, work: acting } },
-  appOpen: { ...base, statusKind: 'working', tone: 'blue', pulse: true, primaryText: 'local-agent · app · 打开应用',
-    // 原生 workText(app)：`app · ` + appKindText(appKind)。
+  acting: { ...base, statusKind: 'working', tone: 'blue', pulse: true, primaryText: '正在点击「发送」',
+    heroSubline: '正在确认目标', overlayProgress: '阶段：正在操作（正在确认目标）',
+    control: { ...base.control, session: active, work: acting } },
+  appOpen: { ...base, statusKind: 'working', tone: 'blue', pulse: true, primaryText: '正在打开 微信',
     overlayProgress: '阶段：app · 打开应用（采集中）',
-    control: { ...base.control, session: active, work: { ...acting, kind: 'app', kindLabel: 'app · 打开应用',
-      appKind: 'open', appKindLabel: '打开应用', phase: 'app.open.capture' } } },
-  activeIdle: { ...base, statusKind: 'active_idle', tone: 'green', primaryText: 'local-agent · 会话有效，当前无设备操作',
-    overlayProgress: '阶段：空闲', control: { ...base.control, session: active } },
-  primaryShared: { ...base, statusKind: 'working', tone: 'blue', pulse: true, primaryText: 'local-agent · 正在观察',
-    // 共享主屏只在 tone 为 neutral/green 时升琥珀；working 仍是蓝色。
+    control: { ...base.control, session: active, lastWork, lastWorkFocus: `上一步：${lastWork.summary}`,
+      work: { operationId: 'P14_5', kind: 'app', kindLabel: 'app · 打开应用', appKind: 'open', appKindLabel: '打开应用',
+        phase: 'app.open.capture', phaseLabel: '采集中', target: '微信' } } },
+  activeIdle: { ...base, statusKind: 'active_idle', tone: 'green', primaryText: 'Agent 运行中 · 等待下一步',
+    overlayProgress: '阶段：空闲', control: { ...base.control, session: active, lastWork, lastWorkFocus: `刚刚：${lastWork.summary}` } },
+  primaryShared: { ...base, statusKind: 'working', tone: 'blue', pulse: true, primaryText: '正在观察当前界面',
     overlayProgress: '阶段：正在观察（读取节点树）',
     mode: { ...base.mode, selected: 'primary', selectedLabel: '主屏共享', display: null },
     control: { ...base.control, session: { ...active, mode: 'primary', modeLabel: '主屏共享' },
-      work: { ...acting, kind: 'observe', kindLabel: '正在观察', phase: 'observe.tree', phaseLabel: '读取节点树' } } },
-  stopPending: { ...base, statusKind: 'stop_pending', tone: 'red', pulse: true, primaryText: '已阻止本地旧命令 · 停止待同步',
-    // 原生 stopPending 时 overlayProgress() 直接返回 primaryText()。
-    overlayProgress: '已阻止本地旧命令 · 停止待同步', mode: { ...base.mode, ready: false, display: null },
-    local: { ...base.local, stopPending: true, stopSeq: 6, cleanupUnconfirmed: true, stopError: '连接超时，将按停止序号 6 自动重试。' },
+      work: { operationId: 'P14_5', kind: 'observe', kindLabel: '正在观察', appKind: null, appKindLabel: null,
+        phase: 'observe.tree', phaseLabel: '读取节点树', action: 'capture' } } },
+  stopPending: { ...base, statusKind: 'stop_pending', tone: 'red', pulse: true, primaryText: '正在停止 Agent 操作',
+    heroSubline: `序号 6 · ${stopError}`, overlayProgress: '正在停止 Agent 操作',
+    mode: { ...base.mode, ready: false, display: null },
+    local: { ...base.local, stopPending: true, stopSeq: 6, cleanupUnconfirmed: true, stopError },
     control: { ...base.control, cleanup: { state: 'pending', stateLabel: '进行中', execution: '待确认', tasks: '已完成', recents: '已完成', display: '已完成' } } },
-  disconnected: { ...base, statusKind: 'stale', tone: 'red', primaryText: '连接中断 · 服务状态未知',
-    // 原生失鲜时 overlayProgress() 直接返回 primaryText()。
-    overlayProgress: '连接中断 · 服务状态未知',
+  disconnected: { ...base, statusKind: 'stale', tone: 'red', primaryText: '服务连接中断',
+    heroSubline: '正在等待本机服务恢复同步，状态暂不可确认', overlayProgress: '服务连接中断',
     connection: offline, mode: { ...base.mode, display: null }, control: staleControl },
-  permissionAlert: { ...base, statusKind: 'blocked', tone: 'red', primaryText: '控制不可用 · 查看原因',
-    overlayProgress: '控制不可用 · 查看原因',
+  permissionAlert: { ...base, statusKind: 'blocked', tone: 'red', primaryText: '暂时无法控制设备',
+    heroSubline: '原因：停止入口不可用', overlayProgress: '暂时无法控制设备',
     local: { ...base.local, controlNotificationsEnabled: false, messageNotificationsEnabled: false, overlayGranted: false, overlayReady: false, stopReady: false },
     control: { ...base.control, availability: { state: 'blocked', reason: 'stop_unavailable', label: '不可用' } } },
-  bgStopped: { ...base, statusKind: 'inactive', primaryText: '连接中断 · 服务状态未知',
-    // 后台未运行即 connected=false → 失鲜，原生主文案与进度行同为此句。
-    overlayProgress: '连接中断 · 服务状态未知',
+  bgStopped: { ...base, statusKind: 'inactive', primaryText: '后台服务未启动',
+    heroSubline: '点击底部「启动后台服务」后即可连接使用', overlayProgress: '后台服务未启动',
     connection: { ...offline, title: '未启动' }, mode: { ...base.mode, ready: false, display: null, primaryDisplay: null },
     local: { ...base.local, backgroundRunning: false, overlayReady: false, stopReady: false, stopSeq: 0 }, control: staleControl,
     selfDeploy: { ...selfDeploy, published: false, backgroundWanted: false, configReady: false,
@@ -98,7 +106,8 @@ export const presets: Record<string, Snapshot> = {
         userService: false, bridge: 'unknown', bridgeLabel: '桥接状态未知' },
       service: { ...idleRole, state: 'unknown', stateLabel: '状态未知' },
       mcp: { ...idleRole, state: 'unknown', stateLabel: '状态未知' } } },
-  selfDeployFailed: { ...base, statusKind: 'blocked', tone: 'red', primaryText: '控制不可用 · 查看原因',
+  selfDeployFailed: { ...base, statusKind: 'blocked', tone: 'red', primaryText: '暂时无法控制设备',
+    heroSubline: '原因：服务端口监听失败', overlayProgress: '暂时无法控制设备',
     selfDeploy: { ...selfDeploy, faultCode: 'service_exit_6', faultLabel: '服务端口监听失败',
       service: { state: 'failed', stateLabel: '故障', retries: 2, fault: 'service_exit_6', faultLabel: '服务端口监听失败', retryable: false },
       mcp: { ...idleRole, state: 'stopped', stateLabel: '已停止' } } },
@@ -108,15 +117,17 @@ export const presets: Record<string, Snapshot> = {
         userService: false, bridge: 'lost', bridgeLabel: '桥接已断开' },
       service: { ...idleRole, state: 'starting', stateLabel: '启动中' },
       mcp: { ...idleRole, state: 'stopped', stateLabel: '已停止' } } },
-  recovering: { ...base, statusKind: 'recovering', tone: 'amber', primaryText: '正在核验当前控制能力',
-    overlayProgress: '正在核验当前控制能力',
+  recovering: { ...base, statusKind: 'recovering', tone: 'amber', primaryText: '正在恢复服务状态',
+    heroSubline: '正在核验当前屏幕与控制能力', overlayProgress: '正在恢复服务状态',
     control: { ...base.control, availability: { state: 'recovering', reason: null, label: '核验中' } } },
-  starting: { ...base, statusKind: 'starting', tone: 'blue', pulse: true, primaryText: 'local-agent · 正在准备', overlayProgress: '阶段：正在准备',
+  starting: { ...base, statusKind: 'starting', tone: 'blue', pulse: true, primaryText: '正在准备虚拟屏',
+    heroSubline: '正在创建独立虚拟屏并读取初始界面', overlayProgress: '阶段：正在准备',
     control: { ...base.control, session: { ...active, state: 'starting', stateLabel: '正在准备' } } },
-  ended: { ...base, statusKind: 'ended', primaryText: '上次会话已结束', overlayProgress: null,
-    control: { ...base.control, session: { ...active, state: 'ended', stateLabel: '已结束', endedAt: '21:31:00 UTC' } } },
-  displayError: { ...base, statusKind: 'blocked', tone: 'red', primaryText: '控制不可用 · 查看原因',
-    overlayProgress: '控制不可用 · 查看原因',
+  ended: { ...base, statusKind: 'ended', primaryText: 'Agent 会话已结束', heroSubline: endedReason, overlayProgress: null,
+    control: { ...base.control, lastWork, lastWorkFocus: `最后操作：${lastWork.summary}`,
+      session: { ...active, state: 'ended', stateLabel: '已结束', endedAt: '21:31:00 UTC', reason: 'client_released', reasonLabel: endedReason } } },
+  displayError: { ...base, statusKind: 'blocked', tone: 'red', primaryText: '暂时无法控制设备',
+    heroSubline: '请查看上方提示', overlayProgress: '暂时无法控制设备',
     mode: { ...base.mode, ready: false, display: null, displayError: '虚拟屏暂时不可用' } },
 };
 
@@ -266,7 +277,7 @@ export function installMock() {
       void navigator.clipboard?.writeText(message.text).then(() => toast('已复制消息全文'), () => toast('无法访问剪贴板'));
     },
     copyRuntimeSummary: () => {
-      const summary = `${state.primaryText}\n${state.mode.selectedLabel}\n停止序号 ${state.local.stopSeq}`;
+      const summary = `${state.statusKind}\n${state.mode.selectedLabel}\n停止序号 ${state.local.stopSeq}`;
       void navigator.clipboard?.writeText(summary).then(() => toast('已复制运行摘要'), () => toast('无法访问剪贴板'));
     },
     setCanGoBack: () => {},

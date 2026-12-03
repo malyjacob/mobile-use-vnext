@@ -5,7 +5,7 @@ Java 控制 App（`com.mobileuse.vnext`）、Go 设备服务、Streamable HTTP M
 uiautomator 制品。控制 App 管理 Shizuku 授权和双 Go 进程，Go 引擎统一管理会话、观察、
 操作授权与收尾。
 
-- 发行版本 `0.50.0`，共同契约 `39`，Android versionCode `52`。版本定义见 [版本源](release/versions.json)。
+- 发行版本 `0.51.0`，共同契约 `40`，Android versionCode `53`。版本定义见 [版本源](release/versions.json)。
 - 手机需要 ARM64、Android 16（API 36）或更高版本，以及已启动并授权的 Shizuku。
 - Go 模块为 `github.com/malyjacob/mobile-use-vnext`，工具链为 Go 1.27.1，启用 `GOEXPERIMENT=jsonv2`。
 
@@ -15,7 +15,7 @@ uiautomator 制品。控制 App 管理 Shizuku 授权和双 Go 进程，Go 引�
 2. 启动 Shizuku，再打开「Mobile Use 控制」，授权 Shizuku 并启用停止通知。默认使用虚拟屏，
    切到主屏时在 App 中确认共享。Root（UID 0）和 Shell（UID 2000）均支持两种显示模式。
 3. 在「接入信息」复制接入密钥，用同一密钥为裸 HTTP 或 Streamable HTTP MCP 配置
-   `Authorization: Bearer <接入密钥>`。裸 HTTP 工具请求另带 `X-Mobile-Use-Contract: 39`。
+   `Authorization: Bearer <接入密钥>`。裸 HTTP 工具请求另带 `X-Mobile-Use-Contract: 40`。
 
 | 入口 | 手机本机 | Windows 经 ADB 转发 |
 | --- | --- | --- |
@@ -61,8 +61,10 @@ adb forward tcp:18883 tcp:18882
   `sparse_tree`，其余同态分类省略。`act` 常规成功另可带 `tree_change`
   （`unchanged`/`detail_only`/`matched_base`）。服务按[观察契约](docs/interface.md#observation-与-quality)
   给出只读 `hint`（`snap`/`wait_for`）。普通树文本块为 `tree v5`。
-- 控制端为 `POST /v1/control/sync|stop`；同步下发控制视图、至多一条显示命令与未确认的 Agent
-  消息，独立 STOP 只绑定停止边界，见 [控制端协议](docs/control-protocol.md)。
+- 控制端为 `POST /v1/control/sync|stop`；同步下发控制视图、当前工作与最近一步操作摘要、
+  至多一条显示命令与未确认的 Agent 消息，独立 STOP 只绑定停止边界，见
+  [控制端协议](docs/control-protocol.md)。控制视图只含受控动作、非敏感短标签、字符数与闭合
+  结果枚举，不含输入正文、命令正文、受保护控件文本或原始坐标。
 - `notify` 保存的消息通过控制同步进入 App 消息中心与系统通知；`notification.state=pending`
   只表示已保存入队，已读仅存在 App 本地，不回报 Agent。
 - `cmd/device-mcp` 提供手机回环 Streamable HTTP，`internal/client` 提供 Go 客户端。
@@ -133,7 +135,7 @@ linux/arm64，构建禁用 CGO。Windows 交付为 `build/mcp-probe.exe` 和
 ## 接口
 
 Agent 工具（`POST /api/<tool>`，`Authorization: Bearer <接入密钥>`，
-`X-Mobile-Use-Contract: 39`）：
+`X-Mobile-Use-Contract: 40`）：
 
 | 工具 | 说明 |
 | --- | --- |

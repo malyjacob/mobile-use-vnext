@@ -28,6 +28,15 @@ func (e *Engine) Observe(ctx context.Context, agent, p string, req *protocol.Obs
 	}
 	defer func() { e.applyFrozenResult(op, &finalResult) }()
 	e.setOperationReference(op, referenceKind(req.Reference))
+	observeAction := "capture"
+	if req.WaitMS > 0 {
+		observeAction = "wait"
+	}
+	activity := controlActivity{Action: observeAction}
+	if req.Image {
+		activity.WithImage = controlBool(true)
+	}
+	e.setControlActivity(op, activity)
 	target, resolveErr := e.resolveObserveTarget(agent, req.Reference)
 	if resolveErr != nil {
 		return e.finishObserveError(op, "admission", resolveErr), nil

@@ -72,29 +72,23 @@ public final class OverlayLogicTest {
         OverlayLogic.SubtitleInput stopping = standby();
         stopping.title = "虚拟屏 · 运行中";
         stopping.stopPending = true;
-        stopping.stopSeq = 7L;
-        check("序号 7 · 正在同步服务".equals(OverlayLogic.panelSubtitle(stopping)),
-                "stop pending reports the sequence while syncing");
+        check("正在同步停止请求".equals(OverlayLogic.panelSubtitle(stopping)),
+                "stop pending reports progress");
         stopping.stopError = true;
-        check("序号 7 · 同步重试中".equals(OverlayLogic.panelSubtitle(stopping)),
-                "stop retry keeps the sequence and switches the wording");
-        stopping.stopSeq = 12L;
-        String retried = OverlayLogic.panelSubtitle(stopping);
-        check(retried != null && retried.contains("12"),
-                "stop subtitle keeps the current sequence number");
+        check("停止同步重试中".equals(OverlayLogic.panelSubtitle(stopping)),
+                "stop retry switches the wording");
 
         // stopPending 先于连接失鲜：本地停止已开始，不能退回泛化的断线提示。
         OverlayLogic.SubtitleInput stoppingStale = standby();
         stoppingStale.fresh = false;
         stoppingStale.backgroundRunning = false;
         stoppingStale.stopPending = true;
-        stoppingStale.stopSeq = 4L;
-        check("序号 4 · 正在同步服务".equals(OverlayLogic.panelSubtitle(stoppingStale)),
+        check("正在同步停止请求".equals(OverlayLogic.panelSubtitle(stoppingStale)),
                 "stop pending wins over the stale-connection branch");
 
         OverlayLogic.SubtitleInput staleRunning = standby();
         staleRunning.fresh = false;
-        check("连接重试中 · 停止入口仍可用".equals(OverlayLogic.panelSubtitle(staleRunning)),
+        check("连接重试中 · 仍可点击停止".equals(OverlayLogic.panelSubtitle(staleRunning)),
                 "stale connection with a running background still advertises stop");
         staleRunning.backgroundRunning = false;
         check("后台未运行".equals(OverlayLogic.panelSubtitle(staleRunning)),
@@ -105,10 +99,12 @@ public final class OverlayLogicTest {
         staleWork.hasSession = true;
         staleWork.sessionState = "active";
         staleWork.hasWork = true;
-        staleWork.workText = "截图";
+        staleWork.workDetailLine = "最多等待 10 秒";
+        staleWork.hasLastWork = true;
+        staleWork.lastWorkSummary = "截取当前画面 · 已完成";
         staleWork.availabilityState = "blocked";
         staleWork.availabilityReasonLabel = "设备离线";
-        check("连接重试中 · 停止入口仍可用".equals(OverlayLogic.panelSubtitle(staleWork)),
+        check("连接重试中 · 仍可点击停止".equals(OverlayLogic.panelSubtitle(staleWork)),
                 "stale branch wins over session, availability and work context");
     }
 
@@ -132,29 +128,31 @@ public final class OverlayLogicTest {
         blockedActive.hasSession = true;
         blockedActive.sessionState = "active";
         blockedActive.hasWork = true;
-        blockedActive.workText = "截图";
+        blockedActive.workDetailLine = "最多等待 10 秒";
         check("原因：同步受限".equals(OverlayLogic.panelSubtitle(blockedActive)),
                 "blocked reason wins over active work");
 
         OverlayLogic.SubtitleInput starting = standby();
         starting.hasSession = true;
         starting.sessionState = "starting";
-        starting.sessionModeLabel = "虚拟屏";
-        check("虚拟屏 · 初始化会话".equals(OverlayLogic.panelSubtitle(starting)),
-                "starting session names the mode and the initialization");
-        starting.sessionModeLabel = "   ";
-        check(OverlayLogic.panelSubtitle(starting) == null,
-                "starting session without a mode label has nothing to add");
+        starting.workDetailLine = "最多等待 10 秒";
+        check("创建虚拟屏并初始化画面".equals(OverlayLogic.panelSubtitle(starting)),
+                "virtual startup describes initialization before work details");
+        starting.primaryMode = true;
+        check("连接主屏并初始化画面".equals(OverlayLogic.panelSubtitle(starting)),
+                "primary startup describes connecting to the main screen");
 
         OverlayLogic.SubtitleInput ended = standby();
         ended.hasSession = true;
         ended.sessionState = "ended";
-        ended.sessionModeLabel = "主屏共享";
-        check("上次模式：主屏共享".equals(OverlayLogic.panelSubtitle(ended)),
-                "ended session remembers the previous mode");
-        ended.sessionModeLabel = null;
+        ended.sessionReasonLabel = "用户停止";
+        ended.hasLastWork = true;
+        ended.lastWorkSummary = "截取当前画面 · 已完成";
+        check("用户停止".equals(OverlayLogic.panelSubtitle(ended)),
+                "ended session shows the end reason before the last result");
+        ended.sessionReasonLabel = null;
         check(OverlayLogic.panelSubtitle(ended) == null,
-                "ended session without a mode label has nothing to add");
+                "ended session without a reason has nothing to add");
     }
 
     private static void subtitleDescribesIdleSessionAndActiveWork() {
@@ -162,55 +160,40 @@ public final class OverlayLogicTest {
         idleSession.hasSession = true;
         idleSession.sessionState = "active";
         idleSession.sessionModeLabel = "虚拟屏";
-        check("虚拟屏".equals(OverlayLogic.panelSubtitle(idleSession)),
-                "an idle session shows just its mode");
-        idleSession.sessionOrigin = " notification ";
-        check("虚拟屏 · 来源 notification".equals(OverlayLogic.panelSubtitle(idleSession)),
-                "an idle session appends the trimmed origin");
+        check("虚拟屏已就绪 · 暂无操作".equals(OverlayLogic.panelSubtitle(idleSession)),
+                "an idle virtual session shows its readiness");
         idleSession.sessionModeLabel = "   ";
-        check("来源 notification".equals(OverlayLogic.panelSubtitle(idleSession)),
-                "an origin-only idle session still explains where it came from");
-        idleSession.sessionOrigin = null;
-        check(OverlayLogic.panelSubtitle(idleSession) == null,
-                "an idle session without mode or origin hides the subtitle");
+        check("会话有效 · 暂无操作".equals(OverlayLogic.panelSubtitle(idleSession)),
+                "a blank mode falls back to the session label");
+        idleSession.primaryMode = true;
+        check("主屏共享中".equals(OverlayLogic.panelSubtitle(idleSession)),
+                "primary sharing supplies the fallback when there is no result");
+        idleSession.hasLastWork = true;
+        idleSession.lastWorkSummary = "截取当前画面 · 已完成";
+        check("刚刚：截取当前画面 · 已完成".equals(OverlayLogic.panelSubtitle(idleSession)),
+                "the latest result takes priority over the idle fallback");
 
         OverlayLogic.SubtitleInput work = standby();
         work.hasSession = true;
         work.sessionState = "active";
         work.hasWork = true;
-        work.workText = "截图";
-        check("阶段：截图".equals(OverlayLogic.panelSubtitle(work)),
-                "active work shows the current stage");
-        work.workText = " 截图 ";
-        check("阶段：截图".equals(OverlayLogic.panelSubtitle(work)),
-                "stage text is trimmed");
-        work.workText = "   ";
-        check("阶段：执行中".equals(OverlayLogic.panelSubtitle(work)),
-                "blank stage text falls back to a neutral stage label");
-        work.workText = null;
-        check("阶段：执行中".equals(OverlayLogic.panelSubtitle(work)),
-                "null stage text falls back to a neutral stage label");
-        work.workText = "截图";
-        work.phaseLabel = "采集";
-        check("阶段：截图（采集）".equals(OverlayLogic.panelSubtitle(work)),
-                "a known phase is appended in parentheses");
-        work.phaseLabel = " 未知 ";
-        check("阶段：截图".equals(OverlayLogic.panelSubtitle(work)),
-                "the placeholder phase 未知 is omitted");
-        work.phaseLabel = "   ";
-        check("阶段：截图".equals(OverlayLogic.panelSubtitle(work)),
-                "a blank phase is omitted");
+        work.hasLastWork = true;
+        work.lastWorkSummary = "截取当前画面 · 已完成";
         work.primaryMode = true;
-        work.phaseLabel = "采集";
-        check("主屏共享 · 阶段：截图（采集）".equals(OverlayLogic.panelSubtitle(work)),
-                "primary-screen sharing prefixes the stage line");
-
+        work.workDetailLine = " 输入 6 字 · 并提交 ";
+        check("输入 6 字 · 并提交".equals(OverlayLogic.panelSubtitle(work)),
+                "operation detail wins over history and does not add the primary-mode prefix");
+        work.workDetailLine = "　";
+        check("上一步：截取当前画面 · 已完成".equals(OverlayLogic.panelSubtitle(work)),
+                "blank operation detail falls back to the preceding result");
+        work.lastWorkSummary = " ";
+        check("主屏共享中".equals(OverlayLogic.panelSubtitle(work)),
+                "a blank preceding result falls back to primary sharing");
         work.primaryMode = false;
-        work.phaseLabel = null;
-        work.workText = "   ";
-        work.title = "虚拟屏 · 运行中";
-        check("阶段：执行中".equals(OverlayLogic.panelSubtitle(work)),
-                "virtual-screen work keeps the plain stage prefix");
+        work.sessionModeLabel = "虚拟屏";
+        work.hasLastWork = false;
+        check(OverlayLogic.panelSubtitle(work) == null,
+                "a virtual operation without a detail or result cannot report idle");
     }
 
     private static void subtitleNeverEchoesTheTitle() {
@@ -221,7 +204,6 @@ public final class OverlayLogicTest {
         OverlayLogic.SubtitleInput stopping = standby();
         stopping.title = "虚拟屏 · 运行中";
         stopping.stopPending = true;
-        stopping.stopSeq = 3L;
 
         OverlayLogic.SubtitleInput staleRunning = standby();
         staleRunning.fresh = false;
@@ -242,34 +224,33 @@ public final class OverlayLogicTest {
         OverlayLogic.SubtitleInput ended = standby();
         ended.hasSession = true;
         ended.sessionState = "ended";
-        ended.sessionModeLabel = "主屏共享";
+        ended.sessionReasonLabel = "用户停止";
 
         OverlayLogic.SubtitleInput idleSession = standby();
         idleSession.hasSession = true;
         idleSession.sessionState = "active";
         idleSession.sessionModeLabel = "虚拟屏";
-        idleSession.sessionOrigin = "notification";
 
         OverlayLogic.SubtitleInput activeWork = standby();
-        activeWork.title = "虚拟屏 · 运行中";
+        activeWork.title = "正在等待界面稳定";
         activeWork.hasSession = true;
         activeWork.sessionState = "active";
         activeWork.hasWork = true;
-        activeWork.workText = "截图";
-        activeWork.phaseLabel = "采集";
+        activeWork.workDetailLine = "最多等待 10 秒";
 
         OverlayLogic.SubtitleInput duplicateWork = standby();
-        duplicateWork.title = "阶段：截图";
+        duplicateWork.title = "正在确认目标";
         duplicateWork.hasSession = true;
         duplicateWork.sessionState = "active";
         duplicateWork.hasWork = true;
-        duplicateWork.workText = "截图";
+        duplicateWork.workDetailLine = " 正在确认目标 ";
 
         OverlayLogic.SubtitleInput duplicateIdle = standby();
-        duplicateIdle.title = "虚拟屏";
+        duplicateIdle.title = "刚刚：截取当前画面 · 已完成";
         duplicateIdle.hasSession = true;
         duplicateIdle.sessionState = "active";
-        duplicateIdle.sessionModeLabel = "虚拟屏";
+        duplicateIdle.hasLastWork = true;
+        duplicateIdle.lastWorkSummary = "截取当前画面 · 已完成";
 
         OverlayLogic.SubtitleInput[] cases = {
                 standby, recovering, stopping, staleRunning, staleStopped, blocked, starting,

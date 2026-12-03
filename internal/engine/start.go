@@ -24,21 +24,26 @@ func (e *Engine) Start(ctx context.Context, agent, p string) (finalResult *proto
 	now := time.Now()
 	e.mu.Lock()
 	ok, reason := e.canStartLocked(now)
+	modeForActivity := e.app.Mode
+	var sessionOrigin string
+	var sessionAgent string
+	if e.session != nil {
+		sessionOrigin = e.session.Origin
+		sessionAgent = e.session.Agent
+	}
+	e.mu.Unlock()
+	// The requested mode is known before admission; a rejected attempt still
+	// describes the intended action without claiming a session.
+	e.updateControlActivity(op, func(activity *controlActivity) {
+		activity.Action = modeForActivity
+	})
 	if !ok {
-		var sessionOrigin string
-		var sessionAgent string
-		if e.session != nil {
-			sessionOrigin = e.session.Origin
-			sessionAgent = e.session.Agent
-		}
-		e.mu.Unlock()
 		apiErr := startBlockedError(reason)
 		if reason == protocol.CodeSessionExists && sessionOrigin != "" && sessionAgent == agent {
 			apiErr.Details = map[string]any{"start_operation_id": sessionOrigin}
 		}
 		return e.finishWithError(op, "admission", apiErr), nil
 	}
-	e.mu.Unlock()
 
 	work, busy := e.acquireWork(op, WorkStart)
 	if busy != nil {
@@ -56,6 +61,9 @@ func (e *Engine) Start(ctx context.Context, agent, p string) (finalResult *proto
 		primary = *e.app.Primary
 	}
 	e.mu.Unlock()
+	e.updateControlActivity(op, func(activity *controlActivity) {
+		activity.Action = mode
+	})
 
 	var width, height, density int
 	if mode == "virtual" {

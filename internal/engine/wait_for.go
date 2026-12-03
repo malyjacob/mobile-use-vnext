@@ -99,6 +99,7 @@ func (e *Engine) WaitFor(ctx context.Context, agent, p string,
 	}
 	defer func() { e.applyFrozenResult(op, &finalResult) }()
 	e.setOperationReference(op, referenceKind(req.Reference))
+	e.setControlActivity(op, controlWaitActivity(req))
 
 	// A condition and its own negation name the same frame. The wire-level
 	// equality is already refused by the decoder; the folded equality is the

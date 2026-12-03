@@ -127,9 +127,10 @@ func (e *Engine) admitSnap(parent context.Context, agent, p, reference string) s
 		OperationID: op.ID, Agent: op.Agent, Kind: WorkSnap, Phase: "admitted",
 		Start: now, Deadline: now.Add(timeout), Ctx: workCtx, Cancel: cancel,
 		Projector: e.projector, SessionEpoch: target.session.Epoch,
-		Parent: parentCtx, Display: target.session.Display,
+		Parent: parentCtx, Display: target.session.Display, Activity: op.Activity,
 	}
 	op.SessionOrigin = target.session.Origin
+	op.EnteredWork = true
 	e.work = work
 	e.broadcastAppLocked()
 	return snapAdmission{work: work, op: op}

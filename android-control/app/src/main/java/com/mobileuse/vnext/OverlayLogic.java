@@ -55,8 +55,6 @@ final class OverlayLogic {
     static final class SubtitleInput {
         /** 本地停止尚未得到服务确认。 */
         public boolean stopPending;
-        /** 停止序号；只在 {@link #stopPending} 时展示。 */
-        public long stopSeq;
         /** 上一次停止同步失败，仍在重试。 */
         public boolean stopError;
         /** 连接仍新鲜（{@link ControlState#STALE_AFTER_MS} 内成功同步）。 */
@@ -73,16 +71,18 @@ final class OverlayLogic {
         public String sessionState;
         /** 会话模式的受控文案（虚拟屏 / 主屏共享）。 */
         public String sessionModeLabel;
-        /** 会话来源短文本或 {@code null}。 */
-        public String sessionOrigin;
+        /** 会话结束原因的受控文案。 */
+        public String sessionReasonLabel;
         /** 当前是否存在设备工作。 */
         public boolean hasWork;
-        /** 当前选择的是主屏共享模式。 */
+        /** 当前使用的是主屏共享模式。 */
         public boolean primaryMode;
-        /** 工作类别的受控文案。 */
-        public String workText;
-        /** 工作阶段的受控文案。 */
-        public String phaseLabel;
+        /** 当前操作的补充文案。 */
+        public String workDetailLine;
+        /** 是否收到最近一步操作的服务投影。 */
+        public boolean hasLastWork;
+        /** 最近一步操作及其结果。 */
+        public String lastWorkSummary;
         /** 面板主标题（{@link ControlState#overlayTitle()}），用于最终去重。 */
         public String title;
     }
@@ -97,67 +97,49 @@ final class OverlayLogic {
             return null;
         }
         if (in.stopPending) {
-            return dedupe("序号 " + in.stopSeq
-                    + (in.stopError ? " · 同步重试中" : " · 正在同步服务"), in.title);
+            return dedupe(in.stopError ? "停止同步重试中" : "正在同步停止请求", in.title);
         }
-        if (!in.fresh) {
-            return dedupe(in.backgroundRunning ? "连接重试中 · 停止入口仍可用" : "后台未运行",
-                    in.title);
+        if (!in.fresh || !in.backgroundRunning) {
+            return dedupe(in.backgroundRunning ? "连接重试中 · 仍可点击停止" : "后台未运行", in.title);
         }
         if ("recovering".equals(in.availabilityState)) {
             return null;
         }
         if ("blocked".equals(in.availabilityState)) {
-            return hasText(in.availabilityReasonLabel)
-                    ? dedupe("原因：" + in.availabilityReasonLabel.trim(), in.title) : null;
+            String reason = ControlCopy.singleLine(in.availabilityReasonLabel);
+            return reason == null ? null : dedupe("原因：" + reason, in.title);
         }
         if (!in.hasSession) {
             return null;
         }
         if ("starting".equals(in.sessionState)) {
-            return hasText(in.sessionModeLabel)
-                    ? dedupe(in.sessionModeLabel + " · 初始化会话", in.title) : null;
+            return dedupe(in.primaryMode ? "连接主屏并初始化画面" : "创建虚拟屏并初始化画面", in.title);
         }
         if ("ended".equals(in.sessionState)) {
-            return hasText(in.sessionModeLabel)
-                    ? dedupe("上次模式：" + in.sessionModeLabel, in.title) : null;
+            return dedupe(in.sessionReasonLabel, in.title);
         }
-        if (!in.hasWork) {
-            StringBuilder summary = new StringBuilder();
-            if (hasText(in.sessionModeLabel)) {
-                summary.append(in.sessionModeLabel);
-            }
-            if (hasText(in.sessionOrigin)) {
-                if (summary.length() > 0) {
-                    summary.append(" · ");
-                }
-                summary.append("来源 ").append(in.sessionOrigin.trim());
-            }
-            return dedupe(summary.toString(), in.title);
+        String detail = ControlCopy.singleLine(in.workDetailLine);
+        if (detail != null) {
+            return dedupe(detail, in.title);
         }
-        StringBuilder workLine = new StringBuilder();
+        String lastWork = ControlCopy.singleLine(in.lastWorkSummary);
+        if (in.hasLastWork && lastWork != null) {
+            return dedupe(ControlCopy.focusLine(lastWork, in.hasWork ? "working" : "active_idle"), in.title);
+        }
         if (in.primaryMode) {
-            workLine.append("主屏共享 · ");
+            return dedupe("主屏共享中", in.title);
         }
-        workLine.append("阶段：").append(hasText(in.workText) ? in.workText.trim() : "执行中");
-        String phase = in.phaseLabel != null ? in.phaseLabel.trim() : "";
-        if (!phase.isEmpty() && !"未知".equals(phase)) {
-            workLine.append("（").append(phase).append("）");
-        }
-        return dedupe(workLine.toString(), in.title);
-    }
-
-    /** 最终守卫：空白结果或与主标题逐字相同的副文案一律不展示。 */
-    private static String dedupe(String result, String title) {
-        if (!hasText(result) || result.equals(title)) {
+        if (in.hasWork) {
             return null;
         }
-        return result;
+        String mode = ControlCopy.singleLine(in.sessionModeLabel);
+        return dedupe((mode == null ? "会话有效" : mode + "已就绪") + " · 暂无操作", in.title);
     }
 
-    /** {@code null}、空串与纯空白都视为没有文本。 */
-    private static boolean hasText(String value) {
-        return value != null && !value.trim().isEmpty();
+    /** 最终守卫：空白结果或与主标题相同的副文案一律不展示。 */
+    private static String dedupe(String result, String title) {
+        String line = ControlCopy.singleLine(result);
+        return line == null || line.equals(ControlCopy.singleLine(title)) ? null : line;
     }
 
     /**

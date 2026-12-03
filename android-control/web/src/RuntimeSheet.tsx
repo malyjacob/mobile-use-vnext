@@ -43,7 +43,8 @@ export function RuntimeSheet({ snapshot, close, toast }: { snapshot?: Snapshot; 
 
   const { connection, local, mode } = snapshot ?? {};
   const control = connection?.fresh ? snapshot?.control : undefined;
-  const { session, work, availability, cleanup } = control ?? {};
+  const { session, work, lastWork, availability, cleanup } = control ?? {};
+  const lastWorkDetail = lastWork?.detailLabel === lastWork?.statusLabel ? null : lastWork?.detailLabel;
   const primary = mode?.selected === 'primary';
   const display = primary ? mode.primaryDisplay : mode?.display;
   const running = local?.backgroundRunning === true;
@@ -91,6 +92,15 @@ export function RuntimeSheet({ snapshot, close, toast }: { snapshot?: Snapshot; 
             ['操作 ID', work?.operationId],
             ['应用操作', work?.appKindLabel ?? '未知'],
             ['当前阶段', work?.phaseLabel ?? '未知'],
+            ['操作阶段', work?.phase],
+            ['动作', work?.action],
+            ['目标', work?.target],
+            ['最近操作', lastWork?.summary],
+            ['最近操作状态', [lastWork?.statusLabel, lastWorkDetail].filter(Boolean).join(' · ') || null],
+            ['最近动作', [lastWork?.action, lastWork?.targetRoleLabel].filter(Boolean).join(' · ') || null],
+            ['最近操作目标', lastWork?.target],
+            ['最近操作 ID', lastWork?.operationId],
+            ['最近操作结束时间', lastWork?.finishedAt],
             ['历史会话', control?.lastEndedSessionSummary],
             ['历史工作', control?.lastObservedWorkSummary],
           ]} />

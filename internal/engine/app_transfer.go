@@ -200,6 +200,7 @@ func (e *Engine) appClaim(ctx context.Context, op *operationState, req *protocol
 	if targetErr != nil {
 		return e.finishAppError(op, "preflight", appTargetErrorView(req, nil), targetErr)
 	}
+	e.setControlAppTarget(op, task.Package)
 	view := appTargetErrorView(req, task)
 	if task.Package == e.cfg.ControlPackage {
 		return e.finishAppError(op, "preflight", view, protocol.NewError(409,
@@ -560,6 +561,7 @@ func (e *Engine) appHandoff(ctx context.Context, op *operationState, req *protoc
 	if targetErr != nil {
 		return e.finishAppError(op, "preflight", appTargetErrorView(req, nil), targetErr)
 	}
+	e.setControlAppTarget(op, task.Package)
 	view := appTargetErrorView(req, task)
 	e.mu.Lock()
 	entry := e.sessionTaskLocked(e.session, task.TaskID)

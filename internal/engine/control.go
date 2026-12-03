@@ -293,6 +293,85 @@ func (e *Engine) pendingCommandsLocked(now time.Time) []protocol.AppCommand {
 	return out
 }
 
+// controlActivityComparable is the value-semantic fingerprint of one bounded
+// activity. Presence flags are explicit: comparing *int/*bool pointers would
+// compare addresses and could miss a real value change (or report a false one).
+type controlActivityComparable struct {
+	action, target, role, direction, amount, key, submitTarget string
+	hasTextLen                                                bool
+	textLen                                                   int
+	hasAutoSubmit                                             bool
+	autoSubmit                                                bool
+	hasCommandLen                                             bool
+	commandLen                                                int
+	hasTimeoutSec                                             bool
+	timeoutSec                                                int
+	hasCount                                                  bool
+	count                                                     int
+	hasWithImage                                              bool
+	withImage                                                 bool
+}
+
+func controlActivityFingerprint(activity controlActivity) controlActivityComparable {
+	fingerprint := controlActivityComparable{
+		action: activity.Action, target: activity.Target, role: activity.TargetRole,
+		direction: activity.Direction, amount: activity.Amount, key: activity.Key,
+		submitTarget: activity.SubmitTarget,
+	}
+	if activity.TextLen != nil {
+		fingerprint.hasTextLen, fingerprint.textLen = true, *activity.TextLen
+	}
+	if activity.AutoSubmit != nil {
+		fingerprint.hasAutoSubmit, fingerprint.autoSubmit = true, *activity.AutoSubmit
+	}
+	if activity.CommandLen != nil {
+		fingerprint.hasCommandLen, fingerprint.commandLen = true, *activity.CommandLen
+	}
+	if activity.TimeoutSec != nil {
+		fingerprint.hasTimeoutSec, fingerprint.timeoutSec = true, *activity.TimeoutSec
+	}
+	if activity.Count != nil {
+		fingerprint.hasCount, fingerprint.count = true, *activity.Count
+	}
+	if activity.WithImage != nil {
+		fingerprint.hasWithImage, fingerprint.withImage = true, *activity.WithImage
+	}
+	return fingerprint
+}
+
+// controlLastWorkComparable is the value-semantic fingerprint of the session's
+// last finished operation.
+type controlLastWorkComparable struct {
+	present                  bool
+	op, kind, appKind, phase string
+	activity                 controlActivityComparable
+	status, detail           string
+	hasExitCode              bool
+	exitCode                 int
+	finishedAt               string
+}
+
+func controlLastWorkFingerprint(last *protocol.ControlLastWork) controlLastWorkComparable {
+	if last == nil {
+		return controlLastWorkComparable{}
+	}
+	fingerprint := controlLastWorkComparable{
+		present: true, op: last.OperationID, kind: last.Kind, appKind: last.AppKind,
+		phase: last.Phase, activity: controlActivityFingerprint(controlActivity{
+			Action: last.Action, Target: last.Target, TargetRole: string(last.TargetRole),
+			Direction: last.Direction, Amount: last.Amount, Key: last.Key,
+			TextLen: last.TextLen, AutoSubmit: last.AutoSubmit,
+			SubmitTarget: last.SubmitTarget, CommandLen: last.CommandLen,
+			TimeoutSec: last.TimeoutSec, Count: last.Count, WithImage: last.WithImage,
+		}),
+		status: last.Status, detail: last.Detail, finishedAt: last.FinishedAt,
+	}
+	if last.ExitCode != nil {
+		fingerprint.hasExitCode, fingerprint.exitCode = true, *last.ExitCode
+	}
+	return fingerprint
+}
+
 // controlComparable is the revision fingerprint of actual control facts.
 type controlComparable struct {
 	availability                               string
@@ -300,8 +379,10 @@ type controlComparable struct {
 	sessOrigin, sessAgent, sessMode, sessState string
 	sessExpires, sessEnded, sessReason         string
 	workOp, workKind, workAppKind, workPhase   string
-	cleanupState, cleanupExec, cleanupTasks    string
-	cleanupRecents, cleanupDisplay             string
+	workActivity                                controlActivityComparable
+	lastWork                                    controlLastWorkComparable
+	cleanupState, cleanupExec, cleanupTasks     string
+	cleanupRecents, cleanupDisplay              string
 }
 
 func (e *Engine) controlViewLocked(now time.Time) protocol.ControlView {
@@ -336,10 +417,25 @@ func (e *Engine) controlViewLocked(now time.Time) protocol.ControlView {
 				appKind = op.AppKind
 			}
 		}
-		view.Work = &protocol.ControlWork{
+		work := &protocol.ControlWork{
 			OperationID: e.work.OperationID, Kind: kind, AppKind: appKind,
 			Phase: e.work.Phase,
 		}
+		applyControlActivity(work, e.work.Activity)
+		view.Work = work
+	}
+	if view.Session != nil && e.session != nil && e.session.LastWork != nil {
+		last := e.session.LastWork
+		projected := &protocol.ControlLastWork{
+			ControlWork: protocol.ControlWork{
+				OperationID: last.OperationID, Kind: last.Kind, AppKind: last.AppKind,
+				Phase: last.Phase,
+			},
+			Status: last.Status, Detail: last.Detail,
+			ExitCode: cloneControlInt(last.ExitCode), FinishedAt: formatTime(last.FinishedAt),
+		}
+		applyControlActivity(&projected.ControlWork, last.Activity)
+		view.LastWork = projected
 	}
 	if e.cleanup != nil && view.Session != nil && view.Session.State == SessionEnded {
 		view.Cleanup = &protocol.ControlCleanup{
@@ -367,7 +463,16 @@ func (e *Engine) controlViewLocked(now time.Time) protocol.ControlView {
 		fingerprint.workKind = view.Work.Kind
 		fingerprint.workAppKind = view.Work.AppKind
 		fingerprint.workPhase = view.Work.Phase
+		fingerprint.workActivity = controlActivityFingerprint(controlActivity{
+			Action: view.Work.Action, Target: view.Work.Target,
+			TargetRole: string(view.Work.TargetRole), Direction: view.Work.Direction,
+			Amount: view.Work.Amount, Key: view.Work.Key, TextLen: view.Work.TextLen,
+			AutoSubmit: view.Work.AutoSubmit, SubmitTarget: view.Work.SubmitTarget,
+			CommandLen: view.Work.CommandLen, TimeoutSec: view.Work.TimeoutSec,
+			Count: view.Work.Count, WithImage: view.Work.WithImage,
+		})
 	}
+	fingerprint.lastWork = controlLastWorkFingerprint(view.LastWork)
 	if e.lastFingerprint == nil || *e.lastFingerprint != fingerprint {
 		e.controlRev++
 		e.lastFingerprint = &fingerprint

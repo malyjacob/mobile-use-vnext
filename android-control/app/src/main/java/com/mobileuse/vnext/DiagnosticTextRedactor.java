@@ -5,7 +5,7 @@ import java.util.regex.Pattern;
 /**
  * 受控诊断文本脱敏：只把可能夹带本机私密路径与凭据字段名的片段替换为固定中文占位，
  * 其余解释性文本保持原样。纯 Java，不依赖 Android，可由 {@code android-control/test.ps1}
- * 直接单测；{@link UiSnapshotMapper} 是唯一调用方，避免界面层出现第二套规则。
+ * 直接单测；快照映射与操作目标文案共用此规则。
  *
  * <p>覆盖范围（提案 07 §4.5 的强制项）：
  * <ul>

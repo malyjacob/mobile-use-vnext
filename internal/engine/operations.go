@@ -213,6 +213,11 @@ func (e *Engine) finishOperationLocked(op *operationState, outcome, phase string
 			op.HTTPStatus = apiErr.HTTPStatus
 		}
 	}
+	// The terminal summary is written in the same critical section as the
+	// operation's own finish, so a later completed operation always has a
+	// truthful last_work even when the whole action was shorter than one
+	// control heartbeat.
+	e.recordSessionLastWorkLocked(op, code, op.FinishedAt)
 	if op.Kind == WorkSnap {
 		// A snap terminal has no tool-level next step: the image is delivered
 		// once in the first response, and a duplicate P or status(P) replays the
@@ -321,7 +326,9 @@ func (e *Engine) acquireWorkBudget(op *operationState, kind string, shellBudget 
 	work := &workState{
 		OperationID: op.ID, Agent: op.Agent, Kind: kind, Phase: "admitted",
 		Start: start, Deadline: start.Add(timeout), Ctx: ctx, Cancel: cancel, Projector: e.projector,
+		Activity: op.Activity,
 	}
+	op.EnteredWork = true
 	if kind == WorkShell {
 		// Protection exists in memory from admission, but only work that
 		// crosses the dispatch boundary may renew the ordinary lease.
@@ -418,7 +425,9 @@ func (e *Engine) acquireWaitWork(op *operationState, agent, reference string,
 		OperationID: op.ID, Agent: op.Agent, Kind: WorkWaitFor, Phase: "admitted",
 		Start: now, Deadline: now.Add(workTimeout), Ctx: ctx, Cancel: cancel,
 		Projector: e.projector, SessionEpoch: target.session.Epoch,
+		Activity: op.Activity,
 	}
+	op.EnteredWork = true
 	if e.projectorFactory != nil && target.session.State != SessionEnded &&
 		target.session.Projector != nil {
 		work.Projector = target.session.Projector

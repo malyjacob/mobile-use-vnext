@@ -203,7 +203,7 @@ HTTP 宿主在原有 `Authorization` 头之外按需添加：
 
 ```text
 Authorization: Bearer <接入密钥>
-X-Mobile-Use-Contract: 39
+X-Mobile-Use-Contract: 40
 Content-Type: application/json; charset=utf-8
 ```
 
@@ -211,7 +211,7 @@ Content-Type: application/json; charset=utf-8
 $accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
     Authorization           = "Bearer $accessToken"
-    'X-Mobile-Use-Contract' = '39'
+    'X-Mobile-Use-Contract' = '40'
 }
 Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
   -Headers $headers -ContentType 'application/json' -Body '{}'
@@ -400,7 +400,7 @@ $snap.image.screen       # 准入时会话绑定显示的几何快照
 $accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
     Authorization           = "Bearer $accessToken"
-    'X-Mobile-Use-Contract' = '39'
+    'X-Mobile-Use-Contract' = '40'
 }
 $start = Invoke-RestMethod http://127.0.0.1:18881/api/start -Method Post `
   -Headers $headers -ContentType 'application/json' -Body '{}'

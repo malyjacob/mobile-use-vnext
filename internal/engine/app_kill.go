@@ -58,6 +58,8 @@ func (e *Engine) appKill(_ context.Context, op *operationState, req *protocol.Ap
 	if guardErr != nil {
 		return e.finishAppError(op, "preflight", view, e.killEvidenceError(work, guardErr))
 	}
+	// The target package is proven now, including the task_id branch.
+	e.setControlAppTarget(op, plan.Package)
 	view.TargetPIDs = processPIDs(plan.Processes)
 	view.HasTargetPIDs = true
 

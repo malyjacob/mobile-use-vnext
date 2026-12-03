@@ -5,6 +5,102 @@ import (
 	"testing"
 )
 
+// TestControlWorkWirePreservesExplicitZeroAndFalse pins the explicit presence
+// semantics: an omitted member is absent, but a present 0/false must stay on
+// the wire. A plain omitempty scalar would silently drop both clear and
+// no-auto-submit facts.
+func TestControlWorkWirePreservesExplicitZeroAndFalse(t *testing.T) {
+	zero, zeroCommand := 0, 0
+	noSubmit, noImage := false, false
+	work := ControlWork{
+		OperationID: "P4821_3", Kind: "act", Phase: "act.dispatch",
+		Action: "text", Target: "搜索框", TextLen: &zero,
+		AutoSubmit: &noSubmit, SubmitTarget: "搜索",
+	}
+	data, err := JSON(&work)
+	if err != nil {
+		t.Fatalf("encode work: %v", err)
+	}
+	want := `{"operation_id":"P4821_3","kind":"act","phase":"act.dispatch",` +
+		`"action":"text","target":"搜索框","text_len":0,"auto_submit":false,"submit_target":"搜索"}`
+	if string(data) != want {
+		t.Fatalf("work wire:\n got %s\nwant %s", data, want)
+	}
+
+	shell := ControlWork{OperationID: "P4821_4", Kind: "shell", Phase: "shell.running",
+		Action: "shell", CommandLen: &zeroCommand}
+	data, err = JSON(&shell)
+	if err != nil {
+		t.Fatalf("encode shell work: %v", err)
+	}
+	if !strings.Contains(string(data), `"command_len":0`) {
+		t.Fatalf("command_len=0 was dropped: %s", data)
+	}
+	if strings.Contains(string(data), `"auto_submit"`) || strings.Contains(string(data), `"text_len"`) {
+		t.Fatalf("absent optional members leaked: %s", data)
+	}
+
+	observe := ControlWork{OperationID: "P4821_5", Kind: "observe", Phase: "capture",
+		Action: "capture", WithImage: &noImage}
+	data, err = JSON(&observe)
+	if err != nil {
+		t.Fatalf("encode observe work: %v", err)
+	}
+	if !strings.Contains(string(data), `"with_image":false`) {
+		t.Fatalf("with_image=false was dropped: %s", data)
+	}
+}
+
+// TestControlLastWorkWireShape pins the last-work result members and the null
+// projection of an absent last work.
+func TestControlLastWorkWireShape(t *testing.T) {
+	exitZero := 0
+	last := ControlLastWork{
+		ControlWork: ControlWork{
+			OperationID: "P4821_2", Kind: "shell", Phase: "finished",
+			Action: "root", CommandLen: new(int),
+		},
+		Status: "succeeded", Detail: "shell_exited", ExitCode: &exitZero,
+		FinishedAt: "2026-12-04T03:10:02Z",
+	}
+	*last.CommandLen = 42
+	data, err := JSON(&last)
+	if err != nil {
+		t.Fatalf("encode last work: %v", err)
+	}
+	want := `{"operation_id":"P4821_2","kind":"shell","phase":"finished",` +
+		`"action":"root","command_len":42,"status":"succeeded","detail":"shell_exited",` +
+		`"exit_code":0,"finished_at":"2026-12-04T03:10:02Z"}`
+	if string(data) != want {
+		t.Fatalf("last work wire:\n got %s\nwant %s", data, want)
+	}
+
+	var absent *ControlLastWork
+	data, err = JSON(absent)
+	if err != nil {
+		t.Fatalf("encode absent last work: %v", err)
+	}
+	if string(data) != "null" {
+		t.Fatalf("absent last work = %s, want null", data)
+	}
+}
+
+// TestControlViewProjectsLastWorkMember pins the new control member order and
+// its explicit null when no operation finished yet.
+func TestControlViewProjectsLastWorkMember(t *testing.T) {
+	view := ControlView{Revision: 7, Availability: Availability{State: "ready"}}
+	data, err := JSON(view)
+	if err != nil {
+		t.Fatalf("encode control view: %v", err)
+	}
+	want := `{"revision":7,"availability":{"state":"ready"},"session":null,"work":null,` +
+		`"last_work":null,"cleanup":null}`
+	if string(data) != want {
+		t.Fatalf("control view wire:\n got %s\nwant %s", data, want)
+	}
+}
+
+
 func TestControlSyncWireCarriesMessagesAndAcks(t *testing.T) {
 	view := ControlView{Revision: 3, Availability: Availability{State: "ready"}}
 	response := &AppSyncResponse{

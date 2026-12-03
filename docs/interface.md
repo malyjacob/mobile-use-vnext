@@ -15,7 +15,7 @@
 | 方法 | 所有业务端点只接受 `POST`；其他方法返回 `405`，错误码 `invalid_request` |
 | 认证 | `/api/*` 用 `agent_token`；`/v1/control/*` 用 `control_token`；`Authorization: Bearer <token>` |
 | 身份隔离 | agent token 不能访问 `/v1/control/*`，control token 不能访问 `/api/*`；错误为 `401 unauthorized` |
-| 普通契约 | `/api/*` 必须带 `X-Mobile-Use-Contract: 39`，精确相等；缺失或不匹配返回 `409 contract_mismatch` |
+| 普通契约 | `/api/*` 必须带 `X-Mobile-Use-Contract: 40`，精确相等；缺失或不匹配返回 `409 contract_mismatch` |
 | 预分配 P | `/api/*` 可带 `X-Mobile-Use-Operation: P…`；缺省由服务分配。`status` 不使用该头 |
 | 请求体 | 必须是一个 JSON 对象；大小上限：`start`/`status`/`end`/`wait_for` 16 KiB，`observe` 32 KiB，`snap` 8 KiB，`act` 64 KiB，`inspect`/`keepalive`/`diagnose`/`app` 8 KiB，`notify` 16 KiB，`shell` 32 KiB，`sync` 32 KiB，`stop` 8 KiB |
 | 响应 | `Content-Type: application/json; charset=utf-8`，`Cache-Control: no-store` |
@@ -1260,7 +1260,7 @@ raw `swipe` 保持原 from/to 与显式 `duration_ms`（省略默认 300ms），
 
 | 字段 | 必填 | 类型 | 说明 |
 | --- | --- | --- | --- |
-| `contract_version` | 是 | 字符串 | 必须为 `"39"`，否则 `409 contract_mismatch` |
+| `contract_version` | 是 | 字符串 | 必须为 `"40"`，否则 `409 contract_mismatch` |
 | `app_instance_id` | 是 | UUID | App 进程实例；变化会撤销旧归属 |
 | `app_version` | 否（App 应发送） | 字符串 | 仅发行标识 |
 | `selected_mode` | 是 | `virtual`/`primary` | 用户选择 |
@@ -1273,12 +1273,13 @@ raw `swipe` 保持原 from/to 与显式 `duration_ms`（省略默认 300ms），
 | `keyguard_locked` | 否 | 布尔或 `null` | 未知为 `null`/省略 |
 | `primary_display` | 否 | 对象或 `null` | 出现时 `display_id` 必须为 0，宽/高/密度 >0，旋转 0–3，`generation` 非空；可选 `ime_hide`（布尔） |
 | `display` | 否 | 对象或 `null` | 自有虚拟屏；出现时 `display_id` >0，其余同上；可选 `ime_hide`（布尔） |
-| `command_results` | 否 | 数组 | 省略/null 按 `[]`；元素 `{command_id(1–64), ok(bool), error_code(string 或 null, ≤64)}` |
+| `display_lost` | 否 | 对象或 `null` | 已就绪后该次尝试显示丢失的事实 `{create_command_id(1–64), display_id(≥0), generation(1–64)}`；仅经 App→Go 私有通道，不进入 `/api/*` |
+| `command_results` | 否 | 数组 | 省略/null 按 `[]`；元素 `{command_id(1–64), ok(bool), error_code(string 或 null, ≤64), dispatched?(bool)}`；`dispatched=false` 只用于 `create_display` 回执，表示确定未跨 CREATE 派发；显式 `null` 不合法 |
 | `stop_pending` | 否 | 对象或 `null` | `{seq(>0), reason(≤64)}`，表示未被服务受理的本地停止 |
 | `message_acks` | 否 | 数组 | 省略/null 按 `[]`；App 已保存的消息 ID，至多 32 个；ID 为 `M` + 正整数；未知/已释放 ID 忽略 |
 
 校验规则：显式校验 `contract_version`、`app_instance_id`、`selected_mode`、
-`mode_generation`、非 null 的 `primary_display`/`display`/`stop_pending`、每条
+`mode_generation`、非 null 的 `primary_display`/`display`/`display_lost`/`stop_pending`、每条
 `command_results` 与 `message_acks`；其余字段缺失时按 `false`/空值处理，可用性通常因此为
 `blocked`，不返回 `422`。`command_results`/`message_acks` 省略或为 `null` 时按空数组处理。
 未知成员、重复键与类型混用由严格解码拒绝。
@@ -1287,14 +1288,18 @@ raw `swipe` 保持原 from/to 与显式 `duration_ms`（省略默认 300ms），
 
 ```json
 {
-  "contract_version": "39",
+  "contract_version": "40",
   "service_instance_id": "…",
   "control": {
     "revision": 42,
     "availability": {"state":"ready"},
     "session": {"origin":"P1","agent":"local-agent","mode":"virtual","state":"active",
       "started_at":"…","expires_at":"…"},
-    "work": {"operation_id":"P2","kind":"act","phase":"act.capture"},
+    "work": {"operation_id":"P2","kind":"act","phase":"act.dispatch","action":"text",
+      "target":"搜索框","text_len":6,"auto_submit":true,"submit_target":"搜索"},
+    "last_work": {"operation_id":"P1_2","kind":"act","phase":"finished","action":"tap",
+      "target":"首页","target_role":"button","status":"succeeded",
+      "finished_at":"…"},
     "cleanup": null
   },
   "commands": [],
@@ -1314,9 +1319,22 @@ raw `swipe` 保持原 from/to 与显式 `duration_ms`（省略默认 300ms），
 
 - `availability.state`：`ready`/`recovering`/`blocked`；非 `ready` 时可带 `reason`；
 - `session`：`null` 或 `{origin, agent?, mode, state, started_at?, expires_at?, ended_at?, reason?}`；
-- `work`：`null` 或 `{operation_id, kind, phase}`；`kind` 为
+- `work`：`null` 或当前普通工作的受控投影 `{operation_id, kind, phase, app_kind?, action?,
+  target?, target_role?, direction?, amount?, key?, text_len?, auto_submit?, submit_target?,
+  command_len?, timeout_sec?, count?, with_image?}`；`kind` 为
   `start`/`observe`/`snap`/`wait_for`/`act`/`app`/`shell`；
-  `kind=app` 时另带可选 `app_kind`，取 `find`/`list`/`open`/`claim`/`handoff`/`close`/`kill`；
+  `kind=app` 时另带可选 `app_kind`，取 `find`/`list`/`open`/`claim`/`handoff`/`close`/`kill`。
+  `action` 按工具收窄（`act` 六种、`wait_for` 五种、`observe` 两种、`shell`/`start` 各两种）；
+  `target` 为 ≤24 rune 的非敏感短标签，`submit_target` 为 ≤16 rune 的提交按钮短标签；
+  `text_len`/`command_len` 为 rune 数（显式 `0` 合法），`auto_submit`/`with_image` 为布尔
+  （显式 `false` 合法）；数值/布尔成员省略表示没有该事实。投影不含节点、输入正文、命令正文、
+  受保护控件文本或原始坐标；
+- `last_work`：`null` 或当前会话最近一次已结束普通操作的同一组字段加
+  `status`/`detail`/`exit_code`/`finished_at`；`status` 为
+  `succeeded`/`partial`/`uncertain`/`cancelled`/`failed`，`detail` 为受控短码，`exit_code`
+  仅随 `shell_exited` 出现。`status`/`inspect`/`diagnose`/`keepalive`/`notify` 不写入；
+  `app(find)` 仅在当前会话 `active` 时写入（缓存命中同），`starting`/`ended` 不写；
+  新会话从 `null` 起算，会话清理完成且无会话时为 `null`；
 - `cleanup`：`null` 或 `{state, execution?, tasks?, recents?, display?}`；只与同一
   `control.session` 同属一个原会话；
 - `commands`：数组，每拍至多一条显示命令；`create_display` 仅在有 `starting` 会话且显示助手
@@ -1326,13 +1344,14 @@ raw `swipe` 保持原 from/to 与显式 `duration_ms`（省略默认 300ms），
   `message_acks` 中确认的消息会在后续同步重发；App 按 `id` 去重；
 - `stop`：仅当本请求携带 `stop_pending` 且服务已绑定该边界时出现；`state` 为
   `accepted`/`duplicate`；
-- `control.revision` 只在可用性、会话、工作、收尾等实际控制事实变化时递增；同一
-  `service_instance_id` 内单调。
+- `control.revision` 只在可用性、会话、工作、最近操作、收尾等实际控制事实变化时递增；
+  同一 `service_instance_id` 内单调。可选的数值/布尔字段按值语义比较，`0`/`false` 与省略
+  是两种不同事实。
 
 ## 9. `POST /v1/control/stop`
 
 ```json
-{"contract_version":"39","app_instance_id":"…","stop_seq":7,"reason":"user_stop"}
+{"contract_version":"40","app_instance_id":"…","stop_seq":7,"reason":"user_stop"}
 ```
 
 - **不校验普通契约**：`contract_version` 字段存在但不参与准入，服务与 App 契约版本
@@ -1342,7 +1361,7 @@ raw `swipe` 保持原 from/to 与显式 `duration_ms`（省略默认 300ms），
 - 重复或过期 `seq` 不报错，只返回 `state=duplicate`。
 
 ```json
-{"contract_version":"39","service_instance_id":"…","accepted":true,"stop_seq":7,"state":"revoked"}
+{"contract_version":"40","service_instance_id":"…","accepted":true,"stop_seq":7,"state":"revoked"}
 ```
 
 `accepted` 恒为 `true`；`state` 为 `revoked`（绑定时撤销了活动会话）、`recorded`
@@ -1355,7 +1374,7 @@ raw `swipe` 保持原 from/to 与显式 `duration_ms`（省略默认 300ms），
 无认证，只表示进程可应答，不代表设备就绪或资源干净：
 
 ```json
-{"status":"ok","contract_version":"39","service_instance_id":"…","release_version":"0.50.0"}
+{"status":"ok","contract_version":"40","service_instance_id":"…","release_version":"0.51.0"}
 ```
 
 ## 11. 数据对象

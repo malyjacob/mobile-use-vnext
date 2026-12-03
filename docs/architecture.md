@@ -838,7 +838,12 @@ inspect 与文本块不携带 defaults 声明。
   `end(P)`。
 - `end`、STOP、`status` 不占普通工作位置，也不等待普通工作完成。
 - 控制同步 `/v1/control/sync` 不占工作位置，不做设备 I/O；只更新 App 事实、处理命令回执、
-  停止意图与消息确认，至多下发一条显示命令与一批未确认消息。
+  停止意图与消息确认，至多下发一条显示命令与一批未确认消息。`control.work` 在取得工作位时
+  从请求级受控描述复制，并在认领、重验、派发与采集阶段以受限相态更新；静态拒绝在取得工作位
+  之前发生，只把请求级动作与受控参数留给 `control.last_work`。`control.last_work` 由同一
+  状态锁在操作终结或工作槽冻结时原子写入，记录当前会话最近一步的动作、受控目标与真实性结果，
+  因此短于一次心跳的动作仍可见。两者只使用已证明的非敏感短标签、rune 数、布尔与闭合枚举；
+  节点树、输入正文、命令正文、受保护控件文本与原始坐标不进入控制视图，也不写入日志或恢复账本。
 
 ## 6. STOP、end 与收尾
 
@@ -1077,7 +1082,7 @@ text 完成事件记 `focus_dispatch`/`write_dispatch`/`submit_dispatch` 与受�
 ### 发布
 
 `release/versions.json` 是发行号、共同契约号与 Android versionCode 的唯一来源；当前为
-`release_version=0.50.0`、`contract_version=39`、`android_version_code=52`，构建生成
+`release_version=0.51.0`、`contract_version=40`、`android_version_code=53`，构建生成
 Go/Java/XML 常量。`scripts/build-release.ps1` 产出正式签名 APK 与 `build/release/manifest.json`，
 记录源码提交、Go 版本、MCP SDK/协议、APK 的 SHA-256 和大小、Android 包名/版本、签名证书和
 工具目录指纹。Windows 探针有独立清单，构建和验证流程见 [发布与回退](release.md)。

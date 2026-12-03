@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/malyjacob/mobile-use-vnext/internal/device"
@@ -63,6 +64,23 @@ func (e *Engine) App(ctx context.Context, agent, p string, req *protocol.AppRequ
 		return duplicate, nil
 	}
 	e.setOperationAppKind(op, req.Kind)
+	// The initial app target is known before the work position: a package or
+	// task selector yields the display name from the in-memory cache only.
+	switch req.Kind {
+	case protocol.AppKindOpen:
+		e.setControlAppTarget(op, req.Target.App)
+	case protocol.AppKindClose, protocol.AppKindKill:
+		if req.Target != nil && !req.Target.UseTask && req.Target.App != "" {
+			e.setControlAppTarget(op, req.Target.App)
+		}
+	case protocol.AppKindFind:
+		if req.HasQuery && strings.TrimSpace(req.Query) != "" {
+			e.updateControlActivity(op, func(activity *controlActivity) {
+				activity.Target = clipControlText(normalizeControlText(req.Query),
+					protocol.MaxControlTargetRunes)
+			})
+		}
+	}
 	defer func() {
 		e.applyFrozenResult(op, &finalResult)
 	}()
@@ -411,6 +429,7 @@ func (e *Engine) appQueryClosed(op *operationState, work *workState) *protocol.R
 			op.Outcome = ""
 			op.Error = apiErr.Public()
 			op.Recovery = nil
+			e.recordSessionLastWorkLocked(op, apiErr.Code, op.FinishedAt)
 		}
 		e.mu.Unlock()
 		result := newResult(op)
@@ -435,6 +454,7 @@ func (e *Engine) appQueryCancelled(op *operationState, phase string) *protocol.R
 		op.Outcome = ""
 		op.Error = nil
 		op.Recovery = nil
+		e.recordSessionLastWorkLocked(op, "", op.FinishedAt)
 	}
 	e.mu.Unlock()
 	result := newResult(op)
@@ -479,8 +499,9 @@ func (e *Engine) acquireAppQueryWork(op *operationState, parent context.Context)
 	work := &workState{
 		OperationID: op.ID, Agent: op.Agent, Kind: WorkAppQuery, Phase: "admitted",
 		Start: time.Now(), Deadline: time.Now().Add(timeout), Ctx: ctx, Cancel: cancel,
-		Projector: e.projector,
+		Projector: e.projector, Activity: op.Activity,
 	}
+	op.EnteredWork = true
 	if e.session != nil {
 		work.SessionEpoch = e.session.Epoch
 		work.Projector = e.session.Projector

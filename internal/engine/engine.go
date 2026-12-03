@@ -519,6 +519,9 @@ type sessionState struct {
 	// CloseEligibilities grants short-lived package authorization after close.
 	// It is local to this session and never written to the recovery ledger.
 	CloseEligibilities []closeEligibility
+	// LastWork is the most recently finished ordinary operation of this
+	// session. It is in-memory only and cleared together with the session.
+	LastWork *controlLastWork
 }
 
 type baselineState struct {
@@ -638,6 +641,15 @@ type operationState struct {
 	TextInput           *protocol.TextInputView
 	// AutoRecovery records the recovery that reached the act dispatch gate.
 	AutoRecovery *protocol.AutoRecoveryView
+	// Activity is the bounded user-facing projection of this operation. It is
+	// built from safe facts only, before the work position is taken.
+	Activity controlActivity
+	// EnteredWork records that this operation actually held a work position.
+	// It lets a session-ended terminal still report its own confirmed summary
+	// while rejecting late static rejections that never entered.
+	EnteredWork bool
+	// LastWorkRecorded makes the terminal summary write idempotent.
+	LastWorkRecorded bool
 }
 
 type workState struct {
@@ -677,6 +689,8 @@ type workState struct {
 	DispatchUnknown bool
 	UIStep          uint64
 	UI              *uiDispatchState
+	// Activity is the request-local control projection copied at admission.
+	Activity controlActivity
 }
 
 type displayOwner struct {

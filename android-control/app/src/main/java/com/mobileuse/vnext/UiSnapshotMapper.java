@@ -23,6 +23,7 @@ final class UiSnapshotMapper {
         input.lastSyncElapsedMs = state.lastSyncElapsedMs;
         input.serviceInstanceId = state.serviceInstanceId;
         input.primaryText = state.primaryText();
+        input.heroSubline = state.heroSubline();
         input.overlayProgress = state.overlayProgress();
         // 自部署是 App 本机监督事实，不是引擎快照：连接失鲜时仍按本地实际状态展示，
         // 但后台未运行时一律标记为未发布，避免把旧监督器实例的终态当成当前事实。
@@ -36,6 +37,19 @@ final class UiSnapshotMapper {
                 input.session = new UiSnapshotCodec.SessionView(session.origin, session.agent, session.mode,
                         session.modeLabel, session.state, session.stateLabel, session.startedAt, session.expiresAt,
                         session.endedAt, redactDiagnosticText(session.reason), session.reasonLabel);
+            }
+            ServiceClient.Work work = state.work();
+            if (work != null) {
+                input.work = new UiSnapshotCodec.WorkView(ControlState.workView(work),
+                        ControlState.workText(work), ControlState.appKindText(work.appKind),
+                        ControlState.phaseLabel(work.phase));
+            }
+            ServiceClient.LastWork last = state.lastWork();
+            if (last != null) {
+                input.lastWork = new UiSnapshotCodec.LastWorkView(ControlState.lastWorkView(last),
+                        ControlState.workText(last), ControlState.appKindText(last.appKind),
+                        ControlState.phaseLabel(last.phase));
+                input.lastWorkFocus = state.lastWorkFocus();
             }
             input.cleanup = mapCleanup(state.cleanup());
             input.lastEndedSessionSummary = state.lastEndedSessionSummary;

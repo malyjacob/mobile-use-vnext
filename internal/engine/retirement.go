@@ -185,6 +185,7 @@ func (e *Engine) freezeWorkLocked(work *workState) {
 		op.State, op.FinishedAt = OperationFinished, time.Now()
 		if op.Kind == WorkSnap {
 			e.freezeSnapLocked(op, work)
+			e.recordSessionLastWorkLocked(op, controlCodeOf(op), op.FinishedAt)
 			return
 		}
 		if op.AppKind == protocol.AppKindFind || op.AppKind == protocol.AppKindList {
@@ -200,6 +201,7 @@ func (e *Engine) freezeWorkLocked(work *workState) {
 			}
 			op.Outcome = ""
 			op.Recovery = nil
+			e.recordSessionLastWorkLocked(op, controlCodeOf(op), op.FinishedAt)
 			return
 		}
 		op.Phase = "work_deadline"
@@ -209,6 +211,7 @@ func (e *Engine) freezeWorkLocked(work *workState) {
 				op.Outcome = op.KnownOutcome
 			}
 			e.freezeTextLocked(op, work)
+			e.recordSessionLastWorkLocked(op, controlCodeOf(op), op.FinishedAt)
 			return
 		}
 		op.Outcome = OutcomeNotExecuted
@@ -222,6 +225,7 @@ func (e *Engine) freezeWorkLocked(work *workState) {
 			op.Outcome = op.KnownOutcome
 		}
 		op.Error = &protocol.Error{Code: protocol.CodeStopped, Message: "原工作已撤销"}
+		e.recordSessionLastWorkLocked(op, protocol.CodeStopped, op.FinishedAt)
 	}
 }
 
