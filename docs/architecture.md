@@ -10,14 +10,14 @@ cmd/device-service
   ├─ 私有配置、进程锁、信号、启动顺序、退出
   ├─ internal/httpapi    认证与 /api/<tool>、/v1/control/*
   ├─ internal/engine     唯一业务权威（会话、O/P、工作位置、STOP、收尾、恢复、消息队列）
-  ├─ internal/android    ADB/Shizuku 设备原语、u2 JSON-RPC、固定 JAR、root 显示助手
+  ├─ internal/android    Shizuku 设备原语、u2 JSON-RPC、固定 JAR
   ├─ internal/observation 公开树构造、保号、full/delta 纯算法
   ├─ internal/imaging    图片等比缩小与单次 JPEG 编码（纯算法）
   ├─ internal/store      私有恢复账本与消息文件（原子文件、单写者）
   └─ internal/eventlog   有界字段白名单日志
 
 cmd/device-mcp
-  ├─ 私有配置、stdio / Streamable HTTP 传输、认证与 Origin 门禁
+  ├─ 私有配置、Streamable HTTP 传输、认证与 Origin 门禁
   ├─ internal/mcp        13 工具注册、schema、严格接入、结果与图片投影、取消包装
   └─ internal/client     强类型 HTTP 客户端（发送前 P、结构化结果/错误、图片字节）
 ```
@@ -26,7 +26,7 @@ cmd/device-mcp
 
 - 请求方向是 `httpapi → engine →（经注入的 Device 接口）android`；`engine` 同时使用
   `observation` 的纯算法、`imaging` 的受控错误分类、`store` 的账本与 `eventlog` 的事件汇。
-  反向依赖不存在：`httpapi` 不访问 ADB、不保存会话、不判定接纳。
+  `httpapi` 负责认证和协议接入，会话和准入由引擎处理。
 - `engine` 不导入 `internal/android`、`internal/store`；设备、账本、投影、差分与图片编码
   都是 `cmd` 注入的小接口（`Device`、`Store`、`Projector`、`Differ`、`ImageEncoder`）。
 - `internal/device` 只放原始事实类型（`Capture`、`ImageSource`、`RawNode`、`Display`、
@@ -45,11 +45,16 @@ cmd/device-mcp
   投递正文，正文不进入账本。
 - `internal/eventlog` 只接收批准字段；队列有界（1024），满时丢弃并计数，不阻塞 STOP。
 
+正式 APK 将设备服务和手机 MCP 一并安装。控制 App 管理私有配置、固定制品与 Shizuku 授权，
+以 App UID 监督两个 Go 进程。裸 HTTP 与 MCP 共用外部接入密钥；控制同步、最小 STOP 与私有
+Shizuku 桥接使用独立的内部令牌。两个 Go 进程各自绑定回环监听并交付启动就绪回执，App 以
+保活管道监督其运行。设备和显示操作所用的 Shizuku 身份由实际执行 UID 判定。
+
 设备服务读取私有配置，在固定运行目录取得 `flock` 进程锁，随后加载账本、组装设备后端和
 引擎并启动 HTTP 服务。第二个实例拿不到锁时以退出码 3 退出，避免同时访问同一账本和设备。
 
 - 设备运行后端为 `shizuku`。控制 App 持有 Shizuku 授权，设备服务在 App 私有目录监听 Unix 套接字。
-  控制连接校验对端 UID 和独立桥接令牌，关联到唯一的传输代次。每次设备原语使用该代次的一次性
+  控制连接校验对端 UID 和内部令牌，关联到唯一的传输代次。每次设备原语使用该代次的一次性
   数据连接。UserService 与 DisplayService 的执行 UID 仅接受 `0`（Root）和 `2000`（Shell）；
   缺失 UID、显式 `null`、负数和其余 UID 均不能证明执行身份。`-1` 是失败或未知哨兵。
   每代首次通过校验的合法 UID 被锁定，代次内漂移立即使执行能力失效。UserService 执行有界短命令
@@ -70,6 +75,7 @@ cmd/device-mcp
 - Shizuku 工作接纳时冻结传输代次，设备原语和 RPC 使用该代次的连接和端点。失联或接入模式切换
   断开旧通道时封闭派发，引擎撤销活动或启动中的会话。原工作回执仍按其派发和结果证据判定，
   观察提交受原会话和原代次约束。新代次重新核验执行 UID 和能力后，可用新的 P 建立会话。
+  u2 包装进程监视启动时的 Shizuku 服务器身份，服务器更换后退出并释放原 UiAutomation。
   STOP 继续走独立的 App worker 与 `/v1/control/stop`。
 
 ## 2. 唯一权威
@@ -88,7 +94,7 @@ cmd/device-mcp
 - 客户端持有的 O/P 编号只是引用；编号形状不授予任何权限，归属由认证身份与服务端记录决定
   （`operationState.Agent`、`observationState.Agent`）。
 
-engine 的状态锁只做有限内存检查与转换：锁内不等待 ADB、u2 RPC、磁盘或树算法。设备 I/O、
+engine 的状态锁只做有限内存检查与转换：锁内不等待设备 I/O、u2 RPC、磁盘或树算法。设备 I/O、
 树构造、delta 计算、账本写入都在锁外完成，提交时重新加锁复核。
 
 ## 3. 会话与 O/P 生命周期
@@ -1059,9 +1065,10 @@ text 完成事件记 `focus_dispatch`/`write_dispatch`/`submit_dispatch` 与受�
 ### 发布
 
 `release/versions.json` 是发行号、共同契约号与 Android versionCode 的唯一来源；当前为
-`release_version=0.44.0`、`contract_version=37`、`android_version_code=46`，构建生成
-Go/Java 常量。`scripts/build-release.ps1` 产出整组产物与 `build/release/manifest.json`
-（源码提交、Go 版本、MCP SDK/协议、各产物 SHA-256/大小、Android 包名/版本、工具目录指纹）。
+`release_version=0.47.0`、`contract_version=37`、`android_version_code=49`，构建生成
+Go/Java/XML 常量。`scripts/build-release.ps1` 产出正式签名 APK 与 `build/release/manifest.json`，
+记录源码提交、Go 版本、MCP SDK/协议、APK 的 SHA-256 和大小、Android 包名/版本、签名证书和
+工具目录指纹。Windows 探针有独立清单，构建和验证流程见 [发布与回退](release.md)。
 工具目录固定为 `scripts/toolcatalog` 投影的 13 个工具。工具说明自包含关键调用规则，完整图例
 只发布于 server instructions。指纹覆盖该目录的注册顺序、名称、描述与
 入参 schema 的 canonical SHA-256；描述或 schema 变化都会改变指纹，因此清单必须在对应源码

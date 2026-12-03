@@ -8,7 +8,7 @@
 ## 1. 传输与身份
 
 - 全部请求为 `POST`，JSON，`Authorization: Bearer <control_token>`。
-- 服务只监听 `127.0.0.1`。App 从私有 `files/connection.json` 读取 `base_url` 与 token。
+- 服务只监听 `127.0.0.1`。App 从私有 `files/self-deploy/connection.json` 读取 `base_url` 与 token。
 - 控制身份与 Agent 身份分离：`control_token` 只能访问 `/v1/control/*`；`agent_token`
   只能访问 `/api/*`。两者互不代替。
 - 普通同步必须精确匹配 `contract_version`。不匹配返回 `409 contract_mismatch`，不解析
@@ -25,7 +25,7 @@
 {
   "contract_version": "37",
   "app_instance_id": "0b0b8c0e-5f3d-4c1a-9b2e-7d6f1a2b3c4d",
-  "app_version": "0.44.0",
+  "app_version": "0.47.0",
   "selected_mode": "virtual",
   "mode_generation": "8f0b2e2e-1a2b-4c3d-8e9f-0a1b2c3d4e5f",
   "mode_ready": true,
@@ -61,7 +61,7 @@
 | command_results | 否 | 对上一拍命令的回执，元素 `{command_id, ok, error_code, dispatched?}`；省略/null 按 `[]` 处理 |
 | command_results[].dispatched | 否 | 仅 `create_display` 回执可有：App 能否证明未跨过 CREATE 派发边界；`false` 表示确定未派发，`true` 或省略按不确定处理 |
 | display_lost | 否 | 已就绪后该次尝试显示丢失的私有事实，`{create_command_id, display_id, generation}`；App 保留至对应同步成功 |
-| stop_pending | 否 | 未被服务受理的本地停止意图 |
+| stop_pending | 否 | 未被服务受理的本地停止意图，形状为 `{seq, reason}`，序号为正整数；空闲心跳省略 |
 | message_acks | 否 | App 已保存的消息 ID，至多 32 个；省略/null 按 `[]` 处理；未知或已释放的 ID 忽略 |
 
 `AppSyncRequest` 没有字段 presence。上表五个“否（App 应发送）”字段缺失时，字符串按空值、
@@ -151,12 +151,12 @@ App 必须拒绝无法解析、未知 kind、缺字段或 `contract_version` 不
 ```
 
 - `create_display` 的 `id` 同时是该 attempt 的 display generation；Java attempt、engine
-  session、账本与关闭目标使用同一个值。root 后端在命令就绪前通过 ADB 启动该 attempt 的 root
-  helper；Shizuku 后端先经私有 `prepare_display` 为该 attempt 独立绑定显示 UserService，绑定
-  成功后才投递 `create_display`。CREATE/VERIFY 使用带 token 的异步请求/回调，App 主线程只校验
+  session、账本与关闭目标使用同一个值。Shizuku 先经私有 `prepare_display` 为该 attempt
+  独立绑定显示 UserService，核验执行 UID 与当前代次一致后才投递 `create_display`。
+  CREATE/VERIFY 使用带 token 的异步请求/回调，App 主线程只校验
   当前或退休 attempt，不因 Binder 永久不返回而把新 attempt 排在同一阻塞队列后面。
-- App 收到 `create_display` 后由 attempt helper 创建虚拟屏：root 后端先确认 IME HIDE；Shizuku
-  后端优先设置隐藏策略，明确拒绝时采用系统默认、读回不完整时记为未知，降级不影响创建成功。
+- App 收到 `create_display` 后由该 attempt 的显示 UserService 创建虚拟屏。Root 和 Shell
+  均优先设置 IME 隐藏策略，明确拒绝时采用系统默认、读回不完整时记为未知。
   创建结果在下一次同步中报告为当前 `display`。retiring 非空不拒绝新 create；同一 create
   command 不得重复创建。
 - 创建回执按派发三态判定启动结果：`command_results` 的可选 `dispatched=false` 表示 App 能
@@ -190,7 +190,8 @@ App 必须拒绝无法解析、未知 kind、缺字段或 `contract_version` 不
 
 - App 先在本地提高停止代次、拒绝旧命令/回调恢复权限，再在独立线程发起本请求；不等待
   普通心跳、设备工作、日志/账本或资源清理。
-- `stop_seq` 是 App 进程内单调序号；重建后保留原意图。重复发送同一意图只取得同一确认。
+- `stop_seq` 为正整数，是 App 进程内的单调序号；重建后保留原意图。App 有待确认的停止意图、
+  序号为正、前台服务有效且同一意图没有在途发送时，才发出独立 STOP。重复发送同一意图只取得同一确认。
 - 服务收到后立即撤权、封闭之后的派发、取消原工作并触发独立收尾。`accepted` 只表示停止
   边界已绑定，不代表物理资源已释放。
 - 服务按 `app_instance_id` 记录最高 `stop_seq` 与最低确认；旧代次不会作用于新会话。

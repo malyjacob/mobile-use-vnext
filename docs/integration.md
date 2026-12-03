@@ -1,182 +1,49 @@
 # Agent 接入指南
 
-本页说明 Agent 宿主如何连接设备服务，覆盖两类宿主：
+打开控制 App 并完成 Shizuku 授权后，从「接入信息」复制地址和接入密钥。MCP 客户端使用
+Streamable HTTP，直接调用设备服务的脚本使用裸 HTTP。两种入口使用同一接入密钥。
+安装、健康检查和独立探针见 [运行手册](runbook.md)。
 
-- **主机宿主**：运行在 PC（Windows/Linux/macOS）上的 Agent、脚本或 MCP 客户端；
-- **手机内宿主**：Android 应用、Termux、chroot 内进程等运行在手机上的 Agent 或 MCP 客户端。
+## 1. 地址与身份
 
-工具字段、错误码与恢复语义见[接口契约](interface.md)；MCP 工具投影见 [MCP 入口](mcp.md)；
-控制 App 的配对协议见[控制端协议](control-protocol.md)；手机侧进程、文件与故障处置见
-[手机侧运维](phone-operations.md)。
-
-## 快速接入
-
-默认部署会自动完成以下四件事：
-
-```text
-device-service        手机 127.0.0.1:18880
-device-mcp           手机 127.0.0.1:18882（HTTP MCP 适配器）
-控制 App              与设备服务配对
-adb forward          主机 18881 → 服务；主机 18883 → 手机 MCP
-```
-
-因此：
-
-1. `./scripts/deploy.ps1` 部署后，主机执行
-   `adb forward tcp:18883 tcp:18882`（部署已自动建立）；
-2. 取手机 MCP token（只读取，不打印）：
-
-   ```powershell
-   $mcpToken = (Get-Content .state/deploy.json -Raw | ConvertFrom-Json).mcp_token
-   ```
-
-3. 主机 MCP 客户端填：
-
-   ```text
-   URL:    http://127.0.0.1:18883/mcp
-   Header: Authorization: Bearer <mcpToken>
-   ```
-
-4. 手机内 Android 宿主直接填 `http://127.0.0.1:18882/mcp` 与同一个 MCP token；不需要
-   `adb forward`，也不需要 Agent token。
-
-只需要直连 HTTP 的 Agent 则使用 `http://127.0.0.1:18881/api/<tool>`、`agent_token` 与
-`X-Mobile-Use-Contract: 37`。
-
-## 1. 默认部署后的网络与进程
-
-```text
-手机 Android
-  ├─ 控制 App com.mobileuse.vnext ──/v1/control/*──┐
-  ├─ 手机内 MCP 宿主 ──HTTP /mcp──────────────────┤
-  │                                                ▼
-  ├─ device-mcp 127.0.0.1:18882 ──/api/*──> device-service 127.0.0.1:18880
-  │                                                ▲
-  │                                                │
-  └─ 主机 adb forward ─────────────────────────────┘
-       18881 → 18880（直连 HTTP）
-       18883 → 18882（手机 MCP）
-```
-
-| 端点 | 位置 | 用途 |
+| 调用位置 | Streamable HTTP MCP | 裸 HTTP |
 | --- | --- | --- |
-| `127.0.0.1:18880` | 手机 | 设备服务；Agent 工具与健康检查 |
-| `127.0.0.1:18882/mcp` | 手机 | 手机内 MCP 适配器；Android/手机内宿主使用 |
-| `127.0.0.1:18881` | 主机转发 | 主机直连 HTTP |
-| `127.0.0.1:18883/mcp` | 主机转发 | 主机 MCP 客户端使用手机适配器 |
-| `127.0.0.1:18882/mcp` | 主机（可选） | 主机自建 MCP 适配器时的默认监听 |
+| 手机应用或 Termux | `http://127.0.0.1:18882/mcp` | `http://127.0.0.1:18880/api/<tool>` |
+| Windows 主机 | `http://127.0.0.1:18883/mcp` | `http://127.0.0.1:18881/api/<tool>` |
 
-- 手机侧只监听回环；不要做端口映射、反向代理或 `adb reverse` 暴露到局域网/公网。
-- 手机适配器监听手机 `18882`。部署通过 `adb forward tcp:18883 tcp:18882` 将主机
-  `18883` 的连接转发到手机 `18882`，避免占用主机自建适配器的端口。
-
-## 2. 三个 token 到底分别是什么
-
-默认部署有三个独立凭据，**用途、存放位置和客户端配置都不同**：
-
-| 凭据 | 谁生成 | 存放在哪里 | 谁读取 | 用途 |
-| --- | --- | --- | --- | --- |
-| `agent_token` | `deploy.ps1` | 部署机 `.state/deploy.json`；chroot `/opt/mobile-use-vnext/config.json` 的 `tokens.agent`；适配器配置的 `service.agent_token` | 设备服务、MCP 适配器、直连 HTTP 的 Agent | `/api/*` 普通工具认证 |
-| `control_token` | `deploy.ps1` | 部署机 `.state/deploy.json`；服务 `config.json` 的 `tokens.control`；App 私有 `files/connection.json` | 设备服务与控制 App | `/v1/control/*` 控制同步与 STOP |
-| `mcp_token` | `deploy.ps1` | 部署机 `.state/deploy.json` 的 `mcp_token`；chroot `/opt/mobile-use-vnext/mcp-config.json` 的 `http.token` | 手机 MCP 适配器与 MCP 客户端 | 手机 MCP HTTP 入口的 Bearer 认证 |
-
-关键区别：
-
-- **`http.token` 不是服务端 token，也不是 `agent_token`。** 它是 MCP 适配器自己的 HTTP
-  Bearer 口令，只写在适配器配置的 `http.token`，以及 MCP 客户端的
-  `Authorization: Bearer ...` 请求头里。设备服务的 `config.json` 里没有 `http.token`。
-- 手机适配器的 `http.token` 就是部署机 `.state/deploy.json` 的 `mcp_token`。部署时由
-  `deploy.ps1` 生成，并通过私有配置写入 chroot。
-- 主机自建 MCP 适配器时，使用 `.state/mcp-config.json` 里的 `http.token`；它与手机
-  `mcp_token` 可以不同，二者是两个独立监听器/入口。
-- 三个 token 必须互不相同。适配器配置会拒绝 `http.token` 与 `service.agent_token` 相同。
-- 客户端永远不需要同时持有两个 MCP token：用手机适配器就只填 `mcp_token`，用主机适配器
-  就只填主机配置里的 `http.token`。
-
-读取 token 时不要打印到终端历史或日志：
+Windows 示例使用以下转发。只使用 MCP 时，建立第二条即可。独立探针需要两条转发。
+多设备在线时，为 `adb` 指定目标序列号。
 
 ```powershell
-$deploy = Get-Content .state/deploy.json -Raw | ConvertFrom-Json
-$mcpToken = $deploy.mcp_token       # 手机 MCP
-$agentToken = $deploy.agent_token   # 直连 HTTP / 主机适配器内部使用
-```
-
-如果需要生成一个自己的 MCP token（例如主机适配器）：
-
-```powershell
-$rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
-$bytes = New-Object byte[] 32
-$rng.GetBytes($bytes)
-$rng.Dispose()
-$hostMcpToken = ([System.BitConverter]::ToString($bytes) -replace '-', '').ToLowerInvariant()
-```
-
-不要把生成的 token 回显到屏幕或提交到仓库。
-
-## 3. 选择哪条接入路径
-
-| 场景 | 使用路径 | 客户端需要什么 |
-| --- | --- | --- |
-| PC 上的 MCP 客户端（Claude Desktop、Operit、其他 HTTP MCP 客户端） | **默认：手机适配器** `18883/mcp` | 手机 `mcp_token` |
-| PC 上的 MCP 客户端只支持 stdio | 主机适配器（stdio） | `.state/mcp-config.json`（内含 agent token） |
-| PC 上的普通 Agent/脚本 | 直连 HTTP `18881/api/*` | `agent_token` + 契约头 |
-| PC 上想自己跑 HTTP MCP 适配器 | 主机适配器（HTTP，`18882/mcp`） | 主机配置的 `http.token` |
-| Android App / Termux / 手机内 MCP | **默认：手机适配器** `18882/mcp` | 手机 `mcp_token` |
-| chroot 内 Agent | 直连 `18880/api/*` 或手机适配器 | `agent_token` 或 `mcp_token` |
-
-默认部署已经把手机适配器装好并启动；不需要再手工构建或复制。只有选择主机适配器（stdio
-或主机 HTTP）时才需要 `build/device-mcp.exe` 和 `.state/mcp-config.json`。
-
-## 4. 路径 A：主机 MCP 客户端 → 手机适配器（推荐）
-
-### 4.1 确认部署与转发
-
-```powershell
-adb devices
+adb forward tcp:18881 tcp:18880
 adb forward tcp:18883 tcp:18882
-curl.exe -s -o NUL -w "%{http_code}" http://127.0.0.1:18883/mcp
 ```
 
-最后一条应输出 `401`：说明手机适配器在监听，且没有 bearer 时拒绝请求。`405` 只有在
-带 token 使用 `GET` 时才出现；MCP 客户端应使用 POST，不要用 GET 判断可用性。
+接入密钥作为 `Authorization: Bearer <接入密钥>`。内部控制和 Shizuku 桥接使用 App 私有令牌。
+密钥轮换后从 App 获取新密钥并重新配置所有调用方，见 [手机侧运维](phone-operations.md#6-凭据与轮换)。
+服务只监听回环，保持宿主配置私有，避免将端口和凭据转发到局域网或公网。
 
-### 4.2 取 MCP token
+## 2. Streamable HTTP MCP
 
-```powershell
-$mcpToken = (Get-Content .state/deploy.json -Raw | ConvertFrom-Json).mcp_token
-if (-not $mcpToken) { throw 'mcp_token is missing; redeploy with the MCP adapter enabled' }
-```
-
-不要把 `$mcpToken` 打印出来，只把它填进宿主配置或宿主的凭据存储。
-
-### 4.3 配置宿主
-
-不同 MCP 客户端的字段名不同，但值只有两个：
-
-```text
-URL:    http://127.0.0.1:18883/mcp
-Header: Authorization: Bearer <mcp_token>
-```
-
-例如通用 JSON 形状：
+在宿主中选择 Streamable HTTP 并填地址与认证头。以下为 Windows 配置形状，手机宿主将端口改为
+`18882`。具体配置字段以宿主的 HTTP MCP 支持为准。
 
 ```json
 {
   "mcpServers": {
     "mobile-use-vnext": {
       "url": "http://127.0.0.1:18883/mcp",
-      "headers": {
-        "Authorization": "Bearer <mcp_token>"
-      }
+      "headers": {"Authorization": "Bearer <接入密钥>"}
     }
   }
 }
 ```
 
-如果宿主把 HTTP MCP 配置成 `transport: "http"` + `serverUrl`/`endpoint`，填同一个 URL 和
-同一个 Authorization 头即可；具体字段以宿主文档为准。
+正式 APK 的 `allowed_origins` 为空。缺失或错误的 Bearer 返回 `401`，通过认证但带
+`Origin` 的请求返回 `403`。使用原生 HTTP MCP 客户端发送请求。MCP 由控制 App 在手机上
+运行，其可用性随 App 后台与 Shizuku 授权状态变化。
 
-### 4.4 重启宿主并确认工具目录
+### 2.1 重连并确认工具目录
 
 1. 完全退出并重启 MCP 客户端/宿主进程；
 2. 执行 `server/discover` 与 `tools/list`；
@@ -201,8 +68,7 @@ MCP 的 `act` schema 含 `scroll` 分支（`container`/`direction`/`amount`，`a
 `not_scrollable`/`target_missing_action`/`ancestor_missing_action` 等 `422`。
 观察质量与滚动效果的字段和投影见[接口契约](interface.md)与 [MCP 入口](mcp.md)，本页不重复滚动判据。
 
-只替换手机上的二进制或重启 service 进程，不会让已连接的宿主自动刷新工具；必须重启宿主进程/
-连接。MCP 适配器本身不保存会话，重启后重新发现即可。
+覆盖安装或密钥轮换后，重新连接 MCP 宿主并刷新工具目录。
 
 MCP 服务在 `server/discover` 与兼容 `initialize` 响应中发布同一份 server instructions，
 包括完整树图例及会话、O/P、引用和恢复等跨工具规则。宿主应将该说明提供给模型。说明同时
@@ -213,7 +79,7 @@ MCP 服务在 `server/discover` 与兼容 `initialize` 响应中发布同一份 
 保留所有可能被引用的完整树，当前基线可在跨度 1–12 内被选为 base，不能按修订数提前淘汰仍
 可能被引用的 full，并逐条按 `base` 应用。
 
-### 4.5 结果模式
+### 2.2 结果模式
 
 MCP 适配器对每次工具调用提供 `both`、`text`、`structured` 三种结果模式。模式只选择表示
 形式；三种模式承载同一份事实与同一张图片，不用于脱敏或截断：
@@ -299,7 +165,7 @@ delta，平手优先当前基线、再取较新 revision。指向同一个完整
 
 选择方式：
 
-- **进程默认（stdio 与 HTTP 进程均适用）**：显式 `-result-mode` >
+- **进程默认**：显式 `-result-mode` >
   `MOBILE_USE_MCP_RESULT_MODE` > `text`。
   值只接受 `both`、`text`、`structured`；显式空值、前后空白、大小写变体或非法值启动失败，
   退出码为 `2`，不回退到环境变量。
@@ -307,13 +173,6 @@ delta，平手优先当前基线、再取较新 revision。指向同一个完整
   恰好一个精确值；空值、多值、逗号、前后空白与大小写变体在工具执行前返回 `400`。无此头
   时使用默认。
 - 该头只在适配器内使用，不发送给设备服务，也不影响认证、会话归属或 STOP。
-
-```powershell
-./build/device-mcp.exe -transport stdio -config .state/mcp-config.json -result-mode text
-$env:MOBILE_USE_MCP_RESULT_MODE = 'structured'
-./build/device-mcp.exe -transport stdio -config .state/mcp-config.json
-Remove-Item Env:MOBILE_USE_MCP_RESULT_MODE
-```
 
 HTTP 宿主在原有 `Authorization` 头之外按需添加：
 
@@ -323,7 +182,7 @@ HTTP 宿主在原有 `Authorization` 头之外按需添加：
     "mobile-use-vnext": {
       "url": "http://127.0.0.1:18883/mcp",
       "headers": {
-        "Authorization": "Bearer <mcp_token>",
+        "Authorization": "Bearer <接入密钥>",
         "X-Mobile-Use-Result-Mode": "text"
       }
     }
@@ -331,39 +190,24 @@ HTTP 宿主在原有 `Authorization` 头之外按需添加：
 }
 ```
 
-结果模式不是 `mcp-config.json` 的成员；适配器配置是严格 JSON，加入 `result_mode` 等未知
-成员会被拒绝。默认部署启动的手机适配器使用 `text`，且部署参数中没有单独的结果模式选项；
-客户端用每请求头覆盖。若要在该进程上改变启动默认值，需按其启动方式传入
-`-result-mode` 或在进程环境中设置 `MOBILE_USE_MCP_RESULT_MODE`，然后重启适配器。逐块
-语法、取消保留键与图片规则见 [MCP 入口](mcp.md)。
+正式 APK 的手机适配器默认使用 `text`。客户端按请求头选择其他表示。
+逐块语法、取消保留键与图片规则见 [MCP 入口](mcp.md)。
 
-### 4.6 Origin 限制
+## 3. 裸 HTTP
 
-只有浏览器/Electron 等会发送 `Origin` 的客户端才需要配置允许来源。默认手机适配器的
-`allowed_origins` 为空数组，带 `Origin` 的请求会被拒绝（403）。
-
-需要放行时，部署时显式传入精确来源：
-
-```powershell
-./scripts/deploy.ps1 -SkipBuild -McpAllowedOrigins 'http://127.0.0.1:3000'
-```
-
-不要填 `*`；比较是精确匹配。改完来源后需要重新部署/重启适配器，并重启宿主。
-
-## 5. 路径 B：主机直连 HTTP
-
+以下 PowerShell 示例使用 Windows 转发地址。手机内调用将 `18881` 改为 `18880`。
 所有工具使用 `POST /api/<tool>`，必须携带：
 
 ```text
-Authorization: Bearer <agent_token>
+Authorization: Bearer <接入密钥>
 X-Mobile-Use-Contract: 37
 Content-Type: application/json; charset=utf-8
 ```
 
 ```powershell
-$deploy = Get-Content .state/deploy.json -Raw | ConvertFrom-Json
+$accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
-    Authorization           = "Bearer $($deploy.agent_token)"
+    Authorization           = "Bearer $accessToken"
     'X-Mobile-Use-Contract' = '37'
 }
 Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
@@ -376,7 +220,7 @@ Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
 - 不自动重试、不跟随重定向、不排队；同一 P 重复到达只返回原操作视图。
 - `409 device_busy` 表示已有普通工作，应串行化调用，不要并发重试。
 
-### 5.1 `app` 接入示例
+### 3.1 `app` 接入示例
 
 `app` 必须是严格 JSON：根对象只允许 `kind` 与另外八个已声明顶层成员（共九个成员），未知字段、重复键、
 大小写变体、显式 `null` 与尾随第二个 JSON 值都会被 `422 invalid_request` 拒绝，请求体上限
@@ -433,7 +277,7 @@ P 的两种用法：`observe({"reference":"P7391_4"})` 的 `reference` 引用本
 用 `diagnosis.error_counts`（文本行 `diagnosis.error_counts=`）查看整个诊断窗口的错误码计数。
 要查特定历史操作或观察，传原 O/P 作为 `reference`；该查询不附汇总计数。
 
-### 5.2 `wait_for` 条件等待示例
+### 3.2 `wait_for` 条件等待示例
 
 外层“先等几秒再 `observe`”的轮询把每一帧都变成新 O 与一次完整往返。已知界面会在数秒内就绪
 时，改用一次服务端条件等待：
@@ -471,7 +315,7 @@ $newOid = $wait.observation.id
 - 等待期独占唯一普通工作位：同会话的 `observe`、`snap`、`act`、`app`、`shell` 立即返回
   `409 device_busy`。已知很慢的流程用一次较长 `timeout`，不要并发试探。
 
-### 5.3 `snap` 立即看当前画面
+### 3.3 `snap` 立即看当前画面
 
 只需要确认弹窗遮挡、画布内容或页面布局时，不必为了取图先读树：
 
@@ -495,297 +339,16 @@ $snap.image.screen       # 准入时会话绑定显示的几何快照
 - 失败是顶层 `error`：`display_unavailable`、`stale_screen`、`image_capture_failed`、
   `image_stale`、`control_revoked` 等；请求取消只结束本次读取，不撤销会话。
 
-## 6. 路径 C：主机自建 MCP 适配器
-
-只有需要 stdio，或希望在主机本地监听 MCP 时才使用。手机适配器已经满足 HTTP MCP 场景时，
-不必再起第二个适配器。
-
-### 6.1 构建
-
-```powershell
-./scripts/build-host-tools.ps1
-./scripts/build-host-tools.ps1 -VerifyOnly
-```
-
-脚本在 Windows/amd64 下构建 `build/device-mcp.exe` 与 `build/mcp-probe.exe`，并写
-`build/host-tools-manifest.json`；构建路径默认拒绝脏工作树，对脏树使用 `-AllowDirtySource`
-只用于开发构建且永远不能通过 `-VerifyOnly`；`-VerifyOnly` 要求干净树/HEAD 与完整的手机配套
-清单。发布前按清单核验，不把 linux/arm64 产物改后缀当 exe。
-
-### 6.2 创建主机适配器配置
-
-`.state/mcp-config.json` 是**主机适配器**的私有配置，不是手机上的 `mcp-config.json`：
-
-```powershell
-$deploy = Get-Content .state/deploy.json -Raw | ConvertFrom-Json
-$rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
-$bytes = New-Object byte[] 32
-$rng.GetBytes($bytes)
-$rng.Dispose()
-$hostMcpToken = ([System.BitConverter]::ToString($bytes) -replace '-', '').ToLowerInvariant()
-$config = [ordered]@{
-    service   = [ordered]@{
-        base_url    = 'http://127.0.0.1:18881'
-        agent_token = $deploy.agent_token
-    }
-    transport = 'stdio'
-    http      = [ordered]@{
-        listen          = '127.0.0.1:18882'
-        token           = $hostMcpToken
-        allowed_origins = @()
-    }
-}
-$json = $config | ConvertTo-Json -Depth 5
-[System.IO.File]::WriteAllText(
-    (Join-Path (Get-Location) '.state/mcp-config.json'),
-    $json,
-    (New-Object System.Text.UTF8Encoding($false)))
-```
-
-字段含义：
-
-| 字段 | 主机适配器取值 | 说明 |
-| --- | --- | --- |
-| `service.base_url` | `http://127.0.0.1:18881` | 主机经 adb forward 访问服务 |
-| `service.agent_token` | `.state/deploy.json` 的 `agent_token` | 适配器内部调用 `/api/*` |
-| `transport` | `stdio` 或 `http` | 可被 `-transport` 命令行覆盖 |
-| `http.listen` | `127.0.0.1:18882` | 仅 HTTP 模式使用；只允许回环 |
-| `http.token` | 上面生成的 `hostMcpToken` | MCP HTTP Bearer；不得等于 agent token |
-| `http.allowed_origins` | `[]` 或精确 Origin | 仅浏览器类客户端需要 |
-
-### 6.3 stdio 宿主配置
-
-```json
-{
-  "mcpServers": {
-    "mobile-use-vnext": {
-      "command": "E:/Code/Python/mobile-use-vnext/build/device-mcp.exe",
-      "args": [
-        "-transport", "stdio",
-        "-config", "E:/Code/Python/mobile-use-vnext/.state/mcp-config.json"
-      ]
-    }
-  }
-}
-```
-
-宿主只引用二进制和配置路径，不把 token 写进宿主文件。重启宿主后应看到 13 个工具。
-stdio 宿主不写 `-result-mode` 时默认 `text`；需要结构化结果时追加
-`"-result-mode", "structured"`。结果模式不是 JSON 配置成员，选择规则见第 4.5 节。
-
-### 6.4 主机 HTTP 适配器
-
-```powershell
-./build/device-mcp.exe -transport http -config .state/mcp-config.json
-```
-
-```text
-URL:    http://127.0.0.1:18882/mcp
-Header: Authorization: Bearer <hostMcpToken>
-```
-
-需要显式指定模式时，在请求头中加 `X-Mobile-Use-Result-Mode: both|text|structured`；该头
-按请求生效，不写入配置（见第 4.5 节）。
-
-主机 HTTP 适配器使用主机 `18882`，访问手机适配器使用主机 `18883`。主机 `18883`
-转发到手机 `18882`，主机 `18882` 可供本机适配器绑定。
-
-### 6.5 与手机适配器的区别
-
-| 项 | 手机适配器（默认） | 主机适配器（可选） |
-| --- | --- | --- |
-| 进程位置 | chroot `/opt/mobile-use-vnext/device-mcp` | 主机 `build/device-mcp.exe` |
-| 服务地址 | `127.0.0.1:18880` | `127.0.0.1:18881`（adb forward） |
-| HTTP 入口 | 手机 `18882/mcp`；主机转发 `18883/mcp` | 主机 `18882/mcp` |
-| Token | `.state/deploy.json` 的 `mcp_token` | `.state/mcp-config.json` 的 `http.token` |
-| stdio | Android 宿主需自行提供拉起封装 | 宿主直接拉起 `device-mcp.exe` |
-| 结果模式 | 默认 `text`；HTTP 每请求头覆盖 | 默认 `text`；启动参数/环境变量与每请求头 |
-| 适用 | 主机/手机 HTTP MCP 客户端 | 只支持 stdio 的宿主，或主机本地 HTTP |
-
-## 7. 路径 D：手机内宿主
-
-### 7.1 Android 应用 / Termux（只持有 MCP token）
-
-默认手机适配器已经启动，Android 应用直接配置：
-
-```text
-URL:    http://127.0.0.1:18882/mcp
-Header: Authorization: Bearer <mcp_token>
-可选:   X-Mobile-Use-Result-Mode: both|text|structured（默认 text）
-```
-
-- 不需要 `agent_token`，也不需要 `control_token`；适配器在 chroot 内读取服务凭据。
-- 不需要 `adb forward`；`18882` 是手机回环。
-- Android 宿主必须允许本机明文 HTTP；`usesCleartextTraffic`/network security config
-  由宿主应用决定，服务端不提供 TLS 或公网入口。
-- 如果宿主需要 `Origin`，部署时用 `-McpAllowedOrigins` 放行精确来源并重启适配器。
-
-### 7.2 chroot 内 Agent
-
-两种选择：
-
-```text
-直连 HTTP:  http://127.0.0.1:18880/api/<tool>   + agent_token + X-Mobile-Use-Contract: 37
-MCP HTTP:   http://127.0.0.1:18882/mcp          + mcp_token
-```
-
-直连 HTTP 需要能读取 chroot `/opt/mobile-use-vnext/config.json`（root，`0600`），或由运维
-提供该 agent token 的私有副本（仅该 UID 可读）。不要把 root 配置复制到 `/sdcard`、共享
-目录或其他应用可读路径。
-
-### 7.3 手机内 stdio
-
-手机内 stdio 需要宿主能拉起一个持有私有配置的进程。默认部署不提供这种封装；只支持
-stdio 的 Android 宿主应改用手机适配器的 HTTP 入口，或由运维自行实现拉起封装。
-
-### 7.4 生命周期与电源
-
-- 默认手机适配器由部署启动，不由 `service.sh` 托管；手机系统启动后若部署未执行，按第 9 节
-  启动该适配器。
-- 控制 App 的前台服务与唤醒锁只保证控制同步和停止通道，不替 Agent 续租会话或延长 O。
-- Doze、锁屏与熄屏由 App 上报；服务按 `device_not_interactive`/`device_locked` 拒绝普通
-  工作，不要用第二个唤醒锁或后台白名单绕过。
-
-## 8. 手机适配器的生命周期
-
-部署会自动安装并启动：
-
-```text
-/opt/mobile-use-vnext/device-mcp          二进制，0755
-/opt/mobile-use-vnext/mcp-config.json     手机适配器配置，0600
-/var/lib/mobile-use-vnext/device-mcp.pid  进程号
-/var/lib/mobile-use-vnext/device-mcp.log  适配器日志（stdout/stderr）
-```
-
-`./scripts/deploy.ps1 -SkipPhoneMcp` 只用于显式跳过手机适配器；这时部署不完整，手机内
-HTTP MCP 不可用，主机只能走直连 HTTP 或自建适配器。
-
-发布升级后，如果部署脚本没有刚启动手机适配器，手工启动：
-
-```powershell
-adb shell su -c 'chroot /data/local/chroots/debian13 /bin/sh -c "nohup setsid /opt/mobile-use-vnext/device-mcp -transport http -config /opt/mobile-use-vnext/mcp-config.json >> /var/lib/mobile-use-vnext/device-mcp.log 2>&1 < /dev/null &"'
-```
-
-停止：
-
-```powershell
-adb shell su -c 'pkill -f "^/opt/mobile-use-vnext/device-mcp " || true'
-```
-
-查看：
-
-```powershell
-adb shell 'su -c "pgrep -f \"^/opt/mobile-use-vnext/device-mcp \""'
-adb shell su -c 'tail -n 50 /data/local/chroots/debian13/var/lib/mobile-use-vnext/device-mcp.log'
-```
-
-- 同一时间只启动一个监听手机 `18882` 的进程；端口冲突会出现在适配器日志中。
-- 适配器无状态；重启后客户端重新 `tools/list`，不会丢失设备服务的会话事实。
-- 部署升级会停止旧适配器、覆盖二进制与配置并启动新适配器；宿主仍需重启以刷新工具目录。
-
-## 9. 启动顺序、升级与回退
-
-部署脚本的正常顺序（已自动执行）：
-
-1. 启动设备服务并等待 `/health`；
-2. 安装并启动手机 MCP 适配器，确认 `/mcp` 无 token 返回 `401`；
-3. 启动控制 App；
-4. 建立主机转发 `18881→18880`、`18883→18882`；
-5. 等待当前能力与最多 5 秒的旧逻辑交接完成并取得 `can_start=true`，然后报告完成。
-
-手工启动后的顺序：
-
-1. 确认 chroot 与 Android 侧 adb 可用；
-2. `service.sh start`；
-3. 启动控制 App 前台服务；
-4. 建立 `adb forward tcp:18881 tcp:18880` 与 `tcp:18883 tcp:18882`；
-5. 启动手机 MCP 适配器（第 8 节）；
-6. 检查 `/health`、`can_start` 与 `18883/mcp` 的 `401`；
-7. 重启/连接实际 MCP 客户端，重新 `tools/list`。
-
-升级后：
-
-- 服务、App、适配器与客户端共同使用同一个 `contract_version`（当前 `37`）；
-- 重新建立可能失效的转发；
-- 重启实际 MCP 宿主进程，不能只替换磁盘文件；
-- 旧会话转退休记录，不恢复旧 O/P 或主屏授权；旧 cleanup 的 `pending`/`unconfirmed` 可继续
-  作为原会话事实存在，但不成为新会话的永久准入理由。
-
-回退是另一轮受控部署，不自动回放旧操作；见[发布与回退](release.md)。
-
-## 10. 配置字段速查
-
-适配器配置（手机和主机同 schema）：
-
-```json
-{
-  "service": {
-    "base_url": "http://127.0.0.1:18880",
-    "agent_token": "<agent_token>"
-  },
-  "transport": "http",
-  "http": {
-    "listen": "127.0.0.1:18882",
-    "token": "<mcp_token>",
-    "allowed_origins": []
-  }
-}
-```
-
-| 字段 | 手机适配器 | 主机适配器 | 规则 |
-| --- | --- | --- | --- |
-| `service.base_url` | `http://127.0.0.1:18880` | `http://127.0.0.1:18881` | 必须 loopback |
-| `service.agent_token` | 部署生成 | 部署生成，写入主机配置 | 必填，不打印 |
-| `transport` | `http` | `stdio` 或 `http` | 被 `-transport` 覆盖 |
-| `http.listen` | `127.0.0.1:18882` | `127.0.0.1:18882` | HTTP 模式必填，loopback |
-| `http.token` | `mcp_token` | 主机自生成 | 必填，不得等于 agent token |
-| `http.allowed_origins` | `[]` 或部署参数 | `[]` 或精确 Origin | 仅浏览器客户端需要 |
-
-配置是严格 JSON：未知成员、重复键、类型错误会被拒绝。手机适配器配置由部署生成，
-通常不需要手改；主机适配器配置由运维创建。
-
-结果模式不属于适配器 JSON 配置：`result_mode` 等成员会被严格 JSON 拒绝。启动默认值用
-`-result-mode` 或 `MOBILE_USE_MCP_RESULT_MODE`；HTTP 每请求用
-`X-Mobile-Use-Result-Mode` 覆盖。见第 4.5 节。
-
-## 11. 常见困惑
-
-**Q：`http.token` 要写进设备服务的 `config.json` 吗？**
-不需要。设备服务 `config.json` 只有 `tokens.agent` 与 `tokens.control`。`http.token` 属于
-MCP 适配器配置，是 MCP HTTP 入口的 Bearer 口令；手机适配器的值就是 `mcp_token`。
-
-**Q：手机 `/opt/mobile-use-vnext/mcp-config.json` 和主机 `.state/mcp-config.json` 是同一份吗？**
-不是。前者由部署生成，服务地址是手机 `18880`，token 是 `mcp_token`；后者是主机自建适配器
-的可选配置，服务地址是主机 `18881`，token 是主机自己的 `http.token`。两者不要混用。
-
-**Q：客户端应该连 `18882` 还是 `18883`？**
-主机 MCP 客户端连 `http://127.0.0.1:18883/mcp`（`adb forward` 到手机 `18882`）；手机内
-Android 宿主连 `http://127.0.0.1:18882/mcp`。主机自建 HTTP 适配器才使用主机 `18882`。
-
-**Q：为什么 `GET /mcp` 带 token 返回 405？**
-这是正常的：MCP Streamable HTTP 用 POST。无 token 的 `401` 用来确认适配器在监听；不要用
-GET 判断工具是否可用。
-
-**Q：轮换 token 后客户端一直 401？**
-手机路径要重新读取 `.state/deploy.json` 的 `mcp_token` 并重启客户端；主机适配器要重新读取
-`.state/mcp-config.json` 的 `http.token` 并重启适配器/客户端。旧 token 不会继续有效。
-
-**Q：为什么 `text` 模式没有 `structuredContent`，或 `structured` 模式没有文本？**
-这是模式定义，不是缺少字段。`text` 只发送紧凑文本与图片；`structured` 发送完整结构化结果
-与图片，成功且无图时 `content=[]`，错误时只附最小诊断文本。两者承载同一份事实，文本省略
-的固定元信息（如 `observation.origin`、`observation.actionable_until`）仍保留在
-`structuredContent`；需要同时取得两种形式时使用 `both`。
-
-## 12. 错误与恢复映射
+## 4. 错误与恢复映射
 
 | 现象 | 含义 | 处理 |
 | --- | --- | --- |
-| `/mcp` 无 token 返回 `401` | 正常：适配器在监听且要求认证 | 带 `Authorization: Bearer <mcp_token>` |
+| `/mcp` 无 token 返回 `401` | 正常：适配器在监听且要求认证 | 带 `Authorization: Bearer <接入密钥>` |
 | `/mcp` 带 token 用 GET 返回 `405` | 正常：MCP 客户端应使用 POST | 用 MCP 客户端连接，不用 GET 判断 |
-| 带 token 仍 `401` | token 填错，或用了主机/手机另一侧的 token | 手机用 `mcp_token`；主机适配器用其 `http.token` |
-| `403 forbidden` | `Origin` 不在 `allowed_origins` | 精确加入来源并重启适配器 |
+| 带 token 仍 `401` | 密钥错误或已轮换 | 从 App 复制当前接入密钥，更新宿主配置并重连 |
+| `403 forbidden` | 正式 APK 的来源列表为空 | 使用不带 `Origin` 的原生 HTTP MCP 客户端 |
 | `400 invalid result mode` | 模式头不是单个精确的 `both`/`text`/`structured` | 去掉多值、逗号、前后空白与大小写变体；不设置则使用默认 |
-| 适配器启动即退出 | 端口被占用、配置错误或二进制不匹配 | 看 `device-mcp.log`；确认手机 `18882` 只有一个进程 |
+| 适配器启动即退出 | 端口被占用、配置错误或二进制不匹配 | 查看控制 App 的「组件状态」和「运行详情」 |
 | `409 contract_mismatch` | 普通契约版本不一致 | 整组更新服务/App/客户端，不要只升一侧 |
 | `409 device_busy` | 已有普通工作 | 读 `blocking_operation_id`，串行化后重试 |
 | `409 task_target_ambiguous` | `claim`/`handoff`/`close` 按包名匹配到多个任务 | 读 `details.task_ids`，用精确 `task_id` 加新 P 重试；不取第一个 |
@@ -807,12 +370,12 @@ GET 判断工具是否可用。
 独立 STOP 不受普通契约影响；`accepted=true` 只表示停止边界已绑定，物理清理仍看与该原会话
 同帧的 `status.cleanup` 与 App 历史。`can_start=true` 不要求旧 cleanup 已全部 `confirmed`。
 
-## 13. 最小示例
+## 5. 最小示例
 
 ```powershell
-$deploy = Get-Content .state/deploy.json -Raw | ConvertFrom-Json
+$accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
-    Authorization           = "Bearer $($deploy.agent_token)"
+    Authorization           = "Bearer $accessToken"
     'X-Mobile-Use-Contract' = '37'
 }
 $start = Invoke-RestMethod http://127.0.0.1:18881/api/start -Method Post `
@@ -823,14 +386,3 @@ Invoke-RestMethod http://127.0.0.1:18881/api/observe -Method Post -Headers $head
 Invoke-RestMethod http://127.0.0.1:18881/api/end -Method Post -Headers $headers `
   -ContentType 'application/json' -Body (@{ reference = $start.operation_id } | ConvertTo-Json)
 ```
-
-## 14. 安全边界
-
-- 设备服务、手机适配器与主机适配器都只允许回环地址；不做端口映射、反向代理或
-  `adb reverse` 暴露。
-- `agent_token`、`control_token`、`mcp_token`/`http.token` 不进入仓库、日志、聊天或宿主
-  云端配置；主机适配器配置含 agent token，尤其要私有保存。
-- Android 应用默认只拿 MCP token，不接触 agent/control 凭据；不要为了省事把 root 配置
-  复制到共享目录。
-- 控制 App 的 STOP 与本地停止始终优先；接入方不能用配置或文案扩大授权。
-- MCP stdout 只承载协议，诊断写 stderr；不要把日志混入协议流。

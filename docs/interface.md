@@ -256,7 +256,8 @@ Shizuku Root（UID 0）和 Shizuku Shell（UID 2000）均支持 `primary` 与 `v
 新代次通过准备前，`status()` 报告 `can_start=false` 和 `blocking_code=device_unavailable`，账本硬错误
 优先。重新就绪后用新的 P 调用 `start`。已派发操作仍依据原回执判定执行结果。
 
-Shizuku 上的 `app` 按 §12 的应用操作契约处理。两种接入模式均支持有效会话内的受管 `shell`，
+Shizuku 上的 `app` 按 §12 的应用操作契约处理。整包强停按当前代次和目标 Android 用户
+重新检查权限及会话门禁。两种接入模式均支持有效会话内的受管 `shell`，
 `root` 请求的准入与执行身份见 [§12](#post-apishell)。
 
 ## 4. `POST /api/status`
@@ -1354,7 +1355,7 @@ raw `swipe` 保持原 from/to 与显式 `duration_ms`（省略默认 300ms），
 无认证，只表示进程可应答，不代表设备就绪或资源干净：
 
 ```json
-{"status":"ok","contract_version":"37","service_instance_id":"…","release_version":"0.44.0"}
+{"status":"ok","contract_version":"37","service_instance_id":"…","release_version":"0.47.0"}
 ```
 
 ## 11. 数据对象
@@ -2034,8 +2035,7 @@ STOP 撤权后的迟到结果不发布新观察。
 `command` 非空、≤4096 个 Unicode 码点且不含 NUL。`root=false` 表示不要求 root，复用当前
 Shizuku 代次的执行身份：Root 模式为 UID 0，Shell 模式为 UID 2000。`root=true` 要求当前就绪代次
 锁定 UID 0。会话准入通过后、占工作位前，若无此能力返回 `409 root_unavailable`，不派发也不消费 O。
-两种取值均不调用 `su`，也不会自动切换执行 UID。命令在 Android shell 环境执行，
-不进入 chroot。
+命令在 Android shell 环境沿用当前代次的执行 UID。
 
 受管命令**不绑定会话显示屏**。`input` 一类命令作用于默认显示（`display 0`，即手机本身），
 在虚拟屏会话里回执仍是 `outcome=executed`、`termination=exited`、`exit_code=0`，但会话屏
@@ -2094,7 +2094,7 @@ Shizuku 代次的执行身份：Root 模式为 UID 0，Shell 模式为 UID 2000�
 | 截图、图片块 | 观察图片在 `observation.image`，`snap` 顶层图片在 `image`；两者共用同一 `ImageMeta` 形状与 `base64` 载体，MCP `ImageContent` 承载图片字节 |
 | `app`、`keepalive`、`inspect`、`notify`、`diagnose` | 定义于 §12 |
 | `shell` | 定义于 §12 |
-| MCP stdio / Streamable HTTP、Go client | 由独立入口提供，见 [MCP 入口](mcp.md) 与 [Go 客户端](client.md)；不改变本页 `/api/*` 契约 |
+| Streamable HTTP MCP、Go 客户端 | 由独立入口提供，见 [MCP 入口](mcp.md) 与 [Go 客户端](client.md)；不改变本页 `/api/*` 契约 |
 | `/v1/control/sync`、`/v1/control/stop`、`create_display`/`close_display`/`cancel_create` | 定义于 [控制端协议](control-protocol.md) |
 | `selected_mode=primary` | 使用主屏（display 0），不创建虚拟屏 |
 | Shizuku 虚拟模式 | Root（UID 0）和 Shell（UID 2000）均支持 `primary` 与 `virtual` 会话；`virtual` 经两阶段准备创建虚拟屏，创建结果按 §3 的 `not_executed`/`uncertain` 三态表达 |

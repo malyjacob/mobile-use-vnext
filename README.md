@@ -1,15 +1,35 @@
 # mobile-use-vnext
 
-mobile-use 的全新实现：Go 设备服务（运行于手机内 Debian chroot，linux/arm64）＋ Java 控制
-App（`com.mobileuse.vnext`）＋ 固定的 uiautomator 服务制品。目标是把“会话—观察—操作—收尾”
-做成单一权威、可恢复、可验证的设备控制链路：服务只监听 `127.0.0.1`，控制 App 只通过私有
-HTTP 协议配对。
+mobile-use-vnext 是一套运行在 Android 手机上的设备控制服务。正式签名的单 APK 包含
+Java 控制 App（`com.mobileuse.vnext`）、Go 设备服务、Streamable HTTP MCP 适配器与固定
+uiautomator 制品。控制 App 管理 Shizuku 授权和双 Go 进程，Go 引擎统一管理会话、观察、
+操作授权与收尾。
 
-- 模块：`github.com/malyjacob/mobile-use-vnext`
-- Go：1.27.1，启用 `GOEXPERIMENT=jsonv2`
-- 契约：`contract_version = "37"`，服务、HTTP 客户端、控制 App 精确相等才做普通工作
-- 发行：`0.44.0`；`release/versions.json` 是发行号、契约号与 Android versionCode（46）的唯一
-  来源，构建生成 Go/Java 常量
+- 发行版本 `0.47.0`，共同契约 `37`，Android versionCode `49`。版本定义见 [版本源](release/versions.json)。
+- 手机需要 ARM64、Android 16（API 36）或更高版本，以及已启动并授权的 Shizuku。
+- Go 模块为 `github.com/malyjacob/mobile-use-vnext`，工具链为 Go 1.27.1，启用 `GOEXPERIMENT=jsonv2`。
+
+## 快速接入
+
+1. 按 [发布与回退](docs/release.md) 核验正式 APK，安装或同签名覆盖安装 `control.apk`。
+2. 启动 Shizuku，再打开「Mobile Use 控制」，授权 Shizuku 并启用停止通知。默认使用虚拟屏，
+   切到主屏时在 App 中确认共享。Root（UID 0）和 Shell（UID 2000）均支持两种显示模式。
+3. 在「接入信息」复制接入密钥，用同一密钥为裸 HTTP 或 Streamable HTTP MCP 配置
+   `Authorization: Bearer <接入密钥>`。裸 HTTP 工具请求另带 `X-Mobile-Use-Contract: 37`。
+
+| 入口 | 手机本机 | Windows 经 ADB 转发 |
+| --- | --- | --- |
+| 裸 HTTP | `http://127.0.0.1:18880/api/<tool>` | `http://127.0.0.1:18881/api/<tool>` |
+| Streamable HTTP MCP | `http://127.0.0.1:18882/mcp` | `http://127.0.0.1:18883/mcp` |
+
+```powershell
+adb forward tcp:18881 tcp:18880
+adb forward tcp:18883 tcp:18882
+```
+
+手机本机使用回环地址直接连接。发起 `start` 前通过 `status` 确认 `can_start=true`。
+宿主配置、结果模式与错误恢复见 [Agent 接入指南](docs/integration.md)。停止操作、关闭后台及
+组件故障处置见 [运行手册](docs/runbook.md)。
 
 ## 能力边界
 
@@ -45,10 +65,8 @@ HTTP 协议配对。
   消息，独立 STOP 只绑定停止边界，见 [控制端协议](docs/control-protocol.md)。
 - `notify` 保存的消息通过控制同步进入 App 消息中心与系统通知；`notification.state=pending`
   只表示已保存入队，已读仅存在 App 本地，不回报 Agent。
-- MCP 双入口（stdio / Streamable HTTP）由独立 `cmd/device-mcp` 提供，Go 客户端在
-  `internal/client`；默认部署会把 linux/arm64 适配器安装到 chroot 并在手机
-  `127.0.0.1:18882` 启动 HTTP 入口（主机转发 `18883`），主机自建适配器仍可选。见
-  [MCP 入口](docs/mcp.md)、[Agent 接入指南](docs/integration.md) 与 [Go 客户端](docs/client.md)。
+- `cmd/device-mcp` 提供手机回环 Streamable HTTP，`internal/client` 提供 Go 客户端。
+  见 [MCP 入口](docs/mcp.md)与 [Go 客户端](docs/client.md)。
   `text`/`both` 的结果文本是紧凑的 `result v4` 外壳：头行给 `ok`/`err`、调用编号与 outcome；
   观察合并为单行 `obs`；复合 text 另带 `text_input write=… submit=…`，写入已确认而提交确定
   未派发时 `outcome=partial` 并附新的 ready O；经零派发重验自动恢复并进入派发时另带
@@ -60,129 +78,61 @@ HTTP 协议配对。
 
 ```text
 cmd/device-service/     设备服务进程组装、进程锁、启动与退出
-cmd/device-mcp/         MCP 双入口进程（stdio / Streamable HTTP）
+cmd/device-mcp/         手机 Streamable HTTP MCP 适配进程
 internal/protocol/      公共数据、严格 JSON 接入、错误码与可读排版
 internal/device/        原始设备事实类型（不执行 I/O、不持运行状态）
 internal/treetext/      引擎与 MCP 共用的普通树 tree v5 文本编码
 internal/observation/   公开树构造、保守保号、full/delta 计算与还原（纯算法）
 internal/imaging/       等比缩小与单次 JPEG 编码（纯算法）
 internal/engine/        唯一业务入口：会话、O/P、工作位置、STOP、收尾、恢复
-internal/android/       ADB、u2 RPC、制品管理与受管执行链
+internal/android/       Shizuku、u2 RPC、制品管理与受管执行链
 internal/httpapi/       认证 HTTP 接入、/api/<tool>、控制端同步与最小 STOP
 internal/client/        强类型 HTTP 客户端（发送前 P、结构化结果、图片字节）
 internal/mcp/           13 工具注册/schema/结果投影、取消包装、HTTP 认证与 Origin
 internal/store/         私有恢复账本与 Agent 消息文件（原子文件、单写者）
 internal/eventlog/      有界事件/字段白名单日志
-android-control/        Java 控制 App 源码与构建入口（含 test-target 验证探针）
+android-control/        Java 控制 App、Web 界面与构建入口
 third_party/uiautomator/固定 JAR 输入/补丁/哈希/来源/许可证
 release/versions.json   发行号、共同契约号与 Android versionCode 的唯一来源
-scripts/                构建（含主机工具）、整组发布、部署与手机内 service.sh
+scripts/                构建、清单核验、Windows 探针与测试入口
 docs/                   正式文档
 maintenance/            决策、验证记录、spike 与未决项
 ```
 
-## 构建
+## 构建与发布
 
-Go 服务只以 linux/arm64、`CGO_ENABLED=0` 为运行目标；Windows 仅承担构建与开发检查，
-不提供运行账本的耐久证据。
-
-```bash
-# POSIX 单行（Git Bash / WSL）
-GOEXPERIMENT=jsonv2 GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build ./...
-```
+在同一干净提交的工作树构建并核验手机和 Windows 产物：
 
 ```powershell
-# Windows PowerShell（等价写法）
-$env:GOEXPERIMENT = 'jsonv2'; $env:GOOS = 'linux'; $env:GOARCH = 'arm64'; $env:CGO_ENABLED = '0'
-go build ./...
-```
-
-发布构建使用脚本（自动设置上述环境、注入版本、打印 SHA-256）：
-
-```powershell
-./scripts/build.ps1                              # 输出 build/device-service 与 build/device-mcp
-./scripts/build-release.ps1                      # 整组发布：Go 产物、APK、固定制品与 manifest.json
-./scripts/build-release.ps1 -SkipAndroid         # 仅 Go 与固定制品；清单标记 complete=false，不可部署
-./scripts/build-host-tools.ps1                   # Windows device-mcp.exe/mcp-probe.exe + host-tools-manifest.json
-./scripts/build-host-tools.ps1 -VerifyOnly       # 发布门禁：清单、干净树/HEAD 与完整手机配套清单
-./scripts/build-host-tools.ps1 -AllowDirtySource # 仅开发：脏树构建记 source_dirty=true，不能通过 -VerifyOnly
-```
-
-`release/versions.json` 是唯一版本源；`scripts/generate-version.ps1` 生成 Go/Java/XML 常量，
-`-Check` 只校验。`build/release/manifest.json` 记录源码提交、Go/MCP 版本、各产物 SHA-256 与
-大小、Android 版本与工具目录指纹；`scripts/verify-manifest.ps1` 复核清单、产物哈希与工具目录
-指纹，并要求干净已提交树（清单 `source_commit` 是 `HEAD` 的前缀、`source_dirty=false`）与
-完整手机产物；开发树不能通过。
-
-MCP 适配进程若运行在 Windows 宿主上（stdio/HTTP 验证），用宿主工具入口统一构建与核验：
-
-```powershell
+./scripts/build-release.ps1
+./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json
 ./scripts/build-host-tools.ps1
 ./scripts/build-host-tools.ps1 -VerifyOnly
 ```
 
-产物为 `build/device-mcp.exe` 与 `build/mcp-probe.exe`；`build/host-tools-manifest.json` 记录
-发行/契约、源码身份、工具目录 count/sha256 与两个 exe 的大小/SHA-256。
+手机交付为 `build/release/control.apk` 和 `build/release/manifest.json`。Go 载荷面向
+linux/arm64，构建禁用 CGO。Windows 交付为 `build/mcp-probe.exe` 和
+`build/host-tools-manifest.json`。正式签名、SDK/JDK 与 Web 构建依赖见
+[发布与回退](docs/release.md)。
 
-控制 App 由 `android-control/build.ps1` 用本机 SDK/JDK 直接构建（无 Gradle），输出
-`android-control/build/control.apk`。验证探针 App 由 `scripts/build-probe.ps1` 构建，仅用于
-实机验证，不进入发布包。
-
-## 部署
-
-`scripts/deploy.ps1` 面向当前单一机型/单一 chroot 的受控部署，要求已有一台在线 adb 设备；
-默认先构建整组发布并通过 `verify-manifest.ps1` 核验，然后：读取或生成令牌 → 写私有配置 →
-停止本仓库的控制 App、设备服务与手机 MCP 适配器（不操作其他项目的服务、脚本与包）→
-推送并安装到 chroot → 覆盖安装并启动控制 App（保留 App 私有数据）→ 安装并启动手机 MCP
-适配器 → 建立 `adb forward` `18881→18880` 与
-`18883→18882` → 轮询 `/health` 与 `/api/status`，直到 `can_start=true`。
-
-```powershell
-./scripts/deploy.ps1                       # 完整构建、整组核验并部署
-./scripts/deploy.ps1 -SkipBuild            # 复用 build/release 中已核验的产物
-./scripts/deploy.ps1 -AppPort 18880 -HostPort 18881 -AgentName local-agent
-```
-
-默认目标（与脚本参数一致）：
-
-| 项 | 值 |
-| --- | --- |
-| chroot | `/data/local/chroots/debian13` |
-| 服务目录 | `/opt/mobile-use-vnext`（`device-service`、`device-mcp`、`mcp-config.json`、`u2.jar`、`applist.dex`、`service.sh`、`config.json`） |
-| 状态目录 | `/var/lib/mobile-use-vnext`（恢复账本、消息文件、服务/MCP 的 pid 与日志；目录 0700） |
-| 服务端口 | `18880`（仅 `127.0.0.1`） |
-| 手机 MCP 端口 | `18882`（仅 `127.0.0.1`，默认安装并启动） |
-| adb 串口 | `127.0.0.1:5555` |
-| 主机验证入口 | `adb forward tcp:18881 tcp:18880` 后的 `http://127.0.0.1:18881` |
-| 主机 MCP 入口 | `adb forward tcp:18883 tcp:18882` 后的 `http://127.0.0.1:18883/mcp` |
-
-**私有配置不入库。** 部署在仓库根写入 `.state/`（已由 `.gitignore` 排除，脚本另设 0600）：
-
-- `.state/deploy.json`：`agent_token`、`control_token`、`mcp_token` 与端口等部署记录；
-- `.state/config.json`：服务私有配置（含服务令牌）；
-- `.state/phone-mcp-config.json`：手机 MCP 适配器私有配置（含 MCP token）；
-- `.state/connection.json`：推送进 App 私有目录的 `base_url` + `control_token`。
-
-这些文件只在部署机与手机私有目录存在，不复制到仓库、文档或日志。
+核验通过后可执行 `adb install -r build/release/control.apk` 覆盖安装，保留 App 私有配置、
+账本和消息。打开控制 App 后由它启动设备服务和 MCP。正式发布的独立探针通过双端口转发验证
+手机 HTTP MCP，具体命令见 [运行手册](docs/runbook.md#6-windows-独立探针)。
 
 ## 测试
 
-```bash
-GOEXPERIMENT=jsonv2 go test ./...
-```
-
 ```powershell
-$env:GOEXPERIMENT = 'jsonv2'; go test ./...
+./scripts/test-nonengine.ps1
+./scripts/test-engine.ps1
+./android-control/test.ps1
 ```
 
-包内测试覆盖 `internal/treetext`、`internal/protocol`、`internal/observation`、`internal/imaging`、`internal/engine`、
-`internal/android`（ADB/u2 走本地桩，不需要真机）、`internal/client`、`internal/httpapi`、
-`internal/mcp`、`internal/store`、`internal/device`、`internal/eventlog` 与
-`scripts/mcp-probe`；Windows 上的通过不证明设备路径或账本耐久性。
+两份 Go 脚本分别覆盖非引擎包和引擎包。引擎顶层测试分六组并行运行，单组默认超时 20 分钟。
+控制 App 脚本执行 JVM、TypeScript 和 Vitest 检查。手机行为以实机验证为准。
 
 ## 接口
 
-Agent 工具（`POST /api/<tool>`，`Authorization: Bearer <agent_token>`，
+Agent 工具（`POST /api/<tool>`，`Authorization: Bearer <接入密钥>`，
 `X-Mobile-Use-Contract: 37`）：
 
 | 工具 | 说明 |
@@ -198,7 +148,7 @@ Agent 工具（`POST /api/<tool>`，`Authorization: Bearer <agent_token>`，
 | `end` | `reference`（O/P）；撤权并启动独立收尾 |
 | `app` | `kind` + 七个分支；根对象与 `target` 嵌套对象严格封闭，七个 kind 都接受全部已声明顶层成员而只按生效成员处理（`find` 的 `query`；`list` 的 `reference`/`scope`/`app`；`open` 的 `target.app`；`claim`/`handoff`/`close`/`kill` 的 `target`；`handoff` 的 `restore_foreground`；`close` 的 `allow_borrowed`；`kill` 的 `allow_stop_playback`）；`find`/`list` 查询应用与 live task 且不消费 O，`open`/`claim`/`handoff`/`close` 管理会话窗口，`kill` 按 Android 用户对整个包执行一次 `force-stop` 并支持 `target.task_id` 或 `target.app` 两入口与关闭资格；引用字段统一为 `reference`，变更的终态定格摘要可由 `status(P)` 或重复 P 重放 |
 | `notify` | `text`；保存一条 Agent 消息，经控制同步投递到 App 消息中心 |
-| `shell` | `reference` + `command` + 可选 `root`；受管命令执行（不发布观察，原 O 仍可用） |
+| `shell` | `reference` + `command` + 可选 `root`；受管命令沿用当前 Shizuku UID；`root=true` 要求 Root 模式；原 O 仍可用 |
 | `diagnose` | 可选 `reference`；无参时优先查看当前未结束会话的有界记录，可返回 `error_counts` |
 
 普通 `observe`、`wait_for(O)`、`act` 后观察与文本 `partial` 交付共享同一基线池选择。
@@ -216,7 +166,7 @@ Agent 工具（`POST /api/<tool>`，`Authorization: Bearer <agent_token>`，
 
 - Agent 已读、消息历史补取、优先级或定时投递不提供；消息按有界队列保存与投递。
 - 历史图片补取、图片差异、裁剪/质量参数与第二套观察配置不提供。
-- 发布清单与工具目录指纹证明构建内容，不证明 MCP 宿主已重新读取工具；宿主必须实际重启。
+- 覆盖安装或密钥轮换后，MCP 宿主需重新连接并刷新工具目录。
 
 ## 文档
 
@@ -227,7 +177,7 @@ Agent 工具（`POST /api/<tool>`，`Authorization: Bearer <agent_token>`，
 - [手机侧运维](docs/phone-operations.md)：进程/文件/容量、重启、权限、凭据轮换、备份与手机侧故障处置。
 - [控制端协议](docs/control-protocol.md)：同步、消息投递、显示命令、独立 STOP。
 - [发布与回退](docs/release.md)：单一版本源、整组产物与清单、受控部署顺序、回退边界。
-- [MCP 入口](docs/mcp.md)：双传输、工具 schema、结果投影、取消与漏收边界。
+- [MCP 入口](docs/mcp.md)：Streamable HTTP、工具 schema、结果投影、取消与漏收边界。
 - [Go 客户端](docs/client.md)：P、结构化错误、发现与图片字节。
 - [工程决策](maintenance/decisions.md) 与 `maintenance/verification/`。
 

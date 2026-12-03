@@ -1,9 +1,8 @@
 # MCP 入口
 
-`cmd/device-mcp` 是设备服务的 MCP 适配进程。两种传输共用同一套工具注册、JSON Schema、
-严格参数接入与结果投影；它只通过 [Go 客户端](client.md) 访问服务的 `/api/<tool>`，不直接
-访问引擎、ADB 或账本，也不保存第二份会话或操作权威。默认部署还会把同一适配器安装到手机
-chroot，并在 `127.0.0.1:18882` 启动 HTTP 入口；主机侧 stdio/HTTP 适配器仍可按本页运行。
+`cmd/device-mcp` 在手机回环 `127.0.0.1:18882/mcp` 提供 Streamable HTTP，由控制 App 随正式
+APK 一并安装和监督。工具注册、JSON Schema、严格参数接入与结果投影由 `internal/mcp` 提供。
+适配器仅通过 [Go 客户端](client.md) 调用设备服务的 `/api/<tool>`，会话和操作权威由引擎持有。
 
 ## 1. 协议与进程边界
 
@@ -21,7 +20,7 @@ chroot，并在 `127.0.0.1:18882` 启动 HTTP 入口；主机侧 stdio/HTTP 适�
   时，探针对每份清单核对构建发行号、契约号、工具数和工具目录 SHA-256。探针将
   `server/discover` 返回的 server instructions 与构建内的固定说明源逐字节比较，并附加兼容
   `initialize` 检查。
-- stdio 模式的 stdout 只承载 MCP 协议帧；日志与诊断一律写 stderr。
+- 受管进程的 stdout 只承载绑定监听后的单条启动就绪回执，诊断走 stderr。
 - 私有配置把适配进程绑定到一个可信 Agent 的服务凭据；该凭据不是工具参数，不进入日志、
   错误、结果或 MCP 正文。
 
@@ -157,7 +156,7 @@ chroot，并在 `127.0.0.1:18882` 启动 HTTP 入口；主机侧 stdio/HTTP 适�
 是否存在选择 SDK 的默认调用或含时长调用，完整透传到服务；不会在本地补默认值、丢弃显式
 时长或改写成单调续租。server instructions 与参数说明明确：显式续期覆盖原截止时间且可
 缩短，省略也重设为两分钟；普通活动在续期点取 `max(现有截止时间, now + 2 分钟)`，不继承
-本次时长；start 使用五分钟租期，会话没有累计时长硬上限。调用取消仍按第 6 节撤销授权，
+本次时长；start 使用五分钟租期，会话没有累计时长硬上限。调用取消仍按第 5 节撤销授权，
 长租约不覆盖取消边界。
 
 `tools/list` 为 `status`、`inspect`、`diagnose` 和 `snap` 发布
@@ -176,7 +175,7 @@ chroot，并在 `127.0.0.1:18882` 启动 HTTP 入口；主机侧 stdio/HTTP 适�
 `image <W>x<H> read_only screen=<W>x<H>[@<display_id>] [at=<HH:MM:SS>]` 输出同一元数据（不含 base64），
 `structuredContent` 在顶层 `image` 携带同组成员，三种结果模式都只发送一个 `ImageContent`。
 `isError=false` 要求完整图片实际交付；
-重复 P 的无图摘要、失败、准入或传输错误均为 `isError=true`。取消见第 6 节。
+重复 P 的无图摘要、失败、准入或传输错误均为 `isError=true`。取消见第 5 节。
 
 `observe.wait_ms` 是单次采集前的延迟毫秒数；等待公开树条件使用 `wait_for`。`wait_for` 的
 schema 以 `reference` 与 `timeout` 为必填，`query`、`absent_query`、`stable`、`full`、`image`
@@ -945,42 +944,30 @@ shell 的 `output` 按换行分块，每块包含原换行并编码为 JSON 字�
 数组时不输出块（该空集合只保留在 `structuredContent`），非数组或不可表示时按 JSON 兜底。
 shell 的额外成员按 JSON Pointer 输出。这些内容只进入响应，不写日志。
 
-## 4. stdio
+## 4. Streamable HTTP
 
-```text
-device-mcp -transport stdio -config <private-config>
-device-mcp -transport stdio -config <private-config> -result-mode text
-```
+手机直连使用 `http://127.0.0.1:18882/mcp`，Windows 转发与宿主配置见
+[Agent 接入指南](integration.md)。
 
-- 每条工具调用在独立请求上下文中执行；宿主发送 `notifications/cancelled` 时，本次调用
-  上下文被取消，由取消包装按第 6 节处理。
-- 进程退出、stdin 关闭与连接断开都不证明设备动作已撤回或原执行链已结束。
-- 默认模式按显式 `-result-mode` > `MOBILE_USE_MCP_RESULT_MODE` > `text` 选择；
-  值仅接受 `both`、`text`、`structured`。显式空值、前后空白、大小写变体或非法值启动失败，
-  退出码为 `2`，不会回退到环境变量。
-
-## 5. Streamable HTTP
-
-```text
-device-mcp -transport http -config <private-config>
-```
-
+- 进程默认结果模式按显式 `-result-mode` > `MOBILE_USE_MCP_RESULT_MODE` > `text` 选择。
+  值只接受 `both`、`text`、`structured`。显式非法值以退出码 `2` 拒绝。
+  正式 APK 按默认值启动手机适配器，客户端可用每请求头覆盖。
 - 端点以 `POST` 承载请求与 SSE 响应；stateless 模式下 `GET`/`DELETE` 返回 `405`，不建立
   跨请求的 MCP 会话。进程只监听私有配置中的 loopback 地址，路径不作为授权依据。
-- 每个请求必须携带 `Authorization: Bearer <mcp_token>`；缺失或错误返回 `401`，不进入
-  工具调用。该令牌是宿主侧 MCP 凭据，与服务 `agent_token` 分离。
+- 每个请求必须携带 `Authorization: Bearer <接入密钥>`。缺失或错误返回 `401`。手机适配器
+  的 HTTP Bearer 与设备服务的 `agent_token` 使用同一接入密钥。
 - 携带 `Origin` 的请求与私有配置的 `allowed_origins`（`scheme://host[:port]`）在忽略末尾
   一个或多个 `/` 后精确比较；其余差异返回 `403`。不含 `Origin` 的非浏览器客户端按
-  已认证请求处理。
+  已认证请求处理。正式 APK 生成空的 `allowed_origins` 列表。
 - 每请求使用独立临时 MCP 会话，不继承其他调用方的 MCP 会话、工具参数或结果；不跨 Agent
   串用归属。
 - 每请求可用 `X-Mobile-Use-Result-Mode: both|text|structured` 覆盖进程默认模式；无此头时
   使用默认值。该头必须恰好一个值，空值、多值、逗号、前后空白与大小写变体返回 `400`，在
   工具执行前拒绝。它只在适配器内使用，不发送给设备服务，也不影响认证与归属。
 - `2026-07-28` 的一次 POST 就是完整请求生命周期。客户端关闭响应的 SSE 流时，服务请求
-  上下文被取消，按第 6 节处理；SSE 断开本身不证明设备动作已撤回。
+  上下文被取消，按第 5 节处理；SSE 断开本身不证明设备动作已撤回。
 
-## 6. 取消、P 与漏收边界
+## 5. 取消、P 与漏收边界
 
 有本次新 P 的工具调用（`start`、`observe`、`snap`、`wait_for`、`act`、`keepalive`、`end`、
 `app`、`notify`、`shell`）在取消时：
@@ -1030,27 +1017,12 @@ device-mcp -transport http -config <private-config>
   `status()` 恢复自身原会话，不能用最近一次操作代替，也不把 MCP 请求 ID 当作公开恢复
   编号。
 
-## 7. 配置与运行
+## 6. 配置与运行
 
-主机适配器私有配置只存在于部署机，权限 0600，不入库：
+控制 App 在私有 `files/self-deploy/mcp-config.json` 生成 HTTP 专用配置。
+`service.base_url` 指向 `http://127.0.0.1:18880`，`http.listen` 为 `127.0.0.1:18882`。
+配置和轮换由 App 管理，见 [手机侧运维](phone-operations.md)。
 
-```json
-{
-  "service": {"base_url": "http://127.0.0.1:18881", "agent_token": "<agent-token>"},
-  "transport": "stdio",
-  "http": {
-    "listen": "127.0.0.1:18882",
-    "token": "<mcp-token>",
-    "allowed_origins": ["http://127.0.0.1:3000"]
-  }
-}
-```
-
-- `service.base_url` 必须是 loopback；`service.agent_token` 只用于访问服务；
-  `http.token` 与 `agent_token` 必须不同。
-- 未提供 `http.listen` 时不能以 `http` 传输启动；`allowed_origins` 只接受
-  `scheme://host[:port]`。
-- 宿主侧工具超时必须覆盖一次调用的完整预算：验证采集整体受 35 秒固定预留截止约束，因此带图
-  与无图调用都按 `timeout <= host_timeout - 35s` 预留。宿主在到点时取消调用，适配器按第 6
-  节发起有界 `end(P)`，被取消的等待不保证产出新观察。
-- 构建与启动方式见 [运行手册](runbook.md) 的 MCP 章节。
+- 宿主侧工具超时须覆盖完整调用预算。验证采集预留 35 秒，因此带图与无图调用均按
+  `timeout <= host_timeout - 35s` 预留。宿主在到点时取消调用，适配器按第 5 节处理。
+- Windows 独立探针支持手机 HTTP MCP 的目录、协议和闭环检查，见 [运行手册](runbook.md#6-windows-独立探针)。

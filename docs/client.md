@@ -6,6 +6,9 @@
 
 ## 1. 构造与发现
 
+`AgentToken` 使用控制 App「接入信息」中的接入密钥。以下示例使用 Windows 转发的服务端口，
+手机本机使用 `http://127.0.0.1:18880`。转发和密钥获取见 [Agent 接入指南](integration.md)。
+
 ```go
 c, err := client.New(client.Config{
     BaseURL:    "http://127.0.0.1:18881",
