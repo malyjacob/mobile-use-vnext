@@ -5,7 +5,7 @@ Java 控制 App（`com.mobileuse.vnext`）、Go 设备服务、Streamable HTTP M
 uiautomator 制品。控制 App 管理 Shizuku 授权和双 Go 进程，Go 引擎统一管理会话、观察、
 操作授权与收尾。
 
-- 发行版本 `0.48.0`，共同契约 `37`，Android versionCode `50`。版本定义见 [版本源](release/versions.json)。
+- 发行版本 `0.49.0`，共同契约 `38`，Android versionCode `51`。版本定义见 [版本源](release/versions.json)。
 - 手机需要 ARM64、Android 16（API 36）或更高版本，以及已启动并授权的 Shizuku。
 - Go 模块为 `github.com/malyjacob/mobile-use-vnext`，工具链为 Go 1.27.1，启用 `GOEXPERIMENT=jsonv2`。
 
@@ -15,7 +15,7 @@ uiautomator 制品。控制 App 管理 Shizuku 授权和双 Go 进程，Go 引�
 2. 启动 Shizuku，再打开「Mobile Use 控制」，授权 Shizuku 并启用停止通知。默认使用虚拟屏，
    切到主屏时在 App 中确认共享。Root（UID 0）和 Shell（UID 2000）均支持两种显示模式。
 3. 在「接入信息」复制接入密钥，用同一密钥为裸 HTTP 或 Streamable HTTP MCP 配置
-   `Authorization: Bearer <接入密钥>`。裸 HTTP 工具请求另带 `X-Mobile-Use-Contract: 37`。
+   `Authorization: Bearer <接入密钥>`。裸 HTTP 工具请求另带 `X-Mobile-Use-Contract: 38`。
 
 | 入口 | 手机本机 | Windows 经 ADB 转发 |
 | --- | --- | --- |
@@ -70,7 +70,7 @@ adb forward tcp:18883 tcp:18882
   `text`/`both` 的结果文本是紧凑的 `result v4` 外壳：头行给 `ok`/`err`、调用编号与 outcome；
   观察合并为单行 `obs`；复合 text 另带 `text_input write=… submit=…`，写入已确认而提交确定
   未派发时 `outcome=partial` 并附新的 ready O；经零派发重验自动恢复并进入派发时另带
-  `Result.auto_recovery`（仅覆盖 `tap`/`long_press`/`text`/`scroll` 四种 kind；`original_ref`/`recovered_ref` 按[接口契约 §2](docs/interface.md#2-结果分层与错误)条件出现，纯坐标省略；`strategy` 与 `attempts` 见同节）；静态自动解析与委托沿用静默语义，不写该字段；可读块沿用 `tree v5`、`inspect v3`、`shell v1`
+  `Result.auto_recovery`（仅覆盖 `tap`/`long_press`/`text`/`scroll` 四种 kind；`original_ref`/`recovered_ref` 按[接口契约 §2](docs/interface.md#2-结果分层与错误)条件出现，纯坐标省略；`strategy` 与 `attempts` 见同节）；静态自动解析与委托沿用静默语义，不写该字段；可读块沿用 `tree v5`、`inspect v3`、`shell v2`
   与 `timeline v1` 语法；`recovery` 行在可判定时直接给出精确 `O`/`P` 编号。`text` 按清单省略
   固定元信息，`structured` 的 `structuredContent` 保留完整 `Result` JSON。
 
@@ -133,7 +133,7 @@ linux/arm64，构建禁用 CGO。Windows 交付为 `build/mcp-probe.exe` 和
 ## 接口
 
 Agent 工具（`POST /api/<tool>`，`Authorization: Bearer <接入密钥>`，
-`X-Mobile-Use-Contract: 37`）：
+`X-Mobile-Use-Contract: 38`）：
 
 | 工具 | 说明 |
 | --- | --- |
@@ -148,7 +148,7 @@ Agent 工具（`POST /api/<tool>`，`Authorization: Bearer <接入密钥>`，
 | `end` | `reference`（O/P）；撤权并启动独立收尾 |
 | `app` | `kind` + 七个分支；根对象与 `target` 嵌套对象严格封闭，七个 kind 都接受全部已声明顶层成员而只按生效成员处理（`find` 的 `query`；`list` 的 `reference`/`scope`/`app`；`open` 的 `target.app`；`claim`/`handoff`/`close`/`kill` 的 `target`；`handoff` 的 `restore_foreground`；`close` 的 `allow_borrowed`；`kill` 的 `allow_stop_playback`）；`find`/`list` 查询应用与 live task 且不消费 O，`open`/`claim`/`handoff`/`close` 管理会话窗口，`kill` 按 Android 用户对整个包执行一次 `force-stop` 并支持 `target.task_id` 或 `target.app` 两入口与关闭资格；引用字段统一为 `reference`，变更的终态定格摘要可由 `status(P)` 或重复 P 重放 |
 | `notify` | `text`；保存一条 Agent 消息，经控制同步投递到 App 消息中心 |
-| `shell` | `reference` + `command` + 可选 `root`；受管命令沿用当前 Shizuku UID；`root=true` 要求 Root 模式；原 O 仍可用 |
+| `shell` | `reference` + `command` + 可选 `root`/`timeout`（1–900 秒，省略 60）；受管命令沿用当前 Shizuku UID；`root=true` 要求 Root 模式；原 O 仍可用 |
 | `diagnose` | 可选 `reference`；无参时优先查看当前未结束会话的有界记录，可返回 `error_counts` |
 
 普通 `observe`、`wait_for(O)`、`act` 后观察与文本 `partial` 交付共享同一基线池选择。

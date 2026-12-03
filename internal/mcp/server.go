@@ -713,9 +713,11 @@ func prepareCall(service *client.Client, definition toolDefinition, body []byte)
 		call.requestRef = request.Reference
 		call.run = func(ctx context.Context, operationID string) (*client.Response, error) {
 			return service.Shell(ctx, &protocol.ShellRequest{
-				Reference: request.Reference,
-				Command:   request.Command,
-				Root:      request.Root,
+				Reference:  request.Reference,
+				Command:    request.Command,
+				Root:       request.Root,
+				Timeout:    request.Timeout,
+				HasTimeout: request.HasTimeout,
 			}, client.WithOperationID(operationID))
 		}
 	case "diagnose":

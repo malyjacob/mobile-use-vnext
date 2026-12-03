@@ -367,7 +367,7 @@ end result
 5. `obs` 行、其 `obs.image`/`obs.error` 子行与普通树块。
 6. `inspection` 补看块。
 7. `app` 行与 `app_items v1`、`app_tasks v1` 块。
-8. `shell v1` 块。
+8. `shell v2` 块。
 9. `wait` 行。
 10. `diagnosis` 行、`diagnosis.issues`/`diagnosis.error_counts`/`diagnosis.timing_ms` 行与 `timeline v1` 块。
 11. `cleanup` 行及其错误子行。
@@ -917,12 +917,13 @@ root..parent 的 ref 序列，
 
 ### 3.4 shell 与 timeline 块
 
-`shell v1` 块自带头行；`timeline v1` 块前接 `diagnosis` 行与可选的
+`shell v2` 块自带头行；`timeline v1` 块前接 `diagnosis` 行与可选的
 `diagnosis.issues`/`diagnosis.error_counts`/`diagnosis.timing_ms` 行，块前恰好一个空行：
 
 ```text
-shell v1 termination=exited exit_code=0 truncated=false output_bytes=6
-output "hello\n"
+shell v2 termination=exited exit_code=0 truncated=false output_bytes=11
+alpha
+beta
 end shell
 
 timeline v1 events=1
@@ -930,11 +931,30 @@ event {"at":"2026-11-10T03:00:00Z","phase":"session","code":"active"}
 end timeline
 ```
 
-shell 的 `output` 按换行分块，每块包含原换行并编码为 JSON 字符串，拼接后保留原输出；空串
-有一行 `output ""`，`null` 对应 `output_bytes=null` 且无 output 行。`output_error` 使用
-完整 JSON。timeline 的 event 为完整 canonical 对象，保持数组顺序与未来成员；timeline 为空
-数组时不输出块（该空集合只保留在 `structuredContent`），非数组或不可表示时按 JSON 兜底。
-shell 的额外成员按 JSON Pointer 输出。这些内容只进入响应，不写日志。
+头行固定字段顺序为 `shell v2 termination=<token> exit_code=<int|null> truncated=<bool|null> output_bytes=<uint|null>[ output_encoding=json]`。
+`output_bytes` 是解码后原始 UTF-8 输出的字节数。`output_bytes=null` 表示未取得输出；
+`output_bytes=0` 表示已知空输出；两者都不携带 `output_encoding`，也没有正文行。正整数时头行后
+紧跟恰好 `output_bytes` 字节原始输出；若输出末字节不是 `\n`，仅补一个字节的 `\n` 作为分帧符
+（解码时丢弃），若末字节已经是 `\n` 则不补。正文可以含空行、行尾空格、制表符以及字面
+`end shell`/`end result` 行，字节数保证结果 v4 外层解析不会把它们当作语法。
+
+输出含 `\r`、其他 `0x20` 以下控制字符（`\n` 与 `\t` 除外）、`0x7F`、C1 `0x80..0x9F`、
+Unicode `Cf` 格式字符（如 ZWJ、BOM、Tag）或 `U+2028`/`U+2029` 时，块改用
+`output_encoding=json`：头行后是一行严格 JSON 字符串，按码点转义上述字符与引号、反斜杠
+（非 BMP 格式字符写成 UTF-16 代理对），解码后字节数必须等于 `output_bytes`。该字段只在
+`output_bytes` 为正整数时出现，唯一合法值为 `json`。
+
+```text
+shell v2 termination=exited exit_code=0 truncated=false output_bytes=6 output_encoding=json
+"a\r\nb\u007fc"
+end shell
+```
+
+`output_error` 在正文之后、`end shell` 之前输出为一行 `output_error <canonical JSON>`。
+`end shell` 之后，shell 的其余未登记成员按 `json v1 path="/shell/…" value=…` 输出。
+这些内容只进入响应，不写日志。`shell` 工具的可选 `timeout` 是监管预算秒数（1–900，省略
+60），与 `/api/shell` 的严格接入一致；调用方应留出工作位 `timeout + 90s`、HTTP 写期限
+`timeout + 110s` 与适配器等待 `timeout + 150s` 的余量。
 
 ## 4. Streamable HTTP
 

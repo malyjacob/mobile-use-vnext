@@ -624,6 +624,9 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
                 return RESULT_REJECTED;
             }
             try {
+                // Commands never read stdin; redirect it to /dev/null instead
+                // of leaving the child-side pipe descriptor to the process.
+                builder.redirectInput(new File("/dev/null"));
                 process = builder.start();
             } catch (IOException e) {
                 return RESULT_REJECTED;
@@ -698,6 +701,7 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
             }
             closeQuietly(stdoutStream);
             closeQuietly(stderrStream);
+            closeProcessStreams(process);
             joinQuietly(stdoutThread, 500L);
             joinQuietly(stderrThread, 500L);
         }
@@ -775,6 +779,16 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
+        closeProcessStreams(process);
+    }
+
+    private static void closeProcessStreams(java.lang.Process process) {
+        if (process == null) {
+            return;
+        }
+        closeQuietly(process.getOutputStream());
+        closeQuietly(process.getInputStream());
+        closeQuietly(process.getErrorStream());
     }
 
     // ------------------------------------------------------------- fixed artifact
@@ -810,17 +824,15 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
         }
 
         String temporary = tempPrefix + randomHex(8);
-        FileDescriptor descriptor = null;
-        FileOutputStream output = null;
+        ManagedFdStream<FileOutputStream> sink = null;
         boolean renamed = false;
         boolean installed = false;
         try {
-            descriptor = Os.open(temporary,
-                    OsConstants.O_WRONLY | OsConstants.O_CREAT | OsConstants.O_EXCL
-                            | OsConstants.O_NOFOLLOW,
-                    0600);
-            output = new FileOutputStream(descriptor);
-            descriptor = null;
+            sink = openOwnedOutput(temporary);
+            if (sink == null) {
+                return false;
+            }
+            FileOutputStream output = sink.stream();
 
             MessageDigest digest = expectedSha256 != null ? sha256() : null;
             long remaining = expectedSize;
@@ -844,8 +856,10 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
             if (digest != null && !digestMatches(digest.digest(), expectedSha256)) {
                 return false;
             }
-            closeQuietly(output);
-            output = null;
+            // The rename must observe a fully released descriptor: close the
+            // non-owning stream wrapper and the POSIX descriptor before
+            // Os.rename, not in finally after the rename.
+            sink.closeStreamAndDescriptor();
 
             Os.rename(temporary, targetPath);
             renamed = true;
@@ -864,13 +878,8 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
         } catch (IOException e) {
             return false;
         } finally {
-            closeQuietly(output);
-            if (descriptor != null) {
-                try {
-                    Os.close(descriptor);
-                } catch (ErrnoException ignored) {
-                    // Best effort on an already unusable descriptor.
-                }
+            if (sink != null) {
+                sink.closeQuietly();
             }
             closeQuietly(source);
             if (!installed) {
@@ -946,16 +955,14 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
 
         String temporary = dir + "/.command.tmp";
         String commandPath = dir + "/command";
-        FileDescriptor descriptor = null;
-        FileOutputStream output = null;
+        ManagedFdStream<FileOutputStream> sink = null;
         boolean written = false;
         try {
-            descriptor = Os.open(temporary,
-                    OsConstants.O_WRONLY | OsConstants.O_CREAT | OsConstants.O_EXCL
-                            | OsConstants.O_NOFOLLOW,
-                    0600);
-            output = new FileOutputStream(descriptor);
-            descriptor = null;
+            sink = openOwnedOutput(temporary);
+            if (sink == null) {
+                return RESULT_UNKNOWN;
+            }
+            FileOutputStream output = sink.stream();
 
             int remaining = size;
             byte[] buffer = new byte[16 << 10];
@@ -972,8 +979,8 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
             }
             output.flush();
             output.getFD().sync();
-            closeQuietly(output);
-            output = null;
+            // Release the stream and the POSIX descriptor before the rename.
+            sink.closeStreamAndDescriptor();
 
             Os.rename(temporary, commandPath);
             Os.chmod(commandPath, 0600);
@@ -990,13 +997,8 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
         } catch (IOException e) {
             return RESULT_UNKNOWN;
         } finally {
-            closeQuietly(output);
-            if (descriptor != null) {
-                try {
-                    Os.close(descriptor);
-                } catch (ErrnoException ignored) {
-                    // Best effort on an already unusable descriptor.
-                }
+            if (sink != null) {
+                sink.closeQuietly();
             }
             closeQuietly(source);
             if (!written) {
@@ -1131,9 +1133,9 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
         }
 
         String outputPath = dir + "/output";
-        FileDescriptor fd = null;
-        FileInputStream input = null;
+        ManagedFdStream<FileInputStream> source = null;
         try {
+            FileDescriptor fd;
             try {
                 fd = Os.open(outputPath, OsConstants.O_RDONLY | OsConstants.O_NOFOLLOW, 0);
             } catch (ErrnoException e) {
@@ -1145,12 +1147,17 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
                 }
                 return RESULT_UNKNOWN;
             }
+            try {
+                source = ManagedFdStream.adopt(fd, new FileInputStream(fd), OS_FD_OPS);
+            } catch (RuntimeException e) {
+                ManagedFdStream.closeDescriptorQuietly(fd, OS_FD_OPS);
+                return RESULT_UNKNOWN;
+            }
             StructStat stat = Os.fstat(fd);
             if (!OsConstants.S_ISREG(stat.st_mode) || stat.st_uid != Process.myUid()) {
                 return RESULT_REJECTED;
             }
-            input = new FileInputStream(fd);
-            fd = null;
+            FileInputStream input = source.stream();
 
             int remaining = SHELL_OUTPUT_READ_LIMIT;
             byte[] buffer = new byte[16 << 10];
@@ -1171,13 +1178,8 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
         } catch (IOException e) {
             return RESULT_UNKNOWN;
         } finally {
-            closeQuietly(input);
-            if (fd != null) {
-                try {
-                    Os.close(fd);
-                } catch (ErrnoException ignored) {
-                    // Best effort.
-                }
+            if (source != null) {
+                source.closeQuietly();
             }
         }
     }
@@ -1423,9 +1425,9 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
     }
 
     private static FileReadResult readSmallFile(String path, int maxBytes, boolean requireOwnedRegular) {
-        FileDescriptor fd = null;
-        FileInputStream input = null;
+        ManagedFdStream<FileInputStream> source = null;
         try {
+            FileDescriptor fd;
             try {
                 fd = Os.open(path, OsConstants.O_RDONLY | OsConstants.O_NOFOLLOW, 0);
             } catch (ErrnoException e) {
@@ -1434,14 +1436,19 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
                 }
                 return new FileReadResult(READ_ERROR, null);
             }
+            try {
+                source = ManagedFdStream.adopt(fd, new FileInputStream(fd), OS_FD_OPS);
+            } catch (RuntimeException e) {
+                ManagedFdStream.closeDescriptorQuietly(fd, OS_FD_OPS);
+                return new FileReadResult(READ_ERROR, null);
+            }
             if (requireOwnedRegular) {
                 StructStat stat = Os.fstat(fd);
                 if (!OsConstants.S_ISREG(stat.st_mode) || stat.st_uid != Process.myUid()) {
                     return new FileReadResult(READ_ERROR, null);
                 }
             }
-            input = new FileInputStream(fd);
-            fd = null;
+            FileInputStream input = source.stream();
             byte[] buffer = new byte[maxBytes + 1];
             int total = 0;
             while (total < buffer.length) {
@@ -1463,13 +1470,8 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
         } catch (IOException e) {
             return new FileReadResult(READ_ERROR, null);
         } finally {
-            closeQuietly(input);
-            if (fd != null) {
-                try {
-                    Os.close(fd);
-                } catch (ErrnoException ignored) {
-                    // Best effort.
-                }
+            if (source != null) {
+                source.closeQuietly();
             }
         }
     }
@@ -1478,19 +1480,28 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
         if (!plainFileOrAbsent(path)) {
             return false;
         }
-        FileDescriptor fd = null;
-        FileOutputStream output = null;
+        ManagedFdStream<FileOutputStream> sink = null;
         try {
-            fd = Os.open(path,
-                    OsConstants.O_WRONLY | OsConstants.O_CREAT | OsConstants.O_TRUNC
-                            | OsConstants.O_NOFOLLOW,
-                    0600);
+            FileDescriptor fd;
+            try {
+                fd = Os.open(path,
+                        OsConstants.O_WRONLY | OsConstants.O_CREAT | OsConstants.O_TRUNC
+                                | OsConstants.O_NOFOLLOW,
+                        0600);
+            } catch (ErrnoException e) {
+                return false;
+            }
+            try {
+                sink = ManagedFdStream.adopt(fd, new FileOutputStream(fd), OS_FD_OPS);
+            } catch (RuntimeException e) {
+                ManagedFdStream.closeDescriptorQuietly(fd, OS_FD_OPS);
+                return false;
+            }
             StructStat stat = Os.fstat(fd);
             if (!OsConstants.S_ISREG(stat.st_mode) || stat.st_uid != Process.myUid()) {
                 return false;
             }
-            output = new FileOutputStream(fd);
-            fd = null;
+            FileOutputStream output = sink.stream();
             if (data.length > 0) {
                 output.write(data);
             }
@@ -1503,13 +1514,8 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
         } catch (IOException e) {
             return false;
         } finally {
-            closeQuietly(output);
-            if (fd != null) {
-                try {
-                    Os.close(fd);
-                } catch (ErrnoException ignored) {
-                    // Best effort.
-                }
+            if (sink != null) {
+                sink.closeQuietly();
             }
         }
     }
@@ -1902,6 +1908,38 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
     }
 
     // ------------------------------------------------------------------ cleanup
+
+    private static final ManagedFdStream.FdOps OS_FD_OPS = new ManagedFdStream.FdOps() {
+        @Override
+        public void close(FileDescriptor descriptor) throws IOException {
+            try {
+                Os.close(descriptor);
+            } catch (ErrnoException e) {
+                throw new IOException();
+            }
+        }
+    };
+
+    private static ManagedFdStream<FileOutputStream> openOwnedOutput(String path) {
+        return openOwnedOutput(path,
+                OsConstants.O_WRONLY | OsConstants.O_CREAT | OsConstants.O_EXCL
+                        | OsConstants.O_NOFOLLOW);
+    }
+
+    private static ManagedFdStream<FileOutputStream> openOwnedOutput(String path, int flags) {
+        FileDescriptor descriptor;
+        try {
+            descriptor = Os.open(path, flags, 0600);
+        } catch (ErrnoException e) {
+            return null;
+        }
+        try {
+            return ManagedFdStream.adopt(descriptor, new FileOutputStream(descriptor), OS_FD_OPS);
+        } catch (RuntimeException e) {
+            ManagedFdStream.closeDescriptorQuietly(descriptor, OS_FD_OPS);
+            return null;
+        }
+    }
 
     private static void closeQuietly(Closeable closeable) {
         if (closeable == null) {

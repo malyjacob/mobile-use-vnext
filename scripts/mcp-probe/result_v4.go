@@ -41,6 +41,11 @@ type v4Parser struct {
 // missing/repeated envelope, legacy v3 headers, malformed blocks and duplicate
 // paths.
 func decodeResultText(text string) (*decodedTextResult, *checkError) {
+	normalized, failure := normalizeShellV2Blocks(text)
+	if failure != nil {
+		return nil, failure
+	}
+	text = normalized
 	if strings.Contains(text, "\r") {
 		return nil, failf("text_result_naked_cr")
 	}
@@ -296,7 +301,7 @@ func v4Split(rest string) ([]string, *checkError) {
 
 func isV4BlockHeader(line string) bool {
 	for _, prefix := range []string{
-		"tree v5 ", "inspect v3 ", "shell v1 ", "timeline v1 ",
+		"tree v5 ", "inspect v3 ", "shell v2 ", "shell v1 ", "timeline v1 ",
 		"app_items v1 ", "app_tasks v1 ",
 	} {
 		if strings.HasPrefix(line, prefix) {

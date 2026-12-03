@@ -983,7 +983,7 @@ func (p *probe) contentProjectionCheck(ctx context.Context, startID, observation
 		return false
 	}
 	if p.mode() != resultModeStructured {
-		if failure := requireTextBlock(shell, "shell v1 ", "end shell", "shell_block_missing"); failure != nil {
+		if failure := requireTextBlock(shell, "shell v2 ", "end shell", "shell_block_missing"); failure != nil {
 			p.reporter.fail("shell_projection", failure.reason, failure.fields...)
 			return false
 		}

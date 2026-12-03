@@ -2619,3 +2619,78 @@ func TestAutoRecoveryOverHTTP(t *testing.T) {
 		}
 	})
 }
+
+// recordingDeadlineTransport captures the wait budget the client attached to
+// one outgoing request before the server sees it.
+type recordingDeadlineTransport struct {
+	next     http.RoundTripper
+	deadline chan time.Duration
+}
+
+func (t recordingDeadlineTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	if at, ok := request.Context().Deadline(); ok {
+		t.deadline <- time.Until(at)
+	} else {
+		t.deadline <- 0
+	}
+	return t.next.RoundTrip(request)
+}
+
+func testClientWithDeadline(t *testing.T, baseURL string, configure ...func(*Config)) (*Client, chan time.Duration) {
+	t.Helper()
+	deadline := make(chan time.Duration, 4)
+	configure = append(configure, func(config *Config) {
+		config.HTTPClient = &http.Client{
+			Transport: recordingDeadlineTransport{next: http.DefaultTransport, deadline: deadline},
+		}
+	})
+	return newTestClient(t, baseURL, configure...), deadline
+}
+
+// TestShellWaitBudgetDerivesFromRequestTimeout proves an implicit client
+// timeout is widened to the managed shell's own budget while other tools keep
+// the 90s default.
+func TestShellWaitBudgetDerivesFromRequestTimeout(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		writeResponse(w, http.StatusOK, `{"outcome":"executed"}`)
+	}))
+	defer server.Close()
+
+	client, deadline := testClientWithDeadline(t, server.URL)
+	if _, err := client.Shell(context.Background(), &protocol.ShellRequest{
+		Reference: "O1", Command: "sleep 5", Timeout: 5, HasTimeout: true,
+	}); err != nil {
+		t.Fatalf("Shell: %v", err)
+	}
+	if got := <-deadline; got < 150*time.Second || got > 160*time.Second {
+		t.Fatalf("shell wait = %v, want about 155s", got)
+	}
+
+	if _, err := client.Observe(context.Background(), &protocol.ObserveRequest{Reference: "O1"}); err != nil {
+		t.Fatalf("Observe: %v", err)
+	}
+	if got := <-deadline; got < 80*time.Second || got > 95*time.Second {
+		t.Fatalf("observe wait = %v, want about 90s", got)
+	}
+}
+
+// TestExplicitClientTimeoutWinsForShell proves a configured timeout is never
+// widened, even for a long managed shell.
+func TestExplicitClientTimeoutWinsForShell(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		writeResponse(w, http.StatusOK, `{"outcome":"executed"}`)
+	}))
+	defer server.Close()
+
+	client, deadline := testClientWithDeadline(t, server.URL, func(config *Config) {
+		config.Timeout = 2 * time.Second
+	})
+	if _, err := client.Shell(context.Background(), &protocol.ShellRequest{
+		Reference: "O1", Command: "sleep 5", Timeout: 120, HasTimeout: true,
+	}); err != nil {
+		t.Fatalf("Shell: %v", err)
+	}
+	if got := <-deadline; got > 3*time.Second || got < time.Second {
+		t.Fatalf("explicit wait = %v, want about 2s", got)
+	}
+}

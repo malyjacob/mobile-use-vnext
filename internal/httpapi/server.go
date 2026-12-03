@@ -23,6 +23,10 @@ import (
 const (
 	ContractHeader  = "X-Mobile-Use-Contract"
 	OperationHeader = "X-Mobile-Use-Operation"
+
+	// shellWriteMargin covers the engine's work slot (N+90s) and the bounded
+	// confirmation/read phase before the response is written.
+	shellWriteMargin = 110 * time.Second
 )
 
 // Config is the local listener and identity configuration.
@@ -449,6 +453,16 @@ func (s *Server) shell(w http.ResponseWriter, r *http.Request, p string) {
 		writeAPIError(w, apiErr)
 		return
 	}
+	// The global 90s write timeout is a server-wide ceiling. A managed shell
+	// owns its own end-to-end budget, so lift this request's deadline before
+	// waiting on the engine and restore it on exit.
+	if seconds, timeoutErr := req.EffectiveTimeout(); timeoutErr == nil {
+		controller := http.NewResponseController(w)
+		if err := controller.SetWriteDeadline(time.Now().Add(
+			time.Duration(seconds)*time.Second + shellWriteMargin)); err == nil {
+			defer controller.SetWriteDeadline(time.Time{})
+		}
+	}
 	release, ok := s.delivery.acquire(deliveryReserveShell)
 	if !ok {
 		writeAPIError(w, protocol.NewError(503, protocol.CodeDeliveryUnavailable,
@@ -558,7 +572,13 @@ func writeAPIError(w http.ResponseWriter, apiErr *protocol.APIError) {
 	if apiErr.Outcome != "" {
 		result.Outcome = apiErr.Outcome
 	}
+	// A failed shell handler may still carry its long request deadline. Bound
+	// this error write and clear the deadline so a reused connection never
+	// inherits it.
+	controller := http.NewResponseController(w)
+	_ = controller.SetWriteDeadline(time.Now().Add(deliveryDeadline))
 	writeJSON(w, status, result)
+	_ = controller.SetWriteDeadline(time.Time{})
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {

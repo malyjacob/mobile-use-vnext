@@ -100,7 +100,7 @@ func (e *Engine) resolveKeepaliveLocked(agent, reference string, now time.Time) 
 		return keepaliveResolution{session: session, view: view,
 			apiErr: protocol.NewError(409, protocol.CodeReferenceNoSession,
 				"原会话尚未活动")}
-	case !sessionBeforeDeadline(session, now):
+	case !e.liveSessionBeforeDeadlineLocked(session, now):
 		return keepaliveResolution{session: session, view: view,
 			apiErr: protocol.NewError(409, protocol.CodeSessionExpired, "原会话已过期")}
 	case session != e.session:

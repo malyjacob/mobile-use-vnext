@@ -13,7 +13,7 @@
 c, err := client.New(client.Config{
     BaseURL:    "http://127.0.0.1:18881",
     AgentToken: agentToken,
-    // HTTPClient / Timeout 可选；默认每条调用 90s 上限，不跟随重定向
+    // HTTPClient / Timeout 可选；普通工具默认 90s，Shell 的动态预算见 §3；不跟随重定向
 })
 instance, err := c.Discover(ctx)
 ```
@@ -22,7 +22,7 @@ instance, err := c.Discover(ctx)
 `POST /api/status {}` 取得当前准入事实（`can_start`、`blocking_code`、本 Agent 的
 `session`、`start_operation_id` 与 `cleanup`）。它不生成 P、不续租、不创建会话。
 
-当前共同契约为 `"37"`。契约版本不等时返回 `contract_mismatch`；客户端不刷新版本、不重发
+当前共同契约为 `"38"`。契约版本不等时返回 `contract_mismatch`；客户端不刷新版本、不重发
 业务动作。端口可应答、`/health` 正常都不等于 `can_start=true`。
 
 公开树与 detailed inspection 使用相同的完整节点布尔默认/unknown 规则，不携带 defaults。
@@ -168,6 +168,13 @@ MCP 适配器的严格解码拒绝；两个条件折叠后相同则是引擎准�
 响应对象对未知成员向前兼容，多出成员不构成拒绝理由。客户端不重算 `trigger`、不补
 `matched`，也不把 `stable` 写进该列表。一次等待的实际耗时可达 `timeout` 加 35 秒的验证
 采集预留，仍由 `defaultTimeout=90s` 覆盖；该全局默认值不因本方法改变。
+
+`Shell` 接收 `*protocol.ShellRequest`。`timeout` 是可选秒数：省略时编码器不写该成员，显式
+提供时只接受 1–900 的整数并在发送前拒绝其它值。未显式设置 `Config.Timeout` 时，`Shell` 的
+等待预算为 `timeout + 150s`（省略 `timeout` 时按 60 秒计），覆盖服务端工作位
+`timeout + 90s` 与 HTTP 写期限 `timeout + 110s`；其它工具仍使用 `defaultTimeout=90s`。
+显式 `Config.Timeout > 0` 时恪守调用方设置，更短的调用方 `ctx` 与 `HTTPClient.Timeout`
+始终优先。`cmd/device-mcp` 不设置 `Timeout`，因此手机 HTTP MCP 自动继承该动态预算。
 
 `Act` 仍接收 `*protocol.ActRequest`，编码器只写所选分支的成员：`scroll` 的
 `container`/`direction`/`amount` 与 `swipe` 的 `from`/`to`/`duration_ms` 互斥，缺成员、

@@ -1016,6 +1016,30 @@ func TestWorkToolProjections(t *testing.T) {
 		}
 	})
 
+	t.Run("shell timeout passes through", func(t *testing.T) {
+		seen := make(chan string, 1)
+		fake := newTestDeviceService(t)
+		fake.setHandler("shell", func(writer http.ResponseWriter, request *http.Request, body string) {
+			seen <- body
+			writeTestJSON(writer, http.StatusOK, fmt.Sprintf(
+				`{"operation_id":%q,"outcome":"executed",`+
+					`"shell":{"termination":"exited","exit_code":0,"output":"","truncated":false}}`,
+				testOperationHeader(request)))
+		})
+		session := connectTestInMemory(t, newTestMCPServer(t, fake))
+		callTestTool(t, session, "shell", map[string]any{
+			"reference": "O1", "command": "sleep 120", "timeout": 120,
+		})
+		select {
+		case body := <-seen:
+			if !strings.Contains(body, `"timeout":120`) {
+				t.Fatalf("shell body omitted timeout: %s", body)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("shell body was not observed")
+		}
+	})
+
 	t.Run("shell exits nonzero", func(t *testing.T) {
 		fake := newTestDeviceService(t)
 		fake.setHandler("shell", func(writer http.ResponseWriter, request *http.Request, body string) {
@@ -1030,8 +1054,8 @@ func TestWorkToolProjections(t *testing.T) {
 			t.Fatalf("natural nonzero shell exit reported an error: %s", testTextContent(t, result))
 		}
 		text := testTextContent(t, result)
-		requireTestContains(t, text, "shell v1 termination=exited exit_code=1 truncated=false output_bytes=4")
-		requireTestContains(t, text, "output \"boom\"")
+		requireTestContains(t, text, "shell v2 termination=exited exit_code=1 truncated=false output_bytes=4")
+		requireTestContains(t, text, "\nboom\n")
 		// A managed command publishes no observation.
 		requireTestNotContains(t, text, "observation")
 	})

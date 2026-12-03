@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
 )
@@ -2046,24 +2048,33 @@ func readableShell(raw []byte) (string, bool) {
 	var b strings.Builder
 	outputBytes := "null"
 	var output string
+	outputPresent := false
 	if string(m["output"]) != "null" {
 		if json.Unmarshal(m["output"], &output) != nil {
 			return "", false
 		}
+		outputPresent = true
 		outputBytes = strconv.Itoa(len(output))
 	}
-	fmt.Fprintf(&b, "shell v1 termination=%s exit_code=%s truncated=%s output_bytes=%s\n", termination, m["exit_code"], m["truncated"], outputBytes)
-	if outputBytes != "null" {
-		if output == "" {
-			b.WriteString("output \"\"\n")
-		}
-		for len(output) > 0 {
-			chunk, rest, found := strings.Cut(output, "\n")
-			if found {
-				chunk += "\n"
+	jsonMode := outputPresent && output != "" && needsJSONOutputEncoding(output)
+	fmt.Fprintf(&b, "shell v2 termination=%s exit_code=%s truncated=%s output_bytes=%s",
+		termination, m["exit_code"], m["truncated"], outputBytes)
+	if jsonMode {
+		b.WriteString(" output_encoding=json")
+	}
+	b.WriteByte('\n')
+	if outputPresent && output != "" {
+		if jsonMode {
+			b.WriteString(quoteShellJSON(output))
+			b.WriteByte('\n')
+		} else {
+			b.WriteString(output)
+			// The body is framed by output_bytes. A single extra LF is written
+			// only when the payload itself does not end with one, so the
+			// closing line starts on a fresh line.
+			if !strings.HasSuffix(output, "\n") {
+				b.WriteByte('\n')
 			}
-			b.WriteString("output " + quoteResult(chunk) + "\n")
-			output = rest
 		}
 	}
 	if v, ok := m["output_error"]; ok {
@@ -2078,6 +2089,75 @@ func readableShell(raw []byte) (string, bool) {
 		}
 	}
 	return b.String(), true
+}
+
+// needsJSONOutputEncoding reports whether the managed output cannot be carried
+// as raw bytes inside the result v4 envelope without ambiguity or unsafe
+// control/format characters. Blank lines, trailing spaces, literal tabs and
+// any ordinary Unicode text stay in raw mode.
+func needsJSONOutputEncoding(s string) bool {
+	if !utf8.ValidString(s) {
+		return true
+	}
+	for _, r := range s {
+		if r < 0x20 && r != '\n' && r != '\t' {
+			return true
+		}
+		if r == 0x7F || (r >= 0x80 && r <= 0x9F) {
+			return true
+		}
+		if unicode.Is(unicode.Cf, r) {
+			return true
+		}
+		if r == 0x2028 || r == 0x2029 {
+			return true
+		}
+	}
+	return false
+}
+
+// quoteShellJSON writes one strict single-line JSON string. It does not reuse
+// jsonv2.Marshal because that encoder leaves DEL, C1, format characters and the
+// Unicode line separators literal. Every such rune is escaped as lowercase
+// \uxxxx (a UTF-16 surrogate pair above the BMP), so the result line contains no
+// raw control, format or line-breaking characters.
+func quoteShellJSON(s string) string {
+	var b strings.Builder
+	b.WriteByte('"')
+	for _, r := range s {
+		switch r {
+		case '"':
+			b.WriteString(`\"`)
+		case '\\':
+			b.WriteString(`\\`)
+		case '\n':
+			b.WriteString(`\n`)
+		case '\r':
+			b.WriteString(`\r`)
+		case '\t':
+			b.WriteString(`\t`)
+		case '\b':
+			b.WriteString(`\b`)
+		case '\f':
+			b.WriteString(`\f`)
+		default:
+			if r < 0x20 || r == 0x7F || (r >= 0x80 && r <= 0x9F) ||
+				unicode.Is(unicode.Cf, r) || r == 0x2028 || r == 0x2029 {
+				if r <= 0xFFFF {
+					fmt.Fprintf(&b, `\u%04x`, r)
+				} else {
+					value := r - 0x10000
+					high := 0xD800 + (value >> 10)
+					low := 0xDC00 + (value & 0x3FF)
+					fmt.Fprintf(&b, `\u%04x\u%04x`, high, low)
+				}
+				continue
+			}
+			b.WriteRune(r)
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
 }
 
 func encodeResultDiagnostic(raw []byte) (string, error) {

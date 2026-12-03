@@ -217,6 +217,51 @@ func TestKeepaliveDurationEncoding(t *testing.T) {
 	}
 }
 
+func TestShellTimeoutEncoding(t *testing.T) {
+	for _, req := range []ShellRequest{
+		{Reference: "O1", Command: "id"},
+		{Reference: "O1", Command: "id", Timeout: 1, HasTimeout: true},
+		{Reference: "O1", Command: "id", Timeout: 60, HasTimeout: true},
+		{Reference: "O1", Command: "id", Timeout: 900, HasTimeout: true},
+	} {
+		body, err := req.Encode()
+		if err != nil {
+			t.Fatalf("Encode(%+v): %v", req, err)
+		}
+		if !req.HasTimeout && strings.Contains(string(body), "timeout") {
+			t.Fatalf("omitted timeout was encoded: %s", body)
+		}
+		decoded, apiErr := DecodeShell(body)
+		if apiErr != nil {
+			t.Fatalf("DecodeShell(%s): %v", body, apiErr)
+		}
+		if decoded.HasTimeout != req.HasTimeout ||
+			(req.HasTimeout && decoded.Timeout != req.Timeout) {
+			t.Fatalf("timeout presence/value lost: request=%+v decoded=%+v", req, decoded)
+		}
+		want, apiErr := req.EffectiveTimeout()
+		if apiErr != nil {
+			t.Fatal(apiErr)
+		}
+		got, apiErr := decoded.EffectiveTimeout()
+		if apiErr != nil || got != want {
+			t.Fatalf("effective timeout lost: got %d want %d err=%v", got, want, apiErr)
+		}
+	}
+	for _, timeout := range []int{-1, 0, 901} {
+		req := &ShellRequest{Reference: "O1", Command: "id", Timeout: timeout, HasTimeout: true}
+		if _, apiErr := req.EffectiveTimeout(); apiErr == nil || apiErr.Code != CodeInvalidRequest {
+			t.Fatalf("explicit invalid timeout %d passed direct validation: %v", timeout, apiErr)
+		}
+		if body, err := req.Encode(); err == nil || body != nil {
+			t.Fatalf("explicit invalid timeout %d encoded: %s err=%v", timeout, body, err)
+		}
+	}
+	if got, apiErr := (&ShellRequest{Reference: "O1", Command: "id"}).EffectiveTimeout(); apiErr != nil || got != DefaultShellTimeoutSeconds {
+		t.Fatalf("default timeout = %d, %v", got, apiErr)
+	}
+}
+
 // Encoded members stay within the documented public vocabulary: no Go field
 // names, no aliases and no explicit nulls.
 func TestEncodedMembersArePublic(t *testing.T) {

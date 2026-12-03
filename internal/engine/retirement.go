@@ -127,6 +127,10 @@ func (e *Engine) detachWorkLocked(work *workState) {
 	if work == nil {
 		return
 	}
+	// A managed shell slot owns a temporary session protection and possibly a
+	// still-running exact chain. Settle it before freezing the operation so a
+	// plain work deadline is never reported as a user revocation.
+	e.detachShellWorkLocked(work)
 	e.freezeWorkLocked(work)
 	if work.Cancel != nil {
 		work.Cancel()

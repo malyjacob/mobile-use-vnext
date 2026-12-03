@@ -109,11 +109,27 @@ type NotifyRequest struct {
 	Text string
 }
 
-// ShellRequest is shell(reference, command, root=false).
+// ShellRequest is shell(reference, command, root=false, timeout=60). Presence
+// of timeout is preserved so an omitted budget can never be confused with an
+// explicit value.
 type ShellRequest struct {
-	Reference string
-	Command   string
-	Root      bool
+	Reference  string
+	Command    string
+	Root       bool
+	Timeout    int
+	HasTimeout bool
+}
+
+// EffectiveTimeout applies the shared default and range rules without changing
+// presence. Direct engine calls and wire encoders use the same check.
+func (r *ShellRequest) EffectiveTimeout() (int, *APIError) {
+	if !r.HasTimeout {
+		return DefaultShellTimeoutSeconds, nil
+	}
+	if r.Timeout < MinShellTimeoutSeconds || r.Timeout > MaxShellTimeoutSeconds {
+		return 0, Invalid("timeout 必须是 1～900 的整数")
+	}
+	return r.Timeout, nil
 }
 
 // InspectRequest is inspect(reference, node=None, query=None).
@@ -344,17 +360,19 @@ func DecodeNotify(body []byte) (*NotifyRequest, *APIError) {
 	return &NotifyRequest{Text: wire.Text}, nil
 }
 
-// DecodeShell admits shell(reference, command, root).
+// DecodeShell admits shell(reference, command, root, timeout).
 func DecodeShell(body []byte) (*ShellRequest, *APIError) {
 	var presence struct {
 		Reference jsontext.Value `json:"reference"`
 		Command   jsontext.Value `json:"command"`
 		Root      jsontext.Value `json:"root"`
+		Timeout   jsontext.Value `json:"timeout"`
 	}
 	var wire struct {
 		Reference string `json:"reference"`
 		Command   string `json:"command"`
 		Root      bool   `json:"root"`
+		Timeout   int    `json:"timeout"`
 	}
 	if err := decodeStrict(body, &presence, &wire); err != nil {
 		return nil, invalidDecode(err)
@@ -365,7 +383,9 @@ func DecodeShell(body []byte) (*ShellRequest, *APIError) {
 	if len(presence.Command) == 0 || string(presence.Command) == "null" {
 		return nil, Invalid("shell 需要非 null 的 command")
 	}
-	if err := checkNulls(map[string]jsontext.Value{"root": presence.Root}); err != nil {
+	if err := checkNulls(map[string]jsontext.Value{
+		"root": presence.Root, "timeout": presence.Timeout,
+	}); err != nil {
 		return nil, err
 	}
 	if err := checkReference(wire.Reference); err != nil {
@@ -380,7 +400,14 @@ func DecodeShell(body []byte) (*ShellRequest, *APIError) {
 	if strings.ContainsRune(wire.Command, '\x00') {
 		return nil, Invalid("command 不能包含 NUL 字符")
 	}
-	return &ShellRequest{Reference: wire.Reference, Command: wire.Command, Root: wire.Root}, nil
+	req := &ShellRequest{
+		Reference: wire.Reference, Command: wire.Command, Root: wire.Root,
+		Timeout: wire.Timeout, HasTimeout: len(presence.Timeout) > 0,
+	}
+	if _, apiErr := req.EffectiveTimeout(); apiErr != nil {
+		return nil, apiErr
+	}
+	return req, nil
 }
 
 // DecodeInspect admits inspect(reference, node, query). node and query

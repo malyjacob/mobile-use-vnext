@@ -27,6 +27,7 @@ import (
 
 const (
 	defaultTimeout   = 90 * time.Second
+	shellMargin      = 150 * time.Second
 	maxResponseBytes = 8 << 20
 	maxHealthBytes   = 64 << 10
 
@@ -102,6 +103,9 @@ type Client struct {
 	token      string
 	httpClient *http.Client
 	timeout    time.Duration
+	// explicitTimeout records whether Config.Timeout was supplied. Only an
+	// implicit default may be replaced by a managed shell's own budget.
+	explicitTimeout bool
 }
 
 // New validates the configuration and builds a client. Redirects are never
@@ -128,10 +132,11 @@ func New(cfg Config) (*Client, error) {
 		return http.ErrUseLastResponse
 	}
 	return &Client{
-		baseURL:    baseURL,
-		token:      cfg.AgentToken,
-		httpClient: httpClient,
-		timeout:    timeout,
+		baseURL:         baseURL,
+		token:           cfg.AgentToken,
+		httpClient:      httpClient,
+		timeout:         timeout,
+		explicitTimeout: cfg.Timeout > 0,
 	}, nil
 }
 
@@ -361,7 +366,15 @@ func (c *Client) Shell(ctx context.Context, request *protocol.ShellRequest, opts
 	if err != nil {
 		return nil, invalidRequest(operation, messageInvalidRequest)
 	}
-	return c.post(ctx, "shell", body, operation)
+	timeout := c.timeout
+	if !c.explicitTimeout {
+		// An implicit default must not truncate a legitimate long command:
+		// cover the server's N+110s write budget plus transport slack.
+		if seconds, apiErr := request.EffectiveTimeout(); apiErr == nil {
+			timeout = time.Duration(seconds)*time.Second + shellMargin
+		}
+	}
+	return c.postTimeout(ctx, "shell", body, operation, timeout)
 }
 
 // Diagnose calls POST /api/diagnose. It is read-only and never uses a P.
@@ -470,10 +483,17 @@ func (c *Client) fetchHealth(ctx context.Context) (*protocol.Health, int, *Error
 
 // post performs one authenticated tool request.
 func (c *Client) post(ctx context.Context, tool string, body []byte, operationID string) (*Response, error) {
+	return c.postTimeout(ctx, tool, body, operationID, c.timeout)
+}
+
+// postTimeout performs one authenticated tool request under an explicit wait
+// budget. A shorter caller context still wins.
+func (c *Client) postTimeout(ctx context.Context, tool string, body []byte, operationID string,
+	timeout time.Duration) (*Response, error) {
 	if ctx == nil {
 		return nil, invalidRequest(operationID, messageMissingContext)
 	}
-	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/api/"+tool, bytes.NewReader(body))

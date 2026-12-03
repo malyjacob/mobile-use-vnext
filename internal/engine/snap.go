@@ -84,7 +84,7 @@ func (e *Engine) admitSnap(parent context.Context, agent, p, reference string) s
 		return snapAdmission{op: op, apiErr: resolveErr}
 	}
 	// A snap never revives a lease it found already expired.
-	if !sessionBeforeDeadline(target.session, now) {
+	if !e.liveSessionBeforeDeadlineLocked(target.session, now) {
 		return snapAdmission{op: op,
 			apiErr: protocol.NewError(409, protocol.CodeSessionExpired, "原会话已过期")}
 	}
@@ -221,7 +221,7 @@ func (e *Engine) snapUncommittedOutcomeLocked(work *workState, now time.Time) (s
 		session.Epoch != work.SessionEpoch || e.shuttingDown || !e.deviceReady || e.deviceDisconnectedLocked() ||
 		session.AppInstanceID != e.app.InstanceID ||
 		session.ModeGeneration != e.app.ModeGeneration || session.Mode != e.app.Mode ||
-		!sessionBeforeDeadline(session, now) {
+		!e.liveSessionBeforeDeadlineLocked(session, now) {
 		return "revoked", protocol.NewError(409, protocol.CodeStopped, "原会话已撤销")
 	}
 	if work.Parent != nil && work.Parent.Err() != nil {

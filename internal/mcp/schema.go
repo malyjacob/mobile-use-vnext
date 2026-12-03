@@ -494,7 +494,7 @@ var toolCatalog = []toolDefinition{
 	},
 	{
 		name:        "shell",
-		description: "Run a managed Android shell command (non-chroot) for the active session (O/P). Commands are NOT bound to the virtual display: tools like input default to display 0, so pass -d <display_id> (from obs screen=@<id> or app list) and verify UI changes via observe. Non-zero exit codes still count as completed. On uncertain or shell_pending/device_busy, back off briefly and observe.",
+		description: "Run a managed Android shell command (non-chroot) for the active session (O/P). timeout is the supervised budget in seconds (1-900, default 60); set it for long commands. Commands are NOT bound to the virtual display: tools like input default to display 0, so pass -d <display_id> (from obs screen=@<id> or app list) and verify UI changes via observe. Non-zero exit codes still count as completed. On uncertain or shell_pending/device_busy, back off briefly and observe.",
 		schema: json.RawMessage(`{
   "type": "object",
   "properties": {
@@ -513,6 +513,12 @@ var toolCatalog = []toolDefinition{
     "root": {
       "type": "boolean",
       "default": false
+    },
+    "timeout": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 900,
+      "default": 60
     }
   },
   "required": ["reference", "command"],

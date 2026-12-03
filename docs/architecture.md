@@ -112,14 +112,15 @@ engine 的状态锁只做有限内存检查与转换：锁内不等待设备 I/O
   消费。创建回执按 `dispatched` 三态区分 `not_executed` 与 `uncertain`。
 - `start` 初始化、激活与首个 full 观察成功发布使用 `StartSessionTTL=5min`：接纳时以
   `started_at + 5min` 初始化，后两个续期点取 `max(expires_at, now + 5min)`。其他普通工作只在
-  既有触发点（`act` 认领、`wait_for` 准入、成功发布新 O、`shell` 派发边界）按
+  既有触发点（`act` 认领、`wait_for` 准入、成功发布新 O、受管 `shell` 派发后的单次结案）按
   `SessionTTL=120s` 取 `max(expires_at, now + 120s)`，不继承显式 `keepalive` 时长，也不截短
-  更长的剩余租期。
+  更长的剩余租期。受管 `shell` 派发前的拒绝只撤除临时保护，不延长常规租期。
   `status` 查询与其他只读调用不续租。
 - `keepalive` 是显式重设：engine 在同一状态锁内取应用时 `now`，校验原会话仍为当前 `active`
-  且 `now < expires_at`，再覆盖为 `expires_at = now + duration_minutes`。时长是 1～120 的整数，
-  省略为两分钟；每个新 P 都可延长或缩短原截止时间。120 分钟只约束单次请求，会话没有累计
-  时长硬上限；`now == expires_at` 已视为到期，过期或结束的会话不能复活。
+  且 `now < 有效 expires_at`，再覆盖常规 `expires_at = now + duration_minutes`。受管 `shell`
+  运行期间有效期取 `max(常规 expires_at, 工作位临时保护截止)`；显式覆盖只改常规值，不撤除或
+  延长临时保护。时长是 1～120 的整数，省略为两分钟；每个新 P 都可延长或缩短原截止时间。
+  120 分钟只约束单次请求，会话没有累计时长硬上限；有效期限到期或会话结束不能复活。
 - 会话只因外部原因或启动阶段失败结束：显式 `end`（`client_end`）、STOP（`reason` 原样记入，
   独立 STOP 缺省或超长时用 `user_stop`）、
   租约到期（`lease_expired`）、App 实例变化（`app_restarted`）、
@@ -805,19 +806,25 @@ inspect 与文本块不携带 defaults 声明。
   `terminated`、`not_dispatched` 或 `unknown`。已关闭窗口不构成屏障，`unknown` 不阻止
   `observe`、`act` 等普通工具；用一次新 `observe` 收窄不确定性，不重放原输入，也无第二个 UI 期限。
 - 普通工具之间唯一保留的跨调用执行屏障是受管 shell，最长至
-  `run.DeadlineAt + cfg.ShellConfirmTimeout + 3s`；
-  默认 30 秒执行预算结束后再约 8 秒。到界或超时/撤销后的终止无法确认时，以
-  `termination=unknown` 封闭该链并释放工作位置；该不确定性本身不改变会话状态（超时/到界
-  不会结束活动会话，STOP/end 撤销后仍为 `ended`）；精确 runner 身份移入
-  单个内存孤儿槽，较新的封闭链替换旧项。收尾链至多再作一次精确终止尝试，未证明进程消失前
-  不删除 runner 目录。`status`、`inspect`、`diagnose`、`end` 与 STOP 保持可用。
-- `work.Deadline` 到期只冻结该 P（`phase=work_deadline`）：默认 `outcome=not_executed`，
-  派发未知时为 `uncertain`，已有确认 outcome 时保留；取消其上下文并令 `e.work=nil`。
-  会话、所有观察与收尾链不因该工作期限改变。
+  `run.DeadlineAt + cfg.ShellConfirmTimeout + 3s`。`run.DeadlineAt` 在派发时取
+  `dispatch_at + 53s + timeout`（准备 30s 与启动 23s 的最迟时点加上请求预算），收到启动证据
+  后收敛为 `start_at + timeout`；省略 `timeout` 时为 60 秒，显式范围为 1–900 秒。到界或
+  超时/撤销后的终止无法确认时，以 `termination=unknown` 封闭该链并释放工作位置；该不确定性
+  本身不改变会话状态（超时/到界不会结束活动会话，STOP/end 撤销后仍为 `ended`）；精确 runner
+  身份移入单个内存孤儿槽，较新的封闭链替换旧项。收尾链至多再作一次精确终止尝试，未证明进程
+  消失前不删除 runner 目录。`status`、`inspect`、`diagnose`、`end` 与 STOP 保持可用。
+- 受管 `shell` 的工作位期限为 `timeout + 90s`，同时作为临时会话保护截止。派发前的超期冻结为
+  `not_executed` 并保留非撤销错误；派发后的超期冻结为 `uncertain`/`shell_result_unconfirmed`，
+  保留 `termination=unknown` 的 `shell` 视图，把未证明结束的链移入孤儿槽，并在同一次结案内
+  把常规租期补到 `max(expires_at, work_deadline + 120s)`。真实 STOP/end、会话结束或代次失效
+  仍按撤销语义冻结为 `control_revoked`，且不续租。
+- 其他工作类型的 `work.Deadline` 到期只冻结该 P（`phase=work_deadline`）：默认
+  `outcome=not_executed`，派发未知时为 `uncertain`，已有确认 outcome 时保留；取消其上下文并
+  令 `e.work=nil`。会话、所有观察与收尾链不因该工作期限改变。
 - 工作上下文按类型设上限：`start` = `StartTimeout + WorkTimeout`（40s）、`observe` =
   `WorkTimeout + 15s`（35s）、`wait_for` = `timeout + 40s`（41–80s）、`act` 与 `app` 的
-  五个变更 kind 约 50s、`app` 的 `find`/`list` 查询 `WorkTimeout + 10s`（30s）、`shell`
-  约 65s；具体超时是服务策略，不是请求参数。
+  五个变更 kind 约 50s、`app` 的 `find`/`list` 查询 `WorkTimeout + 10s`（30s）、受管 `shell`
+  = `timeout + 90s`；除 `shell` 的显式 `timeout` 外，具体超时是服务策略，不是请求参数。
 - `wait_for` 使用条件等待工作（`WorkWaitFor`），其上下文继承调用方请求 `ctx`：客户端断连、
   MCP 取消、STOP 与 `end` 都立即关闭等待并释放工作位，不发布迟到观察；STOP 与 `end` 把
   `409 control_revoked` 交付给调用方，MCP 取消与客户端断连由适配器或传输层收尾。同一次等待的
@@ -1067,7 +1074,7 @@ text 完成事件记 `focus_dispatch`/`write_dispatch`/`submit_dispatch` 与受�
 ### 发布
 
 `release/versions.json` 是发行号、共同契约号与 Android versionCode 的唯一来源；当前为
-`release_version=0.48.0`、`contract_version=37`、`android_version_code=50`，构建生成
+`release_version=0.49.0`、`contract_version=38`、`android_version_code=51`，构建生成
 Go/Java/XML 常量。`scripts/build-release.ps1` 产出正式签名 APK 与 `build/release/manifest.json`，
 记录源码提交、Go 版本、MCP SDK/协议、APK 的 SHA-256 和大小、Android 包名/版本、签名证书和
 工具目录指纹。Windows 探针有独立清单，构建和验证流程见 [发布与回退](release.md)。

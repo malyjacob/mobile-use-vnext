@@ -28,6 +28,14 @@ const (
 	// MinStableWaitTimeoutSeconds is the shortest timeout that can contain the
 	// fixed three-frame stability gate.
 	MinStableWaitTimeoutSeconds = 2
+
+	// Managed shell execution budget bounds in seconds. The default is used
+	// when the caller omits timeout; an explicit value is the supervised
+	// runner budget. The engine adds its own dispatch and confirmation margin
+	// outside this range.
+	MinShellTimeoutSeconds     = 1
+	MaxShellTimeoutSeconds     = 900
+	DefaultShellTimeoutSeconds = 60
 )
 
 // StartRequest is start(); the object must be empty.

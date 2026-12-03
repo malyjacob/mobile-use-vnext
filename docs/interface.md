@@ -15,7 +15,7 @@
 | 方法 | 所有业务端点只接受 `POST`；其他方法返回 `405`，错误码 `invalid_request` |
 | 认证 | `/api/*` 用 `agent_token`；`/v1/control/*` 用 `control_token`；`Authorization: Bearer <token>` |
 | 身份隔离 | agent token 不能访问 `/v1/control/*`，control token 不能访问 `/api/*`；错误为 `401 unauthorized` |
-| 普通契约 | `/api/*` 必须带 `X-Mobile-Use-Contract: 37`，精确相等；缺失或不匹配返回 `409 contract_mismatch` |
+| 普通契约 | `/api/*` 必须带 `X-Mobile-Use-Contract: 38`，精确相等；缺失或不匹配返回 `409 contract_mismatch` |
 | 预分配 P | `/api/*` 可带 `X-Mobile-Use-Operation: P…`；缺省由服务分配。`status` 不使用该头 |
 | 请求体 | 必须是一个 JSON 对象；大小上限：`start`/`status`/`end`/`wait_for` 16 KiB，`observe` 32 KiB，`snap` 8 KiB，`act` 64 KiB，`inspect`/`keepalive`/`diagnose`/`app` 8 KiB，`notify` 16 KiB，`shell` 32 KiB，`sync` 32 KiB，`stop` 8 KiB |
 | 响应 | `Content-Type: application/json; charset=utf-8`，`Cache-Control: no-store` |
@@ -1260,7 +1260,7 @@ raw `swipe` 保持原 from/to 与显式 `duration_ms`（省略默认 300ms），
 
 | 字段 | 必填 | 类型 | 说明 |
 | --- | --- | --- | --- |
-| `contract_version` | 是 | 字符串 | 必须为 `"37"`，否则 `409 contract_mismatch` |
+| `contract_version` | 是 | 字符串 | 必须为 `"38"`，否则 `409 contract_mismatch` |
 | `app_instance_id` | 是 | UUID | App 进程实例；变化会撤销旧归属 |
 | `app_version` | 否（App 应发送） | 字符串 | 仅发行标识 |
 | `selected_mode` | 是 | `virtual`/`primary` | 用户选择 |
@@ -1287,7 +1287,7 @@ raw `swipe` 保持原 from/to 与显式 `duration_ms`（省略默认 300ms），
 
 ```json
 {
-  "contract_version": "37",
+  "contract_version": "38",
   "service_instance_id": "…",
   "control": {
     "revision": 42,
@@ -1332,7 +1332,7 @@ raw `swipe` 保持原 from/to 与显式 `duration_ms`（省略默认 300ms），
 ## 9. `POST /v1/control/stop`
 
 ```json
-{"contract_version":"37","app_instance_id":"…","stop_seq":7,"reason":"user_stop"}
+{"contract_version":"38","app_instance_id":"…","stop_seq":7,"reason":"user_stop"}
 ```
 
 - **不校验普通契约**：`contract_version` 字段存在但不参与准入，服务与 App 契约版本
@@ -1342,7 +1342,7 @@ raw `swipe` 保持原 from/to 与显式 `duration_ms`（省略默认 300ms），
 - 重复或过期 `seq` 不报错，只返回 `state=duplicate`。
 
 ```json
-{"contract_version":"37","service_instance_id":"…","accepted":true,"stop_seq":7,"state":"revoked"}
+{"contract_version":"38","service_instance_id":"…","accepted":true,"stop_seq":7,"state":"revoked"}
 ```
 
 `accepted` 恒为 `true`；`state` 为 `revoked`（绑定时撤销了活动会话）、`recorded`
@@ -1355,7 +1355,7 @@ raw `swipe` 保持原 from/to 与显式 `duration_ms`（省略默认 300ms），
 无认证，只表示进程可应答，不代表设备就绪或资源干净：
 
 ```json
-{"status":"ok","contract_version":"37","service_instance_id":"…","release_version":"0.48.0"}
+{"status":"ok","contract_version":"38","service_instance_id":"…","release_version":"0.49.0"}
 ```
 
 ## 11. 数据对象
@@ -1792,14 +1792,14 @@ compact 的二元中心点只用于阅读、方位判断与手工坐标参考。
 
 | 项 | 契约表述 |
 | --- | --- |
-| 作用 | engine 在同一状态锁内取应用时 `now`，校验原会话仍为当前 `active` 且 `now < expires_at`，然后覆盖 `expires_at = now + duration_minutes`。每个新的 P 都从本次应用时重新计时，可延长也可缩短；省略参数同样覆盖为两分钟。 |
+| 作用 | engine 在同一状态锁内取应用时 `now`，校验原会话仍为当前 `active` 且 `now < 有效 expires_at`，然后覆盖常规 `expires_at = now + duration_minutes`。受管 shell 运行期间有效期取 `max(常规 expires_at, 工作位临时保护截止)`；显式覆盖只改常规值，不撤除或延长临时保护。每个新的 P 都从本次应用时重新计时，可延长也可缩短；省略参数同样覆盖为两分钟。 |
 | 起算与上限 | 1～120 分钟只约束单次显式请求；会话没有累计时长硬上限。先前显式设置的长租期不限制后续缩短，缩短后的租期也不限制普通活动再次延长。 |
 | start 与其他普通活动 | `start` 初始化、激活与首观察成功发布使用五分钟；其他普通工作只在各自既有续期点取 `max(expires_at, now + 2分钟)`，不继承显式时长，也不截短更长租期。显式两分钟的默认调用可以缩短 start 的五分钟启动租期；普通活动随后仍可按最大值把它延长到 `now + 2分钟`。 |
 | 不作用 | 不延长任何 O 的 `actionable_until`，不改 O 状态，不确认基线，不占普通工作位，不访问设备，不写账本正文，不延长工作或 shell 期限。 |
-| 拒绝条件 | 会话 `ended` → `session_ended`；`starting` → `reference_has_no_session`；未撤权但已到/越过 `expires_at` → `session_expired`；`now == expires_at` 即视为到期。失败不修改截止时间。引用未知、外来或不能定位按既有错误族拒绝。 |
+| 拒绝条件 | 会话 `ended` → `session_ended`；`starting` → `reference_has_no_session`；未撤权但已到/越过有效 `expires_at` → `session_expired`；`now == 有效 expires_at` 即视为到期。失败不修改截止时间。引用未知、外来或不能定位按既有错误族拒绝。 |
 | P 与重放 | 同一可识别 P 只返回原操作视图或封闭事实，不再次重设截止时间；重放视图中的 `session` 可以反映当前租期或 ended 状态。改变时长必须使用新 P。P 记录与编号沿用现有有界保留规则，不承诺无限历史。 |
 | 并发 | 更新按 engine 锁内的实际应用顺序生效；显式覆盖与普通 `max` 续期互不继承。STOP/end 先撤权时后续续租不能恢复；续租先成功也不阻止后续 STOP/end。 |
-| 保证 | 成功响应返回当次锁内更新后的 `session.expires_at`。截止时间是应用时快照，不承诺任务完成或会话存活至该时刻；后续显式调用、普通活动、STOP/end、App/服务生命周期与 MCP 取消仍可改变事实。续租结果漏收不回滚已应用更新；调用方按 P 查询或创建新 P。 |
+| 保证 | 成功响应返回当次锁内更新后的有效 `session.expires_at`（常规值覆盖后与临时保护取较大者）。截止时间是应用时快照，不承诺任务完成或会话存活至该时刻；后续显式调用、普通活动、STOP/end、App/服务生命周期与 MCP 取消仍可改变事实。续租结果漏收不回滚已应用更新；调用方按 P 查询或创建新 P。 |
 | 边界 | 到期与结束的会话不能复活；keepalive 不保住任何 O，也不延长 O 的输入期限。 |
 
 成功响应沿用现有 `Result`/`session` 形状，不新增时长回显或剩余分钟字段；绝对期限以
@@ -2029,13 +2029,16 @@ STOP 撤权后的迟到结果不发布新观察。
 
 ```json
 {"reference":"O1","command":"id -u","root":false}
+{"reference":"O1","command":"sleep 90","timeout":120}
 ```
 
 `reference` 为 O/P，只定位原活动会话；可以是该会话已消费/过期/退役的 O，或首次树失败的启动 P。
-`command` 非空、≤4096 个 Unicode 码点且不含 NUL。`root=false` 表示不要求 root，复用当前
-Shizuku 代次的执行身份：Root 模式为 UID 0，Shell 模式为 UID 2000。`root=true` 要求当前就绪代次
-锁定 UID 0。会话准入通过后、占工作位前，若无此能力返回 `409 root_unavailable`，不派发也不消费 O。
-命令在 Android shell 环境沿用当前代次的执行 UID。
+`command` 非空、≤4096 个 Unicode 码点且不含 NUL。`timeout` 是可选整数秒，省略为 `60`，显式值
+只接受 `1`–`900` 的 JSON 整数；`null`、字符串、布尔、小数、越界值、未知成员、重复键和尾随
+第二个 JSON 值一律 `422 invalid_request`，拒绝发生在 P 登记、工作位占位与任何续租之前。
+`root=false` 表示不要求 root，复用当前 Shizuku 代次的执行身份：Root 模式为 UID 0，Shell 模式为
+UID 2000。`root=true` 要求当前就绪代次锁定 UID 0。会话准入通过后、占工作位前，若无此能力返回
+`409 root_unavailable`，不派发也不消费 O。命令在 Android shell 环境沿用当前代次的执行 UID。
 
 受管命令**不绑定会话显示屏**。`input` 一类命令作用于默认显示（`display 0`，即手机本身），
 在虚拟屏会话里回执仍是 `outcome=executed`、`termination=exited`、`exit_code=0`，但会话屏
@@ -2071,14 +2074,26 @@ Shizuku 代次的执行身份：Root 模式为 UID 0，Shell 模式为 UID 2000�
 `not_executed`/`not_started`。超时/取消后无法确认终止时，以 `uncertain`/`unknown` 封闭该链，
 释放工作位置；没有停止证据不包装成 `timeout` 或 `cancelled`。
 
-常见失败：`409 root_unavailable`、`503 shell_start_failed`、`504 shell_result_unconfirmed`、
-`409 session_ended`/`reference_has_no_session`/`operation_unknown`、`409 device_busy`。
+执行预算与租期：工作位期限为 `timeout + 90s`，覆盖派发前的准备与启动余量及确认窗口。从取得
+工作位起，会话的有效期限临时取 `max(常规 expires_at, 工作位截止时间)`；运行中的 `status`、
+`keepalive` 响应和控制同步都报告该有效上限。越过派发边界后，无论自然退出、监管超时、准备/启动
+失败、输出不可用还是 `work_deadline` 结案，同一次结案在撤除临时保护时按
+`max(expires_at, settle_at + 120s)` 至多补齐一次常规租期；派发前的拒绝只撤保护、不续租。
+派发后的 `work_deadline` 且原会话仍活动时冻结为 `uncertain`/`shell_result_unconfirmed`
+（`termination=unknown`）；派发前超期则冻结为 `not_executed`/`not_started`。
+重复 P 与 `status(P)` 保留 `shell` 视图，绝不记为 `control_revoked`；只有 STOP/end、会话结束或
+代次失效才按撤销语义收口。
+
+常见失败：`409 root_unavailable`、`422 invalid_request`、`503 shell_start_failed`、
+`504 shell_result_unconfirmed`、`409 session_ended`/`reference_has_no_session`/`operation_unknown`、
+`409 device_busy`。
 已结束但仅输出缺失时响应仍为 `executed`，错误在嵌套 `shell.output_error`；成功结果不含
 `observation`，也不带 `recovery`。撤销后确认停止的结果 `recovery` 为 `entry=status`、
 `reference=P`、`input_state=revoked`、`cause=executed_revoked` 并带会话视图。`shell` 不产生
-`retry`。未确认的执行链只在 `run.DeadlineAt + ShellConfirmTimeout + 3s` 内关闭普通准入；
-到界后以 `termination=unknown` 结案让位，普通工具照常接纳，收尾链至多再作一次精确终止尝试，
-未证明进程消失前 `cleanup.execution` 保持 `unconfirmed`。Shizuku 切换 UID 后，旧运行仍归原目录域，
+`retry`。未确认的执行链只在 `run.DeadlineAt + ShellConfirmTimeout + 3s` 内关闭普通准入；派发时
+`run.DeadlineAt` 取 `dispatch_at + 53s + timeout`（覆盖准备与启动的最迟时点），收到启动证据后
+收敛为 `start_at + timeout`；到界后以 `termination=unknown` 结案让位，普通工具照常接纳，收尾链
+至多再作一次精确终止尝试，未证明进程消失前 `cleanup.execution` 保持 `unconfirmed`。Shizuku 切换 UID 后，旧运行仍归原目录域，
 当前代次不跨域强杀或删除。缺少结束证据时，退休清理在既有预算内以 `execution=unconfirmed` 收口，
 不阻塞新会话准入。`status` 只查询事实，不推动补偿。命令正文、输出与异常文本不进入日志或账本。
 

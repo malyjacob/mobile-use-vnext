@@ -264,6 +264,17 @@ func (e *Engine) bindWorkDeviceLocked(ctx context.Context, session *sessionState
 // acquireWork takes the single ordinary device work position. Device I/O and
 // tree work happen outside the state lock.
 func (e *Engine) acquireWork(op *operationState, kind string) (*workState, *protocol.APIError) {
+	return e.acquireWorkBudget(op, kind, 0)
+}
+
+// acquireShellWork takes the ordinary position for one managed command. The
+// request's own budget is bounded by the service margins; the resulting slot
+// deadline is also the temporary session-protection deadline.
+func (e *Engine) acquireShellWork(op *operationState, budget time.Duration) (*workState, *protocol.APIError) {
+	return e.acquireWorkBudget(op, WorkShell, budget)
+}
+
+func (e *Engine) acquireWorkBudget(op *operationState, kind string, shellBudget time.Duration) (*workState, *protocol.APIError) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.detachRetiredLocked(time.Now())
@@ -297,18 +308,28 @@ func (e *Engine) acquireWork(op *operationState, kind string) (*workState, *prot
 	case WorkAppAction:
 		timeout = 2*e.cfg.WorkTimeout + 10*time.Second
 	case WorkShell:
-		timeout = 65 * time.Second
+		if shellBudget <= 0 {
+			shellBudget = e.cfg.ShellTimeout
+		}
+		timeout = shellBudget + e.cfg.ShellWorkMargin
 	}
 	if e.maintenanceCancel != nil {
 		e.maintenanceCancel()
 	}
 	ctx, cancel := context.WithTimeout(e.bindWorkDeviceLocked(context.Background(), e.session), timeout)
+	start := time.Now()
 	work := &workState{
 		OperationID: op.ID, Agent: op.Agent, Kind: kind, Phase: "admitted",
-		Start: time.Now(), Deadline: time.Now().Add(timeout), Ctx: ctx, Cancel: cancel, Projector: e.projector,
+		Start: start, Deadline: start.Add(timeout), Ctx: ctx, Cancel: cancel, Projector: e.projector,
+	}
+	if kind == WorkShell {
+		// Protection exists in memory from admission, but only work that
+		// crosses the dispatch boundary may renew the ordinary lease.
+		work.ProtectionUntil = work.Deadline
 	}
 	if e.session != nil {
 		work.SessionEpoch = e.session.Epoch
+		work.SessionOrigin = e.session.Origin
 		if e.projectorFactory != nil && e.session.State != SessionEnded && e.session.Projector != nil {
 			work.Projector = e.session.Projector
 		}
@@ -371,7 +392,7 @@ func (e *Engine) acquireWaitWork(op *operationState, agent, reference string,
 	// A condition wait never revives a lease it found already expired. This is
 	// the explicit difference from observe, which lets the work authorization
 	// check report control_revoked instead.
-	if !sessionBeforeDeadline(target.session, now) {
+	if !e.liveSessionBeforeDeadlineLocked(target.session, now) {
 		return nil, false, protocol.NewError(409, protocol.CodeSessionExpired, "原会话已过期")
 	}
 	if barrier := e.ordinaryBarrierLocked(op, now); barrier != nil {
@@ -472,7 +493,8 @@ func (e *Engine) workAuthorizedLocked(work *workState, now time.Time) bool {
 	return work != nil && e.work == work && !work.Revoked && !e.shuttingDown && e.deviceReady &&
 		!e.deviceDisconnectedLocked() && work.Ctx.Err() == nil &&
 		device.TransportGenerationOf(work.Ctx) == e.deviceGeneration &&
-		e.session != nil && e.session.State != SessionEnded && e.session.Epoch == work.SessionEpoch && sessionBeforeDeadline(e.session, now) &&
+		e.session != nil && e.session.State != SessionEnded && e.session.Epoch == work.SessionEpoch &&
+		e.liveSessionBeforeDeadlineLocked(e.session, now) &&
 		e.session.AppInstanceID == e.app.InstanceID && e.session.ModeGeneration == e.app.ModeGeneration &&
 		e.session.Mode == e.app.Mode
 }

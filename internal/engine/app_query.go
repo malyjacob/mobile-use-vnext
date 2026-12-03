@@ -150,7 +150,7 @@ func (e *Engine) appListSessionByOperationLocked(agent, reference string, now ti
 	if session == nil || session.State != SessionActive {
 		return nil, protocol.NewError(409, protocol.CodeSessionEnded, "原会话已结束")
 	}
-	if !sessionBeforeDeadline(session, now) {
+	if !e.liveSessionBeforeDeadlineLocked(session, now) {
 		return nil, protocol.NewError(409, protocol.CodeSessionExpired, "原会话已过期")
 	}
 	return session, nil

@@ -49,9 +49,9 @@ Invoke-RestMethod http://127.0.0.1:18881/health
 curl.exe -s -o NUL -w "%{http_code}" http://127.0.0.1:18883/mcp
 ```
 
-`/health` 返回当前服务实例、发行号和契约号（`0.48.0`、`"37"`）。匿名 `/mcp` 返回
+`/health` 返回当前服务实例、发行号和契约号（`0.49.0`、`"38"`）。匿名 `/mcp` 返回
 `401` 表明认证入口可达。使用从 App 获取的接入密钥调用 `POST /api/status`（请求体 `{}`、
-契约头 `X-Mobile-Use-Contract: 37`），从 `can_start` 和 `blocking_code` 确认当前准入。
+契约头 `X-Mobile-Use-Contract: 38`），从 `can_start` 和 `blocking_code` 确认当前准入。
 认证与调用示例见 [Agent 接入指南](integration.md)。
 
 ## 5. 停止后的资源确认
@@ -96,11 +96,12 @@ curl.exe -s -o NUL -w "%{http_code}" http://127.0.0.1:18883/mcp
 | `device_unavailable`、`recovery_pending`、`control_sync_pending` | 检查 Shizuku 当前执行身份、App 同步、模式、STOP 和账本。等待当前能力恢复后重新查询 `status`。 |
 | `start` 在准备阶段失败并返回 `not_executed` | 检查 Shizuku 和该次专用显示服务的绑定。等待准入恢复，再用新 P 重试。 |
 | 会话因 `display_lost` 结束 | 查询原会话与收尾，根据当前准入用新 P 重建会话。 |
-| `shell_pending` | 当前受管执行屏障最长到 `deadline_at + ShellConfirmTimeout + 3s`（默认约为执行预算结束后 8 秒）。到界以 `termination=unknown` 让位，保留执行未确认事实。 |
+| `shell_pending` | 受管执行屏障最长到 `run.deadline_at + ShellConfirmTimeout + 3s`；`deadline_at` 在派发时为 `dispatch_at + 53s + timeout`，收到启动证据后收敛为 `start_at + timeout`。工作位总期限为 `timeout + 90s`，到界后未证明结束的链以 `termination=unknown` 让位并保留执行未确认事实；活动会话的租期已按结案规则补齐。 |
+| 受管 `shell` 越跑越慢、`start`/`app find` 同时失败，或 Shizuku 进程文件描述符接近上限 | 用 `adb shell pidof com.mobileuse.vnext:shizuku` 定位 UserService，统计 `/proc/<pid>/fd` 总数及指向 `/proc/*/stat` 的项；持续增长且重启 App 后台后暂时恢复，说明旧版本受管文件操作泄漏描述符。升级到包含 FD 所有权修复的发行版（`0.49.0` 起），不要通过调高 ulimit、外部杀进程或清空 App 数据绕过。 |
 | `409 root_unavailable` | `shell(root=true)` 要求当前就绪的 Root 代次。可使用当前执行 UID 的命令传 `root=false`。 |
 | `device_busy` | 查 `blocking_operation_id`，等待当前工作结束或最多 5 秒的旧逻辑交接，再串行发起调用。 |
 | `ledger_corrupt`、`ledger_unavailable` | 核对 App 私有状态目录、磁盘和权限，保留账本和现场。 |
-| `409 contract_mismatch` | 核对 `X-Mobile-Use-Contract: 37` 及 App/服务版本，用同一套产物覆盖升级。 |
+| `409 contract_mismatch` | 核对 `X-Mobile-Use-Contract: 38` 及 App/服务版本，用同一套产物覆盖升级。 |
 | 动作结果为 `uncertain` 或传输漏收 | 使用原 P 查询 `status`，再按结果给出的恢复入口核验现场。保留原动作事实。 |
 
 ## 8. 消息中心

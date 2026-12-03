@@ -321,7 +321,7 @@ func (e *Engine) controlViewLocked(now time.Time) protocol.ControlView {
 			}
 			switch e.session.State {
 			case SessionStarting, SessionActive:
-				view.Session.ExpiresAt = formatTime(e.session.ExpiresAt)
+				view.Session.ExpiresAt = formatTime(e.effectiveSessionExpiryLocked())
 			case SessionEnded:
 				view.Session.EndedAt = formatTime(e.session.EndedAt)
 				view.Session.Reason = e.session.Reason
@@ -807,9 +807,35 @@ func (e *Engine) ledgerRecordLocked() *Ledger {
 	return record
 }
 
+// persistLockRetry bounds one cancellable wait for the persistence slot.
+const persistLockRetry = 10 * time.Millisecond
+
+// lockPersist acquires the single persistence slot while staying responsive to
+// ctx cancellation. STOP or a work deadline must never queue behind an
+// in-flight snapshot write.
+func (e *Engine) lockPersist(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	for {
+		if e.persistMu.TryLock() {
+			return nil
+		}
+		timer := time.NewTimer(persistLockRetry)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
+
 // persistSync durably records the current ownership before a new side effect.
 func (e *Engine) persistSync(ctx context.Context) error {
-	e.persistMu.Lock()
+	if err := e.lockPersist(ctx); err != nil {
+		return err
+	}
 	defer e.persistMu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return err

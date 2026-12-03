@@ -760,10 +760,13 @@ func (r *NotifyRequest) Encode() ([]byte, error) {
 	})
 }
 
-// Encode writes the canonical shell(reference, command, root) body.
+// Encode writes the canonical shell(reference, command, root, timeout) body.
 func (r *ShellRequest) Encode() ([]byte, error) {
 	if r.Reference == "" || r.Command == "" {
 		return nil, errors.New("shell requires reference and command")
+	}
+	if _, apiErr := r.EffectiveTimeout(); apiErr != nil {
+		return nil, apiErr
 	}
 	return encodeRequest(func(enc *jsontext.Encoder) error {
 		if err := enc.WriteToken(jsontext.BeginObject); err != nil {
@@ -786,6 +789,14 @@ func (r *ShellRequest) Encode() ([]byte, error) {
 		}
 		if err := writeBool(enc, r.Root); err != nil {
 			return err
+		}
+		if r.HasTimeout {
+			if err := writeName(enc, "timeout"); err != nil {
+				return err
+			}
+			if err := writeInt(enc, r.Timeout); err != nil {
+				return err
+			}
 		}
 		return enc.WriteToken(jsontext.EndObject)
 	})

@@ -1632,7 +1632,7 @@ func writeFakeShell(builder *strings.Builder, value any) {
 	truncated, _ := shell["truncated"].(bool)
 	output, outputPresent := shell["output"].(string)
 	var block strings.Builder
-	block.WriteString("shell v1 termination=")
+	block.WriteString("shell v2 termination=")
 	block.WriteString(termination)
 	block.WriteString(" exit_code=")
 	block.WriteString(strconv.Itoa(exitCode))
@@ -1644,23 +1644,18 @@ func writeFakeShell(builder *strings.Builder, value any) {
 	} else {
 		block.WriteString("null")
 	}
+	jsonMode := outputPresent && output != "" && needsJSONShellOutput(output)
+	if jsonMode {
+		block.WriteString(" output_encoding=json")
+	}
 	block.WriteByte('\n')
-	if outputPresent {
-		if output == "" {
-			block.WriteString("output \"\"\n")
+	if outputPresent && output != "" {
+		if jsonMode {
+			block.WriteString(quoteProbeShellJSON(output))
+			block.WriteByte('\n')
 		} else {
-			for len(output) > 0 {
-				end := strings.IndexByte(output, '\n')
-				chunk := output
-				if end >= 0 {
-					chunk = output[:end+1]
-					output = output[end+1:]
-				} else {
-					output = ""
-				}
-				encoded, _ := json.Marshal(chunk)
-				block.WriteString("output ")
-				block.Write(encoded)
+			block.WriteString(output)
+			if !strings.HasSuffix(output, "\n") {
 				block.WriteByte('\n')
 			}
 		}
@@ -3740,6 +3735,51 @@ func TestReadInitializeResponse(t *testing.T) {
 			if result.ProtocolVersion != testCase.wantProto || len(result.Instructions) != testCase.wantBytes {
 				t.Fatalf("result = %+v, want protocol=%s bytes=%d",
 					result, testCase.wantProto, testCase.wantBytes)
+			}
+		})
+	}
+}
+
+// TestProbeDecodesShellV2Frames proves the probe's byte-framed shell v2 reader
+// round-trips payloads that would break line-oriented envelope parsing.
+func TestProbeDecodesShellV2Frames(t *testing.T) {
+	output := "alpha\n\nend shell\nend result\nlast \t \n"
+	text := "result v4 ok\n\nshell v2 termination=exited exit_code=0 truncated=false output_bytes=" +
+		strconv.Itoa(len(output)) + "\n" + output + "end shell\nend result\n"
+	decoded, failure := decodeResultText(text)
+	if failure != nil {
+		t.Fatalf("raw decode: %s", failure.reason)
+	}
+	if decoded.view.Shell == nil || decoded.view.Shell.Output == nil || *decoded.view.Shell.Output != output {
+		t.Fatalf("raw output mismatch: %+v", decoded.view.Shell)
+	}
+
+	encodedOutput := "a\rb\x7fc\u2028d"
+	body := quoteProbeShellJSON(encodedOutput)
+	text = "result v4 ok\n\nshell v2 termination=exited exit_code=0 truncated=false output_bytes=" +
+		strconv.Itoa(len(encodedOutput)) + " output_encoding=json\n" + body + "\nend shell\nend result\n"
+	decoded, failure = decodeResultText(text)
+	if failure != nil {
+		t.Fatalf("json decode: %s", failure.reason)
+	}
+	if decoded.view.Shell == nil || decoded.view.Shell.Output == nil || *decoded.view.Shell.Output != encodedOutput {
+		t.Fatalf("json output mismatch: %+v", decoded.view.Shell)
+	}
+}
+
+func TestProbeRejectsMalformedShellV2Frames(t *testing.T) {
+	cases := map[string]string{
+		"short":           "result v4 ok\n\nshell v2 termination=exited exit_code=0 truncated=false output_bytes=5\nabc\nend shell\nend result\n",
+		"missing end":     "result v4 ok\n\nshell v2 termination=exited exit_code=0 truncated=false output_bytes=0\n\nend result\n",
+		"zero with json":  "result v4 ok\n\nshell v2 termination=exited exit_code=0 truncated=false output_bytes=0 output_encoding=json\nend shell\nend result\n",
+		"raw cr":          "result v4 ok\n\nshell v2 termination=exited exit_code=0 truncated=false output_bytes=3\na\rb\nend shell\nend result\n",
+		"json unneeded":   "result v4 ok\n\nshell v2 termination=exited exit_code=0 truncated=false output_bytes=2 output_encoding=json\n\"ab\"\nend shell\nend result\n",
+		"json unescaped":  "result v4 ok\n\nshell v2 termination=exited exit_code=0 truncated=false output_bytes=3 output_encoding=json\n\"a\u2028b\"\nend shell\nend result\n",
+	}
+	for name, text := range cases {
+		t.Run(name, func(t *testing.T) {
+			if _, failure := decodeResultText(text); failure == nil {
+				t.Fatalf("malformed frame admitted:\n%s", text)
 			}
 		})
 	}

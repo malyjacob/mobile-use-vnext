@@ -340,7 +340,7 @@ func (e *Engine) staticActCheckLocked(agent, observationID string, operation *pr
 	if session == nil || session.State != SessionActive {
 		return protocol.NewError(409, protocol.CodeSessionEnded, "原会话已结束")
 	}
-	if !sessionBeforeDeadline(session, now) {
+	if !e.liveSessionBeforeDeadlineLocked(session, now) {
 		return protocol.NewError(409, protocol.CodeSessionExpired, "原会话已过期")
 	}
 	obs := e.observations[observationID]

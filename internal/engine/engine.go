@@ -102,7 +102,8 @@ type Config struct {
 	ControlPackage               string        // paired control App package
 	MaxAppsBytes                 int           // 32 KiB apps result budget
 	AppListTTL                   time.Duration // 60s trusted app-list cache
-	ShellTimeout                 time.Duration // 30s managed shell execution budget
+	ShellTimeout                 time.Duration // default managed shell execution budget
+	ShellWorkMargin              time.Duration // dispatch/confirmation margin above one shell budget
 	ShellConfirmTimeout          time.Duration // 5s termination/confirmation budget
 	ShellStartTimeout            time.Duration // 3s managed start evidence budget
 	ShellOutputBytes             int           // 64 KiB retained output prefix
@@ -215,7 +216,8 @@ func DefaultConfig(instanceID, agentName string) Config {
 		ControlPackage:               "com.mobileuse.vnext",
 		MaxAppsBytes:                 32 * 1024,
 		AppListTTL:                   60 * time.Second,
-		ShellTimeout:                 30 * time.Second,
+		ShellTimeout:                 60 * time.Second,
+		ShellWorkMargin:              90 * time.Second,
 		ShellConfirmTimeout:          5 * time.Second,
 		ShellStartTimeout:            3 * time.Second,
 		ShellOutputBytes:             65536,
@@ -623,6 +625,11 @@ type operationState struct {
 	// written once, before the operation finishes, and a duplicate P or
 	// status(P) republishes it without an observation.
 	Wait *protocol.WaitResult
+	// Shell is the frozen managed-shell view of an operation that ended at the
+	// work deadline. A normal shell finish returns its view directly and does
+	// not persist it here; a frozen view is replayed by status(P) without
+	// guessing a later physical fact.
+	Shell *protocol.ShellView
 	// TextStage is the private cumulative primitive evidence of one claimed
 	// text action (both auto_submit branches). TextInput is its public immutable
 	// snapshot and exists only for the composite branch.
@@ -642,10 +649,21 @@ type workState struct {
 	Kind         string
 	Phase        string
 	SessionEpoch int64
-	Start        time.Time
-	Revoked      bool
-	Ctx          context.Context
-	Cancel       context.CancelFunc
+	// SessionOrigin is the original session identity of this work. A settle
+	// decision compares it with the live session before any renewal.
+	SessionOrigin string
+	Start         time.Time
+	Revoked       bool
+	Ctx           context.Context
+	Cancel        context.CancelFunc
+	// Dispatched marks the one-way admission-to-dispatch transition. Only work
+	// that crossed this boundary may renew the ordinary session lease on
+	// settlement; a pre-dispatch rejection never extends the lease.
+	Dispatched bool
+	// ProtectionUntil is the temporary effective session expiry of a managed
+	// shell work slot. It is cleared exactly once at settlement.
+	ProtectionUntil time.Time
+	Settled         bool
 	// Parent is the caller's request context for work that stays bound to its
 	// request (snap). It is nil for ordinary work whose context is internal.
 	Parent context.Context
@@ -931,7 +949,7 @@ func (e *Engine) housekeeping(ctx context.Context) {
 			eventlog.Str("operation_id", work.OperationID), eventlog.Str("phase", "work_deadline"))
 	}
 	e.detachRetiredLocked(now)
-	if e.session != nil && e.session.State != SessionEnded && !sessionBeforeDeadline(e.session, now) {
+	if e.session != nil && e.session.State != SessionEnded && !now.Before(e.effectiveSessionExpiryLocked()) {
 		expired = e.revokeSessionLocked("lease_expired", now)
 	}
 	for _, obs := range e.observations {
@@ -1055,7 +1073,7 @@ func (e *Engine) touchSessionLocked(now time.Time) {
 // extendSessionLocked renews only valid accepted activity, never queries,
 // rejections or expired sessions. Start uses its own five-minute policy.
 func (e *Engine) extendSessionLocked(now time.Time, ttl time.Duration) {
-	if e.session == nil || e.session.State != SessionActive || !sessionBeforeDeadline(e.session, now) {
+	if e.session == nil || e.session.State != SessionActive || !e.liveSessionBeforeDeadlineLocked(e.session, now) {
 		return
 	}
 	if next := now.Add(ttl); next.After(e.session.ExpiresAt) {
@@ -1177,12 +1195,44 @@ func (e *Engine) sessionViewLocked(session *sessionState) *protocol.Session {
 	}
 	switch session.State {
 	case SessionStarting, SessionActive:
-		view.ExpiresAt = formatTime(session.ExpiresAt)
+		if session == e.session {
+			view.ExpiresAt = formatTime(e.effectiveSessionExpiryLocked())
+		} else {
+			view.ExpiresAt = formatTime(session.ExpiresAt)
+		}
 	case SessionEnded:
 		view.EndedAt = formatTime(session.EndedAt)
 		view.Reason = session.Reason
 	}
 	return view
+}
+
+// effectiveSessionExpiryLocked returns the instant by which the live session is
+// judged. A managed shell work slot holds a temporary protection until its
+// single settlement; every other session keeps its ordinary lease.
+func (e *Engine) effectiveSessionExpiryLocked() time.Time {
+	if e.session == nil {
+		return time.Time{}
+	}
+	expiry := e.session.ExpiresAt
+	if e.work != nil && e.work.Kind == WorkShell && !e.work.Settled &&
+		e.work.ProtectionUntil.After(expiry) {
+		expiry = e.work.ProtectionUntil
+	}
+	return expiry
+}
+
+// liveSessionBeforeDeadlineLocked reports whether the given session is live at
+// now. Only the current session can carry the temporary shell protection; a
+// retired or snapshotted session keeps its own ordinary expiry.
+func (e *Engine) liveSessionBeforeDeadlineLocked(session *sessionState, now time.Time) bool {
+	if session == nil {
+		return false
+	}
+	if session == e.session {
+		return now.Before(e.effectiveSessionExpiryLocked())
+	}
+	return now.Before(session.ExpiresAt)
 }
 
 func formatTime(t time.Time) string {
@@ -1327,6 +1377,10 @@ func (e *Engine) operationViewLocked(op *operationState) *protocol.Result {
 		cloned.Details = protocol.CloneErrorDetails(op.Error.Details)
 		result.Error = &cloned
 		result.HTTPStatus = op.HTTPStatus
+	}
+	if op.Shell != nil {
+		shell := *op.Shell
+		result.Shell = &shell
 	}
 	// The wait fact is one saved bounded outcome: a duplicate P or status(P)
 	// copies it and never recomputes a trigger, a match list or an elapsed time.

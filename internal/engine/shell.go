@@ -39,6 +39,15 @@ const (
 // shellPollInterval is the bounded spacing of runner metadata reads.
 const shellPollInterval = 200 * time.Millisecond
 
+// legacyShellDeadlineFallback is the execution budget used only for a restored
+// record that has no recorded deadline. New records always persist one.
+const legacyShellDeadlineFallback = 30 * time.Second
+
+// shellStartAllowance bounds the dispatch-to-start path: Prepare (30s) plus
+// Start (23s). The persisted execution bound is lowered once start evidence is
+// observed.
+const shellStartAllowance = 53 * time.Second
+
 // shellState is the engine-owned identity of one managed runner. It survives
 // the ordinary work slot only while the chain is unresolved; a closed-out
 // chain keeps its identity in the orphan slot instead.
@@ -156,7 +165,7 @@ func (e *Engine) shellBarrierLimit(run *shellState) time.Time {
 	}
 	base := run.DeadlineAt
 	if base.IsZero() {
-		base = run.StartedAt.Add(e.cfg.ShellTimeout)
+		base = run.StartedAt.Add(legacyShellDeadlineFallback)
 	}
 	return base.Add(e.cfg.ShellConfirmTimeout + 3*time.Second)
 }
@@ -200,19 +209,7 @@ func (e *Engine) closeOutUnresolvedShell(run *shellState) {
 		e.shell = nil
 	}
 	e.shellOrphan = run
-	if e.cleanup != nil && e.session != nil && e.session.Epoch == run.Epoch {
-		if e.cleanup.Execution != protocol.CleanupUnconfirmed {
-			e.cleanup.Execution = protocol.CleanupUnconfirmed
-			if e.cleanup.ExecReason == "" {
-				e.cleanup.ExecReason = "shell_chain"
-			}
-			if e.cleanup.Error == nil {
-				e.cleanup.Error = &protocol.Error{Code: "execution_unconfirmed",
-					Message: "存在未确认结束的受管命令"}
-			}
-		}
-		e.cleanup.needsExecutionRecheck = true
-	}
+	e.markShellChainUnconfirmedLocked(run)
 	e.refreshExecutionUnknownLocked()
 	e.broadcastAppLocked()
 	e.mu.Unlock()
@@ -230,6 +227,191 @@ func shellDirScope(rootAvailable bool) string {
 		return device.ShellScopeRoot
 	}
 	return device.ShellScopeShell
+}
+
+// settleShellWorkLocked clears the temporary protection of one shell work slot
+// exactly once. When renew is set, the original session is still active at
+// settleAt and settleAt is inside the effective expiry, the ordinary lease is
+// raised to settleAt plus SessionTTL. The caller holds e.mu.
+func (e *Engine) settleShellWorkLocked(work *workState, settleAt time.Time, renew bool) {
+	if work == nil || work.Kind != WorkShell || work.Settled {
+		return
+	}
+	valid := renew && !work.Revoked && e.session != nil && e.session.State == SessionActive &&
+		e.session.Origin == work.SessionOrigin && e.session.Epoch == work.SessionEpoch &&
+		!settleAt.After(e.effectiveSessionExpiryLocked())
+	work.Settled = true
+	work.ProtectionUntil = time.Time{}
+	if valid {
+		if next := settleAt.Add(e.cfg.SessionTTL); next.After(e.session.ExpiresAt) {
+			e.session.ExpiresAt = next
+		}
+	}
+}
+
+// settleShellWork is the early settlement of a terminal path, before any
+// bounded physical confirmation. Only dispatched work may renew the lease.
+func (e *Engine) settleShellWork(work *workState) {
+	e.mu.Lock()
+	renew := work != nil && work.Dispatched
+	e.settleShellWorkLocked(work, time.Now(), renew)
+	e.mu.Unlock()
+}
+
+// settleShellWorkOnExit is the safety net on every Shell return: an early
+// rejection lifts protection without ever extending an undelivered work slot.
+func (e *Engine) settleShellWorkOnExit(work *workState) {
+	e.mu.Lock()
+	renew := work != nil && work.Dispatched
+	e.settleShellWorkLocked(work, time.Now(), renew)
+	e.mu.Unlock()
+}
+
+// shellWorkStoppedLocked distinguishes a real STOP/end/session-generation
+// revocation from a plain work-deadline expiry of a still-live session. The
+// caller holds e.mu.
+func (e *Engine) shellWorkStoppedLocked(work *workState, now time.Time) bool {
+	if work == nil {
+		return true
+	}
+	if work.Revoked || e.shuttingDown {
+		return true
+	}
+	if e.session == nil || e.session.State == SessionEnded ||
+		e.session.Origin != work.SessionOrigin || e.session.Epoch != work.SessionEpoch {
+		return true
+	}
+	if work.Settled {
+		// The clock already settled this slot while the session stayed live.
+		return false
+	}
+	if e.work != work || e.deviceDisconnectedLocked() {
+		return true
+	}
+	if work.Ctx != nil {
+		err := work.Ctx.Err()
+		if err != nil && !errors.Is(err, context.DeadlineExceeded) {
+			return true
+		}
+	}
+	if !now.Before(e.effectiveSessionExpiryLocked()) {
+		return true
+	}
+	return false
+}
+
+func (e *Engine) shellWorkStopped(work *workState) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.shellWorkStoppedLocked(work, time.Now())
+}
+
+// markShellChainUnconfirmedLocked records that a closed-out chain may still be
+// running. The caller holds e.mu.
+func (e *Engine) markShellChainUnconfirmedLocked(run *shellState) {
+	if e.cleanup != nil && e.session != nil && e.session.Epoch == run.Epoch {
+		if e.cleanup.Execution != protocol.CleanupUnconfirmed {
+			e.cleanup.Execution = protocol.CleanupUnconfirmed
+			if e.cleanup.ExecReason == "" {
+				e.cleanup.ExecReason = "shell_chain"
+			}
+			if e.cleanup.Error == nil {
+				e.cleanup.Error = &protocol.Error{Code: "execution_unconfirmed",
+					Message: "存在未确认结束的受管命令"}
+			}
+		}
+		e.cleanup.needsExecutionRecheck = true
+	}
+}
+
+// freezeShellDeadlineLocked records the work-deadline terminal of a dispatched
+// shell: the operation is uncertain, the exact chain moves to the orphan slot
+// and the cleanup execution fact stays unconfirmed. The caller holds e.mu.
+func (e *Engine) freezeShellDeadlineLocked(work *workState, run *shellState) {
+	if work == nil || work.Kind != WorkShell {
+		return
+	}
+	if op := e.operations[work.OperationID]; op != nil && op.State == OperationRunning {
+		op.State, op.FinishedAt = OperationFinished, time.Now()
+		op.Phase = "work_deadline"
+		op.Recovery = nil
+		if run != nil && run.State == ShellConfirmed {
+			op.Outcome = OutcomeExecuted
+			op.Error = nil
+			op.Shell = &protocol.ShellView{Termination: run.Termination, ExitCode: run.ExitCode}
+		} else {
+			op.Outcome = OutcomeUncertain
+			op.Error = protocol.NewError(504, protocol.CodeShellUnknown,
+				"受管命令的工作期限已到，结束状态未确认").Public()
+			op.Shell = &protocol.ShellView{Termination: terminationUnknown}
+		}
+	}
+	if run == nil || run.OperationID != work.OperationID || run.settled() {
+		return
+	}
+	e.noteShellTerminalLocked(run)
+	run.State, run.Phase = ShellUnknown, "unconfirmed"
+	run.Termination, run.ExitCode = terminationUnknown, nil
+	run.ConfirmedAt = time.Now()
+	if e.shell == run {
+		e.shell = nil
+	}
+	e.shellOrphan = run
+	e.markShellChainUnconfirmedLocked(run)
+	e.refreshExecutionUnknownLocked()
+	e.broadcastAppLocked()
+}
+
+// freezeShellNotDispatchedLocked records a work slot that expired before its
+// dispatch boundary. It is not a user revocation and never renews a lease.
+func (e *Engine) freezeShellNotDispatchedLocked(work *workState) {
+	if work == nil || work.Kind != WorkShell {
+		return
+	}
+	op := e.operations[work.OperationID]
+	if op == nil || op.State != OperationRunning {
+		return
+	}
+	op.State, op.FinishedAt = OperationFinished, time.Now()
+	op.Phase = "work_deadline"
+	op.Outcome = OutcomeNotExecuted
+	op.Recovery = nil
+	apiErr := protocol.NewError(503, protocol.CodeDeviceUnavailable, "命令未派发：工作期限已到")
+	op.Error = apiErr.Public()
+	if apiErr.HTTPStatus != 0 && apiErr.HTTPStatus != protocol.Status(apiErr.Code) {
+		op.HTTPStatus = apiErr.HTTPStatus
+	}
+	op.Shell = &protocol.ShellView{Termination: terminationNotStarted}
+}
+
+// detachShellWorkLocked handles the shell-specific part of an abandoned work
+// slot. A revoked slot lifts protection without renewal; a dispatched slot
+// settles at the work deadline and freezes as uncertain; a pre-dispatch slot
+// lifts protection and freezes as not executed. The caller holds e.mu.
+func (e *Engine) detachShellWorkLocked(work *workState) {
+	if work == nil || work.Kind != WorkShell {
+		return
+	}
+	run := e.shell
+	if run != nil && run.OperationID != work.OperationID {
+		run = nil
+	}
+	if work.Settled {
+		if !work.Revoked && work.Dispatched {
+			e.freezeShellDeadlineLocked(work, run)
+		}
+		return
+	}
+	switch {
+	case work.Revoked:
+		e.settleShellWorkLocked(work, time.Now(), false)
+	case work.Dispatched:
+		e.settleShellWorkLocked(work, work.Deadline, true)
+		e.freezeShellDeadlineLocked(work, run)
+	default:
+		e.settleShellWorkLocked(work, time.Now(), false)
+		e.freezeShellNotDispatchedLocked(work)
+	}
 }
 
 // Shell runs one managed command. The reference only locates the original
@@ -251,6 +433,11 @@ func (e *Engine) Shell(ctx context.Context, agent, p string, req *protocol.Shell
 	if req == nil || req.Command == "" {
 		return e.finishWithError(op, "admission", protocol.Invalid("shell 需要非空 command")), nil
 	}
+	timeoutSeconds, apiErr := req.EffectiveTimeout()
+	if apiErr != nil {
+		return e.finishWithError(op, "admission", apiErr), nil
+	}
+	shellBudget := time.Duration(timeoutSeconds) * time.Second
 	defer func() { e.applyFrozenResult(op, &finalResult) }()
 	e.setOperationReference(op, referenceKind(req.Reference))
 
@@ -268,12 +455,15 @@ func (e *Engine) Shell(ctx context.Context, agent, p string, req *protocol.Shell
 			protocol.NewError(409, protocol.CodeRootUnavailable, "未取得 root 权限")), nil
 	}
 
-	work, busy := e.acquireWork(op, WorkShell)
+	work, busy := e.acquireShellWork(op, shellBudget)
 	if busy != nil {
 		// A busy device never consumes or retires the caller's observation.
 		return e.finishWithError(op, "admission", busy), nil
 	}
 	defer e.releaseWork(work)
+	// Every return path lifts the temporary protection; only dispatched work
+	// may renew the ordinary lease.
+	defer e.settleShellWorkOnExit(work)
 	e.setOperationPhase(op, "admission")
 
 	runID := NewUUID()
@@ -286,7 +476,7 @@ func (e *Engine) Shell(ctx context.Context, agent, p string, req *protocol.Shell
 		CommandRunes: len([]rune(req.Command)),
 		StartedAt:    time.Now(),
 	}
-	run.DeadlineAt = run.StartedAt.Add(e.cfg.ShellTimeout)
+	run.DeadlineAt = run.StartedAt.Add(shellStartAllowance + shellBudget)
 
 	// Ownership is durable before any device write. A failed durable write
 	// means the command is not dispatched at all. The scope is frozen from the
@@ -312,9 +502,15 @@ func (e *Engine) Shell(ctx context.Context, agent, p string, req *protocol.Shell
 	e.shell = run
 	e.mu.Unlock()
 
-	if err := e.persistSync(context.Background()); err != nil {
-		return e.finishShellNotStarted(op, work, run,
-			protocol.CodeDeviceUnavailable, "恢复账本不可写，命令未派发"), nil
+	persistCtx, cancelPersist := context.WithTimeout(work.Ctx, e.cfg.LedgerTimeout)
+	persistErr := e.persistSync(persistCtx)
+	cancelPersist()
+	if persistErr != nil {
+		code, message := protocol.CodeDeviceUnavailable, "恢复账本不可写，命令未派发"
+		if e.shellWorkStopped(work) {
+			code, message = protocol.CodeStopped, "命令未派发：原会话已撤销"
+		}
+		return e.finishShellNotStarted(op, work, run, code, message), nil
 	}
 
 	// Dispatch boundary. One lock acquisition records the unknown dispatch
@@ -331,14 +527,16 @@ func (e *Engine) Shell(ctx context.Context, agent, p string, req *protocol.Shell
 		return e.finishShellNotStarted(op, work, run,
 			protocol.CodeStopped, "命令未派发：原会话已撤销"), nil
 	}
+	work.Dispatched = true
 	work.DispatchUnknown = true
 	e.session.ExecutionUnknown = true
 	e.executionEvidenceRevision++
 	run.State, run.Phase = ShellDispatched, "dispatch"
 	run.StartedAt = dispatchAt
-	run.DeadlineAt = dispatchAt.Add(e.cfg.ShellTimeout)
+	// The latest possible start is after Prepare (30s) and Start (23s). The
+	// persisted bound is lowered to the observed start evidence below.
+	run.DeadlineAt = dispatchAt.Add(shellStartAllowance + shellBudget)
 	e.shell = run
-	e.touchSessionLocked(dispatchAt)
 	e.mu.Unlock()
 	e.logShell("shell.dispatch", run, eventlog.Str("phase", "dispatch"))
 
@@ -362,7 +560,7 @@ func (e *Engine) Shell(ctx context.Context, agent, p string, req *protocol.Shell
 	}
 
 	startCtx, cancelStart := context.WithTimeout(work.Ctx, e.cfg.ShellStartTimeout+20*time.Second)
-	start, startErr := e.dev.StartManagedShell(startCtx, run.RunnerID, run.Dir, e.cfg.ShellTimeout)
+	start, startErr := e.dev.StartManagedShell(startCtx, run.RunnerID, run.Dir, shellBudget)
 	cancelStart()
 	if startErr != nil {
 		if errors.Is(startErr, device.ErrShellNotStarted) {
@@ -378,13 +576,23 @@ func (e *Engine) Shell(ctx context.Context, agent, p string, req *protocol.Shell
 			// stop may release the barrier.
 			return e.finishShellRevoked(op, work, run), nil
 		}
-		return e.finishShellUncertain(op, run, "无法确认本次命令开始状态"), nil
+		// The start state is unknown. Keep the persisted barrier at the latest
+		// possible start instant so recovery never waits past the work slot.
+		latestStart := dispatchAt.Add(shellStartAllowance)
+		if now := time.Now(); now.Before(latestStart) {
+			latestStart = now
+		}
+		e.mu.Lock()
+		run.DeadlineAt = latestStart.Add(shellBudget)
+		e.mu.Unlock()
+		return e.finishShellUncertain(op, work, run, "无法确认本次命令开始状态"), nil
 	}
 
 	e.mu.Lock()
+	startEvidenceAt := time.Now()
 	run.Start, run.HasStart = start, start.HasIdentity
 	run.State, run.Phase = ShellRunning, "running"
-	run.DeadlineAt = time.Now().Add(e.cfg.ShellTimeout)
+	run.DeadlineAt = startEvidenceAt.Add(shellBudget)
 	e.mu.Unlock()
 	e.persistAsync()
 
@@ -392,6 +600,8 @@ func (e *Engine) Shell(ctx context.Context, agent, p string, req *protocol.Shell
 	switch {
 	case waited.revoked:
 		return e.finishShellRevoked(op, work, run), nil
+	case waited.workDeadline:
+		return e.finishShellWorkDeadline(op, work, run), nil
 	case waited.hasDone:
 		return e.finishShellDone(op, work, run, waited.done), nil
 	default:
@@ -447,7 +657,7 @@ func (e *Engine) shellAdmissionLocked(agent, reference string) (*sessionState, *
 	case session != e.session || session.State != SessionActive:
 		return nil, protocol.NewError(409, protocol.CodeReferenceNoSession,
 			"原会话不是当前活动会话")
-	case !sessionBeforeDeadline(session, now):
+	case !e.liveSessionBeforeDeadlineLocked(session, now):
 		return nil, protocol.NewError(409, protocol.CodeSessionExpired, "原会话已过期")
 	}
 	if ready, why := e.appReadyLocked(now); !ready {
@@ -464,20 +674,35 @@ func (e *Engine) shellAdmissionLocked(agent, reference string) (*sessionState, *
 
 // shellWait is one bounded wait result for the managed runner.
 type shellWait struct {
-	done    device.ShellDone
-	hasDone bool
-	revoked bool
+	done         device.ShellDone
+	hasDone      bool
+	revoked      bool
+	workDeadline bool
 }
 
 // awaitManagedShell polls the runner metadata until a done receipt appears, the
-// execution budget expires or the work is revoked. Device round trips happen
-// outside the state lock.
+// execution budget expires, the work deadline freezes the slot or the work is
+// revoked. Device round trips happen outside the state lock.
 func (e *Engine) awaitManagedShell(work *workState, run *shellState, deadline time.Time) shellWait {
 	timer := time.NewTimer(shellPollInterval)
 	defer timer.Stop()
 	for {
-		if e.workRevoked(work) {
+		if e.shellWorkStopped(work) {
 			return shellWait{revoked: true}
+		}
+		if work.Settled {
+			// The clock settled the slot and cancelled its context; this is the
+			// work deadline, not a user revocation.
+			return shellWait{workDeadline: true}
+		}
+		if work.Ctx.Err() != nil {
+			if errors.Is(work.Ctx.Err(), context.DeadlineExceeded) {
+				return shellWait{workDeadline: true}
+			}
+			return shellWait{revoked: true}
+		}
+		if !work.Deadline.IsZero() && !time.Now().Before(work.Deadline) {
+			return shellWait{workDeadline: true}
 		}
 		inspectCtx, cancel := context.WithTimeout(work.Ctx, 8*time.Second)
 		snapshot, err := e.dev.InspectManagedShell(inspectCtx, run.RunnerID, run.Dir)
@@ -526,7 +751,7 @@ func (e *Engine) finishShellDone(op *operationState, work *workState, run *shell
 		e.confirmShellBarrier(run, terminationUnknown, nil)
 		e.persistAsync()
 		e.removeManagedShellDir(run)
-		return e.finishShellUncertain(op, run, "无法确认本次命令结束状态")
+		return e.finishShellUncertain(op, work, run, "无法确认本次命令结束状态")
 	}
 }
 
@@ -536,10 +761,11 @@ func (e *Engine) finishShellDone(op *operationState, work *workState, run *shell
 // released and the identity moves to the orphan slot. The result stays
 // uncertain.
 func (e *Engine) finishShellTimeout(op *operationState, work *workState, run *shellState) *protocol.Result {
+	e.settleShellWork(work)
 	termination, err := e.terminateShellRun(run, terminationTimeout)
 	if err != nil || !termination.Confirmed {
 		e.closeOutUnresolvedShell(run)
-		return e.finishShellUncertain(op, run, "命令超时后无法确认受管链已停止")
+		return e.finishShellUncertain(op, work, run, "命令超时后无法确认受管链已停止")
 	}
 	return e.finishShellConfirmed(op, work, run, terminationTimeout, nil, "finished")
 }
@@ -548,10 +774,11 @@ func (e *Engine) finishShellTimeout(op *operationState, work *workState, run *sh
 // the signal keeps its own fact; a confirmed stop is a cancellation fact. An
 // unconfirmed stop closes out exactly like a timed-out chain.
 func (e *Engine) finishShellRevoked(op *operationState, work *workState, run *shellState) *protocol.Result {
+	e.settleShellWork(work)
 	termination, err := e.terminateShellRun(run, terminationCancelled)
 	if err != nil || !termination.Confirmed {
 		e.closeOutUnresolvedShell(run)
-		return e.finishShellUncertain(op, run, "取消后无法确认受管链已停止")
+		return e.finishShellUncertain(op, work, run, "取消后无法确认受管链已停止")
 	}
 	if termination.ExitCode != nil {
 		return e.finishShellConfirmed(op, work, run, terminationExited, termination.ExitCode, "executed_revoked")
@@ -564,28 +791,38 @@ func (e *Engine) finishShellRevoked(op *operationState, work *workState, run *sh
 // ready observation was never touched and no observation is published.
 func (e *Engine) finishShellNotStarted(op *operationState, work *workState, run *shellState,
 	code, message string) *protocol.Result {
+	e.settleShellWork(work)
+	frozen := false
 	e.mu.Lock()
-	e.noteShellTerminalLocked(run)
-	run.State, run.Phase = ShellAborted, "not_started"
-	run.Termination = terminationNotStarted
-	run.ConfirmedAt = time.Now()
-	work.DispatchUnknown = false
-	if e.session != nil && e.session.Epoch == run.Epoch {
-		e.session.ExecutionUnknown = e.executionUnknownLocked()
-	}
-	if e.shell == run {
-		e.shell = nil
-	}
-	if e.shellOrphan == run {
-		e.shellOrphan = nil
-	}
-	e.confirmRetiredShellLocked(run)
-	if e.session != nil && e.session.Epoch == run.Epoch {
-		e.confirmCleanupBarrierLocked()
+	if work != nil && work.Settled && op != nil && op.State == OperationFinished {
+		// The clock already froze this operation. A late handler must not claim
+		// that a possibly dispatched chain never started.
+		frozen = true
+	} else {
+		e.noteShellTerminalLocked(run)
+		run.State, run.Phase = ShellAborted, "not_started"
+		run.Termination = terminationNotStarted
+		run.ConfirmedAt = time.Now()
+		work.DispatchUnknown = false
+		if e.session != nil && e.session.Epoch == run.Epoch {
+			e.session.ExecutionUnknown = e.executionUnknownLocked()
+		}
+		if e.shell == run {
+			e.shell = nil
+		}
+		if e.shellOrphan == run {
+			e.shellOrphan = nil
+		}
+		e.confirmRetiredShellLocked(run)
+		if e.session != nil && e.session.Epoch == run.Epoch {
+			e.confirmCleanupBarrierLocked()
+		}
 	}
 	e.mu.Unlock()
-	e.persistAsync()
-	e.removeManagedShellDir(run)
+	if !frozen {
+		e.persistAsync()
+		e.removeManagedShellDir(run)
+	}
 
 	apiErr := protocol.NewError(protocol.Status(code), code, message)
 	apiErr.Outcome = OutcomeNotExecuted
@@ -598,9 +835,13 @@ func (e *Engine) finishShellNotStarted(op *operationState, work *workState, run 
 
 // finishShellUncertain keeps the exact-chain barrier closed. No observation is
 // published and no output is claimed.
-func (e *Engine) finishShellUncertain(op *operationState, run *shellState, message string) *protocol.Result {
+func (e *Engine) finishShellUncertain(op *operationState, work *workState, run *shellState,
+	message string) *protocol.Result {
+	e.settleShellWork(work)
 	e.mu.Lock()
-	run.Phase = "unconfirmed"
+	if !run.settled() {
+		run.Phase = "unconfirmed"
+	}
 	e.mu.Unlock()
 	e.persistAsync()
 	apiErr := protocol.NewError(504, protocol.CodeShellUnknown, message)
@@ -614,11 +855,36 @@ func (e *Engine) finishShellUncertain(op *operationState, run *shellState, messa
 	return e.finishShellResult(op, nil, result, OutcomeUncertain, apiErr)
 }
 
+// finishShellWorkDeadline settles a dispatched shell whose work slot expired
+// while its original session is still live. The result is uncertain, the exact
+// chain keeps no proven end fact and the work position is released by the
+// caller's defer.
+func (e *Engine) finishShellWorkDeadline(op *operationState, work *workState, run *shellState) *protocol.Result {
+	e.mu.Lock()
+	if !work.Settled {
+		e.settleShellWorkLocked(work, work.Deadline, true)
+		e.freezeShellDeadlineLocked(work, run)
+	}
+	e.mu.Unlock()
+	e.persistAsync()
+	apiErr := protocol.NewError(504, protocol.CodeShellUnknown,
+		"受管命令的工作期限已到，结束状态未确认")
+	apiErr.Outcome = OutcomeUncertain
+	result := &protocol.Result{
+		Outcome: OutcomeUncertain,
+		Shell:   &protocol.ShellView{Termination: terminationUnknown},
+	}
+	e.logShell("shell.uncertain", run,
+		eventlog.Str("phase", "work_deadline"), eventlog.Str("termination", terminationUnknown))
+	return e.finishShellResult(op, nil, result, OutcomeUncertain, apiErr)
+}
+
 // finishShellConfirmed records one confirmed end, reads the bounded output
 // once and promotes the cleanup barrier. It publishes no observation: the
 // screen is only inspected again by the caller's next read.
 func (e *Engine) finishShellConfirmed(op *operationState, work *workState, run *shellState,
 	termination string, exitCode *int, phase string) *protocol.Result {
+	e.settleShellWork(work)
 	e.noteKnownOutcome(op, OutcomeExecuted)
 	output, truncated, outputErr := e.readShellOutput(run)
 	e.confirmShellBarrier(run, termination, exitCode)

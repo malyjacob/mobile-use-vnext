@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
 )
@@ -43,12 +44,146 @@ func decodeResultText(t *testing.T, text string) (map[string]any, bool, error) {
 
 // ---------------------------------------------------------------- result v4 decoder
 
+// normalizeShellV2Blocks consumes every shell v2 block by its byte frame and
+// rewrites it as the equivalent single-chunk shell v1 block. The rest of the
+// envelope is copied byte-for-byte, so the ordinary line rules apply only
+// outside the framed payload. The rewrite is the test oracle's byte cursor: a
+// payload may contain blank lines, tabs, trailing spaces, CR (JSON mode), or
+// the literal lines "end shell"/"end result".
+func normalizeShellV2Blocks(text string) (string, error) {
+	if !strings.Contains(text, "shell v2 ") {
+		return text, nil
+	}
+	var out strings.Builder
+	pos := 0
+	for pos < len(text) {
+		end := strings.IndexByte(text[pos:], '\n')
+		if end < 0 {
+			return "", fmt.Errorf("shell v2 block is not LF terminated")
+		}
+		line := text[pos : pos+end]
+		pos += end + 1
+		if !strings.HasPrefix(line, "shell v2 ") {
+			out.WriteString(line)
+			out.WriteByte('\n')
+			continue
+		}
+		fields := strings.Split(line, " ")
+		if len(fields) < 6 || len(fields) > 7 || fields[0] != "shell" || fields[1] != "v2" {
+			return "", fmt.Errorf("invalid shell v2 header")
+		}
+		keys := []string{"termination=", "exit_code=", "truncated=", "output_bytes="}
+		values := make([]string, len(keys))
+		for i, key := range keys {
+			if !strings.HasPrefix(fields[2+i], key) {
+				return "", fmt.Errorf("shell v2 header field order is invalid")
+			}
+			values[i] = strings.TrimPrefix(fields[2+i], key)
+		}
+		encoding := ""
+		if len(fields) == 7 {
+			if !strings.HasPrefix(fields[6], "output_encoding=") {
+				return "", fmt.Errorf("shell v2 encoding field is invalid")
+			}
+			encoding = strings.TrimPrefix(fields[6], "output_encoding=")
+		}
+		if !resultToken(values[0]) {
+			return "", fmt.Errorf("shell v2 termination is invalid")
+		}
+		if values[1] != "null" {
+			if _, err := strconv.Atoi(values[1]); err != nil {
+				return "", fmt.Errorf("shell v2 exit code is invalid")
+			}
+		}
+		if values[2] != "null" && values[2] != "true" && values[2] != "false" {
+			return "", fmt.Errorf("shell v2 truncated is invalid")
+		}
+		bytesValue := int64(-1)
+		if values[3] != "null" {
+			if values[3] == "" || strings.HasPrefix(values[3], "+") ||
+				strings.HasPrefix(values[3], "-") ||
+				(len(values[3]) > 1 && values[3][0] == '0') {
+				return "", fmt.Errorf("shell v2 output_bytes is invalid")
+			}
+			parsed, err := strconv.ParseUint(values[3], 10, 63)
+			if err != nil {
+				return "", fmt.Errorf("shell v2 output_bytes is invalid")
+			}
+			bytesValue = int64(parsed)
+		}
+		if encoding != "" {
+			if bytesValue <= 0 || encoding != "json" {
+				return "", fmt.Errorf("shell v2 output_encoding is invalid")
+			}
+		}
+		output := ""
+		if bytesValue > 0 {
+			if encoding == "json" {
+				lineEnd := strings.IndexByte(text[pos:], '\n')
+				if lineEnd < 0 {
+					return "", fmt.Errorf("shell v2 json output is unterminated")
+				}
+				rawLine := text[pos : pos+lineEnd]
+				pos += lineEnd + 1
+				if err := json.Unmarshal([]byte(rawLine), &output); err != nil {
+					return "", fmt.Errorf("shell v2 json output is invalid")
+				}
+				if int64(len(output)) != bytesValue {
+					return "", fmt.Errorf("shell v2 json output length mismatch")
+				}
+				if !needsJSONOutputEncoding(output) {
+					return "", fmt.Errorf("shell v2 json output was not required")
+				}
+			} else {
+				if int64(len(text)-pos) < bytesValue {
+					return "", fmt.Errorf("shell v2 raw output is truncated")
+				}
+				output = text[pos : pos+int(bytesValue)]
+				pos += int(bytesValue)
+				if !utf8.ValidString(output) || needsJSONOutputEncoding(output) {
+					return "", fmt.Errorf("shell v2 raw output needed json encoding")
+				}
+				if !strings.HasSuffix(output, "\n") {
+					if pos >= len(text) || text[pos] != '\n' {
+						return "", fmt.Errorf("shell v2 raw output is not framed")
+					}
+					pos++
+				}
+			}
+		}
+		out.WriteString("shell v1 termination=" + values[0] + " exit_code=" + values[1] +
+			" truncated=" + values[2] + " output_bytes=" + values[3] + "\n")
+		if bytesValue >= 0 {
+			out.WriteString("output " + quoteResult(output) + "\n")
+		}
+		if pos < len(text) && strings.HasPrefix(text[pos:], "output_error ") {
+			lineEnd := strings.IndexByte(text[pos:], '\n')
+			if lineEnd < 0 {
+				return "", fmt.Errorf("shell v2 output_error is unterminated")
+			}
+			out.WriteString(text[pos : pos+lineEnd+1])
+			pos += lineEnd + 1
+		}
+		if !strings.HasPrefix(text[pos:], "end shell\n") {
+			return "", fmt.Errorf("shell v2 block is not closed")
+		}
+		out.WriteString("end shell\n")
+		pos += len("end shell\n")
+	}
+	return out.String(), nil
+}
+
 // decodeResultTextV4 is an independent, test-only oracle for the compact v4
 // syntax. It reconstructs the projected facts (never calls the encoder) and
 // applies only the documented defaults: an obs line without status is the
 // omitted "complete" default.
 func decodeResultTextV4(t *testing.T, text string) (map[string]any, bool, error) {
 	t.Helper()
+	normalized, err := normalizeShellV2Blocks(text)
+	if err != nil {
+		return nil, false, err
+	}
+	text = normalized
 	bad := func() (map[string]any, bool, error) { return nil, false, fmt.Errorf("invalid result v4 text") }
 	if text == "" || strings.ContainsRune(text, '\r') ||
 		!strings.HasSuffix(text, "\n") || strings.HasSuffix(text, "\n\n") {
@@ -366,7 +501,8 @@ func resultObservationIDFromMap(root map[string]any) string {
 
 func isResultV4BlockStart(line string) bool {
 	for _, prefix := range []string{
-		"tree v5 ", "inspect v3 ", "shell v1 ", "timeline v1 ", "app_items v1 ", "app_tasks v1 ",
+		"tree v5 ", "inspect v3 ", "shell v2 ", "shell v1 ",
+		"timeline v1 ", "app_items v1 ", "app_tasks v1 ",
 	} {
 		if strings.HasPrefix(line, prefix) {
 			return true

@@ -201,7 +201,7 @@ HTTP 宿主在原有 `Authorization` 头之外按需添加：
 
 ```text
 Authorization: Bearer <接入密钥>
-X-Mobile-Use-Contract: 37
+X-Mobile-Use-Contract: 38
 Content-Type: application/json; charset=utf-8
 ```
 
@@ -209,7 +209,7 @@ Content-Type: application/json; charset=utf-8
 $accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
     Authorization           = "Bearer $accessToken"
-    'X-Mobile-Use-Contract' = '37'
+    'X-Mobile-Use-Contract' = '38'
 }
 Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
   -Headers $headers -ContentType 'application/json' -Body '{}'
@@ -316,7 +316,28 @@ $newOid = $wait.observation.id
 - 等待期独占唯一普通工作位：同会话的 `observe`、`snap`、`act`、`app`、`shell` 立即返回
   `409 device_busy`。已知很慢的流程用一次较长 `timeout`，不要并发试探。
 
-### 3.3 `snap` 立即看当前画面
+### 3.3 长命令与受管 shell 预算
+
+受管 `shell` 接受可选 `timeout`（1–900 秒，省略 60 秒）。构建、日志抓取、安装等合法长命令
+应按实际耗时显式设置，而不是把宿主整体超时放大：
+
+```json
+{"reference":"O4821_72","command":"logcat -d -t 500","timeout":120}
+```
+
+- 服务端工作位期限为 `timeout + 90s`，HTTP handler 在通过鉴权与严格解码后把本请求的写期限
+  调到 `timeout + 110s`（全局 `WriteTimeout=90s` 对其它请求不变），错误写入收敛为 15 秒并复位。
+- 未显式设置 `client.Config.Timeout` 的 Go 客户端与手机 HTTP MCP 对 `Shell` 使用
+  `timeout + 150s`，其它工具仍为 90 秒；显式配置或更短的调用方 `ctx` 优先。宿主侧工具超时
+  至少应覆盖 `timeout + 160s` 的本地余量。
+- 运行中 `status`/`keepalive` 返回的 `session.expires_at` 是当前有效上限
+  （`max(常规租期, 工作位临时保护截止)`）；命令结束或 `work_deadline` 结案后回落到常规租期。
+- 宿主先取消但服务仍受管时，不要重发命令；用原 `P` 调 `status(P)` 查询真实结局。只有
+  `termination=unknown`/`shell_result_unconfirmed` 时，下一次 `observe` 才是核验现场的入口。
+- 长时间运行会继续独占唯一普通工作位；只读 `status`、`inspect`、`diagnose`、`end` 与 STOP
+  不受阻。
+
+### 3.4 `snap` 立即看当前画面
 
 只需要确认弹窗遮挡、画布内容或页面布局时，不必为了取图先读树：
 
@@ -377,7 +398,7 @@ $snap.image.screen       # 准入时会话绑定显示的几何快照
 $accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
     Authorization           = "Bearer $accessToken"
-    'X-Mobile-Use-Contract' = '37'
+    'X-Mobile-Use-Contract' = '38'
 }
 $start = Invoke-RestMethod http://127.0.0.1:18881/api/start -Method Post `
   -Headers $headers -ContentType 'application/json' -Body '{}'
