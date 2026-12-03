@@ -1,87 +1,94 @@
 # 发布与回退
 
+本文面向项目维护者与构建发布人员，说明单一版本源、正式签名 APK 与 Windows 探针的清单核验、受控部署顺序以及降级回退边界。
+
+> 终端用户直接安装发行版请查看 **[零基础安装与接入教程](quickstart.md)**；日常启停与独立探针命令见 **[运行手册](runbook.md)**。
+
+---
+
 ## 1. 发布单位
 
-手机交付目录 `build/release/` 包含正式签名的 `control.apk`（包名 `com.mobileuse.vnext`）与
-`manifest.json`。APK 内含控制界面、Shizuku UserService、虚拟屏显示服务和四项受清单保护的载荷：
+### 手机端交付（`build/release/`）
 
-| APK 条目 | 用途 |
+包含正式签名 `control.apk`（包名 `com.mobileuse.vnext`）与 `manifest.json`。APK 封装控制界面、Shizuku UserService、虚拟屏显示服务及四项受清单指纹保护的载荷（Go 二进制以 `linux/arm64`、`CGO_ENABLED=0` 构建，安装后由控制 App 解压与监督）：
+
+| APK 内嵌路径 | 组件说明 |
 | --- | --- |
-| `lib/arm64-v8a/libdevice_service.so` | 设备服务 |
-| `lib/arm64-v8a/libdevice_mcp.so` | 手机 Streamable HTTP MCP 适配器 |
-| `assets/shizuku/u2.jar` | 固定 uiautomator 制品 |
-| `assets/shizuku/applist.dex` | 固定应用清单制品 |
+| `lib/arm64-v8a/libdevice_service.so` | Go 设备服务主程序 |
+| `lib/arm64-v8a/libdevice_mcp.so` | 手机端 Streamable HTTP MCP 适配器 |
+| `assets/shizuku/u2.jar` | 固定 uiautomator 服务端制品 |
+| `assets/shizuku/applist.dex` | 固定应用名称清单读取制品 |
 
-两个 Go 可执行文件以 linux/arm64、`CGO_ENABLED=0` 构建，随 APK 由 Android 安装并由控制 App
-启动。Windows 单独交付同一源码提交构建的 `build/mcp-probe.exe` 及其清单。探针通过手机的
-HTTP 服务验证发行产物。客户端连接方式见 [Agent 接入指南](integration.md)。
+### Windows 端交付（`build/`）
+
+使用同一源码提交构建 `build/mcp-probe.exe` 及 `build/host-tools-manifest.json`，用于通过手机端双端口转发独立验收线上 HTTP 服务与 MCP 目录。连接说明见 [Agent 接入指南](integration.md)。
+
+---
 
 ## 2. 单一版本源
 
-[release/versions.json](../release/versions.json) 记录发行号 `0.51.0`、共同契约号 `40`、
-Android versionCode `53` 和版本冻结基线 `1cb3139`。清单的 `source_commit` 是构建时的完整
-HEAD。发行号仅标识产物。普通接口和控制同步要求共同契约号精确匹配，最小 STOP 独立受理。
-MCP 的 `result v4`、`tree v5`、`inspect v3` 和 `shell v2` 是各自的文本编码版本。
+[release/versions.json](../release/versions.json) 是全部版本号的唯一手动修改源：
 
-使用 `scripts/generate-version.ps1` 同步 Go、Java 和 XML 常量及 AndroidManifest 的 versionCode。
-生成文件随源码提交，使用 `scripts/generate-version.ps1 -Check` 检查一致性。新增或改变
-`/api/*` 请求/响应字段、严格接入规则或控制同步契约时，必须递增 `contract_version`；发行号与
-Android versionCode 随同一次发行递增。当前契约为 `contract_version=40`、
-`release_version=0.51.0`、`android_version_code=53`。
+| 字段 | 当前值 | 说明 |
+| --- | --- | --- |
+| `release_version` | `0.51.0` | 产物发行标识 |
+| `contract_version` | `40` | 普通 `/api/*` 与 `/v1/control/sync` 共同契约（须精确匹配；独立 STOP 不校验此值） |
+| `android_version_code` | `53` | Android APK 整数递增版本号 |
+| `source_commit` | `1cb3139` | 版本冻结基线（发布清单 `source_commit` 记录实际构建时的完整 HEAD） |
 
-## 3. 构建与清单
+- 使用 `./scripts/generate-version.ps1` 自动生成并同步 Go、Java、XML 常量与 `AndroidManifest.xml`；用 `-Check` 参数校验一致性（生成文件随源码提交）。
+- 当新增或变更 `/api/*` 请求/响应字段、严格 JSON 接入规则或控制同步契约时，**必须递增 `contract_version`**，并同步递增 `release_version` 与 `android_version_code`。
+- MCP 文本格式版本 `result v4`、`tree v5`、`inspect v3`、`shell v2` 为各自独立的协议标识。
 
-在同一干净提交的工作树执行：
+---
+
+## 3. 构建与清单核验
+
+在**干净已提交**的 Git 工作树中执行构建与清单校验：
 
 ```powershell
+# 1. 构建并核验手机发布包
 ./scripts/build-release.ps1
 ./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json
+
+# 2. 构建并核验 Windows 独立探针
 ./scripts/build-host-tools.ps1
 ./scripts/build-host-tools.ps1 -VerifyOnly
 ```
 
-构建使用 Go 1.27 系列（`GOEXPERIMENT=jsonv2`）、JDK 17、Android SDK 平台 37.0、
-build-tools 36.0.0、Node 24 与 pnpm 11。手机构建委托 `android-control/build.ps1`，通过锁文件
-安装 Web 依赖并构建 `assets/ui/`，编译 Java、组装载荷、对齐 APK 后签名。正式签名使用仓库外的
-PKCS12 密钥库，证书须匹配 [证书指纹](../release/release-signing.json)。签名可从 Windows 用户
-环境变量 `MOBILE_USE_RELEASE_KEYSTORE`、`MOBILE_USE_RELEASE_KEY_ALIAS` 和
-`MOBILE_USE_RELEASE_KEYSTORE_PASS` 读取。密钥库及密码存放在发布机的私有位置。
+### 构建环境与签名依赖
 
-- 手机清单格式为 `mobile-use-vnext-release`，格式版本 `1`。它记录共同版本、源码、构建目标、
-  SDK/协议、Android 包名和签名指纹、工具目录指纹及 `control.apk` 的 SHA-256 和字节数。
-  核验要求干净工作树与完整源码提交精确匹配，并校验 APK 身份、签名、对齐、载荷及 APK 内嵌的
-  `assets/self-deploy/manifest.json`。
-- Windows 清单 `build/host-tools-manifest.json` 格式为 `mobile-use-vnext-host-tools`，格式版本
-  `1`。它记录 Windows/amd64 构建目标及 `mcp-probe.exe` 的 SHA-256 和字节数。
-  `-VerifyOnly` 同时核验手机清单，比较源码提交、发行号、契约号及工具目录指纹；
-  `-AllowDirtySource` 生成的开发清单无法通过正式核验。
-- 工具目录包含 13 个工具。独立探针通过线上 `tools/list` 核对工具目录，通过 `server/discover`
-  核对 server instructions。依赖宿主重新发现工具需要重新建立连接。私有配置、令牌、账本、消息、
-  日志和观察内容均在发布清单之外。
+- **工具链**：Go `1.27` 系列（`GOEXPERIMENT=jsonv2`）、JDK `17`、Android SDK 平台 `37.0`、build-tools `36.0.0`、Node `24`、pnpm `11`。
+- **签名要求**：`android-control/build.ps1` 使用锁文件构建 `assets/ui/`、编译 Java、打包对齐并签名；正式 PKCS12 密钥库存放于仓库外私有位置（证书指纹须匹配 [release/release-signing.json](../release/release-signing.json)），可通过环境变量 `MOBILE_USE_RELEASE_KEYSTORE`、`MOBILE_USE_RELEASE_KEY_ALIAS`、`MOBILE_USE_RELEASE_KEYSTORE_PASS` 传入。
 
-控制 App 检查入口为 `android-control/test.ps1`，包含 JVM、TypeScript 与 Vitest，`-SkipWeb`
-只运行 JVM 部分。Go 全量测试分别执行 `scripts/test-nonengine.ps1` 和
-`scripts/test-engine.ps1`，后者将引擎顶层测试按 `Test` 后的首字母分成六组并行执行。
+### 清单内容与门禁约束
 
-## 4. 部署顺序
+- **手机清单（`mobile-use-vnext-release` v1）**：记录共同版本、完整源码提交与脏状态、Go/SDK 信息、包名/签名指纹、工具目录指纹及 `control.apk` 的 SHA-256 与字节数；核验同时验证 APK 签名、对齐、载荷及内嵌 `assets/self-deploy/manifest.json`。
+- **主机清单（`mobile-use-vnext-host-tools` v1）**：记录 `windows/amd64` 下的 `mcp-probe.exe` 大小与 SHA-256；`-VerifyOnly` 同时核对手机清单与两端一致的 `source_commit`、`release_version`、`contract_version` 与工具目录指纹（带 `-AllowDirtySource` 的开发清单无法通过正式核验）。
+- **工具目录与隔离边界**：13 个工具目录指纹覆盖注册顺序、名称、描述与入参 Schema，探针还会线上核对 `tools/list` 与 `server/discover` 说明；私有配置、令牌、账本、消息、日志与观察内容均在清单之外。
+- **测试入口**：`./android-control/test.ps1`（JVM + TypeScript + Vitest，`-SkipWeb` 仅跑 JVM）、`./scripts/test-nonengine.ps1` 与 `./scripts/test-engine.ps1`（按 `Test` 后首字母分 6 组并行）。
 
-1. 构建并核验手机和 Windows 探针的清单。升级前暂停新会话，对活动会话执行 `end` 或在
-   控制 App 点「停止操作」。旧逻辑交接最多 5 秒，按原会话保留其执行、任务、最近任务与显示的收尾事实。
-2. 执行 `adb install -r build/release/control.apk`，或将已核验的 APK 交给手机安装器进行同签名
-   覆盖安装。多设备连接时使用 `adb -s <设备序列号>` 明确目标。安装失败时保留现场，禁止卸载、
-   清除 App 数据或删除账本来解决签名、版本或配对问题。
-3. 打开控制 App，确认 Shizuku 已运行并授权，开启停止通知并确认显示模式。查看「接入信息」和
-   「运行详情」，核对版本和组件状态，然后读取 `/health` 与 `status`。服务可达和
-   `can_start=true` 是两项不同的检查。
-4. 确认磁盘上的 `build/mcp-probe.exe` 通过主机清单核验，再转发服务与手机 MCP 两个端口，
-   运行独立探针和覆盖变更行为的最小实机闭环。命令见 [运行手册](runbook.md#6-windows-独立探针)。
-   分别记录磁盘替换、独立进程结果和依赖宿主是否已切换。依赖 Agent 的配置与重连由其使用者处理。
+---
+
+## 4. 受控部署顺序
+
+```mermaid
+flowchart LR
+    S1["1. 构建并核验双清单"] --> S2["2. 结束旧会话（end / App 停止）"]
+    S2 --> S3["3. adb install -r 覆盖安装 APK"]
+    S3 --> S4["4. 启动 App 检查状态与 /health + status"]
+    S4 --> S5["5. 运行 mcp-probe.exe 独立闭环验收"]
+```
+
+1. **准备产物**：完成手机与 Windows 探针构建及清单核验。
+2. **结束活动会话**：暂停新会话，对当前活动会话执行 `end` 或在控制 App 点「停止操作」（旧逻辑交接最多 5 秒，保留原会话收尾事实）。
+3. **同签名覆盖安装**：执行 `adb install -r build/release/control.apk`（多设备加 `-s <序列号>`）或在手机端覆盖安装。**若安装失败，保留现场排查，禁止通过卸载、清除 App 数据或删除账本来绕过签名、版本或配对问题。**
+4. **启动与基础核验**：打开控制 App，确认 Shizuku 授权、控制通知与显示模式，查看「接入信息」与「运行详情」版本号，然后核验 `/health` 与 `status`（`can_start=true`）。
+5. **独立探针与宿主重连**：确认磁盘 `build/mcp-probe.exe` 过检后，建立双端口转发运行独立探针及最小实机闭环（命令见 [运行手册 §6](runbook.md#6-windows-独立探针)）。分别记录磁盘替换、独立探针结果与宿主切换状态（依赖方 Agent 的配置与重连由使用者自行处理）。
+
+---
 
 ## 5. 失败与回退
 
-覆盖安装保留 App 私有配置、配对、账本、消息和偏好。服务重启后，未确认消息继续按原 ID 投递，
-旧会话归属按恢复屏障处理。主屏共享须在 App 重建后重新确认。
-
-回退使用已核验且与安装签名、Android 版本策略和现存账本兼容的 APK，仍按覆盖流程恢复。
-若系统拒绝版本降级，使用满足 versionCode 约束的前滚发行。账本写版本为 5，保留其已有退休
-归属和未知事实。回退后重新核对普通契约和准入，再用新 P 启动会话。
+- **覆盖保留边界**：同签名覆盖安装完整保留 App 私有配置、配对、恢复账本 v5、消息与本机已读状态；服务重启后未确认消息继续按原 ID 投递，旧归属由恢复屏障处理。主屏共享授权在 App 重建后须重新由用户确认。
+- **回退约束**：回退必须使用经过核验且与设备安装签名、Android `versionCode` 策略及现存账本兼容的 APK（若系统策略拒绝降级，使用满足 `android_version_code` 约束的前滚发行版）。账本写版本为 `5`，保留既有退休记录与未确认事实；回退后须重新核对共同契约与准入状态，再用新 `P` 启动会话。

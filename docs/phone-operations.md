@@ -1,113 +1,97 @@
 # 手机侧运维
 
-安装与探针见 [运行手册](runbook.md)，发布与回退见 [发布与回退](release.md)。
+本页说明控制 App 的界面职责、手机私有目录与分域路径、进程自部署监督机制、密钥轮换以及备份边界。安装接入与日常排障见 **[运行手册](runbook.md)**，版本构建与回退见 **[发布与回退](release.md)**。
+
+---
 
 ## 1. 组件与职责
 
-控制 App 负责私有配置、Shizuku 授权、双 Go 进程监督、停止通知、显示宿主和只读预览。
-设备服务与 MCP 适配器以 App UID 运行，设备原语由获授权的 Shizuku UserService 执行。
-`internal/engine` 持有会话、租约、输入授权、O/P、工作归属与收尾判定。
+控制 App（`com.mobileuse.vnext`）以 App UID 运行，统一托管私有配置、Shizuku 授权、双 Go 子进程监督、停止通知、虚拟屏显示宿主与只读预览；设备控制原语由获授权的 Shizuku UserService 执行，所有会话、租约、输入授权、`O/P`、工作归属与收尾判定仍由 `internal/engine` 唯一持有。
 
-首页「接入信息」提供 HTTP-MCP 地址、裸 HTTP 地址和接入密钥。「组件状态」和「运行详情」
-展示 Shizuku 状态、接入模式和双服务状态。运行详情还包含显示、会话、工作、最近一步操作与
-收尾等受控字段，「复制摘要」用于排障。虚拟屏预览仅消费显示帧。悬浮预览依赖悬浮窗权限，
-独立预览页可由主页进入。
+### 控制 App 首页结构导览
 
-首页第一张卡片以「当前焦点」为主：主标题显示当前状态或用户动作（如 `正在点击「搜索」`、
-`Agent 运行中 · 等待下一步`），副文案显示受控参数或状态说明，紧凑焦点条显示最近一步动作与
-结果；Web 首卡在待命与停止态不显示同步握手回执、`来源 P` 或原始 UTC 截止串，WebView
-不可用时的原生回退层与「运行详情」仍显示连接诊断。`260dp` 悬浮面板保持主标题加 1–2 行
-副文案，悬浮球维持两字短态；输入正文只以字符数与提交方式摘要出现，命令正文只以权限与字符数
-摘要出现，技术细节留在「运行详情」。控制同步与文案边界见
-[控制端协议](control-protocol.md#5-最低控制视图文案映射)。
+- **当前焦点首卡**：主标题以用户可理解的动作与状态为主（如 `正在点击「搜索」`、`Agent 运行中 · 等待下一步`），副文案展示受控参数摘要，紧凑焦点行展示最近一步动作与结果；待命与停止态不显示握手回执或原始 UTC 截止串（技术细节统一留在「运行详情」与原生回退层）。
+- **操作屏幕与只读预览**：「虚拟屏」与「主屏共享」可按卡片提示切换；开启「虚拟屏实时预览」后可点击进入全屏监控，或授悬浮窗权限后在桌面小窗围观（纯只读消费帧，不构成输入通路）。
+- **接入信息与组件状态**：展示 `HTTP-MCP`（推荐）、`裸 HTTP` 地址与默认遮罩的 `接入密钥`，折叠面板「组件状态」及「运行详情」抽屉展示 Shizuku 状态、接入模式与双进程状态，并提供去隐私后的「复制摘要」用于排障。
+- **文案与摘要红线**：输入正文仅以字符数与提交方式摘要出现，命令正文仅以权限与字符数摘要出现，原始坐标与受保护控件文本绝不进入控制视图；完整文案映射规范见 [控制端协议 §5](control-protocol.md#5-最低控制视图文案映射)。
+
+---
 
 ## 2. 文件、权限与容量
 
-以下路径相对于控制 App 私有数据目录。自部署目录为 `files/self-deploy/`，私有目录和配置
-分别按 `0700`、`0600` 管理。服务的 `shizuku.timeout_seconds` 由 App 生成，默认 8 秒，
-服务校验上限为 15 秒。
+### App 私有目录（相对于控制 App 数据根）
 
-| 路径 | 内容 |
+私有目录与配置文件分别按 `0700`、`0600` 权限管理。服务使用的 `shizuku.timeout_seconds` 由 App 生成，默认 `8` 秒（服务校验上限 `15` 秒）。
+
+| 路径 | 用途 |
 | --- | --- |
-| `files/self-deploy/config.json` | 设备服务监听、状态目录、Shizuku 通道、固定制品和令牌 |
-| `files/self-deploy/mcp-config.json` | 手机 MCP 的上游服务、监听、接入密钥和来源列表 |
-| `files/self-deploy/connection.json` | 控制同步地址与内部令牌 |
-| `files/self-deploy/artifacts/` | APK 提取并核验的固定 JAR 与 DEX |
-| `files/self-deploy/control.sock` | 控制 App 与 Go 服务之间的 Unix 套接字 |
-| `files/self-deploy/state/device-service.lock` | 设备服务的运行目录进程锁 |
+| `files/self-deploy/config.json` | 设备服务监听地址、状态目录、Shizuku 通道、固定制品与令牌配置 |
+| `files/self-deploy/mcp-config.json` | 手机 HTTP MCP 适配器配置（上游地址、监听、接入密钥与 `allowed_origins`） |
+| `files/self-deploy/connection.json` | 控制同步地址与内部控制令牌 |
+| `files/self-deploy/artifacts/` | 从 APK 提取并校验的固定 JAR 与 DEX 制品 |
+| `files/self-deploy/control.sock` | 控制 App 与 Go 服务间的 Unix 域套接字 |
+| `files/self-deploy/state/device-service.lock` | 设备服务运行目录 `flock` 进程锁 |
 | `files/self-deploy/state/recovery-ledger.json` | 版本 5 恢复账本 |
-| `files/self-deploy/state/messages.json` | 有界的未确认 Agent 消息 |
-| `files/self-deploy/logs/supervisor.log`、`files/diagnostics.log` | 有界的 App 私有诊断 |
-| `files/messages.json` | App 消息列表、已读与去重记录 |
+| `files/self-deploy/state/messages.json` | 有界的未确认 Agent 消息队列 |
+| `files/self-deploy/logs/supervisor.log`、`files/diagnostics.log` | 有界的 App 私有受控诊断 |
+| `files/messages.json` | App 消息中心列表、本机已读状态与去重记录 |
+
+### Shizuku 按实际 UID 分域的设备路径
+
+受管文件和目录必须由进程自身 UID 持有且满足 `(mode & 0022) == 0`，Shell 与 Root 域各自写入与清理，切换模式时互不干涉：
 
 | Shizuku 接入模式 | 固定制品与 u2 临时目录 | 固定 runner 脚本 | 受管 shell 工作目录根 |
 | --- | --- | --- | --- |
-| Shell（UID 2000） | `/data/local/tmp/mobile-use-vnext-shizuku/` 下的 `u2.jar`、`applist.dex`、`u2-tmp` | `/data/local/tmp/mobile-use-shell-runner.sh` | `/data/local/tmp/mobile-use-shell/` |
-| Root（UID 0） | `/data/local/tmp/mobile-use-vnext-shizuku-root/` 下的 `u2.jar`、`applist.dex`、`u2-tmp` | `/data/local/tmp/mobile-use-shell-runner-root.sh` | `/data/local/tmp/mobile-use-shell-root/` |
+| **Shell（UID 2000）** | `/data/local/tmp/mobile-use-vnext-shizuku/`（`u2.jar`、`applist.dex`、`u2-tmp`） | `/data/local/tmp/mobile-use-shell-runner.sh` | `/data/local/tmp/mobile-use-shell/` |
+| **Root（UID 0）** | `/data/local/tmp/mobile-use-vnext-shizuku-root/`（`u2.jar`、`applist.dex`、`u2-tmp`） | `/data/local/tmp/mobile-use-shell-runner-root.sh` | `/data/local/tmp/mobile-use-shell-root/` |
 
-分域资源由对应的执行 UID 管理。受管文件和目录须由进程自身 UID 持有，且 `(mode & 0022) == 0`。
-两套路径各自写入和清理，切换接入模式时保留另一域的文件。
+<details>
+<summary>展开查看：恢复账本 v5 分区容量与受管 shell 目录生命周期边界</summary>
 
-- 账本 v5 按实际序列化分区：完整账本 ≤64 KiB；base（不含 `retired` 与 `task_transfers`）
-  ≤20 KiB；`retired` ≤8 项且 ≤24 KiB；`task_transfers` ≤16 项、每项 ≤1000 B、数组 ≤16 KiB。
-- `retired` 仅在超过 8 条或序列化集合超过 24 KiB 时进入容量裁剪。裁剪时先压缩一条尚未
-  压缩且单条编码超过 21 KiB 的退休记录，停止其 cleanup、收缩归属摘要，再重新检查容量；
-  没有可压缩记录时才驱逐。
-- 驱逐顺序为 `complete` → `unconfirmed` → `pending`，仅适用于实际移除记录；同状态先驱逐
-  开始时间更早者。被压缩或驱逐的未完成清理记为 `unconfirmed` 并计入
-  `dropped_unconfirmed`，不能写成 `complete`。保护池项的回收必须晚于所有可能删除同一任务
-  的引用；`prepared`/`may_dispatch`/`unknown` 的出站记录不得为腾空间丢弃。
-- 受管 shell 在对应工作目录根下建立 `<run-id>/`。旧运行归派发时的 UID 域。更换接入身份
-  时，对另一域无法确认的终止如实保留为 `execution=unconfirmed`。确认结束后由服务移除其工作
-  文件。禁止手工删除在途目录、猜测 PID 杀进程或改写账本。
-- 保留账本及消息文件。账本损坏或不可写会阻断准入，消息文件写失败走有界运行期投递。
-  日志和摘要仅包含批准的事件和字段。凭据、树、截图、命令、输入和消息正文须留在各自的私有通道。
+1. **账本 v5 容量分区（按实际序列化大小计量）**：
+   - 完整账本 ≤ `64 KiB`；base（不含 `retired` 与 `task_transfers`）≤ `20 KiB`；`retired` ≤ `8` 项且 ≤ `24 KiB`；`task_transfers` ≤ `16` 项、每项 ≤ `1000 B`、数组 ≤ `16 KiB`。
+   - `retired` 超限进入容量裁剪时，先压缩一条尚未压缩且单条编码超过 `21 KiB` 的退休记录（停止其 cleanup、收缩归属摘要）并复核；无此类记录时才按 `complete` → `unconfirmed` → `pending`（同状态先早）顺序驱逐。被压缩或驱逐的未完成清理记为 `unconfirmed` 并计入 `dropped_unconfirmed`（绝不写成 `complete`）。
+   - `task_transfers` 回收必须晚于所有可删除同一目标的引用；`prepared`/`may_dispatch`/`unknown` 的出站迁移记录不得为腾空间被丢弃。
+2. **受管 shell 目录归属**：每个运行在对应工作目录根下创建 `<run-id>/`，归属派发时的 UID 域。切换接入身份后，另一域无法确认的旧运行保留为 `execution=unconfirmed`；确认结束后由服务清理目录。**禁止手工删除在途目录、猜测 PID 强杀或手工改写账本**。
+3. **账本与消息保护**：账本损坏或不可写直接阻断准入；消息文件写失败降级为有界运行期投递。日志与摘要只含批准字段，凭据、树、截图、命令、输入和消息正文均不越界。
+
+</details>
+
+---
 
 ## 3. 自部署与恢复
 
-打开 App 后，监督器检查内嵌制品和配置，取得 Shizuku 授权，按角色启动设备服务和手机 MCP。
-Go 进程绑定监听后在 stdout 写一条就绪回执。App 校验角色、版本、地址和实例，再按角色探测
-`/health` 或认证后的 MCP 入口。Go 诊断走 stderr，App 托管时将其重定向到 `/dev/null`，
-并将受控状态写入私有诊断。App 保持子进程 stdin，管道 EOF 触发子进程退出。每个角色独立
-监督，可重试故障按 1、2、4、8、15 秒退避，重试耗尽后在 App 处理。组件故障可在「运行详情」
-查看。
+打开控制 App 后，监督器自动校验内嵌制品与配置文件、取得 Shizuku 授权并拉起 `device-service` 与 `device-mcp`：
+- **启动握手与保活**：Go 进程绑定回环端口后向 `stdout` 写入单条启动就绪回执（诊断走 `stderr`，App 托管时重定向至 `/dev/null`）；App 校验角色、版本、地址与实例后探测 `/health` 与认证 MCP 入口，并通过保持子进程 `stdin` 管道（EOF 即触发退出）完成生命绑定。
+- **独立监督退避**：每个角色独立按 `1、2、4、8、15` 秒退避自愈，重试耗尽后在「运行详情」呈报可控故障。
+- **重启与身份切换**：重启时核对 App、模式、STOP、设备、锁屏与账本（旧收尾可与新准入并存）。服务实例变更使旧命令失效；App 重建默认恢复虚拟屏（主屏共享须重新确认）；Shizuku 服务重启后旧 u2 包装进程会自动探测服务器身份变更并退出释放原 UiAutomation。UID 接入模式与显示模式（`virtual`/`primary`）是两个完全独立的选择。
 
-重新启动时检查当前 App、显示模式、STOP、设备、锁屏及账本。旧收尾可与当前准入并存。
-服务实例更换使旧命令失效，旧资源按原归属核验。App 重建默认虚拟屏，主屏共享由用户重新确认。
-Shizuku 服务器更换后，旧 u2 包装进程通过服务器身份监视退出，以释放原 UiAutomation；
-旧进程和资源仍按各自的证据结算。接入模式的 UID 与显示模式是两个独立选择。
+---
 
 ## 4. 停止与关后台
 
-- 「停止操作」、常驻通知和悬浮入口执行同一 STOP。WebView 故障时原生回退层仍提供停止按钮。
-  本地先撤权和封闭派发，独立同步服务；查看原会话的 `status.cleanup` 核对执行与物理收尾。
-- 「关闭后台」需确认，停止两个本机进程和前台服务，保留 App 私有数据。需要恢复时从桌面打开
-  控制 App。
-- 最小 STOP 是使用内部控制身份的 `POST /v1/control/stop`，载体与确认语义见
-  [控制端协议](control-protocol.md#4-独立-stop)。日常由 App 发起，接入密钥只供 Agent 使用。
+- **统一本地 STOP**：App 底部「停止操作」、常驻通知停止按钮、悬浮入口（及 WebView 故障时的原生回退停止按钮）全部执行同一个本地 STOP —— 先本地撤权、封闭派发，再由独立线程调用 `POST /v1/control/stop`（不校验普通契约版本，详见 [控制端协议 §4](control-protocol.md#4-独立-stop)）。停止后的物理确认读取原会话 `status.cleanup`。
+- **关闭后台**：需经二次确认，停止双 Go 进程及前台服务，但保留密钥、账本与私有消息；再次从桌面点开 App 即可恢复。
+
+---
 
 ## 5. 电池、后台与权限
 
-- App 使用 `specialUse` 前台服务与部分唤醒锁维持控制同步及停止入口。Android 的锁屏、熄屏、
-  电池及后台限制仍适用。划掉最近任务卡片或系统强停可能使两个端口离线，重新打开 App 后查看
-  组件状态。系统重启后先确认 Shizuku 可用，再打开控制 App。
-- 通知权限和 `agent-control` 频道是 `stop_ready` 的必要条件，缺失会阻止普通准入。
-  `agent-messages` 独立控制新消息提醒，消息仍保存在 App 私存。
-- 悬浮窗权限控制状态悬浮入口与预览小窗；可在 Android 设置中单独管理。锁屏和熄屏分别按当前
-  条件返回 `device_locked`、`device_not_interactive`。
+- 控制 App 使用 `specialUse` 前台服务与部分唤醒锁维持每秒同步与停止响应，但仍受 Android 系统锁屏、熄屏与厂商后台省电策略约束。划掉最近任务或被系统强杀可能导致端口离线，重新打开 App 即可自愈；手机重启后须先确认 Shizuku 可用再开控制 App。
+- **控制通知权限（`agent-control` 频道）** 是 `stop_ready=true` 的硬条件，关闭通知会导致服务安全拦截新会话准入；**消息通知频道（`agent-messages`）** 仅控制新消息弹窗提醒，不影响消息保存与查看。
+- **悬浮窗权限**控制桌面悬浮停止入口与小窗预览；锁屏与熄屏会实时返回 `device_locked` / `device_not_interactive`。
+
+---
 
 ## 6. 凭据与轮换
 
-「接入信息」的接入密钥用于裸 HTTP 的 Agent Bearer 和手机 MCP 的 HTTP Bearer。默认遮罩，
-查看与复制由用户触发。内部令牌用于控制同步、最小 STOP 和私有 Shizuku 桥接，留在 App 私存。
+- **两套凭证分离**：首页「接入信息」展示的 **接入密钥** 仅用于 Agent 侧访问裸 HTTP 与 HTTP MCP（默认遮罩，手动点「查看」/「复制」）；内部控制同步、最小 STOP 与私有 Shizuku 桥接使用另一套不外显的内部令牌。
+- **重新生成密钥**：在「接入信息」确认「重新生成」后，将立即中止活动会话、重启双 Go 进程并作废旧接入密钥（保留内部令牌、账本与本地消息）。轮换后须为所有 Agent 与 MCP 客户端更新新密钥并重连。请勿将密钥写入日志、摘要或排查工单。
 
-在接入卡片确认「重新生成」会中止活动会话并重启双服务。轮换成功后旧接入密钥失效。
-使用新密钥重新配置所有 Agent 并重连。轮换保留内部令牌、账本和消息，界面恢复密钥遮罩。
-运行摘要、日志和工单均应排除密钥。
+---
 
 ## 7. 备份与恢复边界
 
-Android 自动备份已关闭。私有配置、状态账本、服务消息和 App 消息属于当前安装。覆盖安装保留
-这些文件。需要一致的运维备份时，先在 App 关闭后台，再使用有权读取 App 私有存储的渠道保存。
-恢复旧快照前须核对安装签名、账本版本和实例归属，避免在进程运行时替换私有文件。升级、回退
-与 Android 版本限制见 [发布与回退](release.md)。
+控制 App 已关闭 Android 自动备份（`allowBackup="false"`）。私有配置、恢复账本、服务端未确认消息与 App 本地消息随当前安装留存，同签名覆盖安装会完整保留这些数据。
+
+如需运维备份，请先在 App 内执行「关闭后台」确保无写者活动，再通过具备 App 私有存储权限的渠道读取目录。恢复快照前务必核验安装签名、账本版本与实例归属，禁止在服务运行期直接覆盖私有文件。升级降级策略见 [发布与回退](release.md)。
