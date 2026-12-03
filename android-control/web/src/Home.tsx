@@ -55,7 +55,8 @@ function Hero({ snapshot, openDrawer }: Pick<HomeProps, 'snapshot' | 'openDrawer
   const { session, lastWorkFocus } = control ?? {};
   const title = snapshot?.primaryText ?? (snapshot ? '控制状态未知' : '正在连接…');
   const subline = snapshot?.heroSubline;
-  const historyHint = local?.cleanupUnconfirmed ? '仍有退休资源待核验' : control?.lastEndedSessionSummary;
+  // 首卡只保留需要用户处理的退休资源提示；已结束会话摘要留在运行详情。
+  const historyHint = local?.cleanupUnconfirmed ? '仍有退休资源待核验' : null;
   const showHistory = historyHint && (!session || session.state === 'ended')
     && (!subline || !historyHint.includes(subline));
   const freshness = connection?.fresh ? `${connection.ageSec} 秒前同步`

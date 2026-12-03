@@ -208,6 +208,21 @@ public final class ControlCopyTest {
         ControlCopy.LastWorkView last = last("tap", "effect_observed", null);
         equal("点击「首页」 · 页面已变化", ControlCopy.lastWorkSummary(last));
         equal("点击「首页」 · 已完成", ControlCopy.lastWorkSummary(last("tap", null, null)));
+        ControlCopy.WorkView textWork = new ControlCopy.WorkView("P1", "act", null, "finished",
+                "text", "搜索框", "input", null, null, null, 7, false, null, null, null, null, null);
+        equal("向「搜索框」输入 · 输入 7 字 · 不提交 · 已完成",
+                ControlCopy.lastWorkSummary(new ControlCopy.LastWorkView(textWork, "succeeded",
+                        null, null, "2026-12-04T03:10:02Z")));
+        ControlCopy.WorkView clearWork = new ControlCopy.WorkView("P1", "act", null, "finished",
+                "text", "搜索框", "input", null, null, null, 0, false, null, null, null, null, null);
+        equal("清空「搜索框」 · 不提交 · 已完成",
+                ControlCopy.lastWorkSummary(new ControlCopy.LastWorkView(clearWork, "succeeded",
+                        null, null, "2026-12-04T03:10:02Z")));
+        ControlCopy.WorkView shellWork = new ControlCopy.WorkView("P1", "shell", null, "finished",
+                "shell", null, null, null, null, null, null, null, null, 6, null, null, null);
+        equal("执行受管命令 · 6 字符 · 正常结束",
+                ControlCopy.lastWorkSummary(new ControlCopy.LastWorkView(shellWork, "succeeded",
+                        "shell_exited", 0, "2026-12-04T03:10:02Z")));
         equal("上一步：点击「首页」 · 页面已变化", ControlCopy.lastWorkFocus(last, "working"));
         equal("刚刚：点击「首页」 · 页面已变化", ControlCopy.lastWorkFocus(last, "active_idle"));
         equal("最后操作：点击「首页」 · 页面已变化", ControlCopy.lastWorkFocus(last, "ended"));

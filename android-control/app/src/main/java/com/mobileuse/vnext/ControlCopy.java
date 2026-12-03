@@ -182,7 +182,25 @@ final class ControlCopy {
     static String lastWorkSummary(LastWorkView last) {
         if (last == null) return null;
         String detail = lastWorkDetailLabel(last);
-        return actionText(last, true) + " · " + (detail == null ? lastWorkStatusLabel(last.status) : detail);
+        String parameter = lastWorkParameterSummary(last);
+        StringBuilder summary = new StringBuilder(actionText(last, true));
+        if (parameter != null) summary.append(" · ").append(parameter);
+        summary.append(" · ").append(detail == null ? lastWorkStatusLabel(last.status) : detail);
+        return summary.toString();
+    }
+
+    /**
+     * 已完成操作的受控参数摘要：只含字符数/提交方式等数字与闭合词，不含输入或命令正文。
+     * 动作本身已表达「清空」时不再重复「清空内容」。
+     */
+    private static String lastWorkParameterSummary(LastWorkView last) {
+        if ("act".equals(last.kind) && "text".equals(last.action)) {
+            return textParameterSummary(last, false);
+        }
+        if ("shell".equals(last.kind) && last.commandLen != null) {
+            return last.commandLen + " 字符";
+        }
+        return null;
     }
 
     static String lastWorkStatusLabel(String status) {
@@ -289,13 +307,25 @@ final class ControlCopy {
     }
 
     private static String textDetail(WorkView work) {
+        return textParameterSummary(work, true);
+    }
+
+    /** 输入参数摘要；命令/输入正文永不进入该串。 */
+    private static String textParameterSummary(WorkView work, boolean includeClear) {
         if (work.textLen == null) return null;
-        String text = work.textLen == 0 ? "清空内容" : "输入 " + work.textLen + " 字";
-        if (Boolean.TRUE.equals(work.autoSubmit)) {
-            return text + (work.submitTarget == null ? " · 并提交"
-                    : " · 将点击" + quote(work.submitTarget) + "提交");
+        java.util.ArrayList<String> parts = new java.util.ArrayList<>();
+        if (work.textLen != 0) {
+            parts.add("输入 " + work.textLen + " 字");
+        } else if (includeClear) {
+            parts.add("清空内容");
         }
-        return Boolean.FALSE.equals(work.autoSubmit) ? text + " · 不提交" : text;
+        if (Boolean.TRUE.equals(work.autoSubmit)) {
+            parts.add(work.submitTarget == null
+                    ? "并提交" : "将点击" + quote(work.submitTarget) + "提交");
+        } else if (Boolean.FALSE.equals(work.autoSubmit)) {
+            parts.add("不提交");
+        }
+        return parts.isEmpty() ? null : String.join(" · ", parts);
     }
 
     private static String directionLabel(String direction) {

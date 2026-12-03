@@ -45,6 +45,14 @@ export function RuntimeSheet({ snapshot, close, toast }: { snapshot?: Snapshot; 
   const control = connection?.fresh ? snapshot?.control : undefined;
   const { session, work, lastWork, availability, cleanup } = control ?? {};
   const lastWorkDetail = lastWork?.detailLabel === lastWork?.statusLabel ? null : lastWork?.detailLabel;
+  const lastWorkParams = lastWork ? [
+    lastWork.textLen != null ? (lastWork.textLen === 0 ? '清空内容' : `输入 ${lastWork.textLen} 字`) : null,
+    lastWork.autoSubmit === true ? '自动提交' : lastWork.autoSubmit === false ? '不提交' : null,
+    lastWork.commandLen != null ? `命令 ${lastWork.commandLen} 字符` : null,
+    lastWork.timeoutSec != null ? `最多 ${lastWork.timeoutSec} 秒` : null,
+    lastWork.count != null ? `${lastWork.count} 个窗口` : null,
+    lastWork.withImage === true ? '含截图' : null,
+  ].filter(Boolean).join(' · ') || null : null;
   const primary = mode?.selected === 'primary';
   const display = primary ? mode.primaryDisplay : mode?.display;
   const running = local?.backgroundRunning === true;
@@ -97,6 +105,7 @@ export function RuntimeSheet({ snapshot, close, toast }: { snapshot?: Snapshot; 
             ['目标', work?.target],
             ['最近操作', lastWork?.summary],
             ['最近操作状态', [lastWork?.statusLabel, lastWorkDetail].filter(Boolean).join(' · ') || null],
+            ['最近操作参数', lastWorkParams],
             ['最近动作', [lastWork?.action, lastWork?.targetRoleLabel].filter(Boolean).join(' · ') || null],
             ['最近操作目标', lastWork?.target],
             ['最近操作 ID', lastWork?.operationId],

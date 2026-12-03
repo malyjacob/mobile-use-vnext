@@ -421,12 +421,14 @@ describe('桥接与路由', () => {
   it('抽屉补充最近操作的摘要、动作、目标和结果', () => {
     const control = presets.activeIdle.control;
     render({ ...presets.activeIdle, control: { ...control,
-      lastWork: { ...control.lastWork!, detailLabel: '页面已变化', submitTarget: '隐藏的提交目标' },
+      lastWork: { ...control.lastWork!, detailLabel: '页面已变化', submitTarget: '隐藏的提交目标',
+        textLen: 7, autoSubmit: false },
     } });
     click('运行详情');
     const dialog = container.querySelector('dialog')!;
     expect(dialog.textContent).toContain('最近操作点击「首页」 · 已完成');
     expect(dialog.textContent).toContain('最近操作状态已完成 · 页面已变化');
+    expect(dialog.textContent).toContain('最近操作参数输入 7 字 · 不提交');
     expect(dialog.textContent).toContain('最近动作tap · 按钮');
     expect(dialog.textContent).toContain('最近操作目标首页');
     expect(dialog.textContent).toContain('最近操作 IDP14_4');

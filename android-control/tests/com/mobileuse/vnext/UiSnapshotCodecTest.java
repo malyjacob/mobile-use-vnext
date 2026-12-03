@@ -248,9 +248,10 @@ public final class UiSnapshotCodecTest {
         check(json.contains("\"commandLen\":0,\"timeoutSec\":null,\"count\":null,\"withImage\":null"),
                 "a zero command length is distinct from absent parameters");
         check(json.contains("\"status\":\"succeeded\",\"statusLabel\":\"已完成\",\"detail\":\"shell_exited\","
-                + "\"detailLabel\":\"正常结束\",\"exitCode\":0,\"summary\":\"执行受管命令 · 正常结束\","
+                + "\"detailLabel\":\"正常结束\",\"exitCode\":0,\"summary\":\"执行受管命令 · 0 字符 · 正常结束\","
                 + "\"finishedAt\":\"2026-12-04T03:10:02Z\""), "lastWork carries the status and detail labels");
-        check(json.contains("\"lastWorkFocus\":\"上一步：执行受管命令 · 正常结束\""), "focus is under control");
+        check(json.contains("\"lastWorkFocus\":\"上一步：执行受管命令 · 0 字符 · 正常结束\""),
+                "focus is under control");
     }
 
     private static void previewEnabledSerializesAsLocalBoolean() {
