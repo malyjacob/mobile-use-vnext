@@ -2024,12 +2024,12 @@ func TestInstructionsCheck(t *testing.T) {
 	}
 	source := mcpserver.ServerInstructions()
 	for _, required := range []string{
-		"新 v5 只生成普通节点定义",
-		"tree v5 full nodes=<n>",
-		"inspect v3 一律使用两格缩进",
-		"链下缩进的孩子属于链尾",
-		"inspect({reference:原 act 的 O,node:诊断 ref})",
-		"O 过期后仍可能可读",
+		"start({})",
+		"n<ref>",
+		"!tap/!text/!swipe",
+		"base=_72",
+		"hint=snap",
+		"recovery entry=... ref=...",
 	} {
 		if !strings.Contains(source, required) {
 			t.Fatalf("source instructions lack %q", required)

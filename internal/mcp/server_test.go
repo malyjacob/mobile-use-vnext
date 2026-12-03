@@ -423,9 +423,10 @@ func TestToolCatalog(t *testing.T) {
 			}
 			if tool.Name == "act" {
 				for _, description := range []string{tool.Description, reference.Description} {
-					if !strings.Contains(description, "静态拒绝不认领 O") ||
-						!strings.Contains(description, "消费") {
-						t.Error("act description must distinguish static rejection from consumption on claim")
+					lower := strings.ToLower(description)
+					if !strings.Contains(lower, "pre-claim rejections") ||
+						!strings.Contains(lower, "consume") {
+						t.Error("act description must distinguish pre-claim rejection from consumption on claim")
 					}
 				}
 			}
@@ -568,15 +569,14 @@ func TestActScrollSchema(t *testing.T) {
 	if !reflect.DeepEqual(targetShape, containerShape) {
 		t.Fatal("container selector shape differs from the target selector shape")
 	}
-	requireTestContains(t, container.Description, "role=scroll")
+	requireTestContains(t, container.Description, "compatible scrollable container")
 	for _, fragment := range []string{
-		"operation.type=scroll + container",
-		"swipe 是原始手势",
-		"树节点的 `swipe` 仅表示源能力",
-		"scroll 不承诺真实方向、触摸消费者或业务安全",
-		"同视口嵌套滚动栈任一层",
-		"非滚动节点自动向上找最近滚动祖先",
-		"执行事实见 outcome",
+		"scroll: container + direction",
+		"no duration_ms",
+		"swipe: from/to",
+		"Tree swipe only indicates capability; use scroll for controlled scrolling",
+		"Non-scroll or nested container.ref auto-resolves to a compatible scrollable container",
+		"axis_mismatch",
 	} {
 		requireTestContains(t, definition.description, fragment)
 	}

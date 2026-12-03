@@ -36,10 +36,12 @@ cmd/device-mcp
   会话、账本与设备。
 - `internal/android` 只执行有界设备 I/O 并返回受控事实；不决定观察什么、操作什么。
 - `internal/mcp` 只依赖 `protocol` 与 `client`，不导入 `engine`、`android`、`store`，不因
-  同仓而绕过认证与服务状态；`internal/client` 只依赖 `protocol`。该包以单一固定说明源生成
-  server instructions（`text`/`both` 的 `result v4` 紧凑文本、`tree v5` 与 `inspect v3` 的完整
-  文法一次加跨工具调用规则；`both`/`structured` 的 `structuredContent` 保持完整 `Result` JSON），
-  由 `server/discover` 与兼容 `initialize` 发布；13 个工具描述不内联树引导。
+  同仓而绕过认证与服务状态；`internal/client` 只依赖 `protocol`。该包以单一固定英文说明源生成
+  精简面向调用方的 server instructions（涵盖工作流与 `O`/`P` 交接、紧凑树/图片信号判读、恢复与
+  租期，不内嵌完整编码图例与结果冗余说明），由 `server/discover` 与兼容 `initialize` 发布；
+  13 个工具与参数描述以英文自包含关键前提、分支与恢复规则（`start` 与 `act` 另附最小 `O`/`P`
+  及节点行读法提示，便于未注入 instructions 的宿主直接调用），`both`/`structured` 的
+  `structuredContent` 仍保持完整 `Result` JSON。
 - `internal/store` 实现 `engine.Store` 与 `engine.MessageStore`，分别持久化 `engine.Ledger`
   与有界 Agent 消息。两者是不同文件、不同语义：账本只含归属与资源证据，消息文件只含待
   投递正文，正文不进入账本。
@@ -1065,26 +1067,25 @@ text 完成事件记 `focus_dispatch`/`write_dispatch`/`submit_dispatch` 与受�
 ### 发布
 
 `release/versions.json` 是发行号、共同契约号与 Android versionCode 的唯一来源；当前为
-`release_version=0.47.0`、`contract_version=37`、`android_version_code=49`，构建生成
+`release_version=0.48.0`、`contract_version=37`、`android_version_code=50`，构建生成
 Go/Java/XML 常量。`scripts/build-release.ps1` 产出正式签名 APK 与 `build/release/manifest.json`，
 记录源码提交、Go 版本、MCP SDK/协议、APK 的 SHA-256 和大小、Android 包名/版本、签名证书和
 工具目录指纹。Windows 探针有独立清单，构建和验证流程见 [发布与回退](release.md)。
-工具目录固定为 `scripts/toolcatalog` 投影的 13 个工具。工具说明自包含关键调用规则，完整图例
-只发布于 server instructions。指纹覆盖该目录的注册顺序、名称、描述与
+工具目录固定为 `scripts/toolcatalog` 投影的 13 个工具。server instructions 发布跨工具调用指引，
+各工具说明自包含英文调用规则、参数分支与最小 `O`/`P` 提示（不内嵌完整编码图例）。指纹覆盖该目录的注册顺序、名称、描述与
 入参 schema 的 canonical SHA-256；描述或 schema 变化都会改变指纹，因此清单必须在对应源码
 树上重建。该指纹不覆盖 server instructions；`mcp-probe` 把 live `server/discover` 返回的
 说明与构建内固定说明源逐字节比较，并附加兼容 `initialize` 检查。
-清单必须来自干净的已提交工作树：`scripts/verify-manifest.ps1` 拒绝已有跟踪改动的工作树、
-`source_commit` 不是实际 `HEAD` 前缀、`source_dirty=true`、`complete=false`（部分构建）与
+清单必须来自干净的已提交工作树：`scripts/verify-manifest.ps1` 拒绝未干净工作树（含未跟踪改动）、
+`source_commit` 与完整 `HEAD` 不精确匹配、`source_dirty=true`、`complete=false`（部分构建）与
 缺失必需产物的清单，并重算产物哈希、Android 身份与工具目录指纹。
 
 主机侧工具由 `scripts/build-host-tools.ps1` 用同一版本源构建，并在
-`build/host-tools-manifest.json` 记录发行/契约、源码身份、工具目录 count/sha256 与两个
-exe 的大小/SHA-256。`-VerifyOnly` 只核验而不构建，并且是发布门禁：清单与当前工作树都必须
-在 `HEAD` 且 `source_dirty=false`，完整手机发布清单 `build/release/manifest.json` 必须存在
-并与本次主机发布互为 companion（发行、契约、工具目录一致，手机清单的 `source_commit` 必须
-是主机清单提交的前缀，且手机清单 `source_dirty=false`），companion 比对必须 PASS；清单缺失、
-部分构建、非 companion 或比对 SKIP 都失败。`-AllowDirtySource` 只用于开发构建：清单记录 `source_dirty=true`，永远不能通过
+`build/host-tools-manifest.json` 记录发行/契约、源码身份、工具目录 count/sha256 与
+`mcp-probe.exe` 的大小/SHA-256。`-VerifyOnly` 只核验而不构建，并且是发布门禁：清单与当前工作树
+都必须在干净的 `HEAD` 且 `source_dirty=false`，通过 `scripts/verify-manifest.ps1` 同时核验完整
+手机发布清单 `build/release/manifest.json`，并精确比对两者的 `source_commit`、`release_version`、
+`contract_version` 与工具目录指纹；清单缺失、部分构建或任一字段不匹配都失败。`-AllowDirtySource` 只用于开发构建：清单记录 `source_dirty=true`，永远不能通过
 `-VerifyOnly`。
 
 部署按清单核验后覆盖安装，服务与 App 的契约必须精确相等；App 私有数据保留，不使用卸载/

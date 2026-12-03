@@ -650,10 +650,9 @@ func TestHTTPModesSelectProjectionPerCall(t *testing.T) {
 }
 
 func TestCatalogFingerprintBaseline(t *testing.T) {
-	// Contract 35 trims duplicate tool and Schema descriptions and publishes
-	// the new act, app, status and diagnose guidance. The pre-slimming request
-	// structure is checked separately by TestDiscoverySchemaStructureBaseline.
-	const baseline = "19cb4aa389e227cda892d727a270aa118c57951d0434c282169a819c6526ebae"
+	// Concise caller-oriented English discovery copy keeps request schemas
+	// structurally unchanged (verified by TestDiscoverySchemaStructureBaseline).
+	const baseline = "0d15c894a903745b49dc1b6f59ee2c38e94e86f9cffdca7ad390282fdd25da92"
 	if got := CatalogFingerprint(); got != baseline {
 		t.Fatalf("catalog changed: %s", got)
 	}

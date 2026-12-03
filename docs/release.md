@@ -18,8 +18,8 @@ HTTP 服务验证发行产物。客户端连接方式见 [Agent 接入指南](in
 
 ## 2. 单一版本源
 
-[release/versions.json](../release/versions.json) 记录发行号 `0.47.0`、共同契约号 `37`、
-Android versionCode `49` 和版本冻结基线 `ccfaea5`。清单的 `source_commit` 是构建时的完整
+[release/versions.json](../release/versions.json) 记录发行号 `0.48.0`、共同契约号 `37`、
+Android versionCode `50` 和版本冻结基线 `03add4f`。清单的 `source_commit` 是构建时的完整
 HEAD。发行号仅标识产物。普通接口和控制同步要求共同契约号精确匹配，最小 STOP 独立受理。
 MCP 的 `result v4`、`tree v5` 和 `inspect v3` 是各自的文本编码版本。
 

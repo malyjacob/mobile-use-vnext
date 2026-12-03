@@ -126,27 +126,17 @@ APK 一并安装和监督。工具注册、JSON Schema、严格参数接入与�
 会话的 `operation_id`），不能把枚举值 P 当作编号。实时会话/耐久/设备/忙阻塞才覆盖为
 `end`/`status`/`user` 并给 `blocking_code`。字段与合法组合见 [接口契约 §6](interface.md#6-post-apiact)。
 
-公共树语法与调用规则由 server instructions 发布：`server/discover` 与兼容 `initialize`
-返回同一份说明，包含一份完整树图例，以及会话推进、O/P、`reference`、租期和跨工具恢复。
-工具描述给出用途、关键参数分流、动作边界及独立理解该工具所需的恢复提示。
-`start` 描述简述 O/P 和 full/delta。每条 delta 都单独应用到 `base` 指向的完整树；`base` 可
-指向服务端基线池中的当前基线（跨度 1–12）或备用 full（跨度 1–10），而不是只能指向上一帧。
-图例以 `tree v5`、`inspect v3` 标识普通树与详细补看的独立语法，并说明普通节点在
-`n<ref>` 后按首列恢复角色：
-不带引号的合法角色词是显式角色，JSON 字符串字面量默认为 `text`，几何、`value=`、`hint=`、
-`tap`/`long_press`/`swipe`、状态或属性标记或行尾默认为 `view`；只有恢复结果等于原角色且
-首项不会被误读为角色词时才省略。当前 compact full 和 delta 输出普通节点定义。读取历史
-`[n2 n3]` 或 `chain [n2 n3] <role> ...` 时，按顺序展开，缩进孩子归最后一个 ref。
-图例还说明 `obs` 行的可选 `visual`/`change`/`hint` 列、节点标志列（含 compact 截断时的
-`truncated`）、块头后的空行、几何省略、状态默认与 compact 净体；
-几何列在 `root`/`scroll` 上是四元矩形，其他角色是二元中心点。`hint=snap` 时用同一 O 调
-`snap` 核对画面；`hint=wait_for` 时用 `wait_for` 等待条件或稳定；`change=matched_base` 表示
-前后树内容或公开语境有变、只是差分零差异命中历史基线，不是动作没生效。三者都只是观察事实或
-只读建议，不是输入授权，也不替代页面事实。
-普通 `tree v5` 完整头只写
-`nodes`，差分头只写 `base` 与 `changes`；块头 `view=` 以及 `nodes`/`entries` 两项计数
-属于 `inspect v3` 补看头。动作列的 `swipe` 表示节点的源能力，受控滚动使用
-`operation.type=scroll` 和 `container`。嵌套容器可按要滚动的区域选择 ref。
+面向调用方的跨工具指引由 server instructions 发布：`server/discover` 与兼容 `initialize`
+返回同一份精简英文说明，聚焦会话推进与 `O`/`P` 交接、消费/只读工具边界、`reference` 解析、紧凑树与
+截图信号（`obs`、`full`/`delta` 的 `base` 还原、`change=matched_base` 与 `hint=snap`/`hint=wait_for`）、错误恢复与租期规则；
+不内嵌完整编码图例或机械复述字段名。13 个工具与入参属性描述采用面向调用方的英文自包含关键前提、参数
+分流、动作边界与恢复提示（其中 `start` 简述 `O` 与 `full`/`delta` 的 `base` 规则，`act` 简述树行、
+动作词与 `O`/`P` 恢复），未读取 instructions 的宿主仍可直接按工具目录调用。每条 delta 都单独应用到 `base` 指向的
+完整树（当前基线跨度 1–12、备用 full 跨度 1–10），而非只能指向上一帧；`obs` 的 `hint=snap`/
+`hint=wait_for` 与 `change=matched_base` 只表达观察事实或只读建议，不是输入授权。受控滚动使用
+`operation.type=scroll` 与 `container`（`ref` 或坐标 `{x,y}`），由服务端自动解析或委托兼容的滚动
+容器，无需调用方手动寻找 `role=scroll` 祖先。完整的 `result v4`、`tree v5` 与 `inspect v3` 文本
+语法、紧凑角色恢复与省略规则见第 3 节。
 
 调用参数在进入客户端前由 `internal/protocol` 的严格解码器接入：未知成员、重复键、大小写
 变体、尾随第二个 JSON 值、类型混用与未声明 `null` 都被拒绝，且不产生设备调用。参数错误
@@ -154,19 +144,21 @@ APK 一并安装和监督。工具注册、JSON Schema、严格参数接入与�
 
 `keepalive` 的 schema 声明可选的整数 `duration_minutes`（1～120，省略为 2），适配器按参数
 是否存在选择 SDK 的默认调用或含时长调用，完整透传到服务；不会在本地补默认值、丢弃显式
-时长或改写成单调续租。server instructions 与参数说明明确：显式续期覆盖原截止时间且可
-缩短，省略也重设为两分钟；普通活动在续期点取 `max(现有截止时间, now + 2 分钟)`，不继承
-本次时长；start 使用五分钟租期，会话没有累计时长硬上限。调用取消仍按第 5 节撤销授权，
+时长或改写成单调续租。server instructions 与 `keepalive` 工具说明明确：`start` 开启 5 分钟会话，
+普通设备工作延至至少 2 分钟后（只读调用不续租），显式 `keepalive` 覆盖原截止时间且可缩短、
+省略也重设为 2 分钟；引擎在普通活动续期点按 `max(现有截止时间, now + 2 分钟)` 计算且不继承
+本次时长，会话没有累计时长硬上限。调用取消仍按第 5 节撤销授权，
 长租约不覆盖取消边界。
 
 `tools/list` 为 `status`、`inspect`、`diagnose` 和 `snap` 发布
 `annotations.readOnlyHint=true`。前三项查询无本次 P，`snap` 仍预分配 P 并占用工作位。
 注解表达操作意图，实时查询的结果仍取自调用时的状态。
 
-工具目录固定为 13 项，入参 Schema 保持严格约束。完整结果与树图例只在 server instructions
-发布，工具说明各自保留调用前置、分支与恢复边界；Schema 根对象省略机械复述。发现预算按 UTF-8
-计量，`tools/list` 以序列化的工具数组计，最多 20,500 B；与 instructions 合计小于 31,000 B。
-目录指纹由 [目录基线测试](../internal/mcp/result_parity_test.go) 与发布清单核验。
+工具目录固定为 13 项，入参 Schema 保持严格约束。发现面使用面向调用方的英文自包含说明：
+server instructions 发布精简跨工具指引，工具与属性描述各自保留调用前置、分支与恢复边界（`start`
+简述 `O` 与 `base`，`act` 简述树行与 `O`/`P` 恢复）；Schema 根对象省略机械复述，并禁用底层观察或结果实现术语。
+发现预算按 UTF-8 计量，`tools/list` 以序列化的工具数组计，最多 15,000 B；与 instructions 合计
+小于 17,500 B。目录指纹由 [目录基线测试](../internal/mcp/result_parity_test.go) 与发布清单核验。
 
 `snap` 的 schema 只有一个必填 `reference`（`O…`/`P…`，≤64）。它与 `observe` 共用
 引用解析口径，额外拒绝本次请求 P 的自引用。它只读取一张图，不读取树或发布观察；`obs` 行
@@ -223,7 +215,7 @@ allow_stop_playback}`、`required=["kind"]` 与 `additionalProperties=false`；`
 `find`/`list` 是查询，成功与失败均无 `outcome`；结果各按 32 KiB 完整条目前缀返回，
 `total`/`truncated` 说明预算前数量与截断。其余五个 kind 认领时消费当前 ready O，已执行后
 尝试发布原会话屏的 full 无图观察，整体 `outcome` 仍按 `executed`/`not_executed`/`uncertain`
-三态表达。查询与变更的 P 绑定、IsError 与取消差异见第 3、6 节。
+三态表达。查询与变更的 P 绑定、IsError 与取消差异见第 3、5 节。
 
 `close_refused_borrowed` 的 `error.details.retry_parameter` 为 `allow_borrowed`。已知播放或
 前台服务触发 `kill_refused_playback` 时为 `allow_stop_playback`；播放或前台服务状态未知时省略。

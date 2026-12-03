@@ -70,14 +70,15 @@ MCP 的 `act` schema 含 `scroll` 分支（`container`/`direction`/`amount`，`a
 
 覆盖安装或密钥轮换后，重新连接 MCP 宿主并刷新工具目录。
 
-MCP 服务在 `server/discover` 与兼容 `initialize` 响应中发布同一份 server instructions，
-包括完整树图例及会话、O/P、引用和恢复等跨工具规则。宿主应将该说明提供给模型。说明同时
-给出 `result v4` 外壳、`obs` 单行、`app_items`/`app_tasks` 块与 `recovery ref=`
-的语法。各工具描述提供本工具的关键分流和恢复提示，`start` 也简述 O/P 与 full/delta。
-用 `base` 指向的 full 和本次 delta 重建当前树。基线池保存 1 条当前基线与至多 4 条备用 full，
-均要求采集龄小于 180 秒；当前基线可覆盖跨度 1–12，其他备用 full 覆盖跨度 1–10。客户端必须
-保留所有可能被引用的完整树，当前基线可在跨度 1–12 内被选为 base，不能按修订数提前淘汰仍
-可能被引用的 full，并逐条按 `base` 应用。
+MCP 服务在 `server/discover` 与兼容 `initialize` 响应中发布同一份精简英文 server instructions，
+聚焦跨工具工作流（`start` 与 `O`/`P` 交接、消费与只读工具边界、`reference` 用法）、界面树/图片信号
+判读要点（`obs`、`full`/`delta` `base` 还原、`change=matched_base`、`hint=snap`/`hint=wait_for`）、错误恢复与租期控制，不内嵌
+完整编码图例。宿主仍建议将该说明提供给模型；同时，13 个工具描述与属性描述以面向调用方的英文自包含
+核心前提、参数分流与恢复边界（`start` 简述 `O` 与 `base`，`act` 简述树行读法与 `O`/`P` 恢复），确保未注入
+instructions 的宿主也可直接调用。客户端若处理文本观察，需保留所有仍可能被引用的历史完整树，并用
+`base` 指向的 full 与本次 delta 逐条重建当前树（完整文本编码规则见 [MCP 入口 §3](mcp.md#3-结果投影)）。
+基线池保存 1 条当前基线与至多 4 条备用 full，均要求采集龄小于 180 秒；当前基线可覆盖跨度 1–12，
+其他备用 full 覆盖跨度 1–10，不能按修订数提前淘汰仍可能被引用的 full。
 
 ### 2.2 结果模式
 

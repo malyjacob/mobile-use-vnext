@@ -23,9 +23,7 @@ func TestCatalogFingerprint(t *testing.T) {
 }
 
 // TestCatalogSnapshotCarriesResultV4Discovery pins the published discovery
-// surface to the result v4 envelope and the compact obs/app/recovery lines, and
-// proves the retired result v3 envelope and observation.screen.display_id path
-// are gone from both the instructions and every tool description.
+// surface to the caller-oriented English guide and proves retired terms stay absent.
 func TestCatalogSnapshotCarriesResultV4Discovery(t *testing.T) {
 	snapshot := CatalogSnapshot()
 	if len(snapshot) != ToolCount() || len(snapshot) != 13 {
@@ -34,13 +32,14 @@ func TestCatalogSnapshotCarriesResultV4Discovery(t *testing.T) {
 
 	instructions := ServerInstructions()
 	for _, required := range []string{
-		"`result v4 <ok|err> [op=…] [state=…] [outcome=…] [phase=…]`",
-		"`obs [<O>] [status=…] [fg=…] [at=HH:MM:SS] [visual=<token>] [change=<token>] [hint=<token>] [screen=<W>x<H>[@<display_id>]] [rot=<1|2|3>] [missing=…]`",
-		"`app_items v1 kind=find|list count=<n>`",
-		"`app_tasks v1 count=<n>`",
-		"`diagnosis.error_counts=<JSON>`，排在 `diagnosis.issues=` 之后、`diagnosis.timing_ms=` 之前",
-		"`recovery entry=<entry> ref=<精确 O/P 编号|O|P|none> [input=…] [cause=…]`",
-		"`structured` 保留完整审计字段",
+		"start({})",
+		"n<ref>",
+		"!tap/!text/!swipe",
+		"base=_72",
+		"hint=snap",
+		"hint=wait_for",
+		"change=matched_base",
+		"recovery entry=... ref=...",
 	} {
 		if !strings.Contains(instructions, required) {
 			t.Errorf("server instructions lack %q", required)
@@ -48,6 +47,7 @@ func TestCatalogSnapshotCarriesResultV4Discovery(t *testing.T) {
 	}
 	for _, retired := range []string{
 		"result v3",
+		"result v4 <ok|err>",
 		"inspection.origin",
 		"observation.screen.display_id",
 		"observation.actionable_until",

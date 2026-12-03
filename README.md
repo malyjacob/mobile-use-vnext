@@ -5,7 +5,7 @@ Java 控制 App（`com.mobileuse.vnext`）、Go 设备服务、Streamable HTTP M
 uiautomator 制品。控制 App 管理 Shizuku 授权和双 Go 进程，Go 引擎统一管理会话、观察、
 操作授权与收尾。
 
-- 发行版本 `0.47.0`，共同契约 `37`，Android versionCode `49`。版本定义见 [版本源](release/versions.json)。
+- 发行版本 `0.48.0`，共同契约 `37`，Android versionCode `50`。版本定义见 [版本源](release/versions.json)。
 - 手机需要 ARM64、Android 16（API 36）或更高版本，以及已启动并授权的 Shizuku。
 - Go 模块为 `github.com/malyjacob/mobile-use-vnext`，工具链为 Go 1.27.1，启用 `GOEXPERIMENT=jsonv2`。
 

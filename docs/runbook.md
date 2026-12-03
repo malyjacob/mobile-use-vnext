@@ -49,7 +49,7 @@ Invoke-RestMethod http://127.0.0.1:18881/health
 curl.exe -s -o NUL -w "%{http_code}" http://127.0.0.1:18883/mcp
 ```
 
-`/health` 返回当前服务实例、发行号和契约号（`0.47.0`、`"37"`）。匿名 `/mcp` 返回
+`/health` 返回当前服务实例、发行号和契约号（`0.48.0`、`"37"`）。匿名 `/mcp` 返回
 `401` 表明认证入口可达。使用从 App 获取的接入密钥调用 `POST /api/status`（请求体 `{}`、
 契约头 `X-Mobile-Use-Contract: 37`），从 `can_start` 和 `blocking_code` 确认当前准入。
 认证与调用示例见 [Agent 接入指南](integration.md)。
