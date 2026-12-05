@@ -144,6 +144,19 @@ func (e *Engine) recordActAction(op *operationState, action string) {
 	e.mu.Unlock()
 }
 
+// setOperationSettleAction fixes the act convergence tier before the work
+// position is taken, so the work record carries it into captureAndPublish.
+func (e *Engine) setOperationSettleAction(op *operationState, action string) {
+	if op == nil {
+		return
+	}
+	e.mu.Lock()
+	if op.State == OperationRunning {
+		op.SettleAction = action
+	}
+	e.mu.Unlock()
+}
+
 // recordScrollAction records the semantic action of one controlled-scroll
 // attempt before the work position is taken.
 func (e *Engine) recordScrollAction(op *operationState) {
@@ -326,7 +339,7 @@ func (e *Engine) acquireWorkBudget(op *operationState, kind string, shellBudget 
 	work := &workState{
 		OperationID: op.ID, Agent: op.Agent, Kind: kind, Phase: "admitted",
 		Start: start, Deadline: start.Add(timeout), Ctx: ctx, Cancel: cancel, Projector: e.projector,
-		Activity: op.Activity,
+		Activity: op.Activity, SettleAction: op.SettleAction,
 	}
 	op.EnteredWork = true
 	if kind == WorkShell {

@@ -61,6 +61,22 @@ func (e *Engine) commitActDispatch(work *workState, op *operationState, obs *obs
 	return true
 }
 
+// appendRecoveryAttempt records one zero-dispatch recovery strategy in the
+// order it was actually tried. The list is deduplicated by strategy because the
+// published detail names the kinds of recovery that happened, not how many
+// frames each one consumed.
+func appendRecoveryAttempt(attempted []string, strategy string) []string {
+	if strategy == "" {
+		return attempted
+	}
+	for _, existing := range attempted {
+		if existing == strategy {
+			return attempted
+		}
+	}
+	return append(attempted, strategy)
+}
+
 func canRebindActTarget(kind, ref, reason string, tap *tapPlan) bool {
 	if ref == "" || tap == nil || (reason != targetChangedReasonTargetMissing &&
 		reason != targetChangedReasonLineageChanged) {

@@ -40,7 +40,7 @@ adb forward tcp:18881 tcp:18880
 adb forward tcp:18883 tcp:18882
 ```
 
-- **认证头**：两个入口均使用 `Authorization: Bearer <接入密钥>`；裸 HTTP 工具请求还必须携带 `X-Mobile-Use-Contract: 40`。
+- **认证头**：两个入口均使用 `Authorization: Bearer <接入密钥>`；裸 HTTP 工具请求还必须携带 `X-Mobile-Use-Contract: 41`。
 - **密钥轮换**：轮换后旧密钥立即失效，须从控制 App 复制新密钥并重新配置所有调用方，详见 [手机侧运维](phone-operations.md#6-凭据与轮换)。
 - **回环隔离**：服务仅监听 `127.0.0.1`，请保持宿主配置私有，不要将端口或凭据暴露到局域网或公网。
 
@@ -156,7 +156,7 @@ MCP 适配器提供三种结果表示模式，三者承载**完全相同的事�
 
 ```text
 Authorization: Bearer <接入密钥>
-X-Mobile-Use-Contract: 40
+X-Mobile-Use-Contract: 41
 Content-Type: application/json; charset=utf-8
 ```
 
@@ -164,7 +164,7 @@ Content-Type: application/json; charset=utf-8
 $accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
     Authorization           = "Bearer $accessToken"
-    'X-Mobile-Use-Contract' = '40'
+    'X-Mobile-Use-Contract' = '41'
 }
 Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
   -Headers $headers -ContentType 'application/json' -Body '{}'
@@ -233,7 +233,7 @@ Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
    - 已聚焦 ref 走零点击快路径；未聚焦在目标子树内选单安全落点（可委托唯一同视口合法输入子框）点击最多一次，并做至多 3 次只读复查（首帧立即、`60ms`/`120ms` 退避，上限 `1200ms`）；写入后 `0ms` 刷新值精确相等即完成，否则至多 3 次只读读回（`40ms`/`80ms`/`150ms` 退避，上限 `1000ms`；几何变化时至多一次严格写后重绑定）。`submit_ref="n..."` 认领前按完整 `tap` 校验（写前灰置亦接受），写后重验启用与落点，失败不补发 ENTER。
 4. **阶段错误与 `auto_recovery`**：
    - `text` 派发失败读取 `error.details.stage`/`reason`/`dispatch`（不要解析 `message`）；认领后重验 `409 target_changed` 按统一 `phase=revalidate` 处理。
-   - 静态解析与委托不写 `Result.auto_recovery`；零派发重验自动恢复并进入派发时，仅 `tap`/`long_press`/`text`/`scroll` 携带 `Result.auto_recovery`（raw `swipe` 不携带；纯坐标省略 `original_ref`/`recovered_ref`）。写入或提交仍 `uncertain` 且会话活动时按 `recovery entry=observe ref=<P>` 用新 P 核验现场，不要循环 `status(P)`。
+   - 静态解析与委托不写 `Result.auto_recovery`；零派发重验自动恢复并进入派发时，仅 `tap`/`long_press`/`text`/`scroll` 携带 `Result.auto_recovery`（raw `swipe` 不携带；纯坐标省略 `original_ref`/`recovered_ref`）；`attempts` 为 `1` 或 `2`，`1` 表示第 1 帧已直接重锚。`text` 主重验在双侧可编辑时容忍输入值与 `Clickable`/`LongClickable` 翻转，普通 `tap`/`long_press` 自身文案仍严格。写入或提交仍 `uncertain` 且会话活动时按 `recovery entry=observe ref=<P>` 用新 P 核验现场，不要循环 `status(P)`。
 
 </details>
 
@@ -331,7 +331,7 @@ $snap.image.screen       # 准入时会话绑定显示的几何快照
 $accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
     Authorization           = "Bearer $accessToken"
-    'X-Mobile-Use-Contract' = '40'
+    'X-Mobile-Use-Contract' = '41'
 }
 $start = Invoke-RestMethod http://127.0.0.1:18881/api/start -Method Post `
   -Headers $headers -ContentType 'application/json' -Body '{}'

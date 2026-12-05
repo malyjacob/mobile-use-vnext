@@ -158,6 +158,18 @@ type actMatchOptions struct {
 	// actions; the coordinate owner-conservation fallback disables it so a
 	// moved owner can never be accepted at a far position.
 	disableTranslation bool
+	// ignoreEditableText relaxes the target Text comparison when both the old
+	// and the fresh node are editable. A text input's Text is its field value,
+	// so a value change is not an identity change. It is enabled for text
+	// target revalidation only and never for tap/long_press/scroll or the
+	// write-submit execution binding. The relaxed field supplies no positive
+	// evidence either.
+	ignoreEditableText bool
+	// ignoreTextTapCapabilities relaxes the target Clickable and LongClickable
+	// comparison on the same both-editable condition. Focus and IME state
+	// legitimately flip those capabilities on an input. Editable, Enabled,
+	// Password, Scrollable, Checked and Checkable stay strict.
+	ignoreTextTapCapabilities bool
 }
 
 func defaultActMatchOptions() actMatchOptions {
@@ -168,8 +180,12 @@ func defaultActMatchOptions() actMatchOptions {
 // operation type. Every other operation keeps the tap-like policy.
 func actMatchOptionsForOperation(operationType string) actMatchOptions {
 	options := defaultActMatchOptions()
-	if operationType == "scroll" {
+	switch operationType {
+	case "scroll":
 		options.mode = actMatchScroll
+	case "text":
+		options.ignoreEditableText = true
+		options.ignoreTextTapCapabilities = true
 	}
 	return options
 }
@@ -256,8 +272,19 @@ func sameStructureForAct(a, b *device.RawNode,
 		return compatible
 	}
 
-	if !consumeOptional(left.Text, right.Text, true) ||
-		!consumeOptional(left.Description, right.Description, true) ||
+	// ignoreTextTapCapabilities must be paired with both-editable nodes.
+	ignoreTextCapabilities := options.ignoreTextTapCapabilities &&
+		left.Editable && right.Editable
+	// A text input's own Text is its field value, so the text target policy
+	// never treats a value change as a structural conflict and never counts the
+	// value as identity evidence.
+	ignoreEditableText := options.ignoreEditableText && left.Editable && right.Editable
+	if !ignoreEditableText {
+		if !consumeOptional(left.Text, right.Text, true) {
+			return false, false
+		}
+	}
+	if !consumeOptional(left.Description, right.Description, true) ||
 		!consumeOptional(left.Resource, right.Resource, true) {
 		return false, false
 	}
@@ -271,15 +298,21 @@ func sameStructureForAct(a, b *device.RawNode,
 		return compatible
 	}
 
-	for _, pair := range [][2]tri{
-		{left.Clickable, right.Clickable},
-		{left.LongClickable, right.LongClickable},
-		{left.Scrollable, right.Scrollable},
-		{left.Checked, right.Checked},
-		{left.Password, right.Password},
-		{left.Checkable, right.Checkable},
+	for _, pair := range []struct {
+		left, right tri
+		capability  bool
+	}{
+		{left.Clickable, right.Clickable, true},
+		{left.LongClickable, right.LongClickable, true},
+		{left.Scrollable, right.Scrollable, false},
+		{left.Checked, right.Checked, false},
+		{left.Password, right.Password, false},
+		{left.Checkable, right.Checkable, false},
 	} {
-		if !consumeTri(pair[0], pair[1]) {
+		if ignoreTextCapabilities && pair.capability {
+			continue
+		}
+		if !consumeTri(pair.left, pair.right) {
 			return false, false
 		}
 	}

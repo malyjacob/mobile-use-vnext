@@ -32,7 +32,9 @@ func (e *Engine) deliverTextPartialObservation(work *workState, session *session
 			return public, nil
 		}
 	}
-	public, _, postErr := e.captureAndPublish(work.Ctx, work, session, false, wantImage, "act", nil)
+	policy := e.actSettlePolicy(settleActionTextWrite)
+	public, _, postErr := e.captureAndPublishWithSettle(work.Ctx, work, session, false, wantImage, "act", nil,
+		&policy)
 	return public, postErr
 }
 

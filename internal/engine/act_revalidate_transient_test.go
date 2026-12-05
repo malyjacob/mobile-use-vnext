@@ -171,7 +171,7 @@ func TestActRevalidateTransientSingleRetryAndStop(t *testing.T) {
 				switch tc.reason {
 				case targetChangedReasonTargetMissing:
 					requireActRejectionDetails(t, result, "tap", button.Ref, tc.reason)
-					requireRecoveryAttempts(t, result, protocol.AutoRecoveryTransientRetry, protocol.AutoRecoveryContainerRebind)
+					requireRecoveryAttempts(t, result, protocol.AutoRecoveryContainerRebind, protocol.AutoRecoveryTransientRetry)
 				case targetChangedReasonCapabilityChanged:
 					requireActRejectionDetails(t, result, "tap", button.Ref, tc.reason)
 					requireRecoveryAttempts(t, result)

@@ -29,14 +29,31 @@ type SettlePolicy struct {
 	MaxSamples int           // hard frame limit
 	MinDwell   time.Duration // required quiet window between two sampled frames
 	MaxBudget  time.Duration // total wall-clock limit of one settle run
+	// InitialDelay is the interruptible quiet delay before the first sample.
+	// Transition and inertial actions use it to skip the start of an animation
+	// that cannot agree with the quiet frame yet. The run clock and budget both
+	// start before the delay, so the delay is always inside MaxBudget.
+	InitialDelay time.Duration
 }
 
 // SettlePolicies holds the per-phase policies. observe and shell have none:
 // observe runs at the caller's pace and shell is not a UI acquisition.
 type SettlePolicies struct {
-	Act     SettlePolicy
-	Start   SettlePolicy
-	OpenApp SettlePolicy
+	// Act is the transition/default action policy: tap, long_press, a text
+	// submission and navigation keys.
+	Act SettlePolicy
+	// ActGesture covers scroll and swipe, whose inertial travel outlives the
+	// dispatch receipt.
+	ActGesture SettlePolicy
+	// ActTextWrite covers text(auto_submit=false) and the text-partial
+	// fallback, whose write is already confirmed by an exact readback.
+	ActTextWrite SettlePolicy
+	// ActKeyEdit covers the non-navigation edit and direction keys.
+	ActKeyEdit SettlePolicy
+	// AppAction covers app.claim/app.handoff/app.close/app.kill.
+	AppAction SettlePolicy
+	Start     SettlePolicy
+	OpenApp   SettlePolicy
 }
 
 // DefaultSettlePolicies returns the initial per-phase values. They are sized
@@ -44,7 +61,28 @@ type SettlePolicies struct {
 // calibrated on real devices; calibration changes these numbers only.
 func DefaultSettlePolicies() SettlePolicies {
 	return SettlePolicies{
-		Act:     SettlePolicy{Enabled: true, MinSamples: 2, MaxSamples: 5, MinDwell: 400 * time.Millisecond, MaxBudget: 2 * time.Second},
+		Act: SettlePolicy{
+			Enabled: true, MinSamples: 2, MaxSamples: 4,
+			MinDwell: 280 * time.Millisecond, MaxBudget: 2200 * time.Millisecond,
+			InitialDelay: 120 * time.Millisecond,
+		},
+		ActGesture: SettlePolicy{
+			Enabled: true, MinSamples: 2, MaxSamples: 4,
+			MinDwell: 250 * time.Millisecond, MaxBudget: 2500 * time.Millisecond,
+			InitialDelay: 350 * time.Millisecond,
+		},
+		ActTextWrite: SettlePolicy{
+			Enabled: true, MinSamples: 2, MaxSamples: 3,
+			MinDwell: 200 * time.Millisecond, MaxBudget: 1400 * time.Millisecond,
+		},
+		ActKeyEdit: SettlePolicy{
+			Enabled: true, MinSamples: 2, MaxSamples: 3,
+			MinDwell: 200 * time.Millisecond, MaxBudget: 1400 * time.Millisecond,
+		},
+		AppAction: SettlePolicy{
+			Enabled: true, MinSamples: 2, MaxSamples: 5,
+			MinDwell: 400 * time.Millisecond, MaxBudget: 2 * time.Second,
+		},
 		Start:   SettlePolicy{Enabled: true, MinSamples: 2, MaxSamples: 4, MinDwell: 300 * time.Millisecond, MaxBudget: 1500 * time.Millisecond},
 		OpenApp: SettlePolicy{Enabled: true, MinSamples: 2, MaxSamples: 5, MinDwell: 600 * time.Millisecond, MaxBudget: 3 * time.Second},
 	}
@@ -58,6 +96,10 @@ func (p SettlePolicies) Validate() error {
 		policy SettlePolicy
 	}{
 		{"settle.act", p.Act},
+		{"settle.act_gesture", p.ActGesture},
+		{"settle.act_text_write", p.ActTextWrite},
+		{"settle.act_key_edit", p.ActKeyEdit},
+		{"settle.app_action", p.AppAction},
 		{"settle.start", p.Start},
 		{"settle.open_app", p.OpenApp},
 	} {
@@ -78,32 +120,115 @@ func (p SettlePolicy) validate() error {
 	if p.MinSamples < 2 || p.MinSamples > p.MaxSamples {
 		return errors.New("min samples must be between 2 and max samples")
 	}
+	if p.InitialDelay < 0 {
+		return errors.New("initial delay must not be negative")
+	}
 	if p.MinDwell < 0 {
 		return errors.New("min dwell must not be negative")
 	}
-	if p.MinDwell > p.MaxBudget {
-		return errors.New("min dwell must not exceed the budget")
+	if p.MaxBudget <= 0 || p.MaxBudget > maxSettleBudget {
+		return errors.New("budget must be positive and not exceed the settle limit")
 	}
-	if p.MaxBudget > maxSettleBudget {
-		return errors.New("budget must not exceed the settle limit")
+	// The nominal pure-wait floor must leave real wall-clock room for device
+	// frame reads and scheduling variance. Equality already leaves none.
+	if p.InitialDelay+time.Duration(p.MinSamples-1)*p.MinDwell >= p.MaxBudget {
+		return errors.New("initial delay plus minimum dwell must stay below the budget")
 	}
 	return nil
 }
 
-// settlePolicy returns the fixed policy of one acquisition phase. A phase
-// without a policy never waits for convergence.
+// settlePolicy returns the fixed policy of one non-act acquisition phase. A
+// phase without a policy never waits for convergence.
 func (e *Engine) settlePolicy(phase string) SettlePolicy {
 	switch phase {
-	case "act":
-		return e.cfg.Settle.Act
 	case "start":
 		return e.cfg.Settle.Start
 	case "open_app", "app.open":
 		return e.cfg.Settle.OpenApp
 	case "app.claim", "app.handoff", "app.close", "app.kill":
-		return e.cfg.Settle.Act
+		return e.appActionSettlePolicy()
 	default:
 		return SettlePolicy{}
+	}
+}
+
+// settlePolicyForWork resolves the policy of one acquisition from the phase and
+// the work's action classification. The act phase keeps its single logged
+// phase name while its action selects the concrete convergence tier.
+func (e *Engine) settlePolicyForWork(phase string, work *workState) SettlePolicy {
+	if phase == "act" {
+		action := ""
+		if work != nil {
+			action = work.SettleAction
+		}
+		return e.actSettlePolicy(action)
+	}
+	return e.settlePolicy(phase)
+}
+
+// actSettlePolicy selects one act convergence tier. A zero-value Act* field
+// falls back to the configured Act policy so unit tests that construct only
+// SettlePolicies{Act: ...} keep their existing behavior. Production defaults
+// enable every tier, so the fallback never applies there.
+func (e *Engine) actSettlePolicy(action string) SettlePolicy {
+	var policy SettlePolicy
+	switch action {
+	case settleActionGesture:
+		policy = e.cfg.Settle.ActGesture
+	case settleActionTextWrite:
+		policy = e.cfg.Settle.ActTextWrite
+	case settleActionKeyEdit:
+		policy = e.cfg.Settle.ActKeyEdit
+	default:
+		return e.cfg.Settle.Act
+	}
+	if policy == (SettlePolicy{}) && e.cfg.Settle.Act.Enabled {
+		return e.cfg.Settle.Act
+	}
+	return policy
+}
+
+// appActionSettlePolicy keeps the zero-value fixture compatibility of the app
+// lifecycle phase: a set that configures only Act still governs app actions.
+func (e *Engine) appActionSettlePolicy() SettlePolicy {
+	if e.cfg.Settle.AppAction == (SettlePolicy{}) && e.cfg.Settle.Act.Enabled {
+		return e.cfg.Settle.Act
+	}
+	return e.cfg.Settle.AppAction
+}
+
+// act settle classifications carried on one work position. They are fixed at
+// admission and never select a public contract value.
+const (
+	settleActionAct       = "act"
+	settleActionGesture   = "gesture"
+	settleActionTextWrite = "text_write"
+	settleActionKeyEdit   = "key_edit"
+)
+
+// settleActionForOperation classifies one act operation into its convergence
+// tier. An omitted auto_submit is effectively true, so a text action only
+// reaches the write-only tier on an explicit false.
+func settleActionForOperation(operation *protocol.Operation) string {
+	if operation == nil {
+		return settleActionAct
+	}
+	switch operation.Type {
+	case "scroll", "swipe":
+		return settleActionGesture
+	case "text":
+		if !operation.EffectiveAutoSubmit() {
+			return settleActionTextWrite
+		}
+		return settleActionAct
+	case "key":
+		switch operation.Key {
+		case "DEL", "TAB", "DPAD_UP", "DPAD_DOWN":
+			return settleActionKeyEdit
+		}
+		return settleActionAct
+	default:
+		return settleActionAct
 	}
 }
 
@@ -167,11 +292,23 @@ func (e *Engine) captureSample(ctx context.Context, work *workState, session *se
 // or the frame/budget limits are exhausted. It always returns at least one
 // frame; running out of budget is not a failed acquisition. A revoked work or
 // an expired context is reported as stopped, and the caller must not publish.
+// The optional InitialDelay runs before the first sample and is interruptible
+// exactly like the quiet-window waits.
 func (e *Engine) settleCapture(ctx context.Context, work *workState, session *sessionState,
 	phase string, policy SettlePolicy) (*settleRun, *protocol.APIError) {
 	// not_sampled is the zero fact of a run that never reached its first
 	// comparison; every completed exit below overwrites it with the real reason.
 	run := &settleRun{started: time.Now(), stopReason: protocol.QualityStopNotSampled}
+	stopped := protocol.NewError(409, protocol.CodeStopped, "原会话已撤销")
+	if e.workRevoked(work) || ctx.Err() != nil {
+		return nil, stopped
+	}
+	if policy.InitialDelay > 0 && !pauseInterruptible(ctx, policy.InitialDelay) {
+		return nil, stopped
+	}
+	if e.workRevoked(work) || ctx.Err() != nil {
+		return nil, stopped
+	}
 	frame, apiErr := e.captureSample(ctx, work, session, phase)
 	if apiErr != nil {
 		return nil, apiErr

@@ -152,6 +152,18 @@ var planPublicationRetention = (*Engine).planRetentionWithPoolPressureLocked
 func (e *Engine) captureAndPublish(ctx context.Context, work *workState, session *sessionState,
 	forceFull bool, wantImage bool, phase string,
 	previousObs *observationState) (*protocol.Observation, *observationState, *protocol.APIError) {
+	return e.captureAndPublishWithSettle(ctx, work, session, forceFull, wantImage, phase,
+		previousObs, nil)
+}
+
+// captureAndPublishWithSettle is captureAndPublish with one explicit settle
+// policy. A nil policy resolves the fixed policy from the phase and the work's
+// action classification; an explicit policy is used by the text-partial
+// fallback, whose acquisition belongs to the write tier even when the original
+// text request was a submission.
+func (e *Engine) captureAndPublishWithSettle(ctx context.Context, work *workState, session *sessionState,
+	forceFull bool, wantImage bool, phase string, previousObs *observationState,
+	explicit *SettlePolicy) (*protocol.Observation, *observationState, *protocol.APIError) {
 	e.setWorkPhase(work, phase+".capture")
 	snapshot := e.sessionForWork(work)
 	if session == nil || snapshot == nil || snapshot.Epoch != session.Epoch {
@@ -175,7 +187,10 @@ func (e *Engine) captureAndPublish(ctx context.Context, work *workState, session
 	// else is read. The settle loop must not sit between the image read and the
 	// tree read: it would stretch the fixed image/tree span and turn a valid
 	// acquisition into image_stale.
-	policy := e.settlePolicy(phase)
+	policy := e.settlePolicyForWork(phase, work)
+	if explicit != nil {
+		policy = *explicit
+	}
 	var (
 		attempt = &imageAttempt{}
 		run     *settleRun

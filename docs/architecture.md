@@ -35,7 +35,7 @@ flowchart TB
         ENG --> AND
     end
 
-    ICLI -->|HTTP + Bearer + Contract 40| HTTP
+    ICLI -->|HTTP + Bearer + Contract 41| HTTP
     UI <-->|/v1/control/sync & stop| HTTP
     App -.->|监督 stdin/stdout 回执| MCP
     App -.->|监督 & 桥接 Shizuku| SVC
@@ -149,7 +149,9 @@ stateDiagram-v2
 4. **静态 5 码正交收口**：除参数校验、`node_not_found`/`node_disabled` 与 `text_target_uncertain` 外，静态拒绝收口为 `invalid_target`、`unsupported_node_action`、`ambiguous_point`、`no_safe_point`、`no_safe_trajectory`（至多 4 项 `candidates` + 至多 3 项 `blocking_refs`，静默语义不写 `auto_recovery`）。
 5. **认领后 Tier 1–5 重验与瞬态复检**：
    - 祖先链剔除多窗口合成显示根；Tier 1–3 双向唯一（Tier 3 去除可证透明层并要求非根强锚点）；Tier 2/3 对无自有文本的非叶点击/输入目标出现歧义时直接进入 Tier 5；否则先走 Tier 4（紧几何 ≥80% + E1/E2/E3 含数字骨架守恒）再到 Tier 5（同水平带 + L1/L2 + 强证据 + `bubble_colocated` 双节点纵向共同位移校验）。Tier 4/5 点击/输入落点另须通过全树遮挡证明 `tapFrameTier4OcclusionProven`。
-   - 首帧命中 7 类瞬态归因（`target_missing`/`lineage_changed`/`child_changed`/`scope_blocked`/`scroll_scope_changed`/`trajectory_blocked`/`point_changed`）时，经可中断 `150ms` 等待复检第 2 帧；第 2 帧自动恢复进入派发时发布 `Result.auto_recovery`（`transient_retry`/`text_rebind`/`container_rebind`）；重验失败交付新观察或返回统一 `phase=revalidate` 的 `409 target_changed`（含可选 `changed_ref`）。
+   - `text` 的认领后主重验（ref 与坐标路径）在目标新旧节点双侧均为 `Editable` 时忽略自身 `Text`（字段值）与 `Clickable`/`LongClickable`（聚焦/输入法相关）的翻转；`Description`、`Resource`、`Editable`、`Enabled`、`Password`、`Scrollable`、`Checked`/`Checkable`、祖先链、几何与安全落点仍严格。写后 `submit_ref` 执行绑定、普通 `tap`/`long_press` 自身文案（含数字计数）与 `bubble` 子标签不适用该放宽。
+   - 首帧命中 `target_missing`/`lineage_changed` 且静态计划可重锚时，先基于该合法首帧做一次纯内存 `text_rebind`/`container_rebind`；命中即以 `attempts=1` 进入派发并置 `tapFrame.rebound`，未命中保留瞬态复检机会。重锚守卫（STOP、显示代次、前台切换）返回非 `target_changed` 终结错误时立即结束，不等待复检。
+   - 其余首帧瞬态归因（`target_missing`/`lineage_changed`/`child_changed`/`scope_blocked`/`scroll_scope_changed`/`trajectory_blocked`/`point_changed`）经可中断 `150ms` 等待复检第 2 帧；第 2 帧通过或重锚成功进入派发时发布 `Result.auto_recovery`（`transient_retry`/`text_rebind`/`container_rebind`，`attempts` 为 `1` 或 `2`）；重验失败交付新观察或返回统一 `phase=revalidate` 的 `409 target_changed`（含可选 `changed_ref`，`recovery_attempted` 按实际尝试顺序去重）。
 
 </details>
 
@@ -187,7 +189,19 @@ flowchart LR
 <details>
 <summary>展开查看：收敛采样预算、compact 净化与 8 步裁剪、6 阶段保号与图片约束</summary>
 
-1. **收敛采样策略**：仅 `start`、`act` 后观察与 5 种 `app` 变更后观察执行收敛采样（连续 2 帧节点身份链、公开树规范编码与前台/几何摘要一致即停；静默窗口/总预算固定为 `act` 400ms/2s、`start` 300ms/1.5s、`app.open` 600ms/3s，预算耗尽照常发布末帧，结果记录 `observation.quality`）。`observe` 与重验交付不做采样（`unknown/0/not_sampled`）。
+1. **收敛采样策略**：仅 `start`、`act` 后观察与 5 种 `app` 变更后观察执行收敛采样（连续 2 帧节点身份链、公开树规范编码与前台/几何摘要一致即停）。每个策略固定持有 `InitialDelay`（首帧前可中断静默延后）、`MinSamples`、`MaxSamples`、`MinDwell` 与 `MaxBudget`；`act` 按动作分流，`text` 的 `auto_submit` 省略时按有效 `true` 归入转场档。预算耗尽照常发布末帧，结果记录 `observation.quality`：
+
+| 策略 | 覆盖路径 | `InitialDelay` | `MinSamples` | `MaxSamples` | `MinDwell` | `MaxBudget` |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `Act` | `tap`/`long_press`/`text(auto_submit=true)`/导航键（`BACK`/`HOME`/`ENTER`/`APP_SWITCH`/`ESCAPE`） | 120ms | 2 | 4 | 280ms | 2200ms |
+| `ActGesture` | `scroll`/`swipe` | 350ms | 2 | 4 | 250ms | 2500ms |
+| `ActTextWrite` | `text(auto_submit=false)` 与 `text` 部分结果重采 | 0ms | 2 | 3 | 200ms | 1400ms |
+| `ActKeyEdit` | `DEL`/`TAB`/`DPAD_UP`/`DPAD_DOWN` | 0ms | 2 | 3 | 200ms | 1400ms |
+| `AppAction` | `app.claim`/`app.handoff`/`app.close`/`app.kill` | 0ms | 2 | 5 | 400ms | 2000ms |
+| `Start` | `start` | 0ms | 2 | 4 | 300ms | 1500ms |
+| `OpenApp` | `open_app`/`app.open` | 0ms | 2 | 5 | 600ms | 3000ms |
+
+启用策略要求 `InitialDelay + (MinSamples-1)*MinDwell < MaxBudget`（严格小于），默认各档在名义等待下限外至少保留 `1000ms` 抓帧余量，慢帧不会跳过第 2 帧。`observe` 与重验交付不做采样（`unknown/0/not_sampled`）。
 2. **安全门禁与容量预算**：`CaptureMaxAge=15s`（超时报 `stale_screen`）；虚拟屏出现控制 App 报 `control_ui_on_virtual_display`；公开 full 上限 `128 KiB`，内部快照上限 `4 MiB`，留存总预算上限 `32 MiB`（超限报 `503 tree_too_large`）。
 3. **标签净化与 compact 投影**：
    - 构造期剔除固定零宽/占位码点并折叠残留空行、去除首尾空白（内部非占位换行与 `input.value` 原样保留）；`act`/`inspect`/`wait_for` 按对应口径读取原始或公开值。
@@ -296,4 +310,4 @@ flowchart LR
 
 ### 发布
 
-版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.51.0` / 契约 `40` / versionCode `53`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成并校验双清单（包含 `13` 工具的 `scripts/toolcatalog` 指纹，`-AllowDirtySource` 不可通过 `-VerifyOnly` 门禁）；`./scripts/verify-manifest.ps1` 拒绝脏工作树、提交不匹配或缺失产物的清单。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。
+版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.52.0` / 契约 `41` / versionCode `54`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成并校验双清单（包含 `13` 工具的 `scripts/toolcatalog` 指纹，`-AllowDirtySource` 不可通过 `-VerifyOnly` 门禁）；`./scripts/verify-manifest.ps1` 拒绝脏工作树、提交不匹配或缺失产物的清单。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。

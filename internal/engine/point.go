@@ -408,19 +408,21 @@ type pointProof struct {
 	original *device.Capture
 	fresh    *device.Capture
 	screen   device.Rect
+	options  actMatchOptions
 	budget   *matchBudget
 	counts   *resourceCounts
 	counted  bool
 }
 
 func newPointProof(ctx context.Context, revoked func() bool,
-	original, fresh *device.Capture, screen device.Rect) *pointProof {
+	original, fresh *device.Capture, screen device.Rect,
+	options actMatchOptions) *pointProof {
 	limits := defaultActMatchLimits()
 	candidateLimit := len(original.Nodes) + len(fresh.Nodes) +
 		maxPointHitSet*maxPointHitSet
 	return &pointProof{
 		ctx: ctx, revoked: revoked, original: original, fresh: fresh,
-		screen: screen,
+		screen: screen, options: options,
 		budget: &matchBudget{
 			ctx: ctx, candidateLimit: candidateLimit,
 			lineageLimit: limits.lineageLimit, lineageDepth: limits.lineageDepth,
@@ -530,7 +532,7 @@ func (proof *pointProof) pointTargetNodeCompatible(
 	if oldNode.DisplayID != newNode.DisplayID {
 		return false, true
 	}
-	compatible, _ := sameStructure(oldNode, newNode)
+	compatible, _ := sameStructureForAct(oldNode, newNode, proof.options)
 	if !compatible {
 		return false, true
 	}

@@ -605,6 +605,10 @@ type operationState struct {
 	// is taken ("scroll"). It is the only extra fact status(P) needs to know
 	// that a retained P was a controlled-scroll attempt. It is never overwritten.
 	ActAction string
+	// SettleAction is the fixed post-observation convergence classification of
+	// this act (settleActionAct/Gesture/TextWrite/KeyEdit). It is copied onto the
+	// work position at admission and never appears on the wire.
+	SettleAction string
 	// Effect is the bounded scroll-effect fact committed before the operation
 	// finishes. A frozen/finished operation never accepts a later value; the
 	// view projects unknown for a retained scroll fact without one.
@@ -691,6 +695,9 @@ type workState struct {
 	UI              *uiDispatchState
 	// Activity is the request-local control projection copied at admission.
 	Activity controlActivity
+	// SettleAction selects the act post-observation settle tier. Empty means the
+	// phase alone decides.
+	SettleAction string
 }
 
 type displayOwner struct {

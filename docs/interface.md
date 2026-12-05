@@ -8,7 +8,7 @@
 
 | 类别 | 端点 / 章节 | 说明 |
 | --- | --- | --- |
-| **全局规则** | [§1 接入约定](#1-接入约定) · [§2 结果分层与错误](#2-结果分层与错误) | 方法、认证、契约头 `40`、严格 JSON、结果对象与 HTTP 错误映射 |
+| **全局规则** | [§1 接入约定](#1-接入约定) · [§2 结果分层与错误](#2-结果分层与错误) | 方法、认证、契约头 `41`、严格 JSON、结果对象与 HTTP 错误映射 |
 | **会话控制** | [§3 `start`](#3-post-apistart) · [§4 `status`](#4-post-apistatus) · [§12 `keepalive`](#post-apikeepalive) · [§7 `end`](#7-post-apiend) | 会话创建、只读查询、租期显式覆盖与独立撤权收尾 |
 | **观察与等待** | [§5 `observe`](#5-post-apiobserve) · [§5.1 `snap`](#51-post-apisnap) · [§14 `wait_for`](#14-post-apiwait_for) · [§12 `inspect`](#post-apiinspect) | 观察树与附图、只读单图、服务端条件等待与历史补看 |
 | **交互与系统** | [§6 `act`](#6-post-apiact) · [§12 `app`](#post-apiapp) · [§12 `shell`](#post-apishell) | 界面操作（6 种动作）、应用生命周期（7 种 kind）与受管命令 |
@@ -25,7 +25,7 @@
 | **HTTP 方法** | 全部业务端点只接受 `POST`（除 `GET /health`）；其他方法返回 `405`，错误码 `invalid_request` |
 | **身份认证** | `/api/*` 用 `agent_token`；`/v1/control/*` 用 `control_token`；`Authorization: Bearer <token>` |
 | **身份隔离** | `agent_token` 不能访问 `/v1/control/*`，`control_token` 不能访问 `/api/*`；越权返回 `401 unauthorized` |
-| **共同契约** | `/api/*` 必须带 `X-Mobile-Use-Contract: 40`（精确相等）；缺失或不等返回 `409 contract_mismatch` |
+| **共同契约** | `/api/*` 必须带 `X-Mobile-Use-Contract: 41`（精确相等）；缺失或不等返回 `409 contract_mismatch` |
 | **预分配 `P`** | `/api/*` 可带 `X-Mobile-Use-Operation: P…`；缺省由服务端分配；`status` 不使用该头 |
 | **请求体上限** | 必须为单个 JSON 对象：`start`/`status`/`end`/`wait_for` `16 KiB`；`observe`/`shell`/`sync` `32 KiB`；`snap`/`inspect`/`keepalive`/`diagnose`/`app`/`stop` `8 KiB`；`act` `64 KiB`；`notify` `16 KiB` |
 | **响应头** | `Content-Type: application/json; charset=utf-8`，`Cache-Control: no-store` |
@@ -81,15 +81,16 @@ app, shell, wait, notification, diagnosis, cleanup, error, recovery
 
 | 成员 | 取值与含义 |
 | --- | --- |
-| `strategy` | `transient_retry`（第 1 帧瞬态失配经可中断 `150ms` 等待后第 2 帧原绑定通过） / `text_rebind`（`text` ref 第 2 帧按唯一稳定父 `resource-id` 或全树唯一静态非数字描述/占位子文本重锚） / `container_rebind`（`tap`/`long_press` 纯直接 ref 按全树唯一静态非数字文本与数字骨架 2/3 多重集覆盖重锚） |
+| `strategy` | `transient_retry`（第 1 帧瞬态失配经可中断 `150ms` 等待后第 2 帧原绑定通过） / `text_rebind`（`text` ref 在第 1 或第 2 帧按唯一稳定父 `resource-id` 或全树唯一静态非数字描述/占位子文本重锚） / `container_rebind`（`tap`/`long_press` 纯直接 ref 在第 1 或第 2 帧按全树唯一静态非数字文本与数字骨架 2/3 多重集覆盖重锚） |
 | `original_ref` | 请求的原始 `ref`（`target.ref` 或 `container.ref`）；纯坐标请求省略 |
-| `recovered_ref` | `transient_retry` 等于 `original_ref`；`rebind` 为第 2 帧公共 `ref`（仅诊断本次恢复，非后续引用）；纯坐标请求省略 |
-| `attempts` | 整数，固定 `2` |
+| `recovered_ref` | `transient_retry` 等于 `original_ref`；`rebind` 为第 1 或第 2 帧公共 `ref`（仅诊断本次恢复，非后续引用）；纯坐标请求省略 |
+| `attempts` | 整数，`1` 或 `2`：`1` 表示第 1 帧已取得合法替代绑定并直接重锚（省去 `150ms` 瞬态等待与第 2 帧采集），`2` 表示经第 2 帧瞬态复检或重锚恢复 |
 
 <details>
 <summary>展开查看：text_rebind 锚点统计与 auto_recovery 边界条件</summary>
 
-- `text_rebind` 的父 `resource-id` 支路要求原观察该父容器下原本只有请求这一个输入（旧父唯一性按原始 raw `Editable` 与公共正面积 `role=input` 节点并集统计；多栏则父锚不合格，退回全树静态文本支路），且第 2 帧该父下仅有唯一可用输入；全树静态文本支路不把可编辑输入框自身 `Text`（已输入值）当静态锚点，仅采信 `Description` 或不可编辑占位子文本。
+- `text_rebind` 的父 `resource-id` 支路要求原观察该父容器下原本只有请求这一个输入（旧父唯一性按原始 raw `Editable` 与公共正面积 `role=input` 节点并集统计；多栏则父锚不合格，退回全树静态文本支路），且第 1 或第 2 帧该父下仅有唯一可用输入；全树静态文本支路不把可编辑输入框自身 `Text`（已输入值）当静态锚点，仅采信 `Description` 或不可编辑占位子文本。
+- `text` 的认领后主重验（ref 与坐标路径）在**新旧节点双侧均为 `Editable`**时忽略可编辑节点自身 `Text`（字段值）以及 `Clickable`/`LongClickable`（聚焦/输入法相关能力位）的翻转；`Description`、`Resource`、`Editable`、`Enabled`、`Password`、`Scrollable`、`Checked`/`Checkable`、祖先链与几何仍严格比对，变化后的 `Text` 不作为身份证据。普通 `tap`/`long_press` 自身文案（含数字计数）保持严格比对。
 - `auto_recovery` 仅标记恢复路径，不改变 `outcome`、`error` 或后观察分层。
 
 </details>
@@ -287,14 +288,14 @@ app, shell, wait, notification, diagnosis, cleanup, error, recovery
 
 ### 认领后重验（`409 target_changed`）与零派发交付
 
-静态检查通过后取得唯一工作位 → `O` 单向 `ready→claimed` → 普通续期（`max(expires_at, now+2min)`）→ 锁外实时重验（至多读 2 帧：首帧命中 7 类瞬态归因经可中断 `150ms` 暂停复检第 2 帧；第 2 帧通过按 `Result.auto_recovery` 进入派发）。
+静态检查通过后取得唯一工作位 → `O` 单向 `ready→claimed` → 普通续期（`max(expires_at, now+2min)`）→ 锁外实时重验（至多读 2 帧：首帧命中 `target_missing`/`lineage_changed`、请求带 `ref` 且静态计划可重锚时，先基于已取得的合法首帧在纯内存中尝试一次重锚恢复；命中即以 `attempts=1` 进入派发，未命中再经可中断 `150ms` 暂停复检第 2 帧；其余瞬态归因直接复检第 2 帧。第 2 帧通过或重锚成功按 `Result.auto_recovery` 进入派发）。重锚守卫（STOP、显示代次、前台切换）返回非 `target_changed` 终结错误时立即结束，不等待复检。
 
 | 重验 `409 target_changed` 字段 | 条件与规则（固定 `phase="revalidate"`） |
 | --- | --- |
 | `phase` / `kind` / `reason` | 必出；`kind` 为 `tap`/`long_press`/`text`/`scroll`（raw `swipe` 保持既有起点错误形状，不带此组） |
 | `original_ref` | 请求带 `target.ref` 或 `container.ref` 时必出；纯坐标省略 |
 | `changed_ref` | 仅 `reason="lineage_changed"` 且能唯一定位首个确实缺失公开祖先（不含合成显示根与 `root`；`bubble_ancestor` 指原交互祖先）时可选给出 |
-| `recovery_attempted` | 第 2 次重验仍失败且实际进入过至少一次恢复尝试时给出（如 `["transient_retry","container_rebind"]`） |
+| `recovery_attempted` | 重验最终以 `target_changed` 失败且实际进入过至少一次恢复尝试时给出；按实际尝试的时间顺序去重（如首帧尝试重锚后再复检为 `["container_rebind","transient_retry"]`） |
 | `candidates` / `blocking_refs` | 仅首次响应成功交付新 `ready O` 时基于新帧计算出现（`status(P)` 与重复 `P` 永不出现） |
 
 **9 类封闭 `reason`**：`child_changed`、`target_missing`、`target_ambiguous`、`lineage_changed`、`capability_changed`、`scroll_scope_changed`、`trajectory_blocked`、`scope_blocked`、`point_changed`。
@@ -377,7 +378,7 @@ app, shell, wait, notification, diagnosis, cleanup, error, recovery
 ## 8. `POST /v1/control/sync`
 
 控制 App 每秒心跳同步接口，完整请求/响应示例及规则见 **[控制端协议 §2](control-protocol.md#2-心跳控制同步)**。核心要点：
-- 必填：`contract_version`（必须 `"40"`）、`app_instance_id`、`selected_mode`、`mode_generation`；App 应发 `app_version`/`mode_ready`/`stop_ready`/`notifications_enabled`/`background_running`，可选 `power_interactive`/`keyguard_locked`/`primary_display`/`display`/`display_lost`/`command_results`/`stop_pending`/`message_acks`。
+- 必填：`contract_version`（必须 `"41"`）、`app_instance_id`、`selected_mode`、`mode_generation`；App 应发 `app_version`/`mode_ready`/`stop_ready`/`notifications_enabled`/`background_running`，可选 `power_interactive`/`keyguard_locked`/`primary_display`/`display`/`display_lost`/`command_results`/`stop_pending`/`message_acks`。
 - 响应返回 `contract_version`、`service_instance_id`、`control`（单调 `revision`、`availability`、`session`、`work`、`last_work`、`cleanup`）、`commands`（每拍 ≤1 条显示命令）、`messages`（每拍 ≤8 条 / 32 KiB 正文）与条件性 `stop` 确认。
 
 ---
@@ -393,7 +394,7 @@ app, shell, wait, notification, diagnosis, cleanup, error, recovery
 无认证探活端点，仅表明进程可应答（不代表设备就绪或准入开放）：
 
 ```json
-{"status":"ok","contract_version":"40","service_instance_id":"…","release_version":"0.51.0"}
+{"status":"ok","contract_version":"41","service_instance_id":"…","release_version":"0.52.0"}
 ```
 
 ---
@@ -425,7 +426,7 @@ app, shell, wait, notification, diagnosis, cleanup, error, recovery
 ```
 
 - **固定编码顺序**：`status`、`id`、`origin`、`revision`、`captured_at`、`actionable_until`、`quality`、`screen`、`foreground`、`visual`、`tree_change`、`hint`、`tree`、`missing`、`image`、`error`。
-- **`quality`**：出现时固定 `state`（`stable`/`unstable`/`unknown`）、`samples`（有效可比帧数；`observe`/重验交付为 `0`，`act` 无图 ≤5/有图 ≤6，`start` ≤4，`app` 变更 ≤5）、`stop_reason`（`stable`/`max_samples`/`budget`/`unreadable`/`not_sampled`/`condition`/`timeout`）。`quality` 仅材料事实，不限制后续动作授权（`complete+unstable` 与 `partial+stable` 均合法）。
+- **`quality`**：出现时固定 `state`（`stable`/`unstable`/`unknown`）、`samples`（有效可比帧数；`observe`/重验交付为 `0`，`act` 默认无图 ≤4/有图 ≤5，`text(auto_submit=false)` 与轻量编辑键无图 ≤3/有图 ≤4，`start` ≤4，`app` 变更 ≤5）、`stop_reason`（`stable`/`max_samples`/`budget`/`unreadable`/`not_sampled`/`condition`/`timeout`）。`quality` 仅材料事实，不限制后续动作授权（`complete+unstable` 与 `partial+stable` 均合法）。
 - **`visual`（固定优先级四值闭集：`loading` > `image_heavy(<pct>%)` > `media_surface` > `sparse_tree`）**：
   - `full` 输出本次分类；`delta` 恒保留 `loading` 与 `wait_for` 终帧 `sparse_tree`，其余仅在与上一帧（或 `base`）分类不同时输出；无树观察无 `visual`。
 - **`tree_change`（仅 `act` 常规成功比较前后公开树与前景/屏幕语境）**：`unchanged`（紧凑树与完整树均同）、`detail_only`（紧凑树同但完整树不同）、`matched_base`（内容或语境有变但差分零差异命中历史基线；不是“未生效”）。常规变化输出非空差分/full 时省略。

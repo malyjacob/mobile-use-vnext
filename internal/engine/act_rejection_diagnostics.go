@@ -92,7 +92,14 @@ func (e *Engine) matchRejectedPublicTarget(ctx context.Context, original, publis
 	if kind == "scroll" {
 		match, state = e.probeActNodeWith(ctx, nil, before, after, want, actMatchOptionsForOperation(kind))
 	} else {
-		match, state = e.probeTapFrameNode(ctx, nil, before, after, want, false, tapFrameOptions{})
+		// A text rejection must locate its public target under the same
+		// relaxation the live revalidation used, otherwise a changed editable
+		// value would drop the blocking_refs/candidates attribution.
+		options := tapFrameOptions{}
+		if kind == "text" {
+			options.match = actMatchOptionsForOperation(kind)
+		}
+		match, state = e.probeTapFrameNode(ctx, nil, before, after, want, false, options)
 	}
 	if state != actProbeUnique {
 		return nil

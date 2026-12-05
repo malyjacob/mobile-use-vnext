@@ -56,6 +56,9 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 		e.logTextFinished(op, finalResult)
 	}()
 	e.setOperationReference(op, protocol.RecoveryReferenceO)
+	// The convergence tier is fixed before the work position is taken, so the
+	// post observation of this act can never inherit another action's policy.
+	e.setOperationSettleAction(op, settleActionForOperation(&req.Operation))
 	// The request shape is known before static planning: a rejection still
 	// reports the action, text length and direction without inventing a target.
 	e.setControlActivity(op, controlActBaseActivity(&req.Operation))
@@ -139,6 +142,8 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 	var tapFrame *tapFrame
 	var frame *scrollFrame
 	var revalidateErr *protocol.APIError
+	var autoRecovery *protocol.AutoRecoveryView
+	var attempted []string
 	attempt := 1
 	for ; attempt <= actRevalidateMaxAttempts; attempt++ {
 		if !e.actRevalidationAuthorized(work, op, obs) {
@@ -153,11 +158,49 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 				e.revalidateActTarget(work, obs, &req.Operation, point, tap, attempt)
 			tapTook += proofTook
 		}
-		if revalidateErr == nil || attempt == actRevalidateMaxAttempts ||
+		if revalidateErr == nil {
+			break
+		}
+		// Attempt 1 already holds a complete legal fresh frame. When the only
+		// failure is a lost target or lineage and the plan is rebindable, try the
+		// pure in-memory rebind before paying the transient 150ms wait and a
+		// second device read. A rebind that finds no unique replacement leaves
+		// the original transient error in place, so Attempt 2 still runs.
+		if attempt == 1 && revalidateErr.Code == protocol.CodeTargetChanged &&
+			hasActRevalidationDetails(req.Operation.Type) && fresh != nil {
+			reason, _ := revalidateErr.Details["reason"].(string)
+			if canRebindActTarget(req.Operation.Type, originalRef, reason, tap) {
+				decision, rebindErr := e.rebindActTarget(work, op, obs, fresh, tap,
+					req.Operation.Type, tap.targetRef, reason)
+				switch {
+				case rebindErr != nil && rebindErr.Code != protocol.CodeTargetChanged:
+					// A STOP, display or foreground terminal owns the result:
+					// never wait, never open Attempt 2.
+					revalidateErr = rebindErr
+				case rebindErr == nil && decision.Frame != nil:
+					tapFrame, revalidateErr = decision.Frame, nil
+					tapFrame.rebound = true
+					retryReason = reason
+					autoRecovery = &protocol.AutoRecoveryView{
+						Strategy: decision.Strategy, Attempts: 1,
+						OriginalRef: originalRef, RecoveredRef: decision.RecoveredRef,
+					}
+				default:
+					if decision.Attempted {
+						attempted = appendRecoveryAttempt(attempted, decision.Strategy)
+					}
+				}
+				if revalidateErr == nil || revalidateErr.Code != protocol.CodeTargetChanged {
+					break
+				}
+			}
+		}
+		if attempt == actRevalidateMaxAttempts ||
 			!isTransientRevalidateError(revalidateErr) || !e.actRevalidationAuthorized(work, op, obs) {
 			break
 		}
 		retryReason, _ = revalidateErr.Details["reason"].(string)
+		attempted = appendRecoveryAttempt(attempted, protocol.AutoRecoveryTransientRetry)
 		if !pauseInterruptible(work.Ctx, actRevalidateRetryDelay) {
 			break
 		}
@@ -165,8 +208,6 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 		fresh, tapFrame, frame = nil, nil, nil
 	}
 
-	var autoRecovery *protocol.AutoRecoveryView
-	var attempted []string
 	if !e.actRevalidationAuthorized(work, op, obs) {
 		revalidateErr = stoppedActRevalidation()
 	} else if attempt == actRevalidateMaxAttempts && hasActRevalidationDetails(req.Operation.Type) {
@@ -176,12 +217,11 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 				OriginalRef: originalRef, RecoveredRef: originalRef,
 			}
 		} else if revalidateErr.Code == protocol.CodeTargetChanged {
-			attempted = []string{protocol.AutoRecoveryTransientRetry}
 			reason, _ := revalidateErr.Details["reason"].(string)
 			if canRebindActTarget(req.Operation.Type, originalRef, reason, tap) {
 				decision, rebindErr := e.rebindActTarget(work, op, obs, fresh, tap, req.Operation.Type, tap.targetRef, reason)
 				if decision.Attempted {
-					attempted = append(attempted, decision.Strategy)
+					attempted = appendRecoveryAttempt(attempted, decision.Strategy)
 				}
 				if rebindErr != nil {
 					revalidateErr = rebindErr
@@ -735,8 +775,16 @@ func (e *Engine) revalidateActTarget(work *workState, obs *observationState,
 	}
 	started := time.Now()
 	revoked := func() bool { return e.workRevoked(work) }
-	frame, apiErr := e.revalidateTapTargetFrame(
-		work.Ctx, revoked, work.Projector, obs, capture, tap)
+	options := tapFrameOptions{}
+	if operation.Type == "text" {
+		// The pre-claim target of a text action is always the write target, not
+		// the submit binding. Its own value and focus-dependent tap
+		// capabilities may legitimately change between the observed and the
+		// fresh frame.
+		options.match = actMatchOptionsForOperation(operation.Type)
+	}
+	frame, apiErr := e.revalidateTapTargetFrameWith(
+		work.Ctx, revoked, work.Projector, obs, capture, tap, options)
 	took := time.Since(started)
 	if apiErr != nil {
 		return capture, nil, took, apiErr
@@ -768,7 +816,13 @@ func tapTargetChangedReason(reason string) *protocol.APIError {
 	return targetChangedError(reason, targetChangedMessage)
 }
 
-func sameNonCapabilityStructure(leftNode, rightNode *device.RawNode) (sameIdentity, capabilityChanged bool) {
+// sameNonCapabilityStructure reports whether two nodes have the same
+// non-capability identity and, when they do, whether they differ only in a
+// capability field. The text target policy relaxes the editable node's own Text
+// value and its focus-dependent Clickable/LongClickable flags; everything else
+// keeps the strict comparison.
+func sameNonCapabilityStructure(leftNode, rightNode *device.RawNode,
+	options actMatchOptions) (sameIdentity, capabilityChanged bool) {
 	if leftNode == nil || rightNode == nil {
 		return false, false
 	}
@@ -779,8 +833,12 @@ func sameNonCapabilityStructure(leftNode, rightNode *device.RawNode) (sameIdenti
 	}
 	left := structureKeyOf(leftNode)
 	right := structureKeyOf(rightNode)
-	if compareOptional(left.Text, right.Text) == triMismatch ||
-		compareOptional(left.Description, right.Description) == triMismatch ||
+	if !(options.ignoreEditableText && left.Editable && right.Editable) {
+		if compareOptional(left.Text, right.Text) == triMismatch {
+			return false, false
+		}
+	}
+	if compareOptional(left.Description, right.Description) == triMismatch ||
 		compareOptional(left.Resource, right.Resource) == triMismatch {
 		return false, false
 	}
@@ -791,14 +849,21 @@ func sameNonCapabilityStructure(leftNode, rightNode *device.RawNode) (sameIdenti
 	if left.Editable != right.Editable {
 		return true, true
 	}
-	for _, pair := range [][2]tri{
-		{left.Clickable, right.Clickable},
-		{left.LongClickable, right.LongClickable},
-		{left.Scrollable, right.Scrollable},
-		{left.Enabled, right.Enabled},
-		{left.Password, right.Password},
+	relaxedCaps := options.ignoreTextTapCapabilities && left.Editable && right.Editable
+	for _, pair := range []struct {
+		left, right tri
+		capability  bool
+	}{
+		{left.Clickable, right.Clickable, true},
+		{left.LongClickable, right.LongClickable, true},
+		{left.Scrollable, right.Scrollable, false},
+		{left.Enabled, right.Enabled, false},
+		{left.Password, right.Password, false},
 	} {
-		if compareTri(pair[0], pair[1]) == triMismatch {
+		if relaxedCaps && pair.capability {
+			continue
+		}
+		if compareTri(pair.left, pair.right) == triMismatch {
 			return true, true
 		}
 	}
@@ -847,7 +912,7 @@ func sameRawLineageKeys(original *device.Capture, oldIndex int,
 }
 
 func hasCapabilityOnlyFreshNode(ctx context.Context, original, fresh *device.Capture,
-	want *device.RawNode) (bool, bool) {
+	want *device.RawNode, options actMatchOptions) (bool, bool) {
 	if original == nil || fresh == nil || want == nil {
 		return false, false
 	}
@@ -872,7 +937,7 @@ func hasCapabilityOnlyFreshNode(ctx context.Context, original, fresh *device.Cap
 			return false, budget.stop == matchCancelled
 		}
 		candidate := &fresh.Nodes[freshIndex]
-		sameIdentity, capChanged := sameNonCapabilityStructure(want, candidate)
+		sameIdentity, capChanged := sameNonCapabilityStructure(want, candidate, options)
 		if !sameIdentity || !capChanged {
 			continue
 		}
@@ -895,13 +960,14 @@ func hasCapabilityOnlyFreshNode(ctx context.Context, original, fresh *device.Cap
 }
 
 func probeTapTargetChangedError(ctx context.Context, obs *observationState,
-	fresh *device.Capture, want *device.RawNode, state actProbeState, match actMatch) *protocol.APIError {
+	fresh *device.Capture, want *device.RawNode, state actProbeState, match actMatch,
+	options actMatchOptions) *protocol.APIError {
 	var original *device.Capture
 	if obs != nil && obs.Projection != nil {
 		original = obs.Projection.Capture
 	}
 	if state == actProbeNone && !match.lineageMismatch {
-		capChanged, cancelled := hasCapabilityOnlyFreshNode(ctx, original, fresh, want)
+		capChanged, cancelled := hasCapabilityOnlyFreshNode(ctx, original, fresh, want, options)
 		if cancelled {
 			return stoppedActRevalidation()
 		}
@@ -910,7 +976,7 @@ func probeTapTargetChangedError(ctx context.Context, obs *observationState,
 		}
 	}
 	apiErr := probeTargetChangedError(state, match, targetChangedMessage)
-	attachChangedRef(ctx, apiErr, obs, fresh, want)
+	attachChangedRef(ctx, apiErr, obs, fresh, want, options)
 	return apiErr
 }
 
@@ -955,7 +1021,7 @@ func (e *Engine) revalidateBubbleTapFrame(ctx context.Context,
 		return nil, tapHierarchyError()
 	case actProbeNone, actProbeAmbiguous:
 		return nil, probeTapTargetChangedError(
-			ctx, obs, fresh, plan.bubbleAncestorRaw, ancestorState, matchAncestor)
+			ctx, obs, fresh, plan.bubbleAncestorRaw, ancestorState, matchAncestor, opts.match)
 	default:
 		return nil, tapHierarchyError()
 	}
@@ -1095,7 +1161,7 @@ func (e *Engine) revalidateCoextensiveChildFrame(ctx context.Context,
 		return nil, tapHierarchyError()
 	case actProbeNone, actProbeAmbiguous:
 		return nil, probeTapTargetChangedError(
-			ctx, obs, fresh, plan.targetRaw, parentState, matchParent)
+			ctx, obs, fresh, plan.targetRaw, parentState, matchParent, opts.match)
 	default:
 		return nil, tapHierarchyError()
 	}
@@ -1109,7 +1175,7 @@ func (e *Engine) revalidateCoextensiveChildFrame(ctx context.Context,
 		return nil, tapHierarchyError()
 	case actProbeNone, actProbeAmbiguous:
 		return nil, probeTapTargetChangedError(
-			ctx, obs, fresh, plan.delegateRaw, delegateState, matchDelegate)
+			ctx, obs, fresh, plan.delegateRaw, delegateState, matchDelegate, opts.match)
 	default:
 		return nil, tapHierarchyError()
 	}
@@ -1261,7 +1327,7 @@ func (e *Engine) revalidateColocatedTapFrame(ctx context.Context,
 		return nil, tapHierarchyError()
 	case actProbeNone, actProbeAmbiguous:
 		return nil, probeTapTargetChangedError(
-			ctx, obs, fresh, plan.colocatedRaw, colocatedState, matchColocated)
+			ctx, obs, fresh, plan.colocatedRaw, colocatedState, matchColocated, opts.match)
 	default:
 		return nil, tapHierarchyError()
 	}
@@ -1493,7 +1559,7 @@ func (e *Engine) revalidateTapTargetFrameWith(ctx context.Context,
 		return nil, tapHierarchyError()
 	case actProbeNone, actProbeAmbiguous:
 		return nil, probeTapTargetChangedError(
-			ctx, obs, fresh, plan.targetRaw, matchState, match)
+			ctx, obs, fresh, plan.targetRaw, matchState, match, opts.match)
 	default:
 		return nil, tapHierarchyError()
 	}
@@ -1717,6 +1783,10 @@ func (e *Engine) provePointTarget(ctx context.Context, revoked func() bool,
 	if projector == nil {
 		return finish(protocol.NewError(503, protocol.CodeHierarchyFailed, "公开树构造失败"))
 	}
+	options := defaultActMatchOptions()
+	if operation != nil {
+		options = actMatchOptionsForOperation(operation.Type)
+	}
 	projection, err := projector.Preview(fresh)
 	if err != nil || projection == nil || projection.Tree == nil ||
 		projection.Tree.Root == nil || projection.Source == nil {
@@ -1735,7 +1805,7 @@ func (e *Engine) provePointTarget(ctx context.Context, revoked func() bool,
 		// interactive owner on both frames; nothing else is relaxed and the
 		// coordinates never move.
 		ownerProof := newPointProof(ctx, revoked, obs.Projection.Capture, fresh,
-			fresh.Display.Bounds())
+			fresh.Display.Bounds(), options)
 		return finish(ownerProof.provePointOwnerFallback(obs, projection,
 			freshNodes, point.x, point.y, operation))
 	}
@@ -1762,7 +1832,7 @@ func (e *Engine) provePointTarget(ctx context.Context, revoked func() bool,
 		freshIndices = append(freshIndices, index)
 	}
 	proof := newPointProof(ctx, revoked, obs.Projection.Capture, fresh,
-		fresh.Display.Bounds())
+		fresh.Display.Bounds(), options)
 	if operation != nil && operation.Type == "swipe" {
 		return finish(proof.proveSwipeSet(observedIndices, freshIndices, point.x, point.y))
 	}
@@ -1952,8 +2022,9 @@ func (e *Engine) dispatchText(work *workState, op *operationState, session *sess
 			want.HasEnabled && want.Enabled && want.HasPassword && !want.Password {
 			anchorFrame := obs.Projection.Capture
 			if frame.rebound {
-				// Rebind proved the replacement in Attempt 2. The ordinary
-				// focus binder still checks uniqueness and the original task.
+				// Rebind proved the replacement on the Attempt 1 or Attempt 2
+				// frame. The ordinary focus binder still checks uniqueness and
+				// the original task.
 				anchorFrame = frame.capture
 			}
 			var ok bool

@@ -230,25 +230,70 @@ func TestSettleStopsWithoutObservation(t *testing.T) {
 	}
 }
 
-func TestSettlePolicyIsSelectedByPhase(t *testing.T) {
+func TestSettlePolicyIsSelectedByPhaseAndAction(t *testing.T) {
 	h := settleHarness(t)
 	want := SettlePolicies{
-		Act:     SettlePolicy{Enabled: true, MinSamples: 2, MaxSamples: 5, MinDwell: 400 * time.Millisecond, MaxBudget: 2 * time.Second},
-		Start:   SettlePolicy{Enabled: true, MinSamples: 2, MaxSamples: 4, MinDwell: 300 * time.Millisecond, MaxBudget: 1500 * time.Millisecond},
-		OpenApp: SettlePolicy{Enabled: true, MinSamples: 2, MaxSamples: 5, MinDwell: 600 * time.Millisecond, MaxBudget: 3 * time.Second},
+		Act: SettlePolicy{Enabled: true, MinSamples: 2, MaxSamples: 4,
+			MinDwell: 280 * time.Millisecond, MaxBudget: 2200 * time.Millisecond,
+			InitialDelay: 120 * time.Millisecond},
+		ActGesture: SettlePolicy{Enabled: true, MinSamples: 2, MaxSamples: 4,
+			MinDwell: 250 * time.Millisecond, MaxBudget: 2500 * time.Millisecond,
+			InitialDelay: 350 * time.Millisecond},
+		ActTextWrite: SettlePolicy{Enabled: true, MinSamples: 2, MaxSamples: 3,
+			MinDwell: 200 * time.Millisecond, MaxBudget: 1400 * time.Millisecond},
+		ActKeyEdit: SettlePolicy{Enabled: true, MinSamples: 2, MaxSamples: 3,
+			MinDwell: 200 * time.Millisecond, MaxBudget: 1400 * time.Millisecond},
+		AppAction: SettlePolicy{Enabled: true, MinSamples: 2, MaxSamples: 5,
+			MinDwell: 400 * time.Millisecond, MaxBudget: 2 * time.Second},
+		Start: SettlePolicy{Enabled: true, MinSamples: 2, MaxSamples: 4,
+			MinDwell: 300 * time.Millisecond, MaxBudget: 1500 * time.Millisecond},
+		OpenApp: SettlePolicy{Enabled: true, MinSamples: 2, MaxSamples: 5,
+			MinDwell: 600 * time.Millisecond, MaxBudget: 3 * time.Second},
 	}
 	h.engine.cfg.Settle = want
-	for phase, expected := range map[string]SettlePolicy{
-		"act": want.Act, "start": want.Start, "open_app": want.OpenApp,
+	for action, expected := range map[string]SettlePolicy{
+		"":                    want.Act,
+		settleActionAct:       want.Act,
+		settleActionGesture:   want.ActGesture,
+		settleActionTextWrite: want.ActTextWrite,
+		settleActionKeyEdit:   want.ActKeyEdit,
 	} {
-		if got := h.engine.settlePolicy(phase); got != expected {
+		if got := h.engine.settlePolicyForWork("act", &workState{SettleAction: action}); got != expected {
+			t.Fatalf("act/%q policy = %+v, want %+v", action, got, expected)
+		}
+	}
+	for phase, expected := range map[string]SettlePolicy{
+		"start": want.Start, "open_app": want.OpenApp, "app.open": want.OpenApp,
+		"app.claim": want.AppAction, "app.handoff": want.AppAction,
+		"app.close": want.AppAction, "app.kill": want.AppAction,
+	} {
+		if got := h.engine.settlePolicyForWork(phase, &workState{}); got != expected {
 			t.Fatalf("%s policy = %+v, want %+v", phase, got, expected)
 		}
 	}
 	for _, phase := range []string{"observe", "shell"} {
-		if policy := h.engine.settlePolicy(phase); policy.Enabled {
+		if policy := h.engine.settlePolicyForWork(phase, &workState{}); policy.Enabled {
 			t.Fatalf("%s must not settle", phase)
 		}
+	}
+}
+
+// TestSettleActPolicyFallsBackToActForZeroValueTiers keeps the documented
+// unit-test compatibility: a set that only configures Act governs every act
+// tier when that tier is not enabled.
+func TestSettleActPolicyFallsBackToActForZeroValueTiers(t *testing.T) {
+	h := settleHarness(t)
+	act := SettlePolicy{Enabled: true, MinSamples: 2, MaxSamples: 3,
+		MinDwell: 10 * time.Millisecond, MaxBudget: time.Second}
+	h.engine.cfg.Settle = SettlePolicies{Act: act}
+	for _, action := range []string{settleActionAct, settleActionGesture,
+		settleActionTextWrite, settleActionKeyEdit} {
+		if got := h.engine.actSettlePolicy(action); got != act {
+			t.Fatalf("act/%q policy = %+v, want the Act fallback", action, got)
+		}
+	}
+	if got := h.engine.appActionSettlePolicy(); got != act {
+		t.Fatalf("app action policy = %+v, want the Act fallback", got)
 	}
 }
 
@@ -334,13 +379,20 @@ func TestSettleReadsImageAfterConvergence(t *testing.T) {
 }
 
 func TestSettlePolicyValidation(t *testing.T) {
-	valid := SettlePolicy{Enabled: true, MinSamples: 2, MaxSamples: 4, MinDwell: 100 * time.Millisecond, MaxBudget: time.Second}
+	valid := SettlePolicy{Enabled: true, MinSamples: 2, MaxSamples: 4,
+		MinDwell: 100 * time.Millisecond, MaxBudget: time.Second,
+		InitialDelay: 50 * time.Millisecond}
 	cases := map[string]SettlePolicies{
 		"max samples below two":   {Act: SettlePolicy{Enabled: true, MinSamples: 2, MaxSamples: 1, MaxBudget: time.Second}},
 		"min samples below two":   {Act: SettlePolicy{Enabled: true, MinSamples: 1, MaxSamples: 4, MaxBudget: time.Second}},
 		"min samples above max":   {Act: SettlePolicy{Enabled: true, MinSamples: 5, MaxSamples: 4, MaxBudget: time.Second}},
 		"dwell above budget":      {Act: SettlePolicy{Enabled: true, MinSamples: 2, MaxSamples: 4, MinDwell: 2 * time.Second, MaxBudget: time.Second}},
+		"negative initial delay":  {Act: SettlePolicy{Enabled: true, MinSamples: 2, MaxSamples: 4, InitialDelay: -time.Millisecond, MaxBudget: time.Second}},
+		"zero budget":             {Act: SettlePolicy{Enabled: true, MinSamples: 2, MaxSamples: 4, MaxBudget: 0}},
 		"budget above limit":      {OpenApp: SettlePolicy{Enabled: true, MinSamples: 2, MaxSamples: 5, MaxBudget: 4 * time.Second}},
+		"zero margin is rejected": {Act: SettlePolicy{Enabled: true, MinSamples: 2, MaxSamples: 4, MinDwell: time.Second, MaxBudget: time.Second}},
+		"delay makes margin zero": {Act: SettlePolicy{Enabled: true, MinSamples: 2, MaxSamples: 4,
+			InitialDelay: 900 * time.Millisecond, MinDwell: 100 * time.Millisecond, MaxBudget: time.Second}},
 		"disabled tier is exempt": {Act: SettlePolicy{}},
 	}
 	if err := valid.validate(); err != nil {
@@ -357,6 +409,30 @@ func TestSettlePolicyValidation(t *testing.T) {
 	}
 }
 
+// TestDefaultSettlePoliciesLeaveCaptureMargin fixes the production budget
+// slack: every enabled tier keeps at least one real second for frame reads and
+// scheduling variance beyond its nominal pure-wait floor.
+func TestDefaultSettlePoliciesLeaveCaptureMargin(t *testing.T) {
+	policies := DefaultSettlePolicies()
+	for name, policy := range map[string]SettlePolicy{
+		"act":            policies.Act,
+		"act_gesture":    policies.ActGesture,
+		"act_text_write": policies.ActTextWrite,
+		"act_key_edit":   policies.ActKeyEdit,
+		"app_action":     policies.AppAction,
+		"start":          policies.Start,
+		"open_app":       policies.OpenApp,
+	} {
+		if !policy.Enabled {
+			t.Fatalf("%s must be enabled by default", name)
+		}
+		floor := policy.InitialDelay + time.Duration(policy.MinSamples-1)*policy.MinDwell
+		if margin := policy.MaxBudget - floor; margin < time.Second {
+			t.Fatalf("%s capture margin = %s, want at least 1s", name, margin)
+		}
+	}
+}
+
 // TestSettleBudgetFitsWorkWindow keeps one convergence wait a small fraction of
 // the operation it belongs to, so a settle run can never dominate the phase.
 func TestSettleBudgetFitsWorkWindow(t *testing.T) {
@@ -367,9 +443,13 @@ func TestSettleBudgetFitsWorkWindow(t *testing.T) {
 		policy SettlePolicy
 		window time.Duration
 	}{
-		"start":    {cfg.Settle.Start, startWindow},
-		"act":      {cfg.Settle.Act, actionWindow},
-		"open_app": {cfg.Settle.OpenApp, actionWindow},
+		"start":          {cfg.Settle.Start, startWindow},
+		"act":            {cfg.Settle.Act, actionWindow},
+		"act_gesture":    {cfg.Settle.ActGesture, actionWindow},
+		"act_text_write": {cfg.Settle.ActTextWrite, actionWindow},
+		"act_key_edit":   {cfg.Settle.ActKeyEdit, actionWindow},
+		"app_action":     {cfg.Settle.AppAction, actionWindow},
+		"open_app":       {cfg.Settle.OpenApp, actionWindow},
 	} {
 		if entry.policy.MaxBudget*10 > entry.window {
 			t.Fatalf("%s budget %s exceeds a tenth of its work window %s",

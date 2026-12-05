@@ -9,7 +9,7 @@
 flowchart LR
     Host["MCP 宿主<br/>(RikkaHub / Cursor / Antigravity / Claude)"] -->|POST /mcp + Bearer + 可选 Result-Mode| Adapter["cmd/device-mcp (127.0.0.1:18882)"]
     Adapter -->|strict decode + P 预分配| Client["internal/client"]
-    Client -->|POST /api/tool + Contract 40| Service["device-service (127.0.0.1:18880)"]
+    Client -->|POST /api/tool + Contract 41| Service["device-service (127.0.0.1:18880)"]
     Adapter -.->|文本投影| Text["result v4 + tree v5 / inspect v3 / shell v2 + ImageContent"]
     Adapter -.->|结构化投影| Struct["structuredContent (无损 Result JSON) + ImageContent"]
 ```
@@ -198,9 +198,9 @@ end result
   error.details={"stage":"submit","reason":"submit_target_unconfirmed","dispatch":{"focus":"not_attempted","write":"dispatched","submit":"not_attempted"}}
   end result
   ```
-- **`auto_recovery` 示例**（`transient_retry`/`text_rebind`/`container_rebind`；`recovered_ref` 仅用于诊断本次恢复，纯坐标省略 ref）：
+- **`auto_recovery` 示例**（`transient_retry`/`text_rebind`/`container_rebind`；`recovered_ref` 仅用于诊断本次恢复，纯坐标省略 ref；`attempts` 为 `1` 或 `2`，`1` 表示第 1 帧已直接重锚）：
   ```text
-  auto_recovery strategy=text_rebind original_ref=n7 recovered_ref=n19 attempts=2
+  auto_recovery strategy=text_rebind original_ref=n7 recovered_ref=n19 attempts=1
   ```
 - **核心单行模板**：
   - `notify [id=…] [saved=…] [state=…]` / `notify.error …`

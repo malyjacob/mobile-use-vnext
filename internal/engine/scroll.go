@@ -1811,7 +1811,8 @@ func (e *Engine) revalidateScrollTarget(work *workState, obs *observationState,
 	case actProbeNone, actProbeAmbiguous:
 		e.actTargetLog(work.OperationID, actTargetProbeOutcome(matchState), 0, attempt)
 		changedErr := probeTargetChangedError(matchState, match, "滚动容器或实际轨迹已变化，本次未派发")
-		attachChangedRef(work.Ctx, changedErr, obs, capture, plan.container)
+		attachChangedRef(work.Ctx, changedErr, obs, capture, plan.container,
+			actMatchOptionsForOperation("scroll"))
 		reason, _ := changedErr.Details["reason"].(string)
 		e.logScrollRevalidate(work.OperationID, false, false, false, false, qualityState, reason)
 		return capture, nil, changedErr

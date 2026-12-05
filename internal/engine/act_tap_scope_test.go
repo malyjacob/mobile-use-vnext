@@ -537,6 +537,10 @@ func newTapScopeHarnessWithLogger(t *testing.T, logger *eventlog.Logger) *harnes
 	h := newHarnessWithLogger(t, true, logger)
 	h.engine.cfg.Settle.Start.Enabled = false
 	h.engine.cfg.Settle.Act.Enabled = false
+	h.engine.cfg.Settle.ActGesture.Enabled = false
+	h.engine.cfg.Settle.ActTextWrite.Enabled = false
+	h.engine.cfg.Settle.ActKeyEdit.Enabled = false
+	h.engine.cfg.Settle.AppAction.Enabled = false
 	h.engine.cfg.Settle.OpenApp.Enabled = false
 	return h
 }

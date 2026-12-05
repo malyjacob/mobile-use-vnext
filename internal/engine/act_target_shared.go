@@ -290,7 +290,8 @@ func hasValidDirectNonInteractivePath(view *tapPublicView, target, hit *protocol
 // error: an unresolvable or ambiguous change omits the detail rather than
 // guessing.
 func attachChangedRef(ctx context.Context, apiErr *protocol.APIError,
-	obs *observationState, fresh *device.Capture, want *device.RawNode) {
+	obs *observationState, fresh *device.Capture, want *device.RawNode,
+	options actMatchOptions) {
 	if apiErr == nil || obs == nil || obs.Projection == nil ||
 		obs.Projection.Capture == nil || obs.Projection.Tree == nil ||
 		fresh == nil || want == nil {
@@ -303,7 +304,7 @@ func attachChangedRef(ctx context.Context, apiErr *protocol.APIError,
 	if _, exists := apiErr.Details["changed_ref"]; exists {
 		return
 	}
-	if ref := changedPublicAncestorRef(ctx, obs, fresh, want); ref != "" {
+	if ref := changedPublicAncestorRef(ctx, obs, fresh, want, options); ref != "" {
 		apiErr.WithDetail("changed_ref", ref)
 	}
 }
@@ -315,7 +316,7 @@ func attachChangedRef(ctx context.Context, apiErr *protocol.APIError,
 // ref and therefore never masquerades as a public layer: the search continues
 // outward until a level is uniquely locatable. "" means "not provable".
 func changedPublicAncestorRef(ctx context.Context, obs *observationState,
-	fresh *device.Capture, want *device.RawNode) string {
+	fresh *device.Capture, want *device.RawNode, options actMatchOptions) string {
 	original := obs.Projection.Capture
 	oldIndex := indexOf(original, want)
 	if oldIndex < 0 {
@@ -326,7 +327,7 @@ func changedPublicAncestorRef(ctx context.Context, obs *observationState,
 		ctx: ctx, candidateLimit: len(original.Nodes) + len(fresh.Nodes),
 		lineageLimit: limits.lineageLimit, lineageDepth: limits.lineageDepth,
 	}
-	candidate, ok := changedStructureCandidate(original, oldIndex, fresh, budget)
+	candidate, ok := changedStructureCandidate(original, oldIndex, fresh, budget, options)
 	if !ok {
 		return ""
 	}
@@ -382,7 +383,7 @@ const maxChangedRefAncestors = 64
 // than one candidate leaves the change unattributable. The scan is budget-and-
 // ctx bounded.
 func changedStructureCandidate(original *device.Capture, oldIndex int,
-	fresh *device.Capture, budget *matchBudget) (int, bool) {
+	fresh *device.Capture, budget *matchBudget, options actMatchOptions) (int, bool) {
 	if original == nil || fresh == nil || budget == nil || oldIndex < 0 ||
 		oldIndex >= len(original.Nodes) {
 		return -1, false
@@ -398,7 +399,7 @@ func changedStructureCandidate(original *device.Capture, oldIndex int,
 		if node.DisplayID != want.DisplayID {
 			continue
 		}
-		if compatible, _ := sameStructure(want, node); !compatible {
+		if compatible, _ := sameStructureForAct(want, node, options); !compatible {
 			continue
 		}
 		if want.Bounds != node.Bounds &&

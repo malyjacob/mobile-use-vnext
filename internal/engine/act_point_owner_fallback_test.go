@@ -155,7 +155,7 @@ func pointFallbackPrepareRevoked(t *testing.T, original, fresh device.Capture,
 		obs: obs, projection: freshProjection, fresh: &fresh,
 		oldHits:    resolvePointSet(oldProjection.Tree.Root, x, y),
 		freshNodes: resolvePointSet(freshProjection.Tree.Root, x, y),
-		proof:      newPointProof(context.Background(), revoked, oldProjection.Capture, &fresh, fresh.Display.Bounds()),
+		proof:      newPointProof(context.Background(), revoked, oldProjection.Capture, &fresh, fresh.Display.Bounds(), defaultActMatchOptions()),
 		x:          x, y: y, operation: operation,
 	}
 }

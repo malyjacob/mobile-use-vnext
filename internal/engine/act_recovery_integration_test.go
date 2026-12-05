@@ -139,7 +139,7 @@ func TestActRecoveryRebindDispatch(t *testing.T) {
 					h.device.scriptCaptures(freshStep)
 					result := h.actWith(t, "Pwrappermissing", request)
 					requireActRejectionDetails(t, result, "text", request.Operation.Target.Ref, targetChangedReasonTargetMissing)
-					requireRecoveryAttempts(t, result, protocol.AutoRecoveryTransientRetry, protocol.AutoRecoveryTextRebind)
+					requireRecoveryAttempts(t, result, protocol.AutoRecoveryTextRebind, protocol.AutoRecoveryTransientRetry)
 					proposalRequireNoDispatch(t, h)
 					return
 				}
@@ -164,13 +164,14 @@ func TestActRecoveryRebindDispatch(t *testing.T) {
 				result := h.actWith(t, "Pstrategy", request)
 				proposalRequireExecuted(t, result)
 				if result.AutoRecovery == nil || result.AutoRecovery.Strategy != strategy ||
-					result.AutoRecovery.Attempts != 2 || result.AutoRecovery.OriginalRef != request.Operation.Target.Ref ||
+					result.AutoRecovery.Attempts != 1 || result.AutoRecovery.OriginalRef != request.Operation.Target.Ref ||
 					result.AutoRecovery.RecoveredRef != wantRef {
-					t.Fatalf("auto_recovery = %+v, want %s to Attempt 2 ref %s", result.AutoRecovery, strategy, wantRef)
+					t.Fatalf("auto_recovery = %+v, want %s on Attempt 1 to ref %s", result.AutoRecovery, strategy, wantRef)
 				}
-				// Two revalidation probes and the ordinary post-action observation.
-				if got := h.device.probeCount() - probes; got != 3 {
-					t.Fatalf("display probes = %d, want two revalidation probes and one post-action probe", got)
+				// The Attempt 1 frame is rebound in memory; only the ordinary
+				// post-action observation reads another frame.
+				if got := h.device.probeCount() - probes; got != 2 {
+					t.Fatalf("display probes = %d, want one revalidation probe and one post-action probe", got)
 				}
 				if text {
 					if len(h.device.taps) != 0 || len(h.device.texts) != 1 || len(h.device.keys) != 0 {
@@ -238,7 +239,7 @@ func TestActRecoveryTextRebindFromPlaceholderAndColocated(t *testing.T) {
 				result := h.actWith(t, "Ptextrebindplaceholder", request)
 				proposalRequireExecuted(t, result)
 				want := protocol.AutoRecoveryView{Strategy: protocol.AutoRecoveryTextRebind,
-					Attempts: 2, OriginalRef: placeholder.Ref, RecoveredRef: freshEditorRef}
+					Attempts: 1, OriginalRef: placeholder.Ref, RecoveredRef: freshEditorRef}
 				if result.AutoRecovery == nil || *result.AutoRecovery != want {
 					t.Fatalf("auto_recovery = %+v, want %+v", result.AutoRecovery, want)
 				}
@@ -276,7 +277,7 @@ func TestActRecoveryRebindRejectsAmbiguousOrBlocked(t *testing.T) {
 				}))
 				result := h.actWith(t, "PunsafeRebind", h.tapRefRequest(t, start.Observation.ID, card.Ref))
 				requireActRejectionDetails(t, result, "tap", card.Ref, reason)
-				requireRecoveryAttempts(t, result, protocol.AutoRecoveryTransientRetry, protocol.AutoRecoveryContainerRebind)
+				requireRecoveryAttempts(t, result, protocol.AutoRecoveryContainerRebind, protocol.AutoRecoveryTransientRetry)
 				proposalRequireNoDispatch(t, h)
 			})
 		})
@@ -320,8 +321,8 @@ func TestActRecoveryStopsAtRebindBoundary(t *testing.T) {
 		var previews int
 		h.engine.projector = tapPreviewFuncProjector{Projector: projector, preview: func(capture *device.Capture) (*Projection, error) {
 			previews++
-			if got := h.device.probeCount() - probes; got != 2 {
-				t.Fatalf("rebind preview started after %d probes, want two", got)
+			if got := h.device.probeCount() - probes; got != 1 {
+				t.Fatalf("rebind preview started after %d probes, want one", got)
 			}
 			preview, err := projector.Preview(capture)
 			if _, stopErr := h.engine.Stop(context.Background(), &protocol.ControlStopRequest{
@@ -585,7 +586,7 @@ func TestActRecoveryRejectedDiagnostics(t *testing.T) {
 		h.device.scriptCaptures(page("new_panel", true))
 		result := h.actWith(t, "PlineageText", textFlowRequest(start.Observation.ID, input.Ref, "test", nil))
 		requireActRejectionDetails(t, result, "text", input.Ref, targetChangedReasonLineageChanged)
-		requireRecoveryAttempts(t, result, protocol.AutoRecoveryTransientRetry, protocol.AutoRecoveryTextRebind)
+		requireRecoveryAttempts(t, result, protocol.AutoRecoveryTextRebind, protocol.AutoRecoveryTransientRetry)
 		targetProofRequireDetailsString(t, result, "changed_ref", panel.Ref)
 		requireTextInput(t, result, protocol.TextInputNotExecuted, protocol.TextInputNotExecuted)
 		proposalRequireNoDispatch(t, h)
@@ -658,7 +659,7 @@ func TestActRecoveryRejectedDiagnostics(t *testing.T) {
 		h.device.scriptCaptures(page(300, "new_editor"))
 		result := h.actWith(t, "PkeyboardText", textFlowRequest(start.Observation.ID, old.Ref, "test", nil))
 		requireActRejectionDetails(t, result, "text", old.Ref, targetChangedReasonTargetMissing)
-		requireRecoveryAttempts(t, result, protocol.AutoRecoveryTransientRetry, protocol.AutoRecoveryTextRebind)
+		requireRecoveryAttempts(t, result, protocol.AutoRecoveryTextRebind, protocol.AutoRecoveryTransientRetry)
 		if candidate := requireDeliveredActCandidate(t, h, result, "new_editor"); candidate["relation"] != candidateRelationCompeting {
 			t.Fatalf("keyboard displacement did not fall back to page: %v", candidate)
 		}

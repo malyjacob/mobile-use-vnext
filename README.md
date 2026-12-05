@@ -2,8 +2,8 @@
 
 > **把整套 Android AI 控制能力装进一个 APK —— 独立后台虚拟屏运行、只读实时预览、低 Token 树差分、物理级即时 STOP，原生开箱支持 Streamable HTTP MCP。**
 
-![Release](https://img.shields.io/badge/release-v0.51.0-2563eb?style=flat-square)
-![Contract](https://img.shields.io/badge/contract-v40-0ea5e9?style=flat-square)
+![Release](https://img.shields.io/badge/release-v0.52.0-2563eb?style=flat-square)
+![Contract](https://img.shields.io/badge/contract-v41-0ea5e9?style=flat-square)
 ![Android](https://img.shields.io/badge/Android-16%2B%20(API%2036)%20%7C%20ARM64-3ddc84?style=flat-square)
 ![Go](https://img.shields.io/badge/Go-1.27.1%20(jsonv2)-00add8?style=flat-square)
 ![MCP](https://img.shields.io/badge/MCP-Streamable%20HTTP-7c3aed?style=flat-square)
@@ -55,7 +55,7 @@ flowchart LR
 
         Rikka -->|Streamable HTTP + Bearer| MCP
         ADB -->|Streamable HTTP + Bearer| MCP
-        ADB -.->|裸 HTTP + Contract 40| Engine
+        ADB -.->|裸 HTTP + Contract 41| Engine
         MCP -->|Go Client| Engine
         App <-->|"/v1/control/sync · stop"| Engine
         Engine <-->|"Unix Socket + 固定 u2.jar / applist.dex"| Shizuku
@@ -85,7 +85,7 @@ flowchart LR
 | 接入入口 | 手机本机直连地址 | 电脑经 ADB 转发地址 | 请求认证与契约头 |
 | --- | --- | --- | --- |
 | **Streamable HTTP MCP（推荐）** | `http://127.0.0.1:18882/mcp` | `http://127.0.0.1:18883/mcp` | `Authorization: Bearer <接入密钥>` |
-| **裸 HTTP REST API** | `http://127.0.0.1:18880/api/<tool>` | `http://127.0.0.1:18881/api/<tool>` | `Authorization: Bearer <接入密钥>` + `X-Mobile-Use-Contract: 40` |
+| **裸 HTTP REST API** | `http://127.0.0.1:18880/api/<tool>` | `http://127.0.0.1:18881/api/<tool>` | `Authorization: Bearer <接入密钥>` + `X-Mobile-Use-Contract: 41` |
 
 电脑端端口转发命令：
 
@@ -124,7 +124,7 @@ adb forward tcp:18883 tcp:18882
 
 ## 环境要求与设计边界
 
-- **版本基线**（定义于 [release/versions.json](release/versions.json)）：发行版本 `0.51.0` · 共同契约 `40` · Android versionCode `53`。
+- **版本基线**（定义于 [release/versions.json](release/versions.json)）：发行版本 `0.52.0` · 共同契约 `41` · Android versionCode `54`。
 - **手机环境**：ARM64（`arm64-v8a`）、**Android 16（API 36）或更高版本**、已启动并授权的 Shizuku（Shell UID 2000 与 Root UID 0 均支持虚拟屏与主屏模式）。
 - **工具链要求**（源码构建）：Go `1.27.1`（启用 `GOEXPERIMENT=jsonv2`，构建目标 `linux/arm64`、`CGO_ENABLED=0`）、JDK 17、Android SDK 平台 `37.0` + build-tools `36.0.0`、Node 24 + pnpm 11。
 - **清晰边界**：

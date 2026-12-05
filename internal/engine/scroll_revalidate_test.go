@@ -734,7 +734,7 @@ func TestScrollStopDuringSettleKeepsExecutedFacts(t *testing.T) {
 	h.device.scriptCaptures(page)
 	// Make the post-settle quiet window long enough to interleave STOP
 	// deterministically inside it.
-	h.engine.cfg.Settle.Act.MinDwell = 1500 * time.Millisecond
+	h.engine.cfg.Settle.ActGesture.MinDwell = 1500 * time.Millisecond
 
 	done := h.actAsync("Pstops", start.Observation.ID, protocol.Operation{
 		Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: container},
