@@ -15,7 +15,7 @@
 | 已单测 | `test-nonengine` 17 包全过；`test-engine` 6 组 829 项全过；`go vet ./...`、`linux/arm64` 交叉编译、`generate-version -Check` 通过 |
 | 已构建与磁盘替换 | `build/release/control.apk` `22,891,749 B`、SHA-256 `1c59ac42e9817fff90dd04855c578b04b6057c285533dee6612bc55db126c5e3`；`build/mcp-probe.exe` `9,989,120 B`、SHA-256 `596d979e513b67807e83e9c38c471755ba59e0736a05c89593d81fa66722fd64`；双清单 `PASS` |
 | 已安装（真机） | `adb install -r build/release/control.apk` 返回 `Success`；`versionCode=54`、`versionName=0.52.0`；`/health` 返回 `0.52.0`/`41`；原接入密钥、控制同步与账本继续可用（App 私有数据保留，未卸载、未清库） |
-| 已实测 | 文本值外部变化后 `text` 首帧直通（无 `409`、无 `auto_recovery`）；设置搜索转场、`scroll` 惯性、`text(auto_submit=false)`、`act(image=true)` 与 `end` 清理闭环；独立 Windows 探针 `RESULT PASS` |
+| 已实测 | 文本值外部变化后 `text` 首帧直通（无 `409`、无 `auto_recovery`）；设置搜索转场、`scroll` 惯性、`text(auto_submit=false)`、`act(image=true)` 与 `end` 清理闭环；关闭系统动画后复测转场/返回/纯写达到 2 帧；独立 Windows 探针 `RESULT PASS` |
 | 未覆盖 | 实机安全构造“原位替换输入框”以触发 `attempts=1` 重锚；`long_press`/`bubble` 子标签未逐一实机构造（单测覆盖）；依赖 Agent 宿主配置与重连由用户处理 |
 
 ## 2. 实现与测试
@@ -110,6 +110,23 @@ RESULT PASS host-tools release=0.52.0 contract=41 source_commit=a0d8a8ec281d5c11
 ### 4.3 图片与收尾
 
 `act(image=true)` 交付完整 JPEG（`466×1024`、`image/jpeg`、无 `image.error`），总耗时由 2.607s 降至 2.332s；带图刷新使 `samples=5`，符合默认 `Act` 上限 4 + 一次图片刷新。`end` 后首次响应 `cleanup=pending`，随后 `status {}` 为 `cleanup.state=complete`（`execution`/`tasks`/`recents`/`display` 均 `confirmed`），`can_start=true`。
+
+### 4.4 关闭系统动画复测
+
+在设备开发者选项中把 `window_animation_scale`、`transition_animation_scale`、`animator_duration_scale` 全部设为 `0.0` 后，用同一最终 `0.52.0/41/54` APK 复跑同一路径（新会话）：
+
+| 场景 | 动画开启 | 动画关闭 |
+| --- | --- | --- |
+| `start` | 2811ms，stable/2 | 2264ms，stable/2 |
+| `app.open` 设置 | 2277ms，stable/3 | 2233ms，stable/3 |
+| 点开设置搜索 | 1199ms，stable/3 | 1014ms，stable/2 |
+| `text(auto_submit=false)` 写入 | 1023ms，stable/3 | 736ms，stable/2 |
+| `key BACK` | 1340ms，stable/3 | 929ms，stable/2 |
+| 设置列表 `scroll(down)` | 2148ms，unstable/4/max_samples，`observed` | 2133ms，unstable/4/max_samples，`observed` |
+| 顶端边界 `scroll(up)` | 1799–2094ms，stable/3，`not_observed` | 1889–1976ms，stable/3，`not_observed` |
+| `tap + image=true` | 2332ms，unstable/5/max_samples | 2011ms，stable/3，JPEG `466×1024` |
+
+结论：系统动画关闭后，转场（搜索）、返回和纯写均达到 2 帧，说明 `Act` 的 `InitialDelay=120ms` 在无动画时已能跳过起跳段；`scroll` 仍为 4 帧，因为列表惯性 fling 属于滚动物理而非系统动画，改变动画缩放不缩短其滑行时间，边界仍稳定产出 `not_observed`，未退化为 `unknown`。本轮未修改默认毫秒值：有动画设备仍需 3 帧收敛，但相对 0.51 已减少帧数与耗时。
 
 ## 5. 独立探针
 
