@@ -518,10 +518,11 @@ func swipePointNodeCompatible(oldRaw, newRaw *device.RawNode, x, y int,
 		newArea*actSwipePointMaxAreaRatio >= oldArea
 }
 
-// pointTargetNodeCompatible is the coordinate tap/long_press/text edge rule: the
-// target's own structure stays strictly equal and two geometry tiers are tried.
-// Tier A accepts a stable raw lineage with relaxed geometry; tier B is the
-// anti-rebuild fallback: tight bidirectional coverage plus strong semantics.
+// pointTargetNodeCompatible is the coordinate tap/long_press/text edge rule.
+// The target's own structure is strict except for the coordinate text policy,
+// which relaxes an editable node's own Text and Clickable/LongClickable. Two
+// geometry tiers are tried: tier A accepts a stable raw lineage with relaxed
+// geometry; tier B is the anti-rebuild fallback with strong semantics.
 func (proof *pointProof) pointTargetNodeCompatible(
 	oldIndex, newIndex, x, y int) (bool, bool) {
 	if !proof.budget.consumeCandidate() {

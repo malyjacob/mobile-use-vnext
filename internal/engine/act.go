@@ -1742,8 +1742,10 @@ func (e *Engine) resolveDirectTapScopeFrame(ctx context.Context,
 //   - bare swipe: structural compatibility plus an anti-occlusion geometry gate,
 //     deliberately ignoring passive leaf text and ancestor wrappers;
 //   - coordinate tap/long_press/text: the target's own structure stays strictly
-//     equal, while ancestors and geometry follow the ref tiers, and the fresh
-//     point must not introduce a new competing interactive owner.
+//     equal (coordinate text applies the same both-editable Text and
+//     Clickable/LongClickable relaxation as its ref path), ancestors and
+//     geometry follow the ref tiers, and the fresh point must not introduce a
+//     new competing interactive owner.
 //
 // A coordinate tap/long_press whose strict hit set no longer pairs may still
 // keep its original point under the owner-conservation fallback: the point must

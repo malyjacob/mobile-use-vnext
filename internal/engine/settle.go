@@ -166,10 +166,10 @@ func (e *Engine) settlePolicyForWork(phase string, work *workState) SettlePolicy
 	return e.settlePolicy(phase)
 }
 
-// actSettlePolicy selects one act convergence tier. A zero-value Act* field
-// falls back to the configured Act policy so unit tests that construct only
-// SettlePolicies{Act: ...} keep their existing behavior. Production defaults
-// enable every tier, so the fallback never applies there.
+// actSettlePolicy selects one act convergence tier. An unconfigured (disabled)
+// Act* field falls back to the configured Act policy so unit tests that
+// construct only SettlePolicies{Act: ...} keep their existing behavior.
+// Production defaults enable every tier, so the fallback never applies there.
 func (e *Engine) actSettlePolicy(action string) SettlePolicy {
 	var policy SettlePolicy
 	switch action {
@@ -182,16 +182,16 @@ func (e *Engine) actSettlePolicy(action string) SettlePolicy {
 	default:
 		return e.cfg.Settle.Act
 	}
-	if policy == (SettlePolicy{}) && e.cfg.Settle.Act.Enabled {
+	if !policy.Enabled && e.cfg.Settle.Act.Enabled {
 		return e.cfg.Settle.Act
 	}
 	return policy
 }
 
-// appActionSettlePolicy keeps the zero-value fixture compatibility of the app
+// appActionSettlePolicy keeps the unconfigured-tier compatibility of the app
 // lifecycle phase: a set that configures only Act still governs app actions.
 func (e *Engine) appActionSettlePolicy() SettlePolicy {
-	if e.cfg.Settle.AppAction == (SettlePolicy{}) && e.cfg.Settle.Act.Enabled {
+	if !e.cfg.Settle.AppAction.Enabled && e.cfg.Settle.Act.Enabled {
 		return e.cfg.Settle.Act
 	}
 	return e.cfg.Settle.AppAction

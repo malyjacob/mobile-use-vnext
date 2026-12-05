@@ -157,7 +157,7 @@ func TestActRecoveryRebindDispatch(t *testing.T) {
 				}
 				wantRef := projectionPublicRefForRaw(preview, index)
 				if wantRef == "" {
-					t.Fatal("recovery target missing from the Attempt 2 preview")
+					t.Fatal("recovery target missing from the Attempt 1 preview")
 				}
 				h.device.scriptCaptures(freshStep)
 				probes := h.device.probeCount()

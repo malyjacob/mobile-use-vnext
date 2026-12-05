@@ -303,3 +303,71 @@ func TestAppendRecoveryAttemptKeepsFirstOrderAndDeduplicates(t *testing.T) {
 		t.Fatalf("recovery attempts = %v, want %v", got, want)
 	}
 }
+
+// TestActTextRevalidationRejectsLostEditableIdentity proves the relaxation
+// never survives the loss of the input's own hard identity: a fresh node that
+// is no longer editable, is disabled or is password-protected stays a
+// zero-dispatch capability rejection even when its value also changed.
+func TestActTextRevalidationRejectsLostEditableIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		mutate func(*device.RawNode)
+		reason string
+	}{
+		// A field that is no longer editable cannot be attributed through the
+		// editable-value relaxation, so the value change makes it target_missing.
+		{name: "not_editable", mutate: func(node *device.RawNode) { node.Editable = false },
+			reason: targetChangedReasonTargetMissing},
+		{name: "disabled", mutate: func(node *device.RawNode) {
+			node.HasEnabled, node.Enabled = true, false
+		}, reason: targetChangedReasonCapabilityChanged},
+		{name: "password", mutate: func(node *device.RawNode) {
+			node.HasPassword, node.Password = true, true
+		}, reason: targetChangedReasonCapabilityChanged},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			bounds := device.Rect{Left: 100, Top: 300, Right: 900, Bottom: 400}
+			h.device.scriptCaptures(proposalCaptureStep(func(display device.Display) device.Capture {
+				input := revalEditText(1, 0, 1, display.ID, bounds, "old value", "", "editor", true)
+				return revalCapture(display, revalRoot(display.ID, 1), input)
+			}))
+			start := h.startSession()
+			input := mustFindFirstNodeWithAction(t, currentTree(t, h.engine).Root, protocol.ActionText)
+			h.device.scriptCaptures(proposalCaptureStep(func(display device.Display) device.Capture {
+				node := revalEditText(1, 0, 1, display.ID, bounds, "new value", "", "editor", true)
+				tc.mutate(&node)
+				return revalCapture(display, revalRoot(display.ID, 1), node)
+			}))
+			writeOnly := false
+			result := h.actWith(t, "Ptextlost"+tc.name, textFlowRequest(
+				start.Observation.ID, input.Ref, "next", &writeOnly))
+			requireActRejectionDetails(t, result, "text", input.Ref, tc.reason)
+			proposalRequireNoDispatch(t, h)
+		})
+	}
+}
+
+// TestActTextRevalidationDoesNotMaskOtherIdentityChange proves the relaxed
+// Clickable flag cannot hide a changed resource: the fresh node is still
+// rejected as target_missing, never reported as a capability-only change.
+func TestActTextRevalidationDoesNotMaskOtherIdentityChange(t *testing.T) {
+	h := newHarness(t)
+	bounds := device.Rect{Left: 100, Top: 300, Right: 900, Bottom: 400}
+	h.device.scriptCaptures(proposalCaptureStep(func(display device.Display) device.Capture {
+		input := revalEditText(1, 0, 1, display.ID, bounds, "old value", "", "editor", true)
+		return revalCapture(display, revalRoot(display.ID, 1), input)
+	}))
+	start := h.startSession()
+	input := mustFindFirstNodeWithAction(t, currentTree(t, h.engine).Root, protocol.ActionText)
+	h.device.scriptCaptures(proposalCaptureStep(func(display device.Display) device.Capture {
+		node := revalEditText(1, 0, 1, display.ID, bounds, "new value", "", "other_editor", true)
+		node.Clickable, node.HasClickable = false, true
+		return revalCapture(display, revalRoot(display.ID, 1), node)
+	}))
+	writeOnly := false
+	result := h.actWith(t, "Ptextmask", textFlowRequest(
+		start.Observation.ID, input.Ref, "next", &writeOnly))
+	requireActRejectionDetails(t, result, "text", input.Ref, targetChangedReasonTargetMissing)
+	proposalRequireNoDispatch(t, h)
+}
