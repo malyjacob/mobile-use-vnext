@@ -26,8 +26,13 @@ type rawNodeSpec struct {
 	Raw        *device.Rect
 	Class      string
 	Text       string
+	Desc       string
+	ResourceID string
 	Scrollable bool
 	Clickable  bool
+	Checkable  bool
+	Focused    bool
+	Selected   bool
 	Disabled   bool
 	Hidden     bool
 }
@@ -45,9 +50,14 @@ func buildCapture(display device.Display, specs []rawNodeSpec) device.Capture {
 			RawBounds: rawBounds, Bounds: spec.Bounds, Visible: !spec.Hidden,
 			Package: "com.example", ClassName: spec.Class,
 			Text: spec.Text, TextSet: spec.Text != "",
+			Description: spec.Desc, DescSet: spec.Desc != "",
+			ResourceID: spec.ResourceID, ResourceSet: spec.ResourceID != "",
 			HasEnabled: true, Enabled: !spec.Disabled,
 			HasScrollable: spec.Scrollable, Scrollable: spec.Scrollable,
 			HasClickable: spec.Clickable, Clickable: spec.Clickable,
+			HasCheckable: spec.Checkable, Checkable: spec.Checkable,
+			HasFocused: spec.Focused, Focused: spec.Focused,
+			HasSelected: spec.Selected, Selected: spec.Selected,
 		}
 		if spec.Parent >= 0 && spec.Parent < len(nodes) {
 			nodes[spec.Parent].Children = append(nodes[spec.Parent].Children, index)

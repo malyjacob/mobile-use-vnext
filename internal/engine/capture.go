@@ -1096,22 +1096,18 @@ func (e *Engine) captureSettledTree(ctx context.Context, work *workState, sessio
 			// The refresh failed; the settled frame remains valid evidence and
 			// the image stays paired with the tree that gets published. A failed
 			// read is not a sample: the run and its quality are untouched.
-		case frame.digest == run.frame.digest && run.samples+1 >= policy.MinSamples:
-			// The page did not move while the image was read: publish the later
-			// of the two equal frames, never the earlier one after a wait, and
-			// credit the pair the refresh just completed.
-			run.frame = frame
-			run.samples++
-			run.stable = true
-			run.stopReason = protocol.QualityStopStable
 		default:
-			// A different refresh frame (or an equal one that still cannot meet
-			// MinSamples) invalidates any earlier pair. The final state comes
-			// from the comparisons that follow, never from the old one.
-			run.frame = frame
-			run.samples++
-			run.lastTook = frame.took
-			run.stable = false
+			// A refresh frame may complete an exact pair at any count, but the
+			// three-frame relaxation only applies while the ordinary frame cap
+			// still holds, the ordinary loop did not exit on budget and enough
+			// budget remains for the bounded comparison.
+			allowRelax := work.GestureSettle != nil &&
+				run.samples+1 <= policy.MaxSamples && !run.budgetExited &&
+				time.Since(run.started)+gestureProofBudget <= policy.MaxBudget
+			if e.acceptSettleFrame(policy, run, frame, work.GestureSettle, allowRelax) {
+				e.logSettle(work.OperationID, phase, run)
+				return e.projectCapture(work, phase, run.frame.capture)
+			}
 			if apiErr := e.settleUntilStable(ctx, work, session, phase, policy, run); apiErr != nil {
 				return nil, apiErr
 			}

@@ -106,6 +106,13 @@ func (p SettlePolicies) Validate() error {
 		if err := entry.policy.validate(); err != nil {
 			return fmt.Errorf("%s: %w", entry.name, err)
 		}
+		if entry.name == "settle.act_gesture" && entry.policy.Enabled {
+			// The three-frame relaxation needs the first delay and two quiet
+			// windows to leave a real capture window for the reacting frames.
+			if entry.policy.MaxBudget-(entry.policy.InitialDelay+2*entry.policy.MinDwell) < time.Second {
+				return fmt.Errorf("%s: budget must leave at least 1000ms beyond the first delay and two dwell windows", entry.name)
+			}
+		}
 	}
 	return nil
 }
@@ -251,8 +258,15 @@ type sampleDigest struct {
 // sampleFrame is one tree-only sample of a settle run.
 type sampleFrame struct {
 	capture device.Capture
-	digest  sampleDigest
-	took    time.Duration // wall-clock cost of reading and digesting this frame
+	// projection is retained only when the run carries a dispatched gesture
+	// clue. The three-frame displacement proof needs the public tree and its
+	// raw mapping; every other settle run releases it after digesting.
+	projection *Projection
+	digest     sampleDigest
+	took       time.Duration // wall-clock cost of reading and digesting this frame
+	readTook   time.Duration // wall-clock hierarchy read cost, from
+	// CapturedAt to the end of the read. It is the time uncertainty of the
+	// content this frame proves.
 }
 
 // settleRun is the accumulated state of one convergence attempt. It is local
@@ -266,6 +280,14 @@ type settleRun struct {
 	stopReason string
 	started    time.Time
 	lastTook   time.Duration
+	// window holds at most three consecutive valid frames of a gesture run.
+	// It is the local evidence of the three-frame displacement proof and is
+	// discarded with the run.
+	window []*sampleFrame
+	// budgetExited records that the ordinary loop stopped because the next
+	// sample no longer fit the budget. A later image refresh may only complete
+	// an exact pair then.
+	budgetExited bool
 }
 
 // captureSample reads one frame and digests it without touching continuity
@@ -277,6 +299,7 @@ func (e *Engine) captureSample(ctx context.Context, work *workState, session *se
 	if apiErr != nil {
 		return nil, apiErr
 	}
+	readTook := time.Since(started)
 	projection, err := work.Projector.Preview(&cap)
 	if err != nil {
 		return nil, protocol.NewError(503, protocol.CodeHierarchyFailed, "公开树构造失败")
@@ -285,7 +308,16 @@ func (e *Engine) captureSample(ctx context.Context, work *workState, session *se
 	if err != nil {
 		return nil, protocol.NewError(503, protocol.CodeHierarchyFailed, "公开树构造失败")
 	}
-	return &sampleFrame{capture: cap, digest: digest, took: time.Since(started)}, nil
+	frame := &sampleFrame{
+		capture: cap, digest: digest,
+		took: time.Since(started), readTook: readTook,
+	}
+	if work.GestureSettle != nil {
+		// The three-frame proof compares raw evidence and the public mapping.
+		// Retaining the projection is bounded by the three-frame window.
+		frame.projection = projection
+	}
+	return frame, nil
 }
 
 // settleCapture samples the target display until two consecutive frames agree
@@ -316,6 +348,9 @@ func (e *Engine) settleCapture(ctx context.Context, work *workState, session *se
 	run.frame = frame
 	run.samples = 1
 	run.lastTook = frame.took
+	if work.GestureSettle != nil {
+		run.window = append(run.window, frame)
+	}
 	if apiErr := e.settleUntilStable(ctx, work, session, phase, policy, run); apiErr != nil {
 		return nil, apiErr
 	}
@@ -349,6 +384,7 @@ func (e *Engine) settleUntilStable(ctx context.Context, work *workState, session
 		// the previous one and never start a sample that cannot fit.
 		if time.Since(run.started)+gap+run.lastTook > policy.MaxBudget {
 			run.stopReason = protocol.QualityStopBudget
+			run.budgetExited = true
 			return nil
 		}
 		if !pauseInterruptible(ctx, gap) {
@@ -365,16 +401,43 @@ func (e *Engine) settleUntilStable(ctx context.Context, work *workState, session
 			run.stopReason = protocol.QualityStopUnreadable
 			return nil
 		}
-		run.samples++
-		run.lastTook = next.took
-		if next.digest == run.frame.digest && run.samples >= policy.MinSamples {
-			run.frame = next
-			run.stable = true
-			run.stopReason = protocol.QualityStopStable
+		if e.acceptSettleFrame(policy, run, next, work.GestureSettle, true) {
 			return nil
 		}
-		run.frame = next
 	}
+}
+
+// acceptSettleFrame compares one valid frame against the run and records it.
+// The strict two-frame equality path always applies. The three-frame gesture
+// relaxation additionally requires allowRelax and only ever uses the latest
+// three valid frames. It reports whether the run converged.
+func (e *Engine) acceptSettleFrame(policy SettlePolicy, run *settleRun,
+	next *sampleFrame, clue *gestureSettleClue, allowRelax bool) bool {
+	previous := run.frame
+	run.samples++
+	run.lastTook = next.took
+	if clue != nil {
+		run.window = append(run.window, next)
+		if len(run.window) > 3 {
+			run.window = run.window[len(run.window)-3:]
+		}
+	}
+	if next.digest == previous.digest && run.samples >= policy.MinSamples {
+		run.frame = next
+		run.stable = true
+		run.stopReason = protocol.QualityStopStable
+		return true
+	}
+	if clue != nil && allowRelax && len(run.window) == 3 &&
+		e.gestureSettleProves(clue, run.window, policy) {
+		run.frame = next
+		run.stable = true
+		run.stopReason = protocol.QualityStopStable
+		return true
+	}
+	run.frame = next
+	run.stable = false
+	return false
 }
 
 // qualityOf projects one settle run onto the public observation quality. The

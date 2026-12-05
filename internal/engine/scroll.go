@@ -520,13 +520,16 @@ type scrollPlan struct {
 // scrollFrame is the fresh revalidation result: the frame that was read, its
 // pure projection, the proven container and the actual injected trajectory.
 type scrollFrame struct {
-	capture        *device.Capture
-	projection     *Projection
-	container      *device.RawNode
-	containerIndex int
-	direction      string
-	amount         string // never empty: one of step, half, page, full
-	start, end     scrollPoint
+	capture         *device.Capture
+	projection      *Projection
+	container       *device.RawNode
+	containerIndex  int
+	direction       string
+	amount          string // never empty: one of step, half, page, full
+	start, end      scrollPoint
+	orthogonalCoord int
+	selector        string
+	mode            string
 }
 
 func scrollTravelForExtent(extent int, amount string) (int, bool) {
@@ -1926,7 +1929,8 @@ func (e *Engine) revalidateScrollTarget(work *workState, obs *observationState,
 	return capture, &scrollFrame{
 		capture: capture, projection: projection, container: freshContainer,
 		containerIndex: freshIndex, direction: plan.direction, amount: plan.amount,
-		start: start, end: end,
+		start: start, end: end, orthogonalCoord: probeCoord,
+		selector: plan.selector, mode: plan.mode,
 	}, nil
 }
 

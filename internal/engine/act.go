@@ -261,6 +261,9 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 	switch {
 	case scroll != nil:
 		outcome, dispatchErr = e.dispatchScroll(work, frame)
+		if outcome == OutcomeExecuted {
+			work.GestureSettle = newScrollGestureSettleClue(work, frame)
+		}
 	case req.Operation.Type == "text":
 		// The composite text branch owns its own submission plan and may hand
 		// back the last legal post-write frame for partial delivery.
@@ -268,6 +271,10 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 			&req.Operation, fresh, tapFrame, submit)
 	default:
 		outcome, dispatchErr = e.dispatchAct(work, &req.Operation, tapFrame)
+		if outcome == OutcomeExecuted && req.Operation.Type == "swipe" {
+			work.GestureSettle = e.newSwipeGestureSettleClue(work, fresh,
+				&req.Operation, point)
+		}
 	}
 	if outcome == OutcomeUncertain {
 		e.markDispatchUnknown(work)
@@ -316,6 +323,8 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 		return result, nil
 	}
 	public, postObs, postErr := e.captureAndPublish(work.Ctx, work, session, false, req.Image, "act", obs)
+	// The settle clue is local to this post observation and must not outlive it.
+	work.GestureSettle = nil
 	if postErr != nil && postErr.Code == protocol.CodeStopped {
 		// A revoked session has no post observation to publish; the action
 		// itself stays executed. This is the same fact as the pre-capture
