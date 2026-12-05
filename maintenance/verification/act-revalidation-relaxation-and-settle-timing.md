@@ -145,3 +145,81 @@ RESULT PASS host-tools release=0.52.0 contract=41 source_commit=a0d8a8ec281d5c11
 - **普通 `tap`/`long_press` 数字计数与 `bubble` 子标签**：按提案明确暂缓，未放宽；对应严格拒绝由既有与新增单测覆盖，本轮未做实机专项。
 - **2 帧收敛目标**：本机转场仍为 3 帧、惯性滚动 4 帧；相对 0.51 已减少帧数与耗时，但未达到提案理想上限。未调整默认毫秒值，原因是更长 `InitialDelay` 会给无动画同页动作增加固定等待；后续可按更多机型样本再校准。
 - **依赖 Agent 宿主**：Windows 探针验证独立进程与手机 HTTP MCP；宿主 Agent 的配置与重连由用户处理，不计入本轮结论。
+
+## 7. 详细测量数据（供后续调参）
+
+### 7.1 测量条件与方法
+
+| 项 | 值 |
+| --- | --- |
+| 主机构建 | Windows；Go `1.27.1`；`GOEXPERIMENT=jsonv2`；PowerShell `7.6.6` |
+| 0.51 基线 | `0.51.0` / 契约 `40` / `versionCode=53`，覆盖安装前测量 |
+| 0.52 最终构建 | `0.52.0` / 契约 `41` / `versionCode=54`，源码提交 `a0d8a8ec281d5c11c7f0755609c161afe3140a24`，APK SHA-256 `1c59ac42e9817fff90dd04855c578b04b6057c285533dee6612bc55db126c5e3` |
+| 设备 | OnePlus PKR110，Android 16，1264×2780，虚拟屏；Shizuku Shell（非 root） |
+| 动画开启 | 系统默认动画状态；当时未记录三项缩放具体值 |
+| 动画关闭 | `window_animation_scale=0.0`、`transition_animation_scale=0.0`、`animator_duration_scale=0.0` |
+| 计时口径 | `/api/act`、`/api/start`、`/api/app` 请求发出到响应体读完的墙钟；含该调用的后置观察与图片编码；不含客户端解析 |
+| 采样方式 | 每场景单次运行（滚动上滑边界除外）；同一会话内串行，设备无其他普通工作 |
+| quality 来源 | 响应中的 `observation.quality`：`state`/`samples`/`stop_reason` |
+| 其他字段 | `effect` 为响应顶层滚动结论；`auto_recovery` 为顶层恢复标记；图片为 `observation.image` |
+
+### 7.2 0.51.0 / 契约 40 基线（动画开启）
+
+| 场景 | 耗时 | quality | stop_reason | effect | 备注 |
+| --- | ---: | --- | --- | --- | --- |
+| `start` | 2605ms | stable / 2 | stable | — | 空虚拟屏首观察 full |
+| `app.open` 设置 | 2402ms | stable / 3 | stable | — | ColorOS 设置主页面 |
+| 点开搜索框 | 1457ms | stable / 3 | stable | — | 搜索页转场 |
+| `text(auto_submit=false)` 写入 `display` | 1259ms | stable / 3 | stable | — | 搜索框已聚焦，无 focus tap |
+| `key BACK` | 1393ms | stable / 3 | stable | — | 搜索页返回设置主页 |
+| `scroll(down)`（设置列表） | 2571ms | unstable / 5 | max_samples | observed | 惯性期抓满 5 帧 |
+| `scroll(up)` 第 1 次 | 2208ms | stable / 4 | stable | observed | 向上回滚 |
+| `scroll(up)` 第 2 次 | 1883ms | stable / 3 | stable | not_observed | 已到顶端边界 |
+| `scroll(up)` 第 3 次 | 1873ms | stable / 3 | stable | not_observed | 顶端重复 |
+| `scroll(up)` 第 4 次 | 1805ms | stable / 3 | stable | not_observed | 顶端重复 |
+| `tap` WLAN + `image=true` | 2607ms | unstable / 5 | max_samples | — | JPEG `466×1024`，base64 `52,416 B` |
+| `end` | 32ms | — | — | — | 首响 `cleanup=pending`，随后 complete |
+
+### 7.3 0.52.0 最终构建（动画开启）
+
+| 场景 | 耗时 | quality | stop_reason | effect | 备注 |
+| --- | ---: | --- | --- | --- | --- |
+| `start` | 2811ms | stable / 2 | stable | — | `InitialDelay` 仅 Act 后置观察，start 策略未变 |
+| `app.open` 设置 | 2277ms | stable / 3 | stable | — | `AppAction` 保持 400ms/2s、无首帧延迟 |
+| 点开搜索框 | 1199ms | stable / 3 | stable | — | 比 0.51 少 258ms，仍 3 帧 |
+| `text(auto_submit=false)` 写入 `display` | 1023ms | stable / 3 | stable | — | 比 0.51 少 236ms，仍 3 帧 |
+| 外部注入 `X` 后同 `O` 写入 `displayX` | 888ms | stable / 2 | stable | — | 无 `auto_recovery`、无 `409`；`ActTextWrite` 200ms 窗口 |
+| `key BACK` | 1340ms | stable / 3 | stable | — | `Act` 转场档 |
+| `scroll(down)`（设置列表） | 2148ms | unstable / 4 | max_samples | observed | 比 0.51 少 1 帧、少 423ms |
+| `scroll(up)` 第 1 次 | 2094ms | stable / 4 | stable | observed | 惯性余段 |
+| `scroll(up)` 第 2 次 | 1907ms | stable / 3 | stable | not_observed | 顶端边界 |
+| `scroll(up)` 第 3 次 | 1799ms | stable / 3 | stable | not_observed | 顶端重复 |
+| `tap` WLAN + `image=true` | 2332ms | unstable / 5 | max_samples | — | JPEG `466×1024`，base64 `54,596 B`；4 帧 + 图片刷新 1 帧 |
+| `end` | 4ms | — | — | — | 后续 `cleanup=complete` |
+
+补充：`eb4f9a9` 构建上同一条“外部注入字符后重写”路径为 705ms、stable/2；`a0d8a8e` 最终构建为 888ms、stable/2。两次均先经 `observe(full=true)` 确认输入框值由 `display` 变为 `displayX`，证明重验确实看到了 `Text` 变化。
+
+### 7.4 0.52.0 最终构建（动画关闭）
+
+| 场景 | 耗时 | quality | stop_reason | effect | 备注 |
+| --- | ---: | --- | --- | --- | --- |
+| `start` | 2264ms | stable / 2 | stable | — | 比动画开启少 547ms |
+| `app.open` 设置 | 2233ms | stable / 3 | stable | — | 启动/首屏仍 3 帧 |
+| 点开搜索框 | 1014ms | stable / 2 | stable | — | 达到理想 2 帧 |
+| `text(auto_submit=false)` 写入 `display` | 736ms | stable / 2 | stable | — | 达到理想 2 帧 |
+| `key BACK` | 929ms | stable / 2 | stable | — | 达到理想 2 帧 |
+| `scroll(down)`（设置列表） | 2133ms | unstable / 4 | max_samples | observed | 与动画开启几乎相同；惯性 fling 为列表物理 |
+| `scroll(up)` 第 1 次 | 2175ms | stable / 4 | stable | observed | 惯性余段 |
+| `scroll(up)` 第 2 次 | 1976ms | stable / 3 | stable | not_observed | 顶端边界 |
+| `scroll(up)` 第 3 次 | 1889ms | stable / 3 | stable | not_observed | 顶端重复 |
+| `tap` WLAN + `image=true` | 2011ms | stable / 3 | stable | — | JPEG `466×1024`，base64 `51,156 B` |
+| `end` | 3ms | — | — | — | 后续 `cleanup=complete` |
+
+### 7.5 对后续调参有用的观察
+
+1. **转场档 `Act`**：动画关闭时“点开搜索”稳定在 2 帧，耗时约 `1014ms`；动画开启时 3 帧、约 `1199ms`。当前 `InitialDelay=120ms`、`MinDwell=280ms` 对无动画转场足够，对有动画转场仍会多抓 1 帧。若后续以“有动画设备也压到 2 帧”为目标，可优先尝试把 `InitialDelay` 提高到约 `200–300ms`，但要同步评估无动画同页点击的固定等待代价；本轮未改。
+2. **纯写档 `ActTextWrite`**：动画关闭 `736ms`、动画开启 `1023ms`，均为 2 帧；`MinDwell=200ms` 对搜索框已足够。`MaxSamples=3` 在“输入即触发结果刷新”的搜索场景下可能得到 `unstable/max_samples`（动画开启首轮曾出现），但写入本身已由 `GetTextOnDisplay` 读回确认，`quality` 仅材料事实。
+3. **惯性档 `ActGesture`**：动画开关几乎不影响 `scroll(down)`（`2148ms/4 帧` 对 `2133ms/4 帧`），说明主要耗时是列表 fling 物理，不是系统动画。顶端边界均稳定在 3 帧并输出 `not_observed`。若要把 `scroll` 压到 2 帧，单纯增大 `InitialDelay` 对短列表可能过度等待；更合适的后续方向是按 fling 时长/位移自适应或仅在检测到惯性时延长，而不是全局调大。
+4. **图片路径**：动画关闭后 WLAN 页 `tap+image` 为 `stable/3`、`2011ms`；动画开启为 `unstable/5`、`2332ms`。差异来自页面转场帧是否仍在变化，图片编码与 `ImageMaxSpan=3s` 约束未变；带图时 `samples` 上限为默认 `Act` 4 帧 + 图片刷新 1 帧。
+5. **测量方差**：滚动边界上滑在不同轮次为 `1889–2175ms`；`scroll(down)` 为 `2133–2148ms`。单次墙钟受设备调度、日志与编码影响约 ±100–300ms，比较优化效果时应以“帧数/quality”作为主指标，耗时作辅助。
+6. **端到端构成**：上述耗时均包含实时重验（一次 `ProbeDisplay` + 一次 `Capture`）、动作派发、后置收敛采样与提交；未启用实验分支的 `act.timing` 埋点，因此无法从日志拆出单帧 `Capture` 耗时。若后续需要更细的分段数据，应先用临时实验分支采集，不把埋点带入正式日志。
