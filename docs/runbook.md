@@ -52,9 +52,9 @@ Invoke-RestMethod http://127.0.0.1:18881/health
 curl.exe -s -o NUL -w "%{http_code}" http://127.0.0.1:18883/mcp
 ```
 
-- `/health` 返回 `200` 及服务实例 ID、发行版本 `0.52.0` 和契约号 `"41"`，说明设备服务进程可达。
+- `/health` 返回 `200` 及服务实例 ID、发行版本 `0.53.0` 和契约号 `"42"`，说明设备服务进程可达。
 - 匿名请求 `/mcp` 返回 `401`，说明 MCP 认证入口可达。
-- `/health` 正常不代表可开始工作：正式发起 `start` 前，必须带上 `Authorization: Bearer <接入密钥>` 与 `X-Mobile-Use-Contract: 41` 调用 `POST /api/status {}`，确认 `can_start=true`（若为 `false`，查看 `blocking_code`）。调用示例见 [Agent 接入指南](integration.md)。
+- `/health` 正常不代表可开始工作：正式发起 `start` 前，必须带上 `Authorization: Bearer <接入密钥>` 与 `X-Mobile-Use-Contract: 42` 调用 `POST /api/status {}`，确认 `can_start=true`（若为 `false`，查看 `blocking_code`）。调用示例见 [Agent 接入指南](integration.md)。
 
 ---
 
@@ -109,7 +109,7 @@ curl.exe -s -o NUL -w "%{http_code}" http://127.0.0.1:18883/mcp
 | **`409 root_unavailable`** | `shell(root=true)` 需要当前处于 Root（UID 0）的 Shizuku 代次；若只需要 Shell 权限，改传 `root=false`。 |
 | **`409 device_busy`** | 读取 `blocking_operation_id`，等待当前工作结束或最多 5 秒的旧逻辑交接后串行发起新调用。 |
 | **`ledger_corrupt` / `ledger_unavailable`** | 检查 App 私有状态目录、存储空间与权限，**保留账本与现场**排查原因，勿随意删除。 |
-| **`409 contract_mismatch`** | 核对请求头 `X-Mobile-Use-Contract: 41` 及服务端/App/客户端版本，用同一套发行产物覆盖升级。 |
+| **`409 contract_mismatch`** | 核对请求头 `X-Mobile-Use-Contract: 42` 及服务端/App/客户端版本，用同一套发行产物覆盖升级。 |
 | **动作 `uncertain` 或传输漏收** | 用原 `P` 调 `status(P)` 查询服务真实结局，再按结果给出的 `recovery` 入口核验现场，保留原动作事实，勿盲目重放。 |
 
 ---

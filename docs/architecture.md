@@ -35,7 +35,7 @@ flowchart TB
         ENG --> AND
     end
 
-    ICLI -->|HTTP + Bearer + Contract 41| HTTP
+    ICLI -->|HTTP + Bearer + Contract 42| HTTP
     UI <-->|/v1/control/sync & stop| HTTP
     App -.->|监督 stdin/stdout 回执| MCP
     App -.->|监督 & 桥接 Shizuku| SVC
@@ -189,19 +189,20 @@ flowchart LR
 <details>
 <summary>展开查看：收敛采样预算、compact 净化与 8 步裁剪、6 阶段保号与图片约束</summary>
 
-1. **收敛采样策略**：仅 `start`、`act` 后观察与 5 种 `app` 变更后观察执行收敛采样（连续 2 帧节点身份链、公开树规范编码与前台/几何摘要一致即停）。每个策略固定持有 `InitialDelay`（首帧前可中断静默延后）、`MinSamples`、`MaxSamples`、`MinDwell` 与 `MaxBudget`；`act` 按动作分流，`text` 的 `auto_submit` 省略时按有效 `true` 归入转场档。预算耗尽照常发布末帧，结果记录 `observation.quality`：
+1. **收敛采样策略**：仅 `start`、`act` 后观察与 5 种 `app` 变更后观察执行收敛采样（连续 2 帧节点身份链、公开树规范编码与前台/几何摘要一致即停；`scroll`/`swipe` 另见下文的连续三帧位移证据路径）。每个策略固定持有 `InitialDelay`（首帧前可中断静默延后）、`MinSamples`、`MaxSamples`、`MinDwell` 与 `MaxBudget`；`act` 按动作分流，`text` 的 `auto_submit` 省略时按有效 `true` 归入转场档。预算耗尽照常发布末帧，结果记录 `observation.quality`：
 
 | 策略 | 覆盖路径 | `InitialDelay` | `MinSamples` | `MaxSamples` | `MinDwell` | `MaxBudget` |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | `Act` | `tap`/`long_press`/`text(auto_submit=true)`/导航键（`BACK`/`HOME`/`ENTER`/`APP_SWITCH`/`ESCAPE`） | 120ms | 2 | 4 | 280ms | 2200ms |
-| `ActGesture` | `scroll`/`swipe` | 350ms | 2 | 4 | 250ms | 2500ms |
+| `ActGesture` | `scroll`/`swipe` | 425ms | 2 | 4 | 175ms | 2500ms |
 | `ActTextWrite` | `text(auto_submit=false)` 与 `text` 部分结果重采 | 0ms | 2 | 3 | 200ms | 1400ms |
 | `ActKeyEdit` | `DEL`/`TAB`/`DPAD_UP`/`DPAD_DOWN` | 0ms | 2 | 3 | 200ms | 1400ms |
 | `AppAction` | `app.claim`/`app.handoff`/`app.close`/`app.kill` | 0ms | 2 | 5 | 400ms | 2000ms |
 | `Start` | `start` | 0ms | 2 | 4 | 300ms | 1500ms |
 | `OpenApp` | `open_app`/`app.open` | 0ms | 2 | 5 | 600ms | 3000ms |
 
-启用策略要求 `InitialDelay + (MinSamples-1)*MinDwell < MaxBudget`（严格小于），默认各档在名义等待下限外至少保留 `1000ms` 抓帧余量，慢帧不会跳过第 2 帧。`observe` 与重验交付不做采样（`unknown/0/not_sampled`）。
+启用策略要求 `InitialDelay + (MinSamples-1)*MinDwell < MaxBudget`（严格小于），默认各档在名义等待下限外至少保留 `1000ms` 抓帧余量，慢帧不会跳过第 2 帧；`ActGesture` 另要求 `MaxBudget - (InitialDelay + 2*MinDwell) >= 1000ms` 以容纳第 3 帧。`observe` 与重验交付不做采样（`unknown/0/not_sampled`）。
+   `scroll`/`swipe` 保留两帧全等快速路径，并增加连续三帧位移证据：三帧须为同一次采样、显示/前台语境一致、唯一对应同一滚动容器或同一已证明起点视口；视口内可见子树只沿请求轴做同向刚性平移，交互对象与行唯一且顺序一致，尺寸、正交轴位置和结构不变。至少三个唯一锚点的位移区间须证明近期减速（`vBC 上界 < vAB 下界`），且预测漂移 `D = vBC 上界 × 250ms + 1px` 严格小于 C 帧的连续命中、可见性和轨迹安全余量 `M`。读取耗时、时间不确定度、预算或刷新帧使证据不足时回退严格比较；`text` 与其他动作保持原判据。
 2. **安全门禁与容量预算**：`CaptureMaxAge=15s`（超时报 `stale_screen`）；虚拟屏出现控制 App 报 `control_ui_on_virtual_display`；公开 full 上限 `128 KiB`，内部快照上限 `4 MiB`，留存总预算上限 `32 MiB`（超限报 `503 tree_too_large`）。
 3. **标签净化与 compact 投影**：
    - 构造期剔除固定零宽/占位码点并折叠残留空行、去除首尾空白（内部非占位换行与 `input.value` 原样保留）；`act`/`inspect`/`wait_for` 按对应口径读取原始或公开值。
@@ -310,4 +311,4 @@ flowchart LR
 
 ### 发布
 
-版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.52.0` / 契约 `41` / versionCode `54`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成并校验双清单（包含 `13` 工具的 `scripts/toolcatalog` 指纹，`-AllowDirtySource` 不可通过 `-VerifyOnly` 门禁）；`./scripts/verify-manifest.ps1` 拒绝脏工作树、提交不匹配或缺失产物的清单。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。
+版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.53.0` / 契约 `42` / versionCode `55`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成并校验双清单（包含 `13` 工具的 `scripts/toolcatalog` 指纹，`-AllowDirtySource` 不可通过 `-VerifyOnly` 门禁）；`./scripts/verify-manifest.ps1` 拒绝脏工作树、提交不匹配或缺失产物的清单。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。

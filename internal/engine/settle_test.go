@@ -393,6 +393,9 @@ func TestSettlePolicyValidation(t *testing.T) {
 		"zero margin is rejected": {Act: SettlePolicy{Enabled: true, MinSamples: 2, MaxSamples: 4, MinDwell: time.Second, MaxBudget: time.Second}},
 		"delay makes margin zero": {Act: SettlePolicy{Enabled: true, MinSamples: 2, MaxSamples: 4,
 			InitialDelay: 900 * time.Millisecond, MinDwell: 100 * time.Millisecond, MaxBudget: time.Second}},
+		"gesture third frame margin": {ActGesture: SettlePolicy{Enabled: true, MinSamples: 2,
+			MaxSamples: 4, InitialDelay: 400 * time.Millisecond,
+			MinDwell: 300 * time.Millisecond, MaxBudget: 1900 * time.Millisecond}},
 		"disabled tier is exempt": {Act: SettlePolicy{}},
 	}
 	if err := valid.validate(); err != nil {

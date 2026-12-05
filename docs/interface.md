@@ -8,7 +8,7 @@
 
 | 类别 | 端点 / 章节 | 说明 |
 | --- | --- | --- |
-| **全局规则** | [§1 接入约定](#1-接入约定) · [§2 结果分层与错误](#2-结果分层与错误) | 方法、认证、契约头 `41`、严格 JSON、结果对象与 HTTP 错误映射 |
+| **全局规则** | [§1 接入约定](#1-接入约定) · [§2 结果分层与错误](#2-结果分层与错误) | 方法、认证、契约头 `42`、严格 JSON、结果对象与 HTTP 错误映射 |
 | **会话控制** | [§3 `start`](#3-post-apistart) · [§4 `status`](#4-post-apistatus) · [§12 `keepalive`](#post-apikeepalive) · [§7 `end`](#7-post-apiend) | 会话创建、只读查询、租期显式覆盖与独立撤权收尾 |
 | **观察与等待** | [§5 `observe`](#5-post-apiobserve) · [§5.1 `snap`](#51-post-apisnap) · [§14 `wait_for`](#14-post-apiwait_for) · [§12 `inspect`](#post-apiinspect) | 观察树与附图、只读单图、服务端条件等待与历史补看 |
 | **交互与系统** | [§6 `act`](#6-post-apiact) · [§12 `app`](#post-apiapp) · [§12 `shell`](#post-apishell) | 界面操作（6 种动作）、应用生命周期（7 种 kind）与受管命令 |
@@ -25,7 +25,7 @@
 | **HTTP 方法** | 全部业务端点只接受 `POST`（除 `GET /health`）；其他方法返回 `405`，错误码 `invalid_request` |
 | **身份认证** | `/api/*` 用 `agent_token`；`/v1/control/*` 用 `control_token`；`Authorization: Bearer <token>` |
 | **身份隔离** | `agent_token` 不能访问 `/v1/control/*`，`control_token` 不能访问 `/api/*`；越权返回 `401 unauthorized` |
-| **共同契约** | `/api/*` 必须带 `X-Mobile-Use-Contract: 41`（精确相等）；缺失或不等返回 `409 contract_mismatch` |
+| **共同契约** | `/api/*` 必须带 `X-Mobile-Use-Contract: 42`（精确相等）；缺失或不等返回 `409 contract_mismatch` |
 | **预分配 `P`** | `/api/*` 可带 `X-Mobile-Use-Operation: P…`；缺省由服务端分配；`status` 不使用该头 |
 | **请求体上限** | 必须为单个 JSON 对象：`start`/`status`/`end`/`wait_for` `16 KiB`；`observe`/`shell`/`sync` `32 KiB`；`snap`/`inspect`/`keepalive`/`diagnose`/`app`/`stop` `8 KiB`；`act` `64 KiB`；`notify` `16 KiB` |
 | **响应头** | `Content-Type: application/json; charset=utf-8`，`Cache-Control: no-store` |
@@ -41,7 +41,7 @@
 ### 编号与自动观察点
 
 - **不透明编号 `O` / `P`**：引用长度 `1–64`，首字符须为 `O` 或 `P`（客户端预分配 `P` 至少 2 个字符，服务按原值登记）。服务端生成形如 `O<4位>_<seq>` / `P<4位>_<seq>`（4 位无前导零实例标签 + 单调序号；`service_instance_id` 始终为完整 36 字符 UUID）。调用方不得解析编号数值，也不得跨服务实例复用。
-- **收敛采样点**：`start` 首观察、`act` 后观察与 `app` 五个变更 kind 后观察在树收敛（连续两帧内容身份、公开树与前台/显示语境一致）或该阶段预算耗尽时发布 `O` 并记录 `observation.quality`（`act(image=true)` 另加一次刷新读；静默窗口与总预算见 [架构 §4](architecture.md)）。
+- **收敛采样点**：`start` 首观察、`act` 后观察与 `app` 五个变更 kind 后观察在树收敛（连续两帧内容身份、公开树与前台/显示语境一致）或该阶段预算耗尽时发布 `O` 并记录 `observation.quality`（`act(image=true)` 另加一次刷新读；静默窗口与总预算见 [架构 §4](architecture.md)）。`scroll`/`swipe` 另有连续三帧位移证据路径，满足唯一视口、同轴刚性平移、近期减速与连续几何余量时可在第 3 帧判稳；证据不足回退严格比较。
 - **无收敛采样点**：`observe`（由调用方传 `wait_ms`/`full`）、`snap`（只读单图不取树）、`wait_for`（质量来自条件等待，见 §14）、`shell`（不发布观察）及 `act` 重验失败交付观察点（直接复用最后一次重验读取帧并发布新 `ready O`，质量固定 `unknown`/`0`/`not_sampled`）。
 
 ---
@@ -378,7 +378,7 @@ app, shell, wait, notification, diagnosis, cleanup, error, recovery
 ## 8. `POST /v1/control/sync`
 
 控制 App 每秒心跳同步接口，完整请求/响应示例及规则见 **[控制端协议 §2](control-protocol.md#2-心跳控制同步)**。核心要点：
-- 必填：`contract_version`（必须 `"41"`）、`app_instance_id`、`selected_mode`、`mode_generation`；App 应发 `app_version`/`mode_ready`/`stop_ready`/`notifications_enabled`/`background_running`，可选 `power_interactive`/`keyguard_locked`/`primary_display`/`display`/`display_lost`/`command_results`/`stop_pending`/`message_acks`。
+- 必填：`contract_version`（必须 `"42"`）、`app_instance_id`、`selected_mode`、`mode_generation`；App 应发 `app_version`/`mode_ready`/`stop_ready`/`notifications_enabled`/`background_running`，可选 `power_interactive`/`keyguard_locked`/`primary_display`/`display`/`display_lost`/`command_results`/`stop_pending`/`message_acks`。
 - 响应返回 `contract_version`、`service_instance_id`、`control`（单调 `revision`、`availability`、`session`、`work`、`last_work`、`cleanup`）、`commands`（每拍 ≤1 条显示命令）、`messages`（每拍 ≤8 条 / 32 KiB 正文）与条件性 `stop` 确认。
 
 ---
@@ -394,7 +394,7 @@ app, shell, wait, notification, diagnosis, cleanup, error, recovery
 无认证探活端点，仅表明进程可应答（不代表设备就绪或准入开放）：
 
 ```json
-{"status":"ok","contract_version":"41","service_instance_id":"…","release_version":"0.52.0"}
+{"status":"ok","contract_version":"42","service_instance_id":"…","release_version":"0.53.0"}
 ```
 
 ---
@@ -426,7 +426,7 @@ app, shell, wait, notification, diagnosis, cleanup, error, recovery
 ```
 
 - **固定编码顺序**：`status`、`id`、`origin`、`revision`、`captured_at`、`actionable_until`、`quality`、`screen`、`foreground`、`visual`、`tree_change`、`hint`、`tree`、`missing`、`image`、`error`。
-- **`quality`**：出现时固定 `state`（`stable`/`unstable`/`unknown`）、`samples`（有效可比帧数；`observe`/重验交付为 `0`，`act` 默认无图 ≤4/有图 ≤5，`text(auto_submit=false)` 与轻量编辑键无图 ≤3/有图 ≤4，`start` ≤4，`app` 变更 ≤5）、`stop_reason`（`stable`/`max_samples`/`budget`/`unreadable`/`not_sampled`/`condition`/`timeout`）。`quality` 仅材料事实，不限制后续动作授权（`complete+unstable` 与 `partial+stable` 均合法）。
+- **`quality`**：出现时固定 `state`（`stable`/`unstable`/`unknown`）、`samples`（有效可比帧数；`observe`/重验交付为 `0`，`act` 默认无图 ≤4/有图 ≤5，`text(auto_submit=false)` 与轻量编辑键无图 ≤3/有图 ≤4，`start` ≤4，`app` 变更 ≤5）、`stop_reason`（`stable`/`max_samples`/`budget`/`unreadable`/`not_sampled`/`condition`/`timeout`）。`quality` 仅材料事实，不限制后续动作授权（`complete+unstable` 与 `partial+stable` 均合法）。`scroll`/`swipe` 的 `stable` 可由连续两帧全等或连续三帧位移证据取得；后者只在唯一视口、同轴刚性平移、近期减速与连续几何余量均成立时使用。
 - **`visual`（固定优先级四值闭集：`loading` > `image_heavy(<pct>%)` > `media_surface` > `sparse_tree`）**：
   - `full` 输出本次分类；`delta` 恒保留 `loading` 与 `wait_for` 终帧 `sparse_tree`，其余仅在与上一帧（或 `base`）分类不同时输出；无树观察无 `visual`。
 - **`tree_change`（仅 `act` 常规成功比较前后公开树与前景/屏幕语境）**：`unchanged`（紧凑树与完整树均同）、`detail_only`（紧凑树同但完整树不同）、`matched_base`（内容或语境有变但差分零差异命中历史基线；不是“未生效”）。常规变化输出非空差分/full 时省略。
