@@ -189,11 +189,10 @@ func TestShellStartAmbiguityReleasesAdmissionAtTheBound(t *testing.T) {
 func TestShellTimeoutCloseOutKeepsExecutionUnconfirmed(t *testing.T) {
 	h := newHarnessWithClock(t, false)
 	first := h.startSession()
-	h.engine.cfg.ShellTimeout = 20 * time.Millisecond
 	h.engine.cfg.ShellConfirmTimeout = 20 * time.Millisecond
 
 	shelled, apiErr := h.engine.Shell(context.Background(), "agent", "Pshelltimeout",
-		shellRequestFor(first.Observation, "sleep 70"))
+		shellRequestWithMinTimeout(first.Observation, "sleep 70"))
 	if apiErr != nil || shelled.Outcome != OutcomeUncertain || shelled.Error == nil ||
 		shelled.Error.Code != protocol.CodeShellUnknown {
 		t.Fatalf("timed-out shell result = %+v, api error = %v", shelled, apiErr)

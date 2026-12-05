@@ -66,7 +66,7 @@
 - **手机清单（`mobile-use-vnext-release` v1）**：记录共同版本、完整源码提交与脏状态、Go/SDK 信息、包名/签名指纹、工具目录指纹及 `control.apk` 的 SHA-256 与字节数；核验同时验证 APK 签名、对齐、载荷及内嵌 `assets/self-deploy/manifest.json`。
 - **主机清单（`mobile-use-vnext-host-tools` v1）**：记录 `windows/amd64` 下的 `mcp-probe.exe` 大小与 SHA-256；`-VerifyOnly` 同时核对手机清单与两端一致的 `source_commit`、`release_version`、`contract_version` 与工具目录指纹（带 `-AllowDirtySource` 的开发清单无法通过正式核验）。
 - **工具目录与隔离边界**：13 个工具目录指纹覆盖注册顺序、名称、描述与入参 Schema，探针还会线上核对 `tools/list` 与 `server/discover` 说明；私有配置、令牌、账本、消息、日志与观察内容均在清单之外。
-- **测试入口**：`./android-control/test.ps1`（JVM + TypeScript + Vitest，`-SkipWeb` 仅跑 JVM）、`./scripts/test-nonengine.ps1` 与 `./scripts/test-engine.ps1`（按 `Test` 后首字母分 6 组并行）。
+- **测试入口**：`./android-control/test.ps1`（JVM + TypeScript + Vitest，`-SkipWeb` 仅跑 JVM）、`./scripts/test-nonengine.ps1` 与 `./scripts/test-engine.ps1`。引擎测试按 `Test` 后的固定名称前缀分组，默认并行启动所有组，单组默认超时 5 分钟。可用 `-TimeoutMinutes` 调整超时，`-ThrottleLimit` 下调并发，`-TimingReportPath` 导出顶层用例耗时 CSV。
 
 ---
 

@@ -16,7 +16,7 @@ Push-Location $repoRoot
 try {
     # Enumerate every package and explicitly remove the engine package. The
     # engine is always verified by scripts/test-engine.ps1, which enforces the
-    # six-group coverage contract; mixing it into this run would hide that
+    # coverage contract for the disjoint prefix groups; mixing it into this run would hide that
     # contract and turn one slow package into an opaque whole-suite timeout.
     $listing = & go list ./... 2>&1
     if ($LASTEXITCODE -ne 0) {

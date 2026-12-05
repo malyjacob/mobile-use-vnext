@@ -15,7 +15,7 @@ import (
 func TestInternalUncertainKeepsSessionActiveAndOrdinaryWorkUsable(t *testing.T) {
 	shellCall := func(h *harness, first *protocol.Result) (*protocol.Result, *protocol.APIError) {
 		return h.engine.Shell(context.Background(), "agent", "Pinternaluncertain",
-			shellRequestFor(first.Observation, "synthetic"))
+			shellRequestWithMinTimeout(first.Observation, "synthetic"))
 	}
 	openAppCall := func(h *harness, first *protocol.Result) (*protocol.Result, *protocol.APIError) {
 		return h.engine.App(context.Background(), "agent", "Pinternaluncertain",
@@ -119,7 +119,6 @@ func TestInternalUncertainKeepsSessionActiveAndOrdinaryWorkUsable(t *testing.T) 
 			h := newHarnessWithClock(t, false)
 			first := h.startSession()
 			h.engine.mu.Lock()
-			h.engine.cfg.ShellTimeout = 20 * time.Millisecond
 			h.engine.cfg.ShellConfirmTimeout = 20 * time.Millisecond
 			h.engine.mu.Unlock()
 			tc.setup(h)

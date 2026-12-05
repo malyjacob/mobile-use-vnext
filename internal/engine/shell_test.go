@@ -18,6 +18,12 @@ func shellRequestFor(o *protocol.Observation, command string) *protocol.ShellReq
 	return &protocol.ShellRequest{Reference: o.ID, Command: command}
 }
 
+func shellRequestWithMinTimeout(o *protocol.Observation, command string) *protocol.ShellRequest {
+	return &protocol.ShellRequest{
+		Reference: o.ID, Command: command, Timeout: protocol.MinShellTimeoutSeconds, HasTimeout: true,
+	}
+}
+
 func awaitShellCondition(t *testing.T, timeout time.Duration, message string, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
@@ -438,13 +444,12 @@ func TestShellTimeoutOutcome(t *testing.T) {
 		t.Run(map[bool]string{true: "confirmed", false: "unconfirmed"}[confirmed], func(t *testing.T) {
 			h := newHarness(t)
 			first := h.startSession()
-			h.engine.cfg.ShellTimeout = 120 * time.Millisecond
 			h.engine.cfg.ShellConfirmTimeout = 200 * time.Millisecond
 			h.device.shell.mu.Lock()
 			h.device.shell.terminate = device.ShellTermination{Confirmed: confirmed, Unknown: !confirmed}
 			h.device.shell.mu.Unlock()
 			result, _ := h.engine.Shell(context.Background(), "agent", "Psh",
-				shellRequestFor(first.Observation, "sleep 300"))
+				shellRequestWithMinTimeout(first.Observation, "sleep 300"))
 			if confirmed {
 				if result.Outcome != OutcomeExecuted {
 					t.Fatalf("outcome=%s", result.Outcome)
