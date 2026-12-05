@@ -1,14 +1,16 @@
 # 提案：按三帧位移证据收敛 `scroll` 与 `swipe` 后置观察
 
-状态：提案，未实现。\
+状态：已实现。\
+实现提交：`1bf63fe`（代码实现 `8cdbf38`）。\
+验证记录：[手势三帧位移判稳实现与实机验证](../../verification/gesture-settle-three-frame-motion.md)。\
 基线提交：`715c96aa0470f0679bb46218ce910997a3e75fba`（分支 `test/engine-prefix-groups`，2026-12-05）。\
 适用范围：`act` 成功派发 `scroll` 或 `swipe` 后的收敛采样，含 `image=true` 的刷新帧。三帧放宽仅用于可证明的单轴滚动视口。\
 影响范围：`internal/engine` 的收敛及手势证据、相应测试、观察质量契约文档与发布版本源。\
-契约（`/api/*` 字段与 `contract_version`）：改变。请求、响应字段、枚举、HTTP 状态码与 MCP 工具 schema 保持现行形状。手势观察的 `quality=stable` 增加三帧位移证据路径，共同契约拟由 `41` 递增至 `42`。
+契约（`/api/*` 字段与 `contract_version`）：改变。请求、响应字段、枚举、HTTP 状态码与 MCP 工具 schema 保持现行形状。手势观察的 `quality=stable` 增加三帧位移证据路径，共同契约由 `41` 递增至 `42`。
 
 本文的函数、行号和取值以该基线为准。实现前若代码已经前进，按届时的 `HEAD` 重新核对
-[采样](../../internal/engine/settle.go)、[采集与刷新](../../internal/engine/capture.go)、
-[受控滚动](../../internal/engine/scroll.go)、[坐标证明](../../internal/engine/point.go)和[版本源](../../release/versions.json)。
+[采样](../../../internal/engine/settle.go)、[采集与刷新](../../../internal/engine/capture.go)、
+[受控滚动](../../../internal/engine/scroll.go)、[坐标证明](../../../internal/engine/point.go)和[版本源](../../../release/versions.json)。
 
 ## 0. 摘要
 
@@ -21,7 +23,7 @@
 
 ### 1.1 现象与代价
 
-[0.52.0 验证报告 §7.3–7.5](../verification/act-revalidation-relaxation-and-settle-timing.md#73-0520-最终构建动画开启)
+[0.52.0 验证报告 §7.3–7.5](../../verification/act-revalidation-relaxation-and-settle-timing.md#73-0520-最终构建动画开启)
 记录 OnePlus PKR110 设置列表下滚在动画开、关时分别为 `2148ms`、`2133ms`，均为
 `unstable / 4 / max_samples` 与 `effect=observed`。顶端上滚可稳定输出 `not_observed`。
 
@@ -48,11 +50,11 @@
 
 ### 1.2 证据链
 
-- [默认策略](../../internal/engine/settle.go#L62)与[动作分流](../../internal/engine/settle.go#L212)将 `scroll`、`swipe` 归入 `ActGesture`，默认 `350 / 250ms`、`MinSamples=2`、`MaxSamples=4`、`MaxBudget=2500ms`。[采样循环](../../internal/engine/settle.go#L330)按上一帧 `CapturedAt` 抵扣等待，按上一帧成本预检预算，通过整组摘要全等判稳。
-- [帧摘要](../../internal/engine/settle.go#L434)比较原始节点身份链、公开树规范编码与前台／显示摘要。边界同时进入[原始节点指纹](../../internal/engine/settle.go#L483)和公开树。仅有平移就可能改变两层摘要。[Android 时间戳](../../internal/android/device.go#L659)是层级读取开始时刻。
-- [受控滚动重验](../../internal/engine/scroll.go#L1774)依次核实容器唯一性、能力、作用域与轨迹。[作用域检查](../../internal/engine/scroll.go#L1737)允许一定轴向变化。[轨迹检查](../../internal/engine/scroll.go#L1904)进一步核实端点和整段路径，可以在同一作用域内重算路径。
-- [原始滑动固定起点](../../internal/engine/point.go#L43)与[起点结构和几何检查](../../internal/engine/point.go#L469)约束点包含和防新遮挡，[起点命中集合](../../internal/engine/point.go#L594)检查配对。起点检查的结论只覆盖该点。
-- [带图刷新](../../internal/engine/capture.go#L1088)按刷新帧更新质量。[滚动效果](../../internal/engine/scroll.go#L2608)比较派发前后材料，[负证据](../../internal/engine/scroll.go#L2837)还要求无位移等独立事实。[视觉加载](../../internal/observation/visual.go#L115)部分读取 `quality.state`，手势判稳变化可能影响低文字、低控件页面的 `loading` 回退。
+- [默认策略](../../../internal/engine/settle.go#L62)与[动作分流](../../../internal/engine/settle.go#L212)将 `scroll`、`swipe` 归入 `ActGesture`，默认 `350 / 250ms`、`MinSamples=2`、`MaxSamples=4`、`MaxBudget=2500ms`。[采样循环](../../../internal/engine/settle.go#L330)按上一帧 `CapturedAt` 抵扣等待，按上一帧成本预检预算，通过整组摘要全等判稳。
+- [帧摘要](../../../internal/engine/settle.go#L434)比较原始节点身份链、公开树规范编码与前台／显示摘要。边界同时进入[原始节点指纹](../../../internal/engine/settle.go#L483)和公开树。仅有平移就可能改变两层摘要。[Android 时间戳](../../../internal/android/device.go#L659)是层级读取开始时刻。
+- [受控滚动重验](../../../internal/engine/scroll.go#L1774)依次核实容器唯一性、能力、作用域与轨迹。[作用域检查](../../../internal/engine/scroll.go#L1737)允许一定轴向变化。[轨迹检查](../../../internal/engine/scroll.go#L1904)进一步核实端点和整段路径，可以在同一作用域内重算路径。
+- [原始滑动固定起点](../../../internal/engine/point.go#L43)与[起点结构和几何检查](../../../internal/engine/point.go#L469)约束点包含和防新遮挡，[起点命中集合](../../../internal/engine/point.go#L594)检查配对。起点检查的结论只覆盖该点。
+- [带图刷新](../../../internal/engine/capture.go#L1088)按刷新帧更新质量。[滚动效果](../../../internal/engine/scroll.go#L2608)比较派发前后材料，[负证据](../../../internal/engine/scroll.go#L2837)还要求无位移等独立事实。[视觉加载](../../../internal/observation/visual.go#L115)部分读取 `quality.state`，手势判稳变化可能影响低文字、低控件页面的 `loading` 回退。
 
 ### 1.3 为什么直觉会出错
 
@@ -146,10 +148,10 @@
 
 | 文件 | 改动 |
 | --- | --- |
-| [`internal/engine/settle.go`](../../internal/engine/settle.go) 与手势比较实现 | 保留严格摘要快速路径。为手势收敛携带最多三个有效帧的局部证据和有界比较预算。超限回退。 |
-| [`internal/engine/act.go`](../../internal/engine/act.go)、[`scroll.go`](../../internal/engine/scroll.go)、[`point.go`](../../internal/engine/point.go) | 传递实际派发手势的比较线索，复用现有纯证据检查。前置重验的规则、权限与错误归属保持现行行为。 |
-| [`internal/engine/capture.go`](../../internal/engine/capture.go) | 常规采样与带图刷新用同一入口更新终帧质量。 |
-| `internal/engine` 定向测试、正式文档、[版本源](../../release/versions.json) | 加正反用例，同步质量语义、最终实测时序及联动版本。 |
+| [`internal/engine/settle.go`](../../../internal/engine/settle.go) 与手势比较实现 | 保留严格摘要快速路径。为手势收敛携带最多三个有效帧的局部证据和有界比较预算。超限回退。 |
+| [`internal/engine/act.go`](../../../internal/engine/act.go)、[`scroll.go`](../../../internal/engine/scroll.go)、[`point.go`](../../../internal/engine/point.go) | 传递实际派发手势的比较线索，复用现有纯证据检查。前置重验的规则、权限与错误归属保持现行行为。 |
+| [`internal/engine/capture.go`](../../../internal/engine/capture.go) | 常规采样与带图刷新用同一入口更新终帧质量。 |
+| `internal/engine` 定向测试、正式文档、[版本源](../../../release/versions.json) | 加正反用例，同步质量语义、最终实测时序及联动版本。 |
 
 ### 6.2 配置与取值
 
@@ -185,7 +187,7 @@
 
 ### 6.5 契约与文档影响
 
-实现后更新 [接口](../../docs/interface.md)的收敛采样点和质量语义，以及[架构](../../docs/architecture.md)中
+实现后更新 [接口](../../../docs/interface.md)的收敛采样点和质量语义，以及[架构](../../../docs/architecture.md)中
 手势三帧条件与实测默认值。`visual=loading` 的现有回退继续读取实际质量。三帧判稳可能使该观察不再触发
 `unstable` 回退，可见进度条的既有路径仍纳入定向验证。滚动 `effect` 推导和公开字段结构照旧。
 共同契约升级反映可观察的判稳语义变化。若发布基线仍为 `0.52.0 / 41 / 54`，拟经唯一版本源递增至
@@ -238,8 +240,8 @@
    窗内实际漂移超出 `D`、目标或命中归属变化、或新增位移相关的首次重验失败，任一项出现即判候选未达验收，
    后续重试成功不抵消首次失败。顶端须继续得到 `not_observed`，证据不足的长下滑仍可报 `unstable`。
    记录耗时中位数和范围。若原时序配合新判据已达目标，可保留原时序。若无组合合格，停在实验阶段，交用户决定取舍。
-4. **定值后拆桩并正式验收。** 清除实验入口与桩点，再确认最终参数、正式文档和版本。代码、文档收敛后由主代理各运行一次[非引擎全量脚本](../../scripts/test-nonengine.ps1)和[引擎全量脚本](../../scripts/test-engine.ps1)。从同一个干净实现提交构建正式单 APK 和 Windows `build/mcp-probe.exe`，分别核验手机及主机清单。以同签名覆盖安装手机 APK，保留 App 私有数据，确认手机 HTTP MCP 可用。跑覆盖 `scroll`、`swipe`、顶端、有图及 `end` 收尾的最小实机闭环。
-5. **独立探针。** 主机核验后替换 `build/mcp-probe.exe`，经 `adb forward tcp:18881 tcp:18880` 和 `adb forward tcp:18883 tcp:18882` 运行携带双清单的独立探针，验证手机 HTTP MCP。分别记录磁盘替换、独立进程验证与依赖方切换。依赖 Agent 配置和重连由用户处理。见[发布与回退](../../docs/release.md)和[运行手册](../../docs/runbook.md#6-windows-独立探针)。
+4. **定值后拆桩并正式验收。** 清除实验入口与桩点，再确认最终参数、正式文档和版本。代码、文档收敛后由主代理各运行一次[非引擎全量脚本](../../../scripts/test-nonengine.ps1)和[引擎全量脚本](../../../scripts/test-engine.ps1)。从同一个干净实现提交构建正式单 APK 和 Windows `build/mcp-probe.exe`，分别核验手机及主机清单。以同签名覆盖安装手机 APK，保留 App 私有数据，确认手机 HTTP MCP 可用。跑覆盖 `scroll`、`swipe`、顶端、有图及 `end` 收尾的最小实机闭环。
+5. **独立探针。** 主机核验后替换 `build/mcp-probe.exe`，经 `adb forward tcp:18881 tcp:18880` 和 `adb forward tcp:18883 tcp:18882` 运行携带双清单的独立探针，验证手机 HTTP MCP。分别记录磁盘替换、独立进程验证与依赖方切换。依赖 Agent 配置和重连由用户处理。见[发布与回退](../../../docs/release.md)和[运行手册](../../../docs/runbook.md#6-windows-独立探针)。
 
 ### 8.3 记录
 
@@ -273,20 +275,43 @@
 4. 拆桩并固定最终参数，同步版本和正式文档。独立只读文档审计与两份全量测试通过后提交实现。
 5. 同一干净实现提交构建核验手机单 APK 与 Windows 探针，覆盖安装和替换，主代理完成变更的实机闭环与双转发独立验证。随后补实现哈希、§11 与验证记录，另行提交归档。
 
-## 11. 实现结果（归档时补写）
+## 11. 实现结果
 
-归档时填写实现提交与验证记录链接。
+实现提交：`1bf63fe`（代码实现 `8cdbf38`）。验证记录：
+[gesture-settle-three-frame-motion.md](../../verification/gesture-settle-three-frame-motion.md)。
 
 ### 11.1 已落地
 
-归档时填写。
+- `scroll`/`swipe` 后置收敛保留两帧全等快速路径，并增加连续三帧位移证据：同一次采样的
+  显示/前台语境、唯一滚动容器或已证明起点视口、可见子树同轴刚性平移、唯一交互对象与行、
+  锚点位移区间减速证明、预测漂移 `D < 余量 M`。
+- 带图刷新复用同一比较入口；刷新改变帧且未判稳时清除旧结论并按帧数/预算继续；第 5 帧、
+  预算退出后的刷新和刷新间隔不足只走全等路径。撤销、STOP、工作过期沿现行停止路径退出。
+- 新增 `ActGesture` 默认值 `425ms/175ms`、`MaxBudget-(InitialDelay+2*MinDwell) >= 1000ms`
+  校验、`quality=stable` 的三帧路径；`text`、`tap`、`app.*` 等判据不变。
+- 正式文档更新手势收敛采样点与质量语义；发行号 `0.53.0`、共同契约 `42`、
+  Android versionCode `55`，由唯一版本源生成。
+- 单元测试覆盖两帧快速路径、纵/横 scroll 与 swipe 正例、行增减/换位/重复/焦点/横轴/
+  尺寸/时间/预算/STOP/带图刷新反例；非引擎 17 包与引擎 16 组全量测试通过。
 
 ### 11.2 与提案不同或未执行
 
-归档时逐项填写差异、未执行项与理由，并将独立提案审阅意见的取舍及理由纳入此处或验证记录。
-
-## 附：本提案不改变的事项
-
-- `text`（含自动提交和部分写入回落）、`tap`、`long_press`、`key`、`start`、`app.*`、`observe`、`snap`、`wait_for`、`shell` 的现行行为。
-- 输入授权、前置重验、手势派发、滚动效果推导、公开树编码、显示会话确认、STOP 和图树配对。
-- 调用方参数、响应字段和枚举、MCP 工具目录与参数形状。
+- **swipe 起点命中**：实机发现固定起点下的原命中节点会沿轴平移，且被视口边缘裁剪后的可见
+  高度会变化。实现保留身份、结构、宽度、源高度和起点包含，允许同轴平移并忽略裁剪高度
+  收缩；这仍满足“同一命中集合、唯一一一对应、防新遮挡”的判据，但不要求帧间几何重叠率。
+- **落点余量**：设置行存在嵌套/覆盖式可点击容器。实现跳过 `interactiveBelow` 的祖先、
+  几何包含者和目标祖先，只对叶级交互对象验证落点；这是“可见交互对象”在当前树上的
+  可证明集合，避免把父容器的命中结构误判为竞争归属。
+- **部分可见边界**：源 `RawBounds` 在视口边缘会被 uiautomator 裁剪。位移使用未裁剪的
+  自由边，尺寸仅在两侧自由边都存在时比较；文档同步说明“尺寸不变”指源尺寸。
+- **参数**：`H` 取 `250ms`（实测 `114–223ms`），读取不确定度 `5ms`、几何误差 `1px`、
+  锚点分散上限 `2px`。`425/175` 保留为默认；`425/150`、`425/250` 没有更高命中率。
+- **实机收益**：`swipe` 证明组 6 次中 5 次第 3 帧判稳，严格组 0/6；`scroll` 证明组 15 次
+  中 3 次第 3 帧、4 次第 4 帧，严格组 0/15 第 3 帧。`scroll` 的收益不是每次都有，按
+  §8.2 如实记录，未通过放宽判据提高命中率。
+- **带图路径**：实测为 `stable/5`（刷新样本计入），没有第 3 帧少帧收益；只验证了发布
+  终帧与质量口径，不把刷新路径计为少帧。
+- **正式发布交付**：手机单 APK、Windows 探针、覆盖安装、最小实机闭环与双转发独立探针的
+  结果见 §7 验证记录；依赖 Agent 的配置与重连由用户处理。
+- **提案审阅意见**：仓库内没有单独的提案审阅记录；实现按用户确认的提案判据执行，未改变
+  已确认的判据、固定边界或验收口径。若审阅意见在外部存在，未在本次实现中逐条重建。
