@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"strconv"
 	"strings"
 	"time"
 
@@ -12,25 +11,25 @@ import (
 // The three-frame gesture relaxation is deliberately conservative: every
 // number below is a fixed service calibration, never a request field.
 const (
-	// gestureGeometryErrorPx is the calibrated displacement/geometry error of
-	// one hierarchy read. Anchor spread and interval expansion use it.
+	// gestureGeometryErrorPx is the calibrated rounding/geometry error of one
+	// hierarchy read. Displacement intervals expand by it and the anchor
+	// spread may reach twice it (the error of a difference).
 	gestureGeometryErrorPx = 1
-	// gesturePredictionHorizon is the calibrated window from the C read start
-	// to the first live revalidation read of the next action. It bounds the
-	// short-term drift the relaxation may accept.
+	gestureAnchorSpreadPx  = 2 * gestureGeometryErrorPx
+	// gesturePredictionHorizon is the calibrated window from the proving C read
+	// start to the first live revalidation read of the next action. It bounds
+	// the short-term drift the relaxation may accept.
 	gesturePredictionHorizon = 250 * time.Millisecond
-	// gestureMaxReadCost rejects a frame whose hierarchy read is too slow for
-	// the calibrated time uncertainty. Such a frame falls back to strict
-	// comparison.
-	gestureMaxReadCost = 500 * time.Millisecond
 	// gestureReadUncertainty is the calibrated jitter of a hierarchy read's
 	// effective content time. The effective interval of one start-to-start gap
 	// is [gap-u, gap+u]; the systematic read cost cancels because adjacent
 	// frames share the same read pipeline.
 	gestureReadUncertainty = 5 * time.Millisecond
-	// maxGestureProofNodes and maxGestureAnchors bound the pure-CPU proof. A
-	// larger frame falls back to strict comparison instead of delaying the
-	// acquisition.
+	// gestureMaxReadCost rejects a frame whose hierarchy read is too slow for
+	// the calibrated time uncertainty.
+	gestureMaxReadCost = 500 * time.Millisecond
+	// maxGestureProofNodes bounds the pure-CPU proof. A larger frame falls back
+	// to strict comparison instead of delaying the acquisition.
 	maxGestureProofNodes = 4096
 	maxGestureAnchors    = 512
 	// gestureProofBudget is the budget reservation an image refresh must leave
@@ -46,9 +45,6 @@ const (
 // is written once after the dispatch receipt and cleared when the post
 // observation finishes. It never authorizes input.
 type gestureSettleClue struct {
-	// operationID is the owning P. It is only used by the isolated experiment
-	// build to correlate bounded facts; the shipped build never logs it here.
-	operationID string
 	// kind is "scroll" or "swipe".
 	kind string
 	// vertical selects the compared axis. contentSign is the direction the
@@ -74,7 +70,7 @@ type swipeSettleClue struct {
 // newScrollGestureSettleClue derives the comparison clue of a confirmed
 // controlled scroll. The dispatched frame already carries the proven container
 // and the exact trajectory.
-func newScrollGestureSettleClue(work *workState, frame *scrollFrame) *gestureSettleClue {
+func newScrollGestureSettleClue(frame *scrollFrame) *gestureSettleClue {
 	if frame == nil || frame.capture == nil || frame.projection == nil ||
 		frame.containerIndex < 0 || frame.containerIndex >= len(frame.capture.Nodes) ||
 		frame.container == nil {
@@ -92,8 +88,7 @@ func newScrollGestureSettleClue(work *workState, frame *scrollFrame) *gestureSet
 		sign = -1
 	}
 	return &gestureSettleClue{
-		operationID: workOperationID(work),
-		kind:        "scroll", vertical: vertical, contentSign: sign, scroll: frame,
+		kind: "scroll", vertical: vertical, contentSign: sign, scroll: frame,
 	}
 }
 
@@ -178,16 +173,15 @@ func (e *Engine) newSwipeGestureSettleClue(work *workState, capture *device.Capt
 	if !swipeViewportCapable(public, vertical) {
 		return nil
 	}
+	states := make([]uint8, len(capture.Nodes))
 	for _, index := range indices {
-		descendant, valid := rawIsStrictDescendant(capture, viewport, index,
-			make([]uint8, len(capture.Nodes)))
+		descendant, valid := rawIsStrictDescendant(capture, viewport, index, states)
 		if !valid || (!descendant && index != viewport) {
 			return nil
 		}
 	}
 	return &gestureSettleClue{
-		operationID: work.OperationID,
-		kind:        "swipe", vertical: vertical, contentSign: sign,
+		kind: "swipe", vertical: vertical, contentSign: sign,
 		swipe: &swipeSettleClue{
 			capture: capture, fromX: operation.From.X, fromY: operation.From.Y,
 			viewportIndex: viewport,
@@ -199,7 +193,7 @@ func (e *Engine) newSwipeGestureSettleClue(work *workState, capture *device.Capt
 	}
 }
 
-// nearestSwipeViewport walks the raw ancestors of one origin hit and returns
+// nearestSwipeViewport walks the raw hit node and its ancestors and returns
 // the nearest scrollable node. The source tree is the only scope authority.
 func nearestSwipeViewport(capture *device.Capture, index int) (int, bool) {
 	if capture == nil || index < 0 || index >= len(capture.Nodes) {
@@ -248,68 +242,36 @@ type gestureFrameView struct {
 	viewportRaw  device.Rect // source rectangle
 }
 
-// gestureSettleFacts is the bounded numeric outcome of one three-frame
-// comparison. The shipped build uses only ok; the isolated experiment build
-// serializes these closed facts to correlate calibration.
-type gestureSettleFacts struct {
-	ok                             bool
-	reason                         string
-	anchors, moving, nodes         int
-	unitsA, unitsB, unitsC         int
-	gapABMS, gapBCMS               int
-	anchorABMin, anchorABMax       int
-	anchorBCMin, anchorBCMax       int
-	dABMin, dABMax, dBCMin, dBCMax int
-	speedABLo, speedBCLo           float64
-	drift                          float64
-	margin                         int
-	elapsed                        time.Duration
-}
-
 // gestureSettleProves evaluates the three-frame displacement relaxation. It
 // is pure CPU, bounded by maxGestureProofNodes, and never touches the state
 // lock or the device. A false result always leaves the strict comparison in
 // charge.
 func (e *Engine) gestureSettleProves(clue *gestureSettleClue, window []*sampleFrame,
 	policy SettlePolicy) bool {
-	ok, _ := e.gestureSettleCheck(clue, window, policy)
-	return ok
-}
-
-// gestureSettleCheck is gestureSettleProves with its bounded numeric facts.
-func (e *Engine) gestureSettleCheck(clue *gestureSettleClue, window []*sampleFrame,
-	policy SettlePolicy) (bool, gestureSettleFacts) {
-	started := time.Now()
-	facts := gestureSettleFacts{reason: "clue", margin: gestureMarginUnbounded}
-	fail := func(reason string) (bool, gestureSettleFacts) {
-		facts.reason = reason
-		facts.elapsed = time.Since(started)
-		return false, facts
-	}
 	if clue == nil || len(window) != 3 || policy.MinDwell <= 0 {
-		return fail("clue")
+		return false
 	}
 	frames := [3]*sampleFrame{window[0], window[1], window[2]}
 	for _, frame := range frames {
 		if frame == nil || frame.projection == nil || frame.projection.Tree == nil ||
 			frame.projection.Capture == nil || len(frame.capture.Nodes) == 0 ||
 			len(frame.capture.Nodes) > maxGestureProofNodes {
-			return fail("frame")
+			return false
 		}
 		if frame.capture.CapturedAt.IsZero() {
-			return fail("frame")
+			return false
 		}
 		read := frame.readTook
 		if read <= 0 {
 			read = frame.took
 		}
 		if read <= 0 || read > gestureMaxReadCost {
-			return fail("read")
+			return false
 		}
 	}
 	if frames[0].digest.screen != frames[1].digest.screen ||
 		frames[0].digest.screen != frames[2].digest.screen {
-		return fail("screen")
+		return false
 	}
 	display := frames[0].capture.Display
 	for _, frame := range frames[1:] {
@@ -318,34 +280,33 @@ func (e *Engine) gestureSettleCheck(clue *gestureSettleClue, window []*sampleFra
 			frame.capture.Display.Width != display.Width ||
 			frame.capture.Display.Height != display.Height ||
 			frame.capture.Display.Rotation != display.Rotation {
-			return fail("display")
+			return false
 		}
 	}
 	for index := 0; index < 2; index++ {
 		if frames[index+1].capture.CapturedAt.Sub(frames[index].capture.CapturedAt) < policy.MinDwell {
-			return fail("dwell")
+			return false
 		}
 	}
 	views := [3]gestureFrameView{}
 	for index := range frames {
 		view, ok := gestureViewportAt(clue, frames[index])
 		if !ok {
-			return fail("viewport:" + experimentViewportReason)
+			return false
 		}
 		views[index] = view
 	}
 	for index := 1; index < 3; index++ {
 		if views[index].viewportRect != views[0].viewportRect ||
 			views[index].viewportRaw != views[0].viewportRaw {
-			return fail("viewport:changed")
+			return false
 		}
 	}
 	if clue.kind == "swipe" {
 		for index := range frames {
-			experimentHitsReason = ""
 			if _, ok := gestureSwipeHitSet(clue.swipe, frames[index],
 				views[index].viewport); !ok {
-				return fail("hits:" + experimentHitsReason)
+				return false
 			}
 		}
 	}
@@ -353,7 +314,7 @@ func (e *Engine) gestureSettleCheck(clue *gestureSettleClue, window []*sampleFra
 		&frames[1].capture, views[1].viewport) ||
 		!sameGestureOutside(&frames[0].capture, views[0].viewport,
 			&frames[2].capture, views[2].viewport) {
-		return fail("outside")
+		return false
 	}
 	trees := [3]*gestureTree{}
 	budget := maxGestureProofNodes
@@ -361,18 +322,15 @@ func (e *Engine) gestureSettleCheck(clue *gestureSettleClue, window []*sampleFra
 		tree, ok := buildGestureTree(&frames[index].capture, views[index].viewport,
 			views[index].viewportRect, &budget)
 		if !ok {
-			return fail("tree")
+			return false
 		}
 		trees[index] = tree
 	}
 	samples := make([]*gestureMotionSample, 0, 64)
-	experimentAlignReason = ""
 	if !alignGestureTrees(trees[0], trees[1], trees[2], clue.vertical,
-		clue.contentSign, false, 0, &samples, &budget) {
-		return fail("align:" + experimentAlignReason)
+		clue.contentSign, &samples, &budget) {
+		return false
 	}
-	facts.nodes = len(samples)
-	facts.unitsA, facts.unitsB, facts.unitsC = len(trees[0].children), len(trees[1].children), len(trees[2].children)
 	keyCount := make(map[gestureNodeKey]int, len(samples))
 	for _, sample := range samples {
 		keyCount[sample.c.key]++
@@ -398,126 +356,55 @@ func (e *Engine) gestureSettleCheck(clue *gestureSettleClue, window []*sampleFra
 			minimumBC, maximumBC = min(minimumBC, spanBC), max(maximumBC, spanBC)
 		}
 	}
-	facts.anchors, facts.moving = anchors, moving
-	facts.dABMin, facts.dABMax = minimumAB, maximumAB
-	facts.dBCMin, facts.dBCMax = minimumBC, maximumBC
-	facts.anchorABMin, facts.anchorABMax = minimumAB, maximumAB
-	facts.anchorBCMin, facts.anchorBCMax = minimumBC, maximumBC
 	if anchors < 3 || anchors > maxGestureAnchors || moving == 0 {
-		return fail("anchors")
+		return false
 	}
-	if maximumAB-minimumAB > 2*gestureGeometryErrorPx ||
-		maximumBC-minimumBC > 2*gestureGeometryErrorPx {
-		return fail("spread")
+	if maximumAB-minimumAB > gestureAnchorSpreadPx ||
+		maximumBC-minimumBC > gestureAnchorSpreadPx {
+		return false
 	}
 	lowAB := minimumAB - gestureGeometryErrorPx
 	lowBC := minimumBC - gestureGeometryErrorPx
 	highBC := maximumBC + gestureGeometryErrorPx
 	if lowAB <= 0 || lowBC <= 0 {
-		return fail("movement")
+		return false
 	}
 	startA, startB, startC := frames[0].capture.CapturedAt,
 		frames[1].capture.CapturedAt, frames[2].capture.CapturedAt
 	gapAB := startB.Sub(startA)
 	gapBC := startC.Sub(startB)
-	facts.gapABMS, facts.gapBCMS = int(gapAB.Milliseconds()), int(gapBC.Milliseconds())
 	dtLoAB := gapAB - gestureReadUncertainty
 	dtHiAB := gapAB + gestureReadUncertainty
 	dtLoBC := gapBC - gestureReadUncertainty
 	dtHiBC := gapBC + gestureReadUncertainty
 	if dtLoAB <= 0 || dtHiAB <= 0 || dtLoBC <= 0 || dtHiBC <= 0 {
-		return fail("time")
+		return false
 	}
 	lowSpeedAB := float64(lowAB) / dtHiAB.Seconds()
 	highSpeedBC := float64(highBC) / dtLoBC.Seconds()
-	facts.speedABLo, facts.speedBCLo = lowSpeedAB, highSpeedBC
 	// Recent deceleration is the positive trend: the fastest C segment is
 	// still slower than the slowest A->B segment.
 	if !(highSpeedBC < lowSpeedAB) {
-		return fail("decel")
+		return false
 	}
 	drift := highSpeedBC*gesturePredictionHorizon.Seconds() + float64(gestureGeometryErrorPx)
-	facts.drift = drift
 	if clue.kind == "scroll" {
 		for index := 0; index < 2; index++ {
 			if !gestureScrollAxisUsable(clue, views[index]) {
-				return fail("axis")
+				return false
 			}
 		}
 	}
-	experimentMarginReason = ""
 	margin, ok := gestureMarginAtC(clue, &views[2], samples)
 	if !ok {
-		return fail("margin:" + experimentMarginReason)
+		return false
 	}
-	facts.margin = margin
-	if !(drift < float64(margin)) {
-		return fail("drift")
-	}
-	facts.ok = true
-	facts.reason = "ok"
-	facts.elapsed = time.Since(started)
-	return true, facts
-}
-
-func gestureSwipeDirection(vertical bool, sign int) string {
-	if vertical {
-		if sign > 0 {
-			return protocol.ScrollDirectionUp
-		}
-		return protocol.ScrollDirectionDown
-	}
-	if sign > 0 {
-		return protocol.ScrollDirectionLeft
-	}
-	return protocol.ScrollDirectionRight
-}
-
-func landingShape(target *gestureMotionSample) string {
-	if target == nil || target.c == nil {
-		return "nil"
-	}
-	return "d" + strconv.Itoa(target.depth) +
-		"i" + boolDigit(target.c.key.gestureInteractive()) +
-		"c" + boolDigit(target.c.key.gestureContent()) +
-		"b" + boolDigit(target.c.interactiveBelow) +
-		"w" + strconv.Itoa(target.c.raw.Width()) +
-		"h" + strconv.Itoa(target.c.raw.Height()) +
-		"cw" + strconv.Itoa(target.c.clipped.Width()) +
-		"ch" + strconv.Itoa(target.c.clipped.Height())
-}
-
-func alignShape(a, b, c *gestureTree, depth int) string {
-	return "i" + boolDigit(a.key.gestureInteractive()) +
-		"c" + boolDigit(a.key.gestureContent()) +
-		"d" + strconv.Itoa(depth) +
-		"w" + strconv.Itoa(a.raw.Width()) + "/" + strconv.Itoa(b.raw.Width()) + "/" + strconv.Itoa(c.raw.Width()) +
-		"h" + strconv.Itoa(a.raw.Height()) + "/" + strconv.Itoa(b.raw.Height()) + "/" + strconv.Itoa(c.raw.Height())
-}
-
-func boolDigit(value bool) string {
-	if value {
-		return "1"
-	}
-	return "0"
-}
-
-func alignCounts(a, b, c, depth int) string {
-	return strconv.Itoa(a) + "/" + strconv.Itoa(b) + "/" + strconv.Itoa(c) +
-		"/d" + strconv.Itoa(depth)
-}
-
-func workOperationID(work *workState) string {
-	if work == nil {
-		return ""
-	}
-	return work.OperationID
+	return drift < float64(margin)
 }
 
 // gestureViewportAt locates the one viewport every frame must agree on.
 func gestureViewportAt(clue *gestureSettleClue,
 	frame *sampleFrame) (gestureFrameView, bool) {
-	experimentViewportReason = ""
 	view := gestureFrameView{frame: frame}
 	capture := &frame.capture
 	switch clue.kind {
@@ -525,39 +412,21 @@ func gestureViewportAt(clue *gestureSettleClue,
 		index, ok := matchScrollContainer(clue.scroll, frame.projection,
 			clue.scroll.direction)
 		if !ok || index < 0 || index >= len(capture.Nodes) {
-			experimentViewportReason = "match"
 			return view, false
 		}
 		raw := &capture.Nodes[index]
-		if !raw.Scrollable {
-			experimentViewportReason = "raw_scrollable"
-			return view, false
-		}
-		if !raw.Visible {
-			experimentViewportReason = "raw_visible"
-			return view, false
-		}
-		if raw.Bounds.Empty() {
-			experimentViewportReason = "raw_empty"
-			return view, false
-		}
-		if !gestureRawValid(raw.RawBounds) {
-			experimentViewportReason = "rawbounds"
+		if !raw.Scrollable || !raw.Visible || raw.Bounds.Empty() ||
+			!gestureRawValid(raw.RawBounds) {
 			return view, false
 		}
 		if !sameScrollScope(clue.scroll.container.Bounds, raw.Bounds,
 			clue.scroll.capture.Display.Bounds(), capture.Display.Bounds(),
 			clue.scroll.direction) {
-			experimentViewportReason = "scope"
 			return view, false
 		}
 		public := publicNodeByRawIndex(frame.projection, index)
-		if !isScrollContainer(public) {
-			experimentViewportReason = "public"
-			return view, false
-		}
-		if !scrollAxisCompatiblePublic(public, clue.vertical) {
-			experimentViewportReason = "axis"
+		if !isScrollContainer(public) ||
+			!scrollAxisCompatiblePublic(public, clue.vertical) {
 			return view, false
 		}
 		view.viewport = index
@@ -609,6 +478,19 @@ func gestureViewportAt(clue *gestureSettleClue,
 	return view, false
 }
 
+func gestureSwipeDirection(vertical bool, sign int) string {
+	if vertical {
+		if sign > 0 {
+			return protocol.ScrollDirectionUp
+		}
+		return protocol.ScrollDirectionDown
+	}
+	if sign > 0 {
+		return protocol.ScrollDirectionLeft
+	}
+	return protocol.ScrollDirectionRight
+}
+
 // sameGestureOutside compares the source structure and geometry outside the
 // viewport subtree. Readable text is deliberately excluded so a clock or a
 // feedback label cannot block the relaxation; any window, overlay or geometry
@@ -650,8 +532,8 @@ func sameGestureOutside(a *device.Capture, viewA int,
 	return walk(a.Root, b.Root)
 }
 
-// gestureOutsideKey is the bounds-free structural identity of the non-viewport
-// part of a frame. Text and description are excluded on purpose.
+// gestureOutsideIdentity is the bounds-free structural identity of the
+// non-viewport part of a frame. Text and description are excluded on purpose.
 type gestureOutsideIdentity struct {
 	Package, Class, ResourceID string
 	Clickable, LongClickable   bool
@@ -717,7 +599,9 @@ func (key gestureNodeKey) gestureInteractive() bool {
 		key.Editable || key.Checkable
 }
 
-// gestureTree is the visible viewport subtree of one frame.
+// gestureTree is the visible viewport subtree of one frame. The Free flags
+// record whether a source edge is unclipped by the viewport; a partially
+// visible row keeps the opposite edge as its displacement evidence.
 type gestureTree struct {
 	index            int
 	key              gestureNodeKey
@@ -741,7 +625,7 @@ func buildGestureTree(capture *device.Capture, viewport int,
 	root := &gestureTree{
 		index: viewport, key: gestureNodeKeyOf(raw),
 		raw: raw.RawBounds, clipped: raw.Bounds,
-		rawValid: gestureRawValid(raw.RawBounds), children: nil,
+		rawValid: gestureRawValid(raw.RawBounds),
 	}
 	var build func(node *gestureTree) bool
 	build = func(parent *gestureTree) bool {
@@ -806,7 +690,6 @@ func gestureRawValid(rect device.Rect) bool {
 type gestureMotionSample struct {
 	a, b, c        *gestureTree
 	parent         *gestureMotionSample
-	depth          int
 	displacementAB int // along the predicted content direction, always > 0
 	displacementBC int
 	moving         bool
@@ -814,18 +697,19 @@ type gestureMotionSample struct {
 }
 
 // alignGestureTrees proves that A, B and C describe the same visible viewport
-// subtree under one rigid axial translation. Significant siblings must be
-// unique at every level, so a reorder, a duplicate row, an entering row or an
-// exiting row is rejected instead of guessed.
+// subtree under one rigid axial translation. A content-bearing sibling must be
+// unique, so a repeated or reordered row is rejected instead of guessed;
+// anonymous structural wrappers may repeat because their subtrees disambiguate
+// them.
 func alignGestureTrees(a, b, c *gestureTree, vertical bool, sign int,
-	parentMoving bool, depths int, samples *[]*gestureMotionSample, budget *int) bool {
-	return alignGestureTreesUnder(a, b, c, vertical, sign, parentMoving, nil, depths, samples, budget)
+	samples *[]*gestureMotionSample, budget *int) bool {
+	return alignGestureTreesUnder(a, b, c, vertical, sign, false, nil,
+		samples, budget)
 }
 
 func alignGestureTreesUnder(a, b, c *gestureTree, vertical bool, sign int,
-	parentMoving bool, parent *gestureMotionSample, depth int,
+	parentMoving bool, parent *gestureMotionSample,
 	samples *[]*gestureMotionSample, budget *int) bool {
-	experimentAlignDepth = depth
 	if a == nil || b == nil || c == nil {
 		return false
 	}
@@ -834,42 +718,31 @@ func alignGestureTreesUnder(a, b, c *gestureTree, vertical bool, sign int,
 	}
 	*budget--
 	if a.key != b.key || a.key != c.key {
-		experimentAlignReason = "key"
 		return false
 	}
 	if len(a.children) != len(b.children) || len(a.children) != len(c.children) {
-		experimentAlignReason = "children:" + alignCounts(len(a.children), len(b.children), len(c.children), depth)
 		return false
 	}
 	seen := make(map[gestureNodeKey]struct{}, len(a.children))
 	for _, child := range a.children {
-		if !child.key.gestureSignificant() {
-			continue
-		}
 		if !child.key.gestureContent() {
-			// Structural containers without readable content are matched by
-			// their unique subtree; two such wrappers do not make a row
-			// ambiguous.
 			continue
 		}
 		if _, duplicate := seen[child.key]; duplicate {
-			experimentAlignReason = "duplicate:" + alignCounts(depth, 0, 0, 0)
 			return false
 		}
 		seen[child.key] = struct{}{}
 	}
 	for index := range a.children {
 		childA, childB, childC := a.children[index], b.children[index], c.children[index]
-		sample := &gestureMotionSample{a: childA, b: childB, c: childC, parent: parent, depth: depth}
+		sample := &gestureMotionSample{a: childA, b: childB, c: childC, parent: parent}
 		valid := childA.rawValid && childB.rawValid && childC.rawValid
 		if !valid {
 			if childA.rawValid || childB.rawValid || childC.rawValid {
 				// A partially unreadable geometry cannot prove motion.
-				experimentAlignReason = "raw_partial"
 				return false
 			}
 			if childA.key.gestureSignificant() || childA.key.gestureInteractive() {
-				experimentAlignReason = "raw_significant"
 				return false
 			}
 		} else {
@@ -881,16 +754,13 @@ func alignGestureTreesUnder(a, b, c *gestureTree, vertical bool, sign int,
 			heightA, heightB, heightC := childA.raw.Height(), childB.raw.Height(), childC.raw.Height()
 			if widthA != widthB || widthA != widthC ||
 				(topAll && bottomAll && (heightA != heightB || heightA != heightC)) {
-				experimentAlignReason = "size:" + alignShape(childA, childB, childC, depth)
 				return false
 			}
 			if vertical {
 				if childA.raw.Left != childB.raw.Left || childA.raw.Left != childC.raw.Left {
-					experimentAlignReason = "cross/d" + strconv.Itoa(depth)
 					return false
 				}
 			} else if childA.raw.Top != childB.raw.Top || childA.raw.Top != childC.raw.Top {
-				experimentAlignReason = "cross/d" + strconv.Itoa(depth)
 				return false
 			}
 			var axisEdge func(device.Rect) int
@@ -911,13 +781,12 @@ func alignGestureTreesUnder(a, b, c *gestureTree, vertical bool, sign int,
 			}
 			if axisEdge == nil {
 				if childA.key.gestureInteractive() || childA.key.gestureContent() {
-					experimentAlignReason = "edge:" + alignShape(childA, childB, childC, depth)
 					return false
 				}
 				sample.rawValid = false
 				*samples = append(*samples, sample)
 				if !alignGestureTreesUnder(childA, childB, childC, vertical, sign,
-					false, sample, depth+1, samples, budget) {
+					false, sample, samples, budget) {
 					return false
 				}
 				continue
@@ -925,24 +794,21 @@ func alignGestureTreesUnder(a, b, c *gestureTree, vertical bool, sign int,
 			moveAB := sign * (axisEdge(childB.raw) - axisEdge(childA.raw))
 			moveBC := sign * (axisEdge(childC.raw) - axisEdge(childB.raw))
 			if moveAB < 0 || moveBC < 0 {
-				experimentAlignReason = "direction"
 				return false
 			}
 			if (moveAB == 0) != (moveBC == 0) {
-				experimentAlignReason = "stop_start"
 				return false
 			}
 			sample.moving = moveAB > 0
 			sample.displacementAB, sample.displacementBC = moveAB, moveBC
 			sample.rawValid = true
 			if parentMoving && !sample.moving {
-				experimentAlignReason = "fixed_child"
 				return false
 			}
 		}
 		*samples = append(*samples, sample)
-		if !alignGestureTrees(childA, childB, childC, vertical, sign,
-			sample.moving, depth+1, samples, budget) {
+		if !alignGestureTreesUnder(childA, childB, childC, vertical, sign,
+			sample.moving, sample, samples, budget) {
 			return false
 		}
 	}
@@ -988,7 +854,6 @@ func gestureMarginAtC(clue *gestureSettleClue, view *gestureFrameView,
 	if clue.kind == "scroll" {
 		path, ok := gesturePathAtC(clue, view)
 		if !ok {
-			experimentMarginReason = "path"
 			return 0, false
 		}
 		for _, sample := range samples {
@@ -997,12 +862,9 @@ func gestureMarginAtC(clue *gestureSettleClue, view *gestureFrameView,
 				continue
 			}
 			blocked, first, ok := gesturePathBlockMargin(sample.c.raw,
-				clue.vertical, gestureNodeSign(sample, clue.contentSign), path.start, path.end)
-			if !ok {
-				return 0, false
-			}
-			if blocked {
-				experimentMarginReason = "blocker"
+				clue.vertical, gestureNodeSign(sample, clue.contentSign),
+				path.start, path.end)
+			if !ok || blocked {
 				return 0, false
 			}
 			if first < margin {
@@ -1013,7 +875,6 @@ func gestureMarginAtC(clue *gestureSettleClue, view *gestureFrameView,
 	if clue.kind == "swipe" {
 		hitMargin, ok := gestureSwipeHitMargin(clue, view, samples)
 		if !ok {
-			experimentMarginReason = "hits"
 			return 0, false
 		}
 		if hitMargin < margin {
@@ -1026,11 +887,9 @@ func gestureMarginAtC(clue *gestureSettleClue, view *gestureFrameView,
 			sample.c.key.HasEnabled && !sample.c.key.Enabled {
 			continue
 		}
-		experimentLandingReason = ""
 		landing, ok := gestureLandingMargin(sample, samples, clue.vertical,
 			clue.contentSign, view.viewportRect)
 		if !ok {
-			experimentMarginReason = "landing:" + experimentLandingReason
 			return 0, false
 		}
 		if landing < margin {
@@ -1142,16 +1001,17 @@ func gestureSwipeHitMargin(clue *gestureSettleClue, view *gestureFrameView,
 	for _, sample := range samples {
 		byIndex[sample.c.index] = sample
 	}
-	C, ok := gestureSwipeHitSet(clue.swipe, view.frame, view.viewport)
+	hits, ok := gestureSwipeHitSet(clue.swipe, view.frame, view.viewport)
 	if !ok {
 		return 0, false
 	}
-	cHits := C
-	for _, index := range cHits {
+	hitSamples := make([]*gestureMotionSample, 0, len(hits))
+	for _, index := range hits {
 		sample := byIndex[index]
 		if sample == nil || !sample.rawValid {
 			return 0, false
 		}
+		hitSamples = append(hitSamples, sample)
 		shrunk := gestureShrinkRect(sample.c.raw, gestureGeometryErrorPx)
 		if shrunk.Empty() {
 			return 0, false
@@ -1166,10 +1026,8 @@ func gestureSwipeHitMargin(clue *gestureSettleClue, view *gestureFrameView,
 		}
 	}
 	for _, sample := range samples {
-		if !sample.rawValid {
-			continue
-		}
-		if isHit := gestureContainsInt(cHits, sample.c.index); isHit {
+		if !sample.rawValid || gestureContainsInt(hits, sample.c.index) ||
+			gestureSwipeHitContainer(sample, hitSamples) {
 			continue
 		}
 		expanded := gestureExpandRect(sample.c.raw, gestureGeometryErrorPx)
@@ -1192,24 +1050,99 @@ func gestureSwipeHitMargin(clue *gestureSettleClue, view *gestureFrameView,
 	return margin, true
 }
 
-func gestureRectContains(outer, inner device.Rect) bool {
-	return !inner.Empty() && outer.Left <= inner.Left && outer.Top <= inner.Top &&
-		outer.Right >= inner.Right && outer.Bottom >= inner.Bottom
-}
-
-func gestureSampleAncestor(ancestor, node *gestureMotionSample) bool {
-	for current := node; current != nil; current = current.parent {
-		if current == ancestor {
+// gestureSwipeHitContainer reports whether one sample is an ancestor or a
+// geometric container of a hit node. Such a node is hit-testing structure, not
+// a competing new owner.
+func gestureSwipeHitContainer(sample *gestureMotionSample,
+	hits []*gestureMotionSample) bool {
+	for _, hit := range hits {
+		if sample == hit || gestureSampleAncestor(sample, hit) ||
+			gestureRectContains(sample.c.raw, hit.c.raw) {
 			return true
 		}
 	}
 	return false
 }
 
+// gestureSwipeHitSet resolves the origin hit set of one settle frame and
+// proves it is the unique structural counterpart of the dispatch set.
+func gestureSwipeHitSet(clue *swipeSettleClue, frame *sampleFrame,
+	viewport int) ([]int, bool) {
+	if clue == nil || frame == nil || frame.projection == nil ||
+		frame.projection.Tree == nil || frame.projection.Tree.Root == nil ||
+		clue.capture == nil {
+		return nil, false
+	}
+	hits := resolvePointSet(frame.projection.Tree.Root, clue.fromX, clue.fromY)
+	if len(hits) != len(clue.hitIndices) {
+		return nil, false
+	}
+	screen := frame.capture.Display.Bounds()
+	viewportRect := frame.capture.Nodes[viewport].Bounds
+	seenDispatch := make(map[gestureNodeKey]struct{}, len(clue.hitIndices))
+	for _, oldIndex := range clue.hitIndices {
+		if oldIndex < 0 || oldIndex >= len(clue.capture.Nodes) {
+			return nil, false
+		}
+		key := gestureNodeKeyOf(&clue.capture.Nodes[oldIndex])
+		if _, duplicate := seenDispatch[key]; duplicate {
+			return nil, false
+		}
+		seenDispatch[key] = struct{}{}
+	}
+	indices := make([]int, 0, len(hits))
+	used := make([]bool, len(clue.hitIndices))
+	states := make([]uint8, len(frame.capture.Nodes))
+	for _, node := range hits {
+		index, mapped := frame.projection.Source[node.Ref]
+		if !mapped || index < 0 || index >= len(frame.capture.Nodes) {
+			return nil, false
+		}
+		descendant, valid := rawIsStrictDescendant(&frame.capture, viewport, index, states)
+		if !valid || (!descendant && index != viewport) {
+			return nil, false
+		}
+		matched := -1
+		for position, oldIndex := range clue.hitIndices {
+			if used[position] || oldIndex < 0 || oldIndex >= len(clue.capture.Nodes) {
+				continue
+			}
+			oldRaw := &clue.capture.Nodes[oldIndex]
+			newRaw := &frame.capture.Nodes[index]
+			if gestureNodeKeyOf(oldRaw) != gestureNodeKeyOf(newRaw) ||
+				!sameStructuralChain(structuralChainOf(clue.capture, oldIndex),
+					structuralChainOf(&frame.capture, index)) {
+				continue
+			}
+			if !gestureSwipePointCompatible(oldRaw, newRaw, clue.fromX, clue.fromY,
+				screen, viewportRect) {
+				continue
+			}
+			if matched >= 0 {
+				// More than one identical candidate makes the pairing
+				// ambiguous and the relaxation inapplicable.
+				return nil, false
+			}
+			matched = position
+		}
+		if matched < 0 {
+			return nil, false
+		}
+		used[matched] = true
+		indices = append(indices, index)
+	}
+	for _, paired := range used {
+		if !paired {
+			return nil, false
+		}
+	}
+	return indices, true
+}
+
 // gestureSwipePointCompatible keeps the existing swipe point rule for a fully
-// visible node. A node clipped by the viewport edge keeps its identity and
-// origin containment, but its shrinking clipped height is not a size or
-// overlap change.
+// visible node and allows an axial translation of the same node: after an
+// inertial frame the origin row may move, but it must keep its identity, size
+// and the fixed origin point.
 func gestureSwipePointCompatible(oldRaw, newRaw *device.RawNode, x, y int,
 	screen, viewport device.Rect) bool {
 	if swipePointNodeCompatible(oldRaw, newRaw, x, y, screen) {
@@ -1262,104 +1195,6 @@ func gestureSwipePointCompatible(oldRaw, newRaw *device.RawNode, x, y int,
 	return true
 }
 
-func gestureContainsInt(values []int, want int) bool {
-	for _, value := range values {
-		if value == want {
-			return true
-		}
-	}
-	return false
-}
-
-// gestureSwipeHitSet resolves the origin hit set of one settle frame and
-// proves it is the unique structural counterpart of the dispatch set.
-func gestureSwipeHitSet(clue *swipeSettleClue, frame *sampleFrame,
-	viewport int) ([]int, bool) {
-	if clue == nil || frame == nil || frame.projection == nil ||
-		frame.projection.Tree == nil || frame.projection.Tree.Root == nil ||
-		clue.capture == nil {
-		return nil, false
-	}
-	hits := resolvePointSet(frame.projection.Tree.Root, clue.fromX, clue.fromY)
-	if len(hits) != len(clue.hitIndices) {
-		experimentHitsReason = "count" + strconv.Itoa(len(hits)) + "/" + strconv.Itoa(len(clue.hitIndices))
-		return nil, false
-	}
-	screen := frame.capture.Display.Bounds()
-	viewportRect := frame.capture.Nodes[viewport].Bounds
-	seenDispatch := make(map[gestureNodeKey]struct{}, len(clue.hitIndices))
-	for _, oldIndex := range clue.hitIndices {
-		if oldIndex < 0 || oldIndex >= len(clue.capture.Nodes) {
-			return nil, false
-		}
-		key := gestureNodeKeyOf(&clue.capture.Nodes[oldIndex])
-		if _, duplicate := seenDispatch[key]; duplicate {
-			experimentHitsReason = "dup"
-			return nil, false
-		}
-		seenDispatch[key] = struct{}{}
-	}
-	indices := make([]int, 0, len(hits))
-	used := make([]bool, len(clue.hitIndices))
-	states := make([]uint8, len(frame.capture.Nodes))
-	for _, node := range hits {
-		index, mapped := frame.projection.Source[node.Ref]
-		if !mapped || index < 0 || index >= len(frame.capture.Nodes) {
-			experimentHitsReason = "map"
-			return nil, false
-		}
-		descendant, valid := rawIsStrictDescendant(&frame.capture, viewport, index, states)
-		if !valid || (!descendant && index != viewport) {
-			experimentHitsReason = "desc"
-			return nil, false
-		}
-		matched := -1
-		keyMatched, chainMatched, geomFailed := 0, 0, 0
-		for position, oldIndex := range clue.hitIndices {
-			if used[position] || oldIndex < 0 || oldIndex >= len(clue.capture.Nodes) {
-				continue
-			}
-			oldRaw := &clue.capture.Nodes[oldIndex]
-			newRaw := &frame.capture.Nodes[index]
-			if gestureNodeKeyOf(oldRaw) != gestureNodeKeyOf(newRaw) {
-				continue
-			}
-			keyMatched++
-			if !sameStructuralChain(structuralChainOf(clue.capture, oldIndex),
-				structuralChainOf(&frame.capture, index)) {
-				continue
-			}
-			chainMatched++
-			if !gestureSwipePointCompatible(oldRaw, newRaw, clue.fromX, clue.fromY,
-				screen, viewportRect) {
-				geomFailed++
-				continue
-			}
-			if matched >= 0 {
-				// More than one identical candidate makes the pairing
-				// ambiguous and the relaxation inapplicable.
-				experimentHitsReason = "ambig"
-				return nil, false
-			}
-			matched = position
-		}
-		if matched < 0 {
-			experimentHitsReason = "pair:k" + strconv.Itoa(keyMatched) +
-				"c" + strconv.Itoa(chainMatched) + "g" + strconv.Itoa(geomFailed)
-			return nil, false
-		}
-		used[matched] = true
-		indices = append(indices, index)
-	}
-	for _, paired := range used {
-		if !paired {
-			experimentHitsReason = "unused"
-			return nil, false
-		}
-	}
-	return indices, true
-}
-
 // gestureLandingMargin picks the landing point the current tap rules would
 // accept first and returns the first predicted pixel at which that point leaves
 // the same owner.
@@ -1367,12 +1202,10 @@ func gestureLandingMargin(target *gestureMotionSample,
 	samples []*gestureMotionSample, vertical bool, sign int,
 	viewport device.Rect) (int, bool) {
 	if target == nil || !target.rawValid {
-		experimentLandingReason = "target"
 		return 0, false
 	}
 	visible := target.c.clipped.Intersect(viewport)
 	if visible.Empty() {
-		experimentLandingReason = "visible"
 		return 0, false
 	}
 	var candidates []tapStaticPoint
@@ -1381,23 +1214,12 @@ func gestureLandingMargin(target *gestureMotionSample,
 	}
 	candidates = append(candidates, tapStaticGridPoints(visible)...)
 	seen := make(map[[2]int]struct{}, len(candidates))
-	outside, coveredCount, insideCount, blockedCount := 0, 0, 0, 0
-	firstCover := ""
-	defer func() {
-		if experimentLandingReason == "" {
-			experimentLandingReason = "shape:" + landingShape(target) +
-				":out" + strconv.Itoa(outside) + ":cov" + strconv.Itoa(coveredCount) +
-				":in" + strconv.Itoa(insideCount) + ":blk" + strconv.Itoa(blockedCount) +
-				":" + firstCover
-		}
-	}()
 	for _, candidate := range candidates {
 		if _, duplicate := seen[[2]int{candidate.x, candidate.y}]; duplicate {
 			continue
 		}
 		seen[[2]int{candidate.x, candidate.y}] = struct{}{}
 		if !target.c.raw.Contains(candidate.x, candidate.y) {
-			outside++
 			continue
 		}
 		covered := false
@@ -1410,27 +1232,19 @@ func gestureLandingMargin(target *gestureMotionSample,
 			}
 			if other.c.clipped.Contains(candidate.x, candidate.y) {
 				covered = true
-				if firstCover == "" {
-					firstCover = landingShape(other) +
-						"ad" + boolDigit(gestureSampleAncestor(target, other)) +
-						"aa" + boolDigit(gestureSampleAncestor(other, target))
-				}
 				break
 			}
 		}
 		if covered {
-			coveredCount++
 			continue
 		}
 		shrunk := gestureShrinkRect(target.c.raw, gestureGeometryErrorPx)
 		if shrunk.Empty() {
-			experimentLandingReason = "shrink"
 			return 0, false
 		}
 		low, high, inside := gesturePointInsideRange(shrunk, vertical,
 			gestureNodeSign(target, sign), candidate.x, candidate.y)
 		if !inside || low > 0 || high <= 0 {
-			insideCount++
 			continue
 		}
 		margin := high
@@ -1453,7 +1267,6 @@ func gestureLandingMargin(target *gestureMotionSample,
 				continue
 			}
 			if first <= 0 {
-				blockedCount++
 				valid = false
 				break
 			}
@@ -1507,6 +1320,29 @@ func gestureNodeSign(sample *gestureMotionSample, contentSign int) int {
 		return 0
 	}
 	return contentSign
+}
+
+func gestureSampleAncestor(ancestor, node *gestureMotionSample) bool {
+	for current := node; current != nil; current = current.parent {
+		if current == ancestor {
+			return true
+		}
+	}
+	return false
+}
+
+func gestureRectContains(outer, inner device.Rect) bool {
+	return !inner.Empty() && outer.Left <= inner.Left && outer.Top <= inner.Top &&
+		outer.Right >= inner.Right && outer.Bottom >= inner.Bottom
+}
+
+func gestureContainsInt(values []int, want int) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
 }
 
 func gestureExpandRect(rect device.Rect, amount int) device.Rect {

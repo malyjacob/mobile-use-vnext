@@ -77,13 +77,6 @@ var allowedKeys = map[string]struct{}{
 	// content. stop_reason is a closed enum and quality is a closed enum used
 	// by the controlled-scroll revalidation fact.
 	"samples": {}, "stable": {}, "stop_reason": {}, "quality": {},
-	"moving": {}, "nodes": {}, "units_a": {}, "units_b": {}, "units_c": {},
-	"gap_ab_ms": {}, "gap_bc_ms": {},
-	"anchor_ab_min_px": {}, "anchor_ab_max_px": {},
-	"anchor_bc_min_px": {}, "anchor_bc_max_px": {},
-	"d_ab_min_px": {}, "d_ab_max_px": {}, "d_bc_min_px": {}, "d_bc_max_px": {},
-	"speed_ab_lo_px_s": {}, "speed_bc_lo_px_s": {}, "drift_px": {}, "margin_px": {},
-	"proof_ms": {}, "read_ms": {}, "h_ms": {},
 	// Controlled-scroll plan/revalidation facts. Direction, amount, container
 	// role and axis are closed enums; edges and proof flags are booleans;
 	// anchors and coverage are counters. No ref, coordinate, label or tree is

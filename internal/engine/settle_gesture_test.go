@@ -110,7 +110,7 @@ func gestureScrollClue(t *testing.T, projector Projector, dispatch device.Captur
 		}(),
 		selector: "ref", mode: scrollModeDirect,
 	}
-	clue := newScrollGestureSettleClue(&workState{OperationID: "Ptest"}, frame)
+	clue := newScrollGestureSettleClue(frame)
 	if clue == nil {
 		t.Fatal("scroll clue was not built")
 	}

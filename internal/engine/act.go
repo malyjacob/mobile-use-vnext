@@ -262,8 +262,7 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 	case scroll != nil:
 		outcome, dispatchErr = e.dispatchScroll(work, frame)
 		if outcome == OutcomeExecuted {
-			work.GestureSettle = newScrollGestureSettleClue(work, frame)
-			work.gestureReturnedAt = time.Now()
+			work.GestureSettle = newScrollGestureSettleClue(frame)
 		}
 	case req.Operation.Type == "text":
 		// The composite text branch owns its own submission plan and may hand
@@ -275,7 +274,6 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 		if outcome == OutcomeExecuted && req.Operation.Type == "swipe" {
 			work.GestureSettle = e.newSwipeGestureSettleClue(work, fresh,
 				&req.Operation, point)
-			work.gestureReturnedAt = time.Now()
 		}
 	}
 	if outcome == OutcomeUncertain {
@@ -599,8 +597,6 @@ func (e *Engine) claimObservationLocked(op *operationState, agent string, work *
 // a frame obtained after revocation is never handed back for delivery.
 func (e *Engine) captureForActRevalidation(work *workState) (
 	*device.Capture, *sessionState, *protocol.APIError) {
-	e.logGestureExperimentRevalidation(work)
-	e.logGestureExperimentRevalidation(work)
 	if work == nil || work.Ctx == nil || e.workRevoked(work) ||
 		work.Ctx.Err() != nil {
 		return nil, nil, stoppedActRevalidation()
