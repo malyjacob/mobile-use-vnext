@@ -697,7 +697,8 @@ type workState struct {
 	Activity controlActivity
 	// SettleAction selects the act post-observation settle tier. Empty means the
 	// phase alone decides.
-	SettleAction string
+	SettleAction      string
+	gestureReturnedAt time.Time
 	// GestureSettle is the dispatch-time evidence of a confirmed scroll or
 	// swipe. It is written once after the dispatch receipt and cleared when the
 	// post observation finishes; a settle comparison never grants input.

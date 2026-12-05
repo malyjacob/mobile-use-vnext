@@ -1101,6 +1101,7 @@ func (e *Engine) captureSettledTree(ctx context.Context, work *workState, sessio
 			// three-frame relaxation only applies while the ordinary frame cap
 			// still holds, the ordinary loop did not exit on budget and enough
 			// budget remains for the bounded comparison.
+			e.logGestureExperimentFrame(work, policy, run.samples+1, run.frame, frame)
 			allowRelax := work.GestureSettle != nil &&
 				run.samples+1 <= policy.MaxSamples && !run.budgetExited &&
 				time.Since(run.started)+gestureProofBudget <= policy.MaxBudget

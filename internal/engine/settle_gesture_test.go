@@ -275,6 +275,8 @@ func TestGestureThreeFrameRejectsInsufficientEvidence(t *testing.T) {
 			for index := 3; index < len(drifted); index++ {
 				drifted[index].Bounds.Left += 3
 				drifted[index].Bounds.Right += 3
+				rawRect := drifted[index].Bounds
+				drifted[index].Raw = &rawRect
 			}
 			return gestureFrames(t, projector, [3]device.Capture{
 				gestureCapture(t, gestureVerticalSpecs(0)),
@@ -286,6 +288,7 @@ func TestGestureThreeFrameRejectsInsufficientEvidence(t *testing.T) {
 			projector := &testProjector{builder: observation.NewBuilder()}
 			sized := gestureVerticalSpecs(-100)
 			sized[4].Bounds.Bottom += 10
+			sized[4].Raw = &sized[4].Bounds
 			return gestureFrames(t, projector, [3]device.Capture{
 				gestureCapture(t, gestureVerticalSpecs(0)),
 				gestureCapture(t, gestureVerticalSpecs(-80)),
@@ -311,6 +314,8 @@ func TestGestureThreeFrameRejectsInsufficientEvidence(t *testing.T) {
 				for index := 3; index < len(specs); index++ {
 					specs[index].Bounds.Top = 300 + (index-3)*40 + shift
 					specs[index].Bounds.Bottom = specs[index].Bounds.Top + 20
+					rawRect := specs[index].Bounds
+					specs[index].Raw = &rawRect
 				}
 				return specs
 			}

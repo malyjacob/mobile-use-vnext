@@ -168,7 +168,7 @@ func (e *Engine) settlePolicyForWork(phase string, work *workState) SettlePolicy
 		if work != nil {
 			action = work.SettleAction
 		}
-		return e.actSettlePolicy(action)
+		return gestureExperimentPolicy(work, e.actSettlePolicy(action))
 	}
 	return e.settlePolicy(phase)
 }
@@ -347,6 +347,7 @@ func (e *Engine) settleCapture(ctx context.Context, work *workState, session *se
 	}
 	run.frame = frame
 	run.samples = 1
+	e.logGestureExperimentFrame(work, policy, run.samples, nil, frame)
 	run.lastTook = frame.took
 	if work.GestureSettle != nil {
 		run.window = append(run.window, frame)
@@ -401,6 +402,7 @@ func (e *Engine) settleUntilStable(ctx context.Context, work *workState, session
 			run.stopReason = protocol.QualityStopUnreadable
 			return nil
 		}
+		e.logGestureExperimentFrame(work, policy, run.samples+1, run.frame, next)
 		if e.acceptSettleFrame(policy, run, next, work.GestureSettle, true) {
 			return nil
 		}
@@ -429,11 +431,24 @@ func (e *Engine) acceptSettleFrame(policy SettlePolicy, run *settleRun,
 		return true
 	}
 	if clue != nil && allowRelax && len(run.window) == 3 &&
-		e.gestureSettleProves(clue, run.window, policy) {
-		run.frame = next
-		run.stable = true
-		run.stopReason = protocol.QualityStopStable
-		return true
+		time.Since(run.started)+gestureProofBudget <= policy.MaxBudget {
+		strictWork := &workState{OperationID: clue.operationID,
+			SettleAction: settleActionGesture}
+		var ok bool
+		var facts gestureSettleFacts
+		if gestureExperimentStrict(gestureExperimentVariant(strictWork)) {
+			ok, facts = false, gestureSettleFacts{reason: "bypass"}
+		} else {
+			ok, facts = e.gestureSettleCheck(clue, run.window, policy)
+		}
+		e.logGestureExperimentProof(clue, facts)
+		if ok {
+			rememberGestureExperimentC(next.capture.CapturedAt)
+			run.frame = next
+			run.stable = true
+			run.stopReason = protocol.QualityStopStable
+			return true
+		}
 	}
 	run.frame = next
 	run.stable = false

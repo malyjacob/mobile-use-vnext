@@ -90,7 +90,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	defer lock.Release()
 
 	instanceID := engine.NewUUID()
-	logger := eventlog.New(stderr, instanceID)
+	logger := eventlog.New(gestureExperimentSink{stderr: stderr}, instanceID)
 	ledger, err := store.New(cfg.StateDir)
 	if err != nil {
 		fmt.Fprintln(stderr, "device-service: ledger directory unavailable")
