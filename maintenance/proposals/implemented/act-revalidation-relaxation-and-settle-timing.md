@@ -1,10 +1,12 @@
 # 提案：放宽 act 文本重验身份判据并按动作分流延后收敛首帧
 
-状态：提案，未实现。
+状态：已实现（实现提交 `a0d8a8ec281d5c11c7f0755609c161afe3140a24`，2026-12-05）。
 基线提交：`915dc06bf644be7e3c9fffe55cd1f8b511a28b15`（分支 `master`，`2026-12-05`）。
 适用范围：`act` 工具的零派发实时重验阶段（`phase=revalidate`，含 `text` ref/坐标与可重绑路径）以及后置观察收敛采样阶段（`act` 与 `app.claim`/`app.handoff`/`app.close`/`app.kill`）；不改变 `start`、`open_app`/`app.open`、`observe`、`snap`、`wait_for` 与 `shell`。
 影响范围：`release/versions.json` 及版本生成脚本产物、`internal/engine/{act.go,act_revalidation_policy.go,act_recovery.go,act_rejection_diagnostics.go,act_target_shared.go,point.go,settle.go,capture.go,engine.go,text_partial.go}`、`internal/engine/*_test.go`、`README.md`、`docs/{interface.md,architecture.md,integration.md,mcp.md,client.md,control-protocol.md,quickstart.md,release.md,runbook.md}`、`maintenance/verification/` 与发布产物。
-契约（`/api/*` 字段与 `contract_version`）：不新增或删除 `/api/*` 请求/响应字段、错误码、`error.details` 白名单键、`reason` 枚举或 MCP 13 工具 schema；由于默认重验行为、后置采样窗口与 `auto_recovery.attempts` 取值规则变化（`attempts` 从“固定 `2`”修订为允许 Attempt 1 直接重锚的“`1` 或 `2`”，既有 `protocol`/`client`/`mcp` 解码与 `result v4` 投影已原生兼容 `Attempts >= 1`），发版时按 [单一版本源](../../release/versions.json) 同步递增 `release_version`（`0.51.0 → 0.52.0`）、共同 `contract_version`（`40 → 41`）与 `android_version_code`（`53 → 54`）。
+契约（`/api/*` 字段与 `contract_version`）：不新增或删除 `/api/*` 请求/响应字段、错误码、`error.details` 白名单键、`reason` 枚举或 MCP 13 工具 schema；由于默认重验行为、后置采样窗口与 `auto_recovery.attempts` 取值规则变化（`attempts` 从“固定 `2`”修订为允许 Attempt 1 直接重锚的“`1` 或 `2`”，既有 `protocol`/`client`/`mcp` 解码与 `result v4` 投影已原生兼容 `Attempts >= 1`），发版时按 [单一版本源](../../../release/versions.json) 同步递增 `release_version`（`0.51.0 → 0.52.0`）、共同 `contract_version`（`40 → 41`）与 `android_version_code`（`53 → 54`）。
+
+实现与验证记录：[act-revalidation-relaxation-and-settle-timing.md](../../verification/act-revalidation-relaxation-and-settle-timing.md)。
 
 本文引用的函数名、行号、常量与默认值均以该基线提交为准；实现落地前若代码已前进，须按当时的 `HEAD` 重新核对（重点：`internal/engine/{act.go,act_revalidation_policy.go,act_rebind.go,act_recovery.go,act_rejection_diagnostics.go,act_target_shared.go,tap_scope.go,point.go,settle.go,capture.go,engine.go,scroll.go,text_partial.go}`、`internal/android/device.go`、`internal/protocol/responses.go`、`README.md`、`docs/`）。
 
@@ -40,25 +42,25 @@
 ### 1.2 证据链
 
 1. **节点身份、能力硬比对与拒绝诊断耦合路径**（`text` 与普通点击混用同一结构键）：
-   - [sameStructureForAct](../../internal/engine/act_revalidation_policy.go#L225-L290) 在第 259–263 行对 `Text`、`Description`、`Resource` 一律执行 `triMismatch => compatible = false`，第 274–285 行同时强校验 `Clickable`、`LongClickable`、`Scrollable`、`Checked`、`Password`、`Checkable` 与 `Enabled`；[sameNonCapabilityStructure](../../internal/engine/act.go#L771-L806)（第 782–790 行校验 `Text`/`Description`/`Resource`/`Checked`/`Checkable`，第 794–804 行校验 `Clickable`/`LongClickable` 等能力位）、[hasCapabilityOnlyFreshNode](../../internal/engine/act.go#L849-L895) / [probeTapTargetChangedError](../../internal/engine/act.go#L897-L915) 及坐标路径 [pointTargetNodeCompatible](../../internal/engine/point.go#L523-L553)（第 533 行）沿用同一严格结构判定。
-   - 此外，拒绝后置诊断也直接硬编码严格匹配：[matchRejectedPublicTarget](../../internal/engine/act_rejection_diagnostics.go#L84-L101) 第 95 行固定以零值 `tapFrameOptions{}` 复探目标，[changedStructureCandidate](../../internal/engine/act_target_shared.go#L384-L415) 第 401 行固定调用严格 `sameStructure`。若只放宽主重验而不对齐这两处，则在可编辑框值变化叠加 `scope_blocked` 或 `lineage_changed` 时会丢失 `blocking_refs`/`candidates` 或 `changed_ref`。
-   - 然而，同一包内的静态规划与写入校验早已解除 `text` 对点击能力的绑定：[framePublicTargetError](../../internal/engine/act.go#L684-L697) 经 [isValidTextPublicTarget](../../internal/engine/tap_scope.go#L2080-L2094) 校验 `RoleInput`、`Bounds`、`Enabled`、`Protected==false` 与 `ActionText`；[freshTextTargetSafe](../../internal/engine/act.go#L759-L763) 校验 `Visible && Editable && HasEnabled && Enabled && HasPassword && !Password`；[dispatchText](../../internal/engine/act.go#L1951-L1964) 在新帧已知获焦时直接跳过 focus tap；且 [actRebindTextLabels](../../internal/engine/act_rebind.go#L372-L385)（第 373–375 行）明确注释 `// Editable Text is the field value.` 并刻意忽略可编辑节点的 `Text`。
+   - [sameStructureForAct](../../../internal/engine/act_revalidation_policy.go#L225-L290) 在第 259–263 行对 `Text`、`Description`、`Resource` 一律执行 `triMismatch => compatible = false`，第 274–285 行同时强校验 `Clickable`、`LongClickable`、`Scrollable`、`Checked`、`Password`、`Checkable` 与 `Enabled`；[sameNonCapabilityStructure](../../../internal/engine/act.go#L771-L806)（第 782–790 行校验 `Text`/`Description`/`Resource`/`Checked`/`Checkable`，第 794–804 行校验 `Clickable`/`LongClickable` 等能力位）、[hasCapabilityOnlyFreshNode](../../../internal/engine/act.go#L849-L895) / [probeTapTargetChangedError](../../../internal/engine/act.go#L897-L915) 及坐标路径 [pointTargetNodeCompatible](../../../internal/engine/point.go#L523-L553)（第 533 行）沿用同一严格结构判定。
+   - 此外，拒绝后置诊断也直接硬编码严格匹配：[matchRejectedPublicTarget](../../../internal/engine/act_rejection_diagnostics.go#L84-L101) 第 95 行固定以零值 `tapFrameOptions{}` 复探目标，[changedStructureCandidate](../../../internal/engine/act_target_shared.go#L384-L415) 第 401 行固定调用严格 `sameStructure`。若只放宽主重验而不对齐这两处，则在可编辑框值变化叠加 `scope_blocked` 或 `lineage_changed` 时会丢失 `blocking_refs`/`candidates` 或 `changed_ref`。
+   - 然而，同一包内的静态规划与写入校验早已解除 `text` 对点击能力的绑定：[framePublicTargetError](../../../internal/engine/act.go#L684-L697) 经 [isValidTextPublicTarget](../../../internal/engine/tap_scope.go#L2080-L2094) 校验 `RoleInput`、`Bounds`、`Enabled`、`Protected==false` 与 `ActionText`；[freshTextTargetSafe](../../../internal/engine/act.go#L759-L763) 校验 `Visible && Editable && HasEnabled && Enabled && HasPassword && !Password`；[dispatchText](../../../internal/engine/act.go#L1951-L1964) 在新帧已知获焦时直接跳过 focus tap；且 [actRebindTextLabels](../../../internal/engine/act_rebind.go#L372-L385)（第 373–375 行）明确注释 `// Editable Text is the field value.` 并刻意忽略可编辑节点的 `Text`。
 2. **重验两轮循环、重绑定顺序与受影响既有单测**：
-   - [Act](../../internal/engine/act.go#L142-L199) 第 143–166 行对命中 [isTransientRevalidateError](../../internal/engine/act.go#L20-L34) 的 7 类错误先等待 [actRevalidateRetryDelay](../../internal/engine/act.go#L15)（`150 ms`）再重采第 2 帧；[rebindActTarget](../../internal/engine/act.go#L181-L197) 被第 172 行 `else if attempt == actRevalidateMaxAttempts` 锁死在第 2 轮失败之后才执行。
-   - 线协议校验 [ValidAutoRecovery](../../internal/protocol/responses.go#L845-L862) 第 846 行已支持 `v.Attempts >= 1`，`internal/mcp` 的 `result_text_v4_test.go` 第 130 行也已覆盖 `attempts: 1` 的投影；当前把 `rebind` 写死为两轮的包括 [docs/interface.md](../../docs/interface.md#L84-L87)、`docs/mcp.md#L203`，以及测试 [act_recovery_integration_test.go](../../internal/engine/act_recovery_integration_test.go#L166-L174)（第 142、166–174、240–243、279、323、588、661 行，断言 `Attempts==2`、`probeCount==3`/`2` 及 `[transient_retry, *_rebind]` 顺序）与 [act_revalidate_transient_test.go](../../internal/engine/act_revalidate_transient_test.go#L174)。
+   - [Act](../../../internal/engine/act.go#L142-L199) 第 143–166 行对命中 [isTransientRevalidateError](../../../internal/engine/act.go#L20-L34) 的 7 类错误先等待 [actRevalidateRetryDelay](../../../internal/engine/act.go#L15)（`150 ms`）再重采第 2 帧；[rebindActTarget](../../../internal/engine/act.go#L181-L197) 被第 172 行 `else if attempt == actRevalidateMaxAttempts` 锁死在第 2 轮失败之后才执行。
+   - 线协议校验 [ValidAutoRecovery](../../../internal/protocol/responses.go#L845-L862) 第 846 行已支持 `v.Attempts >= 1`，`internal/mcp` 的 `result_text_v4_test.go` 第 130 行也已覆盖 `attempts: 1` 的投影；当前把 `rebind` 写死为两轮的包括 [docs/interface.md](../../../docs/interface.md#L84-L87)、`docs/mcp.md#L203`，以及测试 [act_recovery_integration_test.go](../../../internal/engine/act_recovery_integration_test.go#L166-L174)（第 142、166–174、240–243、279、323、588、661 行，断言 `Attempts==2`、`probeCount==3`/`2` 及 `[transient_retry, *_rebind]` 顺序）与 [act_revalidate_transient_test.go](../../../internal/engine/act_revalidate_transient_test.go#L174)。
 3. **后置收敛采样、下游耦合与既有测试夹具**：
-   - [DefaultSettlePolicies](../../internal/engine/settle.go#L45-L51) 仅提供 `Act`、`Start`、`OpenApp` 三项配置，且 [settlePolicy](../../internal/engine/settle.go#L95-L111) 第 97–107 行把全部 `act` 动作及 `app.claim`/`app.handoff`/`app.close`/`app.kill` 全映射到 `e.cfg.Settle.Act`（`MinSamples: 2, MaxSamples: 5, MinDwell: 400ms, MaxBudget: 2s`）。
-   - [settleCapture](../../internal/engine/settle.go#L170-L186) 进入后无前置延迟即采第 1 帧，随后 [settleUntilStable](../../internal/engine/settle.go#L193-L241) 第 200 行按 `gap = MinDwell - time.Since(run.frame.capture.CapturedAt)` 计算等待；而真机 [internal/android/device.go](../../internal/android/device.go#L659-L662) 将 `CapturedAt` 记在**读取开始时刻**。当单次 `Capture` 自身耗时在真机上出现 `125–150 ms` 常规值乃至 `300–465 ms` 慢帧时，第 213 行预算预检 `time.Since(run.started) + gap + run.lastTook > policy.MaxBudget` 会按实测 `lastTook` 乘法放大，若 `MaxBudget` 没有留足富余，将直接退化成只采 1 帧（`samples=1, state=unknown, stop_reason=budget`）。
-   - 下游契约强依赖两帧采样：`scroll` 的 [computeScrollEffect](../../internal/engine/scroll.go#L2839-L2841) 规定只有 `quality.State == stable || unstable`（即 `samples >= 2`）才能成立 `effect=not_observed`；[visualLoading](../../internal/observation/visual.go#L115-L121) 第 118–120 行用 `quality.State == unstable && StopReason != condition` 辅助判定无进度条的 `loading`。
-   - `captureAndPublish`（[capture.go](../../internal/engine/capture.go#L185-L205)）在 `policy.Enabled == true` 时先完成 `settleCapture`，再 `readImageForAcquisition`（以运行时 `SFID` 读图并复核显示），再经 [captureSettledTree](../../internal/engine/capture.go#L1073-L1104) 读 1 帧刷新树（相等且满足 `MinSamples` 即结束，不等则在剩余 `MaxSamples`/`MaxBudget` 内继续 `settleUntilStable`）。之所以图与最终树不会越过 `ImageMaxSpan=3s`（[engine.go](../../internal/engine/engine.go#L232)），是因为 `readImageForAcquisition` 位于 `settleCapture` 之后，且其后的刷新与剩余 `settleUntilStable` 总耗受 `MaxBudget <= 2.5s`（远低于 `3s`）封顶。
-   - `text_partial.go`（[deliverTextPartialObservation](../../internal/engine/text_partial.go#L24-L37)）在写后帧不可直接复用或 `wantImage=true` 时，当前硬编码调用 `"act"` 阶段重采，若按动作分流也应明确走“纯写入”策略；此外，`DefaultConfig` 上仅改写 `Settle.Act` 的既有测试夹具（[observation_continuity_integration_test.go](../../internal/engine/observation_continuity_integration_test.go#L24)、[act_tap_scope_test.go](../../internal/engine/act_tap_scope_test.go#L539)、[scroll_revalidate_test.go](../../internal/engine/scroll_revalidate_test.go#L737)）也需随 `SettlePolicies` 分流同步校准。
+   - [DefaultSettlePolicies](../../../internal/engine/settle.go#L45-L51) 仅提供 `Act`、`Start`、`OpenApp` 三项配置，且 [settlePolicy](../../../internal/engine/settle.go#L95-L111) 第 97–107 行把全部 `act` 动作及 `app.claim`/`app.handoff`/`app.close`/`app.kill` 全映射到 `e.cfg.Settle.Act`（`MinSamples: 2, MaxSamples: 5, MinDwell: 400ms, MaxBudget: 2s`）。
+   - [settleCapture](../../../internal/engine/settle.go#L170-L186) 进入后无前置延迟即采第 1 帧，随后 [settleUntilStable](../../../internal/engine/settle.go#L193-L241) 第 200 行按 `gap = MinDwell - time.Since(run.frame.capture.CapturedAt)` 计算等待；而真机 [internal/android/device.go](../../../internal/android/device.go#L659-L662) 将 `CapturedAt` 记在**读取开始时刻**。当单次 `Capture` 自身耗时在真机上出现 `125–150 ms` 常规值乃至 `300–465 ms` 慢帧时，第 213 行预算预检 `time.Since(run.started) + gap + run.lastTook > policy.MaxBudget` 会按实测 `lastTook` 乘法放大，若 `MaxBudget` 没有留足富余，将直接退化成只采 1 帧（`samples=1, state=unknown, stop_reason=budget`）。
+   - 下游契约强依赖两帧采样：`scroll` 的 [computeScrollEffect](../../../internal/engine/scroll.go#L2839-L2841) 规定只有 `quality.State == stable || unstable`（即 `samples >= 2`）才能成立 `effect=not_observed`；[visualLoading](../../../internal/observation/visual.go#L115-L121) 第 118–120 行用 `quality.State == unstable && StopReason != condition` 辅助判定无进度条的 `loading`。
+   - `captureAndPublish`（[capture.go](../../../internal/engine/capture.go#L185-L205)）在 `policy.Enabled == true` 时先完成 `settleCapture`，再 `readImageForAcquisition`（以运行时 `SFID` 读图并复核显示），再经 [captureSettledTree](../../../internal/engine/capture.go#L1073-L1104) 读 1 帧刷新树（相等且满足 `MinSamples` 即结束，不等则在剩余 `MaxSamples`/`MaxBudget` 内继续 `settleUntilStable`）。之所以图与最终树不会越过 `ImageMaxSpan=3s`（[engine.go](../../../internal/engine/engine.go#L232)），是因为 `readImageForAcquisition` 位于 `settleCapture` 之后，且其后的刷新与剩余 `settleUntilStable` 总耗受 `MaxBudget <= 2.5s`（远低于 `3s`）封顶。
+   - `text_partial.go`（[deliverTextPartialObservation](../../../internal/engine/text_partial.go#L24-L37)）在写后帧不可直接复用或 `wantImage=true` 时，当前硬编码调用 `"act"` 阶段重采，若按动作分流也应明确走“纯写入”策略；此外，`DefaultConfig` 上仅改写 `Settle.Act` 的既有测试夹具（[observation_continuity_integration_test.go](../../../internal/engine/observation_continuity_integration_test.go#L24)、[act_tap_scope_test.go](../../../internal/engine/act_tap_scope_test.go#L539)、[scroll_revalidate_test.go](../../../internal/engine/scroll_revalidate_test.go#L737)）也需随 `SettlePolicies` 分流同步校准。
 
 ### 1.3 为什么直觉会出错
 
 1. **直觉陷阱 1：“既然双帧收敛太慢，直接把普通 `act` 改成不比较的立即单帧，或者全局硬加固定 `400 ms` 单帧延迟”**。立即单帧已由真机对照证明会在点开搜索等转场链上暴跌（`6/6 → 1/6`）；全部取消两帧还会直接破坏 `scroll` 的 `effect=not_observed` 负证据与 `visual=loading` 判据；而全局统一固定延时则让不需要等的纯写入 `text` 与需要跨惯性期的 `scroll` 互相拖累。
 2. **直觉陷阱 2：“因为 `Refresh (2) -> Refresh (3)` 夹具复现了文案自增误拒，就干脆对 `tap`/`long_press` 的自身 `Text` 也按数字骨架放宽”**。在 Android 控件树中，“确认支付 10 元 → 100 元”、“删除 1 项 → 5 项”与“刷新 (2) → (3)”具有完全相同的数字骨架特征；没有业务语义区分器时放宽普通点击按钮自身的 `Text` 数字骨架，将引入不可接受的误操作风险。本提案将其有意识暂缓，留存证据待后续决定。
 3. **直觉陷阱 3：“按字面 `InitialDelay + (MinSamples-1)*MinDwell + 2*150ms` 把 `MaxBudget` 卡紧就能保证按时退出”**。由于 `CapturedAt` 记录的是 `Capture` **开始时间**，加上真机层级读取长尾（实测单帧可达 `465 ms`）、内核调度延迟及树摘要开销，真实经过时间恒长于字面等待。若 `MaxBudget` 卡得过紧，第 213 行预检会在慢帧后直接跳过第 2 帧，`scroll` 随即将原本“未滑出边界”的画面误退化为 `effect=unknown`。
-4. **直觉陷阱 4：“只要允许 Attempt 1 跑 `rebindActTarget`，会不会像 `act-revalidation-auto-recovery-and-details` 所担忧的那样把 100ms 瞬态消失错换绑成别的控件？”**。注意 `text_rebind`（[act_rebind.go](../../internal/engine/act_rebind.go#L149-L190)）与 `container_rebind`（[act_rebind.go](../../internal/engine/act_rebind.go#L313-L357)）要求**全树/唯一父锚点严格唯一、且不采用动态数字文案，且仍通过完整安全区与全树 Tier-4 遮挡证明**；若原控件因短暂隐藏 100ms 而当前帧没有任何合格替代者，重锚本就会返回 `nil` 并继续按原路径进入 `150 ms` 瞬态等待与 Attempt 2；只有当**原位已确凿替换为满足唯一锚点的同语义替代控件**时，Attempt 1 重锚才会命中并省下无效的 `~390 ms` 复采。唯一的边界在于若短暂隐身期间同父下恰有另一个符合唯一条件的备用控件提前露出，可能优先触发重锚而非等待原 ref 回归；本提案在判据中限定 Attempt 1 仅在纯内存重锚成功得到合法 `tapFrame` 时才提前结案，重锚返回歧义/阻断/未命中时**不覆写 Attempt 1 的瞬态重试机会**。
+4. **直觉陷阱 4：“只要允许 Attempt 1 跑 `rebindActTarget`，会不会像 `act-revalidation-auto-recovery-and-details` 所担忧的那样把 100ms 瞬态消失错换绑成别的控件？”**。注意 `text_rebind`（[act_rebind.go](../../../internal/engine/act_rebind.go#L149-L190)）与 `container_rebind`（[act_rebind.go](../../../internal/engine/act_rebind.go#L313-L357)）要求**全树/唯一父锚点严格唯一、且不采用动态数字文案，且仍通过完整安全区与全树 Tier-4 遮挡证明**；若原控件因短暂隐藏 100ms 而当前帧没有任何合格替代者，重锚本就会返回 `nil` 并继续按原路径进入 `150 ms` 瞬态等待与 Attempt 2；只有当**原位已确凿替换为满足唯一锚点的同语义替代控件**时，Attempt 1 重锚才会命中并省下无效的 `~390 ms` 复采。唯一的边界在于若短暂隐身期间同父下恰有另一个符合唯一条件的备用控件提前露出，可能优先触发重锚而非等待原 ref 回归；本提案在判据中限定 Attempt 1 仅在纯内存重锚成功得到合法 `tapFrame` 时才提前结案，重锚返回歧义/阻断/未命中时**不覆写 Attempt 1 的瞬态重试机会**。
 
 ---
 
@@ -73,7 +75,7 @@
 ### 明确非目标（含暂缓项记录）
 
 1. **暂缓普通 `tap`/`long_press` 自身数字计数文案放宽**：如 `Refresh (2) → Refresh (3)` 这类按钮自身 `Text`/`Description` 内的数字变更（与 `subtreeSkeletonMatch` 子树规则存在不一致），本提案**不修改**普通 `tap`/`long_press` 的自身 `Text`/`Description` 严格比对，保留防误点安全边界；待后续若有实际误拒统计与可接受的误受防线方案时再单独立项。
-2. **暂缓 `bubble` 模式子展示节点标签放宽**：[revalidateBubbleTapFrame](../../internal/engine/act.go#L1013-L1016) 对 `childPublic.Label` 的全等校验暂保持不变，因无独立 ID 的气泡卡片正靠子展示文案区分支项。
+2. **暂缓 `bubble` 模式子展示节点标签放宽**：[revalidateBubbleTapFrame](../../../internal/engine/act.go#L1013-L1016) 对 `childPublic.Label` 的全等校验暂保持不变，因无独立 ID 的气泡卡片正靠子展示文案区分支项。
 3. **不改动后置采样摘要算法 `sampleDigestOf`**：本提案保持 `L1/L2/L3` 两帧对比口径不变；是否需要把摘要粒度从全树 19 字段放宽至与重验结构键对齐，留待本轮收敛耗时与拒绝率效果观察后再行评估。
 4. **不改变 `start`、`open_app`/`app.open`、`observe`、`snap`、`wait_for`、`shell` 与 raw `swipe` 起点规则**。
 5. **不引入任何调用方请求参数（如 `settle_delay_ms`）**，所有策略由服务端固定持有。
@@ -99,21 +101,21 @@
 1. **进判据与不进判据的字段（`actMatchOptions` 仅对 `operation.Type == "text"` 启用）**：
    - 新增内部策略字段 `ignoreEditableText bool` 与 `ignoreTextTapCapabilities bool`（默认均为 `false`，即 `tap`/`long_press`/`scroll`/写后 `submit_ref` 保持 100% 现行严格逻辑）。
    - **当 `ignoreEditableText == true` 且目标节点满足 `oldNode.Editable && newNode.Editable`**：
-     - [sameStructureForAct](../../internal/engine/act_revalidation_policy.go#L225) 与 [sameNonCapabilityStructure](../../internal/engine/act.go#L771) **忽略两者 `Text` 差异**（`TextSet`/`Text` 不作为不兼容依据，也不计为 `evidence`）；
+     - [sameStructureForAct](../../../internal/engine/act_revalidation_policy.go#L225) 与 [sameNonCapabilityStructure](../../../internal/engine/act.go#L771) **忽略两者 `Text` 差异**（`TextSet`/`Text` 不作为不兼容依据，也不计为 `evidence`）；
      - `Description` 与 `Resource` 依然按严格 `compareOptional` 比对；
-     - `Tier 4` 的 [tier4SelfEvidence](../../internal/engine/act_revalidation_policy.go#L1239)（E1）与 `independentTargetContent` 对 `oldNode.Text == newNode.Text` **仅在两者 `Text` 确实未变且非空时才提供自身文本强证据**；若编辑器 `Text` 已变化，则目标必须依靠不变的 `Description`、全树唯一 `ResourceID`（E2）或祖先链/几何证明自身身份，**绝不把变化后的值当作强身份**。
+     - `Tier 4` 的 [tier4SelfEvidence](../../../internal/engine/act_revalidation_policy.go#L1239)（E1）与 `independentTargetContent` 对 `oldNode.Text == newNode.Text` **仅在两者 `Text` 确实未变且非空时才提供自身文本强证据**；若编辑器 `Text` 已变化，则目标必须依靠不变的 `Description`、全树唯一 `ResourceID`（E2）或祖先链/几何证明自身身份，**绝不把变化后的值当作强身份**。
    - **当 `ignoreTextTapCapabilities == true`（仅对 `operation.Type == "text"` 且非 `submit` 绑定，且同样限定 `oldNode.Editable && newNode.Editable`）**：
-     - `sameStructureForAct` 与 `sameNonCapabilityStructure` 仅在双侧均为 `Editable` 时放开 `Clickable`、`LongClickable`（不因翻转而判为结构不兼容或 `capability_changed`；`Editable`、`Enabled`、`Password`、`Scrollable`、`Checked`、`Checkable` 仍严格比对）；**非可编辑节点（例如 `plan.carrierRaw` [act.go#L1579-L1582](../../internal/engine/act.go#L1579-L1582)）绝对不启用此放宽**；
-     - [hasCapabilityOnlyFreshNode](../../internal/engine/act.go#L849-L895) 与 [probeTapTargetChangedError](../../internal/engine/act.go#L897-L915) 透传同一 `actMatchOptions`，避免在 `text` 节点 `Clickable`/`Text` 与其它原因并存导致 `actProbeNone` 时误归因为 `capability_changed`；
-     - 目标仍须通过后续的 [framePublicTargetError](../../internal/engine/act.go#L684)（校验 `RoleInput`、`ActionText`、`Enabled`、`!Protected`、`Visible`、`Editable`）及 [collectTapScope](../../internal/engine/tap_scope.go)（若需聚焦点击，仍须存在唯一安全落点与无遮挡证明）。
-   - **坐标 `text` 路径一致**：[pointTargetNodeCompatible](../../internal/engine/point.go#L523) 在 `operation.Type == "text"` 时向 `sameStructureForAct` 传递相同的 `text` 选项（仅当该命中节点双侧 `Editable == true` 时忽略自身 `Text` 与 `Clickable`/`LongClickable`，`Package`/`Class`/`Resource`/`Description`/`Editable`/`Enabled`/`!Password`/几何/坐标包含及防竞争拥有者守卫全部保留）。
-   - **包装解绑与 `coextensive_child` 路径**：当 `text` 经静态 D1a“包装壳向下”或经 [resolveEditableTextTarget](../../internal/engine/tap_scope.go#L2859) 的 `planCoextensiveTapChild` 委派产生 `plan.delegateRaw != nil` 时，走 [revalidateCoextensiveChildFrame](../../internal/engine/act.go#L1088-L1171) 双重探测 `plan.targetRaw`（`execution=false`）与 `plan.delegateRaw`（`execution=true`）；两侧均由 `framePublicTargetError` 强制要求仍是合法 `RoleInput`，因此双侧均可安全应用同一 `text` `tapFrameOptions`，且外层祖先链继续走 `ancestorStructureKey`（不比对祖先 `Text` 与 `Clickable`）。
-   - **拒绝后置诊断对齐**：[matchRejectedPublicTarget](../../internal/engine/act_rejection_diagnostics.go#L84-L101) 对 `kind == "text"` 传递对应的 `text` `tapFrameOptions`（确保可编辑值变化但触发 `scope_blocked` 时仍保留 `blocking_refs` 与匹配 `candidates`）；[changedStructureCandidate](../../internal/engine/act_target_shared.go#L384-L415) 与 [attachChangedRef](../../internal/engine/act_target_shared.go#L292-L309) 透传操作对应的 `actMatchOptions`（确保 `text` 路径在 `lineage_changed` 时仍能定位 `changed_ref`）。
+     - `sameStructureForAct` 与 `sameNonCapabilityStructure` 仅在双侧均为 `Editable` 时放开 `Clickable`、`LongClickable`（不因翻转而判为结构不兼容或 `capability_changed`；`Editable`、`Enabled`、`Password`、`Scrollable`、`Checked`、`Checkable` 仍严格比对）；**非可编辑节点（例如 `plan.carrierRaw` [act.go#L1579-L1582](../../../internal/engine/act.go#L1579-L1582)）绝对不启用此放宽**；
+     - [hasCapabilityOnlyFreshNode](../../../internal/engine/act.go#L849-L895) 与 [probeTapTargetChangedError](../../../internal/engine/act.go#L897-L915) 透传同一 `actMatchOptions`，避免在 `text` 节点 `Clickable`/`Text` 与其它原因并存导致 `actProbeNone` 时误归因为 `capability_changed`；
+     - 目标仍须通过后续的 [framePublicTargetError](../../../internal/engine/act.go#L684)（校验 `RoleInput`、`ActionText`、`Enabled`、`!Protected`、`Visible`、`Editable`）及 [collectTapScope](../../../internal/engine/tap_scope.go)（若需聚焦点击，仍须存在唯一安全落点与无遮挡证明）。
+   - **坐标 `text` 路径一致**：[pointTargetNodeCompatible](../../../internal/engine/point.go#L523) 在 `operation.Type == "text"` 时向 `sameStructureForAct` 传递相同的 `text` 选项（仅当该命中节点双侧 `Editable == true` 时忽略自身 `Text` 与 `Clickable`/`LongClickable`，`Package`/`Class`/`Resource`/`Description`/`Editable`/`Enabled`/`!Password`/几何/坐标包含及防竞争拥有者守卫全部保留）。
+   - **包装解绑与 `coextensive_child` 路径**：当 `text` 经静态 D1a“包装壳向下”或经 [resolveEditableTextTarget](../../../internal/engine/tap_scope.go#L2859) 的 `planCoextensiveTapChild` 委派产生 `plan.delegateRaw != nil` 时，走 [revalidateCoextensiveChildFrame](../../../internal/engine/act.go#L1088-L1171) 双重探测 `plan.targetRaw`（`execution=false`）与 `plan.delegateRaw`（`execution=true`）；两侧均由 `framePublicTargetError` 强制要求仍是合法 `RoleInput`，因此双侧均可安全应用同一 `text` `tapFrameOptions`，且外层祖先链继续走 `ancestorStructureKey`（不比对祖先 `Text` 与 `Clickable`）。
+   - **拒绝后置诊断对齐**：[matchRejectedPublicTarget](../../../internal/engine/act_rejection_diagnostics.go#L84-L101) 对 `kind == "text"` 传递对应的 `text` `tapFrameOptions`（确保可编辑值变化但触发 `scope_blocked` 时仍保留 `blocking_refs` 与匹配 `candidates`）；[changedStructureCandidate](../../../internal/engine/act_target_shared.go#L384-L415) 与 [attachChangedRef](../../../internal/engine/act_target_shared.go#L292-L309) 透传操作对应的 `actMatchOptions`（确保 `text` 路径在 `lineage_changed` 时仍能定位 `changed_ref`）。
 
 2. **Attempt 1 优先纯内存重锚与错误归属规则**：
-   - 在 [Act](../../internal/engine/act.go#L143-L199) 实时重验循环内：
+   - 在 [Act](../../../internal/engine/act.go#L143-L199) 实时重验循环内：
      - 若 `attempt == 1` 主重验返回 `revalidateErr`（`CodeTargetChanged`），且满足 `canRebindActTarget(req.Operation.Type, originalRef, reason, tap)` 且 `fresh != nil`：先基于当前 `fresh` 帧尝试一次 `rebindActTarget`：
-       - **若返回有效 `decision.Frame != nil`**：置 `tapFrame = decision.Frame`、**`tapFrame.rebound = true`**（保证 [dispatchText](../../internal/engine/act.go#L1954-L1958) 对已获焦替换输入框走零点击快路径），停止重试，置 `AutoRecovery = {Strategy: decision.Strategy, Attempts: 1, OriginalRef: originalRef, RecoveredRef: decision.RecoveredRef}`，进入派发闸门 `commitActDispatch`；
+       - **若返回有效 `decision.Frame != nil`**：置 `tapFrame = decision.Frame`、**`tapFrame.rebound = true`**（保证 [dispatchText](../../../internal/engine/act.go#L1954-L1958) 对已获焦替换输入框走零点击快路径），停止重试，置 `AutoRecovery = {Strategy: decision.Strategy, Attempts: 1, OriginalRef: originalRef, RecoveredRef: decision.RecoveredRef}`，进入派发闸门 `commitActDispatch`；
        - **若 `rebindErr != nil && rebindErr.Code != protocol.CodeTargetChanged`**：表明 `rebindActTarget` 的守卫检测到 `STOP`（`CodeStopped`）、显示代次变化或前台切换（`CodeForegroundChanged`/`CodeForegroundUnknown`），立即以 `revalidateErr = rebindErr` 覆盖并 **`break` 终止循环**（绝不睡 `150 ms` 或开启 Attempt 2）；
        - **若未命中或仍为 `CodeTargetChanged`（`decision.Frame == nil` 且无非 `target_changed` 终结错）**：若 `decision.Attempted` 为真则先按顺序记入 `attempted`，**保留 Attempt 1 的原 `revalidateErr` 语义**（若原 `revalidateErr` 满足 `isTransientRevalidateError` 则继续睡 `150 ms` 复检第 2 帧；原错误不属瞬态则与现行一致立即退出）。
      - 若走到 `attempt == 2`：
@@ -251,7 +253,7 @@ attempt = 1 .. 2:
 
 ### 6.3 日志与可观测性
 
-- 复用 [eventlog/log.go](../../internal/eventlog/log.go) 白名单既有事件与键：
+- 复用 [eventlog/log.go](../../../internal/eventlog/log.go) 白名单既有事件与键：
   - `act.auto_recovery` 已带 `strategy`、`attempt`（`1` 或 `2`）、`outcome`、`reason`、`ms`、`operation_id`、`observation_id`；
   - `observation.settle` 已带 `operation_id`、`phase`（`act` 全部动作保持记录 `"act"`，不改写既有事件字段值）、`samples`、`stable`、`stop_reason`、`ms`；
   - `observation.quality` 已带 `operation_id`、`phase`、`state`、`samples`、`stop_reason`、`observation_id`。
@@ -368,18 +370,31 @@ attempt = 1 .. 2:
 
 ## 11. 实现结果（归档时补写）
 
-实现提交：`<hash>`。实现与验证记录：`../../verification/act-revalidation-relaxation-and-settle-timing.md`
-（本节在归档移动之后补写，届时文件在 `implemented/` 下，故链接比新建时多一层）。
+实现提交：`a0d8a8ec281d5c11c7f0755609c161afe3140a24`（主实现 `eb4f9a9c9f6c18f7302f766381d6ca267cefa27b` + 实现审查低严重度项修正）。
+实现与验证记录：[act-revalidation-relaxation-and-settle-timing.md](../../verification/act-revalidation-relaxation-and-settle-timing.md)。
 
 ### 11.1 已落地
 
 | 提案条目 | 落点 |
 | --- | --- |
+| `text` 主重验放宽（ref 与坐标，双侧 `Editable` 忽略自身 `Text` 与 `Clickable`/`LongClickable`） | `internal/engine/act_revalidation_policy.go`（`actMatchOptions.ignoreEditableText`/`ignoreTextTapCapabilities`、`sameStructureForAct`、`actMatchOptionsForOperation`）、`internal/engine/act.go`（`sameNonCapabilityStructure`、`hasCapabilityOnlyFreshNode`、`probeTapTargetChangedError`、`revalidateActTarget`）、`internal/engine/point.go`（`pointProof.options`、`pointTargetNodeCompatible`） |
+| 拒绝后置诊断对齐（`blocking_refs`/`candidates`/`changed_ref`） | `internal/engine/act_rejection_diagnostics.go`（`matchRejectedPublicTarget`）、`internal/engine/act_target_shared.go`（`attachChangedRef`、`changedPublicAncestorRef`、`changedStructureCandidate`）、`internal/engine/scroll.go` |
+| Attempt 1 优先纯内存 `text_rebind`/`container_rebind`，`attempts=1`，守卫非 `target_changed` 立即终止，`recovery_attempted` 顺序去重 | `internal/engine/act.go`（`Act` 重验循环、`tapFrame.rebound`）、`internal/engine/act_recovery.go`（`appendRecoveryAttempt`） |
+| `SettlePolicy.InitialDelay` 与 `Act`/`ActGesture`/`ActTextWrite`/`ActKeyEdit`/`AppAction` 分流 | `internal/engine/settle.go`（结构体、`DefaultSettlePolicies`、`Validate`、`settlePolicyForWork`、`actSettlePolicy`、`settleActionForOperation`、`settleCapture`） |
+| 按工作动作解析策略与 `text_partial` 显式 `ActTextWrite` | `internal/engine/capture.go`（`captureAndPublishWithSettle`）、`internal/engine/engine.go`/`operations.go`（`SettleAction`）、`internal/engine/text_partial.go` |
+| 预算校验禁止零富余、默认每档 `>=1000ms` 抓帧余量 | `internal/engine/settle.go`（`validate`）、`internal/engine/settle_test.go`（默认宽余与工作窗口校验） |
+| 单元测试、反向对照与夹具校准 | `internal/engine/act_text_revalidation_relaxation_test.go`、`internal/engine/settle_tiers_test.go`；同步 `act_recovery_integration_test.go`、`act_revalidate_transient_test.go`、`settle_test.go`、`observation_continuity_integration_test.go`、`act_tap_scope_test.go`、`scroll_revalidate_test.go` |
+| 版本与文档 | `release/versions.json` 及生成常量 `0.52.0`/`41`/`54`；`README.md` 与 `docs/{interface,architecture,integration,mcp,client,control-protocol,quickstart,release,runbook}.md`，独立只读文档审计 `CLEAN` |
 
 ### 11.2 与提案不同或未执行
 
 | 项 | 结论与理由 |
 | --- | --- |
+| `tier4SelfEvidence` / `independentTargetContent` 未改动 | 现有 `stableNonEmptyContent` 已要求两侧 `TextSet`、非空且完全相等；值变化时 E1/E2/E3 天然不会把变化后的 `Text` 当作身份证据。无需为布尔选项改写已正确的证据判据，避免扩大回归面。 |
+| 实机未构造 Attempt 1 原位替换输入框 | 需要安全构造“输入框被同语义新控件替换且满足唯一锚点”的帧；实机未构造。`attempts=1`、`tapFrame.rebound`、守卫立即终止与顺序去重由集成/新增单测覆盖。 |
+| 未在实机把转场/惯性滚动压到 2 帧 | 本机设置搜索仍为 3 帧、`scroll(down)` 为 4 帧（0.51 为 3/5 帧），耗时下降但未达到提案理想 2 帧。ColorOS 转场/惯性超过当前 `InitialDelay` 窗口；按 §9.2 本轮不调默认值，避免给无动画同页动作增加固定等待。 |
+| 普通 `tap`/`long_press` 数字文案与 `bubble` 子标签 | 按提案第 2 节暂缓项，保持严格比对，未放宽；未做实机专项。 |
+| 精确毫秒校准 | 默认参数按提案 §6.2 落地；实机数据显示不调参更稳妥，未修改 `120/280/350/250/200/200` 等默认值。 |
 
 ---
 
