@@ -53,6 +53,9 @@ public final class ShizukuRulesTest {
         checkArgv("am start -W --display 12 -n com.mobileuse.probe/.ProbeActivity -f 0x18000000",
                 "/system/bin/am", "start", "-W", "--display", "12",
                 "-n", "com.mobileuse.probe/.ProbeActivity", "-f", "0x18000000");
+        checkArgv("am start -W --display 12 -n com.mobileuse.probe/.ProbeActivity -f 0x18800000",
+                "/system/bin/am", "start", "-W", "--display", "12",
+                "-n", "com.mobileuse.probe/.ProbeActivity", "-f", "0x18800000");
         checkArgv("am task focus 42", "/system/bin/am", "task", "focus", "42");
         checkArgv("am stack remove 42", "/system/bin/am", "stack", "remove", "42");
         checkArgv("am display move-stack 42 7",
@@ -84,6 +87,7 @@ public final class ShizukuRulesTest {
             "dumpsys package bad.pkg.",
             "am start -W --display -1 -n com.mobileuse.probe/.ProbeActivity -f 0x18000000",
             "am start -W --display 0 -n com.mobileuse.probe/bad;act -f 0x18000000",
+            "am start -W --display 12 -n com.mobileuse.probe/.ProbeActivity -f 0x18000001",
             "am task focus 0",
             "am stack remove 0",
             "am display move-stack 0 1",

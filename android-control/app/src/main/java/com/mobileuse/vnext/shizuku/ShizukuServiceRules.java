@@ -422,18 +422,21 @@ public final class ShizukuServiceRules {
                     "--user", "0", "-a", "android.intent.action.MAIN",
                     "-c", "android.intent.category.LAUNCHER", "-p", pkg);
         }
-        // am start -W --display <displayID> -n <component> -f 0x18000000
+        // am start -W --display <displayID> -n <component> -f <flags>
+        // Primary launches use NEW_TASK|MULTIPLE_TASK (0x18000000); virtual
+        // launches additionally set EXCLUDE_FROM_RECENTS (0x18800000). No other
+        // flag value is accepted.
         if (parts.length == 9
                 && "am".equals(parts[0]) && "start".equals(parts[1])
                 && "-W".equals(parts[2]) && "--display".equals(parts[3])
                 && "-n".equals(parts[5]) && "-f".equals(parts[7])
-                && "0x18000000".equals(parts[8])) {
+                && ("0x18000000".equals(parts[8]) || "0x18800000".equals(parts[8]))) {
             if (parseNonNegativeInt(parts[4], MAX_APP_DISPLAY_ID) < 0
                     || !isValidLauncherComponent(parts[6])) {
                 return null;
             }
             return argv("/system/bin/am", "start", "-W", "--display", parts[4],
-                    "-n", parts[6], "-f", "0x18000000");
+                    "-n", parts[6], "-f", parts[8]);
         }
         // am task focus <taskID>
         if (parts.length == 4 && "am".equals(parts[0])
