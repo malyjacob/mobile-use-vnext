@@ -1,10 +1,11 @@
 # 提案：消除 Shizuku 子进程轮询、直读高频系统服务并对齐收敛首帧起算基准
 
-状态：提案，未实现。
+状态：已实现（实现提交 `7a06af31199bf876a36583fb4b11f273c7e20752`，2026-12-07）。
+实现与验证记录：[device-call-latency-reduction-and-settle-anchor.md](../../verification/device-call-latency-reduction-and-settle-anchor.md)。
 基线提交：`e64b666310d09a9d7f4df710b95f0c0e3cfeaa23`（分支 `master`，`2026-12-06`）。
 适用范围：全部经由 Shizuku 桥执行设备命令或抓帧的工具（`start`、`observe`、`snap`、`watch`、`act`、`app`、`wait_for`、`shell`、后台恢复/清理），以及 `act` 动作（含 `text` 部分结果回落）的后置收敛采样首帧等待；不改变外层 MCP/HTTP 传输协议、不改变 `inspect` / `status` / `keepalive` / `notify` / `end` 语义。
 影响范围：`release/versions.json` 及版本生成脚本产物、`android-control/app/src/main/java/com/mobileuse/vnext/shizuku/{ShizukuUserService.java,ShizukuServiceRules.java}`、`android-control/app/src/main/java/com/mobileuse/vnext/ShizukuPrimitive.java`、`android-control/app/src/test/java/com/mobileuse/vnext/shizuku/ShizukuRulesTest.java`、`internal/android/{device.go,rpc.go,transport_test.go,rpc_test.go}`、`internal/engine/{act.go,capture.go,engine.go,settle.go,text_partial.go,settle_test.go,settle_tiers_test.go,observation_continuity_integration_test.go}`、`README.md`、`docs/`、`maintenance/verification/` 与发布产物。
-契约（`/api/*` 字段与 `contract_version`）：不新增或删除 `/api/*` 请求/响应字段、错误码、`error.details` 键或 14 工具目录；因默认 `SettlePolicies` 首帧等待起算基准与各档默认毫秒值发生语义校准，发版时按 [单一版本源](../../release/versions.json) 同步递增 `release_version`（`0.55.0 → 0.56.0`）、共同 `contract_version`（`44 → 45`）与 `android_version_code`（`57 → 58`）。
+契约（`/api/*` 字段与 `contract_version`）：不新增或删除 `/api/*` 请求/响应字段、错误码、`error.details` 键或 14 工具目录；因默认 `SettlePolicies` 首帧等待起算基准与各档默认毫秒值发生语义校准，发版时按 [单一版本源](../../../release/versions.json) 同步递增 `release_version`（`0.55.0 → 0.56.0`）、共同 `contract_version`（`44 → 45`）与 `android_version_code`（`57 → 58`）。
 
 本文引用的函数名、行号、常量与默认值均以该基线提交为准；实现落地前若代码已前进，须按当时的 `HEAD` 重新核对（重点：`android-control/app/src/main/java/com/mobileuse/vnext/shizuku/{ShizukuUserService.java,ShizukuServiceRules.java}`、`android-control/app/src/main/java/com/mobileuse/vnext/ShizukuPrimitive.java`、`internal/android/{device.go,rpc.go}`、`internal/engine/{act.go,capture.go,engine.go,settle.go,text_partial.go}`、`docs/architecture.md`）。
 
@@ -39,18 +40,18 @@
 ### 1.2 证据链
 
 1. **`ShizukuUserService.runProcess` 50 ms 轮询与短命线程**：
-   - [ShizukuUserService.java](../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuUserService.java#L631-L667)：第 632、637 行每次调用新建两条 `Thread`（`mu04-stdout`/`mu04-stderr`）；第 658 行调用 `process.waitFor(Math.min(remaining, 50L), TimeUnit.MILLISECONDS)`。Android/OpenJDK `java.lang.Process.waitFor(long, TimeUnit)` 默认实现在首次 `exitValue()` 抛 `IllegalThreadStateException` 后执行 `Thread.sleep(Math.min(remMs + 1, 100))`，导致每次启动短命进程至少睡眠 51 ms。
-   - [ShizukuPrimitive.java](../../android-control/app/src/main/java/com/mobileuse/vnext/ShizukuPrimitive.java#L483-L486) 与 [ShizukuPrimitive.java](../../android-control/app/src/main/java/com/mobileuse/vnext/ShizukuPrimitive.java#L566-L570)：每次 `executeWithPipes` 均新建 2 条 `shizuku-stream` 线程。
+   - [ShizukuUserService.java](../../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuUserService.java#L631-L667)：第 632、637 行每次调用新建两条 `Thread`（`mu04-stdout`/`mu04-stderr`）；第 658 行调用 `process.waitFor(Math.min(remaining, 50L), TimeUnit.MILLISECONDS)`。Android/OpenJDK `java.lang.Process.waitFor(long, TimeUnit)` 默认实现在首次 `exitValue()` 抛 `IllegalThreadStateException` 后执行 `Thread.sleep(Math.min(remMs + 1, 100))`，导致每次启动短命进程至少睡眠 51 ms。
+   - [ShizukuPrimitive.java](../../../android-control/app/src/main/java/com/mobileuse/vnext/ShizukuPrimitive.java#L483-L486) 与 [ShizukuPrimitive.java](../../../android-control/app/src/main/java/com/mobileuse/vnext/ShizukuPrimitive.java#L566-L570)：每次 `executeWithPipes` 均新建 2 条 `shizuku-stream` 线程。
 2. **高频只读 `dumpsys` 走子进程与已有 `ServiceManager` 模式**：
-   - [ShizukuUserService.java](../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuUserService.java#L168-L175)：4 条高频只读命令（`dumpsys display`、`dumpsys SurfaceFlinger --display-id`、`dumpsys activity activities`、`dumpsys window displays`）全部走 `new ProcessBuilder(argv)` 启动 `/system/bin/dumpsys`；但同一文件 [ShizukuUserService.java](../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuUserService.java#L328-L335) 的 `checkForceStopPermission` 已采用 `Binder.clearCallingIdentity()` + `android.os.ServiceManager.getService(...)` 模式。
+   - [ShizukuUserService.java](../../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuUserService.java#L168-L175)：4 条高频只读命令（`dumpsys display`、`dumpsys SurfaceFlinger --display-id`、`dumpsys activity activities`、`dumpsys window displays`）全部走 `new ProcessBuilder(argv)` 启动 `/system/bin/dumpsys`；但同一文件 [ShizukuUserService.java](../../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuUserService.java#L328-L335) 的 `checkForceStopPermission` 已采用 `Binder.clearCallingIdentity()` + `android.os.ServiceManager.getService(...)` 模式。
    - 实验分支 `r2.probe` 在 Android 16 OnePlus PKR110（UID 2000）上实测：`IBinder.dump` 四项服务全部 `status=ok`，中位数耗时 `SurfaceFlinger` `0.24 ms`（与 fork 148 B SHA-256 一致）、`window` `1.39 ms`、`activity` `3.23 ms`、`display` `5.07 ms`。
 3. **`Capture` 串行执行与 `rpc.go` 丢弃连接池**：
-   - [internal/android/device.go](../../internal/android/device.go#L604-L645)：`Capture` 先经 u2 HTTP 完成 `d.rpc(ctx, "dumpWindowHierarchy", ...)` 并解析 XML，之后才经 Shizuku 桥调用 `d.Foreground(ctx, display.ID)`（[internal/android/foreground.go](../../internal/android/foreground.go#L45-L60)，虚拟屏 1 条 `dumpsys`，主屏串行 2 条 `dumpsys`）。两条通道互不占用对方连接。
-   - [internal/android/rpc.go](../../internal/android/rpc.go#L125) 与 [internal/android/rpc.go](../../internal/android/rpc.go#L167-L191)：`withShortTransport` 每次调用对 `*http.Transport` 执行 `base.Clone()`，尽管 [internal/android/shizuku.go](../../internal/android/shizuku.go#L294-L305) 已在构造时为 `d.client` 固定了 `Proxy: nil`、`DisableCompression: true` 的专用 Transport。
+   - [internal/android/device.go](../../../internal/android/device.go#L604-L645)：`Capture` 先经 u2 HTTP 完成 `d.rpc(ctx, "dumpWindowHierarchy", ...)` 并解析 XML，之后才经 Shizuku 桥调用 `d.Foreground(ctx, display.ID)`（[internal/android/foreground.go](../../../internal/android/foreground.go#L45-L60)，虚拟屏 1 条 `dumpsys`，主屏串行 2 条 `dumpsys`）。两条通道互不占用对方连接。
+   - [internal/android/rpc.go](../../../internal/android/rpc.go#L125) 与 [internal/android/rpc.go](../../../internal/android/rpc.go#L167-L191)：`withShortTransport` 每次调用对 `*http.Transport` 执行 `base.Clone()`，尽管 [internal/android/shizuku.go](../../../internal/android/shizuku.go#L294-L305) 已在构造时为 `d.client` 固定了 `Proxy: nil`、`DisableCompression: true` 的专用 Transport。
    - 实验分支实测 u2 `getConfigurator()` 返回 `waitForIdleTimeout=0`、`waitForSelectorTimeout=0`、`keyInjectionDelay=0`，排除了 u2 内部 `waitForIdle` 阻塞。
 4. **`InitialDelay` 与 `ProbeDisplay` 耦合**：
-   - [internal/engine/act.go](../../internal/engine/act.go#L305-L325) 在动作派发确认 `OutcomeExecuted` 后调用 `e.captureAndPublish(...)`；[internal/engine/capture.go](../../internal/engine/capture.go#L173-L201) 先阻塞执行 `e.dev.ProbeDisplay(...)`，再调用 `e.settleCapture(...)`；[internal/engine/settle.go](../../internal/engine/settle.go#L333-L340) 在 `settleCapture` 入口从零开始 `pauseInterruptible(ctx, policy.InitialDelay)`，使首帧相对派发完成的真实等待等于 `T(post_probe) + InitialDelay`。
-   - [internal/engine/text_partial.go](../../internal/engine/text_partial.go#L35-L38) 的 `deliverTextPartialObservation` 回退路径同样进入 `captureAndPublishWithSettle`。
+   - [internal/engine/act.go](../../../internal/engine/act.go#L305-L325) 在动作派发确认 `OutcomeExecuted` 后调用 `e.captureAndPublish(...)`；[internal/engine/capture.go](../../../internal/engine/capture.go#L173-L201) 先阻塞执行 `e.dev.ProbeDisplay(...)`，再调用 `e.settleCapture(...)`；[internal/engine/settle.go](../../../internal/engine/settle.go#L333-L340) 在 `settleCapture` 入口从零开始 `pauseInterruptible(ctx, policy.InitialDelay)`，使首帧相对派发完成的真实等待等于 `T(post_probe) + InitialDelay`。
+   - [internal/engine/text_partial.go](../../../internal/engine/text_partial.go#L35-L38) 的 `deliverTextPartialObservation` 回退路径同样进入 `captureAndPublishWithSettle`。
 
 ### 1.3 为什么直觉会出错
 
@@ -154,8 +155,8 @@
 
 1. **锚点定义与落点分工**：
    - 在 `workState` 增加非持久化运行字段 `SettleAnchor time.Time`（零值表示未设置）；
-   - `commitTextWrite`（[act.go#L2139](../../internal/engine/act.go#L2139) 附近写入确认后）记录 `work.SettleAnchor = time.Now()`；
-   - `Act` 在动作派发确认 `OutcomeExecuted` 后（[act.go#L305-L307](../../internal/engine/act.go#L305-L307)）写入/覆盖 `work.SettleAnchor = time.Now()`，随后进入 `captureAndPublish`（因此 `text(auto_submit=true)` 完整成功时以提交完成为锚点；若落入 `OutcomePartial` 并走 `deliverTextPartialObservation` 回退 [text_partial.go#L35-L38](../../internal/engine/text_partial.go#L35-L38)，则沿用 `commitTextWrite` 写入的写完成锚点，自动扣除 `dispatchTextSubmit*` 中已消耗的时间；若 `SettleAnchor.IsZero()` 则回退 `run.started`）；
+   - `commitTextWrite`（[act.go#L2139](../../../internal/engine/act.go#L2139) 附近写入确认后）记录 `work.SettleAnchor = time.Now()`；
+   - `Act` 在动作派发确认 `OutcomeExecuted` 后（[act.go#L305-L307](../../../internal/engine/act.go#L305-L307)）写入/覆盖 `work.SettleAnchor = time.Now()`，随后进入 `captureAndPublish`（因此 `text(auto_submit=true)` 完整成功时以提交完成为锚点；若落入 `OutcomePartial` 并走 `deliverTextPartialObservation` 回退 [text_partial.go#L35-L38](../../../internal/engine/text_partial.go#L35-L38)，则沿用 `commitTextWrite` 写入的写完成锚点，自动扣除 `dispatchTextSubmit*` 中已消耗的时间；若 `SettleAnchor.IsZero()` 则回退 `run.started`）；
    - `start`、`open_app`/`app.*` 的 `InitialDelay == 0`，其 `SettleAnchor` 保持零值。
 2. **剩余等待与预算会计**：
    - 进入 `settleCapture` 时记 `run.started = time.Now()`；
@@ -442,19 +443,31 @@ runProcess(builder, timeoutMs, stdoutPfd, stderrPfd, ...):
 
 ---
 
-## 11. 实现结果（归档时补写）
+## 11. 实现结果
 
-实现提交：`<hash>`。实现与验证记录：`../../verification/device-call-latency-reduction-and-settle-anchor.md`。
+实现提交：`7a06af31199bf876a36583fb4b11f273c7e20752`。实现与验证记录：[device-call-latency-reduction-and-settle-anchor.md](../../verification/device-call-latency-reduction-and-settle-anchor.md)。
 
 ### 11.1 已落地
 
 | 提案条目 | 落点 |
 | --- | --- |
+| 4 条高频只读 `dumpsys` 精确白名单 | `android-control/.../shizuku/ShizukuServiceRules.java`（`BinderDumpSpec`、`resolveBinderDumpSpec`）与 `ShizukuRulesTest.java` |
+| `runProcess` 阻塞 `waitFor()` + `CountDownLatch` 零轮询与有界 `SynchronousQueue` 线程池 | `android-control/.../shizuku/ShizukuUserService.java`（`IO_POOL`、`BINDER_DUMP_POOL`、`ProcessWaiter`、`StreamDrain`） |
+| `tryRunBinderDump` 单所有权内部管限流直读与 0 字节前剩余预算回退 | `android-control/.../shizuku/ShizukuUserService.java`（`tryRunBinderDump`、`ByteCountingDrain`、`BinderDumpTask`） |
+| `ShizukuPrimitive` 守护线程池化与 `RejectedExecutionException` 防护 | `android-control/.../ShizukuPrimitive.java`（`STREAM_POOL`、`executeWithPipes`） |
+| `withShortTransport` 复用无代理 `*http.Transport` 保持 Keep-Alive | `internal/android/rpc.go`、`internal/android/rpc_test.go` |
+| `Capture()` `ctx == nil` 防护、并发 `Foreground` 与取消短路 | `internal/android/device.go`、`internal/android/transport_test.go` |
+| `workState.SettleAnchor` 派发锚点对齐与 4 档 `act` 默认值逻辑校准 | `internal/engine/{engine.go,act.go,settle.go,settle_test.go,settle_tiers_test.go,observation_continuity_integration_test.go}` |
+| 版本源 `0.56.0` / 契约 `45` / `versionCode=58` 与正式文档同步 | `release/versions.json`、生成常量、`README.md` 与 `docs/*.md`（独立只读文档审计 `CLEAN`） |
+| 发布三项默认交付（APK 覆盖安装、最小实机闭环、Windows 探针独立验证） | `build/release/control.apk`、`build/mcp-probe.exe`、双清单 `PASS`、OnePlus PKR110 实测与探针 `RESULT PASS` |
 
 ### 11.2 与提案不同或未执行
 
 | 项 | 结论与理由 |
 | --- | --- |
+| `internal/engine/text_partial.go` 改动 | 无需改动：`commitTextWrite` 在 `internal/engine/act.go` 写确认后即锚定 `work.SettleAnchor`，`OutcomePartial` 进入 `deliverTextPartialObservation` 自动沿用该锚点，已由 `TestSettleAnchorPartialKeepsWriteAnchor` 实测覆盖 |
+| `go test -race` | 本机 Windows 环境未安装 `gcc`（CGO 不可用），未能在本机运行 `-race`；代码经独立只读审查确认并发取消与测试收口安全，标准全量测试（引擎 866 项、非引擎 17 包、Android 18 JVM + 75 Web）均通过 |
+| 极端 `IBinder.dump` 卡死/满载回退真机注入 | 未在真机人工构造系统服务卡死或 ROM 拒权；相关逻辑由白名单单测与独立代码审查核验 |
 
 ---
 
