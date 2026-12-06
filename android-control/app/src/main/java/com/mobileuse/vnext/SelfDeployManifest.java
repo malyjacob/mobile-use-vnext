@@ -76,8 +76,8 @@ final class SelfDeployManifest {
             JSONObject toolCatalog = root.getJSONObject("tool_catalog");
             int count = requireInt(toolCatalog, "count");
             String sha256 = requireString(toolCatalog, "sha256");
-            if (count != 13 || !SelfDeployTokens.isLowerHex64(sha256)) {
-                throw new ConfigException("manifest_catalog", "内嵌工具目录摘要字段无效。");
+            if (count != GeneratedToolCatalog.COUNT || !GeneratedToolCatalog.SHA256.equals(sha256)) {
+                throw new ConfigException("manifest_catalog", "内嵌工具目录摘要与当前构建不一致。");
             }
             JSONArray array = root.getJSONArray("artifacts");
             if (array.length() != 4) {

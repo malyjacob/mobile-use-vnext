@@ -190,6 +190,20 @@ $embedded = [ordered]@{
 }
 Write-ReleaseJson (Join-Path $packageAssetsDirectory 'self-deploy/manifest.json') $embedded
 
+# Keep the Android runtime check tied to the same Go catalog as the manifest.
+$catalogJava = @"
+package com.mobileuse.vnext;
+
+final class GeneratedToolCatalog {
+    static final int COUNT = $([int]$catalog.count);
+    static final String SHA256 = "$($catalog.sha256)";
+
+    private GeneratedToolCatalog() {}
+}
+"@
+[IO.File]::WriteAllText((Join-Path $generatedDirectory 'GeneratedToolCatalog.java'), $catalogJava,
+    [Text.UTF8Encoding]::new($false))
+
 $previousJavaHome = $env:JAVA_HOME
 try {
     $env:JAVA_HOME = $JdkRoot
