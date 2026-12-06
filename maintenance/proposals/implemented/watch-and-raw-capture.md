@@ -1,6 +1,7 @@
 # 提案：新增只读连续画面观察工具 `watch` 并升级底层抓帧为 Raw RGBA 路径
 
-状态：提案，未实现。
+状态：已实现（实现提交 `54c826131556e38a5a05bb4431e4c9ec3487fb1c`，实机启动修复 `8e8c5ca35bd9cd5656186e76e9889fbb425e63e0`，2026-12-06）。
+实现与验证记录：[Watch 与 Raw 抓帧验证记录](../../verification/watch-and-raw-capture.md)。
 基线提交：`e110fb4dd4311487745030f1ab3d4905faf47fee`（分支 `master`，`2026-12-06`）。
 适用范围：新增只读连续画面采样工具 `watch`（HTTP `/api/watch`、Go 客户端、MCP 第 14 个工具与控制端工作展示）；同步升级全链路底层截图抓取与缩放算法（覆盖 `watch`、`snap`、`observe(image=true)`、`wait_for(image=true)`、`act(image=true)`）。
 影响范围：`release/versions.json`、`internal/protocol/`、`internal/imaging/`、`internal/android/`、`internal/engine/`、`internal/httpapi/`、`internal/client/`、`internal/mcp/`、`cmd/device-service/`、`scripts/mcp-probe/`、`android-control/`（`ShizukuUserService.java`、`ShizukuPrimitive.java`、`AppShizukuBridge.java`、`UiSnapshotCodec.java`、`ControlState.java`、`ControlCopy.java` 及测试）、`docs/`。
@@ -356,20 +357,29 @@ t≈2720ms     verifyImageTarget(1x) -> 拼图+角标+JPEG(~70ms) -> commitWatch
 8. **实现提交与发布交付**：提交实现 + `docs/`；按 AGENTS.md 第 19 条完成发布构建、清单核验、手机单 APK 覆盖安装、最小实机闭环、`build/mcp-probe.exe` 替换与独立 MCP 探针验证。
 9. **归档提交**：将本提案移入 `maintenance/proposals/implemented/`、重写相对链接、补写 §11 与 `maintenance/verification/watch-and-raw-capture.md` 并更新 `maintenance/status.md`。
 
-## 11. 实现结果（归档时补写）
-
-实现提交：`<hash>`。实现与验证记录：`../../verification/watch-and-raw-capture.md`
-（本节在归档移动之后补写，届时文件在 `implemented/` 下，故链接比新建时多一层）。
+## 11. 实现结果
 
 ### 11.1 已落地
 
 | 提案条目 | 落点 |
 | --- | --- |
+| Watch 采集与终态 | [引擎](../../../internal/engine/watch.go)复用普通工作位、显示快照及取消/撤权优先级。首响应交付分镜和摘要，重复 `P` 与 `status(P)` 回放摘要。原 `O` 和租期经实机确认保持有效 |
+| Raw 截图与分镜 | [Android 截图入口](../../../internal/android/device.go)与[图像校验](../../../internal/imaging/imaging.go)共用格式及边界检查。[分镜编码](../../../internal/imaging/contact_sheet.go)采用未取整网格评分、4px 间距、编号和 JPEG 预算，采样中即缩小每帧 |
+| HTTP、Go 客户端、MCP | `POST /api/watch`、`Client.Watch`、第 14 个 MCP 工具、结构化摘要和 `result v4` 文本。MCP 直接实测一张 JPEG，独立 Windows 探针核对 14 项目录与两份清单 |
+| 控制 App 与发布 | 采样中展示“正在连续观察画面”“采样 12 帧”。`0.55.0`、契约 `44`、versionCode `57` 完成签名 APK 覆盖安装、同提交探针磁盘替换和独立进程验证 |
+| 验证 | 引擎 860 项、非引擎 17 包、Android JVM/Web、五项反向对照、独立文档审计及实现审查通过。实机采满 6、8、12 帧，并核对图片、节拍、取消和收尾 |
 
 ### 11.2 与提案不同或未执行
 
 | 项 | 结论与理由 |
 | --- | --- |
+| 显示与错误码 | 逐帧核对几何及会话跟踪的显示状态，采样两端探测 SFID。两个探测之间的短暂变化超出端点证据。公开撤权错误沿用 `409 control_revoked`，对应提案的 `stopped` 内部简写 |
+| 截图桥超时与终态 | 为截图回复增加独立 `timeout`，避免将桥超时当成可丢弃的一帧。操作仍以公共错误码及冻结终态分类，失败日志只含白名单字段 |
+| 分镜评分与布局 | 以未取整比例选网格并回归极端小图，最终格尺寸仍受整数预算约束。窄格角标裁剪至本格，保持 4px 间距 |
+| 工具目录预算与注解 | `readOnlyHint=true` 仅表达工具的设备只读语义，MCP 仍预分配 `P` 供恢复。目录 `tools/list` 为 14,998 B，沿用原 15,000 B 门禁 |
+| Android 端上清单修复 | 首次覆盖安装暴露 App 仍写死 13 项。已让运行时校验读取随构建生成的目录数量与指纹，重建并覆盖安装后两端健康检查通过 |
+| 性能比较 | 实机采用同机 `0.54.0` 基线，中位数 616 ms。`0.55.0` 的两组中位数为 518 ms 和 474 ms。提案早期约 1.5s 的样本未用作本机比较基线 |
+| 实机范围 | §8.2 的中断检查由 HTTP 客户端断连完成。物理 STOP、受保护画面、真实显示失配未做实机专项。依赖 Agent 的配置与重连由用户处理 |
 
 ---
 
