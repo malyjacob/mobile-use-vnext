@@ -65,7 +65,9 @@ func TestAppListReportsLiveTasksWithoutConsumingObservation(t *testing.T) {
 	}
 	if len(result.App.TaskItems) != 2 || result.App.TaskItems[0].TaskID != 77 ||
 		result.App.TaskItems[0].Ownership != TaskOwned ||
-		result.App.TaskItems[1].Ownership != protocol.TaskOwnershipShared {
+		// Soft ownership: a non-control live window on the virtual display is
+		// owned even when it was created outside app.open (for example shell).
+		result.App.TaskItems[1].Ownership != TaskOwned {
 		t.Fatalf("items=%+v", result.App.TaskItems)
 	}
 	if result.App.Foreground == nil || result.App.Foreground.State != device.ForegroundPresent ||
@@ -517,23 +519,49 @@ func TestRetiredOversizedRecordCompressesToOwnerSummary(t *testing.T) {
 		t.Fatalf("owner summary is not bounded: %d bytes", len(encoded))
 	}
 }
-func TestAppClaimRefusedForRegisteredTask(t *testing.T) {
-	h := newHarness(t)
-	first := h.startSession()
-	task := device.Task{TaskID: 41, RootID: 41, DisplayID: 0, Package: "com.example.app"}
-	h.addTask(task)
-	h.ownTask(device.Task{TaskID: 41, RootID: 41, DisplayID: 12, Package: "com.example.app"}, TaskOwned, nil)
-	result, _ := h.engine.App(context.Background(), "agent", "Pclaimbusy",
-		&protocol.AppRequest{Kind: protocol.AppKindClaim, Reference: first.Observation.ID,
-			Target: &protocol.AppTarget{TaskID: 41, UseTask: true}})
-	if result.Error == nil || result.Error.Code != protocol.CodeTaskLifecycleBusy ||
-		result.Outcome != OutcomeNotExecuted {
-		t.Fatalf("registered task claim result=%+v", result)
-	}
-	h.engine.mu.Lock()
-	ready := h.engine.observations[first.Observation.ID].Status == ObservationReady
-	h.engine.mu.Unlock()
-	if !ready {
-		t.Fatalf("busy claim consumed the observation")
-	}
+func TestAppClaimEscapedRegistrationReleasedAndActiveCleanupBlocked(t *testing.T) {
+	// A stale registration for a task that the live snapshot proves is on the
+	// primary display is cache evidence only: it must not block a claim.
+	t.Run("escaped registration is pruned", func(t *testing.T) {
+		h := newHarness(t)
+		first := h.startSession()
+		h.addTask(device.Task{TaskID: 41, RootID: 41, DisplayID: 0, Package: "com.example.app"})
+		h.ownTask(device.Task{TaskID: 41, RootID: 41, DisplayID: 12, Package: "com.example.app"}, TaskOwned, nil)
+		result, _ := h.engine.App(context.Background(), "agent", "Pclaimescape",
+			&protocol.AppRequest{Kind: protocol.AppKindClaim, Reference: first.Observation.ID,
+				Target: &protocol.AppTarget{TaskID: 41, UseTask: true}})
+		if result.Outcome != OutcomeExecuted || result.App == nil ||
+			result.App.Ownership != TaskBorrowed || result.App.TaskID == nil ||
+			*result.App.TaskID != 41 {
+			t.Fatalf("escaped registration blocked a legit claim: %+v", result)
+		}
+	})
+	// An active pending cleanup still owns a delete path for the task and must
+	// keep the claim refused.
+	t.Run("active pending cleanup blocks", func(t *testing.T) {
+		h := newHarness(t)
+		first := h.startSession()
+		h.addTask(device.Task{TaskID: 41, RootID: 41, DisplayID: 0, Package: "com.example.app"})
+		h.engine.mu.Lock()
+		h.engine.cleanup = &cleanupState{
+			State: protocol.CleanupPending, Execution: protocol.CleanupPending,
+			Tasks: protocol.CleanupPending, Recents: protocol.CleanupPending,
+			Display: protocol.CleanupPending, StartedAt: time.Now(),
+			checkedTaskIDs: []int{41},
+		}
+		h.engine.mu.Unlock()
+		result, _ := h.engine.App(context.Background(), "agent", "Pclaimbusy",
+			&protocol.AppRequest{Kind: protocol.AppKindClaim, Reference: first.Observation.ID,
+				Target: &protocol.AppTarget{TaskID: 41, UseTask: true}})
+		if result.Error == nil || result.Error.Code != protocol.CodeTaskLifecycleBusy ||
+			result.Outcome != OutcomeNotExecuted {
+			t.Fatalf("active cleanup task claim result=%+v", result)
+		}
+		h.engine.mu.Lock()
+		ready := h.engine.observations[first.Observation.ID].Status == ObservationReady
+		h.engine.mu.Unlock()
+		if !ready {
+			t.Fatalf("busy claim consumed the observation")
+		}
+	})
 }

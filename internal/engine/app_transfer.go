@@ -124,16 +124,16 @@ func (e *Engine) taskDeleteReferenceLocked(taskID int) bool {
 }
 
 // releaseTransferLocked drops one transfer record once its responsibility is
-// resolved. A retired session snapshot that still names the task keeps the
-// record, because that snapshot keeps a delete path alive; the current session
-// registry never does (a confirmed inbound claim is managed by its ownership, a
-// confirmed outbound handoff left the registry).
+// resolved. Only an active pending cleanup still naming the task keeps the
+// record, because that chain keeps a delete path alive. A stopped unconfirmed
+// retired record is evidence, not an active deleter, and no longer holds a slot
+// forever.
 func (e *Engine) releaseTransferLocked(transfer *transferState) {
 	if transfer == nil {
 		return
 	}
 	transfer.record.State = TransferReleased
-	if e.retiredReferencesTaskLocked(transfer.record.LeafTaskID) {
+	if e.activeCleanupReferencesTaskLocked(transfer.record.LeafTaskID) {
 		return
 	}
 	for i, candidate := range e.transfers {
@@ -168,6 +168,7 @@ func (e *Engine) transferIdentity(ctx context.Context) (device.BootIdentity, *pr
 		return device.BootIdentity{}, protocol.NewError(503,
 			protocol.CodeDeviceUnavailable, "无法确认设备执行身份")
 	}
+	e.noteBootIdentity(identity)
 	return identity, nil
 }
 
@@ -196,7 +197,7 @@ func (e *Engine) appClaim(ctx context.Context, op *operationState, req *protocol
 	}
 	defer e.releaseWork(work)
 
-	task, targetErr := e.resolveAppTarget(work.Ctx, 0, req.Target)
+	task, all, targetErr := e.resolveAppTarget(work.Ctx, 0, req.Target)
 	if targetErr != nil {
 		return e.finishAppError(op, "preflight", appTargetErrorView(req, nil), targetErr)
 	}
@@ -214,6 +215,11 @@ func (e *Engine) appClaim(ctx context.Context, op *operationState, req *protocol
 		return e.finishAppError(op, "preflight", view, identityErr)
 	}
 	e.mu.Lock()
+	transferPruned := e.pruneTransfersLocked(now, e.lastBootID)
+	reconciled := e.reconcileEscapedTasksLocked(e.session, session.Display, all)
+	if e.session != nil && len(e.session.Tasks) >= 16 {
+		e.evictInactiveOwnedForCapacityLocked(e.session, all)
+	}
 	busyErr := e.claimGuardLocked(task.TaskID)
 	capacityErr := e.appCapacityRefusalLocked(&LedgerTask{
 		TaskID: task.TaskID, Package: task.Package, DisplayID: session.Display.ID,
@@ -226,6 +232,11 @@ func (e *Engine) appClaim(ctx context.Context, op *operationState, req *protocol
 		SourceDisplayID: 0, TargetDisplayID: session.Display.ID, CreatedAt: now,
 	})
 	e.mu.Unlock()
+	e.logTransferPrune(transferPruned)
+	if reconciled > 0 {
+		e.logReconciled("app.claim", session.Display.ID, reconciled)
+		e.persistAsync()
+	}
 	if busyErr != nil {
 		return e.finishAppError(op, "preflight", view, busyErr)
 	}
@@ -350,47 +361,20 @@ func (e *Engine) reclaimGuardLocked(taskID int) *protocol.APIError {
 	return nil
 }
 
-// claimGuardLocked additionally refuses a task that still belongs to the current
-// session or a retired snapshot: that record keeps an unresolved close/remove
-// responsibility, so the task must not be claimed into the session again.
+// claimGuardLocked refuses a task that an in-flight transfer may still move or
+// that an active pending cleanup may still delete. A stopped retired snapshot is
+// evidence only: it no longer blocks a new session from claiming the task.
 func (e *Engine) claimGuardLocked(taskID int) *protocol.APIError {
 	if guardErr := e.reclaimGuardLocked(taskID); guardErr != nil {
 		return guardErr
 	}
-	if e.taskRegisteredLocked(taskID) {
+	if e.activeCleanupReferencesTaskLocked(taskID) {
 		apiErr := protocol.NewError(409, protocol.CodeTaskLifecycleBusy,
-			"该任务仍属于既有会话归属")
+			"该任务仍有未完成的清理责任")
 		apiErr.WithDetail("task_ids", []int{taskID})
 		return apiErr
 	}
 	return nil
-}
-
-// taskRegisteredLocked reports a task still owned by the current session or a
-// retired snapshot. Such a task keeps an unresolved close/remove
-// responsibility, so it must not be claimed into the session again.
-func (e *Engine) taskRegisteredLocked(taskID int) bool {
-	if taskID <= 0 {
-		return false
-	}
-	if e.session != nil {
-		for _, task := range e.session.Tasks {
-			if task.TaskID == taskID {
-				return true
-			}
-		}
-	}
-	for _, retired := range e.retired {
-		if retired == nil || retired.session == nil {
-			continue
-		}
-		for _, task := range retired.session.Tasks {
-			if task.TaskID == taskID {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // appTargetErrorView carries the selector facts already read for one failure.
@@ -557,42 +541,59 @@ func (e *Engine) appHandoff(ctx context.Context, op *operationState, req *protoc
 	}
 	defer e.releaseWork(work)
 
-	task, targetErr := e.resolveAppTarget(work.Ctx, session.Display.ID, req.Target)
+	task, all, targetErr := e.resolveAppTarget(work.Ctx, session.Display.ID, req.Target)
 	if targetErr != nil {
 		return e.finishAppError(op, "preflight", appTargetErrorView(req, nil), targetErr)
 	}
 	e.setControlAppTarget(op, task.Package)
 	view := appTargetErrorView(req, task)
-	e.mu.Lock()
-	entry := e.sessionTaskLocked(e.session, task.TaskID)
-	var ownership string
-	var origin *int
-	if entry != nil {
-		ownership = entry.Ownership
-		if entry.OriginDisplay != nil {
-			origin = appIntPtr(*entry.OriginDisplay)
-		}
+	if task.Package == e.cfg.ControlPackage {
+		return e.finishAppError(op, "preflight", view, protocol.NewError(409,
+			protocol.CodeControlUI, "不能搬移控制界面"))
 	}
+	e.mu.Lock()
+	ownership, origin := e.effectiveVirtualOwnershipLocked(e.session, *task)
 	reclaimErr := e.reclaimGuardLocked(task.TaskID)
+	reconciled := e.reconcileEscapedTasksLocked(e.session, session.Display, all)
+	transferPruned := e.pruneTransfersLocked(now, e.lastBootID)
 	e.mu.Unlock()
-	if entry == nil || (ownership != TaskOwned && ownership != TaskBorrowed) {
+	e.logTransferPrune(transferPruned)
+	if reconciled > 0 {
+		e.logReconciled("app.handoff", session.Display.ID, reconciled)
+		e.persistAsync()
+	}
+	if ownership != TaskOwned && ownership != TaskBorrowed {
 		return e.finishAppError(op, "preflight", view, protocol.NewError(409,
 			protocol.CodeTaskNotTracked, "该任务不属于本会话"))
 	}
 	if reclaimErr != nil {
 		return e.finishAppError(op, "preflight", view, reclaimErr)
 	}
-	if task.Package == e.cfg.ControlPackage {
-		return e.finishAppError(op, "preflight", view, protocol.NewError(409,
-			protocol.CodeControlUI, "不能搬移控制界面"))
-	}
 	if rootErr := e.rootSingleLeaf(work.Ctx, *task); rootErr != nil {
 		return e.finishAppError(op, "preflight", view, rootErr)
+	}
+	bootID := ""
+	e.mu.Lock()
+	if e.session != nil && e.session.Epoch == epoch {
+		bootID = e.session.InputIdentity.BootID
+	}
+	e.mu.Unlock()
+	if bootID == "" {
+		identity, identityErr := e.transferIdentity(work.Ctx)
+		if identityErr != nil {
+			return e.finishAppError(op, "preflight", view, identityErr)
+		}
+		bootID = identity.BootID
+		e.mu.Lock()
+		if e.session != nil && e.session.Epoch == epoch {
+			e.session.InputIdentity = identity
+		}
+		e.mu.Unlock()
 	}
 	e.mu.Lock()
 	capacityErr := e.appCapacityRefusalLocked(nil, &LedgerTransfer{
 		OperationID: op.ID, Direction: TransferOut, State: TransferPrepared,
-		Epoch: epoch, AppInstanceID: session.AppInstanceID,
+		Epoch: epoch, BootID: bootID, AppInstanceID: session.AppInstanceID,
 		Package: task.Package, LeafTaskID: task.TaskID, RootTaskID: task.RootID,
 		SourceDisplayID: session.Display.ID, SourceGeneration: session.Display.Generation,
 		TargetDisplayID: 0, CreatedAt: now,
@@ -613,7 +614,7 @@ func (e *Engine) appHandoff(ctx context.Context, op *operationState, req *protoc
 	e.mu.Lock()
 	transfer := e.addTransferLocked(LedgerTransfer{
 		OperationID: op.ID, Direction: TransferOut, State: TransferPrepared,
-		Epoch: epoch, AppInstanceID: session.AppInstanceID,
+		Epoch: epoch, BootID: bootID, AppInstanceID: session.AppInstanceID,
 		Package: task.Package, LeafTaskID: task.TaskID, RootTaskID: task.RootID,
 		SourceDisplayID: session.Display.ID, SourceGeneration: session.Display.Generation,
 		TargetDisplayID: 0, CreatedAt: time.Now(),

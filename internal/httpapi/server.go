@@ -336,7 +336,7 @@ func (s *Server) end(w http.ResponseWriter, r *http.Request, p string) {
 		writeAPIError(w, apiErr)
 		return
 	}
-	result, apiErr := s.engine.End(s.cfg.AgentName, p, req.Reference)
+	result, apiErr := s.engine.EndWithOptions(s.cfg.AgentName, p, req)
 	s.finish(w, result, apiErr)
 }
 

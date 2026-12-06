@@ -77,9 +77,12 @@ type SnapRequest struct {
 	Reference string
 }
 
-// EndRequest is end(reference).
+// EndRequest is end(reference, allow_borrowed=false). allow_borrowed only
+// widens the active virtual session's borrowed-task protection; it never
+// changes an already ended session or a primary session.
 type EndRequest struct {
-	Reference string
+	Reference     string
+	AllowBorrowed bool
 }
 
 // Scroll direction values name the requested reading/viewport direction. They
@@ -463,13 +466,15 @@ func DecodeSnap(body []byte) (*SnapRequest, *APIError) {
 	return &SnapRequest{Reference: wire.Reference}, nil
 }
 
-// DecodeEnd admits end(reference).
+// DecodeEnd admits end(reference, allow_borrowed=false).
 func DecodeEnd(body []byte) (*EndRequest, *APIError) {
 	var presence struct {
-		Reference jsontext.Value `json:"reference"`
+		Reference     jsontext.Value `json:"reference"`
+		AllowBorrowed jsontext.Value `json:"allow_borrowed"`
 	}
 	var wire struct {
-		Reference string `json:"reference"`
+		Reference     string `json:"reference"`
+		AllowBorrowed bool   `json:"allow_borrowed"`
 	}
 	if err := decodeStrict(body, &presence, &wire); err != nil {
 		return nil, invalidDecode(err)
@@ -480,10 +485,15 @@ func DecodeEnd(body []byte) (*EndRequest, *APIError) {
 	if string(presence.Reference) == "null" {
 		return nil, Invalid("reference 不接受 null")
 	}
+	if err := checkNulls(map[string]jsontext.Value{
+		"allow_borrowed": presence.AllowBorrowed,
+	}); err != nil {
+		return nil, err
+	}
 	if err := checkReference(wire.Reference); err != nil {
 		return nil, err
 	}
-	return &EndRequest{Reference: wire.Reference}, nil
+	return &EndRequest{Reference: wire.Reference, AllowBorrowed: wire.AllowBorrowed}, nil
 }
 
 // DecodeAct admits act(reference, operation, image). The retired

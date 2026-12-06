@@ -196,6 +196,9 @@ func recoveryCases() []planCase {
 			wantRecovery(protocol.RecoveryEntryUser, none, eff, "")},
 		{"open_app control ui static", openApp(protocol.CodeControlUI, "admission", notExecuted, false, eff),
 			wantRecovery(protocol.RecoveryEntryRetry, o, eff, "")},
+		{"open_app primary foreground protected", openApp(protocol.CodeOpenPrimaryForeground, "admission", notExecuted, false, eff), nil},
+		{"open_app primary foreground unknown", openApp(protocol.CodeForegroundUnknown, "admission", notExecuted, false, eff),
+			wantRecovery(protocol.RecoveryEntryRetry, o, eff, "")},
 		// open_app: post-claim stages.
 		{"open_app display unavailable", openApp(protocol.CodeDisplayUnavailable, "revalidate", notExecuted, true, retired),
 			wantRecovery(protocol.RecoveryEntryObserve, p, retired, "")},
@@ -319,6 +322,8 @@ func recoveryCases() []planCase {
 			Outcome: notExecuted}, nil},
 		{"end invalid request", recoveryInput{Tool: "end", Code: protocol.CodeInvalidRequest,
 			Outcome: notExecuted}, nil},
+		{"end refused borrowed", recoveryInput{Tool: "end", Reference: o, Phase: "admission",
+			Code: protocol.CodeEndBorrowed, Outcome: notExecuted}, nil},
 
 		// status: three views.
 		{"status self with P", recoveryInput{Tool: "status", Reference: p, Phase: "self",

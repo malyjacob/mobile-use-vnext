@@ -1155,6 +1155,9 @@ func TestCancellationWorkToolDirect(t *testing.T) {
 	if !strings.Contains(endRequests[0].Body, fmt.Sprintf("%q", operation)) {
 		t.Fatalf("end body %s does not reference %s", endRequests[0].Body, operation)
 	}
+	if !strings.Contains(endRequests[0].Body, `"allow_borrowed":true`) {
+		t.Fatalf("cancellation end body lacks allow_borrowed: %s", endRequests[0].Body)
+	}
 	if !execution.isError("act") {
 		t.Fatal("cancelled act without a known result should be an error")
 	}

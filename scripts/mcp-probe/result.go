@@ -18,6 +18,7 @@ const (
 	resultModeStructured = "structured"
 
 	outcomeExecuted     = "executed"
+	outcomeNotExecuted  = "not_executed"
 	outcomePartial      = "partial"
 	sessionActive       = "active"
 	sessionStarting     = "starting"

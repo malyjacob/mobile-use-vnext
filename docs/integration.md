@@ -40,7 +40,7 @@ adb forward tcp:18881 tcp:18880
 adb forward tcp:18883 tcp:18882
 ```
 
-- **认证头**：两个入口均使用 `Authorization: Bearer <接入密钥>`；裸 HTTP 工具请求还必须携带 `X-Mobile-Use-Contract: 42`。
+- **认证头**：两个入口均使用 `Authorization: Bearer <接入密钥>`；裸 HTTP 工具请求还必须携带 `X-Mobile-Use-Contract: 43`。
 - **密钥轮换**：轮换后旧密钥立即失效，须从控制 App 复制新密钥并重新配置所有调用方，详见 [手机侧运维](phone-operations.md#6-凭据与轮换)。
 - **回环隔离**：服务仅监听 `127.0.0.1`，请保持宿主配置私有，不要将端口或凭据暴露到局域网或公网。
 
@@ -156,7 +156,7 @@ MCP 适配器提供三种结果表示模式，三者承载**完全相同的事�
 
 ```text
 Authorization: Bearer <接入密钥>
-X-Mobile-Use-Contract: 42
+X-Mobile-Use-Contract: 43
 Content-Type: application/json; charset=utf-8
 ```
 
@@ -164,7 +164,7 @@ Content-Type: application/json; charset=utf-8
 $accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
     Authorization           = "Bearer $accessToken"
-    'X-Mobile-Use-Contract' = '42'
+    'X-Mobile-Use-Contract' = '43'
 }
 Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
   -Headers $headers -ContentType 'application/json' -Body '{}'
@@ -194,8 +194,10 @@ Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
 ```
 
 - 生效 `target` 中 `task_id` 与 `app` 互斥：`open` 仅用 `target.app`，`kill` 接受 `task_id` 或 `app`，`claim`/`handoff`/`close` 接受两者之一；`find`/`list` 的 `target` 不生效（仅做嵌套键与类型检查）。
-- `find`/`list` 为查询（无 `outcome`；`find` 用 detached `P`，`list` 绑定 `reference` 所属会话）；其余五个 kind 成功返回 `outcome=executed` 与原会话屏 full 无图观察。
-- `kill` 按核验后的 Android 用户执行整包 `force-stop`（按包入口需全设备同包 live 任务均属本会话 owned，或凭 `close` 留下的 5 分钟关闭资格进入）。
+- `find`/`list` 为查询（无 `outcome`；`find` 用 detached `P`，`list` 绑定 `reference` 所属会话）；其余五个 kind 成功返回 `outcome=executed` 与原会话屏 full 无图观察。虚拟会话私屏上非控制 live 任务除显式 `borrowed` 外均显示 `owned`，主屏任务显示 `shared`；`close`/`handoff`/`kill` 不要求任务先由 `open`/`claim` 登记。
+- `open` 在无虚屏复用且主屏（Android user 0）存在同包任务时保护主屏前台：命中时返回 `409 open_refused_primary_foreground`，无法确认时返回 `409 foreground_unknown`，两者都不消费 `O`。主屏仅后台存在时允许尝试，结果可能是新建 `owned`、被 `singleTask` 吸回的 `borrowed`（`reused=true`）或留在主屏的 `409 application_moved`。
+- `kill` 按核验后的 Android 用户执行整包 `force-stop`：虚屏 D 上该包全部 live 任务须为软 `owned`（含 `borrowed` 即拒绝）；他屏仍有同包任务优先 `kill_refused_task_elsewhere`；无 live 任务时可凭 `close` 留下的 5 分钟关闭资格按包入口进入。
+- 结束会话前若仍有任何未交还的 `borrowed` 任务（包括 `claim` 借入与被 `singleTask` 吸回的原主屏任务），默认 `end` 返回 `409 end_refused_borrowed`（会话保持 `active`，`details.task_ids` + `retry_parameter="allow_borrowed"`）：先用 `handoff` 归还后以新 `P` 重调默认 `end`，或显式传 `allow_borrowed=true` 并以新 `P` 调用（放行收尾允许异步清理移除仍在私屏、通过清理校验的借入任务）。
 - 请求引用字段统一为 `reference`（旧 `observation_id` 已废除）。
 
 #### `act` 常用省略与显式开关示例
@@ -261,7 +263,7 @@ $newOid = $wait.observation.id
 - **到期行为**：超时不是错误，只要终帧验证采集成功，仍发布新 `O`（`wait.trigger=timeout`，`wait.matched` 含 `timeout` 及终帧命中的条件）。
 - **`stable=true` 判据**：连续 3 帧内容摘要一致（至少跨越 1.2 秒），忽略坐标、`ref` 与无动作叶子文本（因此倒计时/进度条变化不影响稳态判断）；`query`/`absent_query` 仍匹配当前完整公开可见树。
 - **超时余量**：验证采集固定预留 35 秒，宿主工具超时按 `timeout <= host_timeout - 35s` 规划（默认 60 秒宿主建议 `timeout <= 25`）。
-- **互斥与取消**：等待期独占唯一普通工作位（并发普通请求报 `409 device_busy`）；STOP/`end`/MCP 取消/断连立即释放工作位并各自按取消语义收尾。
+- **互斥与取消**：等待期独占唯一普通工作位（并发普通请求报 `409 device_busy`）；STOP/通过借入保护的 `end`/MCP 取消/断连立即释放工作位并各自按取消语义收尾（被 `end_refused_borrowed` 拒绝的 `end` 不改变会话或工作位）。
 
 ### 3.3 长命令与受管 `shell` 预算
 
@@ -305,11 +307,14 @@ $snap.image.screen       # 准入时会话绑定显示的几何快照
 | MCP 适配器启动即退出 | 端口被占用、配置错误或产物不匹配 | 查看控制 App 的「组件状态」和「运行详情」 |
 | `409 contract_mismatch` | 普通契约版本不一致 | 整组覆盖更新服务、App 与客户端 |
 | `409 device_busy` | 已有普通工作占位 | 读取 `blocking_operation_id`，串行化等待后再试 |
-| `409 task_target_ambiguous` | `claim`/`handoff`/`close` 按包名匹配多任务 | 读取 `details.task_ids`，改用精确 `task_id` 加新 `P` 重试 |
+| `409 task_target_ambiguous` | `claim`/`handoff` 按包名匹配多任务 | 读取 `details.task_ids`，改用精确 `task_id` 加新 `P` 重试 |
 | `409 close_refused_borrowed` | 关闭目标含借入窗口且 `allow_borrowed=false` | 先 `handoff` 该窗口，或按 `details.retry_parameter="allow_borrowed"` 显式传 `true` |
+| `409 end_refused_borrowed` | 会话仍有未交还的借入任务，默认 `end` 拒绝 | 先 `handoff` 归还后以新 `P` 重调默认 `end`，或传 `allow_borrowed=true` 并以新 `P` 调用。`details.task_ids` 与 `retry_parameter` 指出任务；放行收尾允许异步清理移除仍在私屏、通过清理校验的借入任务 |
+| `409 open_refused_primary_foreground` | 用户正在主屏前台使用同一应用，`app.open` 准入拒绝 | 等用户切走或先显式 `claim`；`O` 未被消费 |
+| `409 foreground_unknown` | 主屏同包任务存在但前台无法确认（`app.open` 特有）；`act` 的前台门禁也会产生同码 | `app.open` 按 `recovery` 用原 `O` 重试且 `O` 未被消费；`act` 按既有前台保护处理 |
 | `409 kill_refused_playback` | 播放/前台服务运行中或未知 | 仅当 `details.retry_parameter="allow_stop_playback"` 出现时可显式传 `true` 越过；未知状态不可越过 |
-| `409 kill_refused_*` / `root_unavailable` | 非 owned 任务、他屏同包任务或缺少 root | 按受控原因处理，不绕过归属门禁（`close` 后 5 分钟内可凭关闭资格按包 `kill`） |
-| `409 task_lifecycle_busy` | 该 task 仍有未确认旧搬移/删除责任 | 用 `status` 与 `app.list` 核验；只限该任务，稍后新 `P` 重试 |
+| `409 kill_refused_*` / `root_unavailable` | 虚屏含非软 owned/借入任务、他屏同包任务或缺少 root | 按受控原因处理，不绕过归属门禁（`close` 后 5 分钟内可凭关闭资格按包 `kill`） |
+| `409 task_lifecycle_busy` | 该 task 仍有在途迁移或活跃 `CleanupPending` 引用 | 用 `status` 与 `app.list` 核验；只限该任务，稍后新 `P` 重试。已停止的退休记录不再阻塞 |
 | `503 app_list_unavailable` | 应用清单读取失败 | 条件恢复后用新 `P` 重试 `app.find` |
 | `504 app_launch_unconfirmed` | `app.open` 已派发但归属未确认 | 按 `recovery` 用新 `P` 调 `observe`/`app.list` 核验（传输超时先查 `status(P)`），不重放启动 |
 | `409 observation_expired` / `target_changed` | `O` 过期或目标变化 | `target_changed` 若附带新 `observation`，直接用新 `O` + 新 `P` 重试；否则重新 `observe`。`reason=lineage_changed` 若附 `details.changed_ref`，指向首个缺失公共祖先（`bubble_ancestor` 指向原交互祖先），勿据此直接重放旧动作 |
@@ -331,7 +336,7 @@ $snap.image.screen       # 准入时会话绑定显示的几何快照
 $accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
     Authorization           = "Bearer $accessToken"
-    'X-Mobile-Use-Contract' = '42'
+    'X-Mobile-Use-Contract' = '43'
 }
 $start = Invoke-RestMethod http://127.0.0.1:18881/api/start -Method Post `
   -Headers $headers -ContentType 'application/json' -Body '{}'

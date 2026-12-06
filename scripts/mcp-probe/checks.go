@@ -57,6 +57,9 @@ type probe struct {
 	appTarget        string
 	manifests        []string
 	compatInitialize func(context.Context) (*sdk.InitializeResult, *checkError)
+	// sessionClosed records that a specialised check already ended the session,
+	// so the shared end step must not replay a second end against the same P.
+	sessionClosed bool
 }
 
 // schemaView is the probe's projection of one published input schema.
@@ -144,8 +147,10 @@ func (p *probe) runChecks(ctx context.Context) bool {
 	}
 	// endCheck makes the single end attempt for the normal path. If it fails,
 	// the known P may already have been accepted, so the defer must not replay it.
+	// A specialised app-suite check may already have ended the session through
+	// the borrowed-task gate; then this shared step is deliberately skipped.
 	cleanupNeeded = false
-	if !p.endCheck(ctx, start.OperationID) {
+	if !p.sessionClosed && !p.endCheck(ctx, start.OperationID) {
 		return false
 	}
 	if !p.cancellationCheck(ctx) {
@@ -1323,10 +1328,23 @@ func (p *probe) actCheck(ctx context.Context, observationID string) bool {
 	return true
 }
 
+// endArguments renders one end request body. Bare end keeps the default
+// borrowed-task protection; the probe's own cleanup paths set allow_borrowed so
+// a borrowed window can never turn an ordinary cleanup into a spurious FAIL.
+func endArguments(reference string, allowBorrowed bool) map[string]any {
+	arguments := map[string]any{"reference": reference}
+	if allowBorrowed {
+		arguments["allow_borrowed"] = true
+	}
+	return arguments
+}
+
 // endCheck ends the session and waits for the service to become admissible
-// again, which is the client-visible proof that cleanup completed.
+// again, which is the client-visible proof that cleanup completed. The probe
+// always means to finish its own session, so it explicitly allows borrowed
+// windows: the default gate is exercised by its own dedicated check instead.
 func (p *probe) endCheck(ctx context.Context, startID string) bool {
-	projected, failure := p.call(ctx, "end", map[string]any{"reference": startID})
+	projected, failure := p.call(ctx, "end", endArguments(startID, true))
 	if failure != nil {
 		p.reporter.fail("end", failure.reason, failure.fields...)
 		return false
@@ -1357,14 +1375,16 @@ func (p *probe) endCheck(ctx context.Context, startID string) bool {
 
 // cleanupOwnedSession is used only after startCheck returned the exact P this
 // probe created. It preserves cleanup when the check context was cancelled and
-// performs at most this one fallback end.
+// performs at most this one fallback end. It never runs when a specialised check
+// already ended the session, and it always allows borrowed windows because the
+// fallback exists to clean up this probe's own session.
 func (p *probe) cleanupOwnedSession(parent context.Context, startID string) {
-	if p.session == nil || !validReference(startID, 'P') {
+	if p.sessionClosed || p.session == nil || !validReference(startID, 'P') {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 5*time.Second)
 	defer cancel()
-	projected, failure := p.call(ctx, "end", map[string]any{"reference": startID})
+	projected, failure := p.call(ctx, "end", endArguments(startID, true))
 	if failure != nil {
 		p.reporter.fail("cleanup_owned_session", failure.reason, failure.fields...)
 		return

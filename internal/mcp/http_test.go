@@ -368,6 +368,9 @@ func TestHTTPSSECancellationEndsOperation(t *testing.T) {
 	if !strings.Contains(endRequests[0].Body, operation) {
 		t.Fatalf("end body %s does not reference %s", endRequests[0].Body, operation)
 	}
+	if !strings.Contains(endRequests[0].Body, `"allow_borrowed":true`) {
+		t.Fatalf("cancellation end body lacks allow_borrowed: %s", endRequests[0].Body)
+	}
 	if !recorder.sawSSE() {
 		t.Fatal("cancellation test did not use an SSE response")
 	}

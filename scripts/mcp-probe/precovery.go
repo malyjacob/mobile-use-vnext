@@ -140,7 +140,12 @@ func runPRecovery(ctx context.Context, cfg *config, reporter *reporter) int {
 		field("reference", operationID), field("O", observation.ID),
 		"tree=full", field("status", observation.Status))
 
-	endResponse, endErr := service.End(ctx, operationID)
+	// The probe always means to finish the session it started, so the explicit
+	// borrowed-task gate is not replayed here. The default gate is exercised by
+	// the dedicated app-suite check instead.
+	endResponse, endErr := service.EndWithOptions(ctx, &protocol.EndRequest{
+		Reference: operationID, AllowBorrowed: true,
+	})
 	endResult := statusResultOf(endResponse, endErr)
 	if endResult == nil {
 		reporter.fail("end", "end_failed")

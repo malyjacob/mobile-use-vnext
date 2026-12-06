@@ -430,6 +430,7 @@ func (e *Engine) waitAppChange(ctx context.Context, timeout time.Duration) {
 
 func (e *Engine) finishCleanup(target cleanupTarget, cleanup *cleanupState, result cleanupState) {
 	e.mu.Lock()
+	prune := e.pruneTransfersLocked(time.Now(), e.lastBootID)
 	r := e.retiredForCleanupLocked(cleanup)
 	if e.cleanup != cleanup && r == nil {
 		e.mu.Unlock()
@@ -513,6 +514,7 @@ func (e *Engine) finishCleanup(target cleanupTarget, cleanup *cleanupState, resu
 	e.broadcastAppLocked()
 	logged := *cleanup
 	e.mu.Unlock()
+	e.logTransferPrune(prune)
 	if e.log != nil {
 		fields := []eventlog.Field{
 			eventlog.Str("state", logged.State),
@@ -627,12 +629,18 @@ func (e *Engine) removeOwnedTasksIdentity(ctx context.Context, displayID int, or
 		}
 	}
 	recent, known := e.readCleanupRecents(ctx)
+	escaped := 0
 	for id := range owned {
 		if ctx.Err() != nil {
 			return false, false, nil
 		}
 		if place, present := live[id]; present && place != displayID {
-			return false, false, nil
+			// The task escaped to the user's primary display (or another
+			// display). It is no longer ours to delete; skip it and keep
+			// cleaning the remaining windows of this display.
+			delete(owned, id)
+			escaped++
+			continue
 		}
 		if e.transferProtected(id) {
 			// An unresolved or released transfer still protects the exact id.
@@ -648,15 +656,23 @@ func (e *Engine) removeOwnedTasksIdentity(ctx context.Context, displayID int, or
 			return false, false, nil
 		}
 		// Re-read immediately before each destructive dispatch: an old task
-		// moved to the user's primary display must not be deleted by ID.
+		// moved to the user's primary display must not be deleted by ID and
+		// must not abort the remaining bounded removals.
 		latest, err := e.cleanupTaskList(ctx)
 		if err != nil {
 			return false, false, nil
 		}
+		movedAway := false
 		for _, t := range latest {
 			if t.TaskID == id && t.DisplayID != displayID {
-				return false, false, nil
+				movedAway = true
+				break
 			}
+		}
+		if movedAway {
+			delete(owned, id)
+			escaped++
+			continue
 		}
 		if validUIIdentity(identity) {
 			current, err := e.cleanupIdentity(ctx)
@@ -675,9 +691,17 @@ func (e *Engine) removeOwnedTasksIdentity(ctx context.Context, displayID int, or
 		}
 		_ = e.cleanupRemoveTask(ctx, id)
 	}
+	if escaped > 0 {
+		e.logCleanupEscaped(epoch, displayID, escaped)
+	}
 	tasks, known := e.cleanupLiveTasks(ctx, displayID)
 	if !known || len(tasks) > 0 {
 		return false, false, nil
+	}
+	if len(owned) == 0 {
+		// Every recorded window escaped (or had already been deleted) and the
+		// display is now empty: there is no owned id left to verify in recents.
+		return true, true, nil
 	}
 	recent, known = e.readCleanupRecents(ctx)
 	if !known {
@@ -739,11 +763,15 @@ func (e *Engine) cleanupTaskConflictLocked(epoch int64, id int) bool {
 		}
 	}
 	for _, r := range e.retired {
-		if r.session.Epoch != epoch && r.cleanup.State != protocol.CleanupComplete {
-			for _, t := range r.session.Tasks {
-				if t.TaskID == id {
-					return true
-				}
+		// Only an active pending chain still deletes. A stopped unconfirmed
+		// record is retained evidence and must not block a later legitimate
+		// claim of the same task id.
+		if r.session.Epoch == epoch || r.cleanup == nil || r.cleanup.State != protocol.CleanupPending {
+			continue
+		}
+		for _, t := range r.session.Tasks {
+			if t.TaskID == id {
+				return true
 			}
 		}
 	}
@@ -780,7 +808,11 @@ func (e *Engine) bindCleanupReadGeneration(ctx context.Context) context.Context 
 func (e *Engine) cleanupIdentity(ctx context.Context) (device.BootIdentity, error) {
 	ctx, cancel := context.WithTimeout(e.bindCleanupReadGeneration(ctx), 2*time.Second)
 	defer cancel()
-	return e.dev.ExecutionIdentity(ctx)
+	identity, err := e.dev.ExecutionIdentity(ctx)
+	if err == nil && validUIIdentity(identity) {
+		e.noteBootIdentity(identity)
+	}
+	return identity, err
 }
 func (e *Engine) cleanupTaskList(ctx context.Context) ([]device.Task, error) {
 	ctx, cancel := context.WithTimeout(e.bindCleanupReadGeneration(ctx), 2*time.Second)

@@ -142,6 +142,9 @@ func (e *Engine) Start(ctx context.Context, agent, p string) (finalResult *proto
 		e.mu.Lock()
 		if e.session == session && e.workAuthorizedLocked(work, time.Now()) {
 			session.InputIdentity = identity
+			if identity.BootID != "" {
+				e.lastBootID = identity.BootID
+			}
 		}
 		e.mu.Unlock()
 	}

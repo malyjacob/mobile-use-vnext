@@ -457,6 +457,9 @@ type Engine struct {
 	// transfers is the root-level task transfer protection pool. Every cleanup
 	// candidate, live-scan adoption and late recheck consults it before a delete.
 	transfers []*transferState
+	// lastBootID is the last proven device boot identity. It lets the short
+	// state lock recycle transfers of an older boot without device I/O.
+	lastBootID string
 
 	lastControl     *protocol.ControlView
 	lastFingerprint *controlComparable
@@ -963,6 +966,7 @@ func (e *Engine) StartClock() {
 func (e *Engine) housekeeping(ctx context.Context) {
 	now := time.Now()
 	e.mu.Lock()
+	prune := e.pruneTransfersLocked(now, e.lastBootID)
 	var expired *sessionState
 	// A work deadline freezes only its own operation and releases the work
 	// position. It is not a session fact: the session, every observation and
@@ -999,6 +1003,7 @@ func (e *Engine) housekeeping(ctx context.Context) {
 		e.wg.Add(1)
 	}
 	e.mu.Unlock()
+	e.logTransferPrune(prune)
 	if expired != nil {
 		e.launchCleanup(expired, expired.Reason)
 	}
@@ -1456,8 +1461,11 @@ func (e *Engine) operationViewLocked(op *operationState) *protocol.Result {
 	}
 	if op.Kind == "end" || (op.SessionOrigin != "" && result.Session != nil &&
 		result.Session.State == SessionEnded) {
-		if cleanup := e.cleanupForOriginLocked(op.SessionOrigin); cleanup != nil {
-			result.Cleanup = cleanupViewOf(cleanup)
+		refusedBorrowed := op.Error != nil && op.Error.Code == protocol.CodeEndBorrowed
+		if !refusedBorrowed {
+			if cleanup := e.cleanupForOriginLocked(op.SessionOrigin); cleanup != nil {
+				result.Cleanup = cleanupViewOf(cleanup)
+			}
 		}
 	}
 	return result

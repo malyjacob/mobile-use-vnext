@@ -114,6 +114,9 @@ func (e *Engine) beginUIDispatchStage(work *workState, kind, primitive string) *
 		return protocol.NewError(409, protocol.CodeStopped, "输入未派发：原会话已撤销")
 	}
 	e.session.InputIdentity = identity
+	if identity.BootID != "" {
+		e.lastBootID = identity.BootID
+	}
 	work.UIStep++
 	token := &uiDispatchState{record: LedgerUI{
 		OperationID: work.OperationID, Origin: e.session.Origin,

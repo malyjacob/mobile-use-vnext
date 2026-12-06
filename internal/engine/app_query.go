@@ -203,13 +203,32 @@ func (e *Engine) appList(ctx context.Context, op *operationState, req *protocol.
 	}
 
 	e.mu.Lock()
-	entries := map[int]taskEntry{}
-	if e.session != nil && e.session.State != SessionEnded && e.session.Display.ID == displayID {
-		for _, entry := range e.session.Tasks {
-			entries[entry.TaskID] = entry
+	reconciled := 0
+	if session != nil && session.Mode == "virtual" {
+		reconciled = e.reconcileEscapedTasksLocked(session, session.Display, all)
+	}
+	type ownershipFact struct {
+		ownership string
+		origin    *int
+	}
+	facts := map[int]ownershipFact{}
+	if session != nil && session.Mode == "virtual" && displayID == session.Display.ID {
+		for _, task := range all {
+			if task.DisplayID != displayID || task.TaskID <= 0 {
+				continue
+			}
+			if req.HasFilter && task.Package != req.FilterApp {
+				continue
+			}
+			ownership, origin := e.effectiveVirtualOwnershipLocked(session, task)
+			facts[task.TaskID] = ownershipFact{ownership: ownership, origin: origin}
 		}
 	}
 	e.mu.Unlock()
+	if reconciled > 0 {
+		e.logReconciled("app.list", displayID, reconciled)
+		e.persistAsync()
+	}
 
 	items := make([]protocol.AppTaskItem, 0, len(all))
 	for _, task := range all {
@@ -223,10 +242,10 @@ func (e *Engine) appList(ctx context.Context, op *operationState, req *protocol.
 			TaskID: task.TaskID, Package: task.Package,
 			Ownership: protocol.TaskOwnershipShared,
 		}
-		if entry, ok := entries[task.TaskID]; ok && entry.Ownership != "" {
-			item.Ownership = entry.Ownership
-			if entry.OriginDisplay != nil {
-				item.OriginDisplay = appIntPtr(*entry.OriginDisplay)
+		if fact, ok := facts[task.TaskID]; ok {
+			item.Ownership = fact.ownership
+			if fact.origin != nil {
+				item.OriginDisplay = appIntPtr(*fact.origin)
 			}
 		}
 		items = append(items, item)

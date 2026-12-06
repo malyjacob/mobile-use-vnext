@@ -9,7 +9,7 @@
 flowchart LR
     Host["MCP 宿主<br/>(RikkaHub / Cursor / Antigravity / Claude)"] -->|POST /mcp + Bearer + 可选 Result-Mode| Adapter["cmd/device-mcp (127.0.0.1:18882)"]
     Adapter -->|strict decode + P 预分配| Client["internal/client"]
-    Client -->|POST /api/tool + Contract 42| Service["device-service (127.0.0.1:18880)"]
+    Client -->|POST /api/tool + Contract 43| Service["device-service (127.0.0.1:18880)"]
     Adapter -.->|文本投影| Text["result v4 + tree v5 / inspect v3 / shell v2 + ImageContent"]
     Adapter -.->|结构化投影| Struct["structuredContent (无损 Result JSON) + ImageContent"]
 ```
@@ -31,7 +31,7 @@ flowchart LR
 
 - 每个工具均以显式 JSON Schema 发布：`type=object`、`properties`、`required` 与 `additionalProperties=false`。
 - 入参在进入客户端前由 `internal/protocol` 严格解码器校验：未知成员、重复键、大小写变体、尾随第二个 JSON 值、类型混用与未声明 `null` 均直接返回 `IsError=true` 与 `invalid_request`，不产生设备调用。
-- **请求引用统一为 `reference`**（旧 `observation_id` 已废除）：`act` 与 `app` 五个变更 kind 需当前 ready `O`；`inspect` 需保留中历史 `O`；`app.list` 支持 ready `O` 或活动原会话 `P`（`act` 与 `inspect` 的 Schema 要求以 `O` 开头）。
+- **请求引用统一为 `reference`**（旧 `observation_id` 已废除）：`act` 与 `app` 五个变更 kind 需当前 ready `O`；`inspect` 需保留中历史 `O`；`app.list` 支持 ready `O` 或活动原会话 `P`（`act` 与 `inspect` 的 Schema 要求以 `O` 开头）。`end` 另有可选布尔 `allow_borrowed`（默认 `false`）：活跃虚拟会话仍有未交还借入任务时默认返回 `409 end_refused_borrowed`，`details` 携带 `task_ids` 与 `retry_parameter="allow_borrowed"`。
 - **只读注解与发现预算**：`status`、`inspect`、`diagnose` 与 `snap` 发布 `annotations.readOnlyHint=true`（前三者无本次 `P`，`snap` 仍预分配 `P` 并占工作位）。发现说明采用面向调用方的英文自包含指引：`tools/list` 序列化上限 `15,000 B` UTF-8，与 `server instructions` 合计 `< 17,500 B`（由 [目录基线测试](../internal/mcp/schema_test.go) 核验）。
 
 ### 各工具核心 Schema 要点
@@ -54,12 +54,12 @@ flowchart LR
 | `kind` | 必填（除 `kind`） | 生效成员 | 消费 ready `O` | 关键补充规则 |
 | --- | --- | --- | --- | --- |
 | `find` | 无 | `query` | 否 | 查询应用清单（32 KiB 前缀 + `total`/`truncated`），detached `P` |
-| `list` | `reference`（ready `O` 或活动原会话 `P`） | `scope`、`app` | 否 | 缺 `reference` 返回 `422 invalid_request`（`details.field="reference"`） |
-| `open` | `reference`（ready `O`）、`target.app` | 无 | 是 | 仅接受 `target.app`，不接受顶层 `app` |
-| `claim` | `reference`（ready `O`）、`target` | 无 | 是 | `target.task_id` 或 `target.app` 二选一 |
-| `handoff` | `reference`（ready `O`）、`target` | `restore_foreground` | 是 | `restore_foreground` 省略为 `false` |
-| `close` | `reference`（ready `O`）、`target` | `allow_borrowed` | 是 | `close_refused_borrowed` 附 `retry_parameter="allow_borrowed"` |
-| `kill` | `reference`（ready `O`）、`target.task_id` 或 `target.app` | `allow_stop_playback` | 是 | 已知播放/FGS 拒绝带 `retry_parameter="allow_stop_playback"` |
+| `list` | `reference`（ready `O` 或活动原会话 `P`） | `scope`、`app` | 否 | 缺 `reference` 返回 `422 invalid_request`（`details.field="reference"`）；虚拟会话私屏非控制 live 任务除显式 `borrowed` 外均为 `owned`，主屏任务为 `shared` |
+| `open` | `reference`（ready `O`）、`target.app` | 无 | 是 | 仅接受 `target.app`，不接受顶层 `app`；主屏同包前台保护返回 `409 open_refused_primary_foreground` 或 `409 foreground_unknown`，两者都不消费 `O`；复用保留原 `borrowed`，新建 `owned`，被 `singleTask` 吸回 `borrowed`（`reused=true`），留主屏 `application_moved` |
+| `claim` | `reference`（ready `O`）、`target` | 无 | 是 | `target.task_id` 或 `target.app` 二选一；目标须在主屏且 root 仅含单个 leaf；`task_lifecycle_busy` 由在途迁移或活跃 `CleanupPending` 引用触发 |
+| `handoff` | `reference`（ready `O`）、`target` | `restore_foreground` | 是 | `restore_foreground` 省略为 `false`；虚屏 D 上唯一匹配的非控制 live 任务可交还，仍需 root 仅含单个 leaf 且无在途迁移阻挡 |
+| `close` | `reference`（ready `O`）、`target` | `allow_borrowed` | 是 | 虚屏 D 上匹配的非控制 live 任务可关闭（不要求预登记）；控制 App 报 `control_ui_on_virtual_display`；`close_refused_borrowed` 附 `retry_parameter="allow_borrowed"` |
+| `kill` | `reference`（ready `O`）、`target.task_id` 或 `target.app` | `allow_stop_playback` | 是 | 虚屏 D 上该包全部 live 必须为软 `owned`（含 `borrowed` 报 `kill_refused_not_owned`）；他屏同包优先 `kill_refused_task_elsewhere`；已知播放/FGS 拒绝带 `retry_parameter="allow_stop_playback"` |
 
 <details>
 <summary>展开查看：act（tap / scroll / text）静态解析、5 码 422 收口与 kill 投影规则细节</summary>
@@ -329,7 +329,7 @@ end timeline
 
 | 工具类别 | 取消时行为 | 取消结果特征 |
 | --- | --- | --- |
-| **普通工作类**（`start`/`observe`/`wait_for`/`act`/`keepalive`/`end`/`app(open/claim/handoff/close/kill)`/`shell`） | 停等结果 + 锁外有界 `end(P)`（5s 上限） | `isError=true`；保留已知服务事实或 `call_cancelled`；不声称已撤回设备动作；`wait_for` 立即释放工作位 |
+| **普通工作类**（`start`/`observe`/`wait_for`/`act`/`keepalive`/`end`/`app(open/claim/handoff/close/kill)`/`shell`） | 停等结果 + 锁外有界 `end(P)`（5s 上限） | `isError=true`；保留已知服务事实或 `call_cancelled`；不声称已撤回设备动作；`wait_for` 立即释放工作位。自动 `end(P)` 固定携带 `allow_borrowed=true`，保证取消永不被借入保护挡住 |
 | **`app(find/list)`** | 仅停等，**不发 `end(P)`** | 保留预分配 `P` 与 `app.kind`；`mcp.cancellation="查询已取消；未发起 end"` |
 | **`snap`** | 仅停等，**不发 `end(P)`** | 强制返回 `call_cancelled` 并丢弃已取图片（原会话继续有效） |
 | **无 `P` 只读类**（`status`/`inspect`/`diagnose`） | 仅中断读取，不发 `end` | 未取到服务结果时省略 `operation_id` 与 `recovery` |

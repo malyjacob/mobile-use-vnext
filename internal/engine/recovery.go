@@ -163,6 +163,11 @@ func endPlan(in recoveryInput) *protocol.Recovery {
 		}
 		return nil
 	}
+	if in.Code == protocol.CodeEndBorrowed {
+		// The details carry the borrowed ids and the retry parameter; no generic
+		// advancing step exists while the session stays active.
+		return nil
+	}
 	switch in.Code {
 	case protocol.CodeSessionNotFound, protocol.CodeReferenceNoSession:
 		return newRecovery(protocol.RecoveryEntryStatus, protocol.RecoveryReferenceP, "", "")
@@ -324,6 +329,8 @@ var appRefusalCodes = map[string]struct{}{
 	protocol.CodeTaskNotTracked:    {},
 	protocol.CodeTaskRootShared:    {},
 	protocol.CodeCloseBorrowed:     {},
+	protocol.CodeEndBorrowed:       {},
+	protocol.CodeOpenPrimaryForeground: {},
 	protocol.CodeKillNotOwned:      {},
 	protocol.CodeKillTaskElsewhere: {},
 	protocol.CodeKillForeground:    {},

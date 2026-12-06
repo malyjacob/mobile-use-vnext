@@ -18,8 +18,19 @@ type endResolution struct {
 
 // End revokes the original control and starts the independent physical closure.
 // It never waits for ordinary device work; a second call reports the same
-// closure progress and never creates a second destructive chain.
+// closure progress and never creates a second destructive chain. Borrowed
+// windows keep the default protection; callers that mean to end regardless use
+// EndWithOptions with AllowBorrowed set.
 func (e *Engine) End(agent, p, reference string) (*protocol.Result, *protocol.APIError) {
+	return e.EndWithOptions(agent, p, &protocol.EndRequest{Reference: reference})
+}
+
+// EndWithOptions is the option-aware form of End.
+func (e *Engine) EndWithOptions(agent, p string, req *protocol.EndRequest) (*protocol.Result, *protocol.APIError) {
+	if req == nil {
+		return nil, protocol.Invalid("end 请求缺失")
+	}
+	reference := req.Reference
 	op, duplicate, apiErr := e.registerOperation(p, agent, "end")
 	if apiErr != nil {
 		return nil, apiErr
@@ -98,7 +109,11 @@ func (e *Engine) End(agent, p, reference string) (*protocol.Result, *protocol.AP
 		result.Phase = "closed_before_admission"
 		result.IncludeSession = true
 		result.Session = nil
-		result.Cleanup = notApplicableCleanup()
+		refusedBorrowed := resolution.operation != nil && resolution.operation.Error != nil &&
+			resolution.operation.Error.Code == protocol.CodeEndBorrowed
+		if !refusedBorrowed {
+			result.Cleanup = notApplicableCleanup()
+		}
 		e.mu.Unlock()
 		e.finishOperation(op, OutcomeNotExecuted, "closed_before_admission", nil)
 		e.persistAsync()
@@ -118,6 +133,34 @@ func (e *Engine) End(agent, p, reference string) (*protocol.Result, *protocol.AP
 			e.mu.Unlock()
 			return e.finishWithError(op, "admission",
 				protocol.NewError(409, protocol.CodeSessionEnded, "原会话已结束")), nil
+		}
+		// The borrowed protection is a pure in-memory fact. Refusing here must
+		// not revoke control, retire the observation, start cleanup, wait on the
+		// device or write the ledger: the caller can hand the windows back or
+		// retry with allow_borrowed=true.
+		if !req.AllowBorrowed && session.Mode == "virtual" {
+			if borrowed := borrowedTaskIDsLocked(session); len(borrowed) > 0 {
+				apiErr := protocol.NewError(409, protocol.CodeEndBorrowed,
+					"会话仍有从主屏借入的任务未交还，请先用 app.handoff 归还，或传 allow_borrowed=true 强制结束并清理")
+				apiErr.Outcome = OutcomeNotExecuted
+				apiErr.WithDetail("task_ids", borrowed)
+				apiErr.WithDetail("retry_parameter", "allow_borrowed")
+				// Build the refusal inside the same lock that proved the active
+				// session, so a STOP cannot interleave between the check and the
+				// reported active view.
+				result := newResult(op)
+				result.Outcome = OutcomeNotExecuted
+				result.Phase = "admission"
+				result.Error = apiErr.Public()
+				result.TargetReference = reference
+				result.IncludeSession = true
+				result.Session = e.sessionViewLocked(session)
+				result.Cleanup = nil
+				e.finishOperationLocked(op, OutcomeNotExecuted, "admission", apiErr)
+				result.Recovery = nil
+				e.mu.Unlock()
+				return result, nil
+			}
 		}
 		e.revokeSessionLocked("client_end", now)
 		cleanup = e.beginCleanupLocked(session, "client_end")
@@ -185,6 +228,14 @@ func (e *Engine) normalizeEndDuplicateLocked(reference string, result *protocol.
 		return
 	}
 	if op := e.operations[result.OperationID]; op != nil {
+		if op.Error != nil && op.Error.Code == protocol.CodeEndBorrowed {
+			// A refused end produced no closure fact. A later session end by a
+			// different P must never attach its cleanup snapshot to this record.
+			result.Cleanup = nil
+			result.Recovery = nil
+			result.TargetReference = reference
+			return
+		}
 		session := e.sessionByOriginLocked(op.SessionOrigin)
 		cleanup := e.cleanupForOriginLocked(op.SessionOrigin)
 		if op.Kind == "end" || (session != nil && session.State == SessionEnded) {

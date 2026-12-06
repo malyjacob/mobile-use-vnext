@@ -124,7 +124,8 @@ func (e *Engine) statusOperationLocked(agent, reference string,
 	}
 	sessionEnded := result.Session != nil && result.Session.State == SessionEnded
 	cleanup := e.cleanupForOriginLocked(op.SessionOrigin)
-	if op.Kind == "end" || sessionEnded {
+	refusedBorrowed := op.Error != nil && op.Error.Code == protocol.CodeEndBorrowed
+	if !refusedBorrowed && (op.Kind == "end" || sessionEnded) {
 		result.Cleanup = cleanupViewOf(cleanup)
 	}
 	if result.Recovery != nil &&

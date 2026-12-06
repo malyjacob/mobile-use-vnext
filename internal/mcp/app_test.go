@@ -824,6 +824,11 @@ func TestCancellationAppMutationKeepsBoundedEnd(t *testing.T) {
 	if !strings.Contains(endRequests[0].Body, fmt.Sprintf("%q", operation)) {
 		t.Fatalf("end body %s does not reference %s", endRequests[0].Body, operation)
 	}
+	// Cancellation must never be blocked by the borrowed protection: the
+	// bounded end is issued with allow_borrowed=true.
+	if !strings.Contains(endRequests[0].Body, `"allow_borrowed":true`) {
+		t.Fatalf("cancellation end body lacks allow_borrowed: %s", endRequests[0].Body)
+	}
 	if !execution.cancelled || !execution.isError("app") {
 		t.Fatal("cancelled mutation must be an error")
 	}
@@ -849,6 +854,25 @@ func TestCancellationAppMutationKeepsBoundedEnd(t *testing.T) {
 }
 
 // ---------------------------------------------------------------- transport metadata
+
+// TestEndToolPassesAllowBorrowed proves the MCP end tool forwards the optional
+// borrowed override to the device service.
+func TestEndToolPassesAllowBorrowed(t *testing.T) {
+	fake := newTestDeviceService(t)
+	fake.setHandler("end", testEndHandler())
+	adapter := &adapter{client: newTestDeviceClient(t, fake), logger: slog.New(slog.DiscardHandler)}
+	ctx, cancel := context.WithTimeout(context.Background(), mcpTestTimeout)
+	defer cancel()
+	execution := adapter.run(ctx, testDefinitionByName(t, "end"),
+		[]byte(`{"reference":"O1","allow_borrowed":true}`))
+	if execution.isError("end") {
+		t.Fatalf("end with allow_borrowed failed: %#v", execution.result.Error)
+	}
+	requests := fake.waitFor(t, "end", 1, mcpTestTimeout)
+	if !strings.Contains(requests[0].Body, `"allow_borrowed":true`) {
+		t.Fatalf("end body dropped allow_borrowed: %s", requests[0].Body)
+	}
+}
 
 func TestAppTransportFailureKeepsKindOnly(t *testing.T) {
 	cases := []struct {

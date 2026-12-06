@@ -265,13 +265,23 @@ func (c *Client) WaitFor(ctx context.Context, request *protocol.WaitForRequest, 
 	return c.post(ctx, "wait_for", body, operation)
 }
 
-// End calls POST /api/end.
+// End calls POST /api/end with the default borrowed-task protection. A virtual
+// session with unreturned borrowed windows is refused with end_refused_borrowed.
 func (c *Client) End(ctx context.Context, reference string, opts ...CallOption) (*Response, error) {
+	return c.EndWithOptions(ctx, &protocol.EndRequest{Reference: reference}, opts...)
+}
+
+// EndWithOptions calls POST /api/end with explicit options. AllowBorrowed=true
+// ends the session and starts cleanup even when borrowed windows remain.
+func (c *Client) EndWithOptions(ctx context.Context, request *protocol.EndRequest, opts ...CallOption) (*Response, error) {
 	operation, operationErr := c.newOperation(opts)
 	if operationErr != nil {
 		return nil, operationErr
 	}
-	body, err := (&protocol.EndRequest{Reference: reference}).Encode()
+	if request == nil {
+		return nil, invalidRequest(operation, messageMissingRequest)
+	}
+	body, err := request.Encode()
 	if err != nil {
 		return nil, invalidRequest(operation, messageInvalidRequest)
 	}

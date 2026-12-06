@@ -380,7 +380,7 @@ var toolCatalog = []toolDefinition{
 	},
 	{
 		name:        "end",
-		description: "End the session identified by O or P. Revokes control immediately and starts cleanup (often pending at first; follow recovery to poll). Already-dispatched device commands are not guaranteed to be undone.",
+		description: "End the session identified by O or P. Revokes control immediately and starts cleanup (often pending at first; follow recovery to poll). By default a virtual session with unreturned borrowed windows is refused with end_refused_borrowed (handoff them first or pass allow_borrowed=true). Already-dispatched device commands are not guaranteed to be undone.",
 		schema: json.RawMessage(`{
   "type": "object",
   "properties": {
@@ -389,6 +389,11 @@ var toolCatalog = []toolDefinition{
       "minLength": 1,
       "maxLength": 64,
       "pattern": "^[OP]"
+    },
+    "allow_borrowed": {
+      "type": "boolean",
+      "default": false,
+      "description": "End even when borrowed tasks would be destroyed."
     }
   },
   "required": ["reference"],
@@ -406,7 +411,7 @@ var toolCatalog = []toolDefinition{
 			"handoff | reference, target | restore_foreground | Yes\n" +
 			"close | reference, target | allow_borrowed | Yes\n" +
 			"kill | reference, target | allow_stop_playback | Yes\n" +
-			"Primary-display sessions only allow find/list/open. target takes either task_id or app (open takes app only; claim/handoff require unique app). kill force-stops the whole package (all live tasks of that package device-wide must belong to this session). On refusal with retry_parameter (allow_borrowed or allow_stop_playback), retry with that flag set to true.",
+			"Primary-display sessions only allow find/list/open. On a virtual session any non-control live window on the session display is managed; windows on the primary display stay shared. open refuses with open_refused_primary_foreground when the user is using the same app on the primary foreground. target takes either task_id or app (open takes app only; claim/handoff require unique app). kill force-stops the whole package: every live task of that package on the session display must be softly owned and none may exist on another display. On refusal with retry_parameter (allow_borrowed or allow_stop_playback), retry with that flag set to true.",
 		schema: json.RawMessage(`{
   "type": "object",
   "properties": {

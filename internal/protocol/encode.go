@@ -168,7 +168,8 @@ func (r *SnapRequest) Encode() ([]byte, error) {
 	})
 }
 
-// Encode writes the canonical end(reference) body.
+// Encode writes the canonical end(reference, allow_borrowed?) body. The
+// optional flag is omitted when false so the default request shape is stable.
 func (r *EndRequest) Encode() ([]byte, error) {
 	if r.Reference == "" {
 		return nil, errors.New("end requires a reference")
@@ -182,6 +183,14 @@ func (r *EndRequest) Encode() ([]byte, error) {
 		}
 		if err := writeString(enc, r.Reference); err != nil {
 			return err
+		}
+		if r.AllowBorrowed {
+			if err := writeName(enc, "allow_borrowed"); err != nil {
+				return err
+			}
+			if err := writeBool(enc, true); err != nil {
+				return err
+			}
 		}
 		return enc.WriteToken(jsontext.EndObject)
 	})

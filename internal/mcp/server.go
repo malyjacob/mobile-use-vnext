@@ -248,7 +248,9 @@ func (a *adapter) cancelled(call *preparedCall, operationID string, done <-chan 
 	var endResult *protocol.Result
 	if call.endsOnCancel() {
 		endCtx, cancel := context.WithTimeout(context.Background(), cancellationEndTimeout)
-		endResponse, endErr := a.client.End(endCtx, operationID)
+		endResponse, endErr := a.client.EndWithOptions(endCtx, &protocol.EndRequest{
+			Reference: operationID, AllowBorrowed: true,
+		})
 		cancel()
 		endResult = pickResult(endResponse, endErr)
 	}
@@ -684,7 +686,7 @@ func prepareCall(service *client.Client, definition toolDefinition, body []byte)
 		}
 		call.requestRef = request.Reference
 		call.run = func(ctx context.Context, operationID string) (*client.Response, error) {
-			return service.End(ctx, request.Reference, client.WithOperationID(operationID))
+			return service.EndWithOptions(ctx, request, client.WithOperationID(operationID))
 		}
 	case "app":
 		request, apiErr := protocol.DecodeApp(body)

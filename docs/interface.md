@@ -8,7 +8,7 @@
 
 | 类别 | 端点 / 章节 | 说明 |
 | --- | --- | --- |
-| **全局规则** | [§1 接入约定](#1-接入约定) · [§2 结果分层与错误](#2-结果分层与错误) | 方法、认证、契约头 `42`、严格 JSON、结果对象与 HTTP 错误映射 |
+| **全局规则** | [§1 接入约定](#1-接入约定) · [§2 结果分层与错误](#2-结果分层与错误) | 方法、认证、契约头 `43`、严格 JSON、结果对象与 HTTP 错误映射 |
 | **会话控制** | [§3 `start`](#3-post-apistart) · [§4 `status`](#4-post-apistatus) · [§12 `keepalive`](#post-apikeepalive) · [§7 `end`](#7-post-apiend) | 会话创建、只读查询、租期显式覆盖与独立撤权收尾 |
 | **观察与等待** | [§5 `observe`](#5-post-apiobserve) · [§5.1 `snap`](#51-post-apisnap) · [§14 `wait_for`](#14-post-apiwait_for) · [§12 `inspect`](#post-apiinspect) | 观察树与附图、只读单图、服务端条件等待与历史补看 |
 | **交互与系统** | [§6 `act`](#6-post-apiact) · [§12 `app`](#post-apiapp) · [§12 `shell`](#post-apishell) | 界面操作（6 种动作）、应用生命周期（7 种 kind）与受管命令 |
@@ -25,7 +25,7 @@
 | **HTTP 方法** | 全部业务端点只接受 `POST`（除 `GET /health`）；其他方法返回 `405`，错误码 `invalid_request` |
 | **身份认证** | `/api/*` 用 `agent_token`；`/v1/control/*` 用 `control_token`；`Authorization: Bearer <token>` |
 | **身份隔离** | `agent_token` 不能访问 `/v1/control/*`，`control_token` 不能访问 `/api/*`；越权返回 `401 unauthorized` |
-| **共同契约** | `/api/*` 必须带 `X-Mobile-Use-Contract: 42`（精确相等）；缺失或不等返回 `409 contract_mismatch` |
+| **共同契约** | `/api/*` 必须带 `X-Mobile-Use-Contract: 43`（精确相等）；缺失或不等返回 `409 contract_mismatch` |
 | **预分配 `P`** | `/api/*` 可带 `X-Mobile-Use-Operation: P…`；缺省由服务端分配；`status` 不使用该头 |
 | **请求体上限** | 必须为单个 JSON 对象：`start`/`status`/`end`/`wait_for` `16 KiB`；`observe`/`shell`/`sync` `32 KiB`；`snap`/`inspect`/`keepalive`/`diagnose`/`app`/`stop` `8 KiB`；`act` `64 KiB`；`notify` `16 KiB` |
 | **响应头** | `Content-Type: application/json; charset=utf-8`，`Cache-Control: no-store` |
@@ -112,7 +112,7 @@ app, shell, wait, notification, diagnosis, cleanup, error, recovery
 | --- | --- |
 | **200** | 成功（含 `end`/`status` 同帧 `cleanup=pending`/`unconfirmed`） |
 | **401** | `unauthorized` |
-| **409** | `contract_mismatch`、`device_busy`、`session_*`、`reference_has_no_session`、`operation_*`、`observation_*`、`node_not_found`、`node_disabled`、`stale_screen`、`target_changed`、`foreground_changed`、`foreground_unknown`、`control_revoked`、`request_closed`、`control_unavailable`、`stop_unavailable`、`mode_not_selected`、`device_locked`、`device_not_interactive`、`recovering`、`no_ready_observation`、`display_unavailable`、`text_target_uncertain`、`text_result_uncertain`、`text_submit_not_executed`、`control_ui_on_virtual_display`、`app_not_found`、`application_moved`、`task_focus_unavailable`、`task_remove_unconfirmed`、`content_unavailable`、`inspection_too_large`、`root_unavailable`、`window_action_not_supported_on_primary_display`、`task_not_found`、`task_not_tracked`、`task_target_ambiguous`、`task_root_shared`、`task_move_unconfirmed`、`close_refused_borrowed`、`kill_refused_*`、`kill_unconfirmed`、`app_capacity_exceeded`、`task_lifecycle_busy` |
+| **409** | `contract_mismatch`、`device_busy`、`session_*`、`reference_has_no_session`、`operation_*`、`observation_*`、`node_not_found`、`node_disabled`、`stale_screen`、`target_changed`、`foreground_changed`、`foreground_unknown`、`control_revoked`、`request_closed`、`control_unavailable`、`stop_unavailable`、`mode_not_selected`、`device_locked`、`device_not_interactive`、`recovering`、`no_ready_observation`、`display_unavailable`、`text_target_uncertain`、`text_result_uncertain`、`text_submit_not_executed`、`control_ui_on_virtual_display`、`app_not_found`、`application_moved`、`task_focus_unavailable`、`task_remove_unconfirmed`、`content_unavailable`、`inspection_too_large`、`root_unavailable`、`window_action_not_supported_on_primary_display`、`task_not_found`、`task_not_tracked`、`task_target_ambiguous`、`task_root_shared`、`task_move_unconfirmed`、`close_refused_borrowed`、`end_refused_borrowed`、`open_refused_primary_foreground`、`kill_refused_*`、`kill_unconfirmed`、`app_capacity_exceeded`、`task_lifecycle_busy` |
 | **422** | `invalid_request`、`invalid_coordinates`、`ambiguous_point`、`unsupported_key`、`unsupported_node_action`、`invalid_target`、`no_safe_point`、`no_safe_trajectory`、`text_too_long`、`reference_invalid`；认领前 `text` 静态拒绝 `text_target_uncertain`（首次、`status(P)` 与重复 `P` 一致）；`app` 非法 kind/成员/`target`/显式 `null` |
 | **503** | `device_unavailable`、`display_create_failed`、`hierarchy_unavailable`、`tree_too_large`、`app_launch_failed`、`app_list_unavailable`、`shell_start_failed`、`delivery_unavailable`；以及 `observation.status=failed`，或 `observation.status=partial` 且无新 `O` 的只读图片结果 |
 | **504** | `action_result_uncertain`、`app_launch_unconfirmed`（仅 `app.open`）、`shell_result_unconfirmed` |
@@ -157,7 +157,7 @@ app, shell, wait, notification, diagnosis, cleanup, error, recovery
 2. **观察状态（`reference=O`）**：返回 `observation_state`（`ready`/`claimed`/`retired`/`expired`）、`target_reference`、`input_state`（`effective`/`expired`/`revoked`/`claimed`/`retired`）与 `session`；不可输入时带对应 `recovery`（`observe` / `status`）。
 3. **操作状态（`reference=P`）**：
    - `running`：带 `phase` 与 `recovery(status, P, cause=running)`；
-   - `finished`：带 `outcome`、`phase`、可选 `error` 与 `recovery`（不带 `observation`；若原操作交付过新观察则 `recovery` 退化为 `observe(P, retired)`）；`scroll` 视图保留 `effect`（无已保存值且 `executed`/`uncertain` 时投影 `unknown`，`not_executed` 不出，记录封闭/淘汰时可省）；`end` 或收尾未完会话附同归属 `cleanup`；
+   - `finished`：带 `outcome`、`phase`、可选 `error` 与 `recovery`（不带 `observation`；若原操作交付过新观察则 `recovery` 退化为 `observe(P, retired)`）；`scroll` 视图保留 `effect`（无已保存值且 `executed`/`uncertain` 时投影 `unknown`，`not_executed` 不出，记录封闭/淘汰时可省）；`end` 或收尾未完会话附同归属 `cleanup`；被 `end_refused_borrowed` 拒绝的原 `P` 始终省略 `cleanup`；
    - 不存在 `P` 报 `409 operation_unknown`；有正面未接纳证据的已封闭 `P` 返 `request_closed=true`、`outcome=not_executed`、`session=null`（仅留封闭标记而原记录淘汰的 `P` 仍返 `409 operation_unknown`）。
 
 ---
@@ -214,7 +214,7 @@ app, shell, wait, notification, diagnosis, cleanup, error, recovery
 | 接纳拒绝 | `admission` | 沿用既有错误族（过期为 `409 session_expired`） |
 | 请求取消先于提交 | `cancelled` | 无服务端 `error`（MCP 投影 `call_cancelled`） |
 | 25 秒工作截止先于提交 | `work_deadline` | `503 image_capture_failed` |
-| STOP/`end`/撤权/租期失效 | `revoked` | `409 control_revoked` |
+| STOP/撤销截图所属会话的 `end`/撤权/租期失效 | `revoked` | `409 control_revoked` |
 | 探测失败或 SFID 不一致 / 换屏 / 图异常 | `failed` | `503 display_unavailable` / `409 stale_screen` / `503 image_*` |
 
 ---
@@ -360,7 +360,11 @@ app, shell, wait, notification, diagnosis, cleanup, error, recovery
 {"reference":"P1"}
 ```
 
-`reference` 必填（`O` 或 `P`，定位所属原会话）。立即撤权并启动独立收尾（不阻塞等待设备或刷盘）：
+```json
+{"reference":"P1","allow_borrowed":true}
+```
+
+`reference` 必填（`O` 或 `P`，定位所属原会话）。`allow_borrowed` 为可选布尔，省略默认 `false`；显式 `null`、非布尔、未知键、重复键与大小写变体一律 `422 invalid_request`。默认调用通过借入保护后立即撤权并启动独立收尾（不阻塞等待设备或刷盘）；下面的响应示例是成功放行的情形：
 
 ```json
 {"operation_id":"P5","outcome":"executed","target_reference":"P1",
@@ -369,7 +373,10 @@ app, shell, wait, notification, diagnosis, cleanup, error, recovery
  "recovery":{"entry":"status","reference":"P","input_state":"revoked","cause":"cleanup_pending"}}
 ```
 
-- 重复 `end` 返回同一收尾进度，不建第二条链；已结束且无资源会话返回 `cleanup.state=complete`；`unconfirmed` 不再暗示继续轮询可推进。
+- **借入保护**：活动虚拟会话仍有未交还的 `borrowed` 任务且 `allow_borrowed=false` 时，纯内存瞬间返回 `409 end_refused_borrowed`（`outcome=not_executed`、`phase=admission`、`session` 为当前 `active` 视图、`cleanup` 省略、`recovery` 省略、`error.details.task_ids` 为升序任务 ID、`error.details.retry_parameter="allow_borrowed"`）。该拒绝不撤销会话、不退役 `O`、不启动收尾、不写盘、不等待设备，`O` 保持可用；调用方可先 `app.handoff` 归还后以**新 `P`** 重调默认 `end`，或改传 `allow_borrowed=true` 并以**新 `P`** 调用（原 `P` 只会重放拒绝）。
+- **放行与清理边界**：`allow_borrowed=true`、会话已结束（重复 `end` 观测收尾进度）或主屏会话均不拦截，立即按既有语义撤权。`allow_borrowed=true` 允许异步收尾移除仍在私屏、通过清理校验的借入任务；需要保留时先 `handoff` 交还主屏。租约到期、STOP、App 实例变化、断连、丢屏、服务退出与 MCP 请求取消自动发出的 `end(P)` 均不走该门禁（取消包装固定传 `allow_borrowed=true`）。
+- **重放**：被 `end_refused_borrowed` 拒绝的 `P` 在 `status(P)` 与重复 `P` 中始终不携带 `cleanup`；另一 `P` 稍后结束会话产生的收尾快照不得混入该记录。
+- 重复 `end` 返回同一收尾进度，不建第二条链；已结束且无资源会话返回 `cleanup.state=complete`；`unconfirmed` 不再暗示继续轮询可推进（借入拒绝的原 `P` 例外，见上）。
 - 对从未接纳 `P`：`request_closed=true`、`session=null`、`cleanup` 全为 `not_applicable`；对无法定位 `P`：`409 operation_unknown`、`phase=reference_unknown`、`outcome=uncertain`、`request_closed=true`、`session=null`（仅封闭该 `P` 未来接纳，不结束其他会话）。
 - 虚拟屏显示（同一传输代次双次缺席 + CREATE 终结证据）与任务/recents 分开结算，互不阻塞。
 
@@ -378,7 +385,7 @@ app, shell, wait, notification, diagnosis, cleanup, error, recovery
 ## 8. `POST /v1/control/sync`
 
 控制 App 每秒心跳同步接口，完整请求/响应示例及规则见 **[控制端协议 §2](control-protocol.md#2-心跳控制同步)**。核心要点：
-- 必填：`contract_version`（必须 `"42"`）、`app_instance_id`、`selected_mode`、`mode_generation`；App 应发 `app_version`/`mode_ready`/`stop_ready`/`notifications_enabled`/`background_running`，可选 `power_interactive`/`keyguard_locked`/`primary_display`/`display`/`display_lost`/`command_results`/`stop_pending`/`message_acks`。
+- 必填：`contract_version`（必须 `"43"`）、`app_instance_id`、`selected_mode`、`mode_generation`；App 应发 `app_version`/`mode_ready`/`stop_ready`/`notifications_enabled`/`background_running`，可选 `power_interactive`/`keyguard_locked`/`primary_display`/`display`/`display_lost`/`command_results`/`stop_pending`/`message_acks`。
 - 响应返回 `contract_version`、`service_instance_id`、`control`（单调 `revision`、`availability`、`session`、`work`、`last_work`、`cleanup`）、`commands`（每拍 ≤1 条显示命令）、`messages`（每拍 ≤8 条 / 32 KiB 正文）与条件性 `stop` 确认。
 
 ---
@@ -394,7 +401,7 @@ app, shell, wait, notification, diagnosis, cleanup, error, recovery
 无认证探活端点，仅表明进程可应答（不代表设备就绪或准入开放）：
 
 ```json
-{"status":"ok","contract_version":"42","service_instance_id":"…","release_version":"0.53.0"}
+{"status":"ok","contract_version":"43","service_instance_id":"…","release_version":"0.54.0"}
 ```
 
 ---
@@ -581,20 +588,22 @@ app, shell, wait, notification, diagnosis, cleanup, error, recovery
 | `kind` | 必填（除 `kind`） | 生效成员 | 消费 `O` | 返回成员与主要规则 |
 | --- | --- | --- | --- | --- |
 | `find` | 无 | `query`（≤256 码点） | 否 | `items(name,package)`、`total`、`truncated`、`captured_at`（32 KiB 前缀，60s 内存缓存，detached `P`） |
-| `list` | `reference`（ready `O`/活动 `P`） | `scope`(`session`/`primary`)、`app` | 否 | `display_id`、`items(task_id,package,ownership,origin_display?)`、`total`、`truncated`、`captured_at`、`foreground` |
-| `open` | `reference`（ready `O`）、`target.app` | 无 | 是 | `package`、`task_id`、`display_id`、`ownership`、`reused`、`state_preserved`（虚屏优先复用否则新建登记 `owned`；主屏 `shared`） |
-| `claim` | `reference`（ready `O`）、`target` | 无 | 是 | `package`、`task_id`、`source_display_id=0`、`display_id`、`ownership=borrowed`、`state_preserved` |
-| `handoff` | `reference`（ready `O`）、`target` | `restore_foreground` | 是 | `package`、`task_id`、`source_display_id`、`display_id=0`、`ownership=shared`、`state_preserved`、`foreground_restore` |
-| `close` | `reference`（ready `O`）、`target` | `allow_borrowed` | 是 | `display_id`、`tasks(task_id,outcome,recents_cleaned?,error?)`、`complete`（≤16 live 目标；确认关闭 `owned` 建 5 分钟关闭资格） |
-| `kill` | `reference`（ready `O`）、`target` | `allow_stop_playback` | 是 | `package`、`android_user_id`、`source_task_id?`、`target_task_ids`、`display_id`、`remaining_task_ids`、`target_pids`、`killed_pids`、`remaining_pids`、`restarted`、`package_state` |
+| `list` | `reference`（ready `O`/活动 `P`） | `scope`(`session`/`primary`)、`app` | 否 | `display_id`、`items(task_id,package,ownership,origin_display?)`、`total`、`truncated`、`captured_at`、`foreground`（虚拟会话私屏 D 上非控制 live 任务除显式 `borrowed` 外均为 `owned`；主屏 `0` 一律 `shared`） |
+| `open` | `reference`（ready `O`）、`target.app` | 无 | 是 | `package`、`task_id`、`display_id`、`ownership`、`reused`、`state_preserved`（虚屏优先复用且保留原 `borrowed`；主屏同包前台保护拒绝早于 `O` 认领；新建 `owned` / 吸回 `borrowed` / 留主屏 `application_moved` 三路归类；主屏 `shared`） |
+| `claim` | `reference`（ready `O`）、`target` | 无 | 是 | `package`、`task_id`、`source_display_id=0`、`display_id`、`ownership=borrowed`、`state_preserved`（目标须在主屏且 root 仅含单个 leaf；`task_lifecycle_busy` 由在途迁移或活跃 `CleanupPending` 引用触发；陈旧登记与已停止退休记录不阻塞） |
+| `handoff` | `reference`（ready `O`）、`target` | `restore_foreground` | 是 | `package`、`task_id`、`source_display_id`、`display_id=0`、`ownership=shared`、`state_preserved`、`foreground_restore`（虚屏 D 上唯一匹配的非控制 live 任务可交还；仍需 root 仅含单个 leaf 且无在途迁移阻挡） |
+| `close` | `reference`（ready `O`）、`target` | `allow_borrowed` | 是 | `display_id`、`tasks(task_id,outcome,recents_cleaned?,error?)`、`complete`（≤16 live 目标；虚屏 D 上匹配的非控制 live 任务均可关闭，不要求预登记；确认移除软 `owned` 建 5 分钟关闭资格） |
+| `kill` | `reference`（ready `O`）、`target` | `allow_stop_playback` | 是 | `package`、`android_user_id`、`source_task_id?`、`target_task_ids`、`display_id`、`remaining_task_ids`、`target_pids`、`killed_pids`、`remaining_pids`、`restarted`、`package_state`（虚屏 D 上该包全部 live 任务须为软 `owned`，不得含 `borrowed`；他屏同包任务优先报 `kill_refused_task_elsewhere`） |
 
 <details>
 <summary>展开查看：app 五分支隔离校验、关闭资格、kill 整包强停与状态重放细节</summary>
 
 1. **校验与三态**：主屏仅允许 `find`/`list`/`open`（窗口操作返回 `409 window_action_not_supported_on_primary_display`）；`list` 缺 `reference` 报 `422 invalid_request`（`details.field="reference"`）。`state_preserved` 与 `restarted` 为可空布尔（证据不足保留显式 `null`）；读取失败省略集合不伪造 `[]`。`open`/`claim`/`handoff`/`close`/`kill` 消费 `O` 提交后均附带原会话屏一次 full 无图后观察（后观察失败保留主 outcome）。
-2. **`close` 边界与资格**：`0` live 目标报 `task_not_found`，`>16` 报 `app_capacity_exceeded`；含借入窗口且 `allow_borrowed=false` 整体报 `409 close_refused_borrowed`（`retry_parameter="allow_borrowed"`）。确认移除 `owned` 窗口时（安装身份已知）建立 5 分钟关闭资格（最多 64 条，绑定会话/显示代次、boot、Android 用户、包与安装身份）。
-3. **`kill` 整包强停**：按任务清单解析并核验的 Android 用户执行一次 `am force-stop --user <id> <pkg>`。`task_id` 入口须精确匹配本屏 live owned；`app` 入口在无 live 任务时可凭有效关闭资格进入；两种入口均要求全设备同包 live 均属本会话 owned（否则 `kill_refused_not_owned` 或 `kill_refused_task_elsewhere`）。控制 App、在途迁移责任（`task_lifecycle_busy`）、已知/未知 FGS 或播放（`kill_refused_playback`；仅已知时附 `retry_parameter="allow_stop_playback"`）及缺失 root（`root_unavailable`）均拒绝；派发前重验任务/用户/安装身份变化则 `not_executed` 零派发。
-4. **重放与错误状态**：`status(P)` 与重复 `P` 对 5 种变更回放定格 `AppView`（仅存内存），查询/`work_deadline` 仅回 `app.kind`；`app_launch_unconfirmed` 为 `504`，清单/设备读取失败为 `503`，业务拒绝为 `409`（`kill_refused_foreground`/`kill_refused_process_shared` 保留为封闭码表成员）。
+2. **虚拟屏软所有权与逃逸对账**：活动虚拟会话每次读写任务前以全设备实时任务快照对账。私屏 `D` 上非控制 App 的 live 任务除台账中仍匹配显示代次的显式 `borrowed` 外一律按 `owned` 处理；主屏 `0`（或其他屏）上的任务一律 `shared`，并在 `list`/`open`/`close`/`handoff`/`kill`/`claim` 前把已证伪的台账项剪出（撤销对应包关闭资格，不触发设备命令）。已逃逸任务不参与本会话删除，`end` 收尾跳过它并继续清理其余窗口。
+3. **主屏前台保护与三路归类**：虚屏已有同包窗口时优先复用并保留原归属；无复用且主屏同 Android user 0 存在同包任务时，先读主屏前台——命中该包前台返回 `409 open_refused_primary_foreground`（`details.task_ids`，不消费 `O`、`recovery` 省略），前台不可确认返回 `409 foreground_unknown`（不消费 `O`、`recovery(retry, O, effective)`）。主屏仅后台存在时允许尝试：唯一新建落虚屏记 `owned`；唯一原主屏任务被 `singleTask` 吸进虚屏记 `borrowed`（`reused=true`，`state_preserved` 按前后组件比较）；任务留在主屏或落他屏返回 `409 application_moved`（`reused=false`，对应 `task_id` 或 `details.task_ids`）。`open` 结果不携带 `origin_display`；`app.list` 的借入条目会以 `origin_display=0` 交付。
+4. **`close` 边界与资格**：`0` live 目标报 `task_not_found`，`>16` 报 `app_capacity_exceeded`；目标或请求包名为控制 App 时明确报 `409 control_ui_on_virtual_display`；含借入窗口且 `allow_borrowed=false` 整体报 `409 close_refused_borrowed`（`retry_parameter="allow_borrowed"`）。确认移除软 `owned` 窗口时（安装身份已知、无在途迁移、未转为 `borrowed`）建立 5 分钟关闭资格（最多 64 条，绑定会话/显示代次、boot、Android 用户、包与安装身份），即使该任务从未写入 `session.Tasks`。
+5. **`kill` 整包强停**：按任务清单解析并核验的 Android 用户执行一次 `am force-stop --user <id> <pkg>`。`task_id` 入口须精确匹配本屏 live 软 `owned`；`app` 入口在无 live 任务时可凭有效关闭资格进入；两种入口均要求虚屏 D 上该包全部 live 任务为软 `owned`（含 `borrowed` 即 `kill_refused_not_owned`），且他屏存在同包任务时优先 `kill_refused_task_elsewhere` 并撤销关闭资格。控制 App、在途迁移责任（`task_lifecycle_busy`）、已知/未知 FGS 或播放（`kill_refused_playback`；仅已知时附 `retry_parameter="allow_stop_playback"`）及缺失 root（`root_unavailable`）均拒绝；派发前重验任务/用户/安装身份变化则 `not_executed` 零派发。
+6. **重放与错误状态**：`status(P)` 与重复 `P` 对 5 种变更回放定格 `AppView`（仅存内存），查询/`work_deadline` 仅回 `app.kind`；`app_launch_unconfirmed` 为 `504`，清单/设备读取失败为 `503`，业务拒绝为 `409`（`kill_refused_foreground`/`kill_refused_process_shared` 保留为封闭码表成员）。
 
 </details>
 
@@ -704,4 +713,4 @@ app, shell, wait, notification, diagnosis, cleanup, error, recovery
 
 - 锁内检查引用、拦截已过期会话（`409 session_expired`）、占位并单调续租 `SessionTTL=120s`；调用前预留投递额度（无图 `256 KiB` / 带图 `1 MiB`，最多 2 槽，不足报 `503 delivery_unavailable`）。
 - 等待期独占工作位（并发 `409 device_busy`）；工作位期限 `timeout + 40s`（41–80s），验证采集固定预留 `35s`（`5s` 探测 + `10s` 源图 + `5s` 复核 + `15s` 层级下限；最坏 `timeout + 35s = 75s < 80s` 严格受 `90s` HTTP/client 默认超时覆盖）。
-- STOP/`end` 立即释放工作位并返回 `409 control_revoked`；MCP 取消与断连立即终止等待并各自收尾。验证采集失败仍带 `wait.trigger`/`elapsed_ms`（省略 `matched`）、`observation.status=failed`（HTTP 503）与 `recovery`。
+- STOP/通过借入保护的 `end` 立即释放工作位并返回 `409 control_revoked`；MCP 取消与断连立即终止等待并各自收尾（被 `end_refused_borrowed` 拒绝的 `end` 不改变等待或工作位）。验证采集失败仍带 `wait.trigger`/`elapsed_ms`（省略 `matched`）、`observation.status=failed`（HTTP 503）与 `recovery`。

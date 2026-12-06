@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	jsonv2 "encoding/json/v2"
 	"sort"
 	"strconv"
 	"strings"
@@ -246,6 +247,19 @@ func (p *probe) appLifecycleChecks(ctx context.Context, start startSummary) bool
 		return false
 	}
 
+	// The primary-foreground open protection is observable only while a
+	// same-package task still lives on the primary display, so it runs before
+	// claim moves that task into the virtual display.
+	if !p.appPrimaryForegroundOpenCheck(ctx, start, target) {
+		return false
+	}
+	// Soft ownership of a window this probe never registered is checked after
+	// the controlled loop settled, so closing a foreign live task cannot disturb
+	// the controlled target.
+	if !p.appSoftOwnershipCheck(ctx, start, target, displayID, taskID) {
+		return false
+	}
+
 	// claim needs a second controlled task that already lives on the primary
 	// display. The probe never creates one by switching modes; it only claims a
 	// task it can prove is the controlled target. A fresh full observation
@@ -255,11 +269,13 @@ func (p *probe) appLifecycleChecks(ctx context.Context, start startSummary) bool
 	})
 	if failure != nil || primary.result.IsError || primary.view.App == nil {
 		p.reporter.skip("app_claim", "primary_list_unavailable")
+		p.reporter.skip("end_refused_borrowed", "controlled_primary_task_absent")
 		return true
 	}
 	candidates := primary.view.App.TaskItems
 	if len(candidates) == 0 {
 		p.reporter.skip("app_claim", "controlled_primary_task_absent")
+		p.reporter.skip("end_refused_borrowed", "controlled_primary_task_absent")
 		return true
 	}
 	claimO, failure := p.readyObservation(ctx, start.OperationID)
@@ -290,7 +306,10 @@ func (p *probe) appLifecycleChecks(ctx context.Context, start startSummary) bool
 		field("task_id", strconv.Itoa(claimTask)),
 		field("display_id", integerString(claim.view.App.DisplayID)),
 		"ownership=borrowed", "source_display_id=0")
-	return true
+	// The claimed borrowed window is exactly the precondition of the default
+	// end gate: verify the refusal with the bare request, then finish with the
+	// explicit allow. This is the last suite step because it ends the session.
+	return p.appBorrowedEndCheck(ctx, start, claimTask)
 }
 
 // appPackageKillChecks runs the two package-entry kill scenarios after the
@@ -958,4 +977,336 @@ func outcomeOrNone(outcome string) string {
 		return "none"
 	}
 	return outcome
+}
+
+// errorDetailInts reads one integer array out of the raw error details. A
+// missing member and an invalid shape both surface as found=false; the caller
+// reports one controlled precondition failure instead of guessing a value.
+func errorDetailInts(view *errorView, name string) ([]int, bool) {
+	if view == nil || view.Details == nil {
+		return nil, false
+	}
+	raw, found := view.Details[name]
+	if !found {
+		return nil, false
+	}
+	var values []int
+	if err := jsonv2.Unmarshal(raw, &values); err != nil {
+		return nil, false
+	}
+	return values, true
+}
+
+// errorDetailString reads one string out of the raw error details.
+func errorDetailString(view *errorView, name string) (string, bool) {
+	if view == nil || view.Details == nil {
+		return "", false
+	}
+	raw, found := view.Details[name]
+	if !found {
+		return "", false
+	}
+	var value string
+	if err := jsonv2.Unmarshal(raw, &value); err != nil {
+		return "", false
+	}
+	return value, true
+}
+
+// ascendingPositiveIDs reports the published ascending task id list. The
+// contract demands a sorted list, so a duplicate or a descending pair fails the
+// shape rather than being normalized by the probe.
+func ascendingPositiveIDs(values []int) bool {
+	for index, value := range values {
+		if value <= 0 {
+			return false
+		}
+		if index > 0 && value <= values[index-1] {
+			return false
+		}
+	}
+	return true
+}
+
+// appBorrowedEndCheck proves the default end gate of the virtual session. It is
+// reached only after a successful claim, so the session owns one borrowed window
+// and the bare end must be refused without revoking control. The check then
+// finishes the session with allow_borrowed=true and waits for cleanup.
+func (p *probe) appBorrowedEndCheck(ctx context.Context, start startSummary, borrowedTaskID int) bool {
+	refused, failure := p.call(ctx, "end", endArguments(start.OperationID, false))
+	if failure != nil {
+		p.reporter.fail("end_refused_borrowed", failure.reason, failure.fields...)
+		return false
+	}
+	view := refused.view
+	if !refused.result.IsError || view.Error == nil {
+		p.reporter.fail("end_refused_borrowed", "refusal_missing",
+			field("outcome", resultOutcome(refused)), field("session", sessionStateOf(view.Session)))
+		return false
+	}
+	if view.Error.Code != "end_refused_borrowed" {
+		p.reporter.fail("end_refused_borrowed", "unexpected_code", field("code", view.Error.Code))
+		return false
+	}
+	if resultOutcome(refused) != outcomeNotExecuted {
+		p.reporter.fail("end_refused_borrowed", "outcome_not_not_executed",
+			field("outcome", resultOutcome(refused)))
+		return false
+	}
+	// A refused end keeps the session active and starts no cleanup chain.
+	if view.Session == nil || view.Session.State != sessionActive {
+		p.reporter.fail("end_refused_borrowed", "session_not_active",
+			field("session", sessionStateOf(view.Session)))
+		return false
+	}
+	if view.Cleanup != nil {
+		p.reporter.fail("end_refused_borrowed", "cleanup_not_omitted",
+			field("cleanup.state", view.Cleanup.State))
+		return false
+	}
+	taskIDs, found := errorDetailInts(view.Error, "task_ids")
+	if !found || !ascendingPositiveIDs(taskIDs) || !containsInt(taskIDs, borrowedTaskID) {
+		p.reporter.fail("end_refused_borrowed", "task_ids_unexpected",
+			field("task_ids", intListText(taskIDs, found)))
+		return false
+	}
+	retry, found := errorDetailString(view.Error, "retry_parameter")
+	if !found || retry != "allow_borrowed" {
+		p.reporter.fail("end_refused_borrowed", "retry_parameter_unexpected",
+			field("retry_parameter", retry))
+		return false
+	}
+	p.reporter.pass("end_refused_borrowed",
+		field("task_id", strconv.Itoa(borrowedTaskID)),
+		"code=end_refused_borrowed", "outcome=not_executed",
+		"session=active", "cleanup=absent",
+		field("task_ids", intListText(taskIDs, true)),
+		"retry_parameter=allow_borrowed")
+
+	allowed, failure := p.call(ctx, "end", endArguments(start.OperationID, true))
+	if failure != nil {
+		p.reporter.fail("end", failure.reason, failure.fields...)
+		return false
+	}
+	if allowed.result.IsError || resultOutcome(allowed) != outcomeExecuted ||
+		allowed.view.Session == nil || allowed.view.Session.State != sessionEnded {
+		p.reporter.fail("end", "not_confirmed",
+			field("code", codeOf(allowed.view)),
+			field("outcome", resultOutcome(allowed)),
+			field("session", sessionStateOf(allowed.view.Session)))
+		return false
+	}
+	// The session is ended from here on; neither the shared end step nor the
+	// deferred fallback cleanup may replay it.
+	p.sessionClosed = true
+	last, failure := pollCanStart(ctx, p.service)
+	if failure != nil {
+		p.reporter.fail("end", "cleanup_timeout", field("can_start", "false"))
+		return false
+	}
+	p.reporter.pass("end", "outcome=executed", "session=ended",
+		field("cleanup.state", cleanupStateOf(last, allowed.view)))
+	return true
+}
+
+// appSoftOwnershipCheck proves the virtual-display soft ownership of a window
+// this probe never registered. The session task registry is not readable through
+// the public wire, so the observable evidence is an owned live non-control
+// window that no probe app operation produced. When no such window exists the
+// check is a SKIP; it never creates an app through shell or another mutation.
+func (p *probe) appSoftOwnershipCheck(ctx context.Context, start startSummary, target string,
+	displayID, controlledTaskID int) bool {
+	list, failure := p.call(ctx, "app", map[string]any{
+		"kind": "list", "reference": start.OperationID,
+	})
+	if failure != nil {
+		p.reporter.skip("app_soft_ownership", "session_task_list_unavailable", failure.fields...)
+		return true
+	}
+	app := list.view.App
+	if list.result.IsError || app == nil || app.Kind != "list" || app.DisplayID == nil ||
+		*app.DisplayID != displayID || !app.HasTaskItems || app.Truncated == nil || *app.Truncated {
+		p.reporter.skip("app_soft_ownership", "session_task_list_unavailable",
+			field("code", codeOf(list.view)), field("display_id", strconv.Itoa(displayID)))
+		return true
+	}
+	candidate := 0
+	for _, item := range app.TaskItems {
+		// The controlled target window is the one task the probe registered, and
+		// its package is reserved for the controlled loop. Everything else that
+		// the live list marks owned was never pre-registered by this probe.
+		if item.TaskID <= 0 || item.TaskID == controlledTaskID || item.Package == target {
+			continue
+		}
+		if item.Ownership != "owned" {
+			continue
+		}
+		candidate = item.TaskID
+		break
+	}
+	if candidate == 0 {
+		p.reporter.skip("app_soft_ownership", "no_unregistered_owned_task",
+			field("display_id", strconv.Itoa(displayID)))
+		return true
+	}
+	readyO, failure := p.readyObservation(ctx, start.OperationID)
+	if failure != nil {
+		p.reporter.skip("app_soft_ownership", "ready_observation_missing", failure.fields...)
+		return true
+	}
+	closed, failure := p.call(ctx, "app", map[string]any{
+		"kind": "close", "reference": readyO, "target": map[string]any{"task_id": candidate},
+	})
+	if failure != nil {
+		p.reporter.fail("app_soft_ownership", failure.reason, failure.fields...)
+		return false
+	}
+	if failure := checkCloseResult(closed, candidate); failure != nil {
+		p.reporter.fail("app_soft_ownership", failure.reason, failure.fields...)
+		return false
+	}
+	if resultOutcome(closed) != outcomeExecuted {
+		p.reporter.fail("app_soft_ownership", "soft_close_not_executed",
+			field("outcome", resultOutcome(closed)), field("code", codeOf(closed.view)))
+		return false
+	}
+	p.reporter.pass("app_soft_ownership",
+		field("task_id", strconv.Itoa(candidate)),
+		field("display_id", strconv.Itoa(displayID)),
+		"ownership=owned", "outcome=executed", "source=observed_only")
+	return true
+}
+
+// primaryForegroundIsTarget proves the primary foreground names the target
+// package. A proven task id must be one of the candidate tasks; a package-only
+// record must still name the same package.
+func primaryForegroundIsTarget(foreground *foregroundView, target string, candidates []appTaskItemView) bool {
+	if foreground == nil || foreground.State != "present" {
+		return false
+	}
+	if foreground.TaskID != nil {
+		for _, candidate := range candidates {
+			if candidate.TaskID == *foreground.TaskID && candidate.Package == target {
+				return true
+			}
+		}
+		return false
+	}
+	return foreground.Package == target
+}
+
+// appPrimaryForegroundOpenCheck proves the virtual open's primary-foreground
+// protection. It runs only when every precondition is observable: one
+// same-package task lives on the primary display, the primary foreground is
+// proven to be that package, and no reusable virtual window exists. Any
+// unprovable precondition is a SKIP, including a foreground read that is not
+// present: the probe cannot force a foreground_unknown failure, so it never
+// fabricates that branch.
+func (p *probe) appPrimaryForegroundOpenCheck(ctx context.Context, start startSummary, target string) bool {
+	primary, failure := p.call(ctx, "app", map[string]any{
+		"kind": "list", "reference": start.OperationID, "scope": "primary", "app": target,
+	})
+	if failure != nil {
+		p.reporter.skip("open_primary_foreground", "primary_list_unavailable", failure.fields...)
+		return true
+	}
+	if primary.result.IsError || primary.view.App == nil || primary.view.App.Kind != "list" ||
+		!primary.view.App.HasTaskItems {
+		p.reporter.skip("open_primary_foreground", "primary_list_unavailable",
+			field("code", codeOf(primary.view)))
+		return true
+	}
+	candidates := primary.view.App.TaskItems
+	primaryTaskID := 0
+	for _, candidate := range candidates {
+		if candidate.Package == target && candidate.TaskID > 0 {
+			primaryTaskID = candidate.TaskID
+			break
+		}
+	}
+	if primaryTaskID == 0 {
+		p.reporter.skip("open_primary_foreground", "no_primary_same_package_task")
+		return true
+	}
+	foreground := primary.view.App.Foreground
+	switch {
+	case foreground == nil || foreground.State == "":
+		p.reporter.skip("open_primary_foreground", "primary_foreground_unconfirmed")
+		return true
+	case foreground.State != "present":
+		p.reporter.skip("open_primary_foreground", "primary_foreground_unknown")
+		return true
+	}
+	if !primaryForegroundIsTarget(foreground, target, candidates) {
+		p.reporter.skip("open_primary_foreground", "primary_foreground_not_target")
+		return true
+	}
+	// A reusable virtual window bypasses the protection, so the precondition
+	// needs the virtual display to hold no window of the target package.
+	sessionList, failure := p.call(ctx, "app", map[string]any{
+		"kind": "list", "reference": start.OperationID, "app": target,
+	})
+	if failure != nil {
+		p.reporter.skip("open_primary_foreground", "session_task_list_unavailable", failure.fields...)
+		return true
+	}
+	if sessionList.result.IsError || sessionList.view.App == nil ||
+		sessionList.view.App.Kind != "list" || !sessionList.view.App.HasTaskItems {
+		p.reporter.skip("open_primary_foreground", "session_task_list_unavailable",
+			field("code", codeOf(sessionList.view)))
+		return true
+	}
+	if len(sessionList.view.App.TaskItems) > 0 {
+		p.reporter.skip("open_primary_foreground", "target_live_on_virtual_display")
+		return true
+	}
+	readyO, failure := p.readyObservation(ctx, start.OperationID)
+	if failure != nil {
+		p.reporter.skip("open_primary_foreground", "ready_observation_missing", failure.fields...)
+		return true
+	}
+	refused, failure := p.call(ctx, "app", map[string]any{
+		"kind": "open", "reference": readyO, "target": map[string]any{"app": target},
+	})
+	if failure != nil {
+		p.reporter.fail("open_primary_foreground", failure.reason, failure.fields...)
+		return false
+	}
+	if !refused.result.IsError || refused.view.Error == nil {
+		p.reporter.fail("open_primary_foreground", "primary_foreground_not_refused",
+			field("outcome", resultOutcome(refused)), field("code", codeOf(refused.view)))
+		return false
+	}
+	// A foreground that matches at list time but turns unreadable at open time
+	// produces the other protective refusal of the same gate. Both codes leave
+	// the observation untouched, so the O-usable assertion below still applies.
+	protectionCode := refused.view.Error.Code
+	if protectionCode != "open_refused_primary_foreground" && protectionCode != "foreground_unknown" {
+		p.reporter.fail("open_primary_foreground", "unexpected_code",
+			field("code", protectionCode))
+		return false
+	}
+	if resultOutcome(refused) != outcomeNotExecuted {
+		p.reporter.fail("open_primary_foreground", "outcome_not_not_executed",
+			field("outcome", resultOutcome(refused)))
+		return false
+	}
+	taskIDs, found := errorDetailInts(refused.view.Error, "task_ids")
+	if !found || !ascendingPositiveIDs(taskIDs) || !containsInt(taskIDs, primaryTaskID) {
+		p.reporter.fail("open_primary_foreground", "task_ids_unexpected",
+			field("task_ids", intListText(taskIDs, found)))
+		return false
+	}
+	// The refusal happens before the observation is consumed. A fresh observe
+	// through the same O proves it stayed usable.
+	if _, failure := p.readyObservation(ctx, readyO); failure != nil {
+		p.reporter.fail("open_primary_foreground", "observation_consumed_by_refusal",
+			failure.fields...)
+		return false
+	}
+	p.reporter.pass("open_primary_foreground",
+		field("pkg", target),
+		field("primary_task", strconv.Itoa(primaryTaskID)),
+		field("code", protectionCode), "outcome=not_executed", "O=usable")
+	return true
 }

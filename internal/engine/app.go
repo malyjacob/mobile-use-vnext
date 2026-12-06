@@ -616,11 +616,13 @@ func sortTasks(tasks []device.Task) {
 
 // resolveAppTarget resolves one admitted selector against the live task list of
 // the source display. Zero matches is task_not_found; several matches is a
-// controlled ambiguity carrying the sorted candidate ids.
-func (e *Engine) resolveAppTarget(ctx context.Context, sourceDisplayID int, target *protocol.AppTarget) (*device.Task, *protocol.APIError) {
+// controlled ambiguity carrying the sorted candidate ids. The complete snapshot
+// is returned with the resolved task so callers can reconcile the live
+// dual-display fact without a second device read.
+func (e *Engine) resolveAppTarget(ctx context.Context, sourceDisplayID int, target *protocol.AppTarget) (*device.Task, []device.Task, *protocol.APIError) {
 	all, err := e.dev.TaskList(ctx)
 	if err != nil {
-		return nil, protocol.NewError(503, protocol.CodeDeviceUnavailable, "无法读取任务清单")
+		return nil, nil, protocol.NewError(503, protocol.CodeDeviceUnavailable, "无法读取任务清单")
 	}
 	if target.UseTask {
 		for i := range all {
@@ -628,12 +630,12 @@ func (e *Engine) resolveAppTarget(ctx context.Context, sourceDisplayID int, targ
 				continue
 			}
 			if all[i].DisplayID != sourceDisplayID {
-				return nil, protocol.NewError(409, protocol.CodeTaskNotTracked,
+				return nil, all, protocol.NewError(409, protocol.CodeTaskNotTracked,
 					"该任务不在预期显示屏上")
 			}
-			return &all[i], nil
+			return &all[i], all, nil
 		}
-		return nil, protocol.NewError(409, protocol.CodeTaskNotFound, "找不到该任务")
+		return nil, all, protocol.NewError(409, protocol.CodeTaskNotFound, "找不到该任务")
 	}
 	var matches []device.Task
 	for _, task := range all {
@@ -645,9 +647,9 @@ func (e *Engine) resolveAppTarget(ctx context.Context, sourceDisplayID int, targ
 	sortTasks(matches)
 	switch len(matches) {
 	case 0:
-		return nil, protocol.NewError(409, protocol.CodeTaskNotFound, "该应用没有可管理的任务")
+		return nil, all, protocol.NewError(409, protocol.CodeTaskNotFound, "该应用没有可管理的任务")
 	case 1:
-		return &matches[0], nil
+		return &matches[0], all, nil
 	default:
 		ids := make([]int, 0, len(matches))
 		for _, task := range matches {
@@ -656,7 +658,7 @@ func (e *Engine) resolveAppTarget(ctx context.Context, sourceDisplayID int, targ
 		apiErr := protocol.NewError(409, protocol.CodeTaskAmbiguous,
 			"包名匹配到多个任务，请用精确 task_id 选择")
 		apiErr.WithDetail("task_ids", ids)
-		return nil, apiErr
+		return nil, all, apiErr
 	}
 }
 

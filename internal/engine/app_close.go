@@ -182,9 +182,17 @@ func (e *Engine) appClose(ctx context.Context, op *operationState, req *protocol
 			}
 			identity := identities[closeIdentityKey{task.Package, task.UserID}]
 			entry := e.sessionTaskLocked(e.session, task.TaskID)
-			if canEstablish && eligible[task.TaskID] && identity.Known &&
-				entry != nil && entry.Ownership == TaskOwned && entry.Proven && entry.Package == task.Package &&
-				entry.DisplayID == display.ID && entry.Generation == display.Generation {
+			softOwned := false
+			if entry != nil {
+				softOwned = entry.Ownership == TaskOwned && entry.Proven &&
+					entry.Package == task.Package && entry.DisplayID == display.ID &&
+					entry.Generation == display.Generation
+			} else {
+				// A live window that was never pre-registered is softly owned when
+				// it is non-control and no transfer still owns its delete.
+				softOwned = task.Package != e.cfg.ControlPackage && !e.transferProtectsLocked(task.TaskID)
+			}
+			if canEstablish && eligible[task.TaskID] && identity.Known && softOwned {
 				addCloseEligibilityLocked(e.session, closeEligibility{
 					Package: task.Package, AndroidUserID: task.UserID,
 					AppID: identity.AppID, AppUID: identity.AppUID,
@@ -233,24 +241,24 @@ type closeTarget struct {
 }
 
 // freezeCloseTargets resolves the admitted selector into the exact bounded plan
-// before the observation is consumed. Package matching freezes every matching
-// managed window; a task-id selector must name one managed window.
+// before the observation is consumed. The live dual-display soft ownership is
+// the authority: any non-control window on the session display is closable, a
+// window on another display is not, and the control App is refused explicitly.
 func (e *Engine) freezeCloseTargets(ctx context.Context, session *sessionState,
 	req *protocol.AppRequest) ([]closeTarget, *protocol.APIError) {
 	all, err := e.dev.TaskList(ctx)
 	if err != nil {
 		return nil, protocol.NewError(503, protocol.CodeDeviceUnavailable, "无法读取任务清单")
 	}
+	if req.Target != nil && !req.Target.UseTask && req.Target.App == e.cfg.ControlPackage {
+		return nil, closeControlUIError()
+	}
 	e.mu.Lock()
 	if e.session == nil || e.session.Epoch != session.Epoch {
 		e.mu.Unlock()
 		return nil, protocol.NewError(409, protocol.CodeSessionEnded, "原会话已结束")
 	}
-	entries := map[int]taskEntry{}
-	for _, entry := range e.session.Tasks {
-		entries[entry.TaskID] = entry
-	}
-	e.mu.Unlock()
+	reconciled := e.reconcileEscapedTasksLocked(e.session, session.Display, all)
 	var targets []closeTarget
 	if req.Target.UseTask {
 		var found *device.Task
@@ -260,34 +268,49 @@ func (e *Engine) freezeCloseTargets(ctx context.Context, session *sessionState,
 			}
 		}
 		if found == nil || found.DisplayID != session.Display.ID {
+			e.mu.Unlock()
 			return nil, protocol.NewError(409, protocol.CodeTaskNotFound, "找不到该任务")
 		}
-		entry, ok := entries[found.TaskID]
-		if !ok || (entry.Ownership != TaskOwned && entry.Ownership != TaskBorrowed) {
+		if found.Package == e.cfg.ControlPackage {
+			e.mu.Unlock()
+			return nil, closeControlUIError()
+		}
+		ownership, _ := e.effectiveVirtualOwnershipLocked(e.session, *found)
+		if ownership != TaskOwned && ownership != TaskBorrowed {
+			e.mu.Unlock()
 			return nil, protocol.NewError(409, protocol.CodeTaskNotTracked,
 				"该任务不属于本会话")
 		}
-		targets = append(targets, closeTarget{task: *found, ownership: entry.Ownership})
+		targets = append(targets, closeTarget{task: *found, ownership: ownership})
 	} else {
 		for _, task := range all {
-			if task.DisplayID != session.Display.ID || task.Package != req.Target.App {
+			if task.DisplayID != session.Display.ID || task.Package != req.Target.App || task.TaskID <= 0 {
 				continue
 			}
-			entry, ok := entries[task.TaskID]
-			if !ok || (entry.Ownership != TaskOwned && entry.Ownership != TaskBorrowed) {
+			ownership, _ := e.effectiveVirtualOwnershipLocked(e.session, task)
+			if ownership != TaskOwned && ownership != TaskBorrowed {
 				continue
 			}
-			targets = append(targets, closeTarget{task: task, ownership: entry.Ownership})
+			targets = append(targets, closeTarget{task: task, ownership: ownership})
 		}
 		sort.Slice(targets, func(i, j int) bool {
 			return targets[i].task.TaskID < targets[j].task.TaskID
 		})
+	}
+	e.mu.Unlock()
+	if reconciled > 0 {
+		e.logReconciled("app.close", session.Display.ID, reconciled)
+		e.persistAsync()
 	}
 	if len(targets) == 0 {
 		return nil, protocol.NewError(409, protocol.CodeTaskNotFound,
 			"没有符合条件的会话窗口")
 	}
 	return targets, nil
+}
+
+func closeControlUIError() *protocol.APIError {
+	return protocol.NewError(409, protocol.CodeControlUI, "控制界面不能在虚拟屏上关闭")
 }
 
 type closeIdentityKey struct {
@@ -333,8 +356,9 @@ func (e *Engine) readCloseIdentities(work *workState, targets []closeTarget) (ma
 	return identities, execution
 }
 
-// revalidateCloseTarget verifies the existing removal guards. It separately
-// reports whether the Android user is still known and unchanged for eligibility.
+// revalidateCloseTarget verifies the existing removal guards against the live
+// dual-display fact. It separately reports whether the Android user is still
+// known and unchanged for eligibility.
 func (e *Engine) revalidateCloseTarget(work *workState, session *sessionState, target closeTarget) (bool, *protocol.APIError) {
 	if e.workRevoked(work) {
 		return false, protocol.NewError(409, protocol.CodeStopped, "任务关闭已撤销")
@@ -352,11 +376,14 @@ func (e *Engine) revalidateCloseTarget(work *workState, session *sessionState, t
 	if found == nil || found.DisplayID != session.Display.ID || found.Package != target.task.Package {
 		return false, protocol.NewError(409, protocol.CodeTaskNotTracked, "任务已不在本会话显示屏")
 	}
+	if found.Package == e.cfg.ControlPackage {
+		return false, closeControlUIError()
+	}
 	e.mu.Lock()
-	entry := e.sessionTaskLocked(e.session, target.task.TaskID)
+	ownership, _ := e.effectiveVirtualOwnershipLocked(e.session, *found)
 	protected := e.transferProtectsLocked(target.task.TaskID)
 	e.mu.Unlock()
-	if entry == nil || (entry.Ownership != TaskOwned && entry.Ownership != TaskBorrowed) {
+	if ownership != TaskOwned && ownership != TaskBorrowed {
 		return false, protocol.NewError(409, protocol.CodeTaskNotTracked, "任务已不再受本会话管理")
 	}
 	if protected {

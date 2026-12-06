@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -469,6 +470,9 @@ type fakeAdapter struct {
 	// visual is the optional lightweight classification every fake observation
 	// carries. Empty keeps the member absent, which is the common shape.
 	visual string
+	// borrowedTaskIDs models the explicit protection records of one claimed
+	// window, so the default end gate can be exercised without a device.
+	borrowedTaskIDs []int
 }
 
 func newFakeAdapter() *fakeAdapter {
@@ -869,6 +873,9 @@ func (f *fakeAdapter) handle(ctx context.Context, name string, request *sdk.Call
 			}, ""), nil
 		}
 		if kind == "claim" {
+			// The claimed primary window becomes an explicitly protected
+			// borrowed record until an allowed end releases it.
+			f.borrowedTaskIDs = append(f.borrowedTaskIDs, 77)
 			o := f.nextID("O")
 			return f.result(map[string]any{
 				"operation_id": f.nextID("P"),
@@ -954,8 +961,30 @@ func (f *fakeAdapter) handle(ctx context.Context, name string, request *sdk.Call
 			},
 		}, ""), nil
 	case "end":
-		f.endCalls++
 		reference, _ := arguments["reference"].(string)
+		allowBorrowed, _ := arguments["allow_borrowed"].(bool)
+		if len(f.borrowedTaskIDs) > 0 && !allowBorrowed {
+			// The bare end keeps the session active and omits cleanup; only the
+			// explicit retry destroys the protected windows.
+			borrowed := append([]int(nil), f.borrowedTaskIDs...)
+			sort.Ints(borrowed)
+			return f.errorResult(map[string]any{
+				"operation_id":     f.nextID("P"),
+				"outcome":          outcomeNotExecuted,
+				"target_reference": reference,
+				"session":          map[string]any{"origin": reference, "state": sessionActive, "mode": "virtual"},
+				"error": map[string]any{
+					"code":    "end_refused_borrowed",
+					"message": "会话仍有从主屏借入的任务未交还",
+					"details": map[string]any{
+						"task_ids":        borrowed,
+						"retry_parameter": "allow_borrowed",
+					},
+				},
+			}), nil
+		}
+		f.endCalls++
+		f.borrowedTaskIDs = nil
 		return f.result(map[string]any{
 			"operation_id":     f.nextID("P"),
 			"outcome":          outcomeExecuted,
@@ -3009,7 +3038,10 @@ func TestAppLifecycleAgainstRealAdapter(t *testing.T) {
 				"SKIP app_kill_primary_refused reason=controlled_primary_task_absent",
 				"PASS app_close task_id=43 outcome=executed tasks=1 is_error=false",
 				expectedPackageKillLine,
+				"SKIP app_soft_ownership reason=no_unregistered_owned_task display_id=12",
+				"SKIP open_primary_foreground reason=no_primary_same_package_task",
 				"SKIP app_claim reason=controlled_primary_task_absent",
+				"SKIP end_refused_borrowed reason=controlled_primary_task_absent",
 				"PASS end",
 			} {
 				if !strings.Contains(output.String(), want) {
@@ -3047,7 +3079,10 @@ func TestAppLifecycleRefusedKillAgainstRealAdapter(t *testing.T) {
 				"SKIP app_kill_primary_refused reason=controlled_primary_task_absent",
 				"PASS app_close task_id=43 outcome=executed tasks=1 is_error=false",
 				"PASS app_kill_package pkg=com.mobileuse.probe refused=kill_refused_task_elsewhere outcome=not_executed",
+				"SKIP app_soft_ownership reason=no_unregistered_owned_task display_id=12",
+				"SKIP open_primary_foreground reason=no_primary_same_package_task",
 				"SKIP app_claim reason=controlled_primary_task_absent",
+				"SKIP end_refused_borrowed reason=controlled_primary_task_absent",
 				"PASS end",
 			} {
 				if !strings.Contains(output.String(), want) {

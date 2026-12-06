@@ -120,8 +120,21 @@ func TestRequestEncodersRoundTrip(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if req, apiErr := DecodeEnd(body); apiErr != nil || req.Reference != "P1" {
+		if req, apiErr := DecodeEnd(body); apiErr != nil || req.Reference != "P1" ||
+			req.AllowBorrowed {
 			t.Fatalf("DecodeEnd: %v %+v", apiErr, req)
+		}
+		allowed := &EndRequest{Reference: "P1", AllowBorrowed: true}
+		body, err = allowed.Encode()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if req, apiErr := DecodeEnd(body); apiErr != nil || req.Reference != "P1" ||
+			!req.AllowBorrowed {
+			t.Fatalf("DecodeEnd allow_borrowed: %v %+v", apiErr, req)
+		}
+		if !strings.Contains(string(body), `"allow_borrowed":true`) {
+			t.Fatalf("explicit allow_borrowed was omitted: %s", body)
 		}
 		find := &AppRequest{Kind: AppKindFind, Query: "设置", HasQuery: true}
 		body, err = find.Encode()

@@ -20,7 +20,7 @@ instance, err := c.Discover(ctx)
 ```
 
 - **`Discover(ctx)`**：仅发起两次只读请求 —— `GET /health`（获取服务实例、契约版本与发行版本）与 `POST /api/status {}`（获取 `can_start`、`blocking_code`、本 Agent 的 `session`、`start_operation_id` 与 `cleanup`），不生成 `P`、不续租、不建会话。
-- **契约与准入**：当前共同契约为 `"42"`（不等时返回 `contract_mismatch`，客户端不自动刷新版本或重发）。端口可达或 `/health` 正常均不等于 `can_start=true`。
+- **契约与准入**：当前共同契约为 `"43"`（不等时返回 `contract_mismatch`，客户端不自动刷新版本或重发）。端口可达或 `/health` 正常均不等于 `can_start=true`。
 
 <details>
 <summary>展开查看：客户端观察树、基线池与 ReadApply 还原规则</summary>
@@ -45,6 +45,7 @@ instance, err := c.Discover(ctx)
 - **`NewOperationID()`**：首次调用随机生成 4 位无前导零前缀（1000–9999）并在进程内固定，其后原子递增（如 `P7391_12`）；熵源读取失败直接报错。可用 `client.WithOperationID` 传入预分配 `P`（非法编号发送前拒绝）。
 - **幂等与传输异常**：每条逻辑调用最多发一次 HTTP 请求（`Discover` 固定两次），不排队、不自动重试、不跟重定向；同 `P` 重复到达只回原操作视图。业务传输失败返回结构化 `*client.Error`（`Transport=true` 且保留 `OperationID`），应调用 `Status(ctx, p)` 查询原事实，勿直接重发。
 - **`operation_unknown` 与 `End(P)`**：`Status(ctx, p)` 返回 `409 operation_unknown` 仅说明服务当前无法定位该 `P`，不证明未执行；`End(ctx, p)` 对未知 `P` 仍封闭其未来接纳（`request_closed=true`、`outcome=uncertain`、`phase=reference_unknown`），不得误用来结束当前其他会话。
+- **借入保护**：`End` 默认 `allow_borrowed=false`；活动虚拟会话仍有未交还 `borrowed` 任务时返回 `end_refused_borrowed`（`Result.Error.Details` 携带 `task_ids` 与 `retry_parameter="allow_borrowed"`，会话仍 `active`）。先 `App` 的 `handoff` 归还后以**新 `P`** 重调默认 `end`，或改用 `EndWithOptions(ctx, &protocol.EndRequest{Reference: …, AllowBorrowed: true})` 并以**新 `P`** 调用；放行收尾允许异步清理移除仍在私屏、通过清理校验的借入任务。
 - **取消边界**：取消 Go `ctx` 只中断客户端读取/交付，不会自动调用 `end`，也不代表设备动作已撤回；MCP 层的取消语义见 [MCP 入口](mcp.md)。
 
 ---
@@ -78,7 +79,8 @@ type Response struct {
 | `Snap` | `*protocol.SnapRequest` | 是 | 单张只读图，不读树不发 `O` |
 | `WaitFor` | `*protocol.WaitForRequest` | 是 | `timeout` 1–40（`stable=true` ≥2）；单次请求最长可达 `timeout + 35s`（默认 90s 覆盖） |
 | `Act` | `*protocol.ActRequest` | 是 | 支持 6 类分支；`bubble`/`auto_submit` 使用 presence-aware 结构 |
-| `End` | `reference` | 是 | 撤权并启动独立收尾 |
+| `End` | `reference` | 是 | 默认借入保护后撤权并启动独立收尾 |
+| `EndWithOptions` | `*protocol.EndRequest` | 是 | 同上，可显式传 `allow_borrowed=true` 强制结束仍有借入任务的会话 |
 | `Inspect` | `*protocol.InspectRequest` | 否 | `detailed` 视图，完整未截断原文与四元矩形 |
 | `Keepalive` | `reference` | 是 | 显式重设为 2 分钟 |
 | `KeepaliveWithDuration` | `reference`, `durationMinutes` | 是 | 显式重设（1–120，可延长或缩短），发送前拒非法值 |
@@ -119,6 +121,7 @@ type Error struct {
 | --- | --- |
 | 服务稳定错误码（如 `session_ended`、`operation_unknown`、`device_busy`、`invalid_request` 等） | 服务已返回结构化 `Result`，保留完整阶段事实与可能的 `request_closed` |
 | `text_submit_not_executed` | 复合 `text` 的 `outcome=partial`：写入已确认、提交确定未派发；`Result` 可能带新 ready `O` 与 `text_input` |
+| `end_refused_borrowed` | 默认 `end` 被未交还借入任务拒绝；`Result.Session.State=active`、`Cleanup` 省略；按 `details.retry_parameter` 归还或显式 `allow_borrowed=true` |
 | `transport_unavailable` | 未取得服务响应（拨号、写入、读取、超时、取消），`Transport=true` 且保留本次 `P` |
 | `invalid_response` | 响应 JSON 无法解析、形状/枚举不符或图片载体无效 |
 | `response_too_large` | 响应体超过 `8 MiB` 上限 |

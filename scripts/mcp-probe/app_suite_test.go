@@ -52,7 +52,12 @@ func TestAppLifecycleClaimAgainstFakeAdapter(t *testing.T) {
 				"PASS app_kill_primary_refused primary_task=77 code=kill_refused_task_elsewhere outcome=not_executed",
 				"PASS app_close task_id=43 outcome=executed tasks=1 is_error=false",
 				"PASS app_kill_package pkg=com.mobileuse.probe refused=kill_refused_task_elsewhere outcome=not_executed",
+				"SKIP app_soft_ownership reason=no_unregistered_owned_task display_id=12",
+				"SKIP open_primary_foreground reason=primary_foreground_unknown",
 				"PASS app_claim task_id=77 display_id=12 ownership=borrowed source_display_id=0",
+				"PASS end_refused_borrowed task_id=77 code=end_refused_borrowed outcome=not_executed " +
+					"session=active cleanup=absent task_ids=77 retry_parameter=allow_borrowed",
+				"PASS end outcome=executed session=ended",
 				"RESULT PASS",
 			} {
 				if !strings.Contains(output.String(), want) {
@@ -93,7 +98,10 @@ func TestAppLifecycleSuiteAgainstFakeAdapter(t *testing.T) {
 				"SKIP app_kill_primary_refused reason=controlled_primary_task_absent",
 				"PASS app_close task_id=43 outcome=executed tasks=1 is_error=false",
 				expectedPackageKillLine,
+				"SKIP app_soft_ownership reason=no_unregistered_owned_task display_id=12",
+				"SKIP open_primary_foreground reason=no_primary_same_package_task",
 				"SKIP app_claim reason=controlled_primary_task_absent",
+				"SKIP end_refused_borrowed reason=controlled_primary_task_absent",
 				"PASS end",
 				"RESULT PASS",
 			} {
@@ -140,7 +148,10 @@ func TestAppLifecycleRefusedKillAgainstFakeAdapter(t *testing.T) {
 				"SKIP app_kill_primary_refused reason=controlled_primary_task_absent",
 				"PASS app_close task_id=43 outcome=executed tasks=1 is_error=false",
 				"PASS app_kill_package pkg=com.mobileuse.probe refused=kill_refused_task_elsewhere outcome=not_executed",
+				"SKIP app_soft_ownership reason=no_unregistered_owned_task display_id=12",
+				"SKIP open_primary_foreground reason=no_primary_same_package_task",
 				"SKIP app_claim reason=controlled_primary_task_absent",
+				"SKIP end_refused_borrowed reason=controlled_primary_task_absent",
 				"RESULT PASS",
 			} {
 				if !strings.Contains(output.String(), want) {
@@ -184,6 +195,10 @@ func TestAppLifecycleUncertainKillAgainstFakeAdapter(t *testing.T) {
 			"display=12 remaining_tasks=unknown target_pids=101 killed_pids=unknown " +
 			"remaining_pids=unknown restarted=null package_state=unknown " +
 			"outcome=uncertain code=kill_unconfirmed",
+		"SKIP app_soft_ownership reason=no_unregistered_owned_task display_id=12",
+		"SKIP open_primary_foreground reason=no_primary_same_package_task",
+		"SKIP app_claim reason=controlled_primary_task_absent",
+		"SKIP end_refused_borrowed reason=controlled_primary_task_absent",
 		"RESULT PASS",
 	} {
 		if !strings.Contains(output.String(), want) {

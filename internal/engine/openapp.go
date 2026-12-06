@@ -65,6 +65,13 @@ func (e *Engine) appOpen(ctx context.Context, op *operationState, req *protocol.
 			&protocol.AppView{Kind: req.Kind, Package: req.Target.App},
 			protocol.NewError(503, protocol.CodeDeviceUnavailable, "无法读取目标屏幕任务"))
 	}
+	e.mu.Lock()
+	reconciled := e.reconcileEscapedTasksLocked(e.session, session.Display, preAllTasks)
+	e.mu.Unlock()
+	if reconciled > 0 {
+		e.logReconciled("app.open", session.Display.ID, reconciled)
+		e.persistAsync()
+	}
 	preDisplayTasks := tasksOnDisplay(preAllTasks, session.Display.ID)
 	foreground, _ := e.dev.Foreground(work.Ctx, session.Display.ID)
 	reuse := selectReusableTask(preDisplayTasks, req.Target.App, session.Display.ID, foreground)
@@ -90,14 +97,57 @@ func (e *Engine) appOpen(ctx context.Context, op *operationState, req *protocol.
 		component = resolved
 	}
 
+	// B2 primary-foreground protection: only a virtual open without a reusable
+	// virtual window can disturb the user's primary screen. The primary same
+	// package task read is optional and adds no device call when absent.
+	var prePrimarySamePkg []device.Task
+	if session.Mode == "virtual" && reuse == nil {
+		prePrimarySamePkg = primaryUserZeroTasks(preAllTasks, req.Target.App)
+		if len(prePrimarySamePkg) > 0 {
+			primaryForeground, primaryErr := e.dev.Foreground(work.Ctx, 0)
+			if e.detachedWorkRevoked(work) {
+				return e.finishAppError(op, "admission",
+					&protocol.AppView{Kind: req.Kind, Package: req.Target.App},
+					protocol.NewError(409, protocol.CodeStopped, "应用启动已撤销"))
+			}
+			if primaryErr != nil || primaryForeground.State == device.ForegroundUnknown {
+				apiErr := protocol.NewError(409, protocol.CodeForegroundUnknown,
+					"无法确认主屏前台，为保护正在使用的主屏界面拒绝在虚拟屏启动")
+				apiErr.WithDetail("task_ids", taskIDs(prePrimarySamePkg))
+				return e.finishAppError(op, "admission",
+					&protocol.AppView{Kind: req.Kind, Package: req.Target.App}, apiErr)
+			}
+			if primaryForegroundMatches(primaryForeground, req.Target.App, prePrimarySamePkg) {
+				apiErr := protocol.NewError(409, protocol.CodeOpenPrimaryForeground,
+					"该应用正在主屏前台使用；请等用户切走或先显式 claim")
+				apiErr.WithDetail("task_ids", taskIDs(prePrimarySamePkg))
+				return e.finishAppError(op, "admission",
+					&protocol.AppView{Kind: req.Kind, Package: req.Target.App}, apiErr)
+			}
+		}
+	}
+
 	// Reserve the bounded ownership record before the observation is consumed.
-	// Reusing an already registered window grows nothing.
-	if session.Mode == "virtual" && (reuse == nil || e.isNewSessionTask(session, reuse.TaskID)) {
+	// Reusing an already registered window grows nothing; a full registry first
+	// drops one recent-only owned id that the live snapshot disproved.
+	var reuseOwnership string
+	if session.Mode == "virtual" {
 		e.mu.Lock()
-		refusal := e.appCapacityRefusalLocked(&LedgerTask{
-			TaskID: 2147483647, Package: req.Target.App, DisplayID: session.Display.ID,
-			RootTaskID: 2147483647, Ownership: TaskOwned, Proven: true,
-		}, nil)
+		if reuse != nil {
+			reuseOwnership, _ = e.effectiveVirtualOwnershipLocked(e.session, *reuse)
+		}
+		needsRecord := reuse == nil ||
+			(reuseOwnership == TaskOwned && e.sessionTaskLocked(e.session, reuse.TaskID) == nil)
+		if needsRecord && len(e.session.Tasks) >= 16 {
+			e.evictInactiveOwnedForCapacityLocked(e.session, preAllTasks)
+		}
+		var refusal *protocol.APIError
+		if needsRecord {
+			refusal = e.appCapacityRefusalLocked(&LedgerTask{
+				TaskID: 2147483647, Package: req.Target.App, DisplayID: session.Display.ID,
+				RootTaskID: 2147483647, Ownership: TaskOwned, Proven: true,
+			}, nil)
+		}
 		e.mu.Unlock()
 		if refusal != nil {
 			return e.finishAppError(op, "admission",
@@ -130,7 +180,76 @@ func (e *Engine) appOpen(ctx context.Context, op *operationState, req *protocol.
 	if session.Mode == "primary" {
 		return e.finishOpenPrimary(work, op, session, req.Target.App, component, reuse, preAllTasks)
 	}
-	return e.finishOpenVirtual(work, op, session, req.Target.App, component, reuse, preAllTasks)
+	return e.finishOpenVirtual(work, op, session, req.Target.App, component, reuse, reuseOwnership,
+		preAllTasks, prePrimarySamePkg)
+}
+
+// primaryUserZeroTasks returns the primary-display tasks of one package that
+// belong to Android user 0, ascending by task id. A record without a proven user
+// is admitted because it cannot be a different user's clone.
+func primaryUserZeroTasks(tasks []device.Task, app string) []device.Task {
+	var out []device.Task
+	for _, task := range tasks {
+		if task.DisplayID != 0 || task.Package != app || task.TaskID <= 0 {
+			continue
+		}
+		if task.HasUserID && task.UserID != 0 {
+			continue
+		}
+		out = append(out, task)
+	}
+	sortTasks(out)
+	return out
+}
+
+// primaryForegroundMatches proves the primary foreground is the package itself.
+// A proven task id must be one of the candidate tasks; a package-only record
+// must still name the same package.
+func primaryForegroundMatches(foreground device.Foreground, app string, candidates []device.Task) bool {
+	if foreground.State != device.ForegroundPresent {
+		return false
+	}
+	if foreground.TaskID != nil {
+		for _, task := range candidates {
+			if task.TaskID == *foreground.TaskID {
+				return true
+			}
+		}
+		return false
+	}
+	return foreground.Package == app
+}
+
+// taskIDs projects the sorted ids of one task set.
+func taskIDs(tasks []device.Task) []int {
+	ids := make([]int, 0, len(tasks))
+	for _, task := range tasks {
+		ids = append(ids, task.TaskID)
+	}
+	return ids
+}
+
+// tasksOfIDsOnDisplay selects the tasks of the watched ids that the current
+// snapshot places on one display, ascending by task id.
+func tasksOfIDsOnDisplay(all []device.Task, watched map[int]bool, displayID int) []device.Task {
+	var out []device.Task
+	for _, task := range all {
+		if watched[task.TaskID] && task.DisplayID == displayID {
+			out = append(out, task)
+		}
+	}
+	sortTasks(out)
+	return out
+}
+
+// componentOfTask returns the recorded top component of one task id, if any.
+func componentOfTask(tasks []device.Task, taskID int) string {
+	for _, task := range tasks {
+		if task.TaskID == taskID {
+			return task.Component
+		}
+	}
+	return ""
 }
 
 // tasksOnDisplay returns the subset of one task snapshot hosted by a display. It
@@ -202,18 +321,19 @@ func selectReusableTask(tasks []device.Task, app string, displayID int,
 	return &candidates[0]
 }
 
-// finishOpenVirtual reuses an owned live window or creates a new one on the
-// session display. A reused window is focused and re-verified before it is
-// reported as owned.
+// finishOpenVirtual reuses an owned live window or creates one on the session
+// display. A reused window keeps its live soft ownership: a borrowed window is
+// never reported or recorded as owned.
 func (e *Engine) finishOpenVirtual(work *workState, op *operationState, session *sessionState,
-	app, component string, reuse *device.Task, preAllTasks []device.Task) (*protocol.Result, *protocol.APIError) {
+	app, component string, reuse *device.Task, reuseOwnership string,
+	preAllTasks, prePrimary []device.Task) (*protocol.Result, *protocol.APIError) {
 	if reuse != nil {
 		if dispatchErr := e.beginUIDispatch(work, "focus"); dispatchErr != nil {
 			return e.finishAppError(op, "dispatch",
 				&protocol.AppView{
 					Kind: protocol.AppKindOpen, Package: app,
 					TaskID: appIntPtr(reuse.TaskID), DisplayID: appIntPtr(session.Display.ID),
-					Ownership: TaskOwned,
+					Ownership: reuseOwnership,
 				}, dispatchErr)
 		}
 		receipt, focusErr := e.dev.FocusTask(work.Ctx, reuse.TaskID)
@@ -226,7 +346,7 @@ func (e *Engine) finishOpenVirtual(work *workState, op *operationState, session 
 			return e.finishAppUncertainWork(work, op, &protocol.AppView{
 				Kind: protocol.AppKindOpen, Package: app,
 				TaskID: appIntPtr(reuse.TaskID), DisplayID: appIntPtr(session.Display.ID),
-				Ownership: TaskOwned, Reused: appBoolPtr(true),
+				Ownership: reuseOwnership, Reused: appBoolPtr(true),
 				StatePreserved: nil, HasStatePreserved: true,
 			}, protocol.CodeTaskFocus, "已请求复用窗口，但无法确认置前", nil)
 		}
@@ -235,16 +355,18 @@ func (e *Engine) finishOpenVirtual(work *workState, op *operationState, session 
 			return e.finishAppUncertainWork(work, op, &protocol.AppView{
 				Kind: protocol.AppKindOpen, Package: app,
 				TaskID: appIntPtr(reuse.TaskID), DisplayID: appIntPtr(session.Display.ID),
-				Ownership: TaskOwned, Reused: appBoolPtr(true),
+				Ownership: reuseOwnership, Reused: appBoolPtr(true),
 				StatePreserved: nil, HasStatePreserved: true,
 			}, protocol.CodeTaskFocus, "已请求复用窗口，但无法确认置前", nil)
 		}
 		e.clearDispatchUnknown(work)
-		e.rememberTask(session, *reuse, true)
+		if reuseOwnership == TaskOwned {
+			e.rememberTask(session, *reuse, true)
+		}
 		return e.finishAppExecuted(work, op, &protocol.AppView{
 			Kind: protocol.AppKindOpen, Package: app,
 			TaskID: appIntPtr(reuse.TaskID), DisplayID: appIntPtr(session.Display.ID),
-			Ownership: TaskOwned, Reused: appBoolPtr(true),
+			Ownership: reuseOwnership, Reused: appBoolPtr(true),
 			StatePreserved:    e.reuseStatePreserved(work, session, reuse),
 			HasStatePreserved: true,
 		})
@@ -261,7 +383,7 @@ func (e *Engine) finishOpenVirtual(work *workState, op *operationState, session 
 	}
 	if launchErr != nil || launch.State == device.LaunchUnknown || launch.Receipt == device.DispatchUnknown {
 		e.markDispatchUnknown(work)
-		return e.finishOpenUncertain(work, op, session, app, preAllTasks, &protocol.AppView{
+		return e.finishOpenUncertain(work, op, session, app, preAllTasks, prePrimary, &protocol.AppView{
 			Kind: protocol.AppKindOpen, Package: app, Reused: appBoolPtr(false),
 			StatePreserved: nil, HasStatePreserved: true,
 		}, protocol.CodeAppLaunchUnknown, "已派发应用启动，但无法确认结果")
@@ -272,51 +394,185 @@ func (e *Engine) finishOpenVirtual(work *workState, op *operationState, session 
 			&protocol.AppView{Kind: protocol.AppKindOpen, Package: app},
 			protocol.NewError(503, protocol.CodeAppLaunchFailed, "应用启动被设备拒绝"))
 	}
-	task, moved, ok := e.verifyLaunchedTask(work, session, app, preAllTasks)
-	if !ok {
+	attribution := e.verifyLaunchedTaskV2(work, session, app, preAllTasks, prePrimary)
+	switch attribution.Kind {
+	case launchNewOnTarget:
+		e.clearDispatchUnknown(work)
+		e.rememberTask(session, *attribution.Task, true)
+		return e.finishAppExecuted(work, op, &protocol.AppView{
+			Kind: protocol.AppKindOpen, Package: app,
+			TaskID: appIntPtr(attribution.Task.TaskID), DisplayID: appIntPtr(session.Display.ID),
+			Ownership: TaskOwned, Reused: appBoolPtr(false),
+			StatePreserved: appBoolPtr(false), HasStatePreserved: true,
+		})
+	case launchPulledFromPrimary:
+		e.clearDispatchUnknown(work)
+		view := &protocol.AppView{
+			Kind: protocol.AppKindOpen, Package: app,
+			TaskID: appIntPtr(attribution.Task.TaskID), DisplayID: appIntPtr(session.Display.ID),
+			Ownership: TaskBorrowed, Reused: appBoolPtr(true),
+			StatePreserved: attribution.StatePreserved, HasStatePreserved: true,
+		}
+		if !e.rememberBorrowedTask(work, session, *attribution.Task) {
+			if e.detachedWorkRevoked(work) || e.sessionForWork(work) == nil {
+				return e.finishAppExecuted(work, op, view)
+			}
+			unproven := *view
+			unproven.Ownership = ""
+			e.markDispatchUnknown(work)
+			return e.finishOpenUncertain(work, op, session, app, preAllTasks, prePrimary, &unproven,
+				protocol.CodeAppLaunchUnknown, "应用任务已迁入虚拟屏，但归属无法登记")
+		}
+		return e.finishAppExecuted(work, op, view)
+	case launchMovedElsewhere:
+		e.clearDispatchUnknown(work)
+		return e.finishAppUncertainWork(work, op, &protocol.AppView{
+			Kind: protocol.AppKindOpen, Package: app,
+			TaskID: appIntPtr(attribution.Task.TaskID), Reused: appBoolPtr(false),
+			StatePreserved: nil, HasStatePreserved: true,
+		}, protocol.CodeAppMoved, "应用任务未落在目标屏幕", nil)
+	case launchStayedOnPrimary:
+		e.clearDispatchUnknown(work)
+		view := &protocol.AppView{
+			Kind: protocol.AppKindOpen, Package: app, Reused: appBoolPtr(false),
+			StatePreserved: nil, HasStatePreserved: true,
+		}
+		if len(attribution.TaskIDs) == 1 {
+			view.TaskID = appIntPtr(attribution.TaskIDs[0])
+		}
+		apiErr := protocol.NewError(409, protocol.CodeAppMoved,
+			"应用任务仍留在主屏，未在目标屏幕创建")
+		apiErr.WithDetail("task_ids", attribution.TaskIDs)
+		return e.finishAppUncertainWork(work, op, view, apiErr.Code, apiErr.Message, apiErr.Details)
+	default:
 		e.markDispatchUnknown(work)
-		return e.finishOpenUncertain(work, op, session, app, preAllTasks, &protocol.AppView{
+		return e.finishOpenUncertain(work, op, session, app, preAllTasks, prePrimary, &protocol.AppView{
 			Kind: protocol.AppKindOpen, Package: app, Reused: appBoolPtr(false),
 			StatePreserved: nil, HasStatePreserved: true,
 		}, protocol.CodeAppLaunchUnknown, "已派发应用启动，但无法确认任务归属")
 	}
-	if moved {
-		e.clearDispatchUnknown(work)
-		return e.finishAppUncertainWork(work, op, &protocol.AppView{
-			Kind: protocol.AppKindOpen, Package: app,
-			TaskID: appIntPtr(task.TaskID), Reused: appBoolPtr(false),
-			StatePreserved: nil, HasStatePreserved: true,
-		}, protocol.CodeAppMoved, "应用任务未落在目标屏幕", nil)
+}
+
+// Virtual launch attribution kinds. The live dual-display fact selects exactly
+// one; only a unique landing is ever registered.
+const (
+	launchNewOnTarget       = "new_on_target"
+	launchPulledFromPrimary = "pulled_from_primary"
+	launchMovedElsewhere    = "moved_elsewhere"
+	launchStayedOnPrimary   = "stayed_on_primary"
+	launchAttributionUnknown = "unknown"
+)
+
+// launchAttribution is the proven outcome of one launched virtual window. Task
+// is set only when a single identity is proven; TaskIDs carries the sorted
+// primary ids that stayed behind.
+type launchAttribution struct {
+	Kind           string
+	Task           *device.Task
+	TaskIDs        []int
+	StatePreserved *bool
+}
+
+// verifyLaunchedTaskV2 polls the whole-device task list for one of three exact
+// landings: a unique new task on the session display (owned), a unique
+// pre-existing primary same-package task that the system pulled onto the session
+// display (borrowed), or a task that demonstrably stayed elsewhere. Ambiguity is
+// never attributed.
+func (e *Engine) verifyLaunchedTaskV2(work *workState, session *sessionState,
+	app string, preAllTasks, prePrimary []device.Task) launchAttribution {
+	watched := map[int]bool{}
+	for _, task := range prePrimary {
+		if task.TaskID > 0 {
+			watched[task.TaskID] = true
+		}
 	}
-	e.clearDispatchUnknown(work)
-	e.rememberTask(session, *task, true)
-	return e.finishAppExecuted(work, op, &protocol.AppView{
-		Kind: protocol.AppKindOpen, Package: app,
-		TaskID: appIntPtr(task.TaskID), DisplayID: appIntPtr(session.Display.ID),
-		Ownership: TaskOwned, Reused: appBoolPtr(false),
-		StatePreserved: appBoolPtr(false), HasStatePreserved: true,
-	})
+	var moved, stayed []device.Task
+	for _, delay := range []time.Duration{0, 200 * time.Millisecond, 400 * time.Millisecond, 800 * time.Millisecond, 1200 * time.Millisecond} {
+		if delay > 0 {
+			timer := time.NewTimer(delay)
+			select {
+			case <-timer.C:
+			case <-work.Ctx.Done():
+				timer.Stop()
+				return launchAttribution{Kind: launchAttributionUnknown}
+			}
+			timer.Stop()
+		}
+		all, err := e.dev.TaskList(work.Ctx)
+		if err != nil {
+			continue
+		}
+		moved, stayed = nil, nil
+		onTarget, elsewhere := diffNewPackageTasks(all, preAllTasks, app, session.Display.ID)
+		switch {
+		case len(onTarget) == 1:
+			task := onTarget[0]
+			return launchAttribution{Kind: launchNewOnTarget, Task: &task}
+		case len(onTarget) > 1:
+			return launchAttribution{Kind: launchAttributionUnknown}
+		}
+		pulled := tasksOfIDsOnDisplay(all, watched, session.Display.ID)
+		switch {
+		case len(pulled) == 1:
+			task := pulled[0]
+			return launchAttribution{
+				Kind: launchPulledFromPrimary, Task: &task,
+				StatePreserved: launchStatePreserved(preAllTasks, task),
+			}
+		case len(pulled) > 1:
+			return launchAttribution{Kind: launchAttributionUnknown}
+		}
+		if len(elsewhere) == 1 {
+			task := elsewhere[0]
+			moved = []device.Task{task}
+		}
+		stayed = tasksOfIDsOnDisplay(all, watched, 0)
+	}
+	switch {
+	case len(moved) == 1:
+		task := moved[0]
+		return launchAttribution{Kind: launchMovedElsewhere, Task: &task}
+	case len(stayed) > 0:
+		return launchAttribution{Kind: launchStayedOnPrimary, TaskIDs: taskIDs(stayed)}
+	}
+	return launchAttribution{Kind: launchAttributionUnknown}
+}
+
+// launchStatePreserved compares the pulled task's top component with the
+// pre-launch primary snapshot. A comparison with one missing side stays null.
+func launchStatePreserved(pre []device.Task, task device.Task) *bool {
+	before := componentOfTask(pre, task.TaskID)
+	switch {
+	case before == "" || task.Component == "":
+		return nil
+	case before == task.Component:
+		return appBoolPtr(true)
+	default:
+		return appBoolPtr(false)
+	}
 }
 
 // finishOpenUncertain closes one virtual launch whose result is unknown. After
 // the post observation it reconciles the live task list once, so an already
-// landed unique new window still becomes a proven owned fact. The outcome stays
-// uncertain: a later read never rewrites a dispatch its call could not confirm.
+// landed unique window (new on the target display or a primary task pulled in)
+// still becomes a proven ownership fact. The outcome stays uncertain: a later
+// read never rewrites a dispatch its call could not confirm.
 func (e *Engine) finishOpenUncertain(work *workState, op *operationState, session *sessionState,
-	app string, preAllTasks []device.Task, view *protocol.AppView,
+	app string, preAllTasks, prePrimary []device.Task, view *protocol.AppView,
 	code, message string) (*protocol.Result, *protocol.APIError) {
 	return e.finishAppUncertainWorkAfter(work, op, view, code, message, nil, func() {
-		e.reconcileOpenVirtualTask(work, session, app, preAllTasks, view)
+		e.reconcileOpenVirtualTask(work, session, app, preAllTasks, prePrimary, view)
 	})
 }
 
 // reconcileOpenVirtualTask adopts the already-proven landing point of one
-// unconfirmed virtual launch. Only a unique new same-package task on the target
-// display counts as this launch; a known task the system moved between displays
-// never does. Ownership is written only after the conditional registration
+// unconfirmed virtual launch. Only a unique attribution counts: a new task on
+// the target display becomes owned, a pulled primary task becomes borrowed with
+// reused=true, and a known task the system moved between displays never becomes
+// owned. Ownership is written only after the conditional registration
 // succeeded, so a revoked or protected commit fabricates nothing.
 func (e *Engine) reconcileOpenVirtualTask(work *workState, session *sessionState,
-	app string, preAllTasks []device.Task, view *protocol.AppView) {
+	app string, preAllTasks, prePrimary []device.Task, view *protocol.AppView) {
 	if view == nil || session == nil || session.Mode != "virtual" {
 		return
 	}
@@ -339,11 +595,79 @@ func (e *Engine) reconcileOpenVirtualTask(work *workState, session *sessionState
 		if e.rememberOwnedTask(work, session, task) {
 			view.Ownership = TaskOwned
 		}
-	case len(onTarget) == 0 && len(elsewhere) == 1 && view.TaskID == nil:
-		// A task that demonstrably landed elsewhere is only an identity; it is
-		// neither an owned window of this session nor a proven target display.
-		view.TaskID = appIntPtr(elsewhere[0].TaskID)
+	case len(onTarget) == 0:
+		watched := map[int]bool{}
+		for _, task := range prePrimary {
+			if task.TaskID > 0 {
+				watched[task.TaskID] = true
+			}
+		}
+		pulled := tasksOfIDsOnDisplay(all, watched, session.Display.ID)
+		if len(pulled) == 1 {
+			task := pulled[0]
+			view.TaskID = appIntPtr(task.TaskID)
+			view.DisplayID = appIntPtr(session.Display.ID)
+			view.Reused = appBoolPtr(true)
+			view.StatePreserved = launchStatePreserved(preAllTasks, task)
+			view.HasStatePreserved = true
+			if e.rememberBorrowedTask(work, session, task) {
+				view.Ownership = TaskBorrowed
+			}
+			return
+		}
+		if len(pulled) > 1 {
+			return
+		}
+		if len(elsewhere) == 1 && view.TaskID == nil {
+			// A task that demonstrably landed elsewhere is only an identity; it
+			// is neither an owned window of this session nor a proven target.
+			view.TaskID = appIntPtr(elsewhere[0].TaskID)
+		}
 	}
+}
+
+// rememberBorrowedTask conditionally registers one proven primary task that the
+// system pulled onto the virtual display. It never overwrites an existing owned
+// or shared record: the task was the user's, not the session's.
+func (e *Engine) rememberBorrowedTask(work *workState, session *sessionState, task device.Task) bool {
+	if session == nil || task.TaskID <= 0 {
+		return false
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.session == nil || e.session.Epoch != session.Epoch ||
+		e.session.State == SessionEnded || e.session.Mode != "virtual" {
+		return false
+	}
+	if e.work != work || work == nil || work.Revoked || e.shuttingDown || work.Ctx.Err() != nil {
+		return false
+	}
+	if e.transferProtectsLocked(task.TaskID) {
+		return false
+	}
+	for i := range e.session.Tasks {
+		if e.session.Tasks[i].TaskID != task.TaskID {
+			continue
+		}
+		if e.session.Tasks[i].Ownership != TaskBorrowed {
+			return false
+		}
+		e.session.Tasks[i].DisplayID = task.DisplayID
+		e.session.Tasks[i].RootID = task.RootID
+		e.session.Tasks[i].Proven = true
+		return true
+	}
+	if len(e.session.Tasks) >= 16 {
+		return false
+	}
+	origin := 0
+	e.session.Tasks = append(e.session.Tasks, taskEntry{
+		TaskID: task.TaskID, RootID: task.RootID, Package: task.Package,
+		DisplayID: task.DisplayID, Generation: e.session.Display.Generation,
+		Ownership: TaskBorrowed, OriginDisplay: &origin, Proven: true, CreatedAt: time.Now(),
+	})
+	e.persistAsync()
+	return true
 }
 
 // rememberOwnedTask conditionally registers one proven new window as owned. The

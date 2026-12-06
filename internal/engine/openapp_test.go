@@ -321,11 +321,11 @@ func (h *harness) lateTaskList(late []device.Task) *hookedDevice {
 	}}
 }
 
-// TestAppOpenMovedPrimaryTaskNotOwned keeps the whole-device baseline in charge:
-// when the system silently moves the known primary task onto the virtual
-// display, no new task exists, so the call stays uncertain and registers
-// nothing. The known task can never be adopted as this session's own window.
-func TestAppOpenMovedPrimaryTaskNotOwned(t *testing.T) {
+// TestAppOpenPulledPrimaryTaskBecomesBorrowed covers B2 path 2: when the
+// system silently pulls the known primary same-package task onto the virtual
+// display (singleTask), the launch executed and the task is borrowed from the
+// primary display, never adopted as this session's own window.
+func TestAppOpenPulledPrimaryTaskBecomesBorrowed(t *testing.T) {
 	h := newHarness(t)
 	first := h.startSession()
 	h.device.mu.Lock()
@@ -333,6 +333,10 @@ func TestAppOpenMovedPrimaryTaskNotOwned(t *testing.T) {
 		{TaskID: 213, RootID: 213, DisplayID: 0, Package: "com.example.app"},
 		{TaskID: 212, RootID: 212, DisplayID: 12, Package: "com.other"},
 	}
+	// The primary same-package window is in the background: the virtual open is
+	// allowed to try and must classify the pulled task as borrowed.
+	h.device.foreground = &device.Foreground{State: device.ForegroundPresent,
+		Package: "com.other", TaskID: intPtr(212)}
 	h.device.mu.Unlock()
 	h.engine.dev = h.lateTaskList([]device.Task{
 		{TaskID: 213, RootID: 213, DisplayID: 12, Package: "com.example.app"},
@@ -344,17 +348,19 @@ func TestAppOpenMovedPrimaryTaskNotOwned(t *testing.T) {
 	if apiErr != nil {
 		t.Fatalf("app open: %v", apiErr)
 	}
-	if result.Outcome != OutcomeUncertain || result.Error == nil ||
-		result.Error.Code != protocol.CodeAppLaunchUnknown {
-		t.Fatalf("a moved known task was attributed to this launch: %+v", result)
-	}
-	if result.App.TaskID != nil || result.App.DisplayID != nil || result.App.Ownership != "" {
-		t.Fatalf("uncertain attribution fabricated a landing point: %+v", result.App)
+	if result.Outcome != OutcomeExecuted || result.App == nil ||
+		result.App.TaskID == nil || *result.App.TaskID != 213 ||
+		intValue(t, result.App.DisplayID, "display_id") != 12 ||
+		result.App.Ownership != TaskBorrowed ||
+		result.App.Reused == nil || !*result.App.Reused {
+		t.Fatalf("pulled primary task attribution=%+v outcome=%s", result.App, result.Outcome)
 	}
 	h.engine.mu.Lock()
 	defer h.engine.mu.Unlock()
-	if len(h.engine.session.Tasks) != 0 {
-		t.Fatalf("a known task was adopted as owned: %+v", h.engine.session.Tasks)
+	if len(h.engine.session.Tasks) != 1 || h.engine.session.Tasks[0].TaskID != 213 ||
+		h.engine.session.Tasks[0].Ownership != TaskBorrowed ||
+		h.engine.session.Tasks[0].OriginDisplay == nil || *h.engine.session.Tasks[0].OriginDisplay != 0 {
+		t.Fatalf("registry=%+v", h.engine.session.Tasks)
 	}
 }
 

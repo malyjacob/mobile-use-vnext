@@ -238,6 +238,9 @@ const (
 	CodeAppLaunchFailed         = "app_launch_failed"
 	CodeAppLaunchUnknown        = "app_launch_unconfirmed"
 	CodeAppMoved                = "application_moved"
+	// CodeOpenPrimaryForeground is the virtual open's B2 primary-foreground
+	// protection refusal. It happens before the observation is consumed.
+	CodeOpenPrimaryForeground = "open_refused_primary_foreground"
 	CodeAppListUnavailable      = "app_list_unavailable"
 	CodeAppTaskUnconfirmed      = "task_remove_unconfirmed"
 	CodeTaskFocus               = "task_focus_unavailable"
@@ -259,6 +262,7 @@ const (
 	CodeTaskRootShared      = "task_root_shared"
 	CodeTaskMoveUnconfirmed = "task_move_unconfirmed"
 	CodeCloseBorrowed       = "close_refused_borrowed"
+	CodeEndBorrowed         = "end_refused_borrowed"
 	CodeKillNotOwned        = "kill_refused_not_owned"
 	CodeKillTaskElsewhere   = "kill_refused_task_elsewhere"
 	CodeKillForeground      = "kill_refused_foreground"
@@ -302,12 +306,12 @@ func Status(code string) int {
 		CodeTextResultUnknown, CodeTextSubmitNotExecuted, CodeStaleScreen,
 		CodeTargetChanged,
 		CodeForegroundChanged, CodeForegroundUnknown, CodeControlUI,
-		CodeAppNotFound, CodeAppMoved, CodeAppTaskUnconfirmed, CodeTaskFocus,
-		CodeContentUnavailable, CodeInspectionTooLarge, CodeRootUnavailable,
+		CodeAppNotFound, CodeAppMoved, CodeOpenPrimaryForeground, CodeAppTaskUnconfirmed,
+		CodeTaskFocus, CodeContentUnavailable, CodeInspectionTooLarge, CodeRootUnavailable,
 		CodeNotificationUnavailable,
 		CodeWindowActionPrimary, CodeTaskNotFound, CodeTaskNotTracked,
 		CodeTaskAmbiguous, CodeTaskRootShared, CodeTaskMoveUnconfirmed,
-		CodeCloseBorrowed, CodeKillNotOwned, CodeKillTaskElsewhere,
+		CodeCloseBorrowed, CodeEndBorrowed, CodeKillNotOwned, CodeKillTaskElsewhere,
 		CodeKillForeground, CodeKillPlayback, CodeKillProcessShared,
 		CodeKillUnconfirmed, CodeAppCapacity, CodeTaskLifecycleBusy:
 		return http.StatusConflict

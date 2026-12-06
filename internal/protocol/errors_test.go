@@ -362,3 +362,13 @@ func TestCloneErrorDetailsCopiesRevalidateTaxonomy(t *testing.T) {
 		t.Fatalf("kind lost from the second projection: %#v", second.Details)
 	}
 }
+
+// TestBorrowedProtectionErrorStatuses pins the 409 mapping of the two new
+// controlled refusals.
+func TestBorrowedProtectionErrorStatuses(t *testing.T) {
+	for _, code := range []string{CodeEndBorrowed, CodeOpenPrimaryForeground} {
+		if got := Status(code); got != http.StatusConflict {
+			t.Fatalf("Status(%q) = %d, want %d", code, got, http.StatusConflict)
+		}
+	}
+}

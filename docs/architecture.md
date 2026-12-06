@@ -35,7 +35,7 @@ flowchart TB
         ENG --> AND
     end
 
-    ICLI -->|HTTP + Bearer + Contract 42| HTTP
+    ICLI -->|HTTP + Bearer + Contract 43| HTTP
     UI <-->|/v1/control/sync & stop| HTTP
     App -.->|监督 stdin/stdout 回执| MCP
     App -.->|监督 & 桥接 Shizuku| SVC
@@ -112,10 +112,10 @@ stateDiagram-v2
 <details>
 <summary>展开查看：task 归属三态、迁移保护池、close 关闭资格与 kill 校验细节</summary>
 
-1. **归属分类**：`owned`（虚拟屏新建或复用任务）、`borrowed`（从主屏 `0` `claim` 借入）、`shared`（主屏打开/列举或 `handoff` 交还）。`shared` 不进删除名单，主屏 `open` 不登记用户任务。
-2. **根级 `task_transfers` 迁移保护池**：`claim`/`handoff` 派发前写入 `in`/`out` 与 `prepared`/`may_dispatch`/`terminated`/`not_dispatched`/`unknown`/`released`；所有删除路径必查保护池，出站未确认或已交出任务禁止再被清理路径按 ID 删除或重新认领；同一 task 有未确认迁移责任时再 `claim` 报 `task_lifecycle_busy`。
-3. **`open`/`claim`/`handoff`/`close`**：`open` 启动前采集全设备任务快照作基线（复用仅看目标屏且先前台后最小 task ID，归属仅认启动后落入目标屏的新增唯一同包任务；虚屏未确认可由后置核对回填）。`claim` 要求主屏 live task 精确且 root 仅单个 leaf；`handoff` 单次交还一个任务（默认不恢复前台）。`close` 冻结至多 16 个 live 目标并独立核验 `recents`（`complete=true` 需全关闭且全确认 `recents`）。
-4. **关闭资格与 `kill` 整包强停**：`close` 确认移除 `owned` 窗口时在同一提交内建立 5 分钟关闭资格（绑定会话/显示代次、boot、Android 用户、包与安装身份；最多 64 条；borrowed/未确认/安装身份未知不建资格）。`kill` 执行一次 `am force-stop --user <id> <pkg>`：`task_id` 入口需精确匹配本屏 live owned，`app` 入口需全设备同包 live 全属本会话 `owned` 或无 live 时凭有效关闭资格进入（他屏仍有同包任务报 `kill_refused_task_elsewhere`）。派发前锁外读取任务、安装身份、进程、FGS/播放与 root 状态，认领后派发前再次重验，整个调用仅派发一次 `force-stop`。
+1. **归属分类（实时双屏软所有权）**：虚拟会话以全设备实时任务快照为准——私屏 `D` 上非控制 App 的 live 任务除台账中仍匹配显示代次的显式 `borrowed` 外一律为 `owned`；主屏 `0` 或其他屏上的任务一律 `shared`（原则上以主屏为准）。`borrowed` 只来自显式 `claim` 或被 `singleTask` 吸回的原主屏任务；`handoff` 后交还 `shared`。每次 `list`/`open`/`close`/`handoff`/`kill`/`claim` 前先对账：已证伪在外的台账项剪出并撤销对应包关闭资格，借入窗口不可见且无在途迁移保护时解除保护；仅清除已证伪缓存，绝不认领陌生任务。
+2. **根级 `task_transfers` 迁移保护池**：`claim`/`handoff` 派发前写入 `in`/`out` 与 `prepared`/`may_dispatch`/`terminated`/`not_dispatched`/`unknown`/`released`；所有删除路径必查保护池，出站未确认或已交出任务禁止被旧清理路径按 ID 删除。旧清理须跳过已交还任务；后续显式 `claim` 仅按在途迁移与活跃待清理引用重新判定。同一 task 有在途迁移责任或仍被活跃 `CleanupPending` 引用时再 `claim` 报 `task_lifecycle_busy`；已停止的 `CleanupUnconfirmed` 退休记录不再阻塞。保护池确定性回收：`released`/`not_dispatched`/`terminated` 在无活跃待清理引用时立即删除，跨 boot 记录立即删除，`unknown` 在原会话非活跃、`CreatedAt` 非零、已满 5 分钟且无活跃待清理引用时删除；每次容量检查前与每秒 housekeeping、收尾完成、退休裁剪和恢复时执行。进程重启把 `prepared` 归一为 `not_dispatched`、`may_dispatch` 归一为 `unknown`。
+3. **`open`/`claim`/`handoff`/`close`**：`open` 启动前采集全设备任务快照作基线并先对账；复用只取目标屏同包窗口并按实时软所有权保留 `owned`/`borrowed`。无复用且主屏同 Android user 0 存在同包任务时，消费 `O` 前读取主屏前台：命中该包前台返回 `409 open_refused_primary_foreground`，前台不可确认返回 `409 foreground_unknown`，两者都不消费 `O`；主屏仅后台存在时允许尝试，启动后按三路归类：唯一新建落虚屏记 `owned`，唯一原主屏任务迁入虚屏记 `borrowed`（`reused=true`），留主屏或落他屏返回 `409 application_moved`。虚屏启动追加 `FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS`（`0x18800000`），主屏保持 `0x18000000`，仅作源头减噪。`claim` 要求主屏 live task 精确且 root 仅单个 leaf；`handoff` 交还虚屏 D 上唯一匹配的非控制 live 任务，仍需 root 仅含单个 leaf 且无在途迁移阻挡（默认不恢复前台）；`close` 冻结至多 16 个虚屏 live 目标并独立核验 `recents`（`complete=true` 需全关闭且全确认 `recents`）。
+4. **关闭资格与 `kill` 整包强停**：`close` 确认移除软 `owned` 窗口时在同一提交内建立 5 分钟关闭资格（绑定会话/显示代次、boot、Android 用户、包与安装身份；最多 64 条；`borrowed`/未确认/安装身份未知/在途迁移不建资格），未预登记的 live 窗口同样适用。`kill` 执行一次 `am force-stop --user <id> <pkg>`：`task_id` 入口需精确匹配本屏 live 软 `owned`，`app` 入口在无 live 任务时可凭有效关闭资格进入；虚屏 D 上该包全部 live 必须为软 `owned`（含 `borrowed` 报 `kill_refused_not_owned`），他屏仍有同包任务优先报 `kill_refused_task_elsewhere` 并撤销关闭资格。派发前锁外读取任务、安装身份、进程、FGS/播放与 root 状态，认领后派发前再次重验，整个调用仅派发一次 `force-stop`。
 
 </details>
 
@@ -244,7 +244,7 @@ flowchart LR
 
 ### end
 
-`end(reference)` 解析 `O`/`P` 原会话后撤权、建立唯一 `pending` 收尾记录并立即返回（重复 `end` 观测同一条链）。对未接纳 `P` 返回 `request_closed=true` 与 `not_applicable`；对已无法定位 `P` 返回 `409 operation_unknown` + `outcome=uncertain` + `request_closed=true`（仅封闭该 `P` 未来接纳，不结束当前其他会话）。
+`end(reference, allow_borrowed=false)` 解析 `O`/`P` 原会话并通过借入保护后撤权、建立唯一 `pending` 收尾记录并立即返回（重复 `end` 观测同一条链）。活跃虚拟会话仍有未交还 `borrowed` 且未显式放行时，纯内存检查返回 `409 end_refused_borrowed`（`outcome=not_executed`、会话保持 `active`、`cleanup` 省略、`details.task_ids` 与 `retry_parameter="allow_borrowed"`），不撤权、不退役 `O`、不启动收尾、不写盘；`allow_borrowed=true`、已结束会话与主屏会话正常放行，放行收尾允许异步清理移除仍在私屏、通过清理校验的借入任务。STOP、租约到期、App 实例变化、断连、丢屏与服务退出直接撤权收尾；MCP 取消包装固定传 `allow_borrowed=true`。对未接纳 `P` 返回 `request_closed=true` 与 `not_applicable`；对已无法定位 `P` 返回 `409 operation_unknown` + `outcome=uncertain` + `request_closed=true`（仅封闭该 `P` 未来接纳，不结束当前其他会话）。
 
 ### 收尾链
 
@@ -258,7 +258,7 @@ flowchart LR
    - `execution`：UI 返回即关闭窗口；受管 shell 需证明结束或未启动才解除 `unconfirmed`，且清理沿用派发时 UID 目录域（跨 UID 切模式不跨域强杀）。迟到回执可更新原事实但不发布 `O` 或重开派发。
    - `primary` 模式：`tasks`/`recents`/`display` 恒为 `not_applicable`。
    - `display` 与 `tasks`/`recents` 分开结算：虚拟屏显示在同一传输代次取得两次明确缺席且具原 CREATE 终结证据（匹配回执、`display_lost` 或正显示 ID）即转 `confirmed`；缺少枚举能力仅使 `tasks`/`recents` 留 `unconfirmed`，不阻塞 `display`。
-   - 任务补偿以原登记 ID ∪ 当前 live ID 为候选，排除 `task_transfers` 保护池后再重验 boot/App 实例/display/generation/目标 ID 才派发 `RemoveTask`，随后重读实时任务与 `recents`（无证据绝不按包名/PID 扩大范围）。
+   - 任务补偿以原登记 ID ∪ 当前 live ID 为候选，排除 `task_transfers` 保护池后再重验 boot/App 实例/display/generation/目标 ID 才派发 `RemoveTask`，随后重读实时任务与 `recents`（无证据绝不按包名/PID 扩大范围）。首次与近派发重读发现候选任务已迁至主屏/他屏时，从候选集剥离并跳过该任务、继续清理其余窗口；已停止的 `CleanupUnconfirmed` 退休记录不再阻塞同一 ID 的新会话收尾。
 3. **非阻塞原则**：`cleanup.pending`/`unconfirmed` 不影响新会话 `can_start`，同步仍投递未逾期 `close_display`/`cancel_create`（新普通工作优先取消未派发维护命令）。服务收到 `SIGINT`/`SIGTERM` 时立即撤权收尾，按 `500ms` 有界等待已接纳后台工作（给予 `750ms` 初始收尾优先权后与 `4s` 设备桥接停止在 `5.5s` 总优雅退出期限内并行），随后按 `LedgerTimeout`（`3s`）同步落盘一次账本；进程退出本身不被当作资源已释放。
 
 </details>
@@ -278,7 +278,7 @@ flowchart LR
 
 `internal/store` 单写者以 `临时文件 → fsync → rename → fsync 父目录`（Windows 跳过目录 fsync）原子持久化 `<state_dir>/recovery-ledger.json`（格式 `mobile-use-vnext-ledger`、写版本 `5`、读版本 `1–5`、总上限 `64 KiB`）：
 
-- **分区预算**：base ≤ `20 KiB`；`retired` ≤ 8 项且 ≤ `24 KiB`；根级 `task_transfers` ≤ 16 项、单项 ≤ `1000 B`、数组 ≤ `16 KiB`（退休记录不得嵌入 `task_transfers`）。`retired` 超限先压缩一条未压缩且 `>21 KiB` 的退休项，仍超限再按 `complete → unconfirmed → pending`（同态先早）驱逐；被裁剪未完成清理记 `unconfirmed` 并计入 `dropped_unconfirmed`；出站 `prepared`/`may_dispatch`/`unknown` 迁移项禁止丢弃。
+- **分区预算**：base ≤ `20 KiB`；`retired` ≤ 8 项且 ≤ `24 KiB`；根级 `task_transfers` ≤ 16 项、单项 ≤ `1000 B`、数组 ≤ `16 KiB`（退休记录不得嵌入 `task_transfers`）。`retired` 超限先压缩一条未压缩且 `>21 KiB` 的退休项，仍超限再按 `complete → unconfirmed → pending`（同态先早）驱逐；被裁剪未完成清理记 `unconfirmed` 并计入 `dropped_unconfirmed`；出站 `prepared`/`may_dispatch`/`unknown` 迁移项禁止丢弃。保护池条目按第 3 节确定性回收，不因历史残留永久占满 16 槽。
 - **纯归属内容**：只存实例、归属、创建意图、显示、任务登记（≤16）、已核验任务 ID（≤256）、shell runner 身份、UI 窗口状态（`may_dispatch`/`terminated`/`not_dispatched`/`unknown`）、收尾与停止边界；**绝不存请求体、节点树、图片、输入正文、命令输出或异常字符串**。
 - **耐久与升级约束**：`start` 同步写 2 次（启显示助手前 + 激活后），UI 子步骤预写 `may_dispatch` 并在返回后写关闭态；写失败置 `ledger_unavailable`。升级保留 v1–v4 原归属（不猜测 `borrowed`）；**写入 v5 后不支持回退到仅读 v4 的旧版本**（只能升级或前滚修复）。
 
@@ -311,4 +311,4 @@ flowchart LR
 
 ### 发布
 
-版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.53.0` / 契约 `42` / versionCode `55`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成并校验双清单（包含 `13` 工具的 `scripts/toolcatalog` 指纹，`-AllowDirtySource` 不可通过 `-VerifyOnly` 门禁）；`./scripts/verify-manifest.ps1` 拒绝脏工作树、提交不匹配或缺失产物的清单。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。
+版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.54.0` / 契约 `43` / versionCode `56`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成并校验双清单（包含 `13` 工具的 `scripts/toolcatalog` 指纹，`-AllowDirtySource` 不可通过 `-VerifyOnly` 门禁）；`./scripts/verify-manifest.ps1` 拒绝脏工作树、提交不匹配或缺失产物的清单。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。

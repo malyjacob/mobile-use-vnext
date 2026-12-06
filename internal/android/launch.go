@@ -18,9 +18,14 @@ import (
 const (
 	launchTimeout = 20 * time.Second
 	taskTimeout   = 8 * time.Second
-	// launchFlags is NEW_TASK | MULTIPLE_TASK: the target virtual display has no
+	// launchFlagsPrimary is NEW_TASK | MULTIPLE_TASK: the target display has no
 	// launcher task of its own, so the new window must be a root task.
-	launchFlags = "0x18000000"
+	launchFlagsPrimary = "0x18000000"
+	// launchFlagsVirtual adds FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS (0x00800000) so
+	// a virtual-display window does not appear in the user's primary recents.
+	// The flag is best-effort source noise reduction; the engine's live dual
+	// display reconciliation remains the authority.
+	launchFlagsVirtual = "0x18800000"
 )
 
 var launcherComponent = regexp.MustCompile(`^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*/[A-Za-z0-9_.$]+$`)
@@ -77,8 +82,12 @@ func (d *Device) LaunchApp(ctx context.Context, displayID int, component string)
 			State: device.LaunchNotStarted, Receipt: device.DispatchNotDispatched,
 		}, newErr(CodeInvalidArgs, "invalid launch component", nil)
 	}
+	flags := launchFlagsPrimary
+	if displayID > 0 {
+		flags = launchFlagsVirtual
+	}
 	command := "am start -W --display " + strconv.Itoa(displayID) +
-		" -n " + component + " -f " + launchFlags
+		" -n " + component + " -f " + flags
 	result, receipt, err := d.runShellV2(ctx, launchTimeout, command)
 	if err != nil {
 		state := device.LaunchUnknown

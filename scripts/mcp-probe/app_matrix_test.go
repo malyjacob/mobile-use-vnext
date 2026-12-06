@@ -88,8 +88,8 @@ func appMatrixFixtures() []appFixture {
 			expected: `{"operation_id":"Plist00000000000000000002","app":{"kind":"list",` +
 				`"display_id":12,` +
 				`"items":[{"task_id":42,"package":"com.example.probe","ownership":"owned"},` +
-				`{"task_id":43,"package":"com.example.other","ownership":"borrowed","origin_display":0},` +
-				`{"task_id":44,"package":"com.example.third","ownership":"shared"}],` +
+					`{"task_id":43,"package":"com.example.other","ownership":"borrowed","origin_display":0},` +
+					`{"task_id":44,"package":"com.example.third","ownership":"owned"}],` +
 				`"total":3,"truncated":false,"captured_at":"2026-11-12T03:00:01Z",` +
 				`"foreground":{"state":"unknown","reason":"foreground_unavailable"}}}`,
 			text: "result v4 ok op=Plist00000000000000000002\n" +
@@ -98,7 +98,7 @@ func appMatrixFixtures() []appFixture {
 				"app_items v1 kind=list count=3\n" +
 				"#42 com.example.probe owned\n" +
 				"#43 com.example.other borrowed origin_display=0\n" +
-				"#44 com.example.third shared\n" +
+				"#44 com.example.third owned\n" +
 				"end app_items\n" +
 				"end result\n",
 			verify: func(t *testing.T, app *appView) {
@@ -107,7 +107,7 @@ func appMatrixFixtures() []appFixture {
 					t.Fatalf("list facts = %+v", app)
 				}
 				ownership := []string{app.TaskItems[0].Ownership, app.TaskItems[1].Ownership, app.TaskItems[2].Ownership}
-				if !reflect.DeepEqual(ownership, []string{"owned", "borrowed", "shared"}) {
+				if !reflect.DeepEqual(ownership, []string{"owned", "borrowed", "owned"}) {
 					t.Fatalf("ownership = %v", ownership)
 				}
 				if !app.TaskItems[1].HasOriginDisplay || app.TaskItems[1].OriginDisplay == nil ||

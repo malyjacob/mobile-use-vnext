@@ -391,6 +391,7 @@ func (e *Engine) compressOversizedRetiredLocked() bool {
 }
 
 func (e *Engine) trimRetiredLocked() {
+	e.pruneTransfersLocked(time.Now(), e.lastBootID)
 	for len(e.retired) > 0 {
 		items := make([]LedgerRetired, 0, len(e.retired))
 		for _, r := range e.retired {
@@ -565,6 +566,12 @@ func (e *Engine) recoveryRetire(ctx context.Context, record *Ledger) {
 	restore(record, false, 0, "")
 	// Legacy ledgers without a session still retain their uncertainty, but have
 	// no identity that could safely authorize destructive compensation.
+	// A previous process never reached the dispatch of a prepared inbound move,
+	// so its responsibility is only "not dispatched". A may-dispatch window may
+	// have reached the device: it stays unknown until the bounded TTL or a live
+	// pending cleanup resolves it. Neither state may keep a slot forever.
+	e.normalizeRecoveredTransfersLocked()
+	prune := e.pruneTransfersLocked(time.Now(), e.lastBootID)
 	e.ui, e.shell, e.legacyUI = nil, nil, nil
 	e.uiCheckpointReady = false
 	e.commands = nil
@@ -573,11 +580,28 @@ func (e *Engine) recoveryRetire(ctx context.Context, record *Ledger) {
 	e.trimRetiredLocked()
 	e.broadcastAppLocked()
 	e.mu.Unlock()
+	e.logTransferPrune(prune)
 	if err := e.persistSync(ctx); err != nil {
 		return
 	}
 	for _, r := range launch {
 		e.runCleanupChain(targetOf(r.session), r.cleanup)
+	}
+}
+
+// normalizeRecoveredTransfersLocked rewrites the two pre-dispatch states that
+// cannot survive a process restart into their honest recovered form.
+func (e *Engine) normalizeRecoveredTransfersLocked() {
+	for _, transfer := range e.transfers {
+		if transfer == nil {
+			continue
+		}
+		switch transfer.record.State {
+		case TransferPrepared:
+			transfer.record.State = TransferNotDispatched
+		case TransferMayDispatch:
+			transfer.record.State = TransferUnknown
+		}
 	}
 }
 

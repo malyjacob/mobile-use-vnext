@@ -2,6 +2,7 @@ package android
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/malyjacob/mobile-use-vnext/internal/device"
@@ -50,6 +51,31 @@ func TestLaunchFocusAndRemoveDispatch(t *testing.T) {
 	receipt, err = d.FocusTask(ctx, 0)
 	if err == nil || receipt != device.DispatchNotDispatched {
 		t.Fatalf("task rejection receipt=%d err=%v", receipt, err)
+	}
+}
+
+func TestLaunchAppFlagsDistinguishVirtualDisplay(t *testing.T) {
+	d, _ := newStubDeviceWithContext(t, "launch")
+	recording := &recordingExecutor{answers: stubTranscripts["launch"]}
+	d.exec = recording
+	ctx := t.Context()
+	if result, err := d.LaunchApp(ctx, 0, "com.example.app/.MainActivity"); err != nil ||
+		result.State != device.LaunchAccepted {
+		t.Fatalf("primary launch: %+v err=%v", result, err)
+	}
+	if result, err := d.LaunchApp(ctx, 61, "com.example.app/.MainActivity"); err != nil ||
+		result.State != device.LaunchAccepted {
+		t.Fatalf("virtual launch: %+v err=%v", result, err)
+	}
+	primary := recording.find(t, "receipted", "am start -W --display 0")
+	if !strings.Contains(primary.command, "-f "+launchFlagsPrimary) ||
+		strings.Contains(primary.command, "0x18800000") {
+		t.Fatalf("primary flags: %q", primary.command)
+	}
+	virtual := recording.find(t, "receipted", "am start -W --display 61")
+	if !strings.Contains(virtual.command, "-f "+launchFlagsVirtual) ||
+		!strings.Contains(virtual.command, "0x18800000") {
+		t.Fatalf("virtual flags: %q", virtual.command)
 	}
 }
 

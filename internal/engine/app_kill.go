@@ -173,11 +173,13 @@ func (e *Engine) freezeKillTarget(work *workState, epoch int64, display device.D
 	plan.Package = view.Package
 	plan.Tasks = killPackageTasks(all, plan.Package)
 	elsewhere := killHasTaskElsewhere(plan.Tasks, display.ID)
+	var prune transferPruneCounts
+	var reconciled int
 	e.mu.Lock()
 	now := time.Now()
 	apiErr = e.killBindingErrorLocked(work, epoch, display, now)
 	if apiErr == nil {
-		apiErr = e.killOwnershipLocked(plan.Package, plan.Tasks, elsewhere, target.UseTask)
+		prune, reconciled, apiErr = e.killOwnershipLocked(plan.Package, plan.Tasks, elsewhere, target.UseTask, all)
 	}
 	if apiErr == nil && len(plan.Tasks) == 0 {
 		view.TargetTaskIDs = []int{}
@@ -191,6 +193,11 @@ func (e *Engine) freezeKillTarget(work *workState, epoch int64, display device.D
 		}
 	}
 	e.mu.Unlock()
+	e.logTransferPrune(prune)
+	if reconciled > 0 {
+		e.logReconciled("app.kill", display.ID, reconciled)
+		e.persistAsync()
+	}
 	if apiErr != nil {
 		return plan, apiErr
 	}
@@ -221,26 +228,34 @@ func killHasTaskElsewhere(tasks []device.Task, displayID int) bool {
 	return false
 }
 
-func (e *Engine) killOwnershipLocked(pkg string, tasks []device.Task, elsewhere, useTask bool) *protocol.APIError {
-	// Compare against the session registration as well as the task ID, which
-	// Android may reuse. A matching registration on an external display still
-	// fails the location guard, but only unowned use invalidates eligibility.
+// killOwnershipLocked decides the package's soft ownership from the live
+// dual-display fact. Every live package task must sit on the session display and
+// be softly owned (never borrowed); an escaped or borrowed window invalidates
+// the package close eligibility. The escaped-task priority is unchanged.
+func (e *Engine) killOwnershipLocked(pkg string, tasks []device.Task, elsewhere, useTask bool, all []device.Task) (transferPruneCounts, int, *protocol.APIError) {
+	prune := e.pruneTransfersLocked(time.Now(), e.lastBootID)
+	reconciled := e.reconcileEscapedTasksLocked(e.session, e.session.Display, all)
 	notOwned := false
 	for i, task := range tasks {
-		entry := e.sessionTaskLocked(e.session, task.TaskID)
-		if task.TaskID <= 0 || i > 0 && task.TaskID == tasks[i-1].TaskID ||
-			entry == nil || entry.Ownership != TaskOwned || !entry.Proven || entry.Package != pkg ||
-			entry.DisplayID != e.session.Display.ID || entry.Generation != e.session.Display.Generation {
+		if task.TaskID <= 0 || i > 0 && task.TaskID == tasks[i-1].TaskID || task.Package != pkg {
 			notOwned = true
-			revokeCloseEligibilityLocked(e.session, pkg)
+			break
+		}
+		if ownership, _ := e.effectiveVirtualOwnershipLocked(e.session, task); ownership != TaskOwned {
+			notOwned = true
 			break
 		}
 	}
+	if elsewhere || notOwned {
+		revokeCloseEligibilityLocked(e.session, pkg)
+	}
 	if elsewhere {
-		return protocol.NewError(409, protocol.CodeKillTaskElsewhere, "该应用在其他显示屏仍有任务")
+		return prune, reconciled, protocol.NewError(409, protocol.CodeKillTaskElsewhere,
+			"该应用在其他显示屏仍有任务")
 	}
 	if notOwned {
-		return protocol.NewError(409, protocol.CodeKillNotOwned, "目标包含非本会话自有任务")
+		return prune, reconciled, protocol.NewError(409, protocol.CodeKillNotOwned,
+			"目标包含非本会话自有任务")
 	}
 	for _, transfer := range e.transfers {
 		if transfer == nil || transfer.record.State == TransferReleased {
@@ -250,10 +265,11 @@ func (e *Engine) killOwnershipLocked(pkg string, tasks []device.Task, elsewhere,
 		if !useTask && transfer.record.Package == pkg || slices.ContainsFunc(tasks, func(task device.Task) bool {
 			return task.TaskID == transfer.record.LeafTaskID
 		}) {
-			return protocol.NewError(409, protocol.CodeTaskLifecycleBusy, "任务仍有未确认的迁移责任")
+			return prune, reconciled, protocol.NewError(409, protocol.CodeTaskLifecycleBusy,
+				"任务仍有未确认的迁移责任")
 		}
 	}
-	return nil
+	return prune, reconciled, nil
 }
 
 func missingKillEligibility() *protocol.APIError {
@@ -381,12 +397,19 @@ func (e *Engine) killGuard(work *workState, epoch int64, display device.Display,
 	}
 	tasks := killPackageTasks(all, plan.Package)
 	elsewhere := killHasTaskElsewhere(tasks, display.ID)
+	var prune transferPruneCounts
+	var reconciled int
 	e.mu.Lock()
 	apiErr = e.killBindingErrorLocked(work, epoch, display, time.Now())
 	if apiErr == nil {
-		apiErr = e.killOwnershipLocked(plan.Package, tasks, elsewhere, req.Target.UseTask)
+		prune, reconciled, apiErr = e.killOwnershipLocked(plan.Package, tasks, elsewhere, req.Target.UseTask, all)
 	}
 	e.mu.Unlock()
+	e.logTransferPrune(prune)
+	if reconciled > 0 {
+		e.logReconciled("app.kill", display.ID, reconciled)
+		e.persistAsync()
+	}
 	if apiErr != nil {
 		return plan, apiErr
 	}

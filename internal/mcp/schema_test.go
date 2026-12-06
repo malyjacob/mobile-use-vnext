@@ -262,6 +262,9 @@ func TestAppDescriptionPublishesBranchMatrix(t *testing.T) {
 	}
 	for _, fragment := range []string{
 		"Primary-display sessions only allow find/list/open",
+		"softly owned",
+		"primary foreground",
+		"open_refused_primary_foreground",
 		"target takes either task_id or app",
 		"kill force-stops the whole package",
 		"retry_parameter",
@@ -269,6 +272,38 @@ func TestAppDescriptionPublishesBranchMatrix(t *testing.T) {
 		if !strings.Contains(description, fragment) {
 			t.Errorf("app description lacks %q", fragment)
 		}
+	}
+}
+
+// TestEndSchemaPublishesAllowBorrowed pins the optional boolean override and the
+// closed object shape.
+func TestEndSchemaPublishesAllowBorrowed(t *testing.T) {
+	var schema struct {
+		Properties map[string]map[string]any `json:"properties"`
+		Required   []string                 `json:"required"`
+		Additional *bool                    `json:"additionalProperties"`
+	}
+	if err := json.Unmarshal(testDefinitionByName(t, "end").schema, &schema); err != nil {
+		t.Fatalf("decode end schema: %v", err)
+	}
+	property, ok := schema.Properties["allow_borrowed"]
+	if !ok {
+		t.Fatal("end schema has no allow_borrowed member")
+	}
+	if property["type"] != "boolean" {
+		t.Fatalf("allow_borrowed type = %v", property["type"])
+	}
+	if property["default"] != false {
+		t.Fatalf("allow_borrowed default = %v", property["default"])
+	}
+	if description, _ := property["description"].(string); !strings.Contains(description, "borrowed") {
+		t.Fatalf("allow_borrowed description = %q", description)
+	}
+	if len(schema.Required) != 1 || schema.Required[0] != "reference" {
+		t.Fatalf("end required = %v", schema.Required)
+	}
+	if schema.Additional == nil || *schema.Additional {
+		t.Fatal("end schema no longer rejects unknown members")
 	}
 }
 
@@ -326,6 +361,7 @@ func TestToolDescriptionsAreCallerOriented(t *testing.T) {
 		},
 		"end": {
 			"Revokes control immediately", "cleanup", "recovery", "not guaranteed to be undone",
+			"end_refused_borrowed", "allow_borrowed=true",
 		},
 		"app": {
 			"no session needed", "Primary-display sessions only allow find/list/open", "kill force-stops the whole package",

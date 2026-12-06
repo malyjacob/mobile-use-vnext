@@ -2,8 +2,8 @@
 
 > **把整套 Android AI 控制能力装进一个 APK —— 独立后台虚拟屏运行、只读实时预览、低 Token 树差分、物理级即时 STOP，原生开箱支持 Streamable HTTP MCP。**
 
-![Release](https://img.shields.io/badge/release-v0.53.0-2563eb?style=flat-square)
-![Contract](https://img.shields.io/badge/contract-v42-0ea5e9?style=flat-square)
+![Release](https://img.shields.io/badge/release-v0.54.0-2563eb?style=flat-square)
+![Contract](https://img.shields.io/badge/contract-v43-0ea5e9?style=flat-square)
 ![Android](https://img.shields.io/badge/Android-16%2B%20(API%2036)%20%7C%20ARM64-3ddc84?style=flat-square)
 ![Go](https://img.shields.io/badge/Go-1.27.1%20(jsonv2)-00add8?style=flat-square)
 ![MCP](https://img.shields.io/badge/MCP-Streamable%20HTTP-7c3aed?style=flat-square)
@@ -55,7 +55,7 @@ flowchart LR
 
         Rikka -->|Streamable HTTP + Bearer| MCP
         ADB -->|Streamable HTTP + Bearer| MCP
-        ADB -.->|裸 HTTP + Contract 42| Engine
+        ADB -.->|裸 HTTP + Contract 43| Engine
         MCP -->|Go Client| Engine
         App <-->|"/v1/control/sync · stop"| Engine
         Engine <-->|"Unix Socket + 固定 u2.jar / applist.dex"| Shizuku
@@ -85,7 +85,7 @@ flowchart LR
 | 接入入口 | 手机本机直连地址 | 电脑经 ADB 转发地址 | 请求认证与契约头 |
 | --- | --- | --- | --- |
 | **Streamable HTTP MCP（推荐）** | `http://127.0.0.1:18882/mcp` | `http://127.0.0.1:18883/mcp` | `Authorization: Bearer <接入密钥>` |
-| **裸 HTTP REST API** | `http://127.0.0.1:18880/api/<tool>` | `http://127.0.0.1:18881/api/<tool>` | `Authorization: Bearer <接入密钥>` + `X-Mobile-Use-Contract: 42` |
+| **裸 HTTP REST API** | `http://127.0.0.1:18880/api/<tool>` | `http://127.0.0.1:18881/api/<tool>` | `Authorization: Bearer <接入密钥>` + `X-Mobile-Use-Contract: 43` |
 
 电脑端端口转发命令：
 
@@ -107,13 +107,13 @@ adb forward tcp:18883 tcp:18882
 | **会话控制** | `start` | 创建或绑定目标屏幕（虚拟屏 / 主屏共享），发布首帧 `full` 观察（初始 5 分钟租期） |
 | | `status` | 只读查询服务准入（`can_start`）、原观察 `O` 输入状态或操作 `P` 执行事实 |
 | | `keepalive` | 显式重设当前活动会话租期（1–120 分钟，默认 2 分钟，可延长或缩短） |
-| | `end` | 撤销会话授权并触发异步物理收尾（释放虚拟屏、清理自有任务），不阻塞等待 |
+| | `end` | 撤销会话授权并触发异步物理收尾（释放虚拟屏、清理自有任务），不阻塞等待；仍有未交还借入任务时默认返回 `end_refused_borrowed`，可先 `handoff` 或传 `allow_borrowed=true`（后者允许异步收尾移除仍在私屏、通过清理校验的借入任务，需保留时先归还） |
 | **观察与等待** | `observe` | 采集当前界面树，支持多基线增量 `delta`、强制 `full=true`、延迟 `wait_ms` 与附图 `image=true` |
 | | `snap` | 立即对当前会话屏读取一张只读 JPEG 截图，不读树、不发布新 `O`、不消耗原 `O` |
 | | `wait_for` | 在服务端独占等待节点文字出现/消失（`query`/`absent_query`）或界面连续 3 帧稳定（`stable`） |
 | | `inspect` | 对保留中的历史 `O` 查看完整未裁剪节点树（`detailed` 四元坐标）、指定 `node` 子树或关键字 `query` |
 | **界面与系统操控** | `act` | 执行 `tap`、`long_press`、`text`（含自动聚焦与写入读回确认）、`scroll`（智能容器/轴向委托与 `effect` 位移检测）、`swipe` 与 `key` |
-| | `app` | 统一应用生命周期：`find` 搜索应用、`list` 枚举窗口、`open` 打开、`claim`/`handoff` 虚实屏迁移窗口、`close` 关闭窗口、`kill` 强停应用 |
+| | `app` | 统一应用生命周期：`find` 搜索应用、`list` 枚举窗口、`open` 打开（保护主屏前台）、`claim`/`handoff` 虚实屏迁移窗口、`close` 关闭窗口、`kill` 强停应用；虚拟屏私屏上的非控制 live 窗口按实时双屏事实软归属，逃逸到主屏即自动脱管 |
 | | `shell` | 按当前 Shizuku UID（或指定 `root=true`）执行受管命令（1–900 秒超时），保留原 `O` 不消费 |
 | **消息与诊断** | `notify` | 向「Mobile Use 控制」消息中心与通知栏投递一条 Agent 消息（队列有界，本机已读不回传） |
 | | `diagnose` | 获取当前会话窗口的有界问题摘要、`error_counts` 统计与关键耗时时间线 |
@@ -124,7 +124,7 @@ adb forward tcp:18883 tcp:18882
 
 ## 环境要求与设计边界
 
-- **版本基线**（定义于 [release/versions.json](release/versions.json)）：发行版本 `0.53.0` · 共同契约 `42` · Android versionCode `55`。
+- **版本基线**（定义于 [release/versions.json](release/versions.json)）：发行版本 `0.54.0` · 共同契约 `43` · Android versionCode `56`。
 - **手机环境**：ARM64（`arm64-v8a`）、**Android 16（API 36）或更高版本**、已启动并授权的 Shizuku（Shell UID 2000 与 Root UID 0 均支持虚拟屏与主屏模式）。
 - **工具链要求**（源码构建）：Go `1.27.1`（启用 `GOEXPERIMENT=jsonv2`，构建目标 `linux/arm64`、`CGO_ENABLED=0`）、JDK 17、Android SDK 平台 `37.0` + build-tools `36.0.0`、Node 24 + pnpm 11。
 - **清晰边界**：

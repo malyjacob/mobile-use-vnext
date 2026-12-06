@@ -31,10 +31,10 @@
 
 | 字段 | 当前值 | 说明 |
 | --- | --- | --- |
-| `release_version` | `0.53.0` | 产物发行标识 |
-| `contract_version` | `42` | 普通 `/api/*` 与 `/v1/control/sync` 共同契约（须精确匹配；独立 STOP 不校验此值） |
-| `android_version_code` | `55` | Android APK 整数递增版本号 |
-| `source_commit` | `8cdbf38` | 版本冻结基线（发布清单 `source_commit` 记录实际构建时的完整 HEAD） |
+| `release_version` | `0.54.0` | 产物发行标识 |
+| `contract_version` | `43` | 普通 `/api/*` 与 `/v1/control/sync` 共同契约（须精确匹配；独立 STOP 不校验此值） |
+| `android_version_code` | `56` | Android APK 整数递增版本号 |
+| `source_commit` | `34e40dd` | 版本冻结基线（发布清单 `source_commit` 记录实际构建时的完整 HEAD） |
 
 - 使用 `./scripts/generate-version.ps1` 自动生成并同步 Go、Java、XML 常量与 `AndroidManifest.xml`；用 `-Check` 参数校验一致性（生成文件随源码提交）。
 - 当新增或变更 `/api/*` 请求/响应字段、严格 JSON 接入规则或控制同步契约时，**必须递增 `contract_version`**，并同步递增 `release_version` 与 `android_version_code`。
@@ -81,7 +81,7 @@ flowchart LR
 ```
 
 1. **准备产物**：完成手机与 Windows 探针构建及清单核验。
-2. **结束活动会话**：暂停新会话，对当前活动会话执行 `end` 或在控制 App 点「停止操作」（旧逻辑交接最多 5 秒，保留原会话收尾事实）。
+2. **结束活动会话**：暂停新会话，对当前活动会话执行 `end` 或在控制 App 点「停止操作」（旧逻辑交接最多 5 秒，保留原会话收尾事实）。若 `end` 返回 `end_refused_borrowed`，先 `handoff` 借入任务后以新 `P` 重调 `end`，或以新 `P` 传 `allow_borrowed=true`（放行收尾允许异步清理移除仍在私屏、通过清理校验的借入任务），确认会话结束后继续覆盖安装。
 3. **同签名覆盖安装**：执行 `adb install -r build/release/control.apk`（多设备加 `-s <序列号>`）或在手机端覆盖安装。**若安装失败，保留现场排查，禁止通过卸载、清除 App 数据或删除账本来绕过签名、版本或配对问题。**
 4. **启动与基础核验**：打开控制 App，确认 Shizuku 授权、控制通知与显示模式，查看「接入信息」与「运行详情」版本号，然后核验 `/health` 与 `status`（`can_start=true`）。
 5. **独立探针与宿主重连**：确认磁盘 `build/mcp-probe.exe` 过检后，建立双端口转发运行独立探针及最小实机闭环（命令见 [运行手册 §6](runbook.md#6-windows-独立探针)）。分别记录磁盘替换、独立探针结果与宿主切换状态（依赖方 Agent 的配置与重连由使用者自行处理）。
