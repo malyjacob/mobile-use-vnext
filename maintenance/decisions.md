@@ -542,3 +542,20 @@
 - **超时用例约束**：[逐用例计时](verification/engine-test-prefix-groups.md#2-复现与归因) 发现三个 Shell 用例
   沿请求默认值实际等待 60 秒。第 25 条及工程流程要求从被测入口确认有效时限。测试超时分支时优先显式
   使用该入口允许的短时限，验证默认时限时优先检查预算或使用可控时钟。
+
+## D45 应用生命周期改为实时双屏软所有权与主屏优先
+
+- **背景**：静态“写入 `session.Tasks` 才算归属”的硬所有权在实机造成三类失调：虚拟屏任务被用户在
+  主屏打开后逃逸，`cleanup` 因单个任务位置不符中止并报 `recents_cleanup_unconfirmed`，陈旧登记跨会话
+  阻塞 `claim`；`shell` 在虚屏启动的应用可见但 `close`/`handoff`/`kill` 全拒；主屏同包前台时虚屏
+  `app.open` 抢屏或报 `504`；`task_transfers` 只增不减。
+- **选择**：[提案](proposals/implemented/app-lifecycle-soft-ownership-and-primary-precedence.md)
+  的 R3：实时双屏事实优先 + 虚拟屏软所有权 + 原则上以主屏为准。私屏 D 上非控制 live 任务除显式
+  `borrowed` 外均 `owned`，主屏/他屏一律 `shared`；所有生命周期入口先对账剪枝；`app.open` 采用 B2
+  主屏前台保护并按三路结果归类；`end` 新增 `allow_borrowed` 纯内存门禁；`task_transfers` 确定性回收；
+  虚屏启动追加 `FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS`。不删除 `session.Tasks`/`task_transfers`，不自动
+  搬移借入任务，不新增 Agent 工具，账本仍为 v5。
+- **影响**：共同契约 `42 → 43`，新增 `EndRequest.allow_borrowed`、`end_refused_borrowed` 与
+  `open_refused_primary_foreground`，`app` 归属与 `open` 语义改变；控制 App 的 Shizuku 命令白名单
+  同步接受 `0x18800000`；正式文档、MCP、客户端、探针与版本源同步。验证见
+  [验证记录](verification/app-lifecycle-soft-ownership-and-primary-precedence.md)。

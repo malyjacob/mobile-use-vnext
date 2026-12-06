@@ -1,10 +1,11 @@
 # 提案：以实时双屏事实与虚拟屏软所有权治理应用生命周期及 `end` 借入保护
 
-状态：提案，未实现。
+状态：已实现（实现提交 `1e7a6e69fcfde72adb9727b863d126ed3722a715`，实机缺陷修正 `0314da7d5852f365effb75a9bf576593e4852eda`，`2026-12-06`）。
+实现与验证记录：[app-lifecycle-soft-ownership-and-primary-precedence.md](../../verification/app-lifecycle-soft-ownership-and-primary-precedence.md)。
 基线提交：`34e40dd9ee93c8bcaedf1323070947fe0c499083`（分支 `master`，`2026-12-06`）。
 适用范围：`POST /api/app`、`POST /api/end`、Go 客户端、MCP `app`/`end` 工具与取消包装、虚拟屏会话清理链与恢复账本生命周期管理。
 影响范围：`internal/protocol`、`internal/engine`、`internal/android`、`internal/httpapi`、`internal/client`、`internal/mcp`、`internal/eventlog`、`scripts/mcp-probe`、`release/versions.json` 及版本生成产物、`docs/`、`README.md`。
-契约（`/api/*` 字段与 `contract_version`）：改变。`POST /api/end` 与 MCP `end` 新增可选布尔字段 `allow_borrowed`（默认 `false`），新增 2 个 `409` 受控错误码 `end_refused_borrowed` 与 `open_refused_primary_foreground`；`POST /api/app`（`list`/`open`/`claim`/`handoff`/`close`/`kill`）与收尾链改为虚拟屏软所有权与实时双屏主屏优先语义。按 [release.md](../../docs/release.md) 契约变更规则，`contract_version` 由 `42` 前进为 `43`（拟 `release_version` `0.53.0` → `0.54.0`、`android_version_code` `55` → `56`，实施冻结时核对未被占用）。私有账本保持格式版本 `5`（字段结构兼容，仅收敛内存对账、清理与迁移池回收策略）。
+契约（`/api/*` 字段与 `contract_version`）：改变。`POST /api/end` 与 MCP `end` 新增可选布尔字段 `allow_borrowed`（默认 `false`），新增 2 个 `409` 受控错误码 `end_refused_borrowed` 与 `open_refused_primary_foreground`；`POST /api/app`（`list`/`open`/`claim`/`handoff`/`close`/`kill`）与收尾链改为虚拟屏软所有权与实时双屏主屏优先语义。按 [release.md](../../../docs/release.md) 契约变更规则，`contract_version` 由 `42` 前进为 `43`（拟 `release_version` `0.53.0` → `0.54.0`、`android_version_code` `55` → `56`，实施冻结时核对未被占用）。私有账本保持格式版本 `5`（字段结构兼容，仅收敛内存对账、清理与迁移池回收策略）。
 
 本文引用的函数名、行号、常量与默认值均以该基线提交为准；实现落地前若代码已前进，须按当时的 `HEAD` 重新核对（重点：`internal/engine/{app,app_query,openapp,app_transfer,app_close,app_kill,cleanup,end,retirement,recovery}.go`、`internal/android/launch.go`、`internal/protocol/{requests,encode,errors}.go`、`internal/mcp/{schema,server}.go`）。
 
@@ -50,18 +51,18 @@
 
 | 断言 | 基线证据（`file:line`） |
 | --- | --- |
-| 虚拟屏 `LaunchApp` 仅用 `0x18000000`（`NEW_TASK \| MULTIPLE_TASK`），未排除最近任务，导致虚屏任务暴露在主屏 Recents | [launch.go:23](../../internal/android/launch.go#L23)、[launch.go:80-81](../../internal/android/launch.go#L80-L81) |
-| `removeOwnedTasksIdentity` 遇到任一 `live[id] != displayID`（逃逸到主屏 `0`）直接 `return false, false, nil` 中止整轮清理，同屏其余任务一并漏清且固化 `recents_cleanup_unconfirmed` | [cleanup.go:630-636](../../internal/engine/cleanup.go#L630-L636)、[cleanup.go:652-660](../../internal/engine/cleanup.go#L652-L660)、[cleanup.go:307-319](../../internal/engine/cleanup.go#L307-L319) |
-| `claimGuardLocked` 调用 `taskRegisteredLocked` 扫描全部 `e.retired[*].session.Tasks`，即使旧清理已停止仍持续返回 `409 task_lifecycle_busy` | [app_transfer.go:356-394](../../internal/engine/app_transfer.go#L356-L394) |
-| `appList`、`freezeCloseTargets`、`revalidateCloseTarget`、`appHandoff`、`killOwnershipLocked` 全部依赖 `e.session.Tasks` 预登记白名单，导致 `shell` 在虚屏启动的 live 任务被判为 `shared`/`task_not_tracked`/`kill_refused_not_owned` | [app_query.go:205-232](../../internal/engine/app_query.go#L205-L232)、[app_close.go:244-285](../../internal/engine/app_close.go#L244-L285)、[app_close.go:355-365](../../internal/engine/app_close.go#L355-L365)、[app_transfer.go:566-581](../../internal/engine/app_transfer.go#L566-L581)、[app_kill.go:224-244](../../internal/engine/app_kill.go#L224-L244) |
-| 与之矛盾，`removeOwnedTasksIdentity` 在 `end` 收尾时自动将 `t.DisplayID == displayID` 的所有未受迁移保护 live 任务收编入 `owned` 并删除 | [cleanup.go:614-628](../../internal/engine/cleanup.go#L614-L628) |
-| `appOpen` 仅按 `!known[task.TaskID]` 判新任务，未检查主屏前台保护，也未识别主屏后台任务被 `singleTask` 迁入虚屏或意图留主屏的情形 | [openapp.go:62-91](../../internal/engine/openapp.go#L62-L91)、[openapp.go:153-171](../../internal/engine/openapp.go#L153-L171)、[openapp.go:615-651](../../internal/engine/openapp.go#L615-L651) |
-| `finishOpenVirtual` 复用分支硬编码 `Ownership: TaskOwned`，若复用的是 `borrowed` 任务会错误对外宣称 `owned` | [openapp.go:216](../../internal/engine/openapp.go#L216)、[openapp.go:229](../../internal/engine/openapp.go#L229)、[openapp.go:238](../../internal/engine/openapp.go#L238)、[openapp.go:247](../../internal/engine/openapp.go#L247) |
-| `releaseTransferLocked` 在 `retiredReferencesTaskLocked` 为真时将记录留置为 `TransferReleased`，全引擎无任何回收 `e.transfers` 的清理路径，满 16 条即永久 `app_capacity_exceeded` | [app_transfer.go:131-145](../../internal/engine/app_transfer.go#L131-L145)、[app.go:555-558](../../internal/engine/app.go#L555-L558)、[control.go:816-822](../../internal/engine/control.go#L816-L822) |
-| `EndRequest` 仅接受 `reference`，无 `allow_borrowed` 门禁；MCP 取消包装直接调 `a.client.End(endCtx, operationID)` | [requests.go:80-83](../../internal/protocol/requests.go#L80-L83)、[requests.go:467-487](../../internal/protocol/requests.go#L467-L487)、[end.go:116-128](../../internal/engine/end.go#L116-L128)、[server.go:249-254](../../internal/mcp/server.go#L249-L254) |
-| 既有单测固定了旧硬所有权与旧跨屏吸回契约，实施时须作为已批准契约迁移同步更新 | [app_lifecycle_test.go:66-70](../../internal/engine/app_lifecycle_test.go#L66-L70)、[app_lifecycle_test.go:520-539](../../internal/engine/app_lifecycle_test.go#L520-L539)、[openapp_test.go:324-359](../../internal/engine/openapp_test.go#L324-L359) |
-| `cleanupTaskConflictLocked` 扫描所有 `r.cleanup.State != CleanupComplete` 的退休记录，会令已停止的 `CleanupUnconfirmed` 旧会话阻塞合法 `claim` 该任务的新会话收尾 | [cleanup.go:645](../../internal/engine/cleanup.go#L645)、[cleanup.go:671](../../internal/engine/cleanup.go#L671)、[cleanup.go:733-751](../../internal/engine/cleanup.go#L733-L751) |
-| `appClose` 建立关闭资格硬依赖 `entry != nil && entry.Ownership == TaskOwned && entry.Proven`，且缺少对 `ControlPackage` 的显式拒绝守卫 | [app_close.go:183-196](../../internal/engine/app_close.go#L183-L196)、[app_close.go:238-291](../../internal/engine/app_close.go#L238-L291) |
+| 虚拟屏 `LaunchApp` 仅用 `0x18000000`（`NEW_TASK \| MULTIPLE_TASK`），未排除最近任务，导致虚屏任务暴露在主屏 Recents | [launch.go:23](../../../internal/android/launch.go#L23)、[launch.go:80-81](../../../internal/android/launch.go#L80-L81) |
+| `removeOwnedTasksIdentity` 遇到任一 `live[id] != displayID`（逃逸到主屏 `0`）直接 `return false, false, nil` 中止整轮清理，同屏其余任务一并漏清且固化 `recents_cleanup_unconfirmed` | [cleanup.go:630-636](../../../internal/engine/cleanup.go#L630-L636)、[cleanup.go:652-660](../../../internal/engine/cleanup.go#L652-L660)、[cleanup.go:307-319](../../../internal/engine/cleanup.go#L307-L319) |
+| `claimGuardLocked` 调用 `taskRegisteredLocked` 扫描全部 `e.retired[*].session.Tasks`，即使旧清理已停止仍持续返回 `409 task_lifecycle_busy` | [app_transfer.go:356-394](../../../internal/engine/app_transfer.go#L356-L394) |
+| `appList`、`freezeCloseTargets`、`revalidateCloseTarget`、`appHandoff`、`killOwnershipLocked` 全部依赖 `e.session.Tasks` 预登记白名单，导致 `shell` 在虚屏启动的 live 任务被判为 `shared`/`task_not_tracked`/`kill_refused_not_owned` | [app_query.go:205-232](../../../internal/engine/app_query.go#L205-L232)、[app_close.go:244-285](../../../internal/engine/app_close.go#L244-L285)、[app_close.go:355-365](../../../internal/engine/app_close.go#L355-L365)、[app_transfer.go:566-581](../../../internal/engine/app_transfer.go#L566-L581)、[app_kill.go:224-244](../../../internal/engine/app_kill.go#L224-L244) |
+| 与之矛盾，`removeOwnedTasksIdentity` 在 `end` 收尾时自动将 `t.DisplayID == displayID` 的所有未受迁移保护 live 任务收编入 `owned` 并删除 | [cleanup.go:614-628](../../../internal/engine/cleanup.go#L614-L628) |
+| `appOpen` 仅按 `!known[task.TaskID]` 判新任务，未检查主屏前台保护，也未识别主屏后台任务被 `singleTask` 迁入虚屏或意图留主屏的情形 | [openapp.go:62-91](../../../internal/engine/openapp.go#L62-L91)、[openapp.go:153-171](../../../internal/engine/openapp.go#L153-L171)、[openapp.go:615-651](../../../internal/engine/openapp.go#L615-L651) |
+| `finishOpenVirtual` 复用分支硬编码 `Ownership: TaskOwned`，若复用的是 `borrowed` 任务会错误对外宣称 `owned` | [openapp.go:216](../../../internal/engine/openapp.go#L216)、[openapp.go:229](../../../internal/engine/openapp.go#L229)、[openapp.go:238](../../../internal/engine/openapp.go#L238)、[openapp.go:247](../../../internal/engine/openapp.go#L247) |
+| `releaseTransferLocked` 在 `retiredReferencesTaskLocked` 为真时将记录留置为 `TransferReleased`，全引擎无任何回收 `e.transfers` 的清理路径，满 16 条即永久 `app_capacity_exceeded` | [app_transfer.go:131-145](../../../internal/engine/app_transfer.go#L131-L145)、[app.go:555-558](../../../internal/engine/app.go#L555-L558)、[control.go:816-822](../../../internal/engine/control.go#L816-L822) |
+| `EndRequest` 仅接受 `reference`，无 `allow_borrowed` 门禁；MCP 取消包装直接调 `a.client.End(endCtx, operationID)` | [requests.go:80-83](../../../internal/protocol/requests.go#L80-L83)、[requests.go:467-487](../../../internal/protocol/requests.go#L467-L487)、[end.go:116-128](../../../internal/engine/end.go#L116-L128)、[server.go:249-254](../../../internal/mcp/server.go#L249-L254) |
+| 既有单测固定了旧硬所有权与旧跨屏吸回契约，实施时须作为已批准契约迁移同步更新 | [app_lifecycle_test.go:66-70](../../../internal/engine/app_lifecycle_test.go#L66-L70)、[app_lifecycle_test.go:520-539](../../../internal/engine/app_lifecycle_test.go#L520-L539)、[openapp_test.go:324-359](../../../internal/engine/openapp_test.go#L324-L359) |
+| `cleanupTaskConflictLocked` 扫描所有 `r.cleanup.State != CleanupComplete` 的退休记录，会令已停止的 `CleanupUnconfirmed` 旧会话阻塞合法 `claim` 该任务的新会话收尾 | [cleanup.go:645](../../../internal/engine/cleanup.go#L645)、[cleanup.go:671](../../../internal/engine/cleanup.go#L671)、[cleanup.go:733-751](../../../internal/engine/cleanup.go#L733-L751) |
+| `appClose` 建立关闭资格硬依赖 `entry != nil && entry.Ownership == TaskOwned && entry.Proven`，且缺少对 `ControlPackage` 的显式拒绝守卫 | [app_close.go:183-196](../../../internal/engine/app_close.go#L183-L196)、[app_close.go:238-291](../../../internal/engine/app_close.go#L238-L291) |
 
 ### 1.3 为什么直觉会出错
 
@@ -177,10 +178,10 @@
      - 每项派发 `RemoveTask(id)` 前的近派发重读若发现该 `id` 已迁至他屏（`t.DisplayID != displayID`），同样从 `owned` 删除并 `continue`，绝不跨屏误删，也不中止其余任务清理。
    - 若剥离已逃逸任务后 `owned` 为空且虚屏 `D` 实测无 live 任务 → 返回 `tasksOK = true, recentsOK = true, checked = nil`（上层据此置 `Tasks = confirmed, Recents = not_applicable`）；若 `owned` 非空且其余任务移除后均不在 `live` 与 `recents` → `Tasks = confirmed, Recents = confirmed`。
    - 保护池仍生效：受在途 `transferProtected(id)` 保护、且仍在本虚屏 `D` 上的任务不删除，仍保持未确认（保护进行中的跨屏迁移语义不变，与现有单测 `TestTransferPoolExcludesLiveScanAndDeletes` 一致）。
-   - **同步放开已停止退休记录的任务冲突检查（`cleanupTaskConflictLocked`）**：[cleanup.go:742](../../internal/engine/cleanup.go#L742) 将遍历退休记录的条件由 `r.cleanup.State != protocol.CleanupComplete` 收敛为 `r.cleanup != nil && r.cleanup.State == protocol.CleanupPending`，避免旧会话 `CleanupUnconfirmed` 残留的 `r.session.Tasks` 阻塞后续合法 `claim` 同一 `TaskID` 的新会话收尾；`cleanupDisplayConflictLocked` 保持现行语义不变（维持同 display ID 复用保护与 `TestRetiredDisplayReusePreventsTaskDeletion`）。
+   - **同步放开已停止退休记录的任务冲突检查（`cleanupTaskConflictLocked`）**：[cleanup.go:742](../../../internal/engine/cleanup.go#L742) 将遍历退休记录的条件由 `r.cleanup.State != protocol.CleanupComplete` 收敛为 `r.cleanup != nil && r.cleanup.State == protocol.CleanupPending`，避免旧会话 `CleanupUnconfirmed` 残留的 `r.session.Tasks` 阻塞后续合法 `claim` 同一 `TaskID` 的新会话收尾；`cleanupDisplayConflictLocked` 保持现行语义不变（维持同 display ID 复用保护与 `TestRetiredDisplayReusePreventsTaskDeletion`）。
 2. **`task_transfers` 确定性回收（`pruneTransfersLocked(now, currentBootID)`）**：
    - `Engine` 缓存最近一次已证实的设备 `lastBootID`（在 `Start`、`beginUIDispatch`、`transferIdentity`、`cleanupIdentity` 成功读取有效 `BootIdentity` 时更新，供锁内调用零 I/O 读取；尚无缓存时为空串，跳过跨 boot 判断）。
-   - `releaseTransferLocked`（[app_transfer.go:136](../../internal/engine/app_transfer.go#L136)）改调 `activeCleanupReferencesTaskLocked`（仅在存在活跃 `CleanupPending` 引用该 `LeafTaskID` 时暂留 `TransferReleased`，否则立即删除）。
+   - `releaseTransferLocked`（[app_transfer.go:136](../../../internal/engine/app_transfer.go#L136)）改调 `activeCleanupReferencesTaskLocked`（仅在存在活跃 `CleanupPending` 引用该 `LeafTaskID` 时暂留 `TransferReleased`，否则立即删除）。
    - `recoveryRetire` 恢复上一代进程落盘的 `e.transfers` 时，将未完成派发的 `TransferPrepared` 归一为 `TransferNotDispatched`、将不确定派发窗口的 `TransferMayDispatch` 归一为 `TransferUnknown`（保留原 `CreatedAt`），避免同 boot 重启后永久占槽。
    - 在 `finishCleanup`、`trimRetiredLocked`、`recoveryRetire`、`housekeeping`（每秒时钟）、`killOwnershipLocked` 以及 `claim`/`handoff` 容量检查前执行 `pruneTransfersLocked(now, e.lastBootID)`：
      - `TransferReleased` / `TransferNotDispatched` / `TransferTerminated`：无活跃 `CleanupPending` 引用其 `LeafTaskID` 即删除。
@@ -199,7 +200,7 @@
      - 收集所有 `task.Ownership == TaskBorrowed` 的 `TaskID`（升序去重，记为 `borrowedIDs`）。
      - 若 `len(borrowedIDs) > 0`：
        - **不撤销会话、不退役 `O`、不启动清理、不写盘、不等待设备**；
-       - 调用 `finishWithError` 后显式补齐响应投影：`TargetReference = reference`、`IncludeSession = true`、`Session = 当前 active 视图`、`Cleanup = nil`（HTTP `409`、`error.code = "end_refused_borrowed"`、`outcome = "not_executed"`、`phase = "admission"`、`Recovery = nil`）；且在 `status(P)` 与重复 `P` 重放（[end.go:190](../../internal/engine/end.go#L190)、[engine.go:1457](../../internal/engine/engine.go#L1457)）中，对 `Outcome == OutcomeNotExecuted && Error.Code == CodeEndBorrowed` 的记录保持 `Cleanup = nil`，不混入后续另一 `P` 结束会话产生的清理快照；
+       - 调用 `finishWithError` 后显式补齐响应投影：`TargetReference = reference`、`IncludeSession = true`、`Session = 当前 active 视图`、`Cleanup = nil`（HTTP `409`、`error.code = "end_refused_borrowed"`、`outcome = "not_executed"`、`phase = "admission"`、`Recovery = nil`）；且在 `status(P)` 与重复 `P` 重放（[end.go:190](../../../internal/engine/end.go#L190)、[engine.go:1457](../../../internal/engine/engine.go#L1457)）中，对 `Outcome == OutcomeNotExecuted && Error.Code == CodeEndBorrowed` 的记录保持 `Cleanup = nil`，不混入后续另一 `P` 结束会话产生的清理快照；
        - `error.details` 携带现有白名单字段：`{"task_ids": borrowedIDs, "retry_parameter": "allow_borrowed"}`；
        - `error.message` 明确提示：“会话仍有从主屏借入的任务未交还，请先用 app.handoff 归还，或传 allow_borrowed=true 强制结束并清理”。
    - 若 `session.State == SessionEnded`（重复 `end` 观测收尾进度）或 `session.Mode == "primary"` 或 `req.AllowBorrowed == true`：不拦截，完全按既有 `end` 语义立即撤权并返回。
@@ -317,24 +318,24 @@ t2c 若中途发生 STOP / 租约到期 / MCP 请求取消 -> 直接撤权收尾
 
 | 文件 | 改动 |
 | --- | --- |
-| [internal/protocol/requests.go](../../internal/protocol/requests.go)、[encode.go](../../internal/protocol/encode.go) | `EndRequest` 新增 `AllowBorrowed bool`；`DecodeEnd` 严格解析可选布尔 `allow_borrowed`（拒 `null`/类型错/未知键）；`EndRequest.Encode` 条件输出 `allow_borrowed` |
-| [internal/protocol/errors.go](../../internal/protocol/errors.go) | 新增 `CodeEndBorrowed = "end_refused_borrowed"` 与 `CodeOpenPrimaryForeground = "open_refused_primary_foreground"`，均映射 HTTP `409` |
-| [internal/android/launch.go](../../internal/android/launch.go) | 区分 `launchFlagsPrimary = "0x18000000"` 与 `launchFlagsVirtual = "0x18800000"`（`displayID > 0` 追加 `FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS`） |
-| [internal/engine/app.go](../../internal/engine/app.go)、[engine.go](../../internal/engine/engine.go) | `Engine` 新增 `lastBootID` 缓存及 `housekeeping` 中的 `pruneTransfersLocked` 调用；`app.go` 新增 `effectiveVirtualOwnershipLocked`（对 `ControlPackage` 返 `TaskShared`）、`reconcileEscapedTasksLocked`（带会话/代次重验、双屏冲突保守保护与在途 `transferProtectsLocked` 守卫）、`evictInactiveOwnedForCapacityLocked`（按切片头顺序淘汰非 live 旧 `TaskOwned`）与 `activeCleanupReferencesTaskLocked` |
-| [internal/engine/app_query.go](../../internal/engine/app_query.go) | `appList` 读取全设备 `TaskList` 后执行逃逸剪枝，按 `effectiveVirtualOwnershipLocked` 投影虚拟屏任务（非控制、非 `borrowed` 一律 `owned`） |
-| [internal/engine/openapp.go](../../internal/engine/openapp.go) | `appOpen` 复用分支保留既有 `borrowed` 归属；新建分支在 `len(prePrimarySamePkg) > 0` 时增设 B2 主屏前台保护；`verifyLaunchedTask` 与 `reconcileOpenVirtualTask` 实现三路双屏归类（新建 `owned` / 吸回 `borrowed` / 留主屏 `application_moved` 且统一 `reused=false`）；新增 `rememberBorrowedTask`（含容量淘汰接入） |
-| [internal/engine/app_close.go](../../internal/engine/app_close.go) | `freezeCloseTargets` 与 `revalidateCloseTarget` 改按实时虚屏软所有权判定并显式对 `ControlPackage` 返 `409 control_ui_on_virtual_display`（放开虚屏 `shell` 任务，保留 `borrowed` 与迁移保护；已逃主屏则拒绝不删并剪枝）；第 184-187 行同步支持 `entry == nil` 的软 `owned` 窗口建立 5 分钟 `closeEligibility` |
-| [internal/engine/app_transfer.go](../../internal/engine/app_transfer.go) | `claimGuardLocked` 改查 `transferBlocksReclaimLocked` 与 `activeCleanupReferencesTaskLocked`（不再被已停止 `retired` 锁死）；`releaseTransferLocked` 改调 `activeCleanupReferencesTaskLocked`；`appClaim` 容量预检接入 `evictInactiveOwnedForCapacityLocked`；`appHandoff` 改按虚屏软所有权放行并补填 `LedgerTransfer.BootID`；新增 `pruneTransfersLocked`（带 `!CreatedAt.IsZero()` 守卫）并接入容量检查与释放路径 |
-| [internal/engine/app_kill.go](../../internal/engine/app_kill.go) | `killOwnershipLocked` 接入逃逸剪枝与 `pruneTransfersLocked`，保留无效/重复 `TaskID` 与包名校验，命中 `elsewhere` 或非软 `owned` 均撤销 `closeEligibility` 且保持 `kill_refused_task_elsewhere` 优先于 `kill_refused_not_owned` |
-| [internal/engine/cleanup.go](../../internal/engine/cleanup.go)、[retirement.go](../../internal/engine/retirement.go) | `removeOwnedTasksIdentity` 首次与近派发重验发现逃逸至他屏任务时从 `owned` 剥离跳过并记 `cleanup.task_escaped`，继续清理其余任务；`cleanupTaskConflictLocked`（`:742`）收敛为仅检查 `r.cleanup.State == CleanupPending`；`recoveryRetire` 归一上一代 `TransferPrepared`/`TransferMayDispatch`；`finishCleanup`/`trimRetiredLocked`/`recoveryRetire` 调用 `pruneTransfersLocked` |
-| [internal/engine/end.go](../../internal/engine/end.go)、[recovery.go](../../internal/engine/recovery.go) | 保留 `Engine.End(agent, p, reference)` 兼容包装，新增 `Engine.EndWithOptions(agent, p, req)`；活跃虚拟会话含 `borrowed` 且 `!AllowBorrowed` 时纯内存返 `409 end_refused_borrowed` 并显式填充 `IncludeSession`/`Session`/`TargetReference`/`Cleanup=nil`（重放与 `status(P)` 保持 `Cleanup=nil`）；`recovery.go` 将 `CodeOpenPrimaryForeground` 加入 `appRefusalCodes`，`endPlan` 对 `CodeEndBorrowed` 返 `nil` |
-| [internal/httpapi/server.go](../../internal/httpapi/server.go) | `end` handler 改调 `s.engine.EndWithOptions(s.cfg.AgentName, p, req)` |
-| [internal/client/client.go](../../internal/client/client.go) | 保留 `End(ctx, ref, opts...)`（默认 `allow_borrowed=false`），新增 `EndWithOptions(ctx, req, opts...)`（支持显式 `allow_borrowed`） |
-| [internal/mcp/schema.go](../../internal/mcp/schema.go)、[server.go](../../internal/mcp/server.go)、[schema_test.go](../../internal/mcp/schema_test.go) | `end` schema 增加 `allow_borrowed` 并精简更新 `end`/`app` 描述（守住 `15000 B` / `17500 B` 发现预算及 `schema_test.go:244-273, 327-333` 矩阵断言）；`prepareCall("end")` 透传 `AllowBorrowed`；`cancelled()` 自动 `end(P)` 显式传 `AllowBorrowed: true` |
-| [internal/eventlog/log.go](../../internal/eventlog/log.go) | 复用既有白名单键（`origin`/`display_id`/`count`/`reason`/`code`），无需新增自由文本键 |
+| [internal/protocol/requests.go](../../../internal/protocol/requests.go)、[encode.go](../../../internal/protocol/encode.go) | `EndRequest` 新增 `AllowBorrowed bool`；`DecodeEnd` 严格解析可选布尔 `allow_borrowed`（拒 `null`/类型错/未知键）；`EndRequest.Encode` 条件输出 `allow_borrowed` |
+| [internal/protocol/errors.go](../../../internal/protocol/errors.go) | 新增 `CodeEndBorrowed = "end_refused_borrowed"` 与 `CodeOpenPrimaryForeground = "open_refused_primary_foreground"`，均映射 HTTP `409` |
+| [internal/android/launch.go](../../../internal/android/launch.go) | 区分 `launchFlagsPrimary = "0x18000000"` 与 `launchFlagsVirtual = "0x18800000"`（`displayID > 0` 追加 `FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS`） |
+| [internal/engine/app.go](../../../internal/engine/app.go)、[engine.go](../../../internal/engine/engine.go) | `Engine` 新增 `lastBootID` 缓存及 `housekeeping` 中的 `pruneTransfersLocked` 调用；`app.go` 新增 `effectiveVirtualOwnershipLocked`（对 `ControlPackage` 返 `TaskShared`）、`reconcileEscapedTasksLocked`（带会话/代次重验、双屏冲突保守保护与在途 `transferProtectsLocked` 守卫）、`evictInactiveOwnedForCapacityLocked`（按切片头顺序淘汰非 live 旧 `TaskOwned`）与 `activeCleanupReferencesTaskLocked` |
+| [internal/engine/app_query.go](../../../internal/engine/app_query.go) | `appList` 读取全设备 `TaskList` 后执行逃逸剪枝，按 `effectiveVirtualOwnershipLocked` 投影虚拟屏任务（非控制、非 `borrowed` 一律 `owned`） |
+| [internal/engine/openapp.go](../../../internal/engine/openapp.go) | `appOpen` 复用分支保留既有 `borrowed` 归属；新建分支在 `len(prePrimarySamePkg) > 0` 时增设 B2 主屏前台保护；`verifyLaunchedTask` 与 `reconcileOpenVirtualTask` 实现三路双屏归类（新建 `owned` / 吸回 `borrowed` / 留主屏 `application_moved` 且统一 `reused=false`）；新增 `rememberBorrowedTask`（含容量淘汰接入） |
+| [internal/engine/app_close.go](../../../internal/engine/app_close.go) | `freezeCloseTargets` 与 `revalidateCloseTarget` 改按实时虚屏软所有权判定并显式对 `ControlPackage` 返 `409 control_ui_on_virtual_display`（放开虚屏 `shell` 任务，保留 `borrowed` 与迁移保护；已逃主屏则拒绝不删并剪枝）；第 184-187 行同步支持 `entry == nil` 的软 `owned` 窗口建立 5 分钟 `closeEligibility` |
+| [internal/engine/app_transfer.go](../../../internal/engine/app_transfer.go) | `claimGuardLocked` 改查 `transferBlocksReclaimLocked` 与 `activeCleanupReferencesTaskLocked`（不再被已停止 `retired` 锁死）；`releaseTransferLocked` 改调 `activeCleanupReferencesTaskLocked`；`appClaim` 容量预检接入 `evictInactiveOwnedForCapacityLocked`；`appHandoff` 改按虚屏软所有权放行并补填 `LedgerTransfer.BootID`；新增 `pruneTransfersLocked`（带 `!CreatedAt.IsZero()` 守卫）并接入容量检查与释放路径 |
+| [internal/engine/app_kill.go](../../../internal/engine/app_kill.go) | `killOwnershipLocked` 接入逃逸剪枝与 `pruneTransfersLocked`，保留无效/重复 `TaskID` 与包名校验，命中 `elsewhere` 或非软 `owned` 均撤销 `closeEligibility` 且保持 `kill_refused_task_elsewhere` 优先于 `kill_refused_not_owned` |
+| [internal/engine/cleanup.go](../../../internal/engine/cleanup.go)、[retirement.go](../../../internal/engine/retirement.go) | `removeOwnedTasksIdentity` 首次与近派发重验发现逃逸至他屏任务时从 `owned` 剥离跳过并记 `cleanup.task_escaped`，继续清理其余任务；`cleanupTaskConflictLocked`（`:742`）收敛为仅检查 `r.cleanup.State == CleanupPending`；`recoveryRetire` 归一上一代 `TransferPrepared`/`TransferMayDispatch`；`finishCleanup`/`trimRetiredLocked`/`recoveryRetire` 调用 `pruneTransfersLocked` |
+| [internal/engine/end.go](../../../internal/engine/end.go)、[recovery.go](../../../internal/engine/recovery.go) | 保留 `Engine.End(agent, p, reference)` 兼容包装，新增 `Engine.EndWithOptions(agent, p, req)`；活跃虚拟会话含 `borrowed` 且 `!AllowBorrowed` 时纯内存返 `409 end_refused_borrowed` 并显式填充 `IncludeSession`/`Session`/`TargetReference`/`Cleanup=nil`（重放与 `status(P)` 保持 `Cleanup=nil`）；`recovery.go` 将 `CodeOpenPrimaryForeground` 加入 `appRefusalCodes`，`endPlan` 对 `CodeEndBorrowed` 返 `nil` |
+| [internal/httpapi/server.go](../../../internal/httpapi/server.go) | `end` handler 改调 `s.engine.EndWithOptions(s.cfg.AgentName, p, req)` |
+| [internal/client/client.go](../../../internal/client/client.go) | 保留 `End(ctx, ref, opts...)`（默认 `allow_borrowed=false`），新增 `EndWithOptions(ctx, req, opts...)`（支持显式 `allow_borrowed`） |
+| [internal/mcp/schema.go](../../../internal/mcp/schema.go)、[server.go](../../../internal/mcp/server.go)、[schema_test.go](../../../internal/mcp/schema_test.go) | `end` schema 增加 `allow_borrowed` 并精简更新 `end`/`app` 描述（守住 `15000 B` / `17500 B` 发现预算及 `schema_test.go:244-273, 327-333` 矩阵断言）；`prepareCall("end")` 透传 `AllowBorrowed`；`cancelled()` 自动 `end(P)` 显式传 `AllowBorrowed: true` |
+| [internal/eventlog/log.go](../../../internal/eventlog/log.go) | 复用既有白名单键（`origin`/`display_id`/`count`/`reason`/`code`），无需新增自由文本键 |
 | `scripts/mcp-probe/` | 同步工具目录指纹、契约 `43` 与 `app_suite.go`、`catalog_test.go`、`app_matrix_test.go`、`result_semantics.go`（覆盖 `end_refused_borrowed`、`allow_borrowed=true`、`open_refused_primary_foreground` 与软所有权） |
-| [release/versions.json](../../release/versions.json) 与生成脚本产物 | 推进 `contract_version` `42 → 43`、拟 `release_version` `0.53.0 → 0.54.0`、`android_version_code` `55 → 56`，运行 `./scripts/generate-version.ps1` |
-| `docs/` 与 [README.md](../../README.md) | 见 §6.5 |
+| [release/versions.json](../../../release/versions.json) 与生成脚本产物 | 推进 `contract_version` `42 → 43`、拟 `release_version` `0.53.0 → 0.54.0`、`android_version_code` `55 → 56`，运行 `./scripts/generate-version.ps1` |
+| `docs/` 与 [README.md](../../../README.md) | 见 §6.5 |
 
 ### 6.2 配置与取值
 
@@ -342,12 +343,12 @@ t2c 若中途发生 STOP / 租约到期 / MCP 请求取消 -> 直接撤权收尾
 | --- | --- | --- |
 | 虚拟屏 `LaunchApp` flags | `0x18800000`（`NEW_TASK \| MULTIPLE_TASK \| EXCLUDE_FROM_RECENTS`） | 主屏保持 `0x18000000`，仅 `displayID > 0` 生效；内部常量，不对外暴露开关 |
 | `end.allow_borrowed` 默认值 | `false` | 与 `app.close.allow_borrowed`、`app.kill.allow_stop_playback` 保持一致的安全默认；仅合法布尔，拒 `null` |
-| `transferUnknownTTL` | `5 * time.Minute` | 与 `closeEligibilityTTL`（[app_eligibility.go:11](../../internal/engine/app_eligibility.go#L11)）同量级；仅在无活跃清理且原会话已结束时触发回收；跨 boot 立即回收 |
+| `transferUnknownTTL` | `5 * time.Minute` | 与 `closeEligibilityTTL`（[app_eligibility.go:11](../../../internal/engine/app_eligibility.go#L11)）同量级；仅在无活跃清理且原会话已结束时触发回收；跨 boot 立即回收 |
 | `session.Tasks` 上限 / `MaxAppTransfers` | 保持 `16` / `16` | 不扩大账本分区预算（仍严守 v5 `64 KiB`）；通过逃逸剪枝与转移回收消除虚假满载 |
 
 ### 6.3 日志与可观测性
 
-- 新增白名单事件（仅使用 [eventlog/log.go](../../internal/eventlog/log.go#L63-L108) 既有允许键，绝不写包名、任务标题、命令或原始输出）：
+- 新增白名单事件（仅使用 [eventlog/log.go](../../../internal/eventlog/log.go#L63-L108) 既有允许键，绝不写包名、任务标题、命令或原始输出）：
   - `cleanup.task_escaped`（`origin`, `display_id`, `count`）：收尾跳过已逃逸至他屏的任务数；
   - `app.tasks_reconciled`（`origin`, `display_id`, `count`）：活跃会话对账剪枝条数（仅 `count > 0` 时记录 `Info`）；
   - `transfer.pruned`（`count`, `reason`：`released`/`boot_changed`/`expired`）：迁移保护池回收计数。
@@ -370,11 +371,11 @@ t2c 若中途发生 STOP / 租约到期 / MCP 请求取消 -> 直接撤权收尾
 
 - **契约前进**：共同 `contract_version` `42 → 43`（`EndRequest` 新增 `allow_borrowed`，新增 `end_refused_borrowed` 与 `open_refused_primary_foreground`，`app` 归属与 `open` 行为语义变化）。
 - **需同步修订的正式文档**：
-  - [docs/interface.md](../../docs/interface.md)：§2 HTTP 409 码表与错误说明、§7 `POST /api/end` 参数与 `end_refused_borrowed` 语义、§12 `POST /api/app` 软所有权、B2 主屏前台保护、三路归类与收尾逃逸口径；
-  - [docs/architecture.md](../../docs/architecture.md)：§3 `app` 折叠块（软所有权、逃逸剪枝、B2 与转移回收）、§6 `end` 借入保护与收尾逃逸跳过、§10 版本号；
-  - [docs/mcp.md](../../docs/mcp.md)：`end` 工具参数/取消语义与 `app` 归属描述、发现预算基线；
-  - [docs/client.md](../../docs/client.md)：`EndWithOptions` 与 `contract_version=43`；
-  - [docs/integration.md](../../docs/integration.md)、[docs/release.md](../../docs/release.md)、[docs/runbook.md](../../docs/runbook.md)、[docs/quickstart.md](../../docs/quickstart.md)、[docs/phone-operations.md](../../docs/phone-operations.md)、[docs/control-protocol.md](../../docs/control-protocol.md)、[README.md](../../README.md)：核对契约版本号与任何涉及 `app`/`end` 归属、清理或强停前置条件的表述，避免漂移。
+  - [docs/interface.md](../../../docs/interface.md)：§2 HTTP 409 码表与错误说明、§7 `POST /api/end` 参数与 `end_refused_borrowed` 语义、§12 `POST /api/app` 软所有权、B2 主屏前台保护、三路归类与收尾逃逸口径；
+  - [docs/architecture.md](../../../docs/architecture.md)：§3 `app` 折叠块（软所有权、逃逸剪枝、B2 与转移回收）、§6 `end` 借入保护与收尾逃逸跳过、§10 版本号；
+  - [docs/mcp.md](../../../docs/mcp.md)：`end` 工具参数/取消语义与 `app` 归属描述、发现预算基线；
+  - [docs/client.md](../../../docs/client.md)：`EndWithOptions` 与 `contract_version=43`；
+  - [docs/integration.md](../../../docs/integration.md)、[docs/release.md](../../../docs/release.md)、[docs/runbook.md](../../../docs/runbook.md)、[docs/quickstart.md](../../../docs/quickstart.md)、[docs/phone-operations.md](../../../docs/phone-operations.md)、[docs/control-protocol.md](../../../docs/control-protocol.md)、[README.md](../../../README.md)：核对契约版本号与任何涉及 `app`/`end` 归属、清理或强停前置条件的表述，避免漂移。
 - 实施提交前由独立只读文档审计 subagent 审核全部受改动的 `docs/` 文件（遵循硬约束第 15 条）。
 
 ---
@@ -421,7 +422,7 @@ t2c 若中途发生 STOP / 租约到期 / MCP 请求取消 -> 直接撤权收尾
 | **`end` `allow_borrowed` 全分支与严格解码** | 1) 活跃虚屏含 `borrowed` 且省略/`allow_borrowed=false` → 零 I/O 返 `409 end_refused_borrowed`（`task_ids` + `retry_parameter="allow_borrowed"`、`IncludeSession=true`、`Session=active`、`Cleanup=nil`），会话保持 `active`、`O` 仍可用；2) 随后新 `P2` 结束会话后，重放/查询原 `P1` 仍保持 `Cleanup=nil`；3) 传 `allow_borrowed=true` → 立即撤权收尾；4) 重复 `end` 已结束会话不拦截；5) STOP / 租约到期 / 断连不受阻；6) `allow_borrowed: null` / 字符串 / 未知键 → `422 invalid_request`；7) MCP 取消包装自动发出的 `end(P)` 带 `allow_borrowed=true` 并在含 `borrowed` 时成功撤权 |
 | **`task_transfers` 回收与活跃清理保护对照** | `CleanupPending` 进行中时同 `TaskID` 的 `claim` 仍返 `task_lifecycle_busy`、`TransferReleased` 暂留保护；清理 `complete`/`unconfirmed` 后 `TransferReleased` 即刻回收、新 `claim` 成功；同 boot 重启后上一代 `TransferPrepared`/`TransferMayDispatch` 经 `recoveryRetire` 归一并按规则回收；跨 boot 与超 5 分钟的 `TransferUnknown`（非零 `CreatedAt`）在 `housekeeping` 与准入前自动回收，连续 20 次迁移不再触发 `app_capacity_exceeded` |
 | **虚拟屏 vs 主屏 `LaunchApp` flags** | `displayID > 0` 发出 `-f 0x18800000`；`displayID == 0` 保持 `-f 0x18000000` |
-| **既有硬所有权契约测试迁移** | 明确同步 [app_lifecycle_test.go:68](../../internal/engine/app_lifecycle_test.go#L68)（未登记虚屏任务由 `shared` 迁为 `owned`）、[app_lifecycle_test.go:520-539](../../internal/engine/app_lifecycle_test.go#L520-L539)（改为验证逃逸剪枝放行与活跃 `CleanupPending` 阻塞双重对照）、[openapp_test.go:324-359](../../internal/engine/openapp_test.go#L324-L359)（`TestAppOpenMovedPrimaryTaskNotOwned` 按 B2 路 2 迁为 `executed` + `TaskBorrowed` + `reused=true`，并补主屏前台拒绝反向对照）、[recovery_entry_test.go](../../internal/engine/recovery_entry_test.go)（补 `CodeOpenPrimaryForeground`、`CodeForegroundUnknown` 与 `CodeEndBorrowed`）、`internal/mcp` 发现字节预算与指纹测试 |
+| **既有硬所有权契约测试迁移** | 明确同步 [app_lifecycle_test.go:68](../../../internal/engine/app_lifecycle_test.go#L68)（未登记虚屏任务由 `shared` 迁为 `owned`）、[app_lifecycle_test.go:520-539](../../../internal/engine/app_lifecycle_test.go#L520-L539)（改为验证逃逸剪枝放行与活跃 `CleanupPending` 阻塞双重对照）、[openapp_test.go:324-359](../../../internal/engine/openapp_test.go#L324-L359)（`TestAppOpenMovedPrimaryTaskNotOwned` 按 B2 路 2 迁为 `executed` + `TaskBorrowed` + `reused=true`，并补主屏前台拒绝反向对照）、[recovery_entry_test.go](../../../internal/engine/recovery_entry_test.go)（补 `CodeOpenPrimaryForeground`、`CodeForegroundUnknown` 与 `CodeEndBorrowed`）、`internal/mcp` 发现字节预算与指纹测试 |
 
 ### 8.2 实机/系统级
 
@@ -485,19 +486,33 @@ t2c 若中途发生 STOP / 租约到期 / MCP 请求取消 -> 直接撤权收尾
 
 ---
 
-## 11. 实现结果（归档时补写）
+## 11. 实现结果
 
-实现提交：`<待补>`。实现与验证记录：`../../verification/app-lifecycle-soft-ownership-and-primary-precedence.md`
+实现提交：`1e7a6e69fcfde72adb9727b863d126ed3722a715`（主实现）与 `0314da7d5852f365effb75a9bf576593e4852eda`（实机缺陷修正）。
+实现与验证记录：[app-lifecycle-soft-ownership-and-primary-precedence.md](../../verification/app-lifecycle-soft-ownership-and-primary-precedence.md)。
 
 ### 11.1 已落地
 
 | 提案条目 | 落点 |
 | --- | --- |
+| §4.1 实时双屏软所有权与对账剪枝 | `internal/engine/app_soft.go`（`effectiveVirtualOwnershipLocked`、`reconcileEscapedTasksLocked`、`evictInactiveOwnedForCapacityLocked`、`activeCleanupReferencesTaskLocked`）；`app_query.go`、`app_close.go`、`app_kill.go`、`app_transfer.go`、`openapp.go` 全部接入 |
+| §4.2 `app.open` B2 与三路归类 | `internal/engine/openapp.go`（`primaryUserZeroTasks`、`primaryForegroundMatches`、`verifyLaunchedTaskV2`、`rememberBorrowedTask`）；复用保留原 `borrowed` |
+| §4.3 `close`/`handoff`/`kill`/`claim` | `app_close.go`、`app_transfer.go`、`app_kill.go` 改用软所有权；控制 App 明确拒绝；`claimGuardLocked` 仅查在途迁移与活跃 `CleanupPending` |
+| §4.4 收尾逃逸跳过与迁移池回收 | `cleanup.go` 逐任务逃逸剥离与 `cleanupTaskConflictLocked` 收敛；`pruneTransfersLocked` 接入 `app_transfer.go`、`retirement.go`、`engine.go`、`cleanup.go` |
+| §4.5 `end.allow_borrowed` | `internal/engine/end.go` `EndWithOptions`、纯内存拒绝与重放省略；`status.go` 同投影；`recovery.go` 新码映射 |
+| 虚屏启动源头减噪 | `internal/android/launch.go` 使用 `0x18800000`；控制 App `ShizukuServiceRules.java` 白名单同步接受该 flag |
+| 协议、客户端、MCP、探针与版本 | `internal/protocol`、`internal/client`、`internal/mcp`、`scripts/mcp-probe`、`release/versions.json` 与生成产物、`docs/`、`README.md` |
+| §8.1 单元测试 | `internal/engine/app_soft_ownership_test.go` 等；engine 16 组 854 项、非引擎 17 包、Android JVM/Vitest |
+| §8.2 实机与发布 | 覆盖安装、场景一/二/三、独立探针与实物哈希见验证记录 §3–§6 |
 
 ### 11.2 与提案不同或未执行
 
 | 项 | 结论与理由 |
 | --- | --- |
+| 控制 App 命令白名单 | 提案声明不修改控制 App 业务逻辑；实机发现 `ShizukuServiceRules` 仅接受 `0x18000000`，新虚屏 flag 被 `RESULT_REJECTED` 拒绝，`app.open` 返回 503。新增 `ShizukuRulesTest` 先红用例后，白名单接受 `0x18000000`/`0x18800000` 并原样传递，其他值仍拒绝。该改动是命令边界适配，未改 App 业务、UI 或固定制品。 |
+| 探针四项 `SKIP` | `-suite app-lifecycle` 的 `app_claim`、`end_refused_borrowed`、`app_soft_ownership`、`open_primary_foreground` 因该次运行无主屏受控任务而 `SKIP`（套件先做整包强停）；同一语义由主代理手工 HTTP 场景一/二/三实测覆盖，未在同一进程内用探针复跑。 |
+| `EXCLUDE_FROM_RECENTS` 实机效果 | 本机 OnePlus/Android 16 的 `dumpsys activity recents` 仍列出虚屏任务；flag 已下发但 ROM 未排除。按提案 §7.2 保留双屏软所有权兜底，未追加实现。 |
+| 实现细节 | `reconcileEscapedTasksLocked` 额外接收 `device.Display` 并在短锁内重验会话/显示代次；借入登记失败返回 `uncertain` 而非伪造 `owned`；`app.list(scope=primary)` 也执行只读剪枝。均不改变提案语义。 |
 
 ---
 
