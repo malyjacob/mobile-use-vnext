@@ -13,7 +13,7 @@ flowchart TB
     end
 
     subgraph MCP["cmd/device-mcp（127.0.0.1:18882/mcp）"]
-        IMCP["internal/mcp<br/>13 工具 · Schema · result v4 / tree v5 · 取消包装"]
+        IMCP["internal/mcp<br/>14 工具 · Schema · result v4 / tree v5 · 取消包装"]
         ICLI["internal/client<br/>强类型 HTTP 客户端 · 预分配 P"]
         IMCP --> ICLI
     end
@@ -35,7 +35,7 @@ flowchart TB
         ENG --> AND
     end
 
-    ICLI -->|HTTP + Bearer + Contract 43| HTTP
+    ICLI -->|HTTP + Bearer + Contract 44| HTTP
     UI <-->|/v1/control/sync & stop| HTTP
     App -.->|监督 stdin/stdout 回执| MCP
     App -.->|监督 & 桥接 Shizuku| SVC
@@ -44,8 +44,8 @@ flowchart TB
 
 ### 依赖边界与隔离设计
 
-- **严格单向组装**：请求链路为 `httpapi → engine →（注入的 Device 接口）android`；`engine` 不直接导入 `internal/android` 或 `internal/store`，而是通过 `cmd` 注入的小接口（`Device`、`Store`、`Projector`、`Differ`、`ImageEncoder`）解耦。
-- **纯算法与纯数据分离**：`internal/device` 仅放原始事实类型（零 I/O、零运行状态）；`internal/observation` 与 `internal/imaging` 为纯函数包，不接触会话、账本与设备；`internal/treetext` 为引擎与 MCP 共用的 `tree v5` 文本编码器；`internal/android` 仅做有界设备 I/O。
+- **严格单向组装**：请求链路为 `httpapi → engine →（注入的 Device 接口）android`；`engine` 不直接导入 `internal/android` 或 `internal/store`，而是通过 `cmd` 注入的小接口（`Device`、`Store`、`Projector`、`Differ`、`ImageEncoder`、`WatchEncoder`）解耦。
+- **纯算法与纯数据分离**：`internal/device` 仅放原始事实类型（零 I/O、零运行状态）；`internal/observation` 与 `internal/imaging` 为纯函数包（含分镜拼图编码），不接触会话、账本与设备；`internal/treetext` 为引擎与 MCP 共用的 `tree v5` 文本编码器；`internal/android` 仅做有界设备 I/O。
 - **适配层隔离**：`internal/mcp` 仅依赖 `protocol` 与 `client`，不访问 `engine`/`android`/`store`；单源英文 `server instructions` 与自包含工具描述由 `server/discover` 及兼容 `initialize` 发布。
 - **存储与日志分离**：`internal/store` 分别维护 `recovery-ledger.json`（只含归属与资源证据）与 `messages.json`（只含待投递消息正文）；`internal/eventlog` 有界 1024 条且仅收白名单字段，队列满丢弃计数，绝不阻塞 STOP。
 - **进程锁与单实例**：`device-service` 启动时在固定运行目录取得 `flock` 进程锁后才加载账本与接触设备；抢锁失败以退出码 `3` 退出。
@@ -94,7 +94,7 @@ stateDiagram-v2
 ### O（观察）
 
 - 公开状态：`ready`、`claimed`、`retired`、`expired`。
-- 每次成功提交发布一个新 `O`（同时将上一 `ready O` 置为 `retired`，同一会话最多一个 `ready O`）；`act` 在静态检查通过并取得工作位后单向将 `O` 从 `ready` 转为 `claimed`（认领后即使未派发也不归还）。
+- 每次成功提交发布一个新 `O`（同时将上一 `ready O` 置为 `retired`，同一会话最多一个 `ready O`）；`act` 在静态检查通过并取得工作位后单向将 `O` 从 `ready` 转为 `claimed`（认领后即使未派发也不归还）；`snap`/`watch` 的只读图片提交不发布 `O`。
 - 过期由每秒时钟与请求惰性检查共同触发，有效期 `min(本次采集最早读取起点 + 60s, session.expires_at)`；保留上限 `MaxObservations=32`（当前 `O`、认领中 `O` 与基线池内基线受保护）。
 
 ### P（操作）
@@ -167,7 +167,15 @@ stateDiagram-v2
 
 ### 只读截图（snap）
 
-`snap` 独占普通工作位执行一次 `ProbeDisplay`（≤5s）→ 按实时 SFID 读源图（≤10s）→ 再探 SFID 校验 → 编码 → 提交，总体上限 25 秒（来源 `CaptureMaxAge=15s`）。成功仅交付顶层 `image`（`read_only=true`），不读树、不发布或消耗 `O`、不续租；重放与 `status(P)` 仅回无图操作摘要。
+`snap` 独占普通工作位执行一次 `ProbeDisplay`（≤5s）→ 按实时 SFID 读取无压缩 Raw 显示帧（≤10s，PNG 字节兼容）→ 再探 SFID 校验 → 编码 → 提交，总体上限 25 秒（来源 `CaptureMaxAge=15s`）。成功仅交付顶层 `image`（`read_only=true`），不读树、不发布或消耗 `O`、不续租；重放与 `status(P)` 仅回无图操作摘要。
+
+### 连续画面观察（watch）
+
+`watch(reference, fps, frames)` 独占普通工作位，在单次调用内按绝对节拍采集 `2–12` 帧（`fps ∈ {0.5,1,2}`，默认 `1`/`6`）：采样前 `ProbeDisplay` 固定目标 SFID，每帧读入后立即缩入目标格并释放原始 Raw 缓冲；采样末再次核验显示身份，按实际帧数选择紧凑网格，将各格拼成一张带 `#1..#N` 角标的分镜 JPEG。工作期限为计划跨度 + `15s`（最长 37s）。
+
+- **只读边界**：不读树、不发布或消费 `O`、不确认基线、不续租、不改 `revision`；成功只交付 `Result.Watch` 摘要与顶层 `image`，重复 `P` 与 `status(P)` 永不携带图片。
+- **帧时间事实**：`frame_offsets_ms` 以采样起点 `t0` 为零点，按真实 `captured_at` 计算；慢帧越过下一拍时记 `dropped_frames` 并推进，不把理想节拍伪装成真实采集时间。
+- **取消与提交**：STOP/撤权/取消立即中断采样循环，按 `revoked` > `cancelled` > `work_deadline` 冻结且不交付部分图片；成功提交要求有效帧 `>= 2`、结束显示核验通过、末帧年龄 `<= CaptureMaxAge` 且分镜 JPEG `<= 2 MiB`。
 
 ---
 
@@ -214,9 +222,15 @@ flowchart LR
 
 </details>
 
+### 截图抓取与分镜编码
+
+`snap`、`watch`、`observe(image=true)`、`wait_for(image=true)` 与 `act(image=true)` 共用一条采集链路：Android 侧以无压缩 `screencap -d <sfid>` 读取当前显示帧（`RGBA_8888`/`RGBX_8888`，`16` 字节 colorspace 头或旧 `12` 字节头），经 Shizuku 管道直传 Go；Java 读缓冲按实际字节长度交付，避免大帧二次拷贝，并把截图进程期限到期与管道读取超时区分为明确超时事实。Go 侧按 `24 MiB` 与 `16,000,000` 像素上限校验，严格匹配头部宽高、格式与字节长度，`RGBX_8888` 的 X 字节按不透明处理；PNG 字节继续兼容解码。
+
+缩放使用直接 `[]byte` RGBA 切片重采样（不再逐像素走 `image.Image` 接口），单次等比缩小后编码 JPEG，不放大、不旋转。单帧输出预算保持长边 `1024px`、质量 `80`、`512 KiB`；`watch` 分镜使用独立的 `WatchMaxLongSide=2048`、`WatchQuality=75`、`WatchMaxBytes=2 MiB`，网格、间距与角标规则见 [接口契约 §5.2](interface.md#52-post-apiwatch)。
+
 ### 图片附加材料
 
-`observe(image=true)` 与 `act(image=true)` 在同一采集流程内先确认显示身份、以运行时 SFID 读源图再重验显示身份后取树并做单次等比缩小与 JPEG 编码（`act` 先做收敛采样再读图并刷新一帧树）。核心树失败不发布 `O`（图片成功仅给 `read_only=true` 只读图）；树有效而图失败发 `status=partial`、`missing=["image"]` 的合法 `O`。`actionable_until` 取图树更早起点计算；不提供历史图片留存与补取。
+`observe(image=true)` 与 `act(image=true)` 在同一采集流程内先确认显示身份、按运行时 SFID 读取上述 Raw 显示帧、再重验显示身份后取树，并做单次等比缩小与 JPEG 编码（`act` 先做收敛采样再读图并刷新一帧树）。核心树失败不发布 `O`（图片成功仅给 `read_only=true` 只读图）；树有效而图失败发 `status=partial`、`missing=["image"]` 的合法 `O`。`actionable_until` 取图树更早起点计算；不提供历史图片留存与补取。
 
 ### full/delta 与基线池
 
@@ -228,11 +242,11 @@ flowchart LR
 
 ## 5. 工作位置与并发
 
-- **单工作位置 · 无队列**：设备同时仅执行一项普通工作（`start`/`observe`/`snap`/`wait_for`/`act`/`app`/`shell`），冲突立即返回 `409 device_busy`（同一 Agent 附 `blocking_operation_id`）。`end`、STOP、`status` 与 `/v1/control/sync` 不占普通工作位置。
+- **单工作位置 · 无队列**：设备同时仅执行一项普通工作（`start`/`observe`/`snap`/`watch`/`wait_for`/`act`/`app`/`shell`），冲突立即返回 `409 device_busy`（同一 Agent 附 `blocking_operation_id`）。`end`、STOP、`status` 与 `/v1/control/sync` 不占普通工作位置。
 - **5 秒逻辑交接上限**：会话撤权后旧 work、UI 与 shell 进入退休记录，旧逻辑交接最多等待 5 秒（提前取得终结证据则提前释放，到期强制冻结并脱离当前工作位）。交接仅封闭逻辑派发与提交权，不保证物理调用已撤回。
 - **单次输入窗口**：每次 UI 派发只有一个窗口（`may_dispatch` → `terminated`/`not_dispatched`/`unknown`），调用返回即关闭，不阻塞后续 `observe`/`act`。
 - **受管 `shell` 唯一跨调用屏障**：受管 shell 工作位期限为 `timeout + 90s`（`timeout` 1–900s，默认 60s），屏障上限 `run.DeadlineAt + cfg.ShellConfirmTimeout + 3s`（派发时 `dispatch_at + 53s + timeout`，启动后收敛 `start_at + timeout`）；超时/到界未证实结束时以 `termination=unknown` 封闭并让位（活动会话常规租期同次补至 `max(expires_at, settle_at + 120s)`，其中工作位到期让位按 `work_deadline` 计算 `settle_at`；身份移入单槽孤儿位供收尾再试一次终止）。
-- **工具工作上下文上限**：`start` 40s、`observe` 35s、`wait_for` `timeout + 40s`（41–80s，含 35s 固定验证采集预留）、`act`/`app` 变更约 50s、`app` 查询 30s、`shell` `timeout + 90s`。其他工作 `work.Deadline` 到期仅冻结该 `P`，不撤销会话。
+- **工具工作上下文上限**：`start` 40s、`observe` 35s、`snap` 25s、`watch` 计划跨度 + `15s`（最长 37s）、`wait_for` `timeout + 40s`（41–80s，含 35s 固定验证采集预留）、`act`/`app` 变更约 50s、`app` 查询 30s、`shell` `timeout + 90s`。其他工作 `work.Deadline` 到期仅冻结该 `P`，不撤销会话。
 
 ---
 
@@ -294,12 +308,13 @@ flowchart LR
 | **滚动效果** | `effect.state` | `observed`/`not_observed`/`unknown`（仅 `scroll` 与其 `P` 视图，判据见 [接口契约 §11](interface.md#11-数据对象)） |
 | **观察结果** | `observation.status` | `complete`/`partial`/`failed`（后观察失败不改判主 `executed`） |
 | **条件等待** | `wait.*` | `trigger`/`matched`/`elapsed_ms`（不保证返回后页面不再变化） |
+| **连续采样** | `watch.*` | 帧率、请求/实际/掉帧数、网格、耗时与各帧相对时间；不表示像素差异或业务结果 |
 | **观察质量** | `observation.quality` | `state`/`samples`/`stop_reason`（材料事实，不限制输入授权） |
 | **树变化与提示** | `tree_change` / `hint` | 只读变化归类与核对建议（`hint` 与 `recovery` 正交，受控 `scroll` 明确 `effect` 且无视觉分类时抑制 `snap`） |
 | **图片附件** | `observation.image` | 元数据与受控错误（图失败不改写树与主动作） |
 | **会话与收尾** | `session.state` / `cleanup.*` | 会话生命周期与异步物理释放证据 |
 
-**白名单事件日志**：`internal/eventlog` 仅记录白名单枚举、ID、布尔、计数与耗时（单行截断），涵盖 `ui.window_closed`、`scroll.*`、`act.target`/`act.point`、`baseline_pool`、`engine.text.focus`/`verify` 等事件；树、差异、坐标、输入值、回读值、命令输出、消息正文与异常文本一律禁止入志（未入白名单的键会被静默丢弃）。
+**白名单事件日志**：`internal/eventlog` 仅记录白名单枚举、ID、布尔、计数与耗时（单行截断），涵盖 `ui.window_closed`、`scroll.*`、`act.target`/`act.point`、`baseline_pool`、`engine.text.focus`/`verify`、`watch.finished` 等事件；除通用操作 ID、工具与相态字段外，`watch.finished` 只记录 `fps`、`requested_frames`/`captured_frames`/`dropped_frames`、`elapsed_ms` 与输出 `width`/`height`/`bytes`，网格 `cols`/`rows` 与各帧时间戳仅存在于 `WatchResult`。树、差异、坐标、输入值、回读值、命令输出、消息正文与异常文本一律禁止入志（未入白名单的键会被静默丢弃）。
 
 ---
 
@@ -311,4 +326,4 @@ flowchart LR
 
 ### 发布
 
-版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.54.0` / 契约 `43` / versionCode `56`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成并校验双清单（包含 `13` 工具的 `scripts/toolcatalog` 指纹，`-AllowDirtySource` 不可通过 `-VerifyOnly` 门禁）；`./scripts/verify-manifest.ps1` 拒绝脏工作树、提交不匹配或缺失产物的清单。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。
+版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.55.0` / 契约 `44` / versionCode `57`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成并校验双清单（包含 `14` 工具的 `scripts/toolcatalog` 指纹，`-AllowDirtySource` 不可通过 `-VerifyOnly` 门禁）；`./scripts/verify-manifest.ps1` 拒绝脏工作树、提交不匹配或缺失产物的清单。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。

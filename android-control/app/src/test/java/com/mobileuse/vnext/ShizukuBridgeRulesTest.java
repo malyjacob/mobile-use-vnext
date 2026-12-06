@@ -1,9 +1,12 @@
 package com.mobileuse.vnext;
 
+import com.mobileuse.vnext.shizuku.ShizukuServiceRules;
+
 /**
  * Pure JVM tests for {@link ShizukuBridgeRules}: split JSON frame bounds,
- * 30s command timeout vs 10s prepare_display bound, payload flags, and
- * Proposal 06 request parameter validation.
+ * 30s command timeout vs 10s prepare_display bound, payload flags,
+ * Proposal 06 request parameter validation, and the screenshot-only timeout
+ * fact.
  */
 public final class ShizukuBridgeRulesTest {
 
@@ -13,6 +16,8 @@ public final class ShizukuBridgeRulesTest {
     public static void main(String[] args) {
         testFrameAndTimeoutBounds();
         testKnownKindsAndUploads();
+        testScreenshotTimeoutStatus();
+        testBoundedStreamBuffer();
         testProposal06Parameters();
         System.out.println("ShizukuBridgeRulesTest passed");
     }
@@ -104,6 +109,41 @@ public final class ShizukuBridgeRulesTest {
         check(chkAction != null && "check".equals(chkAction.op), "resolves to check op");
         check(ShizukuBridgeRules.resolveShellTerminateAction(RUN_ID + " bogus") == null,
                 "invalid terminate rejected");
+    }
+
+    private static void testScreenshotTimeoutStatus() {
+        check("timeout".equals(ShizukuBridgeRules.STATUS_TIMEOUT),
+                "screenshot timeout token is timeout");
+        check(ShizukuBridgeRules.isScreenshotTimeout(
+                ShizukuServiceRules.SCREENSHOT_TIMEOUT_RESULT, false),
+                "the service process deadline is a screenshot timeout");
+        check(ShizukuBridgeRules.isScreenshotTimeout(0, true),
+                "a timed-out pipe reader is a screenshot timeout");
+        check(!ShizukuBridgeRules.isScreenshotTimeout(-1, false),
+                "a rejection is not a timeout");
+        check(!ShizukuBridgeRules.isScreenshotTimeout(-3, false),
+                "overflow is not a timeout");
+        check(!ShizukuBridgeRules.isScreenshotTimeout(0, false),
+                "a successful process is not a timeout");
+    }
+
+    private static void testBoundedStreamBuffer() {
+        int growthThreshold = 256 << 10;
+        int limit = growthThreshold + 3;
+        ShizukuBridgeRules.StreamBuffer buffer = new ShizukuBridgeRules.StreamBuffer(limit);
+        byte[] first = new byte[growthThreshold];
+        first[0] = 17;
+        check(buffer.readLimit() == limit + 1, "leaves room to detect overflow");
+        check(buffer.append(first, first.length), "initial capacity accepts one chunk");
+        check(buffer.append(new byte[]{21}, 1), "buffer grows at the initial capacity");
+        byte[] reply = buffer.array();
+        check(reply.length == limit && buffer.length() == growthThreshold + 1,
+                "capacity is bounded separately from transmitted bytes");
+        check(reply[0] == 17 && reply[growthThreshold] == 21, "growth preserves content");
+        check(buffer.append(new byte[]{22, 23}, 2), "accepts exact limit");
+        check(buffer.array() == reply && reply[limit - 1] == 23, "reply borrows the backing bytes");
+        check(buffer.readLimit() == 1 && !buffer.append(new byte[]{24}, 1), "one excess byte is rejected");
+        check(buffer.length() == limit && buffer.array() == reply, "overflow preserves prior content");
     }
 
     private static void check(boolean condition, String message) {

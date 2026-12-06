@@ -2,8 +2,8 @@
 
 > **把整套 Android AI 控制能力装进一个 APK —— 独立后台虚拟屏运行、只读实时预览、低 Token 树差分、物理级即时 STOP，原生开箱支持 Streamable HTTP MCP。**
 
-![Release](https://img.shields.io/badge/release-v0.54.0-2563eb?style=flat-square)
-![Contract](https://img.shields.io/badge/contract-v43-0ea5e9?style=flat-square)
+![Release](https://img.shields.io/badge/release-v0.55.0-2563eb?style=flat-square)
+![Contract](https://img.shields.io/badge/contract-v44-0ea5e9?style=flat-square)
 ![Android](https://img.shields.io/badge/Android-16%2B%20(API%2036)%20%7C%20ARM64-3ddc84?style=flat-square)
 ![Go](https://img.shields.io/badge/Go-1.27.1%20(jsonv2)-00add8?style=flat-square)
 ![MCP](https://img.shields.io/badge/MCP-Streamable%20HTTP-7c3aed?style=flat-square)
@@ -25,11 +25,12 @@
 | 核心能力 | 带给你的实际价值 |
 | --- | --- |
 | **📱 独立虚拟屏 + 只读实时预览** | AI 在后台独立虚拟屏中运行任务，**不抢占、不打扰**你正在使用的主屏幕；开启「虚拟屏实时预览」后可随时全屏或悬浮小窗“监工”，也支持一键切换到「主屏共享」。 |
+| **🎞️ Raw 抓帧 + 连续画面观察** | 底层截图改为无压缩 Raw RGBA/RGBX 直采与直接切片缩放，单帧读取更快；`watch` 在单次调用内按 `0.5`/`1`/`2 fps` 采 `2–12` 帧，返回带 `#1..#N` 帧号的单张分镜 JPEG（长边 ≤`2048px`），并在摘要中给出相对时间偏移，适合看视频、动画与加载过程。 |
 | **📦 单 APK 端上自部署** | 正式签名 APK 内嵌 Go 设备服务、`device-mcp` 与固定 `u2.jar` / `applist.dex`。手机打开 App 即可一键启停双服务，无需在手机折腾 Python、Node 或手工后台脚本。 |
-| **🪶 Compact 压缩树 + 多基线 Delta** | 自动裁剪装饰图、细条与匿名包装壳，合并无字可点击容器为 `button`，并用 5 槽位基线池 + `tree v5` 差分压缩传输，**大幅减少界面树 Token 消耗**；需要确认画面时随时按需附带 JPEG 截图。 |
+| **🪶 Compact 压缩树 + 多基线 Delta** | 自动裁剪装饰图、细条与匿名包装壳，合并无字可点击容器为 `button`，并用 5 槽位基线池 + `tree v5` 差分压缩传输，**大幅减少界面树 Token 消耗**；需要确认画面时按需附带 JPEG 截图或连续分镜。 |
 | **🛑 三路物理级即时 STOP** | App 首页底部按钮、通知栏常驻控制、桌面悬浮窗统一绑定独立 `/v1/control/stop` 边界。按下立即撤权、终止新派发并释放/回收虚拟屏资源，不等待网络或后台清理。 |
 | **🎯 零猜测 `O/P` 一次性授权** | 每次观察分配唯一 `O`、每次操作绑定唯一 `P`，动作派发前实时重验（支持 150ms 瞬态复检与无感换绑自愈），杜绝大模型“对着过期页面瞎点”。 |
-| **🔌 原生 MCP + 严格 REST API** | 手机回环原生暴露 13 个正交 MCP 工具（Streamable HTTP）与严格 `encoding/json/v2` HTTP API，支持手机本地 AI 客户端与电脑端 Agent 经 ADB 转发接入。 |
+| **🔌 原生 MCP + 严格 REST API** | 手机回环原生暴露 14 个正交 MCP 工具（Streamable HTTP）与严格 `encoding/json/v2` HTTP API，支持手机本地 AI 客户端与电脑端 Agent 经 ADB 转发接入。 |
 
 ---
 
@@ -55,7 +56,7 @@ flowchart LR
 
         Rikka -->|Streamable HTTP + Bearer| MCP
         ADB -->|Streamable HTTP + Bearer| MCP
-        ADB -.->|裸 HTTP + Contract 43| Engine
+        ADB -.->|裸 HTTP + Contract 44| Engine
         MCP -->|Go Client| Engine
         App <-->|"/v1/control/sync · stop"| Engine
         Engine <-->|"Unix Socket + 固定 u2.jar / applist.dex"| Shizuku
@@ -71,7 +72,7 @@ flowchart LR
 | --- | --- | --- |
 | **普通用户 / 想快速体验手机 AI 控机** | **[零基础安装与接入教程](docs/quickstart.md)** | Shizuku 官方渠道与视频教程、APK 安装授权清单、RikkaHub 手机直连步骤、电脑端一键配置 Agent 提示词 |
 | **AI 开发者 / MCP 宿主集成者** | **[Agent 接入指南](docs/integration.md)** | Streamable HTTP 配置、三种结果模式（`text`/`both`/`structured`）、`O/P` 恢复与典型调用链路 |
-| **脚本 / Go SDK 调用方** | **[接口契约](docs/interface.md)** · **[Go 客户端](docs/client.md)** | 13 个工具完整 JSON 协议、错误码、严格 JSON 约束与 `internal/client` 用法 |
+| **脚本 / Go SDK 调用方** | **[接口契约](docs/interface.md)** · **[Go 客户端](docs/client.md)** | 14 个工具完整 JSON 协议、错误码、严格 JSON 约束与 `internal/client` 用法 |
 | **运维 / 构建与源码贡献者** | **[运行手册](docs/runbook.md)** · **[发布与回退](docs/release.md)** · **[架构设计](docs/architecture.md)** | 清单核验构建、Windows 独立探针验收、手机私有存储布局、并发与恢复屏障原理 |
 
 ---
@@ -85,7 +86,7 @@ flowchart LR
 | 接入入口 | 手机本机直连地址 | 电脑经 ADB 转发地址 | 请求认证与契约头 |
 | --- | --- | --- | --- |
 | **Streamable HTTP MCP（推荐）** | `http://127.0.0.1:18882/mcp` | `http://127.0.0.1:18883/mcp` | `Authorization: Bearer <接入密钥>` |
-| **裸 HTTP REST API** | `http://127.0.0.1:18880/api/<tool>` | `http://127.0.0.1:18881/api/<tool>` | `Authorization: Bearer <接入密钥>` + `X-Mobile-Use-Contract: 43` |
+| **裸 HTTP REST API** | `http://127.0.0.1:18880/api/<tool>` | `http://127.0.0.1:18881/api/<tool>` | `Authorization: Bearer <接入密钥>` + `X-Mobile-Use-Contract: 44` |
 
 电脑端端口转发命令：
 
@@ -98,9 +99,9 @@ adb forward tcp:18883 tcp:18882
 
 ---
 
-## 13 个核心工具能力全景
+## 14 个核心工具能力全景
 
-所有 Agent 能力通过同一套 13 个正交工具暴露（同时支持 MCP 与 `POST /api/<tool>`）：
+所有 Agent 能力通过同一套 14 个正交工具暴露（同时支持 MCP 与 `POST /api/<tool>`）：
 
 | 类别 | 工具 | 作用简述 |
 | --- | --- | --- |
@@ -110,6 +111,7 @@ adb forward tcp:18883 tcp:18882
 | | `end` | 撤销会话授权并触发异步物理收尾（释放虚拟屏、清理自有任务），不阻塞等待；仍有未交还借入任务时默认返回 `end_refused_borrowed`，可先 `handoff` 或传 `allow_borrowed=true`（后者允许异步收尾移除仍在私屏、通过清理校验的借入任务，需保留时先归还） |
 | **观察与等待** | `observe` | 采集当前界面树，支持多基线增量 `delta`、强制 `full=true`、延迟 `wait_ms` 与附图 `image=true` |
 | | `snap` | 立即对当前会话屏读取一张只读 JPEG 截图，不读树、不发布新 `O`、不消耗原 `O` |
+| | `watch` | 在单次调用内按 `0.5`/`1`/`2 fps` 连续采集 `2–12` 帧（默认 `1 fps`、`6` 帧），拼成单张带 `#1..#N` 帧号的分镜 JPEG（长边 ≤`2048px`），由 `watch.frame_offsets_ms` 给出实际采集偏移；不读树、不发布或消费 `O`、不续租 |
 | | `wait_for` | 在服务端独占等待节点文字出现/消失（`query`/`absent_query`）或界面连续 3 帧稳定（`stable`） |
 | | `inspect` | 对保留中的历史 `O` 查看完整未裁剪节点树（`detailed` 四元坐标）、指定 `node` 子树或关键字 `query` |
 | **界面与系统操控** | `act` | 执行 `tap`、`long_press`、`text`（含自动聚焦与写入读回确认）、`scroll`（智能容器/轴向委托与 `effect` 位移检测）、`swipe` 与 `key` |
@@ -124,13 +126,14 @@ adb forward tcp:18883 tcp:18882
 
 ## 环境要求与设计边界
 
-- **版本基线**（定义于 [release/versions.json](release/versions.json)）：发行版本 `0.54.0` · 共同契约 `43` · Android versionCode `56`。
+- **版本基线**（定义于 [release/versions.json](release/versions.json)）：发行版本 `0.55.0` · 共同契约 `44` · Android versionCode `57`。
 - **手机环境**：ARM64（`arm64-v8a`）、**Android 16（API 36）或更高版本**、已启动并授权的 Shizuku（Shell UID 2000 与 Root UID 0 均支持虚拟屏与主屏模式）。
 - **工具链要求**（源码构建）：Go `1.27.1`（启用 `GOEXPERIMENT=jsonv2`，构建目标 `linux/arm64`、`CGO_ENABLED=0`）、JDK 17、Android SDK 平台 `37.0` + build-tools `36.0.0`、Node 24 + pnpm 11。
 - **清晰边界**：
   - 仅监听本机回环地址，不对外暴露未授权网络端口；正式 APK 的 MCP `allowed_origins` 为空（拒绝带 `Origin` 的浏览器跨域调用）。
   - 消息队列不提供 Agent 已读回执、历史补取或定时发送。
   - 不提供历史图片缓存/补取、图片差异比较或自定义压缩质量/尺寸参数。
+  - 连续观察上限为 `2 fps`、`12` 帧；分镜图长边 ≤`2048px`、上限 `2 MiB`；单屏 Raw 帧超过 `24 MiB`（约 `629` 万像素）无法采集，DRM/`FLAG_SECURE` 受保护画面与音频不在采集范围。
   - 覆盖安装或轮换接入密钥后，MCP 宿主需重新连接并刷新工具目录。
 
 ---
@@ -149,7 +152,7 @@ internal/engine/        唯一业务权威：会话、O/P、工作位置、STOP�
 internal/android/       Shizuku 通信、u2 JSON-RPC、固定制品校验与受管执行链
 internal/httpapi/       认证 HTTP 接入、/api/<tool>、控制端同步与最小 STOP
 internal/client/        强类型 Go HTTP 客户端（预分配 P、结构化结果、图片解码）
-internal/mcp/           13 工具注册、Schema、result v4 投影、取消包装与 HTTP 门禁
+internal/mcp/           14 工具注册、Schema、result v4 投影、取消包装与 HTTP 门禁
 internal/store/         原子恢复账本（v5）与有界 Agent 消息存储（单写者）
 internal/eventlog/      有界字段白名单事件日志
 android-control/        Java 控制 App（com.mobileuse.vnext）、Web 控制台与构建入口
@@ -194,7 +197,7 @@ maintenance/            工程流程、决策记录、提案与验证记录
 
 - **[零基础安装与接入教程](docs/quickstart.md)**：面向非编程人员！涵盖 Shizuku 渠道与视频激活、APK 安装授权、RikkaHub 手机直连及电脑端 AI 自动配置提示词。
 - **[Agent 接入指南](docs/integration.md)**：MCP / 裸 HTTP 接入配置、三种结果模式（`text`/`both`/`structured`）、`act` / `wait_for` / `app` / `shell` / `snap` 实战与错误恢复速查。
-- **[MCP 入口](docs/mcp.md)**：Streamable HTTP 规范、13 工具 Schema 与预算、`result v4` / `tree v5` / `inspect v3` / `shell v2` 文本协议详解与取消语义。
+- **[MCP 入口](docs/mcp.md)**：Streamable HTTP 规范、14 工具 Schema 与预算、`result v4` / `tree v5` / `inspect v3` / `shell v2` 文本协议详解与取消语义。
 - **[Go 客户端](docs/client.md)**：`internal/client` 的构造发现、预分配 `P`、结构化错误与图片解码边界。
 
 ### 运维与工程规范

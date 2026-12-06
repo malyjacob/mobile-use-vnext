@@ -18,7 +18,7 @@ sequenceDiagram
     C->>S: 1. status({}) — 确认 can_start=true
     C->>S: 2. start({}) — 获取会话与首个 full 观察 O1
     loop 交互循环（每次 act 消耗当前 ready O 并返回新 O）
-        C->>S: 3. act(reference=O1, ...) / wait_for / observe / snap
+        C->>S: 3. act(reference=O1, ...) / watch / wait_for / observe / snap
         S-->>C: 返回执行结果 + 新观察 O2（或按 hint=snap/wait_for 只读核对）
     end
     C->>S: 4. end(reference=P_or_O) — 撤权并启动异步收尾
@@ -40,7 +40,7 @@ adb forward tcp:18881 tcp:18880
 adb forward tcp:18883 tcp:18882
 ```
 
-- **认证头**：两个入口均使用 `Authorization: Bearer <接入密钥>`；裸 HTTP 工具请求还必须携带 `X-Mobile-Use-Contract: 43`。
+- **认证头**：两个入口均使用 `Authorization: Bearer <接入密钥>`；裸 HTTP 工具请求还必须携带 `X-Mobile-Use-Contract: 44`。
 - **密钥轮换**：轮换后旧密钥立即失效，须从控制 App 复制新密钥并重新配置所有调用方，详见 [手机侧运维](phone-operations.md#6-凭据与轮换)。
 - **回环隔离**：服务仅监听 `127.0.0.1`，请保持宿主配置私有，不要将端口或凭据暴露到局域网或公网。
 
@@ -72,9 +72,9 @@ adb forward tcp:18883 tcp:18882
 
 1. 完全退出并重启 MCP 客户端或宿主进程；
 2. 触发 `server/discover` 与 `tools/list`；
-3. 确认存在固定 **13 个工具**：`start`、`status`、`observe`、`snap`、`wait_for`、`act`、`inspect`、`keepalive`、`end`、`app`、`notify`、`shell`、`diagnose`（其中 `status`、`inspect`、`diagnose`、`snap` 发布 `annotations.readOnlyHint=true`）。
+3. 确认存在固定 **14 个工具**：`start`、`status`、`observe`、`snap`、`wait_for`、`act`、`inspect`、`keepalive`、`end`、`app`、`notify`、`shell`、`diagnose`、`watch`（其中 `status`、`inspect`、`diagnose`、`snap`、`watch` 发布 `annotations.readOnlyHint=true`）。
 
-MCP 服务在 `server/discover` 与兼容 `initialize` 响应中发布同一份精简英文 `server instructions`（聚焦跨工具流、信号判读、恢复与租期）；13 个工具描述自身也以英文自包含核心前提、参数分流与恢复边界。处理文本观察时，客户端需保留仍可能被引用的历史 full 树，按 `delta.base` 独立重建当前树（不可叠加到上一份 delta 上）。
+MCP 服务在 `server/discover` 与兼容 `initialize` 响应中发布同一份精简英文 `server instructions`（聚焦跨工具流、信号判读、恢复与租期）；14 个工具描述自身也以英文自包含核心前提、参数分流与恢复边界。处理文本观察时，客户端需保留仍可能被引用的历史 full 树，按 `delta.base` 独立重建当前树（不可叠加到上一份 delta 上）。
 
 <details>
 <summary>展开查看：act（scroll/text）与基线池的 MCP 关键行为边界</summary>
@@ -156,7 +156,7 @@ MCP 适配器提供三种结果表示模式，三者承载**完全相同的事�
 
 ```text
 Authorization: Bearer <接入密钥>
-X-Mobile-Use-Contract: 43
+X-Mobile-Use-Contract: 44
 Content-Type: application/json; charset=utf-8
 ```
 
@@ -164,7 +164,7 @@ Content-Type: application/json; charset=utf-8
 $accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
     Authorization           = "Bearer $accessToken"
-    'X-Mobile-Use-Contract' = '43'
+    'X-Mobile-Use-Contract' = '44'
 }
 Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
   -Headers $headers -ContentType 'application/json' -Body '{}'
@@ -293,6 +293,25 @@ $snap.image.screen       # 准入时会话绑定显示的几何快照
 - **响应与重放**：成功仅含 `operation_id` 与顶层 `image`（`read_only=true`、`media_type=image/jpeg`）；重复 `P` 或 `status(P)` 只回无图操作摘要。需同时取树和图用 `observe(image=true)`，条件就绪后取图用 `wait_for(image=true)`。
 - **失败码**：`display_unavailable`、`stale_screen`、`image_capture_failed`、`image_stale`、`control_revoked` 等；取消请求仅终止本次读取，不撤销会话。
 
+### 3.5 `watch` 连续观察动态画面
+
+需要看视频、动画、加载过程等连续画面时，用一次 `watch` 代替连发 `snap`：
+
+```powershell
+$watch = Invoke-RestMethod http://127.0.0.1:18881/api/watch -Method Post `
+  -Headers $headers -ContentType 'application/json' `
+  -Body '{"reference":"O4821_72","fps":1,"frames":6}'
+$watch.watch.frame_offsets_ms   # 各帧相对采样起点的毫秒偏移
+$watch.watch.captured_frames    # 实际采集帧数（成功时 >= 2）
+[IO.File]::WriteAllBytes("watch.jpg", [Convert]::FromBase64String($watch.image.base64))
+```
+
+- **参数**：`reference` 必填（`O` 或 `P`）；`fps` 为闭合集合 `0.5`/`1`/`2`（默认 `1`），`frames` 为 `2–12` 整数（默认 `6`）；计划跨度 `(frames-1) × 节拍` 覆盖 `0.5s–22s`。
+- **交付**：成功返回一张带 `#1..#N` 帧号的分镜 JPEG（长边 ≤`2048px`、≤`2 MiB`）与 `watch` 摘要；`frame_offsets_ms` 是真实采集时刻（不是理想节拍），可直接用于判断画面变化的时间关系。需要细看某一帧时暂停后用 `snap`。
+- **只读边界**：不读树、不发布或消费 `O`、不续租；原 `O` 继续有效，后续 `act` 可直接使用。采样期间独占普通工作位，其他普通工具返回 `409 device_busy`。
+- **失败与取消**：有效帧不足 2 帧或单帧读取超时返回 `503 image_capture_failed`；帧尺寸与快照不符或会话显示状态变化返回 `409 stale_screen`；首探失败或末次 SFID 核验失败返回 `503 display_unavailable`；STOP/`end`/取消立即中断循环且不交付任何图片。DRM/`FLAG_SECURE` 画面会呈黑屏，属系统安全层限制。
+- **MCP**：文本模式在 `result v4` 中输出 `watch fps=… frames=<captured>/<requested> dropped=… grid=…x… elapsed=…ms offsets=…ms` 行与一张 `ImageContent`；取消 `watch` 不发 `end`。
+
 ---
 
 ## 4. 错误与恢复映射
@@ -320,6 +339,10 @@ $snap.image.screen       # 准入时会话绑定显示的几何快照
 | `409 observation_expired` / `target_changed` | `O` 过期或目标变化 | `target_changed` 若附带新 `observation`，直接用新 `O` + 新 `P` 重试；否则重新 `observe`。`reason=lineage_changed` 若附 `details.changed_ref`，指向首个缺失公共祖先（`bubble_ancestor` 指向原交互祖先），勿据此直接重放旧动作 |
 | `409 text_submit_not_executed` | `text` 写入已确认、提交确定未派发（`outcome=partial`） | 直接使用结果附带的新 ready `O` 继续（无新 `O` 时按 `recovery` 调 `observe`）；不重放原文字或盲目补 ENTER |
 | `503 delivery_unavailable` | 慢交付额度不足 | 等待既有结果传输完毕后再试 |
+| `503 image_capture_failed` | `watch` 有效帧不足 2 帧、单帧读取超时，或 `snap`/带图采集读图失败 | 确认屏幕未熄灭且未受 DRM 保护；降低 `fps` 或 `frames` 后用新 `P` 重试 |
+| `409 stale_screen` | 帧尺寸与快照不符，或会话显示 ID、代次、尺寸或旋转变化 | 重新 `observe` 取新 `O` 后用新 `P` 重试 |
+| `503 display_unavailable` | 无法探得目标 SFID，或首尾 SFID 不一致 | 确认会话显示可用后用新 `P` 重试 |
+| `503 image_stale` | 末帧超出 15s 时效 | 用新 `P` 重试 |
 | `504 action_result_uncertain` | 输入已派发但结果未知 | 用 `status(P)` 查询或 `observe` 核验现场，不重放动作 |
 | `409 session_not_found` / `operation_not_found` | 引用不属于当前身份或已淘汰 | 重新建立会话 |
 | `409 operation_unknown` | 原 `P` 已不可定位 | `status` 无法证明未执行；`end(P)` 封闭该 `P` 未来接纳（结果 `uncertain`），不结束其他会话 |
@@ -336,7 +359,7 @@ $snap.image.screen       # 准入时会话绑定显示的几何快照
 $accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
     Authorization           = "Bearer $accessToken"
-    'X-Mobile-Use-Contract' = '43'
+    'X-Mobile-Use-Contract' = '44'
 }
 $start = Invoke-RestMethod http://127.0.0.1:18881/api/start -Method Post `
   -Headers $headers -ContentType 'application/json' -Body '{}'

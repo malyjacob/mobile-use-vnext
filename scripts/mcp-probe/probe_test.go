@@ -120,6 +120,15 @@ func testSchema(name string, additional bool) map[string]any {
 			},
 		}
 		required = []string{"reference", "operation"}
+	case "watch":
+		properties["reference"] = map[string]any{"type": "string"}
+		properties["fps"] = map[string]any{
+			"type": "number", "enum": []any{0.5, 1, 2}, "default": 1,
+		}
+		properties["frames"] = map[string]any{
+			"type": "integer", "minimum": 2, "maximum": 12, "default": 6,
+		}
+		required = []string{"reference"}
 	case "app":
 		properties["kind"] = map[string]any{
 			"type": "string",
@@ -153,7 +162,11 @@ func testSchema(name string, additional bool) map[string]any {
 func testTools() []*sdk.Tool {
 	tools := make([]*sdk.Tool, 0, len(toolNames))
 	for _, name := range toolNames {
-		tools = append(tools, &sdk.Tool{Name: name, InputSchema: testSchema(name, false)})
+		entry := &sdk.Tool{Name: name, InputSchema: testSchema(name, false)}
+		if name == "watch" {
+			entry.Annotations = &sdk.ToolAnnotations{ReadOnlyHint: true}
+		}
+		tools = append(tools, entry)
 	}
 	return tools
 }
@@ -1820,7 +1833,7 @@ func writeFakeError(builder *strings.Builder, prefix string, errorObject map[str
 	}
 }
 
-// startFakeAdapter serves the 13 tools over the SDK in-memory transport. It
+// startFakeAdapter serves the 14 tools over the SDK in-memory transport. It
 // publishes the source server instructions so the discovery checks exercise the
 // same text a real adapter serves.
 func startFakeAdapter(t *testing.T, adapter *fakeAdapter) *sdk.ClientSession {
@@ -1930,11 +1943,11 @@ func TestAdapterChecksAgainstFakeAdapter(t *testing.T) {
 				t.Fatalf("checks failed (exit %d):\n%s", code, output.String())
 			}
 			wants := []string{
-				"PASS tools count=13",
-				"PASS catalog tools=13",
+				"PASS tools count=14",
+				"PASS catalog tools=14",
 				"PASS catalog_fingerprint",
 				"PASS act_scroll_schema",
-				"PASS schema objects=13",
+				"PASS schema objects=14",
 				"PASS result_error",
 				"PASS status can_start=true",
 				"PASS start",
@@ -2964,7 +2977,7 @@ func TestProbeAgainstRealAdapter(t *testing.T) {
 				t.Fatalf("checks failed (exit %d):\n%s", code, output.String())
 			}
 			wants := []string{
-				"PASS tools count=13",
+				"PASS tools count=14",
 				"PASS catalog",
 				"PASS catalog_fingerprint",
 				"PASS act_scroll_schema",

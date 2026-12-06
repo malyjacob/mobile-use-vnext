@@ -183,8 +183,8 @@ func (e *Engine) freezeWorkLocked(work *workState) {
 	work.Revoked = true
 	if op := e.operations[work.OperationID]; op != nil && op.State == OperationRunning {
 		op.State, op.FinishedAt = OperationFinished, time.Now()
-		if op.Kind == WorkSnap {
-			e.freezeSnapLocked(op, work)
+		if isReadOnlyImageWork(op.Kind) {
+			e.freezeImageReadLocked(op, work)
 			e.recordSessionLastWorkLocked(op, controlCodeOf(op), op.FinishedAt)
 			return
 		}
@@ -229,12 +229,12 @@ func (e *Engine) freezeWorkLocked(work *workState) {
 	}
 }
 
-// freezeSnapLocked records the single uncommitted snap terminal using the same
-// order as the snap commit decision: session revocation and lease first, then
+// freezeImageReadLocked records an uncommitted read-only image terminal using the same
+// order as the image commit decision: session revocation and lease first, then
 // the caller's cancellation and this tool's own deadline. It never writes an
 // action outcome and never invents a recovery step.
-func (e *Engine) freezeSnapLocked(op *operationState, work *workState) {
-	phase, apiErr := e.snapUncommittedOutcomeLocked(work, time.Now())
+func (e *Engine) freezeImageReadLocked(op *operationState, work *workState) {
+	phase, apiErr := e.imageReadUncommittedOutcomeLocked(work, time.Now())
 	if phase == "" {
 		phase, apiErr = "revoked", protocol.NewError(409, protocol.CodeStopped, "原会话已撤销")
 	}
@@ -666,9 +666,9 @@ func (e *Engine) applyFrozenResult(op *operationState, result **protocol.Result)
 	switch op.Phase {
 	case "work_deadline", "query_cancelled", "query_timeout":
 	case "cancelled", "revoked":
-		// These snap terminals are frozen facts of an uncommitted read. A late
+		// These image terminals are frozen facts of an uncommitted read. A late
 		// device result must replay the frozen summary and never deliver an image.
-		if op.Kind != WorkSnap {
+		if !isReadOnlyImageWork(op.Kind) {
 			return
 		}
 	default:

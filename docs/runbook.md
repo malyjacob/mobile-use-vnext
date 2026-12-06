@@ -52,9 +52,9 @@ Invoke-RestMethod http://127.0.0.1:18881/health
 curl.exe -s -o NUL -w "%{http_code}" http://127.0.0.1:18883/mcp
 ```
 
-- `/health` 返回 `200` 及服务实例 ID、发行版本 `0.54.0` 和契约号 `"43"`，说明设备服务进程可达。
+- `/health` 返回 `200` 及服务实例 ID、发行版本 `0.55.0` 和契约号 `"44"`，说明设备服务进程可达。
 - 匿名请求 `/mcp` 返回 `401`，说明 MCP 认证入口可达。
-- `/health` 正常不代表可开始工作：正式发起 `start` 前，必须带上 `Authorization: Bearer <接入密钥>` 与 `X-Mobile-Use-Contract: 43` 调用 `POST /api/status {}`，确认 `can_start=true`（若为 `false`，查看 `blocking_code`）。调用示例见 [Agent 接入指南](integration.md)。
+- `/health` 正常不代表可开始工作：正式发起 `start` 前，必须带上 `Authorization: Bearer <接入密钥>` 与 `X-Mobile-Use-Contract: 44` 调用 `POST /api/status {}`，确认 `can_start=true`（若为 `false`，查看 `blocking_code`）。调用示例见 [Agent 接入指南](integration.md)。
 
 ---
 
@@ -107,9 +107,13 @@ curl.exe -s -o NUL -w "%{http_code}" http://127.0.0.1:18883/mcp
 | **`shell_pending`** | 受管命令执行屏障最长持续至 `run.deadline_at + ShellConfirmTimeout + 3s`（`deadline_at` 派发时为 `dispatch_at + 53s + timeout`，收到启动证据后收敛为 `start_at + timeout`）；工作位总期限 `timeout + 90s`，到界仍未证实结束则以 `termination=unknown` 让位，活动会话租期按规则补齐。短暂退避后观察现状即可。 |
 | **受管 `shell` 变慢、`start`/`app find` 同时失败，或 Shizuku 进程 FD 接近上限** | 用 `adb shell pidof com.mobileuse.vnext:shizuku` 定位 UserService 并检查 `/proc/<pid>/fd` 及指向 `/proc/*/stat` 的项；若旧版存在文件描述符泄漏，请升级到 `0.49.0` 及以上正式发行版，**不要**靠调高 ulimit、强杀进程或清空 App 数据绕过。 |
 | **`409 root_unavailable`** | `shell(root=true)` 需要当前处于 Root（UID 0）的 Shizuku 代次；若只需要 Shell 权限，改传 `root=false`。 |
-| **`409 device_busy`** | 读取 `blocking_operation_id`，等待当前工作结束或最多 5 秒的旧逻辑交接后串行发起新调用。 |
+| **`409 device_busy`** | 读取 `blocking_operation_id`，等待当前工作结束或最多 5 秒的旧逻辑交接后串行发起新调用。`watch` 采样期间同样独占工作位。 |
+| **`503 image_capture_failed` / `503 image_too_large`** | 连续观察有效帧不足 2 帧、单帧读取超时，或分镜 JPEG 超出 `2 MiB`。确认屏幕点亮、未被 DRM/`FLAG_SECURE` 保护，降低 `fps` 或 `frames` 后用新 `P` 重试；只需单帧细节时改用 `snap`。 |
+| **`409 stale_screen`** | 帧尺寸与快照不符，或会话显示 ID、代次、尺寸或旋转变化。重新 `observe` 取新 `O` 后用新 `P` 重试。 |
+| **`503 display_unavailable`** | 无法探得目标 SFID，或首尾 SFID 不一致。确认会话显示可用后用新 `P` 重试。 |
+| **`503 image_stale`** | 末帧超出 15s 时效。用新 `P` 重试。 |
 | **`ledger_corrupt` / `ledger_unavailable`** | 检查 App 私有状态目录、存储空间与权限，**保留账本与现场**排查原因，勿随意删除。 |
-| **`409 contract_mismatch`** | 核对请求头 `X-Mobile-Use-Contract: 43` 及服务端/App/客户端版本，用同一套发行产物覆盖升级。 |
+| **`409 contract_mismatch`** | 核对请求头 `X-Mobile-Use-Contract: 44` 及服务端/App/客户端版本，用同一套发行产物覆盖升级。 |
 | **动作 `uncertain` 或传输漏收** | 用原 `P` 调 `status(P)` 查询服务真实结局，再按结果给出的 `recovery` 入口核验现场，保留原动作事实，勿盲目重放。 |
 
 ---

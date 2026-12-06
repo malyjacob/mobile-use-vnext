@@ -6,7 +6,6 @@ import android.os.RemoteException;
 import com.mobileuse.vnext.shizuku.IShizukuUserService;
 import com.mobileuse.vnext.shizuku.ShizukuServiceRules;
 
-import java.io.ByteArrayOutputStream;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -39,6 +38,9 @@ final class ShizukuPrimitive {
     private static final int MAX_STDERR = 64 << 10;
     private static final int MAX_SCREENSHOT = 24 << 20;
     private static final int CHUNK = 64 * 1024;
+    // A bounded reader starts small but not at 32 bytes: an uncompressed
+    // screenshot grows this buffer to ~16 MiB, so a larger initial capacity
+    // removes most doubling copies without reserving the full 24 MiB cap.
     private static final byte[] EMPTY = new byte[0];
     private static final long READ_GRACE_MS = 3000L;
 
@@ -54,6 +56,10 @@ final class ShizukuPrimitive {
         int uid = -1;
         byte[] stdout = EMPTY;
         byte[] stderr = EMPTY;
+        // Actual payload lengths inside stdout/stderr; -1 means the byte
+        // array length is authoritative (manually constructed results).
+        int stdoutLength = -1;
+        int stderrLength = -1;
         boolean permissionLost;
     }
 
@@ -164,6 +170,13 @@ final class ShizukuPrimitive {
     private static void runOnce(IShizukuUserService service, String kind, String argument,
             int timeoutMs, int stdoutCap, int stderrCap, Result result) {
         Run run = run(service, kind, argument, timeoutMs, stdoutCap, stderrCap);
+        if ("screenshot".equals(kind)
+                && ShizukuBridgeRules.isScreenshotTimeout(run.exit, run.timedOut)) {
+            // Screenshot-only timeout fact. The reply carries no payload, so
+            // the Go side can map it to its own deadline instead of guessing.
+            result.status = ShizukuBridgeRules.STATUS_TIMEOUT;
+            return;
+        }
         applyRunResult(run, result);
     }
 
@@ -201,6 +214,8 @@ final class ShizukuPrimitive {
         result.exitCode = Integer.valueOf(run.exit);
         result.stdout = run.stdout;
         result.stderr = run.stderr;
+        result.stdoutLength = run.stdoutLength;
+        result.stderrLength = run.stderrLength;
     }
 
     private static void checkForceStop(IShizukuUserService service, String command, Result result) {
@@ -490,8 +505,15 @@ final class ShizukuPrimitive {
             outcome.overflow = stdoutReader.overflow() || stderrReader.overflow();
             // Only read the buffers after the latch proved the producer ended;
             // a timed-out reader may still be writing and the result is unknown.
-            outcome.stdout = stdoutDone ? stdoutReader.bytes() : EMPTY;
-            outcome.stderr = stderrDone ? stderrReader.bytes() : EMPTY;
+            outcome.timedOut = stdoutReader.timedOut || stderrReader.timedOut;
+            if (stdoutDone) {
+                outcome.stdout = stdoutReader.buffer.array();
+                outcome.stdoutLength = stdoutReader.buffer.length();
+            }
+            if (stderrDone) {
+                outcome.stderr = stderrReader.buffer.array();
+                outcome.stderrLength = stderrReader.buffer.length();
+            }
             if (!stdoutDone || !stderrDone) {
                 outcome.error = true;
             }
@@ -519,22 +541,25 @@ final class ShizukuPrimitive {
         int exit = -2;
         boolean error;
         boolean overflow;
+        boolean timedOut;
         byte[] stdout = EMPTY;
+        int stdoutLength;
         byte[] stderr = EMPTY;
+        int stderrLength;
     }
 
     private static final class StreamReader implements Runnable {
         private final ParcelFileDescriptor readSide;
         private final InputStream input;
-        private final int cap;
-        private final ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+        private final ShizukuBridgeRules.StreamBuffer buffer;
+        private boolean timedOut;
         private final CountDownLatch done = new CountDownLatch(1);
         private volatile boolean overflow;
         private volatile boolean closed;
 
         StreamReader(ParcelFileDescriptor readSide, int cap) throws IOException {
             this.readSide = readSide;
-            this.cap = cap;
+            this.buffer = new ShizukuBridgeRules.StreamBuffer(cap);
             this.input = new FileInputStream(readSide.getFileDescriptor());
         }
 
@@ -549,20 +574,14 @@ final class ShizukuPrimitive {
             byte[] chunk = new byte[CHUNK];
             try {
                 while (true) {
-                    int room = cap + 1 - buffer.size();
-                    if (room <= 0) {
-                        overflow = true;
-                        break;
-                    }
-                    int read = input.read(chunk, 0, Math.min(chunk.length, room));
+                    int read = input.read(chunk, 0, Math.min(chunk.length, buffer.readLimit()));
                     if (read < 0) {
                         break;
                     }
-                    if (buffer.size() + read > cap) {
+                    if (!buffer.append(chunk, read)) {
                         overflow = true;
                         break;
                     }
-                    buffer.write(chunk, 0, read);
                 }
             } catch (IOException ignored) {
                 // A closed read side or peer failure ends the stream; bytes stay bounded.
@@ -577,6 +596,7 @@ final class ShizukuPrimitive {
                 if (done.await(timeoutMs, TimeUnit.MILLISECONDS)) {
                     return true;
                 }
+                timedOut = true;
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
             }
@@ -602,9 +622,6 @@ final class ShizukuPrimitive {
             return overflow;
         }
 
-        byte[] bytes() {
-            return buffer.toByteArray();
-        }
     }
 
     private static void closeQuietly(java.io.Closeable closeable) {

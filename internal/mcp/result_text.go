@@ -47,10 +47,12 @@ var v4ResultFields = func() map[string]resultV4FieldKind {
 	add("", "auto_recovery", v4Object)
 	add("auto_recovery.", "strategy original_ref recovered_ref", v4Token)
 	add("auto_recovery.", "attempts", v4Literal)
-	add("", "image inspection shell wait", v4Object)
+	add("", "image inspection shell wait watch", v4Object)
 	add("wait.", "trigger", v4Token)
 	add("wait.", "matched", v4JSON)
 	add("wait.", "elapsed_ms", v4Literal)
+	add("watch.", "fps requested_frames captured_frames dropped_frames cols rows elapsed_ms", v4Literal)
+	add("watch.", "frame_offsets_ms", v4JSON)
 	add("session.", "origin state mode started_at expires_at ended_at reason", v4Token)
 	add("session.", "agent", v4Omitted)
 	add("cleanup.", "state execution tasks recents display", v4Token)
@@ -249,6 +251,17 @@ func rawIntList(raw []byte) ([]int, bool) {
 		return nil, false
 	}
 	var values []int
+	if json.Unmarshal(raw, &values) != nil {
+		return nil, false
+	}
+	return values, true
+}
+
+func rawInt64List(raw []byte) ([]int64, bool) {
+	if len(raw) == 0 || raw[0] != '[' {
+		return nil, false
+	}
+	var values []int64
 	if json.Unmarshal(raw, &values) != nil {
 		return nil, false
 	}
@@ -455,6 +468,15 @@ func encodeResultText(raw []byte, isError bool, requestRef string) (string, erro
 		handled["image"] = true
 		if !renderImageV4(w, "image", rawValue) {
 			w.fallback("/image", rawValue)
+		}
+	}
+
+	// 3.5 Watch burst summary (always paired with the top-level image on a
+	// success; a frozen replay carries it without one).
+	if rawValue, present := values["watch"]; present {
+		handled["watch"] = true
+		if !renderWatchV4(w, rawValue) {
+			w.fallback("/watch", rawValue)
 		}
 	}
 
@@ -1536,6 +1558,83 @@ func renderWaitV4(w *resultV4Writer, raw []byte) bool {
 	return true
 }
 
+// renderWatchV4 renders the burst summary line:
+//
+//	watch fps=<fps> frames=<captured>/<requested> dropped=<n> grid=<cols>x<rows> elapsed=<ms>ms offsets=<o0>,...ms
+//
+// The documented shape is closed: the eight published members, the closed fps
+// set, an admitted plan where every beat is either captured or dropped, a grid
+// that covers the captured frames without an entirely empty trailing row or
+// column, and exactly one non-negative, non-decreasing offset per captured
+// frame. The shared protocol.ValidWatchResult rule decides the semantic half;
+// every other shape fails as a whole so the json v1 fallback keeps the
+// complete fact.
+func renderWatchV4(w *resultV4Writer, raw []byte) bool {
+	if rawIsNull(raw) {
+		return false
+	}
+	members, values, ok := resultMemberMap(raw)
+	if !ok {
+		return false
+	}
+	for _, member := range members {
+		switch member.name {
+		case "fps", "requested_frames", "captured_frames", "dropped_frames",
+			"cols", "rows", "elapsed_ms", "frame_offsets_ms":
+		default:
+			return false
+		}
+	}
+	rawFPS, present := values["fps"]
+	if !present {
+		return false
+	}
+	var fps float64
+	if json.Unmarshal(rawFPS, &fps) != nil {
+		return false
+	}
+	requested, requestedOK := rawIntValue(values["requested_frames"])
+	captured, capturedOK := rawIntValue(values["captured_frames"])
+	dropped, droppedOK := rawIntValue(values["dropped_frames"])
+	cols, colsOK := rawIntValue(values["cols"])
+	rows, rowsOK := rawIntValue(values["rows"])
+	elapsed, elapsedOK := rawIntValue(values["elapsed_ms"])
+	if !requestedOK || !capturedOK || !droppedOK || !colsOK || !rowsOK || !elapsedOK {
+		return false
+	}
+	offsets, offsetsOK := rawInt64List(values["frame_offsets_ms"])
+	if !offsetsOK {
+		return false
+	}
+	summary := &protocol.WatchResult{
+		FPS:             fps,
+		RequestedFrames: requested,
+		CapturedFrames:  captured,
+		DroppedFrames:   dropped,
+		Cols:            cols,
+		Rows:            rows,
+		ElapsedMS:       int64(elapsed),
+		FrameOffsetsMS:  offsets,
+	}
+	if !protocol.ValidWatchResult(summary) {
+		return false
+	}
+	rendered := make([]string, 0, len(offsets))
+	for _, offset := range offsets {
+		rendered = append(rendered, strconv.FormatInt(offset, 10))
+	}
+	line := "watch fps=" + strconv.FormatFloat(fps, 'g', -1, 64) +
+		" frames=" + strconv.Itoa(captured) + "/" + strconv.Itoa(requested) +
+		" dropped=" + strconv.Itoa(dropped) +
+		" grid=" + strconv.Itoa(cols) + "x" + strconv.Itoa(rows) +
+		" elapsed=" + strconv.Itoa(elapsed) + "ms"
+	if len(rendered) > 0 {
+		line += " offsets=" + strings.Join(rendered, ",") + "ms"
+	}
+	w.line(line)
+	return true
+}
+
 func renderDiagnosisV4(w *resultV4Writer, raw []byte) bool {
 	members, values, ok := resultMemberMap(raw)
 	if !ok {
@@ -2283,6 +2382,9 @@ var resultFields = func() map[string]resultFieldKind {
 	add("wait.", "trigger", fieldToken)
 	add("wait.", "matched", fieldJSON)
 	add("wait.", "elapsed_ms", fieldLiteral)
+	add("", "watch", fieldObject)
+	add("watch.", "fps requested_frames captured_frames dropped_frames cols rows elapsed_ms", fieldLiteral)
+	add("watch.", "frame_offsets_ms", fieldJSON)
 	add("session.", "origin state mode started_at expires_at ended_at reason", fieldToken)
 	add("session.", "agent", fieldString)
 	add("cleanup.", "state execution tasks recents display", fieldToken)

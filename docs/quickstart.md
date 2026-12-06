@@ -138,14 +138,14 @@ flowchart TB
    adb forward tcp:18883 tcp:18882
    adb forward tcp:18881 tcp:18880
 4. 做一次连通性检查：
-   - 访问 http://127.0.0.1:18881/health ，确认返回 HTTP 200 且包含 `"contract_version":"43"`；
+   - 访问 http://127.0.0.1:18881/health ，确认返回 HTTP 200 且包含 `"contract_version":"44"`；
    - 不带认证访问 http://127.0.0.1:18883/mcp ，确认返回 HTTP 401（说明认证入口可达）。
 5. 为我当前的 MCP 客户端写入 Streamable HTTP MCP 配置：
    - 服务名：mobile-use-vnext
    - URL：http://127.0.0.1:18883/mcp
    - 请求头：`Authorization: Bearer <上面我提供的接入密钥>`
    - 安全要求：不要把我的接入密钥回显在总结文本中，也不要写入任何 Git 仓库或日志文件。
-6. 配置完成后，告诉我是否需要重启或刷新当前客户端以加载 mobile-use-vnext 的 13 个工具。
+6. 配置完成后，告诉我是否需要重启或刷新当前客户端以加载 mobile-use-vnext 的 14 个工具。
 ````
 
 > **小提示**：如果你的电脑端软件是没有命令执行能力的纯聊天工具（例如纯对话客户端的 MCP 设置界面），可以先让任意带终端能力的 AI 助手帮你执行完第 1–4 步，再在 MCP 设置页面按 **URL `http://127.0.0.1:18883/mcp`** + **Header `Authorization: Bearer <接入密钥>`** 填入保存即可。

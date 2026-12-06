@@ -10,6 +10,7 @@ public final class ControlCopyTest {
         actCopyDescribesTargetAndParameters();
         appCopyDescribesTheWindowAction();
         waitAndObservationCopy();
+        watchCopyDescribesFrameCount();
         shellCopyDescribesPermissionAndProgress();
         resultsUseControlledLabels();
         targetsAreSingleLineRedactedAndBounded();
@@ -164,6 +165,17 @@ public final class ControlCopyTest {
         equal("正在截取当前画面", ControlCopy.workTitle(work("snap", null, null)));
         equal("正在初始化会话画面", ControlCopy.workTitle(work("start", "virtual", null)));
         equal("正在初始化主屏画面", ControlCopy.workTitle(work("start", "primary", null)));
+    }
+
+    private static void watchCopyDescribesFrameCount() {
+        ControlCopy.WorkView watch = new ControlCopy.WorkView("P1", "watch", null, "watch.capture",
+                null, null, null, null, null, null, null, null, null, null, null, 6, null);
+        equal("正在连续观察画面", ControlCopy.workTitle(watch));
+        equal("采样 6 帧", ControlCopy.workDetailLine(watch));
+        equal(null, ControlCopy.workDetailLine(work("watch", null, null)));
+        equal("连续观察画面 · 已完成", ControlCopy.lastWorkSummary(
+                new ControlCopy.LastWorkView(watch, "succeeded", null, null,
+                        "2026-12-04T03:10:02Z")));
     }
 
     private static void shellCopyDescribesPermissionAndProgress() {

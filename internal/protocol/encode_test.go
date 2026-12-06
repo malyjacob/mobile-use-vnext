@@ -68,6 +68,31 @@ func TestRequestEncodersRoundTrip(t *testing.T) {
 			t.Fatal("empty snap reference was encoded")
 		}
 	})
+	t.Run("watch", func(t *testing.T) {
+		body, err := (&WatchRequest{Reference: "O1"}).Encode()
+		if err != nil || string(body) != `{"reference":"O1"}` {
+			t.Fatalf("Encode=%s err=%v", body, err)
+		}
+		req, apiErr := DecodeWatch(body)
+		if apiErr != nil || req.Reference != "O1" || req.HasFPS || req.HasFrames {
+			t.Fatalf("DecodeWatch: %v %+v", apiErr, req)
+		}
+		body, err = (&WatchRequest{
+			Reference: "P2", FPS: WatchFPSHalf, HasFPS: true,
+			Frames: MaxWatchFrames, HasFrames: true,
+		}).Encode()
+		if err != nil {
+			t.Fatal(err)
+		}
+		req, apiErr = DecodeWatch(body)
+		if apiErr != nil || req.Reference != "P2" || !req.HasFPS ||
+			req.FPS != WatchFPSHalf || !req.HasFrames || req.Frames != MaxWatchFrames {
+			t.Fatalf("DecodeWatch explicit: %v %+v", apiErr, req)
+		}
+		if strings.Contains(string(body), "null") {
+			t.Fatalf("watch encoder wrote null: %s", body)
+		}
+	})
 	t.Run("act branches", func(t *testing.T) {
 		branches := []*Operation{
 			{Type: "tap", Target: &Target{UseRef: true, Ref: "n8"}},

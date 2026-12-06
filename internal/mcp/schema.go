@@ -11,24 +11,29 @@ type toolDefinition struct {
 	description string
 	schema      json.RawMessage
 	readOnly    bool
-	// snap marks the one-tool image read that still receives a pre-allocated
+	// snap marks the one-frame image read that still receives a pre-allocated
 	// operation ID, never issues an end on cancellation and publishes the
 	// public read-only annotation.
 	snap bool
+	// watch marks the read-only burst image tool. It also receives a
+	// pre-allocated operation ID (so status(P) can replay the frozen summary),
+	// never issues an end on cancellation, publishes the public read-only
+	// annotation and drops the whole image/summary payload when cancelled.
+	watch bool
 }
 
 func (d toolDefinition) readOnlyHint() bool {
-	return d.readOnly || d.snap
+	return d.readOnly || d.snap || d.watch
 }
 
 // callerGuide is the concise caller-oriented quick reference published as the
 // MCP server instructions. It covers workflow, O/P references, non-obvious tree
 // notations, and cross-tool recovery without repeating encoder/decoder rules or
 // self-explanatory output field names.
-const callerGuide = "Workflow: Call start({}) to open a 5-min session (or reuse an active one; call status({}) only if state is unclear; never call start when can_start=false). Device work extends the lease to >=2 min; read-only calls (status, inspect, diagnose, snap, app find/list) do not. Call end when finished.\n\n" +
+const callerGuide = "Workflow: Call start({}) to open a 5-min session (or reuse an active one; call status({}) only if state is unclear; never call start when can_start=false). Device work extends the lease to >=2 min; read-only calls (status, inspect, diagnose, snap, watch, app find/list) do not. Call end when finished.\n\n" +
 	"References:\n" +
 	"- O... (from the obs line) identifies a UI snapshot (~60s input window). Pass a ready O to act or mutating app kinds; pass any retained O to inspect.\n" +
-	"- P... identifies an operation (op=... or session.origin). Pass an active session O or P to observe, snap, wait_for, keepalive, shell, end, app(list), or status/diagnose.\n\n" +
+	"- P... identifies an operation (op=... or session.origin). Pass an active session O or P to observe, snap, watch, wait_for, keepalive, shell, end, app(list), or status/diagnose.\n\n" +
 	"Reading trees and obs cues:\n" +
 	"- Nodes: n<ref> is the target ref. root/scroll show bounds l,t,r,b; others show center x,y; @ matches nearest ancestor geometry; - is unknown.\n" +
 	"- Actions: button/input/scroll imply tap/text/swipe; !tap/!text/!swipe means that capability is missing and cannot be forced.\n" +
@@ -547,5 +552,35 @@ var toolCatalog = []toolDefinition{
   "additionalProperties": false
 }`),
 		readOnly: true,
+	},
+	{
+		name:        "watch",
+		description: "Read-only burst: 2-12 frames at 0.5, 1, or 2 fps. Use an active session O or P. Returns one numbered contact sheet. No tree read, O consumption/publication, or lease renewal. Defaults: 1 fps, 6 frames. Replay/status(P) omits the image.",
+		schema: json.RawMessage(`{
+  "type": "object",
+  "properties": {
+    "reference": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[OP]"
+    },
+    "fps": {
+      "type": "number",
+      "enum": [0.5, 1, 2],
+      "default": 1,
+      "description": "Frames per second."
+    },
+    "frames": {
+      "type": "integer",
+      "minimum": 2,
+      "maximum": 12,
+      "default": 6
+    }
+  },
+  "required": ["reference"],
+  "additionalProperties": false
+}`),
+		watch: true,
 	},
 }

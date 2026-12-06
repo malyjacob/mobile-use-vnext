@@ -438,7 +438,7 @@ func (e *Engine) recordSessionLastWorkLocked(op *operationState, code string, no
 		return
 	}
 	switch op.Kind {
-	case WorkStart, WorkObserve, WorkSnap, WorkWaitFor, WorkAct, appTool, WorkShell:
+	case WorkStart, WorkObserve, WorkSnap, WorkWatch, WorkWaitFor, WorkAct, appTool, WorkShell:
 	default:
 		return
 	}
@@ -514,7 +514,7 @@ func controlLastWorkStatus(op *operationState, code string) string {
 		op.Phase == "revoked" || op.Phase == "query_cancelled":
 		return "cancelled"
 	case op.Outcome == "" && code == "" && op.Phase == "finished" &&
-		(op.Kind == WorkObserve || op.Kind == WorkSnap || op.Kind == WorkWaitFor ||
+		(op.Kind == WorkObserve || isReadOnlyImageWork(op.Kind) || op.Kind == WorkWaitFor ||
 			op.Kind == appTool):
 		return "succeeded"
 	default:

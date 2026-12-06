@@ -127,6 +127,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		deviceAdapter, ledger,
 		&observationProjector{builder: observation.NewBuilder()}, treeDiffer{},
 		engine.WithImageEncoder(imageEncoder{}),
+		engine.WithWatchEncoder(imaging.NewEncoder(imaging.Policy{
+			MaxLongSide: engineConfig.WatchMaxLongSide, Quality: engineConfig.WatchQuality, MaxBytes: engineConfig.WatchMaxBytes,
+		})),
 		engine.WithProjectorFactory(func() engine.Projector { return &observationProjector{builder: observation.NewBuilder()} }),
 		engine.WithMessageStore(messages))
 

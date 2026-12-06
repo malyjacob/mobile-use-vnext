@@ -2,6 +2,8 @@ package com.mobileuse.vnext;
 
 import com.mobileuse.vnext.shizuku.ShizukuServiceRules;
 
+import java.util.Arrays;
+
 /**
  * Pure-Java validation and dispatch routing rules for the Shizuku AF_UNIX
  * bridge and primitive runner.
@@ -22,7 +24,52 @@ final class ShizukuBridgeRules {
     static final int MAX_COMMAND_CHARS = 4096;
     static final int MAX_SHELL_COMMAND_UPLOAD = ShizukuServiceRules.MAX_SHELL_COMMAND_BYTES;
 
+    /**
+     * Screenshot-only reply status: the user service reached its own process
+     * deadline or the pipe reader did not finish in time. Other kinds keep
+     * their existing unknown result for the same situations.
+     */
+    static final String STATUS_TIMEOUT = "timeout";
+
     private ShizukuBridgeRules() {
+    }
+
+    /** One bounded reply buffer. The writer uses only {@link #length()} bytes. */
+    static final class StreamBuffer {
+        private final int limit;
+        private byte[] bytes;
+        private int length;
+
+        StreamBuffer(int limit) {
+            this.limit = limit;
+            this.bytes = new byte[Math.min(limit, 256 << 10)];
+        }
+
+        int readLimit() {
+            return limit - length + 1;
+        }
+
+        boolean append(byte[] source, int count) {
+            if (count > limit - length) {
+                return false;
+            }
+            int required = length + count;
+            if (required > bytes.length) {
+                int capacity = Math.min(limit, Math.max(required, bytes.length * 2));
+                bytes = Arrays.copyOf(bytes, capacity);
+            }
+            System.arraycopy(source, 0, bytes, length, count);
+            length = required;
+            return true;
+        }
+
+        byte[] array() {
+            return bytes;
+        }
+
+        int length() {
+            return length;
+        }
     }
 
     static final class ShellTerminateAction {
@@ -161,6 +208,15 @@ final class ShizukuBridgeRules {
             }
         }
         return true;
+    }
+
+    /**
+     * True only for a screenshot whose process deadline expired or whose pipe
+     * reader timed out. A fast rejection, overflow or unknown failure is not a
+     * timeout, and no other kind may use the timeout status.
+     */
+    static boolean isScreenshotTimeout(int exit, boolean pipeTimedOut) {
+        return pipeTimedOut || exit == ShizukuServiceRules.SCREENSHOT_TIMEOUT_RESULT;
     }
 
     static boolean isDecimal(String value, int maxDigits) {

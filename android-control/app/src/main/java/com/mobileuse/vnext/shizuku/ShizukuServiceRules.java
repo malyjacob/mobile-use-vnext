@@ -57,7 +57,16 @@ public final class ShizukuServiceRules {
     public static final int MAX_TASK_ID = 999999999;
     public static final int MAX_SHELL_DEADLINE_SECONDS = 86400;
 
+    /**
+     * Result code of the screenshot process runner when its own deadline
+     * expired. It is negative and distinct from rejected (-1), unknown (-2)
+     * and overflow (-3), so the caller can report an explicit screenshot
+     * timeout instead of a generic unknown result.
+     */
+    public static final int SCREENSHOT_TIMEOUT_RESULT = -4;
+
     private static final Pattern KEY_PATTERN = Pattern.compile("^[A-Z0-9_]{1,64}$");
+    private static final Pattern SCREENSHOT_SFID_PATTERN = Pattern.compile("^[0-9]{1,20}$");
     private static final Pattern LAUNCHER_COMPONENT_PATTERN =
             Pattern.compile("^[A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)*/[A-Za-z0-9_.$]+$");
     private static final Pattern SHELL_REASON_PATTERN = Pattern.compile("^[a-z0-9_-]{1,32}$");
@@ -345,6 +354,26 @@ public final class ShizukuServiceRules {
      */
     public static String[] parseCommand(String command) {
         return parseCommand(command, 2000);
+    }
+
+    /**
+     * Validates one SurfaceFlinger id and resolves the fixed raw-screenshot
+     * argv. The command never carries {@code -p}: the service must return the
+     * uncompressed RGBA frame, and the caller validates that framing and the
+     * actual payload length.
+     */
+    public static String[] parseScreenshotArgv(String sfid) {
+        if (sfid == null || !SCREENSHOT_SFID_PATTERN.matcher(sfid).matches()) {
+            return null;
+        }
+        try {
+            if (Long.parseUnsignedLong(sfid) == 0L) {
+                return null;
+            }
+        } catch (NumberFormatException e) {
+            return null;
+        }
+        return argv("/system/bin/screencap", "-d", sfid);
     }
 
     public static String[] parseCommand(String command, int uid) {

@@ -174,9 +174,15 @@ func (a *adapter) run(ctx context.Context, definition toolDefinition, arguments 
 type preparedCall struct {
 	readOnly bool
 	kind     string
-	// snap is the one image read that receives a pre-allocated P but never
-	// issues an end on cancellation and discards its image when cancelled.
+	// snap is the one-frame image read that receives a pre-allocated P but
+	// never issues an end on cancellation and discards its image when
+	// cancelled.
 	snap bool
+	// watch is the read-only burst image read. It receives a pre-allocated P
+	// (so status(P) can replay the frozen summary), never issues an end on
+	// cancellation and discards both the image and the watch summary when
+	// cancelled.
+	watch bool
 	// requestRef is the decoded request reference of this call only. It feeds
 	// result v4 recovery resolution and is never retained.
 	requestRef string
@@ -195,10 +201,10 @@ func (c *preparedCall) appMutation() bool {
 }
 
 // endsOnCancel reports whether cancellation may issue a bounded end. Only the
-// five app mutation kinds and the other work tools do; app queries do not, even
-// though the app tool is not marked read-only.
+// five app mutation kinds and the other work tools do; app queries, snap and
+// watch do not, even though the app tool is not marked read-only.
 func (c *preparedCall) endsOnCancel() bool {
-	return !c.readOnly && !c.snap && !c.appQuery()
+	return !c.readOnly && !c.snap && !c.watch && !c.appQuery()
 }
 
 type callOutcome struct {
@@ -237,6 +243,7 @@ const (
 	cancellationReadOnlyMessage = "调用已取消；只读工具未发起 end"
 	cancellationQueryMessage    = "查询已取消；未发起 end"
 	cancellationSnapMessage     = "截图调用已取消；未发起 end，且不交付图片"
+	cancellationWatchMessage    = "连续观察调用已取消；未发起 end，且不交付图片"
 )
 
 // cancelled builds the cancellation result. Only work calls outside the app
@@ -319,6 +326,18 @@ func (a *adapter) cancelled(call *preparedCall, operationID string, done <-chan 
 			Code:    "call_cancelled",
 			Message: cancellationSnapMessage,
 		}
+	case call.watch:
+		// A cancelled watch never delivers a partially sampled burst: the image,
+		// the frozen watch summary and any observation are all cleared, and the
+		// adapter-owned cancellation code is the published failure.
+		base.OperationID = operationID
+		base.Image = nil
+		base.Watch = nil
+		base.Observation = nil
+		base.Error = &protocol.Error{
+			Code:    "call_cancelled",
+			Message: cancellationWatchMessage,
+		}
 	default:
 		base.OperationID = operationID
 		if base.App == nil && !service && call.appMutation() {
@@ -360,11 +379,13 @@ func (a *adapter) cancelled(call *preparedCall, operationID string, done <-chan 
 		cancellation = cancellationReadOnlyMessage
 	case call.snap:
 		cancellation = cancellationSnapMessage
+	case call.watch:
+		cancellation = cancellationWatchMessage
 	case query:
 		cancellation = cancellationQueryMessage
 	}
 	var image *client.Image
-	if known.response != nil && !call.snap {
+	if known.response != nil && !call.snap && !call.watch {
 		image = known.response.Image
 	}
 	return &execution{
@@ -500,6 +521,13 @@ func (e *execution) isError(tool string) bool {
 		// metadata alone, a failure, or a duplicate P summary is an error.
 		return result == nil || result.Image == nil ||
 			e.image == nil || len(e.image.Data) == 0
+	case "watch":
+		// A watch success requires both halves of the delivered burst: the
+		// frozen summary and the complete contact-sheet image. A duplicate P
+		// summary (summary without image), a failure, or an empty carrier is an
+		// error.
+		return result == nil || result.Watch == nil || result.Image == nil ||
+			e.image == nil || len(e.image.Data) == 0
 	case "act":
 		// Only the complete outcome is success: a partial text act confirms the
 		// write but certainly did not submit, so it stays an error even when it
@@ -578,7 +606,7 @@ func requestArguments(request *sdk.CallToolRequest) []byte {
 // prepareCall decodes one tool's raw arguments with the shared strict
 // decoder. No client method is selected until admission succeeds.
 func prepareCall(service *client.Client, definition toolDefinition, body []byte) (*preparedCall, *protocol.APIError) {
-	call := &preparedCall{readOnly: definition.readOnly, snap: definition.snap}
+	call := &preparedCall{readOnly: definition.readOnly, snap: definition.snap, watch: definition.watch}
 	switch definition.name {
 	case "start":
 		if _, apiErr := protocol.DecodeStart(body); apiErr != nil {
@@ -619,6 +647,21 @@ func prepareCall(service *client.Client, definition toolDefinition, body []byte)
 		call.run = func(ctx context.Context, operationID string) (*client.Response, error) {
 			return service.Snap(ctx, &protocol.SnapRequest{Reference: request.Reference},
 				client.WithOperationID(operationID))
+		}
+	case "watch":
+		request, apiErr := protocol.DecodeWatch(body)
+		if apiErr != nil {
+			return nil, apiErr
+		}
+		call.requestRef = request.Reference
+		call.run = func(ctx context.Context, operationID string) (*client.Response, error) {
+			return service.Watch(ctx, &protocol.WatchRequest{
+				Reference: request.Reference,
+				FPS:       request.FPS,
+				HasFPS:    request.HasFPS,
+				Frames:    request.Frames,
+				HasFrames: request.HasFrames,
+			}, client.WithOperationID(operationID))
 		}
 	case "wait_for":
 		request, apiErr := protocol.DecodeWaitFor(body)

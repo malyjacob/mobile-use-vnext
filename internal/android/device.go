@@ -10,6 +10,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -22,6 +23,7 @@ import (
 
 	"github.com/malyjacob/mobile-use-vnext/internal/device"
 	"github.com/malyjacob/mobile-use-vnext/internal/eventlog"
+	"github.com/malyjacob/mobile-use-vnext/internal/imaging"
 )
 
 const (
@@ -280,17 +282,8 @@ func parseWxH(text string) (int, int, bool) {
 	return w, h, true
 }
 
-// maxScreenshotBytes bounds one source screenshot read. The encoded output is
-// separately bounded; this cap only protects the process from a runaway write.
-const maxScreenshotBytes = 24 << 20
-
-// CaptureImage reads raw PNG bytes for one SurfaceFlinger display id. The layer
-// id is an unsigned 64-bit value (it exceeds int64 on this device). CapturedAt
-// is the start of the device read, so later encode/delivery work cannot make
-// the source look newer than it is.
-//
-// The transport only produces source bytes; the 24 MiB bound and PNG signature
-// check are shared after the read.
+// CaptureImage reads one source for an unsigned SurfaceFlinger display ID.
+// CapturedAt is the start of the device read. Encoding takes place separately.
 func (d *Device) CaptureImage(ctx context.Context, sfid uint64) (device.ImageSource, error) {
 	if d == nil {
 		return device.ImageSource{}, errNilDevice
@@ -307,14 +300,13 @@ func (d *Device) CaptureImage(ctx context.Context, sfid uint64) (device.ImageSou
 }
 
 // finishScreenshot applies the shared source bounds and format contract to the
-// bytes one transport read: at most 24 MiB and a PNG signature. The bytes are
-// returned as one immutable source, never re-read or re-encoded here.
+// bytes from one transport read. It leaves full decoding to the encoder.
 func (d *Device) finishScreenshot(raw []byte, started time.Time) (device.ImageSource, error) {
-	if len(raw) > maxScreenshotBytes {
-		return device.ImageSource{}, newErr(CodeOutputTooBig, "the screenshot exceeds the source limit", nil)
-	}
-	if !bytes.HasPrefix(raw, []byte("\x89PNG\r\n\x1a\n")) {
-		return device.ImageSource{}, newErr(CodeAvailability, "the screenshot is not a PNG image", nil)
+	if err := imaging.ValidateSource(raw); err != nil {
+		if errors.Is(err, imaging.ErrTooLarge) {
+			return device.ImageSource{}, newErr(CodeOutputTooBig, "the screenshot exceeds the source limit", nil)
+		}
+		return device.ImageSource{}, newErr(CodeAvailability, "the screenshot format is invalid", nil)
 	}
 	return device.ImageSource{Data: raw, CapturedAt: started}, nil
 }

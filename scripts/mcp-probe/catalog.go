@@ -18,7 +18,7 @@ import (
 // checkLiveCatalog proves that the live tools/list is the same catalog the
 // source tree publishes. The MCP SDK is free to return the tools in a
 // different order, so the check compares a name-keyed mapping: the name set
-// must be exactly the 13 frozen tools (and never apps/open_app), then every
+// must be exactly the 14 frozen tools (and never apps/open_app), then every
 // description and input schema is compared by meaning. The live schema has
 // already been re-serialized by the SDK, so comparing its JSON bytes with the
 // source fingerprint would be meaningless; only the source snapshot and
@@ -126,7 +126,7 @@ type actToolSchema struct {
 // operation.type includes scroll, all four scroll members are published,
 // direction is exactly up/down/left/right, amount is exactly the
 // step/half/page/full tiers and duration_ms is bounded by 50/2000. The
-// whole-schema semantic equality and the 13-tool count are proven by the caller
+// whole-schema semantic equality and the 14-tool count are proven by the caller
 // before this focused check runs.
 func checkActScrollSchema(tool *sdk.Tool) *checkError {
 	if tool == nil {

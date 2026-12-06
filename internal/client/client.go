@@ -249,6 +249,26 @@ func (c *Client) Snap(ctx context.Context, request *protocol.SnapRequest, opts .
 	return c.post(ctx, "snap", body, operation)
 }
 
+// Watch calls POST /api/watch. It is read-only: it captures a short burst of
+// frames and returns one shared contact-sheet image plus the watch summary. The
+// top-level transport image is decoded into Response.Image; the structured
+// Result keeps the metadata without base64 and the watch facts under
+// Result.Watch. A watch success is the only response that carries both halves.
+func (c *Client) Watch(ctx context.Context, request *protocol.WatchRequest, opts ...CallOption) (*Response, error) {
+	operation, operationErr := c.newOperation(opts)
+	if operationErr != nil {
+		return nil, operationErr
+	}
+	if request == nil {
+		return nil, invalidRequest(operation, messageMissingRequest)
+	}
+	body, err := request.Encode()
+	if err != nil {
+		return nil, invalidRequest(operation, messageInvalidRequest)
+	}
+	return c.post(ctx, "watch", body, operation)
+}
+
 // WaitFor calls POST /api/wait_for.
 func (c *Client) WaitFor(ctx context.Context, request *protocol.WaitForRequest, opts ...CallOption) (*Response, error) {
 	operation, operationErr := c.newOperation(opts)
@@ -572,7 +592,7 @@ func (c *Client) postTimeout(ctx context.Context, tool string, body []byte, oper
 		}
 	}
 
-	if imageErr := decodeResponseImage(projected); imageErr != nil {
+	if imageErr := decodeResponseImage(projected, tool); imageErr != nil {
 		return nil, imageErr
 	}
 	return projected, nil
@@ -580,19 +600,45 @@ func (c *Client) postTimeout(ctx context.Context, tool string, body []byte, oper
 
 // decodeResponseImage attaches the transport image once and removes the base64
 // carrier from the structured result. A malformed carrier is a response
-// contract failure, not a usable image. The top-level snap image and an
-// observation image are mutually exclusive, and a snap success excludes every
-// error, action outcome and observation shape.
-func decodeResponseImage(response *Response) *Error {
+// contract failure, not a usable image. The top-level image belongs to exactly
+// one tool contract: a snap success carries it alone, and a watch success
+// carries it together with the watch summary. Any other combination of the
+// image, the watch summary, an error, an action outcome or an observation is
+// rejected instead of being projected. An observation image stays available to
+// every tool that returns one.
+func decodeResponseImage(response *Response, tool string) *Error {
 	if response == nil || response.Result == nil {
 		return nil
 	}
 	result := response.Result
 	if result.Image != nil {
-		if err := decodeSnapImage(response, result.Image); err != nil {
+		switch tool {
+		case "snap":
+			// A snap success never carries the watch summary member.
+			if result.Watch != nil {
+				result.Image.Base64 = ""
+				return invalidResponseError(response)
+			}
+		case "watch":
+			// A watch success is the only shape that pairs the image with the
+			// watch summary; either half alone is not a delivered image.
+			if result.Watch == nil {
+				result.Image.Base64 = ""
+				return invalidResponseError(response)
+			}
+		}
+		if err := decodeTopLevelImage(response, result.Image); err != nil {
 			return err
 		}
 		return nil
+	}
+	if tool == "snap" && result.Watch != nil {
+		return invalidResponseError(response)
+	}
+	// A watch result never carries an action outcome or an observation: it is
+	// either the paired image/summary success or a frozen summary.
+	if tool == "watch" && (result.Outcome != "" || result.Observation != nil) {
+		return invalidResponseError(response)
 	}
 	if result.Observation == nil || result.Observation.Image == nil {
 		return nil
@@ -619,10 +665,10 @@ func decodeResponseImage(response *Response) *Error {
 	return nil
 }
 
-// decodeSnapImage validates and decodes the one top-level image of a snap
-// success. Every required metadata fact is checked before the image counts as
-// delivered.
-func decodeSnapImage(response *Response, meta *protocol.ImageMeta) *Error {
+// decodeTopLevelImage validates and decodes the one top-level image of a snap
+// or watch success. Every required metadata fact is checked before the image
+// counts as delivered.
+func decodeTopLevelImage(response *Response, meta *protocol.ImageMeta) *Error {
 	result := response.Result
 	if result.Error != nil || result.Outcome != "" || result.Observation != nil {
 		meta.Base64 = ""

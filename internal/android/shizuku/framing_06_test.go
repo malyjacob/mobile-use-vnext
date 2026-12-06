@@ -392,3 +392,53 @@ func TestReadReplyUIDPresence(t *testing.T) {
 		})
 	}
 }
+
+func TestReadReplyScreenshotTimeout(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		kind      string
+		stdout    []byte
+		exit      *int
+		wantError bool
+	}{
+		{name: "empty screenshot timeout", kind: KindScreenshot},
+		{name: "other command", kind: KindCommand, wantError: true},
+		{name: "partial screenshot", kind: KindScreenshot, stdout: []byte{1}, wantError: true},
+		{name: "exit on timeout", kind: KindScreenshot, exit: intPtr(1), wantError: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clientConn, serverConn := net.Pipe()
+			defer clientConn.Close()
+			defer serverConn.Close()
+			_ = clientConn.SetDeadline(time.Now().Add(2 * time.Second))
+			body, err := json.Marshal(wireReply{
+				Status: StatusTimeout, ExitCode: tc.exit, Generation: 3, RequestID: 9,
+				StdoutSize: len(tc.stdout),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			frame := binary.BigEndian.AppendUint32(nil, uint32(len(body)))
+			frame = append(frame, body...)
+			frame = append(frame, tc.stdout...)
+			frame = binary.BigEndian.AppendUint32(frame, 0)
+			written := make(chan error, 1)
+			go func() { written <- writeAll(serverConn, frame) }()
+			reply, err := readReply(clientConn, tc.kind, 3, 9)
+			if tc.wantError {
+				_ = clientConn.Close()
+				<-written
+				if CodeOf(err) != CodeProtocol {
+					t.Fatalf("readReply error = %v, want protocol error", err)
+				}
+				return
+			}
+			if err != nil || reply.Status != StatusTimeout || len(reply.Stdout) != 0 || len(reply.Stderr) != 0 {
+				t.Fatalf("readReply = %+v, %v", reply, err)
+			}
+			if err := <-written; err != nil {
+				t.Fatalf("writeReply: %v", err)
+			}
+		})
+	}
+}

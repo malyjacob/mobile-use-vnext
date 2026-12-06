@@ -175,6 +175,8 @@ final class ControlCopy {
                 return permission + length + " · " + shellPhase(work.phase);
             case "wait_for":
                 return work.timeoutSec == null ? null : "最多等待 " + work.timeoutSec + " 秒";
+            case "watch":
+                return work.count == null ? null : "采样 " + work.count + " 帧";
             default: return null;
         }
     }
@@ -282,6 +284,7 @@ final class ControlCopy {
                 String action = "wait".equals(work.action) ? "等待后观察界面" : "观察当前界面";
                 return Boolean.TRUE.equals(work.withImage) ? action + "并截图" : action;
             case "snap": return "截取当前画面";
+            case "watch": return "连续观察画面";
             case "start": return "primary".equals(work.action) ? "初始化主屏画面" : "初始化会话画面";
             case "shell": return "root".equals(work.action) ? "执行 Root 命令" : "执行受管命令";
             default: return "执行设备操作";

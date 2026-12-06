@@ -426,6 +426,10 @@ func decodeResultTextV4(t *testing.T, text string) (map[string]any, bool, error)
 			if err := decodeResultV4WaitLine(line, put); err != nil {
 				return nil, false, err
 			}
+		case strings.HasPrefix(line, "watch "):
+			if err := decodeResultV4WatchLine(line, put); err != nil {
+				return nil, false, err
+			}
 		case strings.HasPrefix(line, "diagnosis "):
 			if err := decodeResultV4DiagnosisLine(line, put); err != nil {
 				return nil, false, err
@@ -1320,6 +1324,96 @@ func decodeResultV4WaitLine(line string, put func(string, any) error) error {
 		}
 	}
 	return put("/wait", wait)
+}
+
+// decodeResultV4WatchLine reconstructs the burst summary from the closed line
+// grammar. Every member is mandatory; the offsets list carries one trailing ms
+// unit and is expanded into the structured integer array.
+func decodeResultV4WatchLine(line string, put func(string, any) error) error {
+	fields := strings.Fields(strings.TrimPrefix(line, "watch "))
+	watch := map[string]any{}
+	for _, part := range fields {
+		key, value, ok := strings.Cut(part, "=")
+		if !ok || value == "" {
+			return fmt.Errorf("bad watch field")
+		}
+		switch key {
+		case "fps":
+			fps, err := strconv.ParseFloat(value, 64)
+			if err != nil {
+				return err
+			}
+			watch["fps"] = fps
+		case "frames":
+			capturedText, requestedText, found := strings.Cut(value, "/")
+			if !found {
+				return fmt.Errorf("bad watch frames")
+			}
+			captured, err := strconv.Atoi(capturedText)
+			if err != nil {
+				return err
+			}
+			requested, err := strconv.Atoi(requestedText)
+			if err != nil {
+				return err
+			}
+			watch["captured_frames"] = captured
+			watch["requested_frames"] = requested
+		case "dropped":
+			dropped, err := strconv.Atoi(value)
+			if err != nil {
+				return err
+			}
+			watch["dropped_frames"] = dropped
+		case "grid":
+			colsText, rowsText, found := strings.Cut(value, "x")
+			if !found {
+				return fmt.Errorf("bad watch grid")
+			}
+			cols, err := strconv.Atoi(colsText)
+			if err != nil {
+				return err
+			}
+			rows, err := strconv.Atoi(rowsText)
+			if err != nil {
+				return err
+			}
+			watch["cols"] = cols
+			watch["rows"] = rows
+		case "elapsed":
+			elapsed, err := strconv.ParseInt(strings.TrimSuffix(value, "ms"), 10, 64)
+			if err != nil {
+				return err
+			}
+			watch["elapsed_ms"] = elapsed
+		case "offsets":
+			joined, found := strings.CutSuffix(value, "ms")
+			if !found {
+				return fmt.Errorf("bad watch offsets")
+			}
+			parts := strings.Split(joined, ",")
+			offsets := make([]int64, 0, len(parts))
+			for _, part := range parts {
+				offset, err := strconv.ParseInt(part, 10, 64)
+				if err != nil {
+					return err
+				}
+				offsets = append(offsets, offset)
+			}
+			watch["frame_offsets_ms"] = offsets
+		default:
+			return fmt.Errorf("bad watch field")
+		}
+	}
+	for _, member := range []string{
+		"fps", "requested_frames", "captured_frames", "dropped_frames",
+		"cols", "rows", "elapsed_ms", "frame_offsets_ms",
+	} {
+		if _, present := watch[member]; !present {
+			return fmt.Errorf("incomplete watch line")
+		}
+	}
+	return put("/watch", watch)
 }
 
 func decodeResultV4DiagnosisLine(line string, put func(string, any) error) error {

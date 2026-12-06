@@ -43,7 +43,7 @@ func TestReadOnlyToolAnnotations(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListTools: %v", err)
 	}
-	want := map[string]bool{"status": true, "inspect": true, "diagnose": true, "snap": true}
+	want := map[string]bool{"status": true, "inspect": true, "diagnose": true, "snap": true, "watch": true}
 	seen := 0
 	for _, tool := range list.Tools {
 		readOnly := tool.Annotations != nil && tool.Annotations.ReadOnlyHint

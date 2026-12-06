@@ -437,6 +437,8 @@ final class AppShizukuBridge implements Runnable {
             long linkGeneration, long requestId) throws IOException, JSONException {
         byte[] stdout = result.stdout == null ? BridgeFrames.EMPTY : result.stdout;
         byte[] stderr = result.stderr == null ? BridgeFrames.EMPTY : result.stderr;
+        int stdoutLength = payloadLength(stdout, result.stdoutLength);
+        int stderrLength = payloadLength(stderr, result.stderrLength);
         int uid = ShizukuServiceRules.isTrustedUid(result.uid) ? result.uid : -1;
         String status = result.status == null ? "unknown" : result.status;
         if ("ok".equals(status) && uid < 0) {
@@ -445,14 +447,16 @@ final class AppShizukuBridge implements Runnable {
         if (!"ok".equals(status)) {
             stdout = BridgeFrames.EMPTY;
             stderr = BridgeFrames.EMPTY;
+            stdoutLength = 0;
+            stderrLength = 0;
         }
         JSONObject reply = new JSONObject();
         reply.put("status", status);
         if (result.exitCode != null) {
             reply.put("exit_code", result.exitCode.intValue());
         }
-        reply.put("stdout_size", stdout.length);
-        reply.put("stderr_size", stderr.length);
+        reply.put("stdout_size", stdoutLength);
+        reply.put("stderr_size", stderrLength);
         if (uid >= 0) {
             reply.put("uid", uid);
         }
@@ -466,14 +470,24 @@ final class AppShizukuBridge implements Runnable {
         reply.put("generation", linkGeneration);
         reply.put("request_id", requestId);
         BridgeFrames.writeJsonFrame(output, reply);
-        if (stdout.length > 0) {
-            output.write(stdout);
+        // Write exactly the collected bytes: a large screenshot buffer is
+        // handed over without a toByteArray() copy or over-sized tail.
+        if (stdoutLength > 0) {
+            output.write(stdout, 0, stdoutLength);
         }
-        if (stderr.length > 0) {
-            output.write(stderr);
+        if (stderrLength > 0) {
+            output.write(stderr, 0, stderrLength);
         }
         BridgeFrames.writeZeroProof(output);
         output.flush();
+    }
+
+    /** Actual payload bytes; a missing declaration falls back to the array. */
+    private static int payloadLength(byte[] buffer, int declared) {
+        if (declared < 0 || declared > buffer.length) {
+            return buffer.length;
+        }
+        return declared;
     }
 
     private LocalSocket connect() throws IOException {

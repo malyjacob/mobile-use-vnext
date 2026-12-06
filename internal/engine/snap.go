@@ -5,14 +5,15 @@ import (
 	"encoding/base64"
 	"time"
 
+	"github.com/malyjacob/mobile-use-vnext/internal/device"
 	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
 )
 
-// snapAdmission is one atomic snap admission: P registration or duplicate
+// imageReadAdmission is one atomic read-only image admission: P registration or duplicate
 // replay, original-reference resolution and work-position binding happen under
 // one state lock, so an explicit end(P) cannot close the P between registration
 // and work binding.
-type snapAdmission struct {
+type imageReadAdmission struct {
 	work      *workState
 	op        *operationState
 	duplicate *protocol.Result
@@ -26,11 +27,21 @@ type snapAdmission struct {
 // delivers one top-level image exactly once; a duplicate P or status(P) replays
 // only the bounded operation summary.
 func (e *Engine) Snap(ctx context.Context, agent, p string,
-	req *protocol.SnapRequest) (finalResult *protocol.Result, finalErr *protocol.APIError) {
+	req *protocol.SnapRequest) (*protocol.Result, *protocol.APIError) {
 	if req == nil {
 		return nil, protocol.Invalid("snap 请求缺失")
 	}
-	admission := e.admitSnap(ctx, agent, p, req.Reference)
+	timeout := e.cfg.SnapTimeout
+	if timeout <= 0 {
+		timeout = 25 * time.Second
+	}
+	return e.withImageRead(ctx, agent, p, req.Reference, WorkSnap, timeout, nil, e.runSnap)
+}
+
+func (e *Engine) withImageRead(ctx context.Context, agent, p, reference, kind string,
+	timeout time.Duration, count *int, run func(*workState, *operationState) (*protocol.Result, *protocol.APIError),
+) (finalResult *protocol.Result, finalErr *protocol.APIError) {
+	admission := e.admitImageRead(ctx, agent, p, reference, kind, timeout, count)
 	if admission.duplicate != nil {
 		return admission.duplicate, nil
 	}
@@ -38,7 +49,7 @@ func (e *Engine) Snap(ctx context.Context, agent, p string,
 		if admission.op == nil {
 			return nil, admission.apiErr
 		}
-		return e.finishSnapError(admission.op, "admission", admission.apiErr), nil
+		return e.finishImageReadPhase(admission.op, nil, "admission", admission.apiErr), nil
 	}
 	op := admission.op
 	defer func() { e.applyFrozenResult(op, &finalResult) }()
@@ -50,13 +61,14 @@ func (e *Engine) Snap(ctx context.Context, agent, p string,
 	}
 	work := admission.work
 	defer e.releaseWork(work)
-	return e.runSnap(work, op)
+	return run(work, op)
 }
 
-// admitSnap performs the complete snap admission in one critical section. A
+// admitImageRead performs the complete read-only image admission in one critical section. A
 // rejected P never gains session ownership; an admitted P is bound to the
 // target session origin and the fixed display snapshot.
-func (e *Engine) admitSnap(parent context.Context, agent, p, reference string) snapAdmission {
+func (e *Engine) admitImageRead(parent context.Context, agent, p, reference, kind string,
+	timeout time.Duration, count *int) imageReadAdmission {
 	now := time.Now()
 	parentCtx := parent
 	if parentCtx == nil {
@@ -64,67 +76,64 @@ func (e *Engine) admitSnap(parent context.Context, agent, p, reference string) s
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	op, duplicate, apiErr := e.registerOperationLocked(p, agent, WorkSnap, false)
+	op, duplicate, apiErr := e.registerOperationLocked(p, agent, kind, false)
 	if apiErr != nil || duplicate != nil {
-		return snapAdmission{op: op, duplicate: duplicate, apiErr: apiErr}
+		return imageReadAdmission{op: op, duplicate: duplicate, apiErr: apiErr}
 	}
 	e.detachRetiredLocked(now)
 	if e.shuttingDown {
-		return snapAdmission{op: op,
+		return imageReadAdmission{op: op,
 			apiErr: protocol.NewError(503, protocol.CodeDeviceUnavailable, "服务正在退出")}
 	}
 	// This request's own pre-assigned P was never a usable prior reference.
 	// A previously closed P is identified by registration before this point.
 	if reference == op.ID {
-		return snapAdmission{op: op,
+		return imageReadAdmission{op: op,
 			apiErr: protocol.NewError(409, protocol.CodeOperationUnknown, "原操作不可用")}
 	}
 	target, resolveErr := e.resolveObserveTargetLocked(agent, reference)
 	if resolveErr != nil {
-		return snapAdmission{op: op, apiErr: resolveErr}
+		return imageReadAdmission{op: op, apiErr: resolveErr}
 	}
-	// A snap never revives a lease it found already expired.
+	// A read never revives a lease it found already expired.
 	if !e.liveSessionBeforeDeadlineLocked(target.session, now) {
-		return snapAdmission{op: op,
+		return imageReadAdmission{op: op,
 			apiErr: protocol.NewError(409, protocol.CodeSessionExpired, "原会话已过期")}
 	}
 	if !e.deviceReady {
-		return snapAdmission{op: op,
+		return imageReadAdmission{op: op,
 			apiErr: protocol.NewError(503, protocol.CodeDeviceUnavailable, "设备不可用")}
 	}
 	if target.session.AppInstanceID != e.app.InstanceID {
-		return snapAdmission{op: op,
+		return imageReadAdmission{op: op,
 			apiErr: protocol.NewError(409, protocol.CodeControlUnavailable, "控制端不可用")}
 	}
 	if target.session.Mode != e.app.Mode || target.session.ModeGeneration != e.app.ModeGeneration {
-		return snapAdmission{op: op,
+		return imageReadAdmission{op: op,
 			apiErr: protocol.NewError(409, protocol.CodeModeNotSelected, "尚未选择可用模式")}
 	}
 	if barrier := e.ordinaryBarrierLocked(op, now); barrier != nil {
-		return snapAdmission{op: op, apiErr: barrier}
+		return imageReadAdmission{op: op, apiErr: barrier}
 	}
 	if e.work != nil {
 		busy := protocol.NewError(409, protocol.CodeDeviceBusy, "设备工作尚未完成")
 		if e.work.Agent == op.Agent {
 			busy.WithDetail("blocking_operation_id", e.work.OperationID)
 		}
-		return snapAdmission{op: op, apiErr: busy}
+		return imageReadAdmission{op: op, apiErr: busy}
 	}
 	// A request cancelled before any work is bound is recorded as its own
 	// cancellation, never as a device failure.
 	if parentCtx.Err() != nil {
-		return snapAdmission{op: op, cancelled: true}
-	}
-	timeout := e.cfg.SnapTimeout
-	if timeout <= 0 {
-		timeout = 25 * time.Second
+		return imageReadAdmission{op: op, cancelled: true}
 	}
 	if e.maintenanceCancel != nil {
 		e.maintenanceCancel()
 	}
 	workCtx, cancel := context.WithTimeout(e.bindWorkDeviceLocked(parentCtx, target.session), timeout)
+	op.Activity.Count = count
 	work := &workState{
-		OperationID: op.ID, Agent: op.Agent, Kind: WorkSnap, Phase: "admitted",
+		OperationID: op.ID, Agent: op.Agent, Kind: kind, Phase: "admitted",
 		Start: now, Deadline: now.Add(timeout), Ctx: workCtx, Cancel: cancel,
 		Projector: e.projector, SessionEpoch: target.session.Epoch,
 		Parent: parentCtx, Display: target.session.Display, Activity: op.Activity,
@@ -133,7 +142,7 @@ func (e *Engine) admitSnap(parent context.Context, agent, p, reference string) s
 	op.EnteredWork = true
 	e.work = work
 	e.broadcastAppLocked()
-	return snapAdmission{work: work, op: op}
+	return imageReadAdmission{work: work, op: op}
 }
 
 // runSnap performs the one source read of the request and its single encode.
@@ -145,23 +154,23 @@ func (e *Engine) runSnap(work *workState, op *operationState) (*protocol.Result,
 	probe, probeErr := e.dev.ProbeDisplay(probeCtx, displayTarget(work.Display))
 	cancel()
 	if probeErr != nil || !probe.Exists || probe.SFID == 0 {
-		return e.finishSnapPhase(op, work, "failed",
+		return e.finishImageReadPhase(op, work, "failed",
 			protocol.NewError(503, protocol.CodeDisplayUnavailable, "目标屏幕不可用")), nil
 	}
 	attempt, imageErr := e.readImageForAcquisitionOnDisplay(work.Ctx, work, displayTarget(work.Display),
 		"snap", probe.SFID)
 	if imageErr != nil {
-		return e.finishSnapPhase(op, work, "failed", imageErr), nil
+		return e.finishImageReadPhase(op, work, "failed", imageErr), nil
 	}
 	e.setOperationPhase(op, "image")
 	// The encode happens exactly once, outside the state lock, against the
 	// display geometry fixed at admission.
 	e.encodeImageForDisplay(attempt, work.Display)
 	if attempt.err != nil {
-		return e.finishSnapPhase(op, work, "failed", attempt.err), nil
+		return e.finishImageReadPhase(op, work, "failed", attempt.err), nil
 	}
 	if attempt.meta == nil || len(attempt.data) == 0 {
-		return e.finishSnapPhase(op, work, "failed",
+		return e.finishImageReadPhase(op, work, "failed",
 			protocol.NewError(503, protocol.CodeImageEncode, "图片编码失败")), nil
 	}
 	e.setOperationPhase(op, "commit")
@@ -176,25 +185,8 @@ func (e *Engine) commitSnap(work *workState, op *operationState, attempt *imageA
 	now := time.Now()
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if op.State == OperationFinished {
-		return e.operationViewLocked(op)
-	}
-	if phase, apiErr := e.snapUncommittedOutcomeLocked(work, now); phase != "" {
-		return e.finishSnapPhaseLocked(op, phase, apiErr)
-	}
-	// The session display binding and the geometry snapshot fixed at admission
-	// must still hold; a display report during the read invalidates the image.
-	if e.session.Display.ID != work.Display.ID ||
-		e.session.Display.Generation != work.Display.Generation ||
-		e.session.Display.Width != work.Display.Width ||
-		e.session.Display.Height != work.Display.Height ||
-		e.session.Display.Rotation != work.Display.Rotation {
-		return e.finishSnapPhaseLocked(op, "failed",
-			protocol.NewError(409, protocol.CodeStaleScreen, "目标屏幕代次已变化"))
-	}
-	if now.Sub(attempt.source.CapturedAt) > e.cfg.CaptureMaxAge {
-		return e.finishSnapPhaseLocked(op, "failed",
-			protocol.NewError(503, protocol.CodeImageStale, "截图已过期"))
+	if rejected := e.rejectImageReadCommitLocked(work, op, now, attempt.source.CapturedAt); rejected != nil {
+		return rejected
 	}
 	meta := *attempt.meta
 	if meta.CapturedAt == "" {
@@ -208,11 +200,39 @@ func (e *Engine) commitSnap(work *workState, op *operationState, attempt *imageA
 	return &protocol.Result{OperationID: op.ID, Image: &meta}
 }
 
-// snapUncommittedOutcomeLocked classifies an uncommitted snap terminal in the
+// rejectImageReadCommitLocked revalidates the original display, ownership and
+// capture age before any read-only image is published. The caller holds e.mu.
+func (e *Engine) rejectImageReadCommitLocked(work *workState, op *operationState, now, capturedAt time.Time) *protocol.Result {
+	if op.State == OperationFinished {
+		return e.operationViewLocked(op)
+	}
+	if phase, apiErr := e.imageReadUncommittedOutcomeLocked(work, now); phase != "" {
+		return e.finishImageReadPhaseLocked(op, phase, apiErr)
+	}
+	if !sameImageDisplay(e.session.Display, work.Display) {
+		return e.finishImageReadPhaseLocked(op, "failed", staleImageDisplay())
+	}
+	if now.Sub(capturedAt) > e.cfg.CaptureMaxAge {
+		return e.finishImageReadPhaseLocked(op, "failed",
+			protocol.NewError(503, protocol.CodeImageStale, "截图已过期"))
+	}
+	return nil
+}
+
+func sameImageDisplay(a, b device.Display) bool {
+	return a.ID == b.ID && a.Generation == b.Generation && a.Width == b.Width &&
+		a.Height == b.Height && a.Rotation == b.Rotation
+}
+
+func staleImageDisplay() *protocol.APIError {
+	return protocol.NewError(409, protocol.CodeStaleScreen, "目标屏幕代次已变化")
+}
+
+// imageReadUncommittedOutcomeLocked classifies an uncommitted read in the
 // fixed order: session revocation and lease first, then the caller's request
 // cancellation and this tool's own deadline. It returns an empty phase when the
 // read may still commit.
-func (e *Engine) snapUncommittedOutcomeLocked(work *workState, now time.Time) (string, *protocol.APIError) {
+func (e *Engine) imageReadUncommittedOutcomeLocked(work *workState, now time.Time) (string, *protocol.APIError) {
 	if work == nil {
 		return "revoked", protocol.NewError(409, protocol.CodeStopped, "原会话已撤销")
 	}
@@ -239,9 +259,9 @@ func (e *Engine) snapUncommittedOutcomeLocked(work *workState, now time.Time) (s
 	return "", nil
 }
 
-// finishSnapPhase records one phase failure, re-checking the stop conditions
+// finishImageReadPhase records one phase failure, re-checking the stop conditions
 // first so a revoked or cancelled read never reports a device-phase error.
-func (e *Engine) finishSnapPhase(op *operationState, work *workState,
+func (e *Engine) finishImageReadPhase(op *operationState, work *workState,
 	phase string, apiErr *protocol.APIError) *protocol.Result {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -249,24 +269,15 @@ func (e *Engine) finishSnapPhase(op *operationState, work *workState,
 		return e.operationViewLocked(op)
 	}
 	if work != nil {
-		if stopPhase, stopErr := e.snapUncommittedOutcomeLocked(work, time.Now()); stopPhase != "" {
+		if stopPhase, stopErr := e.imageReadUncommittedOutcomeLocked(work, time.Now()); stopPhase != "" {
 			phase, apiErr = stopPhase, stopErr
 		}
 	}
-	return e.finishSnapPhaseLocked(op, phase, apiErr)
+	return e.finishImageReadPhaseLocked(op, phase, apiErr)
 }
 
-// finishSnapError finishes an admission rejection. It never invents an action
-// outcome or a tool-level recovery.
-func (e *Engine) finishSnapError(op *operationState, phase string,
-	apiErr *protocol.APIError) *protocol.Result {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return e.finishSnapPhaseLocked(op, phase, apiErr)
-}
-
-// finishSnapPhaseLocked is the terminal builder. The caller holds e.mu.
-func (e *Engine) finishSnapPhaseLocked(op *operationState, phase string,
+// finishImageReadPhaseLocked is the terminal builder. The caller holds e.mu.
+func (e *Engine) finishImageReadPhaseLocked(op *operationState, phase string,
 	apiErr *protocol.APIError) *protocol.Result {
 	if op.State == OperationFinished {
 		return e.operationViewLocked(op)

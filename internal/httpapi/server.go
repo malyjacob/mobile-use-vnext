@@ -60,6 +60,7 @@ func New(cfg Config, eng *engine.Engine, log *eventlog.Logger) *Server {
 	mux.HandleFunc("/api/status", s.agent(s.status))
 	mux.HandleFunc("/api/observe", s.agent(s.observe))
 	mux.HandleFunc("/api/snap", s.agent(s.snap))
+	mux.HandleFunc("/api/watch", s.agent(s.watch))
 	mux.HandleFunc("/api/wait_for", s.agent(s.waitFor))
 	mux.HandleFunc("/api/act", s.agent(s.act))
 	mux.HandleFunc("/api/end", s.agent(s.end))
@@ -269,6 +270,31 @@ func (s *Server) snap(w http.ResponseWriter, r *http.Request, p string) {
 	}
 	defer release()
 	result, apiErr := s.engine.Snap(r.Context(), s.cfg.AgentName, p, req)
+	s.finish(w, result, apiErr)
+}
+
+// watch admits the read-only contact-sheet sampling. Its request stays inside
+// the same 8 KiB bound as snap, while its delivery budget reserves the single
+// bounded JPEG carrier plus the operation summary; the reservation happens
+// before the engine takes the device work position.
+func (s *Server) watch(w http.ResponseWriter, r *http.Request, p string) {
+	body, ok := readBody(w, r, 8*1024)
+	if !ok {
+		return
+	}
+	req, apiErr := protocol.DecodeWatch(body)
+	if apiErr != nil {
+		writeAPIError(w, apiErr)
+		return
+	}
+	release, ok := s.delivery.acquire(deliveryReserveWatch)
+	if !ok {
+		writeAPIError(w, protocol.NewError(503, protocol.CodeDeliveryUnavailable,
+			"结果交付容量不足，请在当前结果交付后再试"))
+		return
+	}
+	defer release()
+	result, apiErr := s.engine.Watch(r.Context(), s.cfg.AgentName, p, req)
 	s.finish(w, result, apiErr)
 }
 

@@ -280,6 +280,122 @@ func (w *WaitResult) MarshalJSONTo(enc *jsontext.Encoder) error {
 	return enc.WriteToken(jsontext.EndObject)
 }
 
+// WatchResult is the bounded multi-frame sampling fact of one watch result. It
+// reports what was actually sampled: the admitted frame rate, the requested and
+// captured frame counts, the beats that were dropped, the contact-sheet grid,
+// the admission-to-commit elapsed time, and each captured frame's offset from
+// the sampling origin. FrameOffsetsMS always carries exactly CapturedFrames
+// non-decreasing entries and is never null.
+type WatchResult struct {
+	FPS             float64
+	RequestedFrames int
+	CapturedFrames  int
+	DroppedFrames   int
+	Cols            int
+	Rows            int
+	ElapsedMS       int64
+	FrameOffsetsMS  []int64
+}
+
+// ValidWatchResult reports whether the sampling facts are one publishable wire
+// object. The frame rate is a member of the closed set, the frame counts stay
+// inside the admitted plan, every planned beat is either captured or dropped,
+// the grid covers the captured frames without an entirely empty trailing row or
+// column, and the offsets array has exactly one non-decreasing entry per
+// captured frame. Encoding and decoding share this single validity rule.
+func ValidWatchResult(v *WatchResult) bool {
+	if v == nil {
+		return false
+	}
+	if !ValidWatchFPS(v.FPS) {
+		return false
+	}
+	if v.RequestedFrames < MinWatchFrames || v.RequestedFrames > MaxWatchFrames {
+		return false
+	}
+	if v.CapturedFrames < MinWatchFrames || v.CapturedFrames > v.RequestedFrames {
+		return false
+	}
+	if v.DroppedFrames != v.RequestedFrames-v.CapturedFrames {
+		return false
+	}
+	if v.Cols < 1 || v.Cols > v.CapturedFrames || v.Rows < 1 || v.Rows > v.CapturedFrames ||
+		v.Cols*v.Rows < v.CapturedFrames ||
+		(v.Rows-1)*v.Cols >= v.CapturedFrames ||
+		(v.Cols-1)*v.Rows >= v.CapturedFrames {
+		return false
+	}
+	if v.ElapsedMS < 0 || len(v.FrameOffsetsMS) != v.CapturedFrames {
+		return false
+	}
+	var previous int64
+	for index, offset := range v.FrameOffsetsMS {
+		if offset < 0 || (index > 0 && offset < previous) {
+			return false
+		}
+		previous = offset
+	}
+	return true
+}
+
+// MarshalJSONTo writes the watch object in its fixed member order. An invalid
+// summary is refused instead of being published.
+func (w *WatchResult) MarshalJSONTo(enc *jsontext.Encoder) error {
+	if w == nil {
+		return writeNull(enc)
+	}
+	if !ValidWatchResult(w) {
+		return errors.New("invalid watch result")
+	}
+	if err := enc.WriteToken(jsontext.BeginObject); err != nil {
+		return err
+	}
+	if err := writeName(enc, "fps"); err != nil {
+		return err
+	}
+	if err := enc.WriteToken(jsontext.Float(w.FPS)); err != nil {
+		return err
+	}
+	for _, field := range []struct {
+		name  string
+		value int
+	}{
+		{"requested_frames", w.RequestedFrames},
+		{"captured_frames", w.CapturedFrames},
+		{"dropped_frames", w.DroppedFrames},
+		{"cols", w.Cols},
+		{"rows", w.Rows},
+	} {
+		if err := writeName(enc, field.name); err != nil {
+			return err
+		}
+		if err := writeInt(enc, field.value); err != nil {
+			return err
+		}
+	}
+	if err := writeName(enc, "elapsed_ms"); err != nil {
+		return err
+	}
+	if err := writeInt64(enc, w.ElapsedMS); err != nil {
+		return err
+	}
+	if err := writeName(enc, "frame_offsets_ms"); err != nil {
+		return err
+	}
+	if err := enc.WriteToken(jsontext.BeginArray); err != nil {
+		return err
+	}
+	for _, offset := range w.FrameOffsetsMS {
+		if err := writeInt64(enc, offset); err != nil {
+			return err
+		}
+	}
+	if err := enc.WriteToken(jsontext.EndArray); err != nil {
+		return err
+	}
+	return enc.WriteToken(jsontext.EndObject)
+}
+
 // Effect state values report whether content displacement was observed. They
 // never restate the action outcome and never claim direction or causality.
 const (
@@ -921,7 +1037,11 @@ type Result struct {
 	Shell        *ShellView
 	// Wait is the bounded outcome fact of a condition wait. It is published for
 	// the tool that owns this kind only, between shell and notification.
-	Wait                *WaitResult
+	Wait *WaitResult
+	// Watch is the bounded sampling summary of a successful watch. It sits
+	// between wait and notification. The first success also carries an image;
+	// duplicate P and status(P) replay only the summary.
+	Watch               *WatchResult
 	Notification        *NotificationView
 	Diagnosis           *DiagnosisView
 	Session             *Session
@@ -1144,6 +1264,14 @@ func (r *Result) MarshalJSONTo(enc *jsontext.Encoder) error {
 			return err
 		}
 		if err := MarshalJSONTo(enc, r.Wait); err != nil {
+			return err
+		}
+	}
+	if r.Watch != nil {
+		if err := writeName(enc, "watch"); err != nil {
+			return err
+		}
+		if err := MarshalJSONTo(enc, r.Watch); err != nil {
 			return err
 		}
 	}
@@ -1471,9 +1599,9 @@ type ControlWork struct {
 	SubmitTarget string `json:"submit_target,omitempty"`
 	// CommandLen is the rune count of one shell payload; the command text never
 	// leaves the engine.
-	CommandLen *int `json:"-"`
-	TimeoutSec *int `json:"-"`
-	Count      *int `json:"-"`
+	CommandLen *int  `json:"-"`
+	TimeoutSec *int  `json:"-"`
+	Count      *int  `json:"-"`
 	WithImage  *bool `json:"-"`
 }
 
@@ -1637,12 +1765,12 @@ type ControlCleanup struct {
 
 // ControlView is the single immutable control projection consumed by the App.
 type ControlView struct {
-	Revision     int64             `json:"revision"`
-	Availability Availability      `json:"availability"`
-	Session      *ControlSession   `json:"session"`
-	Work         *ControlWork      `json:"work"`
-	LastWork     *ControlLastWork  `json:"last_work"`
-	Cleanup      *ControlCleanup   `json:"cleanup"`
+	Revision     int64            `json:"revision"`
+	Availability Availability     `json:"availability"`
+	Session      *ControlSession  `json:"session"`
+	Work         *ControlWork     `json:"work"`
+	LastWork     *ControlLastWork `json:"last_work"`
+	Cleanup      *ControlCleanup  `json:"cleanup"`
 }
 
 // AppStopAck is the minimal stop confirmation for the App.

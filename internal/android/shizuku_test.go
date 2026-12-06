@@ -3,6 +3,8 @@ package android
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +18,7 @@ import (
 
 	"github.com/malyjacob/mobile-use-vnext/internal/android/shizuku"
 	"github.com/malyjacob/mobile-use-vnext/internal/device"
+	"github.com/malyjacob/mobile-use-vnext/internal/imaging"
 )
 
 // fakeShizukuBridge is an in-package control channel. It records every request
@@ -560,9 +563,9 @@ func TestShizukuRPCAndPingUseGenerationBearerWithoutRedirect(t *testing.T) {
 	}
 }
 
-// TestShizukuScreenshotSharesPNGAndSizeContract proves the bytes are read from
-// the screenshot kind and pass the same PNG/24 MiB checks as the ADB path.
-func TestShizukuScreenshotSharesPNGAndSizeContract(t *testing.T) {
+// TestShizukuScreenshotSharesSourceContract drives the source checks through
+// the screenshot primitive, including both supported raw header lengths.
+func TestShizukuScreenshotSharesSourceContract(t *testing.T) {
 	d := newShizukuTestDevice(t)
 	var sfid string
 	bridge, ctx := bindTestGeneration(t, d, 10,
@@ -581,20 +584,53 @@ func TestShizukuScreenshotSharesPNGAndSizeContract(t *testing.T) {
 		t.Fatalf("sfid=%q want the unsigned decimal form", sfid)
 	}
 
-	bridge.handler = func(context.Context, shizuku.Request, io.Reader) (shizuku.Reply, bool, error) {
-		return shizuku.Reply{Status: shizukuStatusOK, Stdout: []byte("not a png")}, false, nil
+	for _, tc := range []struct {
+		name string
+		data []byte
+		code string
+	}{
+		{"legacy RGBA", screenshotFixture(12, 1), ""},
+		{"current RGBX", screenshotFixture(16, 2), ""},
+		{"unsupported format", screenshotFixture(16, 5), CodeAvailability},
+		{"truncated pixels", screenshotFixture(16, 1)[:18], CodeAvailability},
+		{"unknown source", []byte("invalid image"), CodeAvailability},
+		{"source budget", make([]byte, imaging.MaxSourceBytes+1), CodeOutputTooBig},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bridge.handler = func(context.Context, shizuku.Request, io.Reader) (shizuku.Reply, bool, error) {
+				return shizuku.Reply{Status: shizukuStatusOK, Stdout: tc.data}, false, nil
+			}
+			source, err := d.CaptureImage(ctx, 42)
+			if CodeOf(err) != tc.code || (tc.code == "" && (err != nil || !bytes.Equal(source.Data, tc.data) || source.CapturedAt.IsZero())) {
+				t.Fatalf("source bytes=%d code=%q err=%v, want %q", len(source.Data), CodeOf(err), err, tc.code)
+			}
+		})
 	}
-	if _, err := d.CaptureImage(ctx, 42); CodeOf(err) != CodeAvailability {
-		t.Fatalf("bad format code=%q err=%v", CodeOf(err), err)
-	}
+}
 
-	oversized := make([]byte, maxScreenshotBytes+1)
-	copy(oversized, []byte("\x89PNG\r\n\x1a\n"))
-	bridge.handler = func(context.Context, shizuku.Request, io.Reader) (shizuku.Reply, bool, error) {
-		return shizuku.Reply{Status: shizukuStatusOK, Stdout: oversized}, false, nil
-	}
-	if _, err := d.CaptureImage(ctx, 42); CodeOf(err) != CodeOutputTooBig {
-		t.Fatalf("oversized code=%q err=%v", CodeOf(err), err)
+func screenshotFixture(headerBytes int, format uint32) []byte {
+	data := make([]byte, headerBytes+4)
+	binary.LittleEndian.PutUint32(data[0:4], 1)
+	binary.LittleEndian.PutUint32(data[4:8], 1)
+	binary.LittleEndian.PutUint32(data[8:12], format)
+	return data
+}
+
+func TestShizukuScreenshotUsesCallerBudgetAndReportsTimeout(t *testing.T) {
+	d := newShizukuTestDevice(t)
+	_, parent := bindTestGeneration(t, d, 11,
+		func(ctx context.Context, req shizuku.Request, _ io.Reader) (shizuku.Reply, bool, error) {
+			deadline, ok := ctx.Deadline()
+			remainingMS := time.Until(deadline).Milliseconds()
+			if !ok || req.TimeoutMS < 1 || req.TimeoutMS > 1200 || int64(req.TimeoutMS) < remainingMS {
+				t.Errorf("bridge timeout=%d ms, remaining=%d ms", req.TimeoutMS, remainingMS)
+			}
+			return shizuku.Reply{Status: shizuku.StatusTimeout}, true, nil
+		})
+	ctx, cancel := context.WithTimeout(parent, 1200*time.Millisecond)
+	defer cancel()
+	if _, err := d.CaptureImage(ctx, 42); CodeOf(err) != CodeTimeout || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("screenshot error = %v, want deadline exceeded", err)
 	}
 }
 

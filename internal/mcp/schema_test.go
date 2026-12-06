@@ -280,8 +280,8 @@ func TestAppDescriptionPublishesBranchMatrix(t *testing.T) {
 func TestEndSchemaPublishesAllowBorrowed(t *testing.T) {
 	var schema struct {
 		Properties map[string]map[string]any `json:"properties"`
-		Required   []string                 `json:"required"`
-		Additional *bool                    `json:"additionalProperties"`
+		Required   []string                  `json:"required"`
+		Additional *bool                     `json:"additionalProperties"`
 	}
 	if err := json.Unmarshal(testDefinitionByName(t, "end").schema, &schema); err != nil {
 		t.Fatalf("decode end schema: %v", err)
@@ -336,6 +336,10 @@ func TestToolDescriptionsAreCallerOriented(t *testing.T) {
 		},
 		"snap": {
 			"read-only screenshot", "hint=snap", "Does not read the UI tree", "consume O", "renew the lease", "omits the image",
+		},
+		"watch": {
+			"Read-only burst", "2-12", "0.5, 1, or 2 fps", "contact sheet", "active session O or P",
+			"No tree read", "O consumption/publication", "lease renewal", "Defaults: 1 fps, 6 frames", "omits the image",
 		},
 		"wait_for": {
 			"1-40s", "min 2s if stable=true", "query", "absent_query", "case-insensitively", "3 consecutive", "trigger=timeout", "~35s",

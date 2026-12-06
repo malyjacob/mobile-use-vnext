@@ -836,6 +836,10 @@ func readReply(conn net.Conn, kind string, generation device.TransportGeneration
 	if !validStatus(wire.Status) {
 		return Reply{}, formatError()
 	}
+	if wire.Status == StatusTimeout && (kind != KindScreenshot || wire.StdoutSize != 0 || wire.StderrSize != 0 ||
+		wire.ExitCode != nil || wire.ExitZero != nil || wire.ExitSeven != nil || wire.Port != 0) {
+		return Reply{}, formatError()
+	}
 	if wire.Generation != uint64(generation) || wire.RequestID != requestID {
 		return Reply{}, formatError()
 	}

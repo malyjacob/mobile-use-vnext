@@ -670,9 +670,7 @@ func TestHTTPModesSelectProjectionPerCall(t *testing.T) {
 }
 
 func TestCatalogFingerprintBaseline(t *testing.T) {
-	// Concise caller-oriented English discovery copy keeps request schemas
-	// structurally unchanged (verified by TestDiscoverySchemaStructureBaseline).
-	const baseline = "397961e077f7a566539cde04b51bd8eaa7baa98c735dca0dde9b6dfb5e39f057"
+	const baseline = "03a77e95ffe7a8c95e4f85fae278a7aeae1bd9ce16d21cb67bc3540db0ed9168"
 	if got := CatalogFingerprint(); got != baseline {
 		t.Fatalf("catalog changed: %s", got)
 	}

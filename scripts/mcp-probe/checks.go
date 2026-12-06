@@ -38,7 +38,7 @@ const (
 // open_app were merged into app; any of the old names existing is a failure.
 var toolNames = []string{
 	"start", "status", "observe", "snap", "wait_for", "act", "inspect", "keepalive",
-	"end", "app", "notify", "shell", "diagnose",
+	"end", "app", "notify", "shell", "diagnose", "watch",
 }
 
 // legacyToolNames must never appear in tools/list after the app merge.
@@ -298,7 +298,7 @@ func checkInstructions(result *sdk.InitializeResult) *checkError {
 	return nil
 }
 
-// catalogCheck asserts the exact 13-tool catalog, the live/source semantic
+// catalogCheck asserts the exact 14-tool catalog, the live/source semantic
 // equality and the source fingerprint identity.
 func (p *probe) catalogCheck(ctx context.Context) bool {
 	list, err := p.session.ListTools(ctx, nil)
@@ -332,7 +332,7 @@ func (p *probe) catalogCheck(ctx context.Context) bool {
 		field("objects", strconv.Itoa(len(toolNames))),
 		field("additional_properties_false", strconv.Itoa(len(toolNames))),
 		"required_start=0", "required_observe=1", "required_act=2",
-		"required_status=0", "required_app=1")
+		"required_status=0", "required_app=1", "required_watch=1")
 	return true
 }
 
@@ -419,6 +419,10 @@ func checkSchemas(tools []*sdk.Tool) *checkError {
 			if failure := checkAppSchema(schema, tree); failure != nil {
 				return failure
 			}
+		case "watch":
+			if failure := checkWatchSchema(tool, encoded); failure != nil {
+				return failure
+			}
 		}
 	}
 	return nil
@@ -473,6 +477,73 @@ func checkAppSchema(schema schemaView, tree any) *checkError {
 		return failf("app_target_additional_properties")
 	}
 	return nil
+}
+
+// checkWatchSchema pins the burst-image surface: the tool publishes the
+// read-only annotation, admits exactly reference/fps/frames with only
+// reference required, keeps fps in the closed 0.5/1/2 set with default 1, and
+// keeps frames in the inclusive 2-12 range with default 6.
+func checkWatchSchema(tool *sdk.Tool, encoded []byte) *checkError {
+	if tool.Annotations == nil || !tool.Annotations.ReadOnlyHint {
+		return failf("watch_read_only_missing")
+	}
+	var schema struct {
+		Properties map[string]struct {
+			Type    string    `json:"type"`
+			Enum    []float64 `json:"enum"`
+			Minimum *int      `json:"minimum"`
+			Maximum *int      `json:"maximum"`
+			Default *float64  `json:"default"`
+		} `json:"properties"`
+		Required []string `json:"required"`
+	}
+	if err := json.Unmarshal(encoded, &schema); err != nil {
+		return failf("input_schema_invalid", field("tool", "watch"))
+	}
+	if !sameStringSet(schema.Required, []string{"reference"}) {
+		return failf("required_mismatch", field("tool", "watch"))
+	}
+	if len(schema.Properties) != 3 {
+		return failf("watch_schema_members", field("count", strconv.Itoa(len(schema.Properties))))
+	}
+	for _, member := range []string{"reference", "fps", "frames"} {
+		if _, declared := schema.Properties[member]; !declared {
+			return failf("watch_schema_member_missing", field("member", member))
+		}
+	}
+	fps := schema.Properties["fps"]
+	if fps.Type != "number" || !sameNumberSet(fps.Enum, []float64{0.5, 1, 2}) ||
+		fps.Default == nil || *fps.Default != 1 {
+		return failf("watch_fps_schema")
+	}
+	frames := schema.Properties["frames"]
+	if frames.Type != "integer" || frames.Minimum == nil || *frames.Minimum != 2 ||
+		frames.Maximum == nil || *frames.Maximum != 12 ||
+		frames.Default == nil || *frames.Default != 6 {
+		return failf("watch_frames_schema")
+	}
+	return nil
+}
+
+// sameNumberSet reports whether the decoded JSON number array is the exact
+// expected set. Duplicate members are not a set.
+func sameNumberSet(actual, expected []float64) bool {
+	if len(actual) != len(expected) {
+		return false
+	}
+	seen := make(map[float64]bool, len(actual))
+	for _, value := range actual {
+		if seen[value] {
+			return false
+		}
+		seen[value] = true
+	}
+	for _, value := range expected {
+		if !seen[value] {
+			return false
+		}
+	}
+	return true
 }
 
 // conditionalApplicator walks a decoded schema and returns the first

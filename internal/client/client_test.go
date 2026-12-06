@@ -1675,6 +1675,308 @@ func TestSnapDuplicateSummaryWithoutImageDecodes(t *testing.T) {
 	}
 }
 
+// watchImageFields is one well-formed top-level contact-sheet image metadata
+// object without its transport carrier. Fixtures append a base64 member.
+const watchImageFields = `"captured_at":"2026-12-06T10:11:12Z","width":2048,"height":1024,"media_type":"image/jpeg","read_only":true,"screen":{"width":1264,"height":2780,"rotation":0}`
+
+// watchSummaryJSON is one well-formed watch result with six captured frames in
+// a 3x2 grid and millisecond offsets measured from the sampling origin.
+const watchSummaryJSON = `{"fps":2,"requested_frames":6,"captured_frames":6,"dropped_frames":0,"cols":3,"rows":2,"elapsed_ms":2720,"frame_offsets_ms":[0,500,1000,1500,2000,2500]}`
+
+// TestWatchTransportAndDecodedPayload pins the watch request placement, the
+// pre-assigned operation ID and the single success carrier: the top-level image
+// is decoded once while the watch summary stays structured on the result.
+func TestWatchTransportAndDecodedPayload(t *testing.T) {
+	imageBytes := []byte{0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46}
+	encodedImage := base64.StdEncoding.EncodeToString(imageBytes)
+	body := fmt.Sprintf(`{"operation_id":"Pwatch","watch":%s,"image":{%s,"base64":"%s"}}`,
+		watchSummaryJSON, watchImageFields, encodedImage)
+	var capture requestCapture
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		capture = captureRequest(t, request)
+		writeResponse(w, http.StatusOK, body)
+	}))
+	defer server.Close()
+
+	client := newTestClient(t, server.URL)
+	response, err := client.Watch(context.Background(), &protocol.WatchRequest{Reference: "O1"},
+		WithOperationID("Pwatch"))
+	if err != nil {
+		t.Fatalf("Watch() error: %v", err)
+	}
+	assertToolRequest(t, capture, "/api/watch")
+	if capture.body != `{"reference":"O1"}` {
+		t.Fatalf("watch body = %q", capture.body)
+	}
+	if onlyOperationHeader(t, capture.headers) != "Pwatch" {
+		t.Fatal("watch did not send the pre-assigned operation ID")
+	}
+	if response.OperationID != "Pwatch" || response.HTTPStatus != http.StatusOK {
+		t.Fatalf("response identity = %+v", response)
+	}
+	if response.Image == nil || !bytes.Equal(response.Image.Data, imageBytes) {
+		t.Fatal("watch image was not decoded")
+	}
+	if response.Image.MediaType != "image/jpeg" || response.Image.Width != 2048 ||
+		response.Image.Height != 1024 || !response.Image.ReadOnly ||
+		response.Image.CapturedAt != "2026-12-06T10:11:12Z" ||
+		response.Image.Screen == nil || response.Image.Screen.Width != 1264 {
+		t.Fatalf("watch image metadata = %+v", response.Image)
+	}
+	if response.Result.Image == nil || response.Result.Image.Base64 != "" {
+		t.Fatal("watch metadata was not retained without the base64 carrier")
+	}
+	watch := response.Result.Watch
+	if watch == nil {
+		t.Fatal("watch summary was not decoded")
+	}
+	if watch.FPS != 2 || watch.RequestedFrames != 6 || watch.CapturedFrames != 6 ||
+		watch.DroppedFrames != 0 || watch.Cols != 3 || watch.Rows != 2 || watch.ElapsedMS != 2720 {
+		t.Fatalf("watch summary = %+v", watch)
+	}
+	wantOffsets := []int64{0, 500, 1000, 1500, 2000, 2500}
+	if !reflect.DeepEqual(watch.FrameOffsetsMS, wantOffsets) {
+		t.Fatalf("frame offsets = %v, want %v", watch.FrameOffsetsMS, wantOffsets)
+	}
+}
+
+// TestWatchRequestEncoding proves the optional fps and frames members are sent
+// only when their presence bit is set and that each accepted value reaches the
+// canonical body.
+func TestWatchRequestEncoding(t *testing.T) {
+	captures := make(chan requestCapture, 4)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		captures <- captureRequest(t, request)
+		writeResponse(w, http.StatusOK, `{"operation_id":"P1","operation_state":"finished","phase":"finished"}`)
+	}))
+	defer server.Close()
+
+	cases := []struct {
+		name       string
+		request    *protocol.WatchRequest
+		wantFPS    any
+		wantFrames any
+	}{
+		{"defaults", &protocol.WatchRequest{Reference: "O1"}, nil, nil},
+		{"fps-only", &protocol.WatchRequest{Reference: "O1", FPS: 0.5, HasFPS: true}, 0.5, nil},
+		{"frames-only", &protocol.WatchRequest{Reference: "O1", Frames: 12, HasFrames: true}, nil, float64(12)},
+		{"both", &protocol.WatchRequest{Reference: "O1", FPS: 2, HasFPS: true, Frames: 8, HasFrames: true},
+			float64(2), float64(8)},
+	}
+	client := newTestClient(t, server.URL)
+	for index, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			operation := fmt.Sprintf("Pwatchenc%d", index)
+			if _, err := client.Watch(context.Background(), testCase.request,
+				WithOperationID(operation)); err != nil {
+				t.Fatalf("Watch() error: %v", err)
+			}
+			capture := <-captures
+			assertToolRequest(t, capture, "/api/watch")
+			if onlyOperationHeader(t, capture.headers) != operation {
+				t.Fatal("watch did not send the pre-assigned operation ID")
+			}
+			if testCase.wantFPS == nil && testCase.wantFrames == nil {
+				if capture.body != `{"reference":"O1"}` {
+					t.Fatalf("default watch body = %q", capture.body)
+				}
+				return
+			}
+			var fields map[string]any
+			if err := jsonv2.Unmarshal([]byte(capture.body), &fields); err != nil {
+				t.Fatalf("decode watch body: %v", err)
+			}
+			if fields["reference"] != "O1" {
+				t.Fatalf("watch reference = %#v", fields["reference"])
+			}
+			fps, hasFPS := fields["fps"]
+			if testCase.wantFPS == nil {
+				if hasFPS {
+					t.Fatalf("omitted fps was sent: %#v", fps)
+				}
+			} else if !hasFPS || fps != testCase.wantFPS {
+				t.Fatalf("fps = %#v, want %#v", fps, testCase.wantFPS)
+			}
+			frames, hasFrames := fields["frames"]
+			if testCase.wantFrames == nil {
+				if hasFrames {
+					t.Fatalf("omitted frames was sent: %#v", frames)
+				}
+			} else if !hasFrames || frames != testCase.wantFrames {
+				t.Fatalf("frames = %#v, want %#v", frames, testCase.wantFrames)
+			}
+		})
+	}
+}
+
+// TestWatchRejectsUnencodableRequestsWithoutSending proves a missing request,
+// an empty reference and an explicit out-of-set fps or frames are rejected
+// before any request reaches the service.
+func TestWatchRejectsUnencodableRequestsWithoutSending(t *testing.T) {
+	var hits atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		hits.Add(1)
+		writeResponse(w, http.StatusOK, `{}`)
+	}))
+	defer server.Close()
+
+	client := newTestClient(t, server.URL)
+	cases := []struct {
+		name    string
+		request *protocol.WatchRequest
+	}{
+		{"nil-request", nil},
+		{"empty-reference", &protocol.WatchRequest{}},
+		{"fps-zero", &protocol.WatchRequest{Reference: "O1", FPS: 0, HasFPS: true}},
+		{"fps-not-in-set", &protocol.WatchRequest{Reference: "O1", FPS: 0.25, HasFPS: true}},
+		{"fps-too-high", &protocol.WatchRequest{Reference: "O1", FPS: 3, HasFPS: true}},
+		{"frames-too-low", &protocol.WatchRequest{Reference: "O1", Frames: 1, HasFrames: true}},
+		{"frames-too-high", &protocol.WatchRequest{Reference: "O1", Frames: 13, HasFrames: true}},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			response, err := client.Watch(context.Background(), testCase.request,
+				WithOperationID("Pbadwatch"))
+			if response != nil {
+				t.Fatalf("unencodable request produced a response: %+v", response)
+			}
+			clientErr := requireClientError(t, err)
+			if clientErr.Code != protocol.CodeInvalidRequest {
+				t.Fatalf("code = %q, want %q", clientErr.Code, protocol.CodeInvalidRequest)
+			}
+			if clientErr.OperationID != "Pbadwatch" {
+				t.Fatal("caller-side rejection lost its preallocated operation ID")
+			}
+		})
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("unencodable requests reached the service %d times", hits.Load())
+	}
+}
+
+// TestWatchRejectsInvalidSuccessShapes proves the paired carrier is checked
+// strictly: an image without the watch summary, a watch summary without the
+// image on the success path, and every contradictory or malformed metadata
+// shape are all invalid responses rather than usable results.
+func TestWatchRejectsInvalidSuccessShapes(t *testing.T) {
+	baseImage := watchImageFields + `,"base64":"AAAA"`
+	mutateImage := func(old, replacement string) string {
+		return strings.Replace(baseImage, old, replacement, 1)
+	}
+	imageBodies := []string{
+		mutateImage(`"base64":"AAAA"`, `"base64":""`),
+		mutateImage(`image/jpeg`, `image/png`),
+		mutateImage(`"read_only":true`, `"read_only":false`),
+		mutateImage(`"captured_at":"2026-12-06T10:11:12Z"`, `"captured_at":""`),
+		mutateImage(`"captured_at":"2026-12-06T10:11:12Z"`, `"captured_at":"yesterday"`),
+		mutateImage(`"width":2048`, `"width":0`),
+		mutateImage(`"height":1024`, `"height":0`),
+		mutateImage(`{"width":1264,"height":2780,"rotation":0}`, `{"width":0,"height":2780,"rotation":0}`),
+		mutateImage(`{"width":1264,"height":2780,"rotation":0}`, `{"width":1264,"height":2780,"rotation":4}`),
+		mutateImage(`"screen":{"width":1264,"height":2780,"rotation":0}`, `"screen":null`),
+		mutateImage(`"base64":"AAAA"`, `"base64":"!!!"`),
+		mutateImage(`"base64":"AAAA"`, `"base64":"AAAA","error":{"code":"x","message":"y"}`),
+	}
+	bodies := make([]string, 0, len(imageBodies)+5)
+	// An image without the watch summary is not a watch success.
+	bodies = append(bodies, `{"operation_id":"P1","image":{`+baseImage+`}}`)
+	for _, image := range imageBodies {
+		bodies = append(bodies,
+			`{"operation_id":"P1","watch":`+watchSummaryJSON+`,"image":{`+image+`}}`)
+	}
+	bodies = append(bodies,
+		`{"operation_id":"P1","watch":`+watchSummaryJSON+`,"image":{`+baseImage+`},"observation":{"status":"complete","id":"O1"}}`,
+		`{"operation_id":"P1","watch":`+watchSummaryJSON+`,"image":{`+baseImage+`},"error":{"code":"x","message":"y"}}`,
+		`{"operation_id":"P1","watch":`+watchSummaryJSON+`,"image":{`+baseImage+`},"outcome":"executed"}`,
+		`{"operation_id":"P1","watch":`+watchSummaryJSON+`,"observation":{"status":"complete","id":"O1","image":{`+baseImage+`}}}`,
+		`{"operation_id":"P1","watch":`+watchSummaryJSON+`,"outcome":"executed"}`,
+	)
+	var index atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		current := int(index.Add(1)) - 1
+		if current >= len(bodies) {
+			current = len(bodies) - 1
+		}
+		writeResponse(w, http.StatusOK, bodies[current])
+	}))
+	defer server.Close()
+
+	client := newTestClient(t, server.URL)
+	for caseIndex := range bodies {
+		response, err := client.Watch(context.Background(),
+			&protocol.WatchRequest{Reference: "O1"}, WithOperationID("Pbad"))
+		if response != nil {
+			t.Fatalf("case %d: invalid shape produced a response: %+v", caseIndex, response)
+		}
+		clientErr := requireClientError(t, err)
+		if clientErr.Code != ErrorResponse {
+			t.Fatalf("case %d: code = %q, want %q", caseIndex, clientErr.Code, ErrorResponse)
+		}
+	}
+}
+
+// TestWatchSummaryWithoutImageDecodes pins the allowed no-image summary: a
+// duplicate P replay or status(P) keeps the watch facts but never an image.
+func TestWatchSummaryWithoutImageDecodes(t *testing.T) {
+	const summary = `{"fps":1,"requested_frames":6,"captured_frames":4,"dropped_frames":2,"cols":2,"rows":2,"elapsed_ms":5100,"frame_offsets_ms":[0,1000,2100,3100]}`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		writeResponse(w, http.StatusOK,
+			`{"operation_id":"P1","operation_state":"finished","phase":"finished","watch":`+summary+`}`)
+	}))
+	defer server.Close()
+
+	client := newTestClient(t, server.URL)
+	response, err := client.Watch(context.Background(),
+		&protocol.WatchRequest{Reference: "O1"}, WithOperationID("P1"))
+	if err != nil {
+		t.Fatalf("Watch() error: %v", err)
+	}
+	if response.Image != nil || response.Result.Image != nil {
+		t.Fatal("watch summary replay carried an image")
+	}
+	watch := response.Result.Watch
+	if watch == nil || watch.CapturedFrames != 4 || watch.DroppedFrames != 2 ||
+		watch.RequestedFrames != 6 || watch.Cols != 2 || watch.Rows != 2 ||
+		watch.ElapsedMS != 5100 {
+		t.Fatalf("watch summary = %+v", watch)
+	}
+	if !reflect.DeepEqual(watch.FrameOffsetsMS, []int64{0, 1000, 2100, 3100}) {
+		t.Fatalf("frame offsets = %v", watch.FrameOffsetsMS)
+	}
+}
+
+// TestSnapRejectsWatchCarriers proves a snap response never projects the watch
+// summary member, either beside its image or as a no-image summary.
+func TestSnapRejectsWatchCarriers(t *testing.T) {
+	baseImage := watchImageFields + `,"base64":"AAAA"`
+	bodies := []string{
+		`{"operation_id":"P1","image":{` + baseImage + `},"watch":` + watchSummaryJSON + `}`,
+		`{"operation_id":"P1","watch":` + watchSummaryJSON + `}`,
+	}
+	var index atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		current := int(index.Add(1)) - 1
+		if current >= len(bodies) {
+			current = len(bodies) - 1
+		}
+		writeResponse(w, http.StatusOK, bodies[current])
+	}))
+	defer server.Close()
+
+	client := newTestClient(t, server.URL)
+	for caseIndex := range bodies {
+		response, err := client.Snap(context.Background(),
+			&protocol.SnapRequest{Reference: "O1"}, WithOperationID("Pbad"))
+		if response != nil {
+			t.Fatalf("case %d: snap accepted the watch carrier: %+v", caseIndex, response)
+		}
+		clientErr := requireClientError(t, err)
+		if clientErr.Code != ErrorResponse {
+			t.Fatalf("case %d: code = %q, want %q", caseIndex, clientErr.Code, ErrorResponse)
+		}
+	}
+}
+
 func TestObservationImageDecodedAndCarrierCleared(t *testing.T) {
 	imageBytes := []byte{0x89, 'P', 'N', 'G', 0x00, 0x01, 0x02, 0xff}
 	encoded := base64.StdEncoding.EncodeToString(imageBytes)

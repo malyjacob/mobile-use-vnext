@@ -309,6 +309,9 @@ final class ControlState {
         if ("snap".equals(work.kind)) {
             return "正在截图";
         }
+        if ("watch".equals(work.kind)) {
+            return "正在连续观察画面";
+        }
         if ("shell".equals(work.kind)) {
             return "正在执行命令";
         }
@@ -398,6 +401,14 @@ final class ControlState {
                 case "capture": return "读取屏幕";
                 case "image": return "读取截图";
                 case "commit": return "提交截图";
+                default: return "未知";
+            }
+        }
+        if (hasPhasePrefix(prefix, "watch")) {
+            switch (step) {
+                case "capture": return "连续采集中";
+                case "image": return "拼图编码";
+                case "commit": return "提交画面";
                 default: return "未知";
             }
         }

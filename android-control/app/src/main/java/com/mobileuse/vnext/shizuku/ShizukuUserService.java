@@ -71,7 +71,6 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
     private static final int RESULT_ESRCH = 3;
 
     private static final Pattern TOKEN_PATTERN = Pattern.compile("^[0-9a-f]{64}$");
-    private static final Pattern DECIMAL_PATTERN = Pattern.compile("^[0-9]{1,20}$");
 
     private final Context appContext;
     private final int appUid;
@@ -173,7 +172,7 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
                 return RESULT_REJECTED;
             }
             return runProcess(new ProcessBuilder(argv), timeoutMs, stdout, stderr,
-                    STDOUT_LIMIT, STDERR_LIMIT, false);
+                    STDOUT_LIMIT, STDERR_LIMIT, false, RESULT_UNKNOWN);
         }
         if ("screenshot".equals(kind)) {
             String[] argv = parseScreenshot(arg);
@@ -182,8 +181,11 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
                 closeQuietly(stderr);
                 return RESULT_REJECTED;
             }
+            // A real deadline is reported with its own code so the caller can
+            // distinguish it from a fast rejection or an unknown failure.
             return runProcess(new ProcessBuilder(argv), timeoutMs, stdout, stderr,
-                    SCREENSHOT_LIMIT, STDERR_LIMIT, false);
+                    SCREENSHOT_LIMIT, STDERR_LIMIT, false,
+                    ShizukuServiceRules.SCREENSHOT_TIMEOUT_RESULT);
         }
         if ("probe".equals(kind)) {
             String[] argv = parseProbe(arg);
@@ -193,7 +195,7 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
                 return RESULT_REJECTED;
             }
             return runProcess(new ProcessBuilder(argv), timeoutMs, stdout, stderr,
-                    PROBE_LIMIT, PROBE_LIMIT, false);
+                    PROBE_LIMIT, PROBE_LIMIT, false, RESULT_UNKNOWN);
         }
         closeQuietly(stdout);
         closeQuietly(stderr);
@@ -513,17 +515,9 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
     // -------------------------------------------------------------- run surface
 
     private static String[] parseScreenshot(String arg) {
-        if (!DECIMAL_PATTERN.matcher(arg).matches()) {
-            return null;
-        }
-        try {
-            if (Long.parseUnsignedLong(arg) == 0L) {
-                return null;
-            }
-        } catch (NumberFormatException e) {
-            return null;
-        }
-        return argv("/system/bin/screencap", "-p", "-d", arg);
+        // Uncompressed raw frame (no -p): the Go side validates the RGBA
+        // header, pixel format and exact payload length.
+        return ShizukuServiceRules.parseScreenshotArgv(arg);
     }
 
     private static String[] parseProbe(String arg) {
@@ -549,7 +543,8 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
                 ShizukuServiceRules.APPLIST_MAIN_CLASS);
         builder.environment().put("CLASSPATH", appListDex);
         builder.redirectError(new File("/dev/null"));
-        return runProcess(builder, timeoutMs, stdout, stderr, STDOUT_LIMIT, STDERR_LIMIT, true);
+        return runProcess(builder, timeoutMs, stdout, stderr, STDOUT_LIMIT, STDERR_LIMIT, true,
+                RESULT_UNKNOWN);
     }
 
     private int runProcStat(int[] pids, ParcelFileDescriptor stdout,
@@ -600,7 +595,8 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
     // ---------------------------------------------------------- process streams
 
     private int runProcess(ProcessBuilder builder, int timeoutMs, ParcelFileDescriptor stdout,
-            ParcelFileDescriptor stderr, int stdoutLimit, int stderrLimit, boolean discardStderr) {
+            ParcelFileDescriptor stderr, int stdoutLimit, int stderrLimit, boolean discardStderr,
+            int timeoutResult) {
         ParcelFileDescriptor.AutoCloseOutputStream stdoutStream = null;
         ParcelFileDescriptor.AutoCloseOutputStream stderrStream = null;
         java.lang.Process process = null;
@@ -656,7 +652,7 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
                 long remaining = deadline - SystemClock.elapsedRealtime();
                 if (remaining <= 0) {
                     destroyProcess(process);
-                    return RESULT_UNKNOWN;
+                    return timeoutResult;
                 }
                 try {
                     if (process.waitFor(Math.min(remaining, 50L), TimeUnit.MILLISECONDS)) {

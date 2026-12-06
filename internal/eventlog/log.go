@@ -49,6 +49,13 @@ func Int(key string, value int) Field { return Field{Key: key, Value: value} }
 // Int64 returns a 64-bit integer attribute.
 func Int64(key string, value int64) Field { return Field{Key: key, Value: value} }
 
+type frameRate float64
+
+// FramesPerSecond returns the bounded screenshot sampling rate attribute.
+func FramesPerSecond(value float64) Field {
+	return Field{Key: "fps", Value: frameRate(value)}
+}
+
 // Bool returns a boolean attribute.
 func Bool(key string, value bool) Field { return Field{Key: key, Value: value} }
 
@@ -95,6 +102,9 @@ var allowedKeys = map[string]struct{}{
 	// Condition-wait facts. The trigger is a closed enum, never the query or
 	// absent_query text that produced it.
 	"trigger": {},
+	// Continuous image capture records only sample counts and image dimensions.
+	"tool": {}, "fps": {}, "requested_frames": {}, "captured_frames": {},
+	"dropped_frames": {}, "elapsed_ms": {}, "width": {}, "height": {},
 	// Text primitive facts. issued/accepted are framework booleans of the
 	// pinned set RPC; the three dispatch fields are closed enums. No input,
 	// readback value, length or hash is ever whitelisted.
@@ -205,6 +215,8 @@ func format(v any) string {
 		return fmt.Sprintf("%d", value)
 	case int64:
 		return fmt.Sprintf("%d", value)
+	case frameRate:
+		return fmt.Sprintf("%g", value)
 	case time.Duration:
 		return fmt.Sprintf("%d", value.Milliseconds())
 	default:

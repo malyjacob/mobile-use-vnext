@@ -9,7 +9,7 @@
 flowchart LR
     Host["MCP 宿主<br/>(RikkaHub / Cursor / Antigravity / Claude)"] -->|POST /mcp + Bearer + 可选 Result-Mode| Adapter["cmd/device-mcp (127.0.0.1:18882)"]
     Adapter -->|strict decode + P 预分配| Client["internal/client"]
-    Client -->|POST /api/tool + Contract 43| Service["device-service (127.0.0.1:18880)"]
+    Client -->|POST /api/tool + Contract 44| Service["device-service (127.0.0.1:18880)"]
     Adapter -.->|文本投影| Text["result v4 + tree v5 / inspect v3 / shell v2 + ImageContent"]
     Adapter -.->|结构化投影| Struct["structuredContent (无损 Result JSON) + ImageContent"]
 ```
@@ -19,7 +19,7 @@ flowchart LR
 ## 1. 协议与进程边界
 
 - **MCP 协议版本**：基于 MCP `2026-07-28`（通过 `server/discover` 协商能力与版本）。收到 `2025-11-25` 的 `initialize` 时，SDK 按生命周期规范应答同一版本并期望客户端断开，该应答不对应第二套工具或低版本回退。
-- **固定 13 个工具**：`start`、`status`、`observe`、`snap`、`wait_for`、`act`、`inspect`、`keepalive`、`end`、`app`、`notify`、`shell`、`diagnose`（与 [接口契约](interface.md) 同名同义；不注册 `/health`、旧别名或认证初始化工具）。
+- **固定 14 个工具**：`start`、`status`、`observe`、`snap`、`wait_for`、`act`、`inspect`、`keepalive`、`end`、`app`、`notify`、`shell`、`diagnose`、`watch`（与 [接口契约](interface.md) 同名同义；不注册 `/health`、旧别名或认证初始化工具）。
 - **工具目录指纹**：由 `scripts/toolcatalog` 计算注册顺序、工具数、名称、描述与入参 Schema 的 canonical SHA-256，并记录于发布清单与主机工具清单。独立探针按工具名逐项核对 `tools/list` 描述、Schema、`annotations.readOnlyHint`，并逐字节比对 `server/discover` 返回的 `server instructions`（附加兼容 `initialize` 检查）。
 - **进程 I/O 与凭据隔离**：`stdout` 只交付绑定监听后的单条启动就绪回执，诊断输出走 `stderr`；适配器绑定单一可信 Agent 的服务凭据，该凭据不进入工具参数、日志或响应正文。
 
@@ -32,7 +32,7 @@ flowchart LR
 - 每个工具均以显式 JSON Schema 发布：`type=object`、`properties`、`required` 与 `additionalProperties=false`。
 - 入参在进入客户端前由 `internal/protocol` 严格解码器校验：未知成员、重复键、大小写变体、尾随第二个 JSON 值、类型混用与未声明 `null` 均直接返回 `IsError=true` 与 `invalid_request`，不产生设备调用。
 - **请求引用统一为 `reference`**（旧 `observation_id` 已废除）：`act` 与 `app` 五个变更 kind 需当前 ready `O`；`inspect` 需保留中历史 `O`；`app.list` 支持 ready `O` 或活动原会话 `P`（`act` 与 `inspect` 的 Schema 要求以 `O` 开头）。`end` 另有可选布尔 `allow_borrowed`（默认 `false`）：活跃虚拟会话仍有未交还借入任务时默认返回 `409 end_refused_borrowed`，`details` 携带 `task_ids` 与 `retry_parameter="allow_borrowed"`。
-- **只读注解与发现预算**：`status`、`inspect`、`diagnose` 与 `snap` 发布 `annotations.readOnlyHint=true`（前三者无本次 `P`，`snap` 仍预分配 `P` 并占工作位）。发现说明采用面向调用方的英文自包含指引：`tools/list` 序列化上限 `15,000 B` UTF-8，与 `server instructions` 合计 `< 17,500 B`（由 [目录基线测试](../internal/mcp/schema_test.go) 核验）。
+- **只读注解与发现预算**：`status`、`inspect`、`diagnose`、`snap` 与 `watch` 发布 `annotations.readOnlyHint=true`（前三者无本次 `P`，`snap` 与 `watch` 仍预分配 `P` 并占工作位）。发现说明采用面向调用方的英文自包含指引：`tools/list` 序列化上限 `15,000 B` UTF-8，与 `server instructions` 合计 `< 17,500 B`（由 [目录基线测试](../internal/mcp/schema_test.go) 核验）。
 
 ### 各工具核心 Schema 要点
 
@@ -42,6 +42,7 @@ flowchart LR
   - `tap`/`long_press`：ref 目标支持 presence-aware `bubble`（默认 `true`，坐标目标禁止携带）；
   - `text`：支持 presence-aware `auto_submit`（默认 `true`）与 `submit_ref`（默认 `"enter_key"` 或 `^n[1-9][0-9]*$` ≤64 字符；`auto_submit=false` 时仍校验语法后忽略；已废除 `press_enter`）。
 - **`snap`**：仅必填 `reference`（`O…`/`P…`，≤64；拒绝自引用本次 `P`）；只读单图、不消费 `O`、不续租，成功交付顶层 `image` + 1 个 `ImageContent`。
+- **`watch`**：必填 `reference`（`O…`/`P…`，≤64；拒绝自引用本次 `P`），可选 `fps`（闭合 `0.5`/`1`/`2`，默认 `1`）与 `frames`（整数 `2–12`，默认 `6`）。在单次调用内按绝对节拍连续采样，成功返回一张带 `#1..#N` 角标的分镜 JPEG（长边 ≤`2048px`、≤`2 MiB`）与 `watch` 摘要，共 1 个 `ImageContent`；不读树、不消费 `O`、不续租。
 - **`wait_for`**：必填 `reference` 与 `timeout`（1–40s，`stable=true` 时 ≥2s），可选 `query`/`absent_query`（1–256 码点，非全空白，不可字面/折叠相同）、`stable`、`full`、`image`。验证采集整体固定预留 35 秒，宿主工具超时按 `timeout <= host_timeout - 35s` 留出余量。
 - **`keepalive`**：可选整数 `duration_minutes`（1–120，省略按 2 分钟），直接覆盖当前活动会话常规租期（可延长也可缩短；适配器如实透传，不改写成单调续租）。
 - **`shell`**：可选监管 `timeout`（1–900s，省略 60s），适配器自动继承客户端 `timeout + 150s` 超时预算。受管命令不绑定会话屏，驱动会话虚拟屏需显式传 `input -d <display_id>`（从 `obs`、`snap` 或 `app(list)` 读取）。
@@ -94,8 +95,8 @@ flowchart LR
 | **`both`** | 紧凑 `result v4` 文本与图片 | 完整无损 `Result` JSON（无 base64） |
 | **`structured`** | 图片（成功无图时 `[]`）；`isError=true` 时附最小 `diagnostic v1` | 完整无损 `Result` JSON（无 base64） |
 
-- **文本 vs 结构化分工**：`text`/`both` 中的 `result v4` 为上下文效率做紧凑投影，省略 `observation.quality`/`origin`/`revision`/`actionable_until`、`session.agent`、`inspection.origin`、默认 `image/jpeg` 与日期/纳秒部分，并将 `effect` 明确态投影为单行 `effect=observed`/`not_observed`（条件省略 `effect=unknown`）。`/api/*` 与 `structuredContent` 100% 保留全部审计字段与三态；base64 仅存在于 HTTP `observation.image.base64` 与 MCP `ImageContent.data`。
-- **`structured` 错误辅助（`diagnostic v1`）**：以 `diagnostic v1 is_error=true` 开头、`end diagnostic` 结束，仅摘要操作号、状态、outcome、phase、恢复与等待耗时等解释字段（不展开 `app` 列表、不包含 `wait.matched`）。
+- **文本 vs 结构化分工**：`text`/`both` 中的 `result v4` 为上下文效率做紧凑投影，省略 `observation.quality`/`origin`/`revision`/`actionable_until`、`session.agent`、`inspection.origin`、默认 `image/jpeg` 与日期/纳秒部分，并将 `effect` 明确态投影为单行 `effect=observed`/`not_observed`（条件省略 `effect=unknown`）。`/api/*` 与 `structuredContent` 100% 保留全部审计字段与三态；base64 仅存在于 HTTP `observation.image.base64`/`image.base64` 与 MCP `ImageContent.data`。
+- **`structured` 错误辅助（`diagnostic v1`）**：以 `diagnostic v1 is_error=true` 开头、`end diagnostic` 结束，仅摘要操作号、状态、outcome、phase、恢复与等待耗时等解释字段（不展开 `app` 列表、不包含 `wait.matched`；`watch` 的非图像摘要字段保留）。
 
 ### `isError` 判定口径
 
@@ -108,6 +109,7 @@ flowchart LR
 | `observe` / `wait_for` 发布出合法核心 `O`（含仅缺图或 `wait_for` 到期未命中） | `false` |
 | `observe` / `wait_for` 无合法核心 `O`（含仅有只读图、验证失败或准入错误） | `true` |
 | `snap` 完整交付顶层图片与 `ImageContent` | `false`（失败、重复 `P` 无图摘要、取消为 `true`） |
+| `watch` 完整交付分镜图与 `watch` 摘要 | `false`（失败、重复 `P` 无图摘要、取消为 `true`） |
 | `status` 正常返回查询事实（含 `request_closed` 或 `query_cancelled` 无错摘要） | `false` |
 | `status` / `end` 返回 `operation_unknown` | `true` |
 | `diagnose` 证据不足或覆盖有限 | `false` |
@@ -134,17 +136,18 @@ end result
 1. 动作与状态控制标量：`effect=<observed|not_observed>`（`unknown` 条件省略）、`text_input write=… submit=…`、`target_reference=`、`request_closed=<true|false>`（永不省略）、`blocking_operation_id=`、`can_start=`、`blocking_code=`、`start_operation_id=`、`observation_state=`、`input_state=`、`auto_recovery strategy=… [original_ref=…] [recovered_ref=…] attempts=…`；
 2. `notify` 聚合行与错误子行；
 3. 顶层 `image` 行与错误子行；
-4. `session` 行；
-5. `obs` 行、`obs.image`/`obs.error` 子行与普通树块；
-6. `inspection` 补看块；
-7. `app` 行与 `app_items v1`、`app_tasks v1` 块；
-8. `shell v2` 块；
-9. `wait` 行；
-10. `diagnosis` 行、`diagnosis.issues`/`diagnosis.error_counts`/`diagnosis.timing_ms` 行与 `timeline v1` 块；
-11. `cleanup` 行与错误子行；
-12. `error` 行；
-13. `recovery` 行；
-14. 其余未登记成员按 `json v1` 兜底。
+4. `watch` 摘要行（成功的首响紧随图片；重复 `P`/`status(P)` 只带摘要）；
+5. `session` 行；
+6. `obs` 行、`obs.image`/`obs.error` 子行与普通树块；
+7. `inspection` 补看块；
+8. `app` 行与 `app_items v1`、`app_tasks v1` 块；
+9. `shell v2` 块；
+10. `wait` 行；
+11. `diagnosis` 行、`diagnosis.issues`/`diagnosis.error_counts`/`diagnosis.timing_ms` 行与 `timeline v1` 块；
+12. `cleanup` 行与错误子行；
+13. `error` 行；
+14. `recovery` 行；
+15. 其余未登记成员按 `json v1` 兜底。
 
 #### 显式省略清单
 
@@ -204,9 +207,10 @@ end result
   ```
 - **核心单行模板**：
   - `notify [id=…] [saved=…] [state=…]` / `notify.error …`
-  - `image [<W>x<H>] [read_only] [media=…] [screen=<W>x<H>[@<id>]] [rot=…] [at=HH:MM:SS]`（图片等比缩小不放大，长边上限 `1024`，如 `1080×2400` → `461×1024`）
+  - `image [<W>x<H>] [read_only] [media=…] [screen=<W>x<H>[@<id>]] [rot=…] [at=HH:MM:SS]`（单帧图长边上限 `1024`，如 `1080×2400` → `461×1024`；`watch` 分镜长边上限 `2048`；均只缩小不放大）
   - `session <state> mode=<mode> origin=<origin> [started=…] [expires=…] [ended=…] [reason=…]`
   - `wait trigger=<trigger> [matched=<a,b>] elapsed=<ms>ms`
+  - `watch fps=<fps> frames=<captured>/<requested> dropped=<n> grid=<cols>x<rows> elapsed=<ms>ms offsets=<o0>,…ms`
   - `cleanup <state> [exec=…] [tasks=…] [recents=…] [display=…]` / `cleanup.error …`
   - `error <code> "<message>"` / `error.details=<紧凑 JSON>`
   - `recovery entry=<entry> ref=<精确 O/P|O|P|none> [input=…] [cause=…]`
@@ -332,6 +336,7 @@ end timeline
 | **普通工作类**（`start`/`observe`/`wait_for`/`act`/`keepalive`/`end`/`app(open/claim/handoff/close/kill)`/`shell`） | 停等结果 + 锁外有界 `end(P)`（5s 上限） | `isError=true`；保留已知服务事实或 `call_cancelled`；不声称已撤回设备动作；`wait_for` 立即释放工作位。自动 `end(P)` 固定携带 `allow_borrowed=true`，保证取消永不被借入保护挡住 |
 | **`app(find/list)`** | 仅停等，**不发 `end(P)`** | 保留预分配 `P` 与 `app.kind`；`mcp.cancellation="查询已取消；未发起 end"` |
 | **`snap`** | 仅停等，**不发 `end(P)`** | 强制返回 `call_cancelled` 并丢弃已取图片（原会话继续有效） |
+| **`watch`** | 仅停等，**不发 `end(P)`** | 强制返回 `call_cancelled` 并丢弃已采帧与分镜图（原会话继续有效） |
 | **无 `P` 只读类**（`status`/`inspect`/`diagnose`） | 仅中断读取，不发 `end` | 未取到服务结果时省略 `operation_id` 与 `recovery` |
 
 所有取消结果一律 `isError=true`，并在 `error.details` 注入保留键 `mcp.cancelled=true` 与 `mcp.cancellation`（`/api/*` 永不产生 `mcp.*`）。

@@ -15,6 +15,7 @@ public final class UiSnapshotCodecTest {
         primaryModeRaisesNeutralAndGreenToAmber();
         snapshotCarriesLabelsAndChannelsIndependently();
         snapshotCarriesCurrentAndCompletedOperationFacts();
+        completedWatchStaysControlled();
         previewEnabledSerializesAsLocalBoolean();
         selfDeployProjectionIsControlledAndTokenFree();
         shizukuModeRequiresPublishedReadyBinding();
@@ -742,6 +743,19 @@ public final class UiSnapshotCodecTest {
             return "已结束";
         }
         return "会话有效";
+    }
+
+    private static void completedWatchStaysControlled() {
+        UiSnapshotCodec.Input input = fresh("virtual");
+        ControlCopy.WorkView watch = new ControlCopy.WorkView("P1", "watch", null, "finished",
+                null, null, null, null, null, null, null, null, null, null, null, 6, null);
+        input.lastWork = new UiSnapshotCodec.LastWorkView(new ControlCopy.LastWorkView(watch,
+                "succeeded", null, null, "2026-12-04T03:10:02Z"),
+                "正在连续观察画面", "应用操作", "已结束");
+        String summary = UiSnapshotCodec.runtimeSummary(input);
+        check(summary.contains("最近操作 watch"),
+                "watch stays in the controlled last-work whitelist");
+        check(summary.contains("动作 连续观察画面"), "watch uses controlled action copy");
     }
 
     private static UiSnapshotCodec.WorkView work() {

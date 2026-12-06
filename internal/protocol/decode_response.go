@@ -329,6 +329,80 @@ func (w *WaitResult) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	return nil
 }
 
+// UnmarshalJSONFrom decodes the bounded multi-frame sampling fact. Every member
+// is required and explicit null is rejected for each of them, including one
+// null offset entry; the frame rate and frame/count values must then satisfy
+// the single shared validity rule, so an out-of-set rate, a count outside the
+// plan, a grid that leaves an entirely empty trailing row or column, and an
+// offsets array whose length or order contradicts the captured frame count are
+// all rejected.
+func (w *WatchResult) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	var wire struct {
+		FPS             member[float64]         `json:"fps"`
+		RequestedFrames member[int]             `json:"requested_frames"`
+		CapturedFrames  member[int]             `json:"captured_frames"`
+		DroppedFrames   member[int]             `json:"dropped_frames"`
+		Cols            member[int]             `json:"cols"`
+		Rows            member[int]             `json:"rows"`
+		ElapsedMS       member[int64]           `json:"elapsed_ms"`
+		FrameOffsetsMS  member[[]member[int64]] `json:"frame_offsets_ms"`
+	}
+	if err := readObject(dec, "watch", &wire); err != nil {
+		return err
+	}
+	fps, err := requireResponseMember(wire.FPS, "watch.fps")
+	if err != nil {
+		return err
+	}
+	requested, err := requireResponseMember(wire.RequestedFrames, "watch.requested_frames")
+	if err != nil {
+		return err
+	}
+	captured, err := requireResponseMember(wire.CapturedFrames, "watch.captured_frames")
+	if err != nil {
+		return err
+	}
+	dropped, err := requireResponseMember(wire.DroppedFrames, "watch.dropped_frames")
+	if err != nil {
+		return err
+	}
+	cols, err := requireResponseMember(wire.Cols, "watch.cols")
+	if err != nil {
+		return err
+	}
+	rows, err := requireResponseMember(wire.Rows, "watch.rows")
+	if err != nil {
+		return err
+	}
+	elapsed, err := requireResponseMember(wire.ElapsedMS, "watch.elapsed_ms")
+	if err != nil {
+		return err
+	}
+	rawOffsets, err := requireResponseMember(wire.FrameOffsetsMS, "watch.frame_offsets_ms")
+	if err != nil {
+		return err
+	}
+	offsets := make([]int64, len(rawOffsets))
+	for index, raw := range rawOffsets {
+		offsets[index] = raw.Value
+	}
+	view := &WatchResult{
+		FPS:             fps,
+		RequestedFrames: requested,
+		CapturedFrames:  captured,
+		DroppedFrames:   dropped,
+		Cols:            cols,
+		Rows:            rows,
+		ElapsedMS:       elapsed,
+		FrameOffsetsMS:  offsets,
+	}
+	if !ValidWatchResult(view) {
+		return fmt.Errorf("watch carries invalid sampling facts")
+	}
+	*w = *view
+	return nil
+}
+
 // UnmarshalJSONFrom decodes the bounded scroll-effect object. state is
 // required and enum-bound; explicit null for the object or member is an error.
 func (e *Effect) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
@@ -575,6 +649,7 @@ func (r *Result) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 		App                 *AppView                  `json:"app"`
 		Shell               *ShellView                `json:"shell"`
 		Wait                *WaitResult               `json:"wait"`
+		Watch               *WatchResult              `json:"watch"`
 		Notification        *NotificationView         `json:"notification"`
 		Diagnosis           *DiagnosisView            `json:"diagnosis"`
 		Cleanup             *Cleanup                  `json:"cleanup"`
@@ -610,6 +685,7 @@ func (r *Result) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 		App:                 wire.App,
 		Shell:               wire.Shell,
 		Wait:                wire.Wait,
+		Watch:               wire.Watch,
 		Notification:        wire.Notification,
 		Diagnosis:           wire.Diagnosis,
 		Cleanup:             wire.Cleanup,

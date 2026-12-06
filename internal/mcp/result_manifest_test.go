@@ -127,6 +127,7 @@ var rmfCompositeInventory = map[string]string{
 	"TextInputView":    "Write Submit",
 	"AutoRecoveryView": "Strategy OriginalRef RecoveredRef Attempts",
 	"WaitResult":       "Trigger Matched ElapsedMS",
+	"WatchResult":      "FPS RequestedFrames CapturedFrames DroppedFrames Cols Rows ElapsedMS FrameOffsetsMS",
 }
 
 // TestResultFieldManifest is the completeness gate required by the proposal:
@@ -1636,9 +1637,35 @@ func rmfResultFixtures() []rmfFixture {
 			},
 		},
 	}
+	watch := rmfFixture{
+		name: "watch_contact_sheet",
+		result: protocol.Result{
+			OperationID: "P33",
+			Watch: &protocol.WatchResult{
+				FPS:             2,
+				RequestedFrames: 6,
+				CapturedFrames:  5,
+				DroppedFrames:   1,
+				Cols:            3,
+				Rows:            2,
+				ElapsedMS:       2720,
+				FrameOffsetsMS:  []int64{0, 500, 1000, 1500, 2000},
+			},
+			Image: &protocol.ImageMeta{
+				CapturedAt: "2026-11-10T00:00:09Z",
+				Width:      2048,
+				Height:     2048,
+				MediaType:  "image/jpeg",
+				ReadOnly:   true,
+				Screen: &protocol.Screen{
+					Width: 1080, Height: 2400, Rotation: 0, DisplayID: rmfPtr(115),
+				},
+			},
+		},
+	}
 
 	return []rmfFixture{
-		full, delta, query, snap,
+		full, delta, query, snap, watch,
 		appFind, appList, appListUnknownForeground, appOpen, appClaim, appHandoff, appClose, appKill,
 		scrollNotObserved, scrollUnknownEffect, notSampled,
 		textInputWriteOnly, textInputNotDispatched, textInputSubmitUncertain, textInputPartial,

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/malyjacob/mobile-use-vnext/internal/device"
+	"github.com/malyjacob/mobile-use-vnext/internal/eventlog"
 	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
 )
 
@@ -231,8 +232,12 @@ func (e *Engine) finishOperationLocked(op *operationState, outcome, phase string
 	// truthful last_work even when the whole action was shorter than one
 	// control heartbeat.
 	e.recordSessionLastWorkLocked(op, code, op.FinishedAt)
-	if op.Kind == WorkSnap {
-		// A snap terminal has no tool-level next step: the image is delivered
+	if op.Kind == WorkWatch && phase != "finished" {
+		e.log.Event(eventlog.Info, "watch.finished", eventlog.Str("operation_id", op.ID),
+			eventlog.Str("tool", WorkWatch), eventlog.Str("phase", phase), eventlog.Str("code", code))
+	}
+	if isReadOnlyImageWork(op.Kind) {
+		// A read-only image terminal has no tool-level next step: the image is delivered
 		// once in the first response, and a duplicate P or status(P) replays the
 		// same bounded summary without guessing a retry.
 		op.Recovery = nil

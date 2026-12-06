@@ -40,6 +40,7 @@ const (
 	StatusRejected = "rejected"
 	StatusUnknown  = "unknown"
 	StatusOverflow = "overflow"
+	StatusTimeout  = "timeout"
 )
 
 // Protocol bounds. The request JSON frame is 1..4096 bytes; stdout, stderr and
@@ -194,7 +195,7 @@ func validKind(kind string) bool {
 // validStatus reports whether one decoded status is in the frozen enumeration.
 func validStatus(status string) bool {
 	switch status {
-	case StatusOK, StatusRejected, StatusUnknown, StatusOverflow:
+	case StatusOK, StatusRejected, StatusUnknown, StatusOverflow, StatusTimeout:
 		return true
 	}
 	return false

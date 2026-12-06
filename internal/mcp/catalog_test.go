@@ -7,8 +7,8 @@ import (
 )
 
 func TestCatalogFingerprint(t *testing.T) {
-	if count := ToolCount(); count != 13 {
-		t.Fatalf("ToolCount() = %d, want 13", count)
+	if count := ToolCount(); count != 14 {
+		t.Fatalf("ToolCount() = %d, want 14", count)
 	}
 	fingerprint := CatalogFingerprint()
 	if len(fingerprint) != 64 {
@@ -26,7 +26,7 @@ func TestCatalogFingerprint(t *testing.T) {
 // surface to the caller-oriented English guide and proves retired terms stay absent.
 func TestCatalogSnapshotCarriesResultV4Discovery(t *testing.T) {
 	snapshot := CatalogSnapshot()
-	if len(snapshot) != ToolCount() || len(snapshot) != 13 {
+	if len(snapshot) != ToolCount() || len(snapshot) != 14 {
 		t.Fatalf("catalog snapshot covers %d tools, want %d", len(snapshot), ToolCount())
 	}
 

@@ -331,7 +331,7 @@ func TestToolCatalog(t *testing.T) {
 	}
 	want := []string{
 		"start", "status", "observe", "snap", "wait_for", "act", "inspect", "keepalive",
-		"end", "app", "notify", "shell", "diagnose",
+		"end", "app", "notify", "shell", "diagnose", "watch",
 	}
 	if len(list.Tools) != len(want) {
 		t.Fatalf("got %d tools, want %d", len(list.Tools), len(want))
@@ -360,6 +360,7 @@ func TestToolCatalog(t *testing.T) {
 		"status":    {},
 		"observe":   {"reference"},
 		"snap":      {"reference"},
+		"watch":     {"reference"},
 		"wait_for":  {"reference", "timeout"},
 		"act":       {"reference", "operation"},
 		"inspect":   {"reference"},

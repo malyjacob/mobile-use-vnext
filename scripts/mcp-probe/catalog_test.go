@@ -35,9 +35,9 @@ func sourceCatalogTools(t *testing.T) []*sdk.Tool {
 	return tools
 }
 
-func TestSourceCatalogIsFrozenThirteen(t *testing.T) {
-	if count := mcpsource.ToolCount(); count != 13 || count != len(toolNames) {
-		t.Fatalf("tool count = %d, probe = %d, want 13", count, len(toolNames))
+func TestSourceCatalogIsFrozenFourteen(t *testing.T) {
+	if count := mcpsource.ToolCount(); count != 14 || count != len(toolNames) {
+		t.Fatalf("tool count = %d, probe = %d, want 14", count, len(toolNames))
 	}
 	snapshot := mcpsource.CatalogSnapshot()
 	if len(snapshot) != len(toolNames) {
@@ -248,9 +248,9 @@ func TestCheckActScrollSchema(t *testing.T) {
 			t.Fatalf("source act schema rejected: %s %v", failure.reason, failure.fields)
 		}
 	})
-	t.Run("tool count is frozen thirteen", func(t *testing.T) {
-		if count := mcpsource.ToolCount(); count != 13 || count != len(toolNames) {
-			t.Fatalf("tool count = %d, probe = %d, want 13", count, len(toolNames))
+	t.Run("tool count is frozen fourteen", func(t *testing.T) {
+		if count := mcpsource.ToolCount(); count != 14 || count != len(toolNames) {
+			t.Fatalf("tool count = %d, probe = %d, want 14", count, len(toolNames))
 		}
 	})
 	t.Run("scroll enum missing", func(t *testing.T) {
@@ -387,8 +387,8 @@ func writeReleaseManifest(t *testing.T, release, contract string, count int, has
 
 func TestCatalogManifestIdentity(t *testing.T) {
 	fingerprint := mcpsource.CatalogFingerprint()
-	goodRelease := writeCatalogManifest(t, 13, fingerprint)
-	goodHost := writeCatalogManifest(t, 13, fingerprint)
+	goodRelease := writeCatalogManifest(t, 14, fingerprint)
+	goodHost := writeCatalogManifest(t, 14, fingerprint)
 
 	var output bytes.Buffer
 	runner := &probe{
@@ -407,7 +407,7 @@ func TestCatalogManifestIdentity(t *testing.T) {
 	}
 
 	badRelease := writeReleaseManifest(
-		t, protocol.ReleaseVersion+"-stale", protocol.ContractVersion, 13, fingerprint)
+		t, protocol.ReleaseVersion+"-stale", protocol.ContractVersion, 14, fingerprint)
 	output.Reset()
 	runner = &probe{reporter: newReporter(&output), manifests: []string{badRelease}}
 	if runner.catalogIdentityCheck() {
@@ -422,7 +422,7 @@ func TestCatalogManifestIdentity(t *testing.T) {
 		t.Fatalf("source contract %q: %v", protocol.ContractVersion, err)
 	}
 	badContract := writeReleaseManifest(
-		t, protocol.ReleaseVersion, strconv.Itoa(wantContract+1), 13, fingerprint)
+		t, protocol.ReleaseVersion, strconv.Itoa(wantContract+1), 14, fingerprint)
 	output.Reset()
 	runner = &probe{reporter: newReporter(&output), manifests: []string{badContract}}
 	if runner.catalogIdentityCheck() {
@@ -442,7 +442,7 @@ func TestCatalogManifestIdentity(t *testing.T) {
 		t.Fatalf("missing count failure:\n%s", output.String())
 	}
 
-	badHash := writeCatalogManifest(t, 13, strings.Repeat("0", 64))
+	badHash := writeCatalogManifest(t, 14, strings.Repeat("0", 64))
 	output.Reset()
 	runner = &probe{reporter: newReporter(&output), manifests: []string{badHash}}
 	if runner.catalogIdentityCheck() {

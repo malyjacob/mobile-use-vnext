@@ -168,6 +168,50 @@ func (r *SnapRequest) Encode() ([]byte, error) {
 	})
 }
 
+// Encode writes the canonical watch(reference, fps?, frames?) body. An omitted
+// member stays absent so the service applies its own default; a present member
+// is always written, including a present default, and an out-of-set value is
+// refused before encoding.
+func (r *WatchRequest) Encode() ([]byte, error) {
+	if r.Reference == "" {
+		return nil, errors.New("watch requires a reference")
+	}
+	if _, apiErr := r.EffectiveFPS(); apiErr != nil {
+		return nil, apiErr
+	}
+	if _, apiErr := r.EffectiveFrames(); apiErr != nil {
+		return nil, apiErr
+	}
+	return encodeRequest(func(enc *jsontext.Encoder) error {
+		if err := enc.WriteToken(jsontext.BeginObject); err != nil {
+			return err
+		}
+		if err := writeName(enc, "reference"); err != nil {
+			return err
+		}
+		if err := writeString(enc, r.Reference); err != nil {
+			return err
+		}
+		if r.HasFPS {
+			if err := writeName(enc, "fps"); err != nil {
+				return err
+			}
+			if err := enc.WriteToken(jsontext.Float(r.FPS)); err != nil {
+				return err
+			}
+		}
+		if r.HasFrames {
+			if err := writeName(enc, "frames"); err != nil {
+				return err
+			}
+			if err := writeInt(enc, r.Frames); err != nil {
+				return err
+			}
+		}
+		return enc.WriteToken(jsontext.EndObject)
+	})
+}
+
 // Encode writes the canonical end(reference, allow_borrowed?) body. The
 // optional flag is omitted when false so the default request shape is stable.
 func (r *EndRequest) Encode() ([]byte, error) {

@@ -17,6 +17,7 @@ public final class ShizukuRulesTest {
         testCommandRejections();
         testUidScopedPathsAndCommands();
         testAppListAndProcStatCommands();
+        testRawScreenshotArgv();
         testProcStatParsing();
         testUuidValidation();
         testShellAndArtifactParameters();
@@ -273,6 +274,21 @@ public final class ShizukuRulesTest {
         check(ShizukuServiceRules.isValidShellCommandSize(65536), "cmd max 65536");
         check(!ShizukuServiceRules.isValidShellCommandSize(0), "cmd 0 rejected");
         check(!ShizukuServiceRules.isValidShellCommandSize(65537), "cmd 65537 rejected");
+    }
+
+    private static void testRawScreenshotArgv() {
+        check(Arrays.equals(new String[] {"/system/bin/screencap", "-d", "4294967295"},
+                ShizukuServiceRules.parseScreenshotArgv("4294967295")),
+                "raw screenshot argv keeps the decimal sfid and drops -p");
+        check(Arrays.equals(new String[] {"/system/bin/screencap", "-d", "7"},
+                ShizukuServiceRules.parseScreenshotArgv("7")), "single-digit sfid accepted");
+        check(ShizukuServiceRules.SCREENSHOT_TIMEOUT_RESULT == -4,
+                "screenshot timeout result uses the reserved negative code");
+        for (String rejected : new String[] {null, "", "0", "00", "-1", "+1", " 1", "1 ",
+                "1.0", "abc", "18446744073709551616", "000000000000000000000"}) {
+            check(ShizukuServiceRules.parseScreenshotArgv(rejected) == null,
+                    "screenshot sfid must be rejected: " + rejected);
+        }
     }
 
     private static void checkArgv(String command, String... expected) {

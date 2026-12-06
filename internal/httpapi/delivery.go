@@ -19,6 +19,10 @@ const (
 
 	deliveryReserveTree  = 256 << 10
 	deliveryReserveImage = 1 << 20 // tree + one bounded base64 image carrier
+	// A watch result carries the bounded contact-sheet JPEG (2 MiB) plus its
+	// summary and envelope; the base64 carrier is bounded by the engine's
+	// WatchMaxBytes budget, so 3 MiB covers the whole delivery.
+	deliveryReserveWatch = 3 << 20
 	deliveryReserveShell = 384 << 10
 	deliveryReserveApps  = 64 << 10
 	deliveryReserveDiag  = 32 << 10

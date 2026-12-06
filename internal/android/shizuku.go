@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -1265,18 +1266,30 @@ func (d *Device) stopShizukuU2(ctx context.Context) error {
 }
 
 // captureShizukuImage reads one raw screenshot for an unsigned SFID. The
-// transport only returns bytes; CaptureImage applies the shared PNG/24 MiB
-// contract after this call.
+// transport only returns bytes; CaptureImage checks the format and source bounds.
 func (d *Device) captureShizukuImage(ctx context.Context, sfid uint64) ([]byte, error) {
 	session, err := d.shizukuSessionFor(ctx)
 	if err != nil {
 		return nil, err
 	}
+	if ctx.Err() != nil {
+		return nil, contextError(ctx)
+	}
+	timeout := d.screenshotTimeout()
+	if deadline, ok := ctx.Deadline(); ok {
+		timeout = min(timeout, time.Until(deadline))
+		if timeout <= 0 {
+			return nil, newErr(CodeTimeout, "the screenshot deadline elapsed before dispatch", context.DeadlineExceeded)
+		}
+	}
 	reply, delivered, callErr := d.callShizuku(ctx, session, shizuku.Request{
 		Kind: shizukuKindScreenshot, SFID: strconv.FormatUint(sfid, 10),
-		TimeoutMS: durationMillisecondsWithin(d.screenshotTimeout(), shizukuCommandTimeoutMS),
+		TimeoutMS: durationMillisecondsWithin(timeout, shizukuCommandTimeoutMS),
 	}, nil)
 	if callErr != nil {
+		if shizuku.CodeOf(callErr) == shizuku.CodeTimeout || errors.Is(callErr, context.DeadlineExceeded) {
+			return nil, newErr(CodeTimeout, "the screenshot bridge timed out", context.DeadlineExceeded)
+		}
 		_, err := shizukuCallError(ctx, delivered, callErr)
 		return nil, err
 	}
@@ -1287,6 +1300,8 @@ func (d *Device) captureShizukuImage(ctx context.Context, sfid uint64) ([]byte, 
 		return nil, newErr(CodeAvailability, "the Shizuku screenshot was rejected", nil)
 	case shizukuStatusOverflow:
 		return nil, newErr(CodeOutputTooBig, "the Shizuku screenshot exceeds the limit", nil)
+	case shizuku.StatusTimeout:
+		return nil, newErr(CodeTimeout, "the Shizuku screenshot timed out", context.DeadlineExceeded)
 	default:
 		return nil, newErr(CodeTransport, "the Shizuku screenshot result is unknown", nil)
 	}

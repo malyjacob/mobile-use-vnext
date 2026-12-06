@@ -53,6 +53,7 @@ const (
 	WorkShell     = "shell"
 	WorkWaitFor   = "wait_for"
 	WorkSnap      = "snap"
+	WorkWatch     = "watch"
 )
 
 // appTool is the single public tool name of every app lifecycle kind. The kind
@@ -126,6 +127,12 @@ type Config struct {
 	// target re-probe, encode and commit. It is service policy, never a per-call
 	// option.
 	SnapTimeout time.Duration
+
+	// Watch bounds the contact sheet and the overhead beyond the planned beats.
+	WatchMaxLongSide int
+	WatchQuality     int
+	WatchMaxBytes    int
+	WatchWorkReserve time.Duration
 
 	// Settle policy. A post observation waits for a converged tree before it
 	// is published; the per-phase values are service policy, never per-call
@@ -231,6 +238,10 @@ func DefaultConfig(instanceID, agentName string) Config {
 		MaxImageBytes:                512 * 1024,
 		ImageMaxSpan:                 3 * time.Second,
 		SnapTimeout:                  25 * time.Second,
+		WatchMaxLongSide:             2048,
+		WatchQuality:                 75,
+		WatchMaxBytes:                2 << 20,
+		WatchWorkReserve:             defaultWatchReserve,
 		Settle:                       DefaultSettlePolicies(),
 		Wait:                         DefaultWaitPolicy(),
 	}
@@ -365,6 +376,7 @@ type Engine struct {
 	projectorFactory func() Projector
 	differ           Differ
 	imaging          ImageEncoder
+	watchEncoder     WatchEncoder
 
 	mu                sync.Mutex
 	persistScheduleMu sync.Mutex
@@ -635,6 +647,8 @@ type operationState struct {
 	// written once, before the operation finishes, and a duplicate P or
 	// status(P) republishes it without an observation.
 	Wait *protocol.WaitResult
+	// Watch holds the committed summary. The image belongs to the first reply.
+	Watch *protocol.WatchResult
 	// Shell is the frozen managed-shell view of an operation that ended at the
 	// work deadline. A normal shell finish returns its view directly and does
 	// not persist it here; a frozen view is replayed by status(P) without
@@ -684,11 +698,10 @@ type workState struct {
 	ProtectionUntil time.Time
 	Settled         bool
 	// Parent is the caller's request context for work that stays bound to its
-	// request (snap). It is nil for ordinary work whose context is internal.
+	// request (snap and watch). It is nil for work whose context is internal.
 	Parent context.Context
-	// Display is the session-bound display snapshot fixed at snap admission. It
-	// is the geometry source of the encoded image and the commit-time binding
-	// check; zero for every other work kind.
+	// Display is the session-bound display snapshot for snap and watch. It
+	// supplies the image geometry and the commit-time binding check.
 	Display  device.Display
 	ClaimedO string
 	// DispatchUnknown records input that may have reached Android without a
@@ -1420,6 +1433,9 @@ func (e *Engine) operationViewLocked(op *operationState) *protocol.Result {
 			wait.Matched = append([]string(nil), op.Wait.Matched...)
 		}
 		result.Wait = &wait
+	}
+	if op.Watch != nil {
+		result.Watch = cloneWatchResult(op.Watch)
 	}
 	// The effect is one saved bounded fact: a duplicate P or status(P) copies
 	// it and never recomputes or attaches an observation. A retained scroll

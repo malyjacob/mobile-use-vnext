@@ -29,6 +29,20 @@ const (
 	// fixed three-frame stability gate.
 	MinStableWaitTimeoutSeconds = 2
 
+	// Watch frame-rate values form a closed set of 0.5, 1 and 2 frames per
+	// second. No interpolated, negative or larger value is admitted, so the
+	// beat interval is always one of 2000ms, 1000ms and 500ms.
+	WatchFPSHalf   = 0.5
+	WatchFPSNormal = 1
+	WatchFPSFast   = 2
+
+	// Watch defaults apply only to an omitted member; a supplied value always
+	// keeps its presence. The frame-count bounds are inclusive.
+	DefaultWatchFPS    = WatchFPSNormal
+	MinWatchFrames     = 2
+	MaxWatchFrames     = 12
+	DefaultWatchFrames = 6
+
 	// Managed shell execution budget bounds in seconds. The default is used
 	// when the caller omits timeout; an explicit value is the supervised
 	// runner budget. The engine adds its own dispatch and confirmation margin
@@ -75,6 +89,57 @@ type WaitForRequest struct {
 // to the referenced original session.
 type SnapRequest struct {
 	Reference string
+}
+
+// WatchRequest is watch(reference, fps=1, frames=6): one read-only burst of
+// display frames returned as a single contact sheet. FPS and Frames keep an
+// explicit presence flag so an omitted member can never be confused with a
+// supplied value, including a supplied default; EffectiveFPS and
+// EffectiveFrames apply the fixed defaults without changing presence.
+type WatchRequest struct {
+	Reference string
+	FPS       float64
+	HasFPS    bool
+	Frames    int
+	HasFrames bool
+}
+
+// ValidWatchFPS reports whether value belongs to the closed watch frame-rate
+// set. NaN and infinities match no member and are therefore rejected together
+// with every interpolated, non-positive or larger value.
+func ValidWatchFPS(value float64) bool {
+	switch value {
+	case WatchFPSHalf, WatchFPSNormal, WatchFPSFast:
+		return true
+	default:
+		return false
+	}
+}
+
+// EffectiveFPS applies the shared default and closed-set rule without changing
+// presence. Direct engine calls, the strict decoder and the canonical encoder
+// use the same check.
+func (r *WatchRequest) EffectiveFPS() (float64, *APIError) {
+	if !r.HasFPS {
+		return DefaultWatchFPS, nil
+	}
+	if !ValidWatchFPS(r.FPS) {
+		return 0, Invalid("fps 只接受 0.5、1 或 2")
+	}
+	return r.FPS, nil
+}
+
+// EffectiveFrames applies the shared default and range rule without changing
+// presence. Direct engine calls, the strict decoder and the canonical encoder
+// use the same check.
+func (r *WatchRequest) EffectiveFrames() (int, *APIError) {
+	if !r.HasFrames {
+		return DefaultWatchFrames, nil
+	}
+	if r.Frames < MinWatchFrames || r.Frames > MaxWatchFrames {
+		return 0, Invalid("frames 必须是 2～12 的整数").WithDetail("limit", MaxWatchFrames)
+	}
+	return r.Frames, nil
 }
 
 // EndRequest is end(reference, allow_borrowed=false). allow_borrowed only
@@ -464,6 +529,53 @@ func DecodeSnap(body []byte) (*SnapRequest, *APIError) {
 		return nil, err
 	}
 	return &SnapRequest{Reference: wire.Reference}, nil
+}
+
+// DecodeWatch admits watch(reference, fps, frames). The reference is required
+// and keeps the ordinary O/P reference shape. fps and frames are optional; an
+// omitted member keeps its absence so the default is applied by
+// EffectiveFPS/EffectiveFrames, while an explicit null, wrong JSON type or
+// value outside the closed set/range is refused before any device work.
+func DecodeWatch(body []byte) (*WatchRequest, *APIError) {
+	var presence struct {
+		Reference jsontext.Value `json:"reference"`
+		FPS       jsontext.Value `json:"fps"`
+		Frames    jsontext.Value `json:"frames"`
+	}
+	var wire struct {
+		Reference string  `json:"reference"`
+		FPS       float64 `json:"fps"`
+		Frames    int     `json:"frames"`
+	}
+	if err := decodeStrict(body, &presence, &wire); err != nil {
+		return nil, invalidDecode(err)
+	}
+	if len(presence.Reference) == 0 {
+		return nil, Invalid("watch 需要 reference 参数")
+	}
+	if string(presence.Reference) == "null" {
+		return nil, Invalid("reference 不接受 null")
+	}
+	if err := checkNulls(map[string]jsontext.Value{
+		"fps": presence.FPS, "frames": presence.Frames,
+	}); err != nil {
+		return nil, err
+	}
+	if err := checkReference(wire.Reference); err != nil {
+		return nil, err
+	}
+	req := &WatchRequest{
+		Reference: wire.Reference,
+		FPS:       wire.FPS, HasFPS: len(presence.FPS) > 0,
+		Frames: wire.Frames, HasFrames: len(presence.Frames) > 0,
+	}
+	if _, apiErr := req.EffectiveFPS(); apiErr != nil {
+		return nil, apiErr
+	}
+	if _, apiErr := req.EffectiveFrames(); apiErr != nil {
+		return nil, apiErr
+	}
+	return req, nil
 }
 
 // DecodeEnd admits end(reference, allow_borrowed=false).

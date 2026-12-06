@@ -746,6 +746,7 @@ final class UiSnapshotCodec {
             case "app":
             case "observe":
             case "snap":
+            case "watch":
             case "start":
             case "shell":
             case "wait_for": return kind;
