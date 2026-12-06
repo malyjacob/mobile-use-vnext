@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -403,4 +405,40 @@ func unwrapCause(err error) error {
 		return wrapped.Unwrap()
 	}
 	return nil
+}
+
+func TestRPCReusesLoopbackConnection(t *testing.T) {
+	var conns atomic.Int32
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":"ok"}`)
+	}))
+	server.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			conns.Add(1)
+		}
+	}
+	server.Start()
+	defer server.Close()
+	d := rpcDevice(t, server)
+	ctx := generationContext()
+	for i := 0; i < 4; i++ {
+		if _, err := d.rpc(ctx, "m", nil, time.Second); err != nil {
+			t.Fatalf("rpc %d: %v", i, err)
+		}
+	}
+	if got := conns.Load(); got != 1 {
+		t.Fatalf("connections=%d, want 1", got)
+	}
+}
+
+func TestWithShortTransportKeepsPoolUnlessProxy(t *testing.T) {
+	base := &http.Transport{}
+	if got := withShortTransport(&http.Client{Transport: base}, time.Second); got.Transport != base {
+		t.Fatal("proxy-free transport must be reused")
+	}
+	proxied := &http.Transport{Proxy: http.ProxyFromEnvironment}
+	got := withShortTransport(&http.Client{Transport: proxied}, time.Second)
+	if got.Transport == proxied || got.Transport.(*http.Transport).Proxy != nil {
+		t.Fatal("proxied transport must be cloned without proxy")
+	}
 }

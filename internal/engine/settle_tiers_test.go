@@ -2,6 +2,8 @@ package engine
 
 import (
 	"context"
+	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -235,4 +237,223 @@ func TestTextPartialFallbackUsesTextWriteTier(t *testing.T) {
 		t.Fatalf("partial fallback paid the transition initial delay: %s", elapsed)
 	}
 	requireQuality(t, public.Quality, protocol.QualityStable, 2, protocol.QualityStopStable)
+}
+
+// settleAnchorFirstCapture runs settleCapture with the given anchor offset and
+// returns the delay before the first capture.
+func settleAnchorFirstCapture(t *testing.T, anchorAgo time.Duration, useAnchor bool, delay time.Duration) time.Duration {
+	t.Helper()
+	h := settleHarness(t)
+	h.startSession()
+	work, session := h.settleWork(t, "Psettleanchor")
+	var first time.Time
+	h.device.scriptCaptures(func(f *fakeDevice, display device.Display) (device.Capture, error) {
+		if first.IsZero() {
+			first = time.Now()
+		}
+		return markerCapture("A")(f, display)
+	})
+	if useAnchor {
+		work.SettleAnchor = time.Now().Add(-anchorAgo)
+	}
+	begin := time.Now()
+	if _, apiErr := h.engine.settleCapture(work.Ctx, work, session, "act", SettlePolicy{
+		Enabled: true, MinSamples: 2, MaxSamples: 3, InitialDelay: delay,
+		MinDwell: 10 * time.Millisecond, MaxBudget: 2 * time.Second,
+	}); apiErr != nil {
+		t.Fatalf("settle failed: %v", apiErr)
+	}
+	return first.Sub(begin)
+}
+
+func TestSettleAnchorDeductsElapsedDelay(t *testing.T) {
+	got := settleAnchorFirstCapture(t, 100*time.Millisecond, true, 200*time.Millisecond)
+	if got < 80*time.Millisecond || got > 180*time.Millisecond {
+		t.Fatalf("first capture after %s, want about the 100ms remainder", got)
+	}
+}
+
+func TestSettleAnchorExhaustedDelayWaitsNothing(t *testing.T) {
+	got := settleAnchorFirstCapture(t, 500*time.Millisecond, true, 200*time.Millisecond)
+	if got > 100*time.Millisecond {
+		t.Fatalf("first capture after %s, want no extra wait", got)
+	}
+}
+
+func TestSettleAnchorUnsetOrNilWorkWaitsFullDelay(t *testing.T) {
+	if got := settleAnchorFirstCapture(t, 0, false, 150*time.Millisecond); got < 150*time.Millisecond {
+		t.Fatalf("unset anchor waited %s, want full 150ms", got)
+	}
+	now := time.Now()
+	if got := settleInitialWait(SettlePolicy{InitialDelay: 150 * time.Millisecond}, nil, now); got != 150*time.Millisecond {
+		t.Fatalf("nil work wait = %s, want full 150ms", got)
+	}
+	h := settleHarness(t)
+	h.startSession()
+	work, session := h.settleWork(t, "Psettleanchornil")
+	if _, apiErr := h.engine.settleCapture(work.Ctx, nil, session, "act", SettlePolicy{
+		Enabled: true, MinSamples: 2, MaxSamples: 3, InitialDelay: 150 * time.Millisecond,
+		MinDwell: 10 * time.Millisecond, MaxBudget: 2 * time.Second,
+	}); apiErr == nil || apiErr.Code != protocol.CodeStopped {
+		t.Fatalf("nil work settle error = %+v, want stopped", apiErr)
+	}
+}
+
+type actAnchorDevice struct {
+	*fakeDevice
+	mu               sync.Mutex
+	probeDelay       time.Duration
+	tapDone          time.Time
+	firstPostCapture time.Time
+}
+
+func (d *actAnchorDevice) Tap(ctx context.Context, displayID, x, y int) (device.DispatchReceipt, error) {
+	receipt, err := d.fakeDevice.Tap(ctx, displayID, x, y)
+	d.mu.Lock()
+	d.tapDone = time.Now()
+	d.mu.Unlock()
+	return receipt, err
+}
+
+func (d *actAnchorDevice) ProbeDisplay(ctx context.Context, target device.DisplayTarget) (device.DisplayState, error) {
+	d.mu.Lock()
+	afterTap := !d.tapDone.IsZero()
+	delay := d.probeDelay
+	d.mu.Unlock()
+	if afterTap && delay > 0 {
+		time.Sleep(delay)
+	}
+	return d.fakeDevice.ProbeDisplay(ctx, target)
+}
+
+func (d *actAnchorDevice) Capture(ctx context.Context, display device.Display) (device.Capture, error) {
+	d.mu.Lock()
+	if !d.tapDone.IsZero() && d.firstPostCapture.IsZero() {
+		d.firstPostCapture = time.Now()
+	}
+	d.mu.Unlock()
+	return d.fakeDevice.Capture(ctx, display)
+}
+
+// TestSettleAnchorDeductsPostProbeInAct proves Act records SettleAnchor after
+// dispatch confirmation so post_probe duration is deducted from InitialDelay.
+func TestSettleAnchorDeductsPostProbeInAct(t *testing.T) {
+	h := newHarness(t)
+	h.engine.cfg.Settle.Act = SettlePolicy{
+		Enabled: true, MinSamples: 2, MaxSamples: 3,
+		InitialDelay: 200 * time.Millisecond, MinDwell: 0, MaxBudget: 2 * time.Second,
+	}
+	dev := &actAnchorDevice{fakeDevice: h.device, probeDelay: 120 * time.Millisecond}
+	h.engine.dev = dev
+	start := h.startSession()
+	result := h.actP(t, "Pactanchor", start.Observation.ID, tapButtonRequest(t, h, start.Observation.ID).Operation)
+	if result.Outcome != OutcomeExecuted {
+		t.Fatalf("act outcome = %s, want executed", result.Outcome)
+	}
+	dev.mu.Lock()
+	elapsed := dev.firstPostCapture.Sub(dev.tapDone)
+	dev.mu.Unlock()
+	if elapsed < 180*time.Millisecond || elapsed >= 290*time.Millisecond {
+		t.Fatalf("first capture after tap = %s (probe 120ms, InitialDelay 200ms), want deducted remainder", elapsed)
+	}
+}
+
+type partialAnchorDevice struct {
+	*textEvDevice
+	mu              sync.Mutex
+	writeDone       bool
+	submitStartedAt time.Time
+	firstSettleAt   time.Time
+	submitDelay     time.Duration
+}
+
+func (d *partialAnchorDevice) SetTextOnDisplay(ctx context.Context, target device.TextTarget, text string) (device.TextResult, error) {
+	res, err := d.textEvDevice.SetTextOnDisplay(ctx, target, text)
+	d.mu.Lock()
+	d.writeDone = true
+	d.mu.Unlock()
+	return res, err
+}
+
+func (d *partialAnchorDevice) Foreground(ctx context.Context, displayID int) (device.Foreground, error) {
+	d.mu.Lock()
+	afterWrite := d.writeDone
+	delay := d.submitDelay
+	if afterWrite && d.submitStartedAt.IsZero() {
+		d.submitStartedAt = time.Now()
+	}
+	d.mu.Unlock()
+	if afterWrite {
+		time.Sleep(delay)
+		return device.Foreground{}, errors.New("submit context lost")
+	}
+	return d.textEvDevice.Foreground(ctx, displayID)
+}
+
+func (d *partialAnchorDevice) Capture(ctx context.Context, display device.Display) (device.Capture, error) {
+	d.mu.Lock()
+	if !d.submitStartedAt.IsZero() && d.firstSettleAt.IsZero() {
+		d.firstSettleAt = time.Now()
+	}
+	d.mu.Unlock()
+	return d.textEvDevice.Capture(ctx, display)
+}
+
+// TestSettleAnchorPartialKeepsWriteAnchor proves OutcomePartial keeps the
+// commitTextWrite anchor across failed submission so the fallback settle deducts
+// time already spent in the submit stage.
+func TestSettleAnchorPartialKeepsWriteAnchor(t *testing.T) {
+	bounds := device.Rect{Left: 100, Top: 300, Right: 900, Bottom: 400}
+	h, baseDev, obsRef, ref := newTextEvidenceHarness(t, bounds)
+	policies := DefaultSettlePolicies()
+	policies.Act.InitialDelay = 500 * time.Millisecond
+	policies.ActTextWrite.InitialDelay = 200 * time.Millisecond
+	policies.ActTextWrite.MinDwell = 0
+	h.engine.cfg.Settle = policies
+	h.device.scriptCaptures(
+		textFlowBuild(0, bounds, "", false),
+		textFlowBuild(0, bounds, "", true),
+	)
+	baseDev.setSteps = []textSetStep{{result: exactText("hello")}}
+	dev := &partialAnchorDevice{textEvDevice: baseDev, submitDelay: 120 * time.Millisecond}
+	h.engine.dev = dev
+
+	result := h.actWith(t, "Ppartialanchor", textFlowRequest(obsRef, ref, "hello", nil))
+	if result.Outcome != OutcomePartial {
+		t.Fatalf("outcome = %s, want partial", result.Outcome)
+	}
+	dev.mu.Lock()
+	elapsed := dev.firstSettleAt.Sub(dev.submitStartedAt)
+	dev.mu.Unlock()
+	if elapsed < 180*time.Millisecond || elapsed >= 290*time.Millisecond {
+		t.Fatalf("partial fallback first capture after write = %s (submit 120ms, InitialDelay 200ms), want deducted remainder", elapsed)
+	}
+}
+
+func TestSettleAnchorStopInterruptsRemainder(t *testing.T) {
+	h := settleHarness(t)
+	h.startSession()
+	work, session := h.settleWork(t, "Psettleanchorstop")
+	h.device.scriptCaptures(markerCapture("A"))
+	work.SettleAnchor = time.Now()
+	done := make(chan *protocol.APIError, 1)
+	go func() {
+		_, apiErr := h.engine.settleCapture(work.Ctx, work, session, "act", SettlePolicy{
+			Enabled: true, MinSamples: 2, MaxSamples: 3, InitialDelay: time.Second,
+			MinDwell: 10 * time.Millisecond, MaxBudget: 2 * time.Second,
+		})
+		done <- apiErr
+	}()
+	time.Sleep(30 * time.Millisecond)
+	_, _ = h.engine.Stop(context.Background(), &protocol.ControlStopRequest{
+		AppInstanceID: h.appInstance, StopSeq: 1, Reason: "user_stop",
+	})
+	select {
+	case apiErr := <-done:
+		if apiErr == nil || apiErr.Code != protocol.CodeStopped {
+			t.Fatalf("settle error = %+v, want stopped", apiErr)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("anchored delay did not stop")
+	}
 }

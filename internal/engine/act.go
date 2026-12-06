@@ -304,6 +304,7 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 
 	e.clearDispatchUnknown(work)
 	e.noteKnownOutcome(op, OutcomeExecuted)
+	work.SettleAnchor = time.Now()
 	e.setOperationPhase(op, "post_observation")
 	if e.workRevoked(work) {
 		result := e.newResult(op)
@@ -2141,6 +2142,7 @@ func (e *Engine) dispatchText(work *workState, op *operationState, session *sess
 			"原工作已撤销", e.textCurrentStage(op), textReasonAuthorizationRevoked,
 			OutcomeUncertain, nil)
 	}
+	work.SettleAnchor = time.Now()
 	if !autoSubmit {
 		return OutcomeExecuted, nil, nil
 	}

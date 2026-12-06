@@ -18,6 +18,7 @@ public final class ShizukuRulesTest {
         testUidScopedPathsAndCommands();
         testAppListAndProcStatCommands();
         testRawScreenshotArgv();
+        binderDumpSpecs();
         testProcStatParsing();
         testUuidValidation();
         testShellAndArtifactParameters();
@@ -288,6 +289,31 @@ public final class ShizukuRulesTest {
                 "1.0", "abc", "18446744073709551616", "000000000000000000000"}) {
             check(ShizukuServiceRules.parseScreenshotArgv(rejected) == null,
                     "screenshot sfid must be rejected: " + rejected);
+        }
+    }
+
+    private static void binderDumpSpecs() {
+        String[][] cases = {
+            {"dumpsys display", "display"},
+            {"dumpsys SurfaceFlinger --display-id", "SurfaceFlinger", "--display-id"},
+            {"dumpsys activity activities", "activity", "activities"},
+            {"dumpsys window displays", "window", "displays"},
+        };
+        for (String[] c : cases) {
+            ShizukuServiceRules.BinderDumpSpec spec =
+                    ShizukuServiceRules.resolveBinderDumpSpec(c[0]);
+            check(spec != null && spec.serviceName.equals(c[1]), "spec for " + c[0]);
+            check(Arrays.equals(spec.args(), Arrays.copyOfRange(c, 2, c.length)),
+                    "spec args for " + c[0]);
+        }
+        for (String rejected : new String[] {null, "", "dumpsys", "dumpsys battery",
+                "dumpsys activity recents",
+                "dumpsys display ", " dumpsys display", "dumpsys  display", "Dumpsys display",
+                "dumpsys display -a", "dumpsys window", "dumpsys activity",
+                "dumpsys activity activities x", "dumpsys SurfaceFlinger",
+                "dumpsys window displays;id"}) {
+            check(ShizukuServiceRules.resolveBinderDumpSpec(rejected) == null,
+                    "dump spec must be rejected: " + rejected);
         }
     }
 

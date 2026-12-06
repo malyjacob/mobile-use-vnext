@@ -35,7 +35,7 @@ flowchart TB
         ENG --> AND
     end
 
-    ICLI -->|HTTP + Bearer + Contract 44| HTTP
+    ICLI -->|HTTP + Bearer + Contract 45| HTTP
     UI <-->|/v1/control/sync & stop| HTTP
     App -.->|监督 stdin/stdout 回执| MCP
     App -.->|监督 & 桥接 Shizuku| SVC
@@ -57,6 +57,7 @@ flowchart TB
 2. **按实际执行 UID 分域**：固定命令白名单按 UID 校验制品与 runner 路径，受管文件与目录须属主为进程自身 UID 且 `(mode & 0022) == 0`。路径明细见 [手机侧运维 §2](phone-operations.md#2-文件权限与容量)。
 3. **两阶段虚拟屏创建**：Go 服务先经认证桥接发送 `prepare_display`（含 App 实例 UUID 与创建命令 UUID），App 为该次尝试独立绑定专用显示 `UserService`（独立 `tag`、`processNameSuffix`、`daemon(false)`、`version=1`），校验 UID 与当前代次一致后再投递 `create_display`。`ownerPackage` 在 UID 2000 为 `com.android.shell`，UID 0 为 `com.mobileuse.vnext`；显示名 `MobileUseAgent-<创建命令 UUID>`，flags 含 `PUBLIC`、`OWN_CONTENT_ONLY`、`DESTROY_CONTENT_ON_REMOVAL`、`TRUSTED`，优先设置 IME 隐藏。一次准备只被一次 CREATE 消费。
 4. **失联与模式切换**：旧通道断开立即封闭派发并撤销活动/启动中的会话，原回执按各自证据结算；u2 包装进程监视启动时的 Shizuku 服务器身份，变更时主动退出释放原 UiAutomation。STOP 继续独立经 App worker 与 `/v1/control/stop` 送达。
+5. **受控命令唤醒与高频只读采集**：`ShizukuUserService` 通过阻塞 `process.waitFor()` 与 `CountDownLatch` 配合有界线程池执行受管命令与管道流传输；对精确匹配的 4 条高频只读命令（`dumpsys display`、`dumpsys SurfaceFlinger --display-id`、`dumpsys activity activities`、`dumpsys window displays`），先经独立线程池与限流内部管道直读 `IBinder.dump`（保持 8 MiB 输出上限与原超时预算），仅在服务不可解析、池满拒绝或 0 字节写出前失败且仍有剩余预算时回退子进程路径。`internal/android` 的 `Capture` 并行发起 u2 回环 `dumpWindowHierarchy`（复用无代理 HTTP 连接池）与 Shizuku 前台查询；层级读取或虚拟屏控制 UI 隔离检查失败时立即取消前台查询并返回错误，前台不可读时降级为 `unknown`。
 
 </details>
 
@@ -181,7 +182,7 @@ stateDiagram-v2
 
 ## 4. full/delta 与提交条件
 
-一次标准采集 `captureAndPublish` 遵循“锁外采集投影 → 锁内原子提交”流水线：
+一次标准采集 `captureAndPublish` 遵循“锁外采集投影 → 锁内原子提交”流水线（单次 `Capture` 并行发起 u2 回环树读取与 Shizuku 前台查询；`ProbeDisplay` 与前台读取中的高频只读 `dumpsys` 优先经 `IBinder.dump` 限流直读，仅在不可用或 0 字节写出前失败且尚有余量时回退子进程）：
 
 ```mermaid
 flowchart LR
@@ -197,14 +198,14 @@ flowchart LR
 <details>
 <summary>展开查看：收敛采样预算、compact 净化与 8 步裁剪、6 阶段保号与图片约束</summary>
 
-1. **收敛采样策略**：仅 `start`、`act` 后观察与 5 种 `app` 变更后观察执行收敛采样（连续 2 帧节点身份链、公开树规范编码与前台/几何摘要一致即停；`scroll`/`swipe` 另见下文的连续三帧位移证据路径）。每个策略固定持有 `InitialDelay`（首帧前可中断静默延后）、`MinSamples`、`MaxSamples`、`MinDwell` 与 `MaxBudget`；`act` 按动作分流，`text` 的 `auto_submit` 省略时按有效 `true` 归入转场档。预算耗尽照常发布末帧，结果记录 `observation.quality`：
+1. **收敛采样策略**：仅 `start`、`act` 后观察与 5 种 `app` 变更后观察执行收敛采样（连续 2 帧节点身份链、公开树规范编码与前台/几何摘要一致即停；`scroll`/`swipe` 另见下文的连续三帧位移证据路径）。每个策略固定持有 `InitialDelay`（首帧前可中断静默延后）、`MinSamples`、`MaxSamples`、`MinDwell` 与 `MaxBudget`；`act` 按动作分流，`text` 的 `auto_submit` 省略时按有效 `true` 归入转场档。对 `act` 路径，`InitialDelay` 以动作派发确认完成时刻（`SettleAnchor`；复合 `text` 若提交未派发产出 `outcome=partial` 则沿用写入确认时刻）为起算基准，进入 `settleCapture` 时扣减派发后至采样起点已耗时，仅在剩余时长为正时补等，已耗满或超出则立即采集第 1 帧（未设锚点时全额等待 `InitialDelay`）；`MaxBudget` 仍从 `settleCapture` 入口起算。预算耗尽照常发布末帧，结果记录 `observation.quality`：
 
 | 策略 | 覆盖路径 | `InitialDelay` | `MinSamples` | `MaxSamples` | `MinDwell` | `MaxBudget` |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| `Act` | `tap`/`long_press`/`text(auto_submit=true)`/导航键（`BACK`/`HOME`/`ENTER`/`APP_SWITCH`/`ESCAPE`） | 120ms | 2 | 4 | 280ms | 2200ms |
-| `ActGesture` | `scroll`/`swipe` | 425ms | 2 | 4 | 175ms | 2500ms |
-| `ActTextWrite` | `text(auto_submit=false)` 与 `text` 部分结果重采 | 0ms | 2 | 3 | 200ms | 1400ms |
-| `ActKeyEdit` | `DEL`/`TAB`/`DPAD_UP`/`DPAD_DOWN` | 0ms | 2 | 3 | 200ms | 1400ms |
+| `Act` | `tap`/`long_press`/`text(auto_submit=true)`/导航键（`BACK`/`HOME`/`ENTER`/`APP_SWITCH`/`ESCAPE`） | 200ms | 2 | 4 | 260ms | 2200ms |
+| `ActGesture` | `scroll`/`swipe` | 500ms | 2 | 4 | 175ms | 2500ms |
+| `ActTextWrite` | `text(auto_submit=false)` 与 `text` 部分结果重采 | 80ms | 2 | 3 | 200ms | 1400ms |
+| `ActKeyEdit` | `DEL`/`TAB`/`DPAD_UP`/`DPAD_DOWN` | 80ms | 2 | 3 | 200ms | 1400ms |
 | `AppAction` | `app.claim`/`app.handoff`/`app.close`/`app.kill` | 0ms | 2 | 5 | 400ms | 2000ms |
 | `Start` | `start` | 0ms | 2 | 4 | 300ms | 1500ms |
 | `OpenApp` | `open_app`/`app.open` | 0ms | 2 | 5 | 600ms | 3000ms |
@@ -326,4 +327,4 @@ flowchart LR
 
 ### 发布
 
-版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.55.0` / 契约 `44` / versionCode `57`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成并校验双清单（包含 `14` 工具的 `scripts/toolcatalog` 指纹，`-AllowDirtySource` 不可通过 `-VerifyOnly` 门禁）；`./scripts/verify-manifest.ps1` 拒绝脏工作树、提交不匹配或缺失产物的清单。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。
+版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.56.0` / 契约 `45` / versionCode `58`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成并校验双清单（包含 `14` 工具的 `scripts/toolcatalog` 指纹，`-AllowDirtySource` 不可通过 `-VerifyOnly` 门禁）；`./scripts/verify-manifest.ps1` 拒绝脏工作树、提交不匹配或缺失产物的清单。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。

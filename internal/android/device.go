@@ -601,7 +601,21 @@ func (d *Device) Capture(ctx context.Context, display device.Display) (device.Ca
 	if display.ID < 0 || display.Width <= 0 || display.Height <= 0 {
 		return device.Capture{}, newErr(CodeInvalidArgs, "invalid target display", nil)
 	}
+	if ctx == nil {
+		return device.Capture{}, errContextEnded
+	}
 	started := time.Now()
+	fgCtx, fgCancel := context.WithCancel(ctx)
+	defer fgCancel()
+	type fgResult struct {
+		value device.Foreground
+		err   error
+	}
+	fgCh := make(chan fgResult, 1)
+	go func() {
+		value, ferr := d.Foreground(fgCtx, display.ID)
+		fgCh <- fgResult{value, ferr}
+	}()
 	params := []any{true, maxHierarchyDepth}
 	raw, err := d.rpc(ctx, "dumpWindowHierarchy", params, d.captureTimeout())
 	if err != nil {
@@ -637,7 +651,8 @@ func (d *Device) Capture(ctx context.Context, display device.Display) (device.Ca
 			eventlog.Str("reason", "control_ui"))
 		return device.Capture{}, newErr(CodeDisplayAbsent, "the control UI was captured on the virtual display", nil)
 	}
-	foreground, ferr := d.Foreground(ctx, display.ID)
+	fg := <-fgCh
+	foreground, ferr := fg.value, fg.err
 	if ferr != nil {
 		// Foreground is descriptive evidence; an unreadable source is unknown, not
 		// a failed capture.

@@ -674,6 +674,9 @@ type operationState struct {
 }
 
 type workState struct {
+	// SettleAnchor is the non-persisted dispatch-confirmation time that
+	// settleCapture deducts from InitialDelay.
+	SettleAnchor time.Time
 	Projector    Projector
 	Deadline     time.Time
 	RevokedAt    time.Time

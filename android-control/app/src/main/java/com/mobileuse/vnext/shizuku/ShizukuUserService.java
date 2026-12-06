@@ -30,6 +30,11 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
@@ -69,6 +74,27 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
     private static final int RESULT_UNKNOWN = -2;
     private static final int RESULT_OVERFLOW = -3;
     private static final int RESULT_ESRCH = 3;
+    private static final int FALLBACK_TO_PROCESS = -5;
+
+    private static final ThreadPoolExecutor IO_POOL = new ThreadPoolExecutor(
+            0, 16, 30L, TimeUnit.SECONDS, new SynchronousQueue<Runnable>(), new ThreadFactory() {
+                @Override
+                public Thread newThread(Runnable task) {
+                    Thread thread = new Thread(task, "mu04-io");
+                    thread.setDaemon(true);
+                    return thread;
+                }
+            });
+
+    private static final ThreadPoolExecutor BINDER_DUMP_POOL = new ThreadPoolExecutor(
+            0, 4, 30L, TimeUnit.SECONDS, new SynchronousQueue<Runnable>(), new ThreadFactory() {
+                @Override
+                public Thread newThread(Runnable task) {
+                    Thread thread = new Thread(task, "mu04-binder-dump");
+                    thread.setDaemon(true);
+                    return thread;
+                }
+            });
 
     private static final Pattern TOKEN_PATTERN = Pattern.compile("^[0-9a-f]{64}$");
 
@@ -170,6 +196,22 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
                 closeQuietly(stdout);
                 closeQuietly(stderr);
                 return RESULT_REJECTED;
+            }
+            ShizukuServiceRules.BinderDumpSpec dumpSpec =
+                    ShizukuServiceRules.resolveBinderDumpSpec(arg);
+            if (dumpSpec != null) {
+                long deadline = SystemClock.elapsedRealtime() + timeoutMs;
+                int rc = tryRunBinderDump(dumpSpec, deadline, stdout, stderr);
+                if (rc != FALLBACK_TO_PROCESS) {
+                    return rc;
+                }
+                long remaining = deadline - SystemClock.elapsedRealtime();
+                if (remaining <= 0) {
+                    closeQuietly(stdout);
+                    closeQuietly(stderr);
+                    return RESULT_UNKNOWN;
+                }
+                timeoutMs = (int) remaining;
             }
             return runProcess(new ProcessBuilder(argv), timeoutMs, stdout, stderr,
                     STDOUT_LIMIT, STDERR_LIMIT, false, RESULT_UNKNOWN);
@@ -592,6 +634,199 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
         }
     }
 
+    // ---------------------------------------------------------- direct binder dump
+
+    private int tryRunBinderDump(ShizukuServiceRules.BinderDumpSpec spec, long deadline,
+            ParcelFileDescriptor stdoutPfd, ParcelFileDescriptor stderrPfd) {
+        IBinder binder = resolveSystemService(spec.serviceName);
+        if (binder == null) {
+            return FALLBACK_TO_PROCESS;
+        }
+        ParcelFileDescriptor[] pipe;
+        try {
+            pipe = ParcelFileDescriptor.createPipe();
+        } catch (IOException e) {
+            return FALLBACK_TO_PROCESS;
+        }
+
+        boolean keepExternalPfds = false;
+        try {
+            CountDownLatch wakeLatch = new CountDownLatch(1);
+            ByteCountingDrain drain = new ByteCountingDrain(
+                    pipe[0].getFileDescriptor(), stdoutPfd.getFileDescriptor(),
+                    STDOUT_LIMIT, wakeLatch);
+            try {
+                IO_POOL.execute(drain);
+            } catch (RejectedExecutionException e) {
+                closeQuietly(pipe[1]);
+                return RESULT_UNKNOWN;
+            }
+
+            BinderDumpTask dumpTask = new BinderDumpTask(binder, pipe[1], spec.args(), wakeLatch);
+            try {
+                BINDER_DUMP_POOL.execute(dumpTask);
+            } catch (RejectedExecutionException e) {
+                closeQuietly(pipe[1]);
+                closeQuietly(pipe[0]);
+                drain.awaitDone(500L);
+                keepExternalPfds = true;
+                return FALLBACK_TO_PROCESS;
+            }
+
+            // From here on, dumpTask exclusively owns pipe[1] and closes it in finally.
+            while (true) {
+                if (drain.overflow) {
+                    return RESULT_OVERFLOW;
+                }
+                if (dumpTask.completed || dumpTask.failed) {
+                    break;
+                }
+                long remaining = deadline - SystemClock.elapsedRealtime();
+                if (remaining <= 0) {
+                    return RESULT_UNKNOWN;
+                }
+                try {
+                    wakeLatch.await(remaining, TimeUnit.MILLISECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return RESULT_UNKNOWN;
+                }
+            }
+
+            boolean drainFinished = drain.awaitDone(2000L);
+            if (drain.overflow) {
+                return RESULT_OVERFLOW;
+            }
+            if (!dumpTask.failed && drainFinished && !drain.failed) {
+                return 0;
+            }
+            if (dumpTask.failed && drainFinished && !drain.failed
+                    && drain.bytesWritten == 0 && !drain.overflow
+                    && (deadline - SystemClock.elapsedRealtime()) > 0) {
+                keepExternalPfds = true;
+                return FALLBACK_TO_PROCESS;
+            }
+            return RESULT_UNKNOWN;
+        } finally {
+            closeQuietly(pipe[0]);
+            if (!keepExternalPfds) {
+                closeQuietly(stdoutPfd);
+                closeQuietly(stderrPfd);
+            }
+        }
+    }
+
+    private static IBinder resolveSystemService(String serviceName) {
+        long identity = Binder.clearCallingIdentity();
+        try {
+            Class<?> smClass = Class.forName("android.os.ServiceManager");
+            Method getService = smClass.getMethod("getService", String.class);
+            Object service = getService.invoke(null, serviceName);
+            return service instanceof IBinder ? (IBinder) service : null;
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            return null;
+        } finally {
+            Binder.restoreCallingIdentity(identity);
+        }
+    }
+
+    private static final class BinderDumpTask implements Runnable {
+        private final IBinder binder;
+        private final ParcelFileDescriptor writePfd;
+        private final String[] args;
+        private final CountDownLatch wakeLatch;
+
+        volatile boolean completed;
+        volatile boolean failed;
+
+        BinderDumpTask(IBinder binder, ParcelFileDescriptor writePfd, String[] args,
+                CountDownLatch wakeLatch) {
+            this.binder = binder;
+            this.writePfd = writePfd;
+            this.args = args;
+            this.wakeLatch = wakeLatch;
+        }
+
+        @Override
+        public void run() {
+            long identity = Binder.clearCallingIdentity();
+            try {
+                binder.dump(writePfd.getFileDescriptor(), args);
+                completed = true;
+            } catch (Throwable t) {
+                failed = true;
+            } finally {
+                Binder.restoreCallingIdentity(identity);
+                closeQuietly(writePfd);
+                Thread.interrupted();
+                wakeLatch.countDown();
+            }
+        }
+    }
+
+    private static final class ByteCountingDrain implements Runnable {
+        private final FileInputStream input;
+        private final FileOutputStream output;
+        private final int limit;
+        private final CountDownLatch wakeLatch;
+        private final CountDownLatch done = new CountDownLatch(1);
+
+        volatile long bytesWritten;
+        volatile boolean overflow;
+        volatile boolean failed;
+
+        ByteCountingDrain(FileDescriptor inputFd, FileDescriptor outputFd, int limit,
+                CountDownLatch wakeLatch) {
+            // Non-owning wrappers: tryRunBinderDump owns pipe[0] and stdoutPfd.
+            this.input = new FileInputStream(inputFd);
+            this.output = new FileOutputStream(outputFd);
+            this.limit = limit;
+            this.wakeLatch = wakeLatch;
+        }
+
+        @Override
+        public void run() {
+            long total = 0L;
+            byte[] buffer = new byte[64 << 10];
+            try {
+                while (true) {
+                    int read = input.read(buffer);
+                    if (read < 0) {
+                        break;
+                    }
+                    if (read == 0) {
+                        continue;
+                    }
+                    if (total + read > limit) {
+                        overflow = true;
+                        wakeLatch.countDown();
+                        break;
+                    }
+                    output.write(buffer, 0, read);
+                    total += read;
+                    bytesWritten = total;
+                }
+                if (!overflow && total > 0) {
+                    output.flush();
+                }
+            } catch (IOException | RuntimeException e) {
+                failed = true;
+            } finally {
+                Thread.interrupted();
+                done.countDown();
+            }
+        }
+
+        boolean awaitDone(long timeoutMs) {
+            try {
+                return done.await(timeoutMs, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+    }
+
     // ---------------------------------------------------------- process streams
 
     private int runProcess(ProcessBuilder builder, int timeoutMs, ParcelFileDescriptor stdout,
@@ -602,8 +837,8 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
         java.lang.Process process = null;
         StreamDrain stdoutDrain = null;
         StreamDrain stderrDrain = null;
-        Thread stdoutThread = null;
-        Thread stderrThread = null;
+        boolean stdoutSubmitted = false;
+        boolean stderrSubmitted = false;
         try {
             try {
                 stdoutStream = new ParcelFileDescriptor.AutoCloseOutputStream(stdout);
@@ -628,26 +863,43 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
                 return RESULT_REJECTED;
             }
 
-            stdoutDrain = new StreamDrain(process.getInputStream(), stdoutStream, stdoutLimit);
-            stdoutThread = new Thread(stdoutDrain, "mu04-stdout");
-            stdoutThread.setDaemon(true);
-            stdoutThread.start();
+            CountDownLatch wakeLatch = new CountDownLatch(1);
+            stdoutDrain = new StreamDrain(
+                    process.getInputStream(), stdoutStream, stdoutLimit, wakeLatch);
             if (!discardStderr) {
-                stderrDrain = new StreamDrain(process.getErrorStream(), stderrStream, stderrLimit);
-                stderrThread = new Thread(stderrDrain, "mu04-stderr");
-                stderrThread.setDaemon(true);
-                stderrThread.start();
+                stderrDrain = new StreamDrain(
+                        process.getErrorStream(), stderrStream, stderrLimit, wakeLatch);
             } else {
                 closeQuietly(stderrStream);
                 stderrStream = null;
             }
+            ProcessWaiter waiter = new ProcessWaiter(process, wakeLatch);
+
+            try {
+                IO_POOL.execute(stdoutDrain);
+                stdoutSubmitted = true;
+                if (stderrDrain != null) {
+                    IO_POOL.execute(stderrDrain);
+                    stderrSubmitted = true;
+                }
+                IO_POOL.execute(waiter);
+            } catch (RejectedExecutionException e) {
+                destroyProcess(process);
+                return RESULT_UNKNOWN;
+            }
 
             long deadline = SystemClock.elapsedRealtime() + timeoutMs;
-            boolean exited = false;
             while (true) {
                 if (stdoutDrain.overflow || (stderrDrain != null && stderrDrain.overflow)) {
                     destroyProcess(process);
                     return RESULT_OVERFLOW;
+                }
+                if (waiter.failed) {
+                    destroyProcess(process);
+                    return RESULT_UNKNOWN;
+                }
+                if (waiter.exited) {
+                    break;
                 }
                 long remaining = deadline - SystemClock.elapsedRealtime();
                 if (remaining <= 0) {
@@ -655,10 +907,7 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
                     return timeoutResult;
                 }
                 try {
-                    if (process.waitFor(Math.min(remaining, 50L), TimeUnit.MILLISECONDS)) {
-                        exited = true;
-                        break;
-                    }
+                    wakeLatch.await(remaining, TimeUnit.MILLISECONDS);
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     destroyProcess(process);
@@ -666,18 +915,16 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
                 }
             }
 
-            joinQuietly(stdoutThread, 2000L);
-            joinQuietly(stderrThread, 2000L);
+            boolean stdoutDone = stdoutDrain.awaitDone(2000L);
+            boolean stderrDone = stderrDrain == null || stderrDrain.awaitDone(2000L);
             if (stdoutDrain.overflow || (stderrDrain != null && stderrDrain.overflow)) {
                 return RESULT_OVERFLOW;
             }
-            if (stdoutThread.isAlive()
-                    || (stderrThread != null && stderrThread.isAlive())
-                    || stdoutDrain.failed
+            if (!stdoutDone || !stderrDone || stdoutDrain.failed
                     || (stderrDrain != null && stderrDrain.failed)) {
                 return RESULT_UNKNOWN;
             }
-            if (!exited) {
+            if (!waiter.exited || waiter.failed) {
                 return RESULT_UNKNOWN;
             }
             int exitCode = process.exitValue();
@@ -698,8 +945,38 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
             closeQuietly(stdoutStream);
             closeQuietly(stderrStream);
             closeProcessStreams(process);
-            joinQuietly(stdoutThread, 500L);
-            joinQuietly(stderrThread, 500L);
+            if (stdoutSubmitted) {
+                stdoutDrain.awaitDone(500L);
+            }
+            if (stderrSubmitted) {
+                stderrDrain.awaitDone(500L);
+            }
+        }
+    }
+
+    private static final class ProcessWaiter implements Runnable {
+        private final java.lang.Process process;
+        private final CountDownLatch wakeLatch;
+
+        volatile boolean exited;
+        volatile boolean failed;
+
+        ProcessWaiter(java.lang.Process process, CountDownLatch wakeLatch) {
+            this.process = process;
+            this.wakeLatch = wakeLatch;
+        }
+
+        @Override
+        public void run() {
+            try {
+                process.waitFor();
+                exited = true;
+            } catch (Throwable t) {
+                failed = true;
+            } finally {
+                Thread.interrupted();
+                wakeLatch.countDown();
+            }
         }
     }
 
@@ -707,15 +984,18 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
         private final InputStream input;
         private final OutputStream output;
         private final int limit;
+        private final CountDownLatch wakeLatch;
+        private final CountDownLatch done = new CountDownLatch(1);
 
         volatile boolean overflow;
         volatile boolean failed;
         private volatile boolean cancelled;
 
-        StreamDrain(InputStream input, OutputStream output, int limit) {
+        StreamDrain(InputStream input, OutputStream output, int limit, CountDownLatch wakeLatch) {
             this.input = input;
             this.output = output;
             this.limit = limit;
+            this.wakeLatch = wakeLatch;
         }
 
         @Override
@@ -733,6 +1013,7 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
                     }
                     if (total + read > limit) {
                         overflow = true;
+                        wakeLatch.countDown();
                         break;
                     }
                     output.write(buffer, 0, read);
@@ -741,16 +1022,27 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
                 if (!overflow && !cancelled) {
                     output.flush();
                 }
-            } catch (IOException e) {
+            } catch (IOException | RuntimeException e) {
                 failed = true;
             } finally {
                 closeQuietly(input);
+                Thread.interrupted();
+                done.countDown();
             }
         }
 
         void cancel() {
             cancelled = true;
             closeQuietly(input);
+        }
+
+        boolean awaitDone(long timeoutMs) {
+            try {
+                return done.await(timeoutMs, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
         }
     }
 

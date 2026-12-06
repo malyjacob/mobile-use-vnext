@@ -356,6 +356,42 @@ public final class ShizukuServiceRules {
         return parseCommand(command, 2000);
     }
 
+    /** Immutable service name and args for a whitelisted direct IBinder.dump. */
+    public static final class BinderDumpSpec {
+        public final String serviceName;
+        private final String[] argsValue;
+
+        BinderDumpSpec(String serviceName, String... args) {
+            this.serviceName = serviceName;
+            this.argsValue = args.clone();
+        }
+
+        public String[] args() {
+            return argsValue.clone();
+        }
+    }
+
+    /**
+     * Exact-match whitelist of high-frequency read-only dumpsys commands that
+     * may be served by a direct IBinder.dump; every other command returns
+     * {@code null} and runs through the process path.
+     */
+    public static BinderDumpSpec resolveBinderDumpSpec(String command) {
+        if ("dumpsys display".equals(command)) {
+            return new BinderDumpSpec("display");
+        }
+        if ("dumpsys SurfaceFlinger --display-id".equals(command)) {
+            return new BinderDumpSpec("SurfaceFlinger", "--display-id");
+        }
+        if ("dumpsys activity activities".equals(command)) {
+            return new BinderDumpSpec("activity", "activities");
+        }
+        if ("dumpsys window displays".equals(command)) {
+            return new BinderDumpSpec("window", "displays");
+        }
+        return null;
+    }
+
     /**
      * Validates one SurfaceFlinger id and resolves the fixed raw-screenshot
      * argv. The command never carries {@code -p}: the service must return the

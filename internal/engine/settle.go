@@ -63,21 +63,23 @@ func DefaultSettlePolicies() SettlePolicies {
 	return SettlePolicies{
 		Act: SettlePolicy{
 			Enabled: true, MinSamples: 2, MaxSamples: 4,
-			MinDwell: 280 * time.Millisecond, MaxBudget: 2200 * time.Millisecond,
-			InitialDelay: 120 * time.Millisecond,
+			MinDwell: 260 * time.Millisecond, MaxBudget: 2200 * time.Millisecond,
+			InitialDelay: 200 * time.Millisecond,
 		},
 		ActGesture: SettlePolicy{
 			Enabled: true, MinSamples: 2, MaxSamples: 4,
 			MinDwell: 175 * time.Millisecond, MaxBudget: 2500 * time.Millisecond,
-			InitialDelay: 425 * time.Millisecond,
+			InitialDelay: 500 * time.Millisecond,
 		},
 		ActTextWrite: SettlePolicy{
 			Enabled: true, MinSamples: 2, MaxSamples: 3,
 			MinDwell: 200 * time.Millisecond, MaxBudget: 1400 * time.Millisecond,
+			InitialDelay: 80 * time.Millisecond,
 		},
 		ActKeyEdit: SettlePolicy{
 			Enabled: true, MinSamples: 2, MaxSamples: 3,
 			MinDwell: 200 * time.Millisecond, MaxBudget: 1400 * time.Millisecond,
+			InitialDelay: 80 * time.Millisecond,
 		},
 		AppAction: SettlePolicy{
 			Enabled: true, MinSamples: 2, MaxSamples: 5,
@@ -320,6 +322,27 @@ func (e *Engine) captureSample(ctx context.Context, work *workState, session *se
 	return frame, nil
 }
 
+// settleInitialWait returns the remaining initial quiet delay after deducting
+// time already elapsed since work.SettleAnchor. Unset anchors or nil work fall
+// back to the full policy delay.
+func settleInitialWait(policy SettlePolicy, work *workState, started time.Time) time.Duration {
+	if policy.InitialDelay <= 0 {
+		return 0
+	}
+	anchor := started
+	if work != nil && !work.SettleAnchor.IsZero() {
+		anchor = work.SettleAnchor
+	}
+	wait := policy.InitialDelay - started.Sub(anchor)
+	if wait <= 0 {
+		return 0
+	}
+	if wait > policy.InitialDelay {
+		return policy.InitialDelay
+	}
+	return wait
+}
+
 // settleCapture samples the target display until two consecutive frames agree
 // or the frame/budget limits are exhausted. It always returns at least one
 // frame; running out of budget is not a failed acquisition. A revoked work or
@@ -335,7 +358,7 @@ func (e *Engine) settleCapture(ctx context.Context, work *workState, session *se
 	if e.workRevoked(work) || ctx.Err() != nil {
 		return nil, stopped
 	}
-	if policy.InitialDelay > 0 && !pauseInterruptible(ctx, policy.InitialDelay) {
+	if wait := settleInitialWait(policy, work, run.started); wait > 0 && !pauseInterruptible(ctx, wait) {
 		return nil, stopped
 	}
 	if e.workRevoked(work) || ctx.Err() != nil {

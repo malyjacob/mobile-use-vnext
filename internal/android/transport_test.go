@@ -2,9 +2,14 @@ package android
 
 import (
 	"context"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -260,5 +265,135 @@ func TestVerifyLocalJarHash(t *testing.T) {
 	}
 	if U2JarSHA256 != "28361193de3d13303543c13bdc7268c22edecabfa4e68e6fbdfc35fffe1406a3" {
 		t.Fatalf("pinned hash changed: %q", U2JarSHA256)
+	}
+}
+
+// gateExec delegates to the transcript executor after a test hook runs.
+type gateExec struct {
+	*transcriptExecutor
+	hook func(ctx context.Context) error
+}
+
+func (g *gateExec) RunShell(ctx context.Context, timeout time.Duration, command string) (ShellResult, error) {
+	if err := g.hook(ctx); err != nil {
+		return ShellResult{}, err
+	}
+	return g.transcriptExecutor.RunShell(ctx, timeout, command)
+}
+
+func (g *gateExec) RunReceipted(ctx context.Context, timeout time.Duration, command string) (ShellResult, device.DispatchReceipt, error) {
+	if err := g.hook(ctx); err != nil {
+		return ShellResult{}, 0, err
+	}
+	return g.transcriptExecutor.RunReceipted(ctx, timeout, command)
+}
+
+// concurrencyServer answers the hierarchy RPC only after the foreground read
+// started (when wait is set), and optionally with a failure status.
+func concurrencyServer(t *testing.T, fgStarted <-chan struct{}, xml string, status int) *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-fgStarted:
+		case <-time.After(3 * time.Second):
+			w.WriteHeader(http.StatusGatewayTimeout)
+			return
+		}
+		if status != 0 {
+			w.WriteHeader(status)
+			return
+		}
+		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":`+quoteJSON(xml)+`}`)
+	}))
+}
+
+func installGate(d *Device, hook func(ctx context.Context) error) {
+	inner := d.exec.(*transcriptExecutor)
+	d.exec = &gateExec{transcriptExecutor: inner, hook: hook}
+}
+
+func TestCaptureRunsHierarchyAndForegroundConcurrently(t *testing.T) {
+	d, ctx := newStubDeviceWithContext(t, "capture")
+	started := make(chan struct{})
+	var once sync.Once
+	installGate(d, func(context.Context) error {
+		once.Do(func() { close(started) })
+		return nil
+	})
+	server := concurrencyServer(t, started, captureXML, 0)
+	defer server.Close()
+	d.testBase = server.URL
+	// The RPC answers only after Foreground began; a serial capture fails.
+	capture, err := d.Capture(ctx, device.Display{ID: 0, Width: 1080, Height: 2400})
+	if err != nil {
+		t.Fatalf("Capture: %v", err)
+	}
+	if capture.Foreground.State != device.ForegroundPresent {
+		t.Fatalf("foreground=%+v", capture.Foreground)
+	}
+}
+
+func TestCaptureNilContext(t *testing.T) {
+	d, _ := newStubDeviceWithContext(t, "capture")
+	//lint:ignore SA1012 nil context is the case under test
+	if _, err := d.Capture(nil, device.Display{ID: 0, Width: 1080, Height: 2400}); err != errContextEnded {
+		t.Fatalf("err=%v", err)
+	}
+}
+
+func runCancelCase(t *testing.T, display device.Display, xml string, status int) {
+	d, ctx := newStubDeviceWithContext(t, "capture")
+	started := make(chan struct{})
+	cancelled := make(chan struct{})
+	var once sync.Once
+	installGate(d, func(c context.Context) error {
+		once.Do(func() { close(started) })
+		select {
+		case <-c.Done():
+			close(cancelled)
+			return c.Err()
+		case <-time.After(5 * time.Second):
+			return nil
+		}
+	})
+	server := concurrencyServer(t, started, xml, status)
+	defer server.Close()
+	d.testBase = server.URL
+	begin := time.Now()
+	if _, err := d.Capture(ctx, display); err == nil {
+		t.Fatal("capture must fail")
+	}
+	if time.Since(begin) > 3*time.Second {
+		t.Fatal("capture did not return promptly")
+	}
+	select {
+	case <-cancelled:
+	case <-time.After(3 * time.Second):
+		t.Fatal("foreground never received cancellation")
+	}
+}
+
+func TestCaptureCancelsForegroundOnRPCFailure(t *testing.T) {
+	runCancelCase(t, device.Display{ID: 0, Width: 1080, Height: 2400}, captureXML, http.StatusInternalServerError)
+}
+
+func TestCaptureCancelsForegroundOnControlPackage(t *testing.T) {
+	d, _ := newStubDeviceWithContext(t, "capture")
+	xml := `<hierarchy rotation="0"><node class="android.widget.Button" package="` + d.controlPackage +
+		`" display-id="61" visible-to-user="true" bounds="[0,0][10,10]" /></hierarchy>`
+	runCancelCase(t, device.Display{ID: 61, Width: 1080, Height: 2400}, xml, 0)
+}
+
+func TestCaptureForegroundFailureDegradesToUnknown(t *testing.T) {
+	d, ctx := newStubDeviceWithContext(t, "capture")
+	installGate(d, func(context.Context) error { return errors.New("boom") })
+	server := newCaptureServer(t, captureXML)
+	defer server.Close()
+	d.testBase = server.URL
+	capture, err := d.Capture(ctx, device.Display{ID: 0, Width: 1080, Height: 2400})
+	if err != nil {
+		t.Fatalf("Capture: %v", err)
+	}
+	if capture.Foreground.State != device.ForegroundUnknown {
+		t.Fatalf("foreground=%+v", capture.Foreground)
 	}
 }

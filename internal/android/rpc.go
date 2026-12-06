@@ -179,7 +179,9 @@ func withShortTransport(client *http.Client, timeout time.Duration) *http.Client
 			DialContext: (&net.Dialer{Timeout: timeout}).DialContext,
 		}
 	}
-	if base, ok := transport.(*http.Transport); ok {
+	if base, ok := transport.(*http.Transport); ok && base.Proxy == nil {
+		cloned.Transport = base
+	} else if base, ok := transport.(*http.Transport); ok {
 		copied := base.Clone()
 		copied.Proxy = nil
 		copied.DialContext = (&net.Dialer{Timeout: timeout}).DialContext

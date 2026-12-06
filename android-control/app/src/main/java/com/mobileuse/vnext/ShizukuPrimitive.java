@@ -12,6 +12,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -470,6 +474,16 @@ final class ShizukuPrimitive {
         });
     }
 
+    private static final ThreadPoolExecutor STREAM_POOL = new ThreadPoolExecutor(
+            0, 8, 30L, TimeUnit.SECONDS, new SynchronousQueue<Runnable>(), new ThreadFactory() {
+                @Override
+                public Thread newThread(Runnable task) {
+                    Thread thread = new Thread(task, "shizuku-stream");
+                    thread.setDaemon(true);
+                    return thread;
+                }
+            });
+
     private static Run executeWithPipes(int timeoutMs, int stdoutCap, int stderrCap,
             PipeCall pipeCall) {
         Run outcome = new Run();
@@ -518,6 +532,9 @@ final class ShizukuPrimitive {
                 outcome.error = true;
             }
             return outcome;
+        } catch (RejectedExecutionException error) {
+            outcome.error = true;
+            return outcome;
         } catch (IOException error) {
             outcome.error = true;
             return outcome;
@@ -564,9 +581,7 @@ final class ShizukuPrimitive {
         }
 
         void start() {
-            Thread thread = new Thread(this, "shizuku-stream");
-            thread.setDaemon(true);
-            thread.start();
+            STREAM_POOL.execute(this);
         }
 
         @Override

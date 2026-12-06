@@ -23,6 +23,8 @@ func continuationHarness(t *testing.T) *harness {
 	h := newHarness(t)
 	h.engine.cfg.Settle.Act.MinDwell, h.engine.cfg.Settle.Act.InitialDelay = 0, 0
 	h.engine.cfg.Settle.ActGesture.MinDwell, h.engine.cfg.Settle.ActGesture.InitialDelay = 0, 0
+	h.engine.cfg.Settle.ActTextWrite.InitialDelay = 0
+	h.engine.cfg.Settle.ActKeyEdit.InitialDelay = 0
 	h.engine.cfg.Settle.ActTextWrite.MinDwell = 0
 	h.engine.cfg.Settle.ActKeyEdit.MinDwell = 0
 	h.engine.cfg.Settle.AppAction.MinDwell = 0
