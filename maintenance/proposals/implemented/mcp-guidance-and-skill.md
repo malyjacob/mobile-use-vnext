@@ -1,12 +1,12 @@
 # 提案：重构 MCP 全局指引与 14 工具描述并新增英文配套 Skill（0.57.0，契约 45）
 
-状态：提案，未实现。
+状态：已实现（实现提交 `3030b0254390cc14aaaa1e3ce73e175ce908bc61`，`2026-12-07`）。实现与验证记录：[mcp-guidance-and-skill.md](../../verification/mcp-guidance-and-skill.md)。
 基线提交：`00c522bf96a0ef1916911c19db15f620ad1b3dbb`（分支 `master`，`2026-12-07`）。
 适用范围：MCP 服务发布的英文 `serverInstructions`、14 个公开工具的 `description` 与入参 Schema 字段 `description`、仓库内置英文配套 Skill（`skills/mobile-use/SKILL.md`）、MCP/探针单测门禁、配套正式文档及 `0.57.0` 发布交付。
 影响范围：`internal/mcp/{schema.go,schema_test.go,result_parity_test.go,skill_test.go}`、`skills/mobile-use/SKILL.md`、`scripts/mcp-probe/probe_test.go`（核对指令关键词断言）、`release/versions.json` 及 4 个生成版本文件（`internal/protocol/version_generated.go`、`android-control/app/src/main/java/com/mobileuse/vnext/GeneratedVersion.java`、`android-control/app/src/main/res/values/strings_version.xml`、`android-control/app/src/main/AndroidManifest.xml`）、`README.md`、`docs/{mcp.md,integration.md,quickstart.md,release.md,architecture.md,control-protocol.md,interface.md,runbook.md}`。
 契约（`/api/*` 字段与 `contract_version`）：不改变（`/api/*` 请求/响应字段、严格 JSON 解码、入参 Schema 结构关键字、`/v1/control/sync` 协议与 `contract_version=45` 全部保持不变；仅刷新 MCP 发现文本、工具目录 SHA-256 指纹与发行号 `0.56.0 → 0.57.0`、`android_version_code 58 → 59`）。
 
-本文引用的函数名、行号、常量与默认值均以该基线提交为准；实现落地前若代码已前进，须按当时的 `HEAD` 重新核对（重点：[schema.go](../../internal/mcp/schema.go)、[schema_test.go](../../internal/mcp/schema_test.go)、[schema_slimming_test.go](../../internal/mcp/schema_slimming_test.go)、[catalog_test.go](../../internal/mcp/catalog_test.go)、[result_parity_test.go](../../internal/mcp/result_parity_test.go)、[app_transfer.go](../../internal/engine/app_transfer.go)、[probe_test.go](../../scripts/mcp-probe/probe_test.go)、[versions.json](../../release/versions.json)）。
+本文引用的函数名、行号、常量与默认值均以该基线提交为准；实现落地前若代码已前进，须按当时的 `HEAD` 重新核对（重点：[schema.go](../../../internal/mcp/schema.go)、[schema_test.go](../../../internal/mcp/schema_test.go)、[schema_slimming_test.go](../../../internal/mcp/schema_slimming_test.go)、[catalog_test.go](../../../internal/mcp/catalog_test.go)、[result_parity_test.go](../../../internal/mcp/result_parity_test.go)、[app_transfer.go](../../../internal/engine/app_transfer.go)、[probe_test.go](../../../scripts/mcp-probe/probe_test.go)、[versions.json](../../../release/versions.json)）。
 
 ---
 
@@ -41,18 +41,18 @@
 
 | 痛点 / 事实 | 基线源码与测试落点 | 核实结论 |
 | :--- | :--- | :--- |
-| **预算触顶** | [schema_test.go:23-24](../../internal/mcp/schema_test.go#L23-L24)、[schema_test.go:468-510](../../internal/mcp/schema_test.go#L468-L510) | `baselineDiscoveryBytes = 17500`、`toolsListByteBudget = 15000`；实测 `instructions=2066 B`、`tools_list=14998 B`（仅剩 2 B）、`total=17064 B` |
-| **全局指引缺使用姿势与虚拟屏心智** | [schema.go:33-44](../../internal/mcp/schema.go#L33-L44) | `callerGuide` 未提及虚拟屏初始空白/黑屏（`fg=none`）正常、未区分 `app`/`act`/`shell` 边界、未建立图像按需策略（默认纯树 / 预期看图 `act(image=true)` / 事后静态 `snap` / 连续动态 `watch`）、未说明 `keepalive` 主动保活时机、未提 `handoff`+`notify`+`claim` 人机协作流、未提优先 `{ref}`、未提禁显式 `null` 与 `tree v5` 省略角色/delta 符号 |
-| **`start` 缺虚拟屏初始态说明** | [schema.go:61-70](../../internal/mcp/schema.go#L61-L70) | 仅写返回初始树、屏幕尺寸和 `O...`，未说明 `mode=virtual` 初始 `fg=none` 空屏属正常且下一步应调用 `app` |
-| **`observe` / `wait_for` 缺 `full=false` 引导** | [schema.go:90-120](../../internal/mcp/schema.go#L90-L120)、[schema.go:140-187](../../internal/mcp/schema.go#L140-L187) | `observe` 仅写 `Use full=true if a delta base is missing`，`wait_for.full` 仅写 `Force a full tree instead of delta`，均未说明 delta 已含完整变化、服务端会自动回退 full，且 `act`/`app`/`wait_for` 已自带新 `O` |
-| **`act` 图像/方向/清空/格式盲区** | [schema.go:189-334](../../internal/mcp/schema.go#L189-L334)、[interface.md:306-313](../../docs/interface.md#L306-L313) | `act.image` 仅写 `Attach a post-action screenshot.`（未说明按需使用、勿每次开启）；`target.ref` 与 `container.ref` 无 `description`（未注明 `"n<ref>"`）；`direction` 仅写 `Viewport scroll direction.`（未明确 `down` = 浏览下方内容 / 手势上滑）；`text` 字段描述（`schema.go:319`）仅写 `"" clears the field` 未提醒清空需 `auto_submit=false`；未强调优先 `{ref}` |
-| **`inspect` 放任无参查整树且缺字段描述** | [schema.go:336-362](../../internal/mcp/schema.go#L336-L362)、[interface.md:622-624](../../docs/interface.md#L622-L624) | 描述仅在 `inspection_too_large` 后才提窄化，未前置“始终优先指定 `node` 或 `query`”；`node` 与 `query` 均无 `description` |
-| **`keepalive` 缺调用时机说明** | [schema.go:364-385](../../internal/mcp/schema.go#L364-L385) | 仅写覆写语义与错误码，未说明在长推理、多步只读或 `handoff`/等待用户操作前主动延长租期 |
-| **`app` 缺人工交接剧本且 `restore_foreground` 文案偏差** | [schema.go:409-488](../../internal/mcp/schema.go#L409-L488)、[app_transfer.go:778-812](../../internal/engine/app_transfer.go#L778-L812) | `app` 未说明 `handoff` 可用于把登录/验证码/人机校验交给主屏用户；`schema.go:414,419` 虽写 `open` 用 `target.app`，但缺少“勿误填顶层 `app`”的显式警示且 `app.app` 字段描述（`schema.go:449`）未标明仅限 `list`；L472 `restore_foreground` 写作 `Best-effort restore previous foreground app.`，而 `restoreHandoffForeground` 实际逻辑是：等待后若主屏未被其他无关应用占用，则尽力将**本次交还的任务（`landed.TaskID`）**切到主屏前台 |
-| **`shell` 未封堵绕过 `app`/`act` 且未说明保留 `O`** | [schema.go:506-537](../../internal/mcp/schema.go#L506-L537)、[interface.md:688-690](../../docs/interface.md#L688-L690) | 反而示例 `tools like input default to display 0, so pass -d <display_id>`，容易诱导 Agent 用 `shell` 绕过 `app`/`act`；未注明 `shell` 不消耗也不产出新 `O` |
-| **`notify` / `status` / `diagnose` / `snap` / `watch` 差异化定位偏弱** | [schema.go:71-88,121-138,489-504,538-586](../../internal/mcp/schema.go#L71-L88) | `notify` 未点明配合 `handoff` 请求用户协助的场景；`snap` 未对比 `act(image=true)` 与 `watch`；`diagnose` 未强调仅排障时用 |
-| **结构冻结基线、指纹与发现门禁** | [schema_slimming_test.go:13-61](../../internal/mcp/schema_slimming_test.go#L13-L61)、[catalog_test.go:27-74](../../internal/mcp/catalog_test.go#L27-L74)、[result_parity_test.go:672-690](../../internal/mcp/result_parity_test.go#L672-L690)、[catalog.go:59-79](../../internal/mcp/catalog.go#L59-L79)、[checks.go:282-299](../../scripts/mcp-probe/checks.go#L282-L299)、[probe_test.go:2086-2106](../../scripts/mcp-probe/probe_test.go#L2086-L2106) | `TestDiscoverySchemaStructureBaseline` 剥离 `properties`/`oneOf`/`not` 下全部字段 `description` 后计算结构摘要 `4cb4cc65faf77577814fc61701de570bc046de2d402058f37b4685ba5271befa`（只改字段描述不改变该基线，且禁止根级 Schema `description`）；`catalog_test.go:27-74` 独立锁定 `ServerInstructions()` 必含 `hint=wait_for`、`change=matched_base`；`schema_test.go:92-111` 对全小写发现文本做子串禁词检查（禁用 `tier`/`quality`/`unstable`/`shifted` 等）；`CatalogFingerprint()` 唯一源码硬编码基线在 `result_parity_test.go:673` |
-| **文档发行号分布与脏树门禁** | [docs/release.md:30-40](../../docs/release.md#L30-L40)、[docs/architecture.md:330](../../docs/architecture.md#L330)、[docs/control-protocol.md:38](../../docs/control-protocol.md#L38)、[docs/interface.md:467](../../docs/interface.md#L467)、[docs/runbook.md:55](../../docs/runbook.md#L55)、[scripts/release-apk.ps1:76-80](../../scripts/release-apk.ps1#L76-L80) | 全仓 `docs/` 共有 5 处引用当前发行号/versionCode（上述 5 文档）；`scripts/release-apk.ps1` 按 `git status --porcelain` 判脏，未跟踪文件也会阻断正式发布构建，因此提交 1 须纳入保持 `提案，未实现` 状态的本提案文件 |
+| **预算触顶** | [schema_test.go:23-24](../../../internal/mcp/schema_test.go#L23-L24)、[schema_test.go:468-510](../../../internal/mcp/schema_test.go#L468-L510) | `baselineDiscoveryBytes = 17500`、`toolsListByteBudget = 15000`；实测 `instructions=2066 B`、`tools_list=14998 B`（仅剩 2 B）、`total=17064 B` |
+| **全局指引缺使用姿势与虚拟屏心智** | [schema.go:33-44](../../../internal/mcp/schema.go#L33-L44) | `callerGuide` 未提及虚拟屏初始空白/黑屏（`fg=none`）正常、未区分 `app`/`act`/`shell` 边界、未建立图像按需策略（默认纯树 / 预期看图 `act(image=true)` / 事后静态 `snap` / 连续动态 `watch`）、未说明 `keepalive` 主动保活时机、未提 `handoff`+`notify`+`claim` 人机协作流、未提优先 `{ref}`、未提禁显式 `null` 与 `tree v5` 省略角色/delta 符号 |
+| **`start` 缺虚拟屏初始态说明** | [schema.go:61-70](../../../internal/mcp/schema.go#L61-L70) | 仅写返回初始树、屏幕尺寸和 `O...`，未说明 `mode=virtual` 初始 `fg=none` 空屏属正常且下一步应调用 `app` |
+| **`observe` / `wait_for` 缺 `full=false` 引导** | [schema.go:90-120](../../../internal/mcp/schema.go#L90-L120)、[schema.go:140-187](../../../internal/mcp/schema.go#L140-L187) | `observe` 仅写 `Use full=true if a delta base is missing`，`wait_for.full` 仅写 `Force a full tree instead of delta`，均未说明 delta 已含完整变化、服务端会自动回退 full，且 `act`/`app`/`wait_for` 已自带新 `O` |
+| **`act` 图像/方向/清空/格式盲区** | [schema.go:189-334](../../../internal/mcp/schema.go#L189-L334)、[interface.md:306-313](../../../docs/interface.md#L306-L313) | `act.image` 仅写 `Attach a post-action screenshot.`（未说明按需使用、勿每次开启）；`target.ref` 与 `container.ref` 无 `description`（未注明 `"n<ref>"`）；`direction` 仅写 `Viewport scroll direction.`（未明确 `down` = 浏览下方内容 / 手势上滑）；`text` 字段描述（`schema.go:319`）仅写 `"" clears the field` 未提醒清空需 `auto_submit=false`；未强调优先 `{ref}` |
+| **`inspect` 放任无参查整树且缺字段描述** | [schema.go:336-362](../../../internal/mcp/schema.go#L336-L362)、[interface.md:622-624](../../../docs/interface.md#L622-L624) | 描述仅在 `inspection_too_large` 后才提窄化，未前置“始终优先指定 `node` 或 `query`”；`node` 与 `query` 均无 `description` |
+| **`keepalive` 缺调用时机说明** | [schema.go:364-385](../../../internal/mcp/schema.go#L364-L385) | 仅写覆写语义与错误码，未说明在长推理、多步只读或 `handoff`/等待用户操作前主动延长租期 |
+| **`app` 缺人工交接剧本且 `restore_foreground` 文案偏差** | [schema.go:409-488](../../../internal/mcp/schema.go#L409-L488)、[app_transfer.go:778-812](../../../internal/engine/app_transfer.go#L778-L812) | `app` 未说明 `handoff` 可用于把登录/验证码/人机校验交给主屏用户；`schema.go:414,419` 虽写 `open` 用 `target.app`，但缺少“勿误填顶层 `app`”的显式警示且 `app.app` 字段描述（`schema.go:449`）未标明仅限 `list`；L472 `restore_foreground` 写作 `Best-effort restore previous foreground app.`，而 `restoreHandoffForeground` 实际逻辑是：等待后若主屏未被其他无关应用占用，则尽力将**本次交还的任务（`landed.TaskID`）**切到主屏前台 |
+| **`shell` 未封堵绕过 `app`/`act` 且未说明保留 `O`** | [schema.go:506-537](../../../internal/mcp/schema.go#L506-L537)、[interface.md:688-690](../../../docs/interface.md#L688-L690) | 反而示例 `tools like input default to display 0, so pass -d <display_id>`，容易诱导 Agent 用 `shell` 绕过 `app`/`act`；未注明 `shell` 不消耗也不产出新 `O` |
+| **`notify` / `status` / `diagnose` / `snap` / `watch` 差异化定位偏弱** | [schema.go:71-88,121-138,489-504,538-586](../../../internal/mcp/schema.go#L71-L88) | `notify` 未点明配合 `handoff` 请求用户协助的场景；`snap` 未对比 `act(image=true)` 与 `watch`；`diagnose` 未强调仅排障时用 |
+| **结构冻结基线、指纹与发现门禁** | [schema_slimming_test.go:13-61](../../../internal/mcp/schema_slimming_test.go#L13-L61)、[catalog_test.go:27-74](../../../internal/mcp/catalog_test.go#L27-L74)、[result_parity_test.go:672-690](../../../internal/mcp/result_parity_test.go#L672-L690)、[catalog.go:59-79](../../../internal/mcp/catalog.go#L59-L79)、[checks.go:282-299](../../../scripts/mcp-probe/checks.go#L282-L299)、[probe_test.go:2086-2106](../../../scripts/mcp-probe/probe_test.go#L2086-L2106) | `TestDiscoverySchemaStructureBaseline` 剥离 `properties`/`oneOf`/`not` 下全部字段 `description` 后计算结构摘要 `4cb4cc65faf77577814fc61701de570bc046de2d402058f37b4685ba5271befa`（只改字段描述不改变该基线，且禁止根级 Schema `description`）；`catalog_test.go:27-74` 独立锁定 `ServerInstructions()` 必含 `hint=wait_for`、`change=matched_base`；`schema_test.go:92-111` 对全小写发现文本做子串禁词检查（禁用 `tier`/`quality`/`unstable`/`shifted` 等）；`CatalogFingerprint()` 唯一源码硬编码基线在 `result_parity_test.go:673` |
+| **文档发行号分布与脏树门禁** | [docs/release.md:30-40](../../../docs/release.md#L30-L40)、[docs/architecture.md:330](../../../docs/architecture.md#L330)、[docs/control-protocol.md:38](../../../docs/control-protocol.md#L38)、[docs/interface.md:467](../../../docs/interface.md#L467)、[docs/runbook.md:55](../../../docs/runbook.md#L55)、[scripts/release-apk.ps1:76-80](../../../scripts/release-apk.ps1#L76-L80) | 全仓 `docs/` 共有 5 处引用当前发行号/versionCode（上述 5 文档）；`scripts/release-apk.ps1` 按 `git status --porcelain` 判脏，未跟踪文件也会阻断正式发布构建，因此提交 1 须纳入保持 `提案，未实现` 状态的本提案文件 |
 
 ### 1.3 为什么直觉会出错
 
@@ -61,11 +61,11 @@
 2. **为什么不能“把所有使用姿势全移进 Skill，MCP 端保持现状不动”？**
    - 手机端直连宿主（如 RikkaHub）与大量通用 MCP 客户端不支持加载仓库 Skill；如果 MCP 端不补齐核心使用姿势，裸连用户仍会持续撞上这 7 个坑。
 3. **为什么不能“把所有规则全塞进 `serverInstructions`，工具描述继续极简”？**
-   - 仓库既有实测（见 [signal-precision-schema-slimming-and-diagnostics.md](implemented/signal-precision-schema-slimming-and-diagnostics.md) §1.3 #3）已证明部分 MCP 宿主会忽略或弱化 `serverInstructions` 只注入 `tools/list`。必须在关键工具描述中保留 1 句级防呆锚点。
+   - 仓库既有实测（见 [signal-precision-schema-slimming-and-diagnostics.md](signal-precision-schema-slimming-and-diagnostics.md) §1.3 #3）已证明部分 MCP 宿主会忽略或弱化 `serverInstructions` 只注入 `tools/list`。必须在关键工具描述中保留 1 句级防呆锚点。
 4. **为什么不能为了“瘦身”删除 Schema 中的 `properties`/`enum`/`oneOf`/`not`？**
    - 修改入参 Schema 结构会打破 `TestDiscoverySchemaStructureBaseline` 并引入跨宿主兼容性风险；本提案定位为纯引导与说明层改造，必须严守 Schema 结构零改动。
 5. **为什么 `app(handoff)` 的 `restore_foreground` 不能写成“恢复之前的前台应用”？**
-   - [app_transfer.go:797-808](../../internal/engine/app_transfer.go#L797-L808) 证实：若主屏当前已被用户切去其他无关应用（`foreground.Package != landed.Package`），`restoreHandoffForeground` 直接放弃聚焦以不打断用户；否则才尝试把**本次交还的任务（`landed.TaskID`）**拉到主屏前台。原有描述会误导 Agent 以为它是“把主屏切回旧应用”。
+   - [app_transfer.go:797-808](../../../internal/engine/app_transfer.go#L797-L808) 证实：若主屏当前已被用户切去其他无关应用（`foreground.Package != landed.Package`），`restoreHandoffForeground` 直接放弃聚焦以不打断用户；否则才尝试把**本次交还的任务（`landed.TaskID`）**拉到主屏前台。原有描述会误导 Agent 以为它是“把主屏切回旧应用”。
 
 ---
 
@@ -154,7 +154,7 @@
 - `act.operation.text`：补充清空（`""`）应配 `auto_submit=false`；
 - `inspect.query`：补充用途说明（substring search on labels/values/hints/resources to avoid dumping the whole tree）；
 - `app.app`：明确仅用于 `list` 过滤（`open` 使用 `target.app`）；
-- `app.restore_foreground`：修正为与 [app_transfer.go:778-812](../../internal/engine/app_transfer.go#L778-L812) 一致的语义（best-effort bring the handed-off task to primary foreground if no unrelated app is in front）。
+- `app.restore_foreground`：修正为与 [app_transfer.go:778-812](../../../internal/engine/app_transfer.go#L778-L812) 一致的语义（best-effort bring the handed-off task to primary foreground if no unrelated app is in front）。
 
 ### 4.4 量化预算、禁词与同步门禁判据
 
@@ -200,14 +200,14 @@
 
 | 文件 | 改动 |
 | :--- | :--- |
-| [internal/mcp/schema.go](../../internal/mcp/schema.go) | 按三层宗旨与 14 工具唯一宗旨重写英文 `callerGuide`、14 工具 `description` 与 §4.3 字段 `description`；不改任何 Schema 结构关键字 |
-| [internal/mcp/schema_test.go](../../internal/mcp/schema_test.go) | 调整 `toolsListByteBudget=20000`、`baselineDiscoveryBytes=25000`；更新 `TestServerInstructionsAreCallerOriented`、`TestToolDescriptionsAreCallerOriented` 与 `TestAppDescriptionPublishesBranchMatrix` 断言以锁定新姿势与禁区，保留全部禁词测试 |
-| [internal/mcp/result_parity_test.go](../../internal/mcp/result_parity_test.go) | 更新 `TestCatalogFingerprintBaseline` 的 SHA-256 常量为新目录指纹 |
+| [internal/mcp/schema.go](../../../internal/mcp/schema.go) | 按三层宗旨与 14 工具唯一宗旨重写英文 `callerGuide`、14 工具 `description` 与 §4.3 字段 `description`；不改任何 Schema 结构关键字 |
+| [internal/mcp/schema_test.go](../../../internal/mcp/schema_test.go) | 调整 `toolsListByteBudget=20000`、`baselineDiscoveryBytes=25000`；更新 `TestServerInstructionsAreCallerOriented`、`TestToolDescriptionsAreCallerOriented` 与 `TestAppDescriptionPublishesBranchMatrix` 断言以锁定新姿势与禁区，保留全部禁词测试 |
+| [internal/mcp/result_parity_test.go](../../../internal/mcp/result_parity_test.go) | 更新 `TestCatalogFingerprintBaseline` 的 SHA-256 常量为新目录指纹 |
 | `internal/mcp/skill_test.go`（新增） | 校验 `skills/mobile-use/SKILL.md` 的 frontmatter、14 工具全覆盖、关键姿势覆盖、禁词隔离与大小上限 |
 | `skills/mobile-use/SKILL.md`（新增） | 英文 Agent Skill：任务导向 Playbook（冷启动虚拟屏、App 生命周期、图像按需策略、等待与局部 `inspect`、默认 `delta`、人机协作 `keepalive→handoff→notify→claim`、长任务保活与异常恢复、反模式速查与输出读解示例） |
-| [scripts/mcp-probe/probe_test.go](../../scripts/mcp-probe/probe_test.go) 与 [internal/mcp/catalog_test.go](../../internal/mcp/catalog_test.go) | 核对两处发现指令断言（`start({})`、`n<ref>`、`!tap/!text/!swipe`、`base=_72`、`hint=snap`、`hint=wait_for`、`change=matched_base`、`recovery entry=... ref=...`）继续全部通过 |
-| [release/versions.json](../../release/versions.json) + 4 个生成文件 | `release_version`: `0.56.0 → 0.57.0`，`contract_version`: 保持 `45`，`android_version_code`: `58 → 59`，`source_commit`: 更新为 `00c522b`；通过 `scripts/generate-version.ps1` 生成 4 文件 |
-| [docs/mcp.md](../../docs/mcp.md)、[docs/integration.md](../../docs/integration.md)、[docs/quickstart.md](../../docs/quickstart.md)、[docs/release.md](../../docs/release.md)、[docs/architecture.md](../../docs/architecture.md)、[docs/control-protocol.md](../../docs/control-protocol.md)、[docs/interface.md](../../docs/interface.md)、[docs/runbook.md](../../docs/runbook.md)、[README.md](../../README.md) | 同步发现预算数值（`20,000 B` / `25,000 B`）、在 `docs/mcp.md:48,61` 同步 `shell` 禁区与 `restore_foreground` 准确口径、说明配套 Skill `skills/mobile-use/SKILL.md` 的选用方式、同步 `docs/release.md:37` `source_commit` 为 `00c522b` 及全部正式文档中的发行号 `0.57.0` / `versionCode 59` |
+| [scripts/mcp-probe/probe_test.go](../../../scripts/mcp-probe/probe_test.go) 与 [internal/mcp/catalog_test.go](../../../internal/mcp/catalog_test.go) | 核对两处发现指令断言（`start({})`、`n<ref>`、`!tap/!text/!swipe`、`base=_72`、`hint=snap`、`hint=wait_for`、`change=matched_base`、`recovery entry=... ref=...`）继续全部通过 |
+| [release/versions.json](../../../release/versions.json) + 4 个生成文件 | `release_version`: `0.56.0 → 0.57.0`，`contract_version`: 保持 `45`，`android_version_code`: `58 → 59`，`source_commit`: 更新为 `00c522b`；通过 `scripts/generate-version.ps1` 生成 4 文件 |
+| [docs/mcp.md](../../../docs/mcp.md)、[docs/integration.md](../../../docs/integration.md)、[docs/quickstart.md](../../../docs/quickstart.md)、[docs/release.md](../../../docs/release.md)、[docs/architecture.md](../../../docs/architecture.md)、[docs/control-protocol.md](../../../docs/control-protocol.md)、[docs/interface.md](../../../docs/interface.md)、[docs/runbook.md](../../../docs/runbook.md)、[README.md](../../../README.md) | 同步发现预算数值（`20,000 B` / `25,000 B`）、在 `docs/mcp.md:48,61` 同步 `shell` 禁区与 `restore_foreground` 准确口径、说明配套 Skill `skills/mobile-use/SKILL.md` 的选用方式、同步 `docs/release.md:37` `source_commit` 为 `00c522b` 及全部正式文档中的发行号 `0.57.0` / `versionCode 59` |
 
 ### 6.2 配置与取值
 
@@ -335,19 +335,30 @@
 
 ---
 
-## 11. 实现结果（归档时补写）
+## 11. 实现结果
 
-实现提交：`<hash>`。实现与验证记录：`../../verification/mcp-guidance-and-skill.md`
+实现提交：`3030b0254390cc14aaaa1e3ce73e175ce908bc61`。实现与验证记录：[mcp-guidance-and-skill.md](../../verification/mcp-guidance-and-skill.md)。
 
 ### 11.1 已落地
 
 | 提案条目 | 落点 |
 | :--- | :--- |
+| Layer 1 全局指引（`serverInstructions`）重构 | [internal/mcp/schema.go](../../../internal/mcp/schema.go)（`callerGuide`，`4,513 B`） |
+| Layer 2 14 工具描述与关键字段描述重构（结构零改动） | [internal/mcp/schema.go](../../../internal/mcp/schema.go)（`toolCatalog`，`tools/list = 19,348 B`，发现总计 `23,861 B`） |
+| 发现预算、语义/禁词门禁与新目录指纹基线 | [internal/mcp/schema_test.go](../../../internal/mcp/schema_test.go)（`toolsListByteBudget=20000`、`baselineDiscoveryBytes=25000`）、[internal/mcp/result_parity_test.go](../../../internal/mcp/result_parity_test.go)（指纹 `9436cce9a6b3dd202271b237184d42b56fbb5c70ce784144e4bfbffbd9bdc42c`）、[internal/mcp/schema_slimming_test.go](../../../internal/mcp/schema_slimming_test.go)（原结构基线 `4cb4cc65...` 不变且通过） |
+| Layer 3 仓库英文配套 Skill 与同步防漂移单测 | [skills/mobile-use/SKILL.md](../../../skills/mobile-use/SKILL.md)（`13,394 B <= 16,384 B`）、[internal/mcp/skill_test.go](../../../internal/mcp/skill_test.go)（`TestMobileUseSkillSync`） |
+| 单一版本源升级（`0.57.0` / 契约 `45` / `versionCode 59`）与生成文件 | [release/versions.json](../../../release/versions.json)、[internal/protocol/version_generated.go](../../../internal/protocol/version_generated.go)、[GeneratedVersion.java](../../../android-control/app/src/main/java/com/mobileuse/vnext/GeneratedVersion.java)、[strings_version.xml](../../../android-control/app/src/main/res/values/strings_version.xml)、[AndroidManifest.xml](../../../android-control/app/src/main/AndroidManifest.xml) |
+| 正式文档与 README 同步（独立只读文档审计 `CLEAN`） | [docs/mcp.md](../../../docs/mcp.md)、[docs/integration.md](../../../docs/integration.md)、[docs/quickstart.md](../../../docs/quickstart.md)、[docs/release.md](../../../docs/release.md)、[docs/architecture.md](../../../docs/architecture.md)、[docs/control-protocol.md](../../../docs/control-protocol.md)、[docs/interface.md](../../../docs/interface.md)、[docs/runbook.md](../../../docs/runbook.md)、[README.md](../../../README.md) |
+| `0.57.0` 双清单构建、手机 APK 覆盖安装与 Windows 探针替换及实机验证 | 见 [验证记录](../../verification/mcp-guidance-and-skill.md)（双清单 `PASS`、OnePlus PKR110 覆盖安装保留私有数据、独立探针 `RESULT PASS`） |
 
 ### 11.2 与提案不同或未执行
 
 | 项 | 结论与理由 |
 | :--- | :--- |
+| 提案审阅发现项（3 Major / 5 Minor） | 全部采纳并于呈交用户确认前修订完毕，审阅复检 `CLEAN`（无拒绝项） |
+| `act.operation.container.ref` 字段描述示例值 | 实施中由 `"n5"` 统一为 `"n4"` 以满足既有 `TestActScrollSchema` 对 `target` 与 `container` 选择器形态完全一致的断言，语义等价 |
+| 全量测试脚本（`scripts/test-nonengine.ps1` / `scripts/test-engine.ps1`）与 `android-control/test.ps1` | 未执行：本次改动仅限 MCP 发现说明、配套 Skill、版本常量与文档，不改引擎/协议/App 业务逻辑；按用户明确指示仅运行定向单测与定向实机闭环验证 |
+| 依赖方 Agent 宿主重连与 Skill 安装 | 未执行：按 AGENTS.md 第 19 条责任边界由用户自行处理 |
 
 ---
 
