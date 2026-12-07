@@ -148,7 +148,7 @@ flowchart TB
 6. 配置完成后，告诉我是否需要重启或刷新当前客户端以加载 mobile-use-vnext 的 14 个工具。
 ````
 
-> **小提示**：如果你的电脑端软件是没有命令执行能力的纯聊天工具（例如纯对话客户端的 MCP 设置界面），可以先让任意带终端能力的 AI 助手帮你执行完第 1–4 步，再在 MCP 设置页面按 **URL `http://127.0.0.1:18883/mcp`** + **Header `Authorization: Bearer <接入密钥>`** 填入保存即可。
+> **小提示**：如果你的电脑端软件是没有命令执行能力的纯聊天工具（例如纯对话客户端的 MCP 设置界面），可以先让任意带终端能力的 AI 助手帮你执行完第 1–4 步，再在 MCP 设置页面按 **URL `http://127.0.0.1:18883/mcp`** + **Header `Authorization: Bearer <接入密钥>`** 填入保存即可。如果你使用的电脑端 AI 客户端支持 Agent Skill（如 Cursor、Antigravity、Claude Code 等），还可以一并安装仓库内置的英文配套 Skill [skills/mobile-use/SKILL.md](../skills/mobile-use/SKILL.md)，让 AI 更稳妥地使用虚拟屏、按需看图、主动续租与主屏交接协作。
 
 ---
 

@@ -32,7 +32,7 @@ flowchart LR
 - 每个工具均以显式 JSON Schema 发布：`type=object`、`properties`、`required` 与 `additionalProperties=false`。
 - 入参在进入客户端前由 `internal/protocol` 严格解码器校验：未知成员、重复键、大小写变体、尾随第二个 JSON 值、类型混用与未声明 `null` 均直接返回 `IsError=true` 与 `invalid_request`，不产生设备调用。
 - **请求引用统一为 `reference`**（旧 `observation_id` 已废除）：`act` 与 `app` 五个变更 kind 需当前 ready `O`；`inspect` 需保留中历史 `O`；`app.list` 支持 ready `O` 或活动原会话 `P`（`act` 与 `inspect` 的 Schema 要求以 `O` 开头）。`end` 另有可选布尔 `allow_borrowed`（默认 `false`）：活跃虚拟会话仍有未交还借入任务时默认返回 `409 end_refused_borrowed`，`details` 携带 `task_ids` 与 `retry_parameter="allow_borrowed"`。
-- **只读注解与发现预算**：`status`、`inspect`、`diagnose`、`snap` 与 `watch` 发布 `annotations.readOnlyHint=true`（前三者无本次 `P`，`snap` 与 `watch` 仍预分配 `P` 并占工作位）。发现说明采用面向调用方的英文自包含指引：`tools/list` 序列化上限 `15,000 B` UTF-8，与 `server instructions` 合计 `< 17,500 B`（由 [目录基线测试](../internal/mcp/schema_test.go) 核验）。
+- **只读注解与发现预算**：`status`、`inspect`、`diagnose`、`snap` 与 `watch` 发布 `annotations.readOnlyHint=true`（前三者无本次 `P`，`snap` 与 `watch` 仍预分配 `P` 并占工作位）。发现说明采用面向调用方的英文自包含指引（含虚拟屏初始空白态、主动 `keepalive`、按需图像、局部 `inspect`、默认 `delta`、`app`/`act` 与 `shell` 边界及 `handoff` 人机交接姿势）：`tools/list` 序列化上限 `20,000 B` UTF-8，与 `server instructions` 合计 `< 25,000 B`（由 [目录基线测试](../internal/mcp/schema_test.go) 核验）；支持 Skill 的 Agent 宿主另可加载仓库配套英文 Skill [skills/mobile-use/SKILL.md](../skills/mobile-use/SKILL.md)。
 
 ### 各工具核心 Schema 要点
 
@@ -45,7 +45,7 @@ flowchart LR
 - **`watch`**：必填 `reference`（`O…`/`P…`，≤64；拒绝自引用本次 `P`），可选 `fps`（闭合 `0.5`/`1`/`2`，默认 `1`）与 `frames`（整数 `2–12`，默认 `6`）。在单次调用内按绝对节拍连续采样，成功返回一张带 `#1..#N` 角标的分镜 JPEG（长边 ≤`2048px`、≤`2 MiB`）与 `watch` 摘要，共 1 个 `ImageContent`；不读树、不消费 `O`、不续租。
 - **`wait_for`**：必填 `reference` 与 `timeout`（1–40s，`stable=true` 时 ≥2s），可选 `query`/`absent_query`（1–256 码点，非全空白，不可字面/折叠相同）、`stable`、`full`、`image`。验证采集整体固定预留 35 秒，宿主工具超时按 `timeout <= host_timeout - 35s` 留出余量。
 - **`keepalive`**：可选整数 `duration_minutes`（1–120，省略按 2 分钟），直接覆盖当前活动会话常规租期（可延长也可缩短；适配器如实透传，不改写成单调续租）。
-- **`shell`**：可选监管 `timeout`（1–900s，省略 60s），适配器自动继承客户端 `timeout + 150s` 超时预算。受管命令不绑定会话屏，驱动会话虚拟屏需显式传 `input -d <display_id>`（从 `obs`、`snap` 或 `app(list)` 读取）。
+- **`shell`**：可选监管 `timeout`（1–900s，省略 60s），适配器自动继承客户端 `timeout + 150s` 超时预算；不消耗也不产出新 `O`。用于系统诊断、文件、属性或剪贴板等非 UI 场景（应用生命周期与常规交互应使用 `app` 与 `act`）。受管命令不绑定会话屏，默认作用于 display 0；确需显式定向显示时须传 `-d <display_id>`（从 `obs`、`snap` 或 `app(list)` 读取）并通过 `observe` 核验。
 - **`inspect`**：`query` 声明 1–256 Unicode 码点；`node` 与 `query` 互斥。
 
 ### `app` 七分支扁平矩阵
@@ -58,7 +58,7 @@ flowchart LR
 | `list` | `reference`（ready `O` 或活动原会话 `P`） | `scope`、`app` | 否 | 缺 `reference` 返回 `422 invalid_request`（`details.field="reference"`）；虚拟会话私屏非控制 live 任务除显式 `borrowed` 外均为 `owned`，主屏任务为 `shared` |
 | `open` | `reference`（ready `O`）、`target.app` | 无 | 是 | 仅接受 `target.app`，不接受顶层 `app`；主屏同包前台保护返回 `409 open_refused_primary_foreground` 或 `409 foreground_unknown`，两者都不消费 `O`；复用保留原 `borrowed`，新建 `owned`，被 `singleTask` 吸回 `borrowed`（`reused=true`），留主屏 `application_moved` |
 | `claim` | `reference`（ready `O`）、`target` | 无 | 是 | `target.task_id` 或 `target.app` 二选一；目标须在主屏且 root 仅含单个 leaf；`task_lifecycle_busy` 由在途迁移或活跃 `CleanupPending` 引用触发 |
-| `handoff` | `reference`（ready `O`）、`target` | `restore_foreground` | 是 | `restore_foreground` 省略为 `false`；虚屏 D 上唯一匹配的非控制 live 任务可交还，仍需 root 仅含单个 leaf 且无在途迁移阻挡 |
+| `handoff` | `reference`（ready `O`）、`target` | `restore_foreground` | 是 | `restore_foreground` 省略为 `false`（`true` 时若主屏未被其他无关应用占用则尽力将本次交还任务切到主屏前台）；虚屏 D 上唯一匹配的非控制 live 任务可交还，仍需 root 仅含单个 leaf 且无在途迁移阻挡 |
 | `close` | `reference`（ready `O`）、`target` | `allow_borrowed` | 是 | 虚屏 D 上匹配的非控制 live 任务可关闭（不要求预登记）；控制 App 报 `control_ui_on_virtual_display`；`close_refused_borrowed` 附 `retry_parameter="allow_borrowed"` |
 | `kill` | `reference`（ready `O`）、`target.task_id` 或 `target.app` | `allow_stop_playback` | 是 | 虚屏 D 上该包全部 live 必须为软 `owned`（含 `borrowed` 报 `kill_refused_not_owned`）；他屏同包优先 `kill_refused_task_elsewhere`；已知播放/FGS 拒绝带 `retry_parameter="allow_stop_playback"` |
 

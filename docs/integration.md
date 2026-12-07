@@ -74,7 +74,7 @@ adb forward tcp:18883 tcp:18882
 2. 触发 `server/discover` 与 `tools/list`；
 3. 确认存在固定 **14 个工具**：`start`、`status`、`observe`、`snap`、`wait_for`、`act`、`inspect`、`keepalive`、`end`、`app`、`notify`、`shell`、`diagnose`、`watch`（其中 `status`、`inspect`、`diagnose`、`snap`、`watch` 发布 `annotations.readOnlyHint=true`）。
 
-MCP 服务在 `server/discover` 与兼容 `initialize` 响应中发布同一份精简英文 `server instructions`（聚焦跨工具流、信号判读、恢复与租期）；14 个工具描述自身也以英文自包含核心前提、参数分流与恢复边界。处理文本观察时，客户端需保留仍可能被引用的历史 full 树，按 `delta.base` 独立重建当前树（不可叠加到上一份 delta 上）。
+MCP 服务在 `server/discover` 与兼容 `initialize` 响应中发布同一份面向调用方的英文 `server instructions`（涵盖虚拟屏初始空白态、主动 `keepalive`、`app`/`act` 与 `shell` 边界、按需图像、局部 `inspect`、默认 `delta`、`handoff` 人机协作流、信号判读与统一恢复）；14 个工具描述与关键入参字段也以英文自包含核心前提、参数分流与恢复边界。对于支持按需加载 Agent Skill 的宿主（如 Antigravity、Claude Code、Cursor、Codex 等），可将仓库内置的英文配套 Skill [skills/mobile-use/SKILL.md](../skills/mobile-use/SKILL.md) 加入宿主的 Skill 目录，以获取完整的端到端场景剧本与反模式速查。处理文本观察时，客户端需保留仍可能被引用的历史 full 树，按 `delta.base` 独立重建当前树（不可叠加到上一份 delta 上）。
 
 <details>
 <summary>展开查看：act（scroll/text）与基线池的 MCP 关键行为边界</summary>

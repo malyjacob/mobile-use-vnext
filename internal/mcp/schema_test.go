@@ -20,8 +20,8 @@ const compatibilityProtocolVersion = "2025-11-25"
 
 // baselineDiscoveryBytes caps the instructions plus the complete tools/list
 // JSON. toolsListByteBudget caps the tool array independently.
-const baselineDiscoveryBytes = 17500
-const toolsListByteBudget = 15000
+const baselineDiscoveryBytes = 25000
+const toolsListByteBudget = 20000
 
 // TestServerInstructionsAreCallerOriented checks that the concise English
 // caller guide covers workflow, O/P references, non-obvious tree cues, and
@@ -36,6 +36,11 @@ func TestServerInstructionsAreCallerOriented(t *testing.T) {
 	}
 	for _, required := range []string{
 		"start({})", "status({})", "can_start=false", "5-min session", ">=2 min", "read-only calls", "Call end",
+		"blank/black screen (fg=none)", "keepalive(reference, duration_minutes=10..30)",
+		"Core loop:", "Never use shell to run am start", "Prefer {ref}",
+		"Images on demand:", "image=false by default", "snap(O)", "watch",
+		"Keep full=false by default", "node=\"n<ref>\"", "Human-in-the-loop escape:", "app(handoff, restore_foreground=true)",
+		"never send explicit null",
 		"~60s input window", "ready O", "session.origin",
 		"n<ref>", "l,t,r,b", "center x,y", "@ matches nearest ancestor", "- is unknown",
 		"!tap/!text/!swipe", "independently", "base=_72 is display shorthand only", "observe(full=true)",
@@ -326,41 +331,43 @@ func TestToolDescriptionsExcludeTreeGuide(t *testing.T) {
 func TestToolDescriptionsAreCallerOriented(t *testing.T) {
 	required := map[string][]string{
 		"start": {
-			"{}", "screen size", "O...", "obs", "does not reset the 5-min lease", "delta", "base",
+			"{}", "screen size", "O...", "obs", "blank/black screen (fg=none)", "app(find) + app(open)", "does not reset the 5-min lease", "delta", "base", "Call end",
 		},
 		"status": {
-			"Read-only", "no lease renewal", "does not consume O", "can_start", "O...", "P...",
+			"Read-only", "no lease renewal", "does not consume O", "can_start", "O...", "P...", "diagnose",
 		},
 		"observe": {
-			"active session", "full=true", "delta base", "wait_ms", "wait_for",
+			"active session", "Keep full=false by default", "full=true", "delta base", "wait_ms", "wait_for", "snap",
 		},
 		"snap": {
-			"read-only screenshot", "hint=snap", "Does not read the UI tree", "consume O", "renew the lease", "omits the image",
+			"read-only screenshot", "hint=snap", "Does not read the UI tree", "consume O", "renew the lease", "act(image=true)", "watch", "omits the image",
 		},
 		"watch": {
 			"Read-only burst", "2-12", "0.5, 1, or 2 fps", "contact sheet", "active session O or P",
-			"No tree read", "O consumption/publication", "lease renewal", "Defaults: 1 fps, 6 frames", "omits the image",
+			"No tree read", "O consumption/publication", "lease renewal", "Defaults: 1 fps, 6 frames", "snap", "omits the image",
 		},
 		"wait_for": {
-			"1-40s", "min 2s if stable=true", "query", "absent_query", "case-insensitively", "3 consecutive", "trigger=timeout", "~35s",
+			"instead of polling with observe", "1-40s", "min 2s if stable=true", "query", "absent_query", "case-insensitively", "3 consecutive", "Keep full=false by default", "trigger=timeout", "~35s",
 		},
 		"act": {
+			"Prefer {ref}", "Leave image=false by default", "do not enable on every act",
 			"Pre-claim rejections do not consume O", "once claimed, O is consumed",
 			"button/input/scroll imply tap/text/swipe", "!action means missing capability", "@ inherits parent geometry", "change=matched_base",
+			"never send null",
 			"tap / long_press", "bubble=true", "Omit bubble for {x,y}", "ambiguous_point",
-			"auto_submit=true", "submit_ref=\"enter_key\"", "do not send a separate ENTER", "auto_submit=false", "submit_ref=\"n<ref>\"", "no ENTER fallback",
-			"scroll:", "container + direction", "no duration_ms", "axis_mismatch",
+			"auto_submit=true", "submit_ref=\"enter_key\"", "do not send a separate ENTER", "auto_submit=false", "clearing (text=\"\")", "submit_ref=\"n<ref>\"", "no ENTER fallback",
+			"scroll:", "container + direction", "no duration_ms", "down reveals lower content", "axis_mismatch",
 			"swipe:", "HOME/APP_SWITCH require primary mode",
 			"outcome=not_executed", "executable=true", "target_center", "inspect(reference=same O, node=ref)",
 			"target_changed", "newly returned O",
 			"partial (text_submit_not_executed)", "observe(active session P)", "instead of resending",
 		},
 		"inspect": {
-			"Read-only", "often still readable after O expires", "untruncated text", "node and query are mutually exclusive",
+			"Read-only", "Always prefer narrowing", "avoid calling without filters", "often still readable after O expires", "untruncated text", "node and query are mutually exclusive",
 			"content_unavailable", "inspection_too_large",
 		},
 		"keepalive": {
-			"duration_minutes (1-120, default 2)", "may shorten it", "does not extend O's 60s input window",
+			"duration_minutes (1-120, default 2)", "Call proactively", "may shorten it", "does not extend O's 60s input window",
 			"session_ended/session_expired", "reference_has_no_session",
 		},
 		"end": {
@@ -368,18 +375,19 @@ func TestToolDescriptionsAreCallerOriented(t *testing.T) {
 			"end_refused_borrowed", "allow_borrowed=true",
 		},
 		"app": {
-			"no session needed", "Primary-display sessions only allow find/list/open", "kill force-stops the whole package",
+			"instead of shell", "no session needed", "Primary-display sessions only allow find/list/open", "target.app (not top-level app",
+			"handoff", "login, CAPTCHA", "kill force-stops the whole package",
 			"retry_parameter", "allow_borrowed", "allow_stop_playback",
 		},
 		"notify": {
-			"no session or reference needed", "saved and queued only", "do not resend when pending",
+			"no session or reference needed", "app(handoff)", "saved and queued only", "do not resend when pending",
 		},
 		"shell": {
-			"non-chroot", "NOT bound to the virtual display", "default to display 0", "-d <display_id>", "observe",
+			"non-chroot", "Do NOT use shell to bypass app or act", "Does not consume or publish O", "NOT bound to the virtual display", "default to display 0", "-d <display_id>", "observe",
 			"Non-zero exit codes still count as completed", "shell_pending/device_busy",
 		},
 		"diagnose": {
-			"Read-only", "never alters state", "current active session", "coverage=record_unavailable", "status",
+			"Read-only", "never alters state", "troubleshooting repeated errors", "current active session", "coverage=record_unavailable", "status",
 		},
 	}
 	if len(required) != len(toolCatalog) {

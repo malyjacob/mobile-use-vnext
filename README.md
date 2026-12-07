@@ -2,7 +2,7 @@
 
 > **把整套 Android AI 控制能力装进一个 APK —— 独立后台虚拟屏运行、只读实时预览、低 Token 树差分、物理级即时 STOP，原生开箱支持 Streamable HTTP MCP。**
 
-![Release](https://img.shields.io/badge/release-v0.56.0-2563eb?style=flat-square)
+![Release](https://img.shields.io/badge/release-v0.57.0-2563eb?style=flat-square)
 ![Contract](https://img.shields.io/badge/contract-v45-0ea5e9?style=flat-square)
 ![Android](https://img.shields.io/badge/Android-16%2B%20(API%2036)%20%7C%20ARM64-3ddc84?style=flat-square)
 ![Go](https://img.shields.io/badge/Go-1.27.1%20(jsonv2)-00add8?style=flat-square)
@@ -71,7 +71,7 @@ flowchart LR
 | 你是… | 推荐入口 | 你将获得什么 |
 | --- | --- | --- |
 | **普通用户 / 想快速体验手机 AI 控机** | **[零基础安装与接入教程](docs/quickstart.md)** | Shizuku 官方渠道与视频教程、APK 安装授权清单、RikkaHub 手机直连步骤、电脑端一键配置 Agent 提示词 |
-| **AI 开发者 / MCP 宿主集成者** | **[Agent 接入指南](docs/integration.md)** | Streamable HTTP 配置、三种结果模式（`text`/`both`/`structured`）、`O/P` 恢复与典型调用链路 |
+| **AI 开发者 / MCP 宿主集成者** | **[Agent 接入指南](docs/integration.md)** · **[配套英文 Skill](skills/mobile-use/SKILL.md)** | Streamable HTTP 配置、三种结果模式（`text`/`both`/`structured`）、`O/P` 恢复、典型调用链路与面向支持 Skill 宿主的实战手册 |
 | **脚本 / Go SDK 调用方** | **[接口契约](docs/interface.md)** · **[Go 客户端](docs/client.md)** | 14 个工具完整 JSON 协议、错误码、严格 JSON 约束与 `internal/client` 用法 |
 | **运维 / 构建与源码贡献者** | **[运行手册](docs/runbook.md)** · **[发布与回退](docs/release.md)** · **[架构设计](docs/architecture.md)** | 清单核验构建、Windows 独立探针验收、手机私有存储布局、并发与恢复屏障原理 |
 
@@ -126,7 +126,7 @@ adb forward tcp:18883 tcp:18882
 
 ## 环境要求与设计边界
 
-- **版本基线**（定义于 [release/versions.json](release/versions.json)）：发行版本 `0.56.0` · 共同契约 `45` · Android versionCode `58`。
+- **版本基线**（定义于 [release/versions.json](release/versions.json)）：发行版本 `0.57.0` · 共同契约 `45` · Android versionCode `59`。
 - **手机环境**：ARM64（`arm64-v8a`）、**Android 16（API 36）或更高版本**、已启动并授权的 Shizuku（Shell UID 2000 与 Root UID 0 均支持虚拟屏与主屏模式）。
 - **工具链要求**（源码构建）：Go `1.27.1`（启用 `GOEXPERIMENT=jsonv2`，构建目标 `linux/arm64`、`CGO_ENABLED=0`）、JDK 17、Android SDK 平台 `37.0` + build-tools `36.0.0`、Node 24 + pnpm 11。
 - **清晰边界**：

@@ -464,7 +464,7 @@ app, shell, wait, watch, notification, diagnosis, cleanup, error, recovery
 无认证探活端点，仅表明进程可应答（不代表设备就绪或准入开放）：
 
 ```json
-{"status":"ok","contract_version":"45","service_instance_id":"…","release_version":"0.56.0"}
+{"status":"ok","contract_version":"45","service_instance_id":"…","release_version":"0.57.0"}
 ```
 
 ---

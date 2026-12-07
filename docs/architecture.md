@@ -327,4 +327,4 @@ flowchart LR
 
 ### 发布
 
-版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.56.0` / 契约 `45` / versionCode `58`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成并校验双清单（包含 `14` 工具的 `scripts/toolcatalog` 指纹，`-AllowDirtySource` 不可通过 `-VerifyOnly` 门禁）；`./scripts/verify-manifest.ps1` 拒绝脏工作树、提交不匹配或缺失产物的清单。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。
+版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.57.0` / 契约 `45` / versionCode `59`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成并校验双清单（包含 `14` 工具的 `scripts/toolcatalog` 指纹，`-AllowDirtySource` 不可通过 `-VerifyOnly` 门禁）；`./scripts/verify-manifest.ps1` 拒绝脏工作树、提交不匹配或缺失产物的清单。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。
