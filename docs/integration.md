@@ -3,7 +3,7 @@
 本指南面向 **AI Agent 开发者、MCP 宿主集成者与自动化脚本编写者**，说明如何接入 `mobile-use-vnext` 的 **Streamable HTTP MCP** 与 **裸 HTTP REST API**、理解 `O/P` 一次性授权流、配置结果模式并处理错误恢复。
 
 > **非编程用户 / 零基础快速体验？** 请直接阅读 **[零基础安装与接入教程](quickstart.md)**（包含 Shizuku 安装渠道与视频、手机端 RikkaHub 直连及电脑端复制即用的 AI 自动配置提示词）。
-> 安装、健康检查与独立探针验收见 **[运行手册](runbook.md)**。
+> 安装、健康检查与独立探针验收见 **[运行手册](runbook.md)**；主机侧全虚拟屏 Agent 量化评测见 **[E2E 基准评测](benchmark.md)**。
 
 ---
 
@@ -74,7 +74,7 @@ adb forward tcp:18883 tcp:18882
 2. 触发 `server/discover` 与 `tools/list`；
 3. 确认存在固定 **14 个工具**：`start`、`status`、`observe`、`snap`、`wait_for`、`act`、`inspect`、`keepalive`、`end`、`app`、`notify`、`shell`、`diagnose`、`watch`（其中 `status`、`inspect`、`diagnose`、`snap`、`watch` 发布 `annotations.readOnlyHint=true`）。
 
-MCP 服务在 `server/discover` 与兼容 `initialize` 响应中发布同一份面向调用方的英文 `server instructions`（涵盖虚拟屏初始空白态、主动 `keepalive`、`app`/`act` 与 `shell` 边界、按需图像、局部 `inspect`、默认 `delta`、`handoff` 人机协作流、信号判读与统一恢复）；14 个工具描述与关键入参字段也以英文自包含核心前提、参数分流与恢复边界。对于支持按需加载 Agent Skill 的宿主（如 Antigravity、Claude Code、Cursor、Codex 等），可将仓库内置的英文配套 Skill [skills/mobile-use/SKILL.md](../skills/mobile-use/SKILL.md) 加入宿主的 Skill 目录，以获取完整的端到端场景剧本与反模式速查。处理文本观察时，客户端需保留仍可能被引用的历史 full 树，按 `delta.base` 独立重建当前树（不可叠加到上一份 delta 上）。
+MCP 服务在 `server/discover` 与兼容 `initialize` 响应中发布同一份面向调用方的英文 `server instructions`（涵盖虚拟屏初始空白态、主动 `keepalive`、`app`/`act` 与 `shell` 边界、按需图像、局部 `inspect`、默认 `delta`、`handoff` 人机协作流、信号判读与统一恢复）；14 个工具描述与关键入参字段也以英文自包含核心前提、参数分流与恢复边界。对于支持按需加载 Agent Skill 的宿主（如 Antigravity、Claude Code、Cursor、Codex 等），可将仓库内置的英文配套 Skill [skills/mobile-use/SKILL.md](../skills/mobile-use/SKILL.md) 加入宿主的 Skill 目录，以获取完整的端到端场景剧本与反模式速查（对 `server instructions` 与配套 Skill 的 A/B 对照评测方法见 **[E2E 基准评测](benchmark.md)**）。处理文本观察时，客户端需保留仍可能被引用的历史 full 树，按 `delta.base` 独立重建当前树（不可叠加到上一份 delta 上）。
 
 <details>
 <summary>展开查看：act（scroll/text）与基线池的 MCP 关键行为边界</summary>

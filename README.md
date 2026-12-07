@@ -73,7 +73,7 @@ flowchart LR
 | **普通用户 / 想快速体验手机 AI 控机** | **[零基础安装与接入教程](docs/quickstart.md)** | Shizuku 官方渠道与视频教程、APK 安装授权清单、RikkaHub 手机直连步骤、电脑端一键配置 Agent 提示词 |
 | **AI 开发者 / MCP 宿主集成者** | **[Agent 接入指南](docs/integration.md)** · **[配套英文 Skill](skills/mobile-use/SKILL.md)** | Streamable HTTP 配置、三种结果模式（`text`/`both`/`structured`）、`O/P` 恢复、典型调用链路与面向支持 Skill 宿主的实战手册 |
 | **脚本 / Go SDK 调用方** | **[接口契约](docs/interface.md)** · **[Go 客户端](docs/client.md)** | 14 个工具完整 JSON 协议、错误码、严格 JSON 约束与 `internal/client` 用法 |
-| **运维 / 构建与源码贡献者** | **[运行手册](docs/runbook.md)** · **[发布与回退](docs/release.md)** · **[架构设计](docs/architecture.md)** | 清单核验构建、Windows 独立探针验收、手机私有存储布局、并发与恢复屏障原理 |
+| **运维 / 构建与源码贡献者** | **[运行手册](docs/runbook.md)** · **[发布与回退](docs/release.md)** · **[架构设计](docs/architecture.md)** · **[E2E 基准评测](docs/benchmark.md)** | 清单核验构建、Windows 独立探针验收、手机私有存储布局、并发与恢复屏障原理及主机侧 Agent 基准评测 |
 
 ---
 
@@ -159,6 +159,7 @@ android-control/        Java 控制 App（com.mobileuse.vnext）、Web 控制台
 third_party/uiautomator/ 固定 u2.jar 输入、补丁说明、哈希与许可证
 release/                发行号、契约号、Android versionCode 与签名指纹源
 scripts/                发布构建、清单核验、Windows 探针与分组测试脚本
+eval/                   Inspect AI 主机侧 Agent E2E 基准套件、清单与轨迹分析
 docs/                   正式用户手册、接入指南、架构与接口契约文档
 maintenance/            工程流程、决策记录、提案与验证记录
 ```
@@ -203,6 +204,7 @@ maintenance/            工程流程、决策记录、提案与验证记录
 ### 运维与工程规范
 
 - **[运行手册](docs/runbook.md)**：端口检查、启停切换、健康检查、消息中心、Windows 独立探针与常见故障处置表。
+- **[E2E 基准评测](docs/benchmark.md)**：基于 Inspect AI 与 5 款固定版本开源 App 的全虚拟屏评测套件配置、运行命令、15 道任务与报告指标口径。
 - **[手机侧运维](docs/phone-operations.md)**：控制界面与功能、App 私有目录与 UID 分域路径、密钥轮换、后台保活与备份边界。
 - **[发布与回退](docs/release.md)**：单一版本源、产物清单指纹校验、受控升级顺序与回退规则。
 - **[接口契约](docs/interface.md)**：全部 HTTP 端点的完整请求/响应字段、严格校验、错误码与数据对象规范。

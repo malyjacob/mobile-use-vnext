@@ -4,7 +4,8 @@
 
 > - **非编程用户入门**请先看 **[零基础安装与接入教程](quickstart.md)**；
 > - **源码构建与版本回退**见 **[发布与回退](release.md)**；
-> - **私有目录布局、后台保活与密钥轮换**见 **[手机侧运维](phone-operations.md)**。
+> - **私有目录布局、后台保活与密钥轮换**见 **[手机侧运维](phone-operations.md)**；
+> - **主机侧全虚拟屏 Agent E2E 基准**见 **[E2E 基准评测](benchmark.md)**。
 
 ---
 
@@ -88,7 +89,7 @@ curl.exe -s -o NUL -w "%{http_code}" http://127.0.0.1:18883/mcp
   -manifest build/release/manifest.json -manifest build/host-tools-manifest.json
 ```
 
-核对输出中的 `RESULT PASS` 与各项明细（探针会核对线上工具目录、`server/discover` 说明、两份清单指纹并跑通会话闭环）。验收完成后及时移除临时转发与私有配置文件；探针验收代表独立进程通路，依赖方 Agent 宿主的重连需另行在宿主侧确认。
+核对输出中的 `RESULT PASS` 与各项明细（探针会核对线上工具目录、`server/discover` 说明、两份清单指纹并跑通会话闭环）。验收完成后及时移除临时转发与私有配置文件；探针验收代表独立进程通路，依赖方 Agent 宿主的重连需另行在宿主侧确认。如需在真实大模型上做全虚拟屏多任务量化评测，请参阅 **[E2E 基准评测](benchmark.md)**。
 
 ---
 

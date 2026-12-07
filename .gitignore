@@ -34,3 +34,11 @@ Thumbs.db
 
 # Probe app build output (verification only)
 android-control/build-probe/
+
+# Host-side Inspect AI E2E benchmark artifacts
+eval/.venv/
+eval/logs/
+eval/reports/
+eval/.pytest_cache/
+eval/**/__pycache__/
+!eval/uv.lock

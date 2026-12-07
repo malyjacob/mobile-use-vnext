@@ -1,0 +1,122 @@
+{
+  "schema_version": 1,
+  "apps": [
+    {
+      "id": "markor",
+      "name": "Markor",
+      "package": "net.gsantner.markor",
+      "version_name": "2026.10.0",
+      "version_code": 164,
+      "size": 11861047,
+      "sha256": "c105bf5cc9530f7486b984323a185c17086b459a56ec936a5990ceb8da3d8440",
+      "filename": "markor-2026.10.0.apk",
+      "url": "https://github.com/gsantner/markor/releases/download/v2026.10.0/net.gsantner.markor-v164-2026.10.0-flavorDefault-release.apk",
+      "license": "Apache-2.0",
+      "reset_policy": "clear_dir",
+      "allow_pm_clear": false,
+      "required_appops": ["MANAGE_EXTERNAL_STORAGE"]
+    },
+    {
+      "id": "fossify_calendar",
+      "name": "Fossify Calendar",
+      "package": "org.fossify.calendar",
+      "version_name": "1.12.2",
+      "version_code": 25,
+      "size": 8228441,
+      "sha256": "2825816d0a972bd85eb289e556221293fadecfd3179a4a2531bde6f89c6f0238",
+      "filename": "fossify-calendar-1.12.2.apk",
+      "url": "https://github.com/FossifyOrg/Calendar/releases/download/1.12.2/calendar-25-foss-release.apk",
+      "license": "GPL-3.0-only",
+      "reset_policy": "pm_clear_plus_ics",
+      "allow_pm_clear": true,
+      "granted_permissions": ["android.permission.POST_NOTIFICATIONS"],
+      "forbidden_permissions": [
+        "android.permission.READ_CALENDAR",
+        "android.permission.WRITE_CALENDAR"
+      ]
+    },
+    {
+      "id": "tasks_org",
+      "name": "Tasks.org",
+      "package": "org.tasks",
+      "version_name": "15.14.2",
+      "version_code": 151414,
+      "size": 25620886,
+      "sha256": "639218b9a1f787be037b71df3954fe1475bc982088a8ea865e067fe02cd16a37",
+      "filename": "tasks-fdroid-15.14.2.apk",
+      "url": "https://github.com/tasks/tasks/releases/download/15.14.2/tasks-fdroid-15.14.2.apk",
+      "license": "GPL-3.0-only",
+      "reset_policy": "pm_clear_plus_bridge",
+      "allow_pm_clear": true,
+      "granted_permissions": ["android.permission.POST_NOTIFICATIONS"]
+    },
+    {
+      "id": "kiwix_standalone",
+      "name": "Kiwix Standalone",
+      "package": "org.kiwix.kiwixmobile.standalone",
+      "version_name": "4.0.1",
+      "version_code": 6231955,
+      "size": 33112485,
+      "sha256": "aaf9ed22d7f57fb71c38d12ed22ae5bad43ca8f70c50f68a1a7764feac4635c2",
+      "filename": "kiwix-4.0.1-arm64.apk",
+      "url": "https://github.com/kiwix/kiwix-android/releases/download/4.0.1/app-arm64-v8a-standalone.apk",
+      "license": "GPL-3.0-only",
+      "reset_policy": "force_stop_only",
+      "allow_pm_clear": false
+    },
+    {
+      "id": "vlc",
+      "name": "VLC for Android",
+      "package": "org.videolan.vlc",
+      "version_name": "3.7.1",
+      "version_code": 13070106,
+      "size": 47990842,
+      "sha256": "bea9ea0cdecfd8f461ef305d2afe5d1ac1459cfb9156acce2f615788a486de74",
+      "filename": "vlc-3.7.1-arm64.apk",
+      "url": "https://get.videolan.org/vlc-android/3.7.1/VLC-Android-3.7.1-arm64-v8a.apk",
+      "license": "GPL-2.0-or-later",
+      "reset_policy": "force_stop_only",
+      "allow_pm_clear": false
+    }
+  ],
+  "assets": [
+    {
+      "id": "wikipedia_zh_chemistry_mini",
+      "name": "Chinese Wikipedia Chemistry Mini ZIM",
+      "filename": "wikipedia_zh_chemistry_mini_2026-09.zim",
+      "version": "2026-09",
+      "size": 15304454,
+      "sha256": "47849c47e10929b55c954a15691191fa1d5ce07570d787e93d9a1d4cfba3933b",
+      "url": "https://download.kiwix.org/zim/wikipedia/wikipedia_zh_chemistry_mini_2026-09.zim",
+      "device_path": "/sdcard/Download/MobileUseBench/wikipedia_zh_chemistry_mini_2026-09.zim",
+      "license": "CC-BY-SA-4.0",
+      "generated": false
+    },
+    {
+      "id": "bench_watch_10s",
+      "name": "Controlled 10s Video Fixture",
+      "filename": "bench_watch_10s.mp4",
+      "version": "bitexact-10s-720x1280-15fps",
+      "size": 39870,
+      "sha256": "ec1ffcc8f0b8d270b89bdb15fcc4272397663074ad83846d19ef0bacabde6ab0",
+      "reference_sha256": "ec1ffcc8f0b8d270b89bdb15fcc4272397663074ad83846d19ef0bacabde6ab0",
+      "device_path": "/sdcard/Download/MobileUseBench/bench_watch_10s.mp4",
+      "license": "CC0-1.0",
+      "generated": true,
+      "expected": {
+        "duration_s": 10.0,
+        "resolution": "720x1280",
+        "width": 720,
+        "height": 1280,
+        "fps": 15
+      }
+    }
+  ],
+  "companion": {
+    "package": "com.mobileuse.probe",
+    "required_permissions": [
+      "org.tasks.permission.READ_TASKS",
+      "org.tasks.permission.WRITE_TASKS"
+    ]
+  }
+}

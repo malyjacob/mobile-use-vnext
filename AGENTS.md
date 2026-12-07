@@ -125,6 +125,7 @@ internal/eventlog/      有界事件/字段白名单日志
 android-control/        Java 控制 App 源码与构建入口
 third_party/uiautomator/固定 JAR 输入/补丁/哈希/来源/许可证
 release/                发行号、契约号与 Android versionCode 的唯一版本源
+eval/                   基于 Inspect AI 的主机侧 Agent E2E 基准套件与离线测试
 maintenance/            公开维护材料
 docs/                   正式文档
 ```
