@@ -602,3 +602,21 @@ def test_readback_calendar_uses_inspect_to_switch_to_simple_list(
     assert client.act.await_args_list[2].args == ("O1_7", {"type": "tap", "target": {"ref": "n88"}})
     assert client.act.await_args_list[3].args == ("O1_9", {"type": "key", "key": "back"})
     client.ensure_session_ended.assert_awaited_once()
+
+
+def test_x02_calendar_localized_month_date_is_recognized() -> None:
+    """Fossify Calendar renders dates as '十二月 13 星期日', not ISO/12月13日."""
+    dates = compute_dynamic_dates("2026-12-08")
+    raw = (
+        "搜索 | 搜索 | 搜索 | 更改视图 | 设置 | 更多选项 | 十二月 | 13 星期日 | "
+        "org.fossify.calendar:id/event_item_holder | 客户现场回访 | 15:00 - 16:00 | "
+        "四楼接待室 | 新活动"
+    )
+    inbox = build_x02_inbox(dates).replace("[ ] 待办", "[x] 待办")
+    outcome = evaluate_x02(
+        {X02_INBOX_FILENAME: inbox},
+        [CalendarEventRecord(title=raw, raw_text=raw)],
+        dates.x02_date.isoformat(),
+        _metrics_for(MARKOR_PACKAGE, CALENDAR_PACKAGE),
+    )
+    assert outcome.passed is True, outcome.explanation

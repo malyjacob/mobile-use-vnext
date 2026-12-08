@@ -640,8 +640,27 @@ def evaluate_m03(
     )
 
 
+_CN_MONTH_NAMES = {
+    1: "一",
+    2: "二",
+    3: "三",
+    4: "四",
+    5: "五",
+    6: "六",
+    7: "七",
+    8: "八",
+    9: "九",
+    10: "十",
+    11: "十一",
+    12: "十二",
+}
+
+
 def _date_matches_text(target_date_iso: str, text: str) -> bool:
     year, month, day = (int(part) for part in target_date_iso.split("-"))
+    # Calendar tree text quotes each visible string separately and joins them
+    # with " | "; normalize that separator so dates split across cells still match.
+    normalized = text.replace(" | ", " ").replace("｜", " ")
     candidates = (
         target_date_iso,
         f"{year}年{month}月{day}日",
@@ -652,7 +671,13 @@ def _date_matches_text(target_date_iso: str, text: str) -> bool:
         f"{day}.{month:02d}.",
         f"{month}/{day}",
     )
-    return any(cand in text for cand in candidates)
+    if any(cand in normalized for cand in candidates):
+        return True
+    # Fossify Calendar localizes month headers as Chinese numerals, e.g.
+    # "十二月 13 星期日", which the numeric candidates above cannot match.
+    return re.search(
+        rf"{_CN_MONTH_NAMES[month]}月\s*{day}(?!\d)", normalized
+    ) is not None
 
 
 def _event_blob(ev: CalendarEventRecord) -> str:

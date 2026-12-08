@@ -106,6 +106,7 @@ async def mobile_use_streamable_client(
         headers=headers,
         timeout=client_timeout,
         follow_redirects=False,
+        trust_env=False,
         event_hooks={"request": [_async_strip_compat_proto_header]},
     ) as http_client:
         async with streamable_http_client(url, http_client=http_client) as (
@@ -161,7 +162,11 @@ def check_health(
 ) -> dict[str, Any]:
     """Query GET /health and return the validated JSON payload."""
     try:
-        response = httpx.get(health_url, timeout=timeout, follow_redirects=False)
+        # The benchmark endpoints are loopback-only; ignore host proxy settings
+        # (including malformed no_proxy entries such as "[::1]").
+        response = httpx.get(
+            health_url, timeout=timeout, follow_redirects=False, trust_env=False
+        )
     except httpx.HTTPError as exc:
         raise McpSetupError(f"Health request to {health_url} failed: {exc}") from exc
 

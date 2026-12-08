@@ -107,6 +107,33 @@ adb forward tcp:18883 tcp:18882
 
 确认输出 `[PASS] All benchmark preflight checks passed.` 后即可运行基准。
 
+### 3.3 一键运行（预检 → 评测 → 清理）
+
+推荐使用 `eval/scripts/run-bench.ps1`，把设备/App 检查、运行时 MCP 检查和评测后的设备恢复串成一次执行：
+
+```powershell
+# 全量 15 题（默认 deepseek/deepseek-flash、--reasoning-effort max）
+./eval/scripts/run-bench.ps1
+
+# 抽跑子集
+./eval/scripts/run-bench.ps1 -TaskIds M01,T01,V01
+
+# 只执行预检，不启动任何样本
+./eval/scripts/run-bench.ps1 -PreflightOnly
+```
+
+执行顺序：
+
+1. `setup-bench.ps1 -CheckOnly` 检查本地缓存、设备 ABI/SDK、5 款 App 版本、日历隐私守卫与 Markor 权限、设备素材、伴生 APK 与 `/health`；任一失败即中止，不启动评测。
+2. `preflight_bench.py` 校验 MCP 接入密钥、MCP initialize、虚拟屏 start/end 与 `can_start=true`；失败同样中止。
+3. 通过后运行 `inspect eval`；无论成功、失败或异常，`finally` 都调用 `cleanup_bench.py`：停止 5 款 App、清空 Markor 基准目录、重置 Calendar/Tasks 私有数据并重新授予通知权限、清理伴生 APK 临时文件。清理失败会使脚本返回非零退出码。
+
+也可以单独执行清理：
+
+```powershell
+./eval/.venv/Scripts/python.exe eval/scripts/cleanup_bench.py
+```
+
 ---
 
 ## 4. O2 伴生 `probe.apk` 构建与授权

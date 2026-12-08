@@ -111,4 +111,59 @@
 2. **未执行项与理由**：
    - **Go 引擎与非引擎全量测试**：用户明确指示本次未影响引擎可跳过；实际零改动 `cmd/*`、`internal/*`、`android-control/app/*` 与 `release/versions.json`。
    - **生产单 APK（`control.apk`）与 `build/mcp-probe.exe` 发布**：本提案不涉及手机端生产代码或契约变更，不在交付范围内。
-   - **全量 15 题真机 LLM 跑分**：按提案验收范围实跑 3 道跨类别代表题（`M01`、`T01`、`V01`）+ Calendar `C03` 与 Tasks.org 实机 O2 闭环，其余题目由 25 项离线单测覆盖。
+   - **全量 15 题真机 LLM 跑分**：初次验收按提案范围实跑 3 道跨类别代表题（`M01`、`T01`、`V01`）+ Calendar `C03` 与 Tasks.org 实机 O2 闭环，其余题目由 25 项离线单测覆盖；2026-12-08 后续按用户要求补跑剩余 12 题，见 §6。
+
+---
+
+## 6. 2026-12-08 剩余 12 题补跑（同一模型配置）
+
+- **运行配置**：`deepseek/deepseek-flash`、`--model-base-url https://api.deepseek.com/v1`、`--reasoning-effort max`、`--max-samples 1`，题目 `M02,M03,C01,C02,C03,T02,T03,K01,K02,V02,X01,X02`；其余任务参数与 §4.2 相同（`with_instructions=true`、`with_skill=true`、`result_mode=text`）。
+- **主机适配**：本机 `no_proxy` 含 `[::1]`，`httpx 0.29` 在创建客户端时把它当作非法端口并在任何请求前抛 `InvalidURL: Invalid port: ':1]'`。使用 `.state/eval-probe/run_inspect_sanitized.py` 在 Python 进程内把 `NO_PROXY/no_proxy` 收敛为 `localhost,127.0.0.1,::1` 后运行；该启动器位于被忽略的 `.state/`，不修改评测源码。
+- **实际命令**：
+
+  ```powershell
+  $env:DEEPSEEK_API_KEY = [Environment]::GetEnvironmentVariable('DEEPSEEK_API_KEY','User')
+  ./eval/.venv/Scripts/python.exe .state/eval-probe/run_inspect_sanitized.py eval eval/mobile_use_eval/tasks.py `
+    --model deepseek/deepseek-flash `
+    --model-base-url https://api.deepseek.com/v1 `
+    --reasoning-effort max `
+    --max-samples 1 `
+    -T task_ids=M02,M03,C01,C02,C03,T02,T03,K01,K02,V02,X01,X02 `
+    --log-dir eval/logs/deepseek-live
+  ```
+- **前置与收尾**：运行前后 `./eval/scripts/setup-bench.ps1 -CheckOnly` 均为 `[PASS] All benchmark preflight checks passed.`；`com.mobileuse.probe` 已安装且 `BENCH_QUERY_TASKS` 广播返回 `result=-1`，READ_TASKS/WRITE_TASKS 均 `granted=true`。服务 `release=0.57.0`、`contract_version=45`。结束后 `can_start=true`。
+- **结果**：12 题全部完成，**5/12 PASS（41.7%）**，总耗时 `0:14:17`，总 Token `3,857,226`。
+  - PASS：`C03`、`T02`、`T03`、`K02`、`V02`。
+  - FAIL：`M02`、`M03`、`C01`、`C02`、`K01`、`X01`、`X02`。
+- **失败归因**：7 题均为 `message_limit` 到达（单 App `40` / 跨 App `60`），`setup_error=false`，轨迹均为 `mode=virtual` 且未触发 `violated_shell_ui_bypass`；轨迹显示截止时仍在保存/收尾步骤（如 `C01`/`C02` 在保存对话框、`K01` 在提交最终回答前）。这是固定步数上限下的模型效率结果，不是探针/设备/服务故障。后续复核发现 `C02` 的失败属于日历日期格式假阴性，修复后复跑通过，见 §7。
+- **全量合计**：连同 §4.2 的 `M01`/`T01`/`V01`，15 题单轮累计 **8/15 PASS（53.3%）**。
+- **报表**：[剩余 12 题报告](../../eval/reports/deepseek-live-remaining.md)、[全量 15 题报告](../../eval/reports/deepseek-live-full.md)。
+
+---
+
+## 7. 2026-12-08 日历日期判分假阴性修复与复跑
+
+- **发现**：Fossify Calendar 活动列表把日期显示为 `十二月 13 星期日`，而 `eval/mobile_use_eval/oracles.py` 的 `_date_matches_text()` 只识别 `2026-12-13`、`12月13日`、`13.12.`、`12/13` 等数字格式，导致 `C02` 与 `X02` 等日期型日历题在数据实际正确时被判 FAIL。首轮 `X02` 运行后的设备回读显示 `客户现场回访`（2026-12-13 15:00–16:00，四楼接待室）与 `inbox.md` 的 `[x]` 均正确，但原评分器报告 `X02 ... not found`，确认是假阴性。
+- **先红复现**：新增 `eval/tests/test_oracles.py::test_x02_calendar_localized_month_date_is_recognized`，修复前运行失败并复现 `X02 calendar event (...) not found`；修复后通过。
+- **修复**：`_date_matches_text()` 先归一化树文本中的 ` | ` 分隔符，再补充中文月份数字（`一月`–`十二月`）与日期数字的匹配；未改变 Oracle 判据字段（标题、日期、起止时间、备注）或任务步数限制。
+- **回归**：`./eval/.venv/Scripts/pytest.exe eval/tests -q` → **26 passed**。
+- **修复后复跑（同一模型配置）**：`C01,C02,X02` 三题，结果 `C02 PASS`、`C01 FAIL`、`X02 FAIL`；其中 `C02` 的 PASS 证明日期格式问题已修复。`C01` 仍为 `message_limit=40` 截止；`X02` 的两次修复后复跑未在 `60` 条消息内完成日程创建（模型采样波动），不改变首轮实际数据已满足判据的事实，但最终报告保留原始运行记录并在 §6/§7 分列。
+- **报表**：[修复后复跑报告](../../eval/reports/deepseek-live-oraclefix.md)。
+- **设备清理**：删除 `/sdcard/Documents/markor/inbox.md` 测试文件；`pm clear org.fossify.calendar` 与 `pm clear org.tasks` 后重新授予 `POST_NOTIFICATIONS`；五款基准 App 均 `force-stop`。清理后 `setup-bench.ps1 -CheckOnly` 再次 `PASS`，全部 App 版本/权限/素材不变。
+
+---
+
+## 8. 2026-12-08 一键预检、评测与清理脚本
+
+- **新增脚本**：
+  - `eval/scripts/preflight_bench.py`：检查 `/health`、读取 MCP 密钥、完成 MCP initialize、虚拟屏 start/end 并确认 `can_start=true`；不启动任何样本。
+  - `eval/scripts/cleanup_bench.py`：强制停止 5 款 App，清空 Markor 基准目录，重置 Calendar/Tasks 私有数据并重新授予 `POST_NOTIFICATIONS`，清理伴生 APK 临时文件，最后再次 force-stop。
+  - `eval/scripts/run-bench.ps1`：串联 `setup-bench.ps1 -CheckOnly` → `preflight_bench.py` → `inspect eval` → `cleanup_bench.py`；清理放在 `finally`，Inspect 退出码非零或抛异常也会执行。
+- **命令级验证**：
+  - `preflight_bench.py`：`[PASS] Runtime preflight checks passed.`（`mode=virtual can_start=True`）。
+  - `cleanup_bench.py`：`[PASS] Benchmark cleanup and restore complete`（设备在线、5 App force-stop、Markor 清空、Calendar 隐私守卫、Tasks 通知权限、探针临时文件清理均成功）。
+  - `run-bench.ps1 -PreflightOnly`：两阶段预检均 `PASS`，未启动样本。
+  - `run-bench.ps1 -TaskIds M01 -Model mockllm/model ...`：Inspect 退出 `0`，随后自动清理 `PASS`。
+  - `run-bench.ps1 -TaskIds INVALID ...`：Inspect 退出 `1`（未知任务被拒绝），随后仍自动清理 `PASS`，验证失败路径的收尾。
+- **主机代理环境修复**：`mcp_client.py` 的 `check_health()` 与 `httpx2.AsyncClient` 对 loopback 使用 `trust_env=False`，避免主机 `no_proxy` 中的 `[::1]` 被 httpx 解析成非法端口；新增 `test_check_health_ignores_host_proxy_environment`，`eval/tests` 共 **27 passed**。
+- **文档**：`docs/benchmark.md` 新增 §3.3 一键运行说明。独立只读文档审计首轮发现 3 项（检查范围措辞、`-PreflightOnly` 依赖 API Key、`-HealthUrl` 透传），修正后复检 **`AUDIT CLEAN`**。

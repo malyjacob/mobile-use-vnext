@@ -24,6 +24,27 @@ from mobile_use_eval.mcp_client import (
 )
 
 
+def test_check_health_ignores_host_proxy_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    import mobile_use_eval.mcp_client as mcp_client
+
+    captured: dict[str, object] = {}
+
+    class _Response:
+        status_code = 200
+
+        def json(self) -> dict[str, str]:
+            return {"status": "ok"}
+
+    def _fake_get(url: str, **kwargs: object) -> _Response:
+        captured.update(kwargs)
+        captured["url"] = url
+        return _Response()
+
+    monkeypatch.setattr(mcp_client.httpx, "get", _fake_get)
+    assert mcp_client.check_health("http://127.0.0.1:18881/health")["status"] == "ok"
+    assert captured["trust_env"] is False
+
+
 def test_mcp_compat_hook_strips_non_2026_proto_header() -> None:
     req_2025 = httpx.Request(
         "POST",
