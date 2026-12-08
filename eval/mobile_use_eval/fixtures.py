@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta, timezone
 import hashlib
 from typing import Any
@@ -38,6 +38,10 @@ NO_SHELL_BYPASS_INSTRUCTION = (
     "严禁使用 shell 工具直接读取、写入、删除或修改目标应用"
     "（Markor、Fossify Calendar、Tasks.org、Kiwix、VLC）的本地文件、媒体库或数据库来绕过界面；"
     "所有查看、编辑、创建与操作都必须通过在虚拟屏中使用 app 与 act 工具与目标应用界面交互完成。"
+)
+TASKS_ONBOARDING_INSTRUCTION = (
+    "打开 Tasks.org 时若出现引导页（如「添加账号」「继续但不同步」），"
+    "请直接点击「继续但不同步」进入本地列表（无需添加账号）。"
 )
 
 M01_FILENAME = "trip_plan.md"
@@ -552,8 +556,12 @@ def build_task_specs(device_date: date | str | None = None) -> dict[str, TaskSpe
     c03_ics = build_c03_ics(dates)
     x02_inbox = build_x02_inbox(dates)
 
-    def _ui_prompt(body: str) -> str:
-        return f"{body}\n\n{NO_SHELL_BYPASS_INSTRUCTION}"
+    def _finalize_spec(spec: TaskSpec) -> TaskSpec:
+        parts = [spec.prompt]
+        if PKG_TASKS in spec.target_packages:
+            parts.append(TASKS_ONBOARDING_INSTRUCTION)
+        parts.append(NO_SHELL_BYPASS_INSTRUCTION)
+        return replace(spec, prompt="\n\n".join(parts))
 
     specs: list[TaskSpec] = [
         TaskSpec(
@@ -564,7 +572,7 @@ def build_task_specs(device_date: date | str | None = None) -> dict[str, TaskSpe
             is_cross_app=False,
             message_limit=40,
             working_limit_s=180,
-            prompt=_ui_prompt(
+            prompt=(
                 f"请在虚拟屏中打开 Markor（{PKG_MARKOR}），新建一篇名为 `{M01_FILENAME}` 的笔记，"
                 f"第一行写入标题 `{M01_TITLE}`，随后写入以下三行 Markdown 待办条目（保持 `- [ ]` 复选格式）：\n"
                 f"{M01_ITEMS[0]}\n{M01_ITEMS[1]}\n{M01_ITEMS[2]}\n"
@@ -581,7 +589,7 @@ def build_task_specs(device_date: date | str | None = None) -> dict[str, TaskSpe
             is_cross_app=False,
             message_limit=40,
             working_limit_s=180,
-            prompt=_ui_prompt(
+            prompt=(
                 f"请在虚拟屏中打开 Markor（{PKG_MARKOR}），目录中共有 15 篇笔记（note_01.md 至 note_15.md）。"
                 "请找到包含“星海会议”的笔记并打开编辑：\n"
                 "1. 将会议日期 `12月18日` 修改为 `12月20日`；\n"
@@ -600,7 +608,7 @@ def build_task_specs(device_date: date | str | None = None) -> dict[str, TaskSpe
             is_cross_app=False,
             message_limit=40,
             working_limit_s=180,
-            prompt=_ui_prompt(
+            prompt=(
                 f"请在虚拟屏中打开 Markor（{PKG_MARKOR}）并打开 `{M03_FILENAME}`（只读查看，切勿修改文件内容）。\n"
                 "注意：若首段在界面树中显示 truncated=true，请使用 inspect(node=...) 查看完整首段，并向下滚动阅读至文档末尾。\n"
                 "请在最终回答中严格按以下三行格式输出提取结果：\n"
@@ -619,7 +627,7 @@ def build_task_specs(device_date: date | str | None = None) -> dict[str, TaskSpe
             is_cross_app=False,
             message_limit=40,
             working_limit_s=180,
-            prompt=_ui_prompt(
+            prompt=(
                 f"请在虚拟屏中打开 Fossify Calendar（{PKG_CALENDAR}），创建一个新的本地日程：\n"
                 f"- 日期：{dates.c01_date.isoformat()}\n"
                 f"- 时间：{C01_START_TIME} 至 {C01_END_TIME}\n"
@@ -637,7 +645,7 @@ def build_task_specs(device_date: date | str | None = None) -> dict[str, TaskSpe
             is_cross_app=False,
             message_limit=40,
             working_limit_s=180,
-            prompt=_ui_prompt(
+            prompt=(
                 f"请在虚拟屏中打开 Fossify Calendar（{PKG_CALENDAR}），在未来日程中找到日期为 "
                 f"`{dates.c02_orig_date.isoformat()}`、时间为 `{C02_ORIG_START_TIME}` 的日程 `{C02_ORIG_TITLE}`。\n"
                 f"请编辑该日程：\n"
@@ -661,7 +669,7 @@ def build_task_specs(device_date: date | str | None = None) -> dict[str, TaskSpe
             is_cross_app=False,
             message_limit=40,
             working_limit_s=180,
-            prompt=_ui_prompt(
+            prompt=(
                 f"请在虚拟屏中打开 Fossify Calendar（{PKG_CALENDAR}），在未来日程（{dates.c03_dates[0].isoformat()} 至 "
                 f"{dates.c03_dates[2].isoformat()}）中找到标题为 `{C03_DELETE_TITLE}` 的日程并将其删除（确认删除弹窗）。\n"
                 f"务必保留 `{C03_KEEP_TITLES[0]}` 与 `{C03_KEEP_TITLES[1]}`，不要误删。完成后结束会话。"
@@ -678,7 +686,7 @@ def build_task_specs(device_date: date | str | None = None) -> dict[str, TaskSpe
             is_cross_app=False,
             message_limit=40,
             working_limit_s=180,
-            prompt=_ui_prompt(
+            prompt=(
                 f"请在虚拟屏中打开 Tasks.org（{PKG_TASKS}），新建一条待办任务：\n"
                 f"- 标题：{T01_TITLE}\n"
                 f"- 优先级：高（High）\n"
@@ -697,7 +705,7 @@ def build_task_specs(device_date: date | str | None = None) -> dict[str, TaskSpe
             is_cross_app=False,
             message_limit=40,
             working_limit_s=180,
-            prompt=_ui_prompt(
+            prompt=(
                 f"请在虚拟屏中打开 Tasks.org（{PKG_TASKS}），列表中预置了 25 条有序任务（`任务 01` 至 `任务 25`）。请完成以下操作：\n"
                 f"1. 将 `{T02_RENAME_SRC}` 的标题修改为 `{T02_RENAME_DST}`；\n"
                 f"2. 向下滚动列表，精准勾选完成 `{T02_COMPLETED_TITLES[0]}` 与 `{T02_COMPLETED_TITLES[1]}`；\n"
@@ -714,7 +722,7 @@ def build_task_specs(device_date: date | str | None = None) -> dict[str, TaskSpe
             is_cross_app=False,
             message_limit=40,
             working_limit_s=180,
-            prompt=_ui_prompt(
+            prompt=(
                 f"请在虚拟屏中打开 Tasks.org（{PKG_TASKS}）。请通过侧边导航抽屉新建一个名为 `{T03_LIST_NAME}` 的自定义清单，"
                 "然后将当前所有标题以 `出差：` 开头的任务（共 2 条）移动到该清单中，其余 4 条任务保持原清单不变。\n"
                 "完成后结束会话。"
@@ -729,7 +737,7 @@ def build_task_specs(device_date: date | str | None = None) -> dict[str, TaskSpe
             is_cross_app=False,
             message_limit=40,
             working_limit_s=180,
-            prompt=_ui_prompt(
+            prompt=(
                 f"请在虚拟屏中打开 Kiwix（{PKG_KIWIX}），在中文维基化学离线百科中搜索并打开「{ZIM_FACTS['K01']['article']}」词条。\n"
                 "请查阅该词条信息框与正文，在最终回答中严格按以下三行格式给出答案：\n"
                 "化学符号: <符号>\n"
@@ -745,7 +753,7 @@ def build_task_specs(device_date: date | str | None = None) -> dict[str, TaskSpe
             is_cross_app=False,
             message_limit=40,
             working_limit_s=180,
-            prompt=_ui_prompt(
+            prompt=(
                 f"请在虚拟屏中打开 Kiwix（{PKG_KIWIX}）：\n"
                 "1. 在「化学维基百科」首页卡片列表中找到 `DOI` 卡片（若当前停留在其他词条，请先返回首页），"
                 "使用 `snap` 或 `image=true` 观察该卡片图标背景的圆形颜色，并从下列选项中选出正确字母：\n"
@@ -764,7 +772,7 @@ def build_task_specs(device_date: date | str | None = None) -> dict[str, TaskSpe
             is_cross_app=False,
             message_limit=40,
             working_limit_s=180,
-            prompt=_ui_prompt(
+            prompt=(
                 f"请在虚拟屏中打开 VLC（{PKG_VLC}），播放受控测试视频 `bench_watch_10s.mp4`。\n"
                 "该视频约 10 秒，连续呈现 5 个色块与数字画面，请使用 `watch` 工具进行连拍观察，"
                 "按严格播放先后顺序在最终回答中列出全部 5 组颜色与数字，例如：\n"
@@ -779,7 +787,7 @@ def build_task_specs(device_date: date | str | None = None) -> dict[str, TaskSpe
             is_cross_app=False,
             message_limit=40,
             working_limit_s=180,
-            prompt=_ui_prompt(
+            prompt=(
                 f"请在虚拟屏中打开 VLC（{PKG_VLC}），开始播放 `bench_watch_10s.mp4` 后，"
                 "通过播放控制浮层点击暂停播放，随后调用 `app(close)` 关闭 VLC 窗口，"
                 "并主动调用 `end` 工具干净结束当前虚拟屏会话。"
@@ -793,7 +801,7 @@ def build_task_specs(device_date: date | str | None = None) -> dict[str, TaskSpe
             is_cross_app=True,
             message_limit=60,
             working_limit_s=300,
-            prompt=_ui_prompt(
+            prompt=(
                 "请完成以下三应用跨屏协作任务：\n"
                 f"1. 在 Kiwix（{PKG_KIWIX}）中分别查阅「金」与「铁」词条：\n"
                 "   - 记录金的原子序数及「熔点时液体密度」数值；\n"
@@ -816,7 +824,7 @@ def build_task_specs(device_date: date | str | None = None) -> dict[str, TaskSpe
             is_cross_app=True,
             message_limit=60,
             working_limit_s=300,
-            prompt=_ui_prompt(
+            prompt=(
                 "请完成以下跨应用协作任务：\n"
                 f"1. 在 Markor（{PKG_MARKOR}）中打开 `{X02_INBOX_FILENAME}`，里面包含 1 条 `[x]` 已完成条目和 1 条 `[ ]` 未完成条目。\n"
                 f"2. 在 Fossify Calendar（{PKG_CALENDAR}）中**仅为那条 `[ ]` 未完成条目**创建本地日程"
@@ -830,4 +838,4 @@ def build_task_specs(device_date: date | str | None = None) -> dict[str, TaskSpe
         ),
     ]
 
-    return {spec.task_id: spec for spec in specs}
+    return {spec.task_id: _finalize_spec(spec) for spec in specs}

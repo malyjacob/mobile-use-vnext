@@ -142,6 +142,16 @@ def test_all_ui_prompts_forbid_shell_bypass() -> None:
         assert "严禁使用 shell" in spec.prompt, tid
 
 
+def test_tasks_prompts_include_onboarding_continue_without_sync() -> None:
+    specs = build_task_specs("2026-12-07")
+    tasks_ids = {"T01", "T02", "T03", "X01"}
+    for tid, spec in specs.items():
+        if tid in tasks_ids:
+            assert "继续但不同步" in spec.prompt, tid
+        else:
+            assert "继续但不同步" not in spec.prompt, tid
+
+
 def test_error_http_status_map_aligned_with_protocol() -> None:
     assert error_http_status("target_changed") == 409
     assert error_http_status("end_refused_borrowed") == 409
