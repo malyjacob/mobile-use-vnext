@@ -1,6 +1,6 @@
 # 提案：扩展 `act.key` 应用内按键白名单与修饰键组合
 
-状态：提案，未实现。
+状态：已实现（实现提交 `96a4dcbbed8f05b9563b383d7776edad02d844a1`，`2026-12-09`）。
 基线提交：`c509e3c3b800925cbde6c3e1b7dafeeb07300941`（分支 `master`，`2026-12-09`）。
 适用范围：`POST /api/act`（`operation.type="key"`）、MCP `act` 工具、引擎静态准入/收敛档位/控制摘要、Android `input` 适配层与控制 App Shizuku 规则及展示文案。
 影响范围：`internal/protocol`、`internal/engine`、`internal/android`、`internal/mcp`、`scripts/mcp-probe`、`android-control`、`release/versions.json`、`docs/`。
@@ -382,18 +382,31 @@ Engine.Act(ctx, agent, p, req)
 
 ## 11. 实现结果（归档时补写）
 
-实现提交：`<hash>`。实现与验证记录：`../../verification/act-key-expansion-and-modifiers.md`
-（本节在归档移动之后补写，届时文件在 `implemented/` 下，故链接比新建时多一层）。
+实现提交：`96a4dcbbed8f05b9563b383d7776edad02d844a1`。
+实现与验证记录：[act-key-expansion-and-modifiers.md](../../verification/act-key-expansion-and-modifiers.md)
 
 ### 11.1 已落地
 
 | 提案条目 | 落点 |
 | --- | --- |
+| 59 键封闭白名单 | `internal/protocol/requests.go` 的 `Keys`；`internal/mcp/schema.go` 的 `operation.key` 枚举；`scripts/mcp-probe/catalog.go` 的 `checkActKeySchema` |
+| `modifiers` 准入、归一化与编码 | `internal/protocol/requests.go` 的 `KeyModifierOrder`/`CanonicalizeKeyModifiers`/`validateKeyModifiers`/`parseKeyModifiers`/`Operation.Modifiers`/`ValidateEffectiveDefaults`；`internal/protocol/encode.go` 的 `encodeOperation`/`rejectKeyMembers` |
+| 虚拟屏 `HOME`/`APP_SWITCH`/`META` 门禁 | `internal/engine/act.go` 的 `staticActContentCheck`；认领顺序保持静态拒绝不消费 `O` |
+| `Device.Key` 签名与派发 | `internal/engine/engine.go` 接口；`internal/engine/act.go` 的 `dispatchAct`；`internal/engine/text_submit.go` 的无修饰 `ENTER` |
+| Android `KEYCODE_`/`keycombination` 适配 | `internal/android/foreground.go` 的 `Device.Key`/`validateKeyDispatch`/`inputArgv` |
+| Shizuku 受控输入规则 | `android-control/.../shizuku/ShizukuServiceRules.java` 的 `parseInput`/`keyModifierRank` |
+| `Act`/`ActKeyEdit` 收敛分档 | `internal/engine/settle.go` 的 `settleActionForOperation`/`settleKeyIsEdit`/`keyIsEditKey` |
+| 控制摘要脱敏与展示 | `internal/engine/control_activity.go` 的 `controlKeySummary`；`android-control/.../ControlCopy.java` 的 `keyAction`/`keyCombinationAction`/`keyLabel` |
+| MCP 描述、探针校验 | `internal/mcp/schema.go`；`scripts/mcp-probe/checks.go` 的 `act_key_schema` 通过项；`scripts/mcp-probe/catalog.go` |
+| 版本源与生成常量 | `release/versions.json`（`0.60.0`/`47`/`62`）；`scripts/generate-version.ps1` 生成 Go/Java/XML/Manifest |
+| 测试与正式文档 | `internal/protocol/act_key_test.go`、`internal/engine/act_key_test.go`、`internal/android/key_input_test.go`、MCP/探针/Java 测试；`docs/` 与 README |
 
 ### 11.2 与提案不同或未执行
 
 | 项 | 结论与理由 |
 | --- | --- |
+| HTTP 解码拒绝的 `outcome` | 提案 §5.2 将参数/白名单/修饰键拒绝统一写作 `outcome=not_executed`。实际沿既有接入层契约：解码失败返回 `422` 与 `error` 封包、不带 `outcome`；仅引擎认领前的静态拒绝（虚拟屏 `HOME`/`APP_SWITCH`/`META` 等）返回 `outcome=not_executed` 并保持 `O` ready。为避免改动全局 HTTP 错误契约，本次不改变既有解码拒绝形状，已在验证记录与提交信息中注明。 |
+| 未执行项 | 无。提案范围内的按键、修饰键、门禁、分档、脱敏、MCP/探针、版本与文档均已落地。 |
 
 ---
 
