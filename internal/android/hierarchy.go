@@ -215,7 +215,12 @@ func (b *hierarchyBuilder) convert(element *xmlElement, parent int) (device.RawN
 	applyFlag(&node.HasScrollable, &node.Scrollable, element.attrs, "scrollable")
 	applyFlag(&node.HasCheckable, &node.Checkable, element.attrs, "checkable")
 	applyFlag(&node.HasPassword, &node.Password, element.attrs, "password")
-	node.Editable = strings.HasSuffix(node.ClassName, "EditText")
+	editable := boolAttr(element.attrs, "editable")
+	if editable.present {
+		node.Editable = editable.value
+	} else {
+		node.Editable = strings.HasSuffix(node.ClassName, "EditText")
+	}
 
 	raw, ok := parseBounds(element.attrs["bounds"])
 	if !ok {

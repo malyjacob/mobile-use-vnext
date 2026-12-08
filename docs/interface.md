@@ -241,7 +241,7 @@ app, shell, wait, watch, notification, diagnosis, cleanup, error, recovery
 
 ```json
 {"operation_id":"P3",
- "image":{"captured_at":"2026-11-18T00:00:05Z","width":1385,"height":2048,
+ "image":{"captured_at":"2026-11-18T00:00:05Z","width":1388,"height":2048,
   "media_type":"image/jpeg","read_only":true,
   "screen":{"width":1080,"height":2400,"rotation":0,"display_id":115},"base64":"…"},
  "watch":{"fps":1,"requested_frames":6,"captured_frames":6,"dropped_frames":0,
@@ -411,7 +411,7 @@ app, shell, wait, watch, notification, diagnosis, cleanup, error, recovery
 <summary>展开查看：text 聚焦复查、写入精确读回、enter_key 与 submit_ref 写后重绑定详细流程</summary>
 
 1. **聚焦与 `afterTap` 绑定**：已聚焦且通过完整绑定门禁（focus 过滤前锚点唯一、同 TaskID、package/class 与 resource/description 一致、几何）跳过点击；否则至多点击一次，并于 `afterTap` 执行至多 3 次只读 `Capture` 复查（首帧立即、后续 `60ms`/`120ms` 退避，窗口上限 `1200ms`，绝不重发点击）。绑定依次尝试 `exact` → `near`（覆盖点击点且重叠 ≥0.80）→ `shifted`（同水平带）→ `expanded`（允许横向展开与多行撑高，宽 ≥ 原宽 - `max(8, 原宽/5)`、高 ≥ 原高 - `max(8, 原高/5)`、X 轴交叠 ≥ 原宽 50%）；自身无锚点且附近仅 1 个匿名框时可退至至多 8 层父容器唯一 `resource-id` 锚点兜底。
-2. **写入与读回确认**：一次 `setTextOnDisplay` 全文覆盖后（`candidateCount=1`、`issued=true`），若 `0ms` 刷新值精确相等（不 trim、不归一化）即完成；否则至多 3 次只读 `getTextOnDisplay`（`40ms`/`80ms`/`150ms` 退避，墙钟上限 `1000ms`）。仅 `candidateCount=0` 时允许 1 次严格写后重绑定 `Capture` 再读回；`candidateCount>1` 立即失败；绝不发第二次写入。
+2. **写入与读回确认**。一次 `setTextOnDisplay` 全文覆盖后（`candidateCount=1`、`issued=true`），若 `0ms` 刷新值精确相等（不 trim、不归一化）即完成。否则轮询只读 `getTextOnDisplay` 至多 3 次（分别退避 `40ms`/`80ms`/`150ms`）。轮询返回 `candidateCount=0` 时转入一次严格写后重绑定 `Capture`，绑定成功后额外读回一次。轮询与重绑定共用 `1000ms` 墙钟预算。轮询返回 `candidateCount>1` 立即失败。写入最多派发一次。
 3. **提交阶段**：`auto_submit=false` 直接在写入确认后以 `executed` 完成（省略 `text_input`）。`auto_submit=true` 时：`enter_key` 先核前台任务再做 1 次 `getTextOnDisplay`（`candidate_count=0` 允许 1 次写后重绑定再读回）通过后发至多 1 次 `KEYCODE_ENTER`；`submit_ref="n..."` 写后新采帧做 Tier 1–4 重验（禁用数字骨架守恒与 Tier 5，允许键盘顶起纯 Y 平移回退；显式禁用或未落定可经 150ms 复采 1 次），通过发至多 1 次 `Tap`，失败绝不补发 `ENTER`。
 
 </details>
@@ -465,7 +465,7 @@ app, shell, wait, watch, notification, diagnosis, cleanup, error, recovery
 无认证探活端点，仅表明进程可应答（不代表设备就绪或准入开放）：
 
 ```json
-{"status":"ok","contract_version":"46","service_instance_id":"…","release_version":"0.58.0"}
+{"status":"ok","contract_version":"46","service_instance_id":"…","release_version":"0.59.0"}
 ```
 
 ---

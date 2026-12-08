@@ -35,7 +35,7 @@ sequenceDiagram
 {
   "contract_version": "46",
   "app_instance_id": "0b0b8c0e-5f3d-4c1a-9b2e-7d6f1a2b3c4d",
-  "app_version": "0.58.0",
+  "app_version": "0.59.0",
   "selected_mode": "virtual",
   "mode_generation": "8f0b2e2e-1a2b-4c3d-8e9f-0a1b2c3d4e5f",
   "mode_ready": true,
@@ -46,7 +46,7 @@ sequenceDiagram
   "keyguard_locked": false,
   "primary_display": {"display_id":0,"width":1080,"height":2400,"density_dpi":420,"rotation":0,"generation":"8f0b2e2e-1a2b-4c3d-8e9f-0a1b2c3d4e5f","ime_hide":false},
   "display": null,
-  "command_results": [{"command_id":"3b1...","ok":true,"error_code":null,"dispatched":false}],
+  "command_results": [],
   "display_lost": {"create_command_id":"3b1...","display_id":12,"generation":"3b1..."},
   "message_acks": ["M12"],
   "utc_offset_minutes": 480
@@ -67,7 +67,7 @@ sequenceDiagram
 | `notifications_enabled` | 否（App 应发） | 系统通知关闭时为 `false` |
 | `background_running` | 否（App 应发） | 前台服务仍在运行 |
 | `power_interactive` / `keyguard_locked` | 否 | `true`/`false`，未知为 `null` 或省略 |
-| `primary_display` | `virtual` 模式应有 | 主屏逻辑尺寸；出现时校验形状（`display_id` 须为 `0`、`generation` 须等于本次 `mode_generation`）；缺失在 `virtual` 模式不单独阻断准入；可选 `ime_hide`（布尔） |
+| `primary_display` | `virtual` 模式应有 | 主屏逻辑尺寸。同步时校验描述形状和 `display_id=0`。`primary` 模式准入要求 `generation` 等于 `mode_generation`。`virtual` 模式缺失此项仍可准入。可选 `ime_hide`（布尔）。 |
 | `display` | 有自有虚拟屏时 | 当前 attempt 实际持有的虚拟屏（系统仍报告该显示时才出现，退休 attempt 不回退为此项；可选 `ime_hide`） |
 | `command_results` | 否 | 上一拍命令回执 `{command_id, ok, error_code, dispatched?}`（省略/`null` 按 `[]`；`dispatched` 仅 `create_display` 可有，`false` 表确定未跨 CREATE 派发，`true`/省略按不确定） |
 | `display_lost` | 否 | 已就绪后显示丢失私有事实 `{create_command_id, display_id, generation}`（不进入 `/api/*`） |

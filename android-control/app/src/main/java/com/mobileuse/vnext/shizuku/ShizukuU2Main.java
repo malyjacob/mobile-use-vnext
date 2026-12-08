@@ -141,9 +141,9 @@ public final class ShizukuU2Main {
     // ------------------------------------------------------------------- setup
 
     private static Object initializeAutomator(int uid) throws Exception {
+        Class<?> wrapperClass = Class.forName("uiautomator.InstrumentShellWrapper");
+        Object wrapper = wrapperClass.getMethod("getInstance").invoke(null);
         if (Looper.myLooper() == null) {
-            Class<?> wrapperClass = Class.forName("uiautomator.InstrumentShellWrapper");
-            Object wrapper = wrapperClass.getMethod("getInstance").invoke(null);
             wrapperClass.getMethod("getContext").invoke(wrapper);
         }
         if (Looper.getMainLooper() == null) {
@@ -156,12 +156,15 @@ public final class ShizukuU2Main {
                 Class.forName("com.wetest.uia2.stub.AutomatorServiceImpl");
         Object implementation = implementationClass.getConstructor().newInstance();
         Class<?> serviceInterface = Class.forName("com.wetest.uia2.stub.AutomatorService");
+        ShizukuHierarchyDumper hierarchyDumper = new ShizukuHierarchyDumper(wrapperClass, wrapper);
+        Object service = ShizukuHierarchyXml.wrapService(
+                serviceInterface, implementation, hierarchyDumper::dumpWindowHierarchy);
         Class<?> mapperClass = Class.forName("com.fasterxml.jackson.databind.ObjectMapper");
         Object mapper = mapperClass.getConstructor().newInstance();
 
         Class<?> serverClass = Class.forName("com.googlecode.jsonrpc4j.JsonRpcServer");
         Object server = serverClass.getConstructor(mapperClass, Object.class, Class.class)
-                .newInstance(mapper, implementation, serviceInterface);
+                .newInstance(mapper, service, serviceInterface);
         serverClass.getMethod("setShouldLogInvocationErrors", boolean.class)
                 .invoke(server, Boolean.FALSE);
         Class<?> errorResolverClass = Class.forName("com.googlecode.jsonrpc4j.ErrorResolver");
@@ -181,7 +184,7 @@ public final class ShizukuU2Main {
                 if ("resolveError".equals(name)) {
                     String category = "internal_error";
                     if (args != null && args.length > 0 && args[0] instanceof Throwable) {
-                        Throwable failure = (Throwable) args[0];
+                        Throwable failure = ShizukuHierarchyXml.serviceFailure((Throwable) args[0]);
                         String type = failure.getClass().getName();
                         if (type.endsWith("UiObjectNotFoundException")) {
                             category = "UiObjectNotFoundException";

@@ -113,8 +113,9 @@ type RawNode struct {
 	HasPassword   bool
 	Password      bool
 
-	// Editable is a class-name heuristic used only as a projection hint. Text
-	// input revalidates editability through live device RPCs.
+	// Editable comes from the hierarchy's editable attribute, or the EditText
+	// class suffix if the attribute is absent. Text input revalidates editability
+	// through live device RPCs.
 	Editable bool
 }
 

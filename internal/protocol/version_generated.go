@@ -9,4 +9,4 @@ const ContractVersion = "46"
 
 // ReleaseVersion identifies this build artifact. It is not a contract and does
 // not take part in capability negotiation.
-var ReleaseVersion = "0.58.0"
+var ReleaseVersion = "0.59.0"

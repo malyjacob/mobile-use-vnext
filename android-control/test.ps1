@@ -25,6 +25,7 @@ $verifyEpochSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vn
 $stopSyncPolicySource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/StopSyncPolicy.java'
 $shizukuServiceRulesSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuServiceRules.java'
 $managedFdStreamSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/shizuku/ManagedFdStream.java'
+$shizukuHierarchyXmlSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuHierarchyXml.java'
 $shizukuBridgeRulesSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/ShizukuBridgeRules.java'
 $selfDeployStatusSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/SelfDeployStatus.java'
 $selfDeployUiSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/SelfDeployUi.java'
@@ -48,6 +49,7 @@ $verifyEpochTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/VerifyEpoc
 $stopSyncPolicyTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/StopSyncPolicyTest.java'
 $shizukuRulesTest = Join-Path $PSScriptRoot 'app/src/test/java/com/mobileuse/vnext/shizuku/ShizukuRulesTest.java'
 $managedFdStreamTest = Join-Path $PSScriptRoot 'app/src/test/java/com/mobileuse/vnext/shizuku/ManagedFdStreamTest.java'
+$shizukuHierarchyXmlTest = Join-Path $PSScriptRoot 'app/src/test/java/com/mobileuse/vnext/shizuku/ShizukuHierarchyXmlTest.java'
 $shizukuBridgeRulesTest = Join-Path $PSScriptRoot 'app/src/test/java/com/mobileuse/vnext/ShizukuBridgeRulesTest.java'
 $selfDeployPolicyTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/SelfDeployPolicyTest.java'
 $selfDeployTokensTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/SelfDeployTokensTest.java'
@@ -84,6 +86,7 @@ $sources = @(
     $stopSyncPolicySource,
     $shizukuServiceRulesSource,
     $managedFdStreamSource,
+    $shizukuHierarchyXmlSource,
     $shizukuBridgeRulesSource,
     $selfDeployStatusSource,
     $selfDeployUiSource,
@@ -109,6 +112,7 @@ $tests = @(
     $stopSyncPolicyTest,
     $shizukuRulesTest,
     $managedFdStreamTest,
+    $shizukuHierarchyXmlTest,
     $shizukuBridgeRulesTest,
     $selfDeployPolicyTest,
     $selfDeployTokensTest,
@@ -204,6 +208,11 @@ if ($LASTEXITCODE -ne 0) {
 & $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.shizuku.ManagedFdStreamTest
 if ($LASTEXITCODE -ne 0) {
     throw "ManagedFdStreamTest failed with exit code $LASTEXITCODE"
+}
+
+& $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.shizuku.ShizukuHierarchyXmlTest
+if ($LASTEXITCODE -ne 0) {
+    throw "ShizukuHierarchyXmlTest failed with exit code $LASTEXITCODE"
 }
 
 & $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.ShizukuBridgeRulesTest

@@ -1,11 +1,62 @@
 package android
 
 import (
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/malyjacob/mobile-use-vnext/internal/device"
+	"github.com/malyjacob/mobile-use-vnext/internal/observation"
+	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
 )
+
+func TestParseHierarchyEditableAttributeOverridesClassHeuristic(t *testing.T) {
+	for _, tc := range []struct {
+		name, class, attribute string
+		editable               bool
+	}{
+		{"autocomplete", "android.widget.AutoCompleteTextView", `editable="true"`, true},
+		{"custom", "android.view.View", `editable="true"`, true},
+		{"read-only", "android.widget.EditText", `editable="false"`, false},
+		{"invalid", "android.widget.EditText", `editable="yes"`, false},
+		{"empty", "android.widget.EditText", `editable=""`, false},
+		{"numeric", "android.widget.EditText", `editable="1"`, false},
+		{"legacy-editable", "android.widget.EditText", "", true},
+		{"legacy-button", "android.widget.Button", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			xml := fmt.Sprintf(`<hierarchy><node class="android.widget.FrameLayout" display-id="0" visible-to-user="true" bounds="[0,0][100,100]">
+				<node class="%s" %s text="搜索🚀" enabled="true" clickable="true" visible-to-user="true" bounds="[0,0][80,40]"/>
+			</node></hierarchy>`, tc.class, tc.attribute)
+			nodes, root, err := parseHierarchy([]byte(xml), 0, 100, 100)
+			if err != nil || len(nodes) != 2 {
+				t.Fatalf("parseHierarchy returned %d nodes, err=%v", len(nodes), err)
+			}
+			if nodes[1].Editable != tc.editable {
+				t.Fatalf("Editable=%t, want %t", nodes[1].Editable, tc.editable)
+			}
+			if tc.name != "autocomplete" {
+				return
+			}
+			snapshot, err := observation.NewBuilder().Build(&device.Capture{
+				Display: device.Display{Width: 100, Height: 100}, Nodes: nodes, Root: root,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			children := snapshot.Tree.Root.Children
+			if len(children) != 1 {
+				t.Fatalf("expected one projected input, got %d children", len(children))
+			}
+			node := children[0]
+			if node.Role != protocol.RoleInput || !slices.Contains(node.Actions, protocol.ActionText) ||
+				node.Value == nil || *node.Value != "搜索🚀" {
+				t.Fatalf("autocomplete node did not project as an input with the text action and value: %+v", node)
+			}
+		})
+	}
+}
 
 // Fixture shapes are copied from the reference Python tests, with placeholder
 // packages and labels only.

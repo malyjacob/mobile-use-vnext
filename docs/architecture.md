@@ -59,6 +59,11 @@ flowchart TB
 4. **失联与模式切换**：旧通道断开立即封闭派发并撤销活动/启动中的会话，原回执按各自证据结算；u2 包装进程监视启动时的 Shizuku 服务器身份，变更时主动退出释放原 UiAutomation。STOP 继续独立经 App worker 与 `/v1/control/stop` 送达。
 5. **受控命令唤醒与高频只读采集**：`ShizukuUserService` 通过阻塞 `process.waitFor()` 与 `CountDownLatch` 配合有界线程池执行受管命令与管道流传输；对精确匹配的 4 条高频只读命令（`dumpsys display`、`dumpsys SurfaceFlinger --display-id`、`dumpsys activity activities`、`dumpsys window displays`），先经独立线程池与限流内部管道直读 `IBinder.dump`（保持 8 MiB 输出上限与原超时预算），仅在服务不可解析、池满拒绝或 0 字节写出前失败且仍有剩余预算时回退子进程路径。`internal/android` 的 `Capture` 并行发起 u2 回环 `dumpWindowHierarchy`（复用无代理 HTTP 连接池）与 Shizuku 前台查询；层级读取或虚拟屏控制 UI 隔离检查失败时立即取消前台查询并返回错误，前台不可读时降级为 `unknown`。
 
+   `ShizukuU2Main` 在同一 `UiAutomation` 连接上处理 `dumpWindowHierarchy` 的两个重载。
+   层级 XML 为每个节点输出源自 `AccessibilityNodeInfo.isEditable()` 的 `editable` 属性。
+   Go 解析层优先采信该属性，显式 `false` 或非法值均判为不可编辑，仅在属性缺席时按 `EditText` 类名后缀回退。
+   同进程其余 RPC 由按 SHA-256 固定的 `u2.jar` 提供，文本写入和读回各自重验实时节点。
+
 </details>
 
 ---
@@ -158,7 +163,7 @@ stateDiagram-v2
 
 ### text 的复合输入阶段
 
-`text` 在 `auto_submit` 有效为 `true` 时使用不可变 `textStage` 状态机，协调聚焦（已聚焦零点击快路径；未聚焦单次安全点击 + 最多 3 次只读聚焦复查，上限 1200ms）、显示绑定 `SetText`、写后精确确认（0ms 刷新或最多 3 次只读读回，上限 1000ms，几何变化至多一次严格重绑定）与提交原语（`enter_key` 或写后重验 `submit_ref="n..."`，节点提交失败绝不补发 ENTER）。
+`text` 在 `auto_submit` 有效为 `true` 时使用不可变 `textStage` 状态机，协调聚焦（已聚焦零点击快路径；未聚焦单次安全点击 + 最多 3 次只读聚焦复查，上限 1200ms）、显示绑定 `SetText`、写后精确确认与提交原语（`enter_key` 或写后重验 `submit_ref="n..."`，节点提交失败绝不补发 ENTER）。写后精确确认先检查 0ms 刷新值，再按需轮询读回最多 3 次。若一次轮询返回 0 个候选，转入一次严格重绑定，成功后额外读回一次。轮询与重绑定共用 1000ms 预算。
 
 - 合法 `text_input` 快照组合：`(N,N)`、`(U,N)`、`(E,N)`、`(E,U)`、`(E,E)`；写入确认且提交确定未派发时产出 `outcome=partial`（`409 text_submit_not_executed`），首次结果附带新 `ready O`；重复 `P`/`status(P)`/冻结结果稳定投影 `observe(P, retired)`（并按实时会话/耐久/设备/忙优先级覆盖）。
 
@@ -327,4 +332,4 @@ flowchart LR
 
 ### 发布
 
-版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.58.0` / 契约 `46` / versionCode `60`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成并校验双清单（包含 `14` 工具的 `scripts/toolcatalog` 指纹，`-AllowDirtySource` 不可通过 `-VerifyOnly` 门禁）；`./scripts/verify-manifest.ps1` 拒绝脏工作树、提交不匹配或缺失产物的清单。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。
+版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.59.0` / 契约 `46` / versionCode `61`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。

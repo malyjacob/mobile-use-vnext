@@ -2,7 +2,7 @@
 
 `eval/` 提供面向真实大模型的 **全虚拟屏端到端（E2E）基准套件**，基于官方 [Inspect AI](https://inspect.aisi.org.uk/)（`inspect-ai==0.3.295`、`mcp==2.3.0`，Python `>=3.13,<3.14`）与 5 款固定版本开源 Android 应用，经由 ADB 端口转发接入手机端 Streamable HTTP MCP 服务（`127.0.0.1:18883/mcp`）。
 
-套件在**主机侧**独立运行，不改动手机端 `device-service`、`device-mcp`、控制 App（`com.mobileuse.vnext`）或接口契约（发行版本 `0.58.0`、契约号 `46`）。全部 15 道任务严格在虚拟屏模式（`mode=virtual`）下执行，使用程序可判定的硬 Oracle 判分，并从 `.eval` 会话日志聚合白名单过程指标。
+套件在**主机侧**独立运行，不改动手机端 `device-service`、`device-mcp`、控制 App（`com.mobileuse.vnext`）或接口契约（发行版本 `0.59.0`、契约号 `46`）。全部 15 道任务严格在虚拟屏模式（`mode=virtual`）下执行，使用程序可判定的硬 Oracle 判分，并从 `.eval` 会话日志聚合白名单过程指标。
 
 > - **服务安装、端口转发与健康检查**：见 **[运行手册](runbook.md)**；
 > - **MCP / HTTP 接入、结果模式与错误恢复**：见 **[Agent 接入指南](integration.md)** 与 **[MCP 入口](mcp.md)**；
@@ -23,7 +23,7 @@ flowchart LR
     Runner -->|read_eval_log| Report["eval/mobile_use_eval/report.py<br/>(白名单 JSON + Markdown)"]
 ```
 
-- **全虚拟屏约束**：评测入口仅针对 `mode=virtual` 设计，不包含主屏共享（`mode=primary`）或双指缩放（如地图缩放）场景。`on_task_start` 会在运行任何样本前执行轻量虚拟屏预检（`start({})` 校验 `session.mode == "virtual"` 并立即 `end` 至 `can_start=true`）；若控制 App 当前选中主屏模式或样本轨迹出现非 `virtual` 会话，立即标记 `setup_error` 并中止。
+- **全虚拟屏约束**：评测入口仅覆盖 `mode=virtual`。`on_task_start` 在运行样本前执行虚拟屏预检（`start({})` 校验 `session.mode == "virtual"`，随即 `end` 并确认 `can_start=true`）。控制 App 选中主屏模式时，预检中止运行。样本轨迹出现非 `virtual` 会话时，评分将对应样本标为 `setup_error` 并判为不通过。
 - **薄传输适配**：`eval/mobile_use_eval/mcp_client.py` 中的 `mobile_use_streamable_client` 保持上游 `inspect-ai` 源码不变，仅通过请求钩子 `strip_compat_proto_header` 在 `MCP-Protocol-Version` 不等于 `2026-07-28` 时剥离该请求头（兼容 Python `mcp==2.3.0` 与 `go-sdk v1.8.0`），并将超时放宽至 `timeout=120s`、`read_timeout=300s`，固定附带 `X-Mobile-Use-Result-Mode: text`（或按参数设为 `both`）。
 - **O2 混合重置与判分底座**：
   - **Markor**：直接清理并重写 `/sdcard/Documents/markor/`（禁止 `pm clear`）。
@@ -199,7 +199,7 @@ $env:MOBILE_USE_MCP_TOKEN = "<控制 App 接入密钥>"
 ```powershell
 # A/B 对照：关闭 MCP server instructions 与 SKILL.md 注入
 ./eval/.venv/Scripts/inspect.exe eval eval/mobile_use_eval/tasks.py `
-  --model <provider/model-name> `
+  --model '<provider/model-name>' `
   --max-samples 1 `
   -T with_instructions=false `
   -T with_skill=false `
@@ -312,7 +312,7 @@ $env:MOBILE_USE_MCP_TOKEN = "<控制 App 接入密钥>"
 | `400 Bad Request: Unsupported protocol version (supported versions: 2026-07-28)` | 客户端直接调用 `mcp` 未经过 `mobile_use_streamable_client` 剥离 `2025-11-25` 头 | 确认通过 `eval/mobile_use_eval/mcp_client.py` 建立连接，勿绕过 `strip_compat_proto_header` |
 | `Companion com.mobileuse.probe missing required permission` | 未授予伴生应用 Tasks.org 读写权限 | 执行 `adb shell pm grant com.mobileuse.probe org.tasks.permission.READ_TASKS` 与 `WRITE_TASKS` |
 | `bench_watch_10s.mp4` 生成失败 | 主机缺少 `ffmpeg`、`ffprobe` 或 `C:\Windows\Fonts\arialbd.ttf` | 安装 FFmpeg 并确认字体存在后重跑 `./eval/scripts/setup-bench.ps1` |
-| `can_start=false` 或 `setup_error` 中断后续题目 | 上一会话未结束、屏幕锁定或 Shizuku 断开 | 解锁屏幕并保持亮屏、确认 Shizuku 与控制通知正常后复跑 `./eval/scripts/setup-bench.ps1 -CheckOnly` |
+| 预检返回 `can_start=false` | 上一会话未结束、屏幕锁定或 Shizuku 断开 | 解锁屏幕并保持亮屏、确认 Shizuku 与控制通知正常后复跑 `./eval/scripts/run-bench.ps1 -PreflightOnly` |
 
 ### 9.2 能力边界
 

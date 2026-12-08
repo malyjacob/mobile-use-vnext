@@ -1,0 +1,222 @@
+package com.mobileuse.vnext.shizuku;
+
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
+import java.lang.reflect.UndeclaredThrowableException;
+import java.util.Arrays;
+
+/** Serializes the pinned hierarchy format independently of Android node ownership. */
+final class ShizukuHierarchyXml {
+    private static final int DEFAULT_MAX_DEPTH = 50;
+
+    interface NodeAdapter<N> {
+        Attributes attributes(N node);
+        int childCount(N node);
+        N child(N node, int index);
+        boolean visible(N node);
+        void recycle(N node);
+    }
+
+    static final class Attributes {
+        CharSequence text, resourceId, className, packageName, description, hint;
+        Float rangeCurrent;
+        boolean checkable, checked, clickable, enabled, focusable, focused;
+        boolean scrollable, longClickable, password, selected, visible, editable, hasHint;
+        Integer drawingOrder, displayId;
+        int[] bounds, windowBounds;
+    }
+
+    interface Dumper {
+        String dumpWindowHierarchy(boolean compressed, int maxDepth) throws Throwable;
+    }
+
+    private ShizukuHierarchyXml() {
+    }
+
+    static Object wrapService(Class<?> serviceInterface, Object implementation, Dumper dumper)
+            throws NoSuchMethodException {
+        Method defaultDump = serviceInterface.getMethod("dumpWindowHierarchy", boolean.class);
+        Method depthDump = serviceInterface.getMethod(
+                "dumpWindowHierarchy", boolean.class, int.class);
+        return Proxy.newProxyInstance(serviceInterface.getClassLoader(),
+                new Class<?>[] {serviceInterface}, (proxy, method, args) -> {
+                    if (method.equals(defaultDump)) {
+                        return dumper.dumpWindowHierarchy((Boolean) args[0], DEFAULT_MAX_DEPTH);
+                    }
+                    if (method.equals(depthDump)) {
+                        return dumper.dumpWindowHierarchy((Boolean) args[0], (Integer) args[1]);
+                    }
+                    if (method.getDeclaringClass() == Object.class) {
+                        switch (method.getName()) {
+                            case "toString": return serviceInterface.getName() + " proxy";
+                            case "hashCode": return System.identityHashCode(proxy);
+                            case "equals": return proxy == args[0];
+                            default: throw new AssertionError(method);
+                        }
+                    }
+                    return invokeUnwrapped(method, implementation, args);
+                });
+    }
+
+    static Object invokeUnwrapped(Method method, Object receiver, Object... args) throws Throwable {
+        try {
+            return method.invoke(receiver, args);
+        } catch (InvocationTargetException error) {
+            throw invocationFailure(error);
+        }
+    }
+
+    static Throwable invocationFailure(InvocationTargetException error) {
+        Throwable target = error.getTargetException();
+        return target != null ? target : error;
+    }
+
+    static Throwable serviceFailure(Throwable error) {
+        // A proxy wraps checked exceptions absent from the interface's throws clause.
+        if (error instanceof UndeclaredThrowableException && error.getCause() != null) {
+            return error.getCause();
+        }
+        return error;
+    }
+
+    static <N> String dumpHierarchy(int rotation, int displayWidth, int displayHeight,
+            int maxDepth, Iterable<N> roots, NodeAdapter<N> adapter) {
+        StringBuilder out = new StringBuilder(
+                "<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy");
+        attribute(out, "rotation", rotation);
+        out.append('>');
+        for (N root : roots) {
+            if (root != null) {
+                writeNodeRec(root, 0, displayWidth, displayHeight, Math.max(0, maxDepth),
+                        adapter, out);
+            }
+        }
+        return out.append("</hierarchy>").toString();
+    }
+
+    private static <N> void writeNodeRec(N node, int index, int displayWidth, int displayHeight,
+            int depthRemaining, NodeAdapter<N> adapter, StringBuilder out) {
+        Attributes a = adapter.attributes(node);
+        int[] bounds = Arrays.copyOf(a.bounds, 4);
+        intersectOrKeep(bounds, 0, 0, displayWidth, displayHeight);
+        if (a.windowBounds != null) {
+            int[] window = a.windowBounds;
+            intersectOrKeep(bounds, window[0], window[1], window[2], window[3]);
+        }
+
+        out.append("<node");
+        attribute(out, "index", index);
+        attribute(out, "text", a.rangeCurrent == null ? a.text : a.rangeCurrent.toString());
+        attribute(out, "resource-id", a.resourceId);
+        attribute(out, "class", a.className);
+        attribute(out, "package", a.packageName);
+        attribute(out, "content-desc", a.description);
+        attribute(out, "checkable", a.checkable);
+        attribute(out, "checked", a.checked);
+        attribute(out, "clickable", a.clickable);
+        attribute(out, "enabled", a.enabled);
+        attribute(out, "focusable", a.focusable);
+        attribute(out, "focused", a.focused);
+        attribute(out, "scrollable", a.scrollable);
+        attribute(out, "long-clickable", a.longClickable);
+        attribute(out, "password", a.password);
+        attribute(out, "selected", a.selected);
+        attribute(out, "visible-to-user", a.visible);
+        attribute(out, "editable", a.editable);
+        out.append(" bounds=\"[").append(bounds[0]).append(',').append(bounds[1])
+                .append("][").append(bounds[2]).append(',').append(bounds[3]).append("]\"");
+        if (a.drawingOrder != null) {
+            attribute(out, "drawing-order", a.drawingOrder.intValue());
+        }
+        if (a.hasHint) {
+            attribute(out, "hint", a.hint);
+        }
+        if (a.displayId != null) {
+            attribute(out, "display-id", a.displayId.intValue());
+        }
+
+        boolean hasVisibleChild = false;
+        int count = depthRemaining > 0 ? adapter.childCount(node) : 0;
+        for (int i = 0; i < count; i++) {
+            N child = adapter.child(node, i);
+            if (child == null) {
+                continue;
+            }
+            try {
+                if (adapter.visible(child)) {
+                    if (!hasVisibleChild) {
+                        out.append('>');
+                        hasVisibleChild = true;
+                    }
+                    writeNodeRec(child, i, displayWidth, displayHeight, depthRemaining - 1,
+                            adapter, out);
+                }
+            } finally {
+                adapter.recycle(child);
+            }
+        }
+        out.append(hasVisibleChild ? "</node>" : "/>");
+    }
+
+    static void intersectOrKeep(int[] bounds, int left, int top, int right, int bottom) {
+        int intersectLeft = Math.max(bounds[0], left);
+        int intersectTop = Math.max(bounds[1], top);
+        int intersectRight = Math.min(bounds[2], right);
+        int intersectBottom = Math.min(bounds[3], bottom);
+        if (intersectLeft < intersectRight && intersectTop < intersectBottom) {
+            bounds[0] = intersectLeft;
+            bounds[1] = intersectTop;
+            bounds[2] = intersectRight;
+            bounds[3] = intersectBottom;
+        }
+    }
+
+    private static void attribute(StringBuilder out, String name, int value) {
+        out.append(' ').append(name).append("=\"").append(value).append('"');
+    }
+
+    private static void attribute(StringBuilder out, String name, boolean value) {
+        out.append(' ').append(name).append("=\"").append(value).append('"');
+    }
+
+    private static void attribute(StringBuilder out, String name, CharSequence value) {
+        out.append(' ').append(name).append("=\"");
+        if (value != null) {
+            appendAttributeValue(out, value);
+        }
+        out.append('"');
+    }
+
+    private static void appendAttributeValue(StringBuilder out, CharSequence value) {
+        for (int i = 0; i < value.length();) {
+            int codePoint = Character.codePointAt(value, i);
+            i += Character.charCount(codePoint);
+            switch (codePoint) {
+                case '&': out.append("&amp;"); break;
+                case '<': out.append("&lt;"); break;
+                case '>': out.append("&gt;"); break;
+                case '"': out.append("&quot;"); break;
+                case '\t': out.append("&#9;"); break;
+                case '\n': out.append("&#10;"); break;
+                case '\r': out.append("&#13;"); break;
+                default: out.appendCodePoint(sanitizeCodePoint(codePoint));
+            }
+        }
+    }
+
+    // Match third_party/uiautomator/patches/0001-preserve-non-bmp-xml.patch.
+    private static int sanitizeCodePoint(int codePoint) {
+        if (codePoint <= 0x8
+                || (codePoint >= 0xB && codePoint <= 0xC)
+                || (codePoint >= 0xE && codePoint <= 0x1F)
+                || (codePoint >= 0x7F && codePoint <= 0x84)
+                || (codePoint >= 0x86 && codePoint <= 0x9F)
+                || (codePoint >= 0xD800 && codePoint <= 0xDFFF)
+                || (codePoint >= 0xFDD0 && codePoint <= 0xFDDF)
+                || codePoint == 0xFFFE || codePoint == 0xFFFF) {
+            return '.';
+        }
+        return codePoint;
+    }
+}
