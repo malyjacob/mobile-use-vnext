@@ -46,7 +46,7 @@ func TestWaitForContentStabilityWithAnimatedFrames(t *testing.T) {
 				animatedWaitCapture("0:03", 20))
 			before := h.device.captureCount()
 			result, apiErr := h.engine.WaitFor(context.Background(), "agent", "",
-				&protocol.WaitForRequest{Reference: reference, Timeout: 5,
+				&protocol.WaitForRequest{Reference: reference, TimeoutSeconds: 5,
 					Stable: tc.stable, Query: tc.query, HasQuery: tc.query != "", Full: true})
 			if apiErr != nil || result == nil || result.Error != nil {
 				t.Fatalf("wait failed: result=%+v error=%v", result, apiErr)

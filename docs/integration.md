@@ -40,7 +40,7 @@ adb forward tcp:18881 tcp:18880
 adb forward tcp:18883 tcp:18882
 ```
 
-- **认证头**：两个入口均使用 `Authorization: Bearer <接入密钥>`；裸 HTTP 工具请求还必须携带 `X-Mobile-Use-Contract: 45`。
+- **认证头**：两个入口均使用 `Authorization: Bearer <接入密钥>`；裸 HTTP 工具请求还必须携带 `X-Mobile-Use-Contract: 46`。
 - **密钥轮换**：轮换后旧密钥立即失效，须从控制 App 复制新密钥并重新配置所有调用方，详见 [手机侧运维](phone-operations.md#6-凭据与轮换)。
 - **回环隔离**：服务仅监听 `127.0.0.1`，请保持宿主配置私有，不要将端口或凭据暴露到局域网或公网。
 
@@ -136,8 +136,8 @@ MCP 适配器提供三种结果表示模式，三者承载**完全相同的事�
 <details>
 <summary>展开查看：text 模式省略清单、compact 树语法（tree v5 / inspect v3）与基线重建细则</summary>
 
-1. **text 投影省略项**：省略整个 `observation.quality`、`observation.origin`、`observation.revision`、`observation.actionable_until`、`session.agent`、`inspection.origin`、默认 JPEG `media_type`、时间戳日期与纳秒部分；`effect` 仅在明确态输出 `effect=observed`/`effect=not_observed`，条件省略 `effect=unknown`。需要全部无损审计字段与三态时请用 `structured` 或 `both`（`structured` 成功无图时 `content=[]`）。
-2. **`O`/`P` 编号与输入期限**：形如 `O4821_72` 与 `P7391_12`（`O`/`P` + 4 位 `1000`–`9999` 实例标签 + `_` + 单调序号）。`O` 输入期限默认约 60 秒并受会话租期截断，精确时间见 `structured`。
+1. **text 投影省略项**：省略整个 `observation.quality`、`observation.origin`、`observation.revision`、`observation.actionable_until`、`session.agent`、`inspection.origin`、默认 JPEG `media_type`、紧凑行内时间戳的日期与纳秒部分（`inspection` 头部与 `timeline` 保留完整 RFC 3339）；`effect` 仅在明确态输出 `effect=observed`/`effect=not_observed`，条件省略 `effect=unknown`。需要全部无损审计字段与三态时请用 `structured` 或 `both`（`structured` 成功无图时 `content=[]`）。
+2. **`O`/`P` 编号与输入期限**：形如 `O4821_72` 与 `P7391_12`（`O`/`P` + 4 位 `1000`–`9999` 实例标签 + `_` + 单调序号）。`O` 输入期限默认约 15 分钟并受发布时续租后的会话租期截断，精确时间见 `structured`。
 3. **`outcome=partial` 恢复**：首次结果附带有效新 `ready O` 时省略 `recovery`；重复 `P`、`status(P)` 或交付失败在会话活动且无实时阻塞时给出 `observe(P, retired)`。
 4. **`tree v5` 与 compact 投影**：
    - `root` 与 `scroll` 交付四元 `l,t,r,b`，其余角色为二元中心点 `x,y`；`~` 行的 `bounds` 按同一规则写 `[x,y]` 或 `[l,t,r,b]`（`hidden`/`null` 分别表示按策略省略与未知）。
@@ -156,7 +156,7 @@ MCP 适配器提供三种结果表示模式，三者承载**完全相同的事�
 
 ```text
 Authorization: Bearer <接入密钥>
-X-Mobile-Use-Contract: 45
+X-Mobile-Use-Contract: 46
 Content-Type: application/json; charset=utf-8
 ```
 
@@ -164,7 +164,7 @@ Content-Type: application/json; charset=utf-8
 $accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
     Authorization           = "Bearer $accessToken"
-    'X-Mobile-Use-Contract' = '45'
+    'X-Mobile-Use-Contract' = '46'
 }
 Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
   -Headers $headers -ContentType 'application/json' -Body '{}'
@@ -244,37 +244,37 @@ Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
 用一次服务端条件等待代替客户端外层轮询等待：
 
 ```json
-{"reference":"O4821_72","absent_query":"加载中","timeout":15}
-{"reference":"O4821_72","query":"完成","stable":true,"timeout":20}
-{"reference":"O4821_72","timeout":5,"image":true}
+{"reference":"O4821_72","absent_query":"加载中","timeout_s":15}
+{"reference":"O4821_72","query":"完成","stable":true,"timeout_s":20}
+{"reference":"O4821_72","timeout_s":5,"image":true}
 ```
 
 ```powershell
 $wait = Invoke-RestMethod http://127.0.0.1:18881/api/wait_for -Method Post `
   -Headers $headers -ContentType 'application/json' `
-  -Body '{"reference":"O4821_72","query":"完成","timeout":20}'
+  -Body '{"reference":"O4821_72","query":"完成","timeout_s":20}'
 $wait.wait.trigger      # query / absent_query / stable / timeout
 $wait.wait.matched      # ["query"]；无单帧可判定项时省略
 $wait.wait.elapsed_ms   # 自准入完成至终帧发布的耗时
 $newOid = $wait.observation.id
 ```
 
-- **参数范围**：`timeout` 必填（1–40 秒，`stable=true` 时至少 2）；条件或稳定判据满足后**立即返回**，不跑满时长；等待期不发布中间帧，仅最终发布 1 个新 `O`。
+- **参数范围**：`timeout_s` 必填（1–40 秒，`stable=true` 时至少 2；旧 `timeout` 键按未知字段拒绝）；条件或稳定判据满足后**立即返回**，不跑满时长；等待期不发布中间帧，仅最终发布 1 个新 `O`。
 - **到期行为**：超时不是错误，只要终帧验证采集成功，仍发布新 `O`（`wait.trigger=timeout`，`wait.matched` 含 `timeout` 及终帧命中的条件）。
 - **`stable=true` 判据**：连续 3 帧内容摘要一致（至少跨越 1.2 秒），忽略坐标、`ref` 与无动作叶子文本（因此倒计时/进度条变化不影响稳态判断）；`query`/`absent_query` 仍匹配当前完整公开可见树。
-- **超时余量**：验证采集固定预留 35 秒，宿主工具超时按 `timeout <= host_timeout - 35s` 规划（默认 60 秒宿主建议 `timeout <= 25`）。
+- **超时余量**：验证采集固定预留 35 秒，宿主工具超时按 `timeout_s <= host_timeout - 35s` 规划（默认 60 秒宿主建议 `timeout_s <= 25`）。
 - **互斥与取消**：等待期独占唯一普通工作位（并发普通请求报 `409 device_busy`）；STOP/通过借入保护的 `end`/MCP 取消/断连立即释放工作位并各自按取消语义收尾（被 `end_refused_borrowed` 拒绝的 `end` 不改变会话或工作位）。
 
 ### 3.3 长命令与受管 `shell` 预算
 
-`shell` 接受可选 `timeout`（1–900 秒，省略默认 60 秒）。构建、日志抓取等长命令应显式设好预算：
+`shell` 接受可选 `timeout_s`（1–900 秒，省略默认 60 秒；旧 `timeout` 键按未知字段拒绝）。构建、日志抓取等长命令应显式设好预算：
 
 ```json
-{"reference":"O4821_72","command":"logcat -d -t 500","timeout":120}
+{"reference":"O4821_72","command":"logcat -d -t 500","timeout_s":120}
 ```
 
-- **各层超时对齐**：服务端工作位期限为 `timeout + 90s`，单请求 HTTP 写期限扩到 `timeout + 110s`（全局 `WriteTimeout=90s` 对其他请求不变，错误写入收敛 15s）；未显式设 `client.Config.Timeout` 的 Go 客户端与手机 MCP 对 `Shell` 自动使用 `timeout + 150s`（其他工具 90s）；宿主侧建议保留至少 `timeout + 160s` 余量。
-- **租期与恢复**：运行期间 `session.expires_at` 取 `max(常规租期, 工作位临时保护截止)`，结案后回落。宿主先取消但服务仍受管时用原 `P` 调 `status(P)` 查真实结局；仅当 `termination=unknown` / `shell_result_unconfirmed` 时用下一次 `observe` 核验现场。`status`/`inspect`/`diagnose`/`end`/STOP 在命令运行期间始终畅通。
+- **各层超时对齐**：服务端工作位期限为 `timeout_s + 90s`，单请求 HTTP 写期限扩到 `timeout_s + 110s`（全局 `WriteTimeout=90s` 对其他请求不变，错误写入收敛 15s）；未显式设 `client.Config.Timeout` 的 Go 客户端与手机 MCP 对 `Shell` 自动使用 `timeout_s + 150s`（其他工具 90s）；宿主侧建议保留至少 `timeout_s + 160s` 余量。
+- **租期与恢复**：运行期间 `session.expires_at` 取 `max(常规租期, 工作位临时保护截止)`；越过派发标记后的首次结案解除临时保护，并按 `settle_at + 20min` 一次性、单调补足常规租期（`settle_at` 不晚于工作截止，已有更长租期不缩短）。宿主先取消但服务仍受管时用原 `P` 调 `status(P)` 查真实结局；仅当 `termination=unknown` / `shell_result_unconfirmed` 时用下一次 `observe` 核验现场。`status`/`inspect`/`diagnose`/`end`/STOP 在命令运行期间始终畅通。
 
 ### 3.4 `snap` 立即查看当前画面
 
@@ -289,7 +289,7 @@ $snap.image.screen       # 准入时会话绑定显示的几何快照
 [IO.File]::WriteAllBytes("snap.jpg", [Convert]::FromBase64String($snap.image.base64))
 ```
 
-- **只读不消费**：不读树、不发布新 `O`、不续租、不认领原 `O`（原 `O` 继续有效）。MCP `text` 通道写作单行 `image <W>x<H> read_only screen=<W>x<H>[@<display_id>] [at=<HH:MM:SS>]`。
+- **只读不消费**：不读树、不发布新 `O`、不认领原 `O`（原 `O` 继续有效）；引用通过准入后按 20min 续租。MCP `text` 通道写作单行 `image <W>x<H> read_only screen=<W>x<H>[@<display_id>] [at=<HH:MM:SS>]`。
 - **响应与重放**：成功仅含 `operation_id` 与顶层 `image`（`read_only=true`、`media_type=image/jpeg`）；重复 `P` 或 `status(P)` 只回无图操作摘要。需同时取树和图用 `observe(image=true)`，条件就绪后取图用 `wait_for(image=true)`。
 - **失败码**：`display_unavailable`、`stale_screen`、`image_capture_failed`、`image_stale`、`control_revoked` 等；取消请求仅终止本次读取，不撤销会话。
 
@@ -308,7 +308,7 @@ $watch.watch.captured_frames    # 实际采集帧数（成功时 >= 2）
 
 - **参数**：`reference` 必填（`O` 或 `P`）；`fps` 为闭合集合 `0.5`/`1`/`2`（默认 `1`），`frames` 为 `2–12` 整数（默认 `6`）；计划跨度 `(frames-1) × 节拍` 覆盖 `0.5s–22s`。
 - **交付**：成功返回一张带 `#1..#N` 帧号的分镜 JPEG（长边 ≤`2048px`、≤`2 MiB`）与 `watch` 摘要；`frame_offsets_ms` 是真实采集时刻（不是理想节拍），可直接用于判断画面变化的时间关系。需要细看某一帧时暂停后用 `snap`。
-- **只读边界**：不读树、不发布或消费 `O`、不续租；原 `O` 继续有效，后续 `act` 可直接使用。采样期间独占普通工作位，其他普通工具返回 `409 device_busy`。
+- **只读边界**：不读树、不发布或消费 `O`；引用通过准入后按 20min 续租；原 `O` 继续有效，后续 `act` 可直接使用。采样期间独占普通工作位，其他普通工具返回 `409 device_busy`。
 - **失败与取消**：有效帧不足 2 帧或单帧读取超时返回 `503 image_capture_failed`；帧尺寸与快照不符或会话显示状态变化返回 `409 stale_screen`；首探失败或末次 SFID 核验失败返回 `503 display_unavailable`；STOP/`end`/取消立即中断循环且不交付任何图片。DRM/`FLAG_SECURE` 画面会呈黑屏，属系统安全层限制。
 - **MCP**：文本模式在 `result v4` 中输出 `watch fps=… frames=<captured>/<requested> dropped=… grid=…x… elapsed=…ms offsets=…ms` 行与一张 `ImageContent`；取消 `watch` 不发 `end`。
 
@@ -359,7 +359,7 @@ $watch.watch.captured_frames    # 实际采集帧数（成功时 >= 2）
 $accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
     Authorization           = "Bearer $accessToken"
-    'X-Mobile-Use-Contract' = '45'
+    'X-Mobile-Use-Contract' = '46'
 }
 $start = Invoke-RestMethod http://127.0.0.1:18881/api/start -Method Post `
   -Headers $headers -ContentType 'application/json' -Body '{}'

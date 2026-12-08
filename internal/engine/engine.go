@@ -79,18 +79,21 @@ type Config struct {
 	// service process. The control App parses it as a UUID on control sync and
 	// on the minimal STOP carrier, so it is never shortened; the short O/P
 	// prefix is derived from it inside the engine instead.
-	ServiceInstanceID   string
-	AgentName           string
-	StartSessionTTL     time.Duration // 5min initialization, activation and first observation
-	SessionTTL          time.Duration // 120s monotonic ordinary activity extension
-	ObservationLifetime time.Duration // 60s input lifetime
-	StartTimeout        time.Duration // 20s create phase
-	WorkTimeout         time.Duration // 20s per capture/action phase
-	CaptureMaxAge       time.Duration // 15s publish age
-	AppFreshness        time.Duration // 6s control heartbeat freshness
-	CleanupTimeout      time.Duration // 12s physical cleanup wait
-	LedgerTimeout       time.Duration // 3s durable write wait
-	MaxFullTreeBytes    int           // 128 KiB canonical compact/full read tree
+	ServiceInstanceID string
+	AgentName         string
+	// StartLeaseDuration covers session initialization, activation and the
+	// first observation. ActivityLeaseDuration is the monotonic ordinary
+	// activity window; an explicit keepalive may replace either deadline.
+	StartLeaseDuration    time.Duration
+	ActivityLeaseDuration time.Duration
+	ObservationLifetime   time.Duration // O input lifetime from its earliest read
+	StartTimeout          time.Duration // 20s create phase
+	WorkTimeout           time.Duration // 20s per capture/action phase
+	CaptureMaxAge         time.Duration // 15s publish age
+	AppFreshness          time.Duration // 6s control heartbeat freshness
+	CleanupTimeout        time.Duration // 12s physical cleanup wait
+	LedgerTimeout         time.Duration // 3s durable write wait
+	MaxFullTreeBytes      int           // 128 KiB canonical compact/full read tree
 	// MaxInspectionUnitBytes bounds one detailed inspect subtree or one query
 	// hit. MaxSnapshotCostBytes bounds one internal candidate snapshot and
 	// MaxRetainedSnapshotCostBytes bounds the unique retained snapshots.
@@ -199,14 +202,29 @@ func (p WaitPolicy) Validate() error {
 // stays strictly inside the 90s synchronous HTTP ceiling.
 const waitWorkReserve = 40 * time.Second
 
+// Default time policy, expressed in minutes so every duration is derived from
+// one named value. A new session and its first observation keep the start
+// lease; ordinary accepted activity fills the shorter activity window; one O
+// stays actionable for the observation lifetime counted from its earliest
+// material read.
+const (
+	defaultStartLeaseMinutes          = 30
+	defaultActivityLeaseMinutes       = 20
+	defaultObservationLifetimeMinutes = 15
+)
+
+// calibrationInterval bounds how often one service process accepts a UTC
+// offset sample from the control App.
+const calibrationInterval = 5 * time.Minute
+
 // DefaultConfig returns the first-version policy values.
 func DefaultConfig(instanceID, agentName string) Config {
 	return Config{
 		ServiceInstanceID:            instanceID,
 		AgentName:                    agentName,
-		StartSessionTTL:              5 * time.Minute,
-		SessionTTL:                   120 * time.Second,
-		ObservationLifetime:          60 * time.Second,
+		StartLeaseDuration:           defaultStartLeaseMinutes * time.Minute,
+		ActivityLeaseDuration:        defaultActivityLeaseMinutes * time.Minute,
+		ObservationLifetime:          defaultObservationLifetimeMinutes * time.Minute,
 		StartTimeout:                 20 * time.Second,
 		WorkTimeout:                  20 * time.Second,
 		CaptureMaxAge:                15 * time.Second,
@@ -477,6 +495,14 @@ type Engine struct {
 	lastFingerprint *controlComparable
 	controlRev      int64
 	ledgerUnsafe    bool
+
+	// The cached UTC offset of the phone's most recently accepted idle
+	// calibration. It only formats public timestamps: expiry, duration and
+	// monotonic decisions never read it. It is memory only, so a restarted
+	// service falls back to UTC until the App sends a new sample.
+	utcOffsetMinutes    int
+	utcOffsetValid      bool
+	utcOffsetAcceptedAt time.Time
 
 	shuttingDown bool
 	shutdownOnce sync.Once
@@ -1111,13 +1137,14 @@ func (e *Engine) revokeSessionLocked(reason string, now time.Time) *sessionState
 }
 
 // touchSessionLocked preserves an existing long lease while filling ordinary
-// activity's two-minute window. Explicit keepalive instead replaces the expiry.
+// activity's shorter window. Explicit keepalive instead replaces the expiry.
 func (e *Engine) touchSessionLocked(now time.Time) {
-	e.extendSessionLocked(now, e.cfg.SessionTTL)
+	e.extendSessionLocked(now, e.cfg.ActivityLeaseDuration)
 }
 
 // extendSessionLocked renews only valid accepted activity, never queries,
-// rejections or expired sessions. Start uses its own five-minute policy.
+// rejections or expired sessions. The ordinary expiry is monotonic: another
+// window only raises a shorter remaining lease and never shortens a longer one.
 func (e *Engine) extendSessionLocked(now time.Time, ttl time.Duration) {
 	if e.session == nil || e.session.State != SessionActive || !e.liveSessionBeforeDeadlineLocked(e.session, now) {
 		return
@@ -1125,6 +1152,36 @@ func (e *Engine) extendSessionLocked(now time.Time, ttl time.Duration) {
 	if next := now.Add(ttl); next.After(e.session.ExpiresAt) {
 		e.session.ExpiresAt = next
 	}
+}
+
+// renewAdmittedActivityLocked fills the ordinary activity window for one
+// already admitted request. The caller holds e.mu, and the expected session and
+// work ownership are re-proved at this instant so a reference that stopped
+// naming the caller's current live session during admission never renews it.
+func (e *Engine) renewAdmittedActivityLocked(expected *sessionState, work *workState, now time.Time) *protocol.APIError {
+	if work == nil || work.Revoked || e.work != work {
+		return protocol.NewError(409, protocol.CodeStopped, "原会话已撤销")
+	}
+	if expected == nil || e.session != expected || expected.State != SessionActive {
+		return protocol.NewError(409, protocol.CodeSessionEnded, "原会话已结束")
+	}
+	if !e.liveSessionBeforeDeadlineLocked(expected, now) {
+		return protocol.NewError(409, protocol.CodeSessionExpired, "原会话已过期")
+	}
+	e.extendSessionLocked(now, e.cfg.ActivityLeaseDuration)
+	return nil
+}
+
+// renewCurrentSessionLocked renews only a reference that resolved to this
+// engine's current, active and still live session. A query on a retired,
+// expired or foreign record is a normal read and never extends a lease.
+func (e *Engine) renewCurrentSessionLocked(session *sessionState, now time.Time) bool {
+	if session == nil || session != e.session || session.State != SessionActive ||
+		!e.liveSessionBeforeDeadlineLocked(session, now) {
+		return false
+	}
+	e.extendSessionLocked(now, e.cfg.ActivityLeaseDuration)
+	return true
 }
 
 // Short instance tag policy. A visible observation identity is
@@ -1237,17 +1294,17 @@ func (e *Engine) sessionViewLocked(session *sessionState) *protocol.Session {
 		State:     session.State,
 		Mode:      session.Mode,
 		Agent:     session.Agent,
-		StartedAt: formatTime(session.StartedAt),
+		StartedAt: e.publicTimeLocked(session.StartedAt),
 	}
 	switch session.State {
 	case SessionStarting, SessionActive:
 		if session == e.session {
-			view.ExpiresAt = formatTime(e.effectiveSessionExpiryLocked())
+			view.ExpiresAt = e.publicTimeLocked(e.effectiveSessionExpiryLocked())
 		} else {
-			view.ExpiresAt = formatTime(session.ExpiresAt)
+			view.ExpiresAt = e.publicTimeLocked(session.ExpiresAt)
 		}
 	case SessionEnded:
-		view.EndedAt = formatTime(session.EndedAt)
+		view.EndedAt = e.publicTimeLocked(session.EndedAt)
 		view.Reason = session.Reason
 	}
 	return view
@@ -1281,7 +1338,73 @@ func (e *Engine) liveSessionBeforeDeadlineLocked(session *sessionState, now time
 	return now.Before(session.ExpiresAt)
 }
 
-func formatTime(t time.Time) string {
+// publicTimeFormatter is one immutable offset snapshot for a projection built
+// outside the state lock. Every timestamp of that projection uses the same
+// value, while a later live view reads the then-current cache again.
+type publicTimeFormatter struct {
+	offsetMinutes int
+	valid         bool
+}
+
+// publicTimeFormatter snapshots the cached phone offset.
+func (e *Engine) publicTimeFormatterSnapshot() publicTimeFormatter {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return publicTimeFormatter{offsetMinutes: e.utcOffsetMinutes, valid: e.utcOffsetValid}
+}
+
+// format keeps the absolute instant and renders it with the cached phone
+// offset. Without a calibration it falls back to UTC.
+func (f publicTimeFormatter) format(t time.Time) string {
+	return formatPublicTime(t, f.offsetMinutes, f.valid)
+}
+
+// publicTimeLocked formats one public timestamp with the current cached offset.
+// The caller holds e.mu.
+func (e *Engine) publicTimeLocked(t time.Time) string {
+	return formatPublicTime(t, e.utcOffsetMinutes, e.utcOffsetValid)
+}
+
+// formatSeconds keeps the image metadata's existing whole-second precision
+// while still rendering the cached phone offset.
+func (f publicTimeFormatter) formatSeconds(t time.Time) string {
+	return formatPublicTimeSeconds(t, f.offsetMinutes, f.valid)
+}
+
+// publicTimeSecondsLocked is formatSeconds with the current cache. The caller
+// holds e.mu.
+func (e *Engine) publicTimeSecondsLocked(t time.Time) string {
+	return formatPublicTimeSeconds(t, e.utcOffsetMinutes, e.utcOffsetValid)
+}
+
+// formatPublicTimeSeconds renders one RFC 3339 instant with whole-second
+// precision. Image metadata has always used this precision, so a calibration
+// changes its offset without changing its fractional digits.
+func formatPublicTimeSeconds(t time.Time, offsetMinutes int, valid bool) string {
+	if t.IsZero() {
+		return ""
+	}
+	if !valid {
+		return t.UTC().Format(time.RFC3339)
+	}
+	return t.In(time.FixedZone("", offsetMinutes*60)).Format(time.RFC3339)
+}
+
+// formatPublicTime renders one RFC 3339 instant with a fixed-minute offset. The
+// zero time keeps its empty projection.
+func formatPublicTime(t time.Time, offsetMinutes int, valid bool) string {
+	if t.IsZero() {
+		return ""
+	}
+	if !valid {
+		return t.UTC().Format(time.RFC3339Nano)
+	}
+	return t.In(time.FixedZone("", offsetMinutes*60)).Format(time.RFC3339Nano)
+}
+
+// formatTimeUTC is the private control projection convention: control sync,
+// messages and the recovery ledger stay in UTC.
+func formatTimeUTC(t time.Time) string {
 	if t.IsZero() {
 		return ""
 	}

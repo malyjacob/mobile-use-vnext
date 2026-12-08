@@ -96,7 +96,7 @@ func (e *Engine) Start(ctx context.Context, agent, p string) (finalResult *proto
 		AppInstanceID: appInstance, ModeGeneration: modeGeneration,
 		Epoch: e.nextSession,
 	}
-	session.ExpiresAt = now.Add(e.cfg.StartSessionTTL)
+	session.ExpiresAt = now.Add(e.cfg.StartLeaseDuration)
 	if mode == "primary" {
 		session.Display = primary
 	} else {
@@ -286,7 +286,7 @@ func (e *Engine) activateSession(work *workState, session *sessionState, display
 	}
 	session.Display = display
 	session.State = SessionActive
-	e.extendSessionLocked(time.Now(), e.cfg.StartSessionTTL)
+	e.extendSessionLocked(time.Now(), e.cfg.StartLeaseDuration)
 	e.removeCommandLocked(session.CreateCommand)
 	e.broadcastAppLocked()
 	return true

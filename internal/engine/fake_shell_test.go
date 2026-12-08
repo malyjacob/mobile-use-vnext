@@ -26,12 +26,16 @@ type fakeShellHooks struct {
 
 	inspectErr   error
 	inspectCalls int
-	hasStart     bool
-	startInfo    device.ShellStart
-	alive        bool
-	liveness     device.ShellLiveness
-	hasDone      bool
-	done         device.ShellDone
+	// inspectHook runs before one InspectManagedShell snapshot is built, outside
+	// the fake lock, so a test can deliver a late receipt or hold the read. The
+	// call number starts at 1.
+	inspectHook func(call int)
+	hasStart    bool
+	startInfo   device.ShellStart
+	alive       bool
+	liveness    device.ShellLiveness
+	hasDone     bool
+	done        device.ShellDone
 
 	output        []byte
 	outputErr     error
@@ -92,8 +96,15 @@ func (f *fakeDevice) StartManagedShell(ctx context.Context, runID string, scope 
 
 func (f *fakeDevice) InspectManagedShell(ctx context.Context, runID string, scope string) (device.ShellSnapshot, error) {
 	f.shell.mu.Lock()
+	hook := f.shell.inspectHook
 	f.shell.inspectCalls++
+	call := f.shell.inspectCalls
 	f.shell.inspectScopes = append(f.shell.inspectScopes, scope)
+	f.shell.mu.Unlock()
+	if hook != nil {
+		hook(call)
+	}
+	f.shell.mu.Lock()
 	if f.shell.inspectErr != nil {
 		err := f.shell.inspectErr
 		f.shell.mu.Unlock()

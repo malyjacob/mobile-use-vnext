@@ -109,7 +109,7 @@ func TestDiagnoseOwnDeduplicatesRepeatedIssues(t *testing.T) {
 	if len(view.Timeline) != maxDiagnosisEntries || !view.Truncated {
 		t.Fatalf("timeline should keep only the latest %d events: %+v", maxDiagnosisEntries, view)
 	}
-	if first := view.Timeline[0].At; first != formatTime(time.Unix(3, 0)) {
+	if first := view.Timeline[0].At; first != formatTimeUTC(time.Unix(3, 0)) {
 		t.Fatalf("earliest retained event = %q, want third event", first)
 	}
 	if want := map[string]int{protocol.CodeDeviceBusy: 10}; !maps.Equal(view.ErrorCounts, want) {

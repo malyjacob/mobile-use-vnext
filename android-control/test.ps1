@@ -20,6 +20,7 @@ $previewLogicSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/v
 $uiSnapshotCodecSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/UiSnapshotCodec.java'
 $controlCopySource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/ControlCopy.java'
 $controlWireRulesSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/ControlWireRules.java'
+$utcOffsetCalibrationSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/UtcOffsetCalibration.java'
 $verifyEpochSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/VerifyEpoch.java'
 $stopSyncPolicySource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/StopSyncPolicy.java'
 $shizukuServiceRulesSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuServiceRules.java'
@@ -41,6 +42,7 @@ $overlayLogicTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/OverlayLo
 $uiSnapshotCodecTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/UiSnapshotCodecTest.java'
 $controlCopyTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/ControlCopyTest.java'
 $controlWireRulesTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/ControlWireRulesTest.java'
+$utcOffsetCalibrationTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/UtcOffsetCalibrationTest.java'
 $previewLogicTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/PreviewLogicTest.java'
 $verifyEpochTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/VerifyEpochTest.java'
 $stopSyncPolicyTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/StopSyncPolicyTest.java'
@@ -77,6 +79,7 @@ $sources = @(
     $uiSnapshotCodecSource,
     $controlCopySource,
     $controlWireRulesSource,
+    $utcOffsetCalibrationSource,
     $verifyEpochSource,
     $stopSyncPolicySource,
     $shizukuServiceRulesSource,
@@ -100,6 +103,7 @@ $tests = @(
     $uiSnapshotCodecTest,
     $controlCopyTest,
     $controlWireRulesTest,
+    $utcOffsetCalibrationTest,
     $previewLogicTest,
     $verifyEpochTest,
     $stopSyncPolicyTest,
@@ -170,6 +174,11 @@ if ($LASTEXITCODE -ne 0) {
 & $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.ControlWireRulesTest
 if ($LASTEXITCODE -ne 0) {
     throw "ControlWireRulesTest failed with exit code $LASTEXITCODE"
+}
+
+& $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.UtcOffsetCalibrationTest
+if ($LASTEXITCODE -ne 0) {
+    throw "UtcOffsetCalibrationTest failed with exit code $LASTEXITCODE"
 }
 
 & $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.PreviewLogicTest

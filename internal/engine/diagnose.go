@@ -49,10 +49,16 @@ func (e *Engine) diagnoseReferenceLocked(agent, reference string, now time.Time)
 		if obs == nil || obs.Agent != agent {
 			return e.unavailableDiagnosisLocked(now)
 		}
+		// The explicit record's original ownership decides renewal; an unknown
+		// or foreign reference keeps its diagnostic answer without one.
+		e.renewCurrentSessionLocked(e.sessionByEpochLocked(obs.SessionEpoch), now)
 		return e.diagnoseObservationLocked(obs, now)
 	case "P":
 		if op == nil || op.Agent != agent {
 			return e.unavailableDiagnosisLocked(now)
+		}
+		if op.SessionOrigin != "" {
+			e.renewCurrentSessionLocked(e.sessionByOriginLocked(op.SessionOrigin), now)
 		}
 		return e.diagnoseOperationLocked(op, now)
 	default:
@@ -96,7 +102,7 @@ func (e *Engine) diagnoseObservationLocked(obs *observationState, now time.Time)
 		view.Summary = "原观察记录存在未完成问题"
 	}
 	var dropped bool
-	view.Timeline, dropped = diagnosisEvents(events, maxDiagnosisEntries)
+	view.Timeline, dropped = e.diagnosisEventsLocked(events, maxDiagnosisEntries)
 	if dropped {
 		view.Truncated = true
 	}
@@ -172,7 +178,7 @@ func (e *Engine) diagnoseOperationLocked(op *operationState, now time.Time) *pro
 		view.Summary = "原操作记录存在未完成问题"
 	}
 	var dropped bool
-	view.Timeline, dropped = diagnosisEvents(events, maxDiagnosisEntries)
+	view.Timeline, dropped = e.diagnosisEventsLocked(events, maxDiagnosisEntries)
 	if dropped {
 		view.Truncated = true
 	}
@@ -271,7 +277,7 @@ func (e *Engine) diagnoseOwnLocked(agent string, now time.Time) *protocol.Diagno
 		view.ErrorCounts = counts
 	}
 	var dropped bool
-	view.Timeline, dropped = diagnosisEvents(events, maxDiagnosisEntries)
+	view.Timeline, dropped = e.diagnosisEventsLocked(events, maxDiagnosisEntries)
 	view.Truncated = uniqueOverflow || dropped
 	switch {
 	case len(view.Issues) > 0:
@@ -349,9 +355,10 @@ func operationFinishedAt(op *operationState) time.Time {
 	return op.CreatedAt
 }
 
-// diagnosisEvents orders events oldest first and keeps at most limit of the
-// newest complete events, reporting whether anything was dropped.
-func diagnosisEvents(events []diagnosisEvent, limit int) ([]protocol.DiagnosisEvent, bool) {
+// diagnosisEventsLocked orders events oldest first and keeps at most limit of
+// the newest complete events, reporting whether anything was dropped. The
+// caller holds e.mu and the timeline uses the projection's public offset.
+func (e *Engine) diagnosisEventsLocked(events []diagnosisEvent, limit int) ([]protocol.DiagnosisEvent, bool) {
 	sort.SliceStable(events, func(i, j int) bool { return events[i].at.Before(events[j].at) })
 	dropped := limit > 0 && len(events) > limit
 	if dropped {
@@ -360,7 +367,7 @@ func diagnosisEvents(events []diagnosisEvent, limit int) ([]protocol.DiagnosisEv
 	out := make([]protocol.DiagnosisEvent, 0, len(events))
 	for _, event := range events {
 		out = append(out, protocol.DiagnosisEvent{
-			At: formatTime(event.at), Phase: event.phase, Code: event.code,
+			At: e.publicTimeLocked(event.at), Phase: event.phase, Code: event.code,
 		})
 	}
 	return out, dropped

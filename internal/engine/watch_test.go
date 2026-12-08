@@ -85,7 +85,10 @@ func TestWatchSamplesAndReplaysWithoutChangingObservation(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				h, dev, _, ref := newWatchHarness(t)
 				e := h.engine
-				current, expiry, revision := e.current, e.session.ExpiresAt, e.session.Revision
+				// A short ordinary lease makes the read's renewal observable.
+				e.session.ExpiresAt = time.Now().Add(time.Second)
+				expiry := e.session.ExpiresAt
+				current, revision := e.current, e.session.Revision
 				trees, probes := h.device.captureCount(), h.device.probeCount()
 				result := watchCall(t, h, t.Context(), "", ref, tc.fps, tc.frames)
 				summary := result.Watch
@@ -100,12 +103,15 @@ func TestWatchSamplesAndReplaysWithoutChangingObservation(t *testing.T) {
 					wantOffsets[i] = int64(i) * tc.stepMS
 				}
 				if !slices.Equal(summary.FrameOffsetsMS, wantOffsets) || summary.ElapsedMS != wantOffsets[tc.count-1] ||
-					result.Image.CapturedAt != formatTime(time.Now()) {
+					result.Image.CapturedAt != time.Now().UTC().Format(time.RFC3339) {
 					t.Fatalf("capture times = %+v, last = %s", summary, result.Image.CapturedAt)
 				}
-				if e.current != current || !e.session.ExpiresAt.Equal(expiry) || e.session.Revision != revision ||
+				if e.current != current || e.session.Revision != revision ||
 					e.observations[ref].Status != ObservationReady || h.device.captureCount() != trees || h.device.probeCount()-probes != 2 {
-					t.Fatal("watch changed the observation, renewed the lease or used extra device probes")
+					t.Fatal("watch changed the observation or used extra device probes")
+				}
+				if !e.session.ExpiresAt.After(expiry) {
+					t.Fatalf("watch did not fill the activity window: %v -> %v", expiry, e.session.ExpiresAt)
 				}
 				if last := e.session.LastWork; last == nil || last.Kind != WorkWatch || last.Status != "succeeded" {
 					t.Fatalf("last work = %+v", last)

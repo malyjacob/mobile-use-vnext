@@ -230,12 +230,19 @@ func shellDirScope(rootAvailable bool) string {
 }
 
 // settleShellWorkLocked clears the temporary protection of one shell work slot
-// exactly once. When renew is set, the original session is still active at
-// settleAt and settleAt is inside the effective expiry, the ordinary lease is
-// raised to settleAt plus SessionTTL. The caller holds e.mu.
+// exactly once. A settlement instant at or past the work deadline is recorded
+// as that deadline, so a late receipt and the housekeeping clock settle the
+// same way no matter which one gets the state lock first. When renew is set,
+// the original session is still active at that instant and the instant is
+// inside the effective expiry (the protection itself may be the only remaining
+// window), the ordinary lease is raised to the instant plus
+// ActivityLeaseDuration. The caller holds e.mu.
 func (e *Engine) settleShellWorkLocked(work *workState, settleAt time.Time, renew bool) {
 	if work == nil || work.Kind != WorkShell || work.Settled {
 		return
+	}
+	if renew && !work.Revoked && !work.Deadline.IsZero() && !settleAt.Before(work.Deadline) {
+		settleAt = work.Deadline
 	}
 	valid := renew && !work.Revoked && e.session != nil && e.session.State == SessionActive &&
 		e.session.Origin == work.SessionOrigin && e.session.Epoch == work.SessionEpoch &&
@@ -243,18 +250,20 @@ func (e *Engine) settleShellWorkLocked(work *workState, settleAt time.Time, rene
 	work.Settled = true
 	work.ProtectionUntil = time.Time{}
 	if valid {
-		if next := settleAt.Add(e.cfg.SessionTTL); next.After(e.session.ExpiresAt) {
+		if next := settleAt.Add(e.cfg.ActivityLeaseDuration); next.After(e.session.ExpiresAt) {
 			e.session.ExpiresAt = next
 		}
 	}
 }
 
 // settleShellWork is the early settlement of a terminal path, before any
-// bounded physical confirmation. Only dispatched work may renew the lease.
+// bounded physical confirmation. Only dispatched work may renew the lease. The
+// settlement instant is taken under the same lock that clears the protection.
 func (e *Engine) settleShellWork(work *workState) {
 	e.mu.Lock()
+	now := time.Now()
 	renew := work != nil && work.Dispatched
-	e.settleShellWorkLocked(work, time.Now(), renew)
+	e.settleShellWorkLocked(work, now, renew)
 	e.mu.Unlock()
 }
 
@@ -262,8 +271,9 @@ func (e *Engine) settleShellWork(work *workState) {
 // rejection lifts protection without ever extending an undelivered work slot.
 func (e *Engine) settleShellWorkOnExit(work *workState) {
 	e.mu.Lock()
+	now := time.Now()
 	renew := work != nil && work.Dispatched
-	e.settleShellWorkLocked(work, time.Now(), renew)
+	e.settleShellWorkLocked(work, now, renew)
 	e.mu.Unlock()
 }
 
@@ -452,7 +462,7 @@ func (e *Engine) Shell(ctx context.Context, agent, p string, req *protocol.Shell
 	if req == nil || req.Command == "" {
 		return e.finishWithError(op, "admission", protocol.Invalid("shell 需要非空 command")), nil
 	}
-	timeoutSeconds, apiErr := req.EffectiveTimeout()
+	timeoutSeconds, apiErr := req.EffectiveTimeoutSeconds()
 	if apiErr != nil {
 		return e.finishWithError(op, "admission", apiErr), nil
 	}
@@ -474,7 +484,7 @@ func (e *Engine) Shell(ctx context.Context, agent, p string, req *protocol.Shell
 			protocol.NewError(409, protocol.CodeRootUnavailable, "未取得 root 权限")), nil
 	}
 
-	work, busy := e.acquireShellWork(op, shellBudget)
+	work, busy := e.acquireShellWork(op, shellBudget, session)
 	if busy != nil {
 		// A busy device never consumes or retires the caller's observation.
 		return e.finishWithError(op, "admission", busy), nil

@@ -14,7 +14,7 @@ type keepaliveResolution struct {
 }
 
 // Keepalive replaces the original active session's expiry with now plus the
-// requested minutes (default two). It can shorten a long lease, takes no work
+// requested minutes (default thirty). It can shorten a long lease, takes no work
 // position or device I/O, and changes neither O's input deadline nor baseline.
 func (e *Engine) Keepalive(agent, p string, req *protocol.KeepaliveRequest) (*protocol.Result, *protocol.APIError) {
 	if req == nil {

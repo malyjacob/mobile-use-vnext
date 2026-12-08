@@ -867,8 +867,10 @@ func captureInspectReadOnlyGuard(t *testing.T, h *harness) inspectReadOnlyGuard 
 func assertInspectReadOnly(t *testing.T, h *harness, before inspectReadOnlyGuard) {
 	t.Helper()
 	after := captureInspectReadOnlyGuard(t, h)
-	if !after.expiresAt.Equal(before.expiresAt) {
-		t.Fatalf("inspect renewed the lease: %s -> %s", before.expiresAt, after.expiresAt)
+	// Inspect may renew the current live session's ordinary activity window; it
+	// must never move the lease backwards or touch the reading material.
+	if after.expiresAt.Before(before.expiresAt) {
+		t.Fatalf("inspect shortened the lease: %s -> %s", before.expiresAt, after.expiresAt)
 	}
 	if after.baselineID != before.baselineID || !bytes.Equal(after.baselineBytes, before.baselineBytes) {
 		t.Fatalf("inspect changed the baseline: %q -> %q", before.baselineID, after.baselineID)
@@ -931,10 +933,10 @@ func TestI01EntryPathObservationContinuityAndInspect(t *testing.T) {
 	h.device.scriptCaptures(continuationCapture("i01-wait", boolAddress(false)))
 	waited, apiErr := h.engine.WaitFor(context.Background(), "agent", "Pi01wait",
 		&protocol.WaitForRequest{
-			Reference: observeObservation.ID,
-			Query:     "i01-wait",
-			HasQuery:  true,
-			Timeout:   1,
+			Reference:      observeObservation.ID,
+			Query:          "i01-wait",
+			HasQuery:       true,
+			TimeoutSeconds: 1,
 		})
 	if apiErr != nil {
 		t.Fatalf("wait_for entry: %v", apiErr)
@@ -1642,9 +1644,9 @@ func TestI03LateCandidateAndPreviewRejected(t *testing.T) {
 					case "preview":
 						result, apiErr := h.engine.WaitFor(context.Background(), "agent", "Pi03preview",
 							&protocol.WaitForRequest{
-								Reference: current.ID,
-								Stable:    true,
-								Timeout:   1,
+								Reference:      current.ID,
+								Stable:         true,
+								TimeoutSeconds: 1,
 							})
 						done <- callResult{result: result, err: apiErr}
 					case "delivery":

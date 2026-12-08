@@ -9,7 +9,7 @@
 flowchart LR
     Host["MCP 宿主<br/>(RikkaHub / Cursor / Antigravity / Claude)"] -->|POST /mcp + Bearer + 可选 Result-Mode| Adapter["cmd/device-mcp (127.0.0.1:18882)"]
     Adapter -->|strict decode + P 预分配| Client["internal/client"]
-    Client -->|POST /api/tool + Contract 45| Service["device-service (127.0.0.1:18880)"]
+    Client -->|POST /api/tool + Contract 46| Service["device-service (127.0.0.1:18880)"]
     Adapter -.->|文本投影| Text["result v4 + tree v5 / inspect v3 / shell v2 + ImageContent"]
     Adapter -.->|结构化投影| Struct["structuredContent (无损 Result JSON) + ImageContent"]
 ```
@@ -36,16 +36,18 @@ flowchart LR
 
 ### 各工具核心 Schema 要点
 
+带显式 `O`/`P` 的只读工具（`status`/`inspect`/`diagnose`/`snap`/`watch`/`app list`）在该引用仍定位到本 Agent 当前未过期活动会话时续租至 20 分钟：`snap`/`watch`/`app list` 在通过工作位准入后续租，`inspect` 仅在树读取成功后重验归属再续租，`status`/`diagnose` 在按引用定位到该会话后续租；准入被拒、读取失败或引用未定位到当前活动会话均不续租。`status({})`/`diagnose({})`、`app find` 与 `notify` 不续租。`keepalive` 省略或显式覆盖常规租期不影响 `O` 的 15 分钟输入窗口。
+
 - **`act`**：`operation` 只允许 `tap`、`long_press`、`text`、`swipe`、`scroll`、`key` 六个互斥分支：
   - `scroll`：`container`（`ref` 或坐标 `{x,y}`）+ `direction`（`up`/`down`/`left`/`right`）+ 可选 `amount`（闭合四档 `step`/`half`/`page`/`full`，可用跨度 15%/30%/60%/85%，注入时长固定 500/450/400/300ms，最小行程 32/48/48/48px，省略为 `page`；不接受 `duration_ms`）；
   - `swipe`：`from`/`to` + 可选 `duration_ms`（50–2000，默认 300）；
   - `tap`/`long_press`：ref 目标支持 presence-aware `bubble`（默认 `true`，坐标目标禁止携带）；
   - `text`：支持 presence-aware `auto_submit`（默认 `true`）与 `submit_ref`（默认 `"enter_key"` 或 `^n[1-9][0-9]*$` ≤64 字符；`auto_submit=false` 时仍校验语法后忽略；已废除 `press_enter`）。
-- **`snap`**：仅必填 `reference`（`O…`/`P…`，≤64；拒绝自引用本次 `P`）；只读单图、不消费 `O`、不续租，成功交付顶层 `image` + 1 个 `ImageContent`。
-- **`watch`**：必填 `reference`（`O…`/`P…`，≤64；拒绝自引用本次 `P`），可选 `fps`（闭合 `0.5`/`1`/`2`，默认 `1`）与 `frames`（整数 `2–12`，默认 `6`）。在单次调用内按绝对节拍连续采样，成功返回一张带 `#1..#N` 角标的分镜 JPEG（长边 ≤`2048px`、≤`2 MiB`）与 `watch` 摘要，共 1 个 `ImageContent`；不读树、不消费 `O`、不续租。
-- **`wait_for`**：必填 `reference` 与 `timeout`（1–40s，`stable=true` 时 ≥2s），可选 `query`/`absent_query`（1–256 码点，非全空白，不可字面/折叠相同）、`stable`、`full`、`image`。验证采集整体固定预留 35 秒，宿主工具超时按 `timeout <= host_timeout - 35s` 留出余量。
-- **`keepalive`**：可选整数 `duration_minutes`（1–120，省略按 2 分钟），直接覆盖当前活动会话常规租期（可延长也可缩短；适配器如实透传，不改写成单调续租）。
-- **`shell`**：可选监管 `timeout`（1–900s，省略 60s），适配器自动继承客户端 `timeout + 150s` 超时预算；不消耗也不产出新 `O`。用于系统诊断、文件、属性或剪贴板等非 UI 场景（应用生命周期与常规交互应使用 `app` 与 `act`）。受管命令不绑定会话屏，默认作用于 display 0；确需显式定向显示时须传 `-d <display_id>`（从 `obs`、`snap` 或 `app(list)` 读取）并通过 `observe` 核验。
+- **`snap`**：仅必填 `reference`（`O…`/`P…`，≤64；拒绝自引用本次 `P`）；只读单图、不消费 `O`；引用通过准入后按 20min 续租，成功交付顶层 `image` + 1 个 `ImageContent`。
+- **`watch`**：必填 `reference`（`O…`/`P…`，≤64；拒绝自引用本次 `P`），可选 `fps`（闭合 `0.5`/`1`/`2`，默认 `1`）与 `frames`（整数 `2–12`，默认 `6`）。在单次调用内按绝对节拍连续采样，成功返回一张带 `#1..#N` 角标的分镜 JPEG（长边 ≤`2048px`、≤`2 MiB`）与 `watch` 摘要，共 1 个 `ImageContent`；不读树、不消费 `O`；引用通过准入后按 20min 续租。
+- **`wait_for`**：必填 `reference` 与 `timeout_s`（1–40s，`stable=true` 时 ≥2s；旧 `timeout` 键按未知字段拒绝），可选 `query`/`absent_query`（1–256 码点，非全空白，不可字面/折叠相同）、`stable`、`full`、`image`。验证采集整体固定预留 35 秒，宿主工具超时按 `timeout_s <= host_timeout - 35s` 留出余量。
+- **`keepalive`**：可选整数 `duration_minutes`（5–120，省略按 30 分钟），直接覆盖当前活动会话常规租期（可延长也可缩短；适配器如实透传，不改写成单调续租）。
+- **`shell`**：可选监管 `timeout_s`（1–900s，省略 60s；旧 `timeout` 键按未知字段拒绝），适配器自动继承客户端 `timeout_s + 150s` 超时预算；不消耗也不产出新 `O`。用于系统诊断、文件、属性或剪贴板等非 UI 场景（应用生命周期与常规交互应使用 `app` 与 `act`）。受管命令不绑定会话屏，默认作用于 display 0；确需显式定向显示时须传 `-d <display_id>`（从 `obs`、`snap` 或 `app(list)` 读取）并通过 `observe` 核验。
 - **`inspect`**：`query` 声明 1–256 Unicode 码点；`node` 与 `query` 互斥。
 
 ### `app` 七分支扁平矩阵
@@ -95,7 +97,7 @@ flowchart LR
 | **`both`** | 紧凑 `result v4` 文本与图片 | 完整无损 `Result` JSON（无 base64） |
 | **`structured`** | 图片（成功无图时 `[]`）；`isError=true` 时附最小 `diagnostic v1` | 完整无损 `Result` JSON（无 base64） |
 
-- **文本 vs 结构化分工**：`text`/`both` 中的 `result v4` 为上下文效率做紧凑投影，省略 `observation.quality`/`origin`/`revision`/`actionable_until`、`session.agent`、`inspection.origin`、默认 `image/jpeg` 与日期/纳秒部分，并将 `effect` 明确态投影为单行 `effect=observed`/`not_observed`（条件省略 `effect=unknown`）。`/api/*` 与 `structuredContent` 100% 保留全部审计字段与三态；base64 仅存在于 HTTP `observation.image.base64`/`image.base64` 与 MCP `ImageContent.data`。
+- **文本 vs 结构化分工**：`text`/`both` 中的 `result v4` 为上下文效率做紧凑投影，省略 `observation.quality`/`origin`/`revision`/`actionable_until`、`session.agent`、`inspection.origin`、默认 `image/jpeg` 与紧凑行内时间戳的日期/纳秒部分（`inspection` 头部与 `timeline` 保留完整 RFC 3339），并将 `effect` 明确态投影为单行 `effect=observed`/`not_observed`（条件省略 `effect=unknown`）。`/api/*` 与 `structuredContent` 100% 保留全部审计字段与三态；base64 仅存在于 HTTP `observation.image.base64`/`image.base64` 与 MCP `ImageContent.data`。
 - **`structured` 错误辅助（`diagnostic v1`）**：以 `diagnostic v1 is_error=true` 开头、`end diagnostic` 结束，仅摘要操作号、状态、outcome、phase、恢复与等待耗时等解释字段（不展开 `app` 列表、不包含 `wait.matched`；`watch` 的非图像摘要字段保留）。
 
 ### `isError` 判定口径
@@ -164,7 +166,7 @@ end result
 | `image.media_type` / `observation.image.media_type` | 省略 | 仅 `image/jpeg`；非 JPEG 写 `media=<type>` |
 | `session.agent` | 始终省略 | 单一固定 Agent 名 |
 | `inspection.origin` | 始终省略 | 补看块头已带 `observation=<O>` |
-| 所有时间戳 | 截断为 UTC `HH:MM:SS` | 秒级时序足够；非 RFC3339 原样保留或走 `json v1` |
+| 紧凑行内时间戳（`image`/`session`/`obs`/`app`） | 截断为结构化值自带的本地钟面 `HH:MM:SS` | 结构化值已含手机 UTC 偏移；秒级时序足够；非 RFC3339 原样保留或走 `json v1`；`inspection` 头部与 `timeline` 保留完整 RFC 3339（含偏移） |
 
 <details>
 <summary>展开查看：词法规则、双引号转义与 json v1 兜底规范</summary>
@@ -316,7 +318,7 @@ end timeline
 ```
 
 - `shell v2` 头行按 `termination`、`exit_code`、`truncated`、`output_bytes`（可选 `output_encoding=json`）顺序输出。`output_bytes` 为 `null`（未取到）或 `0`（已知空）时无正文；正整数时紧跟恰好 `output_bytes` 字节原始输出（含控制字符/C1/`Cf`/`\r`/`U+2028`/`U+2029` 时改用 `output_encoding=json` 单行严格 JSON 字符串）。可选后跟 `output_error <canonical JSON>`。
-- `shell` 可选 `timeout`（1–900s，省略 60s），调用方应留足工作位 `timeout + 90s`、HTTP 写期限 `timeout + 110s` 与适配器等待 `timeout + 150s` 余量。
+- `shell` 可选 `timeout_s`（1–900s，省略 60s），调用方应留足工作位 `timeout_s + 90s`、HTTP 写期限 `timeout_s + 110s` 与适配器等待 `timeout_s + 150s` 余量。
 
 ---
 
@@ -350,5 +352,5 @@ end timeline
 ## 6. 配置与运行
 
 - 控制 App 在 `files/self-deploy/mcp-config.json` 中自动维护适配配置（`service.base_url="http://127.0.0.1:18880"`、`http.listen="127.0.0.1:18882"`、`allowed_origins=[]`），密钥管理与轮换见 [手机侧运维](phone-operations.md)。
-- 宿主工具超时必须覆盖服务端 35 秒验证采集预留（`timeout <= host_timeout - 35s`）。
+- 宿主工具超时必须覆盖服务端 35 秒验证采集预留（`timeout_s <= host_timeout - 35s`）。
 - Windows 独立探针校验目录、说明与闭环命令见 [运行手册 §6](runbook.md#6-windows-独立探针)。

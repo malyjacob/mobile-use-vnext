@@ -83,7 +83,7 @@ func TestWaitForPureSleepPublishesTimeoutFrame(t *testing.T) {
 	before := h.device.captureCount()
 	started := time.Now()
 	result, apiErr := h.engine.WaitFor(context.Background(), "agent", "",
-		&protocol.WaitForRequest{Reference: reference, Timeout: 1})
+		&protocol.WaitForRequest{Reference: reference, TimeoutSeconds: 1})
 	if apiErr != nil {
 		t.Fatalf("wait_for rejected: %v", apiErr)
 	}
@@ -126,7 +126,7 @@ func TestWaitForQueryHitReusesCandidateFrame(t *testing.T) {
 	started := time.Now()
 	result, apiErr := h.engine.WaitFor(context.Background(), "agent", "",
 		&protocol.WaitForRequest{
-			Reference: reference, Query: "完成", HasQuery: true, Timeout: 10,
+			Reference: reference, Query: "完成", HasQuery: true, TimeoutSeconds: 10,
 		})
 	if apiErr != nil {
 		t.Fatalf("wait_for rejected: %v", apiErr)
@@ -178,7 +178,7 @@ func TestWaitForConditionCue(t *testing.T) {
 			// The three frames have short labels, three controls, and no ProgressBar.
 			h.device.scriptCaptures(markerCapture("开始"), markerCapture("完成"), markerCapture("更新"))
 			result, apiErr := h.engine.WaitFor(context.Background(), "agent", "",
-				&protocol.WaitForRequest{Reference: reference, Query: tc.query, HasQuery: true, Timeout: 10, Full: true})
+				&protocol.WaitForRequest{Reference: reference, Query: tc.query, HasQuery: true, TimeoutSeconds: 10, Full: true})
 			if apiErr != nil {
 				t.Fatalf("wait_for rejected: %v", apiErr)
 			}
@@ -203,7 +203,7 @@ func TestWaitForStableNeedsThreeConsecutiveFrames(t *testing.T) {
 		markerCapture("阶段二"), markerCapture("阶段二"), markerCapture("阶段二"))
 	before := h.device.captureCount()
 	result, apiErr := h.engine.WaitFor(context.Background(), "agent", "",
-		&protocol.WaitForRequest{Reference: reference, Timeout: 15, Stable: true})
+		&protocol.WaitForRequest{Reference: reference, TimeoutSeconds: 15, Stable: true})
 	if apiErr != nil {
 		t.Fatalf("wait_for rejected: %v", apiErr)
 	}
@@ -257,7 +257,7 @@ func TestWaitForAbsentQueryIgnoresTransitionFrame(t *testing.T) {
 	before := h.device.captureCount()
 	result, apiErr := h.engine.WaitFor(context.Background(), "agent", "",
 		&protocol.WaitForRequest{
-			Reference: reference, AbsentQuery: "加载中", HasAbsentQuery: true, Timeout: 10,
+			Reference: reference, AbsentQuery: "加载中", HasAbsentQuery: true, TimeoutSeconds: 10,
 		})
 	if apiErr != nil {
 		t.Fatalf("wait_for rejected: %v", apiErr)
@@ -291,7 +291,7 @@ func TestWaitForMaxSamplesGuardReportsTimeout(t *testing.T) {
 	before := h.device.captureCount()
 	result, apiErr := h.engine.WaitFor(context.Background(), "agent", "",
 		&protocol.WaitForRequest{
-			Reference: reference, Query: "永不出现", HasQuery: true, Timeout: 20,
+			Reference: reference, Query: "永不出现", HasQuery: true, TimeoutSeconds: 20,
 		})
 	if apiErr != nil {
 		t.Fatalf("wait_for rejected: %v", apiErr)
@@ -338,7 +338,7 @@ func TestWaitForFrameTimeoutStaysTransient(t *testing.T) {
 	h.device.scriptCaptures(captureStep(slowThenPage))
 	result, apiErr := h.engine.WaitFor(context.Background(), "agent", "",
 		&protocol.WaitForRequest{
-			Reference: reference, Query: "OK", HasQuery: true, Timeout: 1,
+			Reference: reference, Query: "OK", HasQuery: true, TimeoutSeconds: 1,
 		})
 	if apiErr != nil {
 		t.Fatalf("wait_for rejected: %v", apiErr)
@@ -368,7 +368,7 @@ func TestWaitForProbesDisplayAfterRepeatedFailures(t *testing.T) {
 	h.device.scriptCaptures(failingCapture())
 	result, apiErr := h.engine.WaitFor(context.Background(), "agent", "",
 		&protocol.WaitForRequest{
-			Reference: reference, Query: "目标", HasQuery: true, Timeout: 20,
+			Reference: reference, Query: "目标", HasQuery: true, TimeoutSeconds: 20,
 		})
 	if apiErr != nil {
 		t.Fatalf("wait_for rejected: %v", apiErr)
@@ -391,7 +391,7 @@ func TestWaitForRefusesExpiredSessionWithoutRenewal(t *testing.T) {
 	h.engine.session.ExpiresAt = expired
 	h.engine.mu.Unlock()
 	result, apiErr := h.engine.WaitFor(context.Background(), "agent", "",
-		&protocol.WaitForRequest{Reference: start.Observation.ID, Timeout: 5})
+		&protocol.WaitForRequest{Reference: start.Observation.ID, TimeoutSeconds: 5})
 	if apiErr != nil {
 		t.Fatalf("wait_for rejected at the boundary: %v", apiErr)
 	}
@@ -418,7 +418,7 @@ func TestWaitForRenewsLeaseInsideAdmission(t *testing.T) {
 	h.engine.session.ExpiresAt = short
 	h.engine.mu.Unlock()
 	result, apiErr := h.engine.WaitFor(context.Background(), "agent", "",
-		&protocol.WaitForRequest{Reference: start.Observation.ID, Timeout: 1})
+		&protocol.WaitForRequest{Reference: start.Observation.ID, TimeoutSeconds: 1})
 	if apiErr != nil {
 		t.Fatalf("wait_for rejected: %v", apiErr)
 	}
@@ -441,7 +441,7 @@ func TestWaitForClientDisconnectReleasesWorkPosition(t *testing.T) {
 	done := make(chan *protocol.Result, 1)
 	go func() {
 		result, _ := h.engine.WaitFor(ctx, "agent", "",
-			&protocol.WaitForRequest{Reference: start.Observation.ID, Timeout: 30})
+			&protocol.WaitForRequest{Reference: start.Observation.ID, TimeoutSeconds: 30})
 		done <- result
 	}()
 	deadline := time.Now().Add(2 * time.Second)
@@ -494,7 +494,7 @@ func TestWaitForRefusesBusyDevice(t *testing.T) {
 		h.engine.mu.Unlock()
 	}()
 	result, apiErr := h.engine.WaitFor(context.Background(), "agent", "",
-		&protocol.WaitForRequest{Reference: reference, Timeout: 5})
+		&protocol.WaitForRequest{Reference: reference, TimeoutSeconds: 5})
 	if apiErr != nil {
 		t.Fatalf("wait_for rejected at the boundary: %v", apiErr)
 	}
@@ -508,7 +508,7 @@ func TestWaitForRejectsFoldedContradiction(t *testing.T) {
 	result, apiErr := h.engine.WaitFor(context.Background(), "agent", "",
 		&protocol.WaitForRequest{
 			Reference: reference, Query: "Loading", HasQuery: true,
-			AbsentQuery: "loading", HasAbsentQuery: true, Timeout: 5,
+			AbsentQuery: "loading", HasAbsentQuery: true, TimeoutSeconds: 5,
 		})
 	if apiErr != nil {
 		t.Fatalf("wait_for rejected: %v", apiErr)
@@ -531,7 +531,7 @@ func TestWaitForPReferenceForcesFullTree(t *testing.T) {
 		t.Fatalf("observe: %v %+v", apiErr, observed)
 	}
 	result, apiErr := h.engine.WaitFor(context.Background(), "agent", "Pwait",
-		&protocol.WaitForRequest{Reference: "Pobserve", Timeout: 1})
+		&protocol.WaitForRequest{Reference: "Pobserve", TimeoutSeconds: 1})
 	if apiErr != nil {
 		t.Fatalf("wait_for rejected: %v", apiErr)
 	}
@@ -547,7 +547,7 @@ func TestWaitForPReferenceForcesFullTree(t *testing.T) {
 func TestWaitForStatusReplayKeepsWaitFact(t *testing.T) {
 	h, reference := waitForTestHarness(t)
 	result, apiErr := h.engine.WaitFor(context.Background(), "agent", "Pwait",
-		&protocol.WaitForRequest{Reference: reference, Timeout: 1})
+		&protocol.WaitForRequest{Reference: reference, TimeoutSeconds: 1})
 	if apiErr != nil {
 		t.Fatalf("wait_for rejected: %v", apiErr)
 	}
@@ -580,7 +580,7 @@ func TestWaitForImageReuseKeepsCandidateSpan(t *testing.T) {
 	result, apiErr := h.engine.WaitFor(context.Background(), "agent", "",
 		&protocol.WaitForRequest{
 			Reference: start.Observation.ID, Query: "完成", HasQuery: true,
-			Timeout: 10, Image: true,
+			TimeoutSeconds: 10, Image: true,
 		})
 	if apiErr != nil {
 		t.Fatalf("wait_for rejected: %v", apiErr)
@@ -702,7 +702,7 @@ func TestWaitForTimeoutReusesLatestFreshFrame(t *testing.T) {
 	before := h.device.captureCount()
 	result, apiErr := h.engine.WaitFor(context.Background(), "agent", "",
 		&protocol.WaitForRequest{
-			Reference: reference, Query: "永不出现", HasQuery: true, Timeout: 1,
+			Reference: reference, Query: "永不出现", HasQuery: true, TimeoutSeconds: 1,
 		})
 	if apiErr != nil {
 		t.Fatalf("wait_for rejected: %v", apiErr)
@@ -753,7 +753,7 @@ func TestWaitForMaxSamplesReusesLatestFreshFrame(t *testing.T) {
 	before := h.device.captureCount()
 	result, apiErr := h.engine.WaitFor(context.Background(), "agent", "",
 		&protocol.WaitForRequest{
-			Reference: reference, Query: "永不出现", HasQuery: true, Timeout: 20,
+			Reference: reference, Query: "永不出现", HasQuery: true, TimeoutSeconds: 20,
 		})
 	if apiErr != nil {
 		t.Fatalf("wait_for rejected: %v", apiErr)
@@ -812,7 +812,7 @@ func TestWaitForLatestSuccessFollowedByFailureCapturesTerminalFrame(t *testing.T
 	before := h.device.captureCount()
 	result, apiErr := h.engine.WaitFor(context.Background(), "agent", "",
 		&protocol.WaitForRequest{
-			Reference: reference, Query: "永不出现", HasQuery: true, Timeout: 1,
+			Reference: reference, Query: "永不出现", HasQuery: true, TimeoutSeconds: 1,
 		})
 	if apiErr != nil {
 		t.Fatalf("wait_for rejected: %v", apiErr)
@@ -857,7 +857,7 @@ func TestWaitForFailureThenSuccessReusesLastSuccess(t *testing.T) {
 	before := h.device.captureCount()
 	result, apiErr := h.engine.WaitFor(context.Background(), "agent", "",
 		&protocol.WaitForRequest{
-			Reference: reference, Query: "永不出现", HasQuery: true, Timeout: 20,
+			Reference: reference, Query: "永不出现", HasQuery: true, TimeoutSeconds: 20,
 		})
 	if apiErr != nil {
 		t.Fatalf("wait_for rejected: %v", apiErr)
@@ -887,7 +887,7 @@ func TestWaitForNeverSuccessfulPollsReadOneTerminalFrame(t *testing.T) {
 	before := h.device.captureCount()
 	result, apiErr := h.engine.WaitFor(context.Background(), "agent", "",
 		&protocol.WaitForRequest{
-			Reference: reference, Query: "永不出现", HasQuery: true, Timeout: 1,
+			Reference: reference, Query: "永不出现", HasQuery: true, TimeoutSeconds: 1,
 		})
 	if apiErr != nil {
 		t.Fatalf("wait_for rejected: %v", apiErr)
@@ -927,7 +927,7 @@ func TestWaitForStaleAtSelectionCapturesTerminalFrame(t *testing.T) {
 	before := h.device.captureCount()
 	result, apiErr := h.engine.WaitFor(context.Background(), "agent", "",
 		&protocol.WaitForRequest{
-			Reference: reference, Query: "永不出现", HasQuery: true, Timeout: 1,
+			Reference: reference, Query: "永不出现", HasQuery: true, TimeoutSeconds: 1,
 		})
 	if apiErr != nil {
 		t.Fatalf("wait_for rejected: %v", apiErr)
@@ -972,7 +972,7 @@ func TestWaitForTerminalReuseStaleAtCommitPublishesNothing(t *testing.T) {
 	result, apiErr := h.engine.WaitFor(context.Background(), "agent", "",
 		&protocol.WaitForRequest{
 			Reference: start.Observation.ID, Query: "永不出现", HasQuery: true,
-			Timeout: 5, Image: true,
+			TimeoutSeconds: 5, Image: true,
 		})
 	if apiErr != nil {
 		t.Fatalf("wait_for rejected: %v", apiErr)
@@ -1026,7 +1026,7 @@ func TestWaitForTerminalReuseKeepsImagePartialIndependent(t *testing.T) {
 	result, apiErr := h.engine.WaitFor(context.Background(), "agent", "",
 		&protocol.WaitForRequest{
 			Reference: start.Observation.ID, Query: "永不出现", HasQuery: true,
-			Timeout: 20, Image: true,
+			TimeoutSeconds: 20, Image: true,
 		})
 	if apiErr != nil {
 		t.Fatalf("wait_for rejected: %v", apiErr)
@@ -1081,7 +1081,7 @@ func TestWaitForTerminalReuseCommitGateRefusesDisplayChange(t *testing.T) {
 		result, _ := h.engine.WaitFor(context.Background(), "agent", "",
 			&protocol.WaitForRequest{
 				Reference: start.Observation.ID, Query: "永不出现", HasQuery: true,
-				Timeout: 5, Image: true,
+				TimeoutSeconds: 5, Image: true,
 			})
 		done <- result
 	}()
@@ -1152,7 +1152,7 @@ func TestWaitForTerminalReuseCommitGateRefusesRevocation(t *testing.T) {
 		result, _ := h.engine.WaitFor(ctx, "agent", "",
 			&protocol.WaitForRequest{
 				Reference: start.Observation.ID, Query: "永不出现", HasQuery: true,
-				Timeout: 5, Image: true,
+				TimeoutSeconds: 5, Image: true,
 			})
 		done <- result
 	}()

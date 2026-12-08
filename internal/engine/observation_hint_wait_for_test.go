@@ -130,7 +130,7 @@ func TestWaitForTerminalSparseFrameKeepsVisual(t *testing.T) {
 
 			result, apiErr := h.engine.WaitFor(context.Background(), "agent", "",
 				&protocol.WaitForRequest{
-					Reference: start.Observation.ID, Timeout: 10, Stable: true,
+					Reference: start.Observation.ID, TimeoutSeconds: 10, Stable: true,
 					Image: tc.image,
 				})
 			if apiErr != nil {

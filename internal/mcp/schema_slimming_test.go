@@ -33,7 +33,7 @@ func TestDiscoverySchemaStructureBaseline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const baseline = "4cb4cc65faf77577814fc61701de570bc046de2d402058f37b4685ba5271befa"
+	const baseline = "ee5faf9574d65ee10316c7265eaa0856dace529c80fb6d64c5de6fac6f19c2bd"
 	if got := fmt.Sprintf("%x", sha256.Sum256(wire)); got != baseline {
 		t.Fatalf("catalog structure digest = %s, want %s", got, baseline)
 	}

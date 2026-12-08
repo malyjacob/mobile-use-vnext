@@ -123,7 +123,6 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 		op.TextStageAutoSubmit = req.Operation.EffectiveAutoSubmit()
 		e.initTextStageLocked(op, session)
 	}
-	e.touchSessionLocked(time.Now())
 	// The composite text branch keeps one session for the whole flow. Snapshot
 	// the locked session before unlocking so control sync cannot mutate Display
 	// under it; the rest of the engine already works from sessionForWork copies.
@@ -590,6 +589,9 @@ func (e *Engine) claimObservationLocked(op *operationState, agent string, work *
 	if obs.Full && work.Kind == WorkAct {
 		e.confirmBaselineLocked(obs)
 	}
+	// The one-way claim is the successful admission point of act and of every
+	// mutating app kind; it fills the ordinary activity window exactly once.
+	e.extendSessionLocked(now, e.cfg.ActivityLeaseDuration)
 	return nil
 }
 

@@ -225,7 +225,7 @@ func TestKeepaliveDurationRequests(t *testing.T) {
 		body    string
 	}{
 		{"omitted", 0, `{"reference":"O1"}`},
-		{"minimum", 1, `{"reference":"O1","duration_minutes":1}`},
+		{"minimum", 5, `{"reference":"O1","duration_minutes":5}`},
 		{"maximum", 120, `{"reference":"O1","duration_minutes":120}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -260,7 +260,7 @@ func TestKeepaliveInvalidDurationDoesNotSend(t *testing.T) {
 	}))
 	defer server.Close()
 	client := newTestClient(t, server.URL)
-	for _, minutes := range []int{-1, 0, 121} {
+	for _, minutes := range []int{-1, 0, 4, 121} {
 		response, err := client.KeepaliveWithDuration(context.Background(), "O1", minutes, WithOperationID("Pinvalid-duration"))
 		clientErr := requireClientError(t, err)
 		if response != nil || clientErr.Code != protocol.CodeInvalidRequest || clientErr.Transport ||
@@ -2960,7 +2960,7 @@ func TestShellWaitBudgetDerivesFromRequestTimeout(t *testing.T) {
 
 	client, deadline := testClientWithDeadline(t, server.URL)
 	if _, err := client.Shell(context.Background(), &protocol.ShellRequest{
-		Reference: "O1", Command: "sleep 5", Timeout: 5, HasTimeout: true,
+		Reference: "O1", Command: "sleep 5", TimeoutSeconds: 5, HasTimeoutSeconds: true,
 	}); err != nil {
 		t.Fatalf("Shell: %v", err)
 	}
@@ -2988,7 +2988,7 @@ func TestExplicitClientTimeoutWinsForShell(t *testing.T) {
 		config.Timeout = 2 * time.Second
 	})
 	if _, err := client.Shell(context.Background(), &protocol.ShellRequest{
-		Reference: "O1", Command: "sleep 5", Timeout: 120, HasTimeout: true,
+		Reference: "O1", Command: "sleep 5", TimeoutSeconds: 120, HasTimeoutSeconds: true,
 	}); err != nil {
 		t.Fatalf("Shell: %v", err)
 	}

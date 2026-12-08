@@ -22,7 +22,7 @@ The 14 tools fall into 4 groups:
 
 **Strict JSON & Reference Rules:**
 - **Never send explicit `null`** for optional fields, and **never include fields from another `act` `operation.type`**. Omit unused fields completely.
-- `O...` (first token on `obs`, ~60s input window) is consumed one-way by `act` and mutating `app` calls (`open`, `claim`, `handoff`, `close`, `kill`). Pre-claim rejections keep `O` valid.
+- `O...` (first token on `obs`, ~15 min input window) is consumed one-way by `act` and mutating `app` calls (`open`, `claim`, `handoff`, `close`, `kill`). Pre-claim rejections keep `O` valid.
 - `P...` (`op=...` or `session.origin`) identifies an operation/session. Pass an active `O` or `P` to `observe`, `wait_for`, `snap`, `watch`, `keepalive`, `shell`, `end`, `app(list)`, `status`, and `diagnose`.
 
 ---
@@ -70,7 +70,7 @@ Choose the lightest visual mode that answers your question:
 Never turn `image=true` on for every `act` by habit, and never pair `act` + `snap` when you already knew before acting that you needed the resulting screenshot.
 
 ### Playbook D: Waiting, Deltas, and Local `inspect`
-- **Waiting**: Use `wait_for` (`query`, `absent_query`, and/or `stable=true`, `timeout` 1–40s) instead of polling with repeated `observe` calls. `wait_for` returns a usable new `O` even on `trigger=timeout`.
+- **Waiting**: Use `wait_for` (`query`, `absent_query`, and/or `stable=true`, `timeout_s` 1–40s) instead of polling with repeated `observe` calls. `wait_for` returns a usable new `O` even on `trigger=timeout`.
 - **Keep `full=false` by default**: Delta trees carry every UI change, and the server automatically falls back to `full` whenever a baseline is missing or delta is not smaller. `full=true` is **not** fresher or more detailed—set `full=true` only once if the referenced `base` full tree was evicted from your context.
 - **Avoid redundant `observe`**: `start`, `act`, mutating `app` calls, and `wait_for` already return the latest `O`. Call `observe` only when you need a new tree without acting or waiting.
 - **Always narrow `inspect`**: When a label shows `truncated=true`, or you need exact `[l,t,r,b]` bounds or hidden details, call `inspect` with `"node": "n<ref>"` or `"query": "<substring>"`. Avoid calling `inspect` with only `reference`, which dumps the entire detailed tree (up to 128 KiB).
@@ -78,7 +78,7 @@ Never turn `image=true` on for every `act` by habit, and never pair `act` + `sna
 ### Playbook E: Human-in-the-Loop Escape (Login, CAPTCHA, Biometrics, Payments)
 Never brute-force login credentials, `protected=true` password fields, CAPTCHAs/anti-bot challenges, 2FA, biometric prompts, or payment confirmations. Hand the screen to the user cleanly:
 
-1. **Extend the lease first**: Call `keepalive({"reference": "<O or P>", "duration_minutes": 15})` (or up to 30+ min) so the session does not expire while waiting on the user.
+1. **Extend the lease first**: Call `keepalive({"reference": "<O or P>", "duration_minutes": 30})` (or more) so the session does not expire while waiting on the user.
 2. **Move the app to the primary display (virtual mode only)**:
    - Call `app({"kind": "handoff", "reference": "<ready O>", "target": {"app": "<package>"}, "restore_foreground": true})` (or `{"task_id": <id>}`).
    - `restore_foreground=true` best-effort brings the handed-off task to the primary foreground unless the user is already in another app.
@@ -87,9 +87,9 @@ Never brute-force login credentials, `protected=true` password fields, CAPTCHAs/
 4. **Resume once the user confirms**: In virtual mode, call `app({"kind": "list", "reference": "<O or P>", "scope": "primary"})` and `app({"kind": "claim", ...})` to bring the task back, or call `observe` in primary mode.
 
 ### Playbook F: Proactive Lease Management & Clean Teardown
-- **Lease mechanics**: `start` grants 5 min. Device work extends remaining lease to `>=2 min`. **Read-only calls (`status`, `inspect`, `diagnose`, `snap`, `watch`, `app find/list`) and thinking/tool pauses do NOT renew the lease.**
-- Call `keepalive(reference, duration_minutes=10..30)` (supports 1–120 min) **before** long reasoning, multi-step read-only analysis, cross-tool work, or waiting on the user.
-- Note that `keepalive` **overwrites** the deadline from now (calling it with default `2` can shorten an existing longer lease) and does not extend `O`'s ~60s input window.
+- **Lease mechanics**: `start` grants 30 min. Accepted device work, plus a read-only call whose explicit `O`/`P` locates the active session, extends the lease to `>=20 min`: `status`/`diagnose` at reference resolution, `snap`/`watch`/`app list` after work admission, `inspect` after the tree read succeeds. Rejected admission, a failed `inspect` read, or a reference that does not locate the active session does NOT renew. **`app find`, `notify`, `status({})`, `diagnose({})` and thinking/tool pauses do NOT renew the lease.**
+- Call `keepalive(reference, duration_minutes=30..60)` (supports 5–120 min) **before** long reasoning, multi-step read-only analysis, cross-tool work, or waiting on the user if you will not make an explicit `O`/`P` read.
+- Note that `keepalive` **overwrites** the deadline from now (calling it with default `30` can shorten an existing longer lease) and does not extend `O`'s ~15 min input window.
 - **Teardown**: Call `end({"reference": "<O or P>"})` when finished. If virtual mode has unreturned `borrowed` tasks, `end` refuses with `end_refused_borrowed`—prefer returning them with `app(handoff)` first, or explicitly pass `"allow_borrowed": true` if discarding them is intended.
 
 ### Playbook G: Proper Boundary for `shell` & Diagnostics
@@ -138,5 +138,5 @@ end result
 | Running `am start`, `am force-stop`, `pm list`, or `input` via `shell` | Use `app` for app lifecycle and `act` for UI actions |
 | Tapping an input box, calling `act(text)`, then sending `key(ENTER)` | One `act(text)` auto-focuses, writes, verifies, and submits by default |
 | Brute-forcing login, CAPTCHA, or `protected=true` fields | `keepalive` -> `app(handoff, restore_foreground=true)` -> `notify` -> `app(claim)` after user finishes |
-| Letting a session expire during long thinking or read-only checks | Proactively call `keepalive(reference, duration_minutes=10..30)` beforehand |
+| Letting a session expire during long thinking or read-only checks | Proactively call `keepalive(reference, duration_minutes=30..60)` beforehand |
 | Sending `"query": null` or mixing `scroll`/`swipe`/`text` fields in `act` | Omit all unused optional and non-branch fields |

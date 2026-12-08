@@ -35,13 +35,13 @@ func TestServerInstructionsAreCallerOriented(t *testing.T) {
 		t.Fatalf("callerGuide occurrences = %d, want 1", got)
 	}
 	for _, required := range []string{
-		"start({})", "status({})", "can_start=false", "5-min session", ">=2 min", "read-only calls", "Call end",
-		"blank/black screen (fg=none)", "keepalive(reference, duration_minutes=10..30)",
+		"start({})", "status({})", "can_start=false", "30-min session", ">=20 min", "read-only call that passes an explicit O/P", "Call end",
+		"blank/black screen (fg=none)", "keepalive(reference, duration_minutes=30..60)",
 		"Core loop:", "Never use shell to run am start", "Prefer {ref}",
 		"Images on demand:", "image=false by default", "snap(O)", "watch",
 		"Keep full=false by default", "node=\"n<ref>\"", "Human-in-the-loop escape:", "app(handoff, restore_foreground=true)",
 		"never send explicit null",
-		"~60s input window", "ready O", "session.origin",
+		"~15 min input window", "ready O", "session.origin",
 		"n<ref>", "l,t,r,b", "center x,y", "@ matches nearest ancestor", "- is unknown",
 		"!tap/!text/!swipe", "independently", "base=_72 is display shorthand only", "observe(full=true)",
 		"hint=snap", "hint=wait_for", "change=matched_base",
@@ -249,8 +249,8 @@ func TestActGuidanceDropsRetiredDetailKeys(t *testing.T) {
 func TestAppDescriptionPublishesBranchMatrix(t *testing.T) {
 	description := testDefinitionByName(t, "app").description
 	rows := []string{
-		"find | - | query | No (no session needed)",
-		"list | reference (active O/P) | scope, app | No",
+		"find | - | query | No (no session needed; no lease renewal)",
+		"list | reference (active O/P) | scope, app | No (renews the referenced active session lease)",
 		"open | reference, target.app | - | Yes",
 		"claim | reference, target | - | Yes",
 		"handoff | reference, target | restore_foreground | Yes",
@@ -331,23 +331,23 @@ func TestToolDescriptionsExcludeTreeGuide(t *testing.T) {
 func TestToolDescriptionsAreCallerOriented(t *testing.T) {
 	required := map[string][]string{
 		"start": {
-			"{}", "screen size", "O...", "obs", "blank/black screen (fg=none)", "app(find) + app(open)", "does not reset the 5-min lease", "delta", "base", "Call end",
+			"{}", "screen size", "O...", "obs", "blank/black screen (fg=none)", "app(find) + app(open)", "does not reset the 30-min lease", "delta", "base", "Call end",
 		},
 		"status": {
-			"Read-only", "no lease renewal", "does not consume O", "can_start", "O...", "P...", "diagnose",
+			"Read-only", "without renewing any lease", "renews that session lease", "does not consume O", "can_start", "O...", "P...", "diagnose",
 		},
 		"observe": {
 			"active session", "Keep full=false by default", "full=true", "delta base", "wait_ms", "wait_for", "snap",
 		},
 		"snap": {
-			"read-only screenshot", "hint=snap", "Does not read the UI tree", "consume O", "renew the lease", "act(image=true)", "watch", "omits the image",
+			"read-only screenshot", "hint=snap", "Does not read the UI tree", "consume O", "renews the active session lease", "act(image=true)", "watch", "omits the image",
 		},
 		"watch": {
 			"Read-only burst", "2-12", "0.5, 1, or 2 fps", "contact sheet", "active session O or P",
-			"No tree read", "O consumption/publication", "lease renewal", "Defaults: 1 fps, 6 frames", "snap", "omits the image",
+			"No tree read", "O consumption/publication", "renews the active session lease", "Defaults: 1 fps, 6 frames", "snap", "omits the image",
 		},
 		"wait_for": {
-			"instead of polling with observe", "1-40s", "min 2s if stable=true", "query", "absent_query", "case-insensitively", "3 consecutive", "Keep full=false by default", "trigger=timeout", "~35s",
+			"instead of polling with observe", "timeout_s is 1-40s", "min 2s if stable=true", "query", "absent_query", "case-insensitively", "3 consecutive", "Keep full=false by default", "trigger=timeout", "~35s",
 		},
 		"act": {
 			"Prefer {ref}", "Leave image=false by default", "do not enable on every act",
@@ -367,7 +367,7 @@ func TestToolDescriptionsAreCallerOriented(t *testing.T) {
 			"content_unavailable", "inspection_too_large",
 		},
 		"keepalive": {
-			"duration_minutes (1-120, default 2)", "Call proactively", "may shorten it", "does not extend O's 60s input window",
+			"duration_minutes (5-120, default 30)", "Call proactively", "may shorten it", "does not extend O's 15 min input window",
 			"session_ended/session_expired", "reference_has_no_session",
 		},
 		"end": {
@@ -384,7 +384,7 @@ func TestToolDescriptionsAreCallerOriented(t *testing.T) {
 		},
 		"shell": {
 			"non-chroot", "Do NOT use shell to bypass app or act", "Does not consume or publish O", "NOT bound to the virtual display", "default to display 0", "-d <display_id>", "observe",
-			"Non-zero exit codes still count as completed", "shell_pending/device_busy",
+			"timeout_s", "Non-zero exit codes still count as completed", "shell_pending/device_busy",
 		},
 		"diagnose": {
 			"Read-only", "never alters state", "troubleshooting repeated errors", "current active session", "coverage=record_unavailable", "status",

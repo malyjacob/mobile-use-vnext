@@ -98,9 +98,10 @@ func ValidateSource(data []byte) error {
 // encodes one JPEG. It accepts both PNG and raw RGBA_8888/RGBX_8888 screencap
 // frames. PNG colour and alpha semantics are preserved through a regular
 // decode; RGBX_8888 alpha bytes are always replaced with 0xff. The returned
-// metadata has CapturedAt from source (UTC, RFC3339), the actual output
-// width/height, MediaType=MediaTypeJPEG and no Base64 (the caller owns the
-// transport carrier). Rotation is not applied: the source must already be in
+// metadata has CapturedAt from source (RFC3339) along with the actual output
+// width/height, MediaType=MediaTypeJPEG and no Base64; the engine replaces
+// CapturedAt with the public phone-offset rendering and owns the transport
+// carrier. Rotation is not applied: the source must already be in
 // the display orientation.
 func Encode(source device.ImageSource, display device.Display, policy Policy) (*protocol.ImageMeta, []byte, error) {
 	policy, err := normalizePolicy(policy)

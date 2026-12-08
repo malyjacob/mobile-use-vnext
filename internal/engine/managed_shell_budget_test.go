@@ -38,7 +38,7 @@ func TestShellProtectionViewSettlesOnceAndKeepsLongerKeepalive(t *testing.T) {
 		result, apiErr := h.engine.Shell(context.Background(), "agent", "Pprotect",
 			&protocol.ShellRequest{
 				Reference: first.Observation.ID, Command: "sleep 30",
-				Timeout: 30, HasTimeout: true,
+				TimeoutSeconds: 30, HasTimeoutSeconds: true,
 			})
 		calls <- callResult{result: result, err: apiErr}
 	}()
@@ -52,12 +52,12 @@ func TestShellProtectionViewSettlesOnceAndKeepsLongerKeepalive(t *testing.T) {
 	if !effective.After(now.Add(25 * time.Second)) {
 		t.Fatalf("running protection = %v, want about now+30s+90s", effective.Sub(now))
 	}
-	if view == nil || view.ExpiresAt != formatTime(effective) {
+	if view == nil || view.ExpiresAt != formatTimeUTC(effective) {
 		t.Fatalf("session view = %+v, want effective expiry", view)
 	}
 
 	keepalive, apiErr := h.engine.Keepalive("agent", "Pka", &protocol.KeepaliveRequest{
-		Reference: first.Observation.ID, DurationMinutes: 5, HasDurationMinutes: true,
+		Reference: first.Observation.ID, DurationMinutes: 30, HasDurationMinutes: true,
 	})
 	if apiErr != nil {
 		t.Fatalf("Keepalive: %v", apiErr)
@@ -66,7 +66,7 @@ func TestShellProtectionViewSettlesOnceAndKeepsLongerKeepalive(t *testing.T) {
 		t.Fatal("keepalive omitted the session view")
 	}
 	keptExpiry, err := time.Parse(time.RFC3339Nano, keepalive.Session.ExpiresAt)
-	if err != nil || !keptExpiry.After(now.Add(4*time.Minute)) {
+	if err != nil || !keptExpiry.After(now.Add(29*time.Minute)) {
 		t.Fatalf("keepalive expiry = %q err=%v", keepalive.Session.ExpiresAt, err)
 	}
 
@@ -79,7 +79,7 @@ func TestShellProtectionViewSettlesOnceAndKeepsLongerKeepalive(t *testing.T) {
 	after := h.engine.session.ExpiresAt
 	effectiveAfter := h.engine.effectiveSessionExpiryLocked()
 	h.engine.mu.Unlock()
-	if after.Before(now.Add(4 * time.Minute)) {
+	if after.Before(now.Add(29 * time.Minute)) {
 		t.Fatalf("settlement overwrote a longer keepalive: %v", after.Sub(now))
 	}
 	if !effectiveAfter.Equal(after) {
@@ -101,11 +101,11 @@ func TestShellProtectionViewSettlesOnceAndKeepsLongerKeepalive(t *testing.T) {
 	fallback := h.engine.session.ExpiresAt
 	effectiveFallback := h.engine.effectiveSessionExpiryLocked()
 	h.engine.mu.Unlock()
-	if fallback.Before(settleAt.Add(110 * time.Second)) {
-		t.Fatalf("early-exit renewal = %v, want about settleAt+120s", fallback.Sub(settleAt))
+	if fallback.Before(settleAt.Add(19*time.Minute + 50*time.Second)) {
+		t.Fatalf("early-exit renewal = %v, want about settleAt+20min", fallback.Sub(settleAt))
 	}
-	if fallback.After(settleAt.Add(130 * time.Second)) {
-		t.Fatalf("early-exit renewal = %v, too far past settleAt+120s", fallback.Sub(settleAt))
+	if fallback.After(settleAt.Add(20*time.Minute + 10*time.Second)) {
+		t.Fatalf("early-exit renewal = %v, too far past settleAt+20min", fallback.Sub(settleAt))
 	}
 	if !effectiveFallback.Equal(fallback) {
 		t.Fatalf("protection survived settlement: effective=%v expires=%v", effectiveFallback, fallback)
@@ -178,8 +178,8 @@ func TestShellPostDispatchFailureRenewsOnce(t *testing.T) {
 	h.engine.mu.Lock()
 	got := h.engine.session.ExpiresAt
 	h.engine.mu.Unlock()
-	if got.Before(settleAt.Add(110 * time.Second)) || got.After(settleAt.Add(130 * time.Second)) {
-		t.Fatalf("post-dispatch failure renewal = %v, want about settleAt+120s", got.Sub(settleAt))
+	if got.Before(settleAt.Add(19*time.Minute+50*time.Second)) || got.After(settleAt.Add(20*time.Minute+10*time.Second)) {
+		t.Fatalf("post-dispatch failure renewal = %v, want about settleAt+20min", got.Sub(settleAt))
 	}
 }
 
@@ -193,7 +193,7 @@ func TestShellRunnerBudgetPassesThrough(t *testing.T) {
 	result, apiErr := h.engine.Shell(context.Background(), "agent", "Pbudget",
 		&protocol.ShellRequest{
 			Reference: first.Observation.ID, Command: "sleep 120",
-			Timeout: 120, HasTimeout: true,
+			TimeoutSeconds: 120, HasTimeoutSeconds: true,
 		})
 	if apiErr != nil || result.Outcome != OutcomeExecuted {
 		t.Fatalf("shell = %+v %v", result, apiErr)
@@ -230,7 +230,7 @@ func TestShellWorkDeadlineFreezesUncertainWithoutRevocation(t *testing.T) {
 		result, apiErr := h.engine.Shell(context.Background(), "agent", "Pdeadline",
 			&protocol.ShellRequest{
 				Reference: first.Observation.ID, Command: "sleep 60",
-				Timeout: 2, HasTimeout: true,
+				TimeoutSeconds: 2, HasTimeoutSeconds: true,
 			})
 		calls <- callResult{result: result, err: apiErr}
 	}()
@@ -283,7 +283,7 @@ func TestShellWorkDeadlineFreezesUncertainWithoutRevocation(t *testing.T) {
 		t.Fatal("work position was not released")
 	}
 	deadline := startedAt.Add(2050 * time.Millisecond)
-	if !expires.After(deadline.Add(110 * time.Second)) {
+	if !expires.After(deadline.Add(19 * time.Minute)) {
 		t.Fatalf("work-deadline settlement did not renew the lease: %v", expires.Sub(deadline))
 	}
 }

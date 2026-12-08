@@ -18,7 +18,7 @@ func doWaitForRequest(t *testing.T, server *Server, body string) *httptest.Respo
 // new route: the size gate runs before the strict decoder and before any engine
 // work.
 func TestWaitForRouteRejectsBodyOverLimit(t *testing.T) {
-	raw := `{"reference":"O1","timeout":1}`
+	raw := `{"reference":"O1","timeout_s":1}`
 	body := raw + strings.Repeat(" ", 16*1024-len(raw)+1)
 	recorder := doWaitForRequest(t, newAppTestServer(), body)
 	result := decodeAppResult(t, recorder)
@@ -42,12 +42,12 @@ func TestWaitForRouteKeepsStrictAdmission(t *testing.T) {
 		name string
 		body string
 	}{
-		{"unknown member", `{"reference":"O1","timeout":1,"wait_ms":10}`},
+		{"unknown member", `{"reference":"O1","timeout_s":1,"wait_ms":10}`},
 		{"missing timeout", `{"reference":"O1"}`},
-		{"timeout out of range", `{"reference":"O1","timeout":41}`},
-		{"stable needs two seconds", `{"reference":"O1","timeout":1,"stable":true}`},
-		{"same condition", `{"reference":"O1","timeout":5,"query":"加载","absent_query":"加载"}`},
-		{"null image", `{"reference":"O1","timeout":1,"image":null}`},
+		{"timeout_s out of range", `{"reference":"O1","timeout_s":41}`},
+		{"stable needs two seconds", `{"reference":"O1","timeout_s":1,"stable":true}`},
+		{"same condition", `{"reference":"O1","timeout_s":5,"query":"加载","absent_query":"加载"}`},
+		{"null image", `{"reference":"O1","timeout_s":1,"image":null}`},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -83,7 +83,7 @@ func TestWaitForRouteReservesDeliverySlot(t *testing.T) {
 	}
 	defer second()
 
-	recorder := doWaitForRequest(t, server, `{"reference":"O1","timeout":1}`)
+	recorder := doWaitForRequest(t, server, `{"reference":"O1","timeout_s":1}`)
 	if recorder.Code != http.StatusServiceUnavailable {
 		t.Fatalf("status = %d, want 503", recorder.Code)
 	}
@@ -98,7 +98,7 @@ func TestWaitForRouteReservesDeliverySlot(t *testing.T) {
 func TestWaitForRouteRequiresExactContract(t *testing.T) {
 	server := newAppTestServer()
 	request := httptest.NewRequest(http.MethodPost, "/api/wait_for",
-		strings.NewReader(`{"reference":"O1","timeout":1}`))
+		strings.NewReader(`{"reference":"O1","timeout_s":1}`))
 	request.Header.Set("Authorization", "Bearer "+appTestToken)
 	request.Header.Set(ContractHeader, "11")
 	recorder := httptest.NewRecorder()

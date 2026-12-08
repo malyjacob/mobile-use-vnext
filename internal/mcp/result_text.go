@@ -315,7 +315,9 @@ func (w *resultV4Writer) fallback(path string, raw []byte) {
 	w.line("json v1 path=" + quoteResult(path) + " value=" + compactResultJSON(raw))
 }
 
-// resultV4Time truncates one RFC3339/RFC3339Nano timestamp to UTC HH:MM:SS.
+// resultV4Time truncates one RFC3339/RFC3339Nano timestamp to its own
+// wall-clock HH:MM:SS. The structured value already carries the phone offset,
+// so the compact text keeps that local clock face instead of converting to UTC.
 // An unparseable value is kept verbatim only when it is a safe token; callers
 // fall back to json v1 otherwise.
 func resultV4Time(value string) (string, bool) {
@@ -323,10 +325,10 @@ func resultV4Time(value string) (string, bool) {
 		return "", false
 	}
 	if parsed, err := time.Parse(time.RFC3339Nano, value); err == nil {
-		return parsed.UTC().Format("15:04:05"), true
+		return parsed.Format("15:04:05"), true
 	}
 	if parsed, err := time.Parse(time.RFC3339, value); err == nil {
-		return parsed.UTC().Format("15:04:05"), true
+		return parsed.Format("15:04:05"), true
 	}
 	if resultToken(value) {
 		return value, true

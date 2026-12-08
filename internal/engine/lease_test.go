@@ -22,14 +22,14 @@ func leaseExpiry(t *testing.T, result *protocol.Result) time.Time {
 	return expires
 }
 
-func TestStartInitialLeaseFiveMinutes(t *testing.T) {
+func TestStartInitialLeaseThirtyMinutes(t *testing.T) {
 	h := newHarnessWithClock(t, false)
 	before := time.Now()
 	result := h.startSession()
 	after := time.Now()
 	expires := leaseExpiry(t, result)
-	if expires.Before(before.Add(5*time.Minute)) || expires.After(after.Add(5*time.Minute)) {
-		t.Fatalf("start expiry %v is outside five-minute application window [%v, %v]", expires, before, after)
+	if expires.Before(before.Add(30*time.Minute)) || expires.After(after.Add(30*time.Minute)) {
+		t.Fatalf("start expiry %v is outside thirty-minute application window [%v, %v]", expires, before, after)
 	}
 }
 
@@ -37,7 +37,7 @@ func TestKeepaliveDefaultCanShortenLease(t *testing.T) {
 	h := newHarnessWithClock(t, false)
 	start := h.startSession()
 	h.engine.mu.Lock()
-	h.engine.session.ExpiresAt = time.Now().Add(30 * time.Minute)
+	h.engine.session.ExpiresAt = time.Now().Add(60 * time.Minute)
 	inputUntil := h.engine.current.ActionableUntil
 	baseline := baselineWithID(h.engine.baselines, h.engine.activeBaselineID)
 	h.engine.mu.Unlock()
@@ -48,7 +48,7 @@ func TestKeepaliveDefaultCanShortenLease(t *testing.T) {
 		t.Fatalf("default reset rejected: result=%+v error=%v", result, apiErr)
 	}
 	expires := leaseExpiry(t, result)
-	if expires.Before(before.Add(2*time.Minute)) || expires.After(after.Add(2*time.Minute)) {
+	if expires.Before(before.Add(30*time.Minute)) || expires.After(after.Add(30*time.Minute)) {
 		t.Fatalf("default reset did not replace long lease: %v", expires)
 	}
 	h.engine.mu.Lock()
@@ -60,7 +60,7 @@ func TestKeepaliveDefaultCanShortenLease(t *testing.T) {
 }
 
 func TestKeepaliveRequestedMinutesResetThenOrdinaryActivityExtends(t *testing.T) {
-	for _, minutes := range []int{1, 2, 120} {
+	for _, minutes := range []int{5, 30, 120} {
 		h := newHarnessWithClock(t, false)
 		start := h.startSession()
 		before := time.Now()
@@ -82,7 +82,7 @@ func TestKeepaliveRequestedMinutesResetThenOrdinaryActivityExtends(t *testing.T)
 		h.engine.mu.Lock()
 		now := time.Now()
 		want := expires
-		if next := now.Add(h.engine.cfg.SessionTTL); next.After(want) {
+		if next := now.Add(h.engine.cfg.ActivityLeaseDuration); next.After(want) {
 			want = next
 		}
 		h.engine.touchSessionLocked(now)
@@ -106,7 +106,7 @@ func TestKeepaliveRejectsExplicitInvalidMinutesWithoutMutation(t *testing.T) {
 	h := newHarnessWithClock(t, false)
 	start := h.startSession()
 	before := leaseExpiry(t, start)
-	for _, minutes := range []int{-1, 0, 121} {
+	for _, minutes := range []int{-1, 0, 4, 121} {
 		result, apiErr := h.engine.Keepalive("agent", "Pinvalid-duration", &protocol.KeepaliveRequest{
 			Reference: start.OperationID, DurationMinutes: minutes, HasDurationMinutes: true,
 		})
@@ -134,11 +134,11 @@ func TestStartFirstObservationLeaseAndFailureKeepConcurrentReset(t *testing.T) {
 			h.engine.mu.Lock()
 			activatedExpiry := h.engine.session.ExpiresAt
 			h.engine.mu.Unlock()
-			if activatedExpiry.Before(time.Now().Add(4 * time.Minute)) {
-				t.Fatal("activation did not establish five-minute lease")
+			if activatedExpiry.Before(time.Now().Add(29 * time.Minute)) {
+				t.Fatal("activation did not establish the thirty-minute start lease")
 			}
 			reset, apiErr := h.engine.Keepalive("agent", "Pstart-reset", &protocol.KeepaliveRequest{
-				Reference: "Pstart-lease", DurationMinutes: 1, HasDurationMinutes: true,
+				Reference: "Pstart-lease", DurationMinutes: 5, HasDurationMinutes: true,
 			})
 			if apiErr != nil || reset.Error != nil {
 				t.Fatalf("reset during first observation rejected: %+v %v", reset, apiErr)
@@ -161,8 +161,8 @@ func TestStartFirstObservationLeaseAndFailureKeepConcurrentReset(t *testing.T) {
 			if !expires.Equal(resetExpiry) || result.Observation == nil || result.Observation.Status != "failed" {
 				t.Fatal("failed first observation renewed or rolled back concurrent reset")
 			}
-		} else if expires.Before(before.Add(5*time.Minute)) || expires.After(after.Add(5*time.Minute)) {
-			t.Fatal("successful first observation did not renew five minutes")
+		} else if expires.Before(before.Add(30*time.Minute)) || expires.After(after.Add(30*time.Minute)) {
+			t.Fatal("successful first observation did not renew the thirty-minute start lease")
 		}
 		if _, apiErr = h.engine.Start(context.Background(), "agent", "Pstart-lease"); apiErr != nil {
 			t.Fatal(apiErr)
@@ -188,7 +188,7 @@ func TestOrdinaryLeasePassesFormerHardLimit(t *testing.T) {
 	now := session.StartedAt.Add(2 * time.Hour)
 	session.ExpiresAt = now.Add(time.Second)
 	h.engine.touchSessionLocked(now)
-	if !session.ExpiresAt.Equal(now.Add(h.engine.cfg.SessionTTL)) || !sessionBeforeDeadline(session, now) {
+	if !session.ExpiresAt.Equal(now.Add(h.engine.cfg.ActivityLeaseDuration)) || !sessionBeforeDeadline(session, now) {
 		t.Fatalf("ordinary renewal still obeyed former cumulative hard limit: %v", session.ExpiresAt)
 	}
 }

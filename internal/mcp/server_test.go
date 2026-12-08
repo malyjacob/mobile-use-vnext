@@ -361,7 +361,7 @@ func TestToolCatalog(t *testing.T) {
 		"observe":   {"reference"},
 		"snap":      {"reference"},
 		"watch":     {"reference"},
-		"wait_for":  {"reference", "timeout"},
+		"wait_for":  {"reference", "timeout_s"},
 		"act":       {"reference", "operation"},
 		"inspect":   {"reference"},
 		"keepalive": {"reference"},
@@ -442,7 +442,7 @@ func TestToolCatalog(t *testing.T) {
 			if err := json.Unmarshal(schema.Properties["duration_minutes"], &duration); err != nil {
 				t.Fatalf("duration schema: %v", err)
 			}
-			if duration.Type != "integer" || duration.Minimum != 1 || duration.Maximum != 120 || duration.Default != 2 {
+			if duration.Type != "integer" || duration.Minimum != 5 || duration.Maximum != 120 || duration.Default != 30 {
 				t.Fatalf("duration schema does not match admission: %+v", duration)
 			}
 		}
@@ -656,6 +656,14 @@ func TestStrictAdmission(t *testing.T) {
 		{name: "case variant", tool: "keepalive", arguments: map[string]any{"Reference": "O1"}},
 		{name: "null duration", tool: "keepalive", arguments: map[string]any{"reference": "O1", "duration_minutes": nil}},
 		{name: "zero duration", tool: "keepalive", arguments: map[string]any{"reference": "O1", "duration_minutes": 0}},
+		{name: "duration below minimum", tool: "keepalive", arguments: map[string]any{"reference": "O1", "duration_minutes": 4}},
+		{name: "retired wait_for timeout", tool: "wait_for", arguments: map[string]any{"reference": "O1", "timeout": 1}},
+		{name: "both wait_for timeout keys", tool: "wait_for", arguments: map[string]any{"reference": "O1", "timeout": 1, "timeout_s": 1}},
+		{name: "null wait_for timeout_s", tool: "wait_for", arguments: map[string]any{"reference": "O1", "timeout_s": nil}},
+		{name: "fractional wait_for timeout_s", tool: "wait_for", arguments: map[string]any{"reference": "O1", "timeout_s": 1.5}},
+		{name: "retired shell timeout", tool: "shell", arguments: map[string]any{"reference": "O1", "command": "id", "timeout": 60}},
+		{name: "both shell timeout keys", tool: "shell", arguments: map[string]any{"reference": "O1", "command": "id", "timeout": 60, "timeout_s": 60}},
+		{name: "null shell timeout_s", tool: "shell", arguments: map[string]any{"reference": "O1", "command": "id", "timeout_s": nil}},
 		{name: "duration above maximum", tool: "keepalive", arguments: map[string]any{"reference": "O1", "duration_minutes": 121}},
 	}
 	for _, testCase := range cases {
@@ -726,8 +734,9 @@ func TestKeepaliveDurationForwarding(t *testing.T) {
 		body      string
 	}{
 		{"omitted", map[string]any{"reference": "O1"}, `{"reference":"O1"}`},
-		{"minimum", map[string]any{"reference": "O1", "duration_minutes": 1}, `{"reference":"O1","duration_minutes":1}`},
+		{"minimum", map[string]any{"reference": "O1", "duration_minutes": 5}, `{"reference":"O1","duration_minutes":5}`},
 		{"maximum", map[string]any{"reference": "O1", "duration_minutes": 120}, `{"reference":"O1","duration_minutes":120}`},
+		{"default", map[string]any{"reference": "O1", "duration_minutes": 30}, `{"reference":"O1","duration_minutes":30}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			result := callTestTool(t, session, "keepalive", tc.arguments)
@@ -1030,11 +1039,11 @@ func TestWorkToolProjections(t *testing.T) {
 		})
 		session := connectTestInMemory(t, newTestMCPServer(t, fake))
 		callTestTool(t, session, "shell", map[string]any{
-			"reference": "O1", "command": "sleep 120", "timeout": 120,
+			"reference": "O1", "command": "sleep 120", "timeout_s": 120,
 		})
 		select {
 		case body := <-seen:
-			if !strings.Contains(body, `"timeout":120`) {
+			if !strings.Contains(body, `"timeout_s":120`) {
 				t.Fatalf("shell body omitted timeout: %s", body)
 			}
 		case <-time.After(3 * time.Second):

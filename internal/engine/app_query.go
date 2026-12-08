@@ -44,7 +44,8 @@ func (e *Engine) appFind(ctx context.Context, op *operationState, req *protocol.
 		entries := append([]device.AppEntry(nil), e.appsCache.entries...)
 		capturedAt := e.appsCache.capturedAt
 		e.mu.Unlock()
-		return e.finishAppQuerySuccess(op, findView(entries, capturedAt, req, e.cfg.MaxAppsBytes))
+		return e.finishAppQuerySuccess(op, findView(entries, capturedAt, req, e.cfg.MaxAppsBytes,
+			e.publicTimeFormatterSnapshot()))
 	}
 	state, reason := e.availabilityLocked(now)
 	e.mu.Unlock()
@@ -78,12 +79,14 @@ func (e *Engine) appFind(ctx context.Context, op *operationState, req *protocol.
 		appInstance: e.app.InstanceID,
 	}
 	e.mu.Unlock()
-	return e.finishAppQuerySuccess(op, findView(entries, capturedAt, req, e.cfg.MaxAppsBytes))
+	return e.finishAppQuerySuccess(op, findView(entries, capturedAt, req, e.cfg.MaxAppsBytes,
+		e.publicTimeFormatterSnapshot()))
 }
 
 // findView filters by the literal folded query and applies the 32 KiB result
 // budget to complete entries. total always counts all matches before the budget.
-func findView(entries []device.AppEntry, capturedAt time.Time, req *protocol.AppRequest, limit int) *protocol.AppView {
+func findView(entries []device.AppEntry, capturedAt time.Time, req *protocol.AppRequest, limit int,
+	formatter publicTimeFormatter) *protocol.AppView {
 	matches := make([]device.AppEntry, 0, len(entries))
 	if !req.HasQuery || req.Query == "" {
 		matches = append(matches, entries...)
@@ -108,7 +111,7 @@ func findView(entries []device.AppEntry, capturedAt time.Time, req *protocol.App
 		return &protocol.AppView{
 			Kind: protocol.AppKindFind, Items: items, HasItems: true,
 			Total: total, HasTotal: true,
-			Truncated: appBoolPtr(count < total), CapturedAt: formatTime(capturedAt),
+			Truncated: appBoolPtr(count < total), CapturedAt: formatter.format(capturedAt),
 		}
 	}
 	view := build(total)
@@ -187,6 +190,34 @@ func (e *Engine) appList(ctx context.Context, op *operationState, req *protocol.
 	}
 	defer e.releaseWork(work)
 
+	// The reference was resolved before the work position was taken. Re-prove it
+	// and this request's work ownership under one lock before renewal, so a
+	// session that expired or was replaced in that gap never borrows the
+	// current session's lease.
+	e.mu.Lock()
+	renewNow := time.Now()
+	var relisted *sessionState
+	var reErr *protocol.APIError
+	if len(req.Reference) > 0 && req.Reference[0] == 'P' {
+		relisted, reErr = e.appListSessionByOperationLocked(op.Agent, req.Reference, renewNow)
+	} else {
+		_, relisted, reErr = e.appStaticCheckLocked(op.Agent, req.Reference, renewNow)
+	}
+	if reErr != nil {
+		e.mu.Unlock()
+		return e.finishAppQueryError(op, "admission", appKindOnly(req.Kind), reErr), nil
+	}
+	if relisted != session {
+		e.mu.Unlock()
+		return e.finishAppQueryError(op, "admission", appKindOnly(req.Kind),
+			protocol.NewError(409, protocol.CodeStopped, "原会话已撤销")), nil
+	}
+	if reErr = e.renewAdmittedActivityLocked(session, work, renewNow); reErr != nil {
+		e.mu.Unlock()
+		return e.finishAppQueryError(op, "admission", appKindOnly(req.Kind), reErr), nil
+	}
+	e.mu.Unlock()
+
 	e.setWorkPhase(work, "read")
 	all, err := e.dev.TaskList(work.Ctx)
 	if err != nil {
@@ -264,13 +295,14 @@ func (e *Engine) appList(ctx context.Context, op *operationState, req *protocol.
 			State: device.ForegroundUnknown, Reason: "foreground_unreadable",
 		}
 	}
-	view := listView(items, displayID, foregroundView, capturedAt, e.cfg.MaxAppsBytes)
+	view := listView(items, displayID, foregroundView, capturedAt, e.cfg.MaxAppsBytes,
+		e.publicTimeFormatterSnapshot())
 	return e.finishAppQuerySuccess(op, view), nil
 }
 
 // listView applies the 32 KiB budget to complete list items.
 func listView(items []protocol.AppTaskItem, displayID int, foreground *protocol.Foreground,
-	capturedAt time.Time, limit int) *protocol.AppView {
+	capturedAt time.Time, limit int, formatter publicTimeFormatter) *protocol.AppView {
 	total := len(items)
 	if limit <= 0 {
 		limit = 32 * 1024
@@ -284,7 +316,7 @@ func listView(items []protocol.AppTaskItem, displayID int, foreground *protocol.
 		return &protocol.AppView{
 			Kind: protocol.AppKindList, DisplayID: appIntPtr(displayID),
 			TaskItems: selected, HasItems: true, Total: total, HasTotal: true,
-			Truncated: appBoolPtr(count < total), CapturedAt: formatTime(capturedAt),
+			Truncated: appBoolPtr(count < total), CapturedAt: formatter.format(capturedAt),
 			Foreground: foreground,
 		}
 	}

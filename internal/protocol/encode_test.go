@@ -224,8 +224,8 @@ func TestKeepaliveDurationEncoding(t *testing.T) {
 	for _, req := range []KeepaliveRequest{
 		{Reference: "O1"},
 		{Reference: "O1", DurationMinutes: 121}, // No presence: this value is not a supplied parameter.
-		{Reference: "O1", DurationMinutes: 1, HasDurationMinutes: true},
-		{Reference: "O1", DurationMinutes: 2, HasDurationMinutes: true},
+		{Reference: "O1", DurationMinutes: 5, HasDurationMinutes: true},
+		{Reference: "O1", DurationMinutes: 30, HasDurationMinutes: true},
 		{Reference: "O1", DurationMinutes: 120, HasDurationMinutes: true},
 	} {
 		body, err := req.Encode()
@@ -244,7 +244,7 @@ func TestKeepaliveDurationEncoding(t *testing.T) {
 			t.Fatalf("duration presence/value lost: request=%+v decoded=%+v", req, decoded)
 		}
 	}
-	for _, minutes := range []int{-1, 0, 121} {
+	for _, minutes := range []int{-1, 0, 4, 121} {
 		req := &KeepaliveRequest{Reference: "O1", DurationMinutes: minutes, HasDurationMinutes: true}
 		if _, apiErr := req.EffectiveDurationMinutes(); apiErr == nil || apiErr.Code != CodeInvalidRequest {
 			t.Fatalf("explicit invalid duration %d passed direct validation: %v", minutes, apiErr)
@@ -258,44 +258,44 @@ func TestKeepaliveDurationEncoding(t *testing.T) {
 func TestShellTimeoutEncoding(t *testing.T) {
 	for _, req := range []ShellRequest{
 		{Reference: "O1", Command: "id"},
-		{Reference: "O1", Command: "id", Timeout: 1, HasTimeout: true},
-		{Reference: "O1", Command: "id", Timeout: 60, HasTimeout: true},
-		{Reference: "O1", Command: "id", Timeout: 900, HasTimeout: true},
+		{Reference: "O1", Command: "id", TimeoutSeconds: 1, HasTimeoutSeconds: true},
+		{Reference: "O1", Command: "id", TimeoutSeconds: 60, HasTimeoutSeconds: true},
+		{Reference: "O1", Command: "id", TimeoutSeconds: 900, HasTimeoutSeconds: true},
 	} {
 		body, err := req.Encode()
 		if err != nil {
 			t.Fatalf("Encode(%+v): %v", req, err)
 		}
-		if !req.HasTimeout && strings.Contains(string(body), "timeout") {
+		if !req.HasTimeoutSeconds && strings.Contains(string(body), "timeout") {
 			t.Fatalf("omitted timeout was encoded: %s", body)
 		}
 		decoded, apiErr := DecodeShell(body)
 		if apiErr != nil {
 			t.Fatalf("DecodeShell(%s): %v", body, apiErr)
 		}
-		if decoded.HasTimeout != req.HasTimeout ||
-			(req.HasTimeout && decoded.Timeout != req.Timeout) {
+		if decoded.HasTimeoutSeconds != req.HasTimeoutSeconds ||
+			(req.HasTimeoutSeconds && decoded.TimeoutSeconds != req.TimeoutSeconds) {
 			t.Fatalf("timeout presence/value lost: request=%+v decoded=%+v", req, decoded)
 		}
-		want, apiErr := req.EffectiveTimeout()
+		want, apiErr := req.EffectiveTimeoutSeconds()
 		if apiErr != nil {
 			t.Fatal(apiErr)
 		}
-		got, apiErr := decoded.EffectiveTimeout()
+		got, apiErr := decoded.EffectiveTimeoutSeconds()
 		if apiErr != nil || got != want {
 			t.Fatalf("effective timeout lost: got %d want %d err=%v", got, want, apiErr)
 		}
 	}
 	for _, timeout := range []int{-1, 0, 901} {
-		req := &ShellRequest{Reference: "O1", Command: "id", Timeout: timeout, HasTimeout: true}
-		if _, apiErr := req.EffectiveTimeout(); apiErr == nil || apiErr.Code != CodeInvalidRequest {
+		req := &ShellRequest{Reference: "O1", Command: "id", TimeoutSeconds: timeout, HasTimeoutSeconds: true}
+		if _, apiErr := req.EffectiveTimeoutSeconds(); apiErr == nil || apiErr.Code != CodeInvalidRequest {
 			t.Fatalf("explicit invalid timeout %d passed direct validation: %v", timeout, apiErr)
 		}
 		if body, err := req.Encode(); err == nil || body != nil {
 			t.Fatalf("explicit invalid timeout %d encoded: %s err=%v", timeout, body, err)
 		}
 	}
-	if got, apiErr := (&ShellRequest{Reference: "O1", Command: "id"}).EffectiveTimeout(); apiErr != nil || got != DefaultShellTimeoutSeconds {
+	if got, apiErr := (&ShellRequest{Reference: "O1", Command: "id"}).EffectiveTimeoutSeconds(); apiErr != nil || got != DefaultShellTimeoutSeconds {
 		t.Fatalf("default timeout = %d, %v", got, apiErr)
 	}
 }

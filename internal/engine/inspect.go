@@ -16,6 +16,7 @@ type inspectionSource struct {
 	id         string
 	origin     string
 	revision   int
+	epoch      int64
 	capturedAt time.Time
 	root       *protocol.Node
 }
@@ -59,11 +60,12 @@ func (e *Engine) Inspect(agent string, req *protocol.InspectRequest) (*protocol.
 	if apiErr != nil {
 		return nil, apiErr
 	}
+	formatter := e.publicTimeFormatterSnapshot()
 	view := &protocol.InspectionView{
 		ObservationID: source.id,
 		Origin:        source.origin,
 		Revision:      source.revision,
-		CapturedAt:    formatTime(source.capturedAt),
+		CapturedAt:    formatter.format(source.capturedAt),
 		View:          protocol.ViewDetailed,
 	}
 	switch {
@@ -80,6 +82,14 @@ func (e *Engine) Inspect(agent string, req *protocol.InspectRequest) (*protocol.
 			return nil, apiErr
 		}
 	}
+	// The historical material stays readable even when the session ended while
+	// the tree was traversed. Only a successful read whose source observation
+	// still belongs to this caller's current live session renews that lease.
+	e.mu.Lock()
+	if current := e.observations[source.id]; current != nil && current.SessionEpoch == source.epoch {
+		e.renewCurrentSessionLocked(e.sessionByEpochLocked(source.epoch), time.Now())
+	}
+	e.mu.Unlock()
 	return &protocol.Result{Inspection: view}, nil
 }
 
@@ -97,7 +107,7 @@ func (e *Engine) inspectionSource(agent, observationID string) (*inspectionSourc
 		return nil, protocol.NewError(409, protocol.CodeContentUnavailable, "原观察内容已不可用")
 	}
 	return &inspectionSource{
-		id: obs.ID, origin: obs.Origin, revision: obs.Revision,
+		id: obs.ID, origin: obs.Origin, revision: obs.Revision, epoch: obs.SessionEpoch,
 		capturedAt: obs.CapturedAt, root: tree.Root,
 	}, nil
 }

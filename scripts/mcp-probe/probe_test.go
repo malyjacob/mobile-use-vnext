@@ -1503,7 +1503,7 @@ func fakeClock(value string) string {
 		return value
 	}
 	if parsed, err := time.Parse(time.RFC3339Nano, value); err == nil {
-		return parsed.UTC().Format("15:04:05")
+		return parsed.Format("15:04:05")
 	}
 	return value
 }
@@ -2404,13 +2404,13 @@ func (f *fakeRecoveryService) writeObserve(writer http.ResponseWriter, request *
 // terminal frame it published.
 func (f *fakeRecoveryService) writeWait(writer http.ResponseWriter, operationID string, body []byte) {
 	var waitBody struct {
-		Reference string `json:"reference"`
-		Timeout   int    `json:"timeout"`
+		Reference      string `json:"reference"`
+		TimeoutSeconds int    `json:"timeout_s"`
 	}
 	_ = json.Unmarshal(body, &waitBody)
-	if waitBody.Timeout < 1 || waitBody.Timeout > 40 {
+	if waitBody.TimeoutSeconds < 1 || waitBody.TimeoutSeconds > 40 {
 		f.writeResult(writer, &protocol.Result{OperationID: operationID, Error: &protocol.Error{
-			Code: protocol.CodeInvalidRequest, Message: "timeout 超出允许范围",
+			Code: protocol.CodeInvalidRequest, Message: "timeout_s 超出允许范围",
 		}})
 		return
 	}
@@ -3881,5 +3881,21 @@ func TestProbeRejectsMalformedShellV2Frames(t *testing.T) {
 				t.Fatalf("malformed frame admitted:\n%s", text)
 			}
 		})
+	}
+}
+
+// TestNormalizeTimestampKeepsTheLocalClockFace proves the text/structured
+// equivalence keeps the phone offset's wall-clock value instead of converting
+// it to UTC.
+func TestNormalizeTimestampKeepsTheLocalClockFace(t *testing.T) {
+	text := map[string]any{"captured_at": "09:08:07"}
+	structured := map[string]any{"captured_at": "2026-11-18T09:08:07+08:00"}
+	normalizeTimestampField(text, "captured_at", structured, "captured_at")
+	if text["captured_at"] != structured["captured_at"] {
+		t.Fatalf("clock values differ: text=%v structured=%v", text["captured_at"], structured["captured_at"])
+	}
+	negative := map[string]any{"captured_at": "2026-11-17T19:30:00-05:00"}
+	if got := normalizeClockValue(negative["captured_at"]); got != "19:30:00" {
+		t.Fatalf("negative offset clock = %v, want 19:30:00", got)
 	}
 }

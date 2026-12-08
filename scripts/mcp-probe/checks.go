@@ -1162,7 +1162,7 @@ func integerString(value *int) string {
 // frame, and that the frozen trigger and the elapsed fact are both carried.
 func (p *probe) waitForCheck(ctx context.Context, reference string) (string, bool) {
 	projected, failure := p.call(ctx, "wait_for", map[string]any{
-		"reference": reference, "timeout": 1,
+		"reference": reference, "timeout_s": 1,
 	})
 	if failure != nil {
 		p.reporter.fail("wait_for", failure.reason, failure.fields...)

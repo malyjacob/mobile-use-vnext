@@ -109,7 +109,7 @@ func (e *Engine) WaitFor(ctx context.Context, agent, p string,
 			protocol.Invalid("query 与 absent_query 是同一条件")), nil
 	}
 
-	timeout := time.Duration(req.Timeout) * time.Second
+	timeout := time.Duration(req.TimeoutSeconds) * time.Second
 	work, forceFull, admissionErr := e.acquireWaitWork(op, agent, req.Reference, ctx, timeout)
 	if admissionErr != nil {
 		return e.finishObserveError(op, "admission", admissionErr), nil
@@ -407,6 +407,7 @@ func (e *Engine) completeWaitCapture(ctx context.Context, work *workState,
 	run *waitRun, trigger string, source waitFrameSource, forceFull bool) (*waitPublication, *protocol.APIError) {
 	const phase = "wait_for"
 	publication := &waitPublication{}
+	formatter := e.publicTimeFormatterSnapshot()
 
 	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	probe, probeErr := e.dev.ProbeDisplay(probeCtx, displayTarget(session.Display))
@@ -450,9 +451,7 @@ func (e *Engine) completeWaitCapture(ctx context.Context, work *workState,
 	if tree == nil {
 		e.encodeImage(attempt, session)
 		if attempt.meta != nil {
-			if attempt.meta.CapturedAt == "" {
-				attempt.meta.CapturedAt = formatTime(attempt.source.CapturedAt)
-			}
+			attempt.meta.CapturedAt = formatter.formatSeconds(attempt.source.CapturedAt)
 			attempt.meta.Base64 = encodeBase64(attempt.data)
 			screen := screenOf(session.Display)
 			publication.public = failedObservation(coreErr, attempt.meta, screen)
@@ -482,9 +481,7 @@ func (e *Engine) completeWaitCapture(ctx context.Context, work *workState,
 		attempt.meta.ReadOnly = false
 		attempt.meta.Screen = nil
 		attempt.meta.Error = nil
-		if attempt.meta.CapturedAt == "" {
-			attempt.meta.CapturedAt = formatTime(attempt.source.CapturedAt)
-		}
+		attempt.meta.CapturedAt = formatter.formatSeconds(attempt.source.CapturedAt)
 		attempt.meta.Base64 = encodeBase64(attempt.data)
 		image = attempt.meta
 	case req.Image:

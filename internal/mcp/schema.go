@@ -31,9 +31,9 @@ func (d toolDefinition) readOnlyHint() bool {
 // selection rules, shared syntax, and recovery boundaries without repeating
 // per-tool parameter details or internal implementation rules.
 const callerGuide = "Session & virtual display model:\n" +
-	"- Call start({}) to open a 5-min session (or reuse an active one; call status({}) only if state is unclear; never call start when can_start=false).\n" +
+	"- Call start({}) to open a 30-min session (or reuse an active one; call status({}) only if state is unclear; never call start when can_start=false).\n" +
 	"- A new virtual session starts on a blank/black screen (fg=none). That is normal, not a fault—next call app(find) + app(open) to launch an app, or app(list, scope=\"primary\") + app(claim) to borrow a primary-display task.\n" +
-	"- Lease: device work extends the lease to >=2 min; read-only calls (status, inspect, diagnose, snap, watch, app find/list) and thinking pauses do not. Before long reasoning, multi-step read-only checks, or waiting on the user, call keepalive(reference, duration_minutes=10..30) (1-120 min, overwrites deadline).\n" +
+	"- Lease: accepted device work and a read-only call that passes an explicit O/P for the active session (status, inspect, diagnose, snap, watch, app list) extend the lease to >=20 min; app find, notify, status({}), diagnose({}) and thinking pauses do not. An idle session expires after its lease. Before long reasoning, multi-step read-only checks, or waiting on the user, call keepalive(reference, duration_minutes=30..60) (5-120 min, overwrites deadline).\n" +
 	"- Call end when finished. Return borrowed tasks with app(handoff) first or pass allow_borrowed=true.\n\n" +
 	"Tool map & best practices:\n" +
 	"- Core loop: start -> app -> act -> wait_for -> end. Support tools: observe, snap, watch, inspect, keepalive, notify, shell, status, diagnose.\n" +
@@ -45,7 +45,7 @@ const callerGuide = "Session & virtual display model:\n" +
 	"- Human-in-the-loop escape: on login, protected=true passwords, CAPTCHA/anti-bot checks, biometrics, or payment confirmations, do not brute-force. In virtual mode: keepalive -> app(handoff, restore_foreground=true) -> notify (or tell the user) -> app(claim) back once done. (In primary mode, skip handoff.)\n\n" +
 	"References, strict JSON & trees:\n" +
 	"- Strict JSON: omit unused optional fields—never send explicit null or fields belonging to another act operation.type.\n" +
-	"- O... (from the obs line) identifies a UI snapshot (~60s input window). Pass a ready O to act or mutating app kinds; pass any retained O to inspect.\n" +
+	"- O... (from the obs line) identifies a UI snapshot (~15 min input window). Pass a ready O to act or mutating app kinds; pass any retained O to inspect.\n" +
 	"- P... identifies an operation (op=... or session.origin). Pass an active session O or P to observe, snap, watch, wait_for, keepalive, shell, end, app(list), or status/diagnose.\n" +
 	"- Nodes: n<ref> is the target ref; omitted role defaults to text when starting with a quote or view otherwise. root/scroll show bounds l,t,r,b; others show center x,y; @ matches nearest ancestor geometry; - is unknown.\n" +
 	"- Actions: button/input/scroll imply tap/text/swipe; !tap/!text/!swipe means that capability is missing and cannot be forced.\n" +
@@ -72,7 +72,7 @@ func ServerInstructions() string {
 var toolCatalog = []toolDefinition{
 	{
 		name:        "start",
-		description: "Open a 5-min session with {} (or reuse an active one) and return the initial UI tree, screen size, and observation ID O... (in obs) for act/app calls. A fresh virtual session normally starts on a blank/black screen (fg=none)—this is normal, not a fault; launch an app next with app(find) + app(open) or borrow a primary-display task via app(list, scope=\"primary\") + app(claim). Replaying the same request does not reset the 5-min lease. Apply subsequent delta trees independently to the full tree named by base. Call end when finished.",
+		description: "Open a 30-min session with {} (or reuse an active one) and return the initial UI tree, screen size, and observation ID O... (in obs) for act/app calls. A fresh virtual session normally starts on a blank/black screen (fg=none)—this is normal, not a fault; launch an app next with app(find) + app(open) or borrow a primary-display task via app(list, scope=\"primary\") + app(claim). Replaying the same request does not reset the 30-min lease. Apply subsequent delta trees independently to the full tree named by base. Call end when finished.",
 		schema: json.RawMessage(`{
   "type": "object",
   "properties": {},
@@ -82,7 +82,7 @@ var toolCatalog = []toolDefinition{
 	},
 	{
 		name:        "status",
-		description: "Read-only live state check (no device I/O, no lease renewal, does not consume O). Pass {} to check start readiness (can_start), O... to check snapshot usability, or P... to check operation progress, result summary, or cleanup. Use diagnose instead when troubleshooting repeated failures.",
+		description: "Read-only live state check (no device I/O, does not consume O). Pass {} to check start readiness (can_start) without renewing any lease; an explicit O... or P... that still belongs to the active session also renews that session lease. Use diagnose instead when troubleshooting repeated failures.",
 		schema: json.RawMessage(`{
   "type": "object",
   "properties": {
@@ -136,7 +136,7 @@ var toolCatalog = []toolDefinition{
 	},
 	{
 		name:        "snap",
-		description: "Take a read-only screenshot for post-hoc static verification (use on hint=snap, sparse/unchanged trees, or visual confirmation). Pass an active session O or P. Does not read the UI tree, consume O, publish a new O, or renew the lease. Prefer act(image=true) when you already expect to need a post-action screenshot, and watch for motion/animations. Replaying P or calling status(P) omits the image.",
+		description: "Take a read-only screenshot for post-hoc static verification (use on hint=snap, sparse/unchanged trees, or visual confirmation). Pass an active session O or P. Does not read the UI tree, consume O or publish a new O; the reference renews the active session lease. Prefer act(image=true) when you already expect to need a post-action screenshot, and watch for motion/animations. Replaying P or calling status(P) omits the image.",
 		schema: json.RawMessage(`{
   "type": "object",
   "properties": {
@@ -155,7 +155,7 @@ var toolCatalog = []toolDefinition{
 	},
 	{
 		name:        "wait_for",
-		description: "Wait server-side for the UI tree of an active session (O/P) to match a condition or settle—use this instead of polling with observe. timeout is 1-40s (min 2s if stable=true; final verification may add up to ~35s). query (appears) or absent_query (disappears) matches text case-insensitively and triggers if either holds; stable=true requires 3 consecutive content-steady frames (combined with queries when both are given). Keep full=false by default. Succeeds whenever a new O is published, including trigger=timeout.",
+		description: "Wait server-side for the UI tree of an active session (O/P) to match a condition or settle—use this instead of polling with observe. timeout_s is 1-40s (min 2s if stable=true; final verification may add up to ~35s). query (appears) or absent_query (disappears) matches text case-insensitively and triggers if either holds; stable=true requires 3 consecutive content-steady frames (combined with queries when both are given). Keep full=false by default. Succeeds whenever a new O is published, including trigger=timeout.",
 		schema: json.RawMessage(`{
   "type": "object",
   "properties": {
@@ -178,7 +178,7 @@ var toolCatalog = []toolDefinition{
       "maxLength": 256,
       "description": "Non-blank text to wait to disappear."
     },
-    "timeout": {
+    "timeout_s": {
       "type": "integer",
       "minimum": 1,
       "maximum": 40
@@ -198,7 +198,7 @@ var toolCatalog = []toolDefinition{
       "description": "Attach a screenshot on the final frame (default false; enable only when visual check is needed)."
     }
   },
-  "required": ["reference", "timeout"],
+  "required": ["reference", "timeout_s"],
   "additionalProperties": false
 }`),
 	},
@@ -351,7 +351,7 @@ var toolCatalog = []toolDefinition{
 	},
 	{
 		name:        "inspect",
-		description: "Read-only local lookup of a retained historical O (no capture, no lease renewal, does not consume O; often still readable after O expires). Always prefer narrowing with node=\"n<ref>\" or query=\"...\"—avoid calling without filters, which dumps the entire detailed tree (up to 128 KiB). Returns full bounds and untruncated text to expand truncated=true labels or diagnose rejected refs. node and query are mutually exclusive. On content_unavailable call observe; on inspection_too_large narrow via node or query.",
+		description: "Read-only local lookup of a retained historical O (no capture, does not consume O; a successful read renews the lease only when the O still belongs to the active session; often still readable after O expires). Always prefer narrowing with node=\"n<ref>\" or query=\"...\"—avoid calling without filters, which dumps the entire detailed tree (up to 128 KiB). Returns full bounds and untruncated text to expand truncated=true labels or diagnose rejected refs. node and query are mutually exclusive. On content_unavailable call observe; on inspection_too_large narrow via node or query.",
 		schema: json.RawMessage(`{
   "type": "object",
   "properties": {
@@ -382,7 +382,7 @@ var toolCatalog = []toolDefinition{
 	},
 	{
 		name:        "keepalive",
-		description: "Reset the active session lease to duration_minutes (1-120, default 2) from now using its O or P. Call proactively (e.g. duration_minutes=10..30) before long reasoning, multi-step read-only checks, or handoff/waiting on the user—read-only calls do not renew the lease. Overwrites the deadline (may shorten it if called with default 2) and does not extend O's 60s input window. Do not retry on session_ended/session_expired; call status on reference_has_no_session.",
+		description: "Reset the active session lease to duration_minutes (5-120, default 30) from now using its O or P. Call proactively (e.g. duration_minutes=30..60) before long reasoning, multi-step read-only checks, or handoff/waiting on the user—accepted work and read-only calls with an explicit active O/P already extend it to >=20 min. Overwrites the deadline (may shorten it) and does not extend O's 15 min input window. Do not retry on session_ended/session_expired; call status on reference_has_no_session.",
 		schema: json.RawMessage(`{
   "type": "object",
   "properties": {
@@ -395,10 +395,10 @@ var toolCatalog = []toolDefinition{
     },
     "duration_minutes": {
       "type": "integer",
-      "minimum": 1,
+      "minimum": 5,
       "maximum": 120,
-      "default": 2,
-      "description": "New lease duration in minutes from now (1-120, default 2; overwrites current deadline)."
+      "default": 30,
+      "description": "New lease duration in minutes from now (5-120, default 30; overwrites current deadline)."
     }
   },
   "required": ["reference"],
@@ -432,8 +432,8 @@ var toolCatalog = []toolDefinition{
 		name: "app",
 		description: "Discover apps, list tasks, or manage app lifecycle—always use app instead of shell for finding, opening, switching, closing, or force-stopping apps.\n" +
 			"Branch matrix (kind | required (plus kind) | optional | consumes ready O):\n" +
-			"find | - | query | No (no session needed)\n" +
-			"list | reference (active O/P) | scope, app | No\n" +
+			"find | - | query | No (no session needed; no lease renewal)\n" +
+			"list | reference (active O/P) | scope, app | No (renews the referenced active session lease)\n" +
 			"open | reference, target.app | - | Yes\n" +
 			"claim | reference, target | - | Yes\n" +
 			"handoff | reference, target | restore_foreground | Yes\n" +
@@ -528,7 +528,7 @@ var toolCatalog = []toolDefinition{
 	},
 	{
 		name:        "shell",
-		description: "Run a managed Android shell command (non-chroot) for the active session (O/P) for system diagnostics, files, properties, or clipboard. Do NOT use shell to bypass app or act (never run am start, monkey, am force-stop, pm list, or routine input commands). Does not consume or publish O. timeout is the supervised budget in seconds (1-900, default 60); set it for long commands. Commands are NOT bound to the virtual display (default to display 0; any explicit display-targeted command requires -d <display_id> from obs screen=@<id> and verification via observe). Non-zero exit codes still count as completed. On uncertain or shell_pending/device_busy, back off briefly and observe.",
+		description: "Run a managed Android shell command (non-chroot) for the active session (O/P) for system diagnostics, files, properties, or clipboard. Do NOT use shell to bypass app or act (never run am start, monkey, am force-stop, pm list, or routine input commands). Does not consume or publish O. timeout_s is the supervised budget in seconds (1-900, default 60); set it for long commands. Commands are NOT bound to the virtual display (default to display 0; any explicit display-targeted command requires -d <display_id> from obs screen=@<id> and verification via observe). Non-zero exit codes still count as completed. On uncertain or shell_pending/device_busy, back off briefly and observe.",
 		schema: json.RawMessage(`{
   "type": "object",
   "properties": {
@@ -549,7 +549,7 @@ var toolCatalog = []toolDefinition{
       "type": "boolean",
       "default": false
     },
-    "timeout": {
+    "timeout_s": {
       "type": "integer",
       "minimum": 1,
       "maximum": 900,
@@ -562,7 +562,7 @@ var toolCatalog = []toolDefinition{
 	},
 	{
 		name:        "diagnose",
-		description: "Read-only bounded failure diagnostics (never alters state or returns trees, logs, inputs, commands, or output). Use when troubleshooting repeated errors or session failures—use status for routine checks. Pass O/P to inspect that record, or {} for the current active session's error_counts and timeline (or recent records when idle). If coverage=record_unavailable, use status instead.",
+		description: "Read-only bounded failure diagnostics (never alters state or returns trees, logs, inputs, commands, or output). Use when troubleshooting repeated errors or session failures—use status for routine checks. Pass O/P to inspect that record (an explicit O/P that still belongs to the active session renews its lease), or {} for the current active session's error_counts and timeline (or recent records when idle; no renewal). If coverage=record_unavailable, use status instead.",
 		schema: json.RawMessage(`{
   "type": "object",
   "properties": {
@@ -581,7 +581,7 @@ var toolCatalog = []toolDefinition{
 	},
 	{
 		name:        "watch",
-		description: "Read-only burst capture for dynamic screens (video playback, animations, countdowns, loading transitions): 2-12 frames at 0.5, 1, or 2 fps as one numbered contact sheet. Use an active session O or P. No tree read, O consumption/publication, or lease renewal. Defaults: 1 fps, 6 frames. Use snap for a single static frame. Replay/status(P) omits the image.",
+		description: "Read-only burst capture for dynamic screens (video playback, animations, countdowns, loading transitions): 2-12 frames at 0.5, 1, or 2 fps as one numbered contact sheet. Use an active session O or P. No tree read or O consumption/publication; the reference renews the active session lease. Defaults: 1 fps, 6 frames. Use snap for a single static frame. Replay/status(P) omits the image.",
 		schema: json.RawMessage(`{
   "type": "object",
   "properties": {

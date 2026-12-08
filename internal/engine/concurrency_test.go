@@ -365,7 +365,7 @@ func TestSessionLeaseRenewalStopsAfterRevocation(t *testing.T) {
 	h.engine.touchSessionLocked(now.Add(time.Second))
 	afterStop := s.ExpiresAt
 	h.engine.mu.Unlock()
-	if !first.Equal(now.Add(h.engine.cfg.SessionTTL)) || !afterStop.Equal(first) {
+	if !first.Equal(now.Add(h.engine.cfg.ActivityLeaseDuration)) || !afterStop.Equal(first) {
 		t.Errorf("lease first=%v afterStop=%v", first, afterStop)
 	}
 }
@@ -395,7 +395,7 @@ func TestSessionLeaseOnlyExtendsUnexpiredActivity(t *testing.T) {
 			s := h.engine.session
 			s.ExpiresAt = now.Add(remaining)
 			want := s.ExpiresAt
-			if next := now.Add(h.engine.cfg.SessionTTL); next.After(want) {
+			if next := now.Add(h.engine.cfg.ActivityLeaseDuration); next.After(want) {
 				want = next
 			}
 			h.engine.touchSessionLocked(now)

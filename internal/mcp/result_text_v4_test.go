@@ -296,7 +296,7 @@ func TestResultV4TimestampsAndImages(t *testing.T) {
 		`"image":{"captured_at":"2026-11-18T09:08:07.123456789+08:00","width":461,"height":1024,`+
 		`"media_type":"image/jpeg","read_only":true,`+
 		`"screen":{"width":1080,"height":2400,"rotation":0,"display_id":115}}}`), false)
-	requireTestContains(t, text, "image 461x1024 read_only screen=1080x2400@115 at=01:08:07\n")
+	requireTestContains(t, text, "image 461x1024 read_only screen=1080x2400@115 at=09:08:07\n")
 	requireTestNotContains(t, text, "media=")
 	png := assertResultTextParity(t, []byte(`{"image":{"width":2,"height":3,"media_type":"image/png"}}`), false)
 	requireTestContains(t, png, "image 2x3 media=image/png\n")
@@ -555,4 +555,22 @@ func TestResultV4DefensiveFallbackNoDropAndNoBareObs(t *testing.T) {
 	if _, _, err := decodeResultTextV4(t, obsText); err != nil {
 		t.Fatalf("synthetic fallback observation did not decode: %v\n%s", err, obsText)
 	}
+}
+
+// TestResultV4KeepsOffsetInFullBlocks proves full inspection headers and
+// diagnosis timeline events keep the whole RFC 3339 instant, including the
+// phone offset, while compact lines keep only the local clock face.
+func TestResultV4KeepsOffsetInFullBlocks(t *testing.T) {
+	const stamp = "2026-11-18T09:08:07+08:00"
+	inspection := assertResultTextParity(t, []byte(`{"inspection":{"observation_id":"O1","origin":"P1",`+
+		`"revision":1,"captured_at":"`+stamp+`","scope":"tree","tree":`+testDetailedTreeJSON+`}}`), false)
+	requireTestContains(t, inspection, "captured_at="+stamp)
+	diagnosis := assertResultTextParity(t, []byte(`{"diagnosis":{"coverage":"original_record",`+
+		`"timeline":[{"at":"`+stamp+`","phase":"session","code":"active"}]}}`), false)
+	requireTestContains(t, diagnosis, `"at":"`+stamp+`"`)
+	// A compact image line uses only the local clock face of the same instant.
+	image := assertResultTextParity(t, []byte(`{"image":{"captured_at":"`+stamp+`","width":1,"height":1,`+
+		`"media_type":"image/jpeg","read_only":true}}`), false)
+	requireTestContains(t, image, "at=09:08:07")
+	requireTestNotContains(t, image, "+08:00")
 }

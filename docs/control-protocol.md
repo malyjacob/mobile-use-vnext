@@ -2,7 +2,7 @@
 
 本页定义手机内控制 App（`com.mobileuse.vnext`）与设备服务之间的最小配对协议，涵盖显示生命周期、控制状态同步、消息中心投递、独立 STOP 以及最低控制视图文案映射。
 
-> Agent 工具接口见 **[接口契约](interface.md)**。本协议与普通业务契约共用同一个 `contract_version`（当前为 `"45"`），但独立 STOP 端点不校验普通契约版本。MCP 的 `result v4`、`tree v5` 与 `inspect v3` 只面向 Agent，不进入控制同步。
+> Agent 工具接口见 **[接口契约](interface.md)**。本协议与普通业务契约共用同一个 `contract_version`（当前为 `"46"`），但独立 STOP 端点不校验普通契约版本。MCP 的 `result v4`、`tree v5` 与 `inspect v3` 只面向 Agent，不进入控制同步。
 
 ```mermaid
 sequenceDiagram
@@ -23,7 +23,7 @@ sequenceDiagram
 
 - **端点与传输**：全部请求均为 `POST` JSON，仅监听本机回环 `127.0.0.1`；控制 App 从私有 `files/self-deploy/connection.json` 读取 `base_url` 与令牌。
 - **双身份隔离**：`control_token` 仅允许访问 `/v1/control/*`，`agent_token` 仅允许访问 `/api/*`，越权访问返回 `401 unauthorized`。
-- **契约匹配**：`/v1/control/sync` 必须精确匹配 `contract_version="45"`（否则返回 `409 contract_mismatch` 并带 `recovery(entry=update, reference=none)`，同步成功不附带 `recovery`）。`/v1/control/stop` **不校验普通契约**。控制 App 不解析工具结果，只按 `contract_version` 重建。
+- **契约匹配**：`/v1/control/sync` 必须精确匹配 `contract_version="46"`（否则返回 `409 contract_mismatch` 并带 `recovery(entry=update, reference=none)`，同步成功不附带 `recovery`）。`/v1/control/stop` **不校验普通契约**。控制 App 不解析工具结果，只按 `contract_version` 重建。
 
 ---
 
@@ -33,9 +33,9 @@ sequenceDiagram
 
 ```json
 {
-  "contract_version": "45",
+  "contract_version": "46",
   "app_instance_id": "0b0b8c0e-5f3d-4c1a-9b2e-7d6f1a2b3c4d",
-  "app_version": "0.57.0",
+  "app_version": "0.58.0",
   "selected_mode": "virtual",
   "mode_generation": "8f0b2e2e-1a2b-4c3d-8e9f-0a1b2c3d4e5f",
   "mode_ready": true,
@@ -48,7 +48,8 @@ sequenceDiagram
   "display": null,
   "command_results": [{"command_id":"3b1...","ok":true,"error_code":null,"dispatched":false}],
   "display_lost": {"create_command_id":"3b1...","display_id":12,"generation":"3b1..."},
-  "message_acks": ["M12"]
+  "message_acks": ["M12"],
+  "utc_offset_minutes": 480
 }
 ```
 
@@ -56,7 +57,7 @@ sequenceDiagram
 
 | 字段 | 必填 | 含义与校验规则 |
 | --- | --- | --- |
-| `contract_version` | 是 | 共同普通契约，必须等于 `"45"` |
+| `contract_version` | 是 | 共同普通契约，必须等于 `"46"` |
 | `app_instance_id` | 是 | 本次 App 进程实例 UUID，重建即变化 |
 | `app_version` | 否（App 应发） | 仅发行标识，不参与能力协商 |
 | `selected_mode` | 是 | `virtual` 或 `primary`（App 重建默认 `virtual`） |
@@ -72,14 +73,17 @@ sequenceDiagram
 | `display_lost` | 否 | 已就绪后显示丢失私有事实 `{create_command_id, display_id, generation}`（不进入 `/api/*`） |
 | `stop_pending` | 否 | 未被服务受理的本地停止意图 `{seq, reason}`（`seq` 为正整数；空闲心跳省略） |
 | `message_acks` | 否 | App 已保存的消息 ID（至多 32 个；省略/`null` 按 `[]`；未知/已释放 ID 忽略） |
+| `utc_offset_minutes` | 否 | 手机当前 UTC 偏移（整分钟，`-1080..1080`）。省略表示本拍不校准；显式 `0` 为 UTC；显式 `null` 或非整数拒绝整拍（`422 invalid_request`）。合法整数越界或不合格时静默忽略，其余控制事实照常处理 |
 
 > 严格 JSON 规则不变。五个“否（App 应发）”字段缺失时字符串按空、布尔按 `false` 处理（可用性通常为 `blocked`，不返回 `422`）。`mode_ready` 只表达当前模式与当前控制能力，不因 retired history 或本地 `cleanupPending()` 变假。
+
+**空闲时区校准**：App 仅在主界面打开、服务已知空闲且既有一拍已取得该 `service_instance_id` 的空闲视图时送样；同一服务实例内两次采样尝试至少相隔 5 分钟（Android 单调时钟），失败或被竞态丢弃同样计时。主线程记录可见性/停止代次，发送线程在读取时区并编码前复检；不合格时仍发送原同步但省略 `utc_offset_minutes`。服务在状态锁内再次确认无启动中/活跃会话、无当前工作位或阻塞准入的受管 shell、当拍无 STOP 与关停，且请求来自已握手的同一 App 实例，并按持锁时刻限制同一服务进程内的接纳间隔。偏移只存服务内存，重启后回退 UTC；它只影响公开时间戳展示，不改变到期、时长或单调时钟判断。
 
 ### 同步响应结构
 
 ```json
 {
-  "contract_version": "45",
+  "contract_version": "46",
   "service_instance_id": "d0e1f2a3-b4c5-4d6e-8f90-1a2b3c4d5e6f",
   "control": {
     "revision": 42,
@@ -145,13 +149,13 @@ App 不执行任意 shell、intent、键值或坐标；服务端下发的显示�
 `POST /v1/control/stop`
 
 ```json
-{"contract_version":"45","app_instance_id":"0b0b8c0e-5f3d-4c1a-9b2e-7d6f1a2b3c4d","stop_seq":7,"reason":"user_stop"}
+{"contract_version":"46","app_instance_id":"0b0b8c0e-5f3d-4c1a-9b2e-7d6f1a2b3c4d","stop_seq":7,"reason":"user_stop"}
 ```
 
 响应（最小载体，不含普通服务状态、消息或设备命令）：
 
 ```json
-{"contract_version":"45","service_instance_id":"d0e1f2a3-b4c5-4d6e-8f90-1a2b3c4d5e6f","accepted":true,"stop_seq":7,"state":"revoked"}
+{"contract_version":"46","service_instance_id":"d0e1f2a3-b4c5-4d6e-8f90-1a2b3c4d5e6f","accepted":true,"stop_seq":7,"state":"revoked"}
 ```
 
 - **本地优先、不等待**：App 先在本地提升停止代次、拒绝旧命令/回调恢复授权，再于独立线程发出请求（有待确认停止意图、`stop_seq` 为正整数、前台服务有效且无同意图在途发送时触发）；不等待心跳、设备工作、日志/账本或资源清理。

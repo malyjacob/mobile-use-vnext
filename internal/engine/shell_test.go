@@ -20,7 +20,7 @@ func shellRequestFor(o *protocol.Observation, command string) *protocol.ShellReq
 
 func shellRequestWithMinTimeout(o *protocol.Observation, command string) *protocol.ShellRequest {
 	return &protocol.ShellRequest{
-		Reference: o.ID, Command: command, Timeout: protocol.MinShellTimeoutSeconds, HasTimeout: true,
+		Reference: o.ID, Command: command, TimeoutSeconds: protocol.MinShellTimeoutSeconds, HasTimeoutSeconds: true,
 	}
 }
 

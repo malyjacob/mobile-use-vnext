@@ -565,10 +565,11 @@ func TestInspectQueryTruncatesOnlyCompleteUnits(t *testing.T) {
 	}
 }
 
-func TestInspectDoesNotChangeAuthority(t *testing.T) {
+func TestInspectRenewsOnlyTheActiveSessionLease(t *testing.T) {
 	h := newHarnessWithClock(t, false)
 	start := h.startSession()
 	expires := time.Now().Add(30 * time.Second)
+	renewAfter := time.Now()
 	h.engine.mu.Lock()
 	h.engine.session.ExpiresAt = expires
 	obs := h.engine.observations[start.Observation.ID]
@@ -591,8 +592,9 @@ func TestInspectDoesNotChangeAuthority(t *testing.T) {
 
 	h.engine.mu.Lock()
 	defer h.engine.mu.Unlock()
-	if !h.engine.session.ExpiresAt.Equal(expires) {
-		t.Fatalf("inspect renewed the lease")
+	if h.engine.session.ExpiresAt.Before(renewAfter.Add(19*time.Minute+50*time.Second)) ||
+		h.engine.session.ExpiresAt.After(time.Now().Add(20*time.Minute+10*time.Second)) {
+		t.Fatalf("inspect did not fill the ordinary activity window: %v", h.engine.session.ExpiresAt)
 	}
 	if h.engine.observations[start.Observation.ID].Status != ObservationReady {
 		t.Fatalf("inspect changed observation status")

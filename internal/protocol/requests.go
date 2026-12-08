@@ -44,12 +44,24 @@ const (
 	DefaultWatchFrames = 6
 
 	// Managed shell execution budget bounds in seconds. The default is used
-	// when the caller omits timeout; an explicit value is the supervised
+	// when the caller omits timeout_s; an explicit value is the supervised
 	// runner budget. The engine adds its own dispatch and confirmation margin
 	// outside this range.
 	MinShellTimeoutSeconds     = 1
 	MaxShellTimeoutSeconds     = 900
 	DefaultShellTimeoutSeconds = 60
+
+	// Explicit keepalive duration bounds in minutes. The default applies only
+	// to an omitted duration; an explicit value replaces the ordinary deadline.
+	DefaultKeepaliveDurationMinutes = 30
+	MinKeepaliveDurationMinutes     = 5
+	MaxKeepaliveDurationMinutes     = 120
+
+	// UTC-offset calibration sample bounds in whole minutes (18 hours in either
+	// direction). A legal integer outside this range is ignored by the service,
+	// never rejected as a malformed beat.
+	MinUTCOffsetMinutes = -1080
+	MaxUTCOffsetMinutes = 1080
 )
 
 // StartRequest is start(); the object must be empty.
@@ -69,17 +81,18 @@ type ObserveRequest struct {
 	WaitMS    int
 }
 
-// WaitForRequest is wait_for(reference, query, absent_query, timeout, stable,
+// WaitForRequest is wait_for(reference, query, absent_query, timeout_s, stable,
 // full, image). query and absent_query are the optional literal conditions, and
 // the two Has flags record whether the caller supplied them at all so an
-// omitted condition is distinguishable from an empty one.
+// omitted condition is distinguishable from an empty one. timeout_s is the
+// required budget in seconds.
 type WaitForRequest struct {
 	Reference      string
 	Query          string
 	HasQuery       bool
 	AbsentQuery    string
 	HasAbsentQuery bool
-	Timeout        int
+	TimeoutSeconds int
 	Stable         bool
 	Full           bool
 	Image          bool
@@ -417,28 +430,28 @@ func DecodeObserve(body []byte) (*ObserveRequest, *APIError) {
 		Image: wire.Image, WaitMS: wire.WaitMS}, nil
 }
 
-// DecodeWaitFor admits wait_for(reference, query, absent_query, timeout, stable,
-// full, image). timeout is the only required member besides reference; every
-// other condition is optional and an omitted condition is not the same as an
-// empty one.
+// DecodeWaitFor admits wait_for(reference, query, absent_query, timeout_s,
+// stable, full, image). timeout_s is the only required member besides
+// reference; every other condition is optional and an omitted condition is not
+// the same as an empty one. The former `timeout` name is an unknown member.
 func DecodeWaitFor(body []byte) (*WaitForRequest, *APIError) {
 	var presence struct {
-		Reference   jsontext.Value `json:"reference"`
-		Query       jsontext.Value `json:"query"`
-		AbsentQuery jsontext.Value `json:"absent_query"`
-		Timeout     jsontext.Value `json:"timeout"`
-		Stable      jsontext.Value `json:"stable"`
-		Full        jsontext.Value `json:"full"`
-		Image       jsontext.Value `json:"image"`
+		Reference      jsontext.Value `json:"reference"`
+		Query          jsontext.Value `json:"query"`
+		AbsentQuery    jsontext.Value `json:"absent_query"`
+		TimeoutSeconds jsontext.Value `json:"timeout_s"`
+		Stable         jsontext.Value `json:"stable"`
+		Full           jsontext.Value `json:"full"`
+		Image          jsontext.Value `json:"image"`
 	}
 	var wire struct {
-		Reference   string `json:"reference"`
-		Query       string `json:"query"`
-		AbsentQuery string `json:"absent_query"`
-		Timeout     int    `json:"timeout"`
-		Stable      bool   `json:"stable"`
-		Full        bool   `json:"full"`
-		Image       bool   `json:"image"`
+		Reference      string `json:"reference"`
+		Query          string `json:"query"`
+		AbsentQuery    string `json:"absent_query"`
+		TimeoutSeconds int    `json:"timeout_s"`
+		Stable         bool   `json:"stable"`
+		Full           bool   `json:"full"`
+		Image          bool   `json:"image"`
 	}
 	if err := decodeStrict(body, &presence, &wire); err != nil {
 		return nil, invalidDecode(err)
@@ -449,11 +462,11 @@ func DecodeWaitFor(body []byte) (*WaitForRequest, *APIError) {
 	if string(presence.Reference) == "null" {
 		return nil, Invalid("reference 不接受 null")
 	}
-	if len(presence.Timeout) == 0 {
-		return nil, Invalid("wait_for 需要 timeout 参数")
+	if len(presence.TimeoutSeconds) == 0 {
+		return nil, Invalid("wait_for 需要 timeout_s 参数")
 	}
-	if string(presence.Timeout) == "null" {
-		return nil, Invalid("timeout 不接受 null")
+	if string(presence.TimeoutSeconds) == "null" {
+		return nil, Invalid("timeout_s 不接受 null")
 	}
 	if err := checkNulls(map[string]jsontext.Value{
 		"query": presence.Query, "absent_query": presence.AbsentQuery,
@@ -464,11 +477,11 @@ func DecodeWaitFor(body []byte) (*WaitForRequest, *APIError) {
 	if err := checkReference(wire.Reference); err != nil {
 		return nil, err
 	}
-	if wire.Timeout < MinWaitTimeoutSeconds || wire.Timeout > MaxWaitTimeoutSeconds {
-		return nil, Invalid("timeout 超出允许范围").WithDetail("limit_s", MaxWaitTimeoutSeconds)
+	if wire.TimeoutSeconds < MinWaitTimeoutSeconds || wire.TimeoutSeconds > MaxWaitTimeoutSeconds {
+		return nil, Invalid("timeout_s 超出允许范围").WithDetail("limit_s", MaxWaitTimeoutSeconds)
 	}
 	req := &WaitForRequest{
-		Reference: wire.Reference, Timeout: wire.Timeout,
+		Reference: wire.Reference, TimeoutSeconds: wire.TimeoutSeconds,
 		Stable: wire.Stable, Full: wire.Full, Image: wire.Image,
 	}
 	if len(presence.Query) > 0 {
@@ -483,8 +496,8 @@ func DecodeWaitFor(body []byte) (*WaitForRequest, *APIError) {
 		}
 		req.AbsentQuery, req.HasAbsentQuery = wire.AbsentQuery, true
 	}
-	if req.Stable && req.Timeout < MinStableWaitTimeoutSeconds {
-		return nil, Invalid("stable=true 时 timeout 不能小于 2 秒").
+	if req.Stable && req.TimeoutSeconds < MinStableWaitTimeoutSeconds {
+		return nil, Invalid("stable=true 时 timeout_s 不能小于 2 秒").
 			WithDetail("limit_s", MinStableWaitTimeoutSeconds)
 	}
 	if req.HasQuery && req.HasAbsentQuery && req.Query == req.AbsentQuery {
@@ -1018,4 +1031,52 @@ func decodeStrict(body []byte, presence, out any) error {
 
 func invalidDecode(err error) *APIError {
 	return Invalid("请求参数不符合工具契约")
+}
+
+// DecodeAppSync admits one control heartbeat. The optional UTC offset keeps its
+// presence: an omitted member means "this beat carries no sample", an explicit
+// zero is UTC, and an explicit null or a non-integer value rejects the whole
+// beat before any control fact is applied.
+func DecodeAppSync(body []byte) (*AppSyncRequest, *APIError) {
+	var presence struct {
+		ContractVersion      jsontext.Value `json:"contract_version"`
+		AppInstanceID        jsontext.Value `json:"app_instance_id"`
+		AppVersion           jsontext.Value `json:"app_version"`
+		SelectedMode         jsontext.Value `json:"selected_mode"`
+		ModeGeneration       jsontext.Value `json:"mode_generation"`
+		ModeReady            jsontext.Value `json:"mode_ready"`
+		StopReady            jsontext.Value `json:"stop_ready"`
+		NotificationsEnabled jsontext.Value `json:"notifications_enabled"`
+		BackgroundRunning    jsontext.Value `json:"background_running"`
+		PowerInteractive     jsontext.Value `json:"power_interactive"`
+		KeyguardLocked       jsontext.Value `json:"keyguard_locked"`
+		PrimaryDisplay       jsontext.Value `json:"primary_display"`
+		Display              jsontext.Value `json:"display"`
+		DisplayLost          jsontext.Value `json:"display_lost"`
+		CommandResults       jsontext.Value `json:"command_results"`
+		StopPending          jsontext.Value `json:"stop_pending"`
+		MessageAcks          jsontext.Value `json:"message_acks"`
+		UTCOffsetMinutes     jsontext.Value `json:"utc_offset_minutes"`
+	}
+	if err := json.Unmarshal(body, &presence, json.RejectUnknownMembers(true)); err != nil {
+		return nil, invalidDecode(err)
+	}
+	req := &AppSyncRequest{}
+	if raw := presence.UTCOffsetMinutes; len(raw) > 0 {
+		if string(raw) == "null" {
+			return nil, Invalid("utc_offset_minutes 不接受 null；省略该字段表示本拍不校准").
+				WithDetail("field", "utc_offset_minutes")
+		}
+		var value int
+		if err := json.Unmarshal(raw, &value); err != nil {
+			return nil, Invalid("utc_offset_minutes 必须是整数分钟").
+				WithDetail("field", "utc_offset_minutes")
+		}
+		req.HasUTCOffset, req.UTCOffsetMinutes = true, value
+	}
+	if err := json.Unmarshal(body, req, json.RejectUnknownMembers(true)); err != nil {
+		return nil, invalidDecode(err)
+	}
+	req.HasUTCOffset = len(presence.UTCOffsetMinutes) > 0
+	return req, nil
 }

@@ -62,6 +62,7 @@ func (e *Engine) Watch(ctx context.Context, agent, p string, req *protocol.Watch
 
 func (e *Engine) runWatch(work *workState, op *operationState, fps float64, frames int, interval time.Duration) *protocol.Result {
 	started := time.Now()
+	formatter := e.publicTimeFormatterSnapshot()
 	e.setOperationPhase(op, "capture")
 	e.setWorkPhase(work, "watch.capture")
 	fail := func(err *protocol.APIError) *protocol.Result {
@@ -96,7 +97,7 @@ func (e *Engine) runWatch(work *workState, op *operationState, fps float64, fram
 		return fail(imageEncodeError(err))
 	}
 	meta := &protocol.ImageMeta{
-		CapturedAt: formatTime(lastCapturedAt), Width: sheet.Width, Height: sheet.Height,
+		CapturedAt: formatter.formatSeconds(lastCapturedAt), Width: sheet.Width, Height: sheet.Height,
 		MediaType: sheet.MediaType, ReadOnly: true, Screen: screenOf(work.Display),
 		Base64: base64.StdEncoding.EncodeToString(sheet.Data),
 	}

@@ -320,14 +320,14 @@ func (c *Client) Inspect(ctx context.Context, request *protocol.InspectRequest) 
 	return c.post(ctx, "inspect", body, "")
 }
 
-// Keepalive resets the session lease to two minutes from server application
+// Keepalive resets the session lease to thirty minutes from server application
 // time. The omitted duration may shorten an existing lease, including start's
-// five-minute lease. Success reports the new session.expires_at.
+// thirty-minute lease. Success reports the new session.expires_at.
 func (c *Client) Keepalive(ctx context.Context, reference string, opts ...CallOption) (*Response, error) {
 	return c.keepalive(ctx, &protocol.KeepaliveRequest{Reference: reference}, opts)
 }
 
-// KeepaliveWithDuration resets the lease to durationMinutes (1–120) from server
+// KeepaliveWithDuration resets the lease to durationMinutes (5–120) from server
 // application time, possibly shortening it. Ordinary activity may extend it
 // again. Reusing a recognizable P reads its original operation without updating
 // the lease; a changed duration requires a new operation.
@@ -400,7 +400,7 @@ func (c *Client) Shell(ctx context.Context, request *protocol.ShellRequest, opts
 	if !c.explicitTimeout {
 		// An implicit default must not truncate a legitimate long command:
 		// cover the server's N+110s write budget plus transport slack.
-		if seconds, apiErr := request.EffectiveTimeout(); apiErr == nil {
+		if seconds, apiErr := request.EffectiveTimeoutSeconds(); apiErr == nil {
 			timeout = time.Duration(seconds)*time.Second + shellMargin
 		}
 	}

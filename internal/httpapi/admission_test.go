@@ -23,7 +23,7 @@ var routeAdmissionBase = []struct {
 	{"observe", "reference", map[string]any{"reference": "O1"}},
 	{"snap", "reference", map[string]any{"reference": "O1"}},
 	{"watch", "reference", map[string]any{"reference": "O1"}},
-	{"wait_for", "reference", map[string]any{"reference": "O1", "timeout": 1}},
+	{"wait_for", "reference", map[string]any{"reference": "O1", "timeout_s": 1}},
 	{"act", "reference", map[string]any{
 		"reference": "O1",
 		"operation": map[string]any{"type": "key", "key": "BACK"},

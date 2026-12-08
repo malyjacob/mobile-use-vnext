@@ -350,7 +350,7 @@ func appModeFixtures() []appModeFixture {
 				`"items":[{"name":"设置","package":"com.android.settings"}],` +
 				`"total":1,"truncated":false,"captured_at":"2026-11-12T03:00:00+08:00"}}`,
 			typed: []string{
-				"app find total=1 truncated=false at=19:00:00",
+				"app find total=1 truncated=false at=03:00:00",
 				"app_items v1 kind=find count=1",
 			},
 		},
@@ -363,7 +363,7 @@ func appModeFixtures() []appModeFixture {
 				`"total":1,"truncated":false,"captured_at":"2026-11-12T03:00:01+08:00",` +
 				`"foreground":{"state":"present","package":"com.example","task_id":42}}}`,
 			typed: []string{
-				"app list display=12 total=1 truncated=false fg=com.example#42 at=19:00:01",
+				"app list display=12 total=1 truncated=false fg=com.example#42 at=03:00:01",
 				"app_items v1 kind=list count=1",
 			},
 		},

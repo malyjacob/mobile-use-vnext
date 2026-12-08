@@ -224,7 +224,7 @@ func (e *Engine) deliveryMessagesLocked() []protocol.AppMessage {
 		}
 		out = append(out, protocol.AppMessage{
 			ID: message.ID, Seq: message.Seq, Text: message.Text,
-			CreatedAt: formatTime(message.CreatedAt),
+			CreatedAt: formatTimeUTC(message.CreatedAt),
 		})
 		bytes += len(message.Text)
 	}

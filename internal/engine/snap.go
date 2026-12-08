@@ -141,6 +141,10 @@ func (e *Engine) admitImageRead(parent context.Context, agent, p, reference, kin
 	op.SessionOrigin = target.session.Origin
 	op.EnteredWork = true
 	e.work = work
+	// Admission proved the reference still names the caller's current live
+	// session and this request owns the work position; that is the single point
+	// where a read-only image request fills the ordinary activity window.
+	e.extendSessionLocked(now, e.cfg.ActivityLeaseDuration)
 	e.broadcastAppLocked()
 	return imageReadAdmission{work: work, op: op}
 }
@@ -189,9 +193,7 @@ func (e *Engine) commitSnap(work *workState, op *operationState, attempt *imageA
 		return rejected
 	}
 	meta := *attempt.meta
-	if meta.CapturedAt == "" {
-		meta.CapturedAt = formatTime(attempt.source.CapturedAt)
-	}
+	meta.CapturedAt = e.publicTimeSecondsLocked(attempt.source.CapturedAt)
 	meta.ReadOnly = true
 	meta.Screen = screenOf(work.Display)
 	meta.Error = nil

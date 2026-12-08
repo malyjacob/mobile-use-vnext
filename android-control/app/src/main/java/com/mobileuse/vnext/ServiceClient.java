@@ -498,13 +498,15 @@ final class ServiceClient implements AutoCloseable {
         final List<String> messageAcks;
         final Long stopSeq;
         final String stopReason;
+        // 可选空闲时区校准样本（整分钟）。null 表示本拍省略该成员。
+        final Integer utcOffsetMinutes;
 
         SyncRequest(String selectedMode, String modeGeneration, boolean modeReady, boolean stopReady,
                 boolean notificationsEnabled, boolean backgroundRunning, Boolean powerInteractive,
                 Boolean keyguardLocked, VirtualDisplayHost.Descriptor primaryDisplay,
                 VirtualDisplayHost.Descriptor display, DisplayLost displayLost,
                 List<CommandResult> results,
-                List<String> messageAcks, Long stopSeq, String stopReason) {
+                List<String> messageAcks, Long stopSeq, String stopReason, Integer utcOffsetMinutes) {
             this.selectedMode = selectedMode;
             this.modeGeneration = modeGeneration;
             this.modeReady = modeReady;
@@ -532,6 +534,7 @@ final class ServiceClient implements AutoCloseable {
             this.messageAcks = Collections.unmodifiableList(new ArrayList<>(uniqueAcks));
             this.stopSeq = stopSeq;
             this.stopReason = stopReason;
+            this.utcOffsetMinutes = utcOffsetMinutes;
         }
 
         JSONObject toJson(String instanceId, String appVersion) throws ServiceException {
@@ -544,7 +547,7 @@ final class ServiceClient implements AutoCloseable {
                 for (String id : messageAcks) {
                     ackArray.put(id);
                 }
-                return new JSONObject().put("contract_version", CONTRACT_VERSION)
+                JSONObject body = new JSONObject().put("contract_version", CONTRACT_VERSION)
                         .put("app_instance_id", instanceId).put("app_version", appVersion)
                         .put("selected_mode", selectedMode).put("mode_generation", modeGeneration)
                         .put("mode_ready", modeReady).put("stop_ready", stopReady)
@@ -562,6 +565,11 @@ final class ServiceClient implements AutoCloseable {
                         .put("message_acks", ackArray)
                         .put("stop_pending", stopSeq == null ? JSONObject.NULL
                                 : new JSONObject().put("seq", stopSeq).put("reason", stopReason));
+                // 未校准时省略成员；显式 0 只会在发送线程实际采到 UTC 时出现。
+                if (utcOffsetMinutes != null) {
+                    body.put("utc_offset_minutes", utcOffsetMinutes.intValue());
+                }
+                return body;
             } catch (JSONException error) {
                 throw new ServiceException("同步编码失败", "本地状态无法编码为共同契约版本 "
                         + CONTRACT_VERSION + "。", "encode_failed");

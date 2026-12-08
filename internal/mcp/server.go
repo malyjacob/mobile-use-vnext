@@ -676,7 +676,7 @@ func prepareCall(service *client.Client, definition toolDefinition, body []byte)
 				HasQuery:       request.HasQuery,
 				AbsentQuery:    request.AbsentQuery,
 				HasAbsentQuery: request.HasAbsentQuery,
-				Timeout:        request.Timeout,
+				TimeoutSeconds: request.TimeoutSeconds,
 				Stable:         request.Stable,
 				Full:           request.Full,
 				Image:          request.Image,
@@ -758,11 +758,11 @@ func prepareCall(service *client.Client, definition toolDefinition, body []byte)
 		call.requestRef = request.Reference
 		call.run = func(ctx context.Context, operationID string) (*client.Response, error) {
 			return service.Shell(ctx, &protocol.ShellRequest{
-				Reference:  request.Reference,
-				Command:    request.Command,
-				Root:       request.Root,
-				Timeout:    request.Timeout,
-				HasTimeout: request.HasTimeout,
+				Reference:         request.Reference,
+				Command:           request.Command,
+				Root:              request.Root,
+				TimeoutSeconds:    request.TimeoutSeconds,
+				HasTimeoutSeconds: request.HasTimeoutSeconds,
 			}, client.WithOperationID(operationID))
 		}
 	case "diagnose":

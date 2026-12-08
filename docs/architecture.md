@@ -35,7 +35,7 @@ flowchart TB
         ENG --> AND
     end
 
-    ICLI -->|HTTP + Bearer + Contract 45| HTTP
+    ICLI -->|HTTP + Bearer + Contract 46| HTTP
     UI <-->|/v1/control/sync & stop| HTTP
     App -.->|监督 stdin/stdout 回执| MCP
     App -.->|监督 & 桥接 Shizuku| SVC
@@ -86,8 +86,8 @@ stateDiagram-v2
 
 ### 会话
 
-- **租期规则**：`start` 初始化、激活与首个 `full` 观察成功发布使用 `StartSessionTTL=5min`（`max(expires_at, now + 5min)`）；其他普通工作（`act` 认领、`wait_for` 准入、成功发布新 `O`、受管 `shell` 派发后单次结案）按 `SessionTTL=120s` 单调延长（不继承显式 `keepalive` 时长，不截短更长租期）；`status`/`inspect`/`diagnose` 不续租。
-- **显式 `keepalive`**：同一状态锁内校验会话仍 `active` 且未到期后直接覆盖常规 `expires_at = now + duration_minutes`（1–120 整数，省略 2 分钟，可延长也可缩短，无累计时长硬上限；受管 `shell` 运行期取常规与工作保护较大者）。
+- **租期规则**：`start` 初始化、激活与首个 `full` 观察成功发布使用 `StartLeaseDuration=30min`（`max(expires_at, now + 30min)`）；普通活动（`observe`/`snap`/`watch`/`app(list)` 准入续租一次，`act` 认领、五种 `app` 变更认领、`wait_for` 准入、成功发布新 `O`、受管 `shell` 派发后单次结案）按 `ActivityLeaseDuration=20min` 单调延长（不继承显式 `keepalive` 时长，不截短更长租期）。显式带 `O`/`P` 且定位到当前未过期活动会话的 `status`/`diagnose` 与成功 `inspect` 也按 20min 续租；无引用 `status({})`/`diagnose({})`、`app(find)`、`notify` 不续租。
+- **显式 `keepalive`**：同一状态锁内校验会话仍 `active` 且未到期后直接覆盖常规 `expires_at = now + duration_minutes`（5–120 整数，省略 30 分钟，可延长也可缩短，无累计时长硬上限；受管 `shell` 运行期取常规与工作保护较大者）。
 - **终结原因与只读历史**：会话仅因外部不可抗力或启动阶段失败结束（`client_end`、STOP 原因、`lease_expired`、`app_restarted`、`service_shutdown`/`service_restarted`、`device_unavailable`、`display_create_unconfirmed` 等）。新会话启动后旧会话退入有界历史；同帧 `session` 与 `cleanup` 必属同一原会话。
 
 > **核心承诺**：除外部不可抗力（`end`、STOP、App 实例变化、设备不可达、服务退出/重启、租约到期）外，任何内部原因都不得撤销会话、不得让会话无法继续使用、不得让服务锁死到只能重启手机。（该保证约束工具级期限与内部未决事实；启动阶段失败、设备/App 不可达、账本不可写与当前能力门禁仍按契约拒绝。）
@@ -96,7 +96,7 @@ stateDiagram-v2
 
 - 公开状态：`ready`、`claimed`、`retired`、`expired`。
 - 每次成功提交发布一个新 `O`（同时将上一 `ready O` 置为 `retired`，同一会话最多一个 `ready O`）；`act` 在静态检查通过并取得工作位后单向将 `O` 从 `ready` 转为 `claimed`（认领后即使未派发也不归还）；`snap`/`watch` 的只读图片提交不发布 `O`。
-- 过期由每秒时钟与请求惰性检查共同触发，有效期 `min(本次采集最早读取起点 + 60s, session.expires_at)`；保留上限 `MaxObservations=32`（当前 `O`、认领中 `O` 与基线池内基线受保护）。
+- 过期由每秒时钟与请求惰性检查共同触发，有效期 `min(本次采集最早读取起点 + 15min, 发布时续租后的 session.expires_at)`；保留上限 `MaxObservations=32`（当前 `O`、认领中 `O` 与基线池内基线受保护）。
 
 ### P（操作）
 
@@ -168,13 +168,13 @@ stateDiagram-v2
 
 ### 只读截图（snap）
 
-`snap` 独占普通工作位执行一次 `ProbeDisplay`（≤5s）→ 按实时 SFID 读取无压缩 Raw 显示帧（≤10s，PNG 字节兼容）→ 再探 SFID 校验 → 编码 → 提交，总体上限 25 秒（来源 `CaptureMaxAge=15s`）。成功仅交付顶层 `image`（`read_only=true`），不读树、不发布或消耗 `O`、不续租；重放与 `status(P)` 仅回无图操作摘要。
+`snap` 独占普通工作位执行一次 `ProbeDisplay`（≤5s）→ 按实时 SFID 读取无压缩 Raw 显示帧（≤10s，PNG 字节兼容）→ 再探 SFID 校验 → 编码 → 提交，总体上限 25 秒（来源 `CaptureMaxAge=15s`）。成功仅交付顶层 `image`（`read_only=true`），不读树、不发布或消耗 `O`；引用通过工作位准入后按 20min 续租。重放与 `status(P)` 仅回无图操作摘要。
 
 ### 连续画面观察（watch）
 
 `watch(reference, fps, frames)` 独占普通工作位，在单次调用内按绝对节拍采集 `2–12` 帧（`fps ∈ {0.5,1,2}`，默认 `1`/`6`）：采样前 `ProbeDisplay` 固定目标 SFID，每帧读入后立即缩入目标格并释放原始 Raw 缓冲；采样末再次核验显示身份，按实际帧数选择紧凑网格，将各格拼成一张带 `#1..#N` 角标的分镜 JPEG。工作期限为计划跨度 + `15s`（最长 37s）。
 
-- **只读边界**：不读树、不发布或消费 `O`、不确认基线、不续租、不改 `revision`；成功只交付 `Result.Watch` 摘要与顶层 `image`，重复 `P` 与 `status(P)` 永不携带图片。
+- **只读边界**：不读树、不发布或消费 `O`、不确认基线、不改 `revision`；引用通过工作位准入后按 20min 续租。成功只交付 `Result.Watch` 摘要与顶层 `image`，重复 `P` 与 `status(P)` 永不携带图片。
 - **帧时间事实**：`frame_offsets_ms` 以采样起点 `t0` 为零点，按真实 `captured_at` 计算；慢帧越过下一拍时记 `dropped_frames` 并推进，不把理想节拍伪装成真实采集时间。
 - **取消与提交**：STOP/撤权/取消立即中断采样循环，按 `revoked` > `cancelled` > `work_deadline` 冻结且不交付部分图片；成功提交要求有效帧 `>= 2`、结束显示核验通过、末帧年龄 `<= CaptureMaxAge` 且分镜 JPEG `<= 2 MiB`。
 
@@ -246,8 +246,8 @@ flowchart LR
 - **单工作位置 · 无队列**：设备同时仅执行一项普通工作（`start`/`observe`/`snap`/`watch`/`wait_for`/`act`/`app`/`shell`），冲突立即返回 `409 device_busy`（同一 Agent 附 `blocking_operation_id`）。`end`、STOP、`status` 与 `/v1/control/sync` 不占普通工作位置。
 - **5 秒逻辑交接上限**：会话撤权后旧 work、UI 与 shell 进入退休记录，旧逻辑交接最多等待 5 秒（提前取得终结证据则提前释放，到期强制冻结并脱离当前工作位）。交接仅封闭逻辑派发与提交权，不保证物理调用已撤回。
 - **单次输入窗口**：每次 UI 派发只有一个窗口（`may_dispatch` → `terminated`/`not_dispatched`/`unknown`），调用返回即关闭，不阻塞后续 `observe`/`act`。
-- **受管 `shell` 唯一跨调用屏障**：受管 shell 工作位期限为 `timeout + 90s`（`timeout` 1–900s，默认 60s），屏障上限 `run.DeadlineAt + cfg.ShellConfirmTimeout + 3s`（派发时 `dispatch_at + 53s + timeout`，启动后收敛 `start_at + timeout`）；超时/到界未证实结束时以 `termination=unknown` 封闭并让位（活动会话常规租期同次补至 `max(expires_at, settle_at + 120s)`，其中工作位到期让位按 `work_deadline` 计算 `settle_at`；身份移入单槽孤儿位供收尾再试一次终止）。
-- **工具工作上下文上限**：`start` 40s、`observe` 35s、`snap` 25s、`watch` 计划跨度 + `15s`（最长 37s）、`wait_for` `timeout + 40s`（41–80s，含 35s 固定验证采集预留）、`act`/`app` 变更约 50s、`app` 查询 30s、`shell` `timeout + 90s`。其他工作 `work.Deadline` 到期仅冻结该 `P`，不撤销会话。
+- **受管 `shell` 唯一跨调用屏障**：受管 shell 工作位期限为 `timeout_s + 90s`（`timeout_s` 1–900s，默认 60s），屏障上限 `run.DeadlineAt + cfg.ShellConfirmTimeout + 3s`（派发时 `dispatch_at + 53s + timeout_s`，启动后收敛 `start_at + timeout_s`）；超时/到界未证实结束时以 `termination=unknown` 封闭并让位（活动会话常规租期同次补至 `max(expires_at, settle_at + 20min)`；首次结案在状态锁内取时，已达工作截止按 `work_deadline` 结算，否则用结案取锁时刻，迟到回执与时钟谁先取得锁都按同一工作截止结算；身份移入单槽孤儿位供收尾再试一次终止）。
+- **工具工作上下文上限**：`start` 40s、`observe` 35s、`snap` 25s、`watch` 计划跨度 + `15s`（最长 37s）、`wait_for` `timeout_s + 40s`（41–80s，含 35s 固定验证采集预留）、`act`/`app` 变更约 50s、`app` 查询 30s、`shell` `timeout_s + 90s`。其他工作 `work.Deadline` 到期仅冻结该 `P`，不撤销会话。
 
 ---
 
@@ -327,4 +327,4 @@ flowchart LR
 
 ### 发布
 
-版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.57.0` / 契约 `45` / versionCode `59`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成并校验双清单（包含 `14` 工具的 `scripts/toolcatalog` 指纹，`-AllowDirtySource` 不可通过 `-VerifyOnly` 门禁）；`./scripts/verify-manifest.ps1` 拒绝脏工作树、提交不匹配或缺失产物的清单。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。
+版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.58.0` / 契约 `46` / versionCode `60`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成并校验双清单（包含 `14` 工具的 `scripts/toolcatalog` 指纹，`-AllowDirtySource` 不可通过 `-VerifyOnly` 门禁）；`./scripts/verify-manifest.ps1` 拒绝脏工作树、提交不匹配或缺失产物的清单。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。

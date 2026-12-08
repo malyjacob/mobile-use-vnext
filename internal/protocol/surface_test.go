@@ -75,17 +75,19 @@ func TestToolSurfaceStrictAdmission(t *testing.T) {
 		{"shell empty command", `{"reference":"O1","command":""}`, false, func(b []byte) *APIError { _, e := DecodeShell(b); return e }},
 		{"shell missing command", `{"reference":"O1"}`, false, func(b []byte) *APIError { _, e := DecodeShell(b); return e }},
 		{"shell nul", `{"reference":"O1","command":"a\u0000b"}`, false, func(b []byte) *APIError { _, e := DecodeShell(b); return e }},
-		{"shell timeout min", `{"reference":"O1","command":"id","timeout":1}`, true, func(b []byte) *APIError { _, e := DecodeShell(b); return e }},
-		{"shell timeout max", `{"reference":"O1","command":"id","timeout":900}`, true, func(b []byte) *APIError { _, e := DecodeShell(b); return e }},
-		{"shell timeout zero", `{"reference":"O1","command":"id","timeout":0}`, false, func(b []byte) *APIError { _, e := DecodeShell(b); return e }},
-		{"shell timeout negative", `{"reference":"O1","command":"id","timeout":-1}`, false, func(b []byte) *APIError { _, e := DecodeShell(b); return e }},
-		{"shell timeout over", `{"reference":"O1","command":"id","timeout":901}`, false, func(b []byte) *APIError { _, e := DecodeShell(b); return e }},
-		{"shell timeout null", `{"reference":"O1","command":"id","timeout":null}`, false, func(b []byte) *APIError { _, e := DecodeShell(b); return e }},
-		{"shell timeout string", `{"reference":"O1","command":"id","timeout":"60"}`, false, func(b []byte) *APIError { _, e := DecodeShell(b); return e }},
-		{"shell timeout bool", `{"reference":"O1","command":"id","timeout":true}`, false, func(b []byte) *APIError { _, e := DecodeShell(b); return e }},
-		{"shell timeout fraction", `{"reference":"O1","command":"id","timeout":1.5}`, false, func(b []byte) *APIError { _, e := DecodeShell(b); return e }},
-		{"shell timeout integer float", `{"reference":"O1","command":"id","timeout":60.0}`, false, func(b []byte) *APIError { _, e := DecodeShell(b); return e }},
-		{"shell timeout unknown type", `{"reference":"O1","command":"id","timeout":[]}`, false, func(b []byte) *APIError { _, e := DecodeShell(b); return e }},
+		{"shell timeout min", `{"reference":"O1","command":"id","timeout_s":1}`, true, func(b []byte) *APIError { _, e := DecodeShell(b); return e }},
+		{"shell timeout max", `{"reference":"O1","command":"id","timeout_s":900}`, true, func(b []byte) *APIError { _, e := DecodeShell(b); return e }},
+		{"shell timeout zero", `{"reference":"O1","command":"id","timeout_s":0}`, false, func(b []byte) *APIError { _, e := DecodeShell(b); return e }},
+		{"shell timeout negative", `{"reference":"O1","command":"id","timeout_s":-1}`, false, func(b []byte) *APIError { _, e := DecodeShell(b); return e }},
+		{"shell timeout over", `{"reference":"O1","command":"id","timeout_s":901}`, false, func(b []byte) *APIError { _, e := DecodeShell(b); return e }},
+		{"shell timeout null", `{"reference":"O1","command":"id","timeout_s":null}`, false, func(b []byte) *APIError { _, e := DecodeShell(b); return e }},
+		{"shell timeout string", `{"reference":"O1","command":"id","timeout_s":"60"}`, false, func(b []byte) *APIError { _, e := DecodeShell(b); return e }},
+		{"shell timeout bool", `{"reference":"O1","command":"id","timeout_s":true}`, false, func(b []byte) *APIError { _, e := DecodeShell(b); return e }},
+		{"shell timeout fraction", `{"reference":"O1","command":"id","timeout_s":1.5}`, false, func(b []byte) *APIError { _, e := DecodeShell(b); return e }},
+		{"shell timeout integer float", `{"reference":"O1","command":"id","timeout_s":60.0}`, false, func(b []byte) *APIError { _, e := DecodeShell(b); return e }},
+		{"shell timeout unknown type", `{"reference":"O1","command":"id","timeout_s":[]}`, false, func(b []byte) *APIError { _, e := DecodeShell(b); return e }},
+		{"shell old timeout key", `{"reference":"O1","command":"id","timeout":60}`, false, func(b []byte) *APIError { _, e := DecodeShell(b); return e }},
+		{"shell both timeout keys", `{"reference":"O1","command":"id","timeout":60,"timeout_s":60}`, false, func(b []byte) *APIError { _, e := DecodeShell(b); return e }},
 		{"shell too long", `{"reference":"O1","command":"` + strings.Repeat("x", MaxCommandRunes+1) + `"}`, false,
 			func(b []byte) *APIError { _, e := DecodeShell(b); return e }},
 
@@ -217,9 +219,9 @@ func TestKeepaliveDurationAdmission(t *testing.T) {
 		minutes  int
 		explicit bool
 	}{
-		{"omitted", `{"reference":"O1"}`, 2, false},
-		{"minimum", `{"reference":"O1","duration_minutes":1}`, 1, true},
-		{"explicit default", `{"reference":"O1","duration_minutes":2}`, 2, true},
+		{"omitted", `{"reference":"O1"}`, 30, false},
+		{"minimum", `{"reference":"O1","duration_minutes":5}`, 5, true},
+		{"explicit default", `{"reference":"O1","duration_minutes":30}`, 30, true},
 		{"maximum", `{"reference":"O1","duration_minutes":120}`, 120, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -238,18 +240,18 @@ func TestKeepaliveDurationAdmission(t *testing.T) {
 	}
 	invalid := []string{
 		`{"reference":"O1","duration_minutes":null}`,
-		`{"reference":"O1","duration_minutes":"2"}`,
+		`{"reference":"O1","duration_minutes":"30"}`,
 		`{"reference":"O1","duration_minutes":true}`,
-		`{"reference":"O1","duration_minutes":1.5}`,
-		`{"reference":"O1","duration_minutes":2.0}`,
-		`{"reference":"O1","duration_minutes":2e0}`,
-		`{"reference":"O1","duration_minutes":0}`,
+		`{"reference":"O1","duration_minutes":5.5}`,
+		`{"reference":"O1","duration_minutes":30.0}`,
+		`{"reference":"O1","duration_minutes":30e0}`,
+		`{"reference":"O1","duration_minutes":4}`,
 		`{"reference":"O1","duration_minutes":-1}`,
 		`{"reference":"O1","duration_minutes":121}`,
-		`{"reference":"O1","duration_minutes":1,"duration_minutes":2}`,
-		`{"reference":"O1","Duration_minutes":2}`,
-		`{"reference":"O1","duration_minutes":2,"extra":true}`,
-		`{"reference":"O1","duration_minutes":2} {}`,
+		`{"reference":"O1","duration_minutes":5,"duration_minutes":30}`,
+		`{"reference":"O1","Duration_minutes":30}`,
+		`{"reference":"O1","duration_minutes":30,"extra":true}`,
+		`{"reference":"O1","duration_minutes":30} {}`,
 	}
 	for _, body := range invalid {
 		t.Run(body, func(t *testing.T) {

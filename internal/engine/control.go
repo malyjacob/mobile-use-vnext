@@ -76,6 +76,13 @@ func (e *Engine) SyncApp(ctx context.Context, req *protocol.AppSyncRequest) (*pr
 
 	e.mu.Lock()
 	instanceChanged := e.app.InstanceID != "" && e.app.InstanceID != req.AppInstanceID
+	// The calibration decision uses facts from before this beat mutates the
+	// control state: only an already handshaked same App instance may carry a
+	// sample, and only a beat that starts idle and carries no STOP may end it.
+	handshaked := !instanceChanged && e.app.InstanceID == req.AppInstanceID &&
+		e.app.ContractMatched
+	beatStop := req.StopPending != nil
+	wasIdle := e.calibrationIdleLocked(now, beatStop)
 	if instanceChanged {
 		instanceRevoked = e.onAppInstanceChangedLocked(req.AppInstanceID, now)
 	}
@@ -146,6 +153,11 @@ func (e *Engine) SyncApp(ctx context.Context, req *protocol.AppSyncRequest) (*pr
 	}
 	needRecovery = e.recovery != nil
 	messagesChanged = e.ackMessagesLocked(req.MessageAcks)
+	if req.HasUTCOffset {
+		// A legal integer that fails the idle, handshake, interval or range gate
+		// is silently ignored; the rest of the beat is still applied.
+		e.acceptUTCOffsetLocked(req.UTCOffsetMinutes, handshaked, wasIdle, beatStop, now)
+	}
 	view := e.controlViewLocked(now)
 	commands := e.pendingCommandsLocked(now)
 	messages := e.deliveryMessagesLocked()
@@ -298,18 +310,18 @@ func (e *Engine) pendingCommandsLocked(now time.Time) []protocol.AppCommand {
 // compare addresses and could miss a real value change (or report a false one).
 type controlActivityComparable struct {
 	action, target, role, direction, amount, key, submitTarget string
-	hasTextLen                                                bool
-	textLen                                                   int
-	hasAutoSubmit                                             bool
-	autoSubmit                                                bool
-	hasCommandLen                                             bool
-	commandLen                                                int
-	hasTimeoutSec                                             bool
-	timeoutSec                                                int
-	hasCount                                                  bool
-	count                                                     int
-	hasWithImage                                              bool
-	withImage                                                 bool
+	hasTextLen                                                 bool
+	textLen                                                    int
+	hasAutoSubmit                                              bool
+	autoSubmit                                                 bool
+	hasCommandLen                                              bool
+	commandLen                                                 int
+	hasTimeoutSec                                              bool
+	timeoutSec                                                 int
+	hasCount                                                   bool
+	count                                                      int
+	hasWithImage                                               bool
+	withImage                                                  bool
 }
 
 func controlActivityFingerprint(activity controlActivity) controlActivityComparable {
@@ -379,10 +391,10 @@ type controlComparable struct {
 	sessOrigin, sessAgent, sessMode, sessState string
 	sessExpires, sessEnded, sessReason         string
 	workOp, workKind, workAppKind, workPhase   string
-	workActivity                                controlActivityComparable
-	lastWork                                    controlLastWorkComparable
-	cleanupState, cleanupExec, cleanupTasks     string
-	cleanupRecents, cleanupDisplay              string
+	workActivity                               controlActivityComparable
+	lastWork                                   controlLastWorkComparable
+	cleanupState, cleanupExec, cleanupTasks    string
+	cleanupRecents, cleanupDisplay             string
 }
 
 func (e *Engine) controlViewLocked(now time.Time) protocol.ControlView {
@@ -398,13 +410,13 @@ func (e *Engine) controlViewLocked(now time.Time) protocol.ControlView {
 		default:
 			view.Session = &protocol.ControlSession{
 				Origin: e.session.Origin, Agent: e.session.Agent, Mode: e.session.Mode,
-				State: e.session.State, StartedAt: formatTime(e.session.StartedAt),
+				State: e.session.State, StartedAt: formatTimeUTC(e.session.StartedAt),
 			}
 			switch e.session.State {
 			case SessionStarting, SessionActive:
-				view.Session.ExpiresAt = formatTime(e.effectiveSessionExpiryLocked())
+				view.Session.ExpiresAt = formatTimeUTC(e.effectiveSessionExpiryLocked())
 			case SessionEnded:
-				view.Session.EndedAt = formatTime(e.session.EndedAt)
+				view.Session.EndedAt = formatTimeUTC(e.session.EndedAt)
 				view.Session.Reason = e.session.Reason
 			}
 		}
@@ -432,7 +444,7 @@ func (e *Engine) controlViewLocked(now time.Time) protocol.ControlView {
 				Phase: last.Phase,
 			},
 			Status: last.Status, Detail: last.Detail,
-			ExitCode: cloneControlInt(last.ExitCode), FinishedAt: formatTime(last.FinishedAt),
+			ExitCode: cloneControlInt(last.ExitCode), FinishedAt: formatTimeUTC(last.FinishedAt),
 		}
 		applyControlActivity(&projected.ControlWork, last.Activity)
 		view.LastWork = projected
@@ -992,4 +1004,47 @@ func (e *Engine) persistAsync() {
 			e.persistScheduleMu.Unlock()
 		}
 	}()
+}
+
+// calibrationIdleLocked reports whether this control beat is eligible to carry
+// one UTC-offset sample: no starting or active session, no current work
+// position or still-blocking managed shell, and no STOP or shutdown in the beat.
+// The caller holds e.mu.
+func (e *Engine) calibrationIdleLocked(now time.Time, beatStop bool) bool {
+	if e.shuttingDown || beatStop {
+		return false
+	}
+	if e.session != nil && e.session.State != SessionEnded {
+		return false
+	}
+	if e.work != nil {
+		return false
+	}
+	if e.shellBarrierLocked(e.shell, now) {
+		return false
+	}
+	if e.stopPendingLocked() {
+		return false
+	}
+	return true
+}
+
+// acceptUTCOffsetLocked stores one legal calibration sample that passed every
+// gate twice (before and after the beat's own mutations). A failed gate is not
+// an error: the sample is dropped and the cached offset keeps its last value.
+// The caller holds e.mu.
+func (e *Engine) acceptUTCOffsetLocked(offsetMinutes int, handshaked, wasIdle, beatStop bool, now time.Time) bool {
+	if !handshaked || !wasIdle || !e.calibrationIdleLocked(now, beatStop) {
+		return false
+	}
+	if offsetMinutes < protocol.MinUTCOffsetMinutes || offsetMinutes > protocol.MaxUTCOffsetMinutes {
+		return false
+	}
+	if !e.utcOffsetAcceptedAt.IsZero() && now.Sub(e.utcOffsetAcceptedAt) < calibrationInterval {
+		return false
+	}
+	e.utcOffsetMinutes = offsetMinutes
+	e.utcOffsetValid = true
+	e.utcOffsetAcceptedAt = now
+	return true
 }

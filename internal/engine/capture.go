@@ -170,6 +170,7 @@ func (e *Engine) captureAndPublishWithSettle(ctx context.Context, work *workStat
 		return nil, nil, protocol.NewError(409, protocol.CodeStopped, "原会话已撤销")
 	}
 	session = snapshot
+	formatter := e.publicTimeFormatterSnapshot()
 	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	probe, probeErr := e.dev.ProbeDisplay(probeCtx, displayTarget(session.Display))
 	cancel()
@@ -223,9 +224,7 @@ func (e *Engine) captureAndPublishWithSettle(ctx context.Context, work *workStat
 		// and may be returned as read-only material of this acquisition.
 		e.encodeImage(attempt, session)
 		if attempt.meta != nil {
-			if attempt.meta.CapturedAt == "" {
-				attempt.meta.CapturedAt = formatTime(attempt.source.CapturedAt)
-			}
+			attempt.meta.CapturedAt = formatter.formatSeconds(attempt.source.CapturedAt)
 			attempt.meta.Base64 = base64.StdEncoding.EncodeToString(attempt.data)
 			screen := screenOf(session.Display)
 			return failedObservation(coreErr, attempt.meta, screen), nil, coreErr
@@ -256,9 +255,7 @@ func (e *Engine) captureAndPublishWithSettle(ctx context.Context, work *workStat
 		attempt.meta.ReadOnly = false
 		attempt.meta.Screen = nil
 		attempt.meta.Error = nil
-		if attempt.meta.CapturedAt == "" {
-			attempt.meta.CapturedAt = formatTime(attempt.source.CapturedAt)
-		}
+		attempt.meta.CapturedAt = formatter.formatSeconds(attempt.source.CapturedAt)
 		attempt.meta.Base64 = base64.StdEncoding.EncodeToString(attempt.data)
 		image = attempt.meta
 	case wantImage:
@@ -539,9 +536,18 @@ func (e *Engine) publishTreeAttempt(work *workState, session *sessionState, phas
 	e.baselines = finalPool
 	e.session.Revision++
 	observationID := e.nextObservationIDLocked()
-	// The observation keeps the actionable window of the caller-provided base,
-	// which is the earliest material read of one acquisition, and never extends
-	// past the session lease.
+	// The same commit instant decides both the renewed ordinary lease and the
+	// observation's actionable window. The window starts at the earliest
+	// material read and never extends past that renewed lease; an explicit
+	// keepalive that ran before this commit is therefore re-raised only by the
+	// ordinary publish renewal, and every already published O keeps its own
+	// deadline.
+	commitAt := time.Now()
+	renewal := e.cfg.ActivityLeaseDuration
+	if work.Kind == WorkStart {
+		renewal = e.cfg.StartLeaseDuration
+	}
+	e.extendSessionLocked(commitAt, renewal)
 	actionableUntil := base.Add(e.cfg.ObservationLifetime)
 	if actionableUntil.After(e.session.ExpiresAt) {
 		actionableUntil = e.session.ExpiresAt
@@ -551,7 +557,7 @@ func (e *Engine) publishTreeAttempt(work *workState, session *sessionState, phas
 	}
 	if e.current != nil && e.current.Status == ObservationReady {
 		e.current.Status = ObservationRetired
-		e.current.RetiredAt = time.Now()
+		e.current.RetiredAt = commitAt
 	}
 	obs := &observationState{
 		ID: observationID, Origin: e.session.Origin, Revision: e.session.Revision,
@@ -582,11 +588,6 @@ func (e *Engine) publishTreeAttempt(work *workState, session *sessionState, phas
 	e.observations[observationID] = obs
 	e.pruneObservationsLocked()
 	prunedObservations := retainedBefore - len(e.observations) + 1
-	ttl := e.cfg.SessionTTL
-	if work.Kind == WorkStart {
-		ttl = e.cfg.StartSessionTTL
-	}
-	e.extendSessionLocked(time.Now(), ttl)
 	public := e.observationPublicLocked(obs, status, chosenCompact, delta, image,
 		quality, publishedVisual, publishedTreeChange, publishedHint)
 	e.mu.Unlock()
@@ -1386,7 +1387,7 @@ func (e *Engine) observationPublicLocked(obs *observationState, status string, f
 	visual, treeChange, hint string) *protocol.Observation {
 	observation := &protocol.Observation{
 		Status: status, ID: obs.ID, Origin: obs.Origin, Revision: obs.Revision,
-		CapturedAt: formatTime(obs.CapturedAt), ActionableUntil: formatTime(obs.ActionableUntil),
+		CapturedAt: e.publicTimeLocked(obs.CapturedAt), ActionableUntil: e.publicTimeLocked(obs.ActionableUntil),
 		Quality: quality,
 		Screen:  screenOf(obs.Screen),
 		Visual:  visual, TreeChange: treeChange, Hint: hint,

@@ -283,7 +283,7 @@ func TestWaitForQueryMatchesPurifiedPublicLabel(t *testing.T) {
 	h.device.scriptCaptures(baselinePageStep(specs))
 	result, apiErr := h.engine.WaitFor(context.Background(), "agent", "",
 		&protocol.WaitForRequest{
-			Reference: reference, Query: "个人闲置", HasQuery: true, Timeout: 10,
+			Reference: reference, Query: "个人闲置", HasQuery: true, TimeoutSeconds: 10,
 		})
 	if apiErr != nil {
 		t.Fatalf("wait_for rejected: %v", apiErr)

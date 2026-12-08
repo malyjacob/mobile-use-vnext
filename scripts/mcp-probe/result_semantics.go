@@ -447,8 +447,10 @@ func normalizeImageObject(textImage, wantImage map[string]any) *checkError {
 	return nil
 }
 
-// normalizeTimestampField truncates both known timestamp fields to UTC
-// HH:MM:SS. A non-RFC3339 value is compared literally, so no data is invented.
+// normalizeTimestampField truncates both known timestamp fields to their own
+// wall-clock HH:MM:SS. The structured value carries the phone offset, so the
+// compact text and the structured value keep the same local clock face. A
+// non-RFC3339 value is compared literally, so no data is invented.
 func normalizeTimestampField(textParent map[string]any, textKey string,
 	wantParent map[string]any, wantKey string) {
 	textValue, textOK := textParent[textKey]
@@ -469,7 +471,7 @@ func normalizeClockValue(value any) any {
 		return text
 	}
 	if parsed, err := time.Parse(time.RFC3339Nano, text); err == nil {
-		return parsed.UTC().Format("15:04:05")
+		return parsed.Format("15:04:05")
 	}
 	return text
 }

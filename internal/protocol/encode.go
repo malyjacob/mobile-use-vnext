@@ -86,14 +86,15 @@ func (r *ObserveRequest) Encode() ([]byte, error) {
 	})
 }
 
-// Encode writes the canonical wait_for(reference, query, absent_query, timeout,
-// stable, full, image) body. Omitted conditions are simply absent members.
+// Encode writes the canonical wait_for(reference, query, absent_query,
+// timeout_s, stable, full, image) body. Omitted conditions are simply absent
+// members.
 func (r *WaitForRequest) Encode() ([]byte, error) {
 	if r.Reference == "" {
 		return nil, errors.New("wait_for requires a reference")
 	}
-	if r.Timeout < MinWaitTimeoutSeconds || r.Timeout > MaxWaitTimeoutSeconds {
-		return nil, errors.New("wait_for timeout is out of range")
+	if r.TimeoutSeconds < MinWaitTimeoutSeconds || r.TimeoutSeconds > MaxWaitTimeoutSeconds {
+		return nil, errors.New("wait_for timeout_s is out of range")
 	}
 	return encodeRequest(func(enc *jsontext.Encoder) error {
 		if err := enc.WriteToken(jsontext.BeginObject); err != nil {
@@ -121,10 +122,10 @@ func (r *WaitForRequest) Encode() ([]byte, error) {
 				return err
 			}
 		}
-		if err := writeName(enc, "timeout"); err != nil {
+		if err := writeName(enc, "timeout_s"); err != nil {
 			return err
 		}
-		if err := writeInt(enc, r.Timeout); err != nil {
+		if err := writeInt(enc, r.TimeoutSeconds); err != nil {
 			return err
 		}
 		if err := writeName(enc, "stable"); err != nil {
@@ -813,12 +814,12 @@ func (r *NotifyRequest) Encode() ([]byte, error) {
 	})
 }
 
-// Encode writes the canonical shell(reference, command, root, timeout) body.
+// Encode writes the canonical shell(reference, command, root, timeout_s) body.
 func (r *ShellRequest) Encode() ([]byte, error) {
 	if r.Reference == "" || r.Command == "" {
 		return nil, errors.New("shell requires reference and command")
 	}
-	if _, apiErr := r.EffectiveTimeout(); apiErr != nil {
+	if _, apiErr := r.EffectiveTimeoutSeconds(); apiErr != nil {
 		return nil, apiErr
 	}
 	return encodeRequest(func(enc *jsontext.Encoder) error {
@@ -843,11 +844,11 @@ func (r *ShellRequest) Encode() ([]byte, error) {
 		if err := writeBool(enc, r.Root); err != nil {
 			return err
 		}
-		if r.HasTimeout {
-			if err := writeName(enc, "timeout"); err != nil {
+		if r.HasTimeoutSeconds {
+			if err := writeName(enc, "timeout_s"); err != nil {
 				return err
 			}
-			if err := writeInt(enc, r.Timeout); err != nil {
+			if err := writeInt(enc, r.TimeoutSeconds); err != nil {
 				return err
 			}
 		}

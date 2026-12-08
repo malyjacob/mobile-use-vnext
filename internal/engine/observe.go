@@ -48,9 +48,28 @@ func (e *Engine) Observe(ctx context.Context, agent, p string, req *protocol.Obs
 	defer e.releaseWork(work)
 	e.setOperationPhase(op, "admission")
 
+	// Re-prove the reference and this request's work ownership under one lock
+	// before renewing. A reference that stopped naming the caller's current live
+	// session during admission (expiry, replacement, revocation) must not renew
+	// whatever session happens to be current now.
+	e.mu.Lock()
+	stillTarget, renewErr := e.resolveObserveTargetLocked(agent, req.Reference)
+	if renewErr != nil {
+		e.mu.Unlock()
+		return e.finishObserveError(op, "admission", renewErr), nil
+	}
+	if stillTarget.session != target.session || stillTarget.obs != target.obs ||
+		stillTarget.p != target.p {
+		e.mu.Unlock()
+		return e.finishObserveError(op, "admission",
+			protocol.NewError(409, protocol.CodeStopped, "原会话已撤销")), nil
+	}
+	if renewErr = e.renewAdmittedActivityLocked(target.session, work, time.Now()); renewErr != nil {
+		e.mu.Unlock()
+		return e.finishObserveError(op, "admission", renewErr), nil
+	}
 	// A successful observe(O) is a reading acknowledgement of one still-usable
 	// full candidate. It happens only after work admission.
-	e.mu.Lock()
 	if target.obs != nil && target.obs == e.current &&
 		target.obs.Full && target.obs.Status == ObservationReady {
 		e.confirmBaselineLocked(target.obs)

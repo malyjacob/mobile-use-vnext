@@ -321,7 +321,7 @@ func (e *Engine) controlSubmitTarget(obs *observationState, submit *textSubmitPl
 
 // controlWaitActivity builds the wait_for projection from the request shape.
 func controlWaitActivity(req *protocol.WaitForRequest) controlActivity {
-	activity := controlActivity{TimeoutSec: controlInt(req.Timeout)}
+	activity := controlActivity{TimeoutSec: controlInt(req.TimeoutSeconds)}
 	if req.Image {
 		activity.WithImage = controlBool(true)
 	}

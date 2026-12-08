@@ -8,7 +8,7 @@
 
 | 类别 | 端点 / 章节 | 说明 |
 | --- | --- | --- |
-| **全局规则** | [§1 接入约定](#1-接入约定) · [§2 结果分层与错误](#2-结果分层与错误) | 方法、认证、契约头 `45`、严格 JSON、结果对象与 HTTP 错误映射 |
+| **全局规则** | [§1 接入约定](#1-接入约定) · [§2 结果分层与错误](#2-结果分层与错误) | 方法、认证、契约头 `46`、严格 JSON、结果对象与 HTTP 错误映射 |
 | **会话控制** | [§3 `start`](#3-post-apistart) · [§4 `status`](#4-post-apistatus) · [§12 `keepalive`](#post-apikeepalive) · [§7 `end`](#7-post-apiend) | 会话创建、只读查询、租期显式覆盖与独立撤权收尾 |
 | **观察与等待** | [§5 `observe`](#5-post-apiobserve) · [§5.1 `snap`](#51-post-apisnap) · [§5.2 `watch`](#52-post-apiwatch) · [§14 `wait_for`](#14-post-apiwait_for) · [§12 `inspect`](#post-apiinspect) | 观察树与附图、只读单图、连续分镜采样、服务端条件等待与历史补看 |
 | **交互与系统** | [§6 `act`](#6-post-apiact) · [§12 `app`](#post-apiapp) · [§12 `shell`](#post-apishell) | 界面操作（6 种动作）、应用生命周期（7 种 kind）与受管命令 |
@@ -25,10 +25,11 @@
 | **HTTP 方法** | 全部业务端点只接受 `POST`（除 `GET /health`）；其他方法返回 `405`，错误码 `invalid_request` |
 | **身份认证** | `/api/*` 用 `agent_token`；`/v1/control/*` 用 `control_token`；`Authorization: Bearer <token>` |
 | **身份隔离** | `agent_token` 不能访问 `/v1/control/*`，`control_token` 不能访问 `/api/*`；越权返回 `401 unauthorized` |
-| **共同契约** | `/api/*` 必须带 `X-Mobile-Use-Contract: 45`（精确相等）；缺失或不等返回 `409 contract_mismatch` |
+| **共同契约** | `/api/*` 必须带 `X-Mobile-Use-Contract: 46`（精确相等）；缺失或不等返回 `409 contract_mismatch` |
 | **预分配 `P`** | `/api/*` 可带 `X-Mobile-Use-Operation: P…`；缺省由服务端分配；`status` 不使用该头 |
 | **请求体上限** | 必须为单个 JSON 对象：`start`/`status`/`end`/`wait_for` `16 KiB`；`observe`/`shell`/`sync` `32 KiB`；`snap`/`watch`/`inspect`/`keepalive`/`diagnose`/`app`/`stop` `8 KiB`；`act` `64 KiB`；`notify` `16 KiB` |
 | **响应头** | `Content-Type: application/json; charset=utf-8`，`Cache-Control: no-store` |
+| **公开时间戳** | RFC 3339 绝对时刻按手机最近一次空闲校准的 UTC 偏移渲染（例如 `2026-12-08T15:30:00+08:00`）；未校准或服务重启后回退 UTC。偏移只影响展示，到期、时长与单调时钟判断不读取它。控制同步投影、消息存储、恢复账本与日志保持 UTC |
 | **健康检查** | `GET /health` 无认证，见 [§10](#10-get-health) |
 
 ### 严格 JSON 接入（`/api/*` 与 `/v1/control/sync|stop` 一致）
@@ -140,7 +141,7 @@ app, shell, wait, watch, notification, diagnosis, cleanup, error, recovery
 }
 ```
 
-- **首帧与租期**：首个观察固定 `full` 并做收敛采样（最多 4 帧）。`start` 初始化、激活与首观察成功发布均按 `max(expires_at, now + 5min)` 更新（首观察失败不额外续租，不回滚期间显式 `keepalive`）。
+- **首帧与租期**：首个观察固定 `full` 并做收敛采样（最多 4 帧）。`start` 初始化、激活与首观察成功发布均按 `max(expires_at, now + 30min)` 更新（首观察失败不额外续租，不回滚期间显式 `keepalive`）。
 - **部分/失败分支**：
   - 会话已建但首观察失败：HTTP `503`，`outcome=executed`，`observation.status=failed`、`missing=["tree"]`，`recovery(observe, P, retired, post_observation_failed)`（若首采集因 `control_ui_on_virtual_display`/`display_unavailable`/`stale_screen` 失败则撤权并附 `session(ended)` + `cleanup` + `recovery(status, P, revoked, cleanup_pending)`）。
   - 准入拒绝（仅由当前能力与权威冲突触发，绝不因旧会话未确认清理产生 `cleanup_pending`/`cleanup_unconfirmed` 拒绝）：`409`/`503`，`outcome=not_executed`（`session_exists`、`device_busy`、`control_unavailable`、`stop_unavailable`、`mode_not_selected`、`device_locked`、`device_not_interactive`、`control_revoked`、`display_unavailable`、`device_unavailable`、`ledger_unavailable`）。
@@ -151,7 +152,7 @@ app, shell, wait, watch, notification, diagnosis, cleanup, error, recovery
 
 ## 4. `POST /api/status`
 
-请求体为 `{}`、`{"reference":"O1"}` 或 `{"reference":"P1"}`（`reference` 不可为 `null`/空串/非法编号；不占用工作位、不续租、不消耗 `X-Mobile-Use-Operation`；仅查询时将已过期 `ready O` 惰性标记为 `expired`）：
+请求体为 `{}`、`{"reference":"O1"}` 或 `{"reference":"P1"}`（`reference` 不可为 `null`/空串/非法编号；不占用工作位、不消耗 `X-Mobile-Use-Operation`；显式 `O`/`P` 定位到本 Agent 当前未过期活动会话时按 20min 续租，`{}` 不续租；仅查询时将已过期 `ready O` 惰性标记为 `expired`）：
 
 1. **自身准入状态（`{}`）**：必出 `can_start`（`false` 时必带 `blocking_code`，如 `control_sync_pending`/`device_unavailable`/`ledger_unavailable`/`ledger_corrupt`，旧 `cleanup` 与退休容量不阻断准入）。存在本 Agent 活动或最近退休会话时带 `session`、`start_operation_id` 与同归属 `cleanup`（`pending` 时给 `recovery(status)`，`unconfirmed` 不鼓励无限轮询）。
 2. **观察状态（`reference=O`）**：返回 `observation_state`（`ready`/`claimed`/`retired`/`expired`）、`target_reference`、`input_state`（`effective`/`expired`/`revoked`/`claimed`/`retired`）与 `session`；不可输入时带对应 `recovery`（`observe` / `status`）。
@@ -189,7 +190,7 @@ app, shell, wait, watch, notification, diagnosis, cleanup, error, recovery
 - **树有效 + 图有效**：`status=complete`，带 `observation.image` 元数据（`captured_at`/`width`/`height`/`media_type=image/jpeg`）与 HTTP 载体 `base64`。
 - **树有效 + 图失败/过旧**：仍发布有效 `O`，`status=partial`、`missing=["image"]`、`image.error.code` 为 `image_capture_failed`/`image_encode_failed`/`image_too_large`/`image_stale`（不产生 `recovery`）。
 - **图有效 + 树失败**：不发布 `O`，`status=partial`、`missing=["tree"]`，`image.read_only=true` + 同屏 `screen`（不可用于输入）。
-- **固定编码预算**：`actionable_until` 取图树更早起点 + 60 秒（受会话租期截断）；单次等比缩小不放大，输出长边上限 `1024px`、JPEG 质量 80、输出上限 `512 KiB`。连续观察动态画面请改用 [`watch`](#52-post-apiwatch) 的分镜图。
+- **固定编码预算**：`actionable_until` 取图树更早起点 + 15 分钟（受发布时续租后的会话租期截断）；单次等比缩小不放大，输出长边上限 `1024px`、JPEG 质量 80、输出上限 `512 KiB`。连续观察动态画面请改用 [`watch`](#52-post-apiwatch) 的分镜图。
 
 ---
 
@@ -199,7 +200,7 @@ app, shell, wait, watch, notification, diagnosis, cleanup, error, recovery
 {"reference":"O1"}
 ```
 
-在活动会话绑定的屏幕上**立即读取单张图片**（请求体上限 8 KiB；`reference` 可为保留中的 `O` 或会话 `P`，拒绝本次 `P` 自引用 `409 operation_unknown`）。不读树、不发布或消费 `O`、不续租、不确认基线、不生成 `outcome`。
+在活动会话绑定的屏幕上**立即读取单张图片**（请求体上限 8 KiB；`reference` 可为保留中的 `O` 或会话 `P`，拒绝本次 `P` 自引用 `409 operation_unknown`）。不读树、不发布或消费 `O`、不确认基线、不生成 `outcome`；引用通过工作位准入后按 20min 续租。
 
 ```json
 {"operation_id":"P2","image":{"captured_at":"2026-11-18T00:00:00Z",
@@ -228,7 +229,7 @@ app, shell, wait, watch, notification, diagnosis, cleanup, error, recovery
 {"reference":"O1","fps":2,"frames":8}
 ```
 
-在活动会话绑定的屏幕上按绝对节拍连续采样 `2–12` 帧，返回带帧号的单张分镜 JPEG，实际采集偏移由 `watch.frame_offsets_ms` 给出（请求体上限 8 KiB）。`reference` 可为保留中的 `O` 或会话 `P`，拒绝本次 `P` 自引用 `409 operation_unknown`。不读树、不发布或消费 `O`、不续租、不确认基线、不生成 `outcome`。
+在活动会话绑定的屏幕上按绝对节拍连续采样 `2–12` 帧，返回带帧号的单张分镜 JPEG，实际采集偏移由 `watch.frame_offsets_ms` 给出（请求体上限 8 KiB）。`reference` 可为保留中的 `O` 或会话 `P`，拒绝本次 `P` 自引用 `409 operation_unknown`。不读树、不发布或消费 `O`、不确认基线、不生成 `outcome`；引用通过工作位准入后按 20min 续租。
 
 | 字段 | 必填 | 类型 / 范围 | 说明 |
 | --- | --- | --- | --- |
@@ -351,7 +352,7 @@ app, shell, wait, watch, notification, diagnosis, cleanup, error, recovery
 
 ### 认领后重验（`409 target_changed`）与零派发交付
 
-静态检查通过后取得唯一工作位 → `O` 单向 `ready→claimed` → 普通续期（`max(expires_at, now+2min)`）→ 锁外实时重验（至多读 2 帧：首帧命中 `target_missing`/`lineage_changed`、请求带 `ref` 且静态计划可重锚时，先基于已取得的合法首帧在纯内存中尝试一次重锚恢复；命中即以 `attempts=1` 进入派发，未命中再经可中断 `150ms` 暂停复检第 2 帧；其余瞬态归因直接复检第 2 帧。第 2 帧通过或重锚成功按 `Result.auto_recovery` 进入派发）。重锚守卫（STOP、显示代次、前台切换）返回非 `target_changed` 终结错误时立即结束，不等待复检。
+静态检查通过后取得唯一工作位 → `O` 单向 `ready→claimed` → 普通续期（`max(expires_at, now+20min)`）→ 锁外实时重验（至多读 2 帧：首帧命中 `target_missing`/`lineage_changed`、请求带 `ref` 且静态计划可重锚时，先基于已取得的合法首帧在纯内存中尝试一次重锚恢复；命中即以 `attempts=1` 进入派发，未命中再经可中断 `150ms` 暂停复检第 2 帧；其余瞬态归因直接复检第 2 帧。第 2 帧通过或重锚成功按 `Result.auto_recovery` 进入派发）。重锚守卫（STOP、显示代次、前台切换）返回非 `target_changed` 终结错误时立即结束，不等待复检。
 
 | 重验 `409 target_changed` 字段 | 条件与规则（固定 `phase="revalidate"`） |
 | --- | --- |
@@ -448,7 +449,7 @@ app, shell, wait, watch, notification, diagnosis, cleanup, error, recovery
 ## 8. `POST /v1/control/sync`
 
 控制 App 每秒心跳同步接口，完整请求/响应示例及规则见 **[控制端协议 §2](control-protocol.md#2-心跳控制同步)**。核心要点：
-- 必填：`contract_version`（必须 `"45"`）、`app_instance_id`、`selected_mode`、`mode_generation`；App 应发 `app_version`/`mode_ready`/`stop_ready`/`notifications_enabled`/`background_running`，可选 `power_interactive`/`keyguard_locked`/`primary_display`/`display`/`display_lost`/`command_results`/`stop_pending`/`message_acks`。
+- 必填：`contract_version`（必须 `"46"`）、`app_instance_id`、`selected_mode`、`mode_generation`；App 应发 `app_version`/`mode_ready`/`stop_ready`/`notifications_enabled`/`background_running`，可选 `power_interactive`/`keyguard_locked`/`primary_display`/`display`/`display_lost`/`command_results`/`stop_pending`/`message_acks`/`utc_offset_minutes`（空闲校准，见控制端协议）。
 - 响应返回 `contract_version`、`service_instance_id`、`control`（单调 `revision`、`availability`、`session`、`work`、`last_work`、`cleanup`）、`commands`（每拍 ≤1 条显示命令）、`messages`（每拍 ≤8 条 / 32 KiB 正文）与条件性 `stop` 确认。
 
 ---
@@ -464,7 +465,7 @@ app, shell, wait, watch, notification, diagnosis, cleanup, error, recovery
 无认证探活端点，仅表明进程可应答（不代表设备就绪或准入开放）：
 
 ```json
-{"status":"ok","contract_version":"45","service_instance_id":"…","release_version":"0.57.0"}
+{"status":"ok","contract_version":"46","service_instance_id":"…","release_version":"0.58.0"}
 ```
 
 ---
@@ -619,7 +620,7 @@ app, shell, wait, watch, notification, diagnosis, cleanup, error, recovery
 {"reference":"O2","query":"确定"}
 ```
 
-只读保留中历史 `O`（`node` 与 `query` 互斥；不采新帧、不续租、不消耗 `O`；基线池内可回看 `baseID`）。固定 `view=detailed`：展开所有节点、四元矩形、`label` 完整未截断原文（节点不写 `truncated`）、完整源 `resource`。
+只读保留中历史 `O`（`node` 与 `query` 互斥；不采新帧、不消耗 `O`；成功读取且该 `O` 仍属于本 Agent 当前活动会话时按 20min 续租；基线池内可回看 `baseID`）。固定 `view=detailed`：展开所有节点、四元矩形、`label` 完整未截断原文（节点不写 `truncated`）、完整源 `resource`。
 - **大小预算**：整树上限 `128 KiB`，`node` 子树 `{view,root}` 与 `query` `{view,matches,total,truncated}` 上限 `32 KiB`（单命中超 32 KiB 整体报 `409 inspection_too_large`；超 prefix 置顶层预算 `truncated=true`）。`query` 在完整公开树 `label`/`value`/`hint`/`resource` 上做 Unicode 大小写折叠子串匹配。
 - **失败码**：`409 observation_not_found`/`content_unavailable`/`node_not_found`/`inspection_too_large`（无 `recovery`，超额不降级回 compact）。
 
@@ -629,9 +630,9 @@ app, shell, wait, watch, notification, diagnosis, cleanup, error, recovery
 {"reference":"O1","duration_minutes":30}
 ```
 
-`duration_minutes` 为可选 `1–120` 整数（省略按 `2` 分钟；显式 `null`/越界/非整数拒 `422 invalid_request` 且不登记 `P`）。
+`duration_minutes` 为可选 `5–120` 整数（省略按 `30` 分钟；显式 `null`/越界/非整数拒 `422 invalid_request` 且不登记 `P`）。
 
-- **显式覆盖语义**：校验当前会话 `active` 且未到期后，直接重设常规 `expires_at = now + duration_minutes`（**可延长也可缩短**；单次 1–120 分钟，无累计硬上限；受管 `shell` 运行期取常规与临时保护较大者）。
+- **显式覆盖语义**：校验当前会话 `active` 且未到期后，直接重设常规 `expires_at = now + duration_minutes`（**可延长也可缩短**；单次 5–120 分钟，无累计硬上限；受管 `shell` 运行期取常规与临时保护较大者）。
 - **边界**：不延长 `O` 输入期限、不确认基线、不接触设备；已结束报 `session_ended`，启动中报 `reference_has_no_session`，已过期报 `session_expired`；同一 `P` 重放不重设时间。
 
 ### `POST /api/diagnose`
@@ -642,7 +643,7 @@ app, shell, wait, watch, notification, diagnosis, cleanup, error, recovery
 ```
 
 - **无参**：本 Agent 有未结束会话时过滤该会话及其起点起无归属操作（否则查全部近期操作），返回 `summary`、`issues`（按 `(phase, code)` 去重，至多 8 条）、`timing_ms`、短 `timeline`（至多 8 条）、`coverage`、`truncated` 与可选 `error_counts`（统计完整窗口全部已结束失败或不确定操作；超过 16 KiB 预算依序裁剪 `timeline`、`issues` 与计数表并置 `truncated=true`）。
-- **指定 `O`/`P`**：仅查原归属（不返回 `error_counts`；未知/他人引用返回 `coverage=record_unavailable`，无顶层 error）。永不返回树、日志或正文。
+- **指定 `O`/`P`**：仅查原归属（不返回 `error_counts`；未知/他人引用返回 `coverage=record_unavailable`，无顶层 error；显式引用定位到当前未过期活动会话时按 20min 续租，无参查询不续租）。永不返回树、日志或正文。
 
 ### `POST /api/app`
 
@@ -650,8 +651,8 @@ app, shell, wait, watch, notification, diagnosis, cleanup, error, recovery
 
 | `kind` | 必填（除 `kind`） | 生效成员 | 消费 `O` | 返回成员与主要规则 |
 | --- | --- | --- | --- | --- |
-| `find` | 无 | `query`（≤256 码点） | 否 | `items(name,package)`、`total`、`truncated`、`captured_at`（32 KiB 前缀，60s 内存缓存，detached `P`） |
-| `list` | `reference`（ready `O`/活动 `P`） | `scope`(`session`/`primary`)、`app` | 否 | `display_id`、`items(task_id,package,ownership,origin_display?)`、`total`、`truncated`、`captured_at`、`foreground`（虚拟会话私屏 D 上非控制 live 任务除显式 `borrowed` 外均为 `owned`；主屏 `0` 一律 `shared`） |
+| `find` | 无 | `query`（≤256 码点） | 否 | `items(name,package)`、`total`、`truncated`、`captured_at`（32 KiB 前缀，60s 内存缓存，detached `P`，`find` 不续租） |
+| `list` | `reference`（ready `O`/活动 `P`） | `scope`(`session`/`primary`)、`app` | 否 | `display_id`、`items(task_id,package,ownership,origin_display?)`、`total`、`truncated`、`captured_at`、`foreground`（`list` 通过准入后按 20min 续租；虚拟会话私屏 D 上非控制 live 任务除显式 `borrowed` 外均为 `owned`；主屏 `0` 一律 `shared`） |
 | `open` | `reference`（ready `O`）、`target.app` | 无 | 是 | `package`、`task_id`、`display_id`、`ownership`、`reused`、`state_preserved`（虚屏优先复用且保留原 `borrowed`；主屏同包前台保护拒绝早于 `O` 认领；新建 `owned` / 吸回 `borrowed` / 留主屏 `application_moved` 三路归类；主屏 `shared`） |
 | `claim` | `reference`（ready `O`）、`target` | 无 | 是 | `package`、`task_id`、`source_display_id=0`、`display_id`、`ownership=borrowed`、`state_preserved`（目标须在主屏且 root 仅含单个 leaf；`task_lifecycle_busy` 由在途迁移或活跃 `CleanupPending` 引用触发；陈旧登记与已停止退休记录不阻塞） |
 | `handoff` | `reference`（ready `O`）、`target` | `restore_foreground` | 是 | `package`、`task_id`、`source_display_id`、`display_id=0`、`ownership=shared`、`state_preserved`、`foreground_restore`（虚屏 D 上唯一匹配的非控制 live 任务可交还；仍需 root 仅含单个 leaf 且无在途迁移阻挡） |
@@ -682,10 +683,10 @@ app, shell, wait, watch, notification, diagnosis, cleanup, error, recovery
 
 ```json
 {"reference":"O1","command":"id -u","root":false}
-{"reference":"O1","command":"sleep 90","timeout":120}
+{"reference":"O1","command":"sleep 90","timeout_s":120}
 ```
 
-`reference`（`O`/`P`）只定位活动会话，**不消耗 `O` 也不改变基线**；`command` 非空 ≤4096 码点且不含 NUL；`timeout` 可选 `1–900` 整数秒（省略 `60`）；`root=true` 要求当前就绪代次为 UID 0（否则 `409 root_unavailable`）。
+`reference`（`O`/`P`）只定位活动会话，**不消耗 `O` 也不改变基线**；`command` 非空 ≤4096 码点且不含 NUL；`timeout_s` 可选 `1–900` 整数秒（省略 `60`；旧 `timeout` 键按未知字段拒绝）；`root=true` 要求当前就绪代次为 UID 0（否则 `409 root_unavailable`）。
 
 > **⚠️ 显示寻址提醒**：受管命令不自动绑定会话显示屏！类似 `input` 的命令默认作用于主屏（`display 0`），驱动虚拟屏必须显式加 `-d <display_id>`（从 `observation.screen.display_id` 或 `snap` 获取），且带错 ID 仍会返回 `exit_code=0`，界面是否变化须以下一次 `act` 重验或 `observe` 判定。
 
@@ -706,7 +707,7 @@ app, shell, wait, watch, notification, diagnosis, cleanup, error, recovery
 <summary>展开查看：shell 租期临时保护、执行屏障与收尾规则</summary>
 
 - **结果分层**：自然退出（含非零与 `exit 124`）为 `executed/exited`；监管超时且已停进程组为 `executed/timeout`；STOP/`end` 确认停止为 `cancelled`；未知开始/结束为 `uncertain/unknown`（`504 shell_result_unconfirmed`）；确认未启为 `not_executed/not_started`。
-- **超时与保护**：工作位期限 `timeout + 90s`；取得工作位起会话有效期取 `max(常规 expires_at, 工作位截止)`，越过派发边界后同次结案按 `max(expires_at, settle_at + 120s)` 补齐常规租期一次。执行屏障最长至 `run.DeadlineAt + ShellConfirmTimeout + 3s`（派发时 `dispatch_at + 53s + timeout`，启动收敛 `start_at + timeout`），到界未证结束以 `termination=unknown` 让位并进单槽孤儿位由收尾再试一次终止；清理沿用派发时 UID 目录域，不跨域强杀。
+- **超时与保护**：工作位期限 `timeout_s + 90s`；取得工作位起会话有效期取 `max(常规 expires_at, 工作位截止)`，越过派发边界后同次结案按 `max(expires_at, settle_at + 20min)` 补齐常规租期一次。首次结案在状态锁内取时：撤权优先；已达工作截止按 `work_deadline` 结算，否则用结案取锁时刻；迟到回执与时钟谁先取得锁都按同一工作截止结算。执行屏障最长至 `run.DeadlineAt + ShellConfirmTimeout + 3s`（派发时 `dispatch_at + 53s + timeout_s`，启动收敛 `start_at + timeout_s`），到界未证结束以 `termination=unknown` 让位并进单槽孤儿位由收尾再试一次终止；清理沿用派发时 UID 目录域，不跨域强杀。
 
 </details>
 
@@ -732,15 +733,15 @@ app, shell, wait, watch, notification, diagnosis, cleanup, error, recovery
 在当前会话唯一工作位上等待条件或页面稳定，退出后在同一工作位发布 1 个新观察（请求体上限 `16 KiB`）：
 
 ```json
-{"reference":"O1","query":"确定","timeout":15}
-{"reference":"O1","absent_query":"加载中","timeout":15}
-{"reference":"O1","stable":true,"timeout":5,"full":true,"image":true}
+{"reference":"O1","query":"确定","timeout_s":15}
+{"reference":"O1","absent_query":"加载中","timeout_s":15}
+{"reference":"O1","stable":true,"timeout_s":5,"full":true,"image":true}
 ```
 
 | 字段 | 必填 | 类型 / 范围 | 说明 |
 | --- | --- | --- | --- |
 | `reference` | 是 | `O…`/`P…`，≤64 | 原观察或原操作（传 `P` 强制 full） |
-| `timeout` | 是 | 整数 `1–40`（秒） | `stable=true` 时至少 `2` |
+| `timeout_s` | 是 | 整数 `1–40`（秒） | `stable=true` 时至少 `2`；旧 `timeout` 键按未知字段拒绝 |
 | `query` | 否 | 字符串 `1–256` 码点，非全空白 | 完整公开树（`label`/`value`/`hint`/`resource`）存在字面折叠子串命中 |
 | `absent_query` | 否 | 同上（不可与 `query` 字面或折叠后相同） | 帧具最小可读证据（除合成根外至少 1 非 `context` 内容节点）且整树无命中 |
 | `stable` | 否 | 布尔，默认 `false` | 连续 3 帧内容摘要相等（最小采样间隔 `600ms`，至少跨越 `1.2s`；摘要忽略 `bounds`/`ref` 与无动作叶 `label`/`value`/`hint`） |
@@ -774,6 +775,6 @@ app, shell, wait, watch, notification, diagnosis, cleanup, error, recovery
 
 ### 准入、期限与撤销
 
-- 锁内检查引用、拦截已过期会话（`409 session_expired`）、占位并单调续租 `SessionTTL=120s`；调用前预留投递额度（无图 `256 KiB` / 带图 `1 MiB`，最多 2 槽，不足报 `503 delivery_unavailable`）。
-- 等待期独占工作位（并发 `409 device_busy`）；工作位期限 `timeout + 40s`（41–80s），验证采集固定预留 `35s`（`5s` 探测 + `10s` 源图 + `5s` 复核 + `15s` 层级下限；最坏 `timeout + 35s = 75s < 80s` 严格受 `90s` HTTP/client 默认超时覆盖）。
+- 锁内检查引用、拦截已过期会话（`409 session_expired`）、占位并单调续租 `ActivityLeaseDuration=20min`；调用前预留投递额度（无图 `256 KiB` / 带图 `1 MiB`，最多 2 槽，不足报 `503 delivery_unavailable`）。
+- 等待期独占工作位（并发 `409 device_busy`）；工作位期限 `timeout_s + 40s`（41–80s），验证采集固定预留 `35s`（`5s` 探测 + `10s` 源图 + `5s` 复核 + `15s` 层级下限；最坏 `timeout_s + 35s = 75s < 80s` 严格受 `90s` HTTP/client 默认超时覆盖）。
 - STOP/通过借入保护的 `end` 立即释放工作位并返回 `409 control_revoked`；MCP 取消与断连立即终止等待并各自收尾（被 `end_refused_borrowed` 拒绝的 `end` 不改变等待或工作位）。验证采集失败仍带 `wait.trigger`/`elapsed_ms`（省略 `matched`）、`observation.status=failed`（HTTP 503）与 `recovery`。

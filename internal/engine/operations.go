@@ -287,24 +287,30 @@ func (e *Engine) bindWorkDeviceLocked(ctx context.Context, session *sessionState
 // acquireWork takes the single ordinary device work position. Device I/O and
 // tree work happen outside the state lock.
 func (e *Engine) acquireWork(op *operationState, kind string) (*workState, *protocol.APIError) {
-	return e.acquireWorkBudget(op, kind, 0)
+	return e.acquireWorkBudget(op, kind, 0, nil)
 }
 
 // acquireShellWork takes the ordinary position for one managed command. The
 // request's own budget is bounded by the service margins; the resulting slot
-// deadline is also the temporary session-protection deadline.
-func (e *Engine) acquireShellWork(op *operationState, budget time.Duration) (*workState, *protocol.APIError) {
-	return e.acquireWorkBudget(op, WorkShell, budget)
+// deadline is also the temporary session-protection deadline. The expected
+// session resolved by the caller is re-proved in the same critical section
+// that installs the protection, so an expiry or replacement in the admission
+// gap can never be masked by the temporary window.
+func (e *Engine) acquireShellWork(op *operationState, budget time.Duration,
+	expected *sessionState) (*workState, *protocol.APIError) {
+	return e.acquireWorkBudget(op, WorkShell, budget, expected)
 }
 
-func (e *Engine) acquireWorkBudget(op *operationState, kind string, shellBudget time.Duration) (*workState, *protocol.APIError) {
+func (e *Engine) acquireWorkBudget(op *operationState, kind string, shellBudget time.Duration,
+	expectedShellSession *sessionState) (*workState, *protocol.APIError) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.detachRetiredLocked(time.Now())
+	now := time.Now()
+	e.detachRetiredLocked(now)
 	if e.shuttingDown {
 		return nil, protocol.NewError(503, protocol.CodeDeviceUnavailable, "服务正在退出")
 	}
-	if barrier := e.ordinaryBarrierLocked(op, time.Now()); barrier != nil {
+	if barrier := e.ordinaryBarrierLocked(op, now); barrier != nil {
 		return nil, barrier
 	}
 	if e.work != nil {
@@ -316,6 +322,19 @@ func (e *Engine) acquireWorkBudget(op *operationState, kind string, shellBudget 
 			Code: protocol.CodeDeviceBusy, Message: "设备工作尚未完成",
 			HTTPStatus: 409, Outcome: OutcomeNotExecuted,
 			Details: map[string]any{"blocking_operation_id": blocking},
+		}
+	}
+	// A managed shell installs a temporary protection below. The expected
+	// original session and its lease before that protection are proved in this
+	// same critical section, never from an earlier admission snapshot.
+	if kind == WorkShell {
+		if expectedShellSession == nil || e.session != expectedShellSession ||
+			expectedShellSession.State != SessionActive ||
+			expectedShellSession.Agent != op.Agent {
+			return nil, protocol.NewError(409, protocol.CodeStopped, "命令未派发：原会话已撤销")
+		}
+		if !e.liveSessionBeforeDeadlineLocked(expectedShellSession, now) {
+			return nil, protocol.NewError(409, protocol.CodeSessionExpired, "原会话已过期")
 		}
 	}
 	timeout := e.cfg.WorkTimeout
@@ -457,7 +476,7 @@ func (e *Engine) acquireWaitWork(op *operationState, agent, reference string,
 		target.obs.Full && target.obs.Status == ObservationReady {
 		e.confirmBaselineLocked(target.obs)
 	}
-	e.extendSessionLocked(now, e.cfg.SessionTTL)
+	e.extendSessionLocked(now, e.cfg.ActivityLeaseDuration)
 	e.broadcastAppLocked()
 	// A P reference reads a new tree from scratch, so the target carries the
 	// same force-full decision observe already honours.

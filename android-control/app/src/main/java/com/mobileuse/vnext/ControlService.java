@@ -31,6 +31,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TimeZone;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -91,9 +92,17 @@ public final class ControlService extends Service {
     private final LinkedHashSet<String> pendingMessageAcks = new LinkedHashSet<>();
     // 已写入内存但尚未确认落盘的消息；落盘成功后才确认并通知。
     private final Map<String, MessageList.Item> pendingPersistMessages = new LinkedHashMap<>();
+    // 主界面可见性的线程安全快照：主线程写，控制同步 worker 在读取时区偏移前复检。
+    private volatile boolean mainActivityVisible;
+    private volatile long visibilityGeneration;
     // 以下都由主线程拥有，并在发出同步时冻结副本；成功响应只清理本次实际携带的项。
-    private final ControlApplication.MainActivityVisibilityListener mainActivityVisibilityListener =
-            this::onMainActivityVisibility;
+    private final ControlApplication.MainActivityVisibilityListener mainActivityVisibilityListener = visible -> {
+        mainActivityVisible = visible;
+        visibilityGeneration++;
+        onMainActivityVisibility(visible);
+    };
+    // 每个服务实例内的 UTC 偏移采样节拍；全部由主线程驱动。
+    private final UtcOffsetCalibration utcOffsetCalibration = new UtcOffsetCalibration();
     private final ControlApplication.PreviewActivityVisibilityListener previewActivityVisibilityListener =
             this::onPreviewActivityVisibility;
     private ControlApplication application;
@@ -109,9 +118,9 @@ public final class ControlService extends Service {
     private PowerManager powerManager;
     private KeyguardManager keyguardManager;
     private PowerManager.WakeLock wakeLock;
-    private boolean foreground;
+    private volatile boolean foreground;
     private boolean heavyInitialized;
-    private boolean destroyed;
+    private volatile boolean destroyed;
     private boolean syncInFlight;
     private boolean stopInFlight;
     private volatile boolean stopPending;
@@ -241,6 +250,8 @@ public final class ControlService extends Service {
                 });
         application.subscribeMainActivityVisibility(mainActivityVisibilityListener);
         application.subscribePreviewActivityVisibility(previewActivityVisibilityListener);
+        // 订阅不会回放当前值；初始化快照必须来自 Application 的主线程事实。
+        mainActivityVisible = application.mainActivityVisible();
         supervisor = new SelfDeploySupervisor(this, new SelfDeploySupervisor.Callbacks() {
             @Override public boolean backgroundWanted() {
                 return ControlLifecycle.readBackgroundWanted(ControlService.this);
@@ -512,14 +523,38 @@ public final class ControlService extends Service {
         boolean visible = notificationsEnabled();
         Boolean powerInteractive = powerManager == null ? null : powerManager.isInteractive();
         Boolean keyguardLocked = keyguardManager == null ? null : keyguardManager.isKeyguardLocked();
-        ServiceClient.SyncRequest request = new ServiceClient.SyncRequest(selectedMode, modeGeneration,
-                localModeReady(), foreground && visible, visible, foreground,
-                powerInteractive, keyguardLocked, primaryDisplay(), displays.descriptor(),
-                pendingDisplayLost,
-                new ArrayList<>(pendingResults.values()), messageAcksForRequest(),
-                stopPending ? stopSeq : null, pendingStopReason);
+        // 主线程在构造候选时冻结显示、命令回执和采样资格；时区偏移本身留给发送线程，
+        // 在复检可见性/停止代次之后、编码之前读取。
+        final String selectedModeAtBuild = selectedMode;
+        final String modeGenerationAtBuild = modeGeneration;
+        final String stopReasonAtBuild = pendingStopReason;
+        final boolean modeReady = localModeReady();
+        final VirtualDisplayHost.Descriptor primary = primaryDisplay();
+        final VirtualDisplayHost.Descriptor display = displays.descriptor();
+        final ServiceClient.DisplayLost displayLost = pendingDisplayLost;
+        final List<ServiceClient.CommandResult> results = new ArrayList<>(pendingResults.values());
+        final List<String> messageAcks = messageAcksForRequest();
+        final Long syncStopSeq = stopPending ? stopSeq : null;
+        final boolean stopAtBuild = stopPending;
+        final long nowElapsed = SystemClock.elapsedRealtime();
+        final boolean offsetCandidate = offsetCalibrationEligible(nowElapsed, stopAtBuild);
+        final UtcOffsetCalibration.Candidate offsetMarker = offsetCandidate
+                ? UtcOffsetCalibration.candidate(mainActivityVisible, visibilityGeneration, stopAtBuild)
+                : null;
         syncWorker.execute(() -> {
             try {
+                // 发送前复检：主界面关闭/换代、本地停止、服务销毁或前台失活都会丢弃样本，
+                // 但仍按原样发送控制同步。尝试时刻已在主线程记录，失败也会遵守同一间隔。
+                Integer utcOffsetMinutes = null;
+                if (offsetMarker != null && offsetMarker.stillEligible(mainActivityVisible,
+                        visibilityGeneration, stopPending, foreground, destroyed)) {
+                    utcOffsetMinutes = TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60000;
+                }
+                ServiceClient.SyncRequest request = new ServiceClient.SyncRequest(
+                        selectedModeAtBuild, modeGenerationAtBuild, modeReady,
+                        foreground && visible, visible, foreground,
+                        powerInteractive, keyguardLocked, primary, display, displayLost,
+                        results, messageAcks, syncStopSeq, stopReasonAtBuild, utcOffsetMinutes);
                 ConnectionConfig config = loadConfig();
                 ServiceClient.SyncResponse response = client.sync(config, request);
                 main.post(() -> finishSync(requestEpoch, request, response));
@@ -529,6 +564,28 @@ public final class ControlService extends Service {
                 main.post(() -> networkFailure(requestEpoch, error.title, error.getMessage()));
             }
         });
+    }
+
+    /** 本拍是否满足“主界面打开 + 最近空闲视图 + 采样间隔”的校准前提。 */
+    private boolean offsetCalibrationEligible(long nowElapsedMs, boolean stop) {
+        if (!mainActivityVisible || stop || !foreground || destroyed ||
+                shuttingDownBackground || rotationInFlight) {
+            return false;
+        }
+        if (serviceInstanceId == null || latestControl == null || lastSyncElapsedMs < 0 ||
+                nowElapsedMs - lastSyncElapsedMs > ControlState.STALE_AFTER_MS) {
+            return false;
+        }
+        if (!controlViewIdle(latestControl)) {
+            return false;
+        }
+        return utcOffsetCalibration.attempt(serviceInstanceId, true, nowElapsedMs);
+    }
+
+    /** 控制视图是否同时表示“无启动中/活跃会话、无当前工作位”。 */
+    private static boolean controlViewIdle(ServiceClient.ControlView view) {
+        return view != null && view.availability != null && "ready".equals(view.availability.state) &&
+                (view.session == null || "ended".equals(view.session.state)) && view.work == null;
     }
 
     private void finishSync(long requestEpoch, ServiceClient.SyncRequest request,
@@ -802,6 +859,10 @@ public final class ControlService extends Service {
         failureReported = false;
         connected = true;
         lastSyncElapsedMs = SystemClock.elapsedRealtime();
+        // 成功同步本身就是该实例的一份空闲视图；下一拍才允许附带偏移样本。
+        utcOffsetCalibration.observe(response.serviceInstanceId,
+                controlViewIdle(response.control) && !stopPending && !shuttingDownBackground && !destroyed,
+                lastSyncElapsedMs);
         connectionTitle = "已连接 · 共同契约 " + ServiceClient.CONTRACT_VERSION;
         connectionDetail = "控制同步已确认（" + response.control.availability.state + "）";
         return changed;

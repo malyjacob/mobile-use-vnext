@@ -108,6 +108,11 @@ func (e *Engine) statusOperationLocked(agent, reference string,
 	if op.Agent != agent {
 		return nil, protocol.NewError(409, protocol.CodeOperationNotFound, "原操作不可用")
 	}
+	// Only an explicit P that still resolves to this caller's current live
+	// session renews; an unknown, closed, foreign or ended record is a read.
+	if op.SessionOrigin != "" {
+		e.renewCurrentSessionLocked(e.sessionByOriginLocked(op.SessionOrigin), now)
+	}
 	result := e.operationViewLocked(op)
 	result.OperationID = reference
 	if op.Error != nil && op.Error.Code == protocol.CodeOperationUnknown &&
@@ -159,6 +164,9 @@ func (e *Engine) statusObservationLocked(agent, reference string,
 	if obs == nil || obs.Agent != agent {
 		return nil, protocol.NewError(409, protocol.CodeObservationGone, "原观察不可用")
 	}
+	// An explicit O renews only the caller's current live session that still
+	// owns this record. The observation's own input deadline never moves.
+	e.renewCurrentSessionLocked(e.sessionByEpochLocked(obs.SessionEpoch), now)
 	state := obs.Status
 	if state == ObservationReady && now.After(obs.ActionableUntil) {
 		obs.Status = ObservationExpired

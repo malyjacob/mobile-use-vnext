@@ -191,14 +191,14 @@ func TestControlWaitActivity(t *testing.T) {
 		action string
 		target string
 	}{
-		{"query", protocol.WaitForRequest{HasQuery: true, Query: "登录", Timeout: 5},
+		{"query", protocol.WaitForRequest{HasQuery: true, Query: "登录", TimeoutSeconds: 5},
 			"query", "登录"},
-		{"absent", protocol.WaitForRequest{HasAbsentQuery: true, AbsentQuery: "加载中", Timeout: 5},
+		{"absent", protocol.WaitForRequest{HasAbsentQuery: true, AbsentQuery: "加载中", TimeoutSeconds: 5},
 			"absent_query", "加载中"},
 		{"both", protocol.WaitForRequest{HasQuery: true, Query: "登录",
-			HasAbsentQuery: true, AbsentQuery: "加载中", Timeout: 5}, "both", "登录"},
-		{"stable", protocol.WaitForRequest{Stable: true, Timeout: 5}, "stable", ""},
-		{"timeout", protocol.WaitForRequest{Timeout: 5}, "timeout", ""},
+			HasAbsentQuery: true, AbsentQuery: "加载中", TimeoutSeconds: 5}, "both", "登录"},
+		{"stable", protocol.WaitForRequest{Stable: true, TimeoutSeconds: 5}, "stable", ""},
+		{"timeout", protocol.WaitForRequest{TimeoutSeconds: 5}, "timeout", ""},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -214,7 +214,7 @@ func TestControlWaitActivity(t *testing.T) {
 			}
 		})
 	}
-	long := protocol.WaitForRequest{HasQuery: true, Query: strings.Repeat("查", 30), Timeout: 1}
+	long := protocol.WaitForRequest{HasQuery: true, Query: strings.Repeat("查", 30), TimeoutSeconds: 1}
 	if activity := controlWaitActivity(&long); utf8.RuneCountInString(activity.Target) !=
 		protocol.MaxControlTargetRunes {
 		t.Fatalf("wait target clipping = %q", activity.Target)
@@ -672,7 +672,7 @@ func TestControlLastWorkShellAndWait(t *testing.T) {
 	}
 
 	waitResult, apiErr := h.engine.WaitFor(context.Background(), "agent", "Pwait",
-		&protocol.WaitForRequest{Reference: h.currentObservationID(), Timeout: 1})
+		&protocol.WaitForRequest{Reference: h.currentObservationID(), TimeoutSeconds: 1})
 	if apiErr != nil || waitResult.Observation == nil {
 		t.Fatalf("wait_for: err=%+v result=%+v", apiErr, waitResult)
 	}

@@ -57,25 +57,25 @@ func TestStrictAdmission(t *testing.T) {
 		{"act image null", `{"reference":"O1","operation":{"type":"tap","target":{"ref":"n1"}},"image":null}`, false},
 		{"act old observation_id", `{"observation_id":"O1","operation":{"type":"key","key":"BACK"}}`, false},
 		{"act missing reference", `{"operation":{"type":"key","key":"BACK"}}`, false},
-		{"wait_for ok sleep", `{"reference":"O1","timeout":1}`, true},
-		{"wait_for ok conditions", `{"reference":"O1","query":"加载","absent_query":"错误","timeout":40,"stable":true,"full":true,"image":true}`, true},
+		{"wait_for ok sleep", `{"reference":"O1","timeout_s":1}`, true},
+		{"wait_for ok conditions", `{"reference":"O1","query":"加载","absent_query":"错误","timeout_s":40,"stable":true,"full":true,"image":true}`, true},
 		{"wait_for missing timeout", `{"reference":"O1"}`, false},
-		{"wait_for null timeout", `{"reference":"O1","timeout":null}`, false},
-		{"wait_for timeout zero", `{"reference":"O1","timeout":0}`, false},
-		{"wait_for timeout over", `{"reference":"O1","timeout":41}`, false},
-		{"wait_for timeout float", `{"reference":"O1","timeout":1.5}`, false},
-		{"wait_for missing reference", `{"timeout":5}`, false},
-		{"wait_for null reference", `{"reference":null,"timeout":5}`, false},
-		{"wait_for stable short", `{"reference":"O1","timeout":1,"stable":true}`, false},
-		{"wait_for null query", `{"reference":"O1","timeout":5,"query":null}`, false},
-		{"wait_for blank query", `{"reference":"O1","timeout":5,"query":"   "}`, false},
-		{"wait_for blank absent", `{"reference":"O1","timeout":5,"absent_query":""}`, false},
-		{"wait_for same condition", `{"reference":"O1","timeout":5,"query":"加载","absent_query":"加载"}`, false},
-		{"wait_for null stable", `{"reference":"O1","timeout":5,"stable":null}`, false},
-		{"wait_for unknown member", `{"reference":"O1","timeout":5,"wait_ms":10}`, false},
-		{"wait_for duplicate member", `{"reference":"O1","timeout":5,"timeout":6}`, false},
-		{"wait_for case variant", `{"Reference":"O1","timeout":5}`, false},
-		{"wait_for trailing value", `{"reference":"O1","timeout":5} {}`, false},
+		{"wait_for null timeout", `{"reference":"O1","timeout_s":null}`, false},
+		{"wait_for timeout zero", `{"reference":"O1","timeout_s":0}`, false},
+		{"wait_for timeout over", `{"reference":"O1","timeout_s":41}`, false},
+		{"wait_for timeout float", `{"reference":"O1","timeout_s":1.5}`, false},
+		{"wait_for missing reference", `{"timeout_s":5}`, false},
+		{"wait_for null reference", `{"reference":null,"timeout_s":5}`, false},
+		{"wait_for stable short", `{"reference":"O1","timeout_s":1,"stable":true}`, false},
+		{"wait_for null query", `{"reference":"O1","timeout_s":5,"query":null}`, false},
+		{"wait_for blank query", `{"reference":"O1","timeout_s":5,"query":"   "}`, false},
+		{"wait_for blank absent", `{"reference":"O1","timeout_s":5,"absent_query":""}`, false},
+		{"wait_for same condition", `{"reference":"O1","timeout_s":5,"query":"加载","absent_query":"加载"}`, false},
+		{"wait_for null stable", `{"reference":"O1","timeout_s":5,"stable":null}`, false},
+		{"wait_for unknown member", `{"reference":"O1","timeout_s":5,"wait_ms":10}`, false},
+		{"wait_for duplicate member", `{"reference":"O1","timeout_s":5,"timeout_s":6}`, false},
+		{"wait_for case variant", `{"Reference":"O1","timeout_s":5}`, false},
+		{"wait_for trailing value", `{"reference":"O1","timeout_s":5} {}`, false},
 		{"snap ok observation", `{"reference":"O1"}`, true},
 		{"snap ok operation", `{"reference":"P2"}`, true},
 		{"snap missing reference", `{}`, false},
@@ -936,13 +936,13 @@ func intptr(v int) *int { return &v }
 // never-null matched list.
 func TestWaitForEncodeRoundTrip(t *testing.T) {
 	request := &WaitForRequest{
-		Reference: "O1", Query: "加载", HasQuery: true, Timeout: 15,
+		Reference: "O1", Query: "加载", HasQuery: true, TimeoutSeconds: 15,
 	}
 	body, err := request.Encode()
 	if err != nil {
 		t.Fatalf("encode: %v", err)
 	}
-	want := `{"reference":"O1","query":"加载","timeout":15,"stable":false,"full":false,"image":false}`
+	want := `{"reference":"O1","query":"加载","timeout_s":15,"stable":false,"full":false,"image":false}`
 	if string(body) != want {
 		t.Fatalf("encode = %s, want %s", body, want)
 	}
@@ -955,7 +955,7 @@ func TestWaitForEncodeRoundTrip(t *testing.T) {
 	}
 
 	long := strings.Repeat("测", MaxQueryRunes+1)
-	if _, apiErr := DecodeWaitFor([]byte(`{"reference":"O1","timeout":5,"query":"` + long + `"}`)); apiErr == nil {
+	if _, apiErr := DecodeWaitFor([]byte(`{"reference":"O1","timeout_s":5,"query":"` + long + `"}`)); apiErr == nil {
 		t.Fatal("an over-long condition was admitted")
 	}
 
@@ -999,3 +999,45 @@ func TestEmptyDeltaDecode(t *testing.T) {
 // ensure the encoder is used with raw tokens, not a second JSON dialect.
 var _ = jsontext.Null
 var _ = bytes.MinRead
+
+// TestDecodeAppSyncUTCOffsetPresence pins the controlbeat offset member: an
+// omitted member is not a sample, an explicit zero is UTC, and null or a
+// non-integer rejects the whole beat.
+func TestDecodeAppSyncUTCOffsetPresence(t *testing.T) {
+	req, apiErr := DecodeAppSync([]byte(`{}`))
+	if apiErr != nil || req.HasUTCOffset || req.UTCOffsetMinutes != 0 {
+		t.Fatalf("omitted offset = %+v %v", req, apiErr)
+	}
+	for _, tc := range []struct {
+		body   string
+		want   int
+		has    bool
+		reject bool
+	}{
+		{`{"utc_offset_minutes":0}`, 0, true, false},
+		{`{"utc_offset_minutes":330}`, 330, true, false},
+		{`{"utc_offset_minutes":-300}`, -300, true, false},
+		{`{"utc_offset_minutes":1080}`, 1080, true, false},
+		{`{"utc_offset_minutes":-1080}`, -1080, true, false},
+		{`{"utc_offset_minutes":null}`, 0, false, true},
+		{`{"utc_offset_minutes":"330"}`, 0, false, true},
+		{`{"utc_offset_minutes":true}`, 0, false, true},
+		{`{"utc_offset_minutes":1.5}`, 0, false, true},
+		{`{"utc_offset_minutes":330.0}`, 0, false, true},
+		{`{"utc_offset_minutes":3.3e2}`, 0, false, true},
+		{`{"utc_offset_minutes":330,"utc_offset_minutes":480}`, 0, false, true},
+		{`{"UTC_Offset_Minutes":330}`, 0, false, true},
+		{`{"utc_offset_minutes":330,"extra":true}`, 0, false, true},
+	} {
+		req, apiErr := DecodeAppSync([]byte(tc.body))
+		if tc.reject {
+			if apiErr == nil || req != nil {
+				t.Fatalf("%s admitted: %+v", tc.body, req)
+			}
+			continue
+		}
+		if apiErr != nil || req.HasUTCOffset != tc.has || req.UTCOffsetMinutes != tc.want {
+			t.Fatalf("%s = %+v %v", tc.body, req, apiErr)
+		}
+	}
+}

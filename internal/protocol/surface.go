@@ -109,27 +109,27 @@ type NotifyRequest struct {
 	Text string
 }
 
-// ShellRequest is shell(reference, command, root=false, timeout=60). Presence
-// of timeout is preserved so an omitted budget can never be confused with an
-// explicit value.
+// ShellRequest is shell(reference, command, root=false, timeout_s=60). Presence
+// of timeout_s is preserved so an omitted budget can never be confused with an
+// explicit value. The member name carries its unit: seconds.
 type ShellRequest struct {
-	Reference  string
-	Command    string
-	Root       bool
-	Timeout    int
-	HasTimeout bool
+	Reference         string
+	Command           string
+	Root              bool
+	TimeoutSeconds    int
+	HasTimeoutSeconds bool
 }
 
-// EffectiveTimeout applies the shared default and range rules without changing
-// presence. Direct engine calls and wire encoders use the same check.
-func (r *ShellRequest) EffectiveTimeout() (int, *APIError) {
-	if !r.HasTimeout {
+// EffectiveTimeoutSeconds applies the shared default and range rules without
+// changing presence. Direct engine calls and wire encoders use the same check.
+func (r *ShellRequest) EffectiveTimeoutSeconds() (int, *APIError) {
+	if !r.HasTimeoutSeconds {
 		return DefaultShellTimeoutSeconds, nil
 	}
-	if r.Timeout < MinShellTimeoutSeconds || r.Timeout > MaxShellTimeoutSeconds {
-		return 0, Invalid("timeout 必须是 1～900 的整数")
+	if r.TimeoutSeconds < MinShellTimeoutSeconds || r.TimeoutSeconds > MaxShellTimeoutSeconds {
+		return 0, Invalid("timeout_s 必须是 1～900 的整数")
 	}
-	return r.Timeout, nil
+	return r.TimeoutSeconds, nil
 }
 
 // InspectRequest is inspect(reference, node=None, query=None).
@@ -141,7 +141,7 @@ type InspectRequest struct {
 	HasQuery  bool
 }
 
-// KeepaliveRequest is keepalive(reference, duration_minutes=2). Presence is
+// KeepaliveRequest is keepalive(reference, duration_minutes=30). Presence is
 // preserved so an omitted duration can never be confused with an explicit zero.
 type KeepaliveRequest struct {
 	Reference          string
@@ -153,10 +153,11 @@ type KeepaliveRequest struct {
 // changing presence. Direct engine calls and wire encoders use the same check.
 func (r *KeepaliveRequest) EffectiveDurationMinutes() (int, *APIError) {
 	if !r.HasDurationMinutes {
-		return 2, nil
+		return DefaultKeepaliveDurationMinutes, nil
 	}
-	if r.DurationMinutes < 1 || r.DurationMinutes > 120 {
-		return 0, Invalid("duration_minutes 必须是 1～120 的整数")
+	if r.DurationMinutes < MinKeepaliveDurationMinutes ||
+		r.DurationMinutes > MaxKeepaliveDurationMinutes {
+		return 0, Invalid("duration_minutes 必须是 5～120 的整数")
 	}
 	return r.DurationMinutes, nil
 }
@@ -360,19 +361,21 @@ func DecodeNotify(body []byte) (*NotifyRequest, *APIError) {
 	return &NotifyRequest{Text: wire.Text}, nil
 }
 
-// DecodeShell admits shell(reference, command, root, timeout).
+// DecodeShell admits shell(reference, command, root, timeout_s). The former
+// `timeout` name is an unknown member and is rejected together with a body that
+// supplies both names.
 func DecodeShell(body []byte) (*ShellRequest, *APIError) {
 	var presence struct {
-		Reference jsontext.Value `json:"reference"`
-		Command   jsontext.Value `json:"command"`
-		Root      jsontext.Value `json:"root"`
-		Timeout   jsontext.Value `json:"timeout"`
+		Reference      jsontext.Value `json:"reference"`
+		Command        jsontext.Value `json:"command"`
+		Root           jsontext.Value `json:"root"`
+		TimeoutSeconds jsontext.Value `json:"timeout_s"`
 	}
 	var wire struct {
-		Reference string `json:"reference"`
-		Command   string `json:"command"`
-		Root      bool   `json:"root"`
-		Timeout   int    `json:"timeout"`
+		Reference      string `json:"reference"`
+		Command        string `json:"command"`
+		Root           bool   `json:"root"`
+		TimeoutSeconds int    `json:"timeout_s"`
 	}
 	if err := decodeStrict(body, &presence, &wire); err != nil {
 		return nil, invalidDecode(err)
@@ -384,7 +387,7 @@ func DecodeShell(body []byte) (*ShellRequest, *APIError) {
 		return nil, Invalid("shell 需要非 null 的 command")
 	}
 	if err := checkNulls(map[string]jsontext.Value{
-		"root": presence.Root, "timeout": presence.Timeout,
+		"root": presence.Root, "timeout_s": presence.TimeoutSeconds,
 	}); err != nil {
 		return nil, err
 	}
@@ -402,9 +405,9 @@ func DecodeShell(body []byte) (*ShellRequest, *APIError) {
 	}
 	req := &ShellRequest{
 		Reference: wire.Reference, Command: wire.Command, Root: wire.Root,
-		Timeout: wire.Timeout, HasTimeout: len(presence.Timeout) > 0,
+		TimeoutSeconds: wire.TimeoutSeconds, HasTimeoutSeconds: len(presence.TimeoutSeconds) > 0,
 	}
-	if _, apiErr := req.EffectiveTimeout(); apiErr != nil {
+	if _, apiErr := req.EffectiveTimeoutSeconds(); apiErr != nil {
 		return nil, apiErr
 	}
 	return req, nil

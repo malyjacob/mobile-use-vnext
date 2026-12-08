@@ -92,6 +92,9 @@ func TestSnapDeliversOneImageWithoutObservationChanges(t *testing.T) {
 	h.engine.mu.Lock()
 	revisionBefore := h.engine.session.Revision
 	currentBefore := h.engine.current
+	// Keep the ordinary lease shorter than one activity window so the renewal
+	// this read performs is observable; the start lease is already longer.
+	h.engine.session.ExpiresAt = time.Now().Add(time.Second)
 	expiresBefore := h.engine.session.ExpiresAt
 	baselineBefore := baselineWithID(h.engine.baselines, h.engine.activeBaselineID)
 	displayBefore := h.engine.session.Display
@@ -145,8 +148,9 @@ func TestSnapDeliversOneImageWithoutObservationChanges(t *testing.T) {
 	if h.engine.current != currentBefore {
 		t.Error("current observation changed")
 	}
-	if !h.engine.session.ExpiresAt.Equal(expiresBefore) {
-		t.Errorf("session lease changed: %v -> %v", expiresBefore, h.engine.session.ExpiresAt)
+	if h.engine.session.ExpiresAt.Before(time.Now().Add(19*time.Minute)) ||
+		h.engine.session.ExpiresAt.After(time.Now().Add(20*time.Minute+5*time.Second)) {
+		t.Errorf("snap did not fill the activity window: %v -> %v", expiresBefore, h.engine.session.ExpiresAt)
 	}
 	if baselineWithID(h.engine.baselines, h.engine.activeBaselineID) != baselineBefore {
 		t.Error("baseline changed")

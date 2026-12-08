@@ -49,6 +49,8 @@ func TestAppListReportsLiveTasksWithoutConsumingObservation(t *testing.T) {
 		Package: "com.example.app", TaskID: intPtr(77)}
 	h.device.mu.Unlock()
 	h.engine.mu.Lock()
+	// A short ordinary lease makes the reference-bound renewal observable.
+	h.engine.session.ExpiresAt = time.Now().Add(time.Second)
 	expires := h.engine.session.ExpiresAt
 	h.engine.mu.Unlock()
 
@@ -76,13 +78,13 @@ func TestAppListReportsLiveTasksWithoutConsumingObservation(t *testing.T) {
 	}
 	h.engine.mu.Lock()
 	stillReady := h.engine.observations[first.Observation.ID].Status == ObservationReady
-	unchanged := h.engine.session.ExpiresAt.Equal(expires)
+	renewed := h.engine.session.ExpiresAt
 	h.engine.mu.Unlock()
 	if !stillReady {
 		t.Fatalf("list consumed the ready observation")
 	}
-	if !unchanged {
-		t.Fatalf("list renewed the session lease")
+	if !renewed.After(expires) || renewed.Before(time.Now().Add(19*time.Minute)) {
+		t.Fatalf("list did not fill the activity window: %v -> %v", expires, renewed)
 	}
 }
 

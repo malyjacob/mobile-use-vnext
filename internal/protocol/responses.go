@@ -1459,6 +1459,13 @@ type AppSyncRequest struct {
 	// MessageAcks releases messages the App has durably stored. Unknown or
 	// already released ids are ignored.
 	MessageAcks []string `json:"message_acks"`
+	// UTCOffsetMinutes is one optional idle calibration sample of the phone's
+	// current UTC offset in whole minutes. HasUTCOffset distinguishes an
+	// omitted member from an explicit zero (UTC); explicit null is rejected by
+	// the strict decoder. The value is accepted only on an idle, handshaked
+	// beat and never affects session authority.
+	UTCOffsetMinutes int  `json:"utc_offset_minutes"`
+	HasUTCOffset     bool `json:"-"`
 }
 
 // AppCommand is one display lifecycle command delivered in a sync response.

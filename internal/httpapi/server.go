@@ -482,7 +482,7 @@ func (s *Server) shell(w http.ResponseWriter, r *http.Request, p string) {
 	// The global 90s write timeout is a server-wide ceiling. A managed shell
 	// owns its own end-to-end budget, so lift this request's deadline before
 	// waiting on the engine and restore it on exit.
-	if seconds, timeoutErr := req.EffectiveTimeout(); timeoutErr == nil {
+	if seconds, timeoutErr := req.EffectiveTimeoutSeconds(); timeoutErr == nil {
 		controller := http.NewResponseController(w)
 		if err := controller.SetWriteDeadline(time.Now().Add(
 			time.Duration(seconds)*time.Second + shellWriteMargin)); err == nil {
@@ -505,12 +505,12 @@ func (s *Server) sync(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var req protocol.AppSyncRequest
-	if err := protocol.Decode(body, &req); err != nil {
-		writeAPIError(w, protocol.Invalid("控制同步请求不符合契约"))
+	req, apiErr := protocol.DecodeAppSync(body)
+	if apiErr != nil {
+		writeAPIError(w, apiErr)
 		return
 	}
-	response, apiErr := s.engine.SyncApp(r.Context(), &req)
+	response, apiErr := s.engine.SyncApp(r.Context(), req)
 	if apiErr != nil {
 		writeAPIError(w, apiErr)
 		return
