@@ -113,7 +113,7 @@ func (d *textEvDevice) GetTextOnDisplay(ctx context.Context, target device.TextT
 	return d.revalDevice.fakeDevice.GetTextOnDisplay(ctx, target)
 }
 
-func (d *textEvDevice) Key(ctx context.Context, displayID int, key string) (device.DispatchReceipt, error) {
+func (d *textEvDevice) Key(ctx context.Context, displayID int, key string, modifiers []string) (device.DispatchReceipt, error) {
 	d.mu.Lock()
 	d.keyCalls++
 	var step textKeyStep
@@ -132,7 +132,7 @@ func (d *textEvDevice) Key(ctx context.Context, displayID int, key string) (devi
 	if scripted {
 		return step.receipt, step.err
 	}
-	return d.revalDevice.Key(ctx, displayID, key)
+	return d.revalDevice.Key(ctx, displayID, key, modifiers)
 }
 
 func (d *textEvDevice) counts() (tap, set, get, key int) {

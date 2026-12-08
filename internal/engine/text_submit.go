@@ -665,7 +665,7 @@ func (e *Engine) dispatchSubmitKey(work *workState, op *operationState,
 		return OutcomePartial, capture, e.textSubmitError(op,
 			textReasonSubmitNotSent, nil)
 	}
-	receipt, keyErr := e.dev.Key(work.Ctx, session.Display.ID, "ENTER")
+	receipt, keyErr := e.dev.Key(work.Ctx, session.Display.ID, "ENTER", nil)
 	return e.completeTextSubmit(work, op, capture, receipt, keyErr)
 }
 

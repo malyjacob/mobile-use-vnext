@@ -297,6 +297,9 @@ func encodeOperation(enc *jsontext.Encoder, op *Operation) error {
 		if err := rejectSwipeDuration(op); err != nil {
 			return err
 		}
+		if err := rejectKeyMembers(op); err != nil {
+			return err
+		}
 		if op.HasAutoSubmit || op.HasSubmitRef {
 			return errors.New("auto_submit and submit_ref are only valid for text")
 		}
@@ -319,6 +322,9 @@ func encodeOperation(enc *jsontext.Encoder, op *Operation) error {
 			return err
 		}
 		if err := rejectSwipeDuration(op); err != nil {
+			return err
+		}
+		if err := rejectKeyMembers(op); err != nil {
 			return err
 		}
 		if op.HasBubble {
@@ -353,6 +359,12 @@ func encodeOperation(enc *jsontext.Encoder, op *Operation) error {
 		if op.Target != nil || op.Container != nil || op.Direction != "" || op.Amount != "" {
 			return errors.New("swipe accepts only from, to and duration_ms")
 		}
+		if err := rejectKeyMembers(op); err != nil {
+			return err
+		}
+		if op.Text != "" || op.HasBubble || op.HasAutoSubmit || op.HasSubmitRef {
+			return errors.New("swipe accepts only from, to and duration_ms")
+		}
 		if op.From == nil || op.To == nil {
 			return errors.New("swipe requires from and to")
 		}
@@ -379,6 +391,12 @@ func encodeOperation(enc *jsontext.Encoder, op *Operation) error {
 		}
 	case "scroll":
 		if op.Target != nil || op.From != nil || op.To != nil || op.Key != "" || op.Text != "" {
+			return errors.New("scroll accepts only container, direction and amount")
+		}
+		if err := rejectKeyMembers(op); err != nil {
+			return err
+		}
+		if op.HasBubble || op.HasAutoSubmit || op.HasSubmitRef {
 			return errors.New("scroll accepts only container, direction and amount")
 		}
 		if err := rejectSwipeDuration(op); err != nil {
@@ -420,16 +438,55 @@ func encodeOperation(enc *jsontext.Encoder, op *Operation) error {
 		if err := rejectSwipeDuration(op); err != nil {
 			return err
 		}
+		if op.Target != nil || op.From != nil || op.To != nil || op.Text != "" ||
+			op.HasBubble || op.HasAutoSubmit || op.HasSubmitRef {
+			return errors.New("key accepts only key and modifiers")
+		}
+		if !Keys[op.Key] {
+			return errors.New("key is not in the fixed whitelist")
+		}
+		canonical, apiErr := validateKeyModifiers(op.Key, op.Modifiers,
+			op.HasModifiers || op.Modifiers != nil)
+		if apiErr != nil {
+			return errors.New("key modifiers are not admitted")
+		}
 		if err := writeName(enc, "key"); err != nil {
 			return err
 		}
 		if err := writeString(enc, op.Key); err != nil {
 			return err
 		}
+		if len(canonical) > 0 {
+			if err := writeName(enc, "modifiers"); err != nil {
+				return err
+			}
+			if err := enc.WriteToken(jsontext.BeginArray); err != nil {
+				return err
+			}
+			for _, modifier := range canonical {
+				if err := writeString(enc, modifier); err != nil {
+					return err
+				}
+			}
+			if err := enc.WriteToken(jsontext.EndArray); err != nil {
+				return err
+			}
+		}
 	default:
 		return errors.New("unsupported operation type")
 	}
 	return enc.WriteToken(jsontext.EndObject)
+}
+
+// rejectKeyMembers refuses the key-only members on another branch.
+func rejectKeyMembers(op *Operation) error {
+	if op.Key != "" {
+		return errors.New("key is only valid for key")
+	}
+	if op.HasModifiers || op.Modifiers != nil {
+		return errors.New("modifiers are only valid for key")
+	}
+	return nil
 }
 
 // rejectScrollMembers refuses the scroll-only members on another branch.

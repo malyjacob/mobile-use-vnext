@@ -248,6 +248,29 @@ func controlSwipeDirection(from, to *protocol.Point) string {
 	return ""
 }
 
+// controlKeySummary builds the non-sensitive control label of one key action.
+// A bare letter/digit, or the same with SHIFT as its only modifier, collapses
+// to CHAR/DIGIT so per-key input never publishes the typed characters. A bare
+// function key keeps its name; every other combination is the canonical
+// MOD+...+KEY form. Unknown values never reach here because admission has
+// already validated the closed key and modifier sets.
+func controlKeySummary(key string, modifiers []string) string {
+	canonical := protocol.CanonicalizeKeyModifiers(modifiers)
+	shiftOnly := len(canonical) == 1 && canonical[0] == protocol.KeyModifierShift
+	if len(canonical) == 0 || shiftOnly {
+		if protocol.IsLetterKey(key) {
+			return "CHAR"
+		}
+		if protocol.IsDigitKey(key) {
+			return "DIGIT"
+		}
+	}
+	if len(canonical) == 0 {
+		return key
+	}
+	return strings.Join(append(canonical, key), "+")
+}
+
 // controlActBaseActivity describes one act request before static planning, so
 // a static rejection still reports the requested action kind and its controlled
 // numeric facts (never a target label that was not proven).
@@ -267,7 +290,7 @@ func controlActBaseActivity(operation *protocol.Operation) controlActivity {
 	case "swipe":
 		activity.Direction = controlSwipeDirection(operation.From, operation.To)
 	case "key":
-		activity.Key = operation.Key
+		activity.Key = controlKeySummary(operation.Key, operation.Modifiers)
 	}
 	return activity
 }
@@ -303,7 +326,7 @@ func (e *Engine) controlActActivity(obs *observationState, operation *protocol.O
 		activity.Direction = controlSwipeDirection(operation.From, operation.To)
 	case "key":
 		activity.Target, activity.TargetRole = "", ""
-		activity.Key = operation.Key
+		activity.Key = controlKeySummary(operation.Key, operation.Modifiers)
 	case "tap", "long_press":
 	}
 	return activity

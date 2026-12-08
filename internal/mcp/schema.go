@@ -204,17 +204,17 @@ var toolCatalog = []toolDefinition{
 	},
 	{
 		name: "act",
-		description: "Execute one UI action on the current ready O (reference) and return a new O. Prefer {ref} (e.g. \"n4\") over {x,y}. Leave image=false by default; set image=true only when you already expect to inspect the next screen visually (do not enable on every act; use snap for post-hoc checks). Pre-claim rejections do not consume O; once claimed, O is consumed.\n" +
-			"Tree cues: button/input/scroll imply tap/text/swipe; !action means missing capability; @ inherits parent geometry; change=matched_base means the screen changed back to a prior baseline.\n" +
-			"Operation branches (pass ONLY fields for operation.type; omit unused fields—never send null):\n" +
-			"- tap / long_press: target ({ref} or {x,y}). For {ref}, bubble=true (default) tries a nearby clickable ancestor/overlay when the target lacks the action; bubble=false hits only the target. Omit bubble for {x,y} (overlapping targets fail with ambiguous_point).\n" +
+		description: "Execute one UI action on the current ready O and return a new O. Prefer {ref} over {x,y}. Leave image=false by default; use snap for post-hoc checks and do not enable on every act. Pre-claim rejections do not consume O; once claimed, O is consumed.\n" +
+			"Tree cues: button/input/scroll imply tap/text/swipe; !action means missing capability; @ inherits parent geometry; change=matched_base=back to a prior baseline.\n" +
+			"Operation branches (pass ONLY the branch fields; never send null):\n" +
+			"- tap / long_press: target ({ref} or {x,y}). For {ref}, bubble=true (default) uses a nearby clickable ancestor/overlay when the target lacks it; bubble=false hits only the target. Omit bubble for {x,y} (overlaps fail with ambiguous_point).\n" +
 			"- text: target + text (auto-focuses; no prior tap needed, works without tap capability). Defaults to auto_submit=true, submit_ref=\"enter_key\" (writes full text and submits once—do not send a separate ENTER). Set auto_submit=false for drafts, multi-line input, or clearing (text=\"\"); set submit_ref=\"n<ref>\" to tap a submit button (no ENTER fallback if that tap fails).\n" +
-			"- scroll: container + direction (optional amount; no duration_ms). direction is content/viewport direction (down reveals lower content via upward swipe; right reveals content to the right). Non-scroll or nested container.ref auto-resolves to a compatible scrollable container (axis_mismatch if none). Tree swipe only indicates capability; use scroll for controlled scrolling. Result text carries effect=observed or effect=not_observed when the tree shows content movement or none; no effect line means undecidable—combine the tree change with hint=snap.\n" +
-			"- swipe: from/to (optional duration_ms). key: allowed key enum (HOME/APP_SWITCH require primary mode; use app to switch apps in virtual mode).\n" +
+			"- scroll: container + direction (optional amount; no duration_ms). direction is content/viewport direction (down reveals lower content via upward swipe; right reveals content to the right). Non-scroll or nested container.ref auto-resolves to a compatible scrollable container (axis_mismatch if none). Tree swipe only indicates capability; use scroll for controlled scrolling. Result effect=observed or effect=not_observed; no effect line is undecidable—use hint=snap.\n" +
+			"- swipe: from/to (optional duration_ms). key: one fixed enum entry (navigation/editing/clipboard/alphanumeric; HOME/APP_SWITCH require primary mode; use app to switch apps in virtual mode). modifiers: key-only optional array of CTRL/ALT/SHIFT/META; META requires primary mode; HOME/APP_SWITCH accept none.\n" +
 			"Recovery:\n" +
-			"- Pre-claim rejections (outcome=not_executed: invalid_target, unsupported_node_action, ambiguous_point, no_safe_point, no_safe_trajectory, text_target_uncertain): O stays valid—retry with the same O using the first executable=true entry in candidates, target_center {x,y} (omit bubble) if given, or inspect(reference=same O, node=ref).\n" +
+			"- Pre-claim rejections (outcome=not_executed: invalid_target, unsupported_node_action, ambiguous_point, no_safe_point, no_safe_trajectory, text_target_uncertain): O stays valid—retry with the same O using the first executable=true candidate, target_center {x,y} if given, or inspect(reference=same O, node=ref).\n" +
 			"- target_changed: O was consumed; retry with the newly returned O.\n" +
-			"- text returning partial (text_submit_not_executed) or uncertain: write or focus may have run—use any new O returned, or follow recovery to observe(active session P) and verify the field instead of resending.",
+			"- text returning partial (text_submit_not_executed) or uncertain: write or focus may have run—use any new O returned, or observe(active session P) to verify the field instead of resending.",
 		schema: json.RawMessage(`{
   "type": "object",
   "properties": {
@@ -328,7 +328,20 @@ var toolCatalog = []toolDefinition{
         },
         "key": {
           "type": "string",
-          "enum": ["BACK", "ENTER", "DEL", "TAB", "ESCAPE", "DPAD_UP", "DPAD_DOWN", "HOME", "APP_SWITCH"]
+          "enum": ["BACK", "ENTER", "DEL", "TAB", "ESCAPE",
+                   "DPAD_UP", "DPAD_DOWN", "DPAD_LEFT", "DPAD_RIGHT", "DPAD_CENTER",
+                   "FORWARD_DEL", "MOVE_HOME", "MOVE_END", "PAGE_UP", "PAGE_DOWN",
+                   "SPACE", "MENU", "SEARCH", "COPY", "CUT", "PASTE", "HOME", "APP_SWITCH",
+                   "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M",
+                   "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z",
+                   "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]
+        },
+        "modifiers": {
+          "type": "array",
+          "items": {"type": "string", "enum": ["CTRL", "ALT", "SHIFT", "META"]},
+          "minItems": 1,
+          "maxItems": 4,
+          "uniqueItems": true
         },
         "text": {
           "type": "string",

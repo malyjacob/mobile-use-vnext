@@ -323,6 +323,14 @@ func (p *probe) catalogCheck(ctx context.Context) bool {
 	p.reporter.pass("act_scroll_schema",
 		"type=scroll", "container=declared", "direction=up/down/left/right",
 		"duration=50-2000")
+	actTool := findTool(list.Tools, "act")
+	if failure := checkActKeySchema(actTool); failure != nil {
+		p.reporter.fail("act_key_schema", failure.reason, failure.fields...)
+		return false
+	}
+	p.reporter.pass("act_key_schema",
+		field("keys", strconv.Itoa(len(protocol.Keys))),
+		"modifiers=CTRL/ALT/SHIFT/META", "modifiers_default=absent")
 
 	if failure := checkSchemas(list.Tools); failure != nil {
 		p.reporter.fail("schema", failure.reason, failure.fields...)
@@ -1663,6 +1671,15 @@ func cleanupStateOf(last *protocol.Result, endView resultView) string {
 		return endView.Cleanup.State
 	}
 	return "none"
+}
+
+func findTool(tools []*sdk.Tool, name string) *sdk.Tool {
+	for _, tool := range tools {
+		if tool.Name == name {
+			return tool
+		}
+	}
+	return nil
 }
 
 func containsString(values []string, wanted string) bool {

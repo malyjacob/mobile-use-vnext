@@ -65,7 +65,7 @@ public final class ShizukuServiceRules {
      */
     public static final int SCREENSHOT_TIMEOUT_RESULT = -4;
 
-    private static final Pattern KEY_PATTERN = Pattern.compile("^[A-Z0-9_]{1,64}$");
+    private static final Pattern KEYCODE_PATTERN = Pattern.compile("^KEYCODE_[A-Z0-9_]{1,56}$");
     private static final Pattern SCREENSHOT_SFID_PATTERN = Pattern.compile("^[0-9]{1,20}$");
     private static final Pattern LAUNCHER_COMPONENT_PATTERN =
             Pattern.compile("^[A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)*/[A-Za-z0-9_.$]+$");
@@ -464,10 +464,46 @@ public final class ShizukuServiceRules {
                     parts[4], parts[5], parts[6], parts[7], parts[8]);
         }
         if ("keyevent".equals(parts[3]) && parts.length == 5
-                && KEY_PATTERN.matcher(parts[4]).matches()) {
+                && KEYCODE_PATTERN.matcher(parts[4]).matches()) {
             return argv("/system/bin/input", "-d", parts[2], "keyevent", parts[4]);
         }
+        if ("keycombination".equals(parts[3])) {
+            if (parts.length < 6 || parts.length > 9) {
+                return null;
+            }
+            int last = parts.length - 1;
+            int previousRank = -1;
+            for (int i = 4; i < last; i++) {
+                int rank = keyModifierRank(parts[i]);
+                if (rank < 0 || rank <= previousRank) {
+                    return null;
+                }
+                previousRank = rank;
+            }
+            String mainKey = parts[last];
+            if (!KEYCODE_PATTERN.matcher(mainKey).matches() || keyModifierRank(mainKey) >= 0) {
+                return null;
+            }
+            String[] combination = parts.clone();
+            combination[0] = "/system/bin/input";
+            return combination;
+        }
         return null;
+    }
+
+    /**
+     * Canonical rank of one left-hand modifier keycode: CTRL &lt; ALT &lt; SHIFT
+     * &lt; META. Any other token is -1. The strictly increasing rank check both
+     * enforces the fixed order and rejects duplicates.
+     */
+    private static int keyModifierRank(String token) {
+        switch (token) {
+            case "KEYCODE_CTRL_LEFT": return 0;
+            case "KEYCODE_ALT_LEFT": return 1;
+            case "KEYCODE_SHIFT_LEFT": return 2;
+            case "KEYCODE_META_LEFT": return 3;
+            default: return -1;
+        }
     }
 
     private static String[] parseAppLifecycleCommand(String[] parts) {

@@ -632,6 +632,37 @@ func TestActScrollForwarded(t *testing.T) {
 	}
 }
 
+// TestActKeyModifiersForwarded proves the new key modifiers member reaches the
+// device service in canonical order after strict adapter decoding.
+func TestActKeyModifiersForwarded(t *testing.T) {
+	fake := newTestDeviceService(t)
+	fake.setHandler("act", func(writer http.ResponseWriter, request *http.Request, body string) {
+		writeTestJSON(writer, http.StatusOK, fmt.Sprintf(
+			`{"operation_id":%q,"outcome":"executed","phase":"completed",`+
+				`"target_reference":"O1","observation":{"status":"complete","id":"O2",`+
+				`"origin":%q,"revision":2}}`,
+			testOperationHeader(request), testOperationHeader(request)))
+	})
+	session := connectTestInMemory(t, newTestMCPServer(t, fake))
+	result := callTestTool(t, session, "act", map[string]any{
+		"reference": "O1",
+		"operation": map[string]any{
+			"type":      "key",
+			"key":       "A",
+			"modifiers": []any{"SHIFT", "CTRL"},
+		},
+	})
+	if result.IsError {
+		t.Fatalf("key act reported an error: %s", testTextContent(t, result))
+	}
+	requests := fake.requestsFor("act")
+	wantBody := `{"reference":"O1","operation":{"type":"key","key":"A",` +
+		`"modifiers":["CTRL","SHIFT"]},"image":false}`
+	if len(requests) != 1 || requests[0].Body != wantBody {
+		t.Fatalf("key modifiers body changed: %+v", requests)
+	}
+}
+
 func TestNewServerRequiresClient(t *testing.T) {
 	if _, err := NewServer(Options{}); err == nil {
 		t.Fatal("NewServer accepted a nil client")
@@ -648,6 +679,16 @@ func TestStrictAdmission(t *testing.T) {
 		{name: "retired act observation_id", tool: "act", arguments: map[string]any{
 			"observation_id": "O1",
 			"operation":      map[string]any{"type": "key", "key": "BACK"},
+		}},
+		{name: "key modifiers on tap", tool: "act", arguments: map[string]any{
+			"reference": "O1",
+			"operation": map[string]any{"type": "tap", "target": map[string]any{"ref": "n1"},
+				"modifiers": []any{"CTRL"}},
+		}},
+		{name: "key duplicate modifiers", tool: "act", arguments: map[string]any{
+			"reference": "O1",
+			"operation": map[string]any{"type": "key", "key": "A",
+				"modifiers": []any{"CTRL", "CTRL"}},
 		}},
 		{name: "retired inspect observation_id", tool: "inspect", arguments: map[string]any{"observation_id": "O1"}},
 		{name: "wrong type", tool: "observe", arguments: map[string]any{"reference": "O1", "wait_ms": "soon"}},

@@ -74,6 +74,18 @@ public final class ShizukuRulesTest {
                 "/system/bin/am", "force-stop", "--user", "0", "com.mobileuse.probe");
         checkArgv("input -d 2 tap 100 200",
                 "/system/bin/input", "-d", "2", "tap", "100", "200");
+        checkArgv("input -d 0 keyevent KEYCODE_0",
+                "/system/bin/input", "-d", "0", "keyevent", "KEYCODE_0");
+        checkArgv("input -d 12 keyevent KEYCODE_DPAD_LEFT",
+                "/system/bin/input", "-d", "12", "keyevent", "KEYCODE_DPAD_LEFT");
+        checkArgv("input -d 12 keycombination KEYCODE_CTRL_LEFT KEYCODE_SHIFT_LEFT KEYCODE_DPAD_LEFT",
+                "/system/bin/input", "-d", "12", "keycombination",
+                "KEYCODE_CTRL_LEFT", "KEYCODE_SHIFT_LEFT", "KEYCODE_DPAD_LEFT");
+        checkArgv("input -d 0 keycombination KEYCODE_META_LEFT KEYCODE_A",
+                "/system/bin/input", "-d", "0", "keycombination", "KEYCODE_META_LEFT", "KEYCODE_A");
+        checkArgv("input -d 0 keycombination KEYCODE_CTRL_LEFT KEYCODE_ALT_LEFT KEYCODE_SHIFT_LEFT KEYCODE_META_LEFT KEYCODE_A",
+                "/system/bin/input", "-d", "0", "keycombination", "KEYCODE_CTRL_LEFT",
+                "KEYCODE_ALT_LEFT", "KEYCODE_SHIFT_LEFT", "KEYCODE_META_LEFT", "KEYCODE_A");
     }
 
     private static void testCommandRejections() {
@@ -95,7 +107,24 @@ public final class ShizukuRulesTest {
             "am display move-stack 0 1",
             "sha256sum /data/local/tmp/other.dex",
             "dumpsys package com.mobileuse.probe\nid",
-            "dumpsys package com.mobileuse.probe\0"
+            "dumpsys package com.mobileuse.probe\0",
+            "input -d 2 keyevent 3",
+            "input -d 2 keyevent 4",
+            "input -d 2 keyevent BACK",
+            "input -d 2 keyevent keycode_back",
+            "input -d 2 keyevent KEYCODE_",
+            "input -d 2 keyevent KEYCODE_" + "AAAAAAAAAA" + "AAAAAAAAAA"
+                    + "AAAAAAAAAA" + "AAAAAAAAAA" + "AAAAAAAAAA" + "AAAAAAAAAA",
+            "input -d 2 keyevent KEYCODE_A-B",
+            "input -d 2 keyevent -t KEYCODE_3",
+            "input -d 2 keycombination KEYCODE_A",
+            "input -d 2 keycombination KEYCODE_SHIFT_LEFT KEYCODE_CTRL_LEFT KEYCODE_A",
+            "input -d 2 keycombination KEYCODE_CTRL_LEFT KEYCODE_CTRL_LEFT KEYCODE_A",
+            "input -d 2 keycombination KEYCODE_CTRL_LEFT KEYCODE_ALT_LEFT KEYCODE_SHIFT_LEFT KEYCODE_META_LEFT KEYCODE_CTRL_LEFT KEYCODE_A",
+            "input -d 2 keycombination KEYCODE_CTRL_LEFT KEYCODE_CTRL_LEFT",
+            "input -d 2 keycombination KEYCODE_CTRL_LEFT KEYCODE_A extra",
+            "input -d 2 keycombination -t KEYCODE_CTRL_LEFT KEYCODE_A",
+            "input -d 2 keycombination KEYCODE_CTRL_LEFT 3"
         };
         for (String command : rejected) {
             check(ShizukuServiceRules.parseCommand(command) == null,

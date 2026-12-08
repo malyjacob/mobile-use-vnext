@@ -2,7 +2,7 @@
 
 `eval/` 提供面向真实大模型的 **全虚拟屏端到端（E2E）基准套件**，基于官方 [Inspect AI](https://inspect.aisi.org.uk/)（`inspect-ai==0.3.295`、`mcp==2.3.0`，Python `>=3.13,<3.14`）与 5 款固定版本开源 Android 应用，经由 ADB 端口转发接入手机端 Streamable HTTP MCP 服务（`127.0.0.1:18883/mcp`）。
 
-套件在**主机侧**独立运行，不改动手机端 `device-service`、`device-mcp`、控制 App（`com.mobileuse.vnext`）或接口契约（发行版本 `0.59.0`、契约号 `46`）。全部 15 道任务严格在虚拟屏模式（`mode=virtual`）下执行，使用程序可判定的硬 Oracle 判分，并从 `.eval` 会话日志聚合白名单过程指标。
+套件在**主机侧**独立运行，不改动手机端 `device-service`、`device-mcp`、控制 App（`com.mobileuse.vnext`）或接口契约（发行版本 `0.60.0`、契约号 `47`）。全部 15 道任务严格在虚拟屏模式（`mode=virtual`）下执行，使用程序可判定的硬 Oracle 判分，并从 `.eval` 会话日志聚合白名单过程指标。
 
 > - **服务安装、端口转发与健康检查**：见 **[运行手册](runbook.md)**；
 > - **MCP / HTTP 接入、结果模式与错误恢复**：见 **[Agent 接入指南](integration.md)** 与 **[MCP 入口](mcp.md)**；

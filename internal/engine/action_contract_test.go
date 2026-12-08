@@ -377,7 +377,7 @@ type textFlowDevice struct {
 	setCalls int
 }
 
-func (d *textFlowDevice) Key(ctx context.Context, displayID int, key string) (device.DispatchReceipt, error) {
+func (d *textFlowDevice) Key(ctx context.Context, displayID int, key string, modifiers []string) (device.DispatchReceipt, error) {
 	d.mu.Lock()
 	d.keyCalls++
 	mode := d.keyMode
@@ -392,7 +392,7 @@ func (d *textFlowDevice) Key(ctx context.Context, displayID int, key string) (de
 	case "unknown":
 		return device.DispatchUnknown, context.DeadlineExceeded
 	}
-	return d.revalDevice.fakeDevice.Key(ctx, displayID, key)
+	return d.revalDevice.fakeDevice.Key(ctx, displayID, key, modifiers)
 }
 
 func (d *textFlowDevice) SetTextOnDisplay(ctx context.Context, target device.TextTarget, text string) (device.TextResult, error) {

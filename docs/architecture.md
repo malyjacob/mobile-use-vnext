@@ -35,7 +35,7 @@ flowchart TB
         ENG --> AND
     end
 
-    ICLI -->|HTTP + Bearer + Contract 46| HTTP
+    ICLI -->|HTTP + Bearer + Contract 47| HTTP
     UI <-->|/v1/control/sync & stop| HTTP
     App -.->|监督 stdin/stdout 回执| MCP
     App -.->|监督 & 桥接 Shizuku| SVC
@@ -207,10 +207,10 @@ flowchart LR
 
 | 策略 | 覆盖路径 | `InitialDelay` | `MinSamples` | `MaxSamples` | `MinDwell` | `MaxBudget` |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| `Act` | `tap`/`long_press`/`text(auto_submit=true)`/导航键（`BACK`/`HOME`/`ENTER`/`APP_SWITCH`/`ESCAPE`） | 200ms | 2 | 4 | 260ms | 2200ms |
+| `Act` | `tap`/`long_press`/`text(auto_submit=true)`/导航与命令键（`BACK`/`HOME`/`ENTER`/`APP_SWITCH`/`ESCAPE`/`DPAD_CENTER`/`MENU`/`SEARCH`）/含 `CTRL`、`ALT` 或 `META` 的组合键与 `SHIFT` + 非编辑导航组合 | 200ms | 2 | 4 | 260ms | 2200ms |
 | `ActGesture` | `scroll`/`swipe` | 500ms | 2 | 4 | 175ms | 2500ms |
 | `ActTextWrite` | `text(auto_submit=false)` 与 `text` 部分结果重采 | 80ms | 2 | 3 | 200ms | 1400ms |
-| `ActKeyEdit` | `DEL`/`TAB`/`DPAD_UP`/`DPAD_DOWN` | 80ms | 2 | 3 | 200ms | 1400ms |
+| `ActKeyEdit` | 编辑/光标/方向/剪贴板/字母数字单键（`DEL`/`FORWARD_DEL`/`TAB`/`DPAD_UP`/`DPAD_DOWN`/`DPAD_LEFT`/`DPAD_RIGHT`/`MOVE_HOME`/`MOVE_END`/`PAGE_UP`/`PAGE_DOWN`/`SPACE`/`COPY`/`CUT`/`PASTE`/`A`–`Z`/`0`–`9`）及仅 `SHIFT` 的上述键与 `ENTER` | 80ms | 2 | 3 | 200ms | 1400ms |
 | `AppAction` | `app.claim`/`app.handoff`/`app.close`/`app.kill` | 0ms | 2 | 5 | 400ms | 2000ms |
 | `Start` | `start` | 0ms | 2 | 4 | 300ms | 1500ms |
 | `OpenApp` | `open_app`/`app.open` | 0ms | 2 | 5 | 600ms | 3000ms |
@@ -332,4 +332,4 @@ flowchart LR
 
 ### 发布
 
-版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.59.0` / 契约 `46` / versionCode `61`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。
+版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.60.0` / 契约 `47` / versionCode `62`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。

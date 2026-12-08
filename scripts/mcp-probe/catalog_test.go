@@ -345,6 +345,111 @@ func TestCheckActScrollSchema(t *testing.T) {
 	})
 }
 
+// TestCheckActKeySchema pins the key branch surface: the exact closed key enum
+// and a bounded unique modifiers array with no published default. Each subtest
+// changes one member and expects the matching reason.
+func TestCheckActKeySchema(t *testing.T) {
+	t.Run("source act schema passes", func(t *testing.T) {
+		if failure := checkActKeySchema(actToolFrom(t, sourceCatalogTools(t))); failure != nil {
+			t.Fatalf("source act key schema rejected: %s %v", failure.reason, failure.fields)
+		}
+	})
+	t.Run("key enum missing entry", func(t *testing.T) {
+		act := actToolFrom(t, sourceCatalogTools(t))
+		schema, operation := actOperationSchema(t, act)
+		key, ok := operation["key"].(map[string]any)
+		if !ok {
+			t.Fatal("operation.key missing")
+		}
+		enum, ok := key["enum"].([]any)
+		if !ok {
+			t.Fatal("operation.key enum missing")
+		}
+		kept := make([]any, 0, len(enum))
+		for _, member := range enum {
+			if member != "A" {
+				kept = append(kept, member)
+			}
+		}
+		key["enum"] = kept
+		act.InputSchema = schema
+		if failure := checkActKeySchema(act); failure == nil ||
+			failure.reason != "act_key_enum_mismatch" {
+			t.Fatalf("failure = %v", failure)
+		}
+	})
+	t.Run("modifiers missing", func(t *testing.T) {
+		act := actToolFrom(t, sourceCatalogTools(t))
+		schema, operation := actOperationSchema(t, act)
+		delete(operation, "modifiers")
+		act.InputSchema = schema
+		if failure := checkActKeySchema(act); failure == nil ||
+			failure.reason != "act_modifiers_schema_invalid" {
+			t.Fatalf("failure = %v", failure)
+		}
+	})
+	t.Run("modifiers default published", func(t *testing.T) {
+		act := actToolFrom(t, sourceCatalogTools(t))
+		schema, operation := actOperationSchema(t, act)
+		modifiers, ok := operation["modifiers"].(map[string]any)
+		if !ok {
+			t.Fatal("operation.modifiers missing")
+		}
+		modifiers["default"] = "CTRL"
+		act.InputSchema = schema
+		if failure := checkActKeySchema(act); failure == nil ||
+			failure.reason != "act_modifiers_default_published" {
+			t.Fatalf("failure = %v", failure)
+		}
+	})
+	t.Run("modifiers bounds mismatch", func(t *testing.T) {
+		act := actToolFrom(t, sourceCatalogTools(t))
+		schema, operation := actOperationSchema(t, act)
+		modifiers, ok := operation["modifiers"].(map[string]any)
+		if !ok {
+			t.Fatal("operation.modifiers missing")
+		}
+		modifiers["maxItems"] = 5
+		act.InputSchema = schema
+		if failure := checkActKeySchema(act); failure == nil ||
+			failure.reason != "act_modifiers_bounds_mismatch" {
+			t.Fatalf("failure = %v", failure)
+		}
+	})
+	t.Run("modifiers unique missing", func(t *testing.T) {
+		act := actToolFrom(t, sourceCatalogTools(t))
+		schema, operation := actOperationSchema(t, act)
+		modifiers, ok := operation["modifiers"].(map[string]any)
+		if !ok {
+			t.Fatal("operation.modifiers missing")
+		}
+		modifiers["uniqueItems"] = false
+		act.InputSchema = schema
+		if failure := checkActKeySchema(act); failure == nil ||
+			failure.reason != "act_modifiers_unique_missing" {
+			t.Fatalf("failure = %v", failure)
+		}
+	})
+	t.Run("modifiers items mismatch", func(t *testing.T) {
+		act := actToolFrom(t, sourceCatalogTools(t))
+		schema, operation := actOperationSchema(t, act)
+		modifiers, ok := operation["modifiers"].(map[string]any)
+		if !ok {
+			t.Fatal("operation.modifiers missing")
+		}
+		items, ok := modifiers["items"].(map[string]any)
+		if !ok {
+			t.Fatal("operation.modifiers.items missing")
+		}
+		items["enum"] = []any{"CTRL", "ALT", "SHIFT"}
+		act.InputSchema = schema
+		if failure := checkActKeySchema(act); failure == nil ||
+			failure.reason != "act_modifiers_items_mismatch" {
+			t.Fatalf("failure = %v", failure)
+		}
+	})
+}
+
 func TestCatalogFingerprint(t *testing.T) {
 	fingerprint := mcpsource.CatalogFingerprint()
 	if !isLowerHex64(fingerprint) {

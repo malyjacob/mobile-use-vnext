@@ -29,6 +29,7 @@ type fakeDevice struct {
 	helperCalls   int
 	taps          [][2]int
 	keys          []string
+	keyModifiers  [][]string
 	texts         []string
 	// swipes records every raw/controlled swipe with the exact display,
 	// trajectory and duration that reached the adapter. A test may script the
@@ -258,10 +259,11 @@ func (f *fakeDevice) Swipe(_ context.Context, displayID, x1, y1, x2, y2, duratio
 	}
 	return receipt, err
 }
-func (f *fakeDevice) Key(_ context.Context, displayID int, key string) (device.DispatchReceipt, error) {
+func (f *fakeDevice) Key(_ context.Context, displayID int, key string, modifiers []string) (device.DispatchReceipt, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.keys = append(f.keys, key)
+	f.keyModifiers = append(f.keyModifiers, append([]string(nil), modifiers...))
 	return device.DispatchTerminated, nil
 }
 func (f *fakeDevice) GetTextOnDisplay(context.Context, device.TextTarget) (device.TextResult, error) {

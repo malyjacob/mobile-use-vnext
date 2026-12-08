@@ -132,6 +132,9 @@ func TestTextRefNoTapAutoSubmitSendsOneEnter(t *testing.T) {
 	if !slices.Equal(h.device.keys, []string{"ENTER"}) {
 		t.Fatalf("keys = %v, want [ENTER]", h.device.keys)
 	}
+	if len(h.device.keyModifiers) != 1 || len(h.device.keyModifiers[0]) != 0 {
+		t.Fatalf("text submit modifiers = %v, want none", h.device.keyModifiers)
+	}
 }
 
 func TestTextRefNoTapFullyCoveredReportsBlockingButton(t *testing.T) {

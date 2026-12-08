@@ -358,6 +358,7 @@ func TestToolDescriptionsAreCallerOriented(t *testing.T) {
 			"auto_submit=true", "submit_ref=\"enter_key\"", "do not send a separate ENTER", "auto_submit=false", "clearing (text=\"\")", "submit_ref=\"n<ref>\"", "no ENTER fallback",
 			"scroll:", "container + direction", "no duration_ms", "down reveals lower content", "axis_mismatch",
 			"swipe:", "HOME/APP_SWITCH require primary mode",
+			"modifiers:", "CTRL/ALT/SHIFT/META", "META requires primary mode",
 			"outcome=not_executed", "executable=true", "target_center", "inspect(reference=same O, node=ref)",
 			"target_changed", "newly returned O",
 			"partial (text_submit_not_executed)", "observe(active session P)", "instead of resending",

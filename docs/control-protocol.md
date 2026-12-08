@@ -2,7 +2,7 @@
 
 本页定义手机内控制 App（`com.mobileuse.vnext`）与设备服务之间的最小配对协议，涵盖显示生命周期、控制状态同步、消息中心投递、独立 STOP 以及最低控制视图文案映射。
 
-> Agent 工具接口见 **[接口契约](interface.md)**。本协议与普通业务契约共用同一个 `contract_version`（当前为 `"46"`），但独立 STOP 端点不校验普通契约版本。MCP 的 `result v4`、`tree v5` 与 `inspect v3` 只面向 Agent，不进入控制同步。
+> Agent 工具接口见 **[接口契约](interface.md)**。本协议与普通业务契约共用同一个 `contract_version`（当前为 `"47"`），但独立 STOP 端点不校验普通契约版本。MCP 的 `result v4`、`tree v5` 与 `inspect v3` 只面向 Agent，不进入控制同步。
 
 ```mermaid
 sequenceDiagram
@@ -23,7 +23,7 @@ sequenceDiagram
 
 - **端点与传输**：全部请求均为 `POST` JSON，仅监听本机回环 `127.0.0.1`；控制 App 从私有 `files/self-deploy/connection.json` 读取 `base_url` 与令牌。
 - **双身份隔离**：`control_token` 仅允许访问 `/v1/control/*`，`agent_token` 仅允许访问 `/api/*`，越权访问返回 `401 unauthorized`。
-- **契约匹配**：`/v1/control/sync` 必须精确匹配 `contract_version="46"`（否则返回 `409 contract_mismatch` 并带 `recovery(entry=update, reference=none)`，同步成功不附带 `recovery`）。`/v1/control/stop` **不校验普通契约**。控制 App 不解析工具结果，只按 `contract_version` 重建。
+- **契约匹配**：`/v1/control/sync` 必须精确匹配 `contract_version="47"`（否则返回 `409 contract_mismatch` 并带 `recovery(entry=update, reference=none)`，同步成功不附带 `recovery`）。`/v1/control/stop` **不校验普通契约**。控制 App 不解析工具结果，只按 `contract_version` 重建。
 
 ---
 
@@ -33,9 +33,9 @@ sequenceDiagram
 
 ```json
 {
-  "contract_version": "46",
+  "contract_version": "47",
   "app_instance_id": "0b0b8c0e-5f3d-4c1a-9b2e-7d6f1a2b3c4d",
-  "app_version": "0.59.0",
+  "app_version": "0.60.0",
   "selected_mode": "virtual",
   "mode_generation": "8f0b2e2e-1a2b-4c3d-8e9f-0a1b2c3d4e5f",
   "mode_ready": true,
@@ -57,7 +57,7 @@ sequenceDiagram
 
 | 字段 | 必填 | 含义与校验规则 |
 | --- | --- | --- |
-| `contract_version` | 是 | 共同普通契约，必须等于 `"46"` |
+| `contract_version` | 是 | 共同普通契约，必须等于 `"47"` |
 | `app_instance_id` | 是 | 本次 App 进程实例 UUID，重建即变化 |
 | `app_version` | 否（App 应发） | 仅发行标识，不参与能力协商 |
 | `selected_mode` | 是 | `virtual` 或 `primary`（App 重建默认 `virtual`） |
@@ -83,7 +83,7 @@ sequenceDiagram
 
 ```json
 {
-  "contract_version": "46",
+  "contract_version": "47",
   "service_instance_id": "d0e1f2a3-b4c5-4d6e-8f90-1a2b3c4d5e6f",
   "control": {
     "revision": 42,
@@ -117,7 +117,7 @@ sequenceDiagram
    - `control.revision`：同实例内单调递增，仅实际控制事实变化才递增。
    - `availability.state`：`ready`/`recovering`/`blocked`（带受控 `reason`）。
    - `session`：`null` 或 `{origin, agent, mode, state, started_at, expires_at/ended_at, reason}`（受管 `shell` 运行期 `expires_at` 取 `max(常规租期, 工作位临时保护截止)`）。
-   - `work`：`null` 或受控当前工作投影。固定成员 `operation_id`、`kind`（`start`/`observe`/`snap`/`watch`/`wait_for`/`act`/`app`/`shell`）、`phase` 与可选 `app_kind`（7 种 `app` kind）；可选成员含 `action`、`target`（≤24 rune 非敏感短标签）、`target_role`（12 个 `protocol.Role`）、`direction`、`amount`（`step`/`half`/`page`/`full`）、`key`、`text_len`、`auto_submit`、`submit_target`（≤16 rune）、`command_len`、`timeout_sec`、`count`（`watch` 为请求帧数）、`with_image`。数值/布尔以 presence 编码，`0`/`false` 合法；投影绝不含节点、输入正文、命令正文、受保护文本或原始坐标。
+   - `work`：`null` 或受控当前工作投影。固定成员 `operation_id`、`kind`（`start`/`observe`/`snap`/`watch`/`wait_for`/`act`/`app`/`shell`）、`phase` 与可选 `app_kind`（7 种 `app` kind）；可选成员含 `action`、`target`（≤24 rune 非敏感短标签）、`target_role`（12 个 `protocol.Role`）、`direction`、`amount`（`step`/`half`/`page`/`full`）、`key`（键名、`CHAR`/`DIGIT` 或 `<MOD>+...+<KEY>` 受控摘要）、`text_len`、`auto_submit`、`submit_target`（≤16 rune）、`command_len`、`timeout_sec`、`count`（`watch` 为请求帧数）、`with_image`。数值/布尔以 presence 编码，`0`/`false` 合法；投影绝不含节点、输入正文、命令正文、受保护文本或原始坐标。
    - `last_work`：`null` 或本会话最近一次已结束普通操作加 `status`（`succeeded`/`partial`/`uncertain`/`cancelled`/`failed`）、`detail`、`exit_code`（仅 `shell_exited`）、`finished_at`。`app(find)` 仅在 `active` 时写入；`status`/`inspect`/`diagnose`/`keepalive`/`notify` 不写；失败 `start` 抢占、`device_busy` 与 `SessionEnded` 后静态拒绝不覆写。
    - `cleanup`：`null` 或 `{state, execution, tasks, recents, display}`。
    - `commands`：每拍至多 1 条显示命令（每个 ID 仅投递一次）；`messages`：未确认消息数组（每拍至多 8 条 / 32 KiB 正文）；`stop`：仅请求含 `stop_pending` 时出现。App 须拒绝不可解析或版本不匹配的响应，不得擅自用默认 `idle/ready` 补齐。
@@ -149,13 +149,13 @@ App 不执行任意 shell、intent、键值或坐标；服务端下发的显示�
 `POST /v1/control/stop`
 
 ```json
-{"contract_version":"46","app_instance_id":"0b0b8c0e-5f3d-4c1a-9b2e-7d6f1a2b3c4d","stop_seq":7,"reason":"user_stop"}
+{"contract_version":"47","app_instance_id":"0b0b8c0e-5f3d-4c1a-9b2e-7d6f1a2b3c4d","stop_seq":7,"reason":"user_stop"}
 ```
 
 响应（最小载体，不含普通服务状态、消息或设备命令）：
 
 ```json
-{"contract_version":"46","service_instance_id":"d0e1f2a3-b4c5-4d6e-8f90-1a2b3c4d5e6f","accepted":true,"stop_seq":7,"state":"revoked"}
+{"contract_version":"47","service_instance_id":"d0e1f2a3-b4c5-4d6e-8f90-1a2b3c4d5e6f","accepted":true,"stop_seq":7,"state":"revoked"}
 ```
 
 - **本地优先、不等待**：App 先在本地提升停止代次、拒绝旧命令/回调恢复授权，再于独立线程发出请求（有待确认停止意图、`stop_seq` 为正整数、前台服务有效且无同意图在途发送时触发）；不等待心跳、设备工作、日志/账本或资源清理。
@@ -187,7 +187,7 @@ App 不执行任意 shell、intent、键值或坐标；服务端下发的显示�
 <details>
 <summary>展开查看：动作文案清洗、phase 映射与「运行详情」摘要规则</summary>
 
-1. **受控动作文案构造**：点击/长按展示 `正在点击「<target>」`、角色中文名或 `屏幕位置`；`act(text)` 只展示 `text_len` 与提交方式；`act(scroll)` 展示方向与幅度（如 `正在向下翻页`）；`act(swipe)` 展示方向；`act(key)` 展示键名；`watch` 展示 `正在连续观察画面` 并以 `count` 渲染 `采样 N 帧`；`app` 展示应用短名/包名/查询词/读取窗口列表；`wait_for` 展示等待条件；`shell` 只展示 `shell`/`root` 权限、命令 rune 数与相态。`target` 与 `submit_target` 在服务端受保护节点短路、`RoleInput.Value` 规整去重、空白折叠与 24/16 rune 截断，App 按同一上限清洗后渲染。
+1. **受控动作文案构造**：点击/长按展示 `正在点击「<target>」`、角色中文名或 `屏幕位置`；`act(text)` 只展示 `text_len` 与提交方式；`act(scroll)` 展示方向与幅度（如 `正在向下翻页`）；`act(swipe)` 展示方向；`act(key)` 只接受受控摘要：单功能键原样传递键名（如 `DPAD_LEFT`），组合键按 `CTRL+ALT+SHIFT+META` 规范顺序拼接（如 `CTRL+C`、`SHIFT+ENTER`），单按及仅 `SHIFT` 的字母/数字键传递 `CHAR`/`DIGIT`（分别显示 `按字符键`/`按数字键`），绝不传递明文字符；`watch` 展示 `正在连续观察画面` 并以 `count` 渲染 `采样 N 帧`；`app` 展示应用短名/包名/查询词/读取窗口列表；`wait_for` 展示等待条件；`shell` 只展示 `shell`/`root` 权限、命令 rune 数与相态。`target` 与 `submit_target` 在服务端受保护节点短路、`RoleInput.Value` 规整去重、空白折叠与 24/16 rune 截断，App 按同一上限清洗后渲染。
 2. **结果与详情映射**：`last_work.status` 映射为 `已完成`/`部分完成`/`结果待确认`/`已取消`/`未完成`；`detail` 映射为滚动结论（与 `scroll` 的 `effect` 同源）、等待结论、受管 shell 结束方式或受控中文错误码（未知错误码收敛为 `操作失败`）。
 3. **相态映射**：`work.phase` 仅用于非 `text` `act` 的 `act.revalidate`（“正在确认目标”）/`act.capture`（“正在等待操作后界面稳定”）、`watch.capture`（“连续采集中”）/`watch.image`（“拼图编码”）/`watch.commit`（“提交画面”）及 `shell.*` 相态（`act(text)` 优先显示输入字数与提交方式）；`last_work.phase` 仅用于抽屉。支持裸短码（`admitted`、`read`、`dispatch`、`capture`、`observe`、`running`、`finished`）与 `<tool>.<step>`（`act.revalidate`、`watch.capture` 等），未列出步骤一律显示“未知”，不回显服务原文，也不参与授权或停止判定。
 4. **运行详情与复制摘要**：「运行详情」保留 `operation_id`、相态、来源、`expires_at`、连接说明与最近操作技术字段；「复制摘要」仅含受控枚举、标签、数值与受控 ID，不含 `target`、`submit_target`、查询词、输入/命令/消息正文或凭据。

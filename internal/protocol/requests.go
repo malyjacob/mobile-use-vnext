@@ -220,6 +220,12 @@ type Operation struct {
 	To     *Point
 	Key    string
 	Text   string
+	// Modifiers is the key-only optional modifier list. It is stored in the
+	// canonical KeyModifierOrder; HasModifiers records whether the member
+	// appeared at all, so an omitted member is never confused with an empty
+	// array.
+	Modifiers    []string
+	HasModifiers bool
 	// Container is the scroll-only container selector; it has the same
 	// reference-or-coordinate semantics as Target.
 	Container *Target
@@ -301,12 +307,18 @@ func (o *Operation) ValidateEffectiveDefaults() *APIError {
 		if o.HasAutoSubmit || o.HasSubmitRef {
 			return Invalid("auto_submit 与 submit_ref 只适用于 text")
 		}
+		if o.HasModifiers || o.Modifiers != nil {
+			return Invalid("modifiers 只适用于 key")
+		}
 		if o.HasBubble && (o.Target == nil || !o.Target.UseRef) {
 			return Invalid("bubble 只适用于 ref 目标；坐标目标不接受 bubble")
 		}
 	case "text":
 		if o.HasBubble {
 			return Invalid("bubble 只适用于 tap 或 long_press 的 ref 目标")
+		}
+		if o.HasModifiers || o.Modifiers != nil {
+			return Invalid("modifiers 只适用于 key")
 		}
 		// The syntax is checked for every text operation, including
 		// auto_submit=false, where the member is then ignored.
@@ -315,12 +327,33 @@ func (o *Operation) ValidateEffectiveDefaults() *APIError {
 				return apiErr
 			}
 		}
+	case "key":
+		if o.Target != nil || o.From != nil || o.To != nil || o.Text != "" ||
+			o.Container != nil || o.Direction != "" || o.Amount != "" || o.DurationMS != 0 {
+			return Invalid("key 操作只接受 key 与可选的 modifiers")
+		}
+		if o.HasBubble {
+			return Invalid("bubble 只适用于 tap 或 long_press 的 ref 目标")
+		}
+		if o.HasAutoSubmit || o.HasSubmitRef {
+			return Invalid("auto_submit 与 submit_ref 只适用于 text")
+		}
+		if !Keys[o.Key] {
+			return NewError(Status(CodeInvalidKey), CodeInvalidKey, "不支持的按键")
+		}
+		if _, apiErr := validateKeyModifiers(o.Key, o.Modifiers,
+			o.HasModifiers || o.Modifiers != nil); apiErr != nil {
+			return apiErr
+		}
 	default:
 		if o.HasBubble {
 			return Invalid("bubble 只适用于 tap 或 long_press 的 ref 目标")
 		}
 		if o.HasAutoSubmit || o.HasSubmitRef {
 			return Invalid("auto_submit 与 submit_ref 只适用于 text")
+		}
+		if o.HasModifiers || o.Modifiers != nil {
+			return Invalid("modifiers 只适用于 key")
 		}
 	}
 	return nil
@@ -354,10 +387,157 @@ type ActRequest struct {
 	Image     bool
 }
 
-// Keys is the fixed first-version key whitelist.
+// Keys is the fixed key whitelist. It admits application-level navigation,
+// editing, clipboard and alphanumeric keys; device-control keys (volume,
+// media, power and similar) are deliberately absent.
 var Keys = map[string]bool{
 	"BACK": true, "ENTER": true, "DEL": true, "TAB": true, "ESCAPE": true,
-	"DPAD_UP": true, "DPAD_DOWN": true, "HOME": true, "APP_SWITCH": true,
+	"DPAD_UP": true, "DPAD_DOWN": true,
+	"DPAD_LEFT": true, "DPAD_RIGHT": true, "DPAD_CENTER": true,
+	"FORWARD_DEL": true, "MOVE_HOME": true, "MOVE_END": true,
+	"PAGE_UP": true, "PAGE_DOWN": true, "SPACE": true, "MENU": true, "SEARCH": true,
+	"COPY": true, "CUT": true, "PASTE": true,
+	"HOME": true, "APP_SWITCH": true,
+	"A": true, "B": true, "C": true, "D": true, "E": true, "F": true, "G": true,
+	"H": true, "I": true, "J": true, "K": true, "L": true, "M": true, "N": true,
+	"O": true, "P": true, "Q": true, "R": true, "S": true, "T": true, "U": true,
+	"V": true, "W": true, "X": true, "Y": true, "Z": true,
+	"0": true, "1": true, "2": true, "3": true, "4": true,
+	"5": true, "6": true, "7": true, "8": true, "9": true,
+}
+
+// Key modifier names. KeyModifierOrder is the one canonical order: every
+// admitted combination is sorted by it, so the settle tier, the control
+// summary and the Android command line all observe the same sequence.
+const (
+	KeyModifierCtrl  = "CTRL"
+	KeyModifierAlt   = "ALT"
+	KeyModifierShift = "SHIFT"
+	KeyModifierMeta  = "META"
+)
+
+// KeyModifierOrder is the fixed modifier order from outermost to innermost.
+var KeyModifierOrder = []string{
+	KeyModifierCtrl, KeyModifierAlt, KeyModifierShift, KeyModifierMeta,
+}
+
+// IsKeyModifier reports whether name belongs to the closed modifier set.
+func IsKeyModifier(name string) bool {
+	for _, candidate := range KeyModifierOrder {
+		if name == candidate {
+			return true
+		}
+	}
+	return false
+}
+
+// CanonicalizeKeyModifiers returns a new slice that holds the admitted
+// modifiers in KeyModifierOrder. Unknown names are dropped; callers validate
+// membership first so a malformed value never reaches here. The caller's
+// slice is never modified.
+func CanonicalizeKeyModifiers(modifiers []string) []string {
+	if len(modifiers) == 0 {
+		return nil
+	}
+	canonical := make([]string, 0, len(modifiers))
+	for _, want := range KeyModifierOrder {
+		for _, got := range modifiers {
+			if got == want {
+				canonical = append(canonical, want)
+				break
+			}
+		}
+	}
+	return canonical
+}
+
+// HasKeyModifier reports whether the slice contains name.
+func HasKeyModifier(modifiers []string, name string) bool {
+	for _, modifier := range modifiers {
+		if modifier == name {
+			return true
+		}
+	}
+	return false
+}
+
+// IsLetterKey reports whether key is one uppercase A-Z key.
+func IsLetterKey(key string) bool {
+	return len(key) == 1 && key[0] >= 'A' && key[0] <= 'Z'
+}
+
+// IsDigitKey reports whether key is one 0-9 key.
+func IsDigitKey(key string) bool {
+	return len(key) == 1 && key[0] >= '0' && key[0] <= '9'
+}
+
+// IsAlphanumericKey reports whether key is one uppercase letter or digit.
+func IsAlphanumericKey(key string) bool {
+	return IsLetterKey(key) || IsDigitKey(key)
+}
+
+// validateKeyModifiers applies the closed membership, non-empty, length,
+// duplicate and HOME/APP_SWITCH rules shared by HTTP decode, direct engine
+// calls and the canonical encoder. It returns the canonical order on success.
+func validateKeyModifiers(key string, modifiers []string, present bool) ([]string, *APIError) {
+	if !present {
+		return nil, nil
+	}
+	if len(modifiers) == 0 {
+		return nil, Invalid("modifiers 不能为空")
+	}
+	if len(modifiers) > len(KeyModifierOrder) {
+		return nil, Invalid("modifiers 最多 4 项").WithDetail("limit", len(KeyModifierOrder))
+	}
+	seen := make(map[string]bool, len(modifiers))
+	for _, modifier := range modifiers {
+		if seen[modifier] {
+			return nil, Invalid("modifiers 不能重复")
+		}
+		seen[modifier] = true
+	}
+	for _, modifier := range modifiers {
+		if !IsKeyModifier(modifier) {
+			return nil, NewError(Status(CodeInvalidKey), CodeInvalidKey, "不支持的修饰键")
+		}
+	}
+	if key == "HOME" || key == "APP_SWITCH" {
+		return nil, NewError(Status(CodeInvalidKey), CodeInvalidKey,
+			"HOME/APP_SWITCH 不接受修饰键")
+	}
+	return CanonicalizeKeyModifiers(modifiers), nil
+}
+
+// parseKeyModifiers decodes the optional modifiers array. It rejects explicit
+// null, non-array values, non-string elements and empty arrays; membership,
+// duplicates and canonical order are checked by validateKeyModifiers.
+func parseKeyModifiers(raw jsontext.Value) ([]string, bool, *APIError) {
+	if len(raw) == 0 {
+		return nil, false, nil
+	}
+	if isJSONNull(raw) {
+		return nil, false, Invalid("modifiers 不接受 null")
+	}
+	var elements []jsontext.Value
+	if err := json.Unmarshal(raw, &elements); err != nil {
+		return nil, false, Invalid("modifiers 必须是字符串数组")
+	}
+	modifiers := make([]string, 0, len(elements))
+	for _, element := range elements {
+		if isJSONNull(element) {
+			return nil, false, Invalid("modifiers 必须是字符串数组")
+		}
+		var value any
+		if err := json.Unmarshal(element, &value); err != nil {
+			return nil, false, Invalid("modifiers 必须是字符串数组")
+		}
+		text, ok := value.(string)
+		if !ok {
+			return nil, false, Invalid("modifiers 必须是字符串数组")
+		}
+		modifiers = append(modifiers, text)
+	}
+	return modifiers, true, nil
 }
 
 // DecodeStart admits an empty JSON object only.
@@ -662,6 +842,7 @@ type rawOperation struct {
 	From       optionalObject `json:"from"`
 	To         optionalObject `json:"to"`
 	Key        jsontext.Value `json:"key"`
+	Modifiers  jsontext.Value `json:"modifiers"`
 	Text       jsontext.Value `json:"text"`
 	Container  optionalObject `json:"container"`
 	Direction  jsontext.Value `json:"direction"`
@@ -710,6 +891,7 @@ func parseOperation(raw *rawOperation) (*Operation, *APIError) {
 	}
 	op := &Operation{Type: raw.Type}
 	hasKey := len(raw.Key) > 0
+	hasModifiers := len(raw.Modifiers) > 0
 	hasText := len(raw.Text) > 0
 	hasDirection := len(raw.Direction) > 0
 	hasAmount := len(raw.Amount) > 0
@@ -742,7 +924,7 @@ func parseOperation(raw *rawOperation) (*Operation, *APIError) {
 		if raw.Target.Value == nil {
 			return nil, Invalid("该操作需要 target")
 		}
-		if raw.From.Present || raw.To.Present || hasKey || hasText ||
+		if raw.From.Present || raw.To.Present || hasKey || hasModifiers || hasText ||
 			raw.Container.Present || hasDirection || hasAmount || hasDuration ||
 			hasAutoSubmit || hasSubmitRef {
 			return nil, Invalid("该操作只接受 target 与按分支解释的 bubble")
@@ -759,7 +941,7 @@ func parseOperation(raw *rawOperation) (*Operation, *APIError) {
 		if raw.Target.Value == nil {
 			return nil, Invalid("text 操作需要 target")
 		}
-		if raw.From.Present || raw.To.Present || hasKey ||
+		if raw.From.Present || raw.To.Present || hasKey || hasModifiers ||
 			raw.Container.Present || hasDirection || hasAmount || hasDuration || hasBubble {
 			return nil, Invalid("text 操作只接受 target、text 与可选的 auto_submit、submit_ref")
 		}
@@ -780,7 +962,7 @@ func parseOperation(raw *rawOperation) (*Operation, *APIError) {
 		op.Target = target
 		op.Text = text
 	case "swipe":
-		if raw.Target.Present || raw.Container.Present || hasKey || hasText ||
+		if raw.Target.Present || raw.Container.Present || hasKey || hasModifiers || hasText ||
 			hasDirection || hasAmount || hasBubble || hasAutoSubmit || hasSubmitRef {
 			return nil, Invalid("swipe 只接受 from、to 与 duration_ms")
 		}
@@ -811,7 +993,8 @@ func parseOperation(raw *rawOperation) (*Operation, *APIError) {
 		op.From, op.To, op.DurationMS = from, to, duration
 	case "scroll":
 		if raw.Target.Present || raw.From.Present || raw.To.Present ||
-			hasKey || hasText || hasDuration || hasBubble || hasAutoSubmit || hasSubmitRef {
+			hasKey || hasModifiers || hasText || hasDuration || hasBubble ||
+			hasAutoSubmit || hasSubmitRef {
 			return nil, Invalid("scroll 只接受 container、direction 与 amount")
 		}
 		if !raw.Container.Present {
@@ -843,7 +1026,7 @@ func parseOperation(raw *rawOperation) (*Operation, *APIError) {
 		if raw.Target.Present || raw.From.Present || raw.To.Present || hasText ||
 			raw.Container.Present || hasDirection || hasAmount || hasDuration ||
 			hasBubble || hasAutoSubmit || hasSubmitRef {
-			return nil, Invalid("key 操作只接受 key")
+			return nil, Invalid("key 操作只接受 key 与可选的 modifiers")
 		}
 		if !hasKey || string(raw.Key) == "null" {
 			return nil, Invalid("key 操作需要 key")
@@ -855,7 +1038,16 @@ func parseOperation(raw *rawOperation) (*Operation, *APIError) {
 		if !Keys[key] {
 			return nil, NewError(Status(CodeInvalidKey), CodeInvalidKey, "不支持的按键")
 		}
+		modifiers, modifiersPresent, modifiersErr := parseKeyModifiers(raw.Modifiers)
+		if modifiersErr != nil {
+			return nil, modifiersErr
+		}
+		canonical, modifiersErr := validateKeyModifiers(key, modifiers, modifiersPresent)
+		if modifiersErr != nil {
+			return nil, modifiersErr
+		}
 		op.Key = key
+		op.Modifiers, op.HasModifiers = canonical, modifiersPresent
 	default:
 		return nil, Invalid("不支持的 operation.type")
 	}

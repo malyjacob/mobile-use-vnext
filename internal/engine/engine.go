@@ -284,7 +284,7 @@ type Device interface {
 	Tap(ctx context.Context, displayID, x, y int) (device.DispatchReceipt, error)
 	LongPress(ctx context.Context, displayID, x, y int) (device.DispatchReceipt, error)
 	Swipe(ctx context.Context, displayID, x1, y1, x2, y2, durationMS int) (device.DispatchReceipt, error)
-	Key(ctx context.Context, displayID int, key string) (device.DispatchReceipt, error)
+	Key(ctx context.Context, displayID int, key string, modifiers []string) (device.DispatchReceipt, error)
 	GetTextOnDisplay(ctx context.Context, target device.TextTarget) (device.TextResult, error)
 	SetTextOnDisplay(ctx context.Context, target device.TextTarget, text string) (device.TextResult, error)
 	PrepareShizukuDisplay(ctx context.Context, commandID, appInstanceID string) error

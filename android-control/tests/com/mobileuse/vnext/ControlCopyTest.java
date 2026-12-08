@@ -86,7 +86,22 @@ public final class ControlCopyTest {
         String[][] keys = {{"BACK", "按返回键"}, {"HOME", "按桌面键"}, {"ENTER", "按回车键"},
                 {"DEL", "按退格键"}, {"TAB", "按 Tab 键"}, {"ESCAPE", "按退出键"},
                 {"DPAD_UP", "按方向上键"}, {"DPAD_DOWN", "按方向下键"}, {"APP_SWITCH", "切换最近任务"},
-                {"RAW_FUTURE_KEY", "按键"}, {null, "按键"}};
+                {"DPAD_LEFT", "按方向左键"}, {"DPAD_RIGHT", "按方向右键"},
+                {"DPAD_CENTER", "按确认键"}, {"FORWARD_DEL", "按向前删除键"},
+                {"MOVE_HOME", "按移至行首键"}, {"MOVE_END", "按移至行尾键"},
+                {"PAGE_UP", "按向上翻页键"}, {"PAGE_DOWN", "按向下翻页键"},
+                {"SPACE", "按空格键"}, {"MENU", "按菜单键"}, {"SEARCH", "按搜索键"},
+                {"COPY", "按复制键"}, {"CUT", "按剪切键"}, {"PASTE", "按粘贴键"},
+                {"CHAR", "按字符键"}, {"DIGIT", "按数字键"},
+                {"CTRL+A", "按 Ctrl+A"}, {"SHIFT+ENTER", "按 Shift+Enter"},
+                {"CTRL+SHIFT+DPAD_LEFT", "按 Ctrl+Shift+方向左键"},
+                {"CTRL+ALT+SHIFT+META+A", "按 Ctrl+Alt+Shift+Meta+A"},
+                {"SHIFT+A", "按键"}, {"SHIFT+3", "按键"},
+                {"SHIFT+CTRL+A", "按键"}, {"CTRL+CTRL+A", "按键"},
+                {"CTRL+HOME", "按键"}, {"ALT+APP_SWITCH", "按键"},
+                {"CTRL+", "按键"}, {"CTRL+CTRL", "按键"},
+                {"RAW_FUTURE_KEY", "按键"}, {"CTRL+RAW_FUTURE_KEY", "按键"},
+                {"A+B", "按键"}, {null, "按键"}};
         for (String[] key : keys) {
             ControlCopy.WorkView work = new ControlCopy.WorkView("P1", "act", null, "act.dispatch", "key",
                     null, null, null, null, key[0], null, null, null, null, null, null, null);

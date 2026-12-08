@@ -111,10 +111,15 @@ func containsHiddenResultTerm(description string) bool {
 // Only the members this check asserts are declared; everything else is ignored
 // after the semantic source comparison has already proven the whole schema.
 type actSchemaProperty struct {
-	Enum       []string                     `json:"enum"`
-	Minimum    *int                         `json:"minimum"`
-	Maximum    *int                         `json:"maximum"`
-	Properties map[string]actSchemaProperty `json:"properties"`
+	Type        string                       `json:"type"`
+	Enum        []string                     `json:"enum"`
+	Minimum     *int                         `json:"minimum"`
+	Maximum     *int                         `json:"maximum"`
+	MinItems    *int                         `json:"minItems"`
+	MaxItems    *int                         `json:"maxItems"`
+	UniqueItems *bool                        `json:"uniqueItems"`
+	Items       *actSchemaProperty           `json:"items"`
+	Properties  map[string]actSchemaProperty `json:"properties"`
 }
 
 // actToolSchema is the top-level property view of the act input schema.
@@ -173,6 +178,80 @@ func checkActScrollSchema(tool *sdk.Tool) *checkError {
 			field("maximum", integerString(duration.Maximum)))
 	}
 	return nil
+}
+
+// checkActKeySchema asserts the key branch surface: the published key enum is
+// exactly the closed whitelist (the same 59 names the service admits), and
+// modifiers is a 1-4 item unique array of CTRL/ALT/SHIFT/META with no published
+// default. The whole-schema semantic equality and the 14-tool count are proven
+// by the caller before this focused check runs.
+func checkActKeySchema(tool *sdk.Tool) *checkError {
+	if tool == nil {
+		return failf("act_tool_missing")
+	}
+	encoded, err := json.Marshal(tool.InputSchema)
+	if err != nil {
+		return failf("act_schema_unusable")
+	}
+	var document map[string]any
+	if err := json.Unmarshal(encoded, &document); err != nil {
+		return failf("act_schema_unusable")
+	}
+	properties, _ := document["properties"].(map[string]any)
+	operation, _ := properties["operation"].(map[string]any)
+	members, _ := operation["properties"].(map[string]any)
+	key, declared := members["key"].(map[string]any)
+	if !declared || key["type"] != "string" {
+		return failf("act_key_schema_invalid")
+	}
+	expectedKeys := make([]string, 0, len(protocol.Keys))
+	for name := range protocol.Keys {
+		expectedKeys = append(expectedKeys, name)
+	}
+	if !sameStringSet(schemaEnumStrings(key["enum"]), expectedKeys) {
+		return failf("act_key_enum_mismatch",
+			field("count", strconv.Itoa(len(schemaEnumStrings(key["enum"])))))
+	}
+	modifiers, declared := members["modifiers"].(map[string]any)
+	if !declared || modifiers["type"] != "array" {
+		return failf("act_modifiers_schema_invalid")
+	}
+	if value, ok := modifiers["minItems"].(float64); !ok || value != 1 {
+		return failf("act_modifiers_bounds_mismatch")
+	}
+	if value, ok := modifiers["maxItems"].(float64); !ok || value != 4 {
+		return failf("act_modifiers_bounds_mismatch")
+	}
+	if unique, ok := modifiers["uniqueItems"].(bool); !ok || !unique {
+		return failf("act_modifiers_unique_missing")
+	}
+	if _, published := modifiers["default"]; published {
+		return failf("act_modifiers_default_published")
+	}
+	items, _ := modifiers["items"].(map[string]any)
+	if items == nil || items["type"] != "string" ||
+		!sameStringSet(schemaEnumStrings(items["enum"]), protocol.KeyModifierOrder) {
+		return failf("act_modifiers_items_mismatch")
+	}
+	return nil
+}
+
+// schemaEnumStrings normalizes one decoded JSON Schema enum list. Any
+// non-string element makes the whole value unusable.
+func schemaEnumStrings(value any) []string {
+	values, ok := value.([]any)
+	if !ok {
+		return nil
+	}
+	names := make([]string, 0, len(values))
+	for _, entry := range values {
+		name, ok := entry.(string)
+		if !ok {
+			return nil
+		}
+		names = append(names, name)
+	}
+	return names
 }
 
 // catalogProjection mirrors the source catalog fingerprint document: tool count

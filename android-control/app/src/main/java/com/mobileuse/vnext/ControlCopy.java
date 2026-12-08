@@ -352,18 +352,140 @@ final class ControlCopy {
     }
 
     private static String keyAction(String key) {
-        switch (enumValue(key)) {
-            case "BACK": return "按返回键";
-            case "HOME": return "按桌面键";
-            case "ENTER": return "按回车键";
-            case "DEL": return "按退格键";
-            case "TAB": return "按 Tab 键";
-            case "ESCAPE": return "按退出键";
-            case "DPAD_UP": return "按方向上键";
-            case "DPAD_DOWN": return "按方向下键";
-            case "APP_SWITCH": return "切换最近任务";
-            default: return "按键";
+        String value = enumValue(key);
+        if ("APP_SWITCH".equals(value)) {
+            return "切换最近任务";
         }
+        String combination = keyCombinationAction(value);
+        if (combination != null) {
+            return combination;
+        }
+        String label = keyLabel(value);
+        return label == null ? "按键" : "按" + label;
+    }
+
+    /**
+     * Renders one canonical {@code MOD+...+KEY} control summary. Only strictly
+     * ordered, unique modifiers and an admitted main key are accepted; the two
+     * system keys never take modifiers, and a pure SHIFT alphanumeric summary
+     * must have been reduced to CHAR/DIGIT. Every other shape falls through to
+     * the generic label, so the original text is never echoed back.
+     */
+    private static String keyCombinationAction(String value) {
+        String[] parts = value.split("\\+", -1);
+        if (parts.length < 2 || parts.length > 5) {
+            return null;
+        }
+        StringBuilder text = new StringBuilder("按 ");
+        int previousRank = -1;
+        for (int i = 0; i < parts.length - 1; i++) {
+            int rank = keyModifierRank(parts[i]);
+            if (rank < 0 || rank <= previousRank) {
+                return null;
+            }
+            previousRank = rank;
+            text.append(keyModifierLabel(parts[i])).append('+');
+        }
+        String key = parts[parts.length - 1];
+        if ("HOME".equals(key) || "APP_SWITCH".equals(key)) {
+            return null;
+        }
+        if (parts.length == 2 && previousRank == 2 && isSingleLetterOrDigit(key)) {
+            return null;
+        }
+        String mainKey = keyCombinationKeyLabel(key);
+        if (mainKey == null) {
+            return null;
+        }
+        return text.append(mainKey).toString();
+    }
+
+    private static int keyModifierRank(String modifier) {
+        switch (modifier) {
+            case "CTRL": return 0;
+            case "ALT": return 1;
+            case "SHIFT": return 2;
+            case "META": return 3;
+            default: return -1;
+        }
+    }
+
+    private static String keyModifierLabel(String modifier) {
+        switch (modifier) {
+            case "CTRL": return "Ctrl";
+            case "ALT": return "Alt";
+            case "SHIFT": return "Shift";
+            case "META": return "Meta";
+            default: return null;
+        }
+    }
+
+    private static String keyCombinationKeyLabel(String key) {
+        switch (key) {
+            case "BACK": return "返回";
+            case "HOME": return "桌面";
+            case "ENTER": return "Enter";
+            case "DEL": return "退格";
+            case "TAB": return "Tab";
+            case "ESCAPE": return "退出";
+            case "DPAD_UP": return "方向上键";
+            case "DPAD_DOWN": return "方向下键";
+            case "DPAD_LEFT": return "方向左键";
+            case "DPAD_RIGHT": return "方向右键";
+            case "DPAD_CENTER": return "确认";
+            case "FORWARD_DEL": return "向前删除";
+            case "MOVE_HOME": return "移至行首";
+            case "MOVE_END": return "移至行尾";
+            case "PAGE_UP": return "向上翻页";
+            case "PAGE_DOWN": return "向下翻页";
+            case "SPACE": return "空格";
+            case "MENU": return "菜单";
+            case "SEARCH": return "搜索";
+            case "COPY": return "复制";
+            case "CUT": return "剪切";
+            case "PASTE": return "粘贴";
+            case "APP_SWITCH": return "最近任务";
+            default:
+                return isSingleLetterOrDigit(key) ? key : null;
+        }
+    }
+
+    private static String keyLabel(String key) {
+        switch (key) {
+            case "BACK": return "返回键";
+            case "HOME": return "桌面键";
+            case "ENTER": return "回车键";
+            case "DEL": return "退格键";
+            case "TAB": return " Tab 键";
+            case "ESCAPE": return "退出键";
+            case "DPAD_UP": return "方向上键";
+            case "DPAD_DOWN": return "方向下键";
+            case "DPAD_LEFT": return "方向左键";
+            case "DPAD_RIGHT": return "方向右键";
+            case "DPAD_CENTER": return "确认键";
+            case "FORWARD_DEL": return "向前删除键";
+            case "MOVE_HOME": return "移至行首键";
+            case "MOVE_END": return "移至行尾键";
+            case "PAGE_UP": return "向上翻页键";
+            case "PAGE_DOWN": return "向下翻页键";
+            case "SPACE": return "空格键";
+            case "MENU": return "菜单键";
+            case "SEARCH": return "搜索键";
+            case "COPY": return "复制键";
+            case "CUT": return "剪切键";
+            case "PASTE": return "粘贴键";
+            case "CHAR": return "字符键";
+            case "DIGIT": return "数字键";
+            default: return null;
+        }
+    }
+
+    private static boolean isSingleLetterOrDigit(String key) {
+        if (key == null || key.length() != 1) {
+            return false;
+        }
+        char value = key.charAt(0);
+        return (value >= 'A' && value <= 'Z') || (value >= '0' && value <= '9');
     }
 
     private static String appText(String appKind, String target, Integer count) {

@@ -43,6 +43,11 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 	if apiErr := req.Operation.ValidateEffectiveDefaults(); apiErr != nil {
 		return nil, apiErr
 	}
+	// Work on a shallow copy so the canonical modifier order never mutates the
+	// caller's request. The tier, the control summary and the device call all
+	// observe the same canonical copy.
+	operation := req.Operation
+	operation.Modifiers = protocol.CanonicalizeKeyModifiers(operation.Modifiers)
 	op, duplicate, apiErr := e.registerOperation(p, agent, "act")
 	if apiErr != nil {
 		return nil, apiErr
@@ -58,18 +63,18 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 	e.setOperationReference(op, protocol.RecoveryReferenceO)
 	// The convergence tier is fixed before the work position is taken, so the
 	// post observation of this act can never inherit another action's policy.
-	e.setOperationSettleAction(op, settleActionForOperation(&req.Operation))
+	e.setOperationSettleAction(op, settleActionForOperation(&operation))
 	// The request shape is known before static planning: a rejection still
 	// reports the action, text length and direction without inventing a target.
-	e.setControlActivity(op, controlActBaseActivity(&req.Operation))
-	if req.Operation.Type == "text" {
+	e.setControlActivity(op, controlActBaseActivity(&operation))
+	if operation.Type == "text" {
 		// Record the semantic action before the work position is taken so a
 		// static rejection, busy exit or frozen P still knows it was text.
 		e.recordActAction(op, "text")
 	}
 
 	e.mu.Lock()
-	staticErr := e.staticActCheckLocked(agent, req.Reference, &req.Operation, time.Now())
+	staticErr := e.staticActCheckLocked(agent, req.Reference, &operation, time.Now())
 	staticObs := e.observations[req.Reference]
 	e.mu.Unlock()
 	var point *pointCheck
@@ -77,7 +82,7 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 	var tap *tapPlan
 	var submit *textSubmitPlan
 	if staticErr == nil {
-		point, scroll, tap, submit, staticErr = staticActContentCheckWithTap(staticObs, &req.Operation)
+		point, scroll, tap, submit, staticErr = staticActContentCheckWithTap(staticObs, &operation)
 	}
 	if staticErr != nil {
 		e.logActPoint(op.ID, point, false, 0)
@@ -88,7 +93,7 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 	}
 	// The safe user-facing activity is fixed before the work position is taken:
 	// busy, revoked and post-failure exits still describe the same action.
-	e.setControlActivity(op, e.controlActActivity(staticObs, &req.Operation, point, scroll, tap, submit))
+	e.setControlActivity(op, e.controlActActivity(staticObs, &operation, point, scroll, tap, submit))
 	var tapTook time.Duration
 	tapProven := false
 	if tap != nil {
@@ -119,8 +124,8 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 		e.mu.Unlock()
 		return e.finishWithError(op, "claim", claimErr), nil
 	}
-	if req.Operation.Type == "text" {
-		op.TextStageAutoSubmit = req.Operation.EffectiveAutoSubmit()
+	if operation.Type == "text" {
+		op.TextStageAutoSubmit = operation.EffectiveAutoSubmit()
 		e.initTextStageLocked(op, session)
 	}
 	// The composite text branch keeps one session for the whole flow. Snapshot
@@ -135,7 +140,7 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 	e.setOperationPhase(op, "revalidate")
 	e.setWorkPhase(work, "act.revalidate")
 	revalidationStarted := time.Now()
-	originalRef := actOriginalRef(&req.Operation)
+	originalRef := actOriginalRef(&operation)
 	var retryReason string
 	var fresh *device.Capture
 	var tapFrame *tapFrame
@@ -154,7 +159,7 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 		} else {
 			var proofTook time.Duration
 			fresh, tapFrame, proofTook, revalidateErr =
-				e.revalidateActTarget(work, obs, &req.Operation, point, tap, attempt)
+				e.revalidateActTarget(work, obs, &operation, point, tap, attempt)
 			tapTook += proofTook
 		}
 		if revalidateErr == nil {
@@ -166,11 +171,11 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 		// second device read. A rebind that finds no unique replacement leaves
 		// the original transient error in place, so Attempt 2 still runs.
 		if attempt == 1 && revalidateErr.Code == protocol.CodeTargetChanged &&
-			hasActRevalidationDetails(req.Operation.Type) && fresh != nil {
+			hasActRevalidationDetails(operation.Type) && fresh != nil {
 			reason, _ := revalidateErr.Details["reason"].(string)
-			if canRebindActTarget(req.Operation.Type, originalRef, reason, tap) {
+			if canRebindActTarget(operation.Type, originalRef, reason, tap) {
 				decision, rebindErr := e.rebindActTarget(work, op, obs, fresh, tap,
-					req.Operation.Type, tap.targetRef, reason)
+					operation.Type, tap.targetRef, reason)
 				switch {
 				case rebindErr != nil && rebindErr.Code != protocol.CodeTargetChanged:
 					// A STOP, display or foreground terminal owns the result:
@@ -209,7 +214,7 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 
 	if !e.actRevalidationAuthorized(work, op, obs) {
 		revalidateErr = stoppedActRevalidation()
-	} else if attempt == actRevalidateMaxAttempts && hasActRevalidationDetails(req.Operation.Type) {
+	} else if attempt == actRevalidateMaxAttempts && hasActRevalidationDetails(operation.Type) {
 		if revalidateErr == nil {
 			autoRecovery = &protocol.AutoRecoveryView{
 				Strategy: protocol.AutoRecoveryTransientRetry, Attempts: attempt,
@@ -217,8 +222,8 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 			}
 		} else if revalidateErr.Code == protocol.CodeTargetChanged {
 			reason, _ := revalidateErr.Details["reason"].(string)
-			if canRebindActTarget(req.Operation.Type, originalRef, reason, tap) {
-				decision, rebindErr := e.rebindActTarget(work, op, obs, fresh, tap, req.Operation.Type, tap.targetRef, reason)
+			if canRebindActTarget(operation.Type, originalRef, reason, tap) {
+				decision, rebindErr := e.rebindActTarget(work, op, obs, fresh, tap, operation.Type, tap.targetRef, reason)
 				if decision.Attempted {
 					attempted = appendRecoveryAttempt(attempted, decision.Strategy)
 				}
@@ -238,7 +243,7 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 	}
 	if revalidateErr != nil {
 		e.logActPoint(op.ID, point, false, attempt)
-		return e.finishActRevalidation(work, op, session, obs, fresh, &req.Operation, tap, scroll,
+		return e.finishActRevalidation(work, op, session, obs, fresh, &operation, tap, scroll,
 			revalidateErr, originalRef, attempted), nil
 	}
 	if !e.commitActDispatch(work, op, obs, autoRecovery) {
@@ -263,16 +268,16 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 		if outcome == OutcomeExecuted {
 			work.GestureSettle = newScrollGestureSettleClue(frame)
 		}
-	case req.Operation.Type == "text":
+	case operation.Type == "text":
 		// The composite text branch owns its own submission plan and may hand
 		// back the last legal post-write frame for partial delivery.
 		outcome, partialCapture, dispatchErr = e.dispatchText(work, op, session, obs,
-			&req.Operation, fresh, tapFrame, submit)
+			&operation, fresh, tapFrame, submit)
 	default:
-		outcome, dispatchErr = e.dispatchAct(work, &req.Operation, tapFrame)
-		if outcome == OutcomeExecuted && req.Operation.Type == "swipe" {
+		outcome, dispatchErr = e.dispatchAct(work, &operation, tapFrame)
+		if outcome == OutcomeExecuted && operation.Type == "swipe" {
 			work.GestureSettle = e.newSwipeGestureSettleClue(work, fresh,
-				&req.Operation, point)
+				&operation, point)
 		}
 	}
 	if outcome == OutcomeUncertain {
@@ -512,6 +517,10 @@ func staticActContentCheck(obs *observationState, operation *protocol.Operation)
 		if screen.ID != 0 && (operation.Key == "HOME" || operation.Key == "APP_SWITCH") {
 			return nil, nil, protocol.NewError(422, protocol.CodeInvalidKey,
 				"HOME/APP_SWITCH 需要共享主屏")
+		}
+		if screen.ID != 0 && protocol.HasKeyModifier(operation.Modifiers, protocol.KeyModifierMeta) {
+			return nil, nil, protocol.NewError(422, protocol.CodeInvalidKey,
+				"META 修饰键需要共享主屏")
 		}
 	}
 	return nil, nil, nil
@@ -1970,7 +1979,7 @@ func (e *Engine) dispatchAct(work *workState, operation *protocol.Operation,
 	var dispatchErr error
 	switch operation.Type {
 	case "key":
-		receipt, dispatchErr = e.dev.Key(work.Ctx, displayID, operation.Key)
+		receipt, dispatchErr = e.dev.Key(work.Ctx, displayID, operation.Key, operation.Modifiers)
 	case "tap":
 		receipt, dispatchErr = e.dev.Tap(work.Ctx, displayID, x, y)
 	case "long_press":

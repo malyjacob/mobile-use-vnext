@@ -231,14 +231,39 @@ func settleActionForOperation(operation *protocol.Operation) string {
 		}
 		return settleActionAct
 	case "key":
-		switch operation.Key {
-		case "DEL", "TAB", "DPAD_UP", "DPAD_DOWN":
+		if settleKeyIsEdit(operation) {
 			return settleActionKeyEdit
 		}
 		return settleActionAct
 	default:
 		return settleActionAct
 	}
+}
+
+// settleKeyIsEdit reports the light edit tier: an unmodified editing, cursor,
+// direction, clipboard or alphanumeric key, or one of those (plus ENTER) with
+// SHIFT as the only modifier. Every other combination is a navigation or
+// application command and keeps the ordinary tier.
+func settleKeyIsEdit(operation *protocol.Operation) bool {
+	if len(operation.Modifiers) == 0 {
+		return keyIsEditKey(operation.Key)
+	}
+	if len(operation.Modifiers) != 1 || operation.Modifiers[0] != protocol.KeyModifierShift {
+		return false
+	}
+	return operation.Key == "ENTER" || keyIsEditKey(operation.Key)
+}
+
+// keyIsEditKey reports the unmodified keys that edit or move inside one
+// field/page rather than navigating the application.
+func keyIsEditKey(key string) bool {
+	switch key {
+	case "DEL", "FORWARD_DEL", "TAB", "DPAD_UP", "DPAD_DOWN", "DPAD_LEFT", "DPAD_RIGHT",
+		"MOVE_HOME", "MOVE_END", "PAGE_UP", "PAGE_DOWN", "SPACE",
+		"COPY", "CUT", "PASTE":
+		return true
+	}
+	return protocol.IsAlphanumericKey(key)
 }
 
 // sampleDigest is the settle criterion. Two samples describe the same page
