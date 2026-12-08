@@ -1,6 +1,7 @@
 # 提案：统一对外时间契约，延长租约和快照有效期
 
-状态：提案，未实现。  
+状态：已实现（实现提交 `2f0a80ea712ab97f96d6158887eac696347ddfbe`，2026-12-08）。  
+实现与验证记录：[time-contract.md](../../verification/time-contract.md)。  
 基线提交：`c2b2400383380400674b5541c223ec3f77a65838`（分支 `master`，`2026-12-08`）。  
 适用范围：HTTP 和手机 MCP 的会话租约、`O` 输入期限、时间请求字段和公开时间戳，以及控制 App 的空闲时区校准。  
 影响范围：`android-control`、协议、引擎、MCP、客户端、探针、评测、正式文档、Agent Skill 和发布产物。  
@@ -22,15 +23,15 @@ Agent 思考、回答用户或等待回复期间可能没有设备请求。现�
 
 ### 1.2 证据链
 
-- 初始化和激活分别更新启动租约，发布首个 `O` 时再次补足启动租约；普通发布与 `wait_for` 准入使用普通租约。[start.go:99](../../internal/engine/start.go#L99) · [start.go:289](../../internal/engine/start.go#L289) · [capture.go:585](../../internal/engine/capture.go#L585) · [operations.go:460](../../internal/engine/operations.go#L460)
-- `act` 认领之后续租，动作前另做现场重验；过期 `O` 在静态检查或认领时拒绝。引擎时钟遇到租约到期触发撤权。[act.go:117](../../internal/engine/act.go#L117) · [act.go:136](../../internal/engine/act.go#L136) · [act.go:424](../../internal/engine/act.go#L424) · [engine.go:997](../../internal/engine/engine.go#L997)
-- `O` 取树或随附图片较早的采集起点，计算截止时使用的是本次发布续租前的常规期限；历史树仍可供 `inspect` 读取。[capture.go:277](../../internal/engine/capture.go#L277) · [capture.go:542](../../internal/engine/capture.go#L542) · [capture.go:585](../../internal/engine/capture.go#L585) · [inspect.go:86](../../internal/engine/inspect.go#L86)
-- 查询路径各自解析目标。`snap` 与 `watch` 共用图片准入，`app(list)` 先解析原会话再取得查询工作位，`status`、`diagnose` 与 `inspect` 不占用设备工作位。`status({})` 也是客户端 `Discover` 的状态查询。[snap.go:70](../../internal/engine/snap.go#L70) · [watch.go:39](../../internal/engine/watch.go#L39) · [app_query.go:162](../../internal/engine/app_query.go#L162) · [status.go:11](../../internal/engine/status.go#L11) · [diagnose.go:29](../../internal/engine/diagnose.go#L29) · [inspect.go:48](../../internal/engine/inspect.go#L48) · [client.go:422](../../internal/client/client.go#L422)
-- `keepalive` 的默认值及整数范围由协议判定，当前直接改写常规截止。`shell` 的工作位保护、结案一次性续租及工作到期脱离各有明确边界。[surface.go:154](../../internal/protocol/surface.go#L154) · [keepalive.go:48](../../internal/engine/keepalive.go#L48) · [operations.go:337](../../internal/engine/operations.go#L337) · [shell.go:236](../../internal/engine/shell.go#L236) · [shell.go:405](../../internal/engine/shell.go#L405)
-- 当前 `shell.timeout` 由共享协议解码及校验，Go 客户端编码发往 HTTP，MCP 通过工具 schema 接收再透传请求。HTTP 响应写期限与 Go 客户端预算使用同一有效秒数。字段改名须覆盖这几处才能保证每一层使用相同的请求值。[surface.go:112](../../internal/protocol/surface.go#L112) · [surface.go:364](../../internal/protocol/surface.go#L364) · [encode.go:817](../../internal/protocol/encode.go#L817) · [schema.go:531](../../internal/mcp/schema.go#L531) · [server.go:760](../../internal/mcp/server.go#L760) · [HTTP server.go:485](../../internal/httpapi/server.go#L485) · [client.go:387](../../internal/client/client.go#L387)
-- `wait_for.timeout` 是必填整数，MCP adapter 转发给 Go 客户端；Python 评测也从自己的工具方法构造该键。其余公开时间型请求成员是 `observe.wait_ms`、`act` 的 `swipe.duration_ms`、`keepalive.duration_minutes` 和帧率 `watch.fps`，字段名已有单位或是约定单位的帧率名称。[requests.go:420](../../internal/protocol/requests.go#L420) · [schema.go:125](../../internal/mcp/schema.go#L125) · [schema.go:181](../../internal/mcp/schema.go#L181) · [schema.go:323](../../internal/mcp/schema.go#L323) · [schema.go:396](../../internal/mcp/schema.go#L396) · [schema.go:595](../../internal/mcp/schema.go#L595) · [server.go:666](../../internal/mcp/server.go#L666) · [mcp_client.py:510](../../eval/mobile_use_eval/mcp_client.py#L510)
-- 引擎时间戳用 `UTC().Format`，MCP 紧凑文本又用 `UTC()` 归一，探针也显式将比较值转成 UTC。控制 App 已有主界面可见性和控制同步节拍，控制服务前台运行与主界面打开是独立信号。[engine.go:1284](../../internal/engine/engine.go#L1284) · [result_text.go:318](../../internal/mcp/result_text.go#L318) · [result_semantics.go:451](../../scripts/mcp-probe/result_semantics.go#L451) · [MainActivity.java:146](../../android-control/app/src/main/java/com/mobileuse/vnext/MainActivity.java#L146) · [ControlApplication.java:86](../../android-control/app/src/main/java/com/mobileuse/vnext/ControlApplication.java#L86) · [ControlService.java:501](../../android-control/app/src/main/java/com/mobileuse/vnext/ControlService.java#L501) · [control.go:16](../../internal/engine/control.go#L16)
-- `shell` 现行路径先解析原会话，通用占位按当时的当前会话挂保护，再检查是否仍为原会话。原租期在间隙到界时，临时保护可能先提高有效截止。等待设备回执时，轮询在 I/O 前检查工作截止，回执可在截止后先于时钟进入普通结案，导致普通租约已过时漏掉按工作截止补期。这两处是本次 shell 租约语义需要处理的边界，按 §8 制作可控时序用例。[shell.go:463](../../internal/engine/shell.go#L463) · [shell.go:502](../../internal/engine/shell.go#L502) · [operations.go:342](../../internal/engine/operations.go#L342) · [shell.go:236](../../internal/engine/shell.go#L236) · [shell.go:708](../../internal/engine/shell.go#L708)
+- 初始化和激活分别更新启动租约，发布首个 `O` 时再次补足启动租约；普通发布与 `wait_for` 准入使用普通租约。[start.go:99](../../../internal/engine/start.go#L99) · [start.go:289](../../../internal/engine/start.go#L289) · [capture.go:585](../../../internal/engine/capture.go#L585) · [operations.go:460](../../../internal/engine/operations.go#L460)
+- `act` 认领之后续租，动作前另做现场重验；过期 `O` 在静态检查或认领时拒绝。引擎时钟遇到租约到期触发撤权。[act.go:117](../../../internal/engine/act.go#L117) · [act.go:136](../../../internal/engine/act.go#L136) · [act.go:424](../../../internal/engine/act.go#L424) · [engine.go:997](../../../internal/engine/engine.go#L997)
+- `O` 取树或随附图片较早的采集起点，计算截止时使用的是本次发布续租前的常规期限；历史树仍可供 `inspect` 读取。[capture.go:277](../../../internal/engine/capture.go#L277) · [capture.go:542](../../../internal/engine/capture.go#L542) · [capture.go:585](../../../internal/engine/capture.go#L585) · [inspect.go:86](../../../internal/engine/inspect.go#L86)
+- 查询路径各自解析目标。`snap` 与 `watch` 共用图片准入，`app(list)` 先解析原会话再取得查询工作位，`status`、`diagnose` 与 `inspect` 不占用设备工作位。`status({})` 也是客户端 `Discover` 的状态查询。[snap.go:70](../../../internal/engine/snap.go#L70) · [watch.go:39](../../../internal/engine/watch.go#L39) · [app_query.go:162](../../../internal/engine/app_query.go#L162) · [status.go:11](../../../internal/engine/status.go#L11) · [diagnose.go:29](../../../internal/engine/diagnose.go#L29) · [inspect.go:48](../../../internal/engine/inspect.go#L48) · [client.go:422](../../../internal/client/client.go#L422)
+- `keepalive` 的默认值及整数范围由协议判定，当前直接改写常规截止。`shell` 的工作位保护、结案一次性续租及工作到期脱离各有明确边界。[surface.go:154](../../../internal/protocol/surface.go#L154) · [keepalive.go:48](../../../internal/engine/keepalive.go#L48) · [operations.go:337](../../../internal/engine/operations.go#L337) · [shell.go:236](../../../internal/engine/shell.go#L236) · [shell.go:405](../../../internal/engine/shell.go#L405)
+- 当前 `shell.timeout` 由共享协议解码及校验，Go 客户端编码发往 HTTP，MCP 通过工具 schema 接收再透传请求。HTTP 响应写期限与 Go 客户端预算使用同一有效秒数。字段改名须覆盖这几处才能保证每一层使用相同的请求值。[surface.go:112](../../../internal/protocol/surface.go#L112) · [surface.go:364](../../../internal/protocol/surface.go#L364) · [encode.go:817](../../../internal/protocol/encode.go#L817) · [schema.go:531](../../../internal/mcp/schema.go#L531) · [server.go:760](../../../internal/mcp/server.go#L760) · [HTTP server.go:485](../../../internal/httpapi/server.go#L485) · [client.go:387](../../../internal/client/client.go#L387)
+- `wait_for.timeout` 是必填整数，MCP adapter 转发给 Go 客户端；Python 评测也从自己的工具方法构造该键。其余公开时间型请求成员是 `observe.wait_ms`、`act` 的 `swipe.duration_ms`、`keepalive.duration_minutes` 和帧率 `watch.fps`，字段名已有单位或是约定单位的帧率名称。[requests.go:420](../../../internal/protocol/requests.go#L420) · [schema.go:125](../../../internal/mcp/schema.go#L125) · [schema.go:181](../../../internal/mcp/schema.go#L181) · [schema.go:323](../../../internal/mcp/schema.go#L323) · [schema.go:396](../../../internal/mcp/schema.go#L396) · [schema.go:595](../../../internal/mcp/schema.go#L595) · [server.go:666](../../../internal/mcp/server.go#L666) · [mcp_client.py:510](../../../eval/mobile_use_eval/mcp_client.py#L510)
+- 引擎时间戳用 `UTC().Format`，MCP 紧凑文本又用 `UTC()` 归一，探针也显式将比较值转成 UTC。控制 App 已有主界面可见性和控制同步节拍，控制服务前台运行与主界面打开是独立信号。[engine.go:1284](../../../internal/engine/engine.go#L1284) · [result_text.go:318](../../../internal/mcp/result_text.go#L318) · [result_semantics.go:451](../../../scripts/mcp-probe/result_semantics.go#L451) · [MainActivity.java:146](../../../android-control/app/src/main/java/com/mobileuse/vnext/MainActivity.java#L146) · [ControlApplication.java:86](../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlApplication.java#L86) · [ControlService.java:501](../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlService.java#L501) · [control.go:16](../../../internal/engine/control.go#L16)
+- `shell` 现行路径先解析原会话，通用占位按当时的当前会话挂保护，再检查是否仍为原会话。原租期在间隙到界时，临时保护可能先提高有效截止。等待设备回执时，轮询在 I/O 前检查工作截止，回执可在截止后先于时钟进入普通结案，导致普通租约已过时漏掉按工作截止补期。这两处是本次 shell 租约语义需要处理的边界，按 §8 制作可控时序用例。[shell.go:463](../../../internal/engine/shell.go#L463) · [shell.go:502](../../../internal/engine/shell.go#L502) · [operations.go:342](../../../internal/engine/operations.go#L342) · [shell.go:236](../../../internal/engine/shell.go#L236) · [shell.go:708](../../../internal/engine/shell.go#L708)
 
 ### 1.3 为什么直觉会出错
 
@@ -185,7 +186,7 @@ Agent 思考、回答用户或等待回复期间可能没有设备请求。现�
 
 覆盖变更的最小实机闭环比较新 `start` 的 `session.expires_at` 与 `observation.actionable_until`。用显式 5 分钟降低常规期限，先确认无引用 `status({})` 不续租，再以已取得的 `O/P` 调新增续租入口，验证补至约 20 分钟。截止证据从被测调用本身、无引用状态查询或现有控制同步取得，避免另一个带引用的查询掩盖结果。选稳定测试界面，超过原 60 秒后以同一个 `O` 进入合法动作重验。另起测试会话，用 `keepalive(5)` 后计时，将常规剩余时间等到短 `shell` 的工作保护窗口以内，通过 HTTP MCP 显式传 `timeout_s` 启动可控命令，分别检查在位和结案期限。HTTP/MCP 验证两个工具的新参数及拒绝旧参数，完成后结束会话。
 
-打开控制 App 主界面并在空闲时取得第一次校准，比较手机系统时区与 HTTP/MCP 返回的偏移及文本时间。用暂时改变设备时区的测试序列覆盖活跃时跨过校准节拍仍保持缓存值、主界面关闭时仍保持缓存值，以及回到主界面并空闲后下个符合 5 分钟间隔的同步更新。先记下原设备时区和自动时区设置，结束测试后恢复并核验回到原偏移。依赖 Agent 的配置与重连由用户处理。[发布与回退](../../docs/release.md) · [运行手册](../../docs/runbook.md#6-windows-独立探针)
+打开控制 App 主界面并在空闲时取得第一次校准，比较手机系统时区与 HTTP/MCP 返回的偏移及文本时间。用暂时改变设备时区的测试序列覆盖活跃时跨过校准节拍仍保持缓存值、主界面关闭时仍保持缓存值，以及回到主界面并空闲后下个符合 5 分钟间隔的同步更新。先记下原设备时区和自动时区设置，结束测试后恢复并核验回到原偏移。依赖 Agent 的配置与重连由用户处理。[发布与回退](../../../docs/release.md) · [运行手册](../../../docs/runbook.md#6-windows-独立探针)
 
 ### 8.3 记录
 
@@ -214,11 +215,30 @@ Agent 思考、回答用户或等待回复期间可能没有设备请求。现�
 3. 按 §8.2 从同一干净实现提交构建手机 APK 和 Windows 探针，主机构建替换磁盘探针。双清单核验通过并结束旧会话后覆盖安装手机 APK，检查启动状态，再建立双端口转发，完成独立手机 HTTP MCP 与最小实机闭环。分开记录磁盘替换、独立进程验证与依赖 Agent 的切换。
 4. 补验证记录和 §11，移入 `implemented/` 并重写相对链接，单独提交归档。
 
-## 11. 实现结果（归档时补写）
+## 11. 实现结果
+
+实现提交：`2f0a80ea712ab97f96d6158887eac696347ddfbe`。实现与验证记录：[time-contract.md](../../verification/time-contract.md)。
 
 ### 11.1 已落地
 
+| 提案条目 | 落点 |
+| --- | --- |
+| 启动 30 分钟、普通活动 20 分钟、`O` 15 分钟 | [engine.go:211](../../../internal/engine/engine.go#L211)（默认策略）、[start.go:99](../../../internal/engine/start.go#L99)、[start.go:289](../../../internal/engine/start.go#L289)、[capture.go:548](../../../internal/engine/capture.go#L548)（发布补期与 `actionable_until`） |
+| 只读与设备活动的自动续租 | [engine.go:1161](../../../internal/engine/engine.go#L1161)（`renewAdmittedActivityLocked`）、[engine.go:1178](../../../internal/engine/engine.go#L1178)（`renewCurrentSessionLocked`）、[status.go:114](../../../internal/engine/status.go#L114)、[diagnose.go:54](../../../internal/engine/diagnose.go#L54)、[inspect.go:90](../../../internal/engine/inspect.go#L90)、[app_query.go:215](../../../internal/engine/app_query.go#L215)、`snap`/`watch` 共用图片准入 |
+| `keepalive` 默认 30、5–120 整数 | [requests.go](../../../internal/protocol/requests.go)（默认与边界）、[keepalive.go](../../../internal/engine/keepalive.go)、[surface.go](../../../internal/protocol/surface.go) |
+| `shell` 工作保护与结案一次性补期 | [operations.go:356](../../../internal/engine/operations.go#L356)（`timeout_s + 90s`）、[shell.go:240](../../../internal/engine/shell.go#L240)（`settleShellWorkLocked`） |
+| `shell`/`wait_for` 的 `timeout_s` 与旧键拒绝 | [requests.go:433](../../../internal/protocol/requests.go#L433)、[surface.go](../../../internal/protocol/surface.go)、[encode.go](../../../internal/protocol/encode.go)、[schema.go:531](../../../internal/mcp/schema.go#L531)、[server.go](../../../internal/mcp/server.go)、[client.go](../../../internal/client/client.go)、[mcp-probe](../../../scripts/mcp-probe)、[mcp_client.py](../../../eval/mobile_use_eval/mcp_client.py) |
+| 控制同步可选偏移与 5 分钟空闲校准 | [UtcOffsetCalibration.java](../../../android-control/app/src/main/java/com/mobileuse/vnext/UtcOffsetCalibration.java)、[ControlService.java:105](../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlService.java#L105)、[requests.go:1059](../../../internal/protocol/requests.go#L1059)、[control.go:1036](../../../internal/engine/control.go#L1036) |
+| 公开时间戳偏移与 MCP 本地钟面 | [engine.go:1341](../../../internal/engine/engine.go#L1341)（`publicTimeFormatter`）、[result_text.go:319](../../../internal/mcp/result_text.go#L319) |
+| 版本源、生成文件、正式文档与 Skill | [release/versions.json](../../../release/versions.json)、`internal/protocol/version_generated.go`、`android-control` 生成文件、`docs/`、`README.md`、`skills/mobile-use/SKILL.md` |
+
 ### 11.2 与提案不同或未执行
+
+| 项 | 结论与理由 |
+| --- | --- |
+| 发布构建 shell | 使用 PowerShell 7.6.6。Windows PowerShell 5.1 的 .NET Framework 将 native 库写成 Deflate，被既有 `Stored` 门禁拒绝；`0.57.0` 亦以 pwsh 构建，未改打包实现。 |
+| Android 编译门禁 | `android-control/test.ps1` 不编译 `ControlService`；首轮构建发现一处字段前向引用，已在实现提交内修正。扩展 JVM 编译范围不在本提案范围内。 |
+| 未执行项 | 无。时间契约、发布构建、覆盖安装、独立探针、最小实机闭环与时区校准均已执行。 |
 
 ## 附：本提案不改变的事项
 
