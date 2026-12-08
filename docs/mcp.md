@@ -48,7 +48,7 @@ flowchart LR
 - **`watch`**：必填 `reference`（`O…`/`P…`，≤64；拒绝自引用本次 `P`），可选 `fps`（闭合 `0.5`/`1`/`2`，默认 `1`）与 `frames`（整数 `2–12`，默认 `6`）。在单次调用内按绝对节拍连续采样，成功返回一张带 `#1..#N` 角标的分镜 JPEG（长边 ≤`2048px`、≤`2 MiB`）与 `watch` 摘要，共 1 个 `ImageContent`；不读树、不消费 `O`；引用通过准入后按 20min 续租。
 - **`wait_for`**：必填 `reference` 与 `timeout_s`（1–40s，`stable=true` 时 ≥2s；旧 `timeout` 键按未知字段拒绝），可选 `query`/`absent_query`（1–256 码点，非全空白，不可字面/折叠相同）、`stable`、`full`、`image`。验证采集整体固定预留 35 秒，宿主工具超时按 `timeout_s <= host_timeout - 35s` 留出余量。
 - **`keepalive`**：可选整数 `duration_minutes`（5–120，省略按 30 分钟），直接覆盖当前活动会话常规租期（可延长也可缩短；适配器如实透传，不改写成单调续租）。
-- **`shell`**：可选监管 `timeout_s`（1–900s，省略 60s；旧 `timeout` 键按未知字段拒绝），适配器自动继承客户端 `timeout_s + 150s` 超时预算；不消耗也不产出新 `O`。用于系统诊断、文件、属性或剪贴板等非 UI 场景（应用生命周期与常规交互应使用 `app` 与 `act`）。受管命令不绑定会话屏，默认作用于 display 0；确需显式定向显示时须传 `-d <display_id>`（从 `obs`、`snap` 或 `app(list)` 读取）并通过 `observe` 核验。
+- **`shell`**：可选监管 `timeout_s`（1–900s，省略 60s；旧 `timeout` 键按未知字段拒绝），适配器自动继承客户端 `timeout_s + 150s` 超时预算；不消耗也不产出新 `O`。用于系统诊断、文件或属性等非 UI 场景（应用生命周期与常规交互应使用 `app` 与 `act`；Android 不支持 `cmd clipboard` shell 命令，UI 复制粘贴请走 `act` 的 `key`）。受管命令不绑定会话屏，默认作用于 display 0；确需显式定向显示时须传 `-d <display_id>`（从 `obs`、`snap` 或 `app(list)` 读取）并通过 `observe` 核验。
 - **`inspect`**：`query` 声明 1–256 Unicode 码点；`node` 与 `query` 互斥。
 
 ### `app` 七分支扁平矩阵

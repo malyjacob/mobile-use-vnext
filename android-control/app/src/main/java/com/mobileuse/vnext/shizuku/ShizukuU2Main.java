@@ -45,11 +45,13 @@ import java.util.concurrent.Semaphore;
  * path, so this entry reflects the pinned server classes. It reproduces only
  * the initialization required for {@code JsonRpcServer}: the Shizuku v13
  * package Context is created through {@code InstrumentShellWrapper}, the main
- * Looper is prepared, a writable temporary directory is selected, the fixed
- * {@code AutomatorServiceImpl}, {@code ObjectMapper}, {@code AutomatorService}
- * interface and {@code JsonRpcServer} are constructed, invocation logging is
- * disabled and a controlled error resolver is installed. Wake-up is deliberately
- * skipped.</p>
+ * Looper is prepared, a writable temporary directory is selected, the
+ * whitelisted {@code AutomatorService} proxy ({@code dumpWindowHierarchy},
+ * {@code getTextOnDisplay}, {@code setTextOnDisplay}), {@code ObjectMapper}
+ * and {@code JsonRpcServer} are constructed without instantiating
+ * {@code AutomatorServiceImpl} (avoiding its global clipboard listener),
+ * invocation logging is disabled and a controlled error resolver is installed.
+ * Wake-up is deliberately skipped.</p>
  *
  * <p>The process serves only {@code /ping} and {@code /jsonrpc/0} on
  * {@code 127.0.0.1:0}. The startup receipt is one line on stdout:
@@ -152,13 +154,10 @@ public final class ShizukuU2Main {
 
         System.setProperty("java.io.tmpdir", prepareTmpDirectory(uid));
 
-        Class<?> implementationClass =
-                Class.forName("com.wetest.uia2.stub.AutomatorServiceImpl");
-        Object implementation = implementationClass.getConstructor().newInstance();
         Class<?> serviceInterface = Class.forName("com.wetest.uia2.stub.AutomatorService");
         ShizukuHierarchyDumper hierarchyDumper = new ShizukuHierarchyDumper(wrapperClass, wrapper);
-        Object service = ShizukuHierarchyXml.wrapService(
-                serviceInterface, implementation, hierarchyDumper::dumpWindowHierarchy);
+        Object service = ShizukuHierarchyXml.createService(
+                serviceInterface, hierarchyDumper::dumpWindowHierarchy, hierarchyDumper);
         Class<?> mapperClass = Class.forName("com.fasterxml.jackson.databind.ObjectMapper");
         Object mapper = mapperClass.getConstructor().newInstance();
 

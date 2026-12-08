@@ -11,12 +11,17 @@ import android.view.accessibility.AccessibilityWindowInfo;
 import java.lang.reflect.Method;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import static com.mobileuse.vnext.shizuku.ShizukuHierarchyXml.invokeUnwrapped;
 
-/** Reads the same UiAutomation connection as the pinned uiautomator service. */
-final class ShizukuHierarchyDumper {
+/**
+ * Handles hierarchy dumps and display-bound text RPCs on the shared
+ * {@link UiAutomation} connection without constructing
+ * {@code AutomatorServiceImpl}.
+ */
+final class ShizukuHierarchyDumper implements ShizukuHierarchyXml.DisplayTextService {
     private static final AndroidNodeAdapter ADAPTER = new AndroidNodeAdapter();
 
     private final Object wrapper;
@@ -27,6 +32,8 @@ final class ShizukuHierarchyDumper {
     private final Method getDisplayRotation;
     private final Method getDisplayWidth;
     private final Method getDisplayHeight;
+    private final Method getTextOnDisplayMethod;
+    private final Method setTextOnDisplayMethod;
 
     ShizukuHierarchyDumper(Class<?> wrapperClass, Object wrapper) throws ReflectiveOperationException {
         this.wrapper = wrapper;
@@ -38,15 +45,58 @@ final class ShizukuHierarchyDumper {
         getDisplayRotation = deviceClass.getMethod("getDisplayRotation");
         getDisplayWidth = deviceClass.getMethod("getDisplayWidth");
         getDisplayHeight = deviceClass.getMethod("getDisplayHeight");
+
+        // Match the pinned uiautomator server's Configurator timeouts so waitForIdle()
+        // does not stall on the 10s framework default.
+        Class<?> configuratorClass = Class.forName("androidx.test.uiautomator.Configurator");
+        Object configurator = configuratorClass.getMethod("getInstance").invoke(null);
+        configuratorClass.getMethod("setWaitForSelectorTimeout", long.class).invoke(configurator, 0L);
+        configuratorClass.getMethod("setWaitForIdleTimeout", long.class).invoke(configurator, 0L);
+        configuratorClass.getMethod("setActionAcknowledgmentTimeout", long.class).invoke(configurator, 500L);
+        configuratorClass.getMethod("setScrollAcknowledgmentTimeout", long.class).invoke(configurator, 200L);
+        configuratorClass.getMethod("setKeyInjectionDelay", long.class).invoke(configurator, 0L);
+
+        Class<?> textServiceClass = Class.forName("com.wetest.uia2.stub.DisplayBoundTextService");
+        getTextOnDisplayMethod = textServiceClass.getMethod("getTextOnDisplay",
+                UiAutomation.class, int.class, String.class, String.class, String.class,
+                String.class, String.class, int.class, int.class);
+        setTextOnDisplayMethod = textServiceClass.getMethod("setTextOnDisplay",
+                UiAutomation.class, int.class, String.class, String.class, String.class,
+                String.class, String.class, int.class, int.class, String.class);
+    }
+
+    private UiAutomation requireUiAutomation() throws Throwable {
+        UiAutomation automation = (UiAutomation) invokeUnwrapped(getUiAutomation, uiDevice);
+        if (automation == null) {
+            throw new IllegalStateException("UiAutomation not connected");
+        }
+        return automation;
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> getTextOnDisplay(int displayId, String packageName,
+            String resourceId, String className, String description,
+            String bounds, int width, int height) throws Throwable {
+        return (Map<String, Object>) invokeUnwrapped(getTextOnDisplayMethod, null,
+                requireUiAutomation(), displayId, packageName, resourceId, className,
+                description, bounds, width, height);
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> setTextOnDisplay(int displayId, String packageName,
+            String resourceId, String className, String description,
+            String bounds, int width, int height, String text) throws Throwable {
+        return (Map<String, Object>) invokeUnwrapped(setTextOnDisplayMethod, null,
+                requireUiAutomation(), displayId, packageName, resourceId, className,
+                description, bounds, width, height, text);
     }
 
     String dumpWindowHierarchy(boolean compressed, int maxDepth) throws Throwable {
         invokeUnwrapped(setCompressed, wrapper, compressed);
         invokeUnwrapped(waitForIdle, uiDevice);
-        UiAutomation automation = (UiAutomation) invokeUnwrapped(getUiAutomation, uiDevice);
-        if (automation == null) {
-            throw new IllegalStateException("UiAutomation not connected");
-        }
+        UiAutomation automation = requireUiAutomation();
         int rotation = (Integer) invokeUnwrapped(getDisplayRotation, uiDevice);
         int width = (Integer) invokeUnwrapped(getDisplayWidth, uiDevice);
         int height = (Integer) invokeUnwrapped(getDisplayHeight, uiDevice);

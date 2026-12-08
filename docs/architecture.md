@@ -62,7 +62,7 @@ flowchart TB
    `ShizukuU2Main` 在同一 `UiAutomation` 连接上处理 `dumpWindowHierarchy` 的两个重载。
    层级 XML 为每个节点输出源自 `AccessibilityNodeInfo.isEditable()` 的 `editable` 属性。
    Go 解析层优先采信该属性，显式 `false` 或非法值均判为不可编辑，仅在属性缺席时按 `EditText` 类名后缀回退。
-   同进程其余 RPC 由按 SHA-256 固定的 `u2.jar` 提供，文本写入和读回各自重验实时节点。
+   同进程仅通过白名单代理暴露 `dumpWindowHierarchy` 与按 SHA-256 固定的 `u2.jar` `DisplayBoundTextService` 提供的 `getTextOnDisplay`/`setTextOnDisplay`，不实例化 `AutomatorServiceImpl` 也不注册全局剪贴板监听；文本写入和读回各自重验实时节点。
 
 </details>
 
@@ -332,4 +332,4 @@ flowchart LR
 
 ### 发布
 
-版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.60.0` / 契约 `47` / versionCode `62`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。
+版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.61.0` / 契约 `47` / versionCode `63`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。

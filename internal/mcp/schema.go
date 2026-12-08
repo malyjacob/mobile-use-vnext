@@ -541,7 +541,7 @@ var toolCatalog = []toolDefinition{
 	},
 	{
 		name:        "shell",
-		description: "Run a managed Android shell command (non-chroot) for the active session (O/P) for system diagnostics, files, properties, or clipboard. Do NOT use shell to bypass app or act (never run am start, monkey, am force-stop, pm list, or routine input commands). Does not consume or publish O. timeout_s is the supervised budget in seconds (1-900, default 60); set it for long commands. Commands are NOT bound to the virtual display (default to display 0; any explicit display-targeted command requires -d <display_id> from obs screen=@<id> and verification via observe). Non-zero exit codes still count as completed. On uncertain or shell_pending/device_busy, back off briefly and observe.",
+		description: "Run a managed Android shell command (non-chroot) for the active session (O/P) for diagnostics, files, or properties (no cmd clipboard; use act key). Do NOT use shell to bypass app or act (never run am start, monkey, am force-stop, pm list, or routine input commands). Does not consume or publish O. timeout_s is the supervised budget in seconds (1-900, default 60); set it for long commands. Commands are NOT bound to the virtual display (default to display 0; any explicit display-targeted command requires -d <display_id> from obs screen=@<id> and verification via observe). Non-zero exit codes still count as completed. On uncertain or shell_pending/device_busy, back off briefly and observe.",
 		schema: json.RawMessage(`{
   "type": "object",
   "properties": {

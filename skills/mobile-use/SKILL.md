@@ -93,7 +93,7 @@ Never brute-force login credentials, `protected=true` password fields, CAPTCHAs/
 - **Teardown**: Call `end({"reference": "<O or P>"})` when finished. If virtual mode has unreturned `borrowed` tasks, `end` refuses with `end_refused_borrowed`—prefer returning them with `app(handoff)` first, or explicitly pass `"allow_borrowed": true` if discarding them is intended.
 
 ### Playbook G: Proper Boundary for `shell` & Diagnostics
-- **`shell` is a non-UI system escape hatch** (files, system properties, clipboard, package metadata/diagnostics not exposed by `app`).
+- **`shell` is a non-UI system escape hatch** (files, system properties, package metadata/diagnostics not exposed by `app`; Android `cmd clipboard` is unimplemented—use `act` `key` for UI copy/paste).
 - **Never** use `shell` to run `am start`, `monkey`, `am force-stop`, `pm list`, or routine `input` taps/swipes/text—use `app` and `act` so virtual-display isolation, task ownership, and cleanup stay intact.
 - `shell` does **not** consume or publish `O`, and commands default to display 0.
 - Use `status` for routine readiness/`O`/`P` checks; use `diagnose` only when troubleshooting repeated errors or session failures (`error_counts` and short `timeline`).

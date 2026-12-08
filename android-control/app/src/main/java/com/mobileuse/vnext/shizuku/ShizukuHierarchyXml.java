@@ -5,6 +5,8 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.lang.reflect.UndeclaredThrowableException;
 import java.util.Arrays;
+import java.util.Map;
+import java.util.Objects;
 
 /** Serializes the pinned hierarchy format independently of Android node ownership. */
 final class ShizukuHierarchyXml {
@@ -31,14 +33,37 @@ final class ShizukuHierarchyXml {
         String dumpWindowHierarchy(boolean compressed, int maxDepth) throws Throwable;
     }
 
+    interface DisplayTextService {
+        Map<String, Object> getTextOnDisplay(int displayId, String packageName,
+                String resourceId, String className, String description,
+                String bounds, int width, int height) throws Throwable;
+
+        Map<String, Object> setTextOnDisplay(int displayId, String packageName,
+                String resourceId, String className, String description,
+                String bounds, int width, int height, String text) throws Throwable;
+    }
+
     private ShizukuHierarchyXml() {
     }
 
-    static Object wrapService(Class<?> serviceInterface, Object implementation, Dumper dumper)
-            throws NoSuchMethodException {
+    /**
+     * Exposes only the RPCs used by the device adapter without constructing
+     * {@code AutomatorServiceImpl} (which registers a global clipboard listener).
+     */
+    static Object createService(Class<?> serviceInterface, Dumper dumper,
+            DisplayTextService textService) throws NoSuchMethodException {
+        Objects.requireNonNull(serviceInterface, "serviceInterface");
+        Objects.requireNonNull(dumper, "dumper");
+        Objects.requireNonNull(textService, "textService");
         Method defaultDump = serviceInterface.getMethod("dumpWindowHierarchy", boolean.class);
         Method depthDump = serviceInterface.getMethod(
                 "dumpWindowHierarchy", boolean.class, int.class);
+        Method getText = serviceInterface.getMethod("getTextOnDisplay",
+                int.class, String.class, String.class, String.class, String.class,
+                String.class, int.class, int.class);
+        Method setText = serviceInterface.getMethod("setTextOnDisplay",
+                int.class, String.class, String.class, String.class, String.class,
+                String.class, int.class, int.class, String.class);
         return Proxy.newProxyInstance(serviceInterface.getClassLoader(),
                 new Class<?>[] {serviceInterface}, (proxy, method, args) -> {
                     if (method.equals(defaultDump)) {
@@ -46,6 +71,18 @@ final class ShizukuHierarchyXml {
                     }
                     if (method.equals(depthDump)) {
                         return dumper.dumpWindowHierarchy((Boolean) args[0], (Integer) args[1]);
+                    }
+                    if (method.equals(getText)) {
+                        return textService.getTextOnDisplay(
+                                (Integer) args[0], (String) args[1], (String) args[2],
+                                (String) args[3], (String) args[4], (String) args[5],
+                                (Integer) args[6], (Integer) args[7]);
+                    }
+                    if (method.equals(setText)) {
+                        return textService.setTextOnDisplay(
+                                (Integer) args[0], (String) args[1], (String) args[2],
+                                (String) args[3], (String) args[4], (String) args[5],
+                                (Integer) args[6], (Integer) args[7], (String) args[8]);
                     }
                     if (method.getDeclaringClass() == Object.class) {
                         switch (method.getName()) {
@@ -55,7 +92,7 @@ final class ShizukuHierarchyXml {
                             default: throw new AssertionError(method);
                         }
                     }
-                    return invokeUnwrapped(method, implementation, args);
+                    throw new NoSuchMethodException(method.getName());
                 });
     }
 
@@ -74,10 +111,24 @@ final class ShizukuHierarchyXml {
 
     static Throwable serviceFailure(Throwable error) {
         // A proxy wraps checked exceptions absent from the interface's throws clause.
-        if (error instanceof UndeclaredThrowableException && error.getCause() != null) {
-            return error.getCause();
+        Throwable current = error;
+        while (current != null) {
+            if (current instanceof InvocationTargetException) {
+                Throwable target = ((InvocationTargetException) current).getTargetException();
+                if (target == null || target == current) {
+                    break;
+                }
+                current = target;
+                continue;
+            }
+            if (current instanceof UndeclaredThrowableException
+                    && current.getCause() != null && current.getCause() != current) {
+                current = current.getCause();
+                continue;
+            }
+            break;
         }
-        return error;
+        return current;
     }
 
     static <N> String dumpHierarchy(int rotation, int displayWidth, int displayHeight,

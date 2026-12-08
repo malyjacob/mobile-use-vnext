@@ -7,6 +7,8 @@ import java.lang.reflect.UndeclaredThrowableException;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 import javax.xml.parsers.DocumentBuilderFactory;
 
@@ -20,6 +22,7 @@ public final class ShizukuHierarchyXmlTest {
         clipsOnlyPositiveIntersections();
         recyclesOnTraversalFailure();
         dispatchesThroughProxy();
+        rejectsClipboardRpc();
     }
 
     private static void writesHierarchyAndRecyclesChildren() throws Exception {
@@ -115,21 +118,36 @@ public final class ShizukuHierarchyXmlTest {
     private static void dispatchesThroughProxy() throws Exception {
         IOException failure = new IOException();
         IllegalStateException dumpFailure = new IllegalStateException("UiAutomation not connected");
-        Service implementation = new Service() {
-            public String dumpWindowHierarchy(boolean compressed) {
-                throw new AssertionError("delegate dump");
+        ShizukuHierarchyXml.DisplayTextService textService = new ShizukuHierarchyXml.DisplayTextService() {
+            @Override
+            public Map<String, Object> getTextOnDisplay(int displayId, String packageName,
+                    String resourceId, String className, String description,
+                    String bounds, int width, int height) throws Throwable {
+                if (displayId == 99) {
+                    throw failure;
+                }
+                Map<String, Object> out = new LinkedHashMap<>();
+                out.put("op", "get");
+                out.put("args", Arrays.asList(displayId, packageName, resourceId, className,
+                        description, bounds, width, height));
+                return out;
             }
-            public String dumpWindowHierarchy(boolean compressed, int maxDepth) {
-                throw new AssertionError("delegate dump");
-            }
-            public String echo(String value) {
-                return value;
-            }
-            public void fail() throws IOException {
-                throw failure;
+
+            @Override
+            public Map<String, Object> setTextOnDisplay(int displayId, String packageName,
+                    String resourceId, String className, String description,
+                    String bounds, int width, int height, String text) throws Throwable {
+                if (displayId == 98) {
+                    throw dumpFailure;
+                }
+                Map<String, Object> out = new LinkedHashMap<>();
+                out.put("op", "set");
+                out.put("args", Arrays.asList(displayId, packageName, resourceId, className,
+                        description, bounds, width, height, text));
+                return out;
             }
         };
-        Service proxy = (Service) ShizukuHierarchyXml.wrapService(Service.class, implementation,
+        Service proxy = (Service) ShizukuHierarchyXml.createService(Service.class,
                 (compressed, depth) -> {
                     if (depth == 99) {
                         throw dumpFailure;
@@ -138,18 +156,33 @@ public final class ShizukuHierarchyXmlTest {
                         throw failure;
                     }
                     return compressed + ":" + depth;
-                });
+                }, textService);
         check("true:50".equals(proxy.dumpWindowHierarchy(true)), "default depth route");
         check("false:0".equals(proxy.dumpWindowHierarchy(false, 0)), "explicit depth route");
-        check("echo".equals(proxy.echo("echo")), "delegate route");
-        check(proxy.equals(proxy) && !proxy.equals(implementation) && !proxy.equals(null)
+        Map<String, Object> got = proxy.getTextOnDisplay(
+                7, "pkg", "res", "cls", "desc", "[0,0][10,20]", 1080, 2400);
+        check("get".equals(got.get("op"))
+                && Arrays.asList(7, "pkg", "res", "cls", "desc", "[0,0][10,20]", 1080, 2400)
+                        .equals(got.get("args")), "getTextOnDisplay route");
+        Map<String, Object> set = proxy.setTextOnDisplay(
+                8, "pkg2", "res2", "cls2", "desc2", "[1,2][3,4]", 720, 1280, "hello");
+        check("set".equals(set.get("op"))
+                && Arrays.asList(8, "pkg2", "res2", "cls2", "desc2", "[1,2][3,4]", 720, 1280, "hello")
+                        .equals(set.get("args")), "setTextOnDisplay route");
+        check(proxy.equals(proxy) && !proxy.equals(textService) && !proxy.equals(null)
                 && proxy.hashCode() == System.identityHashCode(proxy)
                 && proxy.toString().equals(Service.class.getName() + " proxy"), "proxy Object methods");
         try {
-            proxy.fail();
-            throw new AssertionError("delegate exception swallowed");
-        } catch (IOException error) {
-            check(error == failure, "delegate exception unwrapped");
+            proxy.getTextOnDisplay(99, "p", "r", "c", "d", "[0,0][1,1]", 1, 1);
+            throw new AssertionError("text checked exception swallowed");
+        } catch (UndeclaredThrowableException error) {
+            check(ShizukuHierarchyXml.serviceFailure(error) == failure, "text checked failure");
+        }
+        try {
+            proxy.setTextOnDisplay(98, "p", "r", "c", "d", "[0,0][1,1]", 1, 1, "x");
+            throw new AssertionError("text runtime exception swallowed");
+        } catch (IllegalStateException error) {
+            check(error == dumpFailure, "text runtime identity");
         }
         try {
             proxy.dumpWindowHierarchy(true, 99);
@@ -162,15 +195,66 @@ public final class ShizukuHierarchyXmlTest {
             throw new AssertionError("checked exception swallowed");
         } catch (UndeclaredThrowableException error) {
             check(ShizukuHierarchyXml.serviceFailure(error) == failure, "checked failure classification");
+            check(ShizukuHierarchyXml.serviceFailure(new InvocationTargetException(error)) == failure,
+                    "nested InvocationTargetException unwraps to original failure");
         }
         InvocationTargetException missingTarget = new InvocationTargetException(null);
         check(ShizukuHierarchyXml.invocationFailure(missingTarget) == missingTarget, "null target fallback");
     }
 
+    private static void rejectsClipboardRpc() throws Exception {
+        ShizukuHierarchyXml.DisplayTextService noopText = new ShizukuHierarchyXml.DisplayTextService() {
+            @Override
+            public Map<String, Object> getTextOnDisplay(int displayId, String packageName,
+                    String resourceId, String className, String description,
+                    String bounds, int width, int height) {
+                return Collections.emptyMap();
+            }
+
+            @Override
+            public Map<String, Object> setTextOnDisplay(int displayId, String packageName,
+                    String resourceId, String className, String description,
+                    String bounds, int width, int height, String text) {
+                return Collections.emptyMap();
+            }
+        };
+        Service proxy = (Service) ShizukuHierarchyXml.createService(
+                Service.class, (compressed, depth) -> "", noopText);
+        try {
+            String leaked = proxy.getClipboard();
+            throw new AssertionError("unlisted clipboard RPC must be rejected, got: " + leaked);
+        } catch (UndeclaredThrowableException expected) {
+            Throwable cause = ShizukuHierarchyXml.serviceFailure(expected);
+            check(cause instanceof NoSuchMethodException, "expected NoSuchMethodException for getClipboard");
+        }
+        try {
+            proxy.setClipboard("l", "v");
+            throw new AssertionError("unlisted setClipboard RPC must be rejected");
+        } catch (UndeclaredThrowableException expected) {
+            Throwable cause = ShizukuHierarchyXml.serviceFailure(expected);
+            check(cause instanceof NoSuchMethodException, "expected NoSuchMethodException for setClipboard");
+        }
+        try {
+            proxy.echo("hi");
+            throw new AssertionError("unlisted echo RPC must be rejected");
+        } catch (UndeclaredThrowableException expected) {
+            Throwable cause = ShizukuHierarchyXml.serviceFailure(expected);
+            check(cause instanceof NoSuchMethodException, "expected NoSuchMethodException for echo");
+        }
+    }
+
     public interface Service {
         String dumpWindowHierarchy(boolean compressed);
         String dumpWindowHierarchy(boolean compressed, int maxDepth);
+        Map<String, Object> getTextOnDisplay(int displayId, String packageName,
+                String resourceId, String className, String description,
+                String bounds, int width, int height);
+        Map<String, Object> setTextOnDisplay(int displayId, String packageName,
+                String resourceId, String className, String description,
+                String bounds, int width, int height, String text);
         String echo(String value);
+        String getClipboard();
+        void setClipboard(String label, String text);
         void fail() throws IOException;
     }
 
