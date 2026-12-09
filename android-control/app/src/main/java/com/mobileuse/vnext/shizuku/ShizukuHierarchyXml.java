@@ -5,12 +5,16 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.lang.reflect.UndeclaredThrowableException;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 
 /** Serializes the pinned hierarchy format independently of Android node ownership. */
 final class ShizukuHierarchyXml {
     private static final int DEFAULT_MAX_DEPTH = 50;
+    static final int MAX_QUERY_DISPLAY_ID = 999999;
+    static final int MIN_QUERY_MAX_DEPTH = 1;
+    static final int MAX_QUERY_MAX_DEPTH = 50;
 
     interface NodeAdapter<N> {
         Attributes attributes(N node);
@@ -18,6 +22,203 @@ final class ShizukuHierarchyXml {
         N child(N node, int index);
         boolean visible(N node);
         void recycle(N node);
+    }
+
+    /**
+     * One frame-local window metadata record. It is created from an
+     * {@code AccessibilityWindowInfo} once per dump and never reused across
+     * frames, so a moved or resized window can never be described by stale
+     * bounds.
+     */
+    static final class WindowMeta {
+        final int displayId;
+        final int[] bounds;
+
+        WindowMeta(int displayId, int[] bounds) {
+            this.displayId = displayId;
+            this.bounds = bounds == null ? null : Arrays.copyOf(bounds, 4);
+        }
+    }
+
+    /**
+     * Frame-local window id to metadata index. The container is bounded by the
+     * device window count; the caller drops it with the frame.
+     */
+    static final class WindowMetaCache {
+        private final Map<Integer, WindowMeta> entries = new HashMap<Integer, WindowMeta>();
+
+        WindowMeta get(int windowId) {
+            if (windowId == -1) {
+                return null;
+            }
+            return entries.get(windowId);
+        }
+
+        void put(int windowId, WindowMeta meta) {
+            if (windowId != -1 && meta != null) {
+                entries.put(windowId, meta);
+            }
+        }
+    }
+
+    /** Reads and releases the window object of one node. */
+    interface WindowReader<W> {
+        W read();
+        int displayId(W window);
+        int[] bounds(W window);
+        void recycle(W window);
+    }
+
+    /**
+     * Resolves one node's window metadata without touching the window object on
+     * a cache hit. A miss reads the window once, records it when the id is
+     * known, and always recycles the window object.
+     */
+    static <W> WindowMeta lookupWindow(WindowMetaCache cache, int windowId,
+            WindowReader<W> reader) {
+        if (cache != null) {
+            WindowMeta cached = cache.get(windowId);
+            if (cached != null) {
+                return cached;
+            }
+        }
+        W window = reader.read();
+        if (window == null) {
+            return null;
+        }
+        try {
+            WindowMeta meta = new WindowMeta(reader.displayId(window), reader.bounds(window));
+            if (cache != null) {
+                cache.put(windowId, meta);
+            }
+            return meta;
+        } finally {
+            reader.recycle(window);
+        }
+    }
+
+    /** One validated {@code GET /hierarchy} query. */
+    static final class HierarchyQuery {
+        final int displayId;
+        final boolean compressed;
+        final int maxDepth;
+
+        HierarchyQuery(int displayId, boolean compressed, int maxDepth) {
+            this.displayId = displayId;
+            this.compressed = compressed;
+            this.maxDepth = maxDepth;
+        }
+    }
+
+    /**
+     * Strictly parses {@code /hierarchy?display=<id>&compressed=<0|1>&max_depth=<n>}.
+     * Only the three keys are accepted, each exactly once, with non-empty
+     * decimal values inside the fixed ranges. Any other target returns null.
+     */
+    static HierarchyQuery parseHierarchyTarget(String target) {
+        if (target == null || !target.startsWith("/hierarchy?")) {
+            return null;
+        }
+        String query = target.substring("/hierarchy?".length());
+        if (query.isEmpty()) {
+            return null;
+        }
+        int display = -1;
+        int compressed = -1;
+        int maxDepth = -1;
+        String[] parts = query.split("&", -1);
+        for (String part : parts) {
+            int equals = part.indexOf('=');
+            if (equals <= 0 || equals == part.length() - 1) {
+                return null;
+            }
+            String key = part.substring(0, equals);
+            String value = part.substring(equals + 1);
+            if ("display".equals(key)) {
+                if (display >= 0) {
+                    return null;
+                }
+                display = parseBoundedDecimal(value, 0, MAX_QUERY_DISPLAY_ID);
+                if (display < 0) {
+                    return null;
+                }
+            } else if ("compressed".equals(key)) {
+                if (compressed >= 0) {
+                    return null;
+                }
+                compressed = parseBoundedDecimal(value, 0, 1);
+                if (compressed < 0) {
+                    return null;
+                }
+            } else if ("max_depth".equals(key)) {
+                if (maxDepth >= 0) {
+                    return null;
+                }
+                maxDepth = parseBoundedDecimal(value, MIN_QUERY_MAX_DEPTH, MAX_QUERY_MAX_DEPTH);
+                if (maxDepth < 0) {
+                    return null;
+                }
+            } else {
+                return null;
+            }
+        }
+        if (display < 0 || compressed < 0 || maxDepth < 0) {
+            return null;
+        }
+        return new HierarchyQuery(display, compressed == 1, maxDepth);
+    }
+
+    private static int parseBoundedDecimal(String value, int minimum, int maximum) {
+        if (value == null || value.isEmpty() || value.length() > 9) {
+            return -1;
+        }
+        int parsed = 0;
+        for (int i = 0; i < value.length(); i++) {
+            char character = value.charAt(i);
+            if (character < '0' || character > '9') {
+                return -1;
+            }
+            parsed = parsed * 10 + (character - '0');
+            if (parsed > maximum) {
+                return -1;
+            }
+        }
+        return parsed < minimum ? -1 : parsed;
+    }
+
+    /**
+     * Maps one failure to the fixed error category closed set shared by
+     * {@code /jsonrpc/0} and {@code /hierarchy}. Only the category escapes;
+     * message text and stack traces are never exposed.
+     */
+    static String errorCategory(Throwable failure) {
+        if (failure == null) {
+            return "internal_error";
+        }
+        String type = failure.getClass().getName();
+        if (type.endsWith("UiObjectNotFoundException")) {
+            return "UiObjectNotFoundException";
+        }
+        if (type.endsWith("DeadObjectException")) {
+            return "DeadObjectException";
+        }
+        if (type.endsWith("DeadSystemRuntimeException")) {
+            return "DeadSystemRuntimeException";
+        }
+        if (type.endsWith("StackOverflowError")) {
+            return "StackOverflowError";
+        }
+        if (type.endsWith("NoSuchMethodException")
+                || type.endsWith("NoSuchMethodError")
+                || type.contains("MethodNotFound")) {
+            return "NoSuchMethodException";
+        }
+        if ("UiAutomation not connected".equals(failure.getMessage())) {
+            // This one exact framework phrase is a controlled category; no
+            // other message text is inspected.
+            return "UiAutomation not connected";
+        }
+        return "internal_error";
     }
 
     static final class Attributes {

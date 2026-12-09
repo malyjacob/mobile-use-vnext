@@ -23,6 +23,125 @@ public final class ShizukuHierarchyXmlTest {
         recyclesOnTraversalFailure();
         dispatchesThroughProxy();
         rejectsClipboardRpc();
+        parsesHierarchyQuery();
+        classifiesControlledErrorCategories();
+        cachesWindowMetadataPerFrame();
+    }
+
+    private static void parsesHierarchyQuery() {
+        ShizukuHierarchyXml.HierarchyQuery query =
+                ShizukuHierarchyXml.parseHierarchyTarget(
+                        "/hierarchy?display=12&compressed=1&max_depth=50");
+        check(query != null && query.displayId == 12 && query.compressed
+                && query.maxDepth == 50, "valid target query");
+        ShizukuHierarchyXml.HierarchyQuery primary =
+                ShizukuHierarchyXml.parseHierarchyTarget(
+                        "/hierarchy?max_depth=1&compressed=0&display=0");
+        check(primary != null && primary.displayId == 0 && !primary.compressed
+                && primary.maxDepth == 1, "key order is irrelevant");
+        String[] invalid = new String[] {
+                "/hierarchy",
+                "/hierarchy?",
+                "/hierarchy?display=1&compressed=1",
+                "/hierarchy?display=1&compressed=1&max_depth=50&extra=1",
+                "/hierarchy?display=1&display=2&compressed=1&max_depth=50",
+                "/hierarchy?display=&compressed=1&max_depth=50",
+                "/hierarchy?display=-1&compressed=1&max_depth=50",
+                "/hierarchy?display=1000000&compressed=1&max_depth=50",
+                "/hierarchy?display=abc&compressed=1&max_depth=50",
+                "/hierarchy?display=1&compressed=2&max_depth=50",
+                "/hierarchy?display=1&compressed=1&max_depth=0",
+                "/hierarchy?display=1&compressed=1&max_depth=51",
+                "/hierarchy?display=1&compressed=1&max_depth=5.0",
+                "/hierarchy?display=1&compressed=1&max_depth=50&",
+                "/ping?display=1",
+        };
+        for (String target : invalid) {
+            check(ShizukuHierarchyXml.parseHierarchyTarget(target) == null,
+                    "reject query: " + target);
+        }
+    }
+
+    private static void classifiesControlledErrorCategories() {
+        check("internal_error".equals(ShizukuHierarchyXml.errorCategory(null)), "null category");
+        check("DeadObjectException".equals(ShizukuHierarchyXml.errorCategory(
+                new DeadObjectException())), "dead object category");
+        check("StackOverflowError".equals(ShizukuHierarchyXml.errorCategory(
+                new StackOverflowError())), "stack overflow category");
+        check("UiAutomation not connected".equals(ShizukuHierarchyXml.errorCategory(
+                new IllegalStateException("UiAutomation not connected"))), "disconnected category");
+        check("internal_error".equals(ShizukuHierarchyXml.errorCategory(
+                new IllegalStateException("UiAutomation not connected: detail"))),
+                "only the exact framework phrase is a category");
+        check("NoSuchMethodException".equals(ShizukuHierarchyXml.errorCategory(
+                new NoSuchMethodException())), "method category");
+        check("internal_error".equals(ShizukuHierarchyXml.errorCategory(
+                new RuntimeException("secret text"))), "unknown failure category");
+    }
+
+    private static final class DeadObjectException extends RuntimeException {
+    }
+
+    private static final class StackOverflowError extends Error {
+    }
+
+    private static void cachesWindowMetadataPerFrame() {
+        ShizukuHierarchyXml.WindowMetaCache cache = new ShizukuHierarchyXml.WindowMetaCache();
+        final int[] reads = new int[1];
+        ShizukuHierarchyXml.WindowMeta first = ShizukuHierarchyXml.lookupWindow(cache, 41,
+                new ShizukuHierarchyXml.WindowReader<Integer>() {
+                    public Integer read() {
+                        reads[0]++;
+                        return 41;
+                    }
+                    public int displayId(Integer window) {
+                        return 7;
+                    }
+                    public int[] bounds(Integer window) {
+                        return new int[] {1, 2, 3, 4};
+                    }
+                    public void recycle(Integer window) {
+                    }
+                });
+        check(first != null && first.displayId == 7, "first lookup fills the cache");
+        for (int i = 0; i < 200; i++) {
+            ShizukuHierarchyXml.WindowMeta cached =
+                    ShizukuHierarchyXml.lookupWindow(cache, 41,
+                            new ShizukuHierarchyXml.WindowReader<Integer>() {
+                                public Integer read() {
+                                    reads[0]++;
+                                    return 41;
+                                }
+                                public int displayId(Integer window) {
+                                    return 7;
+                                }
+                                public int[] bounds(Integer window) {
+                                    return new int[] {1, 2, 3, 4};
+                                }
+                                public void recycle(Integer window) {
+                                }
+                            });
+            check(cached == first, "cache hit returns the frame record");
+        }
+        check(reads[0] == 1, "200 nodes of one window read the window once");
+        ShizukuHierarchyXml.lookupWindow(cache, 42,
+                new ShizukuHierarchyXml.WindowReader<Integer>() {
+                    public Integer read() {
+                        return null;
+                    }
+                    public int displayId(Integer window) {
+                        return 0;
+                    }
+                    public int[] bounds(Integer window) {
+                        return new int[] {0, 0, 0, 0};
+                    }
+                    public void recycle(Integer window) {
+                        // A missing window has no object to recycle.
+                        throw new AssertionError("recycled a null window");
+                    }
+                });
+        check(cache.get(42) == null, "a missing window object is not cached");
+        check(cache.get(-1) == null, "unknown window id never hits");
     }
 
     private static void writesHierarchyAndRecyclesChildren() throws Exception {

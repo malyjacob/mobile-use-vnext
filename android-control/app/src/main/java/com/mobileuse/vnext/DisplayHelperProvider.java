@@ -22,6 +22,13 @@ public interface DisplayHelperProvider {
 
     PreparedDisplay takePreparedDisplay(String createCommandId);
 
+    /**
+     * True only while the same create command is still prepared under the
+     * given preparation epoch. A cleared registry or a newer display epoch
+     * rejects an old notification.
+     */
+    boolean hasPreparedDisplay(String createCommandId, long preparationEpoch);
+
     void discardPreparedDisplay(String createCommandId);
 
     void releaseDisplay(String createCommandId);

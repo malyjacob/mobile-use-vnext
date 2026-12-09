@@ -2,7 +2,7 @@
 
 本页定义手机内控制 App（`com.mobileuse.vnext`）与设备服务之间的最小配对协议，涵盖显示生命周期、控制状态同步、消息中心投递、独立 STOP 以及最低控制视图文案映射。
 
-> Agent 工具接口见 **[接口契约](interface.md)**。本协议与普通业务契约共用同一个 `contract_version`（当前为 `"47"`），但独立 STOP 端点不校验普通契约版本。MCP 的 `result v4`、`tree v5` 与 `inspect v3` 只面向 Agent，不进入控制同步。
+> Agent 工具接口见 **[接口契约](interface.md)**。本协议与普通业务契约共用同一个 `contract_version`（当前为 `"48"`），但独立 STOP 端点不校验普通契约版本。MCP 的 `result v4`、`tree v5` 与 `inspect v3` 只面向 Agent，不进入控制同步。
 
 ```mermaid
 sequenceDiagram
@@ -23,19 +23,21 @@ sequenceDiagram
 
 - **端点与传输**：全部请求均为 `POST` JSON，仅监听本机回环 `127.0.0.1`；控制 App 从私有 `files/self-deploy/connection.json` 读取 `base_url` 与令牌。
 - **双身份隔离**：`control_token` 仅允许访问 `/v1/control/*`，`agent_token` 仅允许访问 `/api/*`，越权访问返回 `401 unauthorized`。
-- **契约匹配**：`/v1/control/sync` 必须精确匹配 `contract_version="47"`（否则返回 `409 contract_mismatch` 并带 `recovery(entry=update, reference=none)`，同步成功不附带 `recovery`）。`/v1/control/stop` **不校验普通契约**。控制 App 不解析工具结果，只按 `contract_version` 重建。
+- **契约匹配**：`/v1/control/sync` 必须精确匹配 `contract_version="48"`（否则返回 `409 contract_mismatch` 并带 `recovery(entry=update, reference=none)`，同步成功不附带 `recovery`）。`/v1/control/stop` **不校验普通契约**。控制 App 不解析工具结果，只按 `contract_version` 重建。
 
 ---
 
 ## 2. 心跳/控制同步
 
+> 同步通常每秒一拍；虚拟屏 `prepare_display` 的回复 flush 之后，以及显示命令完成回执、显示丢失上报时，App 会在主线程立即触发一次同步（同步槽忙时合并为槽位释放后的一拍；失败则回到每秒节拍）。设备服务在创建确认后以 `40ms`/`80ms`/`150ms` 渐进探测显示出现。上述只改变请求节奏，`/v1/control/sync` 的 JSON 字段、结构与非 200 状态语义均不变。
+
 `POST /v1/control/sync`
 
 ```json
 {
-  "contract_version": "47",
+  "contract_version": "48",
   "app_instance_id": "0b0b8c0e-5f3d-4c1a-9b2e-7d6f1a2b3c4d",
-  "app_version": "0.62.0",
+  "app_version": "0.63.0",
   "selected_mode": "virtual",
   "mode_generation": "8f0b2e2e-1a2b-4c3d-8e9f-0a1b2c3d4e5f",
   "mode_ready": true,
@@ -57,7 +59,7 @@ sequenceDiagram
 
 | 字段 | 必填 | 含义与校验规则 |
 | --- | --- | --- |
-| `contract_version` | 是 | 共同普通契约，必须等于 `"47"` |
+| `contract_version` | 是 | 共同普通契约，必须等于 `"48"` |
 | `app_instance_id` | 是 | 本次 App 进程实例 UUID，重建即变化 |
 | `app_version` | 否（App 应发） | 仅发行标识，不参与能力协商 |
 | `selected_mode` | 是 | `virtual` 或 `primary`（App 重建默认 `virtual`） |
@@ -83,7 +85,7 @@ sequenceDiagram
 
 ```json
 {
-  "contract_version": "47",
+  "contract_version": "48",
   "service_instance_id": "d0e1f2a3-b4c5-4d6e-8f90-1a2b3c4d5e6f",
   "control": {
     "revision": 42,
@@ -149,13 +151,13 @@ App 不执行任意 shell、intent、键值或坐标；服务端下发的显示�
 `POST /v1/control/stop`
 
 ```json
-{"contract_version":"47","app_instance_id":"0b0b8c0e-5f3d-4c1a-9b2e-7d6f1a2b3c4d","stop_seq":7,"reason":"user_stop"}
+{"contract_version":"48","app_instance_id":"0b0b8c0e-5f3d-4c1a-9b2e-7d6f1a2b3c4d","stop_seq":7,"reason":"user_stop"}
 ```
 
 响应（最小载体，不含普通服务状态、消息或设备命令）：
 
 ```json
-{"contract_version":"47","service_instance_id":"d0e1f2a3-b4c5-4d6e-8f90-1a2b3c4d5e6f","accepted":true,"stop_seq":7,"state":"revoked"}
+{"contract_version":"48","service_instance_id":"d0e1f2a3-b4c5-4d6e-8f90-1a2b3c4d5e6f","accepted":true,"stop_seq":7,"state":"revoked"}
 ```
 
 - **本地优先、不等待**：App 先在本地提升停止代次、拒绝旧命令/回调恢复授权，再于独立线程发出请求（有待确认停止意图、`stop_seq` 为正整数、前台服务有效且无同意图在途发送时触发）；不等待心跳、设备工作、日志/账本或资源清理。
@@ -198,7 +200,7 @@ App 不执行任意 shell、intent、键值或坐标；服务端下发的显示�
 
 ## 6. 失鲜与服务/App 重建
 
-- **6 秒失鲜保护**：App 每秒同步一次，连续 6 秒无成功响应判为失鲜，界面进入未知状态，绝不用缓存中的 `active` 假装正在运行。
+- **6 秒失鲜保护**：App 通常每秒同步一次（另有即时唤醒，见 §2 开头的节拍说明），连续 6 秒无成功响应判为失鲜，界面进入未知状态，绝不用缓存中的 `active` 假装正在运行。
 - **服务重启 / 实例变更**：App 使旧命令与旧回执失效并等待新恢复结果（不得将 `revision` 归零当成旧响应）；服务重启撤销旧输入授权但不作废 App 的 `stop_pending`（同一 App 实例同一 `seq` 被服务受理才清除）。
 - **App 重建**：默认恢复 `virtual` 模式，主屏共享不持久化，需用户重新确认。
 - **服务重启旧记录与丢屏**：旧 session 转退休记录，已发过预算的 `pending` 补偿转 `unconfirmed`（不作为新 create 门禁）；`display_lost` 命中即刻否决或撤权当前尝试（不等待下一次工具调用）；未确认消息按原 ID 续投，App 消息列表与已读属 App 私有数据，跨重建保留。

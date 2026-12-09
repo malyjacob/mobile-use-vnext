@@ -645,6 +645,65 @@ func stoppedActRevalidation() *protocol.APIError {
 	return protocol.NewError(409, protocol.CodeStopped, "会话已撤销")
 }
 
+// revalidateKeyTarget is the light pre-dispatch proof of a key action. The
+// normal path reads only the live display identity and the foreground package
+// (no node tree at all). A changed foreground earns one best-effort frame as
+// delivery evidence; an unreadable foreground never pays for a tree it cannot
+// deliver. The control App may not become the virtual-display foreground.
+func (e *Engine) revalidateKeyTarget(work *workState, obs *observationState) (
+	*device.Capture, *tapFrame, time.Duration, *protocol.APIError) {
+	if work == nil || work.Ctx == nil || e.workRevoked(work) || work.Ctx.Err() != nil {
+		return nil, nil, 0, stoppedActRevalidation()
+	}
+	session := e.sessionForWork(work)
+	if session == nil {
+		return nil, nil, 0, protocol.NewError(409, protocol.CodeSessionEnded, "原会话已结束")
+	}
+	probeCtx, cancel := context.WithTimeout(work.Ctx, 5*time.Second)
+	state, err := e.dev.ProbeDisplay(probeCtx, displayTarget(session.Display))
+	cancel()
+	if e.workRevoked(work) || work.Ctx.Err() != nil {
+		return nil, nil, 0, stoppedActRevalidation()
+	}
+	if err != nil || !state.Exists {
+		return nil, nil, 0, protocol.NewError(503, protocol.CodeDisplayUnavailable,
+			"目标屏幕不可用")
+	}
+	foreground, foregroundErr := e.dev.Foreground(work.Ctx, session.Display.ID)
+	if e.workRevoked(work) || work.Ctx.Err() != nil {
+		return nil, nil, 0, stoppedActRevalidation()
+	}
+	if foregroundErr != nil {
+		foreground = device.Foreground{
+			State: device.ForegroundUnknown, Reason: "foreground_unreadable",
+		}
+	}
+	if session.Display.ID != 0 && foreground.State == device.ForegroundPresent &&
+		foreground.Package == e.cfg.ControlPackage {
+		return nil, nil, 0, protocol.NewError(409, "control_ui_on_virtual_display",
+			"控制界面出现在目标虚拟屏上")
+	}
+	revalidateErr := foregroundMatches(obs.Foreground, foreground)
+	if revalidateErr == nil {
+		return nil, nil, 0, nil
+	}
+	// Only a deliverable rejection code is worth one evidence frame. A STOP
+	// that lands before the read, or an unreadable foreground, must not pay for
+	// a tree that cannot be handed back.
+	if !deliverableRejection(revalidateErr.Code) || e.workRevoked(work) ||
+		work.Ctx.Err() != nil {
+		return nil, nil, 0, revalidateErr
+	}
+	freshCap, capErr := e.dev.Capture(work.Ctx, session.Display)
+	if e.workRevoked(work) || work.Ctx.Err() != nil {
+		return nil, nil, 0, stoppedActRevalidation()
+	}
+	if capErr != nil {
+		return nil, nil, 0, revalidateErr
+	}
+	return &freshCap, nil, 0, revalidateErr
+}
+
 // probeActNode checks STOP before the matcher, at every Tier boundary inside
 // it, and once more before its unique result may reach a caller.
 func (e *Engine) probeActNode(ctx context.Context, revoked func() bool,
@@ -773,6 +832,12 @@ func (e *Engine) revalidateActTarget(work *workState, obs *observationState,
 	operation *protocol.Operation, point *pointCheck, tap *tapPlan,
 	attempt int) (
 	*device.Capture, *tapFrame, time.Duration, *protocol.APIError) {
+	// A key operation carries no ref target and dispatches nothing from the
+	// fresh tree. Its pre-dispatch proof therefore needs only the live display
+	// and the foreground package; the post observation still reads a full tree.
+	if operation != nil && operation.Type == "key" {
+		return e.revalidateKeyTarget(work, obs)
+	}
 	capture, _, apiErr := e.captureForActRevalidation(work)
 	if apiErr != nil {
 		return nil, nil, 0, apiErr

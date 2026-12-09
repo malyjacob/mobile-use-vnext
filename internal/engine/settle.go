@@ -53,7 +53,10 @@ type SettlePolicies struct {
 	// AppAction covers app.claim/app.handoff/app.close/app.kill.
 	AppAction SettlePolicy
 	Start     SettlePolicy
-	OpenApp   SettlePolicy
+	// StartVirtual covers a newly created virtual display, whose first
+	// composition is already triggered by the create confirmation.
+	StartVirtual SettlePolicy
+	OpenApp      SettlePolicy
 }
 
 // DefaultSettlePolicies returns the initial per-phase values. They are sized
@@ -86,7 +89,14 @@ func DefaultSettlePolicies() SettlePolicies {
 			MinDwell: 400 * time.Millisecond, MaxBudget: 2 * time.Second,
 		},
 		Start:   SettlePolicy{Enabled: true, MinSamples: 2, MaxSamples: 4, MinDwell: 300 * time.Millisecond, MaxBudget: 1500 * time.Millisecond},
-		OpenApp: SettlePolicy{Enabled: true, MinSamples: 2, MaxSamples: 5, MinDwell: 600 * time.Millisecond, MaxBudget: 3 * time.Second},
+		// A newly created virtual display has no task window to wait for; the
+		// create confirmation already triggered its first composition.
+		StartVirtual: SettlePolicy{Enabled: true, MinSamples: 2, MaxSamples: 4, MinDwell: 100 * time.Millisecond, MaxBudget: 1500 * time.Millisecond},
+		// The launch/focus verification already consumed part of the transition;
+		// the initial delay is deducted through work.SettleAnchor.
+		OpenApp: SettlePolicy{Enabled: true, MinSamples: 2, MaxSamples: 5,
+			InitialDelay: 150 * time.Millisecond, MinDwell: 300 * time.Millisecond,
+			MaxBudget: 3 * time.Second},
 	}
 }
 
@@ -103,6 +113,7 @@ func (p SettlePolicies) Validate() error {
 		{"settle.act_key_edit", p.ActKeyEdit},
 		{"settle.app_action", p.AppAction},
 		{"settle.start", p.Start},
+		{"settle.start_virtual", p.StartVirtual},
 		{"settle.open_app", p.OpenApp},
 	} {
 		if err := entry.policy.validate(); err != nil {
@@ -173,6 +184,25 @@ func (e *Engine) settlePolicyForWork(phase string, work *workState) SettlePolicy
 		return e.actSettlePolicy(action)
 	}
 	return e.settlePolicy(phase)
+}
+
+// settlePolicyForSession resolves the policy of one acquisition from the phase,
+// the work classification and the session mode. A virtual start uses its own
+// lighter tier; a zero-value StartVirtual falls back to Start so unit tests that
+// configure only Start keep their behavior. An explicit policy always wins.
+func (e *Engine) settlePolicyForSession(phase string, work *workState,
+	session *sessionState, explicit *SettlePolicy) SettlePolicy {
+	policy := e.settlePolicyForWork(phase, work)
+	if phase == "start" && session != nil && session.Mode == "virtual" &&
+		e.cfg.Settle.StartVirtual.Enabled {
+		// A newly created virtual display has no existing task window to wait
+		// for; the create confirmation already started its first composition.
+		policy = e.cfg.Settle.StartVirtual
+	}
+	if explicit != nil {
+		policy = *explicit
+	}
+	return policy
 }
 
 // actSettlePolicy selects one act convergence tier. An unconfigured (disabled)

@@ -350,6 +350,9 @@ func (e *Engine) finishOpenVirtual(work *workState, op *operationState, session 
 				StatePreserved: nil, HasStatePreserved: true,
 			}, protocol.CodeTaskFocus, "已请求复用窗口，但无法确认置前", nil)
 		}
+		// The focus receipt is the dispatch confirmation; the live foreground
+		// and state checks that follow consume the initial quiet window.
+		work.SettleAnchor = time.Now()
 		if !e.verifyForeground(work, session.Display.ID, app, reuse.TaskID) {
 			e.markDispatchUnknown(work)
 			return e.finishAppUncertainWork(work, op, &protocol.AppView{
@@ -394,6 +397,9 @@ func (e *Engine) finishOpenVirtual(work *workState, op *operationState, session 
 			&protocol.AppView{Kind: protocol.AppKindOpen, Package: app},
 			protocol.NewError(503, protocol.CodeAppLaunchFailed, "应用启动被设备拒绝"))
 	}
+	// The accepted launch is the dispatch confirmation; task attribution and
+	// the first frame consume the initial quiet window.
+	work.SettleAnchor = time.Now()
 	attribution := e.verifyLaunchedTaskV2(work, session, app, preAllTasks, prePrimary)
 	switch attribution.Kind {
 	case launchNewOnTarget:
@@ -740,6 +746,7 @@ func (e *Engine) finishOpenPrimary(work *workState, op *operationState, session 
 				StatePreserved: nil, HasStatePreserved: true,
 			}, protocol.CodeTaskFocus, "已请求复用窗口，但无法确认置前", nil)
 		}
+		work.SettleAnchor = time.Now()
 		if !e.verifyForeground(work, 0, app, reuse.TaskID) {
 			return e.finishAppUncertainWork(work, op, &protocol.AppView{
 				Kind: protocol.AppKindOpen, Package: app,
@@ -783,6 +790,7 @@ func (e *Engine) finishOpenPrimary(work *workState, op *operationState, session 
 			Ownership: TaskShared,
 		}, protocol.NewError(503, protocol.CodeAppLaunchFailed, "应用启动被设备拒绝"))
 	}
+	work.SettleAnchor = time.Now()
 	task, moved, ok := e.verifyLaunchedTask(work, session, app, preAllTasks)
 	if !ok || moved {
 		e.markDispatchUnknown(work)

@@ -140,6 +140,9 @@ type shizukuSession struct {
 
 	mu       sync.Mutex
 	verified bool
+	// capEpoch increments on every capability invalidation. A verification
+	// result is only committed when the epoch it started under is unchanged.
+	capEpoch uint64
 	hasUID   bool
 	uid      int
 	base     string
@@ -177,14 +180,47 @@ func (s *shizukuSession) capability() bool {
 	return s.verified
 }
 
-// setCapability records or drops the generation-local receipt capability.
+// setCapability records or drops the generation-local receipt capability. A
+// drop always advances the epoch, so a verification that started before this
+// invalidation can never commit its stale success.
 func (s *shizukuSession) setCapability(verified bool) {
 	if s == nil {
 		return
 	}
 	s.mu.Lock()
-	s.verified = verified
+	if verified {
+		s.verified = true
+	} else {
+		s.invalidateCapabilityLocked()
+	}
 	s.mu.Unlock()
+}
+
+// invalidateCapabilityLocked closes both the verified flag and the epoch of
+// every verification currently in flight. The caller holds s.mu.
+func (s *shizukuSession) invalidateCapabilityLocked() {
+	s.verified = false
+	s.capEpoch++
+}
+
+// invalidateCapability is the unlocked form used by rejection paths.
+func (s *shizukuSession) invalidateCapability() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.invalidateCapabilityLocked()
+	s.mu.Unlock()
+}
+
+// capabilityEpoch snapshots the current capability epoch.
+func (s *shizukuSession) capabilityEpoch() uint64 {
+	if s == nil {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.capEpoch
 }
 
 // lockedUID returns the identity this generation proved, when one was proved.
@@ -205,7 +241,7 @@ func (s *shizukuSession) lockOrMatchUID(reply shizuku.Reply) error {
 		return errNilDevice
 	}
 	if !reply.HasUID || !isTrustedShizukuUID(reply.UID) {
-		s.setCapability(false)
+		s.invalidateCapability()
 		return newErr(CodeAvailability, "the Shizuku execution identity is untrusted", nil)
 	}
 	s.mu.Lock()
@@ -216,7 +252,7 @@ func (s *shizukuSession) lockOrMatchUID(reply shizuku.Reply) error {
 		return nil
 	}
 	if s.uid != reply.UID {
-		s.verified = false
+		s.invalidateCapabilityLocked()
 		return newErr(CodeAvailability, "the Shizuku execution identity changed", nil)
 	}
 	return nil
@@ -649,7 +685,10 @@ type shizukuExecutor struct {
 }
 
 // VerifyReceiptCapability proves the UserService identity and both exact remote
-// exits on this generation before any receipted command may run.
+// exits on this generation before any receipted command may run. A result is
+// committed only when the capability epoch it started under is unchanged and
+// the generation is still current; a concurrent invalidation (UID rejection,
+// unknown receipt or a newer generation) leaves the capability unverified.
 func (x *shizukuExecutor) VerifyReceiptCapability(ctx context.Context) error {
 	if x == nil || x.device == nil {
 		return errNilDevice
@@ -658,16 +697,17 @@ func (x *shizukuExecutor) VerifyReceiptCapability(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	startEpoch := session.capabilityEpoch()
 	reply, delivered, callErr := x.device.callShizuku(ctx, session,
 		shizuku.Request{Kind: shizukuKindVerify,
 			TimeoutMS: durationMillisecondsWithin(x.device.timeout, shizukuCommandTimeoutMS)}, nil)
 	if callErr != nil {
-		session.setCapability(false)
+		session.invalidateCapability()
 		_, err := shizukuCallError(ctx, delivered, callErr)
 		return err
 	}
 	if reply.Status != shizukuStatusOK {
-		session.setCapability(false)
+		session.invalidateCapability()
 		return newErr(CodeAvailability, "the Shizuku receipt capability is unverified", nil)
 	}
 	if err := session.lockOrMatchUID(reply); err != nil {
@@ -675,11 +715,33 @@ func (x *shizukuExecutor) VerifyReceiptCapability(ctx context.Context) error {
 	}
 	if reply.ExitZero == nil || *reply.ExitZero != 0 ||
 		reply.ExitSeven == nil || *reply.ExitSeven != 7 {
-		session.setCapability(false)
+		session.invalidateCapability()
 		return newErr(CodeAvailability, "the Shizuku receipt capability is unverified", nil)
 	}
-	session.setCapability(true)
+	session.mu.Lock()
+	if !x.device.sessionIsCurrent(session) || session.capEpoch != startEpoch {
+		session.mu.Unlock()
+		return newErr(CodeAvailability, "the Shizuku receipt capability is unverified", nil)
+	}
+	session.verified = true
+	session.mu.Unlock()
 	return nil
+}
+
+// EnsureReceiptCapability reuses the capability already proved for the current
+// generation. A dropped capability still forces the full explicit check.
+func (x *shizukuExecutor) EnsureReceiptCapability(ctx context.Context) error {
+	if x == nil || x.device == nil {
+		return errNilDevice
+	}
+	session, err := x.device.shizukuSessionFor(ctx)
+	if err != nil {
+		return err
+	}
+	if session.capability() {
+		return nil
+	}
+	return x.VerifyReceiptCapability(ctx)
 }
 
 // InvalidateReceiptCapability clears only the capability of the generation in

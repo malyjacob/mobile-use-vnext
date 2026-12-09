@@ -15,6 +15,9 @@ public final class ControlApplication extends Application {
     private final Set<Listener> listeners = new LinkedHashSet<>();
     private final Set<MainActivityVisibilityListener> visibilityListeners = new LinkedHashSet<>();
     private final Set<PreviewActivityVisibilityListener> previewVisibilityListeners = new LinkedHashSet<>();
+    // The single ControlService subscriber receives preparation notifications
+    // from the Shizuku bridge thread; it posts them to its own main thread.
+    private DisplayPreparedListener displayPreparedListener;
     // onStart 加入、onStop 删除独立 Activity token；配置重建时旧 onStop 不会覆盖新 onStart。
     private final Set<Object> visibleMainActivities = new LinkedHashSet<>();
     // 独立预览页与主页分开记录：进入预览页要同时隐藏状态悬浮窗，退出后按当前条件恢复。
@@ -49,6 +52,15 @@ public final class ControlApplication extends Application {
 
     interface PreviewActivityVisibilityListener {
         void onPreviewActivityVisibility(boolean visible);
+    }
+
+    /**
+     * Receives the (create command, preparation epoch) pair after the Shizuku
+     * bridge flushed its preparation reply. The bridge thread calls this; the
+     * subscriber is responsible for moving to its own thread.
+     */
+    interface DisplayPreparedListener {
+        void onDisplayPrepared(String createCommandId, long preparationEpoch);
     }
 
     /**
@@ -146,6 +158,24 @@ public final class ControlApplication extends Application {
 
     void unsubscribePreviewActivityVisibility(PreviewActivityVisibilityListener listener) {
         previewVisibilityListeners.remove(listener);
+    }
+
+    void subscribeDisplayPrepared(DisplayPreparedListener listener) {
+        displayPreparedListener = listener;
+    }
+
+    void unsubscribeDisplayPrepared(DisplayPreparedListener listener) {
+        if (displayPreparedListener == listener) {
+            displayPreparedListener = null;
+        }
+    }
+
+    /** Bridge-thread entry; the subscriber posts to its own main thread. */
+    void notifyDisplayPrepared(String createCommandId, long preparationEpoch) {
+        DisplayPreparedListener listener = displayPreparedListener;
+        if (listener != null) {
+            listener.onDisplayPrepared(createCommandId, preparationEpoch);
+        }
     }
 
     /** 单订阅者：新 Activity 在 onStart 订阅，onStop 注销；无订阅时下发被静默丢弃。 */

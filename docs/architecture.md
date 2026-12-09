@@ -35,7 +35,7 @@ flowchart TB
         ENG --> AND
     end
 
-    ICLI -->|HTTP + Bearer + Contract 47| HTTP
+    ICLI -->|HTTP + Bearer + Contract 48| HTTP
     UI <-->|/v1/control/sync & stop| HTTP
     App -.->|监督 stdin/stdout 回执| MCP
     App -.->|监督 & 桥接 Shizuku| SVC
@@ -57,9 +57,9 @@ flowchart TB
 2. **按实际执行 UID 分域**：固定命令白名单按 UID 校验制品与 runner 路径，受管文件与目录须属主为进程自身 UID 且 `(mode & 0022) == 0`。路径明细见 [手机侧运维 §2](phone-operations.md#2-文件权限与容量)。
 3. **两阶段虚拟屏创建**：Go 服务先经认证桥接发送 `prepare_display`（含 App 实例 UUID 与创建命令 UUID），App 为该次尝试独立绑定专用显示 `UserService`（独立 `tag`、`processNameSuffix`、`daemon(false)`、`version=1`），校验 UID 与当前代次一致后再投递 `create_display`。`ownerPackage` 在 UID 2000 为 `com.android.shell`，UID 0 为 `com.mobileuse.vnext`；显示名 `MobileUseAgent-<创建命令 UUID>`，flags 含 `PUBLIC`、`OWN_CONTENT_ONLY`、`DESTROY_CONTENT_ON_REMOVAL`、`TRUSTED`，优先设置 IME 隐藏。一次准备只被一次 CREATE 消费。
 4. **失联与模式切换**：旧通道断开立即封闭派发并撤销活动/启动中的会话，原回执按各自证据结算；u2 包装进程监视启动时的 Shizuku 服务器身份，变更时主动退出释放原 UiAutomation。STOP 继续独立经 App worker 与 `/v1/control/stop` 送达。
-5. **受控命令唤醒与高频只读采集**：`ShizukuUserService` 通过阻塞 `process.waitFor()` 与 `CountDownLatch` 配合有界线程池执行受管命令与管道流传输；对精确匹配的 4 条高频只读命令（`dumpsys display`、`dumpsys SurfaceFlinger --display-id`、`dumpsys activity activities`、`dumpsys window displays`），先经独立线程池与限流内部管道直读 `IBinder.dump`（保持 8 MiB 输出上限与原超时预算），仅在服务不可解析、池满拒绝或 0 字节写出前失败且仍有剩余预算时回退子进程路径。对白名单内的结构化 `input` 命令（`input -d <id> tap|swipe|keyevent|keycombination ...`），复用同一 `parseInput` 校验后经独立的 `mu04-binder-input` 有界线程池直调 `"input"` 系统服务的 `IBinder.shellCommand`：同步 `invoke` 返回与异步 `ResultReceiver` 退出码同时到达才按 POSIX 低 8 位结算；仅在服务或反射方法不可用、`/dev/null` 打开失败、线程池拒绝等确定未跨过远程调用边界的失败且仍有剩余预算时回退子进程，跨过边界后的失败、超时与中断绝不回退。`internal/android` 的 `Capture` 并行发起 u2 回环 `dumpWindowHierarchy`（复用无代理 HTTP 连接池）与 Shizuku 前台查询；层级读取或虚拟屏控制 UI 隔离检查失败时立即取消前台查询并返回错误，前台不可读时降级为 `unknown`。
+5. **受控命令唤醒与高频只读采集**：`ShizukuUserService` 通过阻塞 `process.waitFor()` 与 `CountDownLatch` 配合有界线程池执行受管命令与管道流传输；对精确匹配的 5 条高频只读命令（`dumpsys display`、`dumpsys SurfaceFlinger --display-id`、`dumpsys activity activities`、`dumpsys activity recents`、`dumpsys window displays`），先经独立线程池与限流内部管道直读 `IBinder.dump`（保持 8 MiB 输出上限与原超时预算），仅在服务不可解析、池满拒绝或 0 字节写出前失败且仍有剩余预算时回退子进程路径。对白名单内的结构化 `input` 命令（`input -d <id> tap|swipe|keyevent|keycombination ...`），复用同一 `parseInput` 校验后经独立的 `mu04-binder-input` 有界线程池直调 `"input"` 系统服务的 `IBinder.shellCommand`：同步 `invoke` 返回与异步 `ResultReceiver` 退出码同时到达才按 POSIX 低 8 位结算；仅在服务或反射方法不可用、`/dev/null` 打开失败、线程池拒绝等确定未跨过远程调用边界的失败且仍有剩余预算时回退子进程，跨过边界后的失败、超时与中断绝不回退。`wm size`/`wm density`、`am stack list`、`cmd package resolve-activity` 与写操作 `am start -W`/`am task focus`/`am stack remove`/`am display move-stack` 复用同一已校验 argv，经 `"window"`/`"activity"`/`"package"` 服务的 `IBinder.shellCommand` 执行；只读命令在零字节写出前可回退，写操作一经跨过远程边界即按 `RESULT_UNKNOWN` 结算。`cat /proc/sys/kernel/random/boot_id` 与 4 条固定 `getprop` 在进程内直读，读取失败或空值才回退。取执行身份时的回执能力自检在同代次已验证时复用 `capability`（显式 `VerifyReceiptCapability` 仍每次重验），同代次迟到或失效的回执不提交成功。`internal/android` 的 `Capture` 并行发起按目标屏的 `GET /hierarchy?display=<id>&compressed=1&max_depth=50` 原始 UTF-8 XML 读取（无代理 HTTP/1.1 Keep-Alive 连接池）与 Shizuku 前台查询；仅当端点返回 `404`（旧包装进程）且总预算仍有余量时，用同一截止与同一端点快照回退 `dumpWindowHierarchy`，其余状态、重定向、取消与传输失败都不回退。层级读取或虚拟屏控制 UI 隔离检查失败时立即取消前台查询并返回错误，前台不可读时降级为 `unknown`。
 
-   `ShizukuU2Main` 在同一 `UiAutomation` 连接上处理 `dumpWindowHierarchy` 的两个重载。
+   `ShizukuU2Main` 提供 `/ping`、`/hierarchy` 与 `/jsonrpc/0`，其中 `/hierarchy` 与 `/jsonrpc/0` 复用同一 `UiAutomation` 连接：`/hierarchy` 只序列化目标显示（SDK 30+ 先取活跃根并按其窗口归属筛选，再取该屏窗口列表；窗口列表不可用时不伪造空屏），帧内缓存 `windowId` 的显示与边界元数据以避免逐节点 `getWindow()`，帧末同时回收全部窗口对象。连接循环使用有界守护线程池与 HTTP/1.1 Keep-Alive：首请求共用 15 秒绝对读截止，已认证复用连接等待下一首字节最多 30 秒，`GET` 携带请求体即拒回 `400` 并关闭，非 200 响应一律关闭。
    层级 XML 为每个节点输出源自 `AccessibilityNodeInfo.isEditable()` 的 `editable` 属性。
    Go 解析层优先采信该属性，显式 `false` 或非法值均判为不可编辑，仅在属性缺席时按 `EditText` 类名后缀回退。
    同进程仅通过白名单代理暴露 `dumpWindowHierarchy` 与按 SHA-256 固定的 `u2.jar` `DisplayBoundTextService` 提供的 `getTextOnDisplay`/`setTextOnDisplay`，不实例化 `AutomatorServiceImpl` 也不注册全局剪贴板监听；文本写入和读回各自重验实时节点。
@@ -157,7 +157,7 @@ stateDiagram-v2
    - 祖先链剔除多窗口合成显示根；Tier 1–3 双向唯一（Tier 3 去除可证透明层并要求非根强锚点）；Tier 2/3 对无自有文本的非叶点击/输入目标出现歧义时直接进入 Tier 5；否则先走 Tier 4（紧几何 ≥80% + E1/E2/E3 含数字骨架守恒）再到 Tier 5（同水平带 + L1/L2 + 强证据 + `bubble_colocated` 双节点纵向共同位移校验）。Tier 4/5 点击/输入落点另须通过全树遮挡证明 `tapFrameTier4OcclusionProven`。
    - `text` 的认领后主重验（ref 与坐标路径）在目标新旧节点双侧均为 `Editable` 时忽略自身 `Text`（字段值）与 `Clickable`/`LongClickable`（聚焦/输入法相关）的翻转；`Description`、`Resource`、`Editable`、`Enabled`、`Password`、`Scrollable`、`Checked`/`Checkable`、祖先链、几何与安全落点仍严格。写后 `submit_ref` 执行绑定、普通 `tap`/`long_press` 自身文案（含数字计数）与 `bubble` 子标签不适用该放宽。
    - 首帧命中 `target_missing`/`lineage_changed` 且静态计划可重锚时，先基于该合法首帧做一次纯内存 `text_rebind`/`container_rebind`；命中即以 `attempts=1` 进入派发并置 `tapFrame.rebound`，未命中保留瞬态复检机会。重锚守卫（STOP、显示代次、前台切换）返回非 `target_changed` 终结错误时立即结束，不等待复检。
-   - 其余首帧瞬态归因（`target_missing`/`lineage_changed`/`child_changed`/`scope_blocked`/`scroll_scope_changed`/`trajectory_blocked`/`point_changed`）经可中断 `150ms` 等待复检第 2 帧；第 2 帧通过或重锚成功进入派发时发布 `Result.auto_recovery`（`transient_retry`/`text_rebind`/`container_rebind`，`attempts` 为 `1` 或 `2`）；重验失败交付新观察或返回统一 `phase=revalidate` 的 `409 target_changed`（含可选 `changed_ref`，`recovery_attempted` 按实际尝试顺序去重）。
+   - 其余首帧瞬态归因（`target_missing`/`lineage_changed`/`child_changed`/`scope_blocked`/`scroll_scope_changed`/`trajectory_blocked`/`point_changed`）经可中断 `150ms` 等待复检第 2 帧；第 2 帧通过或重锚成功进入派发时发布 `Result.auto_recovery`（`transient_retry`/`text_rebind`/`container_rebind`，`attempts` 为 `1` 或 `2`）；重验失败交付新观察或返回统一 `phase=revalidate` 的 `409 target_changed`（含可选 `changed_ref`，`recovery_attempted` 按实际尝试顺序去重）。`key` 无 `ref` 目标且派发不读取新帧，其前置重验只探测目标显示与前台归属（虚拟屏额外拒绝控制 App 成为前台），正常路径零层级读取；仅 `foreground_changed` 在剩余预算内补抓一帧作为交付证据，`foreground_unknown` 不补抓。
 
 </details>
 
@@ -203,7 +203,7 @@ flowchart LR
 <details>
 <summary>展开查看：收敛采样预算、compact 净化与 8 步裁剪、6 阶段保号与图片约束</summary>
 
-1. **收敛采样策略**：仅 `start`、`act` 后观察与 5 种 `app` 变更后观察执行收敛采样（连续 2 帧节点身份链、公开树规范编码与前台/几何摘要一致即停；`scroll`/`swipe` 另见下文的连续三帧位移证据路径）。每个策略固定持有 `InitialDelay`（首帧前可中断静默延后）、`MinSamples`、`MaxSamples`、`MinDwell` 与 `MaxBudget`；`act` 按动作分流，`text` 的 `auto_submit` 省略时按有效 `true` 归入转场档。对 `act` 路径，`InitialDelay` 以动作派发确认完成时刻（`SettleAnchor`；复合 `text` 若提交未派发产出 `outcome=partial` 则沿用写入确认时刻）为起算基准，进入 `settleCapture` 时扣减派发后至采样起点已耗时，仅在剩余时长为正时补等，已耗满或超出则立即采集第 1 帧（未设锚点时全额等待 `InitialDelay`）；`MaxBudget` 仍从 `settleCapture` 入口起算。预算耗尽照常发布末帧，结果记录 `observation.quality`：
+1. **收敛采样策略**：仅 `start`、`act` 后观察与 5 种 `app` 变更后观察执行收敛采样（连续 2 帧节点身份链、公开树规范编码与前台/几何摘要一致即停；`scroll`/`swipe` 另见下文的连续三帧位移证据路径）。每个策略固定持有 `InitialDelay`（首帧前可中断静默延后）、`MinSamples`、`MaxSamples`、`MinDwell` 与 `MaxBudget`；`act` 按动作分流，`text` 的 `auto_submit` 省略时按有效 `true` 归入转场档。对 `act` 路径与 `app.open`，`InitialDelay` 以动作派发确认完成时刻（`SettleAnchor`；`app.open` 在 `FocusTask`/`LaunchApp` 回执确认后写入，复合 `text` 若提交未派发产出 `outcome=partial` 则沿用写入确认时刻）为起算基准，进入 `settleCapture` 时扣减派发后至采样起点已耗时，仅在剩余时长为正时补等，已耗满或超出则立即采集第 1 帧（未设锚点时全额等待 `InitialDelay`）；`MaxBudget` 仍从 `settleCapture` 入口起算。预算耗尽照常发布末帧，结果记录 `observation.quality`：
 
 | 策略 | 覆盖路径 | `InitialDelay` | `MinSamples` | `MaxSamples` | `MinDwell` | `MaxBudget` |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -212,8 +212,9 @@ flowchart LR
 | `ActTextWrite` | `text(auto_submit=false)` 与 `text` 部分结果重采 | 80ms | 2 | 3 | 200ms | 1400ms |
 | `ActKeyEdit` | 编辑/光标/方向/剪贴板/字母数字单键（`DEL`/`FORWARD_DEL`/`TAB`/`DPAD_UP`/`DPAD_DOWN`/`DPAD_LEFT`/`DPAD_RIGHT`/`MOVE_HOME`/`MOVE_END`/`PAGE_UP`/`PAGE_DOWN`/`SPACE`/`COPY`/`CUT`/`PASTE`/`A`–`Z`/`0`–`9`）及仅 `SHIFT` 的上述键与 `ENTER` | 80ms | 2 | 3 | 200ms | 1400ms |
 | `AppAction` | `app.claim`/`app.handoff`/`app.close`/`app.kill` | 0ms | 2 | 5 | 400ms | 2000ms |
-| `Start` | `start` | 0ms | 2 | 4 | 300ms | 1500ms |
-| `OpenApp` | `open_app`/`app.open` | 0ms | 2 | 5 | 600ms | 3000ms |
+| `Start` | 主屏 `start` | 0ms | 2 | 4 | 300ms | 1500ms |
+| `StartVirtual` | 虚拟屏 `start`（未启用时回退 `Start`） | 0ms | 2 | 4 | 100ms | 1500ms |
+| `OpenApp` | `open_app`/`app.open` | 150ms | 2 | 5 | 300ms | 3000ms |
 
 启用策略要求 `InitialDelay + (MinSamples-1)*MinDwell < MaxBudget`（严格小于），默认各档在名义等待下限外至少保留 `1000ms` 抓帧余量，慢帧不会跳过第 2 帧；`ActGesture` 另要求 `MaxBudget - (InitialDelay + 2*MinDwell) >= 1000ms` 以容纳第 3 帧。`observe` 与重验交付不做采样（`unknown/0/not_sampled`）。
    `scroll`/`swipe` 保留两帧全等快速路径，并增加连续三帧位移证据：三帧须为同一次采样、显示/前台语境一致、唯一对应同一滚动容器或同一已证明起点视口；视口内可见子树只沿请求轴做同向刚性平移，交互对象与行唯一且顺序一致，尺寸、正交轴位置和结构不变。至少三个唯一锚点的位移区间须证明近期减速（`vBC 上界 < vAB 下界`），且预测漂移 `D = vBC 上界 × 250ms + 1px` 严格小于 C 帧的连续命中、可见性和轨迹安全余量 `M`。读取耗时、时间不确定度、预算或刷新帧使证据不足时回退严格比较；`text` 与其他动作保持原判据。
@@ -236,7 +237,7 @@ flowchart LR
 
 ### 图片附加材料
 
-`observe(image=true)` 与 `act(image=true)` 在同一采集流程内先确认显示身份、按运行时 SFID 读取上述 Raw 显示帧、再重验显示身份后取树，并做单次等比缩小与 JPEG 编码（`act` 先做收敛采样再读图并刷新一帧树）。核心树失败不发布 `O`（图片成功仅给 `read_only=true` 只读图）；树有效而图失败发 `status=partial`、`missing=["image"]` 的合法 `O`。`actionable_until` 取图树更早起点计算；不提供历史图片留存与补取。
+`observe(image=true)` 与 `act(image=true)` 在同一采集流程内先确认显示身份、按运行时 SFID 读取上述 Raw 显示帧、再重验显示身份后取树，并做单次等比缩小与 JPEG 编码；编码在读图返回后由单个后台 goroutine 执行，与显示身份复核、收敛刷新和树读取并行聚合，STOP 或取消不等待编码完成（`act` 先做收敛采样再读图并刷新一帧树）。核心树失败不发布 `O`（图片成功仅给 `read_only=true` 只读图）；树有效而图失败发 `status=partial`、`missing=["image"]` 的合法 `O`。`actionable_until` 取图树更早起点计算；不提供历史图片留存与补取。
 
 ### full/delta 与基线池
 
@@ -332,4 +333,4 @@ flowchart LR
 
 ### 发布
 
-版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.62.0` / 契约 `47` / versionCode `64`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。
+版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.63.0` / 契约 `48` / versionCode `65`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。

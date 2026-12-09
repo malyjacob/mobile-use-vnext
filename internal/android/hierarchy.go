@@ -49,6 +49,12 @@ func parseHierarchyXML(data []byte) (*xmlElement, error) {
 				element.attrs[attr.Name.Local] = attr.Value
 			}
 			if len(stack) == 0 {
+				if root != nil {
+					// More than one top-level element is not a hierarchy
+					// document; keeping the last root would turn a malformed
+					// response into a plausible empty tree.
+					return nil, newErr(CodeHierarchy, "the hierarchy XML is not well formed", nil)
+				}
 				root = element
 			} else {
 				parent := stack[len(stack)-1]
@@ -58,6 +64,11 @@ func parseHierarchyXML(data []byte) (*xmlElement, error) {
 			count++
 			if count > maxHierarchyNodes {
 				return nil, newErr(CodeHierarchy, "the hierarchy is too large", nil)
+			}
+		case xml.CharData:
+			if len(stack) == 0 && strings.TrimSpace(string(typed)) != "" {
+				// Character data outside the root is not an XML document.
+				return nil, newErr(CodeHierarchy, "the hierarchy XML is not well formed", nil)
 			}
 		case xml.EndElement:
 			if len(stack) == 0 {

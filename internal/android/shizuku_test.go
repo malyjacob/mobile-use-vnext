@@ -1274,3 +1274,152 @@ func TestShizukuAppListPushAndReadAndTimeout30s(t *testing.T) {
 		t.Fatalf("observedTimeouts=%v, want [30000 30000 20000 30000]", observedTimeouts)
 	}
 }
+
+// identityHandler answers the receipt proof and the two identity reads.
+func identityHandler(commandKind func(req shizuku.Request) (shizuku.Reply, bool, bool)) func(context.Context, shizuku.Request, io.Reader) (shizuku.Reply, bool, error) {
+	return func(_ context.Context, req shizuku.Request, _ io.Reader) (shizuku.Reply, bool, error) {
+		switch req.Kind {
+		case shizukuKindVerify:
+			return shizuku.Reply{Status: shizukuStatusOK, UID: shizukuShellUID, HasUID: true,
+				ExitZero: intPointer(0), ExitSeven: intPointer(7)}, false, nil
+		case shizukuKindCommand:
+			if commandKind != nil {
+				if reply, handled, _ := commandKind(req); handled {
+					return reply, false, nil
+				}
+			}
+			switch {
+			case strings.Contains(req.Command, "getprop ro.serialno"):
+				return shizuku.Reply{Status: shizukuStatusOK,
+					ExitCode: intPointer(0), Stdout: []byte("device-test\n")}, false, nil
+			case strings.Contains(req.Command, "boot_id"):
+				return shizuku.Reply{Status: shizukuStatusOK,
+					ExitCode: intPointer(0), Stdout: []byte(testBootID + "\n")}, false, nil
+			}
+		}
+		return shizuku.Reply{Status: shizukuStatusOK, ExitCode: intPointer(0)}, false, nil
+	}
+}
+
+// TestExecutionIdentityReusesVerifiedCapability proves a same-generation
+// identity read skips a repeated remote proof until the capability drops.
+func TestExecutionIdentityReusesVerifiedCapability(t *testing.T) {
+	d := newShizukuTestDevice(t)
+	bridge, ctx := bindTestGeneration(t, d, 21, identityHandler(nil))
+	for i := 0; i < 3; i++ {
+		if _, err := d.ExecutionIdentity(ctx); err != nil {
+			t.Fatalf("ExecutionIdentity %d: %v", i, err)
+		}
+	}
+	if got := bridge.callCount(shizukuKindVerify); got != 1 {
+		t.Fatalf("verify calls=%d, want one same-generation proof", got)
+	}
+	d.executor().InvalidateReceiptCapability(ctx)
+	if _, err := d.ExecutionIdentity(ctx); err != nil {
+		t.Fatalf("ExecutionIdentity after invalidation: %v", err)
+	}
+	if got := bridge.callCount(shizukuKindVerify); got != 2 {
+		t.Fatalf("verify calls=%d, want a forced re-proof", got)
+	}
+}
+
+// TestExecutionIdentityReverifiesAfterUnknownReceipt proves an unprovable
+// receipted command drops the capability and forces the next identity read to
+// prove it again.
+func TestExecutionIdentityReverifiesAfterUnknownReceipt(t *testing.T) {
+	d := newShizukuTestDevice(t)
+	bridge, ctx := bindTestGeneration(t, d, 22, identityHandler(
+		func(req shizuku.Request) (shizuku.Reply, bool, bool) {
+			if req.Command == "true" {
+				return shizuku.Reply{Status: shizukuStatusUnknown}, true, true
+			}
+			return shizuku.Reply{}, false, false
+		}))
+	if _, err := d.ExecutionIdentity(ctx); err != nil {
+		t.Fatalf("ExecutionIdentity: %v", err)
+	}
+	if _, _, err := d.runShellV2(ctx, time.Second, "true"); err == nil {
+		t.Fatal("an unknown receipt must fail")
+	}
+	if d.shizuku.capability() {
+		t.Fatal("unknown receipt kept the capability")
+	}
+	if _, err := d.ExecutionIdentity(ctx); err != nil {
+		t.Fatalf("ExecutionIdentity after unknown: %v", err)
+	}
+	if got := bridge.callCount(shizukuKindVerify); got != 2 {
+		t.Fatalf("verify calls=%d, want a re-proof", got)
+	}
+}
+
+// TestVerifyDoesNotCommitAcrossInvalidation proves a verification that started
+// before an invalidation cannot publish a stale success, and that a UID drift
+// rejection advances the epoch.
+func TestVerifyDoesNotCommitAcrossInvalidation(t *testing.T) {
+	d := newShizukuTestDevice(t)
+	var session *shizukuSession
+	bridge, ctx := bindTestGeneration(t, d, 23,
+		func(_ context.Context, req shizuku.Request, _ io.Reader) (shizuku.Reply, bool, error) {
+			if req.Kind == shizukuKindVerify {
+				// Invalidate while the proof is still in flight.
+				session.invalidateCapability()
+				return shizuku.Reply{Status: shizukuStatusOK, UID: shizukuShellUID, HasUID: true,
+					ExitZero: intPointer(0), ExitSeven: intPointer(7)}, false, nil
+			}
+			return shizuku.Reply{Status: shizukuStatusOK}, false, nil
+		})
+	session = d.shizuku
+	if err := d.executor().VerifyReceiptCapability(ctx); CodeOf(err) != CodeAvailability {
+		t.Fatalf("stale verify code=%q err=%v", CodeOf(err), err)
+	}
+	if session.capability() {
+		t.Fatal("a stale verification published success")
+	}
+	if got := bridge.callCount(shizukuKindVerify); got != 1 {
+		t.Fatalf("verify calls=%d", got)
+	}
+	// UID drift advances the epoch as a rejection.
+	before := session.capabilityEpoch()
+	bridge.handler = func(_ context.Context, req shizuku.Request, _ io.Reader) (shizuku.Reply, bool, error) {
+		if req.Kind == shizukuKindVerify {
+			// Both 2000 and 0 are trusted; only the drift is refused.
+			return shizuku.Reply{Status: shizukuStatusOK, UID: shizukuRootUID, HasUID: true,
+				ExitZero: intPointer(0), ExitSeven: intPointer(7)}, false, nil
+		}
+		return shizuku.Reply{Status: shizukuStatusOK}, false, nil
+	}
+	if err := d.executor().VerifyReceiptCapability(ctx); err == nil {
+		t.Fatal("a trusted UID drift must fail")
+	}
+	if after := session.capabilityEpoch(); after <= before {
+		t.Fatalf("epoch=%d, want an advance from %d", after, before)
+	}
+}
+
+// TestExecutionIdentityFallsBackToExplicitVerifyWithoutEnsurer proves an
+// executor that does not implement the optional interface keeps the explicit
+// per-call proof.
+func TestExecutionIdentityFallsBackToExplicitVerifyWithoutEnsurer(t *testing.T) {
+	d, ctx := newStubDeviceWithContext(t, "probe")
+	counting := &verifyCountingExecutor{transcriptExecutor: d.exec.(*transcriptExecutor)}
+	d.exec = counting
+	if _, err := d.ExecutionIdentity(ctx); err != nil {
+		t.Fatalf("ExecutionIdentity: %v", err)
+	}
+	if counting.verifyCalls != 1 {
+		t.Fatalf("verify calls=%d, want one", counting.verifyCalls)
+	}
+	if _, ok := d.executor().(receiptCapabilityEnsurer); ok {
+		t.Fatal("the counting fixture must not implement the fast path")
+	}
+}
+
+type verifyCountingExecutor struct {
+	*transcriptExecutor
+	verifyCalls int
+}
+
+func (x *verifyCountingExecutor) VerifyReceiptCapability(ctx context.Context) error {
+	x.verifyCalls++
+	return x.transcriptExecutor.VerifyReceiptCapability(ctx)
+}

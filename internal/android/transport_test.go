@@ -288,8 +288,10 @@ func (g *gateExec) RunReceipted(ctx context.Context, timeout time.Duration, comm
 	return g.transcriptExecutor.RunReceipted(ctx, timeout, command)
 }
 
-// concurrencyServer answers the hierarchy RPC only after the foreground read
-// started (when wait is set), and optionally with a failure status.
+// concurrencyServer answers the hierarchy read only after the foreground read
+// started (when wait is set), and optionally with a failure status. The
+// display-scoped endpoint serves the raw document; /jsonrpc/0 stays available
+// for the compatibility fallback.
 func concurrencyServer(t *testing.T, fgStarted <-chan struct{}, xml string, status int) *httptest.Server {
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		select {
@@ -300,6 +302,10 @@ func concurrencyServer(t *testing.T, fgStarted <-chan struct{}, xml string, stat
 		}
 		if status != 0 {
 			w.WriteHeader(status)
+			return
+		}
+		if r.Method == http.MethodGet && r.URL.Path == "/hierarchy" {
+			_, _ = io.WriteString(w, xml)
 			return
 		}
 		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":`+quoteJSON(xml)+`}`)

@@ -17,7 +17,6 @@ import java.io.File;
 import java.io.FileDescriptor;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
-import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -31,12 +30,13 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
-import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
-import java.util.HashMap;
-import java.util.Locale;
-import java.util.Map;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Standalone uiautomator RPC entry for the Shizuku 04 wrapper process.
@@ -53,20 +53,18 @@ import java.util.concurrent.Semaphore;
  * invocation logging is disabled and a controlled error resolver is installed.
  * Wake-up is deliberately skipped.</p>
  *
- * <p>The process serves only {@code /ping} and {@code /jsonrpc/0} on
- * {@code 127.0.0.1:0}. The startup receipt is one line on stdout:
- * {@code MU04U2 <port>}.</p>
+ * <p>The process serves {@code /ping}, {@code /hierarchy} and
+ * {@code /jsonrpc/0} on {@code 127.0.0.1:0} over HTTP/1.1 Keep-Alive. The
+ * startup receipt is one line on stdout: {@code MU04U2 <port>}.</p>
  */
 public final class ShizukuU2Main {
 
     private static final int MAX_TOKEN_BYTES = 64;
-    private static final int MAX_HEADER_BYTES = 8 << 10;
-    private static final int MAX_REQUEST_BYTES = 64 << 10;
-    private static final int MAX_RESPONSE_BYTES = 64 << 20;
+    private static final int MAX_RESPONSE_BYTES = ShizukuU2Http.MAX_RESPONSE_BYTES;
     private static final int MAX_CONNECTIONS = 8;
-    private static final int SOCKET_TIMEOUT_MS = 15000;
 
     private static final String PING_PATH = "/ping";
+    private static final String HIERARCHY_PATH = "/hierarchy";
     private static final String RPC_PATH = "/jsonrpc/0";
     private static final int ERROR_CODE = -32001;
     // The wrapper belongs to the Shizuku server instance that started it. A
@@ -76,6 +74,20 @@ public final class ShizukuU2Main {
     private static final String SERVER_PROCESS = "shizuku_server";
     private static final long SERVER_CHECK_INTERVAL_MS = 5000L;
     private static final int SERVER_MISS_LIMIT = 2;
+
+    // Bounded daemon pool: one worker per accepted loopback connection. The
+    // semaphore stays the hard admission bound; a rejected submission releases
+    // its slot immediately instead of growing an unbounded queue.
+    private static final ThreadPoolExecutor HTTP_POOL = new ThreadPoolExecutor(
+            2, MAX_CONNECTIONS, 30L, TimeUnit.SECONDS, new SynchronousQueue<Runnable>(),
+            new ThreadFactory() {
+                @Override
+                public Thread newThread(Runnable task) {
+                    Thread thread = new Thread(task, "mu04-http-client");
+                    thread.setDaemon(true);
+                    return thread;
+                }
+            });
 
     private ShizukuU2Main() {
     }
@@ -104,7 +116,9 @@ public final class ShizukuU2Main {
                 return;
             }
 
-            Object jsonRpc = initializeAutomator(uid);
+            Object[] automator = initializeAutomator(uid);
+            Object jsonRpc = automator[0];
+            ShizukuHierarchyDumper hierarchyDumper = (ShizukuHierarchyDumper) automator[1];
             ServerSocket server = new ServerSocket();
             server.setReuseAddress(false);
             server.bind(new InetSocketAddress(
@@ -115,7 +129,7 @@ public final class ShizukuU2Main {
                 System.exit(1);
                 return;
             }
-            Acceptor acceptorRunnable = new Acceptor(server, bearer, jsonRpc);
+            Acceptor acceptorRunnable = new Acceptor(server, bearer, jsonRpc, hierarchyDumper);
 
             receipt.write(("MU04U2 " + port + "\n").getBytes(StandardCharsets.US_ASCII));
             receipt.flush();
@@ -142,7 +156,8 @@ public final class ShizukuU2Main {
 
     // ------------------------------------------------------------------- setup
 
-    private static Object initializeAutomator(int uid) throws Exception {
+    /** Returns the JSON-RPC server and the hierarchy dumper in that order. */
+    private static Object[] initializeAutomator(int uid) throws Exception {
         Class<?> wrapperClass = Class.forName("uiautomator.InstrumentShellWrapper");
         Object wrapper = wrapperClass.getMethod("getInstance").invoke(null);
         if (Looper.myLooper() == null) {
@@ -169,7 +184,7 @@ public final class ShizukuU2Main {
         Class<?> errorResolverClass = Class.forName("com.googlecode.jsonrpc4j.ErrorResolver");
         serverClass.getMethod("setErrorResolver", errorResolverClass)
                 .invoke(server, controlledErrorResolver(errorResolverClass));
-        return server;
+        return new Object[] {server, hierarchyDumper};
     }
 
     private static Object controlledErrorResolver(Class<?> errorResolverClass) throws Exception {
@@ -184,24 +199,7 @@ public final class ShizukuU2Main {
                     String category = "internal_error";
                     if (args != null && args.length > 0 && args[0] instanceof Throwable) {
                         Throwable failure = ShizukuHierarchyXml.serviceFailure((Throwable) args[0]);
-                        String type = failure.getClass().getName();
-                        if (type.endsWith("UiObjectNotFoundException")) {
-                            category = "UiObjectNotFoundException";
-                        } else if (type.endsWith("DeadObjectException")) {
-                            category = "DeadObjectException";
-                        } else if (type.endsWith("DeadSystemRuntimeException")) {
-                            category = "DeadSystemRuntimeException";
-                        } else if (type.endsWith("StackOverflowError")) {
-                            category = "StackOverflowError";
-                        } else if (type.endsWith("NoSuchMethodException")
-                                || type.endsWith("NoSuchMethodError")
-                                || type.contains("MethodNotFound")) {
-                            category = "NoSuchMethodException";
-                        } else if ("UiAutomation not connected".equals(failure.getMessage())) {
-                            // This one exact framework phrase is a controlled
-                            // category; no other message text is inspected.
-                            category = "UiAutomation not connected";
-                        }
+                        category = ShizukuHierarchyXml.errorCategory(failure);
                     }
                     // Only a fixed category escapes. The original exception
                     // message and stack trace are never read or serialized.
@@ -381,16 +379,14 @@ public final class ShizukuU2Main {
     private static final class Acceptor implements Runnable {
         private final ServerSocket server;
         private final String bearer;
-        private final Object jsonRpc;
-        private final Method handleRequest;
+        private final RequestHandler handler;
         private final Semaphore slots = new Semaphore(MAX_CONNECTIONS, true);
 
-        Acceptor(ServerSocket server, String bearer, Object jsonRpc) throws NoSuchMethodException {
+        Acceptor(ServerSocket server, String bearer, Object jsonRpc,
+                ShizukuHierarchyDumper hierarchyDumper) throws NoSuchMethodException {
             this.server = server;
             this.bearer = bearer;
-            this.jsonRpc = jsonRpc;
-            this.handleRequest = jsonRpc.getClass().getMethod(
-                    "handleRequest", InputStream.class, OutputStream.class);
+            this.handler = new RequestHandler(jsonRpc, hierarchyDumper);
         }
 
         @Override
@@ -399,26 +395,32 @@ public final class ShizukuU2Main {
                 Socket socket = null;
                 try {
                     socket = server.accept();
+                    // Anchor the first-request budget at acceptance, not at
+                    // worker entry.
+                    final long acceptedAt = SystemClock.elapsedRealtime();
                     if (!slots.tryAcquire()) {
                         closeQuietly(socket);
                         continue;
                     }
                     final Socket client = socket;
-                    Thread worker = new Thread(new Runnable() {
-                        @Override
-                        public void run() {
-                            try {
-                                handle(client);
-                            } catch (Throwable ignored) {
-                                // No request content or exception text is logged.
-                            } finally {
-                                slots.release();
-                                closeQuietly(client);
+                    try {
+                        HTTP_POOL.execute(new Runnable() {
+                            @Override
+                            public void run() {
+                                try {
+                                    serve(client, acceptedAt);
+                                } catch (Throwable ignored) {
+                                    // No request content or exception text is logged.
+                                } finally {
+                                    slots.release();
+                                    closeQuietly(client);
+                                }
                             }
-                        }
-                    }, "mu04-http-client");
-                    worker.setDaemon(true);
-                    worker.start();
+                        });
+                    } catch (RejectedExecutionException rejected) {
+                        slots.release();
+                        closeQuietly(client);
+                    }
                 } catch (IOException e) {
                     if (server.isClosed()) {
                         return;
@@ -429,163 +431,91 @@ public final class ShizukuU2Main {
             }
         }
 
-        private void handle(Socket socket) throws IOException {
-            InputStream input = new BufferedInputStream(new DeadlineInputStream(socket), 8192);
-            OutputStream output = new BufferedOutputStream(socket.getOutputStream(), 8192);
-
-            String requestLine = readLine(input, 4096);
-            if (requestLine == null) {
-                return;
-            }
-            String[] request = requestLine.split(" ");
-            if (request.length != 3 || !request[2].startsWith("HTTP/1.")) {
-                respondText(output, 400, "Bad Request", "bad request");
-                return;
-            }
-            String method = request[0];
-            String target = request[1];
-            if (target.isEmpty() || target.charAt(0) != '/') {
-                respondText(output, 400, "Bad Request", "bad request");
-                return;
-            }
-
-            Map<String, String> headers = readHeaders(input);
-            if (headers == null) {
-                respondText(output, 400, "Bad Request", "bad request");
-                return;
-            }
-            if (!PING_PATH.equals(target) && !RPC_PATH.equals(target)) {
-                respondText(output, 404, "Not Found", "not found");
-                return;
-            }
-            if (!authorized(headers.get("authorization"))) {
-                respondUnauthorized(output);
-                return;
-            }
-
-            if (PING_PATH.equals(target)) {
-                if (!"GET".equals(method)) {
-                    respondText(output, 405, "Method Not Allowed", "method not allowed");
-                    return;
+        private void serve(Socket socket, long acceptedAt) throws IOException {
+            ShizukuU2Http.Connection connection = new ShizukuU2Http.Connection() {
+                @Override
+                public InputStream input() throws IOException {
+                    return socket.getInputStream();
                 }
-                respondBytes(output, 200, "OK", "text/plain",
-                        "pong".getBytes(StandardCharsets.US_ASCII));
-                return;
-            }
 
-            if (!"POST".equals(method)) {
-                respondText(output, 405, "Method Not Allowed", "method not allowed");
-                return;
-            }
-            if (headers.containsKey("transfer-encoding")) {
-                respondText(output, 400, "Bad Request", "bad request");
-                return;
-            }
-            String contentLength = headers.get("content-length");
-            if (contentLength == null) {
-                respondText(output, 411, "Length Required", "length required");
-                return;
-            }
-            long length;
-            try {
-                length = Long.parseLong(contentLength);
-            } catch (NumberFormatException e) {
-                respondText(output, 400, "Bad Request", "bad request");
-                return;
-            }
-            if (length < 1) {
-                respondText(output, 400, "Bad Request", "bad request");
-                return;
-            }
-            if (length > MAX_REQUEST_BYTES) {
-                respondText(output, 413, "Payload Too Large", "payload too large");
-                return;
-            }
+                @Override
+                public OutputStream output() throws IOException {
+                    return socket.getOutputStream();
+                }
 
-            byte[] body = readExactly(input, (int) length);
-            if (body == null) {
-                respondText(output, 400, "Bad Request", "bad request");
-                return;
-            }
-
-            BoundedOutputStream response = new BoundedOutputStream(MAX_RESPONSE_BYTES);
-            try {
-                handleRequest.invoke(jsonRpc, new ByteArrayInputStream(body), response);
-            } catch (InvocationTargetException e) {
-                respondText(output, 500, "Internal Server Error", "internal error");
-                return;
-            } catch (IllegalAccessException e) {
-                respondText(output, 500, "Internal Server Error", "internal error");
-                return;
-            }
-            respondBytes(output, 200, "OK", "application/json",
-                    response.toByteArray());
-        }
-
-        private boolean authorized(String header) {
-            if (header == null) {
-                return false;
-            }
-            String prefix = "Bearer ";
-            if (!header.startsWith(prefix) || header.length() != prefix.length() + bearer.length()) {
-                return false;
-            }
-            int difference = 0;
-            for (int i = 0; i < bearer.length(); i++) {
-                difference |= header.charAt(prefix.length() + i) ^ bearer.charAt(i);
-            }
-            return difference == 0;
+                @Override
+                public void setReadTimeout(int millis) throws IOException {
+                    socket.setSoTimeout(millis);
+                }
+            };
+            new ShizukuU2Http(bearer, new ShizukuU2Http.Clock() {
+                @Override
+                public long elapsedMillis() {
+                    return SystemClock.elapsedRealtime();
+                }
+            }, handler).serve(connection, acceptedAt + ShizukuU2Http.SOCKET_TIMEOUT_MS);
         }
     }
 
-    private static final class DeadlineInputStream extends FilterInputStream {
-        private final Socket socket;
-        private final long deadline = SystemClock.elapsedRealtime() + SOCKET_TIMEOUT_MS;
+    /** Routes one authenticated request to the fixed hierarchies or JSON-RPC. */
+    private static final class RequestHandler implements ShizukuU2Http.Handler {
+        private final Object jsonRpc;
+        private final Method handleRequest;
+        private final ShizukuHierarchyDumper hierarchyDumper;
 
-        DeadlineInputStream(Socket socket) throws IOException {
-            super(socket.getInputStream());
-            this.socket = socket;
+        RequestHandler(Object jsonRpc, ShizukuHierarchyDumper hierarchyDumper)
+                throws NoSuchMethodException {
+            this.jsonRpc = jsonRpc;
+            this.hierarchyDumper = hierarchyDumper;
+            this.handleRequest = jsonRpc.getClass().getMethod(
+                    "handleRequest", InputStream.class, OutputStream.class);
         }
 
         @Override
-        public int read(byte[] bytes, int offset, int count) throws IOException {
-            long remaining = deadline - SystemClock.elapsedRealtime();
-            if (remaining <= 0) {
-                throw new SocketTimeoutException();
+        public ShizukuU2Http.Response handle(ShizukuU2Http.Request request) {
+            String path = ShizukuU2Http.pathOf(request.target);
+            if (PING_PATH.equals(path)) {
+                return ShizukuU2Http.Response.text(200, "OK", "pong");
             }
-            socket.setSoTimeout((int) remaining);
-            return super.read(bytes, offset, count);
+            if (HIERARCHY_PATH.equals(path)) {
+                ShizukuHierarchyXml.HierarchyQuery query =
+                        ShizukuHierarchyXml.parseHierarchyTarget(request.target);
+                if (query == null) {
+                    return ShizukuU2Http.Response.text(400, "Bad Request", "bad request");
+                }
+                try {
+                    String xml = hierarchyDumper.dumpWindowHierarchyForDisplay(
+                            query.compressed, query.maxDepth, Integer.valueOf(query.displayId));
+                    byte[] body = xml.getBytes(StandardCharsets.UTF_8);
+                    if (body.length > MAX_RESPONSE_BYTES) {
+                        return internalErrorResponse();
+                    }
+                    return new ShizukuU2Http.Response(200, "OK",
+                            "application/xml; charset=utf-8", body);
+                } catch (Throwable error) {
+                    String category = ShizukuHierarchyXml.errorCategory(
+                            ShizukuHierarchyXml.serviceFailure(error));
+                    return errorResponse(category);
+                }
+            }
+            // The connection loop already proved POST + a bounded body.
+            BoundedOutputStream response = new BoundedOutputStream(MAX_RESPONSE_BYTES);
+            try {
+                handleRequest.invoke(jsonRpc, new ByteArrayInputStream(request.body), response);
+            } catch (InvocationTargetException | IllegalAccessException error) {
+                return ShizukuU2Http.Response.text(500, "Internal Server Error", "internal error");
+            }
+            return new ShizukuU2Http.Response(200, "OK", "application/json", response.toByteArray());
         }
-    }
 
-    private static Map<String, String> readHeaders(InputStream input) throws IOException {
-        Map<String, String> headers = new HashMap<String, String>();
-        int total = 0;
-        while (true) {
-            String line = readLine(input, MAX_HEADER_BYTES);
-            if (line == null) {
-                return null;
-            }
-            total += line.length() + 2;
-            if (total > MAX_HEADER_BYTES) {
-                return null;
-            }
-            if (line.isEmpty()) {
-                return headers;
-            }
-            if (line.charAt(0) == ' ' || line.charAt(0) == '\t') {
-                return null;
-            }
-            int colon = line.indexOf(':');
-            if (colon <= 0) {
-                return null;
-            }
-            String name = line.substring(0, colon).trim().toLowerCase(Locale.ROOT);
-            String value = line.substring(colon + 1).trim();
-            if (name.isEmpty() || headers.containsKey(name)) {
-                return null;
-            }
-            headers.put(name, value);
+        private static ShizukuU2Http.Response errorResponse(String category) {
+            return new ShizukuU2Http.Response(500, "Internal Server Error", "application/json",
+                    ("{\"error\":{\"code\":" + ERROR_CODE + ",\"message\":\""
+                            + category + "\"}}").getBytes(StandardCharsets.US_ASCII));
+        }
+
+        private static ShizukuU2Http.Response internalErrorResponse() {
+            return errorResponse("internal_error");
         }
     }
 
@@ -609,47 +539,6 @@ public final class ShizukuU2Main {
             }
             buffer.write(value);
         }
-    }
-
-    private static byte[] readExactly(InputStream input, int length) throws IOException {
-        byte[] body = new byte[length];
-        int offset = 0;
-        while (offset < length) {
-            int read = input.read(body, offset, length - offset);
-            if (read < 0) {
-                return null;
-            }
-            offset += read;
-        }
-        return body;
-    }
-
-    private static void respondUnauthorized(OutputStream output) throws IOException {
-        String head = "HTTP/1.1 401 Unauthorized\r\n"
-                + "WWW-Authenticate: Bearer\r\n"
-                + "Content-Length: 0\r\n"
-                + "Connection: close\r\n"
-                + "\r\n";
-        output.write(head.getBytes(StandardCharsets.US_ASCII));
-        output.flush();
-    }
-
-    private static void respondText(OutputStream output, int status, String reason, String text)
-            throws IOException {
-        respondBytes(output, status, reason, "text/plain",
-                text.getBytes(StandardCharsets.US_ASCII));
-    }
-
-    private static void respondBytes(OutputStream output, int status, String reason,
-            String contentType, byte[] body) throws IOException {
-        String head = "HTTP/1.1 " + status + " " + reason + "\r\n"
-                + "Content-Type: " + contentType + "\r\n"
-                + "Content-Length: " + body.length + "\r\n"
-                + "Connection: close\r\n"
-                + "\r\n";
-        output.write(head.getBytes(StandardCharsets.US_ASCII));
-        output.write(body);
-        output.flush();
     }
 
     private static void sleepQuietly(long millis) {

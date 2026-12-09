@@ -22,9 +22,12 @@ $controlCopySource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vn
 $controlWireRulesSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/ControlWireRules.java'
 $utcOffsetCalibrationSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/UtcOffsetCalibration.java'
 $verifyEpochSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/VerifyEpoch.java'
+$displaySyncWakeSchedulerSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/DisplaySyncWakeScheduler.java'
 $stopSyncPolicySource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/StopSyncPolicy.java'
 $shizukuServiceRulesSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuServiceRules.java'
 $shizukuBinderInputRunnerSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuBinderInputRunner.java'
+$shizukuBinderCommandRunnerSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuBinderCommandRunner.java'
+$shizukuU2HttpSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuU2Http.java'
 $managedFdStreamSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/shizuku/ManagedFdStream.java'
 $shizukuHierarchyXmlSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuHierarchyXml.java'
 $shizukuBridgeRulesSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/ShizukuBridgeRules.java'
@@ -47,9 +50,12 @@ $controlWireRulesTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/Contr
 $utcOffsetCalibrationTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/UtcOffsetCalibrationTest.java'
 $previewLogicTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/PreviewLogicTest.java'
 $verifyEpochTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/VerifyEpochTest.java'
+$displaySyncWakeSchedulerTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/DisplaySyncWakeSchedulerTest.java'
 $stopSyncPolicyTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/StopSyncPolicyTest.java'
 $shizukuRulesTest = Join-Path $PSScriptRoot 'app/src/test/java/com/mobileuse/vnext/shizuku/ShizukuRulesTest.java'
 $shizukuBinderInputRunnerTest = Join-Path $PSScriptRoot 'app/src/test/java/com/mobileuse/vnext/shizuku/ShizukuBinderInputRunnerTest.java'
+$shizukuBinderCommandRunnerTest = Join-Path $PSScriptRoot 'app/src/test/java/com/mobileuse/vnext/shizuku/ShizukuBinderCommandRunnerTest.java'
+$shizukuU2HttpTest = Join-Path $PSScriptRoot 'app/src/test/java/com/mobileuse/vnext/shizuku/ShizukuU2HttpTest.java'
 $managedFdStreamTest = Join-Path $PSScriptRoot 'app/src/test/java/com/mobileuse/vnext/shizuku/ManagedFdStreamTest.java'
 $shizukuHierarchyXmlTest = Join-Path $PSScriptRoot 'app/src/test/java/com/mobileuse/vnext/shizuku/ShizukuHierarchyXmlTest.java'
 $shizukuBridgeRulesTest = Join-Path $PSScriptRoot 'app/src/test/java/com/mobileuse/vnext/ShizukuBridgeRulesTest.java'
@@ -85,9 +91,12 @@ $sources = @(
     $controlWireRulesSource,
     $utcOffsetCalibrationSource,
     $verifyEpochSource,
+    $displaySyncWakeSchedulerSource,
     $stopSyncPolicySource,
     $shizukuServiceRulesSource,
     $shizukuBinderInputRunnerSource,
+    $shizukuBinderCommandRunnerSource,
+    $shizukuU2HttpSource,
     $managedFdStreamSource,
     $shizukuHierarchyXmlSource,
     $shizukuBridgeRulesSource,
@@ -112,9 +121,12 @@ $tests = @(
     $utcOffsetCalibrationTest,
     $previewLogicTest,
     $verifyEpochTest,
+    $displaySyncWakeSchedulerTest,
     $stopSyncPolicyTest,
     $shizukuRulesTest,
     $shizukuBinderInputRunnerTest,
+    $shizukuBinderCommandRunnerTest,
+    $shizukuU2HttpTest,
     $managedFdStreamTest,
     $shizukuHierarchyXmlTest,
     $shizukuBridgeRulesTest,
@@ -199,6 +211,11 @@ if ($LASTEXITCODE -ne 0) {
     throw "VerifyEpochTest failed with exit code $LASTEXITCODE"
 }
 
+& $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.DisplaySyncWakeSchedulerTest
+if ($LASTEXITCODE -ne 0) {
+    throw "DisplaySyncWakeSchedulerTest failed with exit code $LASTEXITCODE"
+}
+
 & $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.StopSyncPolicyTest
 if ($LASTEXITCODE -ne 0) {
     throw "StopSyncPolicyTest failed with exit code $LASTEXITCODE"
@@ -212,6 +229,16 @@ if ($LASTEXITCODE -ne 0) {
 & $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.shizuku.ShizukuBinderInputRunnerTest
 if ($LASTEXITCODE -ne 0) {
     throw "ShizukuBinderInputRunnerTest failed with exit code $LASTEXITCODE"
+}
+
+& $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.shizuku.ShizukuBinderCommandRunnerTest
+if ($LASTEXITCODE -ne 0) {
+    throw "ShizukuBinderCommandRunnerTest failed with exit code $LASTEXITCODE"
+}
+
+& $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.shizuku.ShizukuU2HttpTest
+if ($LASTEXITCODE -ne 0) {
+    throw "ShizukuU2HttpTest failed with exit code $LASTEXITCODE"
 }
 
 & $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.shizuku.ManagedFdStreamTest

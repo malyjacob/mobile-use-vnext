@@ -20,6 +20,8 @@ public final class ShizukuRulesTest {
         testRawScreenshotArgv();
         binderDumpSpecs();
         binderInputSpecs();
+        binderShellSpecs();
+        systemPropertyWhitelist();
         testProcStatParsing();
         testUuidValidation();
         testShellAndArtifactParameters();
@@ -327,6 +329,7 @@ public final class ShizukuRulesTest {
             {"dumpsys display", "display"},
             {"dumpsys SurfaceFlinger --display-id", "SurfaceFlinger", "--display-id"},
             {"dumpsys activity activities", "activity", "activities"},
+            {"dumpsys activity recents", "activity", "recents"},
             {"dumpsys window displays", "window", "displays"},
         };
         for (String[] c : cases) {
@@ -337,13 +340,73 @@ public final class ShizukuRulesTest {
                     "spec args for " + c[0]);
         }
         for (String rejected : new String[] {null, "", "dumpsys", "dumpsys battery",
-                "dumpsys activity recents",
                 "dumpsys display ", " dumpsys display", "dumpsys  display", "Dumpsys display",
                 "dumpsys display -a", "dumpsys window", "dumpsys activity",
                 "dumpsys activity activities x", "dumpsys SurfaceFlinger",
-                "dumpsys window displays;id"}) {
+                "dumpsys activity recent", "dumpsys window displays;id"}) {
             check(ShizukuServiceRules.resolveBinderDumpSpec(rejected) == null,
                     "dump spec must be rejected: " + rejected);
+        }
+    }
+
+    private static void binderShellSpecs() {
+        String[][] cases = {
+            {"wm size", "window", "false", "size"},
+            {"wm density", "window", "false", "density"},
+            {"am stack list", "activity", "false", "stack", "list"},
+            {"cmd package resolve-activity --brief --user 0 -a android.intent.action.MAIN "
+                    + "-c android.intent.category.LAUNCHER -p com.example.app",
+                    "package", "false", "resolve-activity", "--brief", "--user", "0",
+                    "-a", "android.intent.action.MAIN", "-c",
+                    "android.intent.category.LAUNCHER", "-p", "com.example.app"},
+            {"am start -W --display 0 -n com.example.app/.Main -f 0x18000000",
+                    "activity", "true", "start", "-W", "--display", "0",
+                    "-n", "com.example.app/.Main", "-f", "0x18000000"},
+            {"am task focus 42", "activity", "true", "task", "focus", "42"},
+            {"am stack remove 42", "activity", "true", "stack", "remove", "42"},
+            {"am display move-stack 42 7", "activity", "true", "display", "move-stack",
+                    "42", "7"},
+        };
+        for (String[] c : cases) {
+            ShizukuServiceRules.BinderShellSpec spec =
+                    ShizukuServiceRules.resolveBinderShellSpec(c[0]);
+            check(spec != null && spec.serviceName.equals(c[1]), "shell spec for " + c[0]);
+            check(spec.mutating == Boolean.parseBoolean(c[2]),
+                    "mutation class for " + c[0]);
+            check(Arrays.equals(spec.args(), Arrays.copyOfRange(c, 3, c.length)),
+                    "shell args for " + c[0]);
+        }
+        for (String rejected : new String[] {null, "", "wm", "wm size extra", "wm bad",
+                "am stack", "am stack list extra", "am start", "am start -W --display 0",
+                "am task focus 0", "am task focus 42 extra", "am force-stop --user 0 com.example.app",
+                "am display move-stack 42", "cmd package list packages -U --user 0 com.example.app",
+                "cmd package resolve-activity", "dumpsys display", "input -d 0 tap 1 1",
+                "wm size;id"}) {
+            check(ShizukuServiceRules.resolveBinderShellSpec(rejected) == null,
+                    "shell spec must be rejected: " + rejected);
+        }
+    }
+
+    private static void systemPropertyWhitelist() {
+        check(ShizukuServiceRules.isBootIdCommand("cat /proc/sys/kernel/random/boot_id"),
+                "boot_id exact command");
+        check(!ShizukuServiceRules.isBootIdCommand("cat  /proc/sys/kernel/random/boot_id"),
+                "boot_id double space rejected");
+        String[][] props = {
+            {"getprop ro.product.model", "ro.product.model"},
+            {"getprop ro.build.version.release", "ro.build.version.release"},
+            {"getprop ro.build.version.sdk", "ro.build.version.sdk"},
+            {"getprop ro.serialno", "ro.serialno"},
+        };
+        for (String[] prop : props) {
+            check(prop[1].equals(ShizukuServiceRules.resolveSystemPropertyName(prop[0])),
+                    "property " + prop[0]);
+        }
+        for (String rejected : new String[] {null, "", "getprop", "getprop ro.product.brand",
+                "getprop ro.serialno ", " getprop ro.serialno",
+                "getprop ro.serialno\n", "getprop  ro.serialno"}) {
+            check(ShizukuServiceRules.resolveSystemPropertyName(rejected) == null,
+                    "property must be rejected: " + rejected);
         }
     }
 

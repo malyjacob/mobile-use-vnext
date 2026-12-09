@@ -66,6 +66,9 @@ type fakeDevice struct {
 	launchCalls      int
 	launchTask       *device.Task
 	tasks            []device.Task
+	taskListHook     func()
+	foregroundHook   func()
+	probeHook        func()
 	focusCalls       []int
 	focusErr         error
 	removeCalls      []int
@@ -143,9 +146,13 @@ func (f *fakeDevice) LogicalSize(context.Context) (int, int, int, error) {
 }
 func (f *fakeDevice) ProbeDisplay(_ context.Context, target device.DisplayTarget) (device.DisplayState, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.probeCalls++
+	hook := f.probeHook
 	if target.Primary() {
+		f.mu.Unlock()
+		if hook != nil {
+			hook()
+		}
 		return device.DisplayState{Exists: true, SFID: 1}, nil
 	}
 	sfid := f.sfid
@@ -155,7 +162,12 @@ func (f *fakeDevice) ProbeDisplay(_ context.Context, target device.DisplayTarget
 			f.probeSteps = f.probeSteps[1:]
 		}
 	}
-	return device.DisplayState{Exists: f.displayExists, SFID: sfid}, nil
+	exists := f.displayExists
+	f.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	return device.DisplayState{Exists: exists, SFID: sfid}, nil
 }
 
 // probeCount returns the number of target-display probes.
@@ -191,19 +203,31 @@ func (f *fakeDevice) imageSourceValueLocked() (device.ImageSource, error) {
 }
 func (f *fakeDevice) Foreground(_ context.Context, displayID int) (device.Foreground, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.foreground != nil {
-		return *f.foreground, nil
+	foreground := f.foreground
+	hook := f.foregroundHook
+	f.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	if foreground != nil {
+		return *foreground, nil
 	}
 	return device.Foreground{State: device.ForegroundPresent, Package: "com.example", TaskID: intPtr(42)}, nil
 }
 func (f *fakeDevice) TaskList(context.Context) ([]device.Task, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	if f.taskErr != nil {
-		return nil, f.taskErr
+		err := f.taskErr
+		f.mu.Unlock()
+		return nil, err
 	}
-	return append([]device.Task(nil), f.tasks...), nil
+	tasks := append([]device.Task(nil), f.tasks...)
+	hook := f.taskListHook
+	f.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	return tasks, nil
 }
 func (f *fakeDevice) PrepareShizukuDisplay(context.Context, string, string) error {
 	f.mu.Lock()

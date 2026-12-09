@@ -25,10 +25,14 @@ func displayTarget(display device.Display) device.DisplayTarget {
 
 // waitDisplayExists polls the display identity for a bounded grace period.
 // SurfaceFlinger/DisplayManager can expose a newly created display a moment
-// after the App reports it; a single transient miss is not absence.
+// after the App reports it; a single transient miss is not absence. The first
+// polls use short steps so a fast registration is observed immediately, then
+// the interval settles at 150ms.
 func (e *Engine) waitDisplayExists(ctx context.Context, target device.DisplayTarget,
 	timeout time.Duration) (device.DisplayState, error) {
 	deadline := time.Now().Add(timeout)
+	steps := []time.Duration{40 * time.Millisecond, 80 * time.Millisecond, 150 * time.Millisecond}
+	poll := 0
 	var lastErr error
 	for {
 		probeCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
@@ -41,7 +45,12 @@ func (e *Engine) waitDisplayExists(ctx context.Context, target device.DisplayTar
 		if time.Now().After(deadline) || ctx.Err() != nil {
 			return device.DisplayState{}, lastErr
 		}
-		timer := time.NewTimer(150 * time.Millisecond)
+		step := steps[len(steps)-1]
+		if poll < len(steps) {
+			step = steps[poll]
+		}
+		poll++
+		timer := time.NewTimer(step)
 		select {
 		case <-timer.C:
 		case <-ctx.Done():
@@ -88,6 +97,50 @@ type imageAttempt struct {
 	meta   *protocol.ImageMeta
 	data   []byte
 	err    *protocol.APIError
+}
+
+// imageEncodeOutcome is the single result of one background encode. The
+// goroutine never writes the attempt; the caller applies the outcome only at
+// the aggregation point after every STOP gate.
+type imageEncodeOutcome struct {
+	meta *protocol.ImageMeta
+	data []byte
+	err  error
+}
+
+// awaitImageEncode aggregates the optional background encode. A nil channel
+// (no image, failed read or no encoder) returns immediately. A revoked work or
+// an ended context never waits for the goroutine.
+func (e *Engine) awaitImageEncode(ctx context.Context, work *workState,
+	encodeCh <-chan imageEncodeOutcome, attempt *imageAttempt) bool {
+	if encodeCh == nil {
+		return true
+	}
+	select {
+	case res := <-encodeCh:
+		if e.workRevoked(work) || ctx.Err() != nil {
+			return false
+		}
+		applyImageEncodeOutcome(attempt, res)
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// applyImageEncodeOutcome maps one encode result onto the attempt with the same
+// errors as the synchronous encoder.
+func applyImageEncodeOutcome(attempt *imageAttempt, res imageEncodeOutcome) {
+	if res.err != nil {
+		attempt.err = imageEncodeError(res.err)
+		return
+	}
+	if res.meta == nil || len(res.data) == 0 {
+		attempt.err = protocol.NewError(503, protocol.CodeImageEncode, "图片编码结果为空")
+		return
+	}
+	attempt.meta = res.meta
+	attempt.data = res.data
 }
 
 // visualHint is the lightweight visual classification of one projected public
@@ -188,16 +241,17 @@ func (e *Engine) captureAndPublishWithSettle(ctx context.Context, work *workStat
 	// else is read. The settle loop must not sit between the image read and the
 	// tree read: it would stretch the fixed image/tree span and turn a valid
 	// acquisition into image_stale.
-	policy := e.settlePolicyForWork(phase, work)
-	if explicit != nil {
-		policy = *explicit
-	}
+	policy := e.settlePolicyForSession(phase, work, session, explicit)
 	var (
 		attempt = &imageAttempt{}
 		run     *settleRun
 		tree    *treeAttempt
 		coreErr *protocol.APIError
 	)
+	// encodeCh is non-nil only while one background encode owns the source.
+	// A nil channel means there is no producer (no image, failed read or no
+	// encoder), so the aggregation below never blocks.
+	var encodeCh <-chan imageEncodeOutcome
 	if policy.Enabled {
 		run, coreErr = e.settleCapture(ctx, work, session, phase, policy)
 		if coreErr != nil && coreErr.Code == protocol.CodeStopped {
@@ -206,10 +260,41 @@ func (e *Engine) captureAndPublishWithSettle(ctx context.Context, work *workStat
 		}
 	}
 	if wantImage {
-		var imageErr *protocol.APIError
-		attempt, imageErr = e.readImageForAcquisition(ctx, work, session, phase, probe.SFID)
-		if imageErr != nil {
-			return failedObservation(imageErr, imageFailure(attempt.err), nil), nil, imageErr
+		attempt = e.readImage(ctx, work, phase, probe.SFID)
+		if e.workRevoked(work) || ctx.Err() != nil {
+			return nil, nil, protocol.NewError(409, protocol.CodeStopped, "原会话已撤销")
+		}
+		if attempt.read {
+			// Start the pure-CPU encode before the target verification so the
+			// image surface check and the refreshed tree overlap it. The
+			// goroutine reads only immutable values and never touches engine
+			// state, the attempt or the session.
+			if attempt.err == nil && e.imaging != nil {
+				ch := make(chan imageEncodeOutcome, 1)
+				encodeCh = ch
+				source := attempt.source
+				display := session.Display
+				maxLong := e.cfg.ImageMaxLongSide
+				quality := e.cfg.ImageQuality
+				maxBytes := e.cfg.MaxImageBytes
+				go func() {
+					meta, data, err := e.imaging.Encode(source, display, maxLong, quality, maxBytes)
+					ch <- imageEncodeOutcome{meta: meta, data: data, err: err}
+				}()
+			}
+			targetOK := e.verifyImageTarget(ctx, displayTarget(session.Display), probe.SFID)
+			// A STOP during the verification wins over the surface result: a
+			// canceled probe is not evidence that the target disappeared.
+			if e.workRevoked(work) || ctx.Err() != nil {
+				return nil, nil, protocol.NewError(409, protocol.CodeStopped, "原会话已撤销")
+			}
+			if !targetOK {
+				attempt.meta, attempt.data, attempt.read = nil, nil, false
+				attempt.err = protocol.NewError(503, protocol.CodeImageCapture,
+					"截图期间目标屏幕身份已变化")
+				imageErr := protocol.NewError(503, protocol.CodeDisplayUnavailable, "目标屏幕不可用")
+				return failedObservation(imageErr, imageFailure(attempt.err), nil), nil, imageErr
+			}
 		}
 	}
 	if coreErr == nil {
@@ -219,10 +304,20 @@ func (e *Engine) captureAndPublishWithSettle(ctx context.Context, work *workStat
 			tree, coreErr = e.captureTree(ctx, work, session, phase)
 		}
 	}
+	// STOP and cancellation never wait for the background encode: its buffered
+	// channel lets the goroutine finish and be collected on its own. This check
+	// is unconditional because a canceled captureTree may be mapped to
+	// hierarchy_failed while the context is already done.
+	if e.workRevoked(work) || ctx.Err() != nil ||
+		(coreErr != nil && coreErr.Code == protocol.CodeStopped) {
+		return nil, nil, protocol.NewError(409, protocol.CodeStopped, "原会话已撤销")
+	}
+	if !e.awaitImageEncode(ctx, work, encodeCh, attempt) {
+		return nil, nil, protocol.NewError(409, protocol.CodeStopped, "原会话已撤销")
+	}
 	if tree == nil {
-		// The tree attempt failed. An already read image is still encoded once
-		// and may be returned as read-only material of this acquisition.
-		e.encodeImage(attempt, session)
+		// The tree attempt failed. An already read image may be returned as
+		// read-only material of this acquisition.
 		if attempt.meta != nil {
 			attempt.meta.CapturedAt = formatter.formatSeconds(attempt.source.CapturedAt)
 			attempt.meta.Base64 = base64.StdEncoding.EncodeToString(attempt.data)
@@ -238,10 +333,9 @@ func (e *Engine) captureAndPublishWithSettle(ctx context.Context, work *workStat
 		return failedObservation(coreErr, imageFailure(attempt.err), nil), nil, coreErr
 	}
 
-	// The image is encoded exactly once, after the tree attempt, whatever its
-	// outcome. Only an image read from the verified target surface and close in
-	// time to the tree may be attached.
-	e.encodeImage(attempt, session)
+	// The image was encoded exactly once, in parallel with the tree attempt,
+	// whatever its outcome. Only an image read from the verified target
+	// surface and close in time to the tree may be attached.
 	if attempt.meta != nil {
 		if staleErr := e.staleImage(attempt.source, tree.capture.CapturedAt); staleErr != nil {
 			attempt.meta, attempt.data = nil, nil

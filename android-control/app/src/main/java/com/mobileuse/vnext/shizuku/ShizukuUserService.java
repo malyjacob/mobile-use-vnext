@@ -108,8 +108,26 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
                 }
             });
 
+    private static final ThreadPoolExecutor BINDER_CMD_POOL = new ThreadPoolExecutor(
+            0, 4, 30L, TimeUnit.SECONDS, new SynchronousQueue<Runnable>(), new ThreadFactory() {
+                @Override
+                public Thread newThread(Runnable task) {
+                    Thread thread = new Thread(task, "mu04-binder-cmd");
+                    thread.setDaemon(true);
+                    return thread;
+                }
+            });
+
     private static final ShizukuBinderInputRunner.Clock ELAPSED_CLOCK =
             new ShizukuBinderInputRunner.Clock() {
+                @Override
+                public long elapsedMillis() {
+                    return SystemClock.elapsedRealtime();
+                }
+            };
+
+    private static final ShizukuBinderCommandRunner.Clock COMMAND_CLOCK =
+            new ShizukuBinderCommandRunner.Clock() {
                 @Override
                 public long elapsedMillis() {
                     return SystemClock.elapsedRealtime();
@@ -220,42 +238,42 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
                 closeQuietly(stderr);
                 return RESULT_REJECTED;
             }
-            ShizukuServiceRules.BinderDumpSpec dumpSpec =
-                    ShizukuServiceRules.resolveBinderDumpSpec(arg);
-            if (dumpSpec != null) {
-                long deadline = SystemClock.elapsedRealtime() + timeoutMs;
-                int rc = tryRunBinderDump(dumpSpec, deadline, stdout, stderr);
-                if (rc != FALLBACK_TO_PROCESS) {
-                    return rc;
+            // One absolute budget covers the direct attempt and any bounded
+            // fallback handoff to the process path.
+            long deadline = SystemClock.elapsedRealtime() + timeoutMs;
+            int rc = FALLBACK_TO_PROCESS;
+            String propertyName = ShizukuServiceRules.resolveSystemPropertyName(arg);
+            if (ShizukuServiceRules.isBootIdCommand(arg)) {
+                rc = tryReadBootId(stdout, stderr);
+            } else if (propertyName != null) {
+                rc = tryReadSystemProperty(propertyName, stdout, stderr);
+            } else {
+                ShizukuServiceRules.BinderDumpSpec dumpSpec =
+                        ShizukuServiceRules.resolveBinderDumpSpec(arg);
+                ShizukuServiceRules.BinderInputSpec inputSpec =
+                        ShizukuServiceRules.resolveBinderInputSpec(arg);
+                ShizukuServiceRules.BinderShellSpec shellSpec =
+                        ShizukuServiceRules.resolveBinderShellSpec(arg);
+                if (dumpSpec != null) {
+                    rc = tryRunBinderDump(dumpSpec, deadline, stdout, stderr);
+                } else if (inputSpec != null) {
+                    rc = tryRunBinderInput(inputSpec, deadline, stdout, stderr);
+                } else if (shellSpec != null) {
+                    rc = tryRunBinderShellCommand(shellSpec, deadline, stdout, stderr);
                 }
-                long remaining = deadline - SystemClock.elapsedRealtime();
-                if (remaining <= 0) {
-                    closeQuietly(stdout);
-                    closeQuietly(stderr);
-                    return RESULT_UNKNOWN;
-                }
-                timeoutMs = (int) remaining;
             }
-            ShizukuServiceRules.BinderInputSpec inputSpec =
-                    ShizukuServiceRules.resolveBinderInputSpec(arg);
-            if (inputSpec != null) {
-                long deadline = SystemClock.elapsedRealtime() + timeoutMs;
-                int rc = tryRunBinderInput(inputSpec, deadline, stdout, stderr);
-                if (rc != FALLBACK_TO_PROCESS) {
-                    return rc;
-                }
-                // A pre-dispatch rejection may still run the original process
-                // with whatever budget remains. Crossing the remote boundary
-                // never falls back here.
-                long remaining = deadline - SystemClock.elapsedRealtime();
-                if (remaining <= 0) {
-                    closeQuietly(stdout);
-                    closeQuietly(stderr);
-                    return RESULT_UNKNOWN;
-                }
-                timeoutMs = (int) remaining;
+            if (rc != FALLBACK_TO_PROCESS) {
+                return rc;
             }
-            return runProcess(new ProcessBuilder(argv), timeoutMs, stdout, stderr,
+            // A direct path that provably never touched the caller's streams
+            // may still run the original process with the remaining budget.
+            long remaining = deadline - SystemClock.elapsedRealtime();
+            if (remaining <= 0) {
+                closeQuietly(stdout);
+                closeQuietly(stderr);
+                return RESULT_UNKNOWN;
+            }
+            return runProcess(new ProcessBuilder(argv), (int) remaining, stdout, stderr,
                     STDOUT_LIMIT, STDERR_LIMIT, false, RESULT_UNKNOWN);
         }
         if ("screenshot".equals(kind)) {
@@ -869,8 +887,252 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
         }
     }
 
-    private static Method resolveBinderShellCommandMethod() {
-        if (!binderShellCommandResolved) {
+    // --------------------------------------------------- direct binder shell
+
+    /**
+     * Runs one whitelisted {@code wm}/{@code am}/{@code cmd package} command as
+     * a direct {@code IBinder.shellCommand}. A write call that crossed the
+     * remote boundary never falls back; only a call that provably failed
+     * before the invoke returns FALLBACK_TO_PROCESS.
+     */
+    private int tryRunBinderShellCommand(ShizukuServiceRules.BinderShellSpec spec,
+            long deadline, ParcelFileDescriptor stdoutPfd, ParcelFileDescriptor stderrPfd) {
+        IBinder binder = resolveSystemService(spec.serviceName);
+        Method shellCommandMethod = resolveBinderShellCommandMethod();
+        if (binder == null || shellCommandMethod == null) {
+            return FALLBACK_TO_PROCESS;
+        }
+        ParcelFileDescriptor devNullPfd;
+        try {
+            devNullPfd = ParcelFileDescriptor.open(new File("/dev/null"),
+                    ParcelFileDescriptor.MODE_READ_WRITE);
+        } catch (IOException | SecurityException e) {
+            return FALLBACK_TO_PROCESS;
+        }
+
+        ParcelFileDescriptor[] outPipe = null;
+        ParcelFileDescriptor[] errPipe = null;
+        ByteCountingDrain outDrain = null;
+        ByteCountingDrain errDrain = null;
+        boolean devNullTransferred = false;
+        boolean writeEndsTransferred = false;
+        boolean keepExternalPfds = false;
+        try {
+            try {
+                outPipe = ParcelFileDescriptor.createPipe();
+            } catch (IOException e) {
+                // No caller stream was touched, so the process fallback may
+                // still write its output and result.
+                keepExternalPfds = true;
+                return FALLBACK_TO_PROCESS;
+            }
+            try {
+                errPipe = ParcelFileDescriptor.createPipe();
+            } catch (IOException e) {
+                closeQuietly(outPipe[0]);
+                closeQuietly(outPipe[1]);
+                keepExternalPfds = true;
+                return FALLBACK_TO_PROCESS;
+            }
+
+            final ShizukuBinderCommandRunner runner =
+                    new ShizukuBinderCommandRunner(COMMAND_CLOCK);
+            ResultReceiver receiver = new ResultReceiver(null) {
+                @Override
+                protected void onReceiveResult(int resultCode, Bundle resultData) {
+                    runner.onResultCode(resultCode);
+                }
+            };
+            outDrain = new ByteCountingDrain(outPipe[0].getFileDescriptor(),
+                    stdoutPfd.getFileDescriptor(), STDOUT_LIMIT, runner, true);
+            errDrain = new ByteCountingDrain(errPipe[0].getFileDescriptor(),
+                    stderrPfd.getFileDescriptor(), STDERR_LIMIT, runner, false);
+            boolean outSubmitted = false;
+            boolean errSubmitted = false;
+            try {
+                IO_POOL.execute(outDrain);
+                outSubmitted = true;
+                IO_POOL.execute(errDrain);
+                errSubmitted = true;
+            } catch (RejectedExecutionException e) {
+                // The process fallback also depends on IO_POOL; an exhausted
+                // pool cannot be retried safely.
+                closeQuietly(outPipe[1]);
+                closeQuietly(errPipe[1]);
+                closeQuietly(outPipe[0]);
+                closeQuietly(errPipe[0]);
+                long cleanupDeadline = Math.min(deadline,
+                        SystemClock.elapsedRealtime() + 500L);
+                if (outSubmitted) {
+                    outDrain.awaitDone(Math.max(0L,
+                            cleanupDeadline - SystemClock.elapsedRealtime()));
+                }
+                if (errSubmitted) {
+                    errDrain.awaitDone(Math.max(0L,
+                            cleanupDeadline - SystemClock.elapsedRealtime()));
+                }
+                return RESULT_UNKNOWN;
+            }
+
+            BinderShellTask shellTask = new BinderShellTask(binder, shellCommandMethod,
+                    devNullPfd, outPipe[1], errPipe[1], spec.args(), receiver, runner, deadline);
+            try {
+                BINDER_CMD_POOL.execute(shellTask);
+            } catch (RejectedExecutionException e) {
+                closeQuietly(devNullPfd);
+                closeQuietly(outPipe[1]);
+                closeQuietly(errPipe[1]);
+                closeQuietly(outPipe[0]);
+                closeQuietly(errPipe[0]);
+                long cleanupDeadline = Math.min(deadline,
+                        SystemClock.elapsedRealtime() + 500L);
+                outDrain.awaitDone(Math.max(0L,
+                        cleanupDeadline - SystemClock.elapsedRealtime()));
+                errDrain.awaitDone(Math.max(0L,
+                        cleanupDeadline - SystemClock.elapsedRealtime()));
+                long remaining = deadline - SystemClock.elapsedRealtime();
+                if (remaining > 0 && !outDrain.writeAttempted && !errDrain.writeAttempted) {
+                    keepExternalPfds = true;
+                    return FALLBACK_TO_PROCESS;
+                }
+                return RESULT_UNKNOWN;
+            }
+            // The task now exclusively owns the /dev/null descriptor and both
+            // write ends; the caller keeps only the two read ends.
+            devNullTransferred = true;
+            writeEndsTransferred = true;
+
+            int outcome = runner.awaitTerminal(deadline, spec.mutating);
+            switch (outcome) {
+                case ShizukuBinderCommandRunner.OUTCOME_COMPLETED:
+                    return ShizukuBinderCommandRunner.normalizeShellExitCode(
+                            runner.resultCode());
+                case ShizukuBinderCommandRunner.OUTCOME_PRE_DISPATCH_FAILED:
+                case ShizukuBinderCommandRunner.OUTCOME_READONLY_FALLBACK:
+                    keepExternalPfds = true;
+                    return FALLBACK_TO_PROCESS;
+                case ShizukuBinderCommandRunner.OUTCOME_OVERFLOW:
+                    return RESULT_OVERFLOW;
+                default:
+                    return RESULT_UNKNOWN;
+            }
+        } finally {
+            if (outPipe != null) {
+                closeQuietly(outPipe[0]);
+            }
+            if (errPipe != null) {
+                closeQuietly(errPipe[0]);
+            }
+            if (!writeEndsTransferred) {
+                if (outPipe != null) {
+                    closeQuietly(outPipe[1]);
+                }
+                if (errPipe != null) {
+                    closeQuietly(errPipe[1]);
+                }
+            }
+            if (!devNullTransferred) {
+                closeQuietly(devNullPfd);
+            }
+            if (!keepExternalPfds) {
+                closeQuietly(stdoutPfd);
+                closeQuietly(stderrPfd);
+            }
+        }
+    }
+
+    /**
+     * Reads the boot identity in-process. The bounded read happens before any
+     * caller stream is touched, so a local read failure can still fall back.
+     */
+    private int tryReadBootId(ParcelFileDescriptor stdoutPfd, ParcelFileDescriptor stderrPfd) {
+        byte[] value = new byte[129];
+        int length = 0;
+        try (FileInputStream input = new FileInputStream("/proc/sys/kernel/random/boot_id")) {
+            while (length < value.length) {
+                int read = input.read(value, length, value.length - length);
+                if (read < 0) {
+                    break;
+                }
+                length += read;
+            }
+        } catch (IOException | RuntimeException e) {
+            return FALLBACK_TO_PROCESS;
+        }
+        if (length < 1 || length > 128) {
+            return FALLBACK_TO_PROCESS;
+        }
+        try {
+            writeExternal(stdoutPfd, value, length);
+        } catch (IOException | RuntimeException e) {
+            closeQuietly(stdoutPfd);
+            closeQuietly(stderrPfd);
+            return RESULT_UNKNOWN;
+        }
+        closeQuietly(stderrPfd);
+        return 0;
+    }
+
+    /**
+     * Reads one of the four fixed identity properties in-process. An empty,
+     * malformed or reflective failure happens before any caller stream is
+     * touched and falls back; a write failure is a terminal unknown.
+     */
+    private int tryReadSystemProperty(String name, ParcelFileDescriptor stdoutPfd,
+            ParcelFileDescriptor stderrPfd) {
+        String value;
+        long identity = Binder.clearCallingIdentity();
+        try {
+            Class<?> propertiesClass = Class.forName("android.os.SystemProperties");
+            Method get = propertiesClass.getMethod("get", String.class, String.class);
+            Object result = get.invoke(null, name, "");
+            if (!(result instanceof String)) {
+                return FALLBACK_TO_PROCESS;
+            }
+            value = (String) result;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            return FALLBACK_TO_PROCESS;
+        } finally {
+            Binder.restoreCallingIdentity(identity);
+        }
+        if (value == null || value.isEmpty()
+                || value.indexOf('\0') >= 0 || value.indexOf('\n') >= 0
+                || value.indexOf('\r') >= 0) {
+            return FALLBACK_TO_PROCESS;
+        }
+        byte[] text = value.getBytes(StandardCharsets.UTF_8);
+        if (text.length > 1024) {
+            return FALLBACK_TO_PROCESS;
+        }
+        byte[] payload = new byte[text.length + 1];
+        System.arraycopy(text, 0, payload, 0, text.length);
+        payload[text.length] = '\n';
+        try {
+            writeExternal(stdoutPfd, payload, payload.length);
+        } catch (IOException | RuntimeException e) {
+            closeQuietly(stdoutPfd);
+            closeQuietly(stderrPfd);
+            return RESULT_UNKNOWN;
+        }
+        closeQuietly(stderrPfd);
+        return 0;
+    }
+
+    private static void writeExternal(ParcelFileDescriptor pfd, byte[] bytes, int length)
+            throws IOException {
+        // The auto-close stream owns the descriptor and closes it even when the
+        // write fails.
+        ParcelFileDescriptor.AutoCloseOutputStream output =
+                new ParcelFileDescriptor.AutoCloseOutputStream(pfd);
+        try {
+            output.write(bytes, 0, length);
+            output.flush();
+        } finally {
+            output.close();
+        }
+    }
+
+    private static Method resolveBinderShellCommandMethod() {        if (!binderShellCommandResolved) {
             synchronized (ShizukuUserService.class) {
                 if (!binderShellCommandResolved) {
                     Method resolved = null;
@@ -971,29 +1233,135 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
         }
     }
 
+    private static final class BinderShellTask implements Runnable {
+        private static final int SIGNAL_NONE = 0;
+        private static final int SIGNAL_PRE_DISPATCH_FAILED = 1;
+        private static final int SIGNAL_CALL_FAILED = 2;
+        private static final int SIGNAL_INVOKE_RETURNED = 3;
+
+        private final IBinder binder;
+        private final Method shellCommandMethod;
+        private final ParcelFileDescriptor devNullPfd;
+        private final ParcelFileDescriptor stdoutWritePfd;
+        private final ParcelFileDescriptor stderrWritePfd;
+        private final String[] args;
+        private final ResultReceiver resultReceiver;
+        private final ShizukuBinderCommandRunner runner;
+        private final long deadline;
+
+        BinderShellTask(IBinder binder, Method shellCommandMethod,
+                ParcelFileDescriptor devNullPfd, ParcelFileDescriptor stdoutWritePfd,
+                ParcelFileDescriptor stderrWritePfd, String[] args,
+                ResultReceiver resultReceiver, ShizukuBinderCommandRunner runner,
+                long deadline) {
+            this.binder = binder;
+            this.shellCommandMethod = shellCommandMethod;
+            this.devNullPfd = devNullPfd;
+            this.stdoutWritePfd = stdoutWritePfd;
+            this.stderrWritePfd = stderrWritePfd;
+            this.args = args;
+            this.resultReceiver = resultReceiver;
+            this.runner = runner;
+            this.deadline = deadline;
+        }
+
+        @Override
+        public void run() {
+            long identity = Binder.clearCallingIdentity();
+            int signal = SIGNAL_NONE;
+            boolean published = false;
+            try {
+                // A worker that starts after the caller already timed out or
+                // interrupted must not dispatch a late command.
+                if (!runner.beginInvoke(deadline)) {
+                    return;
+                }
+                FileDescriptor devNull = devNullPfd.getFileDescriptor();
+                try {
+                    shellCommandMethod.invoke(binder, devNull,
+                            stdoutWritePfd.getFileDescriptor(),
+                            stderrWritePfd.getFileDescriptor(), args, null, resultReceiver);
+                    signal = SIGNAL_INVOKE_RETURNED;
+                } catch (IllegalAccessException | IllegalArgumentException e) {
+                    // Raised by the local reflective entry before any remote
+                    // transaction exists.
+                    signal = SIGNAL_PRE_DISPATCH_FAILED;
+                } catch (InvocationTargetException e) {
+                    // A remote exception proves nothing about whether the
+                    // command already executed. Never fall back.
+                    signal = SIGNAL_CALL_FAILED;
+                } catch (Throwable t) {
+                    signal = SIGNAL_CALL_FAILED;
+                }
+                publishRunnerSignal(runner, signal);
+                published = true;
+            } finally {
+                Binder.restoreCallingIdentity(identity);
+                closeQuietly(devNullPfd);
+                // Closing both write ends sends EOF to the two drains. The task
+                // is their only owner.
+                closeQuietly(stdoutWritePfd);
+                closeQuietly(stderrWritePfd);
+                Thread.interrupted();
+                if (!published && signal != SIGNAL_NONE) {
+                    publishRunnerSignal(runner, signal);
+                }
+            }
+        }
+
+        private static void publishRunnerSignal(ShizukuBinderCommandRunner runner, int signal) {
+            if (signal == SIGNAL_PRE_DISPATCH_FAILED) {
+                runner.onPreDispatchFailed();
+            } else if (signal == SIGNAL_CALL_FAILED) {
+                runner.onCallFailed();
+            } else if (signal == SIGNAL_INVOKE_RETURNED) {
+                runner.onInvokeReturned();
+            }
+        }
+    }
+
     private static final class ByteCountingDrain implements Runnable {
         private final FileInputStream input;
         private final FileOutputStream output;
         private final int limit;
         private final CountDownLatch wakeLatch;
         private final CountDownLatch done = new CountDownLatch(1);
+        private final ShizukuBinderCommandRunner runner;
+        private final boolean stdoutSide;
 
         volatile long bytesWritten;
         volatile boolean overflow;
         volatile boolean failed;
+        volatile boolean writeAttempted;
 
         ByteCountingDrain(FileDescriptor inputFd, FileDescriptor outputFd, int limit,
                 CountDownLatch wakeLatch) {
-            // Non-owning wrappers: tryRunBinderDump owns pipe[0] and stdoutPfd.
+            this(inputFd, outputFd, limit, wakeLatch, null, true);
+        }
+
+        ByteCountingDrain(FileDescriptor inputFd, FileDescriptor outputFd, int limit,
+                ShizukuBinderCommandRunner runner, boolean stdoutSide) {
+            this(inputFd, outputFd, limit, null, runner, stdoutSide);
+        }
+
+        private ByteCountingDrain(FileDescriptor inputFd, FileDescriptor outputFd, int limit,
+                CountDownLatch wakeLatch, ShizukuBinderCommandRunner runner,
+                boolean stdoutSide) {
+            // Non-owning wrappers: the caller owns both pipe ends and the
+            // external descriptor.
             this.input = new FileInputStream(inputFd);
             this.output = new FileOutputStream(outputFd);
             this.limit = limit;
             this.wakeLatch = wakeLatch;
+            this.runner = runner;
+            this.stdoutSide = stdoutSide;
         }
 
         @Override
         public void run() {
             long total = 0L;
+            boolean streamFailed = false;
+            boolean streamOverflow = false;
             byte[] buffer = new byte[64 << 10];
             try {
                 while (true) {
@@ -1006,9 +1374,16 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
                     }
                     if (total + read > limit) {
                         overflow = true;
-                        wakeLatch.countDown();
+                        streamOverflow = true;
+                        if (wakeLatch != null) {
+                            wakeLatch.countDown();
+                        }
+                        if (runner != null) {
+                            runner.onOverflow();
+                        }
                         break;
                     }
+                    writeAttempted = true;
                     output.write(buffer, 0, read);
                     total += read;
                     bytesWritten = total;
@@ -1018,8 +1393,16 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
                 }
             } catch (IOException | RuntimeException e) {
                 failed = true;
+                streamFailed = true;
             } finally {
                 Thread.interrupted();
+                if (runner != null) {
+                    if (stdoutSide) {
+                        runner.onStdoutDone(streamFailed, streamOverflow, writeAttempted);
+                    } else {
+                        runner.onStderrDone(streamFailed, streamOverflow, writeAttempted);
+                    }
+                }
                 done.countDown();
             }
         }

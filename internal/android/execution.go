@@ -16,6 +16,14 @@ var bootIDPattern = regexp.MustCompile(
 	`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`,
 )
 
+// receiptCapabilityEnsurer is the optional same-generation fast path. An
+// executor that implements it may skip a repeated proof when the current
+// generation already passed one; an executor without it keeps the explicit
+// VerifyReceiptCapability behavior.
+type receiptCapabilityEnsurer interface {
+	EnsureReceiptCapability(ctx context.Context) error
+}
+
 // ExecutionIdentity verifies the input transport and returns the private
 // identity needed to recognize a later Android boot. Raw values are returned
 // only as device facts and are never included in errors or logs.
@@ -23,7 +31,12 @@ func (d *Device) ExecutionIdentity(ctx context.Context) (device.BootIdentity, er
 	if d == nil {
 		return device.BootIdentity{}, errNilDevice
 	}
-	if err := d.executor().VerifyReceiptCapability(ctx); err != nil {
+	executor := d.executor()
+	if ensurer, ok := executor.(receiptCapabilityEnsurer); ok {
+		if err := ensurer.EnsureReceiptCapability(ctx); err != nil {
+			return device.BootIdentity{}, err
+		}
+	} else if err := executor.VerifyReceiptCapability(ctx); err != nil {
 		return device.BootIdentity{}, err
 	}
 

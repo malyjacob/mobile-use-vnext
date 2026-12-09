@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -43,6 +44,120 @@ type rpcError struct {
 
 // rpcResultError is a stable classification of one JSON-RPC error payload.
 var errRPCMalformed = newErr(CodeRPC, "the server response is not a JSON-RPC result", nil)
+
+// fetchHierarchy reads one target display's hierarchy as raw UTF-8 XML from
+// the display-scoped endpoint. The call is bounded by min(the caller's
+// deadline, now + timeout) and snapshots one endpoint generation. The only
+// compatibility fallback is a direct 404 (an older wrapper without
+// /hierarchy): it reuses the same tightened context and endpoint snapshot for
+// the original JSON-RPC method. Every other status, redirect, transport
+// failure or cancellation is returned as a controlled error.
+func (d *Device) fetchHierarchy(ctx context.Context, displayID int, compressed bool,
+	maxDepth int, timeout time.Duration,
+) ([]byte, error) {
+	if d == nil {
+		return nil, errNilDevice
+	}
+	if ctx == nil {
+		return nil, errContextEnded
+	}
+	if displayID < 0 || maxDepth < 1 {
+		return nil, newErr(CodeInvalidArgs, "invalid hierarchy target", nil)
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	target, err := d.rpcTarget(ctx)
+	if err != nil {
+		return nil, err
+	}
+	compressedValue := "0"
+	if compressed {
+		compressedValue = "1"
+	}
+	url := strings.TrimSuffix(target.base, "/") + "/hierarchy?display=" +
+		strconv.Itoa(displayID) + "&compressed=" + compressedValue +
+		"&max_depth=" + strconv.Itoa(maxDepth)
+	request, requestErr := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if requestErr != nil {
+		return nil, newErr(CodeInvalidArgs, "the hierarchy request could not be built", nil)
+	}
+	request.Header.Set("Accept-Encoding", "")
+	request.Header.Set("User-Agent", "mobile-use-vnext")
+	setBearer(request, target.bearer)
+
+	client := withShortTransport(d.client, timeout)
+	response, doErr := client.Do(request)
+	if doErr != nil {
+		return nil, rpcTransportError(ctx, doErr)
+	}
+	defer func() {
+		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
+		_ = response.Body.Close()
+	}()
+	if response.StatusCode == http.StatusNotFound && ctx.Err() == nil {
+		remaining := time.Until(rpcDeadline(ctx))
+		if remaining <= 0 {
+			return nil, newErr(CodeCancelled, "the operation was cancelled", ctx.Err())
+		}
+		raw, rpcErr := d.rpcWith(ctx, d.client, target, "dumpWindowHierarchy",
+			[]any{compressed, maxDepth}, remaining)
+		if rpcErr != nil {
+			return nil, rpcErr
+		}
+		xml, ok := raw.(string)
+		if !ok || xml == "" {
+			return nil, newErr(CodeHierarchy, "the hierarchy response is unusable", nil)
+		}
+		return []byte(xml), nil
+	}
+	if response.StatusCode != http.StatusOK {
+		if response.StatusCode == http.StatusInternalServerError {
+			return nil, classifyHierarchyFailure(response.Body)
+		}
+		return nil, newErr(CodeRPC, "the server rejected the hierarchy request", nil)
+	}
+	payload, readErr := io.ReadAll(io.LimitReader(response.Body, maxRPCResponse+1))
+	if readErr != nil {
+		return nil, rpcTransportError(ctx, readErr)
+	}
+	if len(payload) > maxRPCResponse {
+		return nil, newErr(CodeRPC, "the server response is too large", nil)
+	}
+	if len(payload) == 0 {
+		return nil, newErr(CodeHierarchy, "the hierarchy response is unusable", nil)
+	}
+	// The display-scoped endpoint must return the pinned hierarchy document.
+	// Any other well-formed XML root would otherwise be mistaken for a legal
+	// empty screen by the fallback-compatible parser.
+	if rootElementName(payload) != "hierarchy" {
+		return nil, newErr(CodeHierarchy, "the hierarchy response is unusable", nil)
+	}
+	return payload, nil
+}
+
+// rpcDeadline returns the effective deadline of a call context.
+func rpcDeadline(ctx context.Context) time.Time {
+	if deadline, ok := ctx.Deadline(); ok {
+		return deadline
+	}
+	return time.Now()
+}
+
+// classifyHierarchyFailure reads the controlled error category of a 500
+// hierarchy response. The body is never retained or surfaced.
+func classifyHierarchyFailure(body io.Reader) error {
+	payload, err := io.ReadAll(io.LimitReader(body, 4096))
+	if err != nil || len(payload) == 0 {
+		return newErr(CodeRPC, "the server returned an error", nil)
+	}
+	var envelope struct {
+		Error *rpcError `json:"error"`
+	}
+	if decodeErr := json.Unmarshal(payload, &envelope); decodeErr != nil || envelope.Error == nil {
+		return newErr(CodeRPC, "the server returned an error", nil)
+	}
+	return classifyRPCError(envelope.Error)
+}
 
 // rpc sends one method call and returns its decoded result. It never retries:
 // a lost response is an uncertain outcome for the caller to record.

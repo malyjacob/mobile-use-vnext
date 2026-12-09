@@ -64,6 +64,15 @@ final class AppShizukuBridge implements Runnable {
     private final SelfDeployLog log;
     private final Runnable permissionDenied;
     private final SelfDeployShizuku.DisplayPreparation displayPreparation;
+    private final DisplayPreparedListener displayPrepared;
+
+    /**
+     * Receives one preparation notification only after the ok reply was
+     * flushed to the Go peer. It runs on the preparation thread.
+     */
+    interface DisplayPreparedListener {
+        void onDisplayPrepared(String createCommandId, long preparationEpoch);
+    }
 
     private final Object stateLock = new Object();
     private final Set<LocalSocket> activeSockets =
@@ -79,7 +88,8 @@ final class AppShizukuBridge implements Runnable {
 
     AppShizukuBridge(String socketPath, String bridgeToken, ShizukuUserServiceSession session,
             int expectedUid, SelfDeployLog log, Runnable permissionDenied,
-            SelfDeployShizuku.DisplayPreparation displayPreparation) {
+            SelfDeployShizuku.DisplayPreparation displayPreparation,
+            DisplayPreparedListener displayPrepared) {
         this.socketPath = socketPath;
         this.bridgeToken = bridgeToken;
         this.session = session;
@@ -87,6 +97,7 @@ final class AppShizukuBridge implements Runnable {
         this.log = log;
         this.permissionDenied = permissionDenied;
         this.displayPreparation = displayPreparation;
+        this.displayPrepared = displayPrepared;
         this.thread.setDaemon(true);
         this.calls = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
                 new ArrayBlockingQueue<Runnable>(1), new ThreadFactory() {
@@ -379,6 +390,17 @@ final class AppShizukuBridge implements Runnable {
                     writeReply(output, result, linkGeneration, requestId);
                     keepPrepared = uid == expectedUid;
                     log.record("display_prepare_reply", requestId, result.status);
+                    if (keepPrepared && displayPrepared != null && displayPreparation != null) {
+                        // The ok reply is already flushed; only now may the
+                        // control service wake a sync. A discarded or raced
+                        // preparation reports no live epoch and is ignored.
+                        long preparationEpoch =
+                                displayPreparation.preparedDisplayEpoch(createCommand);
+                        if (preparationEpoch >= 0L) {
+                            displayPrepared.onDisplayPrepared(
+                                    createCommand, preparationEpoch);
+                        }
+                    }
                 } catch (Throwable error) {
                     log.record("display_prepare_failed", requestId, null);
                 } finally {

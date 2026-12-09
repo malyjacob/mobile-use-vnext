@@ -22,8 +22,6 @@ import static com.mobileuse.vnext.shizuku.ShizukuHierarchyXml.invokeUnwrapped;
  * {@code AutomatorServiceImpl}.
  */
 final class ShizukuHierarchyDumper implements ShizukuHierarchyXml.DisplayTextService {
-    private static final AndroidNodeAdapter ADAPTER = new AndroidNodeAdapter();
-
     private final Object wrapper;
     private final Method setCompressed;
     private final Object uiDevice;
@@ -93,7 +91,23 @@ final class ShizukuHierarchyDumper implements ShizukuHierarchyXml.DisplayTextSer
                 description, bounds, width, height, text);
     }
 
+    /** Full-screen dump used by the JSON-RPC compatibility path. */
     String dumpWindowHierarchy(boolean compressed, int maxDepth) throws Throwable {
+        return dumpWindowHierarchyForDisplay(compressed, maxDepth, null);
+    }
+
+    /**
+     * Dumps one target display. With a non-null {@code targetDisplayId} on
+     * SDK 30+, only the active root that belongs to that display and the
+     * windows of that display are serialized; every other screen's node tree
+     * never leaves the device. A null target keeps the historical all-display
+     * behavior for the JSON-RPC path.
+     *
+     * <p>Window metadata is cached for the duration of this one dump only. No
+     * window object, node or geometry survives the call.</p>
+     */
+    String dumpWindowHierarchyForDisplay(boolean compressed, int maxDepth,
+            Integer targetDisplayId) throws Throwable {
         invokeUnwrapped(setCompressed, wrapper, compressed);
         invokeUnwrapped(waitForIdle, uiDevice);
         UiAutomation automation = requireUiAutomation();
@@ -101,31 +115,38 @@ final class ShizukuHierarchyDumper implements ShizukuHierarchyXml.DisplayTextSer
         int width = (Integer) invokeUnwrapped(getDisplayWidth, uiDevice);
         int height = (Integer) invokeUnwrapped(getDisplayHeight, uiDevice);
 
+        ShizukuHierarchyXml.WindowMetaCache windowCache = new ShizukuHierarchyXml.WindowMetaCache();
         Set<AccessibilityNodeInfo> roots = new LinkedHashSet<>();
         try {
-            addRoot(roots, automation.getRootInActiveWindow());
-            if (Build.VERSION.SDK_INT >= 30) {
-                SparseArray<List<AccessibilityWindowInfo>> displays = automation.getWindowsOnAllDisplays();
-                if (displays != null) {
-                    try {
-                        for (int i = 0; i < displays.size(); i++) {
-                            collectRoots(roots, displays.valueAt(i));
-                        }
-                    } finally {
-                        for (int i = 0; i < displays.size(); i++) {
-                            recycleWindows(displays.valueAt(i));
+            if (Build.VERSION.SDK_INT >= 30 && targetDisplayId != null) {
+                dumpTargetDisplay(automation, targetDisplayId, roots, windowCache);
+            } else {
+                addRoot(roots, automation.getRootInActiveWindow());
+                if (Build.VERSION.SDK_INT >= 30) {
+                    SparseArray<List<AccessibilityWindowInfo>> displays =
+                            automation.getWindowsOnAllDisplays();
+                    if (displays != null) {
+                        try {
+                            for (int i = 0; i < displays.size(); i++) {
+                                collectRoots(roots, displays.valueAt(i), windowCache);
+                            }
+                        } finally {
+                            for (int i = 0; i < displays.size(); i++) {
+                                recycleWindows(displays.valueAt(i));
+                            }
                         }
                     }
-                }
-            } else if (Build.VERSION.SDK_INT >= 21) {
-                List<AccessibilityWindowInfo> windows = automation.getWindows();
-                try {
-                    collectRoots(roots, windows);
-                } finally {
-                    recycleWindows(windows);
+                } else if (Build.VERSION.SDK_INT >= 21) {
+                    List<AccessibilityWindowInfo> windows = automation.getWindows();
+                    try {
+                        collectRoots(roots, windows, windowCache);
+                    } finally {
+                        recycleWindows(windows);
+                    }
                 }
             }
-            return ShizukuHierarchyXml.dumpHierarchy(rotation, width, height, maxDepth, roots, ADAPTER);
+            return ShizukuHierarchyXml.dumpHierarchy(rotation, width, height, maxDepth, roots,
+                    new AndroidNodeAdapter(windowCache));
         } finally {
             for (AccessibilityNodeInfo root : roots) {
                 root.recycle();
@@ -133,11 +154,78 @@ final class ShizukuHierarchyDumper implements ShizukuHierarchyXml.DisplayTextSer
         }
     }
 
+    /**
+     * Collects the roots of exactly one display. The active root is admitted
+     * only when its window provably belongs to the target display; a display
+     * without a window list and without such a root is a legal empty screen,
+     * but an unavailable window listing is an error.
+     */
+    private static void dumpTargetDisplay(UiAutomation automation, int targetDisplayId,
+            Set<AccessibilityNodeInfo> roots, ShizukuHierarchyXml.WindowMetaCache windowCache) {
+        SparseArray<List<AccessibilityWindowInfo>> displays = automation.getWindowsOnAllDisplays();
+        if (displays == null) {
+            // Never fabricate a legal empty screen from a missing listing.
+            throw new IllegalStateException("windows unavailable");
+        }
+        try {
+            AccessibilityNodeInfo active = automation.getRootInActiveWindow();
+            if (active != null) {
+                boolean accepted = false;
+                AccessibilityWindowInfo window = null;
+                try {
+                    window = active.getWindow();
+                    boolean belongs = targetDisplayId == 0
+                            ? (window == null || window.getDisplayId() == 0)
+                            : (window != null && window.getDisplayId() == targetDisplayId);
+                    if (belongs) {
+                        if (window != null && active.getWindowId() != -1) {
+                            windowCache.put(active.getWindowId(), metaOf(window));
+                        }
+                        addRoot(roots, active);
+                        accepted = true;
+                    }
+                } finally {
+                    if (window != null) {
+                        window.recycle();
+                    }
+                    if (!accepted) {
+                        active.recycle();
+                    }
+                }
+            }
+            List<AccessibilityWindowInfo> windows = displays.get(targetDisplayId);
+            if (windows != null) {
+                for (AccessibilityWindowInfo window : windows) {
+                    if (window == null) {
+                        continue;
+                    }
+                    windowCache.put(window.getId(), metaOf(window));
+                    addRoot(roots, window.getRoot());
+                }
+            }
+        } finally {
+            for (int i = 0; i < displays.size(); i++) {
+                recycleWindows(displays.valueAt(i));
+            }
+        }
+    }
+
+    private static ShizukuHierarchyXml.WindowMeta metaOf(AccessibilityWindowInfo window) {
+        Rect rect = new Rect();
+        window.getBoundsInScreen(rect);
+        return new ShizukuHierarchyXml.WindowMeta(window.getDisplayId(),
+                new int[] {rect.left, rect.top, rect.right, rect.bottom});
+    }
+
     private static void collectRoots(Set<AccessibilityNodeInfo> roots,
-            List<AccessibilityWindowInfo> windows) {
+            List<AccessibilityWindowInfo> windows,
+            ShizukuHierarchyXml.WindowMetaCache windowCache) {
         if (windows != null) {
             for (AccessibilityWindowInfo window : windows) {
                 if (window != null) {
+                    if (windowCache != null) {
+                        windowCache.put(window.getId(), metaOf(window));
+                    }
                     addRoot(roots, window.getRoot());
                 }
             }
@@ -162,6 +250,12 @@ final class ShizukuHierarchyDumper implements ShizukuHierarchyXml.DisplayTextSer
 
     private static final class AndroidNodeAdapter
             implements ShizukuHierarchyXml.NodeAdapter<AccessibilityNodeInfo> {
+        private final ShizukuHierarchyXml.WindowMetaCache windowCache;
+
+        AndroidNodeAdapter(ShizukuHierarchyXml.WindowMetaCache windowCache) {
+            this.windowCache = windowCache;
+        }
+
         @Override
         public ShizukuHierarchyXml.Attributes attributes(AccessibilityNodeInfo node) {
             ShizukuHierarchyXml.Attributes attrs = new ShizukuHierarchyXml.Attributes();
@@ -198,19 +292,37 @@ final class ShizukuHierarchyDumper implements ShizukuHierarchyXml.DisplayTextSer
             node.getBoundsInScreen(rect);
             attrs.bounds = coordinates(rect);
             if (Build.VERSION.SDK_INT >= 21) {
-                AccessibilityWindowInfo window = node.getWindow();
-                try {
-                    if (Build.VERSION.SDK_INT >= 30) {
-                        attrs.displayId = window == null ? 0 : window.getDisplayId();
-                    }
-                    if (window != null) {
-                        window.getBoundsInScreen(rect);
-                        attrs.windowBounds = coordinates(rect);
-                    }
-                } finally {
-                    if (window != null) {
-                        window.recycle();
-                    }
+                final AccessibilityNodeInfo owner = node;
+                ShizukuHierarchyXml.WindowMeta meta = ShizukuHierarchyXml.lookupWindow(
+                        windowCache, node.getWindowId(),
+                        new ShizukuHierarchyXml.WindowReader<AccessibilityWindowInfo>() {
+                            @Override
+                            public AccessibilityWindowInfo read() {
+                                return owner.getWindow();
+                            }
+
+                            @Override
+                            public int displayId(AccessibilityWindowInfo window) {
+                                return window.getDisplayId();
+                            }
+
+                            @Override
+                            public int[] bounds(AccessibilityWindowInfo window) {
+                                Rect windowRect = new Rect();
+                                window.getBoundsInScreen(windowRect);
+                                return coordinates(windowRect);
+                            }
+
+                            @Override
+                            public void recycle(AccessibilityWindowInfo window) {
+                                window.recycle();
+                            }
+                        });
+                if (Build.VERSION.SDK_INT >= 30) {
+                    attrs.displayId = meta == null ? 0 : meta.displayId;
+                }
+                if (meta != null) {
+                    attrs.windowBounds = meta.bounds;
                 }
             }
             return attrs;

@@ -75,6 +75,41 @@ public final class ControlService extends Service {
     private static final String STOP_SEQ = "stop_seq";
 
     private final Handler main = new Handler(Looper.getMainLooper());
+    // 显示创建完成后的有界同步唤醒：立即一拍 + [25ms,75ms] 跟拍，全部绑定代次。
+    private final DisplaySyncWakeScheduler displayWakeScheduler =
+            new DisplaySyncWakeScheduler(new DisplaySyncWakeScheduler.Host() {
+                @Override public void postDelayed(long delayMs, Runnable task) {
+                    main.postDelayed(task, delayMs);
+                }
+
+                @Override public void cancel(Runnable task) {
+                    main.removeCallbacks(task);
+                }
+
+                @Override public void requestImmediateSync() {
+                    ControlService.this.requestImmediateSync();
+                }
+            }, new DisplaySyncWakeScheduler.State() {
+                @Override public boolean active() {
+                    return heavyInitialized && foreground;
+                }
+
+                @Override public boolean stopPending() {
+                    return stopPending;
+                }
+
+                @Override public boolean foreground() {
+                    return foreground;
+                }
+
+                @Override public boolean destroyed() {
+                    return destroyed;
+                }
+
+                @Override public long commandEpoch() {
+                    return commandEpoch;
+                }
+            });
     private final ExecutorService syncWorker = Executors.newSingleThreadExecutor(
             task -> new Thread(task, "control-sync"));
     // 用户停止绝不提交到 syncWorker；慢同步和普通命令都不能占用这条网络通道。
@@ -105,6 +140,10 @@ public final class ControlService extends Service {
     private final UtcOffsetCalibration utcOffsetCalibration = new UtcOffsetCalibration();
     private final ControlApplication.PreviewActivityVisibilityListener previewActivityVisibilityListener =
             this::onPreviewActivityVisibility;
+    // Shizuku 桥线程在 prepare_display 回复 flush 后投递；主线程再验注册代次。
+    private final ControlApplication.DisplayPreparedListener displayPreparedListener =
+            (commandId, preparationEpoch) -> main.post(
+                    () -> onDisplayPrepared(commandId, preparationEpoch));
     private ControlApplication application;
     private ServiceClient client;
     private SelfDeploySupervisor supervisor;
@@ -122,6 +161,9 @@ public final class ControlService extends Service {
     private boolean heavyInitialized;
     private volatile boolean destroyed;
     private boolean syncInFlight;
+    // 在途同步期间产生的即时回推合并位；槽位释放后最多补发一拍。
+    private boolean syncRequested;
+    private long activeSyncId;
     private boolean stopInFlight;
     private volatile boolean stopPending;
     // 停止同步至多一个请求在途；失败按原意图同一 seq 重试，不每秒换新身份。
@@ -234,6 +276,8 @@ public final class ControlService extends Service {
                         if (destroyed) return;
                         pendingDisplayLost = new ServiceClient.DisplayLost(generation, displayId, generation);
                         publishState();
+                        // 下一消息帧再同步，确保 descriptor() 已反映退休后的状态。
+                        main.post(ControlService.this::requestImmediateSync);
                     }
                 }, renderer);
         overlay = new StatusOverlay(this, () -> requestStop(ServiceClient.STOP_REASON_USER),
@@ -250,6 +294,7 @@ public final class ControlService extends Service {
                 });
         application.subscribeMainActivityVisibility(mainActivityVisibilityListener);
         application.subscribePreviewActivityVisibility(previewActivityVisibilityListener);
+        application.subscribeDisplayPrepared(displayPreparedListener);
         // 订阅不会回放当前值；初始化快照必须来自 Application 的主线程事实。
         mainActivityVisible = application.mainActivityVisible();
         supervisor = new SelfDeploySupervisor(this, new SelfDeploySupervisor.Callbacks() {
@@ -473,6 +518,7 @@ public final class ControlService extends Service {
 
     private void requestStop(String reason, boolean newIntent) {
         DiagnosticLog.event(DiagnosticLog.Event.STOP_REQUESTED, null, reason);
+        displayWakeScheduler.onStopRequested();
         commandEpoch++;
         displays.release();
         displayError = null;
@@ -509,6 +555,39 @@ public final class ControlService extends Service {
                 && (supervisor == null || !supervisor.isRotating());
     }
 
+    /**
+     * 立即回推一拍控制同步。槽位忙时只置合并位；槽位释放后统一补发一拍，
+     * 不排积压请求。调用方都在主线程。
+     */
+    private void requestImmediateSync() {
+        if (destroyed || !foreground) {
+            return;
+        }
+        if (supervisor != null && !supervisor.configReady()) {
+            return;
+        }
+        if (syncInFlight) {
+            syncRequested = true;
+            return;
+        }
+        sendSync();
+    }
+
+    /**
+     * prepare_display 回复 flush 后由 Shizuku 桥线程投递到主线程。旧代次、
+     * STOP 或已被清理的注册不再唤醒；仍存活的准备按创建命令唤醒一拍同步。
+     */
+    private void onDisplayPrepared(String createCommandId, long preparationEpoch) {
+        if (destroyed || !foreground || stopPending) {
+            return;
+        }
+        DisplayHelperProvider provider = displayHelperProvider();
+        if (provider == null || !provider.hasPreparedDisplay(createCommandId, preparationEpoch)) {
+            return;
+        }
+        displayWakeScheduler.onPrepared(createCommandId, commandEpoch);
+    }
+
     private void sendSync() {
         if (syncInFlight || !foreground) {
             return;
@@ -519,6 +598,7 @@ public final class ControlService extends Service {
             return;
         }
         syncInFlight = true;
+        final long syncId = ++activeSyncId;
         long requestEpoch = commandEpoch;
         boolean visible = notificationsEnabled();
         Boolean powerInteractive = powerManager == null ? null : powerManager.isInteractive();
@@ -557,11 +637,11 @@ public final class ControlService extends Service {
                         results, messageAcks, syncStopSeq, stopReasonAtBuild, utcOffsetMinutes);
                 ConnectionConfig config = loadConfig();
                 ServiceClient.SyncResponse response = client.sync(config, request);
-                main.post(() -> finishSync(requestEpoch, request, response));
+                main.post(() -> finishSync(syncId, requestEpoch, request, response));
             } catch (ConnectionConfig.ConfigException error) {
-                main.post(() -> networkFailure(requestEpoch, "连接配置无效", error.getMessage()));
+                main.post(() -> networkFailure(syncId, requestEpoch, "连接配置无效", error.getMessage()));
             } catch (ServiceClient.ServiceException error) {
-                main.post(() -> networkFailure(requestEpoch, error.title, error.getMessage()));
+                main.post(() -> networkFailure(syncId, requestEpoch, error.title, error.getMessage()));
             }
         });
     }
@@ -588,43 +668,68 @@ public final class ControlService extends Service {
                 (view.session == null || "ended".equals(view.session.state)) && view.work == null;
     }
 
-    private void finishSync(long requestEpoch, ServiceClient.SyncRequest request,
+    private void finishSync(long syncId, long requestEpoch, ServiceClient.SyncRequest request,
             ServiceClient.SyncResponse response) {
-        syncInFlight = false;
-        // 成功响应说明服务已处理本拍请求；已发送的确认可移除，传输失败路径不会到这里。
-        for (String id : request.messageAcks) {
-            pendingMessageAcks.remove(id);
-        }
-        if (destroyed || requestEpoch != commandEpoch) {
-            DiagnosticLog.event(DiagnosticLog.Event.RESPONSE_DISCARDED, response.requestId,
-                    destroyed ? "service_destroyed" : "epoch_changed");
-            return;
-        }
-        boolean instanceChanged = acceptSync(response);
-        // 消息与执行权威无关；服务实例变化时仍保留 App 私有消息并继续确认。
-        mergeMessages(response.messages);
-        // 响应内新执行的命令还未上报；只能确认发出请求时已带上的那一批结果。
-        for (ServiceClient.CommandResult sent : request.results) {
-            pendingResults.remove(sent.id, sent);
-        }
-        if (request.displayLost != null && request.displayLost == pendingDisplayLost) {
-            pendingDisplayLost = null;
-        }
-        if (response.stop != null && stopPending && response.stop.seq == stopSeq
-                && ServiceClient.isStopState(response.stop.state)) {
-            // 本拍携带了 stop_pending 且服务确认了同一序号：停止边界已绑定。
-            confirmStop(requestEpoch);
-        }
-        // 实例变化的第一拍只完成恢复握手：待下一拍同步上报本实例的 display 事实后再执行命令。
-        if (!instanceChanged && !stopPending) {
-            for (ServiceClient.Command command : response.commands) {
-                execute(command);
+        try {
+            // 成功响应说明服务已处理本拍请求；已发送的确认可移除，传输失败路径不会到这里。
+            for (String id : request.messageAcks) {
+                pendingMessageAcks.remove(id);
             }
-        } else if (!response.commands.isEmpty()) {
-            DiagnosticLog.event(DiagnosticLog.Event.RESPONSE_DISCARDED, response.requestId,
-                    instanceChanged ? "instance_changed" : "stop_pending");
+            if (destroyed || requestEpoch != commandEpoch) {
+                DiagnosticLog.event(DiagnosticLog.Event.RESPONSE_DISCARDED, response.requestId,
+                        destroyed ? "service_destroyed" : "epoch_changed");
+                return;
+            }
+            boolean instanceChanged = acceptSync(response);
+            if (instanceChanged) {
+                displayWakeScheduler.onInstanceChanged();
+            }
+            // 消息与执行权威无关；服务实例变化时仍保留 App 私有消息并继续确认。
+            mergeMessages(response.messages);
+            // 响应内新执行的命令还未上报；只能确认发出请求时已带上的那一批结果。
+            for (ServiceClient.CommandResult sent : request.results) {
+                pendingResults.remove(sent.id, sent);
+            }
+            if (request.displayLost != null && request.displayLost == pendingDisplayLost) {
+                pendingDisplayLost = null;
+            }
+            if (response.stop != null && stopPending && response.stop.seq == stopSeq
+                    && ServiceClient.isStopState(response.stop.state)) {
+                // 本拍携带了 stop_pending 且服务确认了同一序号：停止边界已绑定。
+                confirmStop(requestEpoch);
+            }
+            // 实例变化的第一拍只完成恢复握手：待下一拍同步上报本实例的 display 事实后再执行命令。
+            ArrayList<String> deliveredIds = new ArrayList<>(response.commands.size());
+            for (ServiceClient.Command command : response.commands) {
+                if (command != null && command.id != null) {
+                    deliveredIds.add(command.id);
+                }
+            }
+            ArrayList<String> executedIds = new ArrayList<>(deliveredIds.size());
+            if (!instanceChanged && !stopPending) {
+                for (ServiceClient.Command command : response.commands) {
+                    execute(command);
+                    if (command != null && command.id != null) {
+                        executedIds.add(command.id);
+                    }
+                }
+            } else if (!response.commands.isEmpty()) {
+                DiagnosticLog.event(DiagnosticLog.Event.RESPONSE_DISCARDED, response.requestId,
+                        instanceChanged ? "instance_changed" : "stop_pending");
+            }
+            publishState();
+            displayWakeScheduler.onSyncCompleted(requestEpoch, deliveredIds, executedIds,
+                    instanceChanged, stopPending);
+        } finally {
+            // 槽位按本次请求身份释放：STOP 换代或销毁都不会让同步槽永久卡住。
+            if (syncId == activeSyncId) {
+                syncInFlight = false;
+                if (syncRequested && !destroyed && foreground) {
+                    syncRequested = false;
+                    sendSync();
+                }
+            }
         }
-        publishState();
     }
 
     /** 冻结本拍要发送的确认，最多 32 条；未发送的留在队列中由后续拍次继续。 */
@@ -799,11 +904,25 @@ public final class ControlService extends Service {
         return config;
     }
 
-    private void networkFailure(long requestEpoch, String title, String detail) {
-        syncInFlight = false;
-        if (destroyed || requestEpoch != commandEpoch) {
+    private void networkFailure(long syncId, long requestEpoch, String title, String detail) {
+        if (syncId != activeSyncId) {
             return;
         }
+        // 先无条件按请求身份释放槽位：STOP 换代后旧请求超时/失败不得永久占槽。
+        syncInFlight = false;
+        if (destroyed) {
+            return;
+        }
+        boolean pendingRequest = syncRequested;
+        syncRequested = false;
+        if (requestEpoch != commandEpoch) {
+            // 旧代次失败只释放槽位；当前代次确实有合并请求时才补发一拍。
+            if (pendingRequest) {
+                sendSync();
+            }
+            return;
+        }
+        displayWakeScheduler.onSyncFailed(requestEpoch);
         if (connected || !failureReported) {
             DiagnosticLog.event(DiagnosticLog.Event.DISCONNECTED, null, "control_request_failed");
             failureReported = true;
@@ -957,6 +1076,7 @@ public final class ControlService extends Service {
                 command.createsDisplay() ? Boolean.FALSE : null));
         DiagnosticLog.event(DiagnosticLog.Event.COMMAND_END, command.id,
                 error == null ? null : "display_command_failed");
+        requestImmediateSync();
     }
 
     /** 控制视图必须新鲜且服务报告可用，才允许任何显示副作用。 */
@@ -1008,6 +1128,10 @@ public final class ControlService extends Service {
             if (!destroyed) {
                 pendingResults.put(command.id, new ServiceClient.CommandResult(
                         command.id, false, "display_command_cancelled", dispatched));
+                // requestStop() releases the display before it records the STOP
+                // intent; defer this wake so a coalesced sync can never be sent
+                // under the new epoch without stop_pending.
+                main.post(ControlService.this::requestImmediateSync);
             }
             return;
         }
@@ -1017,6 +1141,10 @@ public final class ControlService extends Service {
         DiagnosticLog.event(DiagnosticLog.Event.COMMAND_END, command.id,
                 error == null ? null : "display_command_failed");
         publishState();
+        // Deferred for the same reason as the cancellation branch above: a
+        // synchronous release during requestStop() must not race the STOP
+        // intent into an ordinary sync.
+        main.post(ControlService.this::requestImmediateSync);
     }
 
     private DisplayHelperProvider displayHelperProvider() {
@@ -1207,6 +1335,8 @@ public final class ControlService extends Service {
         // 先阻断后续状态/命令回调。HTTP 已发出不能假定撤回，迟到响应只会被丢弃。
         destroyed = true;
         foreground = false;
+        syncRequested = false;
+        displayWakeScheduler.onDestroy();
         commandEpoch++;
         if (supervisor != null) {
             // 立即关闭两个保活写端并强杀残留子进程；UserService 的精确 stopU2/解绑
@@ -1217,6 +1347,7 @@ public final class ControlService extends Service {
         if (application != null) {
             application.unsubscribeMainActivityVisibility(mainActivityVisibilityListener);
             application.unsubscribePreviewActivityVisibility(previewActivityVisibilityListener);
+            application.unsubscribeDisplayPrepared(displayPreparedListener);
         }
         main.removeCallbacksAndMessages(null);
         // 先移除两个 UI 出口，再让 Host 释放显示；Host 负责在 createSettled 后关闭渲染器。

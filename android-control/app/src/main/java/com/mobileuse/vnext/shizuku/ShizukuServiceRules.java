@@ -387,8 +387,107 @@ public final class ShizukuServiceRules {
         if ("dumpsys activity activities".equals(command)) {
             return new BinderDumpSpec("activity", "activities");
         }
+        if ("dumpsys activity recents".equals(command)) {
+            return new BinderDumpSpec("activity", "recents");
+        }
         if ("dumpsys window displays".equals(command)) {
             return new BinderDumpSpec("window", "displays");
+        }
+        return null;
+    }
+
+    /**
+     * Immutable service name, args and mutation class of one whitelisted direct
+     * {@code IBinder.shellCommand} call. {@code mutating} is true for commands
+     * with a remote side effect; such a call may never fall back to a process
+     * after crossing the binder boundary.
+     */
+    public static final class BinderShellSpec {
+        public final String serviceName;
+        public final boolean mutating;
+        private final String[] argsValue;
+
+        BinderShellSpec(String serviceName, boolean mutating, String... args) {
+            this.serviceName = serviceName;
+            this.mutating = mutating;
+            this.argsValue = args.clone();
+        }
+
+        public String[] args() {
+            return argsValue.clone();
+        }
+    }
+
+    /**
+     * Resolves one whitelisted {@code wm}/{@code am}/{@code cmd package}
+     * command into the direct shellCommand form. The canonical argv produced by
+     * {@link #parseCommand(String, int)} is the only input, so the direct path
+     * and the process path accept exactly the same command set and can never
+     * drift. Any other command returns {@code null}.
+     */
+    public static BinderShellSpec resolveBinderShellSpec(String command) {
+        String[] argv = parseCommand(command, 2000);
+        if (argv == null || argv.length < 2) {
+            return null;
+        }
+        if ("/system/bin/wm".equals(argv[0])) {
+            if (argv.length == 2 && ("size".equals(argv[1]) || "density".equals(argv[1]))) {
+                return new BinderShellSpec("window", false, argv[1]);
+            }
+            return null;
+        }
+        if ("/system/bin/am".equals(argv[0])) {
+            if (argv.length == 3 && "stack".equals(argv[1]) && "list".equals(argv[2])) {
+                return new BinderShellSpec("activity", false,
+                        Arrays.copyOfRange(argv, 1, argv.length));
+            }
+            if (argv.length == 9 && "start".equals(argv[1]) && "-W".equals(argv[2])) {
+                return new BinderShellSpec("activity", true,
+                        Arrays.copyOfRange(argv, 1, argv.length));
+            }
+            if (argv.length == 4 && "task".equals(argv[1]) && "focus".equals(argv[2])) {
+                return new BinderShellSpec("activity", true,
+                        Arrays.copyOfRange(argv, 1, argv.length));
+            }
+            if (argv.length == 4 && "stack".equals(argv[1]) && "remove".equals(argv[2])) {
+                return new BinderShellSpec("activity", true,
+                        Arrays.copyOfRange(argv, 1, argv.length));
+            }
+            if (argv.length == 5 && "display".equals(argv[1]) && "move-stack".equals(argv[2])) {
+                return new BinderShellSpec("activity", true,
+                        Arrays.copyOfRange(argv, 1, argv.length));
+            }
+            return null;
+        }
+        if ("/system/bin/cmd".equals(argv[0]) && argv.length >= 4
+                && "package".equals(argv[1]) && "resolve-activity".equals(argv[2])) {
+            return new BinderShellSpec("package", false,
+                    Arrays.copyOfRange(argv, 2, argv.length));
+        }
+        return null;
+    }
+
+    /** The one process-internal boot identity read. */
+    public static boolean isBootIdCommand(String command) {
+        return "cat /proc/sys/kernel/random/boot_id".equals(command);
+    }
+
+    /**
+     * The four fixed identity properties that may be read in-process. Every
+     * other getprop keeps the process path.
+     */
+    public static String resolveSystemPropertyName(String command) {
+        if ("getprop ro.product.model".equals(command)) {
+            return "ro.product.model";
+        }
+        if ("getprop ro.build.version.release".equals(command)) {
+            return "ro.build.version.release";
+        }
+        if ("getprop ro.build.version.sdk".equals(command)) {
+            return "ro.build.version.sdk";
+        }
+        if ("getprop ro.serialno".equals(command)) {
+            return "ro.serialno";
         }
         return null;
     }

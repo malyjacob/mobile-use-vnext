@@ -616,16 +616,12 @@ func (d *Device) Capture(ctx context.Context, display device.Display) (device.Ca
 		value, ferr := d.Foreground(fgCtx, display.ID)
 		fgCh <- fgResult{value, ferr}
 	}()
-	params := []any{true, maxHierarchyDepth}
-	raw, err := d.rpc(ctx, "dumpWindowHierarchy", params, d.captureTimeout())
+	xmlBytes, err := d.fetchHierarchy(ctx, display.ID, true, maxHierarchyDepth,
+		d.captureTimeout())
 	if err != nil {
 		return device.Capture{}, err
 	}
-	xml, ok := raw.(string)
-	if !ok || xml == "" {
-		return device.Capture{}, newErr(CodeHierarchy, "the hierarchy response is unusable", nil)
-	}
-	nodes, root, err := parseHierarchy([]byte(xml), display.ID, display.Width, display.Height)
+	nodes, root, err := parseHierarchy(xmlBytes, display.ID, display.Width, display.Height)
 	if err != nil {
 		d.logEvent(eventlog.Warn, "android.capture.failed",
 			eventlog.Int("display_id", display.ID),

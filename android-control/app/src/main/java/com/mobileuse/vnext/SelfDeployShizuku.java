@@ -54,6 +54,9 @@ final class SelfDeployShizuku implements DisplayHelperProvider {
         int prepareDisplay(String createCommandId, String appInstanceId, long timeoutMs,
                 int expectedUid);
 
+        /** The epoch a still-prepared display belongs to, or -1 when absent. */
+        long preparedDisplayEpoch(String createCommandId);
+
         void discardPreparedDisplay(String createCommandId);
     }
 
@@ -164,6 +167,29 @@ final class SelfDeployShizuku implements DisplayHelperProvider {
         }
         log.record("display_taken");
         return display;
+    }
+
+    @Override
+    public boolean hasPreparedDisplay(String createCommandId, long preparationEpoch) {
+        if (createCommandId == null) {
+            return false;
+        }
+        synchronized (displayLock) {
+            return !stopped && preparationEpoch == displayEpoch
+                    && preparedDisplays.containsKey(createCommandId);
+        }
+    }
+
+    public long preparedDisplayEpoch(String createCommandId) {
+        if (createCommandId == null) {
+            return -1L;
+        }
+        synchronized (displayLock) {
+            if (stopped || !preparedDisplays.containsKey(createCommandId)) {
+                return -1L;
+            }
+            return displayEpoch;
+        }
     }
 
     @Override
@@ -379,8 +405,18 @@ final class SelfDeployShizuku implements DisplayHelperProvider {
                         }
 
                         @Override
+                        public long preparedDisplayEpoch(String createCommandId) {
+                            return SelfDeployShizuku.this.preparedDisplayEpoch(createCommandId);
+                        }
+
+                        @Override
                         public void discardPreparedDisplay(String createCommandId) {
                             SelfDeployShizuku.this.discardPreparedDisplay(createCommandId);
+                        }
+                    }, new AppShizukuBridge.DisplayPreparedListener() {
+                        @Override
+                        public void onDisplayPrepared(String createCommandId, long preparationEpoch) {
+                            notifyControlDisplayPrepared(createCommandId, preparationEpoch);
                         }
                     }));
         }
@@ -457,6 +493,18 @@ final class SelfDeployShizuku implements DisplayHelperProvider {
                 updateState(SelfDeployStatus.SHIZUKU_DENIED, false, SelfDeployStatus.BRIDGE_IDLE);
             }
         });
+    }
+
+    /**
+     * Forwards one flushed preparation notification to the control service.
+     * The notification only wakes a sync attempt; the service re-checks the
+     * registry epoch before using it.
+     */
+    private void notifyControlDisplayPrepared(String createCommandId, long preparationEpoch) {
+        if (context instanceof ControlApplication) {
+            ((ControlApplication) context).notifyDisplayPrepared(
+                    createCommandId, preparationEpoch);
+        }
     }
 
     private void enqueue(Runnable task) {
