@@ -1,10 +1,11 @@
 # 提案：按屏层级抓取、按键轻重验、并行图像编码、控制同步唤醒与系统命令直调
 
-状态：提案，未实现。
+状态：已实现（实现提交 `dbb1998045ea78f0e8802c634b7e70a8a5440ee4`，2026-12-09）。
+实现与验证记录：`../../../maintenance/verification/display-scoped-hierarchy-sync-wake-and-binder-commands.md`（[链接](../../../maintenance/verification/display-scoped-hierarchy-sync-wake-and-binder-commands.md)）。
 基线提交：`d2e3fd1b77335962794586a75ff0b568f0eeb768`（分支 `master`，`2026-12-09`）。
 适用范围：全部经由层级抓取（`start`、`observe`、`act`、`app`、`wait_for`）、`act(key)` 前置重验、带图观察（`observe(image=true)`、`act(image=true)`）、虚拟屏 `start` 控制同步与 `wm`/`am`/`cmd package`/`getprop`/`boot_id`/`dumpsys activity recents` 路径的工具调用；不改变外层 `/api/*` 请求响应字段、错误码、14 工具目录、账本 v5 结构及 `snap`/`watch`/`shell`/`inspect`/`status`/`keepalive`/`notify`/`end` 的核心语义。
 影响范围：`release/versions.json` 及版本生成脚本产物、`android-control/app/src/main/java/com/mobileuse/vnext/shizuku/{ShizukuHierarchyDumper.java,ShizukuHierarchyXml.java,ShizukuU2Main.java,ShizukuServiceRules.java,ShizukuBinderCommandRunner.java,ShizukuUserService.java}`、`android-control/app/src/main/java/com/mobileuse/vnext/{ControlApplication.java,ControlService.java,AppShizukuBridge.java,SelfDeployShizuku.java,DisplaySyncWakeScheduler.java}`、`android-control/app/src/test/java/com/mobileuse/vnext/...`、`android-control/test.ps1`、`internal/android/{rpc.go,device.go,execution.go,shizuku.go,rpc_test.go,transport_test.go,shizuku_test.go}`、`internal/engine/{act.go,capture.go,openapp.go,settle.go,start.go}` 及对应单测、`README.md`、`docs/{architecture.md,interface.md,control-protocol.md,release.md,runbook.md,benchmark.md}`、`maintenance/verification/` 与发布产物。
-契约（`/api/*` 字段与 `contract_version`）：不改变 `/api/*` 请求/响应字段、错误码、`error.details` 键、14 工具目录、控制同步 JSON 字段或账本 v5 结构；因调整默认 `SettlePolicies`（新增虚拟屏 `StartVirtual` 档位并校准 `OpenApp` 默认值与 `SettleAnchor`），沿用 0.56.0 先例，在 [单一版本源](../../release/versions.json) 同步递增共同 `contract_version`（`47 → 48`）、`release_version`（`0.62.0 → 0.63.0`）与 `android_version_code`（`64 → 65`）。
+契约（`/api/*` 字段与 `contract_version`）：不改变 `/api/*` 请求/响应字段、错误码、`error.details` 键、14 工具目录、控制同步 JSON 字段或账本 v5 结构；因调整默认 `SettlePolicies`（新增虚拟屏 `StartVirtual` 档位并校准 `OpenApp` 默认值与 `SettleAnchor`），沿用 0.56.0 先例，在 [单一版本源](../../../release/versions.json) 同步递增共同 `contract_version`（`47 → 48`）、`release_version`（`0.62.0 → 0.63.0`）与 `android_version_code`（`64 → 65`）。
 
 本文引用的函数名、行号、常量与默认值均以该基线提交为准；实现落地前若代码已前进，须按当时的 `HEAD` 重新核对（重点：`ShizukuHierarchyDumper.java`、`ShizukuHierarchyXml.java`、`ShizukuU2Main.java`、`ShizukuServiceRules.java`、`ShizukuUserService.java`、`ControlService.java`、`AppShizukuBridge.java`、`SelfDeployShizuku.java`、`internal/android/{rpc.go,device.go,execution.go,shizuku.go}`、`internal/engine/{act.go,capture.go,openapp.go,settle.go,start.go}`）。
 
@@ -46,35 +47,35 @@
 ### 1.2 证据链
 
 1. **1A 层级抓取全屏遍历、每节点 `getWindow()` 与短连接线程开销**：
-   - [ShizukuHierarchyDumper.java](../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuHierarchyDumper.java#L96-L134)：`dumpWindowHierarchy` 无 `targetDisplayId` 参数，每次既调 `automation.getRootInActiveWindow()`，又遍历 `automation.getWindowsOnAllDisplays()` 全部屏幕，将主屏、scrcpy 屏与虚拟屏所有窗口全部转成 XML。
-   - [ShizukuHierarchyDumper.java](../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuHierarchyDumper.java#L200-L215)：`AndroidNodeAdapter.attributes` 对树上**每个节点**执行 `node.getWindow()`、`window.getDisplayId()`、`window.getBoundsInScreen(rect)` 与 `window.recycle()`，未复用已知窗口元数据。
-   - [internal/android/device.go](../../internal/android/device.go#L619-L628) 与 [internal/android/hierarchy.go](../../internal/android/hierarchy.go#L84-L120)：Go 经 JSON-RPC 取回大 XML 字符串（含 Jackson JSON 转义与 Go JSON 解码），全量 XML 解析为 `xmlElement` 后再按 `targetDisplay` 丢弃全部非目标屏节点。
-   - [ShizukuU2Main.java](../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuU2Main.java#L407-L421) 与 [L643-L653](../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuU2Main.java#L643-L653)：HTTP 服务端每次 `accept()` 新建一条 `Thread("mu04-http-client")`，单次响应写死 `Connection: close` 并立即关闭 socket，使 0.56.0 在 Go 侧保留的 `http.Transport` Keep-Alive 连接池无法真正复用连接。
+   - [ShizukuHierarchyDumper.java](../../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuHierarchyDumper.java#L96-L134)：`dumpWindowHierarchy` 无 `targetDisplayId` 参数，每次既调 `automation.getRootInActiveWindow()`，又遍历 `automation.getWindowsOnAllDisplays()` 全部屏幕，将主屏、scrcpy 屏与虚拟屏所有窗口全部转成 XML。
+   - [ShizukuHierarchyDumper.java](../../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuHierarchyDumper.java#L200-L215)：`AndroidNodeAdapter.attributes` 对树上**每个节点**执行 `node.getWindow()`、`window.getDisplayId()`、`window.getBoundsInScreen(rect)` 与 `window.recycle()`，未复用已知窗口元数据。
+   - [internal/android/device.go](../../../internal/android/device.go#L619-L628) 与 [internal/android/hierarchy.go](../../../internal/android/hierarchy.go#L84-L120)：Go 经 JSON-RPC 取回大 XML 字符串（含 Jackson JSON 转义与 Go JSON 解码），全量 XML 解析为 `xmlElement` 后再按 `targetDisplay` 丢弃全部非目标屏节点。
+   - [ShizukuU2Main.java](../../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuU2Main.java#L407-L421) 与 [L643-L653](../../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuU2Main.java#L643-L653)：HTTP 服务端每次 `accept()` 新建一条 `Thread("mu04-http-client")`，单次响应写死 `Connection: close` 并立即关闭 socket，使 0.56.0 在 Go 侧保留的 `http.Transport` Keep-Alive 连接池无法真正复用连接。
 2. **1B `act(key)` 前置重验冗余抓树**：
-   - [internal/engine/act.go](../../internal/engine/act.go#L513-L525) 与 [L772-L793](../../internal/engine/act.go#L772-L793)：`key` 操作的 `point == nil`、`operation.Target == nil`；`revalidateActTarget` 经 `captureForActRevalidation`（[L610-L642](../../internal/engine/act.go#L610-L642)）完整跑完 `ProbeDisplay` + `e.dev.Capture`（全量 `dumpWindowHierarchy`），实际只检查了 `foregroundMatches(obs.Foreground, capture.Foreground)`（L780）即返回 `capture, nil, 0, nil`；[dispatchAct](../../internal/engine/act.go#L1958-L2015) 派发 `key` 亦不读取 `fresh` 节点树。
+   - [internal/engine/act.go](../../../internal/engine/act.go#L513-L525) 与 [L772-L793](../../../internal/engine/act.go#L772-L793)：`key` 操作的 `point == nil`、`operation.Target == nil`；`revalidateActTarget` 经 `captureForActRevalidation`（[L610-L642](../../../internal/engine/act.go#L610-L642)）完整跑完 `ProbeDisplay` + `e.dev.Capture`（全量 `dumpWindowHierarchy`），实际只检查了 `foregroundMatches(obs.Foreground, capture.Foreground)`（L780）即返回 `capture, nil, 0, nil`；[dispatchAct](../../../internal/engine/act.go#L1958-L2015) 派发 `key` 亦不读取 `fresh` 节点树。
 3. **1C 带图链路编码与核验/刷新树串行**：
-   - [internal/engine/capture.go](../../internal/engine/capture.go#L208-L250) 与 [L1238-L1283](../../internal/engine/capture.go#L1238-L1283)：`readImageForAcquisition` 先串行执行 `readImage` + `verifyImageTarget`，再串行执行 `captureSettledTree`/`captureTree`，直到 L244 才调用纯 CPU 的 `e.encodeImage(attempt, session)`。
+   - [internal/engine/capture.go](../../../internal/engine/capture.go#L208-L250) 与 [L1238-L1283](../../../internal/engine/capture.go#L1238-L1283)：`readImageForAcquisition` 先串行执行 `readImage` + `verifyImageTarget`，再串行执行 `captureSettledTree`/`captureTree`，直到 L244 才调用纯 CPU 的 `e.encodeImage(attempt, session)`。
 4. **2A `start` 控制同步双拍空等与 `waitDisplayExists` 固定步长**：
-   - [ControlService.java](../../android-control/app/src/main/java/com/mobileuse/vnext/ControlService.java#L156-L167)：`tick` 固定每 `1000 ms` 调度一次 `sendSync()`。
-   - [internal/engine/start.go](../../internal/engine/start.go#L168-L185) 与 [L330-L378](../../internal/engine/start.go#L330-L378)：`start` 调用 `PrepareShizukuDisplay` 经 [AppShizukuBridge.java](../../android-control/app/src/main/java/com/mobileuse/vnext/AppShizukuBridge.java#L349-L388) 与 [SelfDeployShizuku.java](../../android-control/app/src/main/java/com/mobileuse/vnext/SelfDeployShizuku.java#L199-L242) 在控制 App 进程内准备 helper 后将 `command.Ready = true`，但未唤醒 `ControlService` 立即拉取，平均白等 `~500 ms`（最坏 `1000 ms`）。
-   - [ControlService.java](../../android-control/app/src/main/java/com/mobileuse/vnext/ControlService.java#L1003-L1020) 与 [L956-L959](../../android-control/app/src/main/java/com/mobileuse/vnext/ControlService.java#L956-L959)：`finishDisplayCommand` 写完 `pendingResults` 后只调 `publishState()`；`execute` 同步异常写完 `pendingResults` 并记日志后交回 `finishSync`（[L618-L627](../../android-control/app/src/main/java/com/mobileuse/vnext/ControlService.java#L618-L627)）发 `publishState()`；两处均**不触发即时 `sendSync()`**，导致 `waitForDisplay` 再白等第二拍 `~500–1000 ms`。
-   - [internal/engine/capture.go](../../internal/engine/capture.go#L29-L52)：`waitDisplayExists` 首次未命中后固定休眠 `150 ms`。
+   - [ControlService.java](../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlService.java#L156-L167)：`tick` 固定每 `1000 ms` 调度一次 `sendSync()`。
+   - [internal/engine/start.go](../../../internal/engine/start.go#L168-L185) 与 [L330-L378](../../../internal/engine/start.go#L330-L378)：`start` 调用 `PrepareShizukuDisplay` 经 [AppShizukuBridge.java](../../../android-control/app/src/main/java/com/mobileuse/vnext/AppShizukuBridge.java#L349-L388) 与 [SelfDeployShizuku.java](../../../android-control/app/src/main/java/com/mobileuse/vnext/SelfDeployShizuku.java#L199-L242) 在控制 App 进程内准备 helper 后将 `command.Ready = true`，但未唤醒 `ControlService` 立即拉取，平均白等 `~500 ms`（最坏 `1000 ms`）。
+   - [ControlService.java](../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlService.java#L1003-L1020) 与 [L956-L959](../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlService.java#L956-L959)：`finishDisplayCommand` 写完 `pendingResults` 后只调 `publishState()`；`execute` 同步异常写完 `pendingResults` 并记日志后交回 `finishSync`（[L618-L627](../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlService.java#L618-L627)）发 `publishState()`；两处均**不触发即时 `sendSync()`**，导致 `waitForDisplay` 再白等第二拍 `~500–1000 ms`。
+   - [internal/engine/capture.go](../../../internal/engine/capture.go#L29-L52)：`waitDisplayExists` 首次未命中后固定休眠 `150 ms`。
 5. **2B 系统命令子进程与 `start` 重复能力自检**：
-   - [ShizukuServiceRules.java](../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuServiceRules.java#L82-L103)、[L380-L394](../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuServiceRules.java#L380-L394)、[L546-L603](../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuServiceRules.java#L546-L603)：`wm size`/`wm density`、`am stack list`、`cmd package resolve-activity`、`am start -W`/`am task focus`/`am stack remove`/`am display move-stack`、`dumpsys activity recents`、`cat /proc/sys/kernel/random/boot_id` 与 4 条固定 `getprop` 全部落入 [ShizukuUserService.java#L258](../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuUserService.java#L258) 的 `runProcess`。
-   - [internal/android/execution.go](../../internal/android/execution.go#L22-L28) 与 [internal/android/shizuku.go](../../internal/android/shizuku.go#L653-L683)：`ExecutionIdentity` 每次 `start` 都无条件调用 `VerifyReceiptCapability`，即使当前 Shizuku 代次 `session.capability()` 已为 `true`（`Prepare` 时已验证；`RunReceipted` 遇 `DispatchUnknown`/`shizukuStatusUnknown` 以及 `readExecutionToken` 遇非终止/非零退出/格式非法均会清零当前代次 `capability`）。
+   - [ShizukuServiceRules.java](../../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuServiceRules.java#L82-L103)、[L380-L394](../../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuServiceRules.java#L380-L394)、[L546-L603](../../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuServiceRules.java#L546-L603)：`wm size`/`wm density`、`am stack list`、`cmd package resolve-activity`、`am start -W`/`am task focus`/`am stack remove`/`am display move-stack`、`dumpsys activity recents`、`cat /proc/sys/kernel/random/boot_id` 与 4 条固定 `getprop` 全部落入 [ShizukuUserService.java#L258](../../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuUserService.java#L258) 的 `runProcess`。
+   - [internal/android/execution.go](../../../internal/android/execution.go#L22-L28) 与 [internal/android/shizuku.go](../../../internal/android/shizuku.go#L653-L683)：`ExecutionIdentity` 每次 `start` 都无条件调用 `VerifyReceiptCapability`，即使当前 Shizuku 代次 `session.capability()` 已为 `true`（`Prepare` 时已验证；`RunReceipted` 遇 `DispatchUnknown`/`shizukuStatusUnknown` 以及 `readExecutionToken` 遇非终止/非零退出/格式非法均会清零当前代次 `capability`）。
 6. **2C `Start`（虚拟屏）与 `OpenApp` 默认收敛策略**：
-   - [internal/engine/settle.go](../../internal/engine/settle.go#L88-L89)：`Start` 统一采用 `MinDwell: 300ms`，新建空虚拟屏无任务窗口仍需空等 300 ms；`OpenApp` 采用 `InitialDelay: 0, MinDwell: 600ms`，且 [internal/engine/openapp.go](../../internal/engine/openapp.go#L339)、[L379](../../internal/engine/openapp.go#L379)、[L729](../../internal/engine/openapp.go#L729)、[L766](../../internal/engine/openapp.go#L766) 在派发确认后均未写入 `work.SettleAnchor`，导致 `am start -W` 返回后立即抓第 1 帧易撞入场动画，随后再按 `600 ms` 步长补抓 2–3 帧。
+   - [internal/engine/settle.go](../../../internal/engine/settle.go#L88-L89)：`Start` 统一采用 `MinDwell: 300ms`，新建空虚拟屏无任务窗口仍需空等 300 ms；`OpenApp` 采用 `InitialDelay: 0, MinDwell: 600ms`，且 [internal/engine/openapp.go](../../../internal/engine/openapp.go#L339)、[L379](../../../internal/engine/openapp.go#L379)、[L729](../../../internal/engine/openapp.go#L729)、[L766](../../../internal/engine/openapp.go#L766) 在派发确认后均未写入 `work.SettleAnchor`，导致 `am start -W` 返回后立即抓第 1 帧易撞入场动画，随后再按 `600 ms` 步长补抓 2–3 帧。
 
 ### 1.3 为什么直觉会出错
 
 1. **直觉陷阱 1：“给 `boxResampleSource` 开 2–4 个 goroutine 多核并发缩图一定更快”**。
    真机 arm64 实测证伪：`1080×2400 → 461×1024` 单线程仅 `12.63 ms`，2 线程因大小核调度与缓存争用反而退化至 **`21.89 ms`**，4 线程 `13.08 ms` 零收益；8 线程仅省 `7 ms` 却唤醒全核。真正零风险的收益是将整段 `~33 ms` `encodeImage` 放到后台与 `verifyImageTarget` + 刷新树并行重叠。
 2. **直觉陷阱 2：“在 Go 侧把 `ProbeDisplay` 两条 `dumpsys` 并行发出就能减半探针耗时”**。
-   核对 [AppShizukuBridge.java#L91-L99](../../android-control/app/src/main/java/com/mobileuse/vnext/AppShizukuBridge.java#L91-L99) 与 [internal/android/shizuku/listener.go#L400](../../internal/android/shizuku/listener.go#L400)：Shizuku 桥严格单车道串行，两条 Shizuku 命令并行只会在桥口排队，且两条 `IBinder.dump` 合计已仅 `~6–10 ms`，毫无并行收益。
+   核对 [AppShizukuBridge.java#L91-L99](../../../android-control/app/src/main/java/com/mobileuse/vnext/AppShizukuBridge.java#L91-L99) 与 [internal/android/shizuku/listener.go#L400](../../../internal/android/shizuku/listener.go#L400)：Shizuku 桥严格单车道串行，两条 Shizuku 命令并行只会在桥口排队，且两条 `IBinder.dump` 合计已仅 `~6–10 ms`，毫无并行收益。
 3. **直觉陷阱 3：“把 `/v1/control/sync` 改成 1 秒服务端长轮询即可消除 `start` 空等”**。
-   危险：`ControlService` 是单槽 `syncInFlight`（[ControlService.java#L513](../../android-control/app/src/main/java/com/mobileuse/vnext/ControlService.java#L513)）且按响应时刻刷新 `lastSyncElapsedMs`；服务端挂住 1 秒会阻塞期间产生的 `displayLost` 与 `finishDisplayCommand` 上报并扰动 `STALE_AFTER_MS` 失鲜判断。复用同进程已有的 `PrepareShizukuDisplay` 唤醒 + 完成即时回推可零协议风险实现同等即时性。
+   危险：`ControlService` 是单槽 `syncInFlight`（[ControlService.java#L513](../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlService.java#L513)）且按响应时刻刷新 `lastSyncElapsedMs`；服务端挂住 1 秒会阻塞期间产生的 `displayLost` 与 `finishDisplayCommand` 上报并扰动 `STALE_AFTER_MS` 失鲜判断。复用同进程已有的 `PrepareShizukuDisplay` 唤醒 + 完成即时回推可零协议风险实现同等即时性。
 4. **直觉陷阱 4：“在 `AppShizukuBridge` 刚调用完 `prepareDisplay` 就立刻触发 `ControlService.sendSync()`”**。
-   竞态隐患：若在 `writeReply`（[AppShizukuBridge.java#L379](../../android-control/app/src/main/java/com/mobileuse/vnext/AppShizukuBridge.java#L379)、[L436-L481](../../android-control/app/src/main/java/com/mobileuse/vnext/AppShizukuBridge.java#L436-L481)）将 `prepare_display` 的 `ok` 回复写回并 `flush()` 给 Go 之前就唤醒 `ControlService`，同步请求必然早于 Go 置位 `command.Ready = true`，导致空跑一拍。必须在 `writeReply` 完成并返回之后再触发唤醒，并配以有界的极短跟拍（`25 ms / 75 ms`）兜底调度时序差；同时 `finishSync` 必须等响应命令全部处理完再清 `syncInFlight` 并排空 `syncRequested`，`onDisplayLost` 须通过 `main.post` 延后到 `VirtualDisplayHost.retire()` 完成之后再发同步。
+   竞态隐患：若在 `writeReply`（[AppShizukuBridge.java#L379](../../../android-control/app/src/main/java/com/mobileuse/vnext/AppShizukuBridge.java#L379)、[L436-L481](../../../android-control/app/src/main/java/com/mobileuse/vnext/AppShizukuBridge.java#L436-L481)）将 `prepare_display` 的 `ok` 回复写回并 `flush()` 给 Go 之前就唤醒 `ControlService`，同步请求必然早于 Go 置位 `command.Ready = true`，导致空跑一拍。必须在 `writeReply` 完成并返回之后再触发唤醒，并配以有界的极短跟拍（`25 ms / 75 ms`）兜底调度时序差；同时 `finishSync` 必须等响应命令全部处理完再清 `syncInFlight` 并排空 `syncRequested`，`onDisplayLost` 须通过 `main.post` 延后到 `VirtualDisplayHost.retire()` 完成之后再发同步。
 5. **直觉陷阱 5：“`IBinder.shellCommand` 只要扩展到 `am` 就能和 `dumpsys` 一样在失败时统一回退 `runProcess`”**。
    危险：`am start -W`、`am task focus`、`am stack remove`、`am display move-stack` 是**有副作用的写操作**；一旦跨过 `shellCommand.invoke(...)` 边界进入远程执行，哪怕 `stdout` 仍是 0 字节，也**绝不能回退**子进程，否则可能二次启动/二次删任务；只有明确标记 `mutating == false` 的只读命令才允许在 `0` 字节写出前异常回退。
 6. **直觉陷阱 6：“`ShizukuHierarchyDumper` 只取目标屏后不用回收其他屏的 `AccessibilityWindowInfo`”**。
@@ -184,11 +185,11 @@
 
 ### 4.3 1C：带图链路 `encodeImage` 与核验/刷新树并行
 
-1. **触发点、条件核验、条件汇聚与 STOP 门禁**（[internal/engine/capture.go](../../internal/engine/capture.go#L208-L250)）：
+1. **触发点、条件核验、条件汇聚与 STOP 门禁**（[internal/engine/capture.go](../../../internal/engine/capture.go#L208-L250)）：
    - 声明局部 `var encodeCh <-chan imageEncodeOutcome`（初始为 `nil`，代表无后台编码任务）；
    - 当 `wantImage == true`：先执行 `attempt = e.readImage(ctx, work, phase, probe.SFID)`；
      - 读图返回后立即复检撤权（`e.workRevoked(work) || ctx.Err() != nil`）：若已撤权直接返回 `CodeStopped`；
-     - **仅当 `attempt.read` 为真时**（与现行 [capture.go#L1241](../../internal/engine/capture.go#L1241) 完全一致；若读图失败或编码器缺失，`attempt.read == false`，跳过表面复核继续核心树流程以保留 `partial` 观察交付能力）：
+     - **仅当 `attempt.read` 为真时**（与现行 [capture.go#L1241](../../../internal/engine/capture.go#L1241) 完全一致；若读图失败或编码器缺失，`attempt.read == false`，跳过表面复核继续核心树流程以保留 `partial` 观察交付能力）：
        1. 若 `attempt.err == nil && e.imaging != nil`：在调用 `verifyImageTarget` 之前按值快照 `source := attempt.source`、`display := session.Display`、`maxLong := e.cfg.ImageMaxLongSide`、`quality := e.cfg.ImageQuality`、`maxBytes := e.cfg.MaxImageBytes`，创建缓冲为 1 的 channel `ch := make(chan imageEncodeOutcome, 1)`、`encodeCh = ch`，启动单个后台 goroutine 执行 `e.imaging.Encode(...)` 并将结果写入 `ch`；
        2. 主 goroutine 执行 `targetOK := e.verifyImageTarget(ctx, displayTarget(session.Display), probe.SFID)`；
        3. 复核返回后**无论成败**先复检撤权（`e.workRevoked(work) || ctx.Err() != nil`）：若已撤权，**不等待 `encodeCh`**，直接返回 `CodeStopped`（`act` 调用方仍按既有逻辑保留已确认的 `OutcomeExecuted`）；
@@ -221,12 +222,12 @@
      - 若 `syncInFlight`：置 `syncRequested = true` 返回；
      - 否则发起 `sendSync()`（递增并记录本次 `syncId = ++activeSyncId`）。
    - **跨代安全的槽位释放与 `finishSync` 完整占用期**：
-     - 在 [ControlService.java#L591-L628](../../android-control/app/src/main/java/com/mobileuse/vnext/ControlService.java#L591-L628) 的 `finishSync(syncId, requestEpoch, ...)` 中，保持 `syncInFlight = true` 直至全部响应处理、`execute(command)` 循环与 `publishState()` 完成；在 `finally` 中**只要 `syncId == activeSyncId` 就无条件置 `syncInFlight = false`**（不受 `requestEpoch != commandEpoch` 或 STOP 换代影响，绝不卡死同步槽！）；随后若 `syncRequested && !destroyed && foreground`，清零 `syncRequested = false` 并调用 `sendSync()`；
-     - 在 [ControlService.java#L802](../../android-control/app/src/main/java/com/mobileuse/vnext/ControlService.java#L802) 的 `networkFailure(syncId, requestEpoch, ...)` 中，同样**先按 `syncId == activeSyncId` 无条件释放 `syncInFlight = false`**（确保 `requestStop()` 递增 `commandEpoch` 后旧在途同步超时/失败绝不会永久占槽！）；仅当 `requestEpoch == commandEpoch` 时才更新连接错误视图、清零 `syncRequested = false`（退回 1 秒 `tick` 防止失败风暴）并通知唤醒调度器 `onSyncFailed(requestEpoch)`；若 `requestEpoch != commandEpoch`（旧代次请求失败而当前新代次已有 `syncRequested == true`），则在新代次正常清零并补发 `sendSync()`；在 `stopForeground`/`onDestroy` 中清零 `syncRequested`；
+     - 在 [ControlService.java#L591-L628](../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlService.java#L591-L628) 的 `finishSync(syncId, requestEpoch, ...)` 中，保持 `syncInFlight = true` 直至全部响应处理、`execute(command)` 循环与 `publishState()` 完成；在 `finally` 中**只要 `syncId == activeSyncId` 就无条件置 `syncInFlight = false`**（不受 `requestEpoch != commandEpoch` 或 STOP 换代影响，绝不卡死同步槽！）；随后若 `syncRequested && !destroyed && foreground`，清零 `syncRequested = false` 并调用 `sendSync()`；
+     - 在 [ControlService.java#L802](../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlService.java#L802) 的 `networkFailure(syncId, requestEpoch, ...)` 中，同样**先按 `syncId == activeSyncId` 无条件释放 `syncInFlight = false`**（确保 `requestStop()` 递增 `commandEpoch` 后旧在途同步超时/失败绝不会永久占槽！）；仅当 `requestEpoch == commandEpoch` 时才更新连接错误视图、清零 `syncRequested = false`（退回 1 秒 `tick` 防止失败风暴）并通知唤醒调度器 `onSyncFailed(requestEpoch)`；若 `requestEpoch != commandEpoch`（旧代次请求失败而当前新代次已有 `syncRequested == true`），则在新代次正常清零并补发 `sendSync()`；在 `stopForeground`/`onDestroy` 中清零 `syncRequested`；
    - 触发点：
      1. `finishDisplayCommand`（写入 `pendingResults` 并 `publishState()` 后）→ `requestImmediateSync()`；
      2. `execute` 同步异常写完 `pendingResults` 后 → `requestImmediateSync()`（此时正处于 `finishSync` 内 `syncInFlight == true`，安全合并为 `syncRequested = true`，等本拍全部命令处理完后统一补发一拍）；
-     3. `onDisplayLost`（由于 [VirtualDisplayHost.java#L540-L547](../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayHost.java#L540-L547) 先回调 `reportLoss` 再执行 `retire` 清 `current`）→ 写入 `pendingDisplayLost` 后经 `main.post(this::requestImmediateSync)` 排到下一消息帧发同步，确保 `displays.descriptor()` 已反映退休后的最新状态。
+     3. `onDisplayLost`（由于 [VirtualDisplayHost.java#L540-L547](../../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayHost.java#L540-L547) 先回调 `reportLoss` 再执行 `retire` 清 `current`）→ 写入 `pendingDisplayLost` 后经 `main.post(this::requestImmediateSync)` 排到下一消息帧发同步，确保 `displays.descriptor()` 已反映退休后的最新状态。
 2. **`PrepareShizukuDisplay` 完成后的同进程唤醒（`DisplaySyncWakeScheduler` 纯 Java 状态机）**：
    - 新增零 `android.*` 依赖的纯 Java 调度状态机 `DisplaySyncWakeScheduler`（由 `android-control/test.ps1` 直接单测），固定跟拍延迟表 `{25L, 75L}`（最多 1 次立即触发 + 2 次跟拍）：
      - 内部维护 `long wakeGen`（单调递增代次）与活跃 `String wakeCommandId`；每次调度延迟跟拍任务都绑定 `(wakeCommandId, wakeGen, commandEpoch)` 并由调度器显式取消旧回调；
@@ -235,8 +236,8 @@
      - 延迟任务到点执行时再次校验 `active && wakeGen == tokenGen && commandEpoch == tokenEpoch && !stopPending && foreground && !destroyed` 才触发 `requestImmediateSync()`；
      - `onSyncCompleted(epoch, deliveredCommandIds, executedCommandIds, instanceChanged, stopPending)`：仅处理匹配当前 `wakeEpoch` 的响应；若 `instanceChanged || stopPending` 或 `wakeCommandId` 已出现在本次响应命令或已执行集合中，递增 `wakeGen` 主动取消待定跟拍并清空 `wakeCommandId`；否则若 `step < 2`，按 `delays[step++]` 调度下一次跟拍；耗尽后清空 `wakeCommandId`，交回常规 1 秒 `tick`；
      - **主动失效入口**：`onStopRequested()`、`onInstanceChanged()`、`onSyncFailed(epoch)`、`onForegroundStopped()`、`onDestroy()` 均递增 `wakeGen`、取消已排队延迟任务并清空 `wakeCommandId`；
-   - **触发边界**：[AppShizukuBridge.java#L379-L381](../../android-control/app/src/main/java/com/mobileuse/vnext/AppShizukuBridge.java#L379-L381) 的 `startPrepareDisplay` 必须在 `writeReply(output, result, linkGeneration, requestId)`（内部末尾已 `flush()`）成功返回且 `uid == expectedUid` 之后，才调用 `displayPreparation.notifyDisplayPrepared(createCommand, prepEpoch)`；`writeReply` 抛异常或 `discardPreparedDisplay` 绝不触发唤醒。独立 `stopWorker` 与 `sendStop()` 派发顺序完全不变。
-3. **`waitDisplayExists` 渐进短步轮询**（[internal/engine/capture.go#L29-L52](../../internal/engine/capture.go#L29-L52)）：
+   - **触发边界**：[AppShizukuBridge.java#L379-L381](../../../android-control/app/src/main/java/com/mobileuse/vnext/AppShizukuBridge.java#L379-L381) 的 `startPrepareDisplay` 必须在 `writeReply(output, result, linkGeneration, requestId)`（内部末尾已 `flush()`）成功返回且 `uid == expectedUid` 之后，才调用 `displayPreparation.notifyDisplayPrepared(createCommand, prepEpoch)`；`writeReply` 抛异常或 `discardPreparedDisplay` 绝不触发唤醒。独立 `stopWorker` 与 `sendStop()` 派发顺序完全不变。
+3. **`waitDisplayExists` 渐进短步轮询**（[internal/engine/capture.go#L29-L52](../../../internal/engine/capture.go#L29-L52)）：
    - 将固定 `150 ms` 改为渐进序列 `[]time.Duration{40 * time.Millisecond, 80 * time.Millisecond, 150 * time.Millisecond}`（第 3 次及以后保持 `150 ms`），总超时与 `ctx.Done()` 中断行为不变。
 
 ### 4.5 2B：`ShizukuUserService` 进程内直调扩展与同代次自检复用
@@ -274,8 +275,8 @@
    - **进程内 `boot_id` 与 `SystemProperties` 回退**：
      - `boot_id`：先有界读入 `/proc/sys/kernel/random/boot_id` 原始字节（`1..128 B`）到内存；读取异常/为空/超限时**尚未触碰外部 PFD**，直接返回 `FALLBACK_TO_PROCESS`；一旦校验通过开始向 `stdoutPfd` 写出，若写出抛 `IOException` 则关闭外部 PFD 按 `RESULT_UNKNOWN` 结算（绝不回退）；
      - `SystemProperties`：在 `long id = Binder.clearCallingIdentity(); try { ... } finally { Binder.restoreCallingIdentity(id); }` 下反射调 `android.os.SystemProperties.get(prop, "")`；仅当返回非空且 UTF-8 字节数 `<= 1024` 且不含 `\0`/`\n`/`\r` 时再向 `stdoutPfd` 写入 `(val + "\n")` 返回 `0`（写入异常按 `RESULT_UNKNOWN` 结算）；反射失败/返回空串/值不合法时未触碰外部 PFD，返回 `FALLBACK_TO_PROCESS`。
-3. **`ExecutionIdentity` 同代次复用 `capability`（保留可信 UID 门禁、全路径统一递增 `capEpoch` 与明确未验证返回）**（[internal/android/execution.go](../../internal/android/execution.go#L22-L28) & [internal/android/shizuku.go](../../internal/android/shizuku.go#L190-L220)、[L653-L683](../../internal/android/shizuku.go#L653-L683)）：
-   - 在 `shizukuSession` 内新增单调 `capEpoch uint64`（受 `s.mu` 保护）与私有辅助 `s.invalidateCapabilityLocked()`（统一执行 `s.verified = false; s.capEpoch++`）；**所有失效与 UID 拒绝路径——包括 `setCapability(false)` 以及 `lockOrMatchUID` 中 UID 缺失、UID 不受信、UID 漂移三条拒绝分支（[shizuku.go#L190-L220](../../internal/android/shizuku.go#L190-L220)）——一律调用 `s.invalidateCapabilityLocked()`**；
+3. **`ExecutionIdentity` 同代次复用 `capability`（保留可信 UID 门禁、全路径统一递增 `capEpoch` 与明确未验证返回）**（[internal/android/execution.go](../../../internal/android/execution.go#L22-L28) & [internal/android/shizuku.go](../../../internal/android/shizuku.go#L190-L220)、[L653-L683](../../../internal/android/shizuku.go#L653-L683)）：
+   - 在 `shizukuSession` 内新增单调 `capEpoch uint64`（受 `s.mu` 保护）与私有辅助 `s.invalidateCapabilityLocked()`（统一执行 `s.verified = false; s.capEpoch++`）；**所有失效与 UID 拒绝路径——包括 `setCapability(false)` 以及 `lockOrMatchUID` 中 UID 缺失、UID 不受信、UID 漂移三条拒绝分支（[shizuku.go#L190-L220](../../../internal/android/shizuku.go#L190-L220)）——一律调用 `s.invalidateCapabilityLocked()`**；
    - `VerifyReceiptCapability` 在发起 `KindVerify` 前读取当前 `session` 与 `startEpoch`；收到回复后严格按既有顺序校验：
      1. `reply.Status == shizukuStatusOK`；
      2. **保持既有可信 UID 门禁 `session.lockOrMatchUID(reply) == nil`**（缺失、不受信或漂移直接递增 `capEpoch` 清位并返回原错误，绝不跳过 UID 校验）；
@@ -286,22 +287,22 @@
 
 ### 4.6 2C：`StartVirtual` 与 `OpenApp` 收敛策略校准
 
-1. **`SettlePolicies` 扩展与默认值**（[internal/engine/settle.go](../../internal/engine/settle.go#L41-L91)）：
+1. **`SettlePolicies` 扩展与默认值**（[internal/engine/settle.go](../../../internal/engine/settle.go#L41-L91)）：
    - `SettlePolicies` 新增 `StartVirtual SettlePolicy` 字段；
    - `DefaultSettlePolicies()`：
      - `Start`（主屏）：保持 `{Enabled: true, MinSamples: 2, MaxSamples: 4, MinDwell: 300ms, MaxBudget: 1500ms}`；
      - `StartVirtual`（虚拟屏）：`{Enabled: true, MinSamples: 2, MaxSamples: 4, MinDwell: 100ms, MaxBudget: 1500ms}`；
      - `OpenApp`：`{Enabled: true, MinSamples: 2, MaxSamples: 5, InitialDelay: 150ms, MinDwell: 300ms, MaxBudget: 3000ms}`；
      - `Act` / `ActGesture` / `ActTextWrite` / `ActKeyEdit` / `AppAction` 保持 0.56.0 现行默认值完全不变。
-   - `Validate()` 同步用通用 `policy.validate()` 校验 `settle.start_virtual`（注：额外强制 `>= 1000ms` 余量校验在现行代码 [settle.go#L111-L117](../../internal/engine/settle.go#L111-L117) 仅针对 `ActGesture`；`StartVirtual` 余量 `1400ms` 与 `OpenApp` 余量 `2550ms` 亦均远高于 `1000ms` 设计余量）；
-   - 分流逻辑：在 [capture.go#L168-L194](../../internal/engine/capture.go#L168-L194) 的 `captureAndPublishWithSettle` 中，根据已取得的不可变会话快照 `session.Mode` 解析启动策略——当 `phase == "start"` 且 `session != nil && session.Mode == "virtual"` 且 `e.cfg.Settle.StartVirtual.Enabled` 时选用 `StartVirtual`，否则（主屏或未配置 `StartVirtual` 零值）选用 `e.cfg.Settle.Start`（兼容单测只构造 `SettlePolicies{Start: ...}`）。
-2. **`app.open` 对齐 `SettleAnchor`**（[internal/engine/openapp.go](../../internal/engine/openapp.go)）：
+   - `Validate()` 同步用通用 `policy.validate()` 校验 `settle.start_virtual`（注：额外强制 `>= 1000ms` 余量校验在现行代码 [settle.go#L111-L117](../../../internal/engine/settle.go#L111-L117) 仅针对 `ActGesture`；`StartVirtual` 余量 `1400ms` 与 `OpenApp` 余量 `2550ms` 亦均远高于 `1000ms` 设计余量）；
+   - 分流逻辑：在 [capture.go#L168-L194](../../../internal/engine/capture.go#L168-L194) 的 `captureAndPublishWithSettle` 中，根据已取得的不可变会话快照 `session.Mode` 解析启动策略——当 `phase == "start"` 且 `session != nil && session.Mode == "virtual"` 且 `e.cfg.Settle.StartVirtual.Enabled` 时选用 `StartVirtual`，否则（主屏或未配置 `StartVirtual` 零值）选用 `e.cfg.Settle.Start`（兼容单测只构造 `SettlePolicies{Start: ...}`）。
+2. **`app.open` 对齐 `SettleAnchor`**（[internal/engine/openapp.go](../../../internal/engine/openapp.go)）：
    - 在四处动作派发获得成功回执后、进入实时核验前记录 `work.SettleAnchor = time.Now()`：
      1. `finishOpenVirtual` 复用分支：`FocusTask`（L339）确认 `focusErr == nil && receipt == DispatchTerminated` 后、进入 `verifyForeground` 前；
      2. `finishOpenVirtual` 启动分支：`LaunchApp`（L379）确认 `LaunchAccepted` 后、进入 `verifyLaunchedTaskV2` 前；
      3. `finishOpenPrimary` 复用分支：`FocusTask`（L729）确认 `focusErr == nil && receipt == DispatchTerminated` 后、进入 `verifyForeground` 前；
      4. `finishOpenPrimary` 启动分支：`LaunchApp`（L766）确认 `LaunchAccepted` 后、进入 `verifyLaunchedTask` 前；
-   - 随后 `verifyLaunchedTaskV2` / `verifyLaunchedTask` / `verifyForeground` / `reuseStatePreserved` / `ProbeDisplay` 所耗时间经既有 `settleInitialWait`（[settle.go#L353-L369](../../internal/engine/settle.go#L353-L369)）自动从 `OpenApp.InitialDelay (150ms)` 中扣减；耗满则不补睡立即抓第 1 帧，极快复用则补足余下静默等待避开切换动画。
+   - 随后 `verifyLaunchedTaskV2` / `verifyLaunchedTask` / `verifyForeground` / `reuseStatePreserved` / `ProbeDisplay` 所耗时间经既有 `settleInitialWait`（[settle.go#L353-L369](../../../internal/engine/settle.go#L353-L369)）自动从 `OpenApp.InitialDelay (150ms)` 中扣减；耗满则不补睡立即抓第 1 帧，极快复用则补足余下静默等待避开切换动画。
 
 ---
 
@@ -600,7 +601,7 @@ run("command", arg, timeoutMs, stdoutPfd, stderrPfd):
 
 ### 8.2 实机/系统级
 
-按 [AGENTS.md](../../AGENTS.md) 第 19 条与第 24 条，由主代理亲自完成三项发布交付与最小实机闭环（Redmi `24117RK2CC`，Android 16，虚拟屏）：
+按 [AGENTS.md](../../../AGENTS.md) 第 19 条与第 24 条，由主代理亲自完成三项发布交付与最小实机闭环（Redmi `24117RK2CC`，Android 16，虚拟屏）：
 1. **干净树构建与双清单核验**：在实现提交落盘且 `git status --short` 干净后，执行 `scripts/build-release.ps1`、`scripts/verify-manifest.ps1 -Manifest build/release/manifest.json`、`scripts/build-host-tools.ps1`、`scripts/build-host-tools.ps1 -VerifyOnly`、`scripts/generate-version.ps1 -Check` 全部 `PASS`；
 2. **手机单 APK 覆盖安装**：`adb install -r build/release/control.apk`，核验 `versionName=0.63.0`、`versionCode=65`、`/health` 返回 `contract_version=48`、`firstInstallTime` 不变、App 私有数据与原凭据保留；
 3. **变更最小实机闭环、写命令语义核验与同口径耗时记录**（不设绝对毫秒卡点，如实记录对照 0.62.0 基线）：
@@ -608,7 +609,7 @@ run("command", arg, timeoutMs, stdoutPfd, stderrPfd):
    - 空虚拟屏、`probe`、`com.android.settings` 的 `observe(full)`、`observe(image=true)`、`snap`、`act(key DPAD_RIGHT)`、`act(key, image=true)`、`act(tap)`、`act(text)`、`act(scroll)`；
    - 写命令语义闭环：`app.open(settings)` 与 `app.open(probe)` 冷启（核验 `Status: ok` → `LaunchAccepted` 与任务归属）与复用（核验 `am task focus` 置前与 `reused=true`）、`app.close`（核验 `am stack remove` 任务与 recents 清理）；若主屏存在受控可移栈测试任务，一并验证 `app.claim`/`app.handoff`（`am display move-stack`），否则在验证记录中写明前置条件与是否执行；
    - 差分取证：内核 `sched_process_exec` 追踪确认命中直调样本的 `start` + `app.open` + `app.close` 过程中 `/system/bin/wm`、`/system/bin/am`、`/system/bin/cmd` 的 exec 次数为 `0`（阳性对照走 `/api/shell`）；若样本发生合法本地前拒回退，另行记录直调与回退归因；
-4. **Windows 主机探针替换与独立验证**：按 [docs/runbook.md](../../docs/runbook.md#L73) 经双 `adb forward`（服务端口 + HTTP MCP 端口），以同源构建替换的 `./build/mcp-probe.exe -transport http-remote -config <临时配置> -result-mode text -manifest build/release/manifest.json -manifest build/host-tools-manifest.json` 独立验证并取得 `RESULT PASS`；
+4. **Windows 主机探针替换与独立验证**：按 [docs/runbook.md](../../../docs/runbook.md#L73) 经双 `adb forward`（服务端口 + HTTP MCP 端口），以同源构建替换的 `./build/mcp-probe.exe -transport http-remote -config <临时配置> -result-mode text -manifest build/release/manifest.json -manifest build/host-tools-manifest.json` 独立验证并取得 `RESULT PASS`；
 5. **责任边界**：依赖 Agent 宿主的配置与重连由用户处理，记录严格区分磁盘产物替换、独立探针验证与依赖方切换。
 
 ### 8.3 记录
@@ -660,17 +661,32 @@ run("command", arg, timeoutMs, stdoutPfd, stderrPfd):
 
 ## 11. 实现结果（归档时补写）
 
-实现提交：`<hash>`。实现与验证记录：`../../verification/display-scoped-hierarchy-sync-wake-and-binder-commands.md`
+实现提交：`dbb1998045ea78f0e8802c634b7e70a8a5440ee4`。实现与验证记录：[display-scoped-hierarchy-sync-wake-and-binder-commands](../../../maintenance/verification/display-scoped-hierarchy-sync-wake-and-binder-commands.md)
 
 ### 11.1 已落地
 
 | 提案条目 | 落点 |
 | --- | --- |
+| 1A 按屏层级抓取 | `ShizukuHierarchyDumper.dumpWindowHierarchyForDisplay` 按目标屏筛选活跃根与窗口列表、帧内 `WindowMetaCache`、双层 `finally` 回收；`ShizukuHierarchyXml.WindowMeta/WindowMetaCache/lookupWindow` 与严格查询参数/错误分类；`ShizukuU2Http` 纯 Java 连接循环 + `ShizukuU2Main` `GET /hierarchy`、有界守护线程池、HTTP/1.1 Keep-Alive；`internal/android/rpc.go fetchHierarchy`、`device.go Capture` 优先原始端点并仅 404 回退。 |
+| 1B `act(key)` 轻重验 | `internal/engine/act.go revalidateActTarget` 对 `key` 分流到 `revalidateKeyTarget`：显示探测 + 前台核对（虚拟屏控制 App 前台拒绝），正常路径 0 次抓树；仅 `foreground_changed` 补抓一帧证据。 |
+| 1C 并行编码 | `internal/engine/capture.go imageEncodeOutcome/awaitImageEncode`；`captureAndPublishWithSettle` 读图后启动单个后台编码，与 `verifyImageTarget`、收敛/树读取并行；STOP/取消不等待。 |
+| 2A 控制同步唤醒 | `DisplaySyncWakeScheduler`（25/75ms 有界跟拍、代次/控制代次/命令身份、取消与失效）；`ControlService` `syncRequested`、`activeSyncId` 跨代释槽、命令完成/取消/显示丢失即时回推、`onPrepared` 注册代次准入；`AppShizukuBridge` 在 `writeReply` flush 后通知，`SelfDeployShizuku` 提供 `hasPreparedDisplay/preparedDisplayEpoch`；`waitDisplayExists` 40/80/150ms。 |
+| 2B 进程内直调 | `ShizukuServiceRules` 8 条 `BinderShellSpec`（4 只读/4 写）、`dumpsys activity recents`、`boot_id`/4 条 `getprop` 白名单；`ShizukuBinderCommandRunner` 单锁终态；`ShizukuUserService` `BINDER_CMD_POOL`、`tryRunBinderShellCommand`、`tryReadBootId`、`tryReadSystemProperty` 与统一剩余预算闸口；`internal/android` `EnsureReceiptCapability`、`capEpoch`、失效路径统一递增。 |
+| 2C 收敛校准 | `SettlePolicies.StartVirtual`、`OpenApp` 150ms/300ms 默认与 `Validate`；`settlePolicyForSession` 按会话模式分流；`openapp.go` 四处派发确认点写 `SettleAnchor`。 |
+| 版本与文档 | `release/versions.json` 0.63.0/48/65 与生成常量；README 与 `docs/{architecture,interface,control-protocol,release,runbook,benchmark,client,quickstart,integration,mcp}.md` 同步；两份清单与独立探针 PASS。 |
+| 测试/发布 | 新增 JVM 与 Go 定向用例与反向对照；`test-nonengine`/`test-engine`/`android-control`/`go vet`/`linux-arm64` 全过；手机覆盖安装、tracefs 差分与 Windows 探针见验证记录。 |
 
 ### 11.2 与提案不同或未执行
 
 | 项 | 结论与理由 |
 | --- | --- |
+| 帧内缓存容器 | 由提案的 `SparseArray<WindowMeta>` 改为纯 Java `WindowMetaCache`（`HashMap`），以便宿主机 JVM 单测证明单帧命中；仍是帧内局部、帧末即弃，语义不变。 |
+| 唤醒调度代次 | `onPrepared` 调度纪元使用控制 `commandEpoch`，`prepEpoch` 只用于 `hasPreparedDisplay` 准入；使同步响应可按控制代次匹配，旧代次失败不清除新唤醒。 |
+| HTTP 首请求截止 | 在 `accept()` 记录绝对截止并传入连接循环，避免慢调度 worker 重获 15 秒；测试覆盖 5 秒迟到只得 10 秒。 |
+| 原始 XML 严格性 | 额外拒绝第二个顶层元素与根外非空白文本（提案仅要求异根）；返回受控 `hierarchy_failed`，不合成空屏。 |
+| 跟拍排程 | 25/75ms 跟拍由成功同步完成回调排程；新跟拍取消旧回调，耗尽即失效；旧代次失败仅在确有合并请求时补发。 |
+| `app.claim`/`app.handoff` 实机 | 未执行：本次会话主屏无受控可移栈任务；JVM 白名单/runner 与 `am display move-stack` 路径单测覆盖，`app.open`/`app.close` 的写命令已实机闭环。 |
+| ROM 本地前拒回退 | 未触发：本次所有直调均成功；只读零写入前回退与写操作不回退由 runner 单测覆盖。 |
 
 ---
 
