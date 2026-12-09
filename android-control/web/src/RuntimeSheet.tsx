@@ -69,8 +69,8 @@ export function RuntimeSheet({ snapshot, close, toast }: { snapshot?: Snapshot; 
           <div className="flex items-center justify-between gap-2">
             <h2 id="runtime-heading" className="text-sm font-semibold">运行详情</h2>
             <div className="flex gap-2">
-              <button className="small-action" onClick={() => window.ControlNative?.copyRuntimeSummary()}>复制摘要</button>
-              <button className="small-action close-action" ref={closeButton} onClick={close}>关闭</button>
+              <button className="btn subtle" onClick={() => window.ControlNative?.copyRuntimeSummary()}>复制摘要</button>
+              <button className="btn subtle" ref={closeButton} onClick={close}>关闭</button>
             </div>
           </div>
         </header>

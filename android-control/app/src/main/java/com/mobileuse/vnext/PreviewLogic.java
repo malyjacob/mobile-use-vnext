@@ -137,6 +137,18 @@ final class PreviewLogic {
     }
 
     /**
+     * 全屏监控页顶栏的等宽显示规格。仅四项均为正数时展示
+     * {@code VD ID <id> · <w>×<h> · <dpi>dpi}，否则回落受控空态文案
+     * {@code 虚拟屏未创建}；绝不拼接服务或系统的其它原文。
+     */
+    static String displaySummary(int displayId, int width, int height, int densityDpi) {
+        if (displayId > 0 && width > 0 && height > 0 && densityDpi > 0) {
+            return "VD ID " + displayId + " · " + width + "×" + height + " · " + densityDpi + "dpi";
+        }
+        return "虚拟屏未创建";
+    }
+
+    /**
      * 一次窗口尺寸计算的只读结果（dp）。字段不可变，供悬浮窗设置窗口与拖柄上限使用；
      * {@code totalHeightDp} 已含顶栏，{@code maxWidthDp} 是当前边界与比例下的最大画布宽。
      */

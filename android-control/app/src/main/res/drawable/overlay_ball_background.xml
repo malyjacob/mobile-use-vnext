@@ -5,5 +5,5 @@
     <solid android:color="@color/overlay_surface" />
     <stroke
         android:width="2dp"
-        android:color="@color/overlay_border" />
+        android:color="@color/overlay_accent_neutral" />
 </shape>

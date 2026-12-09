@@ -529,6 +529,84 @@ final class ControlCopy {
         }
     }
 
+    /**
+     * 只读进度轨阶段：把受控 {@code work.phase} 白名单映射为
+     * {@code admitted | dispatch | execute | commit | unknown} 五值之一。
+     *
+     * <p>映射只用于显示：不参与授权、停止或完成判定；未知相态一律回落
+     * {@code "unknown"}，绝不回显服务原文。工具前缀集合与
+     * {@link ControlState#phaseLabel} 保持同源，保证每个工具的时间轴单调向前。
+     */
+    static String phaseStage(String phase) {
+        if (phase == null || phase.trim().isEmpty()) {
+            return "unknown";
+        }
+        String p = phase.trim();
+        switch (p) {
+            case "admitted": return "admitted";
+            case "dispatch": return "dispatch";
+            case "read":
+            case "capture":
+            case "observe":
+            case "running": return "execute";
+            case "finished": return "commit";
+            default: break;
+        }
+        int dot = p.lastIndexOf('.');
+        if (dot <= 0 || dot == p.length() - 1) {
+            return "unknown";
+        }
+        String prefix = p.substring(0, dot);
+        String step = p.substring(dot + 1);
+        if (hasToolPrefix(prefix, "wait_for")) {
+            switch (step) {
+                case "poll":
+                case "capture":
+                case "tree":
+                case "image":
+                case "project":
+                case "baseline": return "execute";
+                case "commit": return "commit";
+                default: return "unknown";
+            }
+        }
+        if (hasToolPrefix(prefix, "snap") || hasToolPrefix(prefix, "watch")) {
+            switch (step) {
+                case "capture":
+                case "image": return "execute";
+                case "commit": return "commit";
+                default: return "unknown";
+            }
+        }
+        if (hasToolPrefix(prefix, "observe") || hasToolPrefix(prefix, "act")
+                || hasToolPrefix(prefix, "start") || hasToolPrefix(prefix, "open_app")
+                || hasToolPrefix(prefix, "app") || hasToolPrefix(prefix, "shell")) {
+            switch (step) {
+                case "preparing": return "admitted";
+                case "revalidate":
+                case "dispatch": return "dispatch";
+                case "capture":
+                case "tree":
+                case "image":
+                case "project":
+                case "settle":
+                case "read":
+                case "baseline":
+                case "post_observation":
+                case "running":
+                case "terminating": return "execute";
+                case "commit": return "commit";
+                default: return "unknown";
+            }
+        }
+        return "unknown";
+    }
+
+    /** 阶段前缀匹配工具名本身或其子步骤（`app` 也匹配 `app.open`）。 */
+    private static boolean hasToolPrefix(String prefix, String tool) {
+        return prefix.equals(tool) || prefix.startsWith(tool + ".");
+    }
+
     static String reasonLabel(String reason) {
         switch (enumValue(reason).trim()) {
             case "user_stop": return "用户停止";

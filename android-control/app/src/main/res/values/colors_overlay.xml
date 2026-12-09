@@ -1,23 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  悬浮窗 XML 形状的浅色兜底色（与 control-app-preview.html 的 app 设计 Token 对齐）。
+  悬浮窗 XML 形状的浅色兜底色（与 control-app-telemetry-console 的 Zinc 设计 Token 对齐）。
   运行期所有背景/描边/文字/按钮色统一由 OverlayPalette.of(...) 重新着色；这里的资源只保证
-  StatusOverlay 第一次 attach 前的布局预览不闪旧色，且让 drawable/*.xml 不再写死历史蓝渐变。
+  StatusOverlay 第一次 attach 前的布局预览不闪旧色，且 drawable/*.xml 不再写死历史蓝渐变。
 -->
 <resources>
     <color name="overlay_surface">#FFFFFFFF</color>
     <color name="overlay_panel_surface">#F2FFFFFF</color>
-    <color name="overlay_edge_surface">#94FFFFFF</color>
-    <color name="overlay_edge_border">#240F172A</color>
-    <color name="overlay_edge_arrow">#B80F172A</color>
-    <color name="overlay_border">#FFE6E9EF</color>
-    <color name="overlay_text_primary">#FF0F172A</color>
-    <color name="overlay_text_secondary">#FF475569</color>
-    <color name="overlay_button_surface">#FFF1F3F6</color>
-    <color name="overlay_stop_surface">#FFFEF2F2</color>
-    <color name="overlay_stop_text">#FFDC2626</color>
+    <color name="overlay_edge_surface">#ADFFFFFF</color>
+    <color name="overlay_edge_border">#3309090B</color>
+    <color name="overlay_edge_arrow">#C718181B</color>
+    <color name="overlay_border">#FFE6E6E6</color>
+    <color name="overlay_text_primary">#FF18181B</color>
+    <color name="overlay_text_secondary">#FF52525B</color>
+    <color name="overlay_button_surface">#FFF4F4F5</color>
+    <color name="overlay_stop_surface">#FFFBE9E9</color>
+    <color name="overlay_stop_border">#FFF5C3C3</color>
+    <color name="overlay_stop_text">#FFB91C1C</color>
     <color name="overlay_unread_badge">#FFDC2626</color>
     <color name="overlay_badge_text">#FFFFFFFF</color>
-    <color name="overlay_accent_neutral">#FF64748B</color>
-    <color name="overlay_ripple">#33475569</color>
+    <color name="overlay_accent_neutral">#FF71717A</color>
+    <color name="overlay_ripple">#3318181B</color>
 </resources>

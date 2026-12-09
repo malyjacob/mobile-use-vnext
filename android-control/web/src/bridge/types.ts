@@ -147,6 +147,8 @@ export interface Snapshot {
       timeoutSec?: number | null;
       count?: number | null;
       withImage?: boolean | null;
+      /** 只读四段进度轨阶段；未知/缺失一律视为 unknown（四段全灭）。 */
+      phaseStage?: 'admitted' | 'dispatch' | 'execute' | 'commit' | 'unknown' | null;
     } | null;
     lastWork: (NonNullable<Snapshot['control']['work']> & {
       status: Text;

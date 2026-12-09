@@ -12,6 +12,7 @@ public final class ControlCopyTest {
         waitAndObservationCopy();
         watchCopyDescribesFrameCount();
         shellCopyDescribesPermissionAndProgress();
+        phaseStagesMapWhitelistedWorkPhases();
         resultsUseControlledLabels();
         targetsAreSingleLineRedactedAndBounded();
         System.out.println("ControlCopyTest passed");
@@ -208,6 +209,141 @@ public final class ControlCopyTest {
         equal("正在执行 Root 命令", ControlCopy.workTitle(root));
         equal("Root 权限 · 0 字符 · 运行中", ControlCopy.workDetailLine(root));
         equal("Shell 权限 · 进度待确认", ControlCopy.workDetailLine(work("shell", "future_permission", null)));
+    }
+
+    /**
+     * 四段进度轨的纯 Java 映射：白名单封闭、工具时间轴严格单调向前、未知相态收敛为
+     * {@code unknown} 且绝不回显原文。映射只用于显示，不参与授权或停止判定。
+     */
+    private static void phaseStagesMapWhitelistedWorkPhases() {
+        // 裸短码。
+        equal("admitted", ControlCopy.phaseStage("admitted"));
+        equal("dispatch", ControlCopy.phaseStage("dispatch"));
+        equal("execute", ControlCopy.phaseStage("read"));
+        equal("execute", ControlCopy.phaseStage("capture"));
+        equal("execute", ControlCopy.phaseStage("observe"));
+        equal("execute", ControlCopy.phaseStage("running"));
+        equal("commit", ControlCopy.phaseStage("finished"));
+
+        // 每个工具的时间轴：段位序号只增不减（绝不出现 1 → 3 → 2 回跳）。
+        assertStageTimeline(
+                new String[]{"admitted", "act.revalidate", "act.dispatch", "act.settle.tree",
+                        "act.capture", "act.tree", "act.project", "act.image", "act.baseline",
+                        "act.post_observation", "act.commit", "finished"},
+                new String[]{"admitted", "dispatch", "dispatch", "execute", "execute", "execute",
+                        "execute", "execute", "execute", "execute", "commit", "commit"});
+        assertStageTimeline(
+                new String[]{"admitted", "shell.preparing", "shell.dispatch", "shell.running",
+                        "shell.terminating", "finished"},
+                new String[]{"admitted", "admitted", "dispatch", "execute", "execute", "commit"});
+        assertStageTimeline(
+                new String[]{"admitted", "observe.capture", "observe.settle.tree", "observe.commit"},
+                new String[]{"admitted", "execute", "execute", "commit"});
+        assertStageTimeline(
+                new String[]{"admitted", "app.open.capture", "app.open.project", "app.open.commit"},
+                new String[]{"admitted", "execute", "execute", "commit"});
+        assertStageTimeline(
+                new String[]{"admitted", "snap.capture", "snap.image", "snap.commit"},
+                new String[]{"admitted", "execute", "execute", "commit"});
+        assertStageTimeline(
+                new String[]{"admitted", "watch.capture", "watch.image", "watch.commit"},
+                new String[]{"admitted", "execute", "execute", "commit"});
+        assertStageTimeline(
+                new String[]{"admitted", "wait_for.poll", "wait_for.capture", "wait_for.tree",
+                        "wait_for.image", "wait_for.project", "wait_for.baseline", "wait_for.commit"},
+                new String[]{"admitted", "execute", "execute", "execute", "execute", "execute",
+                        "execute", "commit"});
+        assertStageTimeline(
+                new String[]{"admitted", "act.partial.commit"},
+                new String[]{"admitted", "commit"});
+        assertStageTimeline(
+                new String[]{"admitted", "act.delivery.commit"},
+                new String[]{"admitted", "commit"});
+        // app(find|list) 只发裸 read：准入后直接进入执行，不经过派发段。
+        assertStageTimeline(
+                new String[]{"admitted", "read"},
+                new String[]{"admitted", "execute"});
+        equal("admitted", ControlCopy.phaseStage("open_app.preparing"));
+        equal("dispatch", ControlCopy.phaseStage("open_app.dispatch"));
+        equal("execute", ControlCopy.phaseStage("start.capture"));
+
+        // 未知收敛：null、空白、畸形点、未知工具/步骤与超长原文一律 unknown。
+        equal("unknown", ControlCopy.phaseStage(null));
+        equal("unknown", ControlCopy.phaseStage(""));
+        equal("unknown", ControlCopy.phaseStage(" \t　"));
+        equal("unknown", ControlCopy.phaseStage(".leading"));
+        equal("unknown", ControlCopy.phaseStage("trailing."));
+        equal("unknown", ControlCopy.phaseStage("future"));
+        equal("unknown", ControlCopy.phaseStage("future.step"));
+        equal("unknown", ControlCopy.phaseStage("act.future_step"));
+        equal("unknown", ControlCopy.phaseStage("snap.read"));
+        equal("unknown", ControlCopy.phaseStage("wait_for.dispatch"));
+        StringBuilder longPhase = new StringBuilder("act.");
+        for (int i = 0; i < 400; i++) {
+            longPhase.append('x');
+        }
+        equal("unknown", ControlCopy.phaseStage(longPhase.toString()));
+
+        // 五值封闭：任意输入只可能得到这五个受控枚举。
+        String[] whitelist = {"admitted", "dispatch", "execute", "commit", "unknown"};
+        String[] samples = {null, "", "admitted", "dispatch", "read", "finished", "act.revalidate",
+                "act.settle.tree", "shell.preparing", "wait_for.commit", "app.open.capture",
+                "future.step", longPhase.toString()};
+        for (String sample : samples) {
+            boolean known = false;
+            String stage = ControlCopy.phaseStage(sample);
+            for (String allowed : whitelist) {
+                if (allowed.equals(stage)) {
+                    known = true;
+                    break;
+                }
+            }
+            if (!known) throw new AssertionError("stage outside the whitelist: " + stage);
+        }
+
+        // 反向对照：把 act.revalidate 归入执行、或把 shell.preparing 归入派发，
+        // 下面两条单调断言会失败；它们锁定「确认/准备 → 派发 → 执行」的先后关系。
+        check(stageOrdinal(ControlCopy.phaseStage("shell.preparing"))
+                        < stageOrdinal(ControlCopy.phaseStage("shell.dispatch")),
+                "shell.preparing must stay before shell.dispatch");
+        check(stageOrdinal(ControlCopy.phaseStage("act.revalidate"))
+                        <= stageOrdinal(ControlCopy.phaseStage("act.dispatch")),
+                "act.revalidate must never outrank act.dispatch");
+        check(stageOrdinal(ControlCopy.phaseStage("act.dispatch"))
+                        < stageOrdinal(ControlCopy.phaseStage("act.capture")),
+                "act.dispatch must stay before act.capture");
+    }
+
+    private static void assertStageTimeline(String[] phases, String[] expectedStages) {
+        if (phases.length != expectedStages.length) {
+            throw new AssertionError("timeline tables differ in length");
+        }
+        int previous = 0;
+        for (int i = 0; i < phases.length; i++) {
+            String stage = ControlCopy.phaseStage(phases[i]);
+            equal(expectedStages[i], stage);
+            int ordinal = stageOrdinal(stage);
+            if (ordinal < previous) {
+                throw new AssertionError("stage went backwards at " + phases[i] + ": " + stage);
+            }
+            previous = ordinal;
+        }
+    }
+
+    private static int stageOrdinal(String stage) {
+        switch (stage) {
+            case "admitted": return 1;
+            case "dispatch": return 2;
+            case "execute": return 3;
+            case "commit": return 4;
+            default: return -1;
+        }
+    }
+
+    private static void check(boolean condition, String message) {
+        if (!condition) {
+            throw new AssertionError(message);
+        }
     }
 
     private static void resultsUseControlledLabels() {

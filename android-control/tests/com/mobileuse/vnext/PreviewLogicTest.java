@@ -18,6 +18,7 @@ public final class PreviewLogicTest {
         nextPresetWidthCyclesTheThreeWidths();
         nextPresetWidthClampsToTheAvailableWidth();
         widthAndPositionNormalization();
+        displaySummaryFormatsControlledSpec();
         constantsMatchTheImplementationContract();
         System.out.println("PreviewLogicTest passed");
     }
@@ -383,6 +384,29 @@ public final class PreviewLogicTest {
                 "the default normalized x is 0.94");
         check(Float.compare(PreviewLogic.DEFAULT_Y, 0.56f) == 0,
                 "the default normalized y is 0.56");
+    }
+
+    /** 全屏监控页顶栏规格：四项全为正数才展示，否则回落受控空态文案。 */
+    private static void displaySummaryFormatsControlledSpec() {
+        equal("VD ID 12 · 1080×2400 · 420dpi", PreviewLogic.displaySummary(12, 1080, 2400, 420));
+        equal("VD ID 1 · 720×1280 · 320dpi", PreviewLogic.displaySummary(1, 720, 1280, 320));
+        equal("虚拟屏未创建", PreviewLogic.displaySummary(0, 1080, 2400, 420));
+        equal("虚拟屏未创建", PreviewLogic.displaySummary(-3, 1080, 2400, 420));
+        equal("虚拟屏未创建", PreviewLogic.displaySummary(12, 0, 2400, 420));
+        equal("虚拟屏未创建", PreviewLogic.displaySummary(12, -1080, 2400, 420));
+        equal("虚拟屏未创建", PreviewLogic.displaySummary(12, 1080, 0, 420));
+        equal("虚拟屏未创建", PreviewLogic.displaySummary(12, 1080, 2400, 0));
+        equal("虚拟屏未创建", PreviewLogic.displaySummary(12, 1080, 2400, -1));
+        equal("虚拟屏未创建", PreviewLogic.displaySummary(0, 0, 0, 0));
+        // 反向对照：漏掉任一正数守卫，上面至少一条断言会得到规格串而非空态文案。
+        check(!"虚拟屏未创建".equals(PreviewLogic.displaySummary(12, 1080, 2400, 420)),
+                "a valid display must not fall back to the empty copy");
+    }
+
+    private static void equal(String expected, String actual) {
+        if (!expected.equals(actual)) {
+            throw new AssertionError("Expected " + expected + " but got " + actual);
+        }
     }
 
     /** 测试侧独立重算 {@code maxCanvasH}，避免直接复制实现的中间变量。 */

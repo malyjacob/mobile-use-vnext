@@ -365,15 +365,17 @@ final class StatusOverlay implements AutoCloseable {
     }
 
     private void applyPanelChrome(View view, OverlayPalette.Colors colors, OverlayPalette.Colors stopColors) {
-        GradientDrawable background = rounded(colors.surface, 18);
-        background.setStroke(dp(1), colors.border);
+        GradientDrawable background = rounded(colors.surface, 12);
+        background.setStroke(dp(1), colors.borderStrong);
         view.setBackground(background);
         ((TextView) view.findViewById(R.id.overlay_title)).setTextColor(colors.primaryText);
         view.findViewById(R.id.overlay_tone_dot).setBackground(circle(colors.accent));
         view.findViewById(R.id.overlay_pulse).setBackground(circle(colors.accent));
         TextView subtitle = view.findViewById(R.id.overlay_subtitle);
         subtitle.setTextColor(colors.secondaryText);
-        subtitle.setBackground(rounded(colors.buttonSurface, 10));
+        GradientDrawable subtitleBox = rounded(colors.buttonSurface, 7);
+        subtitleBox.setStroke(dp(1), colors.border);
+        subtitle.setBackground(subtitleBox);
         styleBadge(view.findViewById(R.id.overlay_unread), colors.unreadBadge);
 
         ImageView dock = view.findViewById(R.id.overlay_edge);
@@ -383,9 +385,12 @@ final class StatusOverlay implements AutoCloseable {
         styleIconButton(pip, colors);
         if (previewActive) pip.setImageTintList(ColorStateList.valueOf(colors.accent));
         styleIconButton(view.findViewById(R.id.overlay_ball), colors);
-        styleTextButton(view.findViewById(R.id.overlay_stop), stopColors.stopSurface, stopColors.stopText);
-        styleTextButton(view.findViewById(R.id.overlay_messages), colors.buttonSurface, colors.buttonText);
-        styleTextButton(view.findViewById(R.id.overlay_open), colors.buttonSurface, colors.buttonText);
+        styleTextButton(view.findViewById(R.id.overlay_stop), stopColors.stopSurface,
+                stopColors.stopText, stopColors.stopBorder);
+        styleTextButton(view.findViewById(R.id.overlay_messages), colors.buttonSurface,
+                colors.buttonText, colors.borderStrong);
+        styleTextButton(view.findViewById(R.id.overlay_open), colors.buttonSurface,
+                colors.buttonText, colors.borderStrong);
     }
 
     private void styleBadge(TextView badge, int color) {
@@ -395,19 +400,21 @@ final class StatusOverlay implements AutoCloseable {
     }
 
     private void styleIconButton(ImageView button, OverlayPalette.Colors colors) {
-        styleButton(button, colors.buttonSurface, colors.buttonText);
+        styleButton(button, colors.buttonSurface, colors.buttonText, colors.borderStrong);
         button.setImageTintList(ColorStateList.valueOf(colors.buttonText));
     }
 
-    private void styleTextButton(Button button, int surface, int text) {
-        styleButton(button, surface, text);
+    private void styleTextButton(Button button, int surface, int text, int stroke) {
+        styleButton(button, surface, text, stroke);
         button.setTextColor(text);
         button.setCompoundDrawableTintList(ColorStateList.valueOf(text));
     }
 
-    private void styleButton(View button, int surface, int text) {
+    private void styleButton(View button, int surface, int text, int stroke) {
         button.setBackgroundTintList(null);
-        button.setBackground(new RippleDrawable(rippleColor(text), rounded(surface, 10), null));
+        GradientDrawable shape = rounded(surface, 7);
+        shape.setStroke(dp(1), stroke);
+        button.setBackground(new RippleDrawable(rippleColor(text), shape, null));
     }
 
     private static ColorStateList rippleColor(int text) {

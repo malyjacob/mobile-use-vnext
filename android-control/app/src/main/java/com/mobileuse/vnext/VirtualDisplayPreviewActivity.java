@@ -7,8 +7,11 @@ import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Insets;
 import android.graphics.SurfaceTexture;
+import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.LayerDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.os.Bundle;
 import android.text.TextUtils;
@@ -49,6 +52,7 @@ public final class VirtualDisplayPreviewActivity extends Activity implements Tex
     private SurfaceTexture requestedTexture;
     private String chromeTone;
     private boolean chromeDark;
+    private boolean chromeAvailable;
 
     @Override public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -154,8 +158,15 @@ public final class VirtualDisplayPreviewActivity extends Activity implements Tex
         stop.setVisibility(available ? View.VISIBLE : View.GONE);
         stop.setEnabled(available && state.backgroundRunning && !state.stopPending);
         stop.setText(state.stopPending ? R.string.overlay_stopping : R.string.stop_operation);
-        setText(headerStatus, state.compactStatus());
-        setText(status, state.compactStatus());
+        // 顶栏展示受控显示事实；无画面时回落「虚拟屏未创建」，不回显服务原文。
+        setText(headerStatus, available
+                ? PreviewLogic.displaySummary(display.displayId, display.width, display.height,
+                        display.densityDpi)
+                : PreviewLogic.displaySummary(0, 0, 0, 0));
+        // 有画面时底栏为动作标题；空态时底栏只留受控提示。
+        setText(status, available
+                ? state.overlayTitle() : getString(R.string.preview_empty_footer_hint));
+        findViewById(R.id.preview_activity_tone_dot).setVisibility(available ? View.VISIBLE : View.GONE);
         findViewById(R.id.preview_activity_read_only).setVisibility(available ? View.VISIBLE : View.GONE);
         if (available) {
             fitCanvas();
@@ -195,43 +206,56 @@ public final class VirtualDisplayPreviewActivity extends Activity implements Tex
     private void applyChrome(ControlState state) {
         boolean dark = ThemePreference.isDark(this);
         String tone = ControlTone.tone(state);
-        if (dark == chromeDark && tone.equals(chromeTone)) return;
+        boolean available = display != null;
+        if (dark == chromeDark && tone.equals(chromeTone) && available == chromeAvailable) return;
         chromeTone = tone;
         chromeDark = dark;
+        chromeAvailable = available;
         OverlayPalette.Colors colors = OverlayPalette.of(dark, tone, false);
         OverlayPalette.Colors disabled = OverlayPalette.of(dark, tone, true);
-        root.setBackgroundColor(colors.buttonSurface);
-        getWindow().setBackgroundDrawable(new ColorDrawable(colors.buttonSurface));
+        root.setBackgroundColor(colors.pageBackground);
+        getWindow().setBackgroundDrawable(new ColorDrawable(colors.pageBackground));
         WindowInsetsController controller = getWindow().getInsetsController();
         if (controller != null) controller.setSystemBarsAppearance(dark ? 0 : LIGHT_BARS, LIGHT_BARS);
-        findViewById(R.id.preview_activity_topbar).setBackgroundColor(colors.surface);
-        findViewById(R.id.preview_activity_bottom).setBackgroundColor(colors.surface);
+        findViewById(R.id.preview_activity_topbar).setBackground(
+                barBackground(colors.surface, colors.border, true));
+        findViewById(R.id.preview_activity_bottom).setBackground(
+                barBackground(colors.surface, colors.border, false));
         findViewById(R.id.preview_activity_tone_dot).setBackground(rounded(colors.accent, 7));
-        canvasFrame.setBackground(rounded(Color.BLACK, 12));
-        findViewById(R.id.preview_activity_empty_card).setBackground(rounded(colors.surface, 14));
+        GradientDrawable canvasBackground = rounded(Color.BLACK, 10);
+        canvasBackground.setStroke(dp(1), colors.borderStrong);
+        canvasFrame.setBackground(canvasBackground);
+        GradientDrawable emptyCard = rounded(colors.surface, 10);
+        emptyCard.setStroke(dp(1), colors.border);
+        findViewById(R.id.preview_activity_empty_card).setBackground(emptyCard);
         TextView title = findViewById(R.id.preview_activity_title);
         TextView emptyTitle = findViewById(R.id.preview_activity_empty_title);
         TextView readOnly = findViewById(R.id.preview_activity_read_only);
         title.setTextColor(colors.primaryText);
         emptyTitle.setTextColor(colors.primaryText);
-        status.setTextColor(colors.primaryText);
+        status.setTextColor(available ? colors.primaryText : colors.secondaryText);
+        status.setTextSize(available ? 14 : 12);
+        status.setTypeface(null, available ? Typeface.BOLD : Typeface.NORMAL);
         headerStatus.setTextColor(colors.secondaryText);
         emptyDetail.setTextColor(colors.secondaryText);
         readOnly.setTextColor(colors.secondaryText);
+        readOnly.setBackground(rounded(colors.buttonSurface, 999));
 
         ImageView back = findViewById(R.id.preview_activity_back);
         back.setImageTintList(ColorStateList.valueOf(colors.buttonText));
-        back.setBackground(buttonBackground(colors.buttonSurface, colors.buttonText));
+        back.setBackground(buttonBackground(Color.TRANSPARENT, colors.buttonText, 7, 0));
         Button returnButton = findViewById(R.id.preview_activity_return);
-        returnButton.setTextColor(colors.buttonText);
-        returnButton.setBackground(buttonBackground(colors.buttonSurface, colors.buttonText));
+        returnButton.setTextColor(colors.primaryText);
+        returnButton.setBackground(buttonBackground(colors.surface, colors.primaryText, 7,
+                colors.borderStrong));
         ColorStateList pipText = buttonColors(colors.buttonText, disabled.stopText);
         pip.setTextColor(pipText);
         pip.setCompoundDrawableTintList(pipText);
-        pip.setBackground(buttonBackground(colors.buttonSurface, colors.buttonText));
-        stop.setTextColor(buttonColors(colors.stopText, disabled.stopText));
-        RippleDrawable stopBackground = buttonBackground(Color.WHITE, colors.stopText);
-        stopBackground.setTintList(buttonColors(colors.stopSurface, disabled.stopSurface));
+        pip.setBackground(buttonBackground(colors.buttonSurface, colors.buttonText, 7, colors.border));
+        stop.setTextColor(buttonColors(colors.solidButtonText, disabled.stopText));
+        // 全宽急停是实心主操作：无描边 7dp 实底，禁用时整体切到低对比禁用底。
+        RippleDrawable stopBackground = buttonBackground(Color.WHITE, colors.solidButtonText, 7, 0);
+        stopBackground.setTintList(buttonColors(colors.solidRedSurface, colors.disabledSurface));
         stop.setBackground(stopBackground);
     }
 
@@ -242,9 +266,33 @@ public final class VirtualDisplayPreviewActivity extends Activity implements Tex
         return shape;
     }
 
-    private RippleDrawable buttonBackground(int surface, int text) {
+    /**
+     * 顶/底栏用同一底色 + 单边 1dp 分隔线，不新增分隔视图：描边层向其余三边各外移
+     * 1dp，把多余的三条边裁出视图，只保留朝舞台方向的一条线。
+     */
+    private Drawable barBackground(int surface, int border, boolean dividerAtBottom) {
+        GradientDrawable base = rounded(surface, 0);
+        GradientDrawable line = rounded(Color.TRANSPARENT, 0);
+        line.setStroke(dp(1), border);
+        LayerDrawable layered = new LayerDrawable(new Drawable[]{base, line});
+        int stroke = dp(1);
+        if (dividerAtBottom) {
+            layered.setLayerInset(1, -stroke, -stroke, -stroke, 0);
+        } else {
+            layered.setLayerInset(1, -stroke, 0, -stroke, -stroke);
+        }
+        return layered;
+    }
+
+    private RippleDrawable buttonBackground(int surface, int text, int radiusDp, int stroke) {
         ColorStateList ripple = ColorStateList.valueOf(0x1F000000 | (text & 0xFFFFFF));
-        return new RippleDrawable(ripple, rounded(surface, 10), null);
+        GradientDrawable shape = rounded(surface, radiusDp);
+        if (stroke != 0) shape.setStroke(dp(1), stroke);
+        return new RippleDrawable(ripple, shape, null);
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
     private static ColorStateList buttonColors(int enabled, int disabled) {

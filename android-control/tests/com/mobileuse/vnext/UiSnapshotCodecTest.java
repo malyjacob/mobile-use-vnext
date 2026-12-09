@@ -15,6 +15,7 @@ public final class UiSnapshotCodecTest {
         primaryModeRaisesNeutralAndGreenToAmber();
         snapshotCarriesLabelsAndChannelsIndependently();
         snapshotCarriesCurrentAndCompletedOperationFacts();
+        workPhaseStageStaysControlled();
         completedWatchStaysControlled();
         previewEnabledSerializesAsLocalBoolean();
         selfDeployProjectionIsControlledAndTokenFree();
@@ -743,6 +744,55 @@ public final class UiSnapshotCodecTest {
             return "已结束";
         }
         return "会话有效";
+    }
+
+    /**
+     * 只读进度轨派生：{@code control.work} 在既有字段之后追加受控 {@code phaseStage}，
+     * 未知相态收敛为 {@code unknown}；{@code !fresh} 时整块 work 为 null 不泄漏缓存，
+     * {@code lastWork} 与运行摘要保持既有形状。
+     */
+    private static void workPhaseStageStaysControlled() {
+        UiSnapshotCodec.Input input = fresh("virtual");
+        input.session = session("active");
+        input.work = work();
+        String json = UiSnapshotCodec.snapshotJson(input);
+        check(json.contains("\"phase\":\"act.capture\""), "the raw phase stays on the wire");
+        check(json.contains("\"phaseLabel\":\"采集中\""), "the controlled phase label stays");
+        check(json.contains("\"withImage\":null,\"phaseStage\":\"execute\""),
+                "phaseStage follows appendWorkFields and maps act.capture to execute");
+        check(countOf(json, "\"phaseStage\"") == 1, "phaseStage is emitted exactly once");
+
+        // 任意未知相态回落受控 unknown。
+        ControlCopy.WorkView weird = new ControlCopy.WorkView("P14_7", "act", null,
+                "act.future_step", "tap", null, null, null, null, null, null, null, null, null,
+                null, null, null);
+        input.work = new UiSnapshotCodec.WorkView(weird, "正在操作", "应用操作", "未知");
+        String unknownJson = UiSnapshotCodec.snapshotJson(input);
+        check(unknownJson.contains("\"phaseStage\":\"unknown\""),
+                "an unknown phase collapses to the controlled unknown stage");
+
+        // 失鲜抑制：work 整块为 null，缓存中的 phaseStage 不得出现在载荷里。
+        UiSnapshotCodec.Input stale = fresh("virtual");
+        stale.session = session("active");
+        stale.work = work();
+        stale.fresh = false;
+        String staleJson = UiSnapshotCodec.snapshotJson(stale);
+        check(staleJson.contains("\"work\":null"), "stale work is null");
+        check(!staleJson.contains("phaseStage"), "stale payload leaks no cached phaseStage");
+
+        // lastWork 不带 phaseStage；运行摘要不含该键。
+        UiSnapshotCodec.Input lastInput = fresh("virtual");
+        lastInput.lastWork = lastWait();
+        String lastJson = UiSnapshotCodec.snapshotJson(lastInput);
+        check(lastJson.contains("\"lastWork\":{\"operationId\":\"P14_5\""),
+                "lastWork keeps its existing shape");
+        check(!lastJson.contains("phaseStage"), "lastWork never carries phaseStage");
+
+        UiSnapshotCodec.Input summaryInput = fresh("virtual");
+        summaryInput.session = session("active");
+        summaryInput.work = work();
+        check(!UiSnapshotCodec.runtimeSummary(summaryInput).contains("phaseStage"),
+                "the runtime summary stays unchanged");
     }
 
     private static void completedWatchStaysControlled() {

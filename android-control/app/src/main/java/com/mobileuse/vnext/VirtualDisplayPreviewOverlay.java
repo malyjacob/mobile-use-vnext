@@ -215,23 +215,25 @@ final class VirtualDisplayPreviewOverlay implements AutoCloseable {
         if (!forceChrome && dark == chromeDark && tone.equals(chromeTone) && stopEnabled == chromeStopEnabled) return;
         OverlayPalette.Colors colors = OverlayPalette.of(dark, tone, state.stopPending);
         OverlayPalette.Colors stopColors = stopEnabled ? colors : OverlayPalette.of(dark, tone, true);
-        view.setBackground(rounded(colors.surface, 12));
-        GradientDrawable border = rounded(Color.TRANSPARENT, 12);
-        border.setStroke(dp(1), colors.accent);
+        view.setBackground(rounded(colors.surface, 10));
+        GradientDrawable border = rounded(Color.TRANSPARENT, 10);
+        border.setStroke(dp(1), colors.borderStrong);
         view.setForeground(border);
         view.findViewById(R.id.preview_tone_dot).setBackground(rounded(colors.accent, 8));
         status.setTextColor(colors.primaryText);
-        stop.setBackground(buttonBackground(stopColors.stopSurface, stopColors.stopText));
+        stop.setBackground(buttonBackground(stopColors.stopSurface, stopColors.stopText, 5,
+                stopColors.stopBorder));
         stop.setTextColor(stopColors.stopText);
         ImageView close = view.findViewById(R.id.preview_close);
-        close.setBackground(buttonBackground(colors.surface, colors.secondaryText));
+        close.setBackground(buttonBackground(colors.surface, colors.secondaryText, 7,
+                colors.borderStrong));
         close.setImageTintList(ColorStateList.valueOf(colors.secondaryText));
         ImageView grip = view.findViewById(R.id.preview_resize_handle);
         // 不铺任何底色/渐变：只留细 L 抓手，避免在画面上形成可见阴影框。
         grip.setBackground(null);
         grip.setImageTintList(ColorStateList.valueOf(0xF2FFFFFF));
         TextView hint = view.findViewById(R.id.preview_size_hint);
-        hint.setBackground(rounded(colors.surface, 12));
+        hint.setBackground(rounded(colors.surface, 7));
         hint.setTextColor(colors.primaryText);
         chromeTone = tone;
         chromeDark = dark;
@@ -245,9 +247,11 @@ final class VirtualDisplayPreviewOverlay implements AutoCloseable {
         return shape;
     }
 
-    private RippleDrawable buttonBackground(int surface, int text) {
+    private RippleDrawable buttonBackground(int surface, int text, int radiusDp, int stroke) {
         ColorStateList ripple = ColorStateList.valueOf(0x1F000000 | (text & 0xFFFFFF));
-        return new RippleDrawable(ripple, rounded(surface, 6), null);
+        GradientDrawable shape = rounded(surface, radiusDp);
+        shape.setStroke(dp(1), stroke);
+        return new RippleDrawable(ripple, shape, null);
     }
 
     private void applyControlSizes(View view) {
@@ -256,7 +260,7 @@ final class VirtualDisplayPreviewOverlay implements AutoCloseable {
         View grip = view.findViewById(R.id.preview_resize_handle);
         grip.getLayoutParams().width = dp(GRIP_DP);
         grip.getLayoutParams().height = dp(GRIP_DP);
-        view.findViewById(R.id.preview_canvas_frame).setBackground(rounded(Color.BLACK, 9));
+        view.findViewById(R.id.preview_canvas_frame).setBackground(rounded(Color.BLACK, 10));
         view.requestLayout();
     }
 

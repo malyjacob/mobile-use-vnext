@@ -391,7 +391,8 @@ final class ControlState {
                 case "capture":
                 case "tree":
                 case "image":
-                case "project": return "验证采集";
+                case "project":
+                case "baseline": return "验证采集";
                 case "commit": return "提交观察";
                 default: return "未知";
             }

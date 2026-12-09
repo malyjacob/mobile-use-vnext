@@ -506,6 +506,8 @@ final class UiSnapshotCodec {
         } else {
             Json work = control.child("work");
             appendWorkFields(work, view.work);
+            // 只读进度轨阶段：受控五值，供控制 App 首卡投影；不进入 lastWork 与摘要。
+            work.string("phaseStage", ControlCopy.phaseStage(view.work.phase));
             work.end();
         }
         LastWorkView last = view.lastWork;

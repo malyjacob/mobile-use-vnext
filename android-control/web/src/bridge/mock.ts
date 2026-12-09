@@ -21,15 +21,15 @@ const selfDeploy: SelfDeploy = {
 };
 const base: Snapshot = {
   bridgeVersion: 1,
-  appVersion: '0.44.0',
-  contractVersion: '37',
+  appVersion: '0.64.0',
+  contractVersion: '48',
   statusKind: 'standby',
   tone: 'neutral',
   pulse: false,
   primaryText: '虚拟屏 · 待命',
   heroSubline: null,
   overlayProgress: '虚拟屏 · 待命',
-  connection: { connected: true, fresh: true, title: '已连接 · 共同契约 37', detail: '控制同步已确认（ready）', ageSec: 1, serviceInstanceId: 'd0e1f2a3-b4c5-4d6e-8f90-1a2b3c4d5e6f' },
+  connection: { connected: true, fresh: true, title: '已连接 · 共同契约 48', detail: '控制同步已确认（ready）', ageSec: 1, serviceInstanceId: 'd0e1f2a3-b4c5-4d6e-8f90-1a2b3c4d5e6f' },
   mode: { selected: 'virtual', selectedLabel: '虚拟屏', ready: true, display, primaryDisplay: { ...display, displayId: 0 }, displayError: null },
   control: { availability: { state: 'ready', reason: null, label: '就绪' }, session: null, work: null,
     lastWork: null, lastWorkFocus: null, cleanup: null,
@@ -48,11 +48,13 @@ const active: NonNullable<Snapshot['control']['session']> = {
 };
 const acting: NonNullable<Snapshot['control']['work']> = {
   operationId: 'P14_5', kind: 'act', kindLabel: '正在操作', appKind: null, appKindLabel: null,
-  phase: 'act.revalidate', phaseLabel: '正在确认目标',
+  phase: 'act.revalidate', phaseLabel: '正在确认目标', phaseStage: 'dispatch',
   action: 'tap', target: '发送', targetRole: 'button', targetRoleLabel: '按钮',
 };
 const lastWork: NonNullable<Snapshot['control']['lastWork']> = {
-  ...acting, operationId: 'P14_4', target: '首页', phase: 'finished', phaseLabel: '已结束',
+  operationId: 'P14_4', kind: 'act', kindLabel: '正在操作', appKind: null, appKindLabel: null,
+  phase: 'finished', phaseLabel: '已结束', target: '首页',
+  action: 'tap', targetRole: 'button', targetRoleLabel: '按钮',
   status: 'succeeded', statusLabel: '已完成', detail: null, detailLabel: null,
   summary: '点击「首页」 · 已完成', finishedAt: '21:29:14 UTC',
 };
@@ -76,7 +78,7 @@ export const presets: Record<string, Snapshot> = {
     overlayProgress: '阶段：app · 打开应用（采集中）',
     control: { ...base.control, session: active, lastWork, lastWorkFocus: `上一步：${lastWork.summary}`,
       work: { operationId: 'P14_5', kind: 'app', kindLabel: 'app · 打开应用', appKind: 'open', appKindLabel: '打开应用',
-        phase: 'app.open.capture', phaseLabel: '采集中', target: '微信' } } },
+        phase: 'app.open.capture', phaseLabel: '采集中', phaseStage: 'execute', target: '微信' } } },
   activeIdle: { ...base, statusKind: 'active_idle', tone: 'green', primaryText: 'Agent 运行中 · 等待下一步',
     overlayProgress: '阶段：空闲', control: { ...base.control, session: active, lastWork, lastWorkFocus: `刚刚：${lastWork.summary}` } },
   primaryShared: { ...base, statusKind: 'working', tone: 'blue', pulse: true, primaryText: '正在观察当前界面',
@@ -84,7 +86,7 @@ export const presets: Record<string, Snapshot> = {
     mode: { ...base.mode, selected: 'primary', selectedLabel: '主屏共享', display: null },
     control: { ...base.control, session: { ...active, mode: 'primary', modeLabel: '主屏共享' },
       work: { operationId: 'P14_5', kind: 'observe', kindLabel: '正在观察', appKind: null, appKindLabel: null,
-        phase: 'observe.tree', phaseLabel: '读取节点树', action: 'capture' } } },
+        phase: 'observe.tree', phaseLabel: '读取节点树', phaseStage: 'execute', action: 'capture' } } },
   stopPending: { ...base, statusKind: 'stop_pending', tone: 'red', pulse: true, primaryText: '正在停止 Agent 操作',
     heroSubline: `序号 6 · ${stopError}`, overlayProgress: '正在停止 Agent 操作',
     mode: { ...base.mode, ready: false, display: null },
@@ -173,17 +175,17 @@ export function installMock() {
   }
   function confirmPrimaryMode() {
     const dialog = document.createElement('dialog');
-    dialog.style.cssText = 'position:fixed;inset:0;margin:auto;width:min(320px,90vw);border-radius:24px;padding:20px;background:var(--app-surface);color:var(--app-text)';
+    dialog.style.cssText = 'position:fixed;inset:0;margin:auto;width:min(320px,90vw);border:1px solid var(--border-strong);border-radius:12px;padding:20px;background:var(--surface);color:var(--text)';
     const title = document.createElement('strong');
     title.textContent = '共享本机主屏给 Agent？';
     const description = document.createElement('p');
     description.textContent = 'Agent 将能够观察并操作正在使用的本机主屏。';
     const cancel = document.createElement('button');
-    cancel.className = 'small-action';
+    cancel.className = 'btn';
     cancel.textContent = '取消';
     cancel.onclick = () => dialog.close();
     const confirm = document.createElement('button');
-    confirm.className = 'small-action';
+    confirm.className = 'btn solid-primary';
     confirm.textContent = '使用主屏（共享）';
     confirm.onclick = () => { dialog.close(); setMode('primary'); };
     dialog.append(title, description, cancel, confirm);
@@ -287,16 +289,16 @@ export function installMock() {
   panel.style.cssText = 'position:fixed;z-index:2;bottom:5rem;right:.65rem;text-align:right;max-width:min(340px,90vw)';
   const options = document.createElement('div');
   options.hidden = true;
-  options.style.cssText = 'padding:6px;background:var(--app-surface);border:1px solid var(--app-border);border-radius:14px;box-shadow:var(--sheet-shadow)';
+  options.style.cssText = 'padding:6px;background:var(--surface);border:1px solid var(--border);border-radius:14px';
   for (const [key, preset] of Object.entries(presets)) {
     const choice = document.createElement('button');
     choice.textContent = key;
-    choice.className = 'small-action';
+    choice.className = 'btn subtle';
     choice.onclick = () => { usePreset(preset); options.hidden = true; toggle.setAttribute('aria-expanded', 'false'); };
     options.append(choice);
   }
   const toggle = document.createElement('button');
-  toggle.className = 'small-action';
+  toggle.className = 'btn subtle';
   toggle.textContent = '开发预设调试';
   toggle.setAttribute('aria-expanded', 'false');
   toggle.onclick = () => { options.hidden = !options.hidden; toggle.setAttribute('aria-expanded', String(!options.hidden)); };

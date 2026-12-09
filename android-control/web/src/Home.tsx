@@ -19,6 +19,15 @@ interface HomeProps {
 
 const themeLabels = { system: '自动', light: '浅色', dark: '深色' };
 
+// 四段只读进度轨：仅用于显示，不参与授权/停止判定。
+const phaseStages = [
+  ['admitted', '准入'],
+  ['dispatch', '派发'],
+  ['execute', '执行'],
+  ['commit', '提交'],
+] as const;
+const tintedStatusKinds = ['working', 'starting', 'active_idle', 'recovering', 'blocked', 'stale', 'stop_pending'];
+
 function RepairBanners({ snapshot, openDrawer }: Pick<HomeProps, 'snapshot' | 'openDrawer'>) {
   const actions = settingActions();
   const local = snapshot?.local;
@@ -42,7 +51,7 @@ function RepairBanners({ snapshot, openDrawer }: Pick<HomeProps, 'snapshot' | 'o
             <h2 className="flex items-center gap-1.5 font-semibold"><Icon name="warning" />{title}</h2>
             <p className="secondary mt-1">{description}</p>
           </div>
-          <button className="small-action shrink-0" onClick={action}>{label}</button>
+          <button className="btn shrink-0" onClick={action}>{label}</button>
         </div>
       ))}
     </section>
@@ -52,7 +61,8 @@ function RepairBanners({ snapshot, openDrawer }: Pick<HomeProps, 'snapshot' | 'o
 function Hero({ snapshot, openDrawer }: Pick<HomeProps, 'snapshot' | 'openDrawer'>) {
   const { connection, local, mode } = snapshot ?? {};
   const control = connection?.fresh ? snapshot?.control : undefined;
-  const { session, lastWorkFocus } = control ?? {};
+  const { session, lastWorkFocus, work } = control ?? {};
+  const statusKind = snapshot?.statusKind ?? '';
   const title = snapshot?.primaryText ?? (snapshot ? '控制状态未知' : '正在连接…');
   const subline = snapshot?.heroSubline;
   // 首卡只保留需要用户处理的退休资源提示；已结束会话摘要留在运行详情。
@@ -63,8 +73,13 @@ function Hero({ snapshot, openDrawer }: Pick<HomeProps, 'snapshot' | 'openDrawer
     : local?.backgroundRunning ? '同步失鲜（>6s）' : '未连接服务';
   // 脉冲只由原生 pulse 决定：前端不复制 statusKind 判据。
   const pulse = snapshot?.pulse === true;
+  // 待命/未启动/已结束保持冷静底；活动与异常态启用淡语义底。
+  const isTinted = tintedStatusKinds.includes(statusKind);
+  // 停止待同步与后台未启动不展示进度轨；只点亮当前段，绝不累计点亮。
+  const showTrack = work != null && statusKind !== 'stop_pending' && statusKind !== 'inactive';
+  const stage = work?.phaseStage ?? 'unknown';
   return (
-    <section className={`card hero tone-${snapshot?.tone ?? 'neutral'}`} aria-label="控制状态" aria-live="polite"
+    <section className={`card hero${isTinted ? ' tinted' : ''} tone-${snapshot?.tone ?? 'neutral'}`} aria-label="控制状态" aria-live="polite"
       data-status={snapshot?.statusKind}>
       <div className="flex items-center justify-between gap-2 wrap-row mb-3">
         <div className="flex items-center gap-2">
@@ -79,6 +94,16 @@ function Hero({ snapshot, openDrawer }: Pick<HomeProps, 'snapshot' | 'openDrawer
       </div>
       <h2 className="hero-title">{title}</h2>
       {subline && subline !== title && <p className="secondary mt-1.5 text-xs leading-relaxed">{subline}</p>}
+      {showTrack && (
+        <>
+          <div className="track" aria-hidden="true">
+            {phaseStages.map(([key, label]) => (
+              <div className={key === stage ? 'seg on' : 'seg'} key={key}><i /><span>{label}</span></div>
+            ))}
+          </div>
+          {stage === 'unknown' && <p className="track-state">当前阶段：未知</p>}
+        </>
+      )}
       {lastWorkFocus && lastWorkFocus !== title && (
         <button type="button" className="hero-last-work" onClick={openDrawer}>
           <span className="truncate">{lastWorkFocus}</span><span className="blue-ink shrink-0">详情</span>
@@ -180,11 +205,11 @@ function Readiness({ snapshot }: Pick<HomeProps, 'snapshot'>) {
       {expanded && (
         <div className="settings-grid" id="readiness-settings">
           <div><strong>控制通知频道</strong><p>{local?.controlNotificationsEnabled ? '已开启 · 通知栏停止可达' : '控制通知状态待确认'}</p>
-            <button onClick={actions.control}>通知设置</button></div>
+            <button className="btn subtle" onClick={actions.control}>通知设置</button></div>
           <div><strong>主屏悬浮入口</strong><p>{local?.overlayGranted ? '已授权 · 打开本页时自动隐身' : '悬浮窗权限待确认'}</p>
-            <button onClick={actions.overlay}>悬浮窗设置</button></div>
+            <button className="btn subtle" onClick={actions.overlay}>悬浮窗设置</button></div>
           <div><strong>消息通知频道</strong><p>{local?.messageNotificationsEnabled ? '已开启 · 新消息会弹出提醒' : '消息仍可在本机查看'}</p>
-            <button onClick={actions.message}>频道设置</button></div>
+            <button className="btn subtle" onClick={actions.message}>频道设置</button></div>
         </div>
       )}
     </section>
@@ -430,7 +455,7 @@ function AccessCard({ snapshot, accessToken, tokenWaiting, requestAccessToken, c
         <div className="access-endpoint-item">
           <div className="access-endpoint-head">
             <span className="access-label">HTTP-MCP<span className="access-rec-badge">推荐</span></span>
-            <button className="small-action" onClick={() => window.ControlNative?.copyMcpUrl()}
+            <button className="btn subtle" onClick={() => window.ControlNative?.copyMcpUrl()}
               aria-label="复制 HTTP-MCP 地址">复制</button>
           </div>
           <code className="access-url">{deploy?.mcpUrl ?? 'http://127.0.0.1:18882/mcp'}</code>
@@ -438,7 +463,7 @@ function AccessCard({ snapshot, accessToken, tokenWaiting, requestAccessToken, c
         <div className="access-endpoint-item">
           <div className="access-endpoint-head">
             <span className="access-label">裸 HTTP</span>
-            <button className="small-action" onClick={() => window.ControlNative?.copyHttpUrl()}
+            <button className="btn subtle" onClick={() => window.ControlNative?.copyHttpUrl()}
               aria-label="复制裸 HTTP 地址">复制</button>
           </div>
           <code className="access-url">{deploy?.httpUrl ?? 'http://127.0.0.1:18880'}</code>
@@ -449,13 +474,13 @@ function AccessCard({ snapshot, accessToken, tokenWaiting, requestAccessToken, c
         <div className="access-token-head">
           <span className="access-label">接入密钥</span>
           <span className="access-actions">
-            <button className="small-action" aria-label={accessToken ? '隐藏接入密钥' : '查看接入密钥'}
+            <button className="btn subtle" aria-label={accessToken ? '隐藏接入密钥' : '查看接入密钥'}
               disabled={tokenWaiting || (!accessToken && !tokenReady)} onClick={requestReveal}>
               {accessToken ? '隐藏' : tokenWaiting ? '读取中…' : '查看'}
             </button>
-            <button className="small-action" aria-label="复制接入密钥" disabled={!tokenReady}
+            <button className="btn subtle" aria-label="复制接入密钥" disabled={!tokenReady}
               onClick={copyAccessToken}>复制</button>
-            <button className="small-action" aria-label="重新生成接入密钥" disabled={!tokenReady}
+            <button className="btn subtle" aria-label="重新生成接入密钥" disabled={!tokenReady}
               onClick={() => setRotateOpen(true)}>{busy ? '重置中…' : '重新生成'}</button>
           </span>
         </div>
@@ -473,7 +498,7 @@ function AccessCard({ snapshot, accessToken, tokenWaiting, requestAccessToken, c
         <div className="access-alert tone-red" key={name}>
           <span>{name}：{role.faultLabel ?? '受控故障'}</span>
           {role.retryable && (
-            <button className="small-action" aria-label={`重试${name}`}
+            <button className="btn" aria-label={`重试${name}`}
               onClick={() => window.ControlNative?.retrySelfDeploy()}>重试</button>
           )}
         </div>
@@ -482,7 +507,7 @@ function AccessCard({ snapshot, accessToken, tokenWaiting, requestAccessToken, c
       {shizukuNeedsPermission && (
         <div className="access-alert tone-amber">
           <span>{deploy?.shizuku.stateLabel ?? 'Shizuku 未授权'}</span>
-          <button className="small-action" onClick={() => window.ControlNative?.requestShizukuPermission()}>去授权</button>
+          <button className="btn" onClick={() => window.ControlNative?.requestShizukuPermission()}>去授权</button>
         </div>
       )}
 
@@ -516,7 +541,7 @@ function AccessCard({ snapshot, accessToken, tokenWaiting, requestAccessToken, c
           <div className="access-shutdown-title">关闭后台服务</div>
           <div className="muted text-[0.6875rem] leading-snug mt-0.5">停止双服务与前台服务；重新打开 App 可恢复</div>
         </div>
-        <button className="small-action access-danger shrink-0" disabled={!running}
+        <button className="btn danger shrink-0" disabled={!running}
           onClick={() => setShutdownOpen(true)}>关闭后台</button>
       </div>
 
@@ -526,8 +551,8 @@ function AccessCard({ snapshot, accessToken, tokenWaiting, requestAccessToken, c
           <h2 id="rotate-token-title">重新生成接入密钥？</h2>
           <p>当前活动会话将被中止，原有密钥立即失效，所有已连接 Agent 需更换新密钥。内部通道、账本与消息保留。</p>
           <div className="access-dialog-actions">
-            <button className="small-action" onClick={() => setRotateOpen(false)}>取消</button>
-            <button className="small-action access-danger" onClick={() => {
+            <button className="btn" onClick={() => setRotateOpen(false)}>取消</button>
+            <button className="btn danger" onClick={() => {
               setRotateOpen(false);
               setRotatedHint(false);
               setRotationPending(true);
@@ -544,8 +569,8 @@ function AccessCard({ snapshot, accessToken, tokenWaiting, requestAccessToken, c
           <h2 id="shutdown-title">关闭后台？</h2>
           <p>将停止两个本机服务与前台服务，所有 Agent 连接会断开；接入密钥、账本与消息保留，重新打开本 App 即可恢复。只结束当前会话请使用「停止操作」。</p>
           <div className="access-dialog-actions">
-            <button className="small-action" onClick={() => setShutdownOpen(false)}>取消</button>
-            <button className="small-action access-danger" onClick={() => {
+            <button className="btn" onClick={() => setShutdownOpen(false)}>取消</button>
+            <button className="btn danger" onClick={() => {
               setShutdownOpen(false);
               clearAccessToken();
               window.ControlNative?.shutdownBackground();
@@ -582,7 +607,7 @@ export function Home({ snapshot, counts, latest, themeMode, accessToken, tokenWa
           <span aria-live="polite" className={`pill connection-pill tone-${snapshot?.tone ?? 'neutral'}`}>
             <i aria-hidden="true" />{connectionLabel}
           </span>
-          <button className="theme-button" onClick={cycleTheme} aria-label={`切换界面主题，当前${themeLabels[themeMode]}`}>
+          <button className="btn subtle" onClick={cycleTheme} aria-label={`切换界面主题，当前${themeLabels[themeMode]}`}>
             <Icon name={themeMode === 'dark' ? 'moon' : 'sun'} />{themeLabels[themeMode]}
           </button>
         </div>

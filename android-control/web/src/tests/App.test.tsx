@@ -962,3 +962,79 @@ describe('接入信息', () => {
     expect(rows['监督故障']).toBe('无');
   });
 });
+
+describe('首卡分级与四段进度轨', () => {
+  function hero() {
+    return container.querySelector('.hero')!;
+  }
+  function segments() {
+    return [...hero().querySelectorAll('.track .seg')];
+  }
+  function lit() {
+    return segments().map(segment => segment.classList.contains('on'));
+  }
+
+  it.each(['acting', 'disconnected', 'permissionAlert', 'stopPending', 'starting', 'activeIdle', 'recovering'] as const)(
+    '活动与异常态 %s 首卡启用 tinted 淡语义底', preset => {
+      render(presets[preset]);
+      expect(hero().classList.contains('tinted')).toBe(true);
+    });
+
+  it.each(['standby', 'bgStopped', 'ended'] as const)('冷静态 %s 首卡不加 tinted', preset => {
+    render(presets[preset]);
+    expect(hero().classList.contains('tinted')).toBe(false);
+  });
+
+  it('act.revalidate 只点亮「派发」段，不做累计点亮', () => {
+    render(presets.acting);
+    expect(segments()).toHaveLength(4);
+    expect(segments().map(segment => segment.textContent)).toEqual(['准入', '派发', '执行', '提交']);
+    expect(lit()).toEqual([false, true, false, false]);
+    expect(hero().querySelector('.track-state')).toBeNull();
+  });
+
+  it('app.open.capture 只点亮「执行」段，「派发」段保持全灭', () => {
+    render(presets.appOpen);
+    expect(lit()).toEqual([false, false, true, false]);
+  });
+
+  it('没有当前工作（活动空闲）时不渲染进度轨', () => {
+    render(presets.activeIdle);
+    expect(presets.activeIdle.control.work).toBeNull();
+    expect(hero().querySelector('.track')).toBeNull();
+  });
+
+  it('停止待同步与后台未启动即使带 work 也不渲染进度轨', () => {
+    render({ ...presets.stopPending, control: { ...presets.stopPending.control, work: presets.acting.control.work } });
+    expect(hero().querySelector('.track')).toBeNull();
+    act(() => window.ControlUI!.snapshot({
+      ...presets.bgStopped, control: { ...presets.bgStopped.control, work: presets.acting.control.work },
+    }));
+    expect(hero().querySelector('.track')).toBeNull();
+  });
+
+  it('反向对照：phaseStage 为 unknown 或缺失时四段全灭并提示未知', () => {
+    // 未传字段或 unknown 时不得点亮任意段；只有 commit 才允许第 4 段亮。
+    render({
+      ...presets.acting,
+      control: { ...presets.acting.control, work: { ...presets.acting.control.work!, phaseStage: 'unknown' } },
+    });
+    expect(lit()).toEqual([false, false, false, false]);
+    expect(hero().querySelector('.track-state')?.textContent).toBe('当前阶段：未知');
+
+    const { phaseStage: _stage, ...workWithoutStage } = presets.acting.control.work!;
+    act(() => window.ControlUI!.snapshot({
+      ...presets.acting, control: { ...presets.acting.control, work: workWithoutStage },
+    }));
+    expect(lit()).toEqual([false, false, false, false]);
+    expect(hero().querySelector('.track-state')?.textContent).toBe('当前阶段：未知');
+
+    act(() => window.ControlUI!.snapshot({
+      ...presets.acting,
+      control: { ...presets.acting.control, work: { ...presets.acting.control.work!, phaseStage: 'commit' } },
+    }));
+    expect(lit()).toEqual([false, false, false, true]);
+    expect(hero().querySelector('.track-state')).toBeNull();
+  });
+});
+

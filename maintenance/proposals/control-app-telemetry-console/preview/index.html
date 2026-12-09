@@ -1,0 +1,1143 @@
+<!doctype html>
+<html lang="zh-CN" class="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>控制 App 视觉统一 · 静态预览（提案阶段）</title>
+<style>
+/* ---------- 设计 token：单一取值表，Web 与原生共用 ---------- */
+.light{
+  color-scheme:light;
+  --bg:#FAFAFA; --surface:#FFFFFF; --surface-2:#F4F4F5; --surface-3:#E4E4E7;
+  --border:rgba(9,9,11,.10); --border-strong:rgba(9,9,11,.20);
+  --text:#18181B; --text-2:#52525B; --text-3:#6B6B74;
+  --blue:#2563EB; --green:#16A34A; --amber:#D97706; --red:#DC2626; --neutral:#71717A;
+  --blue-ink:#1D4ED8; --green-ink:#166534; --amber-ink:#92400E; --red-ink:#B91C1C; --neutral-ink:#52525B;
+  --blue-soft:rgba(37,99,235,.10); --green-soft:rgba(22,163,74,.11);
+  --amber-soft:rgba(217,119,6,.12); --red-soft:rgba(220,38,38,.10); --neutral-soft:rgba(113,113,122,.12);
+  --blue-border:rgba(37,99,235,.28); --green-border:rgba(22,163,74,.28);
+  --amber-border:rgba(217,119,6,.32); --red-border:rgba(220,38,38,.28); --neutral-border:rgba(113,113,122,.22);
+  --solid-blue:#2563EB; --solid-red:#DC2626;
+  --page-bg:#EDEDEF; --page-panel:#FFFFFF;
+  --overlay-arrow:rgba(24,24,27,.78); --overlay-handle:rgba(255,255,255,.68);
+  --stop-disabled-surface:#E4E4E7; --stop-disabled-text:rgba(24,24,27,.30);
+  --focus:#2563EB;
+}
+.dark{
+  color-scheme:dark;
+  --bg:#09090B; --surface:#111113; --surface-2:#18181B; --surface-3:#27272A;
+  --border:rgba(255,255,255,.10); --border-strong:rgba(255,255,255,.20);
+  --text:#FAFAFA; --text-2:#A1A1AA; --text-3:#8E8E98;
+  --blue:#3B82F6; --green:#22C55E; --amber:#F59E0B; --red:#EF4444; --neutral:#71717A;
+  --blue-ink:#60A5FA; --green-ink:#4ADE80; --amber-ink:#FBBF24; --red-ink:#F87171; --neutral-ink:#A1A1AA;
+  --blue-soft:rgba(59,130,246,.16); --green-soft:rgba(34,197,94,.15);
+  --amber-soft:rgba(245,158,11,.16); --red-soft:rgba(239,68,68,.16); --neutral-soft:rgba(161,161,170,.14);
+  --blue-border:rgba(59,130,246,.34); --green-border:rgba(34,197,94,.32);
+  --amber-border:rgba(245,158,11,.34); --red-border:rgba(239,68,68,.34); --neutral-border:rgba(161,161,170,.24);
+  --solid-blue:#2563EB; --solid-red:#DC2626;
+  --page-bg:#050506; --page-panel:#111113;
+  --overlay-arrow:rgba(250,250,250,.82); --overlay-handle:rgba(17,17,19,.72);
+  --stop-disabled-surface:#27272A; --stop-disabled-text:rgba(250,250,250,.30);
+  --focus:#3B82F6;
+}
+:root{
+  --sans:system-ui,-apple-system,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;
+  --mono:ui-monospace,SFMono-Regular,"Roboto Mono",Menlo,Consolas,monospace;
+  --r-card:10px; --r-ctl:7px; --r-pill:999px;
+}
+*,*::before,*::after{box-sizing:border-box}
+body{margin:0;background:var(--page-bg);color:var(--text);font-family:var(--sans);
+  font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased;line-height:1.45}
+code,.mono{font-family:var(--mono);font-size:.92em}
+h1,h2,h3,h4,p,figure,dl,dd{margin:0}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
+a{color:inherit}
+
+/* ---------- 页面外壳（预览文档自身，不是 App） ---------- */
+.top{position:sticky;top:0;z-index:20;display:flex;flex-wrap:wrap;gap:12px;align-items:center;
+  padding:10px 20px;background:var(--page-panel);border-bottom:1px solid var(--border)}
+.top h1{font-size:14px;font-weight:600;letter-spacing:.01em}
+.top .tag{font-size:11px;color:var(--amber-ink);background:var(--amber-soft);border-radius:var(--r-pill);
+  padding:2px 8px;font-weight:600}
+.top nav{display:flex;flex-wrap:wrap;gap:4px;margin-left:auto}
+.top nav a{font-size:12px;text-decoration:none;color:var(--text-2);padding:3px 8px;border-radius:var(--r-ctl)}
+.top nav a:hover{background:var(--surface-2);color:var(--text)}
+.seg-ctl{display:inline-flex;border:1px solid var(--border-strong);border-radius:var(--r-ctl);overflow:hidden;background:var(--surface-2);padding:2px;gap:2px}
+.seg-ctl button,.seg-ctl span{font-size:12px;padding:3px 10px;color:var(--text-2);border-radius:5px}
+.seg-ctl button[aria-pressed="true"],.seg-ctl span.on{background:var(--surface);color:var(--text);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.06)}
+main{padding:20px;display:grid;gap:28px;max-width:1360px;margin:0 auto}
+section>header{margin-bottom:12px}
+section>header h2{font-size:15px;font-weight:600}
+section>header p{font-size:12px;color:var(--text-2);margin-top:4px;max-width:80ch}
+.note{font-size:12px;color:var(--text-2);border-left:2px solid var(--border-strong);padding-left:10px;max-width:82ch}
+.note+.note{margin-top:6px}
+.frames{display:flex;flex-wrap:wrap;gap:20px;align-items:flex-start}
+figure.phone{display:grid;gap:8px}
+figure.phone figcaption{font-size:12px;color:var(--text-2);max-width:390px}
+figure.phone figcaption b{color:var(--text);font-weight:600}
+figure.phone figcaption code{color:var(--text-2)}
+.screen{width:390px;background:var(--bg);border:1px solid var(--border-strong);border-radius:16px;overflow:hidden}
+
+/* ---------- App 通用部件 ---------- */
+.t-blue{--tone:var(--blue);--tone-ink:var(--blue-ink);--tone-soft:var(--blue-soft);--tone-border:var(--blue-border)}
+.t-green{--tone:var(--green);--tone-ink:var(--green-ink);--tone-soft:var(--green-soft);--tone-border:var(--green-border)}
+.t-amber{--tone:var(--amber);--tone-ink:var(--amber-ink);--tone-soft:var(--amber-soft);--tone-border:var(--amber-border)}
+.t-red{--tone:var(--red);--tone-ink:var(--red-ink);--tone-soft:var(--red-soft);--tone-border:var(--red-border)}
+.t-neutral{--tone:var(--neutral);--tone-ink:var(--neutral-ink);--tone-soft:var(--neutral-soft);--tone-border:var(--neutral-border)}
+.appbar{display:flex;align-items:center;gap:8px;padding:8px 14px 9px;border-bottom:1px solid var(--border)}
+.mark{width:26px;height:26px;display:grid;place-items:center;border:1px solid var(--border);border-radius:var(--r-ctl);
+  color:var(--blue-ink);background:var(--surface);flex:none}
+.mark svg{width:15px;height:15px}
+.appbar .title{font-size:13px;font-weight:600;line-height:1.2}
+.appbar .ver{font-size:11px;color:var(--text-3);font-family:var(--mono)}
+.appbar .spacer{margin-left:auto}
+.body{display:grid;gap:10px;padding:12px 14px}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--r-card);padding:12px}
+.card.tinted{background:var(--tone-soft);border-color:var(--tone-border)}
+.card-h{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+.card-h h3{font-size:12px;font-weight:600;color:var(--text-2)}
+.card-h .spacer{margin-left:auto}
+.label{font-size:11px;color:var(--text-3)}
+.secondary{color:var(--text-2)}
+.muted{color:var(--text-3)}
+.tone-text{color:var(--tone-ink)}
+.h{font-size:12px;color:var(--text-2)}
+.big{font-size:19px;font-weight:600;letter-spacing:-.01em;line-height:1.3}
+.mid{font-size:14px;font-weight:600}
+.sm{font-size:12px}
+.xs{font-size:11px}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--tone);flex:none;display:inline-block}
+/* 状态标签：全圆角胶囊 + 淡语义底 + 深语义文字，与按钮明确区隔 */
+.pill{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:600;padding:2px 8px;
+  border-radius:var(--r-pill);background:var(--surface-2);color:var(--text-2);white-space:nowrap}
+.pill.solid{background:var(--tone-soft);color:var(--tone-ink)}
+.card.tinted .pill.solid{background:var(--surface);border:1px solid var(--tone-border)}
+.pill.muted-outline{background:var(--surface-2);color:var(--text-2)}
+/* 交互按钮：7px 微圆角 + 明确边界或实底 */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;font-size:12px;font-weight:500;padding:5px 10px;
+  border:1px solid var(--border-strong);border-radius:var(--r-ctl);background:var(--surface);color:var(--text);
+  white-space:nowrap;flex:none}
+.btn.subtle{background:var(--surface-2);border-color:var(--border);color:var(--text-2);font-size:11.5px;padding:4px 8px}
+.btn.icon-only{padding:5px 7px;border-color:transparent;background:transparent;color:var(--text-2)}
+.btn.danger{border-color:var(--red-border);background:var(--red-soft);color:var(--red-ink);font-weight:600}
+.btn.solid-danger{border-color:transparent;background:var(--solid-red);color:#fff;font-weight:600}
+.btn.solid-primary{border-color:transparent;background:var(--solid-blue);color:#fff;font-weight:600}
+.btn.stop-disabled{border-color:transparent;background:var(--stop-disabled-surface);color:var(--stop-disabled-text);font-weight:600;cursor:default}
+.btn.block{width:100%}
+.btn.lg{font-size:14px;padding:11px 14px}
+.btn[disabled]{opacity:.45;cursor:default}
+.icon{width:14px;height:14px;flex:none;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.icon.fill{fill:currentColor;stroke:none}
+.kv{display:grid}
+.kv>div{display:flex;gap:10px;padding:5px 0;border-top:1px solid var(--border);font-size:12px}
+.kv>div:first-child{border-top:0}
+.kv dt{color:var(--text-3);flex:none;width:104px}
+.kv dd{margin-left:auto;text-align:right;color:var(--text);min-width:0;overflow-wrap:anywhere}
+.kv dd.num{font-family:var(--mono)}
+.dock{border-top:1px solid var(--border);padding:10px 14px 12px;background:var(--bg)}
+
+/* ---------- 修复提示横幅 ---------- */
+.repair{display:flex;align-items:flex-start;gap:10px;padding:10px 12px;border-radius:var(--r-card);
+  background:var(--tone-soft);border:1px solid var(--tone-border)}
+.repair-copy{flex:1;min-width:0}
+.repair-title{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:var(--tone-ink)}
+.repair-desc{font-size:11px;color:var(--text-2);margin-top:3px;line-height:1.45}
+
+/* ---------- 模式卡与实时预览开关卡 ---------- */
+.mode-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.mode-opt{padding:10px;border-radius:var(--r-card);border:1px solid var(--border);background:var(--surface-2);text-align:left}
+.mode-opt.selected{background:var(--tone-soft);border-color:var(--tone);color:var(--tone-ink)}
+.mode-opt-head{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.mode-opt-sub{font-size:11px;color:var(--text-2);margin-top:3px;line-height:1.35}
+.preview-card{display:flex;align-items:stretch;padding:0;overflow:hidden}
+.preview-card.can-enter{border-color:var(--blue-border)}
+.preview-main{flex:1;min-width:0;display:flex;align-items:center;gap:10px;padding:10px 12px}
+.preview-icon{width:30px;height:30px;border-radius:var(--r-ctl);background:var(--surface-2);color:var(--text-2);
+  display:grid;place-items:center;flex:none}
+.preview-card.can-enter .preview-icon{background:var(--blue-soft);color:var(--blue-ink)}
+.preview-switch-zone{display:flex;align-items:center;justify-content:center;padding:0 12px;border-left:1px solid var(--border)}
+.switch{position:relative;width:38px;height:22px;border-radius:var(--r-pill);background:var(--surface-3);border:1px solid var(--border-strong);flex:none}
+.switch::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.2)}
+.switch.on{background:var(--solid-blue);border-color:var(--solid-blue)}
+.switch.on::after{left:18px}
+
+/* ---------- 四段进度轨 ---------- */
+.track{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;margin-top:10px}
+.track .seg{display:grid;gap:4px}
+.track .seg i{display:block;height:3px;border-radius:2px;background:var(--surface-3)}
+.track .seg span{font-size:10.5px;color:var(--text-3)}
+.track .seg.on i{background:var(--tone)}
+.track .seg.on span{color:var(--tone-ink);font-weight:600}
+.track-state{font-size:11px;color:var(--text-2);margin-top:6px;display:flex;gap:6px;align-items:center}
+.hero-subrow{display:flex;align-items:center;gap:8px;margin-top:10px;padding:7px 10px;border:1px solid var(--border);border-radius:var(--r-ctl);background:var(--surface);font-size:11px;color:var(--text-2)}
+.card.tinted .hero-subrow{background:var(--surface);border-color:var(--tone-border)}
+
+/* ---------- 列表行 / 空态 ---------- */
+.rows{display:grid}
+.row{display:flex;align-items:center;gap:10px;padding:10px 12px;border-top:1px solid var(--border);text-align:left;width:100%}
+.row:first-child{border-top:0}
+.row .spacer{margin-left:auto}
+.row-dot{width:7px;height:7px;border-radius:50%;flex:none;background:var(--surface-3)}
+.row.unread .row-dot{background:var(--blue)}
+.row-title{font-size:13px;font-weight:600;color:var(--text)}
+.msg-row .row-title{font-size:12.5px;font-weight:400;color:var(--text-2)}
+.msg-row.unread .row-title{font-weight:600;color:var(--text)}
+.row-sub{font-size:11px;color:var(--text-3)}
+.spin{animation:spin .9s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.spin{animation:none}}
+.empty{display:grid;gap:8px;justify-items:center;text-align:center;padding:28px 16px;color:var(--text-2);font-size:12px}
+
+/* ---------- 抽屉 / 对话框 ---------- */
+.sheet{background:var(--surface);border-top:1px solid var(--border-strong);border-radius:14px 14px 0 0;
+  max-height:520px;overflow:hidden;display:grid;grid-template-rows:auto 1fr}
+.sheet-h{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--border)}
+.sheet-h h3{font-size:13px;font-weight:600}
+.sheet-b{overflow:auto;padding:12px 14px;display:grid;gap:14px}
+.sheet-b .grp h4{font-size:11px;font-weight:600;color:var(--text-3);margin-bottom:4px}
+.scrim{background:rgba(0,0,0,.45);padding:20px 16px 0}
+dialog{display:block;position:static;background:var(--surface);border:1px solid var(--border-strong);
+  border-radius:12px;padding:16px;width:100%}
+dialog h3{font-size:14px;font-weight:600;margin-bottom:8px}
+dialog p{font-size:12px;color:var(--text-2)}
+dialog .acts{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
+
+/* ---------- 原生视图示意 ---------- */
+.native{background:var(--bg);border:1px solid var(--border-strong);border-radius:16px;overflow:hidden;width:390px}
+.native .bar{display:flex;align-items:center;gap:8px;padding:6px 10px;border-bottom:1px solid var(--border);background:var(--surface)}
+.native .stage{padding:12px;display:grid;place-items:center;min-height:320px;background:var(--bg)}
+.canvas{width:180px;height:400px;background:#000;border:1px solid var(--border-strong);border-radius:10px;
+  display:grid;place-items:center;color:var(--text-3);font-size:11px}
+.native .foot{display:grid;gap:8px;padding:10px 12px 12px;border-top:1px solid var(--border);background:var(--surface)}
+.readonly{font-size:10.5px;font-weight:600;padding:2px 8px;border-radius:var(--r-pill);background:var(--surface-2);color:var(--text-2)}
+/* 悬浮窗主体保持不透明（与 OverlayPalette.java 一致，不依赖系统模糊）；仅贴边把手保留半透明 */
+.ovl{background:var(--surface);border:1px solid var(--border-strong);border-radius:12px;padding:10px;
+  width:240px;box-shadow:0 8px 24px rgba(0,0,0,.22)}
+.ovl-h{display:flex;align-items:center;gap:7px;height:30px}
+.ovl-h .t{font-size:12.5px;font-weight:600;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ovl-btn{width:26px;height:26px;display:grid;place-items:center;border:1px solid var(--border-strong);border-radius:var(--r-ctl);background:var(--surface-2);color:var(--text-2)}
+.ovl-sub{font-size:11.5px;color:var(--text-2);padding:5px 8px;margin-top:7px;border:1px solid var(--border);background:var(--surface-2);border-radius:var(--r-ctl)}
+.ovl-acts{display:grid;grid-template-columns:1fr .62fr .62fr;gap:5px;margin-top:8px}
+.ovl-acts .b{height:34px;display:grid;place-items:center;font-size:11.5px;font-weight:500;border:1px solid var(--border-strong);
+  background:var(--surface-2);border-radius:var(--r-ctl);color:var(--text);position:relative}
+.ovl-acts .b.stop{background:var(--red-soft);border-color:var(--red-border);color:var(--red-ink);font-weight:600}
+.badge{position:absolute;top:-5px;right:-4px;min-width:15px;height:15px;padding:0 4px;border-radius:8px;
+  background:var(--solid-red);color:#fff;font-size:9px;font-weight:700;display:grid;place-items:center}
+.ball{width:48px;height:48px;border-radius:50%;background:var(--surface);border:2px solid var(--tone);
+  display:grid;place-items:center;font-size:10.5px;font-weight:700;line-height:1.15;text-align:center;position:relative;
+  box-shadow:0 4px 12px rgba(0,0,0,.18)}
+.edge{width:14px;height:60px;border-radius:7px;background:var(--overlay-handle);border:1px solid var(--border-strong);
+  display:grid;place-items:center;position:relative}
+.edge svg{width:9px;height:22px;color:var(--overlay-arrow)}
+.edge .badge{top:5px;right:auto;left:50%;transform:translateX(-50%);min-width:5px;width:5px;height:5px;padding:0;border-radius:50%}
+.pip{width:180px;background:var(--surface);border:1px solid var(--border-strong);border-radius:10px;overflow:hidden;
+  box-shadow:0 8px 24px rgba(0,0,0,.22)}
+.pip-h{display:flex;align-items:center;gap:5px;height:28px;padding:0 4px 0 7px}
+.pip-h .t{font-size:10.5px;font-weight:600;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pip-h .s{font-size:10px;font-weight:600;padding:2px 6px;border-radius:5px;background:var(--red-soft);border:1px solid var(--red-border);color:var(--red-ink)}
+.pip-c{height:240px;background:#000;display:grid;place-items:center;position:relative}
+.pip-c .hint{font-size:10px;font-weight:700;color:var(--text-2);background:var(--surface);border:1px solid var(--border);padding:2px 7px;border-radius:var(--r-pill)}
+.pip-c .grip{position:absolute;right:3px;bottom:3px;width:16px;height:16px;border:1px solid rgba(255,255,255,.35);border-radius:4px}
+
+/* ---------- 系统授权 / 确认（不改造，仅作边界参照） ---------- */
+.sys{width:300px;background:#fff;color:#1B1B1F;border-radius:26px;padding:22px 20px 16px;box-shadow:0 8px 28px rgba(0,0,0,.35)}
+.sys h4{font-size:17px;font-weight:500;margin-bottom:10px}
+.sys p{font-size:13.5px;color:#44474E;white-space:pre-line}
+.sys .acts{display:flex;justify-content:flex-end;gap:6px;margin-top:14px}
+.sys .acts span{font-size:14px;font-weight:500;color:#0B57D0;padding:8px 12px}
+
+/* ---------- 表格 ---------- */
+table{border-collapse:collapse;width:100%;font-size:12px;background:var(--page-panel);border:1px solid var(--border);border-radius:var(--r-card);overflow:hidden}
+th,td{text-align:left;padding:7px 10px;border-top:1px solid var(--border);vertical-align:top}
+th{font-size:11px;font-weight:600;color:var(--text-3);border-top:0}
+td.num{font-family:var(--mono)}
+table.seg th:first-child,table.seg td:first-child{white-space:nowrap}
+.sw{display:inline-block;width:10px;height:10px;border-radius:3px;border:1px solid var(--border-strong);vertical-align:-1px;margin-right:6px}
+</style>
+</head>
+<body>
+
+<div class="top">
+  <h1>控制 App 视觉统一 · 静态预览</h1>
+  <span class="tag">提案阶段 · 未实现</span>
+  <nav>
+    <a href="#scope">范围</a>
+    <a href="#tokens">设计 token</a>
+    <a href="#track">进度轨</a>
+    <a href="#home">主页</a>
+    <a href="#access">接入信息</a>
+    <a href="#messages">消息</a>
+    <a href="#runtime">运行详情</a>
+    <a href="#preview">实时监控页</a>
+    <a href="#overlay">悬浮控件</a>
+    <a href="#system">系统确认</a>
+  </nav>
+  <div class="seg-ctl" role="group" aria-label="预览主题">
+    <button data-theme-btn="system" aria-pressed="true">跟随系统</button>
+    <button data-theme-btn="light" aria-pressed="false">浅色</button>
+    <button data-theme-btn="dark" aria-pressed="false">深色</button>
+  </div>
+</div>
+
+<main>
+
+<section id="scope">
+  <header>
+    <h2>范围与边界</h2>
+    <p>本次只改视觉，不动逻辑架构：Web 仍是 React/WebView，全屏实时监控页仍是原生 Activity + TextureView，悬浮控件仍是原生 overlay。</p>
+  </header>
+  <table>
+    <tr><th style="width:50%">纳入统一</th><th>保持系统样式（不改造）</th></tr>
+    <tr>
+      <td>
+        Web SPA：主页 / 消息列表 / 消息详情 / 运行详情 / Web 内两个 <code>&lt;dialog&gt;</code><br>
+        全屏实时监控页 <code>VirtualDisplayPreviewActivity</code><br>
+        悬浮小窗预览 <code>VirtualDisplayPreviewOverlay</code><br>
+        悬浮球 / 贴边把手 / 展开面板 <code>StatusOverlay</code><br>
+        原生回退层与 <code>styles.xml</code> 的 <code>AppTheme</code> 底色
+      </td>
+      <td>
+        主屏共享确认框（原生 <code>AlertDialog</code>，授权闸门）<br>
+        原生回退层的「关闭后台」确认框<br>
+        Shizuku 授权、系统权限设置跳转、MediaProjection 同意框
+      </td>
+    </tr>
+  </table>
+  <p class="note" style="margin-top:10px">三条不做：不把实时监控页塞进 WebView；不触碰渲染正确性逻辑（<code>ensurePrimaryDisplay</code>、sink 归属、<code>replaceCanvas</code>、空态文案来源）；不改 <code>ControlTone</code> 五态语义，只换色值。</p>
+</section>
+
+<section id="tokens">
+  <header>
+    <h2>设计 token</h2>
+    <p>两套主题共用同一张取值表。Web 侧写进 CSS 变量，原生侧写进调色板常量，取值以本表为准。字体一律系统默认，不打包任何字体文件。</p>
+  </header>
+  <table>
+    <tr><th>用途</th><th>Web 变量 / 原生常量</th><th>浅色</th><th>深色</th></tr>
+    <tr><td>页面底</td><td class="num">--bg / SURFACE_0</td><td class="num"><i class="sw" style="background:#FAFAFA"></i>#FAFAFA</td><td class="num"><i class="sw" style="background:#09090B"></i>#09090B</td></tr>
+    <tr><td>卡片底</td><td class="num">--surface / SURFACE</td><td class="num"><i class="sw" style="background:#FFFFFF"></i>#FFFFFF</td><td class="num"><i class="sw" style="background:#111113"></i>#111113</td></tr>
+    <tr><td>次级面 / 控件底</td><td class="num">--surface-2 / SURFACE_2</td><td class="num"><i class="sw" style="background:#F4F4F5"></i>#F4F4F5</td><td class="num"><i class="sw" style="background:#18181B"></i>#18181B</td></tr>
+    <tr><td>轨道未点亮 / 禁用底</td><td class="num">--surface-3 / SURFACE_3</td><td class="num"><i class="sw" style="background:#E4E4E7"></i>#E4E4E7</td><td class="num"><i class="sw" style="background:#27272A"></i>#27272A</td></tr>
+    <tr><td>1px 描边</td><td class="num">--border / BORDER</td><td class="num">rgba(9,9,11,.10)</td><td class="num">rgba(255,255,255,.10)</td></tr>
+    <tr><td>强描边 / 按钮边界</td><td class="num">--border-strong / BORDER_STRONG</td><td class="num">rgba(9,9,11,.20)</td><td class="num">rgba(255,255,255,.20)</td></tr>
+    <tr><td>主文字</td><td class="num">--text / TEXT</td><td class="num">#18181B</td><td class="num">#FAFAFA</td></tr>
+    <tr><td>次文字</td><td class="num">--text-2 / TEXT_2</td><td class="num">#52525B</td><td class="num">#A1A1AA</td></tr>
+    <tr><td>三级文字 / 标签</td><td class="num">--text-3 / TEXT_3</td><td class="num">#6B6B74</td><td class="num">#8E8E98</td></tr>
+    <tr><td>Agent 操作中（点 / 线）</td><td class="num">--blue / BLUE</td><td class="num"><i class="sw" style="background:#2563EB"></i>#2563EB</td><td class="num"><i class="sw" style="background:#3B82F6"></i>#3B82F6</td></tr>
+    <tr><td>就绪（点 / 线）</td><td class="num">--green / GREEN</td><td class="num"><i class="sw" style="background:#16A34A"></i>#16A34A</td><td class="num"><i class="sw" style="background:#22C55E"></i>#22C55E</td></tr>
+    <tr><td>主屏共享警戒 / 核验（点 / 线）</td><td class="num">--amber / AMBER</td><td class="num"><i class="sw" style="background:#D97706"></i>#D97706</td><td class="num"><i class="sw" style="background:#F59E0B"></i>#F59E0B</td></tr>
+    <tr><td>停止 / 失鲜 / 阻塞（点 / 线）</td><td class="num">--red / RED</td><td class="num"><i class="sw" style="background:#DC2626"></i>#DC2626</td><td class="num"><i class="sw" style="background:#EF4444"></i>#EF4444</td></tr>
+    <tr><td>待命 / 已结束（点 / 线）</td><td class="num">--neutral / NEUTRAL</td><td class="num">#71717A</td><td class="num">#71717A</td></tr>
+    <tr><td>语义文字阶（蓝 / 绿 / 琥珀 / 红 / 灰）</td><td class="num">--*-ink / *_INK</td><td class="num"><i class="sw" style="background:#1D4ED8"></i>#1D4ED8 · <i class="sw" style="background:#166534"></i>#166534 · <i class="sw" style="background:#92400E"></i>#92400E · <i class="sw" style="background:#B91C1C"></i>#B91C1C · <i class="sw" style="background:#52525B"></i>#52525B</td><td class="num"><i class="sw" style="background:#60A5FA"></i>#60A5FA · <i class="sw" style="background:#4ADE80"></i>#4ADE80 · <i class="sw" style="background:#FBBF24"></i>#FBBF24 · <i class="sw" style="background:#F87171"></i>#F87171 · <i class="sw" style="background:#A1A1AA"></i>#A1A1AA</td></tr>
+    <tr><td>语义淡底 / 淡描边</td><td class="num">--*-soft / --*-border</td><td class="num">10–12% 底 / 22–32% 描边</td><td class="num">14–16% 底 / 24–34% 描边</td></tr>
+    <tr><td>实心主动作底（启动 / 急停）</td><td class="num">--solid-blue / --solid-red</td><td class="num"><i class="sw" style="background:#2563EB"></i>#2563EB / <i class="sw" style="background:#DC2626"></i>#DC2626</td><td class="num"><i class="sw" style="background:#2563EB"></i>#2563EB / <i class="sw" style="background:#DC2626"></i>#DC2626</td></tr>
+    <tr><td>圆角体系（卡 / 按钮 / 胶囊）</td><td class="num">--r-card / --r-ctl / --r-pill</td><td class="num">10 px / 7 px / 999 px</td><td class="num">10 px / 7 px / 999 px</td></tr>
+    <tr><td>字体</td><td class="num">--sans / --mono</td><td colspan="2">系统默认 sans 与系统默认 monospace；不打包字体，数字统一 <code>tabular-nums</code></td></tr>
+  </table>
+  <p class="note" style="margin-top:10px"><strong>控件形状约定</strong>：交互按钮一律采用 <code>7px</code> 微圆角 + 明确边界或实底；只读状态标签与徽标采用 <code>999px</code> 全圆角胶囊 + <code>--*-soft</code> 淡底 + <code>--*-ink</code> 文字，保证「能点的」和「只读看的」一眼区分。</p>
+  <p class="note"><strong>浮层与透明度</strong>：展开面板、悬浮球与悬浮小窗主体统一采用不透明 <code>--surface</code> + <code>--border-strong</code>（与原生 <code>OverlayPalette.java</code> 对齐，不依赖跨机型不稳定的背景模糊），小窗角标/红点统一采用 <code>--solid-red</code>（#DC2626）保证双主题白字对比；仅贴边把手保留半透明底（浅 68% / 深 72%）、<code>--border-strong</code> 描边与高对比箭头。</p>
+  <p class="note"><strong>急停与禁用态</strong>：全宽底栏「停止操作」维持实心红底白字 + 方块图标以保证安全急停权重；小尺寸次级危险动作（关闭后台、悬浮面板停止）用浅红底 + 红描边；「停止待同步」进入<strong>刻意低对比禁用态</strong>（禁用底 + 主文字 30%），让「正在停止、不要再点」无需文字即可辨认。</p>
+</section>
+
+<section id="track">
+  <header>
+    <h2>四段进度轨的推导边界</h2>
+    <p>准入 → 派发 → 执行 → 提交。轨道只用于显示：不参与授权或停止判定，不回显服务原文，未知即未知。</p>
+  </header>
+  <table class="seg">
+    <tr><th>段位</th><th>命中相态（<code>work.phase</code> 白名单精确匹配，复用 <code>ControlState.phaseLabel</code> 同源工具前缀）</th><th>说明</th></tr>
+    <tr><td>准入</td><td class="num">admitted · shell.preparing</td><td>工作记录建立与受管环境准备</td></tr>
+    <tr><td>派发</td><td class="num">dispatch · act.revalidate · act.dispatch · shell.dispatch</td><td>仅 act 与 shell 会经过（先确认/准备后派发，单调向前）；observe / snap / watch / wait_for / app / start 不点亮此段</td></tr>
+    <tr><td>执行</td><td class="num">read · capture · observe · running · wait_for.poll · *.capture · *.settle.* · *.tree · *.project · *.image · *.baseline · *.read · *.post_observation · shell.running · shell.terminating</td><td>查询读取、等待轮询、采集编码与命令运行（限 <code>wait_for / snap / watch / observe / act / start / open_app / app / shell</code> 已知前缀）</td></tr>
+    <tr><td>提交</td><td class="num">finished · *.commit</td><td>同一白名单工具前缀的候选提交与收尾</td></tr>
+    <tr><td>未知</td><td class="num">其余一律</td><td><strong>四段全不点亮</strong>，仅此时显示一行「当前阶段：未知」受控说明，不回显原文</td></tr>
+  </table>
+  <p class="note" style="margin-top:10px">只点亮<strong>当前段</strong>（亮条 + <code>--tone-ink</code> 加粗段名），不做累计点亮：控制同步约每秒一次，只拿到快照不知道中间经过；段名本身已点亮时不再在轨道下重复打印「当前段位：xxx」。</p>
+  <p class="note">本推导需要先修订 <code>docs/control-protocol.md</code> §5（L194），补一条「仅用于显示的相态→段位映射」许可；在此之前该轨道是提案，不是现行契约。</p>
+</section>
+
+<section id="home">
+  <header>
+    <h2>主页</h2>
+    <p>结构沿用现有单页：修复提示 → 首卡 → 操作屏幕 → 实时预览入口 → 系统就绪 → 消息入口 → 接入信息 → 运行详情 → 底部急停/启动。待命/已结束首卡用冷静纯白；执行中/失鲜/修复条启用淡语义底（<code>.tinted</code>）与语义边框拉开层次；红色收敛给停止/失鲜/阻塞，主页消息未读角标用蓝色。</p>
+  </header>
+  <div class="frames">
+
+    <figure class="phone">
+      <figcaption><b>待命 · 虚拟屏</b>　完整主页示意。待命首卡保持冷静纯白；预览卡保留独立开关；实装中「接入信息」保持常驻展开（仅内部「组件状态」默认折叠，完整卡片见下一节）。</figcaption>
+      <div class="screen">
+        <div class="appbar">
+          <span class="mark"><svg class="icon" viewBox="0 0 24 24"><path d="M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Zm2 16h4"/></svg></span>
+          <span>
+            <div class="title">Mobile Use 控制</div>
+            <div class="ver">v0.64.0 · 契约 48</div>
+          </span>
+          <span class="spacer"></span>
+          <span class="pill solid t-neutral"><i class="dot"></i>已连接</span>
+          <span class="btn subtle"><svg class="icon" viewBox="0 0 24 24"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Zm0-6v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19m0-14-1.5 1.5m-11 11L5 19"/></svg>自动</span>
+        </div>
+        <div class="body">
+          <div class="card t-neutral">
+            <div class="card-h">
+              <i class="dot"></i>
+              <span class="pill solid t-neutral">虚拟屏</span>
+              <span class="spacer"></span>
+              <span class="label mono">1 秒前同步</span>
+            </div>
+            <div class="big">虚拟屏 · 待命</div>
+          </div>
+
+          <div class="card">
+            <div class="card-h"><h3>操作屏幕</h3><span class="spacer"></span><span class="label">可即时切换</span></div>
+            <div class="mode-grid">
+              <div class="mode-opt selected t-blue">
+                <div class="mode-opt-head"><span class="mid">虚拟屏</span><i class="dot"></i></div>
+                <div class="mode-opt-sub">独立后台运行，不打扰主屏</div>
+              </div>
+              <div class="mode-opt">
+                <div class="mode-opt-head"><span class="mid">主屏共享</span></div>
+                <div class="mode-opt-sub">共享当前屏幕，需原生确认</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card preview-card">
+            <div class="preview-main">
+              <span class="preview-icon"><svg class="icon" viewBox="0 0 24 24"><path d="M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Zm5 16h8m-4-4v4"/></svg></span>
+              <span style="flex:1;min-width:0">
+                <div class="sm" style="font-weight:600">虚拟屏实时预览</div>
+                <div class="xs secondary" style="margin-top:2px">虚拟屏尚未创建；Agent 启动会话后即可预览</div>
+              </span>
+              <svg class="icon muted" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
+            </div>
+            <div class="preview-switch-zone"><span class="switch on" role="switch" aria-checked="true" aria-label="开启虚拟屏实时预览"></span></div>
+          </div>
+
+          <div class="card">
+            <div class="card-h"><h3>系统就绪</h3><span class="spacer"></span><span class="xs t-green tone-text" style="font-weight:600">全部就绪</span></div>
+            <div style="display:flex;flex-wrap:wrap;gap:6px">
+              <span class="pill solid t-green"><i class="dot"></i>后台·运行</span>
+              <span class="pill solid t-green"><i class="dot"></i>通知·就绪</span>
+              <span class="pill solid t-green"><i class="dot"></i>悬浮·就绪</span>
+              <span class="pill solid t-neutral"><i class="dot"></i>屏幕·待建</span>
+            </div>
+          </div>
+
+          <div class="card" style="padding:0">
+            <div class="row">
+              <span class="row-title">Agent 消息</span>
+              <span class="pill solid t-blue">未读 2</span>
+              <span class="spacer"></span>
+              <span class="row-sub mono">共 3 条</span>
+              <svg class="icon muted" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
+            </div>
+            <div class="row" style="border-top:1px solid var(--border)">
+              <span class="row-sub" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">21:29 · 已完成订单筛选，当前页面存在 2 笔待确认账单。</span>
+            </div>
+          </div>
+
+          <div class="card" style="padding:0">
+            <div class="row">
+              <span class="row-title">接入信息</span>
+              <span class="spacer"></span>
+              <span class="pill solid t-green"><i class="dot"></i>服务就绪</span>
+              <span class="muted xs">见下方完整卡</span>
+            </div>
+          </div>
+
+          <div class="card" style="padding:0">
+            <div class="row">
+              <span>
+                <div class="row-title">运行详情</div>
+                <div class="row-sub mono">虚拟屏未创建 · 查看连接与清理明细</div>
+              </span>
+              <span class="spacer"></span><span class="muted xs">打开</span>
+            </div>
+          </div>
+        </div>
+        <div class="dock"><span class="btn solid-danger block lg"><svg class="icon fill" viewBox="0 0 24 24"><path d="M6 6h12v12H6z"/></svg>停止操作</span></div>
+      </div>
+    </figure>
+
+    <figure class="phone">
+      <figcaption><b>执行中 · act(tap)</b>　<code>work.phase = act.revalidate</code> → 点亮「派发」；首卡启用 <code>tinted</code>；下方预览卡处于可进入状态。</figcaption>
+      <div class="screen">
+        <div class="appbar">
+          <span class="mark"><svg class="icon" viewBox="0 0 24 24"><path d="M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Zm2 16h4"/></svg></span>
+          <span><div class="title">Mobile Use 控制</div><div class="ver">v0.64.0 · 契约 48</div></span>
+          <span class="spacer"></span>
+          <span class="pill solid t-blue"><i class="dot"></i>已连接</span>
+          <span class="btn subtle"><svg class="icon" viewBox="0 0 24 24"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Zm0-6v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19m0-14-1.5 1.5m-11 11L5 19"/></svg>自动</span>
+        </div>
+        <div class="body">
+          <div class="card tinted t-blue">
+            <div class="card-h">
+              <i class="dot"></i><span class="pill solid t-blue">虚拟屏</span>
+              <span class="spacer"></span><span class="label mono">1 秒前同步</span>
+            </div>
+            <div class="big">正在点击「发送」</div>
+            <div class="sm secondary" style="margin-top:4px">正在确认目标</div>
+            <div class="track">
+              <div class="seg"><i></i><span>准入</span></div>
+              <div class="seg on"><i></i><span>派发</span></div>
+              <div class="seg"><i></i><span>执行</span></div>
+              <div class="seg"><i></i><span>提交</span></div>
+            </div>
+            <div class="hero-subrow"><span>上一步：点击「首页」 · 已完成</span><span style="margin-left:auto" class="xs t-blue tone-text" >详情</span></div>
+          </div>
+          <div class="card">
+            <div class="card-h"><h3>操作屏幕</h3><span class="spacer"></span><span class="label">可即时切换</span></div>
+            <div class="mode-grid">
+              <div class="mode-opt selected t-blue">
+                <div class="mode-opt-head"><span class="mid">虚拟屏</span><i class="dot"></i></div>
+                <div class="mode-opt-sub">独立后台运行，不打扰主屏</div>
+              </div>
+              <div class="mode-opt">
+                <div class="mode-opt-head"><span class="mid">主屏共享</span></div>
+                <div class="mode-opt-sub">共享当前屏幕，需原生确认</div>
+              </div>
+            </div>
+          </div>
+          <div class="card preview-card can-enter">
+            <div class="preview-main">
+              <span class="preview-icon"><svg class="icon" viewBox="0 0 24 24"><path d="M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Zm5 16h8m-4-4v4"/></svg></span>
+              <span style="flex:1;min-width:0">
+                <div class="sm" style="font-weight:600">虚拟屏实时预览</div>
+                <div class="xs secondary" style="margin-top:2px">点击进入全屏实时监控（只读）</div>
+              </span>
+              <svg class="icon t-blue tone-text" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
+            </div>
+            <div class="preview-switch-zone"><span class="switch on" role="switch" aria-checked="true" aria-label="开启虚拟屏实时预览"></span></div>
+          </div>
+        </div>
+        <div class="dock"><span class="btn solid-danger block lg"><svg class="icon fill" viewBox="0 0 24 24"><path d="M6 6h12v12H6z"/></svg>停止操作</span></div>
+      </div>
+    </figure>
+
+    <figure class="phone">
+      <figcaption><b>执行中 · app(open)</b>　<code>work.phase = app.open.capture</code> → 执行；「派发」段对本工具不可达，保持不点亮。</figcaption>
+      <div class="screen">
+        <div class="appbar">
+          <span class="mark"><svg class="icon" viewBox="0 0 24 24"><path d="M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Zm2 16h4"/></svg></span>
+          <span><div class="title">Mobile Use 控制</div><div class="ver">v0.64.0 · 契约 48</div></span>
+          <span class="spacer"></span>
+          <span class="pill solid t-blue"><i class="dot"></i>已连接</span>
+          <span class="btn subtle"><svg class="icon" viewBox="0 0 24 24"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Zm0-6v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19m0-14-1.5 1.5m-11 11L5 19"/></svg>自动</span>
+        </div>
+        <div class="body">
+          <div class="card tinted t-blue">
+            <div class="card-h"><i class="dot"></i><span class="pill solid t-blue">虚拟屏</span><span class="spacer"></span><span class="label mono">1 秒前同步</span></div>
+            <div class="big">正在打开 微信</div>
+            <div class="sm secondary" style="margin-top:4px">采集中</div>
+            <div class="track">
+              <div class="seg"><i></i><span>准入</span></div>
+              <div class="seg"><i></i><span>派发</span></div>
+              <div class="seg on"><i></i><span>执行</span></div>
+              <div class="seg"><i></i><span>提交</span></div>
+            </div>
+            <div class="hero-subrow"><span>上一步：点击「首页」 · 已完成</span><span style="margin-left:auto" class="xs t-blue tone-text">详情</span></div>
+          </div>
+        </div>
+        <div class="dock"><span class="btn solid-danger block lg"><svg class="icon fill" viewBox="0 0 24 24"><path d="M6 6h12v12H6z"/></svg>停止操作</span></div>
+      </div>
+    </figure>
+
+    <figure class="phone">
+      <figcaption><b>未知相态</b>　相态不在白名单内：四段全不点亮，仅此时提示「当前阶段：未知」，不回显服务原文。</figcaption>
+      <div class="screen">
+        <div class="appbar">
+          <span class="mark"><svg class="icon" viewBox="0 0 24 24"><path d="M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Zm2 16h4"/></svg></span>
+          <span><div class="title">Mobile Use 控制</div><div class="ver">v0.64.0 · 契约 48</div></span>
+          <span class="spacer"></span>
+          <span class="pill solid t-blue"><i class="dot"></i>已连接</span>
+          <span class="btn subtle"><svg class="icon" viewBox="0 0 24 24"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Zm0-6v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19m0-14-1.5 1.5m-11 11L5 19"/></svg>自动</span>
+        </div>
+        <div class="body">
+          <div class="card tinted t-blue">
+            <div class="card-h"><i class="dot"></i><span class="pill solid t-blue">虚拟屏</span><span class="spacer"></span><span class="label mono">1 秒前同步</span></div>
+            <div class="big">正在连续观察画面</div>
+            <div class="sm secondary" style="margin-top:4px">采样 6 帧</div>
+            <div class="track">
+              <div class="seg"><i></i><span>准入</span></div>
+              <div class="seg"><i></i><span>派发</span></div>
+              <div class="seg"><i></i><span>执行</span></div>
+              <div class="seg"><i></i><span>提交</span></div>
+            </div>
+            <div class="track-state">当前阶段：未知</div>
+          </div>
+        </div>
+        <div class="dock"><span class="btn solid-danger block lg"><svg class="icon fill" viewBox="0 0 24 24"><path d="M6 6h12v12H6z"/></svg>停止操作</span></div>
+      </div>
+    </figure>
+
+    <figure class="phone">
+      <figcaption><b>停止待同步</b>　首卡启用淡红底；底部按钮切为低对比禁用态 + 旋转图标，与可点急停状态明确拉开。</figcaption>
+      <div class="screen">
+        <div class="appbar">
+          <span class="mark"><svg class="icon" viewBox="0 0 24 24"><path d="M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Zm2 16h4"/></svg></span>
+          <span><div class="title">Mobile Use 控制</div><div class="ver">v0.64.0 · 契约 48</div></span>
+          <span class="spacer"></span>
+          <span class="pill solid t-red"><i class="dot"></i>连接中断</span>
+          <span class="btn subtle"><svg class="icon" viewBox="0 0 24 24"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Zm0-6v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19m0-14-1.5 1.5m-11 11L5 19"/></svg>自动</span>
+        </div>
+        <div class="body">
+          <div class="card tinted t-red">
+            <div class="card-h"><i class="dot"></i><span class="pill solid t-red">虚拟屏</span><span class="spacer"></span><span class="label mono">同步失鲜（&gt;6s）</span></div>
+            <div class="big">正在停止 Agent 操作</div>
+            <div class="sm secondary" style="margin-top:4px">序号 6 · 正在通知服务停止并释放控制</div>
+            <div class="hero-subrow"><span>仍有退休资源待核验</span><span style="margin-left:auto" class="xs t-blue tone-text">详情</span></div>
+          </div>
+        </div>
+        <div class="dock"><span class="btn stop-disabled block lg"><svg class="icon spin" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.2-8.6"/></svg>正在停止，等待服务同步…</span></div>
+      </div>
+    </figure>
+
+    <figure class="phone">
+      <figcaption><b>失鲜 / 阻塞（含修复横幅）</b>　上方修复横幅与首卡均使用 <code>tinted</code> 淡语义底，不再与底部实心急停按钮混成一片。</figcaption>
+      <div class="screen">
+        <div class="appbar">
+          <span class="mark"><svg class="icon" viewBox="0 0 24 24"><path d="M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Zm2 16h4"/></svg></span>
+          <span><div class="title">Mobile Use 控制</div><div class="ver">v0.64.0 · 契约 48</div></span>
+          <span class="spacer"></span>
+          <span class="pill solid t-red"><i class="dot"></i>连接中断</span>
+          <span class="btn subtle"><svg class="icon" viewBox="0 0 24 24"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Zm0-6v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19m0-14-1.5 1.5m-11 11L5 19"/></svg>自动</span>
+        </div>
+        <div class="body">
+          <div class="repair t-red">
+            <div class="repair-copy">
+              <div class="repair-title"><svg class="icon" viewBox="0 0 24 24"><path d="M10.3 4a2 2 0 0 1 3.4 0l8.2 14a2 2 0 0 1-1.7 3H3.8a2 2 0 0 1-1.7-3zM12 9v4m0 4h.01"/></svg>控制通知权限或频道已关闭</div>
+              <div class="repair-desc">通知栏停止入口不可见，服务已安全暂停新会话准入。</div>
+            </div>
+            <span class="btn">去授权通知</span>
+          </div>
+          <div class="repair t-red">
+            <div class="repair-copy">
+              <div class="repair-title"><svg class="icon" viewBox="0 0 24 24"><path d="M10.3 4a2 2 0 0 1 3.4 0l8.2 14a2 2 0 0 1-1.7 3H3.8a2 2 0 0 1-1.7-3zM12 9v4m0 4h.01"/></svg>屏幕命令受阻</div>
+              <div class="repair-desc">虚拟屏暂时不可用</div>
+            </div>
+            <span class="btn">查看详情</span>
+          </div>
+          <div class="card tinted t-red">
+            <div class="card-h"><i class="dot"></i><span class="pill solid t-red">虚拟屏</span><span class="spacer"></span><span class="label mono">同步失鲜（&gt;6s）</span></div>
+            <div class="big">服务连接中断</div>
+            <div class="sm secondary" style="margin-top:4px">正在等待本机服务恢复同步，状态暂不可确认</div>
+          </div>
+          <div class="card">
+            <div class="card-h"><h3>系统就绪</h3><span class="spacer"></span><span class="xs t-amber tone-text" style="font-weight:600">存在异常项</span></div>
+            <div style="display:flex;flex-wrap:wrap;gap:6px">
+              <span class="pill solid t-green"><i class="dot"></i>后台·运行</span>
+              <span class="pill solid t-red"><i class="dot"></i>通知·关闭</span>
+              <span class="pill solid t-amber"><i class="dot"></i>悬浮·未授</span>
+              <span class="pill solid t-red"><i class="dot"></i>屏幕·不可用</span>
+            </div>
+          </div>
+        </div>
+        <div class="dock"><span class="btn solid-danger block lg"><svg class="icon fill" viewBox="0 0 24 24"><path d="M6 6h12v12H6z"/></svg>停止操作</span></div>
+      </div>
+    </figure>
+
+    <figure class="phone">
+      <figcaption><b>后台未启动</b>　底部按钮换成实心蓝「启动后台服务」入口；控制视图整块未知。</figcaption>
+      <div class="screen">
+        <div class="appbar">
+          <span class="mark"><svg class="icon" viewBox="0 0 24 24"><path d="M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Zm2 16h4"/></svg></span>
+          <span><div class="title">Mobile Use 控制</div><div class="ver">v0.64.0 · 契约 48</div></span>
+          <span class="spacer"></span>
+          <span class="pill solid t-neutral"><i class="dot"></i>未启动</span>
+          <span class="btn subtle"><svg class="icon" viewBox="0 0 24 24"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Zm0-6v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19m0-14-1.5 1.5m-11 11L5 19"/></svg>自动</span>
+        </div>
+        <div class="body">
+          <div class="card t-neutral">
+            <div class="card-h"><i class="dot"></i><span class="pill solid t-neutral">未知</span><span class="spacer"></span><span class="label mono">未连接服务</span></div>
+            <div class="big">后台服务未启动</div>
+            <div class="sm secondary" style="margin-top:4px">点击底部「启动后台服务」后即可连接使用</div>
+          </div>
+          <div class="card">
+            <div class="card-h"><h3>系统就绪</h3><span class="spacer"></span><span class="xs muted">未知</span></div>
+            <div style="display:flex;flex-wrap:wrap;gap:6px">
+              <span class="pill solid t-neutral"><i class="dot"></i>后台·未知</span>
+              <span class="pill solid t-neutral"><i class="dot"></i>通知·未知</span>
+              <span class="pill solid t-neutral"><i class="dot"></i>悬浮·未知</span>
+              <span class="pill solid t-neutral"><i class="dot"></i>屏幕·未知</span>
+            </div>
+          </div>
+        </div>
+        <div class="dock"><span class="btn solid-primary block lg"><svg class="icon fill" viewBox="0 0 24 24"><path d="M6 4 20 12 6 20Z"/></svg>启动后台服务</span></div>
+      </div>
+    </figure>
+
+    <figure class="phone">
+      <figcaption><b>主屏共享 · 执行中</b>　模式胶囊与选中模式卡使用琥珀色标记；开关关态明确展示实时预览关闭状态。</figcaption>
+      <div class="screen">
+        <div class="appbar">
+          <span class="mark"><svg class="icon" viewBox="0 0 24 24"><path d="M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Zm2 16h4"/></svg></span>
+          <span><div class="title">Mobile Use 控制</div><div class="ver">v0.64.0 · 契约 48</div></span>
+          <span class="spacer"></span>
+          <span class="pill solid t-blue"><i class="dot"></i>已连接</span>
+          <span class="btn subtle"><svg class="icon" viewBox="0 0 24 24"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Zm0-6v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19m0-14-1.5 1.5m-11 11L5 19"/></svg>自动</span>
+        </div>
+        <div class="body">
+          <div class="card tinted t-blue">
+            <div class="card-h"><i class="dot"></i><span class="pill solid t-amber">主屏共享</span><span class="spacer"></span><span class="label mono">1 秒前同步</span></div>
+            <div class="big">正在观察当前界面</div>
+            <div class="sm secondary" style="margin-top:4px">读取节点树</div>
+            <div class="track">
+              <div class="seg"><i></i><span>准入</span></div>
+              <div class="seg"><i></i><span>派发</span></div>
+              <div class="seg on"><i></i><span>执行</span></div>
+              <div class="seg"><i></i><span>提交</span></div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="card-h"><h3>操作屏幕</h3><span class="spacer"></span><span class="label">可即时切换</span></div>
+            <div class="mode-grid">
+              <div class="mode-opt">
+                <div class="mode-opt-head"><span class="mid">虚拟屏</span></div>
+                <div class="mode-opt-sub">独立后台运行，不打扰主屏</div>
+              </div>
+              <div class="mode-opt selected t-amber">
+                <div class="mode-opt-head"><span class="mid">主屏共享</span><i class="dot"></i></div>
+                <div class="mode-opt-sub">共享当前屏幕，需原生确认</div>
+              </div>
+            </div>
+          </div>
+          <div class="card preview-card">
+            <div class="preview-main">
+              <span class="preview-icon"><svg class="icon" viewBox="0 0 24 24"><path d="M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Zm5 16h8m-4-4v4"/></svg></span>
+              <span style="flex:1;min-width:0">
+                <div class="sm" style="font-weight:600">虚拟屏实时预览</div>
+                <div class="xs secondary" style="margin-top:2px">主屏共享模式无需虚拟屏预览</div>
+              </span>
+              <svg class="icon muted" style="opacity:.35" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
+            </div>
+            <div class="preview-switch-zone"><span class="switch" role="switch" aria-checked="false" aria-label="开启虚拟屏实时预览"></span></div>
+          </div>
+        </div>
+        <div class="dock"><span class="btn solid-danger block lg"><svg class="icon fill" viewBox="0 0 24 24"><path d="M6 6h12v12H6z"/></svg>停止操作</span></div>
+      </div>
+    </figure>
+
+    <figure class="phone">
+      <figcaption><b>会话已结束</b>　首卡回到冷静纯白，只保留受控结束原因；历史摘要留在运行详情。</figcaption>
+      <div class="screen">
+        <div class="appbar">
+          <span class="mark"><svg class="icon" viewBox="0 0 24 24"><path d="M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Zm2 16h4"/></svg></span>
+          <span><div class="title">Mobile Use 控制</div><div class="ver">v0.64.0 · 契约 48</div></span>
+          <span class="spacer"></span>
+          <span class="pill solid t-green"><i class="dot"></i>已连接</span>
+          <span class="btn subtle"><svg class="icon" viewBox="0 0 24 24"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Zm0-6v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19m0-14-1.5 1.5m-11 11L5 19"/></svg>自动</span>
+        </div>
+        <div class="body">
+          <div class="card t-neutral">
+            <div class="card-h"><i class="dot"></i><span class="pill solid t-neutral">虚拟屏</span><span class="spacer"></span><span class="label mono">1 秒前同步</span></div>
+            <div class="big">Agent 会话已结束</div>
+            <div class="sm secondary" style="margin-top:4px">Agent 正常释放</div>
+            <div class="hero-subrow"><span>最后操作：点击「首页」 · 已完成</span><span style="margin-left:auto" class="xs t-blue tone-text">详情</span></div>
+          </div>
+        </div>
+        <div class="dock"><span class="btn solid-danger block lg"><svg class="icon fill" viewBox="0 0 24 24"><path d="M6 6h12v12H6z"/></svg>停止操作</span></div>
+      </div>
+    </figure>
+
+  </div>
+</section>
+
+<section id="access">
+  <header>
+    <h2>接入信息与 Web 对话框</h2>
+    <p>接入信息卡片在主页常驻展开，方便直接复制端点与操作密钥；仅内部「组件状态」在健康/停服态默认收起，异常时自动展开。密钥明文只在页面内存中，切走或隐藏即清除。</p>
+  </header>
+  <div class="frames">
+
+    <figure class="phone">
+      <figcaption><b>接入信息 · 正常（组件状态收起）</b>　端点与密钥用等宽字体；<code>推荐</code> 为胶囊标签，<code>复制 / 查看 / 关闭后台</code> 为 7px 按钮。</figcaption>
+      <div class="screen">
+        <div class="body">
+          <div class="card" style="display:grid;gap:10px">
+            <div class="card-h" style="margin-bottom:0"><h3>接入信息</h3><span class="spacer"></span><span class="pill solid t-green"><i class="dot"></i>服务就绪</span></div>
+              <div>
+                <div class="card-h" style="margin-bottom:4px"><span class="label">HTTP-MCP</span><span class="pill solid t-blue">推荐</span><span class="spacer"></span><span class="btn subtle">复制</span></div>
+                <div class="mono sm" style="padding:6px 8px;border:1px solid var(--border);border-radius:var(--r-ctl);background:var(--surface-2)">http://127.0.0.1:18882/mcp</div>
+              </div>
+              <div>
+                <div class="card-h" style="margin-bottom:4px"><span class="label">裸 HTTP</span><span class="spacer"></span><span class="btn subtle">复制</span></div>
+                <div class="mono sm" style="padding:6px 8px;border:1px solid var(--border);border-radius:var(--r-ctl);background:var(--surface-2)">http://127.0.0.1:18880</div>
+              </div>
+              <div>
+                <div class="card-h" style="margin-bottom:4px"><span class="label">接入密钥</span><span class="spacer"></span><span class="btn subtle">查看</span><span class="btn subtle">复制</span><span class="btn subtle">重新生成</span></div>
+                <div class="mono sm muted" style="padding:6px 8px;border:1px solid var(--border);border-radius:var(--r-ctl);background:var(--surface-2)">••••••</div>
+              </div>
+              <div class="card" style="padding:0">
+                <div class="row"><span class="row-title" style="font-size:12px">组件状态</span><span class="spacer"></span><span class="xs t-green tone-text" style="font-weight:600">Shizuku 与双服务正常</span><span class="muted xs">展开</span></div>
+              </div>
+              <div class="card" style="padding:0">
+                <div class="row"><span><div class="row-title" style="font-size:12px">关闭后台服务</div><div class="row-sub">停止双服务与前台服务；重新打开 App 可恢复</div></span><span class="spacer"></span><span class="btn danger">关闭后台</span></div>
+              </div>
+          </div>
+        </div>
+      </div>
+    </figure>
+
+    <figure class="phone">
+      <figcaption><b>接入信息 · 异常</b>　组件状态自动展开且无折叠箭头，故障横幅使用淡语义底与边框，状态胶囊采用深语义文字。</figcaption>
+      <div class="screen">
+        <div class="body">
+          <div class="card" style="display:grid;gap:10px">
+            <div class="card-h" style="margin-bottom:0"><h3>接入信息</h3><span class="spacer"></span><span class="pill solid t-red"><i class="dot"></i>服务异常</span></div>
+              <div class="card tinted t-red" style="padding:10px">
+                <div class="sm t-red tone-text" style="font-weight:600">监督异常：服务端口监听失败</div>
+              </div>
+              <div class="card tinted t-red" style="padding:10px;display:flex;align-items:center;gap:8px">
+                <span class="sm t-red tone-text" style="flex:1;font-weight:500">本机服务：故障 · 重试 2 · 服务端口监听失败</span>
+                <span class="btn">重试</span>
+              </div>
+              <div class="card" style="padding:0">
+                <div class="row"><span class="row-title" style="font-size:12px">组件状态</span><span class="spacer"></span><span class="xs t-red tone-text" style="font-weight:600">服务端口监听失败</span></div>
+                <div style="padding:0 12px 12px;display:flex;flex-wrap:wrap;gap:6px">
+                  <span class="pill solid t-green"><i class="dot"></i>Shizuku 已授权</span>
+                  <span class="pill solid t-green"><i class="dot"></i>UserService · 已连接</span>
+                  <span class="pill solid t-green"><i class="dot"></i>桥接已连接</span>
+                  <span class="pill solid t-red"><i class="dot"></i>本机服务 · 故障</span>
+                  <span class="pill solid t-red"><i class="dot"></i>HTTP-MCP · 已停止</span>
+                  <span class="pill solid t-green"><i class="dot"></i>接入模式 · Shell (UID 2000)</span>
+                </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </figure>
+
+    <figure class="phone">
+      <figcaption><b>Web 对话框</b>　我们自己的界面，跟随新风格。原生回退层的「关闭后台」确认框不在此列，保持系统样式。</figcaption>
+      <div class="screen">
+        <div class="scrim" style="padding:24px 16px">
+          <dialog style="margin-bottom:16px">
+            <h3>重新生成接入密钥？</h3>
+            <p>当前活动会话将被中止，原有密钥立即失效，所有已连接 Agent 需更换新密钥。内部通道、账本与消息保留。</p>
+            <div class="acts"><span class="btn">取消</span><span class="btn danger">确认重新生成</span></div>
+          </dialog>
+          <dialog>
+            <h3>关闭后台？</h3>
+            <p>将停止两个本机服务与前台服务，所有 Agent 连接会断开；接入密钥、账本与消息保留，重新打开本 App 即可恢复。只结束当前会话请使用「停止操作」。</p>
+            <div class="acts"><span class="btn">取消</span><span class="btn danger">确认关闭后台</span></div>
+          </dialog>
+        </div>
+      </div>
+    </figure>
+
+  </div>
+</section>
+
+<section id="messages">
+  <header>
+    <h2>消息</h2>
+    <p>列表与详情沿用现有路由与返回栈；正文仍只保存在本机。</p>
+  </header>
+  <div class="frames">
+
+    <figure class="phone">
+      <figcaption><b>消息列表</b>　未读用左侧蓝色小圆点与加粗表示，不靠整行底色；筛选栏用分段按钮区分静态胶囊。</figcaption>
+      <div class="screen">
+        <div class="appbar">
+          <span class="btn icon-only" aria-label="返回"><svg class="icon" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg></span>
+          <span class="title">Agent 消息</span>
+          <span class="spacer"></span><span class="btn subtle">全部已读</span>
+        </div>
+        <div class="body" style="padding-bottom:0">
+          <div>
+            <div class="seg-ctl">
+              <span class="on">全部（3）</span>
+              <span>未读（2）</span>
+            </div>
+          </div>
+        </div>
+        <div class="card" style="margin:12px 14px;padding:0">
+          <div class="rows">
+            <div class="row msg-row unread">
+              <i class="row-dot"></i>
+              <span><div class="row-sub mono">M18 · 未读 · 21:29</div><div class="row-title" style="margin-top:2px">已完成订单筛选，当前页面存在 2 笔待确认账单。</div></span>
+            </div>
+            <div class="row msg-row unread">
+              <i class="row-dot"></i>
+              <span><div class="row-sub mono">M17 · 未读 · 21:14</div><div class="row-title" style="margin-top:2px">目标应用已在虚拟屏 12 中进入首页。</div></span>
+            </div>
+            <div class="row msg-row">
+              <i class="row-dot"></i>
+              <span><div class="row-sub mono">M16 · 已读 · 20:41</div><div class="row-title" style="margin-top:2px">上一次会话已正常结束。</div></span>
+            </div>
+          </div>
+        </div>
+        <div class="dock"><span class="xs muted">消息正文与已读状态仅保存在本机，不会同步给服务或日志</span></div>
+      </div>
+    </figure>
+
+    <figure class="phone">
+      <figcaption><b>消息详情</b>　元信息用等宽，ID 与序号并列。</figcaption>
+      <div class="screen">
+        <div class="appbar">
+          <span class="btn icon-only" aria-label="返回"><svg class="icon" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg></span>
+          <span class="title">消息详情</span>
+          <span class="spacer"></span><span class="btn subtle">复制全文</span>
+        </div>
+        <div class="body">
+          <div class="card">
+            <dl class="kv">
+              <div><dt>消息 ID</dt><dd class="num">M18 (seq 18)</dd></div>
+              <div><dt>创建时间</dt><dd class="num">2026-11-29 21:29:14</dd></div>
+              <div><dt>本机收到</dt><dd class="num">2026-11-29 21:29:15</dd></div>
+            </dl>
+          </div>
+          <div class="card"><div class="sm" style="white-space:pre-line">已完成订单筛选，当前页面存在 2 笔待确认账单。
+
+请确认金额后告知下一步指令。</div></div>
+        </div>
+      </div>
+    </figure>
+
+  </div>
+</section>
+
+<section id="runtime">
+  <header>
+    <h2>运行详情</h2>
+    <p>技术字段全部留在这里：来源、有效期、操作 ID、原始相态都在抽屉里可见，首卡与悬浮面板不出现这些内容。</p>
+  </header>
+  <div class="frames">
+    <figure class="phone">
+      <figcaption><b>运行详情抽屉</b>　分组标题 + 细线键值行；数值与 ID 用等宽。</figcaption>
+      <div class="screen">
+        <div class="scrim">
+          <div class="sheet">
+            <div class="sheet-h">
+              <h3>运行详情</h3><span class="spacer" style="margin-left:auto"></span>
+              <span class="btn subtle">复制摘要</span><span class="btn subtle">关闭</span>
+            </div>
+            <div class="sheet-b">
+              <div class="grp">
+                <h4>连接与版本</h4>
+                <dl class="kv">
+                  <div><dt>连接状态</dt><dd>已连接 · 共同契约 48</dd></div>
+                  <div><dt>连接说明</dt><dd>控制同步已确认（ready）</dd></div>
+                  <div><dt>上次同步</dt><dd class="num">1 秒前</dd></div>
+                  <div><dt>App 版本</dt><dd class="num">0.64.0</dd></div>
+                  <div><dt>共同契约</dt><dd class="num">48</dd></div>
+                  <div><dt>服务实例 ID</dt><dd class="num">d0e1f2a3-b4c</dd></div>
+                  <div><dt>停止同步</dt><dd class="num">已同步 · seq 4</dd></div>
+                </dl>
+              </div>
+              <div class="grp">
+                <h4>会话与当前工作</h4>
+                <dl class="kv">
+                  <div><dt>可用性</dt><dd>就绪</dd></div>
+                  <div><dt>当前会话</dt><dd>会话有效</dd></div>
+                  <div><dt>会话来源</dt><dd class="num">P14_3</dd></div>
+                  <div><dt>Agent</dt><dd class="num">local-agent</dd></div>
+                  <div><dt>会话模式</dt><dd>虚拟屏</dd></div>
+                  <div><dt>开始时间</dt><dd class="num">21:26:10 UTC</dd></div>
+                  <div><dt>有效期</dt><dd class="num">2026-12-04T21:34:10Z</dd></div>
+                  <div><dt>设备操作</dt><dd>正在操作</dd></div>
+                  <div><dt>操作 ID</dt><dd class="num">P14_5</dd></div>
+                  <div><dt>当前阶段</dt><dd>正在确认目标</dd></div>
+                  <div><dt>操作阶段</dt><dd class="num">act.revalidate</dd></div>
+                  <div><dt>动作</dt><dd class="num">tap</dd></div>
+                  <div><dt>目标</dt><dd>发送</dd></div>
+                  <div><dt>最近操作</dt><dd>点击「首页」 · 已完成</dd></div>
+                  <div><dt>最近操作 ID</dt><dd class="num">P14_4</dd></div>
+                  <div><dt>历史会话</dt><dd>虚拟屏 · 已结束 · local-agent · Agent 正常释放</dd></div>
+                </dl>
+              </div>
+              <div class="grp">
+                <h4>屏幕描述</h4>
+                <dl class="kv">
+                  <div><dt>所选模式</dt><dd>虚拟屏</dd></div>
+                  <div><dt>显示参数</dt><dd class="num">VD ID 12 · 1080×2400 · 420dpi</dd></div>
+                  <div><dt>旋转</dt><dd class="num">0°</dd></div>
+                  <div><dt>代次 (gen)</dt><dd class="num">8f0b2e2e-1a2b-4c3d-8e9f</dd></div>
+                </dl>
+              </div>
+              <div class="grp">
+                <h4>资源清理与本机能力</h4>
+                <dl class="kv">
+                  <div><dt>清理总态</dt><dd>无</dd></div>
+                  <div><dt>后台运行</dt><dd>是</dd></div>
+                  <div><dt>控制通知</dt><dd>是</dd></div>
+                  <div><dt>停止入口就绪</dt><dd>是</dd></div>
+                  <div><dt>悬浮窗就绪</dt><dd>是</dd></div>
+                </dl>
+              </div>
+              <div class="grp">
+                <h4>自部署与组件状态</h4>
+                <dl class="kv">
+                  <div><dt>后台监督</dt><dd>已发布 · 配置就绪</dd></div>
+                  <div><dt>Shizuku</dt><dd>Shizuku 已授权</dd></div>
+                  <div><dt>接入模式</dt><dd>Shell (UID 2000)</dd></div>
+                  <div><dt>本地桥接</dt><dd>桥接已连接</dd></div>
+                  <div><dt>本机服务</dt><dd>运行中</dd></div>
+                  <div><dt>HTTP-MCP</dt><dd>运行中</dd></div>
+                  <div><dt>密钥状态</dt><dd>已就绪</dd></div>
+                </dl>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </figure>
+  </div>
+</section>
+
+<section id="preview">
+  <header>
+    <h2>全屏实时监控页（原生）</h2>
+    <p>仍是原生 Activity + TextureView。画布是主角，chrome 压到最薄；「只读监控」采用无边框全圆角胶囊以区分可点按钮；补一行等宽显示事实，底部采用实心急停按钮。渲染与生命周期逻辑不动。</p>
+  </header>
+  <div class="frames">
+
+    <figure class="phone">
+      <figcaption><b>有画面</b>　顶栏单行、底栏单行；停止按钮保持全宽实心红按钮 + 方块图标。</figcaption>
+      <div class="native">
+        <div class="bar">
+          <span class="btn icon-only" aria-label="返回"><svg class="icon" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg></span>
+          <span><div class="sm" style="font-weight:600">虚拟屏实时预览</div><div class="xs muted mono">VD ID 12 · 1080×2400 · 420dpi</div></span>
+          <span class="spacer" style="margin-left:auto"></span>
+          <span class="btn subtle">小窗</span>
+        </div>
+        <div class="stage"><div class="canvas">虚拟屏画面（只读）</div></div>
+        <div class="foot">
+          <div style="display:flex;align-items:center;gap:8px">
+            <i class="dot t-blue"></i>
+            <span class="sm" style="font-weight:600;flex:1">正在点击「发送」</span>
+            <span class="readonly">只读监控</span>
+          </div>
+          <span class="btn solid-danger block lg"><svg class="icon fill" viewBox="0 0 24 24"><path d="M6 6h12v12H6z"/></svg>停止操作</span>
+        </div>
+      </div>
+    </figure>
+
+    <figure class="phone">
+      <figcaption><b>空态</b>　「无信号」式空态：短标题 + 受控原因，仍然是 live region。</figcaption>
+      <div class="native">
+        <div class="bar">
+          <span class="btn icon-only" aria-label="返回"><svg class="icon" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg></span>
+          <span><div class="sm" style="font-weight:600">虚拟屏实时预览</div><div class="xs muted mono">虚拟屏未创建</div></span>
+          <span class="spacer" style="margin-left:auto"></span>
+          <span class="btn subtle" style="opacity:.45">小窗</span>
+        </div>
+        <div class="stage">
+          <div class="card" style="width:100%;text-align:center;display:grid;gap:8px;justify-items:center">
+            <div class="mid">虚拟屏已关闭</div>
+            <div class="sm secondary">会话已结束或虚拟屏已释放</div>
+            <span class="btn">返回控制</span>
+          </div>
+        </div>
+        <div class="foot"><div class="xs muted">无画面时不显示停止按钮与只读徽标</div></div>
+      </div>
+    </figure>
+
+  </div>
+</section>
+
+<section id="overlay">
+  <header>
+    <h2>悬浮控件（原生）</h2>
+    <p>展开面板、悬浮球与悬浮小窗主体统一用不透明 <code>--surface</code> 与强描边（直接映射到原生 <code>OverlayPalette.java</code>，不依赖系统模糊）；贴边把手保留半透明。尺寸与交互不变。</p>
+  </header>
+  <div class="frames">
+
+    <figure class="phone">
+      <figcaption><b>展开面板</b>　结构不变：状态点 + 标题 + 三个图标按钮（小窗 / 缩为球 / 贴边收起）；停止按钮采用红软底红描边。</figcaption>
+      <div class="native" style="background:linear-gradient(135deg,#3a3f4b,#1c1f26)">
+        <div class="stage" style="min-height:200px;background:transparent">
+          <div class="ovl t-blue">
+            <div class="ovl-h">
+              <i class="dot"></i>
+              <span class="t">正在点击「发送」</span>
+              <span class="ovl-btn">⧉</span><span class="ovl-btn">●</span><span class="ovl-btn">⇥</span>
+            </div>
+            <div class="ovl-sub">正在确认目标</div>
+            <div class="ovl-acts">
+              <span class="b stop">停止操作</span>
+              <span class="b">消息<span class="badge">2</span></span>
+              <span class="b">控制</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </figure>
+
+    <figure class="phone">
+      <figcaption><b>悬浮球 / 贴边把手</b>　球保持不透明底 + 2px 语义色环 + 两行短状态；把手保持半透明与高对比箭头及红点。</figcaption>
+      <div class="native" style="background:linear-gradient(135deg,#3a3f4b,#1c1f26)">
+        <div class="stage" style="min-height:180px;display:flex;gap:28px;align-items:center;background:transparent">
+          <div class="ball t-blue">虚<br>操作</div>
+          <div class="ball t-neutral">虚<br>待命</div>
+          <div class="edge"><svg viewBox="0 0 10 26"><path d="M7 3 3 13l4 10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="badge"></span></div>
+        </div>
+      </div>
+    </figure>
+
+    <figure class="phone">
+      <figcaption><b>悬浮小窗预览</b>　顶栏 28dp：状态点 + 状态 + 停止 + 关闭；画布保持黑色，尺寸提示与拖柄不变。</figcaption>
+      <div class="native" style="background:linear-gradient(135deg,#3a3f4b,#1c1f26)">
+        <div class="stage" style="min-height:300px;background:transparent">
+          <div class="pip t-blue">
+            <div class="pip-h"><i class="dot"></i><span class="t">运行</span><span class="s">停止</span><span class="ovl-btn" style="width:22px;height:22px">✕</span></div>
+            <div class="pip-c"><span class="hint">1080 × 2400 dp</span><span class="grip"></span></div>
+          </div>
+        </div>
+      </div>
+    </figure>
+
+  </div>
+</section>
+
+<section id="system">
+  <header>
+    <h2>系统授权与确认（不改造）</h2>
+    <p>以下保持系统样式。它们是授权闸门，不是产品界面；视觉上与新风格不一致是预期结果。</p>
+  </header>
+  <div class="frames">
+    <figure class="phone">
+      <figcaption><b>主屏共享确认</b>　原生 <code>AlertDialog</code>，文案不变，视觉不改造。</figcaption>
+      <div class="sys">
+        <h4>共享本机主屏给 Agent？</h4>
+        <p>Agent 将能够观察本机主屏显示的内容，并点击、输入或操作你正在使用的应用。你和 Agent 共用同一块屏幕，操作会影响当前应用。
+
+确认后会先停止当前会话，再等待新的主屏会话。你可随时通过悬浮窗、通知或本 App 停止操作；停止不会关闭你的主屏应用。后台重启后会恢复为虚拟屏，需重新确认主屏共享。</p>
+        <div class="acts"><span>取消</span><span>使用主屏（共享）</span></div>
+      </div>
+    </figure>
+    <figure class="phone">
+      <figcaption><b>关闭后台确认（原生回退层）</b>　同为系统样式；Web 侧的对话框才跟随新风格。</figcaption>
+      <div class="sys">
+        <h4>关闭后台？</h4>
+        <p>将停止两个本机服务与前台服务，所有 Agent 连接会断开；接入密钥、会话账本与消息会保留，重新打开本 App 即可恢复。
+
+只结束当前会话请使用「停止操作」。</p>
+        <div class="acts"><span>取消</span><span>关闭后台</span></div>
+      </div>
+    </figure>
+  </div>
+</section>
+
+</main>
+
+<script>
+(function () {
+  var root = document.documentElement;
+  var query = window.matchMedia('(prefers-color-scheme: dark)');
+  var mode = 'system';
+  function apply() {
+    var dark = mode === 'dark' || (mode === 'system' && query.matches);
+    root.className = dark ? 'dark' : 'light';
+    document.querySelectorAll('[data-theme-btn]').forEach(function (button) {
+      button.setAttribute('aria-pressed', String(button.dataset.themeBtn === mode));
+    });
+  }
+  document.querySelectorAll('[data-theme-btn]').forEach(function (button) {
+    button.addEventListener('click', function () { mode = button.dataset.themeBtn; apply(); });
+  });
+  query.addEventListener('change', apply);
+  apply();
+})();
+</script>
+</body>
+</html>

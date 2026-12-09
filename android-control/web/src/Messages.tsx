@@ -24,14 +24,14 @@ export function MessagePage({ messageId, detail, payload, counts, notificationsE
     <>
       <header className="message-header">
         <div className="flex items-center gap-1.5">
-          <button className="back-button" onClick={back} aria-label="返回"><Icon name="left" /></button>
+          <button className="btn icon-only" onClick={back} aria-label="返回"><Icon name="left" /></button>
           <h1 className="text-base font-semibold">{messageId ? '消息详情' : 'Agent 消息'}</h1>
         </div>
         {messageId ? (
-          <button className="small-action" disabled={!currentDetail || currentDetail.missing}
+          <button className="btn subtle" disabled={!currentDetail || currentDetail.missing}
             onClick={() => window.ControlNative?.copyMessage(messageId)}>复制全文</button>
         ) : (
-          <button className="small-action" disabled={unread === 0}
+          <button className="btn subtle" disabled={unread === 0}
             onClick={() => window.ControlNative?.markAllRead()}>全部已读</button>
         )}
       </header>
@@ -40,7 +40,7 @@ export function MessagePage({ messageId, detail, payload, counts, notificationsE
           {!currentDetail ? <p className="empty-state">正在读取消息…</p> : currentDetail.missing ? (
             <div className="empty-state">
               <p className="font-semibold">消息已不存在</p>
-              <button className="small-action mt-3" onClick={back}>返回消息列表</button>
+              <button className="btn subtle mt-3" onClick={back}>返回消息列表</button>
             </div>
           ) : (
             <>

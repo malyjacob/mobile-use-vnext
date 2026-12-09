@@ -37,7 +37,7 @@ sequenceDiagram
 {
   "contract_version": "48",
   "app_instance_id": "0b0b8c0e-5f3d-4c1a-9b2e-7d6f1a2b3c4d",
-  "app_version": "0.63.0",
+  "app_version": "0.64.0",
   "selected_mode": "virtual",
   "mode_generation": "8f0b2e2e-1a2b-4c3d-8e9f-0a1b2c3d4e5f",
   "mode_ready": true,
@@ -191,7 +191,7 @@ App 不执行任意 shell、intent、键值或坐标；服务端下发的显示�
 
 1. **受控动作文案构造**：点击/长按展示 `正在点击「<target>」`、角色中文名或 `屏幕位置`；`act(text)` 只展示 `text_len` 与提交方式；`act(scroll)` 展示方向与幅度（如 `正在向下翻页`）；`act(swipe)` 展示方向；`act(key)` 只接受受控摘要：单功能键原样传递键名（如 `DPAD_LEFT`），组合键按 `CTRL+ALT+SHIFT+META` 规范顺序拼接（如 `CTRL+C`、`SHIFT+ENTER`），单按及仅 `SHIFT` 的字母/数字键传递 `CHAR`/`DIGIT`（分别显示 `按字符键`/`按数字键`），绝不传递明文字符；`watch` 展示 `正在连续观察画面` 并以 `count` 渲染 `采样 N 帧`；`app` 展示应用短名/包名/查询词/读取窗口列表；`wait_for` 展示等待条件；`shell` 只展示 `shell`/`root` 权限、命令 rune 数与相态。`target` 与 `submit_target` 在服务端受保护节点短路、`RoleInput.Value` 规整去重、空白折叠与 24/16 rune 截断，App 按同一上限清洗后渲染。
 2. **结果与详情映射**：`last_work.status` 映射为 `已完成`/`部分完成`/`结果待确认`/`已取消`/`未完成`；`detail` 映射为滚动结论（与 `scroll` 的 `effect` 同源）、等待结论、受管 shell 结束方式或受控中文错误码（未知错误码收敛为 `操作失败`）。
-3. **相态映射**：`work.phase` 仅用于非 `text` `act` 的 `act.revalidate`（“正在确认目标”）/`act.capture`（“正在等待操作后界面稳定”）、`watch.capture`（“连续采集中”）/`watch.image`（“拼图编码”）/`watch.commit`（“提交画面”）及 `shell.*` 相态（`act(text)` 优先显示输入字数与提交方式）；`last_work.phase` 仅用于抽屉。支持裸短码（`admitted`、`read`、`dispatch`、`capture`、`observe`、`running`、`finished`）与 `<tool>.<step>`（`act.revalidate`、`watch.capture` 等），未列出步骤一律显示“未知”，不回显服务原文，也不参与授权或停止判定。
+3. **相态映射**：`work.phase` 仅用于非 `text` `act` 的 `act.revalidate`（“正在确认目标”）/`act.capture`（“正在等待操作后界面稳定”）、`watch.capture`（“连续采集中”）/`watch.image`（“拼图编码”）/`watch.commit`（“提交画面”）及 `shell.*` 相态（`act(text)` 优先显示输入字数与提交方式）；`last_work.phase` 仅用于抽屉。支持裸短码（`admitted`、`read`、`dispatch`、`capture`、`observe`、`running`、`finished`）与 `<tool>.<step>`（`act.revalidate`、`watch.capture` 等），未列出步骤一律显示“未知”，不回显服务原文，也不参与授权或停止判定。控制 App 可复用同一受控白名单把当前 `work.phase` 映射为首卡四段只读进度轨（准入 → 派发 → 执行 → 提交）；该派生结果以 App 本地快照字段 `phaseStage` 取 `admitted`/`dispatch`/`execute`/`commit` 四值（未知回落 `unknown`，不进入同步响应载荷），四段全灭且不回显服务原文；该映射只用于显示，不参与授权、停止或完成判定。
 4. **运行详情与复制摘要**：「运行详情」保留 `operation_id`、相态、来源、`expires_at`、连接说明与最近操作技术字段；「复制摘要」仅含受控枚举、标签、数值与受控 ID，不含 `target`、`submit_target`、查询词、输入/命令/消息正文或凭据。
 
 </details>

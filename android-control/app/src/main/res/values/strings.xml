@@ -38,6 +38,7 @@
     <string name="preview_empty_stopping">正在停止并等待服务同步</string>
     <string name="preview_empty_primary">已切换主屏共享</string>
     <string name="preview_empty_detail">会话已结束或虚拟屏已释放</string>
+    <string name="preview_empty_footer_hint">无画面时不显示停止按钮与只读徽标</string>
     <string name="preview_return">返回控制</string>
     <string name="preview_size_hint">%1$d × %2$d dp</string>
 

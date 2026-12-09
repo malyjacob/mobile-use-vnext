@@ -14,6 +14,9 @@ import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Insets;
 import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -480,21 +483,43 @@ public final class MainActivity extends Activity {
         fallbackPrimary.setTextSize(23);
         fallbackDetail.setTextSize(16);
         fallbackSelfDeploy.setTextSize(13);
-        styleFallbackButton(fallbackStop, colors.stopSurface, colors.stopText, disabled);
+        styleFallbackButton(fallbackStop, colors.solidRedSurface, colors.solidButtonText, disabled);
         // 次要入口：关闭后台使用普通按钮底色，视觉上不与红色停止主操作混淆。
-        styleFallbackButton(fallbackShutdown, colors.buttonSurface, colors.primaryText, disabled);
-        styleFallbackButton(fallbackStart, colors.buttonSurface, colors.primaryText, disabled);
-        styleFallbackButton(fallbackReload, colors.buttonSurface, colors.primaryText, disabled);
+        styleFallbackButton(fallbackShutdown, colors.buttonSurface, colors.primaryText,
+                colors.borderStrong, disabled);
+        styleFallbackButton(fallbackStart, colors.solidBlueSurface, colors.solidButtonText, disabled);
+        styleFallbackButton(fallbackReload, colors.buttonSurface, colors.primaryText,
+                colors.borderStrong, disabled);
         applyFallbackPadding(safeInsets);
         root.requestApplyInsets();
     }
 
     private void styleFallbackButton(Button button, int surface, int text, OverlayPalette.Colors disabled) {
+        styleFallbackButton(button, surface, text, 0, disabled);
+    }
+
+    private void styleFallbackButton(Button button, int surface, int text, int stroke,
+            OverlayPalette.Colors disabled) {
         int[][] states = {{-android.R.attr.state_enabled}, {}};
-        button.setBackgroundTintList(new ColorStateList(states, new int[]{disabled.stopSurface, surface}));
         button.setTextColor(new ColorStateList(states, new int[]{disabled.stopText, text}));
+        StateListDrawable background = new StateListDrawable();
+        background.addState(new int[]{-android.R.attr.state_enabled},
+                fallbackButtonShape(disabled.disabledSurface, 0));
+        background.addState(new int[]{}, fallbackButtonShape(surface, stroke));
+        ColorStateList ripple = ColorStateList.valueOf(0x1F000000 | (text & 0xFFFFFF));
+        button.setBackground(new RippleDrawable(ripple, background, null));
         button.setTextSize(16);
         button.setMinHeight(dp(48));
+    }
+
+    private GradientDrawable fallbackButtonShape(int surface, int stroke) {
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(surface);
+        shape.setCornerRadius(dp(7));
+        if (stroke != 0) {
+            shape.setStroke(dp(1), stroke);
+        }
+        return shape;
     }
 
     private ContextThemeWrapper themedContext() {

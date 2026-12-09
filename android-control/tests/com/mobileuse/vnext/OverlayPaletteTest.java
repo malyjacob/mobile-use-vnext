@@ -2,7 +2,8 @@ package com.mobileuse.vnext;
 
 /**
  * Pure JVM checks for the floating-overlay palette: opaque ARGB, WCAG contrast for the overlay
- * card, semantic accent ring, and a visibly disabled stop button while {@code stopPending}.
+ * card and muted labels, the Zinc token table shared with the Web SPA, the solid action surfaces,
+ * and a visibly disabled stop button while {@code stopPending}.
  */
 public final class OverlayPaletteTest {
     private static final String[] TONES = {
@@ -11,6 +12,9 @@ public final class OverlayPaletteTest {
     private static final double MIN_TEXT_CONTRAST = 4.5;
     private static final double MIN_ACCENT_CONTRAST = 3.0;
     private static final double MAX_DISABLED_CONTRAST = 3.0;
+    private static final int SOLID_RED = 0xFFDC2626;
+    private static final int SOLID_BLUE = 0xFF2563EB;
+    private static final int WHITE = 0xFFFFFFFF;
 
     public static void main(String[] args) {
         everyCombinationStaysOpaqueAndReadable();
@@ -33,10 +37,23 @@ public final class OverlayPaletteTest {
                             "primary text must stay readable: " + label + " " + colors);
                     check(contrast(colors.surface, colors.secondaryText) >= MIN_TEXT_CONTRAST,
                             "secondary text must stay readable: " + label + " " + colors);
+                    check(contrast(colors.surface, colors.mutedText) >= MIN_TEXT_CONTRAST,
+                            "muted text on the surface must stay readable: " + label + " " + colors);
+                    check(contrast(colors.buttonSurface, colors.mutedText) >= MIN_TEXT_CONTRAST,
+                            "muted text on the button surface must stay readable: " + label + " "
+                                    + colors);
                     check(contrast(colors.surface, colors.accent) >= MIN_ACCENT_CONTRAST,
                             "accent ring must stay visible: " + label + " " + colors);
                     check(contrast(colors.buttonSurface, colors.buttonText) >= MIN_TEXT_CONTRAST,
                             "secondary button text must stay readable: " + label + " " + colors);
+                    check(contrast(colors.solidRedSurface, colors.solidButtonText) >= MIN_TEXT_CONTRAST,
+                            "the solid red stop keeps white text readable: " + label + " " + colors);
+                    check(contrast(colors.solidBlueSurface, colors.solidButtonText) >= MIN_TEXT_CONTRAST,
+                            "the solid blue start keeps white text readable: " + label + " " + colors);
+                    check(colors.unreadBadge == SOLID_RED,
+                            "unread badge is the solid red token: " + label);
+                    check(contrast(colors.unreadBadge, colors.solidButtonText) >= MIN_TEXT_CONTRAST,
+                            "white badge text stays readable on the solid red badge: " + label);
                     combinations++;
                 }
             }
@@ -54,27 +71,47 @@ public final class OverlayPaletteTest {
                         "disabled stop surface differs from the callable one: " + label);
                 check(active.stopText != pending.stopText,
                         "disabled stop text differs from the callable one: " + label);
+                check(active.stopBorder != pending.stopBorder,
+                        "disabled stop drops the red border: " + label);
+                check(pending.stopBorder == pending.disabledSurface
+                                && pending.stopSurface == pending.disabledSurface,
+                        "disabled stop border melts into the disabled surface: " + label);
                 // 两个方向都必须是「低对比」：按钮内外都读不出可点击的强调色。
                 check(contrast(pending.stopText, pending.stopSurface) < MAX_DISABLED_CONTRAST,
                         "disabled stop label must be low contrast: " + label + " " + pending);
                 check(contrast(pending.stopSurface, pending.surface) < MAX_DISABLED_CONTRAST,
                         "disabled stop surface must melt into the card: " + label + " " + pending);
+                // 反向对照：改用常规次级文字色会越过 3.0，测试对禁用态的亮度上限确实敏感。
+                check(contrast(pending.secondaryText, pending.stopSurface) > MAX_DISABLED_CONTRAST,
+                        "a brighter label would break the disabled ceiling: " + label);
                 // 可点状态保持红色语义，不能与禁用态混淆。
                 check(contrast(active.stopText, active.stopSurface) > MAX_DISABLED_CONTRAST,
                         "callable stop label keeps its red emphasis: " + label + " " + active);
+                check(active.stopBorder != active.stopSurface,
+                        "callable stop keeps a visible red border: " + label);
             }
         }
     }
 
     private static void tokensMatchThePreviewDesign() {
-        check(OverlayPalette.of(false, OverlayPalette.TONE_BLUE, false).surface == 0xFFFFFFFF,
-                "light surface is the preview card token");
-        check(OverlayPalette.of(true, OverlayPalette.TONE_BLUE, false).surface == 0xFF141821,
-                "dark surface is the preview card token");
-        check(OverlayPalette.of(false, OverlayPalette.TONE_BLUE, false).accent == 0xFF2563EB,
-                "light blue accent is the preview token");
-        check(OverlayPalette.of(true, OverlayPalette.TONE_BLUE, false).accent == 0xFF3B82F6,
-                "dark blue accent is the preview token");
+        OverlayPalette.Colors light = OverlayPalette.of(false, OverlayPalette.TONE_BLUE, false);
+        OverlayPalette.Colors dark = OverlayPalette.of(true, OverlayPalette.TONE_BLUE, false);
+        check(light.surface == 0xFFFFFFFF, "light surface is the preview card token");
+        check(dark.surface == 0xFF111113, "dark surface is the preview card token");
+        check(light.pageBackground == 0xFFFAFAFA, "light page background is #FAFAFA");
+        check(dark.pageBackground == 0xFF09090B, "dark page background is #09090B");
+        check(light.mutedText == 0xFF6B6B74, "light muted text is --text-3 #6B6B74");
+        check(dark.mutedText == 0xFF8E8E98, "dark muted text is --text-3 #8E8E98");
+        check(light.disabledSurface == 0xFFE4E4E7, "light disabled surface is --surface-3");
+        check(dark.disabledSurface == 0xFF27272A, "dark disabled surface is --surface-3");
+        check(light.border != light.borderStrong && dark.border != dark.borderStrong,
+                "the strong border token is distinct from the subtle border");
+        check(light.accent == 0xFF2563EB, "light blue accent is the preview token");
+        check(dark.accent == 0xFF3B82F6, "dark blue accent is the preview token");
+        check(OverlayPalette.of(false, OverlayPalette.TONE_GREEN, false).accent == 0xFF16A34A,
+                "light green accent is the preview token");
+        check(OverlayPalette.of(true, OverlayPalette.TONE_GREEN, false).accent == 0xFF22C55E,
+                "dark green accent is the preview token");
         check(OverlayPalette.of(false, OverlayPalette.TONE_AMBER, false).accent == 0xFFD97706,
                 "light amber accent is the preview token");
         check(OverlayPalette.of(true, OverlayPalette.TONE_AMBER, false).accent == 0xFFF59E0B,
@@ -83,8 +120,22 @@ public final class OverlayPaletteTest {
                 "light red accent is the preview token");
         check(OverlayPalette.of(true, OverlayPalette.TONE_RED, false).accent == 0xFFEF4444,
                 "dark red accent is the preview token");
-        check(OverlayPalette.of(false, OverlayPalette.TONE_NEUTRAL, false).accent == 0xFF64748B,
-                "neutral accent uses the muted text token");
+        check(OverlayPalette.of(false, OverlayPalette.TONE_NEUTRAL, false).accent == 0xFF71717A,
+                "neutral accent takes --neutral on light");
+        check(OverlayPalette.of(true, OverlayPalette.TONE_NEUTRAL, false).accent == 0xFF71717A,
+                "neutral accent takes --neutral on dark");
+        check(light.solidRedSurface == SOLID_RED && dark.solidRedSurface == SOLID_RED,
+                "solid red is theme-independent #DC2626");
+        check(light.solidBlueSurface == SOLID_BLUE && dark.solidBlueSurface == SOLID_BLUE,
+                "solid blue is theme-independent #2563EB");
+        check(light.solidButtonText == WHITE && dark.solidButtonText == WHITE,
+                "solid button text is always white");
+
+        // 反向对照：暗色三级文字若回退到旧的 #71717A，对比度跌破 4.5，测试必红。
+        check(contrast(0xFF111113, 0xFF71717A) < MIN_TEXT_CONTRAST,
+                "reverse control: the old dark #71717A fails the muted-text floor");
+        check(contrast(dark.surface, dark.mutedText) >= MIN_TEXT_CONTRAST,
+                "the lifted dark #8E8E98 clears the muted-text floor");
     }
 
     private static void unknownToneFallsBackToNeutral() {
@@ -105,25 +156,25 @@ public final class OverlayPaletteTest {
         int combinations = 0;
         for (boolean dark : new boolean[] {false, true}) {
             String theme = dark ? "dark" : "light";
-            int referenceBase = dark ? 0xFF141821 : 0xFFFFFFFF;
-            int unreadDot = dark ? 0xFFEF4444 : 0xFFDC2626;
+            int referenceBase = dark ? 0xFF111113 : 0xFFFFFFFF;
+            int unreadDot = SOLID_RED;
             OverlayPalette.EdgeColors neutral =
                     OverlayPalette.edgeOf(dark, OverlayPalette.TONE_NEUTRAL);
             if (dark) {
-                check(neutral.surface == 0x94141821, "dark neutral edge surface token");
-                check(neutral.border == 0x29FFFFFF, "dark neutral edge border token");
-                check(neutral.arrow == 0xC7F1F5F9, "dark neutral edge arrow token");
+                check(neutral.surface == 0xB8111113, "dark neutral edge surface token");
+                check(neutral.border == 0x33FFFFFF, "dark neutral edge border token");
+                check(neutral.arrow == 0xD1FAFAFA, "dark neutral edge arrow token");
             } else {
-                check(neutral.surface == 0x94FFFFFF, "light neutral edge surface token");
-                check(neutral.border == 0x240F172A, "light neutral edge border token");
-                check(neutral.arrow == 0xB80F172A, "light neutral edge arrow token");
+                check(neutral.surface == 0xADFFFFFF, "light neutral edge surface token");
+                check(neutral.border == 0x3309090B, "light neutral edge border token");
+                check(neutral.arrow == 0xC718181B, "light neutral edge arrow token");
             }
             check(neutral.unreadDot == unreadDot,
-                    "neutral unread dot is the theme red: " + theme);
+                    "neutral unread dot is the solid red on " + theme);
             assertEdgeArrowReadable(neutral, referenceBase, "neutral/" + theme);
             combinations++;
 
-            int surfaceToken = dark ? 0xAD141821 : 0xA8FFFFFF;
+            int surfaceToken = dark ? 0xB8111113 : 0xADFFFFFF;
             for (String tone : TONES) {
                 if (OverlayPalette.TONE_NEUTRAL.equals(tone)) {
                     continue;
@@ -141,7 +192,7 @@ public final class OverlayPaletteTest {
                 check((edge.arrow >>> 24) == 0xFF,
                         "semantic edge arrow stays opaque: " + label);
                 check(edge.unreadDot == unreadDot,
-                        "semantic unread dot is the theme red: " + label);
+                        "semantic unread dot is the solid red: " + label);
                 check((edge.unreadDot >>> 24) == 0xFF,
                         "unread dot stays opaque: " + label);
                 check((edge.surface >>> 24) != 0xFF,
@@ -199,9 +250,13 @@ public final class OverlayPaletteTest {
     private static void assertOpaque(OverlayPalette.Colors colors, String label) {
         int[] values = {colors.surface, colors.border, colors.primaryText, colors.secondaryText,
                 colors.accent, colors.stopSurface, colors.stopText, colors.buttonSurface,
-                colors.buttonText, colors.unreadBadge};
+                colors.buttonText, colors.unreadBadge, colors.pageBackground, colors.mutedText,
+                colors.borderStrong, colors.stopBorder, colors.solidRedSurface,
+                colors.solidBlueSurface, colors.solidButtonText, colors.disabledSurface};
         String[] names = {"surface", "border", "primaryText", "secondaryText", "accent",
-                "stopSurface", "stopText", "buttonSurface", "buttonText", "unreadBadge"};
+                "stopSurface", "stopText", "buttonSurface", "buttonText", "unreadBadge",
+                "pageBackground", "mutedText", "borderStrong", "stopBorder", "solidRedSurface",
+                "solidBlueSurface", "solidButtonText", "disabledSurface"};
         for (int i = 0; i < values.length; i++) {
             check((values[i] >>> 24) == 0xFF, names[i] + " must be opaque: " + label);
         }
@@ -217,7 +272,15 @@ public final class OverlayPaletteTest {
                 && left.stopText == right.stopText
                 && left.buttonSurface == right.buttonSurface
                 && left.buttonText == right.buttonText
-                && left.unreadBadge == right.unreadBadge;
+                && left.unreadBadge == right.unreadBadge
+                && left.pageBackground == right.pageBackground
+                && left.mutedText == right.mutedText
+                && left.borderStrong == right.borderStrong
+                && left.stopBorder == right.stopBorder
+                && left.solidRedSurface == right.solidRedSurface
+                && left.solidBlueSurface == right.solidBlueSurface
+                && left.solidButtonText == right.solidButtonText
+                && left.disabledSurface == right.disabledSurface;
     }
 
     /** WCAG 2.1 相对亮度对比度，用于证明文字可读与禁用态不可误读。 */
