@@ -49,6 +49,7 @@ $controlCopyTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/ControlCop
 $controlWireRulesTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/ControlWireRulesTest.java'
 $utcOffsetCalibrationTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/UtcOffsetCalibrationTest.java'
 $previewLogicTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/PreviewLogicTest.java'
+$previewOverlayLayoutTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/PreviewOverlayLayoutTest.java'
 $verifyEpochTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/VerifyEpochTest.java'
 $displaySyncWakeSchedulerTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/DisplaySyncWakeSchedulerTest.java'
 $stopSyncPolicyTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/StopSyncPolicyTest.java'
@@ -120,6 +121,7 @@ $tests = @(
     $controlWireRulesTest,
     $utcOffsetCalibrationTest,
     $previewLogicTest,
+    $previewOverlayLayoutTest,
     $verifyEpochTest,
     $displaySyncWakeSchedulerTest,
     $stopSyncPolicyTest,
@@ -204,6 +206,12 @@ if ($LASTEXITCODE -ne 0) {
 & $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.PreviewLogicTest
 if ($LASTEXITCODE -ne 0) {
     throw "PreviewLogicTest failed with exit code $LASTEXITCODE"
+}
+
+$androidResDirectory = Join-Path $PSScriptRoot 'app/src/main/res'
+& $java "-Djava.io.tmpdir=$testDirectory" "-Dmobileuse.androidRes=$androidResDirectory" -cp $classesDirectory com.mobileuse.vnext.PreviewOverlayLayoutTest
+if ($LASTEXITCODE -ne 0) {
+    throw "PreviewOverlayLayoutTest failed with exit code $LASTEXITCODE"
 }
 
 & $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.VerifyEpochTest

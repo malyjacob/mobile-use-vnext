@@ -42,3 +42,6 @@ eval/reports/
 eval/.pytest_cache/
 eval/**/__pycache__/
 !eval/uv.lock
+
+# Local credits inspector output
+.qoder-credits/
