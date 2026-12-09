@@ -91,6 +91,12 @@ func (e *Engine) beginUIDispatch(work *workState, kind string) *protocol.APIErro
 // the corresponding text stage advances to uncertain in the same short lock
 // that grants the final dispatch authorization, so status/freeze can never see
 // not_executed while the device command is already runnable.
+//
+// One active session writes its first may-dispatch anchor to the durable
+// ledger; later ordinary dispatch of the same session reuses that anchor while
+// it still matches the display generation and execution identity. The hot path
+// therefore performs no ledger write, and the retirement path persists the
+// exact terminal states that the anchor conservatively covers.
 func (e *Engine) beginUIDispatchStage(work *workState, kind, primitive string) *protocol.APIError {
 	e.mu.Lock()
 	if !e.workAuthorizedLocked(work, time.Now()) || !e.textStageAuthorizedLocked(work) {
@@ -135,6 +141,18 @@ func (e *Engine) beginUIDispatchStage(work *workState, kind, primitive string) *
 	if op := e.operations[work.OperationID]; op != nil && op.TextStage != nil && primitive != "" {
 		textDispatchField(op.TextStage, primitive, textDispatchUnknown)
 	}
+	// Reusing the session anchor is the hot path: the durable ledger already
+	// carries a may-dispatch record for this session, display generation and
+	// execution identity, so no write is needed before the device call.
+	anchorValid := e.session.UIAnchorDurable && !e.ledgerUnsafe &&
+		e.session.UIAnchorDisplayGen == e.session.Display.Generation &&
+		e.session.UIAnchorIdentity == identity
+	if anchorValid {
+		token.durable = true
+		work.DispatchUnknown = true
+		e.mu.Unlock()
+		return nil
+	}
 	e.mu.Unlock()
 	if err := e.persistSync(work.Ctx); err != nil {
 		e.recordUIReceipt(work, device.DispatchNotDispatched)
@@ -149,6 +167,9 @@ func (e *Engine) beginUIDispatchStage(work *workState, kind, primitive string) *
 		e.deviceIdentityRevision == identityRevision && e.textStageAuthorizedLocked(work)
 	if authorized {
 		work.DispatchUnknown = true
+		e.session.UIAnchorDurable = true
+		e.session.UIAnchorDisplayGen = e.session.Display.Generation
+		e.session.UIAnchorIdentity = identity
 	}
 	e.mu.Unlock()
 	if !authorized {
@@ -193,6 +214,12 @@ func (e *Engine) clearTextPrimitive(work *workState, primitive string) {
 // own state, an unusable one records the terminal "unknown" state. The receipt
 // is recorded once and never rewritten. It never changes a P result, renews
 // authority or publishes an observation.
+//
+// A definite receipt of an active session stays in memory: the durable ledger
+// already carries the session-level may-dispatch anchor, and any later
+// non-UI snapshot projects that anchor instead of this terminal state. An
+// unknown receipt or a receipt of an ended/retired token is persisted
+// synchronously, because the anchor can no longer stand for it.
 func (e *Engine) recordUIReceipt(work *workState, receipt device.DispatchReceipt) {
 	e.mu.Lock()
 	if work == nil || work.UI == nil || !e.ownsUITokenLocked(work.UI) {
@@ -222,12 +249,55 @@ func (e *Engine) recordUIReceipt(work *workState, receipt device.DispatchReceipt
 	e.executionEvidenceRevision++
 	e.refreshExecutionUnknownLocked()
 	origin, state := token.record.Origin, token.record.State
+	needPersist := state == uiStateUnknown || e.session == nil ||
+		e.session.State == SessionEnded || e.ui != token || e.retiredOwnsUITokenLocked(token)
+	if state == uiStateUnknown && e.session != nil && e.session.Origin == origin {
+		// The durable anchor must never keep standing for an unknown end. A
+		// later dispatch of the same session writes a fresh may-dispatch anchor.
+		e.session.UIAnchorDurable = false
+	}
+	if needPersist {
+		// The physical recheck obligation belongs to the same snapshot as the
+		// terminal receipt. Publishing it in this first lock means an unrelated
+		// save can never persist the terminal state with stale cleanup facts
+		// while persistUIReceipt is still waiting for the write slot.
+		for _, r := range e.retired {
+			if r != nil && r.ui == token && r.cleanup != nil {
+				r.cleanup.evidenceRevision++
+				r.cleanup.needsExecutionRecheck = true
+			}
+		}
+		if e.cleanup != nil && e.session != nil && e.session.State == SessionEnded &&
+			e.session.Origin == origin {
+			e.cleanup.needsExecutionRecheck = true
+		}
+	}
+	if !needPersist {
+		token.durable = true
+	}
 	e.mu.Unlock()
 	if e.log != nil {
 		e.log.Event(eventlog.Info, "ui.window_closed",
 			eventlog.Str("state", state), eventlog.Str("origin", origin))
 	}
-	e.persistUIReceipt(token)
+	if needPersist {
+		e.persistUIReceipt(token)
+	}
+}
+
+// retiredOwnsUITokenLocked reports whether the token belongs to a retired
+// record. Its terminal receipt must reach the ledger even though the live
+// session no longer owns it. The caller holds e.mu.
+func (e *Engine) retiredOwnsUITokenLocked(token *uiDispatchState) bool {
+	if token == nil {
+		return false
+	}
+	for _, r := range e.retired {
+		if r != nil && r.ui == token {
+			return true
+		}
+	}
+	return false
 }
 
 func (e *Engine) persistUIReceipt(token *uiDispatchState) {

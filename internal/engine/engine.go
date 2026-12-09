@@ -554,6 +554,15 @@ type sessionState struct {
 	CleanupStarted   bool
 	ExecutionUnknown bool // diagnostic projection; the input window and shell own the barriers
 	InputIdentity    device.BootIdentity
+	// UIAnchorDurable records that this active session already wrote a valid
+	// may-dispatch UI anchor to the recovery ledger. While the anchor matches
+	// the current display generation and execution identity, a later ordinary
+	// UI dispatch reuses it instead of writing the ledger again. The fields are
+	// memory only: they are never serialized and a restarted process rebuilds
+	// them from the recovered ledger facts.
+	UIAnchorDurable    bool
+	UIAnchorDisplayGen string
+	UIAnchorIdentity   device.BootIdentity
 	// Tasks is the virtual-session window registry. It is a cache rebuilt from
 	// live task reads, keyed by task id; primary sessions never populate it.
 	Tasks []taskEntry
@@ -1010,6 +1019,7 @@ func (e *Engine) housekeeping(ctx context.Context) {
 	e.mu.Lock()
 	prune := e.pruneTransfersLocked(now, e.lastBootID)
 	var expired *sessionState
+	var expiredCleanup *cleanupState
 	// A work deadline freezes only its own operation and releases the work
 	// position. It is not a session fact: the session, every observation and
 	// the closure stay untouched.
@@ -1022,6 +1032,9 @@ func (e *Engine) housekeeping(ctx context.Context) {
 	e.detachRetiredLocked(now)
 	if e.session != nil && e.session.State != SessionEnded && !now.Before(e.effectiveSessionExpiryLocked()) {
 		expired = e.revokeSessionLocked("lease_expired", now)
+		// Retire in the same transition so an unrelated snapshot taken between
+		// the clock decision and the closure chain cannot drop the session.
+		expiredCleanup = e.beginCleanupLocked(expired, "lease_expired")
 	}
 	for _, obs := range e.observations {
 		if obs.Status == ObservationReady && now.After(obs.ActionableUntil) {
@@ -1047,7 +1060,7 @@ func (e *Engine) housekeeping(ctx context.Context) {
 	e.mu.Unlock()
 	e.logTransferPrune(prune)
 	if expired != nil {
-		e.launchCleanup(expired, expired.Reason)
+		e.launchPreparedCleanup(expired, expired.Reason, expiredCleanup)
 	}
 	if closeShell != nil {
 		e.closeOutUnresolvedShell(closeShell)

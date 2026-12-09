@@ -19,6 +19,7 @@ public final class ShizukuRulesTest {
         testAppListAndProcStatCommands();
         testRawScreenshotArgv();
         binderDumpSpecs();
+        binderInputSpecs();
         testProcStatParsing();
         testUuidValidation();
         testShellAndArtifactParameters();
@@ -343,6 +344,47 @@ public final class ShizukuRulesTest {
                 "dumpsys window displays;id"}) {
             check(ShizukuServiceRules.resolveBinderDumpSpec(rejected) == null,
                     "dump spec must be rejected: " + rejected);
+        }
+    }
+
+    private static void binderInputSpecs() {
+        String[][] cases = {
+            {"input -d 2 tap 100 200", "-d", "2", "tap", "100", "200"},
+            {"input -d 0 keyevent KEYCODE_0", "-d", "0", "keyevent", "KEYCODE_0"},
+            {"input -d 12 swipe 100 200 300 400 250",
+                    "-d", "12", "swipe", "100", "200", "300", "400", "250"},
+            {"input -d 12 keycombination KEYCODE_CTRL_LEFT KEYCODE_SHIFT_LEFT KEYCODE_DPAD_LEFT",
+                    "-d", "12", "keycombination",
+                    "KEYCODE_CTRL_LEFT", "KEYCODE_SHIFT_LEFT", "KEYCODE_DPAD_LEFT"},
+            {"input -d 0 keycombination KEYCODE_META_LEFT KEYCODE_A",
+                    "-d", "0", "keycombination", "KEYCODE_META_LEFT", "KEYCODE_A"},
+        };
+        for (String[] c : cases) {
+            ShizukuServiceRules.BinderInputSpec spec =
+                    ShizukuServiceRules.resolveBinderInputSpec(c[0]);
+            check(spec != null && "input".equals(spec.serviceName),
+                    "input spec for " + c[0]);
+            check(Arrays.equals(spec.args(), Arrays.copyOfRange(c, 1, c.length)),
+                    "input spec args for " + c[0]);
+        }
+        String[] rejected = {
+            null, "", "input", "input -d", "input -d 2", "input -d 2 tap",
+            "input -d 2 tap 1", "input -d 2 tap 1 1 extra",
+            "input -d 10000 tap 1 1", "input -d 2 tap -1 1",
+            "input -d 2 tap 1 1000001", "input -d 2 swipe 1 1 2 2 49",
+            "input -d 2 swipe 1 1 2 2 2001", "input -d 2 keyevent BACK",
+            "input -d 2 keyevent KEYCODE_A-B",
+            "input -d 2 keycombination KEYCODE_A",
+            "input -d 2 keycombination KEYCODE_SHIFT_LEFT KEYCODE_CTRL_LEFT KEYCODE_A",
+            "input -d 2 keycombination KEYCODE_CTRL_LEFT KEYCODE_CTRL_LEFT KEYCODE_A",
+            "input -d 12 keycombination KEYCODE_CTRL_LEFT 3",
+            "input -d 2 tap 1 1\n", "input -d 2 tap 1 1\r",
+            "input -d 2 tap 1 1\0", "Input -d 2 tap 1 1",
+            "dumpsys display", "am task focus 3",
+        };
+        for (String command : rejected) {
+            check(ShizukuServiceRules.resolveBinderInputSpec(command) == null,
+                    "input spec must be rejected: " + command);
         }
     }
 

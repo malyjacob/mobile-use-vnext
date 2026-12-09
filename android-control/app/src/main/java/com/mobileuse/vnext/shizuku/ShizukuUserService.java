@@ -4,9 +4,11 @@ import android.content.Context;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.os.Binder;
+import android.os.Bundle;
 import android.os.IBinder;
 import android.os.ParcelFileDescriptor;
 import android.os.Process;
+import android.os.ResultReceiver;
 import android.os.SystemClock;
 import android.system.ErrnoException;
 import android.system.Os;
@@ -95,6 +97,27 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
                     return thread;
                 }
             });
+
+    private static final ThreadPoolExecutor BINDER_INPUT_POOL = new ThreadPoolExecutor(
+            0, 2, 30L, TimeUnit.SECONDS, new SynchronousQueue<Runnable>(), new ThreadFactory() {
+                @Override
+                public Thread newThread(Runnable task) {
+                    Thread thread = new Thread(task, "mu04-binder-input");
+                    thread.setDaemon(true);
+                    return thread;
+                }
+            });
+
+    private static final ShizukuBinderInputRunner.Clock ELAPSED_CLOCK =
+            new ShizukuBinderInputRunner.Clock() {
+                @Override
+                public long elapsedMillis() {
+                    return SystemClock.elapsedRealtime();
+                }
+            };
+
+    private static volatile Method binderShellCommandMethod;
+    private static volatile boolean binderShellCommandResolved;
 
     private static final Pattern TOKEN_PATTERN = Pattern.compile("^[0-9a-f]{64}$");
 
@@ -205,6 +228,25 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
                 if (rc != FALLBACK_TO_PROCESS) {
                     return rc;
                 }
+                long remaining = deadline - SystemClock.elapsedRealtime();
+                if (remaining <= 0) {
+                    closeQuietly(stdout);
+                    closeQuietly(stderr);
+                    return RESULT_UNKNOWN;
+                }
+                timeoutMs = (int) remaining;
+            }
+            ShizukuServiceRules.BinderInputSpec inputSpec =
+                    ShizukuServiceRules.resolveBinderInputSpec(arg);
+            if (inputSpec != null) {
+                long deadline = SystemClock.elapsedRealtime() + timeoutMs;
+                int rc = tryRunBinderInput(inputSpec, deadline, stdout, stderr);
+                if (rc != FALLBACK_TO_PROCESS) {
+                    return rc;
+                }
+                // A pre-dispatch rejection may still run the original process
+                // with whatever budget remains. Crossing the remote boundary
+                // never falls back here.
                 long remaining = deadline - SystemClock.elapsedRealtime();
                 if (remaining <= 0) {
                     closeQuietly(stdout);
@@ -760,6 +802,171 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
                 closeQuietly(writePfd);
                 Thread.interrupted();
                 wakeLatch.countDown();
+            }
+        }
+    }
+
+    // --------------------------------------------------------- direct binder input
+
+    private int tryRunBinderInput(ShizukuServiceRules.BinderInputSpec spec, long deadline,
+            ParcelFileDescriptor stdoutPfd, ParcelFileDescriptor stderrPfd) {
+        IBinder binder = resolveSystemService(spec.serviceName);
+        Method shellCommandMethod = resolveBinderShellCommandMethod();
+        if (binder == null || shellCommandMethod == null) {
+            return FALLBACK_TO_PROCESS;
+        }
+        ParcelFileDescriptor devNullPfd;
+        try {
+            devNullPfd = ParcelFileDescriptor.open(new File("/dev/null"),
+                    ParcelFileDescriptor.MODE_READ_WRITE);
+        } catch (IOException | SecurityException e) {
+            return FALLBACK_TO_PROCESS;
+        }
+
+        boolean keepExternalPfds = false;
+        boolean devNullTransferred = false;
+        try {
+            final ShizukuBinderInputRunner runner =
+                    new ShizukuBinderInputRunner(ELAPSED_CLOCK);
+            ResultReceiver receiver = new ResultReceiver(null) {
+                @Override
+                protected void onReceiveResult(int resultCode, Bundle resultData) {
+                    runner.onResultCode(resultCode);
+                }
+            };
+            BinderInputTask inputTask = new BinderInputTask(binder, shellCommandMethod,
+                    devNullPfd, spec.args(), receiver, runner, deadline);
+            try {
+                BINDER_INPUT_POOL.execute(inputTask);
+                devNullTransferred = true;
+            } catch (RejectedExecutionException e) {
+                keepExternalPfds = true;
+                return FALLBACK_TO_PROCESS;
+            }
+
+            // From here on inputTask exclusively owns devNullPfd and closes it
+            // in finally. The external fds stay untouched by the direct path.
+            int outcome = runner.awaitTerminal(deadline);
+            if (outcome == ShizukuBinderInputRunner.OUTCOME_PRE_DISPATCH_FAILED &&
+                    (deadline - SystemClock.elapsedRealtime()) > 0) {
+                keepExternalPfds = true;
+                return FALLBACK_TO_PROCESS;
+            }
+            if (outcome == ShizukuBinderInputRunner.OUTCOME_COMPLETED) {
+                return ShizukuBinderInputRunner.normalizeShellExitCode(runner.resultCode());
+            }
+            // A failed or unconfirmed remote call must never replay the input
+            // through /system/bin/input; a second dispatch could duplicate it.
+            return RESULT_UNKNOWN;
+        } finally {
+            if (!devNullTransferred) {
+                closeQuietly(devNullPfd);
+            }
+            if (!keepExternalPfds) {
+                closeQuietly(stdoutPfd);
+                closeQuietly(stderrPfd);
+            }
+        }
+    }
+
+    private static Method resolveBinderShellCommandMethod() {
+        if (!binderShellCommandResolved) {
+            synchronized (ShizukuUserService.class) {
+                if (!binderShellCommandResolved) {
+                    Method resolved = null;
+                    try {
+                        Class<?> shellCallbackClass = Class.forName("android.os.ShellCallback");
+                        resolved = IBinder.class.getMethod("shellCommand",
+                                FileDescriptor.class, FileDescriptor.class, FileDescriptor.class,
+                                String[].class, shellCallbackClass, ResultReceiver.class);
+                    } catch (ReflectiveOperationException | RuntimeException e) {
+                        resolved = null;
+                    }
+                    binderShellCommandMethod = resolved;
+                    binderShellCommandResolved = true;
+                }
+            }
+        }
+        return binderShellCommandMethod;
+    }
+
+    private static final class BinderInputTask implements Runnable {
+        private static final int SIGNAL_NONE = 0;
+        private static final int SIGNAL_PRE_DISPATCH_FAILED = 1;
+        private static final int SIGNAL_CALL_FAILED = 2;
+        private static final int SIGNAL_INVOKE_RETURNED = 3;
+
+        private final IBinder binder;
+        private final Method shellCommandMethod;
+        private final ParcelFileDescriptor devNullPfd;
+        private final String[] args;
+        private final ResultReceiver resultReceiver;
+        private final ShizukuBinderInputRunner runner;
+        private final long deadline;
+
+        BinderInputTask(IBinder binder, Method shellCommandMethod,
+                ParcelFileDescriptor devNullPfd, String[] args,
+                ResultReceiver resultReceiver, ShizukuBinderInputRunner runner,
+                long deadline) {
+            this.binder = binder;
+            this.shellCommandMethod = shellCommandMethod;
+            this.devNullPfd = devNullPfd;
+            this.args = args;
+            this.resultReceiver = resultReceiver;
+            this.runner = runner;
+            this.deadline = deadline;
+        }
+
+        @Override
+        public void run() {
+            long identity = Binder.clearCallingIdentity();
+            int signal = SIGNAL_NONE;
+            boolean published = false;
+            try {
+                // A worker that starts after the caller already timed out or
+                // interrupted must not inject a late input.
+                if (!runner.beginInvoke(deadline)) {
+                    return;
+                }
+                FileDescriptor devNull = devNullPfd.getFileDescriptor();
+                try {
+                    shellCommandMethod.invoke(binder, devNull, devNull, devNull, args,
+                            null, resultReceiver);
+                    signal = SIGNAL_INVOKE_RETURNED;
+                } catch (IllegalAccessException | IllegalArgumentException e) {
+                    // This exception is raised by the local reflective entry
+                    // before the remote transaction exists.
+                    signal = SIGNAL_PRE_DISPATCH_FAILED;
+                } catch (InvocationTargetException e) {
+                    // A remote exception proves nothing about whether the
+                    // input side effect already started. Never fall back from
+                    // here, whatever its runtime type is.
+                    signal = SIGNAL_CALL_FAILED;
+                } catch (Throwable t) {
+                    signal = SIGNAL_CALL_FAILED;
+                }
+                // Publish the fact at its real arrival time. Descriptor and
+                // identity cleanup follows; a slow cleanup must not turn an
+                // in-time result into a timeout.
+                publishRunnerSignal(runner, signal);
+                published = true;
+            } finally {
+                Binder.restoreCallingIdentity(identity);
+                closeQuietly(devNullPfd);
+                Thread.interrupted();
+                if (!published && signal != SIGNAL_NONE) {
+                    publishRunnerSignal(runner, signal);
+                }
+            }
+        }
+
+        private static void publishRunnerSignal(ShizukuBinderInputRunner runner, int signal) {
+            if (signal == SIGNAL_PRE_DISPATCH_FAILED) {
+                runner.onPreDispatchFailed();
+            } else if (signal == SIGNAL_CALL_FAILED) {
+                runner.onCallFailed();
+            } else if (signal == SIGNAL_INVOKE_RETURNED) {
+                runner.onInvokeReturned();
             }
         }
     }

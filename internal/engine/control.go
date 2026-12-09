@@ -69,6 +69,7 @@ func (e *Engine) SyncApp(ctx context.Context, req *protocol.AppSyncRequest) (*pr
 	now := time.Now()
 	var revoked *sessionState
 	var instanceRevoked *sessionState
+	var instanceCleanup *cleanupState
 	var lostSession *sessionState
 	var lostCleanup *cleanupState
 	var needRecovery bool
@@ -84,7 +85,7 @@ func (e *Engine) SyncApp(ctx context.Context, req *protocol.AppSyncRequest) (*pr
 	beatStop := req.StopPending != nil
 	wasIdle := e.calibrationIdleLocked(now, beatStop)
 	if instanceChanged {
-		instanceRevoked = e.onAppInstanceChangedLocked(req.AppInstanceID, now)
+		instanceRevoked, instanceCleanup = e.onAppInstanceChangedLocked(req.AppInstanceID, now)
 	}
 	e.app = appState{
 		InstanceID:      req.AppInstanceID,
@@ -114,11 +115,13 @@ func (e *Engine) SyncApp(ctx context.Context, req *protocol.AppSyncRequest) (*pr
 		}
 	}
 	session := e.session
+	var revokedCleanup *cleanupState
 	wasStarting := session != nil && session.State == SessionStarting
 	if req.StopPending != nil {
-		accepted, stopped := e.bindStopLocked(req.AppInstanceID, req.StopPending.Seq, req.StopPending.Reason, now)
+		accepted, stopped, stoppedCleanup := e.bindStopLocked(req.AppInstanceID, req.StopPending.Seq, req.StopPending.Reason, now)
 		if accepted {
 			revoked = stopped
+			revokedCleanup = stoppedCleanup
 		}
 	}
 	if lost := req.DisplayLost; lost != nil {
@@ -181,13 +184,13 @@ func (e *Engine) SyncApp(ctx context.Context, req *protocol.AppSyncRequest) (*pr
 	e.mu.Unlock()
 
 	if revoked != nil {
-		e.launchCleanup(revoked, "user_stop")
+		e.launchPreparedCleanup(revoked, "user_stop", revokedCleanup)
 	}
 	if lostCleanup != nil {
 		e.launchPreparedCleanup(lostSession, "display_lost", lostCleanup)
 	}
 	if instanceRevoked != nil {
-		e.launchCleanup(instanceRevoked, "app_restarted")
+		e.launchPreparedCleanup(instanceRevoked, "app_restarted", instanceCleanup)
 	}
 	if needRecovery {
 		e.wg.Add(1)
@@ -215,7 +218,7 @@ func appDisplayToDevice(display *protocol.AppDisplay) *device.Display {
 // onAppInstanceChangedLocked discards old-instance commands and revokes a
 // session whose physical owner disappeared. The original responsibility stays
 // in the ledger and recovery, never silently rebound to the new instance.
-func (e *Engine) onAppInstanceChangedLocked(newInstance string, now time.Time) *sessionState {
+func (e *Engine) onAppInstanceChangedLocked(newInstance string, now time.Time) (*sessionState, *cleanupState) {
 	retained := e.commands[:0]
 	for _, command := range e.commands {
 		if command.AppInstance == newInstance {
@@ -225,10 +228,12 @@ func (e *Engine) onAppInstanceChangedLocked(newInstance string, now time.Time) *
 	e.commands = retained
 	if e.session != nil && e.session.State != SessionEnded &&
 		e.session.AppInstanceID != "" && e.session.AppInstanceID != newInstance {
-		e.revokeSessionLocked("app_restarted", now)
-		return e.session
+		session := e.revokeSessionLocked("app_restarted", now)
+		// Retire in the same transition so an unrelated snapshot cannot drop
+		// the old session before its closure chain is created.
+		return session, e.beginCleanupLocked(session, "app_restarted")
 	}
-	return nil
+	return nil, nil
 }
 
 func (e *Engine) acceptCommandResultsLocked(req *protocol.AppSyncRequest) {
@@ -525,22 +530,31 @@ func cleanupDisplayOf(c *protocol.ControlCleanup) string {
 }
 
 // bindStopLocked records one minimal stop boundary and revokes the original
-// session, if any. It performs no I/O and never waits for physical cleanup.
-func (e *Engine) bindStopLocked(appInstance string, seq int64, reason string, now time.Time) (bool, *sessionState) {
+// session, if any. The same critical section retires the session so any
+// durable snapshot taken after the boundary already carries the ended session
+// and its UI window. It performs no I/O and never waits for physical cleanup.
+func (e *Engine) bindStopLocked(appInstance string, seq int64, reason string, now time.Time) (bool, *sessionState, *cleanupState) {
 	if appInstance == "" || seq <= 0 {
-		return false, nil
+		return false, nil, nil
 	}
 	if e.stopBoundary != nil && e.stopBoundary.AppInstanceID == appInstance &&
 		seq <= e.stopBoundary.Seq {
-		return false, nil
+		return false, nil, nil
 	}
 	if highest := e.stopSeqByApp[appInstance]; seq <= highest {
-		return false, nil
+		return false, nil, nil
 	}
 	e.stopSeqByApp[appInstance] = seq
 	session := e.session
+	var cleanup *cleanupState
 	if session != nil && session.State != SessionEnded {
 		session = e.revokeSessionLocked(reason, now)
+		// Retiring here closes the window between revoke and the closure chain:
+		// a concurrent snapshot can never observe an ended session that is
+		// neither in the active record nor in the retired list. The cleanup
+		// reason stays the fixed public enum; the request text only describes
+		// the revoked session and never reaches logs or the ledger.
+		cleanup = e.beginCleanupLocked(session, "user_stop")
 	} else {
 		session = nil
 	}
@@ -557,7 +571,7 @@ func (e *Engine) bindStopLocked(appInstance string, seq int64, reason string, no
 		e.current.RetiredAt = now
 	}
 	e.broadcastAppLocked()
-	return true, session
+	return true, session, cleanup
 }
 
 // Stop is the minimal independent stop carrier. It never waits for ordinary
@@ -574,7 +588,7 @@ func (e *Engine) Stop(ctx context.Context, req *protocol.ControlStopRequest) (*p
 	}
 	now := time.Now()
 	e.mu.Lock()
-	accepted, session := e.bindStopLocked(req.AppInstanceID, req.StopSeq, req.Reason, now)
+	accepted, session, cleanup := e.bindStopLocked(req.AppInstanceID, req.StopSeq, req.Reason, now)
 	state := "duplicate"
 	if accepted {
 		if e.stopBoundary != nil {
@@ -587,7 +601,7 @@ func (e *Engine) Stop(ctx context.Context, req *protocol.ControlStopRequest) (*p
 	}
 	e.mu.Unlock()
 	if accepted && session != nil {
-		e.launchCleanup(session, "user_stop")
+		e.launchPreparedCleanup(session, "user_stop", cleanup)
 	}
 	e.persistAsync()
 	return response, nil
@@ -897,6 +911,15 @@ func (e *Engine) ledgerRecordLocked() *Ledger {
 		record.Shell = e.shell.ledger()
 		if e.ui != nil {
 			v := e.ui.record
+			// The active session-level anchor is the durable fact that covers
+			// every ordinary dispatch of this session. An unrelated snapshot
+			// (app, shell, task transfer, keepalive) must project that anchor
+			// instead of the in-memory terminal state of the last window, or a
+			// crash would stop seeing an input that may still have been sent.
+			// An unknown end is always written as it is.
+			if e.session.UIAnchorDurable && v.State != uiStateUnknown {
+				v.State = uiStateMayDispatch
+			}
 			record.UI = &v
 		}
 		if e.legacyUI != nil {

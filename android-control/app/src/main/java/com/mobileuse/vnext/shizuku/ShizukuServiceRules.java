@@ -1,6 +1,7 @@
 package com.mobileuse.vnext.shizuku;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -390,6 +391,42 @@ public final class ShizukuServiceRules {
             return new BinderDumpSpec("window", "displays");
         }
         return null;
+    }
+
+    /** Immutable service name and args for a whitelisted direct input call. */
+    public static final class BinderInputSpec {
+        public final String serviceName;
+        private final String[] argsValue;
+
+        BinderInputSpec(String serviceName, String... args) {
+            this.serviceName = serviceName;
+            this.argsValue = args.clone();
+        }
+
+        public String[] args() {
+            return argsValue.clone();
+        }
+    }
+
+    /**
+     * Resolves one whitelisted structured input command into the args of a
+     * direct {@code IBinder.shellCommand("input")} call. The complete
+     * validation stays in {@link #parseInput}, so the direct path and the
+     * process path accept exactly the same input and reject everything else
+     * with {@code null}.
+     */
+    public static BinderInputSpec resolveBinderInputSpec(String command) {
+        if (command == null || command.isEmpty()
+                || command.indexOf('\0') >= 0 || command.indexOf('\n') >= 0
+                || command.indexOf('\r') >= 0) {
+            return null;
+        }
+        String[] argv = parseInput(command.split(" ", -1));
+        if (argv == null) {
+            return null;
+        }
+        return new BinderInputSpec("input",
+                Arrays.copyOfRange(argv, 1, argv.length));
     }
 
     /**

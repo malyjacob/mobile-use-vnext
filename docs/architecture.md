@@ -57,7 +57,7 @@ flowchart TB
 2. **按实际执行 UID 分域**：固定命令白名单按 UID 校验制品与 runner 路径，受管文件与目录须属主为进程自身 UID 且 `(mode & 0022) == 0`。路径明细见 [手机侧运维 §2](phone-operations.md#2-文件权限与容量)。
 3. **两阶段虚拟屏创建**：Go 服务先经认证桥接发送 `prepare_display`（含 App 实例 UUID 与创建命令 UUID），App 为该次尝试独立绑定专用显示 `UserService`（独立 `tag`、`processNameSuffix`、`daemon(false)`、`version=1`），校验 UID 与当前代次一致后再投递 `create_display`。`ownerPackage` 在 UID 2000 为 `com.android.shell`，UID 0 为 `com.mobileuse.vnext`；显示名 `MobileUseAgent-<创建命令 UUID>`，flags 含 `PUBLIC`、`OWN_CONTENT_ONLY`、`DESTROY_CONTENT_ON_REMOVAL`、`TRUSTED`，优先设置 IME 隐藏。一次准备只被一次 CREATE 消费。
 4. **失联与模式切换**：旧通道断开立即封闭派发并撤销活动/启动中的会话，原回执按各自证据结算；u2 包装进程监视启动时的 Shizuku 服务器身份，变更时主动退出释放原 UiAutomation。STOP 继续独立经 App worker 与 `/v1/control/stop` 送达。
-5. **受控命令唤醒与高频只读采集**：`ShizukuUserService` 通过阻塞 `process.waitFor()` 与 `CountDownLatch` 配合有界线程池执行受管命令与管道流传输；对精确匹配的 4 条高频只读命令（`dumpsys display`、`dumpsys SurfaceFlinger --display-id`、`dumpsys activity activities`、`dumpsys window displays`），先经独立线程池与限流内部管道直读 `IBinder.dump`（保持 8 MiB 输出上限与原超时预算），仅在服务不可解析、池满拒绝或 0 字节写出前失败且仍有剩余预算时回退子进程路径。`internal/android` 的 `Capture` 并行发起 u2 回环 `dumpWindowHierarchy`（复用无代理 HTTP 连接池）与 Shizuku 前台查询；层级读取或虚拟屏控制 UI 隔离检查失败时立即取消前台查询并返回错误，前台不可读时降级为 `unknown`。
+5. **受控命令唤醒与高频只读采集**：`ShizukuUserService` 通过阻塞 `process.waitFor()` 与 `CountDownLatch` 配合有界线程池执行受管命令与管道流传输；对精确匹配的 4 条高频只读命令（`dumpsys display`、`dumpsys SurfaceFlinger --display-id`、`dumpsys activity activities`、`dumpsys window displays`），先经独立线程池与限流内部管道直读 `IBinder.dump`（保持 8 MiB 输出上限与原超时预算），仅在服务不可解析、池满拒绝或 0 字节写出前失败且仍有剩余预算时回退子进程路径。对白名单内的结构化 `input` 命令（`input -d <id> tap|swipe|keyevent|keycombination ...`），复用同一 `parseInput` 校验后经独立的 `mu04-binder-input` 有界线程池直调 `"input"` 系统服务的 `IBinder.shellCommand`：同步 `invoke` 返回与异步 `ResultReceiver` 退出码同时到达才按 POSIX 低 8 位结算；仅在服务或反射方法不可用、`/dev/null` 打开失败、线程池拒绝等确定未跨过远程调用边界的失败且仍有剩余预算时回退子进程，跨过边界后的失败、超时与中断绝不回退。`internal/android` 的 `Capture` 并行发起 u2 回环 `dumpWindowHierarchy`（复用无代理 HTTP 连接池）与 Shizuku 前台查询；层级读取或虚拟屏控制 UI 隔离检查失败时立即取消前台查询并返回错误，前台不可读时降级为 `unknown`。
 
    `ShizukuU2Main` 在同一 `UiAutomation` 连接上处理 `dumpWindowHierarchy` 的两个重载。
    层级 XML 为每个节点输出源自 `AccessibilityNodeInfo.isEditable()` 的 `editable` 属性。
@@ -300,7 +300,7 @@ flowchart LR
 
 - **分区预算**：base ≤ `20 KiB`；`retired` ≤ 8 项且 ≤ `24 KiB`；根级 `task_transfers` ≤ 16 项、单项 ≤ `1000 B`、数组 ≤ `16 KiB`（退休记录不得嵌入 `task_transfers`）。`retired` 超限先压缩一条未压缩且 `>21 KiB` 的退休项，仍超限再按 `complete → unconfirmed → pending`（同态先早）驱逐；被裁剪未完成清理记 `unconfirmed` 并计入 `dropped_unconfirmed`；出站 `prepared`/`may_dispatch`/`unknown` 迁移项禁止丢弃。保护池条目按第 3 节确定性回收，不因历史残留永久占满 16 槽。
 - **纯归属内容**：只存实例、归属、创建意图、显示、任务登记（≤16）、已核验任务 ID（≤256）、shell runner 身份、UI 窗口状态（`may_dispatch`/`terminated`/`not_dispatched`/`unknown`）、收尾与停止边界；**绝不存请求体、节点树、图片、输入正文、命令输出或异常字符串**。
-- **耐久与升级约束**：`start` 同步写 2 次（启显示助手前 + 激活后），UI 子步骤预写 `may_dispatch` 并在返回后写关闭态；写失败置 `ledger_unavailable`。升级保留 v1–v4 原归属（不猜测 `borrowed`）；**写入 v5 后不支持回退到仅读 v4 的旧版本**（只能升级或前滚修复）。
+- **耐久与升级约束**：`start` 同步写 2 次（启显示助手前 + 激活后）；活动会话首次 UI 派发前同步预写 `may_dispatch` 锚点，活跃期后续正常 UI 动作在内存维护窗口状态并由活动会话快照维持同一锚点；`STOP`/`end` 先撤权并在同一状态转换内把会话转入退休记录，独立收尾在物理清理前保存该快照；`unknown` 回执同步持久化精确终态；退休会话的迟到回执同步持久化精确终态与复核义务；写失败置 `ledger_unavailable`。升级保留 v1–v4 原归属（不猜测 `borrowed`）；**写入 v5 后不支持回退到仅读 v4 的旧版本**（只能升级或前滚修复）。
 
 ---
 
@@ -332,4 +332,4 @@ flowchart LR
 
 ### 发布
 
-版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.61.0` / 契约 `47` / versionCode `63`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。
+版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.62.0` / 契约 `47` / versionCode `64`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。
