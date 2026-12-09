@@ -1,10 +1,10 @@
 # 提案：将 UI 派发账本收敛为会话级锚点并经 `IBinder.shellCommand` 直调系统输入服务
 
-状态：提案，未实现。
+状态：已实现（实现提交 `61191b2615888effe722956686c21dffebe3ca00`，`2026-12-09`）。
 基线提交：`bf426f069b106f88dd4b61f252b4dbb08076df77`（分支 `master`，`2026-12-09`）。
 适用范围：全部经由引擎 UI 执行窗口派发输入的路径（`act` 的 `tap`/`long_press`/`swipe`/`scroll`/`key` 及复合 `text` 内的聚焦/写入/提交、`app.open` 的聚焦/启动），以及全部经由 Shizuku 桥执行 `/system/bin/input` 命令的输入派发；不改变外层 HTTP/MCP 请求响应契约、14 工具目录与账本格式版本 v5。
 影响范围：`release/versions.json` 及版本生成脚本产物、`internal/engine/{engine.go,control.go,ui_execution.go,ui_execution_test.go}`、`android-control/app/src/main/java/com/mobileuse/vnext/shizuku/{ShizukuServiceRules.java,ShizukuBinderInputRunner.java,ShizukuUserService.java}`、`android-control/app/src/test/java/com/mobileuse/vnext/shizuku/{ShizukuRulesTest.java,ShizukuBinderInputRunnerTest.java}`、`android-control/test.ps1`、`docs/{architecture.md,release.md,interface.md,control-protocol.md,runbook.md,benchmark.md}`、`README.md`、`maintenance/verification/` 与发布产物。
-契约（`/api/*` 字段与 `contract_version`）：不改变。不新增或删除 `/api/*` 请求/响应字段、错误码、`error.details` 键、14 工具目录或账本 v5 结构；共同 `contract_version` 维持 `47`；发版时按 [单一版本源](../../release/versions.json) 同步递增 `release_version`（`0.61.0 → 0.62.0`）与 `android_version_code`（`63 → 64`）。
+契约（`/api/*` 字段与 `contract_version`）：不改变。不新增或删除 `/api/*` 请求/响应字段、错误码、`error.details` 键、14 工具目录或账本 v5 结构；共同 `contract_version` 维持 `47`；发版时按 [单一版本源](../../../release/versions.json) 同步递增 `release_version`（`0.61.0 → 0.62.0`）与 `android_version_code`（`63 → 64`）。
 
 本文引用的函数名、行号、常量与默认值均以该基线提交为准；实现落地前若代码已前进，须按当时的 `HEAD` 重新核对（重点：`internal/engine/{engine.go,control.go,ui_execution.go,ui_execution_test.go}`、`android-control/app/src/main/java/com/mobileuse/vnext/shizuku/{ShizukuServiceRules.java,ShizukuUserService.java}`、`docs/architecture.md`）。
 
@@ -37,18 +37,18 @@
 ### 1.2 证据链
 
 1. **C 层引擎热路径双写账本**：
-   - [internal/engine/ui_execution.go](../../internal/engine/ui_execution.go#L94-L160)：`beginUIDispatchStage` 为每个 UI 子步骤分配新 `uiDispatchState{State: uiStateMayDispatch}` 并在 L139 同步调用 `e.persistSync(work.Ctx)`。
-   - [internal/engine/ui_execution.go](../../internal/engine/ui_execution.go#L196-L282)：`recordUIReceipt` 在设备调用返回后立即把 `token.durable = false`（L221）并同步调用 `e.persistUIReceipt(token)`（L230 → L270 `e.persistSync(context.Background())`）。
-   - [internal/engine/act.go](../../internal/engine/act.go#L1975-L2010) 与 [internal/engine/act.go](../../internal/engine/act.go#L311)：`dispatchAct` 在 `recordUIReceipt` 完成第二次同步落盘后才返回 `Act`，之后 L311 才记录 `work.SettleAnchor = time.Now()`。
-   - [internal/engine/act.go](../../internal/engine/act.go#L2084-L2095)、[L2191-L2195](../../internal/engine/act.go#L2191-L2195)、[internal/engine/text_submit.go](../../internal/engine/text_submit.go#L661-L702)、[internal/engine/scroll.go](../../internal/engine/scroll.go#L1950-L1956)、[internal/engine/openapp.go](../../internal/engine/openapp.go#L331-L380)、[L722-L767](../../internal/engine/openapp.go#L722-L767)：全部 10 处 UI 派发入口共用同一对 `beginUIDispatch*` / `recordUIReceipt`。
-   - [internal/store/ledger.go](../../internal/store/ledger.go#L662-L699)：每次 `Save` 经 `atomicReplace` 执行 `CreateTemp`、`Chmod`、`Write`、`temp.Sync()`、`Close`、`Rename`、`parent.Sync()`。
-   - [internal/engine/control.go](../../internal/engine/control.go#L888-L911)：`ledgerRecordLocked()` 在活动会话期直接复制 `e.ui.record`；若不保护，热路径跳过 `persistSync` 后再由 `shell`/`app`/`task_transfers` 触发 `persistSync` 会把内存里的 `terminated` 覆盖到磁盘上的 `may_dispatch` 锚点。
-   - [internal/engine/ui_execution.go](../../internal/engine/ui_execution.go#L63-L72)、[internal/engine/operations.go](../../internal/engine/operations.go#L262)、[internal/engine/status.go](../../internal/engine/status.go#L69)、[L157](../../internal/engine/status.go#L157)、[internal/engine/text_recovery.go](../../internal/engine/text_recovery.go#L80)、[internal/engine/engine.go](../../internal/engine/engine.go#L1063)：上述位置依据 `e.ui != nil && e.ui.record.State != uiStateMayDispatch && !e.ui.durable` 触发降级 `recovery(status, P)`、`ledger_unavailable` 或每秒补写。
-   - [internal/engine/ui_execution_test.go](../../internal/engine/ui_execution_test.go#L243-L279)：`TestUITerminalWriteFailurePreservesExecutedOutcome` 当前假设活跃会话每次普通 `tap` 都会同步落盘 `State == "terminated"`，是唯一依赖旧“每步写关闭态”语义的既有单测；其余测试（`deadline_lockdown_test.go:115`、`internal_uncertain_test.go:191`、`execution_recheck_test.go:53-80`、`ui_execution_test.go:138`、`ui_recovery_test.go`）只验证首步 `may_dispatch`、`unknown` 同步落盘及退休会话迟到回执原子持久化。
+   - [internal/engine/ui_execution.go](../../../internal/engine/ui_execution.go#L94-L160)：`beginUIDispatchStage` 为每个 UI 子步骤分配新 `uiDispatchState{State: uiStateMayDispatch}` 并在 L139 同步调用 `e.persistSync(work.Ctx)`。
+   - [internal/engine/ui_execution.go](../../../internal/engine/ui_execution.go#L196-L282)：`recordUIReceipt` 在设备调用返回后立即把 `token.durable = false`（L221）并同步调用 `e.persistUIReceipt(token)`（L230 → L270 `e.persistSync(context.Background())`）。
+   - [internal/engine/act.go](../../../internal/engine/act.go#L1975-L2010) 与 [internal/engine/act.go](../../../internal/engine/act.go#L311)：`dispatchAct` 在 `recordUIReceipt` 完成第二次同步落盘后才返回 `Act`，之后 L311 才记录 `work.SettleAnchor = time.Now()`。
+   - [internal/engine/act.go](../../../internal/engine/act.go#L2084-L2095)、[L2191-L2195](../../../internal/engine/act.go#L2191-L2195)、[internal/engine/text_submit.go](../../../internal/engine/text_submit.go#L661-L702)、[internal/engine/scroll.go](../../../internal/engine/scroll.go#L1950-L1956)、[internal/engine/openapp.go](../../../internal/engine/openapp.go#L331-L380)、[L722-L767](../../../internal/engine/openapp.go#L722-L767)：全部 10 处 UI 派发入口共用同一对 `beginUIDispatch*` / `recordUIReceipt`。
+   - [internal/store/ledger.go](../../../internal/store/ledger.go#L662-L699)：每次 `Save` 经 `atomicReplace` 执行 `CreateTemp`、`Chmod`、`Write`、`temp.Sync()`、`Close`、`Rename`、`parent.Sync()`。
+   - [internal/engine/control.go](../../../internal/engine/control.go#L888-L911)：`ledgerRecordLocked()` 在活动会话期直接复制 `e.ui.record`；若不保护，热路径跳过 `persistSync` 后再由 `shell`/`app`/`task_transfers` 触发 `persistSync` 会把内存里的 `terminated` 覆盖到磁盘上的 `may_dispatch` 锚点。
+   - [internal/engine/ui_execution.go](../../../internal/engine/ui_execution.go#L63-L72)、[internal/engine/operations.go](../../../internal/engine/operations.go#L262)、[internal/engine/status.go](../../../internal/engine/status.go#L69)、[L157](../../../internal/engine/status.go#L157)、[internal/engine/text_recovery.go](../../../internal/engine/text_recovery.go#L80)、[internal/engine/engine.go](../../../internal/engine/engine.go#L1063)：上述位置依据 `e.ui != nil && e.ui.record.State != uiStateMayDispatch && !e.ui.durable` 触发降级 `recovery(status, P)`、`ledger_unavailable` 或每秒补写。
+   - [internal/engine/ui_execution_test.go](../../../internal/engine/ui_execution_test.go#L243-L279)：`TestUITerminalWriteFailurePreservesExecutedOutcome` 当前假设活跃会话每次普通 `tap` 都会同步落盘 `State == "terminated"`，是唯一依赖旧“每步写关闭态”语义的既有单测；其余测试（`deadline_lockdown_test.go:115`、`internal_uncertain_test.go:191`、`execution_recheck_test.go:53-80`、`ui_execution_test.go:138`、`ui_recovery_test.go`）只验证首步 `may_dispatch`、`unknown` 同步落盘及退休会话迟到回执原子持久化。
 2. **D 层 Shizuku 输入子进程与 `BinderDump` 既有先例**：
-   - [internal/android/foreground.go](../../internal/android/foreground.go#L113-L298)：`Tap`/`LongPress`/`Swipe`/`Key` 均经 `inputArgv` 拼出 `input -d <displayId> tap|swipe|keyevent|keycombination ...` 并走 `d.runShellV2`（不消费 `stdout`/`stderr` 内容，只检查 `receipt` 与 `ExitCode`）。
-   - [ShizukuServiceRules.java](../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuServiceRules.java#L360-L393) 与 [L440-L492](../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuServiceRules.java#L440-L492)：已有 `BinderDumpSpec` / `resolveBinderDumpSpec` 与 `parseInput` 白名单校验。
-   - [ShizukuUserService.java](../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuUserService.java#L89-L97)、[L194-L217](../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuUserService.java#L194-L217)、[L639-L765](../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuUserService.java#L639-L765)：`run("command", ...)` 对 `resolveBinderDumpSpec` 命中项走 `tryRunBinderDump`（`resolveSystemService` + `BINDER_DUMP_POOL` + `BinderDumpTask` + `FALLBACK_TO_PROCESS`），其余命令（含全部 `input`）均落入 `runProcess(new ProcessBuilder(argv), ...)`。
+   - [internal/android/foreground.go](../../../internal/android/foreground.go#L113-L298)：`Tap`/`LongPress`/`Swipe`/`Key` 均经 `inputArgv` 拼出 `input -d <displayId> tap|swipe|keyevent|keycombination ...` 并走 `d.runShellV2`（不消费 `stdout`/`stderr` 内容，只检查 `receipt` 与 `ExitCode`）。
+   - [ShizukuServiceRules.java](../../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuServiceRules.java#L360-L393) 与 [L440-L492](../../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuServiceRules.java#L440-L492)：已有 `BinderDumpSpec` / `resolveBinderDumpSpec` 与 `parseInput` 白名单校验。
+   - [ShizukuUserService.java](../../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuUserService.java#L89-L97)、[L194-L217](../../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuUserService.java#L194-L217)、[L639-L765](../../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuUserService.java#L639-L765)：`run("command", ...)` 对 `resolveBinderDumpSpec` 命中项走 `tryRunBinderDump`（`resolveSystemService` + `BINDER_DUMP_POOL` + `BinderDumpTask` + `FALLBACK_TO_PROCESS`），其余命令（含全部 `input`）均落入 `runProcess(new ProcessBuilder(argv), ...)`。
 
 ### 1.3 为什么直觉会出错
 
@@ -436,17 +436,36 @@ tryRunBinderInput(spec, deadline, stdoutPfd, stderrPfd):
 
 ## 11. 实现结果（归档时补写）
 
-实现提交：`<hash>`。实现与验证记录：`../../verification/session-ui-ledger-anchor-and-binder-input.md`
+实现提交：`61191b2615888effe722956686c21dffebe3ca00`。
+实现与验证记录：[session-ui-ledger-anchor-and-binder-input.md](../../verification/session-ui-ledger-anchor-and-binder-input.md)
 
 ### 11.1 已落地
 
 | 提案条目 | 落点 |
 | --- | --- |
+| 会话锚点内存字段与复用条件 | `internal/engine/engine.go` 的 `sessionState.UIAnchorDurable`/`UIAnchorDisplayGen`/`UIAnchorIdentity`；`internal/engine/ui_execution.go` 的 `beginUIDispatchStage` |
+| 首派发同步写、活跃期热路径 0 写 | `ui_execution.go` 的 `anchorValid` 快路径；验证用例断言三连 `tap` 与复合 `text` 的总 `Store.Save` 次数为 `1` |
+| `unknown`/会话结束/退休迟到回执落盘 | `ui_execution.go` 的 `recordUIReceipt` `needPersist` 分流、`retiredOwnsUITokenLocked`、`persistUIReceipt` |
+| 活动会话快照锚点投影 | `internal/engine/control.go` 的 `ledgerRecordLocked` 只改写序列化副本，不改内存真实终态 |
+| 撤权与退休同状态转换 | `control.go` 的 `bindStopLocked`/`onAppInstanceChangedLocked`；`internal/engine/engine.go` 的租约过期；既有 `end`/显示丢失/设备断开/启动中止路径保持同锁退休 |
+| 退休迟到回执的复核义务同锁发布 | `ui_execution.go` 在 `recordUIReceipt` 首锁内递增 `cleanup.evidenceRevision` 并置 `needsExecutionRecheck` |
+| D1 白名单与参数剥离 | `android-control/.../ShizukuServiceRules.java` 的 `BinderInputSpec`/`resolveBinderInputSpec`，复用 `parseInput` |
+| D1 状态机与直调接线 | `ShizukuBinderInputRunner.java`；`ShizukuUserService.java` 的 `BINDER_INPUT_POOL`/`resolveBinderShellCommandMethod`/`tryRunBinderInput`/`BinderInputTask`/`run("command", ...)` 接入 |
+| 零副作用前回退、跨界不回退 | `tryRunBinderInput` 仅在服务/反射方法不可用、`/dev/null` 打开失败、池拒绝等本地失败返回 `FALLBACK_TO_PROCESS`；远端异常、超时、中断返回 `RESULT_UNKNOWN` |
+| 版本源与生成产物 | `release/versions.json`（`0.62.0`/`47`/`64`，基线 `bf426f0`）；Go/Java/XML/Manifest 生成文件 |
+| 测试 | `internal/engine/ui_execution_test.go` 新增锚点/热路径/写失败/STOP 同锁退休/`ledgerUnsafe` 重锚用例；`ShizukuRulesTest.binderInputSpecs`；`ShizukuBinderInputRunnerTest`（时序/截止准入/超时/中断/退出码）；`android-control/test.ps1` 注册 |
+| 正式文档与 README | `docs/architecture.md` 的直调与耐久说明；`docs/release.md`/`docs/interface.md`/`docs/control-protocol.md`/`docs/runbook.md`/`docs/benchmark.md` 与 `README.md` 的 `0.62.0`/vc `64` |
+| 实机与探针 | 同签名覆盖安装保留数据、虚拟屏最小闭环、D1 子进程差分追踪、双清单 Windows 独立探针 `RESULT PASS`；见验证记录 |
 
 ### 11.2 与提案不同或未执行
 
 | 项 | 结论与理由 |
 | --- | --- |
+| 远端异常是否可回退 | 提案 §4.2 第 5 类把 `InvocationTargetException` 根因 `SecurityException`/`UnsupportedOperationException` 列为零副作用前失败。实现收紧为：仅 `IllegalAccessException`/`IllegalArgumentException` 等本地反射准入失败可回退；所有远端 `InvocationTargetException` 统一按调用失败/`RESULT_UNKNOWN` 处理，不回退。理由：远端异常类型不能证明输入尚未开始；AOSP `InputManagerService` 重写 `onShellCommand` 后不经过 `Binder` 基类 UID 检查，按异常类型回退存在二次点击风险。该收紧由独立实现审核提出并在真机差分中确认直调路径生效。 |
+| 撤权-退休快照窗口 | 提案只要求“会话终结/撤权/退休时持久化精确终态”。实现进一步把 `STOP`、租约过期、App 实例变更也改为与撤权同一状态转换内 `retireLocked`，关闭任意并发保存可能同时丢掉活动会话与退休记录的窗口；`STOP` 响应仍不等待 I/O。 |
+| 迟到回执复核义务的发布时机 | 提案描述由 `persistUIReceipt` 与终态同快照原子落盘。实现在 `recordUIReceipt` 首个锁内提前递增退休清理的证据版本并置 `needsExecutionRecheck`，`persistUIReceipt` 仍负责同步写盘与重试；这样两次加锁之间发生的无关保存也不会落下缺少复核义务的终态。 |
+| D1 截止语义 | 提案伪代码只描述等待双事实。实现新增 `beginInvoke(deadline)`：等待方超时/中断后，尚未开始的 worker 不得再 `invoke`；完成判定使用第二项事实的到达时刻，若晚于 `deadline` 则返回 `TIMED_OUT`，即使等待线程晚唤醒也在事实按时到达时判成功。 |
+| 未执行项 | 提案非目标中的批量执行协议、`IInputManager.injectInputEvent`、AF_UNIX 桥协议与 `u2.jar` 改动均未执行；本提案范围内其余条目均已落地。 |
 
 ---
 
