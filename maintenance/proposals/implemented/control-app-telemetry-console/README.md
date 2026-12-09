@@ -1,6 +1,6 @@
 # 提案：统一控制 App Web 与原生视图视觉语言并增设四段工作进度轨
 
-状态：提案，未实现。
+状态：已实现（实现提交 `4245845`，2026-12-10）。
 基线提交：`f0c9e793573812902444b97b7f2b55ec3acdaa89`（分支 `master`，`2026-12-10`）。
 适用范围：控制 App（`android-control`，包名 `com.mobileuse.vnext`）Web SPA 主界面与弹窗、原生回退层、独立全屏实时监控页（`VirtualDisplayPreviewActivity`）、桌面悬浮小窗预览（`VirtualDisplayPreviewOverlay`）及四态悬浮控制窗（`StatusOverlay`）。
 影响范围：`android-control/web/src/{styles.css,Home.tsx,Messages.tsx,RuntimeSheet.tsx,App.tsx,ui.tsx,bridge/types.ts,bridge/mock.ts,tests/App.test.tsx}`、`android-control/app/src/main/java/com/mobileuse/vnext/{ControlCopy.java,ControlState.java,UiSnapshotCodec.java,OverlayPalette.java,PreviewLogic.java,StatusOverlay.java,VirtualDisplayPreviewActivity.java,VirtualDisplayPreviewOverlay.java,MainActivity.java}`、`android-control/app/src/main/res/{values/styles.xml,values/colors_overlay.xml,values/strings.xml,layout/activity_virtual_display_preview.xml,layout/overlay_status.xml,layout/overlay_preview.xml,drawable/overlay_background.xml,drawable/overlay_danger_button_background.xml,drawable/overlay_secondary_button_background.xml}`（`values-night/styles.xml` 仅 4 行继承 `AppThemeDark`，无需改动）、`android-control/tests/com/mobileuse/vnext/{ControlCopyTest.java,UiSnapshotCodecTest.java,OverlayPaletteTest.java,PreviewLogicTest.java}`、`release/versions.json` 及生成常量文件、`docs/{control-protocol.md,phone-operations.md,release.md,architecture.md,benchmark.md,interface.md,runbook.md}`。
@@ -12,13 +12,13 @@
 
 ## 0. 摘要
 
-当前控制 App 历经主界 WebView 重构、虚拟屏实时预览与自部署「接入信息」重设计后，Web 端与原生端已分属不同时期的视觉产物：Web SPA 保留 Slate 蓝灰底色、20px 大圆角、投影阴影与胶囊按钮（[styles.css](../../../android-control/web/src/styles.css#L4-L66)），原生 `OverlayPalette` 在悬浮面板、全屏监控页与原生回退层沿用旧 Slate 配色与各异的圆角/无边框按钮（[OverlayPalette.java](../../../android-control/app/src/main/java/com/mobileuse/vnext/OverlayPalette.java#L35-L67)、[VirtualDisplayPreviewActivity.java](../../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayPreviewActivity.java#L195-L248)），同时首卡缺少对 `work.phase` 所处宏观阶段的直观可视化。
+当前控制 App 历经主界 WebView 重构、虚拟屏实时预览与自部署「接入信息」重设计后，Web 端与原生端已分属不同时期的视觉产物：Web SPA 保留 Slate 蓝灰底色、20px 大圆角、投影阴影与胶囊按钮（[styles.css](../../../../android-control/web/src/styles.css#L4-L66)），原生 `OverlayPalette` 在悬浮面板、全屏监控页与原生回退层沿用旧 Slate 配色与各异的圆角/无边框按钮（[OverlayPalette.java](../../../../android-control/app/src/main/java/com/mobileuse/vnext/OverlayPalette.java#L35-L67)、[VirtualDisplayPreviewActivity.java](../../../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayPreviewActivity.java#L195-L248)），同时首卡缺少对 `work.phase` 所处宏观阶段的直观可视化。
 
 本提案结合已确认的离线静态视觉预览（[静态视觉预览](preview/index.html)，已取代旧版 [已作废草稿](preview/_superseded/control-app-telemetry-preview.html)，两者均仅驻留 `maintenance/`，**不打包进 `control.apk`**），选定**单一 Zinc 中性色设计 Token 表同步重绘 Web SPA 与原生视图 + 基于既有受控 `work.phase` 白名单的四段单调只读进度轨**：
 
 1. **视觉统一不改架构**：全量切换至 `index.html` 确立的 Zinc 灰阶（浅 `#FAFAFA / #FFFFFF / #F4F4F5 / #E4E4E7`，深 `#09090B / #111113 / #18181B / #27272A`）、1px 细描边、去卡片阴影、规范圆角（卡片 `10px` / 按钮 `7px` / 状态胶囊 `999px`）与 `tabular-nums` 等宽数值；保留浅/深语义文字阶（`--*-ink`）确保小字号对比度，保留实心红急停主按钮与低对比禁用态。
 2. **结构微调拉开主次**：待命/未启动/已结束首卡保持纯白冷静面，执行中/失鲜/阻塞/修复条启用浅语义底与淡描边（`.tinted`）；主页未读角标与消息圆点统一使用蓝色，将红色收敛给停止/失鲜/阻塞与原生角标红点；全屏监控页顶栏改展示等宽显示规格、底栏置放动作标题与无边框 `只读监控` 胶囊。
-3. **四段只读进度轨（准入 → 派发 → 执行 → 提交）**：在 [ControlCopy.java](../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlCopy.java) 复用既有 `work.phase` 白名单语法，导出纯只读枚举 `phaseStage`（仅 `admitted` / `dispatch` / `execute` / `commit` / `unknown` 五值），点亮当前单段（绝不伪造累计历史），未命中一律全灭并显示 `当前阶段：未知`。
+3. **四段只读进度轨（准入 → 派发 → 执行 → 提交）**：在 [ControlCopy.java](../../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlCopy.java) 复用既有 `work.phase` 白名单语法，导出纯只读枚举 `phaseStage`（仅 `admitted` / `dispatch` / `execute` / `commit` / `unknown` 五值），点亮当前单段（绝不伪造累计历史），未命中一律全灭并显示 `当前阶段：未知`。
 4. **明确不做**：不把 `VirtualDisplayPreviewActivity` 塞进 WebView，不改造系统授权/确认 `AlertDialog`，不依赖 Android 跨机型背景模糊（除贴边把手外悬浮窗主体保持不透明），不改动 Go 服务端业务与任何 `/api/*`、`/v1/control/*` 协议字段。
 
 ---
@@ -35,26 +35,26 @@
 ### 1.2 证据链
 
 - **Web 现有 Slate 色板、圆角、阴影与消息色系**：
-  - [styles.css:4-66](../../../android-control/web/src/styles.css#L4-L66) 使用 `--app-bg: #F6F7F9` / `#0B0D12`、`--app-surface: #FFFFFF` / `#141821`、`--app-surface-2: #F1F3F6` / `#1B202C`、20px 卡片圆角（[styles.css:176](../../../android-control/web/src/styles.css#L176) `border-radius: 1.25rem`）与 `--card-shadow`、`--sheet-shadow`；[styles.css:365, 555](../../../android-control/web/src/styles.css#L365) 已将未读徽标与消息圆点设为蓝色（`--solid-blue` / `--app-blue`）；[styles.css:511-526](../../../android-control/web/src/styles.css#L511-L526) 将底栏主按钮设为实心红（`--solid-red`）与实心蓝（`--solid-blue`）。
-  - [Home.tsx:66-92](../../../android-control/web/src/Home.tsx#L66-L92) 的 `Hero` 卡片在待命、执行、失鲜、阻塞下使用相同纯白/深蓝灰底，仅靠圆点与文字颜色区分。
-  - [Home.tsx:103-112](../../../android-control/web/src/Home.tsx#L103-L112) 的 `Modes` 选中态使用 `--tone-soft` + `--tone` 边框 + `::after` 圆点；[Home.tsx:128-147](../../../android-control/web/src/Home.tsx#L128-L147) 的 `PreviewCard` 为左主按钮 + 右 `pill-switch` 双区结构。
+  - [styles.css:4-66](../../../../android-control/web/src/styles.css#L4-L66) 使用 `--app-bg: #F6F7F9` / `#0B0D12`、`--app-surface: #FFFFFF` / `#141821`、`--app-surface-2: #F1F3F6` / `#1B202C`、20px 卡片圆角（[styles.css:176](../../../../android-control/web/src/styles.css#L176) `border-radius: 1.25rem`）与 `--card-shadow`、`--sheet-shadow`；[styles.css:365, 555](../../../../android-control/web/src/styles.css#L365) 已将未读徽标与消息圆点设为蓝色（`--solid-blue` / `--app-blue`）；[styles.css:511-526](../../../../android-control/web/src/styles.css#L511-L526) 将底栏主按钮设为实心红（`--solid-red`）与实心蓝（`--solid-blue`）。
+  - [Home.tsx:66-92](../../../../android-control/web/src/Home.tsx#L66-L92) 的 `Hero` 卡片在待命、执行、失鲜、阻塞下使用相同纯白/深蓝灰底，仅靠圆点与文字颜色区分。
+  - [Home.tsx:103-112](../../../../android-control/web/src/Home.tsx#L103-L112) 的 `Modes` 选中态使用 `--tone-soft` + `--tone` 边框 + `::after` 圆点；[Home.tsx:128-147](../../../../android-control/web/src/Home.tsx#L128-L147) 的 `PreviewCard` 为左主按钮 + 右 `pill-switch` 双区结构。
 - **原生端旧 Slate 调色板、不透明约束与碎片化圆角**：
-  - [OverlayPalette.java:35-67](../../../android-control/app/src/main/java/com/mobileuse/vnext/OverlayPalette.java#L35-L67) 硬编码旧 `#141821` / `#0F172A` / `#F1F3F6` / `#E6E9EF` 取值；全类注释与 [OverlayPaletteTest.java:199-208](../../../android-control/tests/com/mobileuse/vnext/OverlayPaletteTest.java#L199-L208) 强制 `Colors` 全部输出 `0xFF` 不透明 ARGB 且禁用态满足 `< 3.0` 低对比度（[OverlayPaletteTest.java:58-64](../../../android-control/tests/com/mobileuse/vnext/OverlayPaletteTest.java#L58-L64)）；仅 `EdgeColors` 允许半透明耳片（[OverlayPalette.java:151-201](../../../android-control/app/src/main/java/com/mobileuse/vnext/OverlayPalette.java#L151-L201)）。
-  - [StatusOverlay.java:367-411](../../../android-control/app/src/main/java/com/mobileuse/vnext/StatusOverlay.java#L367-L411) 使用 `18dp` 面板圆角、`10dp` 按钮/副文案圆角且无按钮描边；[VirtualDisplayPreviewOverlay.java:218-221, 250, 259](../../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayPreviewOverlay.java#L218-L221) 使用 `12dp` 外框、`colors.accent` 边框、`6dp` 按钮圆角与 `9dp` 画布圆角。
-  - [VirtualDisplayPreviewActivity.java:157-248](../../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayPreviewActivity.java#L157-L248) 顶栏副标题与底栏状态均显示 `state.compactStatus()`（两处重复），底栏使用 `colors.stopSurface`（浅红底而非实心红），舞台背景使用 `colors.buttonSurface`，且无顶/底栏 `1dp` 分隔线；`canvasFrame`（`:210`）与 `empty_card`（`:211`）为 `12dp`/`14dp` 无边框，`buttonBackground`（`:247`）为 `10dp` 无边框，`readOnly` 为无底框纯文本（[activity_virtual_display_preview.xml:168-173](../../../android-control/app/src/main/res/layout/activity_virtual_display_preview.xml#L168-L173)）。
-  - [styles.xml:8-30](../../../android-control/app/src/main/res/values/styles.xml#L8-L30)（[values-night/styles.xml:1-4](../../../android-control/app/src/main/res/values-night/styles.xml#L1-L4) 仅继承 `AppThemeDark`）与 [MainActivity.java:458-498](../../../android-control/app/src/main/java/com/mobileuse/vnext/MainActivity.java#L458-L498) 的窗口底色与原生回退层使用 `#F6F7F9` / `#0B0D12` 与旧 `OverlayPalette`（其中 `styleFallbackButton` 在 `:494` 用 `setBackgroundTintList`，无法画出 `1dp` 描边）。
+  - [OverlayPalette.java:35-67](../../../../android-control/app/src/main/java/com/mobileuse/vnext/OverlayPalette.java#L35-L67) 硬编码旧 `#141821` / `#0F172A` / `#F1F3F6` / `#E6E9EF` 取值；全类注释与 [OverlayPaletteTest.java:199-208](../../../../android-control/tests/com/mobileuse/vnext/OverlayPaletteTest.java#L199-L208) 强制 `Colors` 全部输出 `0xFF` 不透明 ARGB 且禁用态满足 `< 3.0` 低对比度（[OverlayPaletteTest.java:58-64](../../../../android-control/tests/com/mobileuse/vnext/OverlayPaletteTest.java#L58-L64)）；仅 `EdgeColors` 允许半透明耳片（[OverlayPalette.java:151-201](../../../../android-control/app/src/main/java/com/mobileuse/vnext/OverlayPalette.java#L151-L201)）。
+  - [StatusOverlay.java:367-411](../../../../android-control/app/src/main/java/com/mobileuse/vnext/StatusOverlay.java#L367-L411) 使用 `18dp` 面板圆角、`10dp` 按钮/副文案圆角且无按钮描边；[VirtualDisplayPreviewOverlay.java:218-221, 250, 259](../../../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayPreviewOverlay.java#L218-L221) 使用 `12dp` 外框、`colors.accent` 边框、`6dp` 按钮圆角与 `9dp` 画布圆角。
+  - [VirtualDisplayPreviewActivity.java:157-248](../../../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayPreviewActivity.java#L157-L248) 顶栏副标题与底栏状态均显示 `state.compactStatus()`（两处重复），底栏使用 `colors.stopSurface`（浅红底而非实心红），舞台背景使用 `colors.buttonSurface`，且无顶/底栏 `1dp` 分隔线；`canvasFrame`（`:210`）与 `empty_card`（`:211`）为 `12dp`/`14dp` 无边框，`buttonBackground`（`:247`）为 `10dp` 无边框，`readOnly` 为无底框纯文本（[activity_virtual_display_preview.xml:168-173](../../../../android-control/app/src/main/res/layout/activity_virtual_display_preview.xml#L168-L173)）。
+  - [styles.xml:8-30](../../../../android-control/app/src/main/res/values/styles.xml#L8-L30)（[values-night/styles.xml:1-4](../../../../android-control/app/src/main/res/values-night/styles.xml#L1-L4) 仅继承 `AppThemeDark`）与 [MainActivity.java:458-498](../../../../android-control/app/src/main/java/com/mobileuse/vnext/MainActivity.java#L458-L498) 的窗口底色与原生回退层使用 `#F6F7F9` / `#0B0D12` 与旧 `OverlayPalette`（其中 `styleFallbackButton` 在 `:494` 用 `setBackgroundTintList`，无法画出 `1dp` 描边）。
 - **Go 引擎真实 `work.phase` 集合与现有阶段映射**：
-  - `internal/engine` 实际设置的工作相态覆盖：`admitted`（[operations.go:364, 462](../../../internal/engine/operations.go#L364)、[app.go:500](../../../internal/engine/app.go#L500)、[snap.go:136](../../../internal/engine/snap.go#L136)）、`read`（[app_query.go:62, 221](../../../internal/engine/app_query.go#L62)）、`act.revalidate` 与 `act.dispatch`（[act.go:141, 252](../../../internal/engine/act.go#L141)）、`shell.preparing` / `shell.dispatch` / `shell.running` / `shell.terminating`（[shell.go:497, 571, 628, 797, 811](../../../internal/engine/shell.go#L497)）、`snap.capture` / `snap.commit`（[snap.go:156, 181](../../../internal/engine/snap.go#L156)）、`watch.capture` / `watch.image` / `watch.commit`（[watch.go:67, 94, 109](../../../internal/engine/watch.go#L67)）、`wait_for.poll` / `wait_for.capture`（[wait_for.go:122, 144](../../../internal/engine/wait_for.go#L122)），以及 `captureAndPublish` / `settleCapture` / `projectCapture` / `publishTreeAttempt` 为各工具（`observe`、`act`、`act.partial`、`act.delivery`、`app.<kind>`、`start`、`wait_for`）生成的 `.capture` / `.settle.*` / `.tree` / `.project` / `.image` / `.baseline` / `.commit`（[capture.go:220, 457, 498, 1220, 1270, 1357](../../../internal/engine/capture.go#L220)、[settle.go:355](../../../internal/engine/settle.go#L355)）。
-  - [ControlState.java:356-442](../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlState.java#L356-L442) 已维护完整白名单与 `lastIndexOf('.')` 工具前缀匹配；[docs/control-protocol.md:194](../../../docs/control-protocol.md#L194) 当前仅约定 `work.phase` 用于特定阶段文案映射；[UiSnapshotCodec.java:544-566](../../../android-control/app/src/main/java/com/mobileuse/vnext/UiSnapshotCodec.java#L544-L566) 已将 `phase` 与 `phaseLabel` 序列化进 `control.work`（并在 `!fresh` 时整块置 `null`）。
+  - `internal/engine` 实际设置的工作相态覆盖：`admitted`（[operations.go:364, 462](../../../../internal/engine/operations.go#L364)、[app.go:500](../../../../internal/engine/app.go#L500)、[snap.go:136](../../../../internal/engine/snap.go#L136)）、`read`（[app_query.go:62, 221](../../../../internal/engine/app_query.go#L62)）、`act.revalidate` 与 `act.dispatch`（[act.go:141, 252](../../../../internal/engine/act.go#L141)）、`shell.preparing` / `shell.dispatch` / `shell.running` / `shell.terminating`（[shell.go:497, 571, 628, 797, 811](../../../../internal/engine/shell.go#L497)）、`snap.capture` / `snap.commit`（[snap.go:156, 181](../../../../internal/engine/snap.go#L156)）、`watch.capture` / `watch.image` / `watch.commit`（[watch.go:67, 94, 109](../../../../internal/engine/watch.go#L67)）、`wait_for.poll` / `wait_for.capture`（[wait_for.go:122, 144](../../../../internal/engine/wait_for.go#L122)），以及 `captureAndPublish` / `settleCapture` / `projectCapture` / `publishTreeAttempt` 为各工具（`observe`、`act`、`act.partial`、`act.delivery`、`app.<kind>`、`start`、`wait_for`）生成的 `.capture` / `.settle.*` / `.tree` / `.project` / `.image` / `.baseline` / `.commit`（[capture.go:220, 457, 498, 1220, 1270, 1357](../../../../internal/engine/capture.go#L220)、[settle.go:355](../../../../internal/engine/settle.go#L355)）。
+  - [ControlState.java:356-442](../../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlState.java#L356-L442) 已维护完整白名单与 `lastIndexOf('.')` 工具前缀匹配；[docs/control-protocol.md:194](../../../../docs/control-protocol.md#L194) 当前仅约定 `work.phase` 用于特定阶段文案映射；[UiSnapshotCodec.java:544-566](../../../../android-control/app/src/main/java/com/mobileuse/vnext/UiSnapshotCodec.java#L544-L566) 已将 `phase` 与 `phaseLabel` 序列化进 `control.work`（并在 `!fresh` 时整块置 `null`）。
 - **现有 Web 单测与安全门禁**：
-  - [App.test.tsx](../../../android-control/web/src/tests/App.test.tsx) 依赖 `.hero`、`.tone-*`、`.pulse-ring`、`.hero-last-work`、`.history-hint`、`.mode-card`、`.preview-entry-main`、`.preview-switch-zone`、`.readiness-chip`、`#readiness-settings`、`.message-row`、`.message-dot`、`.detail-body`、`#access-component-layers`、`.access-layer-chip`、`.sheet-group` 等类名与 `aria-label`。
-  - [source-guard.test.ts:21-39](../../../android-control/web/src/tests/source-guard.test.ts#L21-L39) 严禁源码出现敏感令牌字段名与危险 DOM API。
+  - [App.test.tsx](../../../../android-control/web/src/tests/App.test.tsx) 依赖 `.hero`、`.tone-*`、`.pulse-ring`、`.hero-last-work`、`.history-hint`、`.mode-card`、`.preview-entry-main`、`.preview-switch-zone`、`.readiness-chip`、`#readiness-settings`、`.message-row`、`.message-dot`、`.detail-body`、`#access-component-layers`、`.access-layer-chip`、`.sheet-group` 等类名与 `aria-label`。
+  - [source-guard.test.ts:21-39](../../../../android-control/web/src/tests/source-guard.test.ts#L21-L39) 严禁源码出现敏感令牌字段名与危险 DOM API。
 
 ### 1.3 为什么直觉会出错
 
 1. **不能直接采用全半透明悬浮窗加 CSS `backdrop-filter`**：早期视觉预览想法曾给展开面板与小窗配 92% 半透明与背景模糊，但 Android `WindowManager` 悬浮窗在不同厂商 ROM 上对跨窗口实时模糊支持不一致（且受系统性能限制）。保持面板/球/小窗主体不透明（仅贴边把手半透明）才能做到预览与真机效果完全一致，并守住 `OverlayPaletteTest` 的不透明与对比度不变量。
 2. **不能直接把 `act.revalidate` 放进「执行」同时把 `act.dispatch` 放进「派发」**：`act.go:141` 的 `act.revalidate` 发生在 `act.go:252` 的 `act.dispatch` 之前，若前者点亮第 3 段而后者点亮第 2 段，进度轨会在单次操作内**倒退（1 → 3 → 2 → 3 → 4）**；同样，`app(find/list)` 在 `app_query.go:62` 发出的是裸 `read` 而非派发动作，不能放进「仅 `act` 与 `shell` 经过的派发段」。把 `act.revalidate` / `act.dispatch` / `shell.dispatch` 统一归入第 2 段「派发」、`read` 归入第 3 段「执行」、`shell.preparing` 归入第 1 段「准入」，才能让全部工具时间轴严格单调向前。
-3. **不能在 TypeScript 侧再写一份 `work.phase` 解析逻辑**：[ControlState.java:356-442](../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlState.java#L356-L442) 已有完整白名单解析器，[App.test.tsx:438-448](../../../android-control/web/src/tests/App.test.tsx#L438-L448) 也明确约束前端不从协议枚举自建映射。将 `phaseStage` 派生留在纯 Java `ControlCopy` 并由 `UiSnapshotCodec` 透传，既消除双份维护漂移，也使纯 JVM 单测可直接验证。
+3. **不能在 TypeScript 侧再写一份 `work.phase` 解析逻辑**：[ControlState.java:356-442](../../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlState.java#L356-L442) 已有完整白名单解析器，[App.test.tsx:438-448](../../../../android-control/web/src/tests/App.test.tsx#L438-L448) 也明确约束前端不从协议枚举自建映射。将 `phaseStage` 派生留在纯 Java `ControlCopy` 并由 `UiSnapshotCodec` 透传，既消除双份维护漂移，也使纯 JVM 单测可直接验证。
 4. **不能为改视觉而删掉 `styles.css` 与组件里被 `App.test.tsx` 依赖的类名挂钩**：重构视觉样式应保留语义类名并替换其视觉规则（或在组件上叠加新类名），避免破坏既有状态机与无障碍回归测试。
 5. **不能为了追求“高冷统一”去掉 `--*-ink` 或改亮 `stopPending` 禁用态**：去掉深一档语义文字色会让浅色小字低于可读标准；调亮停止禁用态对比度则会让用户在停止同步中误以为按钮仍可点击。
 
@@ -122,7 +122,7 @@
 
 ### 5.1 `ControlCopy.phaseStage(String phase)` 白名单映射
 
-`ControlCopy` 中复用与 [ControlState.java:356-442](../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlState.java#L356-L442) 完全一致的工具前缀与步骤集合（同时可将 `phaseLabel` 逐步收拢到 `ControlCopy` 或保持双方前缀/步骤表同步校验），保证每个工具在完整生命周期内**严格单调向前**（绝不出现 `1 → 3 → 2` 回跳）：
+`ControlCopy` 中复用与 [ControlState.java:356-442](../../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlState.java#L356-L442) 完全一致的工具前缀与步骤集合（同时可将 `phaseLabel` 逐步收拢到 `ControlCopy` 或保持双方前缀/步骤表同步校验），保证每个工具在完整生命周期内**严格单调向前**（绝不出现 `1 → 3 → 2` 回跳）：
 
 ```text
 phaseStage(phase):
@@ -273,9 +273,9 @@ renderTrack(work, statusKind):
 
 - **协议契约**：`/api/*` 与 `/v1/control/*` 字段及 `contract_version = 48` **不变**。
 - **`docs/` 同步修订**：
-  1. [docs/control-protocol.md](../../../docs/control-protocol.md#L194) §5（L194）补一条许可：允许控制 App 复用同一受控白名单将 `work.phase` 映射为首卡四段只读进度轨阶段（未知回落 `"unknown"` 且四段全灭，不回显服务原文，不参与授权/停止/完成判定），并同步 L40 `"app_version": "0.64.0"`。
-  2. [docs/phone-operations.md](../../../docs/phone-operations.md#L11-L16) §1 简要更新首页进度轨与全屏监控页只读状态展示描述（不涉及过程词或未实现承诺）。
-  3. 随本次版本源变更（`0.64.0` / `66` / 契约 `48`），同步更新其余 5 处现行版本引用：[docs/release.md](../../../docs/release.md#L32-L37) §2、[docs/architecture.md](../../../docs/architecture.md#L336) §10（L336）、[docs/benchmark.md](../../../docs/benchmark.md#L5)（L5）、[docs/interface.md](../../../docs/interface.md#L471) §10（L471）与 [docs/runbook.md](../../../docs/runbook.md#L56) §4（L56）。
+  1. [docs/control-protocol.md](../../../../docs/control-protocol.md#L194) §5（L194）补一条许可：允许控制 App 复用同一受控白名单将 `work.phase` 映射为首卡四段只读进度轨阶段（未知回落 `"unknown"` 且四段全灭，不回显服务原文，不参与授权/停止/完成判定），并同步 L40 `"app_version": "0.64.0"`。
+  2. [docs/phone-operations.md](../../../../docs/phone-operations.md#L11-L16) §1 简要更新首页进度轨与全屏监控页只读状态展示描述（不涉及过程词或未实现承诺）。
+  3. 随本次版本源变更（`0.64.0` / `66` / 契约 `48`），同步更新其余 5 处现行版本引用：[docs/release.md](../../../../docs/release.md#L32-L37) §2、[docs/architecture.md](../../../../docs/architecture.md#L336) §10（L336）、[docs/benchmark.md](../../../../docs/benchmark.md#L5)（L5）、[docs/interface.md](../../../../docs/interface.md#L471) §10（L471）与 [docs/runbook.md](../../../../docs/runbook.md#L56) §4（L56）。
 
 ---
 
@@ -291,8 +291,8 @@ renderTrack(work, statusKind):
 
 | 现象 | 原因 |
 | --- | --- |
-| 主屏共享确认框、关后台原生确认框及系统权限弹窗仍呈系统原生风格 | 这些弹窗是授权闸门或系统级对话框（[MainActivity.java:859, 900](../../../android-control/app/src/main/java/com/mobileuse/vnext/MainActivity.java#L859)），故意保留系统权威样式不改造 |
-| 快速短操作（< 1 秒）在四段进度轨上可能跳过中间段（如直接从 `admitted` 跳到 `commit`） | 控制同步通常约 1 Hz（[docs/control-protocol.md:32](../../../docs/control-protocol.md#L32)），前端仅拿到当前快照而非历史流；为防止伪造历史，设计上只点亮当前段不做累计点亮 |
+| 主屏共享确认框、关后台原生确认框及系统权限弹窗仍呈系统原生风格 | 这些弹窗是授权闸门或系统级对话框（[MainActivity.java:859, 900](../../../../android-control/app/src/main/java/com/mobileuse/vnext/MainActivity.java#L859)），故意保留系统权威样式不改造 |
+| 快速短操作（< 1 秒）在四段进度轨上可能跳过中间段（如直接从 `admitted` 跳到 `commit`） | 控制同步通常约 1 Hz（[docs/control-protocol.md:32](../../../../docs/control-protocol.md#L32)），前端仅拿到当前快照而非历史流；为防止伪造历史，设计上只点亮当前段不做累计点亮 |
 | 悬浮面板与悬浮小窗在桌面不呈毛玻璃半透明 | Android 不同系统对跨窗口模糊支持不一；为保障叠在任意应用上的可读性与 `OverlayPaletteTest` 不透明不变量，主体保持纯色不透明，仅贴边把手半透明 |
 | 无法解决服务连接中断、虚拟屏创建失败或 Shizuku 授权缺失本身的根因 | 本提案只改 UI 视觉与只读阶段投影，不改变设备执行链与恢复引擎 |
 
@@ -369,20 +369,35 @@ renderTrack(work, statusKind):
 
 ---
 
-## 11. 实现结果（归档时补写）
+## 11. 实现结果
 
-实现提交：`<hash>`。实现与验证记录：`../../../verification/control-app-telemetry-console.md`
-（本节在归档移动之后补写，届时文件在 `implemented/` 下，故链接比新建时多一层）。
+实现提交：`4245845df602e1f4003aaa05a56663117569fa1c`（分支 `master`，2026-12-10）。
+实现与验证记录：[control-app-telemetry-console.md](../../../verification/control-app-telemetry-console.md)。
 
 ### 11.1 已落地
 
 | 提案条目 | 落点 |
 | --- | --- |
+| 单一 Zinc Token 表（Web CSS + 原生 `OverlayPalette`） | `android-control/web/src/styles.css` 全量重写（移除 `--app-*`/Slate 底色、大圆角、投影与 `backdrop-filter`；语义 ink/soft/border 文字阶、圆角 `10/7/999px`、实心红 `#DC2626`/蓝 `#2563EB`）；`OverlayPalette.java` 重写为 16 色合成表 + `EdgeColors`，对比度不变量（文字 `≥4.5`、accent `≥3.0`、禁用停止 `<3.0`）由单测覆盖 |
+| 首卡 `.tinted` 区分与胶囊/按钮形状分离 | `Home.tsx` 的 `tintedStatusKinds`（working/starting/active_idle/recovering/blocked/stale/stop_pending）与 `.card.tinted`；`.pill` 全圆角无边框、`.btn` 5 类边界；`Messages.tsx`/`RuntimeSheet.tsx` 按钮改 `btn subtle`/`btn icon-only` |
+| 四段只读进度轨（准入 → 派发 → 执行 → 提交） | 纯 Java `ControlCopy.phaseStage`（单调白名单映射 + `unknown` 兜底）→ `UiSnapshotCodec` 写入 App 本地快照字段 `work.phaseStage`（不进入 `/v1/control/sync` 载荷）→ `Home.tsx` 单段点亮、未知四段全灭并提示「当前阶段：未知」 |
+| `wait_for.baseline` 文案补齐 | `ControlState.java` 新增 `case "baseline": return "基线确认";` |
+| 全屏预览页重绘 | `VirtualDisplayPreviewActivity.java`：等宽规格行（`PreviewLogic.displaySummary`）、顶/底栏单边 1dp 分隔线、底栏状态点+运行标题+「只读监控」胶囊、全宽实心红停止、空态隐藏停止与徽标并显示新底栏提示 |
+| 原生浮层重绘 | `StatusOverlay.java`（面板 12dp + borderStrong 描边、副标题胶囊、按钮 7dp+1dp 描边、停止用 stopBorder；小球 accent 环与边缘把手 token）、`VirtualDisplayPreviewOverlay.java`（外框 10dp + borderStrong 前景描边、关闭/停止/提示圆角）、`MainActivity.java`（回退层 Ripple+StateList：停止实心红、启动实心蓝、次级按钮实底+描边） |
+| 资源与文案 | `res/values(-night)/styles.xml`、`colors_overlay.xml`、`drawable` 圆角 12/7、`strings.xml` 新增 `preview_empty_footer_hint`、预览页布局等宽顶栏与胶囊内边距 |
+| 版本与契约 | `release/versions.json` → `0.64.0` / Android `66` / 契约 `48`，`scripts/generate-version.ps1` 生成常量；`docs/` 7 处版本引用与 `control-protocol.md` §5 许可条、`phone-operations.md` §1 描述同步修订 |
+| 单测 | `ControlCopyTest`（phaseStage 白名单/时间线/`stageOrdinal` 单调/反向对照）、`UiSnapshotCodecTest`（`phaseStage` 受控五值、非 fresh 不泄漏、历史摘要不带该字段）、`OverlayPaletteTest`（重写：20 组合不透明与对比度、实心面、禁用 `<3.0` 反向对照、Edge token）、`PreviewLogicTest`（`displaySummary` 格式化）、`App.test.tsx` 新增 15 项（tinted 集合、单段点亮、无轨分支、反向对照） |
 
 ### 11.2 与提案不同或未执行
 
 | 项 | 结论与理由 |
 | --- | --- |
+| `App.tsx`、`ui.tsx` 未改动 | S2 核对现有结构与无障碍标记后无必要改动；实际变更集中在 `styles.css`、`Home.tsx`、`Messages.tsx`、`RuntimeSheet.tsx`、`bridge/*` 与测试 |
+| 全屏页空态底栏复用 `preview_activity_status` | 未新增独立提示视图；无画面时同一控件显示新字符串 `preview_empty_footer_hint`，停止按钮与只读徽标隐藏 |
+| `MainActivity` 回退层次级按钮禁用态无描边 | 启用时实底+描边，禁用时仅切底色与文字色；与预览页按钮在禁用帧存在 1dp 描边差异，属实现取舍 |
+| 顶/底栏分隔线实现 | 以 `LayerDrawable` 单边外移裁剪出一条 1dp 线，未新增分隔 View |
+| mock `lastWork` 显式构造 | 避免对象展开把 `phaseStage` 意外带入历史摘要；`UiSnapshotCodecTest` 断言历史摘要不含该字段 |
+| 独立实现审核后的修正 | 审核发现并修正：README 徽标与版本基线（`0.63.0/65` → `0.64.0/66`）、`release.md` 的 `source_commit`、`StatusOverlay` 面板描边改 borderStrong、Activity 顶/底栏改为单边分隔线；`.btn.solid-danger`/`.solid-primary` 按提案五类按钮定义保留 |
 
 ---
 
