@@ -7,6 +7,7 @@
 ![Android](https://img.shields.io/badge/Android-16%2B%20(API%2036)%20%7C%20ARM64-3ddc84?style=flat-square)
 ![Go](https://img.shields.io/badge/Go-1.27.1%20(jsonv2)-00add8?style=flat-square)
 ![MCP](https://img.shields.io/badge/MCP-Streamable%20HTTP-7c3aed?style=flat-square)
+![License](https://img.shields.io/badge/license-MIT-22c55e?style=flat-square)
 
 `mobile-use-vnext` 是一套专为 AI Agent 打造的 **Android 端上自托管设备控制服务**。只需在手机安装一个正式签名的控制 App（`com.mobileuse.vnext`），即可在手机本机自动拉起 **Go 控制引擎**、**Streamable HTTP MCP 适配器** 与固定 **uiautomator 制品**，通过 Shizuku（支持免 Root 的 Shell 模式与 Root 模式）安全地让大模型接管应用操作，同时把最终控制权牢牢留在你的手中。
 
@@ -211,3 +212,9 @@ maintenance/            工程流程、决策记录、提案与验证记录
 - **[控制端协议](docs/control-protocol.md)**：App 与服务之间的 `/v1/control/sync` 心跳、显示命令、消息投递、独立 STOP 与受控文案映射。
 - **[架构](docs/architecture.md)**：进程分层、唯一权威、会话与 `O/P` 生命周期、树连续性与压缩算法、多基线差分池、并发与恢复屏障。
 - **[工程决策](maintenance/decisions.md)** 与 `maintenance/verification/`：内部演进决策与实机验证记录。
+
+---
+
+## 许可证
+
+本项目以 [MIT License](LICENSE) 开源。`third_party/` 下的固定制品与依赖保留其各自许可证，详见对应目录中的许可证文件。
