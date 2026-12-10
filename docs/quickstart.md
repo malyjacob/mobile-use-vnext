@@ -138,7 +138,7 @@ flowchart TB
    adb forward tcp:18883 tcp:18882
    adb forward tcp:18881 tcp:18880
 4. 做一次连通性检查：
-   - 访问 http://127.0.0.1:18881/health ，确认返回 HTTP 200 且包含 `"contract_version":"49"`；
+   - 访问 http://127.0.0.1:18881/health ，确认返回 HTTP 200 且包含 `"contract_version":"50"`；
    - 不带认证访问 http://127.0.0.1:18883/mcp ，确认返回 HTTP 401（说明认证入口可达）。
 5. 为我当前的 MCP 客户端写入 Streamable HTTP MCP 配置：
    - 服务名：mobile-use-vnext

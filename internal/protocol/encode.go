@@ -87,14 +87,18 @@ func (r *ObserveRequest) Encode() ([]byte, error) {
 }
 
 // Encode writes the canonical wait_for(reference, query, absent_query,
-// timeout_s, stable, full, image) body. Omitted conditions are simply absent
-// members.
+// query_mode, timeout_s, stable, full, image) body. Omitted conditions are
+// simply absent members. An omitted query_mode means literal; an explicit
+// literal or regex keeps its wire presence.
 func (r *WaitForRequest) Encode() ([]byte, error) {
 	if r.Reference == "" {
 		return nil, errors.New("wait_for requires a reference")
 	}
 	if r.TimeoutSeconds < MinWaitTimeoutSeconds || r.TimeoutSeconds > MaxWaitTimeoutSeconds {
 		return nil, errors.New("wait_for timeout_s is out of range")
+	}
+	if _, apiErr := r.EffectiveQueryMode(); apiErr != nil {
+		return nil, errors.New("wait_for query_mode is out of range")
 	}
 	return encodeRequest(func(enc *jsontext.Encoder) error {
 		if err := enc.WriteToken(jsontext.BeginObject); err != nil {
@@ -119,6 +123,14 @@ func (r *WaitForRequest) Encode() ([]byte, error) {
 				return err
 			}
 			if err := writeString(enc, r.AbsentQuery); err != nil {
+				return err
+			}
+		}
+		if r.QueryMode != "" {
+			if err := writeName(enc, "query_mode"); err != nil {
+				return err
+			}
+			if err := writeString(enc, r.QueryMode); err != nil {
 				return err
 			}
 		}

@@ -222,8 +222,13 @@ func TestWaitForStableAttemptedFailureAtDeadlineClearsConsecutive(t *testing.T) 
 		t.Fatal("deadline test work was not authorized")
 	}
 	run := &waitRun{stopReason: protocol.QualityStopNotSampled}
+	request := &protocol.WaitForRequest{Stable: true}
+	matcher, matcherErr := newWaitMatcher(request)
+	if matcherErr != nil {
+		t.Fatalf("matcher: %+v", matcherErr)
+	}
 	trigger, candidate, apiErr := h.engine.pollWaitConditions(work, session,
-		&protocol.WaitForRequest{Stable: true}, run,
+		request, matcher, run,
 		time.Now().Add(200*time.Millisecond))
 	if apiErr != nil {
 		t.Fatalf("wait poll failed: %+v", apiErr)

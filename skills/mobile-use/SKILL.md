@@ -72,7 +72,7 @@ Choose the lightest visual mode that answers your question:
 Never turn `image=true` on for every `act` by habit, and never pair `act` + `snap` when you already knew before acting that you needed the resulting screenshot.
 
 ### Playbook D: Waiting, Deltas, and Local `inspect`
-- **Waiting**: Use `wait_for` (`query`, `absent_query`, and/or `stable=true`, `timeout_s` 1–40s) instead of polling with repeated `observe` calls. `wait_for` returns a usable new `O` even on `trigger=timeout`.
+- **Waiting**: Use `wait_for` (`query`, `absent_query`, and/or `stable=true`, `timeout_s` 1–40s) instead of polling with repeated `observe` calls. `wait_for` returns a usable new `O` even on `trigger=timeout`. For dynamic text (page numbers, counters, either-of states), set `query_mode="regex"` to use case-insensitive RE2 patterns (per-field, no lookaround/backreferences).
 - **Keep `full=false` by default**: Delta trees carry every UI change, and the server automatically falls back to `full` whenever a baseline is missing or delta is not smaller. `full=true` is **not** fresher or more detailed—set `full=true` only once if the referenced `base` full tree was evicted from your context.
 - **Avoid redundant `observe`**: `start`, `act`, mutating `app` calls, and `wait_for` already return the latest `O`. Call `observe` only when you need a new tree without acting or waiting.
 - **Always narrow `inspect`**: When a label shows `truncated=true`, or you need exact `[l,t,r,b]` bounds or hidden details, call `inspect` with `"node": "n<ref>"` or `"query": "<substring>"`. Avoid calling `inspect` with only `reference`, which dumps the entire detailed tree (up to 128 KiB).

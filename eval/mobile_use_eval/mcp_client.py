@@ -516,12 +516,15 @@ class MobileUseControlClient:
         stable: bool = False,
         full: bool = False,
         image: bool = False,
+        query_mode: str | None = None,
     ) -> McpCallResult:
         args: dict[str, Any] = {"reference": reference, "timeout_s": timeout}
         if query is not None:
             args["query"] = query
         if absent_query is not None:
             args["absent_query"] = absent_query
+        if query_mode is not None:
+            args["query_mode"] = query_mode
         if stable:
             args["stable"] = True
         if full:

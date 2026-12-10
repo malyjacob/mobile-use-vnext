@@ -20,7 +20,7 @@ instance, err := c.Discover(ctx)
 ```
 
 - **`Discover(ctx)`**：仅发起两次只读请求 —— `GET /health`（获取服务实例、契约版本与发行版本）与 `POST /api/status {}`（获取 `can_start`、`blocking_code`、本 Agent 的 `session`、`start_operation_id` 与 `cleanup`），不生成 `P`、不续租、不建会话。
-- **契约与准入**：当前共同契约为 `"49"`（不等时返回 `contract_mismatch`，客户端不自动刷新版本或重发）。端口可达或 `/health` 正常均不等于 `can_start=true`。
+- **契约与准入**：当前共同契约为 `"50"`（不等时返回 `contract_mismatch`，客户端不自动刷新版本或重发）。端口可达或 `/health` 正常均不等于 `can_start=true`。
 
 <details>
 <summary>展开查看：客户端观察树、基线池与 ReadApply 还原规则</summary>
@@ -78,7 +78,7 @@ type Response struct {
 | `Observe` | `*protocol.ObserveRequest` | 是 | 支持 `full` / `image` / `wait_ms` |
 | `Snap` | `*protocol.SnapRequest` | 是 | 单张只读图，不读树不发 `O` |
 | `Watch` | `*protocol.WatchRequest` | 是 | `fps` 0.5/1/2（默认 1）、`frames` 2–12（默认 6）；单次返回分镜 JPEG 与 `watch` 摘要，成功必须同时具备 `Watch` 与 `Image` |
-| `WaitFor` | `*protocol.WaitForRequest` | 是 | `TimeoutSeconds` 1–40（`stable=true` ≥2）；单次请求最长可达 `TimeoutSeconds + 35s`（默认 90s 覆盖） |
+| `WaitFor` | `*protocol.WaitForRequest` | 是 | `TimeoutSeconds` 1–40（`stable=true` ≥2）；`QueryMode` 为 `""`/`literal`/`regex`（省略等价 `literal`）；单次请求最长可达 `TimeoutSeconds + 35s`（默认 90s 覆盖） |
 | `Act` | `*protocol.ActRequest` | 是 | 支持 6 类分支与可选 `watch`（连拍计划）；`bubble`/`auto_submit` 使用 presence-aware 结构；`key` 分支的 `modifiers` 使用 presence-aware 切片 |
 | `End` | `reference` | 是 | 默认借入保护后撤权并启动独立收尾 |
 | `EndWithOptions` | `*protocol.EndRequest` | 是 | 同上，可显式传 `allow_borrowed=true` 强制结束仍有借入任务的会话 |
@@ -95,7 +95,7 @@ type Response struct {
 
 1. **观察投影与补看**：`Result.Observation.Tree` 随服务 [裁剪策略](interface.md#node) 交付 compact 树（匿名包装扁平化、有动作非 `input`/`context` 节点超 `250` Unicode 码点 `label` 段截断置 `truncated=true`，被动正文与 `input.value` 保留全文）；`Client.Inspect` 返回 `view=detailed`、四元矩形与完整原文（节点不写 `truncated`；`query` 顶层预算 `truncated` 保留）。诊断中缺席于 compact 的节点可用原 `O` + ref 调用 `Inspect`。
 2. **`observation.*` 严密性**：`effect` 出现时 `state` 必填；`quality` 出现时 `state`/`samples`/`stop_reason` 均必填（`samples=0` 合法）；`visual`、`tree_change`、`hint` 线上显式 `null` 或空串按 `invalid_response` 拒绝。提示路由见 [观察契约](interface.md#observation-与-quality)。
-3. **`WaitFor`**：客户端仅在 `HasQuery`/`HasAbsentQuery` 为真时编码条件；发送前拒空 `reference` 与 1–40 外 `TimeoutSeconds`，其余组合由服务端与 MCP 严格解码拒绝。响应 `wait` 中 `trigger` 与 `elapsed_ms` 必填，`matched` 可缺席（但非合法 `null` 或空列表），向后兼容未知响应成员。
+3. **`WaitFor`**：客户端仅在 `HasQuery`/`HasAbsentQuery` 为真时编码条件，并在 `QueryMode` 非空时保留其 presence（`literal`/`regex`）；发送前拒空 `reference`、1–40 外 `TimeoutSeconds` 与非法 `QueryMode`，其余组合由服务端与 MCP 严格解码拒绝。响应 `wait` 中 `trigger` 与 `elapsed_ms` 必填，`matched` 可缺席（但非合法 `null` 或空列表），向后兼容未知响应成员。
 4. **`Watch`**：`WatchRequest` 使用 `HasFPS`/`HasFrames` 存在位区分省略与零值，发送前拒非 `{0.5,1,2}` 的 `fps` 与 `2–12` 外的 `frames`；服务端按 `fps`/`frames` 默认 `1`/`6` 采样。成功响应必须同时携带 `watch` 与顶层 `image`，客户端解码后清空 base64；重复 `P` 与 `status(P)` 只回 `watch` 摘要。
 5. **`Shell`**：省略 `TimeoutSeconds` 时不写入成员（线上键为 `timeout_s`；服务端按 60s 处理），显式仅接受 1–900。未设 `Config.Timeout` 时使用 `TimeoutSeconds + 150s`（覆盖服务端 `timeout_s + 90s` 与写期限 `timeout_s + 110s`），其他工具仍为 90s；显式 `Config.Timeout > 0` 与更短的 `ctx`/`HTTPClient.Timeout` 优先。`cmd/device-mcp` 不设 `Timeout` 因此自动继承该预算。
 6. **`Act`**：可选 `Watch` 使用 presence-aware 的 `fps`/`frames`，与 `Image=true` 互斥（发送前拒绝）；仅编码所选分支成员：`scroll`（`container`/`direction`/`amount`）与 `swipe`（`from`/`to`/`duration_ms`）互斥；`scroll.amount` 仅限 `step`/`half`/`page`/`full`（省略 `page`，不接受 `duration_ms`）；`swipe.duration_ms=0` 表示省略（默认 300），1–49 或 >2000 拒绝。`key` 分支只接受固定 59 键白名单；`Modifiers` 仅用于 `key`（省略为无修饰，非 nil 空切片、重复、未知值与 `HOME`/`APP_SWITCH` 组合拒绝），编码时按 `CTRL`→`ALT`→`SHIFT`→`META` 规范顺序写出。`bubble` 仅限 ref `tap`/`long_press`，`auto_submit` 与 `submit_ref`（`"enter_key"` 或 `^n[1-9][0-9]*$` ≤64 字符）仅限 `text`；已废除 `press_enter` 拒绝。`auto_submit=false` 时 `submit_ref` 仅语法校验后忽略；`Result.text_input` 组合与 `text` 派发错误详情（`dispatch`/`stage`/`reason`/`candidate_count`）及 `409 target_changed`（`phase=revalidate`）均原样解码。
@@ -104,7 +104,7 @@ type Response struct {
 
 </details>
 
-**请求成员**：`ShellRequest` 使用 `TimeoutSeconds`/`HasTimeoutSeconds`/`EffectiveTimeoutSeconds()`，`WaitForRequest` 使用 `TimeoutSeconds`；线上键统一为 `timeout_s`。`keepalive` 省略 `duration_minutes` 时按 30 分钟，合法范围 5–120。
+**请求成员**：`ShellRequest` 使用 `TimeoutSeconds`/`HasTimeoutSeconds`/`EffectiveTimeoutSeconds()`，`WaitForRequest` 使用 `TimeoutSeconds` 与 `EffectiveQueryMode()`；线上键统一为 `timeout_s`/`query_mode`。`keepalive` 省略 `duration_minutes` 时按 30 分钟，合法范围 5–120。
 
 ---
 

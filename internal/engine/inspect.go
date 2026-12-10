@@ -274,13 +274,26 @@ func collectInspectMatches(root *protocol.Node, foldedQuery string) []inspectMat
 
 // nodeMatchesQuery applies one literal casefolded substring test per field.
 func nodeMatchesQuery(node *protocol.Node, foldedQuery string) bool {
+	return nodeMatchesAnyField(node, func(field string) bool {
+		return strings.Contains(foldText(field), foldedQuery)
+	})
+}
+
+// nodeMatchesAnyField applies one predicate to the published content fields in
+// their fixed order: each label part, then value, hint and resource. Literal and
+// regex waits share this field enumeration so both modes search exactly the
+// same material.
+func nodeMatchesAnyField(node *protocol.Node, match func(string) bool) bool {
+	if node == nil || match == nil {
+		return false
+	}
 	for _, label := range node.Label {
-		if strings.Contains(foldText(label), foldedQuery) {
+		if match(label) {
 			return true
 		}
 	}
 	for _, field := range []*string{node.Value, node.Hint, node.Resource} {
-		if field != nil && strings.Contains(foldText(*field), foldedQuery) {
+		if field != nil && match(*field) {
 			return true
 		}
 	}

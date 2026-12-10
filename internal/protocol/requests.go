@@ -4,6 +4,8 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
+	"regexp"
+	"regexp/syntax"
 	"strings"
 	"unicode/utf8"
 )
@@ -15,6 +17,11 @@ const (
 	MaxCommandRunes = 4096
 	MaxWaitMS       = 10000
 	MaxReferenceLen = 64
+	// MaxQueryRegexProgram bounds the compiled RE2 program of one wait_for
+	// regex condition. It keeps one frame's worst-case match work and the
+	// retained matcher memory inside a fixed budget; patterns that expand past
+	// it are rejected at admission.
+	MaxQueryRegexProgram = 4096
 	// MaxSubmitRefLen bounds the text-only submit_ref member on its own; the
 	// value shares no budget with a session reference or any other member.
 	MaxSubmitRefLen = 64
@@ -81,21 +88,46 @@ type ObserveRequest struct {
 	WaitMS    int
 }
 
-// WaitForRequest is wait_for(reference, query, absent_query, timeout_s, stable,
-// full, image). query and absent_query are the optional literal conditions, and
-// the two Has flags record whether the caller supplied them at all so an
-// omitted condition is distinguishable from an empty one. timeout_s is the
-// required budget in seconds.
+// WaitForRequest is wait_for(reference, query, absent_query, query_mode,
+// timeout_s, stable, full, image). query and absent_query are the optional
+// conditions, and the two Has flags record whether the caller supplied them at
+// all so an omitted condition is distinguishable from an empty one. QueryMode
+// keeps its wire presence: "" means the member was omitted, while "literal"
+// and "regex" are the admitted values. timeout_s is the required budget in
+// seconds.
 type WaitForRequest struct {
 	Reference      string
 	Query          string
 	HasQuery       bool
 	AbsentQuery    string
 	HasAbsentQuery bool
+	QueryMode      string
 	TimeoutSeconds int
 	Stable         bool
 	Full           bool
 	Image          bool
+}
+
+// Query mode values admitted on the wait_for wire. The empty string is the
+// omitted member and is interpreted as QueryModeLiteral.
+const (
+	QueryModeLiteral = "literal"
+	QueryModeRegex   = "regex"
+)
+
+// EffectiveQueryMode applies the literal default without changing the wire
+// presence of QueryMode. Direct engine calls, the strict decoder and the
+// canonical encoder share this check.
+func (r *WaitForRequest) EffectiveQueryMode() (string, *APIError) {
+	switch r.QueryMode {
+	case "", QueryModeLiteral:
+		return QueryModeLiteral, nil
+	case QueryModeRegex:
+		return QueryModeRegex, nil
+	default:
+		return "", Invalid("query_mode 必须是 literal 或 regex").
+			WithDetail("field", "query_mode")
+	}
 }
 
 // SnapRequest is snap(reference): one read-only image read of the display bound
@@ -654,15 +686,18 @@ func DecodeObserve(body []byte) (*ObserveRequest, *APIError) {
 		Image: wire.Image, WaitMS: wire.WaitMS}, nil
 }
 
-// DecodeWaitFor admits wait_for(reference, query, absent_query, timeout_s,
-// stable, full, image). timeout_s is the only required member besides
-// reference; every other condition is optional and an omitted condition is not
-// the same as an empty one. The former `timeout` name is an unknown member.
+// DecodeWaitFor admits wait_for(reference, query, absent_query, query_mode,
+// timeout_s, stable, full, image). timeout_s is the only required member
+// besides reference; every other condition is optional and an omitted
+// condition is not the same as an empty one. query_mode keeps its wire
+// presence: an omitted member is interpreted as literal. The former `timeout`
+// name is an unknown member.
 func DecodeWaitFor(body []byte) (*WaitForRequest, *APIError) {
 	var presence struct {
 		Reference      jsontext.Value `json:"reference"`
 		Query          jsontext.Value `json:"query"`
 		AbsentQuery    jsontext.Value `json:"absent_query"`
+		QueryMode      jsontext.Value `json:"query_mode"`
 		TimeoutSeconds jsontext.Value `json:"timeout_s"`
 		Stable         jsontext.Value `json:"stable"`
 		Full           jsontext.Value `json:"full"`
@@ -672,6 +707,7 @@ func DecodeWaitFor(body []byte) (*WaitForRequest, *APIError) {
 		Reference      string `json:"reference"`
 		Query          string `json:"query"`
 		AbsentQuery    string `json:"absent_query"`
+		QueryMode      string `json:"query_mode"`
 		TimeoutSeconds int    `json:"timeout_s"`
 		Stable         bool   `json:"stable"`
 		Full           bool   `json:"full"`
@@ -694,7 +730,8 @@ func DecodeWaitFor(body []byte) (*WaitForRequest, *APIError) {
 	}
 	if err := checkNulls(map[string]jsontext.Value{
 		"query": presence.Query, "absent_query": presence.AbsentQuery,
-		"stable": presence.Stable, "full": presence.Full, "image": presence.Image,
+		"query_mode": presence.QueryMode,
+		"stable":     presence.Stable, "full": presence.Full, "image": presence.Image,
 	}); err != nil {
 		return nil, err
 	}
@@ -708,14 +745,27 @@ func DecodeWaitFor(body []byte) (*WaitForRequest, *APIError) {
 		Reference: wire.Reference, TimeoutSeconds: wire.TimeoutSeconds,
 		Stable: wire.Stable, Full: wire.Full, Image: wire.Image,
 	}
+	if len(presence.QueryMode) > 0 {
+		switch wire.QueryMode {
+		case QueryModeLiteral, QueryModeRegex:
+			req.QueryMode = wire.QueryMode
+		default:
+			return nil, Invalid("query_mode 必须是 literal 或 regex").
+				WithDetail("field", "query_mode")
+		}
+	}
+	mode, apiErr := req.EffectiveQueryMode()
+	if apiErr != nil {
+		return nil, apiErr
+	}
 	if len(presence.Query) > 0 {
-		if apiErr := checkWaitQuery("query", wire.Query); apiErr != nil {
+		if apiErr := checkWaitQuery("query", wire.Query, mode); apiErr != nil {
 			return nil, apiErr
 		}
 		req.Query, req.HasQuery = wire.Query, true
 	}
 	if len(presence.AbsentQuery) > 0 {
-		if apiErr := checkWaitQuery("absent_query", wire.AbsentQuery); apiErr != nil {
+		if apiErr := checkWaitQuery("absent_query", wire.AbsentQuery, mode); apiErr != nil {
 			return nil, apiErr
 		}
 		req.AbsentQuery, req.HasAbsentQuery = wire.AbsentQuery, true
@@ -730,17 +780,110 @@ func DecodeWaitFor(body []byte) (*WaitForRequest, *APIError) {
 	return req, nil
 }
 
-// checkWaitQuery admits one literal condition. It is deliberately stricter than
-// the read-only inspection query: an all-whitespace condition can never be a
-// meaningful wait and is rejected before any device work.
-func checkWaitQuery(name, value string) *APIError {
+// checkWaitQuery admits one condition. It is deliberately stricter than the
+// read-only inspection query: an all-whitespace condition can never be a
+// meaningful wait and is rejected before any device work. Regex mode adds the
+// shared compile, width and program-size admission checks.
+func checkWaitQuery(name, value, mode string) *APIError {
 	if utf8.RuneCountInString(value) > MaxQueryRunes {
 		return Invalid(name+" 超过长度上限").WithDetail("limit", MaxQueryRunes)
 	}
 	if strings.TrimSpace(value) == "" {
 		return Invalid(name + " 不能为空或全空白")
 	}
+	if mode == QueryModeRegex {
+		if _, apiErr := CompileWaitQuery(name, value); apiErr != nil {
+			return apiErr
+		}
+	}
 	return nil
+}
+
+// CompileWaitQuery compiles one wait_for regex condition with the fixed
+// matching conventions: Unicode case-insensitive by default, Go RE2 syntax,
+// non-zero minimum width and a bounded compiled program. The returned error is
+// a controlled admission fact; it never echoes the pattern or the raw parser
+// error text.
+func CompileWaitQuery(name, pattern string) (*regexp.Regexp, *APIError) {
+	expression := "(?i)" + pattern
+	parsed, err := syntax.Parse(expression, syntax.Perl)
+	if err != nil {
+		var syntaxErr *syntax.Error
+		if errors.As(err, &syntaxErr) && syntaxErr.Code == syntax.ErrLarge {
+			return nil, Invalid(name+" 正则编译规模超过上限").
+				WithDetail("field", name).WithDetail("limit", MaxQueryRegexProgram)
+		}
+		return nil, Invalid(name+" 正则语法无效").WithDetail("field", name)
+	}
+	if regexCanMatchEmptyWidth(parsed) {
+		return nil, Invalid(name+" 正则最小匹配宽度必须大于 0").WithDetail("field", name)
+	}
+	program, err := syntax.Compile(parsed.Simplify())
+	if err != nil {
+		return nil, Invalid(name+" 正则语法无效").WithDetail("field", name)
+	}
+	if len(program.Inst) > MaxQueryRegexProgram {
+		return nil, Invalid(name+" 正则编译规模超过上限").
+			WithDetail("field", name).WithDetail("limit", MaxQueryRegexProgram)
+	}
+	compiled, err := regexp.Compile(expression)
+	if err != nil {
+		return nil, Invalid(name+" 正则语法无效").WithDetail("field", name)
+	}
+	return compiled, nil
+}
+
+// regexCanMatchEmptyWidth reports whether a match can consume no text. A
+// concatenation is empty only when every element is empty; an alternation is
+// empty when any branch is empty. The walk needs only a boolean, so nested
+// counted repetitions cannot overflow an instruction estimate.
+func regexCanMatchEmptyWidth(re *syntax.Regexp) bool {
+	if re == nil {
+		return true
+	}
+	switch re.Op {
+	case syntax.OpLiteral:
+		return len(re.Rune) == 0
+	case syntax.OpCharClass, syntax.OpAnyChar, syntax.OpAnyCharNotNL:
+		return false
+	case syntax.OpCapture:
+		if len(re.Sub) == 0 {
+			return true
+		}
+		return regexCanMatchEmptyWidth(re.Sub[0])
+	case syntax.OpConcat:
+		for _, sub := range re.Sub {
+			if !regexCanMatchEmptyWidth(sub) {
+				return false
+			}
+		}
+		return true
+	case syntax.OpAlternate:
+		for _, sub := range re.Sub {
+			if regexCanMatchEmptyWidth(sub) {
+				return true
+			}
+		}
+		return false
+	case syntax.OpPlus:
+		if len(re.Sub) == 0 {
+			return true
+		}
+		return regexCanMatchEmptyWidth(re.Sub[0])
+	case syntax.OpRepeat:
+		if re.Min == 0 {
+			return true
+		}
+		return len(re.Sub) > 0 && regexCanMatchEmptyWidth(re.Sub[0])
+	case syntax.OpQuest, syntax.OpStar, syntax.OpEmptyMatch,
+		syntax.OpBeginLine, syntax.OpEndLine, syntax.OpBeginText, syntax.OpEndText,
+		syntax.OpWordBoundary, syntax.OpNoWordBoundary:
+		return true
+	case syntax.OpNoMatch:
+		return false
+	default:
+		return true
+	}
 }
 
 // DecodeSnap admits snap(reference). The reference is required and keeps the

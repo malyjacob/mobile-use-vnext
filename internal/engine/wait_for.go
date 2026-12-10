@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"encoding/base64"
+	"regexp"
 	"time"
 
 	"github.com/malyjacob/mobile-use-vnext/internal/device"
@@ -78,8 +79,87 @@ type waitPublication struct {
 	matched []string
 }
 
-// WaitFor waits for a literal condition or a fixed stability gate on the current
-// ordinary work flow and then delivers one new observation.
+// waitMatcher is the immutable condition matcher of one wait. Literal mode
+// keeps the existing folded substring comparison; regex mode keeps one
+// compiled RE2 expression per supplied condition. The matcher is built once at
+// admission, before the work position, and is never mutated during the wait.
+type waitMatcher struct {
+	regex        bool
+	hasQuery     bool
+	hasAbsent    bool
+	foldedQuery  string
+	foldedAbsent string
+	queryRE      *regexp.Regexp
+	absentRE     *regexp.Regexp
+}
+
+// newWaitMatcher applies the mode and compiles regex conditions once. The
+// decoder already admitted the same expressions; this is the engine's defence
+// for direct callers.
+func newWaitMatcher(req *protocol.WaitForRequest) (*waitMatcher, *protocol.APIError) {
+	mode, apiErr := req.EffectiveQueryMode()
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	matcher := &waitMatcher{
+		regex:    mode == protocol.QueryModeRegex,
+		hasQuery: req.HasQuery, hasAbsent: req.HasAbsentQuery,
+	}
+	if !matcher.regex {
+		matcher.foldedQuery = foldText(req.Query)
+		matcher.foldedAbsent = foldText(req.AbsentQuery)
+		return matcher, nil
+	}
+	if req.HasQuery {
+		compiled, apiErr := protocol.CompileWaitQuery("query", req.Query)
+		if apiErr != nil {
+			return nil, apiErr
+		}
+		matcher.queryRE = compiled
+	}
+	if req.HasAbsentQuery {
+		compiled, apiErr := protocol.CompileWaitQuery("absent_query", req.AbsentQuery)
+		if apiErr != nil {
+			return nil, apiErr
+		}
+		matcher.absentRE = compiled
+	}
+	return matcher, nil
+}
+
+func (m *waitMatcher) queryMatches(tree *protocol.Tree) bool {
+	if m.regex {
+		return treeMatchesRegex(tree, m.queryRE)
+	}
+	return treeMatchesFolded(tree, m.foldedQuery)
+}
+
+func (m *waitMatcher) absentMatches(tree *protocol.Tree) bool {
+	if m.regex {
+		return treeMatchesRegex(tree, m.absentRE)
+	}
+	return treeMatchesFolded(tree, m.foldedAbsent)
+}
+
+// waitConditionsConflict reports the two conditions that name the same frame.
+// The raw equality is refused in both modes. Folding is only valid for literals:
+// it would rewrite regex escapes such as \D and \d into the same condition.
+func waitConditionsConflict(req *protocol.WaitForRequest) bool {
+	if !req.HasQuery || !req.HasAbsentQuery {
+		return false
+	}
+	if req.Query == req.AbsentQuery {
+		return true
+	}
+	mode, apiErr := req.EffectiveQueryMode()
+	if apiErr != nil || mode == protocol.QueryModeRegex {
+		return false
+	}
+	return foldText(req.Query) == foldText(req.AbsentQuery)
+}
+
+// WaitFor waits for a condition (literal or RE2) or a fixed stability gate on
+// the current ordinary work flow and then delivers one new observation.
 //
 // The waiting phase never publishes: it only samples the target display in
 // memory. The single commit point stays in publishTreeAttempt, so STOP, end, a
@@ -103,10 +183,15 @@ func (e *Engine) WaitFor(ctx context.Context, agent, p string,
 
 	// A condition and its own negation name the same frame. The wire-level
 	// equality is already refused by the decoder; the folded equality is the
-	// same contradiction written differently.
-	if req.HasQuery && req.HasAbsentQuery && foldText(req.Query) == foldText(req.AbsentQuery) {
+	// same contradiction written differently. Regex patterns are only compared
+	// literally because folding would rewrite their escapes.
+	if waitConditionsConflict(req) {
 		return e.finishObserveError(op, "admission",
 			protocol.Invalid("query 与 absent_query 是同一条件")), nil
+	}
+	matcher, matcherErr := newWaitMatcher(req)
+	if matcherErr != nil {
+		return e.finishObserveError(op, "admission", matcherErr), nil
 	}
 
 	timeout := time.Duration(req.TimeoutSeconds) * time.Second
@@ -126,7 +211,7 @@ func (e *Engine) WaitFor(ctx context.Context, agent, p string,
 		return e.finishObserveError(op, "wait", stoppedWaitError()), nil
 	}
 	run := &waitRun{stopReason: protocol.QualityStopNotSampled}
-	trigger, candidate, pollErr := e.pollWaitConditions(work, session, req, run,
+	trigger, candidate, pollErr := e.pollWaitConditions(work, session, req, matcher, run,
 		started.Add(timeout))
 	if pollErr != nil {
 		return e.finishObserveError(op, "wait", pollErr), nil
@@ -150,7 +235,7 @@ func (e *Engine) WaitFor(ctx context.Context, agent, p string,
 	}
 	captureCtx, captureCancel := context.WithTimeout(work.Ctx, waitCaptureReserve)
 	publication, captureErr := e.completeWaitCapture(captureCtx, work, session, candidate,
-		req, run, trigger, source, forceFull)
+		req, matcher, run, trigger, source, forceFull)
 	captureCancel()
 	// T2: the elapsed fact covers admission through publication, including the
 	// verification acquisition.
@@ -205,7 +290,7 @@ func (e *Engine) WaitFor(ctx context.Context, agent, p string,
 // last attempt failed returns a nil candidate, which the verification
 // acquisition re-reads exactly once.
 func (e *Engine) pollWaitConditions(work *workState, session *sessionState,
-	req *protocol.WaitForRequest, run *waitRun, deadline time.Time) (string, *waitFrame, *protocol.APIError) {
+	req *protocol.WaitForRequest, matcher *waitMatcher, run *waitRun, deadline time.Time) (string, *waitFrame, *protocol.APIError) {
 	policy := e.cfg.Wait
 	conditioned := req.HasQuery || req.HasAbsentQuery
 	if !conditioned && !req.Stable {
@@ -216,8 +301,6 @@ func (e *Engine) pollWaitConditions(work *workState, session *sessionState,
 		run.stopReason = protocol.QualityStopTimeout
 		return protocol.WaitTriggerTimeout, nil, nil
 	}
-	folded := foldText(req.Query)
-	foldedAbsent := foldText(req.AbsentQuery)
 	failStreak := 0
 	for {
 		if work.Ctx.Err() != nil || e.workRevoked(work) {
@@ -302,8 +385,8 @@ func (e *Engine) pollWaitConditions(work *workState, session *sessionState,
 		run.lastFrame = frame
 
 		readable := hasReadableContent(frame.tree)
-		queryHit := req.HasQuery && readable && treeMatchesFolded(frame.tree, folded)
-		absentHit := req.HasAbsentQuery && readable && !treeMatchesFolded(frame.tree, foldedAbsent)
+		queryHit := matcher.hasQuery && readable && matcher.queryMatches(frame.tree)
+		absentHit := matcher.hasAbsent && readable && !matcher.absentMatches(frame.tree)
 		stableHit := run.consecutive >= policy.StableFrames
 		switch {
 		case req.Stable && conditioned:
@@ -404,7 +487,8 @@ func (e *Engine) sampleWaitFrame(work *workState, session *sessionState,
 // sources share projectCapture and the single publishTreeAttempt commit gate.
 func (e *Engine) completeWaitCapture(ctx context.Context, work *workState,
 	session *sessionState, candidate *waitFrame, req *protocol.WaitForRequest,
-	run *waitRun, trigger string, source waitFrameSource, forceFull bool) (*waitPublication, *protocol.APIError) {
+	matcher *waitMatcher, run *waitRun, trigger string, source waitFrameSource,
+	forceFull bool) (*waitPublication, *protocol.APIError) {
 	const phase = "wait_for"
 	publication := &waitPublication{}
 	formatter := e.publicTimeFormatterSnapshot()
@@ -499,7 +583,7 @@ func (e *Engine) completeWaitCapture(ctx context.Context, work *workState,
 	if attempt.meta != nil && attempt.source.CapturedAt.Before(base) {
 		base = attempt.source.CapturedAt
 	}
-	publication.matched = waitMatched(tree.projection.Tree, req, trigger)
+	publication.matched = waitMatched(tree.projection.Tree, matcher, trigger)
 	public, _, publishErr := e.publishTreeAttempt(work, session, phase, tree, base,
 		treeSelection{forceFull: forceFull || req.Full}, status, image, publication.quality, nil)
 	e.logQuality(work.OperationID, phase, public, publication.quality)
@@ -631,13 +715,13 @@ func waitQualityOf(policy WaitPolicy, run *waitRun, source waitFrameSource) *pro
 // waitMatched reports which single-frame conditions hold on the published frame,
 // in the fixed public order. A temporal fact is never mixed in; the stability
 // result is expressed by observation.quality alone.
-func waitMatched(tree *protocol.Tree, req *protocol.WaitForRequest, trigger string) []string {
+func waitMatched(tree *protocol.Tree, matcher *waitMatcher, trigger string) []string {
 	var matched []string
 	if tree != nil && hasReadableContent(tree) {
-		if req.HasQuery && treeMatchesFolded(tree, foldText(req.Query)) {
+		if matcher.hasQuery && matcher.queryMatches(tree) {
 			matched = append(matched, protocol.WaitTriggerQuery)
 		}
-		if req.HasAbsentQuery && !treeMatchesFolded(tree, foldText(req.AbsentQuery)) {
+		if matcher.hasAbsent && !matcher.absentMatches(tree) {
 			matched = append(matched, protocol.WaitTriggerAbsentQuery)
 		}
 	}
@@ -647,8 +731,8 @@ func waitMatched(tree *protocol.Tree, req *protocol.WaitForRequest, trigger stri
 	return matched
 }
 
-// conditionHit reports whether one of the two literal conditions holds. The two
-// are independent observations, not complements of each other.
+// conditionHit reports whether one of the two conditions holds. The two are
+// independent observations, not complements of each other.
 func conditionHit(queryHit, absentHit bool) bool { return queryHit || absentHit }
 
 // waitConditionTrigger resolves the fixed priority of the two conditions.
@@ -711,6 +795,30 @@ func nodeMatchesFolded(node *protocol.Node, folded string) bool {
 	}
 	for _, child := range node.Children {
 		if nodeMatchesFolded(child, folded) {
+			return true
+		}
+	}
+	return false
+}
+
+// treeMatchesRegex is one unanchored RE2 search over the published labels,
+// values, hints and resources of a whole public tree.
+func treeMatchesRegex(tree *protocol.Tree, expression *regexp.Regexp) bool {
+	if tree == nil || expression == nil {
+		return false
+	}
+	return nodeMatchesRegex(tree.Root, expression)
+}
+
+func nodeMatchesRegex(node *protocol.Node, expression *regexp.Regexp) bool {
+	if node == nil {
+		return false
+	}
+	if nodeMatchesAnyField(node, expression.MatchString) {
+		return true
+	}
+	for _, child := range node.Children {
+		if nodeMatchesRegex(child, expression) {
 			return true
 		}
 	}

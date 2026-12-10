@@ -40,7 +40,7 @@ adb forward tcp:18881 tcp:18880
 adb forward tcp:18883 tcp:18882
 ```
 
-- **认证头**：两个入口均使用 `Authorization: Bearer <接入密钥>`；裸 HTTP 工具请求还必须携带 `X-Mobile-Use-Contract: 49`。
+- **认证头**：两个入口均使用 `Authorization: Bearer <接入密钥>`；裸 HTTP 工具请求还必须携带 `X-Mobile-Use-Contract: 50`。
 - **密钥轮换**：轮换后旧密钥立即失效，须从控制 App 复制新密钥并重新配置所有调用方，详见 [手机侧运维](phone-operations.md#6-凭据与轮换)。
 - **回环隔离**：服务仅监听 `127.0.0.1`，请保持宿主配置私有，不要将端口或凭据暴露到局域网或公网。
 
@@ -156,7 +156,7 @@ MCP 适配器提供三种结果表示模式，三者承载**完全相同的事�
 
 ```text
 Authorization: Bearer <接入密钥>
-X-Mobile-Use-Contract: 49
+X-Mobile-Use-Contract: 50
 Content-Type: application/json; charset=utf-8
 ```
 
@@ -164,7 +164,7 @@ Content-Type: application/json; charset=utf-8
 $accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
     Authorization           = "Bearer $accessToken"
-    'X-Mobile-Use-Contract' = '49'
+    'X-Mobile-Use-Contract' = '50'
 }
 Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
   -Headers $headers -ContentType 'application/json' -Body '{}'
@@ -246,6 +246,7 @@ Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
 ```json
 {"reference":"O4821_72","absent_query":"加载中","timeout_s":15}
 {"reference":"O4821_72","query":"完成","stable":true,"timeout_s":20}
+{"reference":"O4821_72","query":"第\\d+页","query_mode":"regex","timeout_s":15}
 {"reference":"O4821_72","timeout_s":5,"image":true}
 ```
 
@@ -260,6 +261,7 @@ $newOid = $wait.observation.id
 ```
 
 - **参数范围**：`timeout_s` 必填（1–40 秒，`stable=true` 时至少 2；旧 `timeout` 键按未知字段拒绝）；条件或稳定判据满足后**立即返回**，不跑满时长；等待期不发布中间帧，仅最终发布 1 个新 `O`。
+- **正则条件**：可选 `query_mode`（`literal`/`regex`，默认 `literal`）同时作用于 `query` 与 `absent_query`。`regex` 使用 Go RE2，逐字段、非锚定、默认忽略大小写；不支持 lookaround/backreference，零宽模式（`.*`/`a*`/`\b` 等）与超过 4096 条编译指令的模式在设备工作前返回 `422`。
 - **到期行为**：超时不是错误，只要终帧验证采集成功，仍发布新 `O`（`wait.trigger=timeout`，`wait.matched` 含 `timeout` 及终帧命中的条件）。
 - **`stable=true` 判据**：连续 3 帧内容摘要一致（至少跨越 1.2 秒），忽略坐标、`ref` 与无动作叶子文本（因此倒计时/进度条变化不影响稳态判断）；`query`/`absent_query` 仍匹配当前完整公开可见树。
 - **超时余量**：验证采集固定预留 35 秒，宿主工具超时按 `timeout_s <= host_timeout - 35s` 规划（默认 60 秒宿主建议 `timeout_s <= 25`）。
@@ -377,7 +379,7 @@ $act.act_watch.capture_to_observation_ms       # 采样结束到最终树确定
 $accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
     Authorization           = "Bearer $accessToken"
-    'X-Mobile-Use-Contract' = '49'
+    'X-Mobile-Use-Contract' = '50'
 }
 $start = Invoke-RestMethod http://127.0.0.1:18881/api/start -Method Post `
   -Headers $headers -ContentType 'application/json' -Body '{}'

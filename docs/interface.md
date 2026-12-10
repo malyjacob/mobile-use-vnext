@@ -8,7 +8,7 @@
 
 | 类别 | 端点 / 章节 | 说明 |
 | --- | --- | --- |
-| **全局规则** | [§1 接入约定](#1-接入约定) · [§2 结果分层与错误](#2-结果分层与错误) | 方法、认证、契约头 `49`、严格 JSON、结果对象与 HTTP 错误映射 |
+| **全局规则** | [§1 接入约定](#1-接入约定) · [§2 结果分层与错误](#2-结果分层与错误) | 方法、认证、契约头 `50`、严格 JSON、结果对象与 HTTP 错误映射 |
 | **会话控制** | [§3 `start`](#3-post-apistart) · [§4 `status`](#4-post-apistatus) · [§12 `keepalive`](#post-apikeepalive) · [§7 `end`](#7-post-apiend) | 会话创建、只读查询、租期显式覆盖与独立撤权收尾 |
 | **观察与等待** | [§5 `observe`](#5-post-apiobserve) · [§5.1 `snap`](#51-post-apisnap) · [§5.2 `watch`](#52-post-apiwatch) · [§14 `wait_for`](#14-post-apiwait_for) · [§12 `inspect`](#post-apiinspect) | 观察树与附图、只读单图、连续分镜采样、服务端条件等待与历史补看 |
 | **交互与系统** | [§6 `act`](#6-post-apiact) · [§12 `app`](#post-apiapp) · [§12 `shell`](#post-apishell) | 界面操作（6 种动作）、应用生命周期（7 种 kind）与受管命令 |
@@ -25,7 +25,7 @@
 | **HTTP 方法** | 全部业务端点只接受 `POST`（除 `GET /health`）；其他方法返回 `405`，错误码 `invalid_request` |
 | **身份认证** | `/api/*` 用 `agent_token`；`/v1/control/*` 用 `control_token`；`Authorization: Bearer <token>` |
 | **身份隔离** | `agent_token` 不能访问 `/v1/control/*`，`control_token` 不能访问 `/api/*`；越权返回 `401 unauthorized` |
-| **共同契约** | `/api/*` 必须带 `X-Mobile-Use-Contract: 49`（精确相等）；缺失或不等返回 `409 contract_mismatch` |
+| **共同契约** | `/api/*` 必须带 `X-Mobile-Use-Contract: 50`（精确相等）；缺失或不等返回 `409 contract_mismatch` |
 | **预分配 `P`** | `/api/*` 可带 `X-Mobile-Use-Operation: P…`；缺省由服务端分配；`status` 不使用该头 |
 | **请求体上限** | 必须为单个 JSON 对象：`start`/`status`/`end`/`wait_for` `16 KiB`；`observe`/`shell`/`sync` `32 KiB`；`snap`/`watch`/`inspect`/`keepalive`/`diagnose`/`app`/`stop` `8 KiB`；`act` `64 KiB`；`notify` `16 KiB` |
 | **响应头** | `Content-Type: application/json; charset=utf-8`，`Cache-Control: no-store` |
@@ -36,7 +36,7 @@
 
 基于 `encoding/json/v2` 与显式存在性检查，以下情况均以 `422 invalid_request` 拒绝：
 - 未知成员、重复成员名、大小写变体、尾随第二个 JSON 值、类型混用；
-- 必填字段缺失，或未声明 nullable 的字段传入显式 `null`（例如 `status.reference`、`observe` 的 `full`/`image`/`wait_ms`、`snap.reference`、`watch` 的 `reference`/`fps`/`frames`、`wait_for` 的 `query`/`absent_query`/`stable`/`full`/`image`、`act` 的 `image`/`auto_submit`/`submit_ref`/`modifiers`、`text`/`key` 的值等）；
+- 必填字段缺失，或未声明 nullable 的字段传入显式 `null`（例如 `status.reference`、`observe` 的 `full`/`image`/`wait_ms`、`snap.reference`、`watch` 的 `reference`/`fps`/`frames`、`wait_for` 的 `query`/`absent_query`/`query_mode`/`stable`/`full`/`image`、`act` 的 `image`/`auto_submit`/`submit_ref`/`modifiers`、`text`/`key` 的值等）；
 - 请求体为空、仅含空白或非 JSON 对象。
 
 ### 编号与自动观察点
@@ -454,7 +454,7 @@ app, shell, wait, watch, act_watch, notification, diagnosis, cleanup, error, rec
 ## 8. `POST /v1/control/sync`
 
 控制 App 每秒心跳同步接口，完整请求/响应示例及规则见 **[控制端协议 §2](control-protocol.md#2-心跳控制同步)**。核心要点：
-- 必填：`contract_version`（必须 `"49"`）、`app_instance_id`、`selected_mode`、`mode_generation`；App 应发 `app_version`/`mode_ready`/`stop_ready`/`notifications_enabled`/`background_running`，可选 `power_interactive`/`keyguard_locked`/`primary_display`/`display`/`display_lost`/`command_results`/`stop_pending`/`message_acks`/`utc_offset_minutes`（空闲校准，见控制端协议）。
+- 必填：`contract_version`（必须 `"50"`）、`app_instance_id`、`selected_mode`、`mode_generation`；App 应发 `app_version`/`mode_ready`/`stop_ready`/`notifications_enabled`/`background_running`，可选 `power_interactive`/`keyguard_locked`/`primary_display`/`display`/`display_lost`/`command_results`/`stop_pending`/`message_acks`/`utc_offset_minutes`（空闲校准，见控制端协议）。
 - 响应返回 `contract_version`、`service_instance_id`、`control`（单调 `revision`、`availability`、`session`、`work`、`last_work`、`cleanup`）、`commands`（每拍 ≤1 条显示命令）、`messages`（每拍 ≤8 条 / 32 KiB 正文）与条件性 `stop` 确认。
 
 ---
@@ -470,7 +470,7 @@ app, shell, wait, watch, act_watch, notification, diagnosis, cleanup, error, rec
 无认证探活端点，仅表明进程可应答（不代表设备就绪或准入开放）：
 
 ```json
-{"status":"ok","contract_version":"49","service_instance_id":"…","release_version":"0.65.0"}
+{"status":"ok","contract_version":"50","service_instance_id":"…","release_version":"0.66.0"}
 ```
 
 ---
@@ -759,6 +759,7 @@ app, shell, wait, watch, act_watch, notification, diagnosis, cleanup, error, rec
 ```json
 {"reference":"O1","query":"确定","timeout_s":15}
 {"reference":"O1","absent_query":"加载中","timeout_s":15}
+{"reference":"O1","query":"第\\d+页","query_mode":"regex","timeout_s":15}
 {"reference":"O1","stable":true,"timeout_s":5,"full":true,"image":true}
 ```
 
@@ -766,8 +767,9 @@ app, shell, wait, watch, act_watch, notification, diagnosis, cleanup, error, rec
 | --- | --- | --- | --- |
 | `reference` | 是 | `O…`/`P…`，≤64 | 原观察或原操作（传 `P` 强制 full） |
 | `timeout_s` | 是 | 整数 `1–40`（秒） | `stable=true` 时至少 `2`；旧 `timeout` 键按未知字段拒绝 |
-| `query` | 否 | 字符串 `1–256` 码点，非全空白 | 完整公开树（`label`/`value`/`hint`/`resource`）存在字面折叠子串命中 |
-| `absent_query` | 否 | 同上（不可与 `query` 字面或折叠后相同） | 帧具最小可读证据（除合成根外至少 1 非 `context` 内容节点）且整树无命中 |
+| `query` | 否 | 字符串 `1–256` 码点，非全空白 | 完整公开树（`label`/`value`/`hint`/`resource`）存在命中；`query_mode=literal` 为字面折叠子串，`query_mode=regex` 为 RE2 搜索 |
+| `absent_query` | 否 | 同上（不可与 `query` 字面相同；字面模式另不可折叠相同） | 帧具最小可读证据（除合成根外至少 1 非 `context` 内容节点）且整树无命中 |
+| `query_mode` | 否 | `"literal"` / `"regex"`，默认 `literal` | 同时作用于 `query` 与 `absent_query`；省略与显式 `literal` 等价。`regex` 的判据见下 |
 | `stable` | 否 | 布尔，默认 `false` | 连续 3 帧内容摘要相等（最小采样间隔 `600ms`，至少跨越 `1.2s`；摘要忽略 `bounds`/`ref` 与无动作叶 `label`/`value`/`hint`） |
 | `full` | 否 | 布尔，默认 `false` | `true` 强制本次发布 full |
 | `image` | 否 | 布尔，默认 `false` | 验证采集中附带一张图片（`matched` 与 `terminal_reuse` 复用原树帧） |
@@ -775,6 +777,9 @@ app, shell, wait, watch, act_watch, notification, diagnosis, cleanup, error, rec
 ### 条件与稳定判据
 
 - 命中条件与 `absent_query` 仅检索服务公布的 `reported_visible_with_context` 完整公开树（视口外与隐私抑制内容不参与；使用净化后 `label` 与完整源 `resource`）。
+- **正则模式**：`query_mode=regex` 时两个条件按 Go RE2 解释；逐字段（每个 `label` 段、`value`、`hint`、`resource`）非锚定搜索，`^`/`$` 默认锚定字段首尾（`(?m)` 可改为按行锚定，`(?s)` 可让 `.` 跨行）；编译时加 `(?i)`，默认忽略大小写，可用 `(?-i)` 覆盖。不支持 lookaround/backreference；`straße`↔`STRASSE` 这类多码点大小写展开不覆盖。
+- **正则准入**：语法错误、最小匹配宽度为 0（`.*`、`a*`、`^`、`$`、`\b` 等）或编译后超过 `4096` 条指令均在设备工作前返回 `422 invalid_request`；零宽元素可出现在整体宽度大于 0 的模式中（如 `^第\d+页$`）。错误只带受控消息与 `field`，规模超限另带 `limit`，不回显模式原文。
+- 正则模式的 `\D`/`\d` 等不同模式不做折叠等价检查；只有完全相同的原串被拒绝。`query_mode` 在无任何条件时被接受但不产生效果。
 - 退出分支固定为：`query`、`absent_query`、连续 3 帧稳定、`timeout` 到期、采样上限守卫（80 个有效帧）。
 
 ### 结果

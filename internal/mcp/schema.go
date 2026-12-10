@@ -155,7 +155,7 @@ var toolCatalog = []toolDefinition{
 	},
 	{
 		name:        "wait_for",
-		description: "Wait server-side for the UI tree of an active session (O/P) to match a condition or settle—use this instead of polling with observe. timeout_s is 1-40s (min 2s if stable=true; final verification may add up to ~35s). query (appears) or absent_query (disappears) matches text case-insensitively and triggers if either holds; stable=true requires 3 consecutive content-steady frames (combined with queries when both are given). Keep full=false by default. Succeeds whenever a new O is published, including trigger=timeout.",
+		description: "Wait server-side for the UI tree of an active session (O/P) to match a condition or settle—use this instead of polling with observe. timeout_s is 1-40s (min 2s if stable=true; final verification may add up to ~35s). query (appears) or absent_query (disappears) matches text case-insensitively and triggers if either holds; query_mode=regex treats both as RE2 patterns (per-field search; no lookaround/backreferences). stable=true requires 3 consecutive content-steady frames (combined with queries when both are given). Keep full=false by default. Succeeds whenever a new O is published, including trigger=timeout.",
 		schema: json.RawMessage(`{
   "type": "object",
   "properties": {
@@ -170,13 +170,19 @@ var toolCatalog = []toolDefinition{
       "type": "string",
       "minLength": 1,
       "maxLength": 256,
-      "description": "Non-blank text to wait for; must differ from absent_query."
+      "description": "Non-blank text or RE2 pattern to wait for; must differ from absent_query."
     },
     "absent_query": {
       "type": "string",
       "minLength": 1,
       "maxLength": 256,
-      "description": "Non-blank text to wait to disappear."
+      "description": "Non-blank text or RE2 pattern to wait to disappear."
+    },
+    "query_mode": {
+      "type": "string",
+      "enum": ["literal", "regex"],
+      "default": "literal",
+      "description": "Match mode for query/absent_query. regex uses RE2 (case-insensitive by default, per-field, no lookaround/backreferences; zero-width and oversized programs are rejected)."
     },
     "timeout_s": {
       "type": "integer",

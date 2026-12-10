@@ -35,7 +35,7 @@ flowchart TB
         ENG --> AND
     end
 
-    ICLI -->|HTTP + Bearer + Contract 49| HTTP
+    ICLI -->|HTTP + Bearer + Contract 50| HTTP
     UI <-->|/v1/control/sync & stop| HTTP
     App -.->|监督 stdin/stdout 回执| MCP
     App -.->|监督 & 桥接 Shizuku| SVC
@@ -169,7 +169,7 @@ stateDiagram-v2
 
 ### 条件等待（wait_for）
 
-`wait_for` 独占普通工作位等待 `query`、`absent_query` 或 `stable=true`（连续 3 帧内容摘要一致，最小采样间隔 `MinDwell=600ms`，至少跨越 1.2s，`MaxSamples=80`，`FrameTimeout=16s`），退出冻结 `wait.trigger` 后通过同一提交门禁复用命中帧、新鲜终帧（`CaptureMaxAge=15s`）或采集一次终帧发布 1 个新 `O`。`wait.matched` 仅评估最终发布帧上的单帧条件（`query`/`absent_query`/`timeout`）。
+`wait_for` 独占普通工作位等待 `query`、`absent_query` 或 `stable=true`（连续 3 帧内容摘要一致，最小采样间隔 `MinDwell=600ms`，至少跨越 1.2s，`MaxSamples=80`，`FrameTimeout=16s`），退出冻结 `wait.trigger` 后通过同一提交门禁复用命中帧、新鲜终帧（`CaptureMaxAge=15s`）或采集一次终帧发布 1 个新 `O`。`query`/`absent_query` 默认是字面折叠子串；可选 `query_mode=regex` 时按 Go RE2 在同样的公开字段上逐字段、非锚定匹配（默认 `(?i)`，编译期拒绝零宽与超过 4096 条指令的模式），字面路径不变。`wait.matched` 仅评估最终发布帧上的单帧条件（`query`/`absent_query`/`timeout`）。
 
 ### 只读截图（snap）
 
@@ -334,4 +334,4 @@ flowchart LR
 
 ### 发布
 
-版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.65.0` / 契约 `49` / versionCode `68`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。
+版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.66.0` / 契约 `50` / versionCode `69`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。

@@ -689,6 +689,7 @@ func prepareCall(service *client.Client, definition toolDefinition, body []byte)
 				HasQuery:       request.HasQuery,
 				AbsentQuery:    request.AbsentQuery,
 				HasAbsentQuery: request.HasAbsentQuery,
+				QueryMode:      request.QueryMode,
 				TimeoutSeconds: request.TimeoutSeconds,
 				Stable:         request.Stable,
 				Full:           request.Full,
