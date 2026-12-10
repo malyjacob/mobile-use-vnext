@@ -1,0 +1,346 @@
+﻿transport,tool,case,result,n,passed,p50_ms,p95_ms,min_ms,max_ms,median_response_bytes,facts
+api,act,tap calculator digit target=ref bubble=omit image=omit,returned,10,10,733.2,757.1,697.0,757.1,601,tree=delta×10; calculator digit readback=10/10
+api,app,claim calculator target=app,returned,3,3,896.9,912.6,509.8,912.6,3047,tree=full×3
+api,app,claim calculator target=task_id,returned,3,3,918.4,933.3,908.3,933.3,3047,tree=full×3
+api,app,close borrowed calculator allow_borrowed=True,returned,6,6,484.7,675.9,479.5,675.9,723,tree=full×6
+api,app,close owned calculator allow_borrowed=omit,returned,6,6,522.6,548.1,507.0,548.1,724,tree=full×6
+api,app,handoff calculator restore_foreground=omit target=app,returned,3,3,475.4,483.8,474.0,483.8,791,tree=full×3; app_restore=not_requested×3
+api,app,handoff calculator restore_foreground=omit target=task_id,returned,3,3,504.5,681.0,487.8,681.0,791,tree=full×3; app_restore=not_requested×3
+api,app,kill calculator allow_stop_playback=omit,returned,6,6,1848.4,1918.4,1825.0,1918.4,856,tree=full×6
+api,app,open calculator / first task,returned,6,6,1237.8,1257.7,1016.8,1257.7,2997,tree=full×6
+api,app,open calculator / reuse,returned,6,6,543.1,565.2,530.6,565.2,2995,tree=full×6
+api,app,query=omit,returned,1,1,2.1,2.1,2.1,2.1,6427,app_find_cache=hit×1
+api,app,query=计算器,returned,10,10,1.1,1513.0,0.9,1513.0,220,app_find_cache=unknown×1/hit×9
+api,app,scope=omit filter=omit reference=P,returned,1,1,21.9,21.9,21.9,21.9,332,
+api,app,scope=primary filter=com.android.settings reference=P,returned,1,1,53.2,53.2,53.2,53.2,210,
+api,app,scope=primary filter=omit reference=P,returned,1,1,31.2,31.2,31.2,31.2,921,
+api,app,scope=session filter=com.android.settings reference=P,returned,1,1,19.5,19.5,19.5,19.5,332,
+api,app,scope=session filter=omit reference=O,returned,1,1,19.6,19.6,19.6,19.6,332,
+api,app,scope=session filter=omit reference=P,returned,10,10,17.8,33.4,11.1,33.4,332,
+api,diagnose,reference=O,returned,1,1,1.4,1.4,1.4,1.4,236,
+api,diagnose,reference=P,returned,1,1,1.5,1.5,1.5,1.5,403,
+api,diagnose,reference=omit,returned,10,10,0.9,1.4,0.6,1.4,378,
+api,end,allow_borrowed=False / no borrowed reference=O,returned,1,1,3.3,3.3,3.3,3.3,540,
+api,end,allow_borrowed=False / no borrowed reference=P,returned,1,1,1.4,1.4,1.4,1.4,564,
+api,end,allow_borrowed=True / no borrowed reference=O,returned,1,1,1.3,1.3,1.3,1.3,538,
+api,end,allow_borrowed=True / no borrowed reference=P,returned,1,1,1.5,1.5,1.5,1.5,563,
+api,end,allow_borrowed=omit / no borrowed reference=O,returned,1,1,1.8,1.8,1.8,1.8,540,
+api,end,allow_borrowed=omit / no borrowed reference=P,returned,1,1,1.7,1.7,1.7,1.7,564,
+api,health,GET /health,returned,10,10,0.7,1.0,0.5,1.0,127,
+api,inspect,node/root,returned,1,1,1.4,1.4,1.4,1.4,5438,
+api,inspect,node/row,returned,1,1,0.8,0.8,0.8,0.8,487,
+api,inspect,paired query / settings,returned,12,12,0.9,3.2,0.6,3.2,363,
+api,inspect,query,returned,10,10,0.8,1.5,0.7,1.5,385,
+api,inspect,tree,returned,1,1,2.5,2.5,2.5,2.5,5501,
+api,keepalive,reference=O minutes=30,returned,1,1,2.3,2.3,2.3,2.3,282,
+api,keepalive,reference=P minutes=120,returned,1,1,1.4,1.4,1.4,1.4,281,
+api,keepalive,reference=P minutes=30,returned,10,10,0.8,1.1,0.7,1.1,282,
+api,keepalive,reference=P minutes=5,returned,1,1,2.2,2.2,2.2,2.2,282,
+api,keepalive,reference=P minutes=omit,returned,1,1,1.5,1.5,1.5,1.5,282,
+api,notify,text length=1,returned,1,1,2.1,2.1,2.1,2.1,151,
+api,notify,text length=4096,returned,1,1,4.0,4.0,4.0,4.0,151,
+api,notify,text length=54,returned,1,1,4.8,4.8,4.8,4.8,151,
+api,observe,full=False image=False,returned,1,1,58.4,58.4,58.4,58.4,554,tree=delta×1
+api,observe,full=False image=True,returned,1,1,247.9,247.9,247.9,247.9,55566,tree=delta×1
+api,observe,full=False image=omit,returned,1,1,84.8,84.8,84.8,84.8,552,tree=delta×1
+api,observe,full=True image=False,returned,1,1,90.2,90.2,90.2,90.2,2604,tree=full×1
+api,observe,full=True image=True,returned,1,1,284.2,284.2,284.2,284.2,57616,tree=full×1
+api,observe,full=True image=omit,returned,1,1,78.0,78.0,78.0,78.0,2604,tree=full×1
+api,observe,full=omit image=False,returned,1,1,81.0,81.0,81.0,81.0,552,tree=delta×1
+api,observe,full=omit image=True,returned,1,1,262.0,262.0,262.0,262.0,55566,tree=delta×1
+api,observe,full=omit image=omit,returned,10,10,49.8,89.4,31.4,89.4,554,tree=delta×10
+api,observe,paired O / no image,returned,12,12,55.0,109.6,32.3,109.6,533,tree=delta×10/full×2
+api,observe,reference=P,returned,1,1,83.3,83.3,83.3,83.3,2604,tree=full×1
+api,observe,wait_ms=0,returned,1,1,47.5,47.5,47.5,47.5,553,tree=delta×1
+api,observe,wait_ms=1000,returned,1,1,1094.1,1094.1,1094.1,1094.1,554,tree=delta×1
+api,observe,wait_ms=10000,returned,1,1,10062.7,10062.7,10062.7,10062.7,554,tree=delta×1
+api,observe,wait_ms=250,returned,1,1,311.7,311.7,311.7,311.7,554,tree=delta×1
+api,shell,root=False timeout_s=1 reference=O,returned,1,1,402.0,402.0,402.0,402.0,105,shell_end=exited×1
+api,shell,root=False timeout_s=1 reference=P / forced timeout,timeout,1,1,1243.6,1243.6,1243.6,1243.6,115,shell_end=timeout×1
+api,shell,root=False timeout_s=60 reference=O,returned,1,1,544.3,544.3,544.3,544.3,105,shell_end=exited×1
+api,shell,root=False timeout_s=900 reference=O,returned,1,1,433.9,433.9,433.9,433.9,105,shell_end=exited×1
+api,shell,root=False timeout_s=omit reference=P,returned,1,1,194.4,194.4,194.4,194.4,105,shell_end=exited×1
+api,shell,root=True timeout_s=omit reference=P,root_unavailable,1,1,1.3,1.3,1.3,1.3,194,
+api,shell,root=omit timeout_s=omit reference=P,returned,10,10,422.6,519.2,188.6,519.2,105,shell_end=exited×10
+api,snap,paired O / settings,returned,12,12,273.5,331.4,210.2,331.4,55149,
+api,snap,reference=O,returned,10,10,276.7,319.2,252.0,319.2,55149,
+api,snap,reference=P,returned,10,10,263.7,350.9,204.4,350.9,55149,
+api,start,"virtual display, first observation",returned,6,6,462.9,517.4,428.9,517.4,805,tree=full×6
+api,status,paired default,returned,20,20,1.1,3.2,0.6,7.4,272,
+api,status,reference=O,returned,1,1,1.0,1.0,1.0,1.0,295,
+api,status,reference=P,returned,21,21,1.0,1.7,0.6,1.7,282,
+api,status,reference=omit,returned,10,10,0.8,1.2,0.6,1.2,318,
+api,wait_for,absent_query hit,returned,1,1,109.8,109.8,109.8,109.8,630,tree=delta×1; trigger=absent_query×1
+api,wait_for,full=False / query hit,returned,1,1,103.6,103.6,103.6,103.6,614,tree=delta×1; trigger=query×1
+api,wait_for,full=True / query hit,returned,1,1,41.1,41.1,41.1,41.1,2665,tree=full×1; trigger=query×1
+api,wait_for,full=omit / query hit,returned,10,10,39.2,96.4,30.8,96.4,615,tree=delta×8/full×2; trigger=query×10
+api,wait_for,image=False / query hit,returned,1,1,43.2,43.2,43.2,43.2,615,tree=delta×1; trigger=query×1
+api,wait_for,image=True / query hit,returned,1,1,392.4,392.4,392.4,392.4,55628,tree=delta×1; trigger=query×1
+api,wait_for,image=omit / query hit,returned,1,1,105.1,105.1,105.1,105.1,615,tree=delta×1; trigger=query×1
+api,wait_for,query + absent_query (both hit),returned,1,1,97.4,97.4,97.4,97.4,630,tree=delta×1; trigger=query×1
+api,wait_for,reference=P / query hit,returned,1,1,37.5,37.5,37.5,37.5,2664,tree=full×1; trigger=query×1
+api,wait_for,stable alone,returned,1,1,1258.1,1258.1,1258.1,1258.1,594,tree=delta×1; trigger=stable×1
+api,wait_for,stable=False / query hit,returned,1,1,65.8,65.8,65.8,65.8,614,tree=delta×1; trigger=query×1
+api,wait_for,stable=True / query hit,returned,1,1,1256.1,1256.1,1256.1,1256.1,611,tree=delta×1; trigger=query×1
+api,wait_for,stable=omit / query hit,returned,1,1,128.2,128.2,128.2,128.2,616,tree=delta×1; trigger=query×1
+api,wait_for,timeout_s=1 / guaranteed miss,timeout,1,1,1062.8,1062.8,1062.8,1062.8,620,tree=delta×1; trigger=timeout×1
+api,wait_for,timeout_s=2 / guaranteed miss,timeout,1,1,2055.9,2055.9,2055.9,2055.9,616,tree=delta×1; trigger=timeout×1
+api,wait_for,timeout_s=40 / query hit,returned,1,1,34.1,34.1,34.1,34.1,614,tree=delta×1; trigger=query×1
+api,wait_for,timeout_s=5 / guaranteed miss,timeout,1,1,5028.7,5028.7,5028.7,5028.7,617,tree=delta×1; trigger=timeout×1
+api,watch,fps=2 frames=2 reference=O,returned,10,10,866.5,924.1,838.2,924.1,220634,captured=2×10; dropped=0×10
+mcp,act,key=0 modifiers=omit,returned,5,5,372.4,374.9,360.2,374.9,804,tree=delta×5
+mcp,act,key=1 modifiers=omit,returned,5,5,368.0,386.7,360.2,386.7,839,tree=delta×5
+mcp,act,key=2 modifiers=omit,returned,5,5,368.3,377.1,353.2,377.1,795,tree=delta×5
+mcp,act,key=3 modifiers=omit,returned,5,5,370.6,389.7,352.5,389.7,806,tree=full×1/delta×4
+mcp,act,key=4 modifiers=omit,returned,5,5,365.1,403.1,359.4,403.1,806,tree=delta×3/full×2
+mcp,act,key=5 modifiers=omit,returned,5,5,372.3,413.2,365.8,413.2,801,tree=delta×5
+mcp,act,key=6 modifiers=omit,returned,5,5,370.0,400.0,360.0,400.0,836,tree=delta×5
+mcp,act,key=7 modifiers=omit,returned,5,5,373.2,398.1,367.5,398.1,808,tree=delta×4/full×1
+mcp,act,key=8 modifiers=omit,returned,5,5,385.8,430.7,376.5,430.7,799,tree=delta×5
+mcp,act,key=9 modifiers=omit,returned,5,5,380.3,391.7,371.9,391.7,809,tree=delta×4/full×1
+mcp,act,"key=A modifiers=['ALT', 'META']",unsupported_key,5,5,2.1,2.6,1.8,2.6,705,
+mcp,act,"key=A modifiers=['ALT', 'SHIFT', 'META']",unsupported_key,5,5,2.2,3.4,2.0,3.4,705,
+mcp,act,"key=A modifiers=['ALT', 'SHIFT']",returned,5,5,549.7,574.5,541.2,574.5,780,tree=delta×4/full×1
+mcp,act,key=A modifiers=['ALT'],returned,5,5,547.4,559.4,525.2,559.4,893,tree=delta×4/full×1
+mcp,act,"key=A modifiers=['CTRL', 'ALT', 'META']",unsupported_key,5,5,3.3,5.1,1.8,5.1,705,
+mcp,act,"key=A modifiers=['CTRL', 'ALT', 'SHIFT', 'META']",unsupported_key,5,5,2.3,4.1,1.7,4.1,705,
+mcp,act,"key=A modifiers=['CTRL', 'ALT', 'SHIFT']",returned,5,5,542.7,550.2,531.3,550.2,849,tree=delta×5
+mcp,act,"key=A modifiers=['CTRL', 'ALT']",returned,5,5,535.4,545.1,531.9,545.1,810,tree=delta×5
+mcp,act,"key=A modifiers=['CTRL', 'META']",unsupported_key,5,5,2.2,2.8,1.7,2.8,705,
+mcp,act,"key=A modifiers=['CTRL', 'SHIFT', 'META']",unsupported_key,5,5,2.0,2.5,1.9,2.5,705,
+mcp,act,"key=A modifiers=['CTRL', 'SHIFT']",returned,5,5,546.2,561.1,533.9,561.1,780,tree=delta×4/full×1
+mcp,act,key=A modifiers=['CTRL'],returned,5,5,554.8,558.8,522.9,558.8,814,tree=delta×5
+mcp,act,key=A modifiers=['META'],unsupported_key,5,5,2.6,3.8,2.3,3.8,705,
+mcp,act,"key=A modifiers=['SHIFT', 'META']",unsupported_key,5,5,2.6,3.4,2.0,3.4,705,
+mcp,act,key=A modifiers=['SHIFT'],returned,5,5,354.0,391.1,346.1,391.1,780,tree=delta×5
+mcp,act,key=A modifiers=omit,returned,5,5,365.0,368.0,353.7,368.0,780,tree=delta×4/full×1
+mcp,act,key=APP_SWITCH modifiers=omit,unsupported_key,5,5,2.3,4.4,1.9,4.4,709,
+mcp,act,key=B modifiers=omit,returned,5,5,363.3,386.9,361.8,386.9,846,tree=delta×5
+mcp,act,key=BACK modifiers=omit,returned,5,5,560.0,576.1,555.1,576.1,765,tree=full×5
+mcp,act,key=C modifiers=omit,returned,5,5,357.6,427.9,336.3,427.9,780,tree=delta×5
+mcp,act,key=COPY modifiers=omit,returned,5,5,358.9,369.7,337.5,369.7,780,tree=delta×5
+mcp,act,key=CUT modifiers=omit,returned,5,5,390.4,439.2,375.8,439.2,833,tree=delta×5
+mcp,act,key=D modifiers=omit,returned,5,5,361.0,399.7,357.5,399.7,821,tree=delta×5
+mcp,act,key=DEL modifiers=omit,returned,5,5,373.6,391.4,359.0,391.4,773,tree=delta×4/full×1
+mcp,act,key=DPAD_CENTER modifiers=omit,returned,5,5,553.1,558.8,539.8,558.8,843,tree=delta×5
+mcp,act,key=DPAD_DOWN modifiers=omit,returned,5,5,359.0,412.8,350.8,412.8,788,tree=delta×5
+mcp,act,key=DPAD_LEFT modifiers=omit,returned,5,5,360.7,375.3,345.9,375.3,831,tree=delta×5
+mcp,act,key=DPAD_RIGHT modifiers=omit,returned,5,5,362.1,414.0,356.6,414.0,839,tree=delta×5
+mcp,act,key=DPAD_UP modifiers=omit,returned,5,5,364.1,400.6,348.3,400.6,819,tree=delta×5
+mcp,act,key=E modifiers=omit,returned,5,5,358.9,381.4,339.1,381.4,842,tree=delta×4/full×1
+mcp,act,key=ENTER modifiers=omit,returned,5,5,548.2,554.8,535.5,554.8,780,tree=delta×5
+mcp,act,key=ESCAPE modifiers=omit,returned,5,5,547.0,552.0,541.8,552.0,828,tree=delta×5
+mcp,act,key=F modifiers=omit,returned,5,5,357.1,383.5,341.9,383.5,813,tree=delta×5
+mcp,act,key=FORWARD_DEL modifiers=omit,returned,5,5,358.4,400.7,337.1,400.7,810,tree=delta×4/full×1
+mcp,act,key=G modifiers=omit,returned,5,5,362.9,379.7,343.8,379.7,845,tree=delta×4/full×1
+mcp,act,key=H modifiers=omit,returned,5,5,366.5,428.2,341.5,428.2,819,tree=delta×5
+mcp,act,key=HOME modifiers=omit,unsupported_key,5,5,2.4,2.8,2.3,2.8,709,
+mcp,act,key=I modifiers=omit,returned,5,5,368.6,399.7,356.0,399.7,839,tree=delta×5
+mcp,act,key=J modifiers=omit,returned,5,5,358.3,366.7,350.0,366.7,818,tree=delta×5
+mcp,act,key=K modifiers=omit,returned,5,5,369.6,395.7,356.0,395.7,780,tree=full×1/delta×4
+mcp,act,key=L modifiers=omit,returned,5,5,376.6,403.6,351.8,403.6,848,tree=full×1/delta×4
+mcp,act,key=M modifiers=omit,returned,5,5,359.7,386.3,357.2,386.3,814,tree=delta×5
+mcp,act,key=MENU modifiers=omit,returned,5,5,536.8,546.2,528.8,546.2,780,tree=delta×5
+mcp,act,key=MOVE_END modifiers=omit,returned,5,5,382.5,403.0,359.9,403.0,833,tree=delta×5
+mcp,act,key=MOVE_HOME modifiers=omit,returned,5,5,363.0,425.4,341.7,425.4,819,tree=delta×5
+mcp,act,key=N modifiers=omit,returned,5,5,363.3,380.4,351.9,380.4,843,tree=delta×5
+mcp,act,key=O modifiers=omit,returned,5,5,357.1,380.0,336.6,380.0,780,tree=delta×5
+mcp,act,key=P modifiers=omit,returned,5,5,365.6,366.7,344.4,366.7,832,tree=delta×4/full×1
+mcp,act,key=PAGE_DOWN modifiers=omit,returned,5,5,364.2,368.8,344.0,368.8,780,tree=delta×5
+mcp,act,key=PAGE_UP modifiers=omit,returned,5,5,357.4,365.0,349.9,365.0,844,tree=delta×5
+mcp,act,key=PASTE modifiers=omit,returned,5,5,364.8,386.7,355.1,386.7,808,tree=delta×5
+mcp,act,key=Q modifiers=omit,returned,5,5,358.8,369.9,356.8,369.9,850,tree=full×1/delta×4
+mcp,act,key=R modifiers=omit,returned,5,5,363.2,386.1,358.4,386.1,816,tree=delta×5
+mcp,act,key=S modifiers=omit,returned,5,5,363.5,377.4,341.0,377.4,851,tree=delta×4/full×1
+mcp,act,key=SEARCH modifiers=omit,returned,5,5,544.6,565.6,538.2,565.6,780,tree=delta×5
+mcp,act,key=SPACE modifiers=omit,returned,5,5,373.0,400.4,346.6,400.4,833,tree=delta×5
+mcp,act,key=T modifiers=omit,returned,5,5,363.3,421.8,355.8,421.8,780,tree=delta×5
+mcp,act,key=TAB modifiers=omit,returned,5,5,372.6,382.3,359.1,382.3,773,tree=delta×5
+mcp,act,key=U modifiers=omit,returned,5,5,371.3,382.3,338.1,382.3,838,tree=delta×4/full×1
+mcp,act,key=V modifiers=omit,returned,5,5,364.5,390.9,351.4,390.9,813,tree=delta×5
+mcp,act,key=W modifiers=omit,returned,5,5,361.6,391.4,337.6,391.4,851,tree=delta×4/full×1
+mcp,act,key=X modifiers=omit,returned,5,5,366.5,377.9,347.3,377.9,815,tree=delta×4/full×1
+mcp,act,key=Y modifiers=omit,returned,5,5,365.6,380.2,349.5,380.2,854,tree=delta×5
+mcp,act,key=Z modifiers=omit,returned,5,5,363.7,397.6,361.6,397.6,811,tree=delta×5
+mcp,act,long_press calculator backspace target=ref bubble=False,returned,9,9,1293.5,1342.8,1278.0,1342.8,803,tree=delta×9
+mcp,act,long_press calculator backspace target=ref bubble=True,returned,9,9,1319.5,1333.6,1294.1,1333.6,801,tree=delta×9
+mcp,act,long_press calculator backspace target=ref bubble=omit,returned,9,9,1303.2,1337.7,1277.0,1337.7,803,tree=delta×9
+mcp,act,long_press calculator backspace target=xy bubble=omit,returned,9,9,1310.3,1339.5,1293.5,1339.5,803,tree=delta×9
+mcp,act,scroll calculator long expression direction=left amount=step / horizontal container,effect=unknown,5,0,1341.6,1382.8,1326.4,1382.8,808,tree=delta×5; effect=unknown×5
+mcp,act,scroll calculator long expression direction=right amount=step / horizontal container,effect=unknown,5,0,1351.3,1374.8,1318.1,1374.8,809,tree=delta×5; effect=unknown×5
+mcp,act,scroll settings direction=down amount=full container=ref,returned,8,8,1484.6,1496.6,1457.2,1496.6,1589,tree=delta×6/full×2; effect=observed×8
+mcp,act,scroll settings direction=down amount=half container=ref,returned,8,8,1632.0,1645.9,1608.7,1645.9,1515,tree=delta×7/full×1; effect=observed×8
+mcp,act,scroll settings direction=down amount=omit container=ref,returned,8,8,1580.3,1606.7,1547.5,1606.7,1734,tree=delta×5/full×3; effect=observed×8
+mcp,act,scroll settings direction=down amount=page container=ref,returned,8,8,1587.1,1595.9,1575.6,1595.9,1807,tree=full×3/delta×5; effect=observed×8
+mcp,act,scroll settings direction=down amount=step container=ref,returned,8,8,1686.3,1702.4,1643.4,1702.4,1557,tree=delta×8; effect=observed×8
+mcp,act,scroll settings direction=down amount=step container=xy,returned,7,7,1693.9,1701.1,1678.1,1701.1,1553,tree=delta×7; effect=observed×7
+mcp,act,scroll settings direction=left amount=step / vertical container,unsupported_node_action,8,8,5.8,8.1,2.4,8.1,1244,
+mcp,act,scroll settings direction=right amount=step / vertical container,unsupported_node_action,8,8,3.8,8.5,1.9,8.5,1244,
+mcp,act,scroll settings direction=up amount=full container=ref,returned,8,8,1475.5,1500.1,1451.4,1500.1,796,tree=delta×8; effect=observed×8
+mcp,act,scroll settings direction=up amount=half container=ref,returned,8,8,1445.4,1692.4,1423.4,1692.4,796,tree=delta×8; effect=observed×8
+mcp,act,scroll settings direction=up amount=omit container=ref,returned,8,8,1600.1,1618.4,1536.9,1618.4,796,tree=delta×8; effect=observed×8
+mcp,act,scroll settings direction=up amount=page container=ref,returned,8,8,1586.9,1600.9,1576.9,1600.9,796,tree=delta×8; effect=observed×8
+mcp,act,scroll settings direction=up amount=step container=ref,returned,8,8,1515.7,1529.3,1502.1,1529.3,796,tree=delta×8; effect=observed×8
+mcp,act,scroll settings direction=up amount=step container=xy,returned,7,7,1515.1,1525.4,1493.6,1525.4,796,tree=delta×7; effect=observed×7
+mcp,act,swipe settings duration_ms=2000,returned,1,1,3185.4,3185.4,3185.4,3185.4,1618,tree=delta×1
+mcp,act,swipe settings duration_ms=2000 / paced setup,returned,7,7,3177.8,3202.2,3162.5,3202.2,1508,tree=delta×7
+mcp,act,swipe settings duration_ms=300,target_changed,1,0,263.3,263.3,263.3,263.3,1967,tree=delta×1
+mcp,act,swipe settings duration_ms=300 / paced setup,returned,7,7,1465.2,1499.6,1121.2,1499.6,1513,tree=full×1/delta×6
+mcp,act,swipe settings duration_ms=50,returned,1,1,1227.6,1227.6,1227.6,1227.6,759,tree=delta×1
+mcp,act,swipe settings duration_ms=50 / paced setup,returned,5,5,1234.3,1248.0,1022.0,1248.0,2486,tree=full×5
+mcp,act,swipe settings duration_ms=50 / paced setup,target_changed,2,0,294.3,302.2,286.4,302.2,3195,tree=full×2
+mcp,act,swipe settings duration_ms=800,target_changed,1,0,271.2,271.2,271.2,271.2,3287,tree=full×1
+mcp,act,swipe settings duration_ms=800 / paced setup,returned,7,7,1976.2,2013.8,1962.0,2013.8,1440,tree=delta×7
+mcp,act,swipe settings duration_ms=omit,returned,1,1,1457.6,1457.6,1457.6,1457.6,1508,tree=delta×1
+mcp,act,swipe settings duration_ms=omit / paced setup,returned,7,7,1470.6,1490.9,1461.0,1490.9,1514,tree=full×3/delta×4
+mcp,act,tap calculator digit target=ref bubble=False image=False,returned,9,9,731.3,959.4,690.3,959.4,768,tree=delta×9; calculator digit readback=9/9
+mcp,act,tap calculator digit target=ref bubble=True image=False,returned,9,9,747.8,977.4,710.0,977.4,767,tree=delta×9; calculator digit readback=9/9
+mcp,act,tap calculator digit target=ref bubble=omit image=False,returned,9,9,721.5,959.9,691.9,959.9,768,tree=delta×9; calculator digit readback=9/9
+mcp,act,tap calculator digit target=ref bubble=omit image=True,returned,9,9,1008.4,1242.1,918.1,1242.1,44920,tree=delta×9; calculator digit readback=9/9
+mcp,act,tap calculator digit target=ref bubble=omit image=omit,returned,9,9,909.7,988.3,668.9,988.3,768,tree=delta×9; calculator digit readback=9/9
+mcp,act,tap calculator digit target=xy bubble=omit image=False,returned,9,9,726.3,899.5,698.4,899.5,768,tree=delta×9; calculator digit readback=9/9
+mcp,act,text calculator auto_submit=False / clear field,returned,6,6,457.8,466.6,439.9,466.6,768,tree=delta×6
+mcp,act,text calculator auto_submit=False / explicit button only validated,returned,6,6,448.0,513.3,403.4,513.3,786,tree=delta×6
+mcp,act,text calculator target=ref auto_submit=False submit_ref=omit,returned,8,8,440.1,462.7,412.4,462.7,779,tree=delta×8
+mcp,act,text calculator target=ref auto_submit=True submit_ref=button,returned,8,8,858.7,885.5,809.2,885.5,833,tree=delta×8
+mcp,act,text calculator target=ref auto_submit=True submit_ref=enter_key,returned,8,8,664.7,686.3,630.6,686.3,833,tree=delta×8
+mcp,act,text calculator target=ref auto_submit=True submit_ref=omit,returned,16,16,660.9,731.9,598.8,731.9,825,tree=delta×16
+mcp,act,text calculator target=ref auto_submit=omit submit_ref=omit,returned,8,8,756.5,797.3,696.1,797.3,852,tree=delta×8
+mcp,act,text calculator target=xy auto_submit=False submit_ref=omit,returned,8,8,540.8,573.8,514.4,573.8,779,tree=delta×8
+mcp,app,claim calculator target=app,returned,14,14,583.0,1134.6,529.5,1134.6,3234,tree=full×14
+mcp,app,claim calculator target=task_id,returned,13,13,769.5,1151.0,515.4,1151.0,3234,tree=full×13
+mcp,app,close borrowed calculator allow_borrowed=False,close_refused_borrowed,27,27,5.6,7.8,4.5,8.0,793,
+mcp,app,close borrowed calculator allow_borrowed=True,returned,23,23,1112.5,1341.9,503.6,1344.5,2936,tree=full×23
+mcp,app,close borrowed calculator allow_borrowed=omit,close_refused_borrowed,27,27,6.3,9.1,4.6,9.5,793,
+mcp,app,close calculator task_id,returned,3,3,1127.4,1143.6,594.4,1143.6,2937,tree=full×3
+mcp,app,close owned calculator allow_borrowed=False,returned,5,5,1138.6,1541.9,534.9,1541.9,2957,tree=full×5
+mcp,app,close owned calculator allow_borrowed=True,returned,5,5,1153.9,1188.0,542.7,1188.0,2957,tree=full×5
+mcp,app,close owned calculator allow_borrowed=omit,returned,5,5,1166.7,1193.7,1134.3,1193.7,2957,tree=full×5
+mcp,app,empty query result,returned,10,10,2.1,1754.2,1.4,1754.2,354,app_find_cache=unknown×1/hit×9
+mcp,app,explicit empty query,returned,10,10,2.6,3.5,2.1,3.5,6616,app_find_cache=hit×10
+mcp,app,handoff calculator restore_foreground=False target=app,returned,4,4,544.9,793.1,535.7,793.1,3003,tree=full×4; app_restore=not_requested×4
+mcp,app,handoff calculator restore_foreground=False target=task_id,returned,5,5,556.0,977.3,531.2,977.3,3002,tree=full×5; app_restore=not_requested×5
+mcp,app,handoff calculator restore_foreground=True target=app,returned,5,5,2578.4,2588.3,2553.1,2588.3,3008,tree=full×5; app_restore=confirmed×5
+mcp,app,handoff calculator restore_foreground=True target=task_id,returned,4,4,2570.8,2605.6,2551.5,2605.6,3007,tree=full×4; app_restore=confirmed×4
+mcp,app,handoff calculator restore_foreground=omit target=app,returned,5,5,521.1,727.2,505.7,727.2,3002,tree=full×5; app_restore=not_requested×5
+mcp,app,handoff calculator restore_foreground=omit target=task_id,returned,4,4,526.3,1116.1,507.1,1116.1,3003,tree=full×4; app_restore=not_requested×4
+mcp,app,kill calculator allow_stop_playback=False,returned,9,9,1768.7,1810.8,1713.6,1810.8,3066,tree=full×9
+mcp,app,kill calculator allow_stop_playback=True,returned,9,9,1729.7,1775.3,1683.4,1775.3,3067,tree=full×9
+mcp,app,kill calculator allow_stop_playback=omit,returned,9,9,1871.2,1934.9,1805.4,1934.9,3066,tree=full×9
+mcp,app,kill calculator task_id,returned,3,3,1888.1,1914.8,1873.1,1914.8,3092,tree=full×3
+mcp,app,open calculator / first task,returned,9,9,1240.9,1259.5,1230.9,1259.5,3183,tree=full×9
+mcp,app,open calculator / reuse,returned,9,9,545.3,549.8,525.2,549.8,3179,tree=full×9
+mcp,app,open settings / first task,returned,9,9,1569.7,1620.9,1529.5,1620.9,2939,tree=full×9
+mcp,end,allow_borrowed=False / borrowed protection,end_refused_borrowed,27,27,1.9,3.2,1.4,8.3,1391,
+mcp,end,allow_borrowed=False / no borrowed reference=P,returned,1,1,3.1,3.1,3.1,3.1,707,
+mcp,end,allow_borrowed=True / no borrowed reference=P,returned,2,2,3.3,4.0,2.5,4.0,705,
+mcp,end,allow_borrowed=True / with borrowed,returned,4,4,2.5,2.9,1.9,2.9,705,
+mcp,end,allow_borrowed=omit / borrowed protection,end_refused_borrowed,27,27,2.2,3.4,1.3,5.2,1391,
+mcp,end,allow_borrowed=omit / no borrowed reference=P,returned,2,2,3.5,4.3,2.6,4.3,705,
+mcp,inspect,paired query / settings,returned,12,12,2.1,5.2,1.5,5.2,574,
+mcp,inspect,result-mode both,returned,6,6,2.8,4.8,1.9,4.8,976,
+mcp,inspect,result-mode structured,returned,6,6,2.3,12.2,1.8,12.2,591,
+mcp,inspect,result-mode text,returned,6,6,3.8,6.2,1.8,6.2,575,
+mcp,notify,text length=1,returned,1,1,3.3,3.3,3.3,3.3,338,
+mcp,notify,text length=4096,returned,1,1,3.6,3.6,3.6,3.6,338,
+mcp,notify,text length=54,returned,1,1,7.9,7.9,7.9,7.9,338,
+mcp,observe,paired O / no image,returned,12,12,73.9,108.5,29.1,108.5,721,tree=delta×12
+mcp,observe,result-mode both,returned,6,6,101.6,122.3,76.2,122.3,4251,tree=full×6
+mcp,observe,result-mode structured,returned,6,6,85.0,109.0,75.7,109.0,3147,tree=full×6
+mcp,observe,result-mode text,returned,6,6,46.5,51.0,44.4,51.0,1294,
+mcp,rpc:initialize,initialize 2025-11-25,returned,20,20,1.5,2.2,0.9,2.2,4922,
+mcp,rpc:server/discover,server/discover,returned,20,20,1.6,2.3,1.1,2.9,5016,
+mcp,rpc:tools/list,tools/list (modern headers),returned,20,20,2.2,3.6,1.4,4.3,20143,
+mcp,shell,command / exit 0,returned,6,6,211.2,338.7,207.2,338.7,339,shell_end=exited×6
+mcp,shell,command / exit 7,returned,6,6,191.2,200.2,188.9,200.2,339,shell_end=exited×6
+mcp,snap,paired O / settings,returned,12,12,246.9,311.9,208.0,311.9,55375,
+mcp,snap,result-mode both,returned,6,6,294.8,326.8,248.2,326.8,51840,
+mcp,snap,result-mode structured,returned,6,6,267.6,284.9,209.9,284.9,51715,
+mcp,snap,result-mode text,returned,6,6,255.6,313.1,223.0,313.1,51601,
+mcp,start,"virtual display, first observation",returned,9,9,488.2,686.8,437.0,686.8,948,tree=full×9
+mcp,status,paired default,returned,20,20,2.2,5.7,1.1,6.6,483,
+mcp,status,reference=P,returned,20,20,2.1,4.6,1.3,4.8,493,
+mcp,status,result-mode both,returned,6,6,1.6,2.9,1.3,2.9,693,
+mcp,status,result-mode structured,returned,6,6,2.5,2.8,1.9,2.8,484,
+mcp,status,result-mode text,returned,6,6,2.2,3.1,1.9,3.1,399,
+mcp,wait_for,timeout_s=40 / query hit,returned,20,20,95.1,116.3,38.8,133.0,782,tree=delta×19/full×1; trigger=query×20
+mcp,watch,fps=0.5 frames=12 reference=O,returned,2,2,22358.4,22383.5,22333.4,22383.5,370768,captured=12×2; dropped=0×2
+mcp,watch,fps=0.5 frames=2 reference=O,returned,6,6,2396.5,2417.4,2368.2,2417.4,251896,captured=2×6; dropped=0×6
+mcp,watch,fps=1 frames=2 reference=O,returned,6,6,1353.0,1394.3,1309.2,1394.3,251894,captured=2×6; dropped=0×6
+mcp,watch,fps=1 frames=6 reference=O,returned,6,6,5372.6,5407.4,5361.8,5407.4,290422,captured=6×6; dropped=0×6
+mcp,watch,fps=2 frames=10 reference=O,returned,3,3,4889.2,4890.2,4887.3,4890.2,393515,captured=10×3; dropped=0×3
+mcp,watch,fps=2 frames=11 reference=O,returned,3,3,5357.6,5367.5,5329.7,5367.5,346796,captured=11×3; dropped=0×3
+mcp,watch,fps=2 frames=12 reference=O,returned,3,3,5913.9,5940.4,5881.9,5940.4,370757,captured=12×3; dropped=0×3
+mcp,watch,fps=2 frames=2 reference=O,returned,6,6,864.8,909.3,851.0,909.3,251892,captured=2×6; dropped=0×6
+mcp,watch,fps=2 frames=2 reference=P,returned,6,6,901.5,976.0,871.2,976.0,251892,captured=2×6; dropped=0×6
+mcp,watch,fps=2 frames=3 reference=O,returned,3,3,1373.3,1401.8,1369.4,1401.8,243214,captured=3×3; dropped=0×3
+mcp,watch,fps=2 frames=4 reference=O,returned,3,3,1862.4,1880.4,1858.8,1880.4,217079,captured=4×3; dropped=0×3
+mcp,watch,fps=2 frames=5 reference=O,returned,3,3,2364.1,2366.7,2321.1,2366.7,251992,captured=5×3; dropped=0×3
+mcp,watch,fps=2 frames=6 reference=O,returned,6,6,2883.1,2935.9,2854.5,2935.9,290421,captured=6×6; dropped=0×6
+mcp,watch,fps=2 frames=7 reference=O,returned,3,3,3385.8,3398.6,3324.9,3398.6,349118,captured=7×3; dropped=0×3
+mcp,watch,fps=2 frames=8 reference=O,returned,3,3,3883.8,3951.9,3863.2,3951.9,385951,captured=8×3; dropped=0×3
+mcp,watch,fps=2 frames=9 reference=O,returned,3,3,4371.1,4435.3,4367.1,4435.3,362820,captured=9×3; dropped=0×3
+mcp,watch,fps=2 frames=omit reference=O,returned,6,6,2907.4,2956.6,2795.6,2956.6,290421,captured=6×6; dropped=0×6
+mcp,watch,fps=omit frames=2 reference=O,returned,6,6,1410.1,1454.4,1346.7,1454.4,251894,captured=2×6; dropped=0×6
+mcp,watch,fps=omit frames=omit reference=O,returned,6,6,5387.2,5412.5,5348.7,5412.5,290422,captured=6×6; dropped=0×6
+mcp (compatible HTTP),app,query=omit,returned,12,12,3.6,1572.9,1.8,1572.9,6497,
+mcp (compatible HTTP),app,query=计算器,returned,12,12,2.8,4.7,1.5,4.7,290,
+mcp (compatible HTTP),app,scope=omit filter=omit reference=P,returned,12,12,22.4,45.7,16.1,45.7,402,
+mcp (compatible HTTP),app,scope=primary filter=com.android.settings reference=P,returned,12,12,26.9,41.6,17.8,41.6,280,
+mcp (compatible HTTP),app,scope=primary filter=omit reference=P,returned,12,12,27.4,43.9,15.6,43.9,991,
+mcp (compatible HTTP),app,scope=session filter=com.android.settings reference=P,returned,12,12,21.5,39.7,15.1,39.7,402,
+mcp (compatible HTTP),app,scope=session filter=omit reference=O,returned,12,12,19.1,31.1,15.6,31.1,402,
+mcp (compatible HTTP),app,scope=session filter=omit reference=P,returned,12,12,20.4,36.1,16.0,36.1,402,
+mcp (compatible HTTP),diagnose,reference=O,returned,12,12,2.2,4.6,1.5,4.6,329,
+mcp (compatible HTTP),diagnose,reference=P,returned,12,12,2.1,5.0,1.4,5.0,471,
+mcp (compatible HTTP),diagnose,reference=omit,returned,12,12,2.2,3.2,1.2,3.2,819,
+mcp (compatible HTTP),inspect,node/root,returned,12,12,4.0,7.1,2.7,7.1,5509,
+mcp (compatible HTTP),inspect,node/row,returned,12,12,3.5,5.0,1.6,5.0,557,
+mcp (compatible HTTP),inspect,query,returned,12,12,2.1,8.2,1.4,8.2,455,
+mcp (compatible HTTP),inspect,tree,returned,12,12,3.9,9.8,2.0,9.8,5571,
+mcp (compatible HTTP),keepalive,reference=O minutes=30,returned,12,12,1.9,5.2,1.2,5.2,327,
+mcp (compatible HTTP),keepalive,reference=P minutes=120,returned,12,12,2.0,5.2,1.2,5.2,327,
+mcp (compatible HTTP),keepalive,reference=P minutes=30,returned,12,12,2.2,4.4,1.4,4.4,327,
+mcp (compatible HTTP),keepalive,reference=P minutes=5,returned,12,12,2.8,7.4,1.8,7.4,327,
+mcp (compatible HTTP),keepalive,reference=P minutes=omit,returned,12,12,2.3,4.7,1.6,4.7,327,
+mcp (compatible HTTP),observe,full=False image=False,returned,12,12,73.9,98.0,31.7,98.0,600,tree=delta×12
+mcp (compatible HTTP),observe,full=False image=True,returned,12,12,262.3,285.3,192.8,285.3,55649,tree=delta×12
+mcp (compatible HTTP),observe,full=False image=omit,returned,12,12,73.8,113.7,48.3,113.7,600,tree=delta×12
+mcp (compatible HTTP),observe,full=True image=False,returned,12,12,68.8,87.7,28.7,87.7,2650,tree=full×12
+mcp (compatible HTTP),observe,full=True image=True,returned,12,12,269.1,305.7,234.1,305.7,57700,tree=full×12
+mcp (compatible HTTP),observe,full=True image=omit,returned,12,12,53.2,92.0,36.4,92.0,2650,tree=full×12
+mcp (compatible HTTP),observe,full=omit image=False,returned,12,12,52.9,95.4,37.9,95.4,600,tree=delta×12
+mcp (compatible HTTP),observe,full=omit image=True,returned,12,12,261.3,295.5,211.6,295.5,55650,tree=delta×12
+mcp (compatible HTTP),observe,full=omit image=omit,returned,12,12,83.1,99.2,28.7,99.2,600,tree=delta×12
+mcp (compatible HTTP),observe,reference=P,returned,12,12,80.9,89.2,35.9,89.2,2650,tree=full×12
+mcp (compatible HTTP),observe,wait_ms=0,returned,12,12,59.5,99.0,46.7,99.0,600,tree=delta×12
+mcp (compatible HTTP),observe,wait_ms=1000,returned,12,12,1064.1,1109.0,1047.3,1109.0,600,tree=delta×12
+mcp (compatible HTTP),observe,wait_ms=10000,returned,3,3,10073.6,10105.5,10069.9,10105.5,596,tree=delta×3
+mcp (compatible HTTP),observe,wait_ms=250,returned,12,12,308.2,343.6,294.3,343.6,600,tree=delta×12
+mcp (compatible HTTP),shell,root=False timeout_s=1 reference=O,returned,12,12,370.8,536.3,198.3,536.3,226,shell_end=exited×12
+mcp (compatible HTTP),shell,root=False timeout_s=1 reference=P / forced timeout,timeout,12,12,1244.9,1361.9,1213.2,1361.9,236,shell_end=timeout×12
+mcp (compatible HTTP),shell,root=False timeout_s=60 reference=O,returned,12,12,407.7,580.1,183.4,580.1,226,shell_end=exited×12
+mcp (compatible HTTP),shell,root=False timeout_s=900 reference=O,returned,12,12,411.2,558.9,178.8,558.9,226,shell_end=exited×12
+mcp (compatible HTTP),shell,root=False timeout_s=omit reference=P,returned,12,12,410.3,560.1,176.9,560.1,226,shell_end=exited×12
+mcp (compatible HTTP),shell,root=True timeout_s=omit reference=P,root_unavailable,12,12,2.0,7.7,1.2,7.7,511,
+mcp (compatible HTTP),shell,root=omit timeout_s=omit reference=P,returned,12,12,401.3,557.4,181.8,557.4,226,shell_end=exited×12
+mcp (compatible HTTP),snap,reference=O,returned,12,12,280.3,327.5,211.8,327.5,55257,
+mcp (compatible HTTP),snap,reference=P,returned,12,12,265.9,327.1,215.6,327.1,55257,
+mcp (compatible HTTP),status,reference=O,returned,12,12,2.1,3.6,1.3,3.6,364,
+mcp (compatible HTTP),status,reference=omit,returned,12,12,1.9,3.6,1.4,3.6,362,
+mcp (compatible HTTP),wait_for,absent_query hit,returned,12,12,97.6,134.9,35.0,134.9,675,tree=delta×12; trigger=absent_query×12
+mcp (compatible HTTP),wait_for,full=False / query hit,returned,12,12,51.2,122.5,33.2,122.5,661,tree=delta×12; trigger=query×12
+mcp (compatible HTTP),wait_for,full=True / query hit,returned,12,12,94.6,125.2,61.3,125.2,2711,tree=full×12; trigger=query×12
+mcp (compatible HTTP),wait_for,full=omit / query hit,returned,12,12,72.1,149.1,33.6,149.1,660,tree=delta×12; trigger=query×12
+mcp (compatible HTTP),wait_for,image=False / query hit,returned,12,12,68.0,146.3,35.0,146.3,661,tree=delta×12; trigger=query×12
+mcp (compatible HTTP),wait_for,image=True / query hit,returned,12,12,350.6,408.4,267.6,408.4,55712,tree=delta×11/full×1; trigger=query×12
+mcp (compatible HTTP),wait_for,image=omit / query hit,returned,12,12,71.6,119.9,33.8,119.9,661,tree=delta×12; trigger=query×12
+mcp (compatible HTTP),wait_for,query + absent_query (both hit),returned,12,12,48.5,125.9,30.2,125.9,676,tree=delta×12; trigger=query×12
+mcp (compatible HTTP),wait_for,reference=P / query hit,returned,12,12,51.2,127.3,36.1,127.3,2711,tree=full×12; trigger=query×12
+mcp (compatible HTTP),wait_for,stable alone,returned,12,12,1269.6,1321.6,1256.4,1321.6,640,tree=delta×12; trigger=stable×12
+mcp (compatible HTTP),wait_for,stable=False / query hit,returned,12,12,87.8,123.4,36.6,123.4,661,tree=delta×12; trigger=query×12
+mcp (compatible HTTP),wait_for,stable=True / query hit,returned,12,12,1264.7,1324.9,1253.4,1324.9,659,tree=delta×12; trigger=query×12
+mcp (compatible HTTP),wait_for,stable=omit / query hit,returned,12,12,100.4,134.6,34.7,134.6,661,tree=delta×12; trigger=query×12
+mcp (compatible HTTP),wait_for,timeout_s=1 / guaranteed miss,timeout,12,12,1031.8,1064.4,1019.5,1064.4,666,tree=delta×12; trigger=timeout×12
+mcp (compatible HTTP),wait_for,timeout_s=2 / guaranteed miss,timeout,12,12,2045.0,2054.6,2021.5,2054.6,663,tree=delta×11/full×1; trigger=timeout×12
+mcp (compatible HTTP),wait_for,timeout_s=5 / guaranteed miss,timeout,12,12,5037.1,5067.0,5023.0,5067.0,663,tree=delta×12; trigger=timeout×12
