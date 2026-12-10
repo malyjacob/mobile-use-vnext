@@ -39,7 +39,7 @@ const callerGuide = "Session & virtual display model:\n" +
 	"- Core loop: start -> app -> act -> wait_for -> end. Support tools: observe, snap, watch, inspect, keepalive, notify, shell, status, diagnose.\n" +
 	"- Strict boundaries: always use app to find/open/switch/close/kill apps and act for UI input. Never use shell to run am start, monkey, am force-stop, pm list, or input to bypass app/act.\n" +
 	"- Prefer {ref} (e.g. \"n4\") over {x,y} in act for automatic bubbling, safe targeting, and revalidation recovery.\n" +
-	"- Images on demand: leave image=false by default (UI trees suffice for most screens). Set image=true on act or wait_for only when you already expect to need visual confirmation of the next screen (do not enable on every act). For a static check after an action (or on hint=snap), call read-only snap(O). For motion/video/animations, use watch.\n" +
+	"- Images on demand: leave image=false by default (UI trees suffice for most screens). Set image=true on act or wait_for only when you already expect to need visual confirmation of the next screen (do not enable on every act). For a static check after an action (or on hint=snap), call read-only snap(O). For motion/video/animations, use watch; right after an action, act(watch={fps,frames}) samples before the tree.\n" +
 	"- Waiting & observations: use wait_for to wait for text or stability instead of polling with observe. Keep full=false by default (deltas are complete and the server falls back to full automatically); pass full=true only once if a base full tree was dropped from context. act, mutating app calls, and wait_for already return a new O—skip redundant observe calls.\n" +
 	"- Local inspection: pass node=\"n<ref>\" or query=\"...\" to inspect (for truncated=true text or full bounds); avoid dumping the whole tree with no filter.\n" +
 	"- Human-in-the-loop escape: on login, protected=true passwords, CAPTCHA/anti-bot checks, biometrics, or payment confirmations, do not brute-force. In virtual mode: keepalive -> app(handoff, restore_foreground=true) -> notify (or tell the user) -> app(claim) back once done. (In primary mode, skip handoff.)\n\n" +
@@ -205,14 +205,15 @@ var toolCatalog = []toolDefinition{
 	{
 		name: "act",
 		description: "Execute one UI action on the current ready O and return a new O. Prefer {ref} over {x,y}. Leave image=false by default; use snap for post-hoc checks and do not enable on every act. Pre-claim rejections do not consume O; once claimed, O is consumed.\n" +
+			"Post-action burst: watch={fps,frames} samples right after the action, before the post-action tree; returns a numbered contact sheet plus the final tree (act_watch=complete/failed/not_started; not with image=true).\n" +
 			"Tree cues: button/input/scroll imply tap/text/swipe; !action means missing capability; @ inherits parent geometry; change=matched_base=back to a prior baseline.\n" +
 			"Operation branches (pass ONLY the branch fields; never send null):\n" +
 			"- tap / long_press: target ({ref} or {x,y}). For {ref}, bubble=true (default) uses a nearby clickable ancestor/overlay when the target lacks it; bubble=false hits only the target. Omit bubble for {x,y} (overlaps fail with ambiguous_point).\n" +
 			"- text: target + text (auto-focuses; no prior tap needed, works without tap capability). Defaults to auto_submit=true, submit_ref=\"enter_key\" (writes full text and submits once—do not send a separate ENTER). Set auto_submit=false for drafts, multi-line input, or clearing (text=\"\"); set submit_ref=\"n<ref>\" to tap a submit button (no ENTER fallback if that tap fails).\n" +
-			"- scroll: container + direction (optional amount; no duration_ms). direction is content/viewport direction (down reveals lower content via upward swipe; right reveals content to the right). Non-scroll or nested container.ref auto-resolves to a compatible scrollable container (axis_mismatch if none). Tree swipe only indicates capability; use scroll for controlled scrolling. Result effect=observed or effect=not_observed; no effect line is undecidable—use hint=snap.\n" +
+			"- scroll: container + direction (optional amount; no duration_ms). direction is content/viewport direction (down reveals lower content via upward swipe; right reveals right content). Non-scroll or nested container.ref auto-resolves to a compatible scrollable container (axis_mismatch if none). Tree swipe only indicates capability; use scroll for controlled scrolling. Result effect=observed or effect=not_observed; no effect line is undecidable—use hint=snap.\n" +
 			"- swipe: from/to (optional duration_ms). key: one fixed enum entry (navigation/editing/clipboard/alphanumeric; HOME/APP_SWITCH require primary mode; use app to switch apps in virtual mode). modifiers: key-only optional array of CTRL/ALT/SHIFT/META; META requires primary mode; HOME/APP_SWITCH accept none.\n" +
 			"Recovery:\n" +
-			"- Pre-claim rejections (outcome=not_executed: invalid_target, unsupported_node_action, ambiguous_point, no_safe_point, no_safe_trajectory, text_target_uncertain): O stays valid—retry with the same O using the first executable=true candidate, target_center {x,y} if given, or inspect(reference=same O, node=ref).\n" +
+			"- Pre-claim rejections (invalid_target/unsupported_node_action/ambiguous_point/no_safe_point/no_safe_trajectory/text_target_uncertain, outcome=not_executed): O stays valid—retry with the same O using the first executable=true candidate, target_center {x,y} if given, or inspect(reference=same O, node=ref).\n" +
 			"- target_changed: O was consumed; retry with the newly returned O.\n" +
 			"- text returning partial (text_submit_not_executed) or uncertain: write or focus may have run—use any new O returned, or observe(active session P) to verify the field instead of resending.",
 		schema: json.RawMessage(`{
@@ -356,6 +357,14 @@ var toolCatalog = []toolDefinition{
       "type": "boolean",
       "default": false,
       "description": "Attach a post-action screenshot (default false; enable only when visual verification of the next screen is expected)."
+    },
+    "watch": {
+      "type": "object",
+      "properties": {
+        "fps": {"type": "number", "enum": [0.5, 1, 2]},
+        "frames": {"type": "integer", "minimum": 2, "maximum": 12}
+      },
+      "additionalProperties": false
     }
   },
   "required": ["reference", "operation"],
@@ -594,7 +603,7 @@ var toolCatalog = []toolDefinition{
 	},
 	{
 		name:        "watch",
-		description: "Read-only burst capture for dynamic screens (video playback, animations, countdowns, loading transitions): 2-12 frames at 0.5, 1, or 2 fps as one numbered contact sheet. Use an active session O or P. No tree read or O consumption/publication; the reference renews the active session lease. Defaults: 1 fps, 6 frames. Use snap for a single static frame. Replay/status(P) omits the image.",
+		description: "Read-only burst capture (video, animations, countdowns, loading): 2-12 frames at 0.5, 1, or 2 fps as one numbered contact sheet. Use an active session O or P. No tree read or O consumption/publication; the reference renews the active session lease. Defaults: 1 fps, 6 frames. Use snap for a single static frame; for motion right after an action prefer act(watch={fps,frames}). Replay/status(P) omits the image.",
 		schema: json.RawMessage(`{
   "type": "object",
   "properties": {

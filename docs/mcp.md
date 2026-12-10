@@ -9,7 +9,7 @@
 flowchart LR
     Host["MCP 宿主<br/>(RikkaHub / Cursor / Antigravity / Claude)"] -->|POST /mcp + Bearer + 可选 Result-Mode| Adapter["cmd/device-mcp (127.0.0.1:18882)"]
     Adapter -->|strict decode + P 预分配| Client["internal/client"]
-    Client -->|POST /api/tool + Contract 48| Service["device-service (127.0.0.1:18880)"]
+    Client -->|POST /api/tool + Contract 49| Service["device-service (127.0.0.1:18880)"]
     Adapter -.->|文本投影| Text["result v4 + tree v5 / inspect v3 / shell v2 + ImageContent"]
     Adapter -.->|结构化投影| Struct["structuredContent (无损 Result JSON) + ImageContent"]
 ```
@@ -32,7 +32,7 @@ flowchart LR
 - 每个工具均以显式 JSON Schema 发布：`type=object`、`properties`、`required` 与 `additionalProperties=false`。
 - 入参在进入客户端前由 `internal/protocol` 严格解码器校验：未知成员、重复键、大小写变体、尾随第二个 JSON 值、类型混用与未声明 `null` 均直接返回 `IsError=true` 与 `invalid_request`，不产生设备调用。
 - **请求引用统一为 `reference`**（旧 `observation_id` 已废除）：`act` 与 `app` 五个变更 kind 需当前 ready `O`；`inspect` 需保留中历史 `O`；`app.list` 支持 ready `O` 或活动原会话 `P`（`act` 与 `inspect` 的 Schema 要求以 `O` 开头）。`end` 另有可选布尔 `allow_borrowed`（默认 `false`）：活跃虚拟会话仍有未交还借入任务时默认返回 `409 end_refused_borrowed`，`details` 携带 `task_ids` 与 `retry_parameter="allow_borrowed"`。
-- **只读注解与发现预算**：`status`、`inspect`、`diagnose`、`snap` 与 `watch` 发布 `annotations.readOnlyHint=true`（前三者无本次 `P`，`snap` 与 `watch` 仍预分配 `P` 并占工作位）。发现说明采用面向调用方的英文自包含指引（含虚拟屏初始空白态、主动 `keepalive`、按需图像、局部 `inspect`、默认 `delta`、`app`/`act` 与 `shell` 边界及 `handoff` 人机交接姿势）：`tools/list` 序列化上限 `20,000 B` UTF-8，与 `server instructions` 合计 `< 25,000 B`（由 [目录基线测试](../internal/mcp/schema_test.go) 核验）；支持 Skill 的 Agent 宿主另可加载仓库配套英文 Skill [skills/mobile-use/SKILL.md](../skills/mobile-use/SKILL.md)。
+- **只读注解与发现预算**：`status`、`inspect`、`diagnose`、`snap` 与 `watch` 发布 `annotations.readOnlyHint=true`（前三者无本次 `P`，`snap` 与 `watch` 仍预分配 `P` 并占工作位）。发现说明采用面向调用方的英文自包含指引（含虚拟屏初始空白态、主动 `keepalive`、按需图像、局部 `inspect`、默认 `delta`、`app`/`act` 与 `shell` 边界及 `handoff` 人机交接姿势）：`tools/list` 序列化上限 `21,000 B` UTF-8，与 `server instructions` 合计 `< 26,000 B`（由 [目录基线测试](../internal/mcp/schema_test.go) 核验）；支持 Skill 的 Agent 宿主另可加载仓库配套英文 Skill [skills/mobile-use/SKILL.md](../skills/mobile-use/SKILL.md)。
 
 ### 各工具核心 Schema 要点
 
@@ -44,8 +44,9 @@ flowchart LR
   - `tap`/`long_press`：ref 目标支持 presence-aware `bubble`（默认 `true`，坐标目标禁止携带）；
   - `text`：支持 presence-aware `auto_submit`（默认 `true`）与 `submit_ref`（默认 `"enter_key"` 或 `^n[1-9][0-9]*$` ≤64 字符；`auto_submit=false` 时仍校验语法后忽略；已废除 `press_enter`）；
   - `key`：`key` 为 59 键固定枚举（导航/编辑/光标/剪贴板/`A`–`Z`/`0`–`9`），可选 `modifiers` 数组（`CTRL`/`ALT`/`SHIFT`/`META`，1–4 项、无重复、无 Schema 默认值）；`HOME`/`APP_SWITCH` 仅主屏且不接受修饰键，含 `META` 的组合仅主屏。
+  - 可选顶层 `watch={fps,frames}`：动作确认后、后观察树之前按独立连拍子阶段采样，成功时在同一次响应中交付一张分镜 JPEG（`ImageContent`）与最终 `O`，并用 `act_watch` 报告 `complete`/`failed`/`not_started`；与 `image=true` 互斥（同时请求在认领前 `422 invalid_request`）。
 - **`snap`**：仅必填 `reference`（`O…`/`P…`，≤64；拒绝自引用本次 `P`）；只读单图、不消费 `O`；引用通过准入后按 20min 续租，成功交付顶层 `image` + 1 个 `ImageContent`。
-- **`watch`**：必填 `reference`（`O…`/`P…`，≤64；拒绝自引用本次 `P`），可选 `fps`（闭合 `0.5`/`1`/`2`，默认 `1`）与 `frames`（整数 `2–12`，默认 `6`）。在单次调用内按绝对节拍连续采样，成功返回一张带 `#1..#N` 角标的分镜 JPEG（长边 ≤`2048px`、≤`2 MiB`）与 `watch` 摘要，共 1 个 `ImageContent`；不读树、不消费 `O`；引用通过准入后按 20min 续租。
+- **`watch`**：必填 `reference`（`O…`/`P…`，≤64；拒绝自引用本次 `P`），可选 `fps`（闭合 `0.5`/`1`/`2`，默认 `1`）与 `frames`（整数 `2–12`，默认 `6`）。在单次调用内按绝对节拍连续采样，成功返回一张带 `#1..#N` 角标的分镜 JPEG（长边 ≤`2048px`、≤`2 MiB`）与 `watch` 摘要，共 1 个 `ImageContent`；不读树、不消费 `O`；引用通过准入后按 20min 续租。动作刚发生后的短暂画面优先用 `act(watch=…)`，采样从动作确认开始而不是等下一次工具调用。
 - **`wait_for`**：必填 `reference` 与 `timeout_s`（1–40s，`stable=true` 时 ≥2s；旧 `timeout` 键按未知字段拒绝），可选 `query`/`absent_query`（1–256 码点，非全空白，不可字面/折叠相同）、`stable`、`full`、`image`。验证采集整体固定预留 35 秒，宿主工具超时按 `timeout_s <= host_timeout - 35s` 留出余量。
 - **`keepalive`**：可选整数 `duration_minutes`（5–120，省略按 30 分钟），直接覆盖当前活动会话常规租期（可延长也可缩短；适配器如实透传，不改写成单调续租）。
 - **`shell`**：可选监管 `timeout_s`（1–900s，省略 60s；旧 `timeout` 键按未知字段拒绝），适配器自动继承客户端 `timeout_s + 150s` 超时预算；不消耗也不产出新 `O`。用于系统诊断、文件或属性等非 UI 场景（应用生命周期与常规交互应使用 `app` 与 `act`；Android 不支持 `cmd clipboard` shell 命令，UI 复制粘贴请走 `act` 的 `key`）。受管命令不绑定会话屏，默认作用于 display 0；确需显式定向显示时须传 `-d <display_id>`（从 `obs`、`snap` 或 `app(list)` 读取）并通过 `observe` 核验。
@@ -108,6 +109,7 @@ flowchart LR
 | 事实 | `isError` |
 | --- | --- |
 | 主动作 `executed`，仅后观察/图片/清理独立失败（含 `shell` 自然非零退出码） | `false` |
+| `act` 请求了 `watch`：主动作 `executed`，`act_watch=failed` 或最终树失败 | `false`（动作事实优先；分镜与树各自报告） |
 | 主动作 `not_executed` / `uncertain` / `partial`（复合 `text` 写入已确认、提交确定未派发） | `true` |
 | `observe` / `wait_for` 发布出合法核心 `O`（含仅缺图或 `wait_for` 到期未命中） | `false` |
 | `observe` / `wait_for` 无合法核心 `O`（含仅有只读图、验证失败或准入错误） | `true` |
@@ -139,7 +141,7 @@ end result
 1. 动作与状态控制标量：`effect=<observed|not_observed>`（`unknown` 条件省略）、`text_input write=… submit=…`、`target_reference=`、`request_closed=<true|false>`（永不省略）、`blocking_operation_id=`、`can_start=`、`blocking_code=`、`start_operation_id=`、`observation_state=`、`input_state=`、`auto_recovery strategy=… [original_ref=…] [recovered_ref=…] attempts=…`；
 2. `notify` 聚合行与错误子行；
 3. 顶层 `image` 行与错误子行；
-4. `watch` 摘要行（成功的首响紧随图片；重复 `P`/`status(P)` 只带摘要）；
+4. `watch` 摘要行（成功的首响紧随图片；重复 `P`/`status(P)` 只带摘要）；`act_watch` 行（`complete` 首响紧随分镜图；`failed` 另带 `act_watch.error` 子行；重复 `P`/`status(P)` 只带对象摘要）；
 5. `session` 行；
 6. `obs` 行、`obs.image`/`obs.error` 子行与普通树块；
 7. `inspection` 补看块；
@@ -214,6 +216,7 @@ end result
   - `session <state> mode=<mode> origin=<origin> [started=…] [expires=…] [ended=…] [reason=…]`
   - `wait trigger=<trigger> [matched=<a,b>] elapsed=<ms>ms`
   - `watch fps=<fps> frames=<captured>/<requested> dropped=<n> grid=<cols>x<rows> elapsed=<ms>ms offsets=<o0>,…ms`
+  - `act_watch status=<complete|failed|not_started> [start_after=<ms>ms] [to_tree=<ms>ms] [fps=… frames=<captured>/<requested> dropped=<n> grid=<cols>x<rows> elapsed=<ms>ms offsets=<…>ms]` / `act_watch.error <code> "<message>"`
   - `cleanup <state> [exec=…] [tasks=…] [recents=…] [display=…]` / `cleanup.error …`
   - `error <code> "<message>"` / `error.details=<紧凑 JSON>`
   - `recovery entry=<entry> ref=<精确 O/P|O|P|none> [input=…] [cause=…]`
@@ -336,7 +339,7 @@ end timeline
 
 | 工具类别 | 取消时行为 | 取消结果特征 |
 | --- | --- | --- |
-| **普通工作类**（`start`/`observe`/`wait_for`/`act`/`keepalive`/`end`/`app(open/claim/handoff/close/kill)`/`shell`） | 停等结果 + 锁外有界 `end(P)`（5s 上限） | `isError=true`；保留已知服务事实或 `call_cancelled`；不声称已撤回设备动作；`wait_for` 立即释放工作位。自动 `end(P)` 固定携带 `allow_borrowed=true`，保证取消永不被借入保护挡住 |
+| **普通工作类**（`start`/`observe`/`wait_for`/`act`/`keepalive`/`end`/`app(open/claim/handoff/close/kill)`/`shell`） | 停等结果 + 锁外有界 `end(P)`（5s 上限） | `isError=true`；保留已知服务事实或 `call_cancelled`；不声称已撤回设备动作；`wait_for` 立即释放工作位。`act(watch=…)` 取消时同时清除最终树、分镜图、`act_watch` 元数据与独立 `ImageContent` 来源，客户端从 `P` 恢复。自动 `end(P)` 固定携带 `allow_borrowed=true`，保证取消永不被借入保护挡住 |
 | **`app(find/list)`** | 仅停等，**不发 `end(P)`** | 保留预分配 `P` 与 `app.kind`；`mcp.cancellation="查询已取消；未发起 end"` |
 | **`snap`** | 仅停等，**不发 `end(P)`** | 强制返回 `call_cancelled` 并丢弃已取图片（原会话继续有效） |
 | **`watch`** | 仅停等，**不发 `end(P)`** | 强制返回 `call_cancelled` 并丢弃已采帧与分镜图（原会话继续有效） |

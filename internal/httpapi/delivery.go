@@ -23,9 +23,13 @@ const (
 	// summary and envelope; the base64 carrier is bounded by the engine's
 	// WatchMaxBytes budget, so 3 MiB covers the whole delivery.
 	deliveryReserveWatch = 3 << 20
-	deliveryReserveShell = 384 << 10
-	deliveryReserveApps  = 64 << 10
-	deliveryReserveDiag  = 32 << 10
+	// An act with watch delivers the bounded contact sheet and the final tree in
+	// one response: the combined slot is the watch reserve plus the tree reserve
+	// and stays inside the global 4 MiB / 2-slot limits.
+	deliveryReserveActWatch = deliveryReserveWatch + deliveryReserveTree
+	deliveryReserveShell    = 384 << 10
+	deliveryReserveApps     = 64 << 10
+	deliveryReserveDiag     = 32 << 10
 )
 
 // deliveryLimiter bounds in-flight large result deliveries.

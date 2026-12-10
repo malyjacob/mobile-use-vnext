@@ -52,6 +52,7 @@ The 14 tools fall into 4 groups:
   - You can pass any ref inside the scrollable area as `container.ref`—it auto-resolves to a compatible scrollable container.
   - Use `amount`: `step` (~15%), `half` (~30%), `page` (~60%, default), or `full` (~85%). Do not pass `duration_ms` on `scroll`.
   - Read `effect=observed` (content moved) or `effect=not_observed` (hit end/stuck); if no `effect` line appears, check tree changes or call `snap`.
+- **Post-action burst (`act(..., watch={fps,frames})`)**: When the interesting motion starts immediately after the action (first seconds of a video, a transition, an animation that a later `watch` would miss), add `watch` to the same `act`. Sampling starts right after the action is confirmed and ends before the post-action tree; the one response returns a numbered contact sheet plus the final `O`, with `act_watch=complete/failed/not_started` reported independently. `watch` and `image=true` are mutually exclusive. Read `capture_start_after_action_ms`/`capture_to_observation_ms` and `summary.frame_offsets_ms` to anchor events in time.
 - **On `act` rejections**:
   - `outcome=not_executed` (pre-claim static rejection): `O` is still valid—retry with the **same `O`** using the first `executable=true` ref in `candidates`, `target_center` as `{x,y}` (omitting `bubble`) if provided, or `inspect(reference=same O, node=ref)`.
   - `target_changed`: `O` was consumed—retry using the newly returned `O`.
@@ -66,6 +67,7 @@ Choose the lightest visual mode that answers your question:
 | You **already expect** the next screen to require visual inspection (photo, map, chart, WebView/canvas, visual verification) | `act(..., image=true)` or `wait_for(..., image=true)` | One round-trip returns both new `O` and screenshot; avoids an extra `snap` |
 | **Post-hoc** static check after an action (`hint=snap`, sparse/unchanged tree, or verifying current state) | `snap({"reference": "<O or P>"})` | Read-only, skips tree capture, does not consume `O` or replace it |
 | Observing **motion** (video playback, animation, countdown, loading progress) | `watch({"reference": "<O or P>", "fps": 1, "frames": 6})` | Returns a single numbered contact sheet without touching `O` |
+| Motion that starts **right after an action** (press play, open a page with an entrance animation) | `act(..., watch={"fps": 1, "frames": 12})` | Sampling begins at action confirmation—before the post-action tree—so the first scene is not missed |
 
 Never turn `image=true` on for every `act` by habit, and never pair `act` + `snap` when you already knew before acting that you needed the resulting screenshot.
 
@@ -132,6 +134,7 @@ end result
 | :--- | :--- |
 | Panicking over blank/black screen (`fg=none`) right after `start({})` | Normal virtual-display initial state—immediately call `app(find)` + `app(open)` |
 | Repeating `act` + `snap` on every step, or setting `act(image=true)` on every step | Default `image=false`; use `act(image=true)` only when expecting visual inspection; use `snap` post-hoc |
+| Pressing play/opening a page, then calling `watch` only after `act` returns and missing the first scene | Add `watch={fps,frames}` to the triggering `act` so sampling starts at action confirmation |
 | Calling `inspect({"reference": O})` with no `node` or `query` | Always narrow with `node="n<ref>"` or `query="..."` |
 | Passing `full=true` repeatedly on `observe` / `wait_for` | Keep `full=false`; only pass `full=true` once if the `base` full tree is missing from context |
 | Polling with repeated `observe` calls | Use one `wait_for` with `query`, `absent_query`, and/or `stable=true` |

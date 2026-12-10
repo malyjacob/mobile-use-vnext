@@ -117,6 +117,42 @@ type WatchRequest struct {
 	HasFrames bool
 }
 
+// ActWatchOptions is the optional act post-action burst member. It reuses the
+// closed watch frame-rate set, the frame-count bounds, the defaults and the
+// presence rules of WatchRequest. It is a request plan only: the engine binds
+// it to the already-admitted action, the action's display snapshot and the
+// action's original work deadline.
+type ActWatchOptions struct {
+	FPS       float64
+	HasFPS    bool
+	Frames    int
+	HasFrames bool
+}
+
+// effectiveWatchFPS is the single shared fps rule of the watch request and the
+// act watch member.
+func effectiveWatchFPS(fps float64, has bool) (float64, *APIError) {
+	if !has {
+		return DefaultWatchFPS, nil
+	}
+	if !ValidWatchFPS(fps) {
+		return 0, Invalid("fps 只接受 0.5、1 或 2")
+	}
+	return fps, nil
+}
+
+// effectiveWatchFrames is the single shared frame-count rule of the watch
+// request and the act watch member.
+func effectiveWatchFrames(frames int, has bool) (int, *APIError) {
+	if !has {
+		return DefaultWatchFrames, nil
+	}
+	if frames < MinWatchFrames || frames > MaxWatchFrames {
+		return 0, Invalid("frames 必须是 2～12 的整数").WithDetail("limit", MaxWatchFrames)
+	}
+	return frames, nil
+}
+
 // ValidWatchFPS reports whether value belongs to the closed watch frame-rate
 // set. NaN and infinities match no member and are therefore rejected together
 // with every interpolated, non-positive or larger value.
@@ -133,26 +169,32 @@ func ValidWatchFPS(value float64) bool {
 // presence. Direct engine calls, the strict decoder and the canonical encoder
 // use the same check.
 func (r *WatchRequest) EffectiveFPS() (float64, *APIError) {
-	if !r.HasFPS {
-		return DefaultWatchFPS, nil
-	}
-	if !ValidWatchFPS(r.FPS) {
-		return 0, Invalid("fps 只接受 0.5、1 或 2")
-	}
-	return r.FPS, nil
+	return effectiveWatchFPS(r.FPS, r.HasFPS)
 }
 
 // EffectiveFrames applies the shared default and range rule without changing
 // presence. Direct engine calls, the strict decoder and the canonical encoder
 // use the same check.
 func (r *WatchRequest) EffectiveFrames() (int, *APIError) {
-	if !r.HasFrames {
+	return effectiveWatchFrames(r.Frames, r.HasFrames)
+}
+
+// EffectiveFPS applies the shared watch default and closed-set rule to the act
+// burst member.
+func (o *ActWatchOptions) EffectiveFPS() (float64, *APIError) {
+	if o == nil {
+		return DefaultWatchFPS, nil
+	}
+	return effectiveWatchFPS(o.FPS, o.HasFPS)
+}
+
+// EffectiveFrames applies the shared watch frame-count rule to the act burst
+// member.
+func (o *ActWatchOptions) EffectiveFrames() (int, *APIError) {
+	if o == nil {
 		return DefaultWatchFrames, nil
 	}
-	if r.Frames < MinWatchFrames || r.Frames > MaxWatchFrames {
-		return 0, Invalid("frames 必须是 2～12 的整数").WithDetail("limit", MaxWatchFrames)
-	}
-	return r.Frames, nil
+	return effectiveWatchFrames(o.Frames, o.HasFrames)
 }
 
 // EndRequest is end(reference, allow_borrowed=false). allow_borrowed only
@@ -380,11 +422,13 @@ func checkSubmitRef(ref string) *APIError {
 // Point is one absolute screen coordinate.
 type Point struct{ X, Y int }
 
-// ActRequest is act(reference, operation, image=false).
+// ActRequest is act(reference, operation, image=false, watch?). Watch is the
+// optional post-action burst plan; it is mutually exclusive with image=true.
 type ActRequest struct {
 	Reference string
 	Operation Operation
 	Image     bool
+	Watch     *ActWatchOptions
 }
 
 // Keys is the fixed key whitelist. It admits application-level navigation,
@@ -801,18 +845,22 @@ func DecodeEnd(body []byte) (*EndRequest, *APIError) {
 	return &EndRequest{Reference: wire.Reference, AllowBorrowed: wire.AllowBorrowed}, nil
 }
 
-// DecodeAct admits act(reference, operation, image). The retired
-// observation_id member is not an alias: it is an unknown field.
+// DecodeAct admits act(reference, operation, image, watch). The retired
+// observation_id member is not an alias: it is an unknown field. The optional
+// watch object reuses the watch request's closed members, rejects explicit
+// null, and is mutually exclusive with image=true before any operation claim.
 func DecodeAct(body []byte) (*ActRequest, *APIError) {
 	var presence struct {
 		Reference jsontext.Value `json:"reference"`
 		Operation jsontext.Value `json:"operation"`
 		Image     jsontext.Value `json:"image"`
+		Watch     jsontext.Value `json:"watch"`
 	}
 	var wire struct {
 		Reference string        `json:"reference"`
 		Operation *rawOperation `json:"operation"`
 		Image     bool          `json:"image"`
+		Watch     *rawActWatch  `json:"watch"`
 	}
 	if err := decodeStrict(body, &presence, &wire); err != nil {
 		return nil, invalidDecode(err)
@@ -833,7 +881,61 @@ func DecodeAct(body []byte) (*ActRequest, *APIError) {
 	if apiErr != nil {
 		return nil, apiErr
 	}
-	return &ActRequest{Reference: wire.Reference, Operation: *op, Image: wire.Image}, nil
+	req := &ActRequest{Reference: wire.Reference, Operation: *op, Image: wire.Image}
+	if len(presence.Watch) > 0 {
+		if isJSONNull(presence.Watch) {
+			return nil, Invalid("watch 不接受 null；省略该字段或提供对象")
+		}
+		if wire.Image {
+			return nil, Invalid("watch 与 image=true 互斥")
+		}
+		watch, apiErr := parseActWatch(presence.Watch)
+		if apiErr != nil {
+			return nil, apiErr
+		}
+		req.Watch = watch
+	}
+	return req, nil
+}
+
+// rawActWatch is the strict nested watch object of act. Presence of each member
+// is recorded so an omitted member is distinguishable from a supplied default.
+type rawActWatch struct {
+	FPS    jsontext.Value `json:"fps"`
+	Frames jsontext.Value `json:"frames"`
+}
+
+// parseActWatch validates one act watch object against the shared watch rules.
+// Unknown members, explicit null, wrong JSON types and out-of-set values are
+// refused before any device work.
+func parseActWatch(raw jsontext.Value) (*ActWatchOptions, *APIError) {
+	var wire rawActWatch
+	if err := json.Unmarshal(raw, &wire, json.RejectUnknownMembers(true)); err != nil {
+		return nil, Invalid("watch 只接受 fps 与 frames")
+	}
+	if err := checkNulls(map[string]jsontext.Value{
+		"fps": wire.FPS, "frames": wire.Frames,
+	}); err != nil {
+		return nil, err
+	}
+	watch := &ActWatchOptions{HasFPS: len(wire.FPS) > 0, HasFrames: len(wire.Frames) > 0}
+	if watch.HasFPS {
+		if err := json.Unmarshal(wire.FPS, &watch.FPS); err != nil {
+			return nil, Invalid("fps 只接受 0.5、1 或 2")
+		}
+	}
+	if watch.HasFrames {
+		if err := json.Unmarshal(wire.Frames, &watch.Frames); err != nil {
+			return nil, Invalid("frames 必须是 2～12 的整数").WithDetail("limit", MaxWatchFrames)
+		}
+	}
+	if _, apiErr := watch.EffectiveFPS(); apiErr != nil {
+		return nil, apiErr
+	}
+	if _, apiErr := watch.EffectiveFrames(); apiErr != nil {
+		return nil, apiErr
+	}
+	return watch, nil
 }
 
 type rawOperation struct {

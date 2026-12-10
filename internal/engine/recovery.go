@@ -115,6 +115,13 @@ func planRecoveryFor(in recoveryInput) *protocol.Recovery {
 	if in.Outcome == OutcomeUncertain {
 		return newRecovery(protocol.RecoveryEntryStatus, protocol.RecoveryReferenceP, in.InputState, "")
 	}
+	if in.Tool == "act" && in.Phase == "work_deadline" && in.Outcome == OutcomeExecuted {
+		// A confirmed act frozen at its original work deadline while the session
+		// stays valid: the action fact stands, the post observation did not run,
+		// and the active session is recovered with one observe(P).
+		return newRecovery(protocol.RecoveryEntryObserve, protocol.RecoveryReferenceP,
+			recoveryInputRetired(in.InputState), "")
+	}
 	if in.Phase == "post_observation_failed" {
 		return newRecovery(protocol.RecoveryEntryObserve, protocol.RecoveryReferenceP,
 			recoveryInputRetired(in.InputState), protocol.RecoveryCausePostObservationFailed)

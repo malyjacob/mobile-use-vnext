@@ -180,6 +180,9 @@ func (e *Engine) freezeWorkLocked(work *workState) {
 	if work == nil {
 		return
 	}
+	// The authority seen before the freeze marker distinguishes the tool's own
+	// work deadline from a revocation for an accepted act burst.
+	authorityHeld := e.workAuthorizedIgnoringDeadlineLocked(work, time.Now())
 	work.Revoked = true
 	if op := e.operations[work.OperationID]; op != nil && op.State == OperationRunning {
 		op.State, op.FinishedAt = OperationFinished, time.Now()
@@ -204,12 +207,36 @@ func (e *Engine) freezeWorkLocked(work *workState) {
 			e.recordSessionLastWorkLocked(op, controlCodeOf(op), op.FinishedAt)
 			return
 		}
+		// A confirmed act that requested the post-action burst and whose original
+		// session is still valid freezes as executed/work_deadline with no
+		// top-level error, no tree and no image; the accepted burst phase reports
+		// the post-phase timeout instead of a revocation. The handler's final
+		// commit uses the same projection.
+		if op.Kind == "act" && op.ActWatchRequested && op.KnownOutcome == OutcomeExecuted {
+			now := time.Now()
+			session := e.session
+			sessionValid := session != nil && session.State != SessionEnded && now.Before(session.ExpiresAt)
+			deadline := !work.Deadline.IsZero() && !now.Before(work.Deadline)
+			if !deadline && work.Ctx != nil && work.Ctx.Err() == context.DeadlineExceeded {
+				deadline = true
+			}
+			if authorityHeld && sessionValid && deadline {
+				op.Phase = "work_deadline"
+				op.Outcome = OutcomeExecuted
+				op.Error = nil
+				e.actWatchFreezeLocked(op, true)
+				op.Recovery = e.actWatchFrozenRecoveryLocked(op)
+				e.recordSessionLastWorkLocked(op, controlCodeOf(op), op.FinishedAt)
+				return
+			}
+		}
 		op.Phase = "work_deadline"
 		if op.TextStage != nil {
 			op.Outcome = textOverallOutcome(op.TextStage)
 			if op.KnownOutcome != "" {
 				op.Outcome = op.KnownOutcome
 			}
+			e.actWatchFreezeLocked(op, false)
 			e.freezeTextLocked(op, work)
 			e.recordSessionLastWorkLocked(op, controlCodeOf(op), op.FinishedAt)
 			return
@@ -225,6 +252,7 @@ func (e *Engine) freezeWorkLocked(work *workState) {
 			op.Outcome = op.KnownOutcome
 		}
 		op.Error = &protocol.Error{Code: protocol.CodeStopped, Message: "原工作已撤销"}
+		e.actWatchFreezeLocked(op, false)
 		e.recordSessionLastWorkLocked(op, protocol.CodeStopped, op.FinishedAt)
 	}
 }

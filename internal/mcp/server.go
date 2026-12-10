@@ -183,6 +183,10 @@ type preparedCall struct {
 	// cancellation and discards both the image and the watch summary when
 	// cancelled.
 	watch bool
+	// act marks the one action tool whose optional post-action burst may carry a
+	// storyboard image. A cancelled act never delivers that uncommitted image
+	// or its act_watch metadata.
+	act bool
 	// requestRef is the decoded request reference of this call only. It feeds
 	// result v4 recovery resolution and is never retained.
 	requestRef string
@@ -340,6 +344,14 @@ func (a *adapter) cancelled(call *preparedCall, operationID string, done <-chan 
 		}
 	default:
 		base.OperationID = operationID
+		if call.act {
+			// A cancelled action never delivers the burst storyboard, its
+			// metadata or the final tree; the service P keeps the frozen facts
+			// for recovery.
+			base.Image = nil
+			base.ActWatch = nil
+			base.Observation = nil
+		}
 		if base.App == nil && !service && call.appMutation() {
 			base.App = &protocol.AppView{Kind: call.kind}
 		}
@@ -385,7 +397,7 @@ func (a *adapter) cancelled(call *preparedCall, operationID string, done <-chan 
 		cancellation = cancellationQueryMessage
 	}
 	var image *client.Image
-	if known.response != nil && !call.snap && !call.watch {
+	if known.response != nil && !call.snap && !call.watch && !call.act {
 		image = known.response.Image
 	}
 	return &execution{
@@ -606,7 +618,8 @@ func requestArguments(request *sdk.CallToolRequest) []byte {
 // prepareCall decodes one tool's raw arguments with the shared strict
 // decoder. No client method is selected until admission succeeds.
 func prepareCall(service *client.Client, definition toolDefinition, body []byte) (*preparedCall, *protocol.APIError) {
-	call := &preparedCall{readOnly: definition.readOnly, snap: definition.snap, watch: definition.watch}
+	call := &preparedCall{readOnly: definition.readOnly, snap: definition.snap,
+		watch: definition.watch, act: definition.name == "act"}
 	switch definition.name {
 	case "start":
 		if _, apiErr := protocol.DecodeStart(body); apiErr != nil {
@@ -693,6 +706,7 @@ func prepareCall(service *client.Client, definition toolDefinition, body []byte)
 				Reference: request.Reference,
 				Operation: request.Operation,
 				Image:     request.Image,
+				Watch:     request.Watch,
 			}, client.WithOperationID(operationID))
 		}
 	case "inspect":

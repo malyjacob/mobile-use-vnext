@@ -8,7 +8,7 @@
 
 | 类别 | 端点 / 章节 | 说明 |
 | --- | --- | --- |
-| **全局规则** | [§1 接入约定](#1-接入约定) · [§2 结果分层与错误](#2-结果分层与错误) | 方法、认证、契约头 `48`、严格 JSON、结果对象与 HTTP 错误映射 |
+| **全局规则** | [§1 接入约定](#1-接入约定) · [§2 结果分层与错误](#2-结果分层与错误) | 方法、认证、契约头 `49`、严格 JSON、结果对象与 HTTP 错误映射 |
 | **会话控制** | [§3 `start`](#3-post-apistart) · [§4 `status`](#4-post-apistatus) · [§12 `keepalive`](#post-apikeepalive) · [§7 `end`](#7-post-apiend) | 会话创建、只读查询、租期显式覆盖与独立撤权收尾 |
 | **观察与等待** | [§5 `observe`](#5-post-apiobserve) · [§5.1 `snap`](#51-post-apisnap) · [§5.2 `watch`](#52-post-apiwatch) · [§14 `wait_for`](#14-post-apiwait_for) · [§12 `inspect`](#post-apiinspect) | 观察树与附图、只读单图、连续分镜采样、服务端条件等待与历史补看 |
 | **交互与系统** | [§6 `act`](#6-post-apiact) · [§12 `app`](#post-apiapp) · [§12 `shell`](#post-apishell) | 界面操作（6 种动作）、应用生命周期（7 种 kind）与受管命令 |
@@ -25,7 +25,7 @@
 | **HTTP 方法** | 全部业务端点只接受 `POST`（除 `GET /health`）；其他方法返回 `405`，错误码 `invalid_request` |
 | **身份认证** | `/api/*` 用 `agent_token`；`/v1/control/*` 用 `control_token`；`Authorization: Bearer <token>` |
 | **身份隔离** | `agent_token` 不能访问 `/v1/control/*`，`control_token` 不能访问 `/api/*`；越权返回 `401 unauthorized` |
-| **共同契约** | `/api/*` 必须带 `X-Mobile-Use-Contract: 48`（精确相等）；缺失或不等返回 `409 contract_mismatch` |
+| **共同契约** | `/api/*` 必须带 `X-Mobile-Use-Contract: 49`（精确相等）；缺失或不等返回 `409 contract_mismatch` |
 | **预分配 `P`** | `/api/*` 可带 `X-Mobile-Use-Operation: P…`；缺省由服务端分配；`status` 不使用该头 |
 | **请求体上限** | 必须为单个 JSON 对象：`start`/`status`/`end`/`wait_for` `16 KiB`；`observe`/`shell`/`sync` `32 KiB`；`snap`/`watch`/`inspect`/`keepalive`/`diagnose`/`app`/`stop` `8 KiB`；`act` `64 KiB`；`notify` `16 KiB` |
 | **响应头** | `Content-Type: application/json; charset=utf-8`，`Cache-Control: no-store` |
@@ -57,10 +57,10 @@
 operation_id, operation_state, outcome, phase, effect, text_input, auto_recovery, target_reference,
 request_closed, blocking_operation_id, can_start, blocking_code, start_operation_id,
 observation_state, input_state, message_id, saved, image, session, observation, inspection,
-app, shell, wait, watch, notification, diagnosis, cleanup, error, recovery
+app, shell, wait, watch, act_watch, notification, diagnosis, cleanup, error, recovery
 ```
 
-**分层互不替代**：`outcome`（动作执行）、`effect`（受控滚动位移）、`text_input`（复合 `text` 的 write/submit 原语）、`auto_recovery`（零派发重验自愈）、`wait`（条件等待结局）、`watch`（连续采样摘要）、`image`（`snap`/`watch` 顶层图）、`observation.status`/`quality`/`tree_change`/`hint`（观察与只读建议）、`session.state`（会话）、`cleanup.*`（物理收尾）。
+**分层互不替代**：`outcome`（动作执行）、`effect`（受控滚动位移）、`text_input`（复合 `text` 的 write/submit 原语）、`auto_recovery`（零派发重验自愈）、`wait`（条件等待结局）、`watch`（独立连续采样摘要）、`act_watch`（`act` 内动作后连拍的状态/摘要/错误）、`image`（`snap`/`watch`/`act(watch)` 顶层图）、`observation.status`/`quality`/`tree_change`/`hint`（观察与只读建议）、`session.state`（会话）、`cleanup.*`（物理收尾）。
 
 ```json
 {"operation_id":"P2","outcome":"not_executed",
@@ -115,7 +115,7 @@ app, shell, wait, watch, notification, diagnosis, cleanup, error, recovery
 | **401** | `unauthorized` |
 | **409** | `contract_mismatch`、`device_busy`、`session_*`、`reference_has_no_session`、`operation_*`、`observation_*`、`node_not_found`、`node_disabled`、`stale_screen`、`target_changed`、`foreground_changed`、`foreground_unknown`、`control_revoked`、`request_closed`、`control_unavailable`、`stop_unavailable`、`mode_not_selected`、`device_locked`、`device_not_interactive`、`recovering`、`no_ready_observation`、`display_unavailable`（`start` 准入时主屏不可用）、`text_target_uncertain`、`text_result_uncertain`、`text_submit_not_executed`、`control_ui_on_virtual_display`、`app_not_found`、`application_moved`、`task_focus_unavailable`、`task_remove_unconfirmed`、`content_unavailable`、`inspection_too_large`、`root_unavailable`、`window_action_not_supported_on_primary_display`、`task_not_found`、`task_not_tracked`、`task_target_ambiguous`、`task_root_shared`、`task_move_unconfirmed`、`close_refused_borrowed`、`end_refused_borrowed`、`open_refused_primary_foreground`、`kill_refused_*`、`kill_unconfirmed`、`app_capacity_exceeded`、`task_lifecycle_busy` |
 | **422** | `invalid_request`、`invalid_coordinates`、`ambiguous_point`、`unsupported_key`、`unsupported_node_action`、`invalid_target`、`no_safe_point`、`no_safe_trajectory`、`text_too_long`、`reference_invalid`；认领前 `text` 静态拒绝 `text_target_uncertain`（首次、`status(P)` 与重复 `P` 一致）；`app` 非法 kind/成员/`target`/显式 `null` |
-| **503** | `device_unavailable`、`display_create_failed`、`display_unavailable`（显示探测或绑定失败）、`hierarchy_unavailable`、`tree_too_large`、`app_launch_failed`、`app_list_unavailable`、`shell_start_failed`、`delivery_unavailable`、`image_capture_failed`、`image_encode_failed`、`image_too_large`、`image_stale`；以及 `observation.status=failed`，或 `observation.status=partial` 且无新 `O` 的只读图片结果 |
+| **503** | `device_unavailable`、`display_create_failed`、`display_unavailable`（显示探测或绑定失败）、`hierarchy_unavailable`、`tree_too_large`、`app_launch_failed`、`app_list_unavailable`、`shell_start_failed`、`delivery_unavailable`、`image_capture_failed`、`image_encode_failed`、`image_too_large`、`image_stale`；以及 `observation.status=failed`，或 `observation.status=partial` 且无新 `O` 的只读图片结果。`act(watch)` 的树失败而分镜成功同样为 `503`，响应仍携带分镜与 `act_watch` |
 | **504** | `action_result_uncertain`、`app_launch_unconfirmed`（仅 `app.open`）、`shell_result_unconfirmed` |
 | **500** | 接入层自身 `internal_error`（工具结果中的 500 改写为 409） |
 
@@ -229,7 +229,7 @@ app, shell, wait, watch, notification, diagnosis, cleanup, error, recovery
 {"reference":"O1","fps":2,"frames":8}
 ```
 
-在活动会话绑定的屏幕上按绝对节拍连续采样 `2–12` 帧，返回带帧号的单张分镜 JPEG，实际采集偏移由 `watch.frame_offsets_ms` 给出（请求体上限 8 KiB）。`reference` 可为保留中的 `O` 或会话 `P`，拒绝本次 `P` 自引用 `409 operation_unknown`。不读树、不发布或消费 `O`、不确认基线、不生成 `outcome`；引用通过工作位准入后按 20min 续租。
+在活动会话绑定的屏幕上按绝对节拍连续采样 `2–12` 帧，返回带帧号的单张分镜 JPEG，实际采集偏移由 `watch.frame_offsets_ms` 给出（请求体上限 8 KiB）。`reference` 可为保留中的 `O` 或会话 `P`，拒绝本次 `P` 自引用 `409 operation_unknown`。不读树、不发布或消费 `O`、不确认基线、不生成 `outcome`；引用通过工作位准入后按 20min 续租。`act` 的可选 `watch` 成员复用本节全部采样、掉拍、单帧超时、图像预算与分镜提交规则；区别是采样从动作确认开始，并在同一响应中继续交付后观察树（见 [§6](#6-post-apiact)），最终树仍按原显示绑定门禁发布。
 
 | 字段 | 必填 | 类型 / 范围 | 说明 |
 | --- | --- | --- | --- |
@@ -286,10 +286,12 @@ app, shell, wait, watch, notification, diagnosis, cleanup, error, recovery
 ## 6. `POST /api/act`
 
 ```json
-{"reference":"O1","operation":{"type":"tap","target":{"ref":"n6"}}}
+{"reference":"O1","operation":{"type":"tap","target":{"ref":"n6"}},"watch":{"fps":1,"frames":12}}
 ```
 
-顶层必填 `reference`（当前 ready `O`）与 `operation`（非 null 对象），可选布尔 `image`（默认 `false`）。目标解析、规划、重验与候选 `bounds` 全程采用**完整内部公开树四元矩形与原始采集**（compact 二元中心点仅用于视觉阅读）。
+顶层必填 `reference`（当前 ready `O`）与 `operation`（非 null 对象），可选布尔 `image`（默认 `false`）与可选对象 `watch`。目标解析、规划、重验与候选 `bounds` 全程采用**完整内部公开树四元矩形与原始采集**（compact 二元中心点仅用于视觉阅读）。
+
+`watch` 只接受 `fps`（闭合 `0.5`/`1`/`2`，默认 `1`）与 `frames`（整数 `2–12`，默认 `6`），显式 `null`、未知键、类型混用与集合外值返回 `422 invalid_request`；`watch` 与 `image=true` 同时请求在认领 `O` 之前返回 `422 invalid_request`。六种动作均可携带。动作确认后在同一工作位按独立子阶段采样，成功时首次响应在顶层 `image` 交付一张只读分镜（规格与独立 `watch` 相同），并在 `act_watch` 报告连拍事实，随后照常执行后观察树。
 
 ### `operation` 六分支规范
 
@@ -388,7 +390,7 @@ app, shell, wait, watch, notification, diagnosis, cleanup, error, recovery
 
 | `outcome` | 触发条件与附带字段 |
 | --- | --- |
-| **`executed`** | 动作已派发且有完成证据（`text` 以 0ms 刷新或有界只读读回/严格重绑定精确全文相等确认；`auto_submit=true` 需 `write=executed` 且 `submit=executed`）。附后观察（`scroll` 必带 `effect`；期间撤权带 `recovery(status, P, revoked, executed_revoked)` 且无后观察）。 |
+| **`executed`** | 动作已派发且有完成证据（`text` 以 0ms 刷新或有界只读读回/严格重绑定精确全文相等确认；`auto_submit=true` 需 `write=executed` 且 `submit=executed`）。附后观察（`scroll` 必带 `effect`；期间撤权带 `recovery(status, P, revoked, executed_revoked)` 且无后观察）。请求了 `watch` 时另附 `act_watch`；其连拍与后观察各自失败都不改写 `executed`。 |
 | **`partial`** | **仅复合 `text` 产生**：写入已确认、自动提交确定未派发（`dispatch.submit` 为 `not_attempted`/`not_dispatched`）且焦点/写入无未知派发。固定返回 `409 text_submit_not_executed`（撤权改为 `control_revoked`）、`text_input:{write:executed,submit:not_executed}`，并在原会话活动且交付成功时附新 `ready observation`（省略 `recovery`；重放/冻结/交付失败输出 `observe(P, retired)`）。 |
 | **`not_executed`** | 未派发（静态拒绝、重验失败、撤权等）。附 `error`、`recovery`；重验交付带 `observation`；已认领复合 `text` 带初始或最后 `text_input`。 |
 | **`uncertain`** | 已派发但结果无法确认（传输/读回/超时；焦点已派发而写未派发、或提交回执未知均属此）。附 `error`（`action_result_uncertain` / `text_target_uncertain` / `text_result_uncertain`）、`recovery`（活动会话下 `text` 语义指向 `observe(P, retired)`，受实时阻塞覆盖）；`scroll` 必带 `effect=unknown`。 |
@@ -452,7 +454,7 @@ app, shell, wait, watch, notification, diagnosis, cleanup, error, recovery
 ## 8. `POST /v1/control/sync`
 
 控制 App 每秒心跳同步接口，完整请求/响应示例及规则见 **[控制端协议 §2](control-protocol.md#2-心跳控制同步)**。核心要点：
-- 必填：`contract_version`（必须 `"48"`）、`app_instance_id`、`selected_mode`、`mode_generation`；App 应发 `app_version`/`mode_ready`/`stop_ready`/`notifications_enabled`/`background_running`，可选 `power_interactive`/`keyguard_locked`/`primary_display`/`display`/`display_lost`/`command_results`/`stop_pending`/`message_acks`/`utc_offset_minutes`（空闲校准，见控制端协议）。
+- 必填：`contract_version`（必须 `"49"`）、`app_instance_id`、`selected_mode`、`mode_generation`；App 应发 `app_version`/`mode_ready`/`stop_ready`/`notifications_enabled`/`background_running`，可选 `power_interactive`/`keyguard_locked`/`primary_display`/`display`/`display_lost`/`command_results`/`stop_pending`/`message_acks`/`utc_offset_minutes`（空闲校准，见控制端协议）。
 - 响应返回 `contract_version`、`service_instance_id`、`control`（单调 `revision`、`availability`、`session`、`work`、`last_work`、`cleanup`）、`commands`（每拍 ≤1 条显示命令）、`messages`（每拍 ≤8 条 / 32 KiB 正文）与条件性 `stop` 确认。
 
 ---
@@ -468,7 +470,7 @@ app, shell, wait, watch, notification, diagnosis, cleanup, error, recovery
 无认证探活端点，仅表明进程可应答（不代表设备就绪或准入开放）：
 
 ```json
-{"status":"ok","contract_version":"48","service_instance_id":"…","release_version":"0.64.1"}
+{"status":"ok","contract_version":"49","service_instance_id":"…","release_version":"0.65.0"}
 ```
 
 ---
@@ -545,6 +547,25 @@ app, shell, wait, watch, notification, diagnosis, cleanup, error, recovery
 
 </details>
 
+### `act_watch` 与 `act` 连拍
+
+请求 `watch` 的 `act` 在终态结果中新增 `act_watch`（位于 `watch` 后、`notification` 前）：
+
+```json
+{"status":"complete","capture_start_after_action_ms":120,"capture_to_observation_ms":1850,
+ "summary":{"fps":1,"requested_frames":6,"captured_frames":6,"dropped_frames":0,
+  "cols":3,"rows":2,"elapsed_ms":5400,"frame_offsets_ms":[0,1000,2000,3000,4000,5000]}}
+{"status":"failed","capture_start_after_action_ms":95,
+ "error":{"code":"image_capture_failed","message":"连续观察未取得足够画面"}}
+{"status":"not_started"}
+```
+
+- `status` 为闭集 `complete`/`failed`/`not_started`；`complete` 携带与独立 `watch` 同形的 `summary`，首次有效交付同时携带顶层只读 `image`；`failed` 携带一个有界 `error`；`not_started` 由动作自身结果解释。
+- `capture_start_after_action_ms` 为动作确认至首个计划拍的单调耗时；`capture_to_observation_ms` 为采样循环退出至最终树发布或树失败确定。均只在对应区间实际发生时出现。
+- **采样与预算**：动作获得完整执行证据后单独接纳采样阶段（撤权若发生在确认与接纳之间，保留 `executed + not_started`）。子期限取 `min(动作确认时间 + 计划跨度 + WatchWorkReserve, 原 act 工作截止 − 10s)`，`WatchWorkReserve` 复用独立 `watch` 的默认 15s；动作默认总工作期限 50s。首帧探测与网格准备后按实际采样起点重查末拍，排不下即报告连拍失败并转后观察。至少 2 张有效帧才形成 JPEG；采样结束后照常执行后观察（`InitialDelay` 以动作完成为起点，判稳规则不变）。
+- **提交与冻结**：分镜候选形成后可在子期限之后、原工作期限之前交付；最终提交复核原会话、工作拥有者、原工作期限、撤权与末张帧图龄（`CaptureMaxAge=15s`）。显示 ID、代次与几何在首次探测、采样循环和末次 SFID 确认时复核，最终树按原显示绑定门禁发布。STOP、`end` 或原工作期限先到时，已接纳但未合法提交的连拍为 `failed`（撤权为 `control_revoked`，活动会话仅工作期限到期为 `image_capture_failed`），未接纳为 `not_started`。完整动作已确认且会话仍有效、仅原工作期限到期时，组合调用冻结为 `outcome=executed`、`phase=work_deadline`、无顶层 `error`、无图树，`act_watch.error.code=image_capture_failed`，`text_input` 一并保留；首次冻结响应、重复 `P` 与 `status(P)` 投影一致（HTTP 200），活动会话使用 `observe(P)` 恢复。
+- **交付与重放**：`watch` 与 `image=true` 互斥；HTTP 组合交付预留现有分镜 `3 MiB` 加树 `256 KiB`（受 4 MiB/2 槽总限）。首次成功响应可同时携带 `outcome=executed`、最终 `observation`（含 `status=failed`）与一张分镜；重复 `P` 与 `status(P)` 只回 `act_watch` 摘要，永不携带 `image`。树失败而分镜成功时 HTTP 为 `503`（`observation.status=failed`），客户端仍从同一响应解出分镜。
+
 ### Node
 
 ```json
@@ -599,7 +620,7 @@ app, shell, wait, watch, notification, diagnosis, cleanup, error, recovery
 "image": {"error":{"code":"image_capture_failed","message":"未能取得本次截图"}}
 ```
 
-`media_type` 固定 `image/jpeg`；`read_only` 仅见于无新 `O` 的只读图或 `snap`/`watch` 顶层图（附 `screen`）；HTTP 载体为 `base64`，MCP 投影至 `ImageContent`。`watch` 顶层图为分镜拼图（长边 ≤`2048px`、质量 `75`、上限 `2 MiB`），单帧图仍为长边 ≤`1024px`、质量 `80`、上限 `512 KiB`。
+`media_type` 固定 `image/jpeg`；`read_only` 仅见于无新 `O` 的只读图或 `snap`/`watch`/`act(watch)` 顶层图（附 `screen`）；HTTP 载体为 `base64`，MCP 投影至 `ImageContent`。`watch` 与 `act(watch)` 顶层图为分镜拼图（长边 ≤`2048px`、质量 `75`、上限 `2 MiB`），单帧图仍为长边 ≤`1024px`、质量 `80`、上限 `512 KiB`。
 
 ### Session / Cleanup
 

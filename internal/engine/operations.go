@@ -158,6 +158,22 @@ func (e *Engine) setOperationSettleAction(op *operationState, action string) {
 	e.mu.Unlock()
 }
 
+// setOperationActWatch fixes the optional post-action burst plan before the
+// work position is taken. It never grants sampling authority; the separate
+// sampling admission runs only after the complete action is confirmed.
+func (e *Engine) setOperationActWatch(op *operationState, fps float64, frames int) {
+	if op == nil {
+		return
+	}
+	e.mu.Lock()
+	if op.State == OperationRunning {
+		op.ActWatchRequested = true
+		op.ActWatchFPS = fps
+		op.ActWatchFrames = frames
+	}
+	e.mu.Unlock()
+}
+
 // recordScrollAction records the semantic action of one controlled-scroll
 // attempt before the work position is taken.
 func (e *Engine) recordScrollAction(op *operationState) {
@@ -538,6 +554,20 @@ func sessionBeforeDeadline(session *sessionState, now time.Time) bool {
 func (e *Engine) workAuthorizedLocked(work *workState, now time.Time) bool {
 	return work != nil && e.work == work && !work.Revoked && !e.shuttingDown && e.deviceReady &&
 		!e.deviceDisconnectedLocked() && work.Ctx.Err() == nil &&
+		device.TransportGenerationOf(work.Ctx) == e.deviceGeneration &&
+		e.session != nil && e.session.State != SessionEnded && e.session.Epoch == work.SessionEpoch &&
+		e.liveSessionBeforeDeadlineLocked(e.session, now) &&
+		e.session.AppInstanceID == e.app.InstanceID && e.session.ModeGeneration == e.app.ModeGeneration &&
+		e.session.Mode == e.app.Mode
+}
+
+// workAuthorizedIgnoringDeadlineLocked is the same work/session authority
+// without the work-context deadline condition. A deadline that fires on the
+// work context is the tool's own budget ending, not a revocation; the caller
+// distinguishes the two to project the act deadline freeze.
+func (e *Engine) workAuthorizedIgnoringDeadlineLocked(work *workState, now time.Time) bool {
+	return work != nil && e.work == work && !work.Revoked && !e.shuttingDown && e.deviceReady &&
+		!e.deviceDisconnectedLocked() && work.Ctx != nil &&
 		device.TransportGenerationOf(work.Ctx) == e.deviceGeneration &&
 		e.session != nil && e.session.State != SessionEnded && e.session.Epoch == work.SessionEpoch &&
 		e.liveSessionBeforeDeadlineLocked(e.session, now) &&

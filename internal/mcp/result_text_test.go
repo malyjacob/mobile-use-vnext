@@ -430,6 +430,18 @@ func decodeResultTextV4(t *testing.T, text string) (map[string]any, bool, error)
 			if err := decodeResultV4WatchLine(line, put); err != nil {
 				return nil, false, err
 			}
+		case strings.HasPrefix(line, "act_watch.error "):
+			errorValue, err := decodeResultV4ErrorLine(strings.TrimPrefix(line, "act_watch.error "))
+			if err != nil {
+				return nil, false, err
+			}
+			if err := put("/act_watch/error", errorValue); err != nil {
+				return nil, false, err
+			}
+		case strings.HasPrefix(line, "act_watch "):
+			if err := decodeResultV4ActWatchLine(line, put); err != nil {
+				return nil, false, err
+			}
 		case strings.HasPrefix(line, "diagnosis "):
 			if err := decodeResultV4DiagnosisLine(line, put); err != nil {
 				return nil, false, err
@@ -1324,6 +1336,118 @@ func decodeResultV4WaitLine(line string, put func(string, any) error) error {
 		}
 	}
 	return put("/wait", wait)
+}
+
+// decodeResultV4ActWatchLine parses the act post-action burst line. status is
+// mandatory; the timing, summary and (separate) error lines are optional by
+// status.
+func decodeResultV4ActWatchLine(line string, put func(string, any) error) error {
+	fields := strings.Fields(strings.TrimPrefix(line, "act_watch "))
+	watch := map[string]any{}
+	summary := map[string]any{}
+	for _, part := range fields {
+		key, value, ok := strings.Cut(part, "=")
+		if !ok || value == "" {
+			return fmt.Errorf("bad act_watch field")
+		}
+		switch key {
+		case "status":
+			watch["status"] = value
+		case "start_after":
+			number, err := parseMillisecondsValue(value)
+			if err != nil {
+				return err
+			}
+			watch["capture_start_after_action_ms"] = number
+		case "to_tree":
+			number, err := parseMillisecondsValue(value)
+			if err != nil {
+				return err
+			}
+			watch["capture_to_observation_ms"] = number
+		case "fps":
+			fps, err := strconv.ParseFloat(value, 64)
+			if err != nil {
+				return err
+			}
+			summary["fps"] = fps
+		case "frames":
+			capturedText, requestedText, found := strings.Cut(value, "/")
+			if !found {
+				return fmt.Errorf("bad act_watch frames")
+			}
+			captured, err := strconv.Atoi(capturedText)
+			if err != nil {
+				return err
+			}
+			requested, err := strconv.Atoi(requestedText)
+			if err != nil {
+				return err
+			}
+			summary["captured_frames"] = captured
+			summary["requested_frames"] = requested
+		case "dropped":
+			dropped, err := strconv.Atoi(value)
+			if err != nil {
+				return err
+			}
+			summary["dropped_frames"] = dropped
+		case "grid":
+			colsText, rowsText, found := strings.Cut(value, "x")
+			if !found {
+				return fmt.Errorf("bad act_watch grid")
+			}
+			cols, err := strconv.Atoi(colsText)
+			if err != nil {
+				return err
+			}
+			rows, err := strconv.Atoi(rowsText)
+			if err != nil {
+				return err
+			}
+			summary["cols"] = cols
+			summary["rows"] = rows
+		case "elapsed":
+			number, err := parseMillisecondsValue(value)
+			if err != nil {
+				return err
+			}
+			summary["elapsed_ms"] = number
+		case "offsets":
+			text := strings.TrimSuffix(value, "ms")
+			offsets := make([]int64, 0)
+			for _, entry := range strings.Split(text, ",") {
+				number, err := strconv.ParseInt(entry, 10, 64)
+				if err != nil {
+					return err
+				}
+				offsets = append(offsets, number)
+			}
+			summary["frame_offsets_ms"] = offsets
+		default:
+			return fmt.Errorf("bad act_watch field %q", part)
+		}
+	}
+	if _, present := watch["status"]; !present {
+		return fmt.Errorf("act_watch status is required")
+	}
+	if len(summary) > 0 {
+		watch["summary"] = summary
+	}
+	return put("/act_watch", watch)
+}
+
+// parseMillisecondsValue parses one non-negative "<n>ms" column.
+func parseMillisecondsValue(value string) (int64, error) {
+	text, ok := strings.CutSuffix(value, "ms")
+	if !ok {
+		return 0, fmt.Errorf("bad millisecond value %q", value)
+	}
+	number, err := strconv.ParseInt(text, 10, 64)
+	if err != nil || number < 0 {
+		return 0, fmt.Errorf("bad millisecond value %q", value)
+	}
+	return number, nil
 }
 
 // decodeResultV4WatchLine reconstructs the burst summary from the closed line

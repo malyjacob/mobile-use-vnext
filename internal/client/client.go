@@ -570,11 +570,17 @@ func (c *Client) postTimeout(ctx context.Context, tool string, body []byte, oper
 		OperationID: operationID,
 		Result:      &result,
 	}
-	// A top-level image is one exclusive success shape. It never coexists with
-	// an error, an action outcome or an observation, even when the error branch
-	// below would otherwise accept the structured failure.
-	if result.Image != nil && (result.Error != nil || result.Outcome != "" || result.Observation != nil) {
-		return nil, invalidResponseError(projected)
+	// A top-level image is an exclusive success shape. The act post-action burst
+	// is the one contract that pairs it with an executed outcome, the act_watch
+	// summary and the final observation; an error never coexists with an image.
+	if result.Image != nil {
+		actStoryboard := tool == "act" && result.Error == nil &&
+			result.Outcome == "executed" && result.ActWatch != nil &&
+			result.ActWatch.Status == protocol.ActWatchComplete
+		if result.Error != nil ||
+			(!actStoryboard && (result.Outcome != "" || result.Observation != nil)) {
+			return nil, invalidResponseError(projected)
+		}
 	}
 	if result.Error != nil {
 		// The service produced a structured failure: keep both the projection
@@ -612,6 +618,7 @@ func decodeResponseImage(response *Response, tool string) *Error {
 	}
 	result := response.Result
 	if result.Image != nil {
+		allowActionFacts := false
 		switch tool {
 		case "snap":
 			// A snap success never carries the watch summary member.
@@ -626,8 +633,18 @@ func decodeResponseImage(response *Response, tool string) *Error {
 				result.Image.Base64 = ""
 				return invalidResponseError(response)
 			}
+		case "act":
+			// The act storyboard is delivered only with the executed outcome and
+			// a complete act_watch fact; it may accompany the final observation
+			// (including a failed tree delivered with 503).
+			if result.ActWatch == nil || result.ActWatch.Status != protocol.ActWatchComplete ||
+				result.Outcome != "executed" || result.Error != nil {
+				result.Image.Base64 = ""
+				return invalidResponseError(response)
+			}
+			allowActionFacts = true
 		}
-		if err := decodeTopLevelImage(response, result.Image); err != nil {
+		if err := decodeTopLevelImage(response, result.Image, allowActionFacts); err != nil {
 			return err
 		}
 		return nil
@@ -665,12 +682,14 @@ func decodeResponseImage(response *Response, tool string) *Error {
 	return nil
 }
 
-// decodeTopLevelImage validates and decodes the one top-level image of a snap
-// or watch success. Every required metadata fact is checked before the image
-// counts as delivered.
-func decodeTopLevelImage(response *Response, meta *protocol.ImageMeta) *Error {
+// decodeTopLevelImage validates and decodes the one top-level image of a snap,
+// watch or act storyboard success. Every required metadata fact is checked
+// before the image counts as delivered. allowActionFacts admits the act
+// storyboard's executed outcome and final observation.
+func decodeTopLevelImage(response *Response, meta *protocol.ImageMeta, allowActionFacts bool) *Error {
 	result := response.Result
-	if result.Error != nil || result.Outcome != "" || result.Observation != nil {
+	if result.Error != nil ||
+		(!allowActionFacts && (result.Outcome != "" || result.Observation != nil)) {
 		meta.Base64 = ""
 		return invalidResponseError(response)
 	}

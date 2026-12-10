@@ -128,6 +128,7 @@ var rmfCompositeInventory = map[string]string{
 	"AutoRecoveryView": "Strategy OriginalRef RecoveredRef Attempts",
 	"WaitResult":       "Trigger Matched ElapsedMS",
 	"WatchResult":      "FPS RequestedFrames CapturedFrames DroppedFrames Cols Rows ElapsedMS FrameOffsetsMS",
+	"ActWatchResult":   "Status CaptureStartAfterActionMS CaptureToObservationMS Summary Error",
 }
 
 // TestResultFieldManifest is the completeness gate required by the proposal:
@@ -1664,8 +1665,48 @@ func rmfResultFixtures() []rmfFixture {
 		},
 	}
 
+	actWatchComplete := rmfFixture{
+		name: "act_watch_complete",
+		result: protocol.Result{
+			OperationID: "P34",
+			Outcome:     "executed",
+			ActWatch: &protocol.ActWatchResult{
+				Status:                    protocol.ActWatchComplete,
+				CaptureStartAfterActionMS: rmfInt64Ptr(120),
+				CaptureToObservationMS:    rmfInt64Ptr(1850),
+				Summary: &protocol.WatchResult{
+					FPS:             1,
+					RequestedFrames: 12,
+					CapturedFrames:  11,
+					DroppedFrames:   1,
+					Cols:            4,
+					Rows:            3,
+					ElapsedMS:       11800,
+					FrameOffsetsMS:  []int64{0, 1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000},
+				},
+			},
+		},
+	}
+	actWatchFailed := rmfFixture{
+		name: "act_watch_failed",
+		result: protocol.Result{
+			OperationID: "P35",
+			Outcome:     "executed",
+			ActWatch: &protocol.ActWatchResult{
+				Status:                    protocol.ActWatchFailed,
+				CaptureStartAfterActionMS: rmfInt64Ptr(95),
+				CaptureToObservationMS:    rmfInt64Ptr(2140),
+				Error: &protocol.Error{
+					Code:    protocol.CodeImageCapture,
+					Message: "连续观察未取得足够画面",
+					Details: map[string]any{"reason": "capture_failed"},
+				},
+			},
+		},
+	}
+
 	return []rmfFixture{
-		full, delta, query, snap, watch,
+		full, delta, query, snap, watch, actWatchComplete, actWatchFailed,
 		appFind, appList, appListUnknownForeground, appOpen, appClaim, appHandoff, appClose, appKill,
 		scrollNotObserved, scrollUnknownEffect, notSampled,
 		textInputWriteOnly, textInputNotDispatched, textInputSubmitUncertain, textInputPartial,
@@ -1674,6 +1715,9 @@ func rmfResultFixtures() []rmfFixture {
 		autoRecoveryCoordinate, revalidateRejection,
 	}
 }
+
+// rmfInt64Ptr returns one int64 pointer for optional wire members.
+func rmfInt64Ptr(value int64) *int64 { return &value }
 
 // rmfFullTree builds one compact public tree. ReadTreeValue.Full is always a
 // compact complete tree; inspection material is built by rmfInspectionTree.

@@ -403,6 +403,47 @@ func (w *WatchResult) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	return nil
 }
 
+// UnmarshalJSONFrom decodes the bounded act post-action burst fact. status is
+// required and enum-bound; complete requires a valid summary, failed requires
+// an error, not_started carries neither. The two timing members are optional,
+// non-negative and never present on not_started. Unknown members stay
+// forward-compatible like every other response object; explicit null is
+// rejected.
+func (v *ActWatchResult) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	var wire struct {
+		Status                    member[string] `json:"status"`
+		CaptureStartAfterActionMS member[int64]  `json:"capture_start_after_action_ms"`
+		CaptureToObservationMS    member[int64]  `json:"capture_to_observation_ms"`
+		Summary                   *WatchResult   `json:"summary"`
+		Error                     *Error         `json:"error"`
+	}
+	if err := readObject(dec, "act_watch", &wire); err != nil {
+		return err
+	}
+	status, err := requireResponseMember(wire.Status, "act_watch.status")
+	if err != nil {
+		return err
+	}
+	view := &ActWatchResult{
+		Status:  status,
+		Summary: wire.Summary,
+		Error:   wire.Error,
+	}
+	if wire.CaptureStartAfterActionMS.Present {
+		value := wire.CaptureStartAfterActionMS.Value
+		view.CaptureStartAfterActionMS = &value
+	}
+	if wire.CaptureToObservationMS.Present {
+		value := wire.CaptureToObservationMS.Value
+		view.CaptureToObservationMS = &value
+	}
+	if !ValidActWatchResult(view) {
+		return fmt.Errorf("act_watch carries an invalid status or member combination")
+	}
+	*v = *view
+	return nil
+}
+
 // UnmarshalJSONFrom decodes the bounded scroll-effect object. state is
 // required and enum-bound; explicit null for the object or member is an error.
 func (e *Effect) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
@@ -650,6 +691,7 @@ func (r *Result) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 		Shell               *ShellView                `json:"shell"`
 		Wait                *WaitResult               `json:"wait"`
 		Watch               *WatchResult              `json:"watch"`
+		ActWatch            *ActWatchResult           `json:"act_watch"`
 		Notification        *NotificationView         `json:"notification"`
 		Diagnosis           *DiagnosisView            `json:"diagnosis"`
 		Cleanup             *Cleanup                  `json:"cleanup"`
@@ -686,6 +728,7 @@ func (r *Result) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 		Shell:               wire.Shell,
 		Wait:                wire.Wait,
 		Watch:               wire.Watch,
+		ActWatch:            wire.ActWatch,
 		Notification:        wire.Notification,
 		Diagnosis:           wire.Diagnosis,
 		Cleanup:             wire.Cleanup,

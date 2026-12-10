@@ -19,9 +19,11 @@ import (
 const compatibilityProtocolVersion = "2025-11-25"
 
 // baselineDiscoveryBytes caps the instructions plus the complete tools/list
-// JSON. toolsListByteBudget caps the tool array independently.
-const baselineDiscoveryBytes = 25000
-const toolsListByteBudget = 20000
+// JSON. toolsListByteBudget caps the tool array independently. The current
+// values keep a small maintenance margin over the act post-action burst
+// contract, which added one schema member and one description paragraph.
+const baselineDiscoveryBytes = 26000
+const toolsListByteBudget = 21000
 
 // TestServerInstructionsAreCallerOriented checks that the concise English
 // caller guide covers workflow, O/P references, non-obvious tree cues, and

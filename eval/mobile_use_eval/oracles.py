@@ -196,6 +196,9 @@ _APP_TASKS_ERR_RE = re.compile(r"^#\d+\s+\S+.*?\berror=([^\s\"']+)", re.MULTILIN
 _JSON_ERR_CODE_RE = re.compile(r'"code"\s*:\s*"([^"]+)"')
 _AUTO_RECOVERY_RE = re.compile(r"^auto_recovery\s+strategy=(\S+)", re.MULTILINE)
 _SESSION_MODE_RE = re.compile(r"^session\s+\S+\s+mode=(\S+)", re.MULTILINE)
+# Act post-action burst status line of the result v4 text projection. Only the
+# closed status enum is captured; timings and summaries stay out of eval metrics.
+_ACT_WATCH_STATUS_RE = re.compile(r"^act_watch\s+status=(complete|failed|not_started)\b", re.MULTILINE)
 _OBS_FG_RE = re.compile(r"^obs\b[^\n]*?\bfg=([^\s#]+)", re.MULTILINE)
 _APP_OPEN_PKG_RE = re.compile(r"^app\s+(?:open|claim)\b[^\n]*?\bpkg=([^\s]+)", re.MULTILINE)
 _TREE_HEADER_RE = re.compile(r"^tree\s+v\d+\s+(full|delta)\b", re.MULTILINE)
@@ -240,6 +243,8 @@ class TrajectoryMetrics:
     auto_recovery_total: int = 0
     watch_calls: int = 0
     snap_calls: int = 0
+    act_watch_calls: int = 0
+    act_watch_status_counts: dict[str, int] = field(default_factory=dict)
     image_true_calls: int = 0
     full_tree_count: int = 0
     delta_tree_count: int = 0
@@ -261,6 +266,8 @@ class TrajectoryMetrics:
             "auto_recovery_total": self.auto_recovery_total,
             "watch_calls": self.watch_calls,
             "snap_calls": self.snap_calls,
+            "act_watch_calls": self.act_watch_calls,
+            "act_watch_status_counts": dict(self.act_watch_status_counts),
             "image_true_calls": self.image_true_calls,
             "full_tree_count": self.full_tree_count,
             "delta_tree_count": self.delta_tree_count,
@@ -404,6 +411,9 @@ def extract_trajectory_metrics(messages: list[Any] | tuple[Any, ...]) -> Traject
                 elif fn == "snap":
                     metrics.snap_calls += 1
 
+                if fn == "act" and isinstance(args.get("watch"), dict):
+                    metrics.act_watch_calls += 1
+
                 if fn in ("act", "wait_for", "observe") and args.get("image") is True:
                     metrics.image_true_calls += 1
 
@@ -440,6 +450,12 @@ def extract_trajectory_metrics(messages: list[Any] | tuple[Any, ...]) -> Traject
                         metrics.auto_recovery_counts.get(strategy, 0) + 1
                     )
                     metrics.auto_recovery_total += 1
+
+                for match in _ACT_WATCH_STATUS_RE.finditer(combined):
+                    status = match.group(1)
+                    metrics.act_watch_status_counts[status] = (
+                        metrics.act_watch_status_counts.get(status, 0) + 1
+                    )
 
                 for match in _TREE_HEADER_RE.finditer(combined):
                     if match.group(1) == "full":

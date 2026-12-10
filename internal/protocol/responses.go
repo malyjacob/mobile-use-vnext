@@ -396,6 +396,151 @@ func (w *WatchResult) MarshalJSONTo(enc *jsontext.Encoder) error {
 	return enc.WriteToken(jsontext.EndObject)
 }
 
+// Act watch status values. They state the burst phase of one act that asked
+// for watch, independently of the action outcome, the post observation and the
+// session terminal state.
+const (
+	ActWatchComplete   = "complete"
+	ActWatchFailed     = "failed"
+	ActWatchNotStarted = "not_started"
+)
+
+// ActWatchResult is the bounded burst fact of one act that requested watch.
+// status is the only required member. complete carries the same summary shape
+// as the watch tool and, on the first delivery only, the top-level read-only
+// image. failed carries one bounded error. not_started is explained by the
+// action's own result. The two timing members are present only when their
+// interval actually happened: capture_start_after_action_ms is the monotonic
+// offset from the action confirmation to the first planned beat, and
+// capture_to_observation_ms runs from the sampling loop exit to the final tree
+// publication or tree failure decision.
+type ActWatchResult struct {
+	Status string
+	// CaptureStartAfterActionMS is nil when the sampling origin never formed.
+	CaptureStartAfterActionMS *int64
+	// CaptureToObservationMS is nil when no sampling loop ran or the tree phase
+	// did not conclude in this call.
+	CaptureToObservationMS *int64
+	Summary                *WatchResult
+	Error                  *Error
+}
+
+// ValidActWatchResult reports whether the burst fact is one publishable wire
+// object. complete requires a valid summary and no error; failed requires an
+// error and no summary; not_started carries neither. Timing members are
+// non-negative and never appear on not_started.
+func ValidActWatchResult(v *ActWatchResult) bool {
+	if v == nil {
+		return false
+	}
+	if v.CaptureStartAfterActionMS != nil && *v.CaptureStartAfterActionMS < 0 {
+		return false
+	}
+	if v.CaptureToObservationMS != nil && *v.CaptureToObservationMS < 0 {
+		return false
+	}
+	switch v.Status {
+	case ActWatchComplete:
+		return v.Summary != nil && ValidWatchResult(v.Summary) && v.Error == nil
+	case ActWatchFailed:
+		return v.Error != nil && v.Summary == nil
+	case ActWatchNotStarted:
+		return v.Summary == nil && v.Error == nil &&
+			v.CaptureStartAfterActionMS == nil && v.CaptureToObservationMS == nil
+	default:
+		return false
+	}
+}
+
+// MarshalJSONTo writes the act_watch object in its fixed member order. An
+// invalid fact is refused instead of being published.
+func (v *ActWatchResult) MarshalJSONTo(enc *jsontext.Encoder) error {
+	if v == nil {
+		return writeNull(enc)
+	}
+	if !ValidActWatchResult(v) {
+		return errors.New("invalid act_watch result")
+	}
+	if err := enc.WriteToken(jsontext.BeginObject); err != nil {
+		return err
+	}
+	if err := writeName(enc, "status"); err != nil {
+		return err
+	}
+	if err := writeString(enc, v.Status); err != nil {
+		return err
+	}
+	if v.CaptureStartAfterActionMS != nil {
+		if err := writeName(enc, "capture_start_after_action_ms"); err != nil {
+			return err
+		}
+		if err := writeInt64(enc, *v.CaptureStartAfterActionMS); err != nil {
+			return err
+		}
+	}
+	if v.CaptureToObservationMS != nil {
+		if err := writeName(enc, "capture_to_observation_ms"); err != nil {
+			return err
+		}
+		if err := writeInt64(enc, *v.CaptureToObservationMS); err != nil {
+			return err
+		}
+	}
+	if v.Summary != nil {
+		if err := writeName(enc, "summary"); err != nil {
+			return err
+		}
+		if err := MarshalJSONTo(enc, v.Summary); err != nil {
+			return err
+		}
+	}
+	if v.Error != nil {
+		if err := writeName(enc, "error"); err != nil {
+			return err
+		}
+		if err := MarshalJSONTo(enc, v.Error); err != nil {
+			return err
+		}
+	}
+	return enc.WriteToken(jsontext.EndObject)
+}
+
+// CloneActWatchResult returns an independent copy of one bounded burst fact.
+// The image bytes never live in this object.
+func CloneActWatchResult(v *ActWatchResult) *ActWatchResult {
+	if v == nil {
+		return nil
+	}
+	copy := *v
+	if v.CaptureStartAfterActionMS != nil {
+		value := *v.CaptureStartAfterActionMS
+		copy.CaptureStartAfterActionMS = &value
+	}
+	if v.CaptureToObservationMS != nil {
+		value := *v.CaptureToObservationMS
+		copy.CaptureToObservationMS = &value
+	}
+	if v.Summary != nil {
+		copy.Summary = CloneWatchResult(v.Summary)
+	}
+	if v.Error != nil {
+		err := *v.Error
+		err.Details = CloneErrorDetails(v.Error.Details)
+		copy.Error = &err
+	}
+	return &copy
+}
+
+// CloneWatchResult returns an independent copy of one watch summary.
+func CloneWatchResult(v *WatchResult) *WatchResult {
+	if v == nil {
+		return nil
+	}
+	copy := *v
+	copy.FrameOffsetsMS = append([]int64(nil), v.FrameOffsetsMS...)
+	return &copy
+}
+
 // Effect state values report whether content displacement was observed. They
 // never restate the action outcome and never claim direction or causality.
 const (
@@ -1041,7 +1186,12 @@ type Result struct {
 	// Watch is the bounded sampling summary of a successful watch. It sits
 	// between wait and notification. The first success also carries an image;
 	// duplicate P and status(P) replay only the summary.
-	Watch               *WatchResult
+	Watch *WatchResult
+	// ActWatch is the bounded post-action burst fact of an act that requested
+	// watch. It sits between watch and notification. The first valid delivery
+	// may also carry the top-level read-only storyboard image; duplicate P and
+	// status(P) replay only this object.
+	ActWatch            *ActWatchResult
 	Notification        *NotificationView
 	Diagnosis           *DiagnosisView
 	Session             *Session
@@ -1272,6 +1422,14 @@ func (r *Result) MarshalJSONTo(enc *jsontext.Encoder) error {
 			return err
 		}
 		if err := MarshalJSONTo(enc, r.Watch); err != nil {
+			return err
+		}
+	}
+	if r.ActWatch != nil {
+		if err := writeName(enc, "act_watch"); err != nil {
+			return err
+		}
+		if err := MarshalJSONTo(enc, r.ActWatch); err != nil {
 			return err
 		}
 	}

@@ -35,7 +35,7 @@ flowchart TB
         ENG --> AND
     end
 
-    ICLI -->|HTTP + Bearer + Contract 48| HTTP
+    ICLI -->|HTTP + Bearer + Contract 49| HTTP
     UI <-->|/v1/control/sync & stop| HTTP
     App -.->|监督 stdin/stdout 回执| MCP
     App -.->|监督 & 桥接 Shizuku| SVC
@@ -191,7 +191,7 @@ stateDiagram-v2
 
 ```mermaid
 flowchart LR
-    C1["1. ProbeDisplay 确认逻辑屏"] --> C2["2. 收敛采样（start/act/app）或单次 Capture"]
+    C1["1. ProbeDisplay 确认逻辑屏"] --> C2["2. 动作后连拍（act(watch)，可选）→ 收敛采样（start/act/app）或单次 Capture"]
     C2 --> C3["3. 可选源图抓取 + 树读取 + 单次 JPEG 编码"]
     C3 --> C4["4. 公开树构造、保号与 compact 裁剪投影"]
     C4 --> C5["5. 多基线池候选与 tree v5 字节对比"]
@@ -203,7 +203,7 @@ flowchart LR
 <details>
 <summary>展开查看：收敛采样预算、compact 净化与 8 步裁剪、6 阶段保号与图片约束</summary>
 
-1. **收敛采样策略**：仅 `start`、`act` 后观察与 5 种 `app` 变更后观察执行收敛采样（连续 2 帧节点身份链、公开树规范编码与前台/几何摘要一致即停；`scroll`/`swipe` 另见下文的连续三帧位移证据路径）。每个策略固定持有 `InitialDelay`（首帧前可中断静默延后）、`MinSamples`、`MaxSamples`、`MinDwell` 与 `MaxBudget`；`act` 按动作分流，`text` 的 `auto_submit` 省略时按有效 `true` 归入转场档。对 `act` 路径与 `app.open`，`InitialDelay` 以动作派发确认完成时刻（`SettleAnchor`；`app.open` 在 `FocusTask`/`LaunchApp` 回执确认后写入，复合 `text` 若提交未派发产出 `outcome=partial` 则沿用写入确认时刻）为起算基准，进入 `settleCapture` 时扣减派发后至采样起点已耗时，仅在剩余时长为正时补等，已耗满或超出则立即采集第 1 帧（未设锚点时全额等待 `InitialDelay`）；`MaxBudget` 仍从 `settleCapture` 入口起算。预算耗尽照常发布末帧，结果记录 `observation.quality`：
+1. **收敛采样策略**：仅 `start`、`act` 后观察与 5 种 `app` 变更后观察执行收敛采样（连续 2 帧节点身份链、公开树规范编码与前台/几何摘要一致即停；`scroll`/`swipe` 另见下文的连续三帧位移证据路径）。每个策略固定持有 `InitialDelay`（首帧前可中断静默延后）、`MinSamples`、`MaxSamples`、`MinDwell` 与 `MaxBudget`；`act` 按动作分流，`text` 的 `auto_submit` 省略时按有效 `true` 归入转场档。请求 `watch` 的 `act` 先在同一工作位完成连拍子阶段（绝对节拍、至少 2 帧、单张分镜编码；子期限为 `min(动作确认 + 计划跨度 + WatchWorkReserve, 原工作截止 − 10s)`），再进入后观察；连拍耗时直接扣减 `InitialDelay` 的剩余等待，判稳规则不变。对 `act` 路径与 `app.open`，`InitialDelay` 以动作派发确认完成时刻（`SettleAnchor`；`app.open` 在 `FocusTask`/`LaunchApp` 回执确认后写入，复合 `text` 若提交未派发产出 `outcome=partial` 则沿用写入确认时刻）为起算基准，进入 `settleCapture` 时扣减派发后至采样起点已耗时，仅在剩余时长为正时补等，已耗满或超出则立即采集第 1 帧（未设锚点时全额等待 `InitialDelay`）；`MaxBudget` 仍从 `settleCapture` 入口起算。预算耗尽照常发布末帧，结果记录 `observation.quality`：
 
 | 策略 | 覆盖路径 | `InitialDelay` | `MinSamples` | `MaxSamples` | `MinDwell` | `MaxBudget` |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -231,9 +231,9 @@ flowchart LR
 
 ### 截图抓取与分镜编码
 
-`snap`、`watch`、`observe(image=true)`、`wait_for(image=true)` 与 `act(image=true)` 共用一条采集链路：Android 侧以无压缩 `screencap -d <sfid>` 读取当前显示帧（`RGBA_8888`/`RGBX_8888`，`16` 字节 colorspace 头或旧 `12` 字节头），经 Shizuku 管道直传 Go；Java 读缓冲按实际字节长度交付，避免大帧二次拷贝，并把截图进程期限到期与管道读取超时区分为明确超时事实。Go 侧按 `24 MiB` 与 `16,000,000` 像素上限校验，严格匹配头部宽高、格式与字节长度，`RGBX_8888` 的 X 字节按不透明处理；PNG 字节继续兼容解码。
+`snap`、`watch`、`observe(image=true)`、`wait_for(image=true)` 与 `act(image=true)` 共用一条采集链路：Android 侧以无压缩 `screencap -d <sfid>` 读取当前显示帧（`RGBA_8888`/`RGBX_8888`，`16` 字节 colorspace 头或旧 `12` 字节头），经 Shizuku 管道直传 Go；Java 读缓冲按实际字节长度交付，避免大帧二次拷贝，并把截图进程期限到期与管道读取超时区分为明确超时事实。Go 侧按 `24 MiB` 与 `16,000,000` 像素上限校验，严格匹配头部宽高、格式与字节长度，`RGBX_8888` 的 X 字节按不透明处理；PNG 字节继续兼容解码。`act(watch)` 的动作后连拍复用同一 Raw 读帧路径与分镜编码器，但只读图、不取树，采样结束才进入后观察。
 
-缩放使用直接 `[]byte` RGBA 切片重采样（不再逐像素走 `image.Image` 接口），单次等比缩小后编码 JPEG，不放大、不旋转。单帧输出预算保持长边 `1024px`、质量 `80`、`512 KiB`；`watch` 分镜使用独立的 `WatchMaxLongSide=2048`、`WatchQuality=75`、`WatchMaxBytes=2 MiB`，网格、间距与角标规则见 [接口契约 §5.2](interface.md#52-post-apiwatch)。
+缩放使用直接 `[]byte` RGBA 切片重采样（不再逐像素走 `image.Image` 接口），单次等比缩小后编码 JPEG，不放大、不旋转。单帧输出预算保持长边 `1024px`、质量 `80`、`512 KiB`；`watch` 与 `act(watch)` 分镜使用独立的 `WatchMaxLongSide=2048`、`WatchQuality=75`、`WatchMaxBytes=2 MiB`，网格、间距与角标规则见 [接口契约 §5.2](interface.md#52-post-apiwatch)。连拍编码在单个有界在途槽内执行，槽忙或子期限到期按连拍失败处理，迟到结果直接丢弃。
 
 ### 图片附加材料
 
@@ -249,11 +249,11 @@ flowchart LR
 
 ## 5. 工作位置与并发
 
-- **单工作位置 · 无队列**：设备同时仅执行一项普通工作（`start`/`observe`/`snap`/`watch`/`wait_for`/`act`/`app`/`shell`），冲突立即返回 `409 device_busy`（同一 Agent 附 `blocking_operation_id`）。`end`、STOP、`status` 与 `/v1/control/sync` 不占普通工作位置。
+- **单工作位置 · 无队列**：设备同时仅执行一项普通工作（`start`/`observe`/`snap`/`watch`/`wait_for`/`act`/`app`/`shell`），冲突立即返回 `409 device_busy`（同一 Agent 附 `blocking_operation_id`）。`act(watch)` 的连拍、分镜编码与后观察均属于同一 `P` 的同一工作位，采样期间其他普通工作仍按 `device_busy` 拒绝。`end`、STOP、`status` 与 `/v1/control/sync` 不占普通工作位置。
 - **5 秒逻辑交接上限**：会话撤权后旧 work、UI 与 shell 进入退休记录，旧逻辑交接最多等待 5 秒（提前取得终结证据则提前释放，到期强制冻结并脱离当前工作位）。交接仅封闭逻辑派发与提交权，不保证物理调用已撤回。
 - **单次输入窗口**：每次 UI 派发只有一个窗口（`may_dispatch` → `terminated`/`not_dispatched`/`unknown`），调用返回即关闭，不阻塞后续 `observe`/`act`。
 - **受管 `shell` 唯一跨调用屏障**：受管 shell 工作位期限为 `timeout_s + 90s`（`timeout_s` 1–900s，默认 60s），屏障上限 `run.DeadlineAt + cfg.ShellConfirmTimeout + 3s`（派发时 `dispatch_at + 53s + timeout_s`，启动后收敛 `start_at + timeout_s`）；超时/到界未证实结束时以 `termination=unknown` 封闭并让位（活动会话常规租期同次补至 `max(expires_at, settle_at + 20min)`；首次结案在状态锁内取时，已达工作截止按 `work_deadline` 结算，否则用结案取锁时刻，迟到回执与时钟谁先取得锁都按同一工作截止结算；身份移入单槽孤儿位供收尾再试一次终止）。
-- **工具工作上下文上限**：`start` 40s、`observe` 35s、`snap` 25s、`watch` 计划跨度 + `15s`（最长 37s）、`wait_for` `timeout_s + 40s`（41–80s，含 35s 固定验证采集预留）、`act`/`app` 变更约 50s、`app` 查询 30s、`shell` `timeout_s + 90s`。其他工作 `work.Deadline` 到期仅冻结该 `P`，不撤销会话。
+- **工具工作上下文上限**：`start` 40s、`observe` 35s、`snap` 25s、`watch` 计划跨度 + `15s`（最长 37s）、`wait_for` `timeout_s + 40s`（41–80s，含 35s 固定验证采集预留）、`act`/`app` 变更约 50s（`act(watch)` 的连拍子期限不改变总工作期限）、`app` 查询 30s、`shell` `timeout_s + 90s`。其他工作 `work.Deadline` 到期仅冻结该 `P`，不撤销会话。
 
 ---
 
@@ -316,12 +316,13 @@ flowchart LR
 | **观察结果** | `observation.status` | `complete`/`partial`/`failed`（后观察失败不改判主 `executed`） |
 | **条件等待** | `wait.*` | `trigger`/`matched`/`elapsed_ms`（不保证返回后页面不再变化） |
 | **连续采样** | `watch.*` | 帧率、请求/实际/掉帧数、网格、耗时与各帧相对时间；不表示像素差异或业务结果 |
+| **动作后连拍** | `act_watch.*` | 状态（`complete`/`failed`/`not_started`）、摘要与错误、起止耗时；与 `outcome`、后观察和会话终态各自独立 |
 | **观察质量** | `observation.quality` | `state`/`samples`/`stop_reason`（材料事实，不限制输入授权） |
 | **树变化与提示** | `tree_change` / `hint` | 只读变化归类与核对建议（`hint` 与 `recovery` 正交，受控 `scroll` 明确 `effect` 且无视觉分类时抑制 `snap`） |
 | **图片附件** | `observation.image` | 元数据与受控错误（图失败不改写树与主动作） |
 | **会话与收尾** | `session.state` / `cleanup.*` | 会话生命周期与异步物理释放证据 |
 
-**白名单事件日志**：`internal/eventlog` 仅记录白名单枚举、ID、布尔、计数与耗时（单行截断），涵盖 `ui.window_closed`、`scroll.*`、`act.target`/`act.point`、`baseline_pool`、`engine.text.focus`/`verify`、`watch.finished` 等事件；除通用操作 ID、工具与相态字段外，`watch.finished` 只记录 `fps`、`requested_frames`/`captured_frames`/`dropped_frames`、`elapsed_ms` 与输出 `width`/`height`/`bytes`，网格 `cols`/`rows` 与各帧时间戳仅存在于 `WatchResult`。树、差异、坐标、输入值、回读值、命令输出、消息正文与异常文本一律禁止入志（未入白名单的键会被静默丢弃）。
+**白名单事件日志**：`internal/eventlog` 仅记录白名单枚举、ID、布尔、计数与耗时（单行截断），涵盖 `ui.window_closed`、`scroll.*`、`act.target`/`act.point`、`act.watch`（连拍状态、帧计数、`elapsed_ms`、`capture_start_after_action_ms`、`capture_to_observation_ms` 与错误码）、`baseline_pool`、`engine.text.focus`/`verify`、`watch.finished` 等事件；除通用操作 ID、工具与相态字段外，`watch.finished` 只记录 `fps`、`requested_frames`/`captured_frames`/`dropped_frames`、`elapsed_ms` 与输出 `width`/`height`/`bytes`，网格 `cols`/`rows` 与各帧时间戳仅存在于 `WatchResult`。树、差异、坐标、输入值、回读值、命令输出、消息正文、分镜字节与异常文本一律禁止入志（未入白名单的键会被静默丢弃）。
 
 ---
 
@@ -333,4 +334,4 @@ flowchart LR
 
 ### 发布
 
-版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.64.1` / 契约 `48` / versionCode `67`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。
+版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.65.0` / 契约 `49` / versionCode `68`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。

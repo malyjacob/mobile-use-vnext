@@ -338,7 +338,11 @@ func (s *Server) act(w http.ResponseWriter, r *http.Request, p string) {
 		return
 	}
 	reserve := int64(deliveryReserveTree)
-	if req.Image {
+	if req.Watch != nil {
+		// The combined act delivery carries one bounded storyboard plus the final
+		// tree; its reservation happens before the engine takes the work position.
+		reserve = deliveryReserveActWatch
+	} else if req.Image {
 		reserve = deliveryReserveImage
 	}
 	release, ok := s.delivery.acquire(reserve)

@@ -47,12 +47,17 @@ var v4ResultFields = func() map[string]resultV4FieldKind {
 	add("", "auto_recovery", v4Object)
 	add("auto_recovery.", "strategy original_ref recovered_ref", v4Token)
 	add("auto_recovery.", "attempts", v4Literal)
-	add("", "image inspection shell wait watch", v4Object)
+	add("", "image inspection shell wait watch act_watch", v4Object)
 	add("wait.", "trigger", v4Token)
 	add("wait.", "matched", v4JSON)
 	add("wait.", "elapsed_ms", v4Literal)
 	add("watch.", "fps requested_frames captured_frames dropped_frames cols rows elapsed_ms", v4Literal)
 	add("watch.", "frame_offsets_ms", v4JSON)
+	add("act_watch.", "status", v4Token)
+	add("act_watch.", "capture_start_after_action_ms capture_to_observation_ms", v4Literal)
+	add("act_watch.", "summary error", v4Object)
+	add("act_watch.summary.", "fps requested_frames captured_frames dropped_frames cols rows elapsed_ms", v4Literal)
+	add("act_watch.summary.", "frame_offsets_ms", v4JSON)
 	add("session.", "origin state mode started_at expires_at ended_at reason", v4Token)
 	add("session.", "agent", v4Omitted)
 	add("cleanup.", "state execution tasks recents display", v4Token)
@@ -98,6 +103,7 @@ var v4ResultFields = func() map[string]resultV4FieldKind {
 	addErrorV4Fields(m, "image.error.")
 	addErrorV4Fields(m, "notification.error.")
 	addErrorV4Fields(m, "cleanup.error.")
+	addErrorV4Fields(m, "act_watch.error.")
 	addForegroundV4Fields(m, "observation.foreground.")
 	addForegroundV4Fields(m, "app.foreground.")
 	return m
@@ -479,6 +485,15 @@ func encodeResultText(raw []byte, isError bool, requestRef string) (string, erro
 		handled["watch"] = true
 		if !renderWatchV4(w, rawValue) {
 			w.fallback("/watch", rawValue)
+		}
+	}
+
+	// 3.6 Act post-action burst fact (paired with the top-level storyboard on a
+	// first complete delivery; a frozen replay carries it without one).
+	if rawValue, present := values["act_watch"]; present {
+		handled["act_watch"] = true
+		if !renderActWatchV4(w, rawValue) {
+			w.fallback("/act_watch", rawValue)
 		}
 	}
 
@@ -1572,28 +1587,52 @@ func renderWaitV4(w *resultV4Writer, raw []byte) bool {
 // every other shape fails as a whole so the json v1 fallback keeps the
 // complete fact.
 func renderWatchV4(w *resultV4Writer, raw []byte) bool {
-	if rawIsNull(raw) {
+	summary, ok := parseWatchSummaryV4(raw)
+	if !ok {
 		return false
+	}
+	rendered := make([]string, 0, len(summary.FrameOffsetsMS))
+	for _, offset := range summary.FrameOffsetsMS {
+		rendered = append(rendered, strconv.FormatInt(offset, 10))
+	}
+	line := "watch fps=" + strconv.FormatFloat(summary.FPS, 'g', -1, 64) +
+		" frames=" + strconv.Itoa(summary.CapturedFrames) + "/" + strconv.Itoa(summary.RequestedFrames) +
+		" dropped=" + strconv.Itoa(summary.DroppedFrames) +
+		" grid=" + strconv.Itoa(summary.Cols) + "x" + strconv.Itoa(summary.Rows) +
+		" elapsed=" + strconv.FormatInt(summary.ElapsedMS, 10) + "ms"
+	if len(rendered) > 0 {
+		line += " offsets=" + strings.Join(rendered, ",") + "ms"
+	}
+	w.line(line)
+	return true
+}
+
+// parseWatchSummaryV4 validates the closed watch summary shape and returns its
+// typed value. The shared protocol.ValidWatchResult rule decides the semantic
+// half; every other shape fails as a whole.
+func parseWatchSummaryV4(raw []byte) (*protocol.WatchResult, bool) {
+	if rawIsNull(raw) {
+		return nil, false
 	}
 	members, values, ok := resultMemberMap(raw)
 	if !ok {
-		return false
+		return nil, false
 	}
 	for _, member := range members {
 		switch member.name {
 		case "fps", "requested_frames", "captured_frames", "dropped_frames",
 			"cols", "rows", "elapsed_ms", "frame_offsets_ms":
 		default:
-			return false
+			return nil, false
 		}
 	}
 	rawFPS, present := values["fps"]
 	if !present {
-		return false
+		return nil, false
 	}
 	var fps float64
 	if json.Unmarshal(rawFPS, &fps) != nil {
-		return false
+		return nil, false
 	}
 	requested, requestedOK := rawIntValue(values["requested_frames"])
 	captured, capturedOK := rawIntValue(values["captured_frames"])
@@ -1602,11 +1641,11 @@ func renderWatchV4(w *resultV4Writer, raw []byte) bool {
 	rows, rowsOK := rawIntValue(values["rows"])
 	elapsed, elapsedOK := rawIntValue(values["elapsed_ms"])
 	if !requestedOK || !capturedOK || !droppedOK || !colsOK || !rowsOK || !elapsedOK {
-		return false
+		return nil, false
 	}
 	offsets, offsetsOK := rawInt64List(values["frame_offsets_ms"])
 	if !offsetsOK {
-		return false
+		return nil, false
 	}
 	summary := &protocol.WatchResult{
 		FPS:             fps,
@@ -1619,21 +1658,115 @@ func renderWatchV4(w *resultV4Writer, raw []byte) bool {
 		FrameOffsetsMS:  offsets,
 	}
 	if !protocol.ValidWatchResult(summary) {
+		return nil, false
+	}
+	return summary, true
+}
+
+// renderActWatchV4 renders the act post-action burst fact:
+//
+//	act_watch status=complete start_after=<ms>ms to_tree=<ms>ms fps=.. frames=<captured>/<requested> dropped=<n> grid=<c>x<r> elapsed=<ms>ms offsets=<...>ms
+//	act_watch status=failed start_after=<ms>ms to_tree=<ms>ms
+//	act_watch.error <code> "<message>" details=<json>
+//	act_watch status=not_started
+//
+// The object shape is closed; the summary reuses the watch validity rule and a
+// failed status requires one bounded error.
+func renderActWatchV4(w *resultV4Writer, raw []byte) bool {
+	if rawIsNull(raw) {
 		return false
 	}
-	rendered := make([]string, 0, len(offsets))
-	for _, offset := range offsets {
-		rendered = append(rendered, strconv.FormatInt(offset, 10))
+	members, values, ok := resultMemberMap(raw)
+	if !ok {
+		return false
 	}
-	line := "watch fps=" + strconv.FormatFloat(fps, 'g', -1, 64) +
-		" frames=" + strconv.Itoa(captured) + "/" + strconv.Itoa(requested) +
-		" dropped=" + strconv.Itoa(dropped) +
-		" grid=" + strconv.Itoa(cols) + "x" + strconv.Itoa(rows) +
-		" elapsed=" + strconv.Itoa(elapsed) + "ms"
-	if len(rendered) > 0 {
-		line += " offsets=" + strings.Join(rendered, ",") + "ms"
+	for _, member := range members {
+		switch member.name {
+		case "status", "capture_start_after_action_ms", "capture_to_observation_ms", "summary", "error":
+		default:
+			return false
+		}
 	}
-	w.line(line)
+	status, statusOK := rawStringValue(values["status"])
+	if !statusOK {
+		return false
+	}
+	line := "act_watch status=" + status
+	if rawValue, present := values["capture_start_after_action_ms"]; present {
+		value, valueOK := rawIntValue(rawValue)
+		if !valueOK || value < 0 {
+			return false
+		}
+		line += " start_after=" + strconv.Itoa(value) + "ms"
+	}
+	if rawValue, present := values["capture_to_observation_ms"]; present {
+		value, valueOK := rawIntValue(rawValue)
+		if !valueOK || value < 0 {
+			return false
+		}
+		line += " to_tree=" + strconv.Itoa(value) + "ms"
+	}
+	switch status {
+	case protocol.ActWatchComplete:
+		summary, ok := parseWatchSummaryV4(values["summary"])
+		if !ok || values["error"] != nil {
+			return false
+		}
+		line += " fps=" + strconv.FormatFloat(summary.FPS, 'g', -1, 64) +
+			" frames=" + strconv.Itoa(summary.CapturedFrames) + "/" + strconv.Itoa(summary.RequestedFrames) +
+			" dropped=" + strconv.Itoa(summary.DroppedFrames) +
+			" grid=" + strconv.Itoa(summary.Cols) + "x" + strconv.Itoa(summary.Rows) +
+			" elapsed=" + strconv.FormatInt(summary.ElapsedMS, 10) + "ms"
+		rendered := make([]string, 0, len(summary.FrameOffsetsMS))
+		for _, offset := range summary.FrameOffsetsMS {
+			rendered = append(rendered, strconv.FormatInt(offset, 10))
+		}
+		if len(rendered) > 0 {
+			line += " offsets=" + strings.Join(rendered, ",") + "ms"
+		}
+		w.line(line)
+	case protocol.ActWatchFailed:
+		errorRaw, present := values["error"]
+		if !present || values["summary"] != nil {
+			return false
+		}
+		errorMembers, _, ok := resultMemberMap(errorRaw)
+		if !ok {
+			return false
+		}
+		var code, message string
+		var details []byte
+		for _, member := range errorMembers {
+			switch member.name {
+			case "code":
+				code, _ = rawStringValue(member.value)
+			case "message":
+				message, _ = rawStringValue(member.value)
+			case "details":
+				details = member.value
+			default:
+				return false
+			}
+		}
+		if code == "" || !resultToken(code) || message == "" {
+			return false
+		}
+		w.line(line)
+		errorLine := "act_watch.error " + code + " " + quoteResult(message)
+		if len(details) > 0 {
+			errorLine += " details=" + compactResultJSON(details)
+		}
+		w.line(errorLine)
+	case protocol.ActWatchNotStarted:
+		if values["summary"] != nil || values["error"] != nil ||
+			values["capture_start_after_action_ms"] != nil ||
+			values["capture_to_observation_ms"] != nil {
+			return false
+		}
+		w.line(line)
+	default:
+		return false
+	}
 	return true
 }
 
@@ -2387,6 +2520,13 @@ var resultFields = func() map[string]resultFieldKind {
 	add("", "watch", fieldObject)
 	add("watch.", "fps requested_frames captured_frames dropped_frames cols rows elapsed_ms", fieldLiteral)
 	add("watch.", "frame_offsets_ms", fieldJSON)
+	add("", "act_watch", fieldObject)
+	add("act_watch.", "status", fieldToken)
+	add("act_watch.", "capture_start_after_action_ms capture_to_observation_ms", fieldLiteral)
+	add("act_watch.", "summary", fieldObject)
+	add("act_watch.summary.", "fps requested_frames captured_frames dropped_frames cols rows elapsed_ms", fieldLiteral)
+	add("act_watch.summary.", "frame_offsets_ms", fieldJSON)
+	add("act_watch.", "error", fieldJSON)
 	add("session.", "origin state mode started_at expires_at ended_at reason", fieldToken)
 	add("session.", "agent", fieldString)
 	add("cleanup.", "state execution tasks recents display", fieldToken)

@@ -395,6 +395,10 @@ type Engine struct {
 	differ           Differ
 	imaging          ImageEncoder
 	watchEncoder     WatchEncoder
+	// actWatchEncode is the single bounded in-flight encode slot of act burst
+	// contact sheets. A busy slot fails the new burst instead of queueing.
+	actWatchEncode   chan struct{}
+	actWatchSlotOnce sync.Once
 
 	mu                sync.Mutex
 	persistScheduleMu sync.Mutex
@@ -684,6 +688,18 @@ type operationState struct {
 	Wait *protocol.WaitResult
 	// Watch holds the committed summary. The image belongs to the first reply.
 	Watch *protocol.WatchResult
+	// ActWatchRequested and its plan record an act that asked for the
+	// post-action burst. They are fixed at admission.
+	ActWatchRequested bool
+	ActWatchFPS       float64
+	ActWatchFrames    int
+	// ActWatchAccepted records the separate sampling-phase admission after the
+	// complete action was confirmed. It decides not_started versus failed when
+	// the burst phase is closed by STOP, end or the work deadline.
+	ActWatchAccepted bool
+	// ActWatch is the frozen bounded burst fact. The image belongs to the first
+	// valid delivery only; duplicate P and status(P) replay this object.
+	ActWatch *protocol.ActWatchResult
 	// Shell is the frozen managed-shell view of an operation that ended at the
 	// work deadline. A normal shell finish returns its view directly and does
 	// not persist it here; a frozen view is replayed by status(P) without
@@ -821,6 +837,7 @@ func New(cfg Config, log *eventlog.Logger, dev Device, st Store, projector Proje
 		observations:     map[string]*observationState{},
 		operations:       map[string]*operationState{},
 		tickerDone:       make(chan struct{}),
+		actWatchEncode:   make(chan struct{}, 1),
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -1575,6 +1592,11 @@ func (e *Engine) operationViewLocked(op *operationState) *protocol.Result {
 	}
 	if op.Watch != nil {
 		result.Watch = cloneWatchResult(op.Watch)
+	}
+	// The act burst fact is one frozen bounded object: a duplicate P or
+	// status(P) copies it and never attaches the storyboard image.
+	if op.ActWatch != nil {
+		result.ActWatch = protocol.CloneActWatchResult(op.ActWatch)
 	}
 	// The effect is one saved bounded fact: a duplicate P or status(P) copies
 	// it and never recomputes or attaches an observation. A retained scroll

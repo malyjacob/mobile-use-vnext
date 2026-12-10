@@ -105,6 +105,9 @@ var allowedKeys = map[string]struct{}{
 	// Continuous image capture records only sample counts and image dimensions.
 	"tool": {}, "fps": {}, "requested_frames": {}, "captured_frames": {},
 	"dropped_frames": {}, "elapsed_ms": {}, "width": {}, "height": {},
+	// Act post-action burst timing. Both are monotonic millisecond offsets; the
+	// storyboard bytes, refs, tree content and error text are never logged.
+	"capture_start_after_action_ms": {}, "capture_to_observation_ms": {},
 	// Text primitive facts. issued/accepted are framework booleans of the
 	// pinned set RPC; the three dispatch fields are closed enums. No input,
 	// readback value, length or hash is ever whitelisted.

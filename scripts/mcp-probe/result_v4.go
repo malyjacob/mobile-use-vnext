@@ -466,6 +466,21 @@ func (p *v4Parser) decodeLine(lines []string, index int) (int, *checkError) {
 		if failure := p.decodeNotify(line); failure != nil {
 			return 0, failure
 		}
+	case strings.HasPrefix(line, "act_watch.error "):
+		if failure := p.enter(12); failure != nil {
+			return 0, failure
+		}
+		if failure := p.decodeErrorLine(line, "act_watch.error ",
+			[]string{"act_watch", "error"}); failure != nil {
+			return 0, failure
+		}
+	case strings.HasPrefix(line, "act_watch "):
+		if failure := p.enter(12); failure != nil {
+			return 0, failure
+		}
+		if failure := p.decodeActWatch(line); failure != nil {
+			return 0, failure
+		}
 	case strings.HasPrefix(line, "image.error.details="):
 		if failure := p.enter(12); failure != nil {
 			return 0, failure
@@ -1792,6 +1807,114 @@ func (p *v4Parser) decodeAppTasks(lines []string, start int) (int, *checkError) 
 		tasks = append(tasks, task)
 	}
 	return 0, failf("text_result_app_tasks_unterminated")
+}
+
+// decodeActWatch parses the act post-action burst line. status is mandatory
+// and the summary columns are present only for complete; the separate
+// act_watch.error line carries one bounded error for failed.
+func (p *v4Parser) decodeActWatch(line string) *checkError {
+	tokens, failure := v4Tokens(line, "act_watch ")
+	if failure != nil {
+		return failure
+	}
+	if len(tokens) == 0 {
+		return failf("text_result_act_watch_invalid")
+	}
+	order := map[string]int{
+		"status": 0, "start_after": 1, "to_tree": 2, "fps": 3, "frames": 4,
+		"dropped": 5, "grid": 6, "elapsed": 7, "offsets": 8,
+	}
+	last := -1
+	status := ""
+	watch := map[string]any{}
+	summary := map[string]any{}
+	for _, token := range tokens {
+		key, value, found := strings.Cut(token, "=")
+		rank, known := order[key]
+		if !found || !known || rank <= last || value == "" {
+			return failf("text_result_act_watch_invalid")
+		}
+		last = rank
+		switch key {
+		case "status":
+			switch value {
+			case "complete", "failed", "not_started":
+			default:
+				return failf("text_result_act_watch_invalid")
+			}
+			status = value
+			watch["status"] = value
+		case "start_after":
+			number, err := strconv.ParseInt(strings.TrimSuffix(value, "ms"), 10, 64)
+			if err != nil || !strings.HasSuffix(value, "ms") || number < 0 {
+				return failf("text_result_act_watch_invalid")
+			}
+			watch["capture_start_after_action_ms"] = number
+		case "to_tree":
+			number, err := strconv.ParseInt(strings.TrimSuffix(value, "ms"), 10, 64)
+			if err != nil || !strings.HasSuffix(value, "ms") || number < 0 {
+				return failf("text_result_act_watch_invalid")
+			}
+			watch["capture_to_observation_ms"] = number
+		case "fps":
+			fps, err := strconv.ParseFloat(value, 64)
+			if err != nil {
+				return failf("text_result_act_watch_invalid")
+			}
+			summary["fps"] = fps
+		case "frames":
+			capturedText, requestedText, ok := strings.Cut(value, "/")
+			captured, capturedErr := strconv.Atoi(capturedText)
+			requested, requestedErr := strconv.Atoi(requestedText)
+			if !ok || capturedErr != nil || requestedErr != nil {
+				return failf("text_result_act_watch_invalid")
+			}
+			summary["captured_frames"] = captured
+			summary["requested_frames"] = requested
+		case "dropped":
+			dropped, err := strconv.Atoi(value)
+			if err != nil {
+				return failf("text_result_act_watch_invalid")
+			}
+			summary["dropped_frames"] = dropped
+		case "grid":
+			colsText, rowsText, ok := strings.Cut(value, "x")
+			cols, colsErr := strconv.Atoi(colsText)
+			rows, rowsErr := strconv.Atoi(rowsText)
+			if !ok || colsErr != nil || rowsErr != nil {
+				return failf("text_result_act_watch_invalid")
+			}
+			summary["cols"] = cols
+			summary["rows"] = rows
+		case "elapsed":
+			number, err := strconv.ParseInt(strings.TrimSuffix(value, "ms"), 10, 64)
+			if err != nil || !strings.HasSuffix(value, "ms") || number < 0 {
+				return failf("text_result_act_watch_invalid")
+			}
+			summary["elapsed_ms"] = number
+		case "offsets":
+			text := strings.TrimSuffix(value, "ms")
+			if !strings.HasSuffix(value, "ms") {
+				return failf("text_result_act_watch_invalid")
+			}
+			offsets := make([]any, 0)
+			for _, entry := range strings.Split(text, ",") {
+				number, err := strconv.ParseInt(entry, 10, 64)
+				if err != nil || number < 0 {
+					return failf("text_result_act_watch_invalid")
+				}
+				offsets = append(offsets, number)
+			}
+			summary["frame_offsets_ms"] = offsets
+		}
+	}
+	if status == "" {
+		return failf("text_result_act_watch_invalid")
+	}
+	if len(summary) > 0 {
+		watch["summary"] = summary
+	}
+	return p.set([]string{"act_watch"}, watch)
 }
 
 func (p *v4Parser) decodeWait(line string) *checkError {

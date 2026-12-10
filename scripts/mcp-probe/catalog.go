@@ -110,9 +110,11 @@ func containsHiddenResultTerm(description string) bool {
 // actSchemaProperty is the probe's explicit view of one act operation member.
 // Only the members this check asserts are declared; everything else is ignored
 // after the semantic source comparison has already proven the whole schema.
+// Enum is decoded generically because the act schema also publishes numeric
+// enums inside the nested watch member.
 type actSchemaProperty struct {
 	Type        string                       `json:"type"`
-	Enum        []string                     `json:"enum"`
+	Enum        []any                        `json:"enum"`
 	Minimum     *int                         `json:"minimum"`
 	Maximum     *int                         `json:"maximum"`
 	MinItems    *int                         `json:"minItems"`
@@ -120,6 +122,19 @@ type actSchemaProperty struct {
 	UniqueItems *bool                        `json:"uniqueItems"`
 	Items       *actSchemaProperty           `json:"items"`
 	Properties  map[string]actSchemaProperty `json:"properties"`
+}
+
+// actPropertyEnumStrings returns the string members of one generic enum.
+func actPropertyEnumStrings(property actSchemaProperty) []string {
+	names := make([]string, 0, len(property.Enum))
+	for _, entry := range property.Enum {
+		name, ok := entry.(string)
+		if !ok {
+			return nil
+		}
+		names = append(names, name)
+	}
+	return names
 }
 
 // actToolSchema is the top-level property view of the act input schema.
@@ -153,7 +168,7 @@ func checkActScrollSchema(tool *sdk.Tool) *checkError {
 	if !declared {
 		return failf("act_type_missing")
 	}
-	if !containsString(actionType.Enum, "scroll") {
+	if !containsString(actPropertyEnumStrings(actionType), "scroll") {
 		return failf("act_type_scroll_missing")
 	}
 	for _, member := range []string{"container", "direction", "amount", "duration_ms"} {
@@ -161,14 +176,14 @@ func checkActScrollSchema(tool *sdk.Tool) *checkError {
 			return failf("act_scroll_member_missing", field("member", member))
 		}
 	}
-	if !sameStringSet(operation.Properties["direction"].Enum,
+	if !sameStringSet(actPropertyEnumStrings(operation.Properties["direction"]),
 		[]string{"up", "down", "left", "right"}) {
 		return failf("act_direction_enum_mismatch")
 	}
-	if !sameStringSet(operation.Properties["amount"].Enum,
+	if !sameStringSet(actPropertyEnumStrings(operation.Properties["amount"]),
 		[]string{"step", "half", "page", "full"}) {
 		return failf("act_amount_enum_mismatch",
-			field("amount", strings.Join(operation.Properties["amount"].Enum, "|")))
+			field("amount", strings.Join(actPropertyEnumStrings(operation.Properties["amount"]), "|")))
 	}
 	duration := operation.Properties["duration_ms"]
 	if duration.Minimum == nil || duration.Maximum == nil ||

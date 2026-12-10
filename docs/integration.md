@@ -40,7 +40,7 @@ adb forward tcp:18881 tcp:18880
 adb forward tcp:18883 tcp:18882
 ```
 
-- **认证头**：两个入口均使用 `Authorization: Bearer <接入密钥>`；裸 HTTP 工具请求还必须携带 `X-Mobile-Use-Contract: 48`。
+- **认证头**：两个入口均使用 `Authorization: Bearer <接入密钥>`；裸 HTTP 工具请求还必须携带 `X-Mobile-Use-Contract: 49`。
 - **密钥轮换**：轮换后旧密钥立即失效，须从控制 App 复制新密钥并重新配置所有调用方，详见 [手机侧运维](phone-operations.md#6-凭据与轮换)。
 - **回环隔离**：服务仅监听 `127.0.0.1`，请保持宿主配置私有，不要将端口或凭据暴露到局域网或公网。
 
@@ -156,7 +156,7 @@ MCP 适配器提供三种结果表示模式，三者承载**完全相同的事�
 
 ```text
 Authorization: Bearer <接入密钥>
-X-Mobile-Use-Contract: 48
+X-Mobile-Use-Contract: 49
 Content-Type: application/json; charset=utf-8
 ```
 
@@ -164,7 +164,7 @@ Content-Type: application/json; charset=utf-8
 $accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
     Authorization           = "Bearer $accessToken"
-    'X-Mobile-Use-Contract' = '48'
+    'X-Mobile-Use-Contract' = '49'
 }
 Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
   -Headers $headers -ContentType 'application/json' -Body '{}'
@@ -312,6 +312,24 @@ $watch.watch.captured_frames    # 实际采集帧数（成功时 >= 2）
 - **失败与取消**：有效帧不足 2 帧或单帧读取超时返回 `503 image_capture_failed`；帧尺寸与快照不符或会话显示状态变化返回 `409 stale_screen`；首探失败或末次 SFID 核验失败返回 `503 display_unavailable`；STOP/`end`/取消立即中断循环且不交付任何图片。DRM/`FLAG_SECURE` 画面会呈黑屏，属系统安全层限制。
 - **MCP**：文本模式在 `result v4` 中输出 `watch fps=… frames=<captured>/<requested> dropped=… grid=…x… elapsed=…ms offsets=…ms` 行与一张 `ImageContent`；取消 `watch` 不发 `end`。
 
+### 3.6 `act(watch)` 动作后连拍
+
+动作刚触发的短暂画面（视频首幕、转场、动画）用 `act` 的可选 `watch` 成员，在同一次调用里先连拍、再返回最终树：
+
+```powershell
+$act = Invoke-RestMethod http://127.0.0.1:18881/api/act -Method Post `
+  -Headers $headers -ContentType 'application/json' `
+  -Body '{"reference":"O4821_72","operation":{"type":"tap","target":{"ref":"n6"}},"watch":{"fps":1,"frames":12}}'
+$act.act_watch.status                 # complete / failed / not_started
+$act.act_watch.capture_start_after_action_ms   # 动作确认到首个计划拍
+$act.act_watch.capture_to_observation_ms       # 采样结束到最终树确定
+[IO.File]::WriteAllBytes("storyboard.jpg", [Convert]::FromBase64String($act.image.base64))
+```
+
+- **规则**：`fps`/`frames` 与独立 `watch` 相同；`watch` 与 `image=true` 互斥（同时请求 `422 invalid_request`）。连拍从完整动作确认开始，子期限不改变 `act` 总工作期限；采样结束后照常执行后观察。
+- **交付分层**：`outcome`、`act_watch` 与最终 `observation` 各自表达。树失败而分镜成功时 HTTP 为 `503`，同一响应仍带分镜；分镜失败而树成功时 HTTP `200`，只多一个 `act_watch.error`。重复 `P`/`status(P)` 只回 `act_watch` 摘要，不带图片。
+- **冻结**：STOP/`end` 或工作期限先到时，已接纳但未提交的连拍为 `failed`；完整动作已确认且会话仍有效、仅工作期限到期时，组合结果为 `executed`/`work_deadline`、无顶层错误与图树，`act_watch.error.code=image_capture_failed`，用 `observe(P)` 恢复。
+
 ---
 
 ## 4. 错误与恢复映射
@@ -359,7 +377,7 @@ $watch.watch.captured_frames    # 实际采集帧数（成功时 >= 2）
 $accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
     Authorization           = "Bearer $accessToken"
-    'X-Mobile-Use-Contract' = '48'
+    'X-Mobile-Use-Contract' = '49'
 }
 $start = Invoke-RestMethod http://127.0.0.1:18881/api/start -Method Post `
   -Headers $headers -ContentType 'application/json' -Body '{}'

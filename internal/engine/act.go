@@ -43,6 +43,25 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 	if apiErr := req.Operation.ValidateEffectiveDefaults(); apiErr != nil {
 		return nil, apiErr
 	}
+	// The optional burst plan is validated before any operation registration or
+	// observation claim. watch and image=true are mutually exclusive.
+	var watchFPS float64
+	var watchFrames int
+	watchRequested := req.Watch != nil
+	if watchRequested {
+		if req.Image {
+			return nil, protocol.Invalid("watch 与 image=true 互斥")
+		}
+		var apiErr *protocol.APIError
+		watchFPS, apiErr = req.Watch.EffectiveFPS()
+		if apiErr != nil {
+			return nil, apiErr
+		}
+		watchFrames, apiErr = req.Watch.EffectiveFrames()
+		if apiErr != nil {
+			return nil, apiErr
+		}
+	}
 	// Work on a shallow copy so the canonical modifier order never mutates the
 	// caller's request. The tier, the control summary and the device call all
 	// observe the same canonical copy.
@@ -56,6 +75,7 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 		return duplicate, nil
 	}
 	defer func() {
+		e.finishActWatchProjection(op, &finalResult)
 		e.applyFrozenResult(op, &finalResult)
 		e.applyLiveTextProjection(op, &finalResult)
 		e.logTextFinished(op, finalResult)
@@ -64,6 +84,11 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 	// The convergence tier is fixed before the work position is taken, so the
 	// post observation of this act can never inherit another action's policy.
 	e.setOperationSettleAction(op, settleActionForOperation(&operation))
+	if watchRequested {
+		// The burst plan is a request fact only; sampling needs its own separate
+		// admission after the complete action is confirmed.
+		e.setOperationActWatch(op, watchFPS, watchFrames)
+	}
 	// The request shape is known before static planning: a rejection still
 	// reports the action, text length and direction without inventing a target.
 	e.setControlActivity(op, controlActBaseActivity(&operation))
@@ -310,26 +335,35 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 	e.noteKnownOutcome(op, OutcomeExecuted)
 	work.SettleAnchor = time.Now()
 	e.setOperationPhase(op, "post_observation")
+	var burst *actWatchBurst
 	if e.workRevoked(work) {
 		result := e.newResult(op)
 		result.Outcome = OutcomeExecuted
 		addScrollUnknownEffect(result, scroll)
-		result.Recovery = e.finishOperation(op, OutcomeExecuted, "executed_revoked", nil)
 		e.addSessionIfEnded(result)
-		return result, nil
+		return e.commitActWatchTerminal(work, op, result, "executed_revoked", burst), nil
 	}
 	session = e.sessionForWork(work)
 	if session == nil {
 		result := e.newResult(op)
 		result.Outcome = OutcomeExecuted
 		addScrollUnknownEffect(result, scroll)
-		result.Recovery = e.finishOperation(op, OutcomeExecuted, "executed_revoked", nil)
 		e.addSessionIfEnded(result)
-		return result, nil
+		return e.commitActWatchTerminal(work, op, result, "executed_revoked", burst), nil
+	}
+	// The optional burst starts on this work position and this action's display
+	// snapshot, immediately after the confirmed action and before the original
+	// post observation.
+	if watchRequested {
+		burst = e.runActWatchBurst(work, op, session, watchFPS, watchFrames)
 	}
 	public, postObs, postErr := e.captureAndPublish(work.Ctx, work, session, false, req.Image, "act", obs)
 	// The settle clue is local to this post observation and must not outlive it.
 	work.GestureSettle = nil
+	if burst != nil && burst.loopRan {
+		elapsed := max(0, time.Since(burst.loopEndedAt).Milliseconds())
+		burst.captureToObservationMS = &elapsed
+	}
 	if postErr != nil && postErr.Code == protocol.CodeStopped {
 		// A revoked session has no post observation to publish; the action
 		// itself stays executed. This is the same fact as the pre-capture
@@ -337,9 +371,8 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 		result := e.newResult(op)
 		result.Outcome = OutcomeExecuted
 		addScrollUnknownEffect(result, scroll)
-		result.Recovery = e.finishOperation(op, OutcomeExecuted, "executed_revoked", nil)
 		e.addSessionIfEnded(result)
-		return result, nil
+		return e.commitActWatchTerminal(work, op, result, "executed_revoked", burst), nil
 	}
 	result := e.newResult(op)
 	result.Outcome = OutcomeExecuted
@@ -354,8 +387,7 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 			}
 		}
 		addScrollUnknownEffect(result, scroll)
-		result.Recovery = e.finishOperation(op, OutcomeExecuted, "post_observation_failed", nil)
-		return result, nil
+		return e.commitActWatchTerminal(work, op, result, "post_observation_failed", burst), nil
 	}
 	result.Outcome = OutcomeExecuted
 	result.Observation = public
@@ -379,8 +411,7 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 			result.Effect = &protocol.Effect{State: protocol.EffectUnknown}
 		}
 	}
-	result.Recovery = e.finishOperation(op, OutcomeExecuted, "finished", nil)
-	return result, nil
+	return e.commitActWatchTerminal(work, op, result, "finished", burst), nil
 }
 
 // addScrollUnknownEffect projects the bounded unknown effect of a scroll

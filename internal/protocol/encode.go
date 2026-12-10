@@ -241,13 +241,26 @@ func (r *EndRequest) Encode() ([]byte, error) {
 	})
 }
 
-// Encode writes the canonical act(reference, operation, image) body.
+// Encode writes the canonical act(reference, operation, image, watch?) body. A
+// watch plan is mutually exclusive with image=true; an out-of-set watch value
+// is refused before encoding.
 func (r *ActRequest) Encode() ([]byte, error) {
 	if r.Reference == "" {
 		return nil, errors.New("act requires a reference")
 	}
 	if err := r.Operation.ValidateEffectiveDefaults(); err != nil {
 		return nil, errors.New("act operation has an invalid branch member")
+	}
+	if r.Watch != nil {
+		if r.Image {
+			return nil, errors.New("act watch and image=true are mutually exclusive")
+		}
+		if _, apiErr := r.Watch.EffectiveFPS(); apiErr != nil {
+			return nil, errors.New("act watch fps is not admitted")
+		}
+		if _, apiErr := r.Watch.EffectiveFrames(); apiErr != nil {
+			return nil, errors.New("act watch frames are not admitted")
+		}
 	}
 	return encodeRequest(func(enc *jsontext.Encoder) error {
 		if err := enc.WriteToken(jsontext.BeginObject); err != nil {
@@ -270,6 +283,33 @@ func (r *ActRequest) Encode() ([]byte, error) {
 		}
 		if err := writeBool(enc, r.Image); err != nil {
 			return err
+		}
+		if r.Watch != nil {
+			if err := writeName(enc, "watch"); err != nil {
+				return err
+			}
+			if err := enc.WriteToken(jsontext.BeginObject); err != nil {
+				return err
+			}
+			if r.Watch.HasFPS {
+				if err := writeName(enc, "fps"); err != nil {
+					return err
+				}
+				if err := enc.WriteToken(jsontext.Float(r.Watch.FPS)); err != nil {
+					return err
+				}
+			}
+			if r.Watch.HasFrames {
+				if err := writeName(enc, "frames"); err != nil {
+					return err
+				}
+				if err := writeInt(enc, r.Watch.Frames); err != nil {
+					return err
+				}
+			}
+			if err := enc.WriteToken(jsontext.EndObject); err != nil {
+				return err
+			}
 		}
 		return enc.WriteToken(jsontext.EndObject)
 	})

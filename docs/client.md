@@ -20,7 +20,7 @@ instance, err := c.Discover(ctx)
 ```
 
 - **`Discover(ctx)`**：仅发起两次只读请求 —— `GET /health`（获取服务实例、契约版本与发行版本）与 `POST /api/status {}`（获取 `can_start`、`blocking_code`、本 Agent 的 `session`、`start_operation_id` 与 `cleanup`），不生成 `P`、不续租、不建会话。
-- **契约与准入**：当前共同契约为 `"48"`（不等时返回 `contract_mismatch`，客户端不自动刷新版本或重发）。端口可达或 `/health` 正常均不等于 `can_start=true`。
+- **契约与准入**：当前共同契约为 `"49"`（不等时返回 `contract_mismatch`，客户端不自动刷新版本或重发）。端口可达或 `/health` 正常均不等于 `can_start=true`。
 
 <details>
 <summary>展开查看：客户端观察树、基线池与 ReadApply 还原规则</summary>
@@ -65,9 +65,9 @@ type Response struct {
 
 ### 结果分层要点
 
-- **`Result` 原样保留**：包含 `outcome`（`executed`/`not_executed`/`uncertain`/`partial`）、`phase`、`session`、`observation`、`inspection`、`app`、`shell`、`wait`、`watch`、`notification`、`diagnosis`、`cleanup`、`error`、`recovery` 与条件性 `Result.auto_recovery`（`act` 零派发重验恢复进入派发时出现，规则见 [接口契约 §2](interface.md#2-结果分层与错误)）。客户端不改写主事实：`observation.status=failed` 的 503 仍是带完整 `Result` 的正常结构化响应。
+- **`Result` 原样保留**：包含 `outcome`（`executed`/`not_executed`/`uncertain`/`partial`）、`phase`、`session`、`observation`、`inspection`、`app`、`shell`、`wait`、`watch`、`act_watch`、`notification`、`diagnosis`、`cleanup`、`error`、`recovery` 与条件性 `Result.auto_recovery`（`act` 零派发重验恢复进入派发时出现，规则见 [接口契约 §2](interface.md#2-结果分层与错误)）。客户端不改写主事实：`observation.status=failed` 的 503 仍是带完整 `Result` 的正常结构化响应。
 - **失败结果携带观察/上下文**：`act` 重验在派发前失败且交付新帧时，`not_executed` 携带新 `observation` 与 `recovery(retry, O, effective)`；复合 `text` 的 `outcome=partial`（写入已确认、提交确定未派发）首次结果在活动会话且现场正常时携带新 `ready O`（重复 `P`/`status(P)`/冻结结果携带 `observe(P, retired)`，不带 `O`）。错误响应上的 `observation` 与 `text_input` 客户端均完整解码保留。
-- **动态与严格解码**：`effect`、`observation.quality`、`observation.visual`、`observation.tree_change`、`observation.hint`、`wait`、`watch`、`DiagnosisView.ErrorCounts` 与 `AppView`（含 `kill` 三态/空数组）均由 `internal/protocol` 严格解码器透明读取，显式非法 `null`、空键或枚举越界按 `invalid_response` 拒绝；请求由 `internal/protocol` 的 `Encode` 严格构造。
+- **动态与严格解码**：`effect`、`observation.quality`、`observation.visual`、`observation.tree_change`、`observation.hint`、`wait`、`watch`、`act_watch`、`DiagnosisView.ErrorCounts` 与 `AppView`（含 `kill` 三态/空数组）均由 `internal/protocol` 严格解码器透明读取，显式非法 `null`、空键或枚举越界按 `invalid_response` 拒绝；请求由 `internal/protocol` 的 `Encode` 严格构造。
 
 ### Go 客户端方法全览
 
@@ -79,7 +79,7 @@ type Response struct {
 | `Snap` | `*protocol.SnapRequest` | 是 | 单张只读图，不读树不发 `O` |
 | `Watch` | `*protocol.WatchRequest` | 是 | `fps` 0.5/1/2（默认 1）、`frames` 2–12（默认 6）；单次返回分镜 JPEG 与 `watch` 摘要，成功必须同时具备 `Watch` 与 `Image` |
 | `WaitFor` | `*protocol.WaitForRequest` | 是 | `TimeoutSeconds` 1–40（`stable=true` ≥2）；单次请求最长可达 `TimeoutSeconds + 35s`（默认 90s 覆盖） |
-| `Act` | `*protocol.ActRequest` | 是 | 支持 6 类分支；`bubble`/`auto_submit` 使用 presence-aware 结构；`key` 分支的 `modifiers` 使用 presence-aware 切片 |
+| `Act` | `*protocol.ActRequest` | 是 | 支持 6 类分支与可选 `watch`（连拍计划）；`bubble`/`auto_submit` 使用 presence-aware 结构；`key` 分支的 `modifiers` 使用 presence-aware 切片 |
 | `End` | `reference` | 是 | 默认借入保护后撤权并启动独立收尾 |
 | `EndWithOptions` | `*protocol.EndRequest` | 是 | 同上，可显式传 `allow_borrowed=true` 强制结束仍有借入任务的会话 |
 | `Inspect` | `*protocol.InspectRequest` | 否 | `detailed` 视图，完整未截断原文与四元矩形 |
@@ -98,7 +98,7 @@ type Response struct {
 3. **`WaitFor`**：客户端仅在 `HasQuery`/`HasAbsentQuery` 为真时编码条件；发送前拒空 `reference` 与 1–40 外 `TimeoutSeconds`，其余组合由服务端与 MCP 严格解码拒绝。响应 `wait` 中 `trigger` 与 `elapsed_ms` 必填，`matched` 可缺席（但非合法 `null` 或空列表），向后兼容未知响应成员。
 4. **`Watch`**：`WatchRequest` 使用 `HasFPS`/`HasFrames` 存在位区分省略与零值，发送前拒非 `{0.5,1,2}` 的 `fps` 与 `2–12` 外的 `frames`；服务端按 `fps`/`frames` 默认 `1`/`6` 采样。成功响应必须同时携带 `watch` 与顶层 `image`，客户端解码后清空 base64；重复 `P` 与 `status(P)` 只回 `watch` 摘要。
 5. **`Shell`**：省略 `TimeoutSeconds` 时不写入成员（线上键为 `timeout_s`；服务端按 60s 处理），显式仅接受 1–900。未设 `Config.Timeout` 时使用 `TimeoutSeconds + 150s`（覆盖服务端 `timeout_s + 90s` 与写期限 `timeout_s + 110s`），其他工具仍为 90s；显式 `Config.Timeout > 0` 与更短的 `ctx`/`HTTPClient.Timeout` 优先。`cmd/device-mcp` 不设 `Timeout` 因此自动继承该预算。
-6. **`Act`**：仅编码所选分支成员：`scroll`（`container`/`direction`/`amount`）与 `swipe`（`from`/`to`/`duration_ms`）互斥；`scroll.amount` 仅限 `step`/`half`/`page`/`full`（省略 `page`，不接受 `duration_ms`）；`swipe.duration_ms=0` 表示省略（默认 300），1–49 或 >2000 拒绝。`key` 分支只接受固定 59 键白名单；`Modifiers` 仅用于 `key`（省略为无修饰，非 nil 空切片、重复、未知值与 `HOME`/`APP_SWITCH` 组合拒绝），编码时按 `CTRL`→`ALT`→`SHIFT`→`META` 规范顺序写出。`bubble` 仅限 ref `tap`/`long_press`，`auto_submit` 与 `submit_ref`（`"enter_key"` 或 `^n[1-9][0-9]*$` ≤64 字符）仅限 `text`；已废除 `press_enter` 拒绝。`auto_submit=false` 时 `submit_ref` 仅语法校验后忽略；`Result.text_input` 组合与 `text` 派发错误详情（`dispatch`/`stage`/`reason`/`candidate_count`）及 `409 target_changed`（`phase=revalidate`）均原样解码。
+6. **`Act`**：可选 `Watch` 使用 presence-aware 的 `fps`/`frames`，与 `Image=true` 互斥（发送前拒绝）；仅编码所选分支成员：`scroll`（`container`/`direction`/`amount`）与 `swipe`（`from`/`to`/`duration_ms`）互斥；`scroll.amount` 仅限 `step`/`half`/`page`/`full`（省略 `page`，不接受 `duration_ms`）；`swipe.duration_ms=0` 表示省略（默认 300），1–49 或 >2000 拒绝。`key` 分支只接受固定 59 键白名单；`Modifiers` 仅用于 `key`（省略为无修饰，非 nil 空切片、重复、未知值与 `HOME`/`APP_SWITCH` 组合拒绝），编码时按 `CTRL`→`ALT`→`SHIFT`→`META` 规范顺序写出。`bubble` 仅限 ref `tap`/`long_press`，`auto_submit` 与 `submit_ref`（`"enter_key"` 或 `^n[1-9][0-9]*$` ≤64 字符）仅限 `text`；已废除 `press_enter` 拒绝。`auto_submit=false` 时 `submit_ref` 仅语法校验后忽略；`Result.text_input` 组合与 `text` 派发错误详情（`dispatch`/`stage`/`reason`/`candidate_count`）及 `409 target_changed`（`phase=revalidate`）均原样解码。
 7. **`App`**：七分支仅编码生效成员，非生效字段忽略；`open` 仅接受 `target.app`，`kill` 接受 `target.task_id` 或 `target.app`，`claim`/`handoff`/`close` 二选一。`kill` 的 `AppView` 按固定顺序编码各任务/PID 数组、`restarted`（`null` 表示进程读未知）与 `package_state`（`stopped_at_check`/`still_present`/`unknown`），保留缺席与 `[]` 差异。`error.details.retry_parameter` / `target_center` 条件见 [接口契约](interface.md)。
 8. **`Keepalive`**：`KeepaliveWithDuration` 拒 `<5` 或 `>120`；覆盖截止时间，不继承也不自动归一化；重放不再次更新时间。
 
@@ -141,3 +141,4 @@ type Error struct {
   - 图片成功而核心树失败：无新 `O`，`image.read_only=true`，不可作为输入依据。客户端不缓存图片，不提供历史图片补取。
 - **只读截图（`Client.Snap`）**：发送 `POST /api/snap`（仅 `reference`），成功仅带顶层 `image`（解码至 `Response.Image` 后清空 `Result.Image.Base64`）。校验必须有有效 `captured_at`、正整数输出 `width`/`height`、`media_type="image/jpeg"`、`read_only=true`、合法 `screen` 与非空 base64；顶层 `image` 与 `observation.image`/`error`/`outcome`/`observation` 同框，或字段缺失/`null`/越界均按 `invalid_response` 拒绝。重复 `P`、`status(P)` 与失败结果均无图片。
 - **连续观察（`Client.Watch`）**：发送 `POST /api/watch`（`reference` 与可选 `fps`/`frames`）。成功首响必须同时具备合法的 `Result.Watch` 摘要与顶层 `image`（分镜 JPEG，长边 ≤`2048px`）；客户端解码至 `Response.Image` 后清空 `Result.Image.Base64`，摘要保留 `fps`/`requested_frames`/`captured_frames`/`dropped_frames`/`cols`/`rows`/`elapsed_ms`/`frame_offsets_ms`。只有图片而无 `Watch` 摘要按 `invalid_response` 拒绝；只有 `Watch` 的重复 `P`/`status(P)` 冻结摘要与失败结果均不伪造图片。
+- **动作后连拍（`Client.Act` 且 `watch`）**：请求编码拒绝 `watch` 与 `image=true` 同发。首次成功响应的顶层 `image` 仅与 `outcome=executed`、`act_watch.status=complete` 同框（可同时携带 `observation`，含 `status=failed` 的 503 树失败）；客户端解码至 `Response.Image` 后清空载体。`act_watch=failed` 或 `not_started`、顶层 `error` 与图片同框，或 `act_watch` 缺失均按 `invalid_response` 拒绝；重复 `P`/`status(P)` 只回 `act_watch` 摘要，不带图片。
