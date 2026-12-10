@@ -1,6 +1,6 @@
 # 提案：为 `act` 增加动作完成后连拍
 
-状态：提案，未实现。
+状态：已实现（实现提交 `87a7706b0b48a346fbfc1f8a0d000004c30ca566`，`2026-12-11`）。
 基线提交：`5bacc477f4f3cbaae61477152aaad8da66d1b8a8`（分支 `master`，`2026-12-10`）。
 适用范围：裸 HTTP 与手机 HTTP MCP 的 `act` 六种动作，及相应 `P` 的状态查询与重放。
 影响范围：`internal/{protocol,engine,httpapi,client,mcp,eventlog}`、定向 `eval/` 用例、正式文档与发行制品。
@@ -16,21 +16,21 @@
 
 ### 1.1 现象与代价
 
-V01 的第一幕只持续两秒。旧版同条件对照中，两款模型均有因等待 `act` 后观察和下一轮工具调用而错过首幕的记录，随后重播耗尽消息预算。较早的一次运行用现有接口完成了任务。已有数据证明时序敏感，当前 `0.64.1` 的首次播放成功率尚待测量。 [E2E 对照](../verification/e2e-bench-gpt62-vs-deepseek-flash-rerun.md#L94-L96) · [早期通过记录](../verification/agent-e2e-benchmark.md#L95-L103)
+V01 的第一幕只持续两秒。旧版同条件对照中，两款模型均有因等待 `act` 后观察和下一轮工具调用而错过首幕的记录，随后重播耗尽消息预算。较早的一次运行用现有接口完成了任务。已有数据证明时序敏感，当前 `0.64.1` 的首次播放成功率尚待测量。 [E2E 对照](../../verification/e2e-bench-gpt62-vs-deepseek-flash-rerun.md#L94-L96) · [早期通过记录](../../verification/agent-e2e-benchmark.md#L95-L103)
 
 ### 1.2 证据链
 
 | 事实 | 基线位置 |
 | --- | --- |
-| `act` 先记录已知执行事实和 `SettleAnchor`，随后采集并发布后观察。后观察失败保留 `executed` | [act.go:309](../../internal/engine/act.go#L309-L358) |
-| 独立 `watch` 单独取得工作位，先探目标 SFID，再按绝对节拍采样。帧偏移从循环起点算起，`CapturedAt` 是截图读取起点 | [snap.go:115](../../internal/engine/snap.go#L115-L149) · [watch.go:63](../../internal/engine/watch.go#L63-L91) · [watch.go:121](../../internal/engine/watch.go#L121-L167) · [device.go:285](../../internal/android/device.go#L285-L311) |
-| `0.64.1` 独立手机 MCP `watch` 的 p50 为 865 ms（2 fps × 2）、5.39 s（默认 1 fps × 6）、5.91 s（2 fps × 12），均为请求到响应耗时 | [延迟矩阵:267](../verification/tool-call-latency-20261210.csv#L267-L285) |
-| 168 次手势中 137 次判稳、31 次耗到帧数上限、0 次预算退出。返回后仍明显移动的 19 次均为 `unstable` | [手势取证:34](../verification/gesture-settle-convergence-20261210.md#L34-L44) |
-| `InitialDelay` 会扣除 `SettleAnchor` 之后的耗时。帧间距从实际树帧采集时刻算，按最新帧对给出质量 | [settle.go:383](../../internal/engine/settle.go#L383-L398) · [settle.go:443](../../internal/engine/settle.go#L443-L556) |
+| `act` 先记录已知执行事实和 `SettleAnchor`，随后采集并发布后观察。后观察失败保留 `executed` | [act.go:309](../../../internal/engine/act.go#L309-L358) |
+| 独立 `watch` 单独取得工作位，先探目标 SFID，再按绝对节拍采样。帧偏移从循环起点算起，`CapturedAt` 是截图读取起点 | [snap.go:115](../../../internal/engine/snap.go#L115-L149) · [watch.go:63](../../../internal/engine/watch.go#L63-L91) · [watch.go:121](../../../internal/engine/watch.go#L121-L167) · [device.go:285](../../../internal/android/device.go#L285-L311) |
+| `0.64.1` 独立手机 MCP `watch` 的 p50 为 865 ms（2 fps × 2）、5.39 s（默认 1 fps × 6）、5.91 s（2 fps × 12），均为请求到响应耗时 | [延迟矩阵:267](../../verification/tool-call-latency-20261210.csv#L267-L285) |
+| 168 次手势中 137 次判稳、31 次耗到帧数上限、0 次预算退出。返回后仍明显移动的 19 次均为 `unstable` | [手势取证:34](../../verification/gesture-settle-convergence-20261210.md#L34-L44) |
+| `InitialDelay` 会扣除 `SettleAnchor` 之后的耗时。帧间距从实际树帧采集时刻算，按最新帧对给出质量 | [settle.go:383](../../../internal/engine/settle.go#L383-L398) · [settle.go:443](../../../internal/engine/settle.go#L443-L556) |
 
 ### 1.3 为什么直觉会出错
 
-把 `watch` 放到 `act` 响应后，即便由脚本紧接着发，也要等原来的后观察。提前并发发独立 `watch` 会在普通工作位上与 `act` 竞争。把截图格当作树帧进行判稳则缺少前台、节点身份与几何证据。 [工作位与并发](../../docs/architecture.md#5-工作位置与并发) · [现行收敛策略](../../docs/architecture.md#L204-L222)
+把 `watch` 放到 `act` 响应后，即便由脚本紧接着发，也要等原来的后观察。提前并发发独立 `watch` 会在普通工作位上与 `act` 竞争。把截图格当作树帧进行判稳则缺少前台、节点身份与几何证据。 [工作位与并发](../../../docs/architecture.md#5-工作位置与并发) · [现行收敛策略](../../../docs/architecture.md#L204-L222)
 
 ## 2. 目标与非目标
 
@@ -96,7 +96,7 @@ V01 的第一幕只持续两秒。旧版同条件对照中，两款模型均有�
 | 重复 `P` 或 `status(P)` | 原重放/查询状态规则 | 原重放/查询判定规则 | 有界 `act_watch` 摘要，无树、无 `image`、无重复派发 |
 | 组合调用 MCP 取消 | 服务侧沿用 `act` 和有界 `end(P)`；裸 HTTP 断连沿用现行 `act` 语义 | `isError=true`，保留可得操作及会话事实 | 取消回包清除树、分镜元数据和独立 `ImageContent` 来源。客户端从 `P` 恢复 |
 
-上表前四行适用于正常结案。HTTP 503 是原后观察的失败状态；`isError` 仍依照 `act` 的 `outcome`。客户端只为该组合成功分镜拓宽顶层图像状态组合校验。 [HTTP 状态推导](../../internal/httpapi/server.go#L539-L570) · [现有客户端图像校验](../../internal/client/client.go#L568-L598) · [MCP 结果判定](../../internal/mcp/server.go#L519-L535)
+上表前四行适用于正常结案。HTTP 503 是原后观察的失败状态；`isError` 仍依照 `act` 的 `outcome`。客户端只为该组合成功分镜拓宽顶层图像状态组合校验。 [HTTP 状态推导](../../../internal/httpapi/server.go#L539-L570) · [现有客户端图像校验](../../../internal/client/client.go#L568-L598) · [MCP 结果判定](../../../internal/mcp/server.go#L519-L535)
 
 | 文件 | 改动 |
 | --- | --- |
@@ -115,7 +115,7 @@ V01 的第一幕只持续两秒。旧版同条件对照中，两款模型均有�
 
 ### 6.3 日志与可观测性
 
-`act_watch` 的 `capture_start_after_action_ms` 用单调时钟记录动作确认至首个计划拍的偏移，与 `summary.frame_offsets_ms` 相加得到各张保留帧相对动作确认的读取起点。组合调用的 `summary.elapsed_ms` 从连拍阶段进入计至分镜候选就绪。`capture_to_observation_ms` 从采样循环退出量到末树发布或树失败确定，包含分镜收尾及树的采集和发布。字段只在各自区间实际发生时给出。客户端另记收到响应时的整次墙钟，作为独立口径。树采样帧数与结案原因从 MCP `structured` 或 `both` 中读取 `observation.quality`。取证使用公开数值，适配现行部署的 stderr 通道。 [部署通道证据](../verification/gesture-settle-convergence-20261210.md#L12-L16)
+`act_watch` 的 `capture_start_after_action_ms` 用单调时钟记录动作确认至首个计划拍的偏移，与 `summary.frame_offsets_ms` 相加得到各张保留帧相对动作确认的读取起点。组合调用的 `summary.elapsed_ms` 从连拍阶段进入计至分镜候选就绪。`capture_to_observation_ms` 从采样循环退出量到末树发布或树失败确定，包含分镜收尾及树的采集和发布。字段只在各自区间实际发生时给出。客户端另记收到响应时的整次墙钟，作为独立口径。树采样帧数与结案原因从 MCP `structured` 或 `both` 中读取 `observation.quality`。取证使用公开数值，适配现行部署的 stderr 通道。 [部署通道证据](../../verification/gesture-settle-convergence-20261210.md#L12-L16)
 
 日志复用采样完成与后观察的白名单字段，只增加必要的阶段、状态、计数与耗时。截图、树内容、文字输入、错误原文以及逐帧原始输出留在既有私有传输路径。
 
@@ -203,15 +203,48 @@ V01 的第一幕只持续两秒。旧版同条件对照中，两款模型均有�
 
 ## 11. 实现结果（归档时补写）
 
-实现提交与验证记录待归档时填写。
+实现提交 `87a7706b0b48a346fbfc1f8a0d000004c30ca566`；验证记录见
+[act-post-watch 实现与实机验证](../../verification/act-post-watch.md)。
 
 ### 11.1 已落地
 
-待归档。
+- `act` 六种动作支持可选 `watch={fps,frames}`（默认 `1`/`6`，闭合 `0.5`/`1`/`2` 与 `2–12` 帧）；
+  与 `image=true` 互斥并在认领前 `422 invalid_request`。
+- 动作确认后在原工作位与原显示快照上连拍，至少 2 张有效帧形成一张只读分镜；采样结束照常
+  后观察树，`InitialDelay` 仍以动作完成为锚点，判稳规则不变。
+- 连拍子期限 `min(动作确认 + 计划跨度 + WatchWorkReserve, 原工作截止 − 10s)`，后观察预留
+  `10s`；单次在途编码槽；`CaptureMaxAge=15s` 最终图龄门禁。
+- `act_watch` 三态 `complete`/`failed`/`not_started`；首次有效交付携带顶层只读分镜；重复 `P`
+  与 `status(P)` 只回摘要。
+- 冻结：STOP/`end` 或期限先到时，已接纳未提交为 `failed`（撤权 `control_revoked`，活动会话
+  仅工作期限到期 `image_capture_failed`），未接纳为 `not_started`；动作已确认且会话有效、
+  仅原工作期限到期时冻结为 `executed`/`work_deadline`、无顶层错误、无图树，`text_input`
+  保留，`observe(P)` 恢复；时钟与 handler 共用同一谓词与收尾。
+- 裸 HTTP 组合交付预留 `3.25 MiB` 与 200/503 矩阵；client 在 503 上同时解出分镜；MCP
+  schema/描述/Skill/result v4/取消清理同步；`eventlog` 新增 `act.watch` 白名单字段；
+  eval 增加 `act_watch_calls`/`act_watch_status_counts` 数值指标。
+- 契约 `48→49`、发行 `0.65.0`、versionCode `68`；正式文档与 Skill 同步；发现说明预算调整
+  为 `21,000`/`26,000`。
+- 定向用例覆盖顺序反向对照、冻结双路径等价、撤权、互斥、503 解图、三种结果模式、子期限、
+  图龄、编码槽与未确认动作的 `not_started`；两份全量测试脚本通过。
+- 实机 V01：组合路径 6/6 次用一张分镜读全五幕；动作确认至首个计划拍 `9–10 ms`；采样结束
+  至最终树 `382–453 ms`；12/12 帧、掉拍 0、`quality=stable/2/stable`。
 
 ### 11.2 与提案不同或未执行
 
-待归档。
+- **线上 `act_watch` 增加两个计时成员**：`capture_start_after_action_ms` 与
+  `capture_to_observation_ms`（提案 §6.3 先写作日志字段）。理由：部署版 stderr 被丢弃，
+  实机只能从 MCP `structured`/`both` 读取；两字段有界且不改变语义。
+- **发现说明预算调整**：`tools/list` `20,000→21,000 B`、总预算 `25,000→26,000 B`。理由：
+  `act` 新增 schema 成员与描述段落；目录基线测试同步注释与指纹/结构基线。
+- **`scripts/mcp-probe` 适配新契约**：增加 `act_watch` 文本行解析；`act` schema 的属性枚举
+  改为通用解码（`watch.fps` 为数值枚举），保证发布核验工具能解码新目录并校验新文本投影。
+- **组合冻结恢复统一**：由 `planRecovery` 新增 `act` + `work_deadline` + `executed` 分支生成
+  `observe(P, retired)`，时钟与 handler 共用；未采纳“直接手写恢复对象”的做法。
+- **审查记录**：独立实现审查与两轮独立只读文档审计的发现项已全部采纳并修正/复检，无未采纳项。
+- **未执行**：依赖 Agent 宿主的连接器配置与重连（由用户处理），未声称外部宿主已重新发现工具
+  目录；实机 V01 仅覆盖受控视频与 VLC，长窗 `scroll` 效果的实机对照未执行（引擎定向用例覆盖）。
+- **基线批次**：旧版首轮 6 次因 VLC 遗留续播位置作废并整体重跑，细节见验证记录。
 
 ---
 
