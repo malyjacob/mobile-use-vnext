@@ -1,6 +1,6 @@
 # 提案：为 wait_for 的 query/absent_query 增加正则匹配模式
 
-状态：提案，未实现。
+状态：已实现。
 
 基线提交：`d3d41ab8bad41fa0db7d33792e177552d181b6f8`（分支 `master`，2026-12-11）。
 
@@ -22,27 +22,27 @@
 
 ### 1.1 现象与代价
 
-- 以 `{"query":"第\\d+页"}` 调用时，服务把 `\d+` 当作普通字符；只有界面出现完全相同的 `第\d+页` 才命中，常见的 `第 3 页` 不会命中。匹配实现是 `strings.Contains(foldText(field), foldText(query))`，没有任何正则解释：[inspect.go:276-290](../../internal/engine/inspect.go#L276-L290) · [wait_for.go:696-721](../../internal/engine/wait_for.go#L696-L721)。
+- 以 `{"query":"第\\d+页"}` 调用时，服务把 `\d+` 当作普通字符；只有界面出现完全相同的 `第\d+页` 才命中，常见的 `第 3 页` 不会命中。匹配实现是 `strings.Contains(foldText(field), foldText(query))`，没有任何正则解释：[inspect.go:276-290](../../../internal/engine/inspect.go#L276-L290) · [wait_for.go:696-721](../../../internal/engine/wait_for.go#L696-L721)。
 - 同类动态文案无法表达：`剩余 \d+ 秒`、`\d+%`、`\d{2}:\d{2}`、`.*:id/btn_.*` 这类 resource；`query` 与 `absent_query` 只能靠多个字面片段近似，或者退回外层轮询。
-- 外层轮询的代价是每次尝试一次 HTTP 往返、一次服务端树读取和一轮 Agent 决策。同一份实测中单次无图 `observe` 的 p50 约 48–90ms，`wait_for` 一次命中约 104ms：[tool-call-latency-20261210.csv:43-54](../../maintenance/verification/tool-call-latency-20261210.csv#L43-L54) · [:74](../../maintenance/verification/tool-call-latency-20261210.csv#L74)。`wait_for` 本来就在服务端按 600ms 间隔采样，把条件判断留在一次调用内才是它要消除的成本。
+- 外层轮询的代价是每次尝试一次 HTTP 往返、一次服务端树读取和一轮 Agent 决策。同一份实测中单次无图 `observe` 的 p50 约 48–90ms，`wait_for` 一次命中约 104ms：[tool-call-latency-20261210.csv:43-54](../../../maintenance/verification/tool-call-latency-20261210.csv#L43-L54) · [:74](../../../maintenance/verification/tool-call-latency-20261210.csv#L74)。`wait_for` 本来就在服务端按 600ms 间隔采样，把条件判断留在一次调用内才是它要消除的成本。
 - 没有其他工具能表达“出现任意形如 `第N页` 的文本”或“`加载中`/`加载失败` 任意一个消失”。
 
 ### 1.2 证据链
 
 | 现行事实 | 位置 |
 | --- | --- |
-| 请求结构只有字面字符串与 `Has*` presence 位，没有匹配模式 | [requests.go:84-99](../../internal/protocol/requests.go#L84-L99) |
-| 解码只校验 256 码点、非全空白、`query != absent_query` | [requests.go:661-743](../../internal/protocol/requests.go#L661-L743) |
-| 匹配逐节点、逐字段（每个 `label` 段、`value`、`hint`、`resource`），大小写折叠子串 | [inspect.go:276-290](../../internal/engine/inspect.go#L276-L290) |
-| 折叠实现含 simple fold 与多字符展开（`ß→ss`、`ﬁ→fi` 等） | [inspect.go:299-338](../../internal/engine/inspect.go#L299-L338) |
-| 每帧命中与 `stable` 门禁共用同一帧 | [wait_for.go:305-324](../../internal/engine/wait_for.go#L305-L324) |
-| 终帧 `matched` 在发布帧上独立复评 | [wait_for.go:634-650](../../internal/engine/wait_for.go#L634-L650) |
-| 引擎准入补折叠等价矛盾检查 | [wait_for.go:107-109](../../internal/engine/wait_for.go#L107-L109) |
-| MCP 严格解码后重编码到设备服务，字段需贯通两层 | [server.go:679-695](../../internal/mcp/server.go#L679-L695) |
-| MCP schema 是闭集，未知成员拒绝 | [schema.go:157-203](../../internal/mcp/schema.go#L157-L203) |
-| 控制 App 的 `wait_for` 短标签携带条件原文（空白折叠、24 rune 截断） | [control_activity.go:346-369](../../internal/engine/control_activity.go#L346-L369) |
-| 原 `wait_for` 提案明确不开放正则/多选择器 | [wait-for.md:27,88](implemented/wait-for.md#L27) |
-| 单帧公开树规范上限 128 KiB | [engine.go:234](../../internal/engine/engine.go#L234) |
+| 请求结构只有字面字符串与 `Has*` presence 位，没有匹配模式 | [requests.go:84-99](../../../internal/protocol/requests.go#L84-L99) |
+| 解码只校验 256 码点、非全空白、`query != absent_query` | [requests.go:661-743](../../../internal/protocol/requests.go#L661-L743) |
+| 匹配逐节点、逐字段（每个 `label` 段、`value`、`hint`、`resource`），大小写折叠子串 | [inspect.go:276-290](../../../internal/engine/inspect.go#L276-L290) |
+| 折叠实现含 simple fold 与多字符展开（`ß→ss`、`ﬁ→fi` 等） | [inspect.go:299-338](../../../internal/engine/inspect.go#L299-L338) |
+| 每帧命中与 `stable` 门禁共用同一帧 | [wait_for.go:305-324](../../../internal/engine/wait_for.go#L305-L324) |
+| 终帧 `matched` 在发布帧上独立复评 | [wait_for.go:634-650](../../../internal/engine/wait_for.go#L634-L650) |
+| 引擎准入补折叠等价矛盾检查 | [wait_for.go:107-109](../../../internal/engine/wait_for.go#L107-L109) |
+| MCP 严格解码后重编码到设备服务，字段需贯通两层 | [server.go:679-695](../../../internal/mcp/server.go#L679-L695) |
+| MCP schema 是闭集，未知成员拒绝 | [schema.go:157-203](../../../internal/mcp/schema.go#L157-L203) |
+| 控制 App 的 `wait_for` 短标签携带条件原文（空白折叠、24 rune 截断） | [control_activity.go:346-369](../../../internal/engine/control_activity.go#L346-L369) |
+| 原 `wait_for` 提案明确不开放正则/多选择器 | [wait-for.md:27,88](wait-for.md#L27) |
+| 单帧公开树规范上限 128 KiB | [engine.go:234](../../../internal/engine/engine.go#L234) |
 
 ### 1.3 为什么直觉会出错
 
@@ -257,7 +257,7 @@ T2 终帧
 | 最小匹配宽度 | `> 0` | 拒绝零宽退化条件，准入期确定 |
 | 编译规模 | 指令数 `≤4096` | Go 自带约 3.3M 条指令的上界不足以保证单帧成本；本提案收紧到固定常量 |
 | 编译次数 | 直连 HTTP 为解码与引擎各一次；MCP 拓扑为适配器解码、服务端解码与引擎共三次；每次内部两遍 Parse/Compile；每帧复用 | 模式 ≤256 码点、程序 ≤4096 指令；避免每帧编译 |
-| 版本 | `0.66.0` / `50` / versionCode `69` | 新增 `/api/*` 请求字段必须递增共同契约（[release.md:40](../../docs/release.md#L40)）；与并行提案冲突时顺延 |
+| 版本 | `0.66.0` / `50` / versionCode `69` | 新增 `/api/*` 请求字段必须递增共同契约（[release.md:40](../../../docs/release.md#L40)）；与并行提案冲突时顺延 |
 | `source_commit` | 实现提交的父提交 | 沿用现有版本源惯例；由 `scripts/build-release.ps1` 核验干净工作树 |
 
 ### 6.3 日志与可观测性
@@ -265,7 +265,7 @@ T2 终帧
 - 不新增事件或日志键；`wait.done` 保持 `operation_id`、`trigger`、`samples`、`stable`、`ms`。
 - 模式原文、命中文本、`regexp` 解析错误原文不进入 `eventlog`、错误正文或恢复账本。
 - 正则错误使用受控消息（`query 正则语法无效`、`query 正则最小匹配宽度必须大于 0`、`query 正则编译规模超过上限`）；语法/零宽错误只带 `field`，规模超限另带 `limit`；错误详情不包含模式片段。
-- 控制 App 的 `wait_for` 展示仍复用 `controlWaitActivity` 的 `target` 短标签（条件原文经 `normalizeControlText` 折叠空白、`clipControlText` 截断到 24 rune，[control_activity.go:346-369](../../internal/engine/control_activity.go#L346-L369)），不新增通道；该既有行为不因正则模式改变。
+- 控制 App 的 `wait_for` 展示仍复用 `controlWaitActivity` 的 `target` 短标签（条件原文经 `normalizeControlText` 折叠空白、`clipControlText` 截断到 24 rune，[control_activity.go:346-369](../../../internal/engine/control_activity.go#L346-L369)），不新增通道；该既有行为不因正则模式改变。
 - 如需观察正则模式的采用率，后续单独提案增加受控枚举键；本次不扩大日志面。
 
 ### 6.4 与既有不变式的关系
@@ -303,7 +303,7 @@ T2 终帧
 | `skills/mobile-use/SKILL.md` | `:75` Waiting 条目补充 `query_mode` 的正则用法；文件有 16384 B 上限，只做最小增量 |
 | `release/versions.json` | 唯一手改版本源（四个字段）；其余生成文件由 `scripts/generate-version.ps1` 产出 |
 
-`contract_version` 变化的判据是新增 `/api/*` 请求字段（[release.md:40](../../docs/release.md#L40)）；本次虽为可选字段且默认保持旧行为，仍按该规则递增。MCP 工具目录指纹随 schema 变化，由 `scripts/build-release.ps1`/`scripts/build-host-tools.ps1` 重新计算并写入清单，不手改。实现时以 `rg` 搜索 `0.65.0`、`"49"`、`versionCode` 补漏；以上行号以基线提交为准，代码/文档前进后重新核对。
+`contract_version` 变化的判据是新增 `/api/*` 请求字段（[release.md:40](../../../docs/release.md#L40)）；本次虽为可选字段且默认保持旧行为，仍按该规则递增。MCP 工具目录指纹随 schema 变化，由 `scripts/build-release.ps1`/`scripts/build-host-tools.ps1` 重新计算并写入清单，不手改。实现时以 `rg` 搜索 `0.65.0`、`"49"`、`versionCode` 补漏；以上行号以基线提交为准，代码/文档前进后重新核对。
 
 ## 7. 预期效果与能力边界
 
@@ -426,9 +426,34 @@ T2 终帧
 
 步骤 1–2 是核心，必须先稳定；3–5 可在 1–2 的接口稳定后并行。6–8 不可跳过。
 
-## 11. 实现结果（归档时补写）
+## 11. 实现结果
 
-提案未实现，本节在归档时补写。
+实现提交：`412a20de5b050fe057d1f39bb69c546f356d59eb`。实现与验证记录：
+[wait-for-regex-query.md](../../verification/wait-for-regex-query.md)。
+
+### 11.1 已落地
+
+| 提案条目 | 落点 |
+| --- | --- |
+| 可选 `query_mode`（`literal`/`regex`，默认 `literal`） | `internal/protocol/requests.go` 的 `WaitForRequest.QueryMode`、`EffectiveQueryMode`；解码/编码保留省略与显式 presence |
+| RE2 逐字段、非锚定、默认 `(?i)` | `internal/engine/wait_for.go` 的 `waitMatcher`；`internal/engine/inspect.go` 的共享字段枚举 |
+| 零宽与 4096 指令准入 | `internal/protocol/requests.go` 的 `CompileWaitQuery`、`regexCanMatchEmptyWidth`、`MaxQueryRegexProgram` |
+| 字面路径不变 | 既有 `foldText`/`treeMatchesFolded` 保留；字面与正则只在 matcher 选择处分流 |
+| MCP schema/透传 | `internal/mcp/schema.go` 增加 `query_mode`；`internal/mcp/server.go` 透传 |
+| 契约与版本 | `0.66.0` / 契约 `50` / versionCode `69`；`release/versions.json` 与生成常量同步 |
+| 测试与文档 | 新增 protocol/engine/mcp 用例与 benchmark；`docs/`、README、Skill、MCP 目录指纹基线同步；独立实现审查与文档审计均收敛 |
+
+### 11.2 与提案不同或未执行
+
+| 项 | 结论与理由 |
+| --- | --- |
+| 三项默认（范围/接口/语义） | 用户确认：仅 `wait_for`、`query_mode` 枚举、兼容字面语义；`inspect.query` 与 `app(find)` 未扩展 |
+| `(?-i)` 真机反例 | 未单独执行；中文设置页没有可稳定复现的英文大小写对，由 `TestWaitForRegexInlineCaseSensitive` 覆盖 |
+| 全量测试 | 只执行一次：非引擎 `17` 包、引擎 `937` 顶层/`16` 组通过。审查后仅调整协议错误映射与 benchmark，按用户约束未重跑全量，以定向用例覆盖 |
+| 探针正则检查 | 未加入探针；探针 `wait_for` 仍是纯 sleep，正则命中/拒绝由裸 HTTP 实机闭环覆盖 |
+| benchmark 口径 | 拆成 `literal-prefix` 与 `no-prefix`；前者是小样本快路径（约 `9.4µs`），后者约 `1.73ms/帧`，不把任一数字当作严格最坏界 |
+| 契约号顺延 | 本次使用 `50`/`69`；并行提案 `act-double-tap-and-pinch` 按用户决定排后，若其先落地需整体顺延 |
+
 
 ## 附：本提案不改变的事项
 
