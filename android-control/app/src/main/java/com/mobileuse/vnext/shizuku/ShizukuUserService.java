@@ -13,7 +13,12 @@ import android.os.SystemClock;
 import android.system.ErrnoException;
 import android.system.Os;
 import android.system.OsConstants;
+import android.system.StructPollfd;
 import android.system.StructStat;
+import android.view.InputDevice;
+import android.view.InputEvent;
+import android.view.MotionEvent;
+import android.view.ViewConfiguration;
 
 import java.io.Closeable;
 import java.io.File;
@@ -63,6 +68,11 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
 
     private static final int MAX_RUN_TIMEOUT_MS = 30000;
     private static final int MAX_START_TIMEOUT_MS = 30000;
+    private static final int MAX_GESTURE_TIMEOUT_MS = ShizukuGestureRules.MAX_TIMEOUT_MS;
+    private static final int RESULT_COMPLETED = 0;
+    /** {@code InputEventInjectionSync.WAIT_FOR_RESULT}; three-arg global injector. */
+    private static final int INJECT_MODE_WAIT_FOR_RESULT = 1;
+    private static final int GESTURE_POINTER_INDEX = 1;
     private static final int STDOUT_LIMIT = 8 << 20;
     private static final int STDERR_LIMIT = 64 << 10;
     private static final int SCREENSHOT_LIMIT = 24 << 20;
@@ -389,7 +399,7 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
                 return RESULT_UNKNOWN;
             }
 
-            U2Runtime runtime = new U2Runtime(process, stdin, port);
+            U2Runtime runtime = new U2Runtime(process, stdin, port, bearer);
             runtime.startDrains();
             u2Runtime = runtime;
             return port;
@@ -593,6 +603,753 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
         } finally {
             closeQuietly(stdoutStream);
             closeQuietly(stderrStream);
+        }
+    }
+
+    // ------------------------------------------------------------- gestures
+
+    @Override
+    public int gestureCapability() {
+        if (!isAppCaller()) {
+            return 0;
+        }
+        return GestureInjector.resolve() ? 1 : 0;
+    }
+
+    @Override
+    public int gesture(String request, int timeoutMs, ParcelFileDescriptor cancel) {
+        if (!isAppCaller()) {
+            closeQuietly(cancel);
+            return RESULT_REJECTED;
+        }
+        if (request == null || cancel == null || timeoutMs < 1
+                || timeoutMs > MAX_GESTURE_TIMEOUT_MS) {
+            closeQuietly(cancel);
+            return RESULT_REJECTED;
+        }
+        // The user service runs as shell or root. Device calls must be checked
+        // with that identity; the app's receiving UID is passed explicitly to
+        // the injector as its target gate.
+        long identity = Binder.clearCallingIdentity();
+        try {
+            return runGesture(request, timeoutMs, cancel);
+        } catch (Throwable error) {
+            // No exception text leaves this method. Failures raised before the
+            // session starts provably dispatched nothing.
+            return RESULT_REJECTED;
+        } finally {
+            Binder.restoreCallingIdentity(identity);
+        }
+    }
+
+    private int runGesture(String request, int timeoutMs, ParcelFileDescriptor cancel) {
+        ShizukuGestureRequest parsed = ShizukuGestureRequest.parse(request);
+        if (parsed == null) {
+            closeQuietly(cancel);
+            return RESULT_REJECTED;
+        }
+        long now = SystemClock.elapsedRealtime();
+        if (parsed.deadlineMs <= now || !GestureInjector.resolve()) {
+            closeQuietly(cancel);
+            return RESULT_REJECTED;
+        }
+        U2Snapshot u2 = liveU2();
+        if (u2 == null) {
+            closeQuietly(cancel);
+            return RESULT_REJECTED;
+        }
+        long deadline = Math.min(parsed.deadlineMs, now + timeoutMs);
+        if (deadline <= now) {
+            closeQuietly(cancel);
+            return RESULT_REJECTED;
+        }
+        GestureSession session;
+        try {
+            session = new GestureSession(parsed, u2, deadline,
+                    ViewConfiguration.getDoubleTapTimeout());
+        } catch (Throwable error) {
+            closeQuietly(cancel);
+            return RESULT_REJECTED;
+        }
+        CancelSignal signal = new CancelSignal(cancel);
+        try {
+            signal.start();
+            return session.run(signal);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return session.failureResult();
+        } catch (Throwable error) {
+            return session.failureResult();
+        } finally {
+            signal.close();
+        }
+    }
+
+    private U2Snapshot liveU2() {
+        synchronized (u2Lock) {
+            if (u2Runtime == null || u2Runtime.exited || !u2Runtime.process.isAlive()) {
+                return null;
+            }
+            return new U2Snapshot(u2Runtime.bearer, u2Runtime.port);
+        }
+    }
+
+    private static final class U2Snapshot {
+        final String bearer;
+        final int port;
+
+        U2Snapshot(String bearer, int port) {
+            this.bearer = bearer;
+            this.port = port;
+        }
+    }
+
+    /**
+     * One daemon observer for this round's cancel pipe. Readiness, a closed
+     * peer or a polling error marks the round cancelled. The pipe is never
+     * consumed, so the final event gate can observe the same readiness with a
+     * zero-timeout poll instead of relying on this thread's cached flag.
+     */
+    private static final class CancelSignal implements Runnable {
+        private static final int POLL_SLICE_MS = 250;
+        private final ParcelFileDescriptor readSide;
+        private final FileDescriptor fd;
+        private volatile boolean cancelled;
+        private volatile boolean closed;
+
+        CancelSignal(ParcelFileDescriptor readSide) {
+            this.readSide = readSide;
+            this.fd = readSide.getFileDescriptor();
+        }
+
+        void start() {
+            Thread thread = new Thread(this, "mu04-gesture-cancel");
+            thread.setDaemon(true);
+            thread.start();
+        }
+
+        @Override
+        public void run() {
+            StructPollfd pollfd = new StructPollfd();
+            pollfd.fd = fd;
+            pollfd.events = (short) OsConstants.POLLIN;
+            while (!closed) {
+                try {
+                    int ready = Os.poll(new StructPollfd[] {pollfd}, POLL_SLICE_MS);
+                    if (ready != 0) {
+                        cancelled = true;
+                        return;
+                    }
+                } catch (Throwable error) {
+                    cancelled = true;
+                    return;
+                }
+            }
+        }
+
+        boolean cancelled() {
+            return cancelled;
+        }
+
+        /**
+         * Zero-timeout observation at the final attempt boundary. Readiness or
+         * any poll failure is treated as cancellation.
+         */
+        boolean pollCancelled() {
+            if (cancelled) {
+                return true;
+            }
+            StructPollfd pollfd = new StructPollfd();
+            pollfd.fd = fd;
+            pollfd.events = (short) OsConstants.POLLIN;
+            try {
+                return Os.poll(new StructPollfd[] {pollfd}, 0) != 0;
+            } catch (Throwable error) {
+                return true;
+            }
+        }
+
+        void close() {
+            closed = true;
+            closeQuietly(readSide);
+        }
+    }
+
+    /**
+     * One managed gesture. The first DOWN is the only event without a timing
+     * window; every later event waits for its plan, checks display identity,
+     * the absolute deadline and the cancellation flag, and only then registers
+     * the attempt. Window checks run before both DOWN events and POINTER_DOWN.
+     */
+    private static final class GestureSession {
+        private final ShizukuGestureRequest request;
+        private final U2Snapshot u2;
+        private final long deadlineElapsedMs;
+        private final int deviceDoubleTapTimeoutMs;
+        private boolean attempted;
+        private CancelSignal activeCancel;
+        private long currentMaxUptime = Long.MAX_VALUE;
+
+        GestureSession(ShizukuGestureRequest request, U2Snapshot u2, long deadlineElapsedMs,
+                int deviceDoubleTapTimeoutMs) {
+            this.request = request;
+            this.u2 = u2;
+            this.deadlineElapsedMs = deadlineElapsedMs;
+            this.deviceDoubleTapTimeoutMs = deviceDoubleTapTimeoutMs;
+        }
+
+        int run(CancelSignal cancel) throws InterruptedException {
+            if (request.isDoubleTap()) {
+                return runDoubleTap(cancel);
+            }
+            if (request.isPinch()) {
+                return runPinch(cancel);
+            }
+            return RESULT_REJECTED;
+        }
+
+        int failureResult() {
+            return attempted ? RESULT_UNKNOWN : RESULT_REJECTED;
+        }
+
+        private int runDoubleTap(CancelSignal cancel) throws InterruptedException {
+            activeCancel = cancel;
+            if (!alive(cancel) || !displayMatches()) {
+                return failureResult();
+            }
+            if (!windowMatches(new int[][] {{request.x, request.y}}, cancel, Long.MAX_VALUE)
+                    || !alive(cancel) || !displayMatches() || !alive(cancel)) {
+                return failureResult();
+            }
+            long firstDown = SystemClock.uptimeMillis();
+            if (!emit(MotionEvent.ACTION_DOWN, firstDown, firstDown, 1,
+                    fingers(1), singlePoint(request.x, request.y, true))) {
+                return failureResult();
+            }
+
+            long holdEnd = firstDown + ShizukuGestureRules.DOUBLE_TAP_HOLD_MAX_MS;
+            if (!eventReady(firstDown + ShizukuGestureRules.DOUBLE_TAP_HOLD_PLAN_MS,
+                    holdEnd, cancel)) {
+                return failureResult();
+            }
+            long firstUp = SystemClock.uptimeMillis();
+            if (!ShizukuGestureRules.validDoubleTapHold(firstUp - firstDown)
+                    || firstUp > holdEnd) {
+                return failureResult();
+            }
+            if (!emit(MotionEvent.ACTION_UP, firstDown, firstUp, 1,
+                    fingers(1), singlePoint(request.x, request.y, false))) {
+                return failureResult();
+            }
+
+            long gapTarget = firstUp + ShizukuGestureRules.DOUBLE_TAP_GAP_PLAN_MS;
+            long gapMax = Math.min(firstUp + ShizukuGestureRules.DOUBLE_TAP_GAP_MAX_MS,
+                    firstDown + (long) deviceDoubleTapTimeoutMs - 1L);
+            long spanMax = firstDown + ShizukuGestureRules.DOUBLE_TAP_MAX_SPAN_MS
+                    - ShizukuGestureRules.DOUBLE_TAP_HOLD_PLAN_MS;
+            gapMax = Math.min(gapMax, spanMax);
+            if (gapMax < gapTarget) {
+                return failureResult();
+            }
+            // The second window check runs while the planned inter-tap gap
+            // elapses, so local loopback latency never eats the gap window.
+            WindowCheck secondWindow = new WindowCheck(
+                    new int[][] {{request.x, request.y}}, gapMax, cancel);
+            secondWindow.start();
+            if (!eventReady(gapTarget, gapMax, cancel)) {
+                return failureResult();
+            }
+            long secondDown = SystemClock.uptimeMillis();
+            if (!ShizukuGestureRules.validDoubleTapGap(secondDown - firstUp)
+                    || secondDown > gapMax
+                    || !ShizukuGestureRules.secondDownWithinTimeout(firstDown, secondDown,
+                            deviceDoubleTapTimeoutMs)) {
+                return failureResult();
+            }
+            if (!secondWindow.await(gapMax)
+                    || !alive(cancel) || !displayMatches() || !alive(cancel)) {
+                return failureResult();
+            }
+            long secondDownAt = SystemClock.uptimeMillis();
+            if (secondDownAt > gapMax
+                    || !ShizukuGestureRules.validDoubleTapGap(secondDownAt - firstUp)
+                    || !ShizukuGestureRules.secondDownWithinTimeout(firstDown, secondDownAt,
+                            deviceDoubleTapTimeoutMs)) {
+                return failureResult();
+            }
+            if (!emit(MotionEvent.ACTION_DOWN, secondDownAt, secondDownAt, 1,
+                    fingers(1), singlePoint(request.x, request.y, true))) {
+                return failureResult();
+            }
+
+            long secondHoldEnd = Math.min(secondDownAt
+                            + ShizukuGestureRules.DOUBLE_TAP_HOLD_MAX_MS,
+                    firstDown + ShizukuGestureRules.DOUBLE_TAP_MAX_SPAN_MS);
+            if (!eventReady(secondDownAt + ShizukuGestureRules.DOUBLE_TAP_HOLD_PLAN_MS,
+                    secondHoldEnd, cancel)) {
+                return failureResult();
+            }
+            long secondUp = SystemClock.uptimeMillis();
+            if (!ShizukuGestureRules.validDoubleTapHold(secondUp - secondDownAt)
+                    || secondUp > secondHoldEnd
+                    || !ShizukuGestureRules.validDoubleTapSpan(secondUp - firstDown)) {
+                return failureResult();
+            }
+            if (!emit(MotionEvent.ACTION_UP, secondDownAt, secondUp, 1,
+                    fingers(1), singlePoint(request.x, request.y, false))) {
+                return failureResult();
+            }
+            if (!completionAllowed()) {
+                // The final injection crossed STOP or the absolute deadline:
+                // the physical sequence is complete but not timely-proven.
+                return failureResult();
+            }
+            return RESULT_COMPLETED;
+        }
+
+        private int runPinch(CancelSignal cancel) throws InterruptedException {
+            activeCancel = cancel;
+            int near = request.near;
+            int far = request.far;
+            if (!ShizukuGestureRules.isPlannedNear(request.displayWidth,
+                            request.displayHeight, near)
+                    || !ShizukuGestureRules.isPlannedFar(near, far)) {
+                return RESULT_REJECTED;
+            }
+            ShizukuGestureRules.PinchPlan plan = ShizukuGestureRules.pinchPlan(
+                    request.x, request.y, near, far, request.direction, request.axis);
+            if (plan == null || !ShizukuGestureRules.pointsWithinDisplay(plan,
+                    request.displayWidth, request.displayHeight)) {
+                return RESULT_REJECTED;
+            }
+            int[][] steps = ShizukuGestureRules.pinchSteps(plan);
+            if (steps == null || steps.length != ShizukuGestureRules.PINCH_MOVE_COUNT) {
+                return RESULT_REJECTED;
+            }
+
+            if (!alive(cancel) || !displayMatches()
+                    || !windowMatches(new int[][] {
+                            {plan.firstStartX, plan.firstStartY}}, cancel, Long.MAX_VALUE)
+                    || !alive(cancel) || !displayMatches() || !alive(cancel)) {
+                return failureResult();
+            }
+            long firstDown = SystemClock.uptimeMillis();
+            if (!emit(MotionEvent.ACTION_DOWN, firstDown, firstDown, 1,
+                    fingers(1), singlePoint(plan.firstStartX, plan.firstStartY, true))) {
+                return failureResult();
+            }
+
+            long pointerDownTarget = firstDown
+                    + ShizukuGestureRules.PINCH_POINTER_DOWN_PLAN_MS;
+            long pointerDownMax = firstDown
+                    + ShizukuGestureRules.PINCH_POINTER_DOWN_MAX_MS;
+            // The two-point window check starts immediately after the first
+            // DOWN and runs during the planned 20 ms wait, keeping the
+            // 40 ms pointer-down budget available for the injection itself.
+            WindowCheck pointerWindow = new WindowCheck(
+                    new int[][] {
+                            {plan.firstStartX, plan.firstStartY},
+                            {plan.secondStartX, plan.secondStartY}},
+                    pointerDownMax, cancel);
+            pointerWindow.start();
+            if (!eventReady(pointerDownTarget, pointerDownMax, cancel)
+                    || !pointerWindow.await(pointerDownMax)
+                    || !alive(cancel) || !displayMatches() || !alive(cancel)) {
+                return failureResult();
+            }
+            long pointerDown = SystemClock.uptimeMillis();
+            if (pointerDown > pointerDownMax
+                    || !ShizukuGestureRules.validPinchPointerDownDelay(
+                            pointerDown - firstDown)) {
+                return failureResult();
+            }
+            if (!emit(pointerAction(MotionEvent.ACTION_POINTER_DOWN), firstDown, pointerDown, 2,
+                    fingers(2),
+                    twoPoints(plan.firstStartX, plan.firstStartY,
+                            plan.secondStartX, plan.secondStartY, true))) {
+                return failureResult();
+            }
+
+            for (int step = 0; step < steps.length; step++) {
+                long target = pointerDown
+                        + (long) ShizukuGestureRules.PINCH_MOVE_PLAN_MS * (step + 1);
+                long max = target + ShizukuGestureRules.PINCH_MOVE_MAX_LATE_MS;
+                if (!eventReady(target, max, cancel)) {
+                    return failureResult();
+                }
+                long moveTime = SystemClock.uptimeMillis();
+                if (moveTime > max
+                        || !ShizukuGestureRules.validPinchMoveLateness(moveTime - target)) {
+                    return failureResult();
+                }
+                if (!emit(MotionEvent.ACTION_MOVE, firstDown, moveTime, 2,
+                        fingers(2),
+                        twoPoints(steps[step][0], steps[step][1],
+                                steps[step][2], steps[step][3], true))) {
+                    return failureResult();
+                }
+            }
+
+            long liftTarget = pointerDown + ShizukuGestureRules.PINCH_LIFT_PLAN_MS;
+            long liftMax = pointerDown + ShizukuGestureRules.PINCH_LIFT_MAX_MS;
+            if (!eventReady(liftTarget, liftMax, cancel)) {
+                return failureResult();
+            }
+            long pointerUp = SystemClock.uptimeMillis();
+            if (pointerUp > liftMax
+                    || !ShizukuGestureRules.validPinchLiftSpan(pointerUp - pointerDown)) {
+                return failureResult();
+            }
+            if (!emit(pointerAction(MotionEvent.ACTION_POINTER_UP), firstDown, pointerUp, 2,
+                    fingers(2),
+                    twoPoints(plan.firstEndX, plan.firstEndY,
+                            plan.secondEndX, plan.secondEndY, true))) {
+                return failureResult();
+            }
+
+            if (!alive(cancel) || !displayMatches() || !alive(cancel)) {
+                return failureResult();
+            }
+            long upTime = SystemClock.uptimeMillis();
+            if (upTime > liftMax
+                    || !ShizukuGestureRules.validPinchLiftSpan(upTime - pointerDown)) {
+                return failureResult();
+            }
+            if (!emit(MotionEvent.ACTION_UP, firstDown, upTime, 1,
+                    fingers(1), singlePoint(plan.firstEndX, plan.firstEndY, false))) {
+                return failureResult();
+            }
+            if (!completionAllowed()) {
+                return failureResult();
+            }
+            return RESULT_COMPLETED;
+        }
+
+        /** Waits for one planned window, then checks cancellation and display. */
+        private boolean eventReady(long targetUptime, long maxUptime, CancelSignal cancel)
+                throws InterruptedException {
+            while (true) {
+                if (!alive(cancel)) {
+                    return false;
+                }
+                long now = SystemClock.uptimeMillis();
+                if (now >= targetUptime) {
+                    break;
+                }
+                long sleep = Math.min(2L, targetUptime - now);
+                Thread.sleep(Math.max(1L, sleep));
+            }
+            if (SystemClock.uptimeMillis() > maxUptime || !alive(cancel)) {
+                return false;
+            }
+            if (!displayMatches()) {
+                return false;
+            }
+            // The final gate re-observes the cancel pipe and re-checks this
+            // window immediately before the injector call.
+            currentMaxUptime = maxUptime;
+            return alive(cancel);
+        }
+
+        private boolean alive(CancelSignal cancel) {
+            return !cancel.cancelled()
+                    && SystemClock.elapsedRealtime() < deadlineElapsedMs;
+        }
+
+        /**
+         * Final completion gate: re-observe the cancel pipe with a zero
+         * timeout and re-check the absolute deadline after the last injection
+         * returned.
+         */
+        private boolean completionAllowed() {
+            CancelSignal cancel = activeCancel;
+            return cancel != null && !cancel.pollCancelled()
+                    && SystemClock.elapsedRealtime() < deadlineElapsedMs;
+        }
+
+        private boolean displayMatches() {
+            return DisplayIdentity.matches(request);
+        }
+
+        /**
+         * One window short query running on its own daemon thread. The caller
+         * starts it before a planned wait and joins it at the event boundary,
+         * so the loopback query does not consume the event's timing window.
+         */
+        private final class WindowCheck implements Runnable {
+            private final int[][] points;
+            private final long maxUptime;
+            private final CancelSignal cancel;
+            private final Thread thread;
+            private volatile boolean result;
+
+            WindowCheck(int[][] points, long maxUptime, CancelSignal cancel) {
+                this.points = points;
+                this.maxUptime = maxUptime;
+                this.cancel = cancel;
+                this.thread = new Thread(this, "mu04-gesture-window");
+                this.thread.setDaemon(true);
+            }
+
+            void start() {
+                thread.start();
+            }
+
+            boolean await(long untilUptime) throws InterruptedException {
+                while (thread.isAlive()) {
+                    if (cancel.cancelled() || SystemClock.elapsedRealtime() >= deadlineElapsedMs
+                            || SystemClock.uptimeMillis() >= untilUptime) {
+                        return false;
+                    }
+                    thread.join(2L);
+                }
+                return result && !cancel.cancelled()
+                        && SystemClock.elapsedRealtime() < deadlineElapsedMs
+                        && SystemClock.uptimeMillis() <= maxUptime;
+            }
+
+            @Override
+            public void run() {
+                result = windowMatches(points, cancel, maxUptime);
+            }
+        }
+
+        private boolean windowMatches(int[][] points, CancelSignal cancel, long maxUptime) {
+            if (!alive(cancel)) {
+                return false;
+            }
+            long remaining = deadlineElapsedMs - SystemClock.elapsedRealtime();
+            if (remaining <= 0L) {
+                return false;
+            }
+            int timeout = (int) Math.min(remaining, 500L);
+            boolean matches = ShizukuGestureWindowQuery.matches(u2.bearer, u2.port,
+                    request.displayId, Math.max(1, timeout), request.windowId,
+                    request.windowType, request.windowPackage, request.windowBounds,
+                    request.windowTouchable, points);
+            if (!alive(cancel)) {
+                return false;
+            }
+            return matches && SystemClock.uptimeMillis() <= maxUptime;
+        }
+
+        /** Registers the attempt immediately before the injector call. */
+        private boolean emit(int action, long downTime, long eventTime, int pointerCount,
+                MotionEvent.PointerProperties[] properties, MotionEvent.PointerCoords[] coords) {
+            MotionEvent event = null;
+            try {
+                event = MotionEvent.obtain(downTime, eventTime, action, pointerCount,
+                        properties, coords, 0, 0, 1.0f, 1.0f, 0, 0,
+                        InputDevice.SOURCE_TOUCHSCREEN, 0);
+                if (event == null) {
+                    return false;
+                }
+                // The last gate re-observes the cancel pipe with a zero
+                // timeout, re-checks the absolute deadline and this event's
+                // timing window, then registers the attempt.
+                if (activeCancel == null || activeCancel.pollCancelled()
+                        || SystemClock.elapsedRealtime() >= deadlineElapsedMs
+                        || SystemClock.uptimeMillis() > currentMaxUptime) {
+                    return false;
+                }
+                // Registered at the real system-call boundary: a local build
+                // failure above is a proven zero dispatch.
+                attempted = true;
+                return GestureInjector.inject(event, request.displayId, request.uid);
+            } catch (Throwable error) {
+                return false;
+            } finally {
+                if (event != null) {
+                    event.recycle();
+                }
+            }
+        }
+
+        private static MotionEvent.PointerProperties[] fingers(int pointerCount) {
+            MotionEvent.PointerProperties[] properties =
+                    new MotionEvent.PointerProperties[pointerCount];
+            properties[0] = finger(0);
+            if (pointerCount == 2) {
+                properties[1] = finger(GESTURE_POINTER_INDEX);
+            }
+            return properties;
+        }
+
+        private static MotionEvent.PointerProperties finger(int id) {
+            MotionEvent.PointerProperties properties = new MotionEvent.PointerProperties();
+            properties.id = id;
+            properties.toolType = MotionEvent.TOOL_TYPE_FINGER;
+            return properties;
+        }
+
+        private static MotionEvent.PointerCoords[] singlePoint(int x, int y, boolean down) {
+            MotionEvent.PointerCoords[] coords = new MotionEvent.PointerCoords[1];
+            coords[0] = point(x, y, down);
+            return coords;
+        }
+
+        private static MotionEvent.PointerCoords[] twoPoints(int firstX, int firstY,
+                int secondX, int secondY, boolean down) {
+            MotionEvent.PointerCoords[] coords = new MotionEvent.PointerCoords[2];
+            coords[0] = point(firstX, firstY, down);
+            coords[1] = point(secondX, secondY, down);
+            return coords;
+        }
+
+        private static MotionEvent.PointerCoords point(int x, int y, boolean down) {
+            MotionEvent.PointerCoords coords = new MotionEvent.PointerCoords();
+            coords.x = x;
+            coords.y = y;
+            coords.pressure = down ? 1.0f : 0.0f;
+            coords.size = 1.0f;
+            return coords;
+        }
+
+        private static int pointerAction(int action) {
+            return action | (GESTURE_POINTER_INDEX << MotionEvent.ACTION_POINTER_INDEX_SHIFT);
+        }
+    }
+
+    /** Reflective three-argument InputManagerGlobal injector and display setter. */
+    private static final class GestureInjector {
+        private static volatile boolean resolved;
+        private static volatile Method injectMethod;
+        private static volatile Method setDisplayIdMethod;
+        private static volatile Object inputManager;
+
+        private GestureInjector() {
+        }
+
+        static boolean resolve() {
+            if (resolved) {
+                return injectMethod != null && setDisplayIdMethod != null && inputManager != null;
+            }
+            synchronized (GestureInjector.class) {
+                if (resolved) {
+                    return injectMethod != null && setDisplayIdMethod != null
+                            && inputManager != null;
+                }
+                resolved = true;
+                try {
+                    Class<?> globalClass = Class.forName("android.hardware.input.InputManagerGlobal");
+                    Object manager = globalClass.getMethod("getInstance").invoke(null);
+                    Method inject = globalClass.getMethod("injectInputEvent",
+                            InputEvent.class, int.class, int.class);
+                    Method setDisplay = MotionEvent.class.getMethod("setDisplayId", int.class);
+                    if (manager == null) {
+                        return false;
+                    }
+                    inputManager = manager;
+                    injectMethod = inject;
+                    setDisplayIdMethod = setDisplay;
+                    return true;
+                } catch (Throwable error) {
+                    return false;
+                }
+            }
+        }
+
+        static boolean inject(MotionEvent event, int displayId, int targetUid) {
+            if (!resolve()) {
+                return false;
+            }
+            try {
+                setDisplayIdMethod.invoke(event, displayId);
+                Object accepted = injectMethod.invoke(inputManager, event,
+                        INJECT_MODE_WAIT_FOR_RESULT, targetUid);
+                return accepted instanceof Boolean && ((Boolean) accepted).booleanValue();
+            } catch (Throwable error) {
+                return false;
+            }
+        }
+    }
+
+    /** Reflective IDisplayManager.getDisplayInfo identity reader. */
+    private static final class DisplayIdentity {
+        private static volatile boolean resolved;
+        private static volatile Method getDisplayInfoMethod;
+        private static volatile Object displayManager;
+        private static volatile java.lang.reflect.Field displayIdField;
+        private static volatile java.lang.reflect.Field uniqueIdField;
+        private static volatile java.lang.reflect.Field nameField;
+        private static volatile java.lang.reflect.Field logicalWidthField;
+        private static volatile java.lang.reflect.Field logicalHeightField;
+        private static volatile java.lang.reflect.Field rotationField;
+
+        private DisplayIdentity() {
+        }
+
+        static boolean matches(ShizukuGestureRequest request) {
+            if (!resolve()) {
+                return false;
+            }
+            try {
+                Object info = getDisplayInfoMethod.invoke(displayManager, request.displayId);
+                if (info == null) {
+                    return false;
+                }
+                int actualId = ((Integer) displayIdField.get(info)).intValue();
+                String uniqueId = (String) uniqueIdField.get(info);
+                String name = (String) nameField.get(info);
+                int width = ((Integer) logicalWidthField.get(info)).intValue();
+                int height = ((Integer) logicalHeightField.get(info)).intValue();
+                int rotation = ((Integer) rotationField.get(info)).intValue();
+                return actualId == request.displayId
+                        && request.displayUniqueId.equals(uniqueId)
+                        && request.displayName.equals(name)
+                        && width == request.displayWidth
+                        && height == request.displayHeight
+                        && rotation == request.displayRotation;
+            } catch (Throwable error) {
+                return false;
+            }
+        }
+
+        private static boolean resolve() {
+            if (resolved) {
+                return getDisplayInfoMethod != null && displayManager != null;
+            }
+            synchronized (DisplayIdentity.class) {
+                if (resolved) {
+                    return getDisplayInfoMethod != null && displayManager != null;
+                }
+                resolved = true;
+                try {
+                    Class<?> serviceManager = Class.forName("android.os.ServiceManager");
+                    IBinder binder = (IBinder) serviceManager.getMethod(
+                            "getService", String.class).invoke(null, "display");
+                    if (binder == null) {
+                        return false;
+                    }
+                    Class<?> stub = Class.forName("android.hardware.display.IDisplayManager$Stub");
+                    Object manager = stub.getMethod("asInterface", IBinder.class)
+                            .invoke(null, binder);
+                    if (manager == null) {
+                        return false;
+                    }
+                    Class<?> managerInterface = Class.forName(
+                            "android.hardware.display.IDisplayManager");
+                    Method getInfo = managerInterface.getMethod("getDisplayInfo", int.class);
+                    Class<?> infoClass = Class.forName("android.view.DisplayInfo");
+                    java.lang.reflect.Field id = infoClass.getField("displayId");
+                    java.lang.reflect.Field unique = infoClass.getField("uniqueId");
+                    java.lang.reflect.Field displayName = infoClass.getField("name");
+                    java.lang.reflect.Field width = infoClass.getField("logicalWidth");
+                    java.lang.reflect.Field height = infoClass.getField("logicalHeight");
+                    java.lang.reflect.Field rotation = infoClass.getField("rotation");
+                    displayManager = manager;
+                    getDisplayInfoMethod = getInfo;
+                    displayIdField = id;
+                    uniqueIdField = unique;
+                    nameField = displayName;
+                    logicalWidthField = width;
+                    logicalHeightField = height;
+                    rotationField = rotation;
+                    return true;
+                } catch (Throwable error) {
+                    return false;
+                }
+            }
         }
     }
 
@@ -2567,16 +3324,19 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
     private static final class U2Runtime {
         final java.lang.Process process;
         final int port;
+        // Retained only for the authenticated per-DOWN window short query.
+        final String bearer;
         private final OutputStream stdin;
         private Thread stdoutThread;
         private Thread stderrThread;
         private Thread exitThread;
         volatile boolean exited;
 
-        U2Runtime(java.lang.Process process, OutputStream stdin, int port) {
+        U2Runtime(java.lang.Process process, OutputStream stdin, int port, String bearer) {
             this.process = process;
             this.stdin = stdin;
             this.port = port;
+            this.bearer = bearer;
         }
 
         void startDrains() {

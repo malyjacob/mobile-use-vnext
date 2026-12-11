@@ -297,6 +297,10 @@ final class ControlCopy {
             case "long_press":
                 String verb = "tap".equals(work.action) ? "点击" : "长按";
                 return verb + (target == null ? roleLabel(work.targetRole, true) : quote(target));
+            case "double_tap":
+                return "双击" + (target == null ? "屏幕" : quote(target));
+            case "pinch":
+                return "双指缩放" + pinchSummary(work.direction, work.amount);
             case "text":
                 if (Integer.valueOf(0).equals(work.textLen)) {
                     return "清空" + (target == null ? "输入框" : quote(target));
@@ -311,6 +315,32 @@ final class ControlCopy {
 
     private static String textDetail(WorkView work) {
         return textParameterSummary(work, true);
+    }
+
+    /** 双指缩放的受控方向与幅度摘要：只使用 direction/amount 两个既有字段。 */
+    private static String pinchSummary(String direction, String amount) {
+        String directionLabel = null;
+        switch (enumValue(direction)) {
+            case "expand": directionLabel = "张开"; break;
+            case "contract": directionLabel = "收拢"; break;
+            default: break;
+        }
+        String amountLabel = null;
+        switch (enumValue(amount)) {
+            case "small": amountLabel = "小幅"; break;
+            case "normal": amountLabel = "常规"; break;
+            default: break;
+        }
+        if (directionLabel == null && amountLabel == null) {
+            return "";
+        }
+        StringBuilder suffix = new StringBuilder("（").append(
+                directionLabel == null ? "" : directionLabel);
+        if (directionLabel != null && amountLabel != null) {
+            suffix.append(" · ");
+        }
+        suffix.append(amountLabel == null ? "" : amountLabel).append("）");
+        return suffix.toString();
     }
 
     /** 输入参数摘要；命令/输入正文永不进入该串。 */

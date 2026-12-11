@@ -198,15 +198,16 @@ func actOperationPropertySchema(t *testing.T, member string) map[string]any {
 	return property
 }
 
-// TestActAmountSchemaPublishesFourTiers pins the closed four-tier travel amount
-// contract: the exact enum order, the page default and every tier's relative distance.
-func TestActAmountSchemaPublishesFourTiers(t *testing.T) {
+// TestActAmountSchemaPublishesSharedTiers pins the shared closed amount set:
+// the exact six-value enum order (four scroll tiers plus two pinch tiers), no
+// single top-level default, and both branch defaults in the description.
+func TestActAmountSchemaPublishesSharedTiers(t *testing.T) {
 	property := actOperationPropertySchema(t, "amount")
 	enum, ok := property["enum"].([]any)
 	if !ok {
 		t.Fatal("amount enum missing")
 	}
-	want := []string{"step", "half", "page", "full"}
+	want := []string{"step", "half", "page", "full", "small", "normal"}
 	if len(enum) != len(want) {
 		t.Fatalf("amount enum = %v, want %v", enum, want)
 	}
@@ -215,8 +216,8 @@ func TestActAmountSchemaPublishesFourTiers(t *testing.T) {
 			t.Fatalf("amount enum = %v, want %v", enum, want)
 		}
 	}
-	if property["default"] != "page" {
-		t.Fatalf("amount default = %v, want page", property["default"])
+	if _, published := property["default"]; published {
+		t.Fatalf("amount published a single top-level default = %v", property["default"])
 	}
 	description, ok := property["description"].(string)
 	if !ok {
@@ -227,11 +228,225 @@ func TestActAmountSchemaPublishesFourTiers(t *testing.T) {
 		"half (~30%)",
 		"page (~60%, default)",
 		"full (~85%)",
+		"small|normal (default normal)",
 	} {
 		if !strings.Contains(description, required) {
 			t.Errorf("amount description lacks %q", required)
 		}
 	}
+}
+
+// TestActDirectionSchemaPublishesSharedSets pins the shared closed direction
+// set: four scroll directions plus the two pinch directions, in that order.
+func TestActDirectionSchemaPublishesSharedSets(t *testing.T) {
+	property := actOperationPropertySchema(t, "direction")
+	enum, ok := property["enum"].([]any)
+	if !ok {
+		t.Fatal("direction enum missing")
+	}
+	want := []string{"up", "down", "left", "right", "expand", "contract"}
+	if len(enum) != len(want) {
+		t.Fatalf("direction enum = %v, want %v", enum, want)
+	}
+	for index, value := range enum {
+		if value != want[index] {
+			t.Fatalf("direction enum = %v, want %v", enum, want)
+		}
+	}
+	description, ok := property["description"].(string)
+	if !ok {
+		t.Fatal("direction description missing")
+	}
+	for _, required := range []string{"scroll:", "pinch:", "expand|contract"} {
+		if !strings.Contains(description, required) {
+			t.Errorf("direction description lacks %q", required)
+		}
+	}
+}
+
+// TestActTypeSchemaPublishesEightBranches pins the stable operation.type enum
+// order; the two gesture branches are appended after the six admitted ones.
+func TestActTypeSchemaPublishesEightBranches(t *testing.T) {
+	property := actOperationPropertySchema(t, "type")
+	enum, ok := property["enum"].([]any)
+	if !ok {
+		t.Fatal("type enum missing")
+	}
+	want := []string{"tap", "long_press", "text", "swipe", "scroll", "key", "double_tap", "pinch"}
+	if len(enum) != len(want) {
+		t.Fatalf("type enum = %v, want %v", enum, want)
+	}
+	for index, value := range enum {
+		if value != want[index] {
+			t.Fatalf("type enum = %v, want %v", enum, want)
+		}
+	}
+}
+
+// actOperationThen returns the allOf then subschema whose if selects one
+// operation type.
+func actOperationThen(t *testing.T, actionType string) map[string]any {
+	t.Helper()
+	var schema map[string]any
+	if err := json.Unmarshal(testDefinitionByName(t, "act").schema, &schema); err != nil {
+		t.Fatalf("decode act schema: %v", err)
+	}
+	properties, _ := schema["properties"].(map[string]any)
+	operation, _ := properties["operation"].(map[string]any)
+	branches, ok := operation["allOf"].([]any)
+	if !ok || len(branches) == 0 {
+		t.Fatal("act operation allOf missing")
+	}
+	for _, raw := range branches {
+		branch, ok := raw.(map[string]any)
+		if !ok {
+			t.Fatal("act operation allOf branch is not an object")
+		}
+		condition, _ := branch["if"].(map[string]any)
+		conditionProperties, _ := condition["properties"].(map[string]any)
+		typeCondition, _ := conditionProperties["type"].(map[string]any)
+		if typeCondition["const"] != actionType {
+			continue
+		}
+		then, ok := branch["then"].(map[string]any)
+		if !ok {
+			t.Fatalf("%s branch has no then object", actionType)
+		}
+		return then
+	}
+	t.Fatalf("act operation has no conditional branch for %s", actionType)
+	return nil
+}
+
+// TestActGestureSchemaConditionals pins the branch-specific constraints that
+// keep the shared direction/amount enums honest: scroll keeps its four values,
+// pinch keeps expand/contract and small/normal with default normal, and
+// double_tap requires coordinates while forbidding both shared members.
+func TestActGestureSchemaConditionals(t *testing.T) {
+	scroll := actOperationThen(t, "scroll")
+	scrollProperties, _ := scroll["properties"].(map[string]any)
+	direction, _ := scrollProperties["direction"].(map[string]any)
+	if got := schemaEnumStrings(direction["enum"]); !sameStringSet(got, []string{"up", "down", "left", "right"}) {
+		t.Fatalf("scroll direction condition = %v", got)
+	}
+	amount, _ := scrollProperties["amount"].(map[string]any)
+	if got := schemaEnumStrings(amount["enum"]); !sameStringSet(got, []string{"step", "half", "page", "full"}) {
+		t.Fatalf("scroll amount condition = %v", got)
+	}
+	if amount["default"] != "page" {
+		t.Fatalf("scroll amount default = %v, want page", amount["default"])
+	}
+
+	pinch := actOperationThen(t, "pinch")
+	pinchProperties, _ := pinch["properties"].(map[string]any)
+	if !sameStringSet(schemaEnumStrings(pinchProperties["direction"].(map[string]any)["enum"]),
+		[]string{"expand", "contract"}) {
+		t.Fatalf("pinch direction condition = %v", pinchProperties["direction"])
+	}
+	pinchAmount, _ := pinchProperties["amount"].(map[string]any)
+	if got := schemaEnumStrings(pinchAmount["enum"]); !sameStringSet(got, []string{"small", "normal"}) {
+		t.Fatalf("pinch amount condition = %v", got)
+	}
+	if pinchAmount["default"] != "normal" {
+		t.Fatalf("pinch amount default = %v, want normal", pinchAmount["default"])
+	}
+	for _, member := range []string{"target", "direction"} {
+		if !schemaRequires(pinch, member) {
+			t.Fatalf("pinch condition does not require %s", member)
+		}
+	}
+	pinchTarget, _ := pinchProperties["target"].(map[string]any)
+	if !sameStringSet(schemaRequiredStrings(pinchTarget), []string{"x", "y"}) ||
+		!schemaNotRequires(pinchTarget, "ref") {
+		t.Fatalf("pinch target condition = %v", pinchTarget)
+	}
+
+	doubleTap := actOperationThen(t, "double_tap")
+	doubleTapProperties, _ := doubleTap["properties"].(map[string]any)
+	if !schemaRequires(doubleTap, "target") {
+		t.Fatal("double_tap condition does not require target")
+	}
+	doubleTapTarget, _ := doubleTapProperties["target"].(map[string]any)
+	if !sameStringSet(schemaRequiredStrings(doubleTapTarget), []string{"x", "y"}) ||
+		!schemaNotRequires(doubleTapTarget, "ref") {
+		t.Fatalf("double_tap target condition = %v", doubleTapTarget)
+	}
+	for _, member := range []string{"direction", "amount"} {
+		if value, present := doubleTapProperties[member]; !present || value != false {
+			t.Fatalf("double_tap does not forbid %s: %v", member, value)
+		}
+	}
+}
+
+// schemaEnumStrings is the mcp-side counterpart of the probe enum decoder.
+func schemaEnumStrings(value any) []string {
+	values, ok := value.([]any)
+	if !ok {
+		return nil
+	}
+	names := make([]string, 0, len(values))
+	for _, entry := range values {
+		name, ok := entry.(string)
+		if !ok {
+			return nil
+		}
+		names = append(names, name)
+	}
+	return names
+}
+
+// schemaRequires reports whether one decoded subschema requires name.
+func schemaRequires(schema map[string]any, name string) bool {
+	for _, required := range schemaRequiredStrings(schema) {
+		if required == name {
+			return true
+		}
+	}
+	return false
+}
+
+// schemaNotRequires reports whether one decoded subschema forbids name through
+// not.required.
+func schemaNotRequires(schema map[string]any, name string) bool {
+	excluded, ok := schema["not"].(map[string]any)
+	if !ok {
+		return false
+	}
+	return schemaRequires(excluded, name)
+}
+
+// sameStringSet compares two string lists as sets; it ignores order.
+func sameStringSet(actual, expected []string) bool {
+	if len(actual) != len(expected) {
+		return false
+	}
+	seen := make(map[string]bool, len(actual))
+	for _, value := range actual {
+		seen[value] = true
+	}
+	for _, value := range expected {
+		if !seen[value] {
+			return false
+		}
+	}
+	return true
+}
+
+// schemaRequiredStrings returns the required array of one decoded subschema.
+func schemaRequiredStrings(schema map[string]any) []string {
+	values, ok := schema["required"].([]any)
+	if !ok {
+		return nil
+	}
+	names := make([]string, 0, len(values))
+	for _, entry := range values {
+		name, ok := entry.(string)
+		if !ok {
+			return nil
+		}
+		names = append(names, name)
+	}
+	return names
 }
 
 // TestActGuidanceDropsRetiredDetailKeys checks all descriptions, including
@@ -359,6 +574,7 @@ func TestToolDescriptionsAreCallerOriented(t *testing.T) {
 			"tap / long_press", "bubble=true", "Omit bubble for {x,y}", "ambiguous_point",
 			"auto_submit=true", "submit_ref=\"enter_key\"", "do not send a separate ENTER", "auto_submit=false", "clearing (text=\"\")", "submit_ref=\"n<ref>\"", "no ENTER fallback",
 			"scroll:", "container + direction", "no duration_ms", "down reveals lower content", "axis_mismatch",
+			"double_tap / pinch", "O.screen pixels", "no direction/amount", "expand|contract", "small|normal (default normal)",
 			"swipe:", "HOME/APP_SWITCH require primary mode",
 			"modifiers:", "CTRL/ALT/SHIFT/META", "META requires primary mode",
 			"outcome=not_executed", "executable=true", "target_center", "inspect(reference=same O, node=ref)",

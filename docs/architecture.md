@@ -35,7 +35,7 @@ flowchart TB
         ENG --> AND
     end
 
-    ICLI -->|HTTP + Bearer + Contract 50| HTTP
+    ICLI -->|HTTP + Bearer + Contract 51| HTTP
     UI <-->|/v1/control/sync & stop| HTTP
     App -.->|监督 stdin/stdout 回执| MCP
     App -.->|监督 & 桥接 Shizuku| SVC
@@ -142,6 +142,16 @@ stateDiagram-v2
 
 </details>
 
+### 坐标双击与双指缩放
+
+`act(double_tap)` 与 `act(pinch)` 以当前 `O.screen` 原始像素为目标，在认领前用原观察的私有证据完成静态规划，认领后用新帧重证同一计划，再经一次受管输入派发整段手势。
+
+- **证据**：按屏采集在帧前后各取一次 `IDisplayManager.getDisplayInfo(displayId)`，记录逻辑 ID、系统唯一标识、名称、逻辑宽高与旋转；同时保留有界窗口列表（`window_id`、类型、层级、可触区域外接矩形与单一矩形标记、可访问根节点的应用包，最多 `64` 项）及节点在通用序列化裁剪前的屏幕范围与窗口 ID。读数缺失返回 `503 display_unavailable`，读数不一致或与 `O.screen` 冲突返回 `409 stale_screen`；窗口列表缺失、溢出、重复、归属不可关联或任一具几何源节点被深度预算截断返回 `503 hierarchy_unavailable`。
+- **静态规划**：选唯一最高且覆盖中心的前台应用窗口（同层竞争 `422 ambiguous_point`，无候选或非前台应用窗口 `422 invalid_target`），再归约唯一交互中心拥有者（无拥有者时窗口承接画布，最深命中超过 `64` 个、多拥有者或其他交互对象覆盖中心按 `ambiguous_point` 拒绝）。`pinch` 的可用范围为屏、窗口可触区域与拥有者裁剪矩形的交集；半距 `near = max(32px, floor(min(screen.width, screen.height)/10))`，`small` 远端 `floor(3×near/2)`、`normal` 远端 `2×near`；水平轴优先、同档不降级，中心与两指闭线段须落在范围内并避开其他交互对象及同层/更高层窗口。两轴均放不下返回 `422 no_safe_trajectory(insufficient_travel)`，至少一轴放得下但均受阻返回 `trajectory_blocked`。静态拒绝不认领 `O`。
+- **认领与重验**：静态成功后取得工作位并将 `O` 单向 `ready→claimed`。新帧须复现同一显示身份与几何，并唯一证得前台包/任务/Android 用户与包 UID，同时重证窗口 ID/类型/包/矩形与中心归属（窗口承接保持无拥有者；节点承接使用原绑定并在关闭平移匹配下唯一命中）；`pinch` 另复检原轴、端点与档位。失败分别返回 `503 display_unavailable`、`503 hierarchy_unavailable`、`409 stale_screen`、`409 foreground_changed`/`foreground_unknown` 或 `409 target_changed(point_changed|trajectory_blocked)`；`point_changed`/`trajectory_blocked` 可在 `150ms` 可中断等待后复检一帧，至多两帧，不重锚、不改轴、不降档。认领后即使重验以零派发结束，`O` 也已消费。
+- **派发与回执**：一项手势只派发一次。引擎在接纳时冻结 App 的 `input_generation`，缺失时坐标手势在静态准入返回 `503 device_unavailable`；桥核对 App 实例、当前模式、显示代次、该输入代次与无待确认本地 STOP 后才转交 AIDL。UserService 在每项事件前比对实时显示身份，在每个 `DOWN`/`POINTER_DOWN` 前重查唯一最高期望窗口，并检查绝对期限与取消信号；双击计划持触 `40ms`（允许 `40–80ms`）、间隔 `80ms`（允许 `80–120ms`）、四事件至多 `280ms` 且第二次 `DOWN` 早于设备双击时限；`pinch` 第二指在首指按下后 `40ms` 内落下，`15` 个 `MOVE` 每 `20ms` 一步，`POINTER_UP`/`UP` 在双触点阶段起算 `360ms` 内完成。取消路径不补发合成 `UP`/`CANCEL`。
+- **结果与账本**：设备回执为完成时 `executed`，确定未派发时 `not_executed`，可能跨首事件边界但未完成时 `uncertain`（HTTP `504`）。持久账本对 `double_tap` 沿用触摸类别 `tap`、对 `pinch` 沿用 `swipe`；语义动作、方向与档位记录在控制摘要与操作记录。后观察、附图与 `act(watch)` 独立投影，已确认执行不因后观察失败改判。
+
 ### tap/long_press 的子树安全落点
 
 目标自身已含请求动作时按直接目标三段定位；不含 `tap`/`long_press`/`text` 且有效 `bubble=true` 时依次尝试视觉区锚定提升（`bubble_ancestor`）与局部共位吸附（`bubble_colocated`）；自身可交互但缺本次动作且 `bubble=true` 时仅向下委托唯一同视口子容器（绝不向祖先冒泡）。
@@ -207,7 +217,7 @@ flowchart LR
 
 | 策略 | 覆盖路径 | `InitialDelay` | `MinSamples` | `MaxSamples` | `MinDwell` | `MaxBudget` |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| `Act` | `tap`/`long_press`/`text(auto_submit=true)`/导航与命令键（`BACK`/`HOME`/`ENTER`/`APP_SWITCH`/`ESCAPE`/`DPAD_CENTER`/`MENU`/`SEARCH`）/含 `CTRL`、`ALT` 或 `META` 的组合键与 `SHIFT` + 非编辑导航组合 | 200ms | 2 | 4 | 260ms | 2200ms |
+| `Act` | `tap`/`long_press`/`double_tap`/`pinch`/`text(auto_submit=true)`/导航与命令键（`BACK`/`HOME`/`ENTER`/`APP_SWITCH`/`ESCAPE`/`DPAD_CENTER`/`MENU`/`SEARCH`）/含 `CTRL`、`ALT` 或 `META` 的组合键与 `SHIFT` + 非编辑导航组合 | 200ms | 2 | 4 | 260ms | 2200ms |
 | `ActGesture` | `scroll`/`swipe` | 500ms | 2 | 4 | 175ms | 2500ms |
 | `ActTextWrite` | `text(auto_submit=false)` 与 `text` 部分结果重采 | 80ms | 2 | 3 | 200ms | 1400ms |
 | `ActKeyEdit` | 编辑/光标/方向/剪贴板/字母数字单键（`DEL`/`FORWARD_DEL`/`TAB`/`DPAD_UP`/`DPAD_DOWN`/`DPAD_LEFT`/`DPAD_RIGHT`/`MOVE_HOME`/`MOVE_END`/`PAGE_UP`/`PAGE_DOWN`/`SPACE`/`COPY`/`CUT`/`PASTE`/`A`–`Z`/`0`–`9`）及仅 `SHIFT` 的上述键与 `ENTER` | 80ms | 2 | 3 | 200ms | 1400ms |
@@ -322,7 +332,7 @@ flowchart LR
 | **图片附件** | `observation.image` | 元数据与受控错误（图失败不改写树与主动作） |
 | **会话与收尾** | `session.state` / `cleanup.*` | 会话生命周期与异步物理释放证据 |
 
-**白名单事件日志**：`internal/eventlog` 仅记录白名单枚举、ID、布尔、计数与耗时（单行截断），涵盖 `ui.window_closed`、`scroll.*`、`act.target`/`act.point`、`act.watch`（连拍状态、帧计数、`elapsed_ms`、`capture_start_after_action_ms`、`capture_to_observation_ms` 与错误码）、`baseline_pool`、`engine.text.focus`/`verify`、`watch.finished` 等事件；除通用操作 ID、工具与相态字段外，`watch.finished` 只记录 `fps`、`requested_frames`/`captured_frames`/`dropped_frames`、`elapsed_ms` 与输出 `width`/`height`/`bytes`，网格 `cols`/`rows` 与各帧时间戳仅存在于 `WatchResult`。树、差异、坐标、输入值、回读值、命令输出、消息正文、分镜字节与异常文本一律禁止入志（未入白名单的键会被静默丢弃）。
+**白名单事件日志**：`internal/eventlog` 仅记录白名单枚举、ID、布尔、计数与耗时（单行截断），涵盖 `ui.window_closed`、`scroll.*`、`act.target`/`act.point`、`act.watch`（连拍状态、帧计数、`elapsed_ms`、`capture_start_after_action_ms`、`capture_to_observation_ms` 与错误码）、`android.gesture.done`（`kind`、`display_id`、`state`、`ms`）、`baseline_pool`、`engine.text.focus`/`verify`、`watch.finished` 等事件；除通用操作 ID、工具与相态字段外，`watch.finished` 只记录 `fps`、`requested_frames`/`captured_frames`/`dropped_frames`、`elapsed_ms` 与输出 `width`/`height`/`bytes`，网格 `cols`/`rows` 与各帧时间戳仅存在于 `WatchResult`。树、差异、坐标、输入值、回读值、命令输出、消息正文、分镜字节与异常文本一律禁止入志（未入白名单的键会被静默丢弃）。
 
 ---
 
@@ -334,4 +344,4 @@ flowchart LR
 
 ### 发布
 
-版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.66.0` / 契约 `50` / versionCode `69`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。
+版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.67.0` / 契约 `51` / versionCode `70`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。

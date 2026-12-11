@@ -6,6 +6,7 @@ import java.lang.reflect.Proxy;
 import java.lang.reflect.UndeclaredThrowableException;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
@@ -187,6 +188,37 @@ final class ShizukuHierarchyXml {
     }
 
     /**
+     * Strictly parses {@code /windows?display=<id>}. Only the single key is
+     * accepted, exactly once, with a non-empty decimal value inside the fixed
+     * range. Any other target returns null.
+     */
+    static Integer parseWindowsTarget(String target) {
+        if (target == null || !target.startsWith("/windows?")) {
+            return null;
+        }
+        String query = target.substring("/windows?".length());
+        if (query.isEmpty()) {
+            return null;
+        }
+        int display = -1;
+        String[] parts = query.split("&", -1);
+        for (String part : parts) {
+            int equals = part.indexOf('=');
+            if (equals <= 0 || equals == part.length() - 1) {
+                return null;
+            }
+            if (!"display".equals(part.substring(0, equals)) || display >= 0) {
+                return null;
+            }
+            display = parseBoundedDecimal(part.substring(equals + 1), 0, MAX_QUERY_DISPLAY_ID);
+            if (display < 0) {
+                return null;
+            }
+        }
+        return display < 0 ? null : Integer.valueOf(display);
+    }
+
+    /**
      * Maps one failure to the fixed error category closed set shared by
      * {@code /jsonrpc/0} and {@code /hierarchy}. Only the category escapes;
      * message text and stack traces are never exposed.
@@ -226,7 +258,7 @@ final class ShizukuHierarchyXml {
         Float rangeCurrent;
         boolean checkable, checked, clickable, enabled, focusable, focused;
         boolean scrollable, longClickable, password, selected, visible, editable, hasHint;
-        Integer drawingOrder, displayId;
+        Integer drawingOrder, displayId, windowId;
         int[] bounds, windowBounds;
     }
 
@@ -332,12 +364,62 @@ final class ShizukuHierarchyXml {
         return current;
     }
 
+    /**
+     * Legacy all-display form: no target display exists, so no display identity
+     * and no window evidence are claimed, while every node still carries its
+     * pre-clip {@code screen-bounds} and its {@code window-id}.
+     */
     static <N> String dumpHierarchy(int rotation, int displayWidth, int displayHeight,
             int maxDepth, Iterable<N> roots, NodeAdapter<N> adapter) {
+        return dumpHierarchy(rotation, displayWidth, displayHeight, maxDepth, roots, adapter,
+                null, null);
+    }
+
+    /**
+     * Serializes one frame with its private per-frame evidence. The display
+     * identity block is emitted once, and only when both system readings are
+     * present and agree; {@code display-conflict} marks the disagreeing case
+     * without inventing an identity. A non-null window list means the target
+     * display listing was obtained and is written as the first child.
+     */
+    static <N> String dumpHierarchy(int rotation, int displayWidth, int displayHeight,
+            int maxDepth, Iterable<N> roots, NodeAdapter<N> adapter,
+            ShizukuHierarchyEvidence.DisplayEvidence display,
+            List<ShizukuHierarchyEvidence.WindowRecord> windows) {
         StringBuilder out = new StringBuilder(
                 "<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy");
         attribute(out, "rotation", rotation);
+        attribute(out, "display-before", display != null && display.beforeOk()
+                ? ShizukuHierarchyEvidence.STATE_OK : ShizukuHierarchyEvidence.STATE_MISSING);
+        attribute(out, "display-after", display != null && display.afterOk()
+                ? ShizukuHierarchyEvidence.STATE_OK : ShizukuHierarchyEvidence.STATE_MISSING);
+        if (display != null && display.conflict) {
+            attribute(out, "display-conflict", true);
+        }
+        ShizukuHierarchyEvidence.DisplayFacts confirmed =
+                display == null ? null : display.confirmed();
+        if (confirmed != null) {
+            attribute(out, "display-id", confirmed.displayId);
+            attribute(out, "display-unique-id", confirmed.uniqueId);
+            attribute(out, "display-name", confirmed.name);
+            attribute(out, "display-width", confirmed.width);
+            attribute(out, "display-height", confirmed.height);
+            attribute(out, "display-rotation", confirmed.rotation);
+        }
+        attribute(out, "window-list", windows == null
+                ? ShizukuHierarchyEvidence.STATE_MISSING : ShizukuHierarchyEvidence.STATE_OK);
         out.append('>');
+        if (windows != null) {
+            out.append("<windows>");
+            int count = Math.min(windows.size(), ShizukuHierarchyEvidence.MAX_WINDOWS);
+            for (int i = 0; i < count; i++) {
+                ShizukuHierarchyEvidence.WindowRecord window = windows.get(i);
+                if (window != null) {
+                    writeWindow(window, out);
+                }
+            }
+            out.append("</windows>");
+        }
         for (N root : roots) {
             if (root != null) {
                 writeNodeRec(root, 0, displayWidth, displayHeight, Math.max(0, maxDepth),
@@ -347,10 +429,24 @@ final class ShizukuHierarchyXml {
         return out.append("</hierarchy>").toString();
     }
 
+    private static void writeWindow(ShizukuHierarchyEvidence.WindowRecord window,
+            StringBuilder out) {
+        out.append("<window");
+        attribute(out, "id", window.id);
+        attribute(out, "type", window.type);
+        attribute(out, "layer", window.layer);
+        attribute(out, "package", window.packageName);
+        boundsAttribute(out, "bounds", window.bounds);
+        boundsAttribute(out, "touchable", window.touchable);
+        attribute(out, "rect", window.rect);
+        out.append("/>");
+    }
+
     private static <N> void writeNodeRec(N node, int index, int displayWidth, int displayHeight,
             int depthRemaining, NodeAdapter<N> adapter, StringBuilder out) {
         Attributes a = adapter.attributes(node);
         int[] bounds = Arrays.copyOf(a.bounds, 4);
+        int[] screenBounds = a.bounds;
         intersectOrKeep(bounds, 0, 0, displayWidth, displayHeight);
         if (a.windowBounds != null) {
             int[] window = a.windowBounds;
@@ -376,8 +472,10 @@ final class ShizukuHierarchyXml {
         attribute(out, "selected", a.selected);
         attribute(out, "visible-to-user", a.visible);
         attribute(out, "editable", a.editable);
-        out.append(" bounds=\"[").append(bounds[0]).append(',').append(bounds[1])
-                .append("][").append(bounds[2]).append(',').append(bounds[3]).append("]\"");
+        boundsAttribute(out, "bounds", bounds);
+        // The raw bounds before the display/window clipping above. The gesture
+        // planner binds a touch point to this range, not to the clipped one.
+        boundsAttribute(out, "screen-bounds", screenBounds);
         if (a.drawingOrder != null) {
             attribute(out, "drawing-order", a.drawingOrder.intValue());
         }
@@ -386,6 +484,15 @@ final class ShizukuHierarchyXml {
         }
         if (a.displayId != null) {
             attribute(out, "display-id", a.displayId.intValue());
+        }
+        if (a.windowId != null) {
+            attribute(out, "window-id", a.windowId.intValue());
+        }
+        // A node whose children were cut by the depth budget is marked so a
+        // gesture planner cannot treat a truncated subtree as complete
+        // evidence. The public tree ignores this private attribute.
+        if (depthRemaining <= 0 && adapter.childCount(node) > 0) {
+            attribute(out, "truncated", true);
         }
 
         boolean hasVisibleChild = false;
@@ -428,6 +535,12 @@ final class ShizukuHierarchyXml {
         out.append(' ').append(name).append("=\"").append(value).append('"');
     }
 
+    private static void boundsAttribute(StringBuilder out, String name, int[] bounds) {
+        out.append(' ').append(name).append("=\"[").append(bounds[0]).append(',')
+                .append(bounds[1]).append("][").append(bounds[2]).append(',')
+                .append(bounds[3]).append("]\"");
+    }
+
     private static void attribute(StringBuilder out, String name, boolean value) {
         out.append(' ').append(name).append("=\"").append(value).append('"');
     }
@@ -458,7 +571,9 @@ final class ShizukuHierarchyXml {
     }
 
     // Match third_party/uiautomator/patches/0001-preserve-non-bmp-xml.patch.
-    private static int sanitizeCodePoint(int codePoint) {
+    // Shared with the window query JSON so both private surfaces sanitize
+    // strings identically.
+    static int sanitizeCodePoint(int codePoint) {
         if (codePoint <= 0x8
                 || (codePoint >= 0xB && codePoint <= 0xC)
                 || (codePoint >= 0xE && codePoint <= 0x1F)

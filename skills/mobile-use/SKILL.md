@@ -46,6 +46,12 @@ The 14 tools fall into 4 groups:
   - Do **not** tap the input first, and do **not** send a separate `key(ENTER)` afterward.
   - For multi-field forms, drafts, multi-line text, or **clearing a field (`text=""`)**, explicitly pass `"auto_submit": false`.
   - To submit by tapping a button, pass `"submit_ref": "n<ref>"` (no ENTER fallback if that tap fails).
+- **Coordinate Gestures** (`double_tap`, `pinch`):
+  - `double_tap`: `{"type":"double_tap","target":{"x":<x>,"y":<y>}}` taps one pixel twice in one call (e.g. zoom a photo at its center).
+  - `pinch`: `{"type":"pinch","target":{"x":<x>,"y":<y>},"direction":"expand"|"contract"[,"amount":"small"|"normal"]}` holds the midpoint and moves both contacts symmetrically; omit `amount` for `normal`.
+  - Coordinates are **`O.screen` pixels**, not JPEG pixels; convert with the image's `screen.width/height` and pixel size, never contact-sheet cells.
+  - One call consumes one `O`. `outcome=executed` only proves the sequence reached the app; verify the zoom with the returned `O` or `snap`. Static 422 keeps `O` valid; retry with another pixel/tier and a new `P`.
+  - Do not pass `ref`, `bubble`, `duration_ms`, `from`/`to`, `key`, `text`, `modifiers`, `container`, `auto_submit`, or `submit_ref`; cross-branch members are rejected.
 - **Scrolling**:
   - Always use `scroll` (not raw `swipe`) for lists and feeds.
   - `direction` is the **content/viewport direction**: `down` reveals content further down (swipes upward); `right` reveals content further right (swipes left).

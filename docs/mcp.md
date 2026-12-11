@@ -9,7 +9,7 @@
 flowchart LR
     Host["MCP 宿主<br/>(RikkaHub / Cursor / Antigravity / Claude)"] -->|POST /mcp + Bearer + 可选 Result-Mode| Adapter["cmd/device-mcp (127.0.0.1:18882)"]
     Adapter -->|strict decode + P 预分配| Client["internal/client"]
-    Client -->|POST /api/tool + Contract 50| Service["device-service (127.0.0.1:18880)"]
+    Client -->|POST /api/tool + Contract 51| Service["device-service (127.0.0.1:18880)"]
     Adapter -.->|文本投影| Text["result v4 + tree v5 / inspect v3 / shell v2 + ImageContent"]
     Adapter -.->|结构化投影| Struct["structuredContent (无损 Result JSON) + ImageContent"]
 ```
@@ -38,13 +38,15 @@ flowchart LR
 
 带显式 `O`/`P` 的只读工具（`status`/`inspect`/`diagnose`/`snap`/`watch`/`app list`）在该引用仍定位到本 Agent 当前未过期活动会话时续租至 20 分钟：`snap`/`watch`/`app list` 在通过工作位准入后续租，`inspect` 仅在树读取成功后重验归属再续租，`status`/`diagnose` 在按引用定位到该会话后续租；准入被拒、读取失败或引用未定位到当前活动会话均不续租。`status({})`/`diagnose({})`、`app find` 与 `notify` 不续租。`keepalive` 省略或显式覆盖常规租期不影响 `O` 的 15 分钟输入窗口。
 
-- **`act`**：`operation` 只允许 `tap`、`long_press`、`text`、`swipe`、`scroll`、`key` 六个互斥分支：
+- **`act`**：`operation` 只允许 `tap`、`long_press`、`text`、`swipe`、`scroll`、`key`、`double_tap`、`pinch` 八个互斥分支：
   - `scroll`：`container`（`ref` 或坐标 `{x,y}`）+ `direction`（`up`/`down`/`left`/`right`）+ 可选 `amount`（闭合四档 `step`/`half`/`page`/`full`，可用跨度 15%/30%/60%/85%，注入时长固定 500/450/400/300ms，最小行程 32/48/48/48px，省略为 `page`；不接受 `duration_ms`）；
   - `swipe`：`from`/`to` + 可选 `duration_ms`（50–2000，默认 300）；
   - `tap`/`long_press`：ref 目标支持 presence-aware `bubble`（默认 `true`，坐标目标禁止携带）；
   - `text`：支持 presence-aware `auto_submit`（默认 `true`）与 `submit_ref`（默认 `"enter_key"` 或 `^n[1-9][0-9]*$` ≤64 字符；`auto_submit=false` 时仍校验语法后忽略；已废除 `press_enter`）；
   - `key`：`key` 为 59 键固定枚举（导航/编辑/光标/剪贴板/`A`–`Z`/`0`–`9`），可选 `modifiers` 数组（`CTRL`/`ALT`/`SHIFT`/`META`，1–4 项、无重复、无 Schema 默认值）；`HOME`/`APP_SWITCH` 仅主屏且不接受修饰键，含 `META` 的组合仅主屏。
-  - 可选顶层 `watch={fps,frames}`：动作确认后、后观察树之前按独立连拍子阶段采样，成功时在同一次响应中交付一张分镜 JPEG（`ImageContent`）与最终 `O`，并用 `act_watch` 报告 `complete`/`failed`/`not_started`；与 `image=true` 互斥（同时请求在认领前 `422 invalid_request`）。
+  - `double_tap`：有效成员为 `type` 与 `target:{x,y}`（`O.screen` 像素、非负整数）。同一像素完成两次接触；`ref` 目标与 `direction`/`amount` 由 Schema 拒绝，其他分支成员由严格解码拒绝。
+  - `pinch`：有效成员为 `type`、`target:{x,y}`（两触点固定中点）、必填 `direction`（`expand`/`contract`）与可选 `amount`（`small`/`normal`，省略 `normal`）；`ref` 目标由 Schema 拒绝，其他分支成员由严格解码拒绝。触点沿固定中点对称张开或收拢，应用决定实际缩放比例。
+  - 可选顶层 `watch={fps,frames}`：动作确认后、后观察树之前按独立连拍子阶段采样，成功时在同一次响应中交付一张分镜 JPEG（`ImageContent`）与最终 `O`，并用 `act_watch` 报告 `complete`/`failed`/`not_started`；与 `image=true` 互斥（同时请求在认领前 `422 invalid_request`）。八种动作均可携带。
 - **`snap`**：仅必填 `reference`（`O…`/`P…`，≤64；拒绝自引用本次 `P`）；只读单图、不消费 `O`；引用通过准入后按 20min 续租，成功交付顶层 `image` + 1 个 `ImageContent`。
 - **`watch`**：必填 `reference`（`O…`/`P…`，≤64；拒绝自引用本次 `P`），可选 `fps`（闭合 `0.5`/`1`/`2`，默认 `1`）与 `frames`（整数 `2–12`，默认 `6`）。在单次调用内按绝对节拍连续采样，成功返回一张带 `#1..#N` 角标的分镜 JPEG（长边 ≤`2048px`、≤`2 MiB`）与 `watch` 摘要，共 1 个 `ImageContent`；不读树、不消费 `O`；引用通过准入后按 20min 续租。动作刚发生后的短暂画面优先用 `act(watch=…)`，采样从动作确认开始而不是等下一次工具调用。
 - **`wait_for`**：必填 `reference` 与 `timeout_s`（1–40s，`stable=true` 时 ≥2s；旧 `timeout` 键按未知字段拒绝），可选 `query`/`absent_query`（1–256 码点，非全空白，不可字面相同；字面模式另不可折叠相同）、`query_mode`（`literal`/`regex`，默认 `literal`）、`stable`、`full`、`image`。`regex` 使用 Go RE2：逐字段、非锚定、默认忽略大小写，拒绝零宽与超过 4096 条编译指令的模式。验证采集整体固定预留 35 秒，宿主工具超时按 `timeout_s <= host_timeout - 35s` 留出余量。
@@ -67,7 +69,7 @@ flowchart LR
 | `kill` | `reference`（ready `O`）、`target.task_id` 或 `target.app` | `allow_stop_playback` | 是 | 虚屏 D 上该包全部 live 必须为软 `owned`（含 `borrowed` 报 `kill_refused_not_owned`）；他屏同包优先 `kill_refused_task_elsewhere`；已知播放/FGS 拒绝带 `retry_parameter="allow_stop_playback"` |
 
 <details>
-<summary>展开查看：act（tap / scroll / text）静态解析、5 码 422 收口与 kill 投影规则细节</summary>
+<summary>展开查看：act（tap / scroll / text / 坐标手势）静态解析、5 码 422 收口与 kill 投影规则细节</summary>
 
 1. **`tap`/`long_press` 静态规划与重验**：
    - 目标自身已有请求动作时走直接三段选点（4 级子树单命中 → 2D 残余安全区单命中且无外部拥有者 → 被动多命中无外部拥有者），全败可向下委托唯一双向同视口（≥85%）且其他阻塞者面积 ≤25% 的点击子容器。
@@ -79,11 +81,16 @@ flowchart LR
 3. **静态 5 码正交收口与 `changed_ref`**：
    - 静态目标/规划拒绝统一收口为 `invalid_target`、`unsupported_node_action`、`ambiguous_point`、`no_safe_point`、`no_safe_trajectory`（至多 4 项 `candidates` + 至多 3 项 `blocking_refs`；`422 text_target_uncertain` 在 `stage=target, reason=target_not_editable` 有合法输入框候选时同样附 `candidates`；`no_interactive_ancestor` 有屏内裁剪几何时可带 `target_center: [x, y]`）。
    - `409 target_changed (reason=lineage_changed)` 在能唯一定位首个缺失公共祖先（不含合成显示根与 `root`；`bubble_ancestor` 指向原交互祖先）时可附 `error.details.changed_ref`（纯坐标点击/输入与 raw `swipe` 不带）。
-4. **`text` 复合流程与失败细节**：
+4. **坐标手势（`double_tap`/`pinch`）静态规划与重验**：
+   - 坐标属于 `O.screen` 原始像素网格；屏外坐标 `422 invalid_coordinates`，显示读数缺失 `503 display_unavailable`，读数冲突或与 `O.screen` 不符 `409 stale_screen`，窗口证据缺失/超过 64/重复/归属不可关联 `503 hierarchy_unavailable`，前台包不可证 `409 foreground_unknown`，App 未报告 `input_generation` `503 device_unavailable`。
+   - 唯一最高窗口须为前台包的矩形应用窗口（否则 `422 invalid_target, reason=no_geometry`；同层竞争 `422 ambiguous_point, reason=competing_targets`）；中心按最深命中归约唯一交互拥有者，无拥有者时由窗口承接画布（但须证据完整），多个竞争拥有者、最深命中超过 64 个或其他交互对象覆盖中心按 `ambiguous_point` 拒绝，证据缺失或被截断按 `503 hierarchy_unavailable` 拒绝。
+   - `pinch` 固定中点、水平轴优先、同一档位不降级；两轴都放不下固定行程 `422 no_safe_trajectory, reason=insufficient_travel`，至少一轴放得下但均受阻 `422 no_safe_trajectory, reason=trajectory_blocked`；两指闭线段与中心须在屏、窗口可触区域及拥有者裁剪矩形交集内并避开障碍。
+   - 静态拒绝不消费 `O`；认领后重验显示/前台/窗口/中心（`503`/`409` 或 `409 target_changed, reason=point_changed`），`pinch` 另复检原轴、端点与档位（`409 target_changed, reason=trajectory_blocked`）；瞬态失败至多经 `150ms` 等待复检一帧，不重锚、不改轴、不降档；`O` 在认领后即消费。
+5. **`text` 复合流程与失败细节**：
    - 直接合法输入框需 `role=input`、含 `text`、未禁用、`protected=false` 与正面积几何（`protected != false` 报 `target_protected` 无候选；`role=input` 缺 `text` 报 `target_not_editable`）；包装壳/占位子/共位输入按三步硬停顺序定向绑定（不绕过密码/禁用/受保护框）。
    - 一次调用完成必要聚焦（已聚焦零点击；未聚焦子树选点点击最多一次）→ 全文写入 → 写后 `0ms` 或最多 3 次退避读回（`40ms`/`80ms`/`150ms`，上限 `1000ms`；几何变化一次严格重绑定）→ 至多一次 `ENTER` 或写后重验 `submit_ref="n..."`。
    - `text_input` 固定 `{write, submit}`，合法组合仅 `(N,N)`、`(U,N)`、`(E,N)`、`(E,U)`、`(E,E)`；写入确认且提交确定未派发时 `outcome=partial`（`409 text_submit_not_executed`，首次带新 `ready O`，重复/冻结/失配投影 `observe(P, retired)`）。阶段失败固定在 `error.details` 给出 `stage`/`reason`/`dispatch` 及可选 `candidate_count`（文本模式写作 `error.details=<紧凑 JSON>`）。完整定义见 [接口契约 §6](interface.md#6-post-apiact)。
-5. **`kill` 结果边界**：按核验 Android 用户执行一次 `am force-stop --user <id> <pkg>`，按固定顺序投影 `package`、`android_user_id`、`source_task_id`、`target_task_ids`、`display_id`、`remaining_task_ids`、`target_pids`、`killed_pids`、`remaining_pids`、`restarted`、`package_state`（`stopped_at_check`/`still_present`/`unknown`），保留缺席、显式 `null` 与 `[]` 差异，不为展示额外扫描设备。
+6. **`kill` 结果边界**：按核验 Android 用户执行一次 `am force-stop --user <id> <pkg>`，按固定顺序投影 `package`、`android_user_id`、`source_task_id`、`target_task_ids`、`display_id`、`remaining_task_ids`、`target_pids`、`killed_pids`、`remaining_pids`、`restarted`、`package_state`（`stopped_at_check`/`still_present`/`unknown`），保留缺席、显式 `null` 与 `[]` 差异，不为展示额外扫描设备。
 
 </details>
 

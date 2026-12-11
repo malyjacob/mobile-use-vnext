@@ -30,6 +30,8 @@ $shizukuBinderCommandRunnerSource = Join-Path $PSScriptRoot 'app/src/main/java/c
 $shizukuU2HttpSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuU2Http.java'
 $managedFdStreamSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/shizuku/ManagedFdStream.java'
 $shizukuHierarchyXmlSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuHierarchyXml.java'
+$shizukuHierarchyEvidenceSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuHierarchyEvidence.java'
+$shizukuGestureRulesSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuGestureRules.java'
 $shizukuBridgeRulesSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/ShizukuBridgeRules.java'
 $selfDeployStatusSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/SelfDeployStatus.java'
 $selfDeployUiSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/SelfDeployUi.java'
@@ -59,6 +61,7 @@ $shizukuBinderCommandRunnerTest = Join-Path $PSScriptRoot 'app/src/test/java/com
 $shizukuU2HttpTest = Join-Path $PSScriptRoot 'app/src/test/java/com/mobileuse/vnext/shizuku/ShizukuU2HttpTest.java'
 $managedFdStreamTest = Join-Path $PSScriptRoot 'app/src/test/java/com/mobileuse/vnext/shizuku/ManagedFdStreamTest.java'
 $shizukuHierarchyXmlTest = Join-Path $PSScriptRoot 'app/src/test/java/com/mobileuse/vnext/shizuku/ShizukuHierarchyXmlTest.java'
+$shizukuGestureRulesTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/shizuku/ShizukuGestureRulesTest.java'
 $shizukuBridgeRulesTest = Join-Path $PSScriptRoot 'app/src/test/java/com/mobileuse/vnext/ShizukuBridgeRulesTest.java'
 $selfDeployPolicyTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/SelfDeployPolicyTest.java'
 $selfDeployTokensTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/SelfDeployTokensTest.java'
@@ -100,6 +103,8 @@ $sources = @(
     $shizukuU2HttpSource,
     $managedFdStreamSource,
     $shizukuHierarchyXmlSource,
+    $shizukuHierarchyEvidenceSource,
+    $shizukuGestureRulesSource,
     $shizukuBridgeRulesSource,
     $selfDeployStatusSource,
     $selfDeployUiSource,
@@ -131,6 +136,7 @@ $tests = @(
     $shizukuU2HttpTest,
     $managedFdStreamTest,
     $shizukuHierarchyXmlTest,
+    $shizukuGestureRulesTest,
     $shizukuBridgeRulesTest,
     $selfDeployPolicyTest,
     $selfDeployTokensTest,
@@ -257,6 +263,11 @@ if ($LASTEXITCODE -ne 0) {
 & $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.shizuku.ShizukuHierarchyXmlTest
 if ($LASTEXITCODE -ne 0) {
     throw "ShizukuHierarchyXmlTest failed with exit code $LASTEXITCODE"
+}
+
+& $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.shizuku.ShizukuGestureRulesTest
+if ($LASTEXITCODE -ne 0) {
+    throw "ShizukuGestureRulesTest failed with exit code $LASTEXITCODE"
 }
 
 & $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.ShizukuBridgeRulesTest

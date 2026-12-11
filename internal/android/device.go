@@ -84,6 +84,9 @@ type Device struct {
 	// u2 owns the long-lived uiautomator process. NewShizuku installs the bridge
 	// implementation; tests replace it to check the lifecycle boundary.
 	u2 u2Launcher
+	// gestures is the managed multi-touch boundary. NewShizuku installs the
+	// bridge implementation; tests replace it to observe routing.
+	gestures gestureExecutor
 }
 
 func validateConfig(cfg Config) error {
@@ -621,7 +624,7 @@ func (d *Device) Capture(ctx context.Context, display device.Display) (device.Ca
 	if err != nil {
 		return device.Capture{}, err
 	}
-	nodes, root, err := parseHierarchy(xmlBytes, display.ID, display.Width, display.Height)
+	frame, err := parseHierarchyFrame(xmlBytes, display.ID, display.Width, display.Height)
 	if err != nil {
 		d.logEvent(eventlog.Warn, "android.capture.failed",
 			eventlog.Int("display_id", display.ID),
@@ -629,6 +632,7 @@ func (d *Device) Capture(ctx context.Context, display device.Display) (device.Ca
 			eventlog.Duration("ms", time.Since(started)))
 		return device.Capture{}, err
 	}
+	nodes, root := frame.nodes, frame.root
 	if len(nodes) == 0 {
 		// A valid dump with no window on the target display is a legal empty
 		// screen. Publish one synthetic display root; never invent descendants.
@@ -655,10 +659,15 @@ func (d *Device) Capture(ctx context.Context, display device.Display) (device.Ca
 		foreground = unknownForeground("foreground_unreadable")
 	}
 	capture := device.Capture{
-		Display:    display,
-		Nodes:      stampCapture(nodes),
-		Root:       root,
-		Foreground: foreground,
+		Display:             display,
+		Nodes:               stampCapture(nodes),
+		Root:                root,
+		Foreground:          foreground,
+		DisplayEvidence:     frame.evidence,
+		Windows:             frame.windows,
+		WindowListKnown:     frame.windowKnown,
+		WindowListOverflow:  frame.windowFull,
+		WindowListMalformed: frame.windowMalformed,
 		// CapturedAt is the start of the hierarchy read (T), not the end of
 		// the dumpsys/foreground work, so freshness and image pairing use the
 		// earliest actual source time.

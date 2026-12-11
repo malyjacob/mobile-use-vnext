@@ -460,10 +460,11 @@ func TestToolCatalog(t *testing.T) {
 	}
 }
 
-// TestActScrollSchema pins the contract-10 act surface: scroll is a declared
-// branch, container has target's selector shape, direction/amount are bounded
-// enums, duration_ms is the swipe-only bounded integer, and the public
-// description explains scroll instead of raw swipe.
+// TestActScrollSchema pins the act surface: scroll and the two coordinate
+// gestures are declared branches, container has target's selector shape, the
+// shared direction and amount enums publish six values each, duration_ms is
+// the swipe-only bounded integer, and the public description explains scroll
+// instead of raw swipe.
 func TestActScrollSchema(t *testing.T) {
 	definition := testDefinitionByName(t, "act")
 	var top struct {
@@ -489,10 +490,12 @@ func TestActScrollSchema(t *testing.T) {
 		}
 		return value.Enum
 	}
-	if got, want := enumOf(operation.Properties["type"]), []string{"tap", "long_press", "text", "swipe", "scroll", "key"}; !reflect.DeepEqual(got, want) {
+	if got, want := enumOf(operation.Properties["type"]),
+		[]string{"tap", "long_press", "text", "swipe", "scroll", "key", "double_tap", "pinch"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("operation.type enum = %v, want %v", got, want)
 	}
-	if got, want := enumOf(operation.Properties["direction"]), []string{"up", "down", "left", "right"}; !reflect.DeepEqual(got, want) {
+	if got, want := enumOf(operation.Properties["direction"]),
+		[]string{"up", "down", "left", "right", "expand", "contract"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("direction enum = %v, want %v", got, want)
 	}
 	var amount struct {
@@ -502,7 +505,7 @@ func TestActScrollSchema(t *testing.T) {
 	if err := json.Unmarshal(operation.Properties["amount"], &amount); err != nil {
 		t.Fatalf("amount schema: %v", err)
 	}
-	if !reflect.DeepEqual(amount.Enum, []string{"step", "half", "page", "full"}) || amount.Default != "page" {
+	if !reflect.DeepEqual(amount.Enum, []string{"step", "half", "page", "full", "small", "normal"}) || amount.Default != "" {
 		t.Fatalf("amount schema = %+v", amount)
 	}
 	var duration struct {
@@ -570,13 +573,13 @@ func TestActScrollSchema(t *testing.T) {
 	if !reflect.DeepEqual(targetShape, containerShape) {
 		t.Fatal("container selector shape differs from the target selector shape")
 	}
-	requireTestContains(t, container.Description, "compatible scrollable container")
+	requireTestContains(t, container.Description, "refs auto-resolve")
 	for _, fragment := range []string{
 		"scroll: container + direction",
 		"no duration_ms",
 		"swipe: from/to",
-		"Tree swipe only indicates capability; use scroll for controlled scrolling",
-		"Non-scroll or nested container.ref auto-resolves to a compatible scrollable container",
+		"Non-scroll container.ref auto-resolves",
+		"Result effect=observed or effect=not_observed",
 		"axis_mismatch",
 	} {
 		requireTestContains(t, definition.description, fragment)

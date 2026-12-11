@@ -284,6 +284,7 @@ type Device interface {
 	Tap(ctx context.Context, displayID, x, y int) (device.DispatchReceipt, error)
 	LongPress(ctx context.Context, displayID, x, y int) (device.DispatchReceipt, error)
 	Swipe(ctx context.Context, displayID, x1, y1, x2, y2, durationMS int) (device.DispatchReceipt, error)
+	Gesture(ctx context.Context, request device.GestureRequest) (device.GestureReceipt, error)
 	Key(ctx context.Context, displayID int, key string, modifiers []string) (device.DispatchReceipt, error)
 	GetTextOnDisplay(ctx context.Context, target device.TextTarget) (device.TextResult, error)
 	SetTextOnDisplay(ctx context.Context, target device.TextTarget, text string) (device.TextResult, error)
@@ -531,6 +532,10 @@ type appState struct {
 	LastSync        time.Time
 	StopPending     *protocol.AppStopPending
 	ContractMatched bool
+	// InputGeneration is the App's local input-authority generation. It is
+	// frozen into each work slot; a missing value disables coordinate
+	// gestures for that App instance.
+	InputGeneration string
 }
 
 type sessionState struct {
@@ -769,9 +774,12 @@ type workState struct {
 	// phase alone decides.
 	SettleAction string
 	// GestureSettle is the dispatch-time evidence of a confirmed scroll or
-	// swipe. It is written once after the dispatch receipt and cleared when the
-	// post observation finishes; a settle comparison never grants input.
+	// swipe. It is written once after the dispatch receipt and cleared when
+	// the post observation is taken; a settle comparison never grants input.
 	GestureSettle *gestureSettleClue
+	// InputGeneration is the App input generation frozen at admission. A
+	// coordinate gesture is dispatched only with this exact value.
+	InputGeneration string
 }
 
 type displayOwner struct {

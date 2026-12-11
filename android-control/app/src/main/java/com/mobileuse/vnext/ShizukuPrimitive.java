@@ -11,12 +11,16 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * Executes one bridge request against the bound Shizuku user service.
@@ -38,6 +42,17 @@ final class ShizukuPrimitive {
     private static final int MAX_RUN_TIMEOUT_MS = ShizukuBridgeRules.MAX_RUN_TIMEOUT_MS;
     private static final int MAX_START_TIMEOUT_MS = ShizukuBridgeRules.MAX_START_U2_TIMEOUT_MS;
     private static final int MAX_PUSH_TIMEOUT_MS = ShizukuBridgeRules.MAX_PUSH_TIMEOUT_MS;
+    private static final int MAX_GESTURE_TIMEOUT_MS = ShizukuBridgeRules.MAX_GESTURE_TIMEOUT_MS;
+    private static final ThreadPoolExecutor GESTURE_POOL = new ThreadPoolExecutor(
+            1, 1, 30L, TimeUnit.SECONDS, new SynchronousQueue<Runnable>(),
+            new ThreadFactory() {
+                @Override
+                public Thread newThread(Runnable task) {
+                    Thread thread = new Thread(task, "mu04-gesture");
+                    thread.setDaemon(true);
+                    return thread;
+                }
+            });
     private static final int MAX_STDOUT = 8 << 20;
     private static final int MAX_STDERR = 64 << 10;
     private static final int MAX_SCREENSHOT = 24 << 20;
@@ -69,7 +84,7 @@ final class ShizukuPrimitive {
 
     static Result execute(ShizukuUserServiceSession session, String kind, int timeoutMs,
             int expectedUid, String command, String sfid, String bearer, byte[] upload,
-            DisplayInputGuard displayInputGuard) {
+            DisplayInputGuard displayInputGuard, ParcelFileDescriptor gestureCancel) {
         Result result = new Result();
 
         if (!validTimeout(kind, timeoutMs)) {
@@ -143,6 +158,8 @@ final class ShizukuPrimitive {
             }
         } else if ("shell_remove".equals(kind)) {
             runShellAction(service, "remove", command, timeoutMs, result);
+        } else if ("gesture".equals(kind)) {
+            gesture(service, command, timeoutMs, gestureCancel, result);
         }
         return result;
     }
@@ -403,6 +420,75 @@ final class ShizukuPrimitive {
         }
     }
 
+    /**
+     * One managed gesture. Capability is queried before the execution
+     * transaction so an old service rejects in the proven-zero-dispatch
+     * branch. The service returns 0 completed, -1 not dispatched and -2
+     * unknown; every other value or a Binder failure stays unknown.
+     */
+    private static void gesture(IShizukuUserService service, String request, int timeoutMs,
+            ParcelFileDescriptor cancel, Result result) {
+        if (request == null || cancel == null) {
+            result.status = "rejected";
+            return;
+        }
+        int capability;
+        try {
+            capability = service.gestureCapability();
+        } catch (RemoteException error) {
+            // No execution transaction was sent, so this is a proven zero
+            // dispatch rather than an unknown outcome.
+            result.status = "rejected";
+            return;
+        } catch (RuntimeException error) {
+            result.status = "rejected";
+            return;
+        }
+        if (capability != 1) {
+            result.status = "rejected";
+            return;
+        }
+        // The AIDL call runs on a bounded daemon thread. The bridge worker
+        // waits at most the request budget, so a blocked system injection can
+        // never pin the single bridge executor; the cancel pipe closes the
+        // round and the service checks it before its next event.
+        final IShizukuUserService target = service;
+        FutureTask<Integer> task = new FutureTask<Integer>(new Callable<Integer>() {
+            @Override
+            public Integer call() throws Exception {
+                return target.gesture(request, timeoutMs, cancel);
+            }
+        });
+        try {
+            GESTURE_POOL.execute(task);
+        } catch (RejectedExecutionException error) {
+            result.status = "unknown";
+            return;
+        }
+        int outcome;
+        try {
+            outcome = task.get(timeoutMs + 50L, TimeUnit.MILLISECONDS);
+        } catch (TimeoutException error) {
+            result.status = "unknown";
+            return;
+        } catch (InterruptedException error) {
+            Thread.currentThread().interrupt();
+            result.status = "unknown";
+            return;
+        } catch (ExecutionException error) {
+            result.status = "unknown";
+            return;
+        }
+        if (outcome == 0) {
+            result.status = "ok";
+            result.exitCode = Integer.valueOf(0);
+        } else if (outcome == -1) {
+            result.status = "rejected";
+        } else {
+            result.status = "unknown";
+        }
+    }
+
     private static int uidOf(IShizukuUserService service) {
         try {
             int uid = service.uid();
@@ -454,6 +540,9 @@ final class ShizukuPrimitive {
         }
         if ("push_u2".equals(kind) || "push_artifact".equals(kind)) {
             return timeoutMs <= MAX_PUSH_TIMEOUT_MS;
+        }
+        if ("gesture".equals(kind)) {
+            return timeoutMs <= MAX_GESTURE_TIMEOUT_MS;
         }
         return timeoutMs <= MAX_RUN_TIMEOUT_MS;
     }

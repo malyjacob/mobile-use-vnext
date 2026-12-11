@@ -483,6 +483,46 @@ func encodeOperation(enc *jsontext.Encoder, op *Operation) error {
 				return err
 			}
 		}
+	case "double_tap":
+		if err := rejectGestureForeignMembers(op); err != nil {
+			return err
+		}
+		if op.Direction != "" || op.Amount != "" {
+			return errors.New("double_tap does not accept direction or amount")
+		}
+		if err := writeGestureTarget(enc, op.Target); err != nil {
+			return err
+		}
+	case "pinch":
+		if err := rejectGestureForeignMembers(op); err != nil {
+			return err
+		}
+		if !validGestureDirection(op.Direction) {
+			return errors.New("pinch direction must be expand or contract")
+		}
+		// An omitted amount normalizes to normal; the wire always carries the
+		// amount member so the canonical pinch shape is unambiguous.
+		amount := op.Amount
+		if amount == "" {
+			amount = PinchAmountNormal
+		} else if !validPinchAmount(amount) {
+			return errors.New("pinch amount must be small or normal")
+		}
+		if err := writeGestureTarget(enc, op.Target); err != nil {
+			return err
+		}
+		if err := writeName(enc, "direction"); err != nil {
+			return err
+		}
+		if err := writeString(enc, op.Direction); err != nil {
+			return err
+		}
+		if err := writeName(enc, "amount"); err != nil {
+			return err
+		}
+		if err := writeString(enc, amount); err != nil {
+			return err
+		}
 	case "key":
 		if err := rejectScrollMembers(op); err != nil {
 			return err
@@ -584,6 +624,34 @@ func validScrollDirection(direction string) bool {
 		return true
 	}
 	return false
+}
+
+// rejectGestureForeignMembers refuses the members that neither pixel gesture
+// admits. Direction and amount stay branch-checked because pinch shares them
+// with scroll.
+func rejectGestureForeignMembers(op *Operation) error {
+	if op.From != nil || op.To != nil || op.Container != nil || op.DurationMS != 0 {
+		return errors.New("gesture operations accept only a coordinate target")
+	}
+	if err := rejectKeyMembers(op); err != nil {
+		return err
+	}
+	if op.Text != "" || op.HasBubble || op.HasAutoSubmit || op.HasSubmitRef {
+		return errors.New("gesture operations accept only a coordinate target")
+	}
+	return nil
+}
+
+// writeGestureTarget writes one coordinate-only gesture target. Both x and y
+// are always written, including an explicit zero.
+func writeGestureTarget(enc *jsontext.Encoder, target *Target) error {
+	if target == nil || target.UseRef {
+		return errors.New("gesture target must be {x,y} coordinates")
+	}
+	if target.X < 0 || target.Y < 0 {
+		return errors.New("gesture target coordinates must not be negative")
+	}
+	return writeTargetOrPoint(enc, "target", target, nil)
 }
 
 // writeTargetOrPoint writes the strict reference-or-coordinate target.

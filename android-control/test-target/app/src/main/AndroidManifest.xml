@@ -46,6 +46,11 @@
             android:exported="true"
             android:launchMode="singleTop"
             android:windowSoftInputMode="adjustResize" />
+        <!-- 坐标双击/双指缩放验证页：只记录触摸计数与触点几何。 -->
+        <activity
+            android:name=".TouchCounterActivity"
+            android:exported="true"
+            android:launchMode="singleTop" />
         <service
             android:name=".ProbePlaybackService"
             android:exported="false"

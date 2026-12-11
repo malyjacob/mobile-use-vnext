@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Primary-display touch counter. The package is deliberately different from
+  com.mobileuse.probe so both APKs can be installed together; the activity keeps
+  its absolute class name and only the count page is compiled into this APK.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.mobileuse.primaryprobe"
+    android:versionCode="1"
+    android:versionName="0.1.0">
+
+    <uses-sdk android:minSdkVersion="36" android:targetSdkVersion="36" />
+
+    <application
+        android:label="Touch primary"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar"
+        android:allowBackup="false"
+        android:debuggable="true">
+        <activity
+            android:name="com.mobileuse.probe.TouchCounterActivity"
+            android:exported="true"
+            android:launchMode="singleTop">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

@@ -53,8 +53,8 @@ import java.util.concurrent.TimeUnit;
  * invocation logging is disabled and a controlled error resolver is installed.
  * Wake-up is deliberately skipped.</p>
  *
- * <p>The process serves {@code /ping}, {@code /hierarchy} and
- * {@code /jsonrpc/0} on {@code 127.0.0.1:0} over HTTP/1.1 Keep-Alive. The
+ * <p>The process serves {@code /ping}, {@code /hierarchy}, {@code /windows}
+ * and {@code /jsonrpc/0} on {@code 127.0.0.1:0} over HTTP/1.1 Keep-Alive. The
  * startup receipt is one line on stdout: {@code MU04U2 <port>}.</p>
  */
 public final class ShizukuU2Main {
@@ -65,6 +65,7 @@ public final class ShizukuU2Main {
 
     private static final String PING_PATH = "/ping";
     private static final String HIERARCHY_PATH = "/hierarchy";
+    private static final String WINDOWS_PATH = "/windows";
     private static final String RPC_PATH = "/jsonrpc/0";
     private static final int ERROR_CODE = -32001;
     // The wrapper belongs to the Shizuku server instance that started it. A
@@ -492,6 +493,24 @@ public final class ShizukuU2Main {
                     }
                     return new ShizukuU2Http.Response(200, "OK",
                             "application/xml; charset=utf-8", body);
+                } catch (Throwable error) {
+                    String category = ShizukuHierarchyXml.errorCategory(
+                            ShizukuHierarchyXml.serviceFailure(error));
+                    return errorResponse(category);
+                }
+            }
+            if (WINDOWS_PATH.equals(path)) {
+                Integer displayId = ShizukuHierarchyXml.parseWindowsTarget(request.target);
+                if (displayId == null) {
+                    return ShizukuU2Http.Response.text(400, "Bad Request", "bad request");
+                }
+                try {
+                    String json = hierarchyDumper.queryWindowsJson(displayId.intValue());
+                    byte[] body = json.getBytes(StandardCharsets.UTF_8);
+                    if (body.length > MAX_RESPONSE_BYTES) {
+                        return internalErrorResponse();
+                    }
+                    return new ShizukuU2Http.Response(200, "OK", "application/json", body);
                 } catch (Throwable error) {
                     String category = ShizukuHierarchyXml.errorCategory(
                             ShizukuHierarchyXml.serviceFailure(error));

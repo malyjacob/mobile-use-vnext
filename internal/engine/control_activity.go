@@ -287,6 +287,12 @@ func controlActBaseActivity(operation *protocol.Operation) controlActivity {
 	case "scroll":
 		activity.Direction = operation.Direction
 		activity.Amount = operation.Amount
+	case "pinch":
+		activity.Direction = operation.Direction
+		activity.Amount = operation.Amount
+		if activity.Amount == "" {
+			activity.Amount = gestureAmountNormal
+		}
 	case "swipe":
 		activity.Direction = controlSwipeDirection(operation.From, operation.To)
 	case "key":
@@ -321,6 +327,17 @@ func (e *Engine) controlActActivity(obs *observationState, operation *protocol.O
 		activity.Target, activity.TargetRole = "", ""
 		activity.Direction = operation.Direction
 		activity.Amount = operation.Amount
+	case "pinch":
+		// A coordinate gesture has no public target label; only direction and
+		// the injected tier are shown.
+		activity.Target, activity.TargetRole = "", ""
+		activity.Direction = operation.Direction
+		activity.Amount = operation.Amount
+		if activity.Amount == "" {
+			activity.Amount = gestureAmountNormal
+		}
+	case "double_tap":
+		activity.Target, activity.TargetRole = "", ""
 	case "swipe":
 		activity.Target, activity.TargetRole = "", ""
 		activity.Direction = controlSwipeDirection(operation.From, operation.To)

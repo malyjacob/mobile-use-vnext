@@ -57,6 +57,7 @@ const (
 	shizukuKindShellReadOutput = shizuku.KindShellReadOutput
 	shizukuKindShellTerminate  = shizuku.KindShellTerminate
 	shizukuKindShellRemove     = shizuku.KindShellRemove
+	shizukuKindGesture         = shizuku.KindGesture
 )
 
 // Reply statuses.
@@ -342,6 +343,7 @@ func NewShizuku(cfg Config, log *eventlog.Logger) (*Device, error) {
 	d.exec = &shizukuExecutor{device: d}
 	d.transport = &shizukuArtifactTransport{device: d}
 	d.u2 = &shizukuU2Launcher{device: d}
+	d.gestures = &shizukuExecutor{device: d}
 	return d, nil
 }
 

@@ -266,6 +266,43 @@ func validScrollAmount(amount string) bool {
 	}
 }
 
+// Pinch direction values name the contact-gap change of one two-contact
+// gesture. The set is closed and case-sensitive: expand widens the gap between
+// both contacts, contract narrows it. Scroll keeps its own four directions.
+const (
+	GestureDirectionExpand   = "expand"
+	GestureDirectionContract = "contract"
+)
+
+// Pinch amount values bound one two-contact gesture. The set is closed: no
+// percentage string, no number and none of the scroll travel tiers.
+const (
+	PinchAmountSmall  = "small"
+	PinchAmountNormal = "normal"
+)
+
+// validGestureDirection reports whether direction belongs to the closed pinch
+// direction set. Scroll directions are not members.
+func validGestureDirection(direction string) bool {
+	switch direction {
+	case GestureDirectionExpand, GestureDirectionContract:
+		return true
+	default:
+		return false
+	}
+}
+
+// validPinchAmount reports whether amount belongs to the closed pinch set. The
+// empty string is the decode default and is not a member.
+func validPinchAmount(amount string) bool {
+	switch amount {
+	case PinchAmountSmall, PinchAmountNormal:
+		return true
+	default:
+		return false
+	}
+}
+
 // Swipe duration bounds in milliseconds. An omitted duration means
 // DefaultSwipeDurationMS; zero is not a valid explicit duration.
 const (
@@ -303,12 +340,15 @@ type Operation struct {
 	// Container is the scroll-only container selector; it has the same
 	// reference-or-coordinate semantics as Target.
 	Container *Target
-	// Direction is the scroll-only reading direction; it is one of the
-	// ScrollDirection* values.
+	// Direction is shared by the scroll and pinch branches with a
+	// branch-specific closed set: the ScrollDirection* values for scroll and
+	// GestureDirectionExpand/GestureDirectionContract for pinch.
 	Direction string
-	// Amount is the scroll-only travel amount: ScrollAmountStep,
-	// ScrollAmountHalf, ScrollAmountPage (the decode default) or
-	// ScrollAmountFull.
+	// Amount is shared by the scroll and pinch branches with a branch-specific
+	// closed set: ScrollAmountStep, ScrollAmountHalf, ScrollAmountPage (the
+	// scroll decode default) or ScrollAmountFull for scroll, and
+	// PinchAmountSmall or PinchAmountNormal (the pinch decode default) for
+	// pinch.
 	Amount string
 	// DurationMS is the swipe-only gesture duration. An omitted wire duration
 	// decodes to DefaultSwipeDurationMS; the encoder omits it when zero.
@@ -419,6 +459,32 @@ func (o *Operation) ValidateEffectiveDefaults() *APIError {
 			o.HasModifiers || o.Modifiers != nil); apiErr != nil {
 			return apiErr
 		}
+	case "double_tap":
+		// The pixel double tap accepts nothing but one coordinate target. Every
+		// other member is rejected by presence, so bubble=false cannot ride
+		// along as a default-looking value.
+		if o.hasForeignGestureMembers() || o.Direction != "" || o.Amount != "" {
+			return Invalid("double_tap 只接受 target 的 {x,y} 坐标")
+		}
+		return validateCoordinateTarget(o.Target)
+	case "pinch":
+		if o.hasForeignGestureMembers() {
+			return Invalid("pinch 只接受 target 的 {x,y} 坐标、direction 与可选的 amount")
+		}
+		if apiErr := validateCoordinateTarget(o.Target); apiErr != nil {
+			return apiErr
+		}
+		if !validGestureDirection(o.Direction) {
+			return Invalid("pinch 的 direction 只接受 expand 或 contract")
+		}
+		// An omitted amount normalizes to normal; the canonical encoder then
+		// writes it explicitly, so decode, encode and direct engine construction
+		// all observe the same value.
+		if o.Amount == "" {
+			o.Amount = PinchAmountNormal
+		} else if !validPinchAmount(o.Amount) {
+			return Invalid("pinch 的 amount 只接受 small 或 normal")
+		}
 	default:
 		if o.HasBubble {
 			return Invalid("bubble 只适用于 tap 或 long_press 的 ref 目标")
@@ -429,6 +495,31 @@ func (o *Operation) ValidateEffectiveDefaults() *APIError {
 		if o.HasModifiers || o.Modifiers != nil {
 			return Invalid("modifiers 只适用于 key")
 		}
+	}
+	return nil
+}
+
+// hasForeignGestureMembers reports whether a gesture branch carries a member
+// that belongs to another act branch. Direction and amount are deliberately
+// excluded because pinch shares them; double_tap checks those separately.
+func (o *Operation) hasForeignGestureMembers() bool {
+	return o.From != nil || o.To != nil || o.Key != "" ||
+		o.HasModifiers || o.Modifiers != nil || o.Text != "" || o.Container != nil ||
+		o.DurationMS != 0 || o.HasBubble || o.HasAutoSubmit || o.HasSubmitRef
+}
+
+// validateCoordinateTarget admits exactly one non-negative pixel target. Both
+// gesture branches are pixel-anchored, so a ref selector is never resolved into
+// a point and no negative coordinate is accepted.
+func validateCoordinateTarget(target *Target) *APIError {
+	if target == nil {
+		return Invalid("该操作需要 {x,y} 坐标目标")
+	}
+	if target.UseRef {
+		return Invalid("该操作只接受 {x,y} 坐标目标")
+	}
+	if target.X < 0 || target.Y < 0 {
+		return Invalid("坐标不能为负")
 	}
 	return nil
 }
@@ -1267,6 +1358,54 @@ func parseOperation(raw *rawOperation) (*Operation, *APIError) {
 			}
 		}
 		op.Container, op.Direction, op.Amount = container, direction, amount
+	case "double_tap":
+		if raw.Target.Value == nil {
+			if raw.Target.Present {
+				return nil, Invalid("double_tap 的 target 不接受 null")
+			}
+			return nil, Invalid("double_tap 操作需要 target")
+		}
+		if raw.From.Present || raw.To.Present || hasKey || hasModifiers || hasText ||
+			raw.Container.Present || hasDirection || hasAmount || hasDuration ||
+			hasBubble || hasAutoSubmit || hasSubmitRef {
+			return nil, Invalid("double_tap 只接受 target 的 {x,y} 坐标")
+		}
+		target, err := parseCoordinateTarget(raw.Target.Value)
+		if err != nil {
+			return nil, err
+		}
+		op.Target = target
+	case "pinch":
+		if raw.Target.Value == nil {
+			if raw.Target.Present {
+				return nil, Invalid("pinch 的 target 不接受 null")
+			}
+			return nil, Invalid("pinch 操作需要 target")
+		}
+		if raw.From.Present || raw.To.Present || hasKey || hasModifiers || hasText ||
+			raw.Container.Present || hasDuration || hasBubble ||
+			hasAutoSubmit || hasSubmitRef {
+			return nil, Invalid("pinch 只接受 target 的 {x,y} 坐标、direction 与可选的 amount")
+		}
+		target, err := parseCoordinateTarget(raw.Target.Value)
+		if err != nil {
+			return nil, err
+		}
+		if !hasDirection {
+			return nil, Invalid("pinch 操作需要 direction")
+		}
+		direction, err := parsePinchDirection(raw.Direction)
+		if err != nil {
+			return nil, err
+		}
+		amount := PinchAmountNormal
+		if hasAmount {
+			amount, err = parsePinchAmount(raw.Amount)
+			if err != nil {
+				return nil, err
+			}
+		}
+		op.Target, op.Direction, op.Amount = target, direction, amount
 	case "key":
 		if raw.Target.Present || raw.From.Present || raw.To.Present || hasText ||
 			raw.Container.Present || hasDirection || hasAmount || hasDuration ||
@@ -1351,6 +1490,37 @@ func parseScrollAmount(raw jsontext.Value) (string, *APIError) {
 	return amount, nil
 }
 
+// parsePinchDirection admits exactly the two declared gesture directions.
+func parsePinchDirection(raw jsontext.Value) (string, *APIError) {
+	if isJSONNull(raw) {
+		return "", Invalid("direction 不接受 null")
+	}
+	var direction string
+	if err := json.Unmarshal(raw, &direction); err != nil {
+		return "", Invalid("direction 必须是字符串")
+	}
+	if !validGestureDirection(direction) {
+		return "", Invalid("pinch 的 direction 只接受 expand 或 contract")
+	}
+	return direction, nil
+}
+
+// parsePinchAmount admits the closed small/normal pinch amounts. The empty
+// string is not a member; an omitted amount is the decode default.
+func parsePinchAmount(raw jsontext.Value) (string, *APIError) {
+	if isJSONNull(raw) {
+		return "", Invalid("amount 不接受 null")
+	}
+	var amount string
+	if err := json.Unmarshal(raw, &amount); err != nil {
+		return "", Invalid("amount 必须是字符串")
+	}
+	if !validPinchAmount(amount) {
+		return "", Invalid("pinch 的 amount 只接受 small 或 normal")
+	}
+	return amount, nil
+}
+
 // parseSwipeDuration admits one integer duration inside the fixed bounds.
 func parseSwipeDuration(raw jsontext.Value) (int, *APIError) {
 	if isJSONNull(raw) {
@@ -1396,6 +1566,20 @@ func parseTarget(raw *rawTarget) (*Target, *APIError) {
 	default:
 		return nil, Invalid("target 需要 ref 或 x/y")
 	}
+}
+
+// parseCoordinateTarget admits exactly one non-negative integer coordinate
+// object. The two gesture branches are pixel-anchored, so a ref selector is
+// rejected as a different target shape instead of being resolved.
+func parseCoordinateTarget(raw *rawTarget) (*Target, *APIError) {
+	if len(raw.Ref) > 0 {
+		return nil, Invalid("该操作只接受 {x,y} 坐标目标")
+	}
+	point, apiErr := parsePoint(raw)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	return &Target{X: point.X, Y: point.Y}, nil
 }
 
 func parsePoint(raw *rawTarget) (*Point, *APIError) {
@@ -1473,7 +1657,10 @@ func invalidDecode(err error) *APIError {
 // DecodeAppSync admits one control heartbeat. The optional UTC offset keeps its
 // presence: an omitted member means "this beat carries no sample", an explicit
 // zero is UTC, and an explicit null or a non-integer value rejects the whole
-// beat before any control fact is applied.
+// beat before any control fact is applied. The optional input generation keeps
+// its presence as well: an omitted member means "this App instance reports no
+// gesture input generation", while an explicit null, an empty string or a
+// non-string value rejects the beat.
 func DecodeAppSync(body []byte) (*AppSyncRequest, *APIError) {
 	var presence struct {
 		ContractVersion      jsontext.Value `json:"contract_version"`
@@ -1494,11 +1681,28 @@ func DecodeAppSync(body []byte) (*AppSyncRequest, *APIError) {
 		StopPending          jsontext.Value `json:"stop_pending"`
 		MessageAcks          jsontext.Value `json:"message_acks"`
 		UTCOffsetMinutes     jsontext.Value `json:"utc_offset_minutes"`
+		InputGeneration      jsontext.Value `json:"input_generation"`
 	}
 	if err := json.Unmarshal(body, &presence, json.RejectUnknownMembers(true)); err != nil {
 		return nil, invalidDecode(err)
 	}
 	req := &AppSyncRequest{}
+	if raw := presence.InputGeneration; len(raw) > 0 {
+		if string(raw) == "null" {
+			return nil, Invalid("input_generation 不接受 null；省略该字段表示本实例不报告手势输入代次").
+				WithDetail("field", "input_generation")
+		}
+		var value string
+		if err := json.Unmarshal(raw, &value); err != nil {
+			return nil, Invalid("input_generation 必须是字符串").
+				WithDetail("field", "input_generation")
+		}
+		if value == "" {
+			return nil, Invalid("input_generation 不能为空；省略该字段表示本实例不报告手势输入代次").
+				WithDetail("field", "input_generation")
+		}
+		req.HasInputGeneration, req.InputGeneration = true, value
+	}
 	if raw := presence.UTCOffsetMinutes; len(raw) > 0 {
 		if string(raw) == "null" {
 			return nil, Invalid("utc_offset_minutes 不接受 null；省略该字段表示本拍不校准").

@@ -8,10 +8,10 @@
 
 | 类别 | 端点 / 章节 | 说明 |
 | --- | --- | --- |
-| **全局规则** | [§1 接入约定](#1-接入约定) · [§2 结果分层与错误](#2-结果分层与错误) | 方法、认证、契约头 `50`、严格 JSON、结果对象与 HTTP 错误映射 |
+| **全局规则** | [§1 接入约定](#1-接入约定) · [§2 结果分层与错误](#2-结果分层与错误) | 方法、认证、契约头 `51`、严格 JSON、结果对象与 HTTP 错误映射 |
 | **会话控制** | [§3 `start`](#3-post-apistart) · [§4 `status`](#4-post-apistatus) · [§12 `keepalive`](#post-apikeepalive) · [§7 `end`](#7-post-apiend) | 会话创建、只读查询、租期显式覆盖与独立撤权收尾 |
 | **观察与等待** | [§5 `observe`](#5-post-apiobserve) · [§5.1 `snap`](#51-post-apisnap) · [§5.2 `watch`](#52-post-apiwatch) · [§14 `wait_for`](#14-post-apiwait_for) · [§12 `inspect`](#post-apiinspect) | 观察树与附图、只读单图、连续分镜采样、服务端条件等待与历史补看 |
-| **交互与系统** | [§6 `act`](#6-post-apiact) · [§12 `app`](#post-apiapp) · [§12 `shell`](#post-apishell) | 界面操作（6 种动作）、应用生命周期（7 种 kind）与受管命令 |
+| **交互与系统** | [§6 `act`](#6-post-apiact) · [§12 `app`](#post-apiapp) · [§12 `shell`](#post-apishell) | 界面操作（8 种动作）、应用生命周期（7 种 kind）与受管命令 |
 | **消息与诊断** | [§12 `notify`](#post-apinotify) · [§12 `diagnose`](#post-apidiagnose) | 消息投递入队与当前窗口白名单诊断 |
 | **控制与健康** | [§8 `sync`](#8-post-v1controlsync) · [§9 `stop`](#9-post-v1controlstop) · [§10 `health`](#10-get-health) | App 心跳、独立 STOP 与无认证进程探活 |
 | **数据模型** | [§11 数据对象](#11-数据对象) · [§13 端点与能力边界](#13-端点与能力边界) | `Screen`、`Observation`、`Quality`、`Effect`、`Node`、`Tree/Delta`、`Image`、`Cleanup` |
@@ -25,7 +25,7 @@
 | **HTTP 方法** | 全部业务端点只接受 `POST`（除 `GET /health`）；其他方法返回 `405`，错误码 `invalid_request` |
 | **身份认证** | `/api/*` 用 `agent_token`；`/v1/control/*` 用 `control_token`；`Authorization: Bearer <token>` |
 | **身份隔离** | `agent_token` 不能访问 `/v1/control/*`，`control_token` 不能访问 `/api/*`；越权返回 `401 unauthorized` |
-| **共同契约** | `/api/*` 必须带 `X-Mobile-Use-Contract: 50`（精确相等）；缺失或不等返回 `409 contract_mismatch` |
+| **共同契约** | `/api/*` 必须带 `X-Mobile-Use-Contract: 51`（精确相等）；缺失或不等返回 `409 contract_mismatch` |
 | **预分配 `P`** | `/api/*` 可带 `X-Mobile-Use-Operation: P…`；缺省由服务端分配；`status` 不使用该头 |
 | **请求体上限** | 必须为单个 JSON 对象：`start`/`status`/`end`/`wait_for` `16 KiB`；`observe`/`shell`/`sync` `32 KiB`；`snap`/`watch`/`inspect`/`keepalive`/`diagnose`/`app`/`stop` `8 KiB`；`act` `64 KiB`；`notify` `16 KiB` |
 | **响应头** | `Content-Type: application/json; charset=utf-8`，`Cache-Control: no-store` |
@@ -78,7 +78,7 @@ app, shell, wait, watch, act_watch, notification, diagnosis, cleanup, error, rec
 
 ### `auto_recovery` 成员与规则
 
-仅在 `act`（覆盖 `tap`/`long_press`/`text`/`scroll`，raw `swipe` 不发布）经**认领后零派发重验自动恢复并最终进入派发**时携带（首次结果与仍保留的 P 视图、`status(P)` 一致输出，位置固定在 `text_input` 之后、`target_reference` 之前）：
+仅在 `act`（覆盖 `tap`/`long_press`/`text`/`scroll`，raw `swipe` 与坐标手势 `double_tap`/`pinch` 不发布）经**认领后零派发重验自动恢复并最终进入派发**时携带（首次结果与仍保留的 P 视图、`status(P)` 一致输出，位置固定在 `text_input` 之后、`target_reference` 之前）：
 
 | 成员 | 取值与含义 |
 | --- | --- |
@@ -113,9 +113,9 @@ app, shell, wait, watch, act_watch, notification, diagnosis, cleanup, error, rec
 | --- | --- |
 | **200** | 成功（含 `end`/`status` 同帧 `cleanup=pending`/`unconfirmed`） |
 | **401** | `unauthorized` |
-| **409** | `contract_mismatch`、`device_busy`、`session_*`、`reference_has_no_session`、`operation_*`、`observation_*`、`node_not_found`、`node_disabled`、`stale_screen`、`target_changed`、`foreground_changed`、`foreground_unknown`、`control_revoked`、`request_closed`、`control_unavailable`、`stop_unavailable`、`mode_not_selected`、`device_locked`、`device_not_interactive`、`recovering`、`no_ready_observation`、`display_unavailable`（`start` 准入时主屏不可用）、`text_target_uncertain`、`text_result_uncertain`、`text_submit_not_executed`、`control_ui_on_virtual_display`、`app_not_found`、`application_moved`、`task_focus_unavailable`、`task_remove_unconfirmed`、`content_unavailable`、`inspection_too_large`、`root_unavailable`、`window_action_not_supported_on_primary_display`、`task_not_found`、`task_not_tracked`、`task_target_ambiguous`、`task_root_shared`、`task_move_unconfirmed`、`close_refused_borrowed`、`end_refused_borrowed`、`open_refused_primary_foreground`、`kill_refused_*`、`kill_unconfirmed`、`app_capacity_exceeded`、`task_lifecycle_busy` |
+| **409** | `contract_mismatch`、`device_busy`、`session_*`、`reference_has_no_session`、`operation_*`、`observation_*`、`node_not_found`、`node_disabled`、`stale_screen`（显示身份/几何与观察、图片或手势计划冲突）、`target_changed`（含坐标手势 `point_changed`/`trajectory_blocked`）、`foreground_changed`、`foreground_unknown`、`control_revoked`、`request_closed`、`control_unavailable`、`stop_unavailable`、`mode_not_selected`、`device_locked`、`device_not_interactive`、`recovering`、`no_ready_observation`、`display_unavailable`（`start` 准入时主屏不可用）、`text_target_uncertain`、`text_result_uncertain`、`text_submit_not_executed`、`control_ui_on_virtual_display`、`app_not_found`、`application_moved`、`task_focus_unavailable`、`task_remove_unconfirmed`、`content_unavailable`、`inspection_too_large`、`root_unavailable`、`window_action_not_supported_on_primary_display`、`task_not_found`、`task_not_tracked`、`task_target_ambiguous`、`task_root_shared`、`task_move_unconfirmed`、`close_refused_borrowed`、`end_refused_borrowed`、`open_refused_primary_foreground`、`kill_refused_*`、`kill_unconfirmed`、`app_capacity_exceeded`、`task_lifecycle_busy` |
 | **422** | `invalid_request`、`invalid_coordinates`、`ambiguous_point`、`unsupported_key`、`unsupported_node_action`、`invalid_target`、`no_safe_point`、`no_safe_trajectory`、`text_too_long`、`reference_invalid`；认领前 `text` 静态拒绝 `text_target_uncertain`（首次、`status(P)` 与重复 `P` 一致）；`app` 非法 kind/成员/`target`/显式 `null` |
-| **503** | `device_unavailable`、`display_create_failed`、`display_unavailable`（显示探测或绑定失败）、`hierarchy_unavailable`、`tree_too_large`、`app_launch_failed`、`app_list_unavailable`、`shell_start_failed`、`delivery_unavailable`、`image_capture_failed`、`image_encode_failed`、`image_too_large`、`image_stale`；以及 `observation.status=failed`，或 `observation.status=partial` 且无新 `O` 的只读图片结果。`act(watch)` 的树失败而分镜成功同样为 `503`，响应仍携带分镜与 `act_watch` |
+| **503** | `device_unavailable`（含坐标手势缺少 `input_generation`）、`display_create_failed`、`display_unavailable`（显示探测、绑定或手势显示读数缺失）、`hierarchy_unavailable`（层级或手势窗口证据不可用）、`tree_too_large`、`app_launch_failed`、`app_list_unavailable`、`shell_start_failed`、`delivery_unavailable`、`image_capture_failed`、`image_encode_failed`、`image_too_large`、`image_stale`；以及 `observation.status=failed`，或 `observation.status=partial` 且无新 `O` 的只读图片结果。`act(watch)` 的树失败而分镜成功同样为 `503`，响应仍携带分镜与 `act_watch` |
 | **504** | `action_result_uncertain`、`app_launch_unconfirmed`（仅 `app.open`）、`shell_result_unconfirmed` |
 | **500** | 接入层自身 `internal_error`（工具结果中的 500 改写为 409） |
 
@@ -291,9 +291,9 @@ app, shell, wait, watch, act_watch, notification, diagnosis, cleanup, error, rec
 
 顶层必填 `reference`（当前 ready `O`）与 `operation`（非 null 对象），可选布尔 `image`（默认 `false`）与可选对象 `watch`。目标解析、规划、重验与候选 `bounds` 全程采用**完整内部公开树四元矩形与原始采集**（compact 二元中心点仅用于视觉阅读）。
 
-`watch` 只接受 `fps`（闭合 `0.5`/`1`/`2`，默认 `1`）与 `frames`（整数 `2–12`，默认 `6`），显式 `null`、未知键、类型混用与集合外值返回 `422 invalid_request`；`watch` 与 `image=true` 同时请求在认领 `O` 之前返回 `422 invalid_request`。六种动作均可携带。动作确认后在同一工作位按独立子阶段采样，成功时首次响应在顶层 `image` 交付一张只读分镜（规格与独立 `watch` 相同），并在 `act_watch` 报告连拍事实，随后照常执行后观察树。
+`watch` 只接受 `fps`（闭合 `0.5`/`1`/`2`，默认 `1`）与 `frames`（整数 `2–12`，默认 `6`），显式 `null`、未知键、类型混用与集合外值返回 `422 invalid_request`；`watch` 与 `image=true` 同时请求在认领 `O` 之前返回 `422 invalid_request`。八种动作均可携带。动作确认后在同一工作位按独立子阶段采样，成功时首次响应在顶层 `image` 交付一张只读分镜（规格与独立 `watch` 相同），并在 `act_watch` 报告连拍事实，随后照常执行后观察树。
 
-### `operation` 六分支规范
+### `operation` 八分支规范
 
 | `type` | 允许成员 | 核心约束与默认规则 |
 | --- | --- | --- |
@@ -303,10 +303,12 @@ app, shell, wait, watch, act_watch, notification, diagnosis, cleanup, error, rec
 | `swipe` | `from` + `to` + 可选 `duration_ms` | 坐标对象（起点≠终点，不接 `ref`）；`duration_ms` 为 `50–2000` 整数（省略 `300`） |
 | `scroll` | `container` + `direction` + 可选 `amount` | `container` 为 `ref` 或 `{x,y}`；`direction` 为 `up`/`down`/`left`/`right`；`amount` 为 `step`/`half`/`page`/`full`（省略 `page`，不接 `duration_ms`） |
 | `key` | `key` + 可选 `modifiers` | `key` 为 59 键封闭白名单（精确大写短名，见下）；`modifiers` 为 `CTRL`/`ALT`/`SHIFT`/`META` 的非空、无重复、≤4 项数组，校验后按 `CTRL`→`ALT`→`SHIFT`→`META` 归一化；`HOME`/`APP_SWITCH` 仅主屏 `display_id==0` 且不接受修饰键；含 `META` 的组合仅主屏可用 |
+| `double_tap` | `target` | `target` 恰为 `{"x","y"}` 非负整数屏幕像素；同一像素完成两次接触。不接 `ref`、`bubble`、`duration_ms`、`from`/`to`、`key`/`modifiers`、`text`、`container`、`auto_submit`/`submit_ref` 或 `direction`/`amount` |
+| `pinch` | `target` + `direction` + 可选 `amount` | `target` 为两触点固定中点（`{"x","y"}` 非负整数屏幕像素）；`direction` 为 `expand`/`contract`（触点间距增大/减小）；`amount` 为 `small`/`normal`（省略 `normal`）。不接 `ref`、`bubble`、`duration_ms`、`from`/`to`、`key`/`modifiers`、`text`、`container`、`auto_submit`/`submit_ref` |
 
 `key` 白名单分组：导航/系统 `BACK`、`HOME`、`APP_SWITCH`、`ESCAPE`、`ENTER`；编辑/方向 `DEL`、`TAB`、`DPAD_UP`、`DPAD_DOWN`、`DPAD_LEFT`、`DPAD_RIGHT`、`DPAD_CENTER`、`FORWARD_DEL`、`MOVE_HOME`、`MOVE_END`、`PAGE_UP`、`PAGE_DOWN`、`SPACE`、`MENU`、`SEARCH`；剪贴板 `COPY`、`CUT`、`PASTE`；字母 `A`–`Z`；数字 `0`–`9`。不接受 `KEYCODE_` 前缀、数字码别名或标点/`F1`–`F12`/音量/媒体/电源等设备控制键。省略 `modifiers` 表示无修饰单键；显式 `null`、空数组、超 4 项、非字符串元素、重复项与跨分支携带返回 `422 invalid_request`，未知键名或未知修饰键返回 `422 unsupported_key`。单键与组合键都以一次受控 `input -d <display_id> keyevent/keycombination KEYCODE_*` 派发；控制同步仅发布脱敏后的受控摘要（见 [控制端协议](control-protocol.md)）。
 
-> `target`/`container`/`from`/`to` 中 `ref` 与 `{x,y}` 互斥（坐标 ≥0 整数）。分支成员严格互斥；已废除的 `allow_ancestor_fallback`、`press_enter` 与 `observation_id` 均按未知成员拒绝。
+> `target`/`container`/`from`/`to` 中 `ref` 与 `{x,y}` 互斥（坐标 ≥0 整数）。`operation.type` 只接受上表八个值，未列出的类型、跨分支成员与显式 `null`（未声明 nullable 时）均返回 `422 invalid_request`；分支成员严格互斥。已废除的 `allow_ancestor_fallback`、`press_enter` 与 `observation_id` 均按未知成员拒绝。
 
 ### `scroll` 方向与手势映射
 
@@ -317,17 +319,35 @@ app, shell, wait, watch, act_watch, notification, diagnosis, cleanup, error, rec
 | `right` | `x` | 更靠右的内容 | 容器右部 → 左部 | `page`（默认）：60% / ≥48px / 400ms |
 | `left` | `x` | 更靠左的内容 | 容器左部 → 右部 | `full`：85% / ≥48px / 300ms |
 
+### 坐标手势（`double_tap` / `pinch`）
+
+两种坐标手势都以当前 `O` 的 `screen` 原始像素网格定位，只接受本分支成员，未知类型、显式 `null`、空值、负数坐标、`ref` 目标与跨分支成员均返回 `422 invalid_request`。用图取点时，先确认图与观察属于同一显示，再按图的 `screen.width`/`screen.height` 与 JPEG 像素尺寸分别换算两个轴；连拍分镜的格子与编号像素不能直接用于定位。`x`/`y` 达到或超过屏幕对应尺寸返回 `422 invalid_coordinates`。
+
+**静态规划（只读原 `O`）。** 显示证据来自原帧采集前后两次 `IDisplayManager.getDisplayInfo(displayId)` 读数，逐项记录逻辑 ID、系统唯一标识、名称、逻辑宽高与旋转；两次读数须一致且与 `O.screen` 相符，虚拟屏名称还须绑定该创建 UUID。读数缺失返回 `503 display_unavailable`；读数齐全但不一致或与 `O.screen` 冲突返回 `409 stale_screen`。原观察须有确定的前台包，否则返回 `409 foreground_unknown`。窗口证据取自目标屏有界列表（`window_id`、类型、层级、可触区域外接矩形、区域是否为单一矩形及可访问根节点的应用包），节点归属按同帧窗口 ID 关联，节点几何使用通用序列化裁剪前的屏幕范围；无根窗口仍提供遮挡几何。列表缺失、超过 `64` 项、窗口 ID 重复或节点归属无法可靠关联返回 `503 hierarchy_unavailable`，不得截取前 `64` 项再选择。
+
+1. **选窗口。** 在目标屏收集外接矩形覆盖中心的全部窗口并取最高层。该层有多个候选返回 `422 ambiguous_point`（`reason=competing_targets`）；没有候选，或唯一最高窗口无法证明为前台包的矩形应用窗口，返回 `422 invalid_target`（`reason=no_geometry`）；即使下层窗口符合条件也到此结束。
+2. **定中心。** 在该窗口内按最深命中与祖先关系归约交互拥有者（可交互、可编辑或可滚动），无需节点声明单击能力。最深命中超过 `64` 个、存在多个竞争拥有者，或同窗任一其他可见交互对象覆盖中心，均返回 `422 ambiguous_point`（`reason=competing_targets`）。只有完整证据显示中心没有交互拥有者时，才由窗口承接画布；窗口/节点证据缺失或任一具几何源节点被深度预算截断即无法完成中心证明，返回 `503 hierarchy_unavailable`。
+3. **选轨迹。** 双击只检查中心是否落在可用范围内：范围非空但中心不在其中返回 `422 invalid_target`（`reason=no_geometry`），范围本身为空返回 `422 no_safe_trajectory`（`reason=insufficient_travel`）。`pinch` 的可用范围为屏、窗口可触区域及中心拥有者裁剪矩形的交集（窗口承接时取前两者）；矩形统一左、上含，右、下不含。半距固定为 `near = max(32px, floor(min(screen.width, screen.height) / 10))`，`small` 的远端为 `floor(3 × near / 2)`，`normal` 为 `2 × near`；`expand` 从 ±`near` 到 ±`far`，`contract` 反向。先试水平轴、再试垂直轴，两次尝试使用同一档位，不降档也不缩短行程。中心与两指各自的整条闭线段（含起止点）均须在可用范围内，并避开中心拥有者之外的交互对象以及同层或更高层窗口的外接矩形。两个轴都放不下固定行程返回 `422 no_safe_trajectory`（`reason=insufficient_travel`）；至少一轴放得下但所有可行轴均受阻返回 `422 no_safe_trajectory`（`reason=trajectory_blocked`）。窗口、中心与轨迹的 `422` 错误均带 `scope=point`。
+
+静态拒绝不认领 `O`（`outcome=not_executed`，恢复入口按既有错误映射投影；`422` 目标/轨迹拒绝在 `O` 仍可用时通常给 `recovery(retry, O, effective)`）。静态成功后取得工作位并将 `O` 单向 `ready→claimed`。认领前的坐标手势准入还要求该 App 实例已报告 `input_generation`，缺失返回 `503 device_unavailable`。
+
+**认领后重验。** 新帧的采前、采后读数须与原计划显示身份与几何一致：缺读数返回 `503 display_unavailable`，冲突返回 `409 stale_screen`。前台包、任务与 Android 用户须唯一可证：已证实换包或换任务返回 `409 foreground_changed`，无法确定归属、用户或包 UID 返回 `409 foreground_unknown`。窗口须仍为原 `ID`、类型、包与矩形，中心归属须重证：窗口承接须两帧都无交互拥有者；节点承接须在同窗唯一匹配原拥有者且关闭平移匹配。窗口/节点证据缺失、溢出、重复或截断返回 `503 hierarchy_unavailable`，其余窗口或中心重证失败返回 `409 target_changed`（`reason=point_changed`）。`pinch` 另按原档位、原轴、原端点复检范围与障碍，中心仍成立但轨迹越界或受阻返回 `409 target_changed`（`reason=trajectory_blocked`）。这两类瞬态失败可在原授权与预算内，经可中断 `150ms` 等待再读一帧复检，至多两帧；每次都与同一原计划比对，不重锚、不改轴、不降档、不缩短行程。重验最终失败时零派发，`O` 已消费且不归还；既有交付路径取得可用末帧时仍可附带新的 ready `O`。
+
+**执行与回执。** 一项手势只派发一次受管输入。持久账本类别对 `double_tap` 记为 `tap`、对 `pinch` 记为 `swipe`，具体语义由控制摘要的 `action` 与 `direction`/`amount` 表达。设备回执为完成时 `outcome=executed`；确定为未派发时 `outcome=not_executed`；可能已跨首事件边界但无完成证据时 `outcome=uncertain`（HTTP `504`、`action_result_uncertain`）。后观察、附图与 `act(watch)` 各自独立投影，已确认的 `executed` 不因后观察失败改判。
+
 ### 静态目标解析与 5 码 `422` 正交收口
 
 除参数校验、`409 node_not_found`/`node_disabled` 与 `text` 自身能力/保护拒绝（`422 text_target_uncertain`）外，静态目标解析与规划拒绝不认领 `O`（`outcome=not_executed`、`recovery(retry, O, effective)`），统一收口为以下 5 个正交 `422` 错误码：
 
 | HTTP / 错误码 | 适用分支 | 含义 | `details.reason` 枚举 |
 | --- | --- | --- | --- |
-| `422 invalid_target` | `tap`/`long_press`/`text(ref)`/`text(submit)`/`scroll` | 结构或几何上不可操作 | `root` / `context` / `no_geometry` / `no_scroll_container` |
+| `422 invalid_target` | `tap`/`long_press`/`text(ref)`/`text(submit)`/`scroll`/`double_tap`/`pinch` | 结构或几何上不可操作；坐标手势无前台应用窗口可证明或双击中心不在可用范围 | `root` / `context` / `no_geometry` / `no_scroll_container` |
 | `422 unsupported_node_action` | `tap`/`long_press`/`text(submit)`/`scroll` | 目标有效但自身与关联对象缺能力 | `target_missing_action` / `target_has_other_action` / `not_scrollable` / `ancestor_missing_action` / `ancestor_invalid` / `axis_mismatch` / `no_interactive_ancestor` |
-| `422 ambiguous_point` | 坐标 `tap`/`long_press`/`text`/`scroll` | 坐标命中 ≥2 个竞争目标且无法唯一消歧 | `competing_targets` / `competing_scroll_containers` |
+| `422 ambiguous_point` | 坐标 `tap`/`long_press`/`text`/`scroll`/`double_tap`/`pinch` | 坐标命中、中心归属或最高窗口竞争且无法唯一消歧 | `competing_targets` / `competing_scroll_containers` |
 | `422 no_safe_point` | `tap`/`long_press`/`text(ref)`/`text(submit)` | 具备能力但未能证明安全落点 | `blocked` / `ambiguous` / `owner_mismatch` / `mixed` / `colocated_ambiguous` |
-| `422 no_safe_trajectory` | `scroll` | 滚动容器合法但 3 条轴线均无足够安全行程 | `trajectory_blocked` / `insufficient_travel` |
+| `422 no_safe_trajectory` | `scroll`/`pinch` | 滚动容器 3 条轴线或 pinch 两个轴均无足够安全行程 | `trajectory_blocked` / `insufficient_travel` |
+
+坐标手势的其余静态准入码不属于上述 5 码：屏幕外坐标返回 `422 invalid_coordinates`；显示读数缺失返回 `503 display_unavailable`，读数冲突或与 `O.screen` 不符返回 `409 stale_screen`；窗口证据缺失、超过 `64` 项、重复或归属不可关联返回 `503 hierarchy_unavailable`；前台包不可证返回 `409 foreground_unknown`；App 实例未报告 `input_generation` 返回 `503 device_unavailable`。全部静态拒绝保持 `O` 为 ready。
 
 - **共享 `details` 字段**：必出 `reason` 与 `scope`（`target`/`ancestor`/`point`；前两者必出 `scope_ref`）；`unsupported_node_action` 必出 `target_actions`，祖先分支出 `ancestor_ref`/`ancestor_actions`；有候选时附至多 4 项 `candidates`（干跑计算 `executable`，含 `relation=child|ancestor|overlapping|competing|page_scroll`），存在阻塞/歧义来源时附至多 3 项 `blocking_refs`。
 - **`target_not_editable` 候选**：`422 text_target_uncertain` 在 `stage=target`、`reason=target_not_editable` 且存在合法候选输入框时也附上述 6 字段 `candidates`（不附 `blocking_refs`）；`target_protected`/`node_disabled` 与其余 text 阶段错误不带。
@@ -356,12 +376,12 @@ app, shell, wait, watch, act_watch, notification, diagnosis, cleanup, error, rec
 
 ### 认领后重验（`409 target_changed`）与零派发交付
 
-静态检查通过后取得唯一工作位 → `O` 单向 `ready→claimed` → 普通续期（`max(expires_at, now+20min)`）→ 锁外实时重验（至多读 2 帧：首帧命中 `target_missing`/`lineage_changed`、请求带 `ref` 且静态计划可重锚时，先基于已取得的合法首帧在纯内存中尝试一次重锚恢复；命中即以 `attempts=1` 进入派发，未命中再经可中断 `150ms` 暂停复检第 2 帧；其余瞬态归因直接复检第 2 帧。第 2 帧通过或重锚成功按 `Result.auto_recovery` 进入派发）。重锚守卫（STOP、显示代次、前台切换）返回非 `target_changed` 终结错误时立即结束，不等待复检。
+静态检查通过后取得唯一工作位 → `O` 单向 `ready→claimed` → 普通续期（`max(expires_at, now+20min)`）→ 锁外实时重验（至多读 2 帧：首帧命中 `target_missing`/`lineage_changed`、请求带 `ref` 且静态计划可重锚时，先基于已取得的合法首帧在纯内存中尝试一次重锚恢复；命中即以 `attempts=1` 进入派发，未命中再经可中断 `150ms` 暂停复检第 2 帧；其余瞬态归因直接复检第 2 帧。第 2 帧通过或重锚成功按 `Result.auto_recovery` 进入派发）。重锚守卫（STOP、显示代次、前台切换）返回非 `target_changed` 终结错误时立即结束，不等待复检。`double_tap`/`pinch` 不使用重锚：其 `409 target_changed` 只带 `reason`（`point_changed`/`trajectory_blocked`），不附加 `phase`/`kind`/`original_ref`/`recovery_attempted` 等公共重验字段，同为瞬态时仍至多复检两帧。
 - **`key` 轻重验**：`key` 没有 `ref` 目标，派发也不读取新帧；其前置重验固定只做目标显示探测与前台归属核对（虚拟屏上控制 App 成为前台即 `409 control_ui_on_virtual_display`），正常路径不读取节点树。仅 `foreground_changed` 在剩余预算内补抓一帧作为零派发交付证据；`foreground_unknown` 不补抓，仍按原拒绝码与既有恢复投影返回。`tap`/`long_press`/`text`/`swipe`/`scroll` 的完整重验不变。
 
-| 重验 `409 target_changed` 字段 | 条件与规则（固定 `phase="revalidate"`） |
+| 重验 `409 target_changed` 字段 | 条件与规则（除坐标手势外固定 `phase="revalidate"`） |
 | --- | --- |
-| `phase` / `kind` / `reason` | 必出；`kind` 为 `tap`/`long_press`/`text`/`scroll`（raw `swipe` 保持既有起点错误形状，不带此组） |
+| `phase` / `kind` / `reason` | 必出；`kind` 为 `tap`/`long_press`/`text`/`scroll`（raw `swipe` 保持既有起点错误形状；`double_tap`/`pinch` 只带 `reason`，不带本组） |
 | `original_ref` | 请求带 `target.ref` 或 `container.ref` 时必出；纯坐标省略 |
 | `changed_ref` | 仅 `reason="lineage_changed"` 且能唯一定位首个确实缺失公开祖先（不含合成显示根与 `root`；`bubble_ancestor` 指原交互祖先）时可选给出 |
 | `recovery_attempted` | 重验最终以 `target_changed` 失败且实际进入过至少一次恢复尝试时给出；按实际尝试的时间顺序去重（如首帧尝试重锚后再复检为 `["container_rebind","transient_retry"]`） |
@@ -454,7 +474,7 @@ app, shell, wait, watch, act_watch, notification, diagnosis, cleanup, error, rec
 ## 8. `POST /v1/control/sync`
 
 控制 App 每秒心跳同步接口，完整请求/响应示例及规则见 **[控制端协议 §2](control-protocol.md#2-心跳控制同步)**。核心要点：
-- 必填：`contract_version`（必须 `"50"`）、`app_instance_id`、`selected_mode`、`mode_generation`；App 应发 `app_version`/`mode_ready`/`stop_ready`/`notifications_enabled`/`background_running`，可选 `power_interactive`/`keyguard_locked`/`primary_display`/`display`/`display_lost`/`command_results`/`stop_pending`/`message_acks`/`utc_offset_minutes`（空闲校准，见控制端协议）。
+- 必填（App 必发）：`contract_version`（必须 `"51"`）、`app_instance_id`、`selected_mode`、`mode_generation`、`input_generation`；App 应发 `app_version`/`mode_ready`/`stop_ready`/`notifications_enabled`/`background_running`，可选 `power_interactive`/`keyguard_locked`/`primary_display`/`display`/`display_lost`/`command_results`/`stop_pending`/`message_acks`/`utc_offset_minutes`（空闲校准，见控制端协议）。`input_generation` 为 App 本地输入授权代次 UUID，服务按 App 实例保存并在工作接纳时冻结；显式 `null`/空串或非 UUID 拒绝该拍，省略时该实例的坐标手势不可用（`503 device_unavailable`）。
 - 响应返回 `contract_version`、`service_instance_id`、`control`（单调 `revision`、`availability`、`session`、`work`、`last_work`、`cleanup`）、`commands`（每拍 ≤1 条显示命令）、`messages`（每拍 ≤8 条 / 32 KiB 正文）与条件性 `stop` 确认。
 
 ---
@@ -470,7 +490,7 @@ app, shell, wait, watch, act_watch, notification, diagnosis, cleanup, error, rec
 无认证探活端点，仅表明进程可应答（不代表设备就绪或准入开放）：
 
 ```json
-{"status":"ok","contract_version":"50","service_instance_id":"…","release_version":"0.66.0"}
+{"status":"ok","contract_version":"51","service_instance_id":"…","release_version":"0.67.0"}
 ```
 
 ---
@@ -487,6 +507,7 @@ app, shell, wait, watch, act_watch, notification, diagnosis, cleanup, error, rec
 ```
 
 - `screen.display_id`：虚拟屏会话 `>0`，主屏会话 `0`（用于受管 `shell` 的 `input -d <display_id>`）；旧服务缺席时不可误作 `0`。
+- **坐标基准**：`tap`/`long_press`/`text`/`scroll`/`swipe`/`double_tap`/`pinch` 的 `{x,y}` 均为 `O.screen` 的原始像素网格；二维坐标原点在屏幕左上角，`x` 向右、`y` 向下。用图取点时按图的 `screen.width`/`screen.height` 与 JPEG 像素尺寸分别换算两个轴，不得直接使用连拍分镜的格子或编号像素。
 - `foreground`：`present` 时 `package` 可省略、`task_id` 可 `null`；`unknown` 带 `reason`；`none` 表示无前台应用。
 
 ### Observation 与 Quality

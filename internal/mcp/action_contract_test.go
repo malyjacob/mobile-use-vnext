@@ -1,6 +1,11 @@
 package mcp
 
-import "testing"
+import (
+	"context"
+	"net/http"
+	"strings"
+	"testing"
+)
 
 // TestActPrepareCallSharesBooleanBranchValidation proves MCP admission uses the
 // same strict act decoder as HTTP and direct engine entry: retired names are
@@ -30,6 +35,11 @@ func TestActPrepareCallSharesBooleanBranchValidation(t *testing.T) {
 			`"submit_ref":"n1111111111111111111111111111111111111111111111111111111111111111"}}`},
 		{"retired_press_enter", `{"reference":"O1","operation":{"type":"text","target":{"ref":"n1"},"text":"x","press_enter":false}}`},
 		{"old_alias", `{"reference":"O1","operation":{"type":"tap","target":{"ref":"n1"},"allow_ancestor_fallback":false}}`},
+		{"double_tap_amount", `{"reference":"O1","operation":{"type":"double_tap","target":{"x":1,"y":2},"amount":"normal"}}`},
+		{"double_tap_ref", `{"reference":"O1","operation":{"type":"double_tap","target":{"ref":"n1"}}}`},
+		{"pinch_scroll_direction", `{"reference":"O1","operation":{"type":"pinch","target":{"x":1,"y":2},"direction":"down"}}`},
+		{"pinch_scroll_amount", `{"reference":"O1","operation":{"type":"pinch","target":{"x":1,"y":2},"direction":"expand","amount":"page"}}`},
+		{"pinch_ref", `{"reference":"O1","operation":{"type":"pinch","target":{"ref":"n1"},"direction":"expand"}}`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -48,10 +58,76 @@ func TestActPrepareCallSharesBooleanBranchValidation(t *testing.T) {
 		{"text_submit_enter", `{"reference":"O1","operation":{"type":"text","target":{"ref":"n1"},"text":"x","submit_ref":"enter_key"}}`},
 		{"text_submit_node", `{"reference":"O1","operation":{"type":"text","target":{"ref":"n1"},"text":"x","submit_ref":"n12"}}`},
 		{"text_auto_submit_false_ignores_submit_ref", `{"reference":"O1","operation":{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":false,"submit_ref":"n99"}}`},
+		{"double_tap_zero", `{"reference":"O1","operation":{"type":"double_tap","target":{"x":0,"y":0}}}`},
+		{"pinch_default_amount", `{"reference":"O1","operation":{"type":"pinch","target":{"x":540,"y":1200},"direction":"expand"}}`},
+		{"pinch_small", `{"reference":"O1","operation":{"type":"pinch","target":{"x":540,"y":1200},"direction":"contract","amount":"small"}}`},
 	} {
 		t.Run("valid_"+valid.name, func(t *testing.T) {
 			if _, apiErr := prepareCall(nil, definition, []byte(valid.body)); apiErr != nil {
 				t.Fatalf("valid operation rejected: %+v", apiErr)
+			}
+		})
+	}
+}
+
+// TestActPrepareCallForwardsGestures proves the MCP act path shares the strict
+// decoder for both gesture branches and forwards the canonical operation body:
+// explicit zero coordinates survive, only admitted members are written, and an
+// omitted pinch amount is normalized to normal on the wire.
+func TestActPrepareCallForwardsGestures(t *testing.T) {
+	cases := []struct {
+		name      string
+		operation string
+		want      []string
+		unwanted  []string
+	}{
+		{
+			name:      "double_tap zero coordinates",
+			operation: `{"type":"double_tap","target":{"x":0,"y":0}}`,
+			want:      []string{`"type":"double_tap"`, `"target":{"x":0,"y":0}`},
+			unwanted:  []string{`"direction"`, `"amount"`, `"bubble"`},
+		},
+		{
+			name:      "pinch default amount",
+			operation: `{"type":"pinch","target":{"x":540,"y":1200},"direction":"expand"}`,
+			want:      []string{`"type":"pinch"`, `"target":{"x":540,"y":1200}`, `"direction":"expand"`, `"amount":"normal"`},
+			unwanted:  []string{`"bubble"`, `"container"`},
+		},
+		{
+			name:      "pinch small",
+			operation: `{"type":"pinch","target":{"x":5,"y":6},"direction":"contract","amount":"small"}`,
+			want:      []string{`"direction":"contract"`, `"amount":"small"`},
+			unwanted:  []string{`"amount":"normal"`},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := newTestDeviceService(t)
+			fake.setHandler("act", func(writer http.ResponseWriter, request *http.Request, body string) {
+				writeTestJSON(writer, http.StatusOK, `{"operation_id":"P1","outcome":"executed"}`)
+			})
+			body := []byte(`{"reference":"O1","operation":` + tc.operation + `}`)
+			call, apiErr := prepareCall(newTestDeviceClient(t, fake), testDefinitionByName(t, "act"), body)
+			if apiErr != nil {
+				t.Fatalf("admission rejected: %+v", apiErr)
+			}
+			if _, err := call.run(context.Background(), "P1"); err != nil {
+				t.Fatalf("forward act: %v", err)
+			}
+			requests := fake.requestsFor("act")
+			if len(requests) != 1 {
+				t.Fatalf("act requests = %d, want 1", len(requests))
+			}
+			encoded := requests[0].Body
+			for _, want := range tc.want {
+				if !strings.Contains(encoded, want) {
+					t.Fatalf("forwarded body missing %s: %s", want, encoded)
+				}
+			}
+			for _, unwanted := range tc.unwanted {
+				if strings.Contains(encoded, unwanted) {
+					t.Fatalf("forwarded body kept %s: %s", unwanted, encoded)
+				}
 			}
 		})
 	}

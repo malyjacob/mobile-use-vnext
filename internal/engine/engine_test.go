@@ -35,10 +35,16 @@ type fakeDevice struct {
 	// trajectory and duration that reached the adapter. A test may script the
 	// receipt/error and run one hook after the call is recorded (outside the
 	// device lock) to interleave a STOP with the dispatch window.
-	swipes         []swipeCall
-	swipeReceipt   *device.DispatchReceipt
-	swipeErr       error
-	swipeHook      func()
+	swipes       []swipeCall
+	swipeReceipt *device.DispatchReceipt
+	swipeErr     error
+	swipeHook    func()
+	// gestures records every finite coordinate gesture plan. A test may script
+	// the receipt, error and a post-record hook.
+	gestures       []device.GestureRequest
+	gestureReceipt *device.GestureReceipt
+	gestureErr     error
+	gestureHook    func()
 	inputFocused   bool
 	inputText      string
 	checked        bool
@@ -277,6 +283,21 @@ func (f *fakeDevice) Swipe(_ context.Context, displayID, x1, y1, x2, y2, duratio
 	}
 	err := f.swipeErr
 	hook := f.swipeHook
+	f.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	return receipt, err
+}
+func (f *fakeDevice) Gesture(_ context.Context, request device.GestureRequest) (device.GestureReceipt, error) {
+	f.mu.Lock()
+	f.gestures = append(f.gestures, request)
+	receipt := device.GestureReceiptCompleted
+	if f.gestureReceipt != nil {
+		receipt = *f.gestureReceipt
+	}
+	err := f.gestureErr
+	hook := f.gestureHook
 	f.mu.Unlock()
 	if hook != nil {
 		hook()
@@ -590,6 +611,7 @@ func (h *harness) sync(display *protocol.AppDisplay, stop *protocol.AppStopPendi
 		ModeGeneration:  h.modeGen,
 		ModeReady:       true, StopReady: true, NotificationsEnabled: true, BackgroundRunning: true,
 		PowerInteractive: &power, KeyguardLocked: &keyguard,
+		InputGeneration: "33333333-3333-4333-8333-333333333333", HasInputGeneration: true,
 		PrimaryDisplay: &protocol.AppDisplay{DisplayID: 0, Width: 1080, Height: 2400,
 			Density: 420, Rotation: 0, Generation: h.modeGen},
 		Display:        display,

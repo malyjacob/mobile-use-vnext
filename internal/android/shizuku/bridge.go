@@ -32,6 +32,7 @@ const (
 	KindShellReadOutput = "shell_read_output"
 	KindShellTerminate  = "shell_terminate"
 	KindShellRemove     = "shell_remove"
+	KindGesture         = "gesture"
 )
 
 // Reply status values. They are the complete wire enumeration.
@@ -54,6 +55,7 @@ const (
 	maxUpload             = 32 << 20
 	maxShellCommandUpload = 64 << 10
 	maxCommandMS          = 30_000
+	maxGestureMS          = 3_000
 	maxPrepareDisplayMS   = 15_000
 	maxStartMS            = 30_000
 	maxPushMS             = 60_000
@@ -186,7 +188,7 @@ func validKind(kind string) bool {
 	case KindVerify, KindCheckPermission, KindCheckForceStop, KindCommand, KindScreenshot,
 		KindPushU2, KindPushArtifact, KindStartU2, KindStopU2, KindPrepareDisplay,
 		KindShellPrepare, KindShellStart, KindShellInspect, KindShellReadOutput,
-		KindShellTerminate, KindShellRemove:
+		KindShellTerminate, KindShellRemove, KindGesture:
 		return true
 	}
 	return false

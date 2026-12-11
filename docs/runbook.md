@@ -53,9 +53,9 @@ Invoke-RestMethod http://127.0.0.1:18881/health
 curl.exe -s -o NUL -w "%{http_code}" http://127.0.0.1:18883/mcp
 ```
 
-- `/health` 返回 `200` 及服务实例 ID、发行版本 `0.66.0` 和契约号 `"50"`，说明设备服务进程可达。
+- `/health` 返回 `200` 及服务实例 ID、发行版本 `0.67.0` 和契约号 `"51"`，说明设备服务进程可达。
 - 匿名请求 `/mcp` 返回 `401`，说明 MCP 认证入口可达。
-- `/health` 正常不代表可开始工作：正式发起 `start` 前，必须带上 `Authorization: Bearer <接入密钥>` 与 `X-Mobile-Use-Contract: 50` 调用 `POST /api/status {}`，确认 `can_start=true`（若为 `false`，查看 `blocking_code`）。调用示例见 [Agent 接入指南](integration.md)。
+- `/health` 正常不代表可开始工作：正式发起 `start` 前，必须带上 `Authorization: Bearer <接入密钥>` 与 `X-Mobile-Use-Contract: 51` 调用 `POST /api/status {}`，确认 `can_start=true`（若为 `false`，查看 `blocking_code`）。调用示例见 [Agent 接入指南](integration.md)。
 
 ---
 
@@ -114,7 +114,7 @@ curl.exe -s -o NUL -w "%{http_code}" http://127.0.0.1:18883/mcp
 | **`503 display_unavailable`** | 无法探得目标 SFID，或首尾 SFID 不一致。确认会话显示可用后用新 `P` 重试。 |
 | **`503 image_stale`** | 末帧超出 15s 时效。用新 `P` 重试。 |
 | **`ledger_corrupt` / `ledger_unavailable`** | 检查 App 私有状态目录、存储空间与权限，**保留账本与现场**排查原因，勿随意删除。 |
-| **`409 contract_mismatch`** | 核对请求头 `X-Mobile-Use-Contract: 50` 及服务端/App/客户端版本，用同一套发行产物覆盖升级。 |
+| **`409 contract_mismatch`** | 核对请求头 `X-Mobile-Use-Contract: 51` 及服务端/App/客户端版本，用同一套发行产物覆盖升级。 |
 | **动作 `uncertain` 或传输漏收** | 用原 `P` 调 `status(P)` 查询服务真实结局，再按结果给出的 `recovery` 入口核验现场，保留原动作事实，勿盲目重放。 |
 
 ---

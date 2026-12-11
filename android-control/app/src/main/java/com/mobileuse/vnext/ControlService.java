@@ -17,6 +17,7 @@ import android.hardware.display.DisplayManager;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.ParcelFileDescriptor;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import android.provider.Settings;
@@ -171,8 +172,11 @@ public final class ControlService extends Service {
     private long stopSeq;
     private String pendingStopReason = ServiceClient.STOP_REASON_USER;
     // 主屏授权只在本服务内存中存在；服务重建一律从虚拟屏开始，不写入 SharedPreferences。
-    private String selectedMode = ServiceClient.MODE_VIRTUAL;
-    private String modeGeneration = UUID.randomUUID().toString();
+    private volatile String selectedMode = ServiceClient.MODE_VIRTUAL;
+    private volatile String modeGeneration = UUID.randomUUID().toString();
+    // App 生命周期内有效的手势输入代次：开始、本地 STOP、模式切换与服务实例更换时轮换。
+    // 每次同步都必须携带，空闲时也报告当前值。
+    private volatile String inputGeneration = UUID.randomUUID().toString();
     private long commandEpoch;
     private String serviceInstanceId;
     private String stopError;
@@ -313,6 +317,12 @@ public final class ControlService extends Service {
 
             @Override public boolean acceptsDisplayRequest(String appInstance, String createCommand) {
                 return ControlService.this.acceptsDisplayRequest(appInstance, createCommand);
+            }
+
+            @Override public boolean acceptsGestureAuthority(String appInstance, String mode,
+                    String displayGeneration, String generation) {
+                return ControlService.this.acceptsGestureAuthority(
+                        appInstance, mode, displayGeneration, generation);
             }
         });
         publishState();
@@ -502,8 +512,16 @@ public final class ControlService extends Service {
         if (selectedMode.equals(mode)) {
             return;
         }
-        selectedMode = mode;
-        modeGeneration = UUID.randomUUID().toString();
+        // 撤权前先取消在途手势，再切换模式代次与输入代次；与手势准入共用
+        // 同一临界区，避免旧请求在取消后重新登记取消管道。关闭写端放在锁外。
+        ParcelFileDescriptor cancelledWrite;
+        synchronized (AppShizukuBridge.authorityLock()) {
+            cancelledWrite = AppShizukuBridge.detachActiveGesture();
+            selectedMode = mode;
+            modeGeneration = UUID.randomUUID().toString();
+            inputGeneration = UUID.randomUUID().toString();
+        }
+        AppShizukuBridge.closeGestureWrite(cancelledWrite);
         requestStop(ServiceClient.STOP_REASON_MODE_CHANGED);
     }
 
@@ -518,12 +536,22 @@ public final class ControlService extends Service {
 
     private void requestStop(String reason, boolean newIntent) {
         DiagnosticLog.event(DiagnosticLog.Event.STOP_REQUESTED, null, reason);
+        // 本地 STOP 立即取消在途手势；已派发的事件不保证撤回，旧输入代次也不得再用。
+        // 取消、代次轮换与 stopPending 在同一临界区完成，准入方不可能在
+        // authority 检查之后、取消管道登记之前插入旧手势。
+        boolean alreadyPending;
+        ParcelFileDescriptor cancelledWrite;
+        synchronized (AppShizukuBridge.authorityLock()) {
+            alreadyPending = stopPending;
+            cancelledWrite = AppShizukuBridge.detachActiveGesture();
+            inputGeneration = UUID.randomUUID().toString();
+            stopPending = true;
+        }
+        AppShizukuBridge.closeGestureWrite(cancelledWrite);
         displayWakeScheduler.onStopRequested();
         commandEpoch++;
         displays.release();
         displayError = null;
-        boolean alreadyPending = stopPending;
-        stopPending = true;
         // STOP 同步期间再次请求时，用户停止覆盖模式切换；用户停止一经请求便保持最高优先级。
         pendingStopReason = alreadyPending
                 && ServiceClient.STOP_REASON_USER.equals(pendingStopReason)
@@ -607,6 +635,7 @@ public final class ControlService extends Service {
         // 在复检可见性/停止代次之后、编码之前读取。
         final String selectedModeAtBuild = selectedMode;
         final String modeGenerationAtBuild = modeGeneration;
+        final String inputGenerationAtBuild = inputGeneration;
         final String stopReasonAtBuild = pendingStopReason;
         final boolean modeReady = localModeReady();
         final VirtualDisplayHost.Descriptor primary = primaryDisplay();
@@ -631,7 +660,8 @@ public final class ControlService extends Service {
                     utcOffsetMinutes = TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60000;
                 }
                 ServiceClient.SyncRequest request = new ServiceClient.SyncRequest(
-                        selectedModeAtBuild, modeGenerationAtBuild, modeReady,
+                        selectedModeAtBuild, modeGenerationAtBuild, inputGenerationAtBuild,
+                        modeReady,
                         foreground && visible, visible, foreground,
                         powerInteractive, keyguardLocked, primary, display, displayLost,
                         results, messageAcks, syncStopSeq, stopReasonAtBuild, utcOffsetMinutes);
@@ -946,6 +976,14 @@ public final class ControlService extends Service {
         if (changed) {
             DiagnosticLog.event(DiagnosticLog.Event.INSTANCE_CHANGED, response.serviceInstanceId, null);
             commandEpoch++;
+            // 服务实例更换使旧手势绑定失效：先摘下在途手势写端，再轮换输入代次；
+            // 关闭写端放在锁外，避免在授权锁内执行 I/O。
+            ParcelFileDescriptor cancelledWrite;
+            synchronized (AppShizukuBridge.authorityLock()) {
+                cancelledWrite = AppShizukuBridge.detachActiveGesture();
+                inputGeneration = UUID.randomUUID().toString();
+            }
+            AppShizukuBridge.closeGestureWrite(cancelledWrite);
             displays.release();
             executedCommands.clear();
             pendingResults.clear();
@@ -1162,6 +1200,27 @@ public final class ControlService extends Service {
         return host != null && host.acceptsDisplayRequest(appInstance, createCommand);
     }
 
+    /**
+     * Gesture authority snapshot: the requesting App instance, the local input
+     * generation and the absence of a pending local STOP. The engine already
+     * owns work admission; this check only proves the App-side facts the
+     * private gesture request claims.
+     */
+    private boolean acceptsGestureAuthority(String appInstance, String mode,
+            String displayGeneration, String generation) {
+        synchronized (AppShizukuBridge.authorityLock()) {
+            if (stopPending || application == null || !application.instanceId.equals(appInstance)
+                    || mode == null || !selectedMode.equals(mode)
+                    || generation == null || !generation.equals(inputGeneration)) {
+                return false;
+            }
+            // A primary-mode gesture names the mode generation instead of a
+            // created-display generation; both must still be the current one.
+            return !ServiceClient.MODE_PRIMARY.equals(mode)
+                    || (displayGeneration != null && displayGeneration.equals(modeGeneration));
+        }
+    }
+
     /** 权限、全局开关及本频道都必须可见，FGS 单独运行不代表用户能从通知停止。 */
     private boolean notificationsEnabled() {
         return notificationsEnabled(this, CHANNEL_ID);
@@ -1336,6 +1395,7 @@ public final class ControlService extends Service {
         destroyed = true;
         foreground = false;
         syncRequested = false;
+        AppShizukuBridge.cancelActiveGesture();
         displayWakeScheduler.onDestroy();
         commandEpoch++;
         if (supervisor != null) {

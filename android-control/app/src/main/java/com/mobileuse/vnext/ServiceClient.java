@@ -485,6 +485,8 @@ final class ServiceClient implements AutoCloseable {
     static final class SyncRequest {
         final String selectedMode;
         final String modeGeneration;
+        // App lifecycle gesture binding; always present, even when idle.
+        final String inputGeneration;
         final boolean modeReady;
         final boolean stopReady;
         final boolean notificationsEnabled;
@@ -501,7 +503,8 @@ final class ServiceClient implements AutoCloseable {
         // 可选空闲时区校准样本（整分钟）。null 表示本拍省略该成员。
         final Integer utcOffsetMinutes;
 
-        SyncRequest(String selectedMode, String modeGeneration, boolean modeReady, boolean stopReady,
+        SyncRequest(String selectedMode, String modeGeneration, String inputGeneration,
+                boolean modeReady, boolean stopReady,
                 boolean notificationsEnabled, boolean backgroundRunning, Boolean powerInteractive,
                 Boolean keyguardLocked, VirtualDisplayHost.Descriptor primaryDisplay,
                 VirtualDisplayHost.Descriptor display, DisplayLost displayLost,
@@ -509,6 +512,7 @@ final class ServiceClient implements AutoCloseable {
                 List<String> messageAcks, Long stopSeq, String stopReason, Integer utcOffsetMinutes) {
             this.selectedMode = selectedMode;
             this.modeGeneration = modeGeneration;
+            this.inputGeneration = inputGeneration;
             this.modeReady = modeReady;
             this.stopReady = stopReady;
             this.notificationsEnabled = notificationsEnabled;
@@ -538,6 +542,10 @@ final class ServiceClient implements AutoCloseable {
         }
 
         JSONObject toJson(String instanceId, String appVersion) throws ServiceException {
+            if (inputGeneration == null) {
+                throw new ServiceException("同步编码失败", "缺少手势输入代次，未发送控制同步。",
+                        "encode_failed");
+            }
             try {
                 JSONArray array = new JSONArray();
                 for (CommandResult result : results) {
@@ -550,6 +558,7 @@ final class ServiceClient implements AutoCloseable {
                 JSONObject body = new JSONObject().put("contract_version", CONTRACT_VERSION)
                         .put("app_instance_id", instanceId).put("app_version", appVersion)
                         .put("selected_mode", selectedMode).put("mode_generation", modeGeneration)
+                        .put("input_generation", inputGeneration)
                         .put("mode_ready", modeReady).put("stop_ready", stopReady)
                         .put("notifications_enabled", notificationsEnabled)
                         .put("background_running", backgroundRunning)

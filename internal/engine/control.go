@@ -27,6 +27,9 @@ func (e *Engine) SyncApp(ctx context.Context, req *protocol.AppSyncRequest) (*pr
 	if req.ModeGeneration == "" || len(req.ModeGeneration) > 64 {
 		return nil, protocol.Invalid("mode_generation 无效")
 	}
+	if req.InputGeneration != "" && !ValidateUUID(req.InputGeneration) {
+		return nil, protocol.Invalid("input_generation 无效")
+	}
 	if req.PrimaryDisplay != nil {
 		if err := req.PrimaryDisplay.Validate(); err != nil || req.PrimaryDisplay.DisplayID != 0 {
 			return nil, protocol.Invalid("primary_display 描述无效")
@@ -104,6 +107,7 @@ func (e *Engine) SyncApp(ctx context.Context, req *protocol.AppSyncRequest) (*pr
 		LastSync:        now,
 		StopPending:     req.StopPending,
 		ContractMatched: true,
+		InputGeneration: req.InputGeneration,
 	}
 	if req.Display != nil && e.session != nil && e.session.State == SessionStarting &&
 		e.session.AppInstanceID == req.AppInstanceID && req.Display.Generation == e.session.CreateCommand {

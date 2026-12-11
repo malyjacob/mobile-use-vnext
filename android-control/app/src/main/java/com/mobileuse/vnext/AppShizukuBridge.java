@@ -3,7 +3,9 @@ package com.mobileuse.vnext;
 import android.net.Credentials;
 import android.net.LocalSocket;
 import android.net.LocalSocketAddress;
+import android.os.ParcelFileDescriptor;
 
+import com.mobileuse.vnext.shizuku.ShizukuGestureRequest;
 import com.mobileuse.vnext.shizuku.ShizukuServiceRules;
 
 import org.json.JSONException;
@@ -54,8 +56,25 @@ final class AppShizukuBridge implements Runnable {
     private static final int MAX_PUSH_U2_TIMEOUT_MS = ShizukuBridgeRules.MAX_PUSH_TIMEOUT_MS;
     private static final int MAX_PREPARE_DISPLAY_TIMEOUT_MS =
             ShizukuBridgeRules.MAX_PREPARE_DISPLAY_TIMEOUT_MS;
+    private static final int MAX_GESTURE_TIMEOUT_MS = ShizukuBridgeRules.MAX_GESTURE_TIMEOUT_MS;
     private static final int MAX_UPLOAD = ShizukuBridgeRules.MAX_UPLOAD;
     private static final int MAX_COMMAND_CHARS = ShizukuBridgeRules.MAX_COMMAND_CHARS;
+
+    /**
+     * The single managed gesture holds the only cancel write end. Closing it
+     * makes the user service's reader observe EOF before the next event.
+     */
+    private static final Object GESTURE_PIPE_LOCK = new Object();
+    private static ParcelFileDescriptor activeGestureWrite;
+    // STOP and gesture admission serialize their authority snapshot and cancel
+    // pipe registration on this lock, so an admitted gesture cannot slip in
+    // between a local STOP's generation rotation and its pipe closure.
+    private static final Object AUTHORITY_LOCK = new Object();
+
+    static Object authorityLock() {
+        return AUTHORITY_LOCK;
+    }
+    private static AppShizukuBridge activeGestureOwner;
 
     private final String socketPath;
     private final String bridgeToken;
@@ -293,8 +312,24 @@ final class AppShizukuBridge implements Runnable {
             int size = request.optInt("size", -1);
             if (!validParameters(kind, command, sfid, bearer, size,
                     createCommand, appInstance)) {
-                writeReply(output, rejection("unknown"), linkGeneration, requestId);
+                // A malformed gesture never reached the user service, so it is
+                // a proven zero dispatch rather than an unknown outcome.
+                writeReply(output, rejection("gesture".equals(kind) ? "rejected" : "unknown"),
+                        linkGeneration, requestId);
                 return;
+            }
+            ShizukuGestureRequest gestureRequest = null;
+            if ("gesture".equals(kind)) {
+                gestureRequest = ShizukuGestureRequest.parse(command);
+                if (gestureRequest == null
+                        || (!appInstance.isEmpty()
+                                && !appInstance.equals(gestureRequest.appInstance))
+                        || (!createCommand.isEmpty()
+                                && !createCommand.equals(gestureRequest.displayGeneration))) {
+                    writeReply(output, rejection("rejected"), linkGeneration, requestId);
+                    log.record("gesture_request_rejected", requestId, null);
+                    return;
+                }
             }
             byte[] upload = BridgeFrames.EMPTY;
             if (ShizukuBridgeRules.hasUploadPayload(kind, size)) {
@@ -314,33 +349,95 @@ final class AppShizukuBridge implements Runnable {
                         createCommand, appInstance, timeoutMs);
                 return;
             }
-            if (("command".equals(kind) || "screenshot".equals(kind))
-                    && !createCommand.isEmpty()) {
-                DisplayInputGuard guard = SelfDeployShizuku.currentInputGuard();
-                if (guard == null || !guard.acceptsDisplayRequest(appInstance, createCommand)) {
-                    writeReply(output, rejection("rejected"), linkGeneration, requestId);
-                    log.record("display_request_rejected", requestId, null);
-                    return;
+            if ("command".equals(kind) || "screenshot".equals(kind)
+                    || "gesture".equals(kind)) {
+                // A gesture carries its own App instance and virtual display
+                // generation; the request layer binds exactly like a command
+                // or screenshot, and the positive display ID also passes the
+                // execution-side attempt gate.
+                String guardInstance = gestureRequest == null
+                        ? appInstance : gestureRequest.appInstance;
+                String guardCreate = gestureRequest == null
+                        ? createCommand : ("virtual".equals(gestureRequest.mode)
+                                ? gestureRequest.displayGeneration : "");
+                if (!guardCreate.isEmpty()) {
+                    DisplayInputGuard guard = SelfDeployShizuku.currentInputGuard();
+                    if (guard == null || !guard.acceptsDisplayRequest(guardInstance, guardCreate)) {
+                        writeReply(output, rejection("rejected"), linkGeneration, requestId);
+                        log.record("display_request_rejected", requestId, null);
+                        return;
+                    }
+                }
+                if (gestureRequest != null && gestureRequest.displayId > 0) {
+                    DisplayInputGuard guard = SelfDeployShizuku.currentInputGuard();
+                    if (guard == null || !guard.acceptsDisplayInput(gestureRequest.displayId)) {
+                        writeReply(output, rejection("rejected"), linkGeneration, requestId);
+                        log.record("display_request_rejected", requestId, null);
+                        return;
+                    }
                 }
             }
             if (!matchesExpectedUid() || !linkUp || generation != linkGeneration) {
                 return;
             }
-            ShizukuPrimitive.Result result = ShizukuPrimitive.execute(session, kind, timeoutMs,
-                    expectedUid, command, sfid, bearer, upload,
-                    SelfDeployShizuku.currentInputGuard());
-            if (result.uid >= 0 && result.uid != expectedUid) {
-                closeForUidChange();
-                return;
+            GesturePipe gesturePipe = null;
+            if (gestureRequest != null) {
+                // Allocate descriptors before taking the authority lock: the
+                // critical section stays in-memory only. A rejected candidate
+                // is closed after the lock is released.
+                GesturePipe candidate;
+                try {
+                    candidate = createGesturePipe();
+                } catch (IOException error) {
+                    writeReply(output, rejection("rejected"), linkGeneration, requestId);
+                    log.record("gesture_cancel_pipe_failed", requestId, null);
+                    return;
+                }
+                // Re-check the App snapshot and register the cancel pipe in
+                // one critical section. A local STOP either wins before this
+                // block (authority rejects) or closes the registered pipe; it
+                // can no longer land in between.
+                boolean admitted;
+                ParcelFileDescriptor superseded;
+                synchronized (AUTHORITY_LOCK) {
+                    DisplayInputGuard authority = SelfDeployShizuku.currentInputGuard();
+                    admitted = authority != null && authority.acceptsGestureAuthority(
+                            gestureRequest.appInstance, gestureRequest.mode,
+                            gestureRequest.displayGeneration, gestureRequest.inputGeneration);
+                    superseded = admitted ? registerGesturePipe(candidate) : null;
+                }
+                if (!admitted) {
+                    closeGesturePipe(candidate);
+                    writeReply(output, rejection("rejected"), linkGeneration, requestId);
+                    log.record("gesture_authority_rejected", requestId, null);
+                    return;
+                }
+                closePfd(superseded);
+                gesturePipe = candidate;
             }
-            if (!linkUp || closing || generation != linkGeneration) {
-                log.record("bridge_reply_dropped", requestId, result.status);
-                return;
-            }
-            writeReply(output, result, linkGeneration, requestId);
-            log.record("bridge_reply", requestId, result.status);
-            if (result.permissionLost) {
-                permissionDenied.run();
+            try {
+                if (gesturePipe != null) {
+                    startGestureDataMonitor(data, gesturePipe);
+                }
+                ShizukuPrimitive.Result result = ShizukuPrimitive.execute(session, kind, timeoutMs,
+                        expectedUid, command, sfid, bearer, upload,
+                        SelfDeployShizuku.currentInputGuard(),
+                        gesturePipe == null ? null : gesturePipe.read);
+                if (result.uid >= 0 && result.uid != expectedUid) {
+                    closeForUidChange();
+                    return;
+                }
+                if (!linkUp || closing || generation != linkGeneration) {
+                    log.record("bridge_reply_dropped", requestId, result.status);
+                    return;
+                }
+                writeReply(output, result, linkGeneration, requestId);
+                log.record("bridge_reply", requestId, result.status);
+                if (result.permissionLost) {
+                    permissionDenied.run();
+                }
+            } finally {
+                closeGesturePipe(gesturePipe);
             }
         } catch (Throwable error) {
             log.record("bridge_call_failed", requestId, null);
@@ -445,6 +542,9 @@ final class AppShizukuBridge implements Runnable {
         }
         if ("prepare_display".equals(kind)) {
             return timeoutMs <= MAX_PREPARE_DISPLAY_TIMEOUT_MS;
+        }
+        if ("gesture".equals(kind)) {
+            return timeoutMs <= MAX_GESTURE_TIMEOUT_MS;
         }
         return timeoutMs <= MAX_RUN_TIMEOUT_MS;
     }
@@ -554,12 +654,137 @@ final class AppShizukuBridge implements Runnable {
     }
 
     private void abortActive() {
+        cancelOwnGesture();
         List<LocalSocket> snapshots;
         synchronized (activeSockets) {
             snapshots = new ArrayList<LocalSocket>(activeSockets);
         }
         for (LocalSocket socket : snapshots) {
             closeQuietly(socket);
+        }
+    }
+
+    /**
+     * Detaches the active gesture's cancel write end. Callers that hold the
+     * authority section must close the returned descriptor only after the
+     * section is released, so no close syscall runs inside it.
+     */
+    static ParcelFileDescriptor detachActiveGesture() {
+        synchronized (GESTURE_PIPE_LOCK) {
+            ParcelFileDescriptor write = activeGestureWrite;
+            activeGestureWrite = null;
+            activeGestureOwner = null;
+            return write;
+        }
+    }
+
+    static void closeGestureWrite(ParcelFileDescriptor write) {
+        closePfd(write);
+    }
+
+    /**
+     * Closes the active gesture's cancel write end. Called on STOP, mode
+     * switches, link close, generation changes and user-service replacement;
+     * the user service treats the resulting EOF as cancellation before its
+     * next event. Safe when no gesture is active and from any thread.
+     */
+    static void cancelActiveGesture() {
+        closePfd(detachActiveGesture());
+    }
+
+    /**
+     * Cancels only a gesture owned by this bridge instance. A retiring
+     * generation must never close the write end of a newer bridge.
+     */
+    private void cancelOwnGesture() {
+        ParcelFileDescriptor write = null;
+        synchronized (GESTURE_PIPE_LOCK) {
+            if (activeGestureOwner == this) {
+                write = activeGestureWrite;
+                activeGestureWrite = null;
+                activeGestureOwner = null;
+            }
+        }
+        closePfd(write);
+    }
+
+    private static final class GesturePipe {
+        final ParcelFileDescriptor read;
+        final ParcelFileDescriptor write;
+
+        GesturePipe(ParcelFileDescriptor read, ParcelFileDescriptor write) {
+            this.read = read;
+            this.write = write;
+        }
+    }
+
+    private static GesturePipe createGesturePipe() throws java.io.IOException {
+        ParcelFileDescriptor[] pipe = ParcelFileDescriptor.createPipe();
+        return new GesturePipe(pipe[0], pipe[1]);
+    }
+
+    /**
+     * Publishes the write end as the one cancellable gesture. Runs inside the
+     * authority section. The superseded descriptor is returned for closing
+     * outside the lock; the single call executor makes it non-null only after
+     * a previous round that already stopped.
+     */
+    private ParcelFileDescriptor registerGesturePipe(GesturePipe pipe) {
+        synchronized (GESTURE_PIPE_LOCK) {
+            ParcelFileDescriptor previous = activeGestureWrite;
+            activeGestureWrite = pipe.write;
+            activeGestureOwner = this;
+            return previous;
+        }
+    }
+
+    /**
+     * Watches the per-round data connection while the gesture runs. Go closes
+     * it on cancel, timeout or session shutdown; any EOF or byte therefore
+     * cancels the whole gesture. The pipe write end is closed once.
+     */
+    private static void startGestureDataMonitor(final LocalSocket round, final GesturePipe pipe) {
+        if (round == null || pipe == null) {
+            return;
+        }
+        Thread monitor = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    round.getInputStream().read();
+                } catch (Throwable ignored) {
+                    // EOF, a closed socket and a transport error all cancel.
+                } finally {
+                    closePfd(pipe.write);
+                }
+            }
+        }, "mu04-gesture-eof");
+        monitor.setDaemon(true);
+        monitor.start();
+    }
+
+    private void closeGesturePipe(GesturePipe pipe) {
+        if (pipe == null) {
+            return;
+        }
+        synchronized (GESTURE_PIPE_LOCK) {
+            if (activeGestureWrite == pipe.write && activeGestureOwner == this) {
+                activeGestureWrite = null;
+                activeGestureOwner = null;
+            }
+        }
+        closePfd(pipe.read);
+        closePfd(pipe.write);
+    }
+
+    private static void closePfd(ParcelFileDescriptor pfd) {
+        if (pfd == null) {
+            return;
+        }
+        try {
+            pfd.close();
+        } catch (Throwable ignored) {
+            // The descriptor is already unusable or owned by the other side.
         }
     }
 

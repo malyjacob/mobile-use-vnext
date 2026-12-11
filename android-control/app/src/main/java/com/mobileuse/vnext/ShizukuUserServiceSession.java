@@ -28,7 +28,9 @@ final class ShizukuUserServiceSession {
     static final String USER_SERVICE_CLASS = "com.mobileuse.vnext.shizuku.ShizukuUserService";
     private static final String SERVICE_TAG = "mobileuse-shizuku";
     private static final String PROCESS_SUFFIX = "shizuku";
-    private static final int USER_SERVICE_VERSION = 1;
+    // Bumped for the gesture capability and managed gesture transaction so a
+    // previously deployed 1.0 user service is never reused for this build.
+    private static final int USER_SERVICE_VERSION = 2;
     private static final long BIND_TIMEOUT_MS = 15000L;
 
     interface Listener {

@@ -3,7 +3,9 @@ param(
     [string]$JdkRoot = 'D:\Android\Jdk\17',
     [string]$Platform = 'android-37.0',
     [string]$BuildToolsVersion = '36.0.0',
-    [switch]$Isolated
+    [switch]$Isolated,
+    # Build the primary-display touch counter as a second installable package.
+    [switch]$TouchPrimary
 )
 
 $ErrorActionPreference = 'Stop'
@@ -34,7 +36,12 @@ $dexDirectory = Join-Path $workDirectory 'dex'
 $androidJar = Join-Path $SdkRoot "platforms/$Platform/android.jar"
 $buildTools = Join-Path $SdkRoot "build-tools/$BuildToolsVersion"
 $javaBin = Join-Path $JdkRoot 'bin'
-$apk = Join-Path $buildDirectory 'probe.apk'
+$manifestPath = Join-Path $appDirectory 'AndroidManifest.xml'
+if ($TouchPrimary) {
+    $manifestPath = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../android-control/test-target/touch-primary/AndroidManifest.xml'))
+}
+$apkName = if ($TouchPrimary) { 'touch-primary.apk' } else { 'probe.apk' }
+$apk = Join-Path $buildDirectory $apkName
 
 foreach ($required in @($androidJar, (Join-Path $javaBin 'javac.exe'),
         (Join-Path $javaBin 'jar.exe'), (Join-Path $javaBin 'keytool.exe'),
@@ -64,11 +71,19 @@ try {
     $baseApk = Join-Path $workDirectory 'base.apk'
     Invoke-AndroidTool (Join-Path $buildTools 'aapt2.exe') @(
         'link', '-o', $baseApk, '-I', $androidJar,
-        '--manifest', (Join-Path $appDirectory 'AndroidManifest.xml'),
+        '--manifest', $manifestPath,
         '--java', $generatedDirectory, $resources
     )
-    $sourceFiles = @(Get-ChildItem -LiteralPath (Join-Path $appDirectory 'java'),
-        $generatedDirectory -Filter '*.java' -Recurse | Select-Object -ExpandProperty FullName)
+    if ($TouchPrimary) {
+        # Only the count page and its generated R are compiled into the primary
+        # package; the absolute activity class name stays the same.
+        $sourceFiles = @((Join-Path $appDirectory 'java/com/mobileuse/probe/TouchCounterActivity.java'))
+        $sourceFiles += @(Get-ChildItem -LiteralPath $generatedDirectory -Filter '*.java' -Recurse |
+            Select-Object -ExpandProperty FullName)
+    } else {
+        $sourceFiles = @(Get-ChildItem -LiteralPath (Join-Path $appDirectory 'java'),
+            $generatedDirectory -Filter '*.java' -Recurse | Select-Object -ExpandProperty FullName)
+    }
     Invoke-AndroidTool (Join-Path $javaBin 'javac.exe') (
         @('--release', '8', '-encoding', 'UTF-8', '-classpath', $androidJar,
             '-d', $classesDirectory) + $sourceFiles

@@ -172,7 +172,8 @@ final class UiSnapshotCodec {
             this.appKindLabel = appKindLabel;
             this.phaseLabel = phaseLabel;
             this.targetRoleLabel = work.targetRole == null ? null : ControlCopy.roleLabel(
-                    work.targetRole, "tap".equals(work.action) || "long_press".equals(work.action));
+                    work.targetRole, "tap".equals(work.action) || "long_press".equals(work.action)
+                            || "double_tap".equals(work.action) || "pinch".equals(work.action));
         }
     }
 

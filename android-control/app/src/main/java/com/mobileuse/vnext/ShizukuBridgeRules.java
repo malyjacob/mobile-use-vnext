@@ -1,7 +1,9 @@
 package com.mobileuse.vnext;
 
+import com.mobileuse.vnext.shizuku.ShizukuGestureRules;
 import com.mobileuse.vnext.shizuku.ShizukuServiceRules;
 
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
 /**
@@ -20,6 +22,8 @@ final class ShizukuBridgeRules {
     static final int MAX_START_U2_TIMEOUT_MS = 30000;
     static final int MAX_PUSH_TIMEOUT_MS = 60000;
     static final int MAX_PREPARE_DISPLAY_TIMEOUT_MS = 10000;
+    static final int MAX_GESTURE_TIMEOUT_MS = ShizukuGestureRules.MAX_TIMEOUT_MS;
+    static final int MAX_GESTURE_REQUEST_BYTES = ShizukuGestureRules.MAX_REQUEST_BYTES;
     static final int MAX_UPLOAD = 32 << 20;
     static final int MAX_COMMAND_CHARS = 4096;
     static final int MAX_SHELL_COMMAND_UPLOAD = ShizukuServiceRules.MAX_SHELL_COMMAND_BYTES;
@@ -98,7 +102,8 @@ final class ShizukuBridgeRules {
                 || "shell_inspect".equals(kind)
                 || "shell_read_output".equals(kind)
                 || "shell_terminate".equals(kind)
-                || "shell_remove".equals(kind);
+                || "shell_remove".equals(kind)
+                || "gesture".equals(kind);
     }
 
     static boolean validTimeout(String kind, int timeoutMs) {
@@ -113,6 +118,9 @@ final class ShizukuBridgeRules {
         }
         if ("prepare_display".equals(kind)) {
             return timeoutMs <= MAX_PREPARE_DISPLAY_TIMEOUT_MS;
+        }
+        if ("gesture".equals(kind)) {
+            return timeoutMs <= MAX_GESTURE_TIMEOUT_MS;
         }
         return timeoutMs <= MAX_RUN_TIMEOUT_MS;
     }
@@ -165,6 +173,12 @@ final class ShizukuBridgeRules {
         }
         if ("shell_terminate".equals(kind)) {
             return resolveShellTerminateAction(command) != null && size == 0;
+        }
+        if ("gesture".equals(kind)) {
+            return command != null && !command.isEmpty()
+                    && command.getBytes(StandardCharsets.UTF_8).length
+                            <= MAX_GESTURE_REQUEST_BYTES
+                    && command.indexOf(0) < 0 && size == 0;
         }
         return size == 0;
     }

@@ -19,4 +19,17 @@ public interface DisplayInputGuard {
     default boolean acceptsDisplayRequest(String appInstance, String createCommand) {
         return false;
     }
+
+    /**
+     * App-side authority gate for one managed gesture. The gesture request
+     * carries the App instance, mode, display generation and the input
+     * generation frozen when the engine admitted the work; the App must observe
+     * the same instance and mode, its current local generation, a matching
+     * primary-mode generation, and no pending local STOP. A default
+     * implementation rejects every gesture.
+     */
+    default boolean acceptsGestureAuthority(String appInstance, String mode,
+            String displayGeneration, String inputGeneration) {
+        return false;
+    }
 }

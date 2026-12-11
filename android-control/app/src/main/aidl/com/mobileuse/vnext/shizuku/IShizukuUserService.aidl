@@ -12,6 +12,14 @@ import android.os.ParcelFileDescriptor;
  * <p>{@code run} returns a confirmed process exit code in 0..255, -1 when the
  * request was rejected before dispatch, -2 when the process outcome is unknown,
  * and -3 when a bounded stream exceeded its limit.</p>
+ *
+ * <p>{@code gestureCapability} returns 1 only when the reflective direct
+ * injector and display-id setter are available. {@code gesture} returns 0 when
+ * every required event was injected inside its timing window, -1 when nothing
+ * was attempted before a proven failure or cancellation, and -2 when at least
+ * one event may have been attempted (partial sequence, false injection,
+ * timeout or post-attempt cancellation). The cancel pipe's EOF or first byte
+ * cancels the round; the user service never synthesizes a new UP or CANCEL.</p>
  */
 interface IShizukuUserService {
 
@@ -38,4 +46,8 @@ interface IShizukuUserService {
 
     int shellAction(String op, String arg, int timeoutMs, in ParcelFileDescriptor stdout,
             in ParcelFileDescriptor stderr) = 10;
+
+    int gestureCapability() = 11;
+
+    int gesture(String request, int timeoutMs, in ParcelFileDescriptor cancel) = 12;
 }

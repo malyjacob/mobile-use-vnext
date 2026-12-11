@@ -210,18 +210,19 @@ var toolCatalog = []toolDefinition{
 	},
 	{
 		name: "act",
-		description: "Execute one UI action on the current ready O and return a new O. Prefer {ref} over {x,y}. Leave image=false by default; use snap for post-hoc checks and do not enable on every act. Pre-claim rejections do not consume O; once claimed, O is consumed.\n" +
-			"Post-action burst: watch={fps,frames} samples right after the action, before the post-action tree; returns a numbered contact sheet plus the final tree (act_watch=complete/failed/not_started; not with image=true).\n" +
+		description: "Execute one UI action on the current ready O and return a new O. Prefer {ref} over {x,y}. Leave image=false by default and do not enable on every act (use snap for post-hoc checks). Pre-claim rejections do not consume O; once claimed, O is consumed.\n" +
+			"Post-action burst: watch={fps,frames} samples right after the action, before the post-action tree (numbered contact sheet + final tree; act_watch=complete/failed/not_started; not with image=true).\n" +
 			"Tree cues: button/input/scroll imply tap/text/swipe; !action means missing capability; @ inherits parent geometry; change=matched_base=back to a prior baseline.\n" +
-			"Operation branches (pass ONLY the branch fields; never send null):\n" +
-			"- tap / long_press: target ({ref} or {x,y}). For {ref}, bubble=true (default) uses a nearby clickable ancestor/overlay when the target lacks it; bubble=false hits only the target. Omit bubble for {x,y} (overlaps fail with ambiguous_point).\n" +
-			"- text: target + text (auto-focuses; no prior tap needed, works without tap capability). Defaults to auto_submit=true, submit_ref=\"enter_key\" (writes full text and submits once—do not send a separate ENTER). Set auto_submit=false for drafts, multi-line input, or clearing (text=\"\"); set submit_ref=\"n<ref>\" to tap a submit button (no ENTER fallback if that tap fails).\n" +
-			"- scroll: container + direction (optional amount; no duration_ms). direction is content/viewport direction (down reveals lower content via upward swipe; right reveals right content). Non-scroll or nested container.ref auto-resolves to a compatible scrollable container (axis_mismatch if none). Tree swipe only indicates capability; use scroll for controlled scrolling. Result effect=observed or effect=not_observed; no effect line is undecidable—use hint=snap.\n" +
-			"- swipe: from/to (optional duration_ms). key: one fixed enum entry (navigation/editing/clipboard/alphanumeric; HOME/APP_SWITCH require primary mode; use app to switch apps in virtual mode). modifiers: key-only optional array of CTRL/ALT/SHIFT/META; META requires primary mode; HOME/APP_SWITCH accept none.\n" +
+			"Operation branches (branch fields only; never send null):\n" +
+			"- tap / long_press: target ({ref} or {x,y}); {ref} defaults to bubble=true (nearby clickable ancestor/overlay), bubble=false hits only the target. Omit bubble for {x,y} (overlaps fail with ambiguous_point).\n" +
+			"- text: target + text (auto-focuses, no prior tap). Defaults auto_submit=true, submit_ref=\"enter_key\" (writes full text, submits once—do not send a separate ENTER); auto_submit=false for drafts/multi-line/clearing (text=\"\"), submit_ref=\"n<ref>\" taps a submit button (no ENTER fallback).\n" +
+			"- scroll: container + direction (optional amount; no duration_ms); direction is content/viewport (down reveals lower content). Non-scroll container.ref auto-resolves (axis_mismatch if none). Result effect=observed or effect=not_observed; no effect line means undecidable—use hint=snap.\n" +
+			"- swipe: from/to (optional duration_ms). key: fixed enum (HOME/APP_SWITCH require primary mode). modifiers: key-only CTRL/ALT/SHIFT/META; META requires primary mode; HOME/APP_SWITCH accept none.\n" +
+			"- double_tap / pinch: target {x,y} only, in O.screen pixels. double_tap taps the same pixel twice (no direction/amount). pinch holds a fixed midpoint with direction=expand|contract and optional amount=small|normal (default normal).\n" +
 			"Recovery:\n" +
-			"- Pre-claim rejections (invalid_target/unsupported_node_action/ambiguous_point/no_safe_point/no_safe_trajectory/text_target_uncertain, outcome=not_executed): O stays valid—retry with the same O using the first executable=true candidate, target_center {x,y} if given, or inspect(reference=same O, node=ref).\n" +
+			"- Pre-claim rejections (invalid_target/ambiguous_point, outcome=not_executed): O stays valid—retry the same O with the first executable=true candidate, target_center {x,y}, or inspect(reference=same O, node=ref).\n" +
 			"- target_changed: O was consumed; retry with the newly returned O.\n" +
-			"- text returning partial (text_submit_not_executed) or uncertain: write or focus may have run—use any new O returned, or observe(active session P) to verify the field instead of resending.",
+			"- text partial (text_submit_not_executed) or uncertain: write/focus may have run—use any new O or observe(active session P) to verify instead of resending.",
 		schema: json.RawMessage(`{
   "type": "object",
   "properties": {
@@ -237,14 +238,14 @@ var toolCatalog = []toolDefinition{
       "properties": {
         "type": {
           "type": "string",
-          "enum": ["tap", "long_press", "text", "swipe", "scroll", "key"]
+          "enum": ["tap", "long_press", "text", "swipe", "scroll", "key", "double_tap", "pinch"]
         },
         "target": {
           "oneOf": [
             {
               "type": "object",
               "properties": {
-                "ref": {"type": "string", "minLength": 1, "maxLength": 64, "description": "Tree node ref, e.g. \"n4\"."}
+                "ref": {"type": "string", "minLength": 1, "maxLength": 64, "description": "Node ref, e.g. n4."}
               },
               "required": ["ref"],
               "additionalProperties": false
@@ -262,26 +263,26 @@ var toolCatalog = []toolDefinition{
         },
         "bubble": {
           "type": "boolean",
-          "description": "Ref tap/long_press only: true (default) allows nearby clickable resolution; omit for {x,y}."
+          "description": "tap/long_press ref only: true (default); omit for {x,y}."
         },
         "auto_submit": {
           "type": "boolean",
-          "description": "text only: true (default) submits after writing; false writes only."
+          "description": "text only: true (default) submits; false writes only."
         },
         "submit_ref": {
           "type": "string",
           "minLength": 1,
           "maxLength": 64,
           "pattern": "^(enter_key|n[1-9][0-9]*)$",
-          "description": "text with auto_submit=true only: \"enter_key\" (default) or \"n<ref>\"."
+          "description": "text, auto_submit=true: \"enter_key\" (default) or \"n<ref>\"."
         },
         "container": {
-          "description": "Target container (non-scroll refs auto-resolve to a compatible scrollable container).",
+          "description": "Target container (refs auto-resolve; axis_mismatch if none).",
           "oneOf": [
             {
               "type": "object",
               "properties": {
-                "ref": {"type": "string", "minLength": 1, "maxLength": 64, "description": "Tree node ref, e.g. \"n4\"."}
+                "ref": {"type": "string", "minLength": 1, "maxLength": 64, "description": "Node ref, e.g. n4."}
               },
               "required": ["ref"],
               "additionalProperties": false
@@ -299,14 +300,13 @@ var toolCatalog = []toolDefinition{
         },
         "direction": {
           "type": "string",
-          "enum": ["up", "down", "left", "right"],
-          "description": "Content/viewport scroll direction (down views lower content; up views higher; right views further right; left views further left)."
+          "enum": ["up", "down", "left", "right", "expand", "contract"],
+          "description": "scroll: content/viewport direction; pinch: expand|contract contact-gap change."
         },
         "amount": {
           "type": "string",
-          "enum": ["step", "half", "page", "full"],
-          "default": "page",
-          "description": "Scroll distance: step (~15%), half (~30%), page (~60%, default), full (~85%)."
+          "enum": ["step", "half", "page", "full", "small", "normal"],
+          "description": "scroll: step (~15%), half (~30%), page (~60%, default), full (~85%); pinch: small|normal (default normal)."
         },
         "from": {
           "type": "object",
@@ -353,11 +353,44 @@ var toolCatalog = []toolDefinition{
         "text": {
           "type": "string",
           "maxLength": 4096,
-          "description": "Full text to write (\"\" clears the field; pair with auto_submit=false when clearing)."
+          "description": "Full text; \"\" clears the field (use auto_submit=false)."
         }
       },
       "required": ["type"],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {"properties": {"type": {"const": "scroll"}}},
+          "then": {
+            "properties": {
+              "direction": {"enum": ["up", "down", "left", "right"]},
+              "amount": {"enum": ["step", "half", "page", "full"], "default": "page"}
+            }
+          }
+        },
+        {
+          "if": {"properties": {"type": {"const": "pinch"}}},
+          "then": {
+            "required": ["target", "direction"],
+            "properties": {
+              "target": {"required": ["x", "y"], "not": {"required": ["ref"]}},
+              "direction": {"enum": ["expand", "contract"]},
+              "amount": {"enum": ["small", "normal"], "default": "normal"}
+            }
+          }
+        },
+        {
+          "if": {"properties": {"type": {"const": "double_tap"}}},
+          "then": {
+            "required": ["target"],
+            "properties": {
+              "target": {"required": ["x", "y"], "not": {"required": ["ref"]}},
+              "direction": false,
+              "amount": false
+            }
+          }
+        }
+      ]
     },
     "image": {
       "type": "boolean",

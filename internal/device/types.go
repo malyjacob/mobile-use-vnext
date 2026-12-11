@@ -117,6 +117,21 @@ type RawNode struct {
 	// class suffix if the attribute is absent. Text input revalidates editability
 	// through live device RPCs.
 	Editable bool
+
+	// ScreenBounds is the source node's bounds before the display and window
+	// clipping of the public hierarchy. Gesture planning uses this rectangle;
+	// HasScreenBounds distinguishes it from the clipped Bounds.
+	ScreenBounds    Rect
+	HasScreenBounds bool
+	// WindowID is the source window of the node. HasWindowID is false when the
+	// dump did not name one.
+	WindowID    int
+	HasWindowID bool
+	// Truncated marks a source node whose children were cut by the dump depth
+	// budget. EvidenceInvalid marks an explicit window id or a bounds value
+	// that could not be trusted. Gesture evidence is incomplete for either.
+	Truncated       bool
+	EvidenceInvalid bool
 }
 
 // Capture is one immutable read-only acquisition of a target display.
@@ -126,6 +141,99 @@ type Capture struct {
 	Root       int
 	Foreground Foreground
 	CapturedAt time.Time
+	// DisplayEvidence carries the two IDisplayManager readings taken around
+	// the window and node collection. It is empty on captures that did not
+	// request the extra evidence (the legacy RPC fallback).
+	DisplayEvidence DisplayEvidence
+	// Windows is the target-display window list read from the same frame as
+	// the nodes. WindowListKnown distinguishes an empty list from an
+	// unavailable one; WindowListOverflow records a list past the fixed bound.
+	Windows             []WindowFact
+	WindowListKnown     bool
+	WindowListOverflow  bool
+	WindowListMalformed bool
+}
+
+// DisplayFact is one IDisplayManager reading of the target display.
+type DisplayFact struct {
+	Present   bool
+	LogicalID int
+	UniqueID  string
+	Name      string
+	Width     int
+	Height    int
+	Rotation  int
+}
+
+// SameAs compares every recorded display identity member.
+func (d DisplayFact) SameAs(other DisplayFact) bool {
+	return d.Present && other.Present &&
+		d.LogicalID == other.LogicalID && d.UniqueID == other.UniqueID &&
+		d.Name == other.Name && d.Width == other.Width &&
+		d.Height == other.Height && d.Rotation == other.Rotation
+}
+
+// DisplayEvidence is the pair of system readings around one capture. Conflict
+// is set when both readings exist but disagree; a missing reading is not a
+// conflict, it is unavailable evidence.
+type DisplayEvidence struct {
+	Before   DisplayFact
+	After    DisplayFact
+	Conflict bool
+}
+
+// Complete reports whether both readings are present and agree.
+func (e DisplayEvidence) Complete() bool {
+	return e.Before.Present && e.After.Present && !e.Conflict &&
+		e.Before.SameAs(e.After)
+}
+
+// WindowFact is one source window of the target display in the same frame as
+// the node tree. Touchable is the window's touchable region bounds; SingleRect
+// records whether that region was one rectangle. Package is the package of the
+// window's accessible root and stays empty when the root is unreachable.
+type WindowFact struct {
+	ID         int
+	Type       int
+	Layer      int
+	Package    string
+	Bounds     Rect
+	Touchable  Rect
+	SingleRect bool
+}
+
+// GestureReceipt is the managed gesture path's fact about what may have been
+// injected. The zero value is unknown.
+type GestureReceipt uint8
+
+const (
+	GestureReceiptUnknown GestureReceipt = iota
+	GestureReceiptNotDispatched
+	GestureReceiptCompleted
+)
+
+// GestureRequest is one finite gesture plan handed to the device adapter. It
+// never carries a second execution authority: the engine already claimed the
+// observation and revalidated the plan.
+type GestureRequest struct {
+	DisplayID         int
+	Mode              string
+	AppInstance       string
+	DisplayGeneration string
+	InputGeneration   string
+	// Display is the verified system identity the device must keep seeing.
+	Display DisplayFact
+	// Window is the application window that must be the unique highest window
+	// covering every checked point.
+	Window    WindowFact
+	TargetUID int
+	Deadline  time.Time
+	Kind      string // double_tap or pinch
+	X, Y      int
+	Direction string // pinch only: expand or contract
+	Near      int
+	Far       int
+	Axis      string // pinch only: horizontal or vertical
 }
 
 // TextTarget is the display-bound structural identity used by the patched

@@ -1624,6 +1624,13 @@ type AppSyncRequest struct {
 	// beat and never affects session authority.
 	UTCOffsetMinutes int  `json:"utc_offset_minutes"`
 	HasUTCOffset     bool `json:"-"`
+	// InputGeneration is the optional gesture input generation reported by the
+	// App instance. HasInputGeneration distinguishes an omitted member from a
+	// supplied value; the strict decoder rejects explicit null, an empty value
+	// and non-string values. The value is bound to device gesture evidence and
+	// never grants session authority by itself.
+	InputGeneration    string `json:"input_generation"`
+	HasInputGeneration bool   `json:"-"`
 }
 
 // AppCommand is one display lifecycle command delivered in a sync response.

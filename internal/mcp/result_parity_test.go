@@ -670,7 +670,7 @@ func TestHTTPModesSelectProjectionPerCall(t *testing.T) {
 }
 
 func TestCatalogFingerprintBaseline(t *testing.T) {
-	const baseline = "59f76edfa70d9f6471ac63a79f68dba3519b6d2bb0bba559852ce5778b255f3b"
+	const baseline = "f5e342ab9b6a1ea4a24add797f30d71868f752e98e6269ccee27ac32ef016501"
 	if got := CatalogFingerprint(); got != baseline {
 		t.Fatalf("catalog changed: %s", got)
 	}

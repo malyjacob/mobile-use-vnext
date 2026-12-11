@@ -238,10 +238,10 @@ func actOperationSchema(t *testing.T, tool *sdk.Tool) (map[string]any, map[strin
 }
 
 // TestCheckActScrollSchema pins the act surface the probe requires from the live
-// tool: scroll declared, all scroll members present, the exact direction enum,
-// the exact step/half/page/full amount tiers and duration bounds. Each subtest
-// is a reverse control that removes or changes one member and expects the
-// matching distinct reason.
+// tool: scroll declared, all scroll members present, the shared six-value
+// direction and amount enums, and duration bounds. Each subtest is a reverse
+// control that removes or changes one member and expects the matching distinct
+// reason.
 func TestCheckActScrollSchema(t *testing.T) {
 	t.Run("source act schema passes", func(t *testing.T) {
 		if failure := checkActScrollSchema(actToolFrom(t, sourceCatalogTools(t))); failure != nil {
@@ -301,6 +301,34 @@ func TestCheckActScrollSchema(t *testing.T) {
 			t.Fatalf("failure = %v", failure)
 		}
 	})
+	t.Run("direction enum scroll-only", func(t *testing.T) {
+		act := actToolFrom(t, sourceCatalogTools(t))
+		schema, operation := actOperationSchema(t, act)
+		direction, ok := operation["direction"].(map[string]any)
+		if !ok {
+			t.Fatal("operation.direction missing")
+		}
+		direction["enum"] = []any{"up", "down", "left", "right"}
+		act.InputSchema = schema
+		if failure := checkActScrollSchema(act); failure == nil ||
+			failure.reason != "act_direction_enum_mismatch" {
+			t.Fatalf("failure = %v", failure)
+		}
+	})
+	t.Run("amount enum scroll-only", func(t *testing.T) {
+		act := actToolFrom(t, sourceCatalogTools(t))
+		schema, operation := actOperationSchema(t, act)
+		amount, ok := operation["amount"].(map[string]any)
+		if !ok {
+			t.Fatal("operation.amount missing")
+		}
+		amount["enum"] = []any{"step", "half", "page", "full"}
+		act.InputSchema = schema
+		if failure := checkActScrollSchema(act); failure == nil ||
+			failure.reason != "act_amount_enum_mismatch" {
+			t.Fatalf("failure = %v", failure)
+		}
+	})
 	t.Run("amount enum two tiers", func(t *testing.T) {
 		act := actToolFrom(t, sourceCatalogTools(t))
 		schema, operation := actOperationSchema(t, act)
@@ -343,6 +371,417 @@ func TestCheckActScrollSchema(t *testing.T) {
 			t.Fatalf("failure = %v", failure)
 		}
 	})
+}
+
+// TestCheckActGestureSchema pins the conditional gesture surface: the eight
+// operation types, the shared six-value direction and amount enums, and the
+// scroll/pinch/double_tap branch conditions. Each subtest changes one published
+// condition and expects a distinct failure reason, so a widened top-level enum
+// without the branch constraint cannot pass.
+func TestCheckActGestureSchema(t *testing.T) {
+	t.Run("source act schema passes", func(t *testing.T) {
+		if failure := checkActGestureSchema(actToolFrom(t, sourceCatalogTools(t))); failure != nil {
+			t.Fatalf("source act schema rejected: %s %v", failure.reason, failure.fields)
+		}
+	})
+	t.Run("gesture type missing", func(t *testing.T) {
+		act := actToolFrom(t, sourceCatalogTools(t))
+		document, operation := actOperationDocument(t, act)
+		removeActEnumEntry(t, operation, "type", "pinch")
+		act.InputSchema = document
+		if failure := checkActGestureSchema(act); failure == nil ||
+			failure.reason != "act_gesture_type_missing" {
+			t.Fatalf("failure = %v", failure)
+		}
+	})
+	t.Run("type enum widened", func(t *testing.T) {
+		act := actToolFrom(t, sourceCatalogTools(t))
+		document, operation := actOperationDocument(t, act)
+		appendActEnumEntry(t, operation, "type", "drag")
+		act.InputSchema = document
+		if failure := checkActGestureSchema(act); failure == nil ||
+			failure.reason != "act_type_enum_mismatch" {
+			t.Fatalf("failure = %v", failure)
+		}
+	})
+	t.Run("direction enum widened", func(t *testing.T) {
+		act := actToolFrom(t, sourceCatalogTools(t))
+		document, operation := actOperationDocument(t, act)
+		appendActEnumEntry(t, operation, "direction", "diagonal")
+		act.InputSchema = document
+		if failure := checkActGestureSchema(act); failure == nil ||
+			failure.reason != "act_direction_enum_mismatch" {
+			t.Fatalf("failure = %v", failure)
+		}
+	})
+	t.Run("amount enum missing normal", func(t *testing.T) {
+		act := actToolFrom(t, sourceCatalogTools(t))
+		document, operation := actOperationDocument(t, act)
+		removeActEnumEntry(t, operation, "amount", "normal")
+		act.InputSchema = document
+		if failure := checkActGestureSchema(act); failure == nil ||
+			failure.reason != "act_amount_enum_mismatch" {
+			t.Fatalf("failure = %v", failure)
+		}
+	})
+	t.Run("scroll condition missing", func(t *testing.T) {
+		act := actToolFrom(t, sourceCatalogTools(t))
+		document, operation := actOperationDocument(t, act)
+		removeProbeActBranch(t, operation, "scroll")
+		act.InputSchema = document
+		if failure := checkActGestureSchema(act); failure == nil ||
+			failure.reason != "act_scroll_condition_missing" {
+			t.Fatalf("failure = %v", failure)
+		}
+	})
+	t.Run("scroll direction condition widened", func(t *testing.T) {
+		act := actToolFrom(t, sourceCatalogTools(t))
+		document, operation := actOperationDocument(t, act)
+		then := probeActBranch(t, operation, "scroll")
+		probeActThenProperties(t, then)["direction"] = map[string]any{
+			"enum": []any{"up", "down", "left", "right", "expand", "contract"},
+		}
+		act.InputSchema = document
+		if failure := checkActGestureSchema(act); failure == nil ||
+			failure.reason != "act_scroll_direction_condition_mismatch" {
+			t.Fatalf("failure = %v", failure)
+		}
+	})
+	t.Run("scroll amount condition default", func(t *testing.T) {
+		act := actToolFrom(t, sourceCatalogTools(t))
+		document, operation := actOperationDocument(t, act)
+		then := probeActBranch(t, operation, "scroll")
+		amount := probeActThenProperties(t, then)["amount"].(map[string]any)
+		amount["default"] = "normal"
+		act.InputSchema = document
+		if failure := checkActGestureSchema(act); failure == nil ||
+			failure.reason != "act_scroll_amount_condition_mismatch" {
+			t.Fatalf("failure = %v", failure)
+		}
+	})
+	t.Run("pinch condition missing", func(t *testing.T) {
+		act := actToolFrom(t, sourceCatalogTools(t))
+		document, operation := actOperationDocument(t, act)
+		removeProbeActBranch(t, operation, "pinch")
+		act.InputSchema = document
+		if failure := checkActGestureSchema(act); failure == nil ||
+			failure.reason != "act_pinch_condition_missing" {
+			t.Fatalf("failure = %v", failure)
+		}
+	})
+	t.Run("pinch required member missing", func(t *testing.T) {
+		act := actToolFrom(t, sourceCatalogTools(t))
+		document, operation := actOperationDocument(t, act)
+		then := probeActBranch(t, operation, "pinch")
+		then["required"] = []any{"target"}
+		act.InputSchema = document
+		if failure := checkActGestureSchema(act); failure == nil ||
+			failure.reason != "act_pinch_required_missing" {
+			t.Fatalf("failure = %v", failure)
+		}
+	})
+	t.Run("pinch direction condition widened", func(t *testing.T) {
+		act := actToolFrom(t, sourceCatalogTools(t))
+		document, operation := actOperationDocument(t, act)
+		then := probeActBranch(t, operation, "pinch")
+		probeActThenProperties(t, then)["direction"] = map[string]any{
+			"enum": []any{"expand", "contract", "down"},
+		}
+		act.InputSchema = document
+		if failure := checkActGestureSchema(act); failure == nil ||
+			failure.reason != "act_pinch_direction_condition_mismatch" {
+			t.Fatalf("failure = %v", failure)
+		}
+	})
+	t.Run("pinch amount condition widened", func(t *testing.T) {
+		act := actToolFrom(t, sourceCatalogTools(t))
+		document, operation := actOperationDocument(t, act)
+		then := probeActBranch(t, operation, "pinch")
+		probeActThenProperties(t, then)["amount"] = map[string]any{
+			"enum": []any{"small", "normal", "page"},
+		}
+		act.InputSchema = document
+		if failure := checkActGestureSchema(act); failure == nil ||
+			failure.reason != "act_pinch_amount_condition_mismatch" {
+			t.Fatalf("failure = %v", failure)
+		}
+	})
+	t.Run("pinch amount default changed", func(t *testing.T) {
+		act := actToolFrom(t, sourceCatalogTools(t))
+		document, operation := actOperationDocument(t, act)
+		then := probeActBranch(t, operation, "pinch")
+		amount := probeActThenProperties(t, then)["amount"].(map[string]any)
+		amount["default"] = "small"
+		act.InputSchema = document
+		if failure := checkActGestureSchema(act); failure == nil ||
+			failure.reason != "act_pinch_amount_condition_mismatch" {
+			t.Fatalf("failure = %v", failure)
+		}
+	})
+	t.Run("pinch target condition missing", func(t *testing.T) {
+		act := actToolFrom(t, sourceCatalogTools(t))
+		document, operation := actOperationDocument(t, act)
+		then := probeActBranch(t, operation, "pinch")
+		target := probeActThenProperties(t, then)["target"].(map[string]any)
+		target["required"] = []any{"x"}
+		act.InputSchema = document
+		if failure := checkActGestureSchema(act); failure == nil ||
+			failure.reason != "act_pinch_target_condition_mismatch" {
+			t.Fatalf("failure = %v", failure)
+		}
+	})
+	t.Run("pinch target ref not forbidden", func(t *testing.T) {
+		act := actToolFrom(t, sourceCatalogTools(t))
+		document, operation := actOperationDocument(t, act)
+		then := probeActBranch(t, operation, "pinch")
+		target := probeActThenProperties(t, then)["target"].(map[string]any)
+		delete(target, "not")
+		act.InputSchema = document
+		if failure := checkActGestureSchema(act); failure == nil ||
+			failure.reason != "act_pinch_target_condition_mismatch" {
+			t.Fatalf("failure = %v", failure)
+		}
+	})
+	t.Run("double_tap condition missing", func(t *testing.T) {
+		act := actToolFrom(t, sourceCatalogTools(t))
+		document, operation := actOperationDocument(t, act)
+		removeProbeActBranch(t, operation, "double_tap")
+		act.InputSchema = document
+		if failure := checkActGestureSchema(act); failure == nil ||
+			failure.reason != "act_double_tap_condition_missing" {
+			t.Fatalf("failure = %v", failure)
+		}
+	})
+	t.Run("double_tap target required missing", func(t *testing.T) {
+		act := actToolFrom(t, sourceCatalogTools(t))
+		document, operation := actOperationDocument(t, act)
+		then := probeActBranch(t, operation, "double_tap")
+		delete(then, "required")
+		act.InputSchema = document
+		if failure := checkActGestureSchema(act); failure == nil ||
+			failure.reason != "act_double_tap_required_missing" {
+			t.Fatalf("failure = %v", failure)
+		}
+	})
+	t.Run("double_tap target coordinates not required", func(t *testing.T) {
+		act := actToolFrom(t, sourceCatalogTools(t))
+		document, operation := actOperationDocument(t, act)
+		then := probeActBranch(t, operation, "double_tap")
+		target := probeActThenProperties(t, then)["target"].(map[string]any)
+		target["required"] = []any{"y"}
+		act.InputSchema = document
+		if failure := checkActGestureSchema(act); failure == nil ||
+			failure.reason != "act_double_tap_target_condition_mismatch" {
+			t.Fatalf("failure = %v", failure)
+		}
+	})
+	t.Run("double_tap target ref not forbidden", func(t *testing.T) {
+		act := actToolFrom(t, sourceCatalogTools(t))
+		document, operation := actOperationDocument(t, act)
+		then := probeActBranch(t, operation, "double_tap")
+		target := probeActThenProperties(t, then)["target"].(map[string]any)
+		delete(target, "not")
+		act.InputSchema = document
+		if failure := checkActGestureSchema(act); failure == nil ||
+			failure.reason != "act_double_tap_target_condition_mismatch" {
+			t.Fatalf("failure = %v", failure)
+		}
+	})
+	t.Run("double_tap direction not forbidden", func(t *testing.T) {
+		act := actToolFrom(t, sourceCatalogTools(t))
+		document, operation := actOperationDocument(t, act)
+		then := probeActBranch(t, operation, "double_tap")
+		probeActThenProperties(t, then)["direction"] = true
+		act.InputSchema = document
+		if failure := checkActGestureSchema(act); failure == nil ||
+			failure.reason != "act_double_tap_member_not_forbidden" {
+			t.Fatalf("failure = %v", failure)
+		}
+	})
+	t.Run("double_tap amount not forbidden", func(t *testing.T) {
+		act := actToolFrom(t, sourceCatalogTools(t))
+		document, operation := actOperationDocument(t, act)
+		then := probeActBranch(t, operation, "double_tap")
+		delete(probeActThenProperties(t, then), "amount")
+		act.InputSchema = document
+		if failure := checkActGestureSchema(act); failure == nil ||
+			failure.reason != "act_double_tap_member_not_forbidden" {
+			t.Fatalf("failure = %v", failure)
+		}
+	})
+}
+
+// actOperationDocument decodes the act schema into mutable generic JSON.
+func actOperationDocument(t *testing.T, act *sdk.Tool) (map[string]any, map[string]any) {
+	t.Helper()
+	encoded, err := json.Marshal(act.InputSchema)
+	if err != nil {
+		t.Fatalf("act schema: %v", err)
+	}
+	var document map[string]any
+	if err := json.Unmarshal(encoded, &document); err != nil {
+		t.Fatalf("act schema: %v", err)
+	}
+	properties, ok := document["properties"].(map[string]any)
+	if !ok {
+		t.Fatal("act properties missing")
+	}
+	operation, ok := properties["operation"].(map[string]any)
+	if !ok {
+		t.Fatal("act operation missing")
+	}
+	return document, operation
+}
+
+// probeActBranch returns the then subschema of one operation type condition.
+func probeActBranch(t *testing.T, operation map[string]any, actionType string) map[string]any {
+	t.Helper()
+	branches, ok := operation["allOf"].([]any)
+	if !ok {
+		t.Fatal("act operation allOf missing")
+	}
+	for _, raw := range branches {
+		branch, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		condition, _ := branch["if"].(map[string]any)
+		members, _ := condition["properties"].(map[string]any)
+		typeCondition, _ := members["type"].(map[string]any)
+		if typeCondition == nil || typeCondition["const"] != actionType {
+			continue
+		}
+		then, ok := branch["then"].(map[string]any)
+		if !ok {
+			t.Fatalf("%s branch has no then object", actionType)
+		}
+		return then
+	}
+	t.Fatalf("act operation has no %s condition", actionType)
+	return nil
+}
+
+// removeProbeActBranch deletes one operation type condition from allOf.
+func removeProbeActBranch(t *testing.T, operation map[string]any, actionType string) {
+	t.Helper()
+	branches, ok := operation["allOf"].([]any)
+	if !ok {
+		t.Fatal("act operation allOf missing")
+	}
+	for index, raw := range branches {
+		branch, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		condition, _ := branch["if"].(map[string]any)
+		members, _ := condition["properties"].(map[string]any)
+		typeCondition, _ := members["type"].(map[string]any)
+		if typeCondition != nil && typeCondition["const"] == actionType {
+			operation["allOf"] = append(branches[:index], branches[index+1:]...)
+			return
+		}
+	}
+	t.Fatalf("act operation has no %s condition", actionType)
+}
+
+// probeActThenProperties returns the properties object of one then subschema.
+func probeActThenProperties(t *testing.T, then map[string]any) map[string]any {
+	t.Helper()
+	properties, ok := then["properties"].(map[string]any)
+	if !ok {
+		t.Fatal("then properties missing")
+	}
+	return properties
+}
+
+// removeActEnumEntry removes one value from a declared operation enum.
+func removeActEnumEntry(t *testing.T, operation map[string]any, member, value string) {
+	t.Helper()
+	property := actOperationMember(t, operation, member)
+	enum, ok := property["enum"].([]any)
+	if !ok {
+		t.Fatalf("%s enum missing", member)
+	}
+	kept := make([]any, 0, len(enum))
+	for _, entry := range enum {
+		if entry != value {
+			kept = append(kept, entry)
+		}
+	}
+	property["enum"] = kept
+}
+
+// appendActEnumEntry appends one value to a declared operation enum.
+func appendActEnumEntry(t *testing.T, operation map[string]any, member, value string) {
+	t.Helper()
+	property := actOperationMember(t, operation, member)
+	enum, ok := property["enum"].([]any)
+	if !ok {
+		t.Fatalf("%s enum missing", member)
+	}
+	property["enum"] = append(enum, value)
+}
+
+// actOperationMember returns one mutable operation member schema.
+func actOperationMember(t *testing.T, operation map[string]any, member string) map[string]any {
+	t.Helper()
+	properties, ok := operation["properties"].(map[string]any)
+	if !ok {
+		t.Fatal("act operation properties missing")
+	}
+	property, ok := properties[member].(map[string]any)
+	if !ok {
+		t.Fatalf("act operation %s missing", member)
+	}
+	return property
+}
+
+// TestSchemaAcceptsJSONSubset proves the probe evaluator covers the conditional
+// keywords the act schema uses, including a boolean false property schema that
+// forbids a member.
+func TestSchemaAcceptsJSONSubset(t *testing.T) {
+	operation := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"type": map[string]any{"type": "string", "enum": []any{"scroll", "pinch", "double_tap"}},
+			"target": map[string]any{
+				"type":       "object",
+				"properties": map[string]any{"x": map[string]any{}},
+				"required":   []any{"x"},
+				"not":        map[string]any{"required": []any{"ref"}},
+			},
+			"amount": true,
+			"forbid": false,
+		},
+		"required":             []any{"type"},
+		"additionalProperties": false,
+		"allOf": []any{
+			map[string]any{
+				"if":   map[string]any{"properties": map[string]any{"type": map[string]any{"const": "pinch"}}},
+				"then": map[string]any{"required": []any{"target"}},
+			},
+		},
+	}
+	cases := []struct {
+		name     string
+		instance map[string]any
+		want     bool
+	}{
+		{"base", map[string]any{"type": "scroll"}, true},
+		{"unknown type", map[string]any{"type": "drag"}, false},
+		{"missing type", map[string]any{}, false},
+		{"condition requires target", map[string]any{"type": "pinch"}, false},
+		{"condition accepts target", map[string]any{"type": "pinch", "target": map[string]any{"x": 1}}, true},
+		{"nested required", map[string]any{"type": "pinch", "target": map[string]any{}}, false},
+		{"not forbids ref", map[string]any{"type": "pinch", "target": map[string]any{"x": 1, "ref": "n1"}}, false},
+		{"false property forbids", map[string]any{"type": "scroll", "forbid": 1}, false},
+		{"unknown member", map[string]any{"type": "scroll", "extra": 1}, false},
+	}
+	for _, tc := range cases {
+		if got := schemaAccepts(operation, tc.instance); got != tc.want {
+			t.Fatalf("%s: schemaAccepts = %t, want %t", tc.name, got, tc.want)
+		}
+	}
 }
 
 // TestCheckActKeySchema pins the key branch surface: the exact closed key enum

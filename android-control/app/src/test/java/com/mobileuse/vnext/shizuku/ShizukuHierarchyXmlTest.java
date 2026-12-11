@@ -5,9 +5,11 @@ import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.UndeclaredThrowableException;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 import javax.xml.parsers.DocumentBuilderFactory;
@@ -24,8 +26,13 @@ public final class ShizukuHierarchyXmlTest {
         dispatchesThroughProxy();
         rejectsClipboardRpc();
         parsesHierarchyQuery();
+        parsesWindowsTarget();
         classifiesControlledErrorCategories();
         cachesWindowMetadataPerFrame();
+        aggregatesDisplayReadings();
+        writesDisplayEvidence();
+        writesWindowEvidence();
+        writesWindowShortQueryJson();
     }
 
     private static void parsesHierarchyQuery() {
@@ -60,6 +67,240 @@ public final class ShizukuHierarchyXmlTest {
             check(ShizukuHierarchyXml.parseHierarchyTarget(target) == null,
                     "reject query: " + target);
         }
+    }
+
+    private static void parsesWindowsTarget() {
+        check(Integer.valueOf(0).equals(
+                ShizukuHierarchyXml.parseWindowsTarget("/windows?display=0")), "primary display");
+        check(Integer.valueOf(12).equals(
+                ShizukuHierarchyXml.parseWindowsTarget("/windows?display=12")), "target display");
+        check(Integer.valueOf(999999).equals(
+                ShizukuHierarchyXml.parseWindowsTarget("/windows?display=999999")),
+                "maximum display id");
+        String[] invalid = new String[] {
+                "/windows",
+                "/windows?",
+                "/windows?display",
+                "/windows?display=",
+                "/windows?=1",
+                "/windows?display=-1",
+                "/windows?display=1&display=2",
+                "/windows?display=1&compressed=1",
+                "/windows?display=1&",
+                "/windows?display=abc",
+                "/windows?display=1.5",
+                "/windows?display=1000000",
+                "/windows?display=0000000001",
+                "/hierarchy?display=1",
+                "/ping?display=1",
+                "/jsonrpc/0?display=1",
+        };
+        for (String target : invalid) {
+            check(ShizukuHierarchyXml.parseWindowsTarget(target) == null,
+                    "reject windows query: " + target);
+        }
+    }
+
+    private static void aggregatesDisplayReadings() {
+        ShizukuHierarchyEvidence.DisplayEvidence none =
+                new ShizukuHierarchyEvidence.DisplayEvidence(null, null);
+        check(!none.beforeOk() && !none.afterOk() && !none.conflict && none.confirmed() == null,
+                "two missing readings are unavailable, not a conflict");
+
+        ShizukuHierarchyEvidence.DisplayFacts base = facts(3, "virtual:abc", "Virtual", 720, 1280, 1);
+        ShizukuHierarchyEvidence.DisplayEvidence equal =
+                new ShizukuHierarchyEvidence.DisplayEvidence(base,
+                        facts(3, "virtual:abc", "Virtual", 720, 1280, 1));
+        ShizukuHierarchyEvidence.DisplayFacts confirmed = equal.confirmed();
+        check(equal.beforeOk() && equal.afterOk() && !equal.conflict, "matching readings confirm");
+        check(confirmed != null && confirmed.displayId == 3
+                && "virtual:abc".equals(confirmed.uniqueId)
+                && "Virtual".equals(confirmed.name)
+                && confirmed.width == 720 && confirmed.height == 1280
+                && confirmed.rotation == 1, "confirmed identity");
+
+        ShizukuHierarchyEvidence.DisplayEvidence firstMissing =
+                new ShizukuHierarchyEvidence.DisplayEvidence(null, base);
+        check(!firstMissing.beforeOk() && firstMissing.afterOk()
+                && !firstMissing.conflict && firstMissing.confirmed() == null,
+                "a missing first reading never confirms");
+        ShizukuHierarchyEvidence.DisplayEvidence lastMissing =
+                new ShizukuHierarchyEvidence.DisplayEvidence(base, null);
+        check(lastMissing.beforeOk() && !lastMissing.afterOk()
+                && !lastMissing.conflict && lastMissing.confirmed() == null,
+                "a missing second reading never confirms");
+
+        ShizukuHierarchyEvidence.DisplayFacts[] changed = new ShizukuHierarchyEvidence.DisplayFacts[] {
+                facts(4, "virtual:abc", "Virtual", 720, 1280, 1),
+                facts(3, "virtual:abd", "Virtual", 720, 1280, 1),
+                facts(3, "virtual:abc", "Other", 720, 1280, 1),
+                facts(3, "virtual:abc", "Virtual", 721, 1280, 1),
+                facts(3, "virtual:abc", "Virtual", 720, 1281, 1),
+                facts(3, "virtual:abc", "Virtual", 720, 1280, 0),
+        };
+        for (ShizukuHierarchyEvidence.DisplayFacts other : changed) {
+            ShizukuHierarchyEvidence.DisplayEvidence evidence =
+                    new ShizukuHierarchyEvidence.DisplayEvidence(base, other);
+            check(evidence.beforeOk() && evidence.afterOk() && evidence.conflict
+                    && evidence.confirmed() == null, "any identity difference is a conflict");
+        }
+
+        check(!new ShizukuHierarchyEvidence.DisplayEvidence(
+                facts(-1, "u", "n", 1, 1, 0), base).beforeOk(), "negative display id is missing");
+        check(!new ShizukuHierarchyEvidence.DisplayEvidence(
+                facts(3, "", "n", 1, 1, 0), base).beforeOk(), "empty unique id is missing");
+        check(!new ShizukuHierarchyEvidence.DisplayEvidence(
+                facts(3, null, "n", 1, 1, 0), base).beforeOk(), "null unique id is missing");
+        check(!new ShizukuHierarchyEvidence.DisplayEvidence(
+                facts(3, "u", null, 1, 1, 0), base).beforeOk(), "null name is missing");
+        check(!new ShizukuHierarchyEvidence.DisplayEvidence(
+                facts(3, "u", "n", 0, 1, 0), base).beforeOk(), "zero width is missing");
+        check(!new ShizukuHierarchyEvidence.DisplayEvidence(
+                facts(3, "u", "n", 1, -1, 0), base).beforeOk(), "negative height is missing");
+        check(!new ShizukuHierarchyEvidence.DisplayEvidence(
+                facts(3, "u", "n", 1, 1, -1), base).beforeOk(), "negative rotation is missing");
+    }
+
+    private static ShizukuHierarchyEvidence.DisplayFacts facts(int displayId, String uniqueId,
+            String name, int width, int height, int rotation) {
+        return new ShizukuHierarchyEvidence.DisplayFacts(
+                displayId, uniqueId, name, width, height, rotation);
+    }
+
+    private static void writesDisplayEvidence() throws Exception {
+        ShizukuHierarchyEvidence.DisplayFacts base = facts(3, "virtual:abc", "Virtual", 720, 1280, 1);
+
+        Element confirmed = dumpEvidence(
+                new ShizukuHierarchyEvidence.DisplayEvidence(base,
+                        facts(3, "virtual:abc", "Virtual", 720, 1280, 1)), null);
+        check("ok".equals(confirmed.getAttribute("display-before"))
+                && "ok".equals(confirmed.getAttribute("display-after")), "two ok readings");
+        check(!confirmed.hasAttribute("display-conflict"), "agreeing readings are not a conflict");
+        check("3".equals(confirmed.getAttribute("display-id"))
+                && "virtual:abc".equals(confirmed.getAttribute("display-unique-id"))
+                && "Virtual".equals(confirmed.getAttribute("display-name"))
+                && "720".equals(confirmed.getAttribute("display-width"))
+                && "1280".equals(confirmed.getAttribute("display-height"))
+                && "1".equals(confirmed.getAttribute("display-rotation")),
+                "confirmed display identity");
+        check("missing".equals(confirmed.getAttribute("window-list"))
+                && confirmed.getElementsByTagName("windows").getLength() == 0,
+                "no listing, no window evidence");
+
+        Element firstMissing = dumpEvidence(
+                new ShizukuHierarchyEvidence.DisplayEvidence(null, base), null);
+        check("missing".equals(firstMissing.getAttribute("display-before"))
+                && "ok".equals(firstMissing.getAttribute("display-after"))
+                && !firstMissing.hasAttribute("display-id")
+                && !firstMissing.hasAttribute("display-width")
+                && !firstMissing.hasAttribute("display-conflict"),
+                "missing first reading omits identity");
+
+        Element lastMissing = dumpEvidence(
+                new ShizukuHierarchyEvidence.DisplayEvidence(base, null), null);
+        check("ok".equals(lastMissing.getAttribute("display-before"))
+                && "missing".equals(lastMissing.getAttribute("display-after"))
+                && !lastMissing.hasAttribute("display-id")
+                && !lastMissing.hasAttribute("display-conflict"),
+                "missing second reading omits identity");
+
+        Element conflict = dumpEvidence(
+                new ShizukuHierarchyEvidence.DisplayEvidence(base,
+                        facts(3, "virtual:abc", "Virtual", 720, 1280, 0)), null);
+        check("ok".equals(conflict.getAttribute("display-before"))
+                && "ok".equals(conflict.getAttribute("display-after"))
+                && "true".equals(conflict.getAttribute("display-conflict"))
+                && !conflict.hasAttribute("display-id")
+                && !conflict.hasAttribute("display-unique-id")
+                && !conflict.hasAttribute("display-name")
+                && !conflict.hasAttribute("display-width")
+                && !conflict.hasAttribute("display-height")
+                && !conflict.hasAttribute("display-rotation"),
+                "a conflicting pair keeps both phase marks and omits the identity");
+    }
+
+    private static void writesWindowEvidence() throws Exception {
+        check(ShizukuHierarchyEvidence.MAX_WINDOWS == 128, "window evidence bound is 128");
+        ShizukuHierarchyEvidence.WindowRecord first = new ShizukuHierarchyEvidence.WindowRecord(
+                12, 1, 2100, "com.example.app", new int[] {0, 0, 720, 1280},
+                new int[] {0, 100, 720, 1280}, true);
+        ShizukuHierarchyEvidence.WindowRecord second = new ShizukuHierarchyEvidence.WindowRecord(
+                15, 2, 5, "", new int[] {0, 0, 10, 20}, new int[] {1, 2, 11, 21}, false);
+        Element hierarchy = dumpEvidence(
+                new ShizukuHierarchyEvidence.DisplayEvidence(
+                        facts(3, "virtual:abc", "Virtual", 720, 1280, 1),
+                        facts(3, "virtual:abc", "Virtual", 720, 1280, 1)),
+                Arrays.asList(first, second));
+        check("ok".equals(hierarchy.getAttribute("window-list")), "listing obtained");
+        Element windows = (Element) hierarchy.getFirstChild();
+        check(windows != null && "windows".equals(windows.getTagName()),
+                "windows is the first child of hierarchy");
+        NodeList entries = windows.getElementsByTagName("window");
+        check(entries.getLength() == 2, "one window element per record");
+        Element one = (Element) entries.item(0);
+        check("12".equals(one.getAttribute("id")) && "1".equals(one.getAttribute("type"))
+                && "2100".equals(one.getAttribute("layer"))
+                && "com.example.app".equals(one.getAttribute("package"))
+                && "[0,0][720,1280]".equals(one.getAttribute("bounds"))
+                && "[0,100][720,1280]".equals(one.getAttribute("touchable"))
+                && "true".equals(one.getAttribute("rect")), "full window record");
+        Element two = (Element) entries.item(1);
+        check("15".equals(two.getAttribute("id")) && "false".equals(two.getAttribute("rect"))
+                && two.hasAttribute("package") && two.getAttribute("package").isEmpty(),
+                "unreachable root keeps geometry with an empty package");
+        check(one.getElementsByTagName("node").getLength() == 0,
+                "windows carry no node children");
+
+        Element escaped = dumpEvidence(null, Collections.singletonList(
+                new ShizukuHierarchyEvidence.WindowRecord(7, 3, 0, "p&<>\"\u0000x",
+                        new int[] {0, 0, 1, 1}, null, true)));
+        Element entry = (Element) escaped.getElementsByTagName("window").item(0);
+        check("p&<>\".x".equals(entry.getAttribute("package")),
+                "window package is escaped and NULL-sanitized");
+        check("[0,0][1,1]".equals(entry.getAttribute("touchable")),
+                "missing touchable region falls back to bounds");
+
+        List<ShizukuHierarchyEvidence.WindowRecord> many = new ArrayList<>();
+        for (int i = 0; i < ShizukuHierarchyEvidence.MAX_WINDOWS + 1; i++) {
+            many.add(new ShizukuHierarchyEvidence.WindowRecord(
+                    i, 1, 1, "", new int[] {0, 0, 1, 1}, null, true));
+        }
+        Element bounded = dumpEvidence(null, many);
+        check(bounded.getElementsByTagName("window").getLength()
+                == ShizukuHierarchyEvidence.MAX_WINDOWS, "window evidence is bounded");
+    }
+
+    private static void writesWindowShortQueryJson() {
+        ShizukuHierarchyEvidence.WindowRecord first = new ShizukuHierarchyEvidence.WindowRecord(
+                12, 1, 2100, "com.example.app", new int[] {0, 0, 720, 1280},
+                new int[] {0, 100, 720, 1280}, true);
+        ShizukuHierarchyEvidence.WindowRecord second = new ShizukuHierarchyEvidence.WindowRecord(
+                15, 2, 5, "p\"q\\r\ns\u0000", new int[] {1, 2, 3, 4}, null, false);
+        String json = ShizukuHierarchyEvidence.windowsJson(4, Arrays.asList(first, second));
+        check(json.equals("{\"display_id\":4,\"windows\":["
+                + "{\"id\":12,\"type\":1,\"layer\":2100,\"package\":\"com.example.app\","
+                + "\"bounds\":[0,0,720,1280],\"touchable\":[0,100,720,1280],\"rect\":true},"
+                + "{\"id\":15,\"type\":2,\"layer\":5,\"package\":\"p\\\"q\\\\r\\ns.\","
+                + "\"bounds\":[1,2,3,4],\"touchable\":[1,2,3,4],\"rect\":false}]}"),
+                "compact window JSON");
+        check("{\"display_id\":0,\"windows\":[]}".equals(ShizukuHierarchyEvidence.windowsJson(0,
+                Collections.<ShizukuHierarchyEvidence.WindowRecord>emptyList())),
+                "empty window JSON");
+
+        List<ShizukuHierarchyEvidence.WindowRecord> many = new ArrayList<>();
+        for (int i = 0; i < ShizukuHierarchyEvidence.MAX_WINDOWS + 1; i++) {
+            many.add(new ShizukuHierarchyEvidence.WindowRecord(
+                    i, 1, 1, "", new int[] {0, 0, 1, 1}, null, true));
+        }
+        String bounded = ShizukuHierarchyEvidence.windowsJson(1, many);
+        check(bounded.split("\\{\"id\":", -1).length - 1
+                == ShizukuHierarchyEvidence.MAX_WINDOWS, "window JSON is bounded");
+
+        String unicode = ShizukuHierarchyEvidence.windowsJson(0, Collections.singletonList(
+                new ShizukuHierarchyEvidence.WindowRecord(
+                        1, 1, 0, "🌸x\uD800", new int[4], null, true)));
+        check(unicode.contains("\"package\":\"🌸x.\""),
+                "non-BMP survives and a lone surrogate is sanitized");
     }
 
     private static void classifiesControlledErrorCategories() {
@@ -155,12 +396,21 @@ public final class ShizukuHierarchyXmlTest {
         root.attrs.hasHint = true;
         root.attrs.drawingOrder = 0;
         root.attrs.displayId = 7;
+        root.attrs.windowId = Integer.valueOf(12);
         Node secondRoot = new Node(true, true);
 
         String xml = ShizukuHierarchyXml.dumpHierarchy(1, 35, 45, 1,
                 Arrays.asList(root, null, secondRoot), ADAPTER);
         Element hierarchy = parse(xml);
         check("1".equals(hierarchy.getAttribute("rotation")), "rotation");
+        check("missing".equals(hierarchy.getAttribute("display-before"))
+                && "missing".equals(hierarchy.getAttribute("display-after"))
+                && "missing".equals(hierarchy.getAttribute("window-list")),
+                "legacy dump claims no display or window evidence");
+        check(!hierarchy.hasAttribute("display-id")
+                && !hierarchy.hasAttribute("display-conflict"), "legacy dump has no identity");
+        check(hierarchy.getElementsByTagName("windows").getLength() == 0,
+                "legacy dump emits no window list");
         NodeList nodes = hierarchy.getElementsByTagName("node");
         check(nodes.getLength() == 3, "hidden and null children omitted");
         Element first = (Element) nodes.item(0);
@@ -173,13 +423,22 @@ public final class ShizukuHierarchyXmlTest {
                 && "true".equals(child.getAttribute("editable")), "explicit editable flags");
         check("2.5".equals(child.getAttribute("text")), "RangeInfo takes precedence over text");
         check("[2,3][30,45]".equals(first.getAttribute("bounds")), "display then window clipping");
+        check("[-5,-5][40,50]".equals(first.getAttribute("screen-bounds")),
+                "screen-bounds keeps the pre-clip raw bounds");
+        check("[0,0][10,10]".equals(child.getAttribute("screen-bounds")),
+                "screen-bounds equals clipped bounds when nothing was clipped");
+        check("[0,0][10,10]".equals(child.getAttribute("bounds")), "child bounds stay clipped");
         check("7".equals(first.getAttribute("display-id"))
                 && "0".equals(first.getAttribute("drawing-order")), "optional numeric attributes");
+        check("12".equals(first.getAttribute("window-id")), "node window id");
+        check(!child.hasAttribute("window-id"), "unknown node window id is omitted");
         for (String attr : Arrays.asList("text", "resource-id", "class", "package", "content-desc", "hint")) {
             check(first.hasAttribute(attr) && first.getAttribute(attr).isEmpty(), "empty " + attr);
         }
         check(!second.hasAttribute("hint") && !second.hasAttribute("drawing-order")
-                && !second.hasAttribute("display-id"), "unsupported optional attributes are omitted");
+                && !second.hasAttribute("display-id"),
+                "unsupported optional attributes are omitted");
+        check(!second.hasAttribute("window-id"), "second root has no window id");
         check(xml.contains("/></node><node") && xml.endsWith("/></hierarchy>"), "leaf closure");
         check(visible.recycled == 1 && hidden.recycled == 1 && root.recycled == 0
                 && secondRoot.recycled == 0, "all obtained children are recycled and roots remain caller-owned");
@@ -192,7 +451,9 @@ public final class ShizukuHierarchyXmlTest {
         check(root.childReads == 3 && visible.recycled == 1, "zero depth does not obtain children");
         String empty = ShizukuHierarchyXml.dumpHierarchy(0, 20, 20, 0,
                 Collections.singletonList(null), ADAPTER);
-        check(empty.endsWith("<hierarchy rotation=\"0\"></hierarchy>"), "empty hierarchy");
+        check(empty.endsWith("<hierarchy rotation=\"0\" display-before=\"missing\""
+                + " display-after=\"missing\" window-list=\"missing\"></hierarchy>"),
+                "empty hierarchy");
     }
 
     private static void preservesUnicodeAndAttributeWhitespace() throws Exception {
@@ -380,6 +641,13 @@ public final class ShizukuHierarchyXmlTest {
     private static String dump(Node root, int maxDepth) {
         return ShizukuHierarchyXml.dumpHierarchy(0, 100, 100, maxDepth,
                 Collections.singletonList(root), ADAPTER);
+    }
+
+    private static Element dumpEvidence(ShizukuHierarchyEvidence.DisplayEvidence evidence,
+            List<ShizukuHierarchyEvidence.WindowRecord> windows) throws Exception {
+        Node root = new Node(true, true);
+        return parse(ShizukuHierarchyXml.dumpHierarchy(0, 100, 100, 10,
+                Collections.singletonList(root), ADAPTER, evidence, windows));
     }
 
     private static Element parse(String xml) throws Exception {

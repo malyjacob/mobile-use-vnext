@@ -380,6 +380,7 @@ func (e *Engine) acquireWorkBudget(op *operationState, kind string, shellBudget 
 		OperationID: op.ID, Agent: op.Agent, Kind: kind, Phase: "admitted",
 		Start: start, Deadline: start.Add(timeout), Ctx: ctx, Cancel: cancel, Projector: e.projector,
 		Activity: op.Activity, SettleAction: op.SettleAction,
+		InputGeneration: e.app.InputGeneration,
 	}
 	op.EnteredWork = true
 	if kind == WorkShell {

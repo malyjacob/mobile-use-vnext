@@ -17,9 +17,14 @@ const maxHierarchyDepth = 50
 // maxHierarchyNodes bounds one parse so a malformed dump cannot exhaust memory.
 const maxHierarchyNodes = 20000
 
+// maxWindowFacts bounds one frame's window list. One more window marks the
+// list as overflowed instead of being silently truncated.
+const maxWindowFacts = 64
+
 // xmlElement is one decoded hierarchy element. Attribute presence is kept
 // because a missing attribute must not be turned into a known default.
 type xmlElement struct {
+	name     string
 	attrs    map[string]string
 	children []*xmlElement
 }
@@ -44,7 +49,7 @@ func parseHierarchyXML(data []byte) (*xmlElement, error) {
 		}
 		switch typed := token.(type) {
 		case xml.StartElement:
-			element := &xmlElement{attrs: make(map[string]string, len(typed.Attr))}
+			element := &xmlElement{name: typed.Name.Local, attrs: make(map[string]string, len(typed.Attr))}
 			for _, attr := range typed.Attr {
 				element.attrs[attr.Name.Local] = attr.Value
 			}
@@ -93,44 +98,169 @@ func parseHierarchyXML(data []byte) (*xmlElement, error) {
 // the top-level display root itself is not on the target display, that root is
 // the first kept node in source order.
 func parseHierarchy(data []byte, targetDisplay, width, height int) ([]device.RawNode, int, error) {
-	if targetDisplay < 0 {
-		return nil, -1, newErr(CodeInvalidArgs, "invalid display id", nil)
-	}
-	if width <= 0 || height <= 0 {
-		return nil, -1, newErr(CodeInvalidArgs, "invalid display size", nil)
-	}
-	root, err := parseHierarchyXML(data)
+	frame, err := parseHierarchyFrame(data, targetDisplay, width, height)
 	if err != nil {
 		return nil, -1, err
 	}
+	return frame.nodes, frame.root, nil
+}
+
+// hierarchyFrame is one parsed target-display dump together with the private
+// evidence that the same frame carried. The legacy node-only helper above
+// drops the evidence for callers that only need the tree.
+type hierarchyFrame struct {
+	nodes           []device.RawNode
+	root            int
+	windows         []device.WindowFact
+	windowKnown     bool
+	windowFull      bool
+	windowMalformed bool
+	evidence        device.DisplayEvidence
+}
+
+// parseHierarchyFrame filters one dump to a single logical display and reads
+// the private display and window evidence emitted by the managed wrapper.
+func parseHierarchyFrame(data []byte, targetDisplay, width, height int) (*hierarchyFrame, error) {
+	if targetDisplay < 0 {
+		return nil, newErr(CodeInvalidArgs, "invalid display id", nil)
+	}
+	if width <= 0 || height <= 0 {
+		return nil, newErr(CodeInvalidArgs, "invalid display size", nil)
+	}
+	root, err := parseHierarchyXML(data)
+	if err != nil {
+		return nil, err
+	}
+	frame := &hierarchyFrame{root: -1}
 	builder := &hierarchyBuilder{
 		target: strconv.Itoa(targetDisplay),
 		bounds: device.Rect{Left: 0, Top: 0, Right: width, Bottom: height},
 	}
 	var top []*xmlElement
-	if rootElementName(data) == "hierarchy" {
-		top = root.children
+	if root.name == "hierarchy" {
+		frame.evidence, frame.windows, frame.windowKnown, frame.windowFull,
+			frame.windowMalformed = parseFrameMetadata(root)
+		for _, element := range root.children {
+			switch element.name {
+			case "windows", "display":
+				// Metadata elements are not part of the node tree.
+			default:
+				top = append(top, element)
+			}
+		}
 	} else {
 		top = []*xmlElement{root}
 	}
 	inherited := hierarchyBinding{display: "", parent: -1}
 	for _, element := range top {
 		if err := builder.visit(element, inherited, 0); err != nil {
-			return nil, -1, err
+			return nil, err
 		}
 	}
 	if len(builder.nodes) == 0 {
 		// A successfully parsed dump may legitimately contain no window on the
 		// target display (a fresh virtual display has no app task). The caller
 		// represents that as a synthetic empty root, not as a failed tree.
-		return nil, -1, nil
+		frame.nodes = nil
+		return frame, nil
 	}
 	linkChildren(builder.nodes)
 	rootIndex := builder.keptRoot
 	if rootIndex < 0 {
 		rootIndex = 0
 	}
-	return builder.nodes, rootIndex, nil
+	frame.nodes, frame.root = builder.nodes, rootIndex
+	return frame, nil
+}
+
+// parseFrameMetadata reads the private display and window evidence from the
+// hierarchy root. Missing attributes stay missing: an absent reading is never
+// turned into a known default.
+func parseFrameMetadata(root *xmlElement) (
+	device.DisplayEvidence, []device.WindowFact, bool, bool, bool,
+) {
+	if root == nil {
+		return device.DisplayEvidence{}, nil, false, false, false
+	}
+	var evidence device.DisplayEvidence
+	evidence.Before = displayFactFromAttrs(root.attrs, "display-before")
+	evidence.After = displayFactFromAttrs(root.attrs, "display-after")
+	evidence.Conflict = root.attrs["display-conflict"] == "true"
+	known := root.attrs["window-list"] == "ok"
+	var windows []device.WindowFact
+	full := false
+	malformed := false
+	for _, child := range root.children {
+		if child.name != "windows" {
+			continue
+		}
+		for _, entry := range child.children {
+			if entry.name != "window" {
+				continue
+			}
+			if len(windows) >= maxWindowFacts {
+				full = true
+				break
+			}
+			fact, ok := windowFactFromAttrs(entry.attrs)
+			if !ok {
+				malformed = true
+				continue
+			}
+			windows = append(windows, fact)
+		}
+	}
+	return evidence, windows, known, full, malformed
+}
+
+// displayFactFromAttrs reads one IDisplayManager reading. The phase attribute
+// is "ok" only when every identity member was emitted.
+func displayFactFromAttrs(attrs map[string]string, phase string) device.DisplayFact {
+	if attrs[phase] != "ok" {
+		return device.DisplayFact{}
+	}
+	id, idOK := strictIntAttr(attrs["display-id"])
+	width, widthOK := strictIntAttr(attrs["display-width"])
+	height, heightOK := strictIntAttr(attrs["display-height"])
+	rotation, rotationOK := strictIntAttr(attrs["display-rotation"])
+	unique, uniqueOK := attrs["display-unique-id"]
+	name, nameOK := attrs["display-name"]
+	if !idOK || !widthOK || !heightOK || !rotationOK || !uniqueOK || !nameOK ||
+		unique == "" || name == "" || width <= 0 || height <= 0 || id < 0 || rotation < 0 {
+		return device.DisplayFact{}
+	}
+	return device.DisplayFact{
+		Present: true, LogicalID: id, UniqueID: unique, Name: name,
+		Width: width, Height: height, Rotation: rotation,
+	}
+}
+
+// windowFactFromAttrs reads one <window> record. A record without valid
+// geometry is not one window fact.
+func windowFactFromAttrs(attrs map[string]string) (device.WindowFact, bool) {
+	id, idOK := strictIntAttr(attrs["id"])
+	kind, kindOK := strictIntAttr(attrs["type"])
+	layer, layerOK := strictIntAttr(attrs["layer"])
+	bounds, boundsOK := parseBounds(attrs["bounds"])
+	if !idOK || !kindOK || !layerOK || !boundsOK || id < 0 {
+		return device.WindowFact{}, false
+	}
+	touchable, touchableOK := parseBounds(attrs["touchable"])
+	if !touchableOK {
+		touchable = bounds
+	}
+	return device.WindowFact{
+		ID: id, Type: kind, Layer: layer, Package: attrs["package"],
+		Bounds: bounds, Touchable: touchable, SingleRect: attrs["rect"] == "true",
+	}, true
+}
+
+func strictIntAttr(raw string) (int, bool) {
+	if raw == "" {
+		return 0, false
+	}
+	value, err := strconv.Atoi(raw)
+	return value, err == nil
 }
 
 // rootElementName returns the first start element's local name ("" on error).
@@ -151,8 +281,10 @@ func rootElementName(data []byte) string {
 
 // hierarchyBinding is the inherited display binding for a subtree.
 type hierarchyBinding struct {
-	display string
-	parent  int
+	display   string
+	parent    int
+	windowID  int
+	hasWindow bool
 }
 
 type hierarchyBuilder struct {
@@ -170,6 +302,15 @@ func (b *hierarchyBuilder) visit(element *xmlElement, inherited hierarchyBinding
 	}
 	display := inherited.display
 	parent := inherited.parent
+	windowID, hasWindow := inherited.windowID, inherited.hasWindow
+	invalidWindow := false
+	if ownWindow, ok := element.attrs["window-id"]; ok {
+		if parsed, err := strconv.Atoi(ownWindow); err == nil && parsed >= 0 {
+			windowID, hasWindow = parsed, true
+		} else {
+			invalidWindow = true
+		}
+	}
 	if own, ok := element.attrs["display-id"]; ok {
 		display = own
 		if own != inherited.display {
@@ -181,7 +322,7 @@ func (b *hierarchyBuilder) visit(element *xmlElement, inherited hierarchyBinding
 		}
 	}
 	if display == b.target {
-		node, err := b.convert(element, parent)
+		node, err := b.convert(element, parent, windowID, hasWindow, invalidWindow)
 		if err != nil {
 			return err
 		}
@@ -199,7 +340,7 @@ func (b *hierarchyBuilder) visit(element *xmlElement, inherited hierarchyBinding
 		}
 		parent = index
 	}
-	next := hierarchyBinding{display: display, parent: parent}
+	next := hierarchyBinding{display: display, parent: parent, windowID: windowID, hasWindow: hasWindow}
 	for _, child := range element.children {
 		if err := b.visit(child, next, depth+1); err != nil {
 			return err
@@ -209,7 +350,9 @@ func (b *hierarchyBuilder) visit(element *xmlElement, inherited hierarchyBinding
 }
 
 // convert builds one raw node from its element attributes.
-func (b *hierarchyBuilder) convert(element *xmlElement, parent int) (device.RawNode, error) {
+func (b *hierarchyBuilder) convert(element *xmlElement, parent, windowID int,
+	hasWindow, invalidWindow bool,
+) (device.RawNode, error) {
 	node := device.RawNode{Parent: parent, DisplayID: displayIDOf(b.target)}
 	node.Text, node.TextSet = element.attrs["text"]
 	node.Description, node.DescSet = element.attrs["content-desc"]
@@ -233,9 +376,15 @@ func (b *hierarchyBuilder) convert(element *xmlElement, parent int) (device.RawN
 		node.Editable = strings.HasSuffix(node.ClassName, "EditText")
 	}
 
+	node.Truncated = element.attrs["truncated"] == "true"
+	node.EvidenceInvalid = invalidWindow
 	raw, ok := parseBounds(element.attrs["bounds"])
 	if !ok {
 		// Invalid or absent bounds are off-screen evidence; nothing is fabricated.
+		// A subtree whose own bounds are unusable cannot prove a canvas.
+		if len(element.children) > 0 {
+			node.EvidenceInvalid = true
+		}
 		return node, nil
 	}
 	node.RawBounds = raw
@@ -244,6 +393,14 @@ func (b *hierarchyBuilder) convert(element *xmlElement, parent int) (device.RawN
 		node.Bounds = clipped
 	}
 	node.Visible = element.attrs["visible-to-user"] != "false" && !clipped.Empty()
+	if screen, screenOK := parseBounds(element.attrs["screen-bounds"]); screenOK {
+		node.ScreenBounds = screen
+		node.HasScreenBounds = true
+	}
+	if hasWindow {
+		node.WindowID = windowID
+		node.HasWindowID = true
+	}
 	return node, nil
 }
 

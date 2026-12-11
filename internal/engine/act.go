@@ -106,8 +106,14 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 	var scroll *scrollPlan
 	var tap *tapPlan
 	var submit *textSubmitPlan
+	var gesture *gesturePlan
 	if staticErr == nil {
-		point, scroll, tap, submit, staticErr = staticActContentCheckWithTap(staticObs, &operation)
+		switch operation.Type {
+		case gestureKindDoubleTap, gestureKindPinch:
+			gesture, staticErr = planStaticGesture(staticObs, &operation)
+		default:
+			point, scroll, tap, submit, staticErr = staticActContentCheckWithTap(staticObs, &operation)
+		}
 	}
 	if staticErr != nil {
 		e.logActPoint(op.ID, point, false, 0)
@@ -170,6 +176,7 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 	var fresh *device.Capture
 	var tapFrame *tapFrame
 	var frame *scrollFrame
+	var gestureFrame *gestureFrame
 	var revalidateErr *protocol.APIError
 	var autoRecovery *protocol.AutoRecoveryView
 	var attempted []string
@@ -179,7 +186,9 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 			revalidateErr = stoppedActRevalidation()
 			break
 		}
-		if scroll != nil {
+		if gesture != nil {
+			fresh, gestureFrame, revalidateErr = e.revalidateGestureTarget(work, obs, gesture, attempt)
+		} else if scroll != nil {
 			fresh, frame, revalidateErr = e.revalidateScrollTarget(work, obs, scroll, attempt)
 		} else {
 			var proofTook time.Duration
@@ -234,7 +243,7 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 			break
 		}
 		// The next attempt owns every result, including a capture failure.
-		fresh, tapFrame, frame = nil, nil, nil
+		fresh, tapFrame, frame, gestureFrame = nil, nil, nil, nil
 	}
 
 	if !e.actRevalidationAuthorized(work, op, obs) {
@@ -288,6 +297,8 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 	var dispatchErr *protocol.APIError
 	var partialCapture *device.Capture
 	switch {
+	case gesture != nil:
+		outcome, dispatchErr = e.dispatchGesture(work, gestureFrame)
 	case scroll != nil:
 		outcome, dispatchErr = e.dispatchScroll(work, frame)
 		if outcome == OutcomeExecuted {
@@ -438,6 +449,15 @@ func (e *Engine) addSessionIfEnded(result *protocol.Result) {
 // staticActCheckLocked validates the operation against the immutable observation
 // content. It performs no claim and no device I/O.
 func (e *Engine) staticActCheckLocked(agent, observationID string, operation *protocol.Operation, now time.Time) *protocol.APIError {
+	if operation != nil &&
+		(operation.Type == gestureKindDoubleTap || operation.Type == gestureKindPinch) &&
+		e.app.InputGeneration == "" {
+		// The App must report its local input generation before any coordinate
+		// gesture can be admitted. A missing value makes the device evidence
+		// unavailable without touching the observation.
+		return protocol.NewError(503, protocol.CodeDeviceUnavailable,
+			"手势输入代次不可用，本次未派发")
+	}
 	session := e.session
 	if session == nil || session.State != SessionActive {
 		return protocol.NewError(409, protocol.CodeSessionEnded, "原会话已结束")

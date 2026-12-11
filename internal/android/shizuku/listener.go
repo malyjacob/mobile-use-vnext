@@ -687,7 +687,7 @@ func validateRequest(req Request, payload io.Reader) error {
 func requiresInlineCommand(kind string) bool {
 	switch kind {
 	case KindCheckForceStop, KindShellStart, KindShellInspect,
-		KindShellReadOutput, KindShellTerminate, KindShellRemove:
+		KindShellReadOutput, KindShellTerminate, KindShellRemove, KindGesture:
 		return true
 	}
 	return false
@@ -713,6 +713,8 @@ func timeoutLimit(kind string) int {
 		return maxStartMS
 	case KindPrepareDisplay:
 		return maxPrepareDisplayMS
+	case KindGesture:
+		return maxGestureMS
 	default:
 		return maxCommandMS
 	}

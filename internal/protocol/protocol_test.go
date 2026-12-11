@@ -1041,3 +1041,41 @@ func TestDecodeAppSyncUTCOffsetPresence(t *testing.T) {
 		}
 	}
 }
+
+// TestDecodeAppSyncInputGenerationPresence pins the optional gesture input
+// generation: an omitted member reports nothing, a supplied non-empty string
+// records presence, and null, an empty string or a non-string value rejects the
+// whole beat.
+func TestDecodeAppSyncInputGenerationPresence(t *testing.T) {
+	req, apiErr := DecodeAppSync([]byte(`{}`))
+	if apiErr != nil || req.HasInputGeneration || req.InputGeneration != "" {
+		t.Fatalf("omitted input_generation = %+v %v", req, apiErr)
+	}
+	for _, tc := range []struct {
+		body   string
+		want   string
+		has    bool
+		reject bool
+	}{
+		{`{"input_generation":"6f2c1a53-2fb0-4d4d-9c43-1c1d0a2a3b4c"}`, "6f2c1a53-2fb0-4d4d-9c43-1c1d0a2a3b4c", true, false},
+		{`{"input_generation":"gen-1"}`, "gen-1", true, false},
+		{`{"input_generation":null}`, "", false, true},
+		{`{"input_generation":""}`, "", false, true},
+		{`{"input_generation":7}`, "", false, true},
+		{`{"input_generation":true}`, "", false, true},
+		{`{"input_generation":"a","input_generation":"b"}`, "", false, true},
+		{`{"INPUT_GENERATION":"a"}`, "", false, true},
+		{`{"input_generation":"a","extra":true}`, "", false, true},
+	} {
+		req, apiErr := DecodeAppSync([]byte(tc.body))
+		if tc.reject {
+			if apiErr == nil || req != nil {
+				t.Fatalf("%s admitted: %+v", tc.body, req)
+			}
+			continue
+		}
+		if apiErr != nil || req.HasInputGeneration != tc.has || req.InputGeneration != tc.want {
+			t.Fatalf("%s = %+v %v", tc.body, req, apiErr)
+		}
+	}
+}

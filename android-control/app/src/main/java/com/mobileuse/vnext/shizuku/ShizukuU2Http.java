@@ -282,7 +282,8 @@ final class ShizukuU2Http {
     }
 
     private static boolean isKnownPath(String path) {
-        return "/ping".equals(path) || "/hierarchy".equals(path) || "/jsonrpc/0".equals(path);
+        return "/ping".equals(path) || "/hierarchy".equals(path)
+                || "/windows".equals(path) || "/jsonrpc/0".equals(path);
     }
 
     private static boolean connectionClosed(Map<String, String> headers) {

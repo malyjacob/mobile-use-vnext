@@ -2,7 +2,7 @@
 
 `eval/` 提供面向真实大模型的 **全虚拟屏端到端（E2E）基准套件**，基于官方 [Inspect AI](https://inspect.aisi.org.uk/)（`inspect-ai==0.3.295`、`mcp==2.3.0`，Python `>=3.13,<3.14`）与 5 款固定版本开源 Android 应用，经由 ADB 端口转发接入手机端 Streamable HTTP MCP 服务（`127.0.0.1:18883/mcp`）。
 
-套件在**主机侧**独立运行，不改动手机端 `device-service`、`device-mcp`、控制 App（`com.mobileuse.vnext`）或接口契约（发行版本 `0.66.0`、契约号 `50`）。全部 15 道任务严格在虚拟屏模式（`mode=virtual`）下执行，使用程序可判定的硬 Oracle 判分，并从 `.eval` 会话日志聚合白名单过程指标。
+套件在**主机侧**独立运行，不改动手机端 `device-service`、`device-mcp`、控制 App（`com.mobileuse.vnext`）或接口契约（发行版本 `0.67.0`、契约号 `51`）。全部 15 道任务严格在虚拟屏模式（`mode=virtual`）下执行，使用程序可判定的硬 Oracle 判分，并从 `.eval` 会话日志聚合白名单过程指标。
 
 > - **服务安装、端口转发与健康检查**：见 **[运行手册](runbook.md)**；
 > - **MCP / HTTP 接入、结果模式与错误恢复**：见 **[Agent 接入指南](integration.md)** 与 **[MCP 入口](mcp.md)**；
@@ -317,6 +317,7 @@ $env:MOBILE_USE_MCP_TOKEN = "<控制 App 接入密钥>"
 ### 9.2 能力边界
 
 - 仅覆盖主机侧通过 Inspect AI 驱动的 `mode=virtual` 流量，不衡量手机端本地 MCP 客户端（如 RikkaHub）的日常用机调用分布。
-- 不支持主屏共享（`mode=primary`）、双指缩放手势或需要登录/风控验证的商业应用。
+- 不支持主屏共享（`mode=primary`）或需要登录/风控验证的商业应用。
+- **题集覆盖边界**：基准套件的 15 道任务不包含双击或双指缩放任务，`act` 的 `double_tap` 与 `pinch` 不在套件评分范围内。
 - Fossify Calendar 在非 Root 环境下不暴露外部可直写 ContentProvider，且刻意禁用系统日历权限，因此 `.ics` 种子导入与列表回读通过独立受控虚拟屏会话完成。
 - 大模型自身采样存在随机波动；横向对照时建议固定模型温度（若模型支持）或对同一配置多次重复运行取统计趋势。
