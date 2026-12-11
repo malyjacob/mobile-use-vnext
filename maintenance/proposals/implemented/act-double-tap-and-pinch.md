@@ -1,8 +1,10 @@
 # 提案：为 act 增加坐标双击和双指缩放
 
-状态：提案，未实现。
+状态：已实现。
 
 基线提交：`a8fff1d2e1c9165b7eab348497f69b02f100ce84`（分支 `master`，2026-12-11）。
+
+实现提交：`34320dacace67abb2bedfb7ee9e821849ca3c822`（分支 `master`，2026-12-11）。
 
 适用范围：HTTP、Go 客户端与手机 HTTP MCP 的 `act`，主屏与虚拟屏上的图像、地图等触屏场景。
 
@@ -12,7 +14,7 @@
 
 本文引用的函数、行号和现行默认值以该提交为准。实现前按届时的 `HEAD` 重验请求分支、窗口与显示事实、桥派发门和发布版本源。
 
-上一版草案以动作后连拍的 `0.65.0 / 49 / 68` 为起点。其后 `412a20d` 已将正则查询随 `0.66.0 / 50 / 69` 发行。本提案从这个已发布的接口和工具目录继续扩展。发布探针对比目录时，应能同时发现现行 `wait_for.query_mode` 和拟新增的两个动作。 [正则查询归档 §11](implemented/wait-for-regex-query.md#L431) · [发布验证记录](../verification/wait-for-regex-query.md#L97) · [版本源](../../release/versions.json)
+上一版草案以动作后连拍的 `0.65.0 / 49 / 68` 为起点。其后 `412a20d` 已将正则查询随 `0.66.0 / 50 / 69` 发行。本提案从这个已发布的接口和工具目录继续扩展。发布探针对比目录时，应能同时发现现行 `wait_for.query_mode` 和拟新增的两个动作。 [正则查询归档 §11](wait-for-regex-query.md#L431) · [发布验证记录](../../verification/wait-for-regex-query.md#L97) · [版本源](../../../release/versions.json)
 
 ## 0. 摘要
 
@@ -22,24 +24,24 @@
 
 ### 1.1 现象与代价
 
-看图有双击放大场景，地图有双指张开和收拢场景。当前尝试两种新动作类型都会在解码层收到 `422 invalid_request`。原生 `tap` 消费一个 `O`，下一次 `act` 需要新的 ready `O` 并再次重验。历史 `0.64.1` 虚拟屏计算器无图点按的完整调用 p50 为 `721.5 ms`。这个口径包含后观察，用来说明串接工具调用的代价。Android 双击识别看第一次抬起至第二次按下的设备端时间。 [现行接入](../../internal/protocol/requests.go#L1296) · [认领与重验](../../docs/interface.md#L359) · [历史耗时](../verification/tool-call-latency-20261210.md#L63) · [Android 双击时限](https://developer.android.com/reference/android/view/ViewConfiguration#getDoubleTapTimeout())
+看图有双击放大场景，地图有双指张开和收拢场景。当前尝试两种新动作类型都会在解码层收到 `422 invalid_request`。原生 `tap` 消费一个 `O`，下一次 `act` 需要新的 ready `O` 并再次重验。历史 `0.64.1` 虚拟屏计算器无图点按的完整调用 p50 为 `721.5 ms`。这个口径包含后观察，用来说明串接工具调用的代价。Android 双击识别看第一次抬起至第二次按下的设备端时间。 [现行接入](../../../internal/protocol/requests.go#L1296) · [认领与重验](../../../docs/interface.md#L359) · [历史耗时](../../verification/tool-call-latency-20261210.md#L63) · [Android 双击时限](https://developer.android.com/reference/android/view/ViewConfiguration#getDoubleTapTimeout())
 
 ### 1.2 证据链
 
 | 现行事实 | 位置 |
 | --- | --- |
-| HTTP 解码互斥动作，Go 客户端按分支编码，MCP 发布闭集 | [requests.go:1133](../../internal/protocol/requests.go#L1133) · [encode.go:259](../../internal/protocol/encode.go#L259) · [schema.go:240](../../internal/mcp/schema.go#L240) |
-| `tap(ref)` 根据 `ActionTap` 与 `bubble` 选落点，树的 `tap` 来源是 `clickable` | [tap_scope.go:2781](../../internal/engine/tap_scope.go#L2781) · [build.go:531](../../internal/observation/build.go#L531) |
-| 引擎以不可变观察做锁外静态规划，随后认领并在派发时复核会话和显示代次 | [act.go:101](../../internal/engine/act.go#L101) · [act_recovery.go:37](../../internal/engine/act_recovery.go#L37) |
-| `ProbeDisplay` 回存在性与 SFID，`Capture.Display` 来自传入的描述。层级把窗口范围用于裁剪节点，且 `UiDevice` 给出的尺寸与旋转未按目标屏查询。新手势需要独立的实时显示几何和原始窗口事实 | [types.go:155](../../internal/device/types.go#L155) · [device.go:657](../../internal/android/device.go#L657) · [ShizukuHierarchyDumper.java:109](../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuHierarchyDumper.java#L109) · [ShizukuHierarchyXml.java:350](../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuHierarchyXml.java#L350) |
-| Go 装配 `input` 命令并收回执。App 桥校验 `app_instance/create_command`，另从命令提取正显示 ID 检查活动屏。UserService 当前走 `IBinder.shellCommand` | [foreground.go:211](../../internal/android/foreground.go#L211) · [shizuku.go:512](../../internal/android/shizuku.go#L512) · [AppShizukuBridge.java:317](../../android-control/app/src/main/java/com/mobileuse/vnext/AppShizukuBridge.java#L317) · [ShizukuPrimitive.java:416](../../android-control/app/src/main/java/com/mobileuse/vnext/ShizukuPrimitive.java#L416) · [ShizukuUserService.java:829](../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuUserService.java#L829) |
-| Go 取消时关闭本轮数据连接，当前 App 同步等待 UserService 返回。新手势需要把本轮失效传到事件循环 | [listener.go:595](../../internal/android/shizuku/listener.go#L597) · [AppShizukuBridge.java:329](../../android-control/app/src/main/java/com/mobileuse/vnext/AppShizukuBridge.java#L329) |
+| HTTP 解码互斥动作，Go 客户端按分支编码，MCP 发布闭集 | [requests.go:1133](../../../internal/protocol/requests.go#L1133) · [encode.go:259](../../../internal/protocol/encode.go#L259) · [schema.go:240](../../../internal/mcp/schema.go#L240) |
+| `tap(ref)` 根据 `ActionTap` 与 `bubble` 选落点，树的 `tap` 来源是 `clickable` | [tap_scope.go:2781](../../../internal/engine/tap_scope.go#L2781) · [build.go:531](../../../internal/observation/build.go#L531) |
+| 引擎以不可变观察做锁外静态规划，随后认领并在派发时复核会话和显示代次 | [act.go:101](../../../internal/engine/act.go#L101) · [act_recovery.go:37](../../../internal/engine/act_recovery.go#L37) |
+| `ProbeDisplay` 回存在性与 SFID，`Capture.Display` 来自传入的描述。层级把窗口范围用于裁剪节点，且 `UiDevice` 给出的尺寸与旋转未按目标屏查询。新手势需要独立的实时显示几何和原始窗口事实 | [types.go:155](../../../internal/device/types.go#L155) · [device.go:657](../../../internal/android/device.go#L657) · [ShizukuHierarchyDumper.java:109](../../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuHierarchyDumper.java#L109) · [ShizukuHierarchyXml.java:350](../../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuHierarchyXml.java#L350) |
+| Go 装配 `input` 命令并收回执。App 桥校验 `app_instance/create_command`，另从命令提取正显示 ID 检查活动屏。UserService 当前走 `IBinder.shellCommand` | [foreground.go:211](../../../internal/android/foreground.go#L211) · [shizuku.go:512](../../../internal/android/shizuku.go#L512) · [AppShizukuBridge.java:317](../../../android-control/app/src/main/java/com/mobileuse/vnext/AppShizukuBridge.java#L317) · [ShizukuPrimitive.java:416](../../../android-control/app/src/main/java/com/mobileuse/vnext/ShizukuPrimitive.java#L416) · [ShizukuUserService.java:829](../../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuUserService.java#L829) |
+| Go 取消时关闭本轮数据连接，当前 App 同步等待 UserService 返回。新手势需要把本轮失效传到事件循环 | [listener.go:595](../../../internal/android/shizuku/listener.go#L597) · [AppShizukuBridge.java:329](../../../android-control/app/src/main/java/com/mobileuse/vnext/AppShizukuBridge.java#L329) |
 | Android 16 的 `input` 触摸命令用单触点 `MotionEvent`，向系统输入管理器递交时携带 `display_id`。平台 Shell 声明了注入权限 | [AOSP InputShellCommand](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/android16-release/services/core/java/com/android/server/input/InputShellCommand.java#218) · [AOSP Shell 权限](https://android.googlesource.com/platform/frameworks/base/+/android16-release/packages/Shell/AndroidManifest.xml#180) |
-| UI 派发门持有恢复账本证据，设备回执决定派发结局，后观察在执行确认后进行 | [ui_execution.go:100](../../internal/engine/ui_execution.go#L100) · [act.go:2096](../../internal/engine/act.go#L2096) · [act.go:334](../../internal/engine/act.go#L334) |
+| UI 派发门持有恢复账本证据，设备回执决定派发结局，后观察在执行确认后进行 | [ui_execution.go:100](../../../internal/engine/ui_execution.go#L100) · [act.go:2096](../../../internal/engine/act.go#L2096) · [act.go:334](../../../internal/engine/act.go#L334) |
 
 ### 1.3 为什么直觉会出错
 
-串接普通点按把后观察、调用端往返和下一次重验放进双击时间窗。用 `tap(ref)` 复用单击规划会把能否双击画布变成能否证明单击能力，还可能通过 `bubble` 改变落点。双指缩放需要同一事件流里有两个同时活动的触点，两次单指滑动各自只有一个。 [单击规划](../../internal/engine/tap_scope.go#L2804) · [Android 多触点事件](https://developer.android.com/develop/ui/views/touch-and-input/gestures/multi)
+串接普通点按把后观察、调用端往返和下一次重验放进双击时间窗。用 `tap(ref)` 复用单击规划会把能否双击画布变成能否证明单击能力，还可能通过 `bubble` 改变落点。双指缩放需要同一事件流里有两个同时活动的触点，两次单指滑动各自只有一个。 [单击规划](../../../internal/engine/tap_scope.go#L2804) · [Android 多触点事件](https://developer.android.com/develop/ui/views/touch-and-input/gestures/multi)
 
 ## 2. 目标与非目标
 
@@ -67,7 +69,7 @@
 | `double_tap` | `type`、`target: {x, y}` | `target` 是两次接触的同一个像素 |
 | `pinch` | `type`、`target: {x, y}`、`direction: "expand" \| "contract"`、可选 `amount` | `target` 是两触点的固定中点。张开增大触点间距，收拢减小 |
 
-`x` 和 `y` 必填且为非负整数。只接受指定分支的成员，沿用严格 JSON 接入。pinch 的 `amount` 只接受字符串 `small` 或 `normal`；仅省略时取 `normal`。显式 null、空串、其他值（含 scroll 的 `page`）或在双击分支传 `amount` 均给 `422 invalid_request`。负数、`ref`、`bubble`、`duration_ms` 或额外触点均给 `422 invalid_request`。坐标属于 `O.screen` 的原始像素网格。用图取点时按该图的 `screen.width/height` 与 JPEG 尺寸换算。横纵坐标达到或超过对应屏幕尺寸时给 `422 invalid_coordinates`。原有 `image`、`watch` 与互斥规则适用于两个新动作。 [屏幕与图像坐标基准](../../docs/interface.md#L619)
+`x` 和 `y` 必填且为非负整数。只接受指定分支的成员，沿用严格 JSON 接入。pinch 的 `amount` 只接受字符串 `small` 或 `normal`；仅省略时取 `normal`。显式 null、空串、其他值（含 scroll 的 `page`）或在双击分支传 `amount` 均给 `422 invalid_request`。负数、`ref`、`bubble`、`duration_ms` 或额外触点均给 `422 invalid_request`。坐标属于 `O.screen` 的原始像素网格。用图取点时按该图的 `screen.width/height` 与 JPEG 尺寸换算。横纵坐标达到或超过对应屏幕尺寸时给 `422 invalid_coordinates`。原有 `image`、`watch` 与互斥规则适用于两个新动作。 [屏幕与图像坐标基准](../../../docs/interface.md#L619)
 
 以下是两次独立调用的拟议请求体。第一例在照片中心双击，请求附上后观察图。第二例在地图中心小幅张开两指；删去 `amount` 即按常规幅度张开。若在同一会话连续调用，第二次须填写届时返回的 ready `O`。HTTP 的操作标识仍由现有请求机制传递，MCP 仍在调用时生成它。
 
@@ -79,17 +81,17 @@
 {"reference":"O2","operation":{"type":"pinch","target":{"x":540,"y":1200},"direction":"expand","amount":"small"}}
 ```
 
-以 `1080 × 2400` 原屏和 `461 × 1024` 单帧 JPEG 为例，图中央对应原屏中心附近的 `(540,1200)`。应先确认图和观察属于同一显示，再按两个轴分别换算。连拍分镜还包含格子和编号，整张拼图的像素不能直接用于定位。坐标 `(0,0)` 在请求层合法，实际能否以该点为中心派发，由窗口与轨迹检查决定。 [单帧与分镜](../../docs/interface.md#L623)
+以 `1080 × 2400` 原屏和 `461 × 1024` 单帧 JPEG 为例，图中央对应原屏中心附近的 `(540,1200)`。应先确认图和观察属于同一显示，再按两个轴分别换算。连拍分镜还包含格子和编号，整张拼图的像素不能直接用于定位。坐标 `(0,0)` 在请求层合法，实际能否以该点为中心派发，由窗口与轨迹检查决定。 [单帧与分镜](../../../docs/interface.md#L623)
 
 ### 4.2 规划与重验
 
-1. 给按屏 `GET /hierarchy` 附上私有显示和窗口证据，随原 `O` 的内部采集保存。包围窗口和节点采集的两次系统读数均取自 `IDisplayManager.getDisplayInfo(displayId)`，记录逻辑 ID、系统唯一标识、名称、逻辑宽高、旋转。两次读数需一致，屏幕几何须与 `O.screen` 一致，虚拟屏名称须绑定该创建 UUID。窗口记录从目标屏列表取 `window_id`、`type`、`layer`、可触区域外接矩形、区域是否为单一矩形，以及可访问根节点的应用包。节点归属以同帧窗口 ID 关联。手势使用节点在通用序列化裁剪前的屏幕范围，若与现有 `bounds` 不同则用私有属性保留，之后按该屏和窗口裁剪。无可访问根节点的窗口仍提供遮挡几何。窗口上限 `64`。系统读数缺失或不一致、窗口列表或成员证据无效时保留普通层级，标记相应手势证据不可用。旧 RPC 回退也无此证据。 [现行窗口枚举](../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuHierarchyDumper.java#L163) · [Android 窗口区域](https://developer.android.com/reference/android/view/accessibility/AccessibilityWindowInfo) · [Android 16 显示读取](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-16.0.0_r1/core/java/android/hardware/display/IDisplayManager.aidl)
+1. 给按屏 `GET /hierarchy` 附上私有显示和窗口证据，随原 `O` 的内部采集保存。包围窗口和节点采集的两次系统读数均取自 `IDisplayManager.getDisplayInfo(displayId)`，记录逻辑 ID、系统唯一标识、名称、逻辑宽高、旋转。两次读数需一致，屏幕几何须与 `O.screen` 一致，虚拟屏名称须绑定该创建 UUID。窗口记录从目标屏列表取 `window_id`、`type`、`layer`、可触区域外接矩形、区域是否为单一矩形，以及可访问根节点的应用包。节点归属以同帧窗口 ID 关联。手势使用节点在通用序列化裁剪前的屏幕范围，若与现有 `bounds` 不同则用私有属性保留，之后按该屏和窗口裁剪。无可访问根节点的窗口仍提供遮挡几何。窗口上限 `64`。系统读数缺失或不一致、窗口列表或成员证据无效时保留普通层级，标记相应手势证据不可用。旧 RPC 回退也无此证据。 [现行窗口枚举](../../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuHierarchyDumper.java#L163) · [Android 窗口区域](https://developer.android.com/reference/android/view/accessibility/AccessibilityWindowInfo) · [Android 16 显示读取](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-16.0.0_r1/core/java/android/hardware/display/IDisplayManager.aidl)
 #### 静态规划：只读原 `O`
 
 先检查请求坐标是否在屏内，再检查显示、前台、窗口和节点证据，最后选轨迹。显示读数缺失给 `503 display_unavailable`；读数齐全但采前采后不一致，或与原观察的屏绑定冲突，给 `409 stale_screen`。因此采集端须保留“缺失”和“已见冲突”的区别。原观察须有确定的前台包，否则给 `409 foreground_unknown`。窗口列表缺失、超过 64 项、重复窗口 ID 或节点归属无法可靠关联，给 `503 hierarchy_unavailable`。无根窗口有可用区域时仍参与遮挡检查。不得截取前 64 项再从中选窗口。
 
 1. **选窗口。** 在目标屏上收集外接矩形覆盖中心的全部窗口，取最高层。该层有多个候选给 `422 ambiguous_point(competing_targets)`。没有候选，或唯一最高窗口无法证明是前台包的矩形应用窗口，给 `422 invalid_target(no_geometry)`。即使下层窗口符合条件也到此结束。其余同层或更高层窗口的外接矩形留作轨迹障碍，列表枚举顺序不参与选择。
-2. **定中心。** 在该窗口内按最深命中与祖先关系归约交互拥有者，此处无需节点声明单击能力。超过现有 64 个最深命中的上限，或有多个竞争拥有者，给 `422 ambiguous_point(competing_targets)`。再扫描同窗全部可见交互、可编辑或可滚动对象，包括较浅的其他分支。唯一拥有者及其祖先属于同一范围；其余这些对象的裁剪矩形都留作轨迹障碍，其中任何一个覆盖中心，也按中心竞争拒绝。只有完整证据显示中心没有交互拥有者时，才能以窗口承接画布。证据缺失或树被截断而无法排除竞争时给 `503 hierarchy_unavailable`。 [点命中与半开矩形](../../internal/engine/point.go#L67) · [命中集上限分支](../../internal/engine/point.go#L164)
+2. **定中心。** 在该窗口内按最深命中与祖先关系归约交互拥有者，此处无需节点声明单击能力。超过现有 64 个最深命中的上限，或有多个竞争拥有者，给 `422 ambiguous_point(competing_targets)`。再扫描同窗全部可见交互、可编辑或可滚动对象，包括较浅的其他分支。唯一拥有者及其祖先属于同一范围；其余这些对象的裁剪矩形都留作轨迹障碍，其中任何一个覆盖中心，也按中心竞争拒绝。只有完整证据显示中心没有交互拥有者时，才能以窗口承接画布。证据缺失或树被截断而无法排除竞争时给 `503 hierarchy_unavailable`。 [点命中与半开矩形](../../../internal/engine/point.go#L67) · [命中集上限分支](../../../internal/engine/point.go#L164)
 3. **选轨迹。** 矩形统一取左、上含，右、下不含。双击只检查中心。pinch 的范围是屏、窗口可触矩形及中心拥有者裁剪矩形的交集；以窗口承接时取前两者。按 §5 算出请求档位的半距，先试水平、再试垂直。两次尝试用同一档位；若请求 normal 而水平只容得下 small，下一步检查垂直轴能否按 normal 执行。两轴均失败就按本档证据拒绝，不自动降档。中心和两指各自的整条闭线段（含起止点）均须在范围内，且均避开前两步确定的障碍。中心与两条线段之间未被触点经过的空隙无需额外净空。两个轴都放不下固定行程给 `422 no_safe_trajectory(insufficient_travel)`；至少一轴放得下、所有可行轴均受阻给 `422 no_safe_trajectory(trajectory_blocked)`。沿用 `scope=point`。
 
 **交给认领阶段的计划。** 保存原观察及其显示身份、前台包和已有任务证据、选中的窗口 ID/类型/包/矩形、中心坐标和中心归属（窗口承接或已绑定的节点）。pinch 另存生效的 amount（省略也记为 normal）、方向、轴、半距和两指端点。静态失败时原 `O` 保持 ready；静态成功仍须在短锁内确认此 `O` 仍可认领，工作位冲突按现行 busy 处理。认领成功后原 `O` 单向退役。原工作绑定的 App 实例、显示代次和 `input_generation` 一并传往派发阶段。
@@ -103,7 +105,7 @@
 | 窗口和中心 | 按静态规则在原像素重新选窗，仍得到原 ID、类型、包和矩形。窗口承接须两帧都无交互拥有者；节点承接须在同窗唯一匹配原拥有者并仍覆盖原点。复用原始节点绑定和祖先证据，关闭平移匹配；单凭数组下标、坐标或相同外框不足以证明身份 | 缺完整窗口或节点证据仍给 `503 hierarchy_unavailable`。证据齐全但窗口、中心归属或中心竞争判据失败，给 `409 target_changed(point_changed)` |
 | pinch 两条线段 | 在新帧按原档位、原轴、原端点重复范围和障碍检查；远离中心和轨迹的对象可变动。双击跳过此步 | 中心仍成立，但原轨迹越出可用范围或遇到障碍，给 `409 target_changed(trajectory_blocked)` |
 
-短锁外读取设备，提交派发前再核对原工作、会话、显示代次、STOP 和期限。沿用现有瞬态复检：首帧的 `point_changed` 或 `trajectory_blocked` 可在仍有授权与预算时，经可中断的 150 ms 等待再读一帧，至多两帧。每次都与同一原计划比对，不重锚、不改轴、不降档或缩短行程。显示冲突、证据不可用及前台错误直接结束重验。末次失败时零派发；仅当既有错误交付路径允许且末次新帧通过显示和提交检查时，才可交付新观察。 [复检入口](../../internal/engine/act.go#L199) · [前台比对](../../internal/engine/act.go#L2026) · [节点绑定依据](../../internal/engine/point.go#L737) · [任务 user](../../internal/android/dumpsys.go#L288) · [包 UID](../../internal/android/package_identity.go#L83)
+短锁外读取设备，提交派发前再核对原工作、会话、显示代次、STOP 和期限。沿用现有瞬态复检：首帧的 `point_changed` 或 `trajectory_blocked` 可在仍有授权与预算时，经可中断的 150 ms 等待再读一帧，至多两帧。每次都与同一原计划比对，不重锚、不改轴、不降档或缩短行程。显示冲突、证据不可用及前台错误直接结束重验。末次失败时零派发；仅当既有错误交付路径允许且末次新帧通过显示和提交检查时，才可交付新观察。 [复检入口](../../../internal/engine/act.go#L199) · [前台比对](../../../internal/engine/act.go#L2026) · [节点绑定依据](../../../internal/engine/point.go#L737) · [任务 user](../../../internal/android/dumpsys.go#L288) · [包 UID](../../../internal/android/package_identity.go#L83)
 
 例如，工具栏出现在原水平轨迹上时，静态规划可以选垂直轴。若认领后才出现工具栏，复检只回答它是否仍挡住原水平轨迹。障碍已消失且其他证据均成立才可派发；障碍仍在则结束这次操作。调用方若想换轴，应依据新观察发起另一项操作。
 
@@ -115,11 +117,11 @@
 | 可能已跨事件派发边界，整段回执缺失、超时、中途失败或错过时序 | `uncertain`。活动工作走现有派发不确定错误（HTTP `504`），撤权或冻结按其既有终态。重复 `P` 读取原结果 |
 | 系统输入注入接口确认每项必需事件且满足规定时序，整段回执由原工作确认 | `executed`。以完成确认时刻作为后观察的静默起点。后观察、图或连拍失败独立投影 |
 
-私有回执为 `not_dispatched`（在首事件尝试前已封闭执行）、`unknown`（可能跨过首事件）或 `completed`（时序及注入均确认）。Go 验证回复属于同一请求、桥代次、UID 与工作。`injectInputEvent=false`、首事件尝试后的异常或传输失联进入未知分支，除非另有确定的零派发事实。只把 `completed` 映射为成功执行证据。引擎在同一短锁内重验原工作、会话、显示、原期限、STOP 及操作未冻结，并提交已知执行事实。确认先于冻结时保留已知结果。撤权或冻结先取得终态时，迟到回执仅按原 token 补充物理收尾事实。引擎打开 UI 派发门、App 收到邀请和首个系统事件登记是三个不同位置。只要设备仍能返回绑定本轮的确定回执，首个登记前封闭可证明零派发；首个登记后发生相同的显示冲突或超时，整段只能按未知结算。邀请送出后若回执丢失，Go 不能凭“尚未看到登记”推定零派发，更不能补发第二份计划。 [现有命令回执](../../internal/android/shizuku.go#L819) · [现有执行确认](../../internal/engine/operations.go#L578) · [冻结投影](../../internal/engine/retirement.go#L244)
+私有回执为 `not_dispatched`（在首事件尝试前已封闭执行）、`unknown`（可能跨过首事件）或 `completed`（时序及注入均确认）。Go 验证回复属于同一请求、桥代次、UID 与工作。`injectInputEvent=false`、首事件尝试后的异常或传输失联进入未知分支，除非另有确定的零派发事实。只把 `completed` 映射为成功执行证据。引擎在同一短锁内重验原工作、会话、显示、原期限、STOP 及操作未冻结，并提交已知执行事实。确认先于冻结时保留已知结果。撤权或冻结先取得终态时，迟到回执仅按原 token 补充物理收尾事实。引擎打开 UI 派发门、App 收到邀请和首个系统事件登记是三个不同位置。只要设备仍能返回绑定本轮的确定回执，首个登记前封闭可证明零派发；首个登记后发生相同的显示冲突或超时，整段只能按未知结算。邀请送出后若回执丢失，Go 不能凭“尚未看到登记”推定零派发，更不能补发第二份计划。 [现有命令回执](../../../internal/android/shizuku.go#L819) · [现有执行确认](../../../internal/engine/operations.go#L578) · [冻结投影](../../../internal/engine/retirement.go#L244)
 
-以第二次按下前发生 STOP 为例，第一击可能已经触发页面响应。此时整段双击缺少完成证据，收到第一击的事实也使“零派发”无法成立。同一 `P` 的查询或重放只读取已记录的结果。相反，若四项事件已经由原工作及时确认，即使随后抓图失败，动作结果仍为 `executed`；调用方从观察字段读取抓图或树的结局。 [现行动作确认和后观察入口](../../internal/engine/act.go#L334)
+以第二次按下前发生 STOP 为例，第一击可能已经触发页面响应。此时整段双击缺少完成证据，收到第一击的事实也使“零派发”无法成立。同一 `P` 的查询或重放只读取已记录的结果。相反，若四项事件已经由原工作及时确认，即使随后抓图失败，动作结果仍为 `executed`；调用方从观察字段读取抓图或树的结局。 [现行动作确认和后观察入口](../../../internal/engine/act.go#L334)
 
-应用对手势的业务响应以画面或应用状态验证。`scroll.effect` 的单轴位移模型与三帧位移快捷判稳不用于缩放。两种手势采用普通 `act` 后观察档。 [现有结算](../../internal/engine/act.go#L2050) · [现有收敛分档](../../internal/engine/settle.go#L251)
+应用对手势的业务响应以画面或应用状态验证。`scroll.effect` 的单轴位移模型与三帧位移快捷判稳不用于缩放。两种手势采用普通 `act` 后观察档。 [现有结算](../../../internal/engine/act.go#L2050) · [现有收敛分档](../../../internal/engine/settle.go#L251)
 
 ## 5. 算法
 
@@ -155,15 +157,15 @@
 
 Pinch 第一指按下后 `40 ms` 内落第二指。基于 `POINTER_DOWN` 的实际时刻在 `300 ms` 内规划每 `20 ms` 一步的线性移动。每步最多迟到 `20 ms`，两指抬起事件需在双触点阶段起算 `360 ms` 内完成。错过任何一步时停止本序列。所有事件使用同一 `downTime`、触屏来源和稳定触点 ID，抬指事件带正确的触点与索引。 [Android 多触点事件](https://developer.android.com/develop/ui/views/touch-and-input/gestures/multi)
 
-按屏采集服从现有动作预算。通过引擎派发门后，Go 在进入桥调用前用 `CLOCK_BOOTTIME` 计算绝对截止点，预算取 `2s`、设备命令预算和原工作剩余时间的最小值。App 和 UserService 用 `elapsedRealtime()` 复用这个截止点，覆盖队列、IPC、注入和回执。等待回执与可阻塞的系统注入分离。有界执行池拒绝且尚未跨首事件边界时可证零派发。等待方到期能结束等待并封闭本轮。 [Android 时钟来源](https://developer.android.com/reference/android/os/SystemClock) · [现有桥预算起点](../../internal/android/shizuku/listener.go#L537)
+按屏采集服从现有动作预算。通过引擎派发门后，Go 在进入桥调用前用 `CLOCK_BOOTTIME` 计算绝对截止点，预算取 `2s`、设备命令预算和原工作剩余时间的最小值。App 和 UserService 用 `elapsedRealtime()` 复用这个截止点，覆盖队列、IPC、注入和回执。等待回执与可阻塞的系统注入分离。有界执行池拒绝且尚未跨首事件边界时可证零派发。等待方到期能结束等待并封闭本轮。 [Android 时钟来源](https://developer.android.com/reference/android/os/SystemClock) · [现有桥预算起点](../../../internal/android/shizuku/listener.go#L537)
 
-App 在生命周期开始、用户 STOP、模式切换或服务实例更换时更新 `input_generation`，通过常规控制同步报告。同步字段缺失时该实例的手势证据不可用。引擎在原工作接纳时冻结该值，随请求带往设备。App 从同一份跨线程可见的活动快照联合核对 App 实例、该值、模式、屏 ID 和显示代次，并显式检查本地 STOP 待确认状态。主屏传 `0` 与模式代次，虚拟屏正 ID 带创建代次。迟读旧邀请也只能携带原工作的旧值。注册本轮取消管道和撤权更新在短内存临界区中排序。App 持写端，UserService 持读端。STOP 先封闭本地本轮并安排关闭管道。数据连接提前 EOF、桥代次或 UID 变化、屏失效也触发本轮信号，且这些变化都使新请求按原绑定复核。 [引擎原工作绑定](../../internal/engine/operations.go#L293) · [现有独立屏号与代次检查](../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayHost.java#L521) · [App STOP 入口](../../android-control/app/src/main/java/com/mobileuse/vnext/ControlService.java#L519)
+App 在生命周期开始、用户 STOP、模式切换或服务实例更换时更新 `input_generation`，通过常规控制同步报告。同步字段缺失时该实例的手势证据不可用。引擎在原工作接纳时冻结该值，随请求带往设备。App 从同一份跨线程可见的活动快照联合核对 App 实例、该值、模式、屏 ID 和显示代次，并显式检查本地 STOP 待确认状态。主屏传 `0` 与模式代次，虚拟屏正 ID 带创建代次。迟读旧邀请也只能携带原工作的旧值。注册本轮取消管道和撤权更新在短内存临界区中排序。App 持写端，UserService 持读端。STOP 先封闭本地本轮并安排关闭管道。数据连接提前 EOF、桥代次或 UID 变化、屏失效也触发本轮信号，且这些变化都使新请求按原绑定复核。 [引擎原工作绑定](../../../internal/engine/operations.go#L293) · [现有独立屏号与代次检查](../../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayHost.java#L521) · [App STOP 入口](../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlService.java#L519)
 
 UserService 在每项事件前将实时显示身份和几何与原计划逐项比对。每个 `DOWN` 及 `POINTER_DOWN` 还须重查可能重新选中的接收窗口。在当前受管 u2 包装进程的同一 `UiAutomation` 上提供私有按屏短查询，读取前清理 accessibility 缓存，只返回该屏有界窗口记录，延续 u2 代次与认证。双击的两个 `DOWN` 分别检查原中心。pinch 的首个 `DOWN` 检查第一指的实际起点（张开用近端，收拢用远端），`POINTER_DOWN` 检查当时两个实际触点。每个被检查的点均须由原应用窗口唯一覆盖在最高层，窗口 ID、类型、包和矩形须符合原计划。此短查询仅能证明窗口；节点归属和完整轨迹的最近一次证明来自引擎新帧。引擎重验之后的同窗内容变化属于采样间隙。以期望 UID 调用三参数 `InputManagerGlobal.injectInputEvent`，模式为 `WAIT_FOR_RESULT`。多阶段检查属于采样，系统重新选窗口时的 UID 门用于挡住其他 UID，无法消除最终窗口检查到注入之间的同 UID 换窗竞态。 [Android UiAutomation 查询](https://developer.android.com/reference/android/app/UiAutomation) · [Android 16 注入入口](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-16.0.0_r1/core/java/android/hardware/input/InputManagerGlobal.java#L1549) · [Android 16 触摸目标选择](https://android.googlesource.com/platform/frameworks/native/+/refs/heads/android16-release/services/inputflinger/dispatcher/InputDispatcher.cpp#2493)
 
 桥握手核对的是 Shizuku 执行进程的 UID；每个系统注入调用携带的是前台应用在对应 Android user 下的接收 UID。二者分别绑定，回执归属于原请求。
 
-可能阻塞的检查全部在前。每项事件跨入系统调用前，读本轮取消信号并同时检查绝对截止点和该事件的节拍窗口，再登记本次尝试。窗口查询耗尽节拍时就地终止；不得用查询前的时间补写事件。等待线程封闭本轮与该登记可判定先后。Go 撤权即时生效，数据连接 EOF 和管道关闭传到设备前存在传播窗口，已经通过最终门的单项调用也可能继续。失效或时序超出后停止继续派发。首版中断路径不造新的抬指或取消事件，因为注入返回值不能独立证明原触点流仍活动。部分输入和触点状态按未知结算，独立收尾与最多 5 秒的旧逻辑交接照常。 [Go 取消关闭连接](../../internal/android/shizuku/listener.go#L597) · [AOSP 策略丢弃回执](https://android.googlesource.com/platform/frameworks/native/+/refs/heads/android16-release/services/inputflinger/dispatcher/InputDispatcher.cpp#2096) · [STOP 与收尾](../../docs/architecture.md#L264)
+可能阻塞的检查全部在前。每项事件跨入系统调用前，读本轮取消信号并同时检查绝对截止点和该事件的节拍窗口，再登记本次尝试。窗口查询耗尽节拍时就地终止；不得用查询前的时间补写事件。等待线程封闭本轮与该登记可判定先后。Go 撤权即时生效，数据连接 EOF 和管道关闭传到设备前存在传播窗口，已经通过最终门的单项调用也可能继续。失效或时序超出后停止继续派发。首版中断路径不造新的抬指或取消事件，因为注入返回值不能独立证明原触点流仍活动。部分输入和触点状态按未知结算，独立收尾与最多 5 秒的旧逻辑交接照常。 [Go 取消关闭连接](../../../internal/android/shizuku/listener.go#L597) · [AOSP 策略丢弃回执](https://android.googlesource.com/platform/frameworks/native/+/refs/heads/android16-release/services/inputflinger/dispatcher/InputDispatcher.cpp#2096) · [STOP 与收尾](../../../docs/architecture.md#L264)
 
 ## 6. 实现方案
 
@@ -178,17 +180,17 @@ UserService 在每项事件前将实时显示身份和几何与原计划逐项�
 | 控制请求与引擎绑定、`ControlService.java`、`AppShizukuBridge.java`、`IShizukuUserService.aidl`、`ShizukuUserService.java` | 扩展控制同步手势绑定。为结构化请求补联合显示检查、取消管道和绝对期限。两种动作经同一受管入口发送触摸事件，系统显示检查代码复用 |
 | `release/versions.json`、生成常量、制品清单与 `scripts/mcp-probe` | 实现时由单一版本源推进正式版和共同契约，构建同提交手机 APK 和 Windows 探针。核对工具目录包含两种动作 |
 
-手势私有 AIDL 在现有事务号后追加能力查询和单次执行，现有事务保持编号。推进通用 UserService 绑定版本。当前 UID 和新事务读取的能力版本由真实服务返回，覆盖安装后冷启动复核两项。握手或能力不足在首个事件前拒绝。UserService 显式设置每个事件的显示 ID。App 的显示快照与绑定只检查设备事实，工作许可归 `engine`。 [现有 AIDL](../../android-control/app/src/main/aidl/com/mobileuse/vnext/shizuku/IShizukuUserService.aidl#L8) · [现有绑定版本](../../android-control/app/src/main/java/com/mobileuse/vnext/ShizukuUserServiceSession.java#L180) · [现有 MCP 探针](../../scripts/mcp-probe/catalog.go#L179)
+手势私有 AIDL 在现有事务号后追加能力查询和单次执行，现有事务保持编号。推进通用 UserService 绑定版本。当前 UID 和新事务读取的能力版本由真实服务返回，覆盖安装后冷启动复核两项。握手或能力不足在首个事件前拒绝。UserService 显式设置每个事件的显示 ID。App 的显示快照与绑定只检查设备事实，工作许可归 `engine`。 [现有 AIDL](../../../android-control/app/src/main/aidl/com/mobileuse/vnext/shizuku/IShizukuUserService.aidl#L8) · [现有绑定版本](../../../android-control/app/src/main/java/com/mobileuse/vnext/ShizukuUserServiceSession.java#L180) · [现有 MCP 探针](../../../scripts/mcp-probe/catalog.go#L179)
 
 落地时需要一并核对三个入口：
 
-1. HTTP 解码器先按成员是否出现检查分支，再校验值；例如 `double_tap` 即使带 `bubble:false` 也应拒绝。Go 客户端编码前走同一套分支校验，保留显式零坐标。MCP 执行路径已经调用 `DecodeAct` 并转交解析后的 `Operation`，可复用这条链路。 [分支校验](../../internal/protocol/requests.go#L375) · [客户端编码](../../internal/protocol/encode.go#L259) · [MCP 执行入口](../../internal/mcp/server.go#L699)
-2. MCP 工具发现还需独立核对。目前探针直接读取 `operation.properties.direction` 并要求恰好四个滚动方向。扩展后，应分别验证 `scroll + down`、`pinch + expand` 合法，交换方向值均被各自分支拒绝。同样校验 `scroll + page`、`pinch + small` 合法，交换档位后拒绝，双击禁止传档位。只把顶层枚举放宽到六个值会让发现结果错误地允许 `pinch + down`。 [目录探针](../../scripts/mcp-probe/catalog.go#L179)
-3. 引擎在静态检查后取得工作位并认领，再由实时检查决定是否进入设备派发。手势规划要把绑定窗口、原中心以及选定的轴和端点传过这条链路，避免桥收到坐标后依据设备当时的画面自行选轴。设备端遇到证据冲突就返回对应回执。 [静态规划](../../internal/engine/act.go#L111) · [工作位与认领](../../internal/engine/act.go#L138) · [现有设备派发](../../internal/engine/act.go#L2054)
+1. HTTP 解码器先按成员是否出现检查分支，再校验值；例如 `double_tap` 即使带 `bubble:false` 也应拒绝。Go 客户端编码前走同一套分支校验，保留显式零坐标。MCP 执行路径已经调用 `DecodeAct` 并转交解析后的 `Operation`，可复用这条链路。 [分支校验](../../../internal/protocol/requests.go#L375) · [客户端编码](../../../internal/protocol/encode.go#L259) · [MCP 执行入口](../../../internal/mcp/server.go#L699)
+2. MCP 工具发现还需独立核对。目前探针直接读取 `operation.properties.direction` 并要求恰好四个滚动方向。扩展后，应分别验证 `scroll + down`、`pinch + expand` 合法，交换方向值均被各自分支拒绝。同样校验 `scroll + page`、`pinch + small` 合法，交换档位后拒绝，双击禁止传档位。只把顶层枚举放宽到六个值会让发现结果错误地允许 `pinch + down`。 [目录探针](../../../scripts/mcp-probe/catalog.go#L179)
+3. 引擎在静态检查后取得工作位并认领，再由实时检查决定是否进入设备派发。手势规划要把绑定窗口、原中心以及选定的轴和端点传过这条链路，避免桥收到坐标后依据设备当时的画面自行选轴。设备端遇到证据冲突就返回对应回执。 [静态规划](../../../internal/engine/act.go#L111) · [工作位与认领](../../../internal/engine/act.go#L138) · [现有设备派发](../../../internal/engine/act.go#L2054)
 
 ### 6.2 配置与取值
 
-§5 的档位到半距的映射、时序和子期限为首版服务端固定策略，一次调用只生成一个有限计划。桥按模式校验显示 ID（主屏恰为 0，虚拟屏为绑定的正 ID），并校验坐标数值上限，所有实际触点再服从 §4 的屏内几何。设备验证须记录实际节拍和识别结果，策略值由维护者根据两端数据复核，修改判据或时序走提案修订。 [当前设备数值上限](../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuServiceRules.java#L53)
+§5 的档位到半距的映射、时序和子期限为首版服务端固定策略，一次调用只生成一个有限计划。桥按模式校验显示 ID（主屏恰为 0，虚拟屏为绑定的正 ID），并校验坐标数值上限，所有实际触点再服从 §4 的屏内几何。设备验证须记录实际节拍和识别结果，策略值由维护者根据两端数据复核，修改判据或时序走提案修订。 [当前设备数值上限](../../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuServiceRules.java#L53)
 
 ### 6.3 日志与可观测性
 
@@ -203,11 +205,11 @@ UserService 在每项事件前将实时显示身份和几何与原计划逐项�
 | 锁与期限 | 规划、等待和 Android 注入均在锁外。已有普通工作位管理冲突。返回候选按原会话、屏代次、拥有者、期限和撤权复核提交 |
 | STOP 与执行 liveness | STOP 先封闭派发并取消原工作，独立收尾记录已送 Android 的事件及仍未知的物理状态。原工作事实无法作后续授权 |
 
-[现有持久类别](../../internal/store/ledger.go#L311) · [scroll 的 UI 账本写入](../../internal/engine/scroll.go#L1950)
+[现有持久类别](../../../internal/store/ledger.go#L311) · [scroll 的 UI 账本写入](../../../internal/engine/scroll.go#L1950)
 
 ### 6.5 契约与文档影响
 
-拟发行为 `0.67.0`、共同契约 `51`、Android versionCode `70`（届时按最新版本源复核）。同步 `docs/interface.md`、`mcp.md`、`client.md`、`integration.md` 的动作和坐标说明，`architecture.md` 的执行路径、`control-protocol.md` 的受控动作值，以及所有现行版本和示例。将 `docs/benchmark.md` 的双指说明收口为题集覆盖范围，更新仓库随附 `skills/mobile-use/SKILL.md`。正式文档随实现接受独立只读审计。 [基线版本源](../../release/versions.json) · [版本规则](../../docs/release.md#L30)
+拟发行为 `0.67.0`、共同契约 `51`、Android versionCode `70`（届时按最新版本源复核）。同步 `docs/interface.md`、`mcp.md`、`client.md`、`integration.md` 的动作和坐标说明，`architecture.md` 的执行路径、`control-protocol.md` 的受控动作值，以及所有现行版本和示例。将 `docs/benchmark.md` 的双指说明收口为题集覆盖范围，更新仓库随附 `skills/mobile-use/SKILL.md`。正式文档随实现接受独立只读审计。 [基线版本源](../../../release/versions.json) · [版本规则](../../../docs/release.md#L30)
 
 ## 7. 预期效果与能力边界
 
@@ -248,8 +250,8 @@ Agent 可以在带图观察的图片、地图或类似画布上发双击或双�
 
 ### 8.2 实机/系统级
 
-1. 给 `android-control/test-target` 增加触摸计数页，复用 `scripts/build-probe.ps1` 构建同一页面的两个测试包。主屏计数包使用单独测试 Manifest 与绝对 Activity 类名。先在明确授权的主屏测试会话证明同一坐标能使计数页收到两类手势，清零后由实际受管虚拟屏接收，主屏计数继续为零。虚拟页断言实际屏 ID、双击原点与回调恰一次、两段持触和间隔，以及 pinch 的实际中点、两个触点同时活动、small、normal 各自张开和收拢的实收起止指距及最终释放。按实测屏幕尺寸用 §5 计算预期坐标，核对四组输入；另比较省略档位与显式 normal 的端点。先验证 Android 16 非 Root 的 Shizuku Shell，再以 Root 路径复核。 [测试 APK 构建入口](../../scripts/build-probe.ps1#L12)
-2. 用干净的实验提交构建同签名实验 APK，核验清单后在验证机覆盖安装。记录提交、制品及 §8.2 第 1 步 的注入证据。这一步用于决定路线在设备上能否成立。对发布版另从同一干净实现提交用 `scripts/build-release.ps1` 和 `scripts/build-host-tools.ps1` 产出手机单 APK 和 Windows `build/mcp-probe.exe`。核验 `build/release/manifest.json` 及主机清单中的源码、契约、目录指纹、产物和 APK 签名。同签名 `adb install -r` 覆盖安装，保留 App 私有数据和配对。打开控制 App，确认新 UserService 能力和手机 HTTP MCP，使用替换后的新探针并运行 `scripts/build-host-tools.ps1 -VerifyOnly`。经 `adb forward` 转发手机服务端口和 HTTP MCP 端口，使用 `http-remote` 带两端清单独立核对连接与目录。依赖 Agent 的配置与重连由用户处理。 [发布核验](../../docs/release.md#L49) · [双端口验证先例](../verification/act-post-watch.md#L94)
+1. 给 `android-control/test-target` 增加触摸计数页，复用 `scripts/build-probe.ps1` 构建同一页面的两个测试包。主屏计数包使用单独测试 Manifest 与绝对 Activity 类名。先在明确授权的主屏测试会话证明同一坐标能使计数页收到两类手势，清零后由实际受管虚拟屏接收，主屏计数继续为零。虚拟页断言实际屏 ID、双击原点与回调恰一次、两段持触和间隔，以及 pinch 的实际中点、两个触点同时活动、small、normal 各自张开和收拢的实收起止指距及最终释放。按实测屏幕尺寸用 §5 计算预期坐标，核对四组输入；另比较省略档位与显式 normal 的端点。先验证 Android 16 非 Root 的 Shizuku Shell，再以 Root 路径复核。 [测试 APK 构建入口](../../../scripts/build-probe.ps1#L12)
+2. 用干净的实验提交构建同签名实验 APK，核验清单后在验证机覆盖安装。记录提交、制品及 §8.2 第 1 步 的注入证据。这一步用于决定路线在设备上能否成立。对发布版另从同一干净实现提交用 `scripts/build-release.ps1` 和 `scripts/build-host-tools.ps1` 产出手机单 APK 和 Windows `build/mcp-probe.exe`。核验 `build/release/manifest.json` 及主机清单中的源码、契约、目录指纹、产物和 APK 签名。同签名 `adb install -r` 覆盖安装，保留 App 私有数据和配对。打开控制 App，确认新 UserService 能力和手机 HTTP MCP，使用替换后的新探针并运行 `scripts/build-host-tools.ps1 -VerifyOnly`。经 `adb forward` 转发手机服务端口和 HTTP MCP 端口，使用 `http-remote` 带两端清单独立核对连接与目录。依赖 Agent 的配置与重连由用户处理。 [发布核验](../../../docs/release.md#L49) · [双端口验证先例](../../verification/act-post-watch.md#L94)
 3. 在正式 APK 上，经手机 HTTP MCP 复跑双屏计数，确认主屏计数页仍覆盖测试坐标，虚拟页接收、主屏零事件，`outcome` 与观察屏核对通过。另做图片页及离线地图业务对照，验证双击后图幅放大，从相同地图状态分别试两档的张开和收拢，核对可读比例尺变化方向并记录小档能否被应用识别；应用可按离散级别缩放，倍率不作为指距验收值。记录原 `O`、图像屏幕几何、公开 `outcome`、目标页计数或业务效果。用计数页和直接 HTTP 固定 `P` 验证重放时返回原摘要，当前 ready `O` 与事件计数维持原状。重建虚拟屏后用旧 `O` 验证入口拒绝。STOP 的精确闸点证据由 §8.1 和实验夹具提供。
 
 实机结果按三个问题分别验收：
@@ -284,7 +286,36 @@ Agent 可以在带图观察的图片、地图或类似画布上发双击或双�
 3. 同步正式文档与生成版本，完成独立只读文档审计并处理发现项。收敛后集中执行测试并提交实现。用同一干净提交核验与同签名覆盖安装手机单 APK，替换 Windows `build/mcp-probe.exe`，核验主机清单并经双端口转发独立验证手机 HTTP MCP。主代理完成图片、地图和边界最小实机闭环。依赖 Agent 配置及重连由用户处理。
 4. 用实现提交与实际验证结果归档提案、写验证记录和 §11，单独提交归档。
 
-## 11. 实现结果（归档时补写）
+## 11. 实现结果
+
+实现提交：`34320dacace67abb2bedfb7ee9e821849ca3c822`。实现与验证记录：
+[act-double-tap-and-pinch.md](../../verification/act-double-tap-and-pinch.md)。
+
+### 11.1 已落地
+
+| 提案条目 | 落点 |
+| --- | --- |
+| 两个坐标动作与严格成员 | `internal/protocol/requests.go`、`encode.go`；`internal/protocol/act_gesture_test.go` |
+| MCP schema 与目录探针 | `internal/mcp/schema.go`；`scripts/mcp-probe/catalog.go` 及测试 |
+| 静态规划、重验、派发 | `internal/engine/gesture.go`；`internal/engine/act.go`、`control_activity.go`；`internal/engine/gesture_test.go` |
+| 显示/窗口证据 | `internal/device/types.go`；`internal/android/hierarchy.go`、`device.go`、`gesture.go`；`ShizukuHierarchyEvidence.java`、`ShizukuHierarchyDumper.java`、`ShizukuHierarchyXml.java` |
+| Shizuku 多点注入 | `IShizukuUserService.aidl`；`ShizukuGestureRequest.java`、`ShizukuGestureRules.java`、`ShizukuGestureWindowQuery.java`、`ShizukuUserService.java`、`ShizukuPrimitive.java` |
+| App 授权与控制摘要 | `AppShizukuBridge.java`、`ControlService.java`、`DisplayInputGuard.java`、`ControlCopy.java` |
+| 触摸计数夹具 | `TouchCounterActivity.java`、`touch-primary/AndroidManifest.xml`、`scripts/build-probe.ps1`、`android-control/test.ps1` |
+| 版本与文档 | `release/versions.json` 生成 `0.67.0` / 契约 `51` / versionCode `70`；`docs/`、README、Skill 与 MCP 目录指纹同步 |
+
+### 11.2 与提案不同或未执行
+
+| 项 | 结论与理由 |
+| --- | --- |
+| 主屏阳性对照 | 未执行。主屏模式只能由用户在控制 App UI 明确选择，外部 Intent 或 Agent 命令不授予主屏访问；正式 APK 验证全程为虚拟屏，主屏计数为零只证明未串屏 |
+| Root 路径 | 未执行。验证机为非 root，仅覆盖 Shizuku Shell |
+| MCP 层手势调用 | 未单独复跑。双端口 MCP 探针验证连接、目录、清单与 `act` 基线；双击与四组 pinch 经裸 HTTP 执行 |
+| 图片/地图业务效果 | 未执行。以触摸计数页的完整事件序列和方向作为手势验收，不以应用缩放倍率作为判据 |
+| 固定 `P` 重放 | 未执行。旧观察在新虚拟屏上被 `observation_not_found` 拒绝已验证 |
+| STOP 精确闸点 | 未在设备上强制构造；由单元用例与实现审查覆盖，未写成实测结论 |
+| 首次合并会话 | 双击后一次 pinch 返回 `uncertain`；随后每个变体独立会话重跑，六轮全部 `executed`。按已知 pinch 时序边界如实记录，不宣称单次必成 |
+| 文档审计复检 | 独立审计者修正 8 项并自复检；用户明确取消追加的独立只读复检 |
 
 ## 附：本提案不改变的事项
 
