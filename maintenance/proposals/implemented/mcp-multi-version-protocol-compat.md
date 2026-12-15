@@ -1,12 +1,13 @@
 # 提案：为 HTTP MCP 入口增加 2025-11-25 与 2025-06-18 有会话兼容支持
 
-状态：提案，未实现。
+状态：已实现（实现提交 591e4fd73813283d7c1d456aeccec3b33be303e0，2026-12-16）。
+实现与验证记录：[mcp-multi-version-protocol-compat.md](../../verification/mcp-multi-version-protocol-compat.md)。
 基线提交：`ce3edc92d4da050f6877ebe51fe04089c48c2743`（分支 `master`，`2026-12-16`）。
 适用范围：`internal/mcp`、`cmd/device-mcp`、主机评测客户端（`eval/mobile_use_eval`）、独立探针（`scripts/mcp-probe`）、发布清单核验脚本、配套正式文档及 `0.68.0` 发布交付。
 影响范围：`internal/mcp/{server.go,http.go,http_test.go}`、`cmd/device-mcp/main.go`（与 `lifecycle_test.go`）、`eval/mobile_use_eval/{mcp_client.py,__init__.py}`、`eval/tests/test_mcp_compat.py`、`scripts/mcp-probe/{adapter.go,checks.go,main.go,probe_test.go}`、`scripts/{build-release.ps1,verify-manifest.ps1}`、`release/versions.json` 及 4 个生成版本文件、`README.md`、`docs/{mcp.md,integration.md,benchmark.md,architecture.md,release.md,runbook.md,interface.md,control-protocol.md}`。
 契约（`/api/*` 字段与 `contract_version`）：不改变（`/api/*` 请求/响应字段、严格 JSON 解码、`/v1/control/sync` 协议、`contract_version=51`、14 个 MCP 工具的名称/Schema/结果投影与工具目录 SHA-256 指纹全部保持不变；仅将 `release_version` 从 `0.67.0` 递增至 `0.68.0`、`android_version_code` 从 `70` 递增至 `71`）。
 
-本文引用的函数名、行号、常量与默认值均以该基线提交为准；实现落地前若代码已前进，须按当时的 `HEAD` 重新核对（重点：[server.go](../../internal/mcp/server.go)、[http.go](../../internal/mcp/http.go)、[http_test.go](../../internal/mcp/http_test.go)、[main.go](../../cmd/device-mcp/main.go)、[mcp_client.py](../../eval/mobile_use_eval/mcp_client.py)、[adapter.go](../../scripts/mcp-probe/adapter.go)、[checks.go](../../scripts/mcp-probe/checks.go)、[build-release.ps1](../../scripts/build-release.ps1)、[verify-manifest.ps1](../../scripts/verify-manifest.ps1)、[versions.json](../../release/versions.json)）。
+本文引用的函数名、行号、常量与默认值均以该基线提交为准；实现落地前若代码已前进，须按当时的 `HEAD` 重新核对（重点：[server.go](../../../internal/mcp/server.go)、[http.go](../../../internal/mcp/http.go)、[http_test.go](../../../internal/mcp/http_test.go)、[main.go](../../../cmd/device-mcp/main.go)、[mcp_client.py](../../../eval/mobile_use_eval/mcp_client.py)、[adapter.go](../../../scripts/mcp-probe/adapter.go)、[checks.go](../../../scripts/mcp-probe/checks.go)、[build-release.ps1](../../../scripts/build-release.ps1)、[verify-manifest.ps1](../../../scripts/verify-manifest.ps1)、[versions.json](../../../release/versions.json)）。
 
 ---
 
@@ -31,21 +32,21 @@
 
 ### 1.2 证据链
 
-按 `maintenance/process.md` §1 分诊：现行 [docs/mcp.md:21,338](../../docs/mcp.md#L21) 与 [decisions.md:203-224](../../maintenance/decisions.md#L203-L224)（D21）主动选定了“仅支持 `2026-07-28` + 无会话 Streamable HTTP”。因此问题根因不在实现偏离现行规范，而在**现行规范自身收窄支持版本范围导致的兼容性取舍**。以下断言均已在基线 `ce3edc92d4da050f6877ebe51fe04089c48c2743` 与依赖源码 `github.com/modelcontextprotocol/go-sdk v1.8.0` 逐行核实：
+按 `maintenance/process.md` §1 分诊：现行 [docs/mcp.md:21,338](../../../docs/mcp.md#L21) 与 [decisions.md:203-224](../../../maintenance/decisions.md#L203-L224)（D21）主动选定了“仅支持 `2026-07-28` + 无会话 Streamable HTTP”。因此问题根因不在实现偏离现行规范，而在**现行规范自身收窄支持版本范围导致的兼容性取舍**。以下断言均已在基线 `ce3edc92d4da050f6877ebe51fe04089c48c2743` 与依赖源码 `github.com/modelcontextprotocol/go-sdk v1.8.0` 逐行核实：
 
 | 事实环节 | 源码与文档证据位置 | 核实结论 |
 | --- | --- | --- |
-| **服务端版本锁死** | [internal/mcp/server.go:23,62](../../internal/mcp/server.go#L23) | `const protocolVersion = "2026-07-28"`，且 `NewServer` 仅将 `[]string{protocolVersion}` 传入 `sdk.ServerOptions.SupportedProtocolVersions` |
-| **HTTP 入口固定无会话** | [internal/mcp/http.go:25-32](../../internal/mcp/http.go#L25-L32) | `NewHTTPHandler` 创建单一 `sdk.NewStreamableHTTPHandler`，固定 `Stateless: true` 与 `PropagateRequestCancellation: true` |
+| **服务端版本锁死** | [internal/mcp/server.go:23,62](../../../internal/mcp/server.go#L23) | `const protocolVersion = "2026-07-28"`，且 `NewServer` 仅将 `[]string{protocolVersion}` 传入 `sdk.ServerOptions.SupportedProtocolVersions` |
+| **HTTP 入口固定无会话** | [internal/mcp/http.go:25-32](../../../internal/mcp/http.go#L25-L32) | `NewHTTPHandler` 创建单一 `sdk.NewStreamableHTTPHandler`，固定 `Stateless: true` 与 `PropagateRequestCancellation: true` |
 | **`initialize` 协商上限与头拦截** | `go-sdk@v1.8.0` `mcp/shared.go:76-99`；`mcp/streamable.go:347-357` | `negotiatedVersion` 明确将 `initialize` 协商上限截断为 `< 2026-07-28`（服务端仅列 `2026-07-28` 时硬回 `"2025-11-25"`）；随后 `ServeHTTP` 对任何 `< 2026-07-28` 且不在 `SupportedProtocolVersions` 中的 `MCP-Protocol-Version` 头直接返回 `HTTP 400` |
-| **评测客户端真实 400 绕过** | [eval/mobile_use_eval/mcp_client.py:69-83,110](../../eval/mobile_use_eval/mcp_client.py#L69-L83)；[eval/tests/test_mcp_compat.py:78-179](../../eval/tests/test_mcp_compat.py#L78-L179)；[eval/pyproject.toml:8](../../eval/pyproject.toml#L8)；[docs/benchmark.md:27,312](../../docs/benchmark.md#L27) | `mcp==2.3.0` 客户端握手拿回 `2025-11-25` 后在后续 POST 带 `MCP-Protocol-Version: 2025-11-25` 触发 `400`；评测通过 `strip_compat_proto_header` 剥头绕过，且反向对照 `test_reverse_missing_proto_strip_fails_compat_server` 证实不剥头必失败 |
-| **既有兼容测试未覆盖完整 HTTP 会话** | [scripts/mcp-probe/adapter.go:23,34-68](../../scripts/mcp-probe/adapter.go#L23)；[internal/mcp/schema_test.go:787-806](../../internal/mcp/schema_test.go#L787-L806) | 独立探针 `compatibilityHTTPInitialize` 只发一次裸 `POST initialize` 后结束；`schema_test.go` 走的是不校验 HTTP 头的 `InMemoryTransport` |
+| **评测客户端真实 400 绕过** | [eval/mobile_use_eval/mcp_client.py:69-83,110](../../../eval/mobile_use_eval/mcp_client.py#L69-L83)；[eval/tests/test_mcp_compat.py:78-179](../../../eval/tests/test_mcp_compat.py#L78-L179)；[eval/pyproject.toml:8](../../../eval/pyproject.toml#L8)；[docs/benchmark.md:27,312](../../../docs/benchmark.md#L27) | `mcp==2.3.0` 客户端握手拿回 `2025-11-25` 后在后续 POST 带 `MCP-Protocol-Version: 2025-11-25` 触发 `400`；评测通过 `strip_compat_proto_header` 剥头绕过，且反向对照 `test_reverse_missing_proto_strip_fails_compat_server` 证实不剥头必失败 |
+| **既有兼容测试未覆盖完整 HTTP 会话** | [scripts/mcp-probe/adapter.go:23,34-68](../../../scripts/mcp-probe/adapter.go#L23)；[internal/mcp/schema_test.go:787-806](../../../internal/mcp/schema_test.go#L787-L806) | 独立探针 `compatibilityHTTPInitialize` 只发一次裸 `POST initialize` 后结束；`schema_test.go` 走的是不校验 HTTP 头的 `InMemoryTransport` |
 | **SDK 无会话模式下旧版取消失效** | `go-sdk@v1.8.0` `mcp/streamable.go:431,497-499`；`internal/jsonrpc2/conn.go:231-234,504-509` | 无会话模式每次 POST 创建独立临时会话，独立 POST 的 `notifications/cancelled` 找不到前次请求；且 `streamable.go:431` 明确限定 `shouldPropagateCancellation` 仅对 `protocolVersion >= 2026-07-28` 为真，旧版本 HTTP 断连不会取消在途 handler |
 | **SDK 有会话模式的拒绝范围与豁免缺口** | `go-sdk@v1.8.0` `mcp/streamable.go:579-615,871-876,1516-1523`；`mcp/server.go:926-960`；`mcp/transport.go:259-270` | `StreamableServerTransport.SupportsProtocolVersion` 当 `Stateless=false` 时拒收 `>= 2026-07-28`。但 `servePOST` 在 `1516-1523` 对**不带 `_meta` 的通知（如 `notifications/cancelled`）**及 **`server/discover`** 未触发有会话拒绝分支（`Preempt` 仍会执行 `conn.Cancel`），且 `serveStatefulGET`/`DELETE` 不拦截 `2026-07-28` 头，必须在入口显式阻断混用 |
-| **SDK 无版本头时的批处理回退与三版本边界** | `go-sdk@v1.8.0` `mcp/streamable.go:1445-1453`；[internal/mcp/http_test.go:66-70,208-223,295-301](../../internal/mcp/http_test.go#L66-L70) | `servePOST` 在 `MCP-Protocol-Version` 头为空时默认将版本回退为 `2025-03-26`，从而放行 JSON-RPC 批处理（即便正文 `initialize` 声明 `2025-11-25`）；而 `2025-06-18` 起规范已禁用批处理且引入 `structuredContent`；入口同时需保护 `http_test.go` 中不带版本头与会话 ID 的单条 `tools/list` 测试 |
-| **取消结果分层、客户端退休、独立 `P_end` 与 `end` 撤权** | [internal/mcp/server.go:154,261-264,279-385](../../internal/mcp/server.go#L154)；[internal/client/client.go:296-308](../../internal/client/client.go#L296-L308)；[docs/mcp.md:349-359](../../docs/mcp.md#L349-L359)；[docs/interface.md:456-466](../../docs/interface.md#L456-L466)；`go-sdk@v1.8.0` `mcp/transport.go:301-323` | 取消时 `server.go:261-264` 将原工作编号 `P_work` 放入 `EndRequest.Reference`，而 `client.EndWithOptions`（`client.go:297`）为 `end` **独立生成新的操作编号 `P_end`（`P_end != P_work`）**；取消包装保留已知服务事实或返回 `operation_unknown`/`uncertain`；`go-sdk` 客户端取消默认立即本地退休返回 `ctx.Err()` 并异步尽力发 `notifications/cancelled`；`end` 放行后**立即撤销原设备会话**，不可再按活动会话续用 |
-| **DELETE 状态码盲区与停机等待** | `go-sdk@v1.8.0` `mcp/streamable.go:2788-2794`；`mcp/server.go:874-879,2136-2164`；`internal/jsonrpc2/conn.go:504-509`；[cmd/device-mcp/main.go:34,175-177](../../cmd/device-mcp/main.go#L34) | 客户端 `Close()` 发 `DELETE` 后仅关闭响应体而不检查 HTTP 状态码；服务端 `ServerSession.Close()` 会等待该会话在途请求结束后才关闭连接（仅对空闲 `GET` SSE 立即解除阻塞），`server.Sessions()` 同时包含无会话临时会话 |
-| **发布清单未核验 MCP 协议字段** | [scripts/build-release.ps1:60](../../scripts/build-release.ps1#L60)；[scripts/verify-manifest.ps1](../../scripts/verify-manifest.ps1) | 当前 `verify-manifest.ps1` 不校验证书之外的 `$release.mcp` 协议字段，漏写或乱序不会阻断清单检查 |
+| **SDK 无版本头时的批处理回退与三版本边界** | `go-sdk@v1.8.0` `mcp/streamable.go:1445-1453`；[internal/mcp/http_test.go:66-70,208-223,295-301](../../../internal/mcp/http_test.go#L66-L70) | `servePOST` 在 `MCP-Protocol-Version` 头为空时默认将版本回退为 `2025-03-26`，从而放行 JSON-RPC 批处理（即便正文 `initialize` 声明 `2025-11-25`）；而 `2025-06-18` 起规范已禁用批处理且引入 `structuredContent`；入口同时需保护 `http_test.go` 中不带版本头与会话 ID 的单条 `tools/list` 测试 |
+| **取消结果分层、客户端退休、独立 `P_end` 与 `end` 撤权** | [internal/mcp/server.go:154,261-264,279-385](../../../internal/mcp/server.go#L154)；[internal/client/client.go:296-308](../../../internal/client/client.go#L296-L308)；[docs/mcp.md:349-359](../../../docs/mcp.md#L349-L359)；[docs/interface.md:456-466](../../../docs/interface.md#L456-L466)；`go-sdk@v1.8.0` `mcp/transport.go:301-323` | 取消时 `server.go:261-264` 将原工作编号 `P_work` 放入 `EndRequest.Reference`，而 `client.EndWithOptions`（`client.go:297`）为 `end` **独立生成新的操作编号 `P_end`（`P_end != P_work`）**；取消包装保留已知服务事实或返回 `operation_unknown`/`uncertain`；`go-sdk` 客户端取消默认立即本地退休返回 `ctx.Err()` 并异步尽力发 `notifications/cancelled`；`end` 放行后**立即撤销原设备会话**，不可再按活动会话续用 |
+| **DELETE 状态码盲区与停机等待** | `go-sdk@v1.8.0` `mcp/streamable.go:2788-2794`；`mcp/server.go:874-879,2136-2164`；`internal/jsonrpc2/conn.go:504-509`；[cmd/device-mcp/main.go:34,175-177](../../../cmd/device-mcp/main.go#L34) | 客户端 `Close()` 发 `DELETE` 后仅关闭响应体而不检查 HTTP 状态码；服务端 `ServerSession.Close()` 会等待该会话在途请求结束后才关闭连接（仅对空闲 `GET` SSE 立即解除阻塞），`server.Sessions()` 同时包含无会话临时会话 |
+| **发布清单未核验 MCP 协议字段** | [scripts/build-release.ps1:60](../../../scripts/build-release.ps1#L60)；[scripts/verify-manifest.ps1](../../../scripts/verify-manifest.ps1) | 当前 `verify-manifest.ps1` 不校验证书之外的 `$release.mcp` 协议字段，漏写或乱序不会阻断清单检查 |
 
 ### 1.3 为什么直觉会出错
 
@@ -63,7 +64,7 @@
 **目标**：
 1. 在同一个 `http://127.0.0.1:18882/mcp`（转发 `18883/mcp`）入口与同一份令牌认证/Origin 校验下，将服务端支持集合扩展为 **`2026-07-28`、`2025-11-25`、`2025-06-18`**，且三版本通道统一禁用 JSON-RPC 批处理。
 2. **接入方零特殊配置**：`2026-07-28` 客户端通过 `server/discover` 自动选定 `2026-07-28` 走原有无会话路径；`2025-11-25` 与 `2025-06-18` 客户端通过 `initialize` 原样协商两旧版之一（`initialize` 若请求其他版本则按规范回退应答 `2025-11-25` 由客户端断连），获得 `Mcp-Session-Id` 并走有会话路径。
-3. **取消与收尾语义符合事实分层**：`2025-11-25`/`2025-06-18` 会话内的 `notifications/cancelled`（严格同会话、同请求 ID 隔离，拒绝跨会话或混用 `2026-07-28` 头取消）与 `2026-07-28` 的 HTTP 流断开，均汇入 [internal/mcp/server.go:258-413](../../internal/mcp/server.go#L258-L413) 同一套取消包装：工作工具以独立操作编号 `P_end != P_work` 发起 5 秒有界 `end(reference=P_work, allow_borrowed=true)`，`app(find/list)`/`snap`/`watch`/无 `P` 只读工具不发 `end`；保留已知服务事实或 `operation_unknown`/`call_cancelled`。
+3. **取消与收尾语义符合事实分层**：`2025-11-25`/`2025-06-18` 会话内的 `notifications/cancelled`（严格同会话、同请求 ID 隔离，拒绝跨会话或混用 `2026-07-28` 头取消）与 `2026-07-28` 的 HTTP 流断开，均汇入 [internal/mcp/server.go:258-413](../../../internal/mcp/server.go#L258-L413) 同一套取消包装：工作工具以独立操作编号 `P_end != P_work` 发起 5 秒有界 `end(reference=P_work, allow_borrowed=true)`，`app(find/list)`/`snap`/`watch`/无 `P` 只读工具不发 `end`；保留已知服务事实或 `operation_unknown`/`call_cancelled`。
 4. **严格守住唯一权威边界**：有会话路径的 `Mcp-Session-Id` 仅存在于内存传输层，默认空闲 2 小时回收，进程重启失效返回 `404`，绝不写入账本、不承载也不改变 `internal/engine` 的设备会话、租约与 `O`/`P` 归属。
 5. **消除客户端绕过补丁、补全探针与清单核验**：移除 `eval/mobile_use_eval` 剥头钩子；升级 `scripts/mcp-probe` 用真实 HTTP 完整会话（含 HTTP 状态码核验 `DELETE -> 204`、复用 `404` 及 `server/discover` 支持列表比对）验证 `2025-11-25` 与 `2025-06-18`；扩展 `scripts/verify-manifest.ps1` 核验 `mcp` 字段；同步 `docs/` 并通过只读文档审计；以 `0.68.0`（契约 `51`）完成单 APK 覆盖安装、最小实机闭环与 Windows 探针替换验证。
 
@@ -125,7 +126,7 @@
 | **无** | `POST` | `""` / `2025-11-25` / `2025-06-18` | `PeekBody(<=1 MiB)` 首字节为 `'['` | **入口直接 `400` 拒批处理** | 拦截无头 `[initialize]` / `[initialize, tools/call]` 等批处理，零会话创建、零派发 |
 | **无** | `POST` | `""` / `2025-11-25` / `2025-06-18` | 单对象有效 JSON 且 `method == "initialize"` | **有会话处理器** | 创建内存协议会话，响应头返回 `Mcp-Session-Id` |
 | **无** | `POST` | `2025-11-25` / `2025-06-18` | 非 `initialize` | **入口直接 `400`** | 回 `400 Bad Request: Mcp-Session-Id header is required` |
-| **无** | `POST` | `""` | 非 `initialize`（含 `server/discover`、无头单条 `tools/list`、空体/畸形 JSON） | **无会话处理器** | 保留 [http_test.go:66-70](../../internal/mcp/http_test.go#L66-L70) 兼容裸请求与 SDK 畸形体错误 |
+| **无** | `POST` | `""` | 非 `initialize`（含 `server/discover`、无头单条 `tools/list`、空体/畸形 JSON） | **无会话处理器** | 保留 [http_test.go:66-70](../../../internal/mcp/http_test.go#L66-L70) 兼容裸请求与 SDK 畸形体错误 |
 
 ### 4.3 协议会话生命周期、取消与停机判据
 
@@ -133,7 +134,7 @@
 - **空闲回收（2 小时）**：`statefulHandler` 配置 `SessionTimeout = 2 * time.Hour`（覆盖设备侧 `keepalive` 最大 120 分钟）。SDK 在任意 `POST` 请求执行期间自动暂停计时器，全部 `POST` 完成后重新计时；超时回收仅关闭该 MCP 传输会话与关联的 `GET` SSE 流，**绝不向设备服务发送 `end`**。
 - **取消事实分层**：
   1. **传输层**：带同一 `Mcp-Session-Id` 的 `notifications/cancelled` 经 SDK `canceller.Preempt` 仅取消该会话中对应请求 ID 的 handler `ctx`，不跨会话波及持有相同 JSON-RPC ID 的其他会话；
-  2. **适配器收尾层**：工作工具向设备服务发起一次独立 `end` 请求——其请求头为 `client.EndWithOptions` 独立生成的 **`X-Mobile-Use-Operation = P_end`（`P_end != P_work`）**，请求体为 `{"reference": P_work, "allow_borrowed": true}`（见 [server.go:261-264](../../internal/mcp/server.go#L261-L264)、[client.go:296-308](../../internal/client/client.go#L296-L308)），避免复用 `P_work` 触发服务重放语义；`app(find/list)`/`snap`/`watch`/无 `P` 只读工具不发 `end`。服务端响应保留已知服务事实（若未取到服务结果且 `end` 返回 `operation_unknown` 则为 `operation_unknown`/`uncertain`；无服务结果且非 `operation_unknown` 则为 `call_cancelled`），并一律设置 `IsError=true` 与 `error.details.mcp.{cancelled,cancellation}`；标准客户端本地调用按 `go-sdk` 异步取消契约可立即返回 `ctx.Err()`，不强制把客户端收到 `IsError=true` 作为唯一判据；
+  2. **适配器收尾层**：工作工具向设备服务发起一次独立 `end` 请求——其请求头为 `client.EndWithOptions` 独立生成的 **`X-Mobile-Use-Operation = P_end`（`P_end != P_work`）**，请求体为 `{"reference": P_work, "allow_borrowed": true}`（见 [server.go:261-264](../../../internal/mcp/server.go#L261-L264)、[client.go:296-308](../../../internal/client/client.go#L296-L308)），避免复用 `P_work` 触发服务重放语义；`app(find/list)`/`snap`/`watch`/无 `P` 只读工具不发 `end`。服务端响应保留已知服务事实（若未取到服务结果且 `end` 返回 `operation_unknown` 则为 `operation_unknown`/`uncertain`；无服务结果且非 `operation_unknown` 则为 `call_cancelled`），并一律设置 `IsError=true` 与 `error.details.mcp.{cancelled,cancellation}`；标准客户端本地调用按 `go-sdk` 异步取消契约可立即返回 `ctx.Err()`，不强制把客户端收到 `IsError=true` 作为唯一判据；
   3. **设备层**：`end(reference=P_work, allow_borrowed=true)` 放行后原设备会话即已撤权（`ended`）并进入独立物理收尾，**不宣称已派发到设备的 Android 命令已被撤回**；新会话准入由独立 `can_start` 判定。
 - **停机与强制关闭边界**：`device-mcp` 收到退出信号时，在 `httpServer.RegisterOnShutdown` 中并发调用 `server.Sessions()` 的 `Close()`（该快照亦含无会话临时连接，对仅挂起 `GET` SSE 的空闲旧会话立即关闭 `c.done` 解除挂起；对存在阻塞 `POST` 的会话会等待其在 `httpShutdownBudget = 2s` 内排水）。若 `httpServer.Shutdown(shutdownCtx)` 超时返回非空错误，立即调用 `_ = httpServer.Close()` 强制断开连接，确保进程在监督器 3 秒窗口内退出。**强制关闭只保证进程按时退出，不代表被中断的设备工作已完成收尾。**
 
@@ -215,20 +216,20 @@ HTTP 请求进入 NewHTTPHandler
 
 | 文件 | 改动 |
 | --- | --- |
-| [internal/mcp/server.go](../../internal/mcp/server.go) | 将 `const protocolVersion = "2026-07-28"` 保留为最新协议常量并新增 `supportedProtocolVersions = []string{"2026-07-28", "2025-11-25", "2025-06-18"}`；`NewServer` 传入 `SupportedProtocolVersions: slices.Clone(supportedProtocolVersions)` |
-| [internal/mcp/http.go](../../internal/mcp/http.go) | `HTTPConfig` 新增可选 `SessionTimeout time.Duration`（`<= 0` 默认 `2 * time.Hour`）；定义常量 `maxRequestBodyBytes = 1 << 20`（覆盖 SDK 默认 4 MiB），并在 `NewHTTPHandler` 中为**两个处理器显式传入**该上限：`stateless` 配 `{Stateless: true, PropagateRequestCancellation: true, MaxRequestBodyBytes: maxRequestBodyBytes}`、`stateful` 配 `{Stateless: false, SessionTimeout: effectiveTimeout, MaxRequestBodyBytes: maxRequestBodyBytes}`；实现 §4.2/§5 的优先级门禁、`PeekBody`（1 MiB 上限 + 禁数组 + `json.Unmarshal` 识别 `initialize`）与分流 |
-| [internal/mcp/http_test.go](../../internal/mcp/http_test.go) | 保留现有测试并按 §8.1 补齐：三版本全闭环、HTTP transport 脱敏观测（验证 `DELETE -> 204`、删后 `404`）、H1 三类混用负向测试、H2 四类批处理测试、M3 跨会话同 ID 取消隔离、H3 取消事实保留与异步退休对照、空闲超时与并发隔离 |
-| [cmd/device-mcp/main.go](../../cmd/device-mcp/main.go) 及 [lifecycle_test.go](../../cmd/device-mcp/lifecycle_test.go) | `serveHTTP` 在 `httpServer.RegisterOnShutdown` 中并发关闭 `server.Sessions()`（立即解除空闲 `GET` SSE）；`httpServer.Shutdown(shutdownCtx)` 返回非空错误时调用 `_ = httpServer.Close()`。新增“仅挂起空闲 `GET` SSE 优雅停机”与“挂起 `GET` SSE + 阻塞 `POST` 在 3s 窗口内兜底强制退出”两个测试用例 |
-| [eval/mobile_use_eval/mcp_client.py](../../eval/mobile_use_eval/mcp_client.py)、[eval/mobile_use_eval/__init__.py](../../eval/mobile_use_eval/__init__.py)、[eval/tests/test_mcp_compat.py](../../eval/tests/test_mcp_compat.py) | 移除 `strip_compat_proto_header`、`_async_strip_compat_proto_header` 与 `SUPPORTED_MCP_PROTOCOL_VERSION` 及其 `__init__.py` 导出；重写 `test_mcp_compat.py`，验证未魔改 `mcp==2.3.0` 客户端经有会话桩/服务端完整走通 `initialize` (`2025-11-25`)、`Mcp-Session-Id`、`MCP-Protocol-Version: 2025-11-25` 工具调用与 `DELETE -> 204` |
-| [scripts/mcp-probe/adapter.go](../../scripts/mcp-probe/adapter.go)、[checks.go](../../scripts/mcp-probe/checks.go)、[main.go](../../scripts/mcp-probe/main.go)、[probe_test.go](../../scripts/mcp-probe/probe_test.go) | 保留主链路与 `instructions_compat` 在无二次传输时的 `SKIP` 语义（兼容 `probe_test.go:2130-2165`）；为 `http-remote` 升级完整兼容校验：① 用脱敏 HTTP transport 包装器（仅记方法、状态码与是否存在会话 ID，不打印原始会话 ID 与认证头）分别对 `2025-11-25`、`2025-06-18` 验证 `initialize` 取得非空 `Mcp-Session-Id`、协商版本与 `Instructions` 一致、后续请求携带同一会话 ID 与版本头完成 `ListTools` 与 `CallTool("status")`、`Close()` 实际触发 `DELETE -> 204`、删除后复用返回 `404`；② 向 `/mcp` 发 `server/discover` 直接校验线上 `SupportedVersions` 严格等于 `["2026-07-28", "2025-11-25", "2025-06-18"]` |
-| [scripts/build-release.ps1](../../scripts/build-release.ps1)、[scripts/verify-manifest.ps1](../../scripts/verify-manifest.ps1)、[release/versions.json](../../release/versions.json) + 4 生成文件 | `build-release.ps1:60` 保持 `protocol = '2026-07-28'` 并增补 `supported_protocols = @('2026-07-28', '2025-11-25', '2025-06-18')`；`verify-manifest.ps1` 强制校验 `$release.mcp.sdk`、`$release.mcp.protocol` 与有序 `$release.mcp.supported_protocols`；`release/versions.json` 推进至 `0.68.0` / 契约 `51` / `android_version_code` `71` 并运行 `generate-version.ps1` |
-| [docs/](../../docs/mcp.md) 与 [README.md](../../README.md) | 同步更新 §6.5 所列 8 份正式文档与 `README.md` |
+| [internal/mcp/server.go](../../../internal/mcp/server.go) | 将 `const protocolVersion = "2026-07-28"` 保留为最新协议常量并新增 `supportedProtocolVersions = []string{"2026-07-28", "2025-11-25", "2025-06-18"}`；`NewServer` 传入 `SupportedProtocolVersions: slices.Clone(supportedProtocolVersions)` |
+| [internal/mcp/http.go](../../../internal/mcp/http.go) | `HTTPConfig` 新增可选 `SessionTimeout time.Duration`（`<= 0` 默认 `2 * time.Hour`）；定义常量 `maxRequestBodyBytes = 1 << 20`（覆盖 SDK 默认 4 MiB），并在 `NewHTTPHandler` 中为**两个处理器显式传入**该上限：`stateless` 配 `{Stateless: true, PropagateRequestCancellation: true, MaxRequestBodyBytes: maxRequestBodyBytes}`、`stateful` 配 `{Stateless: false, SessionTimeout: effectiveTimeout, MaxRequestBodyBytes: maxRequestBodyBytes}`；实现 §4.2/§5 的优先级门禁、`PeekBody`（1 MiB 上限 + 禁数组 + `json.Unmarshal` 识别 `initialize`）与分流 |
+| [internal/mcp/http_test.go](../../../internal/mcp/http_test.go) | 保留现有测试并按 §8.1 补齐：三版本全闭环、HTTP transport 脱敏观测（验证 `DELETE -> 204`、删后 `404`）、H1 三类混用负向测试、H2 四类批处理测试、M3 跨会话同 ID 取消隔离、H3 取消事实保留与异步退休对照、空闲超时与并发隔离 |
+| [cmd/device-mcp/main.go](../../../cmd/device-mcp/main.go) 及 [lifecycle_test.go](../../../cmd/device-mcp/lifecycle_test.go) | `serveHTTP` 在 `httpServer.RegisterOnShutdown` 中并发关闭 `server.Sessions()`（立即解除空闲 `GET` SSE）；`httpServer.Shutdown(shutdownCtx)` 返回非空错误时调用 `_ = httpServer.Close()`。新增“仅挂起空闲 `GET` SSE 优雅停机”与“挂起 `GET` SSE + 阻塞 `POST` 在 3s 窗口内兜底强制退出”两个测试用例 |
+| [eval/mobile_use_eval/mcp_client.py](../../../eval/mobile_use_eval/mcp_client.py)、[eval/mobile_use_eval/__init__.py](../../../eval/mobile_use_eval/__init__.py)、[eval/tests/test_mcp_compat.py](../../../eval/tests/test_mcp_compat.py) | 移除 `strip_compat_proto_header`、`_async_strip_compat_proto_header` 与 `SUPPORTED_MCP_PROTOCOL_VERSION` 及其 `__init__.py` 导出；重写 `test_mcp_compat.py`，验证未魔改 `mcp==2.3.0` 客户端经有会话桩/服务端完整走通 `initialize` (`2025-11-25`)、`Mcp-Session-Id`、`MCP-Protocol-Version: 2025-11-25` 工具调用与 `DELETE -> 204` |
+| [scripts/mcp-probe/adapter.go](../../../scripts/mcp-probe/adapter.go)、[checks.go](../../../scripts/mcp-probe/checks.go)、[main.go](../../../scripts/mcp-probe/main.go)、[probe_test.go](../../../scripts/mcp-probe/probe_test.go) | 保留主链路与 `instructions_compat` 在无二次传输时的 `SKIP` 语义（兼容 `probe_test.go:2130-2165`）；为 `http-remote` 升级完整兼容校验：① 用脱敏 HTTP transport 包装器（仅记方法、状态码与是否存在会话 ID，不打印原始会话 ID 与认证头）分别对 `2025-11-25`、`2025-06-18` 验证 `initialize` 取得非空 `Mcp-Session-Id`、协商版本与 `Instructions` 一致、后续请求携带同一会话 ID 与版本头完成 `ListTools` 与 `CallTool("status")`、`Close()` 实际触发 `DELETE -> 204`、删除后复用返回 `404`；② 向 `/mcp` 发 `server/discover` 直接校验线上 `SupportedVersions` 严格等于 `["2026-07-28", "2025-11-25", "2025-06-18"]` |
+| [scripts/build-release.ps1](../../../scripts/build-release.ps1)、[scripts/verify-manifest.ps1](../../../scripts/verify-manifest.ps1)、[release/versions.json](../../../release/versions.json) + 4 生成文件 | `build-release.ps1:60` 保持 `protocol = '2026-07-28'` 并增补 `supported_protocols = @('2026-07-28', '2025-11-25', '2025-06-18')`；`verify-manifest.ps1` 强制校验 `$release.mcp.sdk`、`$release.mcp.protocol` 与有序 `$release.mcp.supported_protocols`；`release/versions.json` 推进至 `0.68.0` / 契约 `51` / `android_version_code` `71` 并运行 `generate-version.ps1` |
+| [docs/](../../../docs/mcp.md) 与 [README.md](../../../README.md) | 同步更新 §6.5 所列 8 份正式文档与 `README.md` |
 
 ### 6.2 配置与取值
 
 - **支持版本常量**：`[]string{"2026-07-28", "2025-11-25", "2025-06-18"}`，编译期固定在 `internal/mcp`，不开放运行时配置项或客户端开关。
 - **旧版 HTTP 会话空闲超时**：`defaultLegacySessionTimeout = 2 * time.Hour`（与设备侧 `keepalive` 最大 120 分钟对齐；`HTTPConfig.SessionTimeout <= 0` 时取该默认值，仅测试可通过 `HTTPConfig` 传入短时长）。
-- **请求体上限**：`maxRequestBodyBytes = 1 << 20`（1 MiB，显式覆盖 `go-sdk` `mcp/streamable.go:224,242-243` 的默认 4 MiB 上限；`PeekBody`、`stateless` 与 `stateful` 处理器均统一使用该值，与现有 [http.go:30](../../internal/mcp/http.go#L30) 一致）。
+- **请求体上限**：`maxRequestBodyBytes = 1 << 20`（1 MiB，显式覆盖 `go-sdk` `mcp/streamable.go:224,242-243` 的默认 4 MiB 上限；`PeekBody`、`stateless` 与 `stateful` 处理器均统一使用该值，与现有 [http.go:30](../../../internal/mcp/http.go#L30) 一致）。
 - **发布版本**：`release_version = "0.68.0"`、`contract_version = 51`（不变）、`android_version_code = 71`。
 
 ### 6.3 日志与可观测性
@@ -249,11 +250,11 @@ HTTP 请求进入 NewHTTPHandler
 
 - **契约**：`/api/*` 与 `/v1/control/sync` 契约**不改变**（`contract_version` 保持 `51`），14 个 MCP 工具目录 SHA-256 指纹保持不变。
 - **需同步修订的正式文档**：
-  - [docs/mcp.md](../../docs/mcp.md#L21)（§1 区分支持三版本集合与 `initialize` 两版本原样协商集合、全入口禁批处理；§4 有会话 `Mcp-Session-Id`/`GET`/`DELETE`/2h 超时/重启 `404`；§5 补充 `notifications/cancelled` 跨会话隔离、混用拒回与传输会话边界）；
-  - [docs/integration.md](../../docs/integration.md#L74)（§2.1 区分两代握手与目录发现；§6 修正 `GET /mcp` 返回 `405` 的前提为未携带有效旧会话 ID）；
-  - [docs/benchmark.md](../../docs/benchmark.md#L27)（更新发行号，移除 `strip_compat_proto_header` 与 400 排查条目，改述为直连兼容 `2025-11-25`）；
-  - [docs/architecture.md](../../docs/architecture.md#L49)（§1 适配层隔离补记同入口无会话/有会话双传输通道与唯一权威边界，同步发行号/versionCode）；
-  - [docs/release.md](../../docs/release.md#L34)、[docs/runbook.md](../../docs/runbook.md#L56)、[docs/interface.md](../../docs/interface.md#L493)、[docs/control-protocol.md](../../docs/control-protocol.md#L40)、[README.md](../../README.md#L5)（同步 `0.68.0` / `versionCode 71` / 冻结 `source_commit` 及探针/清单兼容性校验描述）；归档时同步在 [maintenance/decisions.md](../../maintenance/decisions.md) 登记 D21 演进条目。
+  - [docs/mcp.md](../../../docs/mcp.md#L21)（§1 区分支持三版本集合与 `initialize` 两版本原样协商集合、全入口禁批处理；§4 有会话 `Mcp-Session-Id`/`GET`/`DELETE`/2h 超时/重启 `404`；§5 补充 `notifications/cancelled` 跨会话隔离、混用拒回与传输会话边界）；
+  - [docs/integration.md](../../../docs/integration.md#L74)（§2.1 区分两代握手与目录发现；§6 修正 `GET /mcp` 返回 `405` 的前提为未携带有效旧会话 ID）；
+  - [docs/benchmark.md](../../../docs/benchmark.md#L27)（更新发行号，移除 `strip_compat_proto_header` 与 400 排查条目，改述为直连兼容 `2025-11-25`）；
+  - [docs/architecture.md](../../../docs/architecture.md#L49)（§1 适配层隔离补记同入口无会话/有会话双传输通道与唯一权威边界，同步发行号/versionCode）；
+  - [docs/release.md](../../../docs/release.md#L34)、[docs/runbook.md](../../../docs/runbook.md#L56)、[docs/interface.md](../../../docs/interface.md#L493)、[docs/control-protocol.md](../../../docs/control-protocol.md#L40)、[README.md](../../../README.md#L5)（同步 `0.68.0` / `versionCode 71` / 冻结 `source_commit` 及探针/清单兼容性校验描述）；归档时同步在 [maintenance/decisions.md](../../../maintenance/decisions.md) 登记 D21 演进条目。
 
 ---
 
@@ -352,22 +353,36 @@ HTTP 请求进入 NewHTTPHandler
 
 ---
 
-## 11. 实现结果（归档时补写）
+## 11. 实现结果
 
-实现提交：`<hash>`。实现与验证记录：`../../verification/mcp-multi-version-protocol-compat.md`
-（本节在归档移动之后补写，届时文件在 `implemented/` 下，故链接比新建时多一层）。
+实现提交：`591e4fd73813283d7c1d456aeccec3b33be303e0`（`591e4fd`，2026-12-16）。
+实现与验证记录：[mcp-multi-version-protocol-compat.md](../../verification/mcp-multi-version-protocol-compat.md)。
 
 ### 11.1 已落地
 
 | 提案条目 | 落点 |
 | --- | --- |
-| — | 待归档时填写 |
+| 服务端支持三版本与 `initialize` 两旧版原样协商 | `internal/mcp/server.go`：`protocolVersion`、`supportedProtocolVersions`、`NewServer` 传入 `slices.Clone(supportedProtocolVersions)` |
+| 同入口门禁、分流、`PeekBody` 与 1 MiB 上限 | `internal/mcp/http.go`：`HTTPConfig.SessionTimeout`、`maxRequestBodyBytes`、`defaultLegacySessionTimeout`、`NewHTTPHandler`、`routeMCPRequest`、`peekJSONBody`、`isBatchBody`、`isInitializeBody`；两处理器均显式配置 1 MiB |
+| 旧版内存会话生命周期与 2 小时空闲回收 | `internal/mcp/http.go` 的 stateful `sdk.NewStreamableHTTPHandler`（`SessionTimeout` 默认 2h）；`GET`/`DELETE`/`Mcp-Session-Id` 由同一 SDK 会话路径承载，重启 404 |
+| 停机并发关闭与 2 秒兜底 | `cmd/device-mcp/main.go`：`serveHTTP` 注册 `RegisterOnShutdown`、`closeMCPSessions` 并发关闭 `server.Sessions()`，`Shutdown` 返回错误后 `httpServer.Close()` |
+| 取消分层、同会话隔离与独立 `P_end` | 保留 `internal/mcp/server.go` 取消包装（`adapter.cancelled` 使用 `EndWithOptions` 独立操作编号，`EndRequest.Reference=P_work`、`AllowBorrowed=true`）；由新旧会话统一路径复用；`internal/mcp/http_test.go` M3/H3 覆盖 |
+| 三版本闭环、H1/H2、协商/超时/鉴权/1 MiB/停机测试 | `internal/mcp/http_test.go`（`TestLegacyProtocolsReverseControlNarrowServer`、`TestHTTPProtocolVersionsFullLoop`、`TestHTTPLegacyGetSSEAndDelete`、`TestHTTPProtocolMixGates`、`TestHTTPBatchRequestsRejected`、`TestHTTPLegacyCancellationIsolation`、`TestHTTPLegacyCancellationFacts`、`TestHTTPNegotiationBoundsAuthAndBodyLimit`、`TestHTTPLegacySessionTimeoutRebuildAndConcurrency` 等）；`cmd/device-mcp/lifecycle_test.go`（`TestDeviceMCPHTTPShutdownIdleLegacySSEExitsGracefully`、`TestDeviceMCPHTTPShutdownBlockedLegacyPostForcedExit`） |
+| 评测客户端移除剥头补丁与未魔改客户端测试 | `eval/mobile_use_eval/mcp_client.py`、`__init__.py` 移除 `strip_compat_proto_header`/`_async_strip_compat_proto_header`/`SUPPORTED_MCP_PROTOCOL_VERSION` 与请求钩子；`eval/tests/test_mcp_compat.py` 以有状态桩验证 `mcp==2.3.0` 的 `initialize`、`Mcp-Session-Id`、版本头、工具调用与 `DELETE -> 204` |
+| 探针三版本发现与两旧版完整 HTTP 校验 | `scripts/mcp-probe/adapter.go`：`compatibilityHTTPInitialize` 清理会话、`serverDiscoverVersions`/`readDiscoverResponse`、`compatibilityLegacySession`、`probeRedactedTransport`（以 initialize 响应会话 ID 为基准逐请求校验会话/版本/结果模式头）、`validateLegacyObservationSlice`；`checks.go`：`compatibilityDiscoverCheck`、`compatibilityLegacyChecks` 与失败输出脱敏；`main.go` 接线；`probe_test.go` 覆盖真实适配器、失败脱敏、头漂移负向与 discover 响应解析 |
+| 清单核验与版本推进 | `scripts/build-release.ps1` 写入 `mcp.sdk`/`protocol`/有序 `supported_protocols`；`scripts/verify-manifest.ps1` 强制校验字段、字符串类型、数组与顺序；`release/versions.json` 推进至 `0.68.0`/契约 `51`/`android_version_code` `71`/`source_commit=ce3edc9` 并生成 4 个版本文件 |
+| 正式文档与 README | 同步 `docs/{mcp.md,integration.md,benchmark.md,architecture.md,release.md,runbook.md,interface.md,control-protocol.md}`、`README.md`；独立文档审计（deepseek-official）3 项修正后 `CLEAN` |
 
 ### 11.2 与提案不同或未执行
 
 | 项 | 结论与理由 |
 | --- | --- |
-| — | 待归档时填写 |
+| 尾随 JSON 的 `initialize` 响应状态 | 提案 §5.1 预期交无会话通道后由 SDK 回 `400`；实测 `go-sdk v1.8.0` 内部 JSON 解码会忽略尾随载荷并返回 `200` 或 `400`。入口仍按标准整文档解码识别，不将此类载荷送入有会话路径，测试断言无 `Mcp-Session-Id`、零状态会话创建；未为追求 400 改动 SDK 行为 |
+| 探针观测与失败输出加固 | 实现审查后加强了提案要求：以 `initialize` 响应头捕获期望会话 ID，逐阶段校验 initialized/ListTools/CallTool/DELETE 的会话 ID、版本头与结果模式头；失败分支不再输出服务端返回的版本字段，并补脱敏与头漂移负向测试。均为收紧验证与日志边界，不改变工具/结果契约 |
+| 实机 `P_end != P_work` 的观察边界 | 实机 MCP 结果不暴露适配器为取消自动 `end` 分配的 `P_end` 编号；`P_end != P_work` 由 Go HTTP 测试抓取 fake 服务请求头断言，实机验证以取消后会话立即 `ended`、`status(P_wait)` 的 `control_revoked` 投影与 cleanup 收敛作为设备层证据，不把未直接观测的 `P_end` 写成实机断言 |
+| 实机验证中的清理状态与重启瞬时准入 | 最小闭环结束与取消后 cleanup 均按实际投影记录（`pending -> complete`）；重启控制 App 后旧会话复用返回 `404`，重启瞬间 `/api/status` 的 `can_start` 尚未就绪，等待 App 同步后为 `true` |
+| `android-control` 前端用例 | 按提案 §8.1 运行 `android-control/test.ps1 -SkipWeb`，JVM 24 项通过；未运行 TypeScript/Vitest（本次未改控制端前端或 Java 业务代码，仅版本生成文件变化） |
+| 外部 Agent 宿主切换与重连 | 按 AGENTS.md 第 19 条由使用者处理，未代跑或混报 |
 
 ---
 

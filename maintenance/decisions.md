@@ -559,3 +559,21 @@
   `open_refused_primary_foreground`，`app` 归属与 `open` 语义改变；控制 App 的 Shizuku 命令白名单
   同步接受 `0x18800000`；正式文档、MCP、客户端、探针与版本源同步。验证见
   [验证记录](verification/app-lifecycle-soft-ownership-and-primary-precedence.md)。
+
+## D46 HTTP MCP 支持 2025-11-25 与 2025-06-18 有会话兼容
+
+- **背景**：D21 将 HTTP 入口锁死为单一 `2026-07-28` 无会话通道，未改造的 `2025-11-25` 与
+  `2025-06-18` 标准客户端握手后携带对应版本头会收到 `400`，或握手阶段即失败；评测客户端因此
+  维护过剥头补丁。用户选定最近三版本范围与路线 B。
+- **选择**：同一 `/mcp` 入口与同一 `*sdk.Server` 将服务端支持集合扩展为 `2026-07-28`、
+  `2025-11-25`、`2025-06-18`。`2026-07-28` 继续走 `stateless` 无会话通道；两旧版经
+  `initialize` 原样协商并走内存有会话通道，支持 `Mcp-Session-Id`、工具调用、`notifications/cancelled`
+  同会话隔离取消、`GET` SSE 与 `DELETE 204`，默认空闲 2 小时回收，进程重启或处理器重建返回 `404`。
+  入口按固定优先级门禁封堵非法旧版本头、旧会话与 `>= 2026-07-28` 协议头混用、全通道 JSON-RPC
+  批处理与超过 1 MiB 请求体；取消复用既有独立 `P_end` 的 5 秒有界 `end(reference=P_work, allow_borrowed=true)`，
+  会话不写入账本也不承载设备会话/租约/`O`/`P` 权威。适配器停机并发关闭 `server.Sessions()`，
+  `Shutdown` 超时后 `Close` 兜底。移除评测剥头补丁，升级探针与清单 `mcp` 字段核验，推进
+  `0.68.0` / 契约 `51` / versionCode `71`。
+- **影响**：`/api/*`、`/v1/control/sync`、`contract_version=51`、14 工具目录指纹与
+  `internal/engine` 不变；正式文档与 README 同步，验证见
+  [mcp-multi-version-protocol-compat.md](verification/mcp-multi-version-protocol-compat.md)。
