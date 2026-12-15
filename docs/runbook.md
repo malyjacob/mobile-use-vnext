@@ -53,7 +53,7 @@ Invoke-RestMethod http://127.0.0.1:18881/health
 curl.exe -s -o NUL -w "%{http_code}" http://127.0.0.1:18883/mcp
 ```
 
-- `/health` 返回 `200` 及服务实例 ID、发行版本 `0.67.0` 和契约号 `"51"`，说明设备服务进程可达。
+- `/health` 返回 `200` 及服务实例 ID、发行版本 `0.68.0` 和契约号 `"51"`，说明设备服务进程可达。
 - 匿名请求 `/mcp` 返回 `401`，说明 MCP 认证入口可达。
 - `/health` 正常不代表可开始工作：正式发起 `start` 前，必须带上 `Authorization: Bearer <接入密钥>` 与 `X-Mobile-Use-Contract: 51` 调用 `POST /api/status {}`，确认 `can_start=true`（若为 `false`，查看 `blocking_code`）。调用示例见 [Agent 接入指南](integration.md)。
 
@@ -89,7 +89,7 @@ curl.exe -s -o NUL -w "%{http_code}" http://127.0.0.1:18883/mcp
   -manifest build/release/manifest.json -manifest build/host-tools-manifest.json
 ```
 
-核对输出中的 `RESULT PASS` 与各项明细（探针会核对线上工具目录、`server/discover` 说明、两份清单指纹并跑通会话闭环）。验收完成后及时移除临时转发与私有配置文件；探针验收代表独立进程通路，依赖方 Agent 宿主的重连需另行在宿主侧确认。如需在真实大模型上做全虚拟屏多任务量化评测，请参阅 **[E2E 基准评测](benchmark.md)**。
+核对输出中的 `RESULT PASS` 与各项明细（探针会核对线上工具目录、`server/discover` 说明与三版本支持列表、两份清单指纹，验证 `2025-11-25`/`2025-06-18` 有会话 HTTP 流程，并跑通会话闭环）。验收完成后及时移除临时转发与私有配置文件；探针验收代表独立进程通路，依赖方 Agent 宿主的重连需另行在宿主侧确认。如需在真实大模型上做全虚拟屏多任务量化评测，请参阅 **[E2E 基准评测](benchmark.md)**。
 
 ---
 

@@ -490,7 +490,7 @@ app, shell, wait, watch, act_watch, notification, diagnosis, cleanup, error, rec
 无认证探活端点，仅表明进程可应答（不代表设备就绪或准入开放）：
 
 ```json
-{"status":"ok","contract_version":"51","service_instance_id":"…","release_version":"0.67.0"}
+{"status":"ok","contract_version":"51","service_instance_id":"…","release_version":"0.68.0"}
 ```
 
 ---

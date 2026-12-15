@@ -1,27 +1,26 @@
-"""Offline unit and reverse-control tests for MCP protocol compatibility."""
+"""Offline unit and compatibility tests for the MCP entry."""
 
 from __future__ import annotations
 
 import asyncio
+from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 import threading
+from typing import Any
 
-import httpx
-import httpx2
-from mcp import ClientSession
-from mcp.client.streamable_http import streamable_http_client
 import pytest
 
 from mobile_use_eval.mcp_client import (
     McpSetupError,
-    SUPPORTED_MCP_PROTOCOL_VERSION,
     mobile_use_streamable_client,
     parse_result_v4_text,
     resolve_mcp_token,
-    strip_compat_proto_header,
 )
+
+SESSION_ID = "session-compat-1"
+PROTOCOL_VERSION = "2025-11-25"
 
 
 def test_check_health_ignores_host_proxy_environment(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -43,139 +42,6 @@ def test_check_health_ignores_host_proxy_environment(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(mcp_client.httpx, "get", _fake_get)
     assert mcp_client.check_health("http://127.0.0.1:18881/health")["status"] == "ok"
     assert captured["trust_env"] is False
-
-
-def test_mcp_compat_hook_strips_non_2026_proto_header() -> None:
-    req_2025 = httpx.Request(
-        "POST",
-        "http://127.0.0.1:18883/mcp",
-        headers={
-            "Authorization": "Bearer secret-tok",
-            "X-Mobile-Use-Result-Mode": "text",
-            "MCP-Protocol-Version": "2025-11-25",
-        },
-    )
-    strip_compat_proto_header(req_2025)
-    assert "mcp-protocol-version" not in req_2025.headers
-    assert req_2025.headers["Authorization"] == "Bearer secret-tok"
-    assert req_2025.headers["X-Mobile-Use-Result-Mode"] == "text"
-
-    req_2026 = httpx.Request(
-        "POST",
-        "http://127.0.0.1:18883/mcp",
-        headers={
-            "Authorization": "Bearer secret-tok",
-            "X-Mobile-Use-Result-Mode": "both",
-            "MCP-Protocol-Version": SUPPORTED_MCP_PROTOCOL_VERSION,
-        },
-    )
-    strip_compat_proto_header(req_2026)
-    assert req_2026.headers["mcp-protocol-version"] == SUPPORTED_MCP_PROTOCOL_VERSION
-    assert req_2026.headers["Authorization"] == "Bearer secret-tok"
-    assert req_2026.headers["X-Mobile-Use-Result-Mode"] == "both"
-
-
-class _StrictProtoCompatHandler(BaseHTTPRequestHandler):
-    """Simulates go-sdk v1.8.0 strict MCP-Protocol-Version check on post-init requests."""
-
-    def log_message(self, format: str, *args: object) -> None:  # noqa: A002
-        return
-
-    def do_GET(self) -> None:
-        self.send_response(405)
-        self.end_headers()
-
-    def do_POST(self) -> None:
-        length = int(self.headers.get("Content-Length", "0"))
-        raw_body = self.rfile.read(length)
-        payload = json.loads(raw_body.decode("utf-8"))
-        method = payload.get("method", "")
-
-        proto_hdr = self.headers.get("MCP-Protocol-Version")
-        if method != "initialize" and proto_hdr not in (None, SUPPORTED_MCP_PROTOCOL_VERSION):
-            err_msg = (
-                f"Unsupported protocol version (supported versions: "
-                f"{SUPPORTED_MCP_PROTOCOL_VERSION})"
-            ).encode("utf-8")
-            self.send_response(400)
-            self.send_header("Content-Type", "text/plain; charset=utf-8")
-            self.send_header("Content-Length", str(len(err_msg)))
-            self.end_headers()
-            self.wfile.write(err_msg)
-            return
-
-        if method == "initialize":
-            resp = {
-                "jsonrpc": "2.0",
-                "id": payload.get("id"),
-                "result": {
-                    "protocolVersion": "2025-11-25",
-                    "capabilities": {"tools": {}},
-                    "serverInfo": {"name": "mobile-use-stub", "version": "0.57.0"},
-                    "instructions": "stub instructions",
-                },
-            }
-        elif method == "notifications/initialized":
-            self.send_response(202)
-            self.end_headers()
-            return
-        elif method == "tools/list":
-            resp = {
-                "jsonrpc": "2.0",
-                "id": payload.get("id"),
-                "result": {
-                    "tools": [
-                        {
-                            "name": "status",
-                            "description": "status stub",
-                            "inputSchema": {"type": "object", "properties": {}},
-                        }
-                    ]
-                },
-            }
-        else:
-            resp = {"jsonrpc": "2.0", "id": payload.get("id"), "result": {}}
-
-        encoded = json.dumps(resp).encode("utf-8")
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(encoded)))
-        self.end_headers()
-        self.wfile.write(encoded)
-
-
-def test_reverse_missing_proto_strip_fails_compat_server() -> None:
-    """Reverse control #1: omitting strip_compat_proto_header fails with 400 on strict server."""
-    server = ThreadingHTTPServer(("127.0.0.1", 0), _StrictProtoCompatHandler)
-    port = server.server_address[1]
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    url = f"http://127.0.0.1:{port}/mcp"
-
-    async def _run_with_hook() -> list[str]:
-        async with mobile_use_streamable_client(url=url, token="test-tok") as (r, w):
-            async with ClientSession(r, w) as session:
-                await session.initialize()
-                tools_resp = await session.list_tools()
-                return [t.name for t in tools_resp.tools]
-
-    async def _run_without_hook() -> None:
-        async with httpx2.AsyncClient(
-            headers={"Authorization": "Bearer test-tok"},
-            follow_redirects=False,
-        ) as raw_client:
-            async with streamable_http_client(url, http_client=raw_client) as (r, w):
-                async with ClientSession(r, w) as session:
-                    await session.initialize()
-                    await session.list_tools()
-
-    try:
-        assert asyncio.run(_run_with_hook()) == ["status"]
-        with pytest.raises(Exception):
-            asyncio.run(_run_without_hook())
-    finally:
-        server.shutdown()
-        server.server_close()
 
 
 def test_resolve_mcp_token_priority_and_no_secret_leak(
@@ -224,3 +90,282 @@ def test_parse_result_v4_text() -> None:
             "origin_display": 0,
         }
     ]
+
+
+@dataclass
+class _RecordedRequest:
+    http_method: str
+    rpc_method: str | None
+    status: int
+    has_session_id: bool
+    session_matches: bool
+    protocol_header: str | None
+
+
+@dataclass
+class _StatefulLegacyState:
+    active_session: str | None = None
+    requests: list[_RecordedRequest] = field(default_factory=list)
+    lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def record(
+        self,
+        http_method: str,
+        rpc_method: str | None,
+        status: int,
+        session_id: str | None,
+        protocol_header: str | None,
+    ) -> None:
+        with self.lock:
+            self.requests.append(
+                _RecordedRequest(
+                    http_method=http_method,
+                    rpc_method=rpc_method,
+                    status=status,
+                    has_session_id=bool(session_id),
+                    session_matches=session_id == self.active_session if session_id else False,
+                    protocol_header=protocol_header,
+                )
+            )
+
+
+class _StatefulLegacyServer(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self, address: tuple[str, int], state: _StatefulLegacyState) -> None:
+        super().__init__(address, _StatefulLegacyCompatHandler)
+        self.state = state
+
+
+class _StatefulLegacyCompatHandler(BaseHTTPRequestHandler):
+    """Minimal stateful Streamable HTTP legacy server for the unmodified client."""
+
+    server: _StatefulLegacyServer
+
+    def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+        return
+
+    def _send_bytes(
+        self,
+        status: int,
+        body: bytes = b"",
+        extra_headers: dict[str, str] | None = None,
+        content_type: str | None = None,
+    ) -> None:
+        self.send_response(status)
+        if content_type is not None:
+            self.send_header("Content-Type", content_type)
+        if extra_headers:
+            for key, value in extra_headers.items():
+                self.send_header(key, value)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if body:
+            self.wfile.write(body)
+
+    def _send_json(
+        self,
+        status: int,
+        payload: dict[str, Any],
+        extra_headers: dict[str, str] | None = None,
+    ) -> None:
+        self._send_bytes(
+            status,
+            json.dumps(payload).encode("utf-8"),
+            extra_headers=extra_headers,
+            content_type="application/json",
+        )
+
+    def _read_json(self) -> Any:
+        length = int(self.headers.get("Content-Length", "0"))
+        raw = self.rfile.read(length)
+        return json.loads(raw.decode("utf-8"))
+
+    def do_GET(self) -> None:
+        session_id = self.headers.get("Mcp-Session-Id")
+        if session_id != self.server.state.active_session:
+            self.server.state.record(
+                "GET", None, 404, session_id, self.headers.get("MCP-Protocol-Version")
+            )
+            self._send_bytes(404)
+            return
+        self.server.state.record(
+            "GET", None, 405, session_id, self.headers.get("MCP-Protocol-Version")
+        )
+        self._send_bytes(405)
+
+    def do_DELETE(self) -> None:
+        session_id = self.headers.get("Mcp-Session-Id")
+        protocol_header = self.headers.get("MCP-Protocol-Version")
+        if session_id != self.server.state.active_session:
+            self.server.state.record("DELETE", None, 404, session_id, protocol_header)
+            self._send_bytes(404)
+            return
+        if protocol_header != PROTOCOL_VERSION:
+            self.server.state.record("DELETE", None, 400, session_id, protocol_header)
+            self._send_bytes(400)
+            return
+        self.server.state.record("DELETE", None, 204, session_id, protocol_header)
+        self.server.state.active_session = None
+        self._send_bytes(204)
+
+    def do_POST(self) -> None:
+        payload = self._read_json()
+        session_id = self.headers.get("Mcp-Session-Id")
+        protocol_header = self.headers.get("MCP-Protocol-Version")
+        if not isinstance(payload, dict):
+            self.server.state.record("POST", None, 400, session_id, protocol_header)
+            self._send_bytes(400)
+            return
+        method = payload.get("method", "")
+
+        if method == "initialize":
+            params = payload.get("params") or {}
+            requested = params.get("protocolVersion", "")
+            answered = (
+                requested
+                if requested in ("2025-11-25", "2025-06-18")
+                else PROTOCOL_VERSION
+            )
+            self.server.state.active_session = SESSION_ID
+            self.server.state.record("POST", method, 200, session_id, protocol_header)
+            self._send_json(
+                200,
+                {
+                    "jsonrpc": "2.0",
+                    "id": payload.get("id"),
+                    "result": {
+                        "protocolVersion": answered,
+                        "capabilities": {"tools": {}},
+                        "serverInfo": {"name": "mobile-use-stub", "version": "0.68.0"},
+                        "instructions": "stub instructions",
+                    },
+                },
+                extra_headers={"Mcp-Session-Id": SESSION_ID},
+            )
+            return
+
+        if session_id != self.server.state.active_session:
+            self.server.state.record("POST", method, 404, session_id, protocol_header)
+            self._send_bytes(404)
+            return
+        if protocol_header != PROTOCOL_VERSION:
+            self.server.state.record("POST", method, 400, session_id, protocol_header)
+            self._send_bytes(
+                400,
+                (
+                    "Bad Request: Unsupported protocol version "
+                    "(supported versions: 2025-11-25,2025-06-18)"
+                ).encode("utf-8"),
+                content_type="text/plain; charset=utf-8",
+            )
+            return
+
+        if method.startswith("notifications/"):
+            self.server.state.record("POST", method, 202, session_id, protocol_header)
+            self._send_bytes(202)
+            return
+
+        if method == "tools/list":
+            self.server.state.record("POST", method, 200, session_id, protocol_header)
+            self._send_json(
+                200,
+                {
+                    "jsonrpc": "2.0",
+                    "id": payload.get("id"),
+                    "result": {
+                        "tools": [
+                            {
+                                "name": "status",
+                                "description": "status stub",
+                                "inputSchema": {
+                                    "type": "object",
+                                    "properties": {},
+                                    "additionalProperties": False,
+                                },
+                            }
+                        ]
+                    },
+                },
+            )
+            return
+
+        if method == "tools/call":
+            self.server.state.record("POST", method, 200, session_id, protocol_header)
+            self._send_json(
+                200,
+                {
+                    "jsonrpc": "2.0",
+                    "id": payload.get("id"),
+                    "result": {
+                        "content": [
+                            {
+                                "type": "text",
+                                "text": "result v4 ok op=P1 state=done\ncan_start=true\nend result",
+                            }
+                        ],
+                        "isError": False,
+                    },
+                },
+            )
+            return
+
+        self.server.state.record("POST", method, 400, session_id, protocol_header)
+        self._send_bytes(400)
+
+
+def test_unmodified_mcp_client_completes_stateful_legacy_session() -> None:
+    """Unmodified mcp==2.3.0 completes initialize, tools, tool call and DELETE 204."""
+    state = _StatefulLegacyState()
+    server = _StatefulLegacyServer(("127.0.0.1", 0), state)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    url = f"http://127.0.0.1:{port}/mcp"
+
+    async def _run() -> None:
+        async with mobile_use_streamable_client(
+            url=url, token="test-tok", result_mode="text"
+        ) as (read_stream, write_stream):
+            from mcp import ClientSession
+
+            async with ClientSession(read_stream, write_stream) as session:
+                init_result = await session.initialize()
+                assert init_result.protocol_version == PROTOCOL_VERSION
+                tools = await session.list_tools()
+                assert [tool.name for tool in tools.tools] == ["status"]
+                result = await session.call_tool("status", {})
+                assert not getattr(
+                    result, "is_error", getattr(result, "isError", False)
+                )
+
+    try:
+        asyncio.run(_run())
+        with state.lock:
+            requests = list(state.requests)
+        posts = [record for record in requests if record.http_method == "POST"]
+        initialize = [record for record in posts if record.rpc_method == "initialize"]
+        assert len(initialize) == 1
+        assert initialize[0].status == 200
+        assert not initialize[0].has_session_id
+
+        session_posts = [record for record in posts if record.rpc_method != "initialize"]
+        assert {record.rpc_method for record in session_posts} >= {
+            "notifications/initialized",
+            "tools/list",
+            "tools/call",
+        }
+        assert all(record.has_session_id for record in session_posts)
+        assert all(record.session_matches for record in session_posts)
+        assert all(record.protocol_header == PROTOCOL_VERSION for record in session_posts)
+        assert all(record.status == 200 or record.status == 202 for record in session_posts)
+
+        deletes = [record for record in requests if record.http_method == "DELETE"]
+        assert len(deletes) == 1
+        assert deletes[0].status == 204
+        assert deletes[0].has_session_id
+        assert deletes[0].session_matches
+        assert deletes[0].protocol_header == PROTOCOL_VERSION
+    finally:
+        server.shutdown()
+        server.server_close()

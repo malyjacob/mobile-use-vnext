@@ -30,6 +30,31 @@ try {
             $release.android.version_code -ne $versions.android_version_code) {
         throw 'Manifest release, contract or Android identity does not match the version source.'
     }
+    if ($null -eq $release.PSObject.Properties['mcp'] -or $null -eq $release.mcp) {
+        throw 'Manifest mcp protocol fields are missing.'
+    }
+    $mcp = $release.mcp
+    if ($mcp.sdk -isnot [string] -or $mcp.protocol -isnot [string] -or
+            $mcp.sdk -cne 'github.com/modelcontextprotocol/go-sdk v1.8.0' -or
+            $mcp.protocol -cne '2026-07-28') {
+        throw 'Manifest mcp sdk or protocol does not match the supported MCP transport identity.'
+    }
+    $expectedSupportedProtocols = @('2026-07-28', '2025-11-25', '2025-06-18')
+    if ($null -eq $mcp.PSObject.Properties['supported_protocols'] -or
+            $null -eq $mcp.supported_protocols -or
+            -not ($mcp.supported_protocols -is [System.Array])) {
+        throw 'Manifest mcp supported_protocols must be an ordered array.'
+    }
+    $supportedProtocols = @($mcp.supported_protocols)
+    if ($supportedProtocols.Count -ne $expectedSupportedProtocols.Count) {
+        throw 'Manifest mcp supported_protocols does not match the supported version list.'
+    }
+    for ($index = 0; $index -lt $expectedSupportedProtocols.Count; $index++) {
+        if ($supportedProtocols[$index] -isnot [string] -or
+                $supportedProtocols[$index] -cne $expectedSupportedProtocols[$index]) {
+            throw 'Manifest mcp supported_protocols must list the exact ordered supported versions.'
+        }
+    }
     if ($release.build_target.goos -cne 'linux' -or $release.build_target.goarch -cne 'arm64' -or
             $release.build_target.cgo_enabled -isnot [bool] -or $release.build_target.cgo_enabled -or
             $release.go_experiment -cne 'jsonv2') {

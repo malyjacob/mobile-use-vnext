@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -18,9 +19,22 @@ import (
 	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
 )
 
-// protocolVersion is the single MCP protocol revision this adapter speaks.
-// The SDK server narrows negotiation to exactly this version.
-const protocolVersion = "2026-07-28"
+const (
+	// protocolVersion is the newest MCP protocol revision this adapter speaks.
+	// The SDK server advertises the full support set below and narrows the
+	// legacy initialize handshake to the two older versions.
+	protocolVersion               = "2026-07-28"
+	legacyProtocolVersion20251125 = "2025-11-25"
+	legacyProtocolVersion20250618 = "2025-06-18"
+)
+
+// supportedProtocolVersions is the fixed MCP protocol support set, newest
+// first. It is passed to the SDK server and returned by server/discover.
+var supportedProtocolVersions = []string{
+	protocolVersion,
+	legacyProtocolVersion20251125,
+	legacyProtocolVersion20250618,
+}
 
 const (
 	cancellationEndTimeout   = 5 * time.Second
@@ -59,7 +73,7 @@ func NewServer(opts Options) (*sdk.Server, error) {
 		Name:    "mobile-use-vnext",
 		Version: version,
 	}, &sdk.ServerOptions{
-		SupportedProtocolVersions: []string{protocolVersion},
+		SupportedProtocolVersions: slices.Clone(supportedProtocolVersions),
 		Instructions:              ServerInstructions(),
 	})
 	adapter := &adapter{client: opts.Client, logger: logger, defaultResultMode: opts.DefaultResultMode}

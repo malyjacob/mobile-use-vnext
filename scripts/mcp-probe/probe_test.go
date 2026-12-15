@@ -3899,3 +3899,332 @@ func TestNormalizeTimestampKeepsTheLocalClockFace(t *testing.T) {
 		t.Fatalf("negative offset clock = %v, want 19:30:00", got)
 	}
 }
+
+func TestProbeCompatibilityHTTPChecksAgainstRealAdapter(t *testing.T) {
+	fake := startFakeRecoveryService(t)
+	service, err := client.New(client.Config{BaseURL: fake.server.URL, AgentToken: fake.token})
+	if err != nil {
+		t.Fatalf("client.New: %v", err)
+	}
+	server, err := mcpserver.NewServer(mcpserver.Options{
+		Client: service, Logger: slog.New(slog.DiscardHandler),
+	})
+	if err != nil {
+		t.Fatalf("adapter server: %v", err)
+	}
+	const mcpToken = "compat-probe-mcp-token"
+	handler := mcpserver.NewHTTPHandler(server, mcpserver.HTTPConfig{Token: mcpToken})
+	httpServer := httptest.NewServer(handler)
+	t.Cleanup(httpServer.Close)
+	cfg := recoveryConfig(fake.server)
+	cfg.HTTP.Listen = strings.TrimPrefix(httpServer.URL, "http://")
+	cfg.HTTP.Token = mcpToken
+
+	var output bytes.Buffer
+	runner := &probe{
+		reporter:         newReporter(&output),
+		compatInitialize: compatibilityHTTPInitialize(cfg),
+		compatDiscover:   serverDiscoverVersions(cfg),
+		compatLegacy:     compatibilityLegacySession(cfg, resultModeText),
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if !runner.compatibilityInstructionsCheck(ctx) {
+		t.Fatalf("compatibility instructions failed:\n%s", output.String())
+	}
+	if !runner.compatibilityDiscoverCheck(ctx) {
+		t.Fatalf("compatibility discover failed:\n%s", output.String())
+	}
+	if !runner.compatibilityLegacyChecks(ctx) {
+		t.Fatalf("compatibility legacy checks failed:\n%s", output.String())
+	}
+	text := output.String()
+	for _, want := range []string{
+		"PASS instructions_compat protocol=2025-11-25",
+		"PASS discover_versions versions=2026-07-28,2025-11-25,2025-06-18",
+		"PASS legacy_2025-11-25 protocol=2025-11-25",
+		"PASS legacy_2025-06-18 protocol=2025-06-18",
+		"session_id=present", "delete=204", "reuse=404",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("missing %q in:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, mcpToken) || strings.Contains(text, "Bearer") {
+		t.Fatalf("probe output leaked credentials:\n%s", text)
+	}
+}
+
+func TestCompatibilityDiscoverAndLegacySkipsAndFailures(t *testing.T) {
+	var output bytes.Buffer
+	runner := &probe{reporter: newReporter(&output)}
+	if !runner.compatibilityDiscoverCheck(context.Background()) ||
+		!runner.compatibilityLegacyChecks(context.Background()) {
+		t.Fatalf("nil compatibility hooks should skip:\n%s", output.String())
+	}
+	for _, want := range []string{
+		"SKIP discover_versions reason=no_secondary_transport",
+		"SKIP legacy_2025-11-25 reason=no_secondary_transport",
+		"SKIP legacy_2025-06-18 reason=no_secondary_transport",
+	} {
+		if !strings.Contains(output.String(), want) {
+			t.Fatalf("missing %q in:\n%s", want, output.String())
+		}
+	}
+
+	output.Reset()
+	runner = &probe{
+		reporter: newReporter(&output),
+		compatDiscover: func(context.Context) ([]string, *checkError) {
+			return []string{"2026-07-28", "2025-11-25", "2025-06-18"}, nil
+		},
+	}
+	if !runner.compatibilityDiscoverCheck(context.Background()) ||
+		!strings.Contains(output.String(), "PASS discover_versions") {
+		t.Fatalf("discover pass missing:\n%s", output.String())
+	}
+
+	output.Reset()
+	runner = &probe{
+		reporter: newReporter(&output),
+		compatDiscover: func(context.Context) ([]string, *checkError) {
+			return []string{"2025-11-25", "2026-07-28"}, nil
+		},
+		compatLegacy: func(context.Context, string) (*legacyCompatibilityResult, *checkError) {
+			return &legacyCompatibilityResult{ProtocolVersion: "2025-11-25"}, nil
+		},
+	}
+	if runner.compatibilityDiscoverCheck(context.Background()) {
+		t.Fatal("wrong discover order passed")
+	}
+	if !strings.Contains(output.String(), "FAIL discover_versions reason=supported_versions_mismatch") {
+		t.Fatalf("discover mismatch missing:\n%s", output.String())
+	}
+	output.Reset()
+	runner.compatDiscover = func(context.Context) ([]string, *checkError) {
+		return supportedProbeProtocolVersions, nil
+	}
+	if runner.compatibilityLegacyChecks(context.Background()) {
+		t.Fatal("legacy protocol mismatch passed")
+	}
+	if !strings.Contains(output.String(), "FAIL legacy_2025-06-18 reason=protocol_mismatch") {
+		t.Fatalf("legacy mismatch missing:\n%s", output.String())
+	}
+}
+
+func TestReadDiscoverResponse(t *testing.T) {
+	cases := []struct {
+		name        string
+		contentType string
+		body        string
+		want        []string
+		wantFail    string
+	}{
+		{
+			name: "json", contentType: "application/json",
+			body: `{"jsonrpc":"2.0","id":1,"result":{"supportedVersions":` +
+				`["2026-07-28","2025-11-25","2025-06-18"]}}`,
+			want: supportedProbeProtocolVersions,
+		},
+		{
+			name: "sse", contentType: "text/event-stream",
+			body: "event: message\ndata: " +
+				`{"jsonrpc":"2.0","id":1,"result":{"supportedVersions":["2026-07-28","2025-11-25","2025-06-18"]}}` + "\n\n",
+			want: supportedProbeProtocolVersions,
+		},
+		{
+			name: "error", contentType: "application/json",
+			body:     `{"jsonrpc":"2.0","id":1,"error":{"code":-32022}}`,
+			wantFail: "discover_response_error",
+		},
+		{
+			name: "missing", contentType: "application/json",
+			body:     `{"jsonrpc":"2.0","id":1}`,
+			wantFail: "discover_response_missing",
+		},
+		{
+			name: "malformed", contentType: "application/json",
+			body:     `not-json`,
+			wantFail: "discover_response_invalid",
+		},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			response := &http.Response{
+				Header: http.Header{"Content-Type": []string{testCase.contentType}},
+				Body:   io.NopCloser(strings.NewReader(testCase.body)),
+			}
+			versions, failure := readDiscoverResponse(response)
+			if testCase.wantFail != "" {
+				if failure == nil || failure.reason != testCase.wantFail {
+					t.Fatalf("failure = %+v, want %s", failure, testCase.wantFail)
+				}
+				return
+			}
+			if failure != nil {
+				t.Fatalf("unexpected failure: %+v", failure)
+			}
+			if strings.Join(versions, ",") != strings.Join(testCase.want, ",") {
+				t.Fatalf("versions = %v, want %v", versions, testCase.want)
+			}
+		})
+	}
+}
+
+func TestCompatibilityFailureOutputRedactsUntrustedValues(t *testing.T) {
+	const sentinel = "sentinel-session-secret"
+	var output bytes.Buffer
+	runner := &probe{
+		reporter: newReporter(&output),
+		compatDiscover: func(context.Context) ([]string, *checkError) {
+			return []string{"Bearer " + sentinel, sentinel}, nil
+		},
+		compatLegacy: func(context.Context, string) (*legacyCompatibilityResult, *checkError) {
+			return &legacyCompatibilityResult{ProtocolVersion: sentinel}, nil
+		},
+		compatInitialize: func(context.Context) (*sdk.InitializeResult, *checkError) {
+			return &sdk.InitializeResult{
+				ProtocolVersion: sentinel,
+				Instructions:    mcpserver.ServerInstructions(),
+			}, nil
+		},
+	}
+	if runner.compatibilityInstructionsCheck(context.Background()) {
+		t.Fatal("unexpected compatibility instructions pass")
+	}
+	if runner.compatibilityDiscoverCheck(context.Background()) {
+		t.Fatal("unexpected discover pass")
+	}
+	if runner.compatibilityLegacyChecks(context.Background()) {
+		t.Fatal("unexpected legacy pass")
+	}
+	text := output.String()
+	if strings.Contains(text, sentinel) {
+		t.Fatalf("failure output leaked untrusted value:\n%s", text)
+	}
+	for _, want := range []string{
+		"FAIL instructions_compat reason=protocol_not_compatibility expected=2025-11-25",
+		"FAIL discover_versions reason=supported_versions_mismatch count=2 expected_count=3",
+		"FAIL legacy_2025-11-25 reason=protocol_mismatch expected=2025-11-25",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("missing %q in:\n%s", want, text)
+		}
+	}
+}
+
+func TestProbeLegacyObservationValidationRejectsHeaderDrift(t *testing.T) {
+	valid := probeHTTPObservation{
+		Method: http.MethodPost, Status: http.StatusOK,
+		HasSessionID: true, SessionMatchesExpected: true,
+		ProtocolVersionMatches: true, ResultModeMatches: true,
+	}
+	initialize := probeHTTPObservation{Method: http.MethodPost, Status: http.StatusOK, IssuedSession: true}
+	if failure := validateLegacyObservationSlice([]probeHTTPObservation{initialize, valid}, 1, http.StatusOK); failure != nil {
+		t.Fatalf("valid observations rejected: %+v", failure)
+	}
+	for _, test := range []struct {
+		name   string
+		mutate func(*probeHTTPObservation)
+	}{
+		{name: "missing session id", mutate: func(o *probeHTTPObservation) {
+			o.HasSessionID = false
+			o.SessionMatchesExpected = false
+		}},
+		{name: "changed session id", mutate: func(o *probeHTTPObservation) { o.SessionMatchesExpected = false }},
+		{name: "missing version header", mutate: func(o *probeHTTPObservation) { o.ProtocolVersionMatches = false }},
+		{name: "missing result mode header", mutate: func(o *probeHTTPObservation) { o.ResultModeMatches = false }},
+		{name: "missing session and version headers", mutate: func(o *probeHTTPObservation) {
+			o.HasSessionID = false
+			o.SessionMatchesExpected = false
+			o.ProtocolVersionMatches = false
+		}},
+	} {
+		test := test
+		t.Run(test.name, func(t *testing.T) {
+			candidate := valid
+			test.mutate(&candidate)
+			if failure := validateLegacyObservationSlice(
+				[]probeHTTPObservation{initialize, candidate}, 1, http.StatusOK); failure == nil {
+				t.Fatal("drifted observation accepted")
+			}
+		})
+	}
+	if failure := validateLegacyObservationSlice([]probeHTTPObservation{initialize}, 1, http.StatusOK); failure == nil {
+		t.Fatal("missing observation accepted")
+	}
+	wrongStatus := valid
+	wrongStatus.Status = http.StatusAccepted
+	if failure := validateLegacyObservationSlice(
+		[]probeHTTPObservation{initialize, wrongStatus}, 1, http.StatusOK); failure == nil {
+		t.Fatal("wrong status accepted")
+	}
+}
+
+func TestProbeRedactedTransportUsesInitializeSessionID(t *testing.T) {
+	var mu sync.Mutex
+	firstResponse := true
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		mu.Lock()
+		if firstResponse {
+			writer.Header().Set("Mcp-Session-Id", "issued-session-secret")
+			firstResponse = false
+		}
+		mu.Unlock()
+		_, _ = io.WriteString(writer, `{}`)
+	}))
+	t.Cleanup(server.Close)
+	transport := &probeRedactedTransport{
+		base: http.DefaultTransport, token: "sentinel-token",
+		version: "2025-11-25", resultMode: resultModeText,
+	}
+	send := func(headers map[string]string) {
+		t.Helper()
+		request, err := http.NewRequest(http.MethodPost, server.URL+"/mcp", strings.NewReader(`{}`))
+		if err != nil {
+			t.Fatalf("new request: %v", err)
+		}
+		for key, value := range headers {
+			request.Header.Set(key, value)
+		}
+		response, err := (&http.Client{Transport: transport}).Do(request)
+		if err != nil {
+			t.Fatalf("transport request: %v", err)
+		}
+		_ = response.Body.Close()
+	}
+	send(nil)
+	send(map[string]string{"Mcp-Session-Id": "issued-session-secret", "Mcp-Protocol-Version": "2025-11-25"})
+	send(map[string]string{"Mcp-Protocol-Version": "2025-11-25"})
+	send(map[string]string{"Mcp-Session-Id": "wrong-session-secret", "Mcp-Protocol-Version": "2025-11-25"})
+	send(map[string]string{"Mcp-Session-Id": "issued-session-secret"})
+	send(nil)
+	observations := transport.snapshot()
+	if len(observations) != 6 {
+		t.Fatalf("observations = %d, want 6", len(observations))
+	}
+	if !observations[0].IssuedSession || observations[0].HasSessionID {
+		t.Fatalf("initialize observation = %+v", observations[0])
+	}
+	if failure := validateLegacyObservationSlice(observations[1:2], 0, http.StatusOK); failure != nil {
+		t.Fatalf("valid session observation rejected: %+v", failure)
+	}
+	if observations[2].HasSessionID || observations[2].SessionMatchesExpected ||
+		observations[3].SessionMatchesExpected || observations[4].ProtocolVersionMatches {
+		t.Fatalf("header drift not detected: %+v", observations)
+	}
+	if observations[5].HasSessionID || observations[5].ProtocolVersionMatches ||
+		observations[5].SessionMatchesExpected {
+		t.Fatalf("missing session+version header observation = %+v", observations[5])
+	}
+	if failure := validateLegacyObservationSlice(observations, 5, http.StatusOK); failure == nil {
+		t.Fatal("missing session+version headers accepted")
+	}
+	rendered := fmt.Sprintf("%+v", observations)
+	for _, secret := range []string{"issued-session-secret", "wrong-session-secret", "sentinel-token"} {
+		if strings.Contains(rendered, secret) {
+			t.Fatalf("observation output leaked %q: %s", secret, rendered)
+		}
+	}
+}

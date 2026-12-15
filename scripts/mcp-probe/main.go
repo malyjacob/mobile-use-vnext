@@ -169,6 +169,8 @@ func runAdapterMode(ctx context.Context, cfg *config, reporter *reporter,
 	defer stop()
 	probe.session = session
 	probe.compatInitialize = compatibilityHTTPInitialize(cfg)
+	probe.compatDiscover = serverDiscoverVersions(cfg)
+	probe.compatLegacy = compatibilityLegacySession(cfg, resultMode)
 	reporter.pass("connect", "transport=http-remote",
 		field("result_mode", resultMode), "process_managed=false")
 	return reporter.finish(probe.runChecks(ctx))

@@ -31,10 +31,10 @@
 
 | 字段 | 当前值 | 说明 |
 | --- | --- | --- |
-| `release_version` | `0.67.0` | 产物发行标识 |
+| `release_version` | `0.68.0` | 产物发行标识 |
 | `contract_version` | `51` | 普通 `/api/*` 与 `/v1/control/sync` 共同契约（须精确匹配；独立 STOP 不校验此值） |
-| `android_version_code` | `70` | Android APK 整数递增版本号 |
-| `source_commit` | `a8fff1d` | 版本冻结基线（发布清单 `source_commit` 记录实际构建时的完整 HEAD） |
+| `android_version_code` | `71` | Android APK 整数递增版本号 |
+| `source_commit` | `ce3edc9` | 版本冻结基线（发布清单 `source_commit` 记录实际构建时的完整 HEAD） |
 
 - 使用 `./scripts/generate-version.ps1` 自动生成并同步 Go、Java、XML 常量与 `AndroidManifest.xml`；用 `-Check` 参数校验一致性（生成文件随源码提交）。
 - 当新增或变更 `/api/*` 请求/响应字段、严格 JSON 接入规则或控制同步契约时，**必须递增 `contract_version`**，并同步递增 `release_version` 与 `android_version_code`。
@@ -63,9 +63,9 @@
 
 ### 清单内容与门禁约束
 
-- **手机清单（`mobile-use-vnext-release` v1）**：记录共同版本、完整源码提交与脏状态、Go/SDK 信息、包名/签名指纹、工具目录指纹及 `control.apk` 的 SHA-256 与字节数；核验同时验证 APK 签名、对齐、载荷及内嵌 `assets/self-deploy/manifest.json`。
+- **手机清单（`mobile-use-vnext-release` v1）**：记录共同版本、完整源码提交与脏状态、Go/SDK 信息、包名/签名指纹、工具目录指纹及 `control.apk` 的 SHA-256 与字节数；`mcp` 字段固定包含 `sdk`、`protocol`（`2026-07-28`）与有序 `supported_protocols`（`2026-07-28`、`2025-11-25`、`2025-06-18`）。核验同时验证 APK 签名、对齐、载荷及内嵌 `assets/self-deploy/manifest.json`，并强制比对 `mcp` 的 SDK、协议与支持版本顺序。
 - **主机清单（`mobile-use-vnext-host-tools` v1）**。记录 `windows/amd64` 下的 `mcp-probe.exe` 大小与 SHA-256。构建后另行运行 `-VerifyOnly`，检查工作树和清单的 `source_dirty`，并核对两端的 `source_commit`、`release_version`、`contract_version` 与工具目录指纹。`-VerifyOnly` 与 `-AllowDirtySource` 互斥。
-- **工具目录与隔离边界**：14 个工具目录指纹覆盖注册顺序、名称、描述与入参 Schema，探针还会线上核对 `tools/list` 与 `server/discover` 说明；私有配置、令牌、账本、消息、日志与观察内容均在清单之外。
+- **工具目录与隔离边界**：14 个工具目录指纹覆盖注册顺序、名称、描述与入参 Schema；探针还会线上核对 `tools/list`、`server/discover` 说明与三版本支持列表，并验证 `2025-11-25`/`2025-06-18` 有会话 HTTP 流程（会话 ID、版本头、`status` 调用、`DELETE -> 204`、复用 `404`）。私有配置、令牌、账本、消息、日志与观察内容均在清单之外。
 - **测试入口**：`./android-control/test.ps1`（JVM + TypeScript + Vitest，`-SkipWeb` 仅跑 JVM）、`./scripts/test-nonengine.ps1` 与 `./scripts/test-engine.ps1`。引擎测试按 `Test` 后的固定名称前缀分组，默认并行启动所有组，单组默认超时 5 分钟。可用 `-TimeoutMinutes` 调整超时，`-ThrottleLimit` 下调并发，`-TimingReportPath` 导出顶层用例耗时 CSV。
 
 ---

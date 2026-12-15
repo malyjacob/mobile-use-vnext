@@ -26,7 +26,6 @@ from .mcp_client import (
     DEFAULT_HEALTH_URL,
     DEFAULT_MCP_URL,
     DEFAULT_TOKEN_FILE,
-    SUPPORTED_MCP_PROTOCOL_VERSION,
     McpCallResult,
     McpClientError,
     McpSetupError,
@@ -37,7 +36,6 @@ from .mcp_client import (
     mobile_use_streamable_client,
     parse_result_v4_text,
     resolve_mcp_token,
-    strip_compat_proto_header,
 )
 
 __all__ = [
@@ -63,7 +61,6 @@ __all__ = [
     "MobileUseControlClient",
     "PROBE_PACKAGE",
     "PackageInfo",
-    "SUPPORTED_MCP_PROTOCOL_VERSION",
     "SetupError",
     "TASKS_PACKAGE",
     "VLC_PACKAGE",
@@ -75,5 +72,4 @@ __all__ = [
     "parse_result_v4_text",
     "parse_vlc_idle",
     "resolve_mcp_token",
-    "strip_compat_proto_header",
 ]

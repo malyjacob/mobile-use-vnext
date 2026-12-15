@@ -2,9 +2,13 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -243,4 +247,255 @@ func TestDeviceMCPShutdownBudgetFitsSupervisorWindow(t *testing.T) {
 	if httpShutdownBudget >= 3*time.Second {
 		t.Fatalf("HTTP shutdown budget %v does not fit the 3s supervisor window", httpShutdownBudget)
 	}
+}
+
+type shutdownHarness struct {
+	url        string
+	closeStdin func()
+	done       chan int
+	finished   chan struct{}
+	stdout     *syncedBuffer
+}
+
+func startDeviceMCPShutdownHarness(t *testing.T, serviceURL string) *shutdownHarness {
+	t.Helper()
+	reserved, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("reserve loopback port: %v", err)
+	}
+	port := reserved.Addr().(*net.TCPAddr).Port
+	_ = reserved.Close()
+	body := fmt.Sprintf(`{"service":{"base_url":%q,"agent_token":%q},`+
+		`"transport":"http","http":{"listen":%q,"token":%q,"allowed_origins":[]}}`,
+		serviceURL, sharedAccessToken, "127.0.0.1:"+strconv.Itoa(port), sharedAccessToken)
+	configPath := writeMCPTestConfig(t, port, body)
+	stdinReader, stdinWriter := io.Pipe()
+	stdout := &syncedBuffer{}
+	done := make(chan int, 1)
+	finished := make(chan struct{})
+	go func() {
+		code := run([]string{"-config", configPath, "-watch-stdin-eof"},
+			stdinReader, stdout, io.Discard,
+			func(string) (string, bool) { return "", false })
+		done <- code
+		close(finished)
+	}()
+	var closeOnce sync.Once
+	closeStdin := func() {
+		closeOnce.Do(func() { _ = stdinWriter.Close() })
+	}
+	t.Cleanup(func() {
+		closeStdin()
+		select {
+		case <-finished:
+		case <-time.After(4 * time.Second):
+		}
+		_ = stdinReader.Close()
+	})
+	deadline := time.Now().Add(5 * time.Second)
+	for !strings.Contains(stdout.String(), "\n") {
+		if time.Now().After(deadline) {
+			closeStdin()
+			t.Fatalf("device-mcp did not write readiness line: stdout=%q", stdout.String())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return &shutdownHarness{
+		url:        "http://127.0.0.1:" + strconv.Itoa(port),
+		closeStdin: closeStdin,
+		done:       done,
+		finished:   finished,
+		stdout:     stdout,
+	}
+}
+
+func rawLifecycleMCPRequest(t *testing.T, ctx context.Context, method, url string,
+	headers map[string]string, body string) *http.Request {
+	t.Helper()
+	var reader io.Reader
+	if body != "" {
+		reader = strings.NewReader(body)
+	}
+	request, err := http.NewRequestWithContext(ctx, method, url+"/mcp", reader)
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	if method == http.MethodPost {
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("Accept", "application/json, text/event-stream")
+	}
+	request.Header.Set("Authorization", "Bearer "+sharedAccessToken)
+	for key, value := range headers {
+		request.Header.Set(key, value)
+	}
+	return request
+}
+
+func initializeLegacyLifecycleSession(t *testing.T, endpoint string) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	request := rawLifecycleMCPRequest(t, ctx, http.MethodPost, endpoint, nil,
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25",`+
+			`"capabilities":{},"clientInfo":{"name":"shutdown-test","version":"1"}}}`)
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatalf("initialize: %v", err)
+	}
+	_, _ = io.ReadAll(io.LimitReader(response.Body, 1<<20))
+	response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("initialize status = %d", response.StatusCode)
+	}
+	sid := response.Header.Get("Mcp-Session-Id")
+	if sid == "" {
+		t.Fatal("initialize returned no Mcp-Session-Id")
+	}
+	return sid
+}
+
+func openHangingLegacySSE(t *testing.T, endpoint, sid string) (*http.Response, context.CancelFunc) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	request := rawLifecycleMCPRequest(t, ctx, http.MethodGet, endpoint, map[string]string{
+		"Accept":               "text/event-stream",
+		"Mcp-Session-Id":       sid,
+		"Mcp-Protocol-Version": "2025-11-25",
+	}, "")
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		cancel()
+		t.Fatalf("GET SSE: %v", err)
+	}
+	if response.StatusCode != http.StatusOK ||
+		!strings.HasPrefix(response.Header.Get("Content-Type"), "text/event-stream") {
+		response.Body.Close()
+		cancel()
+		t.Fatalf("GET SSE status=%d content_type=%q", response.StatusCode,
+			response.Header.Get("Content-Type"))
+	}
+	return response, cancel
+}
+
+func TestDeviceMCPHTTPShutdownIdleLegacySSEExitsGracefully(t *testing.T) {
+	fake := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(writer, `{}`)
+	}))
+	t.Cleanup(fake.Close)
+	harness := startDeviceMCPShutdownHarness(t, fake.URL)
+	sid := initializeLegacyLifecycleSession(t, harness.url)
+	stream, streamCancel := openHangingLegacySSE(t, harness.url, sid)
+	defer func() {
+		_ = stream.Body.Close()
+		streamCancel()
+	}()
+	streamClosed := make(chan error, 1)
+	go func() {
+		_, err := io.Copy(io.Discard, stream.Body)
+		streamClosed <- err
+	}()
+	time.Sleep(50 * time.Millisecond)
+	started := time.Now()
+	harness.closeStdin()
+	select {
+	case err := <-streamClosed:
+		if err != nil {
+			t.Fatalf("idle SSE ended with error instead of clean EOF: %v", err)
+		}
+		if elapsed := time.Since(started); elapsed >= time.Second {
+			t.Fatalf("idle SSE closed after %v, want graceful close before forced fallback", elapsed)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("idle legacy SSE stream was not released by graceful session shutdown")
+	}
+	select {
+	case code := <-harness.done:
+		if code != 0 {
+			t.Fatalf("exit code = %d, want 0", code)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("device-mcp did not exit inside the supervisor window")
+	}
+	if elapsed := time.Since(started); elapsed >= 3*time.Second {
+		t.Fatalf("shutdown took %v, want inside 3s window", elapsed)
+	}
+}
+
+func TestDeviceMCPHTTPShutdownBlockedLegacyPostForcedExit(t *testing.T) {
+	stop := make(chan struct{})
+	var stopOnce sync.Once
+	closeStop := func() { stopOnce.Do(func() { close(stop) }) }
+	actEntered := make(chan struct{}, 1)
+	fake := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == "/api/act" {
+			select {
+			case actEntered <- struct{}{}:
+			default:
+			}
+			select {
+			case <-request.Context().Done():
+			case <-stop:
+			}
+			return
+		}
+		writer.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(writer, `{}`)
+	}))
+	t.Cleanup(func() {
+		closeStop()
+		fake.Close()
+	})
+	harness := startDeviceMCPShutdownHarness(t, fake.URL)
+	sid := initializeLegacyLifecycleSession(t, harness.url)
+	stream, streamCancel := openHangingLegacySSE(t, harness.url, sid)
+	defer func() {
+		_ = stream.Body.Close()
+		streamCancel()
+	}()
+
+	postCtx, postCancel := context.WithCancel(context.Background())
+	defer postCancel()
+	postRequest := rawLifecycleMCPRequest(t, postCtx, http.MethodPost, harness.url, map[string]string{
+		"Mcp-Session-Id":       sid,
+		"Mcp-Protocol-Version": "2025-11-25",
+	}, `{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"act","arguments":`+
+		`{"reference":"O1","operation":{"type":"key","key":"BACK"}}}}`)
+	postDone := make(chan struct{})
+	go func() {
+		response, err := http.DefaultClient.Do(postRequest)
+		if err == nil && response != nil {
+			_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 1<<20))
+			response.Body.Close()
+		}
+		close(postDone)
+	}()
+	select {
+	case <-actEntered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("blocked legacy POST never reached the device service")
+	}
+	started := time.Now()
+	harness.closeStdin()
+	select {
+	case code := <-harness.done:
+		if code != 0 {
+			t.Fatalf("forced exit code = %d, want 0", code)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("device-mcp did not exit inside the supervisor window")
+	}
+	elapsed := time.Since(started)
+	if elapsed >= 3*time.Second {
+		t.Fatalf("forced shutdown took %v, want inside 3s window", elapsed)
+	}
+	if elapsed < httpShutdownBudget-250*time.Millisecond {
+		t.Fatalf("blocked shutdown returned in %v without spending the shutdown budget", elapsed)
+	}
+	select {
+	case <-postDone:
+	case <-time.After(time.Second):
+		t.Fatal("forced Close did not terminate the hanging legacy POST")
+	}
+	postCancel()
 }

@@ -133,8 +133,8 @@ func logMCPStart(logger *slog.Logger, transport string, resultMode mcpserver.Res
 }
 
 // serveHTTP runs the Streamable HTTP entry behind its own bearer identity and
-// origin allowlist. The MCP session is stateless per request, so one client
-// cannot inherit another client's MCP session or tool ownership.
+// origin allowlist. Modern MCP requests stay stateless per request; legacy
+// sessions live only in memory and never become device session authority.
 func serveHTTP(ctx context.Context, cfg *Config, server *sdk.Server, logger *slog.Logger,
 	resultMode mcpserver.ResultMode, stdout io.Writer, instanceID string) int {
 	handler := mcpserver.NewHTTPHandler(server, mcpserver.HTTPConfig{
@@ -148,6 +148,9 @@ func serveHTTP(ctx context.Context, cfg *Config, server *sdk.Server, logger *slo
 		IdleTimeout:       60 * time.Second,
 		MaxHeaderBytes:    32 * 1024,
 	}
+	httpServer.RegisterOnShutdown(func() {
+		closeMCPSessions(server)
+	})
 	listener, err := net.Listen("tcp", cfg.HTTP.Listen)
 	if err != nil {
 		logger.Error("mcp.start_failed", "code", "listen")
@@ -174,6 +177,26 @@ func serveHTTP(ctx context.Context, cfg *Config, server *sdk.Server, logger *slo
 	}
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), httpShutdownBudget)
 	defer cancel()
-	_ = httpServer.Shutdown(shutdownCtx)
+	if err := httpServer.Shutdown(shutdownCtx); err != nil {
+		// Force-close remaining connections so the process exits inside the
+		// supervisor's 3s window. This does not prove interrupted device work
+		// finished cleanup.
+		_ = httpServer.Close()
+	}
 	return exitCode
+}
+
+// closeMCPSessions starts closing every SDK session concurrently so idle
+// hanging GET SSE streams unblock during HTTP shutdown. Each Close call may
+// still wait for its own in-flight requests; Shutdown's budget remains the
+// outer bound and httpServer.Close is the forced fallback.
+func closeMCPSessions(server *sdk.Server) {
+	if server == nil {
+		return
+	}
+	for session := range server.Sessions() {
+		go func(session *sdk.ServerSession) {
+			_ = session.Close()
+		}(session)
+	}
 }

@@ -57,7 +57,11 @@ $manifest = [ordered]@{
     go_version = $goVersion
     go_experiment = 'jsonv2'
     build_target = [ordered]@{ goos = 'linux'; goarch = 'arm64'; cgo_enabled = $false }
-    mcp = [ordered]@{ sdk = 'github.com/modelcontextprotocol/go-sdk v1.8.0'; protocol = '2026-07-28' }
+    mcp = [ordered]@{
+        sdk = 'github.com/modelcontextprotocol/go-sdk v1.8.0'
+        protocol = '2026-07-28'
+        supported_protocols = @('2026-07-28', '2025-11-25', '2025-06-18')
+    }
     android = [ordered]@{
         package = 'com.mobileuse.vnext'
         version_name = [string]$versions.release_version

@@ -46,7 +46,7 @@ flowchart TB
 
 - **严格单向组装**：请求链路为 `httpapi → engine →（注入的 Device 接口）android`；`engine` 不直接导入 `internal/android` 或 `internal/store`，而是通过 `cmd` 注入的小接口（`Device`、`Store`、`Projector`、`Differ`、`ImageEncoder`、`WatchEncoder`）解耦。
 - **纯算法与纯数据分离**：`internal/device` 仅放原始事实类型（零 I/O、零运行状态）；`internal/observation` 与 `internal/imaging` 为纯函数包（含分镜拼图编码），不接触会话、账本与设备；`internal/treetext` 为引擎与 MCP 共用的 `tree v5` 文本编码器；`internal/android` 仅做有界设备 I/O。
-- **适配层隔离**：`internal/mcp` 仅依赖 `protocol` 与 `client`，不访问 `engine`/`android`/`store`；单源英文 `server instructions` 与自包含工具描述由 `server/discover` 及兼容 `initialize` 发布。
+- **适配层隔离**：`internal/mcp` 仅依赖 `protocol` 与 `client`，不访问 `engine`/`android`/`store`；单源英文 `server instructions` 与自包含工具描述由 `server/discover` 及兼容 `initialize` 发布。同一 `/mcp` 入口按协议与 `Mcp-Session-Id` 分流为 `2026-07-28` 无会话通道与 `2025-11-25`/`2025-06-18` 内存有会话通道，旧会话默认空闲 `2 小时` 回收且不写入账本，不承载设备会话、租约、`O/P` 或输入授权权威。
 - **存储与日志分离**：`internal/store` 分别维护 `recovery-ledger.json`（只含归属与资源证据）与 `messages.json`（只含待投递消息正文）；`internal/eventlog` 有界 1024 条且仅收白名单字段，队列满丢弃计数，绝不阻塞 STOP。
 - **进程锁与单实例**：`device-service` 启动时在固定运行目录取得 `flock` 进程锁后才加载账本与接触设备；抢锁失败以退出码 `3` 退出。
 
@@ -344,4 +344,4 @@ flowchart LR
 
 ### 发布
 
-版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.67.0` / 契约 `51` / versionCode `70`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。
+版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.68.0` / 契约 `51` / versionCode `71`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹，手机清单的 `mcp` 字段固定记录 SDK 版本、最新协议 `2026-07-28` 与有序 `supported_protocols=["2026-07-28","2025-11-25","2025-06-18"]`。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物，手机清单核验同时强制比对 `mcp` 字段。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。

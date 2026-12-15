@@ -68,10 +68,12 @@ adb forward tcp:18883 tcp:18882
 
 ### 2.1 重连与工具目录确认
 
+服务在 `http://127.0.0.1:18882/mcp`（转发 `18883/mcp`）同时支持 MCP `2026-07-28`、`2025-11-25` 与 `2025-06-18`，接入方无需移除或改写 `MCP-Protocol-Version` 请求头。支持现代协议的客户端经 `server/discover` 协商 `2026-07-28` 并使用无会话通道；`2025-11-25` 与 `2025-06-18` 客户端经 `initialize` 原样协商对应版本并沿用响应返回的 `Mcp-Session-Id`，后续请求在 `DELETE` 前持续携带同一会话 ID 与版本头。`2025-03-26` 及更早版本不受支持。
+
 覆盖安装或轮换接入密钥后，请重新连接 MCP 宿主并刷新工具目录：
 
 1. 完全退出并重启 MCP 客户端或宿主进程；
-2. 触发 `server/discover` 与 `tools/list`；
+2. 新版客户端触发 `server/discover` 与 `tools/list`；旧版客户端重新执行 `initialize`（接受服务端返回的两个旧协议之一）并继续使用该会话的 `Mcp-Session-Id` 发起 `tools/list`；
 3. 确认存在固定 **14 个工具**：`start`、`status`、`observe`、`snap`、`wait_for`、`act`、`inspect`、`keepalive`、`end`、`app`、`notify`、`shell`、`diagnose`、`watch`（其中 `status`、`inspect`、`diagnose`、`snap`、`watch` 发布 `annotations.readOnlyHint=true`）。
 
 MCP 服务在 `server/discover` 与兼容 `initialize` 响应中发布同一份面向调用方的英文 `server instructions`（涵盖虚拟屏初始空白态、主动 `keepalive`、`app`/`act` 与 `shell` 边界、按需图像、局部 `inspect`、默认 `delta`、`handoff` 人机协作流、信号判读与统一恢复）；14 个工具描述与关键入参字段也以英文自包含核心前提、参数分流与恢复边界。对于支持按需加载 Agent Skill 的宿主（如 Antigravity、Claude Code、Cursor、Codex 等），可将仓库内置的英文配套 Skill [skills/mobile-use/SKILL.md](../skills/mobile-use/SKILL.md) 加入宿主的 Skill 目录，以获取完整的端到端场景剧本与反模式速查（对 `server instructions` 与配套 Skill 的 A/B 对照评测方法见 **[E2E 基准评测](benchmark.md)**）。处理文本观察时，客户端需保留仍可能被引用的历史 full 树，按 `delta.base` 独立重建当前树（不可叠加到上一份 delta 上）。
@@ -346,7 +348,12 @@ $act.act_watch.capture_to_observation_ms       # 采样结束到最终树确定
 | 现象 / 错误码 | 含义 | 推荐处理 |
 | --- | --- | --- |
 | `/mcp` 无 token 返回 `401` | 正常：MCP 在监听且要求认证 | 携带 `Authorization: Bearer <接入密钥>` |
-| `/mcp` 带 token 用 GET 返回 `405` | 正常：MCP 只接受 POST | 使用标准 Streamable HTTP MCP 客户端，不用 GET 探活 |
+| `/mcp` 带 token 用 `GET`/`DELETE` 返回 `405` | 未携带 `Mcp-Session-Id` 且未携带旧版本头（省略版本头或 `>= 2026-07-28`）的 `GET`/`DELETE` 由无会话通道处理 | 使用标准 Streamable HTTP MCP 客户端，不用 GET 探活 |
+| `400` 且提示 `Mcp-Session-Id header is required` | 旧版协议头下的非 `initialize` POST 缺少 `Mcp-Session-Id` | 先完成 `initialize`，后续旧版请求携带响应返回的同一会话 ID 与版本头 |
+| `400` 且提示 `GET requires an Mcp-Session-Id header` 或 `DELETE requires an Mcp-Session-Id header` | 旧版协议头下的 `GET`/`DELETE` 缺少 `Mcp-Session-Id` | 先完成 `initialize`，后续旧版请求携带响应返回的同一会话 ID 与版本头 |
+| `404 Not Found` (`session not found`) | 旧版会话 ID 未知、已过期、已 `DELETE`，或适配器重启/处理器重建 | 重新执行 `initialize` 获取新会话 ID，勿复用旧 ID |
+| `400` 且提示 `Mcp-Session-Id is not supported for protocol version >= 2026-07-28` | 把旧版会话 ID 与 `>= 2026-07-28` 协议头混用 | 同一会话保持旧版协议头，不要让 `>= 2026-07-28` 请求携带 `Mcp-Session-Id` |
+| `400 JSON-RPC batching is not supported` | 通过前置门禁与 `1 MiB` 限制后发送 JSON 数组批处理（无会话 ID、已知旧会话或省略版本头） | 每条 JSON-RPC 消息单独使用一个对象 |
 | 带 token 仍返回 `401` | 密钥错误或已轮换 | 从控制 App 复制当前接入密钥，更新宿主配置并重连 |
 | `403 forbidden` | 正式 APK 的 `allowed_origins` 为空 | 使用不带 `Origin` 头的原生 HTTP MCP 客户端 |
 | `400 invalid result mode` | `X-Mobile-Use-Result-Mode` 值不规范 | 仅填单个小写值 `both`/`text`/`structured`，无空格/逗号/多值 |

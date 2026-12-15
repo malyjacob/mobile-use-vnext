@@ -22,7 +22,6 @@ from mcp.types import CallToolResult, ImageContent, TextContent
 DEFAULT_MCP_URL = "http://127.0.0.1:18883/mcp"
 DEFAULT_HEALTH_URL = "http://127.0.0.1:18881/health"
 DEFAULT_TOKEN_FILE = Path(".state/eval-probe/mcp_token.txt")
-SUPPORTED_MCP_PROTOCOL_VERSION = "2026-07-28"
 
 _HEADER_RE = re.compile(r"^result v4 (ok|err)(.*)$")
 _OBS_RE = re.compile(r"^obs\s+(O\S+)\b")
@@ -66,22 +65,6 @@ def resolve_mcp_token(token_file: Path | None = None) -> str:
     return file_token
 
 
-def strip_compat_proto_header(request: httpx.Request) -> None:
-    """Strip mcp-protocol-version unless it equals 2026-07-28.
-
-    Python mcp==2.3.0 negotiates 2025-11-25 on initialize and attaches
-    MCP-Protocol-Version: 2025-11-25 to subsequent POST requests, which
-    go-sdk v1.8.0 rejects with 400 Bad Request.
-    """
-    value = request.headers.get("mcp-protocol-version")
-    if value is not None and value != SUPPORTED_MCP_PROTOCOL_VERSION:
-        request.headers.pop("mcp-protocol-version", None)
-
-
-async def _async_strip_compat_proto_header(request: httpx2.Request) -> None:
-    strip_compat_proto_header(request)  # type: ignore[arg-type]
-
-
 @asynccontextmanager
 async def mobile_use_streamable_client(
     url: str = DEFAULT_MCP_URL,
@@ -107,7 +90,6 @@ async def mobile_use_streamable_client(
         timeout=client_timeout,
         follow_redirects=False,
         trust_env=False,
-        event_hooks={"request": [_async_strip_compat_proto_header]},
     ) as http_client:
         async with streamable_http_client(url, http_client=http_client) as (
             read_stream,

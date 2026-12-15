@@ -18,9 +18,9 @@ flowchart LR
 
 ## 1. 协议与进程边界
 
-- **MCP 协议版本**：基于 MCP `2026-07-28`（通过 `server/discover` 协商能力与版本）。收到 `2025-11-25` 的 `initialize` 时，SDK 按生命周期规范应答同一版本并期望客户端断开，该应答不对应第二套工具或低版本回退。
+- **MCP 协议版本**：服务端支持集合为 `2026-07-28`、`2025-11-25`、`2025-06-18`，由 `server/discover` 返回完整有序列表。支持 `2026-07-28` 的客户端经 `server/discover` 协商后使用无会话通道；`2025-11-25` 与 `2025-06-18` 客户端经 `initialize` 原样协商这两个旧版本，并在同一 `/mcp` 入口使用内存有会话通道。`initialize` 请求其他版本（含 `2025-03-26`、`2024-11-05`、`2026-07-28`）时服务端回退应答 `2025-11-25`，由不兼容的客户端按生命周期规范自行断开。`2025-03-26` 及更早版本（含双端点 HTTP+SSE 传输）不受支持；携带 `< 2026-07-28` 且不属于两个旧版本的 `MCP-Protocol-Version` 请求头返回 `400` 并列出支持版本。三条通道均禁用 JSON-RPC 批处理。
 - **固定 14 个工具**：`start`、`status`、`observe`、`snap`、`wait_for`、`act`、`inspect`、`keepalive`、`end`、`app`、`notify`、`shell`、`diagnose`、`watch`（与 [接口契约](interface.md) 同名同义；不注册 `/health`、旧别名或认证初始化工具）。
-- **工具目录指纹**：由 `scripts/toolcatalog` 计算注册顺序、工具数、名称、描述与入参 Schema 的 canonical SHA-256，并记录于发布清单与主机工具清单。独立探针按工具名逐项核对 `tools/list` 描述、Schema、`annotations.readOnlyHint`，并逐字节比对 `server/discover` 返回的 `server instructions`（附加兼容 `initialize` 检查）。
+- **工具目录指纹**：由 `scripts/toolcatalog` 计算注册顺序、工具数、名称、描述与入参 Schema 的 canonical SHA-256，并记录于发布清单与主机工具清单。独立探针按工具名逐项核对 `tools/list` 描述、Schema、`annotations.readOnlyHint`，逐字节比对 `server/discover` 返回的 `server instructions`，核对支持版本列表，并分别验证 `2025-11-25` 与 `2025-06-18` 的完整有会话 HTTP 流程（会话 ID、版本头、工具目录、`status` 调用、`DELETE -> 204` 与会话复用 `404`）。
 - **进程 I/O 与凭据隔离**：`stdout` 只交付绑定监听后的单条启动就绪回执，诊断输出走 `stderr`；适配器绑定单一可信 Agent 的服务凭据，该凭据不进入工具参数、日志或响应正文。
 
 ---
@@ -335,10 +335,12 @@ end timeline
 
 ## 4. Streamable HTTP
 
-- **端口与入口**：手机本机监听 `http://127.0.0.1:18882/mcp`（Windows 转发及宿主配置见 [Agent 接入指南](integration.md)）。仅 `POST` 承载请求与 SSE 响应（stateless 会话，`GET`/`DELETE` 返回 `405`）。
+- **端口与入口**：手机本机监听 `http://127.0.0.1:18882/mcp`（Windows 转发及宿主配置见 [Agent 接入指南](integration.md)）。同一入口依次执行认证、Origin、结果模式、协议头、协议混用与请求体门禁，再按协议与 `Mcp-Session-Id` 分流。三条协议通道均禁用 JSON-RPC 批处理：在通过前置门禁与 `1 MiB` 限制前提下，无会话 ID 或已知旧会话的 JSON 数组请求返回 `400`；显式旧版本头配不存在会话 ID 的批处理由会话查表返回 `404`。
+- **版本分流与会话**：无 `Mcp-Session-Id` 且 `MCP-Protocol-Version >= 2026-07-28`（或省略版本头的单条非 `initialize` JSON-RPC）走无会话通道，仅接受 `POST`；无会话 ID 的 `GET`/`DELETE`（省略版本头或 `>= 2026-07-28`）返回 `405`。旧版客户端 `initialize` 创建内存协议会话并在响应头返回 `Mcp-Session-Id`；后续请求应携带同一会话 ID 与对应 `MCP-Protocol-Version`（`2025-11-25` 或 `2025-06-18`，服务端对省略版本头的旧会话单条请求仍按有会话通道处理）。缺会话 ID 的旧版非初始化请求（含 `GET`/`DELETE`）返回 `400`，未知、过期或已删除会话返回 `404`。旧会话支持 `GET` 独立 SSE 流与 `DELETE` 结束（`204`），默认空闲 `2 小时` 回收；会话仅存于适配器内存，进程重启或处理器重建即失效，不写入账本，也不承载设备会话、租约、`O/P` 或输入授权。
+- **协议混用与请求体上限**：携带非空 `Mcp-Session-Id` 且同时携带 `MCP-Protocol-Version >= 2026-07-28` 的任意请求（含普通调用、无 `_meta` 通知、`server/discover`、`GET` 与 `DELETE`）在入口直接返回 `400`；已有旧会话正文携带 `_meta["io.modelcontextprotocol/protocolVersion"] >= 2026-07-28` 时返回 `400` JSON-RPC 错误。请求体上限为 `1 MiB`；在通过认证、Origin、结果模式、协议头与混用门禁后，经前置窥视、无会话通道与已存在旧会话路径的超限请求返回 `413`（显式旧版本头配不存在会话 ID 时先由会话查表返回 `404`）。
 - **认证与安全**：强制 `Authorization: Bearer <接入密钥>`（缺失/错误返回 `401`）；携带 `Origin` 头时与 `allowed_origins` 精确比对，正式 APK `allowed_origins` 为空，带 `Origin` 一律 `403`。
 - **结果模式选择**：进程默认按 `-result-mode` > `MOBILE_USE_MCP_RESULT_MODE` > `text`（正式 APK 默认 `text`，非法值退出码 `2`）；单请求可带 `X-Mobile-Use-Result-Mode: both|text|structured`（多值、空白、大小写变体执行前报 `400`）。
-- **SSE 断开**：MCP `2026-07-28` 单次 POST 即完整请求生命周期；客户端关闭 SSE 流会取消服务请求上下文（按第 5 节收尾），SSE 断开不代表设备动作已撤回。
+- **SSE 断开与停机**：MCP `2026-07-28` 单次 POST 即完整请求生命周期；客户端关闭 SSE 流会取消服务请求上下文（按第 5 节收尾），SSE 断开不代表设备动作已撤回。旧版有会话通道的取消由同一会话的 `notifications/cancelled` 触发，仅断开 `POST` 连接而不发取消通知不视为取消。设备适配器收到退出信号时并发关闭内存协议会话，并在 `2s` HTTP 停机预算超时后强制关闭连接以保证进程按时退出；这不代表被中断的设备工作已完成收尾。
 
 ---
 
@@ -353,6 +355,8 @@ end timeline
 | **无 `P` 只读类**（`status`/`inspect`/`diagnose`） | 仅中断读取，不发 `end` | 未取到服务结果时省略 `operation_id` 与 `recovery` |
 
 所有取消结果一律 `isError=true`，并在 `error.details` 注入保留键 `mcp.cancelled=true` 与 `mcp.cancellation`（`/api/*` 永不产生 `mcp.*`）。
+
+- **独立操作编号与有会话旧版**：取消包装对工作工具发起的自动 `end` 使用独立操作编号 `P_end`（`P_end != P_work`），请求体引用原 `P_work` 并携带 `allow_borrowed=true`，不复用原工作编号。`2025-11-25` 与 `2025-06-18` 会话中的 `notifications/cancelled` 仅取消同一 `Mcp-Session-Id` 内对应 JSON-RPC 请求 ID 的在途 handler，不跨会话影响相同请求 ID 的其他会话；取消包装保留已知服务事实或返回 `operation_unknown`/`uncertain`/`call_cancelled`，只读工具不发 `end`。`2026-07-28` 的流断开取消语义保持不变。
 
 **漏收恢复两段论**：
 1. 服务到 MCP 适配器结果丢失：带 `P` 工具返回含 `P` 的结构化 `transport_unavailable`，宿主随后用 `status(P)` 恢复事实；

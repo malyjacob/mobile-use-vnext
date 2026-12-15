@@ -2,7 +2,7 @@
 
 `eval/` 提供面向真实大模型的 **全虚拟屏端到端（E2E）基准套件**，基于官方 [Inspect AI](https://inspect.aisi.org.uk/)（`inspect-ai==0.3.295`、`mcp==2.3.0`，Python `>=3.13,<3.14`）与 5 款固定版本开源 Android 应用，经由 ADB 端口转发接入手机端 Streamable HTTP MCP 服务（`127.0.0.1:18883/mcp`）。
 
-套件在**主机侧**独立运行，不改动手机端 `device-service`、`device-mcp`、控制 App（`com.mobileuse.vnext`）或接口契约（发行版本 `0.67.0`、契约号 `51`）。全部 15 道任务严格在虚拟屏模式（`mode=virtual`）下执行，使用程序可判定的硬 Oracle 判分，并从 `.eval` 会话日志聚合白名单过程指标。
+套件在**主机侧**独立运行，不改动手机端 `device-service`、`device-mcp`、控制 App（`com.mobileuse.vnext`）或接口契约（发行版本 `0.68.0`、契约号 `51`）。全部 15 道任务严格在虚拟屏模式（`mode=virtual`）下执行，使用程序可判定的硬 Oracle 判分，并从 `.eval` 会话日志聚合白名单过程指标。
 
 > - **服务安装、端口转发与健康检查**：见 **[运行手册](runbook.md)**；
 > - **MCP / HTTP 接入、结果模式与错误恢复**：见 **[Agent 接入指南](integration.md)** 与 **[MCP 入口](mcp.md)**；
@@ -24,7 +24,7 @@ flowchart LR
 ```
 
 - **全虚拟屏约束**：评测入口仅覆盖 `mode=virtual`。`on_task_start` 在运行样本前执行虚拟屏预检（`start({})` 校验 `session.mode == "virtual"`，随即 `end` 并确认 `can_start=true`）。控制 App 选中主屏模式时，预检中止运行。样本轨迹出现非 `virtual` 会话时，评分将对应样本标为 `setup_error` 并判为不通过。
-- **薄传输适配**：`eval/mobile_use_eval/mcp_client.py` 中的 `mobile_use_streamable_client` 保持上游 `inspect-ai` 源码不变，仅通过请求钩子 `strip_compat_proto_header` 在 `MCP-Protocol-Version` 不等于 `2026-07-28` 时剥离该请求头（兼容 Python `mcp==2.3.0` 与 `go-sdk v1.8.0`），并将超时放宽至 `timeout=120s`、`read_timeout=300s`，固定附带 `X-Mobile-Use-Result-Mode: text`（或按参数设为 `both`）。
+- **薄传输适配**：`eval/mobile_use_eval/mcp_client.py` 中的 `mobile_use_streamable_client` 保持上游 `inspect-ai` 源码不变，不剥离或改写 `MCP-Protocol-Version` 请求头；Python `mcp==2.3.0` 按服务端协商的 `2025-11-25` 经有会话 HTTP 通道直连（携带 `Mcp-Session-Id` 与对应版本头，退出时发送 `DELETE`）。它仅将超时放宽至 `timeout=120s`、`read_timeout=300s`，固定附带 `X-Mobile-Use-Result-Mode: text`（或按参数设为 `both`）。
 - **O2 混合重置与判分底座**：
   - **Markor**：直接清理并重写 `/sdcard/Documents/markor/`（禁止 `pm clear`）。
   - **Fossify Calendar**：使用 `pm clear` 与仅授通知权限维持干净本地基线；种子 `.ics` 由伴生 APK 的 `BenchFileProvider` 在受控虚拟屏会话内导入，终态通过受控虚拟屏打开「简单活动列表」与详情页回读。
@@ -283,7 +283,7 @@ $env:MOBILE_USE_MCP_TOKEN = "<控制 App 接入密钥>"
 
 ### 7.3 运行纯离线单元测试
 
-无需连接手机或消耗模型 API，全部 Oracle、轨迹解析、协议头兼容钩子、清单策略与反向对照单测可通过以下命令运行：
+无需连接手机或消耗模型 API，全部 Oracle、轨迹解析、MCP 协议兼容（有会话旧版）、清单策略与反向对照单测可通过以下命令运行：
 
 ```powershell
 ./eval/.venv/Scripts/pytest.exe eval/tests -v
@@ -309,7 +309,6 @@ $env:MOBILE_USE_MCP_TOKEN = "<控制 App 接入密钥>"
 | :--- | :--- | :--- |
 | `Refusing to run: session.mode=... (expected 'virtual')` 或 `setup_error: non-virtual mode observed (...)` | 控制 App 当前处于「主屏共享」或非虚拟屏模式 | 在手机「Mobile Use 控制」首页「操作屏幕」切回「虚拟屏」，再重新运行 |
 | `PRIVACY GUARD FAILED: org.fossify.calendar has android.permission.READ_CALENDAR granted=true!`（或 `android.permission.WRITE_CALENDAR`，运行时为 `Privacy guard violation: org.fossify.calendar has ... granted=true`） | 误向 Fossify Calendar 授予系统日历权限 | 在手机系统设置撤销 Fossify Calendar 的日历权限，或重装固定版本 APK 恢复隔离 |
-| `400 Bad Request: Unsupported protocol version (supported versions: 2026-07-28)` | 客户端直接调用 `mcp` 未经过 `mobile_use_streamable_client` 剥离 `2025-11-25` 头 | 确认通过 `eval/mobile_use_eval/mcp_client.py` 建立连接，勿绕过 `strip_compat_proto_header` |
 | `Companion com.mobileuse.probe missing required permission` | 未授予伴生应用 Tasks.org 读写权限 | 执行 `adb shell pm grant com.mobileuse.probe org.tasks.permission.READ_TASKS` 与 `WRITE_TASKS` |
 | `bench_watch_10s.mp4` 生成失败 | 主机缺少 `ffmpeg`、`ffprobe` 或 `C:\Windows\Fonts\arialbd.ttf` | 安装 FFmpeg 并确认字体存在后重跑 `./eval/scripts/setup-bench.ps1` |
 | 预检返回 `can_start=false` | 上一会话未结束、屏幕锁定或 Shizuku 断开 | 解锁屏幕并保持亮屏、确认 Shizuku 与控制通知正常后复跑 `./eval/scripts/run-bench.ps1 -PreflightOnly` |
@@ -319,5 +318,6 @@ $env:MOBILE_USE_MCP_TOKEN = "<控制 App 接入密钥>"
 - 仅覆盖主机侧通过 Inspect AI 驱动的 `mode=virtual` 流量，不衡量手机端本地 MCP 客户端（如 RikkaHub）的日常用机调用分布。
 - 不支持主屏共享（`mode=primary`）或需要登录/风控验证的商业应用。
 - **题集覆盖边界**：基准套件的 15 道任务不包含双击或双指缩放任务，`act` 的 `double_tap` 与 `pinch` 不在套件评分范围内。
+- **MCP 协议边界**：仅支持 `2026-07-28`、`2025-11-25` 与 `2025-06-18`；`2025-03-26` 及更早版本（含双端点 HTTP+SSE 传输）与 JSON-RPC 批处理不受支持。
 - Fossify Calendar 在非 Root 环境下不暴露外部可直写 ContentProvider，且刻意禁用系统日历权限，因此 `.ics` 种子导入与列表回读通过独立受控虚拟屏会话完成。
 - 大模型自身采样存在随机波动；横向对照时建议固定模型温度（若模型支持）或对同一配置多次重复运行取统计趋势。

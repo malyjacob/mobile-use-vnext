@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -47,7 +48,8 @@ var legacyToolNames = []string{"apps", "open_app"}
 // probe carries the connected session and the typed service client used for
 // independent status polling. compatInitialize optionally reads one
 // compatibility initialize result; it is set for the http-remote entry and is
-// nil for the service-only p-recovery entry.
+// nil for the service-only p-recovery entry. compatDiscover and compatLegacy
+// optionally verify the live version list and complete legacy HTTP sessions.
 type probe struct {
 	reporter         *reporter
 	session          *sdk.ClientSession
@@ -57,6 +59,8 @@ type probe struct {
 	appTarget        string
 	manifests        []string
 	compatInitialize func(context.Context) (*sdk.InitializeResult, *checkError)
+	compatDiscover   func(context.Context) ([]string, *checkError)
+	compatLegacy     func(context.Context, string) (*legacyCompatibilityResult, *checkError)
 	// sessionClosed records that a specialised check already ended the session,
 	// so the shared end step must not replay a second end against the same P.
 	sessionClosed bool
@@ -85,6 +89,12 @@ func (p *probe) runChecks(ctx context.Context) bool {
 		return false
 	}
 	if !p.compatibilityInstructionsCheck(ctx) {
+		return false
+	}
+	if !p.compatibilityDiscoverCheck(ctx) {
+		return false
+	}
+	if !p.compatibilityLegacyChecks(ctx) {
 		return false
 	}
 	if !p.catalogCheck(ctx) {
@@ -268,12 +278,72 @@ func (p *probe) compatibilityInstructionsCheck(ctx context.Context) bool {
 	}
 	if result.ProtocolVersion != compatibilityProtocolVersion {
 		p.reporter.fail("instructions_compat", "protocol_not_compatibility",
-			field("protocol", result.ProtocolVersion))
+			field("expected", compatibilityProtocolVersion))
 		return false
 	}
 	p.reporter.pass("instructions_compat",
-		field("protocol", result.ProtocolVersion),
+		field("protocol", compatibilityProtocolVersion),
 		field("bytes", strconv.Itoa(len(result.Instructions))), "source_match=true", "hidden_result_terms=absent")
+	return true
+}
+
+// compatibilityDiscoverCheck verifies the live server/discover support list
+// against the probe build's exact ordered list. It is skipped only when the
+// probe has no secondary HTTP transport reader.
+func (p *probe) compatibilityDiscoverCheck(ctx context.Context) bool {
+	if p.compatDiscover == nil {
+		p.reporter.skip("discover_versions", "no_secondary_transport")
+		return true
+	}
+	versions, failure := p.compatDiscover(ctx)
+	if failure != nil {
+		p.reporter.fail("discover_versions", failure.reason, failure.fields...)
+		return false
+	}
+	if !slices.Equal(versions, supportedProbeProtocolVersions) {
+		p.reporter.fail("discover_versions", "supported_versions_mismatch",
+			field("count", strconv.Itoa(len(versions))),
+			field("expected_count", strconv.Itoa(len(supportedProbeProtocolVersions))))
+		return false
+	}
+	p.reporter.pass("discover_versions",
+		field("versions", strings.Join(supportedProbeProtocolVersions, ",")), "order=exact")
+	return true
+}
+
+// compatibilityLegacyChecks verifies complete stateful legacy HTTP sessions for
+// each supported old protocol version. It is skipped only when the probe has
+// no secondary HTTP transport reader.
+func (p *probe) compatibilityLegacyChecks(ctx context.Context) bool {
+	if p.compatLegacy == nil {
+		for _, version := range legacyProbeProtocolVersions {
+			p.reporter.skip("legacy_"+version, "no_secondary_transport")
+		}
+		return true
+	}
+	for _, version := range legacyProbeProtocolVersions {
+		name := "legacy_" + version
+		result, failure := p.compatLegacy(ctx, version)
+		if failure != nil {
+			p.reporter.fail(name, failure.reason, failure.fields...)
+			return false
+		}
+		if result == nil {
+			p.reporter.fail(name, "legacy_result_missing", field("protocol", version))
+			return false
+		}
+		if result.ProtocolVersion != version {
+			p.reporter.fail(name, "protocol_mismatch", field("expected", version))
+			return false
+		}
+		p.reporter.pass(name,
+			field("protocol", version),
+			field("instructions_bytes", strconv.Itoa(result.InstructionsBytes)),
+			field("tools", strconv.Itoa(result.Tools)),
+			"session_id=present",
+			field("delete", strconv.Itoa(result.DeleteStatus)),
+			field("reuse", strconv.Itoa(result.ReuseStatus)))
+	}
 	return true
 }
 
