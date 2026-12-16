@@ -106,6 +106,10 @@ final class ControlBridge {
         });
     }
 
+    @JavascriptInterface public void setMessageBannerEnabled(boolean enabled) {
+        mainHandler.post(() -> runIfReady(() -> activity.setMessageBannerEnabled(enabled)));
+    }
+
     @JavascriptInterface public void setPreviewEnabled(boolean enabled) {
         mainHandler.post(() -> runIfReady(() -> activity.setPreviewEnabled(enabled)));
     }

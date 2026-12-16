@@ -17,7 +17,7 @@ const native = {
   requestAccessToken: vi.fn(), copyAccessToken: vi.fn(),
   cancelAccessTokenRequest: vi.fn(), rotateAccessToken: vi.fn(),
   copyMcpUrl: vi.fn(), copyHttpUrl: vi.fn(),
-  selectMode: vi.fn(), setPreviewEnabled: vi.fn(), openVirtualDisplayPreview: vi.fn(), setTheme: vi.fn(),
+  selectMode: vi.fn(), setMessageBannerEnabled: vi.fn(), setPreviewEnabled: vi.fn(), openVirtualDisplayPreview: vi.fn(), setTheme: vi.fn(),
   openControlNotificationSettings: vi.fn(),
   openMessageNotificationSettings: vi.fn(), openOverlaySettings: vi.fn(), requestMessages: vi.fn(),
   requestMessageDetail: vi.fn(), markAllRead: vi.fn(), copyMessage: vi.fn(), copyRuntimeSummary: vi.fn(),
@@ -487,6 +487,18 @@ describe('桥接与路由', () => {
 });
 
 describe('消息中心', () => {
+  it('消息弹窗开关独立于系统消息频道', () => {
+    history.replaceState(null, '', '/messages');
+    const local = { ...presets.standby.local, messageNotificationsEnabled: false };
+    render({ ...presets.standby, local });
+    expect(button('消息弹窗').getAttribute('aria-checked')).toBe('true');
+    click('消息弹窗');
+    expect(native.setMessageBannerEnabled).toHaveBeenCalledWith(false);
+    act(() => window.ControlUI!.snapshot({ ...presets.standby, local: { ...local, messageBannerEnabled: false } }));
+    expect(button('消息弹窗').getAttribute('aria-checked')).toBe('false');
+    expect(container.textContent).toContain('系统通知频道已关闭');
+  });
+
   it('首页角标、列表摘要和未读过滤共用列表数据', () => {
     render({ ...presets.standby, messages: payload });
     act(() => window.ControlUI!.messages(payload));

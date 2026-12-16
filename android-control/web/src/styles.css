@@ -420,7 +420,11 @@ button:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
   background: #FFFFFF;
   transition: transform 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
+.banner-setting { display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  width: 100%; padding: 12px; text-align: left; font-size: 0.8125rem; margin-bottom: 10px; }
+.banner-setting[aria-checked='true'] .pill-switch,
 .pill-switch[aria-checked='true'] { background: var(--solid-blue); border-color: var(--solid-blue); }
+.banner-setting[aria-checked='true'] .pill-switch::after,
 .pill-switch[aria-checked='true']::after { transform: translateX(1rem); }
 
 .readiness-toggle { width: 100%; display: flex; align-items: center; gap: 0.5rem; text-align: left; font-size: 0.75rem; }

@@ -185,6 +185,7 @@ public final class UiSnapshotCodecTest {
     private static void snapshotCarriesLabelsAndChannelsIndependently() {
         UiSnapshotCodec.Input input = fresh("primary");
         input.controlNotificationsEnabled = true;
+        input.messageBannerEnabled = true;
         input.messageNotificationsEnabled = false;
         input.notificationPermissionGranted = true;
         input.overlayGranted = true;
@@ -207,6 +208,7 @@ public final class UiSnapshotCodecTest {
                 "control channel state is independent");
         check(json.contains("\"messageNotificationsEnabled\":false"),
                 "message channel state is independent");
+        check(json.contains("\"messageBannerEnabled\":true"), "banner independent of notifications");
         check(json.contains("\"notificationPermissionGranted\":true"),
                 "notification permission passes through");
         check(json.contains("\"overlayGranted\":true"), "overlay grant passes through");

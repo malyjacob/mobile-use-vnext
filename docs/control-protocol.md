@@ -37,7 +37,7 @@ sequenceDiagram
 {
   "contract_version": "52",
   "app_instance_id": "0b0b8c0e-5f3d-4c1a-9b2e-7d6f1a2b3c4d",
-  "app_version": "0.69.0",
+  "app_version": "0.70.0",
   "selected_mode": "virtual",
   "mode_generation": "8f0b2e2e-1a2b-4c3d-8e9f-0a1b2c3d4e5f",
   "input_generation": "6f2c1a53-2fb0-4d4d-9c43-1c1d0a2a3b4c",
@@ -126,7 +126,7 @@ sequenceDiagram
    - `cleanup`：`null` 或 `{state, execution, tasks, recents, display}`。
    - `commands`：每拍至多 1 条显示命令（每个 ID 仅投递一次）；`messages`：未确认消息数组（每拍至多 8 条 / 32 KiB 正文）；`stop`：仅请求含 `stop_pending` 时出现。App 须拒绝不可解析或版本不匹配的响应，不得擅自用默认 `idle/ready` 补齐。
 2. **`display_lost` 即时撤权**：App 在已就绪尝试检测到显示丢失时上报并保留至对应同步成功。服务短锁按 App 实例、创建命令与代次匹配：命中 `starting` 否决激活，命中 `active` 立即撤销并启动收尾（不等下一次工具调用）；STOP 与丢屏同拍时保留 STOP 终态与原因。
-3. **消息投递边界**：服务端有界保存 `notify` 消息（256 条 / 1 MiB 正文），未确认项持久化于独立私有文件；App 按 ID 去重写入私有存储后在下次同步确认（确认仅释放服务队列，不代表已显示/已读，且不上报已读）。正文仅用于消息中心与系统通知。
+3. **消息投递边界**：服务端有界保存 `notify` 消息（256 条 / 1 MiB 正文），未确认项持久化于独立私有文件；App 按 ID 去重写入私有存储后在下次同步确认（确认仅释放服务队列，不代表已显示/已读，且不上报已读）。App 仅在首页消息卡片、消息中心、系统通知和主屏短时消息弹窗中展示消息内容。弹窗从已保存的本机消息生成摘要，其偏好、显示与关闭状态不参与同步、授权或 STOP。
 
 </details>
 

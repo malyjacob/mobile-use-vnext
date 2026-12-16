@@ -967,6 +967,12 @@ public final class MainActivity extends Activity {
         refreshRunningService();
     }
 
+    void setMessageBannerEnabled(boolean enabled) {
+        MessageBannerPreference.setEnabled(this, enabled);
+        pushCurrentSnapshot();
+        refreshRunningService();
+    }
+
     /** 持久化虚拟屏实时预览开关，并通知运行中的控制服务刷新或收回预览窗口。 */
     void setPreviewEnabled(boolean enabled) {
         if (PreviewPreference.isEnabled(this) == enabled) {

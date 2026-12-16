@@ -69,6 +69,7 @@ final class UiSnapshotMapper {
         input.overlayReady = state.overlayReady;
         input.overlayVisible = state.overlayVisible;
         input.overlayIssue = redactDiagnosticText(state.overlayIssue);
+        input.messageBannerEnabled = MessageBannerPreference.isEnabled(context);
         input.previewEnabled = PreviewPreference.isEnabled(context);
         input.stopReady = state.stopReady;
         input.stopSeq = state.stopSeq;

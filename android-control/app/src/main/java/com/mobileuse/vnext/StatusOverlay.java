@@ -47,6 +47,17 @@ final class StatusOverlay implements AutoCloseable {
     private boolean previewAvailable;
     private boolean previewActive;
     private View root;
+    private Runnable onPositionChanged = () -> {};
+
+    void onPositionChanged(Runnable listener) {
+        onPositionChanged = listener;
+    }
+
+    int avoidControls(int y, int height, int gap) {
+        if (root == null || root.getVisibility() != View.VISIBLE) return y;
+        return MessageBannerLogic.avoid(y, height, placement.y,
+                placement.y + Math.max(root.getHeight(), Math.max(root.getMeasuredHeight(), placement.height)), gap);
+    }
     private WindowManager.LayoutParams placement;
     private Form form;
     private boolean right;
@@ -142,6 +153,7 @@ final class StatusOverlay implements AutoCloseable {
             view.setVisibility(temporarilyHidden ? View.GONE : View.VISIBLE);
             windows.addView(view, placement);
             root = view;
+            onPositionChanged.run();
             issue = null;
             updatePulse();
             // 校正实际高度与预测量的差异，保留展开时已经写入的横向锚点。
@@ -643,6 +655,7 @@ final class StatusOverlay implements AutoCloseable {
             if (form == Form.ball) setGestureExclusion(root);
         }
         windows.updateViewLayout(root, placement);
+        onPositionChanged.run();
     }
 
     private void restorePosition(Rect bounds, int height) {
@@ -659,6 +672,7 @@ final class StatusOverlay implements AutoCloseable {
         if (y != placement.y) {
             placement.y = y;
             windows.updateViewLayout(view, placement);
+            onPositionChanged.run();
         }
     }
 
@@ -694,6 +708,7 @@ final class StatusOverlay implements AutoCloseable {
             placement.x = x;
             placement.y = y;
             windows.updateViewLayout(root, placement);
+            onPositionChanged.run();
         }
     }
 
@@ -725,6 +740,7 @@ final class StatusOverlay implements AutoCloseable {
         cancelPulse();
         View view = root;
         root = null;
+        onPositionChanged.run();
         if (view != null) windows.removeView(view);
     }
 }

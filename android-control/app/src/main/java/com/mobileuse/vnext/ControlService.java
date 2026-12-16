@@ -151,6 +151,7 @@ public final class ControlService extends Service {
     private VirtualDisplayHost displays;
     private VirtualDisplayRenderer renderer;
     private StatusOverlay overlay;
+    private MessageBannerOverlay banner;
     private VirtualDisplayPreviewOverlay previewOverlay;
     // 只记住当前虚拟屏代次的临时收起；新 generation 自动失效，不改写持久化总开关。
     private String dismissedGeneration;
@@ -296,6 +297,8 @@ public final class ControlService extends Service {
                         dismissPreview(generation);
                     }
                 });
+        banner = new MessageBannerOverlay(this, overlay, previewOverlay, messageStore,
+                id -> startActivity(messageIntent(id), PrimaryDisplayUi.options()));
         application.subscribeMainActivityVisibility(mainActivityVisibilityListener);
         application.subscribePreviewActivityVisibility(previewActivityVisibilityListener);
         application.subscribeDisplayPrepared(displayPreparedListener);
@@ -343,6 +346,7 @@ public final class ControlService extends Service {
         }
         if (ACTION_SHUTDOWN_BACKGROUND.equals(action)) {
             shuttingDownBackground = true;
+            if (banner != null) banner.close();
             ControlLifecycle.commitBackgroundWanted(this, false);
             supervisionGen++;
             if (displays != null) {
@@ -810,17 +814,15 @@ public final class ControlService extends Service {
         if (messageStore == null || pendingPersistMessages.isEmpty()) {
             return;
         }
-        if (!messageStore.persist()) {
-            return;
-        }
-        for (MessageList.Item item : new ArrayList<>(pendingPersistMessages.values())) {
-            if (messageStore.find(item.id) == null) {
-                continue;
-            }
-            pendingMessageAcks.add(item.id);
-            notifyMessage(item);
-        }
-        pendingPersistMessages.clear();
+        MessageBannerLogic.flush(pendingPersistMessages, messageStore::persist, messageStore::find,
+                pendingMessageAcks, this::notifyMessage, banner::offer);
+    }
+
+    private Intent messageIntent(String id) {
+        return PrimaryDisplayUi.controlIntent(this)
+                .setAction(MainActivity.ACTION_OPEN_MESSAGE)
+                .putExtra(MainActivity.EXTRA_MESSAGE_ID, id)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
     }
 
     /** 每条新消息一条独立通知；频道/权限不可用时静默跳过，正文不进入日志。 */
@@ -829,10 +831,7 @@ public final class ControlService extends Service {
             return;
         }
         String text = MessageList.oneLineSnippet(message.text, MAX_NOTIFICATION_CODE_POINTS);
-        Intent open = PrimaryDisplayUi.controlIntent(this)
-                .setAction(MainActivity.ACTION_OPEN_MESSAGE)
-                .putExtra(MainActivity.EXTRA_MESSAGE_ID, message.id)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        Intent open = messageIntent(message.id);
         PendingIntent pending = PendingIntent.getActivity(this,
                 100000 + Math.floorMod(message.id.hashCode(), 100000), open,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE,
@@ -1297,6 +1296,7 @@ public final class ControlService extends Service {
         previewOverlay.setTouchable(!overlay.panelOpen());
         overlay.setPreview(previewAvailable, previewOverlay != null && previewOverlay.isShowing());
         overlay.render(snapshot);
+        banner.refresh();
         // 前台通知与 Activity、悬浮窗共用同一快照主文案。
         notifications.notify(NOTIFICATION_ID, notification(snapshot.summary()));
     }
@@ -1365,6 +1365,7 @@ public final class ControlService extends Service {
         previewOverlay.render(application.state(), display,
                 previewShouldShow(display, controlFresh()), configuration);
         overlay.render(application.state(), configuration);
+        banner.configurationChanged();
     }
 
     private Notification notification(String text) {
@@ -1409,6 +1410,7 @@ public final class ControlService extends Service {
             application.unsubscribePreviewActivityVisibility(previewActivityVisibilityListener);
             application.unsubscribeDisplayPrepared(displayPreparedListener);
         }
+        if (banner != null) banner.close();
         main.removeCallbacksAndMessages(null);
         // 先移除两个 UI 出口，再让 Host 释放显示；Host 负责在 createSettled 后关闭渲染器。
         if (previewOverlay != null) {

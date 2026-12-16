@@ -104,6 +104,7 @@ final class UiSnapshotCodec {
         public boolean overlayReady;
         public boolean overlayVisible;
         public String overlayIssue;
+        public boolean messageBannerEnabled;
         public boolean previewEnabled;
         public boolean stopReady;
         public boolean stopPending;
@@ -639,6 +640,7 @@ final class UiSnapshotCodec {
         local.bool("overlayReady", view.overlayReady);
         local.bool("overlayVisible", view.overlayVisible);
         local.string("overlayIssue", view.overlayIssue);
+        local.bool("messageBannerEnabled", view.messageBannerEnabled);
         local.bool("previewEnabled", view.previewEnabled);
         local.bool("stopReady", view.stopReady);
         local.bool("stopPending", view.stopPending);

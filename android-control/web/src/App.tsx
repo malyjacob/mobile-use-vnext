@@ -244,7 +244,7 @@ export function App() {
             openDrawer={() => showDrawer(true)} />
         ) : (
           <MessagePage messageId={messageId} detail={detail} payload={messages} counts={counts}
-            notificationsEnabled={snapshot?.local.messageNotificationsEnabled} back={back}
+            local={snapshot?.local} back={back}
             openDetail={id => navigate(`/messages/${id}`)} />
         )}
       </div>

@@ -172,6 +172,7 @@ export interface Snapshot {
     overlayReady: boolean;
     overlayVisible: boolean;
     overlayIssue: Text;
+    messageBannerEnabled: boolean;
     previewEnabled: boolean;
     stopReady: boolean;
     stopPending: boolean;
@@ -200,6 +201,7 @@ export interface ControlNative {
   copyMcpUrl(): void;
   copyHttpUrl(): void;
   selectMode(mode: ScreenMode): void;
+  setMessageBannerEnabled(enabled: boolean): void;
   setPreviewEnabled(enabled: boolean): void;
   openVirtualDisplayPreview(): void;
   setTheme(mode: ThemeMode): void;

@@ -50,6 +50,17 @@ final class VirtualDisplayPreviewOverlay implements AutoCloseable {
             PixelFormat.TRANSLUCENT);
     private final Rect bounds = new Rect();
     private View root;
+    private Runnable onPositionChanged = () -> {};
+
+    void onPositionChanged(Runnable listener) {
+        onPositionChanged = listener;
+    }
+
+    int avoidControls(int y, int height, int gap) {
+        if (root == null || root.getVisibility() != View.VISIBLE) return y;
+        return MessageBannerLogic.avoid(y, height, placement.y,
+                placement.y + dp(PreviewLogic.TOP_BAR_DP), gap);
+    }
     private VirtualDisplayHost.Descriptor display;
     private Configuration configuration;
     private PreviewLogic.WindowSize size;
@@ -102,6 +113,7 @@ final class VirtualDisplayPreviewOverlay implements AutoCloseable {
         if (root == null) return;
         try {
             windows.updateViewLayout(root, placement);
+            onPositionChanged.run();
         } catch (SecurityException | WindowManager.BadTokenException unavailable) {
             recordFailure("overlay_update_failed");
         }
@@ -193,6 +205,7 @@ final class VirtualDisplayPreviewOverlay implements AutoCloseable {
         try {
             windows.addView(view, placement);
             root = view;
+            onPositionChanged.run();
             if (canvas.isAvailable()) renderer.setSink(SINK, canvas.getSurfaceTexture(), canvas.getWidth(), canvas.getHeight());
             failure = null;
         } catch (SecurityException | WindowManager.BadTokenException unavailable) {
@@ -408,6 +421,7 @@ final class VirtualDisplayPreviewOverlay implements AutoCloseable {
     private boolean updateLayout() {
         try {
             windows.updateViewLayout(root, placement);
+            onPositionChanged.run();
             return true;
         } catch (SecurityException | WindowManager.BadTokenException unavailable) {
             recordFailure("overlay_update_failed");
@@ -434,6 +448,7 @@ final class VirtualDisplayPreviewOverlay implements AutoCloseable {
     @Override public void close() {
         View view = root;
         root = null;
+        onPositionChanged.run();
         display = null;
         gestureTarget = null;
         lastTapTime = -1;

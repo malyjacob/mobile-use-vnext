@@ -85,6 +85,7 @@ if (-not $SkipWeb) {
 $sources = @(
     $gateSource,
     $messageListSource,
+    (Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/MessageBannerLogic.java'),
     $webAssetPathSource,
     $themeLogicSource,
     $overlayPaletteSource,
@@ -117,6 +118,7 @@ $sources = @(
 $tests = @(
     $gateTest,
     $messageListTest,
+    (Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/MessageBannerLogicTest.java'),
     $webAssetPathTest,
     $themeLogicTest,
     $overlayPaletteTest,
@@ -164,6 +166,8 @@ if ($LASTEXITCODE -ne 0) {
     throw "DisplayAttemptGateTest failed with exit code $LASTEXITCODE"
 }
 
+& $java -cp $classesDirectory com.mobileuse.vnext.MessageBannerLogicTest
+if ($LASTEXITCODE -ne 0) { throw 'MessageBannerLogicTest failed' }
 & $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.MessageListTest
 if ($LASTEXITCODE -ne 0) {
     throw "MessageListTest failed with exit code $LASTEXITCODE"

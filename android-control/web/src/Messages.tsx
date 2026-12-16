@@ -7,12 +7,12 @@ interface MessagePageProps {
   detail?: MessageDetail;
   payload?: MessagesPayload;
   counts?: Snapshot['messages'];
-  notificationsEnabled?: boolean;
+  local?: Snapshot['local'];
   back(): boolean;
   openDetail(id: string): void;
 }
 
-export function MessagePage({ messageId, detail, payload, counts, notificationsEnabled, back, openDetail }: MessagePageProps) {
+export function MessagePage({ messageId, detail, payload, counts, local, back, openDetail }: MessagePageProps) {
   const [onlyUnread, setOnlyUnread] = useState(false);
   const unread = counts?.unread ?? 0;
   const total = counts?.total ?? 0;
@@ -56,11 +56,22 @@ export function MessagePage({ messageId, detail, payload, counts, notificationsE
       ) : (
         <>
           <div className="message-tools">
+            <button className="card banner-setting" role="switch" aria-label="消息弹窗"
+              aria-checked={local?.messageBannerEnabled ?? false} disabled={!local}
+              onClick={() => window.ControlNative?.setMessageBannerEnabled(!local?.messageBannerEnabled)}>
+              <span><strong>消息弹窗</strong>
+                <span className="muted block text-xs mt-1">{!local ? '正在读取设置…'
+                  : !local.messageBannerEnabled ? '已关闭，仍可在消息列表查看全文'
+                  : !local.overlayGranted ? '需授予悬浮窗权限才能显示消息摘要'
+                  : '在屏幕顶部显示摘要，8 秒后自动消失'}</span>
+              </span>
+              <span className="pill-switch shrink-0" aria-hidden="true" />
+            </button>
             <div className="segments" role="group" aria-label="筛选消息">
               <button aria-pressed={!onlyUnread} onClick={() => setOnlyUnread(false)}>全部（{total}）</button>
               <button aria-pressed={onlyUnread} onClick={() => setOnlyUnread(true)}>未读（{unread}）</button>
             </div>
-            {notificationsEnabled === false && (
+            {local?.messageNotificationsEnabled === false && (
               <div className="channel-notice tone-amber">
                 <span>“Agent 消息”系统通知频道已关闭</span>
                 <button className="shrink-0 font-semibold underline" onClick={settingActions().message}>去开启</button>

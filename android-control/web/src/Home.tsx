@@ -208,7 +208,7 @@ function Readiness({ snapshot }: Pick<HomeProps, 'snapshot'>) {
             <button className="btn subtle" onClick={actions.control}>通知设置</button></div>
           <div><strong>主屏悬浮入口</strong><p>{local?.overlayGranted ? '已授权 · 打开本页时自动隐身' : '悬浮窗权限待确认'}</p>
             <button className="btn subtle" onClick={actions.overlay}>悬浮窗设置</button></div>
-          <div><strong>消息通知频道</strong><p>{local?.messageNotificationsEnabled ? '已开启 · 新消息会弹出提醒' : '消息仍可在本机查看'}</p>
+          <div><strong>消息通知频道</strong><p>{local?.messageNotificationsEnabled ? '已开启 · 接收系统通知' : '消息仍可在本机查看'}</p>
             <button className="btn subtle" onClick={actions.message}>频道设置</button></div>
         </div>
       )}

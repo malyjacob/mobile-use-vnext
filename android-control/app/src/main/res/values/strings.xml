@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="banner_title">Agent 消息</string>
+    <string name="banner_brand">Mobile Use</string>
+    <string name="banner_detail">查看全文 ›</string>
+    <string name="banner_close">关闭消息弹窗</string>
+    <string name="banner_cross">×</string>
     <string name="app_name">Mobile Use 控制</string>
 
     <!-- 主屏共享确认：只能由主屏原生对话框授予，文案不变。 -->
