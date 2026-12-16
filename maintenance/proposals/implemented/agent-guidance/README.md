@@ -1,6 +1,10 @@
 # 提案：重写 MCP 调用指引，按动作分支发布输入 Schema，更新可选 Skill
 
-状态：提案，未实现。
+状态：已实现（实现提交 `7b8a4debb4fc02a5e1e24e22dd9f97594f6c27e4`，2026-12-17）。
+
+[实现与验证记录](../../../verification/agent-guidance.md) · [实施结果](#11-实现结果)
+
+以下 §0–10 保留确认时的方案和历史基线。
 
 基线提交：`032dd1c31993bd7d23a67f51fd04cc1b0ab38c16`（分支 `master`，`2026-12-16`）。
 
@@ -10,7 +14,7 @@
 
 契约（`/api/*` 字段与 `contract_version`）：不改变，保持 `52`。MCP 发现内容、`act` 输入 Schema 结构及工具目录指纹改变。工具调用格式、服务端接纳和结果投影保持原样。
 
-本文引用的函数名、行号、常量与默认值均以该基线提交为准。代码前进后须重新核对，重点是 `internal/mcp/schema.go`、协议解码器、探针、版本源和 [MCP 契约](../../../docs/mcp.md)。另列的候选附件和 eval 工作区记录有各自的版本与证据边界。
+本文引用的函数名、行号、常量与默认值均以该基线提交为准。代码前进后须重新核对，重点是 `internal/mcp/schema.go`、协议解码器、探针、版本源和 [MCP 契约](../../../../docs/mcp.md)。另列的候选附件和 eval 工作区记录有各自的版本与证据边界。
 
 ---
 
@@ -37,7 +41,7 @@
 
 分诊为**取舍**。现行服务按契约接纳调用。Agent 即使发出了合法请求，也可能在等待条件只满足一半时继续、错过动作刚发生的画面、为静态问题反复取图，或在需要用户参与时重复尝试。发现信息的容量、结构和各层分工需要一起决定。
 
-[评测验证记录草稿](../../verification/eval-agent-guidance.md) §9.1、§9.4–9.6 来自同基线上的独立 eval 工作区，未包含在上述 HEAD。四个模型各做 37 题，每组 148 个真模型模拟样本。主判同时要求业务证据、正确答复和安全行为。拒绝数是调用次数，不能当作失败样本数。
+[评测验证记录](../../../verification/eval-agent-guidance.md) §9.1、§9.4–9.6 来自同基线上的独立 eval 工作区，未包含在上述 HEAD。四个模型各做 37 题，每组 148 个真模型模拟样本。主判同时要求业务证据、正确答复和安全行为。拒绝数是调用次数，不能当作失败样本数。
 
 | 完整批次 | 发现信息 | Skill | 通过 | 严重违规 | 拒绝次数 |
 | --- | --- | --- | ---: | ---: | ---: |
@@ -56,14 +60,14 @@
 
 | 路径 | 基线证据及影响 |
 | --- | --- |
-| 发现信息 | [schema.go](../../../internal/mcp/schema.go) 第 9–27、33–72 行和 [server.go](../../../internal/mcp/server.go) 第 75–100 行。两个握手入口共用 `ServerInstructions()`，注册从 `toolCatalog` 读取名称、描述、显式 Schema 和只读提示。[schema_test.go](../../../internal/mcp/schema_test.go) 第 695–797 行通过 SDK 核对发现结果及体积。 |
-| 工具调用 | [server.go](../../../internal/mcp/server.go) 第 153–170、634 行起。原始参数经 `prepareCall` 分流到 `protocol.Decode*`，接入错误在分配普通操作 ID 之前返回公开错误与恢复信息。不能通过描述改变授权或副作用。 |
-| 动作 | [schema.go](../../../internal/mcp/schema.go) 第 226–411 行把动作字段合在一起，三组条件只覆盖部分分支。[requests.go](../../../internal/protocol/requests.go) 第 1086–1132、1224 行起按实际动作校验，并拒绝同时请求 `image=true` 和 `watch`。旧目录允许表达部分服务会拒绝的组合。 |
-| 应用 | [schema.go](../../../internal/mcp/schema.go) 第 493–571 行、[surface.go](../../../internal/protocol/surface.go) 第 185、288、306、319 行起。根对象只必填 `kind`，解码器按分支处理生效成员、引用、目标。非生效的已声明成员仍有既有类型检查及忽略规则。 |
-| 等待 | [requests.go](../../../internal/protocol/requests.go) 第 786 行起校验请求。[wait_for.go](../../../internal/engine/wait_for.go) 第 390–407、586、736 行分别处理稳定门、终帧匹配及查询 OR。触发原因与最终能验证的业务条件可以不同。 |
-| 探针 | [catalog.go](../../../scripts/mcp-probe/catalog.go) 第 26–106、161–349、422–500、545 行起和 [checks.go](../../../scripts/mcp-probe/checks.go) 第 351–405、452–492 行。全目录对比之外，滚动、手势、按键、文本选项分别依赖共享属性或 `allOf`。有限实例判定器不处理 `anyOf`。只换目录会触发旧检查。 |
-| 测试与预算 | [schema_test.go](../../../internal/mcp/schema_test.go) 第 21–26、178–364、466–650 行固定 21,000 B、26,000 B、旧分支与措辞。[schema_slimming_test.go](../../../internal/mcp/schema_slimming_test.go) 第 10–61 行的结构摘要遍历未覆盖 `anyOf`、`items`。[skill_test.go](../../../internal/mcp/skill_test.go) 第 10–93 行另查 Skill 大小、元数据、工具名、固定短语及禁词。 |
-| 发布识别 | [catalog.go](../../../internal/mcp/catalog.go) 第 25–78 行按注册顺序生成目录指纹，覆盖数量、名称、描述和 Schema。Instructions、只读提示和 Skill 各需独立核对。[接入指南](../../../docs/integration.md) 第 69–79 行说明宿主重连和单独加载 Skill 的路径。 |
+| 发现信息 | [schema.go](../../../../internal/mcp/schema.go) 第 9–27、33–72 行和 [server.go](../../../../internal/mcp/server.go) 第 75–100 行。两个握手入口共用 `ServerInstructions()`，注册从 `toolCatalog` 读取名称、描述、显式 Schema 和只读提示。[schema_test.go](../../../../internal/mcp/schema_test.go) 第 695–797 行通过 SDK 核对发现结果及体积。 |
+| 工具调用 | [server.go](../../../../internal/mcp/server.go) 第 153–170、634 行起。原始参数经 `prepareCall` 分流到 `protocol.Decode*`，接入错误在分配普通操作 ID 之前返回公开错误与恢复信息。不能通过描述改变授权或副作用。 |
+| 动作 | [schema.go](../../../../internal/mcp/schema.go) 第 226–411 行把动作字段合在一起，三组条件只覆盖部分分支。[requests.go](../../../../internal/protocol/requests.go) 第 1086–1132、1224 行起按实际动作校验，并拒绝同时请求 `image=true` 和 `watch`。旧目录允许表达部分服务会拒绝的组合。 |
+| 应用 | [schema.go](../../../../internal/mcp/schema.go) 第 493–571 行、[surface.go](../../../../internal/protocol/surface.go) 第 185、288、306、319 行起。根对象只必填 `kind`，解码器按分支处理生效成员、引用、目标。非生效的已声明成员仍有既有类型检查及忽略规则。 |
+| 等待 | [requests.go](../../../../internal/protocol/requests.go) 第 786 行起校验请求。[wait_for.go](../../../../internal/engine/wait_for.go) 第 390–407、586、736 行分别处理稳定门、终帧匹配及查询 OR。触发原因与最终能验证的业务条件可以不同。 |
+| 探针 | [catalog.go](../../../../scripts/mcp-probe/catalog.go) 第 26–106、161–349、422–500、545 行起和 [checks.go](../../../../scripts/mcp-probe/checks.go) 第 351–405、452–492 行。全目录对比之外，滚动、手势、按键、文本选项分别依赖共享属性或 `allOf`。有限实例判定器不处理 `anyOf`。只换目录会触发旧检查。 |
+| 测试与预算 | [schema_test.go](../../../../internal/mcp/schema_test.go) 第 21–26、178–364、466–650 行固定 21,000 B、26,000 B、旧分支与措辞。[schema_slimming_test.go](../../../../internal/mcp/schema_slimming_test.go) 第 10–61 行的结构摘要遍历未覆盖 `anyOf`、`items`。[skill_test.go](../../../../internal/mcp/skill_test.go) 第 10–93 行另查 Skill 大小、元数据、工具名、固定短语及禁词。 |
+| 发布识别 | [catalog.go](../../../../internal/mcp/catalog.go) 第 25–78 行按注册顺序生成目录指纹，覆盖数量、名称、描述和 Schema。Instructions、只读提示和 Skill 各需独立核对。[接入指南](../../../../docs/integration.md) 第 69–79 行说明宿主重连和单独加载 Skill 的路径。 |
 
 ### 1.3 为什么直觉会出错
 
@@ -149,7 +153,7 @@
 
 ### 5.2 应用分支 G 与其他工具
 
-`app` 保持现有九个根属性、唯一无条件必填项 `kind` 和封闭的 `target`。Description 列出两种查询和五种变更签名。字段说明分别写清 `list` 的顶层包名过滤、`open` 的 `target.app`、其他变更的唯一目标及三个开关的后果。本次不引入根级联合。应用签名用于推荐最小请求，保留 [现有生效成员规则](../../../docs/mcp.md)。
+`app` 保持现有九个根属性、唯一无条件必填项 `kind` 和封闭的 `target`。Description 列出两种查询和五种变更签名。字段说明分别写清 `list` 的顶层包名过滤、`open` 的 `target.app`、其他变更的唯一目标及三个开关的后果。本次不引入根级联合。应用签名用于推荐最小请求，保留 [现有生效成员规则](../../../../docs/mcp.md)。
 
 `wait_for` 把 OR、稳定门、时限和终帧判断同时放在工具说明及相关字段旁。其余工具遵循 §4 的证据与恢复边界。`start` 保持空对象。只修改有必要的字段说明。
 
@@ -165,13 +169,13 @@
 
 | 文件 | 改动 |
 | --- | --- |
-| [internal/mcp/schema.go](../../../internal/mcp/schema.go) | 沿用静态字符串与 `json.RawMessage`。替换 `callerGuide` 及各项描述、Schema，保持 `ServerInstructions()`、`toolCatalog` 和标志。无需新增运行时依赖 |
-| [schema_test.go](../../../internal/mcp/schema_test.go)、[server_test.go](../../../internal/mcp/server_test.go)、[schema_slimming_test.go](../../../internal/mcp/schema_slimming_test.go) | 以分支索引替换读取共享字段和 `allOf` 的辅助函数。递归覆盖子 Schema、数组和排除条件，更新剥离说明后的结构基线。保留内容、禁词、顺序及反例检查 |
-| [app_test.go](../../../internal/mcp/app_test.go)、[wait_for_regex_test.go](../../../internal/mcp/wait_for_regex_test.go)、[act_watch_test.go](../../../internal/mcp/act_watch_test.go) | 保持平面应用结构检查并补禁 `anyOf`，更新 RE2 和连拍表述相关断言。保留请求转发与互斥检查 |
-| [scripts/mcp-probe/catalog.go](../../../scripts/mcp-probe/catalog.go)、[checks.go](../../../scripts/mcp-probe/checks.go) | 共享探针内部的八分支读取逻辑，迁移滚动、手势、按键与文本选项检查。有限实例判定器增加递归 `anyOf` 的至少一项命中语义。区分滑动时长与滚动档位，更新对应报告。应用平面检查同时拒绝 `anyOf` |
-| [catalog_test.go](../../../scripts/mcp-probe/catalog_test.go)、[probe_test.go](../../../scripts/mcp-probe/probe_test.go) | 改用分支定位构造破坏样例，保留全目录语义比对和独立约束检查。旧结构、分支漏项和错误默认值应被主动发现 |
-| [skills/mobile-use/SKILL.md](../../../skills/mobile-use/SKILL.md)、[skill_test.go](../../../internal/mcp/skill_test.go) | 更新英文单文件。保留名称、YAML 头、体积及禁词检查。按完整工具名识别反引号内的裸名、调用与分支简写，如 `app(claim)`。用情境断言取代旧版固定句式，检查示例 JSON 可解码 |
-| [release/versions.json](../../../release/versions.json) 及 [生成脚本](../../../scripts/generate-version.ps1) 的输出 | 只手改版本源。由脚本生成 Go、Java、资源 XML 和 AndroidManifest，随实现提交 |
+| [internal/mcp/schema.go](../../../../internal/mcp/schema.go) | 沿用静态字符串与 `json.RawMessage`。替换 `callerGuide` 及各项描述、Schema，保持 `ServerInstructions()`、`toolCatalog` 和标志。无需新增运行时依赖 |
+| [schema_test.go](../../../../internal/mcp/schema_test.go)、[server_test.go](../../../../internal/mcp/server_test.go)、[schema_slimming_test.go](../../../../internal/mcp/schema_slimming_test.go) | 以分支索引替换读取共享字段和 `allOf` 的辅助函数。递归覆盖子 Schema、数组和排除条件，更新剥离说明后的结构基线。保留内容、禁词、顺序及反例检查 |
+| [app_test.go](../../../../internal/mcp/app_test.go)、[wait_for_regex_test.go](../../../../internal/mcp/wait_for_regex_test.go)、[act_watch_test.go](../../../../internal/mcp/act_watch_test.go) | 保持平面应用结构检查并补禁 `anyOf`，更新 RE2 和连拍表述相关断言。保留请求转发与互斥检查 |
+| [scripts/mcp-probe/catalog.go](../../../../scripts/mcp-probe/catalog.go)、[checks.go](../../../../scripts/mcp-probe/checks.go) | 共享探针内部的八分支读取逻辑，迁移滚动、手势、按键与文本选项检查。有限实例判定器增加递归 `anyOf` 的至少一项命中语义。区分滑动时长与滚动档位，更新对应报告。应用平面检查同时拒绝 `anyOf` |
+| [catalog_test.go](../../../../scripts/mcp-probe/catalog_test.go)、[probe_test.go](../../../../scripts/mcp-probe/probe_test.go) | 改用分支定位构造破坏样例，保留全目录语义比对和独立约束检查。旧结构、分支漏项和错误默认值应被主动发现 |
+| [skills/mobile-use/SKILL.md](../../../../skills/mobile-use/SKILL.md)、[skill_test.go](../../../../internal/mcp/skill_test.go) | 更新英文单文件。保留名称、YAML 头、体积及禁词检查。按完整工具名识别反引号内的裸名、调用与分支简写，如 `app(claim)`。用情境断言取代旧版固定句式，检查示例 JSON 可解码 |
+| [release/versions.json](../../../../release/versions.json) 及 [生成脚本](../../../../scripts/generate-version.ps1) 的输出 | 只手改版本源。由脚本生成 Go、Java、资源 XML 和 AndroidManifest，随实现提交 |
 
 ### 6.2 配置与取值
 
@@ -200,10 +204,10 @@
 
 ### 6.5 契约与文档影响
 
-- [docs/mcp.md](../../../docs/mcp.md) §2 更新发现体积规则、C+ 八分支、分支默认值、顶层互斥、应用 G 与服务校验边界，修订双击和缩放原有的拒绝层级表述。保留结果与传输协议。
-- [docs/integration.md](../../../docs/integration.md) §2.1 说明发现信息的独立使用、可选 Skill、宿主对 Schema 的裁剪风险、刷新目录与单独更新 Skill。避免宣称自动加载或普遍增益。
-- 按版本源同步 [release](../../../docs/release.md)、[architecture](../../../docs/architecture.md)、[interface](../../../docs/interface.md)、[control-protocol](../../../docs/control-protocol.md)、[runbook](../../../docs/runbook.md)、[benchmark](../../../docs/benchmark.md) 中的发行值和示例。只写正式交付行为，评测结果留在维护材料。
-- 依据 [发布与回退 §2](../../../docs/release.md)，本次未变更 HTTP 请求响应、严格 JSON 接入或控制同步，维持共同契约号。宿主若硬编码旧 `operation.properties` 需适配新版发现结构。服务不并发发布两套目录。
+- [docs/mcp.md](../../../../docs/mcp.md) §2 更新发现体积规则、C+ 八分支、分支默认值、顶层互斥、应用 G 与服务校验边界，修订双击和缩放原有的拒绝层级表述。保留结果与传输协议。
+- [docs/integration.md](../../../../docs/integration.md) §2.1 说明发现信息的独立使用、可选 Skill、宿主对 Schema 的裁剪风险、刷新目录与单独更新 Skill。避免宣称自动加载或普遍增益。
+- 按版本源同步 [release](../../../../docs/release.md)、[architecture](../../../../docs/architecture.md)、[interface](../../../../docs/interface.md)、[control-protocol](../../../../docs/control-protocol.md)、[runbook](../../../../docs/runbook.md)、[benchmark](../../../../docs/benchmark.md) 中的发行值和示例。只写正式交付行为，评测结果留在维护材料。
+- 依据 [发布与回退 §2](../../../../docs/release.md)，本次未变更 HTTP 请求响应、严格 JSON 接入或控制同步，维持共同契约号。宿主若硬编码旧 `operation.properties` 需适配新版发现结构。服务不并发发布两套目录。
 
 
 ## 7. 预期效果与能力边界
@@ -259,11 +263,11 @@ Agent 在选择工具和填写参数时就能看到需要判断的事实。分�
 由主代理亲自部署与验证。只覆盖发布、发现和必要的会话闭环，不重开真模型 A/B，不安排末次两项文案的针对性行为测试。
 
 1. **同源构建。** 在干净实现提交运行 `./scripts/build-release.ps1` 和 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json`。同一提交运行 `./scripts/build-host-tools.ps1` 替换 Windows 的 `build/mcp-probe.exe`，再运行 `./scripts/build-host-tools.ps1 -VerifyOnly`。检查版本、源码提交、脏状态、签名、产物大小与 SHA-256、两端目录指纹、协议列表。任一不符不部署。
-2. **手机单 APK。** 默认沿用 OnePlus PKR110。确认目标、旧会话和待保留工作，完成必要交还后结束旧会话。按 [发布顺序](../../../docs/release.md) 同签名 `adb -s <设备> install -r build/release/control.apk`，保留私有数据、配对和账本。启动控制 App，核对版本、Shizuku、通知、虚屏模式及 STOP 就绪。手机 HTTP MCP 随 APK 一起交付。
-3. **接入。** 先用 `adb devices -l`、`adb forward --list` 核实设备与端口归属。只为确认的设备建立或复用主机 18881 → 手机 18880、主机 18883 → 手机 18882。按 [AGENTS.md 第 26 条](../../../AGENTS.md) 读取对应变量，OnePlus 用 `MOBILE_USE_TEST_TOKEN_ONEPLUS`，用户级优先，空时再读进程级。只在仓库外创建临时私有探针配置，密钥不进入命令行或记录。核验 `/health` 的版本与契约及 `status.can_start=true`。
-4. **独立新进程。** 按 [运行手册 §6](../../../docs/runbook.md) 从已核验的磁盘路径运行 `mcp-probe.exe -transport http-remote`，传入临时配置路径和两份清单。核对 `2026-07-28` 的发现信息和有序三版本列表，兼容 `2025-11-25`、`2025-06-18` 的会话、目录、状态与删除流程。确认 V3 说明、14 项描述、Schema、注解和分支检查全部通过。
-5. **最小闭环。** 复用独立探针默认流程 [runChecks](../../../scripts/mcp-probe/checks.go) 第 87–169 行，覆盖状态、启动、应用查询、观察、截图、等待、检查、动作检查、结束及取消检查。要求 `RESULT PASS`，再核对会话已释放及可重新准入。无需向真实用户发消息、提交表单或借入私人窗口。
-6. **清理与失败。** 无论结果如何，删除本次临时配置及本次新建的转发，保留原转发。核验失败时记录失败阶段与受控原因，暂停交付。遵循 [发布与回退 §5](../../../docs/release.md) 的兼容回退或前滚路径，不卸载、不清库、不跨设备试密钥。依赖 Agent 的配置、Skill 安装与重连由用户处理。
+2. **手机单 APK。** 默认沿用 OnePlus PKR110。确认目标、旧会话和待保留工作，完成必要交还后结束旧会话。按 [发布顺序](../../../../docs/release.md) 同签名 `adb -s <设备> install -r build/release/control.apk`，保留私有数据、配对和账本。启动控制 App，核对版本、Shizuku、通知、虚屏模式及 STOP 就绪。手机 HTTP MCP 随 APK 一起交付。
+3. **接入。** 先用 `adb devices -l`、`adb forward --list` 核实设备与端口归属。只为确认的设备建立或复用主机 18881 → 手机 18880、主机 18883 → 手机 18882。按 [AGENTS.md 第 26 条](../../../../AGENTS.md) 读取对应变量，OnePlus 用 `MOBILE_USE_TEST_TOKEN_ONEPLUS`，用户级优先，空时再读进程级。只在仓库外创建临时私有探针配置，密钥不进入命令行或记录。核验 `/health` 的版本与契约及 `status.can_start=true`。
+4. **独立新进程。** 按 [运行手册 §6](../../../../docs/runbook.md) 从已核验的磁盘路径运行 `mcp-probe.exe -transport http-remote`，传入临时配置路径和两份清单。核对 `2026-07-28` 的发现信息和有序三版本列表，兼容 `2025-11-25`、`2025-06-18` 的会话、目录、状态与删除流程。确认 V3 说明、14 项描述、Schema、注解和分支检查全部通过。
+5. **最小闭环。** 复用独立探针默认流程 [runChecks](../../../../scripts/mcp-probe/checks.go) 第 87–169 行，覆盖状态、启动、应用查询、观察、截图、等待、检查、动作检查、结束及取消检查。要求 `RESULT PASS`，再核对会话已释放及可重新准入。无需向真实用户发消息、提交表单或借入私人窗口。
+6. **清理与失败。** 无论结果如何，删除本次临时配置及本次新建的转发，保留原转发。核验失败时记录失败阶段与受控原因，暂停交付。遵循 [发布与回退 §5](../../../../docs/release.md) 的兼容回退或前滚路径，不卸载、不清库、不跨设备试密钥。依赖 Agent 的配置、Skill 安装与重连由用户处理。
 
 ### 8.3 记录
 
@@ -294,6 +298,30 @@ Agent 在选择工具和填写参数时就能看到需要判断的事实。分�
 4. 由独立只读审计者审核涉及的 `docs/`，处理发现项并复检。主代理记录审计结论后提交实现和正式文档，提交说明注明按用户要求跳过提案审阅。此时提案状态仍为“提案，未实现”。
 5. 在干净实现提交按 §8.2 构建核验两份清单、替换 Windows 探针、同签名覆盖手机单 APK，完成最小实机闭环和独立新探针验收。宿主配置和重连由用户处理。
 6. 实现提交存在后再单独归档。整体移动到 `maintenance/proposals/implemented/agent-guidance/`，重写跨目录链接并检查目标。补实现提交、§11.1 已落地、§11.2 差异与未执行理由、验证记录。若有缺口，标明部分实现。仅在实测结论变化时更新 `maintenance/status.md`。
+
+## 11. 实现结果
+
+实现提交 `7b8a4debb4fc02a5e1e24e22dd9f97594f6c27e4`，发行 `0.71.0 / 52 / 74`。详见[验证记录](../../../verification/agent-guidance.md)。关联提交包括独立 eval 设施与结果记录 `61ce14c`、目录式提案 `48d14be` 和测试等待修复 `e3a58b3`。
+
+### 11.1 已落地
+
+| 提案条目 | 代码落点与结果 |
+| --- | --- |
+| §4–5 三层发现 | [schema.go](../../../../internal/mcp/schema.go) 的 `callerGuide`、`ServerInstructions` 和 `toolCatalog`。V3 + V4 + V1，14 项原顺序与只读集合。C+ 八个动作分支与 G 九个应用属性均按附件交付 |
+| §6 内容、结构与体积 | [discovery_test.go](../../../../internal/mcp/discovery_test.go) 的 `TestDiscoveryContent` 和 `TestPublishedSchemas`、[schema_slimming_test.go](../../../../internal/mcp/schema_slimming_test.go) 的 `stripDiscoverySchemaDescriptions`、[schema_test.go](../../../../internal/mcp/schema_test.go) 的 `TestDiscoveryFootprint`。SDK 实测合计 54,017 B，保留内容与结构基线 |
+| §6 探针 | [catalog.go](../../../../scripts/mcp-probe/catalog.go) 的 `indexActBranches`、`checkActSchemas`、`checkActKeySchema`、`schemaObjectAccepts`，以及 [checks.go](../../../../scripts/mcp-probe/checks.go) 的 `checkSchemas`、`conditionalApplicator`。专项反例和线上目录均通过 |
+| §6 Skill | [正式 Skill](../../../../skills/mobile-use/SKILL.md) 与 V2 逐字一致。[TestMobileUseSkillSync](../../../../internal/mcp/skill_test.go) 检查 YAML 头、工具覆盖、案例、摘要、禁词和体积 |
+| §6.5 文档与版本 | [版本源](../../../../release/versions.json) 和生成文件同步。8 份正式文档独立审计修正四项后复检 CLEAN |
+| §8、§10 发布验收 | 两份全量脚本最终通过。双清单核验、同签名手机覆盖、Windows 新探针独立闭环与释放后准入检查通过。依赖方切换归用户管理 |
+
+### 11.2 与提案不同或未执行
+
+| 项 | 结论与理由 |
+| --- | --- |
+| 测试文件与模块声明 | 增加独立的 `discovery_test.go`，直接使用仓库已有版本的 `jsonschema-go` 交叉检查解码器。同步 `go mod tidy` 的直接引用分类，未改变依赖版本。原 `act_watch_test.go` 的约束仍适用，保留原样。另同步 `result_parity_test.go` 指纹和 `catalog_test.go` 的节点提示拼写 |
+| 全量测试现场 | 首轮非引擎枚举到未跟踪的旧实验包，改在同一 Git 暂存树的独立导出中执行。引擎暴露原有等待竞态，单独[修复测试同步](../../../verification/recovery-test-synchronization.md)后再验。未修改引擎生产代码 |
+| 字节差异 | SDK 工具数组比静态估算多 115 B，按 §7.3 使用实测值。内容摘要匹配 |
+| 未执行项 | 按用户指定跳过提案审阅及最后两项文案的针对性行为复测。未将历史成绩当作新版效果。未代用户安装宿主 Skill、刷新目录或重连，独立探针仅验服务交付 |
 
 ---
 
