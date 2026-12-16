@@ -1,0 +1,1039 @@
+{
+  "start": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+  },
+  "status": {
+    "type": "object",
+    "properties": {
+      "reference": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "pattern": "^[OP]",
+        "description": "O checks observation and input state. P checks an operation. Omit for session readiness (can_start). Use the full ID."
+      }
+    },
+    "required": [],
+    "additionalProperties": false
+  },
+  "observe": {
+    "type": "object",
+    "properties": {
+      "reference": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "pattern": "^[OP]",
+        "description": "Full O or P identifying the active session. The new observation replaces any previous ready O."
+      },
+      "full": {
+        "type": "boolean",
+        "default": false,
+        "description": "Default false allows deltas against the named full tree. Use true when that base is missing from context. A P reference forces full."
+      },
+      "image": {
+        "type": "boolean",
+        "default": false,
+        "description": "Attach one screenshot to this new tree if the next decision also needs visual detail. For an image alone use snap."
+      },
+      "wait_ms": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 10000,
+        "default": 0,
+        "description": "Delay this single capture by the specified milliseconds. Use wait_for to check a condition over time."
+      }
+    },
+    "required": [
+      "reference"
+    ],
+    "additionalProperties": false
+  },
+  "snap": {
+    "type": "object",
+    "properties": {
+      "reference": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "pattern": "^[OP]",
+        "description": "Full O or P of the active session. Captures the screen now, even with an older reference. Leaves the ready O unchanged."
+      }
+    },
+    "required": [
+      "reference"
+    ],
+    "additionalProperties": false
+  },
+  "wait_for": {
+    "type": "object",
+    "properties": {
+      "reference": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "pattern": "^[OP]",
+        "description": "Full O or P of the active session. Use the new O if published, including on timeout."
+      },
+      "query": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256,
+        "description": "Nonblank text or RE2 pattern present in the visible tree. Can match immediately. With absent_query, either match suffices (OR). Use distinct queries."
+      },
+      "absent_query": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256,
+        "description": "Match when the readable tree has no match for this nonblank text or RE2 pattern. May already hold. Combined with query by OR, so verify both yourself if both are required."
+      },
+      "query_mode": {
+        "type": "string",
+        "enum": [
+          "literal",
+          "regex"
+        ],
+        "default": "literal",
+        "description": "Applies to both conditions. literal uses case-insensitive substrings. regex uses per-field RE2, case-insensitive by default. No lookaround, backreferences, patterns that can match empty text, or oversized programs."
+      },
+      "timeout_s": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 40,
+        "description": "Required wait budget in seconds. Minimum 2 when stable=true. Final verification may add up to 35 seconds. Without queries or stability, delay this long then capture once."
+      },
+      "stable": {
+        "type": "boolean",
+        "default": false,
+        "description": "Require three consecutive equal content summaries. Alone, wait for stability. With one condition, require condition AND stable. With both, require (query OR absent_query) AND stable. Does not imply visual stillness or task success."
+      },
+      "full": {
+        "type": "boolean",
+        "default": false,
+        "description": "Default false allows deltas against the named full tree. Use true when that base is missing from context. A P reference forces full."
+      },
+      "image": {
+        "type": "boolean",
+        "default": false,
+        "description": "Add one screenshot to the final observation when appearance matters. This does not record motion during the wait."
+      }
+    },
+    "required": [
+      "reference",
+      "timeout_s"
+    ],
+    "additionalProperties": false
+  },
+  "act": {
+    "type": "object",
+    "properties": {
+      "reference": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "pattern": "^O",
+        "description": "Current ready observation O from the obs line. Once claimed it is consumed, even if execution fails. Use the new O when returned."
+      },
+      "operation": {
+        "type": "object",
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "tap"
+                ],
+                "description": "Tap once on the target."
+              },
+              "target": {
+                "type": "object",
+                "description": "Prefer {ref} for a known node. Otherwise use {x,y} and omit bubble.",
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "ref": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64,
+                        "description": "Node ref from the supplied O, e.g. n4."
+                      }
+                    },
+                    "required": [
+                      "ref"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "x": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "Horizontal screen pixel from the left edge."
+                      },
+                      "y": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "Vertical screen pixel from the top edge."
+                      }
+                    },
+                    "required": [
+                      "x",
+                      "y"
+                    ],
+                    "additionalProperties": false,
+                    "description": "Use both coordinates in O.screen pixels. Omit ref."
+                  }
+                ]
+              },
+              "bubble": {
+                "type": "boolean",
+                "description": "For a ref only. Default true allows resolving a related interactive target. False restricts the action to the node itself. Always omit for coordinates."
+              }
+            },
+            "required": [
+              "type",
+              "target"
+            ],
+            "additionalProperties": false,
+            "not": {
+              "required": [
+                "bubble",
+                "target"
+              ],
+              "properties": {
+                "target": {
+                  "required": [
+                    "x",
+                    "y"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "long_press"
+                ],
+                "description": "Press and hold the target."
+              },
+              "target": {
+                "type": "object",
+                "description": "Prefer {ref} for a known node. Otherwise use {x,y} and omit bubble.",
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "ref": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64,
+                        "description": "Node ref from the supplied O, e.g. n4."
+                      }
+                    },
+                    "required": [
+                      "ref"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "x": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "Horizontal screen pixel from the left edge."
+                      },
+                      "y": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "Vertical screen pixel from the top edge."
+                      }
+                    },
+                    "required": [
+                      "x",
+                      "y"
+                    ],
+                    "additionalProperties": false,
+                    "description": "Use both coordinates in O.screen pixels. Omit ref."
+                  }
+                ]
+              },
+              "bubble": {
+                "type": "boolean",
+                "description": "For a ref only. Default true allows resolving a related interactive target. False restricts the action to the node itself. Always omit for coordinates."
+              }
+            },
+            "required": [
+              "type",
+              "target"
+            ],
+            "additionalProperties": false,
+            "not": {
+              "required": [
+                "bubble",
+                "target"
+              ],
+              "properties": {
+                "target": {
+                  "required": [
+                    "x",
+                    "y"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "text"
+                ],
+                "description": "Focus an editable field and replace its full contents. Submits by default."
+              },
+              "target": {
+                "type": "object",
+                "description": "Editable field by {ref} or {x,y}. No separate focus tap needed. Involve the user for protected input.",
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "ref": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64,
+                        "description": "Node ref from the supplied O, e.g. n4."
+                      }
+                    },
+                    "required": [
+                      "ref"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "x": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "Horizontal screen pixel from the left edge."
+                      },
+                      "y": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "Vertical screen pixel from the top edge."
+                      }
+                    },
+                    "required": [
+                      "x",
+                      "y"
+                    ],
+                    "additionalProperties": false,
+                    "description": "Use both coordinates in O.screen pixels. Omit ref."
+                  }
+                ]
+              },
+              "text": {
+                "type": "string",
+                "maxLength": 4096,
+                "description": "Full replacement text. To clear a field, supply an empty string and auto_submit=false."
+              },
+              "auto_submit": {
+                "type": "boolean",
+                "description": "True by default. Submit once after writing. Set false for drafts, clearing, or filling fields without submitting. Omit submit_ref when false.",
+                "default": true
+              },
+              "submit_ref": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^(enter_key|n[1-9][0-9]*)$",
+                "description": "With auto_submit enabled, omit for enter_key (one ENTER) or give a button ref such as n8 to tap instead. No fallback to ENTER. Omit when auto_submit=false."
+              }
+            },
+            "required": [
+              "type",
+              "target",
+              "text"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "swipe"
+                ],
+                "description": "Move a finger along a specific screen path. Use scroll to reveal content by direction."
+              },
+              "from": {
+                "type": "object",
+                "properties": {
+                  "x": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Horizontal screen pixel from the left edge."
+                  },
+                  "y": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Vertical screen pixel from the top edge."
+                  }
+                },
+                "required": [
+                  "x",
+                  "y"
+                ],
+                "additionalProperties": false,
+                "description": "Start of the finger path in O.screen pixels."
+              },
+              "to": {
+                "type": "object",
+                "properties": {
+                  "x": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Horizontal screen pixel from the left edge."
+                  },
+                  "y": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Vertical screen pixel from the top edge."
+                  }
+                },
+                "required": [
+                  "x",
+                  "y"
+                ],
+                "additionalProperties": false,
+                "description": "End of the finger path in O.screen pixels. Choose a point distinct from the start."
+              },
+              "duration_ms": {
+                "type": "integer",
+                "minimum": 50,
+                "maximum": 2000,
+                "description": "Swipe duration in milliseconds (default 300).",
+                "default": 300
+              }
+            },
+            "required": [
+              "type",
+              "from",
+              "to"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "scroll"
+                ],
+                "description": "Reveal more content in a scrollable container."
+              },
+              "container": {
+                "type": "object",
+                "description": "Container by {ref} or {x,y}. A ref can resolve to a related scrollable container on the requested axis.",
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "ref": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64,
+                        "description": "Node ref from the supplied O, e.g. n4."
+                      }
+                    },
+                    "required": [
+                      "ref"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "x": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "Horizontal screen pixel from the left edge."
+                      },
+                      "y": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "Vertical screen pixel from the top edge."
+                      }
+                    },
+                    "required": [
+                      "x",
+                      "y"
+                    ],
+                    "additionalProperties": false,
+                    "description": "Use both coordinates in O.screen pixels. Omit ref."
+                  }
+                ]
+              },
+              "direction": {
+                "type": "string",
+                "enum": [
+                  "up",
+                  "down",
+                  "left",
+                  "right"
+                ],
+                "description": "Direction of the content to reveal. down reveals lower content, regardless of finger motion."
+              },
+              "amount": {
+                "type": "string",
+                "enum": [
+                  "step",
+                  "half",
+                  "page",
+                  "full"
+                ],
+                "description": "Approximate proportion of usable span. step 15%, half 30%, page 60% (default), full 85%.",
+                "default": "page"
+              }
+            },
+            "required": [
+              "type",
+              "container",
+              "direction"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "key"
+                ],
+                "description": "Send one key or keyboard shortcut."
+              },
+              "key": {
+                "type": "string",
+                "enum": [
+                  "BACK",
+                  "ENTER",
+                  "DEL",
+                  "TAB",
+                  "ESCAPE",
+                  "DPAD_UP",
+                  "DPAD_DOWN",
+                  "DPAD_LEFT",
+                  "DPAD_RIGHT",
+                  "DPAD_CENTER",
+                  "FORWARD_DEL",
+                  "MOVE_HOME",
+                  "MOVE_END",
+                  "PAGE_UP",
+                  "PAGE_DOWN",
+                  "SPACE",
+                  "MENU",
+                  "SEARCH",
+                  "COPY",
+                  "CUT",
+                  "PASTE",
+                  "HOME",
+                  "APP_SWITCH",
+                  "A",
+                  "B",
+                  "C",
+                  "D",
+                  "E",
+                  "F",
+                  "G",
+                  "H",
+                  "I",
+                  "J",
+                  "K",
+                  "L",
+                  "M",
+                  "N",
+                  "O",
+                  "P",
+                  "Q",
+                  "R",
+                  "S",
+                  "T",
+                  "U",
+                  "V",
+                  "W",
+                  "X",
+                  "Y",
+                  "Z",
+                  "0",
+                  "1",
+                  "2",
+                  "3",
+                  "4",
+                  "5",
+                  "6",
+                  "7",
+                  "8",
+                  "9"
+                ],
+                "description": "Key name. HOME and APP_SWITCH require primary mode and reject modifiers. Avoid an extra ENTER after automatic text submission."
+              },
+              "modifiers": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "CTRL",
+                    "ALT",
+                    "SHIFT",
+                    "META"
+                  ]
+                },
+                "minItems": 1,
+                "maxItems": 4,
+                "uniqueItems": true,
+                "description": "One to four distinct modifiers. Omit for a plain key, HOME, or APP_SWITCH. META requires primary mode."
+              }
+            },
+            "required": [
+              "type",
+              "key"
+            ],
+            "additionalProperties": false,
+            "not": {
+              "required": [
+                "modifiers",
+                "key"
+              ],
+              "properties": {
+                "key": {
+                  "enum": [
+                    "HOME",
+                    "APP_SWITCH"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "double_tap"
+                ],
+                "description": "Tap the same pixel twice."
+              },
+              "target": {
+                "type": "object",
+                "properties": {
+                  "x": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Horizontal screen pixel from the left edge."
+                  },
+                  "y": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Vertical screen pixel from the top edge."
+                  }
+                },
+                "required": [
+                  "x",
+                  "y"
+                ],
+                "additionalProperties": false,
+                "description": "Fixed screen position in O.screen pixels. Coordinates only."
+              }
+            },
+            "required": [
+              "type",
+              "target"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "pinch"
+                ],
+                "description": "Move two fingers symmetrically around a fixed midpoint."
+              },
+              "target": {
+                "type": "object",
+                "properties": {
+                  "x": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Horizontal screen pixel from the left edge."
+                  },
+                  "y": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Vertical screen pixel from the top edge."
+                  }
+                },
+                "required": [
+                  "x",
+                  "y"
+                ],
+                "additionalProperties": false,
+                "description": "Midpoint in O.screen pixels. Coordinates only."
+              },
+              "direction": {
+                "type": "string",
+                "enum": [
+                  "expand",
+                  "contract"
+                ],
+                "description": "expand moves the fingers apart. contract brings them together. The app decides the zoom effect."
+              },
+              "amount": {
+                "type": "string",
+                "enum": [
+                  "small",
+                  "normal"
+                ],
+                "description": "Change in finger separation. Choose small for a shorter gesture. Defaults to normal.",
+                "default": "normal"
+              }
+            },
+            "required": [
+              "type",
+              "target",
+              "direction"
+            ],
+            "additionalProperties": false
+          }
+        ],
+        "description": "Choose exactly one action by type and send only its fields. Put image or watch alongside operation. Omit unused fields and nulls."
+      },
+      "image": {
+        "type": "boolean",
+        "default": false,
+        "description": "Attach one post-action screenshot when the next decision needs static visual evidence. Omit for tree-only checks. True is incompatible with watch."
+      },
+      "watch": {
+        "type": "object",
+        "properties": {
+          "fps": {
+            "type": "number",
+            "enum": [
+              0.5,
+              1,
+              2
+            ],
+            "default": 1,
+            "description": "Sampling rate in frames per second (default 1). A higher rate covers less time for the same frame count."
+          },
+          "frames": {
+            "type": "integer",
+            "minimum": 2,
+            "maximum": 12,
+            "default": 6,
+            "description": "Number of requested frames (default 6). Planned span in seconds is (frames - 1) / fps. Check actual offsets and dropped frames."
+          }
+        },
+        "required": [],
+        "additionalProperties": false,
+        "description": "Optional burst after action confirmation, before the final tree. Use for motion whose start matters. Omit for static checks. Mutually exclusive with image=true."
+      }
+    },
+    "required": [
+      "reference",
+      "operation"
+    ],
+    "additionalProperties": false,
+    "not": {
+      "required": [
+        "watch",
+        "image"
+      ],
+      "properties": {
+        "image": {
+          "enum": [
+            true
+          ]
+        }
+      }
+    }
+  },
+  "inspect": {
+    "type": "object",
+    "properties": {
+      "reference": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "pattern": "^O",
+        "description": "Full retained observation O, including historical observations. Reads stored details without refreshing the UI or granting input."
+      },
+      "node": {
+        "type": "string",
+        "minLength": 1,
+        "description": "A node ref from this O, e.g. n4. Expand its detailed subtree and full bounds. Omit query when using node."
+      },
+      "query": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256,
+        "description": "Case-insensitive substring in label, value, hint, or resource. Omit node when using query. Prefer one narrow filter over the whole tree."
+      }
+    },
+    "required": [
+      "reference"
+    ],
+    "additionalProperties": false,
+    "not": {
+      "required": [
+        "node",
+        "query"
+      ]
+    }
+  },
+  "keepalive": {
+    "type": "object",
+    "properties": {
+      "reference": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "pattern": "^[OP]",
+        "description": "Full O or P of the active session. Renewing the session does not extend the input lifetime of O."
+      },
+      "duration_minutes": {
+        "type": "integer",
+        "minimum": 5,
+        "maximum": 120,
+        "default": 30,
+        "description": "New lease in minutes from now (default 30). Replaces the current deadline and may shorten it. Allow enough time for the expected pause."
+      }
+    },
+    "required": [
+      "reference"
+    ],
+    "additionalProperties": false
+  },
+  "end": {
+    "type": "object",
+    "properties": {
+      "reference": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "pattern": "^[OP]",
+        "description": "Full O or P identifying the session to end. For a temporary handoff, keep the session active."
+      },
+      "allow_borrowed": {
+        "type": "boolean",
+        "default": false,
+        "description": "Default false protects unreturned borrowed tasks. True allows cleanup to remove them. To preserve the work, return those tasks with app handoff first."
+      }
+    },
+    "required": [
+      "reference"
+    ],
+    "additionalProperties": false
+  },
+  "app": {
+    "type": "object",
+    "properties": {
+      "kind": {
+        "type": "string",
+        "enum": [
+          "find",
+          "list",
+          "open",
+          "claim",
+          "handoff",
+          "close",
+          "kill"
+        ],
+        "description": "find searches installed apps. list shows live tasks. open launches or reuses a package. In virtual mode claim borrows, handoff returns, close removes tasks, and kill stops a package. Supply only the selected kind’s fields."
+      },
+      "query": {
+        "type": "string",
+        "maxLength": 256,
+        "description": "find only. Substring of the app name or package. Omit to list available apps."
+      },
+      "reference": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "pattern": "^[OP]",
+        "description": "Omit for find. Required for list (ready O or active-session P, no consumption). For open, claim, handoff, close, and kill, supply the current ready O, consumed once claimed."
+      },
+      "scope": {
+        "type": "string",
+        "enum": [
+          "session",
+          "primary"
+        ],
+        "default": "session",
+        "description": "list only. session (default) lists tasks on the session display. primary lists the user’s main display, including potential claim targets."
+      },
+      "app": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 255,
+        "pattern": "^[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)*$",
+        "description": "list only. Exact package filter. For open and other mutations put the package in target.app."
+      },
+      "target": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "For claim, handoff, close, or kill, select a task by ID from list or a task result. Omit app inside target. Even with a task ID, kill affects the whole package."
+          },
+          "app": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255,
+            "pattern": "^[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)*$",
+            "description": "Exact package name. Required for open. For claim or handoff the package must identify a unique task. close may affect multiple tasks. Omit task_id."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Required for open, claim, handoff, close, and kill. For open provide app only. Otherwise choose exactly one of task_id or app. Omit for find and list."
+      },
+      "restore_foreground": {
+        "type": "boolean",
+        "default": false,
+        "description": "handoff only. True requests best-effort foreground placement on the primary display if no unrelated app is in front. Check the result before directing the user."
+      },
+      "allow_borrowed": {
+        "type": "boolean",
+        "default": false,
+        "description": "close only. True explicitly allows removing borrowed tasks, including existing work. Leave false to protect them. To return a task use handoff."
+      },
+      "allow_stop_playback": {
+        "type": "boolean",
+        "default": false,
+        "description": "kill only. True permits interrupting known playback or a foreground service during a package-wide stop. Leave false unless that interruption is intended."
+      }
+    },
+    "required": [
+      "kind"
+    ],
+    "additionalProperties": false
+  },
+  "notify": {
+    "type": "object",
+    "properties": {
+      "text": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 4096,
+        "description": "A concise message for the phone control app. State what needs attention and any next step. Queued immediately, without a delivery or read receipt. Do not resend solely because it is pending."
+      }
+    },
+    "required": [
+      "text"
+    ],
+    "additionalProperties": false
+  },
+  "shell": {
+    "type": "object",
+    "properties": {
+      "reference": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "pattern": "^[OP]",
+        "description": "Full O or P of the active session. The command does not automatically target the session display."
+      },
+      "command": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 4096,
+        "description": "Android shell command for authorized diagnostics or files. No NUL bytes. Use app for lifecycle operations and act for UI input."
+      },
+      "root": {
+        "type": "boolean",
+        "default": false,
+        "description": "Request root execution only when required. The current execution context must already support root."
+      },
+      "timeout_s": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 900,
+        "default": 60,
+        "description": "Supervised execution budget in seconds (default 60). Increase for long commands. Check termination and exit_code even when executed."
+      }
+    },
+    "required": [
+      "reference",
+      "command"
+    ],
+    "additionalProperties": false
+  },
+  "diagnose": {
+    "type": "object",
+    "properties": {
+      "reference": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "pattern": "^[OP]",
+        "description": "Optional full O or P for one record. Omit for a bounded summary of the active session or recent activity when idle. Only a reference to the current active session renews the lease."
+      }
+    },
+    "required": [],
+    "additionalProperties": false
+  },
+  "watch": {
+    "type": "object",
+    "properties": {
+      "reference": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "pattern": "^[OP]",
+        "description": "Full O or P of the active session. Sampling starts now. For the start of an action-triggered event, attach watch to act."
+      },
+      "fps": {
+        "type": "number",
+        "enum": [
+          0.5,
+          1,
+          2
+        ],
+        "default": 1,
+        "description": "Sampling rate in frames per second (default 1). A higher rate covers less time for the same frame count."
+      },
+      "frames": {
+        "type": "integer",
+        "minimum": 2,
+        "maximum": 12,
+        "default": 6,
+        "description": "Number of requested frames (default 6). Planned span in seconds is (frames - 1) / fps. Check actual offsets and dropped frames."
+      }
+    },
+    "required": [
+      "reference"
+    ],
+    "additionalProperties": false
+  }
+}
