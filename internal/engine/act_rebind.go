@@ -112,13 +112,13 @@ func planActRebind(req actRebindRequest) (actRebindDecision, *protocol.APIError)
 		return blocked()
 	}
 	scope, apiErr := collectTapScope(input)
-	if apiErr != nil {
+	if apiErr != nil || !scope.bindTouch(freshView, false) {
 		return blocked()
 	}
 	// chooseTapPlan only selects within this direct scope. Its timing field is
 	// unused here. The whole-tree proof is required for every rebind.
 	plan, apiErr := chooseTapPlan(scope, input, target, protocol.Action(req.Kind), time.Time{})
-	if apiErr != nil || !tapFrameTier4OcclusionProven(freshView, target, plan.x, plan.y) {
+	if apiErr != nil || !scope.tier4Proven(freshView, plan.x, plan.y) {
 		return blocked()
 	}
 	decision.RecoveredRef, decision.Target, decision.Raw = target.Ref, target, input.targetRaw
@@ -140,6 +140,7 @@ func actRebindValidatedView(view *tapPublicView, capture *device.Capture) (*tapP
 		if apiErr != nil {
 			return nil, nil, false
 		}
+		local.stopped = view.stopped
 		view = local
 	}
 	topology, ok := ensureTapViewTopology(nil, view)

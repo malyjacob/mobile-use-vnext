@@ -243,18 +243,27 @@ func tapFrameTier4OcclusionProven(view *tapPublicView, target *protocol.Node,
 	if view == nil || view.tree == nil || view.tree.Root == nil || target == nil {
 		return false
 	}
-	if len(externalInteractiveOwnersAt(view, target, x, y)) > 0 {
+	scope := &tapScope{target: target}
+	if !scope.bindTouch(view, false) {
 		return false
 	}
-	ref, state := resolvePoint(view.tree.Root, x, y)
-	if state == pointUnique {
-		hit := view.byRef[ref]
-		return ref != "" && (hit == target || isPublicAncestor(view, target, hit))
-	}
-	if state != pointAmbiguous {
+	return scope.tier4Proven(view, x, y)
+}
+
+func (scope *tapScope) tier4Proven(view *tapPublicView, x, y int) bool {
+	target := scope.target
+	if !scope.base.Contains(x, y) || len(scope.externalOwners(view, x, y)) > 0 {
 		return false
 	}
-	hits := resolvePointSet(view.tree.Root, x, y)
+	for _, mask := range scope.externalMasks() {
+		if mask.rect.Contains(x, y) {
+			return false
+		}
+	}
+	hits := scope.wholeHits(view, x, y)
+	if len(hits) == 1 {
+		return hits[0] == target || isPublicAncestor(view, target, hits[0])
+	}
 	for _, hit := range hits {
 		if hit != target && !hasValidDirectNonInteractivePath(view, target, hit) {
 			return false

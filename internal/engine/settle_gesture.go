@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"strings"
 	"time"
 
@@ -65,6 +66,7 @@ type swipeSettleClue struct {
 	viewportChain []contentKey
 	viewportRect  device.Rect
 	hitIndices    []int
+	foreground    pointForeground
 }
 
 // newScrollGestureSettleClue derives the comparison clue of a confirmed
@@ -133,10 +135,12 @@ func (e *Engine) newSwipeGestureSettleClue(work *workState, capture *device.Capt
 		projection.Tree.Root == nil || projection.Source == nil {
 		return nil
 	}
-	hits := resolvePointSet(projection.Tree.Root, operation.From.X, operation.From.Y)
-	if len(hits) == 0 || len(hits) > maxPointHitSet {
+	origin := swipeSettlePoint(capture, projection, operation.From.X, operation.From.Y,
+		func() bool { return work.Ctx != nil && work.Ctx.Err() != nil })
+	if origin == nil {
 		return nil
 	}
+	hits := origin.hits
 	indices := make([]int, 0, len(hits))
 	seen := make(map[int]struct{}, len(hits))
 	for _, node := range hits {
@@ -189,6 +193,7 @@ func (e *Engine) newSwipeGestureSettleClue(work *workState, capture *device.Capt
 			viewportChain: structuralChainOf(capture, viewport),
 			viewportRect:  raw.Bounds,
 			hitIndices:    indices,
+			foreground:    origin.pointForeground,
 		},
 	}
 }
@@ -1073,11 +1078,18 @@ func gestureSwipeHitSet(clue *swipeSettleClue, frame *sampleFrame,
 		clue.capture == nil {
 		return nil, false
 	}
-	hits := resolvePointSet(frame.projection.Tree.Root, clue.fromX, clue.fromY)
-	if len(hits) != len(clue.hitIndices) {
+	origin := swipeSettlePoint(&frame.capture, frame.projection, clue.fromX, clue.fromY, nil)
+	if origin == nil || len(origin.hits) != len(clue.hitIndices) {
 		return nil, false
 	}
+	hits := origin.hits
 	screen := frame.capture.Display.Bounds()
+	if clue.foreground.filtered || origin.filtered {
+		proof := newPointProof(context.Background(), nil, clue.capture, &frame.capture, screen, defaultActMatchOptions())
+		if proof.proveForeground(clue.foreground, origin.pointForeground, clue.fromX, clue.fromY, true) != nil {
+			return nil, false
+		}
+	}
 	viewportRect := frame.capture.Nodes[viewport].Bounds
 	seenDispatch := make(map[gestureNodeKey]struct{}, len(clue.hitIndices))
 	for _, oldIndex := range clue.hitIndices {
@@ -1096,6 +1108,9 @@ func gestureSwipeHitSet(clue *swipeSettleClue, frame *sampleFrame,
 	for _, node := range hits {
 		index, mapped := frame.projection.Source[node.Ref]
 		if !mapped || index < 0 || index >= len(frame.capture.Nodes) {
+			return nil, false
+		}
+		if nearest, ok := nearestSwipeViewport(&frame.capture, index); !ok || nearest != viewport {
 			return nil, false
 		}
 		descendant, valid := rawIsStrictDescendant(&frame.capture, viewport, index, states)
@@ -1137,6 +1152,23 @@ func gestureSwipeHitSet(clue *swipeSettleClue, frame *sampleFrame,
 		}
 	}
 	return indices, true
+}
+
+func swipeSettlePoint(c *device.Capture, p *Projection, x, y int, stopped func() bool) *pointHitFrame {
+	view, err := buildTapPublicView(p.Tree, c, p.Source)
+	if err != nil {
+		return nil
+	}
+	view.stopped = stopped
+	topo, ok := ensureTapViewTopology(nil, view)
+	if !ok {
+		return nil
+	}
+	frame, err := resolvePointFrame(view, topo, x, y, &protocol.Operation{Type: "swipe"})
+	if err != nil || len(frame.hits) == 0 || len(frame.hits) > maxPointHitSet {
+		return nil
+	}
+	return frame
 }
 
 // gestureSwipePointCompatible keeps the existing swipe point rule for a fully

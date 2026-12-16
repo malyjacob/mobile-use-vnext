@@ -15,8 +15,12 @@ type refEvidence struct {
 	base       device.Rect
 	masks      []tapBlockedRect
 	background map[int]bool
-	layers     map[int]int
-	denied     bool
+	order      *touchLayers
+	// soft is excluded only while searching for an uncontested point.
+	soft []tapBlockedRect
+	// Legacy paths opt in to proven layer conflicts only.
+	provenMasks, provenSoft []tapBlockedRect
+	denied                  bool
 }
 
 func (f *refEvidence) mask(r device.Rect, owner *protocol.Node) {
@@ -31,21 +35,13 @@ func (f *refEvidence) mask(r device.Rect, owner *protocol.Node) {
 func (f *refEvidence) windows() {
 	c := f.view.capture
 	t := c.Nodes[f.target]
-	if !t.HasWindowID || !c.WindowListKnown || c.WindowListOverflow || c.WindowListMalformed || len(c.Windows) > 64 {
+	if !t.HasWindowID || f.order == nil {
 		return
 	}
-	layers := make(map[int]int, len(c.Windows))
-	for _, w := range c.Windows {
-		if _, dup := layers[w.ID]; dup || w.ID < 0 {
-			return
-		}
-		layers[w.ID] = w.Layer
-	}
-	layer, ok := layers[t.WindowID]
+	layer, ok := f.order.layers[t.WindowID]
 	if !ok {
 		return
 	}
-	f.layers = layers
 	for _, w := range c.Windows {
 		if w.ID == t.WindowID && w.SingleRect {
 			f.base = f.base.Intersect(w.Touchable)
@@ -64,10 +60,28 @@ func (f *refEvidence) windows() {
 	}
 }
 
-func (f *refEvidence) lower(i int) bool {
-	n := f.view.capture.Nodes[i]
-	l, ok := f.layers[n.WindowID]
-	return ok && n.HasWindowID && l < f.layers[f.view.capture.Nodes[f.target].WindowID]
+// Each descendant must prove the same relationship independently.
+func (f *refEvidence) recordBackground(j int, node *protocol.Node, r device.Rect, blocker, proven bool) {
+	f.background[j] = true
+	if !blocker || r.Empty() {
+		return
+	}
+	// A full-screen list often has dozens of descendants under the very
+	// same button. Keep their identities, but do not repeatedly partition
+	// the same unavailable space during the exclusive pass.
+	add := func(rects []tapBlockedRect) []tapBlockedRect {
+		if len(rects) > 0 && rects[0].rect == f.base {
+			return rects
+		}
+		if r == f.base {
+			rects = rects[:0]
+		}
+		return append(rects, tapBlockedRect{rect: r, owner: node})
+	}
+	f.soft = add(f.soft)
+	if proven {
+		f.provenSoft = add(f.provenSoft)
+	}
 }
 
 // branches returns LCA and the two immediate children. Topology was checked
@@ -120,7 +134,7 @@ func (f *refEvidence) panelAbove(list, back int) (int, bool) {
 	ns := f.view.capture.Nodes
 	a, b := ns[x], ns[y]
 	ordered := a.HasDrawingOrder && b.HasDrawingOrder && a.DrawingOrder != b.DrawingOrder
-	if ordered && (!a.HasWindowID || !b.HasWindowID || a.DrawingOrder < b.DrawingOrder) {
+	if ordered && !f.order.above(list, back) {
 		return 0, false
 	}
 	drawer := ns[l].ClassName == "DrawerLayout" || strings.HasSuffix(ns[l].ClassName, ".DrawerLayout")
@@ -188,7 +202,12 @@ func refFacts(view *tapPublicView, target *protocol.Node, scroll bool) *refEvide
 	ns := view.capture.Nodes
 	base := ns[idx].Bounds.Intersect(view.capture.Display.Bounds()).Intersect(rectFromBounds(target.Bounds))
 	f := &refEvidence{view: view, topo: topo, target: idx, base: base, background: map[int]bool{}}
+	f.order = newTouchLayers(view.capture, topo, view)
+	if f.order == nil {
+		return nil
+	}
 	f.windows()
+	f.provenMasks = append(f.provenMasks, f.masks...)
 	var behind []int
 	for k, node := range view.nodes {
 		if k%64 == 0 && view.planningCancelled() {
@@ -199,43 +218,63 @@ func refFacts(view *tapPublicView, target *protocol.Node, scroll bool) *refEvide
 			continue
 		}
 		j := info.rawIndex
-		if f.lower(j) {
-			f.background[j] = true
-			continue
-		}
 		if topo.isAncestor(j, idx) || topo.isAncestor(idx, j) {
 			continue
 		}
 		r := rectFromBounds(node.Bounds).Intersect(f.base)
+		if r.Empty() && !scroll {
+			continue
+		}
+		blocker := isTouchInteractive(node) || isScrollContainer(node) || rawTouchBlocker(&ns[j])
+		if f.order.above(idx, j) {
+			f.recordBackground(j, node, r, blocker, true)
+			continue
+		}
 		if r.Empty() {
 			continue
 		}
+		foreground := f.order.above(j, idx)
 		if scroll && isScrollContainer(node) {
-			inherited := false
-			for _, root := range behind {
-				if topo.isAncestor(root, j) && (!ns[j].HasWindowID || !ns[idx].HasWindowID || ns[j].WindowID == ns[idx].WindowID) {
-					inherited = true
-					break
-				}
-			}
-			if inherited {
-				f.background[j] = true
-				continue
-			}
-			if _, found := f.panelAbove(idx, j); found {
-				behind = append(behind, j)
-				f.background[j] = true
-				continue
-			}
+			// Opening a drawer can make even the exposed strip of the
+			// underlying list unsafe. Preserve that stronger reverse guard.
 			if panel, found := f.panelAbove(j, idx); found {
+				before := len(f.masks)
 				l, _, _, _ := f.branches(j, idx)
 				if strings.HasSuffix(ns[l].ClassName, "DrawerLayout") {
 					f.mask(f.base, node)
 				} else {
 					f.mask(ns[panel].Bounds, node)
 				}
+				if foreground && len(f.masks) > before {
+					f.provenMasks = append(f.provenMasks, f.masks[len(f.masks)-1])
+				}
 				continue
 			}
+			if !foreground {
+				inherited := false
+				for _, root := range behind {
+					if topo.isAncestor(root, j) {
+						if _, _, _, ok := f.branches(idx, j); ok {
+							inherited = true
+							break
+						}
+					}
+				}
+				if inherited {
+					f.recordBackground(j, node, r, true, false)
+					continue
+				}
+				if _, found := f.panelAbove(idx, j); found {
+					behind = append(behind, j)
+					f.recordBackground(j, node, r, true, false)
+					continue
+				}
+			}
+		}
+		if foreground && blocker {
+			f.mask(r, node)
+			f.provenMasks = append(f.provenMasks, f.masks[len(f.masks)-1])
+			continue
 		}
 		if !isTouchInteractive(node) && !isScrollContainer(node) && !ns[j].Checkable {
 			continue
@@ -278,7 +317,7 @@ func (f *refEvidence) passive(hit *protocol.Node) bool {
 		return false
 	}
 	i := info.rawIndex
-	if f.lower(i) {
+	if f.background[i] || f.order.above(f.target, i) {
 		return true
 	}
 	l, _, _, ok := f.branches(f.target, i)

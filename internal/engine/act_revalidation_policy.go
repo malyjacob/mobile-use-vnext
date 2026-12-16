@@ -4,7 +4,6 @@ import (
 	"context"
 	"sort"
 	"strings"
-	"time"
 	"unicode"
 
 	"github.com/malyjacob/mobile-use-vnext/internal/device"
@@ -1749,7 +1748,7 @@ func resolveTapScopePoint(scope *tapScope, x, y int) (*protocol.Node, bool) {
 	visited := map[*protocol.Node]bool{}
 	var walk func(node *protocol.Node, depth int) bool
 	walk = func(node *protocol.Node, depth int) bool {
-		if node == nil || visited[node] {
+		if node == nil || visited[node] || scope.interrupted(len(visited)) {
 			return false
 		}
 		visited[node] = true
@@ -1779,7 +1778,7 @@ func resolveTapScopePoint(scope *tapScope, x, y int) (*protocol.Node, bool) {
 
 // pointOwner returns a carrier only when there is one proven deepest hit.
 func pointOwner(scope *tapScope, x, y int) (*tapCarrier, bool) {
-	if provesSubtreeTapPoint(scope, x, y) {
+	if scope.available(x, y) {
 		if hit, ok := resolveTapScopePoint(scope, x, y); ok {
 			if hit == scope.target {
 				return nil, true
@@ -1800,15 +1799,8 @@ func revalidatedPointOwner(view *tapPublicView, scope *tapScope, x, y int) (*tap
 
 func pointHitsFixedCarrier(scope *tapScope, x, y int,
 	fixedCarrier *tapCarrier) bool {
-	if scope == nil || fixedCarrier == nil ||
-		!provesSubtreeTapPoint(scope, x, y) {
-		return false
-	}
-	hit, ok := resolveTapScopePoint(scope, x, y)
-	if !ok || hit == scope.target {
-		return false
-	}
-	return scope.carrierByNode[hit] == fixedCarrier
+	carrier, ok := pointOwner(scope, x, y)
+	return ok && fixedCarrier != nil && carrier == fixedCarrier
 }
 
 func fixedCarrierSafePoint(scope *tapScope, targetRaw *device.RawNode,
@@ -1816,11 +1808,11 @@ func fixedCarrierSafePoint(scope *tapScope, targetRaw *device.RawNode,
 	if scope == nil || fixedCarrier == nil {
 		return 0, 0, "", false
 	}
-	for _, candidate := range enumerateTapCandidates(scope, targetRaw) {
-		if candidate.carrier != fixedCarrier {
-			continue
+	for i, candidate := range enumerateTapCandidates(scope, targetRaw) {
+		if scope.interrupted(i) {
+			return 0, 0, "", false
 		}
-		if pointHitsFixedCarrier(scope, candidate.x, candidate.y, fixedCarrier) {
+		if candidate.carrier == fixedCarrier && pointHitsFixedCarrier(scope, candidate.x, candidate.y, fixedCarrier) {
 			return candidate.x, candidate.y, candidate.strategy, true
 		}
 	}
@@ -1834,26 +1826,21 @@ func inputPlanStrategyForPoint(scope *tapScope, carrier *tapCarrier) string {
 	return tapModeDefaultCenter
 }
 
-func chooseUnboundTapPlan(scope *tapScope, input *tapInput,
-	target *protocol.Node, action protocol.Action,
-	preferX, preferY int) (*tapPlan, *protocol.APIError) {
-	if carrier, ok := revalidatedPointOwner(input.view, scope, preferX, preferY); ok {
-		return &tapPlan{
-			x: preferX, y: preferY,
-			strategy:  inputPlanStrategyForPoint(scope, carrier),
-			action:    string(action),
-			targetRef: target.Ref, targetRaw: input.targetRaw,
-			carrierRef: carrierRef(carrier), carrierRaw: carrierRaw(carrier),
-		}, nil
+// Each round preserves the carrier preference. Only an independent identity
+// permits an unbound search after a previously bound carrier was lost.
+func reselectTapPoint(scope *tapScope, input *tapInput, fixed *tapCarrier,
+	allowUnbound bool) (tapCandidate, bool) {
+	for round := range scope.rounds {
+		if x, y, strategy, ok := fixedCarrierSafePoint(round, input.targetRaw, fixed); ok {
+			return tapCandidate{x: x, y: y, strategy: strategy, carrier: fixed}, true
+		}
+		if allowUnbound {
+			if c, ok := directTapRound(round, input.view, input.targetRaw); ok {
+				return c, true
+			}
+		}
 	}
-	return chooseTapPlan(scope, input, target, action, time.Now())
-}
-
-func carrierRef(carrier *tapCarrier) string {
-	if carrier == nil || carrier.node == nil {
-		return ""
-	}
-	return carrier.node.Ref
+	return tapCandidate{}, false
 }
 
 func carrierRaw(carrier *tapCarrier) *device.RawNode {

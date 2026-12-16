@@ -73,7 +73,9 @@ flowchart LR
 <details>
 <summary>展开查看：act（tap / scroll / text / 坐标手势）静态解析、5 码 422 收口与 kill 投影规则细节</summary>
 
-[显式 ref 的直接执行](interface.md#显式-ref-的直接执行)优先在自带动作的原对象内重选。直接 tap 排除交互遮挡并允许已知被动文字重叠。直接 scroll 对布局推断的方向冲突结合类名和条带形态判断，三条基础线失败后可补至多八条线，比例行程不足时在可用跨度内按原档最小行程执行。坐标与委托不使用该扩展。
+[触摸目标与遮挡](interface.md#触摸目标与遮挡)适用于七类触摸动作。服务按窗口层级和同窗原始兄弟绘制顺序排除明确的背景。可选点段优先使用独占区域。固定坐标保持原点，只有能够确认唯一前景才排除后方命中。其他对象缺少请求动作仍可能截获触摸。`executable` 表示候选的规划结果。遇到拒绝时结合当前观察、作用域和候选重新选择，不能仅凭阻塞者是滚动容器就认定穿透安全。
+
+[显式 ref 的直接执行](interface.md#显式-ref-的直接执行)优先在自带动作的原对象内重选。直接 tap 排除交互遮挡并允许已知被动文字重叠。直接 scroll 对布局推断的方向冲突结合类名和条带形态判断，三条基础线失败后可补至多八条线，比例行程不足时在可用跨度内按原档最小行程执行。滚动坐标与委托不使用补线或最小行程兜底。
 
 1. **`tap`/`long_press` 静态规划与重验**：
    - 目标自身已有请求动作时走直接三段选点（4 级子树单命中 → 2D 残余安全区单命中且无外部拥有者 → 被动多命中无外部拥有者），全败可向下委托唯一双向同视口（≥85%）且其他阻塞者面积 ≤25% 的点击子容器。
@@ -81,18 +83,18 @@ flowchart LR
    - 静态规划双绑定原节点与执行节点；认领后重验失配报 `409 target_changed`（零派发；`bubble=false` 禁用冒泡与共位吸附，坐标目标禁用 `bubble`）。静态自动解析与委托不写 `Result.auto_recovery`。
 2. **`scroll` 容器与坐标证明**：
    - `container.ref` 轴向不兼容时先回退兼容外层滚动祖先，再试唯一轴向兼容内层子滚动容器（不要求同视口或面积门槛；经遮罩/浮层过滤）；缺 `swipe` 的未禁用 `role=scroll` 向兼容祖先提升（仅最近祖先禁用/无几何停在 `ancestor_invalid`）；非滚动 `ref` 先向上提升，向上无兼容计划且无 `ancestor_invalid` 时下探覆盖主体 ≥50% 的唯一内层容器。同轴原目标轨迹均失败的内层兜底仍不接受同视口子容器。
-   - 坐标 `tap`/`long_press`/`text` 最深命中 >64 直接报 `422 ambiguous_point`；多个拥有者按请求动作筛选后最内层归约需恰 1 个。raw `swipe` 永不报 `ambiguous_point`。
+   - 坐标 `tap`/`long_press`/`text` 过滤前或过滤后的最深命中 >64 直接报 `422 ambiguous_point`；明确前景阻塞不得穿透，剩余多个拥有者按请求动作筛选后最内层归约需恰 1 个。raw `swipe` 永不报 `ambiguous_point`。
 3. **静态 5 码正交收口与 `changed_ref`**：
    - 静态目标/规划拒绝统一收口为 `invalid_target`、`unsupported_node_action`、`ambiguous_point`、`no_safe_point`、`no_safe_trajectory`（至多 4 项 `candidates` + 至多 3 项 `blocking_refs`；`422 text_target_uncertain` 在 `stage=target, reason=target_not_editable` 有合法输入框候选时同样附 `candidates`；`no_interactive_ancestor` 有屏内裁剪几何时可带 `target_center: [x, y]`）。
    - `409 target_changed (reason=lineage_changed)` 在能唯一定位首个缺失公共祖先（不含合成显示根与 `root`；`bubble_ancestor` 指向原交互祖先）时可附 `error.details.changed_ref`（纯坐标点击/输入与 raw `swipe` 不带）。
 4. **坐标手势（`double_tap`/`pinch`）静态规划与重验**：
    - 坐标属于 `O.screen` 原始像素网格；屏外坐标 `422 invalid_coordinates`，显示读数缺失 `503 display_unavailable`，读数冲突或与 `O.screen` 不符 `409 stale_screen`，窗口证据缺失/超过 64/重复/归属不可关联 `503 hierarchy_unavailable`，前台包不可证 `409 foreground_unknown`，App 未报告 `input_generation` `503 device_unavailable`。
-   - 唯一最高窗口须为前台包的矩形应用窗口（否则 `422 invalid_target, reason=no_geometry`；同层竞争 `422 ambiguous_point, reason=competing_targets`）；中心按最深命中归约唯一交互拥有者，无拥有者时由窗口承接画布（但须证据完整），多个竞争拥有者、最深命中超过 64 个或其他交互对象覆盖中心按 `ambiguous_point` 拒绝，证据缺失或被截断按 `503 hierarchy_unavailable` 拒绝。
+   - 唯一最高窗口须为前台包的矩形应用窗口（否则 `422 invalid_target, reason=no_geometry`；同层竞争 `422 ambiguous_point, reason=competing_targets`）；中心按过滤后的有效最深命中归约唯一交互拥有者，无拥有者时由窗口承接画布（但须证据完整），多个竞争拥有者、最深命中超过 64 个或未获背景豁免且在拥有者及其同窗祖先链之外的交互对象覆盖中心按 `ambiguous_point` 拒绝，证据缺失或被截断按 `503 hierarchy_unavailable` 拒绝。
    - `pinch` 固定中点、水平轴优先、同一档位不降级；两轴都放不下固定行程 `422 no_safe_trajectory, reason=insufficient_travel`，至少一轴放得下但均受阻 `422 no_safe_trajectory, reason=trajectory_blocked`；两指闭线段与中心须在屏、窗口可触区域及拥有者裁剪矩形交集内并避开障碍。
    - 静态拒绝不消费 `O`；认领后重验显示/前台/窗口/中心（`503`/`409` 或 `409 target_changed, reason=point_changed`），`pinch` 另复检原轴、端点与档位（`409 target_changed, reason=trajectory_blocked`）；瞬态失败至多经 `150ms` 等待复检一帧，不重锚、不改轴、不降档；`O` 在认领后即消费。
 5. **`text` 复合流程与失败细节**：
    - 直接合法输入框需 `role=input`、含 `text`、未禁用、`protected=false` 与正面积几何（`protected != false` 报 `target_protected` 无候选；`role=input` 缺 `text` 报 `target_not_editable`）；包装壳/占位子/共位输入按三步硬停顺序定向绑定（不绕过密码/禁用/受保护框）。
-   - 一次调用完成必要聚焦（已聚焦零点击；未聚焦子树选点点击最多一次）→ 全文写入 → 写后 `0ms` 或最多 3 次退避读回（`40ms`/`80ms`/`150ms`，上限 `1000ms`；几何变化一次严格重绑定）→ 至多一次 `ENTER` 或写后重验 `submit_ref="n..."`。
+   - 一次调用完成必要聚焦（仅已聚焦且完整绑定成功的 ref 跳过点击，其他 ref 与坐标输入执行一次聚焦点击并复查）→ 全文写入 → 写后 `0ms` 或最多 3 次退避读回（`40ms`/`80ms`/`150ms`，上限 `1000ms`；几何变化一次严格重绑定）→ 至多一次 `ENTER` 或写后重验 `submit_ref="n..."`。
    - `text_input` 固定 `{write, submit}`，合法组合仅 `(N,N)`、`(U,N)`、`(E,N)`、`(E,U)`、`(E,E)`；写入确认且提交确定未派发时 `outcome=partial`（`409 text_submit_not_executed`，首次带新 `ready O`，重复/冻结/失配投影 `observe(P, retired)`）。阶段失败固定在 `error.details` 给出 `stage`/`reason`/`dispatch` 及可选 `candidate_count`（文本模式写作 `error.details=<紧凑 JSON>`）。完整定义见 [接口契约 §6](interface.md#6-post-apiact)。
 6. **`kill` 结果边界**：按核验 Android 用户执行一次 `am force-stop --user <id> <pkg>`，按固定顺序投影 `package`、`android_user_id`、`source_task_id`、`target_task_ids`、`display_id`、`remaining_task_ids`、`target_pids`、`killed_pids`、`remaining_pids`、`restarted`、`package_state`（`stopped_at_check`/`still_present`/`unknown`），保留缺席、显式 `null` 与 `[]` 差异，不为展示额外扫描设备。
 

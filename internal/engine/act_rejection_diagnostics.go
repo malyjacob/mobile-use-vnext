@@ -128,8 +128,8 @@ func matchedTapRejectionDiagnostics(obs *observationState, view *tapPublicView, 
 	if apiErr != nil {
 		return entries, nil
 	}
-	if tap != nil && tap.directRef {
-		bindDirectTap(scope, view)
+	if !scope.bindTouch(view, tap != nil && tap.directRef && tap.delegateRaw == nil) {
+		return entries, nil
 	}
 	points := tapStaticCandidatePoints(scope, input.targetRaw)
 	if tap != nil && scope.base.Contains(tap.x, tap.y) {
@@ -140,12 +140,12 @@ func matchedTapRejectionDiagnostics(obs *observationState, view *tapPublicView, 
 	// Revalidation can also fail the whole-tree occlusion proof after direct
 	// scope planning passes. Check its old point and freshly planned point.
 	if tap != nil && scope.base.Contains(tap.x, tap.y) {
-		for _, owner := range externalInteractiveOwnersAt(view, execution, tap.x, tap.y) {
+		for _, owner := range scope.externalOwners(view, tap.x, tap.y) {
 			blockers = append(blockers, owner.Ref)
 		}
 	}
 	if plan, planErr := chooseTapPlan(scope, input, execution, action, time.Time{}); planErr == nil {
-		for _, owner := range externalInteractiveOwnersAt(view, execution, plan.x, plan.y) {
+		for _, owner := range scope.externalOwners(view, plan.x, plan.y) {
 			blockers = append(blockers, owner.Ref)
 		}
 	}
@@ -158,13 +158,9 @@ func rejectedScrollBlockingRefs(obs *observationState, view *tapPublicView, targ
 	if info == nil || !info.hasSource || info.rawIndex < 0 || info.rawIndex >= len(view.capture.Nodes) {
 		return nil
 	}
-	clipped := view.capture.Nodes[info.rawIndex].Bounds.Intersect(view.capture.Display.Bounds())
-	var failure scrollAxesFailure
-	if plan.directRef {
-		_, failure = planDirectScroll(obs.Projection, refFacts(view, target, true), plan.direction, plan.amount)
-	} else {
-		_, failure = planScrollOnAxes(obs.Projection, info.rawIndex, clipped, plan.direction, plan.amount, plan.selector, plan.mode)
-	}
+	facts := scrollRouteFacts(view, target, plan.directRef, plan.guardRef)
+	_, failure := planScrollRoute(obs.Projection, facts, plan.direction, plan.amount,
+		plan.selector, plan.mode, plan.directRef, plan.guardRef)
 	refs := failure.blockingRefs
 	for _, node := range failure.blockingScrollNodes {
 		refs = append(refs, node.Ref)
@@ -180,7 +176,16 @@ func (e *Engine) changedPointBlockingRefs(ctx context.Context, original, publish
 	}
 	var expected *protocol.Node
 	if oldView, apiErr := collectTapPublicView(original); apiErr == nil {
-		oldOwners := collectPointOwners(oldView, resolvePointSet(oldView.tree.Root, x, y))
+		oldView.stopped = func() bool { return ctx.Err() != nil }
+		topo, ok := ensureTapViewTopology(original, oldView)
+		if !ok {
+			return nil
+		}
+		frame, err := resolvePointFrame(oldView, topo, x, y, operation)
+		if err != nil || frame.blocked || len(frame.hits) > maxPointHitSet {
+			return nil
+		}
+		oldOwners := collectPointOwners(oldView, frame.hits)
 		oldOwners = filterMatchingPointOwners(oldOwners, operation)
 		oldOwners = innermostPointOwners(oldView, oldOwners)
 		if len(oldOwners) == 1 {
@@ -188,9 +193,30 @@ func (e *Engine) changedPointBlockingRefs(ctx context.Context, original, publish
 				sourceNode(original, oldOwners[0].Ref))
 		}
 	}
+	if expected == nil {
+		return nil
+	}
+	topo, ok := ensureTapViewTopology(published, view)
+	if !ok {
+		return nil
+	}
+	layers := newTouchLayers(view.capture, topo, view)
+	target := view.info[expected].rawIndex
 	var blockers []string
-	for _, owner := range externalInteractiveOwnersAt(view, expected, x, y) {
-		blockers = append(blockers, owner.Ref)
+	for i, owner := range view.nodes {
+		if i%64 == 0 && ctx.Err() != nil {
+			return nil
+		}
+		info := view.info[owner]
+		if !info.hasSource || owner.Role == protocol.RoleRoot || owner.Bounds == nil ||
+			!owner.Bounds.Contains(x, y) || topo.isAncestor(target, info.rawIndex) ||
+			topo.isAncestor(info.rawIndex, target) || layers.above(target, info.rawIndex) {
+			continue
+		}
+		if isTouchInteractive(owner) || rawTouchBlocker(&view.capture.Nodes[info.rawIndex]) &&
+			layers.above(info.rawIndex, target) {
+			blockers = append(blockers, owner.Ref)
+		}
 	}
 	return blockers
 }
@@ -240,9 +266,15 @@ func collectRectRejectionCandidates(obs *observationState, view *tapPublicView,
 	local := !region.Empty()
 	x, y := region.Center()
 	isScroll := operation.Type == "scroll"
+	var point *pointHitFrame
+	if local && !isScroll && operation.Target != nil && !operation.Target.UseRef {
+		if topo, ok := ensureTapViewTopology(obs, view); ok {
+			point, _ = resolvePointFrame(view, topo, x, y, operation)
+		}
+	}
 	var scored []scoredCandidate
 	for _, node := range view.nodes {
-		if node == exclude {
+		if node == exclude || point != nil && point.behind(view.info[node].rawIndex) {
 			continue
 		}
 		relation := candidateRelationCompeting

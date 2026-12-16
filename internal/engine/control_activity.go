@@ -213,11 +213,12 @@ func controlLabelForPoint(obs *observationState, point *pointCheck) (string, str
 		obs.Projection == nil || obs.Projection.Tree == nil || obs.Projection.Tree.Root == nil {
 		return "", ""
 	}
-	hits := resolvePointSet(obs.Projection.Tree.Root, point.x, point.y)
-	if len(hits) != 1 {
-		return "", ""
+	var node *protocol.Node
+	if len(point.indices) == 1 {
+		node = publicNodeByRawIndex(obs.Projection, point.indices[0])
+	} else if hits := resolvePointSet(obs.Projection.Tree.Root, point.x, point.y); len(hits) == 1 {
+		node = hits[0]
 	}
-	node := hits[0]
 	if node == nil || node.Protected != nil && *node.Protected {
 		return "", ""
 	}

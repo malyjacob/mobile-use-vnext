@@ -117,6 +117,13 @@ func (e *Engine) rebindActTarget(work *workState, op *operationState, obs *obser
 	if apiErr := check(); apiErr != nil {
 		return actRebindDecision{}, apiErr
 	}
+	stopped := func() bool { return work.Ctx.Err() != nil || !e.actRevalidationAuthorized(work, op, obs) }
+	if origView != nil {
+		origView.stopped = stopped
+	}
+	if freshView != nil {
+		freshView.stopped = stopped
+	}
 	decision, apiErr := planActRebind(actRebindRequest{
 		Kind: kind, Reason: reason, TargetRef: ref,
 		Obs: obs, OrigView: origView, OrigRaw: tap.targetRaw, OrigPlan: tap,

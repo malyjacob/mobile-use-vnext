@@ -136,6 +136,9 @@ type tapCarrier struct {
 
 type tapScope struct {
 	facts         *refEvidence
+	direct        bool
+	windowClipped bool
+	soft          []tapBlockedRect
 	target        *protocol.Node
 	base          device.Rect
 	blocked       []tapBlockedRect
@@ -593,7 +596,7 @@ func collectTapScope(input *tapInput) (*tapScope, *protocol.APIError) {
 		ownerDepth, ownerOrder int) *protocol.APIError
 	walk = func(node *protocol.Node, depth int, inBlocked bool, owner *protocol.Node,
 		ownerDepth, ownerOrder int) *protocol.APIError {
-		if node == nil {
+		if node == nil || order%64 == 0 && input.view.planningCancelled() {
 			return tapHierarchyError()
 		}
 		order++
@@ -649,74 +652,16 @@ func collectTapScope(input *tapInput) (*tapScope, *protocol.APIError) {
 	return scope, nil
 }
 
-// bindDirectTap adds hard exclusions before generating any points, including
-// the residual grid. Only explicit taps may relax external passive ties.
-func bindDirectTap(scope *tapScope, view *tapPublicView) bool {
-	f := refFacts(view, scope.target, false)
-	if f == nil {
-		return false
-	}
-	scope.facts = f
-	scope.base = f.base
-	scope.blocked = append(scope.blocked, f.masks...)
-	return !f.denied
-}
-
 func provesSubtreeTapPoint(scope *tapScope, x, y int) bool {
-	if scope == nil || scope.target == nil || !scope.base.Contains(x, y) {
-		return false
-	}
-	for _, blocked := range scope.blocked {
-		if blocked.rect.Contains(x, y) {
-			return false
-		}
-	}
-	bestDepth, bestCount := -1, 0
-	var best *protocol.Node
-	visited := map[*protocol.Node]bool{}
-	var walk func(node *protocol.Node, depth int) bool
-	walk = func(node *protocol.Node, depth int) bool {
-		if node == nil || visited[node] {
-			return false
-		}
-		visited[node] = true
-		if !node.Context && node.Role != protocol.RoleRoot && node.Bounds != nil {
-			rect := rectFromBounds(node.Bounds)
-			if rect.Width() > 0 && rect.Height() > 0 && rect.Contains(x, y) {
-				switch {
-				case depth > bestDepth:
-					bestDepth, best, bestCount = depth, node, 1
-				case depth == bestDepth:
-					bestCount++
-				}
-			}
-		}
-		for _, child := range node.Children {
-			if !walk(child, depth+1) {
-				return false
-			}
-		}
-		return true
-	}
-	if !walk(scope.target, 0) || bestCount != 1 || best == nil {
-		return false
-	}
-	if best == scope.target {
-		return true
-	}
-	return scope.carrierByNode[best] != nil
+	_, ok := pointOwner(scope, x, y)
+	return ok
 }
 
 // provesSubtreeTapPointPassive accepts any number of deepest hits when all
 // belong to the target or its non-blocking passive carriers.
 func provesSubtreeTapPointPassive(scope *tapScope, x, y int) bool {
-	if scope == nil || !scope.base.Contains(x, y) {
+	if !scope.available(x, y) {
 		return false
-	}
-	for _, blocked := range scope.blocked {
-		if blocked.rect.Contains(x, y) {
-			return false
-		}
 	}
 	_, ties, ok := tapSubtreePointOwners(scope, x, y)
 	if !ok || len(ties) == 0 {
@@ -764,7 +709,10 @@ func tapRectCenterLineSpan(scope *tapScope, region device.Rect,
 		base = scrollSpan{start: region.Left, end: region.Right}
 	}
 	var blocked []scrollSpan
-	for _, item := range scope.blocked {
+	for i, item := range scope.blocked {
+		if scope.interrupted(i) {
+			return scrollSpan{}, false
+		}
 		if vertical {
 			if coordinate >= item.rect.Left && coordinate < item.rect.Right {
 				blocked = append(blocked, scrollSpan{start: item.rect.Top, end: item.rect.Bottom})
@@ -804,14 +752,20 @@ func enumerateTapCandidates(scope *tapScope, raw *device.RawNode) []tapCandidate
 		add(x, y, tapModeDefaultCenter, nil)
 	}
 	var named, anonymous []*tapCarrier
-	for _, carrier := range scope.carriers {
+	for i, carrier := range scope.carriers {
+		if scope.interrupted(i) {
+			return nil
+		}
 		if anonymousPlainNode(carrier.node) {
 			anonymous = append(anonymous, carrier)
 		} else {
 			named = append(named, carrier)
 		}
 	}
-	for _, carrier := range append(named, anonymous...) {
+	for i, carrier := range append(named, anonymous...) {
+		if scope.interrupted(i) {
+			return nil
+		}
 		if carrier.node.Bounds == nil {
 			continue
 		}
@@ -858,7 +812,10 @@ func residualPatchPoints(scope *tapScope, region device.Rect) []tapStaticPoint {
 	}
 	xEdges := map[int64]int{int64(region.Left): 0, int64(region.Right): 0}
 	yEdges := map[int64]int{int64(region.Top): 0, int64(region.Bottom): 0}
-	for _, blocked := range scope.blocked {
+	for i, blocked := range scope.blocked {
+		if scope.interrupted(i) {
+			return nil
+		}
 		if r := blocked.rect.Intersect(region); !r.Empty() {
 			xEdges[int64(r.Left)], xEdges[int64(r.Right)] = 0, 0
 			yEdges[int64(r.Top)], yEdges[int64(r.Bottom)] = 0, 0
@@ -886,7 +843,10 @@ func residualPatchPoints(scope *tapScope, region device.Rect) []tapStaticPoint {
 	// Build its prefix sums, then count blocked cells across each row so a
 	// histogram rectangle can check if it extends down in constant time.
 	coverage := make([]int, len(xs)*len(ys))
-	for _, blocked := range scope.blocked {
+	for i, blocked := range scope.blocked {
+		if scope.interrupted(i) {
+			return nil
+		}
 		r := blocked.rect.Intersect(region)
 		if r.Empty() {
 			continue
@@ -999,7 +959,10 @@ func residualPatchPoints(scope *tapScope, region device.Rect) []tapStaticPoint {
 // residualSafe proof applies to residual points in both passes.
 func chooseTapCandidate(scope *tapScope, region device.Rect, fixed []tapCandidate,
 	single, passive, residualSafe func(x, y int) bool) (tapCandidate, bool) {
-	for _, candidate := range fixed {
+	for i, candidate := range fixed {
+		if scope.interrupted(i) {
+			return tapCandidate{}, false
+		}
 		if single(candidate.x, candidate.y) {
 			return candidate, true
 		}
@@ -1021,7 +984,10 @@ func chooseTapCandidate(scope *tapScope, region device.Rect, fixed []tapCandidat
 		residual = append(residual, candidate)
 	}
 	for _, candidates := range [][]tapCandidate{fixed, residual} {
-		for _, candidate := range candidates {
+		for i, candidate := range candidates {
+			if scope.interrupted(i) {
+				return tapCandidate{}, false
+			}
 			if passive(candidate.x, candidate.y) {
 				candidate.carrier = nil
 				return candidate, true
@@ -1033,13 +999,19 @@ func chooseTapCandidate(scope *tapScope, region device.Rect, fixed []tapCandidat
 
 func chooseDirectTapCandidate(scope *tapScope, view *tapPublicView,
 	raw *device.RawNode) (tapCandidate, bool) {
-	if scope == nil {
-		return tapCandidate{}, false
+	for round := range scope.rounds {
+		if c, ok := directTapRound(round, view, raw); ok && !round.cancelled() {
+			return c, true
+		}
 	}
+	return tapCandidate{}, false
+}
+
+func directTapRound(scope *tapScope, view *tapPublicView, raw *device.RawNode) (tapCandidate, bool) {
 	return chooseTapCandidate(scope, scope.base, enumerateTapCandidates(scope, raw),
 		func(x, y int) bool { return provesSubtreeTapPoint(scope, x, y) },
 		func(x, y int) bool { return provesGuidancePointPassive(view, scope.target, scope, x, y) },
-		func(x, y int) bool { return len(externalInteractiveOwnersAt(view, scope.target, x, y)) == 0 })
+		func(x, y int) bool { return len(scope.externalOwners(view, x, y)) == 0 })
 }
 
 // tapBlockingOwnerAt returns the blocking boundary owner of one point. It is
@@ -1102,14 +1074,11 @@ func tryPlanTapDirectBase(obs *observationState, view *tapPublicView,
 	if apiErr != nil {
 		return false
 	}
-	if action == protocol.ActionTap && !bindDirectTap(scope, view) {
+	if !scope.bindTouch(view, action == protocol.ActionTap) || scope.direct && scope.facts.denied {
 		return false
 	}
 	if _, ok := chooseDirectTapCandidate(scope, view, input.targetRaw); ok {
 		return true
-	}
-	if action == protocol.ActionTap {
-		return false
 	}
 	return planCoextensiveTapChild(scope, input, screenRectFromDisplay(obs.Screen), action,
 		false, time.Now(), tapPlanOptions{}) != nil
@@ -1125,11 +1094,19 @@ func tryPlanTextDirectBase(obs *observationState, view *tapPublicView,
 
 func externalInteractiveOwnersAt(view *tapPublicView, ancestor *protocol.Node,
 	x, y int) []*protocol.Node {
+	return (&tapScope{target: ancestor}).externalOwners(view, x, y)
+}
+
+func (scope *tapScope) externalOwners(view *tapPublicView, x, y int) []*protocol.Node {
+	ancestor := scope.target
 	if view == nil || ancestor == nil {
 		return nil
 	}
 	var owners []*protocol.Node
-	for _, node := range view.nodes {
+	for i, node := range view.nodes {
+		if i%64 == 0 && scope.cancelled() {
+			return nil
+		}
 		if node == nil || node == ancestor || !isTouchInteractive(node) || node.Bounds == nil {
 			continue
 		}
@@ -1137,7 +1114,7 @@ func externalInteractiveOwnersAt(view *tapPublicView, ancestor *protocol.Node,
 		if rect.Width() <= 0 || rect.Height() <= 0 || !rect.Contains(x, y) {
 			continue
 		}
-		if isPublicAncestor(view, ancestor, node) || isPublicAncestor(view, node, ancestor) {
+		if scope.background(node) || isPublicAncestor(view, ancestor, node) || isPublicAncestor(view, node, ancestor) {
 			continue
 		}
 		owners = append(owners, node)
@@ -1151,12 +1128,8 @@ func provesGuidancePoint(view *tapPublicView, ancestor *protocol.Node,
 		ancestor == nil || !provesSubtreeTapPoint(scope, x, y) {
 		return false
 	}
-	ref, state := resolvePoint(view.tree.Root, x, y)
-	if state != pointUnique || ref == "" {
-		return false
-	}
-	hit := view.byRef[ref]
-	if hit == nil {
+	hit, _, state := scope.wholeOwners(view, x, y)
+	if state != pointUnique || hit == nil {
 		return false
 	}
 	info := view.info[hit]
@@ -1164,12 +1137,12 @@ func provesGuidancePoint(view *tapPublicView, ancestor *protocol.Node,
 		return false
 	}
 	if hit != ancestor {
-		carrier := scope.carrierByRef[ref]
+		carrier := scope.carrierByNode[hit]
 		if carrier == nil || carrier.node != hit {
 			return false
 		}
 	}
-	return len(externalInteractiveOwnersAt(view, ancestor, x, y)) == 0
+	return len(scope.externalOwners(view, x, y)) == 0 && !scope.cancelled()
 }
 
 // provesGuidancePointPassive also excludes whole-tree hits outside the
@@ -1180,7 +1153,7 @@ func provesGuidancePointPassive(view *tapPublicView, ancestor *protocol.Node,
 		!provesSubtreeTapPointPassive(scope, x, y) {
 		return false
 	}
-	hits := resolvePointSet(view.tree.Root, x, y)
+	hits := scope.wholeHits(view, x, y)
 	if len(hits) == 0 {
 		return false
 	}
@@ -1190,13 +1163,13 @@ func provesGuidancePointPassive(view *tapPublicView, ancestor *protocol.Node,
 		}
 		carrier, info := scope.carrierByNode[hit], view.info[hit]
 		if carrier == nil || carrier.raw == nil || info == nil || !info.hasSource {
-			if scope.facts != nil && scope.facts.passive(hit) {
+			if scope.direct && scope.facts.passive(hit) {
 				continue
 			}
 			return false
 		}
 	}
-	return scope.facts != nil || len(externalInteractiveOwnersAt(view, ancestor, x, y)) == 0
+	return scope.direct || len(scope.externalOwners(view, x, y)) == 0 && !scope.cancelled()
 }
 
 func validTapPublicTarget(node *protocol.Node, action protocol.Action) bool {
@@ -1324,7 +1297,7 @@ func hasCompetingControlOverlap(view *tapPublicView, scope *tapScope,
 		if rect.Width() <= 0 || rect.Height() <= 0 || rect.Intersect(probeRect).Empty() {
 			continue
 		}
-		if isPublicAncestor(view, ancestor, node) || isPublicAncestor(view, node, ancestor) {
+		if scope.background(node) || isPublicAncestor(view, ancestor, node) || isPublicAncestor(view, node, ancestor) {
 			continue
 		}
 		return true
@@ -1333,6 +1306,16 @@ func hasCompetingControlOverlap(view *tapPublicView, scope *tapScope,
 }
 
 func chooseBubbleTapPoint(scope *tapScope, view *tapPublicView,
+	ancestor, child *protocol.Node) (int, int, string, *tapCarrier, bool) {
+	for round := range scope.rounds {
+		if x, y, strategy, carrier, ok := bubbleTapRound(round, view, ancestor, child); ok && !round.cancelled() {
+			return x, y, strategy, carrier, true
+		}
+	}
+	return 0, 0, "", nil, false
+}
+
+func bubbleTapRound(scope *tapScope, view *tapPublicView,
 	ancestor, child *protocol.Node) (int, int, string, *tapCarrier, bool) {
 	if scope == nil || view == nil || ancestor == nil || child == nil {
 		return 0, 0, "", nil, false
@@ -1353,8 +1336,7 @@ func chooseBubbleTapPoint(scope *tapScope, view *tapPublicView,
 		if !provesGuidancePoint(view, ancestor, scope, x, y) {
 			return false
 		}
-		ref, _ := resolvePoint(view.tree.Root, x, y)
-		carrier = scope.carrierByRef[ref]
+		carrier, _ = pointOwner(scope, x, y)
 		return true
 	}
 	passive := func(x, y int) bool {
@@ -1382,6 +1364,17 @@ func chooseBubbleTapPoint(scope *tapScope, view *tapPublicView,
 func chooseColocatedTapPoint(scope *tapScope, view *tapPublicView,
 	child, candidate *protocol.Node, screen device.Rect) (x, y int, strategy string,
 	carrier *tapCarrier, inChild bool, ok bool) {
+	for round := range scope.rounds {
+		if x, y, strategy, carrier, inChild, ok := colocatedTapRound(round, view, child, candidate, screen); ok && !round.cancelled() {
+			return x, y, strategy, carrier, inChild, true
+		}
+	}
+	return 0, 0, "", nil, false, false
+}
+
+func colocatedTapRound(scope *tapScope, view *tapPublicView,
+	child, candidate *protocol.Node, screen device.Rect) (x, y int, strategy string,
+	carrier *tapCarrier, inChild bool, ok bool) {
 	if scope == nil || view == nil || child == nil || candidate == nil || scope.base.Empty() {
 		return 0, 0, "", nil, false, false
 	}
@@ -1405,7 +1398,7 @@ func chooseColocatedTapPoint(scope *tapScope, view *tapPublicView,
 				return true
 			},
 			func(x, y int) bool { return provesGuidancePointPassive(view, candidate, scope, x, y) },
-			func(x, y int) bool { return len(externalInteractiveOwnersAt(view, candidate, x, y)) == 0 })
+			func(x, y int) bool { return len(scope.externalOwners(view, x, y)) == 0 })
 		if found {
 			strategy := tapModeBubbleColocated
 			if point.strategy == tapModeResidualPatch {
@@ -1420,7 +1413,7 @@ func chooseColocatedTapPoint(scope *tapScope, view *tapPublicView,
 		candidateInfo.rawIndex < len(view.capture.Nodes) {
 		candidateRaw = &view.capture.Nodes[candidateInfo.rawIndex]
 	}
-	if option, found := chooseDirectTapCandidate(scope, view, candidateRaw); found {
+	if option, found := directTapRound(scope, view, candidateRaw); found {
 		strategy := tapModeBubbleColocated
 		if option.strategy == tapModeResidualPatch {
 			strategy = tapModeResidualPatch
@@ -1581,7 +1574,7 @@ func tapSubtreePointOwners(scope *tapScope, x, y int) (*protocol.Node, []*protoc
 	visited := map[*protocol.Node]bool{}
 	var walk func(node *protocol.Node, depth int) bool
 	walk = func(node *protocol.Node, depth int) bool {
-		if node == nil || visited[node] {
+		if node == nil || visited[node] || scope.interrupted(len(visited)) {
 			return false
 		}
 		visited[node] = true
@@ -1611,13 +1604,13 @@ func tapSubtreePointOwners(scope *tapScope, x, y int) (*protocol.Node, []*protoc
 	return best, ties, true
 }
 
-// tapWholeTreePointOwners replays resolvePoint and returns the tied deepest
+// wholeOwners replays resolvePoint and returns the tied deepest
 // nodes for the ambiguity diagnosis.
-func tapWholeTreePointOwners(view *tapPublicView, x, y int) (*protocol.Node, []*protocol.Node, pointState) {
+func (scope *tapScope) wholeOwners(view *tapPublicView, x, y int) (*protocol.Node, []*protocol.Node, pointState) {
 	if view == nil || view.tree == nil || view.tree.Root == nil {
 		return nil, nil, pointNone
 	}
-	hits := resolvePointSet(view.tree.Root, x, y)
+	hits := scope.wholeHits(view, x, y)
 	switch len(hits) {
 	case 0:
 		return nil, nil, pointNone
@@ -1645,7 +1638,7 @@ func classifyTapStaticPoint(view *tapPublicView, scope *tapScope,
 	best, ties, ok := tapSubtreePointOwners(scope, x, y)
 	if !ok || best == nil || len(ties) != 1 {
 		if len(ties) > 1 && provesSubtreeTapPointPassive(scope, x, y) {
-			if _, wholeTies, state := tapWholeTreePointOwners(view, x, y); state == pointAmbiguous {
+			if _, wholeTies, state := scope.wholeOwners(view, x, y); state == pointAmbiguous {
 				ties = wholeTies
 			}
 		}
@@ -1657,7 +1650,7 @@ func classifyTapStaticPoint(view *tapPublicView, scope *tapScope,
 	if !bubble {
 		return tapStaticPointFailure{}
 	}
-	hit, wholeTies, state := tapWholeTreePointOwners(view, x, y)
+	hit, wholeTies, state := scope.wholeOwners(view, x, y)
 	switch state {
 	case pointAmbiguous:
 		return tapStaticPointFailure{kind: tapStaticReasonAmbiguous, related: wholeTies}
@@ -1678,7 +1671,7 @@ func classifyTapStaticPoint(view *tapPublicView, scope *tapScope,
 			}
 		}
 	}
-	if external := externalInteractiveOwnersAt(view, object, x, y); len(external) > 0 {
+	if external := scope.externalOwners(view, x, y); len(external) > 0 {
 		return tapStaticPointFailure{
 			kind: tapStaticReasonOwnerMismatch, related: external,
 		}
@@ -2367,9 +2360,13 @@ func collectDirectBlockingDiagnostics(view *tapPublicView, target *protocol.Node
 	})
 	entries := make([]candidateEntry, 0, len(childCandidates))
 	for _, item := range childCandidates {
+		relation := candidateRelationChild
+		if !isPublicAncestor(view, target, item.node) {
+			relation = candidateRelationOverlapping
+		}
 		entries = append(entries, candidateEntry{
 			node:     item.node,
-			relation: candidateRelationChild,
+			relation: relation,
 		})
 	}
 	for _, node := range diagnosis.ambiguousNodes {
@@ -2395,28 +2392,36 @@ func planCoextensiveTapChild(scope *tapScope, input *tapInput, screen device.Rec
 		return nil
 	}
 	delegateScope, apiErr := collectTapScope(delegateInput)
-	if apiErr != nil {
+	if apiErr != nil || !delegateScope.bindDelegate(view, scope) {
 		return nil
-	}
-	if scope.facts != nil {
-		delegateScope.blocked = append(delegateScope.blocked, scope.facts.masks...)
-		delegateScope.base = delegateScope.base.Intersect(scope.base)
 	}
 	plan, apiErr := chooseTapPlan(delegateScope, delegateInput, delegate, action, started)
 	if apiErr != nil {
 		return nil
 	}
 	if len(topLevelTapScopeBlockers(scope, parent)) > 1 &&
-		len(externalInteractiveOwnersAt(view, delegate, plan.x, plan.y)) != 0 {
+		len(delegateScope.externalOwners(view, plan.x, plan.y)) != 0 {
 		return nil
 	}
-	plan.directRef = scope.facts != nil
+	plan.directRef = scope.direct
 	plan.delegateResidual = plan.residual
 	plan.strategy = tapModeCoextensiveChild
 	plan.targetRef, plan.targetRaw = parent.Ref, input.targetRaw
 	plan.delegateRaw = delegateInput.targetRaw
 	plan.delegateParentOtherAction = parentOtherAction
 	return plan
+}
+
+func (scope *tapScope) blockedTargetError(action protocol.Action, ref string) *protocol.APIError {
+	err := newTapNoSafePointError(action, tapStaticScopeTarget, ref, "", tapStaticReasonBlocked)
+	var refs []string
+	for _, m := range scope.externalMasks() {
+		if m.owner != nil {
+			refs = append(refs, m.owner.Ref)
+		}
+	}
+	attachStaticBlockingRefs(err, refs)
+	return err
 }
 
 func planDirectTapRef(obs *observationState, view *tapPublicView,
@@ -2449,19 +2454,11 @@ func planDirectTapRef(obs *observationState, view *tapPublicView,
 		return nil, nil, nil, apiErr
 	}
 	direct := action == protocol.ActionTap && !options.allowInitiallyDisabled && operation != nil && operation.Type == "tap" && operation.Target != nil && operation.Target.UseRef && operation.Target.Ref == target.Ref
-	if direct && !bindDirectTap(scope, view) {
-		if scope.facts == nil {
-			return nil, nil, nil, tapHierarchyError()
-		}
-		err := newTapNoSafePointError(action, tapStaticScopeTarget, target.Ref, "", tapStaticReasonBlocked)
-		var refs []string
-		for _, m := range scope.facts.masks {
-			if m.owner != nil {
-				refs = append(refs, m.owner.Ref)
-			}
-		}
-		attachStaticBlockingRefs(err, refs)
-		return nil, nil, nil, err
+	if !scope.bindTouch(view, direct) {
+		return nil, nil, nil, tapHierarchyError()
+	}
+	if scope.base.Empty() || direct && scope.facts.denied {
+		return nil, nil, nil, scope.blockedTargetError(action, target.Ref)
 	}
 	plan, apiErr := chooseTapPlan(scope, input, target, action, started)
 	if apiErr == nil {
@@ -2547,6 +2544,9 @@ func planBubbleOrColocated(obs *observationState, view *tapPublicView,
 					}
 					status = bubbleStepAAncestorNoGeometry
 				} else {
+					if !scope.bindTouch(view, false) {
+						return nil, tapHierarchyError()
+					}
 					ancestorScope = scope
 					if x, y, strategy, carrier, ok := chooseBubbleTapPoint(
 						scope, view, ancestor, child); ok {
@@ -2578,9 +2578,6 @@ func planBubbleOrColocated(obs *observationState, view *tapPublicView,
 	type colocatedMatch struct {
 		node           *protocol.Node
 		input          *tapInput
-		x, y           int
-		strategy       string
-		carrier        *tapCarrier
 		inChild        bool
 		clipped        device.Rect
 		containsCenter bool
@@ -2591,10 +2588,32 @@ func planBubbleOrColocated(obs *observationState, view *tapPublicView,
 	var matched []colocatedMatch
 	childRect, hasChildRect := publicNodeClippedRect(child, screen)
 	centerX, centerY, hasCenter := tapSafeCenter(childRect)
+	// A foreground control covering the ancestor's visual anchor is an
+	// obstruction, not an alternative binding for the same label.
+	coveredAnchor := false
+	if ancestorScope != nil {
+		clip := childRect.Intersect(ancestorScope.base)
+		coveredAnchor = ancestorScope.windowClipped && clip.Empty()
+		for i, mask := range ancestorScope.externalMasks() {
+			if ancestorScope.interrupted(i) {
+				return nil, stoppedActRevalidation()
+			}
+			if !mask.rect.Intersect(clip).Empty() {
+				coveredAnchor = true
+				break
+			}
+		}
+	}
 	if topology, ok := ensureTapViewTopology(obs, view); ok && hasChildRect {
-		for _, node := range view.nodes {
+		for i, node := range view.nodes {
+			if i%64 == 0 && view.planningCancelled() {
+				return nil, stoppedActRevalidation()
+			}
 			if node == nil || node == child ||
 				!validTapPublicTargetAllowed(node, action, options.allowInitiallyDisabled) {
+				continue
+			}
+			if coveredAnchor && !isPublicAncestor(view, ancestor, node) {
 				continue
 			}
 			if !colocatedMatchGuard(view, child, node, screen) {
@@ -2604,24 +2623,10 @@ func planBubbleOrColocated(obs *observationState, view *tapPublicView,
 			if !ok {
 				continue
 			}
-			candScope, scopeErr := collectTapScope(candInput)
-			if scopeErr != nil {
-				continue
-			}
-			x, y, strategy, carrier, inChild, ok := chooseColocatedTapPoint(
-				candScope, view, child, node, screen)
-			if !ok {
-				continue
-			}
 			candRect, _ := publicNodeClippedRect(node, screen)
 			matched = append(matched, colocatedMatch{
 				node:           node,
 				input:          candInput,
-				x:              x,
-				y:              y,
-				strategy:       strategy,
-				carrier:        carrier,
-				inChild:        inChild,
 				clipped:        candRect,
 				containsCenter: hasCenter && candRect.Contains(centerX, centerY),
 				overlapArea:    rectArea64(candRect.Intersect(childRect)),
@@ -2630,10 +2635,34 @@ func planBubbleOrColocated(obs *observationState, view *tapPublicView,
 			})
 		}
 	}
+	// Paint order cannot establish which of two buttons a label names.
+	// Preserve the original eligibility and in-child tie break before
+	// applying external layer masks to the single selected binding.
+	if len(matched) > 1 {
+		eligible := matched[:0]
+		for _, candidate := range matched {
+			if view.planningCancelled() {
+				return nil, stoppedActRevalidation()
+			}
+			scope, err := collectTapScope(candidate.input)
+			if err != nil {
+				continue
+			}
+			_, _, _, _, inside, ok := colocatedTapRound(scope, view, child, candidate.node, screen)
+			if ok {
+				candidate.inChild = inside
+				eligible = append(eligible, candidate)
+			}
+		}
+		matched = eligible
+	}
 	folded := make([]colocatedMatch, 0, len(matched))
 	for idx, candidate := range matched {
 		superseded := false
 		for otherIdx, other := range matched {
+			if otherIdx%64 == 0 && view.planningCancelled() {
+				return nil, stoppedActRevalidation()
+			}
 			if idx == otherIdx {
 				continue
 			}
@@ -2654,27 +2683,43 @@ func planBubbleOrColocated(obs *observationState, view *tapPublicView,
 			childInfo.rawIndex >= len(view.capture.Nodes) {
 			return nil, tapTargetSourceMissing()
 		}
+		scope, err := collectTapScope(chosen.input)
+		if err != nil {
+			return nil, nil
+		}
+		if !scope.bindTouch(view, false) {
+			return nil, tapHierarchyError()
+		}
+		x, y, strategy, carrier, inside, ok := chooseColocatedTapPoint(scope, view, child, chosen.node, screen)
+		if !ok {
+			if !scope.windowClipped && len(scope.externalMasks()) == 0 {
+				return nil, nil // Preserve Step A's original rejection.
+			}
+			return nil, scope.blockedTargetError(action, child.Ref)
+		}
 		plan := &tapPlan{
-			x:                chosen.x,
-			y:                chosen.y,
-			strategy:         chosen.strategy,
-			residual:         chosen.strategy == tapModeResidualPatch,
+			x:                x,
+			y:                y,
+			strategy:         strategy,
+			residual:         strategy == tapModeResidualPatch,
 			action:           string(action),
 			targetRef:        child.Ref,
 			targetRaw:        &view.capture.Nodes[childInfo.rawIndex],
 			colocatedRaw:     chosen.input.targetRaw,
-			colocatedInChild: chosen.inChild,
+			colocatedInChild: inside,
 			took:             time.Since(started),
 		}
-		if chosen.carrier != nil {
-			plan.carrierRef = chosen.carrier.node.Ref
-			plan.carrierRaw = chosen.carrier.raw
+		if carrier != nil {
+			plan.carrierRef = carrier.node.Ref
+			plan.carrierRaw = carrier.raw
 		}
 		return plan, nil
 	}
 
 	if len(folded) == 1 {
-		return buildColocatedPlan(folded[0])
+		if plan, err := buildColocatedPlan(folded[0]); plan != nil || err != nil {
+			return plan, err
+		}
 	}
 	if len(folded) >= 2 {
 		var center, inChildCenter []*protocol.Node
@@ -2692,7 +2737,9 @@ func planBubbleOrColocated(obs *observationState, view *tapPublicView,
 		if inner := innermostPublicNodes(view, center); len(inner) == 1 {
 			for _, candidate := range folded {
 				if candidate.node == inner[0] {
-					return buildColocatedPlan(candidate)
+					if plan, err := buildColocatedPlan(candidate); plan != nil || err != nil {
+						return plan, err
+					}
 				}
 			}
 		}
@@ -2863,7 +2910,7 @@ func staticTapRefCheckWithOptions(obs *observationState, operation *protocol.Ope
 			reason = tapStaticReasonTargetHasOtherAction
 			if operation.EffectiveBubble() && !explicitlyDisabledPublic(target) {
 				if input, err := buildTapInput(obs, view, target); err == nil {
-					if scope, err := collectTapScope(input); err == nil {
+					if scope, err := collectTapScope(input); err == nil && scope.bindTouch(view, false) {
 						if plan := planCoextensiveTapChild(scope, input, screen, action, true, started, options); plan != nil {
 							return nil, nil, plan, nil
 						}
@@ -2900,7 +2947,7 @@ func resolveEditableTextTarget(obs *observationState, view *tapPublicView, targe
 			return nil
 		}
 		scope, apiErr := collectTapScope(input)
-		if apiErr != nil {
+		if apiErr != nil || !scope.bindTouch(view, false) {
 			return nil
 		}
 		if plan, apiErr := chooseTapPlan(scope, input, node, protocol.ActionText, started); apiErr == nil {

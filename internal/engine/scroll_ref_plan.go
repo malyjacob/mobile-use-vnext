@@ -69,13 +69,19 @@ func (f *refEvidence) extraAxes(vertical bool, old []int) []int {
 		edges[span.end] = true
 	}
 	add(f.base)
-	for _, m := range f.masks {
+	for i, m := range f.masks {
+		if i%64 == 0 && f.view.planningCancelled() {
+			return nil
+		}
 		add(m.rect)
 		if len(edges) > 128 {
 			return nil
 		}
 	}
-	for _, n := range f.view.nodes {
+	for i, n := range f.view.nodes {
+		if i%64 == 0 && f.view.planningCancelled() {
+			return nil
+		}
 		if n.Bounds == nil || f.background[f.view.info[n].rawIndex] {
 			continue
 		}
@@ -124,32 +130,105 @@ func (f *refEvidence) extraAxes(vertical bool, old []int) []int {
 }
 
 func planDirectScroll(projection *Projection, f *refEvidence, direction, amount string) (*scrollPlan, scrollAxesFailure) {
+	return planScrollRoute(projection, f, direction, amount, "ref", scrollModeDirect, true, false)
+}
+
+// Only direct refs inherit the shape-based drawer exemption. Guarded
+// delegates retain the original hard masks. Other selectors add only
+// independently proven layer facts to the ordinary scroll-scope proof.
+func scrollRouteFacts(v *tapPublicView, n *protocol.Node, direct, guard bool) *refEvidence {
+	f := refFacts(v, n, true)
+	if f == nil || direct {
+		return f
+	}
+	i := 0
+	for j := range f.background {
+		if i%64 == 0 && v.planningCancelled() {
+			return nil
+		}
+		i++
+		if !f.order.above(f.target, j) {
+			delete(f.background, j)
+		}
+	}
+	f.soft = f.provenSoft
+	if !guard {
+		f.masks = f.provenMasks
+		if f.denied && !f.base.Empty() {
+			// Unknown-order masks are direct-ref guards only. Recheck
+			// coverage without those masks before denying a fallback.
+			rects := make([]device.Rect, 0, len(f.masks))
+			for i, m := range f.masks {
+				if i%64 == 0 && v.planningCancelled() {
+					return nil
+				}
+				rects = append(rects, m.rect)
+			}
+			f.denied = rectUnionArea64(rects) >= rectArea64(f.base)
+		}
+	}
+	return f
+}
+
+func scrollMaskFailure(f *refEvidence) scrollAxesFailure {
 	blocked := scrollAxesFailure{reason: staticReasonTrajectoryBlocked}
+	if f != nil {
+		for i, m := range f.masks {
+			if i%64 == 0 && f.view.planningCancelled() {
+				return blocked
+			}
+			if m.owner != nil {
+				blocked.blockingRefs = append(blocked.blockingRefs, m.owner.Ref)
+			}
+		}
+	}
+	return blocked
+}
+
+func planScrollRoute(projection *Projection, f *refEvidence, direction, amount, selector, mode string, direct, guard bool) (*scrollPlan, scrollAxesFailure) {
 	if f == nil || f.denied || f.base.Empty() {
-		return nil, blocked
+		return nil, scrollMaskFailure(f)
 	}
 	vertical, _ := scrollDirectionVertical(direction)
 	clipped := projection.Capture.Nodes[f.target].Bounds.Intersect(projection.Capture.Display.Bounds())
 	old := scrollOrthogonalCoords(clipped, f.base, vertical)
-	if len(f.background) > 0 {
+	// Search every allowed axis before relaxing background overlap. Only
+	// the final pass can supply a rejection reason or blocking refs.
+	passes := []*refEvidence{f}
+	if len(f.soft) != 0 && f.soft[0].rect != f.base {
 		strict := *f
-		strict.background = nil
-		if plan, _ := planScrollAxes(projection, f.target, clipped, direction, amount, "ref", scrollModeDirect, &strict, old, false); plan != nil {
-			return plan, scrollAxesFailure{}
+		strict.masks = append(f.masks[:len(f.masks):len(f.masks)], f.soft...)
+		passes = []*refEvidence{&strict, f}
+	}
+	var failure scrollAxesFailure
+	for _, minimum := range []bool{false, true} {
+		if minimum && !direct {
+			break
+		}
+		for _, pass := range passes {
+			if f.view.planningCancelled() {
+				return nil, scrollAxesFailure{reason: staticReasonTrajectoryBlocked}
+			}
+			plan, fail := planScrollAxes(projection, f.target, clipped, direction, amount, selector, mode, pass, old, minimum)
+			if plan == nil && direct {
+				if extra := pass.extraAxes(vertical, old); len(extra) > 0 {
+					var more scrollAxesFailure
+					plan, more = planScrollAxes(projection, f.target, clipped, direction, amount, selector, mode, pass, extra, minimum)
+					fail.blockingRefs = append(fail.blockingRefs, more.blockingRefs...)
+					fail.blockingScrollNodes = append(fail.blockingScrollNodes, more.blockingScrollNodes...)
+					if more.reason == staticReasonInsufficientTravel {
+						fail.reason = more.reason
+					}
+				}
+			}
+			if plan != nil {
+				plan.directRef, plan.guardRef = direct, guard
+				return plan, scrollAxesFailure{}
+			}
+			failure = fail
 		}
 	}
-	plan, failure := planScrollAxes(projection, f.target, clipped, direction, amount, "ref", scrollModeDirect, f, old, false)
-	if plan != nil {
-		return plan, failure
-	}
-	axes := append(old, f.extraAxes(vertical, old)...)
-	if len(axes) > len(old) {
-		plan, failure = planScrollAxes(projection, f.target, clipped, direction, amount, "ref", scrollModeDirect, f, axes[len(old):], false)
-		if plan != nil {
-			return plan, failure
-		}
-	}
-	return planScrollAxes(projection, f.target, clipped, direction, amount, "ref", scrollModeDirect, f, axes, true)
+	return nil, failure
 }
 
 func (f *refEvidence) supportsPrior(space *scrollScopeSpace, start, end scrollPoint, amount string) bool {
@@ -166,20 +245,6 @@ func (f *refEvidence) supportsPrior(space *scrollScopeSpace, start, end scrollPo
 	return false
 }
 
-// A delegated container inherits exclusions, never the extra lines, reduced
-// travel or background exemptions of a directly selected container.
-func planGuardedDelegate(p *Projection, v *tapPublicView, n *protocol.Node, index int, clipped device.Rect, op *protocol.Operation, mode string) (*scrollPlan, scrollAxesFailure) {
-	facts := refFacts(v, n, true)
-	if facts == nil || facts.denied {
-		return nil, scrollAxesFailure{reason: staticReasonTrajectoryBlocked}
-	}
-	facts.background = nil
-	vertical, _ := scrollDirectionVertical(op.Direction)
-	axes := scrollOrthogonalCoords(clipped, facts.base, vertical)
-	plan, failure := planScrollAxes(p, index, clipped, op.Direction, op.Amount, "ref", mode, facts, axes, false)
-	if plan != nil {
-		plan.directRef = false
-		plan.guardRef = true
-	}
-	return plan, failure
+func planStandardScroll(p *Projection, v *tapPublicView, n *protocol.Node, direction, amount, selector, mode string, guard bool) (*scrollPlan, scrollAxesFailure) {
+	return planScrollRoute(p, scrollRouteFacts(v, n, false, guard), direction, amount, selector, mode, false, guard)
 }

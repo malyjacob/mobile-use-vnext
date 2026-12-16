@@ -25,6 +25,11 @@
         android:allowBackup="false"
         android:debuggable="true">
         <activity android:name=".RefIntentActivity" android:exported="true" />
+        <activity
+            android:name=".LayerActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="stateAlwaysHidden|adjustNothing" />
         <activity android:name=".ProbeActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

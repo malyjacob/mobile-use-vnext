@@ -102,9 +102,7 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 	staticErr := e.staticActCheckLocked(agent, req.Reference, &operation, time.Now())
 	staticObs := e.observations[req.Reference]
 	var local observationState
-	directRequest := operation.Type == "tap" && operation.Target != nil && operation.Target.UseRef ||
-		operation.Type == "scroll" && operation.Container != nil && operation.Container.UseRef
-	if staticErr == nil && directRequest {
+	if staticErr == nil {
 		local = *staticObs
 	}
 	e.mu.Unlock()
@@ -114,19 +112,15 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 	var submit *textSubmitPlan
 	var gesture *gesturePlan
 	if staticErr == nil {
+		local.planningStopped = func() bool { return ctx != nil && ctx.Err() != nil }
 		switch operation.Type {
 		case gestureKindDoubleTap, gestureKindPinch:
-			gesture, staticErr = planStaticGesture(staticObs, &operation)
+			gesture, staticErr = planStaticGesture(&local, &operation)
 		default:
-			planningObs := staticObs
-			if directRequest {
-				local.planningStopped = func() bool { return ctx != nil && ctx.Err() != nil }
-				planningObs = &local
-			}
-			point, scroll, tap, submit, staticErr = staticActContentCheckWithTap(planningObs, &operation)
-			if directRequest && local.planningStopped() {
-				staticErr = stoppedActRevalidation()
-			}
+			point, scroll, tap, submit, staticErr = staticActContentCheckWithTap(&local, &operation)
+		}
+		if local.planningStopped() {
+			staticErr = stoppedActRevalidation()
 		}
 	}
 	if staticErr != nil {
@@ -917,6 +911,10 @@ func (e *Engine) revalidateActTarget(work *workState, obs *observationState,
 			capture, obs, point, operation); apiErr != nil {
 			return capture, nil, 0, apiErr
 		}
+		if operation.Type == "text" && point.freshEditor > 0 {
+			return capture, &tapFrame{capture: capture, raw: &capture.Nodes[point.freshEditor-1],
+				x: point.x, y: point.y}, 0, nil
+		}
 	}
 	if operation.Target == nil || !operation.Target.UseRef {
 		return capture, nil, 0, nil
@@ -1252,6 +1250,8 @@ func (e *Engine) revalidateBubbleTapFrame(ctx context.Context,
 		view: view, capture: fresh, topology: topology,
 		target: ancestorPublic, targetRaw: matchAncestor.raw, targetIndex: ancestorIndex,
 	}
+	view.stopped = stop
+	view.topology, view.sourceValidated = topology, true
 	scope, apiErr := collectTapScope(ancestorInput)
 	if stop() {
 		return nil, stoppedActRevalidation()
@@ -1262,12 +1262,18 @@ func (e *Engine) revalidateBubbleTapFrame(ctx context.Context,
 		}
 		return nil, tapTargetChangedReason(targetChangedReasonScopeBlocked)
 	}
-	x, y, strategy, carrier, ok := chooseBubbleTapPoint(scope, view, ancestorPublic, childPublic)
+	if !scope.bindTouch(view, false) {
+		return nil, stoppedActRevalidation()
+	}
+	x, y, strategy, carrier, ok := revalidateBubblePoint(scope, view, childPublic, plan)
+	if stop() {
+		return nil, stoppedActRevalidation()
+	}
 	if !ok {
 		return nil, tapTargetChangedReason(targetChangedReasonScopeBlocked)
 	}
 	if matchAncestor.tier >= 4 &&
-		!tapFrameTier4OcclusionProven(view, ancestorPublic, x, y) {
+		!scope.tier4Proven(view, x, y) {
 		return nil, tapTargetChangedReason(targetChangedReasonScopeBlocked)
 	}
 	frame := &tapFrame{
@@ -1390,6 +1396,8 @@ func (e *Engine) revalidateCoextensiveChildFrame(ctx context.Context,
 		view: view, capture: fresh, topology: topology,
 		target: freshParent, targetRaw: matchParent.raw, targetIndex: parentIndex,
 	}
+	view.stopped = stop
+	view.topology, view.sourceValidated = topology, true
 	parentScope, apiErr := collectTapScope(parentInput)
 	if stop() {
 		return nil, stoppedActRevalidation()
@@ -1419,13 +1427,11 @@ func (e *Engine) revalidateCoextensiveChildFrame(ctx context.Context,
 		}
 		return nil, tapTargetChangedReason(targetChangedReasonScopeBlocked)
 	}
-	if plan.directRef {
-		view.stopped = stop
-		if !bindDirectTap(parentScope, view) {
-			return nil, tapTargetChangedReason(targetChangedReasonScopeBlocked)
+	if !parentScope.bindTouch(view, plan.directRef) || !delegateScope.bindDelegate(view, parentScope) {
+		if stop() {
+			return nil, stoppedActRevalidation()
 		}
-		delegateScope.base = delegateScope.base.Intersect(parentScope.base)
-		delegateScope.blocked = append(delegateScope.blocked, parentScope.facts.masks...)
+		return nil, tapTargetChangedReason(targetChangedReasonScopeBlocked)
 	}
 	frame, apiErr := e.resolveDirectTapScopeFrame(ctx, revoked, obs, fresh, topology, view,
 		plan, matchDelegate, freshDelegate, delegateIndex, delegateInput,
@@ -1434,12 +1440,15 @@ func (e *Engine) revalidateCoextensiveChildFrame(ctx context.Context,
 		return nil, apiErr
 	}
 	if (plan.delegateResidual || len(topLevelTapScopeBlockers(parentScope, freshParent)) > 1) &&
-		len(externalInteractiveOwnersAt(view, freshDelegate, frame.x, frame.y)) != 0 {
+		len(delegateScope.externalOwners(view, frame.x, frame.y)) != 0 {
 		return nil, tapTargetChangedReason(targetChangedReasonScopeBlocked)
 	}
 	if matchParent.tier >= 4 &&
-		!tapFrameTier4OcclusionProven(view, freshDelegate, frame.x, frame.y) {
+		!delegateScope.tier4Proven(view, frame.x, frame.y) {
 		return nil, tapTargetChangedReason(targetChangedReasonScopeBlocked)
+	}
+	if stop() {
+		return nil, stoppedActRevalidation()
 	}
 	return frame, apiErr
 }
@@ -1571,6 +1580,8 @@ func (e *Engine) revalidateColocatedTapFrame(ctx context.Context,
 		view: view, capture: fresh, topology: topology,
 		target: freshColocated, targetRaw: matchColocated.raw, targetIndex: colocatedIndex,
 	}
+	view.stopped = stop
+	view.topology, view.sourceValidated = topology, true
 	colocatedScope, apiErr := collectTapScope(colocatedInput)
 	if stop() {
 		return nil, stoppedActRevalidation()
@@ -1580,6 +1591,9 @@ func (e *Engine) revalidateColocatedTapFrame(ctx context.Context,
 			return nil, apiErr
 		}
 		return nil, tapTargetChangedReason(targetChangedReasonScopeBlocked)
+	}
+	if !colocatedScope.bindTouch(view, false) {
+		return nil, stoppedActRevalidation()
 	}
 	fixedPointOK := false
 	var fixedPointCarrier *tapCarrier
@@ -1601,12 +1615,15 @@ func (e *Engine) revalidateColocatedTapFrame(ctx context.Context,
 		if stop() {
 			return nil, stoppedActRevalidation()
 		}
-		if plan.residual && len(externalInteractiveOwnersAt(view, freshColocated, plan.x, plan.y)) != 0 {
+		if plan.residual && len(colocatedScope.externalOwners(view, plan.x, plan.y)) != 0 {
 			return nil, tapTargetChangedReason(targetChangedReasonScopeBlocked)
 		}
 		if (matchColocated.tier >= 4 || matchChild.tier >= 4) &&
-			!tapFrameTier4OcclusionProven(view, freshColocated, plan.x, plan.y) {
+			!colocatedScope.tier4Proven(view, plan.x, plan.y) {
 			return nil, tapTargetChangedReason(targetChangedReasonScopeBlocked)
+		}
+		if stop() {
+			return nil, stoppedActRevalidation()
 		}
 		return &tapFrame{
 			capture: fresh, raw: matchColocated.raw, x: plan.x, y: plan.y,
@@ -1624,8 +1641,11 @@ func (e *Engine) revalidateColocatedTapFrame(ctx context.Context,
 		return nil, tapTargetChangedReason(targetChangedReasonScopeBlocked)
 	}
 	if (matchColocated.tier >= 4 || matchChild.tier >= 4) &&
-		!tapFrameTier4OcclusionProven(view, freshColocated, x, y) {
+		!colocatedScope.tier4Proven(view, x, y) {
 		return nil, tapTargetChangedReason(targetChangedReasonScopeBlocked)
+	}
+	if stop() {
+		return nil, stoppedActRevalidation()
 	}
 	return &tapFrame{
 		capture: fresh, raw: matchColocated.raw, x: x, y: y,
@@ -1766,6 +1786,8 @@ func (e *Engine) revalidateTapTargetFrameWith(ctx context.Context,
 		view: view, capture: fresh, topology: topology,
 		target: targetPublic, targetRaw: targetRaw, targetIndex: targetIndex,
 	}
+	view.stopped = stop
+	view.topology, view.sourceValidated = topology, true
 	scope, apiErr := collectTapScope(input)
 	if stop() {
 		return nil, stoppedActRevalidation()
@@ -1780,15 +1802,6 @@ func (e *Engine) revalidateTapTargetFrameWith(ctx context.Context,
 		plan, match, targetPublic, targetIndex, input, scope, opts)
 }
 
-// directFrameOcclusionProven guards the direct and coextensive landing points
-// resolved by resolveDirectTapScopeFrame. A Tier 4 or higher execution match
-// can accept rebuilt ancestry or vertical translation, so the whole-tree proof
-// must rule out external interactive owners and hits outside the target subtree.
-func directFrameOcclusionProven(match actMatch, view *tapPublicView,
-	target *protocol.Node, x, y int) bool {
-	return match.tier < 4 || tapFrameTier4OcclusionProven(view, target, x, y)
-}
-
 func (e *Engine) resolveDirectTapScopeFrame(ctx context.Context,
 	revoked func() bool, obs *observationState, fresh *device.Capture,
 	topology *tapRawTopology, view *tapPublicView, plan *tapPlan,
@@ -1798,15 +1811,16 @@ func (e *Engine) resolveDirectTapScopeFrame(ctx context.Context,
 		return ctx == nil || ctx.Err() != nil || (revoked != nil && revoked())
 	}
 	targetRaw := match.raw
-	if plan.directRef && plan.delegateRaw == nil {
-		view.stopped = stop
-		if !bindDirectTap(scope, view) {
-			return nil, tapTargetChangedReason(targetChangedReasonScopeBlocked)
+	view.stopped = stop
+	if plan.delegateRaw == nil && !scope.bindTouch(view, plan.directRef) {
+		if stop() {
+			return nil, stoppedActRevalidation()
 		}
+		return nil, tapHierarchyError()
 	}
 	occlusionOK := func(x, y int) bool {
-		return directFrameOcclusionProven(match, view, targetPublic, x, y) ||
-			scope.facts != nil && provesGuidancePointPassive(view, targetPublic, scope, x, y)
+		return match.tier < 4 || scope.tier4Proven(view, x, y) ||
+			scope.direct && provesGuidancePointPassive(view, targetPublic, scope, x, y)
 	}
 	originalPointCarrier, originalPointOK := revalidatedPointOwner(view, scope, plan.x, plan.y)
 
@@ -1842,64 +1856,32 @@ func (e *Engine) resolveDirectTapScopeFrame(ctx context.Context,
 		return nil, stoppedActRevalidation()
 	}
 
-	if originalPointOK &&
-		(plan.carrierRaw == nil || fixedCarrier != nil || match.independentContent || match.independentSubtree) {
+	allowUnbound := plan.carrierRaw == nil || match.independentContent || match.independentSubtree
+	point := tapCandidate{x: plan.x, y: plan.y, carrier: originalPointCarrier,
+		strategy: inputPlanStrategyForPoint(scope, originalPointCarrier)}
+	if !originalPointOK || (!allowUnbound && fixedCarrier == nil) {
+		var found bool
+		point, found = reselectTapPoint(scope, input, fixedCarrier, allowUnbound)
 		if stop() {
 			return nil, stoppedActRevalidation()
 		}
-		if (plan.residual && len(externalInteractiveOwnersAt(view, targetPublic, plan.x, plan.y)) != 0) ||
-			!occlusionOK(plan.x, plan.y) {
+		if !found {
 			return nil, tapTargetChangedReason(targetChangedReasonScopeBlocked)
 		}
-		return &tapFrame{
-			capture: fresh, raw: targetRaw, x: plan.x, y: plan.y,
-			carrier: carrierRaw(originalPointCarrier), tier: match.tier,
-			strategy: inputPlanStrategyForPoint(scope, originalPointCarrier),
-		}, nil
 	}
-
-	if fixedCarrier != nil {
-		if x, y, strategy, ok := fixedCarrierSafePoint(
-			scope, targetRaw, fixedCarrier); ok {
-			if stop() {
-				return nil, stoppedActRevalidation()
-			}
-			if (plan.residual && x == plan.x && y == plan.y &&
-				len(externalInteractiveOwnersAt(view, targetPublic, x, y)) != 0) ||
-				!occlusionOK(x, y) {
-				return nil, tapTargetChangedReason(targetChangedReasonScopeBlocked)
-			}
-			return &tapFrame{
-				capture: fresh, raw: targetRaw, x: x, y: y,
-				carrier: fixedCarrier.raw, tier: match.tier, strategy: strategy,
-			}, nil
-		}
-	}
-
-	if plan.carrierRaw != nil && !(match.independentContent || match.independentSubtree) {
-		return nil, tapTargetChangedReason(targetChangedReasonScopeBlocked)
-	}
-	unbound, apiErr := chooseUnboundTapPlan(
-		scope, input, targetPublic, protocol.Action(plan.action), plan.x, plan.y)
+	residual := point.strategy == tapModeResidualPatch ||
+		plan.residual && point.x == plan.x && point.y == plan.y
+	safe := (!residual || len(scope.externalOwners(view, point.x, point.y)) == 0) &&
+		occlusionOK(point.x, point.y)
 	if stop() {
 		return nil, stoppedActRevalidation()
 	}
-	if apiErr != nil || unbound == nil || unbound.strategy == tapModeRejected {
+	if !safe {
 		return nil, tapTargetChangedReason(targetChangedReasonScopeBlocked)
-	}
-	if !(provesSubtreeTapPoint(scope, unbound.x, unbound.y) ||
-		provesGuidancePointPassive(view, targetPublic, scope, unbound.x, unbound.y)) {
-		return nil, tapTargetChangedReason(targetChangedReasonScopeBlocked)
-	}
-	if !occlusionOK(unbound.x, unbound.y) {
-		return nil, tapTargetChangedReason(targetChangedReasonScopeBlocked)
-	}
-	if stop() {
-		return nil, stoppedActRevalidation()
 	}
 	return &tapFrame{
-		capture: fresh, raw: targetRaw, x: unbound.x, y: unbound.y,
-		carrier: unbound.carrierRaw, tier: match.tier, strategy: unbound.strategy,
+		capture: fresh, raw: targetRaw, x: point.x, y: point.y,
+		carrier: carrierRaw(point.carrier), tier: match.tier, strategy: point.strategy,
 	}, nil
 }
 
@@ -1928,15 +1910,20 @@ func (e *Engine) resolveDirectTapScopeFrame(ctx context.Context,
 func (e *Engine) provePointTarget(ctx context.Context, revoked func() bool,
 	workProjector Projector, fresh *device.Capture, obs *observationState,
 	point *pointCheck, operation *protocol.Operation) *protocol.APIError {
-	if point == nil || obs == nil || obs.Projection == nil || obs.Projection.Capture == nil {
+	if point == nil || operation == nil || obs == nil || obs.Projection == nil || obs.Projection.Capture == nil {
 		return targetChangedAtPoint()
 	}
 	started := time.Now()
 	finish := func(apiErr *protocol.APIError) *protocol.APIError {
 		point.took += time.Since(started)
+		if ctx.Err() != nil || revoked != nil && revoked() {
+			return stoppedActRevalidation()
+		}
 		return apiErr
 	}
-	if _, apiErr := validateTapRawTopology(fresh); apiErr != nil {
+	point.freshEditor = 0
+	topo, apiErr := validateTapRawTopology(fresh)
+	if apiErr != nil {
 		return finish(apiErr)
 	}
 	observedIndices := point.indices
@@ -1954,16 +1941,32 @@ func (e *Engine) provePointTarget(ctx context.Context, revoked func() bool,
 	if projector == nil {
 		return finish(protocol.NewError(503, protocol.CodeHierarchyFailed, "公开树构造失败"))
 	}
-	options := defaultActMatchOptions()
-	if operation != nil {
-		options = actMatchOptionsForOperation(operation.Type)
-	}
+	options := actMatchOptionsForOperation(operation.Type)
 	projection, err := projector.Preview(fresh)
 	if err != nil || projection == nil || projection.Tree == nil ||
 		projection.Tree.Root == nil || projection.Source == nil {
 		return finish(protocol.NewError(503, protocol.CodeHierarchyFailed, "公开树构造失败"))
 	}
-	freshNodes := resolvePointSet(projection.Tree.Root, point.x, point.y)
+	view, viewErr := buildTapPublicView(projection.Tree, fresh, projection.Source)
+	if viewErr != nil {
+		return finish(pointFallbackViewError(viewErr))
+	}
+	view.stopped = func() bool { return ctx.Err() != nil || revoked != nil && revoked() }
+	frame, apiErr := resolvePointFrame(view, topo, point.x, point.y, operation)
+	if apiErr != nil {
+		return finish(apiErr)
+	}
+	freshNodes := frame.hits
+	if frame.blocked || len(freshNodes) > maxPointHitSet {
+		return finish(targetChangedAtPoint())
+	}
+	proof := newPointProof(ctx, revoked, obs.Projection.Capture, fresh,
+		fresh.Display.Bounds(), options)
+	proof.freshFrame = frame
+	if apiErr := proof.proveForeground(point.foreground, frame.pointForeground,
+		point.x, point.y, operation.Type == "swipe"); apiErr != nil {
+		return finish(apiErr)
+	}
 	if len(freshNodes) != len(observedIndices) {
 		if emptyPoint {
 			// A blank observed point never gains an owner fallback: an
@@ -1975,9 +1978,7 @@ func (e *Engine) provePointTarget(ctx context.Context, revoked func() bool,
 		// its original point when that point still names one and the same
 		// interactive owner on both frames; nothing else is relaxed and the
 		// coordinates never move.
-		ownerProof := newPointProof(ctx, revoked, obs.Projection.Capture, fresh,
-			fresh.Display.Bounds(), options)
-		return finish(ownerProof.provePointOwnerFallback(obs, projection,
+		return finish(proof.provePointOwnerFallback(obs, projection,
 			freshNodes, point.x, point.y, operation))
 	}
 	if emptyPoint {
@@ -2002,21 +2003,19 @@ func (e *Engine) provePointTarget(ctx context.Context, revoked func() bool,
 		seen[index] = struct{}{}
 		freshIndices = append(freshIndices, index)
 	}
-	proof := newPointProof(ctx, revoked, obs.Projection.Capture, fresh,
-		fresh.Display.Bounds(), options)
-	if operation != nil && operation.Type == "swipe" {
+	if operation.Type == "swipe" {
 		return finish(proof.proveSwipeSet(observedIndices, freshIndices, point.x, point.y))
 	}
-	view, viewErr := buildTapPublicView(projection.Tree, fresh, projection.Source)
-	if viewErr != nil {
-		if viewErr.Code == protocol.CodeHierarchyFailed {
-			return finish(viewErr)
-		}
-		return finish(targetChangedAtPoint())
-	}
-	apiErr := proof.proveTargetSet(observedIndices, freshIndices, point.x, point.y,
+	apiErr = proof.proveTargetSet(observedIndices, freshIndices, point.x, point.y,
 		view, freshNodes, operation)
 	if apiErr == nil {
+		if operation.Type == "text" && (point.foreground.filtered || frame.filtered) {
+			if !sameTextTaskContext(proof.original.Foreground, fresh.Foreground) ||
+				!freshTextTargetSafe(&fresh.Nodes[frame.anchor]) {
+				return finish(targetChangedAtPoint())
+			}
+			point.freshEditor = frame.anchor + 1
+		}
 		return finish(nil)
 	}
 	if apiErr.Code != protocol.CodeTargetChanged ||
@@ -2212,7 +2211,11 @@ func (e *Engine) dispatchText(work *workState, op *operationState, session *sess
 		}
 	} else {
 		tapX, tapY := operation.Target.X, operation.Target.Y
-		bound, apiErr = e.focusTextPoint(work, op, session, fresh, tapX, tapY)
+		var editor *device.RawNode
+		if frame != nil {
+			editor = frame.raw
+		}
+		bound, apiErr = e.focusTextPoint(work, op, session, fresh, editor, tapX, tapY)
 		if apiErr != nil {
 			return apiErr.Outcome, nil, apiErr
 		}
@@ -2322,8 +2325,8 @@ func (e *Engine) focusTextRef(work *workState, op *operationState, session *sess
 
 // focusTextPoint requires a unique safe focused field covering the authorized point.
 func (e *Engine) focusTextPoint(work *workState, op *operationState, session *sessionState,
-	fresh *device.Capture, tapX, tapY int) (textBinding, *protocol.APIError) {
-	return e.focusTextWithRecheck(work, op, session, fresh, tapX, tapY, false,
+	fresh *device.Capture, editor *device.RawNode, tapX, tapY int) (textBinding, *protocol.APIError) {
+	return e.focusTextWithPointGuard(work, op, session, fresh, tapX, tapY, false, editor,
 		func(afterTap *device.Capture) (textBinding, bool) {
 			raw, ok := bindFocusedTextAtPoint(afterTap, nil, tapX, tapY)
 			return textBinding{raw: raw, mode: textPoint, capture: afterTap}, ok
@@ -2332,6 +2335,12 @@ func (e *Engine) focusTextPoint(work *workState, op *operationState, session *se
 
 func (e *Engine) focusTextWithRecheck(work *workState, op *operationState, session *sessionState,
 	fresh *device.Capture, tapX, tapY int, isRef bool,
+	bind func(*device.Capture) (textBinding, bool)) (bound textBinding, apiErr *protocol.APIError) {
+	return e.focusTextWithPointGuard(work, op, session, fresh, tapX, tapY, isRef, nil, bind)
+}
+
+func (e *Engine) focusTextWithPointGuard(work *workState, op *operationState, session *sessionState,
+	fresh *device.Capture, tapX, tapY int, isRef bool, editor *device.RawNode,
 	bind func(*device.Capture) (textBinding, bool)) (bound textBinding, apiErr *protocol.APIError) {
 	if !e.setTextStage(work, op, textStageFocus) {
 		return textBinding{}, e.focusTextStopped(op)
@@ -2371,7 +2380,7 @@ func (e *Engine) focusTextWithRecheck(work *workState, op *operationState, sessi
 			!e.textSubmitDisplayCurrent(work, session.Display) {
 			break
 		}
-		if isRef {
+		if isRef || editor != nil {
 			if !sameTextTaskContext(fresh.Foreground, afterTap.Foreground) {
 				break
 			}
@@ -2382,8 +2391,15 @@ func (e *Engine) focusTextWithRecheck(work *workState, op *operationState, sessi
 			break
 		}
 		binding, ok := bind(&afterTap)
+		// Poll only while the original focus binder is unresolved. Once it
+		// identifies a field, an identity mismatch is final on this same read.
+		mismatch := ok && editor != nil && !samePointEditor(work.Ctx,
+			func() bool { return e.workRevoked(work) }, fresh, &afterTap, editor, binding.raw, tapX, tapY)
 		if e.workRevoked(work) || work.Ctx.Err() != nil {
 			return textBinding{}, e.focusTextStopped(op)
+		}
+		if mismatch {
+			break
 		}
 		if ok {
 			return binding, nil

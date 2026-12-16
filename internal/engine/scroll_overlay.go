@@ -21,6 +21,7 @@ type scrollOverlayNode struct {
 // scrollOverlayContext belongs to one static rejection. The validated view
 // already provides public parents, depth and preorder, including Tree.Root.
 type scrollOverlayContext struct {
+	order       *touchLayers
 	projection  *Projection
 	view        *tapPublicView
 	screen      device.Rect
@@ -34,9 +35,15 @@ func newScrollOverlayContext(obs *observationState, view *tapPublicView) *scroll
 		projection: obs.Projection, view: view,
 		screen: screenRectFromDisplay(obs.Screen), nodes: make([]scrollOverlayNode, len(view.nodes)),
 	}
-	windows := scrollOverlayRawWindows(view.capture)
+	windows := scrollOverlayRawWindows(view.capture, view.stopped)
+	if topo, ok := ensureTapViewTopology(obs, view); ok {
+		ctx.order = newTouchLayers(view.capture, topo, view)
+	}
 	ctx.multiWindow = windows != nil
 	for order, node := range view.nodes {
+		if order%64 == 0 && view.planningCancelled() {
+			return ctx
+		}
 		info, entry := view.info[node], &ctx.nodes[order]
 		entry.rect, _ = publicNodeClippedRect(node, ctx.screen)
 		entry.subtreeEnd = order + 1
@@ -56,10 +63,16 @@ func newScrollOverlayContext(obs *observationState, view *tapPublicView) *scroll
 			}
 		}
 		for childIndex, child := range node.Children {
+			if childIndex%64 == 0 && view.planningCancelled() {
+				return ctx
+			}
 			ctx.nodes[view.info[child].order].childIndex = childIndex
 		}
 	}
 	for order := len(view.nodes) - 1; order >= 0; order-- {
+		if order%64 == 0 && view.planningCancelled() {
+			return ctx
+		}
 		node := view.nodes[order]
 		info, entry := view.info[node], &ctx.nodes[order]
 		if info.parent != nil {
@@ -79,7 +92,7 @@ func newScrollOverlayContext(obs *observationState, view *tapPublicView) *scroll
 
 // Raw membership survives public projection dropping window wrappers. Window
 // IDs are used only for equality: the capture's root order is a HashSet order.
-func scrollOverlayRawWindows(capture *device.Capture) []int {
+func scrollOverlayRawWindows(capture *device.Capture, stopped func() bool) []int {
 	if capture == nil || capture.Root < 0 || capture.Root >= len(capture.Nodes) {
 		return nil
 	}
@@ -89,9 +102,14 @@ func scrollOverlayRawWindows(capture *device.Capture) []int {
 	}
 	windows := make([]int, len(capture.Nodes))
 	stack := make([]int, 0, len(root.Children))
+	visited := 0
 	for index, window := range root.Children {
 		stack = append(stack, window)
 		for len(stack) > 0 {
+			if visited%64 == 0 && stopped != nil && stopped() {
+				return nil
+			}
+			visited++
 			raw := stack[len(stack)-1]
 			stack = stack[:len(stack)-1]
 			if raw < 0 || raw >= len(windows) || raw == capture.Root || windows[raw] != 0 {
@@ -259,6 +277,9 @@ func rectUnionArea64(rects []device.Rect) int64 {
 func isScrollCandidateOverlayOccluded(ctx *scrollOverlayContext, want, cand *protocol.Node,
 	direction, amount string) bool {
 	candInfo, wantInfo := ctx.view.info[cand], ctx.view.info[want]
+	if ctx.view.planningCancelled() {
+		return true
+	}
 	if candInfo == nil {
 		return false
 	}
@@ -272,9 +293,13 @@ func isScrollCandidateOverlayOccluded(ctx *scrollOverlayContext, want, cand *pro
 
 	var maskRects []device.Rect
 	wantDepth := ctx.commonAncestorDepth(want, cand)
-	for _, scrim := range ctx.scrims {
+	for i, scrim := range ctx.scrims {
+		if i%64 == 0 && ctx.view.planningCancelled() {
+			return true
+		}
 		rect := ctx.nodes[scrim.order].rect
 		if ctx.contains(scrim, candInfo) || ctx.contains(candInfo, scrim) ||
+			ctx.behindCandidate(candInfo, scrim) ||
 			!rectOverlapAtLeast(candidate.rect, rect, scrollOverlayMinPercent) {
 			continue
 		}
@@ -285,8 +310,16 @@ func isScrollCandidateOverlayOccluded(ctx *scrollOverlayContext, want, cand *pro
 
 	for branch := candInfo; branch.parent != nil; branch = ctx.view.info[branch.parent] {
 		childIndex := ctx.nodes[branch.order].childIndex
-		for _, sibling := range branch.parent.Children[childIndex+1:] {
-			if ctx.collectLaterOverlay(sibling, wantInfo, candidate, &maskRects) {
+		for i, sibling := range branch.parent.Children {
+			if i%64 == 0 && ctx.view.planningCancelled() {
+				return true
+			}
+			// Retain the old later-sibling guard when order is unknown.
+			// An earlier sibling needs affirmative foreground evidence.
+			if i == childIndex || i < childIndex && !ctx.behindCandidate(ctx.view.info[sibling], candInfo) {
+				continue
+			}
+			if ctx.collectScrollOverlay(sibling, wantInfo, candInfo, &maskRects) {
 				return true
 			}
 		}
@@ -307,18 +340,29 @@ func isScrollCandidateOverlayOccluded(ctx *scrollOverlayContext, want, cand *pro
 	return ctx.masksBlockScrollAxes(cand, candidate.rect, maskRects, direction, amount)
 }
 
-func (ctx *scrollOverlayContext) collectLaterOverlay(node *protocol.Node, want *tapPublicInfo,
-	candidate *scrollOverlayNode, maskRects *[]device.Rect) bool {
+func (ctx *scrollOverlayContext) behindCandidate(cand, other *tapPublicInfo) bool {
+	return cand.hasSource && other.hasSource && ctx.order.above(cand.rawIndex, other.rawIndex)
+}
+
+func (ctx *scrollOverlayContext) collectScrollOverlay(node *protocol.Node, want, cand *tapPublicInfo,
+	maskRects *[]device.Rect) bool {
+	candidate := &ctx.nodes[cand.order]
 	info := ctx.view.info[node]
+	if info.order%64 == 0 && ctx.view.planningCancelled() {
+		return true
+	}
 	entry := &ctx.nodes[info.order]
 	if (ctx.multiWindow && entry.winID != candidate.winID) || entry.rect.Empty() || !entry.hasInteractive {
 		return false
 	}
-	if !entry.solidKnown {
+	// A background panel cannot hide a foreground candidate. Examine its
+	// children independently in case their order cannot be established.
+	behind := ctx.behindCandidate(cand, info)
+	if !behind && !entry.solidKnown {
 		entry.solid = isSolidOverlayPanel(node, entry.rect, ctx.screen)
 		entry.solidKnown = true
 	}
-	if entry.solid {
+	if !behind && entry.solid {
 		if ctx.contains(info, want) && rectOverlapAtLeast(candidate.rect, entry.rect, scrollOverlayMinPercent) {
 			return true
 		}
@@ -328,7 +372,7 @@ func (ctx *scrollOverlayContext) collectLaterOverlay(node *protocol.Node, want *
 		return false
 	}
 	for _, child := range node.Children {
-		if ctx.collectLaterOverlay(child, want, candidate, maskRects) {
+		if ctx.collectScrollOverlay(child, want, cand, maskRects) {
 			return true
 		}
 	}
@@ -373,8 +417,9 @@ func (ctx *scrollOverlayContext) masksBlockScrollAxes(cand *protocol.Node, candR
 	}
 
 	proofAllowed := false
+	facts := scrollRouteFacts(ctx.view, cand, false, false)
 	for axis, coord := range coords {
-		space, valid := scrollSafeSpansAt(ctx.projection, index, clipped, direction, coord)
+		space, valid := scrollSpansWithFacts(ctx.projection, index, clipped, direction, coord, facts)
 		if !valid || !scrollOverlaySpansAllowTravel(space.spans, amount) {
 			continue
 		}

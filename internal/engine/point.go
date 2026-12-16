@@ -22,16 +22,16 @@ const (
 	pointNone      pointState = "none"
 )
 
-// pointCheck is the immutable result of resolving a coordinate target in the
-// observation the caller actually read. It is computed before claim and carries
-// only the point, its resolution state, the resolved raw source indices, mode
-// and the pure-CPU cost of the proof; it never carries a ref or tree content.
+// pointCheck keeps the original indices immutable across attempts. Only the
+// timing and the attempt-local editor index are updated during revalidation.
 type pointCheck struct {
-	x, y    int
-	state   pointState
-	index   int
-	indices []int
-	mode    string
+	x, y        int
+	state       pointState
+	index       int
+	indices     []int
+	mode        string
+	foreground  pointForeground
+	freshEditor int // one-based, zero for ordinary coordinate focus
 	// empty distinguishes a genuinely empty deepest hit set from an oversized
 	// set that stays in the foreground-only fallback. An empty set is re-proved
 	// as still empty on the fresh frame, so a point that was blank cannot later
@@ -128,11 +128,31 @@ func resolveObservedPoint(obs *observationState, operation *protocol.Operation) 
 	if apiErr != nil {
 		return nil, apiErr
 	}
-	if _, apiErr := validateTapRawTopology(obs.Projection.Capture); apiErr != nil {
+	topo, apiErr := validateTapRawTopology(obs.Projection.Capture)
+	if apiErr != nil {
 		return nil, apiErr
 	}
-	hits := resolvePointSet(obs.Projection.Tree.Root, x, y)
-	check := &pointCheck{x: x, y: y, state: pointNone, index: -1}
+	frame, apiErr := resolvePointFrame(view, topo, x, y, operation)
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	hits := frame.hits
+	check := &pointCheck{x: x, y: y, state: pointNone, index: -1, foreground: frame.pointForeground}
+	if frame.blocked {
+		check.state = pointAmbiguous
+		check.took = time.Since(started)
+		var candidates []*protocol.Node
+		for i, index := range frame.branches {
+			if i%64 == 0 && view.planningCancelled() {
+				return nil, stoppedActRevalidation()
+			}
+			candidates = append(candidates, view.byRaw[index])
+		}
+		return check, newAmbiguousPointError(obs, view, operation, candidates)
+	}
+	if frame.filtered {
+		check.mode = pointModeDisambiguated
+	}
 	switch len(hits) {
 	case 0:
 		check.empty = true
@@ -403,15 +423,16 @@ func maxBipartiteMatching(edges [][]bool) int {
 // the observed and fresh captures, the screen, the STOP gate and the bounded
 // budget; nothing here is published.
 type pointProof struct {
-	ctx      context.Context
-	revoked  func() bool
-	original *device.Capture
-	fresh    *device.Capture
-	screen   device.Rect
-	options  actMatchOptions
-	budget   *matchBudget
-	counts   *resourceCounts
-	counted  bool
+	freshFrame *pointHitFrame
+	ctx        context.Context
+	revoked    func() bool
+	original   *device.Capture
+	fresh      *device.Capture
+	screen     device.Rect
+	options    actMatchOptions
+	budget     *matchBudget
+	counts     *resourceCounts
+	counted    bool
 }
 
 func newPointProof(ctx context.Context, revoked func() bool,
@@ -668,7 +689,7 @@ func (proof *pointProof) proveTargetSet(observedIndices, freshIndices []int,
 // the point. Two owners, a hit outside the owner subtree and a foreign overlay
 // never pass. It is the shared rule of both frames of the owner fallback.
 func pointFallbackOwner(view *tapPublicView, hits []*protocol.Node,
-	x, y int, operation *protocol.Operation) (*protocol.Node, bool) {
+	x, y int, operation *protocol.Operation, frame *pointHitFrame) (*protocol.Node, bool) {
 	if view == nil || len(hits) == 0 {
 		return nil, false
 	}
@@ -691,8 +712,10 @@ func pointFallbackOwner(view *tapPublicView, hits []*protocol.Node,
 			return nil, false
 		}
 	}
-	if len(externalInteractiveOwnersAt(view, owner, x, y)) != 0 {
-		return nil, false
+	for _, other := range externalInteractiveOwnersAt(view, owner, x, y) {
+		if frame == nil || !frame.behind(view.source[other.Ref]) {
+			return nil, false
+		}
 	}
 	return owner, true
 }
@@ -787,8 +810,19 @@ func (proof *pointProof) provePointOwnerFallback(obs *observationState,
 	if apiErr := proof.gate(); apiErr != nil {
 		return apiErr
 	}
-	oldHits := resolvePointSet(obs.Projection.Tree.Root, x, y)
-	oldOwner, ok := pointFallbackOwner(oldView, oldHits, x, y, operation)
+	oldView.stopped = func() bool { return proof.ctx.Err() != nil || proof.cancelled() }
+	topo, apiErr := validateTapRawTopology(proof.original)
+	if apiErr != nil {
+		return pointFallbackHierarchyError()
+	}
+	oldFrame, apiErr := resolvePointFrame(oldView, topo, x, y, operation)
+	if apiErr != nil {
+		return apiErr
+	}
+	if oldFrame.blocked || len(oldFrame.hits) > maxPointHitSet || len(freshNodes) > maxPointHitSet {
+		return targetChangedAtPoint()
+	}
+	oldOwner, ok := pointFallbackOwner(oldView, oldFrame.hits, x, y, operation, oldFrame)
 	if !ok {
 		return targetChangedAtPoint()
 	}
@@ -798,7 +832,7 @@ func (proof *pointProof) provePointOwnerFallback(obs *observationState,
 	if apiErr := proof.gate(); apiErr != nil {
 		return apiErr
 	}
-	freshOwner, ok := pointFallbackOwner(freshView, freshNodes, x, y, operation)
+	freshOwner, ok := pointFallbackOwner(freshView, freshNodes, x, y, operation, proof.freshFrame)
 	if !ok {
 		return targetChangedAtPoint()
 	}

@@ -48,11 +48,8 @@ type gesturePlan struct {
 	foreground device.Foreground
 	taskID     *int
 	window     device.WindowFact
-	// windowOwned is true when the center had no interactive owner and the
-	// window itself carries the canvas.
-	windowOwned bool
-	ownerIndex  int // raw index of the center owner; -1 when window-owned
-	x, y        int
+	gestureCenter
+	x, y int
 
 	axis string
 	near int
@@ -152,14 +149,15 @@ func planStaticGesture(obs *observationState, operation *protocol.Operation) (*g
 	if apiErr != nil {
 		return nil, apiErr
 	}
-	owner, obstacles, rangeRect, apiErr := resolveGestureCenter(capture, window, x, y)
+	stopped := func() bool { return obs.planningStopped != nil && obs.planningStopped() }
+	center, obstacles, rangeRect, apiErr := resolveGestureCenter(capture, window, x, y, stopped)
 	if apiErr != nil {
 		return nil, apiErr
 	}
 	plan := &gesturePlan{
 		kind: operation.Type, screen: obs.Screen, display: display,
 		foreground: obs.Foreground, taskID: obs.Foreground.TaskID,
-		window: window, windowOwned: owner < 0, ownerIndex: owner,
+		window: window, gestureCenter: center,
 		x: x, y: y,
 	}
 	if operation.Type == gestureKindDoubleTap {
@@ -186,7 +184,10 @@ func planStaticGesture(obs *observationState, operation *protocol.Operation) (*g
 		return nil, gestureNoSafeTrajectory("insufficient_travel")
 	}
 	plan.near, plan.far = near, far
-	layout, reason := chooseGestureAxis(plan, rangeRect, obstacles)
+	layout, reason := chooseGestureAxis(plan, rangeRect, &gestureObstacles{obstacles, stopped})
+	if stopped() {
+		return nil, stoppedActRevalidation()
+	}
 	if reason != "" {
 		return nil, gestureNoSafeTrajectory(reason)
 	}
@@ -235,7 +236,7 @@ func selectGestureWindow(capture *device.Capture, x, y int, foregroundPackage st
 	bestLayer := 0
 	var candidates []device.WindowFact
 	for _, window := range capture.Windows {
-		if _, duplicate := seen[window.ID]; duplicate {
+		if _, duplicate := seen[window.ID]; duplicate || window.ID < 0 {
 			return device.WindowFact{}, gestureHierarchyUnavailable()
 		}
 		seen[window.ID] = struct{}{}
@@ -283,107 +284,13 @@ func windowObstacles(windows []device.WindowFact, selected device.WindowFact) []
 	return obstacles
 }
 
-// resolveGestureCenter proves the center owner inside the selected window. It
-// returns the owner raw index (-1 when the window carries the canvas), the
-// interactive obstacle rectangles, and the usable touch range.
-func resolveGestureCenter(capture *device.Capture, window device.WindowFact, x, y int) (
-	int, []device.Rect, device.Rect, *protocol.APIError,
-) {
-	if capture == nil || len(capture.Nodes) == 0 {
-		return -1, nil, device.Rect{}, gestureHierarchyUnavailable()
-	}
-	if !gestureWindowEvidenceComplete(capture) {
-		return -1, nil, device.Rect{}, gestureHierarchyUnavailable()
-	}
-	screen := capture.Display.Bounds()
-	rects := make([]device.Rect, len(capture.Nodes))
-	windowNodes := make([]bool, len(capture.Nodes))
-	for index := range capture.Nodes {
-		node := &capture.Nodes[index]
-		if !node.HasWindowID || node.WindowID != window.ID {
-			continue
-		}
-		windowNodes[index] = true
-		if rect, ok := gestureNodeRect(node, screen, window.Bounds); ok {
-			rects[index] = rect
-		}
-	}
-	var hits []int
-	bestDepth := -1
-	for index := range capture.Nodes {
-		if !windowNodes[index] || rects[index].Empty() || !capture.Nodes[index].Visible {
-			continue
-		}
-		if !rects[index].Contains(x, y) {
-			continue
-		}
-		depth := capture.Nodes[index].Depth
-		switch {
-		case depth > bestDepth:
-			bestDepth = depth
-			hits = []int{index}
-		case depth == bestDepth:
-			hits = append(hits, index)
-		}
-	}
-	if len(hits) > gestureMaxDeepestHits {
-		return -1, nil, device.Rect{}, gestureAmbiguousPoint()
-	}
-	owners := make([]int, 0, len(hits))
-	seenOwners := make(map[int]struct{}, len(hits))
-	for _, index := range hits {
-		owner := nearestGestureOwner(capture, index, window.ID)
-		if owner < 0 {
-			continue
-		}
-		if _, duplicate := seenOwners[owner]; duplicate {
-			continue
-		}
-		seenOwners[owner] = struct{}{}
-		owners = append(owners, owner)
-	}
-	owners = innermostGestureOwners(capture, owners, window.ID)
-	if len(owners) > 1 {
-		return -1, nil, device.Rect{}, gestureAmbiguousPoint()
-	}
-	owner := -1
-	if len(owners) == 1 {
-		owner = owners[0]
-	}
-	lineage := gestureOwnerLineage(capture, owner, window.ID)
-	obstacles := windowObstacles(capture.Windows, window)
-	for index := range capture.Nodes {
-		if !windowNodes[index] || rects[index].Empty() || !capture.Nodes[index].Visible {
-			continue
-		}
-		if !gestureInteractive(&capture.Nodes[index]) || lineage[index] {
-			continue
-		}
-		if rects[index].Contains(x, y) {
-			return -1, nil, device.Rect{}, gestureAmbiguousPoint()
-		}
-		obstacles = append(obstacles, rects[index])
-	}
-	rangeRect := screen.Intersect(window.Touchable)
-	if rangeRect.Empty() {
-		return -1, nil, device.Rect{}, gestureNoSafeTrajectory("insufficient_travel")
-	}
-	if owner >= 0 {
-		rangeRect = rangeRect.Intersect(rects[owner])
-		if rangeRect.Empty() {
-			return -1, nil, device.Rect{}, gestureNoSafeTrajectory("insufficient_travel")
-		}
-	}
-	return owner, obstacles, rangeRect, nil
-}
-
-// gestureWindowEvidenceComplete requires window id and pre-clip screen bounds
+// checkGestureWindowEvidence requires window id and pre-clip screen bounds
 // on every source node that belongs to a window. The synthetic display root
 // added by the adapter is exempt; a legacy RPC frame without the private
 // attributes is not complete evidence.
-func gestureWindowEvidenceComplete(capture *device.Capture) bool {
+func checkGestureWindowEvidence(capture *device.Capture, stopped func() bool) *protocol.APIError {
 	if capture == nil {
-		return false
+		return gestureHierarchyUnavailable()
 	}
 	windowIDs := make(map[int]struct{}, len(capture.Windows))
 	for _, window := range capture.Windows {
@@ -391,6 +298,9 @@ func gestureWindowEvidenceComplete(capture *device.Capture) bool {
 	}
 	anyWindowNode := false
 	for index := range capture.Nodes {
+		if index%64 == 0 && stopped() {
+			return stoppedActRevalidation()
+		}
 		node := &capture.Nodes[index]
 		synthetic := node.Parent < 0 && !node.HasWindowID && len(node.Children) > 0
 		if synthetic {
@@ -399,16 +309,19 @@ func gestureWindowEvidenceComplete(capture *device.Capture) bool {
 		if node.RawBounds.Empty() && node.Bounds.Empty() && !node.HasScreenBounds {
 			continue
 		}
-		if node.Truncated || node.EvidenceInvalid || !node.HasWindowID ||
+		if node.DisplayID != capture.Display.ID || node.Truncated || node.EvidenceInvalid || !node.HasWindowID ||
 			!node.HasScreenBounds {
-			return false
+			return gestureHierarchyUnavailable()
 		}
 		if _, known := windowIDs[node.WindowID]; !known {
-			return false
+			return gestureHierarchyUnavailable()
 		}
 		anyWindowNode = true
 	}
-	return anyWindowNode
+	if !anyWindowNode {
+		return gestureHierarchyUnavailable()
+	}
+	return nil
 }
 
 // gestureNodeRect clips one source node to the screen and its window.
@@ -430,8 +343,8 @@ func gestureNodeRect(node *device.RawNode, screen, window device.Rect) (device.R
 	return clipped, true
 }
 
-// gestureInteractive reports whether one node is an interactive, editable or
-// scrollable object for center ownership and obstacle purposes.
+// gestureInteractive is the positive center owner rule. Additional touch
+// blockers may obstruct a gesture without becoming owners themselves.
 func gestureInteractive(node *device.RawNode) bool {
 	if node == nil {
 		return false
@@ -456,57 +369,6 @@ func nearestGestureOwner(capture *device.Capture, index, windowID int) int {
 		index = node.Parent
 	}
 	return -1
-}
-
-// innermostGestureOwners drops an owner that is a strict ancestor of another
-// owner in the same window. Nested clickable wrappers are one interaction
-// owner, not two competing targets.
-func innermostGestureOwners(capture *device.Capture, owners []int, windowID int) []int {
-	if capture == nil || len(owners) <= 1 {
-		return owners
-	}
-	inner := make([]int, 0, len(owners))
-	for _, owner := range owners {
-		if owner < 0 || owner >= len(capture.Nodes) {
-			continue
-		}
-		isOuter := false
-		for _, other := range owners {
-			if other == owner || other < 0 || other >= len(capture.Nodes) {
-				continue
-			}
-			if gestureOwnerIsAncestor(capture, owner, other, windowID) {
-				isOuter = true
-				break
-			}
-		}
-		if !isOuter {
-			inner = append(inner, owner)
-		}
-	}
-	if len(inner) == 0 {
-		return owners
-	}
-	return inner
-}
-
-// gestureOwnerIsAncestor reports whether ancestor is on other's parent chain
-// inside the same window.
-func gestureOwnerIsAncestor(capture *device.Capture, ancestor, other, windowID int) bool {
-	if capture == nil {
-		return false
-	}
-	for count := 0; other >= 0 && other < len(capture.Nodes) && count < len(capture.Nodes); count++ {
-		node := &capture.Nodes[other]
-		if !node.HasWindowID || node.WindowID != windowID {
-			return false
-		}
-		other = node.Parent
-		if other == ancestor {
-			return true
-		}
-	}
-	return false
 }
 
 // gestureOwnerLineage marks the owner and its ancestors inside the window.
@@ -554,7 +416,7 @@ type gestureAxisLayout struct {
 // chooseGestureAxis tries the horizontal axis first, then the vertical axis.
 // A tier that cannot fit is never downgraded; a fitted axis that is blocked is
 // not silently replaced by shortening the travel.
-func chooseGestureAxis(plan *gesturePlan, rangeRect device.Rect, obstacles []device.Rect) (
+func chooseGestureAxis(plan *gesturePlan, rangeRect device.Rect, obstacles *gestureObstacles) (
 	gestureAxisLayout, string,
 ) {
 	center := gesturePoint{X: plan.x, Y: plan.y}
@@ -577,7 +439,7 @@ func chooseGestureAxis(plan *gesturePlan, rangeRect device.Rect, obstacles []dev
 // layoutGestureAxis builds the two symmetric contact segments of one axis and
 // proves the whole closed segments stay inside the range and clear obstacles.
 func layoutGestureAxis(axis string, center gesturePoint, near, far int, direction string,
-	rangeRect device.Rect, obstacles []device.Rect,
+	rangeRect device.Rect, obstacles *gestureObstacles,
 ) gestureAxisLayout {
 	layout := gestureAxisLayout{axis: axis}
 	if !rangeRect.Contains(center.X, center.Y) || near <= 0 || far <= near {
@@ -601,16 +463,26 @@ func layoutGestureAxis(axis string, center gesturePoint, near, far int, directio
 		return layout
 	}
 	layout.fits = true
-	for _, obstacle := range obstacles {
-		if obstacle.Empty() {
-			continue
-		}
-		if segmentIntersectsRect(nearA, farA, obstacle) || segmentIntersectsRect(nearB, farB, obstacle) {
-			layout.blocked = true
-			break
+	layout.blocked = obstacles.blocks(layout)
+	return layout
+}
+
+type gestureObstacles struct {
+	rects   []device.Rect
+	stopped func() bool
+}
+
+func (o *gestureObstacles) blocks(layout gestureAxisLayout) bool {
+	if o == nil {
+		return false
+	}
+	for i, rect := range o.rects {
+		if (i%64 == 0 && o.stopped()) || segmentIntersectsRect(layout.start1, layout.end1, rect) ||
+			segmentIntersectsRect(layout.start2, layout.end2, rect) {
+			return true
 		}
 	}
-	return layout
+	return false
 }
 
 // segmentWithinRect proves one axis-aligned closed segment inside a half-open
@@ -725,13 +597,15 @@ func (e *Engine) revalidateGestureTarget(work *workState, obs *observationState,
 		freshWindow.SingleRect != plan.window.SingleRect {
 		return capture, nil, gestureTargetChangedPoint()
 	}
-	owner, obstacles, rangeRect, apiErr := resolveGestureCenter(capture, freshWindow, plan.x, plan.y)
+	revoked := func() bool { return e.workRevoked(work) }
+	center, obstacles, rangeRect, apiErr := resolveGestureCenter(capture, freshWindow, plan.x, plan.y, revoked)
 	if apiErr != nil {
-		if apiErr.Code == protocol.CodeHierarchyFailed {
+		if apiErr.Code == protocol.CodeHierarchyFailed || apiErr.Code == protocol.CodeStopped {
 			return capture, nil, apiErr
 		}
 		return capture, nil, gestureTargetChangedPoint()
 	}
+	owner := center.ownerIndex
 	if plan.windowOwned {
 		if owner >= 0 {
 			return capture, nil, gestureTargetChangedPoint()
@@ -741,7 +615,6 @@ func (e *Engine) revalidateGestureTarget(work *workState, obs *observationState,
 			return capture, nil, gestureTargetChangedPoint()
 		}
 		originalOwner := &obs.Projection.Capture.Nodes[plan.ownerIndex]
-		revoked := func() bool { return e.workRevoked(work) }
 		match, state := matchActTargetWithOptions(work.Ctx, revoked,
 			obs.Projection.Capture, capture, originalOwner,
 			defaultActMatchOptions().withoutTranslation())
@@ -754,7 +627,11 @@ func (e *Engine) revalidateGestureTarget(work *workState, obs *observationState,
 		default:
 			return capture, nil, gestureTargetChangedPoint()
 		}
-		if indexOf(capture, match.raw) != owner {
+		if indexOf(capture, match.raw) != owner ||
+			!gestureHitsCompatible(plan, center, obs.Projection.Capture, capture, revoked) {
+			if revoked() {
+				return capture, nil, stoppedActRevalidation()
+			}
 			return capture, nil, gestureTargetChangedPoint()
 		}
 	}
@@ -763,7 +640,10 @@ func (e *Engine) revalidateGestureTarget(work *workState, obs *observationState,
 			return capture, nil, gestureTargetChangedPoint()
 		}
 	} else {
-		layout := checkGestureSegments(plan, rangeRect, obstacles)
+		layout := checkGestureSegments(plan, rangeRect, &gestureObstacles{obstacles, revoked})
+		if revoked() {
+			return capture, nil, stoppedActRevalidation()
+		}
 		if !layout.fits || layout.blocked {
 			return capture, nil, gestureTargetChangedTrajectory()
 		}
@@ -774,8 +654,7 @@ func (e *Engine) revalidateGestureTarget(work *workState, obs *observationState,
 	}
 	updated := *plan
 	updated.window = freshWindow
-	updated.windowOwned = owner < 0
-	updated.ownerIndex = owner
+	updated.gestureCenter = center
 	return capture, &gestureFrame{capture: capture, plan: &updated, targetUID: identity.AppUID}, nil
 }
 
@@ -815,7 +694,7 @@ func (e *Engine) gestureForegroundUser(work *workState, plan *gesturePlan,
 // checkGestureSegments re-proves the original endpoints, tier and axis against
 // a fresh usable range and fresh obstacles.
 func checkGestureSegments(plan *gesturePlan, rangeRect device.Rect,
-	obstacles []device.Rect,
+	obstacles *gestureObstacles,
 ) gestureAxisLayout {
 	layout := gestureAxisLayout{
 		axis: plan.axis, start1: plan.start1, end1: plan.end1,
@@ -827,16 +706,7 @@ func checkGestureSegments(plan *gesturePlan, rangeRect device.Rect,
 		return layout
 	}
 	layout.fits = true
-	for _, obstacle := range obstacles {
-		if obstacle.Empty() {
-			continue
-		}
-		if segmentIntersectsRect(plan.start1, plan.end1, obstacle) ||
-			segmentIntersectsRect(plan.start2, plan.end2, obstacle) {
-			layout.blocked = true
-			break
-		}
-	}
+	layout.blocked = obstacles.blocks(layout)
 	return layout
 }
 
