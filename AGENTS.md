@@ -106,6 +106,15 @@
     会采用默认 60 秒，调小测试夹具的 `cfg.ShellTimeout` 不会覆盖该值。测试可显式传 `timeout: 1`
     触发相同分支。验证默认时限本身时，优先断言生效的预算或使用可控时钟。
 
+26. **测试手机接入密钥**：调用手机 HTTP API 或 HTTP MCP、运行独立探针前，先核对目标设备
+    与 ADB 转发归属。Redmi 使用 `MOBILE_USE_TEST_TOKEN_REDMI`，OnePlus 使用
+    `MOBILE_USE_TEST_TOKEN_ONEPLUS`。Windows 优先用
+    `$token = [Environment]::GetEnvironmentVariable($name, 'User')` 读取对应变量，
+    用户级为空再读同名进程变量。密钥可用时直接使用，不要求用户再次提供。
+    目标不明时先确认设备，不跨设备试密钥。变量缺失或核对转发后仍返回 401 时，
+    请用户检查对应变量，不要求粘贴明文，不自行轮换。不得回显密钥或写入仓库、日志、
+    命令行参数与验证记录。探针所需私有配置临时存放在仓库外，用后删除。
+
 ## 目录
 
 ```text

@@ -577,3 +577,11 @@
 - **影响**：`/api/*`、`/v1/control/sync`、`contract_version=51`、14 工具目录指纹与
   `internal/engine` 不变；正式文档与 README 同步，验证见
   [mcp-multi-version-protocol-compat.md](verification/mcp-multi-version-protocol-compat.md)。
+
+## D47 按目标手机读取测试接入密钥
+
+- **背景**：旧探针配置可能过期，已启动的 Windows 进程也可能未继承新设置的用户环境变量。
+- **选择**：依据 [AGENTS.md 第 26 条](../AGENTS.md) 按手机选择变量，优先读取 Windows
+  用户级值，缺失时回退到同名进程变量。禁止跨设备尝试或在记录中暴露密钥。
+- **影响**：后续实机验证可直接使用已配置的接入密钥，服务认证与配对方式不变。
+  2026-12-16 仅检查变量是否存在，两项用户级变量均已设置，当前进程均未继承。未调用手机接口。
