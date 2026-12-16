@@ -1,6 +1,7 @@
 # 提案：在手机主屏顶部显示 Agent 消息摘要，点击查看全文
 
-状态：提案，未实现。  
+状态：已实现（实现提交 `7762997`，2026-12-16）。
+[实现与验证记录](../../../verification/agent-message-banner.md)。
 基线提交：`ed03f9ceba4a02a5e0fdf48354b09d29d56f0933`（分支 `master`，`2026-12-16`）。  
 适用范围：所有调用方经 `notify` 入队并由控制 App 新保存的消息，含无会话场景。  
 影响范围：`android-control` 的消息投递、原生悬浮层、本机偏好、Web 消息列表与桥接、相关测试，`docs/{control-protocol,phone-operations,runbook,quickstart}.md`，发布时的 `release/versions.json` 与生成文件。  
@@ -69,7 +70,7 @@ R3 能复现已选定的预览，且在 Web 页面未打开时仍能工作。保
 | 操作 | 点卡片或「查看全文」打开该 ID 的现有详情。×、上滑、超时和系统撤窗均不打开详情、不标已读。卡片外操作交还原应用。 |
 | 设置 | 列表标题下、筛选栏上放独立开关，缺省开。关闭立即撤窗并清空候选，重开只接收后续新消息。保留系统频道提示。 |
 
-预览的双屏并排、背景日历、示例消息、主题选择、长短消息和演示按钮仅服务设计对照。实际横幅自动计时，打开详情沿用现有页面，列表和详情不随模型数据改版。见[视觉基线](../implemented/control-app-telemetry-console/preview/index.html)。
+预览的双屏并排、背景日历、示例消息、主题选择、长短消息和演示按钮仅服务设计对照。实际横幅自动计时，打开详情沿用现有页面，列表和详情不随模型数据改版。见[视觉基线](../control-app-telemetry-console/preview/index.html)。
 
 ## 5. 算法
 
@@ -141,7 +142,7 @@ R3 能复现已选定的预览，且在 Web 页面未打开时仍能工作。保
 
 ### 6.5 契约与文档影响
 
-实施时修订 [控制协议 §消息投递边界](../../../docs/control-protocol.md) 第 129 行，明确允许 App 从私有消息生成短时本机横幅摘要，全文仍由消息中心查看。同步 [手机侧运维](../../../docs/phone-operations.md)、[运行手册](../../../docs/runbook.md) 和 [快速入门](../../../docs/quickstart.md)，区分横幅开关、悬浮权限、系统频道、锁屏降级和已读。对外 [notify 契约](../../../docs/interface.md#post-apinotify) 维持原状。
+实施时修订 [控制协议 §消息投递边界](../../../../docs/control-protocol.md) 第 129 行，明确允许 App 从私有消息生成短时本机横幅摘要，全文仍由消息中心查看。同步 [手机侧运维](../../../../docs/phone-operations.md)、[运行手册](../../../../docs/runbook.md) 和 [快速入门](../../../../docs/quickstart.md)，区分横幅开关、悬浮权限、系统频道、锁屏降级和已读。对外 [notify 契约](../../../../docs/interface.md#post-apinotify) 维持原状。
 
 发行时只手改 `release/versions.json` 的发行号和 Android versionCode，按脚本生成版本文件，不因本机 UI 变化递增共同契约版本。草案阶段不改正式文档或版本源。
 
@@ -167,7 +168,7 @@ R3 能复现已选定的预览，且在 Web 页面未打开时仍能工作。保
 
 ## 8. 验证计划
 
-以下均为实施后的计划。本次只交付提案和离线预览，未执行产品测试、构建、部署或实机验证。
+以下为确认时的验证计划，实际执行结果见 §11 与验证记录。
 
 ### 8.1 单元测试
 
@@ -186,7 +187,7 @@ R3 能复现已选定的预览，且在 Web 页面未打开时仍能工作。保
 
 由主代理亲自执行，使用无敏感信息的合成消息。先核验手机和主机产物，再分别部署和验证。
 
-1. 从同一实现提交构建含设备服务和手机 HTTP MCP 的单 APK 与 Windows 探针。按 [发布说明](../../../docs/release.md) 运行 `scripts/verify-manifest.ps1` 核验手机和主机清单、源码提交、版本、签名与产物指纹。核验不通过则停止部署。手机同签名覆盖安装，保留 App 私有数据、配对和旧消息，不卸载、不清库。
+1. 从同一实现提交构建含设备服务和手机 HTTP MCP 的单 APK 与 Windows 探针。按 [发布说明](../../../../docs/release.md) 运行 `scripts/verify-manifest.ps1` 核验手机和主机清单、源码提交、版本、签名与产物指纹。核验不通过则停止部署。手机同签名覆盖安装，保留 App 私有数据、配对和旧消息，不卸载、不清库。
 2. 手机解锁，在其他应用前台、无活动会话时调用 `notify`。对照预览检查浅深色、长短消息、最多四行、底部蓝线、短消息高度和状态栏避让。分别记录调用、首次可见、自动消失三个时点。建议正常负载下可见时长 8 秒 ± 0.5 秒，超出则查明调度或测量原因，不把同步耗时算入。
 3. 逐项验证点击对应全文、×、上滑、两条连续显示和未读变化。核对原应用输入焦点、卡片外触摸、停止入口可达性，检查主题切换和旋转不重置计时。
 4. 验证开关关闭并重启后仍关闭、重开无历史补弹。分别关闭系统消息频道、撤销悬浮权限、锁屏和展示期间熄屏，观察渠道独立性、降级和正文撤除。保留控制通知权限。恢复验证前的用户设置。
@@ -226,15 +227,28 @@ R3 能复现已选定的预览，且在 Web 页面未打开时仍能工作。保
 5. 主代理按 §8.2 从同一实现提交构建并核验清单，手机单 APK 同签名覆盖安装、保留私有数据并完成最小实机闭环。核验主机清单后替换 Windows 探针，双端口转发后独立验证手机 HTTP MCP。依赖 Agent 配置与重连留给用户。
 6. 记录实测和交付边界后，再将本目录连同预览移入 `implemented/`，重写相对链接，补实现提交、§11、验证记录和状态索引，单独提交归档。
 
-## 11. 实现结果（归档时补写）
+## 11. 实现结果
+
+实现提交：`7762997c54a70a3f7ed8bbbf5800fc5361531ab6`。[实现与验证记录](../../../verification/agent-message-banner.md)。
 
 ### 11.1 已落地
 
-归档时按提案条目列出实现落点。
+| 提案条目 | 落点 |
+| --- | --- |
+| 保存后独立通知 | `ControlService.flushMessagePersistence` 调用 `MessageBannerLogic.flush`，沿用原 ACK、系统通知与 `messageIntent`。 |
+| 8 条有界队列、8 秒和撤窗 | `MessageBannerLogic.offer/shown/finish`、`MessageBannerOverlay.refresh/attach/detach`，布局 `overlay_message_banner.xml`。 |
+| 浅深色、手势与停止控件避让 | `MessageBannerOverlay.applyTheme/Swipe/place`、`StatusOverlay.avoidControls`、`VirtualDisplayPreviewOverlay.avoidControls`。 |
+| 本机偏好与列表 | `MessageBannerPreference`、`ControlBridge.setMessageBannerEnabled`、`MainActivity.setMessageBannerEnabled`、`UiSnapshotMapper/Codec`、`Messages.tsx` 和桥接类型、模拟器。 |
+| 交付 | 0.70.0 / 52 / 73，手机覆盖、实机消息闭环、Windows 探针替换及独立验证通过。 |
 
 ### 11.2 与提案不同或未执行
 
-归档时逐项记录差异、未执行内容和理由。
+| 项 | 结论与理由 |
+| --- | --- |
+| 原生主题与避让 | 现有 `OverlayPalette.of` 已提供所需颜色，无需新增调色板字段。额外避让虚拟屏预览顶栏，因为其中也有停止入口。 |
+| 审查 | 按用户明确要求免提案与实现审查。正式文档独立审计两项均与首页行为一致，采纳后复检 clean。 |
+| 验证范围 | 实机未切换主屏共享以保留用户授权选择，未注入设备存储或系统窗口故障。手势、主题和授权以实机检查为主，JVM 覆盖队列与时钟。详细边界见验证记录。 |
+| 宿主 | 依赖方配置和重连按约定由用户处理。 |
 
 ---
 
