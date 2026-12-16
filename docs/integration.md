@@ -76,7 +76,13 @@ adb forward tcp:18883 tcp:18882
 2. 新版客户端触发 `server/discover` 与 `tools/list`；旧版客户端重新执行 `initialize`（接受服务端返回的两个旧协议之一）并继续使用该会话的 `Mcp-Session-Id` 发起 `tools/list`；
 3. 确认存在固定 **14 个工具**：`start`、`status`、`observe`、`snap`、`wait_for`、`act`、`inspect`、`keepalive`、`end`、`app`、`notify`、`shell`、`diagnose`、`watch`（其中 `status`、`inspect`、`diagnose`、`snap`、`watch` 发布 `annotations.readOnlyHint=true`）。
 
-MCP 服务在 `server/discover` 与兼容 `initialize` 响应中发布同一份面向调用方的英文 `server instructions`（涵盖虚拟屏初始空白态、主动 `keepalive`、`app`/`act` 与 `shell` 边界、按需图像、局部 `inspect`、默认 `delta`、`handoff` 人机协作流、信号判读与统一恢复）；14 个工具描述与关键入参字段也以英文自包含核心前提、参数分流与恢复边界。对于支持按需加载 Agent Skill 的宿主（如 Antigravity、Claude Code、Cursor、Codex 等），可将仓库内置的英文配套 Skill [skills/mobile-use/SKILL.md](../skills/mobile-use/SKILL.md) 加入宿主的 Skill 目录，以获取完整的端到端场景剧本与反模式速查（对 `server instructions` 与配套 Skill 的 A/B 对照评测方法见 **[E2E 基准评测](benchmark.md)**）。处理文本观察时，客户端需保留仍可能被引用的历史 full 树，按 `delta.base` 独立重建当前树（不可叠加到上一份 delta 上）。
+MCP 服务在 `server/discover` 与兼容 `initialize` 响应中发布同一份英文 Server Instructions。将其与 `tools/list` 返回的 14 个工具描述和输入 Schema 一起提供给 Agent，即可获得会话、等待、按需取图、用户协作、窗口保护与恢复指引。
+
+- 宿主应保留嵌套 Schema。按 `act` 的 `properties.operation.anyOf` 读取各动作分支及单值类型枚举。`image` 与 `watch` 位于动作请求根部。`app` 保留九个根属性，按工具描述选择对应签名。细节见 [MCP 工具契约](mcp.md)。
+- 部分宿主转换工具参数时会忽略 `not`、`minItems`、`maxItems` 或 `uniqueItems` 等约束。保留字段说明，并检查模型实际收到的动作分支和参数。服务端仍严格校验请求。
+- 支持 Agent Skill 的宿主可将 [英文操作手册](../skills/mobile-use/SKILL.md) 安装为 `mobile-use`，用于跨工具情境示例。刷新工具目录时需单独更新本地 Skill 副本。加载策略由宿主决定。对照方法见 [E2E 基准评测](benchmark.md)。
+
+处理文本观察时，客户端需保留仍可能被引用的历史 full 树，按 `delta.base` 独立重建当前树（不可叠加到上一份 delta 上）。
 
 <details>
 <summary>展开查看：act（scroll / text / 坐标手势）与基线池的 MCP 关键行为边界</summary>

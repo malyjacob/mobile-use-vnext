@@ -32,21 +32,23 @@ flowchart LR
 - 每个工具均以显式 JSON Schema 发布：`type=object`、`properties`、`required` 与 `additionalProperties=false`。
 - 入参在进入客户端前由 `internal/protocol` 严格解码器校验：未知成员、重复键、大小写变体、尾随第二个 JSON 值、类型混用与未声明 `null` 均直接返回 `IsError=true` 与 `invalid_request`，不产生设备调用。
 - **请求引用统一为 `reference`**（旧 `observation_id` 已废除）：`act` 与 `app` 五个变更 kind 需当前 ready `O`；`inspect` 需保留中历史 `O`；`app.list` 支持 ready `O` 或活动原会话 `P`（`act` 与 `inspect` 的 Schema 要求以 `O` 开头）。`end` 另有可选布尔 `allow_borrowed`（默认 `false`）：活跃虚拟会话仍有未交还借入任务时默认返回 `409 end_refused_borrowed`，`details` 携带 `task_ids` 与 `retry_parameter="allow_borrowed"`。
-- **只读注解与发现预算**：`status`、`inspect`、`diagnose`、`snap` 与 `watch` 发布 `annotations.readOnlyHint=true`（前三者无本次 `P`，`snap` 与 `watch` 仍预分配 `P` 并占工作位）。发现说明采用面向调用方的英文自包含指引（含虚拟屏初始空白态、主动 `keepalive`、按需图像、局部 `inspect`、默认 `delta`、`app`/`act` 与 `shell` 边界及 `handoff` 人机交接姿势）：`tools/list` 序列化上限 `21,000 B` UTF-8，与 `server instructions` 合计 `< 26,000 B`（由 [目录基线测试](../internal/mcp/schema_test.go) 核验）；支持 Skill 的 Agent 宿主另可加载仓库配套英文 Skill [skills/mobile-use/SKILL.md](../skills/mobile-use/SKILL.md)。
+- **只读注解**。仅 `status`、`inspect`、`diagnose`、`snap` 与 `watch` 发布 `annotations.readOnlyHint=true`。前三者无本次 `P`，`snap` 与 `watch` 仍预分配 `P` 并占工作位。
+- **发现内容**。英文 Server Instructions 说明会话、工具选择、证据、用户协作与恢复。各工具的 Description 给出适用条件与主要风险，输入 Schema 描述字段和分支。宿主可另外加载 [英文 Skill](../skills/mobile-use/SKILL.md)。[目录测试](../internal/mcp/schema_test.go) 报告 SDK 序列化的工具数组与说明正文的 UTF-8 字节数，合计不含 RPC 外壳或 Skill。发现内容按正文和结构校验，测试不设固定字节上限。
+- **校验边界**。Schema 的 `default` 说明省略时的行为。客户端应省略无关参数，避免为所有分支统一填充默认值。跨字段条件、当前授权、会话模式和设备状态仍由服务判断。
 
 ### 各工具核心 Schema 要点
 
 带显式 `O`/`P` 的只读工具（`status`/`inspect`/`diagnose`/`snap`/`watch`/`app list`）在该引用仍定位到本 Agent 当前未过期活动会话时续租至 20 分钟：`snap`/`watch`/`app list` 在通过工作位准入后续租，`inspect` 仅在树读取成功后重验归属再续租，`status`/`diagnose` 在按引用定位到该会话后续租；准入被拒、读取失败或引用未定位到当前活动会话均不续租。`status({})`/`diagnose({})`、`app find` 与 `notify` 不续租。`keepalive` 省略或显式覆盖常规租期不影响 `O` 的 15 分钟输入窗口。
 
-- **`act`**：`operation` 只允许 `tap`、`long_press`、`text`、`swipe`、`scroll`、`key`、`double_tap`、`pinch` 八个互斥分支：
+- **`act`** 的根对象必填 `reference` 与 `operation`，可选 `image` 与 `watch`。读取 `properties.operation.anyOf` 中的八个封闭对象，按各自的 `properties.type.enum` 单值选择动作。每个分支分别声明必填项、允许字段和默认值。节点和坐标都适用时，目标内的 `anyOf` 区分 `{ref}` 和 `{x,y}`，两种写法不可混用。
   - `scroll`：`container`（`ref` 或坐标 `{x,y}`）+ `direction`（`up`/`down`/`left`/`right`）+ 可选 `amount`（闭合四档 `step`/`half`/`page`/`full`，可用跨度 15%/30%/60%/85%，注入时长固定 500/450/400/300ms，最小行程 32/48/48/48px，省略为 `page`；不接受 `duration_ms`）；
   - `swipe`：`from`/`to` + 可选 `duration_ms`（50–2000，默认 300）；
   - `tap`/`long_press`：ref 目标支持 presence-aware `bubble`（默认 `true`，坐标目标禁止携带）；
   - `text`：支持 presence-aware `auto_submit`（默认 `true`）与 `submit_ref`（默认 `"enter_key"` 或 `^n[1-9][0-9]*$` ≤64 字符；`auto_submit=false` 时仍校验语法后忽略；已废除 `press_enter`）；
   - `key`：`key` 为 59 键固定枚举（导航/编辑/光标/剪贴板/`A`–`Z`/`0`–`9`），可选 `modifiers` 数组（`CTRL`/`ALT`/`SHIFT`/`META`，1–4 项、无重复、无 Schema 默认值）；`HOME`/`APP_SWITCH` 仅主屏且不接受修饰键，含 `META` 的组合仅主屏。
-  - `double_tap`：有效成员为 `type` 与 `target:{x,y}`（`O.screen` 像素、非负整数）。同一像素完成两次接触；`ref` 目标与 `direction`/`amount` 由 Schema 拒绝，其他分支成员由严格解码拒绝。
-  - `pinch`：有效成员为 `type`、`target:{x,y}`（两触点固定中点）、必填 `direction`（`expand`/`contract`）与可选 `amount`（`small`/`normal`，省略 `normal`）；`ref` 目标由 Schema 拒绝，其他分支成员由严格解码拒绝。触点沿固定中点对称张开或收拢，应用决定实际缩放比例。
-  - 可选顶层 `watch={fps,frames}`：动作确认后、后观察树之前按独立连拍子阶段采样，成功时在同一次响应中交付一张分镜 JPEG（`ImageContent`）与最终 `O`，并用 `act_watch` 报告 `complete`/`failed`/`not_started`；与 `image=true` 互斥（同时请求在认领前 `422 invalid_request`）。八种动作均可携带。
+  - `double_tap`：有效成员为 `type` 与 `target:{x,y}`（`O.screen` 像素、非负整数）。同一像素完成两次接触；该分支的 Schema 排除节点引用及所有其他动作专用字段。
+  - `pinch`：有效成员为 `type`、`target:{x,y}`（两触点固定中点）、必填 `direction`（`expand`/`contract`）与可选 `amount`（`small`/`normal`，省略 `normal`）；该分支的 Schema 排除节点引用及其他动作专用字段。触点沿固定中点对称张开或收拢，应用决定实际缩放比例。
+  - 可选顶层 `watch={fps,frames}`：动作确认后、后观察树之前按独立连拍子阶段采样，成功时在同一次响应中交付一张分镜 JPEG（`ImageContent`）与最终 `O`，并用 `act_watch` 报告 `complete`/`failed`/`not_started`；根对象通过 `not` 声明与 `image=true` 互斥，严格解码在认领前拒绝该组合。MCP 返回 `isError=true` 和 `invalid_request`，直接调用 HTTP API 时返回 `422 invalid_request`。`image=false` 可与 `watch` 同传。八种动作均可携带。
 - **`snap`**：仅必填 `reference`（`O…`/`P…`，≤64；拒绝自引用本次 `P`）；只读单图、不消费 `O`；引用通过准入后按 20min 续租，成功交付顶层 `image` + 1 个 `ImageContent`。
 - **`watch`**：必填 `reference`（`O…`/`P…`，≤64；拒绝自引用本次 `P`），可选 `fps`（闭合 `0.5`/`1`/`2`，默认 `1`）与 `frames`（整数 `2–12`，默认 `6`）。在单次调用内按绝对节拍连续采样，成功返回一张带 `#1..#N` 角标的分镜 JPEG（长边 ≤`2048px`、≤`2 MiB`）与 `watch` 摘要，共 1 个 `ImageContent`；不读树、不消费 `O`；引用通过准入后按 20min 续租。动作刚发生后的短暂画面优先用 `act(watch=…)`，采样从动作确认开始而不是等下一次工具调用。
 - **`wait_for`**：必填 `reference` 与 `timeout_s`（1–40s，`stable=true` 时 ≥2s；旧 `timeout` 键按未知字段拒绝），可选 `query`/`absent_query`（1–256 码点，非全空白，不可字面相同；字面模式另不可折叠相同）、`query_mode`（`literal`/`regex`，默认 `literal`）、`stable`、`full`、`image`。`regex` 使用 Go RE2：逐字段、非锚定、默认忽略大小写，拒绝零宽与超过 4096 条编译指令的模式。验证采集整体固定预留 35 秒，宿主工具超时按 `timeout_s <= host_timeout - 35s` 留出余量。
@@ -56,13 +58,13 @@ flowchart LR
 
 ### `app` 七分支扁平矩阵
 
-`app` 根 Schema 固定为扁平封闭对象（`properties={kind,query,reference,scope,app,target,restore_foreground,allow_borrowed,allow_stop_playback}`、`required=["kind"]`、`additionalProperties=false`），嵌套 `target` 为 `{task_id,app}`（`additionalProperties=false`）。七个 kind 都接受全部已声明顶层成员，但仅下表**生效成员**参与校验与语义，其余成员只做顶层类型检查后忽略：
+`app` 根 Schema 固定为扁平封闭对象（`properties={kind,query,reference,scope,app,target,restore_foreground,allow_borrowed,allow_stop_playback}`、`required=["kind"]`、`additionalProperties=false`），嵌套 `target` 为 `{task_id,app}`（`additionalProperties=false`）。字段说明和工具描述按七个 kind 列出建议发送的成员。七个 kind 都可携带已声明的顶层成员，服务只对下表的**生效成员**做分支语义校验。其余成员通过类型检查后忽略。即使 `target` 不生效，服务仍严格检查其嵌套键与类型，并拒绝显式 `null`。
 
 | `kind` | 必填（除 `kind`） | 生效成员 | 消费 ready `O` | 关键补充规则 |
 | --- | --- | --- | --- | --- |
 | `find` | 无 | `query` | 否 | 查询应用清单（32 KiB 前缀 + `total`/`truncated`），detached `P` |
 | `list` | `reference`（ready `O` 或活动原会话 `P`） | `scope`、`app` | 否 | 缺 `reference` 返回 `422 invalid_request`（`details.field="reference"`）；虚拟会话私屏非控制 live 任务除显式 `borrowed` 外均为 `owned`，主屏任务为 `shared` |
-| `open` | `reference`（ready `O`）、`target.app` | 无 | 是 | 仅接受 `target.app`，不接受顶层 `app`；主屏同包前台保护返回 `409 open_refused_primary_foreground` 或 `409 foreground_unknown`，两者都不消费 `O`；复用保留原 `borrowed`，新建 `owned`，被 `singleTask` 吸回 `borrowed`（`reused=true`），留主屏 `application_moved` |
+| `open` | `reference`（ready `O`）、`target.app` | 无 | 是 | 仅以 `target.app` 指定打开目标，顶层 `app` 不生效，不能替代 `target.app`。主屏同包前台保护返回 `409 open_refused_primary_foreground` 或 `409 foreground_unknown`，两者都不消费 `O`；复用保留原 `borrowed`，新建 `owned`，被 `singleTask` 吸回 `borrowed`（`reused=true`），留主屏 `application_moved` |
 | `claim` | `reference`（ready `O`）、`target` | 无 | 是 | `target.task_id` 或 `target.app` 二选一；目标须在主屏且 root 仅含单个 leaf；`task_lifecycle_busy` 由在途迁移或活跃 `CleanupPending` 引用触发 |
 | `handoff` | `reference`（ready `O`）、`target` | `restore_foreground` | 是 | `restore_foreground` 省略为 `false`（`true` 时若主屏未被其他无关应用占用则尽力将本次交还任务切到主屏前台）；虚屏 D 上唯一匹配的非控制 live 任务可交还，仍需 root 仅含单个 leaf 且无在途迁移阻挡 |
 | `close` | `reference`（ready `O`）、`target` | `allow_borrowed` | 是 | 虚屏 D 上匹配的非控制 live 任务可关闭（不要求预登记）；控制 App 报 `control_ui_on_virtual_display`；`close_refused_borrowed` 附 `retry_parameter="allow_borrowed"` |

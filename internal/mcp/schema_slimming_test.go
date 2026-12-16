@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// TestDiscoverySchemaStructureBaseline freezes the pre-slimming catalog after
+// TestDiscoverySchemaStructureBaseline freezes the catalog after
 // stripping only Schema descriptions. Array order and read-only hints are part
 // of the digest, as are defaults and every other Schema keyword.
 func TestDiscoverySchemaStructureBaseline(t *testing.T) {
@@ -33,29 +33,48 @@ func TestDiscoverySchemaStructureBaseline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const baseline = "175f55abf0091ad570b0748dc803f490e76da4c6e7c7ff8e4a0c970ec0cdf645"
+	const baseline = "ce39d983c875d9a92602d0310039516df2dac3078d9b7c4e33ade0d730e13927"
 	if got := fmt.Sprintf("%x", sha256.Sum256(wire)); got != baseline {
 		t.Fatalf("catalog structure digest = %s, want %s", got, baseline)
 	}
 }
 
-func stripDiscoverySchemaDescriptions(schema map[string]any) {
-	delete(schema, "description")
-	if properties, ok := schema["properties"].(map[string]any); ok {
-		for _, child := range properties {
-			if subschema, ok := child.(map[string]any); ok {
-				stripDiscoverySchemaDescriptions(subschema)
+// Only discard annotations, including those under anyOf, items and not.
+// The properties map contains names, which must survive even for "description".
+func stripDiscoverySchemaDescriptions(node any) {
+	switch value := node.(type) {
+	case map[string]any:
+		delete(value, "description")
+		for key, child := range value {
+			if key == "properties" {
+				properties, _ := child.(map[string]any)
+				for _, property := range properties {
+					stripDiscoverySchemaDescriptions(property)
+				}
+				continue
 			}
+			stripDiscoverySchemaDescriptions(child)
+		}
+	case []any:
+		for _, child := range value {
+			stripDiscoverySchemaDescriptions(child)
 		}
 	}
-	if branches, ok := schema["oneOf"].([]any); ok {
-		for _, branch := range branches {
-			if subschema, ok := branch.(map[string]any); ok {
-				stripDiscoverySchemaDescriptions(subschema)
-			}
-		}
+}
+
+func TestStripSchemaAnnotations(t *testing.T) {
+	const base = `{"anyOf":[{"properties":{"description":{"type":"string"},"keys":{"items":{"type":"string","description":"hint"}}},"not":{"description":"hint","required":["x"]}}]}`
+	var schema map[string]any
+	if err := json.Unmarshal([]byte(base), &schema); err != nil {
+		t.Fatal(err)
 	}
-	if excluded, ok := schema["not"].(map[string]any); ok {
-		stripDiscoverySchemaDescriptions(excluded)
+	stripDiscoverySchemaDescriptions(schema)
+	raw, err := json.Marshal(schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `{"anyOf":[{"not":{"required":["x"]},"properties":{"description":{"type":"string"},"keys":{"items":{"type":"string"}}}}]}`
+	if string(raw) != want {
+		t.Fatalf("unexpected stripped structure %s", raw)
 	}
 }

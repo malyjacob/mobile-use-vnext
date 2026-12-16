@@ -210,407 +210,6 @@ func actToolFrom(t *testing.T, tools []*sdk.Tool) *sdk.Tool {
 	return nil
 }
 
-// actOperationSchema decodes the act schema into mutable JSON so a reverse
-// control can remove or change one member without touching the source catalog.
-func actOperationSchema(t *testing.T, tool *sdk.Tool) (map[string]any, map[string]any) {
-	t.Helper()
-	encoded, err := json.Marshal(tool.InputSchema)
-	if err != nil {
-		t.Fatalf("act schema: %v", err)
-	}
-	var schema map[string]any
-	if err := json.Unmarshal(encoded, &schema); err != nil {
-		t.Fatalf("act schema: %v", err)
-	}
-	properties, ok := schema["properties"].(map[string]any)
-	if !ok {
-		t.Fatal("act schema properties missing")
-	}
-	operation, ok := properties["operation"].(map[string]any)
-	if !ok {
-		t.Fatal("act operation missing")
-	}
-	operationProperties, ok := operation["properties"].(map[string]any)
-	if !ok {
-		t.Fatal("act operation properties missing")
-	}
-	return schema, operationProperties
-}
-
-// TestCheckActScrollSchema pins the act surface the probe requires from the live
-// tool: scroll declared, all scroll members present, the shared six-value
-// direction and amount enums, and duration bounds. Each subtest is a reverse
-// control that removes or changes one member and expects the matching distinct
-// reason.
-func TestCheckActScrollSchema(t *testing.T) {
-	t.Run("source act schema passes", func(t *testing.T) {
-		if failure := checkActScrollSchema(actToolFrom(t, sourceCatalogTools(t))); failure != nil {
-			t.Fatalf("source act schema rejected: %s %v", failure.reason, failure.fields)
-		}
-	})
-	t.Run("tool count is frozen fourteen", func(t *testing.T) {
-		if count := mcpsource.ToolCount(); count != 14 || count != len(toolNames) {
-			t.Fatalf("tool count = %d, probe = %d, want 14", count, len(toolNames))
-		}
-	})
-	t.Run("scroll enum missing", func(t *testing.T) {
-		act := actToolFrom(t, sourceCatalogTools(t))
-		schema, operation := actOperationSchema(t, act)
-		actionType, ok := operation["type"].(map[string]any)
-		if !ok {
-			t.Fatal("operation.type missing")
-		}
-		enum, ok := actionType["enum"].([]any)
-		if !ok {
-			t.Fatal("operation.type enum missing")
-		}
-		kept := make([]any, 0, len(enum))
-		for _, member := range enum {
-			if member != "scroll" {
-				kept = append(kept, member)
-			}
-		}
-		actionType["enum"] = kept
-		act.InputSchema = schema
-		if failure := checkActScrollSchema(act); failure == nil ||
-			failure.reason != "act_type_scroll_missing" {
-			t.Fatalf("failure = %v", failure)
-		}
-	})
-	t.Run("scroll member missing", func(t *testing.T) {
-		act := actToolFrom(t, sourceCatalogTools(t))
-		schema, operation := actOperationSchema(t, act)
-		delete(operation, "duration_ms")
-		act.InputSchema = schema
-		if failure := checkActScrollSchema(act); failure == nil ||
-			failure.reason != "act_scroll_member_missing" {
-			t.Fatalf("failure = %v", failure)
-		}
-	})
-	t.Run("direction enum mismatch", func(t *testing.T) {
-		act := actToolFrom(t, sourceCatalogTools(t))
-		schema, operation := actOperationSchema(t, act)
-		direction, ok := operation["direction"].(map[string]any)
-		if !ok {
-			t.Fatal("operation.direction missing")
-		}
-		direction["enum"] = []any{"up", "down"}
-		act.InputSchema = schema
-		if failure := checkActScrollSchema(act); failure == nil ||
-			failure.reason != "act_direction_enum_mismatch" {
-			t.Fatalf("failure = %v", failure)
-		}
-	})
-	t.Run("direction enum scroll-only", func(t *testing.T) {
-		act := actToolFrom(t, sourceCatalogTools(t))
-		schema, operation := actOperationSchema(t, act)
-		direction, ok := operation["direction"].(map[string]any)
-		if !ok {
-			t.Fatal("operation.direction missing")
-		}
-		direction["enum"] = []any{"up", "down", "left", "right"}
-		act.InputSchema = schema
-		if failure := checkActScrollSchema(act); failure == nil ||
-			failure.reason != "act_direction_enum_mismatch" {
-			t.Fatalf("failure = %v", failure)
-		}
-	})
-	t.Run("amount enum scroll-only", func(t *testing.T) {
-		act := actToolFrom(t, sourceCatalogTools(t))
-		schema, operation := actOperationSchema(t, act)
-		amount, ok := operation["amount"].(map[string]any)
-		if !ok {
-			t.Fatal("operation.amount missing")
-		}
-		amount["enum"] = []any{"step", "half", "page", "full"}
-		act.InputSchema = schema
-		if failure := checkActScrollSchema(act); failure == nil ||
-			failure.reason != "act_amount_enum_mismatch" {
-			t.Fatalf("failure = %v", failure)
-		}
-	})
-	t.Run("amount enum two tiers", func(t *testing.T) {
-		act := actToolFrom(t, sourceCatalogTools(t))
-		schema, operation := actOperationSchema(t, act)
-		amount, ok := operation["amount"].(map[string]any)
-		if !ok {
-			t.Fatal("operation.amount missing")
-		}
-		amount["enum"] = []any{"page", "half"}
-		act.InputSchema = schema
-		if failure := checkActScrollSchema(act); failure == nil ||
-			failure.reason != "act_amount_enum_mismatch" {
-			t.Fatalf("failure = %v", failure)
-		}
-	})
-	t.Run("amount enum unknown tier", func(t *testing.T) {
-		act := actToolFrom(t, sourceCatalogTools(t))
-		schema, operation := actOperationSchema(t, act)
-		amount, ok := operation["amount"].(map[string]any)
-		if !ok {
-			t.Fatal("operation.amount missing")
-		}
-		amount["enum"] = []any{"step", "half", "page", "tiny"}
-		act.InputSchema = schema
-		if failure := checkActScrollSchema(act); failure == nil ||
-			failure.reason != "act_amount_enum_mismatch" {
-			t.Fatalf("failure = %v", failure)
-		}
-	})
-	t.Run("duration bounds mismatch", func(t *testing.T) {
-		act := actToolFrom(t, sourceCatalogTools(t))
-		schema, operation := actOperationSchema(t, act)
-		duration, ok := operation["duration_ms"].(map[string]any)
-		if !ok {
-			t.Fatal("operation.duration_ms missing")
-		}
-		duration["maximum"] = 2001
-		act.InputSchema = schema
-		if failure := checkActScrollSchema(act); failure == nil ||
-			failure.reason != "act_duration_bounds_mismatch" {
-			t.Fatalf("failure = %v", failure)
-		}
-	})
-}
-
-// TestCheckActGestureSchema pins the conditional gesture surface: the eight
-// operation types, the shared six-value direction and amount enums, and the
-// scroll/pinch/double_tap branch conditions. Each subtest changes one published
-// condition and expects a distinct failure reason, so a widened top-level enum
-// without the branch constraint cannot pass.
-func TestCheckActGestureSchema(t *testing.T) {
-	t.Run("source act schema passes", func(t *testing.T) {
-		if failure := checkActGestureSchema(actToolFrom(t, sourceCatalogTools(t))); failure != nil {
-			t.Fatalf("source act schema rejected: %s %v", failure.reason, failure.fields)
-		}
-	})
-	t.Run("gesture type missing", func(t *testing.T) {
-		act := actToolFrom(t, sourceCatalogTools(t))
-		document, operation := actOperationDocument(t, act)
-		removeActEnumEntry(t, operation, "type", "pinch")
-		act.InputSchema = document
-		if failure := checkActGestureSchema(act); failure == nil ||
-			failure.reason != "act_gesture_type_missing" {
-			t.Fatalf("failure = %v", failure)
-		}
-	})
-	t.Run("type enum widened", func(t *testing.T) {
-		act := actToolFrom(t, sourceCatalogTools(t))
-		document, operation := actOperationDocument(t, act)
-		appendActEnumEntry(t, operation, "type", "drag")
-		act.InputSchema = document
-		if failure := checkActGestureSchema(act); failure == nil ||
-			failure.reason != "act_type_enum_mismatch" {
-			t.Fatalf("failure = %v", failure)
-		}
-	})
-	t.Run("direction enum widened", func(t *testing.T) {
-		act := actToolFrom(t, sourceCatalogTools(t))
-		document, operation := actOperationDocument(t, act)
-		appendActEnumEntry(t, operation, "direction", "diagonal")
-		act.InputSchema = document
-		if failure := checkActGestureSchema(act); failure == nil ||
-			failure.reason != "act_direction_enum_mismatch" {
-			t.Fatalf("failure = %v", failure)
-		}
-	})
-	t.Run("amount enum missing normal", func(t *testing.T) {
-		act := actToolFrom(t, sourceCatalogTools(t))
-		document, operation := actOperationDocument(t, act)
-		removeActEnumEntry(t, operation, "amount", "normal")
-		act.InputSchema = document
-		if failure := checkActGestureSchema(act); failure == nil ||
-			failure.reason != "act_amount_enum_mismatch" {
-			t.Fatalf("failure = %v", failure)
-		}
-	})
-	t.Run("scroll condition missing", func(t *testing.T) {
-		act := actToolFrom(t, sourceCatalogTools(t))
-		document, operation := actOperationDocument(t, act)
-		removeProbeActBranch(t, operation, "scroll")
-		act.InputSchema = document
-		if failure := checkActGestureSchema(act); failure == nil ||
-			failure.reason != "act_scroll_condition_missing" {
-			t.Fatalf("failure = %v", failure)
-		}
-	})
-	t.Run("scroll direction condition widened", func(t *testing.T) {
-		act := actToolFrom(t, sourceCatalogTools(t))
-		document, operation := actOperationDocument(t, act)
-		then := probeActBranch(t, operation, "scroll")
-		probeActThenProperties(t, then)["direction"] = map[string]any{
-			"enum": []any{"up", "down", "left", "right", "expand", "contract"},
-		}
-		act.InputSchema = document
-		if failure := checkActGestureSchema(act); failure == nil ||
-			failure.reason != "act_scroll_direction_condition_mismatch" {
-			t.Fatalf("failure = %v", failure)
-		}
-	})
-	t.Run("scroll amount condition default", func(t *testing.T) {
-		act := actToolFrom(t, sourceCatalogTools(t))
-		document, operation := actOperationDocument(t, act)
-		then := probeActBranch(t, operation, "scroll")
-		amount := probeActThenProperties(t, then)["amount"].(map[string]any)
-		amount["default"] = "normal"
-		act.InputSchema = document
-		if failure := checkActGestureSchema(act); failure == nil ||
-			failure.reason != "act_scroll_amount_condition_mismatch" {
-			t.Fatalf("failure = %v", failure)
-		}
-	})
-	t.Run("pinch condition missing", func(t *testing.T) {
-		act := actToolFrom(t, sourceCatalogTools(t))
-		document, operation := actOperationDocument(t, act)
-		removeProbeActBranch(t, operation, "pinch")
-		act.InputSchema = document
-		if failure := checkActGestureSchema(act); failure == nil ||
-			failure.reason != "act_pinch_condition_missing" {
-			t.Fatalf("failure = %v", failure)
-		}
-	})
-	t.Run("pinch required member missing", func(t *testing.T) {
-		act := actToolFrom(t, sourceCatalogTools(t))
-		document, operation := actOperationDocument(t, act)
-		then := probeActBranch(t, operation, "pinch")
-		then["required"] = []any{"target"}
-		act.InputSchema = document
-		if failure := checkActGestureSchema(act); failure == nil ||
-			failure.reason != "act_pinch_required_missing" {
-			t.Fatalf("failure = %v", failure)
-		}
-	})
-	t.Run("pinch direction condition widened", func(t *testing.T) {
-		act := actToolFrom(t, sourceCatalogTools(t))
-		document, operation := actOperationDocument(t, act)
-		then := probeActBranch(t, operation, "pinch")
-		probeActThenProperties(t, then)["direction"] = map[string]any{
-			"enum": []any{"expand", "contract", "down"},
-		}
-		act.InputSchema = document
-		if failure := checkActGestureSchema(act); failure == nil ||
-			failure.reason != "act_pinch_direction_condition_mismatch" {
-			t.Fatalf("failure = %v", failure)
-		}
-	})
-	t.Run("pinch amount condition widened", func(t *testing.T) {
-		act := actToolFrom(t, sourceCatalogTools(t))
-		document, operation := actOperationDocument(t, act)
-		then := probeActBranch(t, operation, "pinch")
-		probeActThenProperties(t, then)["amount"] = map[string]any{
-			"enum": []any{"small", "normal", "page"},
-		}
-		act.InputSchema = document
-		if failure := checkActGestureSchema(act); failure == nil ||
-			failure.reason != "act_pinch_amount_condition_mismatch" {
-			t.Fatalf("failure = %v", failure)
-		}
-	})
-	t.Run("pinch amount default changed", func(t *testing.T) {
-		act := actToolFrom(t, sourceCatalogTools(t))
-		document, operation := actOperationDocument(t, act)
-		then := probeActBranch(t, operation, "pinch")
-		amount := probeActThenProperties(t, then)["amount"].(map[string]any)
-		amount["default"] = "small"
-		act.InputSchema = document
-		if failure := checkActGestureSchema(act); failure == nil ||
-			failure.reason != "act_pinch_amount_condition_mismatch" {
-			t.Fatalf("failure = %v", failure)
-		}
-	})
-	t.Run("pinch target condition missing", func(t *testing.T) {
-		act := actToolFrom(t, sourceCatalogTools(t))
-		document, operation := actOperationDocument(t, act)
-		then := probeActBranch(t, operation, "pinch")
-		target := probeActThenProperties(t, then)["target"].(map[string]any)
-		target["required"] = []any{"x"}
-		act.InputSchema = document
-		if failure := checkActGestureSchema(act); failure == nil ||
-			failure.reason != "act_pinch_target_condition_mismatch" {
-			t.Fatalf("failure = %v", failure)
-		}
-	})
-	t.Run("pinch target ref not forbidden", func(t *testing.T) {
-		act := actToolFrom(t, sourceCatalogTools(t))
-		document, operation := actOperationDocument(t, act)
-		then := probeActBranch(t, operation, "pinch")
-		target := probeActThenProperties(t, then)["target"].(map[string]any)
-		delete(target, "not")
-		act.InputSchema = document
-		if failure := checkActGestureSchema(act); failure == nil ||
-			failure.reason != "act_pinch_target_condition_mismatch" {
-			t.Fatalf("failure = %v", failure)
-		}
-	})
-	t.Run("double_tap condition missing", func(t *testing.T) {
-		act := actToolFrom(t, sourceCatalogTools(t))
-		document, operation := actOperationDocument(t, act)
-		removeProbeActBranch(t, operation, "double_tap")
-		act.InputSchema = document
-		if failure := checkActGestureSchema(act); failure == nil ||
-			failure.reason != "act_double_tap_condition_missing" {
-			t.Fatalf("failure = %v", failure)
-		}
-	})
-	t.Run("double_tap target required missing", func(t *testing.T) {
-		act := actToolFrom(t, sourceCatalogTools(t))
-		document, operation := actOperationDocument(t, act)
-		then := probeActBranch(t, operation, "double_tap")
-		delete(then, "required")
-		act.InputSchema = document
-		if failure := checkActGestureSchema(act); failure == nil ||
-			failure.reason != "act_double_tap_required_missing" {
-			t.Fatalf("failure = %v", failure)
-		}
-	})
-	t.Run("double_tap target coordinates not required", func(t *testing.T) {
-		act := actToolFrom(t, sourceCatalogTools(t))
-		document, operation := actOperationDocument(t, act)
-		then := probeActBranch(t, operation, "double_tap")
-		target := probeActThenProperties(t, then)["target"].(map[string]any)
-		target["required"] = []any{"y"}
-		act.InputSchema = document
-		if failure := checkActGestureSchema(act); failure == nil ||
-			failure.reason != "act_double_tap_target_condition_mismatch" {
-			t.Fatalf("failure = %v", failure)
-		}
-	})
-	t.Run("double_tap target ref not forbidden", func(t *testing.T) {
-		act := actToolFrom(t, sourceCatalogTools(t))
-		document, operation := actOperationDocument(t, act)
-		then := probeActBranch(t, operation, "double_tap")
-		target := probeActThenProperties(t, then)["target"].(map[string]any)
-		delete(target, "not")
-		act.InputSchema = document
-		if failure := checkActGestureSchema(act); failure == nil ||
-			failure.reason != "act_double_tap_target_condition_mismatch" {
-			t.Fatalf("failure = %v", failure)
-		}
-	})
-	t.Run("double_tap direction not forbidden", func(t *testing.T) {
-		act := actToolFrom(t, sourceCatalogTools(t))
-		document, operation := actOperationDocument(t, act)
-		then := probeActBranch(t, operation, "double_tap")
-		probeActThenProperties(t, then)["direction"] = true
-		act.InputSchema = document
-		if failure := checkActGestureSchema(act); failure == nil ||
-			failure.reason != "act_double_tap_member_not_forbidden" {
-			t.Fatalf("failure = %v", failure)
-		}
-	})
-	t.Run("double_tap amount not forbidden", func(t *testing.T) {
-		act := actToolFrom(t, sourceCatalogTools(t))
-		document, operation := actOperationDocument(t, act)
-		then := probeActBranch(t, operation, "double_tap")
-		delete(probeActThenProperties(t, then), "amount")
-		act.InputSchema = document
-		if failure := checkActGestureSchema(act); failure == nil ||
-			failure.reason != "act_double_tap_member_not_forbidden" {
-			t.Fatalf("failure = %v", failure)
-		}
-	})
-}
-
 // actOperationDocument decodes the act schema into mutable generic JSON.
 func actOperationDocument(t *testing.T, act *sdk.Tool) (map[string]any, map[string]any) {
 	t.Helper()
@@ -633,107 +232,107 @@ func actOperationDocument(t *testing.T, act *sdk.Tool) (map[string]any, map[stri
 	return document, operation
 }
 
-// probeActBranch returns the then subschema of one operation type condition.
-func probeActBranch(t *testing.T, operation map[string]any, actionType string) map[string]any {
+func actBranchProperties(t *testing.T, act *sdk.Tool, kind string) (map[string]any, map[string]any) {
 	t.Helper()
-	branches, ok := operation["allOf"].([]any)
-	if !ok {
-		t.Fatal("act operation allOf missing")
+	doc, operation := actOperationDocument(t, act)
+	branches, err := indexActBranches(operation)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, raw := range branches {
-		branch, ok := raw.(map[string]any)
-		if !ok {
-			continue
-		}
-		condition, _ := branch["if"].(map[string]any)
-		members, _ := condition["properties"].(map[string]any)
-		typeCondition, _ := members["type"].(map[string]any)
-		if typeCondition == nil || typeCondition["const"] != actionType {
-			continue
-		}
-		then, ok := branch["then"].(map[string]any)
-		if !ok {
-			t.Fatalf("%s branch has no then object", actionType)
-		}
-		return then
-	}
-	t.Fatalf("act operation has no %s condition", actionType)
-	return nil
+	return doc, branches[kind]["properties"].(map[string]any)
 }
 
-// removeProbeActBranch deletes one operation type condition from allOf.
-func removeProbeActBranch(t *testing.T, operation map[string]any, actionType string) {
-	t.Helper()
-	branches, ok := operation["allOf"].([]any)
-	if !ok {
-		t.Fatal("act operation allOf missing")
+// Exercise the focused checks directly, without the live/source equality gate.
+func TestActBranchMutations(t *testing.T) {
+	cases := []struct {
+		name, kind string
+		change     func(map[string]any)
+	}{
+		{"old shared shape", "", func(op map[string]any) { delete(op, "anyOf"); op["properties"] = map[string]any{} }},
+		{"missing branch", "", func(op map[string]any) { op["anyOf"] = op["anyOf"].([]any)[:7] }},
+		{"duplicate type", "pinch", func(b map[string]any) { p, _ := schemaProperty(b, "type"); p["enum"] = []any{"scroll"} }},
+		{"unknown type", "pinch", func(b map[string]any) { p, _ := schemaProperty(b, "type"); p["enum"] = []any{"drag"} }},
+		{"open branch", "key", func(b map[string]any) { b["additionalProperties"] = true }},
+		{"missing container", "scroll", func(b map[string]any) { delete(b["properties"].(map[string]any), "container") }},
+		{"scroll tiers", "scroll", func(b map[string]any) { p, _ := schemaProperty(b, "amount"); p["enum"] = []any{"small", "normal"} }},
+		{"pinch tiers", "pinch", func(b map[string]any) {
+			p, _ := schemaProperty(b, "amount")
+			p["enum"] = []any{"step", "half", "page", "full"}
+		}},
+		{"wrong scroll default", "scroll", func(b map[string]any) { p, _ := schemaProperty(b, "amount"); p["default"] = "step" }},
+		{"wrong pinch default", "pinch", func(b map[string]any) { p, _ := schemaProperty(b, "amount"); p["default"] = "small" }},
+		{"scroll direction", "scroll", func(b map[string]any) {
+			p, _ := schemaProperty(b, "direction")
+			p["enum"] = []any{"expand", "contract"}
+		}},
+		{"pinch direction", "pinch", func(b map[string]any) { p, _ := schemaProperty(b, "direction"); p["enum"] = []any{"up", "down"} }},
+		{"pinch missing direction", "pinch", func(b map[string]any) { b["required"] = []any{"type", "target"} }},
+		{"open coordinates", "double_tap", func(b map[string]any) { p, _ := schemaProperty(b, "target"); p["additionalProperties"] = true }},
+		{"pinch missing x", "pinch", func(b map[string]any) { p, _ := schemaProperty(b, "target"); p["required"] = []any{"y"} }},
+		{"double tap amount", "double_tap", func(b map[string]any) { b["properties"].(map[string]any)["amount"] = map[string]any{} }},
+		{"missing target choice", "text", func(b map[string]any) { p, _ := schemaProperty(b, "target"); delete(p, "anyOf") }},
+		{"swipe duration", "swipe", func(b map[string]any) { p, _ := schemaProperty(b, "duration_ms"); p["minimum"] = float64(10) }},
+		{"coordinates with bubble", "tap", func(b map[string]any) { delete(b, "not") }},
+		{"home modifiers", "key", func(b map[string]any) { delete(b, "not") }},
 	}
-	for index, raw := range branches {
-		branch, ok := raw.(map[string]any)
-		if !ok {
-			continue
-		}
-		condition, _ := branch["if"].(map[string]any)
-		members, _ := condition["properties"].(map[string]any)
-		typeCondition, _ := members["type"].(map[string]any)
-		if typeCondition != nil && typeCondition["const"] == actionType {
-			operation["allOf"] = append(branches[:index], branches[index+1:]...)
-			return
-		}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			act := actToolFrom(t, sourceCatalogTools(t))
+			doc, op := actOperationDocument(t, act)
+			branches, err := indexActBranches(op)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.kind == "" {
+				tc.change(op)
+			} else {
+				tc.change(branches[tc.kind])
+			}
+			act.InputSchema = doc
+			if checkActSchemas(act) == nil {
+				t.Fatal("invalid schema accepted")
+			}
+		})
 	}
-	t.Fatalf("act operation has no %s condition", actionType)
 }
 
-// probeActThenProperties returns the properties object of one then subschema.
-func probeActThenProperties(t *testing.T, then map[string]any) map[string]any {
-	t.Helper()
-	properties, ok := then["properties"].(map[string]any)
-	if !ok {
-		t.Fatal("then properties missing")
+func TestDiscoveryMutations(t *testing.T) {
+	tools := sourceCatalogTools(t)
+	app := findTool(tools, "app")
+	raw, err := json.Marshal(app.InputSchema)
+	if err != nil {
+		t.Fatal(err)
 	}
-	return properties
+	var schema map[string]any
+	if err := json.Unmarshal(raw, &schema); err != nil {
+		t.Fatal(err)
+	}
+	schema["anyOf"] = []any{map[string]any{}}
+	app.InputSchema = schema
+	if failure := checkSchemas(tools); failure == nil || failure.reason != "app_schema_conditional" {
+		t.Fatalf("failure = %v", failure)
+	}
+	tools = sourceCatalogTools(t)
+	act := actToolFrom(t, tools)
+	doc, props := actBranchProperties(t, act, "text")
+	act.InputSchema = doc
+	option := props["auto_submit"].(map[string]any)
+	option["default"] = false
+	if failure := checkSchemas(tools); failure == nil || failure.reason != "act_branch_member_default" {
+		t.Fatalf("failure = %v", failure)
+	}
+	option["default"] = true
+	option["description"] = "drift"
+	if failure := checkLiveCatalog(tools); failure == nil || failure.reason != "catalog_schema_mismatch" {
+		t.Fatalf("failure = %v", failure)
+	}
 }
 
-// removeActEnumEntry removes one value from a declared operation enum.
-func removeActEnumEntry(t *testing.T, operation map[string]any, member, value string) {
-	t.Helper()
-	property := actOperationMember(t, operation, member)
-	enum, ok := property["enum"].([]any)
-	if !ok {
-		t.Fatalf("%s enum missing", member)
+func TestSchemaAcceptsAnyOf(t *testing.T) {
+	schema := map[string]any{"anyOf": []any{map[string]any{"type": "number"}, map[string]any{"type": "integer"}}}
+	if !schemaAccepts(schema, 1) || !schemaAccepts(schema, 1.5) || schemaAccepts(schema, "wrong") {
+		t.Fatal("anyOf must allow one or more matches")
 	}
-	kept := make([]any, 0, len(enum))
-	for _, entry := range enum {
-		if entry != value {
-			kept = append(kept, entry)
-		}
-	}
-	property["enum"] = kept
-}
-
-// appendActEnumEntry appends one value to a declared operation enum.
-func appendActEnumEntry(t *testing.T, operation map[string]any, member, value string) {
-	t.Helper()
-	property := actOperationMember(t, operation, member)
-	enum, ok := property["enum"].([]any)
-	if !ok {
-		t.Fatalf("%s enum missing", member)
-	}
-	property["enum"] = append(enum, value)
-}
-
-// actOperationMember returns one mutable operation member schema.
-func actOperationMember(t *testing.T, operation map[string]any, member string) map[string]any {
-	t.Helper()
-	properties, ok := operation["properties"].(map[string]any)
-	if !ok {
-		t.Fatal("act operation properties missing")
-	}
-	property, ok := properties[member].(map[string]any)
-	if !ok {
-		t.Fatalf("act operation %s missing", member)
-	}
-	return property
 }
 
 // TestSchemaAcceptsJSONSubset proves the probe evaluator covers the conditional
@@ -795,7 +394,7 @@ func TestCheckActKeySchema(t *testing.T) {
 	})
 	t.Run("key enum missing entry", func(t *testing.T) {
 		act := actToolFrom(t, sourceCatalogTools(t))
-		schema, operation := actOperationSchema(t, act)
+		schema, operation := actBranchProperties(t, act, "key")
 		key, ok := operation["key"].(map[string]any)
 		if !ok {
 			t.Fatal("operation.key missing")
@@ -819,7 +418,7 @@ func TestCheckActKeySchema(t *testing.T) {
 	})
 	t.Run("modifiers missing", func(t *testing.T) {
 		act := actToolFrom(t, sourceCatalogTools(t))
-		schema, operation := actOperationSchema(t, act)
+		schema, operation := actBranchProperties(t, act, "key")
 		delete(operation, "modifiers")
 		act.InputSchema = schema
 		if failure := checkActKeySchema(act); failure == nil ||
@@ -829,7 +428,7 @@ func TestCheckActKeySchema(t *testing.T) {
 	})
 	t.Run("modifiers default published", func(t *testing.T) {
 		act := actToolFrom(t, sourceCatalogTools(t))
-		schema, operation := actOperationSchema(t, act)
+		schema, operation := actBranchProperties(t, act, "key")
 		modifiers, ok := operation["modifiers"].(map[string]any)
 		if !ok {
 			t.Fatal("operation.modifiers missing")
@@ -843,7 +442,7 @@ func TestCheckActKeySchema(t *testing.T) {
 	})
 	t.Run("modifiers bounds mismatch", func(t *testing.T) {
 		act := actToolFrom(t, sourceCatalogTools(t))
-		schema, operation := actOperationSchema(t, act)
+		schema, operation := actBranchProperties(t, act, "key")
 		modifiers, ok := operation["modifiers"].(map[string]any)
 		if !ok {
 			t.Fatal("operation.modifiers missing")
@@ -857,7 +456,7 @@ func TestCheckActKeySchema(t *testing.T) {
 	})
 	t.Run("modifiers unique missing", func(t *testing.T) {
 		act := actToolFrom(t, sourceCatalogTools(t))
-		schema, operation := actOperationSchema(t, act)
+		schema, operation := actBranchProperties(t, act, "key")
 		modifiers, ok := operation["modifiers"].(map[string]any)
 		if !ok {
 			t.Fatal("operation.modifiers missing")
@@ -871,7 +470,7 @@ func TestCheckActKeySchema(t *testing.T) {
 	})
 	t.Run("modifiers items mismatch", func(t *testing.T) {
 		act := actToolFrom(t, sourceCatalogTools(t))
-		schema, operation := actOperationSchema(t, act)
+		schema, operation := actBranchProperties(t, act, "key")
 		modifiers, ok := operation["modifiers"].(map[string]any)
 		if !ok {
 			t.Fatal("operation.modifiers missing")

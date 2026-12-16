@@ -392,7 +392,7 @@ func (p *probe) catalogCheck(ctx context.Context) bool {
 	}
 	p.reporter.pass("act_scroll_schema",
 		"type=scroll", "container=declared", "direction=up/down/left/right",
-		"duration=50-2000")
+		"amount=step/half/page/full", "swipe_duration_ms=50-2000")
 	actTool := findTool(list.Tools, "act")
 	if failure := checkActKeySchema(actTool); failure != nil {
 		p.reporter.fail("act_key_schema", failure.reason, failure.fields...)
@@ -460,29 +460,32 @@ func checkSchemas(tools []*sdk.Tool) *checkError {
 			if !ok {
 				return failf("act_operation_schema_invalid", field("tool", "act"))
 			}
-			properties, ok := operation["properties"].(map[string]any)
-			if !ok {
-				return failf("act_operation_schema_invalid", field("tool", "act"))
+			branches, failure := indexActBranches(operation)
+			if failure != nil {
+				return failure
 			}
-			// bubble and auto_submit are branch-qualified booleans; submit_ref
-			// is the branch-qualified closed string selector. None may publish a
-			// JSON Schema default as if it applied to coordinates or other
-			// actions.
-			for member, wantType := range map[string]string{
-				"bubble": "boolean", "auto_submit": "boolean", "submit_ref": "string",
-			} {
-				option, declared := properties[member].(map[string]any)
-				if !declared || option["type"] != wantType {
-					return failf("act_branch_member_missing", field("member", member))
+			for _, kind := range []string{"tap", "long_press"} {
+				bubble, _ := schemaProperty(branches[kind], "bubble")
+				if bubble["type"] != "boolean" {
+					return failf("act_branch_member_missing", field("member", "bubble"))
 				}
-				// A branch-qualified default must not be published as if it
-				// applied to coordinates or another action.
-				if _, published := option["default"]; published {
-					return failf("act_branch_member_default", field("member", member))
+				if _, found := bubble["default"]; found {
+					return failf("act_branch_member_default", field("member", "bubble"))
 				}
+			}
+			properties, _ := branches["text"]["properties"].(map[string]any)
+			auto, _ := schemaProperty(branches["text"], "auto_submit")
+			if auto["type"] != "boolean" {
+				return failf("act_branch_member_missing", field("member", "auto_submit"))
+			}
+			if auto["default"] != true {
+				return failf("act_branch_member_default", field("member", "auto_submit"))
 			}
 			submitRef, ok := properties["submit_ref"].(map[string]any)
-			if !ok || submitRef["minLength"] != float64(1) || submitRef["maxLength"] != float64(64) ||
+			if _, found := submitRef["default"]; found {
+				return failf("act_branch_member_default", field("member", "submit_ref"))
+			}
+			if !ok || submitRef["type"] != "string" || submitRef["minLength"] != float64(1) || submitRef["maxLength"] != float64(64) ||
 				submitRef["pattern"] != "^(enter_key|n[1-9][0-9]*)$" {
 				return failf("act_submit_ref_shape_invalid")
 			}
@@ -626,13 +629,13 @@ func sameNumberSet(actual, expected []float64) bool {
 
 // conditionalApplicator walks a decoded schema and returns the first
 // branch-describing keyword. It is called with the complete root value so a
-// root-level allOf/if/then/else/not/oneOf cannot escape inspection.
+// root-level allOf/if/then/else/not/oneOf/anyOf cannot escape inspection.
 func conditionalApplicator(value any) (string, bool) {
 	switch typed := value.(type) {
 	case map[string]any:
 		for key, child := range typed {
 			switch key {
-			case "allOf", "if", "then", "else", "not", "oneOf":
+			case "allOf", "if", "then", "else", "not", "oneOf", "anyOf":
 				return key, true
 			}
 			if keyword, found := conditionalApplicator(child); found {

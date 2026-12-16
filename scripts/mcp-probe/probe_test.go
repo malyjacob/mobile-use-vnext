@@ -99,84 +99,12 @@ func TestLoadConfig(t *testing.T) {
 
 // ---------------------------------------------------------------- schemas
 
-func testSchema(name string, additional bool) map[string]any {
-	properties := map[string]any{}
-	required := []string{}
-	switch name {
-	case "observe":
-		properties["reference"] = map[string]any{"type": "string"}
-		required = []string{"reference"}
-	case "act":
-		properties["reference"] = map[string]any{"type": "string"}
-		properties["operation"] = map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"bubble":      map[string]any{"type": "boolean"},
-				"auto_submit": map[string]any{"type": "boolean"},
-				"submit_ref": map[string]any{
-					"type": "string", "minLength": 1, "maxLength": 64,
-					"pattern": "^(enter_key|n[1-9][0-9]*)$",
-				},
-			},
-		}
-		required = []string{"reference", "operation"}
-	case "watch":
-		properties["reference"] = map[string]any{"type": "string"}
-		properties["fps"] = map[string]any{
-			"type": "number", "enum": []any{0.5, 1, 2}, "default": 1,
-		}
-		properties["frames"] = map[string]any{
-			"type": "integer", "minimum": 2, "maximum": 12, "default": 6,
-		}
-		required = []string{"reference"}
-	case "app":
-		properties["kind"] = map[string]any{
-			"type": "string",
-			"enum": []any{"find", "list", "open", "claim", "handoff", "close", "kill"},
-		}
-		properties["query"] = map[string]any{"type": "string"}
-		properties["reference"] = map[string]any{"type": "string"}
-		properties["scope"] = map[string]any{"type": "string"}
-		properties["app"] = map[string]any{"type": "string"}
-		properties["target"] = map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"task_id": map[string]any{"type": "integer"},
-				"app":     map[string]any{"type": "string"},
-			},
-			"additionalProperties": false,
-		}
-		properties["restore_foreground"] = map[string]any{"type": "boolean", "default": false}
-		properties["allow_borrowed"] = map[string]any{"type": "boolean", "default": false}
-		properties["allow_stop_playback"] = map[string]any{"type": "boolean", "default": false}
-		required = []string{"kind"}
-	}
-	return map[string]any{
-		"type":                 "object",
-		"properties":           properties,
-		"required":             required,
-		"additionalProperties": additional,
-	}
-}
-
-func testTools() []*sdk.Tool {
-	tools := make([]*sdk.Tool, 0, len(toolNames))
-	for _, name := range toolNames {
-		entry := &sdk.Tool{Name: name, InputSchema: testSchema(name, false)}
-		if name == "watch" {
-			entry.Annotations = &sdk.ToolAnnotations{ReadOnlyHint: true}
-		}
-		tools = append(tools, entry)
-	}
-	return tools
-}
-
 func TestCheckSchemas(t *testing.T) {
-	if failure := checkSchemas(testTools()); failure != nil {
+	if failure := checkSchemas(sourceCatalogTools(t)); failure != nil {
 		t.Fatalf("valid schemas rejected: %v", failure.reason)
 	}
 	t.Run("start properties", func(t *testing.T) {
-		tools := testTools()
+		tools := sourceCatalogTools(t)
 		tools[0].InputSchema = map[string]any{
 			"type": "object", "properties": map[string]any{"x": map[string]any{}},
 			"required": []string{}, "additionalProperties": false,
@@ -186,14 +114,14 @@ func TestCheckSchemas(t *testing.T) {
 		}
 	})
 	t.Run("additional properties open", func(t *testing.T) {
-		tools := testTools()
-		tools[1].InputSchema = testSchema("status", true)
+		tools := sourceCatalogTools(t)
+		tools[1].InputSchema = map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": true}
 		if failure := checkSchemas(tools); failure == nil || failure.reason != "additional_properties_open" {
 			t.Fatalf("failure = %v", failure)
 		}
 	})
 	t.Run("observe required mismatch", func(t *testing.T) {
-		tools := testTools()
+		tools := sourceCatalogTools(t)
 		tools[2].InputSchema = map[string]any{
 			"type": "object", "properties": map[string]any{},
 			"required": []string{}, "additionalProperties": false,
@@ -203,9 +131,9 @@ func TestCheckSchemas(t *testing.T) {
 		}
 	})
 	t.Run("act retired press_enter", func(t *testing.T) {
-		tools := testTools()
+		tools := sourceCatalogTools(t)
 		act := actToolFrom(t, tools)
-		schema, operation := actOperationSchema(t, act)
+		schema, operation := actBranchProperties(t, act, "text")
 		operation["press_enter"] = map[string]any{"type": "boolean"}
 		act.InputSchema = schema
 		if failure := checkSchemas(tools); failure == nil || failure.reason != "act_retired_press_enter" {
@@ -213,9 +141,9 @@ func TestCheckSchemas(t *testing.T) {
 		}
 	})
 	t.Run("act submit_ref default", func(t *testing.T) {
-		tools := testTools()
+		tools := sourceCatalogTools(t)
 		act := actToolFrom(t, tools)
-		schema, operation := actOperationSchema(t, act)
+		schema, operation := actBranchProperties(t, act, "text")
 		operation["submit_ref"] = map[string]any{
 			"type": "string", "minLength": 1, "maxLength": 64,
 			"pattern": "^(enter_key|n[1-9][0-9]*)$", "default": "enter_key",
@@ -226,9 +154,9 @@ func TestCheckSchemas(t *testing.T) {
 		}
 	})
 	t.Run("act auto_submit type", func(t *testing.T) {
-		tools := testTools()
+		tools := sourceCatalogTools(t)
 		act := actToolFrom(t, tools)
-		schema, operation := actOperationSchema(t, act)
+		schema, operation := actBranchProperties(t, act, "text")
 		operation["auto_submit"] = map[string]any{"type": "string"}
 		act.InputSchema = schema
 		if failure := checkSchemas(tools); failure == nil || failure.reason != "act_branch_member_missing" {
@@ -236,9 +164,9 @@ func TestCheckSchemas(t *testing.T) {
 		}
 	})
 	t.Run("act submit_ref pattern", func(t *testing.T) {
-		tools := testTools()
+		tools := sourceCatalogTools(t)
 		act := actToolFrom(t, tools)
-		schema, operation := actOperationSchema(t, act)
+		schema, operation := actBranchProperties(t, act, "text")
 		operation["submit_ref"] = map[string]any{
 			"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^n[0-9]+$",
 		}
@@ -2095,7 +2023,7 @@ func TestInstructionsCheck(t *testing.T) {
 	for _, required := range []string{
 		"start({})",
 		"n<ref>",
-		"!tap/!text/!swipe",
+		"!tap", "!text", "!swipe",
 		"base=_72",
 		"hint=snap",
 		"recovery entry=... ref=...",

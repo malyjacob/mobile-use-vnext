@@ -1,10 +1,15 @@
 package mcp
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
 )
 
 const skillMaxBytes = 16384
@@ -39,35 +44,30 @@ func TestMobileUseSkillSync(t *testing.T) {
 		t.Errorf("frontmatter missing description")
 	}
 
-	// Every registered tool in the single-source catalog must be covered.
+	// Match whole tools, including the playbook's inline app(claim) notation.
 	for _, tool := range CatalogSnapshot() {
-		needle := "`" + tool.Name + "`"
-		if !strings.Contains(content, needle) {
-			t.Errorf("SKILL.md does not cover registered tool %s", needle)
+		pattern := regexp.MustCompile("`" + regexp.QuoteMeta(tool.Name) + "(?:\\([^`\n]*\\))?`")
+		if !pattern.MatchString(content) {
+			t.Errorf("missing skill coverage for %s", tool.Name)
 		}
 	}
-
-	// Core behavioral postures for all 7 observed pitfalls + key boundaries.
 	for _, required := range []string{
-		"fg=none",
-		"image=false",
-		"image=true",
-		"node=\"n<ref>\"",
-		"full=false",
-		"am start",
-		"keepalive",
-		"handoff",
-		"restore_foreground=true",
-		"notify",
-		"claim",
-		"Never send explicit `null`",
-		"\"auto_submit\": false",
-		"target.app",
-		"end_refused_borrowed",
+		"fg=none", "image=true", "auto_submit=false", "restore_foreground=true",
+		"end_refused_borrowed", "target.app", "keepalive", "any risk to unsaved work",
+		"Skip `watch`", "Use standalone `watch`", "following chat", "proactively send one",
+		"independently", "two queries joined by OR",
 	} {
-		if !strings.Contains(content, required) {
-			t.Errorf("SKILL.md missing required guidance fragment %q", required)
-		}
+		requireTestContains(t, content, required)
+	}
+	examples := regexp.MustCompile("(?s)```json\\n(.*?)\\n```").FindAllStringSubmatch(content, -1)
+	if len(examples) != 1 {
+		t.Fatalf("expected one act example, got %d", len(examples))
+	}
+	if _, err := protocol.DecodeAct([]byte(examples[0][1])); err != nil {
+		t.Fatal("invalid act example")
+	}
+	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(content))); got != "30b6d727cca252664addef24d8cb9c7f7c95124c7edbcb7a2fe788a504e2cfca" {
+		t.Errorf("skill digest %s", got)
 	}
 
 	// Guard against retired contract spellings and internal implementation jargon.

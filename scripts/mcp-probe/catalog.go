@@ -97,13 +97,45 @@ func checkLiveCatalog(tools []*sdk.Tool) *checkError {
 	return checkActSchemas(live["act"])
 }
 
-// checkActSchemas runs the focused act surface checks after the whole-schema
-// semantic equality and the 14-tool count have already passed.
-func checkActSchemas(tool *sdk.Tool) *checkError {
-	if failure := checkActScrollSchema(tool); failure != nil {
-		return failure
+// Index by discriminator, not the display order chosen by the host.
+type actBranches map[string]map[string]any
+
+func indexActBranches(operation map[string]any) (actBranches, *checkError) {
+	raw, ok := operation["anyOf"].([]any)
+	if !ok || operation["type"] != "object" || len(raw) != 8 {
+		return nil, failf("act_operation_schema_invalid")
 	}
-	return checkActGestureSchema(tool)
+	branches := make(actBranches, len(raw))
+	for _, value := range raw {
+		branch, _ := value.(map[string]any)
+		discriminator, _ := schemaProperty(branch, "type")
+		names := schemaEnumStrings(discriminator["enum"])
+		if branch["type"] != "object" || branch["additionalProperties"] != false || discriminator["type"] != "string" ||
+			len(names) != 1 || branches[names[0]] != nil || !schemaRequiresString(branch, "type") {
+			return nil, failf("act_branch_invalid")
+		}
+		branches[names[0]] = branch
+	}
+	for _, kind := range []string{"tap", "long_press", "text", "swipe", "scroll", "key", "double_tap", "pinch"} {
+		if branches[kind] == nil {
+			return nil, failf("act_branch_missing", field("type", kind))
+		}
+	}
+	return branches, nil
+}
+
+func decodeActBranches(tool *sdk.Tool) (map[string]any, actBranches, *checkError) {
+	if tool == nil {
+		return nil, nil, failf("act_tool_missing")
+	}
+	encoded, err := json.Marshal(tool.InputSchema)
+	var document map[string]any
+	if err != nil || json.Unmarshal(encoded, &document) != nil {
+		return nil, nil, failf("act_schema_unusable")
+	}
+	operation, _ := schemaProperty(document, "operation")
+	branches, failure := indexActBranches(operation)
+	return operation, branches, failure
 }
 
 func containsHiddenResultTerm(description string) bool {
@@ -116,145 +148,44 @@ func containsHiddenResultTerm(description string) bool {
 	return false
 }
 
-// actSchemaProperty is the probe's explicit view of one act operation member.
-// Only the members this check asserts are declared; everything else is ignored
-// after the semantic source comparison has already proven the whole schema.
-// Enum is decoded generically because the act schema also publishes numeric
-// enums inside the nested watch member.
-type actSchemaProperty struct {
-	Type        string                       `json:"type"`
-	Enum        []any                        `json:"enum"`
-	Minimum     *int                         `json:"minimum"`
-	Maximum     *int                         `json:"maximum"`
-	MinItems    *int                         `json:"minItems"`
-	MaxItems    *int                         `json:"maxItems"`
-	UniqueItems *bool                        `json:"uniqueItems"`
-	Items       *actSchemaProperty           `json:"items"`
-	Properties  map[string]actSchemaProperty `json:"properties"`
-}
-
-// actPropertyEnumStrings returns the string members of one generic enum.
-func actPropertyEnumStrings(property actSchemaProperty) []string {
-	names := make([]string, 0, len(property.Enum))
-	for _, entry := range property.Enum {
-		name, ok := entry.(string)
-		if !ok {
-			return nil
+// Check each branch independently of live/source equality. In particular, a
+// misplaced duration or a shared amount enum must fail even if both ends drift.
+func checkActSchemas(tool *sdk.Tool) *checkError {
+	operation, branches, failure := decodeActBranches(tool)
+	if failure != nil {
+		return failure
+	}
+	for _, spec := range []struct {
+		kind               string
+		required, optional []string
+	}{
+		{"tap", []string{"type", "target"}, []string{"bubble"}},
+		{"long_press", []string{"type", "target"}, []string{"bubble"}},
+		{"text", []string{"type", "target", "text"}, []string{"auto_submit", "submit_ref"}},
+		{"swipe", []string{"type", "from", "to"}, []string{"duration_ms"}},
+		{"scroll", []string{"type", "container", "direction"}, []string{"amount"}},
+		{"key", []string{"type", "key"}, []string{"modifiers"}},
+		{"double_tap", []string{"type", "target"}, nil},
+		{"pinch", []string{"type", "target", "direction"}, []string{"amount"}},
+	} {
+		branch := branches[spec.kind]
+		props, _ := branch["properties"].(map[string]any)
+		if !sameStringSet(schemaEnumStrings(branch["required"]), spec.required) || len(props) != len(spec.required)+len(spec.optional) {
+			return failf("act_branch_members", field("type", spec.kind))
 		}
-		names = append(names, name)
-	}
-	return names
-}
-
-// actToolSchema is the top-level property view of the act input schema.
-type actToolSchema struct {
-	Properties map[string]actSchemaProperty `json:"properties"`
-}
-
-// checkActScrollSchema asserts the live act tool declares the scroll surface:
-// operation.type includes scroll, all four scroll members are published, the
-// shared direction enum publishes the six scroll and pinch values, the shared
-// amount enum publishes the four scroll tiers plus the two pinch tiers and
-// duration_ms is bounded by 50/2000. The scroll branch condition itself is
-// proven by checkActGestureSchema. The whole-schema semantic equality and the
-// 14-tool count are proven by the caller before this focused check runs.
-func checkActScrollSchema(tool *sdk.Tool) *checkError {
-	if tool == nil {
-		return failf("act_tool_missing")
-	}
-	encoded, err := json.Marshal(tool.InputSchema)
-	if err != nil {
-		return failf("act_schema_unusable")
-	}
-	var schema actToolSchema
-	if err := json.Unmarshal(encoded, &schema); err != nil {
-		return failf("act_schema_unusable")
-	}
-	operation, declared := schema.Properties["operation"]
-	if !declared {
-		return failf("act_operation_missing")
-	}
-	actionType, declared := operation.Properties["type"]
-	if !declared {
-		return failf("act_type_missing")
-	}
-	if !containsString(actPropertyEnumStrings(actionType), "scroll") {
-		return failf("act_type_scroll_missing")
-	}
-	for _, member := range []string{"container", "direction", "amount", "duration_ms"} {
-		if _, present := operation.Properties[member]; !present {
-			return failf("act_scroll_member_missing", field("member", member))
+		for _, list := range [][]string{spec.required, spec.optional} {
+			for _, member := range list {
+				if _, ok := schemaProperty(branch, member); !ok {
+					return failf("act_branch_member_missing", field("member", member))
+				}
+			}
 		}
 	}
-	if !sameStringSet(actPropertyEnumStrings(operation.Properties["direction"]),
-		[]string{"up", "down", "left", "right", "expand", "contract"}) {
-		return failf("act_direction_enum_mismatch")
+	duration, _ := schemaProperty(branches["swipe"], "duration_ms")
+	if duration["type"] != "integer" || duration["minimum"] != float64(50) || duration["maximum"] != float64(2000) || duration["default"] != float64(300) {
+		return failf("act_duration_bounds_mismatch")
 	}
-	if !sameStringSet(actPropertyEnumStrings(operation.Properties["amount"]),
-		[]string{"step", "half", "page", "full", "small", "normal"}) {
-		return failf("act_amount_enum_mismatch",
-			field("amount", strings.Join(actPropertyEnumStrings(operation.Properties["amount"]), "|")))
-	}
-	duration := operation.Properties["duration_ms"]
-	if duration.Minimum == nil || duration.Maximum == nil ||
-		*duration.Minimum != 50 || *duration.Maximum != 2000 {
-		return failf("act_duration_bounds_mismatch",
-			field("minimum", integerString(duration.Minimum)),
-			field("maximum", integerString(duration.Maximum)))
-	}
-	return nil
-}
-
-// checkActGestureSchema asserts the conditional act surface the two coordinate
-// gestures add: the eight-type enum, the six-value shared direction and amount
-// enums, the scroll/pinch/double_tap conditions in allOf, and the concrete
-// instances those conditions must admit and reject. Merely widening the
-// top-level enums would admit pinch+down, so the branch evaluation is the
-// load-bearing assertion. The whole-schema semantic equality and the 14-tool
-// count are proven by the caller before this focused check runs.
-func checkActGestureSchema(tool *sdk.Tool) *checkError {
-	if tool == nil {
-		return failf("act_tool_missing")
-	}
-	encoded, err := json.Marshal(tool.InputSchema)
-	if err != nil {
-		return failf("act_schema_unusable")
-	}
-	var document map[string]any
-	if err := json.Unmarshal(encoded, &document); err != nil {
-		return failf("act_schema_unusable")
-	}
-	properties, _ := document["properties"].(map[string]any)
-	operation, _ := properties["operation"].(map[string]any)
-	members, _ := operation["properties"].(map[string]any)
-	if operation == nil || members == nil {
-		return failf("act_operation_missing")
-	}
-
-	types := actMemberEnum(members, "type")
-	for _, gesture := range []string{"double_tap", "pinch"} {
-		if !containsString(types, gesture) {
-			return failf("act_gesture_type_missing", field("type", gesture))
-		}
-	}
-	if len(types) != 8 || !sameStringSet(types, []string{
-		"tap", "long_press", "text", "swipe", "scroll", "key", "double_tap", "pinch",
-	}) {
-		return failf("act_type_enum_mismatch", field("count", strconv.Itoa(len(types))))
-	}
-	if !sameStringSet(actMemberEnum(members, "direction"),
-		[]string{"up", "down", "left", "right", "expand", "contract"}) {
-		return failf("act_direction_enum_mismatch")
-	}
-	if !sameStringSet(actMemberEnum(members, "amount"),
-		[]string{"step", "half", "page", "full", "small", "normal"}) {
-		return failf("act_amount_enum_mismatch")
-	}
-
-	scroll, ok := actConditionalThen(operation, "scroll")
-	if !ok {
-		return failf("act_scroll_condition_missing")
-	}
+	scroll := branches["scroll"]
 	if direction, found := schemaProperty(scroll, "direction"); !found ||
 		!sameStringSet(schemaEnumStrings(direction["enum"]),
 			[]string{"up", "down", "left", "right"}) {
@@ -266,15 +197,7 @@ func checkActGestureSchema(tool *sdk.Tool) *checkError {
 		return failf("act_scroll_amount_condition_mismatch")
 	}
 
-	pinch, ok := actConditionalThen(operation, "pinch")
-	if !ok {
-		return failf("act_pinch_condition_missing")
-	}
-	for _, member := range []string{"target", "direction"} {
-		if !schemaRequiresString(pinch, member) {
-			return failf("act_pinch_required_missing", field("member", member))
-		}
-	}
+	pinch := branches["pinch"]
 	if direction, found := schemaProperty(pinch, "direction"); !found ||
 		!sameStringSet(schemaEnumStrings(direction["enum"]), []string{"expand", "contract"}) {
 		return failf("act_pinch_direction_condition_mismatch")
@@ -284,28 +207,31 @@ func checkActGestureSchema(tool *sdk.Tool) *checkError {
 		amount["default"] != "normal" {
 		return failf("act_pinch_amount_condition_mismatch")
 	}
-	if target, found := schemaProperty(pinch, "target"); !found ||
-		!schemaRequiresString(target, "x") || !schemaRequiresString(target, "y") ||
-		!schemaForbidsRequired(target, "ref") {
-		return failf("act_pinch_target_condition_mismatch")
+	for _, kind := range []string{"double_tap", "pinch"} {
+		target, _ := schemaProperty(branches[kind], "target")
+		members, _ := target["properties"].(map[string]any)
+		if target["additionalProperties"] != false || len(members) != 2 || !sameStringSet(schemaEnumStrings(target["required"]), []string{"x", "y"}) {
+			return failf("act_coordinate_target_invalid", field("type", kind))
+		}
+		for _, axis := range []string{"x", "y"} {
+			coordinate, _ := schemaProperty(target, axis)
+			if coordinate["type"] != "integer" || coordinate["minimum"] != float64(0) {
+				return failf("act_coordinate_target_invalid", field("type", kind))
+			}
+		}
 	}
-
-	doubleTap, ok := actConditionalThen(operation, "double_tap")
-	if !ok {
-		return failf("act_double_tap_condition_missing")
-	}
-	if !schemaRequiresString(doubleTap, "target") {
-		return failf("act_double_tap_required_missing")
-	}
-	if target, found := schemaProperty(doubleTap, "target"); !found ||
-		!schemaRequiresString(target, "x") || !schemaRequiresString(target, "y") ||
-		!schemaForbidsRequired(target, "ref") {
-		return failf("act_double_tap_target_condition_mismatch")
-	}
-	rawMembers, _ := doubleTap["properties"].(map[string]any)
-	for _, member := range []string{"direction", "amount"} {
-		if rawMembers[member] != false {
-			return failf("act_double_tap_member_not_forbidden", field("member", member))
+	for _, kind := range []string{"tap", "long_press", "text", "scroll"} {
+		member := "target"
+		if kind == "scroll" {
+			member = "container"
+		}
+		target, _ := schemaProperty(branches[kind], member)
+		selectors, _ := target["anyOf"].([]any)
+		if len(selectors) != 2 || !schemaAccepts(target, map[string]any{"ref": "n1"}) ||
+			!schemaAccepts(target, map[string]any{"x": 1, "y": 2}) ||
+			schemaAccepts(target, map[string]any{"ref": "n1", "x": 1, "y": 2}) ||
+			schemaAccepts(target, map[string]any{"x": 1}) {
+			return failf("act_selector_invalid", field("type", kind))
 		}
 	}
 
@@ -314,6 +240,10 @@ func checkActGestureSchema(tool *sdk.Tool) *checkError {
 		fields map[string]any
 		want   bool
 	}{
+		{"tap_ref", map[string]any{"type": "tap", "target": map[string]any{"ref": "n1"}, "bubble": false}, true},
+		{"tap_coords_bubble", map[string]any{"type": "tap", "target": map[string]any{"x": 0, "y": 1}, "bubble": false}, false},
+		{"long_press_coords_bubble", map[string]any{"type": "long_press", "target": map[string]any{"x": 0, "y": 1}, "bubble": true}, false},
+		{"home_modifiers", map[string]any{"type": "key", "key": "HOME", "modifiers": []any{"CTRL"}}, false},
 		{"scroll_down", map[string]any{"type": "scroll", "container": map[string]any{"ref": "n1"}, "direction": "down"}, true},
 		{"scroll_page", map[string]any{"type": "scroll", "container": map[string]any{"ref": "n1"}, "direction": "down", "amount": "page"}, true},
 		{"pinch_expand", map[string]any{"type": "pinch", "target": map[string]any{"x": 0, "y": 0}, "direction": "expand"}, true},
@@ -344,31 +274,6 @@ func checkActGestureSchema(tool *sdk.Tool) *checkError {
 	return nil
 }
 
-// actConditionalThen returns the allOf then subschema whose if selects one
-// operation type.
-func actConditionalThen(operation map[string]any, actionType string) (map[string]any, bool) {
-	branches, ok := operation["allOf"].([]any)
-	if !ok {
-		return nil, false
-	}
-	for _, raw := range branches {
-		branch, ok := raw.(map[string]any)
-		if !ok {
-			continue
-		}
-		condition, _ := branch["if"].(map[string]any)
-		conditionMembers, _ := condition["properties"].(map[string]any)
-		typeCondition, _ := conditionMembers["type"].(map[string]any)
-		if typeCondition == nil || typeCondition["const"] != actionType {
-			continue
-		}
-		then, ok := branch["then"].(map[string]any)
-		return then, ok
-	}
-	return nil, false
-}
-
-// schemaProperty returns one object member of a decoded properties map.
 func schemaProperty(schema map[string]any, name string) (map[string]any, bool) {
 	properties, ok := schema["properties"].(map[string]any)
 	if !ok {
@@ -392,19 +297,9 @@ func schemaRequiresString(schema map[string]any, name string) bool {
 	return false
 }
 
-// schemaForbidsRequired reports whether one decoded subschema forbids name
-// through not.required.
-func schemaForbidsRequired(schema map[string]any, name string) bool {
-	excluded, ok := schema["not"].(map[string]any)
-	if !ok {
-		return false
-	}
-	return schemaRequiresString(excluded, name)
-}
-
 // schemaAccepts reports whether one decoded instance satisfies the JSON Schema
 // subset the act operation schema uses: boolean subschemas, type, const, enum,
-// required, properties, additionalProperties, oneOf, allOf, not and if/then.
+// required, properties, additionalProperties, anyOf, oneOf, allOf, not and if/then.
 // The probe uses it only to exercise the published branch conditions; it never
 // admits a request.
 func schemaAccepts(schema any, instance any) bool {
@@ -467,6 +362,19 @@ func schemaObjectAccepts(schema map[string]any, instance any) bool {
 					}
 				}
 			}
+		}
+	}
+	if raw, exists := schema["anyOf"]; exists {
+		branches, _ := raw.([]any)
+		matched := false
+		for _, branch := range branches {
+			if schemaAccepts(branch, instance) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return false
 		}
 	}
 	if oneOf, ok := schema["oneOf"].([]any); ok {
@@ -543,20 +451,11 @@ func schemaTypeMatches(expected string, instance any) bool {
 // default. The whole-schema semantic equality and the 14-tool count are proven
 // by the caller before this focused check runs.
 func checkActKeySchema(tool *sdk.Tool) *checkError {
-	if tool == nil {
-		return failf("act_tool_missing")
+	_, branches, failure := decodeActBranches(tool)
+	if failure != nil {
+		return failure
 	}
-	encoded, err := json.Marshal(tool.InputSchema)
-	if err != nil {
-		return failf("act_schema_unusable")
-	}
-	var document map[string]any
-	if err := json.Unmarshal(encoded, &document); err != nil {
-		return failf("act_schema_unusable")
-	}
-	properties, _ := document["properties"].(map[string]any)
-	operation, _ := properties["operation"].(map[string]any)
-	members, _ := operation["properties"].(map[string]any)
+	members, _ := branches["key"]["properties"].(map[string]any)
 	key, declared := members["key"].(map[string]any)
 	if !declared || key["type"] != "string" {
 		return failf("act_key_schema_invalid")
@@ -609,15 +508,6 @@ func schemaEnumStrings(value any) []string {
 		names = append(names, name)
 	}
 	return names
-}
-
-// actMemberEnum returns the string enum of one declared operation member.
-func actMemberEnum(members map[string]any, name string) []string {
-	property, ok := members[name].(map[string]any)
-	if !ok {
-		return nil
-	}
-	return schemaEnumStrings(property["enum"])
 }
 
 // catalogProjection mirrors the source catalog fingerprint document: tool count

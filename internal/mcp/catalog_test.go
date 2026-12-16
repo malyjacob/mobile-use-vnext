@@ -34,7 +34,7 @@ func TestCatalogSnapshotCarriesResultV4Discovery(t *testing.T) {
 	for _, required := range []string{
 		"start({})",
 		"n<ref>",
-		"!tap/!text/!swipe",
+		"!tap", "!text", "!swipe",
 		"base=_72",
 		"hint=snap",
 		"hint=wait_for",

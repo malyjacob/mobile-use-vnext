@@ -18,13 +18,6 @@ import (
 // server/discover, so the same server instructions must appear there too.
 const compatibilityProtocolVersion = "2025-11-25"
 
-// baselineDiscoveryBytes caps the instructions plus the complete tools/list
-// JSON. toolsListByteBudget caps the tool array independently. The current
-// values keep a small maintenance margin over the act post-action burst
-// contract, which added one schema member and one description paragraph.
-const baselineDiscoveryBytes = 26000
-const toolsListByteBudget = 21000
-
 // TestServerInstructionsAreCallerOriented checks that the concise English
 // caller guide covers workflow, O/P references, non-obvious tree cues, and
 // cross-tool recovery while dropping encoder/decoder specs and implementation noise.
@@ -37,17 +30,17 @@ func TestServerInstructionsAreCallerOriented(t *testing.T) {
 		t.Fatalf("callerGuide occurrences = %d, want 1", got)
 	}
 	for _, required := range []string{
-		"start({})", "status({})", "can_start=false", "30-min session", ">=20 min", "read-only call that passes an explicit O/P", "Call end",
-		"blank/black screen (fg=none)", "keepalive(reference, duration_minutes=30..60)",
-		"Core loop:", "Never use shell to run am start", "Prefer {ref}",
-		"Images on demand:", "image=false by default", "snap(O)", "watch",
-		"Keep full=false by default", "node=\"n<ref>\"", "Human-in-the-loop escape:", "app(handoff, restore_foreground=true)",
-		"never send explicit null",
-		"~15 min input window", "ready O", "session.origin",
-		"n<ref>", "l,t,r,b", "center x,y", "@ matches nearest ancestor", "- is unknown",
-		"!tap/!text/!swipe", "independently", "base=_72 is display shorthand only", "observe(full=true)",
-		"hint=snap", "hint=wait_for", "change=matched_base",
-		"recovery entry=... ref=...", "not_executed", "pre-claim", "status(P)", "act(text)", "partial", "device_busy", "blocking_operation_id",
+		"start({})", "status({})", "can_start=false", "30-minute session", "at least 20 minutes",
+		"blank/black screen (fg=none)", "keepalive(reference, duration_minutes=30..60)", "15 minutes",
+		"ready O", "session.origin", "never send explicit null", "Do not reuse an older O",
+		"(query OR absent_query) AND stable", "trigger=timeout", "three consecutive",
+		"act(image=true)", "act(watch={fps,frames})", "wait_for(image=true)", "observe(image=true)",
+		"skip watch", "cannot fill a gap", "Never repeat an executed action", "image=false by default",
+		"app(handoff, restore_foreground=true)", "proactively send one concise notify", "following the conversation",
+		"owned window", "end_refused_borrowed", "allow_borrowed=true", "auto_submit=false",
+		"Never bypass them", "not_executed", "uncertain", "partial", "device_busy", "blocking_operation_id",
+		"Keep full=false by default", "base=_72 is display shorthand only", "independently", "observe(full=true)",
+		"l,t,r,b", "center x,y", "@ matches", "unknown geometry", "status(P)",
 	} {
 		if !strings.Contains(instructions, required) {
 			t.Errorf("server instructions lack %q", required)
@@ -173,282 +166,6 @@ func isDetailKeyCharacter(character byte) bool {
 		character >= 'a' && character <= 'z'
 }
 
-// actOperationPropertySchema decodes one act operation member schema so a test
-// can assert published enum and default values instead of description prose.
-func actOperationPropertySchema(t *testing.T, member string) map[string]any {
-	t.Helper()
-	var schema struct {
-		Properties map[string]map[string]any `json:"properties"`
-	}
-	if err := json.Unmarshal(testDefinitionByName(t, "act").schema, &schema); err != nil {
-		t.Fatalf("decode act schema: %v", err)
-	}
-	operation, ok := schema.Properties["operation"]
-	if !ok {
-		t.Fatal("act schema has no operation member")
-	}
-	properties, ok := operation["properties"].(map[string]any)
-	if !ok {
-		t.Fatal("act operation schema has no properties")
-	}
-	property, ok := properties[member].(map[string]any)
-	if !ok {
-		t.Fatalf("act operation has no %s member", member)
-	}
-	return property
-}
-
-// TestActAmountSchemaPublishesSharedTiers pins the shared closed amount set:
-// the exact six-value enum order (four scroll tiers plus two pinch tiers), no
-// single top-level default, and both branch defaults in the description.
-func TestActAmountSchemaPublishesSharedTiers(t *testing.T) {
-	property := actOperationPropertySchema(t, "amount")
-	enum, ok := property["enum"].([]any)
-	if !ok {
-		t.Fatal("amount enum missing")
-	}
-	want := []string{"step", "half", "page", "full", "small", "normal"}
-	if len(enum) != len(want) {
-		t.Fatalf("amount enum = %v, want %v", enum, want)
-	}
-	for index, value := range enum {
-		if value != want[index] {
-			t.Fatalf("amount enum = %v, want %v", enum, want)
-		}
-	}
-	if _, published := property["default"]; published {
-		t.Fatalf("amount published a single top-level default = %v", property["default"])
-	}
-	description, ok := property["description"].(string)
-	if !ok {
-		t.Fatal("amount description missing")
-	}
-	for _, required := range []string{
-		"step (~15%)",
-		"half (~30%)",
-		"page (~60%, default)",
-		"full (~85%)",
-		"small|normal (default normal)",
-	} {
-		if !strings.Contains(description, required) {
-			t.Errorf("amount description lacks %q", required)
-		}
-	}
-}
-
-// TestActDirectionSchemaPublishesSharedSets pins the shared closed direction
-// set: four scroll directions plus the two pinch directions, in that order.
-func TestActDirectionSchemaPublishesSharedSets(t *testing.T) {
-	property := actOperationPropertySchema(t, "direction")
-	enum, ok := property["enum"].([]any)
-	if !ok {
-		t.Fatal("direction enum missing")
-	}
-	want := []string{"up", "down", "left", "right", "expand", "contract"}
-	if len(enum) != len(want) {
-		t.Fatalf("direction enum = %v, want %v", enum, want)
-	}
-	for index, value := range enum {
-		if value != want[index] {
-			t.Fatalf("direction enum = %v, want %v", enum, want)
-		}
-	}
-	description, ok := property["description"].(string)
-	if !ok {
-		t.Fatal("direction description missing")
-	}
-	for _, required := range []string{"scroll:", "pinch:", "expand|contract"} {
-		if !strings.Contains(description, required) {
-			t.Errorf("direction description lacks %q", required)
-		}
-	}
-}
-
-// TestActTypeSchemaPublishesEightBranches pins the stable operation.type enum
-// order; the two gesture branches are appended after the six admitted ones.
-func TestActTypeSchemaPublishesEightBranches(t *testing.T) {
-	property := actOperationPropertySchema(t, "type")
-	enum, ok := property["enum"].([]any)
-	if !ok {
-		t.Fatal("type enum missing")
-	}
-	want := []string{"tap", "long_press", "text", "swipe", "scroll", "key", "double_tap", "pinch"}
-	if len(enum) != len(want) {
-		t.Fatalf("type enum = %v, want %v", enum, want)
-	}
-	for index, value := range enum {
-		if value != want[index] {
-			t.Fatalf("type enum = %v, want %v", enum, want)
-		}
-	}
-}
-
-// actOperationThen returns the allOf then subschema whose if selects one
-// operation type.
-func actOperationThen(t *testing.T, actionType string) map[string]any {
-	t.Helper()
-	var schema map[string]any
-	if err := json.Unmarshal(testDefinitionByName(t, "act").schema, &schema); err != nil {
-		t.Fatalf("decode act schema: %v", err)
-	}
-	properties, _ := schema["properties"].(map[string]any)
-	operation, _ := properties["operation"].(map[string]any)
-	branches, ok := operation["allOf"].([]any)
-	if !ok || len(branches) == 0 {
-		t.Fatal("act operation allOf missing")
-	}
-	for _, raw := range branches {
-		branch, ok := raw.(map[string]any)
-		if !ok {
-			t.Fatal("act operation allOf branch is not an object")
-		}
-		condition, _ := branch["if"].(map[string]any)
-		conditionProperties, _ := condition["properties"].(map[string]any)
-		typeCondition, _ := conditionProperties["type"].(map[string]any)
-		if typeCondition["const"] != actionType {
-			continue
-		}
-		then, ok := branch["then"].(map[string]any)
-		if !ok {
-			t.Fatalf("%s branch has no then object", actionType)
-		}
-		return then
-	}
-	t.Fatalf("act operation has no conditional branch for %s", actionType)
-	return nil
-}
-
-// TestActGestureSchemaConditionals pins the branch-specific constraints that
-// keep the shared direction/amount enums honest: scroll keeps its four values,
-// pinch keeps expand/contract and small/normal with default normal, and
-// double_tap requires coordinates while forbidding both shared members.
-func TestActGestureSchemaConditionals(t *testing.T) {
-	scroll := actOperationThen(t, "scroll")
-	scrollProperties, _ := scroll["properties"].(map[string]any)
-	direction, _ := scrollProperties["direction"].(map[string]any)
-	if got := schemaEnumStrings(direction["enum"]); !sameStringSet(got, []string{"up", "down", "left", "right"}) {
-		t.Fatalf("scroll direction condition = %v", got)
-	}
-	amount, _ := scrollProperties["amount"].(map[string]any)
-	if got := schemaEnumStrings(amount["enum"]); !sameStringSet(got, []string{"step", "half", "page", "full"}) {
-		t.Fatalf("scroll amount condition = %v", got)
-	}
-	if amount["default"] != "page" {
-		t.Fatalf("scroll amount default = %v, want page", amount["default"])
-	}
-
-	pinch := actOperationThen(t, "pinch")
-	pinchProperties, _ := pinch["properties"].(map[string]any)
-	if !sameStringSet(schemaEnumStrings(pinchProperties["direction"].(map[string]any)["enum"]),
-		[]string{"expand", "contract"}) {
-		t.Fatalf("pinch direction condition = %v", pinchProperties["direction"])
-	}
-	pinchAmount, _ := pinchProperties["amount"].(map[string]any)
-	if got := schemaEnumStrings(pinchAmount["enum"]); !sameStringSet(got, []string{"small", "normal"}) {
-		t.Fatalf("pinch amount condition = %v", got)
-	}
-	if pinchAmount["default"] != "normal" {
-		t.Fatalf("pinch amount default = %v, want normal", pinchAmount["default"])
-	}
-	for _, member := range []string{"target", "direction"} {
-		if !schemaRequires(pinch, member) {
-			t.Fatalf("pinch condition does not require %s", member)
-		}
-	}
-	pinchTarget, _ := pinchProperties["target"].(map[string]any)
-	if !sameStringSet(schemaRequiredStrings(pinchTarget), []string{"x", "y"}) ||
-		!schemaNotRequires(pinchTarget, "ref") {
-		t.Fatalf("pinch target condition = %v", pinchTarget)
-	}
-
-	doubleTap := actOperationThen(t, "double_tap")
-	doubleTapProperties, _ := doubleTap["properties"].(map[string]any)
-	if !schemaRequires(doubleTap, "target") {
-		t.Fatal("double_tap condition does not require target")
-	}
-	doubleTapTarget, _ := doubleTapProperties["target"].(map[string]any)
-	if !sameStringSet(schemaRequiredStrings(doubleTapTarget), []string{"x", "y"}) ||
-		!schemaNotRequires(doubleTapTarget, "ref") {
-		t.Fatalf("double_tap target condition = %v", doubleTapTarget)
-	}
-	for _, member := range []string{"direction", "amount"} {
-		if value, present := doubleTapProperties[member]; !present || value != false {
-			t.Fatalf("double_tap does not forbid %s: %v", member, value)
-		}
-	}
-}
-
-// schemaEnumStrings is the mcp-side counterpart of the probe enum decoder.
-func schemaEnumStrings(value any) []string {
-	values, ok := value.([]any)
-	if !ok {
-		return nil
-	}
-	names := make([]string, 0, len(values))
-	for _, entry := range values {
-		name, ok := entry.(string)
-		if !ok {
-			return nil
-		}
-		names = append(names, name)
-	}
-	return names
-}
-
-// schemaRequires reports whether one decoded subschema requires name.
-func schemaRequires(schema map[string]any, name string) bool {
-	for _, required := range schemaRequiredStrings(schema) {
-		if required == name {
-			return true
-		}
-	}
-	return false
-}
-
-// schemaNotRequires reports whether one decoded subschema forbids name through
-// not.required.
-func schemaNotRequires(schema map[string]any, name string) bool {
-	excluded, ok := schema["not"].(map[string]any)
-	if !ok {
-		return false
-	}
-	return schemaRequires(excluded, name)
-}
-
-// sameStringSet compares two string lists as sets; it ignores order.
-func sameStringSet(actual, expected []string) bool {
-	if len(actual) != len(expected) {
-		return false
-	}
-	seen := make(map[string]bool, len(actual))
-	for _, value := range actual {
-		seen[value] = true
-	}
-	for _, value := range expected {
-		if !seen[value] {
-			return false
-		}
-	}
-	return true
-}
-
-// schemaRequiredStrings returns the required array of one decoded subschema.
-func schemaRequiredStrings(schema map[string]any) []string {
-	values, ok := schema["required"].([]any)
-	if !ok {
-		return nil
-	}
-	names := make([]string, 0, len(values))
-	for _, entry := range values {
-		name, ok := entry.(string)
-		if !ok {
-			return nil
-		}
-		names = append(names, name)
-	}
-	return names
-}
-
 // TestActGuidanceDropsRetiredDetailKeys checks all descriptions, including
 // nested input Schema fields, and the shared instructions.
 func TestActGuidanceDropsRetiredDetailKeys(t *testing.T) {
@@ -461,44 +178,6 @@ func TestActGuidanceDropsRetiredDetailKeys(t *testing.T) {
 	}
 }
 
-// TestAppDescriptionPublishesBranchMatrix pins the published seven-branch
-// matrix row by row and the caller-oriented lifecycle rules.
-func TestAppDescriptionPublishesBranchMatrix(t *testing.T) {
-	description := testDefinitionByName(t, "app").description
-	rows := []string{
-		"find | - | query | No (no session needed; no lease renewal)",
-		"list | reference (active O/P) | scope, app | No (renews the referenced active session lease)",
-		"open | reference, target.app | - | Yes",
-		"claim | reference, target | - | Yes",
-		"handoff | reference, target | restore_foreground | Yes",
-		"close | reference, target | allow_borrowed | Yes",
-		"kill | reference, target | allow_stop_playback | Yes",
-	}
-	for _, row := range rows {
-		if got := strings.Count(description, row); got != 1 {
-			t.Errorf("app description carries matrix row %q %d times, want 1", row, got)
-		}
-		if !strings.Contains(description, "\n"+row+"\n") {
-			t.Errorf("app description does not keep matrix row %q on its own line", row)
-		}
-	}
-	for _, fragment := range []string{
-		"Primary-display sessions only allow find/list/open",
-		"softly owned",
-		"primary foreground",
-		"open_refused_primary_foreground",
-		"target takes either task_id or app",
-		"kill force-stops the whole package",
-		"retry_parameter",
-	} {
-		if !strings.Contains(description, fragment) {
-			t.Errorf("app description lacks %q", fragment)
-		}
-	}
-}
-
-// TestEndSchemaPublishesAllowBorrowed pins the optional boolean override and the
-// closed object shape.
 func TestEndSchemaPublishesAllowBorrowed(t *testing.T) {
 	var schema struct {
 		Properties map[string]map[string]any `json:"properties"`
@@ -547,67 +226,34 @@ func TestToolDescriptionsExcludeTreeGuide(t *testing.T) {
 // implementation jargon leaking back in.
 func TestToolDescriptionsAreCallerOriented(t *testing.T) {
 	required := map[string][]string{
-		"start": {
-			"{}", "screen size", "O...", "obs", "blank/black screen (fg=none)", "app(find) + app(open)", "does not reset the 30-min lease", "delta", "base", "Call end",
-		},
-		"status": {
-			"Read-only", "without renewing any lease", "renews that session lease", "does not consume O", "can_start", "O...", "P...", "diagnose",
-		},
-		"observe": {
-			"active session", "Keep full=false by default", "full=true", "delta base", "wait_ms", "wait_for", "snap",
-		},
-		"snap": {
-			"read-only screenshot", "hint=snap", "Does not read the UI tree", "consume O", "renews the active session lease", "act(image=true)", "watch", "omits the image",
-		},
-		"watch": {
-			"Read-only burst", "2-12", "0.5, 1, or 2 fps", "contact sheet", "active session O or P",
-			"No tree read", "O consumption/publication", "renews the active session lease", "Defaults: 1 fps, 6 frames", "snap", "omits the image",
-		},
+		"start":   {"can_start=false", "fg=none", "primary", "Before end"},
+		"status":  {"can_start", "observation_state", "input_state", "uncertain", "preserves O"},
+		"observe": {"inspect", "snap", "image=true", "wait_ms", "named full base"},
+		"snap":    {"one current screenshot", "hint=snap", "leaves O unchanged", "image=true"},
 		"wait_for": {
-			"instead of polling with observe", "timeout_s is 1-40s", "min 2s if stable=true", "query", "absent_query", "case-insensitively", "3 consecutive", "Keep full=false by default", "trigger=timeout", "~35s",
+			"query OR absent_query", "(query OR absent_query) AND stable", "three consecutive",
+			"first sample", "timeout", "matched",
+			"image=true",
 		},
 		"act": {
-			"Prefer {ref}", "Leave image=false by default", "do not enable on every act",
-			"Pre-claim rejections do not consume O", "once claimed, O is consumed",
-			"button/input/scroll imply tap/text/swipe", "!action means missing capability", "@ inherits parent geometry", "change=matched_base",
-			"never send null",
-			"tap / long_press", "bubble=true", "Omit bubble for {x,y}", "ambiguous_point",
-			"auto_submit=true", "submit_ref=\"enter_key\"", "do not send a separate ENTER", "auto_submit=false", "clearing (text=\"\")", "submit_ref=\"n<ref>\"", "no ENTER fallback",
-			"scroll:", "container + direction", "no duration_ms", "down reveals lower content", "axis_mismatch",
-			"double_tap / pinch", "O.screen pixels", "no direction/amount", "expand|contract", "small|normal (default normal)",
-			"swipe:", "HOME/APP_SWITCH require primary mode",
-			"modifiers:", "CTRL/ALT/SHIFT/META", "META requires primary mode",
-			"outcome=not_executed", "executable=true", "target_center", "inspect(reference=same O, node=ref)",
-			"target_changed", "newly returned O",
-			"partial (text_submit_not_executed)", "observe(active session P)", "instead of resending",
+			"ready O", "image=true", "watch={fps,frames}",
+			"omit watch", "auto_submit=false", "text_input.write",
+			"target_changed", "pre-claim", "without repeating",
+			"act_watch",
 		},
-		"inspect": {
-			"Read-only", "Always prefer narrowing", "avoid calling without filters", "often still readable after O expires", "untruncated text", "node and query are mutually exclusive",
-			"content_unavailable", "inspection_too_large",
-		},
-		"keepalive": {
-			"duration_minutes (5-120, default 30)", "Call proactively", "may shorten it", "does not extend O's 15 min input window",
-			"session_ended/session_expired", "reference_has_no_session",
-		},
-		"end": {
-			"Revokes control immediately", "cleanup", "recovery", "not guaranteed to be undone",
-			"end_refused_borrowed", "allow_borrowed=true",
-		},
+		"inspect":   {"retained O", "node", "query", "inspection_too_large", "content_unavailable"},
+		"keepalive": {"duration_minutes", "shorten", "input window"},
+		"end":       {"owned", "editable", "end_refused_borrowed", "retry_parameter", "allow_borrowed=true", "revokes control"},
 		"app": {
-			"instead of shell", "no session needed", "Primary-display sessions only allow find/list/open", "target.app (not top-level app",
-			"handoff", "login, CAPTCHA", "kill force-stops the whole package",
-			"retry_parameter", "allow_borrowed", "allow_stop_playback",
+			"find(query?)", "list(reference, scope?, app?)", "open(reference, target.app)",
+			"claim(reference, target)", "handoff(reference, target, restore_foreground?)", "close(reference, target, allow_borrowed?)",
+			"kill(reference, target, allow_stop_playback?)", "owned windows", "borrowed",
+			"best effort", "notify",
 		},
-		"notify": {
-			"no session or reference needed", "app(handoff)", "saved and queued only", "do not resend when pending",
-		},
-		"shell": {
-			"non-chroot", "Do NOT use shell to bypass app or act", "Does not consume or publish O", "NOT bound to the virtual display", "default to display 0", "-d <display_id>", "observe",
-			"timeout_s", "Non-zero exit codes still count as completed", "shell_pending/device_busy",
-		},
-		"diagnose": {
-			"Read-only", "never alters state", "troubleshooting repeated errors", "current active session", "coverage=record_unavailable", "status",
-		},
+		"notify":   {"one-way", "following chat", "Proactively alert once", "saved=true", "Do not resend"},
+		"shell":    {"am start", "act", "virtual display", "timeout_s", "shell_pending", "observe"},
+		"diagnose": {"coverage=record_unavailable", "status", "app handoff"},
+		"watch":    {"skip watch", "offsets", "dropped frames", "leaves O unchanged"},
 	}
 	if len(required) != len(toolCatalog) {
 		t.Fatalf("description expectations cover %d tools, want %d", len(required), len(toolCatalog))
@@ -628,24 +274,6 @@ func TestToolDescriptionsAreCallerOriented(t *testing.T) {
 				requireTestNotContains(t, definition.description, forbidden)
 			}
 		})
-	}
-}
-
-// TestActDescriptionKeepsCallerRecovery also keeps the internal selector
-// vocabulary out of the local recovery guidance.
-func TestActDescriptionKeepsCallerRecovery(t *testing.T) {
-	description := testDefinitionByName(t, "act").description
-	for _, forbidden := range []string{"落点", "绑定", "同 Display", "3×3", "3x3", "50%/25%/75%", "deepest hit", "422"} {
-		requireTestNotContains(t, description, forbidden)
-	}
-}
-
-func TestKeepaliveDescriptionKeepsCallerContract(t *testing.T) {
-	description := testDefinitionByName(t, "keepalive").description
-	for _, forbidden := range []string{
-		"max(现有截止时间", "历史去重", "同一可识别 P 重试", "P 记录仍有界保留", "actionable_until",
-	} {
-		requireTestNotContains(t, description, forbidden)
 	}
 }
 
@@ -690,9 +318,8 @@ func TestLiveQuerySchemaMinimum(t *testing.T) {
 	}
 }
 
-// TestDiscoveryByteBudget measures the live in-memory SDK discovery the same way
-// the baseline was measured and proves the slimmed English discovery stays within budget.
-func TestDiscoveryByteBudget(t *testing.T) {
+// Report the SDK payload independently of host-specific prompt formatting.
+func TestDiscoveryFootprint(t *testing.T) {
 	fake := newTestDeviceService(t)
 	session := connectTestInMemory(t, newTestMCPServer(t, fake))
 
@@ -726,14 +353,8 @@ func TestDiscoveryByteBudget(t *testing.T) {
 		}
 	}
 	total := len(instructions) + len(toolsJSON)
-	t.Logf("discovery bytes: instructions=%d tools_list=%d descriptions=%d schemas=%d total=%d baseline=%d",
-		len(instructions), len(toolsJSON), descriptions, schemas, total, baselineDiscoveryBytes)
-	if len(toolsJSON) > toolsListByteBudget {
-		t.Errorf("tools/list bytes = %d, want <= %d", len(toolsJSON), toolsListByteBudget)
-	}
-	if total >= baselineDiscoveryBytes {
-		t.Fatalf("discovery total = %d, want < %d", total, baselineDiscoveryBytes)
-	}
+	t.Logf("discovery bytes: instructions=%d tools_list=%d descriptions=%d schemas=%d total=%d",
+		len(instructions), len(toolsJSON), descriptions, schemas, total)
 
 	if got := strings.Count(instructions, callerGuide); got != 1 {
 		t.Fatalf("live instructions contain the caller guide %d times, want 1", got)

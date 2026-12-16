@@ -1,151 +1,120 @@
 ---
 name: mobile-use
-description: Operate an Android phone reliably through mobile-use-vnext MCP tools—virtual display workflows, app lifecycle, on-demand screenshots, delta tree reading, local inspect, proactive keepalive, and human-in-the-loop handoff.
+description: Operate an Android phone through mobile-use-vnext MCP. Use when the user wants you to inspect a live app, perform an on-device task, or resume a phone workflow with their help.
 ---
 
-# Mobile Use Playbook (`mobile-use-vnext`)
+# Mobile Use
 
-Use this guide whenever you control an Android device through the 14 `mobile-use-vnext` MCP tools. It complements the MCP tool descriptions with task-oriented workflows, tool-selection rules, and anti-patterns.
+Start from the user's requested result. Identify what would prove it, which actions they authorized, and what must be left intact. Use the sections below when a decision arises. Tool names with a choice in parentheses, such as `app(claim)`, are shorthand. Use the connected tool's schema for the actual request.
 
-## 1. Mental Model & Tool Map
+**Example.** “Prepare this message for me to review” is complete when the right conversation contains the draft and the user can still edit it. “Send this message once” needs evidence of one send to the right recipient. The same screen calls for different input, verification, and cleanup.
 
-`mobile-use-vnext` runs by default in **virtual display mode** (`mode=virtual`): an isolated off-screen display so you do not disturb the phone user's primary screen (`display 0`). In **primary mode** (`mode=primary`), you share display 0 directly.
+## 1. Continue from the right window
 
-The 14 tools fall into 4 groups:
+- **Already in a session?** Read the latest result for the display, foreground task, and usable observation. Continue from there. Use `status({})` if the session is unclear and `start({})` when a new session is needed and allowed.
+- **Opening an app?** An empty new virtual display (`fg=none`) is normal. Use `app(open)` with the known package in `target.app`. Resolve an unknown package with `app(find)`. Check which task actually opened and whether it is borrowed.
+- **Continuing the user's existing work?** A package name alone may match several windows. In virtual mode, use `app(list)` with `scope="primary"` when you need to identify the task. Coordinate before taking a window the user is using. Respect `open_refused_primary_foreground`. Claim the intended task by ID when appropriate. In primary mode you share the user's screen directly.
 
-| Group | Tools | Role |
-| :--- | :--- | :--- |
-| **Lifecycle & Lease** | `start`, `keepalive`, `end` | Open a session, proactively extend lease across pauses, and tear down cleanly |
-| **Observe & Wait** | `observe`, `wait_for`, `snap`, `watch`, `inspect` | Read UI trees, wait for changes, inspect static/motion visuals, and look up local node details |
-| **Act & System** | `act`, `app`, `shell` | Drive UI interactions (`act`), manage app windows (`app`), and run non-UI system commands (`shell`) |
-| **Notify & Diagnostics** | `notify`, `status`, `diagnose` | Alert the phone user, check live state/readiness, and investigate repeated failures |
+Keep the task ID and ownership for the eventual handback. Keep the latest ready `O` for input and the relevant `P` for checking an operation. A new observation replaces the old input reference. A claimed `O` is spent even if execution later fails. Send dependent actions one at a time so the second can use the first result.
 
-**Strict JSON & Reference Rules:**
-- **Never send explicit `null`** for optional fields, and **never include fields from another `act` `operation.type`**. Omit unused fields completely.
-- `O...` (first token on `obs`, ~15 min input window) is consumed one-way by `act` and mutating `app` calls (`open`, `claim`, `handoff`, `close`, `kill`). Pre-claim rejections keep `O` valid.
-- `P...` (`op=...` or `session.origin`) identifies an operation/session. Pass an active `O` or `P` to `observe`, `wait_for`, `snap`, `watch`, `keepalive`, `shell`, `end`, `app(list)`, `status`, and `diagnose`.
+## 2. Resolve the target before acting
 
----
+Read the relevant row, its parent, and nearby labels. Two buttons named “Remove” may act on different items. Prefer a supported node ref. For an ambiguous label, use a focused `inspect` on the same observation to check the containing row. A suggested executable candidate or clickable ancestor still needs to match the intended item.
 
-## 2. Core Workflows (Playbooks)
+**Reading a changing list.** Suppose full observation `O4821_72` shows “Ava” in row `n4`. A later delta based on `_72` changes the row to “Ben”. The next delta also names `_72` but changes only the page title. That last observation shows “Ava” again. Apply each delta to its named full tree. Use the latest complete `O` ID for input. If the base is missing from your context, obtain a fresh full tree with `observe(full=true)`.
 
-### Playbook A: Cold Start & Launch an App
-1. Call `start({})` directly (call `status({})` first only if readiness is unclear; never call `start` when `can_start=false`).
-2. **Expect a blank/black screen (`fg=none`) in virtual mode.** A newly created virtual display has no app running yet—this is normal, NOT a display error. Do not waste calls on `snap`, `observe(full=true)`, `diagnose`, or restarting the session.
-3. Discover the exact package name with `app({"kind": "find", "query": "<name>"})` (no session/reference needed, does not consume `O`).
-4. Launch it with `app({"kind": "open", "reference": "<ready O>", "target": {"app": "<package>"}})`.
-   - Put the package in `target.app` (top-level `app` only filters `kind="list"`).
-   - If `open` returns `open_refused_primary_foreground`, the user is actively using that app on the primary screen (`O` stays valid)—ask the user or wait instead of forcing it.
-   - To borrow an existing primary-display task into the virtual display instead of launching fresh, list with `app({"kind": "list", "reference": "<O or P>", "scope": "primary"})` and call `app({"kind": "claim", "reference": "<ready O>", "target": {"task_id": <id>}})`.
+- Use `scroll` to reveal more content in the intended container. Track a visible item near the edge so you can tell whether the list advanced. If the same items remain, check the container, direction, or end of the list before repeating. Use `swipe` for a specific finger path.
+- For a canvas or coordinate gesture, map the current screenshot to the screen dimensions in the observation. A contact-sheet cell has its own scale and position. Get a current single frame if you need precise coordinates.
+- If the target changed, locate it again from the returned observation or a fresh one. Reusing a familiar node number or pixel on a changed screen can hit the wrong item.
 
-### Playbook B: Fast, Reliable UI Interaction (`act`)
-- **Prefer `{ref}` over `{x,y}`** (e.g. `{"ref": "n4"}`): ref targets benefit from automatic bubbling, safe point selection, and zero-dispatch revalidation recovery.
-- **Tap / Long Press**: `bubble=true` is the default for `{ref}` and resolves nearby clickable containers automatically. Omit `bubble` for `{x,y}`.
-- **Text Input (One-Shot)**:
-  - `act(text)` **auto-focuses** the field, writes the full string, verifies readback, and submits via `ENTER` by default (`auto_submit=true`, `submit_ref="enter_key"`).
-  - Do **not** tap the input first, and do **not** send a separate `key(ENTER)` afterward.
-  - For multi-field forms, drafts, multi-line text, or **clearing a field (`text=""`)**, explicitly pass `"auto_submit": false`.
-  - To submit by tapping a button, pass `"submit_ref": "n<ref>"` (no ENTER fallback if that tap fails).
-- **Coordinate Gestures** (`double_tap`, `pinch`):
-  - `double_tap`: `{"type":"double_tap","target":{"x":<x>,"y":<y>}}` taps one pixel twice in one call (e.g. zoom a photo at its center).
-  - `pinch`: `{"type":"pinch","target":{"x":<x>,"y":<y>},"direction":"expand"|"contract"[,"amount":"small"|"normal"]}` holds the midpoint and moves both contacts symmetrically; omit `amount` for `normal`.
-  - Coordinates are **`O.screen` pixels**, not JPEG pixels; convert with the image's `screen.width/height` and pixel size, never contact-sheet cells.
-  - One call consumes one `O`. `outcome=executed` only proves the sequence reached the app; verify the zoom with the returned `O` or `snap`. Static 422 keeps `O` valid; retry with another pixel/tier and a new `P`.
-  - Do not pass `ref`, `bubble`, `duration_ms`, `from`/`to`, `key`, `text`, `modifiers`, `container`, `auto_submit`, or `submit_ref`; cross-branch members are rejected.
-- **Scrolling**:
-  - Always use `scroll` (not raw `swipe`) for lists and feeds.
-  - `direction` is the **content/viewport direction**: `down` reveals content further down (swipes upward); `right` reveals content further right (swipes left).
-  - You can pass any ref inside the scrollable area as `container.ref`—it auto-resolves to a compatible scrollable container.
-  - Use `amount`: `step` (~15%), `half` (~30%), `page` (~60%, default), or `full` (~85%). Do not pass `duration_ms` on `scroll`.
-  - Read `effect=observed` (content moved) or `effect=not_observed` (hit end/stuck); if no `effect` line appears, check tree changes or call `snap`.
-- **Post-action burst (`act(..., watch={fps,frames})`)**: When the interesting motion starts immediately after the action (first seconds of a video, a transition, an animation that a later `watch` would miss), add `watch` to the same `act`. Sampling starts right after the action is confirmed and ends before the post-action tree; the one response returns a numbered contact sheet plus the final `O`, with `act_watch=complete/failed/not_started` reported independently. `watch` and `image=true` are mutually exclusive. Read `capture_start_after_action_ms`/`capture_to_observation_ms` and `summary.frame_offsets_ms` to anchor events in time.
-- **On `act` rejections**:
-  - `outcome=not_executed` (pre-claim static rejection): `O` is still valid—retry with the **same `O`** using the first `executable=true` ref in `candidates`, `target_center` as `{x,y}` (omitting `bubble`) if provided, or `inspect(reference=same O, node=ref)`.
-  - `target_changed`: `O` was consumed—retry using the newly returned `O`.
-  - `act(text)` returning `partial` (`text_submit_not_executed`) or `uncertain`: text may already be written—inspect the returned `O` or call `observe(active session P)` before deciding next steps; never blindly resend text.
+## 3. Plan the evidence before the action
 
-### Playbook C: On-Demand Visuals (Trees First, Images Only When Needed)
-Choose the lightest visual mode that answers your question:
+Ask which fact will still be missing after the normal result. A launch, tap, app change, or wait often returns enough in the tree. Use `inspect` for more detail from that snapshot and `observe` for a fresh state. Treat `hint=snap` and `hint=wait_for` as suggestions.
 
-| Situation | Right Tool & Setting | Why |
-| :--- | :--- | :--- |
-| Routine menus, settings, forms, text lists | `act` / `wait_for` with `image=false` (default) | UI trees are fast, compact, and carry exact refs |
-| You **already expect** the next screen to require visual inspection (photo, map, chart, WebView/canvas, visual verification) | `act(..., image=true)` or `wait_for(..., image=true)` | One round-trip returns both new `O` and screenshot; avoids an extra `snap` |
-| **Post-hoc** static check after an action (`hint=snap`, sparse/unchanged tree, or verifying current state) | `snap({"reference": "<O or P>"})` | Read-only, skips tree capture, does not consume `O` or replace it |
-| Observing **motion** (video playback, animation, countdown, loading progress) | `watch({"reference": "<O or P>", "fps": 1, "frames": 6})` | Returns a single numbered contact sheet without touching `O` |
-| Motion that starts **right after an action** (press play, open a page with an entrance animation) | `act(..., watch={"fps": 1, "frames": 12})` | Sampling begins at action confirmation—before the post-action tree—so the first scene is not missed |
+| What the user needs | How to get it |
+| --- | --- |
+| Read a reference number shown as text | Use the returned tree. Skip the image. |
+| Check a diagram as soon as a panel opens | Include `image=true` on the opening `act`. |
+| Read a chart only after rendering finishes | Wait for a meaningful ready signal with `wait_for(image=true)`. Verify readiness before using that image. |
+| Check layout after the user made a change | Use `observe(image=true)` if you need both the current tree and image. Use `snap` for the image alone. |
+| Check the final indicator after an animation | Skip `watch`. If the returned tree shows completion, use the available image or take one `snap` if needed. If still running, use `wait_for(image=true)` with a completion signal when available. |
+| Determine which indicator flashed first | Attach `watch` to the triggering `act`. Use standalone `watch` when the relevant motion is still ahead. |
 
-Never turn `image=true` on for every `act` by habit, and never pair `act` + `snap` when you already knew before acting that you needed the resulting screenshot.
+A progress animation can keep moving while the tree stays stable. Look for evidence that the process finished before treating a still as final.
 
-### Playbook D: Waiting, Deltas, and Local `inspect`
-- **Waiting**: Use `wait_for` (`query`, `absent_query`, and/or `stable=true`, `timeout_s` 1–40s) instead of polling with repeated `observe` calls. `wait_for` returns a usable new `O` even on `trigger=timeout`. For dynamic text (page numbers, counters, either-of states), set `query_mode="regex"` to use case-insensitive RE2 patterns (per-field, no lookaround/backreferences).
-- **Keep `full=false` by default**: Delta trees carry every UI change, and the server automatically falls back to `full` whenever a baseline is missing or delta is not smaller. `full=true` is **not** fresher or more detailed—set `full=true` only once if the referenced `base` full tree was evicted from your context.
-- **Avoid redundant `observe`**: `start`, `act`, mutating `app` calls, and `wait_for` already return the latest `O`. Call `observe` only when you need a new tree without acting or waiting.
-- **Always narrow `inspect`**: When a label shows `truncated=true`, or you need exact `[l,t,r,b]` bounds or hidden details, call `inspect` with `"node": "n<ref>"` or `"query": "<substring>"`. Avoid calling `inspect` with only `reference`, which dumps the entire detailed tree (up to 128 KiB).
+On `act`, put `image` or `watch` alongside `operation` and choose at most one. To answer “Which indicator flashed first?”, this example samples about two seconds from action confirmation. Substitute the current observation and target.
 
-### Playbook E: Human-in-the-Loop Escape (Login, CAPTCHA, Biometrics, Payments)
-Never brute-force login credentials, `protected=true` password fields, CAPTCHAs/anti-bot challenges, 2FA, biometric prompts, or payment confirmations. Hand the screen to the user cleanly:
-
-1. **Extend the lease first**: Call `keepalive({"reference": "<O or P>", "duration_minutes": 30})` (or more) so the session does not expire while waiting on the user.
-2. **Move the app to the primary display (virtual mode only)**:
-   - Call `app({"kind": "handoff", "reference": "<ready O>", "target": {"app": "<package>"}, "restore_foreground": true})` (or `{"task_id": <id>}`).
-   - `restore_foreground=true` best-effort brings the handed-off task to the primary foreground unless the user is already in another app.
-   - *(In `mode=primary`, the app is already on display 0—skip `handoff`.)*
-3. **Alert the user**: Call `notify({"text": "<clear action needed on phone>"})` and/or explain in chat what needs manual completion.
-4. **Resume once the user confirms**: In virtual mode, call `app({"kind": "list", "reference": "<O or P>", "scope": "primary"})` and `app({"kind": "claim", ...})` to bring the task back, or call `observe` in primary mode.
-
-### Playbook F: Proactive Lease Management & Clean Teardown
-- **Lease mechanics**: `start` grants 30 min. Accepted device work, plus a read-only call whose explicit `O`/`P` locates the active session, extends the lease to `>=20 min`: `status`/`diagnose` at reference resolution, `snap`/`watch`/`app list` after work admission, `inspect` after the tree read succeeds. Rejected admission, a failed `inspect` read, or a reference that does not locate the active session does NOT renew. **`app find`, `notify`, `status({})`, `diagnose({})` and thinking/tool pauses do NOT renew the lease.**
-- Call `keepalive(reference, duration_minutes=30..60)` (supports 5–120 min) **before** long reasoning, multi-step read-only analysis, cross-tool work, or waiting on the user if you will not make an explicit `O`/`P` read.
-- Note that `keepalive` **overwrites** the deadline from now (calling it with default `30` can shorten an existing longer lease) and does not extend `O`'s ~15 min input window.
-- **Teardown**: Call `end({"reference": "<O or P>"})` when finished. If virtual mode has unreturned `borrowed` tasks, `end` refuses with `end_refused_borrowed`—prefer returning them with `app(handoff)` first, or explicitly pass `"allow_borrowed": true` if discarding them is intended.
-
-### Playbook G: Proper Boundary for `shell` & Diagnostics
-- **`shell` is a non-UI system escape hatch** (files, system properties, package metadata/diagnostics not exposed by `app`; Android `cmd clipboard` is unimplemented—use `act` `key` for UI copy/paste).
-- **Never** use `shell` to run `am start`, `monkey`, `am force-stop`, `pm list`, or routine `input` taps/swipes/text—use `app` and `act` so virtual-display isolation, task ownership, and cleanup stay intact.
-- `shell` does **not** consume or publish `O`, and commands default to display 0.
-- Use `status` for routine readiness/`O`/`P` checks; use `diagnose` only when troubleshooting repeated errors or session failures (`error_counts` and short `timeline`).
-
----
-
-## 3. Reading Compact Output (`obs` & Trees)
-
-```text
-result v4 ok op=P7391_12
-obs O4821_72 fg=com.android.settings#177 at=22:05:11 screen=1080x2400@115
-
-tree v5 full nodes=6
-
-n1 root 0,0,1080,2400
- n2 input 606,120 "Search" value="" hint="Type keywords"
- n3 scroll 0,300,1080,2400 axis=y
-  n4 button 540,420 "Network"
-  n5 "Connected"
-  n6 switch 966,540 "Wi-Fi" tap checked=true
-end tree
-end result
+```json
+{"reference":"O4821_76","operation":{"type":"tap","target":{"ref":"n8"}},"watch":{"fps":2,"frames":5}}
 ```
 
-- **Omitted roles**: A node starting with `"..."` defaults to `text` (`n5`); otherwise omitted role defaults to `view`.
-- **Geometry**: `root` and `scroll` show `l,t,r,b`; other nodes show center `x,y`; `@` matches nearest ancestor geometry; `-` means unknown.
-- **Implied actions**: `button` implies `tap`, `input` implies `text`, `scroll` implies `swipe`; `!tap`/`!text`/`!swipe` means that capability is absent.
-- **Deltas**: `~` updates fields, `+` adds nodes, `-` removes refs, `children` reorders children, `=` replaces a subtree. Always apply each delta independently to the full tree named by `base` (never stack deltas). Shorthand `base=_72` is for reading only—always pass a full `O...` in requests.
-- **Signals**: `hint=snap` -> `snap(O)`; `hint=wait_for` -> `wait_for`; `change=matched_base` -> screen returned to a prior baseline (not a no-op); follow `recovery entry=... ref=...` with the exact ID shown.
+The planned span is `(frames - 1) / fps`. At fixed frame count, raising fps shortens the span. Use the returned frame numbers and actual offsets, allowing for the start delay and dropped frames. The final tree comes after the burst. Several frames may cover one event. A later still cannot establish what happened at the start. Stop collecting once the requested moments are covered.
 
----
+## 4. Wait for the condition that still matters
 
-## 4. Anti-Pattern Quick Reference
+**Example.** The user wants an export opened only after “Preparing” disappears **and** “Download” appears. A wait with `query="Download"` and `absent_query="Preparing"` can return on the first sample that satisfies **either** condition. Adding `stable=true` requires stability as well. It leaves the two queries joined by OR.
 
-| Anti-Pattern | Better Approach |
-| :--- | :--- |
-| Panicking over blank/black screen (`fg=none`) right after `start({})` | Normal virtual-display initial state—immediately call `app(find)` + `app(open)` |
-| Repeating `act` + `snap` on every step, or setting `act(image=true)` on every step | Default `image=false`; use `act(image=true)` only when expecting visual inspection; use `snap` post-hoc |
-| Pressing play/opening a page, then calling `watch` only after `act` returns and missing the first scene | Add `watch={fps,frames}` to the triggering `act` so sampling starts at action confirmation |
-| Calling `inspect({"reference": O})` with no `node` or `query` | Always narrow with `node="n<ref>"` or `query="..."` |
-| Passing `full=true` repeatedly on `observe` / `wait_for` | Keep `full=false`; only pass `full=true` once if the `base` full tree is missing from context |
-| Polling with repeated `observe` calls | Use one `wait_for` with `query`, `absent_query`, and/or `stable=true` |
-| Running `am start`, `am force-stop`, `pm list`, or `input` via `shell` | Use `app` for app lifecycle and `act` for UI actions |
-| Tapping an input box, calling `act(text)`, then sending `key(ENTER)` | One `act(text)` auto-focuses, writes, verifies, and submits by default |
-| Brute-forcing login, CAPTCHA, or `protected=true` fields | `keepalive` -> `app(handoff, restore_foreground=true)` -> `notify` -> `app(claim)` after user finishes |
-| Letting a session expire during long thinking or read-only checks | Proactively call `keepalive(reference, duration_minutes=30..60)` beforehand |
-| Sending `"query": null` or mixing `scroll`/`swipe`/`text` fields in `act` | Omit all unused optional and non-branch fields |
+| Returned evidence | Decision |
+| --- | --- |
+| “Preparing” gone, “Download” missing | Check for an error. If still progressing, wait for “Download”. |
+| “Download” visible, “Preparing” still present | Wait for “Preparing” to disappear. |
+| Both requirements satisfied for the intended export | Proceed if the action is authorized. |
+| A stable error or a request for personal verification | Address the blocker. More stability will not resolve it. |
+
+You can also wait for just the likely last signal and check both facts in the final tree. Recheck both after any follow-up wait. Reusing the original pair can return immediately on the condition that already holds.
+
+Read `trigger`, `matched` and the observation together. A timeout can leave usable evidence. A stable screen can still be an intermediate state. If the user set a deadline, account for elapsed time before waiting again. A single check after a short delay can use `observe(wait_ms=...)`.
+
+## 5. Separate writing, submitting, and verifying
+
+Before entering text, check the recipient or destination and decide whether submission is authorized. `act(text)` focuses and replaces the field, then submits by default. Use `auto_submit=false` for drafts, clearing, multi-field entry, or a review step. A submit button can be selected with `submit_ref` or tapped separately after checking the draft. Avoid a second submit after automatic submission.
+
+**When a result is incomplete**, read the execution outcome, any `text_input` stages, and the available UI independently.
+
+| Evidence | Next decision |
+| --- | --- |
+| Write executed, submit not executed | If sending was requested, verify the existing field and destination. Complete only the missing submit step. For a draft, verify the text and preserve the editable window as described in §8. |
+| Submit uncertain | Check the operation via `status(P)` as appropriate and look for the matching sent item or receipt. A draft still on screen or a missing receipt alone does not establish failure. |
+| Action executed, post-action tree or image failed | Recover the missing evidence if possible. Preserve the execution fact. A failed burst gives no reason to replay an action. |
+| Action not executed | Correct the cause. Reuse the same `O` only if it remains ready, such as after a pre-claim rejection. Follow the returned recovery guidance. |
+
+For a send, booking, or other consequential action, match the result to this request. An older receipt in the same conversation can look convincing. If the outcome remains uncertain and retrying could duplicate the effect, stop and explain what is known.
+
+## 6. Change course when progress stalls
+
+Before another attempt, identify what has changed or what new evidence it could provide.
+
+- **The screen is still progressing.** Wait for a relevant change. An automatic check may finish without the user.
+- **The same step keeps failing.** Look for a different route that still satisfies the request. A saved copy may work for a historical document but cannot establish a live balance. Use `diagnose` for recurring service problems and `status` for a specific operation or session.
+- **A choice or authorization is missing.** Ask the smallest question that resolves it in conversation. Leave the window where it is if no device interaction is needed.
+- **The user must act.** For protected credentials, personal verification, a confirmation reserved for the user, or a control you cannot operate reliably, explain the obstacle and offer the relevant window. Keep private input on the device.
+- **A system check is genuinely required.** Use `shell` only for authorized non-UI work. It is not automatically scoped to the virtual display. Keep app management in `app` and UI input in `act`.
+
+## 7. Coordinate with the user
+
+**Prepare the window.** You can ask for help before moving it. In virtual mode, use `app(handoff)` for the intended task when the user needs it on the phone. Request `restore_foreground=true` when helpful. Foreground placement is best effort. Check the move before saying where the window is. In primary mode the user can act directly.
+
+**Choose a channel.** Respect the user's stated preference. If they are following chat, ask there even after a handoff. If they may be away and need to act, proactively send one concise `notify`. Use it for an explicitly requested phone alert or a time-sensitive update they could miss. Skip routine progress alerts and duplicate prompts.
+
+> Please finish the identity check in the app on your phone. Leave the result open and tell me here when you're done.
+
+Adapt the request to the actual step and the user's language. Keep sensitive details out of the alert. A queued notification confirms neither delivery nor consent. A pending message alone is no reason to send it again.
+
+**Give the user time.** If a pause could outlast the remaining lease, use `keepalive` beforehand. It resets the deadline from now and can shorten a longer lease. It does not renew the observation's input window. Neither thinking nor sending a notification renews the lease.
+
+**Resume from evidence.** After handoff, virtual-display reads cannot show the user's progress on the primary display. Yield the conversation or use the host's user-reply mechanism. Avoid polling the empty display or reclaiming to see whether the user is done. If the user cannot find the window, check its location before asking them to repeat anything.
+
+Once the user confirms completion or reliable evidence establishes it, claim the task only if more automation is needed. Read the returned state. In primary mode, refresh with `observe` after the user acts. A completed identity check may unlock the next step without completing the original request.
+
+## 8. Leave the right state behind
+
+**Example.** You opened a document, handed it to the user for verification, then claimed it to read a reference number. That successful claim made the window `borrowed`, even though you opened it originally. Once you have the number, return the window before ending. If it is already on the primary display and no further work is needed, leave it there.
+
+**Does the user need the window itself?** Suppose you opened a new form and the user asked you to fill it for review. Even with `auto_submit=false`, the filled fields may exist only in that window. Virtual session cleanup can remove an `owned` task without a borrowed-task warning. Check the fields. In virtual mode, hand off the form and verify the move before ending. In primary mode, leave it open. Avoid submitting or saving elsewhere just to make cleanup easier.
+
+If the user only wanted a number from an owned window, the verified answer usually suffices. Skip that handoff. Preserve borrowed windows by default in either case.
+
+- Use `app(list)` when ownership or location is unclear.
+- Return each intended task with `app(handoff)` using its task ID and the latest ready `O` for each move. Check each result. Avoid closing a whole package to clean up one window.
+- If a required handoff is unconfirmed, check where the task is. Keep the session active while resolving any risk to unsaved work and explain the blocker if needed. Call `end` once the work is complete and the required windows are safe. On `end_refused_borrowed` the session remains active. Resolve the remaining task IDs and retry after handback. A suggested `retry_parameter` grants no permission. Use `allow_borrowed=true` on `end` only when the user authorized removing **all** remaining borrowed tasks.
+- Report what you verified in the requested format. If the user asked for just a value or sequence and the evidence is complete, give just that result. If a material fact or handback remains unconfirmed, say so briefly.

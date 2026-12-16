@@ -29,8 +29,8 @@ func TestMCPSchemaWaitForQueryMode(t *testing.T) {
 		t.Fatalf("query_mode enum = %v", mode.Enum)
 	}
 	requireTestContains(t, mode.Description, "RE2")
-	requireTestContains(t, definition.description, "query_mode=regex")
-	requireTestContains(t, definition.description, "case-insensitively")
+	requireTestContains(t, definition.description, `query_mode="regex"`)
+	requireTestContains(t, definition.description, "case-insensitive")
 }
 
 func TestMCPWaitForQueryModePassthrough(t *testing.T) {

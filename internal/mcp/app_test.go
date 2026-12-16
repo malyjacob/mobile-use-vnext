@@ -133,7 +133,7 @@ func requireNoConditionalApplicators(t *testing.T, raw json.RawMessage) {
 		case map[string]any:
 			for key, child := range typed {
 				switch key {
-				case "allOf", "if", "then", "else", "not", "oneOf":
+				case "allOf", "if", "then", "else", "not", "oneOf", "anyOf":
 					t.Fatalf("app schema publishes %q at %s", key, path)
 				}
 				walk(child, path+"."+key)

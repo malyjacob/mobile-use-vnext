@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -423,12 +422,10 @@ func TestToolCatalog(t *testing.T) {
 				t.Errorf("%s: reference pattern = %q, want %q", tool.Name, reference.Pattern, wantPattern)
 			}
 			if tool.Name == "act" {
+				requireTestContains(t, tool.Description, "pre-claim rejection leaves O usable")
 				for _, description := range []string{tool.Description, reference.Description} {
-					lower := strings.ToLower(description)
-					if !strings.Contains(lower, "pre-claim rejections") ||
-						!strings.Contains(lower, "consume") {
-						t.Error("act description must distinguish pre-claim rejection from consumption on claim")
-					}
+					requireTestContains(t, description, "Once claimed")
+					requireTestContains(t, description, "consumed")
 				}
 			}
 		}
@@ -457,132 +454,6 @@ func TestToolCatalog(t *testing.T) {
 	}
 	if capabilities.Prompts != nil || capabilities.Resources != nil {
 		t.Fatalf("unexpected prompts/resources capability: %+v", capabilities)
-	}
-}
-
-// TestActScrollSchema pins the act surface: scroll and the two coordinate
-// gestures are declared branches, container has target's selector shape, the
-// shared direction and amount enums publish six values each, duration_ms is
-// the swipe-only bounded integer, and the public description explains scroll
-// instead of raw swipe.
-func TestActScrollSchema(t *testing.T) {
-	definition := testDefinitionByName(t, "act")
-	var top struct {
-		Properties map[string]json.RawMessage `json:"properties"`
-	}
-	if err := json.Unmarshal(definition.schema, &top); err != nil {
-		t.Fatalf("act schema: %v", err)
-	}
-	var operation struct {
-		Properties map[string]json.RawMessage `json:"properties"`
-		Required   []string                   `json:"required"`
-	}
-	if err := json.Unmarshal(top.Properties["operation"], &operation); err != nil {
-		t.Fatalf("act operation schema: %v", err)
-	}
-	enumOf := func(raw json.RawMessage) []string {
-		t.Helper()
-		var value struct {
-			Enum []string `json:"enum"`
-		}
-		if err := json.Unmarshal(raw, &value); err != nil {
-			t.Fatalf("enum schema: %v", err)
-		}
-		return value.Enum
-	}
-	if got, want := enumOf(operation.Properties["type"]),
-		[]string{"tap", "long_press", "text", "swipe", "scroll", "key", "double_tap", "pinch"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("operation.type enum = %v, want %v", got, want)
-	}
-	if got, want := enumOf(operation.Properties["direction"]),
-		[]string{"up", "down", "left", "right", "expand", "contract"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("direction enum = %v, want %v", got, want)
-	}
-	var amount struct {
-		Enum    []string `json:"enum"`
-		Default string   `json:"default"`
-	}
-	if err := json.Unmarshal(operation.Properties["amount"], &amount); err != nil {
-		t.Fatalf("amount schema: %v", err)
-	}
-	if !reflect.DeepEqual(amount.Enum, []string{"step", "half", "page", "full", "small", "normal"}) || amount.Default != "" {
-		t.Fatalf("amount schema = %+v", amount)
-	}
-	var duration struct {
-		Type    string `json:"type"`
-		Minimum int    `json:"minimum"`
-		Maximum int    `json:"maximum"`
-	}
-	if err := json.Unmarshal(operation.Properties["duration_ms"], &duration); err != nil {
-		t.Fatalf("duration_ms schema: %v", err)
-	}
-	if duration.Type != "integer" || duration.Minimum != protocol.MinSwipeDurationMS || duration.Maximum != protocol.MaxSwipeDurationMS {
-		t.Fatalf("duration_ms schema = %+v", duration)
-	}
-	// bubble, auto_submit and the submit selector are branch-qualified. Publishing
-	// a default here would read as applying to coordinates or other actions.
-	for member, branch := range map[string]string{"bubble": "tap/long_press", "auto_submit": "text"} {
-		var option struct {
-			Type        string `json:"type"`
-			Description string `json:"description"`
-			Default     *bool  `json:"default"`
-		}
-		if err := json.Unmarshal(operation.Properties[member], &option); err != nil {
-			t.Fatalf("%s schema: %v", member, err)
-		}
-		if option.Type != "boolean" || option.Default != nil || !strings.Contains(option.Description, branch) {
-			t.Fatalf("%s schema = %+v, want a branch-qualified boolean without default", member, option)
-		}
-	}
-	var submitRef struct {
-		Type        string          `json:"type"`
-		MinLength   int             `json:"minLength"`
-		MaxLength   int             `json:"maxLength"`
-		Pattern     string          `json:"pattern"`
-		Description string          `json:"description"`
-		Default     json.RawMessage `json:"default"`
-	}
-	if err := json.Unmarshal(operation.Properties["submit_ref"], &submitRef); err != nil {
-		t.Fatalf("submit_ref schema: %v", err)
-	}
-	if submitRef.Type != "string" || submitRef.MinLength != 1 || submitRef.MaxLength != 64 ||
-		submitRef.Pattern != "^(enter_key|n[1-9][0-9]*)$" || len(submitRef.Default) != 0 ||
-		!strings.Contains(submitRef.Description, "text") {
-		t.Fatalf("submit_ref schema = %+v, want a branch-qualified closed string without default", submitRef)
-	}
-	if _, retired := operation.Properties["press_enter"]; retired {
-		t.Fatal("act schema still publishes press_enter")
-	}
-	var target, container struct {
-		Description string          `json:"description"`
-		OneOf       json.RawMessage `json:"oneOf"`
-	}
-	if err := json.Unmarshal(operation.Properties["target"], &target); err != nil {
-		t.Fatalf("target schema: %v", err)
-	}
-	if err := json.Unmarshal(operation.Properties["container"], &container); err != nil {
-		t.Fatalf("container schema: %v", err)
-	}
-	var targetShape, containerShape any
-	if err := json.Unmarshal(target.OneOf, &targetShape); err != nil {
-		t.Fatalf("target oneOf: %v", err)
-	}
-	if err := json.Unmarshal(container.OneOf, &containerShape); err != nil {
-		t.Fatalf("container oneOf: %v", err)
-	}
-	if !reflect.DeepEqual(targetShape, containerShape) {
-		t.Fatal("container selector shape differs from the target selector shape")
-	}
-	requireTestContains(t, container.Description, "refs auto-resolve")
-	for _, fragment := range []string{
-		"scroll: container + direction",
-		"no duration_ms",
-		"swipe: from/to",
-		"Non-scroll container.ref auto-resolves",
-		"Result effect=observed or effect=not_observed",
-		"axis_mismatch",
-	} {
-		requireTestContains(t, definition.description, fragment)
 	}
 }
 
