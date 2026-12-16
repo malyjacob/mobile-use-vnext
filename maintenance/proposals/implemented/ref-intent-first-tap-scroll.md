@@ -1,6 +1,7 @@
 # 提案：显式 ref 优先执行，统一 tap 落点与 scroll 轨迹的静态规划和派发前重验
 
-状态：提案，未实现。
+状态：已实现（实现提交 `e503f75f5087816f2d5f8efe77e91bb6705b4d0d`，2026-12-16）。
+实现与验证记录：[ref-intent-first-tap-scroll](../../verification/ref-intent-first-tap-scroll.md)。
 基线提交：`9412c0be9dc483f664a5d4cb66e46c72d7e7f8ba`（分支 `master`，`2026-12-16`）。
 适用范围：`act(tap,target.ref)` 和 `act(scroll,container.ref)` 的直接目标、相关候选干跑、派发前重验及错误诊断。HTTP、客户端、手机 MCP 共用引擎语义。
 影响范围：`internal/{android,device,observation,engine}`、相关测试、发布版本源与生成文件、正式文档和验证记录。按需增加独立测试夹具，不改生产 App 操作入口与固定 JAR。
@@ -23,7 +24,7 @@ Agent 明确指定可执行节点时，优先在该节点内找到一次可派�
 
 调用方拿到带 `swipe` 或 `tap` 的 ref，可能在设备零输入时得到 `422 no_safe_trajectory / no_safe_point / unsupported_node_action`。原 O 仍有效时需选择新 P 再调用。若同类判断发生在认领后，可能得到 `409 target_changed`，原 O 已消费。仅看 `not_executed` 不能区分两者。
 
-历史实机记录显示，网易云音乐抽屉列表向下滚动 half 被拒绝，早期推荐底层列表还曾造成关抽屉。此前修正了错误候选，保留前景列表的拒绝。见[实机记录](../verification/act-focus-expansion-tier5-disambig-and-scroll-overlay.md#L127)及[原取舍](implemented/act-focus-expansion-tier5-disambig-and-scroll-overlay.md#L142)。用户近期实例没有逐条归因，不能由此推算总体误拒率。
+历史实机记录显示，网易云音乐抽屉列表向下滚动 half 被拒绝，早期推荐底层列表还曾造成关抽屉。此前修正了错误候选，保留前景列表的拒绝。见[实机记录](../../verification/act-focus-expansion-tier5-disambig-and-scroll-overlay.md#L127)及[原取舍](../implemented/act-focus-expansion-tier5-disambig-and-scroll-overlay.md#L142)。用户近期实例没有逐条归因，不能由此推算总体误拒率。
 
 ### 1.2 证据链
 
@@ -41,7 +42,7 @@ Agent 明确指定可执行节点时，优先在该节点内找到一次可派�
 | 可利用事实 | `android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuHierarchyDumper.java:518–540` 读取能力、绘制顺序和窗口 ID，`ShizukuHierarchyXml.java:479–489` 写 XML。`internal/android/hierarchy.go:176–213,307` 和 `internal/device/types.go:126–154,191–204` 已承接窗口，未承接 drawing-order。窗口选择可参考 `internal/engine/gesture.go:228–280` |
 | 最终输入 | `internal/engine/act.go:2100,2310`、`scroll.go:1953`、`internal/android/foreground.go:264–283` 仍为指定显示上的物理输入，文本提交也共享 Tap。原生文本 issued/accepted 先例见 `third_party/uiautomator/README.md:45–87`，不能直接推及点击或滚动 |
 
-分诊为现行规范取舍，见[接口规则](../../docs/interface.md#L332)及[架构](../../docs/architecture.md#L165)。基线调查在 Windows、Go 1.27.1、GOEXPERIMENT=jsonv2 下执行以下 9 个顶层测试，结果 PASS，包耗时 19.213s。通过包含对拒绝的正向断言，未证明新策略可行。提案阶段未做新实机验证。
+分诊为现行规范取舍，见[接口规则](../../../docs/interface.md#L332)及[架构](../../../docs/architecture.md#L165)。基线调查在 Windows、Go 1.27.1、GOEXPERIMENT=jsonv2 下执行以下 9 个顶层测试，结果 PASS，包耗时 19.213s。通过包含对拒绝的正向断言，未证明新策略可行。提案阶段未做新实机验证。
 
 ```powershell
 $env:GOEXPERIMENT='jsonv2'
@@ -289,7 +290,7 @@ adb -s <目标序列号> install -r build/release/control.apk
 ./scripts/build-host-tools.ps1 -VerifyOnly
 ```
 
-3. 核验同提交的 Windows `build/mcp-probe.exe` 已替换，单独记录磁盘哈希。按[运行手册](../../docs/runbook.md#6-windows-独立探针)核对端口和配置，避免覆盖已有转发。手机服务 18880、HTTP MCP 18882 分别转发至本机 18881、18883，若占用选空闲端口并同步私有配置。以下尖括号均为占位符。
+3. 核验同提交的 Windows `build/mcp-probe.exe` 已替换，单独记录磁盘哈希。按[运行手册](../../../docs/runbook.md#6-windows-独立探针)核对端口和配置，避免覆盖已有转发。手机服务 18880、HTTP MCP 18882 分别转发至本机 18881、18883，若占用选空闲端口并同步私有配置。以下尖括号均为占位符。
 
 ```powershell
 adb -s <目标序列号> forward tcp:18881 tcp:18880
@@ -327,7 +328,7 @@ adb -s <目标序列号> forward tcp:18883 tcp:18882
 
 ### 9.2 未决
 
-用户在实施前确认整稿，重点复核无序侧抽屉的受限豁免、短区按最小行程执行和仅直接 ref 生效的边界。若实施中出现本案未覆盖的真实竞争，主代理在改判据前携脱敏证据返回讨论并重新确认。原生路线仅由用户另行决定是否立项，不阻塞本案。
+用户已在实施前确认整稿，覆盖无序侧抽屉的受限豁免、短区按最小行程执行和仅直接 ref 生效的边界。若实施中出现本案未覆盖的真实竞争，主代理在改判据前携脱敏证据返回讨论并重新确认。原生路线仅由用户另行决定是否立项，不阻塞本案。
 
 ## 10. 实施顺序
 
@@ -339,19 +340,28 @@ adb -s <目标序列号> forward tcp:18883 tcp:18882
 6. 同一干净实现提交按 §8.2 构建核验并覆盖手机单 APK，保留私有数据。构建替换并核验 Windows 探针，双端口转发后独立验证手机 HTTP MCP，完成变更行为最小实机闭环。用户处理依赖方配置与重连。出现阻塞保留缺口，不虚报交付。
 7. 填写 §8.3 记录，补 §11 与实现 hash，移动至 `maintenance/proposals/implemented/`，重写全部相对链接并检查。部分落地按部分实现标示，写明差异及原因。单独提交归档。
 
-## 11. 实现结果（归档时补写）
+## 11. 实现结果
 
-实现提交：归档时填写完整 hash。实现与验证记录：归档时链接 `../../verification/ref-intent-first-tap-scroll.md`。
+实现提交：`e503f75f5087816f2d5f8efe77e91bb6705b4d0d`。实现与验证记录见[同名记录](../../verification/ref-intent-first-tap-scroll.md)。
 
 ### 11.1 已落地
 
 | 提案条目 | 落点 |
 | --- | --- |
+| §4.1–4.2 帧内证据与层级 | `internal/android/hierarchy.go` 的 convert 和 `internal/device/types.go` 承接私有绘制顺序。`internal/engine/act_ref_evidence.go` 的 refFacts、windows、branches、panelAbove、passive 分类同帧冲突 |
+| §4.3 滚动 | `scroll_ref_plan.go` 的 directAxis、extraAxes、planDirectScroll、refTravel 与 `scroll.go` 的 scrollSpansWithFacts、revalidateScrollTarget 共同执行，委托通过 planGuardedDelegate 隔离 |
+| §4.4 点击 | `tap_scope.go` 的 bindDirectTap、planDirectTapRef、provesGuidancePointPassive 与 `act.go` 的 resolveDirectTapScopeFrame、revalidateCoextensiveChildFrame 约束原目标与委托 |
+| §4.5–6 入口与诊断 | `act_target_shared.go`、`scroll_overlay.go`、`act_rejection_diagnostics.go` 同步干跑和拒绝证据。版本源生成 0.69.0/52/72，正式文档审计复检 CLEAN |
+| §8、§10 交付 | 两份全量脚本通过，测试页 RefIntentActivity 在 Android 16 虚拟屏完成前后对照。手机单 APK 保数据覆盖，Windows 探针同提交替换，独立进程通过双端口验证手机 HTTP MCP |
 
 ### 11.2 与提案不同或未执行
 
 | 项 | 结论与理由 |
 | --- | --- |
+| 审阅 | 用户明确跳过提案只读审阅和独立实现审查。正式文档审计采纳 3 项，修正错误码与原因、弱轴委托优先级、双击空范围。与代码一致后复检通过 |
+| 测试夹具 | 附带修正基线选择测试的纳秒精度差，原因是精确预算和发布使用两帧导致字节数不稳定。临时 overlay 先红，生产预算未改。弹窗夹具改为非模态以便同时公开底层目标 |
+| 证据范围 | 未逐一穷举所有时序、嵌套深度与证据组合，按变化路径使用现有守卫、定向反例、全量回归及单机计数。X4 测局部静态规划，未测最坏峰值。具体覆盖与未测项见验证记录 §2、§4 |
+| 独立能力与用户侧 | 不开发原生动作链，沿用 §3 选择。未切换依赖 Agent，按用户责任边界处理。保留原转发，未新建转发 |
 
 ---
 
