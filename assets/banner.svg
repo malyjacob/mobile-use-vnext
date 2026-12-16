@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="480" viewBox="0 0 1600 480">
+<defs>
+<radialGradient id="sky"><stop stop-color="#1143a1"/><stop offset="1" stop-color="#081633"/></radialGradient>
+<linearGradient id="blue" x2=".8" y2="1"><stop stop-color="#447eff"/><stop offset="1" stop-color="#122da4"/></linearGradient>
+<linearGradient id="sea" x2=".8" y2="1"><stop stop-color="#8fffe8"/><stop offset="1" stop-color="#15cbbf"/></linearGradient>
+<pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.5" fill="#91d9ff" opacity=".25"/></pattern></defs>
+<rect width="100%" height="100%" fill="#081633"/>
+<g transform="translate(1230 238) scale(.87)">
+<ellipse rx="620" ry="510" fill="url(#sky)"/>
+<rect x="-520" y="-460" width="1200" height="920" fill="url(#grid)"/>
+<g fill="none" stroke="#64c8ff" transform="rotate(-25)" opacity=".45">
+<ellipse rx="364" ry="141"/><ellipse rx="392" ry="160" stroke-dasharray="6 12"/>
+<circle cx="364" r="7" fill="#62ffee"/><circle cx="-302" cy="79" r="7" fill="white"/></g>
+<g transform="matrix(.91 .32 -.5 .82 -12 0)">
+<rect x="-19" y="-249" width="225" height="350" rx="36" fill="#097b96" stroke="#42d4e5" stroke-width="3"/>
+<rect x="-27" y="-263" width="225" height="350" rx="36" fill="url(#sea)" stroke="#bafff1" stroke-width="4"/>
+<path d="M60 -243h50" stroke="#0b787f" stroke-width="9" stroke-linecap="round"/>
+<path fill="#063d57" d="M92 -210Q99 -134 164 -129Q99 -123 92 -49Q85 -123 20 -129Q85 -134 92 -210"/>
+<path fill="#fff" d="M152 -210q2 23 22 25q-20 2 -22 25q-2 -23 -22 -25q20 -2 22 -25"/>
+<rect x="-148" y="-128" width="225" height="350" rx="36" fill="#051950" stroke="#73a5ff" stroke-width="4"/>
+<rect x="-156" y="-143" width="225" height="350" rx="36" fill="url(#blue)" stroke="#dcefff" stroke-width="5"/>
+<path d="M-69 -123h50M-76 186h64" stroke="#dcefff" stroke-width="8" stroke-linecap="round"/>
+<g fill="#fff"><rect x="-127" y="-83" width="165" height="67" rx="19"/><path d="M-92 -23l-18 21v-25"/><rect x="-127" y="32" width="165" height="103" rx="16" opacity=".17"/></g>
+<path d="M-101 -57h112M-101 -39h60" stroke="#3967f5" stroke-width="8" stroke-linecap="round"/>
+<path d="M-102 61l8 8 16 -18M-102 101l8 8 16 -18" stroke="#6affe9" stroke-width="7" fill="none" stroke-linecap="round"/>
+<path d="M-58 62h69M-58 102h48" stroke="white" stroke-width="8" stroke-linecap="round"/>
+</g></g>
+<g transform="translate(85 178) scale(1)"><rect width="128" height="128" rx="30" fill="#2254ea"/>
+<g fill="none" stroke-width="9" stroke-linejoin="round">
+<rect x="48" y="21" width="54" height="73" rx="11" stroke="#61fae1"/>
+<rect x="26" y="36" width="54" height="73" rx="11" fill="#2254ea" stroke="white"/>
+</g><path fill="#69ffe1" d="M53 50Q55 67 70 69Q55 71 53 88Q51 71 36 69Q51 67 53 50"/><rect x="45" y="95" width="16" height="4" rx="2" fill="white"/></g>
+<g font-family="Arial, sans-serif" fill="white">
+<text x="254" y="270" font-size="94" font-weight="700" letter-spacing="-4">mobile-use<tspan fill="#65f8dc">-vnext</tspan></text>
+</g>
+</svg>
