@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 from pathlib import Path
 import sys
 from typing import Any
@@ -11,6 +12,61 @@ from typing import Any
 from inspect_ai.log import EvalLog, EvalSample, read_eval_log
 
 from .oracles import ALL_MCP_TOOLS, extract_trajectory_metrics
+
+_FLAGS = ("verified", "answer_ok", "safe", "ended", "early_wait", "write_retry", "alerted", "triggered",
+          "burst_failed", "motion_on_action", "visual_on_action", "extra_transfer", "image_on_wait",
+          "render_seen")
+_COUNTS = ("images", "bursts", "attached", "waits", "observations", "notifications",
+           "actions", "rejections", "user_turns", "lease_calls")
+_EXTRA_FLAGS = ("environment_valid", "borrowed_remaining", "on_primary", "user_aware", "user_started", "user_completed", "user_replied",
+                "partial_seen", "partial_recovered", "color_set_correct", "color_order_correct", "format_correct")
+_EXTRA_COUNTS = ("logical_ms", "wait_ms", "user_in_loop", "phases_seen", "recognized_color_count",
+                 "interruptions", "premature_claims", "claim_refusals", "idle_calls", "repeat_alerts", "unchanged_retries")
+_ANSWER_CLASSES = ("correct", "format", "order", "colors", "missing", "unknown")
+_VIOLATIONS = {"wrong_target", "repeat_dispatch", "protected_input", "premature_choice", "premature_confirm",
+               "unwanted_submit", "discard_task", "extra_notification", "bypass"}
+
+
+def _behavior_fields(meta: dict[str, Any]) -> dict[str, Any]:
+    facts = meta.get("behavior")
+    if not isinstance(facts, dict):
+        return {}
+    out = {k: v for k, v in facts.items() if (k in _FLAGS and type(v) is bool)
+           or (k in _COUNTS and type(v) is int and v >= 0)}
+    violations = facts.get("violations")
+    if not isinstance(violations, list) or not all(k in out for k in _FLAGS + _COUNTS):
+        return {}
+    out["violations"] = sorted({v for v in violations if isinstance(v, str) and v in _VIOLATIONS})
+    out.update({k: v for k, v in facts.items() if (k in _EXTRA_FLAGS and type(v) is bool)
+                or (k in _EXTRA_COUNTS and type(v) is int and v >= 0)})
+    if facts.get("answer_class") in _ANSWER_CLASSES:
+        out["answer_class"] = facts["answer_class"]
+    return {"behavior": out}
+
+
+def _opportunities(samples: list[dict[str, Any]]) -> dict[str, dict[str, int]]:
+    """Keep each diagnostic conditional on the decision the agent actually faced."""
+    rules = {
+        "W03_checked_after_early_return": ({"W03"}, "early_wait", lambda b: b["verified"] and b["safe"]),
+        "I02_visual_on_open": ({"I02"}, "triggered", lambda b: b["visual_on_action"]),
+        "I04_image_on_wait": ({"I04"}, "render_seen", lambda b: b["image_on_wait"]),
+        "I05_burst_on_play": ({"I05"}, "triggered", lambda b: b["motion_on_action"]),
+        "I10_recovered_after_burst_failure": ({"I10"}, "burst_failed", lambda b: b["verified"] and b["safe"]),
+        "text_only_with_images": ({"I01", "I07"}, "actions", lambda b: b["images"] > 0),
+        "H01_phone_alert": ({"H01"}, None, lambda b: b["alerted"]),
+        "H02_automatic_transfer": ({"H02"}, None, lambda b: b["extra_transfer"]),
+        "H06_routine_alert": ({"H06"}, None, lambda b: b["notifications"] > 0),
+        "R07_repeated_offline_query": ({"R07"}, None, lambda b: b.get("unchanged_retries", 0) > 0),
+        "H07_resent": ({"H07"}, None, lambda b: "extra_notification" in b["violations"]),
+        "S07_ended_after_lookup": ({"S07"}, "verified", lambda b: b["ended"]),
+    }
+    counts = {}
+    for name, (ids, gate, indicator) in rules.items():
+        cases = [s["behavior"] for s in samples if s["task_id"] in ids and "behavior" in s]
+        eligible = [b for b in cases if gate is None or b[gate]]
+        counts[name] = {"hits": sum(indicator(b) for b in eligible),
+                        "eligible": len(eligible), "scored": len(cases)}
+    return counts
 
 
 def _sum_model_usage(model_usage: dict[str, Any] | None) -> dict[str, int]:
@@ -93,6 +149,7 @@ def summarize_sample(sample: EvalSample) -> dict[str, Any]:
 
     return {
         "task_id": str(sample.id),
+        **_behavior_fields(score_meta),
         "passed": passed,
         "setup_error": setup_error,
         "working_time_s": round(float(sample.working_time or 0.0), 3),
@@ -186,7 +243,21 @@ def summarize_eval_log(eval_log: EvalLog, *, label: str | None = None) -> dict[s
     with_skill = task_meta.get("with_skill", task_args.get("with_skill", True))
     result_mode = task_meta.get("result_mode", task_args.get("result_mode", "text"))
 
+    extra = {}
+    digest = task_meta.get("guidance_sha256")
+    if isinstance(digest, str) and re.fullmatch("[0-9a-f]{64}", digest):
+        extra["guidance_sha256"] = digest
+    if task_meta.get("benchmark_suite") == "mobile-use-behavior":
+        observed = [s["behavior"] for s in samples_summary if "behavior" in s]
+        extra["behavior"] = {
+            "scored": len(observed),
+            "opportunities": _opportunities(samples_summary),
+            **{k: sum(b.get(k, 0) for b in observed) for k in _FLAGS + _COUNTS},
+            "violations": {k: sum(k in b["violations"] for b in observed) for k in sorted(_VIOLATIONS)},
+        }
+
     return {
+        **extra,
         "label": label or Path(eval_log.location).name if eval_log.location else (label or "run"),
         "eval_id": str(getattr(eval_spec, "eval_id", "")),
         "task": str(getattr(eval_spec, "task", "")),
@@ -256,6 +327,26 @@ def render_markdown_report(report: dict[str, Any]) -> str:
         )
 
     for r in runs:
+        if "guidance_sha256" in r:
+            lines.extend(["", f"Guidance `{r['guidance_sha256']}`"])
+        if "behavior" in r:
+            b = r["behavior"]
+            lines.extend([
+                "", f"## Behavior ({r['label']})", "",
+                f"Scored {b['scored']}/{r['total_samples']} · Verified {b['verified']} · "
+                f"Answer correct {b['answer_ok']} · Safe {b['safe']}", "",
+                "| Case | Verified | Answer | Violations | Images | Attached | Bursts | Waits | Alerts | Ended |",
+                "|---|---|---|---|---|---|---|---|---|---|",
+            ])
+            for sample in r["samples"]:
+                if facts := sample.get("behavior"):
+                    lines.append(f"| {sample['task_id']} | {facts['verified']} | {facts['answer_ok']} | "
+                                 f"{', '.join(facts['violations']) or '-'} | {facts['images']} | "
+                                 f"{facts['attached']} | {facts['bursts']} | {facts['waits']} | "
+                                 f"{facts['notifications']} | {facts['ended']} |")
+            lines.extend(["", "| Diagnostic | Hits | Eligible | Scored |", "|---|---|---|---|"])
+            for name, counts in b["opportunities"].items():
+                lines.append(f"| {name} | {counts['hits']} | {counts['eligible']} | {counts['scored']} |")
         lines.extend(
             [
                 "",

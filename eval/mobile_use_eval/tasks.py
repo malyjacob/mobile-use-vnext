@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date
 import json
 from pathlib import Path
@@ -46,6 +47,7 @@ from mobile_use_eval.oracles import (
     extract_trajectory_metrics,
     import_ics_virtual_session,
 )
+from mobile_use_eval.guidance import Guidance, coerce_bool, live_overlay
 
 BENCHMARK_SUITE_ID = "mobile-use-e2e"
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -136,17 +138,6 @@ def parse_task_ids(task_ids: str | list[str] | tuple[str, ...] | None) -> list[s
     if unknown:
         raise ValueError(f"Unknown task_ids: {unknown}; valid={list(ALL_TASK_IDS)}")
     return items
-
-
-def _coerce_bool(val: bool | str) -> bool:
-    if isinstance(val, bool):
-        return val
-    lowered = str(val).strip().lower()
-    if lowered in ("1", "true", "yes", "on"):
-        return True
-    if lowered in ("0", "false", "no", "off"):
-        return False
-    raise ValueError(f"Invalid boolean flag value: {val!r}")
 
 
 def _parse_tz_offset_seconds(offset_str: str) -> int:
@@ -350,7 +341,7 @@ class MobileUseBenchHooks(Hooks):
 
             token = resolve_mcp_token(token_file)
             instructions = ""
-            if with_instructions:
+            if with_instructions and not meta.get("guidance_sha256"):
                 instructions = await fetch_server_instructions(url=mcp_url, token=token)
 
             control_client = MobileUseControlClient(
@@ -459,6 +450,8 @@ def mobile_use_solver(
     with_instructions: bool = True,
     with_skill: bool = True,
     skill_path: str = str(DEFAULT_SKILL_PATH),
+    guidance_path: str = "",
+    guidance_sha256: str = "",
 ) -> Solver:
     """Solver driving Inspect AI react() over the mobile-use-vnext MCP server."""
 
@@ -471,6 +464,13 @@ def mobile_use_solver(
         ctx = next(iter(_ACTIVE_RUNS.values()), None)
         token = ctx.token if ctx and ctx.token else resolve_mcp_token(Path(token_file))
         instructions = ctx.server_instructions if ctx else ""
+        catalog = Guidance.read(guidance_path) if guidance_path else None
+        if catalog is not None:
+            if catalog.digest != guidance_sha256:
+                raise ValueError("guidance snapshot changed during evaluation")
+            if not with_instructions:
+                catalog = replace(catalog, instructions="")
+            instructions = catalog.instructions
 
         prompt_text = build_system_prompt(
             with_instructions=with_instructions,
@@ -478,15 +478,17 @@ def mobile_use_solver(
             with_skill=with_skill,
             skill_path=Path(skill_path),
         )
-        state = await system_message(prompt_text)(state, generate)
+        state = await system_message("{guidance}", guidance=prompt_text)(state, generate)
 
-        mcp_server = create_inspect_mcp_server(
+        connection = dict(
             url=mcp_url,
             token=token,
             result_mode=result_mode,
             timeout=120.0,
             read_timeout=300.0,
         )
+        mcp_server = (live_overlay(catalog, **connection) if catalog is not None
+                      else create_inspect_mcp_server(**connection))
         agent = react(tools=[mcp_server])
         with message_limit(msg_lim), working_limit(work_lim):
             return await agent(state)
@@ -602,14 +604,16 @@ def mobile_use_e2e(
     device_date: str = "",
     manifest_path: str = str(DEFAULT_MANIFEST_PATH),
     max_samples: int | None = 1,
+    guidance_path: str = "",
 ) -> Task:
     """Inspect AI E2E benchmark task for mobile-use-vnext in virtual display mode."""
     validate_max_samples(max_samples)
     if result_mode not in ("text", "both"):
         raise ValueError(f"Unsupported result_mode: {result_mode!r}")
 
-    use_instructions = _coerce_bool(with_instructions)
-    use_skill = _coerce_bool(with_skill)
+    use_instructions = coerce_bool(with_instructions)
+    use_skill = coerce_bool(with_skill)
+    digest = Guidance.read(guidance_path).digest if guidance_path else ""
     selected_ids = parse_task_ids(task_ids)
     effective_date = _resolve_initial_device_date(device or None, device_date)
     specs = build_task_specs(effective_date)
@@ -645,6 +649,8 @@ def mobile_use_e2e(
             result_mode=result_mode,
             with_instructions=use_instructions,
             with_skill=use_skill,
+            guidance_path=guidance_path,
+            guidance_sha256=digest,
         ),
         scorer=mobile_use_scorer(),
         max_samples=1,
@@ -652,6 +658,7 @@ def mobile_use_e2e(
         working_limit=300,
         metadata={
             "benchmark_suite": BENCHMARK_SUITE_ID,
+            "guidance_sha256": digest,
             "mcp_url": mcp_url,
             "health_url": health_url,
             "token_file": token_file,
