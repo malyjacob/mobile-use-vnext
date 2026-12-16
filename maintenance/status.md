@@ -1,5 +1,7 @@
 # 项目实施状态
 
+2026-12-17，`0.72.0`（契约 52，versionCode 75，实现 `d7a7409`）七类动作按窗口和同窗原始分支顺序排除已证背景。OnePlus 探针 App 的 HTTP 28 例、手机 HTTP MCP 6 例符合预期，旧版 12 例误拒和 3 例误触在对照场景中消除。同签名覆盖、Windows 探针替换和独立验证通过，依赖方自行重连。见[提案](proposals/implemented/act-layer-aware-touch.md)与[验证记录](verification/act-layer-aware-touch.md)。
+
 2026-12-17，`0.71.0`（契约 52，versionCode 74，实现 `7b8a4de`）发布 B3 发现信息与可选 Skill V2。OnePlus 同签名覆盖、Windows 探针替换、14 项目录和三版本手机 HTTP MCP 独立验证通过。会话已释放，依赖宿主自行更新和重连。见[提案](proposals/implemented/agent-guidance/README.md)与[验证记录](verification/agent-guidance.md)。
 
 2026-12-16，`0.70.0`（契约 52，versionCode 73，实现 `7762997`）新增主屏 Agent 消息横幅与独立开关。实机核对浅深色、四行摘要、8 秒收起、详情跳转、连续消息、频道独立及锁屏撤窗。手机覆盖、Windows 探针替换和独立验证通过，依赖方自行重连。见[提案](proposals/implemented/agent-message-banner/README.md)与[验证记录](verification/agent-message-banner.md)。

@@ -1,6 +1,8 @@
 # 提案：按窗口层级和原始兄弟绘制顺序区分七类动作的背景与触摸阻塞
 
-状态：提案，未实现。
+状态：已实现（实现提交 `d7a740948e7f65d96eab84b8586cd1a8d9415163`，2026-12-17）。
+[实现与验证记录](../../verification/act-layer-aware-touch.md)
+
 基线提交：`6b3e0a97b5abd28be8cad7f3fd3152530c9ff4d1`（分支 `master`，`2026-12-17`）。
 适用范围：HTTP 与手机 HTTP MCP 的 act，覆盖 tap、long_press、scroll、swipe、double_tap、pinch、text 的规划、重验与诊断。
 影响范围：internal/engine、android-control/test-target、相关测试、docs、release/versions.json 及版本生成文件、maintenance。
@@ -19,7 +21,7 @@
 
 ### 1.1 现象与代价
 
-分诊为现行判据的取舍。[接口契约](../../docs/interface.md#显式-ref-的直接执行) 第 324–329、338–344、370–384、414 行对动作、目标类型、外部被动路径、手势中心和轨迹有不同限制。放行原先被整块扣除的几何区域涉及规范变化。用户已确认通用路线 B 和探针 App 验证范围。
+分诊为现行判据的取舍。[接口契约](../../../docs/interface.md#显式-ref-的直接执行) 第 324–329、338–344、370–384、414 行对动作、目标类型、外部被动路径、手势中心和轨迹有不同限制。放行原先被整块扣除的几何区域涉及规范变化。用户已确认通用路线 B 和探针 App 验证范围。
 
 以下为用户转述的 Agent 样本，未经本仓库复测。每行按出现次数计数，重复引用不去重。
 
@@ -240,7 +242,33 @@ plan(frame, op, binding):
 2. 先写定向用例、核实失败路径。建立帧内关系索引，接入 ref、固定点、轨迹、手势和文本，逐条同步重验、恢复、干跑与诊断。定向测试与基准可按路径分别进行。
 3. 同步版本源、生成文件与正式文档，独立只读 docs 审计，修正后复检至 clean。收敛后由主代理集中各执行一次 scripts/test-nonengine.ps1、scripts/test-engine.ps1。提交实现并注明审计结论及用户豁免。
 4. 同一干净提交构建核验正式清单，同签名单 APK 覆盖保留数据，替换 Windows build/mcp-probe.exe 并核验主机清单。主代理按 §8.2 进行探针 App 闭环、双端口转发及独立探针验证，依赖方切换留给用户。
-5. 实现提交后另交归档，按 [工程流程](../process.md) 补 §11、实现 hash、验证记录、差异和未执行原因，移动并重写链接。证据不足时标明缺口。
+5. 实现提交后另交归档，按 [工程流程](../../process.md) 补 §11、实现 hash、验证记录、差异和未执行原因，移动并重写链接。证据不足时标明缺口。
+
+## 11. 实现结果
+
+实现提交 `d7a740948e7f65d96eab84b8586cd1a8d9415163`。用户已确认整稿与探针范围，§9.2 的确认项关闭。下表的 Go 文件均位于 internal/engine。
+
+### 11.1 已落地
+
+| 提案条目 | 落点 |
+| --- | --- |
+| §4.1–4.2 同帧证据、动作资格与阻塞 | act_touch_layers.go 的 newTouchLayers、above、frontWhile、rawTouchBlocker 及 act_ref_evidence.go 的 refFacts、windows、recordBackground。逐条证明不同窗口或原始分支的顺序 |
+| §4.3 ref、输入与提交 | act_layer_ref_paths.go 的 bindTouch、bindDelegate、rounds、wholeHits 和 revalidateBubblePoint，tap_scope.go 的 chooseTapPlan，act_rebind.go 的 planActRebind，act_recovery.go 的 rebindActTarget。原点、重选、委托、全树证明、聚焦与提交分别检查各自对象 |
+| §4.3–4.4 固定点与原始滑动 | act_point_touch_layers.go 的 resolvePointFrame、resolveForeground 与 samePointEditor，point.go 和 act.go 的重验，以及 control_activity.go、settle_gesture.go 的提示和收敛取点 |
+| §4.3 滚动 | scroll_touch_layers.go 的 scrollPointHits、checkScrollSelection，scroll_ref_plan.go 的 planScrollRoute 和 scroll.go、scroll_overlay.go 的闭段、遮罩与委托检查 |
+| §4.3 双击、缩放 | gesture_touch_layers.go 的 resolveGestureCenter、gestureCenterOwner、gestureHitsCompatible 和 gesture.go 的完整轨迹与重验 |
+| §5–6 诊断与发行 | act_rejection_diagnostics.go 的拒绝候选、阻塞引用和直接干跑。release/versions.json 冻结版本基准 42b6fa1，正式文档独立只读审计复检 clean |
+| §7–8 验收与交付 | BenchmarkTouchLayerPlanning、各路径的合成帧和 fake 设备测试、隔离探针 LayerActivity。OnePlus 覆盖，HTTP 28/28、手机 HTTP MCP 6/6，Windows 探针替换及独立进程验证均通过。详见[验证记录](../../verification/act-layer-aware-touch.md) |
+
+### 11.2 与提案不同或未执行
+
+| 项 | 结论与理由 |
+| --- | --- |
+| 内部实现分布 | 共享查询返回针对当前判据的布尔结果或唯一前景索引。不可比较时不给豁免，沿用各入口的错误归因，未另建原因枚举。按动作拆出局部文件。text_submit.go 已复用点击规划和重验，保持原阶段控制 |
+| 审阅与审计 | 按用户明确要求跳过独立提案审阅，由用户直接审看并确认。正式审计两轮意见均采纳，代码确有轴冲突、编辑器身份、手势祖先、遮罩与轨迹、聚焦免点、跨顶层窗口比较和 ref 绑定的适用前提，已逐项反馈理由并复检通过 |
+| 测试环境 | 未用工作目录中残留的旧基准 Go 片段作为正式包。首次非引擎脚本受其干扰，改用同一暂存区的干净导出，保留原脚本和全部源码包 |
+| 实机边界 | 按用户范围未在商业 App 操作。独立窗用非模态 Dialog 加两侧护栏保留可观察的背景节点，动态条模拟播放。仅在 OnePlus 虚拟屏验证。元数据损坏、预算及身份边界由合成测试覆盖，不能外推为所有 ROM 或自定义分发保证 |
+| 外部切换 | 依赖 Agent 的宿主配置与重连由用户处理，未切换。两条既有转发保留 |
 
 ## 附：本提案不改变的事项
 
