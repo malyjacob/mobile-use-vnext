@@ -344,7 +344,7 @@ func TestStaticTapPassiveRecoveryRejectsShallowerInteractiveOwner(t *testing.T) 
 		t.Fatalf("fixture must have one shallower external owner, got %v", owners)
 	}
 	result := h.actWith(t, "PpassiveShallowerCover", tapRefRequest(start.Observation.ID, card.Ref))
-	proposalRequireStaticReason(t, result, protocol.CodeNoSafePoint, "ambiguous")
+	proposalRequireStaticReason(t, result, protocol.CodeNoSafePoint, "blocked")
 	proposalRequireNoDispatch(t, h)
 	requireReadyObservation(t, h, start.Observation.ID)
 }

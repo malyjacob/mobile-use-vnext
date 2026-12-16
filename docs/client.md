@@ -20,7 +20,7 @@ instance, err := c.Discover(ctx)
 ```
 
 - **`Discover(ctx)`**：仅发起两次只读请求 —— `GET /health`（获取服务实例、契约版本与发行版本）与 `POST /api/status {}`（获取 `can_start`、`blocking_code`、本 Agent 的 `session`、`start_operation_id` 与 `cleanup`），不生成 `P`、不续租、不建会话。
-- **契约与准入**：当前共同契约为 `"51"`（不等时返回 `contract_mismatch`，客户端不自动刷新版本或重发）。端口可达或 `/health` 正常均不等于 `can_start=true`。
+- **契约与准入**：当前共同契约为 `"52"`（不等时返回 `contract_mismatch`，客户端不自动刷新版本或重发）。端口可达或 `/health` 正常均不等于 `can_start=true`。
 
 <details>
 <summary>展开查看：客户端观察树、基线池与 ReadApply 还原规则</summary>
@@ -98,6 +98,8 @@ type Response struct {
 3. **`WaitFor`**：客户端仅在 `HasQuery`/`HasAbsentQuery` 为真时编码条件，并在 `QueryMode` 非空时保留其 presence（`literal`/`regex`）；发送前拒空 `reference`、1–40 外 `TimeoutSeconds` 与非法 `QueryMode`，其余组合由服务端与 MCP 严格解码拒绝。响应 `wait` 中 `trigger` 与 `elapsed_ms` 必填，`matched` 可缺席（但非合法 `null` 或空列表），向后兼容未知响应成员。
 4. **`Watch`**：`WatchRequest` 使用 `HasFPS`/`HasFrames` 存在位区分省略与零值，发送前拒非 `{0.5,1,2}` 的 `fps` 与 `2–12` 外的 `frames`；服务端按 `fps`/`frames` 默认 `1`/`6` 采样。成功响应必须同时携带 `watch` 与顶层 `image`，客户端解码后清空 base64；重复 `P` 与 `status(P)` 只回 `watch` 摘要。
 5. **`Shell`**：省略 `TimeoutSeconds` 时不写入成员（线上键为 `timeout_s`；服务端按 60s 处理），显式仅接受 1–900。未设 `Config.Timeout` 时使用 `TimeoutSeconds + 150s`（覆盖服务端 `timeout_s + 90s` 与写期限 `timeout_s + 110s`），其他工具仍为 90s；显式 `Config.Timeout > 0` 与更短的 `ctx`/`HTTPClient.Timeout` 优先。`cmd/device-mcp` 不设 `Timeout` 因此自动继承该预算。
+[显式 ref 的直接执行](interface.md#显式-ref-的直接执行)优先在自带动作的原对象内重选。直接 tap 排除交互遮挡并允许已知被动文字重叠。直接 scroll 对布局推断的方向冲突结合类名和条带形态判断，三条基础线失败后可补至多八条线，比例行程不足时在可用跨度内按原档最小行程执行。坐标与委托不使用该扩展。
+
 6. **`Act`**：可选 `Watch` 使用 presence-aware 的 `fps`/`frames`，与 `Image=true` 互斥（发送前拒绝）；仅编码所选分支成员：`scroll`（`container`/`direction`/`amount`）与 `swipe`（`from`/`to`/`duration_ms`）互斥；`scroll.amount` 仅限 `step`/`half`/`page`/`full`（省略 `page`，不接受 `duration_ms`）；`swipe.duration_ms=0` 表示省略（默认 300），1–49 或 >2000 拒绝。`key` 分支只接受固定 59 键白名单；`Modifiers` 仅用于 `key`（省略为无修饰，非 nil 空切片、重复、未知值与 `HOME`/`APP_SWITCH` 组合拒绝），编码时按 `CTRL`→`ALT`→`SHIFT`→`META` 规范顺序写出。`bubble` 仅限 ref `tap`/`long_press`，`auto_submit` 与 `submit_ref`（`"enter_key"` 或 `^n[1-9][0-9]*$` ≤64 字符）仅限 `text`；已废除 `press_enter` 拒绝。`double_tap` 只编码 `target`（非负整数 `{x,y}`），`pinch` 编码 `target`、`Direction`（`expand`/`contract`）与 `Amount`（`small`/`normal`，省略按 `normal` 写出）；二者均拒绝 `ref` 目标与跨分支成员，`pinch` 缺 `direction` 或档位非法在发送前失败。`auto_submit=false` 时 `submit_ref` 仅语法校验后忽略；`Result.text_input` 组合与 `text` 派发错误详情（`dispatch`/`stage`/`reason`/`candidate_count`）及 `409 target_changed`（`tap`/`long_press`/`text`/`scroll` 为 `phase=revalidate`，坐标手势只带 `reason`）均原样解码。
 7. **`App`**：七分支仅编码生效成员，非生效字段忽略；`open` 仅接受 `target.app`，`kill` 接受 `target.task_id` 或 `target.app`，`claim`/`handoff`/`close` 二选一。`kill` 的 `AppView` 按固定顺序编码各任务/PID 数组、`restarted`（`null` 表示进程读未知）与 `package_state`（`stopped_at_check`/`still_present`/`unknown`），保留缺席与 `[]` 差异。`error.details.retry_parameter` / `target_center` 条件见 [接口契约](interface.md)。
 8. **`Keepalive`**：`KeepaliveWithDuration` 拒 `<5` 或 `>120`；覆盖截止时间，不继承也不自动归一化；重放不再次更新时间。

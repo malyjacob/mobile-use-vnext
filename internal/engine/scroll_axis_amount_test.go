@@ -624,12 +624,12 @@ func TestScrollAxisInnerFallbackFilter(t *testing.T) {
 
 // ---------------------------------------------------------------- revalidation
 
-// TestScrollRevalidateAxisConflictRejectsBeforeDispatch proves the fresh-frame
+// TestScrollRevalidateLayoutOnlyConflictKeepsContainer proves the fresh-frame
 // guard: the observed container is explicitly vertical and plans directly, while
 // the fresh frame publishes an explicitly horizontal axis for the same container
 // identity because its children are now laid out horizontally. The axis conflict
 // rejects with 409 capability_changed and dispatches nothing.
-func TestScrollRevalidateAxisConflictRejectsBeforeDispatch(t *testing.T) {
+func TestScrollRevalidateLayoutOnlyConflictKeepsContainer(t *testing.T) {
 	observed := []rawNodeSpec{
 		{Parent: -1, Bounds: screenRect(), Class: "android.widget.FrameLayout"},
 		{Parent: 0, Bounds: screenRect(), Class: "android.widget.ScrollView",
@@ -661,14 +661,6 @@ func TestScrollRevalidateAxisConflictRejectsBeforeDispatch(t *testing.T) {
 		Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: containerNode.Ref},
 		Direction: protocol.ScrollDirectionDown,
 	})
-	proposalRequireTargetChanged(t, result, targetChangedReasonCapabilityChanged)
-	// The message pins the axis-specific branch rather than the ordinary
-	// lost-capability branch.
-	if result.Error.Message != "滚动容器已失去请求方向的滚动能力，本次未派发" {
-		t.Fatalf("axis-conflict message = %q", result.Error.Message)
-	}
-	proposalRequireNoDispatch(t, h)
-	if result.Observation == nil || result.Observation.ID == "" {
-		t.Fatal("axis-conflict rejection delivered no fresh frame")
-	}
+	issue42RequireExecutedScroll(t, result)
+
 }

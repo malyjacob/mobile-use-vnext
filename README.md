@@ -94,7 +94,7 @@ For clients that use `mcpServers`, adapt the field names to your client.
 }
 ```
 
-For direct HTTP, send `POST /api/<tool>` to `http://127.0.0.1:18880` on the phone. On desktop, run `adb forward tcp:18881 tcp:18880` and use `http://127.0.0.1:18881`. Include the same Bearer header and `X-Mobile-Use-Contract: 51`. See the [HTTP contract](docs/interface.md).
+For direct HTTP, send `POST /api/<tool>` to `http://127.0.0.1:18880` on the phone. On desktop, run `adb forward tcp:18881 tcp:18880` and use `http://127.0.0.1:18881`. Include the same Bearer header and `X-Mobile-Use-Contract: 52`. See the [HTTP contract](docs/interface.md).
 
 </details>
 

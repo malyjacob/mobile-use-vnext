@@ -650,6 +650,9 @@ func buildActionCandidates(obs *observationState, view *tapPublicView,
 	}
 	evaluated := make([]evaluatedCandidate, 0, len(deduped))
 	for _, entry := range deduped {
+		if view.planningCancelled() {
+			return nil
+		}
 		clipped, ok := publicNodeClippedRect(entry.node, screen)
 		if !ok {
 			continue
@@ -657,7 +660,10 @@ func buildActionCandidates(obs *observationState, view *tapPublicView,
 		executable := false
 		switch operation.Type {
 		case "scroll":
-			executable = tryPlanScrollBase(obs, view, entry.node, operation.Direction, operation.Amount)
+			if isScrollContainer(entry.node) && directAxis(view, entry.node, operation.Direction) {
+				plan, _ := planDirectScroll(obs.Projection, refFacts(view, entry.node, true), operation.Direction, operation.Amount)
+				executable = plan != nil
+			}
 		case "tap":
 			executable = tryPlanTapDirectBase(obs, view, entry.node, protocol.ActionTap)
 		case "long_press":

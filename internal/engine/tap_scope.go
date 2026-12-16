@@ -56,6 +56,7 @@ type tapPlanOptions struct {
 // tapPlan is the immutable request-local result of static planning. It never
 // enters the public tree, the session or the recovery ledger.
 type tapPlan struct {
+	directRef                 bool
 	x, y                      int
 	strategy                  string
 	action                    string
@@ -98,6 +99,7 @@ type tapPublicInfo struct {
 }
 
 type tapPublicView struct {
+	stopped         func() bool
 	tree            *protocol.Tree
 	capture         *device.Capture
 	source          map[string]int
@@ -133,6 +135,7 @@ type tapCarrier struct {
 }
 
 type tapScope struct {
+	facts         *refEvidence
 	target        *protocol.Node
 	base          device.Rect
 	blocked       []tapBlockedRect
@@ -281,7 +284,11 @@ func collectTapPublicView(obs *observationState) (*tapPublicView, *protocol.APIE
 		capture.Display.Height != obs.Screen.Height {
 		return nil, tapHierarchyError()
 	}
-	return buildTapPublicView(obs.Projection.Tree, obs.Projection.Capture, obs.Projection.Source)
+	v, err := buildTapPublicView(obs.Projection.Tree, capture, obs.Projection.Source)
+	if v != nil {
+		v.stopped = obs.planningStopped
+	}
+	return v, err
 }
 
 // buildTapPublicView validates the public graph before any node lookup. The
@@ -640,6 +647,19 @@ func collectTapScope(input *tapInput) (*tapScope, *protocol.APIError) {
 		}
 	}
 	return scope, nil
+}
+
+// bindDirectTap adds hard exclusions before generating any points, including
+// the residual grid. Only explicit taps may relax external passive ties.
+func bindDirectTap(scope *tapScope, view *tapPublicView) bool {
+	f := refFacts(view, scope.target, false)
+	if f == nil {
+		return false
+	}
+	scope.facts = f
+	scope.base = f.base
+	scope.blocked = append(scope.blocked, f.masks...)
+	return !f.denied
 }
 
 func provesSubtreeTapPoint(scope *tapScope, x, y int) bool {
@@ -1082,8 +1102,14 @@ func tryPlanTapDirectBase(obs *observationState, view *tapPublicView,
 	if apiErr != nil {
 		return false
 	}
+	if action == protocol.ActionTap && !bindDirectTap(scope, view) {
+		return false
+	}
 	if _, ok := chooseDirectTapCandidate(scope, view, input.targetRaw); ok {
 		return true
+	}
+	if action == protocol.ActionTap {
+		return false
 	}
 	return planCoextensiveTapChild(scope, input, screenRectFromDisplay(obs.Screen), action,
 		false, time.Now(), tapPlanOptions{}) != nil
@@ -1164,10 +1190,13 @@ func provesGuidancePointPassive(view *tapPublicView, ancestor *protocol.Node,
 		}
 		carrier, info := scope.carrierByNode[hit], view.info[hit]
 		if carrier == nil || carrier.raw == nil || info == nil || !info.hasSource {
+			if scope.facts != nil && scope.facts.passive(hit) {
+				continue
+			}
 			return false
 		}
 	}
-	return len(externalInteractiveOwnersAt(view, ancestor, x, y)) == 0
+	return scope.facts != nil || len(externalInteractiveOwnersAt(view, ancestor, x, y)) == 0
 }
 
 func validTapPublicTarget(node *protocol.Node, action protocol.Action) bool {
@@ -2369,6 +2398,10 @@ func planCoextensiveTapChild(scope *tapScope, input *tapInput, screen device.Rec
 	if apiErr != nil {
 		return nil
 	}
+	if scope.facts != nil {
+		delegateScope.blocked = append(delegateScope.blocked, scope.facts.masks...)
+		delegateScope.base = delegateScope.base.Intersect(scope.base)
+	}
 	plan, apiErr := chooseTapPlan(delegateScope, delegateInput, delegate, action, started)
 	if apiErr != nil {
 		return nil
@@ -2377,6 +2410,7 @@ func planCoextensiveTapChild(scope *tapScope, input *tapInput, screen device.Rec
 		len(externalInteractiveOwnersAt(view, delegate, plan.x, plan.y)) != 0 {
 		return nil
 	}
+	plan.directRef = scope.facts != nil
 	plan.delegateResidual = plan.residual
 	plan.strategy = tapModeCoextensiveChild
 	plan.targetRef, plan.targetRaw = parent.Ref, input.targetRaw
@@ -2414,8 +2448,24 @@ func planDirectTapRef(obs *observationState, view *tapPublicView,
 		}
 		return nil, nil, nil, apiErr
 	}
+	direct := action == protocol.ActionTap && !options.allowInitiallyDisabled && operation != nil && operation.Type == "tap" && operation.Target != nil && operation.Target.UseRef && operation.Target.Ref == target.Ref
+	if direct && !bindDirectTap(scope, view) {
+		if scope.facts == nil {
+			return nil, nil, nil, tapHierarchyError()
+		}
+		err := newTapNoSafePointError(action, tapStaticScopeTarget, target.Ref, "", tapStaticReasonBlocked)
+		var refs []string
+		for _, m := range scope.facts.masks {
+			if m.owner != nil {
+				refs = append(refs, m.owner.Ref)
+			}
+		}
+		attachStaticBlockingRefs(err, refs)
+		return nil, nil, nil, err
+	}
 	plan, apiErr := chooseTapPlan(scope, input, target, action, started)
 	if apiErr == nil {
+		plan.directRef = direct
 		return nil, nil, plan, nil
 	}
 	if allowCoextensiveChild {

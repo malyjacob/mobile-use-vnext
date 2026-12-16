@@ -627,6 +627,9 @@ func populateScrollAxes(cap *device.Capture, public []*protocol.Node, order []in
 	}
 }
 
+// ScrollClassAxis returns the class-only hint, independent of published layout.
+func ScrollClassAxis(class string) protocol.Axis { return inferScrollAxisFromClass(class) }
+
 // inferScrollAxisFromClass maps native scroll container class names to their
 // fixed scroll axis. The order matters: HorizontalScrollView must be recognized
 // before the generic ScrollView rule, and a ViewPager defaults to horizontal

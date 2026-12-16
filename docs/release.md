@@ -31,9 +31,9 @@
 
 | 字段 | 当前值 | 说明 |
 | --- | --- | --- |
-| `release_version` | `0.68.0` | 产物发行标识 |
-| `contract_version` | `51` | 普通 `/api/*` 与 `/v1/control/sync` 共同契约（须精确匹配；独立 STOP 不校验此值） |
-| `android_version_code` | `71` | Android APK 整数递增版本号 |
+| `release_version` | `0.69.0` | 产物发行标识 |
+| `contract_version` | `52` | 普通 `/api/*` 与 `/v1/control/sync` 共同契约（须精确匹配；独立 STOP 不校验此值） |
+| `android_version_code` | `72` | Android APK 整数递增版本号 |
 | `source_commit` | `ce3edc9` | 版本冻结基线（发布清单 `source_commit` 记录实际构建时的完整 HEAD） |
 
 - 使用 `./scripts/generate-version.ps1` 自动生成并同步 Go、Java、XML 常量与 `AndroidManifest.xml`；用 `-Check` 参数校验一致性（生成文件随源码提交）。

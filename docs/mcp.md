@@ -9,7 +9,7 @@
 flowchart LR
     Host["MCP 宿主<br/>(RikkaHub / Cursor / Antigravity / Claude)"] -->|POST /mcp + Bearer + 可选 Result-Mode| Adapter["cmd/device-mcp (127.0.0.1:18882)"]
     Adapter -->|strict decode + P 预分配| Client["internal/client"]
-    Client -->|POST /api/tool + Contract 51| Service["device-service (127.0.0.1:18880)"]
+    Client -->|POST /api/tool + Contract 52| Service["device-service (127.0.0.1:18880)"]
     Adapter -.->|文本投影| Text["result v4 + tree v5 / inspect v3 / shell v2 + ImageContent"]
     Adapter -.->|结构化投影| Struct["structuredContent (无损 Result JSON) + ImageContent"]
 ```
@@ -71,12 +71,14 @@ flowchart LR
 <details>
 <summary>展开查看：act（tap / scroll / text / 坐标手势）静态解析、5 码 422 收口与 kill 投影规则细节</summary>
 
+[显式 ref 的直接执行](interface.md#显式-ref-的直接执行)优先在自带动作的原对象内重选。直接 tap 排除交互遮挡并允许已知被动文字重叠。直接 scroll 对布局推断的方向冲突结合类名和条带形态判断，三条基础线失败后可补至多八条线，比例行程不足时在可用跨度内按原档最小行程执行。坐标与委托不使用该扩展。
+
 1. **`tap`/`long_press` 静态规划与重验**：
    - 目标自身已有请求动作时走直接三段选点（4 级子树单命中 → 2D 残余安全区单命中且无外部拥有者 → 被动多命中无外部拥有者），全败可向下委托唯一双向同视口（≥85%）且其他阻塞者面积 ≤25% 的点击子容器。
    - 目标无 `tap`/`long_press`/`text` 且有效 `bubble=true` 时，先找最近 touch-interactive 祖先 `A`（在交集区内优先找单命中→残余单命中→被动多命中，无竞争才补测整域；失败转步 B），再吸附局部共位与反底板守卫目标 `B`（`bubble_colocated`；按 `containsCenter && inChild` 子集最内层归约）。目标自身可交互但缺本次动作且 `bubble=true` 时，只向下委托唯一同视口子容器，未命中报 `422 unsupported_node_action`（`reason=target_has_other_action`），绝不向祖先冒泡。
    - 静态规划双绑定原节点与执行节点；认领后重验失配报 `409 target_changed`（零派发；`bubble=false` 禁用冒泡与共位吸附，坐标目标禁用 `bubble`）。静态自动解析与委托不写 `Result.auto_recovery`。
 2. **`scroll` 容器与坐标证明**：
-   - `container.ref` 轴向不兼容时先回退兼容外层滚动祖先，再试唯一轴向兼容内层子滚动容器（不要求同视口或面积门槛；经遮罩/浮层过滤）；缺 `swipe` 的未禁用 `role=scroll` 向兼容祖先提升（仅最近祖先禁用/无几何停在 `ancestor_invalid`）；非滚动 `ref` 先向上提升，向上无兼容计划且无 `ancestor_invalid` 时下探覆盖主体 ≥50% 的唯一内层容器。同轴 3 轴轨迹失败的内层兜底仍不接受同视口子容器。
+   - `container.ref` 轴向不兼容时先回退兼容外层滚动祖先，再试唯一轴向兼容内层子滚动容器（不要求同视口或面积门槛；经遮罩/浮层过滤）；缺 `swipe` 的未禁用 `role=scroll` 向兼容祖先提升（仅最近祖先禁用/无几何停在 `ancestor_invalid`）；非滚动 `ref` 先向上提升，向上无兼容计划且无 `ancestor_invalid` 时下探覆盖主体 ≥50% 的唯一内层容器。同轴原目标轨迹均失败的内层兜底仍不接受同视口子容器。
    - 坐标 `tap`/`long_press`/`text` 最深命中 >64 直接报 `422 ambiguous_point`；多个拥有者按请求动作筛选后最内层归约需恰 1 个。raw `swipe` 永不报 `ambiguous_point`。
 3. **静态 5 码正交收口与 `changed_ref`**：
    - 静态目标/规划拒绝统一收口为 `invalid_target`、`unsupported_node_action`、`ambiguous_point`、`no_safe_point`、`no_safe_trajectory`（至多 4 项 `candidates` + 至多 3 项 `blocking_refs`；`422 text_target_uncertain` 在 `stage=target, reason=target_not_editable` 有合法输入框候选时同样附 `candidates`；`no_interactive_ancestor` 有屏内裁剪几何时可带 `target_center: [x, y]`）。

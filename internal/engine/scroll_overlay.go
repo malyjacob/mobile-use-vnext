@@ -291,7 +291,20 @@ func isScrollCandidateOverlayOccluded(ctx *scrollOverlayContext, want, cand *pro
 			}
 		}
 	}
-	return len(maskRects) != 0 && ctx.masksBlockScrollAxes(cand, candidate.rect, maskRects, direction, amount)
+	if len(maskRects) == 0 {
+		return false
+	}
+	if want != nil && isScrollContainer(cand) && directAxis(ctx.view, cand, direction) {
+		if facts := refFacts(ctx.view, cand, true); facts != nil {
+			for _, r := range maskRects {
+				facts.mask(r, nil)
+			}
+			if plan, _ := planDirectScroll(ctx.projection, facts, direction, amount); plan != nil {
+				return false
+			}
+		}
+	}
+	return ctx.masksBlockScrollAxes(cand, candidate.rect, maskRects, direction, amount)
 }
 
 func (ctx *scrollOverlayContext) collectLaterOverlay(node *protocol.Node, want *tapPublicInfo,
@@ -412,6 +425,9 @@ func filterScrollCandidateEntries(obs *observationState, view *tapPublicView,
 	ctx := newScrollOverlayContext(obs, view)
 	kept := make([]candidateEntry, 0, len(entries))
 	for _, entry := range entries {
+		if view.planningCancelled() {
+			return nil
+		}
 		if !isScrollCandidateOverlayOccluded(ctx, want, entry.node, operation.Direction, operation.Amount) {
 			kept = append(kept, entry)
 		}

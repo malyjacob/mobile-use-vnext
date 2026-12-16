@@ -605,6 +605,8 @@ type baselineState struct {
 }
 
 type observationState struct {
+	// Set only on the request-local admission copy, never on a published O.
+	planningStopped   func() bool
 	SessionSnapshot   *protocol.Session
 	CleanupSnapshot   *protocol.Cleanup
 	ID                string

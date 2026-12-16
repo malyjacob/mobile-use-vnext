@@ -35,7 +35,7 @@ flowchart TB
         ENG --> AND
     end
 
-    ICLI -->|HTTP + Bearer + Contract 51| HTTP
+    ICLI -->|HTTP + Bearer + Contract 52| HTTP
     UI <-->|/v1/control/sync & stop| HTTP
     App -.->|监督 stdin/stdout 回执| MCP
     App -.->|监督 & 桥接 Shizuku| SVC
@@ -127,17 +127,19 @@ stateDiagram-v2
 
 ### 受控滚动与原始手势
 
-`act(scroll)` 由服务依据 `direction`/`amount`（`step`/`half`/`page`/`full`：可用跨度 `15%/30%/60%/85%`，最小行程 `32/48/48/48px`，注入时长 `500/450/400/300ms`）在可证安全的容器与 3 轴线居中轨迹上自动规划起止点；`act(swipe)` 维持起点最深命中集合证明的原始手势。
+`act(scroll)` 由服务依据 `direction`/`amount`（`step`/`half`/`page`/`full`：可用跨度 `15%/30%/60%/85%`，最小行程 `32/48/48/48px`，注入时长 `500/450/400/300ms`）在所选容器内居中规划轨迹，直接 ref 采用[原目标优先规则](interface.md#显式-ref-的直接执行)；`act(swipe)` 维持起点最深命中集合证明的原始手势。
 
 <details>
 <summary>展开查看：滚动 axis 投影、容器提升与内层委托、3 轴线规划及遮罩过滤</summary>
 
 1. **`axis` 投影**：构造期按子项单轴排布（非 `context` 正面积直接子项、最多展开一层、采样前 16 项、主轴跨度 ≥24px、主轴位移与跨度 ≥ 交轴 2 倍、≥ 半数相邻项交轴重叠）或类名强特征（`HorizontalScrollView`、`NestedScrollView`/`ListView`/`AbsListView`、`ScrollView`、`ViewPager` 等）投影 `x`/`y`（双向或证据不足省略）。
 2. **轴向兼容与容器选择器分支**：
-   - `axis` 与请求轴冲突即不兼容；未知时若处于非同视口外层滚动祖先内且为极端扁平条带（正交边 ≥2 倍请求边且请求轴跨度 <25% 参照跨度）判为不兼容。
-   - `container.ref` 四路分流：① 有效且轴向兼容 → 直接规划（3 轴全败可查唯一非同视口内层兜底）；② 有效但轴向不兼容 → 先沿父链尝试兼容外层祖先，均败后尝试唯一轴向兼容内层子滚动容器（可同视口或非同视口，经遮罩过滤）；③ `role=scroll` 缺 `swipe` → 向上兼容祖先提升（仅最近祖先禁用/无几何时停在 `ancestor_invalid`）；④ 非滚动节点 → 优先沿链向上找兼容滚动祖先（最近祖先缺 `swipe` 不阻止提升），仅当“无滚动祖先或有效祖先均仅因轴失配被跳过且无兼容祖先进入规划”且无 `ancestor_invalid` 时，下探覆盖主体 ≥50% 的唯一内层滚动容器。
+   - 坐标与委托在 `axis` 与请求轴冲突时不兼容。直接 ref 优先保留类名支持请求轴或仅布局冲突且不扁平的容器；未知时若处于非同视口外层滚动祖先内且为极端扁平条带（正交边 ≥2 倍请求边且请求轴跨度 <25% 参照跨度）判为不兼容。
+   - `container.ref` 四路分流：① 有效且轴向兼容 → 直接规划（原目标全部轨迹失败可查唯一非同视口内层兜底）；② 有效但轴向不兼容 → 先沿父链尝试兼容外层祖先，均败后尝试唯一轴向兼容内层子滚动容器（可同视口或非同视口，经遮罩过滤）；③ `role=scroll` 缺 `swipe` → 向上兼容祖先提升（仅最近祖先禁用/无几何时停在 `ancestor_invalid`）；④ 非滚动节点 → 优先沿链向上找兼容滚动祖先（最近祖先缺 `swipe` 不阻止提升），仅当“无滚动祖先或有效祖先均仅因轴失配被跳过且无兼容祖先进入规划”且无 `ancestor_invalid` 时，下探覆盖主体 ≥50% 的唯一内层滚动容器。
+   - 公开轴冲突但允许原目标先试时，若直接规划失败且无整体遮挡，按轴失配顺序先试兼容祖先，再试允许同视口的唯一兼容内层。均失败时优先返回首个兼容祖先的规划错误，其次返回原目标轨迹错误。整体遮挡禁止换对象。
    - 坐标 `container={x,y}` 归约命中点至最内层 `I`，单一不兼容/受阻时沿命中祖先回退，多个互不为祖先时按唯一轴向兼容可执行消歧（否则 `422 ambiguous_point`）；坐标入口不触发内层委托。
-3. **3 轴线与阻塞扣除**：按 `50% → 25% → 75%` 探测正交轴线，豁免自身、`raw` 外层祖先及双向同视口（宽与高交集各 ≥85%）后代滚动栈，扣除其他独立滚动作用域，在最长安全区间正中对称展开轨迹。静态候选 `candidates` 与两类内层委托在筛选阶段剔除跨顶层窗口、点击遮罩叶或同窗口后序实体浮层面板遮挡的容器（全部剔除时省略 `candidates`，绝不回退被遮挡背景页），保留项按公共祖先深度降序与 `executable=true` 优先截取前 4 项。
+3. **3 轴线与阻塞扣除**：按 `50% → 25% → 75%` 探测正交轴线，豁免自身、`raw` 外层祖先及双向同视口（宽与高交集各 ≥85%）后代滚动栈，扣除其他独立滚动作用域，在最长安全区间正中对称展开轨迹。直接 ref 在三线失败后可按遮挡边界补至多 8 条线；所有比例方案都失败时，若可用跨度足够，取对应最小行程。重验优先检查原整段，再在原容器内重算。
+   - 直接目标以同帧窗口 ID 和 Layer 排除同层或更高层覆盖。绘制顺序只在同窗最近公共祖先的两个直接子分支间比较。滚动背景豁免要求实体面板内目标占比 ≥50%、另有目标外内容，背景滚动区域覆盖目标与面板各 ≥85%。绘制顺序未知时只接受唯一贴边、宽度较窄且覆盖父级高度 ≥85% 的 DrawerLayout 侧面板，背景列表还须覆盖父级 ≥85%。静态候选 `candidates` 与两类内层委托在筛选阶段剔除跨顶层窗口、点击遮罩叶或同窗口后序实体浮层面板遮挡的容器（全部剔除时省略 `candidates`，绝不回退被遮挡背景页），保留项按公共祖先深度降序与 `executable=true` 优先截取前 4 项。
 4. **坐标命中证明**：坐标 `tap`/`long_press`/`text` 与 raw `swipe` 使用有界二分图最大匹配（Kuhn 增广路，顶点数上限 64）。`tap`/`long_press` 严格集合证明失败时可在原点不变前提下尝试唯一交互拥有者守恒（禁用 Tier 5 平移找回，支持 E3 含数字骨架守恒）；raw `swipe` 仅证明起点源结构与防新遮挡（不比较无动作被动叶文案），永不返回 `ambiguous_point`。
 
 </details>
@@ -159,12 +161,12 @@ stateDiagram-v2
 <details>
 <summary>展开查看：三段选点、bubble 双绑定、静态 5 码收口、Tier 1–5 重验与 150ms 瞬态复检</summary>
 
-1. **直接目标三段选点**：Pass 1 固定 4 级（中心 → 非阻塞载体中心 → 中心线最长安全区间 → 3×3 网格，只要求目标子树内唯一最深命中）；Pass 2 2D 残余安全区（自由块 ≥16×16px、离散边界 ≤128、最多 8 个中心，单命中且无外部交互拥有者覆盖）；Pass 3 被动多命中（整树同点命中皆属目标或非阻塞被动载体且无外部拥有者覆盖）。全败后若阻塞边界仅存在唯一双向同视口（≥85%）、无额外 >25% 阻塞者的子容器则 `coextensive_child` 双绑定委托。
+1. **直接目标三段选点**：Pass 1 固定 4 级（中心 → 非阻塞载体中心 → 中心线最长安全区间 → 3×3 网格，要求目标子树内唯一最深命中，直接 tap 另排除明确外部交互覆盖）；Pass 2 2D 残余安全区（自由块 ≥16×16px、离散边界 ≤128、最多 8 个中心，单命中且无外部交互拥有者覆盖）；Pass 3 被动多命中（整树同点命中皆属目标或非阻塞被动载体且无外部拥有者覆盖，直接 tap 还允许同根外部独占路径已知被动）。全败后若阻塞边界仅存在唯一双向同视口（≥85%）、无额外 >25% 阻塞者的子容器则 `coextensive_child` 双绑定委托。
 2. **`bubble_ancestor` 与 `bubble_colocated`**：前者在 `cClip = rect(C) ∩ scopeA.base` 优先找安全点（遇竞争交互控件止漂；无竞争且 `cClip` 非空时才补测 A 整域），失败转入后者（收集满足局部共位与反底板守卫的 `B`，先局部后整域，按 `containsCenter && inChild` 子集做最内层归约）。
 3. **非直接输入定向绑定**：针对非 `RoleInput` 按三步硬停顺序查找唯一合法输入框：包装壳向下（`<50%` 屏）→ 占位子向上（非交互目标最近交互祖先）→ 外部共位吸附（非交互、`<50%` 屏、无交互祖先）。均不绕过受保护/禁用框，未命中返回 `422 text_target_uncertain`（`stage=target`、`reason=target_not_editable`，有合法输入框候选时附 `candidates`；直接框 `protected != false` 直接报 `target_protected` 无候选）。
 4. **静态 5 码正交收口**：除参数校验、`node_not_found`/`node_disabled` 与 `text_target_uncertain` 外，静态拒绝收口为 `invalid_target`、`unsupported_node_action`、`ambiguous_point`、`no_safe_point`、`no_safe_trajectory`（至多 4 项 `candidates` + 至多 3 项 `blocking_refs`，静默语义不写 `auto_recovery`）。
 5. **认领后 Tier 1–5 重验与瞬态复检**：
-   - 祖先链剔除多窗口合成显示根；Tier 1–3 双向唯一（Tier 3 去除可证透明层并要求非根强锚点）；Tier 2/3 对无自有文本的非叶点击/输入目标出现歧义时直接进入 Tier 5；否则先走 Tier 4（紧几何 ≥80% + E1/E2/E3 含数字骨架守恒）再到 Tier 5（同水平带 + L1/L2 + 强证据 + `bubble_colocated` 双节点纵向共同位移校验）。Tier 4/5 点击/输入落点另须通过全树遮挡证明 `tapFrameTier4OcclusionProven`。
+   - 祖先链剔除多窗口合成显示根；Tier 1–3 双向唯一（Tier 3 去除可证透明层并要求非根强锚点）；Tier 2/3 对无自有文本的非叶点击/输入目标出现歧义时直接进入 Tier 5；否则先走 Tier 4（紧几何 ≥80% + E1/E2/E3 含数字骨架守恒）再到 Tier 5（同水平带 + L1/L2 + 强证据 + `bubble_colocated` 双节点纵向共同位移校验）。Tier 4/5 点击/输入落点另须通过全树遮挡证明，直接 tap 可使用同一被动路径判据。
    - `text` 的认领后主重验（ref 与坐标路径）在目标新旧节点双侧均为 `Editable` 时忽略自身 `Text`（字段值）与 `Clickable`/`LongClickable`（聚焦/输入法相关）的翻转；`Description`、`Resource`、`Editable`、`Enabled`、`Password`、`Scrollable`、`Checked`/`Checkable`、祖先链、几何与安全落点仍严格。写后 `submit_ref` 执行绑定、普通 `tap`/`long_press` 自身文案（含数字计数）与 `bubble` 子标签不适用该放宽。
    - 首帧命中 `target_missing`/`lineage_changed` 且静态计划可重锚时，先基于该合法首帧做一次纯内存 `text_rebind`/`container_rebind`；命中即以 `attempts=1` 进入派发并置 `tapFrame.rebound`，未命中保留瞬态复检机会。重锚守卫（STOP、显示代次、前台切换）返回非 `target_changed` 终结错误时立即结束，不等待复检。
    - 其余首帧瞬态归因（`target_missing`/`lineage_changed`/`child_changed`/`scope_blocked`/`scroll_scope_changed`/`trajectory_blocked`/`point_changed`）经可中断 `150ms` 等待复检第 2 帧；第 2 帧通过或重锚成功进入派发时发布 `Result.auto_recovery`（`transient_retry`/`text_rebind`/`container_rebind`，`attempts` 为 `1` 或 `2`）；重验失败交付新观察或返回统一 `phase=revalidate` 的 `409 target_changed`（含可选 `changed_ref`，`recovery_attempted` 按实际尝试顺序去重）。`key` 无 `ref` 目标且派发不读取新帧，其前置重验只探测目标显示与前台归属（虚拟屏额外拒绝控制 App 成为前台），正常路径零层级读取；仅 `foreground_changed` 在剩余预算内补抓一帧作为交付证据，`foreground_unknown` 不补抓。
@@ -344,4 +346,4 @@ flowchart LR
 
 ### 发布
 
-版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.68.0` / 契约 `51` / versionCode `71`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹，手机清单的 `mcp` 字段固定记录 SDK 版本、最新协议 `2026-07-28` 与有序 `supported_protocols=["2026-07-28","2025-11-25","2025-06-18"]`。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物，手机清单核验同时强制比对 `mcp` 字段。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。
+版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.69.0` / 契约 `52` / versionCode `72`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹，手机清单的 `mcp` 字段固定记录 SDK 版本、最新协议 `2026-07-28` 与有序 `supported_protocols=["2026-07-28","2025-11-25","2025-06-18"]`。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物，手机清单核验同时强制比对 `mcp` 字段。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。

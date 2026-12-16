@@ -92,12 +92,11 @@ func proposalPointScrollPage(display device.Display, bounds device.Rect,
 	if !withAxisBlockers {
 		return revalCapture(display, root, container)
 	}
-	// One broad blocker crosses every probe axis (50%/25%/75%). Keeping exactly
-	// one scroll child leaves the container's published axis on the class rule,
-	// so this frame still proves trajectory_blocked instead of an axis change.
-	container.Children = []int{2}
-	blocker := proposalScrollNode(2, 1, 2, display, device.Rect{
-		Left: 230, Top: bounds.Top, Right: 850, Bottom: bounds.Bottom,
+	// An independent sibling leaves only 10px at each side, below the
+	// 16px supplemental band threshold. A coextensive child would be exempt.
+	root.Children = []int{1, 2}
+	blocker := proposalScrollNode(2, 0, 1, display, device.Rect{
+		Left: 10, Top: bounds.Top, Right: bounds.Right - 10, Bottom: bounds.Bottom,
 	}, "androidx.recyclerview.widget.RecyclerView")
 	return revalCapture(display, root, container, blocker)
 }
@@ -660,11 +659,11 @@ func TestProposalTargetChangedNineReasonMatrix(t *testing.T) {
 		if result.Observation == nil {
 			t.Fatal("blocked trajectory did not deliver an observation")
 		}
-		blockerBounds := device.Rect{Left: 230, Top: bounds.Top, Right: 850, Bottom: bounds.Bottom}
+		blockerBounds := device.Rect{Left: 10, Top: bounds.Top, Right: bounds.Right - 10, Bottom: bounds.Bottom}
 		blockers := proposalScrollNodesByBounds(currentTree(t, harnessUnderTest.engine).Root, blockerBounds)
 		refs, _ := result.Error.Details["blocking_refs"].([]string)
 		if len(blockers) != 1 || len(refs) != 1 || refs[0] != blockers[0].Ref {
-			t.Fatalf("blocking_refs = %v, want the published nested scroll blocker %v", refs, blockers)
+			t.Fatalf("blocking_refs = %v, want the published sibling scroll blocker %v", refs, blockers)
 		}
 		proposalRequireNoDispatch(t, harnessUnderTest)
 	})

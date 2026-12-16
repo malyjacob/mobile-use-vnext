@@ -119,7 +119,11 @@ func TestScrollStaticCandidatesCrossWindowIsolationOrderIndependent(t *testing.T
 					details := scrollOverlayReject(t, h, start.Observation.ID, target,
 						protocol.ScrollDirectionDown, protocol.ScrollAmountHalf, code, reason)
 					if mode == "folded_windows_no_scrim" {
-						proposalRequireCandidateExecutable(t, proposalCandidates(t, details), appRef)
+						candidates := proposalCandidates(t, details)
+						proposalRequireCandidateRefs(t, candidates, appRef)
+						if candidates[0]["executable"] != false {
+							t.Fatal("unknown window order cannot clear the full dialog surface")
+						}
 						return
 					}
 					scrollOverlayRequireNoCandidates(t, details)
@@ -166,6 +170,12 @@ func TestScrollOverlayOccludedCandidatesExcluded(t *testing.T) {
 			h.device.scriptCaptures(scrollPageStep(drawerSpecs))
 			start := h.startSession()
 			target := scrollOverlayRefTarget(t, h, tc.role, tc.bounds)
+			if tc.name == "drawer_list" {
+				h.device.scriptCaptures(scrollPageStep(drawerSpecs), scrollPageStep(drawerSpecs))
+				result := h.actP(t, "", start.Observation.ID, protocol.Operation{Type: "scroll", Container: target, Direction: tc.direction, Amount: protocol.ScrollAmountHalf})
+				issue42RequireExecutedScroll(t, result)
+				return
+			}
 			details := scrollOverlayReject(t, h, start.Observation.ID, target,
 				tc.direction, protocol.ScrollAmountHalf, tc.code, tc.reason)
 			if tc.name == "drawer_header" {
@@ -195,6 +205,8 @@ func TestScrollOverlayOccludedCandidatesExcluded(t *testing.T) {
 		far := scrollOverlayTestRect(900, 0, 1080, 2400)
 		specs := append(append([]rawNodeSpec(nil), drawerSpecs...),
 			scrollOverlayTestList(6, near), scrollOverlayTestList(0, far))
+		// The second foreground list must not sit underneath a real button.
+		specs[10].Bounds.Bottom = near.Top
 		h := newHarness(t)
 		h.device.scriptCaptures(scrollPageStep(specs))
 		start := h.startSession()
@@ -204,7 +216,9 @@ func TestScrollOverlayOccludedCandidatesExcluded(t *testing.T) {
 		candidates := proposalCandidates(t, details)
 		nearRef := scrollOverlayRefTarget(t, h, protocol.RoleScroll, near).Ref
 		farRef := scrollOverlayRefTarget(t, h, protocol.RoleScroll, far).Ref
-		if first := candidates[0]["ref"]; first != nearRef {
+		front := scrollOverlayRefTarget(t, h, protocol.RoleScroll, drawerList).Ref
+		proposalRequireCandidateExecutable(t, candidates, front)
+		if first := candidates[0]["ref"]; first != nearRef && first != front {
 			t.Fatalf("first candidate = %v, want same-drawer scroll %s (candidates %v)",
 				first, nearRef, proposalCandidateRefs(candidates))
 		}

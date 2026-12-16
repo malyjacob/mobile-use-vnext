@@ -541,7 +541,10 @@ func TestActRecoveryRejectedDiagnostics(t *testing.T) {
 		requireActRejectionDetails(t, result, "tap", "", targetChangedReasonPointChanged)
 		requireRecoveryAttempts(t, result, protocol.AutoRecoveryTransientRetry)
 		requireDeliveredActBlocker(t, h, result, "sheet")
-		requireDeliveredActCandidate(t, h, result, "OK")
+		requireDeliveredActCandidate(t, h, result, "sheet")
+		if len(proposalCandidates(t, result.Error.Details)) != 1 {
+			t.Fatal("covered OK button was recommended")
+		}
 		proposalRequireNoDispatch(t, h)
 	})
 

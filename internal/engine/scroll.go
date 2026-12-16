@@ -263,6 +263,9 @@ func rawIsStrictDescendant(capture *device.Capture, ancestor, candidate int, sta
 // block the selected container.
 func scrollSafeSpansAt(projection *Projection, want int, clipped device.Rect,
 	direction string, orthogonalCoord int) (*scrollScopeSpace, bool) {
+	return scrollSpansWithFacts(projection, want, clipped, direction, orthogonalCoord, nil)
+}
+func scrollSpansWithFacts(projection *Projection, want int, clipped device.Rect, direction string, orthogonalCoord int, f *refEvidence) (*scrollScopeSpace, bool) {
 	vertical, ok := scrollDirectionVertical(direction)
 	if !ok {
 		return nil, false
@@ -281,6 +284,12 @@ func scrollSafeSpansAt(projection *Projection, want int, clipped device.Rect,
 	}
 	space.public = rectFromBounds(public)
 	shared := clipped.Intersect(space.public)
+	if f != nil {
+		shared = shared.Intersect(f.base)
+		if f.denied {
+			return nil, false
+		}
+	}
 	if shared.Empty() {
 		return nil, false
 	}
@@ -374,6 +383,7 @@ func scrollSafeSpansAt(projection *Projection, want int, clipped device.Rect,
 			nodeSpan := axisSpan(rectFromBounds(node.Bounds), space.vertical)
 			overlapsBase := nodeSpan.end > space.base.start && nodeSpan.start < space.base.end
 			switch {
+			case f != nil && f.background[scope]:
 			case scope == scrollScopeNone:
 			case scope == scrollScopeUnusable:
 				blocked = append(blocked, nodeSpan)
@@ -417,6 +427,16 @@ func scrollSafeSpansAt(projection *Projection, want int, clipped device.Rect,
 	walk(projection.Tree.Root, 0, scrollScopeNone, nil)
 	if malformed {
 		return nil, false
+	}
+	if f != nil {
+		for _, m := range f.masks {
+			if orthogonalContains(m.rect, orthogonalCoord, vertical) {
+				blocked = append(blocked, axisSpan(m.rect, vertical))
+				if m.owner != nil {
+					recordBlockingRef(m.owner.Ref)
+				}
+			}
+		}
 	}
 	space.spans = subtractScrollSpans(space.base, blocked)
 	return space, true
@@ -507,6 +527,8 @@ func (space *scrollScopeSpace) provesSegment(start, end scrollPoint, clipped, sc
 // scrollPlan is the static resolution of one controlled scroll attempt. It is
 // computed before the work position is taken and never carries device state.
 type scrollPlan struct {
+	directRef       bool
+	guardRef        bool
 	containerIndex  int
 	container       *device.RawNode
 	selector        string // "ref" or "point"
@@ -586,6 +608,9 @@ func scrollDurationForAmount(amount string) int {
 // orthogonal coordinate inside rect and screen without clamping.
 func scrollGeometryAt(rect, screen device.Rect, direction, amount string,
 	orthogonalCoord int) (scrollPoint, scrollPoint, bool) {
+	return scrollGeometryTravel(rect, screen, direction, amount, orthogonalCoord, false)
+}
+func scrollGeometryTravel(rect, screen device.Rect, direction, amount string, orthogonalCoord int, minimum bool) (scrollPoint, scrollPoint, bool) {
 	var start, end scrollPoint
 	if rect.Empty() {
 		return start, end, false
@@ -598,7 +623,7 @@ func scrollGeometryAt(rect, screen device.Rect, direction, amount string,
 	if vertical {
 		safeStart, safeEnd = rect.Top, rect.Bottom
 	}
-	travel, ok := scrollTravelForExtent(safeEnd-safeStart, amount)
+	travel, ok := refTravel(safeEnd-safeStart, amount, minimum)
 	if !ok {
 		return start, end, false
 	}
@@ -802,6 +827,9 @@ func scrollOrthogonalCoords(clipped, shared device.Rect, vertical bool) []int {
 
 func planScrollOnAxes(projection *Projection, wantIndex int, clipped device.Rect,
 	direction, amount, selector, baseMode string) (*scrollPlan, scrollAxesFailure) {
+	return planScrollAxes(projection, wantIndex, clipped, direction, amount, selector, baseMode, nil, nil, false)
+}
+func planScrollAxes(projection *Projection, wantIndex int, clipped device.Rect, direction, amount, selector, baseMode string, f *refEvidence, coords []int, minimum bool) (*scrollPlan, scrollAxesFailure) {
 	vertical, ok := scrollDirectionVertical(direction)
 	if !ok || projection == nil || projection.Capture == nil ||
 		wantIndex < 0 || wantIndex >= len(projection.Capture.Nodes) || clipped.Empty() {
@@ -820,7 +848,9 @@ func planScrollOnAxes(projection *Projection, wantIndex int, clipped device.Rect
 	if shared.Empty() {
 		return nil, scrollAxesFailure{noGeometry: true}
 	}
-	coords := scrollOrthogonalCoords(clipped, shared, vertical)
+	if coords == nil && f == nil {
+		coords = scrollOrthogonalCoords(clipped, shared, vertical)
+	}
 	hadPositiveSpan := false
 	allInsufficientTravel := true
 	var blockingScrollNodes []*protocol.Node
@@ -828,7 +858,10 @@ func planScrollOnAxes(projection *Projection, wantIndex int, clipped device.Rect
 	seenScroll := map[string]struct{}{}
 	seenRef := map[string]struct{}{}
 	for _, coord := range coords {
-		space, spaceOK := scrollSafeSpansAt(projection, wantIndex, clipped, direction, coord)
+		if f != nil && f.view.planningCancelled() {
+			return nil, scrollAxesFailure{reason: staticReasonTrajectoryBlocked}
+		}
+		space, spaceOK := scrollSpansWithFacts(projection, wantIndex, clipped, direction, coord, f)
 		if !spaceOK {
 			allInsufficientTravel = false
 			continue
@@ -853,21 +886,24 @@ func planScrollOnAxes(projection *Projection, wantIndex int, clipped device.Rect
 		}
 		span, hasSpan := space.longestSpan(direction)
 		if !hasSpan || span.length() <= 0 {
-			allInsufficientTravel = false
+			if f == nil {
+				allInsufficientTravel = false
+			}
 			continue
 		}
 		hadPositiveSpan = true
-		if _, enoughTravel := scrollTravelForExtent(span.length(), normalizedAmount); !enoughTravel {
+		if _, enoughTravel := refTravel(span.length(), normalizedAmount, minimum); !enoughTravel {
 			continue
 		}
 		safe := space.safeRect(clipped, span)
-		start, end, geometryOK := scrollGeometryAt(safe, screen, direction, normalizedAmount, coord)
+		start, end, geometryOK := scrollGeometryTravel(safe, screen, direction, normalizedAmount, coord, minimum)
 		if geometryOK && space.provesSegment(start, end, clipped, screen) {
 			mode := baseMode
 			if mode == scrollModeDirect && space.usedCoextensive {
 				mode = scrollModeCoextensive
 			}
 			return &scrollPlan{
+				directRef:       f != nil,
 				containerIndex:  wantIndex,
 				container:       &projection.Capture.Nodes[wantIndex],
 				selector:        selector,
@@ -1002,9 +1038,32 @@ func resolveScrollRefPlan(obs *observationState, view *tapPublicView,
 	}
 	targetActions := tapPublicActions(target)
 	if isScrollContainer(target) {
-		if scrollContainerAxisCompatible(obs, view, target, operation.Direction) {
-			return planScrollContainer(obs, view, operation, target, target, "ref", scrollModeDirect,
-				true, false)
+		facts := refFacts(view, target, true)
+		if facts == nil {
+			return nil, tapHierarchyError()
+		}
+		if facts.denied {
+			if !directAxis(view, target, operation.Direction) {
+				return nil, newScrollUnsupportedError(staticReasonAxisMismatch, tapStaticScopeTarget, target.Ref, "", targetActions, nil)
+			}
+			return nil, newScrollNoSafeTrajectoryError(staticReasonTrajectoryBlocked, target.Ref)
+		}
+		var directErr *protocol.APIError
+		if directAxis(view, target, operation.Direction) {
+			plan, failure := planDirectScroll(projection, facts, operation.Direction, operation.Amount)
+			if plan != nil {
+				return plan, nil
+			}
+			directErr = newScrollNoSafeTrajectoryError(failure.reason, target.Ref)
+			attachStaticBlockingRefs(directErr, failure.blockingRefs)
+			if scrollContainerAxisCompatible(obs, view, target, operation.Direction) {
+				if inner := tryUniqueInnerScrollFallback(obs, view, operation, target, targetRect, false, 0); inner != nil {
+					return inner, nil
+				}
+				entries := collectNoSafeTrajectoryCandidates(obs, view, target, failure.blockingScrollNodes)
+				attachStaticCandidates(directErr, buildFilteredScrollCandidates(obs, view, operation, target, entries))
+				return nil, directErr
+			}
 		}
 		// Step 1: fall back to the nearest axis-compatible parent scroll
 		// container. The first container that proves a safe trajectory wins.
@@ -1020,7 +1079,7 @@ func resolveScrollRefPlan(obs *observationState, view *tapPublicView,
 				continue
 			}
 			plan, planErr := planScrollContainer(obs, view, operation, parent, target, "ref",
-				scrollModeAxisFallback, false, false)
+				scrollModeAxisFallback, false)
 			if planErr == nil {
 				return plan, nil
 			}
@@ -1038,6 +1097,9 @@ func resolveScrollRefPlan(obs *observationState, view *tapPublicView,
 		// Otherwise the mismatch is rejected before any claim.
 		if firstCompatErr != nil {
 			return nil, firstCompatErr
+		}
+		if directErr != nil {
+			return nil, directErr
 		}
 		apiErr := newScrollUnsupportedError(staticReasonAxisMismatch,
 			tapStaticScopeTarget, target.Ref, "", targetActions, nil)
@@ -1093,8 +1155,7 @@ func resolveScrollRefPlan(obs *observationState, view *tapPublicView,
 		if index > 0 && !missingSwipe {
 			mode = scrollModeAxisFallback
 		}
-		plan, planErr := planScrollContainer(obs, view, operation, ancestor, target, "ref", mode,
-			false, true)
+		plan, planErr := planScrollContainer(obs, view, operation, ancestor, target, "ref", mode, true)
 		if planErr == nil {
 			return plan, nil
 		}
@@ -1180,7 +1241,7 @@ func resolveScrollPointPlan(obs *observationState, view *tapPublicView,
 		if scrollContainerAxisCompatible(obs, view, primary, operation.Direction) {
 			compatibleAttempted = true
 			plan, planErr := planScrollContainer(obs, view, operation, primary, primary, "point",
-				scrollModePointInnermost, false, false)
+				scrollModePointInnermost, false)
 			if planErr == nil {
 				return plan, nil
 			}
@@ -1201,7 +1262,7 @@ func resolveScrollPointPlan(obs *observationState, view *tapPublicView,
 				scrollContainerAxisCompatible(obs, view, parent, operation.Direction) {
 				compatibleAttempted = true
 				fallbackPlan, fallbackErr := planScrollContainer(obs, view, operation, parent, primary,
-					"point", scrollModePointFallback, false, false)
+					"point", scrollModePointFallback, false)
 				if fallbackErr == nil {
 					return fallbackPlan, nil
 				}
@@ -1353,7 +1414,7 @@ func resolveScrollPointPlan(obs *observationState, view *tapPublicView,
 
 func planScrollContainer(obs *observationState, view *tapPublicView,
 	operation *protocol.Operation, container, want *protocol.Node, selector, baseMode string,
-	allowInnerFallback, liftedFromAncestor bool) (*scrollPlan, *protocol.APIError) {
+	liftedFromAncestor bool) (*scrollPlan, *protocol.APIError) {
 	projection := obs.Projection
 	screen := projection.Capture.Display.Bounds()
 	index, mapped := projection.Source[container.Ref]
@@ -1377,8 +1438,13 @@ func planScrollContainer(obs *observationState, view *tapPublicView,
 		attachStaticCandidates(apiErr, buildFilteredScrollCandidates(obs, view, operation, want, entries))
 		return nil, apiErr
 	}
-	plan, failure := planScrollOnAxes(projection, index, clipped,
-		operation.Direction, operation.Amount, selector, baseMode)
+	var plan *scrollPlan
+	var failure scrollAxesFailure
+	if selector == "ref" && isScrollContainer(want) {
+		plan, failure = planGuardedDelegate(projection, view, container, index, clipped, operation, baseMode)
+	} else {
+		plan, failure = planScrollOnAxes(projection, index, clipped, operation.Direction, operation.Amount, selector, baseMode)
+	}
 	if plan != nil {
 		return plan, nil
 	}
@@ -1395,12 +1461,6 @@ func planScrollContainer(obs *observationState, view *tapPublicView,
 		entries := collectScrollAncestorAndPageCandidates(obs, view, container)
 		attachStaticCandidates(apiErr, buildFilteredScrollCandidates(obs, view, operation, want, entries))
 		return nil, apiErr
-	}
-	if allowInnerFallback {
-		if innerPlan := tryUniqueInnerScrollFallback(obs, view, operation, container,
-			publicRect, false, 0); innerPlan != nil {
-			return innerPlan, nil
-		}
 	}
 	apiErr := newScrollNoSafeTrajectoryError(failure.reason, container.Ref)
 	entries := collectNoSafeTrajectoryCandidates(obs, view, container, failure.blockingScrollNodes)
@@ -1448,8 +1508,13 @@ func tryUniqueInnerScrollFallback(obs *observationState, view *tapPublicView,
 				continue
 			}
 			rawClipped := projection.Capture.Nodes[index].Bounds.Intersect(screen)
-			if plan, _ := planScrollOnAxes(projection, index, rawClipped,
-				operation.Direction, operation.Amount, "ref", scrollModeInnerFallback); plan != nil {
+			var plan *scrollPlan
+			if isScrollContainer(want) {
+				plan, _ = planGuardedDelegate(projection, view, node, index, rawClipped, operation, scrollModeInnerFallback)
+			} else {
+				plan, _ = planScrollOnAxes(projection, index, rawClipped, operation.Direction, operation.Amount, "ref", scrollModeInnerFallback)
+			}
+			if plan != nil {
 				executable = append(executable, innerCandidate{node: node, rect: descRect, plan: plan})
 			}
 		}
@@ -1847,9 +1912,11 @@ func (e *Engine) revalidateScrollTarget(work *workState, obs *observationState,
 	if err != nil || projection == nil || projection.Tree == nil {
 		return capture, nil, protocol.NewError(503, protocol.CodeHierarchyFailed, "公开树构造失败")
 	}
-	if _, viewErr := buildTapPublicView(projection.Tree, capture, projection.Source); viewErr != nil {
+	view, viewErr := buildTapPublicView(projection.Tree, capture, projection.Source)
+	if viewErr != nil {
 		return capture, nil, viewErr
 	}
+	view.stopped = func() bool { return work.Ctx.Err() != nil }
 	containerPublic := publicNodeByRawIndex(projection, freshIndex)
 	if containerPublic == nil || containerPublic.Role != protocol.RoleScroll ||
 		containerPublic.Role == protocol.RoleRoot || containerPublic.Context ||
@@ -1881,8 +1948,11 @@ func (e *Engine) revalidateScrollTarget(work *workState, obs *observationState,
 	// direction. sameScrollScope already pinned the container geometry, so only
 	// the explicit axis conflict is checked here and nothing is dispatched.
 	if vertical, validDir := scrollDirectionVertical(plan.direction); validDir {
-		if (vertical && containerPublic.Axis == protocol.AxisX) ||
-			(!vertical && containerPublic.Axis == protocol.AxisY) {
+		conflict := (vertical && containerPublic.Axis == protocol.AxisX) || (!vertical && containerPublic.Axis == protocol.AxisY)
+		if plan.directRef {
+			conflict = !directAxis(view, containerPublic, plan.direction)
+		}
+		if conflict {
 			e.logScrollRevalidate(work.OperationID, true, false, false, false,
 				qualityState, targetChangedReasonCapabilityChanged)
 			return capture, nil, targetChangedError(targetChangedReasonCapabilityChanged,
@@ -1904,22 +1974,44 @@ func (e *Engine) revalidateScrollTarget(work *workState, obs *observationState,
 	startProven := false
 	endProven := false
 	proven := false
-	if space, ok := scrollSafeSpansAt(projection, freshIndex, freshClipped,
-		plan.direction, probeCoord); ok {
+	var facts *refEvidence
+	if plan.directRef || plan.guardRef {
+		facts = refFacts(view, containerPublic, true)
+		if facts == nil {
+			if view.planningCancelled() {
+				return capture, nil, stoppedActRevalidation()
+			}
+			return capture, nil, tapHierarchyError()
+		}
+	}
+	if plan.guardRef {
+		facts.background = nil
+	}
+	if space, ok := scrollSpansWithFacts(projection, freshIndex, freshClipped, plan.direction, probeCoord, facts); ok {
 		startProven = space.provesPoint(start, freshClipped, newScreen)
 		endProven = space.provesPoint(end, freshClipped, newScreen)
-		proven = space.provesSegment(start, end, freshClipped, newScreen)
+		proven = space.provesSegment(start, end, freshClipped, newScreen) && facts.supportsPrior(space, start, end, plan.amount)
 	}
 	if !proven {
-		replanned, _ := planScrollOnAxes(projection, freshIndex, freshClipped,
-			plan.direction, plan.amount, plan.selector, plan.mode)
+		var replanned *scrollPlan
+		if plan.guardRef {
+			replanned, _ = planGuardedDelegate(projection, view, containerPublic, freshIndex, freshClipped, &protocol.Operation{Direction: plan.direction, Amount: plan.amount}, plan.mode)
+		} else if facts != nil {
+			replanned, _ = planDirectScroll(projection, facts, plan.direction, plan.amount)
+		} else {
+			replanned, _ = planScrollOnAxes(projection, freshIndex, freshClipped, plan.direction, plan.amount, plan.selector, plan.mode)
+		}
 		if replanned == nil {
+			if view.planningCancelled() {
+				return capture, nil, stoppedActRevalidation()
+			}
 			e.logScrollRevalidate(work.OperationID, true, startProven, endProven, false,
 				qualityState, targetChangedReasonTrajectoryBlocked)
 			return capture, nil, targetChangedError(targetChangedReasonTrajectoryBlocked,
 				"滚动容器在最新界面上无可证明的安全轨迹，本次未派发")
 		}
 		start, end = replanned.start, replanned.end
+		probeCoord = replanned.orthogonalCoord
 		startProven, endProven, proven = true, true, true
 	}
 	e.logScrollRevalidate(work.OperationID, true, startProven, endProven, proven, qualityState, "")

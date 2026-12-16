@@ -8,7 +8,7 @@
 
 | 类别 | 端点 / 章节 | 说明 |
 | --- | --- | --- |
-| **全局规则** | [§1 接入约定](#1-接入约定) · [§2 结果分层与错误](#2-结果分层与错误) | 方法、认证、契约头 `51`、严格 JSON、结果对象与 HTTP 错误映射 |
+| **全局规则** | [§1 接入约定](#1-接入约定) · [§2 结果分层与错误](#2-结果分层与错误) | 方法、认证、契约头 `52`、严格 JSON、结果对象与 HTTP 错误映射 |
 | **会话控制** | [§3 `start`](#3-post-apistart) · [§4 `status`](#4-post-apistatus) · [§12 `keepalive`](#post-apikeepalive) · [§7 `end`](#7-post-apiend) | 会话创建、只读查询、租期显式覆盖与独立撤权收尾 |
 | **观察与等待** | [§5 `observe`](#5-post-apiobserve) · [§5.1 `snap`](#51-post-apisnap) · [§5.2 `watch`](#52-post-apiwatch) · [§14 `wait_for`](#14-post-apiwait_for) · [§12 `inspect`](#post-apiinspect) | 观察树与附图、只读单图、连续分镜采样、服务端条件等待与历史补看 |
 | **交互与系统** | [§6 `act`](#6-post-apiact) · [§12 `app`](#post-apiapp) · [§12 `shell`](#post-apishell) | 界面操作（8 种动作）、应用生命周期（7 种 kind）与受管命令 |
@@ -25,7 +25,7 @@
 | **HTTP 方法** | 全部业务端点只接受 `POST`（除 `GET /health`）；其他方法返回 `405`，错误码 `invalid_request` |
 | **身份认证** | `/api/*` 用 `agent_token`；`/v1/control/*` 用 `control_token`；`Authorization: Bearer <token>` |
 | **身份隔离** | `agent_token` 不能访问 `/v1/control/*`，`control_token` 不能访问 `/api/*`；越权返回 `401 unauthorized` |
-| **共同契约** | `/api/*` 必须带 `X-Mobile-Use-Contract: 51`（精确相等）；缺失或不等返回 `409 contract_mismatch` |
+| **共同契约** | `/api/*` 必须带 `X-Mobile-Use-Contract: 52`（精确相等）；缺失或不等返回 `409 contract_mismatch` |
 | **预分配 `P`** | `/api/*` 可带 `X-Mobile-Use-Operation: P…`；缺省由服务端分配；`status` 不使用该头 |
 | **请求体上限** | 必须为单个 JSON 对象：`start`/`status`/`end`/`wait_for` `16 KiB`；`observe`/`shell`/`sync` `32 KiB`；`snap`/`watch`/`inspect`/`keepalive`/`diagnose`/`app`/`stop` `8 KiB`；`act` `64 KiB`；`notify` `16 KiB` |
 | **响应头** | `Content-Type: application/json; charset=utf-8`，`Cache-Control: no-store` |
@@ -319,6 +319,16 @@ app, shell, wait, watch, act_watch, notification, diagnosis, cleanup, error, rec
 | `right` | `x` | 更靠右的内容 | 容器右部 → 左部 | `page`（默认）：60% / ≥48px / 400ms |
 | `left` | `x` | 更靠左的内容 | 容器左部 → 右部 | `full`：85% / ≥48px / 300ms |
 
+### 显式 ref 的直接执行
+
+仅当 `tap.target.ref` 自带 tap 或 `scroll.container.ref` 指向启用且自带 swipe 的滚动容器时，先在原对象内选择落点或轨迹，再考虑已有委托。候选的 `executable` 对这两类动作按直接指定候选干跑，不依赖换对象。静态与派发前重验采用相同判据。重验在通过身份、显示、能力和范围检查后优先保留原点段，受阻可在同一对象内重选。单纯重选不写 `auto_recovery`。坐标操作、长按、文本聚焦与提交、欠缺动作的节点提升及重锚目标不使用这些扩展。
+
+- **可用区域**取原始、公开与屏内矩形的交集。窗口证据完整且可关联时再与本窗单矩形可触区相交，排除更高层或同层其他窗口可触范围，忽略已知低层窗口。非矩形外窗按包围框保守排除。未知窗口顺序不能证明背景。
+- **直接点击**在选点前扣除明确的外部交互覆盖。目标内部被动多命中时，允许同根外部命中到最近公共祖先之前的整条独占路径均为已知被动节点，要求点击、长按、滚动和可勾选标志明确为假，无可编辑、密码、截断、上下文或异窗冲突。不能仅凭叶节点无动作穿过另一可点击控件。此规则不降低目标身份匹配要求。
+- **直接滚动**遇到公开方向冲突时，类名支持请求轴，或类名无方向且目标不是扁平条带，仍先尝试原容器。扁平条带指正交跨度至少为请求跨度两倍，且请求跨度小于屏幕和最近非同视口滚动祖先对应跨度较大值的 25%。只有布局冲突且无祖先时以屏幕为参照。类名也指向正交轴时保留方向失配处理。
+- **抽屉与背景**按同窗原始兄弟分支、实体侧面板和背景覆盖关系判断。只有目标侧绘制更晚且有面板证据，或顺序未知但符合唯一 DrawerLayout 侧抽屉形态，才豁免背景滚动区域。明确反向顺序不豁免。打开侧抽屉时不能通过露出的背景区域操作被遮挡的主列表。
+- **行程**优先在基础三线上按表中比例居中计算，必要时排除已识别的背景再试。再按遮挡边界对正交方向分带，优先宽带、其次靠近中心、再按坐标升序，新增至多 8 条宽度至少 16px 的带中心线，去重边界超过 128 时仅保留基础线。逐线检查完整闭线段。所有比例方案失败后，扣除边距仍能容纳最小行程时按最小值居中滑动一次，保留原方向与时长。短段不同档位可同距。委托与坐标不使用补线或最小值兜底。安全段都太短返回 `insufficient_travel`，没有可用段或整段无法通过时返回 `trajectory_blocked`。
+
 ### 坐标手势（`double_tap` / `pinch`）
 
 两种坐标手势都以当前 `O` 的 `screen` 原始像素网格定位，只接受本分支成员，未知类型、显式 `null`、空值、负数坐标、`ref` 目标与跨分支成员均返回 `422 invalid_request`。用图取点时，先确认图与观察属于同一显示，再按图的 `screen.width`/`screen.height` 与 JPEG 像素尺寸分别换算两个轴；连拍分镜的格子与编号像素不能直接用于定位。`x`/`y` 达到或超过屏幕对应尺寸返回 `422 invalid_coordinates`。
@@ -345,7 +355,7 @@ app, shell, wait, watch, act_watch, notification, diagnosis, cleanup, error, rec
 | `422 unsupported_node_action` | `tap`/`long_press`/`text(submit)`/`scroll` | 目标有效但自身与关联对象缺能力 | `target_missing_action` / `target_has_other_action` / `not_scrollable` / `ancestor_missing_action` / `ancestor_invalid` / `axis_mismatch` / `no_interactive_ancestor` |
 | `422 ambiguous_point` | 坐标 `tap`/`long_press`/`text`/`scroll`/`double_tap`/`pinch` | 坐标命中、中心归属或最高窗口竞争且无法唯一消歧 | `competing_targets` / `competing_scroll_containers` |
 | `422 no_safe_point` | `tap`/`long_press`/`text(ref)`/`text(submit)` | 具备能力但未能证明安全落点 | `blocked` / `ambiguous` / `owner_mismatch` / `mixed` / `colocated_ambiguous` |
-| `422 no_safe_trajectory` | `scroll`/`pinch` | 滚动容器 3 条轴线或 pinch 两个轴均无足够安全行程 | `trajectory_blocked` / `insufficient_travel` |
+| `422 no_safe_trajectory` | `scroll`/`double_tap`/`pinch` | 滚动容器全部候选轨迹或 pinch 两个轴均无足够安全行程，双击可用范围为空时为 `insufficient_travel` | `trajectory_blocked` / `insufficient_travel` |
 
 坐标手势的其余静态准入码不属于上述 5 码：屏幕外坐标返回 `422 invalid_coordinates`；显示读数缺失返回 `503 display_unavailable`，读数冲突或与 `O.screen` 不符返回 `409 stale_screen`；窗口证据缺失、超过 `64` 项、重复或归属不可关联返回 `503 hierarchy_unavailable`；前台包不可证返回 `409 foreground_unknown`；App 实例未报告 `input_generation` 返回 `503 device_unavailable`。全部静态拒绝保持 `O` 为 ready。
 
@@ -357,19 +367,20 @@ app, shell, wait, watch, act_watch, notification, diagnosis, cleanup, error, rec
 <summary>展开查看：tap/long_press 安全落点与 bubble、scroll 委托与遮罩过滤、text 定向绑定详细规则</summary>
 
 1. **`tap`/`long_press` 直接目标与 `bubble` 规则**：
-   - 目标自身有请求动作时（无论 `bubble`）依次尝试：Pass 1（4 级子树候选中点：原/基础中心 → 承载节点中心 → 中心线最长安全区间 → 3×3 网格，只要求目标子树唯一最深命中）→ Pass 2（2D 残余安全区自由块 ≥`16×16px`、边界去重 ≤128、最多 8 个中心，单命中且无外部交互拥有者覆盖）→ Pass 3（被动多命中：最深命中皆属目标或非阻塞被动载体且无外部拥有者覆盖）。全败后若阻塞边界存在唯一双向同视口（≥85%）、无额外 >25% 阻塞者的点击子容器则自动 `coextensive_child` 双绑定委托（存在额外阻塞者时落点须无外部拥有者覆盖）。
+   - 目标自身有请求动作时（无论 `bubble`）依次尝试：Pass 1（4 级子树候选中点：原/基础中心 → 承载节点中心 → 中心线最长安全区间 → 3×3 网格，要求目标子树唯一最深命中，直接 tap 还扣除外部交互覆盖）→ Pass 2（2D 残余安全区自由块 ≥`16×16px`、边界去重 ≤128、最多 8 个中心，单命中且无外部交互拥有者覆盖）→ Pass 3（被动多命中：最深命中皆属目标或非阻塞被动载体且无外部拥有者覆盖，直接 tap 也可接受上述已知被动外部路径）。全败后若阻塞边界存在唯一双向同视口（≥85%）、无额外 >25% 阻塞者的点击子容器则自动 `coextensive_child` 双绑定委托（存在额外阻塞者时落点须无外部拥有者覆盖）。
    - 目标无 `tap`/`long_press`/`text` 且 `bubble=true` 时，先做视觉锚定祖先提升 `bubble_ancestor`（在 `cClip = rect(C) ∩ scopeA.base` 局部选点，遇竞争交互控件止漂，仅无竞争且 `cClip` 非空时补测 A 整域），失败再做局部共位吸附 `bubble_colocated`（非 C 祖先的公开可点击节点，非 C 后代含中心或重合 ≥50% 且 `<50%` 屏，C 后代双向同视口或重合 ≥50% 且 `<50%` 屏；先局部后整域，折叠同视口祖先-后代后按 `containsCenter && inChild` 子集最内层归约）。
    - 目标本身可交互但缺本次动作且 `bubble=true` 时仅向下委托唯一同视口子容器，绝不向祖先冒泡；`bubble=false` 禁用 `bubble_ancestor`、`bubble_colocated` 与异动作向下委托（自身有动作仍可 `coextensive_child`）。
 2. **`scroll` 容器选择、3 轴线与前景遮罩过滤**：
-   - 轴向兼容性：公开 `axis` 显式支持请求轴即兼容（豁免扁平判据）；显式冲突不兼容；`axis` 未知时处于非同视口外层滚动祖先内且为极端扁平条带（正交边 ≥2× 请求边且请求轴跨度 <25% 参照跨度）判不兼容。
-   - `container.ref` 四路：① 有效且兼容 → 直接规划（3 轴全败可退唯一非同视口内层兜底）；② 有效但轴不兼容 → 先沿父链向兼容祖先规划，均败后再试唯一严格内层兼容滚动容器（同视口/非同视口均可，经 `want=nil` 遮罩过滤并折叠唯一）；③ `role=scroll` 缺 `swipe` → 向上兼容祖先提升（仅最近祖先禁用/无几何停在 `ancestor_invalid`）；④ 非滚动节点 → 优先沿链向上找兼容祖先（最近祖先缺 `swipe` 继续提升），仅当“无滚动祖先或有效祖先均仅因轴失配被跳过且无兼容祖先进入规划”且无 `ancestor_invalid` 时，下探覆盖主体 ≥50% 的唯一兼容内层容器。
+   - 轴向兼容性：公开 `axis` 显式支持请求轴即兼容（豁免扁平判据）；显式冲突按不兼容处理，直接 ref 的布局冲突按上节例外处理；`axis` 未知时处于非同视口外层滚动祖先内且为极端扁平条带（正交边 ≥2× 请求边且请求轴跨度 <25% 参照跨度）判不兼容。
+   - `container.ref` 四路：① 有效且兼容 → 直接规划（原目标全部轨迹失败可退唯一非同视口内层兜底）；② 有效但轴不兼容 → 先沿父链向兼容祖先规划，均败后再试唯一严格内层兼容滚动容器（同视口/非同视口均可，经 `want=nil` 遮罩过滤并折叠唯一）；③ `role=scroll` 缺 `swipe` → 向上兼容祖先提升（仅最近祖先禁用/无几何停在 `ancestor_invalid`）；④ 非滚动节点 → 优先沿链向上找兼容祖先（最近祖先缺 `swipe` 继续提升），仅当“无滚动祖先或有效祖先均仅因轴失配被跳过且无兼容祖先进入规划”且无 `ancestor_invalid` 时，下探覆盖主体 ≥50% 的唯一兼容内层容器。
+   - 公开轴冲突但允许原目标先试时，若直接规划失败且无整体遮挡，按轴失配顺序先试兼容祖先，再试允许同视口的唯一兼容内层。均失败时优先返回首个兼容祖先的规划错误，其次返回原目标轨迹错误。整体遮挡禁止换对象。
    - 坐标 `container={x,y}` 归约至最内层集合 `I`：`len(I)==1` 不兼容/受阻时沿命中祖先回退；`len(I)>=2` 按轴向兼容且可执行唯一消歧，否则 `ambiguous_point`。不触发内层委托。
    - 3 轴线扣除：`50% → 25% → 75%` 探测正交坐标，计算 `margin=max(24, extent/10)`、`usable=extent-2*margin`、`travel=usable*percent/100`，豁免自身、`raw` 外层祖先及双向同视口（≥85%）后代滚动栈，扣除其他滚动作用域后在最长可证安全区间居中对称展开轨迹。
-   - 静态候选与两类内层委托在去重干跑前按前景过滤：剔除异顶层窗口、点击遮罩叶（不含自身含有效文案/动作的后代）及同窗口后序实体浮层面板覆盖 ≥50% 面积或阻断全部 3 轴线的候选（全部剔除时省略 `candidates`，绝不回退背景页）；保留项按公共祖先深度降序与 `executable=true` 优先截取前 4 项。
+   - 静态候选与两类内层委托在去重干跑前按前景过滤：剔除异顶层窗口、点击遮罩叶（不含自身含有效文案/动作的后代）及同窗口后序实体浮层面板覆盖 ≥50% 面积或阻断可用轨迹的候选（全部剔除时省略 `candidates`，绝不回退背景页）；保留项按公共祖先深度降序与 `executable=true` 优先截取前 4 项。
 3. **`text(ref)` 定向绑定、聚焦与 `submit_ref` 校验**：
    - 直接合法输入框：`role=input`、`actions` 含 `text`、未禁用、`protected=false` 与正面积几何（不要求 `tap`；`protected != false` 仅适用于此类，直接报 `target_protected` 无候选；`role=input` 缺 `text` 报 `target_not_editable`）。
    - 非 `RoleInput` 三步硬停定向绑定：包装壳向下（`<50%` 屏、后代 `RoleInput` 计数：≥2 拒、=1 仅试它、=0 继续）→ 占位子向上（非交互目标检查最近交互祖先，不合格或聚焦失败硬停；≥50% 屏跳过上步后仍走本步）→ 外部共位吸附（非交互、`<50%` 屏、无交互祖先，统计全树非 `context`/非祖先/非后代满足共位与反底板守卫的 `RoleInput`，严格唯一后校验合法与聚焦）。直接输入框无落点报 `422 no_safe_point`（带 `blocking_refs`），定向绑定聚焦失败回落 `target_not_editable`。
-   - `submit_ref="n..."` 认领前按完整 `tap` 规划器校验（豁免写前 `enabled=false`，写后重验启用与落点）。
+   - `submit_ref="n..."` 认领前按不含直接 ref 被动扩展的 `tap` 规划器校验（豁免写前 `enabled=false`，写后重验启用与落点）。
 4. **坐标命中归约**：`tap`/`long_press`/`text` 坐标最深命中集合 `len(S)>64` 直接报 `ambiguous_point`；否则归约至最近 touch-interactive 拥有者集合 `U`（`len(U)<=1` 直接通过，`>=2` 时过滤具备请求动作并作最内层归约，须恰 1 个才 `point_disambiguated` 通过）。raw `swipe` 永不报 `ambiguous_point`（`>64` 降级前台校验）。
 
 </details>
@@ -474,7 +485,7 @@ app, shell, wait, watch, act_watch, notification, diagnosis, cleanup, error, rec
 ## 8. `POST /v1/control/sync`
 
 控制 App 每秒心跳同步接口，完整请求/响应示例及规则见 **[控制端协议 §2](control-protocol.md#2-心跳控制同步)**。核心要点：
-- 必填（App 必发）：`contract_version`（必须 `"51"`）、`app_instance_id`、`selected_mode`、`mode_generation`、`input_generation`；App 应发 `app_version`/`mode_ready`/`stop_ready`/`notifications_enabled`/`background_running`，可选 `power_interactive`/`keyguard_locked`/`primary_display`/`display`/`display_lost`/`command_results`/`stop_pending`/`message_acks`/`utc_offset_minutes`（空闲校准，见控制端协议）。`input_generation` 为 App 本地输入授权代次 UUID，服务按 App 实例保存并在工作接纳时冻结；显式 `null`/空串或非 UUID 拒绝该拍，省略时该实例的坐标手势不可用（`503 device_unavailable`）。
+- 必填（App 必发）：`contract_version`（必须 `"52"`）、`app_instance_id`、`selected_mode`、`mode_generation`、`input_generation`；App 应发 `app_version`/`mode_ready`/`stop_ready`/`notifications_enabled`/`background_running`，可选 `power_interactive`/`keyguard_locked`/`primary_display`/`display`/`display_lost`/`command_results`/`stop_pending`/`message_acks`/`utc_offset_minutes`（空闲校准，见控制端协议）。`input_generation` 为 App 本地输入授权代次 UUID，服务按 App 实例保存并在工作接纳时冻结；显式 `null`/空串或非 UUID 拒绝该拍，省略时该实例的坐标手势不可用（`503 device_unavailable`）。
 - 响应返回 `contract_version`、`service_instance_id`、`control`（单调 `revision`、`availability`、`session`、`work`、`last_work`、`cleanup`）、`commands`（每拍 ≤1 条显示命令）、`messages`（每拍 ≤8 条 / 32 KiB 正文）与条件性 `stop` 确认。
 
 ---
@@ -490,7 +501,7 @@ app, shell, wait, watch, act_watch, notification, diagnosis, cleanup, error, rec
 无认证探活端点，仅表明进程可应答（不代表设备就绪或准入开放）：
 
 ```json
-{"status":"ok","contract_version":"51","service_instance_id":"…","release_version":"0.68.0"}
+{"status":"ok","contract_version":"52","service_instance_id":"…","release_version":"0.69.0"}
 ```
 
 ---

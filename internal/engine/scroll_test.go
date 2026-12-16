@@ -383,7 +383,7 @@ func TestScrollTooSmallContainerRejectedBeforeClaim(t *testing.T) {
 	h := newHarness(t)
 	specs := []rawNodeSpec{
 		{Parent: -1, Bounds: screenRect(), Class: "android.widget.FrameLayout"},
-		{Parent: 0, Bounds: device.Rect{Left: 0, Top: 100, Right: 1080, Bottom: 200},
+		{Parent: 0, Bounds: device.Rect{Left: 0, Top: 100, Right: 1080, Bottom: 195},
 			Class: "android.widget.ScrollView", Scrollable: true},
 		{Parent: 1, Bounds: device.Rect{Left: 0, Top: 110, Right: 1080, Bottom: 190},
 			Class: "android.widget.TextView", Text: "alpha"},
@@ -658,8 +658,7 @@ func scrollSpanLengthPage(length int) []rawNodeSpec {
 }
 
 // TestScrollSafeSpanTravelThresholds covers both sides of the fixed 48px travel
-// minimum relative to the selected span, not the container: 127/128px for page
-// and 207/208px for half.
+// minimum and the transition back to proportional travel at 128/208px.
 func TestScrollSafeSpanTravelThresholds(t *testing.T) {
 	cases := []struct {
 		length     int
@@ -667,15 +666,17 @@ func TestScrollSafeSpanTravelThresholds(t *testing.T) {
 		ok         bool
 		start, end int
 	}{
-		// extent 127: margin 24, usable 79, page 47, half 23 - both too short.
-		{length: 127, amount: protocol.ScrollAmountPage, ok: false},
-		{length: 127, amount: protocol.ScrollAmountHalf, ok: false},
+		{length: 95, amount: protocol.ScrollAmountPage, ok: false},
+		{length: 96, amount: protocol.ScrollAmountHalf, ok: true, start: 72, end: 24},
+		// Short direct segments retain the requested duration and travel 48px.
+		{length: 127, amount: protocol.ScrollAmountPage, ok: true, start: 87, end: 39},
+		{length: 127, amount: protocol.ScrollAmountHalf, ok: true, start: 87, end: 39},
 		// extent 128: usable 80, page 48 (the exact minimum), half 24.
 		{length: 128, amount: protocol.ScrollAmountPage, ok: true, start: 88, end: 40},
-		{length: 128, amount: protocol.ScrollAmountHalf, ok: false},
+		{length: 128, amount: protocol.ScrollAmountHalf, ok: true, start: 88, end: 40},
 		// extent 207: usable 159, page 95, half 47.
 		{length: 207, amount: protocol.ScrollAmountPage, ok: true, start: 151, end: 56},
-		{length: 207, amount: protocol.ScrollAmountHalf, ok: false},
+		{length: 207, amount: protocol.ScrollAmountHalf, ok: true, start: 127, end: 79},
 		// extent 208: usable 160, page 96, half 48.
 		{length: 208, amount: protocol.ScrollAmountPage, ok: true, start: 152, end: 56},
 		{length: 208, amount: protocol.ScrollAmountHalf, ok: true, start: 128, end: 80},
@@ -1111,7 +1112,7 @@ func TestScrollRevalidateLogSeparatesSegment(t *testing.T) {
 	fresh := scrollPageSpecs(screenRect(), device.Rect{Top: 1000})
 	for _, blocked := range []device.Rect{
 		{Right: 1080, Top: 0, Bottom: 580},
-		{Right: 1080, Top: 680, Bottom: 1720},
+		{Right: 1080, Top: 670, Bottom: 1730},
 		{Right: 1080, Top: 1820, Bottom: 2400},
 	} {
 		fresh = append(fresh, rawNodeSpec{

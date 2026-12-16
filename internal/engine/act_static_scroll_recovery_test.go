@@ -106,7 +106,7 @@ func TestStaticScrollIssue52RefusesMultipleOrOccludedLists(t *testing.T) {
 	}
 }
 
-func TestStaticScrollSameAxisFailureExcludesCoextensiveInner(t *testing.T) {
+func TestStaticScrollSameAxisExtraLineKeepsOuter(t *testing.T) {
 	outerRect := scrollOverlayTestRect(0, 200, 1080, 2200)
 	innerRect := scrollOverlayTestRect(50, 200, 1080, 2200)
 	specs := []rawNodeSpec{
@@ -136,9 +136,16 @@ func TestStaticScrollSameAxisFailureExcludesCoextensiveInner(t *testing.T) {
 	if !isCoextensiveRect(outerRect, innerRect) || !tryPlanScrollBase(obs, view, inner, protocol.ScrollDirectionDown, protocol.ScrollAmountPage) {
 		t.Fatal("fixture must have one independently executable coextensive inner scope")
 	}
-	details := scrollOverlayReject(t, h, start.Observation.ID, &protocol.Target{UseRef: true, Ref: outer.Ref},
-		protocol.ScrollDirectionDown, protocol.ScrollAmountPage, protocol.CodeNoSafeTrajectory, staticReasonTrajectoryBlocked)
-	proposalRequireDetailString(t, details, "scope_ref", outer.Ref)
+	op := staticScrollOperation(outer.Ref, protocol.ScrollDirectionDown)
+	plan, err := resolveScrollPlan(obs, &op)
+	if err != nil || plan == nil || !plan.directRef || plan.containerIndex != obs.Projection.Source[outer.Ref] {
+		t.Fatalf("expected extra line on original container: %+v %v", plan, err)
+	}
+	for _, x := range []int{270, 540, 810} {
+		if plan.start.X >= x-3 && plan.start.X < x+3 {
+			t.Fatal("segment crosses sibling")
+		}
+	}
 }
 
 func TestScrollNonScrollableRecyclerProjectionRespectsDisabledBoundary(t *testing.T) {

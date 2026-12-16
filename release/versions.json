@@ -1,6 +1,6 @@
 {
-  "release_version": "0.68.0",
-  "contract_version": 51,
-  "android_version_code": 71,
-  "source_commit": "ce3edc9"
+  "release_version": "0.69.0",
+  "contract_version": 52,
+  "android_version_code": 72,
+  "source_commit": "9412c0b"
 }

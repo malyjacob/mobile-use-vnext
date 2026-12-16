@@ -40,7 +40,7 @@ adb forward tcp:18881 tcp:18880
 adb forward tcp:18883 tcp:18882
 ```
 
-- **认证头**：两个入口均使用 `Authorization: Bearer <接入密钥>`；裸 HTTP 工具请求还必须携带 `X-Mobile-Use-Contract: 51`。
+- **认证头**：两个入口均使用 `Authorization: Bearer <接入密钥>`；裸 HTTP 工具请求还必须携带 `X-Mobile-Use-Contract: 52`。
 - **密钥轮换**：轮换后旧密钥立即失效，须从控制 App 复制新密钥并重新配置所有调用方，详见 [手机侧运维](phone-operations.md#6-凭据与轮换)。
 - **回环隔离**：服务仅监听 `127.0.0.1`，请保持宿主配置私有，不要将端口或凭据暴露到局域网或公网。
 
@@ -85,9 +85,11 @@ MCP 服务在 `server/discover` 与兼容 `initialize` 响应中发布同一份�
   - `scroll` 分支包含 `container`/`direction`/`amount`（闭合四档 `step`/`half`/`page`/`full`，省略为 `page`，不接受 `duration_ms`，注入时长由服务端按档位固定）；`swipe` 分支包含可选 `duration_ms`。
   - `text` 分支包含 `auto_submit`（默认 `true`）与 `submit_ref`（默认 `"enter_key"`，或满足 `^n[1-9][0-9]*$` 且 ≤64 字符的公开节点编号）。
   - `double_tap` 只接受 `target:{x,y}`；`pinch` 接受 `target:{x,y}`、`direction`（`expand`/`contract`）与可选 `amount`（`small`/`normal`，默认 `normal`）。坐标按 `O.screen` 像素解释；发布 Schema 条件约束 `target`/`direction`/`amount`（`ref` 目标与 `double_tap` 的 `direction`/`amount` 不通过 Schema），`bubble`、`duration_ms` 与其他分支成员由运行期严格解码拒绝。
+[显式 ref 的直接执行](interface.md#显式-ref-的直接执行)优先在自带动作的原对象内重选。直接 tap 排除交互遮挡并允许已知被动文字重叠。直接 scroll 对布局推断的方向冲突结合类名和条带形态判断，三条基础线失败后可补至多八条线，比例行程不足时在可用跨度内按原档最小行程执行。坐标与委托不使用该扩展。
+
 - **`scroll` 容器解析与内层自动委托**：
   - 仅用于 `container.ref` 路径，坐标 `container={x,y}` 不触发。
-  - `container.ref` 为有效 `role=scroll` 但轴向不兼容时，先沿公开父链回退兼容外层滚动祖先，全部试败后才允许唯一轴向兼容的严格内层子滚动容器接管（不要求双向 ≥85% 同视口或面积占比门槛）；均无解时返回兼容祖先的首个规划错误或 `422 unsupported_node_action`（`reason=axis_mismatch`）。同轴 3 轴轨迹失败时的内层兜底仍不接受同视口子容器。
+  - `container.ref` 为有效 `role=scroll` 但轴向不兼容时，先沿公开父链回退兼容外层滚动祖先，全部试败后才允许唯一轴向兼容的严格内层子滚动容器接管（不要求双向 ≥85% 同视口或面积占比门槛）；均无解时返回兼容祖先的首个规划错误或 `422 unsupported_node_action`（`reason=axis_mismatch`）。同轴原目标轨迹均失败时的内层兜底仍不接受同视口子容器。
   - 非滚动包装壳仅在“没有滚动祖先，或至少一个有几何的有效滚动祖先仅因轴向失配被跳过且无兼容祖先进入规划”且无首层 `ancestor_invalid` 时，下探覆盖主体（≥50%）的唯一内层滚动容器；缺 `swipe` 的未禁用 `role=scroll` 节点（含非滚动目标的最近滚动祖先）向兼容祖先提升（`ancestor_invalid` 首层停步只适用于该提升路径）。两类内层委托在筛选阶段均经遮罩/浮层过滤；无兼容祖先进入规划时按原入口返回 `not_scrollable` / `target_missing_action` / `ancestor_missing_action` 等 `422`。
 - **多基线池**：保存 1 条当前基线（跨度 1–12）与至多 4 条备用 full（跨度 1–10），均要求采集龄 `< 180s`；备用 full 选回后从下一次发布起成为当前基线。不能按修订数提前淘汰仍可能被引用的 full。
 - 完整判据与树编码见 [接口契约](interface.md) 与 [MCP 入口](mcp.md)。
@@ -159,7 +161,7 @@ MCP 适配器提供三种结果表示模式，三者承载**完全相同的事�
 
 ```text
 Authorization: Bearer <接入密钥>
-X-Mobile-Use-Contract: 51
+X-Mobile-Use-Contract: 52
 Content-Type: application/json; charset=utf-8
 ```
 
@@ -167,7 +169,7 @@ Content-Type: application/json; charset=utf-8
 $accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
     Authorization           = "Bearer $accessToken"
-    'X-Mobile-Use-Contract' = '51'
+    'X-Mobile-Use-Contract' = '52'
 }
 Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
   -Headers $headers -ContentType 'application/json' -Body '{}'
@@ -231,7 +233,7 @@ Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
    - 直接目标走固定 4 级（只看目标子树内单命中）→ 2D 残余安全区（自由块 ≥`16×16px`，须无外部交互拥有者覆盖）→ 被动多命中三段定位，全败后可委托唯一同视口子容器（允许 ≤25% 面积小角标）。
    - 目标自身无 `tap`/`long_press`/`text` 且 `bubble=true` 时，先在视觉区尝试最近交互祖先提升（遇竞争控件止漂），不可行再吸附唯一局部共位控件 `bubble_colocated`（优先内层共位）；目标可交互但缺本次动作且 `bubble=true` 时只向下委托唯一同视口子容器、绝不向祖先冒泡。坐标目标不传 `bubble`。
 2. **`scroll` 容器解析与遮罩过滤**：
-   - `container.ref` 支持同视口滚动栈直传；轴向不兼容时先沿父链回退兼容外层滚动祖先，均败后尝试唯一轴向兼容内层滚动容器（同视口/非同视口均可，无面积门槛），均无解则返回首个兼容祖先规划错误或 `422 axis_mismatch`；同轴 3 轴轨迹失败时的内层兜底仍不接受同视口子容器。
+   - `container.ref` 支持同视口滚动栈直传；轴向不兼容时先沿父链回退兼容外层滚动祖先，均败后尝试唯一轴向兼容内层滚动容器（同视口/非同视口均可，无面积门槛），均无解则返回首个兼容祖先规划错误或 `422 unsupported_node_action`（`reason=axis_mismatch`）；同轴原目标轨迹均失败时的内层兜底仍不接受同视口子容器。
    - 非滚动包装壳仅在“无滚动祖先，或至少一个有几何的有效滚动祖先仅因轴向失配被跳过且无兼容祖先进入规划”且无首层 `ancestor_invalid` 时，下探覆盖主体（≥50%）的唯一内层滚动容器；缺 `swipe` 的未禁用 `role=scroll` 向兼容祖先提升（`ancestor_invalid` 首层停步只适用该路径）。
    - 坐标 `container={x,y}` 取最内层，不可行时沿命中祖先回退或唯一消歧，不触发内层委托。
    - `scroll` 静态 `candidates` 与两类内层委托在筛选阶段剔除不同顶层窗口、点击遮罩叶或同窗口后序实体浮层面板遮挡的容器；全部被剔除时省略 `candidates`，绝不回退被遮挡背景页。
@@ -395,7 +397,7 @@ $act.act_watch.capture_to_observation_ms       # 采样结束到最终树确定
 $accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
     Authorization           = "Bearer $accessToken"
-    'X-Mobile-Use-Contract' = '51'
+    'X-Mobile-Use-Contract' = '52'
 }
 $start = Invoke-RestMethod http://127.0.0.1:18881/api/start -Method Post `
   -Headers $headers -ContentType 'application/json' -Body '{}'

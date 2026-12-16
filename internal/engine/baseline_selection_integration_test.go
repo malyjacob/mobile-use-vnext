@@ -343,7 +343,6 @@ func TestBaselineSelectionFallsBackWhenShortestHasNoRetentionPlan(t *testing.T) 
 		boundsB[index].Right += 120
 	}
 	stepB := baselineSelectionStep(labelsB, boundsB)
-	stepTarget := baselineSelectionStep(targetLabels, targetBounds)
 
 	h.device.scriptCaptures(stepA)
 	start := h.startSession()
@@ -388,7 +387,11 @@ func TestBaselineSelectionFallsBackWhenShortestHasNoRetentionPlan(t *testing.T) 
 	}
 	h.engine.cfg.MaxRetainedSnapshotCostBytes = limit
 
-	h.device.scriptCaptures(stepTarget)
+	// The budget is byte-exact and includes CapturedAt. A second time.Now
+	// can have more fractional digits in JSON than the priced capture.
+	h.device.scriptCaptures(func(_ *fakeDevice, display device.Display) (device.Capture, error) {
+		return targetCapture, nil
+	})
 	published := baselineObserve(t, h, "PselectionRetentionTarget", baseB.ID)
 	requireBaselineDelta(t, published, 3, baseB.ID)
 

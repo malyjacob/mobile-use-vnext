@@ -125,8 +125,11 @@ type RawNode struct {
 	HasScreenBounds bool
 	// WindowID is the source window of the node. HasWindowID is false when the
 	// dump did not name one.
-	WindowID    int
-	HasWindowID bool
+	// Drawing order is comparable only between raw siblings of one window.
+	DrawingOrder    int
+	HasDrawingOrder bool
+	WindowID        int
+	HasWindowID     bool
 	// Truncated marks a source node whose children were cut by the dump depth
 	// budget. EvidenceInvalid marks an explicit window id or a bounds value
 	// that could not be trusted. Gesture evidence is incomplete for either.

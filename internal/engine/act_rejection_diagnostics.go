@@ -128,6 +128,9 @@ func matchedTapRejectionDiagnostics(obs *observationState, view *tapPublicView, 
 	if apiErr != nil {
 		return entries, nil
 	}
+	if tap != nil && tap.directRef {
+		bindDirectTap(scope, view)
+	}
 	points := tapStaticCandidatePoints(scope, input.targetRaw)
 	if tap != nil && scope.base.Contains(tap.x, tap.y) {
 		points = append(points, tapStaticPoint{x: tap.x, y: tap.y})
@@ -156,8 +159,12 @@ func rejectedScrollBlockingRefs(obs *observationState, view *tapPublicView, targ
 		return nil
 	}
 	clipped := view.capture.Nodes[info.rawIndex].Bounds.Intersect(view.capture.Display.Bounds())
-	_, failure := planScrollOnAxes(obs.Projection, info.rawIndex, clipped,
-		plan.direction, plan.amount, plan.selector, plan.mode)
+	var failure scrollAxesFailure
+	if plan.directRef {
+		_, failure = planDirectScroll(obs.Projection, refFacts(view, target, true), plan.direction, plan.amount)
+	} else {
+		_, failure = planScrollOnAxes(obs.Projection, info.rawIndex, clipped, plan.direction, plan.amount, plan.selector, plan.mode)
+	}
 	refs := failure.blockingRefs
 	for _, node := range failure.blockingScrollNodes {
 		refs = append(refs, node.Ref)
@@ -240,7 +247,7 @@ func collectRectRejectionCandidates(obs *observationState, view *tapPublicView,
 		}
 		relation := candidateRelationCompeting
 		if isScroll {
-			if !isScrollContainer(node) || !scrollContainerAxisCompatible(obs, view, node, operation.Direction) {
+			if !isScrollContainer(node) || !directAxis(view, node, operation.Direction) {
 				continue
 			}
 			relation = candidateRelationPageScroll

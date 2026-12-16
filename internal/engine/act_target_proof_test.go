@@ -391,44 +391,61 @@ func TestTier4RejectsMovedTargetBeyondCoverage(t *testing.T) {
 	proposalRequireNoDispatch(t, h)
 }
 
-// TestTier4RejectsExternalOverlayOnLandingPoint proves that Tier 4 keeps the
-// whole-tree external-owner gate: a sibling overlay covering the target center
-// blocks the frame even though the target itself was proven.
 func TestTier4RejectsExternalOverlayOnLandingPoint(t *testing.T) {
-	display := targetProofDisplay()
-	original := targetProofPanelPage(display, "old_panel",
-		proposalClickableNode(2, 1, 2, display,
-			device.Rect{Left: 200, Top: 400, Right: 800, Bottom: 600},
-			"android.widget.Button", "Continue"))
-	root := revalRoot(display.ID, 1)
-	panel := proposalNode(1, 0, 1, display,
-		device.Rect{Left: 50, Top: 200, Right: 1030, Bottom: 1000},
-		"android.widget.FrameLayout", "")
-	panel.ResourceID = "new_panel"
-	panel.Children = []int{2, 3}
-	button := proposalClickableNode(2, 1, 2, display,
-		device.Rect{Left: 200, Top: 400, Right: 800, Bottom: 600},
-		"android.widget.Button", "Continue")
-	overlay := proposalClickableNode(3, 1, 2, display,
-		device.Rect{Left: 400, Top: 400, Right: 600, Bottom: 600},
-		"android.widget.FrameLayout", "ad-overlay")
-	fresh := revalCapture(display, root, panel, button, overlay)
+	for _, full := range []bool{false, true} {
+		name := "partial"
+		if full {
+			name = "full"
+		}
+		t.Run(name, func(t *testing.T) {
+			display := targetProofDisplay()
+			original := targetProofPanelPage(display, "old_panel",
+				proposalClickableNode(2, 1, 2, display,
+					device.Rect{Left: 200, Top: 400, Right: 800, Bottom: 600},
+					"android.widget.Button", "Continue"))
+			root := revalRoot(display.ID, 1)
+			panel := proposalNode(1, 0, 1, display,
+				device.Rect{Left: 50, Top: 200, Right: 1030, Bottom: 1000},
+				"android.widget.FrameLayout", "")
+			panel.ResourceID = "new_panel"
+			panel.Children = []int{2, 3}
+			button := proposalClickableNode(2, 1, 2, display,
+				device.Rect{Left: 200, Top: 400, Right: 800, Bottom: 600},
+				"android.widget.Button", "Continue")
+			overlay := proposalClickableNode(3, 1, 2, display,
+				device.Rect{Left: 400, Top: 400, Right: 600, Bottom: 600},
+				"android.widget.FrameLayout", "ad-overlay")
+			if full {
+				overlay.Bounds = button.Bounds
+				overlay.RawBounds = button.RawBounds
+			}
+			fresh := revalCapture(display, root, panel, button, overlay)
 
-	h := newHarness(t)
-	h.device.scriptCaptures(proposalCaptureStep(func(device.Display) device.Capture {
-		return original
-	}))
-	start := h.startSession()
-	target := proposalFindLabel(t, currentTree(t, h.engine).Root, "Continue")
-	h.device.scriptCaptures(proposalCaptureStep(func(device.Display) device.Capture {
-		return fresh
-	}))
+			h := newHarness(t)
+			h.device.scriptCaptures(proposalCaptureStep(func(device.Display) device.Capture {
+				return original
+			}))
+			start := h.startSession()
+			target := proposalFindLabel(t, currentTree(t, h.engine).Root, "Continue")
+			h.device.scriptCaptures(proposalCaptureStep(func(device.Display) device.Capture {
+				return fresh
+			}))
 
-	result := h.actP(t, "", start.Observation.ID, protocol.Operation{
-		Type: "tap", Target: &protocol.Target{UseRef: true, Ref: target.Ref},
-	})
-	proposalRequireTargetChanged(t, result, "scope_blocked")
-	proposalRequireNoDispatch(t, h)
+			result := h.actP(t, "", start.Observation.ID, protocol.Operation{
+				Type: "tap", Target: &protocol.Target{UseRef: true, Ref: target.Ref},
+			})
+			if !full {
+				proposalRequireExecuted(t, result)
+				taps := h.device.taps
+				if len(taps) != 1 || !button.Bounds.Contains(taps[0][0], taps[0][1]) || overlay.Bounds.Contains(taps[0][0], taps[0][1]) {
+					t.Fatalf("expected one unobscured button tap: %v", taps)
+				}
+				return
+			}
+			proposalRequireTargetChanged(t, result, "scope_blocked")
+			proposalRequireNoDispatch(t, h)
+		})
+	}
 }
 
 // ---------------------------------------------------- coordinate and swipe

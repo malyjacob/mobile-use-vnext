@@ -100,7 +100,7 @@ func TestActRevalidateLowTierPassiveNeedsGuidanceProof(t *testing.T) {
 	}
 }
 
-func TestActRevalidatePassiveRejectsSameDepthExternalPeer(t *testing.T) {
+func TestActRevalidatePassiveClassifiesSameDepthExternalPeer(t *testing.T) {
 	for _, tc := range []struct {
 		name                 string
 		colocated, clickable bool
@@ -124,7 +124,7 @@ func TestActRevalidatePassiveRejectsSameDepthExternalPeer(t *testing.T) {
 				actRebindTestAppend(&capture, wrapperIndex, peer)
 				return capture
 			})
-			checkLowTierPassiveRevalidation(t, tc.colocated, fresh, true)
+			checkLowTierPassiveRevalidation(t, tc.colocated, fresh, tc.clickable || tc.colocated)
 		})
 	}
 }

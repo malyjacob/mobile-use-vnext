@@ -358,6 +358,9 @@ func (b *hierarchyBuilder) convert(element *xmlElement, parent, windowID int,
 	node.Description, node.DescSet = element.attrs["content-desc"]
 	node.ResourceID, node.ResourceSet = element.attrs["resource-id"]
 	node.ClassName = element.attrs["class"]
+	if order, err := strconv.ParseUint(element.attrs["drawing-order"], 10, 31); err == nil {
+		node.DrawingOrder, node.HasDrawingOrder = int(order), true
+	}
 	node.Package = element.attrs["package"]
 
 	applyFlag(&node.HasEnabled, &node.Enabled, element.attrs, "enabled")

@@ -101,6 +101,12 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 	e.mu.Lock()
 	staticErr := e.staticActCheckLocked(agent, req.Reference, &operation, time.Now())
 	staticObs := e.observations[req.Reference]
+	var local observationState
+	directRequest := operation.Type == "tap" && operation.Target != nil && operation.Target.UseRef ||
+		operation.Type == "scroll" && operation.Container != nil && operation.Container.UseRef
+	if staticErr == nil && directRequest {
+		local = *staticObs
+	}
 	e.mu.Unlock()
 	var point *pointCheck
 	var scroll *scrollPlan
@@ -112,7 +118,15 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 		case gestureKindDoubleTap, gestureKindPinch:
 			gesture, staticErr = planStaticGesture(staticObs, &operation)
 		default:
-			point, scroll, tap, submit, staticErr = staticActContentCheckWithTap(staticObs, &operation)
+			planningObs := staticObs
+			if directRequest {
+				local.planningStopped = func() bool { return ctx != nil && ctx.Err() != nil }
+				planningObs = &local
+			}
+			point, scroll, tap, submit, staticErr = staticActContentCheckWithTap(planningObs, &operation)
+			if directRequest && local.planningStopped() {
+				staticErr = stoppedActRevalidation()
+			}
 		}
 	}
 	if staticErr != nil {
@@ -1405,6 +1419,14 @@ func (e *Engine) revalidateCoextensiveChildFrame(ctx context.Context,
 		}
 		return nil, tapTargetChangedReason(targetChangedReasonScopeBlocked)
 	}
+	if plan.directRef {
+		view.stopped = stop
+		if !bindDirectTap(parentScope, view) {
+			return nil, tapTargetChangedReason(targetChangedReasonScopeBlocked)
+		}
+		delegateScope.base = delegateScope.base.Intersect(parentScope.base)
+		delegateScope.blocked = append(delegateScope.blocked, parentScope.facts.masks...)
+	}
 	frame, apiErr := e.resolveDirectTapScopeFrame(ctx, revoked, obs, fresh, topology, view,
 		plan, matchDelegate, freshDelegate, delegateIndex, delegateInput,
 		delegateScope, opts)
@@ -1776,6 +1798,16 @@ func (e *Engine) resolveDirectTapScopeFrame(ctx context.Context,
 		return ctx == nil || ctx.Err() != nil || (revoked != nil && revoked())
 	}
 	targetRaw := match.raw
+	if plan.directRef && plan.delegateRaw == nil {
+		view.stopped = stop
+		if !bindDirectTap(scope, view) {
+			return nil, tapTargetChangedReason(targetChangedReasonScopeBlocked)
+		}
+	}
+	occlusionOK := func(x, y int) bool {
+		return directFrameOcclusionProven(match, view, targetPublic, x, y) ||
+			scope.facts != nil && provesGuidancePointPassive(view, targetPublic, scope, x, y)
+	}
 	originalPointCarrier, originalPointOK := revalidatedPointOwner(view, scope, plan.x, plan.y)
 
 	var fixedCarrier *tapCarrier
@@ -1816,7 +1848,7 @@ func (e *Engine) resolveDirectTapScopeFrame(ctx context.Context,
 			return nil, stoppedActRevalidation()
 		}
 		if (plan.residual && len(externalInteractiveOwnersAt(view, targetPublic, plan.x, plan.y)) != 0) ||
-			!directFrameOcclusionProven(match, view, targetPublic, plan.x, plan.y) {
+			!occlusionOK(plan.x, plan.y) {
 			return nil, tapTargetChangedReason(targetChangedReasonScopeBlocked)
 		}
 		return &tapFrame{
@@ -1834,7 +1866,7 @@ func (e *Engine) resolveDirectTapScopeFrame(ctx context.Context,
 			}
 			if (plan.residual && x == plan.x && y == plan.y &&
 				len(externalInteractiveOwnersAt(view, targetPublic, x, y)) != 0) ||
-				!directFrameOcclusionProven(match, view, targetPublic, x, y) {
+				!occlusionOK(x, y) {
 				return nil, tapTargetChangedReason(targetChangedReasonScopeBlocked)
 			}
 			return &tapFrame{
@@ -1859,7 +1891,7 @@ func (e *Engine) resolveDirectTapScopeFrame(ctx context.Context,
 		provesGuidancePointPassive(view, targetPublic, scope, unbound.x, unbound.y)) {
 		return nil, tapTargetChangedReason(targetChangedReasonScopeBlocked)
 	}
-	if !directFrameOcclusionProven(match, view, targetPublic, unbound.x, unbound.y) {
+	if !occlusionOK(unbound.x, unbound.y) {
 		return nil, tapTargetChangedReason(targetChangedReasonScopeBlocked)
 	}
 	if stop() {
