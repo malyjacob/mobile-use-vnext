@@ -104,17 +104,17 @@ func syncRecovery(t *testing.T, e *Engine, req *protocol.AppSyncRequest) *protoc
 }
 func waitRecoveryAttempt(t *testing.T, e *Engine) {
 	t.Helper()
-	// RetryRecovery is synchronous; SyncApp may already own the recovery pass.
+	// SyncApp may own the pass. Retirement clears recovery before persistSync
+	// records the save outcome. driveRecovery broadcasts again when it exits.
 	deadline := time.NewTimer(3 * time.Second)
 	defer deadline.Stop()
 	for {
 		e.RetryRecovery(context.Background())
 		e.mu.Lock()
-		recovering := e.recovery != nil
-		reason := e.recoveryReason
+		settled := !e.recoveryRunning && (e.recovery == nil || e.recoveryReason != "")
 		change := e.appNotify
 		e.mu.Unlock()
-		if !recovering || reason != "" {
+		if settled {
 			return
 		}
 		select {
@@ -249,7 +249,7 @@ func waitRecoveryComplete(t *testing.T, e *Engine) {
 	for {
 		e.RetryRecovery(context.Background())
 		e.mu.Lock()
-		done := e.recovery == nil
+		done := e.recovery == nil && !e.recoveryRunning
 		change := e.appNotify
 		e.mu.Unlock()
 		if done {
