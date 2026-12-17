@@ -1,5 +1,7 @@
 # 项目实施状态
 
+2026-12-17，`0.73.0`（契约 52，versionCode 76，实现 `64a5ea8`）七类触摸动作在同窗绘制值缺失或相等时按原始兄弟顺序推定前景。OnePlus 七类均有拒绝转成功的对照，原夹具三例计划外误触，零误触验收未通过。同签名覆盖、Windows 探针替换和独立验证通过，依赖方自行重连。见[提案](proposals/implemented/act-sibling-order-fallback.md)与[验证记录](verification/act-sibling-order-fallback.md)。
+
 2026-12-17，`0.72.0`（契约 52，versionCode 75，实现 `d7a7409`）七类动作按窗口和同窗原始分支顺序排除已证背景。OnePlus 探针 App 的 HTTP 28 例、手机 HTTP MCP 6 例符合预期，旧版 12 例误拒和 3 例误触在对照场景中消除。同签名覆盖、Windows 探针替换和独立验证通过，依赖方自行重连。见[提案](proposals/implemented/act-layer-aware-touch.md)与[验证记录](verification/act-layer-aware-touch.md)。
 
 2026-12-17，`0.71.0`（契约 52，versionCode 74，实现 `7b8a4de`）发布 B3 发现信息与可选 Skill V2。OnePlus 同签名覆盖、Windows 探针替换、14 项目录和三版本手机 HTTP MCP 独立验证通过。会话已释放，依赖宿主自行更新和重连。见[提案](proposals/implemented/agent-guidance/README.md)与[验证记录](verification/agent-guidance.md)。

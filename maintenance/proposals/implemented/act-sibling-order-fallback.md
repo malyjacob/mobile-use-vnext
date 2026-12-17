@@ -1,6 +1,7 @@
 # 提案：七类触摸动作在同窗绘制顺序缺失或相等时按原始兄弟顺序推定前景
 
-状态：提案，未实现。
+状态：已实现（实现提交 `64a5ea819e6d8efec5c58918460fd13afcfe22ee`，2026-12-17）。原夹具三项保护未通过，见 §11.2。
+实现与验证记录：[同窗兄弟顺序推定](../../verification/act-sibling-order-fallback.md)。
 基线提交：`57076efdd7a5f66b2e767730a1ccb1ccceee1f5f`（分支 `master`，`2026-12-17`）。
 适用范围：act 的 tap、long_press、text、scroll、swipe、double_tap、pinch，含候选、静态规划、派发前重验及相关诊断。
 影响范围：internal/engine、internal/android 采集顺序测试、android-control/test-target、docs、release/versions.json 及生成文件、maintenance。
@@ -25,7 +26,7 @@
 
 ### 1.2 证据链
 
-分诊为取舍。[现行契约](../../docs/interface.md#触摸目标与遮挡) 第 326–329 行明确排除未知顺序的层级豁免。[上一版验收](../verification/act-layer-aware-touch.md) 第 77–81 行把 unordered 固定点拒绝列为保护例。本提案有意改变该预期。
+分诊为取舍。[现行契约](../../../docs/interface.md#触摸目标与遮挡) 第 326–329 行明确排除未知顺序的层级豁免。[上一版验收](../../verification/act-layer-aware-touch.md) 第 77–81 行把 unordered 固定点拒绝列为保护例。本提案有意改变该预期。
 
 | 路径 | 基线证据及影响 |
 | --- | --- |
@@ -166,7 +167,7 @@ STOP 先撤权，取消、超时、遍历预算耗尽立即按原入口退出，
 
 ### 8.2 实机/系统级
 
-尚未执行。由主代理复用 [LayerActivity](../../android-control/test-target/app/src/main/java/com/mobileuse/probe/LayerActivity.java) 与[上一版流程](../verification/act-layer-aware-touch.md#正式发布和独立验证)。Java 第 163–164、317–333 行已有 unordered，Row 先加入、Fab 后加入，两者绘制值均设为 1。先核实采集后的分支关系，未触发推定时不能计作通过。可用测试专用本地断言提取关系类别，禁止保存原始树。
+尚未执行。由主代理复用 [LayerActivity](../../../android-control/test-target/app/src/main/java/com/mobileuse/probe/LayerActivity.java) 与[上一版流程](../../verification/act-layer-aware-touch.md#正式发布和独立验证)。Java 第 163–164、317–333 行已有 unordered，Row 先加入、Fab 后加入，两者绘制值均设为 1。先核实采集后的分支关系，未触发推定时不能计作通过。可用测试专用本地断言提取关系类别，禁止保存原始树。
 
 1. 核对设备、ROM、当前版本和转发归属。复用探针 APK，需扩展时在同一 test-target 增加等序弹层、翻转和七动作所缺变体，同一夹具对照升级前后。测试 App 与正式控制 APK 分开。每例新开 LayerActivity，确认初始计数，observe 后仅请求一次 act，再观察效果并 end。旧版不在设备上时注明缺少实机基线，使用基线合成对照，不降级或清库。
 2. unordered 依次独立测 Fab ref、中心坐标、Row ref。前两例各 fab +1、row 不变，最后一例拒绝且零触摸。等序列表上弹层测按钮与反向背景，正例只命中按钮。保留 intercept、明确反序、翻层、错焦对照。持续翻转在重验拒绝，错焦检查零写入。另用可控夹具展示排列与物理顺序相反的风险，若可构造，单列实际接收方，不能计作正确命中。
@@ -200,11 +201,24 @@ STOP 先撤权，取消、超时、遍历预算耗尽立即按原入口退出，
 5. 主代理按 §8.2 获取升级前对照，核验清单后覆盖单 APK，完成最小实机闭环。同一实现提交构建替换 Windows 探针、核验主机清单，双端口转发独立验证手机 HTTP MCP。依赖方配置与重连交用户处理。
 6. 写验证记录，补 §11 实现哈希、差异与审阅取舍，移至 implemented/ 并重写相对链接，单独提交归档。缺口如实标明。
 
-## 11. 实现结果（归档时补写）
+## 11. 实现结果
 
 ### 11.1 已落地
 
+| 提案条目 | 落点 |
+| --- | --- |
+| §4–5 比较与资格分离 | internal/engine/act_touch_layers.go 的 compare、above、frontWhile。复用 act_point_touch_layers.go 的 resolveForeground、scroll_touch_layers.go 的 scrollPointHits 和 gesture_touch_layers.go 的 gestureCenterOwner，逐帧重算 |
+| 抽屉与反向阻塞 | internal/engine/act_ref_evidence.go 的 refFacts 先核实 panelAbove，保留直接滚动形态例外 |
+| §6–8 | 采集与引擎回归、LayerActivity.equalOrder、七份正式文档、0.73.0 / 52 / 76、同签名安装、Windows 探针替换及手机 HTTP MCP 独立验证 |
+
 ### 11.2 与提案不同或未执行
+
+| 项 | 结论与理由 |
+| --- | --- |
+| 拓扑索引 | 复用 validateTapRawTopology 按 Children 顺序建立的 tin，对同父孩子等价，无需新增分配 |
+| 零误触验收 | 原等序夹具 overlay:Behind、flip:point、gesture_flip:double 三项未通过。一次排列反向，两次物理翻层未反映到可见顺序。保留已确认判据，未加入应用特例或更改优先级。另有刻意构造的 reverse_order 反例。补充控制序列实验不能替代原失败项 |
+| 实机证据 | 七类均有旧版失败与新版命中的同夹具对照。未复测商业 App，现场原始证据不足。依赖方切换按约定由用户处理 |
+| 审阅意见 | 采纳三项提案建议，固定 BACK 探针与自定义 MCP 驱动分工，成环拒绝限定 tap，要求逐动作推定参与证据。文档三处补入推定阻塞，与共享比较语义一致，复检 clean |
 
 ---
 
