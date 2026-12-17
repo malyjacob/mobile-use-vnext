@@ -1,15 +1,16 @@
 # 提案：用 Android 节点身份绑定输入框，区分文字写入与提交前确认
 
-状态：提案，未实现。
+状态：已实现（实现提交 `dbd9c2bbfba3d4d2bc81b0c018d7ee0909d85d04`，2026-12-18）。
+[引擎实现](../../../internal/engine/text_source.go) · [验证记录](../../verification/text-source-identity-and-write-evidence.md)。§0–10 保留起草时的决策背景，最终取值与范围见 §11。
 基线提交：`e2b8827292f49a4e6f95f70f0904552f4caaace7`（分支 `master`，2026-12-18）。
 适用范围：`act(text)` 的 ref 聚焦与绑定（B），ref 和坐标共用的写入、读回与自动提交（A）。
 影响范围：`internal/engine`、`internal/device`、`internal/android`、`android-control` 的 Shizuku 包装层、相应测试、MCP 说明、正式文档、版本源和生成文件，详见 §6。
 契约（`/api/*` 字段与 `contract_version`）：改变绑定、确认和时序语义，拟递增共同契约版本。不新增公开请求参数或工具。选区恢复异常的响应表达见 §9.2。
 
 本文引用的函数名、行号、常量与默认值均以该基线提交为准。代码前进后须重新核对，重点为
-[act.go](../../internal/engine/act.go)、[text_submit.go](../../internal/engine/text_submit.go)、
-[Android 文字 RPC](../../internal/android/text.go)、[Java 采集层](../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuHierarchyDumper.java)
-及[版本源](../../release/versions.json)。
+[act.go](../../../internal/engine/act.go)、[text_submit.go](../../../internal/engine/text_submit.go)、
+[Android 文字 RPC](../../../internal/android/text.go)、[Java 采集层](../../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuHierarchyDumper.java)
+及[版本源](../../../release/versions.json)。
 
 ## 0. 摘要
 
@@ -22,7 +23,7 @@ A 保留即时精确读回快路径。常规读回与被动同源事件仍不足
 
 ### 1.1 现象与代价
 
-分诊为**现行契约的取舍**。[接口契约 §6](../../docs/interface.md#L441) 明定先检查锚点唯一性、写入后全文相等即可确认。两项行为都能按现行规则产生，不能只在实现中放松。
+分诊为**现行契约的取舍**。[接口契约 §6](../../../docs/interface.md#L441) 明定先检查锚点唯一性、写入后全文相等即可确认。两项行为都能按现行规则产生，不能只在实现中放松。
 
 - **B，未能写入**。小红书“写想法”发布页的标题和正文同时可编辑。按标题 ref 先后两次失败，均为 `text_target_uncertain / focus_unconfirmed`，聚焦已派发，写入未尝试。焦点确实改变，旧 O 已消费。新 O 上重试仍失败。改用当时的中心坐标才写入。正文也能反向复现。
 - **A，已写而未确认**。搜索框首次写入并请求自动提交，返回 `text_result_uncertain / readback_unavailable`，未提交。观察能看到联想词。替换已有查询时转为 `readback_mismatch`。两次都需要调用方自行判断是否重试。
@@ -34,13 +35,13 @@ A 保留即时精确读回快路径。常规读回与被动同源事件仍不足
 
 | 环节 | 定位与结论 |
 | --- | --- |
-| B 采集 | [ShizukuHierarchyDumper.java:512–540](../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuHierarchyDumper.java#L512) 取资源名、类、焦点、窗口等。[hierarchy.go:359](../../internal/android/hierarchy.go#L359) 解析资源名称。实测两个框同窗、同包、同为 EditText、资源名称相同，`getUniqueId()` 均为 null，彼此 `equals()` 为 false。 |
-| B 拒绝 | [act.go:2195–2214](../../internal/engine/act.go#L2195) 零点击失败后仍会点击。[2322](../../internal/engine/act.go#L2322) 点击后重用绑定器。[2524–2555](../../internal/engine/act.go#L2524) 优先取资源并在焦点过滤前计数，[2628](../../internal/engine/act.go#L2628) 任一帧不唯一即返回。按实测字段至少两项符合，未给正式进程插桩。[既有反例](../../internal/engine/act_revalidation_matrix_test.go#L543) 明确要求无额外证据时拒绝。[2686](../../internal/engine/act.go#L2686) 坐标走独立的覆盖点绑定。 |
+| B 采集 | [ShizukuHierarchyDumper.java:512–540](../../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuHierarchyDumper.java#L512) 取资源名、类、焦点、窗口等。[hierarchy.go:359](../../../internal/android/hierarchy.go#L359) 解析资源名称。实测两个框同窗、同包、同为 EditText、资源名称相同，`getUniqueId()` 均为 null，彼此 `equals()` 为 false。 |
+| B 拒绝 | [act.go:2195–2214](../../../internal/engine/act.go#L2195) 零点击失败后仍会点击。[2322](../../../internal/engine/act.go#L2322) 点击后重用绑定器。[2524–2555](../../../internal/engine/act.go#L2524) 优先取资源并在焦点过滤前计数，[2628](../../../internal/engine/act.go#L2628) 任一帧不唯一即返回。按实测字段至少两项符合，未给正式进程插桩。[既有反例](../../../internal/engine/act_revalidation_matrix_test.go#L543) 明确要求无额外证据时拒绝。[2686](../../../internal/engine/act.go#L2686) 坐标走独立的覆盖点绑定。 |
 | B 原生身份 | Android 16 [equals](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-16.0.0_r1/core/java/android/view/accessibility/AccessibilityNodeInfo.java#L5651) 比较来源与窗口，[refresh](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-16.0.0_r1/core/java/android/view/accessibility/AccessibilityNodeInfo.java#L1339) 按来源刷新。实测聚焦及写入后宽度两次改变，旧标题仍等于新标题，刷新可得新边界和全文。关闭任务、同屏重开后旧节点刷新失败且与新节点不等。此次重建同时换窗。 |
-| B 最后一次定位 | [TextTarget](../../internal/device/types.go#L244)、[RPC 参数](../../internal/android/text.go#L21)、[Java 桥接](../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuHierarchyXml.java#L270) 与[固定制品](../../third_party/uiautomator/README.md#L42) 仍靠包、类、资源、描述、可见边界与显示尺寸匹配。没有传入窗口和来源。 |
-| A 读回 | [text_submit.go:19–72](../../internal/engine/text_submit.go#L19) 即时精确相等就返回，否则退避 40/80/150 ms。首次搜索写后右边界变化 14 px，旧边界定向读为 0，新边界为 1。新节点及刷新值都含前缀。[352–391](../../internal/engine/text_submit.go#L352) 重绑定又按全文筛选，导致无法重绑。替换时旧边界仍命中，三次读回均带前缀。 |
-| A 文字来源 | 小红书 APK 的 `RecommendToolbarView$initAccessibility$1.onInitializeAccessibilityNodeInfo` 拼接字符串并调用 `AccessibilityNodeInfoCompat.setText`。[build.go:484](../../internal/observation/build.go#L484) 投影原文字。实测非空时 hint、description 均为空，节点会丢首尾空格。8 次非空写入均取得同源 [选区事件](https://developer.android.com/reference/android/view/accessibility/AccessibilityEvent#TYPE_VIEW_TEXT_SELECTION_CHANGED) 的准确原文，清空时事件列表为空。 |
-| A 提交 | [act.go:2303–2319](../../internal/engine/act.go#L2303) 写入确认后才进入提交。[ENTER](../../internal/engine/text_submit.go#L444) 另做精确读回，[按钮](../../internal/engine/text_submit.go#L545) 另采帧重验按钮。两端都要检验同一编辑器的当前内容，否则会在 ENTER 再次拒绝加工文字，或在按钮路径漏检改写。 |
+| B 最后一次定位 | [TextTarget](../../../internal/device/types.go#L244)、[RPC 参数](../../../internal/android/text.go#L21)、[Java 桥接](../../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuHierarchyXml.java#L270) 与[固定制品](../../../third_party/uiautomator/README.md#L42) 仍靠包、类、资源、描述、可见边界与显示尺寸匹配。没有传入窗口和来源。 |
+| A 读回 | [text_submit.go:19–72](../../../internal/engine/text_submit.go#L19) 即时精确相等就返回，否则退避 40/80/150 ms。首次搜索写后右边界变化 14 px，旧边界定向读为 0，新边界为 1。新节点及刷新值都含前缀。[352–391](../../../internal/engine/text_submit.go#L352) 重绑定又按全文筛选，导致无法重绑。替换时旧边界仍命中，三次读回均带前缀。 |
+| A 文字来源 | 小红书 APK 的 `RecommendToolbarView$initAccessibility$1.onInitializeAccessibilityNodeInfo` 拼接字符串并调用 `AccessibilityNodeInfoCompat.setText`。[build.go:484](../../../internal/observation/build.go#L484) 投影原文字。实测非空时 hint、description 均为空，节点会丢首尾空格。8 次非空写入均取得同源 [选区事件](https://developer.android.com/reference/android/view/accessibility/AccessibilityEvent#TYPE_VIEW_TEXT_SELECTION_CHANGED) 的准确原文，清空时事件列表为空。 |
+| A 提交 | [act.go:2303–2319](../../../internal/engine/act.go#L2303) 写入确认后才进入提交。[ENTER](../../../internal/engine/text_submit.go#L444) 另做精确读回，[按钮](../../../internal/engine/text_submit.go#L545) 另采帧重验按钮。两端都要检验同一编辑器的当前内容，否则会在 ENTER 再次拒绝加工文字，或在按钮路径漏检改写。 |
 
 **可控反例。** 两轮各 14 组原生 EditText，编辑器内部独立记录实际内容。每轮最终 4 组正确、10 组不符。按单条证据离线分类，即时 RPC 精确相等误收 6 组、漏掉 2 组，曾经有同源精确事件误收 9 组，只取最后一条选区事件仍误收 2 组，末次 RPC 精确比对漏掉 2 组。数据不是产品错误率，未在正式引擎运行拟议策略。
 
@@ -131,7 +132,7 @@ ENTER 与 `submit_ref` 都先重验原编辑器、文字和提交上下文。普
 - **预算**以收到完整写回执为 t0，写入验证截止为 `min(t0+1000ms, 原工作期限)`。提交前复核受原工作剩余期限限制，不重开写入验证预算。若准备主动取证，须在当前阶段的剩余预算中预留恢复与复核时间，不可把全部余额用于等事件。不得隐式续租、重写或通过新 P 重试。
 - Java 在写入前记录设备单调时钟与监听序号。只采本次来源、窗口及起点之后的文字变化、选区变化和同源内容变化。按事件发生时间及接收序号关联，迟到旧事件不能覆盖较新事实。跨设备和主机只比较各自时钟域内的时间。回传读取前后序号，期间发生冲突则丢弃该样本。最终复核和实际派发之间仍有竞态，见 §7。
 - 写入前拒绝沿用目标/聚焦错误及真实派发事实。写入回执未知、畸形或不唯一按原分支处理。确认不足返回 `text_result_uncertain`，有稳定不符值用 `readback_mismatch`，不能取得有效值用 `readback_unavailable`。不为身份歧义编造候选数。
-- 已确认写入后复核失败，保留 `write=executed`，提交确定未派发则 `text_submit_not_executed`、`submit=not_executed`、整体 `partial`。已派发提交但无可信回执仍为 `uncertain`。撤权、取消、超时优先沿用 [阶段事实](../../internal/engine/text_stage.go#L121) 与原终止语义，不用普通不匹配覆盖。后观察独立记录。
+- 已确认写入后复核失败，保留 `write=executed`，提交确定未派发则 `text_submit_not_executed`、`submit=not_executed`、整体 `partial`。已派发提交但无可信回执仍为 `uncertain`。撤权、取消、超时优先沿用 [阶段事实](../../../internal/engine/text_stage.go#L121) 与原终止语义，不用普通不匹配覆盖。后观察独立记录。
 
 ## 6. 实现方案
 
@@ -140,8 +141,8 @@ ENTER 与 `submit_ref` 都先重验原编辑器、文字和提交上下文。普
 | 文件 | 改动 |
 | --- | --- |
 | `android-control/app/src/main/java/com/mobileuse/vnext/shizuku/` 下的 `ShizukuHierarchyDumper.java`、`ShizukuHierarchyXml.java`、`ShizukuU2Main.java` 和新增包内辅助类 | 对可编辑节点保留有界副本，以 `equals()` 消歧。私有采集携带连接代次及不透明来源号。在同一 UiAutomation 连接中提供来源定向读写、单次设置选区及短期事件事实。移动和恢复分别接受引擎派发，Java 不自行连续执行。 |
-| [internal/device/types.go](../../internal/device/types.go#L79)、[internal/android/hierarchy.go](../../internal/android/hierarchy.go#L359)、[internal/android/text.go](../../internal/android/text.go#L21) | 原始节点、内部文字目标和回执增加可选来源、窗口、选区能力、位置及证据字段。严格校验缺失、错代、重复、矛盾和无效值。旧路径与新路径显式区分。 |
-| [internal/engine/act.go](../../internal/engine/act.go#L2171)、[text_focus_binding.go](../../internal/engine/text_focus_binding.go)、[text_submit.go](../../internal/engine/text_submit.go)、[text_stage.go](../../internal/engine/text_stage.go) | 引擎统一决定目标、证据有效性、时限、写入确认、提交与撤销。来源判据覆盖零点击和点击后复查。两个提交入口共用文字复核。写入验证和提交复核共享同一个探测次数上限，单独记录两次选区原语的回执。 |
+| [internal/device/types.go](../../../internal/device/types.go#L79)、[internal/android/hierarchy.go](../../../internal/android/hierarchy.go#L359)、[internal/android/text.go](../../../internal/android/text.go#L21) | 原始节点、内部文字目标和回执增加可选来源、窗口、选区能力、位置及证据字段。严格校验缺失、错代、重复、矛盾和无效值。旧路径与新路径显式区分。 |
+| [internal/engine/act.go](../../../internal/engine/act.go#L2171)、[text_focus_binding.go](../../../internal/engine/text_focus_binding.go)、[text_submit.go](../../../internal/engine/text_submit.go)、[text_stage.go](../../../internal/engine/text_stage.go) | 引擎统一决定目标、证据有效性、时限、写入确认、提交与撤销。来源判据覆盖零点击和点击后复查。两个提交入口共用文字复核。写入验证和提交复核共享同一个探测次数上限，单独记录两次选区原语的回执。 |
 | 对应 Go/Java 测试、`internal/mcp/`、`skills/mobile-use/SKILL.md`、正式文档及发行文件 | 更新用例和实际受影响的说明，版本与发布按 §6.5、§10。 |
 
 **跨帧关联。** 仅在受管 Java 进程内持有可编辑、非密码节点副本。连接或显示重建时换代。使用精确相等比较，散列只作索引。来源号在代次内不重发，丢失就报告不可用。节点副本可能含文字，只在内存短期保留。不得写入公共 O、树、差异、文件或日志。公开 ref 保号规则不变。
@@ -171,9 +172,9 @@ ENTER 与 `submit_ref` 都先重验原编辑器、文字和提交上下文。普
 
 ### 6.5 契约与文档影响
 
-基线 `0.76.0 / 56 / 80`，拟为下一次独立发布分配 `0.77.0 / 57 / 81`，依次为发行号、共同契约、Android versionCode。若基线前进先核对再定。仅在实施时手改 [versions.json](../../release/versions.json) 并运行生成脚本。共同版本精确匹配，按[发布规范](../../docs/release.md#L40)同步两端。
+基线 `0.76.0 / 56 / 80`，拟为下一次独立发布分配 `0.77.0 / 57 / 81`，依次为发行号、共同契约、Android versionCode。若基线前进先核对再定。仅在实施时手改 [versions.json](../../../release/versions.json) 并运行生成脚本。共同版本精确匹配，按[发布规范](../../../docs/release.md#L40)同步两端。
 
-修订 [interface](../../docs/interface.md#L460)、[integration](../../docs/integration.md#L249)、[architecture](../../docs/architecture.md)、[MCP](../../docs/mcp.md)、[release](../../docs/release.md)，核对客户端、控制协议、工具描述及 Skill 中的同类说法。明确快路径、确认时点、选区副作用和失败分层，不承诺永久稳定。选区恢复异常的表达及省略规则见 §9.2。工具数量与严格接入不变，说明有变化时重新计算目录指纹。
+修订 [interface](../../../docs/interface.md#L460)、[integration](../../../docs/integration.md#L249)、[architecture](../../../docs/architecture.md)、[MCP](../../../docs/mcp.md)、[release](../../../docs/release.md)，核对客户端、控制协议、工具描述及 Skill 中的同类说法。明确快路径、确认时点、选区副作用和失败分层，不承诺永久稳定。选区恢复异常的表达及省略规则见 §9.2。工具数量与严格接入不变，说明有变化时重新计算目录指纹。
 
 ## 7. 预期效果与能力边界
 
@@ -257,22 +258,32 @@ ENTER 与 `submit_ref` 都先重验原编辑器、文字和提交上下文。普
 2. 先贯通 Java 来源比较、定向刷新、私有协议与最终写入。验证 B、旧 RPC 兼容和撤权边界。事件采集测试可与 Go 时钟用例并行。
 3. 接入 A 的快路径、按需复核、同源事件和一次主动兜底，再接入两种提交复核，完成阶段、错误、超时和日志测试。同步版本、生成文件、说明与正式文档。
 4. 独立只读审计变更涉及的 `docs/`，修正并复检。收敛后主代理集中执行 `scripts/test-nonengine.ps1`、`scripts/test-engine.ps1` 和受影响 Java 检查。实现提交注明审计结论及用户指定的提案审阅例外。
-5. 在同一干净实现提交运行 `scripts/build-release.ps1` 和 `scripts/verify-manifest.ps1`，核验 `build/release/manifest.json` 后覆盖安装并完成 §8.2 最小闭环。按 [release.md](../../docs/release.md#L54) 运行 `scripts/build-host-tools.ps1` 和 `-VerifyOnly`，核对双端版本、提交、工具指纹与探针哈希，完成 Windows 探针替换及双转发独立验证。依赖方由用户重连。
+5. 在同一干净实现提交运行 `scripts/build-release.ps1` 和 `scripts/verify-manifest.ps1`，核验 `build/release/manifest.json` 后覆盖安装并完成 §8.2 最小闭环。按 [release.md](../../../docs/release.md#L54) 运行 `scripts/build-host-tools.ps1` 和 `-VerifyOnly`，核对双端版本、提交、工具指纹与探针哈希，完成 Windows 探针替换及双转发独立验证。依赖方由用户重连。
 6. 记录实际结果。先有实现提交，再补 §11、移动归档、修正相对链接并单独提交归档。部分交付如实标注。
 
-## 11. 实现结果（归档时补写）
-
-实现提交及验证记录在归档时填写。
+## 11. 实现结果
 
 ### 11.1 已落地
 
+实现提交 `dbd9c2b`。用户授权实施，并由实施方确定 §9.2 的细节。
+
 | 提案条目 | 落点 |
 | --- | --- |
+| §4.1 来源绑定 | [ShizukuTextSources.Frame.remember](../../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuTextSources.java) 维护连接、显示与节点副本。[continuedTextSource](../../../internal/engine/text_focus_binding.go) 及 [bindFocusedText](../../../internal/engine/act.go) 检查预检、聚焦和实际授权子框，坐标保留覆盖点约束。 |
+| §4.2 定向写入、快路径和被动事件 | ShizukuTextSources.run 在刷新对象上派发。[ShizukuTextEvidence.record](../../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuTextEvidence.java) 关联事件。[decodeTextResult](../../../internal/android/source_text.go) 核对身份及回执。[verifySource](../../../internal/engine/text_source.go) 执行即时确认和有限读回。 |
+| §4.3 主动探测 | 同文件 probeSource、selectOnce 及 [beginUIDispatchStage](../../../internal/engine/ui_execution.go) 分开授权移动和恢复。至少剩余 400 ms，探测至多 650 ms，恢复预留 200 ms，移动及恢复后各额外等事件至多 50 ms。 |
+| §4.4 提交 | checkSourceSubmit 及 [dispatchTextEnterSubmit、dispatchTextSubmitTap](../../../internal/engine/text_submit.go) 共用同一份证据和探测次数。按钮在探测后丢弃旧落点。 |
+| §9.2 恢复异常 | [publishTextInputLocked、textOverallOutcome](../../../internal/engine/text_stage.go) 与 [freezeTextLocked](../../../internal/engine/retirement.go) 保留写入事实。整体 uncertain，未提交，必要时只写也附 text_input.selection_restore=uncertain。正常省略规则不动。 |
+| §6、§8 交付 | 0.77.0 / 57 / 81，固定 JAR 不变。单 APK 覆盖、同源 Windows 探针、独立手机 HTTP MCP 验证、小红书 A/B 和 19 组受控实机结果见[记录](../../verification/text-source-identity-and-write-evidence.md)。 |
 
 ### 11.2 与提案不同或未执行
 
 | 项 | 结论与理由 |
 | --- | --- |
+| 探测位置与新鲜度 | 仅接受两次一致的非空展示及请求 UTF-16 末尾的折叠光标。未开放 K=0 或其他位置，无法从加工后的展示确定替代偏移是否合法，也避免对截断框做附加操作。被动、主动与提交共用 500 ms 事件年龄上限，防止过期原文再次作证。 |
+| 恢复失败时的判定 | 探测本身必须完成恢复才能证明文字。探测前已确认的写入保留，恢复不明时禁止提交，整体 uncertain。底层移动回执未知时不抢发恢复，因原命令可能仍在途。 |
+| 证据边界 | 未向第三方 App 注入计数器或读取私有数据，未逐次取得正式进程内部读取次数及小红书成功时的点击次数。用受控页计数及单测区分。提交前后改写按实际发生顺序判定，未实机强制移动中断及恢复失败，原因是无法在两次 RPC 之间确定性调度撤权。 |
+| 审计与发布 | 按用户要求跳过提案审阅。独立正式文档审计提出的到期错误、事件年龄、按钮规划三处均与实现对应，全部采纳，复检 Clean。未代切依赖方配置和宿主 Skill，按交付边界由用户管理。 |
 
 ---
 

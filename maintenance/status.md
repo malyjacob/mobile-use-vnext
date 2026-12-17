@@ -1,5 +1,7 @@
 # 项目实施状态
 
+2026-12-18，`0.77.0`（契约 57，versionCode 81，实现 `dbd9c2b`）在 OnePlus 虚屏实测同源编辑器绑定、写入与提交复核。小红书双框 ref 写入 4/4 命中，搜索首次、替换、清空与自动提交通过。受控页 19 组中 8 组提交时全文精确、11 组未提交，提交后的应用改写仍可能发生。双清单、覆盖安装、Windows 探针和独立 HTTP MCP 通过。见[验证记录](verification/text-source-identity-and-write-evidence.md)。
+
 2026-12-17，`0.76.0`（契约 56，versionCode 80，实现 `ed6eb4b`）采用路线 B 将 `act.text` 的 `auto_submit` 默认值改为 `false`，并在 `auto_submit` 省略或 `false` 时认领前以 `422 invalid_request` 拒绝 `submit_ref`；同步更新 MCP Server Instructions、`act` 描述、`text` 分支 Schema（`auto_submit.default=false` 与 `if`/`then`）、`skills/mobile-use/SKILL.md`、14 工具目录指纹与全部正式文档。Go 非引擎 18 包、引擎 1,020 项、Android JVM/前端 91 项、eval 64 项单测与独立只读文档审计均通过；双清单核验、Windows `build/mcp-probe.exe` 替换、OnePlus 同签名覆盖安装（保留私有数据）及 `/health` 版本核验通过。按用户指定未执行实机行为测试与线上独立探针运行，依赖方配置与 Skill 副本自行同步。见[验证记录](verification/act-text-auto-submit-default-false.md)。
 
 2026-12-17，`0.75.1`（契约 55，versionCode 79，实现 `09091c5`）虚屏明确无首帧时省略视觉比较，缩略图退出按剩余预算分段等待。OnePlus 空虚屏附图 BACK 三模式中位数从 1,128 降至 813 ms。无图、附图和连拍均省略视觉字段，同屏受控页恢复比较。覆盖安装、Windows 探针替换及三模式独立验证通过，依赖方自行重连。见[验证记录](verification/visual-no-frame-and-exit-wait.md)。
