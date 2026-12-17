@@ -49,8 +49,8 @@ func TestGestureLayerCenter(t *testing.T) {
 				}
 			}
 			c.Nodes[3].HasDrawingOrder = false
-			if _, err := gestureLayerPlan(&c, kind); err == nil || err.Code != protocol.CodeAmbiguousPoint {
-				t.Fatalf("unknown branch order: %v", err)
+			if plan, err := gestureLayerPlan(&c, kind); err != nil || plan.ownerIndex != 4 {
+				t.Fatalf("later branch: %+v %v", plan, err)
 			}
 		})
 	}
@@ -251,7 +251,7 @@ func TestGestureLayerWideShallowFront(t *testing.T) {
 	if err != nil || plan.ownerIndex != len(c.Nodes)-1 {
 		t.Fatalf("nested foreground: plan=%+v err=%v", plan, err)
 	}
-	c.Nodes[20].HasDrawingOrder = false
+	c.Nodes[20].DrawingOrder = -1
 	if _, err = gestureLayerPlan(&c, "double_tap"); err == nil || err.Code != protocol.CodeAmbiguousPoint {
 		t.Fatalf("incomparable branch in tied batch: %v", err)
 	}
@@ -261,6 +261,7 @@ func TestGestureLayerUnknownBeforeClaim(t *testing.T) {
 	h := newHarness(t)
 	behind := gestureLayerNode(1, 2, 0, screenRect())
 	tied := gestureLayerNode(1, 2, 2, screenRect())
+	tied.DrawingOrder = -1
 	h.device.scriptCaptures(gestureLayerStep(true, behind, tied))
 	start := h.startSession()
 	h.armGestureTasks()

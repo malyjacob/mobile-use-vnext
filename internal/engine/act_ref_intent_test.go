@@ -98,7 +98,7 @@ func TestRefIntentWindowAndOrder(t *testing.T) {
 		back, front   int
 		ok            bool
 	}{
-		{"ordered", false, true, 0, 1, true}, {"equal", false, true, 1, 1, false}, {"absent", false, false, 0, 0, false}, {"reversed", true, true, 2, 1, false}, {"drawer", true, false, 0, 0, true},
+		{"ordered", false, true, 0, 1, true}, {"equal", false, true, 1, 1, true}, {"absent", false, false, 0, 0, true}, {"reversed", true, true, 2, 1, false}, {"drawer", true, false, 0, 0, true}, {"drawer_first", true, false, 0, 0, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			class := "android.widget.FrameLayout"
@@ -113,6 +113,11 @@ func TestRefIntentWindowAndOrder(t *testing.T) {
 				n.WindowID = 3
 				n.HasWindowID = true
 				n.HasDrawingOrder = tc.known
+			}
+			if tc.name == "drawer_first" {
+				v.capture.Nodes[0].Children = []int{2, 1}
+				v.topology = nil
+				v.sourceValidated = false
 			}
 			v.capture.Nodes[1].DrawingOrder = tc.back
 			v.capture.Nodes[2].DrawingOrder = tc.front

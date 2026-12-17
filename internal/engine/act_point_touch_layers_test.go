@@ -85,6 +85,7 @@ func TestActPointLayersWindowAndThirdBranch(t *testing.T) {
 	c = pointLayerFrame("tap")
 	n := c.Nodes[1]
 	n.Index, n.HasDrawingOrder, n.Text = 3, false, "third"
+	n.HasWindowID = false
 	c.Nodes[0].Children = append(c.Nodes[0].Children, 3)
 	c.Nodes = append(c.Nodes, n)
 	if _, err := resolve(c); err == nil || err.Code != protocol.CodeAmbiguousPoint {
@@ -178,8 +179,8 @@ func TestActPointLayersRevalidation(t *testing.T) {
 			pointFallbackRequireAllowed(t, pointLayerProof(t, kind, base, solo))
 			pointFallbackRequireAllowed(t, pointLayerProof(t, kind, solo, base))
 			for name, mutate := range map[string]func(*device.Capture){
-				"swap":    func(c *device.Capture) { c.Nodes[1].DrawingOrder = 3 },
-				"unknown": func(c *device.Capture) { c.Nodes[1].HasDrawingOrder = false },
+				"swap":      func(c *device.Capture) { c.Nodes[1].DrawingOrder = 3 },
+				"no_window": func(c *device.Capture) { c.Nodes[1].HasWindowID = false },
 				"window": func(c *device.Capture) {
 					for i := range c.Nodes {
 						c.Nodes[i].WindowID = 8
@@ -249,7 +250,7 @@ func TestActPointLayersDepthAndCap(t *testing.T) {
 	wide.Nodes[2].DrawingOrder = 3
 	for i := 3; i < len(wide.Nodes)-1; i++ {
 		wide.Nodes[i].Clickable, wide.Nodes[i].LongClickable = false, false
-		wide.Nodes[i].HasDrawingOrder = false
+		wide.Nodes[i].HasWindowID = false
 	}
 	run = pointFallbackPrepare(t, wide, wide, 1089, 2402, op)
 	if _, err = resolveObservedPoint(run.obs, op); err == nil || err.Code != protocol.CodeAmbiguousPoint {
@@ -330,7 +331,7 @@ func TestActPointLayersFocusTransfer(t *testing.T) {
 func TestActPointLayersClaimAndDiagnostics(t *testing.T) {
 	h := newHarness(t)
 	step := pointLayerStep("tap", -1, nil)
-	h.device.scriptCaptures(pointLayerStep("tap", -1, func(c *device.Capture) { c.Nodes[2].HasDrawingOrder = false }))
+	h.device.scriptCaptures(pointLayerStep("tap", -1, func(c *device.Capture) { c.Nodes[2].HasWindowID = false }))
 	start := h.startSession()
 	op := protocol.Operation{Type: "tap", Target: &protocol.Target{X: 500, Y: 400}}
 	result := h.actCoordinate(t, start.Observation.ID, op)

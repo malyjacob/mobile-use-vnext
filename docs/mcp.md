@@ -73,7 +73,7 @@ flowchart LR
 <details>
 <summary>展开查看：act（tap / scroll / text / 坐标手势）静态解析、5 码 422 收口与 kill 投影规则细节</summary>
 
-[触摸目标与遮挡](interface.md#触摸目标与遮挡)适用于七类触摸动作。服务按窗口层级和同窗原始兄弟绘制顺序排除明确的背景。可选点段优先使用独占区域。固定坐标保持原点，只有能够确认唯一前景才排除后方命中。其他对象缺少请求动作仍可能截获触摸。`executable` 表示候选的规划结果。遇到拒绝时结合当前观察、作用域和候选重新选择，不能仅凭阻塞者是滚动容器就认定穿透安全。
+[触摸目标与遮挡](interface.md#触摸目标与遮挡)适用于七类触摸动作。服务优先比较窗口层级和同窗原始兄弟绘制顺序。同窗有效分叉的绘制顺序相等或缺失时，按原始兄弟排列推定后者在前，即使两者都能承接该动作。推定可能与实际触摸分发不符，存在误命中风险。可选点段优先使用独占区域。固定坐标保持原点，只有逐一比较得到唯一前景才排除后方命中。其他对象缺少请求动作仍可能截获触摸。`executable` 表示候选的规划结果。遇到拒绝时结合当前观察、作用域和候选重新选择，不能仅凭阻塞者是滚动容器就认定穿透安全。
 
 [显式 ref 的直接执行](interface.md#显式-ref-的直接执行)优先在自带动作的原对象内重选。直接 tap 排除交互遮挡并允许已知被动文字重叠。直接 scroll 对布局推断的方向冲突结合类名和条带形态判断，三条基础线失败后可补至多八条线，比例行程不足时在可用跨度内按原档最小行程执行。滚动坐标与委托不使用补线或最小行程兜底。
 
@@ -83,7 +83,7 @@ flowchart LR
    - 静态规划双绑定原节点与执行节点；认领后重验失配报 `409 target_changed`（零派发；`bubble=false` 禁用冒泡与共位吸附，坐标目标禁用 `bubble`）。静态自动解析与委托不写 `Result.auto_recovery`。
 2. **`scroll` 容器与坐标证明**：
    - `container.ref` 轴向不兼容时先回退兼容外层滚动祖先，再试唯一轴向兼容内层子滚动容器（不要求同视口或面积门槛；经遮罩/浮层过滤）；缺 `swipe` 的未禁用 `role=scroll` 向兼容祖先提升（仅最近祖先禁用/无几何停在 `ancestor_invalid`）；非滚动 `ref` 先向上提升，向上无兼容计划且无 `ancestor_invalid` 时下探覆盖主体 ≥50% 的唯一内层容器。同轴原目标轨迹均失败的内层兜底仍不接受同视口子容器。
-   - 坐标 `tap`/`long_press`/`text` 过滤前或过滤后的最深命中 >64 直接报 `422 ambiguous_point`；明确前景阻塞不得穿透，剩余多个拥有者按请求动作筛选后最内层归约需恰 1 个。raw `swipe` 永不报 `ambiguous_point`。
+   - 坐标 `tap`/`long_press`/`text` 过滤前或过滤后的最深命中 >64 直接报 `422 ambiguous_point`；明确或推定的前景阻塞不得穿透，剩余多个拥有者按请求动作筛选后最内层归约需恰 1 个。raw `swipe` 永不报 `ambiguous_point`。
 3. **静态 5 码正交收口与 `changed_ref`**：
    - 静态目标/规划拒绝统一收口为 `invalid_target`、`unsupported_node_action`、`ambiguous_point`、`no_safe_point`、`no_safe_trajectory`（至多 4 项 `candidates` + 至多 3 项 `blocking_refs`；`422 text_target_uncertain` 在 `stage=target, reason=target_not_editable` 有合法输入框候选时同样附 `candidates`；`no_interactive_ancestor` 有屏内裁剪几何时可带 `target_center: [x, y]`）。
    - `409 target_changed (reason=lineage_changed)` 在能唯一定位首个缺失公共祖先（不含合成显示根与 `root`；`bubble_ancestor` 指向原交互祖先）时可附 `error.details.changed_ref`（纯坐标点击/输入与 raw `swipe` 不带）。

@@ -11,3 +11,17 @@ func TestPrivateDrawingOrder(t *testing.T) {
 		}
 	}
 }
+
+func TestParseHierarchySiblingOrder(t *testing.T) {
+	nodes, root, err := parseHierarchy([]byte(`<hierarchy><node display-id="0" bounds="[0,0][10,10]">
+ <node index="9" text="first" drawing-order="0" bounds="[0,0][10,10]"/>
+ <node index="1" text="second" drawing-order="0" bounds="[0,0][10,10]"/>
+ </node></hierarchy>`), 0, 10, 10)
+	if err != nil || len(nodes) != 3 || len(nodes[root].Children) != 2 {
+		t.Fatalf("invalid topology: %v", err)
+	}
+	kids := nodes[root].Children
+	if nodes[kids[0]].Text != "first" || nodes[kids[1]].Text != "second" {
+		t.Fatal("XML element order changed")
+	}
+}

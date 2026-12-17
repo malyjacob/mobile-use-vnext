@@ -29,14 +29,17 @@ func TestScrollTouchLayersForeground(t *testing.T) {
 		scrollOverlayTestList(0, front),
 	}
 	specs[1].ResourceID, specs[2].ResourceID = "back", "front"
-	for _, mode := range []string{"ref", "point"} {
+	for _, mode := range []string{"ref", "point", "equal_ref", "equal_point"} {
 		t.Run(mode, func(t *testing.T) {
 			h := newHarness(t)
 			frame := scrollLayerFixture(specs, 0, 1)
+			if mode == "equal_ref" || mode == "equal_point" {
+				frame = scrollLayerFixture(specs, 0, 0)
+			}
 			h.device.scriptCaptures(frame, frame, frame)
 			start := h.startSession()
 			target := scrollOverlayRefTarget(t, h, protocol.RoleScroll, front)
-			if mode == "point" {
+			if mode == "point" || mode == "equal_point" {
 				target = &protocol.Target{X: 400, Y: 400}
 			}
 			result := h.actP(t, "", start.Observation.ID, protocol.Operation{Type: "scroll", Container: target, Direction: protocol.ScrollDirectionDown, Amount: protocol.ScrollAmountHalf})
@@ -81,7 +84,7 @@ func TestScrollTouchLayersAxes(t *testing.T) {
 		{"foreground_middle", scrollOverlayTestRect(500, 1100, 580, 1300), 2, false, 540},
 		{"blocked_point", screenRect(), 2, false, -1},
 		{"blocked_ref", screenRect(), 2, true, -1},
-		{"unknown_point", screenRect(), 1, false, 540},
+		{"later_blocker", screenRect(), 1, false, -1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			obs, v := scrollLayerInputs(t, []rawNodeSpec{
@@ -293,7 +296,8 @@ func TestScrollTouchLayersGuardrails(t *testing.T) {
 	t.Run("no_partial_winner", func(t *testing.T) {
 		horizontal := scrollOverlayTestList(0, scrollOverlayTestRect(0, 0, 1080, 400))
 		horizontal.Class = "android.widget.HorizontalScrollView"
-		obs, _ := scrollLayerInputs(t, []rawNodeSpec{root, full, horizontal, horizontal}, 0, 1, 1)
+		obs, v := scrollLayerInputs(t, []rawNodeSpec{root, full, horizontal, horizontal}, 0, 1, 1)
+		v.capture.Nodes[3].HasWindowID = false
 		if p, err := resolveScrollPlan(obs, &point); p != nil || err == nil || err.Code != protocol.CodeAmbiguousPoint {
 			t.Fatalf("cannot accept the only vertical list behind tied owners: %+v %+v", p, err)
 		}

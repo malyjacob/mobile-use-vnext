@@ -151,7 +151,7 @@ func (f *pointHitFrame) resolveForeground(v *tapPublicView, covered []*protocol.
 	}
 	target := f.anchor
 	if target < 0 {
-		// No partial elimination. Only veto a result when there is explicit
+		// No partial elimination. Only veto a result when there is layer
 		// evidence against the owner the ordinary full-set rule would use.
 		targets := innermostPointOwners(v, filterMatchingPointOwners(collectPointOwners(v, f.hits), op))
 		if len(targets) == 0 && len(eligible) == 1 {

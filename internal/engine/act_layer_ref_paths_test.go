@@ -58,7 +58,7 @@ func TestLayerRefStatic(t *testing.T) {
 			order, bottom int
 			allow         bool
 		}{
-			{"background", 0, 2600, true}, {"exclusive", 0, 2411, true}, {"foreground", 2, 2600, false}, {"avoid", 2, 2411, true},
+			{"background", 0, 2600, true}, {"exclusive", 0, 2411, true}, {"inferred_exclusive", 1, 2411, true}, {"foreground", 2, 2600, false}, {"avoid", 2, 2411, true},
 		} {
 			t.Run(op+"/"+tc.name, func(t *testing.T) {
 				c := layerRefCapture(d, op, fab, scrollOverlayTestRect(0, 0, 1200, tc.bottom), tc.order)
@@ -180,7 +180,7 @@ func TestLayerRefDryRunAndDiagnostics(t *testing.T) {
 	d := targetProofDisplay()
 	target := scrollOverlayTestRect(100, 100, 500, 300)
 	for _, op := range []string{"tap", "long_press", "text"} {
-		for _, order := range []int{-1, 0, 2} {
+		for _, order := range []int{-1, 0, 1, 2} {
 			c := layerRefCapture(d, op, target, screenRect(), order)
 			p := scrollProjection(t, c)
 			obs := &observationState{Projection: p, Screen: d, DisplayID: d.ID}
@@ -191,16 +191,13 @@ func TestLayerRefDryRunAndDiagnostics(t *testing.T) {
 			n := publicNodeByRawIndex(p, 2)
 			req := &protocol.Operation{Type: op, Target: &protocol.Target{UseRef: true, Ref: n.Ref}}
 			list := buildStaticCandidates(obs, view, req, []candidateEntry{{node: n, relation: candidateRelationOverlapping}})
-			want := order == 0 || order < 0 && op != "tap"
+			want := order <= 1
 			if len(list) != 1 || list[0]["executable"] != want {
 				t.Fatalf("%s order=%d expected executable=%v", op, order, want)
 			}
-			if order < 0 {
-				continue
-			}
 			plan := &tapPlan{directRef: op == "tap", x: 300, y: 200}
 			_, refs := matchedTapRejectionDiagnostics(obs, view, req, n, n, plan, targetChangedReasonScopeBlocked)
-			if order == 0 && len(refs) != 0 || order == 2 && (len(refs) != 1 || refs[0] != publicNodeByRawIndex(p, 1).Ref) {
+			if want && len(refs) != 0 || order == 2 && (len(refs) != 1 || refs[0] != publicNodeByRawIndex(p, 1).Ref) {
 				t.Fatalf("%s order=%d unexpected blockers %v", op, order, refs)
 			}
 		}

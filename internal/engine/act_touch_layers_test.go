@@ -106,8 +106,13 @@ func TestActTouchLayerOrderEvidence(t *testing.T) {
 		{"ordered", func(c *device.Capture) {}, 5},
 		{"xml_reversed", func(c *device.Capture) { c.Nodes[0].Children = []int{4, 1} }, 5},
 		{"paint_reversed", func(c *device.Capture) { c.Nodes[1].DrawingOrder = 2 }, 3},
-		{"equal", func(c *device.Capture) { c.Nodes[1].DrawingOrder = 1 }, -1},
-		{"missing", func(c *device.Capture) { c.Nodes[1].HasDrawingOrder = false }, -1},
+		{"equal", func(c *device.Capture) { c.Nodes[1].DrawingOrder = 1 }, 5},
+		{"missing", func(c *device.Capture) { c.Nodes[1].HasDrawingOrder = false }, 5},
+		{"missing_reversed", func(c *device.Capture) {
+			c.Nodes[1].HasDrawingOrder = false
+			c.Nodes[4].HasDrawingOrder = false
+			c.Nodes[0].Children = []int{4, 1}
+		}, 3},
 		{"negative", func(c *device.Capture) { c.Nodes[1].DrawingOrder = -1 }, -1},
 		{"truncated_wrapper", func(c *device.Capture) { c.Nodes[2].Truncated = true }, -1},
 		{"context_wrapper", func(c *device.Capture) { c.Nodes[2].Visible = false }, -1},
@@ -176,6 +181,7 @@ func TestActTouchLayerThirdBranch(t *testing.T) {
 	n.Children = nil
 	n.Index = 6
 	n.DrawingOrder = 1
+	n.EvidenceInvalid = true
 	c.Nodes = append(c.Nodes, n)
 	c.Nodes[0].Children = append(c.Nodes[0].Children, 6)
 	l := newTouchLayers(&c, nil, nil)
@@ -184,8 +190,70 @@ func TestActTouchLayerThirdBranch(t *testing.T) {
 			t.Fatal("unresolved third party discarded")
 		}
 	}
+	c.Nodes[6].EvidenceInvalid = false
 	c.Nodes[6].DrawingOrder = 2
 	if newTouchLayers(&c, nil, nil).front([]int{3, 6, 5}) != 6 {
 		t.Fatal("unique highest missing")
+	}
+}
+
+func TestActSiblingOrderDialog(t *testing.T) {
+	for _, missing := range []bool{false, true} {
+		c := orderedTouchCapture(0, 0)
+		c.Nodes[2].DrawingOrder = 0
+		c.Nodes[2].HasDrawingOrder = !missing
+		p := scrollProjection(t, c)
+		obs := &observationState{Projection: p, Screen: c.Display, DisplayID: c.Display.ID}
+		n := publicNodeByRawIndex(p, 3)
+		_, _, plan, e := staticTapRefCheck(obs, &protocol.Operation{Type: "tap", Target: &protocol.Target{UseRef: true, Ref: n.Ref}})
+		if e != nil || plan == nil {
+			t.Errorf("dialog missing=%v: %+v", missing, e)
+		}
+	}
+}
+
+func TestActSiblingOrderFixed(t *testing.T) {
+	for _, kind := range []string{"tap", "long_press", "text", "swipe"} {
+		t.Run(kind, func(t *testing.T) {
+			c := pointLayerFrame(kind)
+			c.Nodes[2].DrawingOrder = 1
+			op := pointLayerOp(kind)
+			run := pointFallbackPrepare(t, c, c, 1089, 2402, op)
+			check, err := resolveObservedPoint(run.obs, op)
+			if err != nil || check.index != 2 || !check.foreground.filtered {
+				t.Fatalf("expected later owner: %+v %v", check, err)
+			}
+			explicit := pointLayerFrame(kind)
+			pointFallbackRequireAllowed(t, pointLayerProof(t, kind, explicit, c))
+			pointFallbackRequireAllowed(t, pointLayerProof(t, kind, c, explicit))
+			flipped := pointLayerFrame(kind)
+			flipped.Nodes[1].HasDrawingOrder = false
+			flipped.Nodes[0].Children = []int{2, 1}
+			pointFallbackRequirePointChanged(t, pointLayerProof(t, kind, c, flipped))
+		})
+	}
+}
+
+func TestActSiblingOrderCycle(t *testing.T) {
+	c := pointLayerFrame("tap")
+	n := c.Nodes[1]
+	n.Index, n.Text = 3, "third"
+	c.Nodes[1].DrawingOrder = 2
+	c.Nodes[2].HasDrawingOrder = false
+	c.Nodes[0].Children = append(c.Nodes[0].Children, 3)
+	c.Nodes = append(c.Nodes, n)
+	l := newTouchLayers(&c, nil, nil)
+	for _, ids := range [][]int{{1, 2, 3}, {2, 3, 1}, {3, 1, 2}} {
+		if !l.above(ids[1], ids[0]) || l.front(ids) != -1 {
+			t.Fatal("cycle", ids)
+		}
+	}
+	for _, kind := range []string{"tap", "swipe"} {
+		op := pointLayerOp(kind)
+		run := pointFallbackPrepare(t, c, c, 1089, 2402, op)
+		check, err := resolveObservedPoint(run.obs, op)
+		if kind == "tap" && (err == nil || err.Code != protocol.CodeAmbiguousPoint) || kind == "swipe" && (err != nil || len(check.indices) != 3 || check.foreground.filtered) {
+			t.Fatalf("%s cycle: %+v %v", kind, check, err)
+		}
 	}
 }

@@ -226,14 +226,29 @@ func refFacts(view *tapPublicView, target *protocol.Node, scroll bool) *refEvide
 			continue
 		}
 		blocker := isTouchInteractive(node) || isScrollContainer(node) || rawTouchBlocker(&ns[j])
-		if f.order.above(idx, j) {
+		higher, source := f.order.compare(idx, j)
+		// A physical drawer may precede its backdrop in accessibility order.
+		// Keep the existing full-width reverse guard ahead of inference.
+		if scroll && source == orderSibling && isScrollContainer(node) {
+			if higher {
+				if _, found := f.panelAbove(j, idx); found {
+					f.mask(f.base, node)
+					continue
+				}
+			} else if _, found := f.panelAbove(idx, j); found {
+				behind = append(behind, j)
+				f.recordBackground(j, node, r, true, false)
+				continue
+			}
+		}
+		if higher {
 			f.recordBackground(j, node, r, blocker, true)
 			continue
 		}
 		if r.Empty() {
 			continue
 		}
-		foreground := f.order.above(j, idx)
+		foreground := source != orderUnknown
 		if scroll && isScrollContainer(node) {
 			// Opening a drawer can make even the exposed strip of the
 			// underlying list unsafe. Preserve that stronger reverse guard.

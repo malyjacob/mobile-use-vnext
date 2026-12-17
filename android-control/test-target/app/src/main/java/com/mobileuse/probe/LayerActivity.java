@@ -59,6 +59,7 @@ public final class LayerActivity extends Activity {
     private final class Page extends FrameLayout {
         final String scene;
         final int delay;
+        final boolean equalOrder;
         final Map<String, Integer> metrics = new LinkedHashMap<>();
         TextView counts;
         FrameLayout area;
@@ -71,6 +72,7 @@ public final class LayerActivity extends Activity {
             super(LayerActivity.this);
             String name = intent.getStringExtra("scene");
             scene = name == null ? "bars" : name;
+            equalOrder = intent.getBooleanExtra("equal_order", false);
             delay = Math.max(0, intent.getIntExtra("delay_ms", 3000));
             setFocusableInTouchMode(true);
             requestFocus();
@@ -115,6 +117,7 @@ public final class LayerActivity extends Activity {
                 case "fab_partial":
                 case "fab_full":
                 case "unordered":
+                case "reverse_order":
                 case "flip": fab(); break;
                 case "long":
                 case "scroll":
@@ -160,7 +163,7 @@ public final class LayerActivity extends Activity {
                         AccessibilityNodeInfo info) {
                     super.onInitializeAccessibilityNodeInfo(host, info);
                     info.setViewIdResourceName(getPackageName() + ":id/" + name);
-                    if ("unordered".equals(scene) && ("Row".equals(name) || "Fab".equals(name))) {
+                    if (equalOrder || ("unordered".equals(scene) && ("Row".equals(name) || "Fab".equals(name)))) {
                         info.setDrawingOrder(1);
                     }
                 }
@@ -323,6 +326,8 @@ public final class LayerActivity extends Activity {
             TextView row = button(area, "Row", "row", false,
                     partial ? 0 : x, y, partial ? w : size, overlap);
             TextView fab = button(area, "Fab", "fab", true, x, y, size, size);
+            // Deliberate counterexample: accessibility order need not match touch routing.
+            if ("reverse_order".equals(scene)) row.setZ(10f);
             fab.setOnTouchListener((v, event) -> {
                 if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
                     metrics.put("exclusive", event.getY() >= overlap ? 1 : 0);
@@ -348,6 +353,16 @@ public final class LayerActivity extends Activity {
             } else if (scene.startsWith("swipe")) {
                 back.setOnTouchListener(new Swipe(false));
                 front.setOnTouchListener(new Swipe(true));
+                if (equalOrder && "swipe".equals(scene)) {
+                    // Only the obscured owner changes between observation and dispatch.
+                    flip = () -> {
+                        back.setText("Changed");
+                        back.setContentDescription("Changed");
+                        metrics.put("flipped", 1);
+                        report();
+                    };
+                    postDelayed(flip, delay);
+                }
             } else {
                 reset("double pinch direction shield");
                 front.setOnTouchListener(new Gestures());

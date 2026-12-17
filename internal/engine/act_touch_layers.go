@@ -77,39 +77,64 @@ func (l *touchLayers) lowerWindow(a, b int) bool {
 	return l != nil && l.layers != nil && l.valid(a) && l.valid(b) && l.layers[l.c.Nodes[a].WindowID] < l.layers[l.c.Nodes[b].WindowID]
 }
 
-// above compares window layers first. Within a window only the two raw
-// siblings at the fork carry comparable paint indices. Missing evidence
-// anywhere between a leaf and the fork defeats this proof.
+type touchOrderSource uint8
+
+const (
+	orderUnknown touchOrderSource = iota
+	orderWindow
+	orderDrawing
+	orderSibling
+)
+
 func (l *touchLayers) above(a, b int) bool {
+	higher, _ := l.compare(a, b)
+	return higher
+}
+
+// Only the two raw siblings at the fork have comparable paint indices.
+// An unavailable path never qualifies for the sibling-order fallback.
+func (l *touchLayers) compare(a, b int) (bool, touchOrderSource) {
 	if a == b || !l.valid(a) || !l.valid(b) {
-		return false
+		return false, orderUnknown
 	}
 	ns := l.c.Nodes
 	id := ns[a].WindowID
 	if ns[b].WindowID != id {
-		return l.lowerWindow(b, a)
+		if l.layers == nil || l.layers[id] == l.layers[ns[b].WindowID] {
+			return false, orderUnknown
+		}
+		return l.lowerWindow(b, a), orderWindow
 	}
 	if l.topo.isAncestor(a, b) || l.topo.isAncestor(b, a) {
-		return false
+		return false, orderUnknown
 	}
 	x, y := a, b
 	for !l.topo.isAncestor(ns[x].Parent, b) {
 		x = ns[x].Parent
 		if !l.valid(x) || ns[x].WindowID != id {
-			return false
+			return false, orderUnknown
 		}
 	}
 	fork := ns[x].Parent
 	if !l.valid(fork) || ns[fork].WindowID != id || (fork == l.c.Root && ns[fork].ClassName == "") {
-		return false
+		return false, orderUnknown
 	}
 	for ns[y].Parent != fork {
 		y = ns[y].Parent
 		if !l.valid(y) || ns[y].WindowID != id {
-			return false
+			return false, orderUnknown
 		}
 	}
-	return ns[x].HasDrawingOrder && ns[y].HasDrawingOrder && ns[y].DrawingOrder >= 0 && ns[x].DrawingOrder > ns[y].DrawingOrder
+	left, right := &ns[x], &ns[y]
+	if left.HasDrawingOrder && left.DrawingOrder < 0 || right.HasDrawingOrder && right.DrawingOrder < 0 {
+		return false, orderUnknown
+	}
+	if left.HasDrawingOrder && right.HasDrawingOrder && left.DrawingOrder != right.DrawingOrder {
+		return left.DrawingOrder > right.DrawingOrder, orderDrawing
+	}
+	// Validation assigns entry times in Children order. Use them only for
+	// these siblings, never for arbitrary leaves or across captures.
+	return l.topo.tin[x] > l.topo.tin[y], orderSibling
 }
 
 // front nominates a possible winner, then verifies every comparison.
