@@ -47,7 +47,7 @@ pwsh -NoProfile -File scripts/test-engine.ps1
 
 ## 4. 实现提交与改动边界
 
-- **实现提交**：本记录所在提交（`0.76.0` / 共同契约 `56` / Android `versionCode` `80`）。
+- **实现提交**：`ed6eb4b7cd4805afea6043ab7eecd880bd91fae3`（`0.76.0` / 共同契约 `56` / Android `versionCode` `80`）。
 - **已实现与已单测**：
   - 协议解码、强类型客户端编码、HTTP 入口、MCP 适配层与引擎直接入口共用 `ValidateEffectiveDefaults()` 与 `EffectiveAutoSubmit()`：省略 `auto_submit` 与显式 `auto_submit=false` 行为完全一致（仅聚焦、写入与精确读回，不提交、省略 `Result.text_input`、省略 `visual_change`、收敛归入 `ActTextWrite` 档、控制投影 `work.auto_submit=false`）；省略或 `auto_submit=false` 时携带 `submit_ref` 在认领前被拒绝，不消费 `O`。
   - MCP 14 工具目录指纹更新为 `2aa76387d19743f286f5136e51a628b907bc6f1dec216ed8d66094d14afd5f71`；发现内容摘要更新为 `1be101311bfbca41c2991ed5d473a9b1ae5c54554db1b35d5d812c29c71b8959`；结构基线摘要更新为 `bdfdd8bc6c402008434c07d2569476b2ee253a42d60fa3f6f0e7fea2d4a79f31`；`skills/mobile-use/SKILL.md` 摘要更新为 `14d11f0dac0fe23e277c0f96dc491fae713370aa483ae895d89437195bf606ff`。
@@ -62,6 +62,26 @@ pwsh -NoProfile -File scripts/test-engine.ps1
 - 引擎生产代码（`internal/engine/act.go`、`settle.go`、`text_stage.go`、`text_submit.go`、`control_activity.go`）全部经由 `Operation.EffectiveAutoSubmit()` 与 `Operation.IsSubmitTap()` 判定，无第二处手写默认值。
 - 控制 App（`ServiceClient.java`、`ControlCopy.java`、`RuntimeSheet.tsx`）仅消费服务端投影的可空布尔，无默认值假设。
 - `internal/mcp`、`scripts/mcp-probe`、`eval/`、`docs/`、`README.md`、`README.zh-CN.md` 与 `skills/mobile-use/SKILL.md` 中所有直接及间接提及默认提交或 `submit_ref` 忽略规则的表述均已逐一核对并同步更新。
+
+### 构建与覆盖部署
+
+主代理从干净实现提交 `ed6eb4b7cd4805afea6043ab7eecd880bd91fae3` 执行构建、双清单核验、Windows 探针替换与 OnePlus PKR110（`3B1F4SE75CY4B0NW`）同签名覆盖安装：
+
+```powershell
+pwsh -NoProfile -File scripts/build-release.ps1
+pwsh -NoProfile -File scripts/verify-manifest.ps1 -Manifest build/release/manifest.json
+pwsh -NoProfile -File scripts/build-host-tools.ps1
+pwsh -NoProfile -File scripts/build-host-tools.ps1 -VerifyOnly
+adb -s 3B1F4SE75CY4B0NW install --no-incremental -r build/release/control.apk
+adb -s 3B1F4SE75CY4B0NW shell am start -n com.mobileuse.vnext/.MainActivity
+adb -s 3B1F4SE75CY4B0NW shell pm path com.mobileuse.vnext
+adb -s 3B1F4SE75CY4B0NW shell sha256sum <apk_path>
+Invoke-RestMethod http://127.0.0.1:18881/health
+```
+
+- **手机清单与同签名覆盖安装**：`build/release/manifest.json` 核验 `PASS`（`source_dirty=false`，`release_version=0.76.0`，`contract_version=56`，`version_code=80`，14 工具目录指纹 `2aa76387d19743f286f5136e51a628b907bc6f1dec216ed8d66094d14afd5f71`，证书 SHA-256 `85d99205f44ffafcb77dfb19cf7832183535b606752b6a5d6547ef9c948e3cb7`）。`control.apk` 大小 `23,760,264 B`，安装前后 `firstInstallTime=2026-12-03 08:13:48` 不变（保留 App 私有数据），版本由 `0.75.1 / 79` 升至 `0.76.0 / 80`，设备端已安装 APK 的 SHA-256 与清单一致，均为 `5feba5843295f1917e910705646215be58a025734c436f74333dfbdf021990ae`。启动控制 App 后经既有转发 `18881→18880` 核验 `GET /health` 返回 `200`（`release_version=0.76.0`、`contract_version=56`）。
+- **Windows 磁盘探针替换**：`build/host-tools-manifest.json` 与 `-VerifyOnly` 核验 `PASS`（`source_dirty=false`，同源提交 `ed6eb4b7cd4805afea6043ab7eecd880bd91fae3`），`build/mcp-probe.exe` 大小 `10,222,592 B`，SHA-256 `9d1fea7b5592e419d1191fbdbc0f780fe199fd415dee6302a379f6208f1abd2b`。
+- **独立探针实机进程与依赖方切换**：按用户当次指令未执行实机行为测试与线上独立探针运行；依赖方 Agent 的配置、重连与本地 Skill 副本同步由用户自行处理。
 
 ## 6. 未覆盖项与原因
 

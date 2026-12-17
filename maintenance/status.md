@@ -1,5 +1,7 @@
 # 项目实施状态
 
+2026-12-17，`0.76.0`（契约 56，versionCode 80，实现 `ed6eb4b`）采用路线 B 将 `act.text` 的 `auto_submit` 默认值改为 `false`，并在 `auto_submit` 省略或 `false` 时认领前以 `422 invalid_request` 拒绝 `submit_ref`；同步更新 MCP Server Instructions、`act` 描述、`text` 分支 Schema（`auto_submit.default=false` 与 `if`/`then`）、`skills/mobile-use/SKILL.md`、14 工具目录指纹与全部正式文档。Go 非引擎 18 包、引擎 1,020 项、Android JVM/前端 91 项、eval 64 项单测与独立只读文档审计均通过；双清单核验、Windows `build/mcp-probe.exe` 替换、OnePlus 同签名覆盖安装（保留私有数据）及 `/health` 版本核验通过。按用户指定未执行实机行为测试与线上独立探针运行，依赖方配置与 Skill 副本自行同步。见[验证记录](verification/act-text-auto-submit-default-false.md)。
+
 2026-12-17，`0.75.1`（契约 55，versionCode 79，实现 `09091c5`）虚屏明确无首帧时省略视觉比较，缩略图退出按剩余预算分段等待。OnePlus 空虚屏附图 BACK 三模式中位数从 1,128 降至 813 ms。无图、附图和连拍均省略视觉字段，同屏受控页恢复比较。覆盖安装、Windows 探针替换及三模式独立验证通过，依赖方自行重连。见[验证记录](verification/visual-no-frame-and-exit-wait.md)。
 
 2026-12-17，`0.75.0`（契约 54，versionCode 78，实现 `1a3332a`）分开报告树与画面变化，移除观察级 visual 与 hint。OnePlus 受控虚屏 5 次静态操作均为双 unchanged，计数变化未达视觉门槛。双轨离屏细线均检出 15/15。手机覆盖、Windows 探针替换和三模式独立验证通过，空虚屏附图 BACK 均为 unknown 且耗时增加。主屏、完整快轨时延及五个用户场景未验证。见[提案](proposals/implemented/tree-and-visual-change-separation.md)与[验证记录](verification/tree-and-visual-change-separation.md)。
