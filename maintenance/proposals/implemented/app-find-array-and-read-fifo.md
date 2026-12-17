@@ -1,6 +1,7 @@
 # 提案：为 app.find 增加数组 OR 查询，在引擎内按 FIFO 调度只读设备请求
 
-状态：提案，未实现。
+状态：已实现。
+实现提交：`70ab653930882a2f26a26844e45495c58e9252de`，探针修正与最终交付提交 `2f4b350392fc065372df2524836d8ac8a297b9fe`。
 基线提交：`96793d556db25222ce988d045ba4e5e3f06b2ca5`（分支 `master`，2026-12-17）。
 适用范围：手机 HTTP API、HTTP MCP、强类型客户端的 app.find，以及需要普通工作位的 app.find、app.list、snap、watch。
 影响范围：internal/{protocol,client,mcp,httpapi,engine,eventlog}、AGENTS.md、maintenance/{process.md,decisions.md,verification/}、docs/、release/versions.json 与生成物，详见 §6。
@@ -25,11 +26,11 @@
 
 ### 1.2 证据链
 
-- HTTP 严格解码与强类型回写见 `internal/protocol/surface.go:63,185–262`、`encode.go:818–823`。MCP 声明和转发见 `internal/mcp/schema.go:1253,1282`、`server.go:168,764`。现行上限和返回字段见 [接口](../../docs/interface.md#L717)。
+- HTTP 严格解码与强类型回写见 `internal/protocol/surface.go:63,185–262`、`encode.go:818–823`。MCP 声明和转发见 `internal/mcp/schema.go:1253,1282`、`server.go:168,764`。现行上限和返回字段见 [接口](../../../docs/interface.md#L717)。
 - `internal/engine/app.go:49–90` 区分 detached find 与绑定会话的 list。下列引擎文件均相对 `internal/engine/`。见 `app_query.go:27–114,165–215`，命中同一控制 App 实例的有效清单可直接过滤，未命中和 list 竞争 `app.go:471–509` 的工作位。占用返回 busy，清单读取失败返回 503。缓存写入在读取后的取消检查之外，新增等待后尤其要避免旧候选写回。
-- `snap.go:34–143` 与 `watch.go:17–18`、[架构](../../docs/architecture.md#L194) 描述共用图片准入和各自预算。普通工作、wait_for、释放与强制脱离另见 `operations.go:332–398,462–510`、`retirement.go:139`。仅改 app 入口会漏掉竞争者。
+- `snap.go:34–143` 与 `watch.go:17–18`、[架构](../../../docs/architecture.md#L194) 描述共用图片准入和各自预算。普通工作、wait_for、释放与强制脱离另见 `operations.go:332–398,462–510`、`retirement.go:139`。仅改 app 入口会漏掉竞争者。
 - `ordinary_admission.go:14–28` 把账本和受管 shell 屏障与工作位区分开。`control.go:540–610` 先去重 STOP，再按活动会话撤权。`engine.go:1149–1177` 在无活动会话时直接返回。`operations.go:40–45` 与 `end.go:49–85` 区分 detached P 与会话关闭。仅清空当前会话的等待项会遗漏 detached 读取。
-- 两种入口最终受 `internal/httpapi/delivery.go:16–52` 和 `server.go:265,290,455` 的预留限制。仅 2 槽共 4 MiB，单 watch 预留 3 MiB。在进引擎前占槽会挡住第三个冷查询。正式 APK 丢弃 stderr（[运行说明](../../docs/phone-operations.md#L65)），验收须有可读取的证据。
+- 两种入口最终受 `internal/httpapi/delivery.go:16–52` 和 `server.go:265,290,455` 的预留限制。仅 2 槽共 4 MiB，单 watch 预留 3 MiB。在进引擎前占槽会挡住第三个冷查询。正式 APK 丢弃 stderr（[运行说明](../../../docs/phone-operations.md#L65)），验收须有可读取的证据。
 - 宿主可能批量规划、串行派发、最后聚合。本机 DSH 0.3.0-rc.3 安装包内 `dsh-tools/lib/shared-DQyaYz78.js:898–906,928–930,1315–1318` 对缺少并发安全声明的调用独占执行，`dsh-mcp-client/lib/index.js:817–835` 的普通 MCP 定义未设置该声明。此例仅解释观测歧义，实施和验证不依赖该软件。
 
 ### 1.3 为什么直觉会出错
@@ -95,9 +96,9 @@
 
 ### 6.2 配置与取值
 
-固定 1 执行 + 6 等待，每项最多 45 秒，调用方不可调。末位最多等当前一项及五个前驱。依据 [OnePlus 串行测试](../verification/tool-call-latency-20261210.md#L56) 默认 watch P95 约 5.41 秒，按 6 秒 × 6 项 × 1.25 取 45 秒。最长采样组约 22.38 秒，多个长任务可能到期。此为容量估算，无并发成功率保证。数组上限 16 为限制逐条匹配成本的建议值，独立于队列容量。
+固定 1 执行 + 6 等待，每项最多 45 秒，调用方不可调。末位最多等当前一项及五个前驱。依据 [OnePlus 串行测试](../../verification/tool-call-latency-20261210.md#L56) 默认 watch P95 约 5.41 秒，按 6 秒 × 6 项 × 1.25 取 45 秒。最长采样组约 22.38 秒，多个长任务可能到期。此为容量估算，无并发成功率保证。数组上限 16 为限制逐条匹配成本的建议值，独立于队列容量。
 
-`internal/engine/engine.go:229,243`、`app.go:494`、`snap.go:34–38`、[watch 预算](../../docs/architecture.md#L198) 对应清单缓存 60 秒，查询、snap、watch 最大工作预算分别 30、25、37 秒。含等待分别 75、70、82 秒。对照 `internal/client/client.go:29,123` 和 `internal/httpapi/server.go:80` 的默认 90 秒，最长组合名义剩余 8 秒。传输和外部更短期限仍可能提前结束。
+`internal/engine/engine.go:229,243`、`app.go:494`、`snap.go:34–38`、[watch 预算](../../../docs/architecture.md#L198) 对应清单缓存 60 秒，查询、snap、watch 最大工作预算分别 30、25、37 秒。含等待分别 75、70、82 秒。对照 `internal/client/client.go:29,123` 和 `internal/httpapi/server.go:80` 的默认 90 秒，最长组合名义剩余 8 秒。传输和外部更短期限仍可能提前结束。
 
 ### 6.3 日志与可观测性
 
@@ -115,7 +116,7 @@
 
 ### 6.5 契约与文档影响
 
-同步 docs/{architecture,interface,mcp,client,integration,control-protocol,runbook}.md 中相关入口、STOP、缓存、阶段、超时、错误、取消和示例，核对手机控制端与探针。按 [版本源](../../release/versions.json) 从 0.73.0 / 52 / 76 拟升至 0.74.0 / 53 / 77，实施前核对版本占用，仅改唯一版本源并运行生成脚本。工具目录指纹随 schema 更新。正式文档另走独立只读审计。
+同步 docs/{architecture,interface,mcp,client,integration,control-protocol,runbook}.md 中相关入口、STOP、缓存、阶段、超时、错误、取消和示例，核对手机控制端与探针。按 [版本源](../../../release/versions.json) 从 0.73.0 / 52 / 76 拟升至 0.74.0 / 53 / 77，实施前核对版本占用，仅改唯一版本源并运行生成脚本。工具目录指纹随 schema 更新。正式文档另走独立只读审计。
 
 ## 7. 预期效果与能力边界
 
@@ -139,7 +140,7 @@
 
 ## 8. 验证计划
 
-以下均为计划，尚未执行。
+本节保留确认时的验证计划。执行范围、结果与边界见 §11。
 
 ### 8.1 单元测试
 
@@ -167,7 +168,7 @@
 | 数组及缓存 | 多词命中同一包、不同包、单词、无命中和非法数组。比对同一清单并集和结构，热缓存命中无需工作位 |
 | 冷缓存 | 每组前停止 find 流量超过 60 秒，确认未命中。用长 watch 先占位，屏障放行三个 find，要求三个未命中并在释放前入队，按序执行并独立返回。另测无占位直接并发，未形成重叠不能算并发通过 |
 | 工作位占用与混排 | 用受控测试界面上无破坏性的 act 附带长 watch 占位，混发四类合法读取，引用用原会话有效 P。验证写工作期间可入队、普通新工作不能抢位，取位顺序与入队一致，watch 正常参与 |
-| 满队与取消 | 长 watch 占位，先用 diagnose 确认六项在等，再发第七项须在占位释放前 queue_full。独立子例取消队中一项（HTTP 断开，MCP 2025-11-25 同一会话 notifications/cancelled，另测 2026-07-28 无会话 POST/SSE 断开，见 [取消规则](../../docs/mcp.md#L349)），确认摘除后补一项，取消项无取位，其余顺序不变，会话仍有效 |
+| 满队与取消 | 长 watch 占位，先用 diagnose 确认六项在等，再发第七项须在占位释放前 queue_full。独立子例取消队中一项（HTTP 断开，MCP 2025-11-25 同一会话 notifications/cancelled，另测 2026-07-28 无会话 POST/SSE 断开，见 [取消规则](../../../docs/mcp.md#L349)），确认摘除后补一项，取消项无取位，其余顺序不变，会话仍有效 |
 | 等待截止 | 受控系统测试用三个长 watch（0.5 fps、12 帧）排在目标前。首项取位后先排第二项，约 8 秒时按序入队第三项和目标，以摘要确认顺序。按历史耗时第三项约等 37 秒，目标前约剩 59 秒工作量，确保持续占位超过 45 秒。目标约 45 秒返回 queue_timeout，以引擎时间核对不提前、不再取位。逐项核查工作期限和客户端总期限 |
 | STOP | 活动长 watch + 混合队列（含冷 find）时从手机控制 App 触发 STOP。确认撤权先于自然结束、队列清空、旧项无后续取位或成功交付、旧工作不覆盖新会话。另测普通 end 与单请求取消的作用域。不可可靠制造的微小竞态由 §8.1 闸门覆盖 |
 
@@ -199,15 +200,26 @@
 4. 主代理按 §8.2 核验手机清单、单 APK 保数据覆盖安装，完成最小实机闭环。同提交构建并替换 Windows build/mcp-probe.exe，-VerifyOnly 核验主机清单后，经双端口转发独立验证手机 HTTP MCP。依赖方切换由用户负责，不做真实 Harness 验证。
 5. 写验证记录。实现提交落盘后再补 §11、写入实现 hash、移入 implemented/ 并重写链接，另提交归档。部分落地如实列缺口。
 
-## 11. 实现结果（归档时补写）
+## 11. 实现结果
+
+实现提交 `70ab653930882a2f26a26844e45495c58e9252de`，探针修正 `2f4b350392fc065372df2524836d8ac8a297b9fe`。见[实现与验证记录](../../verification/app-find-array-and-read-fifo.md)。
 
 ### 11.1 已落地
 
-归档时填写。
+| 提案条目 | 落点 |
+| --- | --- |
+| 数组 OR、严格输入与并集去重 | protocol/surface.go、encode.go、mcp/schema.go、engine/app_query.go。沿用原缓存 |
+| 单工作位、六项、45 秒、四类只读 | engine/read_queue.go、operations.go、app.go、snap.go 与 httpapi/delivery.go |
+| STOP、单请求取消、关闭和提交 | control.go、end.go、engine.go、retirement.go、query_commit.go，核对原归属、代次和截止 |
+| 诊断与发布 | diagnose_schedule.go、协议与 MCP 投影、Windows 探针，0.74.0 / 53 / 77。实机双入口与跨入口顺序、满队、取消、超时、STOP 通过 |
 
 ### 11.2 与提案不同或未执行
 
-归档时填写。
+| 项 | 结论与理由 |
+| --- | --- |
+| 文件与审阅取舍 | 采纳交付预留后移、额度等待撤权、绑定语义、分版本取消、诊断取证、错峰超时和发布顺序建议。既有客户端及 MCP 转发复用强类型请求，不增加第二套过滤与队列。正式 APK 丢弃 stderr，按审阅修订使用有限内存摘要，不增加日志 |
+| 发布修正 | 首次独立探针无法识别新增诊断行。先红后补齐独立解析器，再从修正提交重建、核验及部署两端。文档审计建议全部采纳并复检 clean |
+| 验证边界 | 非引擎脚本初次误扫忽略目录，改在同一暂存树的干净导出执行。精确交错采用可控闸门，实机验证外部可观测行为。按用户范围排除真实 Harness，依赖方切换由用户处理 |
 
 ---
 
