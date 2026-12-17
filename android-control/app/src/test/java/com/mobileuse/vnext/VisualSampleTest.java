@@ -22,6 +22,7 @@ public final class VisualSampleTest {
     public static void main(String[] args) throws Exception {
         testProtocol();
         testTracks();
+        testNoFrame();
         testFrames();
         testDeadline();
         testBlockedFallback(false);
@@ -143,11 +144,34 @@ public final class VisualSampleTest {
         check(s.run(RENDER, CREATE) == null, "id changed");
     }
 
+    private static void testNoFrame() throws Exception {
+        // MUVS renderer, no first frame, zero sequence, no payload.
+        byte[] marker = {'M','U','V','S',1,1,2,0,0,0,0,0,0,0,0,0,56,4,0,0,96,9,0,0,72,0,(byte)160,0};
+        Source s = new Source() {
+            @Override public byte[] render(String generation, VisualSample sample, VisualDeadline d) {
+                return marker;
+            }
+        };
+        check(Arrays.equals(marker, s.run(AUTO, CREATE)) && s.measured == 2 && s.captured == 0,
+                "explicit no-frame skips capture after both geometry checks");
+        check(s.run(RENDER, CREATE) == null, "no-frame forbidden on locked renderer");
+        check(s.run(AUTO.replace("auto", "renderer"), CREATE) == null, "auto only");
+        for (int index : new int[]{5,6,7,8,16,20,24,26}) {
+            marker[index]++;
+            check(s.run(AUTO, CREATE) == null, "invalid marker");
+            marker[index]--;
+        }
+        s.mismatchAt = s.measured + 2;
+        check(s.run(AUTO, CREATE) == null && s.captured == 0, "rotation invalidates marker");
+    }
+
     private static void testFrames() {
         VisualSample.Frames f = new VisualSample.Frames();
-        check(!f.readable(0), "no first frame");
+        check(!f.readable(0) && f.awaitingFirstFrame(), "no first frame");
+        f.failed();
+        check(!f.readable(0) && !f.awaitingFirstFrame(), "first update failed, allow fallback");
         f.consumed();
-        check(f.readable(1) && !f.readable(2), "live frame");
+        check(f.readable(1) && !f.readable(2) && !f.awaitingFirstFrame(), "live frame");
         f.failed();
         check(!f.readable(1) && !f.readable(0), "failed update");
         f.consumed();

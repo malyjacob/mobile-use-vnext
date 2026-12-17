@@ -4,6 +4,7 @@ import com.mobileuse.vnext.shizuku.VisualDeadline;
 import com.mobileuse.vnext.shizuku.VisualThumbnailSampler;
 import com.mobileuse.vnext.shizuku.VisualThumbnailSampler.Size;
 
+import java.util.Arrays;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -56,19 +57,23 @@ final class VisualSample {
     /** GL-thread state. A failed update invalidates even a previously usable sequence. */
     static final class Frames {
         long sequence;
-        private boolean healthy;
+        private boolean updateFailed;
 
         void consumed() {
             sequence++;
-            healthy = true;
+            updateFailed = false;
         }
 
         void failed() {
-            healthy = false;
+            updateFailed = true;
+        }
+
+        boolean awaitingFirstFrame() {
+            return sequence == 0 && !updateFailed;
         }
 
         boolean readable(long since) {
-            return healthy && sequence != 0 && Long.compareUnsigned(sequence, since) >= 0;
+            return !updateFailed && sequence != 0 && Long.compareUnsigned(sequence, since) >= 0;
         }
     }
 
@@ -106,6 +111,9 @@ final class VisualSample {
             byte[] pixels = source.render(generation, this, deadline);
             if (measure(source, instance, generation, deadline) != id) return null;
             if (pixels != null) {
+                // Accept only the exact no-frame header on the guarded auto path.
+                if (auto && pixels.length == VisualThumbnailSampler.HEADER
+                        && Arrays.equals(pixels, size.noFrame())) return pixels;
                 return size.accepts(pixels, VisualThumbnailSampler.RENDERER, since) ? pixels : null;
             }
             // The second measurement also guards a possible same-request fallback.

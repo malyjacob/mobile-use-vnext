@@ -387,12 +387,16 @@ final class VirtualDisplayRenderer implements AutoCloseable {
                 && SystemClock.elapsedRealtime() < until && deadline.live();
         FutureTask<byte[]> read = new FutureTask<>(() -> {
             if (!active.getAsBoolean() || !current.attached || !current.surface.isValid()
-                    || !current.frames.readable(request.since) || !makeCurrent(pbuffer)
+                    || !makeCurrent(pbuffer)
                     || GLES20.glGetError() != GLES20.GL_NO_ERROR || !active.getAsBoolean()) {
                 return null;
             }
-            long frame = current.frames.sequence;
             Size actual = new Size(current.width, current.height, request.max);
+            if ("auto".equals(request.track) && current.frames.awaitingFirstFrame()) {
+                return actual.noFrame();
+            }
+            if (!current.frames.readable(request.since)) return null;
+            long frame = current.frames.sequence;
             if (frame == request.since) return actual.frame(frame, true);
             current.texture.getTransformMatrix(transform);
             return thumbnails.read(actual, frame, current.textureName, transform, quad, active);

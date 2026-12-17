@@ -35,7 +35,7 @@ flowchart TB
         ENG --> AND
     end
 
-    ICLI -->|HTTP + Bearer + Contract 54| HTTP
+    ICLI -->|HTTP + Bearer + Contract 55| HTTP
     UI <-->|/v1/control/sync & stop| HTTP
     App -.->|监督 stdin/stdout 回执| MCP
     App -.->|监督 & 桥接 Shizuku| SVC
@@ -244,8 +244,8 @@ flowchart LR
    - 8 步压缩顺序：露边细条（≤4px）→ `input` 重复标签去重 → 无标注非交互 `image` 全裁 → 祖先复合标签覆盖的被动文本叶裁剪 → 变空匿名容器清理 → 隐藏匿名容器扁平化（按裁剪后全部孩子原顺序透传）→ 无字可点击 `view` 提升为 `button` → `resource` 短尾名提取。
 4. **6 阶段保号连续性**：唯一匿名结构 → 6 项局部/全局内容身份 pass → 父容器投票（3A 同锚定父、3B 自底向上跨重包裹）→ 新锚点下局部恢复（支持深度上限 `8` 的透明单枝匿名壳穿透）→ 零位移 ordinal 恢复 → 单次静止几何收尾（仅限非 `editable` 无子叶与纯装饰图子树构成的交互图标容器，按「真叶 / 图标容器」分桶、四边差 ≤4px、同桶 ≥2 项严格增序配对；匹配预算 `Wmax=128×(Np+Nc+1)+65_536`）。提交门禁通过后才推进高水位与 `prev`。
 5. **树与画面**。引擎在锁外展开历史链、忽略 Ref 比较紧凑树和完整树，按[观察契约](interface.md#observation-与-quality)决定是否比较画面。提交时按最终选中的差分判定 `matched_base`，命中即丢弃画面候选。像素不参与输入授权、收敛、滚动位移或恢复，不进入 O、P、日志与账本。
-   - 认领 O 后，除纯写入外，第一次显示探测成功后在实时目标或前台重验之前按工作上下文采一张前帧。同帧重锚可沿用，第二次重验丢弃前帧且不重采。重验通过至派发间无采样。后帧使用常规后观察，连拍分镜不参与比较。
-   - `visual_sample` 经原认证桥绑定 App 实例、显示代次、传输代次与 SFID。App 在读取前后复核真实尺寸和旋转。未旋转的虚屏优先在 GL 线程按纹理变换分级缩小，可信序号相同可仅回帧头。首帧不可用或渲染读取失败可降级。主屏、旋转屏与降级路径经 Shizuku `screenshot_thumb` 逐行分区平均。后帧只读同轨。截图轨有附图请求时，在原图读取前后各复核一次几何，只复用通过目标、尺寸和时距检查、带 16 字节头的 RGBA/RGBX 原图。12 字节头或 PNG 仍可用于附图，不能用于画面比较，符合比较条件时给出 `unknown`，不补抓。
+   - 认领 O 后，除纯写入外，第一次显示探测成功后在实时目标或前台重验之前按工作上下文尝试采一张前帧。同帧重锚可沿用，第二次重验丢弃前帧且不重采。重验通过至派发间无采样。后帧使用常规后观察，连拍分镜不参与比较。
+   - `visual_sample` 经原认证桥绑定 App 实例、显示代次、传输代次与 SFID。App 在读取前后复核真实尺寸和旋转。未旋转的虚屏优先在 GL 线程按纹理变换分级缩小，可信序号相同可仅回帧头。当有效渲染器在动作前明确报告当前代次尚无首帧且没有消费错误时，`auto` 返回无像素的 `NO_FRAME` 帧头。本次跳过视觉比较，省略 `visual_change`，下次动作重新判断。首帧消费出错、渲染读取失败或采用 ImageReader 时仍可降级。主屏、旋转屏与降级路径经 Shizuku `screenshot_thumb` 逐行分区平均。缩略图读到 EOF 后按剩余预算分段等待进程退出，每次请求最多 5 毫秒，只有退出码为零且请求仍有效才接纳。后帧只读同轨。截图轨有附图请求时，在原图读取前后各复核一次几何，只复用通过目标、尺寸和时距检查、带 16 字节头的 RGBA/RGBX 原图。12 字节头或 PNG 仍可用于附图，不能用于画面比较，符合比较条件时给出 `unknown`，不补抓。
    - 每帧最多 2 秒，GL 最多 150 毫秒。各阶段共用开机时钟截止点，工作和后帧树龄各留 250 毫秒余量，后帧读图起点与树的时距最多 3 秒。采样专用的额外 SFID 复核只允许两条固定的只读显示查询，在内部桥接 `command` 携带 `visual_until` 时与缩略采样共用单个在途、无队列的辅助执行器。串行通道不等超期 Binder 或 GPU 物理结束。原有显示探测和普通附图仍按各自期限执行。采样失败只使证据不可用，撤权、原始显示错误和提交门禁仍独立生效。
 
 </details>
@@ -356,4 +356,4 @@ flowchart LR
 
 ### 发布
 
-版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.75.0` / 契约 `54` / versionCode `78`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹，手机清单的 `mcp` 字段固定记录 SDK 版本、最新协议 `2026-07-28` 与有序 `supported_protocols=["2026-07-28","2025-11-25","2025-06-18"]`。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物，手机清单核验同时强制比对 `mcp` 字段。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。
+版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.75.1` / 契约 `55` / versionCode `79`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹，手机清单的 `mcp` 字段固定记录 SDK 版本、最新协议 `2026-07-28` 与有序 `supported_protocols=["2026-07-28","2025-11-25","2025-06-18"]`。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物，手机清单核验同时强制比对 `mcp` 字段。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。

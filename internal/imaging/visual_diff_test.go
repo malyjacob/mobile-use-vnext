@@ -176,3 +176,45 @@ func TestVisualSourceSharedVector(t *testing.T) {
 		}
 	}
 }
+
+func TestDecodeVisualNoFrame(t *testing.T) {
+	q := device.VisualRequest{Display: device.Display{ID: 4, Generation: "gen", Width: 1080, Height: 2400}, Track: device.VisualAuto, Max: 160}
+	// Same header as VisualSampleTest. A renderer with no first frame has
+	// flags=2, sequence=0 and no payload.
+	b := []byte{'M', 'U', 'V', 'S', 1, 1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 56, 4, 0, 0, 96, 9, 0, 0, 72, 0, 160, 0}
+	if marker, err := DecodeVisual(q, b); err != nil || !marker.NoFrame {
+		t.Fatalf("fresh virtual display: %v", err)
+	}
+	for _, i := range []int{5, 6, 7, 8, 16, 20, 24, 26} {
+		bad := bytes.Clone(b)
+		bad[i]++
+		if _, err := DecodeVisual(q, bad); err == nil {
+			t.Errorf("accepted bad byte %d", i)
+		}
+	}
+	for _, bad := range [][]byte{b[:27], append(bytes.Clone(b), 1), append(bytes.Clone(b), make([]byte, 72*160*3)...)} {
+		if _, err := DecodeVisual(q, bad); err == nil {
+			t.Error("invalid marker length")
+		}
+	}
+	for i := 0; i < 6; i++ {
+		bad := q
+		switch i {
+		case 0:
+			bad.Display.ID = 0
+		case 1:
+			bad.Display.Rotation = 2
+		case 2:
+			bad.Display.Generation = ""
+		case 3:
+			bad.Track = device.VisualRenderer
+		case 4:
+			bad.Track = device.VisualScreencap
+		case 5:
+			bad.Track = device.VisualGeometry
+		}
+		if _, err := DecodeVisual(bad, b); err == nil {
+			t.Errorf("accepted marker on request %d", i)
+		}
+	}
+}

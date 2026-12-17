@@ -15,6 +15,7 @@ public final class VisualThumbnailSamplerTest {
     public static void main(String[] args) throws Exception {
         testArgs();
         testStream();
+        testProcessExit();
         testThinLine();
         testBadSource();
         testFrame();
@@ -63,12 +64,71 @@ public final class VisualThumbnailSamplerTest {
         check(new Size(64, 3, 32).thumbHeight == 2, "half up");
         check(new Size(1, 16384, 32).thumbWidth == 1, "minimum one pixel");
         check(new Size(3, 4, 32).thumbHeight == 4, "no upscale");
+    }
+
+    // A fake clock tests the requested wait slices, not scheduler-dependent wall time.
+    // EOF can precede exit. Only a confirmed zero exit strictly before the deadline counts.
+    private static void testProcessExit() throws Exception {
         for (int exit : new int[]{0, 1, -1, 255}) {
-            try (VisualDeadline d = new VisualDeadline(() -> 5, () -> true, 20, 0, 20)) {
-                byte[] frame = VisualThumbnailSampler.readProcess(new Child(exit), 32, d);
+            Child child = new Child(exit, 11);
+            try (VisualDeadline d = child.deadline()) {
+                byte[] frame = VisualThumbnailSampler.readProcess(child, 32, d);
                 check((frame != null) == (exit == 0), "child exit gate");
+                check(child.waits == 3 && child.lastWait == 2, "5 + 5 + remaining 2 ms");
             }
         }
+        for (int exitAt : new int[]{12, 13}) {
+            Child child = new Child(0, exitAt);
+            try (VisualDeadline d = child.deadline()) {
+                check(VisualThumbnailSampler.readProcess(child, 32, d) == null, "late exit");
+                check(child.waits == 3 && child.now == 12, "no wait past deadline");
+            }
+        }
+        for (int exitAt : new int[]{1, 11}) {
+            Child child = new Child(0, exitAt);
+            try (VisualDeadline d = new VisualDeadline(() -> child.now, () -> child.waits == 0,
+                    12, 0, 12)) {
+                check(VisualThumbnailSampler.readProcess(child, 32, d) == null, "peer cancelled");
+                check(child.waits == 1, "cancel before retry or publication");
+            }
+        }
+        // A peer check can consume the last millisecond after live() samples the clock.
+        Child edge = new Child(0, 12);
+        try (VisualDeadline d = new VisualDeadline(() -> edge.now, () -> {
+            edge.now = 12;
+            return true;
+        }, 12, 0, 12)) {
+            check(VisualThumbnailSampler.readProcess(edge, 32, d) == null && edge.waits == 0,
+                    "never request a zero-length wait");
+        }
+        Child finished = new Child(0, 11);
+        try (VisualDeadline d = new VisualDeadline(() -> finished.now, () -> {
+            if (finished.now == 11) finished.now = 12;
+            return true;
+        }, 12, 0, 12)) {
+            check(VisualThumbnailSampler.readProcess(finished, 32, d) == null,
+                    "final peer check consumed the last millisecond");
+        }
+        Child trailing = new Child(0, 1) {
+            @Override public InputStream getInputStream() {
+                return new ByteArrayInputStream(raw(2, 2, 2, 17));
+            }
+        };
+        try (VisualDeadline d = trailing.deadline()) {
+            VisualThumbnailSampler.readProcess(trailing, 32, d);
+            throw new AssertionError("trailing byte accepted");
+        } catch (IOException expected) {
+            check(trailing.waits == 0, "validate EOF before waiting for exit");
+        }
+        Child interrupted = new Child(0, 1) {
+            @Override public boolean waitFor(long timeout, TimeUnit unit) throws InterruptedException {
+                throw new InterruptedException();
+            }
+        };
+        try (VisualDeadline d = interrupted.deadline()) {
+            VisualThumbnailSampler.readProcess(interrupted, 32, d);
+            throw new AssertionError("interruption swallowed");
+        } catch (InterruptedException expected) { }
     }
 
     // Same 1080 x 2400 RGBX source as Go TestVisualThinLine. Verify every byte, including
@@ -145,17 +205,32 @@ public final class VisualThumbnailSamplerTest {
                 "top-down RGB and unsigned sequence");
     }
 
-    private static final class Child extends Process {
-        private final int exit;
-        Child(int exit) { this.exit = exit; }
+    private static class Child extends Process {
+        final int exit, exitAt;
+        int waits;
+        long now, lastWait;
+        Child(int exit, int exitAt) {
+            this.exit = exit;
+            this.exitAt = exitAt;
+        }
+        VisualDeadline deadline() {
+            return new VisualDeadline(() -> now, () -> true, 12, 0, 12);
+        }
         @Override public InputStream getInputStream() {
             return new ByteArrayInputStream(raw(2, 2, 2, 16));
         }
-        @Override public int exitValue() { return exit; }
+        @Override public int exitValue() {
+            if (now < exitAt) throw new IllegalThreadStateException();
+            return exit;
+        }
         @Override public int waitFor() { throw new AssertionError("unbounded wait"); }
-        @Override public boolean waitFor(long timeout, TimeUnit unit) {
-            check(unit.toMillis(timeout) == 15, "remaining budget only");
-            return true;
+        @Override public boolean waitFor(long timeout, TimeUnit unit) throws InterruptedException {
+            check(unit == TimeUnit.MILLISECONDS && timeout > 0 && timeout <= Math.min(5, 12 - now),
+                    "invalid exit wait at " + now + " ms: " + timeout + " " + unit);
+            waits++;
+            lastWait = timeout;
+            now = Math.min(exitAt, now + timeout);
+            return now == exitAt;
         }
         @Override public OutputStream getOutputStream() { throw new AssertionError(); }
         @Override public InputStream getErrorStream() { throw new AssertionError(); }

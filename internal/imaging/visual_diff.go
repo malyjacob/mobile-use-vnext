@@ -11,7 +11,7 @@ import (
 // Generation, rotation and SFID come from the guarded round, not the pixels.
 func DecodeVisual(q device.VisualRequest, b []byte) (device.VisualSample, error) {
 	var empty device.VisualSample
-	if !q.Valid() || len(b) < 28 || string(b[:4]) != "MUVS" || b[4] != 1 || b[6] > 1 || b[7] != 0 {
+	if !q.Valid() || len(b) < 28 || string(b[:4]) != "MUVS" || b[4] != 1 || b[6] > 2 || b[7] != 0 {
 		return empty, ErrInvalidSource
 	}
 	le := binary.LittleEndian
@@ -19,7 +19,7 @@ func DecodeVisual(q device.VisualRequest, b []byte) (device.VisualSample, error)
 		return empty, ErrInvalidSource
 	}
 	s := device.VisualSample{
-		Display: q.Display, Frame: le.Uint64(b[8:]), SameFrame: b[6] == 1,
+		Display: q.Display, Frame: le.Uint64(b[8:]), SameFrame: b[6] == 1, NoFrame: b[6] == 2,
 		Width: int(le.Uint16(b[24:])), Height: int(le.Uint16(b[26:])), RGB: b[28:],
 	}
 	switch b[5] {
@@ -44,6 +44,11 @@ func ValidVisual(q device.VisualRequest, s device.VisualSample) bool {
 	w, h := outputSize(q.Display.Width, q.Display.Height, q.Max)
 	if s.Width != w || s.Height != h {
 		return false
+	}
+	if s.NoFrame {
+		return q.Track == device.VisualAuto && s.Track == device.VisualRenderer &&
+			s.Display.ID > 0 && s.Display.Generation != "" && s.Display.Rotation == 0 &&
+			s.Frame == 0 && !s.SameFrame && len(s.RGB) == 0
 	}
 	switch s.Track {
 	case device.VisualRenderer:
@@ -87,7 +92,7 @@ func VisualFromSource(q device.VisualRequest, source device.ImageSource) (device
 // double-black guard for bounded diagnostics, including renderer same-frame.
 func VisualChange(a, b device.VisualSample) (string, bool) {
 	if a.Display != b.Display || a.Track != b.Track || a.Width != b.Width || a.Height != b.Height ||
-		a.SameFrame || a.Width <= 0 || a.Height <= 0 || a.Width > 256 || a.Height > 256 ||
+		a.NoFrame || b.NoFrame || a.SameFrame || a.Width <= 0 || a.Height <= 0 || a.Width > 256 || a.Height > 256 ||
 		len(a.RGB) != 3*a.Width*a.Height {
 		return protocol.VisualChangeUnknown, false
 	}

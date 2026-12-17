@@ -31,11 +31,13 @@ func (q VisualRequest) Valid() bool {
 
 // VisualSample is immutable and lives only for one action. SameFrame carries
 // no pixels and is valid only in reply to a matching renderer sequence.
+// NoFrame explicitly skips an auto read on a fresh virtual display.
 type VisualSample struct {
 	Display       Display
 	Track         string
 	Frame         uint64
 	SameFrame     bool
+	NoFrame       bool
 	Width, Height int
 	RGB           []byte
 }

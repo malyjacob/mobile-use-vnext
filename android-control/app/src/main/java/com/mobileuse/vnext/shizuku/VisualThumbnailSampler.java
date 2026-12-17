@@ -32,13 +32,22 @@ public final class VisualThumbnailSampler {
             thumbHeight = Math.max(1, (int) Math.round(height * scale));
         }
 
-        /** Allocate an exact-length frame. A zero sequence belongs only to screencap. */
+        /** Header-only renderer signal for an auto read before the first consumption. */
+        public byte[] noFrame() {
+            return packet(RENDERER, 2, 0);
+        }
+
+        /** A zero sequence on a pixel frame belongs only to screencap. */
         public byte[] frame(long sequence, boolean same) {
             if (same && sequence == 0) throw new IllegalArgumentException();
-            return ByteBuffer.allocate(HEADER + (same ? 0 : thumbWidth * thumbHeight * 3))
+            return packet(sequence == 0 ? SCREENCAP : RENDERER, same ? 1 : 0, sequence);
+        }
+
+        private byte[] packet(int source, int flags, long sequence) {
+            return ByteBuffer.allocate(HEADER + (flags == 0 ? thumbWidth * thumbHeight * 3 : 0))
                     .order(ByteOrder.LITTLE_ENDIAN)
-                    .putInt(MAGIC).put((byte) 1).put((byte) (sequence == 0 ? SCREENCAP : RENDERER))
-                    .put((byte) (same ? 1 : 0)).put((byte) 0).putLong(sequence)
+                    .putInt(MAGIC).put((byte) 1).put((byte) source)
+                    .put((byte) flags).put((byte) 0).putLong(sequence)
                     .putInt(width).putInt(height).putShort((short) thumbWidth)
                     .putShort((short) thumbHeight).array();
         }
@@ -83,9 +92,16 @@ public final class VisualThumbnailSampler {
     static byte[] readProcess(Process child, int max, VisualDeadline deadline)
             throws IOException, InterruptedException {
         byte[] frame = read(child.getInputStream(), max, () -> deadline.remaining() > 0);
-        if (!deadline.live() || !child.waitFor(deadline.remaining(), TimeUnit.MILLISECONDS)
-                || child.exitValue() != 0 || !deadline.live()) return null;
-        return frame;
+        // EOF can precede process exit. Bound each timed wait and recheck the peer between slices.
+        while (deadline.live()) {
+            int waitMs = Math.min(5, deadline.remaining());
+            if (waitMs == 0) return null;
+            if (!child.waitFor(waitMs, TimeUnit.MILLISECONDS)) continue;
+            // live() checks the clock before polling the peer, which can consume the last ms.
+            if (child.exitValue() != 0 || !deadline.live() || deadline.remaining() == 0) return null;
+            return frame;
+        }
+        return null;
     }
 
     static byte[] read(InputStream raw, int max, BooleanSupplier active) throws IOException {

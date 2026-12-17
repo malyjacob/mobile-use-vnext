@@ -36,7 +36,7 @@ func TestActVisualBeforeProof(t *testing.T) {
 	for _, tc := range []struct{ mode, grade string }{
 		{"tap", "unchanged"}, {"key", "unchanged"}, {"bad rotation", "unknown"},
 		{"pre timeout", "unknown"}, {"post timeout", "unknown"}, {"cross track", "unknown"},
-		{"black", "unknown"}, {"major", "major"}, {"point moved", ""},
+		{"black", "unknown"}, {"invalid skip", "unknown"}, {"major", "major"}, {"point moved", ""},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -69,6 +69,8 @@ func TestActVisualBeforeProof(t *testing.T) {
 							<-ctx.Done()
 						case "point moved":
 							h.device.scriptCaptures(markerCapture("Changed"))
+						case "invalid skip":
+							s.NoFrame = true // Cannot include a sequence or pixels.
 						case "black":
 							clear(s.RGB)
 						}
@@ -103,7 +105,7 @@ func TestActVisualBeforeProof(t *testing.T) {
 				proposalRequireExecuted(t, r)
 				requireChanges(t, r.Observation, "unchanged", tc.grade)
 				expected := []string{"auto", "renderer"}
-				if tc.mode == "pre timeout" {
+				if tc.mode == "pre timeout" || tc.mode == "invalid skip" {
 					expected = expected[:1]
 				}
 				if !slices.Equal(calls, expected) {
@@ -269,6 +271,42 @@ func TestActVisualActualBaseline(t *testing.T) {
 			requireChanges(t, result.Observation, "", "unchanged")
 		} else {
 			requireChanges(t, result.Observation, "matched_base", "")
+		}
+	}
+}
+
+func TestActVisualNoFrame(t *testing.T) {
+	for _, image := range []bool{false, true} {
+		h, _ := imageTestHarness(t)
+		h.engine.cfg.Settle = SettlePolicies{}
+		ref := h.startSession().Observation.ID
+		var calls []string
+		h.engine.visualSampler = sampleFunc(func(_ context.Context, q device.VisualRequest) (device.VisualSample, error) {
+			calls = append(calls, q.Track)
+			if len(calls) == 1 {
+				return device.VisualSample{Display: q.Display, Track: device.VisualRenderer, NoFrame: true, Width: 72, Height: 160}, nil
+			}
+			return syntheticVisual(q), nil
+		})
+		op := protocol.Operation{Type: "key", Key: "BACK"}
+		setFakeImageSource(h, time.Now())
+		result := h.actWith(t, "PnoFrame", &protocol.ActRequest{Reference: ref, Operation: op, Image: image})
+		proposalRequireExecuted(t, result)
+		requireChanges(t, result.Observation, "unchanged", "")
+		if !slices.Equal(calls, []string{"auto"}) {
+			t.Fatalf("extra sampling on fresh display: %v", calls)
+		}
+		if image && (result.Observation.Image == nil || result.Observation.Image.Error != nil || fakeImageCalls(h.device) != 1) {
+			t.Fatal("lost or duplicated requested image")
+		}
+		if !image && fakeImageCalls(h.device) != 0 {
+			t.Fatal("unrequested image")
+		}
+		next := h.actWith(t, "PnextFrame", &protocol.ActRequest{Reference: result.Observation.ID, Operation: op})
+		proposalRequireExecuted(t, next)
+		requireChanges(t, next.Observation, "unchanged", "unchanged")
+		if !slices.Equal(calls, []string{"auto", "auto", "renderer"}) {
+			t.Fatalf("sticky skip: %v", calls)
 		}
 	}
 }

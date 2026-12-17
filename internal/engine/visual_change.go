@@ -24,6 +24,7 @@ func WithVisualSampler(s VisualSampler) Option {
 
 type actVisual struct {
 	gesture, attempted, imageRequested bool
+	noFrame                            bool // Explicit skip for this action, distinct from a failed pre-read.
 	pre                                *device.VisualSample
 	postSFID                           uint64
 	reuse                              *visualReuse
@@ -76,8 +77,13 @@ func (e *Engine) sampleBeforeProof(w *workState, d device.Display, sfid uint64) 
 	sample, reason := e.readVisual(w, q, visualDeadline(start, w.Deadline, time.Time{}), time.Time{})
 	track := "unavailable"
 	if reason == "sampled" {
-		v.pre = &sample
 		track = sample.Track
+		if sample.NoFrame {
+			v.noFrame = true
+			reason = "no_frame"
+		} else {
+			v.pre = &sample
+		}
 	}
 	e.logVisual(w, "pre", track, reason, start)
 	// Geometry is sample evidence only. Keep the original input authorization
@@ -162,6 +168,9 @@ func (e *Engine) endVisualReuse(w *workState, r *visualReuse, a *imageAttempt) {
 
 func (e *Engine) compareActionVisual(w *workState, prev *observationState, tree *treeAttempt, compactSame bool) string {
 	v := w.visual
+	if v.noFrame {
+		return ""
+	}
 	d := tree.capture.Display
 	d.SFID = v.postSFID
 	if !compactSame && !v.gesture && (prev.Projection == nil ||
