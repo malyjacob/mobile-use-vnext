@@ -353,6 +353,12 @@ func TestActDirectEntrySharesBooleanBranchValidation(t *testing.T) {
 		{Reference: "O1", Operation: protocol.Operation{
 			Type: "text", Target: &protocol.Target{UseRef: true, Ref: "n1"}, Text: "x",
 			Bubble: false, HasBubble: true}},
+		{Reference: "O1", Operation: protocol.Operation{
+			Type: "text", Target: &protocol.Target{UseRef: true, Ref: "n1"}, Text: "x",
+			SubmitRef: "n2", HasSubmitRef: true}},
+		{Reference: "O1", Operation: protocol.Operation{
+			Type: "text", Target: &protocol.Target{UseRef: true, Ref: "n1"}, Text: "x",
+			AutoSubmit: false, HasAutoSubmit: true, SubmitRef: "n2", HasSubmitRef: true}},
 	}
 	for index, request := range cases {
 		_, apiErr := h.engine.Act(context.Background(), "agent", "Pdirect", request)
@@ -474,10 +480,10 @@ func requireTextInput(t *testing.T, result *protocol.Result, write, submit strin
 	}
 }
 
-// TestActTextDefaultIncludesOneSubmit proves the omitted auto_submit sends one
-// ENTER submission after the exact readback and publishes the fixed primitive
-// snapshot.
-func TestActTextDefaultIncludesOneSubmit(t *testing.T) {
+// TestActTextDefaultOnlyInputs proves the omitted auto_submit defaults to false:
+// it focuses, writes and verifies readback without sending ENTER, without
+// publishing text_input and without sampling visual comparison pixels.
+func TestActTextDefaultOnlyInputs(t *testing.T) {
 	bounds := device.Rect{Left: 100, Top: 300, Right: 900, Bottom: 400}
 	h, dev, obsRef, ref := newTextFlowHarness(t, bounds)
 	h.device.scriptCaptures(
@@ -485,9 +491,37 @@ func TestActTextDefaultIncludesOneSubmit(t *testing.T) {
 		textFlowBuild(0, bounds, "", true),
 		textFlowBuild(0, bounds, "hello", true),
 	)
+	h.engine.visualSampler = sampleFunc(func(context.Context, device.VisualRequest) (device.VisualSample, error) {
+		t.Fatal("default write-only text sampled pixels")
+		return device.VisualSample{}, nil
+	})
 	result := h.actWith(t, "PtextDefault", textFlowRequest(obsRef, ref, "hello", nil))
 	if result.Outcome != OutcomeExecuted {
 		t.Fatalf("default text outcome = %q, want executed (%+v)", result.Outcome, result)
+	}
+	if result.TextInput != nil {
+		t.Fatalf("default text carried text_input: %+v", result.TextInput)
+	}
+	if dev.keyCalls != 0 {
+		t.Fatalf("default text sent %d ENTER calls, want 0", dev.keyCalls)
+	}
+}
+
+// TestActTextAutoSubmitTrueIncludesOneSubmit proves explicit auto_submit=true
+// sends one ENTER submission after the exact readback and publishes the fixed
+// primitive snapshot.
+func TestActTextAutoSubmitTrueIncludesOneSubmit(t *testing.T) {
+	bounds := device.Rect{Left: 100, Top: 300, Right: 900, Bottom: 400}
+	h, dev, obsRef, ref := newTextFlowHarness(t, bounds)
+	h.device.scriptCaptures(
+		textFlowBuild(0, bounds, "", false),
+		textFlowBuild(0, bounds, "", true),
+		textFlowBuild(0, bounds, "hello", true),
+	)
+	trueValue := true
+	result := h.actWith(t, "PtextTrue", textFlowRequest(obsRef, ref, "hello", &trueValue))
+	if result.Outcome != OutcomeExecuted {
+		t.Fatalf("auto_submit=true text outcome = %q, want executed (%+v)", result.Outcome, result)
 	}
 	requireTextInput(t, result, protocol.TextInputExecuted, protocol.TextInputExecuted)
 	if dev.keyCalls != 1 {
@@ -539,7 +573,8 @@ func TestActTextSubmitReadbackMismatchStopsAsPartial(t *testing.T) {
 		textFlowBuild(0, bounds, "", true),
 		textFlowBuild(0, bounds, "hello", true),
 	)
-	result := h.actWith(t, "PtextMismatch", textFlowRequest(obsRef, ref, "hello", nil))
+	trueValue := true
+	result := h.actWith(t, "PtextMismatch", textFlowRequest(obsRef, ref, "hello", &trueValue))
 	requirePartialTextResult(t, result, protocol.CodeTextSubmitNotExecuted,
 		"submit", "submit_target_unconfirmed")
 	requireTextInput(t, result, protocol.TextInputExecuted, protocol.TextInputNotExecuted)
@@ -584,7 +619,8 @@ func TestActTextSubmitNotDispatchedKeepsWriteExecuted(t *testing.T) {
 		textFlowBuild(0, bounds, "", true),
 		textFlowBuild(0, bounds, "hello", true),
 	)
-	result := h.actWith(t, "PtextSubmitNo", textFlowRequest(obsRef, ref, "hello", nil))
+	trueValue := true
+	result := h.actWith(t, "PtextSubmitNo", textFlowRequest(obsRef, ref, "hello", &trueValue))
 	requirePartialTextResult(t, result, protocol.CodeTextSubmitNotExecuted,
 		"submit", "submit_not_sent")
 	if result.Observation == nil || result.Observation.ID == "" ||
@@ -599,7 +635,7 @@ func TestActTextSubmitNotDispatchedKeepsWriteExecuted(t *testing.T) {
 	}
 
 	duplicate, apiErr := h.engine.Act(context.Background(), "agent", "PtextSubmitNo",
-		textFlowRequest(obsRef, ref, "hello", nil))
+		textFlowRequest(obsRef, ref, "hello", &trueValue))
 	if apiErr != nil {
 		t.Fatalf("duplicate P admission: %+v", apiErr)
 	}
@@ -646,7 +682,8 @@ func TestActTextRunningStatusCarriesCurrentSnapshot(t *testing.T) {
 		textFlowBuild(0, bounds, "", true),
 		textFlowBuild(0, bounds, "hello", true),
 	)
-	result := h.actWith(t, "PtextStatus", textFlowRequest(obsRef, ref, "hello", nil))
+	trueValue := true
+	result := h.actWith(t, "PtextStatus", textFlowRequest(obsRef, ref, "hello", &trueValue))
 	if result.Outcome != OutcomeUncertain {
 		t.Fatalf("enter unknown outcome = %q, want uncertain", result.Outcome)
 	}
@@ -667,7 +704,8 @@ func TestActTextWriteNotDispatchedStaysUncertain(t *testing.T) {
 		textFlowBuild(0, bounds, "", false),
 		textFlowBuild(0, bounds, "", true),
 	)
-	result := h.actWith(t, "PtextWriteNo", textFlowRequest(obsRef, ref, "hello", nil))
+	trueValue := true
+	result := h.actWith(t, "PtextWriteNo", textFlowRequest(obsRef, ref, "hello", &trueValue))
 	if result.Outcome != OutcomeUncertain {
 		t.Fatalf("write not-dispatched outcome = %q, want uncertain (%+v)", result.Outcome, result)
 	}
@@ -694,8 +732,9 @@ func TestActTextStopBeforeFirstInputKeepsInitialSnapshot(t *testing.T) {
 		return device.Capture{}, nil, false
 	}
 	h.device.scriptCaptures(textFlowBuild(0, bounds, "", false))
+	trueValue := true
 	result, apiErr := h.engine.Act(context.Background(), "agent", "PtextStopEarly",
-		textFlowRequest(obsRef, ref, "hello", nil))
+		textFlowRequest(obsRef, ref, "hello", &trueValue))
 	if apiErr != nil {
 		t.Fatalf("act admission: %+v", apiErr)
 	}
@@ -729,7 +768,8 @@ func TestActTextStopAfterWriteFreezesConservativeSnapshot(t *testing.T) {
 		textFlowBuild(0, bounds, "", true),
 		textFlowBuild(0, bounds, "hello", true),
 	)
-	result := h.actWith(t, "PtextStop", textFlowRequest(obsRef, ref, "hello", nil))
+	trueValue := true
+	result := h.actWith(t, "PtextStop", textFlowRequest(obsRef, ref, "hello", &trueValue))
 	if result.Outcome != OutcomeUncertain {
 		t.Fatalf("STOP after write outcome = %q, want uncertain (%+v)", result.Outcome, result)
 	}

@@ -597,7 +597,8 @@ func TestActRecoveryRejectedDiagnostics(t *testing.T) {
 		input := mustFindFirstNodeWithAction(t, root, protocol.ActionText)
 		panel := targetProofNodeByBounds(t, root, device.Rect{Left: 30, Top: 120, Right: 900, Bottom: 950})
 		h.device.scriptCaptures(page("new_panel", true))
-		result := h.actWith(t, "PlineageText", textFlowRequest(start.Observation.ID, input.Ref, "test", nil))
+		trueValue := true
+		result := h.actWith(t, "PlineageText", textFlowRequest(start.Observation.ID, input.Ref, "test", &trueValue))
 		requireActRejectionDetails(t, result, "text", input.Ref, targetChangedReasonLineageChanged)
 		requireRecoveryAttempts(t, result, protocol.AutoRecoveryTextRebind, protocol.AutoRecoveryTransientRetry)
 		targetProofRequireDetailsString(t, result, "changed_ref", panel.Ref)
@@ -670,7 +671,8 @@ func TestActRecoveryRejectedDiagnostics(t *testing.T) {
 		start := h.startSession()
 		old := mustFindNodeByTextOrResource(t, currentTree(t, h.engine).Root, "old_editor")
 		h.device.scriptCaptures(page(300, "new_editor"))
-		result := h.actWith(t, "PkeyboardText", textFlowRequest(start.Observation.ID, old.Ref, "test", nil))
+		trueValue := true
+		result := h.actWith(t, "PkeyboardText", textFlowRequest(start.Observation.ID, old.Ref, "test", &trueValue))
 		requireActRejectionDetails(t, result, "text", old.Ref, targetChangedReasonTargetMissing)
 		requireRecoveryAttempts(t, result, protocol.AutoRecoveryTextRebind, protocol.AutoRecoveryTransientRetry)
 		if candidate := requireDeliveredActCandidate(t, h, result, "new_editor"); candidate["relation"] != candidateRelationCompeting {

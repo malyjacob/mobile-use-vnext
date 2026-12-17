@@ -824,7 +824,7 @@ func TestActOutcomes(t *testing.T) {
 			"reference": "O1",
 			"operation": map[string]any{
 				"type": "text", "target": map[string]any{"ref": "n1"}, "text": "x",
-				"submit_ref": "enter_key",
+				"auto_submit": true, "submit_ref": "enter_key",
 			},
 		})
 		if !result.IsError {

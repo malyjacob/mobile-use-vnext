@@ -2393,10 +2393,11 @@ func (f *fakeRecoveryService) writeAct(writer http.ResponseWriter, operationID s
 		observation.TreeChange = protocol.TreeChangeDetailOnly
 		observation.VisualChange = protocol.VisualChangeMinor
 	}
-	// An accepted text act carries the stage snapshot unless the caller
-	// explicitly disabled auto_submit; that false branch keeps the old shape.
+	// An accepted text act carries the stage snapshot only when the caller
+	// explicitly enabled auto_submit=true; omitted and explicit false keep the
+	// write-only shape with no text_input object.
 	if actBody.Operation.Type == "text" &&
-		(actBody.Operation.AutoSubmit == nil || *actBody.Operation.AutoSubmit) {
+		actBody.Operation.AutoSubmit != nil && *actBody.Operation.AutoSubmit {
 		result.TextInput = &protocol.TextInputView{
 			Write: protocol.TextInputExecuted, Submit: protocol.TextInputExecuted,
 		}
@@ -3309,9 +3310,10 @@ func TestActScrollResultProjection(t *testing.T) {
 	}
 }
 
-// TestActTextInputProjection drives composite text results through the real
-// adapter and asserts the fixed stage object in text, structured and both
-// modes, including the explicit auto_submit=false shape with no object.
+// TestActTextInputProjection drives composite and write-only text results
+// through the real adapter and asserts the fixed stage object in text,
+// structured and both modes, including omitted and explicit auto_submit=false
+// shapes with no text_input object.
 func TestActTextInputProjection(t *testing.T) {
 	for _, mode := range []string{resultModeBoth, resultModeText, resultModeStructured} {
 		t.Run(mode, func(t *testing.T) {
@@ -3327,33 +3329,50 @@ func TestActTextInputProjection(t *testing.T) {
 			entered, failure := runner.call(ctx, "act", map[string]any{
 				"reference": "O2",
 				"operation": map[string]any{
-					"type": "text", "target": map[string]any{"ref": "n1"}, "text": "probe",
+					"type": "text", "target": map[string]any{"ref": "n1"},
+					"text": "probe", "auto_submit": true,
 				},
 			})
 			if failure != nil {
-				t.Fatalf("default text act: %s %v", failure.reason, failure.fields)
+				t.Fatalf("auto_submit=true text act: %s %v", failure.reason, failure.fields)
 			}
 			if entered.view.TextInput == nil ||
 				entered.view.TextInput.Write != protocol.TextInputExecuted ||
 				entered.view.TextInput.Submit != protocol.TextInputExecuted {
-				t.Fatalf("default text_input = %+v, want executed/executed", entered.view.TextInput)
+				t.Fatalf("auto_submit=true text_input = %+v, want executed/executed", entered.view.TextInput)
 			}
 
-			inputOnly, failure := runner.call(ctx, "act", map[string]any{
-				"reference": "O2",
-				"operation": map[string]any{
-					"type": "text", "target": map[string]any{"ref": "n1"},
-					"text": "probe", "auto_submit": false,
+			for _, writeOnly := range []struct {
+				name      string
+				operation map[string]any
+			}{
+				{
+					name: "omitted",
+					operation: map[string]any{
+						"type": "text", "target": map[string]any{"ref": "n1"}, "text": "probe",
+					},
 				},
-			})
-			if failure != nil {
-				t.Fatalf("input-only text act: %s %v", failure.reason, failure.fields)
-			}
-			if inputOnly.view.TextInput != nil {
-				t.Fatalf("auto_submit=false text_input = %+v, want absent", inputOnly.view.TextInput)
-			}
-			if _, present := lookupPath(inputOnly.object, []string{"text_input"}); present {
-				t.Fatal("auto_submit=false object carries text_input")
+				{
+					name: "explicit_false",
+					operation: map[string]any{
+						"type": "text", "target": map[string]any{"ref": "n1"},
+						"text": "probe", "auto_submit": false,
+					},
+				},
+			} {
+				inputOnly, failure := runner.call(ctx, "act", map[string]any{
+					"reference": "O2",
+					"operation": writeOnly.operation,
+				})
+				if failure != nil {
+					t.Fatalf("%s text act: %s %v", writeOnly.name, failure.reason, failure.fields)
+				}
+				if inputOnly.view.TextInput != nil {
+					t.Fatalf("%s text_input = %+v, want absent", writeOnly.name, inputOnly.view.TextInput)
+				}
+				if _, present := lookupPath(inputOnly.object, []string{"text_input"}); present {
+					t.Fatalf("%s object carries text_input", writeOnly.name)
+				}
 			}
 		})
 	}

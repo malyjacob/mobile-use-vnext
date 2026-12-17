@@ -360,15 +360,15 @@ type Operation struct {
 	Bubble    bool
 	HasBubble bool
 	// AutoSubmit is the presence-aware text member. Omitted means effective
-	// true (one bounded submission after an exact readback); explicit false
-	// stops after the input path and semantically ignores SubmitRef. Other
-	// operation types cannot carry it.
+	// false (focus, write and exact readback only; no submission and no
+	// text_input snapshot); explicit true enables one bounded submission after
+	// exact readback. Other operation types cannot carry it.
 	AutoSubmit    bool
 	HasAutoSubmit bool
 	// SubmitRef is the presence-aware text member that names the submission
-	// target: SubmitRefEnterKey (the default) or one public n-prefixed node
-	// ref. Other operation types cannot carry it. The value is always
-	// validated; it is ignored only when AutoSubmit is effectively false.
+	// target: SubmitRefEnterKey (the default when AutoSubmit is true) or one
+	// public n-prefixed node ref. Other operation types cannot carry it, and
+	// supplying SubmitRef when AutoSubmit is omitted or false is rejected.
 	SubmitRef    string
 	HasSubmitRef bool
 }
@@ -381,15 +381,16 @@ func (o *Operation) EffectiveBubble() bool {
 
 // EffectiveAutoSubmit returns the branch-qualified submission switch. It is
 // meaningful only for text; callers use ValidateEffectiveDefaults first.
+// Omitted means effective false; only explicit auto_submit=true submits.
 func (o *Operation) EffectiveAutoSubmit() bool {
-	return o == nil || !o.HasAutoSubmit || o.AutoSubmit
+	return o != nil && o.HasAutoSubmit && o.AutoSubmit
 }
 
 // EffectiveSubmitRef returns the branch-qualified submission selector. An
 // omitted member defaults to SubmitRefEnterKey. It is meaningful only for
-// text; the value is validated for every text operation, but callers gate the
-// submission path with EffectiveAutoSubmit because an effectively false switch
-// ignores the selector entirely.
+// text with EffectiveAutoSubmit() == true; callers gate submission with
+// EffectiveAutoSubmit and ValidateEffectiveDefaults rejects SubmitRef when
+// AutoSubmit is omitted or false.
 func (o *Operation) EffectiveSubmitRef() string {
 	if o == nil || !o.HasSubmitRef || o.SubmitRef == "" {
 		return SubmitRefEnterKey
@@ -434,9 +435,13 @@ func (o *Operation) ValidateEffectiveDefaults() *APIError {
 		if o.HasModifiers || o.Modifiers != nil {
 			return Invalid("modifiers 只适用于 key")
 		}
-		// The syntax is checked for every text operation, including
-		// auto_submit=false, where the member is then ignored.
+		// submit_ref is only admitted when auto_submit is explicitly true;
+		// supplying it while auto_submit is omitted or false is rejected before
+		// claiming O so callers never get a silently dropped submission target.
 		if o.HasSubmitRef {
+			if !o.EffectiveAutoSubmit() {
+				return Invalid("submit_ref 仅在 auto_submit=true 时允许")
+			}
 			if apiErr := checkSubmitRef(o.SubmitRef); apiErr != nil {
 				return apiErr
 			}

@@ -1164,8 +1164,9 @@ type Result struct {
 	Outcome        string
 	Phase          string
 	Effect         *Effect
-	// TextInput is the fixed primitive snapshot of a default/true text action.
-	// It is nil for every other action and for explicit auto_submit=false.
+	// TextInput is the fixed primitive snapshot of a text action with explicit
+	// auto_submit=true. It is nil for every other action and when auto_submit
+	// is omitted or false.
 	TextInput *TextInputView
 	// AutoRecovery is the explicit zero-dispatch recovery marker of an action
 	// that reached dispatch anyway. It is nil unless a transient retry or one

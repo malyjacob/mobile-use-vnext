@@ -291,7 +291,8 @@ func TestLayerRefSubmitDispatch(t *testing.T) {
 		h, dev, id, ref, root := newSubmitTextHarness(t, initial)
 		h.device.scriptCaptures(initial, after, after, after)
 		dev.setSteps = []textSetStep{{result: exactText("hello")}}
-		got := h.actWith(t, "Playersubmit", submitTextActRequest(id, ref, "hello", nil, proposalFindLabel(t, root, "Search").Ref))
+		trueValue := true
+		got := h.actWith(t, "Playersubmit", submitTextActRequest(id, ref, "hello", &trueValue, proposalFindLabel(t, root, "Search").Ref))
 		if order == 0 {
 			proposalRequireExecuted(t, got)
 			requireTextRefNoTapDispatch(t, dev, 1, 1, 0)

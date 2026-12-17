@@ -52,10 +52,14 @@ def test_step_whitelist():
     messages = [SimpleNamespace(role="assistant", tool_calls=[
         call("notify", text="private"),
         call("act", operation={"type": "text", "text": "private", "auto_submit": False}),
+        call("act", operation={"type": "text", "text": "private"}),
+        call("act", operation={"type": "text", "text": "private", "auto_submit": True}),
+        call("act", operation={"type": "text", "text": "private", "auto_submit": True, "submit_ref": "n3"}),
         call("app", kind="private"), call("private"), call("act", operation=None),
         call("wait_for", absent_query="private", stable=True),
     ])]
-    assert paired.steps(messages) == ["notify", "act.text.draft", "app.other", "other", "act.other",
+    assert paired.steps(messages) == ["notify", "act.text.draft", "act.text.draft", "act.text.auto",
+                                      "act.text.button", "app.other", "other", "act.other",
                                       "wait_for.absent_query.stable"]
 
 

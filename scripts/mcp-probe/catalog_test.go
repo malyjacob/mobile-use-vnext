@@ -273,6 +273,7 @@ func TestActBranchMutations(t *testing.T) {
 		{"missing target choice", "text", func(b map[string]any) { p, _ := schemaProperty(b, "target"); delete(p, "anyOf") }},
 		{"swipe duration", "swipe", func(b map[string]any) { p, _ := schemaProperty(b, "duration_ms"); p["minimum"] = float64(10) }},
 		{"coordinates with bubble", "tap", func(b map[string]any) { delete(b, "not") }},
+		{"submit_ref without auto_submit", "text", func(b map[string]any) { delete(b, "if"); delete(b, "then") }},
 		{"home modifiers", "key", func(b map[string]any) { delete(b, "not") }},
 	}
 	for _, tc := range cases {
@@ -317,11 +318,11 @@ func TestDiscoveryMutations(t *testing.T) {
 	doc, props := actBranchProperties(t, act, "text")
 	act.InputSchema = doc
 	option := props["auto_submit"].(map[string]any)
-	option["default"] = false
+	option["default"] = true
 	if failure := checkSchemas(tools); failure == nil || failure.reason != "act_branch_member_default" {
 		t.Fatalf("failure = %v", failure)
 	}
-	option["default"] = true
+	option["default"] = false
 	option["description"] = "drift"
 	if failure := checkLiveCatalog(tools); failure == nil || failure.reason != "catalog_schema_mismatch" {
 		t.Fatalf("failure = %v", failure)

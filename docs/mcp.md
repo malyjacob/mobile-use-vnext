@@ -9,7 +9,7 @@
 flowchart LR
     Host["MCP 宿主<br/>(RikkaHub / Cursor / Antigravity / Claude)"] -->|POST /mcp + Bearer + 可选 Result-Mode| Adapter["cmd/device-mcp (127.0.0.1:18882)"]
     Adapter -->|strict decode + P 预分配| Client["internal/client"]
-    Client -->|POST /api/tool + Contract 55| Service["device-service (127.0.0.1:18880)"]
+    Client -->|POST /api/tool + Contract 56| Service["device-service (127.0.0.1:18880)"]
     Adapter -.->|文本投影| Text["result v4 + tree v5 / inspect v3 / shell v2 + ImageContent"]
     Adapter -.->|结构化投影| Struct["structuredContent (无损 Result JSON) + ImageContent"]
 ```
@@ -44,7 +44,7 @@ flowchart LR
   - `scroll`：`container`（`ref` 或坐标 `{x,y}`）+ `direction`（`up`/`down`/`left`/`right`）+ 可选 `amount`（闭合四档 `step`/`half`/`page`/`full`，可用跨度 15%/30%/60%/85%，注入时长固定 500/450/400/300ms，最小行程 32/48/48/48px，省略为 `page`；不接受 `duration_ms`）；
   - `swipe`：`from`/`to` + 可选 `duration_ms`（50–2000，默认 300）；
   - `tap`/`long_press`：ref 目标支持 presence-aware `bubble`（默认 `true`，坐标目标禁止携带）；
-  - `text`：支持 presence-aware `auto_submit`（默认 `true`）与 `submit_ref`（默认 `"enter_key"` 或 `^n[1-9][0-9]*$` ≤64 字符；`auto_submit=false` 时仍校验语法后忽略；已废除 `press_enter`）；
+  - `text`：支持 presence-aware `auto_submit`（默认 `false`）与 `submit_ref`（仅在 `auto_submit=true` 时允许，Schema 通过 `if`/`then` 声明该条件，服务端在认领前严格拒绝省略或 `auto_submit=false` 时携带 `submit_ref`；`auto_submit=true` 时省略按 `"enter_key"` 或指定 `^n[1-9][0-9]*$` ≤64 字符；已废除 `press_enter`）；
   - `key`：`key` 为 59 键固定枚举（导航/编辑/光标/剪贴板/`A`–`Z`/`0`–`9`），可选 `modifiers` 数组（`CTRL`/`ALT`/`SHIFT`/`META`，1–4 项、无重复、无 Schema 默认值）；`HOME`/`APP_SWITCH` 仅主屏且不接受修饰键，含 `META` 的组合仅主屏。
   - `double_tap`：有效成员为 `type` 与 `target:{x,y}`（`O.screen` 像素、非负整数）。同一像素完成两次接触；该分支的 Schema 排除节点引用及所有其他动作专用字段。
   - `pinch`：有效成员为 `type`、`target:{x,y}`（两触点固定中点）、必填 `direction`（`expand`/`contract`）与可选 `amount`（`small`/`normal`，省略 `normal`）；该分支的 Schema 排除节点引用及其他动作专用字段。触点沿固定中点对称张开或收拢，应用决定实际缩放比例。
@@ -94,8 +94,8 @@ flowchart LR
    - 静态拒绝不消费 `O`；认领后重验显示/前台/窗口/中心（`503`/`409` 或 `409 target_changed, reason=point_changed`），`pinch` 另复检原轴、端点与档位（`409 target_changed, reason=trajectory_blocked`）；瞬态失败至多经 `150ms` 等待复检一帧，不重锚、不改轴、不降档；`O` 在认领后即消费。
 5. **`text` 复合流程与失败细节**：
    - 直接合法输入框需 `role=input`、含 `text`、未禁用、`protected=false` 与正面积几何（`protected != false` 报 `target_protected` 无候选；`role=input` 缺 `text` 报 `target_not_editable`）；包装壳/占位子/共位输入按三步硬停顺序定向绑定（不绕过密码/禁用/受保护框）。
-   - 一次调用完成必要聚焦（仅已聚焦且完整绑定成功的 ref 跳过点击，其他 ref 与坐标输入执行一次聚焦点击并复查）→ 全文写入 → 写后 `0ms` 或最多 3 次退避读回（`40ms`/`80ms`/`150ms`，上限 `1000ms`；几何变化一次严格重绑定）→ 至多一次 `ENTER` 或写后重验 `submit_ref="n..."`。
-   - `text_input` 固定 `{write, submit}`，合法组合仅 `(N,N)`、`(U,N)`、`(E,N)`、`(E,U)`、`(E,E)`；写入确认且提交确定未派发时 `outcome=partial`（`409 text_submit_not_executed`，首次带新 `ready O`，重复/冻结/失配投影 `observe(P, retired)`）。阶段失败固定在 `error.details` 给出 `stage`/`reason`/`dispatch` 及可选 `candidate_count`（文本模式写作 `error.details=<紧凑 JSON>`）。完整定义见 [接口契约 §6](interface.md#6-post-apiact)。
+   - 一次调用完成必要聚焦（仅已聚焦且完整绑定成功的 ref 跳过点击，其他 ref 与坐标输入执行一次聚焦点击并复查）→ 全文写入 → 写后 `0ms` 或最多 3 次退避读回（`40ms`/`80ms`/`150ms`，上限 `1000ms`；几何变化一次严格重绑定）；默认 `auto_submit=false` 至此完成，显式 `auto_submit=true` 时再执行至多一次 `ENTER` 或写后重验 `submit_ref="n..."`。
+   - 仅显式 `auto_submit=true` 发布 `text_input`（省略或 `false` 时省略），固定 `{write, submit}`，合法组合仅 `(N,N)`、`(U,N)`、`(E,N)`、`(E,U)`、`(E,E)`；写入确认且提交确定未派发时 `outcome=partial`（`409 text_submit_not_executed`，首次带新 `ready O`，重复/冻结/失配投影 `observe(P, retired)`）。阶段失败固定在 `error.details` 给出 `stage`/`reason`/`dispatch` 及可选 `candidate_count`（文本模式写作 `error.details=<紧凑 JSON>`）。完整定义见 [接口契约 §6](interface.md#6-post-apiact)。
 6. **`kill` 结果边界**：按核验 Android 用户执行一次 `am force-stop --user <id> <pkg>`，按固定顺序投影 `package`、`android_user_id`、`source_task_id`、`target_task_ids`、`display_id`、`remaining_task_ids`、`target_pids`、`killed_pids`、`remaining_pids`、`restarted`、`package_state`（`stopped_at_check`/`still_present`/`unknown`），保留缺席、显式 `null` 与 `[]` 差异，不为展示额外扫描设备。
 
 </details>
@@ -202,7 +202,7 @@ end result
   - `fg`：`<package>#<task_id>` / `<package>` / `#<task_id>` / `present` / `none` / `unknown(<reason>)`；
   - `tree_change` 可取 `unchanged`、`detail_only` 或 `matched_base`。空差分相对于指定 full 基线。
   - `visual_change` 可取 `unchanged`、`minor`、`major` 或 `unknown`。前三级描述采样差异，末项表示比较不可靠。省略时没有比较结论，例如虚屏渲染器明确报告尚无首帧时。仅 `act` 常规成功交付树时按[观察契约](interface.md#observation-与-quality)输出这两个可选字段。
-  - 动画会干扰比较，任何等级都不能单独作为重复输入的依据。调用方按视觉细节需求选择 `snap`，按预期内容选择 `wait_for`。文本头仍为 `result v4`，解析器须按契约 55 识别观察列。节点行的 `hint` 仍表示控件提示文字。
+  - 动画会干扰比较，任何等级都不能单独作为重复输入的依据。调用方按视觉细节需求选择 `snap`，按预期内容选择 `wait_for`。文本头仍为 `result v4`，解析器须按契约 56 识别观察列。节点行的 `hint` 仍表示控件提示文字。
 - **`text_input` 与 `partial` 示例**：
   ```text
   result v4 err op=P7391_14 outcome=partial

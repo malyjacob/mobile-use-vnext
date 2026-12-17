@@ -441,7 +441,8 @@ func TestActTextPartialObservationFailureKeepsObserveRecovery(t *testing.T) {
 		h.device.mu.Unlock()
 	}
 	h.sync(nil, nil)
-	result := h.actWith(t, "PtextPartialNoObservation", textFlowRequest(obsRef, ref, "hello", nil))
+	trueValue := true
+	result := h.actWith(t, "PtextPartialNoObservation", textFlowRequest(obsRef, ref, "hello", &trueValue))
 	if result.Outcome != OutcomePartial || result.Error == nil ||
 		result.Error.Code != protocol.CodeTextSubmitNotExecuted {
 		t.Fatalf("result = %+v, want partial/text_submit_not_executed", result)
@@ -457,32 +458,33 @@ func TestActTextPartialObservationFailureKeepsObserveRecovery(t *testing.T) {
 	requireObserveRecovery(t, result.Recovery)
 }
 
-// TestActTextAutoSubmitFalseIgnoresSubmitRef proves the tolerant rule: with an
-// effective auto_submit=false a syntactically valid submit_ref is ignored, so
-// only the write happens and the public text_input object stays absent.
-func TestActTextAutoSubmitFalseIgnoresSubmitRef(t *testing.T) {
-	bounds := device.Rect{Left: 100, Top: 300, Right: 900, Bottom: 400}
-	h, dev, obsRef, ref := newTextFlowHarness(t, bounds)
-	h.device.scriptCaptures(
-		textFlowBuild(0, bounds, "", false),
-		textFlowBuild(0, bounds, "", true),
-		textFlowBuild(0, bounds, "draft", true),
-	)
-	request := textFlowRequest(obsRef, ref, "draft", nil)
-	request.Operation.AutoSubmit, request.Operation.HasAutoSubmit = false, true
-	request.Operation.SubmitRef, request.Operation.HasSubmitRef = "n99", true
-	result := h.actWith(t, "PtextIgnoreSubmitRef", request)
-	if result.Outcome != OutcomeExecuted || result.Error != nil {
-		t.Fatalf("ignored submit_ref result = %+v, want executed without error", result)
-	}
-	if result.TextInput != nil {
-		t.Fatalf("auto_submit=false published text_input: %+v", result.TextInput)
-	}
-	if dev.keyCalls != 0 {
-		t.Fatalf("auto_submit=false sent %d keys, want 0", dev.keyCalls)
-	}
-	if len(dev.recordedTaps()) != 1 {
-		t.Fatalf("auto_submit=false taps = %+v, want only the focus tap", dev.recordedTaps())
+// TestActTextRejectsSubmitRefWithoutAutoSubmitTrue proves submit_ref is
+// rejected before claiming O whenever auto_submit is omitted or false, so no
+// write, tap or ENTER is dispatched and O stays ready.
+func TestActTextRejectsSubmitRefWithoutAutoSubmitTrue(t *testing.T) {
+	falseValue := false
+	for _, tc := range []struct {
+		name       string
+		autoSubmit *bool
+	}{
+		{name: "omitted", autoSubmit: nil},
+		{name: "explicit_false", autoSubmit: &falseValue},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bounds := device.Rect{Left: 100, Top: 300, Right: 900, Bottom: 400}
+			h, dev, obsRef, ref := newTextFlowHarness(t, bounds)
+			request := textFlowRequest(obsRef, ref, "draft", tc.autoSubmit)
+			request.Operation.SubmitRef, request.Operation.HasSubmitRef = "n99", true
+			result, apiErr := h.engine.Act(context.Background(), "agent", "PtextRejectSubmitRef", request)
+			if apiErr == nil || apiErr.Code != protocol.CodeInvalidRequest || result != nil {
+				t.Fatalf("rejected submit_ref result=%+v err=%+v, want invalid_request", result, apiErr)
+			}
+			if dev.keyCalls != 0 || dev.setCalls != 0 || len(dev.recordedTaps()) != 0 {
+				t.Fatalf("rejected submit_ref touched device: keys=%d sets=%d taps=%v",
+					dev.keyCalls, dev.setCalls, dev.recordedTaps())
+			}
+			requireReadyObservation(t, h, obsRef)
+		})
 	}
 }
 
@@ -593,7 +595,8 @@ func TestActTextPartialLiveDeadlineReportsSubmitNotExecuted(t *testing.T) {
 		}
 		h.engine.mu.Unlock()
 	}
-	result := h.actWith(t, "PtextPartialDeadline", textFlowRequest(obsRef, ref, "hello", nil))
+	trueValue := true
+	result := h.actWith(t, "PtextPartialDeadline", textFlowRequest(obsRef, ref, "hello", &trueValue))
 	if result.Outcome != OutcomePartial || result.Error == nil ||
 		result.Error.Code != protocol.CodeTextSubmitNotExecuted {
 		t.Fatalf("result = %+v, want partial/text_submit_not_executed", result)

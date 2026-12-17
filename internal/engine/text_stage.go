@@ -63,7 +63,7 @@ const (
 )
 
 // textStage is the bounded cumulative evidence of one claimed text action,
-// including explicit auto_submit=false. It lives on operationState so replacing
+// including write-only requests (auto_submit omitted or false). It lives on operationState so replacing
 // work.UI cannot erase an earlier primitive fact. It is the engine's original
 // operation fact, not a second authority: it is never persisted as ordinary
 // action history and never grants a dispatch.

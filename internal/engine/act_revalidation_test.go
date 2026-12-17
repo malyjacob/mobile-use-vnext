@@ -1357,9 +1357,11 @@ func TestTextFocusBinding(t *testing.T) {
 		res, apiErr := h.engine.Act(context.Background(), "agent", "", &protocol.ActRequest{
 			Reference: start.Observation.ID,
 			Operation: protocol.Operation{
-				Type:   "text",
-				Target: &protocol.Target{UseRef: true, Ref: inputNode.Ref},
-				Text:   "hello",
+				Type:          "text",
+				Target:        &protocol.Target{UseRef: true, Ref: inputNode.Ref},
+				Text:          "hello",
+				AutoSubmit:    true,
+				HasAutoSubmit: true,
 			},
 		})
 		if apiErr != nil || res.Outcome != OutcomeExecuted {
@@ -1589,9 +1591,11 @@ func TestTextFocusBinding(t *testing.T) {
 		res, apiErr := h.engine.Act(context.Background(), "agent", "", &protocol.ActRequest{
 			Reference: start.Observation.ID,
 			Operation: protocol.Operation{
-				Type:   "text",
-				Target: &protocol.Target{UseRef: true, Ref: firstInput.Ref},
-				Text:   "done",
+				Type:          "text",
+				Target:        &protocol.Target{UseRef: true, Ref: firstInput.Ref},
+				Text:          "done",
+				AutoSubmit:    true,
+				HasAutoSubmit: true,
 			},
 		})
 		if apiErr != nil || res.Outcome != OutcomePartial {
@@ -1679,9 +1683,11 @@ func TestTextFocusBinding(t *testing.T) {
 		res, apiErr := h.engine.Act(context.Background(), "agent", "", &protocol.ActRequest{
 			Reference: start.Observation.ID,
 			Operation: protocol.Operation{
-				Type:   "text",
-				Target: &protocol.Target{UseRef: true, Ref: inputNode.Ref},
-				Text:   "query",
+				Type:          "text",
+				Target:        &protocol.Target{UseRef: true, Ref: inputNode.Ref},
+				Text:          "query",
+				AutoSubmit:    true,
+				HasAutoSubmit: true,
 			},
 		})
 		if apiErr != nil || res.Outcome != OutcomeExecuted {

@@ -293,10 +293,13 @@ func TestStaticTextCoordinateStillPlansSubmit(t *testing.T) {
 	root := obs.Projection.Tree.Root
 	button := proposalFindLabel(t, root, "Search")
 	operation := &protocol.Operation{
-		Type:      "text",
-		Target:    &protocol.Target{UseRef: false, X: 500, Y: 350},
-		Text:      "hello",
-		SubmitRef: button.Ref, HasSubmitRef: true,
+		Type:          "text",
+		Target:        &protocol.Target{UseRef: false, X: 500, Y: 350},
+		Text:          "hello",
+		AutoSubmit:    true,
+		HasAutoSubmit: true,
+		SubmitRef:     button.Ref,
+		HasSubmitRef:  true,
 	}
 	point, scroll, tap, submit, apiErr := staticActContentCheckWithTap(obs, operation)
 	if apiErr != nil || submit == nil || submit.tap == nil {

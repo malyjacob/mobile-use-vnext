@@ -96,7 +96,8 @@ func TestTextVerifyAsyncSecondPollConfirmsNilFirst(t *testing.T) {
 func TestTextVerifyAsyncThenAutoSubmitEnter(t *testing.T) {
 	h, dev, obsRef, ref := newTextVerifyHarness(t)
 	dev.getSteps = []textGetStep{textVerifyRead("new"), textVerifyRead("new")}
-	result := h.actWith(t, "PtextVerifyEnter", textFlowRequest(obsRef, ref, "new", nil))
+	trueValue := true
+	result := h.actWith(t, "PtextVerifyEnter", textFlowRequest(obsRef, ref, "new", &trueValue))
 	requireTextVerifyExecuted(t, result)
 	requireTextInput(t, result, protocol.TextInputExecuted, protocol.TextInputExecuted)
 	requireTextVerifyCalls(t, dev, 2, 1)
@@ -187,7 +188,8 @@ func TestTextVerifyStopDuringBackoff(t *testing.T) {
 		work.Ctx = cancelOnVerifyWait{Context: work.Ctx, cancel: work.Cancel}
 		setAt = time.Now()
 	}
-	result := h.actWith(t, "PtextVerifyStop", textFlowRequest(obsRef, ref, "new", nil))
+	trueValue := true
+	result := h.actWith(t, "PtextVerifyStop", textFlowRequest(obsRef, ref, "new", &trueValue))
 	elapsed := time.Since(setAt)
 	if result.Outcome != OutcomeUncertain || result.Error == nil || result.Error.Code != protocol.CodeStopped {
 		t.Fatalf("outcome=%q error=%+v, want control_revoked/uncertain", result.Outcome, result.Error)

@@ -94,7 +94,7 @@ For clients that use `mcpServers`, adapt the field names to your client.
 }
 ```
 
-For direct HTTP, send `POST /api/<tool>` to `http://127.0.0.1:18880` on the phone. On desktop, run `adb forward tcp:18881 tcp:18880` and use `http://127.0.0.1:18881`. Include the same Bearer header and `X-Mobile-Use-Contract: 55`. See the [HTTP contract](docs/interface.md).
+For direct HTTP, send `POST /api/<tool>` to `http://127.0.0.1:18880` on the phone. On desktop, run `adb forward tcp:18881 tcp:18880` and use `http://127.0.0.1:18881`. Include the same Bearer header and `X-Mobile-Use-Contract: 56`. See the [HTTP contract](docs/interface.md).
 
 </details>
 
@@ -201,7 +201,7 @@ The engine keeps one active baseline and up to four recent full snapshots for 18
 
 | Goal | Tool |
 | --- | --- |
-| Fill a field | `act` with `text` focuses the field if needed, writes and reads back the value. **Set `auto_submit=false` for drafts.** Submission defaults to Enter. |
+| Fill a field | `act` with `text` focuses the field if needed, writes and reads back the value without submitting by default (`auto_submit=false`). Set `auto_submit=true` to submit (Enter by default, or `submit_ref` for a button). |
 | Scroll a list | Give `act` a container, direction and distance such as `half`. It reports whether it observed movement. |
 | Wait for results | `wait_for` checks for text appearing, disappearing or the UI settling on the phone. |
 | Catch a brief animation | `act(watch=...)` can return a contact sheet of 2–12 frames alongside the final observation. |
@@ -209,7 +209,7 @@ The engine keeps one active baseline and up to four recent full snapshots for 18
 <details>
 <summary>Example MCP arguments for filling a field without submitting</summary>
 
-Pass these arguments to `act`, replacing the observation ID and field reference with those from your current tree.
+Pass these arguments to `act`, replacing the observation ID and field reference with those from your current tree. Add `"auto_submit": true` when you want to submit after writing.
 
 ```json
 {
@@ -217,8 +217,7 @@ Pass these arguments to `act`, replacing the observation ID and field reference 
   "operation": {
     "type": "text",
     "target": { "ref": "n2" },
-    "text": "Bluetooth",
-    "auto_submit": false
+    "text": "Bluetooth"
   }
 }
 ```

@@ -145,6 +145,16 @@ func TestControlActActivityBranches(t *testing.T) {
 		activity.SubmitTarget != "" {
 		t.Fatalf("text activity = %+v", activity)
 	}
+	omittedTextOp := &protocol.Operation{
+		Type: "text", Target: &protocol.Target{UseRef: true, Ref: "n3"}, Text: "六个字符值",
+	}
+	if activity := engine.controlActActivity(obs, omittedTextOp, nil, nil,
+		&tapPlan{targetRef: "n3"}, nil); activity.Action != "text" ||
+		activity.TextLen == nil || *activity.TextLen != 5 ||
+		activity.AutoSubmit == nil || *activity.AutoSubmit ||
+		activity.SubmitTarget != "" {
+		t.Fatalf("omitted auto_submit text activity = %+v", activity)
+	}
 	if activity := engine.controlActActivity(obs, &protocol.Operation{
 		Type: "scroll", Direction: "down", Amount: "page",
 	}, nil, &scrollPlan{direction: "down"}, nil, nil); activity.Action != "scroll" ||

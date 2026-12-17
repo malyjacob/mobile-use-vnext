@@ -85,7 +85,7 @@ func TestSettleInitialDelayStopsBeforeFirstCapture(t *testing.T) {
 }
 
 // TestSettleActionForOperation pins the fixed action classification, including
-// the omitted auto_submit default of true.
+// the omitted auto_submit default of false.
 func TestSettleActionForOperation(t *testing.T) {
 	cases := []struct {
 		name      string
@@ -96,7 +96,7 @@ func TestSettleActionForOperation(t *testing.T) {
 		{"long_press", protocol.Operation{Type: "long_press"}, settleActionAct},
 		{"scroll", protocol.Operation{Type: "scroll"}, settleActionGesture},
 		{"swipe", protocol.Operation{Type: "swipe"}, settleActionGesture},
-		{"text_default_auto_submit", protocol.Operation{Type: "text"}, settleActionAct},
+		{"text_default_auto_submit", protocol.Operation{Type: "text"}, settleActionTextWrite},
 		{"text_auto_submit_true", protocol.Operation{Type: "text", AutoSubmit: true, HasAutoSubmit: true}, settleActionAct},
 		{"text_auto_submit_false", protocol.Operation{Type: "text", AutoSubmit: false, HasAutoSubmit: true}, settleActionTextWrite},
 		{"key_enter", protocol.Operation{Type: "key", Key: "ENTER"}, settleActionAct},
@@ -195,23 +195,33 @@ func TestScrollSlowCaptureStillProducesNotObserved(t *testing.T) {
 }
 
 // TestActTextWriteSettleTierSkipsTransitionDelay proves the split is wired
-// through the real text path: an explicit auto_submit=false does not pay the
-// transition initial delay.
+// through the real text path: both omitted auto_submit and explicit
+// auto_submit=false skip the transition initial delay.
 func TestActTextWriteSettleTierSkipsTransitionDelay(t *testing.T) {
-	h, _, obsRef, inputRef := newTextFlowHarness(t, device.Rect{Left: 100, Top: 300, Right: 900, Bottom: 400})
-	policies := DefaultSettlePolicies()
-	policies.Act.InitialDelay = 200 * time.Millisecond
-	policies.Act.MinDwell = 0
-	policies.ActTextWrite.InitialDelay = 0
-	policies.ActTextWrite.MinDwell = 0
-	h.engine.cfg.Settle = policies
-	h.device.scriptCaptures(textFlowBuild(0, device.Rect{Left: 100, Top: 300, Right: 900, Bottom: 400}, "", true))
-	writeOnly := false
-	begin := time.Now()
-	result := h.actWith(t, "Ptextwritesettle", textFlowRequest(obsRef, inputRef, "value", &writeOnly))
-	proposalRequireExecuted(t, result)
-	if elapsed := time.Since(begin); elapsed >= 200*time.Millisecond {
-		t.Fatalf("text write paid the transition initial delay: %s", elapsed)
+	falseValue := false
+	for _, tc := range []struct {
+		name       string
+		autoSubmit *bool
+	}{
+		{name: "omitted", autoSubmit: nil},
+		{name: "explicit_false", autoSubmit: &falseValue},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, _, obsRef, inputRef := newTextFlowHarness(t, device.Rect{Left: 100, Top: 300, Right: 900, Bottom: 400})
+			policies := DefaultSettlePolicies()
+			policies.Act.InitialDelay = 200 * time.Millisecond
+			policies.Act.MinDwell = 0
+			policies.ActTextWrite.InitialDelay = 0
+			policies.ActTextWrite.MinDwell = 0
+			h.engine.cfg.Settle = policies
+			h.device.scriptCaptures(textFlowBuild(0, device.Rect{Left: 100, Top: 300, Right: 900, Bottom: 400}, "", true))
+			begin := time.Now()
+			result := h.actWith(t, "Ptextwritesettle", textFlowRequest(obsRef, inputRef, "value", tc.autoSubmit))
+			proposalRequireExecuted(t, result)
+			if elapsed := time.Since(begin); elapsed >= 200*time.Millisecond {
+				t.Fatalf("text write (%s) paid the transition initial delay: %s", tc.name, elapsed)
+			}
+		})
 	}
 }
 
@@ -418,7 +428,8 @@ func TestSettleAnchorPartialKeepsWriteAnchor(t *testing.T) {
 	dev := &partialAnchorDevice{textEvDevice: baseDev, submitDelay: 120 * time.Millisecond}
 	h.engine.dev = dev
 
-	result := h.actWith(t, "Ppartialanchor", textFlowRequest(obsRef, ref, "hello", nil))
+	trueValue := true
+	result := h.actWith(t, "Ppartialanchor", textFlowRequest(obsRef, ref, "hello", &trueValue))
 	if result.Outcome != OutcomePartial {
 		t.Fatalf("outcome = %s, want partial", result.Outcome)
 	}

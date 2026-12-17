@@ -478,7 +478,7 @@ func checkSchemas(tools []*sdk.Tool) *checkError {
 			if auto["type"] != "boolean" {
 				return failf("act_branch_member_missing", field("member", "auto_submit"))
 			}
-			if auto["default"] != true {
+			if auto["default"] != false {
 				return failf("act_branch_member_default", field("member", "auto_submit"))
 			}
 			submitRef, ok := properties["submit_ref"].(map[string]any)

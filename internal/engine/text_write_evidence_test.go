@@ -292,7 +292,8 @@ func TestTextReadbackMismatchAndUnavailable(t *testing.T) {
 			dev.setSteps = []textSetStep{{result: tc.result}}
 			read := textGetStep{result: device.TextResult{CandidateCount: 1, Value: tc.result.Value}}
 			dev.getSteps = []textGetStep{read, read, read}
-			result := h.actWith(t, "PtextVerify", textFlowRequest(obsRef, ref, "hello", nil))
+			trueValue := true
+			result := h.actWith(t, "PtextVerify", textFlowRequest(obsRef, ref, "hello", &trueValue))
 			if result.Outcome != OutcomeUncertain {
 				t.Fatalf("outcome = %q, want uncertain (%+v)", result.Outcome, result)
 			}
@@ -353,7 +354,8 @@ func TestTextSubmitGateRequiresFreshExactValue(t *testing.T) {
 		dev.setSteps = []textSetStep{{result: exactText("hello")}}
 		changed := "hello!"
 		dev.getSteps = []textGetStep{{result: device.TextResult{CandidateCount: 1, Value: &changed}}}
-		result := h.actWith(t, "PtextSubmitValue", textFlowRequest(obsRef, ref, "hello", nil))
+		trueValue := true
+		result := h.actWith(t, "PtextSubmitValue", textFlowRequest(obsRef, ref, "hello", &trueValue))
 		requirePartialTextResult(t, result, protocol.CodeTextSubmitNotExecuted,
 			"submit", "submit_target_unconfirmed")
 		tap, set, get, key := dev.counts()
@@ -372,7 +374,8 @@ func TestTextSubmitGateRequiresFreshExactValue(t *testing.T) {
 		h.device.foreground = &device.Foreground{
 			State: device.ForegroundPresent, Package: "com.other", TaskID: &otherTask,
 		}
-		result := h.actWith(t, "PtextSubmitContext", textFlowRequest(obsRef, ref, "hello", nil))
+		trueValue := true
+		result := h.actWith(t, "PtextSubmitContext", textFlowRequest(obsRef, ref, "hello", &trueValue))
 		requirePartialTextResult(t, result, protocol.CodeTextSubmitNotExecuted,
 			"submit", "submit_context_unconfirmed")
 		tap, set, get, key := dev.counts()

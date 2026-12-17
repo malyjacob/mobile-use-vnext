@@ -1122,12 +1122,21 @@ func TestActTextSubmitBody(t *testing.T) {
 			body: `{"reference":"O1","operation":{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":false},"image":false}`,
 		},
 		{
+			name: "auto_submit true",
+			op: protocol.Operation{
+				Type: "text", Target: &protocol.Target{UseRef: true, Ref: "n1"}, Text: "x",
+				AutoSubmit: true, HasAutoSubmit: true,
+			},
+			body: `{"reference":"O1","operation":{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":true},"image":false}`,
+		},
+		{
 			name: "submit ref node",
 			op: protocol.Operation{
 				Type: "text", Target: &protocol.Target{UseRef: true, Ref: "n1"}, Text: "x",
+				AutoSubmit: true, HasAutoSubmit: true,
 				SubmitRef: "n5", HasSubmitRef: true,
 			},
-			body: `{"reference":"O1","operation":{"type":"text","target":{"ref":"n1"},"text":"x","submit_ref":"n5"},"image":false}`,
+			body: `{"reference":"O1","operation":{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":"n5"},"image":false}`,
 		},
 	}
 	for _, tc := range cases {
@@ -1157,6 +1166,41 @@ func TestActTextSubmitBody(t *testing.T) {
 				response.Result.TextInput.Write != protocol.TextInputExecuted ||
 				response.Result.TextInput.Submit != protocol.TextInputExecuted {
 				t.Fatalf("text_input = %+v", response.Result)
+			}
+		})
+	}
+	for _, rejected := range []struct {
+		name string
+		op   protocol.Operation
+	}{
+		{
+			name: "submit_ref without auto_submit",
+			op: protocol.Operation{
+				Type: "text", Target: &protocol.Target{UseRef: true, Ref: "n1"}, Text: "x",
+				SubmitRef: "n5", HasSubmitRef: true,
+			},
+		},
+		{
+			name: "submit_ref with auto_submit false",
+			op: protocol.Operation{
+				Type: "text", Target: &protocol.Target{UseRef: true, Ref: "n1"}, Text: "x",
+				AutoSubmit: false, HasAutoSubmit: true, SubmitRef: "n5", HasSubmitRef: true,
+			},
+		},
+	} {
+		t.Run(rejected.name, func(t *testing.T) {
+			called := false
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+				called = true
+				w.WriteHeader(http.StatusInternalServerError)
+			}))
+			defer server.Close()
+			if _, err := newTestClient(t, server.URL).Act(context.Background(),
+				&protocol.ActRequest{Reference: "O1", Operation: rejected.op}, WithOperationID("Ptext")); err == nil {
+				t.Fatal("Act() accepted submit_ref without auto_submit=true")
+			}
+			if called {
+				t.Fatal("rejected act(text) request reached the HTTP server")
 			}
 		})
 	}

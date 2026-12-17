@@ -37,7 +37,7 @@ func TestServerInstructionsAreCallerOriented(t *testing.T) {
 		"act(image=true)", "act(watch={fps,frames})", "wait_for(image=true)", "observe(image=true)",
 		"skip watch", "cannot fill a gap", "Never repeat an executed action", "image=false by default",
 		"app(handoff, restore_foreground=true)", "proactively send one concise notify", "following the conversation",
-		"owned window", "end_refused_borrowed", "allow_borrowed=true", "auto_submit=false",
+		"owned window", "end_refused_borrowed", "allow_borrowed=true", "auto_submit=false", "auto_submit=true",
 		"Never bypass them", "not_executed", "uncertain", "partial", "device_busy", "blocking_operation_id",
 		"Keep full=false by default", "base=_72 is display shorthand only", "independently", "observe(full=true)",
 		"l,t,r,b", "center x,y", "@ matches", "unknown geometry", "status(P)",
@@ -238,7 +238,7 @@ func TestToolDescriptionsAreCallerOriented(t *testing.T) {
 		"act": {
 			"ready O", "image=true", "watch={fps,frames}",
 			"tree_change", "visual_change", "Neither proves success or failure",
-			"omit watch", "auto_submit=false", "text_input.write",
+			"omit watch", "auto_submit=false", "auto_submit=true", "text_input.write",
 			"target_changed", "pre-claim", "without repeating",
 			"act_watch",
 		},

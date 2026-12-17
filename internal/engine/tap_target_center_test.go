@@ -137,7 +137,8 @@ func TestActTextSubmitRefNoInteractiveAncestorAttachesTargetCenter(t *testing.T)
 	}
 	texts, taps := len(h.device.texts), len(h.device.taps)
 
-	request := submitTextActRequest(start.Observation.ID, input.Ref, "hello", nil, submit.Ref)
+	trueValue := true
+	request := submitTextActRequest(start.Observation.ID, input.Ref, "hello", &trueValue, submit.Ref)
 	result := h.actWith(t, "Ptexttargetcenter", request)
 	details := requireStaticRejection(t, result, "unsupported_node_action", "no_interactive_ancestor")
 	requireDetailString(t, details, "scope", "target")

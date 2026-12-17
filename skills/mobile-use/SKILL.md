@@ -74,7 +74,7 @@ Read `trigger`, `matched` and the observation together. A timeout can leave usab
 
 ## 5. Separate writing, submitting, and verifying
 
-Before entering text, check the recipient or destination and decide whether submission is authorized. `act(text)` focuses and replaces the field, then submits by default. Use `auto_submit=false` for drafts, clearing, multi-field entry, or a review step. A submit button can be selected with `submit_ref` or tapped separately after checking the draft. Avoid a second submit after automatic submission.
+Before entering text, check the recipient or destination and decide whether submission is authorized. `act(text)` focuses and replaces the field without submitting by default (`auto_submit=false`), which fits drafts, clearing, multi-field entry, and review steps. Pass `auto_submit=true` to submit after writing—optionally with `submit_ref` for a submit button (only allowed with `auto_submit=true`)—or tap the submit button separately after checking the draft. Avoid a second submit after `auto_submit=true`.
 
 **When a result is incomplete**, read the execution outcome, any `text_input` stages, and the available UI independently.
 
@@ -117,7 +117,7 @@ Once the user confirms completion or reliable evidence establishes it, claim the
 
 **Example.** You opened a document, handed it to the user for verification, then claimed it to read a reference number. That successful claim made the window `borrowed`, even though you opened it originally. Once you have the number, return the window before ending. If it is already on the primary display and no further work is needed, leave it there.
 
-**Does the user need the window itself?** Suppose you opened a new form and the user asked you to fill it for review. Even with `auto_submit=false`, the filled fields may exist only in that window. Virtual session cleanup can remove an `owned` task without a borrowed-task warning. Check the fields. In virtual mode, hand off the form and verify the move before ending. In primary mode, leave it open. Avoid submitting or saving elsewhere just to make cleanup easier.
+**Does the user need the window itself?** Suppose you opened a new form and the user asked you to fill it for review. Without submitting (`auto_submit=false`), the filled fields may exist only in that window. Virtual session cleanup can remove an `owned` task without a borrowed-task warning. Check the fields. In virtual mode, hand off the form and verify the move before ending. In primary mode, leave it open. Avoid submitting or saving elsewhere just to make cleanup easier.
 
 If the user only wanted a number from an owned window, the verified answer usually suffices. Skip that handoff. Preserve borrowed windows by default in either case.
 

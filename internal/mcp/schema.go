@@ -111,7 +111,7 @@ Before making another observation call, check the result you already have:
 - inspect reads stored observation details without capturing a new screen.
 - snap and watch capture current visual evidence without replacing the ready O.
 
-For text entry, decide whether submission is intended before acting. act(text) auto-focuses, writes the text, and submits by default. Use auto_submit=false for drafts, filling multiple fields, or any text that should remain unsubmitted. Do not submit a second time after a successful automatic submission. If the user wants to continue editing, verify the contents and keep the editor available through handback.
+For text entry, decide whether submission is intended before acting. act(text) auto-focuses and replaces the field without submitting by default (auto_submit=false). Pass auto_submit=true when you want to submit after writing (optionally with submit_ref for a submit button, which requires auto_submit=true), or submit separately after reviewing the draft. Do not submit a second time after a successful automatic submission. If the user wants to continue editing, verify the contents and keep the editor available through handback.
 
 
 # 5. Waiting for UI changes
@@ -479,7 +479,7 @@ Choose top-level watch={fps,frames} only when you need the timing, order or a fl
 
 Prefer node refs where supported. In compact trees button, input, and scroll imply tap, text, and swipe respectively. A ! prefix marks a missing capability on that node.
 - tap and long_press can resolve a passive label to a related interactive target with the default bubble behavior.
-- text focuses the field, replaces its contents, and submits by default. Use auto_submit=false for drafts, multi-field forms, or clearing. For work the user will edit, preserve the window before end. Do not send a second ENTER. A submit_ref button replaces ENTER with no fallback.
+- text focuses the field and replaces its contents without submitting by default (auto_submit=false). Pass auto_submit=true to submit after writing (omit submit_ref for one ENTER, or pass submit_ref to tap a button with no fallback to ENTER; submit_ref requires auto_submit=true). Do not send a second ENTER after auto_submit=true. For work the user will edit, preserve the window before end.
 - Use scroll to reveal content ("down" reveals lower content). Use swipe for an exact finger path or duration. A missing scroll effect means movement is unknown.
 - Use key for navigation, editing, and shortcuts. HOME, APP_SWITCH, and META shortcuts require primary mode.
 - Use double_tap at one screen position or pinch for two-finger expansion or contraction. Use screen pixels from O.
@@ -663,7 +663,7 @@ Check execution separately from the tree, image, and act_watch status. If only c
               "enum": [
                 "text"
               ],
-              "description": "Focus an editable field and replace its full contents. Submits by default."
+              "description": "Focus an editable field and replace its full contents. Does not submit by default; set auto_submit=true to submit after writing."
             },
             "target": {
               "type": "object",
@@ -710,19 +710,19 @@ Check execution separately from the tree, image, and act_watch status. If only c
             "text": {
               "type": "string",
               "maxLength": 4096,
-              "description": "Full replacement text. To clear a field, supply an empty string and auto_submit=false."
+              "description": "Full replacement text. Supply an empty string to clear the field."
             },
             "auto_submit": {
               "type": "boolean",
-              "description": "True by default. Submit once after writing. Set false for drafts, clearing, or filling fields without submitting. Omit submit_ref when false.",
-              "default": true
+              "description": "False by default (write only, suitable for drafts, clearing, and multi-field forms). Set true to submit once after writing. Required whenever submit_ref is supplied.",
+              "default": false
             },
             "submit_ref": {
               "type": "string",
               "minLength": 1,
               "maxLength": 64,
               "pattern": "^(enter_key|n[1-9][0-9]*)$",
-              "description": "With auto_submit enabled, omit for enter_key (one ENTER) or give a button ref such as n8 to tap instead. No fallback to ENTER. Omit when auto_submit=false."
+              "description": "Only allowed when auto_submit=true (rejected otherwise). Omit for enter_key (one ENTER) or give a button ref such as n8 to tap instead. No fallback to ENTER."
             }
           },
           "required": [
@@ -730,7 +730,22 @@ Check execution separately from the tree, image, and act_watch status. If only c
             "target",
             "text"
           ],
-          "additionalProperties": false
+          "additionalProperties": false,
+          "if": {
+            "required": [
+              "submit_ref"
+            ]
+          },
+          "then": {
+            "required": [
+              "auto_submit"
+            ],
+            "properties": {
+              "auto_submit": {
+                "const": true
+              }
+            }
+          }
         },
         {
           "type": "object",
@@ -953,7 +968,7 @@ Check execution separately from the tree, image, and act_watch status. If only c
                 "8",
                 "9"
               ],
-              "description": "Key name. HOME and APP_SWITCH require primary mode and reject modifiers. Avoid an extra ENTER after automatic text submission."
+              "description": "Key name. HOME and APP_SWITCH require primary mode and reject modifiers. Avoid an extra ENTER after act(text) with auto_submit=true."
             },
             "modifiers": {
               "type": "array",

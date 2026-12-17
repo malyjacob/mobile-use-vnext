@@ -122,7 +122,8 @@ func TestActTextPartialDeliveryOmitsChanges(t *testing.T) {
 		withObservationProgress(textFlowBuild(0, bounds, "hello", true)),
 		failingCapture(),
 	)
-	result := h.actWith(t, "PtextPartialVisual", textFlowRequest(reference, ref, "hello", nil))
+	trueValue := true
+	result := h.actWith(t, "PtextPartialVisual", textFlowRequest(reference, ref, "hello", &trueValue))
 	requirePartialTextResult(t, result, protocol.CodeTextSubmitNotExecuted, "submit", "submit_target_unconfirmed")
 	requireChanges(t, result.Observation, "", "")
 	if result.Observation.ID == "" || observationStatus(h, result.Observation.ID) != ObservationReady || result.Recovery != nil {

@@ -124,7 +124,8 @@ func TestTextRefNoTapAutoSubmitSendsOneEnter(t *testing.T) {
 	h, dev, obsRef, ref := newTextRefNoTapHarness(t, initial)
 	h.device.scriptCaptures(initial, focused)
 
-	result := h.actWith(t, "PnoTapEnter", textFlowRequest(obsRef, ref, textRefNoTapValue, nil))
+	trueValue := true
+	result := h.actWith(t, "PnoTapEnter", textFlowRequest(obsRef, ref, textRefNoTapValue, &trueValue))
 	requireTextRefNoTapExecuted(t, result, true)
 	requireTextRefNoTapDispatch(t, dev, 1, 1, 1)
 	h.device.mu.Lock()

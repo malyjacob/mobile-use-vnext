@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"testing"
 
 	"github.com/malyjacob/mobile-use-vnext/internal/device"
@@ -153,8 +154,9 @@ func TestTextEnterRebindOnceAndSendOneEnter(t *testing.T) {
 		{result: exactText("hello")},
 	}
 
+	trueValue := true
 	result := h.actWith(t, "Penterrebind",
-		submitTextActRequest(obsRef, ref, "hello", nil, ""))
+		submitTextActRequest(obsRef, ref, "hello", &trueValue, ""))
 	if result.Outcome != OutcomeExecuted || result.Error != nil {
 		t.Fatalf("outcome = %q error = %+v, want executed", result.Outcome, result.Error)
 	}
@@ -182,8 +184,9 @@ func TestTextEnterRebindAmbiguousAnchorStopsPartial(t *testing.T) {
 		{result: device.TextResult{CandidateCount: 0, Receipt: device.DispatchTerminated}},
 	}
 
+	trueValue := true
 	result := h.actWith(t, "Penterambiguous",
-		submitTextActRequest(obsRef, ref, "hello", nil, ""))
+		submitTextActRequest(obsRef, ref, "hello", &trueValue, ""))
 	if result.Outcome != OutcomePartial {
 		t.Fatalf("outcome = %q error = %+v, want partial", result.Outcome, result.Error)
 	}
@@ -223,8 +226,9 @@ func TestTextEnterRebindRejectsForeignDisplayGeneration(t *testing.T) {
 		{result: device.TextResult{CandidateCount: 0, Receipt: device.DispatchTerminated}},
 	}
 
+	trueValue := true
 	result := h.actWith(t, "Pforeignframe",
-		submitTextActRequest(obsRef, ref, "hello", nil, ""))
+		submitTextActRequest(obsRef, ref, "hello", &trueValue, ""))
 	if result.Outcome != OutcomePartial {
 		t.Fatalf("outcome = %q error = %+v, want partial", result.Outcome, result.Error)
 	}
@@ -249,8 +253,9 @@ func TestTextSubmitRefTapOnce(t *testing.T) {
 	)
 	dev.setSteps = []textSetStep{{result: exactText("hello")}}
 
+	trueValue := true
 	result := h.actWith(t, "Psubmitref",
-		submitTextActRequest(obsRef, ref, "hello", nil, button.Ref))
+		submitTextActRequest(obsRef, ref, "hello", &trueValue, button.Ref))
 	if result.Outcome != OutcomeExecuted || result.Error != nil {
 		t.Fatalf("outcome = %q error = %+v, want executed", result.Outcome, result.Error)
 	}
@@ -284,8 +289,9 @@ func TestTextSubmitRefMissingEnabledAfterWriteStopsPartial(t *testing.T) {
 	)
 	dev.setSteps = []textSetStep{{result: exactText("hello")}}
 
+	trueValue := true
 	result := h.actWith(t, "Pmissingenabled",
-		submitTextActRequest(obsRef, ref, "hello", nil, button.Ref))
+		submitTextActRequest(obsRef, ref, "hello", &trueValue, button.Ref))
 	if result.Outcome != OutcomePartial {
 		t.Fatalf("outcome = %q error = %+v, want partial", result.Outcome, result.Error)
 	}
@@ -315,11 +321,13 @@ func TestTextCoordinateWithSubmitRefDispatchesBothTaps(t *testing.T) {
 	request := &protocol.ActRequest{
 		Reference: obsRef,
 		Operation: protocol.Operation{
-			Type:         "text",
-			Target:       &protocol.Target{UseRef: false, X: 500, Y: 350},
-			Text:         "hello",
-			SubmitRef:    button.Ref,
-			HasSubmitRef: true,
+			Type:          "text",
+			Target:        &protocol.Target{UseRef: false, X: 500, Y: 350},
+			Text:          "hello",
+			AutoSubmit:    true,
+			HasAutoSubmit: true,
+			SubmitRef:     button.Ref,
+			HasSubmitRef:  true,
 		},
 	}
 	result := h.actWith(t, "Pcoordsubmit", request)
@@ -358,8 +366,9 @@ func TestTextSubmitRefStillDisabledRetriesOnceThenPartial(t *testing.T) {
 	)
 	dev.setSteps = []textSetStep{{result: exactText("hello")}}
 
+	trueValue := true
 	result := h.actWith(t, "Pstilldisabled",
-		submitTextActRequest(obsRef, ref, "hello", nil, button.Ref))
+		submitTextActRequest(obsRef, ref, "hello", &trueValue, button.Ref))
 	if result.Outcome != OutcomePartial {
 		t.Fatalf("outcome = %q error = %+v, want partial", result.Outcome, result.Error)
 	}
@@ -386,8 +395,9 @@ func TestTextSubmitRefEnabledAfterRetry(t *testing.T) {
 	)
 	dev.setSteps = []textSetStep{{result: exactText("hello")}}
 
+	trueValue := true
 	result := h.actWith(t, "Penabledretry",
-		submitTextActRequest(obsRef, ref, "hello", nil, button.Ref))
+		submitTextActRequest(obsRef, ref, "hello", &trueValue, button.Ref))
 	if result.Outcome != OutcomeExecuted || result.Error != nil {
 		t.Fatalf("outcome = %q error = %+v, want executed", result.Outcome, result.Error)
 	}
@@ -411,8 +421,9 @@ func TestTextSubmitRefContextSwitchStopsPartial(t *testing.T) {
 	)
 	dev.setSteps = []textSetStep{{result: exactText("hello")}}
 
+	trueValue := true
 	result := h.actWith(t, "Pcontextswitch",
-		submitTextActRequest(obsRef, ref, "hello", nil, button.Ref))
+		submitTextActRequest(obsRef, ref, "hello", &trueValue, button.Ref))
 	if result.Outcome != OutcomePartial {
 		t.Fatalf("outcome = %q error = %+v, want partial", result.Outcome, result.Error)
 	}
@@ -423,30 +434,33 @@ func TestTextSubmitRefContextSwitchStopsPartial(t *testing.T) {
 	}
 }
 
-// TestTextAutoSubmitFalseIgnoresSubmitRef proves the lenient switch: an
-// auto_submit=false request that carries a syntactically valid node ref writes
-// and returns without any plan, lookup, focus or ENTER.
-func TestTextAutoSubmitFalseIgnoresSubmitRef(t *testing.T) {
-	bounds := submitTextInputBounds()
-	h, dev, obsRef, ref, _ := newSubmitTextHarness(t,
-		submitTextPageStep(bounds, "", true, true))
-	h.device.scriptCaptures(
-		submitTextPageStep(bounds, "", true, true),
-		submitTextPageStep(bounds, "hello", true, true),
-	)
-	dev.setSteps = []textSetStep{{result: exactText("hello")}}
+// TestTextSubmitRefRejectedWithoutAutoSubmitTrue proves submit_ref is rejected
+// at engine admission whenever auto_submit is omitted or false, leaving O ready
+// and dispatching zero device primitives.
+func TestTextSubmitRefRejectedWithoutAutoSubmitTrue(t *testing.T) {
 	falseValue := false
+	for _, tc := range []struct {
+		name       string
+		autoSubmit *bool
+	}{
+		{name: "omitted", autoSubmit: nil},
+		{name: "explicit_false", autoSubmit: &falseValue},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bounds := submitTextInputBounds()
+			h, dev, obsRef, ref, _ := newSubmitTextHarness(t,
+				submitTextPageStep(bounds, "", true, true))
 
-	result := h.actWith(t, "Pnosubmit",
-		submitTextActRequest(obsRef, ref, "hello", &falseValue, "n999"))
-	if result.Outcome != OutcomeExecuted || result.Error != nil {
-		t.Fatalf("outcome = %q error = %+v, want executed", result.Outcome, result.Error)
-	}
-	if result.TextInput != nil {
-		t.Fatalf("auto_submit=false returned text_input: %+v", result.TextInput)
-	}
-	if tap, set, get, key := dev.counts(); tap != 0 || set != 1 || get != 0 || key != 0 {
-		t.Fatalf("primitive calls tap=%d set=%d get=%d key=%d, want 0/1/0/0",
-			tap, set, get, key)
+			result, apiErr := h.engine.Act(context.Background(), "agent", "Pnosubmit",
+				submitTextActRequest(obsRef, ref, "hello", tc.autoSubmit, "n999"))
+			if apiErr == nil || apiErr.Code != protocol.CodeInvalidRequest || result != nil {
+				t.Fatalf("result=%+v err=%+v, want invalid_request", result, apiErr)
+			}
+			if tap, set, get, key := dev.counts(); tap != 0 || set != 0 || get != 0 || key != 0 {
+				t.Fatalf("primitive calls tap=%d set=%d get=%d key=%d, want 0/0/0/0",
+					tap, set, get, key)
+			}
+			requireReadyObservation(t, h, obsRef)
+		})
 	}
 }

@@ -616,8 +616,9 @@ func TestProposalTextRefUnifiedStaticErrorsAndPreservedTextContract(testingHandl
 			}
 			harnessUnderTest.device.scriptCaptures(freshStep)
 
+			trueValue := true
 			result := harnessUnderTest.actWith(testingHandle, "Ptextchanged",
-				textFlowRequest(start.Observation.ID, input.Ref, "hello", nil))
+				textFlowRequest(start.Observation.ID, input.Ref, "hello", &trueValue))
 			requireNotExecuted(testingHandle, result, protocol.CodeTargetChanged)
 			status := result.HTTPStatus
 			if status == 0 {

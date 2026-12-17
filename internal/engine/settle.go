@@ -45,7 +45,8 @@ type SettlePolicies struct {
 	// ActGesture covers scroll and swipe, whose inertial travel outlives the
 	// dispatch receipt.
 	ActGesture SettlePolicy
-	// ActTextWrite covers text(auto_submit=false) and the text-partial
+	// ActTextWrite covers write-only text (auto_submit omitted or false) and
+	// the text-partial
 	// fallback, whose write is already confirmed by an exact readback.
 	ActTextWrite SettlePolicy
 	// ActKeyEdit covers the non-navigation edit and direction keys.
@@ -246,8 +247,8 @@ const (
 )
 
 // settleActionForOperation classifies one act operation into its convergence
-// tier. An omitted auto_submit is effectively true, so a text action only
-// reaches the write-only tier on an explicit false.
+// tier. An omitted auto_submit is effectively false, so a text action uses the
+// write-only tier unless auto_submit=true is explicitly set.
 func settleActionForOperation(operation *protocol.Operation) string {
 	if operation == nil {
 		return settleActionAct

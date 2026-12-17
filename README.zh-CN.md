@@ -94,7 +94,7 @@ Authorization: Bearer <TOKEN>
 }
 ```
 
-使用 HTTP 时，向手机本机的 `http://127.0.0.1:18880` 发送 `POST /api/<tool>` 请求。电脑端先运行 `adb forward tcp:18881 tcp:18880`，再使用 `http://127.0.0.1:18881`。除上述 Bearer 认证头外，还需携带 `X-Mobile-Use-Contract: 55`。详见[接口契约](docs/interface.md)。
+使用 HTTP 时，向手机本机的 `http://127.0.0.1:18880` 发送 `POST /api/<tool>` 请求。电脑端先运行 `adb forward tcp:18881 tcp:18880`，再使用 `http://127.0.0.1:18881`。除上述 Bearer 认证头外，还需携带 `X-Mobile-Use-Contract: 56`。详见[接口契约](docs/interface.md)。
 
 </details>
 
@@ -201,7 +201,7 @@ end tree
 
 | 目标 | 调用方式 |
 | --- | --- |
-| 填写输入框 | `act` 的 `text` 操作按需聚焦、写入并读回核对。默认按回车提交，**只填不提交时务必设置 `auto_submit=false`**。 |
+| 填写输入框 | `act` 的 `text` 操作按需聚焦、写入并读回核对，默认只写不提交（`auto_submit=false`）。需要提交时显式传 `auto_submit=true`（默认按回车，或配合 `submit_ref` 点击按钮）。 |
 | 滚动列表 | 给 `act` 指定容器、方向和幅度（如 `half`），它会报告是否观察到位移。 |
 | 等待结果 | `wait_for` 在手机端等待文字出现、消失或界面稳定。 |
 | 捕捉短暂动画 | `act(watch=...)` 可在同一次响应中返回由 2–12 帧拼成的分镜图和最终观察。 |
@@ -209,7 +209,7 @@ end tree
 <details>
 <summary>只填写、不提交的 MCP 调用示例</summary>
 
-将以下参数传给 `act`，把观察编号和输入框编号换成当前观察中的实际值。
+将以下参数传给 `act`，把观察编号和输入框编号换成当前观察中的实际值。需要在写入后自动提交时再添加 `"auto_submit": true`。
 
 ```json
 {
@@ -217,8 +217,7 @@ end tree
   "operation": {
     "type": "text",
     "target": { "ref": "n2" },
-    "text": "Bluetooth",
-    "auto_submit": false
+    "text": "Bluetooth"
   }
 }
 ```

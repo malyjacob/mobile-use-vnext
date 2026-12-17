@@ -40,7 +40,7 @@ adb forward tcp:18881 tcp:18880
 adb forward tcp:18883 tcp:18882
 ```
 
-- **认证头**：两个入口均使用 `Authorization: Bearer <接入密钥>`；裸 HTTP 工具请求还必须携带 `X-Mobile-Use-Contract: 55`。
+- **认证头**：两个入口均使用 `Authorization: Bearer <接入密钥>`；裸 HTTP 工具请求还必须携带 `X-Mobile-Use-Contract: 56`。
 - **密钥轮换**：轮换后旧密钥立即失效，须从控制 App 复制新密钥并重新配置所有调用方，详见 [手机侧运维](phone-operations.md#6-凭据与轮换)。
 - **回环隔离**：服务仅监听 `127.0.0.1`，请保持宿主配置私有，不要将端口或凭据暴露到局域网或公网。
 
@@ -79,7 +79,7 @@ adb forward tcp:18883 tcp:18882
 MCP 服务在 `server/discover` 与兼容 `initialize` 响应中发布同一份英文 Server Instructions。将其与 `tools/list` 返回的 14 个工具描述和输入 Schema 一起提供给 Agent，即可获得会话、等待、按需取图、用户协作、窗口保护与恢复指引。
 
 - 宿主应保留嵌套 Schema。按 `act` 的 `properties.operation.anyOf` 读取各动作分支及单值类型枚举。`image` 与 `watch` 位于动作请求根部。`app` 保留九个根属性，按工具描述选择对应签名。细节见 [MCP 工具契约](mcp.md)。
-- 部分宿主转换工具参数时会忽略 `not`、`minItems`、`maxItems` 或 `uniqueItems` 等约束。保留字段说明，并检查模型实际收到的动作分支和参数。服务端仍严格校验请求。
+- 部分宿主转换工具参数时会忽略 `not`、`if`/`then`、`minItems`、`maxItems` 或 `uniqueItems` 等约束。保留字段说明，并检查模型实际收到的动作分支和参数。服务端仍严格校验请求。
 - 支持 Agent Skill 的宿主可将 [英文操作手册](../skills/mobile-use/SKILL.md) 安装为 `mobile-use`，用于跨工具情境示例。刷新工具目录时需单独更新本地 Skill 副本。加载策略由宿主决定。对照方法见 [E2E 基准评测](benchmark.md)。
 
 处理文本观察时，客户端需保留仍可能被引用的历史 full 树，按 `delta.base` 独立重建当前树（不可叠加到上一份 delta 上）。
@@ -89,8 +89,8 @@ MCP 服务在 `server/discover` 与兼容 `initialize` 响应中发布同一份�
 
 - **`act` schema 要点**：
   - `scroll` 分支包含 `container`/`direction`/`amount`（闭合四档 `step`/`half`/`page`/`full`，省略为 `page`，不接受 `duration_ms`，注入时长由服务端按档位固定）；`swipe` 分支包含可选 `duration_ms`。
-  - `text` 分支包含 `auto_submit`（默认 `true`）与 `submit_ref`（默认 `"enter_key"`，或满足 `^n[1-9][0-9]*$` 且 ≤64 字符的公开节点编号）。
-  - `double_tap` 只接受 `target:{x,y}`；`pinch` 接受 `target:{x,y}`、`direction`（`expand`/`contract`）与可选 `amount`（`small`/`normal`，默认 `normal`）。坐标按 `O.screen` 像素解释；发布 Schema 条件约束 `target`/`direction`/`amount`（`ref` 目标与 `double_tap` 的 `direction`/`amount` 不通过 Schema），`bubble`、`duration_ms` 与其他分支成员由运行期严格解码拒绝。
+  - `text` 分支包含 `auto_submit`（默认 `false`）与 `submit_ref`（仅在 `auto_submit=true` 时允许，Schema 通过 `if`/`then` 声明该条件且服务端认领前严格拒绝在 `auto_submit` 省略或 `false` 时携带；`auto_submit=true` 时省略按 `"enter_key"`，或指定满足 `^n[1-9][0-9]*$` 且 ≤64 字符的公开节点编号）。
+  - `double_tap` 只接受 `target:{x,y}`；`pinch` 接受 `target:{x,y}`、`direction`（`expand`/`contract`）与可选 `amount`（`small`/`normal`，默认 `normal`）。坐标按 `O.screen` 像素解释；两分支在 `operation.anyOf` 中均为封闭对象（`additionalProperties=false`），Schema 层即排除 `ref` 目标、`double_tap` 的 `direction`/`amount` 以及 `bubble`、`duration_ms` 等其他分支成员，并由服务端运行期严格解码双重拒绝。
 [显式 ref 的直接执行](interface.md#显式-ref-的直接执行)优先在自带动作的原对象内重选。直接 tap 排除交互遮挡并允许已知被动文字重叠。直接 scroll 对布局推断的方向冲突结合类名和条带形态判断，三条基础线失败后可补至多八条线，比例行程不足时在可用跨度内按原档最小行程执行。坐标与委托不使用该扩展。
 
 - **`scroll` 容器解析与内层自动委托**：
@@ -166,7 +166,7 @@ MCP 适配器提供三种结果表示模式，三者基于同一结果和图片�
 
 ```text
 Authorization: Bearer <接入密钥>
-X-Mobile-Use-Contract: 55
+X-Mobile-Use-Contract: 56
 Content-Type: application/json; charset=utf-8
 ```
 
@@ -174,7 +174,7 @@ Content-Type: application/json; charset=utf-8
 $accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
     Authorization           = "Bearer $accessToken"
-    'X-Mobile-Use-Contract' = '55'
+    'X-Mobile-Use-Contract' = '56'
 }
 Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
   -Headers $headers -ContentType 'application/json' -Body '{}'
@@ -217,19 +217,19 @@ Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
 
 ```json
 {"reference":"O4821_72","operation":{"type":"tap","target":{"ref":"n2"}}}
-{"reference":"O4821_72","operation":{"type":"text","target":{"ref":"n5"},"text":"查询"}}
+{"reference":"O4821_72","operation":{"type":"text","target":{"ref":"n5"},"text":"草稿"}}
 {"reference":"O4821_72","operation":{"type":"tap","target":{"x":100,"y":200}}}
 {"reference":"O4821_72","operation":{"type":"scroll","container":{"ref":"n3"},"direction":"down"}}
 {"reference":"O4821_72","operation":{"type":"tap","target":{"ref":"n2"},"bubble":false}}
-{"reference":"O4821_72","operation":{"type":"text","target":{"ref":"n5"},"text":"草稿","auto_submit":false}}
-{"reference":"O4821_72","operation":{"type":"text","target":{"ref":"n5"},"text":"周杰伦","submit_ref":"n7"}}
+{"reference":"O4821_72","operation":{"type":"text","target":{"ref":"n5"},"text":"查询","auto_submit":true}}
+{"reference":"O4821_72","operation":{"type":"text","target":{"ref":"n5"},"text":"周杰伦","auto_submit":true,"submit_ref":"n7"}}
 {"reference":"O4821_72","operation":{"type":"double_tap","target":{"x":540,"y":1200}}}
 {"reference":"O4821_72","operation":{"type":"pinch","target":{"x":540,"y":1200},"direction":"expand","amount":"small"}}
 ```
 
 - **坐标手势**：`double_tap` 只在 `target:{x,y}` 完成两次接触；`pinch` 以 `target` 为两触点固定中点，`direction` 取 `expand`（张开）或 `contract`（收拢），`amount` 取 `small`/`normal`（省略 `normal`）。坐标是 `O.screen` 原始像素，不是 JPEG 像素；用图取点时按图内 `screen.width/height` 与图像尺寸换算。一次调用消费一个 `O` 并只派发一项手势；应用决定实际缩放比例，效果请用返回的 `O`、`snap` 或 `wait_for` 核验。
 - **智能定位与重试**：遇到静态 `422` 拒绝且 `error.details.candidates` 非空时，直接取首个 `executable=true` 的 `ref` 用**同一个 O + 新 P** 重试；`422 unsupported_node_action`（`reason=no_interactive_ancestor`）若给出 `error.details.target_center`，可用原 O + 新 P 发起坐标点击（不传 `bubble`）。坐标手势的静态 `422`（`invalid_coordinates`/`invalid_target`/`ambiguous_point`/`no_safe_trajectory`）同样保留 `O`，可换坐标或显式换档后用新 `P` 重试。
-- **`text` 复合输入**：默认 `auto_submit=true`、`submit_ref="enter_key"`，单次调用自动完成聚焦点击 → 写入 → 精确读回确认 → 发送一次 ENTER（不需要提前手动 `tap` 或另发 `ENTER`）；纯填表/草稿/清空请显式传 `auto_submit=false`。若结果返回 `outcome=partial`（`write=executed`、提交确定未派发），直接取附带的新 ready `O` 继续或读回框值，切勿重放原文字。
+- **`text` 输入与可选提交**：默认 `auto_submit=false`，单次调用完成聚焦点击 → 写入 → 精确读回确认，不触发提交且省略 `text_input`（不需要提前手动 `tap`，适用于填表、草稿与清空）；需要自动提交时显式传 `auto_submit=true`（省略 `submit_ref` 发送一次 ENTER，或传 `submit_ref="n..."` 点击提交按钮；`auto_submit` 省略或 `false` 时传 `submit_ref` 返回 `422 invalid_request`）。若结果返回 `outcome=partial`（`write=executed`、提交确定未派发），直接取附带的新 ready `O` 继续或读回框值，切勿重放原文字。
 - **`P` 的两种引用用法 & `diagnose`**：`observe({"reference":"P7391_4"})` 的 `reference` 指向已有原操作以强制 full，本次请求仍需新 `P`；`status(P7391_4)` 与重发同 `P` 只读已保存事实（5 种 `app` 变更可回放定格 `AppView`，查询类重放仅带 `app.kind`）。`diagnose({})` 默认聚焦本 Agent 未结束会话窗口与 `error_counts`，传 `reference` 查特定记录时省略汇总计数。
 
 <details>
@@ -403,7 +403,7 @@ $act.act_watch.capture_to_observation_ms       # 采样结束到最终树确定
 $accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
     Authorization           = "Bearer $accessToken"
-    'X-Mobile-Use-Contract' = '55'
+    'X-Mobile-Use-Contract' = '56'
 }
 $start = Invoke-RestMethod http://127.0.0.1:18881/api/start -Method Post `
   -Headers $headers -ContentType 'application/json' -Body '{}'

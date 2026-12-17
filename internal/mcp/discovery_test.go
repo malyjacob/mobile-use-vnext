@@ -18,7 +18,7 @@ func TestDiscoveryContent(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := fmt.Sprintf("%x", sha256.Sum256(append([]byte(ServerInstructions()), wire...)))
-	const want = "1d36ce8ce47333b40727bce484419422542a1be6337b6bb5d5ca4fecf29571c5"
+	const want = "1be101311bfbca41c2991ed5d473a9b1ae5c54554db1b35d5d812c29c71b8959"
 	if got != want {
 		t.Fatalf("discovery content digest = %s, want %s", got, want)
 	}
@@ -60,7 +60,8 @@ func TestPublishedSchemas(t *testing.T) {
 					`{"type":"tap","target":{"ref":"n1"}}`,
 					`{"type":"long_press","target":{"x":1,"y":1}}`,
 					`{"type":"text","text":"a","target":{"ref":"n1"}}`,
-					`{"type":"text","text":"","auto_submit":false,"target":{"ref":"n1"},"submit_ref":"n2"}`,
+					`{"type":"text","text":"","auto_submit":false,"target":{"ref":"n1"}}`,
+					`{"type":"text","text":"a","auto_submit":true,"target":{"ref":"n1"},"submit_ref":"n2"}`,
 					`{"type":"swipe","from":{"x":0,"y":0},"to":{"x":5,"y":5}}`,
 					`{"type":"scroll","container":{"ref":"n1"},"direction":"down"}`,
 					`{"type":"key","key":"BACK"}`,
@@ -75,6 +76,8 @@ func TestPublishedSchemas(t *testing.T) {
 					`{"type":"tap"}`,
 					`{"type":"tap","target":{"ref":"n2","x":1,"y":2}}`,
 					`{"type":"long_press","target":{"x":1,"y":2},"bubble":false}`,
+					`{"type":"text","text":"a","target":{"ref":"n1"},"submit_ref":"n2"}`,
+					`{"type":"text","text":"","auto_submit":false,"target":{"ref":"n1"},"submit_ref":"n2"}`,
 					`{"type":"key","key":"HOME","modifiers":["CTRL"]}`,
 					`{"type":"key","key":"A","modifiers":["CTRL","CTRL"]}`,
 					`{"type":"scroll","container":{"ref":"n1"},"direction":"down","amount":"normal"}`,

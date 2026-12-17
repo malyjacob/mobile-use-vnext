@@ -36,10 +36,9 @@ func TestPressEnterIsRetired(t *testing.T) {
 	}
 }
 
-// TestSubmitRefAdmissionErrors proves every syntactic rejection is the strict
-// 422 invalid_request, including the values that are ignored when
-// auto_submit=false: the type and grammar are checked before the lenient
-// ignore rule.
+// TestSubmitRefAdmissionErrors proves every syntactic and cross-field
+// rejection is the strict 422 invalid_request, including supplying submit_ref
+// when auto_submit is omitted or false.
 func TestSubmitRefAdmissionErrors(t *testing.T) {
 	cases := []struct {
 		name      string
@@ -48,19 +47,22 @@ func TestSubmitRefAdmissionErrors(t *testing.T) {
 		{"auto_submit_null", `{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":null}`},
 		{"auto_submit_int", `{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":0}`},
 		{"auto_submit_text", `{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":"true"}`},
-		{"submit_ref_null", `{"type":"text","target":{"ref":"n1"},"text":"x","submit_ref":null}`},
-		{"submit_ref_int", `{"type":"text","target":{"ref":"n1"},"text":"x","submit_ref":9}`},
-		{"submit_ref_object", `{"type":"text","target":{"ref":"n1"},"text":"x","submit_ref":{}}`},
-		{"submit_ref_empty", `{"type":"text","target":{"ref":"n1"},"text":"x","submit_ref":""}`},
-		{"submit_ref_enter_key_case", `{"type":"text","target":{"ref":"n1"},"text":"x","submit_ref":"Enter_Key"}`},
-		{"submit_ref_digits", `{"type":"text","target":{"ref":"n1"},"text":"x","submit_ref":"1"}`},
-		{"submit_ref_zero", `{"type":"text","target":{"ref":"n1"},"text":"x","submit_ref":"n0"}`},
-		{"submit_ref_padded", `{"type":"text","target":{"ref":"n1"},"text":"x","submit_ref":"n007"}`},
-		{"submit_ref_space", `{"type":"text","target":{"ref":"n1"},"text":"x","submit_ref":" n7"}`},
-		{"submit_ref_long", `{"type":"text","target":{"ref":"n1"},"text":"x","submit_ref":"n` +
+		{"submit_ref_null", `{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":null}`},
+		{"submit_ref_int", `{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":9}`},
+		{"submit_ref_object", `{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":{}}`},
+		{"submit_ref_empty", `{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":""}`},
+		{"submit_ref_enter_key_case", `{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":"Enter_Key"}`},
+		{"submit_ref_digits", `{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":"1"}`},
+		{"submit_ref_zero", `{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":"n0"}`},
+		{"submit_ref_padded", `{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":"n007"}`},
+		{"submit_ref_space", `{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":" n7"}`},
+		{"submit_ref_long", `{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":"n` +
 			strings.Repeat("7", MaxSubmitRefLen) + `"}`},
-		{"submit_ref_ignored_still_invalid", `{"type":"text","target":{"ref":"n1"},"text":"x",` +
-			`"auto_submit":false,"submit_ref":""}`},
+		{"submit_ref_omitted_auto_submit_node", `{"type":"text","target":{"ref":"n1"},"text":"x","submit_ref":"n7"}`},
+		{"submit_ref_omitted_auto_submit_enter", `{"type":"text","target":{"ref":"n1"},"text":"x","submit_ref":"enter_key"}`},
+		{"submit_ref_auto_submit_false_node", `{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":false,"submit_ref":"n7"}`},
+		{"submit_ref_auto_submit_false_enter", `{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":false,"submit_ref":"enter_key"}`},
+		{"submit_ref_auto_submit_false_empty", `{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":false,"submit_ref":""}`},
 		{"submit_ref_on_tap", `{"type":"tap","target":{"ref":"n1"},"submit_ref":"n2"}`},
 		{"auto_submit_on_key", `{"type":"key","key":"BACK","auto_submit":true}`},
 	}
@@ -90,8 +92,15 @@ func TestDirectOperationValidation(t *testing.T) {
 	admitted := []*Operation{
 		text(nil),
 		text(func(op *Operation) { op.AutoSubmit, op.HasAutoSubmit = false, true }),
-		text(func(op *Operation) { op.SubmitRef, op.HasSubmitRef = SubmitRefEnterKey, true }),
-		text(func(op *Operation) { op.SubmitRef, op.HasSubmitRef = "n7", true }),
+		text(func(op *Operation) { op.AutoSubmit, op.HasAutoSubmit = true, true }),
+		text(func(op *Operation) {
+			op.AutoSubmit, op.HasAutoSubmit = true, true
+			op.SubmitRef, op.HasSubmitRef = SubmitRefEnterKey, true
+		}),
+		text(func(op *Operation) {
+			op.AutoSubmit, op.HasAutoSubmit = true, true
+			op.SubmitRef, op.HasSubmitRef = "n7", true
+		}),
 	}
 	for _, op := range admitted {
 		if apiErr := op.ValidateEffectiveDefaults(); apiErr != nil {
@@ -99,11 +108,32 @@ func TestDirectOperationValidation(t *testing.T) {
 		}
 	}
 	rejected := []*Operation{
-		text(func(op *Operation) { op.SubmitRef, op.HasSubmitRef = "", true }),
-		text(func(op *Operation) { op.SubmitRef, op.HasSubmitRef = "n0", true }),
-		text(func(op *Operation) { op.SubmitRef, op.HasSubmitRef = "7", true }),
-		text(func(op *Operation) { op.SubmitRef, op.HasSubmitRef = "x", true }),
-		text(func(op *Operation) { op.SubmitRef, op.HasSubmitRef = strings.Repeat("n", 65), true }),
+		text(func(op *Operation) { op.SubmitRef, op.HasSubmitRef = SubmitRefEnterKey, true }),
+		text(func(op *Operation) { op.SubmitRef, op.HasSubmitRef = "n7", true }),
+		text(func(op *Operation) {
+			op.AutoSubmit, op.HasAutoSubmit = false, true
+			op.SubmitRef, op.HasSubmitRef = "n7", true
+		}),
+		text(func(op *Operation) {
+			op.AutoSubmit, op.HasAutoSubmit = true, true
+			op.SubmitRef, op.HasSubmitRef = "", true
+		}),
+		text(func(op *Operation) {
+			op.AutoSubmit, op.HasAutoSubmit = true, true
+			op.SubmitRef, op.HasSubmitRef = "n0", true
+		}),
+		text(func(op *Operation) {
+			op.AutoSubmit, op.HasAutoSubmit = true, true
+			op.SubmitRef, op.HasSubmitRef = "7", true
+		}),
+		text(func(op *Operation) {
+			op.AutoSubmit, op.HasAutoSubmit = true, true
+			op.SubmitRef, op.HasSubmitRef = "x", true
+		}),
+		text(func(op *Operation) {
+			op.AutoSubmit, op.HasAutoSubmit = true, true
+			op.SubmitRef, op.HasSubmitRef = strings.Repeat("n", 65), true
+		}),
 		{Type: "tap", Target: &Target{UseRef: true, Ref: "n1"}, AutoSubmit: true, HasAutoSubmit: true},
 		{Type: "tap", Target: &Target{UseRef: true, Ref: "n1"}, SubmitRef: "n2", HasSubmitRef: true},
 		{Type: "key", Key: "BACK", SubmitRef: SubmitRefEnterKey, HasSubmitRef: true},
@@ -123,12 +153,16 @@ func TestDirectOperationValidation(t *testing.T) {
 // engine and MCP layers share one meaning for an omitted selector.
 func TestEffectiveSubmitSelectors(t *testing.T) {
 	var nilOp *Operation
-	if !nilOp.EffectiveAutoSubmit() || nilOp.EffectiveSubmitRef() != SubmitRefEnterKey || nilOp.IsSubmitTap() {
-		t.Fatal("nil operation defaults are not submit=true and enter_key")
+	if nilOp.EffectiveAutoSubmit() || nilOp.EffectiveSubmitRef() != SubmitRefEnterKey || nilOp.IsSubmitTap() {
+		t.Fatal("nil operation defaults are not submit=false and enter_key")
 	}
 
+	textOmitted := &Operation{Type: "text", Target: &Target{UseRef: true, Ref: "n1"}, Text: "x"}
+	if textOmitted.EffectiveAutoSubmit() || textOmitted.EffectiveSubmitRef() != SubmitRefEnterKey || textOmitted.IsSubmitTap() {
+		t.Fatalf("omitted auto_submit selector = %+v", textOmitted)
+	}
 	textRef := &Operation{Type: "text", Target: &Target{UseRef: true, Ref: "n1"}, Text: "x",
-		SubmitRef: "n7", HasSubmitRef: true}
+		AutoSubmit: true, HasAutoSubmit: true, SubmitRef: "n7", HasSubmitRef: true}
 	if !textRef.EffectiveAutoSubmit() || textRef.EffectiveSubmitRef() != "n7" || !textRef.IsSubmitTap() {
 		t.Fatalf("node submit selector = %+v", textRef)
 	}

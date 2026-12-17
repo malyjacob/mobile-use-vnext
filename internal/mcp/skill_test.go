@@ -52,7 +52,7 @@ func TestMobileUseSkillSync(t *testing.T) {
 		}
 	}
 	for _, required := range []string{
-		"fg=none", "image=true", "auto_submit=false", "restore_foreground=true",
+		"fg=none", "image=true", "auto_submit=false", "auto_submit=true", "restore_foreground=true",
 		"end_refused_borrowed", "target.app", "keepalive", "any risk to unsaved work",
 		"Skip `watch`", "Use standalone `watch`", "following chat", "proactively send one",
 		"independently", "two queries joined by OR",
@@ -69,7 +69,7 @@ func TestMobileUseSkillSync(t *testing.T) {
 	if _, err := protocol.DecodeAct([]byte(examples[0][1])); err != nil {
 		t.Fatal("invalid act example")
 	}
-	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(content))); got != "22e9a343d4ac4503fa3ed34af3d043ff930d30938c3ea0427c7381630155d1b5" {
+	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(content))); got != "14d11f0dac0fe23e277c0f96dc491fae713370aa483ae895d89437195bf606ff" {
 		t.Errorf("skill digest %s", got)
 	}
 
