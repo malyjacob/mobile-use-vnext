@@ -245,7 +245,7 @@ Read execution outcome, observation status, and task progress separately.
 - uncertain: Execution could not be confirmed. Check the operation and current UI before deciding whether another action is safe.
 - partial: A compound operation completed only in part. Check which stages succeeded and continue from there.
 
-For act(text), inspect text_input.write and text_input.submit when available. If writing succeeded, verify the field. Complete a missing submission only if the user requested it and you know it did not occur. Do not blindly rewrite or resubmit.
+For act(text), inspect text_input.write and text_input.submit when available. selection_restore=uncertain means the cursor may have moved and submission was blocked, even if writing succeeded. If writing succeeded, verify the field. Complete a missing submission only if the user requested it and you know it did not occur. Do not blindly rewrite or resubmit.
 
 Follow recovery entry=... ref=... using the supplied reference. If the reference is a placeholder O or P, substitute an appropriate current observation or active-session operation reference.
 
@@ -479,13 +479,14 @@ Choose top-level watch={fps,frames} only when you need the timing, order or a fl
 
 Prefer node refs where supported. In compact trees button, input, and scroll imply tap, text, and swipe respectively. A ! prefix marks a missing capability on that node.
 - tap and long_press can resolve a passive label to a related interactive target with the default bubble behavior.
-- text focuses the field and replaces its contents without submitting by default (auto_submit=false). Pass auto_submit=true to submit after writing (omit submit_ref for one ENTER, or pass submit_ref to tap a button with no fallback to ENTER; submit_ref requires auto_submit=true). Do not send a second ENTER after auto_submit=true. For work the user will edit, preserve the window before end.
+- text focuses the field and replaces its contents without submitting by default (auto_submit=false). Pass auto_submit=true to submit after an independent full-text check (omit submit_ref for one ENTER, or pass submit_ref to tap a button with no fallback to ENTER; submit_ref requires auto_submit=true). Do not send a second ENTER after auto_submit=true. For work the user will edit, preserve the window before end.
 - Use scroll to reveal content ("down" reveals lower content). Use swipe for an exact finger path or duration. A missing scroll effect means movement is unknown.
 - Use key for navigation, editing, and shortcuts. HOME, APP_SWITCH, and META shortcuts require primary mode.
 - Use double_tap at one screen position or pinch for two-finger expansion or contraction. Use screen pixels from O.
 
 Check execution separately from the tree, image, and act_watch status. If only capture failed, recover the evidence without repeating the action.
 - A pre-claim rejection leaves O usable. Verify any suggested target against the user's goal. Use inspect for ambiguity. After target_changed, reassess using the returned O or obtain a fresh one.
+- An exact read can confirm writing immediately. Confirmation holds at that instant only. If evidence is insufficient, verification may move the cursor once and try to restore it. text_input.selection_restore=uncertain means restoration is unconfirmed and submission is blocked. This snapshot also appears for write-only calls in that case. Check the field and cursor before continuing.
 - For partial or uncertain text input, check text_input.write and text_input.submit plus the current field or receipt. Complete a missing submission only when requested and known not to have occurred.
 - For uncertain effects follow recovery and check status(P) or current UI evidence before retrying. For protected input or a personal check, involve the user via app handoff in virtual mode or directly in primary mode.`,
 		schema: json.RawMessage(`{
@@ -663,7 +664,7 @@ Check execution separately from the tree, image, and act_watch status. If only c
               "enum": [
                 "text"
               ],
-              "description": "Focus an editable field and replace its full contents. Does not submit by default; set auto_submit=true to submit after writing."
+              "description": "Focus an editable field and replace its full contents. Verification may briefly move the cursor. Submission is off by default."
             },
             "target": {
               "type": "object",
@@ -714,7 +715,7 @@ Check execution separately from the tree, image, and act_watch status. If only c
             },
             "auto_submit": {
               "type": "boolean",
-              "description": "False by default (write only, suitable for drafts, clearing, and multi-field forms). Set true to submit once after writing. Required whenever submit_ref is supplied.",
+              "description": "False by default (write only, suitable for drafts, clearing, and multi-field forms). Set true to allow one submission after rechecking the full text. Unconfirmed cursor restoration blocks submission. Required whenever submit_ref is supplied.",
               "default": false
             },
             "submit_ref": {

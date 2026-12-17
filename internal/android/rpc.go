@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -206,6 +207,10 @@ func (d *Device) rpcWith(ctx context.Context, client *http.Client, target rpcTar
 	if ctx == nil {
 		return nil, errContextEnded
 	}
+	source := isSourceTextRPC(method)
+	if !source && method != "dumpWindowHierarchy" && method != "getTextOnDisplay" && method != "setTextOnDisplay" {
+		return nil, newErr(CodeInvalidArgs, "unsupported RPC method", nil)
+	}
 	if client == nil {
 		client = http.DefaultClient
 	}
@@ -257,7 +262,13 @@ func (d *Device) rpcWith(ctx context.Context, client *http.Client, target rpcTar
 		return nil, newErr(CodeRPC, "the server response is too large", nil)
 	}
 	var decoded rpcResponse
-	if decodeErr := json.Unmarshal(payload, &decoded); decodeErr != nil {
+	// Source replies carry identity and write evidence. Reject duplicate names
+	// (including in the envelope) before a map can discard the earlier value.
+	if source {
+		if err := jsonv2.Unmarshal(payload, &decoded); err != nil {
+			return nil, errTextResultInvalid
+		}
+	} else if decodeErr := json.Unmarshal(payload, &decoded); decodeErr != nil {
 		return nil, errRPCMalformed
 	}
 	payload = nil // the raw body is never retained or logged.
@@ -269,7 +280,13 @@ func (d *Device) rpcWith(ctx context.Context, client *http.Client, target rpcTar
 		return nil, classifyRPCError(decoded.Error)
 	}
 	var result any
-	if decodeErr := json.Unmarshal(decoded.Result, &result); decodeErr != nil {
+	if source {
+		decoder := json.NewDecoder(bytes.NewReader(decoded.Result))
+		decoder.UseNumber()
+		if err := decoder.Decode(&result); err != nil {
+			return nil, errTextResultInvalid
+		}
+	} else if decodeErr := json.Unmarshal(decoded.Result, &result); decodeErr != nil {
 		return nil, errRPCMalformed
 	}
 	return result, nil

@@ -122,7 +122,7 @@ func TestRPCMalformedResponseIsControlled(t *testing.T) {
 			_, _ = io.WriteString(w, body)
 		}))
 		d := rpcDevice(t, server)
-		_, err := d.rpc(generationContext(), "m", nil, time.Second)
+		_, err := d.rpc(generationContext(), "dumpWindowHierarchy", nil, time.Second)
 		server.Close()
 		if err == nil || CodeOf(err) != CodeRPC {
 			t.Fatalf("body %q: err=%v code=%q", body, err, CodeOf(err))
@@ -136,7 +136,7 @@ func TestRPCNonOKStatusIsControlled(t *testing.T) {
 	}))
 	defer server.Close()
 	d := rpcDevice(t, server)
-	if _, err := d.rpc(generationContext(), "m", nil, time.Second); CodeOf(err) != CodeRPC {
+	if _, err := d.rpc(generationContext(), "dumpWindowHierarchy", nil, time.Second); CodeOf(err) != CodeRPC {
 		t.Fatalf("code=%q", CodeOf(err))
 	}
 }
@@ -151,7 +151,7 @@ func TestRPCUnreachableIsServerStopped(t *testing.T) {
 	}
 	bindTestGeneration(t, d, 1, scriptedBridgeHandler("rpc"))
 	d.testBase = url
-	if _, err := d.rpc(generationContext(), "m", nil, 500*time.Millisecond); CodeOf(err) != CodeServerStopped {
+	if _, err := d.rpc(generationContext(), "dumpWindowHierarchy", nil, 500*time.Millisecond); CodeOf(err) != CodeServerStopped {
 		t.Fatalf("code=%q", CodeOf(err))
 	}
 	if d.U2Ready(generationContext()) {
@@ -175,7 +175,7 @@ func TestRPCCancellationIsControlled(t *testing.T) {
 		<-started
 		cancel()
 	}()
-	_, err := d.rpc(ctx, "m", nil, 5*time.Second)
+	_, err := d.rpc(ctx, "dumpWindowHierarchy", nil, 5*time.Second)
 	if CodeOf(err) != CodeCancelled {
 		t.Fatalf("code=%q err=%v", CodeOf(err), err)
 	}
@@ -422,7 +422,7 @@ func TestRPCReusesLoopbackConnection(t *testing.T) {
 	d := rpcDevice(t, server)
 	ctx := generationContext()
 	for i := 0; i < 4; i++ {
-		if _, err := d.rpc(ctx, "m", nil, time.Second); err != nil {
+		if _, err := d.rpc(ctx, "dumpWindowHierarchy", nil, time.Second); err != nil {
 			t.Fatalf("rpc %d: %v", i, err)
 		}
 	}

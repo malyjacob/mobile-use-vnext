@@ -45,10 +45,11 @@ import (
 // The text target and dispatch stage group owns stage/reason/dispatch/
 // candidate_count and no other tool inherits that vocabulary: stage is
 // target/focus/write/verify/submit and dispatch always carries the three keys
-// focus, write and submit. It covers the static text_target_uncertain rejection
+// focus, write and submit. Optional move and restore use the same dispatch
+// states for cursor probing. It covers the static text_target_uncertain rejection
 // and the text dispatch stages; it does not describe the phase=revalidate
 // target_changed rejection, which follows the unified revalidate taxonomy above
-// while the top-level text_input member states the untouched not_attempted
+// while a present top-level text_input states the untouched not_executed
 // write/submit pair. The static text_target_uncertain rejection (stage=target,
 // reason=target_not_editable) may additionally carry the existing whitelisted
 // candidates key when a legal candidate input field exists; the protected and

@@ -291,6 +291,7 @@ func TestLayerRefSubmitDispatch(t *testing.T) {
 		h, dev, id, ref, root := newSubmitTextHarness(t, initial)
 		h.device.scriptCaptures(initial, after, after, after)
 		dev.setSteps = []textSetStep{{result: exactText("hello")}}
+		dev.getSteps = []textGetStep{{result: exactText("hello")}}
 		trueValue := true
 		got := h.actWith(t, "Playersubmit", submitTextActRequest(id, ref, "hello", &trueValue, proposalFindLabel(t, root, "Search").Ref))
 		if order == 0 {

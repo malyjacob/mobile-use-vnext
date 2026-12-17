@@ -86,6 +86,7 @@ type RawNode struct {
 	Bounds      Rect // clipped to the display; zero when fully off-screen
 	Visible     bool // visible-to-user attribute and intersects the display
 	Text        string
+	TextSource  string // private connection and node identity
 	Description string
 	ResourceID  string
 	ClassName   string
@@ -242,6 +243,9 @@ type GestureRequest struct {
 // TextTarget is the display-bound structural identity used by the patched
 // uiautomator text RPCs.
 type TextTarget struct {
+	Source      string
+	WindowID    int
+	Watch       string // generated once by the caller for a source-bound write
 	DisplayID   int
 	Package     string
 	ResourceID  string
@@ -254,11 +258,20 @@ type TextTarget struct {
 
 // TextResult is one patched display-bound text RPC result.
 type TextResult struct {
+	Evidence       *TextEvidence
 	CandidateCount int
 	Value          *string
 	Issued         bool
 	Accepted       bool
 	Receipt        DispatchReceipt
+}
+
+// TextEvidence is a snapshot of the current selection and the latest event
+// in one write's watch. Offsets are UTF-16 units and Age is in milliseconds.
+type TextEvidence struct {
+	Start, End, Seq, Position, Age                     int
+	Selectable, Composing, Listening, Stable, Conflict bool
+	Event                                              string
 }
 
 // DisplayState is the read-only display existence fact. SurfaceFlinger layer

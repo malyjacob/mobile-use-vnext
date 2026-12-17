@@ -76,9 +76,11 @@ type textStage struct {
 
 	submitAttempted bool
 
-	dispatchFocus  string
-	dispatchWrite  string
-	dispatchSubmit string
+	dispatchFocus                 string
+	dispatchWrite                 string
+	dispatchSubmit                string
+	dispatchMove, dispatchRestore string
+	selectionPending              bool
 
 	currentStage  string
 	failureReason string
@@ -107,6 +109,8 @@ func newTextStage(session *sessionState, autoSubmit bool) *textStage {
 		dispatchFocus:     textDispatchNotAttempted,
 		dispatchWrite:     textDispatchNotAttempted,
 		dispatchSubmit:    textDispatchNotAttempted,
+		dispatchMove:      textDispatchNotAttempted,
+		dispatchRestore:   textDispatchNotAttempted,
 		currentStage:      textStageTarget,
 		sessionOrigin:     session.Origin,
 		sessionEpoch:      session.Epoch,
@@ -119,7 +123,7 @@ func newTextStage(session *sessionState, autoSubmit bool) *textStage {
 }
 
 // textOverallOutcome is the single cumulative-outcome derivation for one text
-// action. Its order is the fact hierarchy:
+// action. An unresolved cursor move keeps the action uncertain. Otherwise:
 //  1. a confirmed write with no required submission, or with a confirmed
 //     submission, is executed;
 //  2. a confirmed write whose auto submission is still certainly not executed
@@ -130,6 +134,9 @@ func newTextStage(session *sessionState, autoSubmit bool) *textStage {
 func textOverallOutcome(stage *textStage) string {
 	if stage == nil {
 		return OutcomeNotExecuted
+	}
+	if stage.selectionPending {
+		return OutcomeUncertain
 	}
 	if stage.write == protocol.TextInputExecuted &&
 		(!stage.autoSubmit || stage.submit == protocol.TextInputExecuted) {
@@ -171,14 +178,20 @@ func (e *Engine) initTextStageLocked(op *operationState, session *sessionState) 
 	e.publishTextInputLocked(op)
 }
 
-// publishTextInputLocked replaces the public immutable snapshot. Only the
-// composite branch has a public text_input object. The caller holds e.mu.
+// publishTextInputLocked replaces the public immutable snapshot. Write-only requests expose it only for an unresolved selection. The caller holds e.mu.
 func (e *Engine) publishTextInputLocked(op *operationState) {
-	if op == nil || op.TextStage == nil || !op.TextStage.autoSubmit {
+	if op == nil || op.TextStage == nil {
+		return
+	}
+	if !op.TextStage.autoSubmit && !op.TextStage.selectionPending {
+		op.TextInput = nil
 		return
 	}
 	op.TextInput = &protocol.TextInputView{
 		Write: op.TextStage.write, Submit: op.TextStage.submit,
+	}
+	if op.TextStage.selectionPending {
+		op.TextInput.SelectionRestore = protocol.TextInputUncertain
 	}
 }
 
@@ -189,6 +202,8 @@ func textPrimitiveField(stage *textStage, primitive, state string) bool {
 		return false
 	}
 	switch primitive {
+	case "move", "restore":
+		stage.selectionPending = true
 	case "focus":
 		stage.focus = state
 	case "write":
@@ -206,6 +221,10 @@ func textDispatchField(stage *textStage, primitive, state string) bool {
 		return false
 	}
 	switch primitive {
+	case "move":
+		stage.dispatchMove = state
+	case "restore":
+		stage.dispatchRestore = state
 	case "focus":
 		stage.dispatchFocus = state
 	case "write":
@@ -263,6 +282,10 @@ func (e *Engine) commitTextReceipt(work *workState, op *operationState,
 	}
 	textDispatchField(op.TextStage, primitive, dispatch)
 	switch primitive {
+	case "move":
+		if receipt == device.DispatchNotDispatched {
+			op.TextStage.selectionPending = false
+		}
 	case "focus":
 		switch {
 		case receipt == device.DispatchNotDispatched:
@@ -392,7 +415,7 @@ func (e *Engine) beginTextSubmit(work *workState, op *operationState) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if op.State != OperationRunning || e.work != work ||
-		op.TextStage.submitAttempted ||
+		op.TextStage.selectionPending || op.TextStage.submitAttempted ||
 		op.TextStage.write != protocol.TextInputExecuted ||
 		op.TextStage.submit != protocol.TextInputNotExecuted ||
 		!op.TextStage.autoSubmit ||
@@ -456,6 +479,15 @@ func textStageSnapshotLocked(op *operationState) (focus, write, submit string) {
 	return op.TextStage.dispatchFocus, op.TextStage.dispatchWrite, op.TextStage.dispatchSubmit
 }
 
+func textDispatchSnapshotLocked(op *operationState) map[string]any {
+	focus, write, submit := textStageSnapshotLocked(op)
+	d := map[string]any{"focus": focus, "write": write, "submit": submit}
+	if op != nil && op.TextStage != nil && op.TextStage.dispatchMove != textDispatchNotAttempted {
+		d["move"], d["restore"] = op.TextStage.dispatchMove, op.TextStage.dispatchRestore
+	}
+	return d
+}
+
 // textError builds one controlled text error together with the stage, reason,
 // dispatch facts and optional candidate count. The dispatch snapshot and the
 // last failure reason are read from the original operation fact, never from a
@@ -469,7 +501,7 @@ func (e *Engine) textError(op *operationState, status int, code, message, stage,
 // textErrorLocked is the same builder for a caller that already holds e.mu. It
 // lets a terminal decision and its saved error share one critical section.
 func (e *Engine) textErrorLocked(op *operationState, status int, code, message, stage, reason, outcome string, count *int) *protocol.APIError {
-	focus, write, submit := textStageSnapshotLocked(op)
+	dispatch := textDispatchSnapshotLocked(op)
 	if op != nil && op.State == OperationRunning && op.TextStage != nil {
 		op.TextStage.failureReason = reason
 		if count != nil {
@@ -478,12 +510,11 @@ func (e *Engine) textErrorLocked(op *operationState, status int, code, message, 
 		}
 	}
 	details := map[string]any{
-		"stage":  stage,
-		"reason": reason,
-		"dispatch": map[string]any{
-			"focus": focus, "write": write, "submit": submit,
-		},
+		"stage":    stage,
+		"reason":   reason,
+		"dispatch": dispatch,
 	}
+
 	if count != nil {
 		details["candidate_count"] = *count
 	}

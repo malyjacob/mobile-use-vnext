@@ -20,7 +20,7 @@ instance, err := c.Discover(ctx)
 ```
 
 - **`Discover(ctx)`**：仅发起两次只读请求 —— `GET /health`（获取服务实例、契约版本与发行版本）与 `POST /api/status {}`（获取 `can_start`、`blocking_code`、本 Agent 的 `session`、`start_operation_id` 与 `cleanup`），不生成 `P`、不续租、不建会话。
-- **契约与准入**：当前共同契约为 `"56"`（不等时返回 `contract_mismatch`，客户端不自动刷新版本或重发）。端口可达或 `/health` 正常均不等于 `can_start=true`。
+- **契约与准入**：当前共同契约为 `"57"`（不等时返回 `contract_mismatch`，客户端不自动刷新版本或重发）。端口可达或 `/health` 正常均不等于 `can_start=true`。
 
 <details>
 <summary>展开查看：客户端观察树、基线池与 ReadApply 还原规则</summary>
@@ -67,7 +67,7 @@ type Response struct {
 ### 结果分层要点
 
 - **`Result` 原样保留**：包含 `outcome`（`executed`/`not_executed`/`uncertain`/`partial`）、`phase`、`session`、`observation`、`inspection`、`app`、`shell`、`wait`、`watch`、`act_watch`、`notification`、`diagnosis`、`cleanup`、`error`、`recovery` 与条件性 `Result.auto_recovery`（`act` 零派发重验恢复进入派发时出现，规则见 [接口契约 §2](interface.md#2-结果分层与错误)）。客户端不改写主事实：`observation.status=failed` 的 503 仍是带完整 `Result` 的正常结构化响应。
-- **失败结果携带观察/上下文**：`act` 重验在派发前失败且交付新帧时，`not_executed` 携带新 `observation` 与 `recovery(retry, O, effective)`；复合 `text` 的 `outcome=partial`（写入已确认、提交确定未派发）首次结果在活动会话且现场正常时携带新 `ready O`（重复 `P`/`status(P)`/冻结结果携带 `observe(P, retired)`，不带 `O`）。错误响应上的 `observation` 与 `text_input` 客户端均完整解码保留。
+- **失败结果携带观察/上下文**：`act` 重验在派发前失败且交付新帧时，`not_executed` 携带新 `observation` 与 `recovery(retry, O, effective)`；复合 `text` 的 `outcome=partial`（写入已确认、提交确定未派发且无选区恢复异常）首次结果在活动会话且现场正常时携带新 `ready O`（重复 `P`/`status(P)`/冻结结果携带 `observe(P, retired)`，不带 `O`）。错误响应上的 `observation` 与 `text_input` 客户端均完整解码保留。
 - **动态与严格解码**：`effect`、`observation.quality`、`observation.tree_change`、`observation.visual_change`、`wait`、`watch`、`act_watch`、`DiagnosisView.ErrorCounts` 与 `AppView`（含 `kill` 三态/空数组）均由 `internal/protocol` 严格解码器透明读取，显式非法 `null`、空键或枚举越界按 `invalid_response` 拒绝；请求由 `internal/protocol` 的 `Encode` 严格构造。
 
 ### Go 客户端方法全览
@@ -127,7 +127,8 @@ type Error struct {
 | `Code` | 含义与处理方式 |
 | --- | --- |
 | 服务稳定错误码（如 `session_ended`、`operation_unknown`、`device_busy`、`invalid_request` 等） | 服务已返回结构化 `Result`，保留完整阶段事实与可能的 `request_closed` |
-| `text_submit_not_executed` | 复合 `text` 的 `outcome=partial`：写入已确认、提交确定未派发；`Result` 可能带新 ready `O` 与 `text_input` |
+| `text_result_uncertain` | 写入结果缺证或选区恢复未确认。后者为 `reason=selection_restore_unconfirmed`，整体 `uncertain`，即使只写也附 `text_input`，保留 `write`、`submit=not_executed` 与 `selection_restore=uncertain`。终止错误优先，`dispatch` 可另含 `move`、`restore`。其他只写请求省略 `text_input` |
+| `text_submit_not_executed` | 复合 `text` 的 `outcome=partial`：写入已确认、提交确定未派发且无选区恢复异常；`Result` 可能带新 ready `O` 与 `text_input` |
 | `end_refused_borrowed` | 默认 `end` 被未交还借入任务拒绝；`Result.Session.State=active`、`Cleanup` 省略；按 `details.retry_parameter` 归还或显式 `allow_borrowed=true` |
 | `transport_unavailable` | 未取得服务响应（拨号、写入、读取、超时、取消），`Transport=true` 且保留本次 `P` |
 | `invalid_response` | 响应 JSON 无法解析、形状/枚举不符或图片载体无效 |

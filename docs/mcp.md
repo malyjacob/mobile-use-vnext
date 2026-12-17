@@ -9,7 +9,7 @@
 flowchart LR
     Host["MCP 宿主<br/>(RikkaHub / Cursor / Antigravity / Claude)"] -->|POST /mcp + Bearer + 可选 Result-Mode| Adapter["cmd/device-mcp (127.0.0.1:18882)"]
     Adapter -->|strict decode + P 预分配| Client["internal/client"]
-    Client -->|POST /api/tool + Contract 56| Service["device-service (127.0.0.1:18880)"]
+    Client -->|POST /api/tool + Contract 57| Service["device-service (127.0.0.1:18880)"]
     Adapter -.->|文本投影| Text["result v4 + tree v5 / inspect v3 / shell v2 + ImageContent"]
     Adapter -.->|结构化投影| Struct["structuredContent (无损 Result JSON) + ImageContent"]
 ```
@@ -94,8 +94,10 @@ flowchart LR
    - 静态拒绝不消费 `O`；认领后重验显示/前台/窗口/中心（`503`/`409` 或 `409 target_changed, reason=point_changed`），`pinch` 另复检原轴、端点与档位（`409 target_changed, reason=trajectory_blocked`）；瞬态失败至多经 `150ms` 等待复检一帧，不重锚、不改轴、不降档；`O` 在认领后即消费。
 5. **`text` 复合流程与失败细节**：
    - 直接合法输入框需 `role=input`、含 `text`、未禁用、`protected=false` 与正面积几何（`protected != false` 报 `target_protected` 无候选；`role=input` 缺 `text` 报 `target_not_editable`）；包装壳/占位子/共位输入按三步硬停顺序定向绑定（不绕过密码/禁用/受保护框）。
-   - 一次调用完成必要聚焦（仅已聚焦且完整绑定成功的 ref 跳过点击，其他 ref 与坐标输入执行一次聚焦点击并复查）→ 全文写入 → 写后 `0ms` 或最多 3 次退避读回（`40ms`/`80ms`/`150ms`，上限 `1000ms`；几何变化一次严格重绑定）；默认 `auto_submit=false` 至此完成，显式 `auto_submit=true` 时再执行至多一次 `ENTER` 或写后重验 `submit_ref="n..."`。
-   - 仅显式 `auto_submit=true` 发布 `text_input`（省略或 `false` 时省略），固定 `{write, submit}`，合法组合仅 `(N,N)`、`(U,N)`、`(E,N)`、`(E,U)`、`(E,E)`；写入确认且提交确定未派发时 `outcome=partial`（`409 text_submit_not_executed`，首次带新 `ready O`，重复/冻结/失配投影 `observe(P, retired)`）。阶段失败固定在 `error.details` 给出 `stage`/`reason`/`dispatch` 及可选 `candidate_count`（文本模式写作 `error.details=<紧凑 JSON>`）。完整定义见 [接口契约 §6](interface.md#6-post-apiact)。
+   - 原生来源唯一时可区分重复资源名，仅已聚焦且绑定成功的 ref 跳过点击。一次全文写入获接受、即时精确读回且无冲突即可确认，否则按需读回并核对同源事件。确认仅针对取证时刻。自动提交前独立复核原框、全文和上下文，至多发一次 ENTER 或点击一次重验通过的按钮。
+   - 被动证据不足时，写入验证与提交复核共用一次光标移动和恢复机会，可能影响滚动或输入法。光标可能已移动且恢复未确认时禁止提交，整体为 `uncertain`，通常报 `409 text_result_uncertain`、`reason=selection_restore_unconfirmed`，终止错误优先。
+   - 已认领且 `auto_submit=true` 时发布 `text_input`。仅恢复未确认时额外带 `selection_restore=uncertain`，此时只写请求也发布该对象，保留写入事实且 `submit=not_executed`。无恢复异常时，写入确认且自动提交确定未派发为 `partial`（`409 text_submit_not_executed`，首次成功交付可带新 ready O，重复或冻结投影 `observe(P, retired)`）。
+   - 阶段错误的 `error.details` 含 `stage`、`reason`、`dispatch` 及可选 `candidate_count`，其中 `dispatch` 可额外带 `move`、`restore`。文本模式写作 `error.details=<紧凑 JSON>`。详见 [接口契约 §6](interface.md#6-post-apiact)。
 6. **`kill` 结果边界**：按核验 Android 用户执行一次 `am force-stop --user <id> <pkg>`，按固定顺序投影 `package`、`android_user_id`、`source_task_id`、`target_task_ids`、`display_id`、`remaining_task_ids`、`target_pids`、`killed_pids`、`remaining_pids`、`restarted`、`package_state`（`stopped_at_check`/`still_present`/`unknown`），保留缺席、显式 `null` 与 `[]` 差异，不为展示额外扫描设备。
 
 </details>
@@ -123,7 +125,7 @@ flowchart LR
 | --- | --- |
 | 主动作 `executed`，仅后观察/图片/清理独立失败（含 `shell` 自然非零退出码） | `false` |
 | `act` 请求了 `watch`：主动作 `executed`，`act_watch=failed` 或最终树失败 | `false`（动作事实优先；分镜与树各自报告） |
-| 主动作 `not_executed` / `uncertain` / `partial`（复合 `text` 写入已确认、提交确定未派发） | `true` |
+| 主动作 `not_executed` / `uncertain` / `partial`（复合 `text` 写入已确认、提交确定未派发且无选区恢复异常） | `true` |
 | `observe` / `wait_for` 发布出合法核心 `O`（含仅缺图或 `wait_for` 到期未命中） | `false` |
 | `observe` / `wait_for` 无合法核心 `O`（含仅有只读图、验证失败或准入错误） | `true` |
 | `snap` 完整交付顶层图片与 `ImageContent` | `false`（失败、重复 `P` 无图摘要、取消为 `true`） |
@@ -151,7 +153,7 @@ end result
 
 #### 固定成员输出顺序
 
-1. 动作与状态控制标量：`effect=<observed|not_observed>`（`unknown` 条件省略）、`text_input write=… submit=…`、`target_reference=`、`request_closed=<true|false>`（永不省略）、`blocking_operation_id=`、`can_start=`、`blocking_code=`、`start_operation_id=`、`observation_state=`、`input_state=`、`auto_recovery strategy=… [original_ref=…] [recovered_ref=…] attempts=…`；
+1. 动作与状态控制标量：`effect=<observed|not_observed>`（`unknown` 条件省略）、`text_input write=… submit=… [selection_restore=uncertain]`、`target_reference=`、`request_closed=<true|false>`（永不省略）、`blocking_operation_id=`、`can_start=`、`blocking_code=`、`start_operation_id=`、`observation_state=`、`input_state=`、`auto_recovery strategy=… [original_ref=…] [recovered_ref=…] attempts=…`；
 2. `notify` 聚合行与错误子行；
 3. 顶层 `image` 行与错误子行；
 4. `watch` 摘要行（成功的首响紧随图片；重复 `P`/`status(P)` 只带摘要）；`act_watch` 行（`complete` 首响紧随分镜图；`failed` 另带 `act_watch.error` 子行；重复 `P`/`status(P)` 只带对象摘要）；
@@ -202,7 +204,8 @@ end result
   - `fg`：`<package>#<task_id>` / `<package>` / `#<task_id>` / `present` / `none` / `unknown(<reason>)`；
   - `tree_change` 可取 `unchanged`、`detail_only` 或 `matched_base`。空差分相对于指定 full 基线。
   - `visual_change` 可取 `unchanged`、`minor`、`major` 或 `unknown`。前三级描述采样差异，末项表示比较不可靠。省略时没有比较结论，例如虚屏渲染器明确报告尚无首帧时。仅 `act` 常规成功交付树时按[观察契约](interface.md#observation-与-quality)输出这两个可选字段。
-  - 动画会干扰比较，任何等级都不能单独作为重复输入的依据。调用方按视觉细节需求选择 `snap`，按预期内容选择 `wait_for`。文本头仍为 `result v4`，解析器须按契约 56 识别观察列。节点行的 `hint` 仍表示控件提示文字。
+  - 动画会干扰比较，任何等级都不能单独作为重复输入的依据。调用方按视觉细节需求选择 `snap`，按预期内容选择 `wait_for`。文本头仍为 `result v4`，解析器须按契约 57 识别观察列。节点行的 `hint` 仍表示控件提示文字。
+- 光标恢复未确认且写入已确认时，阶段行是 `text_input write=executed submit=not_executed selection_restore=uncertain`，整体为 `uncertain`。不能仅凭前两个字段推断 `partial`。
 - **`text_input` 与 `partial` 示例**：
   ```text
   result v4 err op=P7391_14 outcome=partial

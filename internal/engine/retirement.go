@@ -308,6 +308,8 @@ func (e *Engine) freezeTextLocked(op *operationState, work *workState) {
 	case sessionValid && deadline && partial:
 		code, reason, message = protocol.CodeTextSubmitNotExecuted, textReasonDeadlineExceeded,
 			"文字已写入，提交未执行"
+	case sessionValid && deadline && stage.selectionPending:
+		code, reason, message = protocol.CodeTextResultUnknown, textReasonDeadlineExceeded, "光标恢复未确认，未提交"
 	case sessionValid && deadline:
 		code, reason, message = protocol.CodeTextResultUnknown, textReasonDeadlineExceeded,
 			"文字写入结果无法确认"
@@ -320,11 +322,9 @@ func (e *Engine) freezeTextLocked(op *operationState, work *workState) {
 		stageName = textStageSubmit
 	}
 	details := map[string]any{
-		"stage":  stageName,
-		"reason": reason,
-		"dispatch": map[string]any{
-			"focus": stage.dispatchFocus, "write": stage.dispatchWrite, "submit": stage.dispatchSubmit,
-		},
+		"stage":    stageName,
+		"reason":   reason,
+		"dispatch": textDispatchSnapshotLocked(op),
 	}
 	if stage.failureKnown {
 		details["candidate_count"] = stage.failureCount

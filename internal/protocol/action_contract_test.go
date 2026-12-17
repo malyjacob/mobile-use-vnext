@@ -344,6 +344,36 @@ func decodeResult(t *testing.T, body string) (*Result, error) {
 	return &result, err
 }
 
+func TestTextInputRestoreWire(t *testing.T) {
+	for _, write := range []string{TextInputExecuted, TextInputUncertain} {
+		input := TextInputView{Write: write, Submit: TextInputNotExecuted, SelectionRestore: TextInputUncertain}
+		body, err := JSON(&Result{TextInput: &input})
+		if err != nil || !strings.Contains(string(body), `"submit":"not_executed","selection_restore":"uncertain"}`) {
+			t.Fatalf("encode: %s %v", body, err)
+		}
+		decoded, err := decodeResult(t, string(body))
+		if err != nil || decoded.TextInput == nil || *decoded.TextInput != input {
+			t.Fatalf("decode: %+v %v", decoded, err)
+		}
+	}
+	for _, value := range []string{`null`, `""`, `"executed"`, `false`, `"uncertain","selection_restore":"uncertain"`} {
+		body := `{"text_input":{"write":"executed","submit":"not_executed","selection_restore":` + value + `}}`
+		if _, err := decodeResult(t, body); err == nil {
+			t.Fatalf("accepted %s", body)
+		}
+	}
+	for _, input := range []TextInputView{
+		{Write: TextInputNotExecuted, Submit: TextInputNotExecuted, SelectionRestore: TextInputUncertain},
+		{Write: TextInputExecuted, Submit: TextInputExecuted, SelectionRestore: TextInputUncertain},
+		{Write: TextInputExecuted, Submit: TextInputUncertain, SelectionRestore: TextInputUncertain},
+		{Write: TextInputExecuted, Submit: TextInputNotExecuted, SelectionRestore: TextInputExecuted},
+	} {
+		if _, err := JSON(&Result{TextInput: &input}); err == nil {
+			t.Fatalf("encoded %+v", input)
+		}
+	}
+}
+
 // TestTextInputWireMatrix proves the fixed object is strict in both directions.
 func TestTextInputWireMatrix(t *testing.T) {
 	valid := []TextInputView{

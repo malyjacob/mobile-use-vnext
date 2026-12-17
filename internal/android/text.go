@@ -2,7 +2,9 @@ package android
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/malyjacob/mobile-use-vnext/internal/device"
@@ -17,7 +19,7 @@ func formatBounds(rect device.Rect) string {
 
 // textArguments builds the fixed argument order shared by get and set:
 // (displayId, packageName, resourceId, className, description, bounds, width,
-// height[, text]). The caller must pass the same identity to both calls.
+// height[, source, window, watch][, text]).
 func textArguments(target device.TextTarget, text *string) []any {
 	arguments := []any{
 		target.DisplayID,
@@ -28,6 +30,9 @@ func textArguments(target device.TextTarget, text *string) []any {
 		formatBounds(target.Bounds),
 		target.Width,
 		target.Height,
+	}
+	if target.Source != "" {
+		arguments = append(arguments, target.Source, target.WindowID, target.Watch)
 	}
 	if text != nil {
 		arguments = append(arguments, *text)
@@ -86,6 +91,9 @@ func textResult(value any) (device.TextResult, error) {
 // JSON numbers, and a string or boolean must not become a count.
 func strictInt(value any) (int, bool) {
 	switch typed := value.(type) {
+	case json.Number:
+		n, err := strconv.Atoi(string(typed))
+		return n, err == nil
 	case float64:
 		if typed != float64(int(typed)) {
 			return 0, false
@@ -173,6 +181,13 @@ func textSetResult(value any) (device.TextResult, error) {
 // validateTextTarget rejects a structurally incomplete identity before any
 // device call, so a malformed request never reaches the accessibility tree.
 func validateTextTarget(target device.TextTarget) error {
+	if target.Source != "" || target.Watch != "" {
+		if !validTextSource(target.Source) || !watchPattern.MatchString(target.Watch) ||
+			target.WindowID < 0 || target.WindowID > maxAndroidInt ||
+			target.DisplayID > maxAndroidInt || target.Width > maxAndroidInt || target.Height > maxAndroidInt {
+			return errInvalidSourceTarget
+		}
+	}
 	if target.DisplayID < 0 {
 		return newErr(CodeInvalidArgs, "invalid display id", nil)
 	}
@@ -198,7 +213,11 @@ func (d *Device) GetTextOnDisplay(ctx context.Context, target device.TextTarget)
 		return device.TextResult{}, err
 	}
 	started := time.Now()
-	value, err := d.rpc(ctx, "getTextOnDisplay", textArguments(target, nil), d.timeout)
+	method := "getTextOnDisplay"
+	if target.Source != "" {
+		method = getSourceText
+	}
+	value, err := d.rpc(ctx, method, textArguments(target, nil), d.timeout)
 	if err != nil {
 		d.logEvent(eventlog.Warn, "android.text.get_failed",
 			eventlog.Int("display_id", target.DisplayID),
@@ -206,7 +225,7 @@ func (d *Device) GetTextOnDisplay(ctx context.Context, target device.TextTarget)
 			eventlog.Duration("ms", time.Since(started)))
 		return device.TextResult{}, err
 	}
-	result, decodeErr := textResult(value)
+	result, decodeErr := decodeTextResult(value, target, method)
 	if decodeErr != nil {
 		return device.TextResult{}, decodeErr
 	}
@@ -223,36 +242,49 @@ func (d *Device) GetTextOnDisplay(ctx context.Context, target device.TextTarget)
 // reported as uncertain by the caller because the device may already have run
 // it. Argument order matches the fixed server patch exactly.
 func (d *Device) SetTextOnDisplay(ctx context.Context, target device.TextTarget, text string) (device.TextResult, error) {
+	method := "setTextOnDisplay"
+	if target.Source != "" {
+		method = setSourceText
+	}
+	return d.dispatchText(ctx, target, method, textArguments(target, &text))
+}
+
+func (d *Device) dispatchText(ctx context.Context, target device.TextTarget, method string, args []any) (device.TextResult, error) {
 	if d == nil {
 		return device.TextResult{Receipt: device.DispatchNotDispatched}, errNilDevice
 	}
 	if err := validateTextTarget(target); err != nil {
 		return device.TextResult{Receipt: device.DispatchNotDispatched}, err
 	}
-	// A text replacement changes device state, so the Shizuku path rechecks the
+	// Text and selection changes both require the Shizuku path to recheck the
 	// live permission under the same generation before any RPC is wrapped and
 	// sent. A refusal here never dispatched the write.
 	if err := d.beforeShizukuTextWrite(ctx); err != nil {
 		return device.TextResult{Receipt: device.DispatchNotDispatched}, err
 	}
 	started := time.Now()
-	value, err := d.rpc(ctx, "setTextOnDisplay", textArguments(target, &text), d.timeout)
+	value, err := d.rpc(ctx, method, args, d.timeout)
 	if err != nil {
-		d.logEvent(eventlog.Warn, "android.text.set_failed",
-			eventlog.Int("display_id", target.DisplayID),
-			eventlog.Str("code", CodeOf(err)),
-			eventlog.Duration("ms", time.Since(started)))
+		if method != selectSourceText {
+			d.logEvent(eventlog.Warn, "android.text.set_failed",
+				eventlog.Int("display_id", target.DisplayID),
+				eventlog.Str("code", CodeOf(err)),
+				eventlog.Duration("ms", time.Since(started)))
+		}
 		receipt := device.DispatchUnknown
 		if CodeOf(err) == CodeInvalidArgs {
 			receipt = device.DispatchNotDispatched
 		}
 		return device.TextResult{Receipt: receipt}, err
 	}
-	result, decodeErr := textSetResult(value)
+	result, decodeErr := decodeTextResult(value, target, method)
 	if decodeErr != nil {
 		return device.TextResult{Receipt: device.DispatchUnknown}, decodeErr
 	}
 	result.Receipt = device.DispatchTerminated
+	if method == selectSourceText {
+		return result, nil
+	}
 	d.logEvent(eventlog.Debug, "android.text.set_done",
 		eventlog.Int("display_id", target.DisplayID),
 		eventlog.Int("count", result.CandidateCount),

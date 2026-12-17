@@ -360,9 +360,8 @@ type Operation struct {
 	Bubble    bool
 	HasBubble bool
 	// AutoSubmit is the presence-aware text member. Omitted means effective
-	// false (focus, write and exact readback only; no submission and no
-	// text_input snapshot); explicit true enables one bounded submission after
-	// exact readback. Other operation types cannot carry it.
+	// false (write only). Explicit true allows one bounded submission after
+	// independent rechecking. Unconfirmed selection restoration blocks it.
 	AutoSubmit    bool
 	HasAutoSubmit bool
 	// SubmitRef is the presence-aware text member that names the submission

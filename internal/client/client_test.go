@@ -1206,6 +1206,34 @@ func TestActTextSubmitBody(t *testing.T) {
 	}
 }
 
+func TestActDecodesWriteOnlySelectionRestore(t *testing.T) {
+	const body = `{"operation_id":"Ptext","outcome":"uncertain",
+        "text_input":{"write":"executed","submit":"not_executed","selection_restore":"uncertain"},
+        "error":{"code":"text_result_uncertain","message":"restore unconfirmed","details":{
+        "stage":"verify","reason":"selection_restore_unconfirmed",
+        "dispatch":{"focus":"not_attempted","write":"dispatched","move":"dispatched","restore":"unknown","submit":"not_attempted"}}}}`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writeResponse(w, http.StatusConflict, body)
+	}))
+	defer server.Close()
+	response, err := newTestClient(t, server.URL).Act(context.Background(), &protocol.ActRequest{
+		Reference: "O1", Operation: protocol.Operation{Type: "text", Target: &protocol.Target{UseRef: true, Ref: "n1"}, Text: "x"},
+	}, WithOperationID("Ptext"))
+	if requireClientError(t, err).Code != protocol.CodeTextResultUnknown || response == nil || response.Result == nil {
+		t.Fatalf("response=%+v err=%v", response, err)
+	}
+	result := response.Result
+	want := protocol.TextInputView{Write: protocol.TextInputExecuted, Submit: protocol.TextInputNotExecuted, SelectionRestore: protocol.TextInputUncertain}
+	if result.Outcome != "uncertain" || result.TextInput == nil || *result.TextInput != want || result.Error == nil {
+		t.Fatalf("result=%+v", result)
+	}
+	details := result.Error.Details
+	dispatch, _ := details["dispatch"].(map[string]any)
+	if details["reason"] != "selection_restore_unconfirmed" || dispatch["move"] != "dispatched" || dispatch["restore"] != "unknown" {
+		t.Fatalf("details=%+v", details)
+	}
+}
+
 // TestActDecodesPartialTextSubmit pins the partial outcome: the closed
 // text_submit_not_executed code, the renamed write/submit snapshot and the
 // observe(P, retired) recovery survive the strict response decoder.

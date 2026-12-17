@@ -104,6 +104,8 @@ $sources = @(
     $shizukuU2HttpSource,
     $managedFdStreamSource,
     $shizukuHierarchyXmlSource,
+    (Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuSourceRequest.java'),
+    (Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuTextEvidence.java'),
     $shizukuHierarchyEvidenceSource,
     $shizukuGestureRulesSource,
     $shizukuBridgeRulesSource,
@@ -141,6 +143,8 @@ $tests = @(
     $shizukuU2HttpTest,
     $managedFdStreamTest,
     $shizukuHierarchyXmlTest,
+    (Join-Path $PSScriptRoot 'app/src/test/java/com/mobileuse/vnext/shizuku/ShizukuSourceRequestTest.java'),
+    (Join-Path $PSScriptRoot 'app/src/test/java/com/mobileuse/vnext/shizuku/ShizukuTextEvidenceTest.java'),
     $shizukuGestureRulesTest,
     $shizukuBridgeRulesTest,
     (Join-Path $PSScriptRoot 'app/src/test/java/com/mobileuse/vnext/VisualSampleTest.java'),
@@ -267,6 +271,13 @@ if ($LASTEXITCODE -ne 0) {
 & $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.shizuku.ManagedFdStreamTest
 if ($LASTEXITCODE -ne 0) {
     throw "ManagedFdStreamTest failed with exit code $LASTEXITCODE"
+}
+
+foreach ($class in 'ShizukuSourceRequestTest', 'ShizukuTextEvidenceTest') {
+    & $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory "com.mobileuse.vnext.shizuku.$class"
+    if ($LASTEXITCODE -ne 0) {
+        throw "$class failed with exit code $LASTEXITCODE"
+    }
 }
 
 & $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.shizuku.ShizukuHierarchyXmlTest

@@ -479,7 +479,11 @@ func decodeResultTextV4(t *testing.T, text string) (map[string]any, bool, error)
 			if err != nil {
 				return nil, false, err
 			}
-			if err := put("/text_input", map[string]any{"write": fields["write"], "submit": fields["submit"]}); err != nil {
+			input := map[string]any{"write": fields["write"], "submit": fields["submit"]}
+			if restore, ok := fields["selection_restore"]; ok {
+				input["selection_restore"] = restore
+			}
+			if err := put("/text_input", input); err != nil {
 				return nil, false, err
 			}
 		case strings.HasPrefix(line, "auto_recovery "):

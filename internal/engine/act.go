@@ -290,6 +290,14 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 			}
 		}
 	}
+	// Both recovery attempts may replace the frame after ordinary revalidation.
+	// A geometric replacement cannot inherit the observed editor's source.
+	if revalidateErr == nil && operation.Type == "text" && tapFrame != nil && tapFrame.rebound {
+		if old := plannedTextEditor(tap); old != nil && old.TextSource != "" &&
+			(tapFrame.raw == nil || continuedTextSource(obs.Projection.Capture, fresh, old) != tapFrame.raw) {
+			revalidateErr = tapTargetChangedReason(targetChangedReasonCapabilityChanged)
+		}
+	}
 	if revalidateErr != nil {
 		e.logActPoint(op.ID, point, false, attempt)
 		return e.finishActRevalidation(work, op, session, obs, fresh, &operation, tap, scroll,
@@ -929,7 +937,15 @@ func (e *Engine) revalidateActTarget(work *workState, obs *observationState,
 	started := time.Now()
 	revoked := func() bool { return e.workRevoked(work) }
 	options := tapFrameOptions{}
+	var sourceEditor *device.RawNode
 	if operation.Type == "text" {
+		// Fail before transient retry or geometric rebind can hide source loss.
+		if old := plannedTextEditor(tap); old != nil && old.TextSource != "" {
+			sourceEditor = continuedTextSource(obs.Projection.Capture, capture, old)
+			if sourceEditor == nil || (textCandidateSafe(sourceEditor) && conflictingTextFocus(capture, sourceEditor)) {
+				return capture, nil, time.Since(started), tapTargetChangedReason(targetChangedReasonCapabilityChanged)
+			}
+		}
 		// The pre-claim target of a text action is always the write target, not
 		// the submit binding. Its own value and focus-dependent tap
 		// capabilities may legitimately change between the observed and the
@@ -943,7 +959,7 @@ func (e *Engine) revalidateActTarget(work *workState, obs *observationState,
 		return capture, nil, took, apiErr
 	}
 	if operation.Type == "text" {
-		if frame == nil || !freshTextTargetSafe(frame.raw) {
+		if frame == nil || !freshTextTargetSafe(frame.raw) || (sourceEditor != nil && frame.raw != sourceEditor) {
 			return capture, nil, took, tapTargetChangedReason(targetChangedReasonCapabilityChanged)
 		}
 	}
@@ -2014,6 +2030,10 @@ func (e *Engine) provePointTarget(ctx context.Context, revoked func() bool,
 		view, freshNodes, operation)
 	if apiErr == nil {
 		if operation.Type == "text" && (point.foreground.filtered || frame.filtered) {
+			old := &proof.original.Nodes[point.foreground.anchor]
+			if old.TextSource != "" && continuedTextSource(proof.original, fresh, old) != &fresh.Nodes[frame.anchor] {
+				return finish(tapTargetChangedReason(targetChangedReasonCapabilityChanged))
+			}
 			if !sameTextTaskContext(proof.original.Foreground, fresh.Foreground) ||
 				!freshTextTargetSafe(&fresh.Nodes[frame.anchor]) {
 				return finish(targetChangedAtPoint())
@@ -2191,7 +2211,7 @@ func (e *Engine) dispatchText(work *workState, op *operationState, session *sess
 		want := frame.raw
 		// The no-tap fast path is allowed only for a ref that is already known
 		// focused and safe in the fresh frame, and only through the complete
-		// binder: anchor uniqueness, TaskID and source presence are unchanged.
+		// binder, including the original task and identity checks.
 		if want != nil && want.Visible && want.Editable && want.HasFocused && want.Focused &&
 			want.HasEnabled && want.Enabled && want.HasPassword && !want.Password {
 			anchorFrame := obs.Projection.Capture
@@ -2230,6 +2250,11 @@ func (e *Engine) dispatchText(work *workState, op *operationState, session *sess
 			OutcomeNotExecuted, nil)
 	}
 	target := textTargetOf(bound.raw, session.Display)
+	if target.Source != "" {
+		target.Watch = newTextWatch()
+		bound.proof = &sourceProof{target: target}
+		defer e.closeTextWatch(work, target)
+	}
 
 	if !e.setTextStage(work, op, textStageWrite) {
 		return OutcomeUncertain, nil, e.textError(op, 409, protocol.CodeStopped,
@@ -2313,7 +2338,7 @@ func (e *Engine) dispatchText(work *workState, op *operationState, session *sess
 		return OutcomeExecuted, nil, nil
 	}
 	if operation.IsSubmitTap() {
-		return e.dispatchTextSubmitTap(work, op, session, obs, submit)
+		return e.dispatchTextSubmitTap(work, op, session, obs, submit, bound, operation.Text)
 	}
 	return e.dispatchTextEnterSubmit(work, op, session, obs, bound, operation.Text)
 }
@@ -2321,7 +2346,7 @@ func (e *Engine) dispatchText(work *workState, op *operationState, session *sess
 // focusTextRef binds a ref against the frame that authorized its focus point.
 func (e *Engine) focusTextRef(work *workState, op *operationState, session *sessionState,
 	fresh *device.Capture, want *device.RawNode, tapX, tapY int) (textBinding, *protocol.APIError) {
-	return e.focusTextWithRecheck(work, op, session, fresh, tapX, tapY, true,
+	return e.focusTextWithPointGuard(work, op, session, fresh, tapX, tapY, true, want,
 		func(afterTap *device.Capture) (textBinding, bool) {
 			return bindFocusedText(fresh, afterTap, want, fresh.Foreground, tapX, tapY)
 		})
@@ -2335,12 +2360,6 @@ func (e *Engine) focusTextPoint(work *workState, op *operationState, session *se
 			raw, ok := bindFocusedTextAtPoint(afterTap, nil, tapX, tapY)
 			return textBinding{raw: raw, mode: textPoint, capture: afterTap}, ok
 		})
-}
-
-func (e *Engine) focusTextWithRecheck(work *workState, op *operationState, session *sessionState,
-	fresh *device.Capture, tapX, tapY int, isRef bool,
-	bind func(*device.Capture) (textBinding, bool)) (bound textBinding, apiErr *protocol.APIError) {
-	return e.focusTextWithPointGuard(work, op, session, fresh, tapX, tapY, isRef, nil, bind)
 }
 
 func (e *Engine) focusTextWithPointGuard(work *workState, op *operationState, session *sessionState,
@@ -2395,9 +2414,22 @@ func (e *Engine) focusTextWithPointGuard(work *workState, op *operationState, se
 			break
 		}
 		binding, ok := bind(&afterTap)
+		// Only pending focus may be polled. Never revive a lost source or
+		// transfer authorization after another editor received focus.
+		if !ok && editor != nil && editor.TextSource != "" {
+			candidate := continuedTextSource(fresh, &afterTap, editor)
+			if candidate == nil || conflictingTextFocus(&afterTap, candidate) {
+				break
+			}
+		}
+		if ok && binding.raw.TextSource != "" && (editor == nil || editor.TextSource == "") &&
+			(!sameTextTaskContext(fresh.Foreground, afterTap.Foreground) ||
+				uniqueTextSource(&afterTap, binding.raw) != binding.raw || conflictingTextFocus(&afterTap, binding.raw)) {
+			break
+		}
 		// Poll only while the original focus binder is unresolved. Once it
 		// identifies a field, an identity mismatch is final on this same read.
-		mismatch := ok && editor != nil && !samePointEditor(work.Ctx,
+		mismatch := ok && !isRef && editor != nil && !samePointEditor(work.Ctx,
 			func() bool { return e.workRevoked(work) }, fresh, &afterTap, editor, binding.raw, tapX, tapY)
 		if e.workRevoked(work) || work.Ctx.Err() != nil {
 			return textBinding{}, e.focusTextStopped(op)
@@ -2477,14 +2509,12 @@ func staticTextError(reason string) *protocol.APIError {
 // facts without changing the error or operation state.
 func (e *Engine) textDetails(op *operationState, stage, reason string, count *int) map[string]any {
 	e.mu.Lock()
-	focus, write, submit := textStageSnapshotLocked(op)
+	dispatch := textDispatchSnapshotLocked(op)
 	e.mu.Unlock()
 	details := map[string]any{
-		"stage":  stage,
-		"reason": reason,
-		"dispatch": map[string]any{
-			"focus": focus, "write": write, "submit": submit,
-		},
+		"stage":    stage,
+		"reason":   reason,
+		"dispatch": dispatch,
 	}
 	if count != nil {
 		details["candidate_count"] = *count
@@ -2504,6 +2534,7 @@ const (
 )
 
 type textBinding struct {
+	proof      *sourceProof
 	raw        *device.RawNode
 	mode       textBindingMode
 	anchor     optionalString
@@ -2620,6 +2651,13 @@ func bindFocusedText(original, fresh *device.Capture, want *device.RawNode,
 		!sameTextTaskContext(expected, fresh.Foreground) {
 		return textBinding{}, false
 	}
+	if want.TextSource != "" {
+		node := continuedTextSource(original, fresh, want)
+		if !textCandidateSafe(node) || conflictingTextFocus(fresh, node) {
+			return textBinding{}, false
+		}
+		return textBinding{raw: node, mode: textExact, capture: fresh}, true
+	}
 	kind, anchor, hasAnchor := stableTextAnchor(want)
 	near := func(node *device.RawNode) bool {
 		return node.Bounds.Contains(tapX, tapY) && overlapRatio(node.Bounds, want.Bounds) >= 0.8
@@ -2724,6 +2762,9 @@ func bindFocusedTextAtPoint(capture *device.Capture, want *device.RawNode,
 		return strong[0], true
 	}
 	if len(strong) == 0 && len(weak) == 1 {
+		if node := weak[0]; node.TextSource != "" && uniqueTextSource(capture, node) != node {
+			return nil, false
+		}
 		return weak[0], true
 	}
 	return nil, false
@@ -2745,11 +2786,15 @@ func overlapRatio(a, b device.Rect) float64 {
 }
 
 func textTargetOf(node *device.RawNode, display device.Display) device.TextTarget {
-	return device.TextTarget{
+	target := device.TextTarget{
 		DisplayID: display.ID, Package: node.Package, ResourceID: node.ResourceID,
 		ClassName: node.ClassName, Description: node.Description,
 		Bounds: node.Bounds, Width: display.Width, Height: display.Height,
 	}
+	if node.TextSource != "" {
+		target.Source, target.WindowID = node.TextSource, node.WindowID
+	}
+	return target
 }
 
 // rawIdentity and identityOf live in identity.go: live revalidation and the

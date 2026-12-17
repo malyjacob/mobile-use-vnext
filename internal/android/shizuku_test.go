@@ -210,7 +210,7 @@ func TestShizukuStaleGenerationDispatchesNothing(t *testing.T) {
 	}))
 	defer rpcServer.Close()
 	d.shizuku.setEndpoint(rpcServer.URL, "token")
-	if _, err := d.rpc(current, "m", nil, time.Second); err != nil {
+	if _, err := d.rpc(current, "dumpWindowHierarchy", nil, time.Second); err != nil {
 		t.Fatalf("current rpc: %v", err)
 	}
 	dispatched := bridge.callCount("")
@@ -230,7 +230,7 @@ func TestShizukuStaleGenerationDispatchesNothing(t *testing.T) {
 			if _, err := d.CaptureImage(ctx, 42); CodeOf(err) != CodeAvailability {
 				t.Fatalf("screenshot code=%q err=%v", CodeOf(err), err)
 			}
-			if _, err := d.rpc(ctx, "m", nil, time.Second); CodeOf(err) != CodeAvailability {
+			if _, err := d.rpc(ctx, "dumpWindowHierarchy", nil, time.Second); CodeOf(err) != CodeAvailability {
 				t.Fatalf("rpc code=%q err=%v", CodeOf(err), err)
 			}
 			if err := d.Prepare(ctx); CodeOf(err) != CodeAvailability {
@@ -484,6 +484,15 @@ func TestShizukuTextWriteChecksPermissionBeforeRPC(t *testing.T) {
 	if !strings.Contains(deniedOrder, "permission") {
 		t.Fatalf("a denied write did not recheck permission: %v", deniedOrder)
 	}
+	result, err = d.SelectSourceText(ctx, sourceFixture(), 0, true)
+	if CodeOf(err) != CodeAvailability || result.Receipt != device.DispatchNotDispatched {
+		t.Fatal("selection bypassed denied permission")
+	}
+	orderMu.Lock()
+	defer orderMu.Unlock()
+	if rpcHits != 0 || order[len(order)-1] != "permission" {
+		t.Fatal("denied selection reached RPC or skipped permission check")
+	}
 }
 
 // TestShizukuRPCAndPingUseGenerationBearerWithoutRedirect proves both loopback
@@ -552,7 +561,7 @@ func TestShizukuRPCAndPingUseGenerationBearerWithoutRedirect(t *testing.T) {
 	defer redirect.Close()
 	session.setEndpoint(redirect.URL, bearer)
 
-	if _, err := d.rpc(ctx, "m", nil, time.Second); err == nil {
+	if _, err := d.rpc(ctx, "dumpWindowHierarchy", nil, time.Second); err == nil {
 		t.Fatal("a redirected RPC must fail")
 	}
 	if d.U2Ready(ctx) {

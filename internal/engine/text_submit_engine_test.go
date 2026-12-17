@@ -251,6 +251,7 @@ func TestTextSubmitRefTapOnce(t *testing.T) {
 		submitTextPageStep(bounds, "hello", true, true),
 		submitTextPageStep(bounds, "hello", true, true),
 	)
+	dev.getSteps = []textGetStep{{result: exactText("hello")}}
 	dev.setSteps = []textSetStep{{result: exactText("hello")}}
 
 	trueValue := true
@@ -261,8 +262,8 @@ func TestTextSubmitRefTapOnce(t *testing.T) {
 	}
 	requireSubmitTextInput(t, result, protocol.TextInputExecuted, protocol.TextInputExecuted)
 	tap, set, get, key := dev.counts()
-	if tap != 1 || set != 1 || get != 0 || key != 0 {
-		t.Fatalf("primitive calls tap=%d set=%d get=%d key=%d, want 1/1/0/0",
+	if tap != 1 || set != 1 || get != 1 || key != 0 {
+		t.Fatalf("primitive calls tap=%d set=%d get=%d key=%d, want 1/1/1/0",
 			tap, set, get, key)
 	}
 	if len(dev.taps) != 1 {
@@ -316,6 +317,7 @@ func TestTextCoordinateWithSubmitRefDispatchesBothTaps(t *testing.T) {
 		submitTextPageStep(bounds, "hello", true, true),
 		submitTextPageStep(bounds, "hello", true, true),
 	)
+	dev.getSteps = []textGetStep{{result: exactText("hello")}}
 	dev.setSteps = []textSetStep{{result: exactText("hello")}}
 
 	request := &protocol.ActRequest{
@@ -336,8 +338,8 @@ func TestTextCoordinateWithSubmitRefDispatchesBothTaps(t *testing.T) {
 	}
 	requireSubmitTextInput(t, result, protocol.TextInputExecuted, protocol.TextInputExecuted)
 	tap, set, get, key := dev.counts()
-	if tap != 2 || set != 1 || get != 0 || key != 0 {
-		t.Fatalf("primitive calls tap=%d set=%d get=%d key=%d, want 2/1/0/0",
+	if tap != 2 || set != 1 || get != 1 || key != 0 {
+		t.Fatalf("primitive calls tap=%d set=%d get=%d key=%d, want 2/1/1/0",
 			tap, set, get, key)
 	}
 	if len(dev.taps) != 2 {
@@ -393,6 +395,7 @@ func TestTextSubmitRefEnabledAfterRetry(t *testing.T) {
 		submitTextPageStep(bounds, "hello", true, true),
 		submitTextPageStep(bounds, "hello", true, true),
 	)
+	dev.getSteps = []textGetStep{{result: exactText("hello")}}
 	dev.setSteps = []textSetStep{{result: exactText("hello")}}
 
 	trueValue := true

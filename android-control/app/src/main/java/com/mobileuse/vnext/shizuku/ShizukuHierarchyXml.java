@@ -254,6 +254,7 @@ final class ShizukuHierarchyXml {
     }
 
     static final class Attributes {
+        String textSource;
         CharSequence text, resourceId, className, packageName, description, hint;
         Float rangeCurrent;
         boolean checkable, checked, clickable, enabled, focusable, focused;
@@ -472,6 +473,9 @@ final class ShizukuHierarchyXml {
         attribute(out, "selected", a.selected);
         attribute(out, "visible-to-user", a.visible);
         attribute(out, "editable", a.editable);
+        if (a.editable && !a.password && a.textSource != null) {
+            attribute(out, "text-source", a.textSource);
+        }
         boundsAttribute(out, "bounds", bounds);
         // The raw bounds before the display/window clipping above. The gesture
         // planner binds a touch point to this range, not to the clipped one.

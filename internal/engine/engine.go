@@ -715,7 +715,7 @@ type operationState struct {
 	Shell *protocol.ShellView
 	// TextStage is the private cumulative primitive evidence of one claimed
 	// text action (both auto_submit branches). TextInput is its public immutable
-	// snapshot and exists only for the composite branch.
+	// snapshot for composite requests and unresolved selection restoration.
 	TextStageAutoSubmit bool
 	TextStage           *textStage
 	TextInput           *protocol.TextInputView

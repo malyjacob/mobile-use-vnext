@@ -35,7 +35,7 @@ flowchart TB
         ENG --> AND
     end
 
-    ICLI -->|HTTP + Bearer + Contract 56| HTTP
+    ICLI -->|HTTP + Bearer + Contract 57| HTTP
     UI <-->|/v1/control/sync & stop| HTTP
     App -.->|监督 stdin/stdout 回执| MCP
     App -.->|监督 & 桥接 Shizuku| SVC
@@ -62,7 +62,8 @@ flowchart TB
    `ShizukuU2Main` 提供 `/ping`、`/hierarchy` 与 `/jsonrpc/0`，其中 `/hierarchy` 与 `/jsonrpc/0` 复用同一 `UiAutomation` 连接：`/hierarchy` 只序列化目标显示（SDK 30+ 先取活跃根并按其窗口归属筛选，再取该屏窗口列表；窗口列表不可用时不伪造空屏），帧内缓存 `windowId` 的显示与边界元数据以避免逐节点 `getWindow()`，帧末同时回收全部窗口对象。连接循环使用有界守护线程池与 HTTP/1.1 Keep-Alive：首请求共用 15 秒绝对读截止，已认证复用连接等待下一首字节最多 30 秒，`GET` 携带请求体即拒回 `400` 并关闭，非 200 响应一律关闭。
    层级 XML 为每个节点输出源自 `AccessibilityNodeInfo.isEditable()` 的 `editable` 属性。
    Go 解析层优先采信该属性，显式 `false` 或非法值均判为不可编辑，仅在属性缺席时按 `EditText` 类名后缀回退。
-   同进程仅通过白名单代理暴露 `dumpWindowHierarchy` 与按 SHA-256 固定的 `u2.jar` `DisplayBoundTextService` 提供的 `getTextOnDisplay`/`setTextOnDisplay`，不实例化 `AutomatorServiceImpl` 也不注册全局剪贴板监听；文本写入和读回各自重验实时节点。
+   同进程通过白名单代理提供 `dumpWindowHierarchy` 与文字操作，不实例化 `AutomatorServiceImpl`，不注册全局剪贴板监听。Shizuku 包装层复用同一连接，短期、有界地保留非密码可编辑节点副本，用 `AccessibilityNodeInfo.equals()` 比较来源。私有来源号仅在对应连接与显示代次内有效。带来源的目标在原窗口刷新并核验，直接在核验过的节点上执行一次 `ACTION_SET_TEXT`。仅从未取得来源的路径使用按 SHA-256 固定的 `u2.jar` 中 `DisplayBoundTextService` 的 `getTextOnDisplay`/`setTextOnDisplay`，两条路径互斥。
+   Java 按窗口、来源、设备单调时间和监听序号关联写入后的文字、选区及内容变化，向引擎提供匹配、冲突与缺失事实。来源号、节点副本和事件载荷不进入公共 O、树、差异、文件或日志。公开 ref 保号规则独立，观察不回填请求文字。
 
 </details>
 
@@ -181,9 +182,13 @@ stateDiagram-v2
 
 ### text 的复合输入阶段
 
-已认领的 `text` 均通过 `textStage` 记录阶段与原语证据，协调聚焦（仅已聚焦且完整绑定成功的 ref 跳过点击。其余 ref 和坐标输入执行一次安全点击并最多只读复查 3 次，上限 1200ms）、显示绑定 `SetText` 与写后精确确认。默认 `auto_submit=false`（省略或显式 `false`）在写后精确读回确认后即以 `executed` 完成且不发布 `text_input`；显式 `auto_submit=true` 时对外发布不可变 `text_input` 快照，并在读回确认后执行提交原语（`enter_key` 或写后重验 `submit_ref="n..."`，节点提交失败绝不补发 ENTER）。写后精确确认先检查 0ms 刷新值，再按需轮询读回最多 3 次。若一次轮询返回 0 个候选，转入一次严格重绑定，成功后额外读回一次。轮询与重绑定共用 1000ms 预算。
+引擎在同一 P、同一工作位内用 `textStage` 记录各原语事实。重验后按实际授权的编辑器绑定，原生来源唯一可区分同名框。已聚焦且绑定成功的 ref 跳过点击，其他路径至多安全点击一次并只读复查至多 3 次（上限 1200ms）。坐标输入须先唯一绑定覆盖授权点的安全焦点框。已绑定来源失效时停止，不切换路径重写。
 
-- 合法 `text_input` 快照组合：`(N,N)`、`(U,N)`、`(E,N)`、`(E,U)`、`(E,E)`；写入确认且提交确定未派发时产出 `outcome=partial`（`409 text_submit_not_executed`），首次结果附带新 `ready O`；重复 `P`/`status(P)`/冻结结果稳定投影 `observe(P, retired)`（并按实时会话/耐久/设备/忙优先级覆盖）。
+- 写入至多一次。获接受且即时精确读回无冲突时立即确认，否则按需退避读回、核对同源事件。写入验证受完整回执后 1000ms 与原工作期限双重限制。自动提交前独立复核原框、全文和上下文，ENTER 与按钮共用判据，不互相回退。确认只针对取证时刻。
+- 被动证据不足时，写入验证和提交复核共享一次主动选区探测。移动与恢复各是独立输入，分别由引擎重验授权和派发，Java 不自行连发。等待与设备 I/O 在锁外，提交事实前重验原会话、工作拥有者、显示代次、期限和撤权。STOP 不等恢复或监听释放，不补恢复，已派发命令可能继续生效。
+
+- `auto_submit=true` 的已认领请求发布 `text_input`。写入已确认、提交确定未派发且无选区恢复异常时为 `partial`，活动会话首次交付成功附新 `ready O`，重复 P、`status(P)` 或冻结结果按 `observe(P, retired)` 及实时阻塞规则投影。
+- 光标可能已移动且恢复未确认时，整体为 `uncertain`，保留写入事实并禁止提交。仅此时只写请求也附 `text_input`。完整时限、证据与错误见 [接口契约 §6](interface.md#6-post-apiact)。
 
 ### 条件等待（wait_for）
 
@@ -333,7 +338,7 @@ flowchart LR
 
 | 事实层 | 字段 | 语义边界 |
 | --- | --- | --- |
-| **动作执行** | `outcome` | `executed`/`not_executed`/`uncertain`/`partial`（`partial` 仅复合 `text` 写入确认且提交确定未派发） |
+| **动作执行** | `outcome` | `executed`/`not_executed`/`uncertain`/`partial`（`partial` 仅复合 `text` 写入确认且提交确定未派发且无选区恢复异常） |
 | **滚动效果** | `effect.state` | `observed`/`not_observed`/`unknown`（仅 `scroll` 与其 `P` 视图，判据见 [接口契约 §11](interface.md#11-数据对象)） |
 | **观察结果** | `observation.status` | `complete`/`partial`/`failed`（后观察失败不改判主 `executed`） |
 | **条件等待** | `wait.*` | `trigger`/`matched`/`elapsed_ms`（不保证返回后页面不再变化） |
@@ -356,4 +361,4 @@ flowchart LR
 
 ### 发布
 
-版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.76.0` / 契约 `56` / versionCode `80`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹，手机清单的 `mcp` 字段固定记录 SDK 版本、最新协议 `2026-07-28` 与有序 `supported_protocols=["2026-07-28","2025-11-25","2025-06-18"]`。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物，手机清单核验同时强制比对 `mcp` 字段。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。
+版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.77.0` / 契约 `57` / versionCode `81`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹，手机清单的 `mcp` 字段固定记录 SDK 版本、最新协议 `2026-07-28` 与有序 `supported_protocols=["2026-07-28","2025-11-25","2025-06-18"]`。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物，手机清单核验同时强制比对 `mcp` 字段。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。

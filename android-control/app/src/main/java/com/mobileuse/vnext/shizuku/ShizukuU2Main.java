@@ -51,6 +51,7 @@ import java.util.concurrent.TimeUnit;
  * and {@code JsonRpcServer} are constructed without instantiating
  * {@code AutomatorServiceImpl} (avoiding its global clipboard listener),
  * invocation logging is disabled and a controlled error resolver is installed.
+ * Source-bound text methods are parsed separately before legacy dispatch.
  * Wake-up is deliberately skipped.</p>
  *
  * <p>The process serves {@code /ping}, {@code /hierarchy}, {@code /windows}
@@ -520,7 +521,24 @@ public final class ShizukuU2Main {
             // The connection loop already proved POST + a bounded body.
             BoundedOutputStream response = new BoundedOutputStream(MAX_RESPONSE_BYTES);
             try {
-                handleRequest.invoke(jsonRpc, new ByteArrayInputStream(request.body), response);
+                ShizukuSourceRequest source;
+                try {
+                    source = ShizukuSourceReader.parse(new ByteArrayInputStream(request.body));
+                } catch (IOException | RuntimeException invalid) {
+                    return ShizukuU2Http.Response.text(400, "Bad Request", "bad request");
+                }
+                if (source == null) {
+                    handleRequest.invoke(jsonRpc, new ByteArrayInputStream(request.body), response);
+                } else {
+                    try {
+                        Object result = hierarchyDumper.sourceRequest(source);
+                        String json = new org.json.JSONObject().put("jsonrpc", "2.0")
+                                .put("id", source.id).put("result", result).toString();
+                        response.write(json.getBytes(StandardCharsets.UTF_8));
+                    } catch (Throwable failure) {
+                        return internalErrorResponse();
+                    }
+                }
             } catch (InvocationTargetException | IllegalAccessException error) {
                 return ShizukuU2Http.Response.text(500, "Internal Server Error", "internal error");
             }

@@ -40,7 +40,7 @@ adb forward tcp:18881 tcp:18880
 adb forward tcp:18883 tcp:18882
 ```
 
-- **认证头**：两个入口均使用 `Authorization: Bearer <接入密钥>`；裸 HTTP 工具请求还必须携带 `X-Mobile-Use-Contract: 56`。
+- **认证头**：两个入口均使用 `Authorization: Bearer <接入密钥>`；裸 HTTP 工具请求还必须携带 `X-Mobile-Use-Contract: 57`。
 - **密钥轮换**：轮换后旧密钥立即失效，须从控制 App 复制新密钥并重新配置所有调用方，详见 [手机侧运维](phone-operations.md#6-凭据与轮换)。
 - **回环隔离**：服务仅监听 `127.0.0.1`，请保持宿主配置私有，不要将端口或凭据暴露到局域网或公网。
 
@@ -166,7 +166,7 @@ MCP 适配器提供三种结果表示模式，三者基于同一结果和图片�
 
 ```text
 Authorization: Bearer <接入密钥>
-X-Mobile-Use-Contract: 56
+X-Mobile-Use-Contract: 57
 Content-Type: application/json; charset=utf-8
 ```
 
@@ -174,7 +174,7 @@ Content-Type: application/json; charset=utf-8
 $accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
     Authorization           = "Bearer $accessToken"
-    'X-Mobile-Use-Contract' = '56'
+    'X-Mobile-Use-Contract' = '57'
 }
 Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
   -Headers $headers -ContentType 'application/json' -Body '{}'
@@ -229,7 +229,8 @@ Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
 
 - **坐标手势**：`double_tap` 只在 `target:{x,y}` 完成两次接触；`pinch` 以 `target` 为两触点固定中点，`direction` 取 `expand`（张开）或 `contract`（收拢），`amount` 取 `small`/`normal`（省略 `normal`）。坐标是 `O.screen` 原始像素，不是 JPEG 像素；用图取点时按图内 `screen.width/height` 与图像尺寸换算。一次调用消费一个 `O` 并只派发一项手势；应用决定实际缩放比例，效果请用返回的 `O`、`snap` 或 `wait_for` 核验。
 - **智能定位与重试**：遇到静态 `422` 拒绝且 `error.details.candidates` 非空时，直接取首个 `executable=true` 的 `ref` 用**同一个 O + 新 P** 重试；`422 unsupported_node_action`（`reason=no_interactive_ancestor`）若给出 `error.details.target_center`，可用原 O + 新 P 发起坐标点击（不传 `bubble`）。坐标手势的静态 `422`（`invalid_coordinates`/`invalid_target`/`ambiguous_point`/`no_safe_trajectory`）同样保留 `O`，可换坐标或显式换档后用新 `P` 重试。
-- **`text` 输入与可选提交**：默认 `auto_submit=false`，单次调用完成聚焦点击 → 写入 → 精确读回确认，不触发提交且省略 `text_input`（不需要提前手动 `tap`，适用于填表、草稿与清空）；需要自动提交时显式传 `auto_submit=true`（省略 `submit_ref` 发送一次 ENTER，或传 `submit_ref="n..."` 点击提交按钮；`auto_submit` 省略或 `false` 时传 `submit_ref` 返回 `422 invalid_request`）。若结果返回 `outcome=partial`（`write=executed`、提交确定未派发），直接取附带的新 ready `O` 继续或读回框值，切勿重放原文字。
+- **文字输入**。默认只写（`auto_submit=false`），适用于填表、草稿和清空，无需先 `tap`。显式 `auto_submit=true` 才可传 `submit_ref`，否则返回 `422 invalid_request`。自动提交默认用 ENTER，也可指定按钮 `submit_ref="n..."`。两者都在写入确认后独立复核原框、全文和提交上下文，最多提交一次。
+- **先看整体结果，再看阶段**。`partial` 表示已写入且提交确定未派发，优先使用返回的新 ready O。若光标可能已移动却未确认恢复，整体为 `uncertain`，即使只写也会返回 `text_input.selection_restore=uncertain`、`submit=not_executed` 和实际 `write`。其余只写请求省略 `text_input`。按 `recovery` 核对现场，勿重放文字或盲目补交。
 - **`P` 的两种引用用法 & `diagnose`**：`observe({"reference":"P7391_4"})` 的 `reference` 指向已有原操作以强制 full，本次请求仍需新 `P`；`status(P7391_4)` 与重发同 `P` 只读已保存事实（5 种 `app` 变更可回放定格 `AppView`，查询类重放仅带 `app.kind`）。`diagnose({})` 默认聚焦本 Agent 未结束会话窗口与 `error_counts`，传 `reference` 查特定记录时省略汇总计数。
 
 <details>
@@ -246,7 +247,9 @@ Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
 3. **`text(ref)` 定向绑定、聚焦与读回**：
    - 直接合法输入框要求 `role=input`、含 `text`、未禁用、正面积几何且 `protected=false`（不要求 `tap`；`protected` 仅用于此类直接输入，`role=input` 缺 `text` 仍报 `target_not_editable`）。
    - 非输入目标按三步硬停顺序定向绑定：包装壳（`<50%` 屏且恰 1 个后代 `RoleInput`）→ 占位子（非交互目标取最近交互祖先，存在交互祖先但不可聚焦即硬停）→ 外部共位吸附（非交互、`<50%` 屏且无交互祖先，统计全树满足共位与反底板守卫的唯一 `RoleInput`）；三步均不绕过受保护或禁用框。未命中报 `422 text_target_uncertain`（`stage=target`、`reason=target_not_editable`，有合法输入框候选时附 `candidates`；`target_protected` 不附）。
-   - 已聚焦 ref 走零点击快路径；未聚焦在目标子树内选单安全落点（可委托唯一同视口合法输入子框）点击最多一次，并做至多 3 次只读复查（首帧立即、`60ms`/`120ms` 退避，上限 `1200ms`）；写入后 `0ms` 刷新值精确相等即完成，否则至多 3 次只读读回（`40ms`/`80ms`/`150ms` 退避，上限 `1000ms`；几何变化时至多一次严格写后重绑定）。`submit_ref="n..."` 认领前按完整 `tap` 校验（写前灰置亦接受），写后重验启用与落点，失败不补发 ENTER。
+   - 同窗同任务内，重复资源名可由唯一 Android 原生来源区分。已聚焦且绑定成功的 ref 免点击，否则最多安全点击一次并只读复查至多 3 次。来源失效或冲突时重新观察，不自动改用坐标。
+   - 写入获接受且即时精确读回无冲突即可确认。展示值可能经过加工，必要时引擎还会核对同源选区事件。被动证据不足时，即使只写也可能移动并恢复光标一次，影响滚动、输入法或应用状态。中断后光标可能留在探测位置。确认仅针对取证时刻，应用仍可能改写。
+   - `submit_ref="n..."` 认领前按不含直接 ref 被动扩展的 `tap` 规划器校验（写前灰置亦接受），写后复核文字并重验按钮启用、遮挡与落点，失败不补发 ENTER。详见 [接口契约 §6](interface.md#6-post-apiact)。
 4. **阶段错误与 `auto_recovery`**：
    - `text` 派发失败读取 `error.details.stage`/`reason`/`dispatch`（不要解析 `message`）；`tap`/`long_press`/`text`/`scroll` 的认领后重验 `409 target_changed` 按统一 `phase=revalidate` 处理，坐标手势只带 `reason`（`point_changed`/`trajectory_blocked`）。
    - 静态解析与委托不写 `Result.auto_recovery`；零派发重验自动恢复并进入派发时，仅 `tap`/`long_press`/`text`/`scroll` 携带 `Result.auto_recovery`（raw `swipe` 与坐标手势不携带；纯坐标省略 `original_ref`/`recovered_ref`）；`attempts` 为 `1` 或 `2`，`1` 表示第 1 帧已直接重锚。`text` 主重验在双侧可编辑时容忍输入值与 `Clickable`/`LongClickable` 翻转，普通 `tap`/`long_press` 自身文案仍严格。写入或提交仍 `uncertain` 且会话活动时按 `recovery entry=observe ref=<P>` 用新 P 核验现场，不要循环 `status(P)`。
@@ -380,6 +383,7 @@ $act.act_watch.capture_to_observation_ms       # 采样结束到最终树确定
 | `503 app_list_unavailable` | 应用清单读取失败 | 条件恢复后用新 `P` 重试 `app.find` |
 | `504 app_launch_unconfirmed` | `app.open` 已派发但归属未确认 | 按 `recovery` 用新 `P` 调 `observe`/`app.list` 核验（传输超时先查 `status(P)`），不重放启动 |
 | `409 observation_expired` / `target_changed` | `O` 过期或目标变化 | `target_changed` 若附带新 `observation`，直接用新 `O` + 新 `P` 重试；否则重新 `observe`。`reason=lineage_changed` 若附 `details.changed_ref`，指向首个缺失公共祖先（`bubble_ancestor` 指向原交互祖先），勿据此直接重放旧动作 |
+| `409 text_result_uncertain` | 全文证据不足，或 `reason=selection_restore_unconfirmed` 表示光标恢复未确认 | 核对 `text_input.write`（若有）与现场，恢复异常时禁止自动提交，终止错误优先 |
 | `409 text_submit_not_executed` | `text` 写入已确认、提交确定未派发（`outcome=partial`） | 直接使用结果附带的新 ready `O` 继续（无新 `O` 时按 `recovery` 调 `observe`）；不重放原文字或盲目补 ENTER |
 | `503 delivery_unavailable` | 慢交付额度不足 | 等待既有结果传输完毕后再试 |
 | `503 image_capture_failed` | `watch` 有效帧不足 2 帧、单帧读取超时，或 `snap`/带图采集读图失败 | 确认屏幕未熄灭且未受 DRM 保护；降低 `fps` 或 `frames` 后用新 `P` 重试 |
@@ -403,7 +407,7 @@ $act.act_watch.capture_to_observation_ms       # 采样结束到最终树确定
 $accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
     Authorization           = "Bearer $accessToken"
-    'X-Mobile-Use-Contract' = '56'
+    'X-Mobile-Use-Contract' = '57'
 }
 $start = Invoke-RestMethod http://127.0.0.1:18881/api/start -Method Post `
   -Headers $headers -ContentType 'application/json' -Body '{}'

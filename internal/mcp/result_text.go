@@ -43,7 +43,7 @@ var v4ResultFields = func() map[string]resultV4FieldKind {
 	add("", "text_input session cleanup error recovery observation app notification diagnosis", v4Object)
 	add("", "effect", v4Object)
 	add("effect.", "state", v4Token)
-	add("text_input.", "write submit", v4Token)
+	add("text_input.", "write submit selection_restore", v4Token)
 	add("", "auto_recovery", v4Object)
 	add("auto_recovery.", "strategy original_ref recovered_ref", v4Token)
 	add("auto_recovery.", "attempts", v4Literal)
@@ -627,12 +627,15 @@ func renderTextInputV4(raw []byte) (string, bool) {
 	if !writeOK || !submitOK || !resultToken(write) || !resultToken(submit) {
 		return "", false
 	}
-	for name := range values {
-		if name != "write" && name != "submit" {
-			return "", false
-		}
+	line := "text_input write=" + write + " submit=" + submit
+	if len(values) == 2 {
+		return line, true
 	}
-	return "text_input write=" + write + " submit=" + submit, true
+	restore, ok := rawStringValue(values["selection_restore"])
+	if len(values) != 3 || !ok || restore != protocol.TextInputUncertain {
+		return "", false
+	}
+	return line + " selection_restore=" + restore, true
 }
 
 // renderAutoRecoveryV4 renders the fixed zero-dispatch recovery line:
@@ -2517,7 +2520,7 @@ var resultFields = func() map[string]resultFieldKind {
 	add("", "effect", fieldObject)
 	add("effect.", "state", fieldToken)
 	add("", "text_input", fieldObject)
-	add("text_input.", "write submit", fieldToken)
+	add("text_input.", "write submit selection_restore", fieldToken)
 	add("", "auto_recovery", fieldObject)
 	add("auto_recovery.", "strategy original_ref recovered_ref", fieldToken)
 	add("auto_recovery.", "attempts", fieldLiteral)

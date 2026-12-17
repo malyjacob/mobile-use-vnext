@@ -81,6 +81,15 @@ func TestResultV4HeaderRules(t *testing.T) {
 	}
 }
 
+func TestResultV4TextInputRestore(t *testing.T) {
+	text := assertResultTextProjection(t, []byte(`{"operation_id":"P6","outcome":"uncertain",
+        "text_input":{"write":"executed","submit":"not_executed","selection_restore":"uncertain"},
+        "error":{"code":"text_result_uncertain","message":"restore unconfirmed","details":{
+            "stage":"verify","reason":"selection_restore_unconfirmed",
+            "dispatch":{"focus":"not_attempted","write":"dispatched","move":"dispatched","restore":"unknown","submit":"not_attempted"}}}}`), true, "O1")
+	requireTestContains(t, text, "text_input write=executed submit=not_executed selection_restore=uncertain\n")
+}
+
 func TestResultV4TextInputSubmitLine(t *testing.T) {
 	// The partial text act carries the renamed write/submit snapshot and its
 	// durable observe(P) recovery; the exact P is this operation's own id.

@@ -388,6 +388,7 @@ public final class ShizukuHierarchyXmlTest {
     private static void writesHierarchyAndRecyclesChildren() throws Exception {
         Node visible = new Node(true, true);
         visible.attrs.text = "overridden";
+        visible.attrs.textSource = "12345678-1234-1234-1234-123456789abc:1";
         visible.attrs.rangeCurrent = 2.5f;
         Node hidden = new Node(false, false);
         Node root = new Node(true, false, hidden, null, visible);
@@ -419,6 +420,8 @@ public final class ShizukuHierarchyXmlTest {
         check("0".equals(first.getAttribute("index")) && "0".equals(second.getAttribute("index")),
                 "each top-level index is zero");
         check("2".equals(child.getAttribute("index")), "child retains original index");
+        check(visible.attrs.textSource.equals(child.getAttribute("text-source"))
+                && !first.hasAttribute("text-source"), "private editor source");
         check("false".equals(first.getAttribute("editable"))
                 && "true".equals(child.getAttribute("editable")), "explicit editable flags");
         check("2.5".equals(child.getAttribute("text")), "RangeInfo takes precedence over text");

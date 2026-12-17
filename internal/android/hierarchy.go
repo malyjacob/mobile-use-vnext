@@ -51,6 +51,15 @@ func parseHierarchyXML(data []byte) (*xmlElement, error) {
 		case xml.StartElement:
 			element := &xmlElement{name: typed.Name.Local, attrs: make(map[string]string, len(typed.Attr))}
 			for _, attr := range typed.Attr {
+				if _, duplicate := element.attrs[attr.Name.Local]; duplicate {
+					return nil, newErr(CodeHierarchy, "duplicate hierarchy attribute", nil)
+				}
+				if strings.EqualFold(attr.Name.Local, "text-source") {
+					if attr.Name.Space != "" || attr.Name.Local != "text-source" ||
+						!validTextSource(attr.Value) {
+						return nil, newErr(CodeHierarchy, "invalid text source attribute", nil)
+					}
+				}
 				element.attrs[attr.Name.Local] = attr.Value
 			}
 			if len(stack) == 0 {
@@ -309,6 +318,7 @@ func (b *hierarchyBuilder) visit(element *xmlElement, inherited hierarchyBinding
 			windowID, hasWindow = parsed, true
 		} else {
 			invalidWindow = true
+			hasWindow = false
 		}
 	}
 	if own, ok := element.attrs["display-id"]; ok {
@@ -355,6 +365,7 @@ func (b *hierarchyBuilder) convert(element *xmlElement, parent, windowID int,
 ) (device.RawNode, error) {
 	node := device.RawNode{Parent: parent, DisplayID: displayIDOf(b.target)}
 	node.Text, node.TextSet = element.attrs["text"]
+	node.TextSource = element.attrs["text-source"]
 	node.Description, node.DescSet = element.attrs["content-desc"]
 	node.ResourceID, node.ResourceSet = element.attrs["resource-id"]
 	node.ClassName = element.attrs["class"]
@@ -372,6 +383,9 @@ func (b *hierarchyBuilder) convert(element *xmlElement, parent, windowID int,
 	applyFlag(&node.HasScrollable, &node.Scrollable, element.attrs, "scrollable")
 	applyFlag(&node.HasCheckable, &node.Checkable, element.attrs, "checkable")
 	applyFlag(&node.HasPassword, &node.Password, element.attrs, "password")
+	if node.TextSource != "" && (!hasWindow || windowID > maxAndroidInt || node.Password) {
+		return device.RawNode{}, newErr(CodeHierarchy, "invalid text source binding", nil)
+	}
 	editable := boolAttr(element.attrs, "editable")
 	if editable.present {
 		node.Editable = editable.value

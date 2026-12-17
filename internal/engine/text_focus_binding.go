@@ -16,6 +16,61 @@ const (
 	maxParentAnchorDepth       = 8
 )
 
+// The static plan may authorize a child editor instead of the public ref.
+func plannedTextEditor(plan *tapPlan) *device.RawNode {
+	if plan == nil {
+		return nil
+	}
+	if plan.colocatedRaw != nil {
+		return plan.colocatedRaw
+	}
+	if plan.delegateRaw != nil {
+		return plan.delegateRaw
+	}
+	return plan.targetRaw
+}
+
+// Count before filtering for focus, visibility or other attributes. A second
+// copy of the source invalidates the frame even if only one copy is usable.
+func uniqueTextSource(c *device.Capture, want *device.RawNode) *device.RawNode {
+	if c == nil || want == nil || want.TextSource == "" || !want.HasWindowID || want.WindowID < 0 ||
+		want.DisplayID != c.Display.ID || want.Package == "" || want.Package != c.Foreground.Package {
+		return nil
+	}
+	var match *device.RawNode
+	for i := range c.Nodes {
+		n := &c.Nodes[i]
+		if n.TextSource != want.TextSource {
+			continue
+		}
+		if match != nil || !n.HasWindowID || n.WindowID != want.WindowID || n.DisplayID != want.DisplayID ||
+			!sameTextSourcePresence(want, n) || !freshTextTargetSafe(n) || n.Truncated || n.EvidenceInvalid ||
+			!rectValidOnScreen(n.Bounds, c.Display.Bounds()) {
+			return nil
+		}
+		match = n
+	}
+	return match
+}
+
+func continuedTextSource(before, after *device.Capture, want *device.RawNode) *device.RawNode {
+	if before == nil || !textSubmitCaptureTrusted(after, before.Display) || !sameTextTaskContext(before.Foreground, after.Foreground) ||
+		uniqueTextSource(before, want) == nil {
+		return nil
+	}
+	return uniqueTextSource(after, want)
+}
+
+func conflictingTextFocus(c *device.Capture, target *device.RawNode) bool {
+	for i := range c.Nodes {
+		n := &c.Nodes[i]
+		if n != target && n.DisplayID == target.DisplayID && n.Editable && n.HasFocused && n.Focused {
+			return true
+		}
+	}
+	return false
+}
+
 // expandedTextGeometry permits vertical movement and growth while still
 // requiring the new field to cover at least half of the old horizontal span.
 func expandedTextGeometry(oldRect, freshRect device.Rect) bool {

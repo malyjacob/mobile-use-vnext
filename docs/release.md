@@ -31,14 +31,14 @@
 
 | 字段 | 当前值 | 说明 |
 | --- | --- | --- |
-| `release_version` | `0.76.0` | 产物发行标识 |
-| `contract_version` | `56` | 普通 `/api/*` 与 `/v1/control/sync` 共同契约（须精确匹配；独立 STOP 不校验此值） |
-| `android_version_code` | `80` | Android APK 整数递增版本号 |
-| `source_commit` | `538e9c4` | 版本冻结基线（发布清单 `source_commit` 记录实际构建时的完整 HEAD） |
+| `release_version` | `0.77.0` | 产物发行标识 |
+| `contract_version` | `57` | 普通 `/api/*` 与 `/v1/control/sync` 共同契约（须精确匹配；独立 STOP 不校验此值） |
+| `android_version_code` | `81` | Android APK 整数递增版本号 |
+| `source_commit` | `e2b8827` | 版本冻结基线（发布清单 `source_commit` 记录实际构建时的完整 HEAD） |
 
 - 使用 `./scripts/generate-version.ps1` 自动生成并同步 Go、Java、XML 常量与 `AndroidManifest.xml`；用 `-Check` 参数校验一致性（生成文件随源码提交）。
 - 当新增或变更 `/api/*` 请求/响应字段、严格 JSON 接入规则或控制同步契约时，**必须递增 `contract_version`**，并同步递增 `release_version` 与 `android_version_code`。
-- 14 个工具的目录指纹（SHA-256）为 `2aa76387d19743f286f5136e51a628b907bc6f1dec216ed8d66094d14afd5f71`。
+- `GOEXPERIMENT=jsonv2` 下运行 `go run ./scripts/toolcatalog`，14 个工具的目录指纹（SHA-256）为 `3459defc1cecb9056132e45dbe4657abf6be6163b6aa29d2e52fbff4d969731f`。
 - MCP 文本格式版本 `result v4`、`tree v5`、`inspect v3`、`shell v2` 为各自独立的协议标识。
 
 ---

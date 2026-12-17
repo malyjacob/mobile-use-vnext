@@ -35,6 +35,16 @@ final class ShizukuHierarchyDumper implements ShizukuHierarchyXml.DisplayTextSer
     private final Method getTextOnDisplayMethod;
     private final Method setTextOnDisplayMethod;
     private final SystemDisplayReader systemDisplay;
+    private final ShizukuTextSources sources = new ShizukuTextSources();
+
+    Object sourceRequest(ShizukuSourceRequest request) throws Throwable {
+        if ("closeSourceText".equals(request.method)) {
+            sources.close(request);
+            return Boolean.TRUE;
+        }
+        return new org.json.JSONObject(sources.execute(request, requireUiAutomation(),
+                systemDisplay::read));
+    }
 
     ShizukuHierarchyDumper(Class<?> wrapperClass, Object wrapper) throws ReflectiveOperationException {
         this.wrapper = wrapper;
@@ -140,7 +150,8 @@ final class ShizukuHierarchyDumper implements ShizukuHierarchyXml.DisplayTextSer
                 collectAllDisplays(automation, roots, windowCache);
             }
             return ShizukuHierarchyXml.dumpHierarchy(rotation, width, height, maxDepth, roots,
-                    new AndroidNodeAdapter(windowCache), display, windows);
+                    new AndroidNodeAdapter(windowCache, display == null ? null
+                            : sources.frame(automation, display.confirmed())), display, windows);
         } finally {
             for (AccessibilityNodeInfo root : roots) {
                 root.recycle();
@@ -496,8 +507,12 @@ final class ShizukuHierarchyDumper implements ShizukuHierarchyXml.DisplayTextSer
             implements ShizukuHierarchyXml.NodeAdapter<AccessibilityNodeInfo> {
         private final ShizukuHierarchyXml.WindowMetaCache windowCache;
 
-        AndroidNodeAdapter(ShizukuHierarchyXml.WindowMetaCache windowCache) {
+        private final ShizukuTextSources.Frame frame;
+
+        AndroidNodeAdapter(ShizukuHierarchyXml.WindowMetaCache windowCache,
+                ShizukuTextSources.Frame frame) {
             this.windowCache = windowCache;
+            this.frame = frame;
         }
 
         @Override
@@ -569,6 +584,9 @@ final class ShizukuHierarchyDumper implements ShizukuHierarchyXml.DisplayTextSer
                 }
                 if (meta != null) {
                     attrs.windowBounds = meta.bounds;
+                    if (frame != null && (attrs.editable || attrs.password) && windowId >= 0) {
+                        attrs.textSource = frame.remember(node, meta.displayId);
+                    }
                 }
             }
             return attrs;

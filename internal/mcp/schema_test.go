@@ -238,7 +238,7 @@ func TestToolDescriptionsAreCallerOriented(t *testing.T) {
 		"act": {
 			"ready O", "image=true", "watch={fps,frames}",
 			"tree_change", "visual_change", "Neither proves success or failure",
-			"omit watch", "auto_submit=false", "auto_submit=true", "text_input.write",
+			"omit watch", "auto_submit=false", "auto_submit=true", "text_input.write", "text_input.selection_restore=uncertain",
 			"target_changed", "pre-claim", "without repeating",
 			"act_watch",
 		},

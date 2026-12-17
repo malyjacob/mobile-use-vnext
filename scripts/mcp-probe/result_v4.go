@@ -708,31 +708,22 @@ func (p *v4Parser) decodeEffect(line string) *checkError {
 	return p.set([]string{"effect"}, map[string]any{"state": value})
 }
 
-// decodeTextInput parses the fixed two-column composite-text stage snapshot.
+// decodeTextInput requires write and submit in order, then optional restore evidence.
 func (p *v4Parser) decodeTextInput(line string) *checkError {
 	tokens, failure := v4Tokens(line, "text_input ")
 	if failure != nil {
 		return failure
 	}
-	if len(tokens) != 2 {
+	keys := []string{"write", "submit", "selection_restore"}
+	if len(tokens) < 2 || len(tokens) > len(keys) {
 		return failf("text_result_text_input_invalid")
 	}
-	values := make(map[string]string, 2)
-	for index, token := range tokens {
+	for i, token := range tokens {
 		key, value, found := strings.Cut(token, "=")
-		if !found || !resultToken(value) {
+		if !found || key != keys[i] || !resultToken(value) || (key == "selection_restore" && value != textInputUncertain) {
 			return failf("text_result_text_input_invalid")
 		}
-		if (index == 0 && key != "write") || (index == 1 && key != "submit") {
-			return failf("text_result_text_input_invalid")
-		}
-		values[key] = value
-	}
-	if values["write"] == "" || values["submit"] == "" {
-		return failf("text_result_text_input_invalid")
-	}
-	for _, member := range []string{"write", "submit"} {
-		if failure := p.set([]string{"text_input", member}, values[member]); failure != nil {
+		if failure := p.set([]string{"text_input", key}, value); failure != nil {
 			return failure
 		}
 	}

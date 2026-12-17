@@ -594,17 +594,16 @@ func (c *Cleanup) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	return nil
 }
 
-// UnmarshalJSONFrom decodes the fixed text_input object. Both keys must be
-// present, unknown members are rejected and the five ordered primitive states
-// are the only accepted combinations.
+// UnmarshalJSONFrom requires write and submit even on a restore failure.
 func (v *TextInputView) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	raw, err := readObjectValue(dec, "text_input")
 	if err != nil {
 		return err
 	}
 	var wire struct {
-		Write  member[string] `json:"write"`
-		Submit member[string] `json:"submit"`
+		Write            member[string] `json:"write"`
+		Submit           member[string] `json:"submit"`
+		SelectionRestore member[string] `json:"selection_restore"`
 	}
 	if err := json.Unmarshal(raw, &wire, json.RejectUnknownMembers(true)); err != nil {
 		return err
@@ -617,7 +616,10 @@ func (v *TextInputView) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	if err != nil {
 		return err
 	}
-	view := &TextInputView{Write: write, Submit: submit}
+	if wire.SelectionRestore.Present && wire.SelectionRestore.Value == "" {
+		return fmt.Errorf("text_input.selection_restore cannot be empty")
+	}
+	view := &TextInputView{Write: write, Submit: submit, SelectionRestore: wire.SelectionRestore.Value}
 	if !ValidTextInput(view) {
 		return fmt.Errorf("text_input carries an invalid primitive combination")
 	}

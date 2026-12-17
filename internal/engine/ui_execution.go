@@ -194,6 +194,11 @@ func (e *Engine) clearTextPrimitive(work *workState, primitive string) {
 		return
 	}
 	switch primitive {
+	case "move":
+		op.TextStage.dispatchMove = textDispatchNotDispatched
+		op.TextStage.selectionPending = false
+	case "restore":
+		op.TextStage.dispatchRestore = textDispatchNotDispatched
 	case "focus":
 		op.TextStage.focus = textFocusNotExecuted
 		op.TextStage.dispatchFocus = textDispatchNotDispatched

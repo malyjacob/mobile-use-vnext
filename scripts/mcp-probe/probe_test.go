@@ -1013,7 +1013,11 @@ func fakeResultText(payload map[string]any, isError bool) string {
 	writeFakeEffect(&builder, payload)
 	if input, ok := payload["text_input"].(map[string]any); ok {
 		builder.WriteString("text_input write=" + input["write"].(string) +
-			" submit=" + input["submit"].(string) + "\n")
+			" submit=" + input["submit"].(string))
+		if restore, ok := input["selection_restore"].(string); ok {
+			builder.WriteString(" selection_restore=" + restore)
+		}
+		builder.WriteByte('\n')
 	}
 	// The control scalars keep the documented encoder order; the explicit
 	// zero-dispatch recovery marker closes the section.
@@ -3378,10 +3382,11 @@ func TestActTextInputProjection(t *testing.T) {
 	}
 }
 
-// TestCheckTextInputSnapshot guards the fixed stage object: only the five
-// ordered combinations are accepted and a partial or unknown state fails.
+// TestCheckTextInputSnapshot guards the stage order and restore exception.
 func TestCheckTextInputSnapshot(t *testing.T) {
 	legal := []*textInputView{
+		{Write: textInputExecuted, Submit: textInputNotExecuted, SelectionRestore: textInputUncertain},
+		{Write: textInputUncertain, Submit: textInputNotExecuted, SelectionRestore: textInputUncertain},
 		{Write: textInputNotExecuted, Submit: textInputNotExecuted},
 		{Write: textInputUncertain, Submit: textInputNotExecuted},
 		{Write: textInputExecuted, Submit: textInputNotExecuted},
@@ -3397,6 +3402,9 @@ func TestCheckTextInputSnapshot(t *testing.T) {
 		t.Fatalf("absent snapshot rejected: %s", failure.reason)
 	}
 	illegal := []*textInputView{
+		{Write: textInputNotExecuted, Submit: textInputNotExecuted, SelectionRestore: textInputUncertain},
+		{Write: textInputExecuted, Submit: textInputExecuted, SelectionRestore: textInputUncertain},
+		{Write: textInputExecuted, Submit: textInputNotExecuted, SelectionRestore: textInputExecuted},
 		{Write: "", Submit: textInputNotExecuted},
 		{Write: textInputNotExecuted, Submit: textInputExecuted},
 		{Write: textInputUncertain, Submit: textInputUncertain},

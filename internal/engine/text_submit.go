@@ -15,7 +15,7 @@ const textVerifyMaxElapsed = 1000 * time.Millisecond
 const textVerifyMaxRebinds = 1
 
 // verifyTextWriteReadback runs after the unique set dispatch has been recorded.
-// Only an exact value from a device text read can confirm the write.
+// A source watch can prove exact editor text behind a transformed display.
 func (e *Engine) verifyTextWriteReadback(work *workState, op *operationState, session *sessionState,
 	obs *observationState, bound *textBinding, text string, result device.TextResult) (apiErr *protocol.APIError) {
 	started := time.Now()
@@ -23,7 +23,10 @@ func (e *Engine) verifyTextWriteReadback(work *workState, op *operationState, se
 	defer func() {
 		e.logTextVerify(op, mode, attempt, time.Since(started), apiErr)
 	}()
-	if result.Value != nil && *result.Value == text {
+	if bound.proof != nil {
+		return e.verifySource(work, op, obs, bound.proof, text, result, started, &mode, &attempt)
+	}
+	if result.Accepted && result.Value != nil && *result.Value == text {
 		return nil
 	}
 
@@ -461,6 +464,12 @@ func (e *Engine) dispatchTextEnterSubmit(work *workState, op *operationState, se
 		return e.textSubmitStopped(op, nil)
 	}
 
+	if bound.proof != nil {
+		if err := e.checkSourceSubmit(work, op, obs, bound.proof, text, true); err != nil {
+			return err.Outcome, nil, err
+		}
+		return e.dispatchSubmitKey(work, op, session, nil)
+	}
 	read, readErr := e.dev.GetTextOnDisplay(work.Ctx, textTargetOf(bound.raw, session.Display))
 	if readErr == nil && read.CandidateCount == 1 && read.Value != nil && *read.Value == text {
 		if !e.textSubmitWorkUsable(work) {
@@ -543,7 +552,7 @@ func (e *Engine) dispatchTextEnterSubmit(work *workState, op *operationState, se
 // is retried at most once after the fixed short delay, and only for reasons the
 // proposal classifies as an unsettled post-write frame.
 func (e *Engine) dispatchTextSubmitTap(work *workState, op *operationState, session *sessionState,
-	obs *observationState, submit *textSubmitPlan) (string, *device.Capture, *protocol.APIError) {
+	obs *observationState, submit *textSubmitPlan, bound textBinding, text string) (string, *device.Capture, *protocol.APIError) {
 	if submit == nil || submit.tap == nil {
 		return OutcomePartial, nil, e.textSubmitError(op,
 			textReasonSubmitTargetUnconfirmed, nil)
@@ -587,6 +596,24 @@ func (e *Engine) dispatchTextSubmitTap(work *workState, op *operationState, sess
 			return e.workRevoked(work)
 		}, work.Projector, obs, &afterWrite, submit.tap, submit.initiallyDisabled)
 		if apiErr == nil && frame != nil {
+			if bound.proof != nil {
+				probed := bound.proof.probed
+				if err := e.checkSourceSubmit(work, op, obs, bound.proof, text, true); err != nil {
+					return err.Outcome, lastCapture, err
+				}
+				if !probed && bound.proof.probed {
+					// A selection may scroll the button away. Discard the old tap plan.
+					continue
+				}
+			} else {
+				read, err := e.dev.GetTextOnDisplay(work.Ctx, textTargetOf(bound.raw, session.Display))
+				if !e.textSubmitWorkUsable(work) {
+					return e.textSubmitStopped(op, lastCapture)
+				}
+				if err != nil || read.CandidateCount != 1 || read.Value == nil || *read.Value != text {
+					return OutcomePartial, lastCapture, e.textSubmitError(op, textReasonSubmitTargetUnconfirmed, nil)
+				}
+			}
 			return e.dispatchSubmitTapPrimitive(work, op, session, frame, lastCapture)
 		}
 		if !e.textSubmitWorkUsable(work) ||

@@ -1002,25 +1002,23 @@ func (r *Recovery) MarshalJSONTo(enc *jsontext.Encoder) error {
 // forward-compatible and does not enforce the closed set on a decoded value.
 const OutcomePartial = "partial"
 
-// Text-input primitive states. The wire enum is closed; "unknown" is the
-// explicit uncertain value, never an omitted member.
+// Text-input primitive states use a closed wire enum.
 const (
 	TextInputNotExecuted = "not_executed"
 	TextInputUncertain   = "uncertain"
 	TextInputExecuted    = "executed"
 )
 
-// TextInputView is the fixed write/submit snapshot of an accepted text action
-// whose effective auto_submit value is true. Both keys are always present; the
-// submission key is named submit because a submission can be one bounded ENTER
-// or one node tap.
+// TextInputView always reports write and submit. SelectionRestore is present
+// only when a cursor probe may have moved the selection without confirmed
+// restoration, including interruption. This also applies to write-only actions.
 type TextInputView struct {
-	Write  string
-	Submit string
+	Write            string
+	Submit           string
+	SelectionRestore string
 }
 
-// ValidTextInput reports whether the pair is one of the five ordered states.
-// Submit can never be non-not_executed before write is executed.
+// ValidTextInput checks stage ordering and the exceptional restore state.
 func ValidTextInput(v *TextInputView) bool {
 	if v == nil {
 		return false
@@ -1035,17 +1033,13 @@ func ValidTextInput(v *TextInputView) bool {
 	default:
 		return false
 	}
-	switch {
-	case v.Write == TextInputNotExecuted:
-		return v.Submit == TextInputNotExecuted
-	case v.Write == TextInputUncertain:
-		return v.Submit == TextInputNotExecuted
-	default:
-		return true
+	if v.SelectionRestore != "" {
+		return v.SelectionRestore == TextInputUncertain && v.Write != TextInputNotExecuted && v.Submit == TextInputNotExecuted
 	}
+	return v.Write == TextInputExecuted || v.Submit == TextInputNotExecuted
 }
 
-// MarshalJSONTo writes the fixed write/submit object.
+// MarshalJSONTo writes the ordered text snapshot.
 func (v *TextInputView) MarshalJSONTo(enc *jsontext.Encoder) error {
 	if v == nil {
 		return writeNull(enc)
@@ -1057,8 +1051,11 @@ func (v *TextInputView) MarshalJSONTo(enc *jsontext.Encoder) error {
 		return err
 	}
 	for _, field := range []struct{ name, value string }{
-		{"write", v.Write}, {"submit", v.Submit},
+		{"write", v.Write}, {"submit", v.Submit}, {"selection_restore", v.SelectionRestore},
 	} {
+		if field.value == "" {
+			continue
+		}
 		if err := writeName(enc, field.name); err != nil {
 			return err
 		}
@@ -1164,9 +1161,8 @@ type Result struct {
 	Outcome        string
 	Phase          string
 	Effect         *Effect
-	// TextInput is the fixed primitive snapshot of a text action with explicit
-	// auto_submit=true. It is nil for every other action and when auto_submit
-	// is omitted or false.
+	// TextInput reports auto-submit stages. Write-only actions omit it unless
+	// selection restoration is uncertain.
 	TextInput *TextInputView
 	// AutoRecovery is the explicit zero-dispatch recovery marker of an action
 	// that reached dispatch anyway. It is nil unless a transient retry or one

@@ -207,12 +207,12 @@ func exactTextNoAccept(value string) device.TextResult {
 // TestTextFocusedRefSkipsFocusAndAcceptsSetReadback proves the fast path: an
 // already-focused ref is bound from the fresh frame, the exact refreshed value
 // from the single set call completes the write without another tree read or
-// GetText, and accepted is not an independent veto.
+// GetText, when the set was accepted.
 func TestTextFocusedRefSkipsFocusAndAcceptsSetReadback(t *testing.T) {
 	bounds := device.Rect{Left: 100, Top: 300, Right: 900, Bottom: 400}
 	h, dev, obsRef, ref := newTextEvidenceHarness(t, bounds)
 	h.device.scriptCaptures(textFlowBuild(0, bounds, "", true))
-	dev.setSteps = []textSetStep{{result: exactTextNoAccept("hello")}}
+	dev.setSteps = []textSetStep{{result: exactText("hello")}}
 
 	falseValue := false
 	result := h.actWith(t, "PtextFast", textFlowRequest(obsRef, ref, "hello", &falseValue))

@@ -125,7 +125,7 @@ var rmfCompositeInventory = map[string]string{
 	"DiagnosisView":     "Summary Issues Schedule ErrorCounts TimingMS Timeline Coverage Truncated Operation Outcome",
 	"DiagnosisSchedule": "OperationID Tool CacheHit QueueDepth WaitMS ExitReason EnqueueSeq AcquireSeq ReleaseSeq ExitSeq",
 	"AppView":           "Kind Items TaskItems HasItems Total HasTotal Truncated CapturedAt DisplayID Foreground Package TaskID Ownership Reused StatePreserved HasStatePreserved SourceDisplayID ForegroundRestore Tasks HasTasks Complete AndroidUserID SourceTaskID TargetTaskIDs HasTargetTaskIDs RemainingTaskIDs HasRemainingTaskIDs TargetPIDs KilledPIDs RemainingPIDs HasTargetPIDs HasKilledPIDs HasRemainingPIDs Restarted HasRestarted PackageState",
-	"TextInputView":     "Write Submit",
+	"TextInputView":     "Write Submit SelectionRestore",
 	"AutoRecoveryView":  "Strategy OriginalRef RecoveredRef Attempts",
 	"WaitResult":        "Trigger Matched ElapsedMS",
 	"WatchResult":       "FPS RequestedFrames CapturedFrames DroppedFrames Cols Rows ElapsedMS FrameOffsetsMS",
@@ -405,6 +405,8 @@ func TestCanonicalJSONCoversManifest(t *testing.T) {
 // fixtures must keep representable.
 func TestCanonicalTextInputStates(t *testing.T) {
 	cases := []*protocol.TextInputView{
+		{Write: protocol.TextInputUncertain, Submit: protocol.TextInputNotExecuted, SelectionRestore: protocol.TextInputUncertain},
+		{Write: protocol.TextInputExecuted, Submit: protocol.TextInputNotExecuted, SelectionRestore: protocol.TextInputUncertain},
 		{Write: protocol.TextInputNotExecuted, Submit: protocol.TextInputNotExecuted},
 		{Write: protocol.TextInputUncertain, Submit: protocol.TextInputNotExecuted},
 		{Write: protocol.TextInputExecuted, Submit: protocol.TextInputNotExecuted},
@@ -1450,7 +1452,8 @@ func rmfResultFixtures() []rmfFixture {
 			OperationID: "P20",
 			Outcome:     "uncertain",
 			TextInput: &protocol.TextInputView{
-				Write: protocol.TextInputExecuted, Submit: protocol.TextInputNotExecuted,
+				SelectionRestore: protocol.TextInputUncertain,
+				Write:            protocol.TextInputExecuted, Submit: protocol.TextInputNotExecuted,
 			},
 		},
 	}

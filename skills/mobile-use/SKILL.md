@@ -76,10 +76,13 @@ Read `trigger`, `matched` and the observation together. A timeout can leave usab
 
 Before entering text, check the recipient or destination and decide whether submission is authorized. `act(text)` focuses and replaces the field without submitting by default (`auto_submit=false`), which fits drafts, clearing, multi-field entry, and review steps. Pass `auto_submit=true` to submit after writing—optionally with `submit_ref` for a submit button (only allowed with `auto_submit=true`)—or tap the submit button separately after checking the draft. Avoid a second submit after `auto_submit=true`.
 
+The service can distinguish fields with the same resource name by their Android node identity. Use the intended field’s ref. An exact read can confirm the write immediately. Confirmation applies at that instant, and the app may change the text later. Automatic submission checks the field again. When evidence is insufficient, verification may move the cursor once and try to restore it.
+
 **When a result is incomplete**, read the execution outcome, any `text_input` stages, and the available UI independently.
 
 | Evidence | Next decision |
 | --- | --- |
+| `text_input.selection_restore=uncertain` | The cursor may have moved, even on a write-only call. Automatic submission was blocked. Preserve any confirmed write. Honor STOP or loss of control. If still authorized, check the field and cursor before continuing. |
 | Write executed, submit not executed | If sending was requested, verify the existing field and destination. Complete only the missing submit step. For a draft, verify the text and preserve the editable window as described in §8. |
 | Submit uncertain | Check the operation via `status(P)` as appropriate and look for the matching sent item or receipt. A draft still on screen or a missing receipt alone does not establish failure. |
 | Action executed, post-action tree or image failed | Recover the missing evidence if possible. Preserve the execution fact. A failed burst gives no reason to replay an action. |
