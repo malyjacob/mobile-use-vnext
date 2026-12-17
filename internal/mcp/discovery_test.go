@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/google/jsonschema-go/jsonschema"
 )
@@ -18,9 +19,72 @@ func TestDiscoveryContent(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := fmt.Sprintf("%x", sha256.Sum256(append([]byte(ServerInstructions()), wire...)))
-	const want = "d1b5774dd1e6513ac136e4c29739e1269ef6a05aecda40849d41281f918b23ee"
+	const want = "42e98dc044e122d572b7994d4f048281cf3d1b3d76aa08d5bd617c969b65db6a"
 	if got != want {
 		t.Fatalf("discovery content digest = %s, want %s", got, want)
+	}
+}
+
+// containsDisallowedCJK reports the first Han or CJK/fullwidth punctuation
+// rune found in text, without flagging English typographic punctuation such as
+// en/em dashes, curly quotes, or section signs.
+func containsDisallowedCJK(text string) (rune, bool) {
+	for _, r := range text {
+		if unicode.Is(unicode.Han, r) || (r >= 0x3000 && r <= 0x303F) || (r >= 0xFF00 && r <= 0xFFEF) {
+			return r, true
+		}
+	}
+	return 0, false
+}
+
+// TestDiscoveryCatalogStyleGuards enforces catalog-wide JSON Schema dialect
+// consistency (no array-typed "type", no "const") and English-only discovery
+// prose across instructions, tool descriptions, and schemas.
+func TestDiscoveryCatalogStyleGuards(t *testing.T) {
+	if r, bad := containsDisallowedCJK(ServerInstructions()); bad {
+		t.Fatalf("server instructions contain disallowed CJK/fullwidth rune U+%04X", r)
+	}
+	var walkSchema func(tool string, node any, path string)
+	walkSchema = func(tool string, node any, path string) {
+		switch typed := node.(type) {
+		case map[string]any:
+			for key, child := range typed {
+				if key == "properties" {
+					if props, ok := child.(map[string]any); ok {
+						for propName, propVal := range props {
+							walkSchema(tool, propVal, path+".properties."+propName)
+						}
+					}
+					continue
+				}
+				if key == "type" {
+					if _, isString := child.(string); !isString {
+						t.Errorf("%s schema at %s uses non-string type %#v", tool, path, child)
+					}
+				}
+				if key == "const" {
+					t.Errorf("%s schema at %s uses forbidden const keyword", tool, path)
+				}
+				walkSchema(tool, child, path+"."+key)
+			}
+		case []any:
+			for _, child := range typed {
+				walkSchema(tool, child, path+"[]")
+			}
+		}
+	}
+	for _, tool := range CatalogSnapshot() {
+		if r, bad := containsDisallowedCJK(tool.Description); bad {
+			t.Errorf("%s description contains disallowed CJK/fullwidth rune U+%04X", tool.Name, r)
+		}
+		if r, bad := containsDisallowedCJK(string(tool.Schema)); bad {
+			t.Errorf("%s schema contains disallowed CJK/fullwidth rune U+%04X", tool.Name, r)
+		}
+		var tree any
+		if err := json.Unmarshal(tool.Schema, &tree); err != nil {
+			t.Fatalf("%s schema decode: %v", tool.Name, err)
+		}
+		walkSchema(tool.Name, tree, "$")
 	}
 }
 
@@ -90,15 +154,20 @@ func TestPublishedSchemas(t *testing.T) {
 				act(`{"type":"swipe","from":{"x":0,"y":0},"to":{"x":0,"y":0}}`, "", true, false)
 			case "app":
 				check(`{"kind":"find","query":""}`, true, true)
-				check(`{"kind":"find","query":["微信","WeChat","com.tencent.mm"]}`, true, true)
+				check(`{"kind":"find","query":" "}`, true, true)
+				check(`{"kind":"find","query":["Mail","Email","com.example.mail"]}`, true, true)
+				check(`{"kind":"find","query":["设置","Settings"]}`, true, true)
 				check(`{"kind":"list","reference":"O1","query":["x"]}`, true, false)
 				for _, n := range []int{16, 17} {
 					check(`{"kind":"find","query":[`+strings.Repeat(`"x",`, n-1)+`"x"]}`, n == 16, n == 16)
 				}
 				for _, n := range []int{256, 257} {
+					check(`{"kind":"find","query":"`+strings.Repeat("😀", n)+`"}`, n == 256, n == 256)
 					check(`{"kind":"find","query":["`+strings.Repeat("😀", n)+`"]}`, n == 256, n == 256)
 				}
-				for _, query := range []string{`[]`, `[""]`, `["\t\u3000"]`, `["x",null]`, `[["x"]]`, `[1]`} {
+				// Whitespace-only array items match minLength:1 in Schema and are rejected by DecodeApp.
+				check(`{"kind":"find","query":["\t\u3000"]}`, true, false)
+				for _, query := range []string{`[]`, `[""]`, `["x",null]`, `[["x"]]`, `[1]`, `1`, `true`, `{}`} {
 					check(`{"kind":"find","query":`+query+`}`, false, false)
 				}
 				for _, body := range []string{

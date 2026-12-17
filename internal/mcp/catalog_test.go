@@ -36,10 +36,12 @@ func TestCatalogSnapshotCarriesResultV4Discovery(t *testing.T) {
 		"n<ref>",
 		"!tap", "!text", "!swipe",
 		"base=_72",
-		"tree_change=matched_base", "empty delta matches its named full base",
-		"visual_change", "no significant difference", "minor and major", "unknown", "omitted field",
+		"matched_base", "earlier named full baseline",
+		"visual_change", "no significant difference", "minor and major", "unknown", "omitted",
 		"Playback and animations", "Never repeat an action based only on these signals",
 		"sparse or stable tree",
+		"FIFO (6 items, 45s", "queue_full", "queue_timeout", "phase=queued", "once admitted",
+		"selection_restore=uncertain", "outcome=uncertain", "write-only calls",
 		"recovery entry=... ref=...",
 	} {
 		if !strings.Contains(instructions, required) {

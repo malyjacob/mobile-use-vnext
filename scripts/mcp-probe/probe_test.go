@@ -2032,7 +2032,8 @@ func TestInstructionsCheck(t *testing.T) {
 		"n<ref>",
 		"!tap", "!text", "!swipe",
 		"base=_72",
-		"tree_change=matched_base", "visual_change", "Never repeat an action based only on these signals",
+		"matched_base", "visual_change", "Never repeat an action based only on these signals",
+		"queue_full", "selection_restore=uncertain", "outcome=uncertain",
 		"recovery entry=... ref=...",
 	} {
 		if !strings.Contains(source, required) {

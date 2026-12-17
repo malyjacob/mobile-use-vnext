@@ -201,6 +201,36 @@ def test_strict_input_wait_and_images():
         asyncio.run(check())
 
 
+def test_app_find_array_and_scalar_matching():
+    with fixture() as (_, ask):
+        async def check():
+            scene = Scene("S07", ask)
+            scene.initial()
+            for args, want in [
+                ({"kind": "find", "query": ["其他", "测试应用"]}, "app find total=1"),
+                ({"kind": "find", "query": ["OTHER", "EXAMPLE.BENCH", "OTHER"]}, "app find total=1"),
+                ({"kind": "find", "query": ["其他应用", "com.other"]}, "app find total=0"),
+                ({"kind": "find"}, "app find total=1"),
+                ({"kind": "find", "query": ""}, "app find total=1"),
+                ({"kind": "find", "query": "测试应用"}, "app find total=1"),
+                ({"kind": "find", "query": "EXAMPLE.BENCH"}, "app find total=1"),
+                ({"kind": "find", "query": " "}, "app find total=0"),
+                ({"kind": "find", "query": "应用 org"}, "app find total=0"),
+            ]:
+                res = await scene.call("app", args)
+                assert not res.is_error, (args, res)
+                assert want in res.content[0].text, (args, res.content[0].text)
+            # Defensive direct call with empty list must not match all.
+            direct_empty = scene.app({"kind": "find", "query": []})
+            assert "app find total=0" in direct_empty.content[0].text
+            # Invalid array/null shapes are still rejected by fixture DecodeApp.
+            for bad_query in ([], ["\t\u3000"], None):
+                bad = await scene.call("app", {"kind": "find", "query": bad_query})
+                assert bad.is_error and "invalid_request" in bad.content[0].text, (bad_query, bad)
+            assert not scene.invalid
+        asyncio.run(check())
+
+
 def test_discovery_only_overlay(monkeypatch):
     with fixture() as (catalog, ask):
         from dataclasses import replace

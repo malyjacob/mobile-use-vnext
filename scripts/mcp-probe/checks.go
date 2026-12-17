@@ -425,6 +425,13 @@ func checkSchemas(tools []*sdk.Tool) *checkError {
 		if err := json.Unmarshal(encoded, &schema); err != nil {
 			return failf("input_schema_invalid", field("tool", tool.Name))
 		}
+		var tree any
+		if err := json.Unmarshal(encoded, &tree); err != nil {
+			return failf("input_schema_invalid", field("tool", tool.Name))
+		}
+		if failure := checkSchemaDialect(tool.Name, tree); failure != nil {
+			return failure
+		}
 		if schema.Type != "object" {
 			return failf("input_schema_not_object", field("tool", tool.Name))
 		}
@@ -493,10 +500,6 @@ func checkSchemas(tools []*sdk.Tool) *checkError {
 				return failf("act_retired_press_enter", field("member", "press_enter"))
 			}
 		case "app":
-			var tree any
-			if err := json.Unmarshal(encoded, &tree); err != nil {
-				return failf("input_schema_invalid", field("tool", tool.Name))
-			}
 			if failure := checkAppSchema(schema, tree); failure != nil {
 				return failure
 			}
@@ -509,9 +512,53 @@ func checkSchemas(tools []*sdk.Tool) *checkError {
 	return nil
 }
 
+// checkSchemaDialect enforces the catalog-wide JSON Schema dialect: no
+// array-typed "type" keywords and no "const" keywords. Map keys inside
+// "properties" are property names (such as "type") and are skipped as keywords.
+func checkSchemaDialect(tool string, tree any) *checkError {
+	var walk func(node any) *checkError
+	walk = func(node any) *checkError {
+		switch typed := node.(type) {
+		case map[string]any:
+			for key, child := range typed {
+				if key == "properties" {
+					if props, ok := child.(map[string]any); ok {
+						for _, propVal := range props {
+							if failure := walk(propVal); failure != nil {
+								return failure
+							}
+						}
+					}
+					continue
+				}
+				if key == "type" {
+					if _, isString := child.(string); !isString {
+						return failf("schema_array_type_forbidden", field("tool", tool))
+					}
+				}
+				if key == "const" {
+					return failf("schema_const_forbidden", field("tool", tool))
+				}
+				if failure := walk(child); failure != nil {
+					return failure
+				}
+			}
+		case []any:
+			for _, child := range typed {
+				if failure := walk(child); failure != nil {
+					return failure
+				}
+			}
+		}
+		return nil
+	}
+	return walk(tree)
+}
+
 // checkAppSchema pins the flat app surface: the fixed root member set, kind
-// required, a flat target object, and no conditional JSON-Schema applicators
-// anywhere. Branch admission remains the server-side strict decoder.
+// required, a flat target object, a property-level string|array anyOf on query
+// only, and no other conditional JSON-Schema applicators anywhere. Branch
+// admission remains the server-side strict decoder.
 func checkAppSchema(schema schemaView, tree any) *checkError {
 	wantMembers := []string{
 		"kind", "query", "reference", "scope", "app",
@@ -541,6 +588,9 @@ func checkAppSchema(schema schemaView, tree any) *checkError {
 	if keyword, found := conditionalApplicator(tree); found {
 		return failf("app_schema_conditional", field("keyword", keyword))
 	}
+	if failure := checkAppQuerySchema(schema.Properties["query"]); failure != nil {
+		return failure
+	}
 	target, declared := schema.Properties["target"].(map[string]any)
 	if !declared || target["type"] != "object" {
 		return failf("app_target_not_object")
@@ -556,6 +606,83 @@ func checkAppSchema(schema schemaView, tree any) *checkError {
 	}
 	if additional, ok := target["additionalProperties"].(bool); !ok || additional {
 		return failf("app_target_additional_properties")
+	}
+	return nil
+}
+
+// checkAppQuerySchema verifies that app.properties.query is an exact two-branch
+// property-level anyOf (scalar string or 1..16 non-empty string array, without
+// raw Unicode whitespace patterns) and checks positive and negative instances.
+func checkAppQuerySchema(raw any) *checkError {
+	query, ok := raw.(map[string]any)
+	if !ok {
+		return failf("app_query_schema_invalid")
+	}
+	if _, hasType := query["type"]; hasType {
+		return failf("app_query_schema_invalid")
+	}
+	if _, hasPattern := query["pattern"]; hasPattern {
+		return failf("app_query_schema_invalid")
+	}
+	if len(query) != 2 {
+		return failf("app_query_schema_invalid")
+	}
+	if _, ok := query["description"].(string); !ok {
+		return failf("app_query_schema_invalid")
+	}
+	branches, ok := query["anyOf"].([]any)
+	if !ok || len(branches) != 2 {
+		return failf("app_query_schema_invalid")
+	}
+	scalar, ok := branches[0].(map[string]any)
+	if !ok || len(scalar) != 2 || scalar["type"] != "string" || scalar["maxLength"] != float64(protocol.MaxQueryRunes) {
+		return failf("app_query_schema_invalid")
+	}
+	array, ok := branches[1].(map[string]any)
+	if !ok || len(array) != 4 || array["type"] != "array" ||
+		array["minItems"] != float64(1) || array["maxItems"] != float64(protocol.MaxAppQueryTerms) {
+		return failf("app_query_schema_invalid")
+	}
+	items, ok := array["items"].(map[string]any)
+	if !ok || len(items) != 3 || items["type"] != "string" ||
+		items["minLength"] != float64(1) || items["maxLength"] != float64(protocol.MaxQueryRunes) {
+		return failf("app_query_schema_invalid")
+	}
+
+	makeSlice := func(n int) []any {
+		out := make([]any, n)
+		for i := range out {
+			out[i] = "x"
+		}
+		return out
+	}
+	cases := []struct {
+		name     string
+		instance any
+		want     bool
+	}{
+		{"scalar_empty", "", true},
+		{"scalar_space", " ", true},
+		{"scalar_term", "Mail", true},
+		{"scalar_256_runes", strings.Repeat("😀", protocol.MaxQueryRunes), true},
+		{"scalar_257_runes", strings.Repeat("😀", protocol.MaxQueryRunes+1), false},
+		{"array_terms", []any{"Mail", "Email"}, true},
+		{"array_16_items", makeSlice(protocol.MaxAppQueryTerms), true},
+		{"array_17_items", makeSlice(protocol.MaxAppQueryTerms + 1), false},
+		{"array_256_runes", []any{strings.Repeat("😀", protocol.MaxQueryRunes)}, true},
+		{"array_257_runes", []any{strings.Repeat("😀", protocol.MaxQueryRunes+1)}, false},
+		{"array_empty", []any{}, false},
+		{"array_empty_item", []any{""}, false},
+		{"array_null_item", []any{"x", nil}, false},
+		{"array_int_item", []any{1}, false},
+		{"wrong_int", 1, false},
+		{"wrong_bool", true, false},
+		{"wrong_object", map[string]any{}, false},
+	}
+	for _, tc := range cases {
+		if schemaAccepts(query, tc.instance) != tc.want {
+			return failf("app_query_instance_mismatch", field("case", tc.name))
+		}
 	}
 	return nil
 }
@@ -627,29 +754,50 @@ func sameNumberSet(actual, expected []float64) bool {
 	return true
 }
 
-// conditionalApplicator walks a decoded schema and returns the first
-// branch-describing keyword. It is called with the complete root value so a
-// root-level allOf/if/then/else/not/oneOf/anyOf cannot escape inspection.
+// conditionalApplicator walks a decoded app schema and returns the first
+// branch-describing keyword, exempting only the single property-level "anyOf"
+// key directly on $.properties.query (its branches and all other keys on query
+// are still scanned recursively).
 func conditionalApplicator(value any) (string, bool) {
-	switch typed := value.(type) {
-	case map[string]any:
-		for key, child := range typed {
-			switch key {
-			case "allOf", "if", "then", "else", "not", "oneOf", "anyOf":
-				return key, true
+	var walk func(node any, path string) (string, bool)
+	walk = func(node any, path string) (string, bool) {
+		switch typed := node.(type) {
+		case map[string]any:
+			for key, child := range typed {
+				if key == "properties" {
+					if props, ok := child.(map[string]any); ok {
+						for propName, propVal := range props {
+							if keyword, found := walk(propVal, path+".properties."+propName); found {
+								return keyword, found
+							}
+						}
+					}
+					continue
+				}
+				switch key {
+				case "allOf", "if", "then", "else", "not", "oneOf", "anyOf":
+					if path == "$.properties.query" && key == "anyOf" {
+						if keyword, found := walk(child, path+".anyOf"); found {
+							return keyword, found
+						}
+						continue
+					}
+					return key, true
+				}
+				if keyword, found := walk(child, path+"."+key); found {
+					return keyword, found
+				}
 			}
-			if keyword, found := conditionalApplicator(child); found {
-				return keyword, found
+		case []any:
+			for _, child := range typed {
+				if keyword, found := walk(child, path+"[]"); found {
+					return keyword, found
+				}
 			}
 		}
-	case []any:
-		for _, child := range typed {
-			if keyword, found := conditionalApplicator(child); found {
-				return keyword, found
-			}
-		}
+		return "", false
 	}
-	return "", false
+	return walk(value, "$")
 }
 
 // statusCheck calls status with an empty object.

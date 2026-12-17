@@ -78,8 +78,8 @@ adb forward tcp:18883 tcp:18882
 
 MCP 服务在 `server/discover` 与兼容 `initialize` 响应中发布同一份英文 Server Instructions。将其与 `tools/list` 返回的 14 个工具描述和输入 Schema 一起提供给 Agent，即可获得会话、等待、按需取图、用户协作、窗口保护与恢复指引。
 
-- 宿主应保留嵌套 Schema。按 `act` 的 `properties.operation.anyOf` 读取各动作分支及单值类型枚举。`image` 与 `watch` 位于动作请求根部。`app` 保留九个根属性，按工具描述选择对应签名。细节见 [MCP 工具契约](mcp.md)。
-- 部分宿主转换工具参数时会忽略 `not`、`if`/`then`、`minItems`、`maxItems` 或 `uniqueItems` 等约束。保留字段说明，并检查模型实际收到的动作分支和参数。服务端仍严格校验请求。
+- 宿主应保留嵌套 Schema。按 `act` 的 `properties.operation.anyOf` 读取各动作分支及单值类型枚举。`image` 与 `watch` 位于动作请求根部。`app` 保留九个扁平根属性与扁平 `target`，仅 `properties.query` 使用属性级 `anyOf`（标量字符串或字符串数组），按工具描述选择对应签名。细节见 [MCP 工具契约](mcp.md)。
+- 部分宿主转换工具参数时会忽略 `not`、`if`/`then`、`minItems`、`maxItems` 或 `uniqueItems` 等约束（全目录统一采用单标量 `type` 与 `enum`，不使用数组型 `type` 或 `const`）。保留字段说明，并检查模型实际收到的动作分支和参数。服务端仍严格校验请求。
 - 支持 Agent Skill 的宿主可将 [英文操作手册](../skills/mobile-use/SKILL.md) 安装为 `mobile-use`，用于跨工具情境示例。刷新工具目录时需单独更新本地 Skill 副本。加载策略由宿主决定。对照方法见 [E2E 基准评测](benchmark.md)。
 
 处理文本观察时，客户端需保留仍可能被引用的历史 full 树，按 `delta.base` 独立重建当前树（不可叠加到上一份 delta 上）。
@@ -89,7 +89,7 @@ MCP 服务在 `server/discover` 与兼容 `initialize` 响应中发布同一份�
 
 - **`act` schema 要点**：
   - `scroll` 分支包含 `container`/`direction`/`amount`（闭合四档 `step`/`half`/`page`/`full`，省略为 `page`，不接受 `duration_ms`，注入时长由服务端按档位固定）；`swipe` 分支包含可选 `duration_ms`。
-  - `text` 分支包含 `auto_submit`（默认 `false`）与 `submit_ref`（仅在 `auto_submit=true` 时允许，Schema 通过 `if`/`then` 声明该条件且服务端认领前严格拒绝在 `auto_submit` 省略或 `false` 时携带；`auto_submit=true` 时省略按 `"enter_key"`，或指定满足 `^n[1-9][0-9]*$` 且 ≤64 字符的公开节点编号）。
+  - `text` 分支包含 `auto_submit`（默认 `false`）与 `submit_ref`（仅在 `auto_submit=true` 时允许，Schema 通过 `if`/`then` 与 `enum: [true]` 声明该条件且服务端认领前严格拒绝在 `auto_submit` 省略或 `false` 时携带；`auto_submit=true` 时省略按 `"enter_key"`，或指定满足 `^n[1-9][0-9]*$` 且 ≤64 字符的公开节点编号）。
   - `double_tap` 只接受 `target:{x,y}`；`pinch` 接受 `target:{x,y}`、`direction`（`expand`/`contract`）与可选 `amount`（`small`/`normal`，默认 `normal`）。坐标按 `O.screen` 像素解释；两分支在 `operation.anyOf` 中均为封闭对象（`additionalProperties=false`），Schema 层即排除 `ref` 目标、`double_tap` 的 `direction`/`amount` 以及 `bubble`、`duration_ms` 等其他分支成员，并由服务端运行期严格解码双重拒绝。
 [显式 ref 的直接执行](interface.md#显式-ref-的直接执行)优先在自带动作的原对象内重选。直接 tap 排除交互遮挡并允许已知被动文字重叠。直接 scroll 对布局推断的方向冲突结合类名和条带形态判断，三条基础线失败后可补至多八条线，比例行程不足时在可用跨度内按原档最小行程执行。坐标与委托不使用该扩展。
 

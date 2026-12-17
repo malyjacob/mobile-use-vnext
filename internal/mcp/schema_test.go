@@ -39,6 +39,8 @@ func TestServerInstructionsAreCallerOriented(t *testing.T) {
 		"app(handoff, restore_foreground=true)", "proactively send one concise notify", "following the conversation",
 		"owned window", "end_refused_borrowed", "allow_borrowed=true", "auto_submit=false", "auto_submit=true",
 		"Never bypass them", "not_executed", "uncertain", "partial", "device_busy", "blocking_operation_id",
+		"FIFO (6 items, 45s", "queue_full", "queue_timeout", "phase=queued", "once admitted",
+		"matched_base", "selection_restore=uncertain", "outcome=uncertain",
 		"Keep full=false by default", "base=_72 is display shorthand only", "independently", "observe(full=true)",
 		"l,t,r,b", "center x,y", "@ matches", "unknown geometry", "status(P)",
 	} {
@@ -227,9 +229,9 @@ func TestToolDescriptionsExcludeTreeGuide(t *testing.T) {
 func TestToolDescriptionsAreCallerOriented(t *testing.T) {
 	required := map[string][]string{
 		"start":   {"can_start=false", "fg=none", "primary", "Before end"},
-		"status":  {"can_start", "observation_state", "input_state", "uncertain", "preserves O"},
+		"status":  {"can_start", "observation_state", "input_state", "phase=queued", "uncertain", "preserves O"},
 		"observe": {"inspect", "snap", "image=true", "wait_ms", "named full base"},
-		"snap":    {"one current screenshot", "visual_change=unchanged", "fine details", "leaves O unchanged", "image=true"},
+		"snap":    {"one screenshot", "once admitted", "FIFO", "queue_full", "queue_timeout", "visual_change=unchanged", "fine details", "leaves O unchanged", "image=true"},
 		"wait_for": {
 			"query OR absent_query", "(query OR absent_query) AND stable", "three consecutive",
 			"first sample", "timeout", "matched", "sparse or stable tree",
@@ -238,7 +240,9 @@ func TestToolDescriptionsAreCallerOriented(t *testing.T) {
 		"act": {
 			"ready O", "image=true", "watch={fps,frames}",
 			"tree_change", "visual_change", "Neither proves success or failure",
-			"omit watch", "auto_submit=false", "auto_submit=true", "text_input.write", "text_input.selection_restore=uncertain",
+			"omit watch", "no_safe_point", "no_safe_trajectory", "blocking_refs",
+			"auto_submit=false", "auto_submit=true", "successful automatic submission",
+			"text_input.write", "text_input.selection_restore=uncertain", "outcome=uncertain",
 			"target_changed", "pre-claim", "without repeating",
 			"act_watch",
 		},
@@ -246,15 +250,15 @@ func TestToolDescriptionsAreCallerOriented(t *testing.T) {
 		"keepalive": {"duration_minutes", "shorten", "input window"},
 		"end":       {"owned", "editable", "end_refused_borrowed", "retry_parameter", "allow_borrowed=true", "revokes control"},
 		"app": {
-			"find(query?)", "list(reference, scope?, app?)", "open(reference, target.app)",
+			"find(query?)", "Mail", "truncated=true", "FIFO", "queue_full", "list(reference, scope?, app?)", "open(reference, target.app)",
 			"claim(reference, target)", "handoff(reference, target, restore_foreground?)", "close(reference, target, allow_borrowed?)",
 			"kill(reference, target, allow_stop_playback?)", "owned windows", "borrowed",
 			"best effort", "notify",
 		},
 		"notify":   {"one-way", "following chat", "Proactively alert once", "saved=true", "Do not resend"},
 		"shell":    {"am start", "act", "virtual display", "timeout_s", "shell_pending", "observe"},
-		"diagnose": {"coverage=record_unavailable", "status", "app handoff"},
-		"watch":    {"skip watch", "offsets", "dropped frames", "leaves O unchanged"},
+		"diagnose": {"schedule", "8 recent", "coverage=record_unavailable", "status", "app handoff"},
+		"watch":    {"once admitted", "FIFO", "queue_full", "queue_timeout", "skip watch", "offsets", "dropped frames", "leaves O unchanged"},
 	}
 	if len(required) != len(toolCatalog) {
 		t.Fatalf("description expectations cover %d tools, want %d", len(required), len(toolCatalog))
@@ -271,6 +275,7 @@ func TestToolDescriptionsAreCallerOriented(t *testing.T) {
 			for _, forbidden := range []string{
 				"hint=snap", "hint=wait_for", "allow_ancestor_fallback", "server instructions", "账本", "base=_72", "两格缩进",
 				"3×3", "3x3", "50%/25%/75%", "ImageContent", "422", "leaf task", "result v4", "app_items v1", "app_tasks v1",
+				"Android node identity", "exact read",
 			} {
 				requireTestNotContains(t, definition.description, forbidden)
 			}

@@ -12,7 +12,10 @@ import (
 	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
 )
 
-const skillMaxBytes = 16384
+const (
+	skillMaxBytes    = 16384
+	skillTargetBytes = 15000
+)
 
 // TestMobileUseSkillSync guards skills/mobile-use/SKILL.md against catalog
 // drift, missing playbooks, retired contract terms, and unbounded bloat.
@@ -25,6 +28,12 @@ func TestMobileUseSkillSync(t *testing.T) {
 	content := strings.ReplaceAll(string(raw), "\r\n", "\n")
 	if len(raw) > skillMaxBytes {
 		t.Fatalf("skill size = %d bytes, want <= %d", len(raw), skillMaxBytes)
+	}
+	if len(content) > skillTargetBytes {
+		t.Fatalf("skill LF size = %d bytes, want <= %d", len(content), skillTargetBytes)
+	}
+	if r, bad := containsDisallowedCJK(content); bad {
+		t.Fatalf("SKILL.md contains disallowed CJK/fullwidth rune U+%04X", r)
 	}
 
 	// Verify standard Skill YAML frontmatter.
@@ -54,11 +63,13 @@ func TestMobileUseSkillSync(t *testing.T) {
 	for _, required := range []string{
 		"fg=none", "image=true", "auto_submit=false", "auto_submit=true", "restore_foreground=true",
 		"end_refused_borrowed", "target.app", "keepalive", "any risk to unsaved work",
-		"Skip `watch`", "Use standalone `watch`", "following chat", "proactively send one",
+		"Skip `watch`", "use standalone `watch`", "following chat", "proactively send one",
 		"independently", "two queries joined by OR",
-		"tree_change", "matched_base", "visual_change", "minor", "major", "unknown",
-		"omitted field gives no comparison", "Never repeat an action based only on these signals",
-		"sparse or stable tree", "selection_restore",
+		"array of OR terms", "bounded FIFO", "no_safe_point", "no_safe_trajectory", "blocking_refs",
+		"tree_change", "matched_base", "visual_change", "major",
+		"Never repeat an action based only on these signals",
+		"sparse or stable tree", "selection_restore", "`outcome` is `uncertain`",
+		"successful automatic submission", "`schedule`",
 	} {
 		requireTestContains(t, content, required)
 	}
@@ -69,7 +80,7 @@ func TestMobileUseSkillSync(t *testing.T) {
 	if _, err := protocol.DecodeAct([]byte(examples[0][1])); err != nil {
 		t.Fatal("invalid act example")
 	}
-	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(content))); got != "71586e17a312ae26e797a4daa18e2cc71ef3d1e7be52f1aa5d17e570317cf18b" {
+	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(content))); got != "f400180d6ebc2bc375ec8534c83fe3d634891902fc6ec4e1101c59b6be36dc4b" {
 		t.Errorf("skill digest %s", got)
 	}
 
@@ -90,6 +101,8 @@ func TestMobileUseSkillSync(t *testing.T) {
 		"deepest hit",
 		"observation.screen.display_id",
 		"imagecontent",
+		"android node identity",
+		"exact read",
 	} {
 		if strings.Contains(lower, forbidden) {
 			t.Errorf("SKILL.md contains retired or internal term %q", forbidden)

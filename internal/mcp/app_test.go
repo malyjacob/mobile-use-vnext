@@ -18,9 +18,9 @@ import (
 // ---------------------------------------------------------------- schema
 
 // testAppSchemaShape pins the published app schema to the flat contract: one
-// root object, exactly the nine catalogued members, kind required, and no
-// conditional applicators at any depth. Branch admission is the strict
-// server-side DecodeApp matrix, not a duplicated JSON-Schema matrix.
+// root object, exactly the nine catalogued members, kind required, a property-
+// level string|array anyOf on query only, and no other conditional applicators
+// at any depth. Branch admission stays in the strict server-side DecodeApp.
 func testAppSchemaShape(t *testing.T, raw json.RawMessage) {
 	t.Helper()
 	var schema struct {
@@ -57,6 +57,7 @@ func testAppSchemaShape(t *testing.T, raw json.RawMessage) {
 		t.Fatalf("app additionalProperties = %v, want false", schema.AdditionalProperties)
 	}
 	requireNoConditionalApplicators(t, raw)
+	testAppQuerySchema(t, schema.Properties["query"])
 	var kind struct {
 		Enum []string `json:"enum"`
 	}
@@ -118,9 +119,46 @@ func testAppSchemaShape(t *testing.T, raw json.RawMessage) {
 	}
 }
 
-// requireNoConditionalApplicators walks the whole schema and rejects every
-// applicator that would encode branch admission as JSON Schema. The server-side
-// strict decoder stays the only kind-matrix authority.
+// testAppQuerySchema pins app.properties.query to the two-branch property-level
+// anyOf (scalar string or 1..16 non-empty string array, without raw Unicode
+// whitespace regex patterns).
+func testAppQuerySchema(t *testing.T, raw json.RawMessage) {
+	t.Helper()
+	var query map[string]any
+	if err := json.Unmarshal(raw, &query); err != nil {
+		t.Fatalf("decode app.query schema: %v", err)
+	}
+	if len(query) != 2 {
+		t.Fatalf("app.query keys = %v, want only [anyOf description]", query)
+	}
+	if _, ok := query["description"].(string); !ok {
+		t.Fatalf("app.query description = %#v, want string", query["description"])
+	}
+	branches, ok := query["anyOf"].([]any)
+	if !ok || len(branches) != 2 {
+		t.Fatalf("app.query.anyOf = %#v, want 2 branches", query["anyOf"])
+	}
+	scalar, ok := branches[0].(map[string]any)
+	if !ok || len(scalar) != 2 || scalar["type"] != "string" || scalar["maxLength"] != float64(protocol.MaxQueryRunes) {
+		t.Fatalf("app.query scalar branch = %#v, want {type:string,maxLength:%d}", branches[0], protocol.MaxQueryRunes)
+	}
+	array, ok := branches[1].(map[string]any)
+	if !ok || len(array) != 4 || array["type"] != "array" ||
+		array["minItems"] != float64(1) || array["maxItems"] != float64(protocol.MaxAppQueryTerms) {
+		t.Fatalf("app.query array branch = %#v, want {type:array,minItems:1,maxItems:%d,items:...}", branches[1], protocol.MaxAppQueryTerms)
+	}
+	items, ok := array["items"].(map[string]any)
+	if !ok || len(items) != 3 || items["type"] != "string" ||
+		items["minLength"] != float64(1) || items["maxLength"] != float64(protocol.MaxQueryRunes) {
+		t.Fatalf("app.query array items = %#v, want {type:string,minLength:1,maxLength:%d} without pattern", array["items"], protocol.MaxQueryRunes)
+	}
+}
+
+// requireNoConditionalApplicators walks the whole app schema and rejects every
+// applicator except the single property-level anyOf key directly on
+// $.properties.query. The server-side strict decoder stays the only kind-matrix
+// authority, and neither query itself nor query.anyOf[*] may carry any other
+// conditional applicator.
 func requireNoConditionalApplicators(t *testing.T, raw json.RawMessage) {
 	t.Helper()
 	var value any
@@ -132,8 +170,20 @@ func requireNoConditionalApplicators(t *testing.T, raw json.RawMessage) {
 		switch typed := node.(type) {
 		case map[string]any:
 			for key, child := range typed {
+				if key == "properties" {
+					if props, ok := child.(map[string]any); ok {
+						for propName, propValue := range props {
+							walk(propValue, path+".properties."+propName)
+						}
+					}
+					continue
+				}
 				switch key {
 				case "allOf", "if", "then", "else", "not", "oneOf", "anyOf":
+					if path == "$.properties.query" && key == "anyOf" {
+						walk(child, path+".anyOf")
+						continue
+					}
 					t.Fatalf("app schema publishes %q at %s", key, path)
 				}
 				walk(child, path+"."+key)

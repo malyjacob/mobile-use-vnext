@@ -52,7 +52,7 @@ These can have different answers. Verify important outcomes using relevant evide
 Call start({}) to open a 30-minute session, or continue an existing active session. Use status({}) when session state is unclear. Do not call start when can_start=false.
 
 Check the session mode:
-- virtual: You operate a separate display. A fresh blank/black screen (fg=none) is normal. Use app(find) and app(open) to launch an app, or app(list, scope="primary") and app(claim) to borrow an existing task from the user's primary display.
+- virtual: You operate a separate display. A fresh blank/black screen (fg=none) is normal. Use app(find) (one term or an array of OR terms) and app(open) to launch an app, or app(list, scope="primary") and app(claim) to borrow an existing task from the user's primary display.
 - primary: You operate the user's primary display directly. The user may also interact with it. App management is limited to find, list, and open.
 
 Track task IDs and ownership from app results. A successful claim makes the task borrowed, even if you originally opened it and handed it to the user. An open can also return borrowed. Preserve borrowed work by default. An owned virtual task can also hold work the user needs. Session cleanup can remove it.
@@ -105,6 +105,8 @@ Choose according to what you need to accomplish:
 - Run authorized system-level diagnostics or file operations: shell.
 
 Reserve shell for tasks that genuinely require it. Use app for application management and act for UI input. Never bypass them with am start, monkey, am force-stop, pm list, or input commands. Shell commands are not automatically scoped to the virtual display.
+
+Only one ordinary device work runs at a time. app(find) (on cache miss), app(list), snap, and watch wait in a bounded FIFO (6 items, 45s each) behind active work; other device calls return device_busy immediately.
 
 Before making another observation call, check the result you already have:
 - start, act, mutating app operations, and wait_for normally provide a fresh observation.
@@ -163,8 +165,8 @@ If you already expect to need visual evidence:
 - observe(image=true): obtain a fresh UI tree and screenshot together.
 
 If the need becomes apparent afterward:
-- snap(reference): capture the current screen without replacing O.
-- watch(reference,...): capture a sequence starting now without replacing O. It cannot recover earlier frames.
+- snap(reference): capture the screen once admitted without replacing O.
+- watch(reference,...): capture a sequence once admitted without replacing O. Earlier frames cannot be recovered.
 
 Keep image=false by default. Do not attach images to every action or use bursts for ordinary static checks. If the existing evidence is sufficient, continue without another capture.
 
@@ -229,8 +231,8 @@ Reading tree updates:
 - Keep full=false by default. Request observe(full=true) when the required baseline is missing from your context.
 
 Read changes after act:
-- tree_change describes accessibility content. unchanged means both trees match the input observation. detail_only means only the compact tree matches. tree_change=matched_base means an empty delta matches its named full base. The screen may still look different.
-- visual_change compares two samples around the action. unchanged means no significant difference was detected. minor and major describe how much of the screen changed. unknown means the samples could not be compared reliably. An omitted field gives no comparison.
+- tree_change describes accessibility content: unchanged (both trees match input O), detail_only (only compact tree matches), matched_base (screen returned to an earlier named full baseline, not unchanged from the last O). The screen may still look different.
+- visual_change compares samples around eligible low-tree-change actions (omitted for normal tree changes, write-only text, matched_base, or displays with no rendered frame): unchanged (no significant difference), minor and major (extent of change), unknown (unreliable comparison), or omitted (no comparison).
 - Scroll effect=observed or effect=not_observed describes detected content movement. A missing effect means the tree could not determine it.
 
 Playback and animations can change the screen independently. Neither change signal proves success or failure. Never repeat an action based only on these signals. Use snap if your next decision needs visual detail you lack. If expected content is missing or loading, use wait_for with a meaningful readiness condition. A sparse or stable tree alone cannot establish readiness.
@@ -245,7 +247,7 @@ Read execution outcome, observation status, and task progress separately.
 - uncertain: Execution could not be confirmed. Check the operation and current UI before deciding whether another action is safe.
 - partial: A compound operation completed only in part. Check which stages succeeded and continue from there.
 
-For act(text), inspect text_input.write and text_input.submit when available. selection_restore=uncertain means the cursor may have moved and submission was blocked, even if writing succeeded. If writing succeeded, verify the field. Complete a missing submission only if the user requested it and you know it did not occur. Do not blindly rewrite or resubmit.
+For act(text), confirmation holds at verification time only (the app may still alter text afterward). Inspect text_input.write and text_input.submit when present. text_input.selection_restore=uncertain (even on write-only calls) sets overall outcome=uncertain (not partial or executed), blocks automatic submission, and means the cursor may have moved; preserve any confirmed write and check the field and cursor before continuing. Complete a missing submission only if requested and known not to have occurred. Do not blindly rewrite or resubmit.
 
 Follow recovery entry=... ref=... using the supplied reference. If the reference is a placeholder O or P, substitute an appropriate current observation or active-session operation reference.
 
@@ -253,7 +255,7 @@ Common recovery choices:
 - A new usable O is returned: examine it before requesting another observation.
 - The previous O was consumed or expired: obtain a fresh observation before further input.
 - An operation is uncertain: usually check status(P), or follow an explicit recovery entry=observe.
-- device_busy: check blocking_operation_id when available and allow the current work to finish.
+- device_busy: check error.details.reason (queue_full or queue_timeout for queued reads) and blocking_operation_id when present, and let current work finish. Queued reads report operation_state=running and phase=queued in status(P).
 - Repeated unexplained failures: use diagnose and reconsider your approach.
 - The session ended or control was revoked: stop using its references for further device work.
 
@@ -304,7 +306,7 @@ If creation succeeded but the first tree failed, check session state and follow 
 
 - {} checks can_start and any blocking_code. Check session state before reusing a returned session, which may already have ended.
 - {"reference":"O1"} checks observation_state and input_state. Only a current ready O with effective input authorizes an action.
-- {"reference":"P1"} checks operation progress, outcome, recovery, or cleanup. A finished operation may still have an uncertain outcome. An unknown P does not prove the action was never dispatched.
+- {"reference":"P1"} checks operation progress, outcome, recovery, or cleanup. Queued read-only calls report operation_state=running and phase=queued. A finished operation may still have an uncertain outcome. An unknown P does not prove the action was never dispatched.
 
 This read preserves O. Only an explicit reference to the active session renews its lease. For a current tree or image use observe or snap. For recurring errors use diagnose.`,
 		schema: json.RawMessage(`{
@@ -366,11 +368,11 @@ Set image=true when you need both the new tree and its appearance. wait_ms delay
 	},
 	{
 		name: "snap",
-		description: `Capture one current screenshot for a visual question the tree leaves open, such as a color or icon. Even visual_change=unchanged can miss fine details. Skip the capture if you already have the evidence you need. A retained O or P from the active session selects the display. Even with an older reference, the image shows the screen now.
+		description: `Capture one screenshot for a visual question the tree leaves open, such as a color or icon. Even visual_change=unchanged can miss fine details. Skip the capture if you already have the evidence you need. A retained O or P from the active session selects the display. Even with an older reference, the image shows the screen once admitted to the work slot.
 
 If you already plan to call act, wait_for, or observe and need the resulting appearance, set image=true on that call. Use watch only when the sequence or a fleeting event matters.
 
-This read renews the lease on admission and leaves O unchanged. Map scaled JPEG coordinates to the reported screen dimensions before acting. If the UI has changed, refresh the tree. Replay and status(P) omit the image.`,
+If device work is active, snap waits in the read-only FIFO (6 items, 45s; queue_full/queue_timeout returns device_busy). Renews the lease on admission (not while queued) and leaves O unchanged. Map scaled JPEG coordinates to the reported screen dimensions before acting. If the UI has changed, refresh the tree. Replay and status(P) omit the image.`,
 		schema: json.RawMessage(`{
   "type": "object",
   "properties": {
@@ -379,7 +381,7 @@ This read renews the lease on admission and leaves O unchanged. Map scaled JPEG 
       "minLength": 1,
       "maxLength": 64,
       "pattern": "^[OP]",
-      "description": "Full O or P of the active session. Captures the screen now, even with an older reference. Leaves the ready O unchanged."
+      "description": "Full O or P of the active session. Captures the screen once admitted, even with an older reference. Leaves the ready O unchanged."
     }
   },
   "required": [
@@ -478,15 +480,15 @@ For a visual detail expected in the post-action state, add image=true alongside 
 Choose top-level watch={fps,frames} only when you need the timing, order or a fleeting detail from the start. Sampling begins at action confirmation before the final tree. Omit image=true when using watch. Match numbered frames to the requested moments using their offsets. Later snap or watch calls capture only what happens from then on.
 
 Prefer node refs where supported. In compact trees button, input, and scroll imply tap, text, and swipe respectively. A ! prefix marks a missing capability on that node.
-- tap and long_press can resolve a passive label to a related interactive target with the default bubble behavior.
-- text focuses the field and replaces its contents without submitting by default (auto_submit=false). Pass auto_submit=true to submit after an independent full-text check (omit submit_ref for one ENTER, or pass submit_ref to tap a button with no fallback to ENTER; submit_ref requires auto_submit=true). Do not send a second ENTER after auto_submit=true. For work the user will edit, preserve the window before end.
+- tap and long_press can resolve a passive label to a related interactive target with the default bubble behavior. On no_safe_point, no_safe_trajectory, or blocking_refs (even a scroll container or non-button), clear the overlay, scroll into view, or inspect rather than blindly tapping coordinates through the blocker.
+- text focuses the field and replaces its contents without submitting by default (auto_submit=false). Pass auto_submit=true to submit after an independent full-text check (omit submit_ref for one ENTER, or pass submit_ref to tap a button with no fallback to ENTER; submit_ref requires auto_submit=true). Do not submit again after a successful automatic submission. For work the user will edit, preserve the window before end.
 - Use scroll to reveal content ("down" reveals lower content). Use swipe for an exact finger path or duration. A missing scroll effect means movement is unknown.
 - Use key for navigation, editing, and shortcuts. HOME, APP_SWITCH, and META shortcuts require primary mode.
 - Use double_tap at one screen position or pinch for two-finger expansion or contraction. Use screen pixels from O.
 
 Check execution separately from the tree, image, and act_watch status. If only capture failed, recover the evidence without repeating the action.
 - A pre-claim rejection leaves O usable. Verify any suggested target against the user's goal. Use inspect for ambiguity. After target_changed, reassess using the returned O or obtain a fresh one.
-- An exact read can confirm writing immediately. Confirmation holds at that instant only. If evidence is insufficient, verification may move the cursor once and try to restore it. text_input.selection_restore=uncertain means restoration is unconfirmed and submission is blocked. This snapshot also appears for write-only calls in that case. Check the field and cursor before continuing.
+- Text confirmation holds at verification time only (the app may alter text later); verification may briefly move and restore the cursor. text_input.selection_restore=uncertain (even on write-only calls) sets overall outcome=uncertain (not partial), blocks automatic submission, and preserves any confirmed write; check the field and cursor before continuing.
 - For partial or uncertain text input, check text_input.write and text_input.submit plus the current field or receipt. Complete a missing submission only when requested and known not to have occurred.
 - For uncertain effects follow recovery and check status(P) or current UI evidence before retrying. For protected input or a personal check, involve the user via app handoff in virtual mode or directly in primary mode.`,
 		schema: json.RawMessage(`{
@@ -668,7 +670,7 @@ Check execution separately from the tree, image, and act_watch status. If only c
             },
             "target": {
               "type": "object",
-              "description": "Editable field by {ref} or {x,y}. No separate focus tap needed. Involve the user for protected input.",
+              "description": "Prefer {ref} for a known editable field; otherwise use {x,y}. No separate focus tap needed. Involve the user for protected input.",
               "anyOf": [
                 {
                   "type": "object",
@@ -743,7 +745,9 @@ Check execution separately from the tree, image, and act_watch status. If only c
             ],
             "properties": {
               "auto_submit": {
-                "const": true
+                "enum": [
+                  true
+                ]
               }
             }
           }
@@ -969,7 +973,7 @@ Check execution separately from the tree, image, and act_watch status. If only c
                 "8",
                 "9"
               ],
-              "description": "Key name. HOME and APP_SWITCH require primary mode and reject modifiers. Avoid an extra ENTER after act(text) with auto_submit=true."
+              "description": "Key name. HOME and APP_SWITCH require primary mode and reject modifiers. Avoid an extra ENTER after a successful automatic text submission."
             },
             "modifiers": {
               "type": "array",
@@ -1266,8 +1270,8 @@ Acceptance revokes control immediately. Already dispatched actions may still tak
 		name: "app",
 		description: `Use app for application discovery, switching, and task management. Send one JSON object with kind and the relevant fields. In the signatures below, ? marks an optional field. Primary mode supports only find, list, and open.
 
-Lookups leave O unchanged.
-- find(query?) searches app names and packages. For multiple terms, use {"kind":"find","query":["微信","WeChat","com.tencent.mm"]}. Any term can match. Array results include each package once in inventory order. Requires no session and does not renew a lease.
+Lookups leave O unchanged. A cache-miss find or list waits in the read-only FIFO (6 items, 45s; queue_full/queue_timeout returns device_busy) if device work is active.
+- find(query?) searches app names and packages. For multiple terms, use {"kind":"find","query":["Mail","Email","com.example.mail"]}. Any term can match. Array results include each package once in inventory order. If truncated=true, only a prefix was returned, so an omitted app may still be installed. Requires no session and does not renew a lease.
 - list(reference, scope?, app?) shows live tasks and ownership. Use a ready O or active-session P. Admission renews the lease. scope="session" is the default. Use "primary" to locate a task to borrow. Top-level app filters this list only.
 
 Changes require a ready O as reference and consume it once claimed. Expect a fresh tree of the session display without an image. If capture fails, check execution before retrying.
@@ -1297,16 +1301,22 @@ For assistance, explain the next step in chat if the user is present. If they ma
       "description": "find searches installed apps. list shows live tasks. open launches or reuses a package. In virtual mode claim borrows, handoff returns, close removes tasks, and kill stops a package. Supply only the selected kind’s fields."
     },
     "query": {
-      "type": ["string", "array"],
-      "maxLength": 256,
-      "minItems": 1,
-      "maxItems": 16,
-      "items": {
-        "type": "string",
-        "minLength": 1,
-        "maxLength": 256,
-        "pattern": "[^\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]"
-      },
+      "anyOf": [
+        {
+          "type": "string",
+          "maxLength": 256
+        },
+        {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          }
+        }
+      ],
       "description": "find only. Case-insensitive literal substring of the app name or package, or 1–16 nonblank substrings (OR). Spaces are preserved. Omit or use an empty string to list available apps. The app request must fit in 8 KiB."
     },
     "reference": {
@@ -1445,9 +1455,9 @@ This call neither consumes nor publishes O. If the screen may have changed, use 
 	},
 	{
 		name: "diagnose",
-		description: `Investigate recurring errors or session failures when status alone is insufficient. Use {} for a summary, timeline, and available error counts for the current session or recent activity when idle. Pass an O or P to focus on one record. Only an explicit reference to the active session renews the lease.
+		description: `Investigate recurring errors, queueing, or session failures when status alone is insufficient. Use {} for summary, timeline, error counts for the current session (or recent activity when idle), and schedule (up to 8 recent scheduled operations). Pass an O or P to focus on one record (with schedule for P). Only an explicit reference to the active session renews the lease.
 
-Check coverage and truncated. This bounded report excludes UI trees, raw logs, inputs, commands, and output. On coverage=record_unavailable try status. Missing records leave the outcome unresolved.
+Check coverage and truncated (schedule trims first under the size limit). This bounded report excludes UI trees, raw logs, inputs, commands, and output. On coverage=record_unavailable try status. Missing records leave the outcome unresolved.
 
 Use the findings to change the next attempt. If direct user interaction can resolve the blocker, ask for help and consider app handoff in virtual mode.`,
 		schema: json.RawMessage(`{
@@ -1468,13 +1478,13 @@ Use the findings to change the next attempt. If direct user interaction can reso
 	},
 	{
 		name: "watch",
-		description: `Capture a short sequence starting now when motion, timing, order or a fleeting detail matters. An active-session O or P selects the session. Earlier frames cannot be recovered. To catch the start of an action-triggered event, attach watch alongside operation in act.
+		description: `Capture a short sequence once admitted to the work slot when motion, timing, order or a fleeting detail matters. An active-session O or P selects the session. Earlier frames cannot be recovered. To catch the start of an action-triggered event, attach watch alongside operation in act.
 
 For the final appearance alone, skip watch even if the screen animates. Use snap if the result is ready or wait_for with image=true if a completion signal is still pending.
 
 Choose fps and frames for the event. The planned span is (frames - 1) / fps seconds. Higher fps gives finer timing but covers less time for the same frame count. Use offsets and frame numbers to identify what happened at the requested times. Allow for dropped frames and multiple samples of one event. A later capture cannot fill an earlier gap. Once covered, report the requested result in the user's format and skip extra captures.
 
-This read renews the lease on admission and leaves O unchanged. It captures no tree. Replay and status(P) omit the image.`,
+If device work is active, watch waits in the read-only FIFO (6 items, 45s; queue_full/queue_timeout returns device_busy) and begins sampling only on admission. Renews the lease on admission (not while queued) and leaves O unchanged. It captures no tree. Replay and status(P) omit the image.`,
 		schema: json.RawMessage(`{
   "type": "object",
   "properties": {
@@ -1483,7 +1493,7 @@ This read renews the lease on admission and leaves O unchanged. It captures no t
       "minLength": 1,
       "maxLength": 64,
       "pattern": "^[OP]",
-      "description": "Full O or P of the active session. Sampling starts now. For the start of an action-triggered event, attach watch to act."
+      "description": "Full O or P of the active session. Sampling starts once admitted to the work slot. For the start of an action-triggered event, attach watch to act."
     },
     "fps": {
       "type": "number",

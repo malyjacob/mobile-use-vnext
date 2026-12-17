@@ -44,7 +44,7 @@ flowchart LR
   - `scroll`：`container`（`ref` 或坐标 `{x,y}`）+ `direction`（`up`/`down`/`left`/`right`）+ 可选 `amount`（闭合四档 `step`/`half`/`page`/`full`，可用跨度 15%/30%/60%/85%，注入时长固定 500/450/400/300ms，最小行程 32/48/48/48px，省略为 `page`；不接受 `duration_ms`）；
   - `swipe`：`from`/`to` + 可选 `duration_ms`（50–2000，默认 300）；
   - `tap`/`long_press`：ref 目标支持 presence-aware `bubble`（默认 `true`，坐标目标禁止携带）；
-  - `text`：支持 presence-aware `auto_submit`（默认 `false`）与 `submit_ref`（仅在 `auto_submit=true` 时允许，Schema 通过 `if`/`then` 声明该条件，服务端在认领前严格拒绝省略或 `auto_submit=false` 时携带 `submit_ref`；`auto_submit=true` 时省略按 `"enter_key"` 或指定 `^n[1-9][0-9]*$` ≤64 字符；已废除 `press_enter`）；
+  - `text`：支持 presence-aware `auto_submit`（默认 `false`）与 `submit_ref`（仅在 `auto_submit=true` 时允许，Schema 通过 `if`/`then` 与 `enum: [true]` 声明该条件，服务端在认领前严格拒绝省略或 `auto_submit=false` 时携带 `submit_ref`；`auto_submit=true` 时省略按 `"enter_key"` 或指定 `^n[1-9][0-9]*$` ≤64 字符；已废除 `press_enter`）；
   - `key`：`key` 为 59 键固定枚举（导航/编辑/光标/剪贴板/`A`–`Z`/`0`–`9`），可选 `modifiers` 数组（`CTRL`/`ALT`/`SHIFT`/`META`，1–4 项、无重复、无 Schema 默认值）；`HOME`/`APP_SWITCH` 仅主屏且不接受修饰键，含 `META` 的组合仅主屏。
   - `double_tap`：有效成员为 `type` 与 `target:{x,y}`（`O.screen` 像素、非负整数）。同一像素完成两次接触；该分支的 Schema 排除节点引用及所有其他动作专用字段。
   - `pinch`：有效成员为 `type`、`target:{x,y}`（两触点固定中点）、必填 `direction`（`expand`/`contract`）与可选 `amount`（`small`/`normal`，省略 `normal`）；该分支的 Schema 排除节点引用及其他动作专用字段。触点沿固定中点对称张开或收拢，应用决定实际缩放比例。
@@ -58,7 +58,7 @@ flowchart LR
 
 ### `app` 七分支扁平矩阵
 
-`app` 根 Schema 固定为扁平封闭对象（`properties={kind,query,reference,scope,app,target,restore_foreground,allow_borrowed,allow_stop_playback}`、`required=["kind"]`、`additionalProperties=false`），嵌套 `target` 为 `{task_id,app}`（`additionalProperties=false`）。字段说明和工具描述按七个 kind 列出建议发送的成员。七个 kind 都可携带已声明的顶层成员，服务只对下表的**生效成员**做分支语义校验。其余成员通过类型检查后忽略。即使 `target` 不生效，服务仍严格检查其嵌套键与类型，并拒绝显式 `null`。
+`app` 根 Schema 固定为扁平封闭对象（`properties={kind,query,reference,scope,app,target,restore_foreground,allow_borrowed,allow_stop_playback}`、`required=["kind"]`、`additionalProperties=false`），嵌套 `target` 为 `{task_id,app}`（`additionalProperties=false`）；全工具仅 `properties.query` 使用属性级二分支 `anyOf`（标量字符串或 1–16 项非空字符串数组，空白项由服务端严格解码拒绝），其余成员与根/目标对象均保持扁平无条件关键字。字段说明和工具描述按七个 kind 列出建议发送的成员。七个 kind 都可携带已声明的顶层成员，服务只对下表的**生效成员**做分支语义校验。其余成员通过类型检查后忽略。即使 `target` 不生效，服务仍严格检查其嵌套键与类型，并拒绝显式 `null`。
 
 | `kind` | 必填（除 `kind`） | 生效成员 | 消费 ready `O` | 关键补充规则 |
 | --- | --- | --- | --- | --- |

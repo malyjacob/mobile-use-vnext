@@ -274,6 +274,11 @@ func TestActBranchMutations(t *testing.T) {
 		{"swipe duration", "swipe", func(b map[string]any) { p, _ := schemaProperty(b, "duration_ms"); p["minimum"] = float64(10) }},
 		{"coordinates with bubble", "tap", func(b map[string]any) { delete(b, "not") }},
 		{"submit_ref without auto_submit", "text", func(b map[string]any) { delete(b, "if"); delete(b, "then") }},
+		{"text then uses const", "text", func(b map[string]any) {
+			then := b["then"].(map[string]any)
+			props := then["properties"].(map[string]any)
+			props["auto_submit"] = map[string]any{"const": true}
+		}},
 		{"home modifiers", "key", func(b map[string]any) { delete(b, "not") }},
 	}
 	for _, tc := range cases {
@@ -334,6 +339,117 @@ func TestSchemaAcceptsAnyOf(t *testing.T) {
 	if !schemaAccepts(schema, 1) || !schemaAccepts(schema, 1.5) || schemaAccepts(schema, "wrong") {
 		t.Fatal("anyOf must allow one or more matches")
 	}
+}
+
+func TestSchemaAcceptsStringAndArrayKeywords(t *testing.T) {
+	strSchema := map[string]any{"type": "string", "minLength": float64(1), "maxLength": float64(3)}
+	if schemaAccepts(strSchema, "") || !schemaAccepts(strSchema, "a") ||
+		!schemaAccepts(strSchema, "😀😀😀") || schemaAccepts(strSchema, "😀😀😀😀") {
+		t.Fatal("string minLength/maxLength must count UTF-8 runes")
+	}
+	arrSchema := map[string]any{
+		"type":     "array",
+		"minItems": float64(1),
+		"maxItems": float64(2),
+		"items":    strSchema,
+	}
+	if schemaAccepts(arrSchema, []any{}) ||
+		!schemaAccepts(arrSchema, []any{"a"}) ||
+		!schemaAccepts(arrSchema, []any{"a", "😀😀😀"}) ||
+		schemaAccepts(arrSchema, []any{"a", "b", "c"}) ||
+		schemaAccepts(arrSchema, []any{""}) ||
+		schemaAccepts(arrSchema, []any{"😀😀😀😀"}) ||
+		schemaAccepts(arrSchema, []any{1}) {
+		t.Fatal("array minItems/maxItems/items bounds mismatch")
+	}
+}
+
+func TestSchemaDialectAndAppQueryMutations(t *testing.T) {
+	mutateApp := func(t *testing.T, fn func(schema map[string]any)) []*sdk.Tool {
+		t.Helper()
+		tools := sourceCatalogTools(t)
+		app := findTool(tools, "app")
+		raw, err := json.Marshal(app.InputSchema)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var schema map[string]any
+		if err := json.Unmarshal(raw, &schema); err != nil {
+			t.Fatal(err)
+		}
+		fn(schema)
+		app.InputSchema = schema
+		return tools
+	}
+
+	t.Run("app query top-level not rejected", func(t *testing.T) {
+		tools := mutateApp(t, func(schema map[string]any) {
+			props := schema["properties"].(map[string]any)
+			query := props["query"].(map[string]any)
+			query["not"] = map[string]any{"type": "null"}
+		})
+		if failure := checkSchemas(tools); failure == nil || failure.reason != "app_schema_conditional" {
+			t.Fatalf("failure = %v, want app_schema_conditional", failure)
+		}
+	})
+
+	t.Run("app query nested anyOf rejected", func(t *testing.T) {
+		tools := mutateApp(t, func(schema map[string]any) {
+			props := schema["properties"].(map[string]any)
+			query := props["query"].(map[string]any)
+			branch0 := query["anyOf"].([]any)[0].(map[string]any)
+			branch0["anyOf"] = []any{map[string]any{"type": "string"}}
+		})
+		if failure := checkSchemas(tools); failure == nil || failure.reason != "app_schema_conditional" {
+			t.Fatalf("failure = %v, want app_schema_conditional", failure)
+		}
+	})
+
+	t.Run("app query array-typed type rejected", func(t *testing.T) {
+		tools := mutateApp(t, func(schema map[string]any) {
+			props := schema["properties"].(map[string]any)
+			props["query"] = map[string]any{
+				"type":        []any{"string", "array"},
+				"description": "find only.",
+			}
+		})
+		if failure := checkSchemas(tools); failure == nil || failure.reason != "schema_array_type_forbidden" {
+			t.Fatalf("failure = %v, want schema_array_type_forbidden", failure)
+		}
+	})
+
+	t.Run("app query items pattern rejected", func(t *testing.T) {
+		tools := mutateApp(t, func(schema map[string]any) {
+			props := schema["properties"].(map[string]any)
+			query := props["query"].(map[string]any)
+			branch1 := query["anyOf"].([]any)[1].(map[string]any)
+			items := branch1["items"].(map[string]any)
+			items["pattern"] = "[^\\s]"
+		})
+		if failure := checkSchemas(tools); failure == nil || failure.reason != "app_query_schema_invalid" {
+			t.Fatalf("failure = %v, want app_query_schema_invalid", failure)
+		}
+	})
+
+	t.Run("act text const rejected by both checkSchemas and checkActSchemas", func(t *testing.T) {
+		tools := sourceCatalogTools(t)
+		act := actToolFrom(t, tools)
+		doc, op := actOperationDocument(t, act)
+		branches, err := indexActBranches(op)
+		if err != nil {
+			t.Fatal(err)
+		}
+		then := branches["text"]["then"].(map[string]any)
+		thenProps := then["properties"].(map[string]any)
+		thenProps["auto_submit"] = map[string]any{"const": true}
+		act.InputSchema = doc
+		if failure := checkSchemas(tools); failure == nil || failure.reason != "schema_const_forbidden" {
+			t.Fatalf("checkSchemas failure = %v, want schema_const_forbidden", failure)
+		}
+		if failure := checkActSchemas(act); failure == nil || failure.reason != "act_text_then_const_forbidden" {
+			t.Fatalf("checkActSchemas failure = %v, want act_text_then_const_forbidden", failure)
+		}
+	})
 }
 
 // TestSchemaAcceptsJSONSubset proves the probe evaluator covers the conditional

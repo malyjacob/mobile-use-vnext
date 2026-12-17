@@ -8,6 +8,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -235,6 +236,23 @@ func checkActSchemas(tool *sdk.Tool) *checkError {
 		}
 	}
 
+	textIf, okIf := branches["text"]["if"].(map[string]any)
+	textThen, okThen := branches["text"]["then"].(map[string]any)
+	if !okIf || !okThen || !schemaRequiresString(textIf, "submit_ref") || !schemaRequiresString(textThen, "auto_submit") {
+		return failf("act_text_condition_invalid")
+	}
+	thenAuto, okAuto := schemaProperty(textThen, "auto_submit")
+	if !okAuto {
+		return failf("act_text_condition_invalid")
+	}
+	if _, hasConst := thenAuto["const"]; hasConst {
+		return failf("act_text_then_const_forbidden")
+	}
+	thenEnum, okEnum := thenAuto["enum"].([]any)
+	if !okEnum || len(thenEnum) != 1 || thenEnum[0] != true {
+		return failf("act_text_then_enum_invalid")
+	}
+
 	instances := []struct {
 		name   string
 		fields map[string]any
@@ -304,9 +322,10 @@ func schemaRequiresString(schema map[string]any, name string) bool {
 }
 
 // schemaAccepts reports whether one decoded instance satisfies the JSON Schema
-// subset the act operation schema uses: boolean subschemas, type, const, enum,
-// required, properties, additionalProperties, anyOf, oneOf, allOf, not and if/then.
-// The probe uses it only to exercise the published branch conditions; it never
+// subset the published schemas use: boolean subschemas, type, const, enum,
+// minLength, maxLength, minItems, maxItems, items, required, properties,
+// additionalProperties, anyOf, oneOf, allOf, not and if/then.
+// The probe uses it only to exercise published schema constraints; it never
 // admits a request.
 func schemaAccepts(schema any, instance any) bool {
 	switch value := schema.(type) {
@@ -317,6 +336,20 @@ func schemaAccepts(schema any, instance any) bool {
 	default:
 		return true
 	}
+}
+
+func schemaIntValue(raw any) (int, bool) {
+	switch value := raw.(type) {
+	case int:
+		return value, true
+	case int64:
+		return int(value), true
+	case float64:
+		if value == float64(int(value)) {
+			return int(value), true
+		}
+	}
+	return 0, false
 }
 
 // schemaObjectAccepts applies the object keywords of one decoded subschema.
@@ -337,6 +370,30 @@ func schemaObjectAccepts(schema map[string]any, instance any) bool {
 		}
 		if !matched {
 			return false
+		}
+	}
+	if str, isString := instance.(string); isString {
+		runes := utf8.RuneCountInString(str)
+		if minLen, ok := schemaIntValue(schema["minLength"]); ok && runes < minLen {
+			return false
+		}
+		if maxLen, ok := schemaIntValue(schema["maxLength"]); ok && runes > maxLen {
+			return false
+		}
+	}
+	if arr, isArray := instance.([]any); isArray {
+		if minItems, ok := schemaIntValue(schema["minItems"]); ok && len(arr) < minItems {
+			return false
+		}
+		if maxItems, ok := schemaIntValue(schema["maxItems"]); ok && len(arr) > maxItems {
+			return false
+		}
+		if itemSchema, ok := schema["items"]; ok {
+			for _, element := range arr {
+				if !schemaAccepts(itemSchema, element) {
+					return false
+				}
+			}
 		}
 	}
 	if required, ok := schema["required"].([]any); ok {

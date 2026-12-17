@@ -463,9 +463,16 @@ class Scene:
     def app(self, args: dict):
         kind = args["kind"]
         if kind == "find":
-            items = APP if args.get("query", "").lower() in ("测试应用 " + APP) else ""
-            return self.result(f"app find total={int(bool(items))}\n" +
-                               (f'app_items v1 kind=find count=1\n{APP} "测试应用"\nend app_items' if items else ""))
+            raw = args.get("query", "")
+            name, pkg = "测试应用".casefold(), APP.casefold()
+            if isinstance(raw, list):
+                matched = any(isinstance(t, str) and (t.casefold() in name or t.casefold() in pkg) for t in raw)
+            elif raw in ("", None):
+                matched = True
+            else:
+                matched = isinstance(raw, str) and (raw.casefold() in name or raw.casefold() in pkg)
+            return self.result(f"app find total={int(matched)}\n" +
+                               (f'app_items v1 kind=find count=1\n{APP} "测试应用"\nend app_items' if matched else ""))
         if kind == "list":
             primary = args.get("scope") == "primary"
             present = self.handed if primary else self.opened

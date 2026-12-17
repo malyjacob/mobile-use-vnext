@@ -73,7 +73,7 @@ app, shell, wait, watch, act_watch, notification, diagnosis, cleanup, error, rec
 - `code` 稳定，`message` 为受控中文短句（调用方仅依赖 `code` 与 `details` 枚举）。
 - `/api/*` 的 `error.details` 仅允许以下白名单键：`limit`、`budget`、`limit_ms`、`limit_s`、`app_code`、`field`、`task_ids`、`allowed_kinds`、`allowed_scopes`、`blocking_operation_id`、`start_operation_id`、`reason`、`phase`、`kind`、`original_ref`、`recovery_attempted`、`target_actions`、`ancestor_ref`、`ancestor_actions`、`scope`、`scope_ref`、`candidates`、`blocking_refs`、`changed_ref`、`stage`、`dispatch`、`candidate_count`、`target_center`、`retry_parameter`。
   - `candidates`：至多 4 项对象数组，固定 6 字段 `{ref, role, actions, bounds, relation, executable}`（`bounds` 为 `[l,t,r,b]`、`executable` 为布尔，绝不含 `label`/`value`/`text`）；
-  - `dispatch`：固定三键 `{focus, write, submit}` 字符串对象；`target_center` 为 `[x, y]` 非负整数数组；
+  - `dispatch`：必含 `{focus, write, submit}`、可选 `move`/`restore` 的字符串对象；`target_center` 为 `[x, y]` 非负整数数组；
   - 可选键无事实时省略（不写 `null` 或 `""`），已声明必出动作数组为空时输出 `[]`；`mcp.*` 为 [MCP 适配器](mcp.md) 保留命名空间，服务端 `/api/*` 永不输出。
 
 ### `auto_recovery` 成员与规则
@@ -248,7 +248,7 @@ app, shell, wait, watch, act_watch, notification, diagnosis, cleanup, error, rec
   "cols":3,"rows":2,"elapsed_ms":5210,"frame_offsets_ms":[0,1001,2002,3001,4002,5003]}}
 ```
 
-| `watch` 成员（位于 `wait` 后、`notification` 前） | 规则 |
+| `watch` 成员（位于 `wait` 后、`act_watch` 前） | 规则 |
 | --- | --- |
 | `fps` / `requested_frames` | 本次采用的帧率与请求帧数 |
 | `captured_frames` | 实际采集并通过几何校验、参与拼图的帧数（成功时 `>= 2`） |
@@ -528,7 +528,7 @@ app, shell, wait, watch, act_watch, notification, diagnosis, cleanup, error, rec
 无认证探活端点，仅表明进程可应答（不代表设备就绪或准入开放）：
 
 ```json
-{"status":"ok","contract_version":"57","service_instance_id":"…","release_version":"0.77.0"}
+{"status":"ok","contract_version":"57","service_instance_id":"…","release_version":"0.78.0"}
 ```
 
 ---
@@ -864,7 +864,7 @@ app, shell, wait, watch, act_watch, notification, diagnosis, cleanup, error, rec
  "wait":{"trigger":"query","matched":["query"],"elapsed_ms":4210}}
 ```
 
-| `wait` 成员（位于 `shell` 后、`notification` 前） | 规则 |
+| `wait` 成员（位于 `shell` 后、`watch` 前） | 规则 |
 | --- | --- |
 | `trigger` | 冻结的退出分支：`query` / `absent_query` / `stable` / `timeout`（优先级 `query > absent_query`，到时与采样守卫均记 `timeout`） |
 | `matched` | 终帧评估的可判定列表，固定顺序 `["query","absent_query","timeout"]`（`stable` 不入此表；空列表省略整个成员） |
