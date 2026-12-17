@@ -29,7 +29,14 @@ Read the relevant row, its parent, and nearby labels. Two buttons named “Remov
 
 ## 3. Plan the evidence before the action
 
-Ask which fact will still be missing after the normal result. A launch, tap, app change, or wait often returns enough in the tree. Use `inspect` for more detail from that snapshot and `observe` for a fresh state. Treat `hint=snap` and `hint=wait_for` as suggestions.
+Ask which fact will still be missing after the normal result. A launch, tap, app change, or wait often returns enough in the tree. Use `inspect` for more detail from that snapshot and `observe` for a fresh state.
+
+After `act`, read the two comparisons separately.
+
+- `tree_change` describes accessibility content. `unchanged` means the compact and detailed trees match the input observation. With `detail_only`, only the compact tree matches. `matched_base` means an empty delta matches its named full base. The screen may still look different.
+- `visual_change` compares two samples around the action. `unchanged` means no significant difference was detected. `minor` and `major` describe the extent of the differences. `unknown` means comparison was unreliable. An omitted field gives no comparison.
+
+Playback or animation can cause a large difference even if a tap missed. Neither signal proves success or failure. Never repeat an action based only on these signals. Use `snap` when your next decision needs visual detail you lack. A fine line on a chart can move even with `visual_change=unchanged`. If expected content is missing or loading, use `wait_for` with a meaningful readiness condition. A sparse or stable tree alone cannot establish readiness.
 
 | What the user needs | How to get it |
 | --- | --- |

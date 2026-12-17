@@ -36,9 +36,10 @@ func TestCatalogSnapshotCarriesResultV4Discovery(t *testing.T) {
 		"n<ref>",
 		"!tap", "!text", "!swipe",
 		"base=_72",
-		"hint=snap",
-		"hint=wait_for",
-		"change=matched_base",
+		"tree_change=matched_base", "empty delta matches its named full base",
+		"visual_change", "no significant difference", "minor and major", "unknown", "omitted field",
+		"Playback and animations", "Never repeat an action based only on these signals",
+		"sparse or stable tree",
 		"recovery entry=... ref=...",
 	} {
 		if !strings.Contains(instructions, required) {
@@ -46,6 +47,7 @@ func TestCatalogSnapshotCarriesResultV4Discovery(t *testing.T) {
 		}
 	}
 	for _, retired := range []string{
+		"hint=snap", "hint=wait_for", "visual=", " change=matched_base",
 		"result v3",
 		"result v4 <ok|err>",
 		"inspection.origin",

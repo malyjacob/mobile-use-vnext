@@ -229,14 +229,15 @@ func TestToolDescriptionsAreCallerOriented(t *testing.T) {
 		"start":   {"can_start=false", "fg=none", "primary", "Before end"},
 		"status":  {"can_start", "observation_state", "input_state", "uncertain", "preserves O"},
 		"observe": {"inspect", "snap", "image=true", "wait_ms", "named full base"},
-		"snap":    {"one current screenshot", "hint=snap", "leaves O unchanged", "image=true"},
+		"snap":    {"one current screenshot", "visual_change=unchanged", "fine details", "leaves O unchanged", "image=true"},
 		"wait_for": {
 			"query OR absent_query", "(query OR absent_query) AND stable", "three consecutive",
-			"first sample", "timeout", "matched",
+			"first sample", "timeout", "matched", "sparse or stable tree",
 			"image=true",
 		},
 		"act": {
 			"ready O", "image=true", "watch={fps,frames}",
+			"tree_change", "visual_change", "Neither proves success or failure",
 			"omit watch", "auto_submit=false", "text_input.write",
 			"target_changed", "pre-claim", "without repeating",
 			"act_watch",
@@ -268,7 +269,7 @@ func TestToolDescriptionsAreCallerOriented(t *testing.T) {
 				requireTestContains(t, definition.description, fragment)
 			}
 			for _, forbidden := range []string{
-				"allow_ancestor_fallback", "server instructions", "账本", "base=_72", "两格缩进",
+				"hint=snap", "hint=wait_for", "allow_ancestor_fallback", "server instructions", "账本", "base=_72", "两格缩进",
 				"3×3", "3x3", "50%/25%/75%", "ImageContent", "422", "leaf task", "result v4", "app_items v1", "app_tasks v1",
 			} {
 				requireTestNotContains(t, definition.description, forbidden)

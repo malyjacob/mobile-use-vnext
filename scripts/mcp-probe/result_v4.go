@@ -141,6 +141,9 @@ func decodeResultText(text string) (*decodedTextResult, *checkError) {
 		return nil, failure
 	}
 
+	if failure := checkObservationChanges(parser.object); failure != nil {
+		return nil, failure
+	}
 	encoded, err := json.Marshal(parser.object)
 	if err != nil {
 		return nil, failf("text_result_unusable")
@@ -1197,7 +1200,7 @@ func (p *v4Parser) decodeObs(line string) *checkError {
 		id = tokens[0]
 		index++
 	}
-	order := map[string]int{"status": 0, "fg": 1, "at": 2, "visual": 3, "change": 4, "hint": 5, "quality": 6, "screen": 7, "rot": 8, "missing": 9}
+	order := map[string]int{"status": 0, "fg": 1, "at": 2, "tree_change": 3, "visual_change": 4, "quality": 5, "screen": 6, "rot": 7, "missing": 8}
 	last := -1
 	var statusToken string
 	var rotation int
@@ -1232,25 +1235,12 @@ func (p *v4Parser) decodeObs(line string) *checkError {
 			if failure := p.set([]string{"observation", "captured_at"}, value); failure != nil {
 				return failure
 			}
-		case "visual":
-			if !validVisualHintToken(value) {
-				return failf("text_result_obs_invalid", field("field", "visual"))
+		case "tree_change", "visual_change":
+			if (key == "tree_change" && !validTreeChangeToken(value)) ||
+				(key == "visual_change" && !validVisualChangeToken(value)) {
+				return failf("text_result_obs_invalid", field("field", key))
 			}
-			if failure := p.set([]string{"observation", "visual"}, value); failure != nil {
-				return failure
-			}
-		case "change":
-			if !validTreeChangeToken(value) {
-				return failf("text_result_obs_invalid", field("field", "change"))
-			}
-			if failure := p.set([]string{"observation", "tree_change"}, value); failure != nil {
-				return failure
-			}
-		case "hint":
-			if !validObservationHintToken(value) {
-				return failf("text_result_obs_invalid", field("field", "hint"))
-			}
-			if failure := p.set([]string{"observation", "hint"}, value); failure != nil {
+			if failure := p.set([]string{"observation", key}, value); failure != nil {
 				return failure
 			}
 		case "quality":
@@ -1320,36 +1310,13 @@ func (p *v4Parser) decodeObs(line string) *checkError {
 	return nil
 }
 
-// validVisualHintToken checks the published visual grammar independently of
-// the server, including the canonical image percentage range of 45..100.
-func validVisualHintToken(value string) bool {
-	switch value {
-	case "loading", "media_surface", "sparse_tree":
-		return true
-	}
-	rest, found := strings.CutPrefix(value, "image_heavy(")
-	if !found || !strings.HasSuffix(rest, "%)") {
-		return false
-	}
-	digits := strings.TrimSuffix(rest, "%)")
-	if digits == "" || digits[0] < '1' || digits[0] > '9' {
-		return false
-	}
-	for index := 1; index < len(digits); index++ {
-		if digits[index] < '0' || digits[index] > '9' {
-			return false
-		}
-	}
-	percent, err := strconv.Atoi(digits)
-	return err == nil && percent >= 45 && percent <= 100
+// Keep the probe's closed sets independent of the service validators.
+func validVisualChangeToken(value string) bool {
+	return value == "unchanged" || value == "minor" || value == "major" || value == "unknown"
 }
 
 func validTreeChangeToken(value string) bool {
 	return value == "unchanged" || value == "detail_only" || value == "matched_base"
-}
-
-func validObservationHintToken(value string) bool {
-	return value == "snap" || value == "wait_for"
 }
 
 func parseForegroundToken(token string) any {

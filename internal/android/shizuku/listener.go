@@ -636,6 +636,14 @@ func validateRequest(req Request, payload io.Reader) error {
 	if req.TimeoutMS < 0 || req.TimeoutMS > timeoutLimit(req.Kind) {
 		return fixedError(CodeInvalidArgument, "the bridge request timeout is out of range", nil)
 	}
+	if req.VisualUntil != 0 && (req.Kind != KindCommand || req.VisualUntil < 0 || req.TimeoutMS < 1 || req.TimeoutMS > 2000 ||
+		!displayUUID.MatchString(req.AppInstance) || (req.CreateCommand != "" && !displayUUID.MatchString(req.CreateCommand)) ||
+		req.SFID != "" || req.Bearer != "" || (req.Command != "dumpsys display" && req.Command != "dumpsys SurfaceFlinger --display-id")) {
+		return fixedError(CodeInvalidArgument, "invalid visual display probe", nil)
+	}
+	if req.Kind == KindVisualSample && !validVisualRequest(req) {
+		return fixedError(CodeInvalidArgument, "the visual request is invalid", nil)
+	}
 	if req.Kind == KindPrepareDisplay && (!displayUUID.MatchString(req.AppInstance) || !displayUUID.MatchString(req.CreateCommand)) {
 		return fixedError(CodeInvalidArgument, "the display preparation identities must be UUIDs", nil)
 	}
@@ -707,6 +715,8 @@ func hasUploadPayload(kind string) bool {
 
 func timeoutLimit(kind string) int {
 	switch kind {
+	case KindVisualSample:
+		return 2000
 	case KindPushU2, KindPushArtifact:
 		return maxPushMS
 	case KindStartU2:
@@ -748,6 +758,7 @@ func (c *Channel) writeInvitation(ctx context.Context, requestID uint64) error {
 // partial write may already be visible to the App.
 func writeRequest(conn net.Conn, req Request, payload io.Reader, generation device.TransportGeneration, requestID uint64) (bool, error) {
 	body, err := json.Marshal(wireRequest{
+		VisualUntil:   req.VisualUntil,
 		Kind:          req.Kind,
 		TimeoutMS:     req.TimeoutMS,
 		Command:       req.Command,
@@ -838,7 +849,7 @@ func readReply(conn net.Conn, kind string, generation device.TransportGeneration
 	if !validStatus(wire.Status) {
 		return Reply{}, formatError()
 	}
-	if wire.Status == StatusTimeout && (kind != KindScreenshot || wire.StdoutSize != 0 || wire.StderrSize != 0 ||
+	if wire.Status == StatusTimeout && ((kind != KindScreenshot && kind != KindVisualSample) || wire.StdoutSize != 0 || wire.StderrSize != 0 ||
 		wire.ExitCode != nil || wire.ExitZero != nil || wire.ExitSeven != nil || wire.Port != 0) {
 		return Reply{}, formatError()
 	}
@@ -857,6 +868,12 @@ func readReply(conn net.Conn, kind string, generation device.TransportGeneration
 		uid = *wire.UID
 	}
 	stdoutCap := maxStdout
+	if kind == KindVisualSample {
+		stdoutCap = 256 << 10
+		if wire.StderrSize != 0 || (wire.Status != StatusOK && wire.StdoutSize != 0) {
+			return Reply{}, formatError()
+		}
+	}
 	if kind == KindScreenshot {
 		stdoutCap = maxScreenshot
 	}

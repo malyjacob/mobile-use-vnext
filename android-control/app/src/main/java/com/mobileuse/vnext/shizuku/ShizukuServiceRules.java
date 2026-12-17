@@ -548,6 +548,38 @@ public final class ShizukuServiceRules {
         return argv("/system/bin/screencap", "-d", sfid);
     }
 
+    static final class Thumbnail {
+        final String[] argv;
+        final int max;
+
+        Thumbnail(String[] argv, int max) {
+            this.argv = argv;
+            this.max = max;
+        }
+    }
+
+    /** Canonical uint64 from the visual bridge. The ordinary screenshot gate is unchanged. */
+    public static boolean isVisualSfid(String value) {
+        if (value == null || !SCREENSHOT_SFID_PATTERN.matcher(value).matches()) return false;
+        try {
+            return Long.toUnsignedString(Long.parseUnsignedLong(value)).equals(value);
+        } catch (NumberFormatException invalid) {
+            return false;
+        }
+    }
+
+    static Thumbnail parseThumbnail(String arg) {
+        if (arg == null || arg.length() > 24) return null;
+        int space = arg.indexOf(' ');
+        if (space < 1) return null;
+        String sfid = arg.substring(0, space);
+        String value = arg.substring(space + 1);
+        if (!isVisualSfid(sfid) || !value.matches("[1-9][0-9]{1,2}")) return null;
+        int max = Integer.parseInt(value);
+        if (max < 32 || max > 256) return null;
+        return new Thumbnail(argv("/system/bin/screencap", "-d", sfid), max);
+    }
+
     public static String[] parseCommand(String command, int uid) {
         if (!isTrustedUid(uid) || command == null || command.isEmpty()
                 || command.indexOf('\0') >= 0 || command.indexOf('\n') >= 0

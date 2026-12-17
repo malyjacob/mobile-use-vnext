@@ -524,7 +524,7 @@ func (d *Device) callShizuku(ctx context.Context, session *shizukuSession,
 		return shizuku.Reply{}, false,
 			newErr(CodeAvailability, "the Shizuku generation closed before dispatch", nil)
 	}
-	if req.Kind == shizukuKindCommand || req.Kind == shizukuKindScreenshot {
+	if req.Kind == shizukuKindCommand || req.Kind == shizukuKindScreenshot || req.Kind == shizuku.KindVisualSample {
 		req.AppInstance = device.AppInstanceOf(ctx)
 		req.CreateCommand = device.DisplayGenerationOf(ctx)
 	}
@@ -773,10 +773,16 @@ func (x *shizukuExecutor) RunShell(ctx context.Context, timeout time.Duration, c
 	if err != nil {
 		return ShellResult{}, err
 	}
-	reply, delivered, callErr := x.device.callShizuku(ctx, session, shizuku.Request{
-		Kind: shizukuKindCommand, Command: command,
-		TimeoutMS: durationMillisecondsWithin(timeout, shizukuCommandTimeoutMS),
-	}, nil)
+	req := shizuku.Request{Kind: shizukuKindCommand, Command: command,
+		TimeoutMS: durationMillisecondsWithin(timeout, shizukuCommandTimeoutMS)}
+	if device.IsVisualProbe(ctx) {
+		until, ms := visualBudget(ctx)
+		if ms < 1 {
+			return ShellResult{}, context.DeadlineExceeded
+		}
+		req.VisualUntil, req.TimeoutMS = until, ms
+	}
+	reply, delivered, callErr := x.device.callShizuku(ctx, session, req, nil)
 	result, _, err := x.classifyCommand(ctx, reply, delivered, callErr)
 	return result, err
 }

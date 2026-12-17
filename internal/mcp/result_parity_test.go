@@ -383,6 +383,8 @@ func resultModeFixtures() []resultModeFixture {
 	for _, outcome := range []string{"executed", "not_executed", "uncertain"} {
 		add("act", outcome, `{"operation_id":"P1","outcome":"`+outcome+`","error":{"code":"target_changed","message":"目标变化"},"recovery":{"entry":"observe","reference":"P"}}`)
 	}
+	add("act", "tree_and_visual_changes", `{"operation_id":"P1","outcome":"executed","observation":{"status":"complete","id":"O2",`+
+		`"quality":{"state":"stable","samples":2,"stop_reason":"stable"},"tree_change":"unchanged","visual_change":"major","tree":`+testFullTreeJSON+`}}`)
 	add("act", "no_safe_trajectory_details", `{"operation_id":"P15","operation_state":"finished","outcome":"not_executed",`+
 		`"error":{"code":"no_safe_trajectory","message":"无法生成安全滚动轨迹","details":`+
 		`{"reason":"trajectory_blocked","scope":"target","scope_ref":"n56","candidates":[`+
@@ -670,7 +672,7 @@ func TestHTTPModesSelectProjectionPerCall(t *testing.T) {
 }
 
 func TestCatalogFingerprintBaseline(t *testing.T) {
-	const baseline = "e8b2acdb47cd88eb88b2c83d897f67531dcd2c5d4c9ca2ea11aa279e846bfc8e"
+	const baseline = "56e2f325db2f6890161bc9ef0bf3f7bf96584ea552e4f080bc58ab1e1a2d1476"
 	if got := CatalogFingerprint(); got != baseline {
 		t.Fatalf("catalog changed: %s", got)
 	}

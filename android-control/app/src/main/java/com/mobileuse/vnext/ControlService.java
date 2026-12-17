@@ -24,6 +24,8 @@ import android.provider.Settings;
 import android.util.DisplayMetrics;
 import android.view.Display;
 
+import com.mobileuse.vnext.shizuku.VisualDeadline;
+
 import java.io.File;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -313,7 +315,17 @@ public final class ControlService extends Service {
                 main.post(ControlService.this::publishState);
             }
         });
-        SelfDeployShizuku.setDisplayInputGuard(new DisplayInputGuard() {
+        SelfDeployShizuku.setDisplayInputGuard(new SelfDeployShizuku.DisplayAccess() {
+            @Override public VisualSample.Geometry measure(String instance, String generation) {
+                return measureVisualDisplay(instance, generation, this);
+            }
+
+            @Override public byte[] render(String generation, VisualSample request,
+                    VisualDeadline deadline) {
+                if (destroyed || stopPending || renderer == null) return null;
+                return renderer.sample(generation, request, deadline);
+            }
+
             @Override public boolean acceptsDisplayInput(int displayId) {
                 return ControlService.this.acceptsDisplayInput(displayId);
             }
@@ -1197,6 +1209,29 @@ public final class ControlService extends Service {
     private boolean acceptsDisplayRequest(String appInstance, String createCommand) {
         VirtualDisplayHost host = displays;
         return host != null && host.acceptsDisplayRequest(appInstance, createCommand);
+    }
+
+    @SuppressWarnings("deprecation")
+    private VisualSample.Geometry measureVisualDisplay(String instance, String generation,
+            DisplayInputGuard guard) {
+        if (destroyed || stopPending || guard != SelfDeployShizuku.currentInputGuard()
+                || !application.instanceId.equals(instance)) return null;
+        boolean primary = generation.isEmpty();
+        String mode = primary ? ServiceClient.MODE_PRIMARY : ServiceClient.MODE_VIRTUAL;
+        if (!mode.equals(selectedMode)) return null;
+        if (!primary && !guard.acceptsDisplayRequest(instance, generation)) return null;
+        int id = primary ? Display.DEFAULT_DISPLAY : displays.visualDisplayId(generation);
+        if (id < 0) return null;
+        Display display = getSystemService(DisplayManager.class).getDisplay(id);
+        if (display == null || !display.isValid() || display.getDisplayId() != id) return null;
+        DisplayMetrics metrics = new DisplayMetrics();
+        display.getRealMetrics(metrics);
+        int rotation = display.getRotation();
+        if (!display.isValid() || destroyed || stopPending || !mode.equals(selectedMode)
+                || guard != SelfDeployShizuku.currentInputGuard()
+                || (!primary && (!guard.acceptsDisplayRequest(instance, generation)
+                        || displays.visualDisplayId(generation) != id))) return null;
+        return new VisualSample.Geometry(id, metrics.widthPixels, metrics.heightPixels, rotation);
     }
 
     /**

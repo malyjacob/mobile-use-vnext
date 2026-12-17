@@ -94,7 +94,7 @@ For clients that use `mcpServers`, adapt the field names to your client.
 }
 ```
 
-For direct HTTP, send `POST /api/<tool>` to `http://127.0.0.1:18880` on the phone. On desktop, run `adb forward tcp:18881 tcp:18880` and use `http://127.0.0.1:18881`. Include the same Bearer header and `X-Mobile-Use-Contract: 52`. See the [HTTP contract](docs/interface.md).
+For direct HTTP, send `POST /api/<tool>` to `http://127.0.0.1:18880` on the phone. On desktop, run `adb forward tcp:18881 tcp:18880` and use `http://127.0.0.1:18881`. Include the same Bearer header and `X-Mobile-Use-Contract: 54`. See the [HTTP contract](docs/interface.md).
 
 </details>
 
@@ -187,7 +187,7 @@ tree v5 delta base=_72 changes=1
 ~ n2 value="Bluetooth"
 end tree
 
-obs O4821_74 fg=com.android.settings#177 at=22:05:14 change=matched_base
+obs O4821_74 fg=com.android.settings#177 at=22:05:14 tree_change=matched_base
 tree v5 delta base=_72 changes=0
 
 end tree

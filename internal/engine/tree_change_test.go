@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"testing"
 
 	"github.com/malyjacob/mobile-use-vnext/internal/device"
@@ -52,19 +53,18 @@ func TestSameObservationContext(t *testing.T) {
 	}
 }
 
-func requireObservationCue(t *testing.T, obs *protocol.Observation, visual, change, hint string) {
+func requireChanges(t *testing.T, obs *protocol.Observation, tree, visual string) {
 	t.Helper()
 	if obs == nil {
-		t.Fatal("no observation returned")
+		t.Fatal("missing observation")
 	}
-	if obs.Visual != visual || obs.TreeChange != change || obs.Hint != hint {
-		t.Fatalf("(visual, tree_change, hint) = (%q, %q, %q), want (%q, %q, %q)",
-			obs.Visual, obs.TreeChange, obs.Hint, visual, change, hint)
+	if obs.TreeChange != tree || obs.VisualChange != visual {
+		t.Fatalf("tree_change=%q visual_change=%q, want %q %q", obs.TreeChange, obs.VisualChange, tree, visual)
 	}
 }
 
 func TestActTreeChangeMatrix(t *testing.T) {
-	// A rich page keeps the visual classifiers out of the tree-change assertions.
+
 	// The banner adds exactly one definition and one children declaration to the delta.
 	button := rawNodeSpec{
 		Parent: 0, Bounds: device.Rect{Left: 40, Top: 1800, Right: 400, Bottom: 1900},
@@ -82,24 +82,24 @@ func TestActTreeChangeMatrix(t *testing.T) {
 	pageDetail := baselinePageStep(detailSpecs)
 
 	for _, tc := range []struct {
-		name         string
-		observeB     bool
-		after        captureStep
-		changes      int
-		change, hint string
+		name     string
+		observeB bool
+		after    captureStep
+		changes  int
+		change   string
 	}{
-		{"unchanged zero delta", false, pageA, 0, protocol.TreeChangeUnchanged, protocol.HintSnap},
-		{"unchanged repeated nonempty delta", true, pageB, 2, protocol.TreeChangeUnchanged, protocol.HintSnap},
-		{"detail only", false, pageDetail, 0, protocol.TreeChangeDetailOnly, protocol.HintSnap},
-		{"matched old baseline", true, pageA, 0, protocol.TreeChangeMatchedBase, ""},
-		{"regular change", false, pageB, 2, "", ""},
+		{"unchanged zero delta", false, pageA, 0, protocol.TreeChangeUnchanged},
+		{"unchanged repeated nonempty delta", true, pageB, 2, protocol.TreeChangeUnchanged},
+		{"detail only", false, pageDetail, 0, protocol.TreeChangeDetailOnly},
+		{"matched old baseline", true, pageA, 0, protocol.TreeChangeMatchedBase},
+		{"regular change", false, pageB, 2, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := settleHarness(t)
 			h.device.scriptCaptures(pageA)
 			first := h.startSession().Observation
 			requireFullTree(t, first, 1)
-			requireObservationCue(t, first, "", "", "")
+			requireChanges(t, first, "", "")
 			before, revalidate := first, pageA
 			if tc.observeB {
 				h.device.scriptCaptures(pageB)
@@ -108,9 +108,14 @@ func TestActTreeChangeMatrix(t *testing.T) {
 				if delta.IsEmpty() {
 					t.Fatal("observing page B produced an empty delta")
 				}
-				requireObservationCue(t, before, "", "", "")
+				requireChanges(t, before, "", "")
 				revalidate = pageB
 			}
+			samples := 0
+			h.engine.visualSampler = sampleFunc(func(_ context.Context, q device.VisualRequest) (device.VisualSample, error) {
+				samples++
+				return syntheticVisual(q), nil
+			})
 			h.device.scriptCaptures(revalidate, tc.after)
 			target := findRole(currentTree(t, h.engine).Root, protocol.RoleButton)
 			if target == nil {
@@ -125,7 +130,16 @@ func TestActTreeChangeMatrix(t *testing.T) {
 			if changes != tc.changes {
 				t.Fatalf("delta declares %d changes, want %d: %+v", changes, tc.changes, delta)
 			}
-			requireObservationCue(t, result.Observation, "", tc.change, tc.hint)
+			visual := ""
+			wantSamples := 1
+			if tc.change == "unchanged" || tc.change == "detail_only" {
+				visual = "unchanged"
+				wantSamples = 2
+			}
+			requireChanges(t, result.Observation, tc.change, visual)
+			if samples != wantSamples {
+				t.Fatalf("samples=%d want %d", samples, wantSamples)
+			}
 		})
 	}
 }
@@ -172,7 +186,7 @@ func TestPublishFullTreeChangeIgnoresRefRenumbering(t *testing.T) {
 				t.Fatalf("publish: %v", apiErr)
 			}
 			requireFullTree(t, obs, 2)
-			requireObservationCue(t, obs, "", protocol.TreeChangeUnchanged, protocol.HintSnap)
+			requireChanges(t, obs, protocol.TreeChangeUnchanged, "")
 		})
 	}
 }

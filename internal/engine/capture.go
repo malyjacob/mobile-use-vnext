@@ -143,19 +143,10 @@ func applyImageEncodeOutcome(attempt *imageAttempt, res imageEncodeOutcome) {
 	attempt.data = res.data
 }
 
-// visualHint is the lightweight visual classification of one projected public
-// tree. kind is empty or one of loading, image_heavy, media_surface, and
-// sparse_tree. raw is the exact observation token before delta deduplication.
-// Publication classifies the frame once outside the state lock.
-type visualHint struct {
-	kind string
-	raw  string
-}
-
 // treeAttempt is one complete public tree candidate plus its source capture.
 // The compact read tree and its canonical bytes are produced once, outside the
-// state lock, and never recomputed at commit time. Visual classification and
-// action tree comparison are derived separately during publication.
+// state lock, and never recomputed at commit time. The action comparison
+// is derived before baseline selection.
 type treeAttempt struct {
 	capture      device.Capture
 	projection   *Projection
@@ -260,7 +251,14 @@ func (e *Engine) captureAndPublishWithSettle(ctx context.Context, work *workStat
 		}
 	}
 	if wantImage {
+		var reuse *visualReuse
+		if previousObs != nil && phase == "act" {
+			reuse = e.beginVisualReuse(work, session.Display, probe.SFID)
+		}
 		attempt = e.readImage(ctx, work, phase, probe.SFID)
+		if reuse != nil {
+			e.endVisualReuse(work, reuse, attempt)
+		}
 		if e.workRevoked(work) || ctx.Err() != nil {
 			return nil, nil, protocol.NewError(409, protocol.CodeStopped, "原会话已撤销")
 		}
@@ -371,8 +369,11 @@ func (e *Engine) captureAndPublishWithSettle(ctx context.Context, work *workStat
 	if attempt.meta != nil && attempt.source.CapturedAt.Before(base) {
 		base = attempt.source.CapturedAt
 	}
-	// The quality is the projection of the run whose frame is published; a
-	// phase without a settle policy never sampled and says exactly that.
+	if previousObs != nil && phase == "act" && work.visual != nil {
+		work.visual.postSFID = probe.SFID
+		work.visual.imageRequested = wantImage
+	}
+	// Quality describes only the settle run, independently of visual sampling.
 	quality := qualityOf(policy, run)
 	public, obs, publishErr := e.publishTreeAttempt(work, session, phase, tree, base,
 		treeSelection{forceFull: forceFull}, status, image, quality, previousObs)
@@ -449,9 +450,19 @@ func (e *Engine) publishTreeAttempt(work *workState, session *sessionState, phas
 		}
 	}
 
-	chosenKind, chosenRaw := observation.ClassifyVisual(tree.projection.Tree, &tree.capture,
-		tree.capture.Foreground.State, quality)
-
+	visualChange := ""
+	compactSame, fullSame := false, false
+	if previousObs != nil &&
+		sameForeground(previousObs.Foreground, tree.capture.Foreground) &&
+		sameScreenGeometry(previousObs.Screen, tree.capture.Display) {
+		compactSame = observation.EqualCompactContent(previousObs.Compact, tree.compact)
+		if compactSame && previousObs.Projection != nil {
+			fullSame = observation.EqualPublicTreeContent(previousObs.Projection.Tree, tree.projection.Tree)
+		}
+		if phase == "act" && work.visual != nil {
+			visualChange = e.compareActionVisual(work, previousObs, tree, compactSame)
+		}
+	}
 	var candidates []baselineDeltaCandidate
 	if len(pool) > 0 {
 		e.setWorkPhase(work, phase+".baseline")
@@ -484,16 +495,6 @@ func (e *Engine) publishTreeAttempt(work *workState, session *sessionState, phas
 	}
 
 	sortBaselineDeltaCandidates(candidates)
-
-	compactSame, fullSame := false, false
-	if previousObs != nil &&
-		sameForeground(previousObs.Foreground, tree.capture.Foreground) &&
-		sameScreenGeometry(previousObs.Screen, tree.capture.Display) {
-		compactSame = observation.EqualCompactContent(previousObs.Compact, tree.compact)
-		if compactSame && previousObs.Projection != nil {
-			fullSame = observation.EqualPublicTreeContent(previousObs.Projection.Tree, tree.projection.Tree)
-		}
-	}
 
 	e.setWorkPhase(work, phase+".commit")
 	e.mu.Lock()
@@ -605,13 +606,6 @@ func (e *Engine) publishTreeAttempt(work *workState, session *sessionState, phas
 		e.mu.Unlock()
 		return nil, nil, budgetError("retained_snapshots", e.cfg.MaxRetainedSnapshotCostBytes)
 	}
-	// Derive the public fields after every commit gate has passed, using the
-	// selected delta and the previous frame's committed visual kind. The phase
-	// is the only source of the condition-wait fact: wait_for.go is the single
-	// publication entry that publishes "wait_for".
-	fromWaitFor := phase == "wait_for"
-	publishedVisual := observationVisual(delta != nil, visualHint{kind: chosenKind, raw: chosenRaw},
-		e.previousVisualKindLocked(delta), fromWaitFor)
 	publishedTreeChange := ""
 	if previousObs != nil {
 		switch {
@@ -621,10 +615,9 @@ func (e *Engine) publishTreeAttempt(work *workState, session *sessionState, phas
 			publishedTreeChange = protocol.TreeChangeDetailOnly
 		case delta != nil && delta.IsEmpty():
 			publishedTreeChange = protocol.TreeChangeMatchedBase
+			visualChange = ""
 		}
 	}
-	hasValidImage := image != nil && image.Error == nil
-	publishedHint := observationHint(publishedVisual, publishedTreeChange, hasValidImage, fromWaitFor)
 	prunedBaselines := baselineIDsMissingFrom(e.baselines, finalPool)
 	retainedBefore := len(e.observations)
 	e.baselines = finalPool
@@ -661,7 +654,7 @@ func (e *Engine) publishTreeAttempt(work *workState, session *sessionState, phas
 		Quality: quality,
 		Screen:  e.session.Display, Foreground: tree.capture.Foreground,
 		Projection: chosenProjection, Compact: chosenCompact, Cost: chosenCost,
-		Status: ObservationReady, Full: delta == nil, VisualKind: chosenKind,
+		Status: ObservationReady, Full: delta == nil,
 	}
 	for _, victim := range victims {
 		delete(e.observations, victim.ID)
@@ -683,7 +676,7 @@ func (e *Engine) publishTreeAttempt(work *workState, session *sessionState, phas
 	e.pruneObservationsLocked()
 	prunedObservations := retainedBefore - len(e.observations) + 1
 	public := e.observationPublicLocked(obs, status, chosenCompact, delta, image,
-		quality, publishedVisual, publishedTreeChange, publishedHint)
+		quality, publishedTreeChange, visualChange)
 	e.mu.Unlock()
 	// The baseline path is a diagnostic fact of a certain commit; it is
 	// recorded outside the state lock.
@@ -692,57 +685,6 @@ func (e *Engine) publishTreeAttempt(work *workState, session *sessionState, phas
 		e.logRetention(work.OperationID, prunedBaselines, prunedObservations)
 	}
 	return public, obs, nil
-}
-
-// observationVisual always publishes a full frame's classification. A delta
-// suppresses an unchanged kind except two cases: loading stays visible until the
-// classification changes, and the terminal frame of a condition wait keeps
-// sparse_tree even when the kind is unchanged. Both exceptions exist so the
-// derived hint is never computed from a field the same frame omitted.
-func observationVisual(delta bool, hint visualHint, previousKind string, fromWaitFor bool) string {
-	if hint.kind == "" {
-		return ""
-	}
-	if !delta {
-		return hint.raw
-	}
-	if hint.kind == observation.VisualKindLoading ||
-		(fromWaitFor && hint.kind == observation.VisualKindSparseTree) {
-		return hint.raw
-	}
-	if hint.kind != previousKind {
-		return hint.raw
-	}
-	return ""
-}
-
-// observationHint derives the read-only follow-up from the published facts.
-//
-// loading always recommends waiting. sparse_tree recommends waiting only when
-// this is not the terminal frame of a condition wait and the tree visibly moved:
-// a page that stayed sparse after walking the tree once must break the loop with
-// one read-only screenshot instead of another wait. Every other case falls back
-// to the single rule that a missing image plus a reason to look again is snap;
-// a valid image never asks for another screenshot.
-func observationHint(visual, treeChange string, hasValidImage, fromWaitFor bool) string {
-	if visual == observation.VisualKindLoading {
-		return protocol.HintWaitFor
-	}
-	if visual == observation.VisualKindSparseTree {
-		if !fromWaitFor && treeChange != protocol.TreeChangeUnchanged &&
-			treeChange != protocol.TreeChangeDetailOnly {
-			return protocol.HintWaitFor
-		}
-		if !hasValidImage {
-			return protocol.HintSnap
-		}
-		return ""
-	}
-	if !hasValidImage && (visual != "" || treeChange == protocol.TreeChangeUnchanged ||
-		treeChange == protocol.TreeChangeDetailOnly) {
-		return protocol.HintSnap
-	}
-	return ""
 }
 
 // sameForeground reports whether two foregrounds have the same public fields.
@@ -772,29 +714,6 @@ func publicForegroundReason(reason string) string {
 // sameScreenGeometry compares the public dimensions and rotation of two screens.
 func sameScreenGeometry(a, b device.Display) bool {
 	return a.Width == b.Width && a.Height == b.Height && a.Rotation == b.Rotation
-}
-
-// previousVisualKindLocked returns the raw visual kind of the immediately
-// previous published frame of this session and display generation. A delta whose
-// frame already left the retained set falls back to the observation of its own
-// base, so a kind switch is still recognised after the previous observation was
-// pruned. It reads only already-committed immutable facts; the caller holds e.mu.
-func (e *Engine) previousVisualKindLocked(delta *protocol.ReadDelta) string {
-	if e.session != nil {
-		if previous := e.current; previous != nil &&
-			previous.Origin == e.session.Origin &&
-			previous.DisplayID == e.session.Display.ID &&
-			previous.DisplayGeneration == e.session.Display.Generation {
-			return previous.VisualKind
-		}
-	}
-	if delta == nil || delta.Base == "" {
-		return ""
-	}
-	if base := e.observations[delta.Base]; base != nil {
-		return base.VisualKind
-	}
-	return ""
 }
 
 // logBaseline records which delta path produced one published observation. The
@@ -1475,16 +1394,16 @@ func screenOf(display device.Display) *protocol.Screen {
 
 // observationPublicLocked is the single committed observation projection. The
 // acquisition supplies the status, optional image, settle quality, and the
-// already-decided visual, tree change, and hint.
+// two independently derived changes.
 func (e *Engine) observationPublicLocked(obs *observationState, status string, full *protocol.ReadTree,
 	delta *protocol.ReadDelta, image *protocol.ImageMeta, quality *protocol.Quality,
-	visual, treeChange, hint string) *protocol.Observation {
+	treeChange, visualChange string) *protocol.Observation {
 	observation := &protocol.Observation{
 		Status: status, ID: obs.ID, Origin: obs.Origin, Revision: obs.Revision,
 		CapturedAt: e.publicTimeLocked(obs.CapturedAt), ActionableUntil: e.publicTimeLocked(obs.ActionableUntil),
-		Quality: quality,
-		Screen:  screenOf(obs.Screen),
-		Visual:  visual, TreeChange: treeChange, Hint: hint,
+		Quality:    quality,
+		Screen:     screenOf(obs.Screen),
+		TreeChange: treeChange, VisualChange: visualChange,
 	}
 	foreground := &protocol.Foreground{State: obs.Foreground.State}
 	switch obs.Foreground.State {

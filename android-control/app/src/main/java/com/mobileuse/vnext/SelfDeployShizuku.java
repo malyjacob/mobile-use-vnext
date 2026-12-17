@@ -35,14 +35,19 @@ final class SelfDeployShizuku implements DisplayHelperProvider {
     private static final long TICK_MS = 500L;
     private static final long IDLE_PERMISSION_MS = 2000L;
     private static final long BIND_RETRY_MS = 1000L;
-    private static volatile DisplayInputGuard inputGuard;
+    interface DisplayAccess extends DisplayInputGuard, VisualSample.DisplaySource {}
+    private static volatile DisplayAccess inputGuard;
 
     interface Listener {
         void onShizukuStateChanged();
     }
 
-    static void setDisplayInputGuard(DisplayInputGuard guard) {
+    static void setDisplayInputGuard(DisplayAccess guard) {
         inputGuard = guard;
+    }
+
+    static VisualSample.DisplaySource visualSource() {
+        return inputGuard;
     }
 
     static DisplayInputGuard currentInputGuard() {

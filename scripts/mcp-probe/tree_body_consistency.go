@@ -9,32 +9,23 @@ import (
 	"github.com/malyjacob/mobile-use-vnext/internal/treetext"
 )
 
-// checkProjectionConsistency checks observation metadata in every result mode
-// and compares the readable and structured trees when both are delivered.
-func checkProjectionConsistency(projected *callResult) *checkError {
-	if failure := checkObservationHints(projected); failure != nil {
-		return failure
-	}
-	return checkTreeBodyAgainstStructured(projected)
-}
-
-// checkObservationHints validates the optional observation tokens against the
-// public grammar and checks when they can accompany a tree or image.
-func checkObservationHints(projected *callResult) *checkError {
-	if projected == nil || projected.object == nil {
-		return nil
-	}
-	observation, ok := projected.object["observation"].(map[string]any)
+// Validate each channel independently, including JSON fallback members.
+func checkObservationChanges(object map[string]any) *checkError {
+	observation, ok := object["observation"].(map[string]any)
 	if !ok || observation == nil {
 		return nil
+	}
+	for _, key := range []string{"visual", "hint"} {
+		if _, present := observation[key]; present {
+			return failf("observation_" + key + "_removed")
+		}
 	}
 	for _, member := range []struct {
 		name  string
 		valid func(string) bool
 	}{
-		{"visual", validVisualHintToken},
 		{"tree_change", validTreeChangeToken},
-		{"hint", validObservationHintToken},
+		{"visual_change", validVisualChangeToken},
 	} {
 		raw, present := observation[member.name]
 		if !present {
@@ -51,9 +42,8 @@ func checkObservationHints(projected *callResult) *checkError {
 			return failf("observation_" + member.name + "_without_tree")
 		}
 	}
-	if image, ok := observation["image"].(map[string]any); ok && image != nil &&
-		image["error"] == nil && observation["hint"] == "snap" {
-		return failf("observation_hint_snap_with_image")
+	if observation["tree_change"] == "matched_base" && observation["visual_change"] != nil {
+		return failf("observation_visual_change_with_matched_base")
 	}
 	return nil
 }

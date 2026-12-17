@@ -412,10 +412,10 @@ func buildPublicMatchIndex(prevSnap *Snapshot, cap *device.Capture, units []unit
 			idx.prevTout[pos] = cursor - 1
 			if pos != idx.prevRoot && !node.Context {
 				k := idx.prevKey[pos]
-				defaultState := visualKnownDefaultState(node)
+				defaultState := knownDefaultState(node)
 				noContent := len(node.Label) == 0 && node.Value == nil && node.Hint == nil && node.Axis == ""
 				flags := matchNodeFlags{
-					isDecorativeImageLeaf: !k.editable && visualImageLeaf(node),
+					isDecorativeImageLeaf: !k.editable && decorativeImageLeaf(node),
 					isAnonymousPlain: isAnonymousRole(node.Role) && noContent && defaultState &&
 						len(node.Actions) == 0 && !k.hasRes && node.Resource == nil,
 				}
@@ -2606,4 +2606,33 @@ func preorder(cap *device.Capture) []int {
 	seen[cap.Root] = true
 	walk(cap.Root)
 	return order
+}
+
+// decorativeImageLeaf is the A3c predicate on the complete public tree: an image
+// leaf without readable content, actions or non-default state.
+func decorativeImageLeaf(n *protocol.Node) bool {
+	if n == nil || n.Context || n.Role != protocol.RoleImage || hasNonNilChild(n) {
+		return false
+	}
+	if len(n.Actions) != 0 || len(n.Label) != 0 {
+		return false
+	}
+	if n.Value != nil || n.Hint != nil || n.Resource != nil || n.Axis != "" {
+		return false
+	}
+	return knownDefaultState(n)
+}
+
+// knownDefaultState reports whether all five public state flags are known
+// and at their default: enabled true, focused/selected/protected/checked false.
+func knownDefaultState(n *protocol.Node) bool {
+	if n == nil || n.Enabled == nil || !*n.Enabled {
+		return false
+	}
+	for _, flag := range []*bool{n.Focused, n.Selected, n.Protected, n.Checked} {
+		if flag == nil || *flag {
+			return false
+		}
+	}
+	return true
 }

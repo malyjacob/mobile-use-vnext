@@ -2,6 +2,7 @@ package com.mobileuse.vnext;
 
 import com.mobileuse.vnext.shizuku.ShizukuGestureRules;
 import com.mobileuse.vnext.shizuku.ShizukuServiceRules;
+import com.mobileuse.vnext.shizuku.VisualDeadline;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
@@ -29,7 +30,7 @@ final class ShizukuBridgeRules {
     static final int MAX_SHELL_COMMAND_UPLOAD = ShizukuServiceRules.MAX_SHELL_COMMAND_BYTES;
 
     /**
-     * Screenshot-only reply status: the user service reached its own process
+     * Screenshot or visual sample: the user service reached its own process
      * deadline or the pipe reader did not finish in time. Other kinds keep
      * their existing unknown result for the same situations.
      */
@@ -86,11 +87,22 @@ final class ShizukuBridgeRules {
         }
     }
 
+    static boolean visualProbe(String kind, String command, int timeout, long until) {
+        return "command".equals(kind) && timeout > 0 && timeout <= VisualDeadline.MAX_MS
+                && until > 0 && visualProbeCommand(command);
+    }
+
+    static boolean visualProbeCommand(String command) {
+        return ("dumpsys display".equals(command)
+                        || "dumpsys SurfaceFlinger --display-id".equals(command));
+    }
+
     static boolean isKnownKind(String kind) {
         return "verify".equals(kind)
                 || "check_permission".equals(kind)
                 || "command".equals(kind)
                 || "screenshot".equals(kind)
+                || "visual_sample".equals(kind)
                 || "push_u2".equals(kind)
                 || "start_u2".equals(kind)
                 || "stop_u2".equals(kind)
@@ -110,6 +122,7 @@ final class ShizukuBridgeRules {
         if (timeoutMs < 1) {
             return false;
         }
+        if ("visual_sample".equals(kind)) return timeoutMs <= VisualDeadline.MAX_MS;
         if ("start_u2".equals(kind)) {
             return timeoutMs <= MAX_START_U2_TIMEOUT_MS;
         }
@@ -145,6 +158,15 @@ final class ShizukuBridgeRules {
         }
         if ("screenshot".equals(kind)) {
             return isDecimal(sfid, 20) && size == 0;
+        }
+        if ("visual_sample".equals(kind)) {
+            VisualSample visual = VisualSample.parse(command);
+            return visual != null && size == 0 && "".equals(bearer)
+                    && ShizukuServiceRules.isUuid(appInstance)
+                    && ("".equals(createCommand) || ShizukuServiceRules.isUuid(createCommand))
+                    && ShizukuServiceRules.isVisualSfid(sfid)
+                    && (!"renderer".equals(visual.track)
+                            || (visual.rotation == 0 && !createCommand.isEmpty()));
         }
         if ("start_u2".equals(kind)) {
             return isLowerHex64(bearer) && size == 0;
@@ -227,7 +249,7 @@ final class ShizukuBridgeRules {
     /**
      * True only for a screenshot whose process deadline expired or whose pipe
      * reader timed out. A fast rejection, overflow or unknown failure is not a
-     * timeout, and no other kind may use the timeout status.
+     * timeout.
      */
     static boolean isScreenshotTimeout(int exit, boolean pipeTimedOut) {
         return pipeTimedOut || exit == ShizukuServiceRules.SCREENSHOT_TIMEOUT_RESULT;

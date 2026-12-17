@@ -10,7 +10,11 @@ import android.opengl.GLES11Ext;
 import android.opengl.GLES20;
 import android.os.Handler;
 import android.os.HandlerThread;
+import android.os.SystemClock;
 import android.view.Surface;
+
+import com.mobileuse.vnext.shizuku.VisualDeadline;
+import com.mobileuse.vnext.shizuku.VisualThumbnailSampler.Size;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -21,7 +25,10 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
@@ -33,6 +40,7 @@ final class VirtualDisplayRenderer implements AutoCloseable {
     static final int SINK_PIP = 2;
 
     private static final long SINK_RELEASE_TIMEOUT_NS = TimeUnit.MILLISECONDS.toNanos(200);
+    private static final int GL_SAMPLE_MS = 150;
     private static final int OES = GLES11Ext.GL_TEXTURE_EXTERNAL_OES;
     private static final String INIT_FAILED = "egl_init_failed";
     private static final String ATTACH_FAILED = "egl_attach_failed";
@@ -77,6 +85,7 @@ final class VirtualDisplayRenderer implements AutoCloseable {
     private final Map<SurfaceTexture, Sink> failedSinks = new IdentityHashMap<>();
     private final Set<String> loggedFailures = ConcurrentHashMap.newKeySet();
     private final float[] transform = new float[16];
+    private final VisualGlSampler thumbnails = new VisualGlSampler();
     private final Runnable redraw = this::drawLatestFrame;
     private EGLDisplay display = EGL14.EGL_NO_DISPLAY;
     private EGLContext context = EGL14.EGL_NO_CONTEXT;
@@ -293,7 +302,7 @@ final class VirtualDisplayRenderer implements AutoCloseable {
         }
     }
 
-    private static int compileShader(int type, String source) {
+    static int compileShader(int type, String source) {
         int shader = GLES20.glCreateShader(type);
         require(shader != 0);
         boolean compiled = false;
@@ -318,7 +327,7 @@ final class VirtualDisplayRenderer implements AutoCloseable {
             require(!generations.containsKey(id));
             texture = new SurfaceTexture(false);
             texture.setDefaultBufferSize(width, height);
-            Generation candidate = new Generation(id, texture, new Surface(texture));
+            Generation candidate = new Generation(id, texture, new Surface(texture), width, height);
             generation = candidate;
             texture.setOnFrameAvailableListener(ignored -> consumeFrame(candidate), glHandler);
             require(makeCurrent(pbuffer));
@@ -357,22 +366,61 @@ final class VirtualDisplayRenderer implements AutoCloseable {
         try {
             require(makeCurrent(pbuffer));
             generation.texture.updateTexImage();
-            generation.frame++;
+            require(GLES20.glGetError() == GLES20.GL_NO_ERROR);
+            generation.frames.consumed();
         } catch (RuntimeException failure) {
+            generation.frames.failed();
             logFailure(DRAIN_FAILED);
             return;
         }
         if (generation == activeGeneration.get()) drawLatestFrame();
     }
 
+    /** Never calls updateTexImage: only the existing consumer advances the sequence. */
+    byte[] sample(String id, VisualSample request, VisualDeadline deadline) {
+        Generation current = activeGeneration.get();
+        if (closing || !available || current == null || !current.id.equals(id)
+                || current.width != request.size.width || current.height != request.size.height
+                || request.rotation != 0 || !deadline.live()) return null;
+        long until = SystemClock.elapsedRealtime() + Math.min(GL_SAMPLE_MS, deadline.remaining());
+        BooleanSupplier active = () -> !closing && available && current == activeGeneration.get()
+                && SystemClock.elapsedRealtime() < until && deadline.live();
+        FutureTask<byte[]> read = new FutureTask<>(() -> {
+            if (!active.getAsBoolean() || !current.attached || !current.surface.isValid()
+                    || !current.frames.readable(request.since) || !makeCurrent(pbuffer)
+                    || GLES20.glGetError() != GLES20.GL_NO_ERROR || !active.getAsBoolean()) {
+                return null;
+            }
+            long frame = current.frames.sequence;
+            Size actual = new Size(current.width, current.height, request.max);
+            if (frame == request.since) return actual.frame(frame, true);
+            current.texture.getTransformMatrix(transform);
+            return thumbnails.read(actual, frame, current.textureName, transform, quad, active);
+        });
+        if (!glHandler.post(read)) return null;
+        try {
+            byte[] result = read.get(Math.max(0, until - SystemClock.elapsedRealtime()),
+                    TimeUnit.MILLISECONDS);
+            return active.getAsBoolean() ? result : null;
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return null;
+        } catch (ExecutionException | TimeoutException unavailable) {
+            return null;
+        } finally {
+            if (read.cancel(false)) glHandler.removeCallbacks(read);
+        }
+    }
+
     private void drawLatestFrame() {
         if (closing || !powerInteractive) return;
         Generation generation = activeGeneration.get();
-        if (generation == null || generation.frame == 0) return;
+        if (generation == null || generation.frames.sequence == 0) return;
         SinkSlot slot = pickActiveSink();
         if (slot == null) return;
         Sink sink = slot.bound;
-        if (sink.lastDrawnGeneration == generation && sink.lastDrawnFrame == generation.frame) return;
+        if (sink.lastDrawnGeneration == generation
+                && sink.lastDrawnFrame == generation.frames.sequence) return;
         long now = System.nanoTime();
         long remaining = slot.frameIntervalNs - (now - sink.lastDrawNs);
         if (sink.lastDrawnGeneration != null && remaining > 0) {
@@ -390,7 +438,7 @@ final class VirtualDisplayRenderer implements AutoCloseable {
             require(EGL14.eglSwapBuffers(display, sink.eglSurface));
             sink.lastDrawNs = now;
             sink.lastDrawnGeneration = generation;
-            sink.lastDrawnFrame = generation.frame;
+            sink.lastDrawnFrame = generation.frames.sequence;
         } catch (RuntimeException failure) {
             logFailure(code);
             destroySink(slot, sink);
@@ -532,6 +580,7 @@ final class VirtualDisplayRenderer implements AutoCloseable {
             if (program != 0) {
                 runSafely(SURFACE_FAILED, () -> {
                     require(makeCurrent(pbuffer));
+                    thumbnails.release();
                     GLES20.glDeleteProgram(program);
                 });
             }
@@ -608,12 +657,15 @@ final class VirtualDisplayRenderer implements AutoCloseable {
         private final SurfaceTexture texture;
         private boolean attached;
         private int textureName;
-        private long frame;
+        private final int width, height;
+        private final VisualSample.Frames frames = new VisualSample.Frames();
 
-        private Generation(String id, SurfaceTexture texture, Surface surface) {
+        private Generation(String id, SurfaceTexture texture, Surface surface, int width, int height) {
             this.id = id;
             this.texture = texture;
             this.surface = surface;
+            this.width = width;
+            this.height = height;
         }
     }
 

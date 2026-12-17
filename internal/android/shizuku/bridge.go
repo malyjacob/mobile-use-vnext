@@ -20,6 +20,7 @@ const (
 	KindCheckPermission = "check_permission"
 	KindCheckForceStop  = "check_force_stop"
 	KindCommand         = "command"
+	KindVisualSample    = "visual_sample"
 	KindScreenshot      = "screenshot"
 	KindPrepareDisplay  = "prepare_display"
 	KindPushU2          = "push_u2"
@@ -124,6 +125,7 @@ var ErrUnsupportedPlatform = fixedError(CodeUnsupported,
 // Request is one device primitive sent to the App bridge. Generation and the
 // request identifier are assigned by Channel.Call and are not caller fields.
 type Request struct {
+	VisualUntil   int64
 	Kind          string
 	TimeoutMS     int
 	Command       string
@@ -149,8 +151,9 @@ type Reply struct {
 	Port      int
 }
 
-// wireRequest is the frozen request JSON body. Every member is present.
+// wireRequest is the frozen request JSON body. Only additional visual display probes carry visual_until.
 type wireRequest struct {
+	VisualUntil   int64  `json:"visual_until,omitempty"`
 	Kind          string `json:"kind"`
 	TimeoutMS     int    `json:"timeout_ms"`
 	Command       string `json:"command"`
@@ -185,7 +188,7 @@ var displayUUID = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]
 // validKind reports whether the bridge knows one request kind.
 func validKind(kind string) bool {
 	switch kind {
-	case KindVerify, KindCheckPermission, KindCheckForceStop, KindCommand, KindScreenshot,
+	case KindVerify, KindCheckPermission, KindCheckForceStop, KindCommand, KindScreenshot, KindVisualSample,
 		KindPushU2, KindPushArtifact, KindStartU2, KindStopU2, KindPrepareDisplay,
 		KindShellPrepare, KindShellStart, KindShellInspect, KindShellReadOutput,
 		KindShellTerminate, KindShellRemove, KindGesture:

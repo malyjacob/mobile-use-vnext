@@ -402,6 +402,8 @@ func TestReadReplyScreenshotTimeout(t *testing.T) {
 		wantError bool
 	}{
 		{name: "empty screenshot timeout", kind: KindScreenshot},
+		{name: "empty visual timeout", kind: KindVisualSample},
+		{name: "partial visual timeout", kind: KindVisualSample, stdout: []byte{1}, wantError: true},
 		{name: "other command", kind: KindCommand, wantError: true},
 		{name: "partial screenshot", kind: KindScreenshot, stdout: []byte{1}, wantError: true},
 		{name: "exit on timeout", kind: KindScreenshot, exit: intPtr(1), wantError: true},

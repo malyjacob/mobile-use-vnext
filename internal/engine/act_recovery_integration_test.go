@@ -161,7 +161,17 @@ func TestActRecoveryRebindDispatch(t *testing.T) {
 				}
 				h.device.scriptCaptures(freshStep)
 				probes := h.device.probeCount()
+				pre := 0
+				h.engine.visualSampler = sampleFunc(func(_ context.Context, q device.VisualRequest) (device.VisualSample, error) {
+					if q.Track == "auto" {
+						pre++
+					}
+					return syntheticVisual(q), nil
+				})
 				result := h.actWith(t, "Pstrategy", request)
+				if text && pre != 0 || !text && pre != 1 {
+					t.Fatalf("pre samples for %s: %d", kind, pre)
+				}
 				proposalRequireExecuted(t, result)
 				if result.AutoRecovery == nil || result.AutoRecovery.Strategy != strategy ||
 					result.AutoRecovery.Attempts != 1 || result.AutoRecovery.OriginalRef != request.Operation.Target.Ref ||

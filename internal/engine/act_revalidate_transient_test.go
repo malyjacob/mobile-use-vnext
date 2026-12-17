@@ -102,9 +102,20 @@ func TestActRevalidateTransientSingleRetryAndStop(t *testing.T) {
 					return fresh, nil, true
 				}
 
+				samples := 0
+				h.engine.visualSampler = sampleFunc(func(_ context.Context, q device.VisualRequest) (device.VisualSample, error) {
+					samples++
+					return syntheticVisual(q), nil
+				})
 				began := time.Now()
 				request := h.tapRefRequest(t, start.Observation.ID, button.Ref)
 				result := h.actWith(t, "Ptransient", request)
+				if tc.name == "second_frame_succeeds" {
+					if samples != 1 {
+						t.Fatalf("retried sample count %d", samples)
+					}
+					requireChanges(t, result.Observation, "unchanged", "unknown")
+				}
 				if captures != tc.captures || len(rec.recordedTaps()) != tc.taps {
 					t.Fatalf("revalidation captures=%d taps=%d, want %d and %d, result=%+v",
 						captures, len(rec.recordedTaps()), tc.captures, tc.taps, result)

@@ -65,7 +65,7 @@ var v4ResultFields = func() map[string]resultV4FieldKind {
 	add("error.", "message", v4String)
 	add("error.", "details", v4JSON)
 	add("recovery.", "entry reference input_state cause", v4Token)
-	add("observation.", "status id captured_at visual tree_change hint", v4Token)
+	add("observation.", "status id captured_at tree_change visual_change", v4Token)
 	add("observation.", "origin revision actionable_until", v4Omitted)
 	add("observation.", "foreground screen image error", v4Object)
 	add("observation.", "quality", v4Omitted)
@@ -1036,17 +1036,21 @@ func renderObservationV4(w *resultV4Writer, raw []byte, top map[string]json.RawM
 			emitted = true
 		}
 	}
-	for _, column := range []struct{ member, key string }{
-		{"visual", "visual"}, {"tree_change", "change"}, {"hint", "hint"},
+	for _, column := range []struct {
+		key   string
+		valid func(string) bool
+	}{
+		{"tree_change", protocol.ValidTreeChange},
+		{"visual_change", protocol.ValidVisualChange},
 	} {
-		rawValue, present := values[column.member]
+		rawValue, present := values[column.key]
 		if !present {
 			continue
 		}
-		if value, valid := rawStringValue(rawValue); valid && resultToken(value) {
+		if value, valid := rawStringValue(rawValue); valid && column.valid(value) {
 			parts = append(parts, column.key+"="+value)
 		} else {
-			w.fallback("/observation/"+column.member, rawValue)
+			w.fallback("/observation/"+column.key, rawValue)
 		}
 		emitted = true
 	}
@@ -1116,7 +1120,7 @@ func renderObservationV4(w *resultV4Writer, raw []byte, top map[string]json.RawM
 	}
 	for _, member := range members {
 		switch member.name {
-		case "id", "status", "foreground", "captured_at", "visual", "tree_change", "hint", "quality", "screen", "missing", "image", "error", "tree", "origin", "revision", "actionable_until":
+		case "id", "status", "foreground", "captured_at", "tree_change", "visual_change", "quality", "screen", "missing", "image", "error", "tree", "origin", "revision", "actionable_until":
 			continue
 		}
 		w.fallback("/observation/"+pointerPart(member.name), member.value)
@@ -2542,7 +2546,7 @@ var resultFields = func() map[string]resultFieldKind {
 	add("error.", "message", fieldString)
 	add("error.", "details", fieldJSON)
 	add("recovery.", "entry reference input_state cause", fieldToken)
-	add("observation.", "status id origin revision captured_at actionable_until visual tree_change hint", fieldToken)
+	add("observation.", "status id origin revision captured_at actionable_until tree_change visual_change", fieldToken)
 	add("observation.", "quality", fieldObject)
 	add("observation.quality.", "state stop_reason", fieldToken)
 	add("observation.quality.", "samples", fieldLiteral)

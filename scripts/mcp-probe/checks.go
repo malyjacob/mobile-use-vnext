@@ -1393,6 +1393,7 @@ func hasInspectBlock(projected *callResult) bool {
 // observation and its image. A refused key is a controlled failure, never a
 // retry.
 func (p *probe) actCheck(ctx context.Context, observationID string) bool {
+	started := time.Now()
 	projected, failure := p.call(ctx, "act", map[string]any{
 		"reference": observationID,
 		"operation": map[string]any{"type": "key", "key": "BACK"},
@@ -1426,7 +1427,9 @@ func (p *probe) actCheck(ctx context.Context, observationID string) bool {
 		return false
 	}
 	if observation.Status != observationComplete && observation.Status != observationPartial {
-		p.reporter.fail("act", "post_observation_status_unexpected", field("status", observation.Status))
+		p.reporter.fail("act", "post_observation_status_unexpected", field("tree_change", observation.TreeChange), field("visual_change", observation.VisualChange),
+			field("elapsed_ms", strconv.FormatInt(time.Since(started).Milliseconds(), 10)),
+			field("status", observation.Status))
 		return false
 	}
 	raw, failure := imageBytes(projected, observation)

@@ -744,6 +744,11 @@ func equalReadNode(a, b *protocol.ReadNode) bool {
 }
 
 func equalReadNodes(a, b *protocol.ReadNode, compareRefs bool) bool {
+	return compareReadNodes(a, b, compareRefs, nil)
+}
+
+// A non-nil changes list allows only the bounded label exception below.
+func compareReadNodes(a, b *protocol.ReadNode, compareRefs bool, changes *[]textPair) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
@@ -753,7 +758,13 @@ func equalReadNodes(a, b *protocol.ReadNode, compareRefs bool) bool {
 	if !a.Bounds.Equal(b.Bounds) {
 		return false
 	}
-	if !equalStrings(a.Label, b.Label) || !equalActions(a.Actions, b.Actions) {
+	if !equalStrings(a.Label, b.Label) {
+		if changes == nil || len(*changes) >= 2 || a.Context || a.Role != protocol.RoleText || len(a.Actions) != 0 || len(a.Children) != 0 {
+			return false
+		}
+		*changes = append(*changes, textPair{a.Ref, b.Ref})
+	}
+	if !equalActions(a.Actions, b.Actions) {
 		return false
 	}
 	if !equalOptionalBool(a.Enabled, b.Enabled) ||
@@ -771,7 +782,7 @@ func equalReadNodes(a, b *protocol.ReadNode, compareRefs bool) bool {
 		return false
 	}
 	for i := range a.Children {
-		if !equalReadNodes(a.Children[i], b.Children[i], compareRefs) {
+		if !compareReadNodes(a.Children[i], b.Children[i], compareRefs, changes) {
 			return false
 		}
 	}

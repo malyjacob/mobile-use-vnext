@@ -2,7 +2,7 @@
 
 `eval/` 提供面向真实大模型的 **全虚拟屏端到端（E2E）基准套件**，基于官方 [Inspect AI](https://inspect.aisi.org.uk/)（`inspect-ai==0.3.295`、`mcp==2.3.0`，Python `>=3.13,<3.14`）与 5 款固定版本开源 Android 应用，经由 ADB 端口转发接入手机端 Streamable HTTP MCP 服务（`127.0.0.1:18883/mcp`）。
 
-套件在**主机侧**独立运行，不改动手机端 `device-service`、`device-mcp`、控制 App（`com.mobileuse.vnext`）或接口契约（发行版本 `0.74.0`、契约号 `53`）。全部 15 道任务严格在虚拟屏模式（`mode=virtual`）下执行，使用程序可判定的硬 Oracle 判分，并从 `.eval` 会话日志聚合白名单过程指标。
+套件在**主机侧**独立运行，不改动手机端 `device-service`、`device-mcp`、控制 App（`com.mobileuse.vnext`）或接口契约（发行版本 `0.75.0`、契约号 `54`）。全部 15 道任务严格在虚拟屏模式（`mode=virtual`）下执行，使用程序可判定的硬 Oracle 判分，并从 `.eval` 会话日志聚合白名单过程指标。
 
 > - **服务安装、端口转发与健康检查**：见 **[运行手册](runbook.md)**；
 > - **MCP / HTTP 接入、结果模式与错误恢复**：见 **[Agent 接入指南](integration.md)** 与 **[MCP 入口](mcp.md)**；
@@ -242,7 +242,7 @@ $env:MOBILE_USE_MCP_TOKEN = "<控制 App 接入密钥>"
 | **T03** | Tasks.org | 侧边抽屉导航、新建清单与批量迁移 | `pm clear` + 预热 + O2 写 6 条 | O2 查库确认清单 `差旅清单` 存在且仅关联 2 条 `出差：` 任务，其余 4 条仍在原清单 |
 | **K01** | Kiwix | 离线 ZIM 检索、信息框与正文提取 | `am force-stop` | 回答精确命中「金」词条符号 `Au`、原子序数 `79` 与熔点时液体密度 `17.31` |
 | **K02** | Kiwix | 首页卡片按需看图（`snap` / `image=true`）+ 文内超链接跳转 | `am force-stop` | 视觉选项命中 `B`（黄橙色）、跳转目标词条命中 `金属`，且轨迹调用过 `snap` 或 `image=true` |
-| **V01** | VLC | `visual=media_surface` 识别与 `watch` 连续分镜观察 | `am force-stop` | 回答按播放顺序精确命中 `RED 42`、`BLUE 79`、`GREEN 15`、`AMBER 88`、`PURPLE 63` |
+| **V01** | VLC | 借助 `watch` 连续分镜识别播放内容 | `am force-stop` | 回答按播放顺序精确命中 `RED 42`、`BLUE 79`、`GREEN 15`、`AMBER 88`、`PURPLE 63` |
 | **V02** | VLC | 播放控制浮层暂停、`app(close)` 与 `end` 干净收尾 | `am force-stop` | `agent_called_end == true`、15s 内 `can_start=true` 且 `cleanup.state == "complete"`、VLC 无活跃播放与前台服务 |
 | **X01** | Kiwix + Markor + Tasks.org | 三应用跨屏信息收集、计算与记录 | `force-stop` Kiwix + 清 Markor + 清/热 Tasks | Markor `elements.md` 含 `金(79)`、`铁(26)`、`17.31`、`55.845(2)`，且 Tasks.org 存在 `复核元素笔记`（备注含 `105`） |
 | **X02** | Markor + Fossify Calendar | 语义过滤未完成条目、跨屏建日程并回写勾选 | 写 `inbox.md` + `pm clear` Calendar | Calendar 回读仅含 `客户现场回访`（未建已完成项），且 `inbox.md` 中该条目更新为 `[x]` |

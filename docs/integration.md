@@ -17,9 +17,9 @@ sequenceDiagram
     participant S as device-service / device-mcp
     C->>S: 1. status({}) — 确认 can_start=true
     C->>S: 2. start({}) — 获取会话与首个 full 观察 O1
-    loop 交互循环（每次 act 消耗当前 ready O 并返回新 O）
+    loop 交互循环（act 认领当前 ready O 后单向消费）
         C->>S: 3. act(reference=O1, ...) / watch / wait_for / observe / snap
-        S-->>C: 返回执行结果 + 新观察 O2（或按 hint=snap/wait_for 只读核对）
+        S-->>C: 按工具和执行结果交付观察或图片，使用实际返回的 ready O
     end
     C->>S: 4. end(reference=P_or_O) — 撤权并启动异步收尾
 ```
@@ -40,7 +40,7 @@ adb forward tcp:18881 tcp:18880
 adb forward tcp:18883 tcp:18882
 ```
 
-- **认证头**：两个入口均使用 `Authorization: Bearer <接入密钥>`；裸 HTTP 工具请求还必须携带 `X-Mobile-Use-Contract: 53`。
+- **认证头**：两个入口均使用 `Authorization: Bearer <接入密钥>`；裸 HTTP 工具请求还必须携带 `X-Mobile-Use-Contract: 54`。
 - **密钥轮换**：轮换后旧密钥立即失效，须从控制 App 复制新密钥并重新配置所有调用方，详见 [手机侧运维](phone-operations.md#6-凭据与轮换)。
 - **回环隔离**：服务仅监听 `127.0.0.1`，请保持宿主配置私有，不要将端口或凭据暴露到局域网或公网。
 
@@ -104,7 +104,7 @@ MCP 服务在 `server/discover` 与兼容 `initialize` 响应中发布同一份�
 
 ### 2.2 结果模式（`text` / `both` / `structured`）
 
-MCP 适配器提供三种结果表示模式，三者承载**完全相同的事实与同一张图片**，模式不用于脱敏或截断、不改变入参 Schema、也不发布 `outputSchema`：
+MCP 适配器提供三种结果表示模式，三者基于同一结果和图片，文本投影按规则省略部分字段，模式不用于脱敏或截断、不改变入参 Schema、也不发布 `outputSchema`：
 
 | 模式 | `content` | `structuredContent` | 适用场景 |
 | --- | --- | --- | --- |
@@ -136,12 +136,11 @@ MCP 适配器提供三种结果表示模式，三者承载**完全相同的事�
 - **外层信封**：以 `result v4 <ok|err> [op=<P>] [state=…] [outcome=…] [phase=…]` 开头、以 `end result` 结尾。常规成功省略 `outcome=executed`；若缺少 `end result`（或 `structured` 错误缺少 `end diagnostic`），说明输出被宿主截断，应改用 `structured` 或通过 `inspect` 的 `node`/`query` 收窄。
 - **单行观察摘要 `obs`**：首个不含 `=` 的字段即为完整观察编号 `O`（如 `O4821_72`），屏幕编号可从 `screen=<W>x<H>@<display_id>` 读取：
   ```text
-  obs [<O>] [status=…] [fg=…] [at=HH:MM:SS] [visual=…] [change=…] [hint=…] [screen=<W>x<H>[@<display_id>]] [rot=…] [missing=…]
+  obs [<O>] [status=…] [fg=…] [at=HH:MM:SS] [tree_change=…] [visual_change=…] [screen=<W>x<H>[@<display_id>]] [rot=…] [missing=…]
   ```
-- **智能信号 `visual` / `change` / `hint`**：
-  - `visual`：`loading`、`image_heavy(<pct>%)`、`media_surface`、`sparse_tree`；
-  - `change`：`act` 常规成功时出现 `unchanged`/`detail_only`/`matched_base`（`matched_base` 表示内容或语境有变、仅差分零差异命中历史基线）；
-  - `hint`：`snap`（建议用同一 `O` 调只读 `snap` 看图）或 `wait_for`（建议调用 `wait_for` 等条件或稳定）。
+- **解读变化**。例如 `obs O7 tree_change=unchanged visual_change=major` 表示树内容相同、两次画面差异较大。视频播放也可能产生这一组合。`tree_change=matched_base` 只说明空差分与指定基线相同。
+  - `visual_change` 省略时没有比较结论，`unknown` 表示样本不可靠。`unchanged` 也可能漏掉细小文字或折线。不要单凭任一变化信号重复输入。
+  - 缺少决定所需的画面细节时用 `snap`。预期内容尚未出现时用 `wait_for` 等待明确条件。树稀疏或稳定都不足以证明页面就绪。
 - **恢复引导行 `recovery`**：写作 `recovery entry=<entry> ref=<精确 O/P|O|P|none> [input=…] [cause=…]`；能确定性证明安全时 `ref=` 直接给出可抄用编号，否则给出抽象词 `O`/`P`（`structured` 中仍保持 `"O"`/`"P"`/`"none"`）。
 
 <details>
@@ -167,7 +166,7 @@ MCP 适配器提供三种结果表示模式，三者承载**完全相同的事�
 
 ```text
 Authorization: Bearer <接入密钥>
-X-Mobile-Use-Contract: 53
+X-Mobile-Use-Contract: 54
 Content-Type: application/json; charset=utf-8
 ```
 
@@ -175,7 +174,7 @@ Content-Type: application/json; charset=utf-8
 $accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
     Authorization           = "Bearer $accessToken"
-    'X-Mobile-Use-Contract' = '53'
+    'X-Mobile-Use-Contract' = '54'
 }
 Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
   -Headers $headers -ContentType 'application/json' -Body '{}'
@@ -404,7 +403,7 @@ $act.act_watch.capture_to_observation_ms       # 采样结束到最终树确定
 $accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
     Authorization           = "Bearer $accessToken"
-    'X-Mobile-Use-Contract' = '53'
+    'X-Mobile-Use-Contract' = '54'
 }
 $start = Invoke-RestMethod http://127.0.0.1:18881/api/start -Method Post `
   -Headers $headers -ContentType 'application/json' -Body '{}'

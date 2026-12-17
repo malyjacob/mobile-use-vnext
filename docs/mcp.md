@@ -9,7 +9,7 @@
 flowchart LR
     Host["MCP 宿主<br/>(RikkaHub / Cursor / Antigravity / Claude)"] -->|POST /mcp + Bearer + 可选 Result-Mode| Adapter["cmd/device-mcp (127.0.0.1:18882)"]
     Adapter -->|strict decode + P 预分配| Client["internal/client"]
-    Client -->|POST /api/tool + Contract 53| Service["device-service (127.0.0.1:18880)"]
+    Client -->|POST /api/tool + Contract 54| Service["device-service (127.0.0.1:18880)"]
     Adapter -.->|文本投影| Text["result v4 + tree v5 / inspect v3 / shell v2 + ImageContent"]
     Adapter -.->|结构化投影| Struct["structuredContent (无损 Result JSON) + ImageContent"]
 ```
@@ -197,12 +197,12 @@ end result
 
 - **观察行 `obs`**：首个不含 `=` 的字段即为完整 `O`：
   ```text
-  obs [<O>] [status=<partial|failed|…>] [fg=<前景>] [at=HH:MM:SS] [visual=…] [change=…] [hint=…] [screen=<W>x<H>[@<display_id>]] [rot=<1|2|3>] [missing=<a,b>]
+  obs [<O>] [status=<partial|failed|…>] [fg=<前景>] [at=HH:MM:SS] [tree_change=…] [visual_change=…] [screen=<W>x<H>[@<display_id>]] [rot=<1|2|3>] [missing=<a,b>]
   ```
   - `fg`：`<package>#<task_id>` / `<package>` / `#<task_id>` / `present` / `none` / `unknown(<reason>)`；
-  - `visual`：`loading` / `image_heavy(<pct>%)` / `media_surface` / `sparse_tree`；
-  - `change`（仅 `act` 常规成功）：`unchanged` / `detail_only` / `matched_base`（`matched_base` 表示内容/语境有变、差分零差异命中基线）；
-  - `hint`：`snap` / `wait_for`（受控 `scroll` 明确 `effect` 且后帧无视觉分类时抑制 `unchanged`/`detail_only` 触发的 `snap`）。
+  - `tree_change` 可取 `unchanged`、`detail_only` 或 `matched_base`。空差分相对于指定 full 基线。
+  - `visual_change` 可取 `unchanged`、`minor`、`major` 或 `unknown`。前三级描述采样差异，末项表示比较不可靠。省略时没有比较结论。仅 `act` 常规成功交付树时按[观察契约](interface.md#observation-与-quality)输出这两个可选字段。
+  - 动画会干扰比较，任何等级都不能单独作为重复输入的依据。调用方按视觉细节需求选择 `snap`，按预期内容选择 `wait_for`。文本头仍为 `result v4`，解析器须按契约 54 识别观察列。节点行的 `hint` 仍表示控件提示文字。
 - **`text_input` 与 `partial` 示例**：
   ```text
   result v4 err op=P7391_14 outcome=partial

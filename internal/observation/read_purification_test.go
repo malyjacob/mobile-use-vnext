@@ -485,17 +485,3 @@ func TestCompactProjectionOnReportedCardShapes(t *testing.T) {
 		t.Fatal("detailed view must keep the card")
 	}
 }
-
-func TestInferVisualHintOnCapturedTree(t *testing.T) {
-	builder := newCap(1000, 1000)
-	rootIdx := builder.root()
-	builder.add(rootIdx, defaultEmptyRaw(rect(0, 0, 1000, 600), "android.widget.ImageView"))
-	builder.add(rootIdx,
-		withText(defaultEmptyRaw(rect(0, 700, 1000, 760), "android.widget.TextView"), "封面"))
-
-	snap := buildOne(t, NewBuilder(), builder.capture())
-	kind, value := InferVisualHint(snap.Tree, "com.example.gallery")
-	if kind != VisualKindImageHeavy || value != "image_heavy(60%)" {
-		t.Fatalf("captured page hint = (%q,%q), want (image_heavy,image_heavy(60%%))", kind, value)
-	}
-}

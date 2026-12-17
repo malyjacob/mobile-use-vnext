@@ -46,15 +46,7 @@
 // New compact output uses ordinary definitions only. Readers continue to expand
 // historical chain definitions, assigning indented children to the chain tail.
 //
-// # Visual hint
-//
-// ClassifyVisual uses the complete public tree, optional raw capture, and
-// optional settle quality. It returns the first applicable class in this order:
-// "loading" for low-content pages with a progress indicator or qualifying
-// instability, "image_heavy(<pct>%)" for substantial foreground image coverage,
-// "media_surface" for substantial media view coverage on a low-content page,
-// and "sparse_tree" for pages with little readable text and few controls.
-// Classification uses only the supplied in-memory facts.
+// # Observation comparisons
 //
 // EqualCompactContent and EqualPublicTreeContent compare ordered logical tree
 // contents independently of ref numbering. Compact comparison also checks the

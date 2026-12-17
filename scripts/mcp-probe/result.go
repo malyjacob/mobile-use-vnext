@@ -197,21 +197,20 @@ type waitView struct {
 
 // observationView is the observation header; tree bodies are not interpreted.
 type observationView struct {
-	Status     string          `json:"status"`
-	ID         string          `json:"id"`
-	Origin     string          `json:"origin"`
-	Revision   int             `json:"revision"`
-	CapturedAt string          `json:"captured_at"`
-	Visual     string          `json:"visual"`
-	TreeChange string          `json:"tree_change"`
-	Hint       string          `json:"hint"`
-	Quality    *qualityView    `json:"quality"`
-	Screen     *screenView     `json:"screen"`
-	Foreground *foregroundView `json:"foreground"`
-	Missing    []string        `json:"missing"`
-	Tree       *treeView       `json:"tree"`
-	Image      *imageView      `json:"image"`
-	Error      *errorView      `json:"error"`
+	Status       string          `json:"status"`
+	ID           string          `json:"id"`
+	Origin       string          `json:"origin"`
+	Revision     int             `json:"revision"`
+	CapturedAt   string          `json:"captured_at"`
+	Quality      *qualityView    `json:"quality"`
+	Screen       *screenView     `json:"screen"`
+	Foreground   *foregroundView `json:"foreground"`
+	TreeChange   string          `json:"tree_change"`
+	VisualChange string          `json:"visual_change"`
+	Tree         *treeView       `json:"tree"`
+	Missing      []string        `json:"missing"`
+	Image        *imageView      `json:"image"`
+	Error        *errorView      `json:"error"`
 }
 
 // notificationView is the notify delivery fact carried by the v4 aggregate
@@ -348,6 +347,9 @@ func project(result *sdk.CallToolResult, mode string, requestRefs ...string) (*c
 		if structuredObject, err = exactObject(encoded); err != nil {
 			return nil, failf("structured_content_unusable")
 		}
+		if failure := checkObservationChanges(structuredObject); failure != nil {
+			return nil, failure
+		}
 		if err := json.Unmarshal(encoded, &structuredView); err != nil {
 			return nil, failf("structured_content_unusable")
 		}
@@ -422,9 +424,7 @@ func project(result *sdk.CallToolResult, mode string, requestRefs ...string) (*c
 	if failure := checkAutoRecovery(projected.view.AutoRecovery); failure != nil {
 		return nil, failure
 	}
-	// Every result mode shares the checks on decoded observation metadata and
-	// the tree projection.
-	if failure := checkProjectionConsistency(projected); failure != nil {
+	if failure := checkTreeBodyAgainstStructured(projected); failure != nil {
 		return nil, failure
 	}
 	return projected, nil

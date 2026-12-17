@@ -2,10 +2,17 @@ package com.mobileuse.vnext;
 
 import android.os.ParcelFileDescriptor;
 import android.os.RemoteException;
+import android.system.Os;
+import android.system.OsConstants;
+import android.system.StructPollfd;
 
 import com.mobileuse.vnext.shizuku.IShizukuUserService;
 import com.mobileuse.vnext.shizuku.ShizukuServiceRules;
+import com.mobileuse.vnext.shizuku.VisualDeadline;
+import com.mobileuse.vnext.shizuku.VisualThumbnailSampler;
 
+import java.io.File;
+import java.io.FileDescriptor;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -62,6 +69,7 @@ final class ShizukuPrimitive {
     // removes most doubling copies without reserving the full 24 MiB cap.
     private static final byte[] EMPTY = new byte[0];
     private static final long READ_GRACE_MS = 3000L;
+    private static final ThreadPoolExecutor VISUAL_READER = VisualDeadline.worker("mu04-thumb-pipe");
 
     private ShizukuPrimitive() {
     }
@@ -162,6 +170,124 @@ final class ShizukuPrimitive {
             gesture(service, command, timeoutMs, gestureCancel, result);
         }
         return result;
+    }
+
+    /** Runs entirely on the bounded visual worker, including every Binder identity check. */
+    static Result visual(ShizukuUserServiceSession session, int expectedUid,
+            VisualSample sample, String sfid, String instance, String generation,
+            String probeCommand, VisualDeadline deadline) throws Exception {
+        Result result = new Result();
+        if (!deadline.live()) return result;
+        IShizukuUserService service = session.acquire();
+        if (service == null) return result;
+        result.uid = uidOf(service);
+        if (!deadline.live() || result.uid != expectedUid) return result;
+        int serverUid = session.serverUid();
+        if (!deadline.live()) return result;
+        if (serverUid >= 0 && serverUid != expectedUid) {
+            result.uid = serverUid;
+            return result;
+        }
+        Boolean granted = session.checkServerPermission();
+        if (!deadline.live() || session.acquire() != service) return result;
+        if (!Boolean.TRUE.equals(granted)) {
+            result.permissionLost = true;
+            if (granted != null) result.status = "rejected";
+            return result;
+        }
+        VisualSample.DisplaySource source = SelfDeployShizuku.visualSource();
+        if (source == null) return result;
+        byte[] payload;
+        if (probeCommand != null) {
+            // ProbeDisplay performs the same two read-only checks as a normal capture.
+            // Keep optional checks out of executeWithPipes and its independent grace periods.
+            if (sample != null || !ShizukuBridgeRules.visualProbeCommand(probeCommand)
+                    || !deadline.live() || source.measure(instance, generation) == null) return result;
+            payload = visualPipe(service, "command", probeCommand, null, deadline, result);
+            if (!deadline.live() || source.measure(instance, generation) == null) return result;
+        } else {
+            payload = sample.collect(source, instance, generation, deadline,
+                    () -> service == session.acquire() && source == SelfDeployShizuku.visualSource()
+                            ? visualPipe(service, "screenshot_thumb", sfid + " " + sample.max,
+                                    sample, deadline, result) : null);
+        }
+        if (payload != null && deadline.live() && service == session.acquire()
+                && source == SelfDeployShizuku.visualSource()) {
+            result.status = "ok";
+            result.exitCode = 0;
+            result.stdout = payload;
+        }
+        return result;
+    }
+
+    private static byte[] visualPipe(IShizukuUserService service, String kind, String arg,
+            VisualSample sample, VisualDeadline deadline, Result result) throws Exception {
+        if (!deadline.live()) return null;
+        ParcelFileDescriptor[] pipe = ParcelFileDescriptor.createPipe();
+        if (!deadline.onClose(() -> {
+            closeQuietly(pipe[0]);
+            closeQuietly(pipe[1]);
+        })) return null;
+        // No ordinary stream workers or read grace. Require a bounded dump or an exact frame, plus EOF.
+        FutureTask<byte[]> reader = new FutureTask<>(() -> readVisualPipe(pipe[0], sample, deadline));
+        try (ParcelFileDescriptor stderr = ParcelFileDescriptor.open(
+                new File("/dev/null"), ParcelFileDescriptor.MODE_WRITE_ONLY)) {
+            if (!deadline.live()) return null;
+            VISUAL_READER.execute(reader);
+            int exit;
+            try {
+                if (!deadline.live()) return null;
+                int remaining = deadline.remaining();
+                if (remaining < 1) return null;
+                exit = service.run(kind, arg, remaining, pipe[1], stderr);
+            } finally {
+                closeQuietly(pipe[1]);
+            }
+            if (sample != null && exit == ShizukuServiceRules.SCREENSHOT_TIMEOUT_RESULT) {
+                result.status = ShizukuBridgeRules.STATUS_TIMEOUT;
+            }
+            if (exit != 0 || !deadline.live()) return null;
+            return reader.get(deadline.remaining(), TimeUnit.MILLISECONDS);
+        } finally {
+            reader.cancel(false);
+            closeQuietly(pipe[1]);
+            closeQuietly(pipe[0]);
+        }
+    }
+
+    private static byte[] readVisualPipe(ParcelFileDescriptor input, VisualSample sample,
+            VisualDeadline deadline) throws Exception {
+        // A blocking read can retain the reader after cancellation even if another thread
+        // closes its descriptor. Poll in short slices so the writer sees the lost reader.
+        try {
+            ShizukuBridgeRules.StreamBuffer dump = sample == null
+                    ? new ShizukuBridgeRules.StreamBuffer(MAX_STDOUT) : null;
+            byte[] bytes = sample == null ? new byte[CHUNK] : new byte[VisualThumbnailSampler.HEADER
+                    + 3 * sample.size.thumbWidth * sample.size.thumbHeight];
+            FileDescriptor fd = input.getFileDescriptor();
+            StructPollfd poll = new StructPollfd();
+            poll.fd = fd;
+            poll.events = (short) OsConstants.POLLIN;
+            StructPollfd[] fds = {poll};
+            int offset = 0;
+            while (deadline.live()) {
+                if (Os.poll(fds, Math.min(5, deadline.remaining())) == 0) continue;
+                if (!deadline.live()) return null;
+                if (dump != null) {
+                    int count = Os.read(fd, bytes, 0, Math.min(bytes.length, dump.readLimit()));
+                    if (count == 0) return java.util.Arrays.copyOf(dump.array(), dump.length());
+                    if (count < 0 || !dump.append(bytes, count)) return null;
+                    continue;
+                }
+                if (offset == bytes.length) return Os.read(fd, new byte[1], 0, 1) == 0 ? bytes : null;
+                int n = Os.read(fd, bytes, offset, bytes.length - offset);
+                if (n <= 0) return null;
+                offset += n;
+            }
+            return null;
+        } finally {
+            closeQuietly(input);
+        }
     }
 
     private static void verify(IShizukuUserService service, int timeoutMs, Result result) {

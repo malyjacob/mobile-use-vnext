@@ -13,5 +13,5 @@ func boottimeMilliseconds() int64 {
 	if err := unix.ClockGettime(unix.CLOCK_BOOTTIME, &timespec); err != nil {
 		return 0
 	}
-	return timespec.Nano()/1_000_000 + timespec.Sec*1000
+	return bootMillis(timespec.Nano())
 }

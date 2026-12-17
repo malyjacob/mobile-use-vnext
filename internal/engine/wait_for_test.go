@@ -160,17 +160,16 @@ func TestWaitForQueryHitReusesCandidateFrame(t *testing.T) {
 
 // TestWaitForConditionCue distinguishes an early condition hit from an unstable
 // sparse frame that exhausted the sample limit. Both must publish their quality
-// and use it when deciding the visual classification.
+// independently of any action comparison.
 func TestWaitForConditionCue(t *testing.T) {
 	for _, tc := range []struct {
 		name, query, trigger, stopReason string
 		samples                          int
-		visual, hint                     string
 	}{
 		{"second frame hits condition", "完成", protocol.WaitTriggerQuery, protocol.QualityStopCondition,
-			2, "sparse_tree", protocol.HintSnap},
+			2},
 		{"sparse frames reach sample limit", "永不出现", protocol.WaitTriggerTimeout, protocol.QualityStopMaxSamples,
-			3, "loading", protocol.HintWaitFor},
+			3},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, reference := waitForTestHarness(t)
@@ -187,7 +186,7 @@ func TestWaitForConditionCue(t *testing.T) {
 			}
 			requireFullTree(t, result.Observation, 2)
 			requireQuality(t, result.Observation.Quality, protocol.QualityUnstable, tc.samples, tc.stopReason)
-			requireObservationCue(t, result.Observation, tc.visual, "", tc.hint)
+			requireChanges(t, result.Observation, "", "")
 		})
 	}
 }

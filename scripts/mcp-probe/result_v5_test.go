@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/json/v2"
 	"testing"
 	"time"
 )
@@ -433,73 +432,16 @@ func TestInspectRejectsTruncatedColumn(t *testing.T) {
 	})
 }
 
-// TestObsLineVisualTokenGrammar pins the visual column's closed set, including
-// the canonical range of the whole-page image percentage.
-func TestObsLineVisualTokenGrammar(t *testing.T) {
-	accepted := []string{"loading", "media_surface", "sparse_tree", "image_heavy(45%)", "image_heavy(52%)", "image_heavy(100%)"}
-	for _, token := range accepted {
-		t.Run("accept "+token, func(t *testing.T) {
-			decoded, failure := decodeResultText(
-				"result v4 ok\nobs O4821_85 at=22:08:55 visual=" + token + "\nend result\n")
-			if failure != nil {
-				t.Fatalf("valid visual rejected: %s %v", failure.reason, failure.fields)
-			}
-			if decoded.view.Observation == nil || decoded.view.Observation.Visual != token {
-				t.Fatalf("observation visual = %+v", decoded.view.Observation)
-			}
-			value, ok := lookupPath(decoded.object, []string{"observation", "visual"})
-			if !ok || value != token {
-				t.Fatalf("projected visual = %#v, %v", value, ok)
-			}
-		})
-	}
-
-	rejected := []struct {
-		name   string
-		line   string
-		reason string
-	}{
-		{name: "below the clamped floor", line: "visual=image_heavy(44%)", reason: "text_result_obs_invalid"},
-		{name: "zero percent", line: "visual=image_heavy(0%)", reason: "text_result_obs_invalid"},
-		{name: "above one hundred", line: "visual=image_heavy(101%)", reason: "text_result_obs_invalid"},
-		{name: "padded percentage", line: "visual=image_heavy(045%)", reason: "text_result_obs_invalid"},
-		{name: "missing percent sign", line: "visual=image_heavy(52)", reason: "text_result_obs_invalid"},
-		{name: "empty percentage", line: "visual=image_heavy()", reason: "text_result_obs_invalid"},
-		{name: "trailing token", line: "visual=image_heavy(52%)x", reason: "text_result_obs_invalid"},
-		{name: "unknown kind", line: "visual=sparse", reason: "text_result_obs_invalid"},
-		{name: "dash spelling", line: "visual=image-heavy(52%)", reason: "text_result_obs_invalid"},
-		{name: "empty value", line: "visual=", reason: "text_result_obs_invalid"},
-		{name: "before the capture time", line: "visual=sparse_tree at=22:08:55", reason: "text_result_obs_invalid"},
-		{name: "duplicate column", line: "visual=sparse_tree visual=sparse_tree", reason: "text_result_obs_invalid"},
-	}
-	for _, testCase := range rejected {
-		t.Run(testCase.name, func(t *testing.T) {
-			text := "result v4 ok\nobs O4821_85 " + testCase.line + "\nend result\n"
-			if _, failure := decodeResultText(text); failure == nil ||
-				failure.reason != testCase.reason {
-				t.Fatalf("failure = %v, want %s", failure, testCase.reason)
-			}
-		})
-	}
-
-	t.Run("quality stays rejected after a visual token", func(t *testing.T) {
-		text := "result v4 ok\nobs O4821_85 visual=sparse_tree" +
-			" quality=unstable(max_samples)\nend result\n"
-		if _, failure := decodeResultText(text); failure == nil ||
-			failure.reason != "text_result_obs_quality_present" {
-			t.Fatalf("failure = %v, want text_result_obs_quality_present", failure)
-		}
-	})
-}
-
-func TestObsLineChangeAndHintTokenGrammar(t *testing.T) {
+func TestObsLineChangeTokenGrammar(t *testing.T) {
 	const prefix = "result v4 ok\nobs O4821_85 "
-	const suffix = "\nend result\n"
-	for _, test := range []struct{ line, change, hint string }{
-		{"change=unchanged", "unchanged", ""},
-		{"hint=snap", "", "snap"},
-		{"visual=loading change=detail_only hint=wait_for screen=1080x2400", "detail_only", "wait_for"},
-		{"change=matched_base", "matched_base", ""},
+	const suffix = "\n\ntree v5 delta base=_72 changes=0\n\nend tree\nend result\n"
+	for _, test := range []struct{ line, tree, visual string }{
+		{"tree_change=unchanged", "unchanged", ""},
+		{"tree_change=matched_base", "matched_base", ""},
+		{"visual_change=unchanged", "", "unchanged"},
+		{"tree_change=detail_only visual_change=minor", "detail_only", "minor"},
+		{"at=22:08:55 tree_change=unchanged visual_change=major rot=2", "unchanged", "major"},
+		{"status=partial visual_change=unknown missing=image", "", "unknown"},
 	} {
 		t.Run(test.line, func(t *testing.T) {
 			decoded, failure := decodeResultText(prefix + test.line + suffix)
@@ -507,21 +449,32 @@ func TestObsLineChangeAndHintTokenGrammar(t *testing.T) {
 				t.Fatalf("decode: %v", failure)
 			}
 			observation := decoded.view.Observation
-			if observation == nil || observation.TreeChange != test.change || observation.Hint != test.hint {
+			if observation == nil || observation.TreeChange != test.tree || observation.VisualChange != test.visual {
 				t.Fatalf("unexpected observation: %+v", observation)
 			}
 		})
 	}
 	for _, line := range []string{
-		"change=changed", "hint=observe", "change=", "hint=",
-		"change=unchanged visual=sparse_tree", "hint=snap change=unchanged",
-		"screen=1080x2400 hint=snap", "change=unchanged change=matched_base", "hint=snap hint=wait_for",
+		"change=unchanged", "hint=snap", "hint=wait_for", "visual=loading", "visual=image_heavy(52%)",
+		"tree_change=", "visual_change=", "tree_change=unknown", "visual_change=detail_only",
+		"tree_change=changed", "visual_change=Major", "visual_change=null", "visual_change=\"\"",
+		"visual_change=minor tree_change=unchanged", "visual_change=major at=22:08:55",
+		"screen=1080x2400 tree_change=detail_only", "rot=2 visual_change=minor",
+		"tree_change=unchanged tree_change=matched_base", "visual_change=major visual_change=major",
 	} {
 		t.Run(line, func(t *testing.T) {
 			if _, failure := decodeResultText(prefix + line + suffix); failure == nil || failure.reason != "text_result_obs_invalid" {
 				t.Fatalf("failure = %v, want text_result_obs_invalid", failure)
 			}
 		})
+	}
+	for _, test := range []struct{ line, reason string }{
+		{"visual_change=minor quality=unstable(max_samples)", "text_result_obs_quality_present"},
+		{"tree_change=matched_base visual_change=unknown", "observation_visual_change_with_matched_base"},
+	} {
+		if _, failure := decodeResultText(prefix + test.line + suffix); failure == nil || failure.reason != test.reason {
+			t.Fatalf("failure = %v, want %s", failure, test.reason)
+		}
 	}
 }
 
@@ -593,130 +546,20 @@ func TestV4TreeBlockIsNoLongerReadable(t *testing.T) {
 	}
 }
 
-// TestCompareResultTextToStructuredVisual pins the new observation member on the
-// cross-mode gate: the text projection must state exactly the structured hint.
-func TestCompareResultTextToStructuredVisual(t *testing.T) {
-	structured := map[string]any{
-		"operation_id": "P4821_1",
-		"observation": map[string]any{
-			"status": observationComplete,
-			"id":     "O4821_1",
-			"visual": "image_heavy(52%)",
-			"tree": map[string]any{
-				"format": treeFull, "scope": "reported_visible_with_context",
-				"view": "compact",
-			},
-		},
-	}
-	withVisual := "result v4 ok op=P4821_1\nobs O4821_1 visual=image_heavy(52%)\n\n" +
-		"tree v5 full nodes=1\n\nn1 root 0,0,1080,2400\nend tree\nend result\n"
-	decoded, failure := decodeResultText(withVisual)
-	if failure != nil {
-		t.Fatalf("decode visual frame: %s %v", failure.reason, failure.fields)
-	}
-	var view resultView
-	encoded, err := json.Marshal(structured)
-	if err != nil {
-		t.Fatalf("encode structured fixture: %v", err)
-	}
-	if err := json.Unmarshal(encoded, &view); err != nil {
-		t.Fatalf("decode structured fixture: %v", err)
-	}
-	if failure := compareResultTextToStructured(decoded, structured, view, ""); failure != nil {
-		t.Fatalf("matching visual rejected: %s %v", failure.reason, failure.fields)
-	}
-
-	t.Run("omitted text visual", func(t *testing.T) {
-		text := "result v4 ok op=P4821_1\nobs O4821_1\n\n" +
-			"tree v5 full nodes=1\n\nn1 root 0,0,1080,2400\nend tree\nend result\n"
-		omitted, failure := decodeResultText(text)
-		if failure != nil {
-			t.Fatalf("decode omitted visual: %s", failure.reason)
-		}
-		if failure := compareResultTextToStructured(omitted,
-			deepCloneObject(structured), view, ""); failure == nil ||
-			failure.reason != "both_mode_object_mismatch" {
-			t.Fatalf("omitted visual = %v, want both_mode_object_mismatch", failure)
-		}
-	})
-
-	t.Run("switched text visual", func(t *testing.T) {
-		text := "result v4 ok op=P4821_1\nobs O4821_1 visual=sparse_tree\n\n" +
-			"tree v5 full nodes=1\n\nn1 root 0,0,1080,2400\nend tree\nend result\n"
-		switched, failure := decodeResultText(text)
-		if failure != nil {
-			t.Fatalf("decode switched visual: %s", failure.reason)
-		}
-		if failure := compareResultTextToStructured(switched,
-			deepCloneObject(structured), view, ""); failure == nil ||
-			failure.reason != "both_mode_object_mismatch" {
-			t.Fatalf("switched visual = %v, want both_mode_object_mismatch", failure)
-		}
-	})
-}
-
-// TestFakeResultTextRendersVisualOnObsLine proves the fake adapter and the probe
-// agree on the declared column: the emitter writes the hint between the capture
-// time and the screen, and the decoder reads it back unchanged.
-func TestFakeResultTextRendersVisualOnObsLine(t *testing.T) {
-	payload := map[string]any{
-		"operation_id": "P4821_1",
-		"observation": map[string]any{
-			"status": observationComplete,
-			"id":     "O4821_1",
-			"visual": "image_heavy(52%)",
-			"screen": map[string]any{
-				"width": 1080, "height": 2400, "rotation": 2, "display_id": 148,
-			},
-		},
-	}
-	text := fakeResultText(payload, false)
-	want := "obs O4821_1 visual=image_heavy(52%) screen=1080x2400@148 rot=2\n"
-	if !containsLine(text, want) {
-		t.Fatalf("fake obs line missing %q in:\n%s", want, text)
-	}
-	decoded, failure := decodeResultText(text)
-	if failure != nil {
-		t.Fatalf("decode fake visual frame: %s %v", failure.reason, failure.fields)
-	}
-	if decoded.view.Observation == nil ||
-		decoded.view.Observation.Visual != "image_heavy(52%)" {
-		t.Fatalf("observation = %+v", decoded.view.Observation)
-	}
-}
-
-// containsLine reports whether one exact line appears in text.
-func containsLine(text, line string) bool {
-	for _, candidate := range bytes.Split([]byte(text), []byte("\n")) {
-		if string(candidate)+"\n" == line {
-			return true
-		}
-	}
-	return false
-}
-
-// TestProbeObserveAcceptsVisualHint drives one real observe check against the fake
-// adapter: a classified frame must pass in both readable-and-structured mode while
-// the projection still carries the v5 tree block and the v3 inspection block.
-func TestProbeObserveAcceptsVisualHint(t *testing.T) {
-	for _, mode := range []string{resultModeBoth, resultModeText} {
+// Drive the fake adapter with the same key action and image request as the probe.
+func TestProbeActAcceptsVisualChange(t *testing.T) {
+	for _, mode := range []string{resultModeBoth, resultModeText, resultModeStructured} {
 		t.Run(mode, func(t *testing.T) {
 			adapter := newFakeAdapter()
 			adapter.resultMode = mode
-			adapter.visual = "sparse_tree"
+			adapter.visualChange = "major"
 			session := startFakeAdapter(t, adapter)
 			var output bytes.Buffer
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
-			runner := &probe{
-				reporter: newReporter(&output), session: session, resultMode: mode,
-			}
-			if _, ok := runner.observeCheck(ctx, "O4821_1"); !ok {
-				t.Fatalf("observe with visual failed:\n%s", output.String())
-			}
-			if !bytes.Contains(output.Bytes(), []byte("PASS observe")) ||
-				!bytes.Contains(output.Bytes(), []byte("tree_block=v5")) {
-				t.Fatalf("observe pass line lacks the v5 block:\n%s", output.String())
+			runner := &probe{reporter: newReporter(&output), session: session, resultMode: mode}
+			if !runner.actCheck(ctx, "O4821_1") {
+				t.Fatalf("act with visual change failed:\n%s", output.String())
 			}
 		})
 	}

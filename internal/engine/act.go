@@ -176,6 +176,10 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 	}
 	e.mu.Unlock()
 
+	if e.visualSampler != nil && (operation.Type != "text" || operation.EffectiveAutoSubmit()) {
+		work.visual = &actVisual{gesture: operation.Type == "pinch" || operation.Type == "double_tap"}
+		defer func() { work.visual = nil }()
+	}
 	e.setOperationPhase(op, "revalidate")
 	e.setWorkPhase(work, "act.revalidate")
 	revalidationStarted := time.Now()
@@ -193,6 +197,9 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 		if !e.actRevalidationAuthorized(work, op, obs) {
 			revalidateErr = stoppedActRevalidation()
 			break
+		}
+		if attempt > 1 && work.visual != nil {
+			work.visual.pre = nil
 		}
 		if gesture != nil {
 			fresh, gestureFrame, revalidateErr = e.revalidateGestureTarget(work, obs, gesture, attempt)
@@ -414,15 +421,6 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 		state := e.inferScrollEffect(work, frame, postObs, public, scroll.direction)
 		if e.commitScrollEffect(work, op, state) {
 			result.Effect = &protocol.Effect{State: state}
-			// A decided effect makes a tree-only change hint redundant. The raw
-			// visual classification must also be empty: a delta frame may omit the
-			// repeated visual token, so public.Visual alone cannot guard image-heavy
-			// or media surfaces.
-			if (state == protocol.EffectObserved || state == protocol.EffectNotObserved) &&
-				postObs != nil && postObs.VisualKind == "" &&
-				public != nil && public.Visual == "" && public.Hint == protocol.HintSnap {
-				public.Hint = ""
-			}
 		} else {
 			// The effect was computed outside the state lock but its commit
 			// gate no longer holds (revoked/frozen): the first result must not
@@ -686,6 +684,9 @@ func (e *Engine) captureForActRevalidation(work *workState) (
 		return nil, nil, protocol.NewError(503, protocol.CodeDisplayUnavailable,
 			"目标屏幕不可用")
 	}
+	if !e.sampleBeforeProof(work, session.Display, state.SFID) {
+		return nil, nil, stoppedActRevalidation()
+	}
 	capture, err := e.dev.Capture(work.Ctx, session.Display)
 	if e.workRevoked(work) || work.Ctx.Err() != nil {
 		return nil, nil, stoppedActRevalidation()
@@ -727,6 +728,9 @@ func (e *Engine) revalidateKeyTarget(work *workState, obs *observationState) (
 	if err != nil || !state.Exists {
 		return nil, nil, 0, protocol.NewError(503, protocol.CodeDisplayUnavailable,
 			"目标屏幕不可用")
+	}
+	if !e.sampleBeforeProof(work, session.Display, state.SFID) {
+		return nil, nil, 0, stoppedActRevalidation()
 	}
 	foreground, foregroundErr := e.dev.Foreground(work.Ctx, session.Display.ID)
 	if e.workRevoked(work) || work.Ctx.Err() != nil {

@@ -8,7 +8,7 @@
 
 | 类别 | 端点 / 章节 | 说明 |
 | --- | --- | --- |
-| **全局规则** | [§1 接入约定](#1-接入约定) · [§2 结果分层与错误](#2-结果分层与错误) | 方法、认证、契约头 `53`、严格 JSON、结果对象与 HTTP 错误映射 |
+| **全局规则** | [§1 接入约定](#1-接入约定) · [§2 结果分层与错误](#2-结果分层与错误) | 方法、认证、契约头 `54`、严格 JSON、结果对象与 HTTP 错误映射 |
 | **会话控制** | [§3 `start`](#3-post-apistart) · [§4 `status`](#4-post-apistatus) · [§12 `keepalive`](#post-apikeepalive) · [§7 `end`](#7-post-apiend) | 会话创建、只读查询、租期显式覆盖与独立撤权收尾 |
 | **观察与等待** | [§5 `observe`](#5-post-apiobserve) · [§5.1 `snap`](#51-post-apisnap) · [§5.2 `watch`](#52-post-apiwatch) · [§14 `wait_for`](#14-post-apiwait_for) · [§12 `inspect`](#post-apiinspect) | 观察树与附图、只读单图、连续分镜采样、服务端条件等待与历史补看 |
 | **交互与系统** | [§6 `act`](#6-post-apiact) · [§12 `app`](#post-apiapp) · [§12 `shell`](#post-apishell) | 界面操作（8 种动作）、应用生命周期（7 种 kind）与受管命令 |
@@ -25,7 +25,7 @@
 | **HTTP 方法** | 全部业务端点只接受 `POST`（除 `GET /health`）；其他方法返回 `405`，错误码 `invalid_request` |
 | **身份认证** | `/api/*` 用 `agent_token`；`/v1/control/*` 用 `control_token`；`Authorization: Bearer <token>` |
 | **身份隔离** | `agent_token` 不能访问 `/v1/control/*`，`control_token` 不能访问 `/api/*`；越权返回 `401 unauthorized` |
-| **共同契约** | `/api/*` 必须带 `X-Mobile-Use-Contract: 53`（精确相等）；缺失或不等返回 `409 contract_mismatch` |
+| **共同契约** | `/api/*` 必须带 `X-Mobile-Use-Contract: 54`（精确相等）；缺失或不等返回 `409 contract_mismatch` |
 | **预分配 `P`** | `/api/*` 可带 `X-Mobile-Use-Operation: P…`；缺省由服务端分配；`status` 不使用该头 |
 | **请求体上限** | 必须为单个 JSON 对象：`start`/`status`/`end`/`wait_for` `16 KiB`；`observe`/`shell`/`sync` `32 KiB`；`snap`/`watch`/`inspect`/`keepalive`/`diagnose`/`app`/`stop` `8 KiB`；`act` `64 KiB`；`notify` `16 KiB` |
 | **响应头** | `Content-Type: application/json; charset=utf-8`，`Cache-Control: no-store` |
@@ -60,7 +60,7 @@ observation_state, input_state, message_id, saved, image, session, observation, 
 app, shell, wait, watch, act_watch, notification, diagnosis, cleanup, error, recovery
 ```
 
-**分层互不替代**：`outcome`（动作执行）、`effect`（受控滚动位移）、`text_input`（复合 `text` 的 write/submit 原语）、`auto_recovery`（零派发重验自愈）、`wait`（条件等待结局）、`watch`（独立连续采样摘要）、`act_watch`（`act` 内动作后连拍的状态/摘要/错误）、`image`（`snap`/`watch`/`act(watch)` 顶层图）、`observation.status`/`quality`/`tree_change`/`hint`（观察与只读建议）、`session.state`（会话）、`cleanup.*`（物理收尾）。
+**分层互不替代**：`outcome`（动作执行）、`effect`（受控滚动位移）、`text_input`（复合 `text` 的 write/submit 原语）、`auto_recovery`（零派发重验自愈）、`wait`（条件等待结局）、`watch`（独立连续采样摘要）、`act_watch`（`act` 内动作后连拍的状态/摘要/错误）、`image`（`snap`/`watch`/`act(watch)` 顶层图）、`observation.status`/`quality`/`tree_change`/`visual_change`（观察事实）、`session.state`（会话）、`cleanup.*`（物理收尾）。
 
 ```json
 {"operation_id":"P2","outcome":"not_executed",
@@ -496,7 +496,7 @@ app, shell, wait, watch, act_watch, notification, diagnosis, cleanup, error, rec
 ## 8. `POST /v1/control/sync`
 
 控制 App 每秒心跳同步接口，完整请求/响应示例及规则见 **[控制端协议 §2](control-protocol.md#2-心跳控制同步)**。核心要点：
-- 必填（App 必发）：`contract_version`（必须 `"53"`）、`app_instance_id`、`selected_mode`、`mode_generation`、`input_generation`；App 应发 `app_version`/`mode_ready`/`stop_ready`/`notifications_enabled`/`background_running`，可选 `power_interactive`/`keyguard_locked`/`primary_display`/`display`/`display_lost`/`command_results`/`stop_pending`/`message_acks`/`utc_offset_minutes`（空闲校准，见控制端协议）。`input_generation` 为 App 本地输入授权代次 UUID，服务按 App 实例保存并在工作接纳时冻结；显式 `null`/空串或非 UUID 拒绝该拍，省略时该实例的坐标手势不可用（`503 device_unavailable`）。
+- 必填（App 必发）：`contract_version`（必须 `"54"`）、`app_instance_id`、`selected_mode`、`mode_generation`、`input_generation`；App 应发 `app_version`/`mode_ready`/`stop_ready`/`notifications_enabled`/`background_running`，可选 `power_interactive`/`keyguard_locked`/`primary_display`/`display`/`display_lost`/`command_results`/`stop_pending`/`message_acks`/`utc_offset_minutes`（空闲校准，见控制端协议）。`input_generation` 为 App 本地输入授权代次 UUID，服务按 App 实例保存并在工作接纳时冻结；显式 `null`/空串或非 UUID 拒绝该拍，省略时该实例的坐标手势不可用（`503 device_unavailable`）。
 - 响应返回 `contract_version`、`service_instance_id`、`control`（单调 `revision`、`availability`、`session`、`work`、`last_work`、`cleanup`）、`commands`（每拍 ≤1 条显示命令）、`messages`（每拍 ≤8 条 / 32 KiB 正文）与条件性 `stop` 确认。
 
 ---
@@ -512,7 +512,7 @@ app, shell, wait, watch, act_watch, notification, diagnosis, cleanup, error, rec
 无认证探活端点，仅表明进程可应答（不代表设备就绪或准入开放）：
 
 ```json
-{"status":"ok","contract_version":"53","service_instance_id":"…","release_version":"0.74.0"}
+{"status":"ok","contract_version":"54","service_instance_id":"…","release_version":"0.75.0"}
 ```
 
 ---
@@ -536,29 +536,28 @@ app, shell, wait, watch, act_watch, notification, diagnosis, cleanup, error, rec
 
 ```json
 {"status":"complete","id":"O3","origin":"P1","revision":3,"captured_at":"…","actionable_until":"…",
- "quality":{"state":"unstable","samples":5,"stop_reason":"max_samples"},
+ "quality":{"state":"unstable","samples":4,"stop_reason":"max_samples"},
  "screen":{"width":1080,"height":2400,"rotation":0,"display_id":115},
  "foreground":{"state":"present","package":"com.example","task_id":12},
- "visual":"image_heavy(52%)","tree_change":"unchanged","hint":"snap",
+ "tree_change":"unchanged","visual_change":"major",
  "tree":{"format":"full","scope":"reported_visible_with_context","view":"compact",
    "root":{"ref":"n1","role":"root","bounds":[0,0,1080,2400]}}}
 ```
 
-- **固定编码顺序**：`status`、`id`、`origin`、`revision`、`captured_at`、`actionable_until`、`quality`、`screen`、`foreground`、`visual`、`tree_change`、`hint`、`tree`、`missing`、`image`、`error`。
+- **固定编码顺序**：`status`、`id`、`origin`、`revision`、`captured_at`、`actionable_until`、`quality`、`screen`、`foreground`、`tree_change`、`visual_change`、`tree`、`missing`、`image`、`error`。
 - **`quality`**：出现时固定 `state`（`stable`/`unstable`/`unknown`）、`samples`（有效可比帧数；`observe`/重验交付为 `0`，`act` 默认无图 ≤4/有图 ≤5，`text(auto_submit=false)` 与轻量编辑键无图 ≤3/有图 ≤4，`start` ≤4，`app` 变更 ≤5）、`stop_reason`（`stable`/`max_samples`/`budget`/`unreadable`/`not_sampled`/`condition`/`timeout`）。`quality` 仅材料事实，不限制后续动作授权（`complete+unstable` 与 `partial+stable` 均合法）。`scroll`/`swipe` 的 `stable` 可由连续两帧全等或连续三帧位移证据取得；后者只在唯一视口、同轴刚性平移、近期减速与连续几何余量均成立时使用。
-- **`visual`（固定优先级四值闭集：`loading` > `image_heavy(<pct>%)` > `media_surface` > `sparse_tree`）**：
-  - `full` 输出本次分类；`delta` 恒保留 `loading` 与 `wait_for` 终帧 `sparse_tree`，其余仅在与上一帧（或 `base`）分类不同时输出；无树观察无 `visual`。
 - **`tree_change`（仅 `act` 常规成功比较前后公开树与前景/屏幕语境）**：`unchanged`（紧凑树与完整树均同）、`detail_only`（紧凑树同但完整树不同）、`matched_base`（内容或语境有变但差分零差异命中历史基线；不是“未生效”）。常规变化输出非空差分/full 时省略。
-- **`hint`（只读建议，与 `recovery` 正交）**：`loading` 或非 `wait_for` 终帧/内容变化的 `sparse_tree` 提示 `wait_for`（有图亦然）；其余稀疏帧无图提示 `snap`；其他有非空 `visual` 或 `unchanged`/`detail_only` 且无图时提示 `snap`（受控 `scroll` 已确认 `effect=observed|not_observed` 且后观察帧与本次发布 `visual` 均为空时抑制树触发的 `snap`）。
+- **`visual_change`** 可选。仅在 `act` 常规 `executed` 后观察有树、前台与屏幕几何相同，且满足以下任一条件时比较画面。紧凑树相同，或仅有极小被动文本变化，或操作为 `pinch` / `double_tap`。纯写入 `text(auto_submit=false)` 和最终命中 `matched_base` 的观察一律省略。请求图片失败但树有效仍可比较。
+  - `unchanged` 表示样本差异未达显著阈值，`minor` 和 `major` 表示较小和较大的有效变化面积。`unknown` 表示符合比较条件但样本不可靠，省略表示没有提供比较结果。
+  - 两个字段都不接受空串或 `null`，无树时均省略。观察对象本层禁止 `visual` 和 `hint`。节点的 `hint` 与差分字段语义不变。
+  - 树相对于动作认领的 O（或所选历史基线），像素取自动作附近的两个时点。播放和动画可独立造成 `major`，细线和微小变化也可能漏检。两者均不证明动作成败。
 
 <details>
-<summary>展开查看：visual 四值分类精确统计阈值与衍生不变式</summary>
+<summary>画面比较范围和分级</summary>
 
-1. **`loading`**：前台非 `none` 且满足：① 原始目标显示可见非 `SeekBar` 的 `ProgressBar`（裁屏宽高 `>4px`）+ 全树可读文字 `<80` 非空白码点 + 可交互控件 `<8`；或 ② `quality.state=unstable` 且 `stop_reason != condition` + 可读文字 `<40` + 可交互控件 `<8`。
-2. **`image_heavy(<pct>%)`**：完整公开树非 `context` 无内容无动作无子节点默认 `image` 叶（剔除 `<5%` 碎片、`>=90%` 底图及内含 ≥3 个更小有字/动作节点的承载图，最多取面积最大 64 张）精准并集面积 `>=45%` 屏幕且可读文字 `<150`（`<pct>` 夹在 `45–100`；不要求前台非 `none`）。
-3. **`media_surface`**：前台非 `none`；原始目标显示可见以 `SurfaceView`/`TextureView`/`VideoView`/`PlayerView` 结尾节点（剔除 `<5%` 碎片，最多 16 个）精准并集 `>=25%` 屏幕且可读文字 `<80`、可交互控件 `<10`。
-4. **`sparse_tree`**：前台非 `none`、可读文字 `<20`、可交互控件 `<4`。
-5. **不变式**：`matched_base` 且无 `visual` 时 `hint` 恒空；已交付有效图时 `hint` 永不为 `snap`；无树失败观察三者全空。
+1. 展开历史链并忽略 Ref。极小文本变化要求紧凑树同构，仅 1–2 个非 Context、无动作的文本叶 Label 改变。按各帧自己的 Ref 唯一定位完整树叶，前后裁屏面积均须大于零且小于屏幕的 5%。文字区域照常计分。
+2. 长边至多 160 像素的同源 RGB 样本须匹配显示身份、实际宽高、旋转和缩略尺寸。缺帧、超时、不可比或两帧各至少 99.5% 的像素三通道均不超过 2 时返回 `unknown`。同一可信渲染帧也要经过黑屏检查。
+3. 每个像素取最大通道绝对差 `d`。全图 `N` 个像素，令 `R = sum(clamp(d - 10, 0, 22)) / (22 × N)`。低于 0.4% 为 `unchanged`，从 0.4% 至不足 10% 为 `minor`，达到 10% 为 `major`。
 
 </details>
 

@@ -397,6 +397,7 @@ type Engine struct {
 	projectorFactory func() Projector
 	differ           Differ
 	imaging          ImageEncoder
+	visualSampler    VisualSampler
 	watchEncoder     WatchEncoder
 	// actWatchEncode is the single bounded in-flight encode slot of act burst
 	// contact sheets. A busy slot fails the new burst instead of queueing.
@@ -632,12 +633,7 @@ type observationState struct {
 	ClaimedBy string
 	RetiredAt time.Time
 	Full      bool
-	// VisualKind is the raw visual classification computed for this frame,
-	// independent of whether the hint was published on the wire. A later delta
-	// compares its own kind against it, so the same page never repeats the hint
-	// on every frame while a kind switch is still reported.
-	VisualKind string
-	Error      *protocol.Error
+	Error     *protocol.Error
 }
 
 type operationState struct {
@@ -737,6 +733,8 @@ type operationState struct {
 }
 
 type workState struct {
+	// Only accessed by the action goroutine. Never copied into an O or P.
+	visual *actVisual
 	// SettleAnchor is the non-persisted dispatch-confirmation time that
 	// settleCapture deducts from InitialDelay.
 	SettleAnchor time.Time

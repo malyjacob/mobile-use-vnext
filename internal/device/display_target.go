@@ -37,3 +37,15 @@ func DisplayGenerationOf(ctx context.Context) string {
 	generation, _ := ctx.Value(displayGenerationKey{}).(string)
 	return generation
 }
+
+// Only additional surface checks for optional samples use the bounded visual
+// worker. Normal display probes retain their existing command semantics.
+type visualProbeKey struct{}
+
+func WithVisualProbe(ctx context.Context) context.Context {
+	return context.WithValue(ctx, visualProbeKey{}, true)
+}
+
+func IsVisualProbe(ctx context.Context) bool {
+	return ctx.Value(visualProbeKey{}) == true
+}

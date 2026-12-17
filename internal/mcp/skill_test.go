@@ -56,6 +56,9 @@ func TestMobileUseSkillSync(t *testing.T) {
 		"end_refused_borrowed", "target.app", "keepalive", "any risk to unsaved work",
 		"Skip `watch`", "Use standalone `watch`", "following chat", "proactively send one",
 		"independently", "two queries joined by OR",
+		"tree_change", "matched_base", "visual_change", "minor", "major", "unknown",
+		"omitted field gives no comparison", "Never repeat an action based only on these signals",
+		"sparse or stable tree",
 	} {
 		requireTestContains(t, content, required)
 	}
@@ -66,13 +69,14 @@ func TestMobileUseSkillSync(t *testing.T) {
 	if _, err := protocol.DecodeAct([]byte(examples[0][1])); err != nil {
 		t.Fatal("invalid act example")
 	}
-	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(content))); got != "30b6d727cca252664addef24d8cb9c7f7c95124c7edbcb7a2fe788a504e2cfca" {
+	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(content))); got != "22e9a343d4ac4503fa3ed34af3d043ff930d30938c3ea0427c7381630155d1b5" {
 		t.Errorf("skill digest %s", got)
 	}
 
 	// Guard against retired contract spellings and internal implementation jargon.
 	lower := strings.ToLower(content)
 	for _, forbidden := range []string{
+		"hint=snap", "hint=wait_for", "visual=", " change=matched_base",
 		"observation_id",
 		"press_enter",
 		"allow_ancestor_fallback",

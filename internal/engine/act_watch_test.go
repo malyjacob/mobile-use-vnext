@@ -42,7 +42,14 @@ func TestActWatchSamplesBeforeTreeAndDeliversBoth(t *testing.T) {
 			}
 			return device.ImageSource{CapturedAt: time.Now()}, nil
 		}
+		h.engine.visualSampler = sampleFunc(func(_ context.Context, q device.VisualRequest) (device.VisualSample, error) {
+			if q.Track == "renderer" && dev.calls != 3 {
+				t.Fatal("post sample before end of burst")
+			}
+			return syntheticVisual(q), nil
+		})
 		result := h.actWith(t, "Pwatch", actWatchRequest(t, h, ref, button.Ref, 2, 3))
+		requireChanges(t, result.Observation, "unchanged", "unchanged")
 
 		if result.Outcome != OutcomeExecuted || result.Error != nil {
 			t.Fatalf("outcome=%q error=%+v", result.Outcome, result.Error)
@@ -163,6 +170,7 @@ func TestActWatchFailureKeepsActionAndTree(t *testing.T) {
 		return device.ImageSource{}, errImageUnavailable
 	}
 	result := h.actWith(t, "Pwatch", actWatchRequest(t, h, ref, button.Ref, 2, 3))
+
 	if result.Outcome != OutcomeExecuted || result.Error != nil ||
 		result.Observation == nil || result.Observation.Status != "complete" ||
 		result.Image != nil {
@@ -186,7 +194,11 @@ func TestActWatchTreeFailureKeepsStoryboard(t *testing.T) {
 		return f.captureLocked(display)
 	}
 	h.device.scriptCaptures(normal, failingCapture())
+	h.engine.visualSampler = sampleFunc(func(_ context.Context, q device.VisualRequest) (device.VisualSample, error) {
+		return syntheticVisual(q), nil
+	})
 	result := h.actWith(t, "Pwatch", actWatchRequest(t, h, ref, button.Ref, 2, 3))
+	requireChanges(t, result.Observation, "", "")
 	if result.Outcome != OutcomeExecuted || result.Error != nil {
 		t.Fatalf("result = %+v", result)
 	}

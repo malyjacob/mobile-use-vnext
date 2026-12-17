@@ -1254,10 +1254,7 @@ func TestScrollLogWhitelistDropsUncontrolledField(t *testing.T) {
 	}
 }
 
-// hintPage builds a full-screen scroll page whose plain text units move by
-// delta. Long labels keep the visual classifier neutral; short labels let the
-// page classify as sparse_tree, which exercises the delta de-duplication guard.
-func hintPage(delta int, texts ...string) []rawNodeSpec {
+func effectTextPage(delta int, texts ...string) []rawNodeSpec {
 	specs := effectPage(nil)
 	for index, text := range texts {
 		spec := textUnit(1000+index*300, 200, text)
@@ -1268,21 +1265,18 @@ func hintPage(delta int, texts ...string) []rawNodeSpec {
 	return specs
 }
 
-// TestScrollEffectSuppressesSnapHintWhenDecided covers the act-level hint
-// linkage: a detail-only tree change with a decided effect and no visual
-// classification no longer asks the caller for a screenshot.
-func TestScrollEffectSuppressesSnapHintWhenDecided(t *testing.T) {
+func TestScrollEffectIndependentOfTreeChange(t *testing.T) {
 	longTexts := []string{
 		"alpha article paragraph line one",
 		"bravo article paragraph line two",
 		"charlie article paragraph line three",
 	}
 	h := newHarness(t)
-	pre := hintPage(0, longTexts...)
+	pre := effectTextPage(0, longTexts...)
 	h.device.scriptCaptures(scrollPageStep(pre))
 	start := h.startSession()
 	container := scrollContainerRef(t, h)
-	post := hintPage(-50, longTexts...)
+	post := effectTextPage(-50, longTexts...)
 	h.device.scriptCaptures(scrollPageStep(pre), scrollPageStep(post))
 	result := h.actP(t, "", start.Observation.ID, protocol.Operation{
 		Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: container},
@@ -1295,22 +1289,19 @@ func TestScrollEffectSuppressesSnapHintWhenDecided(t *testing.T) {
 	if result.Observation.TreeChange != protocol.TreeChangeDetailOnly {
 		t.Fatalf("tree_change = %q, want detail_only", result.Observation.TreeChange)
 	}
-	if result.Observation.Hint != "" {
-		t.Fatalf("decided effect kept hint=%q, want suppressed", result.Observation.Hint)
-	}
 }
 
-// TestScrollEffectKeepsSnapHintForSparseDelta is the visual guard: a sparse
-// page keeps its raw visual kind while the delta token is de-duplicated, so the
-// snap hint must survive even when the effect is decided.
-func TestScrollEffectKeepsSnapHintForSparseDelta(t *testing.T) {
+func TestScrollEffectOnSparseDelta(t *testing.T) {
 	texts := []string{"alpha", "bravo", "charlie"}
 	h := newHarness(t)
-	pre := hintPage(0, texts...)
+	h.engine.visualSampler = sampleFunc(func(_ context.Context, q device.VisualRequest) (device.VisualSample, error) {
+		return syntheticVisual(q), nil
+	})
+	pre := effectTextPage(0, texts...)
 	h.device.scriptCaptures(scrollPageStep(pre))
 	start := h.startSession()
 	container := scrollContainerRef(t, h)
-	post := hintPage(-50, texts...)
+	post := effectTextPage(-50, texts...)
 	h.device.scriptCaptures(scrollPageStep(pre), scrollPageStep(post))
 	result := h.actP(t, "", start.Observation.ID, protocol.Operation{
 		Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: container},
@@ -1320,31 +1311,22 @@ func TestScrollEffectKeepsSnapHintForSparseDelta(t *testing.T) {
 	if result.Observation == nil {
 		t.Fatal("scroll published no post observation")
 	}
-	if result.Observation.Visual != "" {
-		t.Fatalf("delta repeated visual=%q, want the raw kind only", result.Observation.Visual)
-	}
-	if result.Observation.Hint != protocol.HintSnap {
-		t.Fatalf("sparse delta hint = %q, want snap", result.Observation.Hint)
-	}
+	requireChanges(t, result.Observation, protocol.TreeChangeDetailOnly, "unchanged")
 }
 
-// TestScrollEffectKeepsSnapHintWhenUnknown covers the opposite boundary: an
-// undecidable effect keeps the tree-only snap hint untouched.
-func TestScrollEffectKeepsSnapHintWhenUnknown(t *testing.T) {
+func TestScrollEffectUnknownOnSparsePage(t *testing.T) {
 	texts := []string{"alpha article paragraph line one"}
 	h := newHarness(t)
-	pre := hintPage(0, texts...)
+	pre := effectTextPage(0, texts...)
 	h.device.scriptCaptures(scrollPageStep(pre))
 	start := h.startSession()
 	container := scrollContainerRef(t, h)
-	post := hintPage(-50, texts...)
+	post := effectTextPage(-50, texts...)
 	h.device.scriptCaptures(scrollPageStep(pre), scrollPageStep(post))
 	result := h.actP(t, "", start.Observation.ID, protocol.Operation{
 		Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: container},
 		Direction: protocol.ScrollDirectionDown,
 	})
 	requireEffect(t, result, protocol.EffectUnknown)
-	if result.Observation == nil || result.Observation.Hint != protocol.HintSnap {
-		t.Fatalf("unknown effect hint = %+v, want snap", result.Observation)
-	}
+	requireChanges(t, result.Observation, protocol.TreeChangeDetailOnly, "")
 }

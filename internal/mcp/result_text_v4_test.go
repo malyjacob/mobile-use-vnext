@@ -15,11 +15,12 @@ func TestResultV4GoldenActSuccess(t *testing.T) {
 		`"quality":{"state":"stable","samples":1,"stop_reason":"stable"},` +
 		`"screen":{"width":1080,"height":2400,"rotation":0,"display_id":148},` +
 		`"foreground":{"state":"present","package":"tv.danmaku.bili","task_id":177},` +
+		`"tree_change":"unchanged","visual_change":"major",` +
 		`"tree":{"format":"full","scope":"reported_visible_with_context","view":"compact",` +
 		`"root":{"ref":"n1","role":"root","bounds":[0,0,1080,2400]}}}}`)
 	text := assertResultTextParity(t, raw, false)
 	want := "result v4 ok op=P7391_12\n" +
-		"obs O4821_85 fg=tv.danmaku.bili#177 at=22:08:55\n" +
+		"obs O4821_85 fg=tv.danmaku.bili#177 at=22:08:55 tree_change=unchanged visual_change=major\n" +
 		"\ntree v5 full nodes=1\n\nn1 root 0,0,1080,2400\nend tree\nend result\n"
 	if text != want {
 		t.Fatalf("golden mismatch\n got:\n%s\nwant:\n%s", text, want)
@@ -308,53 +309,34 @@ func TestResultV4TimestampsAndImages(t *testing.T) {
 	requireTestContains(t, fallback, `json v1 path="/observation/captured_at"`)
 }
 
-// TestResultV4VisualHintLine pins the optional observation.visual member: it is
-// a bare token after at= and before screen=, an absent member emits nothing, and
-// a value that is not a safe token falls back to the json v1 row instead of
-// corrupting the obs line.
-func TestResultV4VisualHintLine(t *testing.T) {
+func TestResultV4ObservationChanges(t *testing.T) {
 	text := assertResultTextParity(t, []byte(`{"observation":{"status":"complete","id":"O1",`+
-		`"captured_at":"2026-11-21T22:08:55Z","visual":"image_heavy(52%)",`+
-		`"screen":{"width":1080,"height":2400,"rotation":0}}}`), false)
-	requireTestContains(t, text, "obs O1 at=22:08:55 visual=image_heavy(52%) screen=1080x2400\n")
-	sparse := assertResultTextParity(t, []byte(`{"observation":{"status":"complete","id":"O1",`+
-		`"visual":"sparse_tree"}}`), false)
-	requireTestContains(t, sparse, "obs O1 visual=sparse_tree\n")
+		`"captured_at":"2026-11-21T22:08:55Z","visual_change":"minor","tree_change":"detail_only",`+
+		`"screen":{"width":1080,"height":2400,"rotation":2},"tree":`+testFullTreeJSON+`}}`), false)
+	requireTestContains(t, text, "obs O1 at=22:08:55 tree_change=detail_only visual_change=minor rot=2\n")
 	absent := assertResultTextParity(t, []byte(`{"observation":{"status":"complete","id":"O1"}}`), false)
-	requireTestNotContains(t, absent, "visual=")
-	fallback := assertResultTextParity(t, []byte(`{"observation":{"status":"complete","id":"O1",`+
-		`"visual":"image heavy"}}`), false)
-	requireTestContains(t, fallback, `json v1 path="/observation/visual" value="image heavy"`)
-	requireTestNotContains(t, fallback, "visual=image heavy")
-	nonString := assertResultTextParity(t, []byte(`{"observation":{"status":"complete","id":"O1",`+
-		`"visual":null}}`), false)
-	requireTestContains(t, nonString, `json v1 path="/observation/visual" value=null`)
-}
+	requireTestContains(t, absent, "obs O1\n")
 
-func TestResultV4ObservationChangeAndHint(t *testing.T) {
-	text := assertResultTextParity(t, []byte(`{"observation":{"status":"complete","id":"O1",`+
-		`"hint":"snap","tree_change":"detail_only","visual":"media_surface",`+
-		`"screen":{"width":1080,"height":2400,"rotation":0}}}`), false)
-	requireTestContains(t, text, "obs O1 visual=media_surface change=detail_only hint=snap screen=1080x2400\n")
-
-	for _, member := range []struct {
-		key    string
-		column string
-		value  string
-	}{
-		{"tree_change", "change", "unchanged"},
-		{"hint", "hint", "wait_for"},
+	for _, member := range []struct{ key, value string }{
+		{"tree_change", "unchanged"},
+		{"tree_change", "matched_base"},
+		{"visual_change", "unchanged"},
+		{"visual_change", "major"},
+		{"visual_change", "unknown"},
 	} {
-		t.Run(member.key, func(t *testing.T) {
-			prefix := `{"observation":{"status":"complete","id":"O1","` + member.key + `":`
-			text := assertResultTextParity(t, []byte(prefix+`"`+member.value+`"}}`), false)
-			requireTestContains(t, text, "obs O1 "+member.column+"="+member.value+"\n")
-			for _, raw := range []string{`"not a token"`, `""`, `null`, `42`} {
-				text := assertResultTextParity(t, []byte(prefix+raw+`}}`), false)
-				requireTestContains(t, text, `json v1 path="/observation/`+member.key+`" value=`+raw+"\n")
-				requireTestNotContains(t, text, member.column+"=")
-			}
+		t.Run(member.key+"/"+member.value, func(t *testing.T) {
+			prefix := `{"observation":{"status":"complete","id":"O2","` + member.key + `":`
+			text := assertResultTextParity(t, []byte(prefix+`"`+member.value+`","tree":{"format":"delta","base":"O1","view":"compact"}}}`), false)
+			requireTestContains(t, text, "obs O2 "+member.key+"="+member.value+"\n")
 		})
+	}
+	for _, key := range []string{"tree_change", "visual_change"} {
+		for _, raw := range []string{`"not a token"`, `"loading"`, `""`, `null`, `42`} {
+			body := `{"observation":{"status":"complete","id":"O1","` + key + `":` + raw + `}}`
+			text := assertResultTextParity(t, []byte(body), false)
+			requireTestContains(t, text, `json v1 path="/observation/`+key+`" value=`+raw+"\n")
+			requireTestNotContains(t, text, key+"=")
+		}
 	}
 }
 

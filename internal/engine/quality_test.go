@@ -267,7 +267,7 @@ func TestQualityAppPostObservation(t *testing.T) {
 		protocol.QualityStopStable)
 	// The mutating app branch publishes a first sparse frame with no tree change,
 	// so the calibrated routing recommends waiting instead of a screenshot.
-	requireObservationCue(t, result.Observation, "sparse_tree", "", protocol.HintWaitFor)
+	requireChanges(t, result.Observation, "", "")
 }
 
 // TestQualityImageRefreshEqualCompletesPair is the behavior fix of the image

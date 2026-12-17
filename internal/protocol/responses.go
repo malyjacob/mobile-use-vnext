@@ -5,8 +5,6 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"strconv"
-	"strings"
 )
 
 // Screen is the target display identity, size and Android rotation.
@@ -579,30 +577,13 @@ const (
 	TreeChangeMatchedBase = "matched_base"
 )
 
-// Observation hint values form a closed set shared by protocol, engine and client tests.
+// Visual changes describe the difference between two samples around an action.
 const (
-	HintSnap    = "snap"
-	HintWaitFor = "wait_for"
+	VisualChangeUnchanged = "unchanged"
+	VisualChangeMinor     = "minor"
+	VisualChangeMajor     = "major"
+	VisualChangeUnknown   = "unknown"
 )
-
-// ValidObservationVisual reports whether value belongs to the closed visual set
-// shared by protocol, engine and client tests.
-func ValidObservationVisual(value string) bool {
-	switch value {
-	case "loading", "media_surface", "sparse_tree":
-		return true
-	}
-	pct, ok := strings.CutPrefix(value, "image_heavy(")
-	if !ok {
-		return false
-	}
-	pct, ok = strings.CutSuffix(pct, "%)")
-	if !ok || len(pct) < 2 || len(pct) > 3 {
-		return false
-	}
-	percent, err := strconv.Atoi(pct)
-	return err == nil && percent >= 45 && percent <= 100 && pct == strconv.Itoa(percent)
-}
 
 // ValidTreeChange reports whether value is a defined observation tree change.
 func ValidTreeChange(value string) bool {
@@ -614,9 +595,14 @@ func ValidTreeChange(value string) bool {
 	}
 }
 
-// ValidObservationHint reports whether value is a defined observation hint.
-func ValidObservationHint(value string) bool {
-	return value == HintSnap || value == HintWaitFor
+// ValidVisualChange reports whether value is a defined visual change.
+func ValidVisualChange(value string) bool {
+	switch value {
+	case VisualChangeUnchanged, VisualChangeMinor, VisualChangeMajor, VisualChangeUnknown:
+		return true
+	default:
+		return false
+	}
 }
 
 // Observation is the single observation shape for all valid/missing branches.
@@ -630,19 +616,37 @@ type Observation struct {
 	Quality         *Quality
 	Screen          *Screen
 	Foreground      *Foreground
-	Visual          string
 	TreeChange      string
-	Hint            string
+	VisualChange    string
 	Tree            *ReadTreeValue
 	Missing         []string
 	Image           *ImageMeta
 	Error           *Error
 }
 
+func (o *Observation) validateChanges() error {
+	if o.TreeChange == "" && o.VisualChange == "" {
+		return nil
+	}
+	if o.Tree == nil || (o.Tree.Full == nil && o.Tree.Delta == nil) {
+		return errors.New("observation changes require a tree")
+	}
+	if o.TreeChange != "" && !ValidTreeChange(o.TreeChange) {
+		return errors.New("invalid observation.tree_change")
+	}
+	if o.VisualChange != "" && (!ValidVisualChange(o.VisualChange) || o.TreeChange == TreeChangeMatchedBase) {
+		return errors.New("invalid observation.visual_change")
+	}
+	return nil
+}
+
 // MarshalJSONTo writes only the fields valid for the observation status.
 func (o *Observation) MarshalJSONTo(enc *jsontext.Encoder) error {
 	if o == nil {
 		return writeNull(enc)
+	}
+	if err := o.validateChanges(); err != nil {
+		return err
 	}
 	if err := enc.WriteToken(jsontext.BeginObject); err != nil {
 		return err
@@ -717,14 +721,6 @@ func (o *Observation) MarshalJSONTo(enc *jsontext.Encoder) error {
 			return err
 		}
 	}
-	if o.Visual != "" {
-		if err := writeName(enc, "visual"); err != nil {
-			return err
-		}
-		if err := writeString(enc, o.Visual); err != nil {
-			return err
-		}
-	}
 	if o.TreeChange != "" {
 		if err := writeName(enc, "tree_change"); err != nil {
 			return err
@@ -733,11 +729,11 @@ func (o *Observation) MarshalJSONTo(enc *jsontext.Encoder) error {
 			return err
 		}
 	}
-	if o.Hint != "" {
-		if err := writeName(enc, "hint"); err != nil {
+	if o.VisualChange != "" {
+		if err := writeName(enc, "visual_change"); err != nil {
 			return err
 		}
-		if err := writeString(enc, o.Hint); err != nil {
+		if err := writeString(enc, o.VisualChange); err != nil {
 			return err
 		}
 	}

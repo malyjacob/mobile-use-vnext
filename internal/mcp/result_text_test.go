@@ -1092,12 +1092,8 @@ func decodeResultV4ObservationLine(line string, root map[string]any) error {
 			observation["foreground"] = foreground
 		case "at":
 			observation["captured_at"] = value
-		case "visual":
-			observation["visual"] = value
-		case "change":
-			observation["tree_change"] = value
-		case "hint":
-			observation["hint"] = value
+		case "tree_change", "visual_change":
+			observation[key] = value
 		case "quality":
 			quality, err := decodeResultV4QualityToken(value)
 			if err != nil {

@@ -107,6 +107,9 @@ $sources = @(
     $shizukuHierarchyEvidenceSource,
     $shizukuGestureRulesSource,
     $shizukuBridgeRulesSource,
+    (Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/VisualSample.java'),
+    (Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/shizuku/VisualDeadline.java'),
+    (Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/shizuku/VisualThumbnailSampler.java'),
     $selfDeployStatusSource,
     $selfDeployUiSource,
     $diagnosticRedactorSource,
@@ -140,6 +143,8 @@ $tests = @(
     $shizukuHierarchyXmlTest,
     $shizukuGestureRulesTest,
     $shizukuBridgeRulesTest,
+    (Join-Path $PSScriptRoot 'app/src/test/java/com/mobileuse/vnext/VisualSampleTest.java'),
+    (Join-Path $PSScriptRoot 'app/src/test/java/com/mobileuse/vnext/shizuku/VisualThumbnailSamplerTest.java'),
     $selfDeployPolicyTest,
     $selfDeployTokensTest,
     $selfDeployRecoveryTest
@@ -278,6 +283,12 @@ if ($LASTEXITCODE -ne 0) {
 if ($LASTEXITCODE -ne 0) {
     throw "ShizukuBridgeRulesTest failed with exit code $LASTEXITCODE"
 }
+
+& $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.VisualSampleTest
+if ($LASTEXITCODE -ne 0) { throw 'VisualSampleTest failed' }
+
+& $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.shizuku.VisualThumbnailSamplerTest
+if ($LASTEXITCODE -ne 0) { throw 'VisualThumbnailSamplerTest failed' }
 
 & $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.SelfDeployPolicyTest
 if ($LASTEXITCODE -ne 0) {

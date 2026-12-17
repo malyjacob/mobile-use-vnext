@@ -88,6 +88,8 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
     private static final int RESULT_ESRCH = 3;
     private static final int FALLBACK_TO_PROCESS = -5;
 
+    private static final ThreadPoolExecutor THUMBNAIL = VisualDeadline.worker("mu04-thumb-raw");
+
     private static final ThreadPoolExecutor IO_POOL = new ThreadPoolExecutor(
             0, 16, 30L, TimeUnit.SECONDS, new SynchronousQueue<Runnable>(), new ThreadFactory() {
                 @Override
@@ -229,6 +231,17 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
             closeQuietly(stderr);
             return RESULT_REJECTED;
         }
+        if ("screenshot_thumb".equals(kind)) {
+            closeQuietly(stderr);
+            long started = SystemClock.elapsedRealtime();
+            try {
+                ShizukuServiceRules.Thumbnail spec = ShizukuServiceRules.parseThumbnail(arg);
+                if (timeoutMs > VisualDeadline.MAX_MS || spec == null) return RESULT_REJECTED;
+                return runThumbnail(spec, started, timeoutMs, stdout);
+            } finally {
+                closeQuietly(stdout);
+            }
+        }
         if ("command".equals(kind)) {
             if (ShizukuServiceRules.isAppListCommand(arg, serviceUid)) {
                 return runAppList(timeoutMs, stdout, stderr);
@@ -312,6 +325,35 @@ public final class ShizukuUserService extends IShizukuUserService.Stub {
         closeQuietly(stdout);
         closeQuietly(stderr);
         return RESULT_REJECTED;
+    }
+
+    private static int runThumbnail(ShizukuServiceRules.Thumbnail spec, long started, int timeoutMs,
+            ParcelFileDescriptor stdout) {
+        FileDescriptor fd = stdout.getFileDescriptor();
+        try (VisualDeadline deadline = new VisualDeadline(SystemClock::elapsedRealtime,
+                () -> VisualFd.peerOpen(fd, false), started + timeoutMs, started, timeoutMs)) {
+            Integer exit = deadline.call(THUMBNAIL, () -> {
+                ProcessBuilder builder = new ProcessBuilder(spec.argv);
+                builder.redirectError(new File("/dev/null"));
+                if (!deadline.live()) return RESULT_UNKNOWN;
+                java.lang.Process child = builder.start();
+                try {
+                    if (!deadline.onClose(() -> {
+                        if (child.isAlive()) child.destroyForcibly();
+                    }) || !deadline.live()) return RESULT_UNKNOWN;
+                    byte[] frame = VisualThumbnailSampler.readProcess(child, spec.max, deadline);
+                    return frame != null && VisualFd.write(fd, frame, deadline)
+                            ? RESULT_COMPLETED : RESULT_UNKNOWN;
+                } finally {
+                    if (child.isAlive()) child.destroyForcibly();
+                    closeProcessStreams(child);
+                }
+            });
+            if (deadline.remaining() == 0) return ShizukuServiceRules.SCREENSHOT_TIMEOUT_RESULT;
+            return exit == null ? RESULT_UNKNOWN : exit;
+        } catch (RuntimeException failure) {
+            return RESULT_UNKNOWN;
+        }
     }
 
     @Override

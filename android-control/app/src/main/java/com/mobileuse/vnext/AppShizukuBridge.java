@@ -4,13 +4,18 @@ import android.net.Credentials;
 import android.net.LocalSocket;
 import android.net.LocalSocketAddress;
 import android.os.ParcelFileDescriptor;
+import android.os.SystemClock;
 
 import com.mobileuse.vnext.shizuku.ShizukuGestureRequest;
 import com.mobileuse.vnext.shizuku.ShizukuServiceRules;
+import com.mobileuse.vnext.shizuku.VisualDeadline;
+import com.mobileuse.vnext.shizuku.VisualFd;
 
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
+import java.io.FileDescriptor;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -49,16 +54,8 @@ final class AppShizukuBridge implements Runnable {
     private static final int HANDSHAKE_TIMEOUT_MS = 10000;
     private static final int DATA_READ_TIMEOUT_MS = 10000;
     private static final long RECONNECT_DELAY_MS = 500L;
-    // Per-kind budgets: normal primitives, verify, and shell ops ≤30 s,
-    // prepare_display ≤10 s, startU2 ≤30 s, pushU2/pushArtifact ≤60 s.
-    private static final int MAX_RUN_TIMEOUT_MS = ShizukuBridgeRules.MAX_RUN_TIMEOUT_MS;
-    private static final int MAX_START_U2_TIMEOUT_MS = ShizukuBridgeRules.MAX_START_U2_TIMEOUT_MS;
-    private static final int MAX_PUSH_U2_TIMEOUT_MS = ShizukuBridgeRules.MAX_PUSH_TIMEOUT_MS;
-    private static final int MAX_PREPARE_DISPLAY_TIMEOUT_MS =
-            ShizukuBridgeRules.MAX_PREPARE_DISPLAY_TIMEOUT_MS;
-    private static final int MAX_GESTURE_TIMEOUT_MS = ShizukuBridgeRules.MAX_GESTURE_TIMEOUT_MS;
-    private static final int MAX_UPLOAD = ShizukuBridgeRules.MAX_UPLOAD;
-    private static final int MAX_COMMAND_CHARS = ShizukuBridgeRules.MAX_COMMAND_CHARS;
+    // Shared across reconnects. A stuck visual RPC cannot occupy the ordinary executor.
+    private static final ThreadPoolExecutor VISUAL = VisualDeadline.worker("mu04-visual");
 
     /**
      * The single managed gesture holds the only cancel write end. Closing it
@@ -249,11 +246,12 @@ final class AppShizukuBridge implements Runnable {
             long requestId = BridgeFrames.parseDecimal(line.substring(INVITATION.length()));
             final long invited = requestId;
             final long inviteGeneration = linkGeneration;
+            final long invitedAt = SystemClock.elapsedRealtime();
             try {
                 calls.execute(new Runnable() {
                     @Override
                     public void run() {
-                        handleCall(inviteGeneration, invited);
+                        handleCall(inviteGeneration, invited, invitedAt);
                     }
                 });
             } catch (RejectedExecutionException busy) {
@@ -263,7 +261,7 @@ final class AppShizukuBridge implements Runnable {
         }
     }
 
-    private void handleCall(long linkGeneration, long requestId) {
+    private void handleCall(long linkGeneration, long requestId, long invitedAt) {
         if (closing) {
             return;
         }
@@ -299,7 +297,7 @@ final class AppShizukuBridge implements Runnable {
                 writeReply(output, rejection("unknown"), linkGeneration, requestId);
                 return;
             }
-            if (timeoutMs < 1 || !validTimeout(kind, timeoutMs)) {
+            if (!ShizukuBridgeRules.validTimeout(kind, timeoutMs)) {
                 writeReply(output, rejection("unknown"), linkGeneration, requestId);
                 return;
             }
@@ -310,6 +308,32 @@ final class AppShizukuBridge implements Runnable {
             String createCommand = request.optString("create_command", "");
             String appInstance = request.optString("app_instance", "");
             int size = request.optInt("size", -1);
+            boolean probe = request.has("visual_until");
+            if ("visual_sample".equals(kind) || probe) {
+                long until = request.optLong("visual_until", 0);
+                if (request.length() != (probe ? 11 : 10)
+                        || (probe && (!integerId(request.opt("visual_until"))
+                                || !ShizukuBridgeRules.visualProbe(kind, command, timeoutMs, until)
+                                || !sfid.isEmpty() || !bearer.isEmpty()
+                                || !ShizukuServiceRules.isUuid(appInstance)
+                                || (!createCommand.isEmpty() && !ShizukuServiceRules.isUuid(createCommand)))) || !(request.opt("timeout_ms") instanceof Integer)
+                        || !integerId(request.opt("generation")) || !integerId(request.opt("request_id"))
+                        || !(request.opt("size") instanceof Integer)
+                        || !(request.opt("command") instanceof String)
+                        || !(request.opt("sfid") instanceof String)
+                        || !(request.opt("bearer") instanceof String)
+                        || !(request.opt("create_command") instanceof String)
+                        || !(request.opt("app_instance") instanceof String)
+                        || !validParameters(kind, command, sfid, bearer, size,
+                                createCommand, appInstance)) {
+                    writeReply(output, rejection("unknown"), linkGeneration, requestId);
+                    return;
+                }
+                handleVisual(data.getFileDescriptor(), linkGeneration, requestId, invitedAt,
+                        timeoutMs, probe ? null : VisualSample.parse(command), sfid, appInstance,
+                        createCommand, probe ? command : null, until);
+                return;
+            }
             if (!validParameters(kind, command, sfid, bearer, size,
                     createCommand, appInstance)) {
                 // A malformed gesture never reached the user service, so it is
@@ -530,23 +554,36 @@ final class AppShizukuBridge implements Runnable {
         return ShizukuBridgeRules.isKnownKind(kind);
     }
 
-    private static boolean validTimeout(String kind, int timeoutMs) {
-        if (timeoutMs < 1) {
-            return false;
+    private void handleVisual(FileDescriptor fd, long linkGeneration, long requestId, long invitedAt,
+            int timeoutMs, VisualSample sample, String sfid, String instance, String create,
+            String probeCommand, long probeUntil)
+            throws Exception {
+        try (VisualDeadline deadline = new VisualDeadline(SystemClock::elapsedRealtime,
+                () -> !closing && linkUp && generation == linkGeneration && VisualFd.peerOpen(fd, true),
+                sample == null ? probeUntil : sample.until, invitedAt, timeoutMs)) {
+            ShizukuPrimitive.Result result = deadline.call(VISUAL, () ->
+                    ShizukuPrimitive.visual(session, expectedUid, sample, sfid, instance, create,
+                            probeCommand, deadline));
+            if (!deadline.live()) return;
+            if (result == null) result = rejection("unknown");
+            if (result.uid >= 0 && result.uid != expectedUid) {
+                closeForUidChange();
+                return;
+            }
+            try {
+                // LocalSocket.flush can wait on a peer that stopped draining. Keep the entire
+                // reply, including the zero proof, on the same deadline as the sample.
+                ByteArrayOutputStream bytes = new ByteArrayOutputStream(result.stdout.length + 256);
+                writeReply(bytes, result, linkGeneration, requestId);
+                VisualFd.write(fd, bytes.toByteArray(), deadline);
+            } finally {
+                if (result.permissionLost) permissionDenied.run();
+            }
         }
-        if ("start_u2".equals(kind)) {
-            return timeoutMs <= MAX_START_U2_TIMEOUT_MS;
-        }
-        if ("push_u2".equals(kind) || "push_artifact".equals(kind)) {
-            return timeoutMs <= MAX_PUSH_U2_TIMEOUT_MS;
-        }
-        if ("prepare_display".equals(kind)) {
-            return timeoutMs <= MAX_PREPARE_DISPLAY_TIMEOUT_MS;
-        }
-        if ("gesture".equals(kind)) {
-            return timeoutMs <= MAX_GESTURE_TIMEOUT_MS;
-        }
-        return timeoutMs <= MAX_RUN_TIMEOUT_MS;
+    }
+
+    private static boolean integerId(Object value) {
+        return value instanceof Integer || value instanceof Long;
     }
 
     private static ShizukuPrimitive.Result rejection(String status) {

@@ -408,9 +408,8 @@ type fakeAdapter struct {
 	// killUncertain reports one dispatched but unconfirmed force-stop with an
 	// unknown final read, exercising the uncertain kill branch.
 	killUncertain bool
-	// visual is the optional lightweight classification every fake observation
-	// carries. Empty keeps the member absent, which is the common shape.
-	visual string
+	// Optional change signal on the fake act response.
+	visualChange string
 	// borrowedTaskIDs models the explicit protection records of one claimed
 	// window, so the default end gate can be exercised without a device.
 	borrowedTaskIDs []int
@@ -461,9 +460,6 @@ func (f *fakeAdapter) observation(id, origin string, revision int, withImage boo
 			"height":      1024,
 			"media_type":  imageJPEG,
 		}
-	}
-	if f.visual != "" {
-		observation["visual"] = f.visual
 	}
 	return observation
 }
@@ -618,10 +614,15 @@ func (f *fakeAdapter) handle(ctx context.Context, name string, request *sdk.Call
 		}, false, false), nil
 	case "act":
 		o := f.nextID("O")
+		observation := f.observation(o, "P1", 3, true)
+		if f.visualChange != "" {
+			observation["tree_change"] = "unchanged"
+			observation["visual_change"] = f.visualChange
+		}
 		payload := map[string]any{
 			"operation_id": f.nextID("P"),
 			"outcome":      outcomeExecuted,
-			"observation":  f.observation(o, "P1", 3, true),
+			"observation":  observation,
 		}
 		if operation, ok := arguments["operation"].(map[string]any); ok {
 			if actionType, _ := operation["type"].(string); actionType == "scroll" {
@@ -1266,8 +1267,10 @@ func writeFakeObservation(builder *strings.Builder, observation map[string]any, 
 	if capturedAt, ok := observation["captured_at"].(string); ok && capturedAt != "" {
 		builder.WriteString(" at=" + fakeClock(capturedAt))
 	}
-	if visual, ok := observation["visual"].(string); ok && visual != "" {
-		builder.WriteString(" visual=" + visual)
+	for _, key := range []string{"tree_change", "visual_change"} {
+		if change, ok := observation[key].(string); ok && change != "" {
+			builder.WriteString(" " + key + "=" + change)
+		}
 	}
 	tree, hasTree := observation["tree"].(map[string]any)
 	screen, hasScreen := observation["screen"].(map[string]any)
@@ -2025,7 +2028,7 @@ func TestInstructionsCheck(t *testing.T) {
 		"n<ref>",
 		"!tap", "!text", "!swipe",
 		"base=_72",
-		"hint=snap",
+		"tree_change=matched_base", "visual_change", "Never repeat an action based only on these signals",
 		"recovery entry=... ref=...",
 	} {
 		if !strings.Contains(source, required) {
@@ -2387,6 +2390,8 @@ func (f *fakeRecoveryService) writeAct(writer http.ResponseWriter, operationID s
 	// must omit it entirely.
 	if actBody.Operation.Type == "scroll" && !f.omitScrollEffect {
 		result.Effect = &protocol.Effect{State: protocol.EffectObserved}
+		observation.TreeChange = protocol.TreeChangeDetailOnly
+		observation.VisualChange = protocol.VisualChangeMinor
 	}
 	// An accepted text act carries the stage snapshot unless the caller
 	// explicitly disabled auto_submit; that false branch keeps the old shape.
@@ -3252,6 +3257,9 @@ func TestActScrollResultProjection(t *testing.T) {
 			}
 			if failure := checkScrollActResult(projected, mode); failure != nil {
 				t.Fatalf("scroll projection: %s %v", failure.reason, failure.fields)
+			}
+			if obs := projected.view.Observation; obs.TreeChange != "detail_only" || obs.VisualChange != "minor" {
+				t.Fatalf("scroll observation changes = %+v", obs)
 			}
 			if mode == resultModeText {
 				if projected.view.Effect == nil || projected.view.Effect.State != "observed" {

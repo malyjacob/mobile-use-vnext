@@ -165,3 +165,10 @@ func contentEqualityTree() *protocol.Tree {
 	child.Axis = protocol.AxisY
 	return visualTree(100, 100, child, nodeT("n3", protocol.RoleText, rectT(30, 0, 60, 20), "text"))
 }
+
+func visualTree(width, height int, children ...*protocol.Node) *protocol.Tree {
+	root := plainT("n1", protocol.RoleRoot)
+	root.Bounds = rectT(0, 0, width, height)
+	root.Children = children
+	return &protocol.Tree{Format: "full", Scope: protocol.Scope, Root: root}
+}

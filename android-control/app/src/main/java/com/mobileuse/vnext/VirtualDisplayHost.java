@@ -72,7 +72,7 @@ final class VirtualDisplayHost implements AutoCloseable {
     private final LinkedHashMap<String, Offered> offers = new LinkedHashMap<>();
     // 被驱逐但仍持有未结算 GPU 消费者的 Attempt；Host 关闭判断必须看见它们。
     private final ArrayList<Attempt> evictedGpuPending = new ArrayList<>(MAX_RETIRED);
-    private Attempt current;
+    private volatile Attempt current;
     private boolean closed;
     private boolean rendererCloseRequested;
     private boolean rendererClosed;
@@ -537,6 +537,13 @@ final class VirtualDisplayHost implements AutoCloseable {
                 && candidate.connection.helperAlive();
     }
 
+    /** Only called after the request guard. Never call descriptor()/lost() off main. */
+    int visualDisplayId(String createCommand) {
+        Attempt candidate = current;
+        return candidate != null && candidate.ready && candidate.shizuku
+                && candidate.generation.equals(createCommand) ? candidate.id : -1;
+    }
+
     private void lost(Attempt attempt) {
         if (attempt.id > 0) {
             DiagnosticLog.event(DiagnosticLog.Event.DISPLAY_LOST, null, "system_display_lost", -1,
@@ -709,7 +716,7 @@ final class VirtualDisplayHost implements AutoCloseable {
         int width;
         int height;
         int density;
-        boolean ready;
+        volatile boolean ready; // Publishes id to bridge-side readers.
         boolean cancelled;
         boolean evicted;
         boolean cleanupQueued;

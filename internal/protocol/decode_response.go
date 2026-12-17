@@ -479,13 +479,16 @@ func (o *Observation) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 		Quality         member[*Quality] `json:"quality"`
 		Screen          *Screen          `json:"screen"`
 		Foreground      *Foreground      `json:"foreground"`
-		Visual          member[string]   `json:"visual"`
 		TreeChange      member[string]   `json:"tree_change"`
-		Hint            member[string]   `json:"hint"`
+		VisualChange    member[string]   `json:"visual_change"`
 		Tree            *ReadTreeValue   `json:"tree"`
 		Missing         member[[]string] `json:"missing"`
 		Image           *ImageMeta       `json:"image"`
 		Error           *Error           `json:"error"`
+		// Keep explicit null distinguishable from absence for retired keys
+		// without decoding the entire tree and image a second time.
+		RemovedVisual jsontext.Value `json:"visual"`
+		RemovedHint   jsontext.Value `json:"hint"`
 	}
 	if err := readObject(dec, "observation", &wire); err != nil {
 		return err
@@ -494,16 +497,16 @@ func (o *Observation) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	if err != nil {
 		return err
 	}
-	if wire.Visual.Present && wire.Visual.Value == "" {
-		return fmt.Errorf("observation.visual must not be empty")
+	if wire.RemovedVisual != nil || wire.RemovedHint != nil {
+		return fmt.Errorf("observation must not declare visual or hint")
 	}
 	if wire.TreeChange.Present && wire.TreeChange.Value == "" {
 		return fmt.Errorf("observation.tree_change must not be empty")
 	}
-	if wire.Hint.Present && wire.Hint.Value == "" {
-		return fmt.Errorf("observation.hint must not be empty")
+	if wire.VisualChange.Present && wire.VisualChange.Value == "" {
+		return fmt.Errorf("observation.visual_change must not be empty")
 	}
-	*o = Observation{
+	decoded := Observation{
 		Status:          status,
 		ID:              wire.ID.Value,
 		Origin:          wire.Origin.Value,
@@ -513,16 +516,17 @@ func (o *Observation) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 		Quality:         wire.Quality.Value,
 		Screen:          wire.Screen,
 		Foreground:      wire.Foreground,
-		Visual:          wire.Visual.Value,
 		TreeChange:      wire.TreeChange.Value,
-		Hint:            wire.Hint.Value,
+		VisualChange:    wire.VisualChange.Value,
 		Tree:            wire.Tree,
+		Missing:         wire.Missing.Value,
 		Image:           wire.Image,
 		Error:           wire.Error,
 	}
-	if wire.Missing.Present {
-		o.Missing = wire.Missing.Value
+	if err := decoded.validateChanges(); err != nil {
+		return err
 	}
+	*o = decoded
 	return nil
 }
 

@@ -554,7 +554,7 @@ func TestActPostTreeFailureKeepsExecutedWithReadOnlyImage(t *testing.T) {
 	if obs.Error == nil || obs.Error.Code != protocol.CodeTreeTooLarge {
 		t.Fatalf("post failure error = %+v", obs.Error)
 	}
-	requireObservationCue(t, obs, "", "", "")
+	requireChanges(t, obs, "", "")
 	if obs.Tree != nil {
 		t.Fatal("failed tree acquired an observation tree")
 	}

@@ -20,7 +20,7 @@ instance, err := c.Discover(ctx)
 ```
 
 - **`Discover(ctx)`**：仅发起两次只读请求 —— `GET /health`（获取服务实例、契约版本与发行版本）与 `POST /api/status {}`（获取 `can_start`、`blocking_code`、本 Agent 的 `session`、`start_operation_id` 与 `cleanup`），不生成 `P`、不续租、不建会话。
-- **契约与准入**：当前共同契约为 `"53"`（不等时返回 `contract_mismatch`，客户端不自动刷新版本或重发）。端口可达或 `/health` 正常均不等于 `can_start=true`。
+- **契约与准入**：当前共同契约为 `"54"`（不等时返回 `contract_mismatch`，客户端不自动刷新版本或重发）。端口可达或 `/health` 正常均不等于 `can_start=true`。
 
 <details>
 <summary>展开查看：客户端观察树、基线池与 ReadApply 还原规则</summary>
@@ -68,7 +68,7 @@ type Response struct {
 
 - **`Result` 原样保留**：包含 `outcome`（`executed`/`not_executed`/`uncertain`/`partial`）、`phase`、`session`、`observation`、`inspection`、`app`、`shell`、`wait`、`watch`、`act_watch`、`notification`、`diagnosis`、`cleanup`、`error`、`recovery` 与条件性 `Result.auto_recovery`（`act` 零派发重验恢复进入派发时出现，规则见 [接口契约 §2](interface.md#2-结果分层与错误)）。客户端不改写主事实：`observation.status=failed` 的 503 仍是带完整 `Result` 的正常结构化响应。
 - **失败结果携带观察/上下文**：`act` 重验在派发前失败且交付新帧时，`not_executed` 携带新 `observation` 与 `recovery(retry, O, effective)`；复合 `text` 的 `outcome=partial`（写入已确认、提交确定未派发）首次结果在活动会话且现场正常时携带新 `ready O`（重复 `P`/`status(P)`/冻结结果携带 `observe(P, retired)`，不带 `O`）。错误响应上的 `observation` 与 `text_input` 客户端均完整解码保留。
-- **动态与严格解码**：`effect`、`observation.quality`、`observation.visual`、`observation.tree_change`、`observation.hint`、`wait`、`watch`、`act_watch`、`DiagnosisView.ErrorCounts` 与 `AppView`（含 `kill` 三态/空数组）均由 `internal/protocol` 严格解码器透明读取，显式非法 `null`、空键或枚举越界按 `invalid_response` 拒绝；请求由 `internal/protocol` 的 `Encode` 严格构造。
+- **动态与严格解码**：`effect`、`observation.quality`、`observation.tree_change`、`observation.visual_change`、`wait`、`watch`、`act_watch`、`DiagnosisView.ErrorCounts` 与 `AppView`（含 `kill` 三态/空数组）均由 `internal/protocol` 严格解码器透明读取，显式非法 `null`、空键或枚举越界按 `invalid_response` 拒绝；请求由 `internal/protocol` 的 `Encode` 严格构造。
 
 ### Go 客户端方法全览
 
@@ -95,7 +95,7 @@ type Response struct {
 <summary>展开查看：各方法参数编码、校验与响应解码细节</summary>
 
 1. **观察投影与补看**：`Result.Observation.Tree` 随服务 [裁剪策略](interface.md#node) 交付 compact 树（匿名包装扁平化、有动作非 `input`/`context` 节点超 `250` Unicode 码点 `label` 段截断置 `truncated=true`，被动正文与 `input.value` 保留全文）；`Client.Inspect` 返回 `view=detailed`、四元矩形与完整原文（节点不写 `truncated`；`query` 顶层预算 `truncated` 保留）。诊断中缺席于 compact 的节点可用原 `O` + ref 调用 `Inspect`。
-2. **`observation.*` 严密性**：`effect` 出现时 `state` 必填；`quality` 出现时 `state`/`samples`/`stop_reason` 均必填（`samples=0` 合法）；`visual`、`tree_change`、`hint` 线上显式 `null` 或空串按 `invalid_response` 拒绝。提示路由见 [观察契约](interface.md#observation-与-quality)。
+2. **`observation.*` 严密性**：`effect` 出现时 `state` 必填；`quality` 出现时 `state`/`samples`/`stop_reason` 均必填（`samples=0` 合法）；`tree_change`、`visual_change` 显式 `null`、空串、枚举越界、无树携带变化或 `matched_base` 同时携带画面变化，均按 `invalid_response` 拒绝。观察本层的 `visual` 与 `hint` 即使为 `null` 也拒绝，其他未知响应成员保持前向兼容。详见 [观察契约](interface.md#observation-与-quality)。
 3. **`WaitFor`**：客户端仅在 `HasQuery`/`HasAbsentQuery` 为真时编码条件，并在 `QueryMode` 非空时保留其 presence（`literal`/`regex`）；发送前拒空 `reference`、1–40 外 `TimeoutSeconds` 与非法 `QueryMode`，其余组合由服务端与 MCP 严格解码拒绝。响应 `wait` 中 `trigger` 与 `elapsed_ms` 必填，`matched` 可缺席（但非合法 `null` 或空列表），向后兼容未知响应成员。
 4. **`Watch`**：`WatchRequest` 使用 `HasFPS`/`HasFrames` 存在位区分省略与零值，发送前拒非 `{0.5,1,2}` 的 `fps` 与 `2–12` 外的 `frames`；服务端按 `fps`/`frames` 默认 `1`/`6` 采样。成功响应必须同时携带 `watch` 与顶层 `image`，客户端解码后清空 base64；重复 `P` 与 `status(P)` 只回 `watch` 摘要。
 5. **`Shell`**：省略 `TimeoutSeconds` 时不写入成员（线上键为 `timeout_s`；服务端按 60s 处理），显式仅接受 1–900。未设 `Config.Timeout` 时使用 `TimeoutSeconds + 150s`（覆盖服务端 `timeout_s + 90s` 与写期限 `timeout_s + 110s`），其他工具仍为 90s；显式 `Config.Timeout > 0` 与更短的 `ctx`/`HTTPClient.Timeout` 优先。`cmd/device-mcp` 不设 `Timeout` 因此自动继承该预算。

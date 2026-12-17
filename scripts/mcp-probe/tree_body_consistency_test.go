@@ -540,117 +540,7 @@ func TestBothModeFailsClosedOnUnrenderableStructuredTree(t *testing.T) {
 	}
 }
 
-// TestObservationVisualGrammarAcrossModes pins the optional classification member
-// across projection modes: the member is absent or a documented string token,
-// and a frame without a tree never carries one.
-func TestObservationVisualGrammarAcrossModes(t *testing.T) {
-	withTree := func(visual any) map[string]any {
-		observation := map[string]any{
-			"status": observationComplete,
-			"id":     "O4821_1",
-			"tree": map[string]any{
-				"format": treeFull, "scope": "reported_visible_with_context",
-				"view": "compact", "root": compactNode("n1", "root",
-					[]any{0, 0, 1080, 2400}, nil, nil, nil),
-			},
-		}
-		if visual != nil {
-			observation["visual"] = visual
-		}
-		return observation
-	}
-	payload := func(observation map[string]any) map[string]any {
-		return map[string]any{"operation_id": "P4821_1", "observation": observation}
-	}
-
-	t.Run("structured accepts a legal hint", func(t *testing.T) {
-		result := &sdk.CallToolResult{
-			Content:           []sdk.Content{},
-			StructuredContent: payload(withTree("image_heavy(52%)")),
-		}
-		if _, failure := project(result, resultModeStructured); failure != nil {
-			t.Fatalf("legal structured visual rejected: %s %v", failure.reason, failure.fields)
-		}
-	})
-
-	invalid := []struct {
-		name   string
-		visual any
-		reason string
-	}{
-		{name: "unknown token", visual: "bogus(", reason: "observation_visual_invalid"},
-		{name: "percentage below the clamp", visual: "image_heavy(44%)", reason: "observation_visual_invalid"},
-		{name: "empty string", visual: "", reason: "observation_visual_invalid"},
-		{name: "explicit null", visual: nil, reason: "observation_visual_unexpected"},
-	}
-	for _, testCase := range invalid {
-		t.Run("structured rejects "+testCase.name, func(t *testing.T) {
-			observation := withTree(nil)
-			switch testCase.name {
-			case "explicit null":
-				observation["visual"] = nil
-			default:
-				observation["visual"] = testCase.visual
-			}
-			result := &sdk.CallToolResult{
-				Content:           []sdk.Content{},
-				StructuredContent: payload(observation),
-			}
-			if _, failure := project(result, resultModeStructured); failure == nil ||
-				failure.reason != testCase.reason {
-				t.Fatalf("failure = %v, want %s", failure, testCase.reason)
-			}
-		})
-	}
-
-	t.Run("structured refuses a non-string member", func(t *testing.T) {
-		// The typed projection cannot decode a numeric member at all, so the
-		// shape is refused before the member grammar is reached.
-		observation := withTree(nil)
-		observation["visual"] = 52
-		result := &sdk.CallToolResult{
-			Content:           []sdk.Content{},
-			StructuredContent: payload(observation),
-		}
-		if _, failure := project(result, resultModeStructured); failure == nil {
-			t.Fatal("numeric visual member accepted")
-		}
-	})
-
-	t.Run("structured rejects a hint without a tree", func(t *testing.T) {
-		observation := map[string]any{
-			"status": "failed", "missing": []any{"tree"}, "visual": "sparse_tree",
-		}
-		result := &sdk.CallToolResult{
-			Content:           []sdk.Content{},
-			StructuredContent: payload(observation),
-		}
-		if _, failure := project(result, resultModeStructured); failure == nil ||
-			failure.reason != "observation_visual_without_tree" {
-			t.Fatalf("failure = %v, want observation_visual_without_tree", failure)
-		}
-	})
-
-	t.Run("text rejects a hint without a tree", func(t *testing.T) {
-		text := "result v4 ok\nobs O4821_1 visual=sparse_tree\nend result\n"
-		result := &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: text}}}
-		if _, failure := project(result, resultModeText); failure == nil ||
-			failure.reason != "observation_visual_without_tree" {
-			t.Fatalf("failure = %v, want observation_visual_without_tree", failure)
-		}
-	})
-
-	t.Run("text accepts a hint with a tree", func(t *testing.T) {
-		text := "result v4 ok\nobs O4821_1 visual=sparse_tree\n\n" +
-			"tree v5 full nodes=1\n\nn1 root 0,0,1080,2400\nend tree\nend result\n"
-		result := &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: text}}}
-		if _, failure := project(result, resultModeText); failure != nil {
-			t.Fatalf("legal text visual rejected: %s %v", failure.reason, failure.fields)
-		}
-	})
-}
-
-func TestObservationChangeAndHintAcrossModes(t *testing.T) {
+func TestObservationChangesAcrossModes(t *testing.T) {
 	const header = "result v4 ok op=P4821_1\nobs O4821_1"
 	const full = "\n\ntree v5 full nodes=1\n\nn1 root 0,0,1080,2400\nend tree\nend result\n"
 	newObservation := func() map[string]any {
@@ -674,10 +564,9 @@ func TestObservationChangeAndHintAcrossModes(t *testing.T) {
 		t.Fatalf("%s projection failure = %v, want %q", mode, failure, want)
 	}
 
-	for _, member := range []struct{ key, column, value string }{
-		{"visual", "visual", "media_surface"},
-		{"tree_change", "change", "detail_only"},
-		{"hint", "hint", "snap"},
+	for _, member := range []struct{ key, value string }{
+		{"tree_change", "detail_only"},
+		{"visual_change", "major"},
 	} {
 		t.Run(member.key, func(t *testing.T) {
 			observation := newObservation()
@@ -685,7 +574,7 @@ func TestObservationChangeAndHintAcrossModes(t *testing.T) {
 			for _, test := range []struct {
 				value  any
 				suffix string
-			}{{member.value, ""}, {"invalid", "_invalid"}, {"", "_invalid"}, {nil, "_unexpected"}} {
+			}{{member.value, ""}, {"invalid", "_invalid"}, {"", "_invalid"}, {nil, "_unexpected"}, {42, "_unexpected"}} {
 				observation[member.key] = test.value
 				want := ""
 				if test.suffix != "" {
@@ -699,7 +588,7 @@ func TestObservationChangeAndHintAcrossModes(t *testing.T) {
 			for _, status := range []string{"failed", "partial"} {
 				observation["status"] = status
 				assertProjection(t, result, resultModeStructured, want)
-				line := header + " status=" + status + " " + member.column + "=" + member.value
+				line := header + " status=" + status + " " + member.key + "=" + member.value
 				textResult := &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: line + "\nend result\n"}}}
 				assertProjection(t, textResult, resultModeText, want)
 			}
@@ -708,12 +597,14 @@ func TestObservationChangeAndHintAcrossModes(t *testing.T) {
 
 	t.Run("both channels must agree", func(t *testing.T) {
 		observation := newObservation()
-		observation["visual"], observation["tree_change"], observation["hint"] = "media_surface", "detail_only", "snap"
-		const columns = " visual=media_surface change=detail_only hint=snap"
+		observation["tree_change"], observation["visual_change"] = "detail_only", "minor"
+		const columns = " tree_change=detail_only visual_change=minor"
 		for _, test := range []struct{ columns, want string }{
 			{columns, ""},
-			{" visual=media_surface change=unchanged hint=snap", "both_mode_object_mismatch"},
-			{" visual=media_surface change=detail_only", "both_mode_object_mismatch"},
+			{" tree_change=unchanged visual_change=minor", "both_mode_object_mismatch"},
+			{" tree_change=detail_only visual_change=major", "both_mode_object_mismatch"},
+			{" tree_change=detail_only", "both_mode_object_mismatch"},
+			{" visual_change=minor", "both_mode_object_mismatch"},
 		} {
 			result := &sdk.CallToolResult{
 				Content:           []sdk.Content{&sdk.TextContent{Text: header + test.columns + full}},
@@ -723,36 +614,52 @@ func TestObservationChangeAndHintAcrossModes(t *testing.T) {
 		}
 	})
 
-	t.Run("only a successful image suppresses snap", func(t *testing.T) {
-		for _, test := range []struct{ columns, imageError, want string }{
-			{" change=unchanged hint=snap", "", "observation_hint_snap_with_image"},
-			{" change=unchanged hint=snap", "\nobs.image.error image_capture_failed \"unavailable\"", ""},
-			{" visual=loading hint=wait_for", "", ""},
-			{" change=unchanged", "", ""},
-		} {
-			text := header + test.columns + "\nobs.image 2x3" + test.imageError + full
+	for _, key := range []string{"visual", "hint"} {
+		t.Run("retired "+key, func(t *testing.T) {
+			observation := newObservation()
+			result := &sdk.CallToolResult{Content: []sdk.Content{}, StructuredContent: payload(observation)}
+			want := "observation_" + key + "_removed"
+			for _, value := range []any{"loading", nil} {
+				observation[key] = value
+				assertProjection(t, result, resultModeStructured, want)
+			}
+			text := header + "\njson v1 path=\"/observation/" + key + "\" value=null" + full
+			assertProjection(t, &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: text}}}, resultModeText, want)
+			assertProjection(t, bothModeResult(t, text, payload(observation)), resultModeBoth, want)
+		})
+	}
+
+	t.Run("extensions and node hint", func(t *testing.T) {
+		observation := newObservation()
+		observation["future"] = map[string]any{"visual": nil, "hint": "nested"}
+		observation["tree"].(map[string]any)["root"].(map[string]any)["hint"] = "Search"
+		text := header + "\njson v1 path=\"/observation/future\" value={\"visual\":null,\"hint\":\"nested\"}" +
+			strings.Replace(full, "1080,2400", "1080,2400 hint=\"Search\"", 1)
+		assertProjection(t, bothModeResult(t, text, payload(observation)), resultModeBoth, "")
+	})
+
+	t.Run("visual change independent of image", func(t *testing.T) {
+		for _, imageError := range []string{"", "\nobs.image.error image_capture_failed \"unavailable\""} {
+			text := header + " visual_change=unknown\nobs.image 2x3" + imageError + full
 			result := &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: text}}}
-			assertProjection(t, result, resultModeText, test.want)
+			assertProjection(t, result, resultModeText, "")
 		}
 	})
 }
 
-// TestProbeObserveRejectsInvalidStructuredVisual closes the structured-only blind
-// spot: without a readable block there is no parser to police the classification
-// member, so the projection gate itself must refuse an impossible token.
-func TestProbeObserveRejectsInvalidStructuredVisual(t *testing.T) {
+func TestProbeActRejectsInvalidStructuredVisualChange(t *testing.T) {
 	adapter := newFakeAdapter()
 	adapter.resultMode = resultModeStructured
-	adapter.visual = "image_heavy(44%)"
+	adapter.visualChange = "loading"
 	session := startFakeAdapter(t, adapter)
 	var output bytes.Buffer
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	runner := &probe{reporter: newReporter(&output), session: session, resultMode: resultModeStructured}
-	if _, ok := runner.observeCheck(ctx, "O4821_1"); ok {
+	if runner.actCheck(ctx, "O4821_1") {
 		t.Fatalf("impossible structured visual passed:\n%s", output.String())
 	}
-	if !strings.Contains(output.String(), "observation_visual_invalid") {
+	if !strings.Contains(output.String(), "observation_visual_change_invalid") {
 		t.Fatalf("invalid structured visual was not attributed:\n%s", output.String())
 	}
 }

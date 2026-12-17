@@ -6,101 +6,101 @@ import (
 	"testing"
 )
 
-func TestObservationClassificationWire(t *testing.T) {
-	observation := &Observation{
-		Status:     "complete",
-		Visual:     "loading",
-		TreeChange: TreeChangeDetailOnly,
-		Hint:       HintWaitFor,
-		Tree:       &ReadTreeValue{Full: compactTreeWithChild(RoleButton, PointBounds(5, 10))},
+func TestObservationChangesWire(t *testing.T) {
+	o := testObservation()
+	o.Missing = nil
+	o.TreeChange = TreeChangeDetailOnly
+	o.VisualChange = VisualChangeMinor
+	wire := string(marshal(t, o))
+	if !strings.Contains(wire, `"foreground":{"state":"present","package":"com.example.app","task_id":42},`) ||
+		!strings.Contains(wire, `},"tree_change":"detail_only","visual_change":"minor","tree":`) {
+		t.Fatalf("unexpected observation order: %s", wire)
 	}
-	wire := string(marshal(t, observation))
-	previous := -1
-	for _, member := range []string{`"visual":"loading"`, `"tree_change":"detail_only"`, `"hint":"wait_for"`, `"tree":`} {
-		position := strings.Index(wire, member)
-		if position <= previous {
-			t.Fatalf("member %s missing or out of order in %s", member, wire)
+	roundTripDecode(t, o)
+	o.TreeChange, o.VisualChange = "", ""
+	wire = string(marshal(t, o))
+	for _, key := range []string{"visual", "hint", "tree_change", "visual_change"} {
+		if strings.Contains(wire, `"`+key+`":`) {
+			t.Fatalf("unexpected member %s in %s", key, wire)
 		}
-		previous = position
-	}
-	var decoded Observation
-	if err := json.Unmarshal([]byte(wire), &decoded); err != nil {
-		t.Fatalf("decode observation: %v", err)
-	}
-	if decoded.Visual != "loading" || decoded.TreeChange != "detail_only" || decoded.Hint != "wait_for" {
-		t.Fatalf("decoded visual, tree_change, hint = %q, %q, %q; want loading, detail_only, wait_for", decoded.Visual, decoded.TreeChange, decoded.Hint)
 	}
 
-	observation.Visual = ""
-	observation.TreeChange = ""
-	observation.Hint = ""
-	wire = string(marshal(t, observation))
-	for _, member := range []string{`"visual":`, `"tree_change":`, `"hint":`} {
-		if strings.Contains(wire, member) {
-			t.Fatalf("empty member %s was encoded in %s", member, wire)
-		}
+	for _, change := range []string{"unchanged", "minor", "major", "unknown"} {
+		o.VisualChange = change
+		roundTripDecode(t, o)
+	}
+	o.VisualChange = ""
+	o.ID = "O2"
+	o.Tree = &ReadTreeValue{Delta: &ReadDelta{Format: "delta", Base: "O1", View: ViewCompact}}
+	for _, change := range []string{"unchanged", "detail_only", "matched_base"} {
+		o.TreeChange = change
+		roundTripDecode(t, o)
 	}
 }
 
-func TestObservationClassificationRejectsNullAndEmpty(t *testing.T) {
-	for _, field := range []string{"visual", "tree_change", "hint"} {
-		for _, tc := range []struct {
-			name  string
-			value string
-			want  string
-		}{
-			{"null", "null", "null is not allowed for this member"},
-			{"empty", `""`, "observation." + field + " must not be empty"},
-		} {
-			t.Run(field+"/"+tc.name, func(t *testing.T) {
-				body := `{"status":"complete","` + field + `":` + tc.value + `}`
-				var observation Observation
-				err := json.Unmarshal([]byte(body), &observation)
-				if err == nil || !strings.Contains(err.Error(), tc.want) {
-					t.Fatalf("decode %s: got %v, want error containing %q", body, err, tc.want)
-				}
-			})
+func TestObservationChangesRejectInvalidWire(t *testing.T) {
+	tree := string(marshal(t, testObservation().Tree))
+	reject := func(members string) {
+		t.Helper()
+		var o Observation
+		if err := json.Unmarshal([]byte(`{"status":"complete",`+members+`}`), &o); err == nil {
+			t.Errorf("accepted %s", members)
 		}
+	}
+	for _, member := range []string{`"visual":"loading"`, `"hint":"snap"`, `"visual":null`, `"hint":null`,
+		`"visual_change":"detail_only"`, `"tree_change":"unknown"`, `"tree_change":"matched_base","visual_change":"major"`} {
+		reject(member + `,"tree":` + tree)
+	}
+	for _, key := range []string{"tree_change", "visual_change"} {
+		prefix := `"` + key + `":`
+		for _, value := range []string{"null", `""`, `"Unchanged"`, `"other"`, "42", "false", "[]", "{}"} {
+			reject(prefix + value + `,"tree":` + tree)
+		}
+		reject(prefix + `"unchanged"`)
+		reject(prefix + `"unchanged","tree":null`)
 	}
 }
 
-func TestObservationClassificationValidators(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		valid  func(string) bool
-		accept []string
-		reject []string
-	}{
-		{
-			name:   "visual",
-			valid:  ValidObservationVisual,
-			accept: []string{"loading", "media_surface", "sparse_tree", "image_heavy(45%)", "image_heavy(72%)", "image_heavy(100%)"},
-			reject: []string{"", "unknown", "image_heavy(44%)", "image_heavy(101%)", "image_heavy(045%)", "image_heavy(45)", "image_heavy(+45%)", "image_heavy(４５%)", "image_heavy(45%)extra"},
-		},
-		{
-			name:   "tree_change",
-			valid:  ValidTreeChange,
-			accept: []string{"unchanged", "detail_only", "matched_base"},
-			reject: []string{"", "changed", "Unchanged", "snap"},
-		},
-		{
-			name:   "hint",
-			valid:  ValidObservationHint,
-			accept: []string{"snap", "wait_for"},
-			reject: []string{"", "observe", "wait-for", "loading"},
-		},
+func TestObservationChangesRejectInvalidEncoding(t *testing.T) {
+	tree := testObservation().Tree
+	for _, o := range []*Observation{
+		{TreeChange: TreeChangeUnchanged},
+		{VisualChange: VisualChangeUnknown},
+		{Tree: &ReadTreeValue{}, VisualChange: VisualChangeMajor},
+		{Tree: tree, TreeChange: "major"},
+		{Tree: tree, VisualChange: "loading"},
+		{Tree: tree, TreeChange: TreeChangeMatchedBase, VisualChange: VisualChangeMinor},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			for _, value := range tc.accept {
-				if !tc.valid(value) {
-					t.Errorf("rejected valid value %q", value)
-				}
-			}
-			for _, value := range tc.reject {
-				if tc.valid(value) {
-					t.Errorf("accepted invalid value %q", value)
-				}
-			}
-		})
+		if _, err := json.Marshal(o); err == nil {
+			t.Errorf("encoded invalid observation %+v", o)
+		}
+	}
+}
+
+func TestObservationChangesPreserveNestedHintsAndExtensions(t *testing.T) {
+	tree := compactTreeWithChild(RoleInput, PointBounds(5, 10))
+	hint := "Search"
+	tree.Root.Children[0].Hint = &hint
+	body := `{"status":"complete","future":{"visual":null,"hint":"nested"},"tree":` + string(marshal(t, tree)) + `}`
+	var o Observation
+	if err := json.Unmarshal([]byte(body), &o); err != nil {
+		t.Fatal(err)
+	}
+	if got := o.Tree.Full.Root.Children[0].Hint; got == nil || *got != hint {
+		t.Fatal("lost node hint")
+	}
+}
+
+func TestObservationChangesPreserveDeltaHintStates(t *testing.T) {
+	for _, hint := range []string{"", `,"hint":null`, `,"hint":""`, `,"hint":"Search"`} {
+		body := `{"status":"complete","visual_change":"unchanged","tree":{"format":"delta","base":"O1","view":"compact",` +
+			`"set":{"n2":{"focused":false` + hint + `}}}}`
+		var o Observation
+		if err := json.Unmarshal([]byte(body), &o); err != nil {
+			t.Fatal(err)
+		}
+		if got := string(marshal(t, &o)); got != body {
+			t.Errorf("delta hint changed: got %s, want %s", got, body)
+		}
 	}
 }

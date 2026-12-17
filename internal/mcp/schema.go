@@ -228,13 +228,12 @@ Reading tree updates:
 - base=_72 is display shorthand only. Use the complete O... in tool requests.
 - Keep full=false by default. Request observe(full=true) when the required baseline is missing from your context.
 
-Interpret observation cues:
-- hint=snap suggests checking the current visual appearance.
-- hint=wait_for suggests waiting for further UI changes.
-- change=matched_base means the screen returned to a previous baseline.
+Read changes after act:
+- tree_change describes accessibility content. unchanged means both trees match the input observation. detail_only means only the compact tree matches. tree_change=matched_base means an empty delta matches its named full base. The screen may still look different.
+- visual_change compares two samples around the action. unchanged means no significant difference was detected. minor and major describe how much of the screen changed. unknown means the samples could not be compared reliably. An omitted field gives no comparison.
 - Scroll effect=observed or effect=not_observed describes detected content movement. A missing effect means the tree could not determine it.
 
-Use these cues together with your task and the evidence already available.
+Playback and animations can change the screen independently. Neither change signal proves success or failure. Never repeat an action based only on these signals. Use snap if your next decision needs visual detail you lack. If expected content is missing or loading, use wait_for with a meaningful readiness condition. A sparse or stable tree alone cannot establish readiness.
 
 
 # 9. Verifying results & recovering
@@ -367,9 +366,9 @@ Set image=true when you need both the new tree and its appearance. wait_ms delay
 	},
 	{
 		name: "snap",
-		description: `Capture one current screenshot for a visual question the tree leaves open, such as a color or icon. Consider this on hint=snap. A retained O or P from the active session selects the display. Even with an older reference, the image shows the screen now.
+		description: `Capture one current screenshot for a visual question the tree leaves open, such as a color or icon. Even visual_change=unchanged can miss fine details. Skip the capture if you already have the evidence you need. A retained O or P from the active session selects the display. Even with an older reference, the image shows the screen now.
 
-If you already plan to call act, wait_for, or observe and need the resulting appearance, set image=true on that call. Skip extra captures when the evidence suffices. Use watch only when the sequence or a fleeting event matters.
+If you already plan to call act, wait_for, or observe and need the resulting appearance, set image=true on that call. Use watch only when the sequence or a fleeting event matters.
 
 This read renews the lease on admission and leaves O unchanged. Map scaled JPEG coordinates to the reported screen dimensions before acting. If the UI has changed, refresh the tree. Replay and status(P) omit the image.`,
 		schema: json.RawMessage(`{
@@ -403,7 +402,7 @@ Evaluate the supplied conditions on each sample. A query condition can be true o
 - With both queries and stable=true, require (query OR absent_query) AND stable.
 - With neither query and stable=false, wait the specified duration and capture once. For a short delayed capture, observe also accepts wait_ms.
 
-If the task needs "Loading" gone AND "Ready" present, verify both in the returned tree. Wait for whichever is missing and recheck both before acting. A stable intermediate screen can satisfy the wait.
+If the task needs "Loading" gone AND "Ready" present, verify both in the returned tree. Wait for whichever is missing and recheck both before acting. When expected content is missing or loading, choose a condition that shows it is ready. A sparse or stable tree alone cannot establish readiness.
 
 Matching defaults to case-insensitive substring search. query_mode="regex" applies RE2 to both conditions, one field at a time.
 
@@ -472,7 +471,9 @@ trigger explains why waiting stopped. matched lists applicable conditions on the
 		name: "act",
 		description: `Perform one UI action with the current ready O as reference. Once claimed, O is consumed even if the action is not executed or its outcome is uncertain. Use the new ready O when returned. Choose one operation.type and omit unrelated fields and nulls.
 
-The returned tree usually suffices. For a visual detail expected in the post-action state, add image=true alongside operation. If only the final result of an animation matters, omit watch. Check readiness, then use snap if needed or wait_for with image=true if still in progress.
+The returned tree usually suffices. tree_change describes accessibility content. visual_change compares samples around the action and can reflect unrelated motion. Neither proves success or failure. Never repeat an action based only on these signals.
+
+For a visual detail expected in the post-action state, add image=true alongside operation. If only the final result of an animation matters, omit watch. Check readiness, then use snap if needed or wait_for with image=true if still in progress.
 
 Choose top-level watch={fps,frames} only when you need the timing, order or a fleeting detail from the start. Sampling begins at action confirmation before the final tree. Omit image=true when using watch. Match numbered frames to the requested moments using their offsets. Later snap or watch calls capture only what happens from then on.
 

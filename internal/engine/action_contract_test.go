@@ -505,6 +505,10 @@ func TestActTextAutoSubmitFalseOnlyInputs(t *testing.T) {
 		textFlowBuild(0, bounds, "", true),
 		textFlowBuild(0, bounds, "draft", true),
 	)
+	h.engine.visualSampler = sampleFunc(func(context.Context, device.VisualRequest) (device.VisualSample, error) {
+		t.Fatal("pure write sampled pixels")
+		return device.VisualSample{}, nil
+	})
 	falseValue := false
 	result := h.actWith(t, "PtextFalse",
 		textFlowRequest(obsRef, ref, "draft", &falseValue))
