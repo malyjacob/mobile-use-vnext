@@ -1427,9 +1427,7 @@ func (p *probe) actCheck(ctx context.Context, observationID string) bool {
 		return false
 	}
 	if observation.Status != observationComplete && observation.Status != observationPartial {
-		p.reporter.fail("act", "post_observation_status_unexpected", field("tree_change", observation.TreeChange), field("visual_change", observation.VisualChange),
-			field("elapsed_ms", strconv.FormatInt(time.Since(started).Milliseconds(), 10)),
-			field("status", observation.Status))
+		p.reporter.fail("act", "post_observation_status_unexpected", field("status", observation.Status))
 		return false
 	}
 	raw, failure := imageBytes(projected, observation)
@@ -1472,6 +1470,8 @@ func (p *probe) actCheck(ctx context.Context, observationID string) bool {
 	}
 	p.reporter.pass("act",
 		"outcome=executed", "key=BACK", field("id", observation.ID),
+		field("tree_change", observation.TreeChange), field("visual_change", observation.VisualChange),
+		field("elapsed_ms", strconv.FormatInt(time.Since(started).Milliseconds(), 10)),
 		field("status", observation.Status), "image_mime="+imageJPEG,
 		field("image_bytes", strconv.Itoa(len(raw))),
 		field("width", strconv.Itoa(observation.Image.Width)),

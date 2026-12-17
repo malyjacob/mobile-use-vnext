@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"strings"
 	"testing"
 	"time"
 )
@@ -560,6 +561,9 @@ func TestProbeActAcceptsVisualChange(t *testing.T) {
 			runner := &probe{reporter: newReporter(&output), session: session, resultMode: mode}
 			if !runner.actCheck(ctx, "O4821_1") {
 				t.Fatalf("act with visual change failed:\n%s", output.String())
+			}
+			if !strings.Contains(output.String(), "visual_change=major") || !strings.Contains(output.String(), "tree_change=") || !strings.Contains(output.String(), "elapsed_ms=") {
+				t.Fatalf("missing change diagnostic on successful act: %s", output.String())
 			}
 		})
 	}
