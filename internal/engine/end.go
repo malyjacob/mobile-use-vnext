@@ -57,6 +57,7 @@ func (e *Engine) EndWithOptions(agent, p string, req *protocol.EndRequest) (*pro
 	e.bindEndOperationLocked(op, resolution)
 	if resolution.operation != nil && resolution.session == nil {
 		e.closeKnownEndReferenceLocked(reference, resolution.operation, now)
+		e.cancelReadsLocked(nil, resolution.operation)
 		if resolution.operation.State == OperationFinished &&
 			resolution.operation.Outcome == OutcomeNotExecuted {
 			resolution.closeUnadmitted = true

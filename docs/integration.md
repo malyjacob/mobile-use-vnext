@@ -40,7 +40,7 @@ adb forward tcp:18881 tcp:18880
 adb forward tcp:18883 tcp:18882
 ```
 
-- **认证头**：两个入口均使用 `Authorization: Bearer <接入密钥>`；裸 HTTP 工具请求还必须携带 `X-Mobile-Use-Contract: 52`。
+- **认证头**：两个入口均使用 `Authorization: Bearer <接入密钥>`；裸 HTTP 工具请求还必须携带 `X-Mobile-Use-Contract: 53`。
 - **密钥轮换**：轮换后旧密钥立即失效，须从控制 App 复制新密钥并重新配置所有调用方，详见 [手机侧运维](phone-operations.md#6-凭据与轮换)。
 - **回环隔离**：服务仅监听 `127.0.0.1`，请保持宿主配置私有，不要将端口或凭据暴露到局域网或公网。
 
@@ -167,7 +167,7 @@ MCP 适配器提供三种结果表示模式，三者承载**完全相同的事�
 
 ```text
 Authorization: Bearer <接入密钥>
-X-Mobile-Use-Contract: 52
+X-Mobile-Use-Contract: 53
 Content-Type: application/json; charset=utf-8
 ```
 
@@ -175,7 +175,7 @@ Content-Type: application/json; charset=utf-8
 $accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
     Authorization           = "Bearer $accessToken"
-    'X-Mobile-Use-Contract' = '52'
+    'X-Mobile-Use-Contract' = '53'
 }
 Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
   -Headers $headers -ContentType 'application/json' -Body '{}'
@@ -184,7 +184,7 @@ Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
 **调用黄金法则**：
 - 只有 `status` 返回 `can_start=true` 才可发起 `start`（`/health` 正常、端口监听或进程存活均不代表可准入）。
 - 工作工具建议通过请求头 `X-Mobile-Use-Operation: P...` 预分配操作编号；响应丢失时用 `status(P)` 查询原事实（无 `P` 的 `start` 可用 `status()` 找回自身活动启动 `P`）。
-- 不自动重试、不跟随重定向、不排队；同一 `P` 重复到达只返回原操作视图；遇到 `409 device_busy` 应串行化等待后再试。
+- 客户端不自动重试、不跟随重定向。服务端对需工作位的 find、list、snap、watch 提供六项、每项 45 秒的 FIFO；同一 `P` 重复到达只返回原操作视图；遇到 `409 device_busy` 应串行化等待后再试。
 
 ### 3.1 `app` 与 `act` 常用调用及引用规则
 
@@ -194,6 +194,7 @@ Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
 
 ```json
 {"kind":"find","query":"设置"}
+{"kind":"find","query":["设置","Settings"]}
 {"kind":"list","reference":"O4821_72"}
 {"kind":"list","reference":"P7391_12","scope":"primary","app":"com.example.target"}
 {"kind":"open","reference":"O4821_72","target":{"app":"com.example.target"}}
@@ -282,7 +283,7 @@ $newOid = $wait.observation.id
 - **到期行为**：超时不是错误，只要终帧验证采集成功，仍发布新 `O`（`wait.trigger=timeout`，`wait.matched` 含 `timeout` 及终帧命中的条件）。
 - **`stable=true` 判据**：连续 3 帧内容摘要一致（至少跨越 1.2 秒），忽略坐标、`ref` 与无动作叶子文本（因此倒计时/进度条变化不影响稳态判断）；`query`/`absent_query` 仍匹配当前完整公开可见树。
 - **超时余量**：验证采集固定预留 35 秒，宿主工具超时按 `timeout_s <= host_timeout - 35s` 规划（默认 60 秒宿主建议 `timeout_s <= 25`）。
-- **互斥与取消**：等待期独占唯一普通工作位（并发普通请求报 `409 device_busy`）；STOP/通过借入保护的 `end`/MCP 取消/断连立即释放工作位并各自按取消语义收尾（被 `end_refused_borrowed` 拒绝的 `end` 不改变会话或工作位）。
+- **互斥与取消**：等待期独占唯一普通工作位（允许只读请求排队，其余普通请求报 `409 device_busy`）；STOP/通过借入保护的 `end`/MCP 取消/断连立即释放工作位并各自按取消语义收尾（被 `end_refused_borrowed` 拒绝的 `end` 不改变会话或工作位）。
 
 ### 3.3 长命令与受管 `shell` 预算
 
@@ -308,7 +309,7 @@ $snap.image.screen       # 准入时会话绑定显示的几何快照
 [IO.File]::WriteAllBytes("snap.jpg", [Convert]::FromBase64String($snap.image.base64))
 ```
 
-- **只读不消费**：不读树、不发布新 `O`、不认领原 `O`（原 `O` 继续有效）；引用通过准入后按 20min 续租。MCP `text` 通道写作单行 `image <W>x<H> read_only screen=<W>x<H>[@<display_id>] [at=<HH:MM:SS>]`。
+- **只读不消费**：不读树、不发布新 `O`、不认领原 `O`（前序工作可能消费它，后续动作仍须使用当前有效的 ready `O`）；引用通过准入后按 20min 续租。MCP `text` 通道写作单行 `image <W>x<H> read_only screen=<W>x<H>[@<display_id>] [at=<HH:MM:SS>]`。
 - **响应与重放**：成功仅含 `operation_id` 与顶层 `image`（`read_only=true`、`media_type=image/jpeg`）；重复 `P` 或 `status(P)` 只回无图操作摘要。需同时取树和图用 `observe(image=true)`，条件就绪后取图用 `wait_for(image=true)`。
 - **失败码**：`display_unavailable`、`stale_screen`、`image_capture_failed`、`image_stale`、`control_revoked` 等；取消请求仅终止本次读取，不撤销会话。
 
@@ -327,7 +328,7 @@ $watch.watch.captured_frames    # 实际采集帧数（成功时 >= 2）
 
 - **参数**：`reference` 必填（`O` 或 `P`）；`fps` 为闭合集合 `0.5`/`1`/`2`（默认 `1`），`frames` 为 `2–12` 整数（默认 `6`）；计划跨度 `(frames-1) × 节拍` 覆盖 `0.5s–22s`。
 - **交付**：成功返回一张带 `#1..#N` 帧号的分镜 JPEG（长边 ≤`2048px`、≤`2 MiB`）与 `watch` 摘要；`frame_offsets_ms` 是真实采集时刻（不是理想节拍），可直接用于判断画面变化的时间关系。需要细看某一帧时暂停后用 `snap`。
-- **只读边界**：不读树、不发布或消费 `O`；引用通过准入后按 20min 续租；原 `O` 继续有效，后续 `act` 可直接使用。采样期间独占普通工作位，其他普通工具返回 `409 device_busy`。
+- **只读边界**：不读树、不发布或消费 `O`；引用通过准入后按 20min 续租；后续 `act` 仍须使用当前有效的 ready `O`。采样期间独占普通工作位，四类只读请求可排队，其他竞争工作位的工具返回 `409 device_busy`。
 - **失败与取消**：有效帧不足 2 帧或单帧读取超时返回 `503 image_capture_failed`；帧尺寸与快照不符或会话显示状态变化返回 `409 stale_screen`；首探失败或末次 SFID 核验失败返回 `503 display_unavailable`；STOP/`end`/取消立即中断循环且不交付任何图片。DRM/`FLAG_SECURE` 画面会呈黑屏，属系统安全层限制。
 - **MCP**：文本模式在 `result v4` 中输出 `watch fps=… frames=<captured>/<requested> dropped=… grid=…x… elapsed=…ms offsets=…ms` 行与一张 `ImageContent`；取消 `watch` 不发 `end`。
 
@@ -367,7 +368,7 @@ $act.act_watch.capture_to_observation_ms       # 采样结束到最终树确定
 | `400 invalid result mode` | `X-Mobile-Use-Result-Mode` 值不规范 | 仅填单个小写值 `both`/`text`/`structured`，无空格/逗号/多值 |
 | MCP 适配器启动即退出 | 端口被占用、配置错误或产物不匹配 | 查看控制 App 的「组件状态」和「运行详情」 |
 | `409 contract_mismatch` | 普通契约版本不一致 | 整组覆盖更新服务、App 与客户端 |
-| `409 device_busy` | 已有普通工作占位 | 读取 `blocking_operation_id`，串行化等待后再试 |
+| `409 device_busy` | 普通工作冲突、queue_full 或 queue_timeout | 查看 reason 和可用的 blocking_operation_id，按恢复提示重试 |
 | `409 task_target_ambiguous` | `claim`/`handoff` 按包名匹配多任务 | 读取 `details.task_ids`，改用精确 `task_id` 加新 `P` 重试 |
 | `409 close_refused_borrowed` | 关闭目标含借入窗口且 `allow_borrowed=false` | 先 `handoff` 该窗口，或按 `details.retry_parameter="allow_borrowed"` 显式传 `true` |
 | `409 end_refused_borrowed` | 会话仍有未交还的借入任务，默认 `end` 拒绝 | 先 `handoff` 归还后以新 `P` 重调默认 `end`，或传 `allow_borrowed=true` 并以新 `P` 调用。`details.task_ids` 与 `retry_parameter` 指出任务；放行收尾允许异步清理移除仍在私屏、通过清理校验的借入任务 |
@@ -403,7 +404,7 @@ $act.act_watch.capture_to_observation_ms       # 采样结束到最终树确定
 $accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
     Authorization           = "Bearer $accessToken"
-    'X-Mobile-Use-Contract' = '52'
+    'X-Mobile-Use-Contract' = '53'
 }
 $start = Invoke-RestMethod http://127.0.0.1:18881/api/start -Method Post `
   -Headers $headers -ContentType 'application/json' -Body '{}'

@@ -116,96 +116,58 @@ func TestWatchDeliveryReserveBudget(t *testing.T) {
 	}
 }
 
-// watchReachedEngine reports whether a well-formed watch request survived
-// admission and reached the (nil) engine. The nil engine panics on the first
-// state access, so a panic is the proof of arrival.
-func watchReachedEngine(t *testing.T, server *Server, body string) (reached bool) {
-	t.Helper()
-	defer func() {
-		if recover() != nil {
-			reached = true
-		}
-	}()
-	recorder := doWatchRequest(t, server, body)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("status = %d, want the nil-engine call to be reached", recorder.Code)
-	}
-	return false
-}
-
-// TestWatchRouteReservesThreeMiB pins the exact reservation size through the
-// shared limiter: 1 MiB held still admits the watch call, while one byte more
-// makes the same call overflow the 4 MiB ceiling and fail before the engine.
-func TestWatchRouteReservesThreeMiB(t *testing.T) {
-	t.Run("exact budget is admitted", func(t *testing.T) {
-		server := newAppTestServer()
-		hold, ok := server.delivery.acquire(1 << 20)
-		if !ok {
-			t.Fatal("hold reservation refused")
-		}
-		defer hold()
-
-		if !watchReachedEngine(t, server, `{"reference":"O1"}`) {
-			t.Fatal("watch request with 1 MiB held did not reach the engine")
-		}
-		// The handler's deferred release runs while the panic unwinds.
-		active, reserved := server.delivery.stats()
-		if active != 1 || reserved != 1<<20 {
-			t.Fatalf("delivery stats = (%d, %d), want (1, %d)", active, reserved, 1<<20)
-		}
-	})
-
-	t.Run("one byte over is refused", func(t *testing.T) {
-		server := newAppTestServer()
-		hold, ok := server.delivery.acquire(1<<20 + 1)
-		if !ok {
-			t.Fatal("hold reservation refused")
-		}
-		defer hold()
-
-		recorder := doWatchRequest(t, server, `{"reference":"O1"}`)
-		if recorder.Code != http.StatusServiceUnavailable {
-			t.Fatalf("status = %d, want 503", recorder.Code)
-		}
-		result := decodeAppResult(t, recorder)
-		if result.Error == nil || result.Error.Code != protocol.CodeDeliveryUnavailable {
-			t.Fatalf("error = %+v, want delivery_unavailable", result.Error)
-		}
-		if result.Watch != nil || result.Image != nil {
-			t.Fatalf("delivery rejection carried business facts: %+v", result)
-		}
-		active, reserved := server.delivery.stats()
-		if active != 1 || reserved != 1<<20+1 {
-			t.Fatalf("delivery stats = (%d, %d), want (1, %d)",
-				active, reserved, 1<<20+1)
-		}
-	})
-}
-
-// TestWatchRouteReservesDeliverySlot proves the route takes delivery capacity
-// before the engine is reached: with both active slots held, the third
-// delivery is refused with the controlled 503 instead of queueing.
-func TestWatchRouteReservesDeliverySlot(t *testing.T) {
-	server := newAppTestServer()
-	first, ok := server.delivery.acquire(deliveryReserveTree)
+// Two watch responses exceed the byte budget even with a free slot. A
+// smaller delivery releasing first must wake the waiter for a fresh check.
+func TestWatchDeliveryHandoff(t *testing.T) {
+	s := newAppTestServer()
+	first, ok := s.delivery.acquire(deliveryReserveWatch)
 	if !ok {
-		t.Fatal("first reservation refused")
+		t.Fatal("first watch refused")
 	}
-	defer first()
-	second, ok := server.delivery.acquire(deliveryReserveTree)
+	if release, changed := s.delivery.tryReserve(deliveryReserveImage + 1); release != nil || changed == nil {
+		t.Fatal("admitted over budget")
+	}
+	small, ok := s.delivery.acquire(deliveryReserveImage)
 	if !ok {
-		t.Fatal("second reservation refused")
+		t.Fatal("exact budget refused")
 	}
-	defer second()
-
-	recorder := doWatchRequest(t, server, `{"reference":"O1"}`)
-	if recorder.Code != http.StatusServiceUnavailable {
-		t.Fatalf("status = %d, want 503", recorder.Code)
+	requireDelivery(t, s, 2, deliveryMaxBytes)
+	tryWatch := func() <-chan struct{} {
+		t.Helper()
+		release, changed := s.delivery.tryReserve(deliveryReserveWatch)
+		if release != nil || changed == nil {
+			t.Fatal("second watch did not subscribe")
+		}
+		return changed
 	}
-	result := decodeAppResult(t, recorder)
-	if result.Error == nil || result.Error.Code != protocol.CodeDeliveryUnavailable {
-		t.Fatalf("error = %+v, want delivery_unavailable", result.Error)
+	wait := tryWatch()
+	small()
+	select {
+	case <-wait:
+	default:
+		t.Fatal("missed release before select")
 	}
+	wait = tryWatch()
+	small()
+	select {
+	case <-wait:
+		t.Fatal("stale signal or duplicate release")
+	default:
+	}
+	first()
+	select {
+	case <-wait:
+	default:
+		t.Fatal("watch release did not wake subscriber")
+	}
+	second, changed := s.delivery.tryReserve(deliveryReserveWatch)
+	if second == nil || changed != nil {
+		t.Fatal("second watch refused")
+	}
+	first()
+	requireDelivery(t, s, 1, deliveryReserveWatch)
+	second()
+	requireDelivery(t, s, 0, 0)
 }
 
 // TestWatchRouteKeepsAgentAdmission proves the shared agent gate applies: POST

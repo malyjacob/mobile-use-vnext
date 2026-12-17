@@ -162,6 +162,10 @@ func TestAppStrictAdmission(t *testing.T) {
 		{"find null reference", `{"kind":"find","reference":null}`},
 		{"find null query", `{"kind":"find","query":null}`},
 		{"find wrong query type", `{"kind":"find","query":1}`},
+		{"find mixed terms", `{"kind":"find","query":["设置",1]}`},
+		{"find repeated query", `{"kind":"find","query":["x"],"query":["y"]}`},
+		{"find oversized terms", `{"kind":"find","query":[` + strings.Repeat(`"`+strings.Repeat("😀", 256)+`",`, 8) + `"x"]}`},
+		{"list array query", `{"kind":"list","reference":"O1","query":["x"]}`},
 		{"find null target", `{"kind":"find","target":null}`},
 		{"find target null selector", `{"kind":"find","target":{"task_id":null}}`},
 		{"find target unknown member", `{"kind":"find","target":{"task_id":1,"pid":7}}`},
@@ -212,6 +216,20 @@ func TestAppStrictAdmission(t *testing.T) {
 				t.Fatalf("%s reported success", testCase.name)
 			}
 		})
+	}
+}
+
+func TestAppFindArrayForwarding(t *testing.T) {
+	fake := newTestDeviceService(t)
+	fake.setHandler("app", func(w http.ResponseWriter, r *http.Request, body string) {
+		const response = `{"operation_id":%q,"app":{"kind":"find","items":[],"total":0,"truncated":false,"captured_at":"2026-11-12T03:00:00+08:00"}}`
+		writeTestJSON(w, http.StatusOK, fmt.Sprintf(response, testOperationHeader(r)))
+	})
+	a := &adapter{client: newTestDeviceClient(t, fake), logger: slog.New(slog.DiscardHandler)}
+	const body = `{"kind":"find","query":["设置"," Settings ","设置"]}`
+	out := a.handle(context.Background(), testDefinitionByName(t, "app"), []byte(body))
+	if requests := fake.requestsFor("app"); out.IsError || len(requests) != 1 || requests[0].Body != body {
+		t.Fatalf("array forwarding: error=%t requests=%+v", out.IsError, requests)
 	}
 }
 

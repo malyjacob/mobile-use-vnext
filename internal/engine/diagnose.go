@@ -120,6 +120,9 @@ func (e *Engine) diagnoseOperationLocked(op *operationState, now time.Time) *pro
 		Timeline:  make([]protocol.DiagnosisEvent, 0, 4),
 	}
 	cleanup := e.cleanupForOriginLocked(op.SessionOrigin)
+	if op.schedule.last != 0 {
+		view.Schedule = []protocol.DiagnosisSchedule{op.schedule.snapshot(now)}
+	}
 	e.addCleanupTimingLocked(view.TimingMS, cleanup, now)
 	var events []diagnosisEvent
 	if op.State == OperationFinished {
@@ -212,10 +215,12 @@ func (e *Engine) diagnoseOwnLocked(agent string, now time.Time) *protocol.Diagno
 	}
 	failed := make([]*operationState, 0, len(e.operations))
 	running := make([]*operationState, 0, 4)
+	var recent recentSchedules
 	for _, op := range e.operations {
 		if op.Agent != agent {
 			continue
 		}
+		recent.add(&op.schedule)
 		if activeSession != nil {
 			inSession := op.SessionOrigin == activeSession.Origin ||
 				(op.SessionOrigin == "" && !activeSession.StartedAt.IsZero() &&
@@ -232,6 +237,7 @@ func (e *Engine) diagnoseOwnLocked(agent string, now time.Time) *protocol.Diagno
 			failed = append(failed, op)
 		}
 	}
+	view.Schedule = recent.snapshot(now)
 	sort.Slice(failed, func(i, j int) bool {
 		a, b := failed[i], failed[j]
 		if cmp := operationFinishedAt(a).Compare(operationFinishedAt(b)); cmp != 0 {
@@ -278,7 +284,7 @@ func (e *Engine) diagnoseOwnLocked(agent string, now time.Time) *protocol.Diagno
 	}
 	var dropped bool
 	view.Timeline, dropped = e.diagnosisEventsLocked(events, maxDiagnosisEntries)
-	view.Truncated = uniqueOverflow || dropped
+	view.Truncated = uniqueOverflow || dropped || recent.dropped
 	switch {
 	case len(view.Issues) > 0:
 		view.Summary = "记录到近期问题"
@@ -373,7 +379,7 @@ func (e *Engine) diagnosisEventsLocked(events []diagnosisEvent, limit int) ([]pr
 	return out, dropped
 }
 
-// trimDiagnosisBudget drops timeline events and issues from the front, then
+// trimDiagnosisBudget drops the oldest schedule entries first, then timeline events and issues, then
 // drops the aggregate counts if the canonical JSON object still exceeds its budget.
 func trimDiagnosisBudget(view *protocol.DiagnosisView, limit int) {
 	if view == nil || limit <= 0 {
@@ -385,6 +391,8 @@ func trimDiagnosisBudget(view *protocol.DiagnosisView, limit int) {
 			return
 		}
 		switch {
+		case len(view.Schedule) > 0:
+			view.Schedule = view.Schedule[:len(view.Schedule)-1]
 		case len(view.Timeline) > 0:
 			view.Timeline = view.Timeline[1:]
 		case len(view.Issues) > 0:

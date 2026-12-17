@@ -1250,7 +1250,7 @@ Acceptance revokes control immediately. Already dispatched actions may still tak
 		description: `Use app for application discovery, switching, and task management. Send one JSON object with kind and the relevant fields. In the signatures below, ? marks an optional field. Primary mode supports only find, list, and open.
 
 Lookups leave O unchanged.
-- find(query?) searches installed apps for a package name. Requires no session and does not renew a lease.
+- find(query?) searches app names and packages. For multiple terms, use {"kind":"find","query":["微信","WeChat","com.tencent.mm"]}. Any term can match. Array results include each package once in inventory order. Requires no session and does not renew a lease.
 - list(reference, scope?, app?) shows live tasks and ownership. Use a ready O or active-session P. Admission renews the lease. scope="session" is the default. Use "primary" to locate a task to borrow. Top-level app filters this list only.
 
 Changes require a ready O as reference and consume it once claimed. Expect a fresh tree of the session display without an image. If capture fails, check execution before retrying.
@@ -1280,9 +1280,17 @@ For assistance, explain the next step in chat if the user is present. If they ma
       "description": "find searches installed apps. list shows live tasks. open launches or reuses a package. In virtual mode claim borrows, handoff returns, close removes tasks, and kill stops a package. Supply only the selected kind’s fields."
     },
     "query": {
-      "type": "string",
+      "type": ["string", "array"],
       "maxLength": 256,
-      "description": "find only. Substring of the app name or package. Omit to list available apps."
+      "minItems": 1,
+      "maxItems": 16,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256,
+        "pattern": "[^\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]"
+      },
+      "description": "find only. Case-insensitive literal substring of the app name or package, or 1–16 nonblank substrings (OR). Spaces are preserved. Omit or use an empty string to list available apps. The app request must fit in 8 KiB."
     },
     "reference": {
       "type": "string",

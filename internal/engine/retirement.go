@@ -136,7 +136,7 @@ func (e *Engine) detachWorkLocked(work *workState) {
 		work.Cancel()
 	}
 	if e.work == work {
-		e.work = nil
+		e.releaseReadPositionLocked(work)
 	}
 	e.broadcastAppLocked()
 }
@@ -194,7 +194,10 @@ func (e *Engine) freezeWorkLocked(work *workState) {
 		if op.AppKind == protocol.AppKindFind || op.AppKind == protocol.AppKindList {
 			// A query never has an action outcome. A closed query is only a
 			// closed query; an expired work budget is a read failure.
-			if work.Ctx.Err() == context.DeadlineExceeded {
+			if op.readEpoch != e.readFIFO.epoch {
+				op.Phase = "query_cancelled"
+				op.Error = readStopped().Public()
+			} else if work.Ctx.Err() == context.DeadlineExceeded {
 				op.Phase = "query_timeout"
 				op.Error = protocol.NewError(503, protocol.CodeDeviceUnavailable,
 					"查询已超出工作期限").Public()

@@ -60,6 +60,21 @@ func TestShizukuVirtualAppAndShellAdmissionEnabled(t *testing.T) {
 			if kind == protocol.AppKindOpen {
 				target = &protocol.AppTarget{App: "com.example.app"}
 			}
+			if kind == protocol.AppKindFind || kind == protocol.AppKindList {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				done := make(chan *protocol.Result, 1)
+				go func() {
+					v, _ := e.App(ctx, "agent", "Pv_"+kind, &protocol.AppRequest{Kind: kind, Reference: obs.ID})
+					done <- v
+				}()
+				waitReadQueued(t, e, "Pv_"+kind)
+				cancel()
+				if v := <-done; v == nil || v.Phase != "query_cancelled" {
+					t.Fatalf("read cancellation: %+v", v)
+				}
+				return
+			}
 			result, apiErr := e.App(t.Context(), "agent", "Pv_"+kind, &protocol.AppRequest{
 				Kind: kind, Reference: obs.ID, Target: target,
 			})

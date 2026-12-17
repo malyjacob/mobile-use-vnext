@@ -303,15 +303,14 @@ func TestSnapAdmissionRejections(t *testing.T) {
 			h.engine.work = nil
 			h.engine.mu.Unlock()
 		}()
-		result, apiErr := snapCall(h, nil, "", start.Observation.ID)
-		if apiErr != nil {
-			t.Fatalf("snap returned access error: %v", apiErr)
-		}
-		if result.Error == nil || result.Error.Code != protocol.CodeDeviceBusy {
-			t.Fatalf("error = %+v, want device_busy", result.Error)
-		}
-		if result.BlockingOperationID != "Pblocking" {
-			t.Fatalf("blocking_operation_id = %q", result.BlockingOperationID)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		done := make(chan *protocol.Result, 1)
+		go func() { v, _ := snapCall(h, ctx, "PqueuedSnap", start.Observation.ID); done <- v }()
+		waitReadQueued(t, h.engine, "PqueuedSnap")
+		cancel()
+		if v := <-done; v == nil || v.Phase != "cancelled" {
+			t.Fatalf("snap cancellation: %+v", v)
 		}
 		if fakeImageCalls(h.device) != 0 {
 			t.Fatal("busy snap read the image")

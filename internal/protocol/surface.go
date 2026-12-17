@@ -58,14 +58,21 @@ type AppTarget struct {
 	UseTask bool
 }
 
+const (
+	maxAppBodyBytes  = 8 * 1024
+	MaxAppQueryTerms = 16
+)
+
 // AppRequest is app(kind, ...). The wire decoder retains only the effective
 // members for Kind.
 type AppRequest struct {
 	Kind string
 
-	// find
-	Query    string
-	HasQuery bool
+	// find: HasQuery marks a scalar (including ""). A non-nil QueryTerms
+	// represents the array form instead, even for a single term.
+	Query      string
+	HasQuery   bool
+	QueryTerms []string
 
 	// list
 	Reference string
@@ -180,13 +187,31 @@ type appDeclaredMembers struct {
 	AllowStopPlayback jsontext.Value `json:"allow_stop_playback"`
 }
 
+func checkAppQueryTerms(terms []string) *APIError {
+	if len(terms) == 0 || len(terms) > MaxAppQueryTerms {
+		return Invalid("query 数组需要 1～16 项").WithDetail("limit", MaxAppQueryTerms)
+	}
+	for _, term := range terms {
+		if strings.TrimSpace(term) == "" {
+			return Invalid("query 数组项必须是非空白字符串")
+		}
+		if utf8.RuneCountInString(term) > MaxQueryRunes {
+			return Invalid("query 数组项超过长度上限").WithDetail("limit", MaxQueryRunes)
+		}
+	}
+	return nil
+}
+
 // DecodeApp checks the shape of every supplied member and validates and
 // retains only the members effective for the selected kind.
 func DecodeApp(body []byte) (*AppRequest, *APIError) {
+	if len(body) > maxAppBodyBytes {
+		return nil, Invalid("请求体超过大小上限")
+	}
 	var presence appDeclaredMembers
 	var wire struct {
 		Kind              string         `json:"kind"`
-		Query             string         `json:"query"`
+		Query             jsontext.Value `json:"query"`
 		Reference         string         `json:"reference"`
 		Scope             string         `json:"scope"`
 		App               string         `json:"app"`
@@ -239,6 +264,24 @@ func DecodeApp(body []byte) (*AppRequest, *APIError) {
 	}
 
 	req := &AppRequest{Kind: kind}
+	if len(wire.Query) > 0 {
+		if kind == AppKindFind && wire.Query.Kind() == '[' {
+			if err := Decode(wire.Query, &req.QueryTerms); err != nil {
+				return nil, invalidDecode(err)
+			}
+			if err := checkAppQueryTerms(req.QueryTerms); err != nil {
+				return nil, err
+			}
+		} else {
+			var scalar string
+			if err := Decode(wire.Query, &scalar); err != nil {
+				return nil, invalidDecode(err)
+			}
+			if kind == AppKindFind {
+				req.Query, req.HasQuery = scalar, true
+			}
+		}
+	}
 	if effective["reference"] {
 		if err := checkAppReference(kind, wire.Reference); err != nil {
 			return nil, err
@@ -257,7 +300,6 @@ func DecodeApp(body []byte) (*AppRequest, *APIError) {
 	}
 	switch kind {
 	case AppKindFind:
-		req.Query, req.HasQuery = wire.Query, len(presence.Query) > 0
 		if utf8.RuneCountInString(req.Query) > MaxQueryRunes {
 			return nil, Invalid("query 超过长度上限").WithDetail("limit", MaxQueryRunes)
 		}
@@ -1245,6 +1287,7 @@ func (v *InspectionView) MarshalJSONTo(enc *jsontext.Encoder) error {
 type DiagnosisView struct {
 	Summary     string
 	Issues      []DiagnosisIssue
+	Schedule    []DiagnosisSchedule
 	ErrorCounts map[string]int
 	TimingMS    map[string]int64
 	Timeline    []DiagnosisEvent
@@ -1309,6 +1352,14 @@ func (d *DiagnosisView) MarshalJSONTo(enc *jsontext.Encoder) error {
 	}
 	if err := enc.WriteToken(jsontext.EndArray); err != nil {
 		return err
+	}
+	if len(d.Schedule) > 0 {
+		if err := writeName(enc, "schedule"); err != nil {
+			return err
+		}
+		if err := MarshalJSONTo(enc, d.Schedule); err != nil {
+			return err
+		}
 	}
 	if len(d.ErrorCounts) > 0 {
 		if err := writeName(enc, "error_counts"); err != nil {

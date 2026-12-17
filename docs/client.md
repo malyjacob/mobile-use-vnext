@@ -20,7 +20,7 @@ instance, err := c.Discover(ctx)
 ```
 
 - **`Discover(ctx)`**：仅发起两次只读请求 —— `GET /health`（获取服务实例、契约版本与发行版本）与 `POST /api/status {}`（获取 `can_start`、`blocking_code`、本 Agent 的 `session`、`start_operation_id` 与 `cleanup`），不生成 `P`、不续租、不建会话。
-- **契约与准入**：当前共同契约为 `"52"`（不等时返回 `contract_mismatch`，客户端不自动刷新版本或重发）。端口可达或 `/health` 正常均不等于 `can_start=true`。
+- **契约与准入**：当前共同契约为 `"53"`（不等时返回 `contract_mismatch`，客户端不自动刷新版本或重发）。端口可达或 `/health` 正常均不等于 `can_start=true`。
 
 <details>
 <summary>展开查看：客户端观察树、基线池与 ReadApply 还原规则</summary>
@@ -43,7 +43,8 @@ instance, err := c.Discover(ctx)
 | `status`、`inspect`、`diagnose` | 不生成、不发送该请求头 |
 
 - **`NewOperationID()`**：首次调用随机生成 4 位无前导零前缀（1000–9999）并在进程内固定，其后原子递增（如 `P7391_12`）；熵源读取失败直接报错。可用 `client.WithOperationID` 传入预分配 `P`（非法编号发送前拒绝）。
-- **幂等与传输异常**：每条逻辑调用最多发一次 HTTP 请求（`Discover` 固定两次），不排队、不自动重试、不跟重定向；同 `P` 重复到达只回原操作视图。业务传输失败返回结构化 `*client.Error`（`Transport=true` 且保留 `OperationID`），应调用 `Status(ctx, p)` 查询原事实，勿直接重发。
+- **应用发现**：`AppRequest{Kind: AppKindFind, QueryTerms: []string{"微信","WeChat"}}` 按 OR 匹配并去重。数组与标量 Query、HasQuery 互斥。四类设备只读调用可在服务端等待至多 45 秒，仍受客户端总期限约束。
+- **幂等与传输异常**：每条逻辑调用最多发一次 HTTP 请求（`Discover` 固定两次），客户端不排队、不自动重试、不跟重定向；同 `P` 重复到达只回原操作视图。业务传输失败返回结构化 `*client.Error`（`Transport=true` 且保留 `OperationID`），应调用 `Status(ctx, p)` 查询原事实，勿直接重发。
 - **`operation_unknown` 与 `End(P)`**：`Status(ctx, p)` 返回 `409 operation_unknown` 仅说明服务当前无法定位该 `P`，不证明未执行；`End(ctx, p)` 对未知 `P` 仍封闭其未来接纳（`request_closed=true`、`outcome=uncertain`、`phase=reference_unknown`），不得误用来结束当前其他会话。
 - **借入保护**：`End` 默认 `allow_borrowed=false`；活动虚拟会话仍有未交还 `borrowed` 任务时返回 `end_refused_borrowed`（`Result.Error.Details` 携带 `task_ids` 与 `retry_parameter="allow_borrowed"`，会话仍 `active`）。先 `App` 的 `handoff` 归还后以**新 `P`** 重调默认 `end`，或改用 `EndWithOptions(ctx, &protocol.EndRequest{Reference: …, AllowBorrowed: true})` 并以**新 `P`** 调用；放行收尾允许异步清理移除仍在私屏、通过清理校验的借入任务。
 - **取消边界**：取消 Go `ctx` 只中断客户端读取/交付，不会自动调用 `end`，也不代表设备动作已撤回；MCP 层的取消语义见 [MCP 入口](mcp.md)。

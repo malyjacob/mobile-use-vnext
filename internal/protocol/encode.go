@@ -813,7 +813,14 @@ func validateAppRequest(r *AppRequest) error {
 	if effective == nil {
 		return errors.New("unsupported app kind")
 	}
-	if effective["query"] {
+	if r.QueryTerms != nil {
+		if !effective["query"] || r.HasQuery || r.Query != "" {
+			return errors.New("app.query array requires find without a scalar query")
+		}
+		if err := checkAppQueryTerms(r.QueryTerms); err != nil {
+			return errors.New(err.Message)
+		}
+	} else if effective["query"] {
 		if r.Query != "" && !r.HasQuery {
 			return errors.New("app.query is set without HasQuery")
 		}
@@ -862,7 +869,7 @@ func (r *AppRequest) Encode() ([]byte, error) {
 	if err := validateAppRequest(r); err != nil {
 		return nil, err
 	}
-	return encodeRequest(func(enc *jsontext.Encoder) error {
+	body, err := encodeRequest(func(enc *jsontext.Encoder) error {
 		if err := enc.WriteToken(jsontext.BeginObject); err != nil {
 			return err
 		}
@@ -874,11 +881,15 @@ func (r *AppRequest) Encode() ([]byte, error) {
 		}
 		switch r.Kind {
 		case AppKindFind:
-			if r.HasQuery {
+			if r.HasQuery || r.QueryTerms != nil {
 				if err := writeName(enc, "query"); err != nil {
 					return err
 				}
-				if err := writeString(enc, r.Query); err != nil {
+				if r.QueryTerms != nil {
+					if err := MarshalJSONTo(enc, r.QueryTerms); err != nil {
+						return err
+					}
+				} else if err := writeString(enc, r.Query); err != nil {
 					return err
 				}
 			}
@@ -924,6 +935,10 @@ func (r *AppRequest) Encode() ([]byte, error) {
 		}
 		return enc.WriteToken(jsontext.EndObject)
 	})
+	if len(body) > maxAppBodyBytes {
+		return nil, errors.New("app request exceeds the body limit")
+	}
+	return body, err
 }
 
 // encodeAppTarget writes the single admitted selector object.

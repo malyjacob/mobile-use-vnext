@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -74,7 +75,11 @@ func (e *Engine) App(ctx context.Context, agent, p string, req *protocol.AppRequ
 			e.setControlAppTarget(op, req.Target.App)
 		}
 	case protocol.AppKindFind:
-		if req.HasQuery && strings.TrimSpace(req.Query) != "" {
+		if req.QueryTerms != nil {
+			e.updateControlActivity(op, func(activity *controlActivity) {
+				activity.Target = strconv.Itoa(len(req.QueryTerms)) + " 个关键词"
+			})
+		} else if req.HasQuery && strings.TrimSpace(req.Query) != "" {
 			e.updateControlActivity(op, func(activity *controlActivity) {
 				activity.Target = clipControlText(normalizeControlText(req.Query),
 					protocol.MaxControlTargetRunes)
@@ -387,14 +392,6 @@ func (e *Engine) finishAppUncertainWorkAfter(work *workState, op *operationState
 	return result, nil
 }
 
-// finishAppQuerySuccess returns one complete query fact without any outcome.
-func (e *Engine) finishAppQuerySuccess(op *operationState, view *protocol.AppView) *protocol.Result {
-	result := newResult(op)
-	result.App = view
-	e.finishOperation(op, "", "finished", nil)
-	return result
-}
-
 // finishAppQueryError returns the query failure facts: no outcome, no invented
 // collection, and only the facts that were actually read.
 func (e *Engine) finishAppQueryError(op *operationState, phase string, view *protocol.AppView, apiErr *protocol.APIError) *protocol.Result {
@@ -418,6 +415,16 @@ func (e *Engine) finishAppQueryError(op *operationState, phase string, view *pro
 // only a closed query; an expired work budget is a read failure. Neither carries
 // an action outcome.
 func (e *Engine) appQueryClosed(op *operationState, work *workState) *protocol.Result {
+	e.mu.Lock()
+	stopped := op.readEpoch != e.readFIFO.epoch || op.readInstance != e.app.InstanceID
+	_, closed := e.closed[op.ID]
+	e.mu.Unlock()
+	if stopped {
+		return e.finishAppQueryError(op, "revoked", nil, readStopped())
+	}
+	if closed {
+		return e.finishAppQueryError(op, "admission", nil, readClosed())
+	}
 	if work != nil && errors.Is(work.Ctx.Err(), context.DeadlineExceeded) {
 		apiErr := protocol.NewError(503, protocol.CodeDeviceUnavailable,
 			"查询已超出工作期限")
@@ -465,31 +472,43 @@ func (e *Engine) appQueryCancelled(op *operationState, phase string) *protocol.R
 	return result
 }
 
-// acquireAppQueryWork takes the query work position with the request context
+// acquireAppQueryWorkLocked takes the query work position with the request context
 // inherited. A caller cancellation therefore stops the read instead of holding
 // the ordinary position for the full work budget.
-func (e *Engine) acquireAppQueryWork(op *operationState, parent context.Context) (*workState, *protocol.APIError) {
-	e.mu.Lock()
+func (e *Engine) acquireAppQueryWorkLocked(op *operationState, parent context.Context, session *sessionState, req *protocol.AppRequest) (*workState, *protocol.APIError) {
 	e.detachRetiredLocked(time.Now())
-	if e.shuttingDown {
-		e.mu.Unlock()
-		return nil, protocol.NewError(503, protocol.CodeDeviceUnavailable, "服务正在退出")
+	var display device.Display
+	if session != nil {
+		display = session.Display
 	}
-	if barrier := e.ordinaryBarrierLocked(op, time.Now()); barrier != nil {
-		e.mu.Unlock()
-		return nil, barrier
-	}
-	if e.work != nil {
-		var blocking string
-		if e.work.Agent == op.Agent {
-			blocking = e.work.OperationID
+	err := e.awaitReadLocked(parent, op, session, false, func(now time.Time) *protocol.APIError {
+		if session == nil {
+			if state, reason := e.availabilityLocked(now); state != AvailabilityReady {
+				return appsUnavailable(reason)
+			}
+			return nil
 		}
-		e.mu.Unlock()
-		return nil, &protocol.APIError{
-			Code: protocol.CodeDeviceBusy, Message: "设备工作尚未完成",
-			HTTPStatus: 409, Outcome: OutcomeNotExecuted,
-			Details: map[string]any{"blocking_operation_id": blocking},
+		var current *sessionState
+		var err *protocol.APIError
+		if len(req.Reference) > 0 && req.Reference[0] == 'P' {
+			current, err = e.appListSessionByOperationLocked(op.Agent, req.Reference, now)
+		} else {
+			_, current, err = e.appStaticCheckLocked(op.Agent, req.Reference, now)
 		}
+		if err != nil {
+			return err
+		}
+		if current != session || session != e.session || session.Origin != op.SessionOrigin || session.AppInstanceID != e.app.InstanceID || !e.deviceReady || e.deviceDisconnectedLocked() || session.Mode != e.app.Mode || session.ModeGeneration != e.app.ModeGeneration {
+			return readStopped()
+		}
+		if !sameImageDisplay(display, session.Display) {
+			return staleImageDisplay()
+		}
+		return nil
+	})
+	if err != nil {
+
+		return nil, err
 	}
 	timeout := e.cfg.WorkTimeout + 10*time.Second
 	ctx, cancel := context.WithTimeout(e.bindWorkDeviceLocked(parent, e.session), timeout)
@@ -499,7 +518,7 @@ func (e *Engine) acquireAppQueryWork(op *operationState, parent context.Context)
 	work := &workState{
 		OperationID: op.ID, Agent: op.Agent, Kind: WorkAppQuery, Phase: "admitted",
 		Start: time.Now(), Deadline: time.Now().Add(timeout), Ctx: ctx, Cancel: cancel,
-		Projector: e.projector, Activity: op.Activity,
+		Projector: e.projector, Activity: op.Activity, Display: display, Parent: parent,
 	}
 	op.EnteredWork = true
 	if e.session != nil {
@@ -507,8 +526,12 @@ func (e *Engine) acquireAppQueryWork(op *operationState, parent context.Context)
 		work.Projector = e.session.Projector
 	}
 	e.work = work
+	e.scheduleAcquireLocked(op, work.Start)
+	if session != nil {
+		e.extendSessionLocked(work.Start, e.cfg.ActivityLeaseDuration)
+	}
 	e.broadcastAppLocked()
-	e.mu.Unlock()
+
 	// The caller's cancellation releases the ordinary position immediately: a
 	// read that ignores its context can never hold the device for the whole
 	// work budget after its request is gone. The watcher ends when the work

@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -17,7 +18,7 @@ func TestDiscoveryContent(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := fmt.Sprintf("%x", sha256.Sum256(append([]byte(ServerInstructions()), wire...)))
-	const want = "14b6abbfff36b57ef76f89f68c2c3a06ace3df95509077b7ff1b9f899cb5ce94"
+	const want = "9fd2355b3f5fe69374fa5900745c923de6d3a1b1e306d56d0afb66fef2bc8fb4"
 	if got != want {
 		t.Fatalf("discovery content digest = %s, want %s", got, want)
 	}
@@ -85,6 +86,18 @@ func TestPublishedSchemas(t *testing.T) {
 				}
 				act(`{"type":"swipe","from":{"x":0,"y":0},"to":{"x":0,"y":0}}`, "", true, false)
 			case "app":
+				check(`{"kind":"find","query":""}`, true, true)
+				check(`{"kind":"find","query":["微信","WeChat","com.tencent.mm"]}`, true, true)
+				check(`{"kind":"list","reference":"O1","query":["x"]}`, true, false)
+				for _, n := range []int{16, 17} {
+					check(`{"kind":"find","query":[`+strings.Repeat(`"x",`, n-1)+`"x"]}`, n == 16, n == 16)
+				}
+				for _, n := range []int{256, 257} {
+					check(`{"kind":"find","query":["`+strings.Repeat("😀", n)+`"]}`, n == 256, n == 256)
+				}
+				for _, query := range []string{`[]`, `[""]`, `["\t\u3000"]`, `["x",null]`, `[["x"]]`, `[1]`} {
+					check(`{"kind":"find","query":`+query+`}`, false, false)
+				}
 				for _, body := range []string{
 					`{"kind":"find","scope":"primary"}`, `{"kind":"list","reference":"P1","app":"com.example"}`,
 					`{"kind":"open","reference":"O1","target":{"app":"com.example"}}`,

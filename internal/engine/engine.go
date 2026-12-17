@@ -387,6 +387,8 @@ func WithImageEncoder(enc ImageEncoder) Option {
 // Engine is the single authority. All exported methods are safe for concurrent
 // use; device I/O always happens outside the state lock.
 type Engine struct {
+	scheduleSeq      uint64
+	readFIFO         readQueue
 	cfg              Config
 	log              *eventlog.Logger
 	dev              Device
@@ -639,6 +641,9 @@ type observationState struct {
 }
 
 type operationState struct {
+	schedule        scheduleState
+	readEpoch       uint64
+	readInstance    string
 	SessionSnapshot *protocol.Session
 	CleanupSnapshot *protocol.Cleanup
 	KnownOutcome    string
@@ -970,7 +975,7 @@ func (e *Engine) canStartLocked(now time.Time) (bool, string) {
 		_, reason := e.availabilityLocked(now)
 		return false, reason
 	}
-	if e.work != nil && !(e.work.Revoked && !e.work.RevokedAt.IsZero() && !now.Before(e.work.RevokedAt.Add(retirementHandover))) {
+	if e.readFIFO.busy() || e.work != nil && !(e.work.Revoked && !e.work.RevokedAt.IsZero() && !now.Before(e.work.RevokedAt.Add(retirementHandover))) {
 		return false, protocol.CodeDeviceBusy
 	}
 	return e.canStartStateLocked(now)
@@ -1119,6 +1124,7 @@ func (e *Engine) Shutdown(ctx context.Context) {
 	e.shutdownOnce.Do(func() { close(e.tickerDone) })
 	e.mu.Lock()
 	e.shuttingDown = true
+	e.stopReadsLocked(time.Now())
 	var session *sessionState
 	var cleanup *cleanupState
 	if e.session != nil && e.session.State != SessionEnded {
@@ -1152,6 +1158,7 @@ func (e *Engine) revokeSessionLocked(reason string, now time.Time) *sessionState
 		return session
 	}
 	session.State = SessionEnded
+	e.cancelReadsLocked(session, nil)
 	session.CloseEligibilities = nil
 	session.EndedAt = now
 	session.Reason = reason
@@ -1572,6 +1579,9 @@ func (e *Engine) pruneClosedLocked(now time.Time) {
 func (e *Engine) operationViewLocked(op *operationState) *protocol.Result {
 	result := newResult(op)
 	result.OperationState = op.State
+	if op.State == OperationRunning && op.Phase == "queued" {
+		result.Phase = op.Phase
+	}
 	if op.State == OperationFinished {
 		result.Outcome = op.Outcome
 		result.Phase = op.Phase

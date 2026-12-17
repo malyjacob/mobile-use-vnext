@@ -9,7 +9,7 @@
 flowchart LR
     Host["MCP 宿主<br/>(RikkaHub / Cursor / Antigravity / Claude)"] -->|POST /mcp + Bearer + 可选 Result-Mode| Adapter["cmd/device-mcp (127.0.0.1:18882)"]
     Adapter -->|strict decode + P 预分配| Client["internal/client"]
-    Client -->|POST /api/tool + Contract 52| Service["device-service (127.0.0.1:18880)"]
+    Client -->|POST /api/tool + Contract 53| Service["device-service (127.0.0.1:18880)"]
     Adapter -.->|文本投影| Text["result v4 + tree v5 / inspect v3 / shell v2 + ImageContent"]
     Adapter -.->|结构化投影| Struct["structuredContent (无损 Result JSON) + ImageContent"]
 ```
@@ -32,7 +32,7 @@ flowchart LR
 - 每个工具均以显式 JSON Schema 发布：`type=object`、`properties`、`required` 与 `additionalProperties=false`。
 - 入参在进入客户端前由 `internal/protocol` 严格解码器校验：未知成员、重复键、大小写变体、尾随第二个 JSON 值、类型混用与未声明 `null` 均直接返回 `IsError=true` 与 `invalid_request`，不产生设备调用。
 - **请求引用统一为 `reference`**（旧 `observation_id` 已废除）：`act` 与 `app` 五个变更 kind 需当前 ready `O`；`inspect` 需保留中历史 `O`；`app.list` 支持 ready `O` 或活动原会话 `P`（`act` 与 `inspect` 的 Schema 要求以 `O` 开头）。`end` 另有可选布尔 `allow_borrowed`（默认 `false`）：活跃虚拟会话仍有未交还借入任务时默认返回 `409 end_refused_borrowed`，`details` 携带 `task_ids` 与 `retry_parameter="allow_borrowed"`。
-- **只读注解**。仅 `status`、`inspect`、`diagnose`、`snap` 与 `watch` 发布 `annotations.readOnlyHint=true`。前三者无本次 `P`，`snap` 与 `watch` 仍预分配 `P` 并占工作位。
+- **只读注解**。`app.find` 缓存未命中、`app.list`、`snap` 与 `watch` 可在引擎工作位前按 FIFO 等待（共 6 项，各 45 秒）。MCP 不聚合结果。仅 `status`、`inspect`、`diagnose`、`snap` 与 `watch` 发布 `annotations.readOnlyHint=true`。前三者无本次 `P`，`snap` 与 `watch` 仍预分配 `P` 并占工作位。
 - **发现内容**。英文 Server Instructions 说明会话、工具选择、证据、用户协作与恢复。各工具的 Description 给出适用条件与主要风险，输入 Schema 描述字段和分支。宿主可另外加载 [英文 Skill](../skills/mobile-use/SKILL.md)。[目录测试](../internal/mcp/schema_test.go) 报告 SDK 序列化的工具数组与说明正文的 UTF-8 字节数，合计不含 RPC 外壳或 Skill。发现内容按正文和结构校验，测试不设固定字节上限。
 - **校验边界**。Schema 的 `default` 说明省略时的行为。客户端应省略无关参数，避免为所有分支统一填充默认值。跨字段条件、当前授权、会话模式和设备状态仍由服务判断。
 
@@ -62,7 +62,7 @@ flowchart LR
 
 | `kind` | 必填（除 `kind`） | 生效成员 | 消费 ready `O` | 关键补充规则 |
 | --- | --- | --- | --- | --- |
-| `find` | 无 | `query` | 否 | 查询应用清单（32 KiB 前缀 + `total`/`truncated`），detached `P` |
+| `find` | 无 | `query` | 否 | 字符串或 1–16 个非空且非全空白字符串，名称或包名子串 OR，数组按包去重（32 KiB 前缀 + `total`/`truncated`），detached `P` |
 | `list` | `reference`（ready `O` 或活动原会话 `P`） | `scope`、`app` | 否 | 缺 `reference` 返回 `422 invalid_request`（`details.field="reference"`）；虚拟会话私屏非控制 live 任务除显式 `borrowed` 外均为 `owned`，主屏任务为 `shared` |
 | `open` | `reference`（ready `O`）、`target.app` | 无 | 是 | 仅以 `target.app` 指定打开目标，顶层 `app` 不生效，不能替代 `target.app`。主屏同包前台保护返回 `409 open_refused_primary_foreground` 或 `409 foreground_unknown`，两者都不消费 `O`；复用保留原 `borrowed`，新建 `owned`，被 `singleTask` 吸回 `borrowed`（`reused=true`），留主屏 `application_moved` |
 | `claim` | `reference`（ready `O`）、`target` | 无 | 是 | `target.task_id` 或 `target.app` 二选一；目标须在主屏且 root 仅含单个 leaf；`task_lifecycle_busy` 由在途迁移或活跃 `CleanupPending` 引用触发 |
@@ -161,7 +161,7 @@ end result
 8. `app` 行与 `app_items v1`、`app_tasks v1` 块；
 9. `shell v2` 块；
 10. `wait` 行；
-11. `diagnosis` 行、`diagnosis.issues`/`diagnosis.error_counts`/`diagnosis.timing_ms` 行与 `timeline v1` 块；
+11. `diagnosis` 行、`diagnosis.issues`/可选 `diagnosis.schedule`/`diagnosis.error_counts`/`diagnosis.timing_ms` 行与 `timeline v1` 块；
 12. `cleanup` 行与错误子行；
 13. `error` 行；
 14. `recovery` 行；
@@ -237,7 +237,7 @@ end result
   - 单行头：`app <kind> [pkg=…] [task=…] [user=…] [src_task=…] [target_tasks=…] [src_display=…] [display=…] [remaining_tasks=…] [ownership=…] [reused=…] [state_preserved=…] [fg_restore=…] [complete=…] [target_pids=…] [killed_pids=…] [remaining_pids=…] [restarted=…] [package_state=…] [total=…] [truncated=…] [fg=…] [at=…]`
   - `app_items v1 kind=find|list count=<n> ... end app_items`
   - `app_tasks v1 count=<n> ... end app_tasks`
-- **`diagnosis` 行**：`diagnosis summary="…" coverage=… truncated=… [op=…] [outcome=…]` 接 `diagnosis.issues=` / `diagnosis.error_counts=` / `diagnosis.timing_ms=` 及可选 `timeline v1`。
+- **`diagnosis` 行**：`diagnosis summary="…" coverage=… truncated=… [op=…] [outcome=…]` 接 `diagnosis.issues=` / 可选 `diagnosis.schedule=` / `diagnosis.error_counts=` / `diagnosis.timing_ms=` 及可选 `timeline v1`。
 
 <details>
 <summary>展开查看：recovery 行 ref= 确定性解析顺序与 4 条安全红线</summary>

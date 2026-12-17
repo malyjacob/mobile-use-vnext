@@ -8,7 +8,7 @@
 
 | 类别 | 端点 / 章节 | 说明 |
 | --- | --- | --- |
-| **全局规则** | [§1 接入约定](#1-接入约定) · [§2 结果分层与错误](#2-结果分层与错误) | 方法、认证、契约头 `52`、严格 JSON、结果对象与 HTTP 错误映射 |
+| **全局规则** | [§1 接入约定](#1-接入约定) · [§2 结果分层与错误](#2-结果分层与错误) | 方法、认证、契约头 `53`、严格 JSON、结果对象与 HTTP 错误映射 |
 | **会话控制** | [§3 `start`](#3-post-apistart) · [§4 `status`](#4-post-apistatus) · [§12 `keepalive`](#post-apikeepalive) · [§7 `end`](#7-post-apiend) | 会话创建、只读查询、租期显式覆盖与独立撤权收尾 |
 | **观察与等待** | [§5 `observe`](#5-post-apiobserve) · [§5.1 `snap`](#51-post-apisnap) · [§5.2 `watch`](#52-post-apiwatch) · [§14 `wait_for`](#14-post-apiwait_for) · [§12 `inspect`](#post-apiinspect) | 观察树与附图、只读单图、连续分镜采样、服务端条件等待与历史补看 |
 | **交互与系统** | [§6 `act`](#6-post-apiact) · [§12 `app`](#post-apiapp) · [§12 `shell`](#post-apishell) | 界面操作（8 种动作）、应用生命周期（7 种 kind）与受管命令 |
@@ -25,7 +25,7 @@
 | **HTTP 方法** | 全部业务端点只接受 `POST`（除 `GET /health`）；其他方法返回 `405`，错误码 `invalid_request` |
 | **身份认证** | `/api/*` 用 `agent_token`；`/v1/control/*` 用 `control_token`；`Authorization: Bearer <token>` |
 | **身份隔离** | `agent_token` 不能访问 `/v1/control/*`，`control_token` 不能访问 `/api/*`；越权返回 `401 unauthorized` |
-| **共同契约** | `/api/*` 必须带 `X-Mobile-Use-Contract: 52`（精确相等）；缺失或不等返回 `409 contract_mismatch` |
+| **共同契约** | `/api/*` 必须带 `X-Mobile-Use-Contract: 53`（精确相等）；缺失或不等返回 `409 contract_mismatch` |
 | **预分配 `P`** | `/api/*` 可带 `X-Mobile-Use-Operation: P…`；缺省由服务端分配；`status` 不使用该头 |
 | **请求体上限** | 必须为单个 JSON 对象：`start`/`status`/`end`/`wait_for` `16 KiB`；`observe`/`shell`/`sync` `32 KiB`；`snap`/`watch`/`inspect`/`keepalive`/`diagnose`/`app`/`stop` `8 KiB`；`act` `64 KiB`；`notify` `16 KiB` |
 | **响应头** | `Content-Type: application/json; charset=utf-8`，`Cache-Control: no-store` |
@@ -200,7 +200,7 @@ app, shell, wait, watch, act_watch, notification, diagnosis, cleanup, error, rec
 {"reference":"O1"}
 ```
 
-在活动会话绑定的屏幕上**立即读取单张图片**（请求体上限 8 KiB；`reference` 可为保留中的 `O` 或会话 `P`，拒绝本次 `P` 自引用 `409 operation_unknown`）。不读树、不发布或消费 `O`、不确认基线、不生成 `outcome`；引用通过工作位准入后按 20min 续租。
+取得工作位后在活动会话绑定的屏幕上**读取单张图片**（请求体上限 8 KiB；`reference` 可为保留中的 `O` 或会话 `P`，拒绝本次 `P` 自引用 `409 operation_unknown`）。不读树、不发布或消费 `O`、不确认基线、不生成 `outcome`；引用通过工作位准入后按 20min 续租。
 
 ```json
 {"operation_id":"P2","image":{"captured_at":"2026-11-18T00:00:00Z",
@@ -208,7 +208,7 @@ app, shell, wait, watch, act_watch, notification, diagnosis, cleanup, error, rec
  "screen":{"width":1080,"height":2400,"rotation":0,"display_id":115},"base64":"…"}}
 ```
 
-- **工作期限与过程**：整体上限 25 秒（探测目标屏 ≤5s → 读源图 ≤10s → 再探 SFID 确认 → 编码 → 锁内重验提交，含 `CaptureMaxAge=15s`）；常规相态 `snap.capture`/`snap.image`/`snap.commit`。源图走无压缩 Raw RGBA 直采并保留 PNG 兼容，单帧输出预算不变；需要看动态画面连续变化时改用 [`watch`](#52-post-apiwatch)，需要界面树时用 `observe`。
+- **工作期限与过程**：可先排队至多 45 秒，取位后工作预算 25 秒（探测目标屏 ≤5s → 读源图 ≤10s → 再探 SFID 确认 → 编码 → 锁内重验提交，含 `CaptureMaxAge=15s`）；常规相态 `snap.capture`/`snap.image`/`snap.commit`。源图走无压缩 Raw RGBA 直采并保留 PNG 兼容，单帧输出预算不变；需要看动态画面连续变化时改用 [`watch`](#52-post-apiwatch)，需要界面树时用 `observe`。
 - **重放与分支表**：仅首次成功响应交付顶层 `image`（失败、重复 `P` 与 `status(P)` 摘要均无 `image`；显式 `null` 或非合法图由客户端拒绝解码）：
 
 | 分支 | `phase` | 结果 |
@@ -264,7 +264,7 @@ app, shell, wait, watch, act_watch, notification, diagnosis, cleanup, error, rec
 - **成功提交**：实际采集帧数 `>= 2`、采样结束后须再次读到与起点相同的 SFID、分镜 JPEG `<= 2 MiB`；锁内再重验会话活跃、显示 ID/代次/宽高/旋转未变、无 STOP/取消/工作超时，且末帧年龄 `<= CaptureMaxAge=15s`。
 - **失败与不交付**：帧数不足或单帧超时 `503 image_capture_failed`；帧尺寸与快照不符或会话显示状态变化 `409 stale_screen`；首探失败或末次 SFID 核验失败 `503 display_unavailable`；末帧超龄 `503 image_stale`；拼图超限 `503 image_too_large`，其他编码错误 `503 image_encode_failed`。STOP、会话撤销、请求取消与工作期限按 `revoked` > `cancelled` > `work_deadline` 终止（撤销为 `409 control_revoked`，工作期限为 `503 image_capture_failed`），绝不返回部分图片。
 - **期限**：工作期限为计划跨度 + `15s`（最长 `22s + 15s = 37s`），单帧工作上下文上限 `5s`；仍安全落在 90 秒 HTTP 写期限与客户端默认超时内。
-- **交付额度**：调用前预留 `3 MiB` 交付额度（与全局 `4 MiB`、最多 2 槽共享），不足返回 `503 delivery_unavailable`。
+- **交付额度**：取位前预留 `3 MiB`（全局 `4 MiB`、最多 2 槽），等待和拒绝规则见[只读工作排队](#只读工作排队)。
 - **重放**：仅首次成功响应交付顶层 `image`；重复 `P` 与 `status(P)` 只回 `watch` 摘要（失败只回 `error`），永不携带 `image`。
 
 ### 分镜图规格
@@ -279,7 +279,7 @@ app, shell, wait, watch, act_watch, notification, diagnosis, cleanup, error, rec
 - DRM/`FLAG_SECURE` 受保护画面由系统安全层挡住，Raw 路径同样读不到内容；`watch` 不采集音频、不做语音转写。
 - 采样帧率上限为 `2 fps`，两拍之间的瞬态可能落在采样窗口之外。
 - `16` 字节头的 Raw 帧最多容纳 `6,291,452` 像素，超过时触发 `24 MiB` 源图上限；12 帧塞入 `2048px` 后单格可辨识度低于单帧 `snap`，需要细看某一帧时应暂停后用 `snap`。
-- `watch` 独占设备唯一普通工作位，采样期间其他普通工具立即 `409 device_busy`。
+- `watch` 独占设备唯一普通工作位，采样期间允许只读工作排队，其他需要工作位的工具立即 `409 device_busy`。
 
 ---
 
@@ -496,7 +496,7 @@ app, shell, wait, watch, act_watch, notification, diagnosis, cleanup, error, rec
 ## 8. `POST /v1/control/sync`
 
 控制 App 每秒心跳同步接口，完整请求/响应示例及规则见 **[控制端协议 §2](control-protocol.md#2-心跳控制同步)**。核心要点：
-- 必填（App 必发）：`contract_version`（必须 `"52"`）、`app_instance_id`、`selected_mode`、`mode_generation`、`input_generation`；App 应发 `app_version`/`mode_ready`/`stop_ready`/`notifications_enabled`/`background_running`，可选 `power_interactive`/`keyguard_locked`/`primary_display`/`display`/`display_lost`/`command_results`/`stop_pending`/`message_acks`/`utc_offset_minutes`（空闲校准，见控制端协议）。`input_generation` 为 App 本地输入授权代次 UUID，服务按 App 实例保存并在工作接纳时冻结；显式 `null`/空串或非 UUID 拒绝该拍，省略时该实例的坐标手势不可用（`503 device_unavailable`）。
+- 必填（App 必发）：`contract_version`（必须 `"53"`）、`app_instance_id`、`selected_mode`、`mode_generation`、`input_generation`；App 应发 `app_version`/`mode_ready`/`stop_ready`/`notifications_enabled`/`background_running`，可选 `power_interactive`/`keyguard_locked`/`primary_display`/`display`/`display_lost`/`command_results`/`stop_pending`/`message_acks`/`utc_offset_minutes`（空闲校准，见控制端协议）。`input_generation` 为 App 本地输入授权代次 UUID，服务按 App 实例保存并在工作接纳时冻结；显式 `null`/空串或非 UUID 拒绝该拍，省略时该实例的坐标手势不可用（`503 device_unavailable`）。
 - 响应返回 `contract_version`、`service_instance_id`、`control`（单调 `revision`、`availability`、`session`、`work`、`last_work`、`cleanup`）、`commands`（每拍 ≤1 条显示命令）、`messages`（每拍 ≤8 条 / 32 KiB 正文）与条件性 `stop` 确认。
 
 ---
@@ -512,7 +512,7 @@ app, shell, wait, watch, act_watch, notification, diagnosis, cleanup, error, rec
 无认证探活端点，仅表明进程可应答（不代表设备就绪或准入开放）：
 
 ```json
-{"status":"ok","contract_version":"52","service_instance_id":"…","release_version":"0.73.0"}
+{"status":"ok","contract_version":"53","service_instance_id":"…","release_version":"0.74.0"}
 ```
 
 ---
@@ -702,23 +702,35 @@ app, shell, wait, watch, act_watch, notification, diagnosis, cleanup, error, rec
 - **显式覆盖语义**：校验当前会话 `active` 且未到期后，直接重设常规 `expires_at = now + duration_minutes`（**可延长也可缩短**；单次 5–120 分钟，无累计硬上限；受管 `shell` 运行期取常规与临时保护较大者）。
 - **边界**：不延长 `O` 输入期限、不确认基线、不接触设备；已结束报 `session_ended`，启动中报 `reference_has_no_session`，已过期报 `session_expired`；同一 `P` 重放不重设时间。
 
+### 只读工作排队
+
+需要工作位的 `app.find`、`app.list`、`snap`、`watch` 可在普通工作（含写工作）后等待。引擎全局按入队顺序排六项，另有一个执行位。独立屏障、静态拒绝与工作位冲突分开处理。缓存命中直接查询。其他普通工作不排队，也不能抢位。每个 P 单独返回，响应到达顺序不保证。
+
+- 等待期 `operation_state=running`、`phase=queued`，重复 P 不重复入队。不消费 O、不开启工作预算、不因排队续租。取得工作位后按各自规则续租和计时。list 的 P 在登记时绑定原会话，snap/watch 的 P 取位时才绑定，find 保持无会话。显式 end(P) 按 P 的绑定处理，已知无会话的等待 P 被关闭并移出队列，不能结束其他会话。断开或取消只读请求只取消本项。
+- 满队或从入队起满 45 秒仍未取位，返回 `409 device_busy`，`error.details.reason` 分别为 `queue_full`、`queue_timeout`。更早的请求期限仍有效。等待交付额度计入同一截止。等待项不预占额度，直取或缓存命中无法立即预留时返回 `503 delivery_unavailable`。
+- 新 STOP 同步撤销旧读取（含无会话 find），在排队、预留和提交边界重验。已撤权项不再取位或交付候选，未提交的旧读取返回 `409 control_revoked`。已经派发的物理命令不保证撤回。
+
 ### `POST /api/diagnose`
+
+可选 `diagnosis.schedule` 按最后调度转换倒序列出本 Agent 最近至多 8 个 P，不受当前会话起点限制。指定本人 P 时只列该项，指定 O 不列。只保留内存操作记录，超预算先裁最旧项。每项包含 `operation_id`、`tool`、`wait_ms`。按适用性返回 find 的 `cache_hit`、入队时的 `queue_depth` 和 `enqueue_seq`、取位 `acquire_seq`、释放 `release_seq`、未取位退出 `exit_seq` 与 `exit_reason`（如 queue_full、queue_timeout、cancelled 或公开错误码）。序号仅在同一服务实例内比较，不作授权依据。
 
 ```json
 {}
 {"reference":"O2"}
 ```
 
-- **无参**：本 Agent 有未结束会话时过滤该会话及其起点起无归属操作（否则查全部近期操作），返回 `summary`、`issues`（按 `(phase, code)` 去重，至多 8 条）、`timing_ms`、短 `timeline`（至多 8 条）、`coverage`、`truncated` 与可选 `error_counts`（统计完整窗口全部已结束失败或不确定操作；超过 16 KiB 预算依序裁剪 `timeline`、`issues` 与计数表并置 `truncated=true`）。
+- **无参**：本 Agent 有未结束会话时过滤该会话及其起点起无归属操作（否则查全部近期操作），返回 `summary`、`issues`（按 `(phase, code)` 去重，至多 8 条）、`timing_ms`、短 `timeline`（至多 8 条）、`coverage`、`truncated` 与可选 `error_counts`（统计完整窗口全部已结束失败或不确定操作；超过 16 KiB 预算依序裁剪调度摘要、 `timeline`、`issues` 与计数表并置 `truncated=true`）。
 - **指定 `O`/`P`**：仅查原归属（不返回 `error_counts`；未知/他人引用返回 `coverage=record_unavailable`，无顶层 error；显式引用定位到当前未过期活动会话时按 20min 续租，无参查询不续租）。永不返回树、日志或正文。
 
 ### `POST /api/app`
+
+`find` 可传 `{"kind":"find","query":["微信","WeChat","com.tencent.mm"]}`。省略或空字符串返回全清单。数组长度先于去重校验，项不可为空或全空白，保留其余原文。按原大小写折叠规则在名称或包名中做字面子串 OR 匹配。按清单顺序保留每个包名的首个命中项，`total` 计截断前不同包数。不按词分组。单字符串沿用原匹配规则。只有 find 接受数组。
 
 统一应用生命周期工具，根对象必填 `kind`（`find`/`list`/`open`/`claim`/`handoff`/`close`/`kill`，大小写敏感，请求体上限 8 KiB）。根对象与 `target`（`{task_id, app}`）均严格封闭；七个 kind 接受全部 9 个顶层成员（`kind`/`query`/`reference`/`scope`/`app`/`target`/`restore_foreground`/`allow_borrowed`/`allow_stop_playback`），但只有**生效成员**进入处理。
 
 | `kind` | 必填（除 `kind`） | 生效成员 | 消费 `O` | 返回成员与主要规则 |
 | --- | --- | --- | --- | --- |
-| `find` | 无 | `query`（≤256 码点） | 否 | `items(name,package)`、`total`、`truncated`、`captured_at`（32 KiB 前缀，60s 内存缓存，detached `P`，`find` 不续租） |
+| `find` | 无 | `query`（字符串或 1–16 项字符串数组，每项 ≤256 码点） | 否 | `items(name,package)`、`total`、`truncated`、`captured_at`（32 KiB 前缀，60s 内存缓存，detached `P`，`find` 不续租） |
 | `list` | `reference`（ready `O`/活动 `P`） | `scope`(`session`/`primary`)、`app` | 否 | `display_id`、`items(task_id,package,ownership,origin_display?)`、`total`、`truncated`、`captured_at`、`foreground`（`list` 通过准入后按 20min 续租；虚拟会话私屏 D 上非控制 live 任务除显式 `borrowed` 外均为 `owned`；主屏 `0` 一律 `shared`） |
 | `open` | `reference`（ready `O`）、`target.app` | 无 | 是 | `package`、`task_id`、`display_id`、`ownership`、`reused`、`state_preserved`（虚屏优先复用且保留原 `borrowed`；主屏同包前台保护拒绝早于 `O` 认领；新建 `owned` / 吸回 `borrowed` / 留主屏 `application_moved` 三路归类；主屏 `shared`） |
 | `claim` | `reference`（ready `O`）、`target` | 无 | 是 | `package`、`task_id`、`source_display_id=0`、`display_id`、`ownership=borrowed`、`state_preserved`（目标须在主屏且 root 仅含单个 leaf；`task_lifecycle_busy` 由在途迁移或活跃 `CleanupPending` 引用触发；陈旧登记与已停止退休记录不阻塞） |
@@ -848,5 +860,5 @@ app, shell, wait, watch, act_watch, notification, diagnosis, cleanup, error, rec
 ### 准入、期限与撤销
 
 - 锁内检查引用、拦截已过期会话（`409 session_expired`）、占位并单调续租 `ActivityLeaseDuration=20min`；调用前预留投递额度（无图 `256 KiB` / 带图 `1 MiB`，最多 2 槽，不足报 `503 delivery_unavailable`）。
-- 等待期独占工作位（并发 `409 device_busy`）；工作位期限 `timeout_s + 40s`（41–80s），验证采集固定预留 `35s`（`5s` 探测 + `10s` 源图 + `5s` 复核 + `15s` 层级下限；最坏 `timeout_s + 35s = 75s < 80s` 严格受 `90s` HTTP/client 默认超时覆盖）。
+- 等待期独占工作位（四类只读请求可排队，其余普通工作冲突报 `409 device_busy`）；工作位期限 `timeout_s + 40s`（41–80s），验证采集固定预留 `35s`（`5s` 探测 + `10s` 源图 + `5s` 复核 + `15s` 层级下限；最坏 `timeout_s + 35s = 75s < 80s` 严格受 `90s` HTTP/client 默认超时覆盖）。
 - STOP/通过借入保护的 `end` 立即释放工作位并返回 `409 control_revoked`；MCP 取消与断连立即终止等待并各自收尾（被 `end_refused_borrowed` 拒绝的 `end` 不改变等待或工作位）。验证采集失败仍带 `wait.trigger`/`elapsed_ms`（省略 `matched`）、`observation.status=failed`（HTTP 503）与 `recovery`。

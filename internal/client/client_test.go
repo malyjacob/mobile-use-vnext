@@ -554,6 +554,8 @@ func TestAppEncodesKindBranches(t *testing.T) {
 		body    string
 	}{
 		{"find-all", &protocol.AppRequest{Kind: protocol.AppKindFind}, `{"kind":"find"}`},
+		{"find-empty", &protocol.AppRequest{Kind: protocol.AppKindFind, HasQuery: true}, `{"kind":"find","query":""}`},
+		{"find-array", &protocol.AppRequest{Kind: protocol.AppKindFind, QueryTerms: []string{"设置", " Settings "}}, `{"kind":"find","query":["设置"," Settings "]}`},
 		{
 			"find-query",
 			&protocol.AppRequest{
@@ -716,6 +718,14 @@ func TestAppRejectsUnencodableBranchesWithoutSending(t *testing.T) {
 			"query-without-presence",
 			&protocol.AppRequest{Kind: protocol.AppKindFind, Query: "设置"},
 		},
+		{"array-and-empty-scalar", &protocol.AppRequest{Kind: "find", HasQuery: true, QueryTerms: []string{"x"}}},
+		{"array-and-scalar", &protocol.AppRequest{Kind: "find", Query: "x", QueryTerms: []string{"x"}}},
+		{"list-array", &protocol.AppRequest{Kind: "list", Reference: "O1", QueryTerms: []string{"x"}}},
+		{"empty-array", &protocol.AppRequest{Kind: "find", QueryTerms: []string{}}},
+		{"blank-term", &protocol.AppRequest{Kind: "find", QueryTerms: []string{"x", "　"}}},
+		{"long-term", &protocol.AppRequest{Kind: "find", QueryTerms: []string{strings.Repeat("😀", 257)}}},
+		{"too-many", &protocol.AppRequest{Kind: "find", QueryTerms: strings.Fields(strings.Repeat("x ", 17))}},
+		{"oversize", &protocol.AppRequest{Kind: "find", QueryTerms: strings.Fields(strings.Repeat(strings.Repeat("😀", 256)+" ", 8))}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

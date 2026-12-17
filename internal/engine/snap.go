@@ -9,10 +9,6 @@ import (
 	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
 )
 
-// imageReadAdmission is one atomic read-only image admission: P registration or duplicate
-// replay, original-reference resolution and work-position binding happen under
-// one state lock, so an explicit end(P) cannot close the P between registration
-// and work binding.
 type imageReadAdmission struct {
 	work      *workState
 	op        *operationState
@@ -23,7 +19,7 @@ type imageReadAdmission struct {
 
 // Snap reads one image of the display bound to the referenced original session.
 // It performs no tree read, dispatches no input, publishes no observation,
-// confirms no baseline, renews no lease and changes no revision. Success
+// renews the lease at admission and changes no observation revision. Success
 // delivers one top-level image exactly once; a duplicate P or status(P) replays
 // only the bounded operation summary.
 func (e *Engine) Snap(ctx context.Context, agent, p string,
@@ -61,12 +57,13 @@ func (e *Engine) withImageRead(ctx context.Context, agent, p, reference, kind st
 	}
 	work := admission.work
 	defer e.releaseWork(work)
+	if e.workRevoked(work) {
+		return e.finishImageReadPhase(op, work, "revoked", readStopped()), nil
+	}
 	return run(work, op)
 }
 
-// admitImageRead performs the complete read-only image admission in one critical section. A
-// rejected P never gains session ownership; an admitted P is bound to the
-// target session origin and the fixed display snapshot.
+// A queued image P has no public session binding until it takes the position.
 func (e *Engine) admitImageRead(parent context.Context, agent, p, reference, kind string,
 	timeout time.Duration, count *int) imageReadAdmission {
 	now := time.Now()
@@ -115,18 +112,29 @@ func (e *Engine) admitImageRead(parent context.Context, agent, p, reference, kin
 	if barrier := e.ordinaryBarrierLocked(op, now); barrier != nil {
 		return imageReadAdmission{op: op, apiErr: barrier}
 	}
-	if e.work != nil {
-		busy := protocol.NewError(409, protocol.CodeDeviceBusy, "设备工作尚未完成")
-		if e.work.Agent == op.Agent {
-			busy.WithDetail("blocking_operation_id", e.work.OperationID)
+	display := target.session.Display
+	err := e.awaitReadLocked(parentCtx, op, target.session, false, func(now time.Time) *protocol.APIError {
+		current, err := e.resolveObserveTargetLocked(agent, reference)
+		if err != nil {
+			return err
 		}
-		return imageReadAdmission{op: op, apiErr: busy}
+		if current.session != target.session || !e.liveSessionBeforeDeadlineLocked(target.session, now) ||
+			!e.deviceReady || e.deviceDisconnectedLocked() || target.session.AppInstanceID != e.app.InstanceID ||
+			target.session.Mode != e.app.Mode || target.session.ModeGeneration != e.app.ModeGeneration {
+			return readStopped()
+		}
+		if !sameImageDisplay(display, current.session.Display) {
+			return staleImageDisplay()
+		}
+		return nil
+	})
+	if err != nil {
+		if err.Code == protocol.CodeRequestClosed && parentCtx.Err() != nil {
+			return imageReadAdmission{op: op, cancelled: true}
+		}
+		return imageReadAdmission{op: op, apiErr: err}
 	}
-	// A request cancelled before any work is bound is recorded as its own
-	// cancellation, never as a device failure.
-	if parentCtx.Err() != nil {
-		return imageReadAdmission{op: op, cancelled: true}
-	}
+	now = time.Now()
 	if e.maintenanceCancel != nil {
 		e.maintenanceCancel()
 	}
@@ -141,6 +149,7 @@ func (e *Engine) admitImageRead(parent context.Context, agent, p, reference, kin
 	op.SessionOrigin = target.session.Origin
 	op.EnteredWork = true
 	e.work = work
+	e.scheduleAcquireLocked(op, now)
 	// Admission proved the reference still names the caller's current live
 	// session and this request owns the work position; that is the single point
 	// where a read-only image request fills the ordinary activity window.

@@ -252,9 +252,16 @@ func TestWatchInterruptsBeatsAndNeverDeliversPartialImage(t *testing.T) {
 					h.engine.work.Activity.Count == nil || *h.engine.work.Activity.Count != 12 {
 					t.Fatal("watch was not waiting for its second beat with its work projection")
 				}
-				busy := watchCall(t, h, t.Context(), "Pbusy", ref, 2, 2)
-				if busy.Error == nil || busy.Error.Code != protocol.CodeDeviceBusy || busy.BlockingOperationID != "Pwatch" {
-					t.Fatalf("competing watch = %+v", busy)
+				queuedCtx, drop := context.WithCancel(t.Context())
+				queued := make(chan *protocol.Result, 1)
+				go func() { queued <- watchCall(t, h, queuedCtx, "Pbusy", ref, 2, 2) }()
+				synctest.Wait()
+				if len(h.engine.readFIFO.wait) != 1 {
+					t.Fatal("watch did not queue")
+				}
+				drop()
+				if v := <-queued; v.Phase != "cancelled" {
+					t.Fatalf("queued watch: %+v", v)
 				}
 				started := time.Now()
 				phase := "cancelled"

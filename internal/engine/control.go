@@ -549,6 +549,7 @@ func (e *Engine) bindStopLocked(appInstance string, seq int64, reason string, no
 		return false, nil, nil
 	}
 	e.stopSeqByApp[appInstance] = seq
+	e.stopReadsLocked(now)
 	session := e.session
 	var cleanup *cleanupState
 	if session != nil && session.State != SessionEnded {

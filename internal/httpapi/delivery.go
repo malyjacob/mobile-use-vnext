@@ -1,17 +1,19 @@
 package httpapi
 
 import (
+	"context"
+	"net/http"
 	"sync"
 	"time"
 
-	"net/http"
+	"github.com/malyjacob/mobile-use-vnext/internal/engine"
 )
 
 // Large-result delivery is a bounded resource independent of the single device
 // work position. The engine finishes its work before the HTTP handler writes;
 // a slow client must not be able to accumulate an unbounded number of frozen
-// trees or shell outputs. Admission reserves a fixed upper bound before the
-// engine is called; the slot is released after the write completes or fails.
+// trees or shell outputs. Queued reads reserve only when selected by the
+// engine. The handler holds the slot until the write completes or fails.
 const (
 	deliveryMaxActive = 2
 	deliveryMaxBytes  = 4 << 20
@@ -37,40 +39,65 @@ type deliveryLimiter struct {
 	mu       sync.Mutex
 	active   int
 	reserved int64
+	changed  chan struct{}
 }
 
-// acquire reserves one delivery slot and its byte upper bound. It never
-// queues: a caller that cannot reserve is rejected before doing device work.
+// acquire preserves immediate admission for tools outside the read FIFO.
 func (d *deliveryLimiter) acquire(reserve int64) (func(), bool) {
+	release, _ := d.tryReserve(reserve)
+	return release, release != nil
+}
+
+// readContext lets the engine decide when to try. Only a successful try
+// transfers a slot to this handler. If revalidation fails the engine can
+// release early, so both owners use the same idempotent release.
+func (d *deliveryLimiter) readContext(ctx context.Context, reserve int64) (context.Context, func()) {
+	var held func()
+	ctx = engine.WithReadDelivery(ctx, func() (func(), <-chan struct{}) {
+		release, changed := d.tryReserve(reserve)
+		if release != nil {
+			held = release
+		}
+		return release, changed
+	})
+	return ctx, func() {
+		if held != nil {
+			held()
+		}
+	}
+}
+
+// A failed check subscribes under the same lock. Even a release before
+// the caller starts selecting closes the returned generation.
+func (d *deliveryLimiter) tryReserve(reserve int64) (func(), <-chan struct{}) {
 	if d == nil {
-		return func() {}, true
+		return func() {}, nil
 	}
 	if reserve < 0 {
 		reserve = 0
 	}
 	d.mu.Lock()
-	if d.active >= deliveryMaxActive || d.reserved+reserve > deliveryMaxBytes {
+	if d.active >= deliveryMaxActive || reserve > deliveryMaxBytes-d.reserved {
+		if d.changed == nil {
+			d.changed = make(chan struct{})
+		}
+		changed := d.changed
 		d.mu.Unlock()
-		return nil, false
+		return nil, changed
 	}
 	d.active++
 	d.reserved += reserve
 	d.mu.Unlock()
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			d.mu.Lock()
-			d.active--
-			d.reserved -= reserve
-			if d.active < 0 {
-				d.active = 0
-			}
-			if d.reserved < 0 {
-				d.reserved = 0
-			}
-			d.mu.Unlock()
-		})
-	}, true
+	return sync.OnceFunc(func() {
+		d.mu.Lock()
+		d.active--
+		d.reserved -= reserve
+		if d.changed != nil {
+			close(d.changed)
+			d.changed = nil
+		}
+		d.mu.Unlock()
+	}), nil
 }
 
 // stats exposes bounded counters for tests and diagnostics.

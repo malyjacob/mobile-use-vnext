@@ -9,8 +9,8 @@ import (
 	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
 )
 
-// appQuery dispatches the two read-only app kinds. Neither consumes the current
-// observation, renews a lease nor publishes an action outcome.
+// appQuery dispatches the two read-only app kinds. Only list renews the lease at
+// work admission. Neither consumes the observation or publishes an action outcome.
 func (e *Engine) appQuery(ctx context.Context, op *operationState, req *protocol.AppRequest) (*protocol.Result, *protocol.APIError) {
 	switch req.Kind {
 	case protocol.AppKindFind:
@@ -41,25 +41,30 @@ func (e *Engine) appFind(ctx context.Context, op *operationState, req *protocol.
 	}
 	if e.appsCache != nil && e.appsCache.appInstance == e.app.InstanceID &&
 		!e.appsCache.capturedAt.IsZero() && now.Sub(e.appsCache.capturedAt) <= ttl {
-		entries := append([]device.AppEntry(nil), e.appsCache.entries...)
-		capturedAt := e.appsCache.capturedAt
+		e.scheduleCacheLocked(op, true)
+		cache := e.appsCache
+		if err := e.awaitReadLocked(ctx, op, nil, true, func(time.Time) *protocol.APIError { return nil }); err != nil {
+			e.mu.Unlock()
+			return e.queryAdmissionError(op, ctx, err)
+		}
+		entries := cache.entries
+		capturedAt := cache.capturedAt
 		e.mu.Unlock()
-		return e.finishAppQuerySuccess(op, findView(entries, capturedAt, req, e.cfg.MaxAppsBytes,
+		return e.commitQuery(ctx, op, nil, nil, findView(entries, capturedAt, req, e.cfg.MaxAppsBytes,
 			e.publicTimeFormatterSnapshot()))
 	}
-	state, reason := e.availabilityLocked(now)
+	e.scheduleCacheLocked(op, false)
+	work, busy := e.acquireAppQueryWorkLocked(op, ctx, nil, req)
 	e.mu.Unlock()
-	if state != AvailabilityReady {
-		return e.finishAppQueryError(op, "admission", appKindOnly(req.Kind), appsUnavailable(reason))
-	}
-
-	work, busy := e.acquireAppQueryWork(op, ctx)
 	if busy != nil {
-		return e.finishAppQueryError(op, "admission", appKindOnly(req.Kind), busy)
+		return e.queryAdmissionError(op, ctx, busy)
 	}
 	defer e.releaseWork(work)
 
 	e.setWorkPhase(work, "read")
+	if e.appQueryContextRevoked(work) {
+		return e.appQueryClosed(op, work)
+	}
 	entries, err := e.dev.AppList(work.Ctx)
 	if err != nil {
 		if e.appQueryContextRevoked(work) {
@@ -72,14 +77,12 @@ func (e *Engine) appFind(ctx context.Context, op *operationState, req *protocol.
 	if e.appQueryContextRevoked(work) {
 		return e.appQueryClosed(op, work)
 	}
-	e.mu.Lock()
-	e.appsCache = &appListCache{
+	cache := &appListCache{
 		entries:     append([]device.AppEntry(nil), entries...),
 		capturedAt:  capturedAt,
-		appInstance: e.app.InstanceID,
+		appInstance: op.readInstance,
 	}
-	e.mu.Unlock()
-	return e.finishAppQuerySuccess(op, findView(entries, capturedAt, req, e.cfg.MaxAppsBytes,
+	return e.commitQuery(ctx, op, work, cache, findView(entries, capturedAt, req, e.cfg.MaxAppsBytes,
 		e.publicTimeFormatterSnapshot()))
 }
 
@@ -88,7 +91,26 @@ func (e *Engine) appFind(ctx context.Context, op *operationState, req *protocol.
 func findView(entries []device.AppEntry, capturedAt time.Time, req *protocol.AppRequest, limit int,
 	formatter publicTimeFormatter) *protocol.AppView {
 	matches := make([]device.AppEntry, 0, len(entries))
-	if !req.HasQuery || req.Query == "" {
+	if req.QueryTerms != nil {
+		needles := make(map[string]struct{}, len(req.QueryTerms))
+		for _, term := range req.QueryTerms {
+			needles[protocol.Fold(term)] = struct{}{}
+		}
+		seen := make(map[string]struct{})
+		for _, entry := range entries {
+			if _, ok := seen[entry.Package]; ok {
+				continue
+			}
+			name, pkg := protocol.Fold(entry.Name), protocol.Fold(entry.Package)
+			for needle := range needles {
+				if strings.Contains(name, needle) || strings.Contains(pkg, needle) {
+					matches = append(matches, entry)
+					seen[entry.Package] = struct{}{}
+					break
+				}
+			}
+		}
+	} else if !req.HasQuery || req.Query == "" {
 		matches = append(matches, entries...)
 	} else {
 		needle := protocol.Fold(req.Query)
@@ -172,53 +194,25 @@ func (e *Engine) appList(ctx context.Context, op *operationState, req *protocol.
 	} else {
 		_, session, staticErr = e.appStaticCheckLocked(op.Agent, req.Reference, now)
 	}
-	var displayID int
-	if staticErr == nil {
-		displayID = session.Display.ID
-		if session.Mode == "primary" || req.Scope == protocol.AppScopePrimary {
-			displayID = 0
-		}
-	}
-	e.mu.Unlock()
 	if staticErr != nil {
+		e.mu.Unlock()
 		return e.finishAppQueryError(op, "admission", appKindOnly(req.Kind), staticErr), nil
 	}
-
-	work, busy := e.acquireAppQueryWork(op, ctx)
+	displayID := session.Display.ID
+	if session.Mode == "primary" || req.Scope == protocol.AppScopePrimary {
+		displayID = 0
+	}
+	work, busy := e.acquireAppQueryWorkLocked(op, ctx, session, req)
+	e.mu.Unlock()
 	if busy != nil {
-		return e.finishAppQueryError(op, "admission", appKindOnly(req.Kind), busy), nil
+		return e.queryAdmissionError(op, ctx, busy), nil
 	}
 	defer e.releaseWork(work)
 
-	// The reference was resolved before the work position was taken. Re-prove it
-	// and this request's work ownership under one lock before renewal, so a
-	// session that expired or was replaced in that gap never borrows the
-	// current session's lease.
-	e.mu.Lock()
-	renewNow := time.Now()
-	var relisted *sessionState
-	var reErr *protocol.APIError
-	if len(req.Reference) > 0 && req.Reference[0] == 'P' {
-		relisted, reErr = e.appListSessionByOperationLocked(op.Agent, req.Reference, renewNow)
-	} else {
-		_, relisted, reErr = e.appStaticCheckLocked(op.Agent, req.Reference, renewNow)
-	}
-	if reErr != nil {
-		e.mu.Unlock()
-		return e.finishAppQueryError(op, "admission", appKindOnly(req.Kind), reErr), nil
-	}
-	if relisted != session {
-		e.mu.Unlock()
-		return e.finishAppQueryError(op, "admission", appKindOnly(req.Kind),
-			protocol.NewError(409, protocol.CodeStopped, "原会话已撤销")), nil
-	}
-	if reErr = e.renewAdmittedActivityLocked(session, work, renewNow); reErr != nil {
-		e.mu.Unlock()
-		return e.finishAppQueryError(op, "admission", appKindOnly(req.Kind), reErr), nil
-	}
-	e.mu.Unlock()
-
 	e.setWorkPhase(work, "read")
+	if e.appQueryContextRevoked(work) {
+		return e.appQueryClosed(op, work), nil
+	}
 	all, err := e.dev.TaskList(work.Ctx)
 	if err != nil {
 		if e.appQueryContextRevoked(work) {
@@ -228,12 +222,19 @@ func (e *Engine) appList(ctx context.Context, op *operationState, req *protocol.
 			protocol.NewError(503, protocol.CodeDeviceUnavailable, "无法读取任务清单")), nil
 	}
 	capturedAt := time.Now()
+	if e.appQueryContextRevoked(work) {
+		return e.appQueryClosed(op, work), nil
+	}
 	foreground, foregroundErr := e.dev.Foreground(work.Ctx, displayID)
 	if e.appQueryContextRevoked(work) {
 		return e.appQueryClosed(op, work), nil
 	}
 
 	e.mu.Lock()
+	if !e.validQueryLocked(ctx, op, work) {
+		e.mu.Unlock()
+		return e.appQueryClosed(op, work), nil
+	}
 	reconciled := 0
 	if session != nil && session.Mode == "virtual" {
 		reconciled = e.reconcileEscapedTasksLocked(session, session.Display, all)
@@ -297,7 +298,7 @@ func (e *Engine) appList(ctx context.Context, op *operationState, req *protocol.
 	}
 	view := listView(items, displayID, foregroundView, capturedAt, e.cfg.MaxAppsBytes,
 		e.publicTimeFormatterSnapshot())
-	return e.finishAppQuerySuccess(op, view), nil
+	return e.commitQuery(ctx, op, work, nil, view), nil
 }
 
 // listView applies the 32 KiB budget to complete list items.

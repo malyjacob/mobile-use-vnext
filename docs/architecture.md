@@ -35,7 +35,7 @@ flowchart TB
         ENG --> AND
     end
 
-    ICLI -->|HTTP + Bearer + Contract 52| HTTP
+    ICLI -->|HTTP + Bearer + Contract 53| HTTP
     UI <-->|/v1/control/sync & stop| HTTP
     App -.->|监督 stdin/stdout 回执| MCP
     App -.->|监督 & 桥接 Shizuku| SVC
@@ -191,7 +191,7 @@ stateDiagram-v2
 
 ### 只读截图（snap）
 
-`snap` 独占普通工作位执行一次 `ProbeDisplay`（≤5s）→ 按实时 SFID 读取无压缩 Raw 显示帧（≤10s，PNG 字节兼容）→ 再探 SFID 校验 → 编码 → 提交，总体上限 25 秒（来源 `CaptureMaxAge=15s`）。成功仅交付顶层 `image`（`read_only=true`），不读树、不发布或消耗 `O`；引用通过工作位准入后按 20min 续租。重放与 `status(P)` 仅回无图操作摘要。
+`snap` 独占普通工作位执行一次 `ProbeDisplay`（≤5s）→ 按实时 SFID 读取无压缩 Raw 显示帧（≤10s，PNG 字节兼容）→ 再探 SFID 校验 → 编码 → 提交，排队最多 45 秒，取位后工作预算 25 秒（来源 `CaptureMaxAge=15s`）。成功仅交付顶层 `image`（`read_only=true`），不读树、不发布或消耗 `O`；引用通过工作位准入后按 20min 续租。重放与 `status(P)` 仅回无图操作摘要。
 
 ### 连续画面观察（watch）
 
@@ -267,7 +267,8 @@ flowchart LR
 
 ## 5. 工作位置与并发
 
-- **单工作位置 · 无队列**：设备同时仅执行一项普通工作（`start`/`observe`/`snap`/`watch`/`wait_for`/`act`/`app`/`shell`），冲突立即返回 `409 device_busy`（同一 Agent 附 `blocking_operation_id`）。`act(watch)` 的连拍、分镜编码与后观察均属于同一 `P` 的同一工作位，采样期间其他普通工作仍按 `device_busy` 拒绝。`end`、STOP、`status` 与 `/v1/control/sync` 不占普通工作位置。
+- **单工作位与只读 FIFO**：普通工作同一时刻只有一个。需要工作位的 `app.find`、`app.list`、`snap`、`watch` 按引擎入队顺序共享六个等待位置，各自最多等待 45 秒。写操作占位时也可等待。`act(watch)` 的连拍、编码与后观察共用原工作位。其余普通工作不能插队，冲突返回 `409 device_busy`。`end`、STOP、`status` 与控制同步不占普通工作位。
+- **交接**：等待项不占交付槽、不续租。队首在工作位空闲后于锁外尝试预留交付额度，等待额度释放也受原截止、取消和撤权约束。重获锁后重验原请求、STOP 代次、控制实例、引用和适用的会话与显示身份，成功才取位。释放或退休脱离时唤醒队首。可信应用清单缓存命中绕过工作位，提交仍受撤权检查。
 - **5 秒逻辑交接上限**：会话撤权后旧 work、UI 与 shell 进入退休记录，旧逻辑交接最多等待 5 秒（提前取得终结证据则提前释放，到期强制冻结并脱离当前工作位）。交接仅封闭逻辑派发与提交权，不保证物理调用已撤回。
 - **单次输入窗口**：每次 UI 派发只有一个窗口（`may_dispatch` → `terminated`/`not_dispatched`/`unknown`），调用返回即关闭，不阻塞后续 `observe`/`act`。
 - **受管 `shell` 唯一跨调用屏障**：受管 shell 工作位期限为 `timeout_s + 90s`（`timeout_s` 1–900s，默认 60s），屏障上限 `run.DeadlineAt + cfg.ShellConfirmTimeout + 3s`（派发时 `dispatch_at + 53s + timeout_s`，启动后收敛 `start_at + timeout_s`）；超时/到界未证实结束时以 `termination=unknown` 封闭并让位（活动会话常规租期同次补至 `max(expires_at, settle_at + 20min)`；首次结案在状态锁内取时，已达工作截止按 `work_deadline` 结算，否则用结案取锁时刻，迟到回执与时钟谁先取得锁都按同一工作截止结算；身份移入单槽孤儿位供收尾再试一次终止）。
@@ -279,7 +280,7 @@ flowchart LR
 
 ### 停止边界
 
-`/v1/control/sync` 的 `stop_pending` 与独立 `POST /v1/control/stop` 均汇入 `bindStopLocked`：严格单调 `seq` 绑定停止边界并写入账本 `stop`，立即撤销未结束会话、退休 `ready O`、取消工作上下文并在锁外启动独立收尾链，不等待设备或刷盘。在停止边界之后 App 成功同步一次且不再携带 `stop_pending` 前，`start` 保持拒绝（`control_revoked`）。
+`/v1/control/sync` 的 `stop_pending` 与独立 `POST /v1/control/stop` 均汇入 `bindStopLocked`：严格单调 `seq` 绑定停止边界并写入账本 `stop`，立即撤销未结束会话、退休 `ready O`、取消工作上下文并在锁外启动独立收尾链，不等待设备或刷盘。即使没有活动会话，新 STOP 也会使旧读取代次失效、摘除旧等待项并取消正在读取的独立 find。迟到结果不得发布或更新清单。在停止边界之后 App 成功同步一次且不再携带 `stop_pending` 前，`start` 保持拒绝（`control_revoked`）。
 
 ### end
 
@@ -352,4 +353,4 @@ flowchart LR
 
 ### 发布
 
-版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.73.0` / 契约 `52` / versionCode `76`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹，手机清单的 `mcp` 字段固定记录 SDK 版本、最新协议 `2026-07-28` 与有序 `supported_protocols=["2026-07-28","2025-11-25","2025-06-18"]`。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物，手机清单核验同时强制比对 `mcp` 字段。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。
+版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.74.0` / 契约 `53` / versionCode `77`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹，手机清单的 `mcp` 字段固定记录 SDK 版本、最新协议 `2026-07-28` 与有序 `supported_protocols=["2026-07-28","2025-11-25","2025-06-18"]`。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物，手机清单核验同时强制比对 `mcp` 字段。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。

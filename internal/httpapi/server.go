@@ -262,14 +262,9 @@ func (s *Server) snap(w http.ResponseWriter, r *http.Request, p string) {
 		writeAPIError(w, apiErr)
 		return
 	}
-	release, ok := s.delivery.acquire(deliveryReserveImage)
-	if !ok {
-		writeAPIError(w, protocol.NewError(503, protocol.CodeDeliveryUnavailable,
-			"结果交付容量不足，请在当前结果交付后再试"))
-		return
-	}
+	ctx, release := s.delivery.readContext(r.Context(), deliveryReserveImage)
 	defer release()
-	result, apiErr := s.engine.Snap(r.Context(), s.cfg.AgentName, p, req)
+	result, apiErr := s.engine.Snap(ctx, s.cfg.AgentName, p, req)
 	s.finish(w, result, apiErr)
 }
 
@@ -287,14 +282,9 @@ func (s *Server) watch(w http.ResponseWriter, r *http.Request, p string) {
 		writeAPIError(w, apiErr)
 		return
 	}
-	release, ok := s.delivery.acquire(deliveryReserveWatch)
-	if !ok {
-		writeAPIError(w, protocol.NewError(503, protocol.CodeDeliveryUnavailable,
-			"结果交付容量不足，请在当前结果交付后再试"))
-		return
-	}
+	ctx, release := s.delivery.readContext(r.Context(), deliveryReserveWatch)
 	defer release()
-	result, apiErr := s.engine.Watch(r.Context(), s.cfg.AgentName, p, req)
+	result, apiErr := s.engine.Watch(ctx, s.cfg.AgentName, p, req)
 	s.finish(w, result, apiErr)
 }
 
@@ -450,16 +440,22 @@ func (s *Server) app(w http.ResponseWriter, r *http.Request, p string) {
 		writeAPIError(w, apiErr)
 		return
 	}
-	// The kind decides the delivery budget before the engine does device work.
+	ctx := r.Context()
 	reserve := appDeliveryReserve(req)
-	release, ok := s.delivery.acquire(reserve)
-	if !ok {
-		writeAPIError(w, protocol.NewError(503, protocol.CodeDeliveryUnavailable,
-			"结果交付容量不足，请在当前结果交付后再试"))
-		return
+	if req.IsQuery() {
+		var release func()
+		ctx, release = s.delivery.readContext(ctx, reserve)
+		defer release()
+	} else {
+		release, ok := s.delivery.acquire(reserve)
+		if !ok {
+			writeAPIError(w, protocol.NewError(503, protocol.CodeDeliveryUnavailable,
+				"结果交付容量不足，请在当前结果交付后再试"))
+			return
+		}
+		defer release()
 	}
-	defer release()
-	result, apiErr := s.engine.App(r.Context(), s.cfg.AgentName, p, req)
+	result, apiErr := s.engine.App(ctx, s.cfg.AgentName, p, req)
 	s.finish(w, result, apiErr)
 }
 

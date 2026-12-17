@@ -98,6 +98,7 @@ func (e *Engine) registerOperationLocked(p, agent, kind string, bindSession bool
 	op := &operationState{
 		ID: p, Agent: agent, Kind: kind, State: OperationRunning,
 		Phase: "admitted", CreatedAt: time.Now(),
+		readEpoch: e.readFIFO.epoch, readInstance: e.app.InstanceID,
 	}
 	if bindSession && e.session != nil {
 		op.SessionOrigin = e.session.Origin
@@ -329,9 +330,9 @@ func (e *Engine) acquireWorkBudget(op *operationState, kind string, shellBudget 
 	if barrier := e.ordinaryBarrierLocked(op, now); barrier != nil {
 		return nil, barrier
 	}
-	if e.work != nil {
+	if e.work != nil || e.readFIFO.busy() {
 		var blocking string
-		if e.work.Agent == op.Agent {
+		if e.work != nil && e.work.Agent == op.Agent {
 			blocking = e.work.OperationID
 		}
 		return nil, &protocol.APIError{
@@ -396,6 +397,7 @@ func (e *Engine) acquireWorkBudget(op *operationState, kind string, shellBudget 
 		}
 	}
 	e.work = work
+	e.scheduleAcquireLocked(op, now)
 	e.broadcastAppLocked()
 	return work, nil
 }
@@ -459,9 +461,9 @@ func (e *Engine) acquireWaitWork(op *operationState, agent, reference string,
 	if barrier := e.ordinaryBarrierLocked(op, now); barrier != nil {
 		return nil, false, barrier
 	}
-	if e.work != nil {
+	if e.work != nil || e.readFIFO.busy() {
 		var blocking string
-		if e.work.Agent == op.Agent {
+		if e.work != nil && e.work.Agent == op.Agent {
 			blocking = e.work.OperationID
 		}
 		return nil, false, &protocol.APIError{
@@ -487,6 +489,7 @@ func (e *Engine) acquireWaitWork(op *operationState, agent, reference string,
 		work.Projector = target.session.Projector
 	}
 	e.work = work
+	e.scheduleAcquireLocked(op, now)
 	// A successful wait(O) reads one still-usable full candidate, so it is the
 	// same reading acknowledgement observe performs after admission.
 	if target.obs != nil && target.obs == e.current &&
@@ -507,7 +510,7 @@ func (e *Engine) releaseWork(work *workState) {
 			obs.Status = ObservationRetired
 			obs.RetiredAt = time.Now()
 		}
-		e.work = nil
+		e.releaseReadPositionLocked(work)
 		if work.Cancel != nil {
 			work.Cancel()
 		}

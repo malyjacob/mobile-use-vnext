@@ -1,6 +1,7 @@
 """OnePlus virtual fixture trials. No raw captures, credentials or operation bodies in output."""
 
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
@@ -10,6 +11,7 @@ import json
 import urllib.request
 import urllib.error
 
+VERSIONS = json.loads((Path(__file__).resolve().parents[2] / "release/versions.json").read_text(encoding="utf-8"))
 SERIAL = os.environ["PROBE_SERIAL"]
 TOKEN = os.environ.pop("MU_LAYERS_TEMP")
 PKG = "com.mobileuse.probe"
@@ -20,7 +22,7 @@ def adb(*args):
 
 
 def call(tool, **data):
-    headers = {"Authorization": "Bearer " + TOKEN, "X-Mobile-Use-Contract": "52"}
+    headers = {"Authorization": "Bearer " + TOKEN, "X-Mobile-Use-Contract": str(VERSIONS["contract_version"])}
     if tool != "status":
         headers["X-Mobile-Use-Operation"] = "Ptest" + uuid.uuid4().hex
     headers["Content-Type"] = "application/json"
@@ -88,7 +90,7 @@ def main(cases):
     if SERIAL + " tcp:18881 tcp:18880" not in adb("forward", "--list").splitlines():
         raise RuntimeError("forward")
     with urllib.request.urlopen("http://127.0.0.1:18881/health", timeout=5) as response:
-        if json.load(response)["release_version"] != "0.73.0":
+        if json.load(response)["release_version"] != VERSIONS["release_version"]:
             raise RuntimeError("version")
     if not call("status").get("can_start"):
         raise RuntimeError("busy")

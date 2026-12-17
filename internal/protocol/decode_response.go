@@ -1138,15 +1138,16 @@ func (n *NotificationView) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 // UnmarshalJSONFrom decodes the bounded diagnose report.
 func (d *DiagnosisView) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	var wire struct {
-		Summary     member[string]           `json:"summary"`
-		Issues      member[[]DiagnosisIssue] `json:"issues"`
-		ErrorCounts member[map[string]int]   `json:"error_counts"`
-		TimingMS    member[map[string]int64] `json:"timing_ms"`
-		Timeline    member[[]DiagnosisEvent] `json:"timeline"`
-		Coverage    member[string]           `json:"coverage"`
-		Truncated   member[bool]             `json:"truncated"`
-		Operation   member[string]           `json:"operation_id"`
-		Outcome     member[string]           `json:"outcome"`
+		Summary     member[string]              `json:"summary"`
+		Issues      member[[]DiagnosisIssue]    `json:"issues"`
+		Schedule    member[[]DiagnosisSchedule] `json:"schedule"`
+		ErrorCounts member[map[string]int]      `json:"error_counts"`
+		TimingMS    member[map[string]int64]    `json:"timing_ms"`
+		Timeline    member[[]DiagnosisEvent]    `json:"timeline"`
+		Coverage    member[string]              `json:"coverage"`
+		Truncated   member[bool]                `json:"truncated"`
+		Operation   member[string]              `json:"operation_id"`
+		Outcome     member[string]              `json:"outcome"`
 	}
 	if err := readObject(dec, "diagnosis", &wire); err != nil {
 		return err
@@ -1167,6 +1168,11 @@ func (d *DiagnosisView) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	if err != nil {
 		return err
 	}
+	if wire.Schedule.Present {
+		if err := validateSchedule(wire.Schedule.Value, coverage, wire.Operation.Value); err != nil {
+			return err
+		}
+	}
 	counts := wire.ErrorCounts.Value
 	if wire.ErrorCounts.Present {
 		if len(counts) == 0 {
@@ -1181,6 +1187,7 @@ func (d *DiagnosisView) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	*d = DiagnosisView{
 		Summary:     summary,
 		Issues:      issues,
+		Schedule:    wire.Schedule.Value,
 		ErrorCounts: counts,
 		TimingMS:    wire.TimingMS.Value,
 		Timeline:    wire.Timeline.Value,
