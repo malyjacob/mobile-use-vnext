@@ -25,6 +25,8 @@
         android:allowBackup="false"
         android:debuggable="true">
         <activity android:name=".RefIntentActivity" android:exported="true" />
+        <activity android:name=".AchievementActivity" android:exported="true"
+            android:windowSoftInputMode="stateAlwaysHidden|adjustNothing" />
         <activity
             android:name=".LayerActivity"
             android:exported="true"

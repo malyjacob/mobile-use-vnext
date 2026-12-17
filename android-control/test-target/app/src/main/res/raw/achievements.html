@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>星露谷物语 · 游戏成就</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;font:3.45vw/1.45 sans-serif;color:#202530;background:white;overflow:hidden}
+button,input{font:inherit;color:inherit;border:0;background:none;padding:0}
+button:active{opacity:.65}
+[hidden]{display:none!important}
+header,nav,.line,footer,.row,article{display:flex;align-items:center}
+header{gap:8vw;justify-content:center;height:var(--bar);border-bottom:1px solid #eee;font-size:4vw}
+header button{height:100%;color:#8b919c}
+header button[aria-pressed=true]{color:#161a21;font-weight:bold;border-bottom:.75vw solid}
+main{position:absolute;inset:var(--bar) 0 0;overflow-y:auto;overscroll-behavior:contain;padding-bottom:var(--bottom)}
+article{padding:3vw 5vw;gap:3vw}
+strong{font-size:4.1vw}
+small{display:block;font-size:3.1vw;color:#747d8b;margin-top:.5vw}
+.logo,.badge{display:grid;place-items:center;width:11vw;height:11vw;border-radius:2vw;font-size:6vw;background:#f3eee2}
+.logo{background:linear-gradient(#86cfff 55%,#9dc961 55%);font-size:8vw;width:13vw;height:13vw}
+nav{gap:2vw;padding:0 4vw}
+nav button, .chip{border-radius:6vw;padding:1.2vw 3vw;background:#f3f4f7;font-size:3.1vw}
+nav button.on,.chip.on{color:white;background:#252933}
+.line{justify-content:space-between;padding:2.4vw 5vw;color:#626976}
+#spoilers{display:flex;align-items:center;gap:1.5vw}
+#spoilers:before{content:'';border:.3vw solid #bec4cc;border-radius:.7vw;width:3vw;height:3vw}
+#spoilers.on:before{background:#363c4c}
+.row{position:relative;gap:3vw;border-top:1px solid #eef0f3;padding:0 4.5vw;height:19vw;width:100%;text-align:left}
+.row .name{flex:1;min-width:0}
+.row b{font-size:3.7vw}
+.row small{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.rate{text-align:right;font-size:3vw;color:#9ba0ab}
+.row input:not([type=checkbox]),.row button{width:29vw;padding:2.1vw;border-radius:2vw;background:#eef1f5;text-align:center}
+.row input[type=checkbox]{width:6vw;height:6vw;margin-right:23vw}
+.wall{display:grid;grid-template-columns:repeat(3,1fr)}
+.wall .row{height:32vw;flex-direction:column;justify-content:center;text-align:center}
+.wall small,.wall .rate{display:none}
+.shade,dialog::backdrop{background:#10151e80}
+.shade{position:fixed;inset:0;z-index:50;touch-action:none;animation:fade .2s}
+.card{position:fixed;z-index:51;top:var(--card);left:10.443vw;background:white;color:#191e28;width:79.114vw;height:var(--height);
+border:0;border-radius:3.6vw;margin:0;padding:0;text-align:center;animation:pop .2s ease-out}
+.card h2{font-size:4.45vw;margin:0;position:absolute;top:10%;width:100%}
+.card p{color:#717989;position:absolute;top:31%;margin:0;width:100%;font-size:3.5vw;line-height:1.6}
+footer{position:absolute;left:0;right:0;bottom:8.17%;justify-content:center;gap:2.3vw;height:23.83%}
+footer button{width:33.54vw;height:100%;background:#eef0f4;border-radius:2.2vw;font-weight:bold}
+footer button:last-child{background:#202632;color:white}
+.sheet{position:fixed;inset:auto 0 0;background:white;z-index:52;border-radius:5vw 5vw 0 0;animation:rise .24s ease-out;
+height:62%;display:flex;flex-direction:column;padding:3vw 0 var(--bottom);touch-action:pan-y}
+.sheet h2{text-align:center;font-size:4.4vw;margin:1vw 0 3vw}
+.sheet h2 button{position:absolute;right:5vw}
+.sheet section{flex:1;overflow:auto;padding:0 5vw;overscroll-behavior:contain}
+.sheet h3{margin:4vw 0 2vw;font-size:3.6vw}
+.chip{margin:1vw 1.2vw 1vw 0}
+.sheet footer{position:static;padding:2vw 0;height:15vw;border-top:1px solid #eee}
+.sheet footer button{width:43vw}
+@keyframes fade{from{opacity:0}}
+@keyframes pop{from{transform:scale(.92);opacity:.3}}
+@keyframes rise{from{transform:translateY(100%)}}
+</style></head><body>
+<header><button aria-pressed="true">成就列表</button><button aria-pressed="false">成就墙</button></header>
+<main id="list">
+<article><div class="logo">🌾</div><div><strong>星露谷物语</strong><small>🏆 0/19　 🔒 0/30　 ✦ 0/49</small></div></article>
+<nav><button class="on">全部</button><button>已完成</button><button>未完成</button></nav>
+<div class="line"><button id="spoilers">展示隐藏成就</button><button id="filters">筛选 ▽</button></div>
+<div id="rows"></div></main>
+<script>
+'use strict';
+// Chromium can report zero layout width while the new virtual display attaches.
+requestAnimationFrame(function initialize(){
+ if(!innerWidth || !innerHeight){requestAnimationFrame(initialize);return}
+const scene='@SCENE@', W=@WIDTH@, H=@HEIGHT@, topInset=@TOP@;
+const $=s=>document.querySelector(s), list=$('#list'), rows=$('#rows');
+const u=innerWidth/W, sy=H*u/2780;
+for(const [k,v] of Object.entries({bar:140*sy,card:1090*sy-topInset*u,height:600*sy,bottom:@BOTTOM@*u+8}))
+ document.documentElement.style.setProperty('--'+k,v+'px');
+const counts={};
+function set(k,v){fixture.put(k,counts[k]=Math.round(v))}
+function inc(k){set(k,(counts[k]||0)+1)}
+function el(tag,cls,text){
+ const e=document.createElement(tag); e.className=cls;
+ if(text)e.textContent=text;
+ return e;
+}
+function btn(text,action){const b=el('button','',text);b.onclick=action;return b}
+const data=[
+ ['牛仔','赚取50,000g','55.4'],['拉帮结派','与4个人达到了5颗心的关系。','28.9'],['网络交友','与10个人达到了5颗心的关系。','22.5'],
+ ['万人迷','与20个人达到了5颗心的关系。','16.4'],['厨子','烹饪10种不同的配方','22.4'],['副主厨师','烹饪25种不同的配方','7.3'],
+ ['美食大厨','烹饪每种配方','3.3'],['节节高升','升级你的房屋。','42.7'],['富裕生活','将房屋升级至最大号。','27.0'],
+ ['渔夫','捕获10种不同的鱼','38.6'],['寻宝猎人','向博物馆捐赠40件物品','26.9'],['工匠','制作30种物品','31.3']];
+for (const [i,title] of ['丰收','农场','矿洞','森林','冬季','海滩','沙漠','牧场','山谷','春天','秋日','夏夜'].entries())
+ for(let j=1;j<=3;j++) data.push([title+'挑战 '+j,'收集 '+(j*10)+' 份'+title+'物产',(25-i-j*3)+'.1']);
+const icons=['🪙','🤝','💌','🌟','🍳','🥘','🍰','🏡','🏘','🎣','💎','🔨'];
+document.addEventListener('pointerdown',e=>{
+ inc('hit');
+ set('moving',counts.animating||0);set('surface',e.target.closest('.card')?1:e.target.closest('.sheet')?2:e.target.closest('.shade')?3:4);
+ set('x',e.clientX/u);set('y',e.clientY/u+topInset);
+},true);
+let modal=null, sheet=null, revealed=false, category=0;
+let applied=[0,0,0,0,0,0,0];
+function draw(){
+ rows.replaceChildren();
+ if(category===1){rows.append(el('article','','暂时没有已完成的成就'));return}
+ const [,rarity,visibility,group,sort,region,season]=applied;
+ const items=data.map(([name,desc,rate],i)=>({name,desc,rate,i}))
+  .filter(({i,rate})=>{
+   const hidden=i>=9&&i%3===0;
+   return (!rarity||rarity===(+rate<10?3:+rate<25?2:1)) &&
+          (!visibility||(visibility===1)===hidden) &&
+          (!group||i%5===group-1) && (!region||i%3===region-1) && (!season||i%4===season-1);
+  });
+ if(sort)items.sort((a,b)=>(+a.rate- +b.rate)*(sort===1?1:-1));
+ if(!items.length)rows.append(el('article','','没有符合条件的成就'));
+ items.forEach(({name,desc,rate,i})=>{
+  const secret=i>=9 && i%3===0 && !revealed;
+  const active=scene==='B3'||scene==='B6'||scene==='D8'||scene==='D4'||scene==='W1';
+  const r=el(active?'button':'div','row');
+  const details=el('div','name');
+  details.append(el('b','',secret?'隐藏成就':name),el('small','',secret?'展示后可查看达成条件':desc));
+  r.append(el('div','badge',secret?'🔒':icons[i%icons.length]),details);
+  const right=el('div','rate','未完成');right.append(el('small','',rate+'%'));
+  if(scene==='B4') r.append(btn('查看详情 '+(i+1),()=>{inc('button');detail(name,desc)}));
+  else if(scene==='B5'||scene==='B7'){
+   const input=el('input','');input.type=scene==='B5'?'checkbox':'text';
+   input.placeholder='记录进度';input.setAttribute('aria-label','进度 '+(i+1));
+   input.onfocus=()=>inc('focus');input.onchange=()=>inc('toggle');r.append(input);
+  }else r.append(right);
+  if(active)r.onclick=()=>{inc('bg');detail(name,desc)};
+  rows.append(r);
+ });
+}
+function reveal(show){revealed=show;set('state',+show);$('#spoilers').classList.toggle('on',show);draw()}
+function select(i){
+ category=i;document.querySelectorAll('nav button').forEach((b,j)=>b.classList.toggle('on',j===i));
+ draw();inc('category');
+}
+document.querySelectorAll('nav button').forEach((b,i)=>b.onclick=()=>select(i));
+document.querySelectorAll('header button').forEach((b,i)=>b.onclick=()=>{
+ document.querySelectorAll('header button').forEach((v,j)=>v.setAttribute('aria-pressed',i===j));
+ rows.classList.toggle('wall',!!i);list.scrollTop=0;
+});
+function detail(name,desc){inc('details');showCard(name,desc,'返回','知道了','detail')}
+function dismiss(){
+ if(!modal)return;
+ if(modal.tagName==='DIALOG')modal.close();
+ if(scene==='W2B')modal.hidden=true;else modal.remove();
+ modal=sheet=null;list.inert=false;list.removeAttribute('aria-hidden');
+ list.style.overflowY='';inc('close');
+}
+function shade(){
+ const s=el('div','shade');
+ s.onclick=e=>{if(e.target===s){inc('mask');dismiss()}};
+ return s;
+}
+function showCard(title='是否展示隐藏成就？',body='选择展示将显示所有成就信息',yes='展示',no='不展示',kind='confirm',preload=false){
+ const nativeDialog=scene==='W2E';
+ modal=nativeDialog?el('dialog','card'):scene==='W2B'?$('#cached'):shade();
+ modal.hidden=false;
+ if(scene==='W2B'&&modal.firstChild){lock();return}
+ const card=nativeDialog?modal:el('section','card');
+ if(scene==='W2F'){card.setAttribute('role','dialog');card.setAttribute('aria-modal','true');card.setAttribute('aria-labelledby','heading')}
+ const h=el('h2','',title);h.id='heading';
+ const p=el('p','',body);
+ if(kind==='confirm')p.append(document.createElement('br'),'存在剧透风险');
+ const f=el('footer','');
+ function apply(show){
+  if(kind==='confirm'){inc(show?'show':'hide');reveal(show)}
+  if(kind==='replacement')inc('submit');
+  dismiss();
+ }
+ f.append(btn(yes,()=>apply(true)),btn(no,()=>apply(false)));
+ card.replaceChildren(h,p,f);
+ if(!nativeDialog)modal.replaceChildren(card);
+ if(scene==='W2C')document.body.prepend(modal);
+ else if(scene==='W2D')list.append(modal);
+ else if(scene!=='W2B')document.body.append(modal);
+ if(scene==='W2G'){list.inert=true;list.setAttribute('aria-hidden','true')}
+ if(preload){modal.hidden=true;modal=null;return}
+ if(nativeDialog)modal.showModal();
+ lock();
+}
+function lock(){
+ if(!sheet&&!['W2A','W2C','W2D','B2','D2','D3','D7'].includes(scene))list.style.overflowY='hidden';
+ inc('open');set('animating',1);setTimeout(()=>set('animating',0),270);
+}
+function filter(){
+ modal=shade();sheet=el('div','sheet');
+ const h=el('h2','','筛选');h.append(btn('×',()=>{inc('mask');dismiss()}));
+ const content=el('section',''),footer=el('footer','');
+ const choice=applied.slice();choice[0]=category;
+ const groups=[['完成状态','全部','已完成','未完成'],['稀有程度','普通','稀有','极稀有'],['隐藏成就','不限','只看隐藏','排除隐藏'],
+ ['分类','全部分类','种植','采集','钓鱼','烹饪','社交'],['排序','默认顺序','达成率升序','达成率降序'],['挑战地区','所有地区','山谷','沙漠','海滩'],['季节','全年','春季','夏季','秋季','冬季']];
+ groups.forEach(([label,...options],i)=>{
+  const group=el('div','');group.append(el('h3','',label));
+  options.forEach((v,j)=>{
+   const b=btn(v,()=>{group.querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b));choice[i]=j;inc('selected')});
+   b.className='chip'+(j===choice[i]?' on':'');group.append(b);
+  });content.append(group);
+ });
+ content.onscroll=()=>set('panel',content.scrollTop/u);
+ footer.append(btn('重置',()=>{choice.fill(0);inc('reset');
+  content.querySelectorAll('div').forEach(g=>g.querySelectorAll('button').forEach((b,i)=>b.classList.toggle('on',i===0)))}),
+ btn('确定',()=>{applied=choice;inc('filter');select(choice[0]);set('shown',rows.children.length);dismiss()}));
+ sheet.append(h,content,footer);modal.append(sheet);document.body.append(modal);lock();
+}
+function openLayer(){
+ if(modal)return;
+ if(scene.startsWith('N'))inc('native');
+ else if(scene.startsWith('W3')||scene==='D6')filter();
+ else showCard();
+}
+$('#spoilers').onclick=()=>revealed?reveal(false):openLayer();
+$('#filters').onclick=filter;
+if(scene==='W2B'){
+ const s=shade();s.id='cached';document.body.append(s);
+ showCard(undefined,undefined,undefined,undefined,undefined,true);
+}
+draw();
+list.onscroll=()=>set('scroll',list.scrollTop/u);
+if((scene.startsWith('B')&&scene!=='B2')||scene==='D4'||scene==='D8'){
+ const r=rows.children[8], box=r.getBoundingClientRect();
+ list.scrollTop=box.top+box.height*(scene==='B6'?1:.5)-(1569*sy-topInset*u);
+}
+window.advance=function(){
+ inc('advanced');
+ switch(scene){
+ case 'D1':case 'D6':case 'D8': openLayer();break;
+ case 'D2': data.push(['新挑战','达成一项新记录','0.1']);draw();break;
+ case 'D3': {let t=30;const timer=setInterval(()=>{ $('article small').textContent='活动剩余 '+(--t)+' 秒';if(!t)clearInterval(timer)},1000);break}
+ case 'D4':dismiss();break;
+ case 'D5':dismiss();showCard('删除游戏记录？','记录将被永久删除','删除','取消','replacement');break;
+ case 'D7':dismiss();openLayer();break;
+ }
+ inc('changed');
+}
+window.reveal=reveal;
+if(@OPEN@)openLayer();
+requestAnimationFrame(()=>requestAnimationFrame(()=>set('ready',1)));
+});
+</script></body></html>
