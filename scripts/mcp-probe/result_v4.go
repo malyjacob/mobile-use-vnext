@@ -585,6 +585,13 @@ func (p *v4Parser) decodeLine(lines []string, index int) (int, *checkError) {
 		if failure := p.decodeJSONField(line, "diagnosis.issues=", []string{"diagnosis", "issues"}); failure != nil {
 			return 0, failure
 		}
+	case strings.HasPrefix(line, "diagnosis.schedule="):
+		if failure := p.enter(21); failure != nil {
+			return 0, failure
+		}
+		if failure := p.decodeJSONField(line, "diagnosis.schedule=", []string{"diagnosis", "schedule"}); failure != nil {
+			return 0, failure
+		}
 	case strings.HasPrefix(line, "diagnosis.error_counts="):
 		if failure := p.enter(21); failure != nil {
 			return 0, failure

@@ -2301,3 +2301,19 @@ func TestBothModeRecoveryExactRef(t *testing.T) {
 		t.Fatalf("ungrounded exact ref = %v", failure)
 	}
 }
+
+func TestDecodeResultTextDiagnosisSchedule(t *testing.T) {
+	line := `diagnosis.schedule=[{"operation_id":"P1","tool":"app.find","cache_hit":false,"wait_ms":7,"queue_depth":1,"enqueue_seq":2,"acquire_seq":4,"release_seq":5}]`
+	text := "result v4 ok\ndiagnosis summary=\"probe\" coverage=own_records truncated=false\ndiagnosis.issues=[]\n" + line + "\ndiagnosis.timing_ms={}\nend result\n"
+	decoded, failure := decodeResultText(text)
+	if failure != nil {
+		t.Fatalf("diagnosis schedule rejected: %s", failure.reason)
+	}
+	schedule := decoded.object["diagnosis"].(map[string]any)["schedule"].([]any)
+	if len(schedule) != 1 || schedule[0].(map[string]any)["cache_hit"] != false {
+		t.Fatal("lost explicit miss")
+	}
+	if _, failure := decodeResultText(strings.Replace(text, line, line+"\n"+line, 1)); failure == nil {
+		t.Fatal("duplicate schedule accepted")
+	}
+}
