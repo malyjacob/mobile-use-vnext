@@ -32,7 +32,7 @@ pwsh -NoProfile -File scripts/test-engine.ps1
 
 ## 4. 实现与边界
 
-发行 0.75.1，Android versionCode 79。响应字段的交付条件变化，共同契约递增到 55。无新增公开字段、参数、工具或 AIDL 事务。
+实现提交 `09091c5bf3bafce2918092c88077f5f769c3a6ed`。发行 0.75.1，Android versionCode 79。响应字段的交付条件变化，共同契约递增到 55。无新增公开字段、参数、工具或 AIDL 事务。
 
 - 缩略图进程按 min(5 ms, 剩余预算) 分段等待，每段复核连接和期限。保留原绝对截止时间、退出码、EOF、单在途工作与清理。5 ms 限制单次请求值，实际调度可能超出。
 - 通过 GL、代次、表面及几何守卫后，只有 auto 前帧可返回明确的 NO_FRAME。MUVS v1 来源 1、标志 2、序号零、仅 28 字节头。Java 与 Go 均严格校验。引擎仅在本动作内记录跳过，不为比较抓图，不读后帧，仍交付请求的图片和树。不依赖前台为空，不等待首帧。
@@ -44,6 +44,56 @@ pwsh -NoProfile -File scripts/test-engine.ps1
 
 主代理在同机用 `javac -source 17 -target 17`、`d8 --min-api 30` 分别编译基线和修订后的 VisualThumbnailSampler、VisualDeadline 与临时 ExitVector，以 `adb push`、`app_process /system/bin com.mobileuse.vnext.shizuku.ExitVector` 运行，结束移除临时 dex。子进程给出 1×1 合成 RGBA 流，关闭 stdout 后执行 20 ms sleep。两版各 7 次均得到完整缩略图与零退出码。readProcess 用时中位数 115.375 → 68.328 ms，含流读取和实际子进程退出。这一对照不含真实截图采集。
 
+### 正式交付
+
+主代理从干净实现提交 `09091c5bf3bafce2918092c88077f5f769c3a6ed` 构建并核验两端。按 [AGENTS.md](../../AGENTS.md) 第 26 条核实 OnePlus 和两条既有转发 18881→18880、18883→18882，取 OnePlus 用户级测试变量，进程级兜底。仅使用仓库外的临时私有配置，退出时删除，保留原转发。
+
+```powershell
+pwsh -NoProfile -File scripts/build-release.ps1
+pwsh -NoProfile -File scripts/verify-manifest.ps1 -Manifest build/release/manifest.json
+pwsh -NoProfile -File scripts/build-host-tools.ps1
+pwsh -NoProfile -File scripts/build-host-tools.ps1 -VerifyOnly
+adb devices
+adb forward --list
+adb -s $dev shell getprop ro.product.brand
+adb -s $dev install --no-incremental -r build/release/control.apk
+adb -s $dev shell am start -n com.mobileuse.vnext/.MainActivity
+adb -s $dev shell pm path com.mobileuse.vnext
+adb -s $dev shell sha256sum $apk
+foreach ($mode in 'text','both','structured') {
+    ./build/mcp-probe.exe -transport http-remote -config $cfg -manifest build/release/manifest.json -manifest build/host-tools-manifest.json -result-mode $mode
+}
+```
+
+- 手机清单通过。同签名覆盖，证书 SHA-256 `85d99205f44ffafcb77dfb19cf7832183535b606752b6a5d6547ef9c948e3cb7`。APK 23,760,264 B，安装后摘要与清单相同，为 `4195e6003f35c63e242dabe1dd335606f765a4f9ce89f8e76908652596c0ba3f`。首次安装时间不变，保留私有数据，原密钥可用。版本 0.75.1 / 55 / 79。
+- 磁盘替换和主机清单通过。Windows `build/mcp-probe.exe` 为 10,211,328 B，SHA-256 `ff6914682cde800fabd327706ce9b0176365ff37900013c03d2ca8a5c2db6196`。
+- 新探针独立进程逐模式验证，三次均为 RESULT PASS，取消和会话结束通过。工具 14 个，目录指纹 `56e2f325db2f6890161bc9ef0bf3f7bf96584ea552e4f080bc58ab1e1a2d1476`，17,436 B 发现说明与源码匹配，协议 2026-07-28、2025-11-25、2025-06-18。
+- 依赖方没有代为切换或重连。裸 HTTP 的契约头须使用 55。
+
+### 空虚屏附图 BACK
+
+同机正式包，按探针内部 act 计时，每版本每模式一次，单位 ms。旧版三次均为 unknown。新版三次均 executed、树 unchanged、观察完整，附图为 JPEG。探针摘要中的 none 是空值显示，由 [reporter.go](../../scripts/mcp-probe/reporter.go#L101) 生成，公开结果没有新增枚举。
+
+| 模式 | 0.75.0 | 0.75.1 | 减少 |
+| --- | ---: | ---: | ---: |
+| text | 1,142 | 826 | 316 |
+| both | 1,128 | 757 | 371 |
+| structured | 1,119 | 813 | 306 |
+| 三模式中位数 | 1,128 | 813 | 315 |
+
+### 裸 HTTP 复核
+
+临时源码导出内用 `go build -o ../compare.exe compare.go` 构建强类型客户端驱动。start 后确认虚屏无前台，逐次用新 O 交替发送附图与无图 BACK，在内存中检查原始观察对象是否含 visual_change，并核对附图存在性。另测 act(watch)，再打开受控 `com.mobileuse.probe` 并核对包与标题，交替执行静态 ESCAPE，最后 end。
+
+| 同一虚屏上的动作 | 三次 act 耗时 ms | 结果 |
+| --- | --- | --- |
+| 空虚屏 BACK 附图 | 825、796、737 | 树 unchanged，省略视觉字段，附图可解码 |
+| 空虚屏 BACK 无图 | 552、521、519 | 树 unchanged，省略视觉字段，无附图 |
+| 受控页 ESCAPE 附图 | 826、816、758 | 两项均 unchanged，附图可解码 |
+| 受控页 ESCAPE 无图 | 529、577、550 | 两项均 unchanged，无附图 |
+
+额外一次空虚屏 BACK 连拍（2 fps、2 帧）为 complete，交付分镜图，观察省略视觉字段。同一代次后续已绘制页面仍能正常比较。最终 status 为 ended、cleanup complete、can_start=true。
+
 ## 6. 未覆盖项与原因
 
-未切换主屏共享，未制造驱动异常、旋转和受保护页面。短进程对照无法推出主屏截图收益。临时诊断中从已打开的 App 退出后再按 BACK 的一次 504 位于输入派发阶段，不属于本次两项改动，未调整输入超时或补发策略。
+样本量仅支持本机对照，未在正式包重新插入阶段计时，不推断所有设备的 p95 或等待改动单独贡献了多少端到端降幅。未切换主屏共享，未制造驱动异常、旋转和受保护页面。短进程对照无法推出主屏截图收益。临时诊断中从已打开的 App 退出后再按 BACK 的一次 504 位于输入派发阶段，不属于本次两项改动，未调整输入超时或补发策略。

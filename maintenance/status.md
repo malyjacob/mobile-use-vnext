@@ -1,5 +1,7 @@
 # 项目实施状态
 
+2026-12-17，`0.75.1`（契约 55，versionCode 79，实现 `09091c5`）虚屏明确无首帧时省略视觉比较，缩略图退出按剩余预算分段等待。OnePlus 空虚屏附图 BACK 三模式中位数从 1,128 降至 813 ms。无图、附图和连拍均省略视觉字段，同屏受控页恢复比较。覆盖安装、Windows 探针替换及三模式独立验证通过，依赖方自行重连。见[验证记录](verification/visual-no-frame-and-exit-wait.md)。
+
 2026-12-17，`0.75.0`（契约 54，versionCode 78，实现 `1a3332a`）分开报告树与画面变化，移除观察级 visual 与 hint。OnePlus 受控虚屏 5 次静态操作均为双 unchanged，计数变化未达视觉门槛。双轨离屏细线均检出 15/15。手机覆盖、Windows 探针替换和三模式独立验证通过，空虚屏附图 BACK 均为 unknown 且耗时增加。主屏、完整快轨时延及五个用户场景未验证。见[提案](proposals/implemented/tree-and-visual-change-separation.md)与[验证记录](verification/tree-and-visual-change-separation.md)。
 
 2026-12-17，`0.73.0`（契约 52，versionCode 76，实现 `64a5ea8`）七类触摸动作在同窗绘制值缺失或相等时按原始兄弟顺序推定前景。OnePlus 七类均有拒绝转成功的对照，原夹具三例计划外误触，零误触验收未通过。同签名覆盖、Windows 探针替换和独立验证通过，依赖方自行重连。见[提案](proposals/implemented/act-sibling-order-fallback.md)与[验证记录](verification/act-sibling-order-fallback.md)。
