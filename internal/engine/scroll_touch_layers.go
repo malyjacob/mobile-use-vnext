@@ -1,9 +1,6 @@
 package engine
 
 import (
-	"context"
-
-	"github.com/malyjacob/mobile-use-vnext/internal/device"
 	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
 )
 
@@ -15,8 +12,11 @@ func (f *refEvidence) scrollBackgroundNode(scope int, n *protocol.Node) bool {
 		return false
 	}
 	i := info.rawIndex
-	if f.background[i] {
+	if f.background[i] || f.relaxedPassive(n) {
 		return true
+	}
+	if f.background[scope] && f.sameWindow(i) && !rawTouchBlocker(&f.view.capture.Nodes[i]) {
+		return f.passive(n)
 	}
 	if f.order.above(f.target, scope) || f.order.above(i, f.target) || !f.topo.isAncestor(scope, i) {
 		return false
@@ -91,60 +91,4 @@ func (s *scrollPointSelection) behind(view *tapPublicView, order *touchLayers, i
 		}
 	}
 	return false
-}
-
-func (p *scrollPlan) checkScrollSelection(ctx context.Context, revoked func() bool, original *device.Capture, f *refEvidence) *protocol.APIError {
-	old := p.selection
-	if old == nil {
-		return nil
-	}
-	fresh, _, _ := scrollPointHits(f.view, old.x, old.y)
-	if fresh == nil || f.view.planningCancelled() {
-		return stoppedActRevalidation()
-	}
-	if fresh.behind(f.view, f.order, f.target) {
-		if f.view.planningCancelled() {
-			return stoppedActRevalidation()
-		}
-		return targetChangedAtPoint()
-	}
-	if !old.filtered() && !fresh.filtered() {
-		return nil
-	}
-	c := f.view.capture
-	if old.front < 0 || fresh.front < 0 || (old.front == p.containerIndex) != (fresh.front == f.target) ||
-		!f.topo.isAncestor(f.target, fresh.front) {
-		return targetChangedAtPoint()
-	}
-	a, b := &original.Nodes[old.front], &c.Nodes[fresh.front]
-	if !a.HasWindowID || !b.HasWindowID || a.WindowID != b.WindowID {
-		return targetChangedAtPoint()
-	}
-	proof := newPointProof(ctx, revoked, original, c, c.Display.Bounds(), actMatchOptionsForOperation("scroll"))
-	// Neither frame may contain another independently compatible owner.
-	for _, i := range old.owners {
-		ok, complete := proof.pointTargetNodeCompatible(i, fresh.front, old.x, old.y)
-		if !complete {
-			return pointProofTerminalError(proof.budget)
-		}
-		if ok != (i == old.front) {
-			return targetChangedAtPoint()
-		}
-	}
-	if err := proof.gate(); err != nil {
-		return err
-	}
-	for _, j := range fresh.owners {
-		if j == fresh.front {
-			continue
-		}
-		ok, complete := proof.pointTargetNodeCompatible(old.front, j, old.x, old.y)
-		if !complete {
-			return pointProofTerminalError(proof.budget)
-		}
-		if ok {
-			return targetChangedAtPoint()
-		}
-	}
-	return proof.gate()
 }

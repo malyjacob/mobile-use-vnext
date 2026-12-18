@@ -726,7 +726,9 @@ type operationState struct {
 	TextStage           *textStage
 	TextInput           *protocol.TextInputView
 	// AutoRecovery records the recovery that reached the act dispatch gate.
-	AutoRecovery *protocol.AutoRecoveryView
+	AutoRecovery    *protocol.AutoRecoveryView
+	Warnings        []protocol.WarningView
+	PendingWarnings []protocol.WarningView
 	// Activity is the bounded user-facing projection of this operation. It is
 	// built from safe facts only, before the work position is taken.
 	Activity controlActivity
@@ -739,6 +741,7 @@ type operationState struct {
 }
 
 type workState struct {
+	dispatchWarnings []protocol.WarningView
 	// Only accessed by the action goroutine. Never copied into an O or P.
 	visual *actVisual
 	// SettleAnchor is the non-persisted dispatch-confirmation time that

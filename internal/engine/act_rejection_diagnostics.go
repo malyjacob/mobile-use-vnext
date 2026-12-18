@@ -51,15 +51,7 @@ func (e *Engine) attachActRejectionDiagnostics(ctx context.Context, resultErr *p
 		}
 	} else if reason == targetChangedReasonPointChanged && operation.Target != nil &&
 		sameScreenGeometry(original.Screen, published.Screen) {
-		if point != nil && point.intent != nil {
-			raw := &original.Projection.Capture.Nodes[point.foreground.anchor]
-			target := e.matchRejectedPublicTarget(ctx, original, published, operation.Type, raw)
-			if target != nil {
-				blockers = point.intent.blockingRefs(view, target, point.x, point.y, true)
-			}
-		} else {
-			blockers = e.changedPointBlockingRefs(ctx, original, published, view, operation)
-		}
+		blockers = e.changedPointBlockingRefs(ctx, original, published, view, operation)
 	}
 	if scroll != nil && reason == targetChangedReasonTrajectoryBlocked {
 		// The chosen container can differ from the request's selector. Only the
@@ -140,18 +132,7 @@ func matchedTapRejectionDiagnostics(obs *observationState, view *tapPublicView, 
 	if !scope.bindTouch(view, tap != nil && tap.directRef && tap.delegateRaw == nil) {
 		return entries, nil
 	}
-	if tap != nil && tap.intent != nil {
-		refs := tap.intent.blockingRefs(view, execution, tap.x, tap.y, false)
-		for i, m := range scope.blocked[:len(scope.blocked)-len(scope.externalMasks())] {
-			if scope.interrupted(i) {
-				return nil, nil
-			}
-			if m.owner != nil && m.rect.Contains(tap.x, tap.y) {
-				refs = append(refs, m.owner.Ref)
-			}
-		}
-		return entries, refs
-	}
+
 	points := tapStaticCandidatePoints(scope, input.targetRaw)
 	if tap != nil && scope.base.Contains(tap.x, tap.y) {
 		points = append(points, tapStaticPoint{x: tap.x, y: tap.y})
@@ -173,23 +154,6 @@ func matchedTapRejectionDiagnostics(obs *observationState, view *tapPublicView, 
 	return append(blockedEntries, entries...), blockers
 }
 
-// A stable list that yielded to the old plan did not block this point.
-// Conversely, a new inferred background or a reversal can invalidate it.
-func (old *tapIntent) blockingRefs(v *tapPublicView, target *protocol.Node, x, y int, coordinate bool) []string {
-	if target.Bounds == nil || !target.Bounds.Contains(x, y) {
-		return nil
-	}
-	w := intentWalk{view: v}
-	l := newTouchLayers(v.capture, v.topology, v)
-	f := w.collect(l, v.info[target].rawIndex, device.Rect{Left: x, Top: y, Right: x + 1, Bottom: y + 1}, coordinate, old)
-	var refs []string
-	f.at(&w, x, y, false, old.atPoint, &refs)
-	if w.err != nil {
-		return nil
-	}
-	return refs
-}
-
 func rejectedScrollBlockingRefs(obs *observationState, view *tapPublicView, target *protocol.Node,
 	plan *scrollPlan) []string {
 	info := view.info[target]
@@ -197,8 +161,23 @@ func rejectedScrollBlockingRefs(obs *observationState, view *tapPublicView, targ
 		return nil
 	}
 	facts := scrollRouteFacts(view, target, plan.directRef, plan.guardRef)
-	_, failure := planScrollRoute(obs.Projection, facts, plan.direction, plan.amount,
-		plan.selector, plan.mode, plan.directRef, plan.guardRef)
+	if facts == nil {
+		return nil
+	}
+	// Diagnostics explain the refused original level, not a new static plan
+	// that may silently upgrade and hide the published blockers.
+	fixed := plan.revalidateScrollRelaxation(facts)
+	failure := scrollMaskFailure(facts.atLevel(plan.relaxLevel))
+	if fixed != nil {
+		_, failure = planScrollRoute(obs.Projection, fixed, plan.direction, plan.amount,
+			plan.selector, plan.mode, plan.directRef, plan.guardRef)
+	} else {
+		for _, mask := range facts.enclosing {
+			if mask.owner != nil {
+				failure.blockingRefs = append(failure.blockingRefs, mask.owner.Ref)
+			}
+		}
+	}
 	refs := failure.blockingRefs
 	for _, node := range failure.blockingScrollNodes {
 		refs = append(refs, node.Ref)
@@ -212,48 +191,45 @@ func (e *Engine) changedPointBlockingRefs(ctx context.Context, original, publish
 	if !inScreen(x, y, published.Screen) {
 		return nil
 	}
-	var expected *protocol.Node
-	if oldView, apiErr := collectTapPublicView(original); apiErr == nil {
-		oldView.stopped = func() bool { return ctx.Err() != nil }
-		topo, ok := ensureTapViewTopology(original, oldView)
-		if !ok {
-			return nil
-		}
-		frame, err := resolvePointFrame(oldView, topo, x, y, operation)
-		if err != nil || frame.blocked || len(frame.hits) > maxPointHitSet {
-			return nil
-		}
-		oldOwners := collectPointOwners(oldView, frame.hits)
-		oldOwners = filterMatchingPointOwners(oldOwners, operation)
-		oldOwners = innermostPointOwners(oldView, oldOwners)
-		if len(oldOwners) == 1 {
-			expected = e.matchRejectedPublicTarget(ctx, original, published, operation.Type,
-				sourceNode(original, oldOwners[0].Ref))
-		}
-	}
-	if expected == nil {
+	// A coordinate content rejection now names only cross-window evidence.
+	// Same-window nodes are not the cause and must not be blamed as blockers.
+	oldCapture := original.Projection.Capture
+	freshCapture := published.Projection.Capture
+	if oldCapture == nil || freshCapture == nil || !oldCapture.WindowListKnown || !freshCapture.WindowListKnown {
 		return nil
 	}
-	topo, ok := ensureTapViewTopology(published, view)
-	if !ok {
-		return nil
+	oldID, oldLayer, oldFound := -1, -int(^uint(0)>>1), false
+	for _, w := range oldCapture.Windows {
+		r := w.Touchable
+		if r.Empty() {
+			r = w.Bounds
+		}
+		if r.Contains(x, y) && (!oldFound || w.Layer > oldLayer) {
+			oldID, oldLayer, oldFound = w.ID, w.Layer, true
+		}
 	}
-	layers := newTouchLayers(view.capture, topo, view)
-	target := view.info[expected].rawIndex
 	var blockers []string
-	for i, owner := range view.nodes {
+	for i, node := range view.nodes {
 		if i%64 == 0 && ctx.Err() != nil {
 			return nil
 		}
-		info := view.info[owner]
-		if !info.hasSource || owner.Role == protocol.RoleRoot || owner.Bounds == nil ||
-			!owner.Bounds.Contains(x, y) || topo.isAncestor(target, info.rawIndex) ||
-			topo.isAncestor(info.rawIndex, target) || layers.above(target, info.rawIndex) {
+		info := view.info[node]
+		if info == nil || !info.hasSource || node.Bounds == nil || !node.Bounds.Contains(x, y) {
 			continue
 		}
-		if isTouchInteractive(owner) || rawTouchBlocker(&view.capture.Nodes[info.rawIndex]) &&
-			layers.above(info.rawIndex, target) {
-			blockers = append(blockers, owner.Ref)
+		raw := &freshCapture.Nodes[info.rawIndex]
+		if !raw.HasWindowID || raw.WindowID == oldID {
+			continue
+		}
+		for _, w := range freshCapture.Windows {
+			r := w.Touchable
+			if r.Empty() {
+				r = w.Bounds
+			}
+			if w.ID == raw.WindowID && r.Contains(x, y) && (!oldFound || w.Layer >= oldLayer) {
+				blockers = append(blockers, node.Ref)
+				break
+			}
 		}
 	}
 	return blockers

@@ -121,3 +121,9 @@ If the user only wanted a number from an owned window, the verified answer usual
 - Return each intended task with `app(handoff)` using its task ID and the latest ready `O`, verifying each move; avoid closing a whole package to clean up one window.
 - If a required handoff is unconfirmed, check where it is, keep the session active while resolving any risk to unsaved work, and explain any blocker. Call `end` once work is complete and required windows are safe. On `end_refused_borrowed`, the session stays active—resolve the remaining task IDs and retry after handback. A suggested `retry_parameter` grants no permission; use `allow_borrowed=true` on `end` only if the user authorized removing **all** remaining borrowed tasks.
 - Report verified facts in the requested format (if only a value or sequence was asked and evidence is complete, return just that; note briefly if any material fact or handback remains unconfirmed).
+
+### Overlap warnings and coordinates
+
+Prefer ref targeting. The engine first avoids overlap, then silently yields fully enclosing same-window layers (L2), then may accept minimal local overlap outside permanent exclusions (L3). L3 and coordinate competition can return warnings. Warning refs belong to the request observation, not the new response observation. No warning does not prove the intended target received touch, and executed does not prove business success: check the post-observation.
+
+Coordinates are a visual fallback with display, foreground/task and window checks; same-window competition can be accepted with ambiguous_point warnings. They cannot reliably detect same-window page changes. Coordinate scroll still revalidates its selected container and trajectory. Text still requires a unique safe focused editor before writing. Never treat warnings as permission to cross protected, disabled or cross-window boundaries.

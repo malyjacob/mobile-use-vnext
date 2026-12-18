@@ -14,11 +14,18 @@ func (s *tapScope) bindTouch(view *tapPublicView, direct bool) bool {
 		return false
 	}
 	s.windowClipped = s.base != f.base
+	if !direct {
+		f.masks = f.provenMasks
+		f.classify()
+		f.denied = f.base.Empty()
+		f.checkCoverage()
+	}
 	s.facts, s.direct, s.base = f, direct, f.base
 	s.soft = f.provenSoft
 	if direct {
 		s.soft = f.soft
 	}
+	s.internalBlocks = append([]tapBlockedRect(nil), s.blocked...)
 	s.blocked = append(s.blocked, s.externalMasks()...)
 	return true
 }
@@ -40,6 +47,7 @@ func (s *tapScope) bindDelegate(view *tapPublicView, parent *tapScope) bool {
 	if parent.direct || parent.windowClipped || len(parent.externalMasks()) != 0 {
 		s.base = s.base.Intersect(parent.base)
 	}
+	s.delegateParent = parent
 	s.blocked = append(s.blocked, parent.externalMasks()...)
 	return !s.base.Empty()
 }
@@ -67,7 +75,7 @@ func (s *tapScope) available(x, y int) bool {
 func revalidateBubblePoint(scope *tapScope, view *tapPublicView, child *protocol.Node,
 	plan *tapPlan) (int, int, string, *tapCarrier, bool) {
 	x, y := plan.x, plan.y
-	if child.Bounds != nil && child.Bounds.Contains(x, y) {
+	if child.Bounds != nil && child.Bounds.Contains(x, y) && scope.acceptPoint(x, y) {
 		if provesGuidancePoint(view, scope.target, scope, x, y) {
 			carrier, _ := pointOwner(scope, x, y)
 			return x, y, plan.strategy, carrier, true
@@ -85,14 +93,28 @@ func (s *tapScope) rounds(yield func(*tapScope) bool) {
 	if s == nil || s.base.Empty() || s.cancelled() {
 		return
 	}
-	if len(s.soft) != 0 && s.soft[0].rect != s.base {
-		exclusive := *s
-		exclusive.blocked = append(slices.Clip(s.blocked), s.soft...)
-		if !yield(&exclusive) || s.cancelled() {
+	if s.fixedLevel {
+		yield(s)
+		return
+	}
+	for _, level := range []int{relaxLevelL1, relaxLevelL2} {
+		round := s
+		if s.facts != nil {
+			round = s.atLevel(level)
+		} else if level == relaxLevelL2 {
+			return
+		}
+		if level == relaxLevelL1 && len(round.soft) > 0 {
+			exclusive := *round
+			exclusive.blocked = append(slices.Clip(round.blocked), round.soft...)
+			if !yield(&exclusive) || s.cancelled() {
+				return
+			}
+		}
+		if !yield(round) || s.cancelled() {
 			return
 		}
 	}
-	yield(s)
 }
 
 func (s *tapScope) background(n *protocol.Node) bool {
@@ -100,7 +122,7 @@ func (s *tapScope) background(n *protocol.Node) bool {
 		return false
 	}
 	info := s.facts.view.info[n]
-	return info != nil && info.hasSource && (s.facts.background[info.rawIndex] || s.yielding[info.rawIndex])
+	return info != nil && info.hasSource && (s.facts.background[info.rawIndex] || s.yielding[info.rawIndex] || s.facts.relaxedPassive(n))
 }
 
 // Recompute depth after exclusion. A deeper background hit could otherwise
@@ -114,7 +136,7 @@ func (s *tapScope) wholeHits(view *tapPublicView, x, y int) []*protocol.Node {
 		}
 		info := view.info[n]
 		if n.Context || n.Role == protocol.RoleRoot || n.Bounds == nil ||
-			info.depth < depth || !n.Bounds.Contains(x, y) || s.background(n) {
+			info.depth < depth || !n.Bounds.Contains(x, y) || s.backgroundAt(n, x, y) {
 			continue
 		}
 		if info.depth > depth {

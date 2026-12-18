@@ -89,8 +89,16 @@ func TestStaticScrollIssue52RefusesMultipleOrOccludedLists(t *testing.T) {
 					t.Fatal(err)
 				}
 				list := pager.Children[0]
-				if !tryPlanScrollBase(obs, view, list, protocol.ScrollDirectionDown, protocol.ScrollAmountPage) {
-					t.Fatal("fixture must allow the underlying list trajectory without the overlay filter")
+				if tryPlanScrollBase(obs, view, list, protocol.ScrollDirectionDown, protocol.ScrollAmountPage) {
+					t.Fatal("unproven-window scrim must block the actual list")
+				}
+				control := overlapClone(*obs.Projection.Capture)
+				control.Nodes[1].Clickable = false
+				clean := intentObservation(t, control)
+				cleanView, _ := collectTapPublicView(clean)
+				cleanList := publicNodeByRawIndex(clean.Projection, obs.Projection.Source[list.Ref])
+				if !tryPlanScrollBase(clean, cleanView, cleanList, protocol.ScrollDirectionDown, protocol.ScrollAmountPage) {
+					t.Fatal("without the scrim the list must support the trajectory")
 				}
 				ctx := newScrollOverlayContext(obs, view)
 				if ctx.multiWindow != (tc.name == "cross_window_scrim") ||
@@ -275,8 +283,18 @@ func TestStaticScrollWrapperFallback(t *testing.T) {
 				t.Fatal(viewErr)
 			}
 			list := issue42ScrollNode(t, h, tc.inner)
-			if !tryPlanScrollBase(obs, view, list, operation.Direction, operation.Amount) {
-				t.Fatal("fixture must have an independently executable inner scope")
+			if got := tryPlanScrollBase(obs, view, list, operation.Direction, operation.Amount); got == tc.scrim {
+				t.Fatalf("inner executable=%v, masked=%v", got, tc.scrim)
+			}
+			if tc.scrim {
+				control := overlapClone(*obs.Projection.Capture)
+				control.Nodes[1].Clickable = false
+				clean := intentObservation(t, control)
+				cleanView, _ := collectTapPublicView(clean)
+				cleanList := publicNodeByRawIndex(clean.Projection, obs.Projection.Source[list.Ref])
+				if !tryPlanScrollBase(clean, cleanView, cleanList, operation.Direction, operation.Amount) {
+					t.Fatal("removing only the scrim must restore inner trajectory")
+				}
 			}
 			if tc.blocked {
 				scrollOverlayReject(t, h, start.Observation.ID, operation.Container, operation.Direction, operation.Amount,

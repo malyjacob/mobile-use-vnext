@@ -56,7 +56,10 @@ type tapPlanOptions struct {
 // tapPlan is the immutable request-local result of static planning. It never
 // enters the public tree, the session or the recovery ledger.
 type tapPlan struct {
-	intent                    *tapIntent
+	relaxLevel                int
+	enclosingSigs             overlapSignatures
+	partialSigs               overlapSignatures
+	warnings                  []protocol.WarningView
 	directRef                 bool
 	x, y                      int
 	strategy                  string
@@ -122,6 +125,9 @@ type tapInput struct {
 }
 
 type tapBlockedRect struct {
+	full       device.Rect
+	source     touchOrderSource
+	hard       bool
 	rect       device.Rect
 	owner      *protocol.Node
 	ownerDepth int
@@ -136,18 +142,23 @@ type tapCarrier struct {
 }
 
 type tapScope struct {
-	yielding      map[int]bool
-	accept        func(x, y int) bool
-	facts         *refEvidence
-	direct        bool
-	windowClipped bool
-	soft          []tapBlockedRect
-	target        *protocol.Node
-	base          device.Rect
-	blocked       []tapBlockedRect
-	carriers      []*tapCarrier
-	carrierByRef  map[string]*tapCarrier
-	carrierByNode map[*protocol.Node]*tapCarrier
+	internalBlocks []tapBlockedRect
+	delegateParent *tapScope
+	relaxLevel     int
+	fixedLevel     bool
+	action         protocol.Action
+	yielding       map[int]bool
+	accept         func(x, y int) bool
+	facts          *refEvidence
+	direct         bool
+	windowClipped  bool
+	soft           []tapBlockedRect
+	target         *protocol.Node
+	base           device.Rect
+	blocked        []tapBlockedRect
+	carriers       []*tapCarrier
+	carrierByRef   map[string]*tapCarrier
+	carrierByNode  map[*protocol.Node]*tapCarrier
 }
 
 type tapCandidate struct {
@@ -966,7 +977,7 @@ func chooseTapCandidate(scope *tapScope, region device.Rect, fixed []tapCandidat
 		if scope.interrupted(i) {
 			return tapCandidate{}, false
 		}
-		if single(candidate.x, candidate.y) {
+		if single(candidate.x, candidate.y) && scope.acceptPoint(candidate.x, candidate.y) {
 			return candidate, true
 		}
 	}
@@ -981,7 +992,7 @@ func chooseTapCandidate(scope *tapScope, region device.Rect, fixed []tapCandidat
 		}
 		seen[point] = true
 		candidate := tapCandidate{x: point.x, y: point.y, strategy: tapModeResidualPatch}
-		if single(point.x, point.y) {
+		if single(point.x, point.y) && scope.acceptPoint(point.x, point.y) {
 			return candidate, true
 		}
 		residual = append(residual, candidate)
@@ -991,7 +1002,7 @@ func chooseTapCandidate(scope *tapScope, region device.Rect, fixed []tapCandidat
 			if scope.interrupted(i) {
 				return tapCandidate{}, false
 			}
-			if passive(candidate.x, candidate.y) {
+			if passive(candidate.x, candidate.y) && scope.acceptPoint(candidate.x, candidate.y) {
 				candidate.carrier = nil
 				return candidate, true
 			}
@@ -1004,6 +1015,7 @@ func chooseDirectTapCandidate(scope *tapScope, view *tapPublicView,
 	raw *device.RawNode) (tapCandidate, bool) {
 	for round := range scope.rounds {
 		if c, ok := directTapRound(round, view, raw); ok && !round.cancelled() {
+			*scope = *round
 			return c, true
 		}
 	}
@@ -1055,6 +1067,7 @@ func chooseTapPlan(scope *tapScope, input *tapInput, target *protocol.Node,
 			plan.carrierRef = candidate.carrier.node.Ref
 			plan.carrierRaw = candidate.carrier.raw
 		}
+		scope.stampTapPlan(plan)
 		plan.took = time.Since(started)
 		return plan, nil
 	}
@@ -1079,7 +1092,7 @@ func tryPlanTapDirectBase(obs *observationState, view *tapPublicView,
 	if apiErr != nil {
 		return false
 	}
-	if !scope.bindTouch(view, action == protocol.ActionTap) {
+	if !scope.bindTouch(view, true) {
 		return false
 	}
 	_, ok = planBoundTap(scope, input, screenRectFromDisplay(obs.Screen), action, true, time.Now(), tapPlanOptions{})
@@ -1116,7 +1129,7 @@ func (scope *tapScope) externalOwners(view *tapPublicView, x, y int) []*protocol
 		if rect.Width() <= 0 || rect.Height() <= 0 || !rect.Contains(x, y) {
 			continue
 		}
-		if scope.background(node) || isPublicAncestor(view, ancestor, node) || isPublicAncestor(view, node, ancestor) {
+		if scope.backgroundAt(node, x, y) || isPublicAncestor(view, ancestor, node) || isPublicAncestor(view, node, ancestor) {
 			continue
 		}
 		owners = append(owners, node)
@@ -1165,7 +1178,7 @@ func provesGuidancePointPassive(view *tapPublicView, ancestor *protocol.Node,
 		}
 		carrier, info := scope.carrierByNode[hit], view.info[hit]
 		if carrier == nil || carrier.raw == nil || info == nil || !info.hasSource {
-			if scope.direct && scope.facts.passive(hit) {
+			if scope.direct && scope.facts.passiveAt(hit, &tapStaticPoint{x: x, y: y}) {
 				continue
 			}
 			return false
@@ -1311,6 +1324,7 @@ func chooseBubbleTapPoint(scope *tapScope, view *tapPublicView,
 	ancestor, child *protocol.Node) (int, int, string, *tapCarrier, bool) {
 	for round := range scope.rounds {
 		if x, y, strategy, carrier, ok := bubbleTapRound(round, view, ancestor, child); ok && !round.cancelled() {
+			*scope = *round
 			return x, y, strategy, carrier, true
 		}
 	}
@@ -1368,6 +1382,7 @@ func chooseColocatedTapPoint(scope *tapScope, view *tapPublicView,
 	carrier *tapCarrier, inChild bool, ok bool) {
 	for round := range scope.rounds {
 		if x, y, strategy, carrier, inChild, ok := colocatedTapRound(round, view, child, candidate, screen); ok && !round.cancelled() {
+			*scope = *round
 			return x, y, strategy, carrier, inChild, true
 		}
 	}
@@ -2455,7 +2470,7 @@ func planDirectTapRef(obs *observationState, view *tapPublicView,
 		}
 		return nil, nil, nil, apiErr
 	}
-	direct := action == protocol.ActionTap && !options.allowInitiallyDisabled && operation != nil && operation.Type == "tap" && operation.Target != nil && operation.Target.UseRef && operation.Target.Ref == target.Ref
+	direct := true
 	if !scope.bindTouch(view, direct) {
 		return nil, nil, nil, tapHierarchyError()
 	}
@@ -2562,6 +2577,7 @@ func planBubbleOrColocated(obs *observationState, view *tapPublicView,
 							plan.carrierRef = carrier.node.Ref
 							plan.carrierRaw = carrier.raw
 						}
+						scope.stampTapPlan(plan)
 						return plan, nil
 					}
 					status = bubbleStepANoSafePoint
@@ -2709,6 +2725,7 @@ func planBubbleOrColocated(obs *observationState, view *tapPublicView,
 			plan.carrierRef = carrier.node.Ref
 			plan.carrierRaw = carrier.raw
 		}
+		scope.stampTapPlan(plan)
 		return plan, nil
 	}
 
@@ -2943,13 +2960,14 @@ func resolveEditableTextTarget(obs *observationState, view *tapPublicView, targe
 			return nil
 		}
 		scope, apiErr := collectTapScope(input)
-		if apiErr != nil || !scope.bindTouch(view, false) {
+		if apiErr != nil || !scope.bindTouch(view, true) {
 			return nil
 		}
-		if plan, apiErr := chooseTapPlan(scope, input, node, protocol.ActionText, started); apiErr == nil {
+		plan, ok := planBoundTap(scope, input, screen, protocol.ActionText, true, started, tapPlanOptions{})
+		if ok {
 			return plan
 		}
-		return planCoextensiveTapChild(scope, input, screen, protocol.ActionText, false, started, tapPlanOptions{})
+		return nil
 	}
 
 	smallTarget := rectAreaLessThanPercent(targetRect, screen, 50)

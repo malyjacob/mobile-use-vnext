@@ -358,11 +358,11 @@ func TestActDuplicateAfterDeliveryDoesNotPromiseTheObservation(t *testing.T) {
 // names the observation the request itself used.
 func TestActDuplicateKeepsStaticRetry(t *testing.T) {
 	h := newHarness(t)
-	h.device.scriptCaptures(overlayCaptureStep())
+	h.device.scriptCaptures(coordinateOverlapStep(true, false, true))
 	start := h.startSession()
 	request := &protocol.ActRequest{
 		Reference: start.Observation.ID,
-		Operation: protocol.Operation{Type: "tap", Target: &protocol.Target{X: 500, Y: 150}},
+		Operation: protocol.Operation{Type: "tap", Target: &protocol.Target{X: 300, Y: 200}},
 	}
 	first, apiErr := h.engine.Act(context.Background(), "agent", "Pstatic", request)
 	if apiErr != nil {

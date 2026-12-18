@@ -229,7 +229,11 @@ func TestActSiblingOrderFixed(t *testing.T) {
 			flipped := pointLayerFrame(kind)
 			flipped.Nodes[1].HasDrawingOrder = false
 			flipped.Nodes[0].Children = []int{2, 1}
-			pointFallbackRequirePointChanged(t, pointLayerProof(t, kind, c, flipped))
+			if kind == "swipe" {
+				pointFallbackRequirePointChanged(t, pointLayerProof(t, kind, c, flipped))
+			} else {
+				pointFallbackRequireAllowed(t, pointLayerProof(t, kind, c, flipped))
+			}
 		})
 	}
 }
@@ -252,8 +256,12 @@ func TestActSiblingOrderCycle(t *testing.T) {
 		op := pointLayerOp(kind)
 		run := pointFallbackPrepare(t, c, c, 1089, 2402, op)
 		check, err := resolveObservedPoint(run.obs, op)
-		if kind == "tap" && (err == nil || err.Code != protocol.CodeAmbiguousPoint) || kind == "swipe" && (err != nil || len(check.indices) != 3 || check.foreground.filtered) {
+		if kind == "tap" && (err != nil || len(check.warnings) != 1 || check.warnings[0].Code != "ambiguous_point") || kind == "swipe" && (err != nil || len(check.indices) != 3 || check.foreground.filtered) {
 			t.Fatalf("%s cycle: %+v %v", kind, check, err)
 		}
+	}
+	center, err := gestureCenterOwner(&c, c.Nodes[1].WindowID, l, []int{1, 2, 3}, nil, 1089, 2402, func() bool { return false })
+	if err != nil || !center.ambiguous || len(center.competitors) != 3 {
+		t.Fatalf("gesture cycle: %+v %v", center, err)
 	}
 }

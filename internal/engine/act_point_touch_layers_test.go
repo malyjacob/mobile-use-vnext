@@ -55,7 +55,7 @@ func TestActPointLayersScrollBlocker(t *testing.T) {
 	c.Nodes[2].Clickable, c.Nodes[2].LongClickable, c.Nodes[2].Scrollable = false, false, true
 	op := pointLayerOp("tap")
 	run := pointFallbackPrepare(t, c, c, 1089, 2402, op)
-	if _, err := resolveObservedPoint(run.obs, op); err == nil || err.Code != protocol.CodeAmbiguousPoint {
+	if p, err := resolveObservedPoint(run.obs, op); err != nil || len(p.warnings) != 1 {
 		t.Fatalf("expected front scroll branch to block tap, got %+v", err)
 	}
 }
@@ -78,7 +78,7 @@ func TestActPointLayersWindowAndThirdBranch(t *testing.T) {
 		t.Fatalf("cross window: %+v %v", check, err)
 	}
 	c.Windows = append(c.Windows, device.WindowFact{ID: 9, Layer: 2, Bounds: c.Display.Bounds()})
-	if _, err := resolve(c); err == nil || err.Code != protocol.CodeAmbiguousPoint {
+	if _, err := resolve(c); err != nil {
 		t.Fatalf("unreadable higher window: %v", err)
 	}
 
@@ -88,11 +88,11 @@ func TestActPointLayersWindowAndThirdBranch(t *testing.T) {
 	n.HasWindowID = false
 	c.Nodes[0].Children = append(c.Nodes[0].Children, 3)
 	c.Nodes = append(c.Nodes, n)
-	if _, err := resolve(c); err == nil || err.Code != protocol.CodeAmbiguousPoint {
+	if _, err := resolve(c); err != nil {
 		t.Fatalf("partial order: %v", err)
 	}
 	c.Nodes[2].Clickable, c.Nodes[3].Clickable = false, false
-	if _, err := resolve(c); err == nil || err.Code != protocol.CodeAmbiguousPoint {
+	if _, err := resolve(c); err != nil {
 		t.Fatalf("known interceptor in partial order: %v", err)
 	}
 	c.Nodes[2].DrawingOrder = 0
@@ -163,7 +163,7 @@ func pointLayerProof(t *testing.T, kind string, old, fresh device.Capture) *prot
 	op := pointLayerOp(kind)
 	run := pointFallbackPrepare(t, old, fresh, 1089, 2402, op)
 	check, err := resolveObservedPoint(run.obs, op)
-	if err != nil || check.state == pointNone {
+	if err != nil || kind == "swipe" && check.state == pointNone {
 		t.Fatalf("admission: %+v %v", check, err)
 	}
 	p := &testProjector{builder: observation.NewBuilder()}
@@ -193,7 +193,11 @@ func TestActPointLayersRevalidation(t *testing.T) {
 				t.Run(name, func(t *testing.T) {
 					fresh := pointLayerFrame(kind)
 					mutate(&fresh)
-					pointFallbackRequirePointChanged(t, pointLayerProof(t, kind, base, fresh))
+					if kind == "swipe" {
+						pointFallbackRequirePointChanged(t, pointLayerProof(t, kind, base, fresh))
+					} else {
+						pointFallbackRequireAllowed(t, pointLayerProof(t, kind, base, fresh))
+					}
 				})
 			}
 		})
@@ -228,10 +232,14 @@ func TestActPointLayersDepthAndCap(t *testing.T) {
 		pointLayerChild(&grown, 2, "more")
 	}
 	for _, kind := range []string{"tap", "swipe"} {
-		pointFallbackRequirePointChanged(t, pointLayerProof(t, kind, c, grown))
+		if kind == "swipe" {
+			pointFallbackRequirePointChanged(t, pointLayerProof(t, kind, c, grown))
+		} else {
+			pointFallbackRequireAllowed(t, pointLayerProof(t, kind, c, grown))
+		}
 		run = pointFallbackPrepare(t, grown, grown, 1089, 2402, pointLayerOp(kind))
 		check, err = resolveObservedPoint(run.obs, run.operation)
-		if kind == "tap" && (err == nil || err.Code != protocol.CodeAmbiguousPoint) ||
+		if kind == "tap" && err != nil ||
 			kind == "swipe" && (err != nil || check.state != pointNone || check.empty) {
 			t.Fatalf("%s overflow = %+v %v", kind, check, err)
 		}
@@ -253,7 +261,7 @@ func TestActPointLayersDepthAndCap(t *testing.T) {
 		wide.Nodes[i].HasWindowID = false
 	}
 	run = pointFallbackPrepare(t, wide, wide, 1089, 2402, op)
-	if _, err = resolveObservedPoint(run.obs, op); err == nil || err.Code != protocol.CodeAmbiguousPoint {
+	if _, err = resolveObservedPoint(run.obs, op); err != nil {
 		t.Fatalf("post-filter overflow = %v", err)
 	}
 }
@@ -314,10 +322,9 @@ func TestActPointLayersFocusTransfer(t *testing.T) {
 	step := pointLayerStep("text", -1, nil)
 	h.device.scriptCaptures(step)
 	start := h.startSession()
-	// The point binder already has a focused editor. A later frame must
-	// never repair the mismatch with the authorized one.
+	// Conflicting focused editors must fail before writing, regardless of a later clean frame.
 	before := h.device.captureCount()
-	h.device.scriptCaptures(step, pointLayerStep("text", 1, nil), pointLayerStep("text", 2, nil))
+	h.device.scriptCaptures(step, pointLayerStep("text", 1, func(c *device.Capture) { c.Nodes[2].Focused = true }), pointLayerStep("text", 2, nil))
 	result := h.actCoordinate(t, start.Observation.ID, protocol.Operation{Type: "text", Text: "hello", Target: &protocol.Target{X: 500, Y: 400}})
 	if result.Outcome != OutcomeUncertain || result.Error == nil || result.Error.Code != protocol.CodeTextTargetUnknown ||
 		len(h.device.taps) != 1 || len(h.device.texts) != 0 {
@@ -330,30 +337,24 @@ func TestActPointLayersFocusTransfer(t *testing.T) {
 
 func TestActPointLayersClaimAndDiagnostics(t *testing.T) {
 	h := newHarness(t)
-	step := pointLayerStep("tap", -1, nil)
 	h.device.scriptCaptures(pointLayerStep("tap", -1, func(c *device.Capture) { c.Nodes[2].HasWindowID = false }))
 	start := h.startSession()
-	op := protocol.Operation{Type: "tap", Target: &protocol.Target{X: 500, Y: 400}}
-	result := h.actCoordinate(t, start.Observation.ID, op)
+	result := h.actCoordinate(t, start.Observation.ID, protocol.Operation{Type: "tap", Target: &protocol.Target{X: 500, Y: 400}})
+	proposalRequireExecuted(t, result)
+	if len(result.Warnings) != 1 || result.Warnings[0].Code != "ambiguous_point" {
+		t.Fatalf("missing planning warning: %+v", result)
+	}
+	// Known same-layer cross-window competition remains a pre-claim rejection.
+	h = newHarness(t)
+	h.device.scriptCaptures(pointLayerStep("tap", -1, func(c *device.Capture) {
+		c.WindowListKnown = true
+		c.Windows = []device.WindowFact{{ID: 7, Layer: 1, Bounds: c.Display.Bounds()}, {ID: 8, Layer: 1, Bounds: c.Display.Bounds()}}
+	}))
+	start = h.startSession()
+	result = h.actCoordinate(t, start.Observation.ID, protocol.Operation{Type: "tap", Target: &protocol.Target{X: 500, Y: 400}})
 	requireNotExecuted(t, result, protocol.CodeAmbiguousPoint)
 	if observationStatus(h, start.Observation.ID) != ObservationReady {
-		t.Fatal("static ambiguity consumed O")
+		t.Fatal("cross-window rejection consumed O")
 	}
 	proposalRequireNoDispatch(t, h)
-
-	h = newHarness(t)
-	h.device.scriptCaptures(step)
-	start = h.startSession()
-	h.device.scriptCaptures(pointLayerStep("tap", -1, func(c *device.Capture) {
-		c.Nodes[1].DrawingOrder = 3
-		c.Nodes[1].Clickable, c.Nodes[1].LongClickable, c.Nodes[1].Scrollable = false, false, true
-	}))
-	result = h.actCoordinate(t, start.Observation.ID, op)
-	requireNotExecuted(t, result, protocol.CodeTargetChanged)
-	if observationStatus(h, start.Observation.ID) == ObservationReady || result.Error.Details["reason"] != targetChangedReasonPointChanged {
-		t.Fatalf("revalidation: %+v", result.Error)
-	}
-	proposalRequireNoDispatch(t, h)
-	cover := mustFindNodeByTextOrResource(t, currentTree(t, h.engine).Root, "row")
-	requireDetailStringSlice(t, result.Error.Details, "blocking_refs", cover.Ref)
 }

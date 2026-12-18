@@ -80,7 +80,7 @@ func TestMobileUseSkillSync(t *testing.T) {
 	if _, err := protocol.DecodeAct([]byte(examples[0][1])); err != nil {
 		t.Fatal("invalid act example")
 	}
-	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(content))); got != "f400180d6ebc2bc375ec8534c83fe3d634891902fc6ec4e1101c59b6be36dc4b" {
+	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(content))); got != "1f70eb4f6291279a9cbb4a45db6b18dc424e61572f86b729a22fb383274bdf6b" {
 		t.Errorf("skill digest %s", got)
 	}
 

@@ -418,6 +418,24 @@ func (ctx *scrollOverlayContext) masksBlockScrollAxes(cand *protocol.Node, candR
 
 	proofAllowed := false
 	facts := scrollRouteFacts(ctx.view, cand, false, false)
+	// Compare the scroll-container proof before and after the separately
+	// collected overlay masks. Counting those controls twice would turn an
+	// overlay-caused failure into an already-unprovable candidate and retain it.
+	if facts != nil {
+		masks := make([]tapBlockedRect, 0, len(facts.masks))
+		for i, m := range facts.masks {
+			if i%64 == 0 && ctx.view.planningCancelled() {
+				return true
+			}
+			if m.owner == nil || isScrollContainer(m.owner) {
+				masks = append(masks, m)
+			}
+		}
+		facts.masks = masks
+		facts.denied = facts.base.Empty()
+		facts.checkCoverage()
+	}
+
 	for axis, coord := range coords {
 		space, valid := scrollSpansWithFacts(ctx.projection, index, clipped, direction, coord, facts)
 		if !valid || !scrollOverlaySpansAllowTravel(space.spans, amount) {

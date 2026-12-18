@@ -225,8 +225,7 @@ func pointDisambiguationOperation(kind string) protocol.Operation {
 
 // TestActCoordinatePointDisambiguatesNestedOwners is the forward F1 case: the
 // coordinate hits both the labelled outer card and the inner button, static
-// admission passes with mode point_disambiguated (silently, without
-// auto_recovery), and the fresh frame proves the same nested owner set.
+// admission is silent and uses the window-level fresh proof.
 func TestActCoordinatePointDisambiguatesNestedOwners(t *testing.T) {
 	cases := []struct {
 		name      string
@@ -267,7 +266,7 @@ func TestActCoordinatePointDisambiguatesNestedOwners(t *testing.T) {
 			logger.Close()
 			recorded := buffer.String()
 			for _, want := range []string{
-				"act.point", "proven=true", `mode="point_disambiguated"`,
+				"act.point", "proven=true",
 			} {
 				if !strings.Contains(recorded, want) {
 					t.Fatalf("event log lacks %q:\n%s", want, recorded)
@@ -324,7 +323,7 @@ func TestActCoordinatePointTextReducesOnlyMatchingOwners(t *testing.T) {
 		t.Fatalf("taps = %v, want the focus tap at the requested point", h.device.taps)
 	}
 	logger.Close()
-	if recorded := buffer.String(); !strings.Contains(recorded, `mode="point_disambiguated"`) {
+	if recorded := buffer.String(); !strings.Contains(recorded, "act.point") {
 		t.Fatalf("event log lacks the disambiguated text mode:\n%s", recorded)
 	}
 }
@@ -364,41 +363,29 @@ func TestActCoordinatePointDisambiguatesNestedInputs(t *testing.T) {
 	logger.Close()
 	recorded := buffer.String()
 	if !strings.Contains(recorded, "act.point") ||
-		!strings.Contains(recorded, `mode="point_disambiguated"`) {
+		!strings.Contains(recorded, "act.point") {
 		t.Fatalf("event log lacks the disambiguated text admission:\n%s", recorded)
 	}
 }
 
-// TestActCoordinatePointKeepsSiblingOwnersAmbiguous is the reverse control of
-// F1: two unrelated buttons that are neither ancestor nor descendant of each
-// other still reject before claim with the documented competing-target error
-// and both competing candidates.
-func TestActCoordinatePointKeepsSiblingOwnersAmbiguous(t *testing.T) {
+// Independent sibling owners dispatch with refs from the original observation.
+func TestActCoordinatePointWarnsOnSiblingOwners(t *testing.T) {
 	h := newHarness(t)
 	h.device.scriptCaptures(pointDisambiguationSiblingStep())
 	start := h.startSession()
-	captures := h.device.captureCount()
-
+	original := currentTree(t, h.engine).Root
 	result := h.actCoordinate(t, start.Observation.ID, pointDisambiguationOperation("tap"))
-	requireNotExecuted(t, result, ambiguousPointCode)
-	details := result.Error.Details
-	if details["reason"] != staticReasonCompetingTargets ||
-		details["scope"] != tapStaticScopePoint {
-		t.Fatalf("ambiguous_point details = %#v, want competing_targets/point", details)
+	proposalRequireExecuted(t, result)
+	requirePointPlanningWarning(t, result, original)
+	if len(result.Warnings[0].Refs) != 2 || len(h.device.taps) != 1 || observationStatus(h, start.Observation.ID) != ObservationRetired {
+		t.Fatalf("competition/claim: %+v", result)
 	}
-	candidates, ok := details["candidates"].([]map[string]any)
-	if !ok || len(candidates) != 2 {
-		t.Fatalf("ambiguous_point candidates = %#v, want 2 competing owners", details["candidates"])
+	replay := h.actP(t, result.OperationID, start.Observation.ID, pointDisambiguationOperation("tap"))
+	proposalRequireExecuted(t, replay)
+	if len(h.device.taps) != 1 || len(replay.Warnings) != 1 || strings.Join(replay.Warnings[0].Refs, ",") != strings.Join(result.Warnings[0].Refs, ",") {
+		t.Fatalf("duplicate P changed dispatch/warnings: %+v", replay)
 	}
-	if len(h.device.taps) != 0 {
-		t.Fatalf("input was dispatched: %v", h.device.taps)
-	}
-	if got := h.device.captureCount(); got != captures {
-		t.Fatalf("static rejection performed %d new capture(s)", got-captures)
-	}
-	if status := observationStatus(h, start.Observation.ID); status != ObservationReady {
-		t.Fatalf("observation status = %q after static rejection, want ready", status)
-	}
+
 }
 
 // TestActCoordinatePointAmbiguousListsInnermostOnly keeps F1 honest: with the
@@ -409,59 +396,27 @@ func TestActCoordinatePointAmbiguousListsInnermostOnly(t *testing.T) {
 	h := newHarness(t)
 	h.device.scriptCaptures(pointDisambiguationAmbiguousStep())
 	start := h.startSession()
-	captures := h.device.captureCount()
-
-	result := h.actCoordinate(t, start.Observation.ID, pointDisambiguationOperation("tap"))
-	requireNotExecuted(t, result, ambiguousPointCode)
-	details := result.Error.Details
-	if details["reason"] != staticReasonCompetingTargets ||
-		details["scope"] != tapStaticScopePoint {
-		t.Fatalf("ambiguous_point details = %#v, want competing_targets/point", details)
-	}
-	candidates, ok := details["candidates"].([]map[string]any)
-	if !ok || len(candidates) != 2 {
-		t.Fatalf("ambiguous_point candidates = %#v, want the 2 innermost owners",
-			details["candidates"])
-	}
 	root := currentTree(t, h.engine).Root
 	inner := mustFindNodeByTextOrResource(t, root, "Open")
 	third := mustFindNodeByTextOrResource(t, root, "third")
-	if inner == nil || third == nil {
-		t.Fatalf("published frame lacks the competing owners: inner=%v third=%v",
-			inner, third)
-	}
-	listed := make(map[string]bool, len(candidates))
-	for _, candidate := range candidates {
-		ref, _ := candidate["ref"].(string)
+	ancestor := pointDisambiguationParentNode(root, inner)
+	result := h.actCoordinate(t, start.Observation.ID, pointDisambiguationOperation("tap"))
+	proposalRequireExecuted(t, result)
+	requirePointPlanningWarning(t, result, root)
+	listed := map[string]bool{}
+	for _, ref := range result.Warnings[0].Refs {
 		listed[ref] = true
 	}
-	if len(listed) != 2 || !listed[inner.Ref] || !listed[third.Ref] {
-		t.Fatalf("candidate refs = %v, want only %s and %s", listed, inner.Ref, third.Ref)
+	if len(listed) != 2 || !listed[inner.Ref] || !listed[third.Ref] || ancestor == nil || listed[ancestor.Ref] {
+		t.Fatalf("innermost refs: %v", listed)
 	}
-	ancestor := pointDisambiguationParentNode(root, inner)
-	if ancestor == nil {
-		t.Fatal("nested inner owner has no published parent")
-	}
-	if listed[ancestor.Ref] {
-		t.Fatalf("reduced ancestor %s listed as a candidate: %v", ancestor.Ref, listed)
-	}
-	if len(h.device.taps) != 0 {
-		t.Fatalf("input was dispatched: %v", h.device.taps)
-	}
-	if got := h.device.captureCount(); got != captures {
-		t.Fatalf("static rejection performed %d new capture(s)", got-captures)
-	}
-	if status := observationStatus(h, start.Observation.ID); status != ObservationReady {
-		t.Fatalf("observation status = %q after static rejection, want ready", status)
+	if len(h.device.taps) != 1 || observationStatus(h, start.Observation.ID) != ObservationRetired {
+		t.Fatal("claim/dispatch failed")
 	}
 }
 
-// TestActCoordinatePointChangedReportsNestedBlockingRefs proves the diagnostics
-// alignment: the old frame's owners are nested, so only the reduced innermost
-// owner can be matched on the fresh frame and name the external cover as the
-// blocking ref. Without the reduction the expected owner is unknown and the
-// point_changed rejection carries no blocking_refs.
-func TestActCoordinatePointChangedReportsNestedBlockingRefs(t *testing.T) {
+// A fresh same-window cover must not become an original-observation warning.
+func TestActCoordinatePointFreshCoverDoesNotLeakWarningRefs(t *testing.T) {
 	h := newHarness(t)
 	h.device.scriptCaptures(pointDisambiguationNestedStep(nil))
 	start := h.startSession()
@@ -469,21 +424,13 @@ func TestActCoordinatePointChangedReportsNestedBlockingRefs(t *testing.T) {
 	h.device.scriptCaptures(changed, changed)
 
 	result := h.actCoordinate(t, start.Observation.ID, pointDisambiguationOperation("tap"))
-	requireNotExecuted(t, result, protocol.CodeTargetChanged)
-	if reason := result.Error.Details["reason"]; reason != targetChangedReasonPointChanged {
-		t.Fatalf("point_changed reason = %#v", result.Error.Details)
+	proposalRequireExecuted(t, result)
+	if len(result.Warnings) != 0 {
+		t.Fatalf("new cover must not leak preview refs: %+v", result.Warnings)
 	}
-	if result.Observation == nil {
-		t.Fatalf("point_changed rejection delivered no observation: %+v", result.Error)
+	if len(h.device.taps) != 1 || observationStatus(h, start.Observation.ID) != ObservationRetired {
+		t.Fatal("claim/dispatch failed")
 	}
-	if len(h.device.taps) != 0 {
-		t.Fatalf("input was dispatched: %v", h.device.taps)
-	}
-	cover := mustFindNodeByTextOrResource(t, currentTree(t, h.engine).Root, "cover")
-	if cover == nil {
-		t.Fatal("published frame lacks the cover node")
-	}
-	requireDetailStringSlice(t, result.Error.Details, "blocking_refs", cover.Ref)
 }
 
 // TestInnermostPointOwnersKeepsStrictInnermostOwners states the helper contract

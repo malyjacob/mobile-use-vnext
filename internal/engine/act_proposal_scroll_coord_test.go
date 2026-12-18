@@ -448,8 +448,8 @@ func TestProposalScrollCoordCompetingContainersDisambiguateAndReject(
 			{Parent: -1, Bounds: screenRect(), Class: "android.widget.FrameLayout"},
 			{Parent: 0, Bounds: screenRect(), Class: "android.widget.ScrollView", Scrollable: true},
 			// Both crossing containers carry no axis evidence, so "down" stays
-			// genuinely ambiguous; an explicit horizontal axis would instead
-			// disambiguate before this rejection path is reached.
+			// competing; the smaller executable scope wins deterministically
+			// and reports the other innermost container in its warning.
 			{Parent: 1, Bounds: containerABounds,
 				Class: "androidx.recyclerview.widget.RecyclerView", Scrollable: true},
 			{Parent: 1, Bounds: containerBBounds,
@@ -468,30 +468,22 @@ func TestProposalScrollCoordCompetingContainersDisambiguateAndReject(
 			testingCase.Fatal("competing scroll fixture nodes were not published")
 		}
 
+		harnessUnderTest.device.scriptCaptures(pageStep, pageStep)
 		result := harnessUnderTest.actP(testingCase, "", start.Observation.ID,
 			protocol.Operation{
 				Type:      "scroll",
 				Container: &protocol.Target{X: coordX, Y: coordY},
 				Direction: protocol.ScrollDirectionDown,
 			})
-		details := proposalRequireStaticReason(testingCase, result,
-			protocol.CodeAmbiguousPoint, "competing_scroll_containers")
-		proposalRequirePointScope(testingCase, details)
-		candidates := proposalCandidates(testingCase, details)
-		proposalRequireCandidateRefs(testingCase, candidates,
-			containerANode.Ref, containerBNode.Ref, outerNode.Ref)
-		proposalRequireCandidateRelation(testingCase, candidates,
-			containerANode.Ref, "competing")
-		proposalRequireCandidateRelation(testingCase, candidates,
-			containerBNode.Ref, "competing")
-		proposalRequireCandidateRelation(testingCase, candidates,
-			outerNode.Ref, "ancestor")
-		proposalRequireCandidateExecutable(testingCase, candidates,
-			containerANode.Ref)
-		proposalRequireCandidateExecutable(testingCase, candidates,
-			containerBNode.Ref)
-		proposalRequireCandidateExecutable(testingCase, candidates,
-			outerNode.Ref)
-		proposalRequireNoDispatch(testingCase, harnessUnderTest)
+		proposalRequireExecuted(testingCase, result)
+		// B is smaller than A and has an uncovered segment below A's bottom.
+		proposalRequireSwipe(testingCase, harnessUnderTest, swipeCall{displayID: 12, x1: 540, y1: 1996, x2: 540, y2: 1804, durationMS: 400})
+		if len(result.Warnings) != 1 || result.Warnings[0].Code != "ambiguous_point" || len(result.Warnings[0].Refs) != 1 || result.Warnings[0].Refs[0] != containerANode.Ref {
+			testingCase.Fatalf("warning must name only competing A: %+v", result.Warnings)
+		}
+		if observationStatus(harnessUnderTest, start.Observation.ID) == ObservationReady {
+			testingCase.Fatal("executed coordinate selection did not claim observation")
+		}
+
 	})
 }

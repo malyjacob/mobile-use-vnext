@@ -1,0 +1,100 @@
+package mcp
+
+import (
+	"bytes"
+	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
+	"strings"
+	"testing"
+)
+
+func TestWarningsTestDecoderStrict(t *testing.T) {
+	for _, body := range []string{
+		"warning code=ambiguous_point extra=x",
+		"warning code=ambiguous_point code=overlapped_point",
+		"warning refs=n1 code=ambiguous_point",
+		"warning code=ambiguous_point\nwarning code=ambiguous_point",
+		"warning code=ambiguous_point\nwarning code=overlapped_point\nwarning code=overlapped_trajectory",
+		"warning code=ambiguous_point\njson v1 path=\"/warnings\" value=null",
+		"json v1 path=\"/warnings\" value=null\nwarning code=ambiguous_point",
+		"json v1 path=\"/warnings\" value=[null]\nwarning code=ambiguous_point",
+	} {
+		if _, _, err := decodeResultTextV4(t, "result v4 ok\n"+body+"\nend result\n"); err == nil {
+			t.Fatalf("accepted malformed warning: %s", body)
+		}
+	}
+}
+
+func TestWarningsProjection(t *testing.T) {
+	good, _ := encodeResultText([]byte(`{"warnings":[{"code":"ambiguous_point","refs":["n1","n2"]},{"code":"overlapped_trajectory"}]}`), false, "")
+	if !strings.Contains(good, "warning code=ambiguous_point refs=n1,n2\nwarning code=overlapped_trajectory\n") {
+		t.Fatal(good)
+	}
+	bad, _ := encodeResultText([]byte(`{"warnings":[{"code":"ambiguous_point"},{"code":"bad"}]}`), false, "")
+	if strings.Contains(bad, "warning code=") || !strings.Contains(bad, `json v1 path="/warnings"`) {
+		t.Fatal(bad)
+	}
+}
+
+func TestWarningsModeParity(t *testing.T) {
+	for _, warnings := range [][]protocol.WarningView{nil, {{Code: "overlapped_point", Refs: []string{"n3", "n1"}}}, {{Code: "ambiguous_point"}, {Code: "overlapped_trajectory", Refs: []string{"n2"}}}} {
+		source := &protocol.Result{OperationID: "P1", Outcome: "executed", AutoRecovery: &protocol.AutoRecoveryView{Strategy: protocol.AutoRecoveryTransientRetry, Attempts: 2}, Warnings: warnings, TargetReference: "O2"}
+		before := rmfResultBytes(t, source)
+		e := &execution{result: source}
+		canonical, err := canonicalResult(e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		expected := ""
+		for _, w := range warnings {
+			expected += "warning code=" + w.Code
+			if len(w.Refs) > 0 {
+				expected += " refs=" + strings.Join(w.Refs, ",")
+			}
+			expected += "\n"
+		}
+		for _, mode := range []ResultMode{ResultModeText, ResultModeStructured, ResultModeBoth} {
+			out := projectExecution(e, "act", mode)
+			if out.IsError {
+				t.Fatalf("mode %v error", mode)
+			}
+			if mode != ResultModeText {
+				if got := rmfStructuredBytes(t, out.StructuredContent); !bytes.Equal(got, canonical) {
+					t.Fatalf("mode %v structured mismatch: %s", mode, got)
+				}
+			} else if out.StructuredContent != nil {
+				t.Fatal("text mode structured content")
+			}
+			if mode == ResultModeStructured {
+				if len(out.Content) != 0 {
+					t.Fatal("structured mode text content")
+				}
+				continue
+			}
+			text := testTextContent(t, out)
+			if expected != "" {
+				if !strings.Contains(text, "auto_recovery strategy=transient_retry attempts=2\n"+expected) {
+					t.Fatal(text)
+				}
+			} else if strings.Contains(text, "warning ") {
+				t.Fatal(text)
+			}
+			if strings.Contains(text, `path="/warnings"`) {
+				t.Fatal(text)
+			}
+		}
+		if !bytes.Equal(before, rmfResultBytes(t, source)) {
+			t.Fatal("projection mutated source")
+		}
+	}
+}
+func TestWarningsWholeFieldFallback(t *testing.T) {
+	for _, raw := range []string{`null`, `[]`, `[{"code":"ambiguous_point"},{"code":"bad"}]`, `[{"code":"ambiguous_point"},{"code":"ambiguous_point"}]`, `[{"code":"ambiguous_point"},{"code":"overlapped_point"},{"code":"overlapped_trajectory"}]`, `[{"code":"overlapped_point","refs":[]}]`, `[{"code":"overlapped_point","refs":["n1","n1"]}]`, `[{"code":"overlapped_point","future":true}]`, `[{"code":"overlapped_point","code":"ambiguous_point"}]`} {
+		text, err := encodeResultText([]byte(`{"warnings":`+raw+`}`), false, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(text, "warning code=") || strings.Count(text, `json v1 path="/warnings" value=`) != 1 || !strings.Contains(text, `json v1 path="/warnings" value=`+raw) {
+			t.Fatalf("partial or lossy fallback: %s", text)
+		}
+	}
+}

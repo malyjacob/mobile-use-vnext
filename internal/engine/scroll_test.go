@@ -337,27 +337,20 @@ func TestScrollPointTwoScrollScopesAmbiguous(t *testing.T) {
 	h.device.scriptCaptures(scrollPageStep(specs))
 	start := h.startSession()
 
-	captures := h.device.captureCount()
+	root := currentTree(t, h.engine).Root
+	competing := tapPublicNode(root, protocol.RoleScroll, specs[2].Bounds).Ref
+	h.device.scriptCaptures(scrollPageStep(specs), scrollPageStep(specs))
 	result := h.actP(t, "", start.Observation.ID, protocol.Operation{
 		Type: "scroll", Container: &protocol.Target{X: 540, Y: 1100},
 		Direction: protocol.ScrollDirectionDown,
 	})
-	requireNotExecuted(t, result, protocol.CodeAmbiguousPoint)
-	if result.Error == nil || !strings.Contains(result.Error.Message, "container.ref") {
-		t.Fatalf("ambiguous message is not actionable: %+v", result.Error)
+	proposalRequireExecuted(t, result)
+	proposalRequireSwipe(t, h, swipeCall{displayID: 12, x1: 540, y1: 592, x2: 540, y2: 208, durationMS: 400})
+	if len(result.Warnings) != 1 || result.Warnings[0].Code != "ambiguous_point" || len(result.Warnings[0].Refs) != 1 || result.Warnings[0].Refs[0] != competing {
+		t.Fatalf("competition warning: %+v", result.Warnings)
 	}
-	if result.Error.Details["reason"] != staticReasonCompetingScrollContainers ||
-		result.Error.Details["scope"] != tapStaticScopePoint {
-		t.Fatalf("ambiguous scroll details = %#v, want competing_scroll_containers/point", result.Error.Details)
-	}
-	if candidates, ok := result.Error.Details["candidates"].([]map[string]any); !ok || len(candidates) != 2 {
-		t.Fatalf("ambiguous scroll candidates = %#v, want 2", result.Error.Details["candidates"])
-	}
-	if h.device.captureCount() != captures || swipeCount(h) != 0 {
-		t.Fatal("ambiguous static resolution performed device work")
-	}
-	if status := observationStatus(h, start.Observation.ID); status != ObservationReady {
-		t.Fatalf("observation = %q, want ready", status)
+	if observationStatus(h, start.Observation.ID) == ObservationReady {
+		t.Fatal("executed selection left old observation ready")
 	}
 }
 

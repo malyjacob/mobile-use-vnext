@@ -1070,11 +1070,11 @@ func TestActRevalidationTapCarrier(t *testing.T) {
 			Reference: start.Observation.ID,
 			Operation: protocol.Operation{Type: "tap", Target: &protocol.Target{X: 200, Y: 250}},
 		})
-		if apiErr != nil || res.Outcome != OutcomeNotExecuted || res.Error == nil || res.Error.Code != protocol.CodeTargetChanged {
-			t.Fatalf("coordinate tap resolved to different node must reject: err=%+v res=%+v", apiErr, res)
+		if apiErr != nil || res.Outcome != OutcomeExecuted || res.Error != nil {
+			t.Fatalf("same-window coordinate should stay fixed: err=%+v res=%+v", apiErr, res)
 		}
-		if len(rec.recordedTaps()) != 0 {
-			t.Fatalf("coordinate mismatch must dispatch zero taps")
+		if got := rec.recordedTaps(); len(got) != 1 || got[0].x != 200 || got[0].y != 250 {
+			t.Fatalf("coordinate followed moved target: %v", got)
 		}
 	})
 }

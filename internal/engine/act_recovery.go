@@ -78,7 +78,7 @@ func appendRecoveryAttempt(attempted []string, strategy string) []string {
 }
 
 func canRebindActTarget(kind, ref, reason string, tap *tapPlan) bool {
-	if ref == "" || tap == nil || tap.intent != nil || (reason != targetChangedReasonTargetMissing &&
+	if ref == "" || tap == nil || tap.relaxLevel != relaxLevelL1 || (reason != targetChangedReasonTargetMissing &&
 		reason != targetChangedReasonLineageChanged) {
 		return false
 	}

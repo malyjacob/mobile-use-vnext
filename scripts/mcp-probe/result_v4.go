@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json/v2"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -25,6 +26,7 @@ type resultHeader struct {
 // no-ancestor/child-conflict rules across every line and block.
 type v4Parser struct {
 	object       map[string]any
+	warningLines int
 	seen         map[string]bool
 	header       resultHeader
 	lastRank     int
@@ -438,6 +440,13 @@ func (p *v4Parser) decodeLine(lines []string, index int) (int, *checkError) {
 			return 0, failure
 		}
 		if failure := p.setSimpleToken(line, "input_state", "input_state"); failure != nil {
+			return 0, failure
+		}
+	case strings.HasPrefix(line, "warning "):
+		if failure := p.enter(10); failure != nil {
+			return 0, failure
+		}
+		if failure := p.decodeWarning(line); failure != nil {
 			return 0, failure
 		}
 	case strings.HasPrefix(line, "auto_recovery "):
@@ -2147,5 +2156,61 @@ func (p *v4Parser) checkTreeObservationOwner() *checkError {
 	if !p.obsIDPresent {
 		return failf("text_tree_id_group_required")
 	}
+	return nil
+}
+
+func (p *v4Parser) decodeWarning(line string) *checkError {
+	tokens, failure := v4Tokens(line, "warning ")
+	if failure != nil {
+		return failure
+	}
+	if len(tokens) < 1 || len(tokens) > 2 || !strings.HasPrefix(tokens[0], "code=") {
+		return failf("text_result_warning_invalid")
+	}
+	code := strings.TrimPrefix(tokens[0], "code=")
+	switch code {
+	case "ambiguous_point", "overlapped_point", "overlapped_trajectory":
+	default:
+		return failf("text_result_warning_invalid")
+	}
+	w := map[string]any{"code": code}
+	if len(tokens) == 2 {
+		if !strings.HasPrefix(tokens[1], "refs=") {
+			return failf("text_result_warning_invalid")
+		}
+		rs := strings.Split(strings.TrimPrefix(tokens[1], "refs="), ",")
+		if len(rs) > 3 {
+			return failf("text_result_warning_invalid")
+		}
+		refs := []any{}
+		seen := map[string]bool{}
+		for _, r := range rs {
+			if !regexp.MustCompile(`^n[1-9][0-9]*$`).MatchString(r) || seen[r] {
+				return failf("text_result_warning_invalid")
+			}
+			seen[r] = true
+			refs = append(refs, r)
+		}
+		w["refs"] = refs
+	}
+	items := []any{}
+	if p.warningLines == 0 {
+		// Reserve the whole field, including against preceding JSON fallbacks.
+		if failure := p.set([]string{"warnings"}, items); failure != nil {
+			return failure
+		}
+	} else {
+		items = p.object["warnings"].([]any)
+	}
+	if len(items) >= 2 {
+		return failf("text_result_warning_invalid")
+	}
+	for _, item := range items {
+		if item.(map[string]any)["code"] == code {
+			return failf("text_result_warning_invalid")
+		}
+	}
+	p.object["warnings"] = append(items, w)
+	p.warningLines++
 	return nil
 }

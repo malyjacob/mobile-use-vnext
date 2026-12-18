@@ -540,6 +540,10 @@ func (space *scrollScopeSpace) provesSegment(start, end scrollPoint, clipped, sc
 // scrollPlan is the static resolution of one controlled scroll attempt. It is
 // computed before the work position is taken and never carries device state.
 type scrollPlan struct {
+	relaxLevel      int
+	enclosingSigs   overlapSignatures
+	partialSigs     overlapSignatures
+	warnings        []protocol.WarningView
 	selection       *scrollPointSelection
 	directRef       bool
 	guardRef        bool
@@ -911,7 +915,7 @@ func planScrollAxes(projection *Projection, wantIndex int, clipped device.Rect, 
 		}
 		safe := space.safeRect(clipped, span)
 		start, end, geometryOK := scrollGeometryTravel(safe, screen, direction, normalizedAmount, coord, minimum)
-		if geometryOK && space.provesSegment(start, end, clipped, screen) {
+		if geometryOK && space.provesSegment(start, end, clipped, screen) && (f == nil || f.acceptSegment == nil || f.acceptSegment(start, end)) {
 			mode := baseMode
 			if mode == scrollModeDirect && space.usedCoextensive {
 				mode = scrollModeCoextensive
@@ -1055,7 +1059,7 @@ func resolveScrollRefPlan(obs *observationState, view *tapPublicView,
 		if facts == nil {
 			return nil, tapHierarchyError()
 		}
-		if facts.denied {
+		if facts.atLevel(relaxLevelL3).denied {
 			if !directAxis(view, target, operation.Direction) {
 				return nil, newScrollUnsupportedError(staticReasonAxisMismatch, tapStaticScopeTarget, target.Ref, "", targetActions, nil)
 			}
@@ -1205,237 +1209,130 @@ func resolveScrollRefPlan(obs *observationState, view *tapPublicView,
 	return nil, apiErr
 }
 
-func resolveScrollPointPlan(obs *observationState, view *tapPublicView,
-	operation *protocol.Operation, pointX, pointY int) (*scrollPlan, *protocol.APIError) {
+func resolveScrollPointPlan(obs *observationState, view *tapPublicView, operation *protocol.Operation, pointX, pointY int) (*scrollPlan, *protocol.APIError) {
 	if !inScreen(pointX, pointY, obs.Screen) {
 		return nil, protocol.NewError(422, protocol.CodeInvalidCoordinates, "坐标超出目标屏幕")
 	}
-	projection := obs.Projection
-	screen := screenRectFromDisplay(obs.Screen)
-	selection, hitNodes, hitSet := scrollPointHits(view, pointX, pointY)
+	selection, hits, _ := scrollPointHits(view, pointX, pointY)
 	if selection == nil {
 		return nil, tapHierarchyError()
 	}
-	if len(hitNodes) == 0 {
-		apiErr := newScrollInvalidTargetError(staticReasonNoScrollContainer,
-			tapStaticScopePoint, "", "")
+	if len(hits) == 0 {
+		err := newScrollInvalidTargetError(staticReasonNoScrollContainer, tapStaticScopePoint, "", "")
 		entries := collectPageScrollCandidates(obs, view, "")
-		attachStaticCandidates(apiErr, buildFilteredScrollCandidates(obs, view, operation, nil, entries))
-		return nil, apiErr
+		attachStaticCandidates(err, buildFilteredScrollCandidates(obs, view, operation, nil, entries))
+		return nil, err
 	}
-	indices := selection.owners
-	if selection.filtered() {
-		indices = []int{selection.front}
-	}
-	innermost := make([]*protocol.Node, 0, len(indices))
-	for i, index := range indices {
+	var candidates []*protocol.Node
+	// Keep the innermost ownership decision before axis filtering. Only one
+	// bound branch may walk outward; competing branches never nominate their
+	// common ancestor as an implicit coordinate target.
+	for i, index := range selection.owners {
 		if i%64 == 0 && view.planningCancelled() {
+			return nil, stoppedActRevalidation()
+		}
+		n := view.byRaw[index]
+		if scrollContainerAxisCompatible(obs, view, n, operation.Direction) {
+			candidates = append(candidates, n)
+		}
+	}
+	if len(selection.owners) == 1 {
+		primary := view.byRaw[selection.owners[0]]
+		facts := refFacts(view, primary, true)
+		if facts == nil {
+			if view.planningCancelled() {
+				return nil, stoppedActRevalidation()
+			}
 			return nil, tapHierarchyError()
 		}
-		innermost = append(innermost, view.byRaw[index])
+		// A hard-covered bound scope cannot authorize a swipe on a surrounding
+		// container. Enclosing soft layers remain eligible for L2/L3 instead.
+		if facts.atLevel(relaxLevelL3).denied {
+			if view.planningCancelled() {
+				return nil, stoppedActRevalidation()
+			}
+			err := newScrollNoSafeTrajectoryError(staticReasonTrajectoryBlocked, primary.Ref)
+			attachStaticBlockingRefs(err, scrollMaskFailure(facts).blockingRefs)
+			return nil, err
+		}
+		for _, parent := range scrollRoleAncestors(view, primary) {
+			if view.planningCancelled() {
+				return nil, stoppedActRevalidation()
+			}
+			if parent.Bounds != nil && parent.Bounds.Contains(pointX, pointY) && scrollContainerAxisCompatible(obs, view, parent, operation.Direction) {
+				candidates = append(candidates, parent)
+			}
+		}
 	}
-	if len(innermost) == 1 {
-		primary := innermost[0]
-		var primaryErr *protocol.APIError
-		compatibleAttempted := false
-		if scrollContainerAxisCompatible(obs, view, primary, operation.Direction) {
-			compatibleAttempted = true
-			plan, planErr := planScrollContainer(obs, view, operation, primary, primary, "point",
-				scrollModePointInnermost, false)
-			if planErr == nil {
-				plan.selection = selection
-				return plan, nil
-			}
-			primaryErr = planErr
-		}
-		// A failed line search may fall back to an ancestor. A proven
-		// full cover of the selected container cannot be bypassed that way.
-		if len(hitNodes) > 1 && view.info[primary].parent != view.tree.Root {
-			f := scrollRouteFacts(view, primary, false, false)
-			if f == nil {
-				return nil, tapHierarchyError()
-			}
-			if f.denied {
-				if primaryErr != nil {
-					return nil, primaryErr
-				}
-				return nil, newScrollUnsupportedError(staticReasonAxisMismatch,
-					tapStaticScopePoint, "", "", tapPublicActions(primary), nil)
-			}
-		}
-		var fallbackTrajectoryErr *protocol.APIError
-		visited := map[*protocol.Node]struct{}{}
-		for current := view.info[primary]; current != nil && current.parent != nil; {
-			parent := current.parent
-			if _, seen := visited[parent]; seen {
-				break
-			}
-			visited[parent] = struct{}{}
-			if parent.Role == protocol.RoleRoot {
-				break
-			}
-			if hitSet[parent] &&
-				scrollContainerAxisCompatible(obs, view, parent, operation.Direction) {
-				compatibleAttempted = true
-				fallbackPlan, fallbackErr := planScrollContainer(obs, view, operation, parent, primary,
-					"point", scrollModePointFallback, false)
-				if fallbackErr == nil {
-					fallbackPlan.selection = selection
-					return fallbackPlan, nil
-				}
-				if fallbackTrajectoryErr == nil && fallbackErr.Code == protocol.CodeNoSafeTrajectory {
-					fallbackTrajectoryErr = fallbackErr
-				}
-				if primaryErr == nil {
-					primaryErr = fallbackErr
-				}
-			}
-			current = view.info[parent]
-		}
-		if !compatibleAttempted {
-			// No compatible container ever reached trajectory planning: the
-			// point only sits on an axis-conflicting scroll stack.
-			apiErr := newScrollUnsupportedError(staticReasonAxisMismatch,
-				tapStaticScopePoint, "", "", tapPublicActions(primary), nil)
-			entries := collectPageScrollCandidates(obs, view, primary.Ref)
-			attachStaticCandidates(apiErr, buildFilteredScrollCandidates(obs, view, operation, primary, entries))
-			return nil, apiErr
-		}
-		if primaryErr != nil &&
-			primaryErr.Code != protocol.CodeNoSafeTrajectory && fallbackTrajectoryErr != nil {
-			return nil, fallbackTrajectoryErr
-		}
-		if primaryErr != nil {
-			return nil, primaryErr
-		}
-		return nil, newScrollNoSafeTrajectoryError(staticReasonTrajectoryBlocked, primary.Ref)
+	if len(candidates) == 0 {
+		err := newScrollUnsupportedError(staticReasonAxisMismatch, tapStaticScopePoint, "", "", nil, nil)
+		attachStaticCandidates(err, buildFilteredScrollCandidates(obs, view, operation, nil, collectPageScrollCandidates(obs, view, "")))
+		return nil, err
 	}
-	type pointCandidate struct {
-		node       *protocol.Node
-		area       int64
-		order      int
-		plan       *scrollPlan
-		executable bool
+	// A uniquely proven compatible front keeps the ordinary silent route.
+	if front := view.byRaw[selection.front]; front != nil && scrollContainerAxisCompatible(obs, view, front, operation.Direction) {
+		p, _ := planScrollRoute(obs.Projection, refFacts(view, front, true), operation.Direction, operation.Amount, "point", scrollModePointInnermost, false, false)
+		if p != nil {
+			p.selection = selection
+			return p, nil
+		}
 	}
-	evaluated := make([]pointCandidate, 0, len(innermost))
-	var uniquePlan *scrollPlan
-	executableCount := 0
-	compatibleCount := 0
-	for i, candidate := range innermost {
-		if i%64 == 0 && view.planningCancelled() {
-			return nil, tapHierarchyError()
-		}
-		clipped, _ := publicNodeClippedRect(candidate, screen)
-		compatible := scrollContainerAxisCompatible(obs, view, candidate, operation.Direction)
-		if compatible {
-			compatibleCount++
-		}
-		var plan *scrollPlan
-		if compatible {
-			plan, _ = planStandardScroll(projection, view, candidate,
-				operation.Direction, operation.Amount, "point", scrollModePointDisambiguated, false)
-		}
-		executable := plan != nil
-		if executable {
-			executableCount++
-			uniquePlan = plan
-		}
-		evaluated = append(evaluated, pointCandidate{
-			node:       candidate,
-			area:       rectArea64(clipped),
-			order:      tapPublicOrder(view, candidate),
-			plan:       plan,
-			executable: executable,
+	if len(selection.owners) > 1 {
+		sort.SliceStable(candidates, func(i, j int) bool {
+			a, _ := publicNodeClippedRect(candidates[i], obs.Screen.Bounds())
+			b, _ := publicNodeClippedRect(candidates[j], obs.Screen.Bounds())
+			if rectArea64(a) != rectArea64(b) {
+				return rectArea64(a) < rectArea64(b)
+			}
+			ax, ay, _ := tapSafeCenter(a)
+			bx, by, _ := tapSafeCenter(b)
+			ad, bd := pointDistSq64(ax, ay, pointX, pointY), pointDistSq64(bx, by, pointX, pointY)
+			if ad != bd {
+				return ad < bd
+			}
+			return tapPublicOrder(view, candidates[i]) > tapPublicOrder(view, candidates[j])
 		})
 	}
-	if compatibleCount == 0 {
-		// Every competing innermost container conflicts with the request axis, so
-		// no disambiguation or common-ancestor planning is meaningful.
-		apiErr := newScrollUnsupportedError(staticReasonAxisMismatch,
-			tapStaticScopePoint, "", "", tapPublicActions(innermost[0]), nil)
-		entries := collectPageScrollCandidates(obs, view, "")
-		attachStaticCandidates(apiErr, buildFilteredScrollCandidates(obs, view, operation, nil, entries))
-		return nil, apiErr
-	}
-	if executableCount == 1 && uniquePlan != nil &&
-		!selection.behind(view, newTouchLayers(view.capture, view.topology, view), uniquePlan.containerIndex) {
-		uniquePlan.selection = selection
-		return uniquePlan, nil
-	}
-	sort.Slice(evaluated, func(left, right int) bool {
-		if evaluated[left].area != evaluated[right].area {
-			return evaluated[left].area < evaluated[right].area
+	var plans []*scrollPlan
+	for _, n := range candidates {
+		if view.planningCancelled() {
+			return nil, stoppedActRevalidation()
 		}
-		return evaluated[left].order < evaluated[right].order
-	})
-	type scoredAncestor struct {
-		node  *protocol.Node
-		area  int64
-		order int
-	}
-	var commonAncestors []scoredAncestor
-	for i, node := range hitNodes {
-		if i%64 == 0 && view.planningCancelled() {
+		f := refFacts(view, n, true)
+		if f == nil {
 			return nil, tapHierarchyError()
 		}
-		isCommon := true
-		for j, leaf := range innermost {
-			if j%64 == 0 && view.planningCancelled() {
-				return nil, tapHierarchyError()
-			}
-			if !isPublicAncestor(view, node, leaf) {
-				isCommon = false
+		mode := scrollModePointDisambiguated
+		if len(selection.owners) == 1 && view.info[n].rawIndex != selection.owners[0] {
+			mode = scrollModePointFallback
+		}
+		p, _ := planScrollRoute(obs.Projection, f, operation.Direction, operation.Amount, "point", mode, false, false)
+		if p != nil {
+			p.selection = selection
+			plans = append(plans, p)
+			if len(selection.owners) == 1 {
 				break
 			}
 		}
-		if !isCommon {
-			continue
-		}
-		if !tryPlanScrollBase(obs, view, node, operation.Direction, operation.Amount) {
-			continue
-		}
-		clipped, ok := publicNodeClippedRect(node, screen)
-		if !ok {
-			continue
-		}
-		commonAncestors = append(commonAncestors, scoredAncestor{
-			node:  node,
-			area:  rectArea64(clipped),
-			order: tapPublicOrder(view, node),
-		})
 	}
-	sort.Slice(commonAncestors, func(left, right int) bool {
-		if commonAncestors[left].area != commonAncestors[right].area {
-			return commonAncestors[left].area < commonAncestors[right].area
+	if len(plans) > 0 {
+		chosen := plans[0]
+		if len(selection.owners) > 1 && (len(plans) > 1 || selection.front >= 0 && selection.front != chosen.containerIndex) {
+			var refs []string
+			for i, other := range candidates {
+				if i%64 == 0 && view.planningCancelled() {
+					return nil, stoppedActRevalidation()
+				}
+				if view.info[other].rawIndex != chosen.containerIndex {
+					refs = append(refs, other.Ref)
+				}
+			}
+			chosen.warnings = append([]protocol.WarningView{{Code: "ambiguous_point", Refs: boundedBlockingRefs(refs)}}, chosen.warnings...)
 		}
-		return commonAncestors[left].order < commonAncestors[right].order
-	})
-	entries := make([]candidateEntry, 0, len(evaluated)+len(commonAncestors))
-	for _, item := range evaluated {
-		if item.executable {
-			entries = append(entries, candidateEntry{
-				node:     item.node,
-				relation: candidateRelationCompeting,
-			})
-		}
+		return chosen, nil
 	}
-	for _, item := range commonAncestors {
-		entries = append(entries, candidateEntry{
-			node:     item.node,
-			relation: candidateRelationAncestor,
-		})
-	}
-	for _, item := range evaluated {
-		if !item.executable {
-			entries = append(entries, candidateEntry{
-				node:     item.node,
-				relation: candidateRelationCompeting,
-			})
-		}
-	}
-	apiErr := newScrollAmbiguousPointError()
-	attachStaticCandidates(apiErr, buildFilteredScrollCandidates(obs, view, operation, nil, entries))
-	return nil, apiErr
+
+	return nil, newScrollNoSafeTrajectoryError(staticReasonTrajectoryBlocked, "")
 }
 
 func planScrollContainer(obs *observationState, view *tapPublicView,
@@ -1913,6 +1810,9 @@ func (e *Engine) revalidateScrollTarget(work *workState, obs *observationState,
 	}
 	e.actTargetLog(work.OperationID, actTargetProbeOutcome(matchState), match.tier, attempt)
 	freshContainer := match.raw
+	if plan.container.HasWindowID && (!freshContainer.HasWindowID || freshContainer.WindowID != plan.container.WindowID) {
+		return capture, nil, targetChangedError(targetChangedReasonPointChanged, "滚动容器所在窗口已变化，本次未派发")
+	}
 	freshIndex := indexOf(capture, freshContainer)
 	if freshIndex < 0 {
 		return capture, nil, protocol.NewError(503, protocol.CodeHierarchyFailed,
@@ -1996,21 +1896,25 @@ func (e *Engine) revalidateScrollTarget(work *workState, obs *observationState,
 	startProven := false
 	endProven := false
 	proven := false
-	facts := scrollRouteFacts(view, containerPublic, plan.directRef, plan.guardRef)
+	facts := scrollRouteFacts(view, containerPublic, plan.directRef || plan.selector == "point", plan.guardRef)
 	if facts == nil {
 		if view.planningCancelled() {
 			return capture, nil, stoppedActRevalidation()
 		}
 		return capture, nil, tapHierarchyError()
 	}
-	if err := plan.checkScrollSelection(work.Ctx, revoked, obs.Projection.Capture, facts); err != nil {
-		return capture, nil, err
+	facts = plan.revalidateScrollRelaxation(facts)
+	if facts == nil {
+		if view.planningCancelled() {
+			return capture, nil, stoppedActRevalidation()
+		}
+		return capture, nil, targetChangedError(targetChangedReasonTrajectoryBlocked, "滚动轨迹遮挡已变化，本次未派发")
 	}
 	if space, ok := scrollSpansWithFacts(projection, freshIndex, freshClipped, plan.direction, probeCoord, facts); ok {
 		startProven = space.provesPoint(start, freshClipped, newScreen)
 		endProven = space.provesPoint(end, freshClipped, newScreen)
-		proven = space.provesSegment(start, end, freshClipped, newScreen) &&
-			(!(plan.directRef || plan.guardRef) || facts.supportsPrior(space, start, end, plan.amount))
+		proven = facts.acceptSegment(start, end) && space.provesSegment(start, end, freshClipped, newScreen) &&
+			(!(plan.directRef || plan.guardRef || plan.relaxLevel >= relaxLevelL2) || facts.supportsPrior(space, start, end, plan.amount))
 	}
 	if !proven {
 		replanned, _ := planScrollRoute(projection, facts, plan.direction, plan.amount,
@@ -3026,6 +2930,8 @@ func (e *Engine) logScrollPlan(operationID string, plan *scrollPlan) {
 		eventlog.Str("operation_id", operationID),
 		eventlog.Str("direction", plan.direction),
 		eventlog.Str("amount", plan.amount),
+		eventlog.Int("relax_level", plan.relaxLevel+1),
+		eventlog.Int("warning_count", len(plan.warnings)),
 		eventlog.Str("container_role", string(protocol.RoleScroll)),
 		eventlog.Str("start_edge", startEdge),
 		eventlog.Str("end_edge", endEdge),

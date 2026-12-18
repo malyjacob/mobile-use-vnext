@@ -664,3 +664,31 @@ func TestScrollRevalidateLayoutOnlyConflictKeepsContainer(t *testing.T) {
 	issue42RequireExecutedScroll(t, result)
 
 }
+
+func TestScrollPointHardBlockedInnerCannotPromoteAncestor(t *testing.T) {
+	inner := device.Rect{Left: 0, Top: 700, Right: 1080, Bottom: 1600}
+	specs := []rawNodeSpec{
+		{Parent: -1, Bounds: screenRect(), Class: "android.widget.FrameLayout"},
+		{Parent: 0, Bounds: screenRect(), Class: "android.widget.ScrollView", Scrollable: true},
+		{Parent: 1, Bounds: inner, Class: "android.widget.ScrollView", Scrollable: true},
+		{Parent: 0, Bounds: inner, Class: "android.widget.Button", Clickable: true, Disabled: true},
+	}
+	obs, _ := scrollAxisTestInputs(t, specs)
+	p, err := resolveScrollPlan(obs, &protocol.Operation{Type: "scroll", Container: &protocol.Target{X: 540, Y: 1100}, Direction: "down"})
+	if p != nil || err == nil || err.Code != protocol.CodeNoSafeTrajectory {
+		t.Fatalf("hard-blocked inner escaped through ancestor: %+v %v", p, err)
+	}
+	// The same geometry with an enabled, provably same-window enclosure must
+	// keep the selected inner container and use silent L2, not reject or rebind.
+	control := overlapClone(*obs.Projection.Capture)
+	control.Nodes[3].Enabled = true
+	for i := range control.Nodes {
+		control.Nodes[i].HasWindowID = true
+		control.Nodes[i].WindowID = 7
+	}
+	clean := intentObservation(t, control)
+	p, err = resolveScrollPlan(clean, &protocol.Operation{Type: "scroll", Container: &protocol.Target{X: 540, Y: 1100}, Direction: "down"})
+	if err != nil || p == nil || p.containerIndex != 2 || p.relaxLevel != relaxLevelL2 || len(p.warnings) != 0 {
+		t.Fatalf("enclosure lost its selected inner scope: %+v %v", p, err)
+	}
+}

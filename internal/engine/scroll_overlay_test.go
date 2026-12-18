@@ -279,12 +279,12 @@ func TestScrollOverlayOccludedCandidatesExcluded(t *testing.T) {
 		comments := scrollOverlayTestRect(0, 700, 1080, 2400)
 		controls := scrollOverlayTestRect(0, 0, 1080, 140)
 		h := newHarness(t)
-		h.device.scriptCaptures(scrollPageStep([]rawNodeSpec{
+		h.device.scriptCaptures(scrollLayerFixture([]rawNodeSpec{
 			{Parent: -1, Bounds: screenRect(), Class: "android.widget.FrameLayout"},
 			{Parent: 0, Bounds: screenRect(), Class: "android.widget.FrameLayout", Clickable: true},
 			scrollOverlayTestButton(1, controls, "Pause video"),
 			scrollOverlayTestList(0, comments),
-		}))
+		}, 0, 0, 1))
 		start := h.startSession()
 		target := scrollOverlayRefTarget(t, h, protocol.RoleButton, controls)
 		details := scrollOverlayReject(t, h, start.Observation.ID, target, protocol.ScrollDirectionDown,

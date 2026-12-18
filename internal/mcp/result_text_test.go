@@ -201,6 +201,7 @@ func decodeResultTextV4(t *testing.T, text string) (map[string]any, bool, error)
 	isError := header[2] == "err"
 	root := map[string]any{}
 	seen := map[string]bool{}
+	var warningRows []any
 	put := func(path string, value any) error {
 		parts, err := decodeJSONPointer(path)
 		if err != nil {
@@ -489,6 +490,46 @@ func decodeResultTextV4(t *testing.T, text string) (map[string]any, bool, error)
 		case strings.HasPrefix(line, "auto_recovery "):
 			if err := decodeResultV4AutoRecoveryLine(line, put); err != nil {
 				return nil, false, err
+			}
+		case strings.HasPrefix(line, "warning "):
+			parts := strings.Split(strings.TrimPrefix(line, "warning "), " ")
+			if len(parts) < 1 || len(parts) > 2 || !strings.HasPrefix(parts[0], "code=") {
+				return bad()
+			}
+			w := protocol.WarningView{Code: strings.TrimPrefix(parts[0], "code=")}
+			if len(parts) == 2 {
+				if !strings.HasPrefix(parts[1], "refs=") {
+					return bad()
+				}
+				w.Refs = strings.Split(strings.TrimPrefix(parts[1], "refs="), ",")
+			}
+			if !protocol.ValidWarnings([]protocol.WarningView{w}) {
+				return bad()
+			}
+			rows := warningRows
+			if len(rows) >= 2 {
+				return bad()
+			}
+			row := map[string]any{"code": w.Code}
+			if len(w.Refs) > 0 {
+				refs := make([]any, len(w.Refs))
+				for i, ref := range w.Refs {
+					refs[i] = ref
+				}
+				row["refs"] = refs
+			}
+			for _, old := range rows {
+				if old.(map[string]any)["code"] == w.Code {
+					return bad()
+				}
+			}
+			warningRows = append(rows, row)
+			if len(rows) == 0 {
+				if err := put("/warnings", warningRows); err != nil {
+					return nil, false, err
+				}
+			} else {
+				root["warnings"] = warningRows
 			}
 		default:
 			key, value, ok := strings.Cut(line, "=")

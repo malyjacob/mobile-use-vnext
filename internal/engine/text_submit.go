@@ -614,6 +614,7 @@ func (e *Engine) dispatchTextSubmitTap(work *workState, op *operationState, sess
 					return OutcomePartial, lastCapture, e.textSubmitError(op, textReasonSubmitTargetUnconfirmed, nil)
 				}
 			}
+			e.setDispatchWarnings(work, submit.tap.warnings)
 			return e.dispatchSubmitTapPrimitive(work, op, session, frame, lastCapture)
 		}
 		if !e.textSubmitWorkUsable(work) ||

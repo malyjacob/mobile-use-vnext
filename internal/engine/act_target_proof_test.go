@@ -600,9 +600,9 @@ func TestCoordinateTapSurvivesAncestorRebuild(t *testing.T) {
 	proposalRequireTap(t, h, [2]int{500, 500})
 }
 
-// TestCoordinateTapRejectsChangedLabelAfterRebuild is the strict counterpart:
-// the target's own text is never relaxed, even after an ancestor rebuild.
-func TestCoordinateTapRejectsChangedLabelAfterRebuild(t *testing.T) {
+// TestCoordinateTapAllowsChangedLabelAfterRebuild is the strict counterpart:
+// same-window node content is not coordinate execution authority.
+func TestCoordinateTapAllowsChangedLabelAfterRebuild(t *testing.T) {
 	display := targetProofDisplay()
 	h := newHarness(t)
 	h.device.scriptCaptures(proposalCaptureStep(func(device.Display) device.Capture {
@@ -622,13 +622,18 @@ func TestCoordinateTapRejectsChangedLabelAfterRebuild(t *testing.T) {
 	result := h.actCoordinate(t, start.Observation.ID, protocol.Operation{
 		Type: "tap", Target: &protocol.Target{X: 500, Y: 500},
 	})
-	proposalRequireTargetChanged(t, result, "point_changed")
-	proposalRequireNoDispatch(t, h)
+	proposalRequireExecuted(t, result)
+	if len(result.Warnings) != 0 {
+		t.Fatalf("fresh node change leaked warning: %+v", result.Warnings)
+	}
+	if len(h.device.taps) != 1 || observationStatus(h, start.Observation.ID) != ObservationRetired {
+		t.Fatal("expected exactly one dispatch and retired O")
+	}
 }
 
-// TestCoordinateEmptyPointStaysEmpty proves that a blank point is only still
-// authorized while it stays blank: a newly covering node rejects the input.
-func TestCoordinateEmptyPointStaysEmpty(t *testing.T) {
+// TestCoordinateEmptyPointAllowsSameWindowCover proves that a blank point is only still
+// authorized across same-window node changes, without fresh-frame warning refs.
+func TestCoordinateEmptyPointAllowsSameWindowCover(t *testing.T) {
 	display := targetProofDisplay()
 	elsewhere := proposalClickableNode(1, 0, 1, display,
 		device.Rect{Left: 100, Top: 600, Right: 900, Bottom: 900},
@@ -648,8 +653,13 @@ func TestCoordinateEmptyPointStaysEmpty(t *testing.T) {
 	result := h.actCoordinate(t, start.Observation.ID, protocol.Operation{
 		Type: "tap", Target: &protocol.Target{X: 10, Y: 500},
 	})
-	proposalRequireTargetChanged(t, result, "point_changed")
-	proposalRequireNoDispatch(t, h)
+	proposalRequireExecuted(t, result)
+	if len(result.Warnings) != 0 {
+		t.Fatalf("fresh node change leaked warning: %+v", result.Warnings)
+	}
+	if len(h.device.taps) != 1 || observationStatus(h, start.Observation.ID) != ObservationRetired {
+		t.Fatal("expected exactly one dispatch and retired O")
+	}
 }
 
 // ---------------------------------------------------- write-submit policy

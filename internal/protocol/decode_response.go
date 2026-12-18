@@ -679,6 +679,7 @@ func (r *Result) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 		Effect              member[*Effect]           `json:"effect"`
 		TextInput           member[*TextInputView]    `json:"text_input"`
 		AutoRecovery        member[*AutoRecoveryView] `json:"auto_recovery"`
+		Warnings            member[[]WarningView]     `json:"warnings"`
 		TargetReference     member[string]            `json:"target_reference"`
 		RequestClosed       *bool                     `json:"request_closed"`
 		BlockingOperationID member[string]            `json:"blocking_operation_id"`
@@ -707,7 +708,11 @@ func (r *Result) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	if err := readObject(dec, "result", &wire); err != nil {
 		return err
 	}
+	if wire.Warnings.Present && !ValidWarnings(wire.Warnings.Value) {
+		return fmt.Errorf("invalid warnings")
+	}
 	*r = Result{
+		Warnings:            wire.Warnings.Value,
 		OperationID:         wire.OperationID.Value,
 		OperationState:      wire.OperationState.Value,
 		Outcome:             wire.Outcome.Value,

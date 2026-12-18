@@ -473,6 +473,8 @@ trigger explains why waiting stopped. matched lists applicable conditions on the
 		name: "act",
 		description: `Perform one UI action with the current ready O as reference. Once claimed, O is consumed even if the action is not executed or its outcome is uncertain. Use the new ready O when returned. Choose one operation.type and omit unrelated fields and nulls.
 
+Prefer ref targets; coordinates are a visual fallback. Warnings describe planning degradation, not action success. Their refs belong to the request observation, not the returned observation. No warning does not prove touch delivery; check the post-action state.
+
 The returned tree usually suffices. tree_change describes accessibility content. visual_change compares samples around the action and can reflect unrelated motion. Neither proves success or failure. Never repeat an action based only on these signals.
 
 For a visual detail expected in the post-action state, add image=true alongside operation. If only the final result of an animation matters, omit watch. Check readiness, then use snap if needed or wait_for with image=true if still in progress.

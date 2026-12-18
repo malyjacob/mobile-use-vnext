@@ -1,7 +1,7 @@
 # 维护观察证据
 
 维护采证用于比较同一次采集的 XML、原始节点和公开投影。引擎持有唯一证据槽和导出权限；
-端点不访问第二条设备通道。维护版本为 `1`，共同契约仍为 `57`，不增加 MCP 工具或 `/api/*` 字段。
+端点不访问第二条设备通道。维护版本为 `1`，共同契约仍为 `58`，不增加 MCP 工具或 `/api/*` 字段。
 
 ## 开启和关闭
 
@@ -26,7 +26,7 @@
 全部为 POST、请求上限 8 KiB，使用 Agent bearer，另带三个精确匹配的头：
 
 ```text
-X-Mobile-Use-Contract: 57
+X-Mobile-Use-Contract: 58
 X-Mobile-Use-Evidence-Version: 1
 X-Mobile-Use-Service-Instance: <GET /health 的 service_instance_id>
 ```

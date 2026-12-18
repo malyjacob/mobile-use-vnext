@@ -159,11 +159,11 @@ func observationStatus(h *harness, id string) string {
 	return obs.Status
 }
 
-// TestActCoordinatePointRejectsOverlayOnFreshFrame is the reverse control of
+// TestActCoordinatePointAllowsSameWindowOverlay is the reverse control of
 // the proposal: on the baseline the unchanged source button still matches, the
 // coordinate is dispatched, and the response is executed even though the point
 // now resolves to an overlay.
-func TestActCoordinatePointRejectsOverlayOnFreshFrame(t *testing.T) {
+func TestActCoordinatePointAllowsSameWindowOverlay(t *testing.T) {
 	h := newHarness(t)
 	start := h.startSession()
 	// Both revalidation frames must carry the change, so the single queued step
@@ -173,9 +173,11 @@ func TestActCoordinatePointRejectsOverlayOnFreshFrame(t *testing.T) {
 	result := h.actCoordinate(t, start.Observation.ID, protocol.Operation{
 		Type: "tap", Target: &protocol.Target{X: 500, Y: 150},
 	})
-	requireNotExecuted(t, result, protocol.CodeTargetChanged)
-	requireRecovery(t, result, protocol.RecoveryEntryRetry, protocol.RecoveryReferenceO, protocol.RecoveryInputEffective, "")
-	if len(h.device.taps) != 0 {
+	proposalRequireExecuted(t, result)
+	if len(result.Warnings) != 0 {
+		t.Fatalf("fresh frame leaked planning warnings: %+v", result.Warnings)
+	}
+	if len(h.device.taps) != 1 {
 		t.Fatalf("tap was dispatched: %v", h.device.taps)
 	}
 	if status := observationStatus(h, start.Observation.ID); status != ObservationRetired {
@@ -183,7 +185,7 @@ func TestActCoordinatePointRejectsOverlayOnFreshFrame(t *testing.T) {
 	}
 }
 
-func TestActCoordinatePointRejectsDeeperNodeOnFreshFrame(t *testing.T) {
+func TestActCoordinatePointAllowsDeeperNode(t *testing.T) {
 	h := newHarness(t)
 	start := h.startSession()
 	// Both revalidation frames must carry the deeper interactive owner.
@@ -192,31 +194,34 @@ func TestActCoordinatePointRejectsDeeperNodeOnFreshFrame(t *testing.T) {
 	result := h.actCoordinate(t, start.Observation.ID, protocol.Operation{
 		Type: "long_press", Target: &protocol.Target{X: 500, Y: 150},
 	})
-	requireNotExecuted(t, result, protocol.CodeTargetChanged)
-	requireRecovery(t, result, protocol.RecoveryEntryRetry, protocol.RecoveryReferenceO, protocol.RecoveryInputEffective, "")
-	if len(h.device.taps) != 0 {
+	proposalRequireExecuted(t, result)
+	if len(result.Warnings) != 0 {
+		t.Fatalf("fresh frame leaked planning warnings: %+v", result.Warnings)
+	}
+	if len(h.device.taps) != 1 {
 		t.Fatalf("long press was dispatched: %v", h.device.taps)
 	}
 }
 
-func TestActCoordinatePointRejectsMovedBounds(t *testing.T) {
+func TestActCoordinatePointAllowsMovedNodeBounds(t *testing.T) {
 	h := newHarness(t)
 	start := h.startSession()
-	// Both revalidation frames must carry the move. The coordinate proof disables
-	// the Tier 5 translation recovery, so the same-band move still rejects.
+	// A node-only geometry change does not change the authorized display point.
 	h.device.scriptCaptures(movedButtonCaptureStep())
 
 	result := h.actCoordinate(t, start.Observation.ID, protocol.Operation{
 		Type: "tap", Target: &protocol.Target{X: 500, Y: 150},
 	})
-	requireNotExecuted(t, result, protocol.CodeTargetChanged)
-	requireRecovery(t, result, protocol.RecoveryEntryRetry, protocol.RecoveryReferenceO, protocol.RecoveryInputEffective, "")
-	if len(h.device.taps) != 0 {
+	proposalRequireExecuted(t, result)
+	if len(result.Warnings) != 0 {
+		t.Fatalf("fresh frame leaked planning warnings: %+v", result.Warnings)
+	}
+	if len(h.device.taps) != 1 {
 		t.Fatalf("tap was dispatched: %v", h.device.taps)
 	}
 }
 
-func TestActCoordinatePointRejectsUnpublishedTarget(t *testing.T) {
+func TestActCoordinatePointAllowsUnpublishedNode(t *testing.T) {
 	h := newHarness(t)
 	start := h.startSession()
 	// Both revalidation frames must keep the target unpublished.
@@ -225,16 +230,17 @@ func TestActCoordinatePointRejectsUnpublishedTarget(t *testing.T) {
 	result := h.actCoordinate(t, start.Observation.ID, protocol.Operation{
 		Type: "tap", Target: &protocol.Target{X: 500, Y: 150},
 	})
-	requireNotExecuted(t, result, protocol.CodeTargetChanged)
-	requireRecovery(t, result, protocol.RecoveryEntryRetry, protocol.RecoveryReferenceO, protocol.RecoveryInputEffective, "")
-	if len(h.device.taps) != 0 {
+	proposalRequireExecuted(t, result)
+	if len(result.Warnings) != 0 {
+		t.Fatalf("fresh frame leaked planning warnings: %+v", result.Warnings)
+	}
+	if len(h.device.taps) != 1 {
 		t.Fatalf("tap was dispatched: %v", h.device.taps)
 	}
 }
 
-// TestActCoordinatePointRequiresUniqueFreshIdentity rejects a fresh frame with
-// two nodes that both match the observed identity and ancestry.
-func TestActCoordinatePointRequiresUniqueFreshIdentity(t *testing.T) {
+// Duplicate fresh nodes do not replace the window-level coordinate proof.
+func TestActCoordinatePointAllowsDuplicateNodeIdentity(t *testing.T) {
 	h := newHarness(t)
 	start := h.startSession()
 	// Both revalidation frames must carry the duplicate node.
@@ -243,14 +249,16 @@ func TestActCoordinatePointRequiresUniqueFreshIdentity(t *testing.T) {
 	result := h.actCoordinate(t, start.Observation.ID, protocol.Operation{
 		Type: "tap", Target: &protocol.Target{X: 500, Y: 150},
 	})
-	requireNotExecuted(t, result, protocol.CodeTargetChanged)
-	requireRecovery(t, result, protocol.RecoveryEntryRetry, protocol.RecoveryReferenceO, protocol.RecoveryInputEffective, "")
-	if len(h.device.taps) != 0 {
+	proposalRequireExecuted(t, result)
+	if len(result.Warnings) != 0 {
+		t.Fatalf("fresh frame leaked planning warnings: %+v", result.Warnings)
+	}
+	if len(h.device.taps) != 1 {
 		t.Fatalf("tap was dispatched: %v", h.device.taps)
 	}
 }
 
-func TestActCoordinatePointRejectsUnreadableFreshProjection(t *testing.T) {
+func TestActCoordinatePointDoesNotRequireFreshProjection(t *testing.T) {
 	h := newHarness(t)
 	start := h.startSession()
 	h.device.scriptCaptures(defaultCaptureStep)
@@ -259,10 +267,12 @@ func TestActCoordinatePointRejectsUnreadableFreshProjection(t *testing.T) {
 	result := h.actCoordinate(t, start.Observation.ID, protocol.Operation{
 		Type: "tap", Target: &protocol.Target{X: 500, Y: 150},
 	})
-	requireNotExecuted(t, result, protocol.CodeHierarchyFailed)
-	requireRecovery(t, result, protocol.RecoveryEntryObserve, protocol.RecoveryReferenceP, protocol.RecoveryInputRetired, "")
-	if len(h.device.taps) != 0 {
-		t.Fatalf("tap was dispatched: %v", h.device.taps)
+	proposalRequireExecuted(t, result)
+	if len(h.device.taps) != 1 || len(result.Warnings) != 0 {
+		t.Fatalf("window proof must not use preview identity: %+v taps=%v", result, h.device.taps)
+	}
+	if observationStatus(h, start.Observation.ID) != ObservationRetired {
+		t.Fatal("claimed O returned to ready")
 	}
 }
 
@@ -285,46 +295,29 @@ func TestActCoordinatePointFallsBackWhenPointHasNoNode(t *testing.T) {
 	}
 }
 
-func TestActCoordinatePointRejectsAmbiguousObservation(t *testing.T) {
+func TestActCoordinatePointWarnsOnAmbiguousObservation(t *testing.T) {
 	h := newHarness(t)
 	h.device.scriptCaptures(overlayCaptureStep())
 	start := h.startSession()
-	captures := h.device.captureCount()
-
-	result := h.actCoordinate(t, start.Observation.ID, protocol.Operation{
-		Type: "tap", Target: &protocol.Target{X: 500, Y: 150},
-	})
-	requireNotExecuted(t, result, ambiguousPointCode)
-	if result.Error == nil || result.Error.Details == nil {
-		t.Fatalf("ambiguous_point missing details: %+v", result.Error)
+	original := currentTree(t, h.engine).Root
+	var refs []string
+	for _, label := range []string{"sheet"} {
+		refs = append(refs, mustFindNodeByTextOrResource(t, original, label).Ref)
 	}
-	if result.Error.Details["reason"] != staticReasonCompetingTargets ||
-		result.Error.Details["scope"] != tapStaticScopePoint {
-		t.Fatalf("ambiguous_point details = %#v, want competing_targets/point", result.Error.Details)
+	result := h.actCoordinate(t, start.Observation.ID, protocol.Operation{Type: "tap", Target: &protocol.Target{X: 500, Y: 150}})
+	proposalRequireExecuted(t, result)
+	requirePointPlanningWarning(t, result, original)
+	if observationStatus(h, start.Observation.ID) != ObservationRetired || len(h.device.taps) != 1 {
+		t.Fatalf("claim/dispatch: %+v", result)
 	}
-	candidates, ok := result.Error.Details["candidates"].([]map[string]any)
-	if !ok || len(candidates) != 2 {
-		t.Fatalf("ambiguous_point candidates = %#v, want 2 competing owners", result.Error.Details["candidates"])
-	}
-	for _, legacy := range []string{
-		"nearest_actionable_ref", "safe_point", "safe_carrier_ref",
-		"suggested_point", "suggested_carrier_ref", "occluding_refs",
-		"ambiguous_refs", "owner_refs",
-	} {
-		if _, exists := result.Error.Details[legacy]; exists {
-			t.Fatalf("legacy key %q present in details: %#v", legacy, result.Error.Details)
+	for _, ref := range refs {
+		found := false
+		for _, got := range result.Warnings[0].Refs {
+			found = found || got == ref
 		}
-	}
-	requireRecovery(t, result, protocol.RecoveryEntryRetry, protocol.RecoveryReferenceO,
-		protocol.RecoveryInputEffective, "")
-	if status := observationStatus(h, start.Observation.ID); status != ObservationReady {
-		t.Fatalf("observation status = %q after static rejection, want ready", status)
-	}
-	if got := h.device.captureCount(); got != captures {
-		t.Fatalf("static rejection performed %d new capture(s)", got-captures)
-	}
-	if len(h.device.taps) != 0 {
-		t.Fatalf("input was dispatched: %v", h.device.taps)
+		if !found {
+			t.Fatalf("missing original overlay ref %s", ref)
+		}
 	}
 }
 
@@ -387,7 +380,7 @@ func TestActCoordinatePointRecordsDecisionFacts(t *testing.T) {
 	recorded := buffer.String()
 	for _, want := range []string{
 		"act.point", `state="unique"`, "proven=true",
-		`state="none"`, "proven=false",
+		`state="none"`,
 	} {
 		if !strings.Contains(recorded, want) {
 			t.Fatalf("event log lacks %q:\n%s", want, recorded)
@@ -405,9 +398,10 @@ func TestActCoordinatePointRecordsDecisionFacts(t *testing.T) {
 // work release retires it instead.
 func TestActCoordinatePointKeepsObservationWhenProofFails(t *testing.T) {
 	h := newHarness(t)
+	h.device.scriptCaptures(pointWindowCaptureStep(7))
 	start := h.startSession()
 	// Both revalidation frames must carry the change; the proof keeps failing.
-	h.device.scriptCaptures(overlayCaptureStep())
+	h.device.scriptCaptures(pointWindowCaptureStep(8))
 
 	first := h.actCoordinate(t, start.Observation.ID, protocol.Operation{
 		Type: "tap", Target: &protocol.Target{X: 500, Y: 150},
@@ -454,10 +448,11 @@ func TestActRefTargetStillUsesIdentityOnly(t *testing.T) {
 // tap is not dispatched when the point proof fails.
 func TestActCoordinatePointRejectsChangedTextFocusPoint(t *testing.T) {
 	h := newHarness(t)
+	h.device.scriptCaptures(pointWindowCaptureStep(7))
 	start := h.startSession()
 	// Both revalidation frames must carry the change, so the focus point proof
 	// fails on each of them.
-	h.device.scriptCaptures(overlayCaptureStep())
+	h.device.scriptCaptures(pointWindowCaptureStep(8))
 
 	result := h.actCoordinate(t, start.Observation.ID, protocol.Operation{
 		Type: "text", Target: &protocol.Target{X: 500, Y: 350}, Text: "hello",
@@ -488,5 +483,39 @@ func TestActCoordinatePointWorkTimeoutUnchanged(t *testing.T) {
 	}
 	if result.Outcome != OutcomeExecuted {
 		t.Fatalf("outcome = %s error %+v", result.Outcome, result.Error)
+	}
+}
+
+// pointWindowCaptureStep changes only window identity, preserving node content.
+func pointWindowCaptureStep(id int) captureStep {
+	return func(f *fakeDevice, d device.Display) (device.Capture, error) {
+		c, err := f.captureLocked(d)
+		c.WindowListKnown = true
+		c.Windows = []device.WindowFact{{ID: id, Layer: 1, Bounds: d.Bounds(), Touchable: d.Bounds()}}
+		for i := range c.Nodes {
+			c.Nodes[i].HasWindowID = true
+			c.Nodes[i].WindowID = id
+		}
+		return c, err
+	}
+}
+func requirePointPlanningWarning(t *testing.T, result *protocol.Result, original *protocol.Node) {
+	t.Helper()
+	if len(result.Warnings) != 1 || result.Warnings[0].Code != "ambiguous_point" || len(result.Warnings[0].Refs) == 0 {
+		t.Fatalf("warning = %+v", result.Warnings)
+	}
+	refs := map[string]bool{}
+	var walk func(*protocol.Node)
+	walk = func(n *protocol.Node) {
+		refs[n.Ref] = true
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	walk(original)
+	for _, ref := range result.Warnings[0].Refs {
+		if !refs[ref] {
+			t.Fatalf("unpublished warning ref: %s", ref)
+		}
 	}
 }

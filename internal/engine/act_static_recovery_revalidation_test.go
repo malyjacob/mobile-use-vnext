@@ -555,15 +555,11 @@ func TestActRevalidateNestedPointRecovery(t *testing.T) {
 			})
 			h.device.scriptCaptures(fresh)
 			result := h.actCoordinate(t, start.Observation.ID, pointDisambiguationOperation("tap"))
-			if conflict {
-				requireActRejectionDetails(t, result, "tap", "", targetChangedReasonPointChanged)
-				cover := mustFindNodeByTextOrResource(t, currentTree(t, h.engine).Root, "cover")
-				requireDetailStringSlice(t, result.Error.Details, "blocking_refs", cover.Ref)
-				proposalRequireNoDispatch(t, h)
-				return
-			}
 			proposalRequireExecuted(t, result)
 			proposalRequireTap(t, h, pointDisambiguationPoint)
+			if len(result.Warnings) != 0 {
+				t.Fatal("fresh same-window competition leaked preview warning")
+			}
 		})
 	}
 }

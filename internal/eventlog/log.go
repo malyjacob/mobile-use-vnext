@@ -68,6 +68,7 @@ func Duration(key string, value time.Duration) Field {
 // whether it can carry user content; identifiers, enums, booleans, counts and
 // durations are safe, free text is not.
 var allowedKeys = map[string]struct{}{
+	"relax_level": {}, "warning_count": {},
 	"agent": {}, "phase": {}, "outcome": {}, "code": {}, "reason": {},
 	"operation_id": {}, "observation_id": {}, "origin": {}, "session": {},
 	"service_instance": {}, "app_instance": {}, "display_id": {},

@@ -2,7 +2,6 @@ package engine
 
 import (
 	"context"
-	"strings"
 	"testing"
 	"time"
 
@@ -441,7 +440,7 @@ func TestRawSwipeStillRejectsMovedStartLeaf(t *testing.T) {
 	}
 }
 
-func TestRawSwipeAmbiguousMessageIsExecutable(t *testing.T) {
+func TestRawSwipeSameWindowCompetitionIsExecutable(t *testing.T) {
 	h := newHarness(t)
 	h.device.scriptCaptures(overlayCaptureStep())
 	start := h.startSession()
@@ -449,13 +448,13 @@ func TestRawSwipeAmbiguousMessageIsExecutable(t *testing.T) {
 	tap := h.actP(t, "", start.Observation.ID, protocol.Operation{
 		Type: "tap", Target: &protocol.Target{X: 500, Y: 150},
 	})
-	requireNotExecuted(t, tap, protocol.CodeAmbiguousPoint)
-	if tap.Error == nil || !strings.Contains(tap.Error.Message, "ref") {
-		t.Fatalf("tap ambiguous hint changed: %+v", tap.Error)
+	proposalRequireExecuted(t, tap)
+	if len(tap.Warnings) != 1 || tap.Warnings[0].Code != "ambiguous_point" {
+		t.Fatalf("tap competition warning missing: %+v", tap.Warnings)
 	}
 
 	h.device.scriptCaptures(overlayCaptureStep(), overlayCaptureStep())
-	result := h.actP(t, "", start.Observation.ID, protocol.Operation{
+	result := h.actP(t, "", tap.Observation.ID, protocol.Operation{
 		Type: "swipe", From: &protocol.Point{X: 500, Y: 150}, To: &protocol.Point{X: 500, Y: 1000},
 	})
 	if result.Outcome != OutcomeExecuted {
@@ -464,6 +463,9 @@ func TestRawSwipeAmbiguousMessageIsExecutable(t *testing.T) {
 	}
 	if got := swipeCount(h); got != 1 {
 		t.Fatalf("raw swipe dispatched %d gestures, want 1", got)
+	}
+	if len(result.Warnings) != 0 {
+		t.Fatal("raw swipe gained competition warning")
 	}
 }
 

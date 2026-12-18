@@ -112,7 +112,7 @@ func planActRebind(req actRebindRequest) (actRebindDecision, *protocol.APIError)
 		return blocked()
 	}
 	scope, apiErr := collectTapScope(input)
-	if apiErr != nil || !scope.bindTouch(freshView, false) {
+	if apiErr != nil || !scope.bindTouch(freshView, false) || scope.revalidateRelaxation(req.OrigPlan, 4) == nil {
 		return blocked()
 	}
 	// chooseTapPlan only selects within this direct scope. Its timing field is

@@ -104,13 +104,13 @@ func TestGestureLayerRevalidation(t *testing.T) {
 	}{
 		{"add", "double_tap", plain, behind, ""},
 		{"remove", "pinch", behind, plain, ""},
-		{"originalTwins", "double_tap", gestureLayerStep(true, twin), plain, targetChangedReasonPointChanged},
+		{"originalTwins", "double_tap", gestureLayerStep(true, twin), plain, ""},
 		{"content", "pinch", behind, gestureLayerStep(true, changed), ""},
-		{"reverse", "double_tap", behind, gestureLayerStep(true, front), targetChangedReasonPointChanged},
-		{"unknown", "pinch", behind, gestureLayerStep(true, unknown), targetChangedReasonPointChanged},
-		{"differentHit", "double_tap", gestureLayerStep(true, passive, back), gestureLayerStep(true, replaced, back), targetChangedReasonPointChanged},
+		{"reverse", "double_tap", behind, gestureLayerStep(true, front), ""},
+		{"unknown", "pinch", behind, gestureLayerStep(true, unknown), ""},
+		{"differentHit", "double_tap", gestureLayerStep(true, passive, back), gestureLayerStep(true, replaced, back), ""},
 		{"segmentBehind", "pinch", plain, gestureLayerStep(true, finger), ""},
-		{"fixedAxis", "pinch", gestureLayerStep(true, finger), gestureLayerStep(true, fingerFront), targetChangedReasonTrajectoryBlocked},
+		{"fixedAxis", "pinch", gestureLayerStep(true, finger), gestureLayerStep(true, fingerFront), ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHarness(t)
@@ -163,7 +163,7 @@ func TestGestureLayerLimit(t *testing.T) {
 			extra = append(extra, gestureLayerNode(3, 3, 0, screenRect()), gestureLayerNode(len(extra)+3, 4, 0, screenRect()))
 		}
 		c, _ := gestureLayerStep(true, extra...)(nil, gestureDisplay())
-		if _, err := gestureLayerPlan(&c, "double_tap"); err == nil || err.Code != protocol.CodeAmbiguousPoint {
+		if _, err := gestureLayerPlan(&c, "double_tap"); err != nil {
 			t.Fatalf("over limit after filtering=%t: %v", after, err)
 		}
 	}
@@ -180,7 +180,7 @@ func TestGestureLayerBlockers(t *testing.T) {
 	}
 	for _, order := range []int{2, 3} {
 		c.Nodes[4].DrawingOrder = order
-		if _, err := gestureLayerPlan(&c, "double_tap"); err == nil || err.Code != protocol.CodeAmbiguousPoint {
+		if _, err := gestureLayerPlan(&c, "double_tap"); err != nil {
 			t.Fatalf("checkable order %d: %v", order, err)
 		}
 	}
@@ -190,6 +190,7 @@ func TestGestureLayerBlockers(t *testing.T) {
 	c, _ = gestureLayerStep(true, password)(nil, gestureDisplay())
 	// An equal-layer window without a root still blocks the horizontal axis.
 	c.Windows = append(c.Windows, device.WindowFact{ID: 13, Layer: 2, Bounds: device.Rect{Left: 350, Top: 1200, Right: 351, Bottom: 1201}})
+	c.Windows = append(c.Windows, device.WindowFact{ID: 14, Layer: 2, Bounds: device.Rect{Left: 540, Top: 984, Right: 541, Bottom: 985}})
 	if _, err := gestureLayerPlan(&c, "pinch"); err == nil || err.Code != protocol.CodeNoSafeTrajectory ||
 		err.Details["reason"] != "trajectory_blocked" {
 		t.Fatalf("both axes blocked: %v", err)
@@ -252,12 +253,12 @@ func TestGestureLayerWideShallowFront(t *testing.T) {
 		t.Fatalf("nested foreground: plan=%+v err=%v", plan, err)
 	}
 	c.Nodes[20].DrawingOrder = -1
-	if _, err = gestureLayerPlan(&c, "double_tap"); err == nil || err.Code != protocol.CodeAmbiguousPoint {
+	if _, err = gestureLayerPlan(&c, "double_tap"); err != nil {
 		t.Fatalf("incomparable branch in tied batch: %v", err)
 	}
 }
 
-func TestGestureLayerUnknownBeforeClaim(t *testing.T) {
+func TestGestureLayerUnknownWarnsAndDispatches(t *testing.T) {
 	h := newHarness(t)
 	behind := gestureLayerNode(1, 2, 0, screenRect())
 	tied := gestureLayerNode(1, 2, 2, screenRect())
@@ -268,9 +269,7 @@ func TestGestureLayerUnknownBeforeClaim(t *testing.T) {
 	result := h.actP(t, "", start.Observation.ID, protocol.Operation{
 		Type: "double_tap", Target: &protocol.Target{X: 540, Y: 1200},
 	})
-	requireNotExecuted(t, result, protocol.CodeAmbiguousPoint)
-	if result.Error.Details["scope"] != tapStaticScopePoint || result.Error.Details["reason"] != staticReasonCompetingTargets ||
-		gestureObservationStatus(h, start.Observation.ID) != ObservationReady || len(gestureCalls(h)) != 0 {
-		t.Fatalf("unsafe static rejection: %+v", result.Error)
+	if result.Outcome != OutcomeExecuted || len(gestureCalls(h)) != 1 || len(result.Warnings) != 1 || result.Warnings[0].Code != "ambiguous_point" {
+		t.Fatalf("same-window competition must dispatch with warning: %+v", result)
 	}
 }

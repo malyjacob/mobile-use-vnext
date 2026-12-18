@@ -98,7 +98,7 @@ func TestRefIntentWindowAndOrder(t *testing.T) {
 		back, front   int
 		ok            bool
 	}{
-		{"ordered", false, true, 0, 1, true}, {"equal", false, true, 1, 1, true}, {"absent", false, false, 0, 0, true}, {"reversed", true, true, 2, 1, false}, {"drawer", true, false, 0, 0, true}, {"drawer_first", true, false, 0, 0, true},
+		{"ordered", false, true, 0, 1, true}, {"equal", false, true, 1, 1, true}, {"absent", false, false, 0, 0, true}, {"reversed", true, true, 2, 1, true}, {"drawer", true, false, 0, 0, true}, {"drawer_first", true, false, 0, 0, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			class := "android.widget.FrameLayout"
@@ -126,7 +126,10 @@ func TestRefIntentWindowAndOrder(t *testing.T) {
 			if (p != nil) != tc.ok {
 				t.Fatalf("panel allowed=%v", p != nil)
 			}
-			if tc.drawer && tc.ok {
+			if tc.name == "reversed" && (p.relaxLevel != relaxLevelL2 || len(p.warnings) != 0) {
+				t.Fatal("enclosing foreground scroll must use silent L2")
+			}
+			if tc.drawer && tc.ok && tc.name != "reversed" {
 				bg := scrollAxisTestNode(t, v, r)
 				if !refFacts(v, bg, true).denied {
 					t.Fatal("background must not close drawer")

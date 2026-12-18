@@ -543,10 +543,11 @@ func TestRecoveryInvariants(t *testing.T) {
 // the same O and a new P, and that retry actually succeeds.
 func TestRecoveryRetryKeepsObservation(t *testing.T) {
 	h := newHarness(t)
-	h.device.scriptCaptures(overlayCaptureStep())
+	// The static refusal is now a real same-layer cross-window conflict.
+	h.device.scriptCaptures(coordinateOverlapStep(true, false, true))
 	start := h.startSession()
 	result := h.actCoordinate(t, start.Observation.ID, protocol.Operation{
-		Type: "tap", Target: &protocol.Target{X: 500, Y: 150},
+		Type: "tap", Target: &protocol.Target{X: 300, Y: 200},
 	})
 	requireNotExecuted(t, result, ambiguousPointCode)
 	requireRecovery(t, result, protocol.RecoveryEntryRetry, protocol.RecoveryReferenceO,

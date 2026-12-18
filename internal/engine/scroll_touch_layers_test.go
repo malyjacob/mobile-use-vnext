@@ -82,9 +82,9 @@ func TestScrollTouchLayersAxes(t *testing.T) {
 		{"exclusive_ref_extra_axis", scrollOverlayTestRect(200, 0, 880, 2400), 0, true, 100},
 		{"point_no_extra_axis", scrollOverlayTestRect(200, 0, 880, 2400), 0, false, 540},
 		{"foreground_middle", scrollOverlayTestRect(500, 1100, 580, 1300), 2, false, 540},
-		{"blocked_point", screenRect(), 2, false, -1},
-		{"blocked_ref", screenRect(), 2, true, -1},
-		{"later_blocker", screenRect(), 1, false, -1},
+		{"blocked_point", screenRect(), 2, false, 540},
+		{"blocked_ref", screenRect(), 2, true, 540},
+		{"later_blocker", screenRect(), 1, false, 540},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			obs, v := scrollLayerInputs(t, []rawNodeSpec{
@@ -249,6 +249,13 @@ func TestScrollTouchLayersSelector(t *testing.T) {
 				proposalRequireSwipe(t, h, want)
 				return
 			}
+			if mode == "flip" || mode == "tie" {
+				issue42RequireExecutedScroll(t, result)
+				if len(swipeCalls(h)) != 1 {
+					t.Fatal("must dispatch selected container once")
+				}
+				return
+			}
 			requireActRejectionDetails(t, result, "scroll", "", targetChangedReasonPointChanged)
 			proposalRequireNoDispatch(t, h)
 		})
@@ -289,7 +296,7 @@ func TestScrollTouchLayersGuardrails(t *testing.T) {
 		horizontal := scrollOverlayTestList(0, scrollOverlayTestRect(0, 0, 1080, 400))
 		horizontal.Class = "android.widget.HorizontalScrollView"
 		obs, _ := scrollLayerInputs(t, []rawNodeSpec{root, full, horizontal}, 0, 1)
-		if p, err := resolveScrollPlan(obs, &point); p != nil || err == nil || err.Details["reason"] != staticReasonAxisMismatch {
+		if p, err := resolveScrollPlan(obs, &point); p == nil || err != nil || p.containerIndex != 1 || len(p.warnings) != 1 || p.warnings[0].Code != "ambiguous_point" {
 			t.Fatalf("must not promote the lower list: %+v %+v", p, err)
 		}
 	})
@@ -298,15 +305,15 @@ func TestScrollTouchLayersGuardrails(t *testing.T) {
 		horizontal.Class = "android.widget.HorizontalScrollView"
 		obs, v := scrollLayerInputs(t, []rawNodeSpec{root, full, horizontal, horizontal}, 0, 1, 1)
 		v.capture.Nodes[3].HasWindowID = false
-		if p, err := resolveScrollPlan(obs, &point); p != nil || err == nil || err.Code != protocol.CodeAmbiguousPoint {
+		if p, err := resolveScrollPlan(obs, &point); p == nil || err != nil || p.containerIndex != 1 || p.start.Y < 400 || p.end.Y < 400 {
 			t.Fatalf("cannot accept the only vertical list behind tied owners: %+v %+v", p, err)
 		}
 	})
 	t.Run("full_cover_blocks_ancestor_fallback", func(t *testing.T) {
 		r := scrollOverlayTestRect(0, 0, 1080, 400)
 		obs, _ := scrollLayerInputs(t, []rawNodeSpec{root, full, scrollOverlayTestList(1, r), scrollOverlayTestButton(0, r, "cover")}, 0, 1, 2)
-		if p, err := resolveScrollPlan(obs, &point); p != nil || err == nil || err.Code != protocol.CodeNoSafeTrajectory {
-			t.Fatalf("cannot escape complete cover by switching to outer: %+v %+v", p, err)
+		if p, err := resolveScrollPlan(obs, &point); p == nil || err != nil || p.containerIndex != 2 || p.relaxLevel != relaxLevelL2 {
+			t.Fatalf("must keep selected inner container on L2: %+v %+v", p, err)
 		}
 	})
 	t.Run("background_child_without_order", func(t *testing.T) {

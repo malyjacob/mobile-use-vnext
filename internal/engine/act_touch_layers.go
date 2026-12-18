@@ -94,12 +94,6 @@ func (l *touchLayers) above(a, b int) bool {
 // Only the two raw siblings at the fork have comparable paint indices.
 // An unavailable path never qualifies for the sibling-order fallback.
 func (l *touchLayers) compare(a, b int) (bool, touchOrderSource) {
-	return l.compareFork(a, b, nil)
-}
-
-// An optional walk accounts for extra lineage work and returns the sibling
-// on b's side, so intent checks use exactly the same fork as ordinary order.
-func (l *touchLayers) compareFork(a, b int, walk *intentWalk) (bool, touchOrderSource) {
 	if a == b || !l.valid(a) || !l.valid(b) {
 		return false, orderUnknown
 	}
@@ -118,7 +112,7 @@ func (l *touchLayers) compareFork(a, b int, walk *intentWalk) (bool, touchOrderS
 	depth := 0
 	for !l.topo.isAncestor(ns[x].Parent, b) {
 		depth++
-		if walk != nil && !walk.step(depth) {
+		if depth%64 == 0 && l.view != nil && l.view.planningCancelled() {
 			return false, orderUnknown
 		}
 		x = ns[x].Parent
@@ -133,7 +127,7 @@ func (l *touchLayers) compareFork(a, b int, walk *intentWalk) (bool, touchOrderS
 	depth = 0
 	for ns[y].Parent != fork {
 		depth++
-		if walk != nil && !walk.step(depth) {
+		if depth%64 == 0 && l.view != nil && l.view.planningCancelled() {
 			return false, orderUnknown
 		}
 		y = ns[y].Parent
@@ -142,9 +136,6 @@ func (l *touchLayers) compareFork(a, b int, walk *intentWalk) (bool, touchOrderS
 		}
 	}
 	left, right := &ns[x], &ns[y]
-	if walk != nil {
-		walk.branch = y
-	}
 	if left.HasDrawingOrder && left.DrawingOrder < 0 || right.HasDrawingOrder && right.DrawingOrder < 0 {
 		return false, orderUnknown
 	}

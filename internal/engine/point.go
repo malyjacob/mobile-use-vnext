@@ -11,7 +11,7 @@ import (
 
 // pointState is the fixed result of resolving one logical display point in a
 // public tree. Unique and set results prove the deepest hit set on the fresh
-// frame, an ambiguous point is rejected before claim, and none keeps the
+// frame for swipe; ordinary coordinates use window evidence. None keeps the
 // foreground-only behavior.
 type pointState string
 
@@ -25,14 +25,18 @@ const (
 // pointCheck keeps the original indices immutable across attempts. Only the
 // timing and the attempt-local editor index are updated during revalidation.
 type pointCheck struct {
-	intent      *tapIntent
-	x, y        int
-	state       pointState
-	index       int
-	indices     []int
-	mode        string
-	foreground  pointForeground
-	freshEditor int // one-based, zero for ordinary coordinate focus
+	warnings                             []protocol.WarningView
+	windowKnown, windowPresent           bool
+	windowID                             int
+	freshWindowKnown, freshWindowPresent bool
+	freshWindowID                        int
+	x, y                                 int
+	state                                pointState
+	index                                int
+	indices                              []int
+	mode                                 string
+	foreground                           pointForeground
+	freshEditor                          int // one-based, zero for ordinary coordinate focus
 	// empty distinguishes a genuinely empty deepest hit set from an oversized
 	// set that stays in the foreground-only fallback. An empty set is re-proved
 	// as still empty on the fresh frame, so a point that was blank cannot later
@@ -117,8 +121,8 @@ func resolvePoint(tree *protocol.Node, x, y int) (string, pointState) {
 }
 
 // resolveObservedPoint resolves the operation's coordinate target in the
-// observation projection the caller read. Ambiguity is rejected here, before
-// claim, capture or any device read; no node keeps the foreground-only path.
+// observation projection the caller read. Same-window coordinate competition
+// is recorded as a planning warning; swipe retains its original hit-set proof.
 func resolveObservedPoint(obs *observationState, operation *protocol.Operation) (*pointCheck, *protocol.APIError) {
 	x, y, ok := coordinatePoint(operation)
 	if !ok {
@@ -137,18 +141,32 @@ func resolveObservedPoint(obs *observationState, operation *protocol.Operation) 
 	if apiErr != nil {
 		return nil, apiErr
 	}
-	var intent *tapIntent
-	if frame.blocked && operation.Type == "tap" {
-		w := intentWalk{view: view}
-		if extra, proof := w.pointFrame(frame, x, y, operation, nil); extra != nil {
-			frame, intent = extra, proof
-		}
-		if view.planningCancelled() {
-			return nil, stoppedActRevalidation()
-		}
-	}
 	hits := frame.hits
-	check := &pointCheck{x: x, y: y, state: pointNone, index: -1, foreground: frame.pointForeground, intent: intent}
+	check := &pointCheck{x: x, y: y, state: pointNone, index: -1, foreground: frame.pointForeground}
+	if operation.Type != "swipe" {
+		if !view.sourceValidated {
+			checkTapSourceMapping(view, topo, -1)
+		}
+		known, present, id, err := coordinateWindow(obs.Projection.Capture, x, y)
+		if err != nil {
+			return nil, err
+		}
+		check.windowKnown, check.windowPresent, check.windowID = known, present, id
+		// Static labels may retain a source hint; revalidation never treats it as authority.
+		if len(hits) == 1 {
+			if index, ok := obs.Projection.Source[hits[0].Ref]; ok {
+				check.state = pointUnique
+				check.index = index
+				check.indices = []int{index}
+			}
+		}
+		check.warnings, err = coordinatePointWarnings(view, frame, operation, x, y)
+		if err != nil {
+			return nil, err
+		}
+		check.took = time.Since(started)
+		return check, nil
+	}
 	if frame.blocked {
 		check.state = pointAmbiguous
 		check.took = time.Since(started)
@@ -192,54 +210,7 @@ func resolveObservedPoint(obs *observationState, operation *protocol.Operation) 
 		return check, nil
 	}
 
-	if len(hits) > maxPointHitSet {
-		owners := collectPointOwners(view, hits)
-		matching := filterMatchingPointOwners(owners, operation)
-		candidates := matching
-		if len(candidates) == 0 {
-			candidates = owners
-		}
-		if len(candidates) == 0 {
-			candidates = hits
-		}
-		check.state = pointAmbiguous
-		check.took = time.Since(started)
-		return check, newAmbiguousPointError(obs, view, operation, candidates)
-	}
-
-	owners := collectPointOwners(view, hits)
-	if len(owners) <= 1 {
-		if indices, mapped := collectPointRawIndices(obs, hits); mapped {
-			check.state = pointSet
-			check.indices = indices
-			check.mode = pointModeSet
-		}
-		check.took = time.Since(started)
-		return check, nil
-	}
-
-	matching := filterMatchingPointOwners(owners, operation)
-	inner := innermostPointOwners(view, matching)
-	if len(inner) == 1 {
-		if indices, mapped := collectPointRawIndices(obs, hits); mapped {
-			check.state = pointSet
-			check.indices = indices
-			check.mode = pointModeDisambiguated
-		}
-		check.took = time.Since(started)
-		return check, nil
-	}
-
-	candidates := inner
-	if len(candidates) == 0 {
-		candidates = matching
-	}
-	if len(candidates) == 0 {
-		candidates = owners
-	}
-	check.state = pointAmbiguous
-	check.took = time.Since(started)
-	return check, newAmbiguousPointError(obs, view, operation, candidates)
+	return check, nil
 }
 
 func collectPointRawIndices(obs *observationState, nodes []*protocol.Node) ([]int, bool) {

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"sort"
 	"time"
 
 	"github.com/malyjacob/mobile-use-vnext/internal/device"
@@ -40,6 +41,7 @@ type gesturePoint struct {
 // computed before claim from the observed capture only and carries no live
 // device state.
 type gesturePlan struct {
+	warnings   []protocol.WarningView
 	kind       string
 	amount     string // pinch only: small or normal
 	direction  string // pinch only: expand or contract
@@ -132,6 +134,9 @@ func planStaticGesture(obs *observationState, operation *protocol.Operation) (*g
 		return nil, protocol.NewError(422, protocol.CodeInvalidCoordinates, "坐标超出目标屏幕")
 	}
 	capture := obs.Projection.Capture
+	if _, err := validateTapRawTopology(capture); err != nil {
+		return nil, err
+	}
 	if capture.Display.ID != obs.Screen.ID ||
 		capture.Display.Width != obs.Screen.Width ||
 		capture.Display.Height != obs.Screen.Height ||
@@ -160,6 +165,16 @@ func planStaticGesture(obs *observationState, operation *protocol.Operation) (*g
 		window: window, gestureCenter: center,
 		x: x, y: y,
 	}
+	if center.ambiguous {
+		sort.SliceStable(center.competitors, func(i, j int) bool {
+			a, b := &capture.Nodes[center.competitors[i]], &capture.Nodes[center.competitors[j]]
+			return a.Clickable && !b.Clickable
+		})
+		plan.warnings = append(plan.warnings, rawCoordinateWarning(obs, "ambiguous_point", center.competitors))
+		if stopped() {
+			return nil, stoppedActRevalidation()
+		}
+	}
 	if operation.Type == gestureKindDoubleTap {
 		// A double tap proves only its one center; the center must still lie in
 		// the window's usable touch range and the owner's clipped rectangle.
@@ -184,7 +199,8 @@ func planStaticGesture(obs *observationState, operation *protocol.Operation) (*g
 		return nil, gestureNoSafeTrajectory("insufficient_travel")
 	}
 	plan.near, plan.far = near, far
-	layout, reason := chooseGestureAxis(plan, rangeRect, &gestureObstacles{obstacles, stopped})
+	_ = obstacles
+	layout, reason := chooseRelaxedGestureAxis(obs, plan, rangeRect, stopped)
 	if stopped() {
 		return nil, stoppedActRevalidation()
 	}
@@ -240,7 +256,7 @@ func selectGestureWindow(capture *device.Capture, x, y int, foregroundPackage st
 			return device.WindowFact{}, gestureHierarchyUnavailable()
 		}
 		seen[window.ID] = struct{}{}
-		if window.Bounds.Empty() || !window.Bounds.Contains(x, y) {
+		if window.Bounds.Empty() || !coordinateWindowRect(window).Contains(x, y) {
 			continue
 		}
 		if len(candidates) == 0 || window.Layer > bestLayer {
@@ -276,10 +292,10 @@ func selectGestureWindow(capture *device.Capture, x, y int, foregroundPackage st
 func windowObstacles(windows []device.WindowFact, selected device.WindowFact) []device.Rect {
 	var obstacles []device.Rect
 	for _, window := range windows {
-		if window.ID == selected.ID || window.Layer < selected.Layer || window.Bounds.Empty() {
+		if window.ID == selected.ID || window.Layer < selected.Layer || coordinateWindowRect(window).Empty() {
 			continue
 		}
-		obstacles = append(obstacles, window.Bounds)
+		obstacles = append(obstacles, coordinateWindowRect(window))
 	}
 	return obstacles
 }
@@ -349,7 +365,7 @@ func gestureInteractive(node *device.RawNode) bool {
 	if node == nil {
 		return false
 	}
-	return node.Clickable || node.LongClickable || node.Scrollable || node.Editable
+	return rawTouchBlocker(node)
 }
 
 // nearestGestureOwner walks the raw parent chain inside one window and returns
@@ -598,43 +614,14 @@ func (e *Engine) revalidateGestureTarget(work *workState, obs *observationState,
 		return capture, nil, gestureTargetChangedPoint()
 	}
 	revoked := func() bool { return e.workRevoked(work) }
-	center, obstacles, rangeRect, apiErr := resolveGestureCenter(capture, freshWindow, plan.x, plan.y, revoked)
-	if apiErr != nil {
-		if apiErr.Code == protocol.CodeHierarchyFailed || apiErr.Code == protocol.CodeStopped {
-			return capture, nil, apiErr
-		}
-		return capture, nil, gestureTargetChangedPoint()
+	if _, err := validateTapRawTopology(capture); err != nil {
+		return capture, nil, err
 	}
-	owner := center.ownerIndex
-	if plan.windowOwned {
-		if owner >= 0 {
-			return capture, nil, gestureTargetChangedPoint()
-		}
-	} else {
-		if owner < 0 || plan.ownerIndex < 0 || plan.ownerIndex >= len(obs.Projection.Capture.Nodes) {
-			return capture, nil, gestureTargetChangedPoint()
-		}
-		originalOwner := &obs.Projection.Capture.Nodes[plan.ownerIndex]
-		match, state := matchActTargetWithOptions(work.Ctx, revoked,
-			obs.Projection.Capture, capture, originalOwner,
-			defaultActMatchOptions().withoutTranslation())
-		switch state {
-		case actProbeUnique:
-		case actProbeCancelled:
-			return capture, nil, stoppedActRevalidation()
-		case actProbeBudgetExhausted, actProbeMalformed:
-			return capture, nil, gestureHierarchyUnavailable()
-		default:
-			return capture, nil, gestureTargetChangedPoint()
-		}
-		if indexOf(capture, match.raw) != owner ||
-			!gestureHitsCompatible(plan, center, obs.Projection.Capture, capture, revoked) {
-			if revoked() {
-				return capture, nil, stoppedActRevalidation()
-			}
-			return capture, nil, gestureTargetChangedPoint()
-		}
+	if err := checkGestureWindowEvidence(capture, revoked); err != nil {
+		return capture, nil, err
 	}
+	rangeRect := capture.Display.Bounds().Intersect(freshWindow.Touchable)
+	obstacles := windowObstacles(capture.Windows, freshWindow)
 	if plan.kind == gestureKindDoubleTap {
 		if !rangeRect.Contains(plan.x, plan.y) {
 			return capture, nil, gestureTargetChangedPoint()
@@ -654,7 +641,6 @@ func (e *Engine) revalidateGestureTarget(work *workState, obs *observationState,
 	}
 	updated := *plan
 	updated.window = freshWindow
-	updated.gestureCenter = center
 	return capture, &gestureFrame{capture: capture, plan: &updated, targetUID: identity.AppUID}, nil
 }
 

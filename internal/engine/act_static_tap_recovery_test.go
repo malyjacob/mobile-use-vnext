@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/malyjacob/mobile-use-vnext/internal/device"
@@ -241,7 +242,25 @@ func TestStaticTextRefRecoveryStopsBeforeExternalFallback(t *testing.T) {
 			details := proposalRequireStaticReason(t, result, protocol.CodeTextTargetUnknown, textReasonTargetNotEditable)
 			requireTextDetail(t, details, "stage", "target")
 			requireTextDispatch(t, details, "not_attempted", "not_attempted", "not_attempted")
-			proposalRequireCandidateExecutable(t, proposalCandidates(t, details), external.Ref)
+			candidates := proposalCandidates(t, details)
+			if strings.HasPrefix(name, "d1b-") {
+				// These fixtures have no same-window proof for the external
+				// overlapping interactive ancestor: it remains a hard boundary.
+				found := false
+				for _, candidate := range candidates {
+					if candidate["ref"] == external.Ref {
+						found = true
+						if candidate["executable"] != false {
+							t.Fatal("unproven-window target executable")
+						}
+					}
+				}
+				if !found {
+					t.Fatal("external candidate missing")
+				}
+			} else {
+				proposalRequireCandidateExecutable(t, candidates, external.Ref)
+			}
 			requireTextRefNoTapDispatch(t, dev, 0, 0, 0)
 			requireReadyObservation(t, h, start.Observation.ID)
 		})

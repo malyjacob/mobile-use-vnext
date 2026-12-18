@@ -1791,6 +1791,9 @@ func pointOwner(scope *tapScope, x, y int) (*tapCarrier, bool) {
 }
 
 func revalidatedPointOwner(view *tapPublicView, scope *tapScope, x, y int) (*tapCarrier, bool) {
+	if scope == nil || !scope.acceptPoint(x, y) {
+		return nil, false
+	}
 	if carrier, ok := pointOwner(scope, x, y); ok {
 		return carrier, true
 	}
@@ -1830,8 +1833,11 @@ func inputPlanStrategyForPoint(scope *tapScope, carrier *tapCarrier) string {
 // permits an unbound search after a previously bound carrier was lost.
 func reselectTapPoint(scope *tapScope, input *tapInput, fixed *tapCarrier,
 	allowUnbound bool) (tapCandidate, bool) {
+	if scope.relaxLevel == relaxLevelL3 {
+		return reselectRelaxedTapPoint(scope, input, fixed, allowUnbound)
+	}
 	for round := range scope.rounds {
-		if x, y, strategy, ok := fixedCarrierSafePoint(round, input.targetRaw, fixed); ok {
+		if x, y, strategy, ok := fixedCarrierSafePoint(round, input.targetRaw, fixed); ok && round.acceptPoint(x, y) {
 			return tapCandidate{x: x, y: y, strategy: strategy, carrier: fixed}, true
 		}
 		if allowUnbound {

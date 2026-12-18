@@ -280,7 +280,7 @@ func TestGestureNormalRejectedWhenOnlySmallFits(t *testing.T) {
 	}
 }
 
-func TestGestureTrajectoryBlockedBothAxes(t *testing.T) {
+func TestGestureLocalOverlapBothAxesWarns(t *testing.T) {
 	h := newHarness(t)
 	// Two clickable obstacles cover the normal far segments on both axes but
 	// not the center.
@@ -306,13 +306,10 @@ func TestGestureTrajectoryBlockedBothAxes(t *testing.T) {
 		Type: "pinch", Target: &protocol.Target{X: 540, Y: 1200},
 		Direction: "expand", Amount: "normal",
 	})
-	requireNotExecuted(t, result, protocol.CodeNoSafeTrajectory)
-	if reason, _ := result.Error.Details["reason"].(string); reason != "trajectory_blocked" {
-		t.Fatalf("reason = %q, want trajectory_blocked (%+v)", reason, result.Error)
+	if result.Outcome != OutcomeExecuted || len(gestureCalls(h)) != 1 || len(result.Warnings) != 1 || result.Warnings[0].Code != "overlapped_trajectory" {
+		t.Fatalf("local overlap: %+v", result)
 	}
-	if len(gestureCalls(h)) != 0 {
-		t.Fatalf("a blocked plan dispatched a gesture")
-	}
+
 }
 
 func TestGestureAmbiguousTopWindowRejected(t *testing.T) {
@@ -395,7 +392,7 @@ func TestGestureRequiresInputGeneration(t *testing.T) {
 
 // ---------------------------------------------------------- revalidation
 
-func TestGestureRevalidationPointChangedConsumesO(t *testing.T) {
+func TestGestureRevalidationSameWindowOwnerChangeAllowed(t *testing.T) {
 	h := newHarness(t)
 	page := gesturePage{}
 	changed := gesturePage{owner: true}
@@ -406,13 +403,10 @@ func TestGestureRevalidationPointChangedConsumesO(t *testing.T) {
 	result := h.actP(t, "", start.Observation.ID, protocol.Operation{
 		Type: "double_tap", Target: &protocol.Target{X: 540, Y: 1200},
 	})
-	requireNotExecuted(t, result, protocol.CodeTargetChanged)
-	if reason, _ := result.Error.Details["reason"].(string); reason != targetChangedReasonPointChanged {
-		t.Fatalf("reason = %q (%+v)", reason, result.Error)
+	if result.Outcome != OutcomeExecuted || len(gestureCalls(h)) != 1 {
+		t.Fatalf("same-window owner change: %+v", result)
 	}
-	if len(gestureCalls(h)) != 0 {
-		t.Fatalf("a failed revalidation dispatched a gesture")
-	}
+
 }
 
 func TestGestureRevalidationTrajectoryBlockedConsumesO(t *testing.T) {
@@ -428,7 +422,11 @@ func TestGestureRevalidationTrajectoryBlockedConsumesO(t *testing.T) {
 	h.device.scriptCaptures(gesturePageStep(page))
 	start := h.startSession()
 	h.armGestureTasks()
-	h.device.scriptCaptures(gesturePageStep(changed))
+	h.device.scriptCaptures(func(f *fakeDevice, d device.Display) (device.Capture, error) {
+		c, e := gesturePageStep(changed)(f, d)
+		c.Windows = append(c.Windows, device.WindowFact{ID: 13, Layer: 2, Bounds: extra.Bounds})
+		return c, e
+	})
 	result := h.actP(t, "", start.Observation.ID, protocol.Operation{
 		Type: "pinch", Target: &protocol.Target{X: 540, Y: 1200},
 		Direction: "expand", Amount: "normal",

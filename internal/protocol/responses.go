@@ -1167,12 +1167,14 @@ type Result struct {
 	// AutoRecovery is the explicit zero-dispatch recovery marker of an action
 	// that reached dispatch anyway. It is nil unless a transient retry or one
 	// rebind actually happened; it sits between text_input and
-	// target_reference on the wire.
+	// warnings and target_reference on the wire.
 	AutoRecovery *AutoRecoveryView
-	Observation  *Observation
-	Inspection   *InspectionView
-	App          *AppView
-	Shell        *ShellView
+	// Warnings follow auto_recovery and precede target_reference.
+	Warnings    []WarningView
+	Observation *Observation
+	Inspection  *InspectionView
+	App         *AppView
+	Shell       *ShellView
 	// Wait is the bounded outcome fact of a condition wait. It is published for
 	// the tool that owns this kind only, between shell and notification.
 	Wait *WaitResult
@@ -1271,6 +1273,17 @@ func (r *Result) MarshalJSONTo(enc *jsontext.Encoder) error {
 			return err
 		}
 		if err := r.AutoRecovery.MarshalJSONTo(enc); err != nil {
+			return err
+		}
+	}
+	if len(r.Warnings) > 0 {
+		if !ValidWarnings(r.Warnings) {
+			return fmt.Errorf("invalid warnings")
+		}
+		if err := writeName(enc, "warnings"); err != nil {
+			return err
+		}
+		if err := json.MarshalEncode(enc, r.Warnings); err != nil {
 			return err
 		}
 	}

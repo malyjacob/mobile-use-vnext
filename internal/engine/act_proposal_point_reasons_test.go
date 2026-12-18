@@ -236,7 +236,7 @@ func TestProposalPointSwipeNeverAmbiguousEvenOver64(t *testing.T) {
 	}
 }
 
-func TestProposalPointCompetingOwnersDisambiguateAndReject(t *testing.T) {
+func TestProposalPointCompetingOwnersDispatchWithWarnings(t *testing.T) {
 	bounds := device.Rect{Left: 100, Top: 200, Right: 900, Bottom: 600}
 	pointX, pointY := 500, 400
 
@@ -267,7 +267,7 @@ func TestProposalPointCompetingOwnersDisambiguateAndReject(t *testing.T) {
 		proposalRequireTap(t, harnessUnderTest, [2]int{pointX, pointY})
 	})
 
-	t.Run("two_tap_owners_reject_with_candidates", func(t *testing.T) {
+	t.Run("two_tap_owners_dispatch_with_original_refs", func(t *testing.T) {
 		pageStep := proposalCaptureStep(func(display device.Display) device.Capture {
 			root := revalRoot(display.ID, 1, 2)
 			firstTap := proposalClickableNode(1, 0, 1, display, bounds,
@@ -291,39 +291,32 @@ func TestProposalPointCompetingOwnersDisambiguateAndReject(t *testing.T) {
 					X: pointX, Y: pointY,
 				},
 			})
-		details := proposalRequireStaticReason(t, result,
-			protocol.CodeAmbiguousPoint, "competing_targets")
-		proposalRequireDetailString(t, details, "scope", "point")
-		if _, exists := details["scope_ref"]; exists {
-			t.Fatalf("point-scope ambiguity must omit scope_ref: %#v", details)
+		proposalRequireExecuted(t, result)
+		if len(result.Warnings) != 1 || result.Warnings[0].Code != "ambiguous_point" {
+			t.Fatalf("warnings: %+v", result.Warnings)
 		}
-		candidates := proposalCandidates(t, details)
-		if len(candidates) != 2 {
-			t.Fatalf("candidate count = %d, want 2: %#v", len(candidates), candidates)
+		refs := result.Warnings[0].Refs
+		if len(refs) != 2 || !(refs[0] == firstNode.Ref && refs[1] == secondNode.Ref || refs[1] == firstNode.Ref && refs[0] == secondNode.Ref) {
+			t.Fatalf("original refs: %v", refs)
 		}
-		proposalRequireCandidateRefs(t, candidates, firstNode.Ref, secondNode.Ref)
-		proposalRequireCandidateRelation(t, candidates, firstNode.Ref, "competing")
-		proposalRequireCandidateRelation(t, candidates, secondNode.Ref, "competing")
-		if status := observationStatus(harnessUnderTest, start.Observation.ID); status != ObservationReady {
-			t.Fatalf("observation status = %q, want ready", status)
+		if observationStatus(harnessUnderTest, start.Observation.ID) != ObservationRetired {
+			t.Fatal("claimed O not retired")
 		}
-		proposalRequireNoDispatch(t, harnessUnderTest)
+		proposalRequireTap(t, harnessUnderTest, [2]int{pointX, pointY})
 	})
 }
 
-func TestProposalPointSetFreshFrameDriftReturnsPointChanged(t *testing.T) {
+func TestProposalPointSetFreshSameWindowDriftExecutes(t *testing.T) {
 	pointX, pointY := 500, 500
 	cases := []struct {
 		name    string
 		variant string
-		rejects bool
 	}{
-		{name: "added_overlay", variant: "overlay", rejects: true},
+		{name: "added_overlay", variant: "overlay"},
 		{name: "deleted_node", variant: "deleted"},
 		{name: "replaced_node", variant: "replaced"},
-		// The owner's own Text no longer binds, so the decoration-level change
-		// that "replaced_node" tolerates is rejected here.
-		{name: "owner_text_changed", variant: "owner-text", rejects: true},
+		// Neither owner text nor decoration identity binds a coordinate.
+		{name: "owner_text_changed", variant: "owner-text"},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -345,15 +338,15 @@ func TestProposalPointSetFreshFrameDriftReturnsPointChanged(t *testing.T) {
 						X: pointX, Y: pointY,
 					},
 				})
-			if !testCase.rejects {
-				// A decoration-level change under an unchanged unique owner is
-				// accepted while the coordinates stay fixed.
-				proposalRequireExecuted(t, result)
-				proposalRequireTap(t, harnessUnderTest, [2]int{pointX, pointY})
-				return
+			proposalRequireExecuted(t, result)
+			proposalRequireTap(t, harnessUnderTest, [2]int{pointX, pointY})
+			if len(result.Warnings) != 0 {
+				t.Fatalf("fresh drift leaked warning: %+v", result.Warnings)
 			}
-			proposalRequireTargetChanged(t, result, "point_changed")
-			proposalRequireNoDispatch(t, harnessUnderTest)
+			if observationStatus(harnessUnderTest, start.Observation.ID) != ObservationRetired {
+				t.Fatal("claimed O not retired")
+			}
+
 		})
 	}
 }
@@ -695,10 +688,16 @@ func TestProposalTargetChangedNineReasonMatrix(t *testing.T) {
 
 	t.Run("point_changed", func(t *testing.T) {
 		initialStep := proposalCaptureStep(func(display device.Display) device.Capture {
-			return proposalPointSingleButtonPage(display, "old-point", true)
+			c := proposalPointSingleButtonPage(display, "old-point", true)
+			c.WindowListKnown = true
+			c.Windows = []device.WindowFact{{ID: 7, Layer: 1, Bounds: display.Bounds()}}
+			return c
 		})
 		freshStep := proposalCaptureStep(func(display device.Display) device.Capture {
-			return proposalPointSingleButtonPage(display, "new-point", true)
+			c := proposalPointSingleButtonPage(display, "old-point", true)
+			c.WindowListKnown = true
+			c.Windows = []device.WindowFact{{ID: 8, Layer: 1, Bounds: display.Bounds()}}
+			return c
 		})
 		harnessUnderTest := newHarness(t)
 		harnessUnderTest.device.scriptCaptures(initialStep)

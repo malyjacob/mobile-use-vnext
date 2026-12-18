@@ -58,7 +58,7 @@ func TestLayerRefStatic(t *testing.T) {
 			order, bottom int
 			allow         bool
 		}{
-			{"background", 0, 2600, true}, {"exclusive", 0, 2411, true}, {"inferred_exclusive", 1, 2411, true}, {"foreground", 2, 2600, false}, {"avoid", 2, 2411, true},
+			{"background", 0, 2600, true}, {"exclusive", 0, 2411, true}, {"inferred_exclusive", 1, 2411, true}, {"foreground", 2, 2600, true}, {"avoid", 2, 2411, true},
 		} {
 			t.Run(op+"/"+tc.name, func(t *testing.T) {
 				c := layerRefCapture(d, op, fab, scrollOverlayTestRect(0, 0, 1200, tc.bottom), tc.order)
@@ -106,15 +106,15 @@ func TestLayerRefDispatch(t *testing.T) {
 				ref := proposalFindLabel(t, currentTree(t, h.engine).Root, "target").Ref
 				req := tapRefRequest(id, ref)
 				req.Operation.Type = op
-				count := h.device.captureCount()
 				got := h.actWith(t, "Playerref", req)
 				switch tc.name {
 				case "static":
-					proposalRequireStaticReason(t, got, protocol.CodeNoSafePoint, tapStaticReasonBlocked)
-					if observationStatus(h, id) != ObservationReady || h.device.captureCount() != count {
-						t.Fatal("static rejection consumed observation or captured")
+					proposalRequireExecuted(t, got)
+					proposalRequireTap(t, h, [2]int{300, 200})
+					if len(got.Warnings) != 0 {
+						t.Fatal("L2 must remain silent")
 					}
-					proposalRequireNoDispatch(t, h)
+
 				case "reverse":
 					proposalRequireTargetChanged(t, got, targetChangedReasonScopeBlocked)
 					if observationStatus(h, id) == ObservationReady {
@@ -191,13 +191,13 @@ func TestLayerRefDryRunAndDiagnostics(t *testing.T) {
 			n := publicNodeByRawIndex(p, 2)
 			req := &protocol.Operation{Type: op, Target: &protocol.Target{UseRef: true, Ref: n.Ref}}
 			list := buildStaticCandidates(obs, view, req, []candidateEntry{{node: n, relation: candidateRelationOverlapping}})
-			want := order <= 1
+			want := true
 			if len(list) != 1 || list[0]["executable"] != want {
 				t.Fatalf("%s order=%d expected executable=%v", op, order, want)
 			}
 			plan := &tapPlan{directRef: op == "tap", x: 300, y: 200}
 			_, refs := matchedTapRejectionDiagnostics(obs, view, req, n, n, plan, targetChangedReasonScopeBlocked)
-			if want && len(refs) != 0 || order == 2 && (len(refs) != 1 || refs[0] != publicNodeByRawIndex(p, 1).Ref) {
+			if order <= 1 && len(refs) != 0 || order == 2 && (len(refs) != 1 || refs[0] != publicNodeByRawIndex(p, 1).Ref) {
 				t.Fatalf("%s order=%d unexpected blockers %v", op, order, refs)
 			}
 		}
@@ -310,27 +310,22 @@ func TestLayerRefSubmitDispatch(t *testing.T) {
 }
 
 func TestLayerRefRounds(t *testing.T) {
-	base := screenRect()
-	partial := scrollOverlayTestRect(0, 0, 100, 100)
-	for _, tc := range []struct {
-		soft   device.Rect
-		cancel bool
-		want   int
-	}{{base, false, 1}, {partial, false, 2}, {partial, true, 1}} {
-		stopped := false
-		v := &tapPublicView{stopped: func() bool { return stopped }}
-		s := &tapScope{base: base, facts: &refEvidence{view: v}, soft: []tapBlockedRect{{rect: tc.soft}}}
-		count := 0
-		for round := range s.rounds {
-			count++
-			if (round == s) != (tc.soft == base || count == 2) {
-				t.Fatal("wrong search order")
-			}
-			stopped = tc.cancel
-		}
-		if count != tc.want || len(s.blocked) != 0 {
-			t.Fatalf("rounds=%d hard=%d", count, len(s.blocked))
-		}
+	c := intentCapture(pointFallbackDisplay(), "button")
+	obs := intentObservation(t, c)
+	v, _ := collectTapPublicView(obs)
+	input, _ := buildTapInput(obs, v, publicNodeByRawIndex(obs.Projection, 2))
+	s, _ := collectTapScope(input)
+	s.bindTouch(v, true)
+	var levels []int
+	for round := range s.rounds {
+		levels = append(levels, round.relaxLevel)
+	}
+	if len(levels) != 2 || levels[0] != relaxLevelL1 || levels[1] != relaxLevelL2 {
+		t.Fatalf("rounds %v", levels)
+	}
+	v.stopped = func() bool { return true }
+	for range s.rounds {
+		t.Fatal("cancelled round")
 	}
 }
 
@@ -364,7 +359,7 @@ func TestLayerRefBubbleCannotSwitchToCover(t *testing.T) {
 	obs := &observationState{Projection: p, Screen: d, DisplayID: d.ID}
 	req := protocol.Operation{Type: "tap", Target: &protocol.Target{UseRef: true, Ref: publicNodeByRawIndex(p, 2).Ref}}
 	_, _, plan, err := staticTapRefCheck(obs, &req)
-	if plan != nil || err == nil || err.Code != protocol.CodeNoSafePoint {
+	if plan == nil || err != nil || plan.bubbleAncestorRaw != &obs.Projection.Capture.Nodes[1] || plan.relaxLevel != relaxLevelL2 {
 		t.Fatalf("bubble switched to foreground cover: %v", err)
 	}
 }

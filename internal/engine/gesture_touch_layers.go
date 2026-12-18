@@ -8,6 +8,8 @@ import (
 // gestureCenter retains only frame-local indices. The window itself has no
 // drawing order within its tree and cannot exempt any obstacle.
 type gestureCenter struct {
+	ambiguous   bool
+	competitors []int
 	ownerIndex  int
 	windowOwned bool
 	hits        []int
@@ -33,7 +35,10 @@ func gestureOwners(c *device.Capture, hits []int, windowID int, stopped func() b
 		}
 		inner[owner] = true
 		owners = append(owners, owner)
-		for p := c.Nodes[owner].Parent; p >= 0; p = c.Nodes[p].Parent {
+		for p, steps := c.Nodes[owner].Parent, 0; p >= 0; p, steps = c.Nodes[p].Parent, steps+1 {
+			if steps%64 == 0 && stopped() {
+				return nil, stoppedActRevalidation()
+			}
 			n := &c.Nodes[p]
 			if !n.HasWindowID || n.WindowID != windowID {
 				break
@@ -57,8 +62,7 @@ func gestureOwners(c *device.Capture, hits []int, windowID int, stopped func() b
 	return kept, nil
 }
 
-// Only the deepest set is capped. An arbitrarily wide shallower level
-// cannot hide a deeper hit or evade the second limit after filtering.
+// Collect deepest hits without imposing the obsolete unique-center cap.
 func gestureDeepest(c *device.Capture, hits []int, stopped func() bool) ([]int, *protocol.APIError) {
 	best := -1
 	var deepest []int
@@ -71,12 +75,9 @@ func gestureDeepest(c *device.Capture, hits []int, stopped func() bool) ([]int, 
 			best = depth
 			deepest = deepest[:0]
 		}
-		if depth == best && len(deepest) <= gestureMaxDeepestHits {
+		if depth == best {
 			deepest = append(deepest, hit)
 		}
-	}
-	if len(deepest) > gestureMaxDeepestHits {
-		return nil, gestureAmbiguousPoint()
 	}
 	return deepest, nil
 }
@@ -132,21 +133,15 @@ func resolveGestureCenter(c *device.Capture, window device.WindowFact, x, y int,
 		if rect.Empty() || !n.Visible || lineage[i] || !rawTouchBlocker(n) {
 			continue
 		}
-		if rect.Contains(x, y) {
-			if !center.filtered || !layers.above(owner, i) {
-				return gestureCenter{}, nil, device.Rect{}, gestureAmbiguousPoint()
-			}
-		} else if !center.anchored || !layers.above(owner, i) {
+		if !center.anchored || !layers.above(owner, i) {
 			obstacles = append(obstacles, rect)
 		}
+
 	}
 	if stopped() {
 		return gestureCenter{}, nil, device.Rect{}, stoppedActRevalidation()
 	}
 	usable := screen.Intersect(window.Touchable)
-	if owner >= 0 {
-		usable = usable.Intersect(rects[owner])
-	}
 	if usable.Empty() {
 		return gestureCenter{}, nil, device.Rect{}, gestureNoSafeTrajectory("insufficient_travel")
 	}
@@ -155,83 +150,45 @@ func resolveGestureCenter(c *device.Capture, window device.WindowFact, x, y int,
 
 func gestureCenterOwner(c *device.Capture, windowID int, layers *touchLayers, hits []int, rects []device.Rect,
 	x, y int, stopped func() bool) (gestureCenter, *protocol.APIError) {
-	deepest, err := gestureDeepest(c, hits, stopped)
-	if err != nil {
-		return gestureCenter{}, err
-	}
 	owners, err := gestureOwners(c, hits, windowID, stopped)
 	if err != nil {
 		return gestureCenter{}, err
 	}
+	var kept []int
 	front := layers.frontWhile(owners, stopped)
-	if stopped() {
-		return gestureCenter{}, stoppedActRevalidation()
+	if front >= 0 {
+		kept = append(kept, front)
 	}
-	filtered := false
-	anchored := front >= 0 && c.Nodes[front].Visible && rects[front].Contains(x, y)
-	if anchored {
-		kept := hits[:0]
-		for i, hit := range hits {
-			if i%64 == 0 && stopped() {
+	steps := 0
+	for _, owner := range owners {
+		if front >= 0 {
+			break
+		}
+		behind := false
+		for _, other := range owners {
+			steps++
+			if steps%64 == 0 && stopped() {
 				return gestureCenter{}, stoppedActRevalidation()
 			}
-			if layers.above(front, hit) {
-				filtered = true
-				continue
-			}
-			kept = append(kept, hit)
-		}
-		if filtered {
-			deepest, err = gestureDeepest(c, kept, stopped)
-			if err != nil {
-				return gestureCenter{}, err
+			if owner != other && layers.above(other, owner) {
+				behind = true
+				break
 			}
 		}
+		if !behind {
+			kept = append(kept, owner)
+		}
 	}
-	inner, err := gestureOwners(c, deepest, windowID, stopped)
-	if err != nil {
-		return gestureCenter{}, err
+	// Preserve unresolved competitors when mixed evidence forms a cycle.
+	if len(kept) == 0 {
+		kept = owners
 	}
-	if len(inner) > 1 || filtered && (len(inner) != 1 || inner[0] != front) {
-		return gestureCenter{}, gestureAmbiguousPoint()
-	}
-	center := gestureCenter{ownerIndex: -1, windowOwned: len(inner) == 0, hits: deepest, filtered: filtered}
-	if !center.windowOwned {
-		center.ownerIndex = inner[0]
-		center.anchored = anchored && center.ownerIndex == front
+	center := gestureCenter{ownerIndex: -1, windowOwned: true, hits: hits, competitors: kept, ambiguous: len(kept) > 1}
+	if len(kept) == 1 {
+		center.ownerIndex = kept[0]
+		center.windowOwned = false
+		center.anchored = true
+		center.filtered = len(owners) > 1
 	}
 	return center, nil
-}
-
-// A filtered center must retain its effective deepest hits across frames.
-// The owner has already passed the dedicated, translation-free matcher.
-// Compare the other hits using the same pre-clip geometry as the gesture.
-func gestureHitsCompatible(plan *gesturePlan, fresh gestureCenter, old, current *device.Capture, stopped func() bool) bool {
-	if !plan.filtered && !fresh.filtered {
-		return true
-	}
-	if !plan.anchored || !fresh.anchored || len(plan.hits) != len(fresh.hits) {
-		return false
-	}
-	screen := plan.screen.Bounds()
-	edges := make([][]bool, len(plan.hits))
-	for row, a := range plan.hits {
-		if stopped() {
-			return false
-		}
-		edges[row] = make([]bool, len(fresh.hits))
-		left := &old.Nodes[a]
-		ra, _ := gestureNodeRect(left, screen, plan.window.Bounds)
-		for col, b := range fresh.hits {
-			if a == plan.ownerIndex || b == fresh.ownerIndex {
-				edges[row][col] = a == plan.ownerIndex && b == fresh.ownerIndex
-				continue
-			}
-			right := &current.Nodes[b]
-			rb, _ := gestureNodeRect(right, screen, plan.window.Bounds)
-			same, _ := sameStructure(left, right)
-			edges[row][col] = same && left.DisplayID == right.DisplayID && geometryCompatible(ra, rb, screen, actTier2MinOverlap)
-		}
-	}
-	return maxBipartiteMatching(edges) == len(plan.hits)
 }

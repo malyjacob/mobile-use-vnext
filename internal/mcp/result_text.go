@@ -44,6 +44,8 @@ var v4ResultFields = func() map[string]resultV4FieldKind {
 	add("", "effect", v4Object)
 	add("effect.", "state", v4Token)
 	add("text_input.", "write submit selection_restore", v4Token)
+	add("", "warnings", v4Object)
+	add("warnings[*].", "code refs", v4Token)
 	add("", "auto_recovery", v4Object)
 	add("auto_recovery.", "strategy original_ref recovered_ref", v4Token)
 	add("auto_recovery.", "attempts", v4Literal)
@@ -164,8 +166,12 @@ type resultMember struct {
 // resultMembers reads members in wire order: Result's public order is
 // significant for the readable projection; converting the input object to a
 // map would lose it.
-func resultMembers(raw []byte) ([]resultMember, error) {
+func resultMembers(raw []byte, preserveNestedDuplicates ...bool) ([]resultMember, error) {
 	d := jsontext.NewDecoder(bytes.NewReader(raw))
+	if len(preserveNestedDuplicates) > 0 && preserveNestedDuplicates[0] {
+		d = jsontext.NewDecoder(bytes.NewReader(raw), jsontext.AllowDuplicateNames(true))
+	}
+	seen := map[string]bool{}
 	token, err := d.ReadToken()
 	if err != nil || token.Kind() != '{' {
 		return nil, fmt.Errorf("result object required")
@@ -177,9 +183,19 @@ func resultMembers(raw []byte) ([]resultMember, error) {
 			return nil, err
 		}
 		key := name.String()
+		if seen[key] {
+			return nil, fmt.Errorf("duplicate result member")
+		}
+		seen[key] = true
 		value, err := d.ReadValue()
 		if err != nil {
 			return nil, err
+		}
+		// Only warnings preserve malformed nested duplicate members for whole-field fallback.
+		if len(preserveNestedDuplicates) > 0 && preserveNestedDuplicates[0] && key != "warnings" {
+			if _, err := jsontext.NewDecoder(bytes.NewReader(value)).ReadValue(); err != nil {
+				return nil, err
+			}
 		}
 		members = append(members, resultMember{key, bytes.Clone(value)})
 	}
@@ -286,8 +302,8 @@ func rawArrayValue(raw []byte) ([]json.RawMessage, bool) {
 }
 
 // resultMemberMap indexes the ordered members and keeps the raw object.
-func resultMemberMap(raw []byte) ([]resultMember, map[string]json.RawMessage, bool) {
-	members, err := resultMembers(raw)
+func resultMemberMap(raw []byte, preserveNestedDuplicates ...bool) ([]resultMember, map[string]json.RawMessage, bool) {
+	members, err := resultMembers(raw, preserveNestedDuplicates...)
 	if err != nil {
 		return nil, nil, false
 	}
@@ -346,7 +362,7 @@ func resultV4Time(value string) (string, bool) {
 // single-call request reference used only to resolve recovery refs to concrete
 // O/P IDs; it never mutates the structured result.
 func encodeResultText(raw []byte, isError bool, requestRef string) (string, error) {
-	members, values, ok := resultMemberMap(raw)
+	members, values, ok := resultMemberMap(raw, true)
 	if !ok {
 		return "", fmt.Errorf("result object required")
 	}
@@ -468,6 +484,21 @@ func encodeResultText(raw []byte, isError bool, requestRef string) (string, erro
 		}
 	}
 
+	if raw, present := values["warnings"]; present {
+		handled["warnings"] = true
+		var warnings []protocol.WarningView
+		if err := jsonv2.Unmarshal(raw, &warnings); err != nil || !protocol.ValidWarnings(warnings) {
+			w.fallback("/warnings", raw)
+		} else {
+			for _, warning := range warnings {
+				line := "warning code=" + warning.Code
+				if len(warning.Refs) > 0 {
+					line += " refs=" + strings.Join(warning.Refs, ",")
+				}
+				w.line(line)
+			}
+		}
+	}
 	// 2. notify aggregate line.
 	renderNotifyV4(w, values, handled)
 
@@ -2524,6 +2555,7 @@ var resultFields = func() map[string]resultFieldKind {
 	add("", "auto_recovery", fieldObject)
 	add("auto_recovery.", "strategy original_ref recovered_ref", fieldToken)
 	add("auto_recovery.", "attempts", fieldLiteral)
+	add("", "warnings", fieldJSON)
 	add("", "session cleanup error recovery observation app notification diagnosis", fieldObject)
 	add("", "image", fieldJSON)
 	add("", "inspection shell", fieldBlock)

@@ -126,6 +126,7 @@ var rmfCompositeInventory = map[string]string{
 	"DiagnosisSchedule": "OperationID Tool CacheHit QueueDepth WaitMS ExitReason EnqueueSeq AcquireSeq ReleaseSeq ExitSeq",
 	"AppView":           "Kind Items TaskItems HasItems Total HasTotal Truncated CapturedAt DisplayID Foreground Package TaskID Ownership Reused StatePreserved HasStatePreserved SourceDisplayID ForegroundRestore Tasks HasTasks Complete AndroidUserID SourceTaskID TargetTaskIDs HasTargetTaskIDs RemainingTaskIDs HasRemainingTaskIDs TargetPIDs KilledPIDs RemainingPIDs HasTargetPIDs HasKilledPIDs HasRemainingPIDs Restarted HasRestarted PackageState",
 	"TextInputView":     "Write Submit SelectionRestore",
+	"WarningView":       "Code Refs",
 	"AutoRecoveryView":  "Strategy OriginalRef RecoveredRef Attempts",
 	"WaitResult":        "Trigger Matched ElapsedMS",
 	"WatchResult":       "FPS RequestedFrames CapturedFrames DroppedFrames Cols Rows ElapsedMS FrameOffsetsMS",
@@ -1713,6 +1714,7 @@ func rmfResultFixtures() []rmfFixture {
 	}
 
 	return []rmfFixture{
+		{name: "act_warnings", result: protocol.Result{OperationID: "Pwarning", Outcome: "executed", Warnings: []protocol.WarningView{{Code: "ambiguous_point", Refs: []string{"n1", "n2"}}, {Code: "overlapped_trajectory"}}}},
 		full, delta, query, snap, watch, actWatchComplete, actWatchFailed,
 		appFind, appList, appListUnknownForeground, appOpen, appClaim, appHandoff, appClose, appKill,
 		scrollNotObserved, scrollUnknownEffect, notSampled,

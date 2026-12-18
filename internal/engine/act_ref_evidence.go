@@ -19,13 +19,18 @@ type refEvidence struct {
 	// soft is excluded only while searching for an uncontested point.
 	soft []tapBlockedRect
 	// Legacy paths opt in to proven layer conflicts only.
-	provenMasks, provenSoft []tapBlockedRect
-	denied                  bool
+	provenMasks, provenSoft  []tapBlockedRect
+	denied                   bool
+	hard, enclosing, partial []tapBlockedRect
+	relaxedLevel             int
+	acceptSegment            func(scrollPoint, scrollPoint) bool
 }
 
 func (f *refEvidence) mask(r device.Rect, owner *protocol.Node) {
 	if r = r.Intersect(f.base); !r.Empty() {
-		f.masks = append(f.masks, tapBlockedRect{rect: r, owner: owner})
+		m := tapBlockedRect{rect: r, owner: owner, hard: true}
+		f.masks = append(f.masks, m)
+		f.hard = append(f.hard, m)
 		if r == f.base {
 			f.denied = true
 		}
@@ -92,7 +97,12 @@ func (f *refEvidence) branches(a, b int) (l, x, y int, ok bool) {
 		return
 	}
 	x = a
+	steps := 0
 	for !f.topo.isAncestor(ns[x].Parent, b) {
+		if steps%64 == 0 && f.view.planningCancelled() {
+			return
+		}
+		steps++
 		x = ns[x].Parent
 	}
 	l = ns[x].Parent
@@ -101,11 +111,19 @@ func (f *refEvidence) branches(a, b int) (l, x, y int, ok bool) {
 	}
 	y = b
 	for ns[y].Parent != l {
+		if steps%64 == 0 && f.view.planningCancelled() {
+			return
+		}
+		steps++
 		y = ns[y].Parent
 	}
 	id := -1
 	for _, start := range []int{a, b} {
 		for i := start; ; i = ns[i].Parent {
+			if steps%64 == 0 && f.view.planningCancelled() {
+				return
+			}
+			steps++
 			n := &ns[i]
 			if n.Truncated || n.EvidenceInvalid {
 				return
@@ -203,12 +221,12 @@ func refFacts(view *tapPublicView, target *protocol.Node, scroll bool) *refEvide
 	base := ns[idx].Bounds.Intersect(view.capture.Display.Bounds()).Intersect(rectFromBounds(target.Bounds))
 	f := &refEvidence{view: view, topo: topo, target: idx, base: base, background: map[int]bool{}}
 	f.order = newTouchLayers(view.capture, topo, view)
-	if f.order == nil {
+	if f.order == nil || f.order.inconsistent {
 		return nil
 	}
 	f.windows()
 	f.provenMasks = append(f.provenMasks, f.masks...)
-	var behind []int
+	var drawerBackground []int
 	for k, node := range view.nodes {
 		if k%64 == 0 && view.planningCancelled() {
 			return nil
@@ -221,122 +239,104 @@ func refFacts(view *tapPublicView, target *protocol.Node, scroll bool) *refEvide
 		if topo.isAncestor(j, idx) || topo.isAncestor(idx, j) {
 			continue
 		}
-		r := rectFromBounds(node.Bounds).Intersect(f.base)
-		if r.Empty() && !scroll {
-			continue
-		}
-		blocker := isTouchInteractive(node) || isScrollContainer(node) || rawTouchBlocker(&ns[j])
-		higher, source := f.order.compare(idx, j)
-		// A physical drawer may precede its backdrop in accessibility order.
-		// Keep the existing full-width reverse guard ahead of inference.
-		if scroll && source == orderSibling && isScrollContainer(node) {
-			if higher {
-				if _, found := f.panelAbove(j, idx); found {
-					f.mask(f.base, node)
-					continue
+		full := rectFromBounds(node.Bounds).Intersect(view.capture.Display.Bounds())
+		if ns[idx].HasWindowID {
+			for _, w := range view.capture.Windows {
+				if w.ID == ns[idx].WindowID && w.SingleRect {
+					full = full.Intersect(w.Touchable)
 				}
-			} else if _, found := f.panelAbove(idx, j); found {
-				behind = append(behind, j)
-				f.recordBackground(j, node, r, true, false)
-				continue
 			}
 		}
-		if higher {
-			f.recordBackground(j, node, r, blocker, true)
-			continue
-		}
+		r := full.Intersect(f.base)
 		if r.Empty() {
 			continue
 		}
-		foreground := source != orderUnknown
-		if scroll && isScrollContainer(node) {
-			// Opening a drawer can make even the exposed strip of the
-			// underlying list unsafe. Preserve that stronger reverse guard.
-			if panel, found := f.panelAbove(j, idx); found {
-				before := len(f.masks)
-				l, _, _, _ := f.branches(j, idx)
-				if strings.HasSuffix(ns[l].ClassName, "DrawerLayout") {
-					f.mask(f.base, node)
-				} else {
-					f.mask(ns[panel].Bounds, node)
-				}
-				if foreground && len(f.masks) > before {
-					f.provenMasks = append(f.provenMasks, f.masks[len(f.masks)-1])
-				}
-				continue
+		blocker := isTouchInteractive(node) || isScrollContainer(node) || rawTouchBlocker(&ns[j])
+		if !blocker {
+			continue
+		}
+		higher, source := f.order.compare(idx, j)
+		same := f.sameWindow(j)
+		hard := !same || explicitlyDisabledPublic(node) || ns[j].HasEnabled && !ns[j].Enabled || ns[j].Password || node.Protected != nil && *node.Protected
+		// A known lower window is outside the touch surface, not a hard obstacle.
+		if higher && source == orderWindow {
+			f.recordBackground(j, node, r, true, true)
+			continue
+		}
+		if scroll && isScrollContainer(node) && !explicitlyDisabledPublic(node) && !ns[j].Password {
+			behind := false
+			if _, found := f.panelAbove(idx, j); found {
+				behind = true
 			}
-			if !foreground {
-				inherited := false
-				for _, root := range behind {
+			if source == orderUnknown {
+				for step, root := range drawerBackground {
+					if step%64 == 0 && view.planningCancelled() {
+						return nil
+					}
 					if topo.isAncestor(root, j) {
-						if _, _, _, ok := f.branches(idx, j); ok {
-							inherited = true
+						if _, _, _, valid := f.branches(idx, j); valid {
+							behind = true
 							break
 						}
 					}
 				}
-				if inherited {
-					f.recordBackground(j, node, r, true, false)
-					continue
-				}
-				if _, found := f.panelAbove(idx, j); found {
-					behind = append(behind, j)
-					f.recordBackground(j, node, r, true, false)
-					continue
-				}
 			}
-		}
-		if foreground && blocker {
-			f.mask(r, node)
-			f.provenMasks = append(f.provenMasks, f.masks[len(f.masks)-1])
-			continue
-		}
-		if !isTouchInteractive(node) && !isScrollContainer(node) && !ns[j].Checkable {
-			continue
-		}
-		if scroll && !isScrollContainer(node) {
-			// A wrapper with separate controls is not itself a backdrop.
-			if len(node.Children) > 0 && !isBackdropScrimNode(node) {
-				continue
-			}
-			// Ignore normal rows of another list; the enclosing scroll scope
-			// participates in the segment proof instead.
-			inside := false
-			for p := ns[j].Parent; p >= 0 && !topo.isAncestor(p, idx); p = ns[p].Parent {
-				if ns[p].Scrollable {
-					inside = true
-					break
-				}
-			}
-			if inside {
+			if behind {
+				drawerBackground = append(drawerBackground, j)
+				f.recordBackground(j, node, r, true, false)
 				continue
 			}
 		}
-		if !scroll || !isScrollContainer(node) {
-			f.mask(r, node)
+		drawer := false
+		if scroll {
+			if _, found := f.panelAbove(j, idx); found {
+				l, _, _, valid := f.branches(j, idx)
+				if valid && strings.HasSuffix(ns[l].ClassName, "DrawerLayout") {
+					r = f.base
+					drawer = true
+				}
+			}
+		}
+		hard = hard || drawer
+		if !drawer && higher {
+			f.recordBackground(j, node, r, true, true)
+			continue
+		}
+		hard = hard || full != f.base && full.Intersect(f.base) == full || scroll && isScrollContainer(node) && full.Intersect(f.base) != f.base
+		m := tapBlockedRect{rect: r, owner: node, full: full, source: source, hard: hard, ownerOrder: info.order}
+		f.masks = append(f.masks, m)
+		if source != orderUnknown {
+			f.provenMasks = append(f.provenMasks, m)
 		}
 	}
+	f.classify()
 	f.checkCoverage()
 	return f
 }
 
 func (f *refEvidence) checkCoverage() {
-	if !f.denied && len(f.masks) > 1 {
+	if !f.denied && len(f.masks) > 0 {
 		rects := make([]device.Rect, 0, len(f.masks))
-		for _, m := range f.masks {
+		for i, m := range f.masks {
+			if i%64 == 0 && f.view.planningCancelled() {
+				f.denied = true
+				return
+			}
 			rects = append(rects, m.rect)
 		}
 		f.denied = rectUnionArea64(rects) >= rectArea64(f.base)
 	}
 }
 
-func (f *refEvidence) passive(hit *protocol.Node) bool {
+func (f *refEvidence) passive(hit *protocol.Node) bool { return f.passiveAt(hit, nil) }
+
+func (f *refEvidence) passiveAt(hit *protocol.Node, point *tapStaticPoint) bool {
 	info := f.view.info[hit]
 	if info == nil || !info.hasSource {
 		return false
 	}
 	i := info.rawIndex
-	if f.background[i] || f.order.above(f.target, i) {
+	if f.exemptAt(i, point) {
 		return true
 	}
 	l, _, _, ok := f.branches(f.target, i)
@@ -344,8 +344,14 @@ func (f *refEvidence) passive(hit *protocol.Node) bool {
 		return false
 	}
 	ns := f.view.capture.Nodes
-	for ; i != l; i = ns[i].Parent {
+	for step := 0; i != l; i, step = ns[i].Parent, step+1 {
+		if step%64 == 0 && f.view.planningCancelled() {
+			return false
+		}
 		n := &ns[i]
+		if f.exemptAt(i, point) {
+			continue
+		}
 		if !n.HasClickable || n.Clickable || !n.HasLongClick || n.LongClickable ||
 			!n.HasScrollable || n.Scrollable || !n.HasCheckable || n.Checkable || n.Editable || n.Password {
 			return false

@@ -133,41 +133,10 @@ func planDirectScroll(projection *Projection, f *refEvidence, direction, amount 
 	return planScrollRoute(projection, f, direction, amount, "ref", scrollModeDirect, true, false)
 }
 
-// Only direct refs inherit the shape-based drawer exemption. Guarded
-// delegates retain the original hard masks. Other selectors add only
-// independently proven layer facts to the ordinary scroll-scope proof.
+// Every selected scroll container uses the same overlap evidence. Only the
+// explicit ref entry enables additional axes and minimum-travel fallback.
 func scrollRouteFacts(v *tapPublicView, n *protocol.Node, direct, guard bool) *refEvidence {
-	f := refFacts(v, n, true)
-	if f == nil || direct {
-		return f
-	}
-	i := 0
-	for j := range f.background {
-		if i%64 == 0 && v.planningCancelled() {
-			return nil
-		}
-		i++
-		if !f.order.above(f.target, j) {
-			delete(f.background, j)
-		}
-	}
-	f.soft = f.provenSoft
-	if !guard {
-		f.masks = f.provenMasks
-		if f.denied && !f.base.Empty() {
-			// Unknown-order masks are direct-ref guards only. Recheck
-			// coverage without those masks before denying a fallback.
-			rects := make([]device.Rect, 0, len(f.masks))
-			for i, m := range f.masks {
-				if i%64 == 0 && v.planningCancelled() {
-					return nil
-				}
-				rects = append(rects, m.rect)
-			}
-			f.denied = rectUnionArea64(rects) >= rectArea64(f.base)
-		}
-	}
-	return f
+	return refFacts(v, n, true)
 }
 
 func scrollMaskFailure(f *refEvidence) scrollAxesFailure {
@@ -186,46 +155,57 @@ func scrollMaskFailure(f *refEvidence) scrollAxesFailure {
 }
 
 func planScrollRoute(projection *Projection, f *refEvidence, direction, amount, selector, mode string, direct, guard bool) (*scrollPlan, scrollAxesFailure) {
-	if f == nil || f.denied || f.base.Empty() {
+	if f == nil || f.base.Empty() {
 		return nil, scrollMaskFailure(f)
 	}
 	vertical, _ := scrollDirectionVertical(direction)
 	clipped := projection.Capture.Nodes[f.target].Bounds.Intersect(projection.Capture.Display.Bounds())
 	old := scrollOrthogonalCoords(clipped, f.base, vertical)
-	// Search every allowed axis before relaxing background overlap. Only
-	// the final pass can supply a rejection reason or blocking refs.
-	passes := []*refEvidence{f}
-	if len(f.soft) != 0 && f.soft[0].rect != f.base {
-		strict := *f
-		strict.masks = append(f.masks[:len(f.masks):len(f.masks)], f.soft...)
-		passes = []*refEvidence{&strict, f}
+	levels := []int{relaxLevelL1, relaxLevelL2, relaxLevelL3}
+	if f.acceptSegment != nil {
+		levels = []int{f.relaxedLevel}
 	}
-	var failure scrollAxesFailure
-	for _, minimum := range []bool{false, true} {
-		if minimum && !direct {
-			break
+	failure := scrollMaskFailure(f)
+	for _, level := range levels {
+		pass := f.atLevel(level)
+		if pass.denied {
+			continue
 		}
-		for _, pass := range passes {
-			if f.view.planningCancelled() {
-				return nil, scrollAxesFailure{reason: staticReasonTrajectoryBlocked}
-			}
-			plan, fail := planScrollAxes(projection, f.target, clipped, direction, amount, selector, mode, pass, old, minimum)
-			if plan == nil && direct {
-				if extra := pass.extraAxes(vertical, old); len(extra) > 0 {
-					var more scrollAxesFailure
-					plan, more = planScrollAxes(projection, f.target, clipped, direction, amount, selector, mode, pass, extra, minimum)
-					fail.blockingRefs = append(fail.blockingRefs, more.blockingRefs...)
-					fail.blockingScrollNodes = append(fail.blockingScrollNodes, more.blockingScrollNodes...)
-					if more.reason == staticReasonInsufficientTravel {
-						fail.reason = more.reason
-					}
-				}
-			}
+		if level == relaxLevelL3 {
+			plan := planOverlapScroll(projection, pass, direction, amount, selector, mode, direct && selector == "ref")
 			if plan != nil {
 				plan.directRef, plan.guardRef = direct, guard
+				pass.stampScrollPlan(plan)
 				return plan, scrollAxesFailure{}
 			}
-			failure = fail
+			continue
+		}
+		passes := []*refEvidence{pass}
+		if level == relaxLevelL1 && len(f.soft) > 0 {
+			strict := *pass
+			strict.masks = append(append([]tapBlockedRect(nil), pass.masks...), f.soft...)
+			passes = []*refEvidence{&strict, pass}
+		}
+		for _, minimum := range []bool{false, true} {
+			if minimum && (!direct || selector != "ref") {
+				break
+			}
+			for _, p := range passes {
+				if f.view.planningCancelled() {
+					return nil, scrollMaskFailure(f)
+				}
+				coords := append([]int(nil), old...)
+				if direct && selector == "ref" {
+					coords = append(coords, p.extraAxes(vertical, old)...)
+				}
+				plan, fail := planScrollAxes(projection, f.target, clipped, direction, amount, selector, mode, p, coords, minimum)
+				if plan != nil {
+					plan.directRef, plan.guardRef = direct, guard
+					p.stampScrollPlan(plan)
+					return plan, scrollAxesFailure{}
+				}
+				failure = fail
+			}
 		}
 	}
 	return nil, failure

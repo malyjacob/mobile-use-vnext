@@ -186,6 +186,7 @@ func (e *Engine) freezeWorkLocked(work *workState) {
 	work.Revoked = true
 	if op := e.operations[work.OperationID]; op != nil && op.State == OperationRunning {
 		op.State, op.FinishedAt = OperationFinished, time.Now()
+		defer finishWarningsLocked(op)
 		if isReadOnlyImageWork(op.Kind) {
 			e.freezeImageReadLocked(op, work)
 			e.recordSessionLastWorkLocked(op, controlCodeOf(op), op.FinishedAt)

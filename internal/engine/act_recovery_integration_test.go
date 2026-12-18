@@ -297,10 +297,11 @@ func TestActRecoveryRebindRejectsAmbiguousOrBlocked(t *testing.T) {
 func TestActRecoveryCoordinateTransientRetry(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newHarnessWithLogger(t, false, nil)
+		h.device.scriptCaptures(coordinateOverlapStep(true, false, false))
 		start := h.startSession()
-		h.device.scriptCaptures(overlayCaptureStep(), defaultCaptureStep)
+		h.device.scriptCaptures(coordinateOverlapStep(true, false, true), coordinateOverlapStep(true, false, false))
 		request := &protocol.ActRequest{Reference: start.Observation.ID,
-			Operation: protocol.Operation{Type: "tap", Target: &protocol.Target{X: 500, Y: 150}}}
+			Operation: protocol.Operation{Type: "tap", Target: &protocol.Target{X: 300, Y: 200}}}
 		result := h.actWith(t, "PcoordTransient", request)
 		proposalRequireExecuted(t, result)
 		want := protocol.AutoRecoveryView{Strategy: protocol.AutoRecoveryTransientRetry, Attempts: 2}
@@ -512,6 +513,9 @@ func TestActRecoveryRejectedDiagnostics(t *testing.T) {
 						device.Rect{Left: 230, Top: 750, Right: 330, Bottom: 900}, "backup", "", "backup")
 					actRebindTestAppend(&capture, 1, backup)
 				}
+				for i := range capture.Nodes {
+					capture.Nodes[i].HasWindowID, capture.Nodes[i].WindowID = true, 7
+				}
 				return capture
 			})
 		}
@@ -541,10 +545,30 @@ func TestActRecoveryRejectedDiagnostics(t *testing.T) {
 		proposalRequireNoDispatch(t, h)
 	})
 
-	t.Run("coordinate tap with a new competing owner", func(t *testing.T) {
+	t.Run("coordinate tap with a new cross-window owner", func(t *testing.T) {
 		h := newHarness(t)
+		windowStep := func(sheet bool) captureStep {
+			return func(f *fakeDevice, d device.Display) (device.Capture, error) {
+				step := defaultCaptureStep
+				if sheet {
+					step = overlayCaptureStep()
+				}
+				c, err := step(f, d)
+				c.WindowListKnown = true
+				c.Windows = []device.WindowFact{{ID: 7, Layer: 1, Bounds: d.Bounds(), Touchable: d.Bounds(), SingleRect: true}}
+				for i := range c.Nodes {
+					c.Nodes[i].HasWindowID, c.Nodes[i].WindowID = true, 7
+				}
+				if sheet {
+					c.Windows = append(c.Windows, device.WindowFact{ID: 8, Layer: 2, Bounds: d.Bounds(), Touchable: d.Bounds(), SingleRect: true})
+					c.Nodes[len(c.Nodes)-1].WindowID = 8
+				}
+				return c, err
+			}
+		}
+		h.device.scriptCaptures(windowStep(false))
 		start := h.startSession()
-		h.device.scriptCaptures(overlayCaptureStep())
+		h.device.scriptCaptures(windowStep(true), windowStep(true))
 		result := h.actCoordinate(t, start.Observation.ID, protocol.Operation{
 			Type: "tap", Target: &protocol.Target{X: 500, Y: 150},
 		})
@@ -565,12 +589,11 @@ func TestActRecoveryRejectedDiagnostics(t *testing.T) {
 		result := h.actCoordinate(t, start.Observation.ID, protocol.Operation{
 			Type: "tap", Target: &protocol.Target{X: 500, Y: 150},
 		})
-		requireActRejectionDetails(t, result, "tap", "", targetChangedReasonPointChanged)
-		requireDeliveredActCandidate(t, h, result, "Renamed OK")
-		if refs, exists := result.Error.Details["blocking_refs"]; exists {
-			t.Fatalf("renamed owner was misreported as occlusion: %v", refs)
+		proposalRequireExecuted(t, result)
+		proposalRequireTap(t, h, [2]int{500, 150})
+		if len(result.Warnings) != 0 {
+			t.Fatal("dynamic rename leaked warning")
 		}
-		proposalRequireNoDispatch(t, h)
 	})
 
 	t.Run("text lineage with preserved public ancestor", func(t *testing.T) {

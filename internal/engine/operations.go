@@ -241,6 +241,7 @@ func (e *Engine) finishOperationLocked(op *operationState, outcome, phase string
 	}
 	op.State = OperationFinished
 	op.Outcome = outcome
+	finishWarningsLocked(op)
 	op.Phase = phase
 	op.FinishedAt = time.Now()
 	code := ""
@@ -639,7 +640,7 @@ func newResult(op *operationState) *protocol.Result {
 	if op == nil {
 		return &protocol.Result{}
 	}
-	result := &protocol.Result{OperationID: op.ID, AutoRecovery: cloneAutoRecovery(op.AutoRecovery)}
+	result := &protocol.Result{OperationID: op.ID, AutoRecovery: cloneAutoRecovery(op.AutoRecovery), Warnings: terminalWarnings(op)}
 	if op.TextInput != nil {
 		snapshot := *op.TextInput
 		result.TextInput = &snapshot

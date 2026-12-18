@@ -131,6 +131,9 @@ func (e *Engine) beginUIDispatchStage(work *workState, kind, primitive string) *
 		DeviceID: identity.DeviceID, BootID: identity.BootID, State: uiStateMayDispatch,
 	}}
 	e.ui, work.UI = token, token
+	if op := e.operations[work.OperationID]; op != nil && op.State == OperationRunning {
+		op.PendingWarnings = cloneWarnings(work.dispatchWarnings)
+	}
 	e.session.ExecutionUnknown = true
 	e.executionEvidenceRevision++
 	// The primitive becomes uncertain in the same lock that creates the
@@ -217,8 +220,9 @@ func (e *Engine) clearTextPrimitive(work *workState, primitive string) {
 // recordUIReceipt closes the dispatch window of the original token even after
 // STOP. The window closes when the call returns: a usable receipt records its
 // own state, an unusable one records the terminal "unknown" state. The receipt
-// is recorded once and never rewritten. It never changes a P result, renews
-// authority or publishes an observation.
+// is recorded once and never rewritten. It accumulates bounded warning facts
+// only for a running P; it never changes a frozen result, renews authority or
+// publishes an observation.
 //
 // A definite receipt of an active session stays in memory: the durable ledger
 // already carries the session-level may-dispatch anchor, and any later
@@ -232,6 +236,12 @@ func (e *Engine) recordUIReceipt(work *workState, receipt device.DispatchReceipt
 		return
 	}
 	token := work.UI
+	if op := e.operations[work.OperationID]; op != nil && op.State == OperationRunning {
+		if receipt != device.DispatchNotDispatched {
+			op.Warnings = mergeWarnings(op.Warnings, op.PendingWarnings)
+		}
+		op.PendingWarnings = nil
+	}
 	token.returned = true
 	if token.record.State != uiStateMayDispatch {
 		e.mu.Unlock()

@@ -9,7 +9,7 @@
 flowchart LR
     Host["MCP 宿主<br/>(RikkaHub / Cursor / Antigravity / Claude)"] -->|POST /mcp + Bearer + 可选 Result-Mode| Adapter["cmd/device-mcp (127.0.0.1:18882)"]
     Adapter -->|strict decode + P 预分配| Client["internal/client"]
-    Client -->|POST /api/tool + Contract 57| Service["device-service (127.0.0.1:18880)"]
+    Client -->|POST /api/tool + Contract 58| Service["device-service (127.0.0.1:18880)"]
     Adapter -.->|文本投影| Text["result v4 + tree v5 / inspect v3 / shell v2 + ImageContent"]
     Adapter -.->|结构化投影| Struct["structuredContent (无损 Result JSON) + ImageContent"]
 ```
@@ -73,32 +73,19 @@ flowchart LR
 <details>
 <summary>展开查看：act（tap / scroll / text / 坐标手势）静态解析、5 码 422 收口与 kill 投影规则细节</summary>
 
-[触摸目标与遮挡](interface.md#触摸目标与遮挡)适用于七类触摸动作。服务优先比较窗口层级和同窗原始兄弟绘制顺序。同窗有效分叉的绘制顺序相等或缺失时，按原始兄弟排列推定后者在前，即使两者都能承接该动作。推定可能与实际触摸分发不符，存在误命中风险。可选点段优先使用独占区域。固定坐标保持原点，常规规划只有逐一比较得到唯一前景才排除后方命中。其他对象缺少请求动作仍可能截获触摸。`executable` 表示候选的规划结果。遇到拒绝时结合当前观察、作用域和候选重新选择，不能仅凭阻塞者是滚动容器就认定穿透安全。
+[触摸目标与遮挡](interface.md#触摸目标与遮挡)与[同窗重叠四级梯队](interface.md#同窗重叠四级梯队)由 engine 统一规划。ref 优先常规避让，完全包围层在 L2 静默让位，局部重叠 L3 放行并警告；跨窗、禁用/受保护、内部交互边界、外部小控件和滚动抽屉仍为永久禁区。bubble 与共位仅用 L1/L2。重验不升级梯队，L2/L3 检查包围层签名增长，L3 原点段与重选均检查相关局部签名覆盖。
 
-[显式 ref 的直接执行](interface.md#显式-ref-的直接执行)优先在自带动作的原对象内重选。直接 tap 优先避开交互遮挡并允许已知被动文字重叠。常规规划拒绝时，普通点击可按[同窗补充规则](interface.md#普通点击的同窗补充规则)优先采用自带点击能力的显式 ref，另一方也能点击时同样适用。仅凭兄弟排列推定在前的对象才可能让位。指定背景按钮可能触发前景。派发前重新核对原点竞争者，新增、翻向或失证不能沿用原判断。直接 scroll 对布局推断的方向冲突结合类名和条带形态判断，三条基础线失败后可补至多八条线，比例行程不足时在可用跨度内按原档最小行程执行。滚动坐标与委托不使用补线或最小行程兜底。
+普通坐标同窗竞争放行并警告，认领后只核对显示、前台/任务和窗口硬边界；原窗口已知而新帧未知返回 hierarchy_unavailable。坐标 scroll 保留选定容器身份与同级轨迹。double_tap/pinch 保留显示双读数、UID 与唯一最高前台应用窗口要求；pinch 范围为屏与窗口可触区，固定档位先避让、再包围层让位、最后局部评分选轴。raw swipe 行为不变。精确错误与容器选择规则以[act 契约](interface.md#6-post-apiact)为准。
 
-1. **`tap`/`long_press` 静态规划与重验**：
-   - 目标自身已有请求动作时走直接三段选点（4 级子树单命中 → 2D 残余安全区单命中且无外部拥有者 → 被动多命中无外部拥有者），全败可向下委托唯一双向同视口（≥85%）且其他阻塞者面积 ≤25% 的点击子容器。
-   - 目标无 `tap`/`long_press`/`text` 且有效 `bubble=true` 时，先找最近 touch-interactive 祖先 `A`（在交集区内优先找单命中→残余单命中→被动多命中，无竞争才补测整域；失败转步 B），再吸附局部共位与反底板守卫目标 `B`（`bubble_colocated`；按 `containsCenter && inChild` 子集最内层归约）。目标自身可交互但缺本次动作且 `bubble=true` 时，只向下委托唯一同视口子容器，未命中报 `422 unsupported_node_action`（`reason=target_has_other_action`），绝不向祖先冒泡。
-   - 静态规划双绑定原节点与执行节点；认领后重验失配报 `409 target_changed`（零派发；`bubble=false` 禁用冒泡与共位吸附，坐标目标禁用 `bubble`）。静态自动解析与委托不写 `Result.auto_recovery`。
-2. **`scroll` 容器与坐标证明**：
-   - `container.ref` 轴向不兼容时先回退兼容外层滚动祖先，再试唯一轴向兼容内层子滚动容器（不要求同视口或面积门槛；经遮罩/浮层过滤）；缺 `swipe` 的未禁用 `role=scroll` 向兼容祖先提升（仅最近祖先禁用/无几何停在 `ancestor_invalid`）；非滚动 `ref` 先向上提升，向上无兼容计划且无 `ancestor_invalid` 时下探覆盖主体 ≥50% 的唯一内层容器。同轴原目标轨迹均失败的内层兜底仍不接受同视口子容器。
-   - 坐标 `tap`/`long_press`/`text` 过滤前或过滤后的最深命中 >64 直接报 `422 ambiguous_point`；明确前景仍阻塞。普通坐标点击受阻时，层级过滤前的合格点击拥有者按同链取最内层后恰有一个，才允许同窗推定在前的纯滚动或长按对象让位，且须严格复核同窗锚点和原点有效集合。其余场景沿用前景阻塞规则，剩余多个拥有者按请求动作筛选后最内层归约需恰 1 个。raw `swipe` 永不报 `ambiguous_point`。
-3. **静态 5 码正交收口与 `changed_ref`**：
-   - 静态目标/规划拒绝统一收口为 `invalid_target`、`unsupported_node_action`、`ambiguous_point`、`no_safe_point`、`no_safe_trajectory`（至多 4 项 `candidates` + 至多 3 项 `blocking_refs`；`422 text_target_uncertain` 在 `stage=target, reason=target_not_editable` 有合法输入框候选时同样附 `candidates`；`no_interactive_ancestor` 有屏内裁剪几何时可带 `target_center: [x, y]`）。
-   - `409 target_changed (reason=lineage_changed)` 在能唯一定位首个缺失公共祖先（不含合成显示根与 `root`；`bubble_ancestor` 指向原交互祖先）时可附 `error.details.changed_ref`（纯坐标点击/输入与 raw `swipe` 不带）。
-4. **坐标手势（`double_tap`/`pinch`）静态规划与重验**：
-   - 坐标属于 `O.screen` 原始像素网格；屏外坐标 `422 invalid_coordinates`，显示读数缺失 `503 display_unavailable`，读数冲突或与 `O.screen` 不符 `409 stale_screen`，窗口证据缺失/超过 64/重复/归属不可关联 `503 hierarchy_unavailable`，前台包不可证 `409 foreground_unknown`，App 未报告 `input_generation` `503 device_unavailable`。
-   - 唯一最高窗口须为前台包的矩形应用窗口（否则 `422 invalid_target, reason=no_geometry`；同层竞争 `422 ambiguous_point, reason=competing_targets`）；中心按过滤后的有效最深命中归约唯一交互拥有者，无拥有者时由窗口承接画布（但须证据完整），多个竞争拥有者、最深命中超过 64 个或未获背景豁免且在拥有者及其同窗祖先链之外的交互对象覆盖中心按 `ambiguous_point` 拒绝，证据缺失或被截断按 `503 hierarchy_unavailable` 拒绝。
-   - `pinch` 固定中点、水平轴优先、同一档位不降级；两轴都放不下固定行程 `422 no_safe_trajectory, reason=insufficient_travel`，至少一轴放得下但均受阻 `422 no_safe_trajectory, reason=trajectory_blocked`；两指闭线段与中心须在屏、窗口可触区域及拥有者裁剪矩形交集内并避开障碍。
-   - 静态拒绝不消费 `O`；认领后重验显示/前台/窗口/中心（`503`/`409` 或 `409 target_changed, reason=point_changed`），`pinch` 另复检原轴、端点与档位（`409 target_changed, reason=trajectory_blocked`）；瞬态失败至多经 `150ms` 等待复检一帧，不重锚、不改轴、不降档；`O` 在认领后即消费。
-5. **`text` 复合流程与失败细节**：
+`warning` 只提示规划降级，不改 outcome/isError；无 warning 不证明触摸命中。其 refs 属于请求的原观察，不能用来索引响应中新观察。L2 静默，同窗模态层与透明手势层、同签名等量替换及坐标同窗切页仍有不可辨别边界；按后观察核对业务效果。
+
+1. **`text` 复合流程与失败细节**：
    - 直接合法输入框需 `role=input`、含 `text`、未禁用、`protected=false` 与正面积几何（`protected != false` 报 `target_protected` 无候选；`role=input` 缺 `text` 报 `target_not_editable`）；包装壳/占位子/共位输入按三步硬停顺序定向绑定（不绕过密码/禁用/受保护框）。
    - 原生来源唯一时可区分重复资源名，仅已聚焦且绑定成功的 ref 跳过点击。一次全文写入获接受、即时精确读回且无冲突即可确认，否则按需读回并核对同源事件。确认仅针对取证时刻。自动提交前独立复核原框、全文和上下文，至多发一次 ENTER 或点击一次重验通过的按钮。
    - 被动证据不足时，写入验证与提交复核共用一次光标移动和恢复机会，可能影响滚动或输入法。光标可能已移动且恢复未确认时禁止提交，整体为 `uncertain`，通常报 `409 text_result_uncertain`、`reason=selection_restore_unconfirmed`，终止错误优先。
    - 已认领且 `auto_submit=true` 时发布 `text_input`。仅恢复未确认时额外带 `selection_restore=uncertain`，此时只写请求也发布该对象，保留写入事实且 `submit=not_executed`。无恢复异常时，写入确认且自动提交确定未派发为 `partial`（`409 text_submit_not_executed`，首次成功交付可带新 ready O，重复或冻结投影 `observe(P, retired)`）。
    - 阶段错误的 `error.details` 含 `stage`、`reason`、`dispatch` 及可选 `candidate_count`，其中 `dispatch` 可额外带 `move`、`restore`。文本模式写作 `error.details=<紧凑 JSON>`。详见 [接口契约 §6](interface.md#6-post-apiact)。
-6. **`kill` 结果边界**：按核验 Android 用户执行一次 `am force-stop --user <id> <pkg>`，按固定顺序投影 `package`、`android_user_id`、`source_task_id`、`target_task_ids`、`display_id`、`remaining_task_ids`、`target_pids`、`killed_pids`、`remaining_pids`、`restarted`、`package_state`（`stopped_at_check`/`still_present`/`unknown`），保留缺席、显式 `null` 与 `[]` 差异，不为展示额外扫描设备。
+2. **`kill` 结果边界**：按核验 Android 用户执行一次 `am force-stop --user <id> <pkg>`，按固定顺序投影 `package`、`android_user_id`、`source_task_id`、`target_task_ids`、`display_id`、`remaining_task_ids`、`target_pids`、`killed_pids`、`remaining_pids`、`restarted`、`package_state`（`stopped_at_check`/`still_present`/`unknown`），保留缺席、显式 `null` 与 `[]` 差异，不为展示额外扫描设备。
 
 </details>
 
@@ -116,6 +103,8 @@ flowchart LR
 
 - **文本 vs 结构化分工**：`text`/`both` 中的 `result v4` 为上下文效率做紧凑投影，省略 `observation.quality`/`origin`/`revision`/`actionable_until`、`session.agent`、`inspection.origin`、默认 `image/jpeg` 与紧凑行内时间戳的日期/纳秒部分（`inspection` 头部与 `timeline` 保留完整 RFC 3339），并将 `effect` 明确态投影为单行 `effect=observed`/`not_observed`（条件省略 `effect=unknown`）。`/api/*` 与 `structuredContent` 100% 保留全部审计字段与三态；base64 仅存在于 HTTP `observation.image.base64`/`image.base64` 与 MCP `ImageContent.data`。
 - **`structured` 错误辅助（`diagnostic v1`）**：以 `diagnostic v1 is_error=true` 开头、`end diagnostic` 结束，仅摘要操作号、状态、outcome、phase、恢复与等待耗时等解释字段（不展开 `app` 列表、不包含 `wait.matched`；`watch` 的非图像摘要字段保留）。
+
+每条 warning 在 auto_recovery 之后独占一行：`warning code=overlapped_point refs=n14`；无公开映射时为 `warning code=overlapped_trajectory`。code 为 ambiguous_point / overlapped_point / overlapped_trajectory，最多两条且 code 不重复，每条 refs 最多三个。非法或未知结构整字段退回 `json v1 path="/warnings" value=...`，不半渲染。三模式共享同一 warning 事实，running 不输出，终态首次响应与重放一致。
 
 ### `isError` 判定口径
 
@@ -153,7 +142,7 @@ end result
 
 #### 固定成员输出顺序
 
-1. 动作与状态控制标量：`effect=<observed|not_observed>`（`unknown` 条件省略）、`text_input write=… submit=… [selection_restore=uncertain]`、`target_reference=`、`request_closed=<true|false>`（永不省略）、`blocking_operation_id=`、`can_start=`、`blocking_code=`、`start_operation_id=`、`observation_state=`、`input_state=`、`auto_recovery strategy=… [original_ref=…] [recovered_ref=…] attempts=…`；
+1. 动作与状态控制标量：`effect=<observed|not_observed>`（`unknown` 条件省略）、`text_input write=… submit=… [selection_restore=uncertain]`、`target_reference=`、`request_closed=<true|false>`（永不省略）、`blocking_operation_id=`、`can_start=`、`blocking_code=`、`start_operation_id=`、`observation_state=`、`input_state=`、`auto_recovery strategy=… [original_ref=…] [recovered_ref=…] attempts=…`、紧随其后的 `warning code=… [refs=n1,n2]`；
 2. `notify` 聚合行与错误子行；
 3. 顶层 `image` 行与错误子行；
 4. `watch` 摘要行（成功的首响紧随图片；重复 `P`/`status(P)` 只带摘要）；`act_watch` 行（`complete` 首响紧随分镜图；`failed` 另带 `act_watch.error` 子行；重复 `P`/`status(P)` 只带对象摘要）；
@@ -204,7 +193,7 @@ end result
   - `fg`：`<package>#<task_id>` / `<package>` / `#<task_id>` / `present` / `none` / `unknown(<reason>)`；
   - `tree_change` 可取 `unchanged`、`detail_only` 或 `matched_base`。空差分相对于指定 full 基线。
   - `visual_change` 可取 `unchanged`、`minor`、`major` 或 `unknown`。前三级描述采样差异，末项表示比较不可靠。省略时没有比较结论，例如虚屏渲染器明确报告尚无首帧时。仅 `act` 常规成功交付树时按[观察契约](interface.md#observation-与-quality)输出这两个可选字段。
-  - 动画会干扰比较，任何等级都不能单独作为重复输入的依据。调用方按视觉细节需求选择 `snap`，按预期内容选择 `wait_for`。文本头仍为 `result v4`，解析器须按契约 57 识别观察列。节点行的 `hint` 仍表示控件提示文字。
+  - 动画会干扰比较，任何等级都不能单独作为重复输入的依据。调用方按视觉细节需求选择 `snap`，按预期内容选择 `wait_for`。文本头仍为 `result v4`，解析器须按契约 58 识别观察列。节点行的 `hint` 仍表示控件提示文字。
 - 光标恢复未确认且写入已确认时，阶段行是 `text_input write=executed submit=not_executed selection_restore=uncertain`，整体为 `uncertain`。不能仅凭前两个字段推断 `partial`。
 - **`text_input` 与 `partial` 示例**：
   ```text
