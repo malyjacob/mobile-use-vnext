@@ -165,3 +165,19 @@ func TestEvidenceClosedHandleReleasesSlotReferences(t *testing.T) {
 		t.Fatal("closed handle or retired slot retains uncharged bytes")
 	}
 }
+
+func TestEvidenceUnknownTimesAreOmitted(t *testing.T) {
+	encoded, err := json.Marshal(EvidenceStatus{Version: 1, State: "empty", Generation: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]any
+	if json.Unmarshal(encoded, &fields) != nil {
+		t.Fatal("metadata invalid")
+	}
+	for _, key := range []string{"captured_at", "committed_at", "expires_at"} {
+		if _, ok := fields[key]; ok {
+			t.Fatalf("unknown %s emitted", key)
+		}
+	}
+}

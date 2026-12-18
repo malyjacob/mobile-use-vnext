@@ -25,8 +25,8 @@ const evidenceRetention = 30 * time.Minute
 // EvidenceStatus contains only bounded attribution and lifecycle metadata.
 type EvidenceStatus struct {
 	Version       int       `json:"version"`
-	CapturedAt    time.Time `json:"captured_at,omitempty"`
-	CommittedAt   time.Time `json:"committed_at,omitempty"`
+	CapturedAt    time.Time `json:"captured_at,omitzero"`
+	CommittedAt   time.Time `json:"committed_at,omitzero"`
 	XMLBytes      *int      `json:"xml_bytes,omitempty"`
 	MemberBytes   *int      `json:"member_bytes,omitempty"`
 	State         string    `json:"state"`
@@ -34,7 +34,7 @@ type EvidenceStatus struct {
 	OperationID   string    `json:"capture_operation_id,omitempty"`
 	ObservationID string    `json:"observation_id,omitempty"`
 	Reason        string    `json:"reason,omitempty"`
-	ExpiresAt     time.Time `json:"expires_at,omitempty"`
+	ExpiresAt     time.Time `json:"expires_at,omitzero"`
 }
 
 type EvidenceResult struct {
