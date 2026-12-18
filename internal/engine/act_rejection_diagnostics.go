@@ -13,7 +13,7 @@ import (
 // All refs here belong to the projection actually published with that result.
 func (e *Engine) attachActRejectionDiagnostics(ctx context.Context, resultErr *protocol.Error,
 	original, published *observationState, operation *protocol.Operation, tap *tapPlan,
-	scroll *scrollPlan, originalRef string) {
+	point *pointCheck, scroll *scrollPlan, originalRef string) {
 	if ctx.Err() != nil || resultErr.Code != protocol.CodeTargetChanged {
 		return
 	}
@@ -21,6 +21,7 @@ func (e *Engine) attachActRejectionDiagnostics(ctx context.Context, resultErr *p
 	if apiErr != nil {
 		return
 	}
+	view.stopped = func() bool { return ctx.Err() != nil }
 	if _, ok := ensureTapViewTopology(published, view); !ok {
 		return
 	}
@@ -50,7 +51,15 @@ func (e *Engine) attachActRejectionDiagnostics(ctx context.Context, resultErr *p
 		}
 	} else if reason == targetChangedReasonPointChanged && operation.Target != nil &&
 		sameScreenGeometry(original.Screen, published.Screen) {
-		blockers = e.changedPointBlockingRefs(ctx, original, published, view, operation)
+		if point != nil && point.intent != nil {
+			raw := &original.Projection.Capture.Nodes[point.foreground.anchor]
+			target := e.matchRejectedPublicTarget(ctx, original, published, operation.Type, raw)
+			if target != nil {
+				blockers = point.intent.blockingRefs(view, target, point.x, point.y, true)
+			}
+		} else {
+			blockers = e.changedPointBlockingRefs(ctx, original, published, view, operation)
+		}
 	}
 	if scroll != nil && reason == targetChangedReasonTrajectoryBlocked {
 		// The chosen container can differ from the request's selector. Only the
@@ -131,6 +140,18 @@ func matchedTapRejectionDiagnostics(obs *observationState, view *tapPublicView, 
 	if !scope.bindTouch(view, tap != nil && tap.directRef && tap.delegateRaw == nil) {
 		return entries, nil
 	}
+	if tap != nil && tap.intent != nil {
+		refs := tap.intent.blockingRefs(view, execution, tap.x, tap.y, false)
+		for i, m := range scope.blocked[:len(scope.blocked)-len(scope.externalMasks())] {
+			if scope.interrupted(i) {
+				return nil, nil
+			}
+			if m.owner != nil && m.rect.Contains(tap.x, tap.y) {
+				refs = append(refs, m.owner.Ref)
+			}
+		}
+		return entries, refs
+	}
 	points := tapStaticCandidatePoints(scope, input.targetRaw)
 	if tap != nil && scope.base.Contains(tap.x, tap.y) {
 		points = append(points, tapStaticPoint{x: tap.x, y: tap.y})
@@ -150,6 +171,23 @@ func matchedTapRejectionDiagnostics(obs *observationState, view *tapPublicView, 
 		}
 	}
 	return append(blockedEntries, entries...), blockers
+}
+
+// A stable list that yielded to the old plan did not block this point.
+// Conversely, a new inferred background or a reversal can invalidate it.
+func (old *tapIntent) blockingRefs(v *tapPublicView, target *protocol.Node, x, y int, coordinate bool) []string {
+	if target.Bounds == nil || !target.Bounds.Contains(x, y) {
+		return nil
+	}
+	w := intentWalk{view: v}
+	l := newTouchLayers(v.capture, v.topology, v)
+	f := w.collect(l, v.info[target].rawIndex, device.Rect{Left: x, Top: y, Right: x + 1, Bottom: y + 1}, coordinate, old)
+	var refs []string
+	f.at(&w, x, y, false, old.atPoint, &refs)
+	if w.err != nil {
+		return nil
+	}
+	return refs
 }
 
 func rejectedScrollBlockingRefs(obs *observationState, view *tapPublicView, target *protocol.Node,

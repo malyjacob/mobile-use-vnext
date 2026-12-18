@@ -316,6 +316,11 @@ func refFacts(view *tapPublicView, target *protocol.Node, scroll bool) *refEvide
 			f.mask(r, node)
 		}
 	}
+	f.checkCoverage()
+	return f
+}
+
+func (f *refEvidence) checkCoverage() {
 	if !f.denied && len(f.masks) > 1 {
 		rects := make([]device.Rect, 0, len(f.masks))
 		for _, m := range f.masks {
@@ -323,7 +328,6 @@ func refFacts(view *tapPublicView, target *protocol.Node, scroll bool) *refEvide
 		}
 		f.denied = rectUnionArea64(rects) >= rectArea64(f.base)
 	}
-	return f
 }
 
 func (f *refEvidence) passive(hit *protocol.Node) bool {

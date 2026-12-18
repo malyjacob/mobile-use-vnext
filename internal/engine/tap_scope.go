@@ -56,6 +56,7 @@ type tapPlanOptions struct {
 // tapPlan is the immutable request-local result of static planning. It never
 // enters the public tree, the session or the recovery ledger.
 type tapPlan struct {
+	intent                    *tapIntent
 	directRef                 bool
 	x, y                      int
 	strategy                  string
@@ -135,6 +136,8 @@ type tapCarrier struct {
 }
 
 type tapScope struct {
+	yielding      map[int]bool
+	accept        func(x, y int) bool
 	facts         *refEvidence
 	direct        bool
 	windowClipped bool
@@ -1009,8 +1012,10 @@ func chooseDirectTapCandidate(scope *tapScope, view *tapPublicView,
 
 func directTapRound(scope *tapScope, view *tapPublicView, raw *device.RawNode) (tapCandidate, bool) {
 	return chooseTapCandidate(scope, scope.base, enumerateTapCandidates(scope, raw),
-		func(x, y int) bool { return provesSubtreeTapPoint(scope, x, y) },
-		func(x, y int) bool { return provesGuidancePointPassive(view, scope.target, scope, x, y) },
+		func(x, y int) bool { return provesSubtreeTapPoint(scope, x, y) && scope.acceptPoint(x, y) },
+		func(x, y int) bool {
+			return provesGuidancePointPassive(view, scope.target, scope, x, y) && scope.acceptPoint(x, y)
+		},
 		func(x, y int) bool { return len(scope.externalOwners(view, x, y)) == 0 })
 }
 
@@ -1074,14 +1079,11 @@ func tryPlanTapDirectBase(obs *observationState, view *tapPublicView,
 	if apiErr != nil {
 		return false
 	}
-	if !scope.bindTouch(view, action == protocol.ActionTap) || scope.direct && scope.facts.denied {
+	if !scope.bindTouch(view, action == protocol.ActionTap) {
 		return false
 	}
-	if _, ok := chooseDirectTapCandidate(scope, view, input.targetRaw); ok {
-		return true
-	}
-	return planCoextensiveTapChild(scope, input, screenRectFromDisplay(obs.Screen), action,
-		false, time.Now(), tapPlanOptions{}) != nil
+	_, ok = planBoundTap(scope, input, screenRectFromDisplay(obs.Screen), action, true, time.Now(), tapPlanOptions{})
+	return ok
 }
 
 func tryPlanTextDirectBase(obs *observationState, view *tapPublicView,
@@ -2457,18 +2459,12 @@ func planDirectTapRef(obs *observationState, view *tapPublicView,
 	if !scope.bindTouch(view, direct) {
 		return nil, nil, nil, tapHierarchyError()
 	}
-	if scope.base.Empty() || direct && scope.facts.denied {
-		return nil, nil, nil, scope.blockedTargetError(action, target.Ref)
-	}
-	plan, apiErr := chooseTapPlan(scope, input, target, action, started)
-	if apiErr == nil {
-		plan.directRef = direct
+	plan, ok := planBoundTap(scope, input, screen, action, allowCoextensiveChild, started, options)
+	if ok {
 		return nil, nil, plan, nil
 	}
-	if allowCoextensiveChild {
-		if delegated := planCoextensiveTapChild(scope, input, screen, action, false, started, options); delegated != nil {
-			return nil, nil, delegated, nil
-		}
+	if plan == nil {
+		return nil, nil, nil, scope.blockedTargetError(action, target.Ref)
 	}
 	original := tapStaticCandidatePoints(scope, input.targetRaw)
 	diagnosis := diagnoseTapStaticFailure(view, scope, target, false, original)

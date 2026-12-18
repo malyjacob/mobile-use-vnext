@@ -25,6 +25,7 @@ const (
 // pointCheck keeps the original indices immutable across attempts. Only the
 // timing and the attempt-local editor index are updated during revalidation.
 type pointCheck struct {
+	intent      *tapIntent
 	x, y        int
 	state       pointState
 	index       int
@@ -136,8 +137,18 @@ func resolveObservedPoint(obs *observationState, operation *protocol.Operation) 
 	if apiErr != nil {
 		return nil, apiErr
 	}
+	var intent *tapIntent
+	if frame.blocked && operation.Type == "tap" {
+		w := intentWalk{view: view}
+		if extra, proof := w.pointFrame(frame, x, y, operation, nil); extra != nil {
+			frame, intent = extra, proof
+		}
+		if view.planningCancelled() {
+			return nil, stoppedActRevalidation()
+		}
+	}
 	hits := frame.hits
-	check := &pointCheck{x: x, y: y, state: pointNone, index: -1, foreground: frame.pointForeground}
+	check := &pointCheck{x: x, y: y, state: pointNone, index: -1, foreground: frame.pointForeground, intent: intent}
 	if frame.blocked {
 		check.state = pointAmbiguous
 		check.took = time.Since(started)

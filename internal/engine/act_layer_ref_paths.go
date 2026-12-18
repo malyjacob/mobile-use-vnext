@@ -100,7 +100,7 @@ func (s *tapScope) background(n *protocol.Node) bool {
 		return false
 	}
 	info := s.facts.view.info[n]
-	return info != nil && info.hasSource && s.facts.background[info.rawIndex]
+	return info != nil && info.hasSource && (s.facts.background[info.rawIndex] || s.yielding[info.rawIndex])
 }
 
 // Recompute depth after exclusion. A deeper background hit could otherwise

@@ -300,7 +300,7 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 	}
 	if revalidateErr != nil {
 		e.logActPoint(op.ID, point, false, attempt)
-		return e.finishActRevalidation(work, op, session, obs, fresh, &operation, tap, scroll,
+		return e.finishActRevalidation(work, op, session, obs, fresh, &operation, tap, point, scroll,
 			revalidateErr, originalRef, attempted), nil
 	}
 	if !e.commitActDispatch(work, op, obs, autoRecovery) {
@@ -1838,9 +1838,13 @@ func (e *Engine) resolveDirectTapScopeFrame(ctx context.Context,
 		}
 		return nil, tapHierarchyError()
 	}
-	occlusionOK := func(x, y int) bool {
-		return match.tier < 4 || scope.tier4Proven(view, x, y) ||
-			scope.direct && provesGuidancePointPassive(view, targetPublic, scope, x, y)
+	strict := scope
+	w := intentWalk{view: view}
+	if plan.intent != nil {
+		scope = strict.recheckIntent(&w, plan, match.tier)
+		if w.err != nil {
+			return nil, w.err
+		}
 	}
 	originalPointCarrier, originalPointOK := revalidatedPointOwner(view, scope, plan.x, plan.y)
 
@@ -1860,7 +1864,7 @@ func (e *Engine) resolveDirectTapScopeFrame(ctx context.Context,
 					!carrierPublic.Context &&
 					carrierPublic.Role != protocol.RoleRoot &&
 					carrierPublic.Bounds != nil {
-					fixedCarrier = scope.carrierByRef[carrierPublic.Ref]
+					fixedCarrier = strict.carrierByRef[carrierPublic.Ref]
 				}
 			}
 		case actProbeCancelled:
@@ -1878,10 +1882,14 @@ func (e *Engine) resolveDirectTapScopeFrame(ctx context.Context,
 
 	allowUnbound := plan.carrierRaw == nil || match.independentContent || match.independentSubtree
 	point := tapCandidate{x: plan.x, y: plan.y, carrier: originalPointCarrier,
-		strategy: inputPlanStrategyForPoint(scope, originalPointCarrier)}
+		strategy: inputPlanStrategyForPoint(strict, originalPointCarrier)}
 	if !originalPointOK || (!allowUnbound && fixedCarrier == nil) {
+		scope = strict
 		var found bool
 		point, found = reselectTapPoint(scope, input, fixedCarrier, allowUnbound)
+		if w.err != nil {
+			return nil, w.err
+		}
 		if stop() {
 			return nil, stoppedActRevalidation()
 		}
@@ -1892,7 +1900,7 @@ func (e *Engine) resolveDirectTapScopeFrame(ctx context.Context,
 	residual := point.strategy == tapModeResidualPatch ||
 		plan.residual && point.x == plan.x && point.y == plan.y
 	safe := (!residual || len(scope.externalOwners(view, point.x, point.y)) == 0) &&
-		occlusionOK(point.x, point.y)
+		scope.occlusionOK(match.tier, point.x, point.y)
 	if stop() {
 		return nil, stoppedActRevalidation()
 	}
@@ -1976,6 +1984,16 @@ func (e *Engine) provePointTarget(ctx context.Context, revoked func() bool,
 	if apiErr != nil {
 		return finish(apiErr)
 	}
+	if point.intent != nil {
+		w := intentWalk{view: view}
+		frame, _ = w.pointFrame(frame, point.x, point.y, operation, point.intent)
+		if w.err != nil {
+			return finish(w.err)
+		}
+		if frame == nil || len(frame.hits) != len(observedIndices) {
+			return finish(targetChangedAtPoint())
+		}
+	}
 	freshNodes := frame.hits
 	if frame.blocked || len(freshNodes) > maxPointHitSet {
 		return finish(targetChangedAtPoint())
@@ -2042,7 +2060,7 @@ func (e *Engine) provePointTarget(ctx context.Context, revoked func() bool,
 		}
 		return finish(nil)
 	}
-	if apiErr.Code != protocol.CodeTargetChanged ||
+	if point.intent != nil || apiErr.Code != protocol.CodeTargetChanged ||
 		apiErr.Details["reason"] != targetChangedReasonPointChanged {
 		// STOP, a hierarchy failure and every other attribution keep their own
 		// category: the owner fallback only ever re-checks the plain

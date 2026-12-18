@@ -91,7 +91,7 @@ MCP 服务在 `server/discover` 与兼容 `initialize` 响应中发布同一份�
   - `scroll` 分支包含 `container`/`direction`/`amount`（闭合四档 `step`/`half`/`page`/`full`，省略为 `page`，不接受 `duration_ms`，注入时长由服务端按档位固定）；`swipe` 分支包含可选 `duration_ms`。
   - `text` 分支包含 `auto_submit`（默认 `false`）与 `submit_ref`（仅在 `auto_submit=true` 时允许，Schema 通过 `if`/`then` 与 `enum: [true]` 声明该条件且服务端认领前严格拒绝在 `auto_submit` 省略或 `false` 时携带；`auto_submit=true` 时省略按 `"enter_key"`，或指定满足 `^n[1-9][0-9]*$` 且 ≤64 字符的公开节点编号）。
   - `double_tap` 只接受 `target:{x,y}`；`pinch` 接受 `target:{x,y}`、`direction`（`expand`/`contract`）与可选 `amount`（`small`/`normal`，默认 `normal`）。坐标按 `O.screen` 像素解释；两分支在 `operation.anyOf` 中均为封闭对象（`additionalProperties=false`），Schema 层即排除 `ref` 目标、`double_tap` 的 `direction`/`amount` 以及 `bubble`、`duration_ms` 等其他分支成员，并由服务端运行期严格解码双重拒绝。
-[显式 ref 的直接执行](interface.md#显式-ref-的直接执行)优先在自带动作的原对象内重选。直接 tap 排除交互遮挡并允许已知被动文字重叠。直接 scroll 对布局推断的方向冲突结合类名和条带形态判断，三条基础线失败后可补至多八条线，比例行程不足时在可用跨度内按原档最小行程执行。坐标与委托不使用该扩展。
+[显式 ref 的直接执行](interface.md#显式-ref-的直接执行)优先在自带动作的原对象内重选。直接 tap 优先避开交互遮挡并允许已知被动文字重叠。符合[普通点击的同窗补充规则](interface.md#普通点击的同窗补充规则)时，重叠按钮都可能可执行，须核对目标及实际效果。直接 scroll 对布局推断的方向冲突结合类名和条带形态判断，三条基础线失败后可补至多八条线，比例行程不足时在可用跨度内按原档最小行程执行。坐标与委托不使用该扩展。
 
 - **`scroll` 容器解析与内层自动委托**：
   - 仅用于 `container.ref` 路径，坐标 `container={x,y}` 不触发。
@@ -228,7 +228,7 @@ Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
 ```
 
 - **坐标手势**：`double_tap` 只在 `target:{x,y}` 完成两次接触；`pinch` 以 `target` 为两触点固定中点，`direction` 取 `expand`（张开）或 `contract`（收拢），`amount` 取 `small`/`normal`（省略 `normal`）。坐标是 `O.screen` 原始像素，不是 JPEG 像素；用图取点时按图内 `screen.width/height` 与图像尺寸换算。一次调用消费一个 `O` 并只派发一项手势；应用决定实际缩放比例，效果请用返回的 `O`、`snap` 或 `wait_for` 核验。
-- **智能定位与重试**：遇到静态 `422` 拒绝且 `error.details.candidates` 非空时，直接取首个 `executable=true` 的 `ref` 用**同一个 O + 新 P** 重试；`422 unsupported_node_action`（`reason=no_interactive_ancestor`）若给出 `error.details.target_center`，可用原 O + 新 P 发起坐标点击（不传 `bubble`）。坐标手势的静态 `422`（`invalid_coordinates`/`invalid_target`/`ambiguous_point`/`no_safe_trajectory`）同样保留 `O`，可换坐标或显式换档后用新 `P` 重试。
+- **智能定位与重试**：遇到静态 `422` 拒绝且 `error.details.candidates` 非空时，先根据行、父节点、附近文案和前后台关系确认候选符合原意，再用其 `executable=true` 的 `ref` 和**同一个 O + 新 P** 重试。重叠按钮可能都可执行，不能按列表顺序盲选。实际接收者由设备决定，点击后应核对业务效果；`422 unsupported_node_action`（`reason=no_interactive_ancestor`）若给出 `error.details.target_center`，可用原 O + 新 P 发起坐标点击（不传 `bubble`）。坐标手势的静态 `422`（`invalid_coordinates`/`invalid_target`/`ambiguous_point`/`no_safe_trajectory`）同样保留 `O`，可换坐标或显式换档后用新 `P` 重试。
 - **文字输入**。默认只写（`auto_submit=false`），适用于填表、草稿和清空，无需先 `tap`。显式 `auto_submit=true` 才可传 `submit_ref`，否则返回 `422 invalid_request`。自动提交默认用 ENTER，也可指定按钮 `submit_ref="n..."`。两者都在写入确认后独立复核原框、全文和提交上下文，最多提交一次。
 - **先看整体结果，再看阶段**。`partial` 表示已写入且提交确定未派发，优先使用返回的新 ready O。若光标可能已移动却未确认恢复，整体为 `uncertain`，即使只写也会返回 `text_input.selection_restore=uncertain`、`submit=not_executed` 和实际 `write`。其余只写请求省略 `text_input`。按 `recovery` 核对现场，勿重放文字或盲目补交。
 - **`P` 的两种引用用法 & `diagnose`**：`observe({"reference":"P7391_4"})` 的 `reference` 指向已有原操作以强制 full，本次请求仍需新 `P`；`status(P7391_4)` 与重发同 `P` 只读已保存事实（5 种 `app` 变更可回放定格 `AppView`，查询类重放仅带 `app.kind`）。`diagnose({})` 默认聚焦本 Agent 未结束会话窗口与 `error_counts`，传 `reference` 查特定记录时省略汇总计数。

@@ -1812,7 +1812,7 @@ func fixedCarrierSafePoint(scope *tapScope, targetRaw *device.RawNode,
 		if scope.interrupted(i) {
 			return 0, 0, "", false
 		}
-		if candidate.carrier == fixedCarrier && pointHitsFixedCarrier(scope, candidate.x, candidate.y, fixedCarrier) {
+		if candidate.carrier == fixedCarrier && pointHitsFixedCarrier(scope, candidate.x, candidate.y, fixedCarrier) && scope.acceptPoint(candidate.x, candidate.y) {
 			return candidate.x, candidate.y, candidate.strategy, true
 		}
 	}

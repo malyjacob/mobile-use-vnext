@@ -78,7 +78,7 @@ func appendRecoveryAttempt(attempted []string, strategy string) []string {
 }
 
 func canRebindActTarget(kind, ref, reason string, tap *tapPlan) bool {
-	if ref == "" || tap == nil || (reason != targetChangedReasonTargetMissing &&
+	if ref == "" || tap == nil || tap.intent != nil || (reason != targetChangedReasonTargetMissing &&
 		reason != targetChangedReasonLineageChanged) {
 		return false
 	}
@@ -137,7 +137,7 @@ func (e *Engine) rebindActTarget(work *workState, op *operationState, obs *obser
 
 func (e *Engine) finishActRevalidation(work *workState, op *operationState, session *sessionState,
 	obs *observationState, fresh *device.Capture, operation *protocol.Operation, tap *tapPlan,
-	scroll *scrollPlan, apiErr *protocol.APIError, originalRef string, attempted []string) *protocol.Result {
+	point *pointCheck, scroll *scrollPlan, apiErr *protocol.APIError, originalRef string, attempted []string) *protocol.Result {
 	if !e.actRevalidationAuthorized(work, op, obs) {
 		apiErr = stoppedActRevalidation()
 	}
@@ -165,7 +165,7 @@ func (e *Engine) finishActRevalidation(work *workState, op *operationState, sess
 	result := e.finishWithError(op, "revalidate", apiErr)
 	result.Observation = public
 	if unified && public != nil && published != nil {
-		e.attachActRejectionDiagnostics(work.Ctx, result.Error, obs, published, operation, tap, scroll, originalRef)
+		e.attachActRejectionDiagnostics(work.Ctx, result.Error, obs, published, operation, tap, point, scroll, originalRef)
 	}
 	return result
 }

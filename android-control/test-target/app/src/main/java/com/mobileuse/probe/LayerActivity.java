@@ -106,10 +106,21 @@ public final class LayerActivity extends Activity {
             counts = place(this, new TextView(getContext()), "LayerCounts",
                     left, insets.top + header / 5, w, header * 4 / 5);
             counts.setAutoSizeTextTypeUniformWithConfiguration(6, 16, 1, TypedValue.COMPLEX_UNIT_SP);
-            area = place(this, new FrameLayout(getContext()), "LayerArea",
+            FrameLayout surface = scene.startsWith("intent_") ? new FrameLayout(getContext()) {
+                @Override public void addChildrenForAccessibility(java.util.ArrayList<View> out) {
+                    super.addChildrenForAccessibility(out);
+                    out.sort(java.util.Comparator.comparingInt(this::indexOfChild));
+                }
+            } : new FrameLayout(getContext());
+            area = place(this, surface, "LayerArea",
                     left, insets.top + header, w, h);
             reset("front_down back_down back_y x y");
             switch (scene) {
+                case "intent_scroll":
+                case "intent_button":
+                case "intent_add":
+                case "intent_flip":
+                case "intent_strong": intentOverlap(); break;
                 case "bars": bars(); break;
                 case "overlay":
                 case "dialog":
@@ -304,6 +315,42 @@ public final class LayerActivity extends Activity {
             } else {
                 button(area, "Accept", "accept", true, w / 12, y, w * 5 / 6, height);
                 if ("intercept".equals(scene)) shield("Shield", 0, y, w, height);
+            }
+        }
+
+        // Report equal drawing order in the weak cases, keeping actual touch
+        // order independent of accessibility traversal. No accessible list rows.
+        void intentOverlap() {
+            reset("chosen other shield flipped");
+            TextView chosen = button(area, "Chosen", "chosen", true, 0, 0, w, h);
+            if ("intent_scroll".equals(scene) || "intent_add".equals(scene)) {
+                ScrollView scroll = place(area, new ScrollView(getContext()) {
+                    @Override public boolean dispatchTouchEvent(MotionEvent event) {
+                        down(event, false);
+                        return super.dispatchTouchEvent(event);
+                    }
+                }, "Other", 0, 0, w, h);
+                View content = new View(getContext());
+                content.setMinimumHeight(h * 2);
+                content.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+                scroll.addView(content, w, h * 2);
+            } else {
+                button(area, "Other", "other", false, 0, 0, w, h);
+            }
+            if (!"intent_strong".equals(scene)) chosen.setZ(10f);
+            if ("intent_add".equals(scene) || "intent_flip".equals(scene)) {
+                flip = () -> {
+                    if ("intent_add".equals(scene)) {
+                        shield("Shield", 0, 0, w, h).setZ(20f);
+                    } else {
+                        chosen.bringToFront();
+                        chosen.setZ(0f);
+                        area.getChildAt(0).setZ(10f);
+                    }
+                    metrics.put("flipped", 1);
+                    report();
+                };
+                postDelayed(flip, delay);
             }
         }
 
