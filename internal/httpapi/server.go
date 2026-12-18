@@ -72,6 +72,10 @@ func New(cfg Config, eng *engine.Engine, log *eventlog.Logger) *Server {
 	mux.HandleFunc("/api/shell", s.agent(s.shell))
 	mux.HandleFunc("/v1/control/sync", s.control(s.sync))
 	mux.HandleFunc("/v1/control/stop", s.control(s.stop))
+	if eng != nil && eng.EvidenceEnabled() {
+		mux.HandleFunc("/maintenance/evidence", s.agent(s.evidence))
+		mux.HandleFunc("/maintenance/evidence/export", s.agent(s.evidenceExport))
+	}
 	s.handler = mux
 	s.http = &http.Server{
 		Handler:           mux,

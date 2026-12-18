@@ -75,6 +75,8 @@ const (
 // Config is the fixed internal policy for the first writable loop. These are
 // service policy, not per-call options.
 type Config struct {
+	MaintenanceEvidence bool
+	SourceCommit        string
 	// ServiceInstanceID is the durable 36-character UUID identity of this
 	// service process. The control App parses it as a UUID on control sync and
 	// on the minimal STOP carrier, so it is never shortened; the short O/P
@@ -387,18 +389,20 @@ func WithImageEncoder(enc ImageEncoder) Option {
 // Engine is the single authority. All exported methods are safe for concurrent
 // use; device I/O always happens outside the state lock.
 type Engine struct {
-	scheduleSeq      uint64
-	readFIFO         readQueue
-	cfg              Config
-	log              *eventlog.Logger
-	dev              Device
-	store            Store
-	projector        Projector
-	projectorFactory func() Projector
-	differ           Differ
-	imaging          ImageEncoder
-	visualSampler    VisualSampler
-	watchEncoder     WatchEncoder
+	evidence           *evidenceSlot
+	evidenceGeneration uint64
+	scheduleSeq        uint64
+	readFIFO           readQueue
+	cfg                Config
+	log                *eventlog.Logger
+	dev                Device
+	store              Store
+	projector          Projector
+	projectorFactory   func() Projector
+	differ             Differ
+	imaging            ImageEncoder
+	visualSampler      VisualSampler
+	watchEncoder       WatchEncoder
 	// actWatchEncode is the single bounded in-flight encode slot of act burst
 	// contact sheets. A busy slot fails the new burst instead of queueing.
 	actWatchEncode   chan struct{}
@@ -637,15 +641,17 @@ type observationState struct {
 }
 
 type operationState struct {
-	schedule        scheduleState
-	readEpoch       uint64
-	readInstance    string
-	SessionSnapshot *protocol.Session
-	CleanupSnapshot *protocol.Cleanup
-	KnownOutcome    string
-	ID              string
-	Agent           string
-	Kind            string
+	evidenceGeneration uint64
+	evidenceReference  string
+	schedule           scheduleState
+	readEpoch          uint64
+	readInstance       string
+	SessionSnapshot    *protocol.Session
+	CleanupSnapshot    *protocol.Cleanup
+	KnownOutcome       string
+	ID                 string
+	Agent              string
+	Kind               string
 	// AppKind identifies the app branch even when no terminal summary exists.
 	AppKind string
 	// App is the in-memory snapshot committed with a mutating app terminal.
@@ -1122,6 +1128,9 @@ func (e *Engine) Shutdown(ctx context.Context) {
 	e.shutdownOnce.Do(func() { close(e.tickerDone) })
 	e.mu.Lock()
 	e.shuttingDown = true
+	if e.evidence != nil {
+		e.removeEvidenceLocked(e.evidence)
+	}
 	e.stopReadsLocked(time.Now())
 	var session *sessionState
 	var cleanup *cleanupState

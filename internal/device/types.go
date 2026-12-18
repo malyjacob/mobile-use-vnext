@@ -4,6 +4,18 @@ package device
 
 import "time"
 
+// CaptureEvidence is request-local diagnostic material, never part of Capture.
+// XML is the exact parser input; an over-limit input is not retained here.
+type CaptureEvidence struct {
+	XML          []byte
+	XMLOverLimit bool
+	Source       string
+	Compressed   bool
+	MaxDepth     int
+}
+
+const EvidenceXMLLimit = 8 << 20
+
 // Rect is a half-open rectangle in target-display logical pixels.
 type Rect struct {
 	Left, Top, Right, Bottom int

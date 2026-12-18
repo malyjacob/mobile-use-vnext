@@ -66,6 +66,11 @@ public final class SelfDeployTokensTest {
                 OLD_ACCESS, INTERNAL, 8);
         String beforeConnection = before.connectionJson();
         String beforeService = before.serviceJson();
+        check(beforeService.contains("\"maintenance\":{\"evidence_enabled\":false}"), "default diagnostic flag must be off");
+        String enabledService = before.serviceJson(true);
+        check(enabledService.contains("\"evidence_enabled\":true"), "maintenance build enables flag");
+        check(enabledService.replace("\"evidence_enabled\":true", "\"evidence_enabled\":false").equals(beforeService),
+                "enabling evidence must preserve credentials, paths and timeouts");
         String beforeMcp = before.mcpJson();
         String newAccess =
                 "4444444444444444444444444444444444444444444444444444444444444444";

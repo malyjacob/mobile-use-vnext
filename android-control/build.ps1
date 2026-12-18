@@ -4,7 +4,8 @@ param(
     [string]$Platform = 'android-37.0',
     [string]$BuildToolsVersion = '36.0.0',
     [string]$Keystore = '',
-    [string]$KeyAlias = ''
+    [string]$KeyAlias = '',
+    [switch]$MaintenanceEvidence
 )
 
 $ErrorActionPreference = 'Stop'
@@ -183,6 +184,7 @@ $embedded = [ordered]@{
     release_version = [string]$versions.release_version
     contract_version = [int]$versions.contract_version
     android_version_code = [int]$versions.android_version_code
+    maintenance_evidence = [bool]$MaintenanceEvidence
     source_commit = $source.Commit
     abi = 'arm64-v8a'
     tool_catalog = $catalog

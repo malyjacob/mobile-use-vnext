@@ -60,6 +60,7 @@ try {
             $release.go_experiment -cne 'jsonv2') {
         throw 'Manifest build target does not match the Android Go payloads.'
     }
+    if ($release.maintenance_evidence -isnot [bool]) { throw 'Manifest maintenance_evidence must be boolean.' }
     $source = Get-ReleaseSourceState $repository
     if ($source.Dirty -or $release.source_dirty -isnot [bool] -or $release.source_dirty -or
             $release.source_commit -cne $source.Commit) {
@@ -90,6 +91,7 @@ try {
         release_version = $versions.release_version
         contract_version = $versions.contract_version
         android_version_code = $versions.android_version_code
+        maintenance_evidence = $release.maintenance_evidence
         source_commit = $source.Commit
         tool_catalog = $catalog
     }

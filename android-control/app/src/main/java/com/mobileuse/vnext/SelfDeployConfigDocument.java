@@ -45,8 +45,10 @@ final class SelfDeployConfigDocument {
         return baseDirectory + "/control.sock";
     }
 
-    String serviceJson() {
-        return "{\"backend\":\"shizuku\",\"server\":{\"host\":\"127.0.0.1\","
+    String serviceJson() { return serviceJson(false); }
+
+    String serviceJson(boolean maintenanceEvidence) {
+        return "{\"maintenance\":{\"evidence_enabled\":" + maintenanceEvidence + "},\"backend\":\"shizuku\",\"server\":{\"host\":\"127.0.0.1\","
                 + "\"port\":" + SERVICE_PORT + "},"
                 + "\"state_dir\":" + quote(stateDirectory()) + ","
                 + "\"u2_jar_path\":" + quote(artifactsDirectory() + "/u2.jar") + ","

@@ -5,7 +5,8 @@ param(
     [string]$JdkRoot = 'D:\Android\Jdk\17',
     [string]$BuildToolsVersion = '36.0.0',
     [string]$Keystore = '',
-    [string]$KeyAlias = ''
+    [string]$KeyAlias = '',
+    [switch]$MaintenanceEvidence
 )
 
 $ErrorActionPreference = 'Stop'
@@ -36,7 +37,7 @@ for ($directory = $outputDirectory; $directory.Length -ge $buildRoot.Length; $di
 }
 
 & (Join-Path $repository 'android-control/build.ps1') -SdkRoot $SdkRoot -JdkRoot $JdkRoot `
-    -BuildToolsVersion $BuildToolsVersion -Keystore $Keystore -KeyAlias $KeyAlias
+    -BuildToolsVersion $BuildToolsVersion -Keystore $Keystore -KeyAlias $KeyAlias -MaintenanceEvidence:$MaintenanceEvidence
 if ($LASTEXITCODE -ne 0) { throw 'Android build failed.' }
 $apkPath = Join-Path $repository 'android-control/build/control.apk'
 $catalog = Get-ReleaseCatalog $repository
@@ -51,6 +52,7 @@ $manifest = [ordered]@{
     version = 1
     release_version = [string]$versions.release_version
     contract_version = [int]$versions.contract_version
+    maintenance_evidence = [bool]$MaintenanceEvidence
     source_commit = $source.Commit
     source_dirty = $false
     built_at = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')

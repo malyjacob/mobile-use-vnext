@@ -17,6 +17,9 @@ import (
 // Config is the private local service configuration. It never enters Git: the
 // deployment writes it with mode 0600 on the phone.
 type Config struct {
+	Maintenance struct {
+		EvidenceEnabled bool `json:"evidence_enabled"`
+	} `json:"maintenance"`
 	Backend string `json:"backend"`
 	Server  struct {
 		Host string `json:"host"`

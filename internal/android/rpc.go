@@ -56,20 +56,26 @@ var errRPCMalformed = newErr(CodeRPC, "the server response is not a JSON-RPC res
 func (d *Device) fetchHierarchy(ctx context.Context, displayID int, compressed bool,
 	maxDepth int, timeout time.Duration,
 ) ([]byte, error) {
+	data, _, err := d.fetchHierarchySource(ctx, displayID, compressed, maxDepth, timeout)
+	return data, err
+}
+
+func (d *Device) fetchHierarchySource(ctx context.Context, displayID int, compressed bool,
+	maxDepth int, timeout time.Duration) ([]byte, string, error) {
 	if d == nil {
-		return nil, errNilDevice
+		return nil, "", errNilDevice
 	}
 	if ctx == nil {
-		return nil, errContextEnded
+		return nil, "", errContextEnded
 	}
 	if displayID < 0 || maxDepth < 1 {
-		return nil, newErr(CodeInvalidArgs, "invalid hierarchy target", nil)
+		return nil, "", newErr(CodeInvalidArgs, "invalid hierarchy target", nil)
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	target, err := d.rpcTarget(ctx)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	compressedValue := "0"
 	if compressed {
@@ -80,7 +86,7 @@ func (d *Device) fetchHierarchy(ctx context.Context, displayID int, compressed b
 		"&max_depth=" + strconv.Itoa(maxDepth)
 	request, requestErr := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if requestErr != nil {
-		return nil, newErr(CodeInvalidArgs, "the hierarchy request could not be built", nil)
+		return nil, "", newErr(CodeInvalidArgs, "the hierarchy request could not be built", nil)
 	}
 	request.Header.Set("Accept-Encoding", "")
 	request.Header.Set("User-Agent", "mobile-use-vnext")
@@ -89,7 +95,7 @@ func (d *Device) fetchHierarchy(ctx context.Context, displayID int, compressed b
 	client := withShortTransport(d.client, timeout)
 	response, doErr := client.Do(request)
 	if doErr != nil {
-		return nil, rpcTransportError(ctx, doErr)
+		return nil, "", rpcTransportError(ctx, doErr)
 	}
 	defer func() {
 		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
@@ -98,42 +104,42 @@ func (d *Device) fetchHierarchy(ctx context.Context, displayID int, compressed b
 	if response.StatusCode == http.StatusNotFound && ctx.Err() == nil {
 		remaining := time.Until(rpcDeadline(ctx))
 		if remaining <= 0 {
-			return nil, newErr(CodeCancelled, "the operation was cancelled", ctx.Err())
+			return nil, "", newErr(CodeCancelled, "the operation was cancelled", ctx.Err())
 		}
 		raw, rpcErr := d.rpcWith(ctx, d.client, target, "dumpWindowHierarchy",
 			[]any{compressed, maxDepth}, remaining)
 		if rpcErr != nil {
-			return nil, rpcErr
+			return nil, "", rpcErr
 		}
 		xml, ok := raw.(string)
 		if !ok || xml == "" {
-			return nil, newErr(CodeHierarchy, "the hierarchy response is unusable", nil)
+			return nil, "", newErr(CodeHierarchy, "the hierarchy response is unusable", nil)
 		}
-		return []byte(xml), nil
+		return []byte(xml), "legacy_rpc", nil
 	}
 	if response.StatusCode != http.StatusOK {
 		if response.StatusCode == http.StatusInternalServerError {
-			return nil, classifyHierarchyFailure(response.Body)
+			return nil, "", classifyHierarchyFailure(response.Body)
 		}
-		return nil, newErr(CodeRPC, "the server rejected the hierarchy request", nil)
+		return nil, "", newErr(CodeRPC, "the server rejected the hierarchy request", nil)
 	}
 	payload, readErr := io.ReadAll(io.LimitReader(response.Body, maxRPCResponse+1))
 	if readErr != nil {
-		return nil, rpcTransportError(ctx, readErr)
+		return nil, "", rpcTransportError(ctx, readErr)
 	}
 	if len(payload) > maxRPCResponse {
-		return nil, newErr(CodeRPC, "the server response is too large", nil)
+		return nil, "", newErr(CodeRPC, "the server response is too large", nil)
 	}
 	if len(payload) == 0 {
-		return nil, newErr(CodeHierarchy, "the hierarchy response is unusable", nil)
+		return nil, "", newErr(CodeHierarchy, "the hierarchy response is unusable", nil)
 	}
 	// The display-scoped endpoint must return the pinned hierarchy document.
 	// Any other well-formed XML root would otherwise be mistaken for a legal
 	// empty screen by the fallback-compatible parser.
 	if rootElementName(payload) != "hierarchy" {
-		return nil, newErr(CodeHierarchy, "the hierarchy response is unusable", nil)
+		return nil, "", newErr(CodeHierarchy, "the hierarchy response is unusable", nil)
 	}
-	return payload, nil
+	return payload, "hierarchy", nil
 }
 
 // rpcDeadline returns the effective deadline of a call context.

@@ -35,6 +35,7 @@ final class SelfDeployManifest {
     static final String ABI = "arm64-v8a";
     private static final int MAX_MANIFEST_BYTES = 64 * 1024;
 
+    final boolean maintenanceEvidence;
     final String releaseVersion;
     final int contractVersion;
     final int androidVersionCode;
@@ -44,7 +45,8 @@ final class SelfDeployManifest {
     final List<Artifact> artifacts;
 
     private SelfDeployManifest(String releaseVersion, int contractVersion, int androidVersionCode,
-            String abi, int toolCatalogCount, String toolCatalogSha256, List<Artifact> artifacts) {
+            String abi, int toolCatalogCount, String toolCatalogSha256, List<Artifact> artifacts, boolean maintenanceEvidence) {
+        this.maintenanceEvidence = maintenanceEvidence;
         this.releaseVersion = releaseVersion;
         this.contractVersion = contractVersion;
         this.androidVersionCode = androidVersionCode;
@@ -63,6 +65,10 @@ final class SelfDeployManifest {
             throw new ConfigException("manifest_invalid", "内嵌自部署清单不是合法 JSON。");
         }
         try {
+            Object maintenance = root.get("maintenance_evidence");
+            if (!(maintenance instanceof Boolean)) {
+                throw new ConfigException("manifest_invalid", "维护构建标志无效。");
+            }
             String releaseVersion = requireString(root, "release_version");
             int contractVersion = requireInt(root, "contract_version");
             int androidVersionCode = requireInt(root, "android_version_code");
@@ -99,7 +105,7 @@ final class SelfDeployManifest {
             requireExactlyOnce(artifacts, U2_JAR);
             requireExactlyOnce(artifacts, APPLIST_DEX);
             return new SelfDeployManifest(releaseVersion, contractVersion, androidVersionCode, abi,
-                    count, sha256, artifacts);
+                    count, sha256, artifacts, (Boolean) maintenance);
         } catch (ConfigException error) {
             throw error;
         } catch (Throwable invalid) {
