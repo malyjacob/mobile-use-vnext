@@ -1,6 +1,7 @@
 # 提案：同窗遮挡仅靠兄弟顺序推定时优先点击显式 ref
 
-状态：提案，未实现。
+状态：已实现（实现提交 `db4019ec6cc3fdc53b716738227b818cdc3d7dfc`，2026-12-18）。主动选择背景与不可见翻层仍有误触风险，见 §11.2。
+实现与验证记录：[普通点击的显式 ref 优先与坐标保护](../../verification/act-explicit-tap-ref-priority.md)。
 基线提交：`6132dc5f6a204722ff5d7b851356774992cb9d99`（分支 `master`，`2026-12-18`）。
 适用范围：`act(tap)` 的直接 `target.ref`、指定 `target={x,y}`、关联候选及派发前重验。聚焦 `no_safe_point` 和 `ambiguous_point`。
 影响范围：`internal/engine`、`android-control/test-target`、`docs/`、`release/versions.json` 及生成文件、`maintenance/`。文件分工见 §6。
@@ -23,17 +24,17 @@
 
 用户近期多次遇到按钮 ref 返回 `422 no_safe_point`，坐标返回 `422 ambiguous_point`，阻塞说明里常出现大面积列表。静态拒绝没有派发，调用方需再次选目标或取证。未取得这些现场的逐帧私有证据，不能估计命中比例，也不能从返回的少量 ref 断定唯一成因。
 
-[成就页实机记录](../verification/achievement-webview-073.md#L7)第 7–9、42–57、75–81 行提供了两种对照。W2A 与 W2C 稳定截图字节相同，仅弹层插入位置不同。W2A 三次命中，W2C 两个按钮 ref 均 blocked，中心坐标歧义。未取得该次原始绘制值，未独立证实 W2C 被拒点的物理可达性。B3 主动请求背景行却触发前景按钮，D8 在观察后出现弹层，旧背景请求同样触发了前景按钮。三类场景须分开验收。
+[成就页实机记录](../../verification/achievement-webview-073.md#L7)第 7–9、42–57、75–81 行提供了两种对照。W2A 与 W2C 稳定截图字节相同，仅弹层插入位置不同。W2A 三次命中，W2C 两个按钮 ref 均 blocked，中心坐标歧义。未取得该次原始绘制值，未独立证实 W2C 被拒点的物理可达性。B3 主动请求背景行却触发前景按钮，D8 在观察后出现弹层，旧背景请求同样触发了前景按钮。三类场景须分开验收。
 
 ### 1.2 证据链
 
-分诊为取舍。[现行接口](../../docs/interface.md#L322)第 322–338、361–381、395 行与[上次判据](implemented/act-sibling-order-fallback.md#L62)第 62–68 行明确允许推定前景否决点击。现有行为有测试保护。以下均为源码核查，尚未在此基线运行新判据测试。
+分诊为取舍。[现行接口](../../../docs/interface.md#L322)第 322–338、361–381、395 行与[上次判据](act-sibling-order-fallback.md#L62)第 62–68 行明确允许推定前景否决点击。现有行为有测试保护。以下均为源码核查，尚未在此基线运行新判据测试。
 
 | 路径 | 基线行为与位置 |
 | --- | --- |
 | 采集与展示 | `internal/android/hierarchy.go:342–355,372–385` 按采集顺序建 Children，解析绘制值及能力。`internal/observation/build.go:371–376,529–545` 分别确定角色和动作，scroll 也可同时有 tap。capture.go:873–896、1209–1215 计算紧凑树和差分开销，tap_scope.go:279–293 按本次 O 的完整投影与原始来源规划。full/delta 无法证明模态关系 |
 | 共同入口 | act.go:101–131、152–168、610–635 先规划，拒绝早于工作位和认领。act.go:2136–2181 将 ref 计划或原坐标交给 `dev.Tap`，`internal/android/foreground.go:112–115` 按显示和坐标派发 |
-| 层级演进 | 0.69 的外部掩码、0.72 的阻塞与资格分离、0.73 的兄弟推定见[原目标优先](implemented/ref-intent-first-tap-scroll.md#L95)、[层级判断](implemented/act-layer-aware-touch.md#L85)、[兄弟顺序](implemented/act-sibling-order-fallback.md#L66)。act_touch_layers.go:45–74、96–138、150–174 比较窗口或同窗原始分叉，验证唯一前景。等序或缺值走 orderSibling，路径失效可能是 orderUnknown |
+| 层级演进 | 0.69 的外部掩码、0.72 的阻塞与资格分离、0.73 的兄弟推定见[原目标优先](ref-intent-first-tap-scroll.md#L95)、[层级判断](act-layer-aware-touch.md#L85)、[兄弟顺序](act-sibling-order-fallback.md#L66)。act_touch_layers.go:45–74、96–138、150–174 比较窗口或同窗原始分叉，验证唯一前景。等序或缺值走 orderSibling，路径失效可能是 orderUnknown |
 | 直接 ref | tap_scope.go:2864–2927、2427–2480 和 act_layer_ref_paths.go:9–31、82–96 绑定外部掩码。act_ref_evidence.go:35–61、196–251、289–325 对独立节点逐个扣区。整域被扣即报 blocked，部分覆盖才继续找点。tap_scope.go:524–531 的 isTouchInteractive 虽不含纯 swipe，isScrollContainer 和 rawTouchBlocker 仍可阻塞 |
 | 固定坐标 | act.go:506–560、act_point_touch_layers.go:40–90、96–178 先查各深度独立分支。point.go:135–152 在 blocked 时即拒绝，早于 184–231 行的上限与动作归约。act_point_touch_layers_test.go:53–61 是明确绘制在前的纯滚动反例，继续保留 |
 | 重验与恢复 | act.go:186–272、902–935、1720–1905 重采、重找目标、重选原对象内的点。act.go:1930–2058、act_point_touch_layers.go:181–233、point.go:650–684、778–838 重验坐标前景和命中。act_recovery.go:80–91、act_rebind.go:107–128 可另行重锚。不能只在错误返回处改成成功 |
@@ -41,7 +42,7 @@
 
 ### 1.3 为什么直觉会出错
 
-大列表可能处在按钮后面，也可能在前面接收按下。只有 swipe 说明它不能承接按钮语义，仍不能保证触摸穿透。列表内还可能有独立可点击行。仅去掉容器会留下这些行，整棵删掉又会漏掉强反证。[翻层对照](../verification/act-sibling-order-fallback.md#L65)第 65–86 行还表明，真实前后变化有时不会反映到观察顺序。调用方能利用业务上下文选择原目标，却看不到观察后发生的变化。
+大列表可能处在按钮后面，也可能在前面接收按下。只有 swipe 说明它不能承接按钮语义，仍不能保证触摸穿透。列表内还可能有独立可点击行。仅去掉容器会留下这些行，整棵删掉又会漏掉强反证。[翻层对照](../../verification/act-sibling-order-fallback.md#L65)第 65–86 行还表明，真实前后变化有时不会反映到观察顺序。调用方能利用业务上下文选择原目标，却看不到观察后发生的变化。
 
 ## 2. 目标与非目标
 
@@ -132,7 +133,7 @@ B 利用已有的目标选择，覆盖 A 无法处理的同动作竞争。按讨
   成功 → 最后授权门禁 → 原显示一次 Tap → 按回执结算 → 后观察
 ```
 
-- 静态拒绝仍为 422、not_executed，原 O 未认领，允许按 recovery 用有效 O 和新 P 重试。认领后原 O 不归还，沿用 act.go:14–34、196–275 的至多两次重验与 150ms 间隔。只有原有瞬态原因可复检，第二帧持续受阻零派发。按 [接口重验规则](../../docs/interface.md#L401) 第 401–414 行交付新观察及恢复提示。只在实际发生原有恢复时写 auto_recovery。
+- 静态拒绝仍为 422、not_executed，原 O 未认领，允许按 recovery 用有效 O 和新 P 重试。认领后原 O 不归还，沿用 act.go:14–34、196–275 的至多两次重验与 150ms 间隔。只有原有瞬态原因可复检，第二帧持续受阻零派发。按 [接口重验规则](../../../docs/interface.md#L401) 第 401–414 行交付新观察及恢复提示。只在实际发生原有恢复时写 auto_recovery。
 - 保留原入口校验和错误优先级。结构损坏、来源失败、预算耗尽按所在阶段原错误退出，不使用部分结果。新增静态可选计算自身超预算则放弃补充、保留原拒绝；重验时新增证明预算耗尽按现有证明资源不足走 hierarchy_unavailable。STOP、取消或工作期限到达优先终止，禁止继续选点、复检或派发。已派发按真实回执保留 executed、uncertain 等事实，无补点。
 - 干跑与真实静态选择共用不生成诊断的规划函数，禁止候选递归生成候选。`executable` 表示针对该候选发新的直接 ref 请求能形成计划。重验失败的 blocking_refs 按本次旧计划实际受阻原因和交付的新 O 计算。新 O 上可重新指定的候选仍可能标为可执行。只报可映射对象，不臆造窗口 ref，保留各原入口的字段省略和回放规则。
 
@@ -168,9 +169,9 @@ B 利用已有的目标选择，覆盖 A 无法处理的同动作竞争。按讨
 
 ### 6.5 契约与文档影响
 
-实施时同步 [interface.md](../../docs/interface.md#L322) 第 322–338、373–381、395、401–425 行，[architecture.md](../../docs/architecture.md#L131) 第 131–133、150、176 行及 [mcp.md](../../docs/mcp.md#L76) 第 76、86 行。写清普通点击的例外、重验和误触风险。[integration.md](../../docs/integration.md#L231) 第 231 行改为先确认候选符合原意，多项均可执行时不能盲选第一项。核对 `internal/mcp/schema.go:483`、`skills/mobile-use/SKILL.md:22` 对剩余阻塞的引导，保持不盲转坐标。无需改工具目录、HTTP/MCP 字段、严格 JSON、错误枚举或结果排版。
+实施时同步 [interface.md](../../../docs/interface.md#L322) 第 322–338、373–381、395、401–425 行，[architecture.md](../../../docs/architecture.md#L131) 第 131–133、150、176 行及 [mcp.md](../../../docs/mcp.md#L76) 第 76、86 行。写清普通点击的例外、重验和误触风险。[integration.md](../../../docs/integration.md#L231) 第 231 行改为先确认候选符合原意，多项均可执行时不能盲选第一项。核对 `internal/mcp/schema.go:483`、`skills/mobile-use/SKILL.md:22` 对剩余阻塞的引导，保持不盲转坐标。无需改工具目录、HTTP/MCP 字段、严格 JSON、错误枚举或结果排版。
 
-按 [release.md](../../docs/release.md#L30) 第 30–42 行与 [版本源](../../release/versions.json) 第 2–5 行，拟从 0.78.0 / 57 / 82 升为 0.79.0 / 57 / 83。实施时复核冻结基线和版本占用，只手改版本源，用 scripts/generate-version.ps1 生成并以 -Check 核对。同步正式文档版本示例，含 architecture、benchmark、control-protocol、interface、release、runbook。实际构建提交以两份清单为准。
+按 [release.md](../../../docs/release.md#L30) 第 30–42 行与 [版本源](../../../release/versions.json) 第 2–5 行，拟从 0.78.0 / 57 / 82 升为 0.79.0 / 57 / 83。实施时复核冻结基线和版本占用，只手改版本源，用 scripts/generate-version.ps1 生成并以 -Check 核对。同步正式文档版本示例，含 architecture、benchmark、control-protocol、interface、release、runbook。实际构建提交以两份清单为准。
 
 ## 7. 预期效果与能力边界
 
@@ -213,10 +214,10 @@ B 利用已有的目标选择，覆盖 A 无法处理的同动作竞争。按讨
 
 ### 8.2 实机/系统级
 
-未执行。主代理亲自执行如下闭环。复用 [LayerActivity](../../android-control/test-target/app/src/main/java/com/mobileuse/probe/LayerActivity.java#L262) 第 262–338 行、[成就页驱动](../../android-control/test-target/achievement_cases.py) 和 [WebView 页面](../../android-control/test-target/app/src/main/res/raw/achievements.html#L175)。测试 APK 单独构建，按需补可控顺序和计数，不把测试逻辑装入正式控制 APK。
+未执行。主代理亲自执行如下闭环。复用 [LayerActivity](../../../android-control/test-target/app/src/main/java/com/mobileuse/probe/LayerActivity.java#L262) 第 262–338 行、[成就页驱动](../../../android-control/test-target/achievement_cases.py) 和 [WebView 页面](../../../android-control/test-target/app/src/main/res/raw/achievements.html#L175)。测试 APK 单独构建，按需补可控顺序和计数，不把测试逻辑装入正式控制 APK。
 
-1. 核对目标设备、ROM、服务版本、会话与 `adb forward --list` 归属，按 [AGENTS.md](../../AGENTS.md) 第 26 条取对应设备密钥，用户级优先。在更新版本源之前取同夹具升级前对照。achievement_cases.py:14、89–96 按仓库版本检查手机，保留设备、转发、版本与会话核对。若基线不在手机上则记录差异并用基线合成对照，不降级或清库。每例独立重置，确认前台及初始计数，observe 后仅请求一次 act，用夹具独立核查实际接收者、触摸与业务计数，结束会话。
-2. 同一干净实现提交执行 `scripts/build-release.ps1` 和 `scripts/verify-manifest.ps1 -Manifest build/release/manifest.json`。同一提交运行 `scripts/build-host-tools.ps1` 替换 Windows 的 `build/mcp-probe.exe`，再运行 `scripts/build-host-tools.ps1 -VerifyOnly`。按 [受控部署顺序](../../docs/release.md#L74) 和 `scripts/build-host-tools.ps1:60–72,94–100` 核对双清单的源码、版本、契约、工具指纹、产物大小、哈希及 APK 签名。双清单通过后结束活动会话，再用 `adb -s $serial install --no-incremental -r build/release/control.apk` 同签名覆盖手机单 APK（含手机 HTTP MCP），保留私有数据。打开控制 App，核对 /health、status 及版本，再做新版本对照。
+1. 核对目标设备、ROM、服务版本、会话与 `adb forward --list` 归属，按 [AGENTS.md](../../../AGENTS.md) 第 26 条取对应设备密钥，用户级优先。在更新版本源之前取同夹具升级前对照。achievement_cases.py:14、89–96 按仓库版本检查手机，保留设备、转发、版本与会话核对。若基线不在手机上则记录差异并用基线合成对照，不降级或清库。每例独立重置，确认前台及初始计数，observe 后仅请求一次 act，用夹具独立核查实际接收者、触摸与业务计数，结束会话。
+2. 同一干净实现提交执行 `scripts/build-release.ps1` 和 `scripts/verify-manifest.ps1 -Manifest build/release/manifest.json`。同一提交运行 `scripts/build-host-tools.ps1` 替换 Windows 的 `build/mcp-probe.exe`，再运行 `scripts/build-host-tools.ps1 -VerifyOnly`。按 [受控部署顺序](../../../docs/release.md#L74) 和 `scripts/build-host-tools.ps1:60–72,94–100` 核对双清单的源码、版本、契约、工具指纹、产物大小、哈希及 APK 签名。双清单通过后结束活动会话，再用 `adb -s $serial install --no-incremental -r build/release/control.apk` 同签名覆盖手机单 APK（含手机 HTTP MCP），保留私有数据。打开控制 App，核对 /health、status 及版本，再做新版本对照。
 3. **必测正例**。构造同窗等序、按钮的无障碍分支靠前但实际在前的两组夹具，另一方分别是纯滚动容器和另一个按钮。核实采集方向及旧版拒绝，纯滚动组测 ref 和中心，双按钮组测显式 ref。三次均要求请求目标效果 +1、其他对象 0、重复效果 0。通过测试专用断言或基线同输入反向对照证明新判据参与。坐标多按钮另核对沿用原选择。不能以 executed 替代实际效果。
 4. **必测保护**。明确绘制在前的全遮挡、观察后才新增并持续挡住落点的对象、可观察的持续翻层分别核对静态或重验拒绝和零触摸。动态用例覆盖补充计划，先确认顺序或竞争确实改变。夹具未触发预定分支不能记作通过。正常正例误触或保护例漏放均记录未通过，重新分诊。
 5. **风险对照**。W2A/W2C 复测 ref 与中心，另测主动指定背景按钮和 D8。分别记录预期目标、真实接收、无效果、错误效果及可见变化。主动点背景即使触发前景也记作误触，单列风险，不并入正例。缺少层级证据时不猜分支。不得以降低拒绝率代替验收。
@@ -250,6 +251,30 @@ B 利用已有的目标选择，覆盖 A 无法处理的同动作竞争。按讨
 4. 涉及 docs 的变更另做独立只读文档审计，修正复检至 clean。代码和文档收敛后主代理集中执行 `scripts/test-nonengine.ps1`、`scripts/test-engine.ps1`。提交实现，注明分诊、审计和审阅取舍。
 5. 主代理按 §8.2 从同一干净实现提交构建手机包和 Windows 探针，替换磁盘探针并核验双清单。通过后结束旧会话、同签名覆盖手机单 APK，核验服务并完成最小实机闭环，经双端口转发用新探针独立验证手机 HTTP MCP。依赖方配置与重连由用户处理。
 6. 实现提交落盘后写验证记录，归档头补实现哈希和记录链接，补 §11 的已落地项及差异、未执行项与理由，移入 implemented/ 并重写相对链接。部分实现明示缺口，单独提交归档。
+
+## 11. 实现结果
+
+### 11.1 已落地
+
+| 提案条目 | 实现与验证 |
+| --- | --- |
+| §4.1 独立分支与三方顺序循环 | `internal/engine/act_touch_layers.go` 的 `compareFork` 复用绘制与兄弟判断。`tap_intent.go` 的 `intentWalk.collect`、`intentFront.cycle` 和 `intentFrame.at` 逐点检查涉及目标的循环、竞争资格与键唯一性 |
+| §4.2 显式 ref 与干跑 | `tap_scope.go` 的 `planDirectTapRef`、`tryPlanTapDirectBase` 共用 `tap_intent_ref.go` 的 `planBoundTap`。常规选点和合法委托优先。`withYielding` 独立保留内部、窗口和硬阻塞，`refEvidence.checkCoverage` 重算覆盖，原点让位仅用于对应作用域 |
+| §4.3 固定坐标 | `point.go` 的 `resolveObservedPoint` 仅在普通点击受阻时进入 `tap_intent_point.go` 的 `uniqueTapAt` 和 `pointFrame`。保留独立被动命中、最深集合上限和唯一锚点 |
+| §4.4 重验、替代点与诊断 | `act.go` 的 `resolveDirectTapScopeFrame`、`provePointTarget` 对照原观察。原点用 `recheckIntent`，替代点在 `directTapRound`、`fixedCarrierSafePoint` 内调用 `intentFrame.replacement`。`canRebindActTarget` 排除补充计划，`act_rejection_diagnostics.go` 的 `blockingRefs` 只报告交付帧上可定位的原点阻塞者 |
+| §5–6 预算与隔离 | `intentWalk.step` 复用父链深度与累计步数上限。`tapIntent` 只存于操作计划。无新增接口、采集、重试或日志内容。版本 0.79.0 / 57 / 83，正式文档另行独立审计通过 |
+| §8、§10 | `tap_intent_test.go` 八个顶层用例与基准，`LayerActivity.intentOverlap` 和 `tap_intent_cases.py` 实机对照。两份全量脚本通过。双清单同源、OnePlus 同签名覆盖、Windows 探针替换与手机 HTTP MCP 独立验证通过 |
+
+### 11.2 与提案不同或未执行
+
+| 项目 | 结论与理由 |
+| --- | --- |
+| 文件分工与核对方式 | 将直接点击、固定坐标和公共证据分为三个文件。每帧在目标范围内预计算竞争者几何与祖先结构，替代点直接查原帧覆盖，避免重复走父链。相同分支重复贡献相同的顺序极值，保留各节点的独立身份。判据、契约和时序不变 |
+| 提案与文档审阅 | §8.3 的五条意见全部采纳，分别避免漏检循环与替代点变化、要求不可见的身份信息和前后版本核验顺序错误。正式文档审计六项及补充意见也全部采纳，澄清遮挡引导、合法委托、同链归约、回查前提、当前作用域与控制同步既有错误码。独立复检 clean |
+| 风险对照 | 三个普通正例各测三次，指定对象各次计数均为 1。W2C 三例由拒绝转命中。主动选背景的 `button:other`、`unordered:Row` 和 B3 触发前景，D8 观察后出现弹层也触发前景。误触未消除。没有用这些风险例替代可观察变化的保护验收，未凭业务页面或截图猜测原始层级 |
+| 未执行项 | 未复现用户全部历史应用现场，缺少逐帧来源证据。未实测其他手机及未改动的动作矩阵，按确认范围使用 OnePlus 受控虚屏。未修改依赖方配置或重连，由用户处理 |
+
+---
 
 ## 附：本提案不改变的事项
 

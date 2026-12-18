@@ -1,5 +1,7 @@
 # 项目实施状态
 
+2026-12-18，`0.79.0`（契约 57，versionCode 83，实现 `db4019e`）普通点击在同窗推定遮挡下优先采用显式 ref，坐标补充判断限同链归约后唯一的点击对象。OnePlus 虚屏三组正例 9/9 命中，W2C 三例由拒绝转命中，新增遮挡及可观察翻层零触摸。主动选择背景、B3 和 D8 仍有误触。双清单、手机覆盖、Windows 探针替换与独立 HTTP MCP 验证通过。见[提案](proposals/implemented/act-explicit-tap-ref-priority.md)和[验证记录](verification/act-explicit-tap-ref-priority.md)。
+
 2026-12-18，`0.78.0`（契约 57，versionCode 82，实现 `3f00142`）将 MCP 发现目录（Instructions + 14 工具描述 + Schema）与 `skills/mobile-use/SKILL.md` 整顿回 0.71.0 分层原则，补齐 0.72–0.77 引导缺口（只读 FIFO 6 项 × 45s、排队采图、`phase=queued`、`queue_full`/`queue_timeout`、`diagnosis.schedule`、`app(find)` 截断边界、`selection_restore=uncertain` 导致整体 `outcome=uncertain`、遮挡提醒与 `auto_submit=false` 措辞收口），`SKILL.md` 瘦身至 `13,584 B`（`-1,980 B`）；`app.find` 改纯英文示例，全目录统一单标量 `type` + `anyOf` + `enum`（`app.query` 改属性级二分支 `anyOf` 去空白正则，`act.text` 的 `const: true` 改 `enum: [true]`）；同步修复 `eval/mobile_use_eval/scenarios.py:466` 数组 `query` 崩溃缺陷（先红后绿）。全量测试（非引擎 18 包、引擎 1,028 项/16 组、Android 27 JVM + 91 Vitest、eval 65 项）、独立只读提案审阅与 8 份 `docs/` 审计均 `CLEAN`；同源双清单核验、OnePlus `PKR110` 同签名覆盖安装（保留私有数据）、Windows `build/mcp-probe.exe` 替换及 `text`/`both`/`structured` 三模式独立探针验证全部 `RESULT PASS`，依赖方宿主重连与 Skill 副本更新由用户处理。见[提案](proposals/implemented/guidance-realignment-post-071.md)与[验证记录](verification/guidance-realignment-post-071.md)。
 
 2026-12-18，`0.77.0`（契约 57，versionCode 81，实现 `dbd9c2b`）在 OnePlus 虚屏实测同源编辑器绑定、写入与提交复核。小红书双框 ref 写入 4/4 命中，搜索首次、替换、清空与自动提交通过。受控页 19 组中 8 组提交时全文精确、11 组未提交，提交后的应用改写仍可能发生。双清单、覆盖安装、Windows 探针和独立 HTTP MCP 通过。见[验证记录](verification/text-source-identity-and-write-evidence.md)。
