@@ -59,9 +59,48 @@
 
 ## 实现提交与发布交付
 
-尚未提交或构建。设备预检仅发现 OnePlus（ADB 型号 PKR110）；服务转发为主机 18881→手机18880，HTTP MCP 为主机18883→手机18882，两条均属同一设备。按 User 优先、Process 回退读取对应 OnePlus 测试变量后，旧服务健康检查为 0.80.0 / contract 57，认证 status 成功、can_start=true、上一会话 ended、模式 virtual。未输出密钥，未安装或修改手机数据。
+实现提交：`310dcc3eb52a17defd3a2bb03ce7dbf9c22c88a9`。提交前提案状态仍为“提案，未实现”，提交后才移动至 implemented 并写 §11；本记录与归档另行提交。
 
-手机覆盖安装、最小实机闭环、Windows 探针磁盘替换及独立进程验证尚未执行。依赖 Agent 配置与重连由用户处理，不能以探针通过代替依赖方切换。
+### 构建、核验、覆盖安装
+
+- `scripts/build-release.ps1`：通过；源码 clean、Go 1.27.1 / jsonv2 / linux-arm64 / CGO=0，正式单 APK 0.81.0、contract 58、versionCode 85；未开启 MaintenanceEvidence。
+- `scripts/verify-manifest.ps1 -Manifest build/release/manifest.json`：PASS。首次调用遗漏必填 Manifest 参数，未进行安装；补全参数核验成功后才安装。
+- APK：23,956,872 bytes，SHA-256 `099aa425a2b273cad2d18b99ae564211b637ce861d26d834e2153903023dae8c`；签名证书 `85d99205f44ffafcb77dfb19cf7832183535b606752b6a5d6547ef9c948e3cb7`。
+- 主代理先以 `adb devices -l`、`adb forward --list`、目标设备 manufacturer/model 核对唯一 OnePlus PKR110；服务转发为主机18881→手机18880，HTTP MCP为主机18883→手机18882，均属同一设备。
+- `adb -s <已核对的OnePlus> install -r build/release/control.apk`：Success；`adb ... shell am start -n com.mobileuse.vnext/.MainActivity` 启动成功。没有卸载、清库或轮换密钥。继续使用原 OnePlus 用户级测试变量认证成功，是配对数据保留的实际证据。
+- `/health` 返回 release 0.81.0 / contract 58；认证 status `can_start=true`、mode=virtual。
+
+### Windows 探针与手机 HTTP MCP
+
+- 同一实现提交执行 `scripts/build-host-tools.ps1`：替换 `build/mcp-probe.exe` 与 `build/host-tools-manifest.json` 成功。
+- `scripts/build-host-tools.ps1 -VerifyOnly`：手机和主机清单均 PASS，源码提交一致且 source_dirty=false。
+- 探针 SHA-256：`c5944095bce1852b38217d6102f9072a12f63be82a0403d14021e30b424f07ee`；工具目录14项，指纹 `1ae7ba4fd9fef84ff5cdab6caa45644920013d83b8dc6d69e3bf3777372886db`。
+- 按 User 优先、Process 回退读取 `MOBILE_USE_TEST_TOKEN_ONEPLUS`，不回显。仓库外临时配置写入凭据后运行：
+
+```text
+build/mcp-probe.exe -config <仓库外临时私有配置> -transport http-remote -result-mode both -suite smoke -timeout 180 -manifest build/release/manifest.json -manifest build/host-tools-manifest.json
+```
+
+- 独立进程 `RESULT PASS`：认证/Origin、三协议版本、14工具及双清单、strict schema、start/app.find/list/observe/snap/wait_for/shell/inspect、act BACK executed、新观察、end与取消均通过；临时配置在 finally 中删除。探针中的错误密钥拒绝是受控认证反向测试，不是跨设备试密钥。
+- **磁盘替换完成、独立进程验证完成、依赖方切换未执行**；依赖 Agent 的配置与重连由用户负责。
+
+### 最小实机闭环与未通过项
+
+日期：设备本地 2026-12-19（构建 UTC 2026-12-18），OnePlus PKR110，虚拟屏 1264×2780；目标为已安装的快手极速版。通过本仓库引擎 HTTP API 驱动，不另走 ADB 输入。仅记录技术事实，原始节点树、截图、视频文案、评论和个人信息不入库。
+
+| 请求/标识 | 准入与派发 | 业务效果及边界 |
+| --- | --- | --- |
+| `start` P6742_2，`app.open` P6742_3 | executed，owned 任务在虚拟屏 | 视频播放页可观察 |
+| `tap(ref=n73)` P6742_4 | executed，无 warnings | 当次截图/后观察未见评论面板；不计业务成功 |
+| `tap({x:1152,y:1757})` P6742_6 | executed，无 warnings | 评论面板出现；未提交评论 |
+| 关闭面板后重新观察，再 `tap(ref=n73)` P6742_10 | executed，无 warnings | 截图确认右侧评论按钮打开面板；无警告不证明规划具体为 L2 |
+| `scroll(ref=n42, down, page)` P6742_12；n39 的 P6742_13 | not_executed，axis_mismatch | detailed inspect 证明视频页 n14/n39/n42 均公开 axis=x。纵向视频流闭环未通过，不暗改原轴向判据 |
+| `double_tap({x:1150,y:1751})` P6742_14 | executed，无 warnings | 截图确认评论面板打开 |
+| `scroll(ref=n186, down, half)` P6742_15 | executed，effect=observed，无 warnings | 评论列表为 axis=y；前后截图确认列表内容和位置移动，完成列表滚动闭环，不能替代视频流纵向成功 |
+| root 私有日志读取 P6742_16 | not_executed，root_unavailable | 未取得日志，不宣称实机日志检查通过。源码确认托管 Go stderr 被监督器重定向 /dev/null；新日志字段的白名单仅有源码核对与单测证据 |
+| `end` P6742_17，随后一次 status | ended；cleanup从pending到complete | execution/tasks/recents/display全部confirmed |
+
+实机没有触发非空 warning，因此 L3 warning 与手机 HTTP MCP 非空 warning 投影只有单元/parity证据，没有实机触发证据。未采集维护原始证据，不能把无 warning 推断为已证实 L2。以上未通过/未覆盖项已写入归档 §11.2，未扩展本任务核心判据。临时私有响应、截图与调用辅助脚本用后删除。
 
 ## 能力边界
 

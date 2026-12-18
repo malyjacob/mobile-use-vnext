@@ -1,6 +1,7 @@
 # 提案：将同窗静态重叠门禁调整为四级梯队放行、坐标逃生舱与降级警告
 
-状态：提案，未实现。
+状态：已实现（实机验收覆盖与未通过项见 §11.2）。
+实现提交：`310dcc3eb52a17defd3a2bb03ce7dbf9c22c88a9`。
 基线提交：`e158b5f0cf2466e4e3d03941b71773511c4c068c`（分支 `master`，`2026-12-18`）。
 适用范围：`act` 的 `tap`、`long_press`、`text`（含 `submit_ref`）、`scroll`、`double_tap`、`pinch` 的静态规划、认领后重验、结果 `warnings` 线格式、MCP 文本渲染、主机探针解析器与对应契约文档（原始 `swipe` 与 `key` 行为不变）。
 影响范围：`internal/engine`、`internal/protocol`、`internal/mcp`、`internal/client`（解码透传核对）、`internal/eventlog`（增白名单枚举/计数键）、`scripts/mcp-probe`（v4 结果解析与 parity 校验）、`release/versions.json` 及 `scripts/generate-version.ps1` 生成常量（含 `android-control/` 生成版本文件，不手改 Java 业务源码）、全部引用契约号/发行号的 `docs/`（共 11 份）与 `skills/mobile-use/SKILL.md`。
@@ -29,31 +30,31 @@
 
 ### 1.2 证据链
 
-按独立通路分别取证（均基于基线提交 `e158b5f0cf2466e4e3d03941b71773511c4c068c`）：
+按独立通路分别取证（均基于基线提交 `e158b5f0cf2466e4e3d03941b71773511c4c068c`）。已删除的基线文件可用 `git show e158b5f0cf2466e4e3d03941b71773511c4c068c:<路径>` 查阅，以下行号均为历史证据：
 
 1. **通路 A：`ref` 外部掩码不区分动作，且旧补充规则覆盖极窄**
-   - [internal/engine/act_touch_layers.go](../../../internal/engine/act_touch_layers.go#L45-L47)：`rawTouchBlocker` 将 `Clickable || LongClickable || Scrollable || Editable || Checkable || Password` 统一视为阻塞者。
-   - [internal/engine/act_ref_evidence.go](../../../internal/engine/act_ref_evidence.go#L228-L318)：`refFacts` 构造外部掩码时不区分请求动作；任何前景同窗 `blocker` 均写入 `f.masks` 与 `f.provenMasks`（`orderUnknown` 节点仅在 `direct` 路径随 `f.masks` 生效；`scroll=true` 时第 297–317 行跳过部分包装壳与非前景滚动容器，后者转由 `scrollSpansWithFacts` 扣除），一旦覆盖整块目标即置 `f.denied = true`（`#L29-L31`、`#L323-L331`）。
-   - [internal/engine/tap_scope.go](../../../internal/engine/tap_scope.go#L2458-L2462) 与 [internal/engine/tap_intent_ref.go](../../../internal/engine/tap_intent_ref.go#L36-L43)：同窗补充规则仅对 `direct == true` 的普通 `tap(ref)` 启用，`long_press(ref)`、`bubble`、`text(ref)`、`submit_ref` 均不进入。
-   - [internal/engine/tap_intent.go](../../../internal/engine/tap_intent.go#L149-L170)：`intentWalk.collect` 仅在 `source == orderSibling` 时将阻塞者加入 `f.yielding`；一旦竞争者具非相等绘制顺序（`orderDrawing`）或路径不可比（`orderUnknown`），直接无法让位。
-   - [internal/engine/act.go](../../../internal/engine/act.go#L1842-L1909)：`resolveDirectTapScopeFrame` 对补充计划调用 `strict.recheckIntent` 经 `intentFrame.at`（[internal/engine/tap_intent.go](../../../internal/engine/tap_intent.go#L219-L280)）严苛核对每个 `orderSibling` 竞争者的祖先结构、精确矩形与方向，且在 `#L1900-L1909`（以及 `bubble` / `coextensive_child` / `colocated` 的 `#L1295-L1298`、`#L1462-L1469`、`#L1638-L1666`）施加 `externalOwners == 0` 与 `scope.occlusionOK` 二次门禁。
+   - [internal/engine/act_touch_layers.go](../../../../internal/engine/act_touch_layers.go#L45-L47)：`rawTouchBlocker` 将 `Clickable || LongClickable || Scrollable || Editable || Checkable || Password` 统一视为阻塞者。
+   - [internal/engine/act_ref_evidence.go](../../../../internal/engine/act_ref_evidence.go#L228-L318)：`refFacts` 构造外部掩码时不区分请求动作；任何前景同窗 `blocker` 均写入 `f.masks` 与 `f.provenMasks`（`orderUnknown` 节点仅在 `direct` 路径随 `f.masks` 生效；`scroll=true` 时第 297–317 行跳过部分包装壳与非前景滚动容器，后者转由 `scrollSpansWithFacts` 扣除），一旦覆盖整块目标即置 `f.denied = true`（`#L29-L31`、`#L323-L331`）。
+   - [internal/engine/tap_scope.go](../../../../internal/engine/tap_scope.go#L2458-L2462) 与 `internal/engine/tap_intent_ref.go#L36-L43`（基线文件，现已删除）：同窗补充规则仅对 `direct == true` 的普通 `tap(ref)` 启用，`long_press(ref)`、`bubble`、`text(ref)`、`submit_ref` 均不进入。
+   - `internal/engine/tap_intent.go#L149-L170`（基线文件，现已删除）：`intentWalk.collect` 仅在 `source == orderSibling` 时将阻塞者加入 `f.yielding`；一旦竞争者具非相等绘制顺序（`orderDrawing`）或路径不可比（`orderUnknown`），直接无法让位。
+   - [internal/engine/act.go](../../../../internal/engine/act.go#L1842-L1909)：`resolveDirectTapScopeFrame` 对补充计划调用 `strict.recheckIntent` 经 `intentFrame.at`（`internal/engine/tap_intent.go#L219-L280`（基线文件，现已删除））严苛核对每个 `orderSibling` 竞争者的祖先结构、精确矩形与方向，且在 `#L1900-L1909`（以及 `bubble` / `coextensive_child` / `colocated` 的 `#L1295-L1298`、`#L1462-L1469`、`#L1638-L1666`）施加 `externalOwners == 0` 与 `scope.occlusionOK` 二次门禁。
 
 2. **通路 B：坐标 `tap` / `long_press` / `text` 前景阻塞早于动作消歧，且重验绑定全量命中集**
-   - [internal/engine/act_point_touch_layers.go](../../../internal/engine/act_point_touch_layers.go#L109-L178)：`resolveForeground` 将所有 `rawTouchBlocker` 纳入 `interceptors` 与 `branches`；若全胜前景不支持请求动作（`#L164-L167`）或任一拦截者位于拟选目标上方（`#L169-L177`），即置 `f.blocked = true`。
-   - [internal/engine/point.go](../../../internal/engine/point.go#L140-L163)：`f.blocked == true` 时仅 `tap` 尝试 `w.pointFrame`；而 [internal/engine/tap_intent_point.go](../../../internal/engine/tap_intent_point.go#L12-L46) 的 `uniqueTapAt` 要求过滤前合格点击拥有者按同链归约后**恰有一个**，全屏点击层与按钮互不为祖孙时直接返回 `nil`，最终走 `point.go#L152-L162` 报 `422 ambiguous_point`。动作过滤 `filterMatchingPointOwners` 位于 `point.go#L221`，被提前截断。
-   - [internal/engine/act.go](../../../internal/engine/act.go#L1938-L2077)：`provePointTarget` 要求新旧帧有效最深命中集长度一致并完成有界二分图最大匹配，且对背景过滤过的坐标另执行 `proveForeground`（[internal/engine/act_point_touch_layers.go](../../../internal/engine/act_point_touch_layers.go#L183-L233)）。
+   - [internal/engine/act_point_touch_layers.go](../../../../internal/engine/act_point_touch_layers.go#L109-L178)：`resolveForeground` 将所有 `rawTouchBlocker` 纳入 `interceptors` 与 `branches`；若全胜前景不支持请求动作（`#L164-L167`）或任一拦截者位于拟选目标上方（`#L169-L177`），即置 `f.blocked = true`。
+   - [internal/engine/point.go](../../../../internal/engine/point.go#L140-L163)：`f.blocked == true` 时仅 `tap` 尝试 `w.pointFrame`；而 `internal/engine/tap_intent_point.go#L12-L46`（基线文件，现已删除） 的 `uniqueTapAt` 要求过滤前合格点击拥有者按同链归约后**恰有一个**，全屏点击层与按钮互不为祖孙时直接返回 `nil`，最终走 `point.go#L152-L162` 报 `422 ambiguous_point`。动作过滤 `filterMatchingPointOwners` 位于 `point.go#L221`，被提前截断。
+   - [internal/engine/act.go](../../../../internal/engine/act.go#L1938-L2077)：`provePointTarget` 要求新旧帧有效最深命中集长度一致并完成有界二分图最大匹配，且对背景过滤过的坐标另执行 `proveForeground`（[internal/engine/act_point_touch_layers.go](../../../../internal/engine/act_point_touch_layers.go#L183-L233)）。
 
 3. **通路 C：坐标手势 `double_tap` / `pinch` 中心与轨迹同窗零容忍**
-   - [internal/engine/gesture_touch_layers.go](../../../internal/engine/gesture_touch_layers.go#L120-L142)：`resolveGestureCenter` 检查窗口内全部 `rawTouchBlocker`，凡覆盖中心且不在拥有者祖先链内、又未被 `layers.above(owner, i)` 证明在后方者，直接返回 `422 ambiguous_point`；非中心障碍全部写入 `pinch` 障碍列表 `obstacles`。
-   - [internal/engine/gesture.go](../../../internal/engine/gesture.go#L601-L637)：`revalidateGestureTarget` 在重验时再次运行 `resolveGestureCenter`，要求原拥有者无平移唯一匹配且通过 `gestureHitsCompatible` 二分图全量匹配（[internal/engine/gesture_touch_layers.go](../../../internal/engine/gesture_touch_layers.go#L209-L237)）。
+   - [internal/engine/gesture_touch_layers.go](../../../../internal/engine/gesture_touch_layers.go#L120-L142)：`resolveGestureCenter` 检查窗口内全部 `rawTouchBlocker`，凡覆盖中心且不在拥有者祖先链内、又未被 `layers.above(owner, i)` 证明在后方者，直接返回 `422 ambiguous_point`；非中心障碍全部写入 `pinch` 障碍列表 `obstacles`。
+   - [internal/engine/gesture.go](../../../../internal/engine/gesture.go#L601-L637)：`revalidateGestureTarget` 在重验时再次运行 `resolveGestureCenter`，要求原拥有者无平移唯一匹配且通过 `gestureHitsCompatible` 二分图全量匹配（[internal/engine/gesture_touch_layers.go](../../../../internal/engine/gesture_touch_layers.go#L209-L237)）。
 
 4. **通路 D：`scroll`（`ref` 与坐标）同样受同窗全屏前景阻塞、双层滚动扣除与多容器二分图制约**
-   - [internal/engine/act_ref_evidence.go](../../../internal/engine/act_ref_evidence.go#L252-L318)、[internal/engine/scroll.go](../../../internal/engine/scroll.go#L349-L455) 与 [internal/engine/scroll_ref_plan.go](../../../internal/engine/scroll_ref_plan.go#L188-L200)：`refFacts` 对同窗前景 `blocker`（`#L289-L293`）整块加入 `f.masks`；此外 `scrollSpansWithFacts`（`scroll.go#L389-L431`）还会整树遍历并扣除所有非自身、非祖先、非 `coextensive` 后代且不在 `f.background` 的其他滚动容器（含外部全屏滚动层），导致 `planScrollRoute` 报 `422 no_safe_trajectory`。同时 `act_ref_evidence.go#L129-L188`、`#L252-L267` 实现了独立的 `panelAbove`（`DrawerLayout` 侧抽屉保护）。
-   - [internal/engine/scroll_touch_layers.go](../../../internal/engine/scroll_touch_layers.go#L38-L150) 与 [internal/engine/scroll.go](../../../internal/engine/scroll.go#L1313-L1439)（错误构造见 `#L1763-L1768`）：坐标 `scroll({x,y})` 在同窗多滚动容器无法排出唯一前景或筛选后不唯一时返回 `422 ambiguous_point`，重验时 `checkScrollSelection` 要求对全部竞争滚动容器执行跨帧兼容性排查。
+   - [internal/engine/act_ref_evidence.go](../../../../internal/engine/act_ref_evidence.go#L252-L318)、[internal/engine/scroll.go](../../../../internal/engine/scroll.go#L349-L455) 与 [internal/engine/scroll_ref_plan.go](../../../../internal/engine/scroll_ref_plan.go#L188-L200)：`refFacts` 对同窗前景 `blocker`（`#L289-L293`）整块加入 `f.masks`；此外 `scrollSpansWithFacts`（`scroll.go#L389-L431`）还会整树遍历并扣除所有非自身、非祖先、非 `coextensive` 后代且不在 `f.background` 的其他滚动容器（含外部全屏滚动层），导致 `planScrollRoute` 报 `422 no_safe_trajectory`。同时 `act_ref_evidence.go#L129-L188`、`#L252-L267` 实现了独立的 `panelAbove`（`DrawerLayout` 侧抽屉保护）。
+   - [internal/engine/scroll_touch_layers.go](../../../../internal/engine/scroll_touch_layers.go#L38-L150) 与 [internal/engine/scroll.go](../../../../internal/engine/scroll.go#L1313-L1439)（错误构造见 `#L1763-L1768`）：坐标 `scroll({x,y})` 在同窗多滚动容器无法排出唯一前景或筛选后不唯一时返回 `422 ambiguous_point`，重验时 `checkScrollSelection` 要求对全部竞争滚动容器执行跨帧兼容性排查。
 
 5. **通路 E：`text` 聚焦后已有独立强运行时绑定，且 `Result` 具备类似附加事实通道范式**
-   - [internal/engine/text_focus_binding.go](../../../internal/engine/text_focus_binding.go#L35-L72) 与 [internal/engine/act_point_touch_layers.go](../../../internal/engine/act_point_touch_layers.go#L237-L250)：聚焦后通过实时 `focused` 节点、`TextSource`、`WindowID` 与前台任务核验目标编辑器，未安全聚焦绝不写入。
-   - [internal/protocol/responses.go](../../../internal/protocol/responses.go#L1158-L1175)、[internal/engine/act_recovery.go](../../../internal/engine/act_recovery.go#L52-L62)、[internal/engine/operations.go](../../../internal/engine/operations.go#L642) 与 [internal/mcp/result_text.go](../../../internal/mcp/result_text.go#L462-L469)：`Result.AutoRecovery` 已确立“常规省略、仅在触发兜底时持久化附带、重复 `P` 与 `status(P)` 一致、MCP 单行渲染”的标准模式。
+   - [internal/engine/text_focus_binding.go](../../../../internal/engine/text_focus_binding.go#L35-L72) 与 [internal/engine/act_point_touch_layers.go](../../../../internal/engine/act_point_touch_layers.go#L237-L250)：聚焦后通过实时 `focused` 节点、`TextSource`、`WindowID` 与前台任务核验目标编辑器，未安全聚焦绝不写入。
+   - [internal/protocol/responses.go](../../../../internal/protocol/responses.go#L1158-L1175)、[internal/engine/act_recovery.go](../../../../internal/engine/act_recovery.go#L52-L62)、[internal/engine/operations.go](../../../../internal/engine/operations.go#L642) 与 [internal/mcp/result_text.go](../../../../internal/mcp/result_text.go#L462-L469)：`Result.AutoRecovery` 已确立“常规省略、仅在触发兜底时持久化附带、重复 `P` 与 `status(P)` 一致、MCP 单行渲染”的标准模式。
 
 ### 1.3 为什么直觉会出错
 
@@ -188,8 +189,8 @@ L4 表示按上述策略未找到可接受方案，不总是数学意义上的�
      - 静态 L1 计划：重验仅允许走 L1（原落点/原轨迹先验，受阻时在 L1 内重选），新帧出现任意同窗遮挡扣空即报 `409 target_changed(scope_blocked|trajectory_blocked)`；
       - 静态 L2 计划：重验允许维持 L2（扣除新帧 $E_{\text{fresh}}$ 后避开 $F_{\text{hard}} \cup L_{\text{partial}}$），不得升至 L3；同时核对 `sigMultiset(E_fresh) ⊆ sigMultiset(E_old)`（若新帧存在任一签名出现次数严格大于原帧，按新增包围层证据报 `409 target_changed`，不将该结构变化断言为已识别模态弹窗）；
       - 静态 L3 计划：重验允许维持 L3（严守 $F_{\text{hard}}$，不得穿透新出现的异窗、禁用/受保护或 $L_{\text{inner}}$），**同时核对 `sigMultiset(E_fresh) ⊆ sigMultiset(E_old)`**。原落点/原轨迹优先尝试，必要时在 L3 内重选；**无论复用原落点/原轨迹还是重选，候选实际命中的 `orderDrawing` 或 `sameAction` 局部遮挡者签名多重集，均须被原帧原落点/原轨迹按相同条件筛选得到的签名多重集覆盖**。检查失败的候选不得派发；同级搜索仍无通过候选时返回 `409 target_changed(scope_blocked|trajectory_blocked)`（`scroll` L2/L3 原轨迹 `supportsPrior` 失败后亦在限级 `planScrollRoute` 内重规划）。**重验通过后始终保留静态规划在原观察 `O` 上生成的 `warnings`，绝不引入 `Preview(fresh)` 未发布预览树的 `ref`**。
-   - **全路径二次门禁对齐**：[internal/engine/act.go](../../../internal/engine/act.go#L1900-L1909)（直接目标）以及 `revalidateBubbleTapFrame`（`#L1295-L1298`）、`revalidateCoextensiveChildFrame`（`#L1462-L1469`）、`revalidateColocatedTapFrame`（`#L1638-L1666`）和 [internal/engine/tap_scope.go](../../../internal/engine/tap_scope.go#L1019) 等处的 `externalOwners`、`wholeHits` 与 `occlusionOK`（Tier 4/5）统一复用本轮允许穿过的豁免集合（含 §4.1 第 5 条豁免层被动后代透传规则），消除自相矛盾。
-   - **重锚守卫更新**：删除 `tap_intent*.go` 后，[internal/engine/act_recovery.go](../../../internal/engine/act_recovery.go#L81) 的 `canRebindActTarget` 将 `tap.intent != nil` 替换为 `tap.relaxLevel != relaxLevelL1`，确保既有 `text_rebind` / `container_rebind` 仅适用于静态 L1 非降级计划，不与 L2/L3 的签名和 `warnings` 错配。
+   - **全路径二次门禁对齐**：[internal/engine/act.go](../../../../internal/engine/act.go#L1900-L1909)（直接目标）以及 `revalidateBubbleTapFrame`（`#L1295-L1298`）、`revalidateCoextensiveChildFrame`（`#L1462-L1469`）、`revalidateColocatedTapFrame`（`#L1638-L1666`）和 [internal/engine/tap_scope.go](../../../../internal/engine/tap_scope.go#L1019) 等处的 `externalOwners`、`wholeHits` 与 `occlusionOK`（Tier 4/5）统一复用本轮允许穿过的豁免集合（含 §4.1 第 5 条豁免层被动后代透传规则），消除自相矛盾。
+   - **重锚守卫更新**：删除 `tap_intent*.go` 后，[internal/engine/act_recovery.go](../../../../internal/engine/act_recovery.go#L81) 的 `canRebindActTarget` 将 `tap.intent != nil` 替换为 `tap.relaxLevel != relaxLevelL1`，确保既有 `text_rebind` / `container_rebind` 仅适用于静态 L1 非降级计划，不与 L2/L3 的签名和 `warnings` 错配。
 2. **坐标路径重验（方案 1：普通坐标与手势检查窗口硬边界，滚动保留容器重验）**：
     - **`tap({x,y})` / `long_press({x,y})` / `text({x,y})`**：重验读取新帧后，核对① 显示几何一致（`stale_screen` / `display_unavailable`）；② 前台包与任务未变化（`foreground_changed` / `foreground_unknown`）；③ 若新帧 `WindowListOverflow || WindowListMalformed` 返回 `503 hierarchy_unavailable`；④ **原帧 `WindowListKnown == true` 时，新帧必须仍为已知，否则返回 `503 hierarchy_unavailable`、零派发**；双侧均已知时，确认点位上唯一最高窗口与原最高窗口 `ID` 一致且无同层跨窗竞争，不满足则报 `409 target_changed(point_changed)`。只有原帧本就未知时保留兼容路径：新帧也未知则按显示与前台一致性校验；新帧已知则另执行 §4.3 普通坐标窗口检查（重验时同层最高窗竞争映射为 `409 target_changed(point_changed)`），但不能据此声称已证明窗口跨帧未变。**不再对同窗节点执行最深命中集合二分图匹配或前景分支全量配对**。
    - **`text({x,y})` 聚焦后守卫显式加固**：因坐标重验不再填充 `point.freshEditor`，须加固 `focusTextPoint` / `focusTextWithPointGuard` / `bindFocusedTextAtPoint`（`act.go#L2254-L2263, L2424-L2457, L2742-L2789`）：将重验确认的 `windowID`（已知时）传入聚焦流程，即使 `editor == nil` 亦强制校验 `DisplayID`、`WindowID`（已知时）、`sameTextTaskContext`（非空任务一致）、`freshTextTargetSafe` 与全树 `conflictingTextFocus`（不限于 `TextSource != ""`），确保坐标点上真实聚焦到唯一合法编辑器且无冲突焦点才写入，否则零写入安全退出。
@@ -422,7 +423,7 @@ Caller           Engine (static, no claim)         Engine (claimed, revalidate) 
 
 ### 8.2 实机/系统级
 
-本变更涉及服务与协议契约升级，按 [AGENTS.md](../../../AGENTS.md) 第 19 条默认执行三项发布交付（均由主代理亲自执行，先按第 26 条核对目标测试手机及转发归属与环境变量密钥）：
+本变更涉及服务与协议契约升级，按 [AGENTS.md](../../../../AGENTS.md) 第 19 条默认执行三项发布交付（均由主代理亲自执行，先按第 26 条核对目标测试手机及转发归属与环境变量密钥）：
 
 1. **构建与清单核验后单 APK 覆盖安装**：更新 `release/versions.json`（`release_version` / `contract_version` / `android_version_code` / `source_commit`）并运行 `scripts/generate-version.ps1` 生成版本常量，运行 `scripts/build-release.ps1` 构建正式签名控制 APK，运行 `scripts/verify-manifest.ps1` 核验 `build/release/manifest.json`，以同签名覆盖安装到目标测试手机（**保留 App 私有数据**，不卸载、不清库），启动控制 App 并拉起手机 HTTP MCP。
 2. **变更行为最小实机闭环**：在真实 Android 复杂叠层页面（如短视频 App 播放页或具备同窗叠层的真实页面）依次验证（以目标业务状态变化为成功判据，分别记录是否放行、派发 outcome 与后观察效果，不能仅以 422 减少或 executed 作为业务成功证据）：① 直接 `tap(ref)` 点被全屏手势层覆盖的右侧交互按钮成功且无噪音 warning；② `scroll(ref)` 滑动内容流成功；③ 坐标 `tap({x,y})` / `double_tap({x,y})` 落在同窗重叠区放行且按需返回 `warning`；④ 核对实机后观察与事件日志白名单合规。
@@ -471,20 +472,35 @@ Caller           Engine (static, no claim)         Engine (claimed, revalidate) 
 
 ---
 
-## 11. 实现结果（归档时补写）
+## 11. 实现结果
 
-实现提交：`<hash>`。实现与验证记录：`../../../verification/same-window-overlap-relaxation-and-warnings.md`
-（本节在归档移动之后补写，届时目录在 `implemented/` 下，相对链接较新建时多一层）。
+实现提交：`310dcc3eb52a17defd3a2bb03ce7dbf9c22c88a9`。完整命令、先红/修复/复验与发布结果见[验证记录](../../../verification/same-window-overlap-relaxation-and-warnings.md)。本归档在实现提交、同提交构建与实机验证之后单独提交。
 
 ### 11.1 已落地
 
-| 提案条目 | 落点 |
+| 提案条目 | 落点与证据 |
 | --- | --- |
+| ref L1–L4、静默 L2、永久禁区、局部评分 | engine/ref_overlap*、tap_scope、scroll*；保留背景先剔除、同父分叉 orderDrawing、实际豁免祖先被动透传 |
+| 同级重验、L3 原点/轨迹与重选签名覆盖 | act/act_rebind/act_revalidation_policy、ref_overlap_scroll；实际 Act 零派发反向用例通过 |
+| 坐标窗口重验与 text 聚焦绑定 | point_window、gesture*、act；窗口证据四组合、冲突焦点立即零写入及层序循环警告覆盖 |
+| warning 派发生命周期与传输 | engine/act_warnings、ui_execution、operations、retirement、text_submit；running 只省略投影，终态首次/重放一致；protocol/MCP/client/probe 严格编解码与 parity |
+| 文档与版本 | 11 份正式文档、mobile-use skill；版本源 0.81.0 / contract 58 / versionCode 85，生成常量检查通过 |
+| 全量验证 | 主代理非引擎 19 包通过；引擎 1080 顶层用例、16 互斥且完备分组全部通过（115.4s） |
+| 发布交付 | 同实现提交正式单 APK 覆盖安装 OnePlus，保留数据；Windows 探针替换并核验；手机 HTTP MCP 独立进程 smoke RESULT PASS |
+| 实机页面效果 | 快手极速版右侧评论按钮 ref 点击、坐标 tap/double_tap 打开评论面板；评论列表 scroll(ref) executed + effect=observed，截图确认列表移动 |
 
 ### 11.2 与提案不同或未执行
 
 | 项 | 结论与理由 |
 | --- | --- |
+| 独立文档审核 | 用户在本次会话明确要求跳过；保留主代理一致性/链接/版本检查，不声称独立审计 clean。提案的前置独立审阅仍为此前会话给出的 clean |
+| ref 旧行为先红时序 | 代理首次尝试受并行接口移除导致编译失败；主代理在本仓库 2643940 临时 detached worktree 补取同夹具旧行为反向对照，4 个动作/场景实际返回 no_safe_point。属于实施中补证，未伪称首次实施前完成 |
+| 视频内容流向下 scroll(ref) | 未通过：真实页 n14/n39/n42 均公开 axis=x，向下请求为 not_executed/axis_mismatch；未改变本提案保留的轴向判据。实机滚动成功证据来自评论列表，不替代纵向视频流成功 |
+| 实机 L2/L3 与 warning | 上述成功实机动作均省略 warning；首次 ref 点击 executed 但后观察未见评论面板，后续独立闭环才确认打开。无 warning 不证明命中，也不证明实际选中了 L2。未取得实机非空 warning/L3 轨迹及其 MCP 投影证据；这些部分只有单测/协议 parity 证据 |
+| 实机日志 | root 日志读取请求被 root_unavailable 拒绝，未读取私有日志；当前托管 Go stderr 由监督器重定向 /dev/null，没有本轮逐事件日志证据。日志白名单仅完成源码核对与专用单测，未标为实机日志审计通过 |
+| 审查取舍 | 采纳代理发现的重锚升级、滚动诊断遗漏、真实焦点冲突、坐标循环漏报、滚动祖先逃逸；主代理依据先红回归修复。新增被动透传必须实际经过豁免层，保留原非直接边界。均已向对应代理说明并在验证记录留痕；未扩展核心判据 |
+| 依赖方切换 | 主机磁盘替换与独立进程验证完成；依赖 Agent 配置和重连按授权由用户处理，未代为切换 |
+| 能力边界 | 同窗切页、静态同窗模态层、同签名等量替换、有界采样遗漏依旧保留，不以单测或启发式结论承诺实机命中 |
 
 ---
 
