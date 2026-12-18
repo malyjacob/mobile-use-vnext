@@ -148,6 +148,8 @@ func applyImageEncodeOutcome(attempt *imageAttempt, res imageEncodeOutcome) {
 // state lock, and never recomputed at commit time. The action comparison
 // is derived before baseline selection.
 type treeAttempt struct {
+	evidence     *evidenceAttempt
+	evidenceCtx  context.Context
 	capture      device.Capture
 	projection   *Projection
 	compact      *protocol.ReadTree
@@ -496,8 +498,16 @@ func (e *Engine) publishTreeAttempt(work *workState, session *sessionState, phas
 
 	sortBaselineDeltaCandidates(candidates)
 
+	if tree.evidence != nil {
+		prepareEvidence(tree.evidenceCtx, tree.evidence, tree)
+		e.prepareEvidenceManifest(tree.evidenceCtx, tree.evidence, tree, session)
+	}
 	e.setWorkPhase(work, phase+".commit")
 	e.mu.Lock()
+	if a := tree.evidence; a != nil && (e.evidence != a.slot || a.slot.removed || tree.evidenceCtx.Err() != nil || a.slot.ctx.Err() != nil || a.requestCtx.Err() != nil) {
+		e.mu.Unlock()
+		return nil, nil, stopped
+	}
 	now := time.Now()
 	if e.session == nil || e.session.State != SessionActive ||
 		!e.workAuthorizedLocked(work, now) {
@@ -670,6 +680,9 @@ func (e *Engine) publishTreeAttempt(work *workState, session *sessionState, phas
 		e.activeBaselineID = delta.Base
 	} else {
 		e.activeBaselineID = ""
+	}
+	if tree.evidence != nil {
+		e.commitEvidenceLocked(tree.evidence, obs, commitAt)
 	}
 	e.current = obs
 	e.observations[observationID] = obs
@@ -1088,7 +1101,12 @@ func (e *Engine) captureTree(ctx context.Context, work *workState, session *sess
 	if apiErr != nil {
 		return nil, apiErr
 	}
-	return e.projectCapture(work, phase, cap)
+	tree, projectErr := e.projectCapture(work, phase, cap)
+	if tree != nil {
+		tree.evidence, _ = ctx.Value(evidenceContextKey{}).(*evidenceAttempt)
+		tree.evidenceCtx = ctx
+	}
+	return tree, projectErr
 }
 
 // captureSettledTree turns a converged frame into the acquisition's tree.
@@ -1137,7 +1155,19 @@ func (e *Engine) captureSettledTree(ctx context.Context, work *workState, sessio
 func (e *Engine) readCapture(ctx context.Context, work *workState, session *sessionState,
 	phase string) (device.Capture, *protocol.APIError) {
 	e.setWorkPhase(work, phase+".tree")
-	cap, err := e.dev.Capture(ctx, session.Display)
+	var cap device.Capture
+	var err error
+	if a, ok := ctx.Value(evidenceContextKey{}).(*evidenceAttempt); ok {
+		if source, supported := e.dev.(interface {
+			CaptureWithEvidence(context.Context, device.Display) (device.Capture, device.CaptureEvidence, error)
+		}); supported {
+			cap, a.sidecar, err = source.CaptureWithEvidence(ctx, session.Display)
+		} else {
+			cap, err = e.dev.Capture(ctx, session.Display)
+		}
+	} else {
+		cap, err = e.dev.Capture(ctx, session.Display)
+	}
 	if err != nil {
 		return device.Capture{}, protocol.NewError(503, protocol.CodeHierarchyFailed, "未能取得节点树")
 	}

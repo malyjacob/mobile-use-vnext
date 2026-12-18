@@ -360,7 +360,13 @@ final class SelfDeploySupervisor {
             manifest = SelfDeployManifest.load(context);
             manifest.verifyNativeLibraries(new File(context.getApplicationInfo().nativeLibraryDir));
             String previousInternalToken = config == null ? null : config.internalToken;
-            config = SelfDeployConfig.prepare(context);
+            // A configuration migration never races an existing managed process.
+            if (!stopRole(mcp, 3000L) || !stopRole(service, 6000L)) {
+                throw new SelfDeployConfig.ConfigException("config_stop_timeout", "旧服务尚未退出，不能同步维护配置。");
+            }
+            resetRole(mcp);
+            resetRole(service);
+            config = SelfDeployConfig.prepare(context, manifest.maintenanceEvidence);
             SelfDeployArtifacts.ensure(context, manifest, config);
             if (previousInternalToken != null && !previousInternalToken.equals(config.internalToken)) {
                 // A regenerated group changes the bridge credential; no old

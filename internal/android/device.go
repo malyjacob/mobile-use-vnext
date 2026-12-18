@@ -598,14 +598,24 @@ func displayIDMentioned(output string) bool {
 // Capture reads one target display's hierarchy, foreground and tasks and
 // returns an immutable capture. It never publishes or modifies state.
 func (d *Device) Capture(ctx context.Context, display device.Display) (device.Capture, error) {
+	c, _, err := d.capture(ctx, display, false)
+	return c, err
+}
+
+func (d *Device) CaptureWithEvidence(ctx context.Context, display device.Display) (device.Capture, device.CaptureEvidence, error) {
+	return d.capture(ctx, display, true)
+}
+
+func (d *Device) capture(ctx context.Context, display device.Display, evidence bool) (device.Capture, device.CaptureEvidence, error) {
+	var sidecar device.CaptureEvidence
 	if d == nil {
-		return device.Capture{}, errNilDevice
+		return device.Capture{}, sidecar, errNilDevice
 	}
 	if display.ID < 0 || display.Width <= 0 || display.Height <= 0 {
-		return device.Capture{}, newErr(CodeInvalidArgs, "invalid target display", nil)
+		return device.Capture{}, sidecar, newErr(CodeInvalidArgs, "invalid target display", nil)
 	}
 	if ctx == nil {
-		return device.Capture{}, errContextEnded
+		return device.Capture{}, sidecar, errContextEnded
 	}
 	started := time.Now()
 	fgCtx, fgCancel := context.WithCancel(ctx)
@@ -619,10 +629,10 @@ func (d *Device) Capture(ctx context.Context, display device.Display) (device.Ca
 		value, ferr := d.Foreground(fgCtx, display.ID)
 		fgCh <- fgResult{value, ferr}
 	}()
-	xmlBytes, err := d.fetchHierarchy(ctx, display.ID, true, maxHierarchyDepth,
+	xmlBytes, source, err := d.fetchHierarchySource(ctx, display.ID, true, maxHierarchyDepth,
 		d.captureTimeout())
 	if err != nil {
-		return device.Capture{}, err
+		return device.Capture{}, sidecar, err
 	}
 	frame, err := parseHierarchyFrame(xmlBytes, display.ID, display.Width, display.Height)
 	if err != nil {
@@ -630,7 +640,7 @@ func (d *Device) Capture(ctx context.Context, display device.Display) (device.Ca
 			eventlog.Int("display_id", display.ID),
 			eventlog.Str("reason", "hierarchy"),
 			eventlog.Duration("ms", time.Since(started)))
-		return device.Capture{}, err
+		return device.Capture{}, sidecar, err
 	}
 	nodes, root := frame.nodes, frame.root
 	if len(nodes) == 0 {
@@ -649,7 +659,7 @@ func (d *Device) Capture(ctx context.Context, display device.Display) (device.Ca
 		d.logEvent(eventlog.Warn, "android.capture.failed",
 			eventlog.Int("display_id", display.ID),
 			eventlog.Str("reason", "control_ui"))
-		return device.Capture{}, newErr(CodeDisplayAbsent, "the control UI was captured on the virtual display", nil)
+		return device.Capture{}, sidecar, newErr(CodeDisplayAbsent, "the control UI was captured on the virtual display", nil)
 	}
 	fg := <-fgCh
 	foreground, ferr := fg.value, fg.err
@@ -677,7 +687,15 @@ func (d *Device) Capture(ctx context.Context, display device.Display) (device.Ca
 		eventlog.Int("display_id", display.ID),
 		eventlog.Int("count", len(nodes)),
 		eventlog.Duration("ms", time.Since(started)))
-	return capture, nil
+	if evidence {
+		sidecar.Source, sidecar.Compressed, sidecar.MaxDepth = source, true, maxHierarchyDepth
+		if len(xmlBytes) > device.EvidenceXMLLimit {
+			sidecar.XMLOverLimit = true
+		} else {
+			sidecar.XML = xmlBytes
+		}
+	}
+	return capture, sidecar, nil
 }
 
 // stampCapture replaces every child slice with a copy so later callers cannot

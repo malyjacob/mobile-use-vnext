@@ -68,7 +68,7 @@ final class SelfDeployConfig {
                 internalToken, timeoutSeconds);
     }
 
-    static SelfDeployConfig prepare(Context context) throws ConfigException {
+    static SelfDeployConfig prepare(Context context, boolean maintenanceEvidence) throws ConfigException {
         File base = new File(context.getFilesDir(), DIRECTORY);
         ensureDirectory(base);
         ensureDirectory(new File(base, "logs"));
@@ -76,12 +76,12 @@ final class SelfDeployConfig {
         ensureDirectory(new File(base, STATE));
         SelfDeployConfig recovered = recoverTransaction(base);
         if (recovered != null) {
-            return recovered;
+            return recovered.syncMaintenance(maintenanceEvidence);
         }
         SelfDeployConfig existing = loadIfValid(base);
         if (existing != null) {
             deleteStaleBackups(base);
-            return existing;
+            return existing.syncMaintenance(maintenanceEvidence);
         }
         // A partial group that is neither empty nor recoverable is a controlled
         // configuration fault. Never treat it as a first install: that would
@@ -94,7 +94,38 @@ final class SelfDeployConfig {
         SelfDeployConfig created = new SelfDeployConfig(base, tokens[0], tokens[1],
                 SelfDeployConfigDocument.DEFAULT_TIMEOUT_SECONDS);
         created.writeWholeGroup();
-        return created;
+        return created.syncMaintenance(maintenanceEvidence);
+    }
+
+    // Runs only after group recovery and with managed processes stopped. The
+    // signed APK flag is synchronized without reconstructing private settings.
+    private SelfDeployConfig syncMaintenance(boolean enabled) throws ConfigException {
+        JSONObject root = parse(configFile);
+        File temporary = null;
+        try {
+            JSONObject maintenance = root.optJSONObject("maintenance");
+            if (maintenance != null && maintenance.opt("evidence_enabled") instanceof Boolean
+                    && maintenance.getBoolean("evidence_enabled") == enabled) {
+                return this;
+            }
+            if (maintenance == null) { maintenance = new JSONObject(); }
+            maintenance.put("evidence_enabled", enabled);
+            root.put("maintenance", maintenance);
+            byte[] bytes = utf8(root.toString());
+            if (bytes.length > MAX_CONFIG_BYTES) {
+                throw new ConfigException("config_invalid", "维护配置容量超限。");
+            }
+            temporary = stage(configFile, bytes);
+            rename(temporary, configFile);
+            temporary = null;
+            return this;
+        } catch (ConfigException error) {
+            throw error;
+        } catch (Throwable invalid) {
+            throw new ConfigException("config_invalid", "无法同步维护构建标志。");
+        } finally {
+            deleteQuietly(temporary);
+        }
     }
 
     /** Re-reads the group from disk; used after an external atomic rotation attempt. */
@@ -128,6 +159,9 @@ final class SelfDeployConfig {
      * before either is renamed; a rename failure restores both previous files.
      */
     SelfDeployConfig rotateAccessToken() throws ConfigException {
+        JSONObject priorConfig = parse(configFile);
+        JSONObject priorMaintenance = priorConfig.optJSONObject("maintenance");
+        boolean maintenanceEvidence = priorMaintenance != null && priorMaintenance.optBoolean("evidence_enabled", false);
         String newAccessToken = SelfDeployTokens.generateRotated(new SecureRandom(), accessToken,
                 internalToken);
         SelfDeployConfigDocument updated = document.withAccessToken(newAccessToken);
@@ -148,7 +182,7 @@ final class SelfDeployConfig {
             writeBackup(configBackup, oldConfig);
             writeBackup(mcpBackup, oldMcp);
             writeMarker(baseDirectory, "rotation");
-            configTemp = stage(configFile, utf8(updated.serviceJson()));
+            configTemp = stage(configFile, utf8(updated.serviceJson(maintenanceEvidence)));
             mcpTemp = stage(mcpConfigFile, utf8(updated.mcpJson()));
             rename(configTemp, configFile);
             configTemp = null;

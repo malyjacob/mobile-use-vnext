@@ -55,7 +55,7 @@ Invoke-RestMethod http://127.0.0.1:18881/health
 curl.exe -s -o NUL -w "%{http_code}" http://127.0.0.1:18883/mcp
 ```
 
-- `/health` 返回 `200` 及服务实例 ID、发行版本 `0.79.0` 和契约号 `"57"`，说明设备服务进程可达。
+- `/health` 返回 `200` 及服务实例 ID、发行版本 `0.80.0` 和契约号 `"57"`，说明设备服务进程可达。
 - 匿名请求 `/mcp` 返回 `401`，说明 MCP 认证入口可达。
 - `/health` 正常不代表可开始工作：正式发起 `start` 前，必须带上 `Authorization: Bearer <接入密钥>` 与 `X-Mobile-Use-Contract: 57` 调用 `POST /api/status {}`，确认 `can_start=true`（若为 `false`，查看 `blocking_code`）。调用示例见 [Agent 接入指南](integration.md)。
 
@@ -129,3 +129,7 @@ curl.exe -s -o NUL -w "%{http_code}" http://127.0.0.1:18883/mcp
 - 横幅和系统通知独立。横幅同时只展示一条，含当前项最多保留 8 个 ID，溢出时舍弃最早等待项。点击横幅进入详情、关闭开关、熄屏、锁屏、失去权限或无安全位置时清空横幅候选。重开不重放历史。主屏共享期间同样显示，横幅避让悬浮停止控件。上述行为均不改变消息中心的存储和同步确认。
 - 新消息通过独立通知频道 `agent-messages` 提醒；打开详情或点「全部已读」仅在本机标记已读，**任何已读状态均不向服务或 Agent 回报**。
 - 服务重启后未确认消息按原 ID 重投，App 按 ID 去重；App 私有消息与已读记录不因覆盖安装或服务重启而清空。消息正文绝不写入服务日志、App 诊断、恢复账本或发布清单。
+
+## 维护采证
+
+临时开启维护端点须使用 `./scripts/build-release.ps1 -MaintenanceEvidence`，核验清单后同签名覆盖安装，并核对新服务实例。完成后用普通构建覆盖恢复关闭。采证与仓库外下载命令见[维护观察证据](maintenance-evidence.md)。

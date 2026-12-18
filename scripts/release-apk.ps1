@@ -170,7 +170,8 @@ function Assert-ReleaseApk {
         } finally {
             $reader.Dispose()
         }
-        if ($embedded.release_version -cne $Expected.release_version -or
+        if ($embedded.maintenance_evidence -isnot [bool] -or $embedded.maintenance_evidence -ne $Expected.maintenance_evidence -or
+                $embedded.release_version -cne $Expected.release_version -or
                 $embedded.contract_version -ne $Expected.contract_version -or
                 $embedded.android_version_code -ne $Expected.android_version_code -or
                 $embedded.source_commit -cne $Expected.source_commit -or $embedded.abi -cne 'arm64-v8a' -or

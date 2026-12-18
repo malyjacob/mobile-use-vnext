@@ -24,6 +24,8 @@ import (
 	"github.com/malyjacob/mobile-use-vnext/internal/store"
 )
 
+var sourceCommit = "unknown"
+
 const (
 	// The supervisor bounds a background shutdown at 6s. New HTTP admission is
 	// closed immediately; the engine revokes the session at its first lock
@@ -114,6 +116,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 
 	engineConfig := engine.DefaultConfig(instanceID, cfg.AgentName)
+	engineConfig.MaintenanceEvidence = cfg.Maintenance.EvidenceEnabled
+	engineConfig.SourceCommit = sourceCommit
 	engineConfig.ControlPackage = cfg.ControlPackage
 	if err := engineConfig.Settle.Validate(); err != nil {
 		fmt.Fprintf(stderr, "device-service: settle policy rejected: %v\n", err)

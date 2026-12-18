@@ -7,6 +7,8 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
 $repository = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+$sourceCommit = (& git -C $repository rev-parse HEAD).Trim()
+if ($LASTEXITCODE -ne 0 -or $sourceCommit -cnotmatch '^[0-9a-f]{40}$') { throw 'Source commit unavailable.' }
 $versionsPath = Join-Path $repository 'release/versions.json'
 if (-not (Test-Path -LiteralPath $versionsPath -PathType Leaf)) {
     throw "Version source is missing: $versionsPath"
@@ -51,7 +53,7 @@ try {
                 @{ Name = 'device-mcp'; Package = './cmd/device-mcp' })) {
             $path = Join-Path $outputDirectory $target.Name
             & go build -trimpath -buildvcs=false `
-                -ldflags "-s -w -X github.com/malyjacob/mobile-use-vnext/internal/protocol.ReleaseVersion=$releaseVersion" `
+                -ldflags "-s -w -X main.sourceCommit=$sourceCommit -X github.com/malyjacob/mobile-use-vnext/internal/protocol.ReleaseVersion=$releaseVersion" `
                 -o $path $target.Package
             if ($LASTEXITCODE -ne 0) {
                 throw "go build exited with code $LASTEXITCODE for $($target.Package)"

@@ -26,7 +26,14 @@ func (e *Engine) Observe(ctx context.Context, agent, p string, req *protocol.Obs
 	if duplicate != nil {
 		return duplicate, nil
 	}
+	return e.observeRegistered(ctx, agent, op, req, nil)
+}
+
+func (e *Engine) observeRegistered(ctx context.Context, agent string, op *operationState, req *protocol.ObserveRequest, evidence *evidenceAttempt) (finalResult *protocol.Result, finalErr *protocol.APIError) {
 	defer func() { e.applyFrozenResult(op, &finalResult) }()
+	if evidence != nil && (ctx.Err() != nil || evidence.slot.ctx.Err() != nil) {
+		return e.finishObserveError(op, "admission", protocol.NewError(409, protocol.CodeStopped, "观察已撤销")), nil
+	}
 	e.setOperationReference(op, referenceKind(req.Reference))
 	observeAction := "capture"
 	if req.WaitMS > 0 {
@@ -93,8 +100,16 @@ func (e *Engine) Observe(ctx context.Context, agent, p string, req *protocol.Obs
 			protocol.NewError(409, protocol.CodeStopped, "观察已撤销")), nil
 	}
 
+	captureCtx := work.Ctx
+	if evidence != nil {
+		combined, cancel := context.WithCancel(work.Ctx)
+		stopRequest := context.AfterFunc(ctx, cancel)
+		stopSlot := context.AfterFunc(evidence.slot.ctx, cancel)
+		defer func() { stopRequest(); stopSlot(); cancel() }()
+		captureCtx = context.WithValue(combined, evidenceContextKey{}, evidence)
+	}
 	e.setOperationPhase(op, "capture")
-	public, _, captureErr := e.captureAndPublish(work.Ctx, work, target.session,
+	public, _, captureErr := e.captureAndPublish(captureCtx, work, target.session,
 		target.forceFull || req.Full, req.Image, "observe", nil)
 	result := newResult(op)
 	if captureErr != nil {

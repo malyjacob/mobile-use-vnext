@@ -72,6 +72,13 @@ func (e *Engine) registerOperationLocked(p, agent, kind string, bindSession bool
 	if !validOperationID(p) {
 		return nil, nil, protocol.Invalid("operation_id 格式无效")
 	}
+	e.expireEvidenceLocked(time.Now())
+	if s := e.evidence; s != nil && s.status.OperationID == p {
+		if s.agent != agent {
+			return nil, nil, protocol.NewError(409, protocol.CodeOperationNotFound, "原操作不可用")
+		}
+		return nil, e.operationViewLocked(s.op), nil
+	}
 	if existing, ok := e.operations[p]; ok {
 		if existing.Agent != agent {
 			return nil, nil, protocol.NewError(409, protocol.CodeOperationNotFound, "原操作不可用")

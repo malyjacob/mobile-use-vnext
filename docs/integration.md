@@ -417,3 +417,7 @@ Invoke-RestMethod http://127.0.0.1:18881/api/observe -Method Post -Headers $head
 Invoke-RestMethod http://127.0.0.1:18881/api/end -Method Post -Headers $headers `
   -ContentType 'application/json' -Body (@{ reference = $start.operation_id } | ConvertTo-Json)
 ```
+
+## 维护诊断接入
+
+需要原始观察材料时，使用显式开启的[维护 HTTP 证据入口](maintenance-evidence.md)。它复用现有 Agent 认证，但另校验维护版本、服务实例和采证代次；不新增 MCP 工具。原 O 的历史证据导出不授予当前设备输入权。

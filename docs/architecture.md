@@ -63,7 +63,7 @@ flowchart TB
    层级 XML 为每个节点输出源自 `AccessibilityNodeInfo.isEditable()` 的 `editable` 属性。
    Go 解析层优先采信该属性，显式 `false` 或非法值均判为不可编辑，仅在属性缺席时按 `EditText` 类名后缀回退。
    同进程通过白名单代理提供 `dumpWindowHierarchy` 与文字操作，不实例化 `AutomatorServiceImpl`，不注册全局剪贴板监听。Shizuku 包装层复用同一连接，短期、有界地保留非密码可编辑节点副本，用 `AccessibilityNodeInfo.equals()` 比较来源。私有来源号仅在对应连接与显示代次内有效。带来源的目标在原窗口刷新并核验，直接在核验过的节点上执行一次 `ACTION_SET_TEXT`。仅从未取得来源的路径使用按 SHA-256 固定的 `u2.jar` 中 `DisplayBoundTextService` 的 `getTextOnDisplay`/`setTextOnDisplay`，两条路径互斥。
-   Java 按窗口、来源、设备单调时间和监听序号关联写入后的文字、选区及内容变化，向引擎提供匹配、冲突与缺失事实。来源号、节点副本和事件载荷不进入公共 O、树、差异、文件或日志。公开 ref 保号规则独立，观察不回填请求文字。
+   Java 按窗口、来源、设备单调时间和监听序号关联写入后的文字、选区及内容变化，向引擎提供匹配、冲突与缺失事实。来源号、节点副本和事件载荷不进入普通公共 O、树、差异或日志。显式开启的[维护证据导出](maintenance-evidence.md)可在私有 XML 与 Capture 文件中保留来源号，节点副本和事件载荷不写文件。公开 ref 保号规则独立，观察不回填请求文字。
 
 </details>
 
@@ -363,4 +363,8 @@ flowchart LR
 
 ### 发布
 
-版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.79.0` / 契约 `57` / versionCode `83`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹，手机清单的 `mcp` 字段固定记录 SDK 版本、最新协议 `2026-07-28` 与有序 `supported_protocols=["2026-07-28","2025-11-25","2025-06-18"]`。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物，手机清单核验同时强制比对 `mcp` 字段。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。
+版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.80.0` / 契约 `57` / versionCode `84`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹，手机清单的 `mcp` 字段固定记录 SDK 版本、最新协议 `2026-07-28` 与有序 `supported_protocols=["2026-07-28","2025-11-25","2025-06-18"]`。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物，手机清单核验同时强制比对 `mcp` 字段。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。
+
+## 维护采证隔离
+
+[维护观察证据](maintenance-evidence.md)由 engine 持有唯一槽、代次和历史导出权限。XML 通过请求局部旁证返回，不挂到 Capture、普通 O、基线或操作记录；最终公开树与证据在同一发布门禁提交。哈希、编码及传输均在状态锁外，STOP 不等待它们。
