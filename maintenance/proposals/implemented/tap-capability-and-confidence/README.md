@@ -1,11 +1,13 @@
 # 点击能力与可信度｜共识备忘录
 
-**状态　提案，未实现。** 2026-12-19，分支 `master`，基线 `b82b0a08e18a205d94f921770961d8d8da8b656b`。
+**状态　已实现（实现提交 `9383a5db7008be124559a4c5e39531c2fb4d0298`，2026-12-19）。** 2026-12-19，分支 `master`，基线 `b82b0a08e18a205d94f921770961d8d8da8b656b`。
+
+[实现结果](proposal.md#11-实现结果)和[验证记录](../../../verification/tap-capability-and-confidence.md)列出已交付行为及未覆盖的场景。
 
 这份备忘保留问题、讨论中改变过的判断，以及以后推广到其他动作时要重新证明的事情。
 同目录 [正式提案](proposal.md) 定义判据、阈值、错误、版本、实施顺序和验收。两份材料有分歧时以正式提案为准。
-调查事实分别见[小黑盒首次记录](../../verification/xiaoheihe-a11y-attribute-investigation.md)、
-[同日补证](../../verification/xiaoheihe-a11y-live-evidence.md)和[贴吧两例](../../verification/observation-evidence-export.md)。
+调查事实分别见[小黑盒首次记录](../../../verification/xiaoheihe-a11y-attribute-investigation.md)、
+[同日补证](../../../verification/xiaoheihe-a11y-live-evidence.md)和[贴吧两例](../../../verification/observation-evidence-export.md)。
 
 **阅读路径。** 想先看调用方的体验，直接读[小黑盒逐项推演](proposal.md#46-小黑盒逐项推演)和[完整节点与差异](proposal.md#65-契约与文档影响)。
 要实现识别器，先读[判据](proposal.md#4-判据)，再看[算法和时间轴](proposal.md#5-算法)。要判断是否值得推广，重点看[适用边界](proposal.md#7-预期效果与能力边界)和[验证计划](proposal.md#8-验证计划)。

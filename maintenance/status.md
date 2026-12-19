@@ -1,5 +1,7 @@
 # 项目实施状态
 
+2026-12-19，`0.82.0`（契约 59，versionCode 86，最终实现 `9383a5d`）关闭层级压缩，修正缺失窗口的显示归属，为 tap 增加 native、declared、inferred 三档。OnePlus 小黑盒只读复查得到一个推断点赞按钮，未点击真实帖子。受控正例 78/78 命中，7 次换证零派发。30 个标注对象召回 19/25，精确率 19/22。全量回归、普通版覆盖安装、Windows 探针与独立 HTTP MCP 验证通过。见[验证记录](verification/tap-capability-and-confidence.md)和[提案归档](proposals/implemented/tap-capability-and-confidence/proposal.md)。
+
 2026-12-18，0.80.0（契约 57，versionCode 84，实现 8443e92）维护同帧证据导出已实现并完成 OnePlus 两条贴吧路径采证及 end 后导出；本次 XML→RawNode→公开能力未见丢失，上游原因仍未确定。全量测试及最终影响路径测试、独立文档审计通过，普通构建已恢复、维护端点 404。Windows 探针替换与清单核验通过；独立进程验证遭自动审批拒绝，经用户同意未执行。见[验证记录](verification/observation-evidence-export.md)与[提案归档](proposals/implemented/observation-evidence-export.md)。
 
 2026-12-18，`0.79.0`（契约 57，versionCode 83，实现 `db4019e`）普通点击在同窗推定遮挡下优先采用显式 ref，坐标补充判断限同链归约后唯一的点击对象。OnePlus 虚屏三组正例 9/9 命中，W2C 三例由拒绝转命中，新增遮挡及可观察翻层零触摸。主动选择背景、B3 和 D8 仍有误触。双清单、手机覆盖、Windows 探针替换与独立 HTTP MCP 验证通过。见[提案](proposals/implemented/act-explicit-tap-ref-priority.md)和[验证记录](verification/act-explicit-tap-ref-priority.md)。
