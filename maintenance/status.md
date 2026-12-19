@@ -1,5 +1,7 @@
 # 项目实施状态
 
+2026-12-19，`0.83.0`（契约 59，versionCode 87，实现 `4a98fa1`，探针修正 `2c6b9a3`）完成滚动起点 `ACTION_DOWN` 锚定、二维轨迹与四级阻塞分级。Go 引擎全量测试通过，独立探针 App 在 OnePlus 虚拟屏完成 16 个物理场景和 2 个手机 HTTP MCP 场景，覆盖 1px 边界、嵌套穿越、动态换层、同容器重选、抽屉拒绝与局部窗口穿越。正式控制 APK 已同签名覆盖安装并保留 App 私有数据，Windows `mcp-probe.exe` 与双清单核验通过，独立手机 HTTP MCP 探针返回 `RESULT PASS`。跨窗触摸起点前提按用户要求保留，实机结论限于 `com.mobileuse.probe`，未覆盖其他方向和第三方 App。按用户明确要求跳过本次正式文档审查。见[验证记录](verification/scroll-start-anchored-trajectory-and-tiers.md)和[提案归档](proposals/implemented/scroll-start-anchored-trajectory-and-tiers/proposal.md)。
+
 2026-12-19，`0.82.0`（契约 59，versionCode 86，最终实现 `9383a5d`）关闭层级压缩，修正缺失窗口的显示归属，为 tap 增加 native、declared、inferred 三档。OnePlus 小黑盒只读复查得到一个推断点赞按钮，未点击真实帖子。受控正例 78/78 命中，7 次换证零派发。30 个标注对象召回 19/25，精确率 19/22。全量回归、普通版覆盖安装、Windows 探针与独立 HTTP MCP 验证通过。见[验证记录](verification/tap-capability-and-confidence.md)和[提案归档](proposals/implemented/tap-capability-and-confidence/proposal.md)。
 
 2026-12-18，0.80.0（契约 57，versionCode 84，实现 8443e92）维护同帧证据导出已实现并完成 OnePlus 两条贴吧路径采证及 end 后导出；本次 XML→RawNode→公开能力未见丢失，上游原因仍未确定。全量测试及最终影响路径测试、独立文档审计通过，普通构建已恢复、维护端点 404。Windows 探针替换与清单核验通过；独立进程验证遭自动审批拒绝，经用户同意未执行。见[验证记录](verification/observation-evidence-export.md)与[提案归档](proposals/implemented/observation-evidence-export.md)。

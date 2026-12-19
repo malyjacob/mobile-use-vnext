@@ -1,8 +1,8 @@
 # 滚动起点锚定轨迹与四级分级｜设计备忘录
 
-状态：提案，未实现。基线 `5b13876b841667d91a45f7e5768f6e0398012290`，`master`，2026-12-19。
+状态：已实现，待归档提交。基线 `5b13876b841667d91a45f7e5768f6e0398012290`，实现 `4a98fa1`，探针修正 `2c6b9a3`，`master`，2026-12-19。
 
-[正式提案](proposal.md)给出完整判据、算法、反向对照与发布步骤。它沿用[前序同窗重叠提案](../implemented/same-window-overlap-relaxation-and-warnings/proposal.md)的四级框架，仅调整 `act(scroll)`。发生分歧时以正式提案为准。
+[正式提案](proposal.md)给出完整判据、算法、反向对照与发布步骤。它沿用[前序同窗重叠提案](../same-window-overlap-relaxation-and-warnings/proposal.md)的四级框架，仅调整 `act(scroll)`。发生分歧时以正式提案为准。
 
 **用户确定了两条边界。**
 
