@@ -52,6 +52,7 @@ public final class ScrollTrajectoryActivity extends Activity {
     private Dialog dialog;
     private View popup;
     private long lastChange;
+    private boolean geometryRoot, geometryMain, geometryScroll;
 
     // Observe the normal ViewGroup route, including cancellations when a parent intercepts.
     private final class Meter {
@@ -246,10 +247,13 @@ public final class ScrollTrajectoryActivity extends Activity {
         if (generic) {
             risk = h;
             h.setId(R.id.trajectory_risk);
-            h.addView(label("one wide card", 0xffa4e0d6), 2 * W, height);
+            TextView wideCard = label("one wide card", 0xffa4e0d6);
+            wideCard.setMinimumWidth(2 * W);
+            h.addView(wideCard, new HorizontalScrollView.LayoutParams(2 * W, height));
             return;
         }
         FrameLayout items = body(h);
+        items.setMinimumWidth(viewport.width() * 2);
         if (nested) {
             barrier.set(0, 1150, W, 1450);
             Vertical child = place(items, new Vertical("nested"), 0, 150, W, 300);
@@ -332,7 +336,9 @@ public final class ScrollTrajectoryActivity extends Activity {
                         ? new int[][] {{360, 976}, {1242, 1932}}
                         : new int[][] {{312, 963}, {1190, 1482}, {1734, 2385}};
                 Horizontal tabs = place(root, new Horizontal("tabs", false), 158, 140, 948, 182);
-                tabs.addView(label("tabs content", 0xffd0e4f8), W * 2, 182);
+                TextView tabsContent = label("tabs content", 0xffd0e4f8);
+                tabsContent.setMinimumWidth(W * 2);
+                tabs.addView(tabsContent, new HorizontalScrollView.LayoutParams(W * 2, 182));
                 cards.add(new Rect(158, 140, 1106, 322));
                 mask(2419, BOTTOM, "player");
                 break;
@@ -405,17 +411,24 @@ public final class ScrollTrajectoryActivity extends Activity {
                     m.initialY = m.view.getScrollY();
                 }
             }
-            boolean geometry = visible(root).equals(new Rect(0, 0, W, H))
-                    && visible(main).equals(viewport)
-                    && (popup == null || visible(popup).equals(barrier));
-            if (risk != null) {
-                geometry &= visible(risk).equals(new Rect(0, revision == 0 ? TOP : 264, W, 1904));
+            geometryRoot = visible(root).equals(new Rect(0, 0, W, H));
+            geometryMain = visible(main).equals(viewport);
+            if (popup != null) {
+                Rect popupBounds = visible(popup);
+                WindowManager.LayoutParams popupParams = dialog.getWindow().getAttributes();
+                geometryMain &= popupBounds.top == barrier.top
+                        && popupBounds.width() == W && popupBounds.height() == barrier.height()
+                        && popupParams.y == barrier.top;
             }
+            if (risk != null) {
+                geometryMain &= visible(risk).equals(new Rect(0, revision == 0 ? TOP : 264, W, 1904));
+            }
+            geometryScroll = true;
             for (Meter m : meters) {
-                geometry &= m.view instanceof Vertical ? m.view.canScrollVertically(1)
+                geometryScroll &= m.view instanceof Vertical ? m.view.canScrollVertically(1)
                         : m.view.canScrollHorizontally(1);
             }
-            ready = geometry ? 1 : -1;
+            ready = geometryRoot && geometryMain && geometryScroll ? 1 : -1;
         });
     }
 

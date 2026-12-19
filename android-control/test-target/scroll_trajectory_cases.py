@@ -20,14 +20,30 @@ def call(tool,**data):
 def fact(instance,generation,advance=False):
  a=["shell","am","broadcast","-a",PKG+".TRAJECTORY","-p",PKG,"--ei","instance",str(instance),"--ei","generation",str(generation)]
  if advance:a+=["--ez","advance","true"]
- out=adb(*a);return {k:int(v) for k,v in re.findall(r"([a-z_]+)=(-?\d+);",out)}
+ out=adb(*a);return {k:int(v) for k,v in re.findall(r"([a-z_][a-z_0-9]*)=(-?\d+);",out)}
 def launch(scene,display,generation):
- cmd=["shell","am","start","--display",str(display),"-f","0x10008000","-n",PKG+"/.ScrollTrajectoryActivity","--ei","scene",str(SCENES.index(scene)),"--ei","generation",str(generation)]
+ global instance
+ adb("shell","am","force-stop",PKG)
+ time.sleep(.3)
+ cmd=["am","start","--display",str(display),"-f","0x10008000","-n",PKG+"/.ScrollTrajectoryActivity","--ei","scene",str(SCENES.index(scene)),"--ei","generation",str(generation)]
  call("shell",reference=origin,command=" ".join(cmd))
+ return wait_fixture(generation)
+def launch_mcp(scene,display,generation,reference):
+ global instance
+ adb("shell","am","force-stop",PKG)
+ time.sleep(.3)
+ cmd=["am","start","--display",str(display),"-f","0x10008000","-n",PKG+"/.ScrollTrajectoryActivity","--ei","scene",str(SCENES.index(scene)),"--ei","generation",str(generation)]
+ mcp_call("shell",reference=reference,command=" ".join(cmd))
+ return wait_fixture(generation)
+def wait_fixture(generation):
+ global instance
  for _ in range(30):
   time.sleep(.2);f=fact(instance,generation)
-  if f.get("ready")==1:return f
-  if f.get("ready")==-1:raise RuntimeError("fixture_geometry")
+  if "instance" in f:instance=f["instance"]
+  if f.get("ready")==1:
+   time.sleep(.45);stable=fact(instance,generation)
+   if "instance" in stable:instance=stable["instance"]
+   if stable.get("ready")==1 and stable.get("idle")==1:return stable
  raise RuntimeError("fixture_ready")
 def walk(n):
  yield n
@@ -50,20 +66,28 @@ def result(r):
  if "error" in r:return {"outcome":"not_executed","code":r["error"].get("code"),"reason":r["error"].get("details",{}).get("reason")}
  return {"outcome":r.get("outcome"),"warnings":len(r.get("warnings",[])),"effect":(r.get("effect")or{}).get("state")}
 def mcp_call(tool,**data):
- h={"Authorization":"Bearer "+TOKEN,"Origin":"http://127.0.0.1:18883","MCP-Protocol-Version":"2026-07-28","X-Mobile-Use-Result-Mode":"structured","Content-Type":"application/json"}
- body={"jsonrpc":"2.0","id":int(uuid.uuid4().int%1000000),"method":"tools/call","params":{"name":tool,"arguments":data}}
+ h={"Authorization":"Bearer "+TOKEN,"MCP-Protocol-Version":"2026-07-28","Mcp-Method":"tools/call","Mcp-Name":tool,"X-Mobile-Use-Result-Mode":"structured","Content-Type":"application/json","Accept":"application/json, text/event-stream"}
+ body={"jsonrpc":"2.0","id":int(uuid.uuid4().int%1000000),"method":"tools/call","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}},"name":tool,"arguments":data}}
  req=urllib.request.Request("http://127.0.0.1:18883/mcp",json.dumps(body).encode(),headers=h)
  try:
-  with urllib.request.urlopen(req,timeout=60) as r: outer=json.load(r)
- except urllib.error.HTTPError as e: outer=json.load(e)
+  with urllib.request.urlopen(req,timeout=60) as r:
+   raw=r.read().decode()
+   if r.headers.get_content_type()=="text/event-stream":
+    raw=next(line[5:] for line in raw.splitlines() if line.startswith("data:") and "result" in line)
+   outer=json.loads(raw)
+ except urllib.error.HTTPError as e:
+  raw=e.read().decode()
+  try: outer=json.loads(raw)
+  except json.JSONDecodeError: raise RuntimeError("mcp_http",e.code)
  if outer.get("error"): raise RuntimeError("mcp",outer["error"].get("code"))
  r=outer.get("result",{})
  if r.get("isError"): return r.get("structuredContent") or {"error":{"code":"mcp_tool_error"}}
  return r.get("structuredContent",r)
 
 def act_operation(scene,target):
- op={"type":"scroll","direction":"down","amount":"page","container":{"use_ref":True,"ref":target["ref"]}}
- if scene in ("dense_point","window_point"):op["container"]={"x":target["bounds"][0]+5,"y":target["bounds"][1]+5}
+ op={"type":"scroll","direction":"down","amount":"page","container":{"ref":target["ref"]}}
+ if scene=="window_point":op["container"]={"x":5,"y":1005}
+ elif scene=="dense_point":op["container"]={"x":target["bounds"][0]+5,"y":target["bounds"][1]+5}
  return op
 
 def check_trace(scene,after,out):
@@ -71,6 +95,12 @@ def check_trace(scene,after,out):
  if out["outcome"]=="not_executed" and any(after.get(k,0) for k in ("down","up","move","cancel","click","mask")): raise RuntimeError("rejection_dispatched")
  if scene=="window_point" and out["outcome"]!="not_executed": raise RuntimeError("window_not_blocked")
  if scene=="drawer" and out["outcome"]!="not_executed": raise RuntimeError("drawer_not_blocked")
+ if scene=="nested" and (out["outcome"]!="executed" or after.get("cross")!=1 or after.get("other",0)!=0): raise RuntimeError("nested_scope")
+ if scene=="window_pass" and (out["outcome"]!="executed" or after.get("cross")!=1 or after.get("popup",0)!=0): raise RuntimeError("window_pass")
+ if scene=="amount_960" and after.get("travel")!=959: raise RuntimeError("amount_960")
+ if scene=="amount_961" and after.get("travel")!=960: raise RuntimeError("amount_961")
+ if scene=="wheel" and after.get("travel")!=48: raise RuntimeError("wheel_travel")
+ if scene=="unknown" and out["outcome"]=="executed" and out.get("warnings")!=1: raise RuntimeError("unknown_warning")
 
 def package_result(scene,r,after,before_revision):
  out=result(r)
@@ -94,10 +124,10 @@ def run(scene):
  return package_result(scene,r,after,before_revision)
 
 def run_mcp(scene):
- global instance
- f=launch(scene,display,generation)
- s=mcp_call("start");morign=s["operation_id"]
+ global display,generation,instance
+ s=mcp_call("start");morign=s["operation_id"];display=s["observation"]["screen"]["display_id"]
  try:
+  f=launch_mcp(scene,display,generation,morign)
   if s.get("session",{}).get("mode")!="virtual": raise RuntimeError("mcp_mode")
   o=mcp_call("observe",reference=morign,full=True)["observation"]
   target=choose_target(o,scene)
@@ -110,12 +140,16 @@ def main():
  if adb("shell","getprop","ro.product.brand").strip()!="OnePlus":raise RuntimeError("device")
  if SERIAL+" tcp:18881 tcp:18880" not in adb("forward","--list").splitlines():raise RuntimeError("forward")
  if call("status").get("can_start") is not True:raise RuntimeError("busy")
- s=call("start");origin=s["operation_id"];display=s["observation"]["screen"]["display_id"];generation=s["observation"]["screen"].get("generation")
+ s=call("start");origin=s["operation_id"];display=s["observation"]["screen"]["display_id"]
+ instance=0
+ generation=uuid.uuid4().int & 0x7fffffff or 1
+ adb("shell","am","force-stop",PKG)
  try:
   out=[]
-  for scene in SCENES: 
-   if scene not in ("risk_swap","reselect","new_cover"):out.append(run(scene))
+  for scene in SCENES:out.append(run(scene))
+  call("end",reference=origin);origin=None
   for scene in ("dense_point","unknown"):out.append(run_mcp(scene))
   print(json.dumps({"pass":True,"cases":out},ensure_ascii=False))
- finally:call("end",reference=origin)
+ finally:
+  if origin:call("end",reference=origin)
 if __name__=="__main__":main()
