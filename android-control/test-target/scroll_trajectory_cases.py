@@ -263,7 +263,7 @@ def act_operation(scene, target, amount):
     return op
 
 
-def assert_case(scene, amount, resp, after, target, orig_refs, risk_ref, before_rev):
+def assert_case(scene, amount, resp, after, target, orig_refs, risk_ref, before_rev, invoke):
     case_id = f"{scene}:{amount}"
     warnings = resp.get("warnings") or []
     err = resp.get("error") or {}
@@ -313,9 +313,16 @@ def assert_case(scene, amount, resp, after, target, orig_refs, risk_ref, before_
                 )
             fresh_obs = resp.get("observation")
             if fresh_obs and details.get("blocking_refs"):
-                fresh_refs = tree_refs(fresh_obs)
-                if not set(details["blocking_refs"]).issubset(fresh_refs):
-                    raise RuntimeError("blocking_refs_not_in_fresh_obs", case_id)
+                if fresh_obs.get("id") and invoke is not None:
+                    for bref in details["blocking_refs"]:
+                        insp = invoke("inspect", reference=fresh_obs["id"], node=bref)
+                        root = (insp.get("inspection") or {}).get("root") or {}
+                        if root.get("ref") != bref:
+                            raise RuntimeError("blocking_refs_not_in_fresh_obs", case_id)
+                elif (fresh_obs.get("tree") or {}).get("root"):
+                    fresh_refs = tree_refs(fresh_obs)
+                    if not set(details["blocking_refs"]).issubset(fresh_refs):
+                        raise RuntimeError("blocking_refs_not_in_fresh_obs", case_id)
         return
 
     # Executed scenes
@@ -450,7 +457,7 @@ def run_http_case(scene, amount="page"):
             raise RuntimeError("dynamic_fixture", scene)
     resp = call("act", reference=obs["id"], operation=op)
     after = wait_settled(instance, generation)
-    assert_case(scene, amount, resp, after, target, orig_refs, risk_ref, before_rev)
+    assert_case(scene, amount, resp, after, target, orig_refs, risk_ref, before_rev, call)
     label = scene if scene not in AMOUNT_EXPECT else f"{scene}_{amount}"
     return package_result(label, amount, resp, after, before_rev)
 
@@ -473,7 +480,7 @@ def run_mcp_case(scene):
         before_rev = f.get("revision", 0)
         resp = mcp_call("act", reference=obs["id"], operation=act_operation(scene, target, "page"))
         after = wait_settled(instance, generation)
-        assert_case(scene, "page", resp, after, target, orig_refs, risk_ref, before_rev)
+        assert_case(scene, "page", resp, after, target, orig_refs, risk_ref, before_rev, mcp_call)
         act_op_id = resp.get("operation_id")
         if not act_op_id:
             raise RuntimeError("mcp_missing_operation_id", scene)

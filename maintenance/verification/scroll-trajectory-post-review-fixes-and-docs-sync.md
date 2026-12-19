@@ -112,3 +112,5 @@ go test ./internal/engine -run '^TestScrollTrajectory(GesturePathAtC|FailureCanc
    - MCP 子例尚未核对 `status(P)` 操作回放一致性。
 2. **性能基准实测对照未执行**：未运行 `BenchmarkScrollTrajectory`、`BenchmarkScrollRiskReselect` 与基线的 `ns/op`、`B/op`、`allocs/op` 对照记录。
 3. **重发版、实机部署与 Release 说明更新未执行**：本次 5 处 Go 引擎修复尚未提升版本号或重新构建/核验 `build/release/control.apk` 与 `build/mcp-probe.exe`，未覆盖安装到 OnePlus 实机、未重跑独立 HTTP MCP 探针与探针 App 物理矩阵，也未重写 GitHub `v0.83.0` Release 文案。因此当前线上手机已安装的 `0.83.0` APK 仍对应构建提交 `2c6b9a3`，不含本提交中的 5 处引擎修复。
+
+> 注：上述第 1–3 项中的探针驱动断言加固、Go 滚动性能基准实测及 `0.83.1` 双端构建、OnePlus 同签名覆盖安装、独立 HTTP MCP 探针与 24 例物理矩阵已随后完成，详见 [scroll-trajectory-0831-release-and-probe.md](scroll-trajectory-0831-release-and-probe.md)（远端推送与 GitHub Release 仍待用户决定）。
