@@ -563,7 +563,7 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 无认证探活端点，仅表明进程可应答（不代表设备就绪或准入开放）：
 
 ```json
-{"status":"ok","contract_version":"59","service_instance_id":"…","release_version":"0.83.0"}
+{"status":"ok","contract_version":"59","service_instance_id":"…","release_version":"0.83.1"}
 ```
 
 ---
