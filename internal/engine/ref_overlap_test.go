@@ -197,7 +197,7 @@ func TestScrollOverlapEnclosingAndCoordinate(t *testing.T) {
 	v, _ := collectTapPublicView(obs)
 	ensureTapViewTopology(obs, v)
 	f := refFacts(v, v.byRaw[2], true)
-	if f == nil || p.revalidateScrollRelaxation(f) == nil {
+	if f == nil || !prepareScrollScope(obs.Projection, f, "down", "step", false).enclosingOK(p) {
 		t.Fatal("stable scroll rejected")
 	}
 	intentSibling(&c, "duplicate")
@@ -205,7 +205,7 @@ func TestScrollOverlapEnclosingAndCoordinate(t *testing.T) {
 	v, _ = collectTapPublicView(obs)
 	ensureTapViewTopology(obs, v)
 	f = refFacts(v, v.byRaw[2], true)
-	if p.revalidateScrollRelaxation(f) != nil {
+	if prepareScrollScope(obs.Projection, f, "down", "step", false).enclosingOK(p) {
 		t.Fatal("new enclosure admitted")
 	}
 }
@@ -303,15 +303,17 @@ func TestScrollOverlapPartialAndSameLevel(t *testing.T) {
 	}
 	v, _ := collectTapPublicView(obs)
 	ensureTapViewTopology(obs, v)
-	f := p.revalidateScrollRelaxation(refFacts(v, v.byRaw[2], true))
-	if f == nil || !f.acceptSegment(p.start, p.end) {
-		t.Fatal("original segment rejected")
+	s := prepareScrollScope(obs.Projection, refFacts(v, v.byRaw[2], true), p.direction, p.amount, false)
+	if s == nil || !s.acceptStart(p.start, p.relaxLevel, p) {
+		t.Fatal("original start rejected")
 	}
-	if f.acceptSegment(scrollPoint{X: 300, Y: 150}, scrollPoint{X: 300, Y: 250}) {
+	if s.acceptStart(scrollPoint{X: 300, Y: 150}, p.relaxLevel, p) {
 		t.Fatal("increased drawing signatures accepted")
 	}
-	q, _ := planScrollRoute(obs.Projection, f, p.direction, p.amount, p.selector, p.mode, true, false)
-	if q == nil || q.relaxLevel != p.relaxLevel {
+	// Force reselection while retaining the original signature allowance.
+	s.hard = append(s.hard, tapBlockedRect{rect: scrollOverlayTestRect(p.start.X-2, p.start.Y-2, p.start.X+3, p.start.Y+3)})
+	q, _ := s.plan(p.selector, p.mode, p)
+	if q == nil || q.start == p.start || q.relaxLevel != p.relaxLevel {
 		t.Fatal("same-level reselection failed")
 	}
 }
@@ -357,13 +359,13 @@ func TestScrollOverlapResolvedContainerL3(t *testing.T) {
 	obs := intentObservation(t, c)
 	v, _ := collectTapPublicView(obs)
 	ensureTapViewTopology(obs, v)
-	p, _ := planStandardScroll(obs.Projection, v, v.byRaw[2], "down", "page", "ref", scrollModeInnerFallback, true)
+	p, _ := planStandardScroll(obs.Projection, v, v.byRaw[2], "down", "page", "ref", scrollModeInnerFallback)
 	if p == nil || p.relaxLevel != relaxLevelL3 || p.directRef {
 		t.Fatalf("resolved ref container lost L3: %+v", p)
 	}
 }
 
-func TestScrollOverlapCoordinateDoesNotUseMinimumTravel(t *testing.T) {
+func TestScrollOverlapCoordinateUsesMinimumTravel(t *testing.T) {
 	c := intentCapture(pointFallbackDisplay(), "scroll")
 	c.Nodes[2].Scrollable = true
 	c.Nodes[2].HasScrollable = true
@@ -371,12 +373,13 @@ func TestScrollOverlapCoordinateDoesNotUseMinimumTravel(t *testing.T) {
 	c.Nodes[1].DrawingOrder = 2
 	obs := intentObservation(t, c)
 	p, err := resolveScrollPlan(obs, &protocol.Operation{Type: "scroll", Direction: "down", Amount: "step", Container: &protocol.Target{X: 300, Y: 200}})
-	if p != nil || err == nil || err.Code != protocol.CodeNoSafeTrajectory {
-		t.Fatalf("coordinate inherited ref minimum travel: %+v %v", p, err)
+	if p == nil || err != nil || p.start.Y-p.end.Y != 32 {
+		t.Fatalf("coordinate missing minimum travel: %+v %v", p, err)
 	}
+	a, b := p.start, p.end
 	n := publicNodeByRawIndex(obs.Projection, 2)
 	p, err = resolveScrollPlan(obs, &protocol.Operation{Type: "scroll", Direction: "down", Amount: "step", Container: &protocol.Target{UseRef: true, Ref: n.Ref}})
-	if p == nil || err != nil {
+	if p == nil || err != nil || p.start != a || p.end != b {
 		t.Fatalf("direct ref minimum travel missing: %+v %v", p, err)
 	}
 }

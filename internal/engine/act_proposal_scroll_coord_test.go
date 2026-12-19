@@ -266,8 +266,8 @@ func TestProposalScrollDirectContainerUniqueInnerFallback(testingHandle *testing
 		{Parent: -1, Bounds: screenRect(), Class: "android.widget.FrameLayout"},
 		{Parent: 0, Bounds: outerBounds, Class: "android.widget.ScrollView", Scrollable: true},
 		// This overflowing child is not coextensive with the small outer
-		// container and blocks every outer axis, but it is uniquely executable.
-		{Parent: 1, Bounds: screenRect(), Class: "androidx.recyclerview.widget.RecyclerView",
+		// container and is explicitly same-axis. Only the child may take this swipe.
+		{Parent: 1, Bounds: screenRect(), Class: "android.widget.ScrollView",
 			Scrollable: true},
 		{Parent: 2, Bounds: device.Rect{Left: 0, Top: 800, Right: 1080, Bottom: 1000},
 			Class: "android.widget.TextView", Text: "overflow-content"},
@@ -334,7 +334,7 @@ func TestProposalScrollCoordNestedStackPicksInnermost(testingHandle *testing.T) 
 	})
 }
 
-func TestProposalScrollCoordInnerInsufficientFallsBackToAncestor(
+func TestProposalScrollCoordInnerAxisConflictFallsBackToAncestor(
 	testingHandle *testing.T) {
 	innerBounds := device.Rect{Left: 500, Top: 1050, Right: 580, Bottom: 1150}
 	pageStep := scrollPageStep([]rawNodeSpec{
@@ -359,10 +359,9 @@ func TestProposalScrollCoordInnerInsufficientFallsBackToAncestor(
 			Direction: protocol.ScrollDirectionDown,
 		})
 	proposalRequireExecuted(testingHandle, result)
-	// The inner strip has only 100px of travel room and is skipped. The outer
-	// container's center line avoids that strip and uses its lower safe span.
+	// The horizontal strip does not own this axis. A full-length outer stroke fits beside it.
 	proposalRequireSwipe(testingHandle, harnessUnderTest, swipeCall{
-		displayID: 12, x1: 540, y1: 2075, x2: 540, y2: 1475, durationMS: 400,
+		displayID: 12, x1: 596, y1: 1776, x2: 596, y2: 624, durationMS: 400,
 	})
 }
 
@@ -434,10 +433,9 @@ func TestProposalScrollCoordCompetingContainersDisambiguateAndReject(
 				Direction: protocol.ScrollDirectionDown,
 			})
 		proposalRequireExecuted(testingCase, result)
-		// The short strip cannot travel; the 400px crossing container remains
-		// executable after the short strip is subtracted from its center line.
+		// The 400px vertical container keeps its full page beside the strip.
 		proposalRequireSwipe(testingCase, harnessUnderTest, swipeCall{
-			displayID: 12, x1: 540, y1: 1246, x2: 540, y2: 1155, durationMS: 400,
+			displayID: 12, x1: 596, y1: 1196, x2: 596, y2: 1004, durationMS: 400,
 		})
 	})
 
@@ -476,8 +474,8 @@ func TestProposalScrollCoordCompetingContainersDisambiguateAndReject(
 				Direction: protocol.ScrollDirectionDown,
 			})
 		proposalRequireExecuted(testingCase, result)
-		// B is smaller than A and has an uncovered segment below A's bottom.
-		proposalRequireSwipe(testingCase, harnessUnderTest, swipeCall{displayID: 12, x1: 540, y1: 1996, x2: 540, y2: 1804, durationMS: 400})
+		// The start in B is below A. The finger can cross A after DOWN.
+		proposalRequireSwipe(testingCase, harnessUnderTest, swipeCall{displayID: 12, x1: 540, y1: 1788, x2: 540, y2: 1212, durationMS: 400})
 		if len(result.Warnings) != 1 || result.Warnings[0].Code != "ambiguous_point" || len(result.Warnings[0].Refs) != 1 || result.Warnings[0].Refs[0] != containerANode.Ref {
 			testingCase.Fatalf("warning must name only competing A: %+v", result.Warnings)
 		}

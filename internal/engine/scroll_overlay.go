@@ -214,6 +214,13 @@ func scrollOverlayHalfArea(rect device.Rect) int64 {
 // rectUnionArea64 sweeps x while tracking the covered length between adjacent
 // y endpoints. Coverage counts keep overlapping rectangles from double counting.
 func rectUnionArea64(rects []device.Rect) int64 {
+	return scrollUnionArea(rects, nil)
+}
+
+func scrollUnionArea(rects []device.Rect, stopped func() bool) int64 {
+	if len(rects) == 0 {
+		return 0
+	}
 	if len(rects) == 1 {
 		return rectArea64(rects[0])
 	}
@@ -223,7 +230,10 @@ func rectUnionArea64(rects []device.Rect) int64 {
 	}
 	edges := make([]edge, 0, 2*len(rects))
 	ys := make([]int, 0, 2*len(rects))
-	for _, rect := range rects {
+	for i, rect := range rects {
+		if i%64 == 0 && stopped != nil && stopped() {
+			return 0
+		}
 		if !rect.Empty() {
 			edges = append(edges, edge{rect.Left, rect.Top, rect.Bottom, 1},
 				edge{rect.Right, rect.Top, rect.Bottom, -1})
@@ -266,7 +276,10 @@ func rectUnionArea64(rects []device.Rect) int64 {
 	}
 	var area int64
 	previousX := edges[0].x
-	for _, event := range edges {
+	for i, event := range edges {
+		if i%64 == 0 && stopped != nil && stopped() {
+			return 0
+		}
 		area += (int64(event.x) - int64(previousX)) * covered[1].length
 		update(1, 0, len(ys)-1, sort.SearchInts(ys, event.top), sort.SearchInts(ys, event.bottom), event.delta)
 		previousX = event.x
@@ -274,8 +287,15 @@ func rectUnionArea64(rects []device.Rect) int64 {
 	return area
 }
 
-func isScrollCandidateOverlayOccluded(ctx *scrollOverlayContext, want, cand *protocol.Node,
-	direction, amount string) bool {
+func (ctx *scrollOverlayContext) admissionMasks(cand *protocol.Node) []device.Rect {
+	var rects []device.Rect
+	if ctx.collectMasks(nil, cand, &rects, true) {
+		return []device.Rect{ctx.screen}
+	}
+	return rects
+}
+
+func (ctx *scrollOverlayContext) collectMasks(want, cand *protocol.Node, out *[]device.Rect, admissionOnly bool) bool {
 	candInfo, wantInfo := ctx.view.info[cand], ctx.view.info[want]
 	if ctx.view.planningCancelled() {
 		return true
@@ -291,7 +311,6 @@ func isScrollCandidateOverlayOccluded(ctx *scrollOverlayContext, want, cand *pro
 		return false
 	}
 
-	var maskRects []device.Rect
 	wantDepth := ctx.commonAncestorDepth(want, cand)
 	for i, scrim := range ctx.scrims {
 		if i%64 == 0 && ctx.view.planningCancelled() {
@@ -304,7 +323,7 @@ func isScrollCandidateOverlayOccluded(ctx *scrollOverlayContext, want, cand *pro
 			continue
 		}
 		if wantInfo == nil || wantDepth <= ctx.commonAncestorDepth(want, scrim.node) {
-			maskRects = append(maskRects, candidate.rect.Intersect(rect))
+			*out = append(*out, candidate.rect.Intersect(rect))
 		}
 	}
 
@@ -319,17 +338,28 @@ func isScrollCandidateOverlayOccluded(ctx *scrollOverlayContext, want, cand *pro
 			if i == childIndex || i < childIndex && !ctx.behindCandidate(ctx.view.info[sibling], candInfo) {
 				continue
 			}
-			if ctx.collectScrollOverlay(sibling, wantInfo, candInfo, &maskRects) {
+			if ctx.collectScrollOverlay(sibling, wantInfo, candInfo, out, admissionOnly) {
 				return true
 			}
 		}
+	}
+	return false
+}
+
+func isScrollCandidateOverlayOccluded(ctx *scrollOverlayContext, want, cand *protocol.Node, direction, amount string) bool {
+	var maskRects []device.Rect
+	if ctx.collectMasks(want, cand, &maskRects, false) {
+		return true
 	}
 	if len(maskRects) == 0 {
 		return false
 	}
 	if want != nil && isScrollContainer(cand) && directAxis(ctx.view, cand, direction) {
 		if facts := refFacts(ctx.view, cand, true); facts != nil {
-			for _, r := range maskRects {
+			for i, r := range maskRects {
+				if i%64 == 0 && ctx.view.planningCancelled() {
+					return true
+				}
 				facts.mask(r, nil)
 			}
 			if plan, _ := planDirectScroll(ctx.projection, facts, direction, amount); plan != nil {
@@ -337,7 +367,7 @@ func isScrollCandidateOverlayOccluded(ctx *scrollOverlayContext, want, cand *pro
 			}
 		}
 	}
-	return ctx.masksBlockScrollAxes(cand, candidate.rect, maskRects, direction, amount)
+	return ctx.masksBlockScroll(cand, ctx.nodes[ctx.view.info[cand].order].rect, maskRects, direction, amount)
 }
 
 func (ctx *scrollOverlayContext) behindCandidate(cand, other *tapPublicInfo) bool {
@@ -345,7 +375,7 @@ func (ctx *scrollOverlayContext) behindCandidate(cand, other *tapPublicInfo) boo
 }
 
 func (ctx *scrollOverlayContext) collectScrollOverlay(node *protocol.Node, want, cand *tapPublicInfo,
-	maskRects *[]device.Rect) bool {
+	maskRects *[]device.Rect, admissionOnly bool) bool {
 	candidate := &ctx.nodes[cand.order]
 	info := ctx.view.info[node]
 	if info.order%64 == 0 && ctx.view.planningCancelled() {
@@ -366,113 +396,80 @@ func (ctx *scrollOverlayContext) collectScrollOverlay(node *protocol.Node, want,
 		if ctx.contains(info, want) && rectOverlapAtLeast(candidate.rect, entry.rect, scrollOverlayMinPercent) {
 			return true
 		}
+		// Interactive siblings are classified by refFacts. Only a panel
+		// whose descendants establish solidity adds a synthetic hard area.
+		if admissionOnly && (isTouchInteractive(node) || isScrollContainer(node)) {
+			return false
+		}
 		if clipped := entry.rect.Intersect(candidate.rect); !clipped.Empty() {
 			*maskRects = append(*maskRects, clipped)
 		}
 		return false
 	}
 	for _, child := range node.Children {
-		if ctx.collectScrollOverlay(child, want, cand, maskRects) {
+		if ctx.collectScrollOverlay(child, want, cand, maskRects, admissionOnly) {
 			return true
 		}
 	}
 	return false
 }
 
-func (ctx *scrollOverlayContext) masksBlockScrollAxes(cand *protocol.Node, candRect device.Rect,
-	maskRects []device.Rect, direction, amount string) bool {
-	vertical, ok := scrollDirectionVertical(direction)
-	if !ok {
+// The overlay-only threshold is independent of whether this candidate
+// already had a usable plan. The counterfactual probes must share geometry
+// and a sampling budget, with non-scroll controls removed on both sides.
+func (ctx *scrollOverlayContext) masksBlockScroll(cand *protocol.Node, r device.Rect, masks []device.Rect, dir, amount string) bool {
+	v := ctx.view
+	f := refFacts(v, cand, true)
+	if f != nil {
+		r = r.Intersect(f.base)
+	}
+	geom, ok := newScrollGeometry(r, ctx.screen, v.capture.Display.Density, dir, amount)
+	if !ok || geom.starts.Empty() {
 		return false
 	}
-	clipped, shared := candRect, candRect
-	index, mapped := ctx.projection.Source[cand.Ref]
-	if mapped && index >= 0 && index < len(ctx.projection.Capture.Nodes) {
-		clipped = ctx.projection.Capture.Nodes[index].Bounds.Intersect(ctx.screen)
-		shared = clipped.Intersect(candRect)
-	} else {
-		index = -1
-	}
-	coords := scrollOrthogonalCoords(clipped, shared, vertical)
-	if len(coords) == 0 {
-		return false
-	}
-	base := axisSpan(shared, vertical)
-	var blocked []scrollSpan
-	var open [3][]scrollSpan
-	baseAllows := false
-	for axis, coord := range coords {
-		blocked = blocked[:0]
-		for _, rect := range maskRects {
-			if orthogonalContains(rect, coord, vertical) {
-				blocked = append(blocked, axisSpan(rect, vertical))
-			}
+	clips := make([]device.Rect, 0, len(masks))
+	for i, m := range masks {
+		if i%64 == 0 && v.planningCancelled() {
+			return true
 		}
-		open[axis] = subtractScrollSpans(base, blocked)
-		baseAllows = baseAllows || scrollOverlaySpansAllowTravel(open[axis], amount)
+		clips = append(clips, m.Intersect(geom.starts))
 	}
-	// Entire-axis coverage can exclude a candidate that already had no proof.
-	if !baseAllows && rectUnionArea64(maskRects) >= scrollOverlayHalfArea(candRect) {
+	if scrollUnionArea(clips, v.planningCancelled) >= rectArea64(geom.starts) && scrollUnionArea(masks, v.planningCancelled) >= scrollOverlayHalfArea(r) {
 		return true
 	}
-
-	proofAllowed := false
-	facts := scrollRouteFacts(ctx.view, cand, false, false)
-	// Compare the scroll-container proof before and after the separately
-	// collected overlay masks. Counting those controls twice would turn an
-	// overlay-caused failure into an already-unprovable candidate and retain it.
-	if facts != nil {
-		masks := make([]tapBlockedRect, 0, len(facts.masks))
-		for i, m := range facts.masks {
-			if i%64 == 0 && ctx.view.planningCancelled() {
-				return true
-			}
-			if m.owner == nil || isScrollContainer(m.owner) {
-				masks = append(masks, m)
-			}
-		}
-		facts.masks = masks
-		facts.denied = facts.base.Empty()
-		facts.checkCoverage()
+	if f == nil {
+		return false
 	}
-
-	for axis, coord := range coords {
-		space, valid := scrollSpansWithFacts(ctx.projection, index, clipped, direction, coord, facts)
-		if !valid || !scrollOverlaySpansAllowTravel(space.spans, amount) {
-			continue
-		}
-		proofAllowed = true
-		if scrollOverlayIntersectedTravel(space.spans, open[axis], amount) {
-			return false
-		}
-	}
-	return proofAllowed
-}
-
-func scrollOverlaySpansAllowTravel(spans []scrollSpan, amount string) bool {
-	for _, span := range spans {
-		if _, ok := scrollTravelForExtent(span.length(), amount); ok {
+	kept := make([]tapBlockedRect, 0, len(f.masks))
+	for i, m := range f.masks {
+		if i%64 == 0 && v.planningCancelled() {
 			return true
 		}
+		if m.owner == nil || isScrollContainer(m.owner) {
+			kept = append(kept, m)
+		}
 	}
-	return false
-}
-
-// Both inputs are sorted disjoint intervals over the same candidate axis.
-func scrollOverlayIntersectedTravel(proven, open []scrollSpan, amount string) bool {
-	for len(proven) != 0 && len(open) != 0 {
-		start := max(proven[0].start, open[0].start)
-		end := min(proven[0].end, open[0].end)
-		if _, ok := scrollTravelForExtent(end-start, amount); ok {
+	f.masks = kept
+	f.classify()
+	before := prepareScrollScope(ctx.projection, f, dir, amount, false)
+	if before == nil {
+		return false
+	}
+	afterFacts := *f
+	afterFacts.hard = slices.Clone(f.hard)
+	for i, m := range masks {
+		if i%64 == 0 && v.planningCancelled() {
 			return true
 		}
-		if proven[0].end < open[0].end {
-			proven = proven[1:]
-		} else {
-			open = open[1:]
-		}
+		afterFacts.mask(m, nil)
 	}
-	return false
+	after := prepareScrollScope(ctx.projection, &afterFacts, dir, amount, false)
+	if after == nil {
+		return false
+	}
+	// All before edges are a subset of the after edges.
+	sample := after.gridEdges() == nil
+	return before.search(relaxLevelL3, nil, sample).travel > 0 && after.search(relaxLevelL3, nil, sample).travel == 0
 }
 
 func buildFilteredScrollCandidates(obs *observationState, view *tapPublicView,

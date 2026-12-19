@@ -242,6 +242,7 @@ func scrollAxisCompatiblePublic(node *protocol.Node, vertical bool) bool {
 // gestureFrameView is one settle frame plus the uniquely located viewport.
 type gestureFrameView struct {
 	frame        *sampleFrame
+	scope        *scrollScope
 	viewport     int
 	viewportRect device.Rect // display-clipped published viewport
 	viewportRaw  device.Rect // source rectangle
@@ -394,8 +395,24 @@ func (e *Engine) gestureSettleProves(clue *gestureSettleClue, window []*sampleFr
 	}
 	drift := highSpeedBC*gesturePredictionHorizon.Seconds() + float64(gestureGeometryErrorPx)
 	if clue.kind == "scroll" {
-		for index := 0; index < 2; index++ {
-			if !gestureScrollAxisUsable(clue, views[index]) {
+		deadline := time.Now().Add(gestureProofBudget)
+		stopped := func() bool { return clue.scroll.stopped != nil && clue.scroll.stopped() || time.Now().After(deadline) }
+		for i := range views {
+			v := &views[i]
+			p := v.frame.projection
+			if stopped() || clue.scroll.capture.WindowListKnown && !p.Capture.WindowListKnown {
+				return false
+			}
+			pub, err := buildTapPublicView(p.Tree, p.Capture, p.Source)
+			if err != nil {
+				return false
+			}
+			pub.stopped = stopped
+			if _, ok := ensureTapViewTopology(nil, pub); !ok {
+				return false
+			}
+			v.scope = prepareScrollScope(p, refFacts(pub, pub.byRaw[v.viewport], true), clue.scroll.direction, clue.scroll.amount, clue.scroll.mode == scrollModeInnerFallback)
+			if v.scope == nil || v.scope.base.Empty() || i < 2 && !gestureScrollAxisUsable(clue, *v) {
 				return false
 			}
 		}
@@ -404,7 +421,7 @@ func (e *Engine) gestureSettleProves(clue *gestureSettleClue, window []*sampleFr
 	if !ok {
 		return false
 	}
-	return drift < float64(margin)
+	return drift < float64(margin) && (clue.kind != "scroll" || !views[2].scope.stopped())
 }
 
 // gestureViewportAt locates the one viewport every frame must agree on.
@@ -820,30 +837,10 @@ func alignGestureTreesUnder(a, b, c *gestureTree, vertical bool, sign int,
 	return true
 }
 
-// gestureScrollAxisUsable proves that the same scope still offers a non-empty
-// safe interval for the requested axis. The exact dispatched path may be
-// replanned at C, but every frame must keep the same scroll scope usable.
-func gestureScrollAxisUsable(clue *gestureSettleClue,
-	view gestureFrameView) bool {
-	if clue == nil || clue.scroll == nil || view.frame == nil {
-		return false
-	}
-	screen := view.frame.capture.Display.Bounds()
-	clipped := view.viewportRect.Intersect(screen)
-	if clipped.Empty() {
-		return false
-	}
-	coord := clue.scroll.orthogonalCoord
-	if coord == 0 {
-		coord = orthogonalCenter(clipped, clue.vertical)
-	}
-	space, ok := scrollSafeSpansAt(view.frame.projection, view.viewport, clipped,
-		clue.scroll.direction, coord)
-	if !ok {
-		return false
-	}
-	span, ok := space.longestSpan(clue.scroll.direction)
-	return ok && span.length() > 0
+// A and B require an available start at or below the static tier. This
+// observation-only proof does not grant another dispatch or use old risk IDs.
+func gestureScrollAxisUsable(clue *gestureSettleClue, view gestureFrameView) bool {
+	return view.scope != nil && view.scope.search(clue.scroll.relaxLevel, nil, false).travel > 0
 }
 
 // gestureMarginAtC computes the conservative safety margin M at C. Every
@@ -861,19 +858,41 @@ func gestureMarginAtC(clue *gestureSettleClue, view *gestureFrameView,
 		if !ok {
 			return 0, false
 		}
-		for _, sample := range samples {
-			if !sample.rawValid || !sample.c.key.Scrollable ||
-				sample.c.index == view.viewport {
+		s := view.scope
+		for i, sample := range samples {
+			if i%64 == 0 && s.stopped() {
+				return 0, false
+			}
+			if !sample.c.key.Scrollable || sample.c.index == view.viewport {
 				continue
 			}
-			blocked, first, ok := gesturePathBlockMargin(sample.c.raw,
-				clue.vertical, gestureNodeSign(sample, clue.contentSign),
-				path.start, path.end)
+			v := s.facts.view
+			n := v.byRaw[sample.c.index]
+			if !sample.rawValid || n == nil {
+				return 0, false
+			}
+			if !isScrollContainer(n) {
+				continue
+			}
+			r, ok := publicNodeClippedRect(n, s.screen)
+			if !ok {
+				return 0, false
+			}
+			target, _ := publicNodeClippedRect(v.byRaw[view.viewport], s.screen)
+			if isCoextensiveRect(r, target) {
+				continue
+			}
+			class := classifyScrollChild(v, n, s.dir)
+			if class == scrollChildOrtho && clue.scroll.relaxLevel >= relaxLevelL2 || class == scrollChildUnknown && clue.scroll.relaxLevel >= relaxLevelL3 {
+				continue
+			}
+			blocked, first, ok := gesturePathBlockMargin(sample.c.raw, clue.vertical, gestureNodeSign(sample, clue.contentSign), path.start, path.start)
 			if !ok || blocked {
 				return 0, false
 			}
-			if first < margin {
-				margin = first
+			// Zero with blocked=false means no future intersection.
+			if first > 0 {
+				margin = min(margin, first)
 			}
 		}
 	}
@@ -909,31 +928,15 @@ func gestureMarginAtC(clue *gestureSettleClue, view *gestureFrameView,
 // replanned with the existing pure planner.
 func gesturePathAtC(clue *gestureSettleClue,
 	view *gestureFrameView) (scrollPlan, bool) {
-	if clue == nil || clue.scroll == nil || view == nil || view.frame == nil {
+	if view == nil || view.scope == nil {
 		return scrollPlan{}, false
 	}
-	frame := view.frame
-	screen := frame.capture.Display.Bounds()
-	clipped := view.viewportRect.Intersect(screen)
-	if clipped.Empty() {
-		return scrollPlan{}, false
+	s, frame := view.scope, clue.scroll
+	if s.validPrior(frame.start, frame.end) {
+		return scrollPlan{start: frame.start, end: frame.end}, true
 	}
-	coord := clue.scroll.orthogonalCoord
-	if coord == 0 {
-		coord = orthogonalCenter(clipped, clue.vertical)
-	}
-	space, ok := scrollSafeSpansAt(frame.projection, view.viewport, clipped,
-		clue.scroll.direction, coord)
-	if ok && space.provesSegment(clue.scroll.start, clue.scroll.end, clipped, screen) {
-		return scrollPlan{start: clue.scroll.start, end: clue.scroll.end}, true
-	}
-	replanned, _ := planScrollOnAxes(frame.projection, view.viewport, clipped,
-		clue.scroll.direction, clue.scroll.amount, clue.scroll.selector,
-		clue.scroll.mode)
-	if replanned == nil {
-		return scrollPlan{}, false
-	}
-	return *replanned, true
+	p := s.search(frame.relaxLevel, nil, false)
+	return scrollPlan{start: p.start, end: p.end}, p.travel > 0
 }
 
 // gesturePathBlockMargin checks one moving nested scroll scope against the

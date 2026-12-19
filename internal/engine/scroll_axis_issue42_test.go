@@ -311,19 +311,17 @@ func TestIssue42TabStripDownFallsBackToOuterList(t *testing.T) {
 	})
 	issue42RequireExecutedScroll(t, result)
 
-	// Outer list, center line x=540: the strip blocks [160,300), so the longest
-	// provable interval is [300,2400) -> extent 2100, margin 210, usable 1680,
-	// page travel 1008 around mid 1350.
-	proposalRequireSwipe(t, h, swipeCall{displayID: 12, x1: 540, y1: 1854,
-		x2: 540, y2: 846, durationMS: 400})
+	// The outer list keeps its full 2400px viewport for all four tiers.
+	proposalRequireSwipe(t, h, swipeCall{displayID: 12, x1: 540, y1: 1776,
+		x2: 540, y2: 624, durationMS: 400})
 
 	call := swipeCalls(h)[0]
 	if call.x1 != call.x2 {
 		t.Fatalf("swipe is not vertical: %+v", call)
 	}
 	travel := call.y1 - call.y2
-	if travel != 1008 {
-		t.Fatalf("vertical travel = %d, want the outer-list page travel 1008", travel)
+	if travel != 1152 {
+		t.Fatalf("vertical travel = %d, want the outer-list page travel 1152", travel)
 	}
 	// Reverse control for the axis gate: without it the strip itself plans a
 	// short vertical slide, because a 140px extent still proves more than the
@@ -465,9 +463,9 @@ func TestIssue42TabTitleTextDownLiftsToOuterList(t *testing.T) {
 	issue42RequireExecutedScroll(t, result)
 
 	// Identical to the outer-list plan of scenario 1; the strip can only produce
-	// a 55px vertical slide, so these coordinates pin the lift.
-	proposalRequireSwipe(t, h, swipeCall{displayID: 12, x1: 540, y1: 1854,
-		x2: 540, y2: 846, durationMS: 400})
+	// a 67px vertical slide, so these coordinates pin the lift.
+	proposalRequireSwipe(t, h, swipeCall{displayID: 12, x1: 540, y1: 1776,
+		x2: 540, y2: 624, durationMS: 400})
 	issue42RequirePlan(t, issue42PlanFields(t, buffer, logger),
 		scrollModeAxisFallback, protocol.ScrollDirectionDown, protocol.ScrollAmountPage)
 }
@@ -543,9 +541,9 @@ func TestIssue42PointOnTabStripDownFallsBackToOuterList(t *testing.T) {
 	issue42RequireExecutedScroll(t, result)
 
 	// The point (540,230) is inside the strip [160,300); the executed plan is the
-	// outer list interval [300,2400) computed in scenario 1.
-	proposalRequireSwipe(t, h, swipeCall{displayID: 12, x1: 540, y1: 1854,
-		x2: 540, y2: 846, durationMS: 400})
+	// complete outer-list page computed in scenario 1.
+	proposalRequireSwipe(t, h, swipeCall{displayID: 12, x1: 540, y1: 1776,
+		x2: 540, y2: 624, durationMS: 400})
 	call := swipeCalls(h)[0]
 	if call.x1 != call.x2 {
 		t.Fatalf("point plan is not vertical: %+v", call)
@@ -593,18 +591,16 @@ func TestScrollAxisIssue42UnknownAxisFlatStripDownFallsBack(t *testing.T) {
 	})
 	issue42RequireExecutedScroll(t, result)
 
-	// Outer list [0,2200): the strip blocks [500,650), longest interval
-	// [650,2200) -> extent 1550, margin 155, usable 1240, page travel 744 around
-	// mid 1425.
-	proposalRequireSwipe(t, h, swipeCall{displayID: 12, x1: 540, y1: 1797,
-		x2: 540, y2: 1053, durationMS: 400})
+	// The strip clears the ideal start on the 2200px outer list.
+	proposalRequireSwipe(t, h, swipeCall{displayID: 12, x1: 540, y1: 1628,
+		x2: 540, y2: 572, durationMS: 400})
 	call := swipeCalls(h)[0]
 	if travel := call.y1 - call.y2; travel <= issue42UnknownStripRect.Height() {
 		t.Fatalf("flat-strip request travel %d fits inside the strip height %d",
 			travel, issue42UnknownStripRect.Height())
 	}
 	// Reverse control for the C guard: the strip is still self-plannable
-	// (150px extent proves 61px of page travel), so only the nested flat-strip
+	// (150px extent proves 72px of page travel), so only the nested flat-strip
 	// geometry kept the request off it.
 	stripTravel, stripPlannable := scrollTravelForExtent(
 		issue42UnknownStripRect.Height(), protocol.ScrollAmountPage)
@@ -677,10 +673,9 @@ func TestScrollAxisIssue42NoMisFallbackForVerticalTargets(t *testing.T) {
 		issue42RequireExecutedScroll(t, result)
 
 		// Explicit vertical axis exempts the geometry guard: the wheel [160,360)
-		// plans itself -> extent 200, margin 24, usable 152, page travel 91 around
-		// mid 260. A fallback would produce (540,1869)->(540,890).
-		proposalRequireSwipe(t, h, swipeCall{displayID: 12, x1: 540, y1: 306,
-			x2: 540, y2: 215, durationMS: 400})
+		// plans itself with a 96px page. The parent would travel 1152px.
+		proposalRequireSwipe(t, h, swipeCall{displayID: 12, x1: 540, y1: 308,
+			x2: 540, y2: 212, durationMS: 400})
 		issue42RequirePlan(t, issue42PlanFields(t, buffer, logger),
 			scrollModeDirect, protocol.ScrollDirectionDown, protocol.ScrollAmountPage)
 	})

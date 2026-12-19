@@ -239,7 +239,7 @@ func TestStaticScrollWrapperFallback(t *testing.T) {
 		{name: "masked", inner: half, scrim: true, reason: staticReasonNotScrollable},
 		{name: "disabled_ancestor", inner: half, ancestor: "android.widget.ScrollView", reason: tapStaticReasonAncestorInvalid},
 		{name: "geometryless_ancestor", inner: half, ancestor: "android.widget.ScrollView", reason: tapStaticReasonAncestorInvalid},
-		{name: "compatible_ancestor_plan_fails", inner: wrapperRect, ancestor: "android.widget.ScrollView", blocked: true, reason: staticReasonTrajectoryBlocked},
+		{name: "compatible_ancestor_plan_fails", inner: half, ancestor: "android.widget.ScrollView", blocked: true, reason: staticReasonTrajectoryBlocked},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			specs := []rawNodeSpec{{Parent: -1, Bounds: screenRect(), Class: "android.widget.FrameLayout"}}
@@ -256,10 +256,9 @@ func TestStaticScrollWrapperFallback(t *testing.T) {
 			specs = append(specs, rawNodeSpec{Parent: parent, Bounds: wrapperRect, Class: "android.view.ViewGroup", Text: "page shell"},
 				scrollOverlayTestList(wrapperIndex, tc.inner))
 			if tc.blocked {
-				for _, x := range []int{270, 540, 810} {
-					specs = append(specs, rawNodeSpec{Parent: parent, Bounds: scrollOverlayTestRect(x-3, 200, x+3, 2200),
-						Class: "android.widget.HorizontalScrollView", Scrollable: true})
-				}
+				// Two additional vertical lists close both remaining regions without
+				// obstructing the inner list. The ancestor must not be bypassed.
+				specs = append(specs, scrollOverlayTestList(parent, scrollOverlayTestRect(0, 200, 50, 1200)), scrollOverlayTestList(parent, scrollOverlayTestRect(0, 1200, 1080, 2200)))
 			}
 			h := newHarness(t)
 			page := scrollPageStep(specs)

@@ -11,6 +11,14 @@ import (
 )
 
 // ---------------------------------------------------------------- geometry
+func simpleScrollGeometry(r, screen device.Rect, dir, amount string) (scrollPoint, scrollPoint, bool) {
+	g, ok := newScrollGeometry(r, screen, 0, dir, amount)
+	if !ok || g.starts.Empty() {
+		return scrollPoint{}, scrollPoint{}, false
+	}
+	a, b, _ := g.representative(g.starts)
+	return a, b, true
+}
 
 func TestScrollGeometryTable(t *testing.T) {
 	full := screenRect()
@@ -48,21 +56,12 @@ func TestScrollGeometryTable(t *testing.T) {
 		// An empty amount defaults to page, exactly like the decoder.
 		{"empty_amount_is_page", full, full, protocol.ScrollDirectionDown, "",
 			scrollPoint{540, 1776}, scrollPoint{540, 624}, true},
-		// Too small: extent 100, margin 24, usable 52, page travel 31 < 48.
-		{"too_small_page", device.Rect{Left: 0, Top: 0, Right: 1080, Bottom: 100}, full,
-			protocol.ScrollDirectionDown, protocol.ScrollAmountPage,
-			scrollPoint{}, scrollPoint{}, false},
-		{"too_small_half", device.Rect{Left: 0, Top: 0, Right: 1080, Bottom: 100}, full,
-			protocol.ScrollDirectionDown, protocol.ScrollAmountHalf,
-			scrollPoint{}, scrollPoint{}, false},
-		// Half-open screen containment: a start exactly on the screen bottom
-		// edge is outside, one pixel more is inside. No clamping.
-		{"screen_half_open_excluded", full, device.Rect{Left: 0, Top: 0, Right: 1080, Bottom: 1776},
-			protocol.ScrollDirectionDown, protocol.ScrollAmountPage,
-			scrollPoint{}, scrollPoint{}, false},
-		{"screen_half_open_included", full, device.Rect{Left: 0, Top: 0, Right: 1080, Bottom: 1777},
-			protocol.ScrollDirectionDown, protocol.ScrollAmountPage,
-			scrollPoint{540, 1776}, scrollPoint{540, 624}, true},
+		{"minimum_page", device.Rect{Right: 1080, Bottom: 100}, full, "down", "page", scrollPoint{540, 74}, scrollPoint{540, 26}, true},
+		{"minimum_half", device.Rect{Right: 1080, Bottom: 100}, full, "down", "half", scrollPoint{540, 74}, scrollPoint{540, 26}, true},
+		{"short_wheel", device.Rect{Right: 1080, Top: 100, Bottom: 120}, full, "down", "page", scrollPoint{540, 114}, scrollPoint{540, 66}, true},
+		{"screen_half_open_excluded", full, device.Rect{Right: 1080, Bottom: 48}, "down", "page", scrollPoint{}, scrollPoint{}, false},
+		{"screen_half_open_included", full, device.Rect{Right: 1080, Bottom: 49}, "down", "page", scrollPoint{540, 48}, scrollPoint{540, 0}, true},
+		{"clip_before_travel", full, device.Rect{Right: 1080, Bottom: 1776}, "down", "page", scrollPoint{540, 1315}, scrollPoint{540, 462}, true},
 		{"empty_rect", device.Rect{Left: 0, Top: 0, Right: 0, Bottom: 0}, full,
 			protocol.ScrollDirectionDown, protocol.ScrollAmountPage,
 			scrollPoint{}, scrollPoint{}, false},
@@ -73,7 +72,7 @@ func TestScrollGeometryTable(t *testing.T) {
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
-			start, end, ok := scrollGeometry(testCase.rect, testCase.screen,
+			start, end, ok := simpleScrollGeometry(testCase.rect, testCase.screen,
 				testCase.direction, testCase.amount)
 			if ok != testCase.ok {
 				t.Fatalf("ok = %v, want %v (start=%+v end=%+v)", ok, testCase.ok, start, end)
@@ -85,8 +84,8 @@ func TestScrollGeometryTable(t *testing.T) {
 				t.Fatalf("trajectory = %+v..%+v, want %+v..%+v",
 					start, end, testCase.start, testCase.end)
 			}
-			if !insideScrollRect(start, testCase.rect) || !insideScrollRect(end, testCase.rect) {
-				t.Fatalf("trajectory escapes the container: %+v..%+v", start, end)
+			if !testCase.rect.Contains(start.X, start.Y) || !testCase.screen.Contains(end.X, end.Y) {
+				t.Fatalf("invalid start or end: %+v..%+v", start, end)
 			}
 		})
 	}
@@ -97,10 +96,10 @@ func TestScrollGeometryTable(t *testing.T) {
 // sign. Reversing any mapping in scrollGeometry makes this fail.
 func TestScrollGeometryDirectionMappingsAreStrict(t *testing.T) {
 	full := screenRect()
-	downStart, downEnd, downOK := scrollGeometry(full, full, protocol.ScrollDirectionDown, protocol.ScrollAmountPage)
-	upStart, upEnd, upOK := scrollGeometry(full, full, protocol.ScrollDirectionUp, protocol.ScrollAmountPage)
-	rightStart, rightEnd, rightOK := scrollGeometry(full, full, protocol.ScrollDirectionRight, protocol.ScrollAmountPage)
-	leftStart, leftEnd, leftOK := scrollGeometry(full, full, protocol.ScrollDirectionLeft, protocol.ScrollAmountPage)
+	downStart, downEnd, downOK := simpleScrollGeometry(full, full, protocol.ScrollDirectionDown, protocol.ScrollAmountPage)
+	upStart, upEnd, upOK := simpleScrollGeometry(full, full, protocol.ScrollDirectionUp, protocol.ScrollAmountPage)
+	rightStart, rightEnd, rightOK := simpleScrollGeometry(full, full, protocol.ScrollDirectionRight, protocol.ScrollAmountPage)
+	leftStart, leftEnd, leftOK := simpleScrollGeometry(full, full, protocol.ScrollDirectionLeft, protocol.ScrollAmountPage)
 	if !downOK || !upOK || !rightOK || !leftOK {
 		t.Fatal("full-screen container must be executable in every direction")
 	}

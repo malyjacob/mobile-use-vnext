@@ -131,7 +131,7 @@ func TestRefIntentWindowAndOrder(t *testing.T) {
 			}
 			if tc.drawer && tc.ok && tc.name != "reversed" {
 				bg := scrollAxisTestNode(t, v, r)
-				if !refFacts(v, bg, true).denied {
+				if !prepareScrollScope(obs.Projection, refFacts(v, bg, true), "down", "half", false).covered {
 					t.Fatal("background must not close drawer")
 				}
 			}
@@ -139,22 +139,18 @@ func TestRefIntentWindowAndOrder(t *testing.T) {
 	}
 }
 func TestRefIntentTravel(t *testing.T) {
-	for _, a := range []string{"step", "half", "page", "full"} {
-		d := 48
-		if a == "step" {
-			d = 32
-		}
-		for _, extent := range []int{79, 80, 95, 96, 104, 105, 127, 128, 200, 207, 208, 265, 266} {
-			for _, direction := range []string{"up", "down", "left", "right"} {
-				r := scrollOverlayTestRect(0, 0, extent, extent)
-				start, end, ok := scrollGeometryTravel(r, screenRect(), direction, a, extent/2, true)
-				vertical, _ := scrollDirectionVertical(direction)
-				delta := axisCoordinate(start, vertical) - axisCoordinate(end, vertical)
-				if direction == "up" || direction == "left" {
-					delta = -delta
+	for _, dir := range []string{"up", "down", "left", "right"} {
+		for _, amount := range []string{"step", "half", "page", "full"} {
+			for _, extent := range []int{20, 79, 80, 95, 96, 104, 105, 127, 128, 200, 207, 208, 239, 240, 265, 266} {
+				r := scrollOverlayTestRect(400, 400, 400+extent, 400+extent)
+				g, ok := newScrollGeometry(r, screenRect(), 420, dir, amount)
+				if !ok {
+					t.Fatal("no geometry")
 				}
-				if ok != (extent >= 48+d) || ok && delta != d {
-					t.Fatalf("%s/%d/%s: %v %d", a, extent, direction, ok, delta)
+				a, b, travel := g.representative(g.starts)
+				expected, _ := scrollTravelForExtent(extent, amount)
+				if travel != expected || !g.validPrior(a, b) || !r.Contains(a.X, a.Y) || extent == 20 && r.Contains(b.X, b.Y) {
+					t.Fatalf("%s/%d/%s %v->%v travel=%d want=%d", amount, extent, dir, a, b, travel, expected)
 				}
 			}
 		}
@@ -185,27 +181,26 @@ func TestRefIntentBandBudget(t *testing.T) {
 	target := scrollAxisTestNode(t, v, screenRect())
 	f := refFacts(v, target, true)
 	f.mask(scrollOverlayTestRect(16, 0, 1065, 2400), nil)
-	if a := f.extraAxes(true, []int{540, 270, 810}); len(a) != 1 || a[0] != 8 {
-		t.Fatalf("16px accepted, 15px excluded: %v", a)
+	scope := prepareScrollScope(obs.Projection, f, "down", "step", false)
+	if p := scope.search(relaxLevelL3, nil, false); p.start.X >= 16 || p.travel != 288 {
+		t.Fatalf("16px preferred over 15px: %+v", p)
 	}
-	f.masks = nil
-	for i := 0; i < 10; i++ {
-		f.mask(scrollOverlayTestRect(i*100+16, 0, i*100+85, 2400), nil)
+	f = refFacts(v, target, true)
+	for i := 0; i < 63; i++ {
+		f.mask(scrollOverlayTestRect(i*4+1, 100, i*4+2, 200), nil)
 	}
-	axes := f.extraAxes(true, nil)
-	if len(axes) != 8 {
-		t.Fatalf("supplemental budget: %v", axes)
+	scope = prepareScrollScope(obs.Projection, f, "down", "step", false)
+	if g := scope.gridEdges(); g == nil || len(g.xs) != 128 {
+		t.Fatal("exact grid must accept 128 edges")
 	}
-	for _, x := range axes {
-		if x%100 != 50 && x != 8 && x < 985 {
-			t.Fatalf("unexpected band midpoint: %d", x)
-		}
+	f.mask(scrollOverlayTestRect(0, 100, 301, 200), nil)
+	scope = prepareScrollScope(obs.Projection, f, "down", "step", false)
+	if scope.gridEdges() != nil {
+		t.Fatal("129 edges must switch to sampling")
 	}
-	for i := 0; i < 64; i++ {
-		f.mask(scrollOverlayTestRect(i*2, 0, i*2+1, 200), nil)
-	}
-	if len(f.extraAxes(true, nil)) != 0 {
-		t.Fatal("edge cap ignored")
+	a, b := scope.search(relaxLevelL3, nil, false), scope.search(relaxLevelL3, nil, false)
+	if a.travel != 288 || a != b {
+		t.Fatal("deterministic overflow planning failed")
 	}
 	v.stopped = func() bool { return true }
 	if p, _ := planDirectScroll(obs.Projection, f, "down", "step"); p != nil {

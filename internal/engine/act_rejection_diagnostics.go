@@ -160,29 +160,15 @@ func rejectedScrollBlockingRefs(obs *observationState, view *tapPublicView, targ
 	if info == nil || !info.hasSource || info.rawIndex < 0 || info.rawIndex >= len(view.capture.Nodes) {
 		return nil
 	}
-	facts := scrollRouteFacts(view, target, plan.directRef, plan.guardRef)
-	if facts == nil {
+	scope := prepareScrollScope(obs.Projection, refFacts(view, target, true), plan.direction, plan.amount, plan.mode == scrollModeInnerFallback)
+	if scope == nil || scope.base.Empty() {
 		return nil
 	}
-	// Diagnostics explain the refused original level, not a new static plan
-	// that may silently upgrade and hide the published blockers.
-	fixed := plan.revalidateScrollRelaxation(facts)
-	failure := scrollMaskFailure(facts.atLevel(plan.relaxLevel))
-	if fixed != nil {
-		_, failure = planScrollRoute(obs.Projection, fixed, plan.direction, plan.amount,
-			plan.selector, plan.mode, plan.directRef, plan.guardRef)
-	} else {
-		for _, mask := range facts.enclosing {
-			if mask.owner != nil {
-				failure.blockingRefs = append(failure.blockingRefs, mask.owner.Ref)
-			}
-		}
+	failure := scope.failure(plan)
+	if scope.stopped() {
+		return nil
 	}
-	refs := failure.blockingRefs
-	for _, node := range failure.blockingScrollNodes {
-		refs = append(refs, node.Ref)
-	}
-	return refs
+	return failure.refs()
 }
 
 func (e *Engine) changedPointBlockingRefs(ctx context.Context, original, published *observationState,

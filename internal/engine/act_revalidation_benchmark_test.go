@@ -343,7 +343,6 @@ func BenchmarkActRevalidationB05(b *testing.B) {
 	})
 
 	b.Run("scroll_replan_large_tree", func(b *testing.B) {
-		screen := device.Rect{Left: 0, Top: 0, Right: 1080, Bottom: 2400}
 		containerRect := device.Rect{Left: 0, Top: 200, Right: 1080, Bottom: 2200}
 		children := make([]int, 0, b05NodeCount+1)
 		nodes := make([]device.RawNode, 0, b05NodeCount+2)
@@ -380,37 +379,21 @@ func BenchmarkActRevalidationB05(b *testing.B) {
 		projection := &Projection{
 			Tree: snapshot.Tree, Capture: snapshot.Capture, Source: snapshot.Source,
 		}
-		clipped := containerRect.Intersect(screen)
-		var spanCount int
-		var startY, endY int
-		var proven bool
+		n := publicNodeByRawIndex(projection, 1)
+		var plan *scrollPlan
 		b.ReportAllocs()
 		b.ResetTimer()
 		for iteration := 0; iteration < b.N; iteration++ {
-			space, ok := scrollSafeSpans(
-				projection, 1, clipped, protocol.ScrollDirectionDown)
-			if !ok {
-				b.StopTimer()
-				b.Fatal("scroll safe-span reduction failed")
+			v, err := buildTapPublicView(projection.Tree, projection.Capture, projection.Source)
+			if err != nil {
+				b.Fatal(err)
 			}
-			spanCount = len(space.spans)
-			span, hasSpan := space.longestSpan(protocol.ScrollDirectionDown)
-			if !hasSpan {
-				b.StopTimer()
-				b.Fatal("scroll replan found no safe span")
-			}
-			start, end, geometryOK := scrollGeometry(
-				space.safeRect(clipped, span), screen,
-				protocol.ScrollDirectionDown, protocol.ScrollAmountPage)
-			startY, endY = start.Y, end.Y
-			proven = geometryOK &&
-				space.provesSegment(start, end, clipped, screen)
+			plan, _ = planDirectScroll(projection, refFacts(v, n, true), protocol.ScrollDirectionDown, protocol.ScrollAmountPage)
 		}
 		b.StopTimer()
-		if !proven || startY <= endY || startY >= 1200 {
-			b.Fatalf("scroll replan = %d->%d proven=%v", startY, endY, proven)
+		if plan == nil || plan.start.Y-plan.end.Y != 960 || plan.start.Y >= 1200 {
+			b.Fatalf("scroll replan = %+v", plan)
 		}
-		b.ReportMetric(float64(spanCount), "safe_spans/op")
 	})
 
 	b.Run("text_focus_binding", func(b *testing.B) {

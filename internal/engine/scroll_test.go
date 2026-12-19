@@ -345,7 +345,7 @@ func TestScrollPointTwoScrollScopesAmbiguous(t *testing.T) {
 		Direction: protocol.ScrollDirectionDown,
 	})
 	proposalRequireExecuted(t, result)
-	proposalRequireSwipe(t, h, swipeCall{displayID: 12, x1: 540, y1: 592, x2: 540, y2: 208, durationMS: 400})
+	proposalRequireSwipe(t, h, swipeCall{displayID: 12, x1: 540, y1: 783, x2: 540, y2: 15, durationMS: 400})
 	if len(result.Warnings) != 1 || result.Warnings[0].Code != "ambiguous_point" || len(result.Warnings[0].Refs) != 1 || result.Warnings[0].Refs[0] != competing {
 		t.Fatalf("competition warning: %+v", result.Warnings)
 	}
@@ -376,9 +376,9 @@ func TestScrollTooSmallContainerRejectedBeforeClaim(t *testing.T) {
 	h := newHarness(t)
 	specs := []rawNodeSpec{
 		{Parent: -1, Bounds: screenRect(), Class: "android.widget.FrameLayout"},
-		{Parent: 0, Bounds: device.Rect{Left: 0, Top: 100, Right: 1080, Bottom: 195},
+		{Parent: 0, Bounds: device.Rect{Left: 0, Top: 0, Right: 1080, Bottom: 48},
 			Class: "android.widget.ScrollView", Scrollable: true},
-		{Parent: 1, Bounds: device.Rect{Left: 0, Top: 110, Right: 1080, Bottom: 190},
+		{Parent: 1, Bounds: device.Rect{Left: 0, Top: 5, Right: 1080, Bottom: 42},
 			Class: "android.widget.TextView", Text: "alpha"},
 		{Parent: 0, Bounds: device.Rect{Left: 0, Top: 2200, Right: 1080, Bottom: 2300},
 			Class: "android.widget.Button", Text: "retry", Clickable: true},
@@ -590,15 +590,15 @@ func TestScrollSafeSpanAvoidsTabBar(t *testing.T) {
 		amount    string
 		want      swipeCall
 	}{
-		// Axis extent 1938: margin 193, usable 1552, page 931, half 465.
+		// Viewport extent 2242: usable 1794, page 1076, half 538.
 		{"down_page", protocol.ScrollDirectionDown, protocol.ScrollAmountPage,
-			swipeCall{displayID: 12, x1: 540, y1: 1739, x2: 540, y2: 808, durationMS: 400}},
+			swipeCall{displayID: 12, x1: 540, y1: 1659, x2: 540, y2: 583, durationMS: 400}},
 		{"up_page", protocol.ScrollDirectionUp, protocol.ScrollAmountPage,
-			swipeCall{displayID: 12, x1: 540, y1: 808, x2: 540, y2: 1739, durationMS: 400}},
+			swipeCall{displayID: 12, x1: 540, y1: 583, x2: 540, y2: 1659, durationMS: 400}},
 		{"down_half", protocol.ScrollDirectionDown, protocol.ScrollAmountHalf,
-			swipeCall{displayID: 12, x1: 540, y1: 1506, x2: 540, y2: 1041, durationMS: 450}},
+			swipeCall{displayID: 12, x1: 540, y1: 1390, x2: 540, y2: 852, durationMS: 450}},
 		{"up_half", protocol.ScrollDirectionUp, protocol.ScrollAmountHalf,
-			swipeCall{displayID: 12, x1: 540, y1: 1041, x2: 540, y2: 1506, durationMS: 450}},
+			swipeCall{displayID: 12, x1: 540, y1: 852, x2: 540, y2: 1390, durationMS: 450}},
 		// The tab bar is off the horizontal center line, so the full width stays
 		// provable: margin 108, usable 864, page 518, half 259.
 		{"right_page", protocol.ScrollDirectionRight, protocol.ScrollAmountPage,
@@ -637,21 +637,19 @@ func TestScrollSafeSpanAvoidsTabBar(t *testing.T) {
 	}
 }
 
-// scrollSpanLengthPage builds a page whose provable span on the center line is
-// exactly [0,length): one inner scroll scope covers everything above it.
+// Only starts in [0,length) remain. Distance to the display edge is y.
 func scrollSpanLengthPage(length int) []rawNodeSpec {
 	return []rawNodeSpec{
 		{Parent: -1, Bounds: screenRect(), Class: "android.widget.FrameLayout"},
 		{Parent: 0, Bounds: screenRect(), Class: "android.widget.ScrollView", Scrollable: true},
 		{Parent: 1, Bounds: device.Rect{Right: 1080, Top: length, Bottom: 1300},
-			Class: "androidx.recyclerview.widget.RecyclerView", Scrollable: true},
+			Class: "android.widget.ScrollView", Scrollable: true},
 		{Parent: 1, Bounds: device.Rect{Right: 1080, Top: 1300, Bottom: 2400},
-			Class: "androidx.recyclerview.widget.RecyclerView", Scrollable: true},
+			Class: "android.widget.ScrollView", Scrollable: true},
 	}
 }
 
-// TestScrollSafeSpanTravelThresholds covers both sides of the fixed 48px travel
-// minimum and the transition back to proportional travel at 128/208px.
+// At y=48 there is just enough room for a 48px stroke to y=0.
 func TestScrollSafeSpanTravelThresholds(t *testing.T) {
 	cases := []struct {
 		length     int
@@ -659,20 +657,15 @@ func TestScrollSafeSpanTravelThresholds(t *testing.T) {
 		ok         bool
 		start, end int
 	}{
-		{length: 95, amount: protocol.ScrollAmountPage, ok: false},
-		{length: 96, amount: protocol.ScrollAmountHalf, ok: true, start: 72, end: 24},
-		// Short direct segments retain the requested duration and travel 48px.
-		{length: 127, amount: protocol.ScrollAmountPage, ok: true, start: 87, end: 39},
-		{length: 127, amount: protocol.ScrollAmountHalf, ok: true, start: 87, end: 39},
-		// extent 128: usable 80, page 48 (the exact minimum), half 24.
-		{length: 128, amount: protocol.ScrollAmountPage, ok: true, start: 88, end: 40},
-		{length: 128, amount: protocol.ScrollAmountHalf, ok: true, start: 88, end: 40},
-		// extent 207: usable 159, page 95, half 47.
-		{length: 207, amount: protocol.ScrollAmountPage, ok: true, start: 151, end: 56},
-		{length: 207, amount: protocol.ScrollAmountHalf, ok: true, start: 127, end: 79},
-		// extent 208: usable 160, page 96, half 48.
-		{length: 208, amount: protocol.ScrollAmountPage, ok: true, start: 152, end: 56},
-		{length: 208, amount: protocol.ScrollAmountHalf, ok: true, start: 128, end: 80},
+		{length: 48, amount: protocol.ScrollAmountPage, ok: false},
+		{length: 49, amount: protocol.ScrollAmountPage, ok: true, start: 48},
+		{length: 49, amount: protocol.ScrollAmountHalf, ok: true, start: 48},
+		{length: 95, amount: protocol.ScrollAmountPage, ok: true, start: 94},
+		{length: 96, amount: protocol.ScrollAmountHalf, ok: true, start: 95},
+		{length: 127, amount: protocol.ScrollAmountPage, ok: true, start: 126},
+		{length: 128, amount: protocol.ScrollAmountPage, ok: true, start: 127},
+		{length: 207, amount: protocol.ScrollAmountHalf, ok: true, start: 206},
+		{length: 208, amount: protocol.ScrollAmountHalf, ok: true, start: 207},
 	}
 	for _, testCase := range cases {
 		t.Run(fmt.Sprintf("%d_%s", testCase.length, testCase.amount), func(t *testing.T) {
@@ -713,18 +706,16 @@ func TestScrollSafeSpanTravelThresholds(t *testing.T) {
 	}
 }
 
-// TestScrollSafeSpanFullyBlockedRejectedBeforeClaim proves a fully blocked
-// center line costs no device work and leaves the observation ready. Removing
-// the static span proof would claim the observation and read a fresh frame.
+// Two same-axis lists cover every start. Neither may be delegated implicitly.
 func TestScrollSafeSpanFullyBlockedRejectedBeforeClaim(t *testing.T) {
 	h := newHarness(t)
 	specs := []rawNodeSpec{
 		{Parent: -1, Bounds: screenRect(), Class: "android.widget.FrameLayout"},
 		{Parent: 0, Bounds: screenRect(), Class: "android.widget.ScrollView", Scrollable: true},
 		{Parent: 1, Bounds: device.Rect{Right: 1080, Top: 0, Bottom: 1200},
-			Class: "androidx.recyclerview.widget.RecyclerView", Scrollable: true},
+			Class: "android.widget.ScrollView", Scrollable: true},
 		{Parent: 1, Bounds: device.Rect{Right: 1080, Top: 1200, Bottom: 2400},
-			Class: "androidx.recyclerview.widget.RecyclerView", Scrollable: true},
+			Class: "android.widget.ScrollView", Scrollable: true},
 		{Parent: 2, Bounds: device.Rect{Right: 1080, Top: 1000, Bottom: 1150},
 			Class: "android.widget.TextView", Text: "inner"},
 	}
@@ -758,8 +749,7 @@ func TestScrollSafeSpanKeepsOuterAncestorAndNestedSelection(t *testing.T) {
 	outer := scrollContainerMatching(t, h, screenRect())
 	nested := scrollContainerMatching(t, h, inner)
 
-	// The outer container's center line is blocked only inside [400,2000); the
-	// longest provable span is therefore [2000,2400), which is long enough.
+	// Start outside [400,2000) and traverse the nested list without shrinking.
 	h.device.scriptCaptures(scrollPageStep(specs), scrollPageStep(specs))
 	outerResult := h.actP(t, "", start.Observation.ID, protocol.Operation{
 		Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: outer},
@@ -768,8 +758,8 @@ func TestScrollSafeSpanKeepsOuterAncestorAndNestedSelection(t *testing.T) {
 	if outerResult.Outcome != OutcomeExecuted {
 		t.Fatalf("outer span outcome = %s error %+v", outerResult.Outcome, outerResult.Error)
 	}
-	// [2000,2400): extent 400, margin 40, usable 320, page 192.
-	want := swipeCall{displayID: 12, x1: 540, y1: 2296, x2: 540, y2: 2104, durationMS: 400}
+	// Lower block starts at 2000, the 16px inset does not reduce travel.
+	want := swipeCall{displayID: 12, x1: 540, y1: 2016, x2: 540, y2: 864, durationMS: 400}
 	if calls := swipeCalls(h); len(calls) != 1 || calls[0] != want {
 		t.Fatalf("outer swipe = %+v, want %+v", calls, want)
 	}
@@ -790,11 +780,8 @@ func TestScrollSafeSpanKeepsOuterAncestorAndNestedSelection(t *testing.T) {
 	}
 }
 
-// TestScrollSafeSpanInheritsNonCrossingParentScope is the inheritance reverse
-// control: a scroll ancestor that does not cross the fixed center line still
-// owns its descendants' scope. Pruning the subtree by the parent rectangle would
-// let this page be planned through the inner scope.
-func TestScrollSafeSpanInheritsNonCrossingParentScope(t *testing.T) {
+// A passive overflowing label cannot expand its parent’s start exclusion.
+func TestScrollSafeSpanDoesNotInheritNonCrossingParentScope(t *testing.T) {
 	h := newHarness(t)
 	specs := []rawNodeSpec{
 		{Parent: -1, Bounds: screenRect(), Class: "android.widget.FrameLayout"},
@@ -802,8 +789,8 @@ func TestScrollSafeSpanInheritsNonCrossingParentScope(t *testing.T) {
 		// The inner scroll scope stays left of the center line.
 		{Parent: 1, Bounds: device.Rect{Left: 0, Top: 300, Right: 200, Bottom: 800},
 			Class: "androidx.recyclerview.widget.RecyclerView", Scrollable: true},
-		// Its child crosses the center line and must still inherit that scope.
-		{Parent: 2, Bounds: device.Rect{Left: 0, Top: 300, Right: 1080, Bottom: 600},
+		// The child spills into the center column but has no swipe action.
+		{Parent: 2, Bounds: device.Rect{Left: 0, Top: 300, Right: 1080, Bottom: 1900},
 			Class: "android.widget.TextView", Text: "spill"},
 	}
 	h.device.scriptCaptures(scrollPageStep(specs))
@@ -818,16 +805,14 @@ func TestScrollSafeSpanInheritsNonCrossingParentScope(t *testing.T) {
 	if result.Outcome != OutcomeExecuted {
 		t.Fatalf("outcome = %s error %+v", result.Outcome, result.Error)
 	}
-	// Safe span [600,2400): extent 1800, margin 180, usable 1440, page 864.
-	want := swipeCall{displayID: 12, x1: 540, y1: 1932, x2: 540, y2: 1068, durationMS: 400}
+	want := swipeCall{displayID: 12, x1: 540, y1: 1776, x2: 540, y2: 624, durationMS: 400}
 	calls := swipeCalls(h)
 	if len(calls) != 1 || calls[0] != want {
 		t.Fatalf("swipe = %+v, want %+v", calls, want)
 	}
 }
 
-// TestScrollSafeSpanTieBreak proves the deterministic tie-break: equal-length
-// safe intervals are ordered by gesture start side.
+// A symmetric middle strip leaves both ideal start points available.
 func TestScrollSafeSpanTieBreak(t *testing.T) {
 	specs := []rawNodeSpec{
 		{Parent: -1, Bounds: screenRect(), Class: "android.widget.FrameLayout"},
@@ -839,12 +824,11 @@ func TestScrollSafeSpanTieBreak(t *testing.T) {
 		direction string
 		want      swipeCall
 	}{
-		// [0,1000) and [1400,2400) are equally long: extent 1000, margin 100,
-		// usable 800, page 480.
+		// Both directions keep the full 1152px travel.
 		{protocol.ScrollDirectionDown,
-			swipeCall{displayID: 12, x1: 540, y1: 2140, x2: 540, y2: 1660, durationMS: 400}},
+			swipeCall{displayID: 12, x1: 540, y1: 1776, x2: 540, y2: 624, durationMS: 400}},
 		{protocol.ScrollDirectionUp,
-			swipeCall{displayID: 12, x1: 540, y1: 260, x2: 540, y2: 740, durationMS: 400}},
+			swipeCall{displayID: 12, x1: 540, y1: 624, x2: 540, y2: 1776, durationMS: 400}},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.direction, func(t *testing.T) {
@@ -919,142 +903,67 @@ func TestScrollSafeSpanSubtraction(t *testing.T) {
 	}
 }
 
-// TestScrollSafeSpanPointCrossCheck cross-checks the span reduction against an
-// independent per-point predicate over every integer coordinate of small
-// synthetic pages: two implementations of the same rule must agree.
+// Compare every integer down point with an independent classifier on a
+// small screen. The selected score must attain the best feasible travel.
 func TestScrollSafeSpanPointCrossCheck(t *testing.T) {
-	pages := map[string]struct {
-		specs  []rawNodeSpec
-		want   device.Rect
-		screen device.Rect
-	}{
-		"tab": {
-			specs: []rawNodeSpec{
-				{Parent: -1, Bounds: device.Rect{Right: 40, Bottom: 40}, Class: "android.widget.FrameLayout"},
-				{Parent: 0, Bounds: device.Rect{Right: 40, Bottom: 40}, Class: "android.widget.ScrollView", Scrollable: true},
-				{Parent: 1, Bounds: device.Rect{Left: 5, Top: 6, Right: 35, Bottom: 10},
-					Class: "androidx.recyclerviewwidget.RecyclerView", Scrollable: true},
-			},
-			want:   device.Rect{Right: 40, Bottom: 40},
-			screen: device.Rect{Right: 40, Bottom: 40},
-		},
-		"nested_and_inner": {
-			specs: []rawNodeSpec{
-				{Parent: -1, Bounds: device.Rect{Right: 40, Bottom: 40}, Class: "android.widget.FrameLayout"},
-				{Parent: 0, Bounds: device.Rect{Right: 40, Bottom: 40}, Class: "android.widget.ScrollView", Scrollable: true},
-				{Parent: 1, Bounds: device.Rect{Left: 4, Top: 8, Right: 36, Bottom: 24},
-					Class: "android.widget.ScrollView", Scrollable: true},
-				{Parent: 1, Bounds: device.Rect{Left: 4, Top: 28, Right: 36, Bottom: 34},
-					Class: "androidx.recyclerviewwidget.RecyclerView", Scrollable: true},
-			},
-			want:   device.Rect{Right: 40, Bottom: 40},
-			screen: device.Rect{Right: 40, Bottom: 40},
-		},
-	}
-	for name, page := range pages {
-		t.Run(name, func(t *testing.T) {
-			display := device.Display{ID: 12, Width: page.screen.Right, Height: page.screen.Bottom, Density: 420}
-			capture := buildCapture(display, page.specs)
-			projection := scrollProjection(t, capture)
-			wantIndex := 0
-			for ref, index := range projection.Source {
-				node := findPublicNode(projection.Tree.Root, ref)
-				if node != nil && node.Role == protocol.RoleScroll && node.Bounds != nil &&
-					rectFromBounds(node.Bounds) == page.want {
-					wantIndex = index
+	display := device.Display{ID: 12, Width: 100, Height: 110}
+	hard := scrollOverlayTestRect(4, 8, 83, 90)
+	ortho := scrollOverlayTestRect(0, 30, 100, 106)
+	risk := scrollOverlayTestRect(0, 15, 100, 74)
+	unknown := scrollOverlayTestList(1, risk)
+	unknown.Class = "android.view.View"
+	c := trajectoryFixture(display, display.Bounds(), horizontalChild(1, ortho), scrollOverlayTestList(2, hard), unknown)
+	obs := intentObservation(t, c)
+	for _, dir := range []string{"down", "right", "up", "left"} {
+		for _, amount := range []string{"step", "half", "page", "full"} {
+			v, e := collectTapPublicView(obs)
+			if e != nil {
+				t.Fatal(e)
+			}
+			n := publicNodeByRawIndex(obs.Projection, 1)
+			scope := prepareScrollScope(obs.Projection, refFacts(v, n, true), dir, amount, false)
+			if scope == nil {
+				t.Fatal("missing scope")
+			}
+			best, level := 0, scrollBlocked
+			for y := 0; y < display.Height; y++ {
+				for x := 0; x < display.Width; x++ {
+					point := scrollPoint{x, y}
+					avail := map[string]int{"down": y, "right": x, "up": 109 - y, "left": 99 - x}[dir]
+					a, b := hard, ortho
+					if dir == "left" || dir == "right" {
+						a, b = b, a
+					}
+					want := relaxLevelL1
+					switch {
+					case avail < scope.minimum || a.Contains(x, y):
+						want = scrollBlocked
+					case risk.Contains(x, y):
+						want = relaxLevelL3
+					case b.Contains(x, y):
+						want = relaxLevelL2
+					}
+					if got := scope.cellAt(point).level; got != want {
+						t.Fatalf("%s %+v want %d got %d", dir, point, want, got)
+					}
+					if want == scrollBlocked {
+						continue
+					}
+					travel := min(avail, scope.travel)
+					if level == scrollBlocked || level == relaxLevelL3 && want < level || ((level == relaxLevelL3) == (want == relaxLevelL3)) && (travel > best || travel == best && want < level) {
+						best, level = travel, want
+					}
 				}
 			}
-			clipped := capture.Nodes[wantIndex].Bounds.Intersect(page.screen)
-			space, ok := scrollSafeSpans(projection, wantIndex, clipped, protocol.ScrollDirectionDown)
-			if !ok {
-				t.Fatal("span reduction failed on a valid page")
+			got := scope.search(relaxLevelL3, nil, false)
+			if got.travel != best || best != 0 && got.level != level {
+				t.Errorf("%s/%s got %+v want %d/%d", dir, amount, got, best, level)
 			}
-			center := clipped.Left + clipped.Width()/2
-			spans := 0
-			for y := clipped.Top; y < clipped.Bottom; y++ {
-				got := space.provesPoint(scrollPoint{X: center, Y: y}, clipped, page.screen)
-				want := scrollScopeMatchesPoint(projection, center, y, wantIndex)
-				if got != want {
-					t.Fatalf("y=%d: span point proof = %v, per-point predicate = %v", y, got, want)
-				}
-				if got {
-					spans++
-				}
-			}
-			if spans == 0 {
-				t.Fatal("cross-check page has no provable point")
-			}
-			var covered int
-			for _, span := range space.spans {
-				covered += span.end - span.start
-			}
-			if covered != spans {
-				t.Fatalf("span length %d != provable points %d", covered, spans)
-			}
-		})
+		}
 	}
 }
 
-// scrollScopeMatchesPoint is the independent per-point reference implementation
-// of the scope predicate. It re-scans every ancestor chain for one point instead
-// of inheriting the nearest scope, so a bug in the shared traversal shows up as
-// a disagreement. The nearest scope must map to the raw index; an unmapped or
-// out-of-range scope blocks, which is stricter than the pre-proposal rule.
-func scrollScopeMatchesPoint(projection *Projection, x, y, want int) bool {
-	if projection == nil || projection.Tree == nil || projection.Tree.Root == nil ||
-		projection.Capture == nil {
-		return false
-	}
-	ancestors := map[int]bool{}
-	for parent := projection.Capture.Nodes[want].Parent; parent >= 0 &&
-		parent < len(projection.Capture.Nodes); parent = projection.Capture.Nodes[parent].Parent {
-		if ancestors[parent] {
-			break
-		}
-		ancestors[parent] = true
-	}
-	found := false
-	ok := true
-	var walk func(node *protocol.Node, depth int, path []*protocol.Node)
-	walk = func(node *protocol.Node, depth int, path []*protocol.Node) {
-		if node == nil || !ok {
-			return
-		}
-		current := append(path, node)
-		if depth > 0 && !node.Context && node.Role != protocol.RoleRoot &&
-			node.Bounds != nil && node.Bounds.Contains(x, y) {
-			scope := -1
-			for index := len(current) - 1; index >= 0; index-- {
-				if !isScrollContainer(current[index]) {
-					continue
-				}
-				mapped, has := projection.Source[current[index].Ref]
-				if !has || mapped < 0 || mapped >= len(projection.Capture.Nodes) {
-					ok = false
-					return
-				}
-				scope = mapped
-				break
-			}
-			switch {
-			case scope < 0:
-			case scope == want, ancestors[scope]:
-				found = true
-			default:
-				ok = false
-			}
-		}
-		for _, child := range node.Children {
-			walk(child, depth+1, current)
-		}
-	}
-	walk(projection.Tree.Root, 0, nil)
-	return ok && found
-}
-
-// TestScrollSafeSpanRejectsUnusableScopeSource is the conservative rule for an
-// unmapped or out-of-range nearest scope: it blocks the candidate instead of
-// falling back to an outer scope.
+// Unmapped non-context evidence is a hierarchy error, never an exemption.
 func TestScrollSafeSpanRejectsUnusableScopeSource(t *testing.T) {
 	specs := []rawNodeSpec{
 		{Parent: -1, Bounds: screenRect(), Class: "android.widget.FrameLayout"},
@@ -1066,34 +975,25 @@ func TestScrollSafeSpanRejectsUnusableScopeSource(t *testing.T) {
 	}
 	display := device.Display{ID: 12, Width: 1080, Height: 2400, Density: 420}
 	capture := buildCapture(display, specs)
-	projection := scrollProjection(t, capture)
-	clipped := capture.Nodes[1].Bounds.Intersect(screenRect())
-
-	space, ok := scrollSafeSpans(projection, 1, clipped, protocol.ScrollDirectionDown)
-	if !ok {
-		t.Fatal("baseline span reduction failed")
+	obs := intentObservation(t, capture)
+	op := trajectoryOp(t, obs, 1, "page")
+	if plan, err := resolveScrollPlan(obs, op); plan == nil || err != nil {
+		t.Fatalf("baseline: %v %v", plan, err)
 	}
-	if len(space.spans) != 2 || space.spans[0] != (scrollSpan{start: 0, end: 1000}) ||
-		space.spans[1] != (scrollSpan{start: 1200, end: 2400}) {
-		t.Fatalf("spans = %+v, want the inner scope carved out", space.spans)
-	}
-
-	// Break the inner scope's own source mapping: its descendants must not fall
-	// back to the selected container, so the same interval stays blocked.
-	delete(projection.Source, projection.Tree.Root.Children[0].Children[0].Ref)
-	space, ok = scrollSafeSpans(projection, 1, clipped, protocol.ScrollDirectionDown)
-	if !ok {
-		t.Fatal("span reduction must fail closed without panicking")
-	}
-	if len(space.spans) != 2 || space.spans[1].end != 2400 {
-		t.Fatalf("spans = %+v, want the interval to stay blocked", space.spans)
+	inner := publicNodeByRawIndex(obs.Projection, 2)
+	for _, i := range []int{-1, 1, 1000} {
+		if i < 0 {
+			delete(obs.Projection.Source, inner.Ref)
+		} else {
+			obs.Projection.Source[inner.Ref] = i
+		}
+		if plan, err := resolveScrollPlan(obs, op); plan != nil || err == nil || err.Code != protocol.CodeHierarchyFailed {
+			t.Fatalf("damaged mapping %d accepted: %+v %v", i, plan, err)
+		}
 	}
 }
 
-// TestScrollRevalidateLogSeparatesSegment covers the log boundary: every safe
-// span can be too short to replan while both endpoints of the original segment
-// remain individually provable. The endpoint flags stay separate from the
-// whole-segment proof.
+// A blocked down point must not invalidate an in-screen end in the log.
 func TestScrollRevalidateLogSeparatesSegment(t *testing.T) {
 	var buffer strings.Builder
 	logger := eventlog.New(&buffer, "instance-test")
@@ -1104,9 +1004,9 @@ func TestScrollRevalidateLogSeparatesSegment(t *testing.T) {
 	container := scrollContainerRef(t, h)
 	fresh := scrollPageSpecs(screenRect(), device.Rect{Top: 1000})
 	for _, blocked := range []device.Rect{
-		{Right: 1080, Top: 0, Bottom: 580},
-		{Right: 1080, Top: 670, Bottom: 1730},
-		{Right: 1080, Top: 1820, Bottom: 2400},
+		{Right: 1080, Top: 0, Bottom: 600},
+		{Right: 1080, Top: 600, Bottom: 1800},
+		{Right: 1080, Top: 1800, Bottom: 2400},
 	} {
 		fresh = append(fresh, rawNodeSpec{
 			Parent: 1, Bounds: blocked,
@@ -1132,7 +1032,7 @@ func TestScrollRevalidateLogSeparatesSegment(t *testing.T) {
 		t.Fatalf("no scroll.revalidate event recorded:\n%s", recorded)
 	}
 	for _, want := range []string{
-		"start_scope_proven=true", "end_scope_proven=true", "proven=false",
+		"start_scope_proven=false", "end_scope_proven=true", "proven=false",
 	} {
 		if !strings.Contains(line, want) {
 			t.Fatalf("scroll.revalidate lacks %q: %s", want, line)

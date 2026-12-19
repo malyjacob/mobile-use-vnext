@@ -23,7 +23,6 @@ type refEvidence struct {
 	denied                   bool
 	hard, enclosing, partial []tapBlockedRect
 	relaxedLevel             int
-	acceptSegment            func(scrollPoint, scrollPoint) bool
 }
 
 func (f *refEvidence) mask(r device.Rect, owner *protocol.Node) {
@@ -302,7 +301,9 @@ func refFacts(view *tapPublicView, target *protocol.Node, scroll bool) *refEvide
 			f.recordBackground(j, node, r, true, true)
 			continue
 		}
-		hard = hard || full != f.base && full.Intersect(f.base) == full || scroll && isScrollContainer(node) && full.Intersect(f.base) != f.base
+		// The scroll planner applies the direction-dependent foreground rule
+		// after separating enclosing layers from local overlap.
+		hard = hard || full != f.base && full.Intersect(f.base) == full
 		m := tapBlockedRect{rect: r, owner: node, full: full, source: source, hard: hard, ownerOrder: info.order}
 		f.masks = append(f.masks, m)
 		if source != orderUnknown {
@@ -310,7 +311,10 @@ func refFacts(view *tapPublicView, target *protocol.Node, scroll bool) *refEvide
 		}
 	}
 	f.classify()
-	f.checkCoverage()
+	// Scroll checks coverage only after direction-specific classification.
+	if !scroll {
+		f.checkCoverage()
+	}
 	return f
 }
 

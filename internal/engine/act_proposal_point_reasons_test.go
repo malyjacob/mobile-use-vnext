@@ -92,11 +92,11 @@ func proposalPointScrollPage(display device.Display, bounds device.Rect,
 	if !withAxisBlockers {
 		return revalCapture(display, root, container)
 	}
-	// An independent sibling leaves only 10px at each side, below the
-	// 16px supplemental band threshold. A coextensive child would be exempt.
+	// An independent same-axis sibling covers the complete start domain.
+	// A coextensive child would be exempt.
 	root.Children = []int{1, 2}
 	blocker := proposalScrollNode(2, 0, 1, display, device.Rect{
-		Left: 10, Top: bounds.Top, Right: bounds.Right - 10, Bottom: bounds.Bottom,
+		Left: bounds.Left, Top: bounds.Top, Right: bounds.Right, Bottom: bounds.Bottom,
 	}, "androidx.recyclerview.widget.RecyclerView")
 	return revalCapture(display, root, container, blocker)
 }
@@ -652,8 +652,14 @@ func TestProposalTargetChangedNineReasonMatrix(t *testing.T) {
 		if result.Observation == nil {
 			t.Fatal("blocked trajectory did not deliver an observation")
 		}
-		blockerBounds := device.Rect{Left: 10, Top: bounds.Top, Right: bounds.Right - 10, Bottom: bounds.Bottom}
-		blockers := proposalScrollNodesByBounds(currentTree(t, harnessUnderTest.engine).Root, blockerBounds)
+		blockerBounds := bounds
+		allBlockers := proposalScrollNodesByBounds(currentTree(t, harnessUnderTest.engine).Root, blockerBounds)
+		blockers := make([]*protocol.Node, 0, len(allBlockers))
+		for _, blocker := range allBlockers {
+			if blocker.Ref != containers[0].Ref {
+				blockers = append(blockers, blocker)
+			}
+		}
 		refs, _ := result.Error.Details["blocking_refs"].([]string)
 		if len(blockers) != 1 || len(refs) != 1 || refs[0] != blockers[0].Ref {
 			t.Fatalf("blocking_refs = %v, want the published sibling scroll blocker %v", refs, blockers)

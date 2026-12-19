@@ -31,7 +31,7 @@
 
 | 字段 | 当前值 | 说明 |
 | --- | --- | --- |
-| `release_version` | `0.82.0` | 产物发行标识 |
+| `release_version` | `0.83.0` | 产物发行标识 |
 | `contract_version` | `59` | 普通 `/api/*` 与 `/v1/control/sync` 共同契约（须精确匹配；独立 STOP 不校验此值） |
 | `android_version_code` | `86` | Android APK 整数递增版本号 |
 | `source_commit` | `b82b0a0` | 版本冻结基线（发布清单 `source_commit` 记录实际构建时的完整 HEAD） |

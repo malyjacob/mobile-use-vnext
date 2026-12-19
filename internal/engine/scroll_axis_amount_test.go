@@ -22,19 +22,21 @@ func TestScrollAmountTravelTierThresholds(t *testing.T) {
 		ok     bool
 		travel int
 	}{
-		// step: margin 26, usable 265-52=213 -> 31 (< 32), usable 214 -> 32.
-		{"step_minus_one", 265, protocol.ScrollAmountStep, false, 0},
-		{"step_minimum", 266, protocol.ScrollAmountStep, true, 32},
-		// full: margin 24, usable 56 -> 47 (< 48), usable 57 -> 48.
-		{"full_minus_one", 104, protocol.ScrollAmountFull, false, 0},
-		{"full_minimum", 105, protocol.ScrollAmountFull, true, 48},
-		// page: margin 24, usable 79 -> 47, usable 80 -> 48.
-		{"page_minus_one", 127, protocol.ScrollAmountPage, false, 0},
-		{"page_minimum", 128, protocol.ScrollAmountPage, true, 48},
-		// half: margin 24, usable 159 -> 47, usable 160 -> 48.
-		{"half_minus_one", 207, protocol.ScrollAmountHalf, false, 0},
-		{"half_minimum", 208, protocol.ScrollAmountHalf, true, 48},
-		// One large extent separates the four percentages: margin 100, usable 800.
+		// Before 240px we use 80% of the viewport, rounded down.
+		// The step minimum remains binding through 273px.
+		{"step_small", 265, protocol.ScrollAmountStep, true, 32},
+		{"step_floor", 266, protocol.ScrollAmountStep, true, 32},
+		{"full_small", 104, protocol.ScrollAmountFull, true, 70},
+		{"full_next", 105, protocol.ScrollAmountFull, true, 71},
+		{"page_small", 127, protocol.ScrollAmountPage, true, 60},
+		{"page_next", 128, protocol.ScrollAmountPage, true, 61},
+		{"half_small", 207, protocol.ScrollAmountHalf, true, 49},
+		{"half_next", 208, protocol.ScrollAmountHalf, true, 49},
+		{"before_cutover", 239, protocol.ScrollAmountFull, true, 162},
+		{"at_cutover", 240, protocol.ScrollAmountFull, true, 163},
+		{"step_next", 270, protocol.ScrollAmountStep, true, 32},
+		{"step_above_floor", 274, protocol.ScrollAmountStep, true, 33},
+		// One large extent separates the four percentages.
 		{"large_step", 1000, protocol.ScrollAmountStep, true, 120},
 		{"large_half", 1000, protocol.ScrollAmountHalf, true, 240},
 		{"large_page", 1000, protocol.ScrollAmountPage, true, 480},
@@ -252,15 +254,15 @@ func TestScrollAxisFlatStripGuard(t *testing.T) {
 	// Predicate-level reverse control: removing the C guard turns both of these
 	// assertions red while the right/down contrast stays visible.
 	t.Run("predicate", func(t *testing.T) {
-		obs, view := scrollAxisTestInputs(t, scrollAxisStripPage("android.view.View"))
+		_, view := scrollAxisTestInputs(t, scrollAxisStripPage("android.view.View"))
 		strip := scrollAxisTestNode(t, view, scrollAxisStripRect)
 		if strip.Axis != "" {
 			t.Fatalf("strip axis = %q, want unknown", strip.Axis)
 		}
-		if scrollContainerAxisCompatible(obs, view, strip, protocol.ScrollDirectionDown) {
+		if scrollContainerAxisCompatible(view, strip, protocol.ScrollDirectionDown) {
 			t.Fatal("nested flat strip must be axis-incompatible for down")
 		}
-		if !scrollContainerAxisCompatible(obs, view, strip, protocol.ScrollDirectionRight) {
+		if !scrollContainerAxisCompatible(view, strip, protocol.ScrollDirectionRight) {
 			t.Fatal("nested flat strip must stay axis-compatible for right")
 		}
 		// The outer vertical list is explicitly vertical and is never rejected by
@@ -269,10 +271,10 @@ func TestScrollAxisFlatStripGuard(t *testing.T) {
 		if outer.Axis != protocol.AxisY {
 			t.Fatalf("outer axis = %q, want y", outer.Axis)
 		}
-		if !scrollContainerAxisCompatible(obs, view, outer, protocol.ScrollDirectionDown) {
+		if !scrollContainerAxisCompatible(view, outer, protocol.ScrollDirectionDown) {
 			t.Fatal("outer vertical list must be axis-compatible for down")
 		}
-		if scrollContainerAxisCompatible(obs, view, outer, protocol.ScrollDirectionRight) {
+		if scrollContainerAxisCompatible(view, outer, protocol.ScrollDirectionRight) {
 			t.Fatal("explicit vertical list must be axis-incompatible for right")
 		}
 	})
@@ -295,10 +297,10 @@ func TestScrollAxisFlatStripGuard(t *testing.T) {
 			t.Fatalf("outcome = %s error %+v", result.Outcome, result.Error)
 		}
 		logger.Close()
-		// Without the C guard the strip plans itself: extent 150, page 61, so
-		// (540,406)->(540,345). The parent plan is the only passing value.
-		proposalRequireSwipe(t, h, swipeCall{displayID: 12, x1: 540, y1: 1745,
-			x2: 540, y2: 905, durationMS: 400})
+		// Without the C guard the strip plans itself: extent 150, page 72, so
+		// (540,411)->(540,339). The parent plan is the only passing value.
+		proposalRequireSwipe(t, h, swipeCall{displayID: 12, x1: 540, y1: 1628,
+			x2: 540, y2: 572, durationMS: 400})
 		requireScrollPlanMode(t, &buffer, scrollModeAxisFallback)
 	})
 
@@ -342,8 +344,8 @@ func TestScrollAxisFlatStripGuard(t *testing.T) {
 			t.Fatalf("outcome = %s error %+v", result.Outcome, result.Error)
 		}
 		logger.Close()
-		proposalRequireSwipe(t, h, swipeCall{displayID: 12, x1: 540, y1: 1745,
-			x2: 540, y2: 905, durationMS: 400})
+		proposalRequireSwipe(t, h, swipeCall{displayID: 12, x1: 540, y1: 1628,
+			x2: 540, y2: 572, durationMS: 400})
 		requireScrollPlanMode(t, &buffer, scrollModePointFallback)
 	})
 
@@ -388,16 +390,16 @@ func TestScrollAxisFlatStripGuard(t *testing.T) {
 // explicitly horizontal strip conflicts with down and matches right.
 func TestScrollAxisExplicitVerticalExemptsFlatStripGuard(t *testing.T) {
 	t.Run("predicate", func(t *testing.T) {
-		obs, view := scrollAxisTestInputs(t, scrollAxisStripPage("android.widget.ScrollView"))
+		_, view := scrollAxisTestInputs(t, scrollAxisStripPage("android.widget.ScrollView"))
 		wheel := scrollAxisTestNode(t, view, scrollAxisStripRect)
 		if wheel.Axis != protocol.AxisY {
 			t.Fatalf("fixture wheel axis = %q, want y", wheel.Axis)
 		}
 		// The flat-strip geometry would reject this node; the explicit axis wins.
-		if !scrollContainerAxisCompatible(obs, view, wheel, protocol.ScrollDirectionDown) {
+		if !scrollContainerAxisCompatible(view, wheel, protocol.ScrollDirectionDown) {
 			t.Fatal("explicit vertical axis must exempt the flat-strip guard for down")
 		}
-		if scrollContainerAxisCompatible(obs, view, wheel, protocol.ScrollDirectionRight) {
+		if scrollContainerAxisCompatible(view, wheel, protocol.ScrollDirectionRight) {
 			t.Fatal("explicit vertical axis must conflict with right")
 		}
 	})
@@ -420,24 +422,24 @@ func TestScrollAxisExplicitVerticalExemptsFlatStripGuard(t *testing.T) {
 			t.Fatalf("outcome = %s error %+v", result.Outcome, result.Error)
 		}
 		logger.Close()
-		// The wheel plans itself: extent 150, page 61. Falling back to the parent
-		// would instead produce (540,1745)->(540,905).
-		proposalRequireSwipe(t, h, swipeCall{displayID: 12, x1: 540, y1: 406,
-			x2: 540, y2: 345, durationMS: 400})
+		// The wheel plans itself: extent 150, page 72. Falling back to the parent
+		// would instead produce (540,1628)->(540,572).
+		proposalRequireSwipe(t, h, swipeCall{displayID: 12, x1: 540, y1: 411,
+			x2: 540, y2: 339, durationMS: 400})
 		requireScrollPlanMode(t, &buffer, scrollModeDirect)
 	})
 
 	t.Run("projected_horizontal_bar", func(t *testing.T) {
-		obs, view := scrollAxisTestInputs(t,
+		_, view := scrollAxisTestInputs(t,
 			scrollAxisStripPage("android.widget.HorizontalScrollView"))
 		bar := scrollAxisTestNode(t, view, scrollAxisStripRect)
 		if bar.Axis != protocol.AxisX {
 			t.Fatalf("projected bar axis = %q, want x", bar.Axis)
 		}
-		if scrollContainerAxisCompatible(obs, view, bar, protocol.ScrollDirectionDown) {
+		if scrollContainerAxisCompatible(view, bar, protocol.ScrollDirectionDown) {
 			t.Fatal("projected horizontal bar must conflict with down")
 		}
-		if !scrollContainerAxisCompatible(obs, view, bar, protocol.ScrollDirectionRight) {
+		if !scrollContainerAxisCompatible(view, bar, protocol.ScrollDirectionRight) {
 			t.Fatal("projected horizontal bar must match right")
 		}
 	})
@@ -460,8 +462,8 @@ func TestScrollAxisExplicitVerticalExemptsFlatStripGuard(t *testing.T) {
 			t.Fatalf("outcome = %s error %+v", result.Outcome, result.Error)
 		}
 		logger.Close()
-		proposalRequireSwipe(t, h, swipeCall{displayID: 12, x1: 540, y1: 1745,
-			x2: 540, y2: 905, durationMS: 400})
+		proposalRequireSwipe(t, h, swipeCall{displayID: 12, x1: 540, y1: 1628,
+			x2: 540, y2: 572, durationMS: 400})
 		requireScrollPlanMode(t, &buffer, scrollModeAxisFallback)
 	})
 
@@ -526,10 +528,9 @@ func TestScrollPointAxisCompatibleUniqueSelection(t *testing.T) {
 			t.Fatalf("outcome = %s error %+v", result.Outcome, result.Error)
 		}
 		logger.Close()
-		// Only the vertical container is planned: its center line is carved by the
-		// horizontal strip, leaving [700,900) and page travel 91 around mid 800.
-		proposalRequireSwipe(t, h, swipeCall{displayID: 12, x1: 540, y1: 846,
-			x2: 540, y2: 755, durationMS: 400})
+		// The only vertical container keeps its full 432px travel. There is a
+		// clear start to the right of the overlap, 16px from the edge.
+		proposalRequireSwipe(t, h, swipeCall{displayID: 12, x1: 796, y1: 1366, x2: 796, y2: 934, durationMS: 400})
 		requireScrollPlanMode(t, &buffer, scrollModePointDisambiguated)
 	})
 

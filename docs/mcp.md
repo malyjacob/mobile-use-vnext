@@ -41,7 +41,7 @@ flowchart LR
 带显式 `O`/`P` 的只读工具（`status`/`inspect`/`diagnose`/`snap`/`watch`/`app list`）在该引用仍定位到本 Agent 当前未过期活动会话时续租至 20 分钟：`snap`/`watch`/`app list` 在通过工作位准入后续租，`inspect` 仅在树读取成功后重验归属再续租，`status`/`diagnose` 在按引用定位到该会话后续租；准入被拒、读取失败或引用未定位到当前活动会话均不续租。`status({})`/`diagnose({})`、`app find` 与 `notify` 不续租。`keepalive` 省略或显式覆盖常规租期不影响 `O` 的 15 分钟输入窗口。
 
 - **`act`** 的根对象必填 `reference` 与 `operation`，可选 `image` 与 `watch`。读取 `properties.operation.anyOf` 中的八个封闭对象，按各自的 `properties.type.enum` 单值选择动作。每个分支分别声明必填项、允许字段和默认值。节点和坐标都适用时，目标内的 `anyOf` 区分 `{ref}` 和 `{x,y}`，两种写法不可混用。
-  - `scroll`：`container`（`ref` 或坐标 `{x,y}`）+ `direction`（`up`/`down`/`left`/`right`）+ 可选 `amount`（闭合四档 `step`/`half`/`page`/`full`，可用跨度 15%/30%/60%/85%，注入时长固定 500/450/400/300ms，最小行程 32/48/48/48px，省略为 `page`；不接受 `duration_ms`）；
+  - `scroll`：`container`（`ref` 或坐标 `{x,y}`）+ `direction`（`up`/`down`/`left`/`right`）+ 可选 `amount`（闭合四档 `step`/`half`/`page`/`full`，在完整裁剪视口内按二维 ACTION_DOWN 起点规划，可用跨度 15%/30%/60%/85%，注入时长固定 500/450/400/300ms，最小行程 32/48/48/48px，省略为 `page`；不接受 `duration_ms`）；
   - `swipe`：`from`/`to` + 可选 `duration_ms`（50–2000，默认 300）；
   - `tap`/`long_press`：ref 目标支持 presence-aware `bubble`（默认 `true`，坐标目标禁止携带）；
   - `text`：支持 presence-aware `auto_submit`（默认 `false`）与 `submit_ref`（仅在 `auto_submit=true` 时允许，Schema 通过 `if`/`then` 与 `enum: [true]` 声明该条件，服务端在认领前严格拒绝省略或 `auto_submit=false` 时携带 `submit_ref`；`auto_submit=true` 时省略按 `"enter_key"` 或指定 `^n[1-9][0-9]*$` ≤64 字符；已废除 `press_enter`）；
@@ -73,7 +73,7 @@ flowchart LR
 <details>
 <summary>展开查看：act（tap / scroll / text / 坐标手势）静态解析、5 码 422 收口与 kill 投影规则细节</summary>
 
-[触摸目标与遮挡](interface.md#触摸目标与遮挡)与[同窗重叠四级梯队](interface.md#同窗重叠四级梯队)由 engine 统一规划。ref 优先常规避让，完全包围层在 L2 静默让位，局部重叠 L3 放行并警告；跨窗、禁用/受保护、内部交互边界、外部小控件和滚动抽屉仍为永久禁区。bubble 与共位仅用 L1/L2。重验不升级梯队，L2/L3 检查包围层签名增长，L3 原点段与重选均检查相关局部签名覆盖。
+[触摸目标与遮挡](interface.md#触摸目标与遮挡)与[同窗重叠四级梯队](interface.md#同窗重叠四级梯队)由 engine 统一规划。scroll 的 ACTION_DOWN 起点在二维可行域选择，L1/L2 共同最大化实际行程，L3 只在没有达到最低行程的良性点时开放并警告。完全包围层在 L2 静默让位，方向未知的局部滚动层进入 L3，局部前景同轴滚动层、跨窗、禁用/受保护、内部交互边界、外部小控件和滚动抽屉仍为永久禁区。重验不升级梯队，L2/L3 检查包围层签名增长，L3 原点段与重选均检查相关局部签名覆盖。
 
 普通坐标同窗竞争放行并警告，认领后只核对显示、前台/任务和窗口硬边界；原窗口已知而新帧未知返回 hierarchy_unavailable。坐标 scroll 保留选定容器身份与同级轨迹。double_tap/pinch 保留显示双读数、UID 与唯一最高前台应用窗口要求；pinch 范围为屏与窗口可触区，固定档位先避让、再包围层让位、最后局部评分选轴。raw swipe 行为不变。精确错误与容器选择规则以[act 契约](interface.md#6-post-apiact)为准。
 

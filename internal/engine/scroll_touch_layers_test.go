@@ -78,10 +78,10 @@ func TestScrollTouchLayersAxes(t *testing.T) {
 		ref   bool
 		x     int
 	}{
-		{"exclusive_point", scrollOverlayTestRect(500, 0, 580, 2400), 0, false, 270},
-		{"exclusive_ref_extra_axis", scrollOverlayTestRect(200, 0, 880, 2400), 0, true, 100},
-		{"point_no_extra_axis", scrollOverlayTestRect(200, 0, 880, 2400), 0, false, 540},
-		{"foreground_middle", scrollOverlayTestRect(500, 1100, 580, 1300), 2, false, 540},
+		{"exclusive_point", scrollOverlayTestRect(500, 0, 580, 2400), 0, false, 596},
+		{"wide_overlay_ref", scrollOverlayTestRect(200, 0, 880, 2400), 0, true, 896},
+		{"wide_overlay_point", scrollOverlayTestRect(200, 0, 880, 2400), 0, false, 896},
+		{"foreground_middle", scrollOverlayTestRect(500, 1100, 580, 1300), 2, false, 596},
 		{"blocked_point", screenRect(), 2, false, 540},
 		{"blocked_ref", screenRect(), 2, true, 540},
 		{"later_blocker", screenRect(), 1, false, 540},
@@ -106,8 +106,8 @@ func TestScrollTouchLayersAxes(t *testing.T) {
 			if err != nil || p == nil || p.start.X != tc.x || p.end.X != tc.x {
 				t.Fatalf("expected x=%d: %+v %+v", tc.x, p, err)
 			}
-			if tc.name == "foreground_middle" && p.end.Y < 1300 && p.start.Y >= 1100 {
-				t.Fatalf("segment crosses obstacle: %+v", p)
+			if tc.name == "foreground_middle" && (p.start.Y != 1776 || p.end.Y != 624) {
+				t.Fatalf("middle obstacle shortened page: %+v", p)
 			}
 		})
 	}
@@ -135,7 +135,7 @@ func TestScrollTouchLayersDelegate(t *testing.T) {
 			obs, v := scrollLayerInputs(t, specs, 1, 0, 0)
 			op := staticScrollOperation(v.byRaw[want].Ref, "down")
 			p, err := resolveScrollPlan(obs, &op)
-			if p == nil || p.containerIndex != container || p.directRef || p.guardRef != (mode == "guard") {
+			if p == nil || p.containerIndex != container || p.directRef || (p.mode == scrollModeInnerFallback) != (mode != "ancestor") {
 				t.Fatalf("expected delegate %d, got %+v %+v", container, p, err)
 			}
 		})
@@ -149,9 +149,9 @@ func TestScrollTouchLayersRevalidate(t *testing.T) {
 		original, fresh device.Rect
 		order, x        int
 	}{
-		{"keep_original", side, screenRect(), 0, 270},
+		{"keep_original", side, screenRect(), 0, 596},
 		{"keep_despite_new_background", screenRect(), side, 0, 540},
-		{"replan", screenRect(), side, 2, 270},
+		{"replan", screenRect(), side, 2, 596},
 		{"blocked", screenRect(), screenRect(), 2, -1},
 	} {
 		for _, mode := range []string{"ref", "point"} {
@@ -242,10 +242,6 @@ func TestScrollTouchLayersSelector(t *testing.T) {
 				issue42RequireExecutedScroll(t, result)
 				requireEffect(t, result, protocol.EffectObserved)
 				want := swipeCall{displayID: 12, x1: 540, y1: 1776, x2: 540, y2: 624, durationMS: 400}
-				if mode == "remove_background" {
-					// The original exclusive span was [500,2400).
-					want.y1, want.y2 = 1906, 994
-				}
 				proposalRequireSwipe(t, h, want)
 				return
 			}
@@ -339,13 +335,13 @@ func TestScrollTouchLayersGuardrails(t *testing.T) {
 			proposalRequireCandidateExecutable(t, got, front)
 		}
 	})
-	t.Run("normal_before_minimum", func(t *testing.T) {
+	t.Run("exclusive_last_start_preserves_full_page", func(t *testing.T) {
 		small := scrollOverlayTestList(0, scrollOverlayTestRect(0, 0, 1080, 200))
 		obs, v := scrollLayerInputs(t, []rawNodeSpec{root, small, scrollOverlayTestButton(0, scrollOverlayTestRect(0, 100, 1080, 200), "back")}, 1, 0)
 		op := staticScrollOperation(v.byRaw[1].Ref, "down")
 		p, err := resolveScrollPlan(obs, &op)
-		if err != nil || p == nil || p.start.Y-p.end.Y != 91 {
-			t.Fatalf("normal travel with overlap must precede exclusive minimum: %+v %+v", p, err)
+		if err != nil || p == nil || p.start.Y != 99 || p.end.Y != 3 || p.relaxLevel != relaxLevelL1 {
+			t.Fatalf("exclusive start should retain full page: %+v %+v", p, err)
 		}
 	})
 }

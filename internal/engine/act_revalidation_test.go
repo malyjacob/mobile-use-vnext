@@ -1251,8 +1251,8 @@ func TestScrollDynamicRevalidation(t *testing.T) {
 		}
 	})
 
-	t.Run("scroll_all_spans_too_short_rejected", func(t *testing.T) {
-		// Covers N18: blockers fragment safe spans below minScrollTravel -> reject.
+	t.Run("scroll_original_level_has_no_remaining_start", func(t *testing.T) {
+		// Even orthogonal children cannot turn an L1 plan into an L2 dispatch.
 		h, rec := newRevalHarness(t)
 		h.device.scriptCaptures(func(_ *fakeDevice, display device.Display) (device.Capture, error) {
 			return buildScrollList(display, device.Rect{Left: 0, Top: 200, Right: 1080, Bottom: 2200}, nil), nil
@@ -1261,7 +1261,7 @@ func TestScrollDynamicRevalidation(t *testing.T) {
 		listNode := mustFindFirstNodeWithAction(t, currentTree(t, h.engine).Root, protocol.ActionSwipe)
 
 		h.device.scriptCaptures(func(_ *fakeDevice, display device.Display) (device.Capture, error) {
-			blockerTop := transparentNode(3, 1, 2, display.ID, device.Rect{Left: 0, Top: 280, Right: 1080, Bottom: 1240})
+			blockerTop := transparentNode(3, 1, 2, display.ID, device.Rect{Left: 0, Top: 200, Right: 1080, Bottom: 1240})
 			blockerTop.ClassName = "android.widget.HorizontalScrollView"
 			blockerTop.Scrollable = true
 			blockerTop.ResourceID = "inner_overlay_top"
@@ -1283,13 +1283,13 @@ func TestScrollDynamicRevalidation(t *testing.T) {
 			},
 		})
 		if apiErr != nil || res.Outcome != OutcomeNotExecuted || res.Error == nil || res.Error.Code != protocol.CodeTargetChanged {
-			t.Fatalf("fragmented scroll must reject: err=%+v res=%+v", apiErr, res)
+			t.Fatalf("covered L1 scroll must reject: err=%+v res=%+v", apiErr, res)
 		}
 		if res.Error.Details["reason"] != targetChangedReasonTrajectoryBlocked {
-			t.Fatalf("fragmented scroll reason = %#v, want %q", res.Error.Details["reason"], targetChangedReasonTrajectoryBlocked)
+			t.Fatalf("covered L1 scroll reason = %#v, want %q", res.Error.Details["reason"], targetChangedReasonTrajectoryBlocked)
 		}
 		if len(rec.recordedSwipes()) != 0 {
-			t.Fatalf("fragmented scroll must dispatch zero swipes")
+			t.Fatalf("covered L1 scroll must dispatch zero swipes")
 		}
 	})
 

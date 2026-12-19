@@ -139,7 +139,7 @@ func gestureScrollEnv(t *testing.T) (*gestureSettleClue, []*sampleFrame) {
 	dispatch := gestureCapture(t, gestureVerticalSpecs(0))
 	clue := gestureScrollClue(t, projector, dispatch, protocol.ScrollDirectionDown,
 		protocol.ScrollAmountPage,
-		scrollPoint{X: 540, Y: 1800}, scrollPoint{X: 540, Y: 800})
+		scrollPoint{X: 540, Y: 1680}, scrollPoint{X: 540, Y: 720})
 	frames := gestureFrames(t, projector, [3]device.Capture{
 		gestureCapture(t, gestureVerticalSpecs(0)),
 		gestureCapture(t, gestureVerticalSpecs(-80)),
@@ -350,7 +350,7 @@ func TestGestureThreeFrameRejectsInsufficientEvidence(t *testing.T) {
 			page := func(shift int) []rawNodeSpec {
 				specs := gestureVerticalSpecs(shift)
 				return append(specs, rawNodeSpec{Parent: 2,
-					Bounds: device.Rect{Left: 0, Top: 1860 + shift, Right: 1080, Bottom: 1960 + shift},
+					Bounds: device.Rect{Left: 0, Top: 1740 + shift, Right: 1080, Bottom: 1840 + shift},
 					Class:  "android.widget.HorizontalScrollView", Scrollable: true})
 			}
 			return gestureFrames(t, projector, [3]device.Capture{

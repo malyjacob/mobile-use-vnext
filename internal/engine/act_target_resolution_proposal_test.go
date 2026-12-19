@@ -482,7 +482,7 @@ func TestProposalScrollOverflowChildFallsBackWithoutSameViewport(t *testing.T) {
 	pageStep := proposalCaptureStep(func(display device.Display) device.Capture {
 		outer := proposalScrollNode(1, 0, 1, display, outerBounds, "android.widget.FrameLayout")
 		overflowChild := proposalScrollNode(2, 1, 2, display, screenRect(),
-			"androidx.recyclerview.widget.RecyclerView")
+			"android.widget.ScrollView")
 		overflowChild.Children = []int{3}
 		content := proposalNode(3, 2, 3, display,
 			device.Rect{Left: 0, Top: 800, Right: 1080, Bottom: 1000},
@@ -548,7 +548,7 @@ func TestProposalScrollAvoidsLocalTabAndHorizontalCard(t *testing.T) {
 	})
 	proposalRequireExecuted(t, result)
 	proposalRequireSwipe(t, harnessUnderTest, swipeCall{
-		displayID: 12, x1: 540, y1: 2083, x2: 540, y2: 1498, durationMS: 400,
+		displayID: 12, x1: 540, y1: 1776, x2: 540, y2: 624, durationMS: 400,
 	})
 }
 
@@ -557,10 +557,10 @@ func TestProposalScrollHalfScreenChildrenReturnNoSafeTrajectory(t *testing.T) {
 		outer := proposalScrollNode(1, 0, 1, display, screenRect(), "android.widget.ScrollView")
 		topChild := proposalScrollNode(2, 1, 2, display,
 			device.Rect{Left: 0, Top: 0, Right: 1080, Bottom: 1200},
-			"androidx.recyclerview.widget.RecyclerView")
+			"android.widget.ScrollView")
 		bottomChild := proposalScrollNode(3, 1, 2, display,
 			device.Rect{Left: 0, Top: 1200, Right: 1080, Bottom: 2400},
-			"androidx.recyclerview.widget.RecyclerView")
+			"android.widget.ScrollView")
 		outer.Children = []int{2, 3}
 		return revalCapture(display, revalRoot(display.ID, 1), outer, topChild, bottomChild)
 	})
@@ -638,7 +638,7 @@ func TestProposalScrollBottomContainerUsesCenteredTrajectory(t *testing.T) {
 	})
 }
 
-func TestProposalScrollFallsBackToQuarterAxisWithoutSnappingToCenter(t *testing.T) {
+func TestProposalScrollUsesClosestInsetBesidePillar(t *testing.T) {
 	pageStep := proposalCaptureStep(func(display device.Display) device.Capture {
 		outer := proposalScrollNode(1, 0, 1, display, screenRect(), "android.widget.ScrollView")
 		centerPillar := proposalScrollNode(2, 1, 2, display,
@@ -666,6 +666,6 @@ func TestProposalScrollFallsBackToQuarterAxisWithoutSnappingToCenter(t *testing.
 	})
 	proposalRequireExecuted(t, result)
 	proposalRequireSwipe(t, harnessUnderTest, swipeCall{
-		displayID: 12, x1: 270, y1: 1776, x2: 270, y2: 624, durationMS: 400,
+		displayID: 12, x1: 596, y1: 1776, x2: 596, y2: 624, durationMS: 400,
 	})
 }

@@ -126,27 +126,23 @@ func TestScrollContentMovesContainerStableExecuted(t *testing.T) {
 
 // scrollPageWithInnerScope returns the ordinary page with one extra inner
 // scroll scope, so the observed and the fresh frame can disagree about the
-// provable center line.
+// safety of the original down point.
 func scrollPageWithInnerScope(base []rawNodeSpec, rect device.Rect) []rawNodeSpec {
 	specs := append([]rawNodeSpec(nil), base...)
 	return append(specs, rawNodeSpec{Parent: 1, Bounds: rect,
 		Class: "androidx.recyclerview.widget.RecyclerView", Scrollable: true})
 }
 
-// TestScrollStaticAvoidsInnerScope is the static half of the split: a published
-// inner scroll scope is no longer a post-claim rejection, because the planner
-// removes it from the plan. The trajectory is shorter and stays outside it.
+// An inner scope away from DOWN leaves the full page available.
 func TestScrollStaticAvoidsInnerScope(t *testing.T) {
 	for name, tc := range map[string]struct {
 		inner device.Rect
 		want  swipeCall
 	}{
-		// [0,1800): extent 1800, margin 180, usable 1440, page 864.
-		"start": {inner: device.Rect{Left: 0, Top: 1800, Right: 1080, Bottom: 2400},
-			want: swipeCall{displayID: 12, x1: 540, y1: 1332, x2: 540, y2: 468, durationMS: 400}},
-		// [1200,2400): extent 1200, margin 120, usable 960, page 576.
-		"end": {inner: device.Rect{Left: 0, Top: 800, Right: 1080, Bottom: 1200},
-			want: swipeCall{displayID: 12, x1: 540, y1: 2088, x2: 540, y2: 1512, durationMS: 400}},
+		"below_start": {inner: device.Rect{Left: 0, Top: 1800, Right: 1080, Bottom: 2400},
+			want: swipeCall{displayID: 12, x1: 540, y1: 1776, x2: 540, y2: 624, durationMS: 400}},
+		"middle": {inner: device.Rect{Left: 0, Top: 800, Right: 1080, Bottom: 1200},
+			want: swipeCall{displayID: 12, x1: 540, y1: 1776, x2: 540, y2: 624, durationMS: 400}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t)
@@ -173,20 +169,18 @@ func TestScrollStaticAvoidsInnerScope(t *testing.T) {
 	}
 }
 
-// TestScrollDynamicSegmentConflictReplans proves a conflict at the start, end,
-// or middle of the original segment invalidates that segment, after which the
-// fresh longest safe span is planned as one whole segment.
+// Only a change at DOWN requires a new plan.
 func TestScrollDynamicSegmentConflictReplans(t *testing.T) {
 	cases := map[string]struct {
 		inner device.Rect
 		want  swipeCall
 	}{
 		"start": {inner: device.Rect{Left: 0, Top: 1700, Right: 1080, Bottom: 2400},
-			want: swipeCall{displayID: 12, x1: 540, y1: 1258, x2: 540, y2: 442, durationMS: 400}},
+			want: swipeCall{displayID: 12, x1: 540, y1: 1683, x2: 540, y2: 531, durationMS: 400}},
 		"end": {inner: device.Rect{Left: 0, Top: 600, Right: 1080, Bottom: 700},
-			want: swipeCall{displayID: 12, x1: 540, y1: 1958, x2: 540, y2: 1142, durationMS: 400}},
+			want: swipeCall{displayID: 12, x1: 540, y1: 1776, x2: 540, y2: 624, durationMS: 400}},
 		"middle": {inner: device.Rect{Left: 0, Top: 1500, Right: 1080, Bottom: 1600},
-			want: swipeCall{displayID: 12, x1: 540, y1: 1110, x2: 540, y2: 390, durationMS: 400}},
+			want: swipeCall{displayID: 12, x1: 540, y1: 1776, x2: 540, y2: 624, durationMS: 400}},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -209,7 +203,7 @@ func TestScrollDynamicSegmentConflictReplans(t *testing.T) {
 			}
 			calls := swipeCalls(h)
 			if len(calls) != 1 || calls[0] != tc.want {
-				t.Fatalf("swipe = %+v, want fresh whole-segment plan %+v", calls, tc.want)
+				t.Fatalf("swipe = %+v, want start-anchored plan %+v", calls, tc.want)
 			}
 		})
 	}
@@ -270,7 +264,7 @@ func TestScrollPointSelectorAvoidsInnerScope(t *testing.T) {
 	if result.Outcome != OutcomeExecuted {
 		t.Fatalf("outcome = %s error %+v", result.Outcome, result.Error)
 	}
-	want := swipeCall{displayID: 12, x1: 540, y1: 1332, x2: 540, y2: 468, durationMS: 400}
+	want := swipeCall{displayID: 12, x1: 540, y1: 1776, x2: 540, y2: 624, durationMS: 400}
 	calls := swipeCalls(h)
 	if len(calls) != 1 || calls[0] != want {
 		t.Fatalf("swipe = %+v, want %+v", calls, want)
@@ -287,7 +281,7 @@ func TestScrollPublishedOverlayScopeAvoided(t *testing.T) {
 		{Parent: 0, Bounds: screenRect(), Class: "android.widget.ScrollView", Scrollable: true},
 		{Parent: 1, Bounds: device.Rect{Left: 0, Top: 1000, Right: 1080, Bottom: 1200},
 			Class: "android.widget.TextView", Text: "alpha"},
-		// Root-level overlay scroll container drawn over the old start point.
+		// The overlay begins below the ideal down point.
 		{Parent: 0, Bounds: device.Rect{Left: 0, Top: 2100, Right: 1080, Bottom: 2400},
 			Class: "androidx.recyclerview.widget.RecyclerView", Scrollable: true},
 	}
@@ -303,7 +297,7 @@ func TestScrollPublishedOverlayScopeAvoided(t *testing.T) {
 	if result.Outcome != OutcomeExecuted {
 		t.Fatalf("outcome = %s error %+v", result.Outcome, result.Error)
 	}
-	want := swipeCall{displayID: 12, x1: 540, y1: 1554, x2: 540, y2: 546, durationMS: 400}
+	want := swipeCall{displayID: 12, x1: 540, y1: 1776, x2: 540, y2: 624, durationMS: 400}
 	calls := swipeCalls(h)
 	if len(calls) != 1 || calls[0] != want {
 		t.Fatalf("swipe = %+v, want %+v", calls, want)

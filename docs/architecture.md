@@ -160,9 +160,9 @@ ref 使用[同窗重叠四级梯队](interface.md#同窗重叠四级梯队)：L1
 
 ### 受控滚动与原始手势
 
-scroll 按 direction/amount 在选定容器内规划：step/half/page/full 比例为 15%/30%/60%/85%，最小行程 32/48/48/48px，注入时长 500/450/400/300ms。三条基础轴线按中心、25%、75% 搜索；直接 ref 可补至多八线。选点段先扣永久禁区，再按同级策略让位或评分，重验原段失败可在原容器同级重选。
+scroll 按 direction/amount 在选定容器的完整裁剪视口内计算目标行程，step/half/page/full 比例为 15%/30%/60%/85%，最小行程 32/48/48/48px，注入时长 500/450/400/300ms。ACTION_DOWN 起点在二维可行域内选择，沿途同轴子滚动容器为硬禁区，正交层静默让位，方向未知的风险层可在 L3 以 `overlapped_trajectory` 警告执行。L1/L2 共同优先最大实际行程，等长优先 L1。网格边线最多 128 条，超限时使用固定采样并在证据不足时拒绝。
 
-坐标 scroll 保留容器身份与轨迹重验。前景容器轴不兼容时可尝试其他同轴候选；同窗无法唯一消歧时按面积、中心距离、遍历次序择优并警告。容器提升与内层委托、轴向判据见[接口契约](interface.md#静态目标解析与-5-码-422-正交收口)。raw swipe 保留起点集合证明及原始手势语义。
+坐标 scroll 先按已知窗口清单过滤，再在选定分支内规划。前景容器轴不兼容时可尝试其他同轴候选，方向冲突的子容器进入风险层。跨入口共用同一轨迹规划器，容器提升、内层委托、重验原段复用和风险签名见[接口契约](interface.md#静态目标解析与-5-码-422-正交收口)。ACTION_DOWN 起点可跨越窗口区域，MOVE/UP 只要求在屏内，探针以线段穿越读数验证此边界。raw swipe 保留起点集合证明及原始手势语义。
 
 ### 坐标输入与双指手势
 
@@ -353,7 +353,7 @@ flowchart LR
 
 ### 发布
 
-版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.82.0` / 契约 `59` / versionCode `86`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹，手机清单的 `mcp` 字段固定记录 SDK 版本、最新协议 `2026-07-28` 与有序 `supported_protocols=["2026-07-28","2025-11-25","2025-06-18"]`。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物，手机清单核验同时强制比对 `mcp` 字段。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。
+版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.83.0` / 契约 `59` / versionCode `87`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹，手机清单的 `mcp` 字段固定记录 SDK 版本、最新协议 `2026-07-28` 与有序 `supported_protocols=["2026-07-28","2025-11-25","2025-06-18"]`。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物，手机清单核验同时强制比对 `mcp` 字段。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。
 
 ## 维护采证隔离
 
