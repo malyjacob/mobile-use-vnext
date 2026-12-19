@@ -18,6 +18,16 @@ func TestEvidenceCaptureExactParserInputAndFallback(t *testing.T) {
 			calls := 0
 			xml := []byte(captureXML)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/hierarchy" {
+					if r.URL.Query().Get("compressed") != "0" || r.URL.Query().Get("max_depth") != "50" {
+						t.Errorf("unexpected GET policy")
+					}
+				} else if fallback {
+					body, _ := io.ReadAll(r.Body)
+					if !bytes.Contains(body, []byte(`"params":[false,50]`)) {
+						t.Errorf("unexpected RPC policy")
+					}
+				}
 				if fallback && r.URL.Path == "/hierarchy" {
 					w.WriteHeader(404)
 					return
@@ -32,7 +42,7 @@ func TestEvidenceCaptureExactParserInputAndFallback(t *testing.T) {
 			defer server.Close()
 			d.testBase = server.URL
 			cap, sidecar, err := d.CaptureWithEvidence(ctx, device.Display{ID: 0, Width: 1080, Height: 2400})
-			if err != nil || calls != 1 || !bytes.Equal(sidecar.XML, xml) || sidecar.Source != map[bool]string{false: "hierarchy", true: "legacy_rpc"}[fallback] || !sidecar.Compressed || sidecar.MaxDepth != 50 {
+			if err != nil || calls != 1 || !bytes.Equal(sidecar.XML, xml) || sidecar.Source != map[bool]string{false: "hierarchy", true: "legacy_rpc"}[fallback] || sidecar.Compressed || sidecar.MaxDepth != 50 {
 				t.Fatalf("same-frame evidence mismatch: %v", err)
 			}
 			if len(cap.Nodes) == 0 {

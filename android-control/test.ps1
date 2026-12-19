@@ -316,6 +316,9 @@ if ($LASTEXITCODE -ne 0) {
     throw "SelfDeployRecoveryTest failed with exit code $LASTEXITCODE"
 }
 
+# The adapter fixture targets the production class compiled against android.jar.
+& (Join-Path $PSScriptRoot 'test-hierarchy-adapter.ps1') -JdkRoot $JdkRoot
+
 # Front-end checks run only after every JVM test passed; never silently skip them.
 if (-not $SkipWeb) {
     & pnpm --dir $webDirectory exec tsc --noEmit

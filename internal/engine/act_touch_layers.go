@@ -43,7 +43,7 @@ func newTouchLayers(c *device.Capture, topo *tapRawTopology, view *tapPublicView
 }
 
 func rawTouchBlocker(n *device.RawNode) bool {
-	return n != nil && (n.Clickable || n.LongClickable || n.Scrollable || n.Editable || n.Checkable || n.Password)
+	return n != nil && (n.EffectiveTap() || n.LongClickable || n.Scrollable || n.Editable || n.Checkable || n.Password)
 }
 
 func (l *touchLayers) valid(i int) bool {

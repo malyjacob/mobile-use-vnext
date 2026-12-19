@@ -35,7 +35,7 @@ func testNode(
 	}
 }
 
-// testFullTree exercises the compact tree v5 geometry split: the synthetic root
+// testFullTree exercises the compact tree v6 geometry split: the synthetic root
 // and scroll containers carry rectangles while every other delivered node
 // carries only its center point.
 func testFullTree() *protocol.ReadTree {
@@ -77,7 +77,7 @@ func testFullTree() *protocol.ReadTree {
 	}
 }
 
-const fullGolden = `tree v5 full nodes=9
+const fullGolden = `tree v6 full nodes=9
 
 n1 root 0,0,1080,2400
  n2 group 540,110
@@ -137,7 +137,7 @@ func testDelta() *protocol.ReadDelta {
 	}
 }
 
-const deltaGolden = `tree v5 delta base=O3 changes=7
+const deltaGolden = `tree v6 delta base=O3 changes=7
 
 ~ n7 label=["WLAN 已关闭"] actions=["tap"]
 ~ n8 checked=false
@@ -169,14 +169,14 @@ func TestEncodeDeltaGoldenBytesAndShortBase(t *testing.T) {
 	if !ok {
 		t.Fatal("delta is not encodable")
 	}
-	const wantHeader = "tree v5 delta base=_3 changes=7\n\n"
+	const wantHeader = "tree v6 delta base=_3 changes=7\n\n"
 	if !strings.HasPrefix(block, wantHeader) {
 		t.Fatalf("delta header = %q, want prefix %q", block, wantHeader)
 	}
 	withLongBase := deltaGolden
 	withShortBase := strings.Replace(
 		withLongBase,
-		"tree v5 delta base=O3 changes=7\n\n",
+		"tree v6 delta base=O3 changes=7\n\n",
 		wantHeader,
 		1,
 	)
@@ -218,7 +218,7 @@ func TestEncodeFullEqualAncestorAbbreviation(t *testing.T) {
 	if !ok {
 		t.Fatal("tree is not encodable")
 	}
-	const want = `tree v5 full nodes=8
+	const want = `tree v6 full nodes=8
 
 n1 root 0,0,100,200
  n2 group 10,20
@@ -281,7 +281,7 @@ func TestEncodeFullTruncatedColumnOrder(t *testing.T) {
 	if !ok {
 		t.Fatal("tree with truncated labels is not encodable")
 	}
-	const want = `tree v5 full nodes=7
+	const want = `tree v6 full nodes=7
 
 n1 root 0,0,1080,2400
  n2 button 540,120 "很长的标题" resource="app:id/title" truncated=true
@@ -340,7 +340,7 @@ func TestEncodeDeltaSetBoundsForms(t *testing.T) {
 	if !ok {
 		t.Fatal("delta is not encodable")
 	}
-	const want = `tree v5 delta base=O1 changes=4
+	const want = `tree v6 delta base=O1 changes=4
 
 ~ n2 bounds=hidden
 ~ n3 bounds=null
@@ -377,7 +377,7 @@ func TestEncodeDeltaSetTruncatedThreeStates(t *testing.T) {
 	if !ok {
 		t.Fatal("delta with truncation assignment is not encodable")
 	}
-	const want = `tree v5 delta base=O1 changes=4
+	const want = `tree v6 delta base=O1 changes=4
 
 ~ n2 truncated=true
 ~ n3 truncated=false
@@ -420,7 +420,7 @@ func TestEncodeDeltaTruncatedDefinitions(t *testing.T) {
 	if !ok {
 		t.Fatal("delta definitions with truncation are not encodable")
 	}
-	const want = `tree v5 delta base=O1 changes=2
+	const want = `tree v6 delta base=O1 changes=2
 
 + n2 button 10,20 "很长的标题" resource="app:id/title" truncated=true
 = n4 group truncated=true
@@ -459,7 +459,7 @@ func TestEncodeChainDefinitionsRemainLossless(t *testing.T) {
 	if !ok {
 		t.Fatal("chain tree is not encodable")
 	}
-	const want = `tree v5 full nodes=5
+	const want = `tree v6 full nodes=5
 
 n1 root 0,0,100,200
  chain [n2 n3] group
@@ -487,7 +487,7 @@ func TestEncodeRejectsNonCompactOrInvalidInputs(t *testing.T) {
 	}
 }
 
-// TestEncodeRejectsInvalidGeometry keeps the v5 geometry invariants at the
+// TestEncodeRejectsInvalidGeometry keeps the v6 geometry invariants at the
 // encoder boundary: compact rectangles belong to root and scroll only, details
 // never carry points, and malformed rectangles or unknown states are rejected.
 func TestEncodeRejectsInvalidGeometry(t *testing.T) {

@@ -79,6 +79,13 @@ type tapPlan struct {
 	took                      time.Duration
 }
 
+// The immutable original raw bindings point into the observation's sealed
+// table. Compare only after the existing matcher has identified each new
+// binding. A change of inference rule matters even within the same grade.
+func (p *tapPlan) changedTapProof(original, fresh *device.RawNode) bool {
+	return p.action == string(protocol.ActionTap) && original.TapProof() != fresh.TapProof()
+}
+
 type tapRawTopology struct {
 	capture *device.Capture
 	tin     []int

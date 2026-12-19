@@ -1,5 +1,8 @@
 # 小黑盒点赞节点属性缺失排查记录
 
+> 同日补证见[小黑盒点赞区的触摸绑定、无障碍动作与引擎回放](xiaoheihe-a11y-live-evidence.md)。
+> 下文保留首次排查的结论和限制。补证已实测 §5、§6.5 所列的动作和服务标志，查明点赞区绑定，并限定了 §4 第 2 项断父所需的窗口缓存条件。
+
 日期：2026-12-19。**涉及实机只读排查**；未修改源码、未构建或覆盖安装 APK、未起草提案、未改动 `docs/`。原始节点树、帖子文案、作者信息、截图、设备序列号与凭据均不入库。
 
 ## 1. 分诊、基线与范围
@@ -132,7 +135,7 @@ Android `View.toString()` 首段 9 位标记含义：第 1 位 `V/I/G`（可见/
    - 点赞项外层两层容器、`ShineButton`（`image`）与数字文本（`text`）全部存在且均无 action（排除被 `compressed` 或 `compact` 丢弃）；
    - 收藏项与评论项外层节点均带 `tap`（注意：`tree v5` 的 `compact` 视图会按默认规则在 `button` 行省略 `tap` 字样，不是缺能力）；
    - `DecorView` 至 `SmartSwipeWrapper` 等多层无语义包装容器保留在 `detailed` 树中（印证 `FLAG_INCLUDE_NOT_IMPORTANT_VIEWS` 实际为开启态）。
-6. `act({"reference":"<O_post>","operation":{"type":"tap","target":{"ref":"<点赞数字ref>"}}})`：只读静态拒收，不会改动账号点赞状态。预期返回：
+6. 首次排查对当时的观察执行了 `act({"reference":"<O_post>","operation":{"type":"tap","target":{"ref":"<点赞数字ref>"}}})`，得到静态拒绝。**只读复核应跳过此步**。新观察的节点能力或绑定可能变化，真实 `act` 可能触发点赞。历史返回如下。
    - `outcome=not_executed`、`error="unsupported_node_action"`；
    - `error.details.reason="no_interactive_ancestor"`、`target_actions=[]`、`target_center` 位于点赞数字文本矩形中心。
 7. （可选，默认跳过）仅在明确允许改动账号点赞状态时，用外层容器中心坐标（而非仅文本行）发起坐标点击验证触摸响应，随后再点一次恢复原状态。

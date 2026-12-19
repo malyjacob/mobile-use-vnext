@@ -1,7 +1,7 @@
 # 维护观察证据
 
 维护采证用于比较同一次采集的 XML、原始节点和公开投影。引擎持有唯一证据槽和导出权限；
-端点不访问第二条设备通道。维护版本为 `1`，共同契约仍为 `58`，不增加 MCP 工具或 `/api/*` 字段。
+端点不访问第二条设备通道。维护版本为 `1`，共同契约为 `59`，维护接口独立于 MCP 工具和 `/api/*`。
 
 ## 开启和关闭
 
@@ -26,7 +26,7 @@
 全部为 POST、请求上限 8 KiB，使用 Agent bearer，另带三个精确匹配的头：
 
 ```text
-X-Mobile-Use-Contract: 58
+X-Mobile-Use-Contract: 59
 X-Mobile-Use-Evidence-Version: 1
 X-Mobile-Use-Service-Instance: <GET /health 的 service_instance_id>
 ```
@@ -49,7 +49,7 @@ X-Mobile-Use-Service-Instance: <GET /health 的 service_instance_id>
 为 `409 evidence_unavailable`。新采证遇非空槽或未释放的在途资源为 `409 evidence_busy`。
 
 capture 复用 observe，固定 full=true、image=false、wait_ms=0，遵守原工作位、会话、显示、
-期限和发布门禁。只执行一次 Capture，保留原 compressed=true、max_depth=50 和回退语义。
+期限和发布门禁。只执行一次 Capture，请求 `compressed=false`、`max_depth=50`，404 回退沿用相同参数和期限。
 同 P 同指纹只返回普通操作视图及维护元数据，不重采、不重放完整 observation；不同指纹或将普通 P
 用于维护 capture 为 `409 evidence_request_conflict`；普通入口复用仍受保护的维护 P 只返回原操作视图，不重新执行。代次单调增加且失败不回退，旧请求不能在 P 淘汰后重采，
 此时返回 `409 evidence_request_stale`。响应丢失先查 status，不能换新代次盲重试。
@@ -63,8 +63,15 @@ capture 复用 observe，固定 full=true、image=false、wait_ms=0，遵守原�
 `hierarchy.xml` 是该次 parser 实际消费的 UTF-8 字节；来源为 hierarchy 或 legacy_rpc。
 `capture.json` 保留 Capture 的原始字段、RawNode 的 Has* 存在性标志、窗口及显示事实，字段名沿用
 Go 原始事实类型。Source/ContextSource 的索引指向这个 Capture.Nodes；公开树使用最终发布 ref，
-compact 单独保存。原始 XML 已经过 Android 压缩和 Java 遍历过滤，不含过滤前全部节点；
+compact 单独保存。采集请求关闭层级压缩，系统可见性、深度上限和 Java 遍历仍会过滤节点。
 “同帧”表示同次采集来源，不保证 Android 全树是原子瞬时快照。
+
+### 点击证据与回放
+
+- manifest 中 `compressed=false`、`max_depth=50` 标明实际请求策略。确认 Android 的生效开关还需查看同实例的 `FLAG_INCLUDE_NOT_IMPORTANT_VIEWS`。
+- `hierarchy.xml` 中的 `a11y-click` 仅记录标准点击声明，缺失表示未知。`tap-hints` 是四位小写十六进制，位 0–13 依次记录重要性、上下文点击、朗读焦点、标题、窗格标题、动态区域、范围、可点击 span、触摸委托、长按或上下文动作、状态说明、工具提示、输入提示和缺失子槽。位 14、15 为零。全假写 `0000`，整组缺失不能解释为全假。
+- `window-meta-missing="true"` 与显式 `display-id` 互斥。窗口 `region-read="true"` 仅说明区域读取成功且非空，还须验证原始 `touchable` 和 `rect`。回退到窗口边界的值不作为推断依据。
+- `capture.json` 的 `TapEvidence` 保留原始序位、缺失及过滤事实。`TapProofs` 与 `Nodes` 一一对应，可取 `none`、`native`、`declared`、`inferred_G`、`inferred_R`、`inferred_I`。导出工具核对版本、采集策略、成员长度与哈希后，从解码的原始节点重算并比较证明表。离线分析也须重新准备采集，不能从表值直接授予动作。通过 `source.json` 对照外层 ref 的详细与 compact 等级，规则定义见[架构](architecture.md#点击证据的生成与重验)。
 
 | 资源 | 限制 |
 | --- | --- |

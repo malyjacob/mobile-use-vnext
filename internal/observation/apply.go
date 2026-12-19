@@ -17,7 +17,7 @@ func notRepresentable(format string, args ...any) error {
 
 type applyAdapter[N, S any] struct {
 	planAdapter[N, S]
-	ApplySet              func(N, S)
+	ApplySet              func(N, S) error
 	SetTouchesInteraction func(S) bool
 }
 
@@ -63,7 +63,7 @@ func nodeApplyAdapter() applyAdapter[*protocol.Node, protocol.SetNode] {
 		planAdapter: nodePlanAdapter(),
 		ApplySet:    applyNodeSet,
 		SetTouchesInteraction: func(change protocol.SetNode) bool {
-			return change.Label.Set || change.Actions.Set || change.Checked.Set ||
+			return change.Label.Set || change.Actions.Set || change.TapConfidence.Set || change.Checked.Set ||
 				change.Value.Set || change.Hint.Set || change.Axis.Set || change.Resource.Set
 		},
 	}
@@ -247,7 +247,9 @@ func applyStructuralDelta[N, S any](baseRoot N, delta structuralDelta[N, S],
 	}
 
 	for _, ref := range sortedRefMapKeys(delta.Set) {
-		adapter.ApplySet(nodes[ref], delta.Set[ref])
+		if err := adapter.ApplySet(nodes[ref], delta.Set[ref]); err != nil {
+			return zero, notRepresentable("set %q: %v", ref, err)
+		}
 	}
 	for _, ref := range base.Order {
 		if live[ref] && adapter.Role(nodes[ref]) != adapter.Role(base.Nodes[ref]) {
@@ -263,6 +265,9 @@ func applyStructuralDelta[N, S any](baseRoot N, delta structuralDelta[N, S],
 		node, exists := nodes[ref]
 		if !exists {
 			return zero, notRepresentable("materialization references missing %q", ref)
+		}
+		if !adapter.ValidTap(node) {
+			return zero, notRepresentable("node %q has invalid tap confidence", ref)
 		}
 		children := make([]N, 0, len(finalChildren[ref]))
 		for _, child := range finalChildren[ref] {
@@ -534,7 +539,12 @@ func sortedRefMapKeys[V any](values map[string]V) []string {
 	return out
 }
 
-func applyNodeSet(node *protocol.Node, change protocol.SetNode) {
+func applyNodeSet(node *protocol.Node, change protocol.SetNode) error {
+	c, err := protocol.ApplyTapSet(node.Actions, node.TapConfidence, change.Actions, change.TapConfidence, node.Context || node.Role == protocol.RoleRoot)
+	if err != nil {
+		return err
+	}
+	node.TapConfidence = c
 	if change.Label.Set {
 		node.Label = append([]string{}, change.Label.Value...)
 	}
@@ -575,6 +585,7 @@ func applyNodeSet(node *protocol.Node, change protocol.SetNode) {
 	if change.Resource.Set {
 		node.Resource = cloneOptionalString(change.Resource.Value)
 	}
+	return nil
 }
 
 func isCheckableRole(role protocol.Role) bool {

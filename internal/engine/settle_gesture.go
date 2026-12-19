@@ -553,7 +553,7 @@ type gestureOutsideIdentity struct {
 func gestureOutsideKey(node device.RawNode) gestureOutsideIdentity {
 	return gestureOutsideIdentity{
 		Package: node.Package, Class: node.ClassName, ResourceID: node.ResourceID,
-		Clickable: node.Clickable, LongClickable: node.LongClickable,
+		Clickable: node.EffectiveTap(), LongClickable: node.LongClickable,
 		Scrollable: node.Scrollable, Editable: node.Editable,
 		Checkable: node.Checkable, Password: node.Password,
 		HasEnabled: node.HasEnabled, Enabled: node.Enabled,
@@ -580,7 +580,7 @@ func gestureNodeKeyOf(node *device.RawNode) gestureNodeKey {
 	return gestureNodeKey{
 		Package: node.Package, Class: node.ClassName,
 		ResourceID: node.ResourceID, Text: node.Text, Description: node.Description,
-		Clickable: node.Clickable, LongClickable: node.LongClickable,
+		Clickable: node.EffectiveTap(), LongClickable: node.LongClickable,
 		Scrollable: node.Scrollable, Editable: node.Editable,
 		Checkable: node.Checkable, Password: node.Password,
 		HasEnabled: node.HasEnabled, Enabled: node.Enabled,
@@ -1204,9 +1204,9 @@ func gestureSwipePointCompatible(oldRaw, newRaw *device.RawNode, x, y int,
 			return false
 		}
 	}
-	oldActive := knownTrue(left.Clickable) || knownTrue(left.LongClickable) ||
+	oldActive := left.EffectiveTap || knownTrue(left.LongClickable) ||
 		knownTrue(left.Scrollable) || oldRaw.Editable
-	newActive := knownTrue(right.Clickable) || knownTrue(right.LongClickable) ||
+	newActive := right.EffectiveTap || knownTrue(right.LongClickable) ||
 		knownTrue(right.Scrollable) || newRaw.Editable
 	if oldActive || newActive {
 		if compareOptional(left.Text, right.Text) == triMismatch ||

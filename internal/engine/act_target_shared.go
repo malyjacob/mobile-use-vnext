@@ -696,14 +696,18 @@ func buildActionCandidates(obs *observationState, view *tapPublicView,
 	out := make([]map[string]any, 0, limit)
 	for index := 0; index < limit; index++ {
 		item := evaluated[index]
-		out = append(out, map[string]any{
+		candidate := map[string]any{
 			"ref":        item.entry.node.Ref,
 			"role":       string(item.entry.node.Role),
 			"actions":    tapPublicActions(item.entry.node),
 			"bounds":     []int{item.clipped.Left, item.clipped.Top, item.clipped.Right, item.clipped.Bottom},
 			"relation":   item.entry.relation,
 			"executable": item.executable,
-		})
+		}
+		if c := item.entry.node.TapConfidence; c == protocol.TapDeclared || c == protocol.TapInferred {
+			candidate["tap_confidence"] = string(c)
+		}
+		out = append(out, candidate)
 	}
 	if len(out) == 0 {
 		return nil

@@ -115,9 +115,15 @@ final class ShizukuHierarchyEvidence {
         final int[] bounds;
         final int[] touchable;
         final boolean rect;
+        final boolean regionRead;
 
         WindowRecord(int id, int type, int layer, String packageName, int[] bounds,
                 int[] touchable, boolean rect) {
+            this(id, type, layer, packageName, bounds, touchable, rect, false);
+        }
+
+        WindowRecord(int id, int type, int layer, String packageName, int[] bounds,
+                int[] touchable, boolean rect, boolean regionRead) {
             this.id = id;
             this.type = type;
             this.layer = layer;
@@ -125,6 +131,7 @@ final class ShizukuHierarchyEvidence {
             this.bounds = copyRect(bounds);
             this.touchable = touchable == null ? this.bounds : copyRect(touchable);
             this.rect = rect;
+            this.regionRead = regionRead;
         }
 
         private static int[] copyRect(int[] value) {

@@ -38,13 +38,14 @@ func smallContinuityPair() (frame1, frame2 *device.Capture) {
 func deepNestedContainersPair(depth int) (frame1, frame2 *device.Capture) {
 	build := func(shiftY int, auxLabel string) *device.Capture {
 		capBuilder := newCap(1080, 2400)
-		curParent := capBuilder.root()
+		root := capBuilder.root()
+		curParent := root
 		for layer := 0; layer < depth; layer++ {
 			inset := layer * 2
 			curParent = capBuilder.add(curParent, withClass(visible(rect(inset, 100+shiftY+inset, 1080-inset, 2300-inset)), "android.widget.FrameLayout"))
 		}
 		capBuilder.add(curParent, clickable(withRes(withClass(withText(visible(rect(200, 1100+shiftY, 880, 1220+shiftY)), "立即确认"), "android.widget.Button"), "app:id/confirm")))
-		capBuilder.add(capBuilder.root(), withText(withClass(visible(rect(40, 20, 400, 90)), "android.widget.TextView"), auxLabel))
+		capBuilder.add(root, withText(withClass(visible(rect(40, 20, 400, 90)), "android.widget.TextView"), auxLabel))
 		return capBuilder.capture()
 	}
 	return build(0, "状态: 准备"), build(4, "状态: 就绪")

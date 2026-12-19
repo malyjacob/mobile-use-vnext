@@ -566,7 +566,7 @@ func resultObservationIDFromMap(root map[string]any) string {
 
 func isResultV4BlockStart(line string) bool {
 	for _, prefix := range []string{
-		"tree v5 ", "inspect v3 ", "shell v2 ", "shell v1 ",
+		"tree v6 ", "inspect v4 ", "shell v2 ", "shell v1 ",
 		"timeline v1 ", "app_items v1 ", "app_tasks v1 ",
 	} {
 		if strings.HasPrefix(line, prefix) {
@@ -599,9 +599,9 @@ func decodeResultV4Block(line string, rest []string, root map[string]any, put fu
 		var value any
 		var err error
 		switch {
-		case strings.HasPrefix(line, "tree v5 full "):
+		case strings.HasPrefix(line, "tree v6 full "):
 			value, err = parseFullTreeTextValue(block, id)
-		case strings.HasPrefix(line, "tree v5 delta "):
+		case strings.HasPrefix(line, "tree v6 delta "):
 			value, err = parseDeltaTextValue(block, id)
 		default:
 			return 0, fmt.Errorf("unknown tree block")
@@ -1756,7 +1756,7 @@ func expectedResultV4(t *testing.T, raw []byte, isError bool, requestRef ...stri
 	pruneResultV4Image(root, "image")
 	pruneResultV4Time(root, "captured_at")
 	if inspection, ok := root["inspection"].(map[string]any); ok {
-		// The inspect v3 block omits inspection.origin; the decoder restores
+		// The inspect v4 block omits inspection.origin; the decoder restores
 		// presence with an empty placeholder so protocol.Decode still admits
 		// discovery examples.
 		inspection["origin"] = ""

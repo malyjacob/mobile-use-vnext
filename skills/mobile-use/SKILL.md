@@ -19,6 +19,8 @@ Track task IDs and ownership for handback, plus the latest ready `O` and relevan
 
 ## 2. Resolve the target before acting
 
+On a full node with tap, omitted `tap_confidence` means `native` (reported clickable). `declared` means the app advertises a click. `inferred` means the layout suggests one. No tap means no grade. A delta keeps the named full baseline's grade unless it sets one or clears it with `null`. All grades allow normal bubbling. Verify the effect before retrying.
+
 Check the row, parent, and nearby labels—two buttons named “Remove” may act on different items. Prefer a supported node ref; use a focused `inspect` on the same observation for ambiguous labels, and confirm any suggested candidate or ancestor matches the intended item. If blocked (`no_safe_point`, `no_safe_trajectory`, or `blocking_refs`, even by a scroll container), clear the overlay, scroll it into view, or inspect rather than blindly tapping coordinates through the blocker.
 
 **Reading a changing list.** Suppose full `O4821_72` shows “Ava” in `n4`, a delta on `_72` changes it to “Ben”, and the next delta on `_72` changes only the title. That last observation shows “Ava” again. Apply each delta to its named full tree, use the latest complete `O` for input, and call `observe(full=true)` if the base is missing.

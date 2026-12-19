@@ -282,7 +282,7 @@ func thresholdReadTree(changedBytes, stableBytes int) *protocol.ReadTree {
 }
 
 // thresholdDeltaFixture uses two independent label lengths. The changed label
-// contributes to both tree v5 blocks. The unchanged public label contributes
+// contributes to both tree v6 blocks. The unchanged public label contributes
 // only to the full block, which makes an exact 80% boundary constructible
 // without changing topology.
 func thresholdDeltaFixture(t *testing.T) (
@@ -298,11 +298,11 @@ func thresholdDeltaFixture(t *testing.T) (
 		}
 		probeFullText, ok := treetext.EncodeFull("Osynthetic", probe)
 		if !ok {
-			t.Fatal("encode threshold full as tree v5")
+			t.Fatal("encode threshold full as tree v6")
 		}
 		probeDeltaText, ok := treetext.EncodeDelta("Osynthetic", probeDelta)
 		if !ok {
-			t.Fatal("encode threshold delta as tree v5")
+			t.Fatal("encode threshold delta as tree v6")
 		}
 		// Increasing the changed label by one byte raises 10*delta by ten and
 		// 8*full by eight, closing this gap by two.
@@ -324,19 +324,19 @@ func thresholdDeltaFixture(t *testing.T) (
 		}
 		belowFullText, ok := treetext.EncodeFull("Osynthetic", belowTree)
 		if !ok {
-			t.Fatal("encode below-boundary full as tree v5")
+			t.Fatal("encode below-boundary full as tree v6")
 		}
 		belowDeltaText, ok := treetext.EncodeDelta("Osynthetic", belowDelta)
 		if !ok {
-			t.Fatal("encode below-boundary delta as tree v5")
+			t.Fatal("encode below-boundary delta as tree v6")
 		}
 		equalFullText, ok := treetext.EncodeFull("Osynthetic", equalTree)
 		if !ok {
-			t.Fatal("encode boundary full as tree v5")
+			t.Fatal("encode boundary full as tree v6")
 		}
 		equalDeltaText, ok := treetext.EncodeDelta("Osynthetic", equalDelta)
 		if !ok {
-			t.Fatal("encode boundary delta as tree v5")
+			t.Fatal("encode boundary delta as tree v6")
 		}
 		if baselineDeltaDenominator*len(belowDeltaText) >=
 			baselineDeltaNumerator*len(belowFullText) ||
@@ -409,10 +409,10 @@ func TestTreeTextDeltaMeasurementUsesUTF8BlockBytes(t *testing.T) {
 	fullText, fullOK := treetext.EncodeFull("Osynthetic", current)
 	deltaText, deltaOK := treetext.EncodeDelta("Osynthetic", selected)
 	if !fullOK || !deltaOK {
-		t.Fatal("encode UTF-8 tree-v5 blocks")
+		t.Fatal("encode UTF-8 tree-v6 blocks")
 	}
 	if !strings.HasSuffix(fullText, "end tree\n") || len(deltaText) != deltaBytes {
-		t.Fatalf("tree-v5 block measurement lost its trailer: full=%q deltaBytes=%d",
+		t.Fatalf("tree-v6 block measurement lost its trailer: full=%q deltaBytes=%d",
 			fullText[len(fullText)-min(len(fullText), 16):], deltaBytes)
 	}
 	if !strings.Contains(fullText, stable) {

@@ -117,7 +117,7 @@ func signature(raw *device.RawNode, role protocol.Role) matchKey {
 // actionsOf so shape matching never invents an action the projection hides.
 func actionsMask(raw *device.RawNode) uint8 {
 	var mask uint8
-	if raw.HasClickable && raw.Clickable {
+	if raw.EffectiveTap() {
 		mask |= actionTap
 	}
 	if raw.HasLongClick && raw.LongClickable {

@@ -468,7 +468,7 @@ def test_import_ics_grants_uri_and_omits_flag_f1(monkeypatch: pytest.MonkeyPatch
     client.wait_for = AsyncMock(
         return_value=McpCallResult(
             tool_name="wait_for",
-            text="result v4 ok op=P1_2\nobs O1_2 fg=org.fossify.calendar#10\ntree v5 delta base=O1_1 changes=0\nend tree\nend result",
+            text="result v4 ok op=P1_2\nobs O1_2 fg=org.fossify.calendar#10\ntree v6 delta base=O1_1 changes=0\nend tree\nend result",
             is_error=False,
             obs_id="O1_2",
         )
@@ -477,7 +477,7 @@ def test_import_ics_grants_uri_and_omits_flag_f1(monkeypatch: pytest.MonkeyPatch
         return_value=McpCallResult(
             tool_name="inspect",
             text=(
-                "inspect v3 scope=tree observation=O1_2\n\n"
+                "inspect v4 scope=tree observation=O1_2\n\n"
                 'n9 text [200,963,536,1074] "导入活动"\n'
                 'n21 button [588,1662,812,1830] "取消" tap\n'
                 'n22 button [840,1662,1064,1830] "确定" tap\n'
@@ -540,19 +540,19 @@ def test_readback_calendar_uses_inspect_to_switch_to_simple_list(
         side_effect=[
             McpCallResult(
                 tool_name="wait_for",
-                text="result v4 ok op=P1_3\nobs O1_3 fg=org.fossify.calendar#10\ntree v5 delta base=O1_2 changes=0\nend tree\nend result",
+                text="result v4 ok op=P1_3\nobs O1_3 fg=org.fossify.calendar#10\ntree v6 delta base=O1_2 changes=0\nend tree\nend result",
                 is_error=False,
                 obs_id="O1_3",
             ),
             McpCallResult(
                 tool_name="wait_for",
-                text="result v4 ok op=P1_5\nobs O1_5 fg=org.fossify.calendar#10\ntree v5 delta base=O1_4 changes=0\nend tree\nend result",
+                text="result v4 ok op=P1_5\nobs O1_5 fg=org.fossify.calendar#10\ntree v6 delta base=O1_4 changes=0\nend tree\nend result",
                 is_error=False,
                 obs_id="O1_5",
             ),
             McpCallResult(
                 tool_name="wait_for",
-                text="result v4 ok op=P1_7\nobs O1_7 fg=org.fossify.calendar#10\ntree v5 delta base=O1_6 changes=0\nend tree\nend result",
+                text="result v4 ok op=P1_7\nobs O1_7 fg=org.fossify.calendar#10\ntree v6 delta base=O1_6 changes=0\nend tree\nend result",
                 is_error=False,
                 obs_id="O1_7",
             ),
@@ -574,22 +574,22 @@ def test_readback_calendar_uses_inspect_to_switch_to_simple_list(
         side_effect=[
             McpCallResult(
                 tool_name="inspect",
-                text='inspect v3\n\nn10 text "12月"\nn14 button "更改视图" tap\nend inspect',
+                text='inspect v4\n\nn10 text "12月"\nn14 button "更改视图" tap\nend inspect',
                 is_error=False,
             ),
             McpCallResult(
                 tool_name="inspect",
-                text='inspect v3\n\nn70 text "视图"\nn79 radio "简单活动列表" tap\nend inspect',
+                text='inspect v4\n\nn70 text "视图"\nn79 radio "简单活动列表" tap\nend inspect',
                 is_error=False,
             ),
             McpCallResult(
                 tool_name="inspect",
-                text='inspect v3\n\nn88 text "[C03] 保留例会A"\nn90 text "2026-12-12"\nend inspect',
+                text='inspect v4\n\nn88 text "[C03] 保留例会A"\nn90 text "2026-12-12"\nend inspect',
                 is_error=False,
             ),
             McpCallResult(
                 tool_name="inspect",
-                text='inspect v3\n\nn95 text "[C03] 保留例会A"\nn96 text "14:00 - 15:00"\nend inspect',
+                text='inspect v4\n\nn95 text "[C03] 保留例会A"\nn96 text "14:00 - 15:00"\nend inspect',
                 is_error=False,
             ),
         ]

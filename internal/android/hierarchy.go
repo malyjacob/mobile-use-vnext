@@ -60,6 +60,9 @@ func parseHierarchyXML(data []byte) (*xmlElement, error) {
 						return nil, newErr(CodeHierarchy, "invalid text source attribute", nil)
 					}
 				}
+				if err := validateTapAttribute(attr); err != nil {
+					return nil, err
+				}
 				element.attrs[attr.Name.Local] = attr.Value
 			}
 			if len(stack) == 0 {
@@ -161,8 +164,8 @@ func parseHierarchyFrame(data []byte, targetDisplay, width, height int) (*hierar
 		top = []*xmlElement{root}
 	}
 	inherited := hierarchyBinding{display: "", parent: -1}
-	for _, element := range top {
-		if err := builder.visit(element, inherited, 0); err != nil {
+	for ordinal, element := range top {
+		if err := builder.visit(element, inherited, 0, ordinal); err != nil {
 			return nil, err
 		}
 	}
@@ -261,6 +264,7 @@ func windowFactFromAttrs(attrs map[string]string) (device.WindowFact, bool) {
 	return device.WindowFact{
 		ID: id, Type: kind, Layer: layer, Package: attrs["package"],
 		Bounds: bounds, Touchable: touchable, SingleRect: attrs["rect"] == "true",
+		RegionVerified: attrs["region-read"] == "true" && touchableOK && !touchable.Empty() && attrs["rect"] == "true",
 	}, true
 }
 
@@ -305,7 +309,7 @@ type hierarchyBuilder struct {
 }
 
 // visit evaluates one element and then its children with the new binding.
-func (b *hierarchyBuilder) visit(element *xmlElement, inherited hierarchyBinding, depth int) error {
+func (b *hierarchyBuilder) visit(element *xmlElement, inherited hierarchyBinding, depth, ordinal int) error {
 	if depth > maxHierarchyDepth {
 		return newErr(CodeHierarchy, "the hierarchy is deeper than the supported limit", nil)
 	}
@@ -319,6 +323,16 @@ func (b *hierarchyBuilder) visit(element *xmlElement, inherited hierarchyBinding
 		} else {
 			invalidWindow = true
 			hasWindow = false
+		}
+	}
+	missing := element.attrs["window-meta-missing"] == "true"
+	if missing {
+		_, hasOwnWindow := element.attrs["window-id"]
+		_, explicitDisplay := element.attrs["display-id"]
+		_, textSource := element.attrs["text-source"]
+		if explicitDisplay || textSource || !hasOwnWindow || !hasWindow || windowID > maxAndroidInt || !inherited.hasWindow ||
+			windowID != inherited.windowID || !validDisplayBinding(inherited.display) {
+			return newErr(CodeHierarchy, "unresolved window metadata", nil)
 		}
 	}
 	if own, ok := element.attrs["display-id"]; ok {
@@ -337,6 +351,9 @@ func (b *hierarchyBuilder) visit(element *xmlElement, inherited hierarchyBinding
 			return err
 		}
 		index := len(b.nodes)
+		node.TapEvidence.SourceOrdinal = ordinal
+		node.TapEvidence.Detached = depth > 0 && inherited.display != b.target
+		node.TapEvidence.WindowMetaMissing = missing
 		node.Index = index
 		node.Depth = depth
 		if parent >= 0 {
@@ -349,10 +366,12 @@ func (b *hierarchyBuilder) visit(element *xmlElement, inherited hierarchyBinding
 			b.hasKept = true
 		}
 		parent = index
+	} else if inherited.display == b.target && inherited.parent >= 0 {
+		b.nodes[inherited.parent].TapEvidence.FilteredChild = true
 	}
 	next := hierarchyBinding{display: display, parent: parent, windowID: windowID, hasWindow: hasWindow}
-	for _, child := range element.children {
-		if err := b.visit(child, next, depth+1); err != nil {
+	for childOrdinal, child := range element.children {
+		if err := b.visit(child, next, depth+1, childOrdinal); err != nil {
 			return err
 		}
 	}
@@ -364,6 +383,7 @@ func (b *hierarchyBuilder) convert(element *xmlElement, parent, windowID int,
 	hasWindow, invalidWindow bool,
 ) (device.RawNode, error) {
 	node := device.RawNode{Parent: parent, DisplayID: displayIDOf(b.target)}
+	node.TapEvidence = readTapEvidence(element.attrs)
 	node.Text, node.TextSet = element.attrs["text"]
 	node.TextSource = element.attrs["text-source"]
 	node.Description, node.DescSet = element.attrs["content-desc"]

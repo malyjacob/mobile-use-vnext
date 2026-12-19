@@ -168,7 +168,7 @@ func planStaticGesture(obs *observationState, operation *protocol.Operation) (*g
 	if center.ambiguous {
 		sort.SliceStable(center.competitors, func(i, j int) bool {
 			a, b := &capture.Nodes[center.competitors[i]], &capture.Nodes[center.competitors[j]]
-			return a.Clickable && !b.Clickable
+			return a.EffectiveTap() && !b.EffectiveTap()
 		})
 		plan.warnings = append(plan.warnings, rawCoordinateWarning(obs, "ambiguous_point", center.competitors))
 		if stopped() {
@@ -616,6 +616,9 @@ func (e *Engine) revalidateGestureTarget(work *workState, obs *observationState,
 	revoked := func() bool { return e.workRevoked(work) }
 	if _, err := validateTapRawTopology(capture); err != nil {
 		return capture, nil, err
+	}
+	if err := prepareCaptureTap(work.Ctx, capture); err != nil {
+		return nil, nil, err
 	}
 	if err := checkGestureWindowEvidence(capture, revoked); err != nil {
 		return capture, nil, err

@@ -629,7 +629,9 @@ func (d *Device) capture(ctx context.Context, display device.Display, evidence b
 		value, ferr := d.Foreground(fgCtx, display.ID)
 		fgCh <- fgResult{value, ferr}
 	}()
-	xmlBytes, source, err := d.fetchHierarchySource(ctx, display.ID, true, maxHierarchyDepth,
+	// Retain the original view structure. Compact is a reading projection.
+	const compressed = false
+	xmlBytes, source, err := d.fetchHierarchySource(ctx, display.ID, compressed, maxHierarchyDepth,
 		d.captureTimeout())
 	if err != nil {
 		return device.Capture{}, sidecar, err
@@ -688,7 +690,7 @@ func (d *Device) capture(ctx context.Context, display device.Display, evidence b
 		eventlog.Int("count", len(nodes)),
 		eventlog.Duration("ms", time.Since(started)))
 	if evidence {
-		sidecar.Source, sidecar.Compressed, sidecar.MaxDepth = source, true, maxHierarchyDepth
+		sidecar.Source, sidecar.Compressed, sidecar.MaxDepth = source, compressed, maxHierarchyDepth
 		if len(xmlBytes) > device.EvidenceXMLLimit {
 			sidecar.XMLOverLimit = true
 		} else {

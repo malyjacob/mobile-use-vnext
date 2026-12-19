@@ -55,4 +55,30 @@
     <item type="id" name="observation_d04_input_a" />
     <item type="id" name="observation_d04_input_b" />
     <item type="id" name="observation_d04_footer" />
+    <item type="id" name="tap_counter" />
+    <item type="id" name="tap_stable" />
+    <item type="id" name="tap_minus" />
+    <item type="id" name="tap_disabled" />
+    <item type="id" name="tap_parent" />
+    <item type="id" name="tap_child" />
+    <item type="id" name="tap_ghost" />
+    <item type="id" name="tap_group" />
+    <item type="id" name="tap_left" />
+    <item type="id" name="tap_mid" />
+    <item type="id" name="tap_right" />
+    <item type="id" name="tap_other_mid" />
+    <item type="id" name="tap_other_right" />
+    <item type="id" name="tap_isolated" />
+    <item type="id" name="tap_list" />
+    <item type="id" name="tap_row_title" />
+    <item type="id" name="tap_row_body" />
+    <item type="id" name="tap_editor" />
+    <item type="id" name="tap_submit" />
+    <item type="id" name="tap_cover" />
+    <item type="id" name="tap_passive" />
+    <item type="id" name="tap_tiny" />
+    <item type="id" name="tap_face" />
+    <item type="id" name="tap_label_layer" />
+    <item type="id" name="tap_around" />
+    <item type="id" name="tap_password" />
 </resources>

@@ -640,21 +640,22 @@ func minInt(a, b int) int {
 // children; each projection adds the geometry state and the children.
 func copyReadFields(n *protocol.Node) *protocol.ReadNode {
 	return &protocol.ReadNode{
-		Ref:       n.Ref,
-		Role:      n.Role,
-		Label:     append([]string{}, n.Label...),
-		Actions:   append([]protocol.Action{}, n.Actions...),
-		Enabled:   cloneReadBool(n.Enabled),
-		Focused:   cloneReadBool(n.Focused),
-		Selected:  cloneReadBool(n.Selected),
-		Protected: cloneReadBool(n.Protected),
-		Checked:   cloneReadBool(n.Checked),
-		Value:     cloneReadString(n.Value),
-		Hint:      cloneReadString(n.Hint),
-		Axis:      n.Axis,
-		Resource:  cloneReadString(n.Resource),
-		Context:   n.Context,
-		Children:  make([]*protocol.ReadNode, 0, len(n.Children)),
+		Ref:           n.Ref,
+		Role:          n.Role,
+		Label:         append([]string{}, n.Label...),
+		Actions:       append([]protocol.Action{}, n.Actions...),
+		TapConfidence: n.TapConfidence.For(n.Actions),
+		Enabled:       cloneReadBool(n.Enabled),
+		Focused:       cloneReadBool(n.Focused),
+		Selected:      cloneReadBool(n.Selected),
+		Protected:     cloneReadBool(n.Protected),
+		Checked:       cloneReadBool(n.Checked),
+		Value:         cloneReadString(n.Value),
+		Hint:          cloneReadString(n.Hint),
+		Axis:          n.Axis,
+		Resource:      cloneReadString(n.Resource),
+		Context:       n.Context,
+		Children:      make([]*protocol.ReadNode, 0, len(n.Children)),
 	}
 }
 
@@ -764,7 +765,7 @@ func compareReadNodes(a, b *protocol.ReadNode, compareRefs bool, changes *[]text
 		}
 		*changes = append(*changes, textPair{a.Ref, b.Ref})
 	}
-	if !equalActions(a.Actions, b.Actions) {
+	if !equalActions(a.Actions, b.Actions) || a.TapConfidence.For(a.Actions) != b.TapConfidence.For(b.Actions) {
 		return false
 	}
 	if !equalOptionalBool(a.Enabled, b.Enabled) ||
@@ -802,7 +803,7 @@ func equalPublicNodes(a, b *protocol.Node) bool {
 	if a.Role != b.Role || a.Context != b.Context || !equalBounds(a.Bounds, b.Bounds) {
 		return false
 	}
-	if !equalStrings(a.Label, b.Label) || !equalActions(a.Actions, b.Actions) {
+	if !equalStrings(a.Label, b.Label) || !equalActions(a.Actions, b.Actions) || a.TapConfidence.For(a.Actions) != b.TapConfidence.For(b.Actions) {
 		return false
 	}
 	if !equalOptionalBool(a.Enabled, b.Enabled) ||

@@ -169,6 +169,8 @@ Results depend on your agent, model and app. Android and the app decide how much
 
 The agent sees a compact tree of controls with short references like `n2`. After a scroll, the engine can send just the changes. Returning to a familiar page can take just `changes=0` to describe the difference. Use `inspect` to look closer at one branch or `snap` when the layout matters.
 
+For taps, check the control and its label together. A full node with `tap` and no `tap_confidence` is `native`. The app advertises a click on a `declared` target. Layout evidence supports an `inferred` target, for example an icon and counter beside two similar buttons. You can target any of them directly or use normal bubbling. Check the resulting state before repeating a tap. A label with no tap of its own has no grade.
+
 <details>
 <summary>How to read full, delta and matched_base</summary>
 
@@ -176,19 +178,19 @@ These illustrative excerpts show a search field, an edit and a return to the ini
 
 ```text
 obs O4821_72 fg=com.android.settings#177 at=22:05:11
-tree v5 full nodes=2
+tree v6 full nodes=2
 
 n1 root 0,0,1080,2400
  n2 input 540,120 "Search" value=""
 end tree
 
-tree v5 delta base=_72 changes=1
+tree v6 delta base=_72 changes=1
 
 ~ n2 value="Bluetooth"
 end tree
 
 obs O4821_74 fg=com.android.settings#177 at=22:05:14 tree_change=matched_base
-tree v5 delta base=_72 changes=0
+tree v6 delta base=_72 changes=0
 
 end tree
 ```

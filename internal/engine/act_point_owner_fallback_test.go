@@ -87,9 +87,10 @@ func pointFallbackCardFrame(display device.Display, cardBounds, childBounds devi
 	}
 	if decoration {
 		// A pure decoration leaf: no text, no action, only a visible image.
-		nodes = append(nodes, pointFallbackNode(3, 1, 2, display, childBounds,
+		decorationIndex := len(nodes)
+		nodes = append(nodes, pointFallbackNode(decorationIndex, 1, 2, display, childBounds,
 			"android.widget.ImageView", ""))
-		children = append(children, 3)
+		children = append(children, decorationIndex)
 	}
 	nodes[1].Children = children
 	return pointFallbackCapture(display, nodes...)
@@ -152,10 +153,10 @@ func pointFallbackPrepareRevoked(t *testing.T, original, fresh device.Capture,
 		Projection: oldProjection,
 	}
 	return &pointFallbackRun{
-		obs: obs, projection: freshProjection, fresh: &fresh,
+		obs: obs, projection: freshProjection, fresh: freshProjection.Capture,
 		oldHits:    resolvePointSet(oldProjection.Tree.Root, x, y),
 		freshNodes: resolvePointSet(freshProjection.Tree.Root, x, y),
-		proof:      newPointProof(context.Background(), revoked, oldProjection.Capture, &fresh, fresh.Display.Bounds(), defaultActMatchOptions()),
+		proof:      newPointProof(context.Background(), revoked, oldProjection.Capture, freshProjection.Capture, fresh.Display.Bounds(), defaultActMatchOptions()),
 		x:          x, y: y, operation: operation,
 	}
 }

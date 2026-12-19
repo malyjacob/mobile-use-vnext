@@ -108,7 +108,7 @@ func (f *pointHitFrame) resolveForeground(v *tapPublicView, covered []*protocol.
 		raw := &v.capture.Nodes[info.rawIndex]
 		active := rawTouchBlocker(raw) || isTouchInteractive(n) || isScrollContainer(n)
 		if swipe {
-			active = raw.Clickable || raw.LongClickable || raw.Scrollable || raw.Editable
+			active = raw.EffectiveTap() || raw.LongClickable || raw.Scrollable || raw.Editable
 		}
 		if !active || !raw.Visible || !raw.Bounds.Contains(x, y) {
 			continue

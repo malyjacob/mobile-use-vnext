@@ -454,7 +454,7 @@ func TestCaptureUsesDisplayScopedHierarchyEndpoint(t *testing.T) {
 		}
 		atomic.AddInt32(&hierarchyCalls, 1)
 		if r.URL.Query().Get("display") != "0" ||
-			r.URL.Query().Get("compressed") != "1" ||
+			r.URL.Query().Get("compressed") != "0" ||
 			r.URL.Query().Get("max_depth") != "50" {
 			t.Errorf("query=%q", r.URL.RawQuery)
 		}

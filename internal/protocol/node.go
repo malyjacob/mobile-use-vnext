@@ -126,22 +126,23 @@ func (b *Bounds) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 // explicit null. On decode, an absent tri-state member restores its known
 // default (enabled=true, the others false); explicit null remains unknown.
 type Node struct {
-	Ref       string
-	Role      Role
-	Bounds    *Bounds
-	Label     []string
-	Actions   []Action
-	Enabled   *bool
-	Focused   *bool
-	Selected  *bool
-	Checked   *bool
-	Value     *string
-	Hint      *string
-	Protected *bool
-	Axis      Axis
-	Resource  *string
-	Context   bool
-	Children  []*Node
+	Ref           string
+	Role          Role
+	Bounds        *Bounds
+	Label         []string
+	Actions       []Action
+	TapConfidence TapConfidence
+	Enabled       *bool
+	Focused       *bool
+	Selected      *bool
+	Checked       *bool
+	Value         *string
+	Hint          *string
+	Protected     *bool
+	Axis          Axis
+	Resource      *string
+	Context       bool
+	Children      []*Node
 }
 
 // Clone returns a deep copy; published trees are immutable.
@@ -250,6 +251,9 @@ func (n *Node) MarshalJSONTo(enc *jsontext.Encoder) error {
 		if err := enc.WriteToken(jsontext.EndArray); err != nil {
 			return err
 		}
+	}
+	if err := writeNodeConfidence(enc, n.Actions, n.TapConfidence, n.Role == RoleRoot || n.Context); err != nil {
+		return err
 	}
 	// enabled: default true; unknown is an explicit null.
 	if n.Enabled == nil || !*n.Enabled {
@@ -362,22 +366,23 @@ func (n *Node) MarshalJSONTo(enc *jsontext.Encoder) error {
 // nodeWire mirrors Node with raw values for fields whose presence and null
 // distinction cannot be represented by Go zero values.
 type nodeWire struct {
-	Ref       string         `json:"ref"`
-	Role      Role           `json:"role"`
-	Bounds    *Bounds        `json:"bounds"`
-	Label     []string       `json:"label"`
-	Actions   []Action       `json:"actions"`
-	Enabled   jsontext.Value `json:"enabled"`
-	Focused   jsontext.Value `json:"focused"`
-	Selected  jsontext.Value `json:"selected"`
-	Checked   jsontext.Value `json:"checked"`
-	Value     jsontext.Value `json:"value"`
-	Hint      jsontext.Value `json:"hint"`
-	Protected jsontext.Value `json:"protected"`
-	Axis      jsontext.Value `json:"axis"`
-	Resource  jsontext.Value `json:"resource"`
-	Context   bool           `json:"context"`
-	Children  []*Node        `json:"children"`
+	Ref           string         `json:"ref"`
+	Role          Role           `json:"role"`
+	Bounds        *Bounds        `json:"bounds"`
+	Label         []string       `json:"label"`
+	Actions       []Action       `json:"actions"`
+	TapConfidence jsontext.Value `json:"tap_confidence"`
+	Enabled       jsontext.Value `json:"enabled"`
+	Focused       jsontext.Value `json:"focused"`
+	Selected      jsontext.Value `json:"selected"`
+	Checked       jsontext.Value `json:"checked"`
+	Value         jsontext.Value `json:"value"`
+	Hint          jsontext.Value `json:"hint"`
+	Protected     jsontext.Value `json:"protected"`
+	Axis          jsontext.Value `json:"axis"`
+	Resource      jsontext.Value `json:"resource"`
+	Context       bool           `json:"context"`
+	Children      []*Node        `json:"children"`
 }
 
 // UnmarshalJSONFrom decodes a complete Node and restores protocol defaults.
@@ -406,6 +411,11 @@ func (n *Node) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 			return fmt.Errorf("invalid node action %q", action)
 		}
 	}
+	confidence, err := decodeNodeConfidence(wire.TapConfidence, n.Actions, n.Role == RoleRoot || wire.Context)
+	if err != nil {
+		return err
+	}
+	n.TapConfidence = confidence
 	enabled, err := decodeTriBool(wire.Enabled, true)
 	if err != nil {
 		return err
@@ -578,23 +588,24 @@ func (f *Field[T]) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 // SetNode is one delta set entry. Every emitted field is a complete new value;
 // omission means "use the baseline value", never a zero-value default.
 type SetNode struct {
-	Label     Field[[]string] `json:"label,omitzero"`
-	Actions   Field[[]Action] `json:"actions,omitzero"`
-	Bounds    Field[*Bounds]  `json:"bounds,omitzero"`
-	Enabled   Field[*bool]    `json:"enabled,omitzero"`
-	Focused   Field[*bool]    `json:"focused,omitzero"`
-	Selected  Field[*bool]    `json:"selected,omitzero"`
-	Checked   Field[*bool]    `json:"checked,omitzero"`
-	Value     Field[*string]  `json:"value,omitzero"`
-	Hint      Field[*string]  `json:"hint,omitzero"`
-	Protected Field[*bool]    `json:"protected,omitzero"`
-	Axis      Field[*Axis]    `json:"axis,omitzero"`
-	Resource  Field[*string]  `json:"resource,omitzero"`
+	Label         Field[[]string]       `json:"label,omitzero"`
+	Actions       Field[[]Action]       `json:"actions,omitzero"`
+	TapConfidence Field[*TapConfidence] `json:"tap_confidence,omitzero"`
+	Bounds        Field[*Bounds]        `json:"bounds,omitzero"`
+	Enabled       Field[*bool]          `json:"enabled,omitzero"`
+	Focused       Field[*bool]          `json:"focused,omitzero"`
+	Selected      Field[*bool]          `json:"selected,omitzero"`
+	Checked       Field[*bool]          `json:"checked,omitzero"`
+	Value         Field[*string]        `json:"value,omitzero"`
+	Hint          Field[*string]        `json:"hint,omitzero"`
+	Protected     Field[*bool]          `json:"protected,omitzero"`
+	Axis          Field[*Axis]          `json:"axis,omitzero"`
+	Resource      Field[*string]        `json:"resource,omitzero"`
 }
 
 // IsZero reports whether no field is set.
 func (s SetNode) IsZero() bool {
-	return !s.Label.Set && !s.Actions.Set && !s.Bounds.Set && !s.Enabled.Set &&
+	return !s.Label.Set && !s.Actions.Set && !s.TapConfidence.Set && !s.Bounds.Set && !s.Enabled.Set &&
 		!s.Focused.Set && !s.Selected.Set && !s.Checked.Set && !s.Value.Set &&
 		!s.Hint.Set && !s.Protected.Set && !s.Axis.Set && !s.Resource.Set
 }

@@ -39,6 +39,7 @@ type structuralDelta[N, S any] struct {
 
 type planAdapter[N, S any] struct {
 	IsNil        func(N) bool
+	ValidTap     func(N) bool
 	Ref          func(N) string
 	Role         func(N) protocol.Role
 	Children     func(N) []N
@@ -551,6 +552,9 @@ func indexPlanTree[N, S any](root N, adapter planAdapter[N, S]) (planIndex[N], e
 		if adapter.IsNil(node) {
 			return notRepresentable("tree holds a nil node")
 		}
+		if !adapter.ValidTap(node) {
+			return notRepresentable("invalid tap confidence")
+		}
 		ref := adapter.Ref(node)
 		if ref == "" {
 			return notRepresentable("tree node has no ref")
@@ -587,8 +591,11 @@ func indexPlanTree[N, S any](root N, adapter planAdapter[N, S]) (planIndex[N], e
 func nodePlanAdapter() planAdapter[*protocol.Node, protocol.SetNode] {
 	return planAdapter[*protocol.Node, protocol.SetNode]{
 		IsNil: func(node *protocol.Node) bool { return node == nil },
-		Ref:   func(node *protocol.Node) string { return node.Ref },
-		Role:  func(node *protocol.Node) protocol.Role { return node.Role },
+		ValidTap: func(n *protocol.Node) bool {
+			return protocol.ValidTapConfidence(n.Actions, n.TapConfidence, n.Context || n.Role == protocol.RoleRoot)
+		},
+		Ref:  func(node *protocol.Node) string { return node.Ref },
+		Role: func(node *protocol.Node) protocol.Role { return node.Role },
 		Children: func(node *protocol.Node) []*protocol.Node {
 			return node.Children
 		},
@@ -644,6 +651,18 @@ func cloneOptionalString(value *string) *string {
 	return &copy
 }
 
+// Leave a missing grade unchanged. In a set, returning to native is explicit.
+func diffTapConfidence(prev, cur protocol.TapConfidence) protocol.Field[*protocol.TapConfidence] {
+	if prev == cur {
+		return protocol.Field[*protocol.TapConfidence]{}
+	}
+	f := protocol.Field[*protocol.TapConfidence]{Set: true}
+	if cur != "" {
+		f.Value = &cur
+	}
+	return f
+}
+
 // diffFields builds the explicit set entry for two nodes with the same ref.
 // A field equal to the baseline value is omitted; every changed field carries
 // its complete new value, including false, "", [] and null.
@@ -652,6 +671,7 @@ func diffFields(prev, cur *protocol.Node) (protocol.SetNode, bool) {
 	if !equalStrings(prev.Label, cur.Label) {
 		change.Label = protocol.Field[[]string]{Set: true, Value: append([]string{}, cur.Label...)}
 	}
+	change.TapConfidence = diffTapConfidence(prev.TapConfidence.For(prev.Actions), cur.TapConfidence.For(cur.Actions))
 	if !equalActions(prev.Actions, cur.Actions) {
 		change.Actions = protocol.Field[[]protocol.Action]{Set: true, Value: append([]protocol.Action{}, cur.Actions...)}
 	}

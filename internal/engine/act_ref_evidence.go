@@ -352,7 +352,7 @@ func (f *refEvidence) passiveAt(hit *protocol.Node, point *tapStaticPoint) bool 
 		if f.exemptAt(i, point) {
 			continue
 		}
-		if !n.HasClickable || n.Clickable || !n.HasLongClick || n.LongClickable ||
+		if !n.HasClickable || n.Clickable || n.EffectiveTap() || !n.HasLongClick || n.LongClickable ||
 			!n.HasScrollable || n.Scrollable || !n.HasCheckable || n.Checkable || n.Editable || n.Password {
 			return false
 		}

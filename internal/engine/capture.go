@@ -388,7 +388,7 @@ func (e *Engine) captureAndPublishWithSettle(ctx context.Context, work *workStat
 // Baseline pool policy. The current baseline stays eligible for twelve
 // revisions, while every backup and every page-return probe stays inside ten.
 // The pool keeps at most one current plus four backups, and all entries share
-// the same strict age and tree-v5 size rules. A backup selected back into
+// the same strict age and tree-v6 size rules. A backup selected back into
 // service becomes the current baseline and inherits the longer window from the
 // next revision on; its selection itself still has to satisfy the backup span.
 const (
@@ -412,7 +412,7 @@ const (
 //
 // Delta selection projects the same capture against every eligible confirmed
 // full, without publishing continuity state. Each matching full/delta pair is
-// encoded as tree v5 text and a delta is eligible only when it is strictly below
+// encoded as tree v6 text and a delta is eligible only when it is strictly below
 // 80% of the matching full block. The smallest eligible delta wins, with the
 // current baseline and then the newer full breaking ties. If no candidate
 // qualifies, the default full tree is published.
@@ -879,7 +879,7 @@ func (e *Engine) truncateBaselinesLocked() {
 }
 
 // treeTextBaselineDelta computes the fixed-baseline delta and measures the two
-// exact tree v5 blocks the caller would receive. Both blocks use the live
+// exact tree v6 blocks the caller would receive. Both blocks use the live
 // preview observation ID, so short-base spelling and every UTF-8 byte count are
 // represented by the final selector. A delta is eligible only while it is
 // strictly below 80% of the full block; the exactly-80% case falls back to full.
@@ -1171,7 +1171,7 @@ func (e *Engine) readCapture(ctx context.Context, work *workState, session *sess
 	if err != nil {
 		return device.Capture{}, protocol.NewError(503, protocol.CodeHierarchyFailed, "未能取得节点树")
 	}
-	return e.captureValidated(cap, session)
+	return e.captureValidated(ctx, cap, session)
 }
 
 // readPollCapture reads one frame of the condition-wait poll loop. It is a
@@ -1183,13 +1183,13 @@ func (e *Engine) readPollCapture(ctx context.Context, session *sessionState) (de
 	if err != nil {
 		return device.Capture{}, protocol.NewError(503, protocol.CodeHierarchyFailed, "未能取得节点树")
 	}
-	return e.captureValidated(cap, session)
+	return e.captureValidated(ctx, cap, session)
 }
 
 // captureValidated is the single per-capture validation source of every
 // acquisition path: capture age, target display binding and the control-UI
 // exclusion. It never projects, publishes or waits.
-func (e *Engine) captureValidated(cap device.Capture, session *sessionState) (device.Capture, *protocol.APIError) {
+func (e *Engine) captureValidated(ctx context.Context, cap device.Capture, session *sessionState) (device.Capture, *protocol.APIError) {
 	now := time.Now()
 	if cap.CapturedAt.IsZero() {
 		cap.CapturedAt = now
@@ -1206,7 +1206,26 @@ func (e *Engine) captureValidated(cap device.Capture, session *sessionState) (de
 			}
 		}
 	}
+	if apiErr := prepareCaptureTap(ctx, &cap); apiErr != nil {
+		return device.Capture{}, apiErr
+	}
 	return cap, nil
+}
+
+// prepareCaptureTap replaces only the caller's local frame header. Device
+// buffers, previous captures and their proofs must never be modified.
+func prepareCaptureTap(ctx context.Context, frame *device.Capture) *protocol.APIError {
+	prepared, err := observation.PrepareTap(frame, func() bool { return ctx.Err() != nil })
+	if ctx.Err() != nil {
+		return stoppedActRevalidation()
+	}
+	if err != nil {
+		return tapHierarchyError()
+	}
+	if prepared != frame {
+		*frame = *prepared
+	}
+	return nil
 }
 
 // projectCapture builds the public reading tree candidate: the complete
@@ -1217,6 +1236,10 @@ func (e *Engine) captureValidated(cap device.Capture, session *sessionState) (de
 // Neither check may delete or crop content.
 func (e *Engine) projectCapture(work *workState, phase string, cap device.Capture) (*treeAttempt, *protocol.APIError) {
 	e.setWorkPhase(work, phase+".project")
+	// Foreground-changed rejections can arrive here before identity matching.
+	if apiErr := prepareCaptureTap(work.Ctx, &cap); apiErr != nil {
+		return nil, apiErr
+	}
 	projection, commit, err := work.Projector.Candidate(&cap)
 	if err != nil {
 		return nil, protocol.NewError(503, protocol.CodeHierarchyFailed, "公开树构造失败")

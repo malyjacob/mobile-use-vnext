@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/malyjacob/mobile-use-vnext/internal/device"
@@ -217,8 +218,11 @@ func proposalValidateCandidate(t *testing.T, index int, candidate map[string]any
 		"ref": true, "role": true, "actions": true,
 		"bounds": true, "relation": true, "executable": true,
 	}
+	if _, has := candidate["tap_confidence"]; has {
+		allowed["tap_confidence"] = true
+	}
 	if len(candidate) != len(allowed) {
-		t.Fatalf("candidate[%d] = %#v, want exactly six contract keys", index, candidate)
+		t.Fatalf("candidate[%d] = %#v, want six required keys and optional tap_confidence", index, candidate)
 	}
 	for key := range candidate {
 		if !allowed[key] {
@@ -239,6 +243,9 @@ func proposalValidateCandidate(t *testing.T, index int, candidate map[string]any
 			index, candidate["actions"], candidate["actions"])
 	}
 	proposalRequireActionOrder(t, "candidate.actions", rawActions)
+	if c, has := candidate["tap_confidence"]; has && (!slices.Contains(rawActions, "tap") || (c != "declared" && c != "inferred")) {
+		t.Fatalf("invalid candidate grade: %#v", candidate)
+	}
 	bounds, ok := candidate["bounds"].([]int)
 	if !ok || len(bounds) != 4 {
 		t.Fatalf("candidate[%d].bounds = %#v (%T), want []int length 4",
@@ -662,4 +669,3 @@ func TestProposalScrollFallsBackToQuarterAxisWithoutSnappingToCenter(t *testing.
 		displayID: 12, x1: 270, y1: 1776, x2: 270, y2: 624, durationMS: 400,
 	})
 }
-

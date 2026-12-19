@@ -101,9 +101,9 @@ var rmfCompositeInventory = map[string]string{
 	"Foreground":        "State Package TaskID HasTask Reason",
 	"ImageMeta":         "CapturedAt Width Height MediaType ReadOnly Screen Error Base64",
 	"ReadTree":          "Format Scope View Root",
-	"ReadNode":          "Ref Chain Role Bounds Label Actions Enabled Focused Selected Protected Checked Value Hint Axis Resource Truncated Context Children",
+	"ReadNode":          "Ref Chain Role Bounds Label Actions TapConfidence Enabled Focused Selected Protected Checked Value Hint Axis Resource Truncated Context Children",
 	"ReadDelta":         "Format Base View Set Add Remove Children Replace",
-	"ReadSetNode":       "Label Actions Bounds Enabled Focused Selected Checked Value Hint Protected Axis Resource Truncated",
+	"ReadSetNode":       "Label Actions TapConfidence Bounds Enabled Focused Selected Checked Value Hint Protected Axis Resource Truncated",
 	"ReadBounds":        "Kind Rect Point",
 	"Point":             "X Y",
 	"AppItem":           "Name Package",
@@ -368,7 +368,15 @@ func TestCanonicalJSONCoversManifest(t *testing.T) {
 
 	missing := make([]string, 0)
 	for _, field := range manifest.fields {
-		if !rmfJSONPathPresent(field.wirePath, paths) {
+		path := field.wirePath
+		// A tree root can never be a tap target. The same ReadNode type
+		// recurs on its children, where both wire facts must be exercised.
+		for _, root := range []string{"observation.tree.root", "inspection.tree.root"} {
+			if path == root+".tap_confidence" || path == root+".actions" {
+				path = root + ".children[*]" + strings.TrimPrefix(path, root)
+			}
+		}
+		if !rmfJSONPathPresent(path, paths) {
 			missing = append(missing, fmt.Sprintf("%s -> %s", field.goPath, field.wirePath))
 		}
 	}
@@ -1753,7 +1761,7 @@ func rmfFullTreeValue(ref string) *protocol.ReadTreeValue {
 
 // rmfTruncatedWireResults pins the read-node truncation member on wire
 // positions that no legal traversal material can occupy: a compact full-tree
-// root and the three inspection scopes (inspect v3 is always the detailed view,
+// root and the three inspection scopes (inspect v4 is always the detailed view,
 // which must keep every label complete). They are wire-shape documents only and
 // stay out of rmfResultFixtures so the text parity oracle never has to render an
 // illegal detailed inspection.
@@ -1761,6 +1769,10 @@ func rmfTruncatedWireResults() []*protocol.Result {
 	truncatedNode := func(ref string, role protocol.Role) *protocol.ReadNode {
 		node := rmfNode(ref, role, true)
 		node.Context = false
+		if role != protocol.RoleRoot {
+			node.Actions = []protocol.Action{protocol.ActionTap}
+			node.TapConfidence = protocol.TapDeclared
+		}
 		node.Truncated = true
 		return node
 	}
@@ -1801,9 +1813,11 @@ func rmfDelta(base string) *protocol.ReadDelta {
 	// keeps the context member covered on the same definition paths.
 	add := rmfNode("n4", protocol.RoleButton, true)
 	add.Context = false
+	add.Actions, add.TapConfidence = []protocol.Action{protocol.ActionTap}, protocol.TapInferred
 	add.Truncated = true
 	replace := rmfNode("n3", protocol.RoleGroup, true)
 	replace.Context = false
+	replace.Actions, replace.TapConfidence = []protocol.Action{protocol.ActionTap}, protocol.TapDeclared
 	replace.Truncated = true
 	addContext := rmfNode("n10", protocol.RoleButton, false)
 	replaceContext := rmfNode("n11", protocol.RoleGroup, false)
@@ -1829,18 +1843,19 @@ func rmfDelta(base string) *protocol.ReadDelta {
 
 func rmfSetNode() protocol.ReadSetNode {
 	return protocol.ReadSetNode{
-		Label:     protocol.Field[[]string]{Set: true, Value: []string{}},
-		Actions:   protocol.Field[[]protocol.Action]{Set: true, Value: []protocol.Action{}},
-		Bounds:    protocol.Field[protocol.ReadBounds]{Set: true, Value: protocol.KnownBounds(protocol.Bounds{Left: 1, Top: 2, Right: 3, Bottom: 4})},
-		Enabled:   protocol.Field[*bool]{Set: true, Value: rmfPtr(false)},
-		Focused:   protocol.Field[*bool]{Set: true, Value: nil},
-		Selected:  protocol.Field[*bool]{Set: true, Value: rmfPtr(true)},
-		Checked:   protocol.Field[*bool]{Set: true, Value: rmfPtr(false)},
-		Value:     protocol.Field[*string]{Set: true, Value: rmfPtr("")},
-		Hint:      protocol.Field[*string]{Set: true, Value: rmfPtr("")},
-		Protected: protocol.Field[*bool]{Set: true, Value: nil},
-		Axis:      protocol.Field[*protocol.Axis]{Set: true, Value: rmfPtr(protocol.AxisY)},
-		Resource:  protocol.Field[*string]{Set: true, Value: rmfPtr("")},
+		Label:         protocol.Field[[]string]{Set: true, Value: []string{}},
+		Actions:       protocol.Field[[]protocol.Action]{Set: true, Value: []protocol.Action{}},
+		TapConfidence: protocol.Field[*protocol.TapConfidence]{Set: true},
+		Bounds:        protocol.Field[protocol.ReadBounds]{Set: true, Value: protocol.KnownBounds(protocol.Bounds{Left: 1, Top: 2, Right: 3, Bottom: 4})},
+		Enabled:       protocol.Field[*bool]{Set: true, Value: rmfPtr(false)},
+		Focused:       protocol.Field[*bool]{Set: true, Value: nil},
+		Selected:      protocol.Field[*bool]{Set: true, Value: rmfPtr(true)},
+		Checked:       protocol.Field[*bool]{Set: true, Value: rmfPtr(false)},
+		Value:         protocol.Field[*string]{Set: true, Value: rmfPtr("")},
+		Hint:          protocol.Field[*string]{Set: true, Value: rmfPtr("")},
+		Protected:     protocol.Field[*bool]{Set: true, Value: nil},
+		Axis:          protocol.Field[*protocol.Axis]{Set: true, Value: rmfPtr(protocol.AxisY)},
+		Resource:      protocol.Field[*string]{Set: true, Value: rmfPtr("")},
 		// An explicit false must stay distinguishable from an omitted member.
 		Truncated: protocol.Field[bool]{Set: true, Value: false},
 	}
@@ -1852,7 +1867,7 @@ func rmfNode(ref string, role protocol.Role, withChildren bool) *protocol.ReadNo
 		Role:     role,
 		Bounds:   protocol.KnownBounds(protocol.Bounds{Left: 1, Top: 2, Right: 3, Bottom: 4}),
 		Label:    []string{"label"},
-		Actions:  []protocol.Action{protocol.ActionTap},
+		Actions:  []protocol.Action{},
 		Enabled:  nil,
 		Focused:  nil,
 		Selected: rmfPtr(true),
@@ -1869,13 +1884,14 @@ func rmfNode(ref string, role protocol.Role, withChildren bool) *protocol.ReadNo
 	if withChildren {
 		node.Children = []*protocol.ReadNode{
 			{
-				Ref:      ref + "1",
-				Role:     protocol.RoleText,
-				Bounds:   protocol.KnownBounds(protocol.Bounds{Left: 5, Top: 6, Right: 7, Bottom: 8}),
-				Label:    []string{"child"},
-				Actions:  []protocol.Action{},
-				Selected: rmfPtr(false),
-				Checked:  rmfPtr(false),
+				Ref:           ref + "1",
+				Role:          protocol.RoleText,
+				Bounds:        protocol.KnownBounds(protocol.Bounds{Left: 5, Top: 6, Right: 7, Bottom: 8}),
+				Label:         []string{"child"},
+				Actions:       []protocol.Action{protocol.ActionTap},
+				TapConfidence: protocol.TapDeclared,
+				Selected:      rmfPtr(false),
+				Checked:       rmfPtr(false),
 			},
 		}
 	}

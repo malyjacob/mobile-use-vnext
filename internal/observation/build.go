@@ -131,6 +131,10 @@ func (b *Builder) buildAgainst(prev *Snapshot, cap *device.Capture, nextRef int)
 		return nil, 0, matchStats{}, invalidTree("capture root has a parent")
 	}
 
+	cap, err := PrepareTap(cap, nil)
+	if err != nil {
+		return nil, 0, matchStats{}, err
+	}
 	units := project(cap)
 
 	// Refs are computed against the previous snapshot, per raw node, so newly
@@ -315,7 +319,7 @@ func hasSemantics(raw *device.RawNode) bool {
 	if len(labelParts(raw)) > 0 {
 		return true
 	}
-	if (raw.HasClickable && raw.Clickable) ||
+	if raw.EffectiveTap() ||
 		(raw.HasLongClick && raw.LongClickable) ||
 		(raw.HasScrollable && raw.Scrollable) ||
 		raw.Editable ||
@@ -372,21 +376,51 @@ func classifyRole(raw *device.RawNode) protocol.Role {
 		return protocol.RoleScroll
 	}
 	label := labelParts(raw)
-	if raw.HasClickable && raw.Clickable {
-		// A labelled control acts like a button; an unlabelled clickable area
-		// keeps a view role but still carries the tap action.
+	if raw.EffectiveTap() {
 		if len(label) > 0 {
 			return protocol.RoleButton
 		}
-		return protocol.RoleView
+		// Keep an unlabeled shell as a view for compact label promotion.
+		if len(raw.Children) > 0 || !explicitButton(raw.ClassName) {
+			return protocol.RoleView
+		}
 	}
-	if strings.Contains(raw.ClassName, "Image") && len(label) == 0 {
+	if explicitButton(raw.ClassName) {
+		return protocol.RoleButton
+	}
+	if isImageClass(raw.ClassName) && len(label) == 0 {
 		return protocol.RoleImage
 	}
-	if strings.Contains(raw.ClassName, "TextView") && len(label) > 0 {
+	if isTextClass(raw.ClassName) && len(label) > 0 {
 		return protocol.RoleText
 	}
 	return protocol.RoleView
+}
+
+func isImageClass(class string) bool { return strings.Contains(class, "Image") }
+func isTextClass(class string) bool  { return strings.Contains(class, "TextView") }
+
+func explicitButton(class string) bool {
+	switch class {
+	case "android.widget.Button", "android.widget.ImageButton",
+		"androidx.appcompat.widget.AppCompatButton", "androidx.appcompat.widget.AppCompatImageButton",
+		"com.google.android.material.button.MaterialButton",
+		"com.google.android.material.floatingactionbutton.FloatingActionButton":
+		return true
+	}
+	return false
+}
+
+func publicTapConfidence(p device.TapProof) protocol.TapConfidence {
+	switch p {
+	case device.TapNative:
+		return protocol.TapNative
+	case device.TapDeclared:
+		return protocol.TapDeclared
+	case device.TapGroup, device.TapRow, device.TapUnit:
+		return protocol.TapInferred
+	}
+	return ""
 }
 
 // labelParts returns the readable label of one public unit in the fixed order:
@@ -467,6 +501,7 @@ func newPublicNode(cap *device.Capture, index int, u unit, ref string) *protocol
 	node.Label = append(node.Label, labelParts(raw)...)
 	node.Bounds = displayBounds(cap, raw)
 	node.Actions = actionsOf(raw)
+	node.TapConfidence = publicTapConfidence(raw.TapProof())
 	node.Enabled = triBool(raw.HasEnabled, raw.Enabled)
 	node.Focused = triBool(raw.HasFocused, raw.Focused)
 	node.Selected = triBool(raw.HasSelected, raw.Selected)
@@ -510,7 +545,7 @@ func needsResourceHint(raw *device.RawNode, noLabel bool) bool {
 	if !noLabel {
 		return false
 	}
-	return raw.HasClickable && raw.Clickable
+	return raw.EffectiveTap()
 }
 
 // displayBounds returns the source rectangle clipped to the display. A visible
@@ -530,7 +565,7 @@ func displayBounds(cap *device.Capture, raw *device.RawNode) *protocol.Bounds {
 // swipe, from source capabilities only.
 func actionsOf(raw *device.RawNode) []protocol.Action {
 	actions := []protocol.Action{}
-	if raw.HasClickable && raw.Clickable {
+	if raw.EffectiveTap() {
 		actions = append(actions, protocol.ActionTap)
 	}
 	if raw.HasLongClick && raw.LongClickable {

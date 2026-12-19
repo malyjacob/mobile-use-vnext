@@ -254,11 +254,11 @@ func TestChangedPublicAncestorRefRelaxesChangedEditableValue(t *testing.T) {
 	}
 	obs := &observationState{Projection: oldProjection}
 	if got := changedPublicAncestorRef(context.Background(), obs, freshCapture,
-		&oldCapture.Nodes[2], actMatchOptionsForOperation("text")); got == "" {
+		&oldProjection.Capture.Nodes[2], actMatchOptionsForOperation("text")); got == "" {
 		t.Fatal("relaxed changed_ref attribution found no changed ancestor")
 	}
 	if got := changedPublicAncestorRef(context.Background(), obs, freshCapture,
-		&oldCapture.Nodes[2], defaultActMatchOptions()); got != "" {
+		&oldProjection.Capture.Nodes[2], defaultActMatchOptions()); got != "" {
 		t.Fatalf("strict changed_ref attribution = %q, want none for a changed value", got)
 	}
 }

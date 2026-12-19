@@ -16,7 +16,6 @@ func TestReadNodeTruncatedWireOrderAndDefault(t *testing.T) {
 		Ref: "n2", Role: RoleButton,
 		Bounds:   KnownBounds(Bounds{Left: 10, Top: 20, Right: 110, Bottom: 220}),
 		Label:    []string{"标题"},
-		Actions:  []Action{ActionTap},
 		Resource: &resource, Truncated: true, Context: true,
 	}
 	wire := string(marshal(t, node))

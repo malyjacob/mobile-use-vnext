@@ -100,6 +100,17 @@ public final class ProbeActivity extends Activity {
         append(root, counter);
         append(root, check);
         append(root, status);
+        // Separate initial pages prevent an earlier native full from being
+        // selected during the declared-to-native baseline test.
+        LinearLayout verification = new LinearLayout(this);
+        for (String variant : new String[]{"main", "declared"}) {
+            String titleText = variant.equals("main") ? "点击能力验证" : "声明基线验证";
+            verification.addView(action(titleText, () -> startActivity(
+                    new Intent(this, ObservationFixtureActivity.class)
+                            .putExtra("scene", "tap").putExtra("tapCase", variant))),
+                    new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        }
+        append(root, verification);
         append(root, secondPage);
         append(root, secondTask);
         append(root, remotePage);

@@ -982,10 +982,10 @@ func TestContinuitySyntheticRootUsesCaptureRootAndRollback(t *testing.T) {
 	t.Run("nonzero_capture_root_continues_across_raw_class_package_changes", func(t *testing.T) {
 		makeNonZeroRoot := func(className, pkg, label string) *device.Capture {
 			nodes := []device.RawNode{
-				{Index: 0, Parent: -1, Visible: false},
-				{Index: 1, Parent: -1, Visible: false},
+				{Index: 0, Parent: 2, Depth: 1, Visible: false},
+				{Index: 1, Parent: 2, Depth: 1, Visible: false},
 				{
-					Index: 2, Parent: -1, Children: []int{3}, Visible: true,
+					Index: 2, Parent: -1, Children: []int{0, 1, 3}, Visible: true,
 					ClassName: className, Package: pkg,
 					RawBounds: rect(0, 0, 1080, 2400), Bounds: rect(0, 0, 1080, 2400),
 				},

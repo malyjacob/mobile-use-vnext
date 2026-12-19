@@ -5,6 +5,8 @@ import android.app.UiAutomation;
 import android.graphics.Rect;
 import android.graphics.Region;
 import android.os.Build;
+import android.text.Spanned;
+import android.text.style.ClickableSpan;
 import android.util.SparseArray;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
@@ -26,6 +28,7 @@ import static com.mobileuse.vnext.shizuku.ShizukuHierarchyXml.invokeUnwrapped;
 final class ShizukuHierarchyDumper implements ShizukuHierarchyXml.DisplayTextService {
     private final Object wrapper;
     private final Method setCompressed;
+    private final Method setDeviceCompressed;
     private final Object uiDevice;
     private final Method waitForIdle;
     private final Method getUiAutomation;
@@ -50,6 +53,7 @@ final class ShizukuHierarchyDumper implements ShizukuHierarchyXml.DisplayTextSer
         this.wrapper = wrapper;
         setCompressed = wrapperClass.getMethod("setCompressedLayoutHierarchy", boolean.class);
         Class<?> deviceClass = Class.forName("androidx.test.uiautomator.UiDevice");
+        setDeviceCompressed = deviceClass.getMethod("setCompressedLayoutHierarchy", boolean.class);
         uiDevice = deviceClass.getMethod("getInstance", Instrumentation.class).invoke(null, wrapper);
         waitForIdle = deviceClass.getMethod("waitForIdle");
         getUiAutomation = deviceClass.getMethod("getUiAutomation");
@@ -125,8 +129,8 @@ final class ShizukuHierarchyDumper implements ShizukuHierarchyXml.DisplayTextSer
      */
     String dumpWindowHierarchyForDisplay(boolean compressed, int maxDepth,
             Integer targetDisplayId) throws Throwable {
-        invokeUnwrapped(setCompressed, wrapper, compressed);
-        invokeUnwrapped(waitForIdle, uiDevice);
+        applyLayoutAndWait(compressed, wrapper, setCompressed, uiDevice,
+                setDeviceCompressed, waitForIdle);
         UiAutomation automation = requireUiAutomation();
         int rotation = (Integer) invokeUnwrapped(getDisplayRotation, uiDevice);
         int width = (Integer) invokeUnwrapped(getDisplayWidth, uiDevice);
@@ -272,13 +276,23 @@ final class ShizukuHierarchyDumper implements ShizukuHierarchyXml.DisplayTextSer
         }
     }
 
-    private static ShizukuHierarchyEvidence.WindowRecord recordOf(AccessibilityWindowInfo window,
+    // Keep both independent setters ahead of waitForIdle. Binding and
+    // invocation errors must abort the frame, including on repeated values.
+    static void applyLayoutAndWait(boolean compressed, Object wrapper, Method wrapperSetter,
+            Object device, Method deviceSetter, Method wait) throws Throwable {
+        invokeUnwrapped(wrapperSetter, wrapper, compressed);
+        invokeUnwrapped(deviceSetter, device, compressed);
+        invokeUnwrapped(wait, device);
+    }
+
+    static ShizukuHierarchyEvidence.WindowRecord recordOf(AccessibilityWindowInfo window,
             String packageName) {
         Rect windowBounds = new Rect();
         window.getBoundsInScreen(windowBounds);
         int[] bounds = coordinates(windowBounds);
         int[] touchable = bounds;
         boolean singleRect = true;
+        boolean regionRead = false;
         if (Build.VERSION.SDK_INT >= 30) {
             try {
                 Region region = new Region();
@@ -286,8 +300,11 @@ final class ShizukuHierarchyDumper implements ShizukuHierarchyXml.DisplayTextSer
                 if (!region.isEmpty()) {
                     touchable = coordinates(region.getBounds());
                     singleRect = region.isRect();
+                    regionRead = true;
                 }
-            } catch (Throwable ignored) {
+            } catch (java.util.concurrent.CancellationException | android.os.OperationCanceledException cancelled) {
+                throw cancelled;
+            } catch (RuntimeException ignored) {
                 // The region API is unavailable; the window bounds are the
                 // closest available touchable rectangle.
                 touchable = bounds;
@@ -295,7 +312,7 @@ final class ShizukuHierarchyDumper implements ShizukuHierarchyXml.DisplayTextSer
             }
         }
         return new ShizukuHierarchyEvidence.WindowRecord(window.getId(), window.getType(),
-                window.getLayer(), packageName, bounds, touchable, singleRect);
+                window.getLayer(), packageName, bounds, touchable, singleRect, regionRead);
     }
 
     private static ShizukuHierarchyXml.WindowMeta metaOf(AccessibilityWindowInfo window) {
@@ -547,6 +564,7 @@ final class ShizukuHierarchyDumper implements ShizukuHierarchyXml.DisplayTextSer
                 attrs.hasHint = true;
                 attrs.hint = node.getHintText();
             }
+            collectTapEvidence(node, attrs);
             Rect rect = new Rect();
             node.getBoundsInScreen(rect);
             attrs.bounds = coordinates(rect);
@@ -580,7 +598,8 @@ final class ShizukuHierarchyDumper implements ShizukuHierarchyXml.DisplayTextSer
                             }
                         });
                 if (Build.VERSION.SDK_INT >= 30) {
-                    attrs.displayId = meta == null ? 0 : meta.displayId;
+                    attrs.windowMetaMissing = meta == null;
+                    attrs.displayId = meta == null ? null : Integer.valueOf(meta.displayId);
                 }
                 if (meta != null) {
                     attrs.windowBounds = meta.bounds;
@@ -590,6 +609,68 @@ final class ShizukuHierarchyDumper implements ShizukuHierarchyXml.DisplayTextSer
                 }
             }
             return attrs;
+        }
+
+        // Keep action evidence independent of the optional structural hints.
+        // Do not read action labels, extras, delegated targets or extra nodes.
+        private static void collectTapEvidence(AccessibilityNodeInfo node,
+                ShizukuHierarchyXml.Attributes attrs) {
+            boolean click = false;
+            boolean complete = true;
+            int hints = 0;
+            try {
+                List<AccessibilityNodeInfo.AccessibilityAction> actions = node.getActionList();
+                if (actions == null) {
+                    complete = false;
+                } else {
+                    for (AccessibilityNodeInfo.AccessibilityAction action : actions) {
+                        if (action == null) {
+                            complete = false;
+                            continue;
+                        }
+                        int id = action.getId();
+                        if (id == AccessibilityNodeInfo.ACTION_CLICK) click = true;
+                        if (id == AccessibilityNodeInfo.ACTION_LONG_CLICK
+                                || id == AccessibilityNodeInfo.AccessibilityAction.ACTION_CONTEXT_CLICK.getId()) {
+                            hints |= 1 << 9;
+                        }
+                    }
+                }
+            } catch (java.util.concurrent.CancellationException | android.os.OperationCanceledException cancelled) {
+                throw cancelled;
+            } catch (RuntimeException unavailable) {
+                complete = false;
+            }
+            if (click || complete) attrs.a11yClick = click;
+            if (!complete || attrs.password) return;
+            try {
+                if (node.isImportantForAccessibility()) hints |= 1;
+                if (node.isContextClickable()) hints |= 1 << 1;
+                if (node.isScreenReaderFocusable()) hints |= 1 << 2;
+                if (node.isHeading()) hints |= 1 << 3;
+                if (nonempty(node.getPaneTitle())) hints |= 1 << 4;
+                if (node.getLiveRegion() != android.view.View.ACCESSIBILITY_LIVE_REGION_NONE) hints |= 1 << 5;
+                if (attrs.rangeCurrent != null) hints |= 1 << 6;
+                if (hasClickableSpan(attrs.text) || hasClickableSpan(attrs.description)) hints |= 1 << 7;
+                if (node.getTouchDelegateInfo() != null) hints |= 1 << 8;
+                if (nonempty(node.getStateDescription())) hints |= 1 << 10;
+                if (nonempty(node.getTooltipText())) hints |= 1 << 11;
+                if (nonempty(attrs.hint)) hints |= 1 << 12;
+                attrs.tapHints = hints;
+            } catch (java.util.concurrent.CancellationException | android.os.OperationCanceledException cancelled) {
+                throw cancelled;
+            } catch (RuntimeException unavailable) {
+                // A missing hints word cannot establish a structural negative.
+            }
+        }
+
+        private static boolean nonempty(CharSequence value) {
+            return value != null && value.length() != 0;
+        }
+
+        private static boolean hasClickableSpan(CharSequence value) {
+            return value instanceof Spanned && ((Spanned) value).getSpans(
+                    0, value.length(), ClickableSpan.class).length > 0;
         }
 
         @Override

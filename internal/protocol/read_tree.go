@@ -148,24 +148,25 @@ func (b *ReadBounds) decodeValue(raw jsontext.Value) error {
 // the consecutive original refs it folds. A chain definition carries the shared
 // fields of its members and the children of the last member.
 type ReadNode struct {
-	Ref       string
-	Chain     []string
-	Role      Role
-	Bounds    ReadBounds
-	Label     []string
-	Actions   []Action
-	Enabled   *bool
-	Focused   *bool
-	Selected  *bool
-	Protected *bool
-	Checked   *bool
-	Value     *string
-	Hint      *string
-	Axis      Axis
-	Resource  *string
-	Truncated bool
-	Context   bool
-	Children  []*ReadNode
+	Ref           string
+	Chain         []string
+	Role          Role
+	Bounds        ReadBounds
+	Label         []string
+	Actions       []Action
+	TapConfidence TapConfidence
+	Enabled       *bool
+	Focused       *bool
+	Selected      *bool
+	Protected     *bool
+	Checked       *bool
+	Value         *string
+	Hint          *string
+	Axis          Axis
+	Resource      *string
+	Truncated     bool
+	Context       bool
+	Children      []*ReadNode
 }
 
 // readNodeTruncationError reports a truncation flag that the current view or
@@ -190,6 +191,9 @@ func readNodeTruncationError(view string, n *ReadNode) error {
 func validateReadNodeTruncation(view string, n *ReadNode) error {
 	if n == nil {
 		return nil
+	}
+	if !ValidTapConfidence(n.Actions, n.TapConfidence, n.Context || n.Role == RoleRoot || n.IsChain()) {
+		return fmt.Errorf("invalid tap confidence")
 	}
 	if err := readNodeTruncationError(view, n); err != nil {
 		return err
@@ -328,6 +332,9 @@ func (n *ReadNode) MarshalJSONTo(enc *jsontext.Encoder) error {
 			return err
 		}
 	}
+	if err := writeNodeConfidence(enc, n.Actions, n.TapConfidence, n.Role == RoleRoot || n.Context || n.IsChain()); err != nil {
+		return err
+	}
 	// enabled: default true; unknown is an explicit null.
 	if n.Enabled == nil || !*n.Enabled {
 		if err := writeName(enc, "enabled"); err != nil {
@@ -451,24 +458,25 @@ func (n *ReadNode) MarshalJSONTo(enc *jsontext.Encoder) error {
 // readNodeWire mirrors ReadNode with raw values for the members whose presence
 // and null distinction the Go zero value cannot express.
 type readNodeWire struct {
-	Ref       jsontext.Value `json:"ref"`
-	Chain     []string       `json:"chain"`
-	Role      Role           `json:"role"`
-	Bounds    jsontext.Value `json:"bounds"`
-	Label     []string       `json:"label"`
-	Actions   []Action       `json:"actions"`
-	Enabled   jsontext.Value `json:"enabled"`
-	Focused   jsontext.Value `json:"focused"`
-	Selected  jsontext.Value `json:"selected"`
-	Checked   jsontext.Value `json:"checked"`
-	Value     jsontext.Value `json:"value"`
-	Hint      jsontext.Value `json:"hint"`
-	Protected jsontext.Value `json:"protected"`
-	Axis      jsontext.Value `json:"axis"`
-	Resource  jsontext.Value `json:"resource"`
-	Truncated jsontext.Value `json:"truncated"`
-	Context   bool           `json:"context"`
-	Children  []*ReadNode    `json:"children"`
+	Ref           jsontext.Value `json:"ref"`
+	Chain         []string       `json:"chain"`
+	Role          Role           `json:"role"`
+	Bounds        jsontext.Value `json:"bounds"`
+	Label         []string       `json:"label"`
+	Actions       []Action       `json:"actions"`
+	TapConfidence jsontext.Value `json:"tap_confidence"`
+	Enabled       jsontext.Value `json:"enabled"`
+	Focused       jsontext.Value `json:"focused"`
+	Selected      jsontext.Value `json:"selected"`
+	Checked       jsontext.Value `json:"checked"`
+	Value         jsontext.Value `json:"value"`
+	Hint          jsontext.Value `json:"hint"`
+	Protected     jsontext.Value `json:"protected"`
+	Axis          jsontext.Value `json:"axis"`
+	Resource      jsontext.Value `json:"resource"`
+	Truncated     jsontext.Value `json:"truncated"`
+	Context       bool           `json:"context"`
+	Children      []*ReadNode    `json:"children"`
 }
 
 // UnmarshalJSONFrom decodes one complete read node. A missing bounds member
@@ -520,6 +528,11 @@ func (n *ReadNode) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 			return fmt.Errorf("invalid node action %q", action)
 		}
 	}
+	confidence, err := decodeNodeConfidence(wire.TapConfidence, n.Actions, n.Role == RoleRoot || wire.Context || n.IsChain())
+	if err != nil {
+		return err
+	}
+	n.TapConfidence = confidence
 	enabled, err := decodeTriBool(wire.Enabled, true)
 	if err != nil {
 		return fmt.Errorf("enabled: %w", err)
@@ -731,24 +744,25 @@ func (t *ReadTree) Validate() error {
 // ReadSetNode is one delta set entry of the read representation. Every emitted
 // member is a complete new value; omission means "keep the baseline value".
 type ReadSetNode struct {
-	Label     Field[[]string]   `json:"label,omitzero"`
-	Actions   Field[[]Action]   `json:"actions,omitzero"`
-	Bounds    Field[ReadBounds] `json:"bounds,omitzero"`
-	Enabled   Field[*bool]      `json:"enabled,omitzero"`
-	Focused   Field[*bool]      `json:"focused,omitzero"`
-	Selected  Field[*bool]      `json:"selected,omitzero"`
-	Checked   Field[*bool]      `json:"checked,omitzero"`
-	Value     Field[*string]    `json:"value,omitzero"`
-	Hint      Field[*string]    `json:"hint,omitzero"`
-	Protected Field[*bool]      `json:"protected,omitzero"`
-	Axis      Field[*Axis]      `json:"axis,omitzero"`
-	Resource  Field[*string]    `json:"resource,omitzero"`
-	Truncated Field[bool]       `json:"truncated,omitzero"`
+	Label         Field[[]string]       `json:"label,omitzero"`
+	Actions       Field[[]Action]       `json:"actions,omitzero"`
+	TapConfidence Field[*TapConfidence] `json:"tap_confidence,omitzero"`
+	Bounds        Field[ReadBounds]     `json:"bounds,omitzero"`
+	Enabled       Field[*bool]          `json:"enabled,omitzero"`
+	Focused       Field[*bool]          `json:"focused,omitzero"`
+	Selected      Field[*bool]          `json:"selected,omitzero"`
+	Checked       Field[*bool]          `json:"checked,omitzero"`
+	Value         Field[*string]        `json:"value,omitzero"`
+	Hint          Field[*string]        `json:"hint,omitzero"`
+	Protected     Field[*bool]          `json:"protected,omitzero"`
+	Axis          Field[*Axis]          `json:"axis,omitzero"`
+	Resource      Field[*string]        `json:"resource,omitzero"`
+	Truncated     Field[bool]           `json:"truncated,omitzero"`
 }
 
 // IsZero reports whether no member is set.
 func (s ReadSetNode) IsZero() bool {
-	return !s.Label.Set && !s.Actions.Set && !s.Bounds.Set && !s.Enabled.Set &&
+	return !s.Label.Set && !s.Actions.Set && !s.TapConfidence.Set && !s.Bounds.Set && !s.Enabled.Set &&
 		!s.Focused.Set && !s.Selected.Set && !s.Checked.Set && !s.Value.Set &&
 		!s.Hint.Set && !s.Protected.Set && !s.Axis.Set && !s.Resource.Set &&
 		!s.Truncated.Set
@@ -759,19 +773,20 @@ func (s ReadSetNode) IsZero() bool {
 // truncation flag can reject JSON null before the generic Field decode would
 // silently record a zero boolean.
 type readSetNodeWire struct {
-	Label     jsontext.Value `json:"label"`
-	Actions   jsontext.Value `json:"actions"`
-	Bounds    jsontext.Value `json:"bounds"`
-	Enabled   jsontext.Value `json:"enabled"`
-	Focused   jsontext.Value `json:"focused"`
-	Selected  jsontext.Value `json:"selected"`
-	Checked   jsontext.Value `json:"checked"`
-	Value     jsontext.Value `json:"value"`
-	Hint      jsontext.Value `json:"hint"`
-	Protected jsontext.Value `json:"protected"`
-	Axis      jsontext.Value `json:"axis"`
-	Resource  jsontext.Value `json:"resource"`
-	Truncated jsontext.Value `json:"truncated"`
+	Label         jsontext.Value `json:"label"`
+	Actions       jsontext.Value `json:"actions"`
+	TapConfidence jsontext.Value `json:"tap_confidence"`
+	Bounds        jsontext.Value `json:"bounds"`
+	Enabled       jsontext.Value `json:"enabled"`
+	Focused       jsontext.Value `json:"focused"`
+	Selected      jsontext.Value `json:"selected"`
+	Checked       jsontext.Value `json:"checked"`
+	Value         jsontext.Value `json:"value"`
+	Hint          jsontext.Value `json:"hint"`
+	Protected     jsontext.Value `json:"protected"`
+	Axis          jsontext.Value `json:"axis"`
+	Resource      jsontext.Value `json:"resource"`
+	Truncated     jsontext.Value `json:"truncated"`
 }
 
 // UnmarshalJSONFrom decodes one delta set entry. Absent members stay unset, an
@@ -796,6 +811,16 @@ func (s *ReadSetNode) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 			return fmt.Errorf("actions: %w", err)
 		}
 		out.Actions = Field[[]Action]{Set: true, Value: value}
+	}
+	if len(wire.TapConfidence) > 0 {
+		var v *TapConfidence
+		if err := json.Unmarshal(wire.TapConfidence, &v); err != nil {
+			return err
+		}
+		out.TapConfidence = Field[*TapConfidence]{Set: true, Value: v}
+	}
+	if err := CheckTapSet(out.Actions, out.TapConfidence); err != nil {
+		return err
 	}
 	if len(wire.Bounds) > 0 {
 		var value ReadBounds
@@ -904,6 +929,9 @@ func (d *ReadDelta) Validate() error {
 		return fmt.Errorf("delta view must be compact")
 	}
 	for ref, set := range d.Set {
+		if err := CheckTapSet(set.Actions, set.TapConfidence); err != nil {
+			return err
+		}
 		if !ValidPublicRef(ref) {
 			return fmt.Errorf("invalid set ref %q", ref)
 		}

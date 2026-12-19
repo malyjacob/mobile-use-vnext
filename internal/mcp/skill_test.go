@@ -69,7 +69,7 @@ func TestMobileUseSkillSync(t *testing.T) {
 		"tree_change", "matched_base", "visual_change", "major",
 		"Never repeat an action based only on these signals",
 		"sparse or stable tree", "selection_restore", "`outcome` is `uncertain`",
-		"successful automatic submission", "`schedule`",
+		"successful automatic submission", "`schedule`", "`tap_confidence`", "`native`", "`declared`", "`inferred`",
 	} {
 		requireTestContains(t, content, required)
 	}
@@ -80,7 +80,7 @@ func TestMobileUseSkillSync(t *testing.T) {
 	if _, err := protocol.DecodeAct([]byte(examples[0][1])); err != nil {
 		t.Fatal("invalid act example")
 	}
-	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(content))); got != "1f70eb4f6291279a9cbb4a45db6b18dc424e61572f86b729a22fb383274bdf6b" {
+	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(content))); got != "8023311222c3bfd047e5367529e9e071ad8c76b08ef4977d50ad223e13cd2435" {
 		t.Errorf("skill digest %s", got)
 	}
 

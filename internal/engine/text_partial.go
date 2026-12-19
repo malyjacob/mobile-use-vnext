@@ -74,7 +74,7 @@ func (e *Engine) publishTextPartialCapture(work *workState, session *sessionStat
 	if !textSubmitCaptureTrusted(&capture, session.Display) {
 		return nil, nil
 	}
-	validated, apiErr := e.captureValidated(capture, session)
+	validated, apiErr := e.captureValidated(work.Ctx, capture, session)
 	if apiErr != nil {
 		return nil, nil
 	}

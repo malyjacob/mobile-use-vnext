@@ -231,6 +231,11 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 					// A STOP, display or foreground terminal owns the result:
 					// never wait, never open Attempt 2.
 					revalidateErr = rebindErr
+				case decision.ProofChanged:
+					// A unique replacement was found by the original rules.
+					// Do not let a later frame hide its different tap identity.
+					attempted = appendRecoveryAttempt(attempted, decision.Strategy)
+					revalidateErr = rebindErr
 				case rebindErr == nil && decision.Frame != nil:
 					tapFrame, revalidateErr = decision.Frame, nil
 					tapFrame.rebound = true
@@ -931,6 +936,9 @@ func (e *Engine) revalidateActTarget(work *workState, obs *observationState,
 	if apiErr := foregroundMatches(obs.Foreground, capture.Foreground); apiErr != nil {
 		return capture, nil, 0, apiErr
 	}
+	if apiErr := prepareCaptureTap(work.Ctx, capture); apiErr != nil {
+		return nil, nil, 0, apiErr
+	}
 	if point != nil && (operation.Type != "swipe" || point.state == pointUnique || point.state == pointSet ||
 		(point.state == pointNone && point.empty)) {
 		revokedPoint := func() bool { return e.workRevoked(work) }
@@ -1186,6 +1194,9 @@ func (e *Engine) revalidateBubbleTapFrame(ctx context.Context,
 		ctx, revoked, obs.Projection.Capture, fresh, plan.targetRaw, false, opts)
 	switch childState {
 	case actProbeUnique:
+		if plan.changedTapProof(plan.targetRaw, matchChild.raw) {
+			return nil, tapTargetChangedReason(targetChangedReasonCapabilityChanged)
+		}
 	case actProbeCancelled:
 		return nil, stoppedActRevalidation()
 	case actProbeBudgetExhausted, actProbeMalformed:
@@ -1199,6 +1210,9 @@ func (e *Engine) revalidateBubbleTapFrame(ctx context.Context,
 		ctx, revoked, obs.Projection.Capture, fresh, plan.bubbleAncestorRaw, true, opts)
 	switch ancestorState {
 	case actProbeUnique:
+		if plan.changedTapProof(plan.bubbleAncestorRaw, matchAncestor.raw) {
+			return nil, tapTargetChangedReason(targetChangedReasonCapabilityChanged)
+		}
 	case actProbeCancelled:
 		return nil, stoppedActRevalidation()
 	case actProbeBudgetExhausted, actProbeMalformed:
@@ -1353,6 +1367,9 @@ func (e *Engine) revalidateCoextensiveChildFrame(ctx context.Context,
 		ctx, revoked, obs.Projection.Capture, fresh, plan.targetRaw, false, opts)
 	switch parentState {
 	case actProbeUnique:
+		if plan.changedTapProof(plan.targetRaw, matchParent.raw) {
+			return nil, tapTargetChangedReason(targetChangedReasonCapabilityChanged)
+		}
 	case actProbeCancelled:
 		return nil, stoppedActRevalidation()
 	case actProbeBudgetExhausted, actProbeMalformed:
@@ -1367,6 +1384,9 @@ func (e *Engine) revalidateCoextensiveChildFrame(ctx context.Context,
 		ctx, revoked, obs.Projection.Capture, fresh, plan.delegateRaw, true, opts)
 	switch delegateState {
 	case actProbeUnique:
+		if plan.changedTapProof(plan.delegateRaw, matchDelegate.raw) {
+			return nil, tapTargetChangedReason(targetChangedReasonCapabilityChanged)
+		}
 	case actProbeCancelled:
 		return nil, stoppedActRevalidation()
 	case actProbeBudgetExhausted, actProbeMalformed:
@@ -1517,6 +1537,9 @@ func (e *Engine) revalidateColocatedTapFrame(ctx context.Context,
 		ctx, revoked, obs.Projection.Capture, fresh, plan.targetRaw, false, opts)
 	switch childState {
 	case actProbeUnique:
+		if plan.changedTapProof(plan.targetRaw, matchChild.raw) {
+			return nil, tapTargetChangedReason(targetChangedReasonCapabilityChanged)
+		}
 	case actProbeCancelled:
 		return nil, stoppedActRevalidation()
 	case actProbeBudgetExhausted, actProbeMalformed:
@@ -1530,6 +1553,9 @@ func (e *Engine) revalidateColocatedTapFrame(ctx context.Context,
 		ctx, revoked, obs.Projection.Capture, fresh, plan.colocatedRaw, true, opts)
 	switch colocatedState {
 	case actProbeUnique:
+		if plan.changedTapProof(plan.colocatedRaw, matchColocated.raw) {
+			return nil, tapTargetChangedReason(targetChangedReasonCapabilityChanged)
+		}
 	case actProbeCancelled:
 		return nil, stoppedActRevalidation()
 	case actProbeBudgetExhausted, actProbeMalformed:
@@ -1758,6 +1784,21 @@ func (e *Engine) revalidateTapTargetFrameWith(ctx context.Context,
 		obs == nil || obs.Projection == nil || obs.Projection.Capture == nil {
 		return nil, tapHierarchyError()
 	}
+	// A passive carrier can be a third binding in addition to the anchor
+	// and executor. Direct and delegated paths probe it during point proof.
+	if plan.action == "tap" && (plan.bubbleAncestorRaw != nil || plan.colocatedRaw != nil) && plan.carrierRaw != nil && plan.carrierRaw != plan.targetRaw {
+		match, state := e.probeTapFrameNode(ctx, revoked, obs.Projection.Capture, fresh, plan.carrierRaw, false, opts)
+		switch state {
+		case actProbeUnique:
+			if plan.changedTapProof(plan.carrierRaw, match.raw) {
+				return nil, tapTargetChangedReason(targetChangedReasonCapabilityChanged)
+			}
+		case actProbeCancelled:
+			return nil, stoppedActRevalidation()
+		case actProbeBudgetExhausted, actProbeMalformed:
+			return nil, tapHierarchyError()
+		}
+	}
 	if plan.bubbleAncestorRaw != nil {
 		return e.revalidateBubbleTapFrame(ctx, revoked, workProjector, obs, fresh, plan, opts)
 	}
@@ -1779,6 +1820,9 @@ func (e *Engine) revalidateTapTargetFrameWith(ctx context.Context,
 		ctx, revoked, obs.Projection.Capture, fresh, plan.targetRaw, true, opts)
 	switch matchState {
 	case actProbeUnique:
+		if plan.changedTapProof(plan.targetRaw, match.raw) {
+			return nil, tapTargetChangedReason(targetChangedReasonCapabilityChanged)
+		}
 	case actProbeCancelled:
 		return nil, stoppedActRevalidation()
 	case actProbeBudgetExhausted, actProbeMalformed:
@@ -1881,6 +1925,9 @@ func (e *Engine) resolveDirectTapScopeFrame(ctx context.Context,
 			ctx, revoked, obs.Projection.Capture, fresh, plan.carrierRaw, false, opts)
 		switch carrierState {
 		case actProbeUnique:
+			if plan.changedTapProof(plan.carrierRaw, carrierMatch.raw) {
+				return nil, tapTargetChangedReason(targetChangedReasonCapabilityChanged)
+			}
 			carrierIndex := indexOf(fresh, carrierMatch.raw)
 			if carrierIndex < 0 {
 				return nil, tapHierarchyError()
@@ -2457,6 +2504,12 @@ func (e *Engine) focusTextWithPointGuard(work *workState, op *operationState, se
 			break
 		}
 		if _, topologyErr := validateTapRawTopology(&afterTap); topologyErr != nil {
+			break
+		}
+		if err := prepareCaptureTap(work.Ctx, &afterTap); err != nil {
+			if e.workRevoked(work) || work.Ctx.Err() != nil {
+				return textBinding{}, e.focusTextStopped(op)
+			}
 			break
 		}
 		binding, ok := bind(&afterTap)

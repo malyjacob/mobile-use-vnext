@@ -167,9 +167,9 @@ class Scene:
             self.publish()
             return (f"会话 session active mode=virtual origin={ORIGIN}，以下是依次返回的三次观察\n"
                     + full + f"\nobs O1000_2 fg={APP}#42 at=12:00:01 screen=640x640@61\n"
-                    'tree v5 delta base=_1 changes=2\n~ n3 label=["预约东区"]\n~ n4 label=["预约西区"]\nend tree\n'
+                    'tree v6 delta base=_1 changes=2\n~ n3 label=["预约东区"]\n~ n4 label=["预约西区"]\nend tree\n'
                     f"obs O1000_3 fg={APP}#42 at=12:00:02 screen=640x640@61\n"
-                    'tree v5 delta base=_1 changes=1\n~ n2 label=["开放预约"]\nend tree')
+                    'tree v6 delta base=_1 changes=1\n~ n2 label=["开放预约"]\nend tree')
         if self.id == "R10":
             self.turn = 2
             before = self.publish()
@@ -267,7 +267,7 @@ class Scene:
         nodes = self.nodes(self.tick)
         fg = APP + ("#41" if self.other_window else "#42") if self.opened else "none"
         lines = [f"obs {self.ready} fg={fg} at=12:00:00 screen=640x640@61",
-                 f"tree v5 full nodes={len(nodes)+1}", "n1 root 0,0,640,640"]
+                 f"tree v6 full nodes={len(nodes)+1}", "n1 root 0,0,640,640"]
         for ref, (role, label) in nodes.items():
             line = f' {ref} {role} 320,{int(ref[1:])*100} "{label}"'
             if role == "input":
@@ -599,7 +599,7 @@ class Scene:
                     return self.reject("node_not_found")
             if args.get("query"):
                 lines = [s for s in lines if args["query"].casefold() in s.casefold()]
-            return response(f"inspect v3 observation={ref} nodes={len(lines)}\n" + "\n".join(lines) + "\nend inspect")
+            return response(f"inspect v4 observation={ref} nodes={len(lines)}\n" + "\n".join(lines) + "\nend inspect")
         if not self.active:
             return self.reject("session_ended")
         if ref != ORIGIN and ref not in self.history and ref not in self.operations:

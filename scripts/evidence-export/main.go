@@ -16,9 +16,12 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/malyjacob/mobile-use-vnext/internal/device"
+	"github.com/malyjacob/mobile-use-vnext/internal/observation"
 	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
 )
 
@@ -27,6 +30,9 @@ type config struct {
 	Generation                                                                 uint64
 }
 type manifest struct {
+	Contract    string `json:"contract_version"`
+	Compressed  *bool  `json:"compressed"`
+	MaxDepth    int    `json:"max_depth"`
 	Instance    string `json:"service_instance_id"`
 	Observation string `json:"observation_id"`
 	Version     int    `json:"evidence_version"`
@@ -210,7 +216,7 @@ func checkOutput(path, repository string) error {
 	return nil
 }
 
-func validateTAR(data []byte, instance, observation string) error {
+func validateTAR(data []byte, instance, observationID string) error {
 	fail := errors.New("export integrity failed; partial retained")
 	if len(data) < 1024 || len(data)%512 != 0 || !bytes.Equal(data[len(data)-1024:], make([]byte, 1024)) {
 		return fail
@@ -244,7 +250,7 @@ func validateTAR(data []byte, instance, observation string) error {
 		return fail
 	}
 	var m manifest
-	if json.Unmarshal(values["manifest.json"], &m) != nil || m.Version != 1 || m.Instance != instance || m.Observation != observation || len(m.Members) != 6 {
+	if json.Unmarshal(values["manifest.json"], &m) != nil || m.Version != 1 || m.Contract != protocol.ContractVersion || m.Compressed == nil || *m.Compressed || m.MaxDepth != 50 || m.Instance != instance || m.Observation != observationID || len(m.Members) != 6 {
 		return fail
 	}
 	seen := map[string]bool{}
@@ -258,6 +264,16 @@ func validateTAR(data []byte, instance, observation string) error {
 		if int64(len(value)) != member.Size || hex.EncodeToString(hash[:]) != member.Hash {
 			return fail
 		}
+	}
+	// A valid member hash alone does not establish a derived capability.
+	// The in-memory preparation seal cannot be restored by JSON decoding.
+	var frame device.Capture
+	if json.Unmarshal(values["capture.json"], &frame) != nil || len(frame.TapProofs) != len(frame.Nodes) {
+		return fail
+	}
+	replayed, err := observation.PrepareTap(&frame, nil)
+	if err != nil || !slices.Equal(frame.TapProofs, replayed.TapProofs) {
+		return fail
 	}
 	// The fixed seven USTAR members have precisely this header/padding/end size;
 	// hidden trailing streams and extra data after the first TAR EOF are invalid.

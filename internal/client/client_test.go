@@ -900,11 +900,15 @@ func TestAppDecodesClaimAmbiguity(t *testing.T) {
 }
 
 func requireClientCandidate(t *testing.T, raw any, wantRef, wantRole string,
-	wantActions []string, wantBounds []int, wantRelation string, wantExecutable bool) {
+	wantActions []string, wantBounds []int, wantRelation string, wantExecutable bool, confidence any) {
 	t.Helper()
 	candidate, ok := raw.(map[string]any)
-	if !ok || len(candidate) != 6 {
-		t.Fatalf("candidate = %#v, want the six fixed fields", raw)
+	size := 6
+	if confidence != nil {
+		size++
+	}
+	if !ok || len(candidate) != size || candidate["tap_confidence"] != confidence {
+		t.Fatalf("candidate = %#v, want six fixed fields and confidence %v", raw, confidence)
 	}
 	if candidate["ref"] != wantRef || candidate["role"] != wantRole ||
 		candidate["relation"] != wantRelation {
@@ -957,12 +961,13 @@ func TestActCandidatesErrorDetailsOverHTTP(t *testing.T) {
 			scopeRef: "n5233",
 			candidates: []map[string]any{
 				{
-					"ref":        "n5232",
-					"role":       "button",
-					"actions":    []string{"tap"},
-					"bounds":     []int{915, 1675, 1028, 1787},
-					"relation":   "overlapping",
-					"executable": true,
+					"tap_confidence": "declared",
+					"ref":            "n5232",
+					"role":           "button",
+					"actions":        []string{"tap"},
+					"bounds":         []int{915, 1675, 1028, 1787},
+					"relation":       "overlapping",
+					"executable":     true,
 				},
 				{
 					"ref":        "n5231",
@@ -1061,7 +1066,7 @@ func TestActCandidatesErrorDetailsOverHTTP(t *testing.T) {
 				want := tc.candidates[index]
 				requireClientCandidate(t, candidate, want["ref"].(string), want["role"].(string),
 					want["actions"].([]string), want["bounds"].([]int),
-					want["relation"].(string), want["executable"].(bool))
+					want["relation"].(string), want["executable"].(bool), want["tap_confidence"])
 			}
 			blockingRefs, present := gotDetails["blocking_refs"]
 			if tc.blockingRefs == nil {

@@ -425,6 +425,9 @@ func project(result *sdk.CallToolResult, mode string, requestRefs ...string) (*c
 	if failure := checkAutoRecovery(projected.view.AutoRecovery); failure != nil {
 		return nil, failure
 	}
+	if failure := checkTapConfidence(projected); failure != nil {
+		return nil, failure
+	}
 	if failure := checkTreeBodyAgainstStructured(projected); failure != nil {
 		return nil, failure
 	}
@@ -834,7 +837,7 @@ func snapImageBytes(projected *callResult, meta *imageView) ([]byte, *checkError
 func treeBlockText(projected *callResult, headerPrefix string) (string, *checkError) {
 	end := "end inspect"
 	reason := "text_inspect_block_missing"
-	if strings.HasPrefix(headerPrefix, "tree v5 ") {
+	if strings.HasPrefix(headerPrefix, "tree v6 ") {
 		end = "end tree"
 		reason = "text_tree_block_missing"
 	}

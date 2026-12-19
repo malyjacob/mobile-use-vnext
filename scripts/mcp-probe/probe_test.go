@@ -511,7 +511,7 @@ func (f *fakeAdapter) render(payload map[string]any, isError, withImage bool) *s
 	}
 	text := fakeResultText(textPayload, isError)
 	if f.legacyInspect {
-		text = strings.ReplaceAll(text, "inspect v3 ", "inspect v2 ")
+		text = strings.ReplaceAll(text, "inspect v4 ", "inspect v2 ")
 	}
 	if f.omitInspectBlock {
 		text = omitFakeInspectBlock(text, payload)
@@ -638,7 +638,7 @@ func (f *fakeAdapter) handle(ctx context.Context, name string, request *sdk.Call
 			}), nil
 		}
 		text := "inspection.observation_id=" + observationID +
-			"\n\ninspect v3 scope=tree observation=" + observationID +
+			"\n\ninspect v4 scope=tree observation=" + observationID +
 			" revision=2 captured_at=2026-01-01T00:00:00Z" +
 			" tree_scope=reported_visible_with_context view=detailed nodes=1 entries=1\n" +
 			"\n" +
@@ -1317,9 +1317,9 @@ func writeFakeObservation(builder *strings.Builder, observation map[string]any, 
 	base, _ := tree["base"].(string)
 	block := ""
 	if format == treeDelta {
-		block = "tree v5 delta base=" + base + " changes=0\n\n"
+		block = "tree v6 delta base=" + base + " changes=0\n\n"
 	} else {
-		block = "tree v5 full nodes=1\n\nn1 root 0,0,1080,2400\n"
+		block = "tree v6 full nodes=1\n\nn1 root 0,0,1080,2400\n"
 	}
 	block += "end tree\n"
 	writeFakeBlock(builder, block)
@@ -1394,7 +1394,7 @@ func writeFakeInspection(builder *strings.Builder, value any) {
 	scope, _ := inspection["scope"].(string)
 	revision, _ := inspection["revision"].(int)
 	capturedAt, _ := inspection["captured_at"].(string)
-	block := "inspect v3 scope=" + scope +
+	block := "inspect v4 scope=" + scope +
 		" observation=" + observationID +
 		" revision=" + strconv.Itoa(revision) +
 		" captured_at=" + capturedAt +
@@ -1413,7 +1413,7 @@ func omitFakeInspectBlock(text string, payload map[string]any) string {
 	filtered := make([]string, 0, len(lines))
 	skipping := false
 	for _, line := range lines {
-		if strings.HasPrefix(line, "inspect v3 ") {
+		if strings.HasPrefix(line, "inspect v4 ") {
 			if len(filtered) > 0 && filtered[len(filtered)-1] == "" {
 				filtered = filtered[:len(filtered)-1]
 			}
@@ -1902,8 +1902,8 @@ func TestAdapterChecksAgainstFakeAdapter(t *testing.T) {
 				"RESULT PASS",
 			}
 			if mode != resultModeStructured {
-				wants = append(wants, "PASS observe", "tree_block=v5",
-					"PASS inspect", "inspect_block=complete tree_block=v3")
+				wants = append(wants, "PASS observe", "tree_block=v6",
+					"PASS inspect", "inspect_block=complete tree_block=v4")
 			}
 			for _, want := range wants {
 				if !strings.Contains(output.String(), want) {
@@ -2938,8 +2938,8 @@ func TestProbeAgainstRealAdapter(t *testing.T) {
 				"PASS cancel",
 			}
 			if mode != resultModeStructured {
-				wants = append(wants, "PASS observe", "tree_block=v5",
-					"PASS inspect", "inspect_block=complete tree_block=v3")
+				wants = append(wants, "PASS observe", "tree_block=v6",
+					"PASS inspect", "inspect_block=complete tree_block=v4")
 			}
 			for _, want := range wants {
 				if !strings.Contains(output.String(), want) {
@@ -3127,8 +3127,8 @@ func TestProbeAgainstRealHTTPAdapter(t *testing.T) {
 			}
 			if mode != resultModeStructured {
 				for _, want := range []string{
-					"PASS observe", "tree_block=v5",
-					"PASS inspect", "inspect_block=complete tree_block=v3",
+					"PASS observe", "tree_block=v6",
+					"PASS inspect", "inspect_block=complete tree_block=v4",
 				} {
 					if !strings.Contains(output.String(), want) {
 						t.Fatalf("missing %q in:\n%s", want, output.String())

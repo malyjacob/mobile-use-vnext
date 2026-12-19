@@ -77,6 +77,7 @@ type structureKey struct {
 	Description    optionalString
 	Resource       optionalString
 
+	EffectiveTap  bool // interaction boundary, independent of the original tri-state
 	Clickable     tri
 	LongClickable tri
 	Scrollable    tri
@@ -92,6 +93,7 @@ func structureKeyOf(raw *device.RawNode) structureKey {
 	return structureKey{
 		Package: raw.Package, Class: raw.ClassName,
 		Text: text, Description: description, Resource: resource,
+		EffectiveTap:  raw.EffectiveTap(),
 		Clickable:     tri{known: raw.HasClickable, value: raw.Clickable},
 		LongClickable: tri{known: raw.HasLongClick, value: raw.LongClickable},
 		Scrollable:    tri{known: raw.HasScrollable, value: raw.Scrollable},
@@ -107,6 +109,7 @@ type ancestorStructureKey struct {
 	Package, Class string
 	Resource       optionalString
 	Editable       bool
+	EffectiveTap   bool
 	Clickable      tri
 	LongClickable  tri
 	Scrollable     tri
@@ -119,7 +122,7 @@ func ancestorStructureKeyOf(raw *device.RawNode) ancestorStructureKey {
 	key := structureKeyOf(raw)
 	return ancestorStructureKey{
 		Package: key.Package, Class: key.Class, Resource: key.Resource,
-		Editable: key.Editable, Clickable: key.Clickable,
+		Editable: key.Editable, Clickable: key.Clickable, EffectiveTap: key.EffectiveTap,
 		LongClickable: key.LongClickable, Scrollable: key.Scrollable,
 		Enabled: key.Enabled, Password: key.Password, Checkable: key.Checkable,
 	}
@@ -349,7 +352,7 @@ type lineageEntry struct {
 func isSyntheticDisplayRoot(raw *device.RawNode) bool {
 	return raw != nil && raw.Parent == -1 && raw.Package == "" && raw.ClassName == "" &&
 		!raw.TextSet && !raw.DescSet && !raw.ResourceSet && !raw.Editable &&
-		raw.HasEnabled && raw.Enabled && !raw.HasClickable && !raw.HasLongClick &&
+		raw.HasEnabled && raw.Enabled && !raw.EffectiveTap() && !raw.HasClickable && !raw.HasLongClick &&
 		!raw.HasScrollable && !raw.HasChecked && !raw.HasSelected && !raw.HasFocused &&
 		!raw.HasCheckable && !raw.HasPassword
 }
@@ -419,7 +422,7 @@ func transparentWrapper(raw *device.RawNode) bool {
 	if raw.Editable {
 		return false
 	}
-	if !knownFalse(tri{known: raw.HasClickable, value: raw.Clickable}) ||
+	if raw.EffectiveTap() || !knownFalse(tri{known: raw.HasClickable, value: raw.Clickable}) ||
 		!knownFalse(tri{known: raw.HasLongClick, value: raw.LongClickable}) ||
 		!knownFalse(tri{known: raw.HasScrollable, value: raw.Scrollable}) ||
 		!knownFalse(tri{known: raw.HasPassword, value: raw.Password}) ||
@@ -497,7 +500,7 @@ func lineageL2ForAct(capture *device.Capture, index int,
 
 func strongLineageAnchorForAct(key ancestorStructureKey) bool {
 	return (key.Resource.set && key.Resource.value != "") ||
-		knownTrue(key.Clickable) || knownTrue(key.LongClickable) ||
+		key.EffectiveTap || knownTrue(key.LongClickable) ||
 		knownTrue(key.Scrollable) || key.Editable ||
 		knownTrue(key.Password) || knownTrue(key.Checkable)
 }
@@ -507,7 +510,7 @@ func strongLineageAnchor(entry lineageEntry) bool {
 	return (key.Resource.set && key.Resource.value != "") ||
 		(key.Text.set && key.Text.value != "") ||
 		(key.Description.set && key.Description.value != "") ||
-		knownTrue(key.Clickable) ||
+		key.EffectiveTap ||
 		knownTrue(key.LongClickable) ||
 		knownTrue(key.Scrollable) ||
 		key.Editable ||

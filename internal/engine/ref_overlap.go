@@ -23,7 +23,7 @@ type overlapSignatures map[overlapSignature]int
 
 func (f *refEvidence) signature(m tapBlockedRect) overlapSignature {
 	n := f.view.capture.Nodes[f.view.info[m.owner].rawIndex]
-	return overlapSignature{n.WindowID, n.ClassName, n.ResourceID, n.ResourceSet, n.Clickable, n.LongClickable, n.Editable, n.Scrollable}
+	return overlapSignature{n.WindowID, n.ClassName, n.ResourceID, n.ResourceSet, n.EffectiveTap(), n.LongClickable, n.Editable, n.Scrollable}
 }
 func signaturesCovered(fresh, old overlapSignatures, stops ...func() bool) bool {
 	if len(stops) > 0 && stops[0]() {
@@ -84,11 +84,11 @@ func overlapSameAction(f *refEvidence, m tapBlockedRect, action protocol.Action)
 	case protocol.ActionLongPress:
 		return n.LongClickable || hasAction(m.owner, protocol.ActionLongPress)
 	case protocol.ActionText:
-		return n.Clickable || hasAction(m.owner, protocol.ActionTap)
+		return n.EffectiveTap() || hasAction(m.owner, protocol.ActionTap)
 	case protocol.ActionSwipe:
 		return n.Scrollable || hasAction(m.owner, protocol.ActionSwipe)
 	default:
-		return n.Clickable || hasAction(m.owner, protocol.ActionTap)
+		return n.EffectiveTap() || hasAction(m.owner, protocol.ActionTap)
 	}
 }
 func (f *refEvidence) partialSignatures(action protocol.Action, hit func(device.Rect) bool) overlapSignatures {

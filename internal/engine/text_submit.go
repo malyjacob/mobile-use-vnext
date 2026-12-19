@@ -104,6 +104,12 @@ func (e *Engine) verifyViaPostWriteRebind(work *workState, op *operationState, s
 	if !sameTextTaskContext(obs.Foreground, afterWrite.Foreground) {
 		return e.textVerifyError(op, textReasonReadbackUnavailable, nil)
 	}
+	if err := prepareCaptureTap(readCtx, &afterWrite); err != nil {
+		if !e.textSubmitWorkUsable(work) {
+			return e.textVerifyStopped(op)
+		}
+		return e.textVerifyError(op, textReasonReadbackUnavailable, nil)
+	}
 	rebound, ok := rebindPostWriteTextTarget(bound.capture, bound.raw, &afterWrite, text)
 	if !e.textSubmitWorkUsable(work) {
 		return e.textVerifyStopped(op)
@@ -517,6 +523,12 @@ func (e *Engine) dispatchTextEnterSubmit(work *workState, op *operationState, se
 		return OutcomePartial, &afterWrite, e.textSubmitError(op,
 			textReasonSubmitContextUnconfirmed, nil)
 	}
+	if err := prepareCaptureTap(work.Ctx, &afterWrite); err != nil {
+		if !e.textSubmitWorkUsable(work) {
+			return e.textSubmitStopped(op, nil)
+		}
+		return OutcomePartial, nil, e.textSubmitError(op, textReasonSubmitTargetUnconfirmed, nil)
+	}
 	rebound, ok := rebindPostWriteTextTarget(bound.capture, bound.raw, &afterWrite, text)
 	if !ok {
 		zero := 0
@@ -591,6 +603,12 @@ func (e *Engine) dispatchTextSubmitTap(work *workState, op *operationState, sess
 		if !sameTextTaskContext(obs.Foreground, afterWrite.Foreground) {
 			return OutcomePartial, lastCapture, e.textSubmitError(op,
 				textReasonSubmitContextUnconfirmed, nil)
+		}
+		if err := prepareCaptureTap(work.Ctx, &afterWrite); err != nil {
+			if !e.textSubmitWorkUsable(work) {
+				return e.textSubmitStopped(op, nil)
+			}
+			return OutcomePartial, nil, e.textSubmitError(op, textReasonSubmitTargetUnconfirmed, nil)
 		}
 		frame, apiErr := e.revalidateSubmitTapFrame(work.Ctx, func() bool {
 			return e.workRevoked(work)

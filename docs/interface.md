@@ -8,7 +8,7 @@
 
 | 类别 | 端点 / 章节 | 说明 |
 | --- | --- | --- |
-| **全局规则** | [§1 接入约定](#1-接入约定) · [§2 结果分层与错误](#2-结果分层与错误) | 方法、认证、契约头 `58`、严格 JSON、结果对象与 HTTP 错误映射 |
+| **全局规则** | [§1 接入约定](#1-接入约定) · [§2 结果分层与错误](#2-结果分层与错误) | 方法、认证、契约头 `59`、严格 JSON、结果对象与 HTTP 错误映射 |
 | **会话控制** | [§3 `start`](#3-post-apistart) · [§4 `status`](#4-post-apistatus) · [§12 `keepalive`](#post-apikeepalive) · [§7 `end`](#7-post-apiend) | 会话创建、只读查询、租期显式覆盖与独立撤权收尾 |
 | **观察与等待** | [§5 `observe`](#5-post-apiobserve) · [§5.1 `snap`](#51-post-apisnap) · [§5.2 `watch`](#52-post-apiwatch) · [§14 `wait_for`](#14-post-apiwait_for) · [§12 `inspect`](#post-apiinspect) | 观察树与附图、只读单图、连续分镜采样、服务端条件等待与历史补看 |
 | **交互与系统** | [§6 `act`](#6-post-apiact) · [§12 `app`](#post-apiapp) · [§12 `shell`](#post-apishell) | 界面操作（8 种动作）、应用生命周期（7 种 kind）与受管命令 |
@@ -25,7 +25,7 @@
 | **HTTP 方法** | 全部业务端点只接受 `POST`（除 `GET /health`）；其他方法返回 `405`，错误码 `invalid_request` |
 | **身份认证** | `/api/*` 用 `agent_token`；`/v1/control/*` 用 `control_token`；`Authorization: Bearer <token>` |
 | **身份隔离** | `agent_token` 不能访问 `/v1/control/*`，`control_token` 不能访问 `/api/*`；越权返回 `401 unauthorized` |
-| **共同契约** | `/api/*` 必须带 `X-Mobile-Use-Contract: 58`（精确相等）；缺失或不等返回 `409 contract_mismatch` |
+| **共同契约** | `/api/*` 必须带 `X-Mobile-Use-Contract: 59`（精确相等）；缺失或不等返回 `409 contract_mismatch` |
 | **预分配 `P`** | `/api/*` 可带 `X-Mobile-Use-Operation: P…`；缺省由服务端分配；`status` 不使用该头 |
 | **请求体上限** | 必须为单个 JSON 对象：`start`/`status`/`end`/`wait_for` `16 KiB`；`observe`/`shell`/`sync` `32 KiB`；`snap`/`watch`/`inspect`/`keepalive`/`diagnose`/`app`/`stop` `8 KiB`；`act` `64 KiB`；`notify` `16 KiB` |
 | **响应头** | `Content-Type: application/json; charset=utf-8`，`Cache-Control: no-store` |
@@ -74,7 +74,7 @@ app, shell, wait, watch, act_watch, notification, diagnosis, cleanup, error, rec
 
 - `code` 稳定，`message` 为受控中文短句（调用方仅依赖 `code` 与 `details` 枚举）。
 - `/api/*` 的 `error.details` 仅允许以下白名单键：`limit`、`budget`、`limit_ms`、`limit_s`、`app_code`、`field`、`task_ids`、`allowed_kinds`、`allowed_scopes`、`blocking_operation_id`、`start_operation_id`、`reason`、`phase`、`kind`、`original_ref`、`recovery_attempted`、`target_actions`、`ancestor_ref`、`ancestor_actions`、`scope`、`scope_ref`、`candidates`、`blocking_refs`、`changed_ref`、`stage`、`dispatch`、`candidate_count`、`target_center`、`retry_parameter`。
-  - `candidates`：至多 4 项对象数组，固定 6 字段 `{ref, role, actions, bounds, relation, executable}`（`bounds` 为 `[l,t,r,b]`、`executable` 为布尔，绝不含 `label`/`value`/`text`）；
+  - `candidates`：至多 4 项对象数组，必有 `{ref, role, actions, bounds, relation, executable}`，可选 `tap_confidence` 按该候选自身完整动作集解释（`bounds` 为 `[l,t,r,b]`、`executable` 为布尔，绝不含 `label`/`value`/`text`）；
   - `dispatch`：必含 `{focus, write, submit}`、可选 `move`/`restore` 的字符串对象；`target_center` 为 `[x, y]` 非负整数数组；
   - 可选键无事实时省略（不写 `null` 或 `""`），已声明必出动作数组为空时输出 `[]`；`mcp.*` 为 [MCP 适配器](mcp.md) 保留命名空间，服务端 `/api/*` 永不输出。
 
@@ -186,7 +186,7 @@ app, shell, wait, watch, act_watch, notification, diagnosis, cleanup, error, rec
 | `image` | 否 | 布尔，默认 `false` | `true` 附加本次同采集 JPEG 图片 |
 | `wait_ms` | 否 | 整数 `0–10000`，默认 `0` | 采集前等待毫秒数（期间撤权报 `409 control_revoked`） |
 
-- **多基线池输出**：若 `reference` 是 `ready` full 候选则先确认入池。基线池保留同会话同显示且采集龄 `< 180s` 的 1 条当前基线（跨度 1–12）与至多 4 条备用 full（跨度 1–10），按 `tree v5` UTF-8 字节取最短且满足 `10×deltaBytes < 8×candidateFullBytes` 的差分（备用候选选回后下次起晋升当前基线）。
+- **多基线池输出**：若 `reference` 是 `ready` full 候选则先确认入池。基线池保留同会话同显示且采集龄 `< 180s` 的 1 条当前基线（跨度 1–12）与至多 4 条备用 full（跨度 1–10），按 `tree v6` UTF-8 字节取最短且满足 `10×deltaBytes < 8×candidateFullBytes` 的差分（备用候选选回后下次起晋升当前基线）。
 - **`reference=P` 用法**：`observe({"reference":"P9"})` 引用已有原操作以强制 full，本次请求仍需分配或传入新 `P`（把 `P9` 当请求头 `P` 只会重放原视图）。
 - **无收敛采样**：`observe` 与重验失败交付的观察质量固定为 `unknown/0/not_sampled`（质量是材料事实，不阻碍后续 `act`）。
 - **常见错误**：`409 session_ended`/`observation_not_found`/`request_closed`/`operation_unknown`/`reference_has_no_session`/`control_revoked`；采集失败报 `503`（`observation.status=failed`、`missing=["tree"]`、`hierarchy_unavailable`/`display_unavailable`/`tree_too_large`/`stale_screen`/`control_ui_on_virtual_display`）。
@@ -405,7 +405,8 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 坐标手势的其余静态准入码不属于上述 5 码：屏幕外坐标返回 `422 invalid_coordinates`；显示读数缺失返回 `503 display_unavailable`，读数冲突或与 `O.screen` 不符返回 `409 stale_screen`；窗口证据缺失、超过 `64` 项、重复或归属不可关联返回 `503 hierarchy_unavailable`；前台包不可证返回 `409 foreground_unknown`；App 实例未报告 `input_generation` 返回 `503 device_unavailable`。全部静态拒绝保持 `O` 为 ready。
 
 - **共享 `details` 字段**：必出 `reason` 与 `scope`（`target`/`ancestor`/`point`；前两者必出 `scope_ref`）；`unsupported_node_action` 必出 `target_actions`，祖先分支出 `ancestor_ref`/`ancestor_actions`；有候选时附至多 4 项 `candidates`（干跑计算 `executable`，含 `relation=child|ancestor|overlapping|competing|page_scroll`），存在阻塞/歧义来源时附至多 3 项 `blocking_refs`。
-- **`target_not_editable` 候选**：`422 text_target_uncertain` 在 `stage=target`、`reason=target_not_editable` 且存在合法候选输入框时也附上述 6 字段 `candidates`（不附 `blocking_refs`）；`target_protected`/`node_disabled` 与其余 text 阶段错误不带。
+- **候选的点击等级**跟随候选本身，`executable` 仍表示本次请求的动作能否通过干跑。静态拒绝时，候选属于输入 O，随 `status(P)` 和重复 P 回放。认领后零派发时，按新 O 追加的即时候选只随首次成功交付新观察的响应返回。省略候选或等级，不能据此判定原目标支持点击。
+- **`target_not_editable` 候选**：`422 text_target_uncertain` 在 `stage=target`、`reason=target_not_editable` 且存在合法候选输入框时也附同一结构的 `candidates`（不附 `blocking_refs`）；`target_protected`/`node_disabled` 与其余 text 阶段错误不带。
 - **`target_center`**：仅 `422 unsupported_node_action` 且 `reason=no_interactive_ancestor`（目标具屏内正面积裁剪矩形，含 `submit_ref`）可附 `target_center: [x, y]`；若据此发坐标点击须省略 `bubble` 并用原 `O` + 新 `P` 独立准入。
 
 <details>
@@ -546,7 +547,7 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 ## 8. `POST /v1/control/sync`
 
 控制 App 每秒心跳同步接口，完整请求/响应示例及规则见 **[控制端协议 §2](control-protocol.md#2-心跳控制同步)**。核心要点：
-- 必填（App 必发）：`contract_version`（必须 `"58"`）、`app_instance_id`、`selected_mode`、`mode_generation`、`input_generation`；App 应发 `app_version`/`mode_ready`/`stop_ready`/`notifications_enabled`/`background_running`，可选 `power_interactive`/`keyguard_locked`/`primary_display`/`display`/`display_lost`/`command_results`/`stop_pending`/`message_acks`/`utc_offset_minutes`（空闲校准，见控制端协议）。`input_generation` 为 App 本地输入授权代次 UUID，服务按 App 实例保存并在工作接纳时冻结；显式 `null`/空串或非 UUID 拒绝该拍，省略时该实例的坐标手势不可用（`503 device_unavailable`）。
+- 必填（App 必发）：`contract_version`（必须 `"59"`）、`app_instance_id`、`selected_mode`、`mode_generation`、`input_generation`；App 应发 `app_version`/`mode_ready`/`stop_ready`/`notifications_enabled`/`background_running`，可选 `power_interactive`/`keyguard_locked`/`primary_display`/`display`/`display_lost`/`command_results`/`stop_pending`/`message_acks`/`utc_offset_minutes`（空闲校准，见控制端协议）。`input_generation` 为 App 本地输入授权代次 UUID，服务按 App 实例保存并在工作接纳时冻结；显式 `null`/空串或非 UUID 拒绝该拍，省略时该实例的坐标手势不可用（`503 device_unavailable`）。
 - 响应返回 `contract_version`、`service_instance_id`、`control`（单调 `revision`、`availability`、`session`、`work`、`last_work`、`cleanup`）、`commands`（每拍 ≤1 条显示命令）、`messages`（每拍 ≤8 条 / 32 KiB 正文）与条件性 `stop` 确认。
 
 ---
@@ -562,7 +563,7 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 无认证探活端点，仅表明进程可应答（不代表设备就绪或准入开放）：
 
 ```json
-{"status":"ok","contract_version":"58","service_instance_id":"…","release_version":"0.81.0"}
+{"status":"ok","contract_version":"59","service_instance_id":"…","release_version":"0.82.0"}
 ```
 
 ---
@@ -674,6 +675,7 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 | `role` | 必出，12 值闭集：`root`、`group`、`text`、`button`、`input`、`checkbox`、`radio`、`switch`、`toggle`、`scroll`、`image`、`view` |
 | `bounds` | compact 中 `root`/`scroll` 为四元矩形 `[l,t,r,b]`，其余为二元中心点 `[x,y]`；`null` 未知；策略省略则缺席。detailed 恒为四元矩形或 `null` |
 | `label`/`actions`/`children` | 空时省略；`actions` 取 `tap`/`long_press`/`text`/`swipe`（`scroll` 由 `act` 容器表达） |
+| `tap_confidence` | 仅适用于自身 `actions` 含 `tap` 的节点。完整节点有点击且省略时为 `native`，其余值为 `declared` 或 `inferred`。完整节点不接受 `null` |
 | `enabled` | 默认 `true`；已知 `false` 显式；未知 `null` |
 | `focused`/`selected`/`protected`/`checked` | 默认 `false`（已知 `false` 省略，已知 `true` 显式，未知 `null`） |
 | `value`/`hint`/`resource` | 未知省略（`null` 解码为未知）；compact 的 `resource` 为语义短尾名，detailed 保留完整源 resource |
@@ -690,18 +692,35 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 
 </details>
 
+### 点击等级与输入
+
+完整节点的点击证据按以下优先级确定。`actions` 是 JSON 的动作依据，仅凭角色不能断定动作。
+
+| 等级 | 证据 | 正规完整节点示例 |
+| --- | --- | --- |
+| `native` | 系统报告可点击，即使动作列表为空也保留 | `{"ref":"n7","role":"button","actions":["tap"]}` |
+| `declared` | 没有原生正证据，应用明确声明点击动作 | `{"ref":"n8","role":"button","actions":["tap"],"tap_confidence":"declared"}` |
+| `inferred` | 两项直接证据明确为假，结构满足[组合规则](architecture.md#点击证据的生成与重验) | `{"ref":"n9","role":"view","actions":["tap"],"tap_confidence":"inferred"}` |
+| 不适用 | 无自身 `tap`。根与纯上下文也没有等级 | `{"ref":"n10","role":"button","label":["说明"]}` |
+
+完整定义接受与动作一致的显式 `native`，规范输出省略它。等级只说明节点自身点击的依据，无法预测业务效果，也不替代 `enabled`、遮挡或定位检查。它不适用于长按、写入和滑动。原生父级与声明子级分别保留，命中子级时不因父级等级而上移。三档都能成为直接、冒泡、共位及同视口委托的候选，不按等级消歧。compact 将文字并入无字按钮时保留外层的 ref、几何及等级。详细树中的被动文字不复制父级的点击。
+
+普通 ref 点击在认领后用新帧重新定位并核对承接节点和相关锚点。唯一匹配后若等级、推断主规则或被动资格改变，按 `409 target_changed`、`reason=capability_changed` 零派发处理。原 O 已退休。即使两帧公开值都是 `inferred`，内部依据也可能改变。重锚不能绕过这项检查。写后 `submit_ref` 同样核对原点击依据，复查耗尽而写入已确认、提交确定未派发时走 `partial` 规则。没有自动改用无障碍动作、补点或回退到 ENTER 的路径。
+
 ### Tree 与 Delta
 
 ```json
 {"format":"full","scope":"reported_visible_with_context","view":"compact","root":{…}}
 {"format":"delta","base":"O1","view":"compact",
- "set":{"n7":{"label":["已发送"],"actions":[]},"n8":{"bounds":"hidden"}},
+ "set":{"n7":{"label":["已发送"],"actions":[],"tap_confidence":null},"n8":{"bounds":"hidden"}},
  "add":[…],"remove":["n3"],"children":{"n1":["n2","n7"]},"replace":{"n4":{…}}}
 ```
 
 - `scope` 固定 `reported_visible_with_context`；`view` 为 `compact`（观察）或 `detailed`（`inspect`）。
+- `set` 中省略 `tap_confidence` 始终沿用指定 full 的逻辑值。举例而言，`{"label":["更新"]}` 保留原 `declared`，`{"tap_confidence":"native"}` 显式恢复原生。给原来无点击的节点增加原生点击须同时写 `{"actions":["tap"],"tap_confidence":"native"}`。移除点击须同时写 `{"actions":[],"tap_confidence":null}`，若还保留长按则改用 `"actions":["long_press"]`。只增删点击而漏改等级会导致整份差异无效，原基线保持不变。
+- `add` 和 `replace` 内的完整定义使用完整节点默认值。若同一个 ref 从 `view` 变为 `button`，放弃该基线，不能用 `replace` 绕开角色限制。所有基线都不合格时发送 full。
 - delta 五块作为原子最终图声明（顺序无关，不允许双父、循环或孤儿）：`set` 保留显式 `false`/`0`/`""`/`[]`/`null`（省略表未改，`bounds:"hidden"` 表策略隐藏，`truncated` 显式 `true|false` 不可 `null`）。
-- 仅当 `delta` 匹配同会话同显示 `<180s` 池内基线（当前跨度 1–12，备用 1–10）且 `tree v5` 字节 `<80%` 对应 full 时发出（同 ref 角色或根变化退回 full）。
+- 仅当 `delta` 匹配同会话同显示 `<180s` 池内基线（当前跨度 1–12，备用 1–10）且 `tree v6` 字节 `<80%` 对应 full 时发出（同 ref 角色或根变化退回 full）。
 - 容量预算超限返回 `503 tree_too_large`（`details.budget` 为 `public_full` 128 KiB、`internal_snapshot` 4 MiB 或 `retained_snapshots` 32 MiB）。
 
 ### Image

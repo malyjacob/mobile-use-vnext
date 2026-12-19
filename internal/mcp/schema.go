@@ -221,12 +221,14 @@ Reading nodes:
 - @ matches the nearest ancestor's geometry. - means unknown geometry.
 - button, input, and scroll imply tap, text, and swipe respectively.
 - !tap, !text, and !swipe indicate missing capabilities.
+- tap_confidence grades a node's own tap. On a full node with tap, omission means native (reported clickable). declared means the app advertises a click. inferred means the layout suggests a tap. Nodes without tap have no grade. All three can receive bubbled taps.
 - Use inspect(node="n<ref>") or inspect(query="...") for detailed bounds, truncated text, or additional context.
 
 Reading tree updates:
 - A full tree is a complete baseline.
 - Apply each delta independently to the full tree identified by base. Never stack deltas onto previous deltas.
 - ~ updates fields, + adds, - removes, children updates child ordering, and = replaces.
+- In ~, a missing tap_confidence keeps the baseline grade. native explicitly restores it and null clears it when tap goes away.
 - base=_72 is display shorthand only. Use the complete O... in tool requests.
 - Keep full=false by default. Request observe(full=true) when the required baseline is missing from your context.
 
@@ -482,6 +484,7 @@ For a visual detail expected in the post-action state, add image=true alongside 
 Choose top-level watch={fps,frames} only when you need the timing, order or a fleeting detail from the start. Sampling begins at action confirmation before the final tree. Omit image=true when using watch. Match numbered frames to the requested moments using their offsets. Later snap or watch calls capture only what happens from then on.
 
 Prefer node refs where supported. In compact trees button, input, and scroll imply tap, text, and swipe respectively. A ! prefix marks a missing capability on that node.
+- A declared or inferred tap can miss. Choose the intended control and check the result before retrying, especially for submissions. A grade describes the evidence for tap only.
 - tap and long_press can resolve a passive label to a related interactive target with the default bubble behavior. On no_safe_point, no_safe_trajectory, or blocking_refs (even a scroll container or non-button), clear the overlay, scroll into view, or inspect rather than blindly tapping coordinates through the blocker.
 - text focuses the field and replaces its contents without submitting by default (auto_submit=false). Pass auto_submit=true to submit after an independent full-text check (omit submit_ref for one ENTER, or pass submit_ref to tap a button with no fallback to ENTER; submit_ref requires auto_submit=true). Do not submit again after a successful automatic submission. For work the user will edit, preserve the window before end.
 - Use scroll to reveal content ("down" reveals lower content). Use swipe for an exact finger path or duration. A missing scroll effect means movement is unknown.

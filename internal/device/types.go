@@ -104,19 +104,22 @@ type RawNode struct {
 	ClassName   string
 	Package     string
 
-	TextSet       bool
-	DescSet       bool
-	ResourceSet   bool
-	HasEnabled    bool
-	Enabled       bool
-	HasChecked    bool
-	Checked       bool
-	HasSelected   bool
-	Selected      bool
-	HasFocused    bool
-	Focused       bool
-	HasClickable  bool
-	Clickable     bool
+	TextSet      bool
+	DescSet      bool
+	ResourceSet  bool
+	HasEnabled   bool
+	Enabled      bool
+	HasChecked   bool
+	Checked      bool
+	HasSelected  bool
+	Selected     bool
+	HasFocused   bool
+	Focused      bool
+	HasClickable bool
+	Clickable    bool
+	TapEvidence  TapEvidence `json:",omitzero"`
+	// Points into this capture's private table, never decoded from the wire.
+	tapProof      *TapProof
 	HasLongClick  bool
 	LongClickable bool
 	HasScrollable bool
@@ -168,6 +171,8 @@ type Capture struct {
 	WindowListKnown     bool
 	WindowListOverflow  bool
 	WindowListMalformed bool
+	TapProofs           []TapProof `json:",omitzero"`
+	preparedNodes       *RawNode
 }
 
 // DisplayFact is one IDisplayManager reading of the target display.
@@ -216,6 +221,9 @@ type WindowFact struct {
 	Bounds     Rect
 	Touchable  Rect
 	SingleRect bool
+	// RegionVerified excludes the two legacy bounds fallbacks. It is only
+	// evidence for structural inference, not a new window identity field.
+	RegionVerified bool `json:",omitzero"`
 }
 
 // GestureReceipt is the managed gesture path's fact about what may have been

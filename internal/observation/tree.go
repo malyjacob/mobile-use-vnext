@@ -46,7 +46,7 @@ func equalNode(a, b *protocol.Node) bool {
 			return false
 		}
 	}
-	if len(a.Actions) != len(b.Actions) {
+	if len(a.Actions) != len(b.Actions) || a.TapConfidence.For(a.Actions) != b.TapConfidence.For(b.Actions) {
 		return false
 	}
 	for i := range a.Actions {
@@ -147,6 +147,10 @@ func appendCanonical(buf []byte, n *protocol.Node) []byte {
 	for _, action := range n.Actions {
 		buf = append(buf, 'A')
 		buf = append(buf, strconv.Quote(string(action))...)
+	}
+	if c := n.TapConfidence.For(n.Actions); c != protocol.TapNative && c != "" {
+		buf = append(buf, 'T')
+		buf = append(buf, strconv.Quote(string(c))...)
 	}
 	buf = appendOptBool(buf, 'E', n.Enabled)
 	buf = appendOptBool(buf, 'F', n.Focused)

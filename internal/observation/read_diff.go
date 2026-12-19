@@ -113,7 +113,10 @@ func expandReadDelta(delta *protocol.ReadDelta) structuralDelta[*protocol.ReadNo
 
 func readPlanAdapter() planAdapter[*protocol.ReadNode, protocol.ReadSetNode] {
 	return planAdapter[*protocol.ReadNode, protocol.ReadSetNode]{
-		IsNil:    func(node *protocol.ReadNode) bool { return node == nil },
+		IsNil: func(node *protocol.ReadNode) bool { return node == nil },
+		ValidTap: func(n *protocol.ReadNode) bool {
+			return protocol.ValidTapConfidence(n.Actions, n.TapConfidence, n.Context || n.Role == protocol.RoleRoot || n.IsChain())
+		},
 		Ref:      func(node *protocol.ReadNode) string { return node.Ref },
 		Role:     func(node *protocol.ReadNode) protocol.Role { return node.Role },
 		Children: func(node *protocol.ReadNode) []*protocol.ReadNode { return node.Children },
@@ -135,7 +138,7 @@ func readApplyAdapter() applyAdapter[*protocol.ReadNode, protocol.ReadSetNode] {
 		planAdapter: readPlanAdapter(),
 		ApplySet:    applyReadSet,
 		SetTouchesInteraction: func(change protocol.ReadSetNode) bool {
-			return change.Label.Set || change.Actions.Set || change.Checked.Set ||
+			return change.Label.Set || change.Actions.Set || change.TapConfidence.Set || change.Checked.Set ||
 				change.Value.Set || change.Hint.Set || change.Axis.Set || change.Resource.Set || change.Truncated.Set
 		},
 	}
@@ -154,6 +157,7 @@ func diffReadFields(prev, cur *protocol.ReadNode) (protocol.ReadSetNode, bool) {
 	if !equalStrings(prev.Label, cur.Label) {
 		change.Label = protocol.Field[[]string]{Set: true, Value: append([]string{}, cur.Label...)}
 	}
+	change.TapConfidence = diffTapConfidence(prev.TapConfidence.For(prev.Actions), cur.TapConfidence.For(cur.Actions))
 	if !equalActions(prev.Actions, cur.Actions) {
 		change.Actions = protocol.Field[[]protocol.Action]{Set: true, Value: append([]protocol.Action{}, cur.Actions...)}
 	}
@@ -198,7 +202,12 @@ func diffReadFields(prev, cur *protocol.ReadNode) (protocol.ReadSetNode, bool) {
 	return change, !change.IsZero()
 }
 
-func applyReadSet(node *protocol.ReadNode, change protocol.ReadSetNode) {
+func applyReadSet(node *protocol.ReadNode, change protocol.ReadSetNode) error {
+	c, err := protocol.ApplyTapSet(node.Actions, node.TapConfidence, change.Actions, change.TapConfidence, node.Context || node.Role == protocol.RoleRoot || node.IsChain())
+	if err != nil {
+		return err
+	}
+	node.TapConfidence = c
 	if change.Label.Set {
 		node.Label = append([]string{}, change.Label.Value...)
 	}
@@ -242,4 +251,5 @@ func applyReadSet(node *protocol.ReadNode, change protocol.ReadSetNode) {
 	if change.Truncated.Set {
 		node.Truncated = change.Truncated.Value
 	}
+	return nil
 }

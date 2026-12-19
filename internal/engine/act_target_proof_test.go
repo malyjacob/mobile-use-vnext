@@ -683,8 +683,11 @@ func targetProofSubmitPage(display device.Display, enabled bool,
 }
 
 func targetProofSubmitPlan(t *testing.T, projector Projector,
-	original *device.Capture) (*tapPlan, *observationState) {
+	original, fresh *device.Capture) (*tapPlan, *observationState) {
 	t.Helper()
+	if apiErr := prepareCaptureTap(context.Background(), fresh); apiErr != nil {
+		t.Fatal(apiErr)
+	}
 	projection, err := projector.Build(original)
 	if err != nil {
 		t.Fatalf("projection build failed: %v", err)
@@ -701,7 +704,7 @@ func targetProofSubmitPlan(t *testing.T, projector Projector,
 	}
 	return &tapPlan{
 		x: 540, y: 1650, strategy: tapModeGrid3x3, action: "tap",
-		targetRef: ref, targetRaw: &original.Nodes[2],
+		targetRef: ref, targetRaw: &projection.Capture.Nodes[2],
 	}, &observationState{Projection: projection}
 }
 
@@ -725,7 +728,7 @@ func TestSubmitTapFrameAcceptsEnabledTransition(t *testing.T) {
 	projector := &testProjector{builder: observation.NewBuilder()}
 	original := targetProofSubmitPage(display, false, "")
 	fresh := targetProofSubmitPage(display, true, "")
-	plan, obs := targetProofSubmitPlan(t, projector, &original)
+	plan, obs := targetProofSubmitPlan(t, projector, &original, &fresh)
 
 	frame, apiErr := (&Engine{}).revalidateSubmitTapFrame(context.Background(),
 		nil, projector, obs, &fresh, plan, true)
@@ -742,7 +745,7 @@ func TestSubmitTapFrameRejectsStillDisabled(t *testing.T) {
 	projector := &testProjector{builder: observation.NewBuilder()}
 	original := targetProofSubmitPage(display, false, "")
 	fresh := targetProofSubmitPage(display, false, "")
-	plan, obs := targetProofSubmitPlan(t, projector, &original)
+	plan, obs := targetProofSubmitPlan(t, projector, &original, &fresh)
 
 	frame, apiErr := (&Engine{}).revalidateSubmitTapFrame(context.Background(),
 		nil, projector, obs, &fresh, plan, true)
@@ -759,7 +762,7 @@ func TestSubmitTapFrameRejectsMissingEnabledFlag(t *testing.T) {
 	original := targetProofSubmitPage(display, false, "")
 	fresh := targetProofSubmitPage(display, true, "")
 	fresh.Nodes[2].HasEnabled = false
-	plan, obs := targetProofSubmitPlan(t, projector, &original)
+	plan, obs := targetProofSubmitPlan(t, projector, &original, &fresh)
 
 	frame, apiErr := (&Engine{}).revalidateSubmitTapFrame(context.Background(),
 		nil, projector, obs, &fresh, plan, true)
@@ -774,7 +777,7 @@ func TestSubmitTapFrameRejectsEnabledToDisabled(t *testing.T) {
 	projector := &testProjector{builder: observation.NewBuilder()}
 	original := targetProofSubmitPage(display, true, "")
 	fresh := targetProofSubmitPage(display, false, "")
-	plan, obs := targetProofSubmitPlan(t, projector, &original)
+	plan, obs := targetProofSubmitPlan(t, projector, &original, &fresh)
 
 	frame, apiErr := (&Engine{}).revalidateSubmitTapFrame(context.Background(),
 		nil, projector, obs, &fresh, plan, false)

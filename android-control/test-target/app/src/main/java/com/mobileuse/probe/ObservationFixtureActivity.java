@@ -86,6 +86,8 @@ public final class ObservationFixtureActivity extends Activity {
     private BroadcastReceiver commandReceiver;
 
     private String scene = SCENE_D01;
+    private TapCapabilityFixture tapFixture;
+    private String tapCase = "main";
     private int revision;
     private int buildNumber;
     private int d01EmptyCount = 32;
@@ -153,6 +155,7 @@ public final class ObservationFixtureActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (tapFixture != null) tapFixture.close();
         if (receiverRegistered) {
             unregisterReceiver(commandReceiver);
             receiverRegistered = false;
@@ -182,6 +185,11 @@ public final class ObservationFixtureActivity extends Activity {
             scene = requestedScene;
         }
         if (isFixtureScene(requestedScene)) {
+            rebuild = true;
+        }
+
+        if ("tap".equals(scene) && intent.hasExtra("tapCase")) {
+            tapCase = intent.getStringExtra("tapCase");
             rebuild = true;
         }
 
@@ -307,6 +315,10 @@ public final class ObservationFixtureActivity extends Activity {
     }
 
     private void render() {
+        if (tapFixture != null) {
+            tapFixture.close();
+            tapFixture = null;
+        }
         currentD01State = null;
         currentD02State = null;
         currentD03State = null;
@@ -324,7 +336,10 @@ public final class ObservationFixtureActivity extends Activity {
         d10ChildLongTaps = 0;
         d10BadgeTaps = 0;
 
-        if (SCENE_D02.equals(scene)) {
+        if ("tap".equals(scene)) {
+            tapFixture = new TapCapabilityFixture(this, tapCase);
+            tapFixture.render();
+        } else if (SCENE_D02.equals(scene)) {
             renderD02();
         } else if (SCENE_D03.equals(scene)) {
             renderD03();
@@ -349,7 +364,7 @@ public final class ObservationFixtureActivity extends Activity {
 
     private boolean isFixtureScene(String name) {
         return isOneOf(name, SCENE_D01, SCENE_D02, SCENE_D03, SCENE_D04,
-                SCENE_D05, SCENE_D06, SCENE_D07, SCENE_D08, SCENE_D09, SCENE_D10);
+                SCENE_D05, SCENE_D06, SCENE_D07, SCENE_D08, SCENE_D09, SCENE_D10, "tap");
     }
 
     private void renderD01() {

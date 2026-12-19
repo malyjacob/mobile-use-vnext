@@ -1775,6 +1775,9 @@ func (e *Engine) revalidateScrollTarget(work *workState, obs *observationState,
 	if err := foregroundMatches(obs.Foreground, capture.Foreground); err != nil {
 		return capture, nil, err
 	}
+	if err := prepareCaptureTap(work.Ctx, capture); err != nil {
+		return nil, nil, err
+	}
 	if _, topoErr := validateTapRawTopology(capture); topoErr != nil {
 		return capture, nil, topoErr
 	}

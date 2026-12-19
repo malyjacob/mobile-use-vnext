@@ -9,8 +9,8 @@
 flowchart LR
     Host["MCP 宿主<br/>(RikkaHub / Cursor / Antigravity / Claude)"] -->|POST /mcp + Bearer + 可选 Result-Mode| Adapter["cmd/device-mcp (127.0.0.1:18882)"]
     Adapter -->|strict decode + P 预分配| Client["internal/client"]
-    Client -->|POST /api/tool + Contract 58| Service["device-service (127.0.0.1:18880)"]
-    Adapter -.->|文本投影| Text["result v4 + tree v5 / inspect v3 / shell v2 + ImageContent"]
+    Client -->|POST /api/tool + Contract 59| Service["device-service (127.0.0.1:18880)"]
+    Adapter -.->|文本投影| Text["result v4 + tree v6 / inspect v4 / shell v2 + ImageContent"]
     Adapter -.->|结构化投影| Struct["structuredContent (无损 Result JSON) + ImageContent"]
 ```
 
@@ -193,7 +193,7 @@ end result
   - `fg`：`<package>#<task_id>` / `<package>` / `#<task_id>` / `present` / `none` / `unknown(<reason>)`；
   - `tree_change` 可取 `unchanged`、`detail_only` 或 `matched_base`。空差分相对于指定 full 基线。
   - `visual_change` 可取 `unchanged`、`minor`、`major` 或 `unknown`。前三级描述采样差异，末项表示比较不可靠。省略时没有比较结论，例如虚屏渲染器明确报告尚无首帧时。仅 `act` 常规成功交付树时按[观察契约](interface.md#observation-与-quality)输出这两个可选字段。
-  - 动画会干扰比较，任何等级都不能单独作为重复输入的依据。调用方按视觉细节需求选择 `snap`，按预期内容选择 `wait_for`。文本头仍为 `result v4`，解析器须按契约 58 识别观察列。节点行的 `hint` 仍表示控件提示文字。
+  - 动画会干扰比较，任何等级都不能单独作为重复输入的依据。调用方按视觉细节需求选择 `snap`，按预期内容选择 `wait_for`。文本头仍为 `result v4`，解析器须按契约 59 识别观察列。节点行的 `hint` 仍表示控件提示文字。
 - 光标恢复未确认且写入已确认时，阶段行是 `text_input write=executed submit=not_executed selection_restore=uncertain`，整体为 `uncertain`。不能仅凭前两个字段推断 `partial`。
 - **`text_input` 与 `partial` 示例**：
   ```text
@@ -201,7 +201,7 @@ end result
   text_input write=executed submit=not_executed
   obs O4821_77 fg=com.android.settings at=22:05:13
 
-  tree v5 full nodes=3
+  tree v6 full nodes=3
 
   n1 root 0,0,1080,2400
    n2 input 540,120 "搜索" value="周杰伦" hint="输入关键词"
@@ -253,16 +253,16 @@ end result
 
 ### 3.3 树块
 
-**`tree v5 full` 示例**：
+**`tree v6 full` 示例**：
 
 ```text
 result v4 ok op=P7391_12
 obs O4821_72 fg=com.android.settings#177 at=22:05:11
 
-tree v5 full nodes=8
+tree v6 full nodes=8
 
 n1 root 0,0,1080,2400
- n2 button 540,120 "设置"
+ n2 button 540,120 "设置" tap_confidence=declared
   n3 button 84,120 "返回"
   n4 input 606,120 "搜索设置" value="" hint="输入关键词"
  n5 scroll 0,300,1080,2400 axis=y
@@ -273,13 +273,13 @@ end tree
 end result
 ```
 
-**`tree v5 delta` 示例**（按 `set (~)` → `add (+)` → `remove (-)` → `children` → `replace (=)` 顺序；零差异保留 `base` 与 `changes=0`）：
+**`tree v6 delta` 示例**（按 `set (~)` → `add (+)` → `remove (-)` → `children` → `replace (=)` 顺序；零差异保留 `base` 与 `changes=0`）：
 
 ```text
 result v4 ok op=P7391_13
 obs O4821_76 fg=com.android.settings#177 at=22:05:12
 
-tree v5 delta base=_72 changes=6
+tree v6 delta base=_72 changes=6
 
 ~ n4 label=["无线设置"]
 ~ n5 bounds=[0,300,1080,1800]
@@ -299,8 +299,10 @@ end result
   - 默认角色推断：首项为引号字符串默认 `text`，首项为几何/`value=`/`hint=`/普通动作/标志/行尾默认 `view`。
   - 默认动作：`button` 默认 `tap`、`input` 默认 `text`、`scroll` 默认 `swipe`；缺失默认动作时末尾写 `!tap` / `!text` / `!swipe`；其余严格源序 `tap → long_press → text → swipe` 插回恢复。
   - 几何：`root`/`scroll` 写 `l,t,r,b`，其他写 `x,y` 中心点，缺失写 `-`，与最近有几何严格祖先同型且数值全等写 `@`（按策略省略则无该列）。
+- **点击等级**先恢复动作，再解释 `tap_confidence`。完整节点、`+`、`=` 与详细节点有 `tap` 时默认 `native`，有其他等级则在所有动作词和否定词之后、状态标志之前写 `tap_confidence=declared` 或 `tap_confidence=inferred`。例如 `n7 button 124,340 "收藏" tap_confidence=inferred enabled=false`。无点击的 `button … !tap` 和被动文字均无等级。详细节点须显式写 `tap`。完整正文不写冗余 `native` 或 `null`。
+- **等级差异**在 `~` 的 `actions` 之后、`bounds` 之前。`~ n7 tap_confidence=native` 显式恢复原生，`~ n7 actions=[] tap_confidence=null` 清除点击及等级。省略等级沿用指定 full。引号中的文字不作标志解析。错误候选和 JSON 结构同样按[接口契约](interface.md#点击等级与输入)判读。解析器应检查块版本、字段顺序及结束标记。
 - **delta 锚点 `base=`**：指向基线池中同会话同显示 `<180s` 的已确认 full（当前基线跨度 1–12，备用 full 1–10，选最省字节且 `<80%` full 者）。同前缀写短写 `_<序号>`（仅用于读树，不可作为工具入参）；必须按 `base` 独立应用，不可叠加到上一份 delta。
-- **详细补看块 `inspect v3`**：固定 `view=detailed`、两格缩进、方括号 `[l,t,r,b]`、显式动作词、完整未截断原文（节点不输出 `truncated`），不使用默认动作、`@` 或短 base；服务整树上限 128 KiB、`subtree`/`query` 上限 32 KiB。
+- **详细补看块 `inspect v4`**：固定 `view=detailed`、两格缩进、方括号 `[l,t,r,b]`、显式动作词、完整未截断原文（节点不输出 `truncated`），不使用默认动作、`@` 或短 base；服务整树上限 128 KiB、`subtree`/`query` 上限 32 KiB。
 - **完整性守卫**：MCP 文本不设省略上限；缺少 `end tree`/`end inspect`/`end result` 表示宿主截断，请改用 `structured` 或窄化 `inspect`。
 
 <details>

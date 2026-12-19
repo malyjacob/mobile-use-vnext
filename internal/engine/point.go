@@ -494,9 +494,9 @@ func swipePointNodeCompatible(oldRaw, newRaw *device.RawNode, x, y int,
 			return false
 		}
 	}
-	oldActive := knownTrue(left.Clickable) || knownTrue(left.LongClickable) ||
+	oldActive := left.EffectiveTap || knownTrue(left.LongClickable) ||
 		knownTrue(left.Scrollable) || oldRaw.Editable
-	newActive := knownTrue(right.Clickable) || knownTrue(right.LongClickable) ||
+	newActive := right.EffectiveTap || knownTrue(right.LongClickable) ||
 		knownTrue(right.Scrollable) || newRaw.Editable
 	if oldActive || newActive {
 		// An actionable node keeps its readable identity; only passive leaves

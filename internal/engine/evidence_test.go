@@ -2,6 +2,10 @@ package engine
 
 import (
 	"context"
+	"encoding/json/v2"
+	"github.com/malyjacob/mobile-use-vnext/internal/observation"
+	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
+	"slices"
 	"testing"
 
 	"github.com/malyjacob/mobile-use-vnext/internal/device"
@@ -18,7 +22,7 @@ func (d *evidenceDevice) CaptureWithEvidence(ctx context.Context, display device
 	if d.hook != nil {
 		d.hook()
 	}
-	return c, device.CaptureEvidence{XML: d.xml, Source: "hierarchy", Compressed: true, MaxDepth: 50}, err
+	return c, device.CaptureEvidence{XML: d.xml, Source: "hierarchy", Compressed: false, MaxDepth: 50}, err
 }
 
 func TestEvidenceSameFrameReplayAndHistoricalRead(t *testing.T) {
@@ -49,6 +53,19 @@ func TestEvidenceSameFrameReplayAndHistoricalRead(t *testing.T) {
 		t.Fatalf("historical export: %v", err)
 	}
 	defer export.Close()
+	if export.manifest.Compressed || export.manifest.MaxDepth != 50 || export.manifest.ContractVersion != protocol.ContractVersion {
+		t.Fatal("wrong acquisition policy")
+	}
+	var frame device.Capture
+	if err := json.Unmarshal(export.members[1].Data, &frame); err != nil || len(frame.Nodes) == 0 || len(frame.TapProofs) != len(frame.Nodes) || frame.TapPrepared() {
+		t.Fatal("invalid diagnostic frame")
+	}
+	expected := slices.Clone(frame.TapProofs)
+	frame.TapProofs[0] = device.TapUnit
+	replayed, prepErr := observation.PrepareTap(&frame, nil)
+	if prepErr != nil || !slices.Equal(expected, replayed.TapProofs) {
+		t.Fatal("replay trusted serialized proofs")
+	}
 	if string(export.members[0].Data) != string(d.xml) {
 		t.Fatal("XML not bound to input frame")
 	}

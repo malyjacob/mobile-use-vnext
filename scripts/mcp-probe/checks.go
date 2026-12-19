@@ -858,7 +858,7 @@ func (p *probe) startCheck(ctx context.Context) (startSummary, bool) {
 		"session=active", field("session_mode", view.Session.Mode), "tree=full",
 	}
 	if p.mode() != resultModeStructured {
-		passFields = append(passFields, "tree_block=v5")
+		passFields = append(passFields, "tree_block=v6")
 	}
 	p.reporter.pass("start",
 		passFields...)
@@ -944,7 +944,7 @@ func (p *probe) observeCheck(ctx context.Context, reference string) (string, boo
 		field("height", strconv.Itoa(observation.Image.Height)),
 	}
 	if p.mode() != resultModeStructured {
-		passFields = append(passFields, "tree_block=v5")
+		passFields = append(passFields, "tree_block=v6")
 	}
 	p.reporter.pass("observe", passFields...)
 	return observation.ID, true
@@ -1006,9 +1006,9 @@ func checkObservationTreeBlock(projected *callResult, observation *observationVi
 	headerPrefix := ""
 	switch format {
 	case treeFull:
-		headerPrefix = "tree v5 full nodes="
+		headerPrefix = "tree v6 full nodes="
 	case treeDelta:
-		headerPrefix = "tree v5 delta base="
+		headerPrefix = "tree v6 delta base="
 	default:
 		return failf("text_tree_format_invalid")
 	}
@@ -1052,7 +1052,7 @@ func checkObservationTreeBlock(projected *callResult, observation *observationVi
 }
 
 func treeHeaderBase(header string) (string, *checkError) {
-	rest, found := strings.CutPrefix(header, "tree v5 delta base=")
+	rest, found := strings.CutPrefix(header, "tree v6 delta base=")
 	if !found {
 		return "", failf("text_tree_header_invalid")
 	}
@@ -1503,7 +1503,7 @@ func (p *probe) inspectCheck(ctx context.Context, observationID string) bool {
 	}
 	p.reporter.pass("inspect",
 		field("scope", view.Inspection.Scope), field("observation", observationID),
-		"inspect_block=complete", "tree_block=v3")
+		"inspect_block=complete", "tree_block=v4")
 	return true
 }
 
@@ -1512,7 +1512,7 @@ func checkInspectionTreeBlock(projected *callResult, inspection *inspectionView,
 	if inspection == nil {
 		return failf("text_inspect_block_missing")
 	}
-	prefix := "inspect v3 scope=" + inspection.Scope + " observation=" + observationID
+	prefix := "inspect v4 scope=" + inspection.Scope + " observation=" + observationID
 	block, failure := treeBlockText(projected, prefix)
 	if failure != nil {
 		return failure
@@ -1529,7 +1529,7 @@ func checkInspectionTreeBlock(projected *callResult, inspection *inspectionView,
 func hasInspectBlock(projected *callResult) bool {
 	for _, text := range projected.texts {
 		for _, line := range strings.Split(text, "\n") {
-			if strings.HasPrefix(line, "inspect v3 ") {
+			if strings.HasPrefix(line, "inspect v4 ") {
 				return true
 			}
 		}

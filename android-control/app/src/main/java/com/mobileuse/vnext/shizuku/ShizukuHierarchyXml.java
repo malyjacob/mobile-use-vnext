@@ -260,6 +260,9 @@ final class ShizukuHierarchyXml {
         boolean checkable, checked, clickable, enabled, focusable, focused;
         boolean scrollable, longClickable, password, selected, visible, editable, hasHint;
         Integer drawingOrder, displayId, windowId;
+        boolean windowMetaMissing;
+        Boolean a11yClick;
+        Integer tapHints;
         int[] bounds, windowBounds;
     }
 
@@ -440,6 +443,7 @@ final class ShizukuHierarchyXml {
         boundsAttribute(out, "bounds", window.bounds);
         boundsAttribute(out, "touchable", window.touchable);
         attribute(out, "rect", window.rect);
+        attribute(out, "region-read", window.regionRead);
         out.append("/>");
     }
 
@@ -464,6 +468,16 @@ final class ShizukuHierarchyXml {
         attribute(out, "checkable", a.checkable);
         attribute(out, "checked", a.checked);
         attribute(out, "clickable", a.clickable);
+        if (a.a11yClick != null) attribute(out, "a11y-click", a.a11yClick.booleanValue());
+        int hintsPosition = -1;
+        if (a.tapHints != null) {
+            out.append(" tap-hints=\"");
+            hintsPosition = out.length();
+            for (int shift = 12; shift >= 0; shift -= 4) {
+                out.append(Character.forDigit((a.tapHints >> shift) & 15, 16));
+            }
+            out.append('"');
+        }
         attribute(out, "enabled", a.enabled);
         attribute(out, "focusable", a.focusable);
         attribute(out, "focused", a.focused);
@@ -488,6 +502,8 @@ final class ShizukuHierarchyXml {
         }
         if (a.displayId != null) {
             attribute(out, "display-id", a.displayId.intValue());
+        } else if (a.windowMetaMissing) {
+            attribute(out, "window-meta-missing", true);
         }
         if (a.windowId != null) {
             attribute(out, "window-id", a.windowId.intValue());
@@ -504,6 +520,10 @@ final class ShizukuHierarchyXml {
         for (int i = 0; i < count; i++) {
             N child = adapter.child(node, i);
             if (child == null) {
+                // Bit 13 denotes a missing child slot. Do not enumerate twice.
+                if (hintsPosition >= 0) {
+                    out.setCharAt(hintsPosition, Character.forDigit((a.tapHints >> 12) | 2, 16));
+                }
                 continue;
             }
             try {

@@ -37,10 +37,10 @@ import (
 // changed ancestor; it is omitted whenever it cannot be located uniquely.
 // candidates is fixed to []map[string]any whose objects contain ref, role,
 // actions ([]string), bounds ([]int [left, top, right, bottom]), relation, and
-// executable (bool); blocking_refs is []string. candidates and blocking_refs
-// describe the freshly delivered observation of the immediate response and
-// never enter the persisted operation error, so status(P) and a duplicate-P
-// replay carry neither member.
+// executable (bool), plus optional tap_confidence for their own tap.
+// Static guidance belongs to the historical operation and is deep-copied.
+// Revalidation candidates and blocking_refs describe the new observation
+// only on immediate delivery. They do not enter status(P) or duplicate P.
 //
 // The text target and dispatch stage group owns stage/reason/dispatch/
 // candidate_count and no other tool inherits that vocabulary: stage is

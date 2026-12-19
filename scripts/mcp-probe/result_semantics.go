@@ -524,7 +524,7 @@ func textCarriesFallbackTree(textObs map[string]any) bool {
 }
 
 // compareInspection reduces the structured inspection to the header facts the
-// inspect v3 block declares (origin is always omitted by v4).
+// inspect v4 block declares (origin is always omitted by v4).
 func compareInspection(text, want map[string]any) *checkError {
 	wantInspection, wantHas := want["inspection"].(map[string]any)
 	textInspection, textHas := text["inspection"].(map[string]any)

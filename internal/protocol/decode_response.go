@@ -144,6 +144,9 @@ func (e *Error) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	}
 	*e = Error{Code: code, Message: message}
 	if wire.Details.Present {
+		if err := validateCandidateDetails(wire.Details.Value); err != nil {
+			return err
+		}
 		e.Details = wire.Details.Value
 	}
 	return nil

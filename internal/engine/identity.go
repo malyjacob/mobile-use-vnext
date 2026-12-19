@@ -24,7 +24,7 @@ func identityOf(node *device.RawNode) rawIdentity {
 	return rawIdentity{
 		Package: node.Package, Class: node.ClassName, ResourceID: node.ResourceID,
 		Text: node.Text, Description: node.Description, Bounds: node.Bounds,
-		Clickable: node.Clickable, LongClickable: node.LongClickable,
+		Clickable: node.EffectiveTap(), LongClickable: node.LongClickable,
 		Scrollable: node.Scrollable, Editable: node.Editable, Password: node.Password,
 		HasEnabled: node.HasEnabled, Enabled: node.Enabled,
 		HasChecked: node.HasChecked, Checked: node.Checked,

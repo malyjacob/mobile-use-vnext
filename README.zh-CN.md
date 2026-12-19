@@ -169,6 +169,8 @@ Authorization: Bearer <TOKEN>
 
 Agent 读到的是一棵精简的控件树，可以用 `n2` 这样的短编号定位输入框。滚动列表后，引擎可以只返回变化的部分。回到之前的页面时，如果内容与历史基线一致，差分可以小到 `changes=0`。想看某个分支的细节可以用 `inspect`，需要看画面时再用 `snap`。
 
+选择点击目标时，先确认控件和旁边的文字。完整节点有 `tap` 且省略 `tap_confidence` 时为 `native`，表示系统报告可点击。`declared` 表示应用声明了点击动作，`inferred` 表示布局支持这一判断，例如两个同类按钮旁的图文计数项。三档均可直接指定，也可按常规规则冒泡。被动标签自己没有点击等级。重试前先看实际状态有没有变化。
+
 <details>
 <summary>如何读懂 full、delta 与 matched_base</summary>
 
@@ -176,19 +178,19 @@ Agent 读到的是一棵精简的控件树，可以用 `n2` 这样的短编号�
 
 ```text
 obs O4821_72 fg=com.android.settings#177 at=22:05:11
-tree v5 full nodes=2
+tree v6 full nodes=2
 
 n1 root 0,0,1080,2400
  n2 input 540,120 "Search" value=""
 end tree
 
-tree v5 delta base=_72 changes=1
+tree v6 delta base=_72 changes=1
 
 ~ n2 value="Bluetooth"
 end tree
 
 obs O4821_74 fg=com.android.settings#177 at=22:05:14 tree_change=matched_base
-tree v5 delta base=_72 changes=0
+tree v6 delta base=_72 changes=0
 
 end tree
 ```

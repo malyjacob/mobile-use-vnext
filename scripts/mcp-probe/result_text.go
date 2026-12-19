@@ -36,15 +36,15 @@ func decodeTreeBlock(lines []string, start int, object map[string]any,
 	expectedChanges := 0
 	var failure *checkError
 	switch {
-	case strings.HasPrefix(lines[start], "tree v5 full nodes="):
+	case strings.HasPrefix(lines[start], "tree v6 full nodes="):
 		format = treeFull
-		rawNodes := strings.TrimPrefix(lines[start], "tree v5 full nodes=")
+		rawNodes := strings.TrimPrefix(lines[start], "tree v6 full nodes=")
 		if expectedNodes, failure = parseCanonicalPositive(rawNodes, "text_tree_count_invalid", "nodes"); failure != nil {
 			return 0, failure
 		}
-	case strings.HasPrefix(lines[start], "tree v5 delta base="):
+	case strings.HasPrefix(lines[start], "tree v6 delta base="):
 		format = treeDelta
-		rest := strings.TrimPrefix(lines[start], "tree v5 delta base=")
+		rest := strings.TrimPrefix(lines[start], "tree v6 delta base=")
 		separator := strings.LastIndex(rest, " changes=")
 		if separator <= 0 {
 			return 0, failf("text_tree_header_invalid")
@@ -209,7 +209,7 @@ func requireBlockSeparator(lines []string, start int, reason string) *checkError
 
 func decodeInspectionBlock(lines []string, start int, object map[string]any,
 	seen map[string]bool) (int, *checkError) {
-	fields, failure := decodeBlockHeader(lines[start], "inspect v3 ")
+	fields, failure := decodeBlockHeader(lines[start], "inspect v4 ")
 	if failure != nil {
 		return 0, failure
 	}
@@ -758,7 +758,7 @@ func validateTreeNodeTokens(tokens []string, rules treeNodeRules) (treeNodeValid
 	if strings.HasPrefix(tokens[0], "[") {
 		// Historical anonymous chain shorthand: consecutive anonymous single-child
 		// nodes fold into one definition that carries only its ref list. The
-		// canonical v5 encoder never emits it and the live product gate rejects
+		// canonical v6 encoder never emits it and the live product gate rejects
 		// it, but the reader still decodes it. The detailed syntax never uses it
 		// because every node there spells a rectangle.
 		if !rules.allowChain || rules.requireGeometry || rules.rootRoleRequired ||
@@ -915,6 +915,16 @@ func validateTreeNodeColumns(tokens []string, start int, allowGeometry bool,
 			}
 			lastAction = order
 		}
+	}
+	// A compact button implicitly has tap unless !tap was written.
+	// Detailed nodes always spell every action, even on a button.
+	if index < len(tokens) && strings.HasPrefix(tokens[index], "tap_confidence=") {
+		grade := strings.TrimPrefix(tokens[index], "tap_confidence=")
+		hasTap := explicitActions["tap"] || rules.compact && !rules.explicitActions && defaultAction == "tap" && negatedAction != "tap"
+		if !hasTap || role == "root" || tokens[0] == "chain" || tokens[len(tokens)-1] == "context" || (grade != "declared" && grade != "inferred") {
+			return treeNodeValidation{}, failf(prefix+"_flag_invalid", field("flag", "tap_confidence"))
+		}
+		index++
 	}
 	lastFlag := -1
 	for index < len(tokens) {
@@ -1201,9 +1211,11 @@ func validateFullNodeFlags(tokens []string, prefix string, detailed bool) *check
 // alone means "not modified". The truncation assignment is a two-state column:
 // the canonical writer keeps it after resource= and preserves both explicit
 // values, while null is not a settable truncation state. The set member order is
-// otherwise not policed here beyond that one declared position, because a set
-// line is an explicit assignment list rather than a definition column.
+// checked against the canonical set column order, including confidence.
 func validateSetNodeFlags(tokens []string, prefix string) *checkError {
+	if failure := validateSetOrderAndTap(tokens, prefix); failure != nil {
+		return failure
+	}
 	resourceIndex, truncatedIndex := -1, -1
 	for index, token := range tokens {
 		name, value, found := strings.Cut(token, "=")

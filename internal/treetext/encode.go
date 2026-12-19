@@ -1,4 +1,4 @@
-// Package treetext encodes ordinary compact trees and deltas as tree v5 text.
+// Package treetext encodes ordinary compact trees and deltas as tree v6 text.
 package treetext
 
 import (
@@ -15,8 +15,8 @@ const (
 	hexDigits  = "0123456789abcdef"
 )
 
-// EncodeFull renders one complete compact tree as a tree v5 block. The block
-// starts with "tree v5 full" and ends with the "end tree" line and newline.
+// EncodeFull renders one complete compact tree as a tree v6 block. The block
+// starts with "tree v6 full" and ends with the "end tree" line and newline.
 // A false result means the caller must use canonical JSON.
 func EncodeFull(observationID string, tree *protocol.ReadTree) (string, bool) {
 	if !validObservationID(observationID) || !validFullTree(tree) ||
@@ -26,14 +26,14 @@ func EncodeFull(observationID string, tree *protocol.ReadTree) (string, bool) {
 	body := textBuffer{}
 	nodes, _ := writeSubtree(&body, tree.Root, "")
 	block := textBlock{
-		header:  "tree v5 full nodes=" + strconv.Itoa(nodes),
+		header:  "tree v6 full nodes=" + strconv.Itoa(nodes),
 		body:    body,
 		trailer: "end tree",
 	}
 	return block.finish()
 }
 
-// EncodeDelta renders one compact delta as a tree v5 block. observationID is
+// EncodeDelta renders one compact delta as a tree v6 block. observationID is
 // the current full O used only to abbreviate a matching delta base.
 func EncodeDelta(observationID string, delta *protocol.ReadDelta) (string, bool) {
 	if !validObservationID(observationID) || !validDelta(delta) {
@@ -44,7 +44,7 @@ func EncodeDelta(observationID string, delta *protocol.ReadDelta) (string, bool)
 	body := textBuffer{}
 	writeDeltaBody(&body, delta)
 	block := textBlock{
-		header: "tree v5 delta base=" + shortDeltaBase(observationID, delta.Base) +
+		header: "tree v6 delta base=" + shortDeltaBase(observationID, delta.Base) +
 			" changes=" + strconv.Itoa(changes),
 		body:    body,
 		trailer: "end tree",
@@ -171,6 +171,14 @@ func writeSetNode(body *textBuffer, set protocol.ReadSetNode) {
 			body.write("null")
 		} else {
 			writeActionArray(body, set.Actions.Value)
+		}
+	}
+	if set.TapConfidence.Set {
+		body.write(" tap_confidence=")
+		if set.TapConfidence.Value == nil {
+			body.write("null")
+		} else {
+			body.write(string(*set.TapConfidence.Value))
 		}
 	}
 	if set.Bounds.Set {
@@ -395,7 +403,7 @@ func writeChainRefs(body *textBuffer, refs []string) {
 	body.write("]")
 }
 
-// omitsNodeRole applies the v5 recovery rule to an ordinary node. An unquoted
+// omitsNodeRole applies the v6 recovery rule to an ordinary node. An unquoted
 // role word in the first surviving column is always explicit, while a quoted
 // label defaults to text and every other first column defaults to view.
 func omitsNodeRole(node *protocol.ReadNode) bool {
@@ -440,6 +448,10 @@ func writeNodeColumns(
 		writeExplicitActions(body, node.Actions)
 	} else {
 		writeOrdinaryActions(body, node.Role, node.Actions)
+	}
+	if c := node.TapConfidence; c != "" && c != protocol.TapNative {
+		body.write(" tap_confidence=")
+		body.write(string(c))
 	}
 	if node.Enabled == nil {
 		body.write(" enabled=null")
@@ -758,6 +770,9 @@ func validReadNodeTreeDetails(
 		if node.Truncated && (node.Context || node.Role == protocol.RoleRoot) {
 			return false
 		}
+		if !protocol.ValidTapConfidence(node.Actions, node.TapConfidence, node.IsChain() || node.Context || node.Role == protocol.RoleRoot) {
+			return false
+		}
 		for _, action := range node.Actions {
 			if !action.Valid() {
 				return false
@@ -782,6 +797,9 @@ func validBoundsForState(bounds protocol.ReadBounds) bool {
 }
 
 func validSetNode(set protocol.ReadSetNode) bool {
+	if protocol.CheckTapSet(set.Actions, set.TapConfidence) != nil {
+		return false
+	}
 	if set.Actions.Set && set.Actions.Value != nil {
 		for _, action := range set.Actions.Value {
 			if !action.Valid() {

@@ -166,6 +166,7 @@ func TestReadTreePointGeometryRoundTrip(t *testing.T) {
 	button.Bounds = PointBounds(30, 40)
 	button.Label = []string{"确定"}
 	button.Actions = []Action{ActionTap}
+	button.TapConfidence = TapNative
 	scroll := testReadNode("n3", RoleScroll)
 	scroll.Bounds = KnownBounds(Bounds{Left: 0, Top: 50, Right: 100, Bottom: 200})
 	text := testReadNode("n4", RoleText)

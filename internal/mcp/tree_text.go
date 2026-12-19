@@ -122,7 +122,7 @@ func renderInspectionText(view *protocol.InspectionView) (string, bool) {
 			entries += matchEntries
 		}
 	}
-	header := "inspect v3 scope=" + view.Scope +
+	header := "inspect v4 scope=" + view.Scope +
 		" observation=" + view.ObservationID +
 		" revision=" + strconv.Itoa(view.Revision) +
 		" captured_at=" + view.CapturedAt +
@@ -152,7 +152,7 @@ func writeBounds(body *treeTextBuffer, bounds *protocol.Bounds) {
 	body.write("]")
 }
 
-// writeSubtree writes one explicit inspect v3 subtree.
+// writeSubtree writes one explicit inspect v4 subtree.
 func writeSubtree(body *treeTextBuffer, root *protocol.ReadNode, prefix string) (int, int) {
 	if root == nil {
 		return 0, 0
@@ -255,7 +255,7 @@ func isAnonymousDefaultViewChain(node *protocol.ReadNode) bool {
 		!node.Context
 }
 
-// omitsNodeRole applies the v3 recovery rule to an ordinary node. The first
+// omitsNodeRole applies the v4 recovery rule to an ordinary node. The first
 // surviving column determines the default role. An unquoted role word in that
 // position is always the explicit role, so it can never be omitted, while a
 // quoted label defaults to text and every other first column defaults to view.
@@ -293,6 +293,10 @@ func writeNodeColumns(body *treeTextBuffer, node *protocol.ReadNode) {
 		writeJSONString(body, *node.Hint)
 	}
 	writeExplicitActions(body, node.Actions)
+	if c := node.TapConfidence; c != "" && c != protocol.TapNative {
+		body.write(" tap_confidence=")
+		body.write(string(c))
+	}
 	if node.Enabled == nil {
 		body.write(" enabled=null")
 	} else if !*node.Enabled {
@@ -469,6 +473,9 @@ func validateReadNodeTree(root *protocol.ReadNode, requireRoot bool) bool {
 		}
 		if (entry.mustBeRoot && (node.IsChain() || node.Role != protocol.RoleRoot)) ||
 			!validateBoundsForState(node.Bounds) || (node.Axis != "" && !node.Axis.Valid()) {
+			return false
+		}
+		if !protocol.ValidTapConfidence(node.Actions, node.TapConfidence, node.IsChain() || node.Context || node.Role == protocol.RoleRoot) {
 			return false
 		}
 		for _, action := range node.Actions {

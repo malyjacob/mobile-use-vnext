@@ -22,6 +22,7 @@ type actRebindRequest struct {
 }
 
 type actRebindDecision struct {
+	ProofChanged bool // unique qualified replacement, before any point planning
 	Attempted    bool
 	Strategy     string
 	RecoveredRef string
@@ -110,6 +111,11 @@ func planActRebind(req actRebindRequest) (actRebindDecision, *protocol.APIError)
 	input, ok := tapInputFromValidatedView(freshView, freshTopology, target)
 	if !ok {
 		return blocked()
+	}
+	// Never use the grade to narrow a candidate set or resolve ambiguity.
+	if req.Kind == "tap" && req.OrigRaw.TapProof() != input.targetRaw.TapProof() {
+		decision.ProofChanged = true
+		return decision, tapTargetChangedReason(targetChangedReasonCapabilityChanged)
 	}
 	scope, apiErr := collectTapScope(input)
 	if apiErr != nil || !scope.bindTouch(freshView, false) || scope.revalidateRelaxation(req.OrigPlan, 4) == nil {
@@ -376,7 +382,7 @@ func actRebindTextLabels(capture *device.Capture, node *device.RawNode) []string
 	texts := actRebindOwnTexts(node, false)
 	for _, index := range node.Children {
 		child := &capture.Nodes[index]
-		if len(child.Children) == 0 && !child.Editable && !child.Clickable &&
+		if len(child.Children) == 0 && !child.Editable && !child.EffectiveTap() &&
 			!child.LongClickable && !child.Scrollable && child.Visible &&
 			!child.Bounds.Intersect(node.Bounds).Empty() {
 			texts = append(texts, actRebindOwnTexts(child, false)...)

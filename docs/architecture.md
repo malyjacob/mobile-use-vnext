@@ -13,7 +13,7 @@ flowchart TB
     end
 
     subgraph MCP["cmd/device-mcp（127.0.0.1:18882/mcp）"]
-        IMCP["internal/mcp<br/>14 工具 · Schema · result v4 / tree v5 · 取消包装"]
+        IMCP["internal/mcp<br/>14 工具 · Schema · result v4 / tree v6 · 取消包装"]
         ICLI["internal/client<br/>强类型 HTTP 客户端 · 预分配 P"]
         IMCP --> ICLI
     end
@@ -35,7 +35,7 @@ flowchart TB
         ENG --> AND
     end
 
-    ICLI -->|HTTP + Bearer + Contract 58| HTTP
+    ICLI -->|HTTP + Bearer + Contract 59| HTTP
     UI <-->|/v1/control/sync & stop| HTTP
     App -.->|监督 stdin/stdout 回执| MCP
     App -.->|监督 & 桥接 Shizuku| SVC
@@ -45,7 +45,7 @@ flowchart TB
 ### 依赖边界与隔离设计
 
 - **严格单向组装**：请求链路为 `httpapi → engine →（注入的 Device 接口）android`；`engine` 不直接导入 `internal/android` 或 `internal/store`，而是通过 `cmd` 注入的小接口（`Device`、`Store`、`Projector`、`Differ`、`ImageEncoder`、`WatchEncoder`）解耦。
-- **纯算法与纯数据分离**：`internal/device` 仅放原始事实类型（零 I/O、零运行状态）；`internal/observation` 与 `internal/imaging` 为纯函数包（含分镜拼图编码），不接触会话、账本与设备；`internal/treetext` 为引擎与 MCP 共用的 `tree v5` 文本编码器；`internal/android` 仅做有界设备 I/O。
+- **纯算法与纯数据分离**：`internal/device` 仅放原始事实类型（零 I/O、零运行状态）；`internal/observation` 与 `internal/imaging` 为纯函数包（含分镜拼图编码），不接触会话、账本与设备；`internal/treetext` 为引擎与 MCP 共用的 `tree v6` 文本编码器；`internal/android` 仅做有界设备 I/O。
 - **适配层隔离**：`internal/mcp` 仅依赖 `protocol` 与 `client`，不访问 `engine`/`android`/`store`；`server/discover` 与兼容 `initialize` 发布同一份英文 Server Instructions，`tools/list` 发布工具描述及输入 Schema。同一 `/mcp` 入口按协议与 `Mcp-Session-Id` 分流为 `2026-07-28` 无会话通道与 `2025-11-25`/`2025-06-18` 内存有会话通道，旧会话默认空闲 `2 小时` 回收且不写入账本，不承载设备会话、租约、`O/P` 或输入授权权威。
 - **存储与日志分离**：`internal/store` 分别维护 `recovery-ledger.json`（只含归属与资源证据）与 `messages.json`（只含待投递消息正文）；`internal/eventlog` 有界 1024 条且仅收白名单字段，队列满丢弃计数，绝不阻塞 STOP。
 - **进程锁与单实例**：`device-service` 启动时在固定运行目录取得 `flock` 进程锁后才加载账本与接触设备；抢锁失败以退出码 `3` 退出。
@@ -126,6 +126,30 @@ stateDiagram-v2
 
 </details>
 
+### 点击证据的生成与重验
+
+普通观察与维护采集共用 `compressed=false, maxDepth=50`。目标层级 GET 请求 `compressed=0`，仅在原有 404 回退时把相同参数传给 RPC，沿用原期限。Java 在等待空闲前同时设置 wrapper 与固定 UiDevice，保留可取得的不重要节点。不可见节点过滤、深度和字节上限仍然生效。阅读树的精简发生在投影阶段。
+
+窗口元数据查不到时，采集端省略 `display-id` 并标记 `window-meta-missing="true"`。仅允许窗口 ID 明确且与有绑定的连续直接父链相同的节点继承显示。该段不提供新的可写来源或推断依据。孤立根、跨窗、无效 ID 和矛盾的标记令整帧不可用。明确的主屏 0 保持有效。旧格式缺省显示值继续按原始父链解析。跨屏筛选前先记同父节点出现次序，过滤掉的子分支和断边单独标识。不能把重新挂到显示根的节点当成自然窗口根。
+
+引擎在锁外为每次采集建立按原始索引排列的点击证明。原生 `clickable=true` 获得 `native`。没有原生正证据时，明确的标准点击动作获得 `declared`。只有原生和动作声明均为已知假，才考虑结构推断。空动作列表与读取失败有别。动作表读取保留已经见到的点击，未读全且没找到点击则为未知。无需保存动作标签或整张表。
+
+**结构推断**只使用当前帧。窗口清单须完整，目标窗口唯一、同包、同屏且可触区域是实际取得的非空单矩形。要求局部节点启用、可见、屏幕框和原始框与裁剪结果一致，子框在父框内。到窗口根的路径须连续、证据完整且无触摸委托。候选没有自身文案、焦点、选择、保护、编辑、滚动、额外交互或冲突语义。子树最多 9 个节点，叶上方最多两层无标签、不重要的被动包装，每层有 1–3 个孩子。叶之间无正面积重叠。直接参照的根允许点击和可聚焦，后代仍须被动。按以下顺序记录首个完整证明，外部统一显示 `inferred`。
+
+| 主规则 | 必要结构 |
+| --- | --- |
+| G，同组图文 | 不滚动的真实父级下，原始连续三项有两项直接点击，另一项为候选。图文类型、顺序与方向一致，宽高最大与最小之比各不超过 1.2。沿横轴或纵轴顺排或逆排，无重叠，间距至多为最短主轴边的 1/2，交轴公共部分至少为最大交轴边的 4/5。多组三元组方向冲突则放弃 G |
+| R，重复列表行 | 滚动父级下三项同样连续且有两项直接点击，同行根类名非空且一致。自上而下无重叠，行宽至少为父宽的 70% 和行高的两倍，行高占屏幕短边的 6%–24%，最大与最小之比不超过 1.25。左右边各自极差至多为父宽的 5%，间距至多为最短行高的 1/3。叶依次为图文、双文或图文文，各段 1–48 码点。对应叶归一化中心的横纵极差各不超过 0.15。至少一列文字拥有三行相同且各行唯一的完整资源 ID |
+| I，独立图文 | 真实容器重要、图不重要、文字重要。没有邻居要求。单个图标、计数文字或重要性本身均不足以授予点击 |
+
+G 和 I 的单元恰有一个无标签图像叶和一个 1–16 码点的文字叶。单元宽、高都在屏幕短边的 4%–28% 内，长宽比不超过 3，图宽高各占对应边至少 1/5。图文在一轴完全分离且间距至多为该边的 1/3，在另一轴的投影重合至少为较短投影的 1/2。所有边界含等号，使用净化后、截短前的文字和整数几何。
+
+先冻结直接参照，推断结果不能再作参照。同叶候选按 G、R、I 优先级选择，同级仅保留连续祖先链上同框的最外层，否则整组放弃。不同叶组的祖孙候选或同窗等框候选相互否决。仅为存续的原始容器增加自身点击。规则不扩框，不覆盖原生布尔值。准备过程可中断，同一帧的预览、基线比较、详细树、阅读树和规划共享结果。导出的证明表不具有执行权。
+
+可编辑、可勾选、可滚动的角色优先。带标签的点击目标为 `button`，无字的可点击容器保留 `view` 供阅读投影提升。明确的按钮类按完整类名识别，包含 Android Button、ImageButton，AppCompatButton、AppCompatImageButton，MaterialButton 与 FloatingActionButton。类名只能提供角色，不能单独提供点击。保号按有效动作集匹配，公开等级变化参与树比较，内部证明单独变化仍更新原始采集。
+
+重验先处理授权、显示、任务、前台与采集有效性。唯一定位后核对原点击证明，覆盖原目标、祖先、共位对象、委托承接者和相关锚点。失去被动资格、等级改变或推断主规则变化时拒绝旧计划。原生点击仍成立时，声明的冗余变化不单独构成失效。同一规则仍成立时无需固定邻居编号。唯一容器重锚也必须核对证明，不以等级拆解歧义。普通点击在明确失效时不再等待重试帧。写后提交使用自己的复查额度，不能重写或重复提交。
+
 ### 触摸层级与动作资格
 
 引擎在锁外以原始拓扑、窗口证据及公开来源映射规划触摸。异窗比较窗口层级；同窗仅在最近公共祖先分叉处比较同父兄弟绘制序，相等或缺失时按兄弟顺序推定。层序是避让启发式，不是触摸接收者证明。
@@ -185,7 +209,7 @@ flowchart LR
     C1["1. ProbeDisplay 确认逻辑屏"] --> C2["2. 动作后连拍（act(watch)，可选）→ 收敛采样（start/act/app）或单次 Capture"]
     C2 --> C3["3. 可选源图抓取 + 树读取 + 单次 JPEG 编码"]
     C3 --> C4["4. 公开树构造、保号与 compact 裁剪投影"]
-    C4 --> C5["5. 按需比较画面、多基线池候选与 tree v5 字节对比"]
+    C4 --> C5["5. 按需比较画面、多基线池候选与 tree v6 字节对比"]
     C5 --> C6{"6. 锁内原子提交门禁<br/>（epoch / work / display / STOP / 期限）"}
     C6 -->|通过| OK["原子淘汰、更新基线与连续性、发布新 O"]
     C6 -->|失效或 STOP| DROP["整份丢弃候选（零污染）"]
@@ -236,7 +260,7 @@ flowchart LR
 ### full/delta 与基线池
 
 - **池容量与跨度**：保留同会话 origin、同目标显示 ID/代次、采集龄 `< 180s` 的 1 条当前基线（可用跨度 `1–12`）与至多 4 条备用 full（可用跨度 `1–10`）；备用 full 被选回发布 delta 后，从下一次发布起晋升为当前基线。
-- **选择口径**：锁外以每份合格 full 各自节点编号重匹配当前采集，按实际 `tree v5` UTF-8 字节（块头至 `end tree` 换行）计量；仅 `10×deltaBytes < 8×candidateFullBytes` 合格，取最短 delta（平手优先当前基线，再取较新 revision）。`start`、强制 full 的 `app` 后观察、`observe(P)`、`wait_for(P)`、`full=true` 与 `act` 重验失败交付不参与全池选择。
+- **选择口径**：锁外以每份合格 full 各自节点编号重匹配当前采集，按实际 `tree v6` UTF-8 字节（块头至 `end tree` 换行）计量；仅 `10×deltaBytes < 8×candidateFullBytes` 合格，取最短 delta（平手优先当前基线，再取较新 revision）。`start`、强制 full 的 `app` 后观察、`observe(P)`、`wait_for(P)`、`full=true` 与 `act` 重验失败交付不参与全池选择。
 - **基线唯一确认入口**：仅被接纳的 `observe(O)`、`wait_for(O)` 或 `act` 认领 `full O` 会将该 `full` 纳入基线池；delta 五块（`set`/`add`/`remove`/`children`/`replace`）作为原子最终图声明校验单父、无环、可达与跨父迁移一致性。
 
 ---
@@ -329,7 +353,7 @@ flowchart LR
 
 ### 发布
 
-版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.81.0` / 契约 `58` / versionCode `84`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹，手机清单的 `mcp` 字段固定记录 SDK 版本、最新协议 `2026-07-28` 与有序 `supported_protocols=["2026-07-28","2025-11-25","2025-06-18"]`。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物，手机清单核验同时强制比对 `mcp` 字段。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。
+版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.82.0` / 契约 `59` / versionCode `86`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹，手机清单的 `mcp` 字段固定记录 SDK 版本、最新协议 `2026-07-28` 与有序 `supported_protocols=["2026-07-28","2025-11-25","2025-06-18"]`。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物，手机清单核验同时强制比对 `mcp` 字段。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。
 
 ## 维护采证隔离
 
