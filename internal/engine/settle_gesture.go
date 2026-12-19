@@ -932,7 +932,7 @@ func gesturePathAtC(clue *gestureSettleClue,
 		return scrollPlan{}, false
 	}
 	s, frame := view.scope, clue.scroll
-	if s.validPrior(frame.start, frame.end) {
+	if !s.covered && s.validPrior(frame.start, frame.end) && s.acceptStart(frame.start, frame.relaxLevel, nil) {
 		return scrollPlan{start: frame.start, end: frame.end}, true
 	}
 	p := s.search(frame.relaxLevel, nil, false)

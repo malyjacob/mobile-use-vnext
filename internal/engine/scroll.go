@@ -1127,6 +1127,7 @@ func (e *Engine) revalidateScrollTarget(work *workState, obs *observationState,
 		}
 	}
 	if plan.container.HasWindowID && (!freshContainer.HasWindowID || freshContainer.WindowID != plan.container.WindowID) {
+		e.logScrollRevalidate(work.OperationID, true, false, false, false, qualityState, targetChangedReasonPointChanged)
 		return capture, nil, targetChangedError(targetChangedReasonPointChanged, "滚动容器所在窗口已变化，本次未派发")
 	}
 	freshIndex := indexOf(capture, freshContainer)

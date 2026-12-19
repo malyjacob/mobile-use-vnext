@@ -75,7 +75,11 @@ func (s *scrollScope) failure(prior *scrollPlan) scrollFailure {
 			}
 		}
 	}
-	if scrollUnionArea(unowned, s.stopped) >= rectArea64(domain) {
+	unownedArea := scrollUnionArea(unowned, s.stopped)
+	if s.stopped() {
+		return scrollFailure{invalid: true}
+	}
+	if unownedArea >= rectArea64(domain) {
 		return failure
 	}
 	record := func(m tapBlockedRect, area int64) {
@@ -88,7 +92,7 @@ func (s *scrollScope) failure(prior *scrollPlan) scrollFailure {
 		}
 	}
 	add := func(m tapBlockedRect) {
-		if m.owner == nil {
+		if m.owner == nil || s.stopped() {
 			return
 		}
 		r := domain.Intersect(m.rect)
@@ -104,7 +108,11 @@ func (s *scrollScope) failure(prior *scrollPlan) scrollFailure {
 				covered = append(covered, clip)
 			}
 		}
-		record(m, rectArea64(r)-scrollUnionArea(covered, s.stopped))
+		coveredArea := scrollUnionArea(covered, s.stopped)
+		if s.stopped() {
+			return
+		}
+		record(m, rectArea64(r)-coveredArea)
 	}
 	if !s.enclosingOK(prior) {
 		counts := s.facts.enclosingSignatures()
@@ -117,6 +125,9 @@ func (s *scrollScope) failure(prior *scrollPlan) scrollFailure {
 				add(m)
 			}
 		}
+		if s.stopped() {
+			return scrollFailure{invalid: true}
+		}
 		return failure
 	}
 	hard := s.hard
@@ -128,6 +139,9 @@ func (s *scrollScope) failure(prior *scrollPlan) scrollFailure {
 			return scrollFailure{invalid: true}
 		}
 		add(m)
+	}
+	if s.stopped() {
+		return scrollFailure{invalid: true}
 	}
 	if s.covered || prior == nil {
 		return failure
@@ -151,6 +165,9 @@ func (s *scrollScope) failure(prior *scrollPlan) scrollFailure {
 		}
 	} else if len(s.risks) > 0 {
 		s.excessContributions(prior, record)
+	}
+	if s.stopped() {
+		return scrollFailure{invalid: true}
 	}
 	return failure
 }

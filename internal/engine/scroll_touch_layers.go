@@ -237,11 +237,21 @@ func resolveScrollPointPlan(obs *observationState, v *tapPublicView, op *protoco
 				}
 			} else {
 				scope := prepareScrollScope(obs.Projection, refFacts(v, owner, true), op.Direction, op.Amount, false)
+				if v.planningCancelled() {
+					return nil, stoppedActRevalidation()
+				}
 				if scope == nil {
 					return nil, tapHierarchyError()
 				}
 				if scope.covered {
-					cutoffs.add(owner, scope.failure(nil))
+					fail := scope.failure(nil)
+					if v.planningCancelled() {
+						return nil, stoppedActRevalidation()
+					}
+					if fail.invalid {
+						return nil, tapHierarchyError()
+					}
+					cutoffs.add(owner, fail)
 					continue
 				}
 			}

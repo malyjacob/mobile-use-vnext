@@ -428,13 +428,24 @@ func (ctx *scrollOverlayContext) masksBlockScroll(cand *protocol.Node, r device.
 		return false
 	}
 	clips := make([]device.Rect, 0, len(masks))
+	baseClips := make([]device.Rect, 0, len(masks))
 	for i, m := range masks {
 		if i%64 == 0 && v.planningCancelled() {
 			return true
 		}
-		clips = append(clips, m.Intersect(geom.starts))
+		if clip := m.Intersect(geom.starts); !clip.Empty() {
+			clips = append(clips, clip)
+		}
+		if clip := m.Intersect(r); !clip.Empty() {
+			baseClips = append(baseClips, clip)
+		}
 	}
-	if scrollUnionArea(clips, v.planningCancelled) >= rectArea64(geom.starts) && scrollUnionArea(masks, v.planningCancelled) >= scrollOverlayHalfArea(r) {
+	startsArea := scrollUnionArea(clips, v.planningCancelled)
+	baseArea := scrollUnionArea(baseClips, v.planningCancelled)
+	if v.planningCancelled() {
+		return true
+	}
+	if startsArea >= rectArea64(geom.starts) && baseArea >= scrollOverlayHalfArea(r) {
 		return true
 	}
 	if f == nil {
@@ -453,7 +464,7 @@ func (ctx *scrollOverlayContext) masksBlockScroll(cand *protocol.Node, r device.
 	f.classify()
 	before := prepareScrollScope(ctx.projection, f, dir, amount, false)
 	if before == nil {
-		return false
+		return v.planningCancelled()
 	}
 	afterFacts := *f
 	afterFacts.hard = slices.Clone(f.hard)
@@ -465,7 +476,7 @@ func (ctx *scrollOverlayContext) masksBlockScroll(cand *protocol.Node, r device.
 	}
 	after := prepareScrollScope(ctx.projection, &afterFacts, dir, amount, false)
 	if after == nil {
-		return false
+		return v.planningCancelled()
 	}
 	// All before edges are a subset of the after edges.
 	sample := after.gridEdges() == nil

@@ -93,10 +93,11 @@ MCP 服务在 `server/discover` 与兼容 `initialize` 响应中发布同一份�
   - `double_tap` 只接受 `target:{x,y}`；`pinch` 接受 `target:{x,y}`、`direction`（`expand`/`contract`）与可选 `amount`（`small`/`normal`，默认 `normal`）。坐标按 `O.screen` 像素解释；两分支在 `operation.anyOf` 中均为封闭对象（`additionalProperties=false`），Schema 层即排除 `ref` 目标、`double_tap` 的 `direction`/`amount` 以及 `bubble`、`duration_ms` 等其他分支成员，并由服务端运行期严格解码双重拒绝。
 优先使用 ref 的[四级梯队](interface.md#同窗重叠四级梯队)。L2 完全包围层静默让位，L3 局部重叠放行时带 warnings。warnings 是规划提示，outcome 是执行事实，两者都不保证业务成功；应核对后观察。warning.refs 属于请求原 O，不属于响应新 O。必要时可结合截图使用坐标逃生入口，同窗竞争不会单独硬拒，但显示、前台与跨窗检查仍生效。
 
-- **`scroll` 容器解析与内层自动委托**：
-  - 仅用于 `container.ref` 路径，坐标 `container={x,y}` 不触发。
-  - `container.ref` 为有效 `role=scroll` 但轴向不兼容时，先沿公开父链回退兼容外层滚动祖先，全部试败后才允许唯一轴向兼容的严格内层子滚动容器接管（不要求双向 ≥85% 同视口或面积占比门槛）；均无解时返回兼容祖先的首个规划错误或 `422 unsupported_node_action`（`reason=axis_mismatch`）。同轴原目标轨迹均失败时的内层兜底仍不接受同视口子容器。
-  - 非滚动包装壳仅在“没有滚动祖先，或至少一个有几何的有效滚动祖先仅因轴向失配被跳过且无兼容祖先进入规划”且无首层 `ancestor_invalid` 时，下探覆盖主体（≥50%）的唯一内层滚动容器；缺 `swipe` 的未禁用 `role=scroll` 节点（含非滚动目标的最近滚动祖先）向兼容祖先提升（`ancestor_invalid` 首层停步只适用于该提升路径）。两类内层委托在筛选阶段均经遮罩/浮层过滤；无兼容祖先进入规划时按原入口返回 `not_scrollable` / `target_missing_action` / `ancestor_missing_action` 等 `422`。
+- **`scroll` 容器解析、起点规划与内层自动委托**：
+  - 选定容器后，全部入口（直接 `ref`、子项提升、轴向回退、唯一内层委托与坐标）共用同一二维 `ACTION_DOWN` 起点规划器：按容器完整裁剪视口计算目标行程，仅在起点检查遮挡，`MOVE`/`UP` 允许经过同窗或异窗障碍且终点只需留在屏内；L1 与 L2（完全包围层 E、正交子滚动容器及未知轴嵌套扁平条带）共同最大化实际行程（等长优先 L1），良性区无解时才进入 L3 并附 `overlapped_trajectory`。
+  - 自动内层委托仅用于 `container.ref` 路径，坐标 `container={x,y}` 不触发。
+  - `container.ref` 为有效 `role=scroll` 但轴向不兼容时，先沿公开父链回退兼容外层滚动祖先，全部试败后才允许唯一轴向兼容的严格内层子滚动容器接管（不要求双向 ≥85% 同视口或面积占比门槛）；均无解时返回兼容祖先的首个规划错误或 `422 unsupported_node_action`（`reason=axis_mismatch`）。同轴原目标在 L3 合法时不提前委托，无可用起点且未被整体硬覆盖时的内层兜底仍不接受同视口子容器。显式目标或进入规划的兼容祖先被外部硬层整体覆盖时截断该分支回退。
+  - 非滚动包装壳仅在“没有滚动祖先，或至少一个有几何的有效滚动祖先仅因轴向失配被跳过且无兼容祖先进入规划”且无首层 `ancestor_invalid` 时，下探覆盖主体（≥50%）的唯一内层滚动容器；缺 `swipe` 的未禁用 `role=scroll` 节点（含非滚动目标的最近滚动祖先）向兼容祖先提升（`ancestor_invalid` 首层停步只适用于该提升路径）。各类内层委托（同轴兜底、轴失配委托与包装壳下探）在筛选阶段经遮罩/浮层过滤，并在最终选点、重验与判稳中按帧重建准入遮罩；无兼容祖先进入规划时按原入口返回 `not_scrollable` / `target_missing_action` / `ancestor_missing_action` 等 `422`。
 - **多基线池**：保存 1 条当前基线（跨度 1–12）与至多 4 条备用 full（跨度 1–10），均要求采集龄 `< 180s`；备用 full 选回后从下一次发布起成为当前基线。不能按修订数提前淘汰仍可能被引用的 full。
 - 完整判据与树编码见 [接口契约](interface.md) 与 [MCP 入口](mcp.md)。
 
@@ -240,11 +241,11 @@ Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
 1. **ref `tap` / `long_press`（默认 `bubble=true`）**：
    - 直接目标按[四级梯队](interface.md#同窗重叠四级梯队)规划，各级归属检查复用同级豁免集合。L1/L2 内使用子树候选、2D 残余安全区与被动多命中定位；允许的同视口子容器委托仍保留独立身份检查，直接目标 L3 按局部重叠评分选点。
    - 目标自身无 `tap`/`long_press`/`text` 且 `bubble=true` 时，先在视觉区尝试最近交互祖先提升（遇竞争控件止漂），不可行再吸附唯一局部共位控件 `bubble_colocated`（优先内层共位）；目标可交互但缺本次动作且 `bubble=true` 时只向下委托唯一同视口子容器、绝不向祖先冒泡。坐标目标不传 `bubble`。
-2. **`scroll` 容器解析与遮罩过滤**：
-   - `container.ref` 支持同视口滚动栈直传；轴向不兼容时先沿父链回退兼容外层滚动祖先，均败后尝试唯一轴向兼容内层滚动容器（同视口/非同视口均可，无面积门槛），均无解则返回首个兼容祖先规划错误或 `422 unsupported_node_action`（`reason=axis_mismatch`）；同轴原目标轨迹均失败时的内层兜底仍不接受同视口子容器。
-   - 非滚动包装壳仅在“无滚动祖先，或至少一个有几何的有效滚动祖先仅因轴向失配被跳过且无兼容祖先进入规划”且无首层 `ancestor_invalid` 时，下探覆盖主体（≥50%）的唯一内层滚动容器；缺 `swipe` 的未禁用 `role=scroll` 向兼容祖先提升（`ancestor_invalid` 首层停步只适用该路径）。
-   - 坐标 `container={x,y}` 取最内层同轴候选，唯一前景兼容者静默选用；其余按面积、中心距离与遍历序尝试，竞争放行附 warning，不触发内层委托。选定后保留容器身份与同级轨迹重验。
-   - `scroll` 静态 `candidates` 与两类内层委托在筛选阶段剔除不同顶层窗口、点击遮罩叶或同窗口后序实体浮层面板遮挡的容器；全部被剔除时省略 `candidates`，绝不回退被遮挡背景页。
+2. **`scroll` 容器解析、二维起点规划与遮罩过滤**：
+   - `container.ref` 支持同视口滚动栈直传；原容器 L3 可行时不提前委托，轴向不兼容时先沿父链回退兼容外层滚动祖先，均败后尝试唯一轴向兼容内层滚动容器（同视口/非同视口均可，无面积门槛），均无解则返回首个兼容祖先规划错误或 `422 unsupported_node_action`（`reason=axis_mismatch`）；同轴原目标无可用起点时的内层兜底仍不接受同视口子容器。被外部硬层整体覆盖的目标或兼容祖先截断本分支回退。
+   - 非滚动包装壳仅在“无滚动祖先，或至少一个有几何的有效滚动祖先仅因轴失配被跳过且无兼容祖先进入规划”且无首层 `ancestor_invalid` 时，下探覆盖主体（≥50%）的唯一内层滚动容器；缺 `swipe` 的未禁用 `role=scroll` 节点（含非滚动目标的最近滚动祖先）向兼容祖先提升（`ancestor_invalid` 首层停步仅适用于该祖先提升路径，不适用于有效滚动目标的轴失配回退）。
+   - 坐标 `container={x,y}` 先执行已知窗口过滤（同层最高窗竞争报 `422 ambiguous_point`，局部高层窗挡住选择点报 `422 no_safe_trajectory(trajectory_blocked, scope=point)`，清单损坏/溢出或命中无法关联报 `503 hierarchy_unavailable`），再归约最内层拥有者；直接兼容为空时每条分支仅尝试首个可执行的非共享兼容祖先。唯一前景兼容者（或无已证前景且仅单个直接兼容候选成功）静默选用，其余多分支按面积、中心距离与遍历序择优，并在多可行候选、走入非共享祖先回退或已证前景非胜出者时附 `ambiguous_point`（不触发内层委托）；多候选全败使用 `scope=point` 且省略 `scope_ref`。选定后与 `ref` 共用二维起点规划、容器身份与同级轨迹重验。
+   - `scroll` 静态 `candidates` 与各类内层委托（同轴兜底、轴失配委托与包装壳下探）在筛选阶段结合 `want != nil` 快路径、有效区 50% 独立遮挡门槛及同预算遮罩前后反事实比较剔除被挡容器；全部被剔除时省略 `candidates`，绝不回退被遮挡背景页。实际内层委托另按帧重建独立背景遮罩与非交互实体面板准入遮罩。
 3. **`text(ref)` 定向绑定、聚焦与读回**：
    - 直接合法输入框要求 `role=input`、含 `text`、未禁用、正面积几何且 `protected=false`（不要求 `tap`；`protected` 仅用于此类直接输入，`role=input` 缺 `text` 仍报 `target_not_editable`）。
    - 非输入目标按三步硬停顺序定向绑定：包装壳（`<50%` 屏且恰 1 个后代 `RoleInput`）→ 占位子（非交互目标取最近交互祖先，存在交互祖先但不可聚焦即硬停）→ 外部共位吸附（非交互、`<50%` 屏且无交互祖先，统计全树满足共位与反底板守卫的唯一 `RoleInput`）；三步均不绕过受保护或禁用框。未命中报 `422 text_target_uncertain`（`stage=target`、`reason=target_not_editable`，有合法输入框候选时附 `candidates`；`target_protected` 不附）。
