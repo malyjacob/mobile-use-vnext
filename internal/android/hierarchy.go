@@ -298,6 +298,10 @@ type hierarchyBinding struct {
 	parent    int
 	windowID  int
 	hasWindow bool
+	// Legacy nodes may inherit display and window independently. Only an
+	// explicit pair or a continuous chain of matching window IDs can attest
+	// to the display of a node marked window-meta-missing.
+	provenWindowDisplay bool
 }
 
 type hierarchyBuilder struct {
@@ -317,7 +321,8 @@ func (b *hierarchyBuilder) visit(element *xmlElement, inherited hierarchyBinding
 	parent := inherited.parent
 	windowID, hasWindow := inherited.windowID, inherited.hasWindow
 	invalidWindow := false
-	if ownWindow, ok := element.attrs["window-id"]; ok {
+	ownWindow, hasOwnWindow := element.attrs["window-id"]
+	if hasOwnWindow {
 		if parsed, err := strconv.Atoi(ownWindow); err == nil && parsed >= 0 {
 			windowID, hasWindow = parsed, true
 		} else {
@@ -325,17 +330,21 @@ func (b *hierarchyBuilder) visit(element *xmlElement, inherited hierarchyBinding
 			hasWindow = false
 		}
 	}
+	own, explicitDisplay := element.attrs["display-id"]
+	proven := hasOwnWindow && hasWindow && windowID <= maxAndroidInt
+	if explicitDisplay {
+		proven = proven && validDisplayBinding(own)
+	} else {
+		proven = proven && inherited.provenWindowDisplay && windowID == inherited.windowID
+	}
 	missing := element.attrs["window-meta-missing"] == "true"
 	if missing {
-		_, hasOwnWindow := element.attrs["window-id"]
-		_, explicitDisplay := element.attrs["display-id"]
 		_, textSource := element.attrs["text-source"]
-		if explicitDisplay || textSource || !hasOwnWindow || !hasWindow || windowID > maxAndroidInt || !inherited.hasWindow ||
-			windowID != inherited.windowID || !validDisplayBinding(inherited.display) {
+		if explicitDisplay || textSource || !proven {
 			return newErr(CodeHierarchy, "unresolved window metadata", nil)
 		}
 	}
-	if own, ok := element.attrs["display-id"]; ok {
+	if explicitDisplay {
 		display = own
 		if own != inherited.display {
 			// An explicit override breaks the inherited chain. The nearest kept
@@ -369,7 +378,10 @@ func (b *hierarchyBuilder) visit(element *xmlElement, inherited hierarchyBinding
 	} else if inherited.display == b.target && inherited.parent >= 0 {
 		b.nodes[inherited.parent].TapEvidence.FilteredChild = true
 	}
-	next := hierarchyBinding{display: display, parent: parent, windowID: windowID, hasWindow: hasWindow}
+	next := hierarchyBinding{
+		display: display, parent: parent, windowID: windowID, hasWindow: hasWindow,
+		provenWindowDisplay: proven,
+	}
 	for childOrdinal, child := range element.children {
 		if err := b.visit(child, next, depth+1, childOrdinal); err != nil {
 			return err

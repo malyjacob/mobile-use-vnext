@@ -53,6 +53,42 @@ func TestHierarchyRejectsUnboundWindowMetadata(t *testing.T) {
 	}
 }
 
+// A compatibility binding can locate an old, unmarked node for reading.
+// A marked child needs independent evidence of a contiguous same-window path.
+func TestHierarchyMissingWindowRequiresContinuousProof(t *testing.T) {
+	for _, tc := range []struct {
+		name, parent, childID string
+		allowed               bool
+	}{
+		{"same window", `window-id="8"`, "8", true},
+		{"new explicit binding", `window-id="9" display-id="47"`, "9", true},
+		{"cross window compatibility binding", `window-id="9"`, "9", false},
+		{"window ID gap", ``, "8", false},
+		{"display alone cannot bind inherited window", `display-id="47"`, "8", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, marked := range []bool{false, true} {
+				marker := ""
+				if marked {
+					marker = ` window-meta-missing="true"`
+				}
+				xml := `<node window-id="8" display-id="47"><node ` + tc.parent +
+					`><node window-id="` + tc.childID + `"` + marker + `/></node></node>`
+				nodes, _, err := parseHierarchy([]byte(xml), 47, 500, 500)
+				if marked && !tc.allowed {
+					if CodeOf(err) != CodeHierarchy {
+						t.Fatal("marked node inherited a display through an unverified link")
+					}
+					return
+				}
+				if err != nil || len(nodes) != 3 || nodes[2].Parent != 1 || nodes[2].DisplayID != 47 {
+					t.Fatalf("lost a valid or legacy binding: marked=%t err=%v", marked, err)
+				}
+			}
+		})
+	}
+}
+
 func TestHierarchyMissingWindowInheritance(t *testing.T) {
 	const document = `<hierarchy>
  <node window-id="8" display-id="47" bounds="[0,0][100,300]">
