@@ -9,6 +9,7 @@
 ![Android](https://img.shields.io/badge/Android-16%2B%20%7C%20ARM64-16845b?style=flat-square)
 ![MCP](https://img.shields.io/badge/MCP-Streamable%20HTTP-7c3aed?style=flat-square)
 [![License](https://img.shields.io/badge/license-MIT-2563eb?style=flat-square)](LICENSE)
+[![Stance](https://img.shields.io/badge/Anthropic%20models-not%20welcome-b91c1c?style=flat-square)](NO-ANTHROPIC.md)
 
 [APK](https://github.com/malyjacob/mobile-use-vnext/releases) · [Demos](#demos) · [Quick start](#quick-start) · [Tools](#tools) · [Docs](#documentation)
 
@@ -307,3 +308,4 @@ The [agent playbook](skills/mobile-use/SKILL.md) is in English. The guides below
 ## License
 
 [MIT](LICENSE). Third-party components retain their respective licenses.
+See our [stance statement](NO-ANTHROPIC.md): harnesses such as Claude Code are welcome; Anthropic models are not. (Stance only; does not modify the MIT license.)

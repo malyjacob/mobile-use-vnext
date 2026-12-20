@@ -9,6 +9,7 @@
 ![Android](https://img.shields.io/badge/Android-16%2B%20%7C%20ARM64-16845b?style=flat-square)
 ![MCP](https://img.shields.io/badge/MCP-Streamable%20HTTP-7c3aed?style=flat-square)
 [![License](https://img.shields.io/badge/license-MIT-2563eb?style=flat-square)](LICENSE)
+[![Stance](https://img.shields.io/badge/Anthropic%20models-not%20welcome-b91c1c?style=flat-square)](NO-ANTHROPIC.md)
 
 [下载 APK](https://github.com/malyjacob/mobile-use-vnext/releases) · [演示](#实机演示) · [快速开始](#快速开始) · [工具](#工具一览) · [文档](#文档导航)
 
@@ -307,3 +308,4 @@ MCP 和 `POST /api/<tool>` 提供相同的 14 个工具。
 ## 许可证
 
 本项目采用 [MIT 许可证](LICENSE)。第三方组件保留各自的许可证。
+另见[态度声明](NO-ANTHROPIC.md)：允许 Claude Code 等 harness 工具，但不欢迎 Anthropic 模型使用（仅表达态度，不修改 MIT 授权）。
