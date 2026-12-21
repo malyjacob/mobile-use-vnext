@@ -265,7 +265,6 @@ type GestureRequest struct {
 type TextTarget struct {
 	Source      string
 	WindowID    int
-	Watch       string // generated once by the caller for a source-bound write
 	DisplayID   int
 	Package     string
 	ResourceID  string
@@ -278,20 +277,13 @@ type TextTarget struct {
 
 // TextResult is one patched display-bound text RPC result.
 type TextResult struct {
-	Evidence       *TextEvidence
-	CandidateCount int
-	Value          *string
-	Issued         bool
-	Accepted       bool
-	Receipt        DispatchReceipt
-}
-
-// TextEvidence is a snapshot of the current selection and the latest event
-// in one write's watch. Offsets are UTF-16 units and Age is in milliseconds.
-type TextEvidence struct {
-	Start, End, Seq, Position, Age                     int
-	Selectable, Composing, Listening, Stable, Conflict bool
-	Event                                              string
+	CandidateCount  int
+	Value           *string
+	HintMatchesText bool
+	Focused         bool
+	Issued          bool
+	Accepted        bool
+	Receipt         DispatchReceipt
 }
 
 // DisplayState is the read-only display existence fact. SurfaceFlinger layer

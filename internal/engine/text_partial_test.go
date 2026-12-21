@@ -155,10 +155,9 @@ func TestFreezeTextPartialSingleSourceFacts(t *testing.T) {
 		op.TextStage.write = protocol.TextInputExecuted
 		op.TextStage.submit = protocol.TextInputNotExecuted
 		op.TextStage.dispatchWrite = textDispatchDispatched
-		// Deliberately leave the recorded stage at target: a partial freeze must
-		// report the submission boundary from the confirmed facts, never from a
-		// stale stage field.
-		op.TextStage.currentStage = textStageTarget
+		// An empty recorded stage falls back to submit; a non-empty timely
+		// stage is preserved by the dedicated subtest below.
+		op.TextStage.currentStage = ""
 		work := freezeTextWork(op.ID, session, time.Now().Add(-time.Second), context.Background())
 
 		h.engine.mu.Lock()
@@ -172,6 +171,45 @@ func TestFreezeTextPartialSingleSourceFacts(t *testing.T) {
 			t.Fatalf("frozen error = %+v, want text_submit_not_executed", op.Error)
 		}
 		requireFrozenSubmitDetails(t, op.Error, "submit", "deadline_exceeded", "not_attempted")
+	})
+
+	t.Run("verify_stage_is_preserved_on_deadline_and_revocation", func(t *testing.T) {
+		for _, revoked := range []bool{false, true} {
+			name := "deadline"
+			if revoked {
+				name = "revoked"
+			}
+			t.Run(name, func(t *testing.T) {
+				h := newHarness(t)
+				h.startSession()
+				op, session := newClaimedTextOperation(t, h, "PfreezeVerify"+name, true)
+				op.TextStage.write = protocol.TextInputExecuted
+				op.TextStage.dispatchWrite = textDispatchDispatched
+				op.TextStage.currentStage = textStageVerify
+				ctx, cancel := context.WithCancel(context.Background())
+				deadline := time.Now().Add(-time.Second)
+				if revoked {
+					cancel()
+					deadline = time.Now().Add(time.Minute)
+				} else {
+					t.Cleanup(cancel)
+				}
+				work := freezeTextWork(op.ID, session, deadline, ctx)
+
+				h.engine.mu.Lock()
+				h.engine.freezeWorkLocked(work)
+				h.engine.mu.Unlock()
+
+				wantCode, wantReason := protocol.CodeTextSubmitNotExecuted, "deadline_exceeded"
+				if revoked {
+					wantCode, wantReason = protocol.CodeStopped, "authorization_revoked"
+				}
+				if op.Error == nil || op.Error.Code != wantCode {
+					t.Fatalf("frozen error = %+v, want %s", op.Error, wantCode)
+				}
+				requireFrozenSubmitDetails(t, op.Error, "verify", wantReason, "not_attempted")
+			})
+		}
 	})
 
 	t.Run("revoked_session_is_control_revoked", func(t *testing.T) {
@@ -509,7 +547,7 @@ func TestPartialTextAuthorityClassification(t *testing.T) {
 		e.mu.Lock()
 		e.work = work
 		prepare(e, session, work)
-		revoked, deadline := e.partialTextAuthorityLocked(work, time.Now())
+		revoked, deadline := e.textDeliveryAuthorityLocked(work, time.Now())
 		e.work = nil
 		e.mu.Unlock()
 		return revoked, deadline

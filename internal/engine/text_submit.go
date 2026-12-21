@@ -2,7 +2,9 @@ package engine
 
 import (
 	"context"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/malyjacob/mobile-use-vnext/internal/device"
 	"github.com/malyjacob/mobile-use-vnext/internal/eventlog"
@@ -12,138 +14,318 @@ import (
 var textVerifyDelays = []time.Duration{40 * time.Millisecond, 80 * time.Millisecond, 150 * time.Millisecond}
 
 const textVerifyMaxElapsed = 1000 * time.Millisecond
-const textVerifyMaxRebinds = 1
 
-// verifyTextWriteReadback runs after the unique set dispatch has been recorded.
-// A source watch can prove exact editor text behind a transformed display.
+const (
+	textMismatchClearedNonEmpty    = "cleared_non_empty"
+	textMismatchWhitespace         = "whitespace_normalized"
+	textMismatchLengthChanged      = "length_changed"
+	textMismatchContentChanged     = "content_changed"
+	textUnavailableNodeStale       = "node_stale"
+	textUnavailableReadbackTimeout = "readback_timeout"
+	textUnavailableReadbackFailed  = "readback_failed"
+)
+
+// readbackMatches is the single readback agreement predicate for one write.
+// hintMatchesText is trusted only for an empty write that the device accepted;
+// subsequent read polls carry accepted=false and must reuse the saved write
+// acknowledgement.
+func readbackMatches(expected string, value *string, hintMatches bool, writeAccepted bool) bool {
+	if value == nil {
+		return false
+	}
+	if *value == expected {
+		return true
+	}
+	return writeAccepted && expected == "" && hintMatches
+}
+
+// classifyReadbackMismatch orders the closed mismatch reasons without exposing
+// any text: an empty expectation that stays non-empty is cleared_non_empty;
+// equal whitespace-collapsed fields are whitespace_normalized; a changed code
+// point length is length_changed; everything else is content_changed.
+func classifyReadbackMismatch(expected, actual string) (reason string, expectedLen, actualLen int) {
+	expectedLen = utf8.RuneCountInString(expected)
+	actualLen = utf8.RuneCountInString(actual)
+	switch {
+	case expected == "":
+		reason = textMismatchClearedNonEmpty
+	case strings.Join(strings.Fields(expected), " ") == strings.Join(strings.Fields(actual), " "):
+		reason = textMismatchWhitespace
+	case expectedLen != actualLen:
+		reason = textMismatchLengthChanged
+	default:
+		reason = textMismatchContentChanged
+	}
+	return reason, expectedLen, actualLen
+}
+
+type textVerifyOutcome struct {
+	matched       bool
+	unavailable   bool
+	writeAccepted bool
+	reason        string
+	expectedLen   int
+	actualLen     int
+	count         *int
+	apiErr        *protocol.APIError
+}
+
+func (o textVerifyOutcome) genericReason() string {
+	if o.unavailable {
+		return textReasonReadbackUnavailable
+	}
+	return textReasonReadbackMismatch
+}
+
+func (o textVerifyOutcome) warning() *protocol.WarningView {
+	if o.matched || o.apiErr != nil {
+		return nil
+	}
+	if o.unavailable {
+		return &protocol.WarningView{
+			Code: "text_readback_unavailable", Stage: textStageVerify, Reason: o.reason,
+		}
+	}
+	expectedLen, actualLen := o.expectedLen, o.actualLen
+	return &protocol.WarningView{
+		Code: "text_readback_mismatch", Stage: textStageVerify, Reason: o.reason,
+		ExpectedLen: &expectedLen, ActualLen: &actualLen,
+	}
+}
+
+func stringPointer(value string) *string {
+	copied := value
+	return &copied
+}
+
+func intPointer(value int) *int {
+	copied := value
+	return &copied
+}
+
+// verifyTextWriteReadback performs the lightweight direct readback of the
+// accepted set response and, when it does not match, at most three bounded
+// read-only polls. It never moves a cursor and never mutates the device. A
+// source node that disappears after the write stops immediately as node_stale;
+// the legacy target keeps its single read-only post-write rebind.
 func (e *Engine) verifyTextWriteReadback(work *workState, op *operationState, session *sessionState,
-	obs *observationState, bound *textBinding, text string, result device.TextResult) (apiErr *protocol.APIError) {
+	obs *observationState, bound *textBinding, text string, result device.TextResult) (out textVerifyOutcome) {
 	started := time.Now()
 	mode, attempt := "direct", 0
+	writeAccepted := result.Accepted
 	defer func() {
-		e.logTextVerify(op, mode, attempt, time.Since(started), apiErr)
+		out.writeAccepted = writeAccepted
+		e.logTextVerify(op, mode, attempt, time.Since(started), out)
 	}()
-	if bound.proof != nil {
-		return e.verifySource(work, op, obs, bound.proof, text, result, started, &mode, &attempt)
-	}
-	if result.Accepted && result.Value != nil && *result.Value == text {
-		return nil
+	if readbackMatches(text, result.Value, result.HintMatchesText, writeAccepted) {
+		return textVerifyOutcome{matched: true, writeAccepted: writeAccepted}
 	}
 
 	mode = "poll"
 	deadline := started.Add(textVerifyMaxElapsed)
-	lastReason := textVerifyReadbackReason(result.Value)
-	lastCount := 1
+	lastValue := (*string)(nil)
+	lastMismatchReason := ""
+	lastMismatchExpected, lastMismatchActual := 0, 0
+	lastValueCount := 1
+	lastUnavailable := ""
+	lastCount := result.CandidateCount
+	if lastCount <= 0 {
+		lastCount = 1
+	}
+	if result.Value != nil {
+		lastValue = stringPointer(*result.Value)
+		lastValueCount = lastCount
+		lastMismatchReason, lastMismatchExpected, lastMismatchActual =
+			classifyReadbackMismatch(text, *result.Value)
+	} else {
+		lastUnavailable = textUnavailableReadbackFailed
+		lastValue = nil
+	}
+
 	for _, delay := range textVerifyDelays {
 		if !e.textSubmitWorkUsable(work) {
-			return e.textVerifyStopped(op)
+			return textVerifyOutcome{apiErr: e.textVerifyAuthorityError(op, work)}
 		}
 		remaining := time.Until(deadline)
 		if remaining <= 0 {
 			break
 		}
 		if !pauseInterruptible(work.Ctx, min(delay, remaining)) || !e.textSubmitWorkUsable(work) {
-			return e.textVerifyStopped(op)
+			return textVerifyOutcome{apiErr: e.textVerifyAuthorityError(op, work)}
 		}
 		if time.Until(deadline) <= 0 {
 			break
 		}
-
 		attempt++
 		readCtx, cancel := context.WithDeadline(work.Ctx, deadline)
 		read, readErr := e.dev.GetTextOnDisplay(readCtx, textTargetOf(bound.raw, session.Display))
+		readTimedOut := readCtx.Err() == context.DeadlineExceeded
 		cancel()
 		if !e.textSubmitWorkUsable(work) {
-			return e.textVerifyStopped(op)
+			return textVerifyOutcome{apiErr: e.textVerifyAuthorityError(op, work)}
 		}
-		if readErr != nil || time.Until(deadline) <= 0 {
-			return e.textVerifyError(op, textReasonReadbackUnavailable, nil)
+		if readErr != nil {
+			if readTimedOut || time.Until(deadline) <= 0 {
+				lastUnavailable = textUnavailableReadbackTimeout
+				break
+			}
+			lastUnavailable = textUnavailableReadbackFailed
+			continue
 		}
 		switch read.CandidateCount {
 		case 1:
-			if read.Value != nil && *read.Value == text {
-				return nil
+			lastCount = 1
+			if readbackMatches(text, read.Value, read.HintMatchesText, writeAccepted) {
+				return textVerifyOutcome{matched: true}
 			}
-			lastReason = textVerifyReadbackReason(read.Value)
+			if read.Value != nil {
+				lastValue = stringPointer(*read.Value)
+				lastValueCount = 1
+				lastMismatchReason, lastMismatchExpected, lastMismatchActual =
+					classifyReadbackMismatch(text, *read.Value)
+			} else {
+				lastUnavailable = textUnavailableReadbackFailed
+			}
 		case 0:
+			lastCount = 0
+			if bound.raw.TextSource != "" {
+				return textVerifyOutcome{
+					unavailable: true, reason: textUnavailableNodeStale,
+					count: intPointer(0),
+				}
+			}
 			mode = "rebind"
-			// Returning directly enforces textVerifyMaxRebinds (one) and
-			// keeps the rebind result authoritative for this verify phase.
-			return e.verifyViaPostWriteRebind(work, op, session, obs, bound, text, deadline)
+			rebound := e.verifyViaPostWriteRebind(work, op, session, obs, bound, text,
+				writeAccepted, deadline)
+			if rebound.apiErr != nil || rebound.matched ||
+				!rebound.unavailable || rebound.reason == textUnavailableNodeStale ||
+				lastValue == nil {
+				return rebound
+			}
+			return textVerifyOutcome{
+				reason: lastMismatchReason, expectedLen: lastMismatchExpected,
+				actualLen: lastMismatchActual, count: intPointer(lastValueCount),
+			}
 		default:
-			return e.textVerifyError(op, textReasonReadbackUnavailable, &read.CandidateCount)
+			lastCount = read.CandidateCount
+			lastUnavailable = textUnavailableReadbackFailed
+		}
+		if time.Until(deadline) <= 0 {
+			break
 		}
 	}
-	return e.textVerifyError(op, lastReason, &lastCount)
+
+	if lastUnavailable == textUnavailableNodeStale {
+		return textVerifyOutcome{
+			unavailable: true, reason: textUnavailableNodeStale,
+			count: intPointer(lastCount),
+		}
+	}
+	if lastValue != nil {
+		return textVerifyOutcome{
+			reason: lastMismatchReason, expectedLen: lastMismatchExpected,
+			actualLen: lastMismatchActual, count: intPointer(lastValueCount),
+		}
+	}
+	if lastUnavailable == "" {
+		if time.Until(deadline) <= 0 {
+			lastUnavailable = textUnavailableReadbackTimeout
+		} else {
+			lastUnavailable = textUnavailableReadbackFailed
+		}
+	}
+	return textVerifyOutcome{
+		unavailable: true, reason: lastUnavailable, count: intPointer(lastCount),
+	}
 }
 
-// verifyViaPostWriteRebind uses the captured tree to establish identity. The
-// targeted read of that node is still required as the write evidence.
+// verifyViaPostWriteRebind keeps the one bounded read-only post-write rebind
+// for the legacy non-source target only.
 func (e *Engine) verifyViaPostWriteRebind(work *workState, op *operationState, session *sessionState,
-	obs *observationState, bound *textBinding, text string, deadline time.Time) *protocol.APIError {
+	obs *observationState, bound *textBinding, text string, writeAccepted bool,
+	deadline time.Time) textVerifyOutcome {
 	if !e.textSubmitWorkUsable(work) {
-		return e.textVerifyStopped(op)
+		return textVerifyOutcome{apiErr: e.textVerifyAuthorityError(op, work)}
 	}
-	if obs == nil || time.Until(deadline) <= 0 {
-		return e.textVerifyError(op, textReasonReadbackUnavailable, nil)
+	if obs == nil {
+		return textVerifyOutcome{unavailable: true, reason: textUnavailableReadbackFailed}
 	}
-
+	if time.Until(deadline) <= 0 {
+		return textVerifyOutcome{unavailable: true, reason: textUnavailableReadbackTimeout}
+	}
 	readCtx, cancel := context.WithDeadline(work.Ctx, deadline)
 	defer cancel()
 	afterWrite, captureErr := e.dev.Capture(readCtx, session.Display)
 	if !e.textSubmitWorkUsable(work) {
-		return e.textVerifyStopped(op)
+		return textVerifyOutcome{apiErr: e.textVerifyAuthorityError(op, work)}
 	}
-	if captureErr != nil || readCtx.Err() != nil || !textSubmitCaptureTrusted(&afterWrite, session.Display) ||
+	if captureErr != nil || readCtx.Err() != nil ||
+		!textSubmitCaptureTrusted(&afterWrite, session.Display) ||
 		!e.textSubmitDisplayCurrent(work, session.Display) {
-		return e.textVerifyError(op, textReasonReadbackUnavailable, nil)
+		if readCtx.Err() == context.DeadlineExceeded || time.Until(deadline) <= 0 {
+			return textVerifyOutcome{unavailable: true, reason: textUnavailableReadbackTimeout}
+		}
+		return textVerifyOutcome{unavailable: true, reason: textUnavailableReadbackFailed}
 	}
 	if _, topologyErr := validateTapRawTopology(&afterWrite); topologyErr != nil {
-		return e.textVerifyError(op, textReasonReadbackUnavailable, nil)
+		return textVerifyOutcome{unavailable: true, reason: textUnavailableReadbackFailed}
 	}
 	if !sameTextTaskContext(obs.Foreground, afterWrite.Foreground) {
-		return e.textVerifyError(op, textReasonReadbackUnavailable, nil)
+		return textVerifyOutcome{unavailable: true, reason: textUnavailableReadbackFailed}
 	}
 	if err := prepareCaptureTap(readCtx, &afterWrite); err != nil {
 		if !e.textSubmitWorkUsable(work) {
-			return e.textVerifyStopped(op)
+			return textVerifyOutcome{apiErr: e.textVerifyAuthorityError(op, work)}
 		}
-		return e.textVerifyError(op, textReasonReadbackUnavailable, nil)
+		return textVerifyOutcome{unavailable: true, reason: textUnavailableReadbackFailed}
 	}
 	rebound, ok := rebindPostWriteTextTarget(bound.capture, bound.raw, &afterWrite, text)
 	if !e.textSubmitWorkUsable(work) {
-		return e.textVerifyStopped(op)
+		return textVerifyOutcome{apiErr: e.textVerifyAuthorityError(op, work)}
 	}
 	if time.Until(deadline) <= 0 {
-		return e.textVerifyError(op, textReasonReadbackUnavailable, nil)
+		return textVerifyOutcome{unavailable: true, reason: textUnavailableReadbackTimeout}
 	}
 	if !ok {
-		zero := 0
-		return e.textVerifyError(op, textReasonReadbackUnavailable, &zero)
+		return textVerifyOutcome{unavailable: true, reason: textUnavailableNodeStale, count: intPointer(0)}
 	}
 
 	read, readErr := e.dev.GetTextOnDisplay(readCtx, textTargetOf(rebound, session.Display))
 	if !e.textSubmitWorkUsable(work) {
-		return e.textVerifyStopped(op)
+		return textVerifyOutcome{apiErr: e.textVerifyAuthorityError(op, work)}
 	}
-	if readErr != nil || time.Until(deadline) <= 0 {
-		return e.textVerifyError(op, textReasonReadbackUnavailable, nil)
+	if readErr != nil {
+		if readCtx.Err() == context.DeadlineExceeded || time.Until(deadline) <= 0 {
+			return textVerifyOutcome{unavailable: true, reason: textUnavailableReadbackTimeout}
+		}
+		return textVerifyOutcome{unavailable: true, reason: textUnavailableReadbackFailed}
 	}
-	if read.CandidateCount != 1 {
-		return e.textVerifyError(op, textReasonReadbackUnavailable, &read.CandidateCount)
+	switch read.CandidateCount {
+	case 1:
+		if readbackMatches(text, read.Value, read.HintMatchesText, writeAccepted) {
+			bound.raw, bound.capture = rebound, &afterWrite
+			return textVerifyOutcome{matched: true}
+		}
+		if read.Value == nil {
+			return textVerifyOutcome{
+				unavailable: true, reason: textUnavailableReadbackFailed, count: intPointer(1),
+			}
+		}
+		reason, expectedLen, actualLen := classifyReadbackMismatch(text, *read.Value)
+		return textVerifyOutcome{
+			reason: reason, expectedLen: expectedLen, actualLen: actualLen,
+			count: intPointer(1),
+		}
+	case 0:
+		return textVerifyOutcome{
+			unavailable: true, reason: textUnavailableNodeStale, count: intPointer(0),
+		}
+	default:
+		return textVerifyOutcome{
+			unavailable: true, reason: textUnavailableReadbackFailed,
+			count: intPointer(read.CandidateCount),
+		}
 	}
-	if read.Value == nil || *read.Value != text {
-		return e.textVerifyError(op, textVerifyReadbackReason(read.Value), &read.CandidateCount)
-	}
-	bound.raw, bound.capture = rebound, &afterWrite
-	return nil
-}
-
-func textVerifyReadbackReason(value *string) string {
-	if value == nil {
-		return textReasonReadbackUnavailable
-	}
-	return textReasonReadbackMismatch
 }
 
 func (e *Engine) textVerifyError(op *operationState, reason string, count *int) *protocol.APIError {
@@ -159,34 +341,68 @@ func (e *Engine) textVerifyStopped(op *operationState) *protocol.APIError {
 		e.textCurrentStage(op), textReasonAuthorizationRevoked, OutcomeUncertain, nil)
 }
 
+// textVerifyAuthorityError projects an unusable work position during write
+// verification: a live session whose own work budget ran out reports
+// deadline_exceeded; a revoked session or other lost authority reports
+// control_revoked.
+func (e *Engine) textVerifyAuthorityError(op *operationState, work *workState) *protocol.APIError {
+	e.mu.Lock()
+	revoked, deadline := e.textDeliveryAuthorityLocked(work, time.Now())
+	e.mu.Unlock()
+	if deadline && !revoked {
+		return e.textError(op, 409, protocol.CodeTextResultUnknown, "文字写入结果无法确认",
+			textStageVerify, textReasonDeadlineExceeded, OutcomeUncertain, nil)
+	}
+	return e.textVerifyStopped(op)
+}
+
 func (e *Engine) logTextVerify(op *operationState, mode string, attempt int, elapsed time.Duration,
-	apiErr *protocol.APIError) {
+	outcome textVerifyOutcome) {
 	if e.log == nil {
 		return
-	}
-	outcome := OutcomeExecuted
-	if apiErr != nil {
-		outcome = OutcomeUncertain
-		if apiErr.Code == protocol.CodeStopped {
-			outcome = "stopped"
-		}
 	}
 	fields := []eventlog.Field{
 		eventlog.Str("operation_id", op.ID),
 		eventlog.Str("mode", mode),
 		eventlog.Int("attempt", attempt),
-		eventlog.Str("outcome", outcome),
 		eventlog.Duration("ms", elapsed),
 	}
-	if apiErr == nil {
-		fields = append(fields, eventlog.Int("count", 1))
-	} else {
-		if reason, ok := apiErr.Details["reason"].(string); ok {
-			fields = append(fields, eventlog.Str("reason", reason))
+	var resultOutcome, reason string
+	var count *int
+	switch {
+	case outcome.apiErr != nil:
+		resultOutcome = OutcomeUncertain
+		if outcome.apiErr.Code == protocol.CodeStopped {
+			resultOutcome = "stopped"
 		}
-		if count, ok := apiErr.Details["candidate_count"].(int); ok {
-			fields = append(fields, eventlog.Int("count", count))
+		if outcome.apiErr.Details != nil {
+			reason, _ = outcome.apiErr.Details["reason"].(string)
+			if c, ok := outcome.apiErr.Details["candidate_count"].(int); ok {
+				count = &c
+			}
 		}
+	case outcome.matched:
+		resultOutcome = OutcomeExecuted
+		count = intPointer(1)
+	case outcome.writeAccepted:
+		if op != nil && op.TextStage != nil && op.TextStage.autoSubmit {
+			resultOutcome = OutcomePartial
+		} else {
+			resultOutcome = OutcomeExecuted
+		}
+		reason = outcome.genericReason()
+		count = outcome.count
+	default:
+		resultOutcome = OutcomeUncertain
+		reason = outcome.genericReason()
+		count = outcome.count
+	}
+	fields = append(fields, eventlog.Str("outcome", resultOutcome))
+	if reason != "" {
+		fields = append(fields, eventlog.Str("reason", reason))
+	}
+	if count != nil {
+		fields = append(fields, eventlog.Int("count", *count))
 	}
 	e.log.Event(eventlog.Debug, "engine.text.verify", fields...)
 }
@@ -431,6 +647,13 @@ func (e *Engine) textSubmitError(op *operationState, reason string, count *int) 
 		"文字已写入，但提交未执行", textStageSubmit, reason, OutcomePartial, count)
 }
 
+// textSubmitVerifyError reports the confirmed write whose submission was
+// withheld at the verify boundary (readback mismatch or unavailable).
+func (e *Engine) textSubmitVerifyError(op *operationState, reason string, count *int) *protocol.APIError {
+	return e.textError(op, 409, protocol.CodeTextSubmitNotExecuted,
+		"文字已写入，但提交未执行", textStageVerify, reason, OutcomePartial, count)
+}
+
 // textSubmitStopped is the STOP-first projection of a confirmed write whose
 // submission definitely never left the engine.
 func (e *Engine) textSubmitStopped(op *operationState, capture *device.Capture) (string, *device.Capture, *protocol.APIError) {
@@ -445,13 +668,32 @@ func (e *Engine) textSubmitWorkUsable(work *workState) bool {
 	return work != nil && !e.workRevoked(work) && work.Ctx != nil && work.Ctx.Err() == nil
 }
 
+// focusedSubmitTarget locates the one still-focused field for the enter_key
+// collision recheck. It never mutates the binding or the fresh frame.
+func focusedSubmitTarget(bound textBinding, fresh *device.Capture, text string) (*device.RawNode, bool) {
+	if fresh == nil || bound.raw == nil {
+		return nil, false
+	}
+	if bound.raw.TextSource != "" {
+		node := uniqueTextSource(fresh, bound.raw)
+		if node == nil || !textWriteCandidateSafe(node) {
+			return nil, false
+		}
+		return node, true
+	}
+	rebound, ok := rebindPostWriteTextTarget(bound.capture, bound.raw, fresh, text)
+	if !ok || !textWriteCandidateSafe(rebound) {
+		return nil, false
+	}
+	return rebound, true
+}
+
 // dispatchTextEnterSubmit runs the enter_key submission path. The write is
 // already confirmed. It performs one foreground check, one exact read of the
-// bound input, at most one post-write capture rebind when the read proves the
-// old geometry no longer names the field, one more exact read, and then at most
-// one ENTER. It never sends a second submission primitive.
+// bound input, keeps the one legacy non-source post-write rebind, optionally
+// rechecks a focus conflict on a fresh frame, and then sends at most one ENTER.
 func (e *Engine) dispatchTextEnterSubmit(work *workState, op *operationState, session *sessionState,
-	obs *observationState, bound textBinding, text string) (string, *device.Capture, *protocol.APIError) {
+	obs *observationState, bound textBinding, text string, writeAccepted bool) (string, *device.Capture, *protocol.APIError) {
 	if !e.textSubmitWorkUsable(work) {
 		return e.textSubmitStopped(op, nil)
 	}
@@ -470,92 +712,139 @@ func (e *Engine) dispatchTextEnterSubmit(work *workState, op *operationState, se
 		return e.textSubmitStopped(op, nil)
 	}
 
-	if bound.proof != nil {
-		if err := e.checkSourceSubmit(work, op, obs, bound.proof, text, true); err != nil {
-			return err.Outcome, nil, err
-		}
-		return e.dispatchSubmitKey(work, op, session, nil)
-	}
 	read, readErr := e.dev.GetTextOnDisplay(work.Ctx, textTargetOf(bound.raw, session.Display))
-	if readErr == nil && read.CandidateCount == 1 && read.Value != nil && *read.Value == text {
-		if !e.textSubmitWorkUsable(work) {
-			return e.textSubmitStopped(op, nil)
+	if !e.textSubmitWorkUsable(work) {
+		return e.textSubmitStopped(op, nil)
+	}
+	if bound.raw.TextSource != "" {
+		// Source-bound paths never fall into the legacy rebind. Any failure,
+		// including CandidateCount == 0 or a lost focus fact, withholds ENTER.
+		if readErr != nil || read.CandidateCount != 1 {
+			var count *int
+			if readErr == nil {
+				c := read.CandidateCount
+				count = &c
+			}
+			return OutcomePartial, nil, e.textSubmitError(op,
+				textReasonSubmitTargetUnconfirmed, count)
 		}
-		return e.dispatchSubmitKey(work, op, session, nil)
-	}
-	var count *int
-	if readErr == nil {
-		c := read.CandidateCount
-		count = &c
-	}
-	if readErr != nil || read.CandidateCount != 0 {
-		// A transport error or any count other than the one rebindable zero
-		// remains an unconfirmed submit target. Nothing is dispatched.
-		if !e.textSubmitWorkUsable(work) {
-			return e.textSubmitStopped(op, nil)
+		one := 1
+		if !read.Focused || !readbackMatches(text, read.Value, read.HintMatchesText, writeAccepted) {
+			return OutcomePartial, nil, e.textSubmitError(op,
+				textReasonSubmitTargetUnconfirmed, &one)
 		}
-		return OutcomePartial, nil, e.textSubmitError(op,
-			textReasonSubmitTargetUnconfirmed, count)
-	}
+	} else if !(readErr == nil && read.CandidateCount == 1 &&
+		readbackMatches(text, read.Value, read.HintMatchesText, writeAccepted)) {
+		var count *int
+		if readErr == nil {
+			c := read.CandidateCount
+			count = &c
+		}
+		if readErr != nil || read.CandidateCount != 0 {
+			return OutcomePartial, nil, e.textSubmitError(op,
+				textReasonSubmitTargetUnconfirmed, count)
+		}
 
-	afterWrite, captureErr := e.dev.Capture(work.Ctx, session.Display)
-	if captureErr != nil {
-		if !e.textSubmitWorkUsable(work) {
-			return e.textSubmitStopped(op, nil)
+		afterWrite, captureErr := e.dev.Capture(work.Ctx, session.Display)
+		if captureErr != nil {
+			if !e.textSubmitWorkUsable(work) {
+				return e.textSubmitStopped(op, nil)
+			}
+			zero := 0
+			return OutcomePartial, nil, e.textSubmitError(op,
+				textReasonSubmitTargetUnconfirmed, &zero)
 		}
-		zero := 0
-		return OutcomePartial, nil, e.textSubmitError(op,
-			textReasonSubmitTargetUnconfirmed, &zero)
-	}
-	if !e.textSubmitWorkUsable(work) {
-		return e.textSubmitStopped(op, &afterWrite)
-	}
-	if !textSubmitCaptureTrusted(&afterWrite, session.Display) ||
-		!e.textSubmitDisplayCurrent(work, session.Display) {
-		return OutcomePartial, &afterWrite, e.textSubmitError(op,
-			textReasonSubmitContextUnconfirmed, nil)
-	}
-	if _, topologyErr := validateTapRawTopology(&afterWrite); topologyErr != nil {
-		return OutcomePartial, &afterWrite, e.textSubmitError(op,
-			textReasonSubmitTargetUnconfirmed, nil)
-	}
-	if !sameTextTaskContext(obs.Foreground, afterWrite.Foreground) {
-		return OutcomePartial, &afterWrite, e.textSubmitError(op,
-			textReasonSubmitContextUnconfirmed, nil)
-	}
-	if err := prepareCaptureTap(work.Ctx, &afterWrite); err != nil {
-		if !e.textSubmitWorkUsable(work) {
-			return e.textSubmitStopped(op, nil)
-		}
-		return OutcomePartial, nil, e.textSubmitError(op, textReasonSubmitTargetUnconfirmed, nil)
-	}
-	rebound, ok := rebindPostWriteTextTarget(bound.capture, bound.raw, &afterWrite, text)
-	if !ok {
-		zero := 0
-		return OutcomePartial, &afterWrite, e.textSubmitError(op,
-			textReasonSubmitTargetUnconfirmed, &zero)
-	}
-	if !e.textSubmitWorkUsable(work) {
-		return e.textSubmitStopped(op, &afterWrite)
-	}
-	read2, read2Err := e.dev.GetTextOnDisplay(work.Ctx,
-		textTargetOf(rebound, session.Display))
-	if read2Err != nil || read2.CandidateCount != 1 || read2.Value == nil || *read2.Value != text {
 		if !e.textSubmitWorkUsable(work) {
 			return e.textSubmitStopped(op, &afterWrite)
 		}
-		var count2 *int
-		if read2Err == nil {
-			c := read2.CandidateCount
-			count2 = &c
+		if !textSubmitCaptureTrusted(&afterWrite, session.Display) ||
+			!e.textSubmitDisplayCurrent(work, session.Display) {
+			return OutcomePartial, &afterWrite, e.textSubmitError(op,
+				textReasonSubmitContextUnconfirmed, nil)
 		}
-		return OutcomePartial, &afterWrite, e.textSubmitError(op,
-			textReasonSubmitTargetUnconfirmed, count2)
+		if _, topologyErr := validateTapRawTopology(&afterWrite); topologyErr != nil {
+			return OutcomePartial, &afterWrite, e.textSubmitError(op,
+				textReasonSubmitTargetUnconfirmed, nil)
+		}
+		if !sameTextTaskContext(obs.Foreground, afterWrite.Foreground) {
+			return OutcomePartial, &afterWrite, e.textSubmitError(op,
+				textReasonSubmitContextUnconfirmed, nil)
+		}
+		if err := prepareCaptureTap(work.Ctx, &afterWrite); err != nil {
+			if !e.textSubmitWorkUsable(work) {
+				return e.textSubmitStopped(op, nil)
+			}
+			return OutcomePartial, nil, e.textSubmitError(op, textReasonSubmitTargetUnconfirmed, nil)
+		}
+		rebound, ok := rebindPostWriteTextTarget(bound.capture, bound.raw, &afterWrite, text)
+		if !ok {
+			zero := 0
+			return OutcomePartial, &afterWrite, e.textSubmitError(op,
+				textReasonSubmitTargetUnconfirmed, &zero)
+		}
+		if !e.textSubmitWorkUsable(work) {
+			return e.textSubmitStopped(op, &afterWrite)
+		}
+		read2, read2Err := e.dev.GetTextOnDisplay(work.Ctx,
+			textTargetOf(rebound, session.Display))
+		if !e.textSubmitWorkUsable(work) {
+			return e.textSubmitStopped(op, &afterWrite)
+		}
+		if read2Err != nil || read2.CandidateCount != 1 ||
+			!readbackMatches(text, read2.Value, read2.HintMatchesText, writeAccepted) {
+			var count2 *int
+			if read2Err == nil {
+				c := read2.CandidateCount
+				count2 = &c
+			}
+			return OutcomePartial, &afterWrite, e.textSubmitError(op,
+				textReasonSubmitTargetUnconfirmed, count2)
+		}
 	}
-	if !e.textSubmitWorkUsable(work) {
-		return e.textSubmitStopped(op, &afterWrite)
+
+	var conflictCapture *device.Capture
+	if bound.focusConflict {
+		afterConflict, captureErr := e.dev.Capture(work.Ctx, session.Display)
+		if !e.textSubmitWorkUsable(work) {
+			var capture *device.Capture
+			if captureErr == nil {
+				capture = &afterConflict
+			}
+			return e.textSubmitStopped(op, capture)
+		}
+		if captureErr != nil {
+			return OutcomePartial, nil, e.textSubmitError(op,
+				textReasonSubmitContextUnconfirmed, nil)
+		}
+		conflictCapture = &afterConflict
+		trusted := textSubmitCaptureTrusted(conflictCapture, session.Display) &&
+			e.textSubmitDisplayCurrent(work, session.Display) &&
+			sameTextTaskContext(obs.Foreground, afterConflict.Foreground)
+		if trusted {
+			if _, topologyErr := validateTapRawTopology(conflictCapture); topologyErr != nil {
+				trusted = false
+			}
+		}
+		if trusted {
+			if err := prepareCaptureTap(work.Ctx, conflictCapture); err != nil {
+				if !e.textSubmitWorkUsable(work) {
+					return e.textSubmitStopped(op, conflictCapture)
+				}
+				trusted = false
+			}
+		}
+		if !trusted {
+			return OutcomePartial, conflictCapture, e.textSubmitError(op,
+				textReasonSubmitContextUnconfirmed, nil)
+		}
+		target, ok := focusedSubmitTarget(bound, conflictCapture, text)
+		if !ok || target == nil || !target.HasFocused || !target.Focused ||
+			conflictingTextFocus(conflictCapture, target) {
+			return OutcomePartial, conflictCapture, e.textSubmitError(op,
+				textReasonSubmitContextUnconfirmed, nil)
+		}
 	}
-	return e.dispatchSubmitKey(work, op, session, &afterWrite)
+	return e.dispatchSubmitKey(work, op, session, conflictCapture)
 }
 
 // dispatchTextSubmitTap runs the node submit_ref path. Each attempt reads one
@@ -564,7 +853,8 @@ func (e *Engine) dispatchTextEnterSubmit(work *workState, op *operationState, se
 // is retried at most once after the fixed short delay, and only for reasons the
 // proposal classifies as an unsettled post-write frame.
 func (e *Engine) dispatchTextSubmitTap(work *workState, op *operationState, session *sessionState,
-	obs *observationState, submit *textSubmitPlan, bound textBinding, text string) (string, *device.Capture, *protocol.APIError) {
+	obs *observationState, submit *textSubmitPlan, bound textBinding, text string,
+	writeAccepted bool) (string, *device.Capture, *protocol.APIError) {
 	if submit == nil || submit.tap == nil {
 		return OutcomePartial, nil, e.textSubmitError(op,
 			textReasonSubmitTargetUnconfirmed, nil)
@@ -614,23 +904,13 @@ func (e *Engine) dispatchTextSubmitTap(work *workState, op *operationState, sess
 			return e.workRevoked(work)
 		}, work.Projector, obs, &afterWrite, submit.tap, submit.initiallyDisabled)
 		if apiErr == nil && frame != nil {
-			if bound.proof != nil {
-				probed := bound.proof.probed
-				if err := e.checkSourceSubmit(work, op, obs, bound.proof, text, true); err != nil {
-					return err.Outcome, lastCapture, err
-				}
-				if !probed && bound.proof.probed {
-					// A selection may scroll the button away. Discard the old tap plan.
-					continue
-				}
-			} else {
-				read, err := e.dev.GetTextOnDisplay(work.Ctx, textTargetOf(bound.raw, session.Display))
-				if !e.textSubmitWorkUsable(work) {
-					return e.textSubmitStopped(op, lastCapture)
-				}
-				if err != nil || read.CandidateCount != 1 || read.Value == nil || *read.Value != text {
-					return OutcomePartial, lastCapture, e.textSubmitError(op, textReasonSubmitTargetUnconfirmed, nil)
-				}
+			read, err := e.dev.GetTextOnDisplay(work.Ctx, textTargetOf(bound.raw, session.Display))
+			if !e.textSubmitWorkUsable(work) {
+				return e.textSubmitStopped(op, lastCapture)
+			}
+			if err != nil || read.CandidateCount != 1 ||
+				!readbackMatches(text, read.Value, read.HintMatchesText, writeAccepted) {
+				return OutcomePartial, lastCapture, e.textSubmitError(op, textReasonSubmitTargetUnconfirmed, nil)
 			}
 			e.setDispatchWarnings(work, submit.tap.warnings)
 			return e.dispatchSubmitTapPrimitive(work, op, session, frame, lastCapture)
@@ -766,4 +1046,18 @@ func (e *Engine) completeTextSubmit(work *workState, op *operationState,
 	return OutcomeUncertain, capture, e.textError(op, 504, protocol.CodeActionUnknown,
 		"提交已派发，但完成结果无法确认", textStageSubmit,
 		textReasonSubmitUnconfirmed, OutcomeUncertain, nil)
+}
+
+// textPostWriteAuthorityError classifies a lost work authority immediately
+// after the confirmed write: a live session whose own work budget ran out is
+// deadline_exceeded; any revoked or otherwise lost authority is control_revoked.
+func (e *Engine) textPostWriteAuthorityError(op *operationState, work *workState) *protocol.APIError {
+	e.mu.Lock()
+	revoked, deadline := e.textDeliveryAuthorityLocked(work, time.Now())
+	e.mu.Unlock()
+	if deadline && !revoked {
+		return e.textError(op, 409, protocol.CodeTextResultUnknown, "文字写入结果无法确认",
+			textStageVerify, textReasonDeadlineExceeded, OutcomeUncertain, nil)
+	}
+	return e.textVerifyStopped(op)
 }

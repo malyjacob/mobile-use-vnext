@@ -119,7 +119,7 @@ func (e *Engine) finishPartialText(work *workState, op *operationState,
 	partialErr *protocol.APIError, wantImage bool) *protocol.Result {
 	e.clearDispatchUnknown(work)
 	e.mu.Lock()
-	revoked, deadline := e.partialTextAuthorityLocked(work, time.Now())
+	revoked, deadline := e.textDeliveryAuthorityLocked(work, time.Now())
 	e.mu.Unlock()
 	var public *protocol.Observation
 	if !revoked && !deadline {
@@ -140,6 +140,16 @@ func (e *Engine) finishPartialText(work *workState, op *operationState,
 	return e.finishPartialTerminal(work, op, public, partialErr)
 }
 
+// partialStageLocked preserves the timely logical stage of a partial text
+// action (verify or submit), falling back to submit only when no stage was
+// recorded. The caller holds e.mu.
+func partialStageLocked(op *operationState) string {
+	if op != nil && op.TextStage != nil && op.TextStage.currentStage != "" {
+		return op.TextStage.currentStage
+	}
+	return textStageSubmit
+}
+
 // finishPartialTerminal saves the one terminal fact of a confirmed-partial text
 // action. The final-authority check, the delivered-observation acceptance and
 // finishOperationLocked share one short lock, so a STOP that lands between the
@@ -156,7 +166,7 @@ func (e *Engine) finishPartialTerminal(work *workState, op *operationState,
 	}
 	if partialErr == nil || partialErr.Code == "" {
 		partialErr = e.textError(op, 409, protocol.CodeTextSubmitNotExecuted,
-			"文字已写入，但提交未执行", textStageSubmit,
+			"文字已写入，提交未执行", textStageSubmit,
 			textReasonSubmitTargetUnconfirmed, OutcomePartial, nil)
 	}
 	partialErr.Outcome = OutcomePartial
@@ -173,7 +183,7 @@ func (e *Engine) finishPartialTerminal(work *workState, op *operationState,
 		public = nil
 		revokedTerminal = op.Error != nil && op.Error.Code == protocol.CodeStopped
 	} else {
-		revoked, deadline := e.partialTextAuthorityLocked(work, now)
+		revoked, deadline := e.textDeliveryAuthorityLocked(work, now)
 		phase, errToSave := "partial", partialErr
 		switch {
 		case revoked:
@@ -181,7 +191,7 @@ func (e *Engine) finishPartialTerminal(work *workState, op *operationState,
 			revokedTerminal = true
 			public = nil
 			errToSave = e.textErrorLocked(op, 409, protocol.CodeStopped, "原工作已撤销",
-				textStageSubmit, textReasonAuthorizationRevoked, OutcomePartial, nil)
+				partialStageLocked(op), textReasonAuthorizationRevoked, OutcomePartial, nil)
 		case deadline:
 			// The original session is still the live authority; only this
 			// action's own work budget ran out. That is still the confirmed
@@ -189,12 +199,12 @@ func (e *Engine) finishPartialTerminal(work *workState, op *operationState,
 			// publishes no observation for it.
 			public = nil
 			errToSave = e.textErrorLocked(op, 409, protocol.CodeTextSubmitNotExecuted,
-				"文字已写入，提交未执行", textStageSubmit,
+				"文字已写入，提交未执行", partialStageLocked(op),
 				textReasonDeadlineExceeded, OutcomePartial, nil)
 		}
 		if !revokedTerminal && !deadline && public != nil &&
 			public.ID != "" && public.Status != "failed" &&
-			e.partialDeliveryReadyLocked(op, public, now) {
+			e.textDeliveryReadyLocked(op, public, now) {
 			op.Delivered = true
 		}
 		e.finishOperationLocked(op, OutcomePartial, phase, errToSave)
@@ -224,13 +234,13 @@ func (e *Engine) finishPartialTerminal(work *workState, op *operationState,
 	return result
 }
 
-// partialTextAuthorityLocked classifies the original action's live authority for
-// a confirmed-partial terminal. Revocation (an ended/switched session, a lost
-// work position or a cancelled context) wins; an active same-generation session
-// whose own work budget expired is the bounded timeout, never a revocation. The
-// caller holds e.mu. Device readiness is deliberately not part of this
+// textDeliveryAuthorityLocked classifies the original action's live authority
+// for a text terminal. Revocation (an ended/switched session, a lost work
+// position or a cancelled context) wins; an active same-generation session
+// whose own work budget expired is the bounded timeout, never a revocation.
+// The caller holds e.mu. Device readiness is deliberately not part of this
 // classification: it is a live recovery overlay, not a terminal fact.
-func (e *Engine) partialTextAuthorityLocked(work *workState, now time.Time) (revoked, deadline bool) {
+func (e *Engine) textDeliveryAuthorityLocked(work *workState, now time.Time) (revoked, deadline bool) {
 	if work == nil {
 		return true, false
 	}
@@ -256,4 +266,151 @@ func (e *Engine) partialTextAuthorityLocked(work *workState, now time.Time) (rev
 		return false, true
 	}
 	return false, false
+}
+
+// isFocusUnconfirmedError recognizes the one rejected text focus result whose
+// dispatched tap may have opened a new page: focus was dispatched, write and
+// submit were never attempted, and the action ended uncertain at stage=focus.
+func isFocusUnconfirmedError(apiErr *protocol.APIError) bool {
+	if apiErr == nil || apiErr.Code != protocol.CodeTextTargetUnknown ||
+		apiErr.HTTPStatus != 409 || apiErr.Outcome != OutcomeUncertain || apiErr.Details == nil {
+		return false
+	}
+	stage, _ := apiErr.Details["stage"].(string)
+	reason, _ := apiErr.Details["reason"].(string)
+	if stage != textStageFocus || reason != textReasonFocusUnconfirmed {
+		return false
+	}
+	dispatch, ok := apiErr.Details["dispatch"].(map[string]any)
+	if !ok {
+		return false
+	}
+	return dispatch["focus"] == textDispatchDispatched &&
+		dispatch["write"] == textDispatchNotAttempted &&
+		dispatch["submit"] == textDispatchNotAttempted
+}
+
+// focusUnconfirmedOutcome recognizes a finished focus_unconfirmed uncertain
+// result by its saved public error facts.
+func focusUnconfirmedOutcome(op *operationState) bool {
+	if op == nil || op.Kind != "act" || op.ActAction != "text" ||
+		op.Outcome != OutcomeUncertain || op.Error == nil {
+		return false
+	}
+	if op.Error.Code != protocol.CodeTextTargetUnknown || op.Error.Details == nil {
+		return false
+	}
+	stage, _ := op.Error.Details["stage"].(string)
+	reason, _ := op.Error.Details["reason"].(string)
+	return stage == textStageFocus && reason == textReasonFocusUnconfirmed
+}
+
+// finishTextFocusUnconfirmed delivers the settled new page of a dispatched
+// focus tap whose binding was never confirmed, without writing anything. It
+// clears the dispatch-unknown marker and runs one Act-tier settle capture while
+// the original authority still holds.
+func (e *Engine) finishTextFocusUnconfirmed(work *workState, op *operationState,
+	session *sessionState, focusTapEndedAt time.Time, dispatchErr *protocol.APIError,
+	wantImage bool) *protocol.Result {
+	e.clearDispatchUnknown(work)
+	e.mu.Lock()
+	revoked, deadline := e.textDeliveryAuthorityLocked(work, time.Now())
+	e.mu.Unlock()
+	var public *protocol.Observation
+	if !revoked && !deadline {
+		if focusTapEndedAt.IsZero() {
+			focusTapEndedAt = time.Now()
+		}
+		work.SettleAnchor = focusTapEndedAt
+		policy := e.actSettlePolicy(settleActionAct)
+		var postErr *protocol.APIError
+		public, _, postErr = e.captureAndPublishWithSettle(work.Ctx, work, session, false,
+			wantImage, "act", nil, &policy)
+		if postErr != nil || !deliveredReadyObservation(public) {
+			public = nil
+		}
+	}
+	return e.finishTextFocusUnconfirmedTerminal(work, op, public, dispatchErr)
+}
+
+// finishTextFocusUnconfirmedTerminal saves the one terminal fact of a
+// focus_unconfirmed action. Its delivery and STOP/timeout projection match the
+// confirmed-partial terminal exactly: a frame that lost current authority is
+// never attached, STOP wins as control_revoked, and a live session whose work
+// budget merely ran out keeps the focus_unconfirmed target error.
+func (e *Engine) finishTextFocusUnconfirmedTerminal(work *workState, op *operationState,
+	public *protocol.Observation, dispatchErr *protocol.APIError) *protocol.Result {
+	if op == nil {
+		return &protocol.Result{Outcome: OutcomeUncertain}
+	}
+	if dispatchErr == nil || dispatchErr.Code == "" {
+		dispatchErr = e.textError(op, 409, protocol.CodeTextTargetUnknown,
+			"无法唯一绑定目标输入对象", textStageFocus, textReasonFocusUnconfirmed,
+			OutcomeUncertain, nil)
+	}
+	dispatchErr.Outcome = OutcomeUncertain
+	if dispatchErr.HTTPStatus == 0 {
+		dispatchErr.HTTPStatus = 409
+	}
+
+	now := time.Now()
+	delivered := false
+	revokedTerminal := false
+	e.mu.Lock()
+	if op.State == OperationFinished {
+		public = nil
+		revokedTerminal = op.Error != nil && op.Error.Code == protocol.CodeStopped
+	} else {
+		revoked, deadline := e.textDeliveryAuthorityLocked(work, now)
+		phase := "focus_unconfirmed"
+		errToSave := dispatchErr
+		switch {
+		case revoked:
+			phase = "focus_unconfirmed_revoked"
+			revokedTerminal = true
+			public = nil
+			errToSave = e.textErrorLocked(op, 409, protocol.CodeStopped, "原工作已撤销",
+				textStageFocus, textReasonAuthorizationRevoked, OutcomeUncertain, nil)
+		case deadline:
+			public = nil
+			errToSave = dispatchErr
+		}
+		if !revokedTerminal && !deadline && public != nil {
+			if deliveredReadyObservation(public) && e.textDeliveryReadyLocked(op, public, now) {
+				op.Delivered = true
+				delivered = true
+			} else {
+				public = nil
+			}
+		} else if !revokedTerminal && !deadline {
+			public = nil
+		}
+		e.finishOperationLocked(op, OutcomeUncertain, phase, errToSave)
+	}
+	outcome := op.Outcome
+	recovery := op.Recovery
+	var savedErr *protocol.Error
+	if op.Error != nil {
+		cloned := *op.Error
+		cloned.Details = protocol.CloneErrorDetails(op.Error.Details)
+		savedErr = &cloned
+	}
+	e.mu.Unlock()
+
+	if delivered && public != nil {
+		e.logDelivery(work, "published_focus_unconfirmed", "", treeFormat(public))
+	}
+	result := e.newResult(op)
+	result.Outcome = outcome
+	if savedErr != nil {
+		result.Error = savedErr
+	}
+	if !revokedTerminal && public != nil {
+		result.Observation = public
+	}
+	result.Recovery = recovery
+	if revokedTerminal {
+		e.addSessionIfEnded(result)
+	}
+	return result
 }

@@ -8,37 +8,30 @@ import java.util.Map;
 
 public final class ShizukuSourceRequestTest {
     private static final String SOURCE = "12345678-aaaa-4333-bbbb-123456789abc:17";
-    private static final String WATCH = "0123456789abcdef0123456789abcdef";
 
     public static void main(String[] args) throws IOException {
         List<Object> base = Arrays.asList(2, "pkg", "res", "editor", "", "[1,2][3,4]",
-                1080, 2400, SOURCE, 9, WATCH);
+                1080, 2400, SOURCE, 9);
         ShizukuSourceRequest get = decode("getSourceText", base);
-        check(get.window == 9 && get.display == 2 && SOURCE.equals(get.source)
-                && WATCH.equals(get.watch) && get.text == null);
+        check(get.window == 9 && get.display == 2 && SOURCE.equals(get.source) && get.text == null);
         Map<String, Object> result = ShizukuSourceRequest.defaults(get);
-        check(result.size() == 18 && result.containsKey("value") && result.get("value") == null
-                && result.get("watch").equals(WATCH) && result.get("source").equals(SOURCE)
-                && result.get("window").equals(9) && result.get("candidateCount").equals(0)
-                && result.get("issued").equals(false) && result.get("accepted").equals(false)
-                && result.get("start").equals(-1) && result.get("end").equals(-1)
-                && result.get("position").equals(-1) && result.get("age").equals(-1L)
-                && result.get("seq").equals(0) && result.get("event").equals("none")
-                && result.get("stable").equals(true) && result.get("listening").equals(false)
-                && result.get("selectable").equals(false) && result.get("composing").equals(false)
-                && result.get("conflict").equals(false));
-        check(decode("closeSourceText", base).watch.equals(WATCH));
+        check(result.size() == 8 && result.containsKey("value") && result.get("value") == null
+                && result.get("source").equals(SOURCE) && result.get("window").equals(9)
+                && result.get("candidateCount").equals(0) && result.get("issued").equals(false)
+                && result.get("accepted").equals(false) && result.get("hintMatchesText").equals(false)
+                && result.get("focused").equals(false));
         check(decode("setSourceText", base, "").text.isEmpty());
         check(decode("setSourceText", base, " 😀 ").text.equals(" 😀 "));
-        check(decode("selectSourceText", base, 0, true).move);
-        ShizukuSourceRequest restore = decode("selectSourceText", base, 4, false);
-        check(!restore.move && restore.position == 4);
         check(decode("getTextOnDisplay", base.subList(0, 8)) == null);
-        reject("selectSourceText", base, 0, "true");
-        reject("selectSourceText", base, -1, true);
+        check(decode("selectSourceText", base, 0, true) == null);
+        check(decode("selectSourceText", base, 0, false) == null);
+        check(decode("closeSourceText", base) == null);
+        check(decode("closeSourceText", base.subList(0, 10)) == null);
         reject("setSourceText", base);
         reject("getSourceText", base, "");
-        reject("closeSourceText", base.subList(0, 10));
+        reject("getSourceText", base, "x", "y");
+        reject("setSourceText", base, "x", "y");
+        reject("getSourceText", base.subList(0, 9));
         for (Object bad : Arrays.asList(SOURCE.toUpperCase(), SOURCE + ":1",
                 SOURCE.replace(":17", ":0"), SOURCE.replace(":17", ":01"))) {
             List<Object> argsCopy = new ArrayList<>(base);
@@ -46,10 +39,10 @@ public final class ShizukuSourceRequestTest {
             reject("getSourceText", argsCopy);
         }
         List<Object> argsCopy = new ArrayList<>(base);
-        argsCopy.set(10, WATCH.toUpperCase());
-        reject("getSourceText", argsCopy);
-        argsCopy.set(10, WATCH);
         argsCopy.set(9, "9");
+        reject("getSourceText", argsCopy);
+        argsCopy = new ArrayList<>(base);
+        argsCopy.set(7, 0);
         reject("getSourceText", argsCopy);
     }
 

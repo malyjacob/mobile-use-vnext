@@ -40,7 +40,7 @@ func TestServerInstructionsAreCallerOriented(t *testing.T) {
 		"owned window", "end_refused_borrowed", "allow_borrowed=true", "auto_submit=false", "auto_submit=true",
 		"Never bypass them", "not_executed", "uncertain", "partial", "device_busy", "blocking_operation_id",
 		"FIFO (6 items, 45s", "queue_full", "queue_timeout", "phase=queued", "once admitted",
-		"matched_base", "selection_restore=uncertain", "outcome=uncertain",
+		"matched_base", "text_focus_conflict", "text_readback_mismatch", "text_readback_unavailable", "focus_unconfirmed",
 		"Keep full=false by default", "base=_72 is display shorthand only", "independently", "observe(full=true)",
 		"l,t,r,b", "center x,y", "@ matches", "unknown geometry", "status(P)",
 	} {
@@ -242,7 +242,7 @@ func TestToolDescriptionsAreCallerOriented(t *testing.T) {
 			"tree_change", "visual_change", "Neither proves success or failure",
 			"omit watch", "no_safe_point", "no_safe_trajectory", "blocking_refs",
 			"auto_submit=false", "auto_submit=true", "successful automatic submission",
-			"text_input.write", "text_input.selection_restore=uncertain", "outcome=uncertain",
+			"text_input.write", "text_focus_conflict", "text_readback_mismatch", "text_readback_unavailable", "focus_unconfirmed",
 			"target_changed", "pre-claim", "without repeating",
 			"act_watch",
 		},
@@ -276,6 +276,8 @@ func TestToolDescriptionsAreCallerOriented(t *testing.T) {
 				"hint=snap", "hint=wait_for", "allow_ancestor_fallback", "server instructions", "账本", "base=_72", "两格缩进",
 				"3×3", "3x3", "50%/25%/75%", "ImageContent", "422", "leaf task", "result v4", "app_items v1", "app_tasks v1",
 				"Android node identity", "exact read",
+				"move the cursor", "cursor restoration", "restoration blocks submission",
+				"selection restoration",
 			} {
 				requireTestNotContains(t, definition.description, forbidden)
 			}

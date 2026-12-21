@@ -41,10 +41,6 @@ final class ShizukuHierarchyDumper implements ShizukuHierarchyXml.DisplayTextSer
     private final ShizukuTextSources sources = new ShizukuTextSources();
 
     Object sourceRequest(ShizukuSourceRequest request) throws Throwable {
-        if ("closeSourceText".equals(request.method)) {
-            sources.close(request);
-            return Boolean.TRUE;
-        }
         return new org.json.JSONObject(sources.execute(request, requireUiAutomation(),
                 systemDisplay::read));
     }

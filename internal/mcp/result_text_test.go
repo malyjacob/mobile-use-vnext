@@ -477,13 +477,10 @@ func decodeResultTextV4(t *testing.T, text string) (map[string]any, bool, error)
 			}
 		case strings.HasPrefix(line, "text_input "):
 			fields, err := decodeResultV4SimpleFields(strings.TrimPrefix(line, "text_input "))
-			if err != nil {
-				return nil, false, err
+			if err != nil || len(fields) != 2 || fields["write"] == "" || fields["submit"] == "" {
+				return nil, false, fmt.Errorf("invalid text_input line")
 			}
 			input := map[string]any{"write": fields["write"], "submit": fields["submit"]}
-			if restore, ok := fields["selection_restore"]; ok {
-				input["selection_restore"] = restore
-			}
 			if err := put("/text_input", input); err != nil {
 				return nil, false, err
 			}
@@ -493,24 +490,61 @@ func decodeResultTextV4(t *testing.T, text string) (map[string]any, bool, error)
 			}
 		case strings.HasPrefix(line, "warning "):
 			parts := strings.Split(strings.TrimPrefix(line, "warning "), " ")
-			if len(parts) < 1 || len(parts) > 2 || !strings.HasPrefix(parts[0], "code=") {
+			if len(parts) == 0 || !strings.HasPrefix(parts[0], "code=") {
 				return bad()
 			}
 			w := protocol.WarningView{Code: strings.TrimPrefix(parts[0], "code=")}
-			if len(parts) == 2 {
-				if !strings.HasPrefix(parts[1], "refs=") {
+			lastRank := 0
+			ranks := map[string]int{"code": 1, "stage": 2, "reason": 3, "expected_len": 4, "actual_len": 5, "refs": 6}
+			for _, part := range parts[1:] {
+				key, value, found := strings.Cut(part, "=")
+				if !found || ranks[key] <= lastRank {
 					return bad()
 				}
-				w.Refs = strings.Split(strings.TrimPrefix(parts[1], "refs="), ",")
+				lastRank = ranks[key]
+				switch key {
+				case "stage":
+					w.Stage = value
+				case "reason":
+					w.Reason = value
+				case "expected_len":
+					parsed, err := strconv.Atoi(value)
+					if err != nil || parsed < 0 || (len(value) > 1 && value[0] == '0') {
+						return bad()
+					}
+					w.ExpectedLen = &parsed
+				case "actual_len":
+					parsed, err := strconv.Atoi(value)
+					if err != nil || parsed < 0 || (len(value) > 1 && value[0] == '0') {
+						return bad()
+					}
+					w.ActualLen = &parsed
+				case "refs":
+					w.Refs = strings.Split(value, ",")
+				default:
+					return bad()
+				}
 			}
 			if !protocol.ValidWarnings([]protocol.WarningView{w}) {
 				return bad()
 			}
 			rows := warningRows
-			if len(rows) >= 2 {
+			if len(rows) >= 4 {
 				return bad()
 			}
 			row := map[string]any{"code": w.Code}
+			if w.Stage != "" {
+				row["stage"] = w.Stage
+			}
+			if w.Reason != "" {
+				row["reason"] = w.Reason
+			}
+			if w.ExpectedLen != nil {
+				row["expected_len"] = *w.ExpectedLen
+			}
+			if w.ActualLen != nil {
+				row["actual_len"] = *w.ActualLen
+			}
 			if len(w.Refs) > 0 {
 				refs := make([]any, len(w.Refs))
 				for i, ref := range w.Refs {

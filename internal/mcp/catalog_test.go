@@ -41,7 +41,7 @@ func TestCatalogSnapshotCarriesResultV4Discovery(t *testing.T) {
 		"Playback and animations", "Never repeat an action based only on these signals",
 		"sparse or stable tree",
 		"FIFO (6 items, 45s", "queue_full", "queue_timeout", "phase=queued", "once admitted",
-		"selection_restore=uncertain", "outcome=uncertain", "write-only calls",
+		"text_focus_conflict", "text_readback_mismatch", "text_readback_unavailable", "focus_unconfirmed", "Write-only calls omit text_input",
 		"recovery entry=... ref=...",
 	} {
 		if !strings.Contains(instructions, required) {

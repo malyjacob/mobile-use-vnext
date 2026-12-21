@@ -344,33 +344,24 @@ func decodeResult(t *testing.T, body string) (*Result, error) {
 	return &result, err
 }
 
-func TestTextInputRestoreWire(t *testing.T) {
-	for _, write := range []string{TextInputExecuted, TextInputUncertain} {
-		input := TextInputView{Write: write, Submit: TextInputNotExecuted, SelectionRestore: TextInputUncertain}
-		body, err := JSON(&Result{TextInput: &input})
-		if err != nil || !strings.Contains(string(body), `"submit":"not_executed","selection_restore":"uncertain"}`) {
-			t.Fatalf("encode: %s %v", body, err)
-		}
-		decoded, err := decodeResult(t, string(body))
-		if err != nil || decoded.TextInput == nil || *decoded.TextInput != input {
-			t.Fatalf("decode: %+v %v", decoded, err)
-		}
-	}
-	for _, value := range []string{`null`, `""`, `"executed"`, `false`, `"uncertain","selection_restore":"uncertain"`} {
+// TestTextInputSelectionRestoreRetired proves selection_restore is rejected as
+// an unknown member in every form and cannot be produced by the wire view.
+func TestTextInputSelectionRestoreRetired(t *testing.T) {
+	for _, value := range []string{`null`, `""`, `"executed"`, `false`, `"uncertain"`} {
 		body := `{"text_input":{"write":"executed","submit":"not_executed","selection_restore":` + value + `}}`
 		if _, err := decodeResult(t, body); err == nil {
 			t.Fatalf("accepted %s", body)
 		}
 	}
-	for _, input := range []TextInputView{
-		{Write: TextInputNotExecuted, Submit: TextInputNotExecuted, SelectionRestore: TextInputUncertain},
-		{Write: TextInputExecuted, Submit: TextInputExecuted, SelectionRestore: TextInputUncertain},
-		{Write: TextInputExecuted, Submit: TextInputUncertain, SelectionRestore: TextInputUncertain},
-		{Write: TextInputExecuted, Submit: TextInputNotExecuted, SelectionRestore: TextInputExecuted},
-	} {
-		if _, err := JSON(&Result{TextInput: &input}); err == nil {
-			t.Fatalf("encoded %+v", input)
-		}
+	body, err := JSON(&Result{TextInput: &TextInputView{
+		Write: TextInputExecuted, Submit: TextInputNotExecuted,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(body), "selection_restore") ||
+		!strings.Contains(string(body), `"text_input":{"write":"executed","submit":"not_executed"}`) {
+		t.Fatalf("text_input shape = %s", body)
 	}
 }
 

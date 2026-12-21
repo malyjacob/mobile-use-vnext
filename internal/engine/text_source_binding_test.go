@@ -75,7 +75,7 @@ func TestTextSourceBinding(t *testing.T) {
 	}
 }
 
-func TestTextSourceBindingWrongFocusIsTerminal(t *testing.T) {
+func TestTextSourceBindingWrongFocusDoesNotVetoFocusPoll(t *testing.T) {
 	initial := sourceBindingPage(bindingSourceA, false, true, false)
 	h, dev, o, ref := newTextRefNoTapHarness(t, initial)
 	wrong := proposalCaptureStep(func(d device.Display) device.Capture {
@@ -88,8 +88,10 @@ func TestTextSourceBindingWrongFocusIsTerminal(t *testing.T) {
 	h.device.scriptCaptures(initial, wrong, sourceBindingPage(bindingSourceA, true, true, false))
 	auto := false
 	result := h.actWith(t, "PsourceFocus", textFlowRequest(o, ref, textRefNoTapValue, &auto))
-	requireFocusFailure(t, result, protocol.CodeTextTargetUnknown, textReasonFocusUnconfirmed)
-	requireTextRefNoTapDispatch(t, dev, 1, 0, 0)
+	requireTextRefNoTapDispatch(t, dev, 1, 1, 0)
+	if result.Outcome != OutcomeExecuted {
+		t.Fatalf("outcome = %q error = %+v, want executed", result.Outcome, result.Error)
+	}
 }
 
 func TestTextSourceBindingPoint(t *testing.T) {
@@ -124,11 +126,6 @@ func TestTextSourceBindingGates(t *testing.T) {
 			other.Focused = false
 			actRebindTestAppend(c, 0, other)
 		},
-		"competing_focus": func(c *device.Capture) {
-			other := n
-			other.TextSource = bindingSourceB
-			actRebindTestAppend(c, 0, other)
-		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			after := textBindingCapture(d, revalRoot(d.ID, 1), n)
@@ -138,4 +135,13 @@ func TestTextSourceBindingGates(t *testing.T) {
 			}
 		})
 	}
+	t.Run("competing_focus", func(t *testing.T) {
+		after := textBindingCapture(d, revalRoot(d.ID, 1), n)
+		other := n
+		other.TextSource = bindingSourceB
+		actRebindTestAppend(&after, 0, other)
+		if _, ok := bindFocusedText(&before, &after, &before.Nodes[1], before.Foreground, 500, 350); !ok {
+			t.Fatal("another focused editor vetoed source binding")
+		}
+	})
 }

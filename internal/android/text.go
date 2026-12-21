@@ -19,7 +19,7 @@ func formatBounds(rect device.Rect) string {
 
 // textArguments builds the fixed argument order shared by get and set:
 // (displayId, packageName, resourceId, className, description, bounds, width,
-// height[, source, window, watch][, text]).
+// height[, source, window][, text]).
 func textArguments(target device.TextTarget, text *string) []any {
 	arguments := []any{
 		target.DisplayID,
@@ -32,7 +32,7 @@ func textArguments(target device.TextTarget, text *string) []any {
 		target.Height,
 	}
 	if target.Source != "" {
-		arguments = append(arguments, target.Source, target.WindowID, target.Watch)
+		arguments = append(arguments, target.Source, target.WindowID)
 	}
 	if text != nil {
 		arguments = append(arguments, *text)
@@ -181,8 +181,8 @@ func textSetResult(value any) (device.TextResult, error) {
 // validateTextTarget rejects a structurally incomplete identity before any
 // device call, so a malformed request never reaches the accessibility tree.
 func validateTextTarget(target device.TextTarget) error {
-	if target.Source != "" || target.Watch != "" {
-		if !validTextSource(target.Source) || !watchPattern.MatchString(target.Watch) ||
+	if target.Source != "" {
+		if !validTextSource(target.Source) ||
 			target.WindowID < 0 || target.WindowID > maxAndroidInt ||
 			target.DisplayID > maxAndroidInt || target.Width > maxAndroidInt || target.Height > maxAndroidInt {
 			return errInvalidSourceTarget
@@ -256,21 +256,19 @@ func (d *Device) dispatchText(ctx context.Context, target device.TextTarget, met
 	if err := validateTextTarget(target); err != nil {
 		return device.TextResult{Receipt: device.DispatchNotDispatched}, err
 	}
-	// Text and selection changes both require the Shizuku path to recheck the
-	// live permission under the same generation before any RPC is wrapped and
-	// sent. A refusal here never dispatched the write.
+	// Text changes require the Shizuku path to recheck the live permission
+	// under the same generation before any RPC is wrapped and sent. A refusal
+	// here never dispatched the write.
 	if err := d.beforeShizukuTextWrite(ctx); err != nil {
 		return device.TextResult{Receipt: device.DispatchNotDispatched}, err
 	}
 	started := time.Now()
 	value, err := d.rpc(ctx, method, args, d.timeout)
 	if err != nil {
-		if method != selectSourceText {
-			d.logEvent(eventlog.Warn, "android.text.set_failed",
-				eventlog.Int("display_id", target.DisplayID),
-				eventlog.Str("code", CodeOf(err)),
-				eventlog.Duration("ms", time.Since(started)))
-		}
+		d.logEvent(eventlog.Warn, "android.text.set_failed",
+			eventlog.Int("display_id", target.DisplayID),
+			eventlog.Str("code", CodeOf(err)),
+			eventlog.Duration("ms", time.Since(started)))
 		receipt := device.DispatchUnknown
 		if CodeOf(err) == CodeInvalidArgs {
 			receipt = device.DispatchNotDispatched
@@ -282,9 +280,6 @@ func (d *Device) dispatchText(ctx context.Context, target device.TextTarget, met
 		return device.TextResult{Receipt: device.DispatchUnknown}, decodeErr
 	}
 	result.Receipt = device.DispatchTerminated
-	if method == selectSourceText {
-		return result, nil
-	}
 	d.logEvent(eventlog.Debug, "android.text.set_done",
 		eventlog.Int("display_id", target.DisplayID),
 		eventlog.Int("count", result.CandidateCount),

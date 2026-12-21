@@ -8,7 +8,7 @@
 
 | 类别 | 端点 / 章节 | 说明 |
 | --- | --- | --- |
-| **全局规则** | [§1 接入约定](#1-接入约定) · [§2 结果分层与错误](#2-结果分层与错误) | 方法、认证、契约头 `59`、严格 JSON、结果对象与 HTTP 错误映射 |
+| **全局规则** | [§1 接入约定](#1-接入约定) · [§2 结果分层与错误](#2-结果分层与错误) | 方法、认证、契约头 `60`、严格 JSON、结果对象与 HTTP 错误映射 |
 | **会话控制** | [§3 `start`](#3-post-apistart) · [§4 `status`](#4-post-apistatus) · [§12 `keepalive`](#post-apikeepalive) · [§7 `end`](#7-post-apiend) | 会话创建、只读查询、租期显式覆盖与独立撤权收尾 |
 | **观察与等待** | [§5 `observe`](#5-post-apiobserve) · [§5.1 `snap`](#51-post-apisnap) · [§5.2 `watch`](#52-post-apiwatch) · [§14 `wait_for`](#14-post-apiwait_for) · [§12 `inspect`](#post-apiinspect) | 观察树与附图、只读单图、连续分镜采样、服务端条件等待与历史补看 |
 | **交互与系统** | [§6 `act`](#6-post-apiact) · [§12 `app`](#post-apiapp) · [§12 `shell`](#post-apishell) | 界面操作（8 种动作）、应用生命周期（7 种 kind）与受管命令 |
@@ -25,7 +25,7 @@
 | **HTTP 方法** | 全部业务端点只接受 `POST`（除 `GET /health`）；其他方法返回 `405`，错误码 `invalid_request` |
 | **身份认证** | `/api/*` 用 `agent_token`；`/v1/control/*` 用 `control_token`；`Authorization: Bearer <token>` |
 | **身份隔离** | `agent_token` 不能访问 `/v1/control/*`，`control_token` 不能访问 `/api/*`；越权返回 `401 unauthorized` |
-| **共同契约** | `/api/*` 必须带 `X-Mobile-Use-Contract: 59`（精确相等）；缺失或不等返回 `409 contract_mismatch` |
+| **共同契约** | `/api/*` 必须带 `X-Mobile-Use-Contract: 60`（精确相等）；缺失或不等返回 `409 contract_mismatch` |
 | **预分配 `P`** | `/api/*` 可带 `X-Mobile-Use-Operation: P…`；缺省由服务端分配；`status` 不使用该头 |
 | **请求体上限** | 必须为单个 JSON 对象：`start`/`status`/`end`/`wait_for` `16 KiB`；`observe`/`shell`/`sync` `32 KiB`；`snap`/`watch`/`inspect`/`keepalive`/`diagnose`/`app`/`stop` `8 KiB`；`act` `64 KiB`；`notify` `16 KiB` |
 | **响应头** | `Content-Type: application/json; charset=utf-8`，`Cache-Control: no-store` |
@@ -62,7 +62,7 @@ observation_state, input_state, message_id, saved, image, session, observation, 
 app, shell, wait, watch, act_watch, notification, diagnosis, cleanup, error, recovery
 ```
 
-**分层互不替代**：`outcome`（动作执行）、`effect`（受控滚动位移）、`text_input`（`text` 的写入、提交与选区恢复异常）、`auto_recovery`（零派发重验自愈）、`wait`（条件等待结局）、`watch`（独立连续采样摘要）、`act_watch`（`act` 内动作后连拍的状态/摘要/错误）、`image`（`snap`/`watch`/`act(watch)` 顶层图）、`observation.status`/`quality`/`tree_change`/`visual_change`（观察事实）、`session.state`（会话）、`cleanup.*`（物理收尾）。
+**分层互不替代**：`outcome`（动作执行）、`effect`（受控滚动位移）、`text_input`（`text` 的写入与提交阶段）、`auto_recovery`（零派发重验自愈）、`wait`（条件等待结局）、`watch`（独立连续采样摘要）、`act_watch`（`act` 内动作后连拍的状态/摘要/错误）、`image`（`snap`/`watch`/`act(watch)` 顶层图）、`observation.status`/`quality`/`tree_change`/`visual_change`（观察事实）、`session.state`（会话）、`cleanup.*`（物理收尾）。
 
 ```json
 {"operation_id":"P2","outcome":"not_executed",
@@ -75,7 +75,7 @@ app, shell, wait, watch, act_watch, notification, diagnosis, cleanup, error, rec
 - `code` 稳定，`message` 为受控中文短句（调用方仅依赖 `code` 与 `details` 枚举）。
 - `/api/*` 的 `error.details` 仅允许以下白名单键：`limit`、`budget`、`limit_ms`、`limit_s`、`app_code`、`field`、`task_ids`、`allowed_kinds`、`allowed_scopes`、`blocking_operation_id`、`start_operation_id`、`reason`、`phase`、`kind`、`original_ref`、`recovery_attempted`、`target_actions`、`ancestor_ref`、`ancestor_actions`、`scope`、`scope_ref`、`candidates`、`blocking_refs`、`changed_ref`、`stage`、`dispatch`、`candidate_count`、`target_center`、`retry_parameter`。
   - `candidates`：至多 4 项对象数组，必有 `{ref, role, actions, bounds, relation, executable}`，可选 `tap_confidence` 按该候选自身完整动作集解释（`bounds` 为 `[l,t,r,b]`、`executable` 为布尔，绝不含 `label`/`value`/`text`）；
-  - `dispatch`：必含 `{focus, write, submit}`、可选 `move`/`restore` 的字符串对象；`target_center` 为 `[x, y]` 非负整数数组；
+  - `dispatch`：固定含 `{focus, write, submit}` 三键的字符串对象；`target_center` 为 `[x, y]` 非负整数数组；
   - 可选键无事实时省略（不写 `null` 或 `""`），已声明必出动作数组为空时输出 `[]`；`mcp.*` 为 [MCP 适配器](mcp.md) 保留命名空间，服务端 `/api/*` 永不输出。
 
 ### `auto_recovery` 成员与规则
@@ -98,13 +98,20 @@ app, shell, wait, watch, act_watch, notification, diagnosis, cleanup, error, rec
 
 </details>
 
-### `warnings` 规划降级提示
+### `warnings` 规划降级与运行期提示
 
-`warnings` 位于 `auto_recovery` 之后；无警告时省略。出现时为 1–2 项数组，元素 `code` 不重复，只允许 `ambiguous_point`、`overlapped_point`、`overlapped_trajectory`。每项可选 `refs`；出现时为 1–3 个互异且符合 `^n[1-9][0-9]*$` 的原观察节点编号。未知键、重复键、显式 `null`、空数组、越界数量及非法枚举均拒绝。
+`warnings` 位于 `auto_recovery` 之后；无警告时省略。出现时为 1–4 项数组，元素 `code` 不重复，只允许六个封闭 code：`ambiguous_point`、`overlapped_point`、`overlapped_trajectory`、`text_focus_conflict`、`text_readback_mismatch`、`text_readback_unavailable`。受控字段为 `stage`、`reason`、非负整数 `expected_len`/`actual_len`（码点长度）与 `refs`（1–3 个互异且符合 `^n[1-9][0-9]*$` 的请求原观察节点编号），按 code 封闭约束：
 
-仅已派发的 `executed` / `uncertain` / `partial` 终态输出。running 查询只省略响应字段，不清除内部派发事实；`not_executed` 终态清空。首次响应在终态提交后投影，与重复 P、终态 `status(P)` 一致。复合 text 仅累计实际派发阶段：免点击聚焦和确定未派发的提交不产生相应警告，同 code 合并去重并保留最多 3 refs。
+| `code` | `stage` | `reason` | `expected_len` / `actual_len` | `refs` |
+| --- | --- | --- | --- | --- |
+| `ambiguous_point` / `overlapped_point` / `overlapped_trajectory` | 必须省略 | 必须省略 | 必须省略 | 可选，1–3 个去重编号 |
+| `text_focus_conflict` | 必填 `focus` | 必填 `multiple_focused_editors` | 必须省略 | 可选，1–3 个去重原 `O` 编号 |
+| `text_readback_mismatch` | 必填 `verify` | 必填 `whitespace_normalized` / `cleared_non_empty` / `length_changed` / `content_changed` | 可选，成对出现或同时省略，均非负 | 必须省略 |
+| `text_readback_unavailable` | 必填 `verify` | 必填 `node_stale` / `readback_timeout` / `readback_failed` | 必须省略 | 必须省略 |
 
-`refs` 属于请求引用的原观察 O，不属于响应的新观察，也不来自重验预览树。仅报告原计划实际命中的局部遮挡者或造成坐标竞争的拥有者，排除背景、被动节点和静默让位的完全包围层；按绘制前景、同动作竞争、公开遍历序择优。无公开 ref 映射时只保留 code。warning 与 outcome 独立，无 warning 不证明目标收到触摸。
+未知键、重复键、显式 `null`、空字符串、空数组 `refs: []`、越界数量及非法枚举均拒绝。仅已派发的 `executed` / `uncertain` / `partial` 终态输出；running 查询只省略响应字段，不清除内部派发事实，`not_executed` 终态清空。首次响应在终态提交后投影，与重复 P、终态 `status(P)` 一致。规划 warning 与运行期 text warning 合并去重，单次最多 4 条，同 code 保留最多 3 个 refs。`text_focus_conflict` 的 refs 只有在冲突编辑框逐个唯一映射回请求 `O` 时输出，无法唯一映射时省略 refs；绝不填入新帧编号。`text_readback_mismatch`/`text_readback_unavailable` 仅在纯写入或自动提交因写入获接受而读到不符/不可用读回时输出，不包含任何输入或回读正文。
+
+`refs` 属于请求引用的原观察 O，不属于响应的新观察，也不来自重验预览树。无公开 ref 映射时只保留 code。warning 与 outcome 独立，无 warning 不证明目标收到触摸。
 
 ### `recovery` 成员与入口语义
 
@@ -309,7 +316,7 @@ app, shell, wait, watch, act_watch, notification, diagnosis, cleanup, error, rec
 | --- | --- | --- |
 | `tap` | `target` + 可选 `bubble` | `target` 为 `{"ref":"n6"}` 或 `{"x":1,"y":2}`；`bubble` 仅限 ref（presence-aware 默认 `true`） |
 | `long_press` | `target` + 可选 `bubble` | 同上 |
-| `text` | `target` + `text` + 可选 `auto_submit` + 可选 `submit_ref` | `text` 必填字符串（可 `""`，≤4096 码点）；`auto_submit` 默认 `false`（省略或 `false` 不提交，仅选区恢复未确认时附 `text_input`）；`submit_ref` 仅在 `auto_submit=true` 时允许（省略或 `auto_submit=false` 时携带返回 `422 invalid_request`），`auto_submit=true` 时省略按 `"enter_key"` 或指定 `^n[1-9][0-9]*$`（≤64 字符） |
+| `text` | `target` + `text` + 可选 `auto_submit` + 可选 `submit_ref` | `text` 必填字符串（可 `""`，≤4096 码点）；`auto_submit` 默认 `false`（省略或 `false` 不提交，永远省略 `text_input`）；`submit_ref` 仅在 `auto_submit=true` 时允许（省略或 `auto_submit=false` 时携带返回 `422 invalid_request`），`auto_submit=true` 时省略按 `"enter_key"` 或指定 `^n[1-9][0-9]*$`（≤64 字符） |
 | `swipe` | `from` + `to` + 可选 `duration_ms` | 坐标对象（起点≠终点，不接 `ref`）；`duration_ms` 为 `50–2000` 整数（省略 `300`） |
 | `scroll` | `container` + `direction` + 可选 `amount` | `container` 为 `ref` 或 `{x,y}`；`direction` 为 `up`/`down`/`left`/`right`；`amount` 为 `step`/`half`/`page`/`full`（省略 `page`，不接 `duration_ms`） |
 | `key` | `key` + 可选 `modifiers` | `key` 为 59 键封闭白名单（精确大写短名，见下）；`modifiers` 为 `CTRL`/`ALT`/`SHIFT`/`META` 的非空、无重复、≤4 项数组，校验后按 `CTRL`→`ALT`→`SHIFT`→`META` 归一化；`HOME`/`APP_SWITCH` 仅主屏 `display_id==0` 且不接受修饰键；含 `META` 的组合仅主屏可用 |
@@ -467,53 +474,43 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 
 | `outcome` | 触发条件与附带字段 |
 | --- | --- |
-| **`executed`** | 动作已派发且有完成证据（`text` 须确认取证时刻的全文，且无选区恢复异常；`auto_submit=true` 需 `write=executed` 且 `submit=executed`）。附后观察（`scroll` 必带 `effect`；期间撤权带 `recovery(status, P, revoked, executed_revoked)` 且无后观察）。请求了 `watch` 时另附 `act_watch`；其连拍与后观察各自失败都不改写 `executed`。 |
-| **`partial`** | **仅复合 `text` 产生**：写入已确认、自动提交确定未派发（`dispatch.submit` 为 `not_attempted`/`not_dispatched`）且焦点/写入无未知派发、无选区恢复异常。固定返回 `409 text_submit_not_executed`（撤权改为 `control_revoked`）、`text_input:{write:executed,submit:not_executed}`，并在原会话活动且交付成功时附新 `ready observation`（省略 `recovery`；重放/冻结/交付失败输出 `observe(P, retired)`）。 |
-| **`not_executed`** | 未派发（静态拒绝、重验失败、撤权等）。附 `error`、`recovery`；重验交付带 `observation`；已认领复合 `text` 带初始或最后 `text_input`。 |
-| **`uncertain`** | 已派发但结果无法确认（传输/读回/超时；焦点已派发而写未派发、选区恢复未确认或提交回执未知均属此）。附 `error`（`action_result_uncertain` / `text_target_uncertain` / `text_result_uncertain` 等，终止错误优先）、`recovery`（活动会话下 `text` 语义指向 `observe(P, retired)`，受实时阻塞覆盖）；`scroll` 必带 `effect=unknown`。 |
+| **`executed`** | 动作已派发且有完成证据；纯写入（`auto_submit=false`）在写入获接受时可附 `text_readback_mismatch` / `text_readback_unavailable` 运行期 warning 并附后观察；`auto_submit=true` 需 `write=executed` 且 `submit=executed`。附后观察（`scroll` 必带 `effect`；期间撤权带 `recovery(status, P, revoked, executed_revoked)` 且无后观察）。请求了 `watch` 时另附 `act_watch`；其连拍与后观察各自失败都不改写 `executed`。 |
+| **`partial`** | **仅复合 `text` 产生**：写入已确认、自动提交确定未派发（`dispatch.submit` 为 `not_attempted`/`not_dispatched`），且焦点/写入无未知派发。读回不符/不可用使提交在 `stage=verify` 被拦截，或提交前复核在 `stage=submit` 失败时返回 `409 text_submit_not_executed`、`text_input:{write:executed,submit:not_executed}`；在原会话活动且交付成功时附新 `ready observation`（省略 `recovery`；重放/冻结/交付失败输出 `observe(P, retired)`）。撤权改返回 `control_revoked`。 |
+| **`not_executed`** | 未派发（静态拒绝、重验失败、撤权等）。附 `error`、`recovery`；重验交付带 `observation`；已认领且 `auto_submit=true` 的 `text` 带初始或最后 `text_input`。 |
+| **`uncertain`** | 已派发但结果无法确认（传输/读回/确认超时；焦点已派发而写未派发、`focus_unconfirmed`、写入 `accepted=false` 且读回未吻合、提交回执未知均属此）。附 `error`（`action_result_uncertain` / `text_target_uncertain` / `text_result_uncertain` 等，终止错误优先）、`recovery`（活动会话下 `text` 语义指向 `observe(P, retired)`，受实时阻塞覆盖）；`focus_unconfirmed` 首次响应在交付新 `ready O` 成功时附 `observation` 且省略 `recovery`；`scroll` 必带 `effect=unknown`。 |
 
-- **`text_input` 中 `(write, submit)` 的合法组合**：`(not_executed,not_executed)`、`(uncertain,not_executed)`、`(executed,not_executed)`、`(executed,uncertain)`、`(executed,executed)`。已认领且 `auto_submit=true` 时发布阶段快照。只写请求通常省略整个对象。
-- **唯一的省略例外**。主动探测已移动或可能已移动光标且未确认恢复时（含中断），只写和自动提交请求均附 `text_input`，整体 `outcome=uncertain`，禁止提交。写入已确认则保留 `executed`，否则为 `uncertain`。例如已确认写入时返回 `"text_input":{"write":"executed","submit":"not_executed","selection_restore":"uncertain"}`。其他情况一律省略 `selection_restore`。STOP、取消、到期等终止错误优先，保留上述阶段事实。
-- **`text` 阶段性 `error.details`**（认领前静态拒绝与派发后失败携带，重验 `409 target_changed` 使用上文 `phase=revalidate` 不携带此组）：包含 `stage`（`target`/`focus`/`write`/`verify`/`submit`）、`reason`、`dispatch`（含 `focus`、`write`、`submit`，可另带 `move`、`restore` 分别记录选区移动和恢复的派发状态，各项均取 `not_attempted`/`not_dispatched`/`dispatched`/`unknown`）与可选 `candidate_count`（无可靠计数时省略，`target_not_editable` 有合法输入框候选时另附 `candidates`）。
+- **`text_input`**：仅 `auto_submit=true` 的已认领请求发布，固定只含 `write` 与 `submit` 两个必填字段；合法组合为 `(not_executed,not_executed)`、`(uncertain,not_executed)`、`(executed,not_executed)`、`(executed,uncertain)`、`(executed,executed)`。`auto_submit=false`（或省略）的纯写入请求永远省略整个对象。`selection_restore` 已废除，响应解码拒绝该成员。
+- **`text` 阶段性 `error.details`**（认领前静态拒绝与派发后失败携带，重验 `409 target_changed` 使用上文 `phase=revalidate` 不携带此组）：包含 `stage`（`target`/`focus`/`write`/`verify`/`submit`）、`reason`、`dispatch`（固定只含 `focus`、`write`、`submit` 三键，各项取 `not_attempted`/`not_dispatched`/`dispatched`/`unknown`）与可选 `candidate_count`（无可靠计数时省略，`target_not_editable` 有合法输入框候选时另附 `candidates`）。
 
 | `stage` | `reason` | 错误码 / HTTP | 含义 |
 | --- | --- | --- | --- |
 | `target` | `target_not_editable` | `text_target_uncertain` / 422 | 非直接合法框且定向绑定未命中；各原语均为 `not_attempted`（有候选附 `candidates`） |
 | `target` | `target_protected` | `text_target_uncertain` / 422 | 受保护输入直接拒绝（无恢复、无候选） |
-| `focus` | `focus_unconfirmed` | `text_target_uncertain` / 409 或 `action_result_uncertain` / 504 | 终止回执后 `afterTap` 绑定失败用前者；回执未知或报错用后者 |
+| `focus` | `focus_unconfirmed` | `text_target_uncertain` / 409 或 `action_result_uncertain` / 504 | 终止回执后 `afterTap` 绑定失败用前者；回执未知或报错用后者。409 且在能力允许时经 `Act` 档判稳交付新 `ready O` |
 | `focus` | `focus_not_sent` | `device_unavailable` / 503 | 聚焦确定未派发 |
 | `write` | `no_unique_target` | `text_target_uncertain` / 409 | 写入时候选不唯一；`dispatch.write=not_dispatched` |
 | `write` | `dispatch_not_sent` | `device_unavailable` / 503 | 写入确定未派发 |
 | `write` | `receipt_unknown` / `rpc_result_invalid` | `text_result_uncertain` / 409 | 回执未知或畸形 |
-| `verify` | `readback_unavailable` / `readback_mismatch` | `text_result_uncertain` / 409 | 写入已派发，缺少有效全文或稳定值不符，整体 `uncertain` |
-| `verify` / `submit` | `selection_restore_unconfirmed` | `text_result_uncertain` / 409 | 光标可能已移动，恢复未确认，整体 `uncertain`，优先于普通读回或提交失败 |
-| `submit` | `submit_target_unconfirmed` / `submit_context_unconfirmed` / `submit_disabled` / `submit_scope_blocked` / `submit_not_sent` | `text_submit_not_executed` / 409 | 写入已确认而提交确定未派发且无选区恢复异常；整体 `partial` |
+| `verify` | `readback_mismatch` / `readback_unavailable` | 按结果 200 / 409 | `accepted=true` 时：纯写入为 `executed` + 后观察 + 对应 warning；自动提交为 `partial`（`text_submit_not_executed`、409）+ 新 `ready O` + warning。`accepted=false` 且未精确吻合时为 `409 text_result_uncertain`、`outcome=uncertain`、无警告无后观察 |
+| `verify` | `deadline_exceeded` | `text_result_uncertain` / 409 | 活会话工作预算耗尽的写后验证；`outcome=uncertain` |
+| `submit` | `submit_target_unconfirmed` / `submit_context_unconfirmed` / `submit_disabled` / `submit_scope_blocked` / `submit_not_sent` | `text_submit_not_executed` / 409 | 写入已确认而提交确定未派发；整体 `partial` |
 | `submit` | `submit_unconfirmed` | `action_result_uncertain` / 504 | 提交已派发但回执未知；整体 `uncertain` |
-| 任一记录环节 | `authorization_revoked` / `deadline_exceeded` | `control_revoked`、`text_submit_not_executed` 或 `text_result_uncertain` / 409 | 撤权用 `control_revoked`。原会话有效而工作到期用 `deadline_exceeded`，其中 `partial` 对应 `text_submit_not_executed`，写入或选区恢复未确认对应 `text_result_uncertain`，即使文字已确认也适用恢复异常规则 |
+| 任一记录环节 | `authorization_revoked` / `deadline_exceeded` | `control_revoked`、`text_submit_not_executed` 或 `text_result_uncertain` / 409 | 撤权用 `control_revoked`。原会话有效而工作到期用 `deadline_exceeded`：`partial` 保留当前阶段并对应 `text_submit_not_executed`；写后验证未确认对应 `text_result_uncertain`；`focus_unconfirmed` 交付期间到期保持 `text_target_uncertain`（`stage=focus`、`reason=focus_unconfirmed`）；聚焦轮询期间到期返回 `text_result_uncertain`（`stage=focus`、`reason=deadline_exceeded`） |
 
 <details>
-<summary>展开查看输入框绑定、全文取证、选区影响与提交前复核</summary>
+<summary>展开查看输入框绑定、全文取证、两档结算与提交前复核</summary>
 
-1. **先绑定编辑器，再比较文字**。保留静态保护、目标子树、安全落点与认领后新帧重验。以实际授权的可编辑节点（含委托子框）为准。在同一连接代次、显示代次、前台任务、包和有效窗口内，Android 原生来源须唯一匹配，仍核对类、来源属性、可见、启用、可编辑和非密码条件。资源名重复也可凭来源区分，聚焦后同源边界可移动或缩短。来源冲突、多解、失效、换代或焦点转到其他来源时停止，不改按几何找框或改用坐标。
-2. **聚焦**。仅已聚焦且完整绑定成功的 ref 可跳过点击。其余路径最多安全点击一次，随后最多只读复查 3 次（首帧立即，后续退避 `60ms`、`120ms`，总上限 `1200ms`）。坐标输入先唯一绑定覆盖原点的安全焦点框，过滤背景时还须确认原前景编辑器，之后才按来源跟踪。写入前确认焦点仍在绑定框上。
-   - 仅从一开始就没有来源能力时，ref 依靠焦点过滤前唯一的锚点、任务、包、类、资源名或描述及几何绑定。依次尝试 `exact` → `near`（覆盖点击点且重叠 ≥0.80）→ `shifted`（同水平带）→ `expanded`（宽、高分别至少为原值减 `max(8, 原值/5)`，X 轴交叠 ≥ 原宽 50%）。自身无锚点且附近仅 1 个匿名框时可用至多 8 层父容器唯一 `resource-id` 兜底。此路径不能使用事件证据。
-3. **全文覆盖与读回**。同一 P 最多写一次。只有唯一目标、`issued=true`、回执完整且授权仍有效才验证。全文精确比较，保留首尾空格、大小写、标点和非 BMP 字符，不去前缀、不归一化、不做包含匹配。空串、空值和无事件分开处理，清空须独立读回空串（空框显示 hint 按空串处理）。
-   - `accepted=true`、即时读回精确相等且无已知冲突时立即确认。仅几何变化时可直接刷新同源节点，全文吻合即可确认。无需固定等待。`accepted=false` 只能凭独立精确读回确认。
-   - 首次不可用、不符或有变化迹象时，按 `40ms`、`80ms`、`150ms` 退避，最多只读重试 3 次，证据充分即停。无来源路径读回零候选时允许一次严格写后重绑定并补读一次，多候选立即失败。写入验证（含探测）截止于完整写回执后 `1000ms` 和原工作期限中较早者。
-4. **被动事件**。仅非空写入获接受且展示文字与原文不同时，可用本次写入起点后最后一条同窗同源选区事件中的唯一完整字符串。须与请求全文精确相等，两次新鲜读取的非空展示值一致，原框持续聚焦，选区均折叠在请求的 UTF-16 末尾。写入验证复用退避读回，采信被动事件时距完整回执至少 `150ms`，观察到相关变化后至少稳定 `150ms` 再复核。被动和主动两种路径采信的事件年龄均不得超过 `500ms`。光标位置或首条匹配事件单独不足以确认。
-   - 更新的不符文字、空事件列表、意外选区漂移、同源内容变化或监听缺口使旧证据失效。排除异源、旧 P 和先后不明的冲突事件。监听恢复后须重新取证，事件不可用仍可独立精确读回。
-5. **主动选区探测**。常规读回与被动证据仍不足时，写入验证与提交复核在同一 P 内共用一次机会。仅限获接受的非空写入，任务、窗口、来源及安全焦点持续有效，监听可用，支持 `ACTION_SET_SELECTION`，选区折叠且无已知未结束的输入法组合。明确截断、清空或改写等反证仍有效时禁止探测，单独的展示差异不足以判定改写。
-   - 当前阶段至少剩余 `400ms` 才能开始，探测最多占用 `650ms`，为恢复及复核预留 `200ms`。移动和恢复后各额外等待事件至多 `50ms`，合计最多 `100ms`。不延长原期限。
-   - 仅当光标折叠在非空请求的 UTF-16 末尾 K，且两次读取的非空展示值一致时探测。派发前占用唯一机会，保存 K，重设事件时间和序号起点。保持选区折叠，至多移到开头一次，刷新核对位置。不能据加工后的展示长度猜测合法位置。
-   - 即使无事件或文字不符，只要移动已有终止回执、授权仍有效、任务和来源未变、无输入法组合且确认仍在本次移动位置，就至多恢复一次并刷新确认回到 K。已在 K 不再派发。来源丢失、光标另移、STOP、取消或到期即停止，不在后台补恢复。
-   - 凭主动证据放行须确认移动与恢复、往返期间展示值一致，至少一条起点后同窗同源、对应移动或恢复位置的新选区事件含唯一且精确相等的完整原文，其他有效文字事件无矛盾，恢复后无更新冲突。不得沿用写入阶段旧事件或从冲突事件中择优。缺证或恢复异常均禁止提交。
-6. **自动提交**。仅 `auto_submit=true` 且写入已确认才进入。两种入口均独立复核原编辑器、当前全文与提交上下文。新鲜精确读回通过即可继续，无固定等待。复用事件须重新读取节点，核对来源、展示值、焦点、选区和最新事件序号，事件年龄不得超过 `500ms` 且无更新冲突。必要时可首次使用上述探测机会。仅用原工作剩余时间，不重开写入验证预算。
-   - 等待或选区操作后再次核对原目标与提交上下文，派发前重验授权。`enter_key` 核前台任务后至多发一次 `KEYCODE_ENTER`。`submit_ref="n..."` 写后新采帧核对按钮启用、遮挡和落点，执行 Tier 1–4 重验（禁用数字骨架守恒与 Tier 5，允许键盘顶起纯 Y 平移回退，显式禁用或未落定可经 150ms 复采一次），至多点击一次，失败不补发 ENTER。复核失败保留已确认的写入，不补写、不补交。
-
-**能力边界**。确认仅针对取证时刻，应用可能在复核与派发之间或之后改写。复用 View、虚拟编号或交换控件时，来源相等不能证明业务对象相同。无通知且展示隐藏差异时可能误判，不能防御伪造事件。页面重建或来源过期须依据新观察决定。探测可能影响滚动、输入法或应用状态，恢复光标无法撤销这些影响，中断后光标可能留在探测位置。公开树仍反映无障碍展示值，不回填请求原文。
+1. **先绑定编辑器，再比较文字**。保留静态保护、目标子树、安全落点与认领后新帧重验。以实际授权的可编辑节点（含委托子框）为准。在同一连接代次、显示代次、前台任务、包和有效窗口内，Android 原生来源须唯一匹配，仍核对类、来源属性、可见、启用、可编辑和非密码条件。资源名重复也可凭来源区分，聚焦后同源边界可移动或缩短。来源冲突、多解、失效、换代或焦点转到其他来源时停止，不改按几何找框或改用坐标。写入阶段同屏其他 `Editable && Focused` 节点不再否决绑定；绑定成功后在该帧中检测冲突并记录 `text_focus_conflict`（`stage=focus`、`reason=multiple_focused_editors`），可按原 `O` 唯一映射附 `refs`，无法唯一映射则省略 `refs`。
+2. **聚焦与 `focus_unconfirmed` 交付**。仅已聚焦且完整绑定成功的 ref 可跳过点击。其余路径最多安全点击一次，随后最多只读复查 3 次（首帧立即，后续退避 `60ms`、`120ms`，总上限 `1200ms`）。坐标输入先唯一绑定覆盖原点击点的安全焦点框；仅当覆盖该点的可编辑节点已持焦却仍绑定失败时才早停，同屏他处残留焦点不得打断轮询。写入前确认焦点仍在绑定框上。
+   - 聚焦点击获得终止回执但绑定失败时返回 `409 text_target_uncertain`（`stage=focus`、`reason=focus_unconfirmed`、`dispatch.focus=dispatched`、`write/submit=not_attempted`），不写入。在能力允许时以点击返回时刻锚定 `Act` 档判稳采集一次，成功发布当前会话的新 `ready O` 时首次响应附带该 `observation` 并省略 `recovery`；交付失败、重复 `P` 或 `status(P)` 不附带 `observation` 并保持 `observe(P, retired)`；期间 STOP/撤权返回 `409 control_revoked`（`stage=focus`、`reason=authorization_revoked`）且不发布迟到观察。聚焦点击回执未知/报错的 `504 action_result_uncertain` 不进入判稳交付（回执未知时 `dispatch.focus=unknown`，已终止但命令报错时为 `dispatched`）。
+3. **全文覆盖与轻量读回**。同一 P 最多写一次。只有唯一目标、`issued=true`、回执完整且授权仍有效才验证。Android 来源节点在写前与写后使用两档刷新：写前严格校验节点可刷新、非密码、同窗、同包、同类名、同来源对象、聚焦、可编辑、启用、可见及窗口/屏幕几何；写后宽松刷新仅校验可刷新、非密码、同窗、同包、连接/显示代次与同一来源对象，采样 `value`、`hintMatchesText`、`focused` 三个客观事实，`getText()==null` 归为空串。
+   - 读回吻合判据：`value != nil && (*value == expected || (writeAccepted && expected == "" && hintMatchesText))`；空值请求仅在写入 RPC 返回 `accepted=true` 时采信设备的 `hintMatchesText`，非空请求永不采信，后续 `getText` 轮询复用保存的写入态 `accepted`。读回不符按码点长度编码 `expected_len`/`actual_len` 并按固定优先级归类：`cleared_non_empty`、`whitespace_normalized`、`length_changed`、`content_changed`。读回不可用归类为 `node_stale`（候选数为 0，来源节点写后失效时立即早停）、`readback_timeout`（读回上下文或验证预算耗尽且原工作未撤权）或 `readback_failed`（其他 RPC 错误、多候选或唯一候选空值）。
+   - 即时读回不吻合时按 `40ms`、`80ms`、`150ms` 退避最多只读轮询 3 次，总预算为完整回执后 `1000ms`；每次成功读回先评估吻合再判断预算期限。来源路径零候选立即记 `node_stale`；仅无来源遗留路径保留一次严格写后重绑定与补读。先获非空不符值、后续轮询不可用时，`node_stale` 优先，其次保留最近一次非空不符值归类为 `text_readback_mismatch`，否则按最近不可用原因归类。
+4. **两档风险结算**。`accepted=true` 且读回精确吻合（或空串命中 `hintMatchesText`）时写入确认；纯写入直接返回 `executed` 并后观察，自动提交进入提交前复核。`accepted=true` 但读回不符或不可用时，引擎记录对应运行期 warning：纯写入仍返回 `outcome=executed` 并附后观察；自动提交绝不派发提交，返回 `outcome=partial`（`409 text_submit_not_executed`、`stage=verify`、`reason=readback_mismatch|readback_unavailable`、`text_input={write:executed,submit:not_executed}`）、新 `ready O` 与 warning。`accepted=false` 仅在轮询获得精确匹配时确认写入（`hintMatchesText` 仅在 `accepted=true` 的空串清空时采信）；否则两档均返回 `outcome=uncertain`、`409 text_result_uncertain`（`stage=verify`、`reason=readback_mismatch|readback_unavailable`），无后观察且不附读回 warning。
+5. **提交前复核**。仅 `auto_submit=true` 且写入已确认才进入，最多派发一次，永不重放。`enter_key` 先核对前台任务与写后读回，来源路径要求最新 `getSourceText` 满足 `readErr==nil && CandidateCount==1 && focused==true && readbackMatches`，任一不满足直接走 `partial`（`stage=submit`、`reason=submit_target_unconfirmed`），绝不滑入遗留重绑；仅无来源遗留路径在零候选时保留一次写后重绑。若聚焦帧已记录 `text_focus_conflict`，派发 `ENTER` 前必须采集一帧新树复核：新帧前台/显示不可信、目标不再唯一聚焦或焦点冲突仍在时，不再发 `ENTER`，复用该帧交付 `partial`（`reason=submit_context_unconfirmed`）；原本无冲突时保持零额外整树采集。`submit_ref="n..."` 定向按钮提交不受输入焦点冲突影响，继续按写后按钮启用与安全落点重验，至多点击一次，失败不补发 `ENTER`。
+6. **边界**。已移除反射无障碍事件监听与主动 `ACTION_SET_SELECTION` 光标探测/恢复，`selection_restore*`、`dispatch.move`、`dispatch.restore` 均不再出现。确认仅针对取证时刻，应用可能在复核与派发之间或之后改写、截断或归一化文本；公开树仍反映无障碍展示值，不回填请求原文。STOP 不等待设备，已派发 Android 命令不保证撤回；撤权后迟到候选不得发布。
 
 </details>
-
 ---
 
 ## 7. `POST /api/end`
@@ -547,7 +544,7 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 ## 8. `POST /v1/control/sync`
 
 控制 App 每秒心跳同步接口，完整请求/响应示例及规则见 **[控制端协议 §2](control-protocol.md#2-心跳控制同步)**。核心要点：
-- 必填（App 必发）：`contract_version`（必须 `"59"`）、`app_instance_id`、`selected_mode`、`mode_generation`、`input_generation`；App 应发 `app_version`/`mode_ready`/`stop_ready`/`notifications_enabled`/`background_running`，可选 `power_interactive`/`keyguard_locked`/`primary_display`/`display`/`display_lost`/`command_results`/`stop_pending`/`message_acks`/`utc_offset_minutes`（空闲校准，见控制端协议）。`input_generation` 为 App 本地输入授权代次 UUID，服务按 App 实例保存并在工作接纳时冻结；显式 `null`/空串或非 UUID 拒绝该拍，省略时该实例的坐标手势不可用（`503 device_unavailable`）。
+- 必填（App 必发）：`contract_version`（必须 `"60"`）、`app_instance_id`、`selected_mode`、`mode_generation`、`input_generation`；App 应发 `app_version`/`mode_ready`/`stop_ready`/`notifications_enabled`/`background_running`，可选 `power_interactive`/`keyguard_locked`/`primary_display`/`display`/`display_lost`/`command_results`/`stop_pending`/`message_acks`/`utc_offset_minutes`（空闲校准，见控制端协议）。`input_generation` 为 App 本地输入授权代次 UUID，服务按 App 实例保存并在工作接纳时冻结；显式 `null`/空串或非 UUID 拒绝该拍，省略时该实例的坐标手势不可用（`503 device_unavailable`）。
 - 响应返回 `contract_version`、`service_instance_id`、`control`（单调 `revision`、`availability`、`session`、`work`、`last_work`、`cleanup`）、`commands`（每拍 ≤1 条显示命令）、`messages`（每拍 ≤8 条 / 32 KiB 正文）与条件性 `stop` 确认。
 
 ---
@@ -563,7 +560,7 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 无认证探活端点，仅表明进程可应答（不代表设备就绪或准入开放）：
 
 ```json
-{"status":"ok","contract_version":"59","service_instance_id":"…","release_version":"0.83.1"}
+{"status":"ok","contract_version":"60","service_instance_id":"…","release_version":"0.84.0"}
 ```
 
 ---

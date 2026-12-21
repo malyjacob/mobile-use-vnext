@@ -339,6 +339,7 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 	var outcome string
 	var dispatchErr *protocol.APIError
 	var partialCapture *device.Capture
+	var focusTapEndedAt time.Time
 	switch {
 	case gesture != nil:
 		outcome, dispatchErr = e.dispatchGesture(work, gestureFrame)
@@ -350,7 +351,7 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 	case operation.Type == "text":
 		// The composite text branch owns its own submission plan and may hand
 		// back the last legal post-write frame for partial delivery.
-		outcome, partialCapture, dispatchErr = e.dispatchText(work, op, session, obs,
+		outcome, partialCapture, focusTapEndedAt, dispatchErr = e.dispatchText(work, op, session, obs,
 			&operation, fresh, tapFrame, submit)
 	default:
 		outcome, dispatchErr = e.dispatchAct(work, &operation, tapFrame)
@@ -358,6 +359,9 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 			work.GestureSettle = e.newSwipeGestureSettleClue(work, fresh,
 				&operation, point)
 		}
+	}
+	if operation.Type == "text" && !focusTapEndedAt.IsZero() && isFocusUnconfirmedError(dispatchErr) {
+		return e.finishTextFocusUnconfirmed(work, op, session, focusTapEndedAt, dispatchErr, req.Image), nil
 	}
 	if outcome == OutcomeUncertain {
 		e.markDispatchUnknown(work)
@@ -965,7 +969,7 @@ func (e *Engine) revalidateActTarget(work *workState, obs *observationState,
 		// Fail before transient retry or geometric rebind can hide source loss.
 		if old := plannedTextEditor(tap); old != nil && old.TextSource != "" {
 			sourceEditor = continuedTextSource(obs.Projection.Capture, capture, old)
-			if sourceEditor == nil || (textCandidateSafe(sourceEditor) && conflictingTextFocus(capture, sourceEditor)) {
+			if sourceEditor == nil {
 				return capture, nil, time.Since(started), tapTargetChangedReason(targetChangedReasonCapabilityChanged)
 			}
 		}
@@ -2280,19 +2284,20 @@ func (e *Engine) dispatchAct(work *workState, operation *protocol.Operation,
 func (e *Engine) dispatchText(work *workState, op *operationState, session *sessionState,
 	obs *observationState, operation *protocol.Operation,
 	fresh *device.Capture, frame *tapFrame,
-	submit *textSubmitPlan) (string, *device.Capture, *protocol.APIError) {
+	submit *textSubmitPlan) (string, *device.Capture, time.Time, *protocol.APIError) {
 	if operation == nil || operation.Target == nil || fresh == nil {
-		return OutcomeNotExecuted, nil, e.textError(op, 409, protocol.CodeTextTargetUnknown,
+		return OutcomeNotExecuted, nil, time.Time{}, e.textError(op, 409, protocol.CodeTextTargetUnknown,
 			"无法唯一绑定目标输入对象", textStageTarget, textReasonTargetUnconfirmed,
 			OutcomeNotExecuted, nil)
 	}
 	autoSubmit := operation.EffectiveAutoSubmit()
 
 	var bound textBinding
+	var focusTapEndedAt time.Time
 	var apiErr *protocol.APIError
 	if operation.Target.UseRef {
 		if frame == nil || obs == nil || obs.Projection == nil || obs.Projection.Capture == nil {
-			return OutcomeNotExecuted, nil, e.textError(op, 409, protocol.CodeTextTargetUnknown,
+			return OutcomeNotExecuted, nil, time.Time{}, e.textError(op, 409, protocol.CodeTextTargetUnknown,
 				"无法唯一绑定目标输入对象", textStageTarget, textReasonTargetUnconfirmed,
 				OutcomeNotExecuted, nil)
 		}
@@ -2317,9 +2322,9 @@ func (e *Engine) dispatchText(work *workState, op *operationState, session *sess
 			}
 		}
 		if bound.raw == nil {
-			bound, apiErr = e.focusTextRef(work, op, session, fresh, want, tapX, tapY)
+			bound, focusTapEndedAt, apiErr = e.focusTextRef(work, op, session, fresh, want, tapX, tapY)
 			if apiErr != nil {
-				return apiErr.Outcome, nil, apiErr
+				return apiErr.Outcome, nil, focusTapEndedAt, apiErr
 			}
 		}
 	} else {
@@ -2328,36 +2333,38 @@ func (e *Engine) dispatchText(work *workState, op *operationState, session *sess
 		if frame != nil {
 			editor = frame.raw
 		}
-		bound, apiErr = e.focusTextPoint(work, op, session, fresh, editor, tapX, tapY)
+		bound, focusTapEndedAt, apiErr = e.focusTextPoint(work, op, session, fresh, editor, tapX, tapY)
 		if apiErr != nil {
-			return apiErr.Outcome, nil, apiErr
+			return apiErr.Outcome, nil, focusTapEndedAt, apiErr
 		}
 	}
 	e.setDispatchWarnings(work, nil)
 	if bound.raw == nil || bound.capture == nil {
-		return OutcomeNotExecuted, nil, e.textError(op, 409, protocol.CodeTextTargetUnknown,
+		return OutcomeNotExecuted, nil, time.Time{}, e.textError(op, 409, protocol.CodeTextTargetUnknown,
 			"无法唯一绑定目标输入对象", textStageTarget, textReasonTargetUnconfirmed,
 			OutcomeNotExecuted, nil)
 	}
-	target := textTargetOf(bound.raw, session.Display)
-	if target.Source != "" {
-		target.Watch = newTextWatch()
-		bound.proof = &sourceProof{target: target}
-		defer e.closeTextWatch(work, target)
+	if refs, conflict := detectTextFocusConflict(obs, bound.capture, bound.raw); conflict {
+		bound.focusConflict = true
+		e.recordOperationWarning(work, op, protocol.WarningView{
+			Code: "text_focus_conflict", Stage: textStageFocus,
+			Reason: "multiple_focused_editors", Refs: refs,
+		})
 	}
+	target := textTargetOf(bound.raw, session.Display)
 
 	if !e.setTextStage(work, op, textStageWrite) {
-		return OutcomeUncertain, nil, e.textError(op, 409, protocol.CodeStopped,
+		return OutcomeUncertain, nil, time.Time{}, e.textError(op, 409, protocol.CodeStopped,
 			"原工作已撤销", e.textCurrentStage(op), textReasonAuthorizationRevoked,
 			OutcomeUncertain, nil)
 	}
 	if apiErr := e.beginUIDispatchStage(work, "text", "write"); apiErr != nil {
 		if apiErr.Code == protocol.CodeStopped {
-			return e.textFailureOutcome(op), nil, e.textError(op, 409, protocol.CodeStopped,
+			return e.textFailureOutcome(op), nil, time.Time{}, e.textError(op, 409, protocol.CodeStopped,
 				"输入未派发：原工作已撤销", textStageWrite, textReasonAuthorizationRevoked,
 				e.textFailureOutcome(op), nil)
 		}
-		return e.textFailureOutcome(op), nil, e.textError(op, 503, protocol.CodeDeviceUnavailable,
+		return e.textFailureOutcome(op), nil, time.Time{}, e.textError(op, 503, protocol.CodeDeviceUnavailable,
 			"输入未派发", textStageWrite, textReasonDispatchNotSent,
 			e.textFailureOutcome(op), nil)
 	}
@@ -2365,7 +2372,7 @@ func (e *Engine) dispatchText(work *workState, op *operationState, session *sess
 	e.recordUIReceipt(work, result.Receipt)
 	if result.Receipt == device.DispatchNotDispatched {
 		e.commitTextReceipt(work, op, "write", result.Receipt, err)
-		return e.textFailureOutcome(op), nil, e.textError(op, 503, protocol.CodeDeviceUnavailable,
+		return e.textFailureOutcome(op), nil, time.Time{}, e.textError(op, 503, protocol.CodeDeviceUnavailable,
 			"输入未派发", textStageWrite, textReasonDispatchNotSent,
 			e.textFailureOutcome(op), nil)
 	}
@@ -2375,7 +2382,7 @@ func (e *Engine) dispatchText(work *workState, op *operationState, session *sess
 		if err != nil && errors.Is(err, device.ErrTextResultInvalid) {
 			reason = textReasonRPCResultInvalid
 		}
-		return OutcomeUncertain, nil, e.textError(op, 409, protocol.CodeTextResultUnknown,
+		return OutcomeUncertain, nil, time.Time{}, e.textError(op, 409, protocol.CodeTextResultUnknown,
 			"文字写入结果无法确认", textStageWrite, reason, OutcomeUncertain, nil)
 	}
 	e.commitTextReceipt(work, op, "write", device.DispatchTerminated, err)
@@ -2384,7 +2391,7 @@ func (e *Engine) dispatchText(work *workState, op *operationState, session *sess
 		if errors.Is(err, device.ErrTextResultInvalid) {
 			reason = textReasonRPCResultInvalid
 		}
-		return OutcomeUncertain, nil, e.textError(op, 409, protocol.CodeTextResultUnknown,
+		return OutcomeUncertain, nil, time.Time{}, e.textError(op, 409, protocol.CodeTextResultUnknown,
 			"文字写入结果无法确认", textStageWrite, reason, OutcomeUncertain, nil)
 	}
 	if result.CandidateCount != 1 {
@@ -2393,49 +2400,68 @@ func (e *Engine) dispatchText(work *workState, op *operationState, session *sess
 		// that nevertheless claims issuance or a value is contradictory and
 		// stays an unknown receipt.
 		if result.Issued || result.Accepted || result.Value != nil {
-			return OutcomeUncertain, nil, e.textError(op, 409, protocol.CodeTextResultUnknown,
+			return OutcomeUncertain, nil, time.Time{}, e.textError(op, 409, protocol.CodeTextResultUnknown,
 				"文字写入结果无法确认", textStageWrite, textReasonRPCResultInvalid,
 				OutcomeUncertain, nil)
 		}
 		e.setTextWriteNotDispatched(work, op)
 		count := result.CandidateCount
-		return e.textFailureOutcome(op), nil, e.textError(op, 409, protocol.CodeTextTargetUnknown,
+		return e.textFailureOutcome(op), nil, time.Time{}, e.textError(op, 409, protocol.CodeTextTargetUnknown,
 			"目标输入对象无法唯一确认", textStageWrite, textReasonNoUniqueTarget,
 			e.textFailureOutcome(op), &count)
 	}
 	if !result.Issued {
 		// The decode layer rejects this contradiction; keep the same unknown
 		// receipt classification if a different adapter ever produces it.
-		return OutcomeUncertain, nil, e.textError(op, 409, protocol.CodeTextResultUnknown,
+		return OutcomeUncertain, nil, time.Time{}, e.textError(op, 409, protocol.CodeTextResultUnknown,
 			"文字写入结果无法确认", textStageWrite, textReasonRPCResultInvalid,
 			OutcomeUncertain, nil)
 	}
 	if !e.noteTextWriteDispatched(work, op) {
-		return OutcomeUncertain, nil, e.textError(op, 409, protocol.CodeStopped,
+		return OutcomeUncertain, nil, time.Time{}, e.textError(op, 409, protocol.CodeStopped,
 			"原工作已撤销", e.textCurrentStage(op), textReasonAuthorizationRevoked,
 			OutcomeUncertain, nil)
 	}
-	if apiErr := e.verifyTextWriteReadback(work, op, session, obs, &bound, operation.Text, result); apiErr != nil {
-		return OutcomeUncertain, nil, apiErr
+	verify := e.verifyTextWriteReadback(work, op, session, obs, &bound, operation.Text, result)
+	if verify.apiErr != nil {
+		return OutcomeUncertain, nil, time.Time{}, verify.apiErr
 	}
-	if !e.commitTextWrite(work, op) {
-		return OutcomeUncertain, nil, e.textError(op, 409, protocol.CodeStopped,
-			"原工作已撤销", e.textCurrentStage(op), textReasonAuthorizationRevoked,
-			OutcomeUncertain, nil)
+	if verify.matched {
+		if !e.commitTextWrite(work, op, autoSubmit) {
+			return OutcomeUncertain, nil, time.Time{}, e.textPostWriteAuthorityError(op, work)
+		}
+		work.SettleAnchor = time.Now()
+		if !autoSubmit {
+			return OutcomeExecuted, nil, time.Time{}, nil
+		}
+		if operation.IsSubmitTap() {
+			outcome, capture, submitErr := e.dispatchTextSubmitTap(work, op, session, obs, submit,
+				bound, operation.Text, result.Accepted)
+			return outcome, capture, time.Time{}, submitErr
+		}
+		outcome, capture, submitErr := e.dispatchTextEnterSubmit(work, op, session, obs,
+			bound, operation.Text, result.Accepted)
+		return outcome, capture, time.Time{}, submitErr
 	}
-	work.SettleAnchor = time.Now()
-	if !autoSubmit {
-		return OutcomeExecuted, nil, nil
+	if result.Accepted {
+		if warning := verify.warning(); warning != nil {
+			e.recordOperationWarning(work, op, *warning)
+		}
+		if !e.commitTextWrite(work, op, false) {
+			return OutcomeUncertain, nil, time.Time{}, e.textPostWriteAuthorityError(op, work)
+		}
+		work.SettleAnchor = time.Now()
+		if !autoSubmit {
+			return OutcomeExecuted, nil, time.Time{}, nil
+		}
+		return OutcomePartial, nil, time.Time{}, e.textSubmitVerifyError(op, verify.genericReason(), verify.count)
 	}
-	if operation.IsSubmitTap() {
-		return e.dispatchTextSubmitTap(work, op, session, obs, submit, bound, operation.Text)
-	}
-	return e.dispatchTextEnterSubmit(work, op, session, obs, bound, operation.Text)
+	return OutcomeUncertain, nil, time.Time{}, e.textVerifyError(op, verify.genericReason(), verify.count)
 }
 
 // focusTextRef binds a ref against the frame that authorized its focus point.
 func (e *Engine) focusTextRef(work *workState, op *operationState, session *sessionState,
-	fresh *device.Capture, want *device.RawNode, tapX, tapY int) (textBinding, *protocol.APIError) {
+	fresh *device.Capture, want *device.RawNode, tapX, tapY int) (textBinding, time.Time, *protocol.APIError) {
 	return e.focusTextWithPointGuard(work, op, session, fresh, tapX, tapY, true, want,
 		func(afterTap *device.Capture) (textBinding, bool) {
 			return bindFocusedText(fresh, afterTap, want, fresh.Foreground, tapX, tapY)
@@ -2444,11 +2470,11 @@ func (e *Engine) focusTextRef(work *workState, op *operationState, session *sess
 
 // focusTextPoint requires a unique safe focused field covering the authorized point.
 func (e *Engine) focusTextPoint(work *workState, op *operationState, session *sessionState,
-	fresh *device.Capture, editor *device.RawNode, tapX, tapY int) (textBinding, *protocol.APIError) {
+	fresh *device.Capture, editor *device.RawNode, tapX, tapY int) (textBinding, time.Time, *protocol.APIError) {
 	return e.focusTextWithPointGuard(work, op, session, fresh, tapX, tapY, false, editor,
 		func(afterTap *device.Capture) (textBinding, bool) {
 			raw, ok := bindFocusedTextAtPoint(afterTap, nil, tapX, tapY)
-			if !ok || raw.DisplayID != fresh.Display.ID || !freshTextTargetSafe(raw) || conflictingTextFocus(afterTap, raw) {
+			if !ok || raw.DisplayID != fresh.Display.ID || !freshTextTargetSafe(raw) {
 				return textBinding{}, false
 			}
 			known, present, id, windowErr := coordinateWindow(fresh, tapX, tapY)
@@ -2461,23 +2487,24 @@ func (e *Engine) focusTextPoint(work *workState, op *operationState, session *se
 
 func (e *Engine) focusTextWithPointGuard(work *workState, op *operationState, session *sessionState,
 	fresh *device.Capture, tapX, tapY int, isRef bool, editor *device.RawNode,
-	bind func(*device.Capture) (textBinding, bool)) (bound textBinding, apiErr *protocol.APIError) {
+	bind func(*device.Capture) (textBinding, bool)) (bound textBinding, focusTapEndedAt time.Time, apiErr *protocol.APIError) {
 	if !e.setTextStage(work, op, textStageFocus) {
-		return textBinding{}, e.focusTextStopped(op)
+		return textBinding{}, time.Time{}, e.focusTextStopped(op)
 	}
 	if apiErr := e.beginUIDispatchStage(work, "tap", "focus"); apiErr != nil {
-		return textBinding{}, e.focusTextBeginError(op, apiErr)
+		return textBinding{}, time.Time{}, e.focusTextBeginError(op, apiErr)
 	}
 	receipt, tapErr := e.dev.Tap(work.Ctx, session.Display.ID, tapX, tapY)
+	focusTapEndedAt = time.Now()
 	e.recordUIReceipt(work, receipt)
 	e.commitTextReceipt(work, op, "focus", receipt, tapErr)
 	if receipt == device.DispatchNotDispatched {
-		return textBinding{}, e.textError(op, 503, protocol.CodeDeviceUnavailable,
+		return textBinding{}, time.Time{}, e.textError(op, 503, protocol.CodeDeviceUnavailable,
 			"输入未派发", textStageFocus, textReasonFocusNotSent,
 			e.textFailureOutcome(op), nil)
 	}
 	if tapErr != nil || receipt != device.DispatchTerminated {
-		return textBinding{}, e.textError(op, 504, protocol.CodeActionUnknown,
+		return textBinding{}, time.Time{}, e.textError(op, 504, protocol.CodeActionUnknown,
 			"输入已派发，但完成结果无法确认", textStageFocus, textReasonFocusUnconfirmed,
 			OutcomeUncertain, nil)
 	}
@@ -2490,11 +2517,11 @@ func (e *Engine) focusTextWithPointGuard(work *workState, op *operationState, se
 	var deadline time.Time
 	for {
 		if e.workRevoked(work) || work.Ctx.Err() != nil {
-			return textBinding{}, e.focusTextStopped(op)
+			return textBinding{}, focusTapEndedAt, e.focusTextAuthorityError(op, work)
 		}
 		afterTap, captureErr := e.dev.Capture(work.Ctx, session.Display)
 		if e.workRevoked(work) || work.Ctx.Err() != nil {
-			return textBinding{}, e.focusTextStopped(op)
+			return textBinding{}, focusTapEndedAt, e.focusTextAuthorityError(op, work)
 		}
 		if captureErr != nil || !textSubmitCaptureTrusted(&afterTap, session.Display) ||
 			!e.textSubmitDisplayCurrent(work, session.Display) {
@@ -2508,40 +2535,42 @@ func (e *Engine) focusTextWithPointGuard(work *workState, op *operationState, se
 		}
 		if err := prepareCaptureTap(work.Ctx, &afterTap); err != nil {
 			if e.workRevoked(work) || work.Ctx.Err() != nil {
-				return textBinding{}, e.focusTextStopped(op)
+				return textBinding{}, focusTapEndedAt, e.focusTextAuthorityError(op, work)
 			}
 			break
 		}
 		binding, ok := bind(&afterTap)
 		if !ok && !isRef {
-			// An unresolved coordinate with an actual focused editor is a
-			// failed identity/safety proof, not pending focus to retry away.
-			focused := false
+			// Only an unresolved coordinate whose own tap point is already
+			// covered by a focused editable field is a failed identity/safety
+			// proof. A focused editor elsewhere on a mixed page must not stop
+			// the bounded focus poll.
+			focusedAtPoint := false
 			for i := range afterTap.Nodes {
 				if i%64 == 0 && (work.Ctx.Err() != nil || e.workRevoked(work)) {
-					return textBinding{}, e.focusTextStopped(op)
+					return textBinding{}, focusTapEndedAt, e.focusTextAuthorityError(op, work)
 				}
 				n := &afterTap.Nodes[i]
-				if n.DisplayID == fresh.Display.ID && n.Editable && n.HasFocused && n.Focused {
-					focused = true
+				if n.DisplayID == fresh.Display.ID && n.Editable && n.HasFocused && n.Focused &&
+					n.Bounds.Contains(tapX, tapY) {
+					focusedAtPoint = true
 					break
 				}
 			}
-			if focused {
+			if focusedAtPoint {
 				break
 			}
 		}
-		// Only pending focus may be polled. Never revive a lost source or
-		// transfer authorization after another editor received focus.
+		// Only pending focus may be polled. Never revive a lost source.
 		if !ok && editor != nil && editor.TextSource != "" {
 			candidate := continuedTextSource(fresh, &afterTap, editor)
-			if candidate == nil || conflictingTextFocus(&afterTap, candidate) {
+			if candidate == nil {
 				break
 			}
 		}
 		if ok && binding.raw.TextSource != "" && (editor == nil || editor.TextSource == "") &&
 			(!sameTextTaskContext(fresh.Foreground, afterTap.Foreground) ||
-				uniqueTextSource(&afterTap, binding.raw) != binding.raw || conflictingTextFocus(&afterTap, binding.raw)) {
+				uniqueTextSource(&afterTap, binding.raw) != binding.raw) {
 			break
 		}
 		// Poll only while the original focus binder is unresolved. Once it
@@ -2549,13 +2578,13 @@ func (e *Engine) focusTextWithPointGuard(work *workState, op *operationState, se
 		mismatch := ok && !isRef && editor != nil && !samePointEditor(work.Ctx,
 			func() bool { return e.workRevoked(work) }, fresh, &afterTap, editor, binding.raw, tapX, tapY)
 		if e.workRevoked(work) || work.Ctx.Err() != nil {
-			return textBinding{}, e.focusTextStopped(op)
+			return textBinding{}, focusTapEndedAt, e.focusTextAuthorityError(op, work)
 		}
 		if mismatch {
 			break
 		}
 		if ok {
-			return binding, nil
+			return binding, focusTapEndedAt, nil
 		}
 		if attempt == 1 {
 			// The first capture does not consume the retry window.
@@ -2567,14 +2596,14 @@ func (e *Engine) focusTextWithPointGuard(work *workState, op *operationState, se
 		}
 		if !pauseInterruptible(work.Ctx, min(textFocusPollDelays[attempt-1], remaining)) ||
 			e.workRevoked(work) || work.Ctx.Err() != nil {
-			return textBinding{}, e.focusTextStopped(op)
+			return textBinding{}, focusTapEndedAt, e.focusTextAuthorityError(op, work)
 		}
 		if time.Until(deadline) <= 0 {
 			break
 		}
 		attempt++
 	}
-	return textBinding{}, e.textError(op, 409, protocol.CodeTextTargetUnknown,
+	return textBinding{}, focusTapEndedAt, e.textError(op, 409, protocol.CodeTextTargetUnknown,
 		"无法唯一绑定目标输入对象", textStageFocus, textReasonFocusUnconfirmed,
 		OutcomeUncertain, nil)
 }
@@ -2582,6 +2611,19 @@ func (e *Engine) focusTextWithPointGuard(work *workState, op *operationState, se
 func (e *Engine) focusTextStopped(op *operationState) *protocol.APIError {
 	return e.textError(op, 409, protocol.CodeStopped,
 		"原工作已撤销", textStageFocus, textReasonAuthorizationRevoked, OutcomeUncertain, nil)
+}
+
+// focusTextAuthorityError distinguishes a live session whose own work budget
+// expired from a revocation during the focus poll.
+func (e *Engine) focusTextAuthorityError(op *operationState, work *workState) *protocol.APIError {
+	e.mu.Lock()
+	revoked, deadline := e.textDeliveryAuthorityLocked(work, time.Now())
+	e.mu.Unlock()
+	if deadline && !revoked {
+		return e.textError(op, 409, protocol.CodeTextResultUnknown, "文字写入结果无法确认",
+			textStageFocus, textReasonDeadlineExceeded, OutcomeUncertain, nil)
+	}
+	return e.focusTextStopped(op)
 }
 
 func (e *Engine) focusTextBeginError(op *operationState, apiErr *protocol.APIError) *protocol.APIError {
@@ -2651,11 +2693,11 @@ const (
 )
 
 type textBinding struct {
-	proof      *sourceProof
-	raw        *device.RawNode
-	mode       textBindingMode
-	anchor     optionalString
-	anchorKind string
+	raw           *device.RawNode
+	mode          textBindingMode
+	focusConflict bool
+	anchor        optionalString
+	anchorKind    string
 	// capture is the complete pre-write frame that owns raw. The write-after
 	// rebind needs both frames to prove anchor uniqueness; a raw pointer alone
 	// cannot answer how many same-anchor fields the pre-write frame had.
@@ -2770,7 +2812,7 @@ func bindFocusedText(original, fresh *device.Capture, want *device.RawNode,
 	}
 	if want.TextSource != "" {
 		node := continuedTextSource(original, fresh, want)
-		if !textCandidateSafe(node) || conflictingTextFocus(fresh, node) {
+		if !textCandidateSafe(node) {
 			return textBinding{}, false
 		}
 		return textBinding{raw: node, mode: textExact, capture: fresh}, true
@@ -2876,15 +2918,9 @@ func bindFocusedTextAtPoint(capture *device.Capture, want *device.RawNode,
 		}
 	}
 	if len(strong) == 1 {
-		if conflictingTextFocus(capture, strong[0]) {
-			return nil, false
-		}
 		return strong[0], true
 	}
 	if len(strong) == 0 && len(weak) == 1 {
-		if conflictingTextFocus(capture, weak[0]) {
-			return nil, false
-		}
 		if node := weak[0]; node.TextSource != "" && uniqueTextSource(capture, node) != node {
 			return nil, false
 		}

@@ -186,9 +186,6 @@ func TestTextFocusExpandedParentResourceAnchor(t *testing.T) {
 			focusAddInput(fresh, 0, focusFoldedBounds, false)
 			focusAddInput(fresh, 0, focusFoldedBounds, false)
 		}},
-		{"other_focused_field", func(_, fresh *device.Capture) {
-			focusAddInput(fresh, 0, device.Rect{Left: 100, Top: 100, Right: 500, Bottom: 200}, true)
-		}},
 		{"narrower_900_to_500", func(old, fresh *device.Capture) {
 			old.Nodes[3].Bounds = device.Rect{Left: 100, Top: 1800, Right: 1000, Bottom: 1900}
 			fresh.Nodes[3].Bounds = device.Rect{Left: 100, Top: 1200, Right: 600, Bottom: 1450}
@@ -209,6 +206,16 @@ func TestTextFocusExpandedParentResourceAnchor(t *testing.T) {
 			}
 		})
 	}
+	t.Run("other_focused_field_is_not_a_veto", func(t *testing.T) {
+		display := device.Display{ID: 12, Width: 1080, Height: 2400}
+		old := focusParentAnchorPage(display, focusFoldedBounds, false)
+		after := focusParentAnchorPage(display, focusExpandedBounds, true)
+		focusAddInput(&after, 0, device.Rect{Left: 100, Top: 100, Right: 500, Bottom: 200}, true)
+		bound, ok := bindFocusedText(&old, &after, &old.Nodes[3], old.Foreground, 300, 1850)
+		if !ok || bound.mode != textParentAnchor {
+			t.Fatalf("second focused field vetoed parent anchor: %+v %t", bound, ok)
+		}
+	})
 }
 
 func requireFocusExecuted(t *testing.T, result *protocol.Result, mode string) {
@@ -349,8 +356,8 @@ func TestTextFocusBoundedRecheckAndStop(t *testing.T) {
 			}
 			requireFocusFailure(t, result, protocol.CodeTextTargetUnknown, "focus_unconfirmed")
 			requireTextRefNoTapDispatch(t, dev, 1, 0, 0)
-			if n := h.device.captureCount() - before; n != 2 {
-				t.Fatalf("got %d captures, want only claim and first focus frame", n)
+			if n := h.device.captureCount() - before; n < 2 || n > 4 {
+				t.Fatalf("got %d captures, want claim, first focus frame and optional settled delivery frames", n)
 			}
 			requireFocusEvent(t, sink, op, "none", 1, "uncertain", "focus_unconfirmed")
 		})
@@ -416,8 +423,8 @@ func TestTextFocusLogWhitelistAndAttemptLimit(t *testing.T) {
 	result := h.actWith(t, op, req)
 	requireFocusFailure(t, result, protocol.CodeTextTargetUnknown, "focus_unconfirmed")
 	requireTextRefNoTapDispatch(t, dev, 1, 0, 0)
-	if n := h.device.captureCount() - before; n != 4 {
-		t.Fatalf("got %d captures, want one claim frame and three focus frames", n)
+	if n := h.device.captureCount() - before; n != 6 {
+		t.Fatalf("got %d captures, want one claim frame, three focus frames and two settled delivery frames", n)
 	}
 
 	line := requireFocusEvent(t, sink, op, "none", 3, "uncertain", "focus_unconfirmed")

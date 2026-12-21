@@ -305,21 +305,23 @@ func (e *Engine) freezeTextLocked(op *operationState, work *workState) {
 	// session merely ran out of its work budget.
 	partial := op.Outcome == OutcomePartial
 	code, reason, message := protocol.CodeStopped, textReasonAuthorizationRevoked, "原工作已撤销"
+	focusUnconfirmed := sessionValid && deadline &&
+		stage.currentStage == textStageFocus && stage.failureReason == textReasonFocusUnconfirmed
 	switch {
 	case sessionValid && deadline && partial:
 		code, reason, message = protocol.CodeTextSubmitNotExecuted, textReasonDeadlineExceeded,
 			"文字已写入，提交未执行"
-	case sessionValid && deadline && stage.selectionPending:
-		code, reason, message = protocol.CodeTextResultUnknown, textReasonDeadlineExceeded, "光标恢复未确认，未提交"
+	case focusUnconfirmed:
+		code, reason, message = protocol.CodeTextTargetUnknown, textReasonFocusUnconfirmed,
+			"无法唯一绑定目标输入对象"
 	case sessionValid && deadline:
 		code, reason, message = protocol.CodeTextResultUnknown, textReasonDeadlineExceeded,
 			"文字写入结果无法确认"
 	}
-	// A partial freeze always reports the submission boundary: the confirmed
-	// write has already moved this action past verify even if the stage field
-	// was not advanced by an interleaving freeze.
+	// A partial freeze preserves its timely logical stage (verify or submit)
+	// and falls back to submit only when no stage was recorded.
 	stageName := stage.currentStage
-	if partial {
+	if partial && stageName == "" {
 		stageName = textStageSubmit
 	}
 	details := map[string]any{

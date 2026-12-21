@@ -2216,13 +2216,15 @@ func TestResolveRecoveryReference(t *testing.T) {
 	}
 }
 
-func TestSelectionRestoreModes(t *testing.T) {
-	input := map[string]any{"write": "executed", "submit": "not_executed", "selection_restore": "uncertain"}
-	payload := map[string]any{"operation_id": "P7391_7", "outcome": "uncertain", "text_input": input,
-		"error": map[string]any{"code": "text_result_uncertain", "message": "restore unconfirmed"}}
-	text := fakeResultText(payload, true)
+func TestSelectionRestoreRetiredModes(t *testing.T) {
 	diagnostic := "diagnostic v1 is_error=true\ncode=text_result_uncertain\nend diagnostic\n"
+	payload := map[string]any{
+		"operation_id": "P7391_7", "outcome": "uncertain",
+		"text_input": map[string]any{"write": "executed", "submit": "not_executed", "selection_restore": "uncertain"},
+		"error": map[string]any{"code": "text_result_uncertain", "message": "restore unconfirmed"},
+	}
 	for _, mode := range []string{resultModeText, resultModeStructured, resultModeBoth} {
+		text := "result v4 err op=P7391_7 outcome=uncertain\ntext_input write=executed submit=not_executed selection_restore=uncertain\nend result\n"
 		result := &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: text}}}
 		if mode != resultModeText {
 			result.StructuredContent = payload
@@ -2230,23 +2232,8 @@ func TestSelectionRestoreModes(t *testing.T) {
 		if mode == resultModeStructured {
 			result.Content = []sdk.Content{&sdk.TextContent{Text: diagnostic}}
 		}
-		got, failure := project(result, mode, "")
-		if failure != nil {
-			t.Fatalf("%s: %s", mode, failure.reason)
-		}
-		if got.view.TextInput == nil || got.view.TextInput.SelectionRestore != textInputUncertain || got.view.TextInput.Write != textInputExecuted {
-			t.Fatalf("%s: %+v", mode, got.view.TextInput)
-		}
-	}
-	for _, bad := range []string{"restore=uncertain", "selection_restore=executed", "selection_restore=uncertain selection_restore=uncertain"} {
-		if _, failure := decodeResultText(strings.Replace(text, "selection_restore=uncertain", bad, 1)); failure == nil {
-			t.Fatalf("accepted %s", bad)
-		}
-	}
-	for _, bad := range []any{nil, "", "executed"} {
-		input["selection_restore"] = bad
-		if _, failure := project(&sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: diagnostic}}, StructuredContent: payload}, resultModeStructured, ""); failure == nil {
-			t.Fatalf("accepted %v", bad)
+		if _, failure := project(result, mode, ""); failure == nil {
+			t.Fatalf("%s accepted retired selection_restore", mode)
 		}
 	}
 }

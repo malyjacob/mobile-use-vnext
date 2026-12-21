@@ -322,16 +322,24 @@ func TestActPointLayersFocusTransfer(t *testing.T) {
 	step := pointLayerStep("text", -1, nil)
 	h.device.scriptCaptures(step)
 	start := h.startSession()
-	// Conflicting focused editors must fail before writing, regardless of a later clean frame.
 	before := h.device.captureCount()
+	// Two focused editors covering the same tap point leave coordinate binding
+	// ambiguous. The dispatched focus tap delivers the settled page without a
+	// write, and the first response omits recovery when the new O is ready.
 	h.device.scriptCaptures(step, pointLayerStep("text", 1, func(c *device.Capture) { c.Nodes[2].Focused = true }), pointLayerStep("text", 2, nil))
 	result := h.actCoordinate(t, start.Observation.ID, protocol.Operation{Type: "text", Text: "hello", Target: &protocol.Target{X: 500, Y: 400}})
 	if result.Outcome != OutcomeUncertain || result.Error == nil || result.Error.Code != protocol.CodeTextTargetUnknown ||
 		len(h.device.taps) != 1 || len(h.device.texts) != 0 {
 		t.Fatalf("focus transfer: %s %+v taps=%v writes=%d", result.Outcome, result.Error, h.device.taps, len(h.device.texts))
 	}
-	if got := h.device.captureCount() - before; got != 2 {
-		t.Fatalf("got %d reads, want only revalidation and focus", got)
+	if result.Observation == nil || result.Observation.Status != "complete" || result.Observation.ID == "" {
+		t.Fatalf("focus delivery observation = %+v, want a ready new O", result.Observation)
+	}
+	if result.Recovery != nil {
+		t.Fatalf("focus delivery recovery = %+v, want omitted", result.Recovery)
+	}
+	if got := h.device.captureCount() - before; got != 4 {
+		t.Fatalf("got %d reads, want revalidation, focus frame and two settled delivery frames", got)
 	}
 }
 

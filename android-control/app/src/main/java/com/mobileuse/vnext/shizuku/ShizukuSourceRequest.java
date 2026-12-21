@@ -7,23 +7,15 @@ import java.util.Map;
 
 /** Strict positional extension outside the pinned AutomatorService interface. */
 final class ShizukuSourceRequest {
-    int id, display, width, height, window, position;
-    String method, pkg, resource, clazz, description, source, watch, text;
-    boolean move;
+    int id, display, width, height, window;
+    String method, pkg, resource, clazz, description, source, text;
 
     static ShizukuSourceRequest decode(ShizukuSourceRequest r, List<Object> args) throws IOException {
         switch (r.method) {
-            case "getSourceText":
-            case "closeSourceText": require(args.size() == 11); break;
+            case "getSourceText": require(args.size() == 10); break;
             case "setSourceText":
-                require(args.size() == 12);
-                r.text = (String) args.get(11);
-                break;
-            case "selectSourceText":
-                require(args.size() == 13);
-                r.position = (Integer) args.get(11);
-                r.move = (Boolean) args.get(12);
-                require(r.position >= 0);
+                require(args.size() == 11);
+                r.text = (String) args.get(10);
                 break;
             default: return null;
         }
@@ -37,10 +29,8 @@ final class ShizukuSourceRequest {
         r.height = (Integer) args.get(7);
         r.source = (String) args.get(8);
         r.window = (Integer) args.get(9);
-        r.watch = (String) args.get(10);
         require(r.display >= 0 && r.width > 0 && r.height > 0 && r.window >= 0
-                && r.source.matches("[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}:[1-9][0-9]*")
-                && r.watch.matches("[0-9a-f]{32}"));
+                && r.source.matches("[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}:[1-9][0-9]*"));
         return r;
     }
 
@@ -52,16 +42,12 @@ final class ShizukuSourceRequest {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("source", r.source);
         result.put("window", r.window);
-        result.put("watch", r.watch);
         result.put("candidateCount", 0);
         result.put("issued", false);
         result.put("accepted", false);
         result.put("value", null);
-        result.put("start", -1);
-        result.put("end", -1);
-        result.put("selectable", false);
-        result.put("composing", false);
-        new ShizukuTextEvidence("", false, 0).append(result, 0, 0);
+        result.put("hintMatchesText", false);
+        result.put("focused", false);
         return result;
     }
 }

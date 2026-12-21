@@ -1014,9 +1014,6 @@ func fakeResultText(payload map[string]any, isError bool) string {
 	if input, ok := payload["text_input"].(map[string]any); ok {
 		builder.WriteString("text_input write=" + input["write"].(string) +
 			" submit=" + input["submit"].(string))
-		if restore, ok := input["selection_restore"].(string); ok {
-			builder.WriteString(" selection_restore=" + restore)
-		}
 		builder.WriteByte('\n')
 	}
 	// The control scalars keep the documented encoder order; the explicit
@@ -2033,7 +2030,7 @@ func TestInstructionsCheck(t *testing.T) {
 		"!tap", "!text", "!swipe",
 		"base=_72",
 		"matched_base", "visual_change", "Never repeat an action based only on these signals",
-		"queue_full", "selection_restore=uncertain", "outcome=uncertain",
+		"queue_full", "text_focus_conflict", "text_readback_mismatch", "text_readback_unavailable", "focus_unconfirmed", "outcome=partial", "recovery omitted",
 		"recovery entry=... ref=...",
 	} {
 		if !strings.Contains(source, required) {
@@ -3383,11 +3380,9 @@ func TestActTextInputProjection(t *testing.T) {
 	}
 }
 
-// TestCheckTextInputSnapshot guards the stage order and restore exception.
+// TestCheckTextInputSnapshot guards the stage order.
 func TestCheckTextInputSnapshot(t *testing.T) {
 	legal := []*textInputView{
-		{Write: textInputExecuted, Submit: textInputNotExecuted, SelectionRestore: textInputUncertain},
-		{Write: textInputUncertain, Submit: textInputNotExecuted, SelectionRestore: textInputUncertain},
 		{Write: textInputNotExecuted, Submit: textInputNotExecuted},
 		{Write: textInputUncertain, Submit: textInputNotExecuted},
 		{Write: textInputExecuted, Submit: textInputNotExecuted},
@@ -3403,9 +3398,6 @@ func TestCheckTextInputSnapshot(t *testing.T) {
 		t.Fatalf("absent snapshot rejected: %s", failure.reason)
 	}
 	illegal := []*textInputView{
-		{Write: textInputNotExecuted, Submit: textInputNotExecuted, SelectionRestore: textInputUncertain},
-		{Write: textInputExecuted, Submit: textInputExecuted, SelectionRestore: textInputUncertain},
-		{Write: textInputExecuted, Submit: textInputNotExecuted, SelectionRestore: textInputExecuted},
 		{Write: "", Submit: textInputNotExecuted},
 		{Write: textInputNotExecuted, Submit: textInputExecuted},
 		{Write: textInputUncertain, Submit: textInputUncertain},

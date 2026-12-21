@@ -71,21 +71,22 @@ Read `trigger`, `matched`, and the tree together. A timeout can still yield usab
 
 ## 5. Separate writing, submitting, and verifying
 
-Check the recipient or destination and submission authority before typing. `act(text)` focuses and replaces without submitting by default (`auto_submit=false`), fitting drafts, clearing, multi-field forms, and review. Pass `auto_submit=true` (optionally with `submit_ref` for a submit button) or tap submit separately after checking the draft. Avoid a second submit after a successful automatic submission.
+Check destination and submit authority first. `act(text)` focuses and replaces without submitting by default (`auto_submit=false`), for drafts, clearing and forms. Pass `auto_submit=true` (optionally with `submit_ref` for a submit button) or tap submit separately after checking. Avoid a second submit after a successful automatic submission.
 
-Prefer the intended field’s ref. Write confirmation holds at verification time only—the app may still reformat or truncate text later—and verification may briefly move and restore the cursor.
+Prefer the field’s ref. Confirmation holds at verification only—the app may later reformat or truncate text. Write-only calls omit `text_input`; `auto_submit=true` calls report `text_input.write` and `text_input.submit`. Warnings without user text: `text_focus_conflict` (extra focused editor), `text_readback_mismatch` (content differs; `stage=verify` with `expected_len` and `actual_len`), and `text_readback_unavailable` (readback unavailable).
 
-**When a result is incomplete**, read execution outcome, `text_input` stages, and available UI independently.
+**When a result is incomplete**, read outcome, `text_input`, warnings, and UI independently.
 
 | Evidence | Next decision |
 | --- | --- |
-| `text_input.selection_restore=uncertain` | Overall `outcome` is `uncertain` (not `partial` or `executed`), even on a write-only call. Automatic submission was blocked and the cursor may have moved. Preserve any confirmed write, honor STOP or loss of control, and check the field and cursor before continuing. |
-| Write executed, submit not executed (`outcome=partial`) | On an `auto_submit=true` call without a `selection_restore` warning, verify the field and destination and complete only the missing submit step if sending was requested. If only a draft was wanted, do not submit and preserve the editable window (§8). |
+| Write-only `text_readback_mismatch` or `text_readback_unavailable` | Still `outcome=executed` with a post observation. Check warning and field; do not retry blindly. |
+| Write executed, submit not executed (`outcome=partial`) | No submit was sent. Use the fresh ready `O`, verify field and destination, and complete only a missing requested submit. For a draft, do not submit; keep the editable window (§8). |
+| `focus_unconfirmed` with a fresh ready `O` | The focus tap opened a new page without writing. `outcome=uncertain`, recovery omitted; continue from that `O` rather than observing again. |
 | Submit uncertain | Check via `status(P)` and look for the matching sent item or receipt. A draft still on screen or a missing receipt alone does not prove failure. |
 | Action executed, post-action tree or image failed | Recover missing evidence without replaying the action; a failed burst never justifies replay. |
 | Action not executed | Fix the cause. Reuse `O` only if it stays ready (such as after pre-claim rejection) and follow returned recovery guidance. |
 
-For sends, bookings, or other consequential actions, match evidence to this request (an older receipt can mislead). If outcome remains uncertain and retrying could duplicate the effect, stop and explain what is known.
+For consequential actions, match evidence to this request (older receipts can mislead). If outcome stays uncertain and retrying could duplicate the effect, stop and explain what is known.
 
 ## 6. Change course when progress stalls
 

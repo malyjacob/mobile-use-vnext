@@ -1,0 +1,871 @@
+package engine
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/malyjacob/mobile-use-vnext/internal/device"
+	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
+)
+
+var (
+	twoTierBounds      = device.Rect{Left: 100, Top: 300, Right: 900, Bottom: 400}
+	twoTierGhostBounds = device.Rect{Left: 100, Top: 900, Right: 900, Bottom: 1000}
+)
+
+func twoTierPage(source, focused, ghostFocused bool, text string) captureStep {
+	return proposalCaptureStep(func(d device.Display) device.Capture {
+		root := revalRoot(d.ID, 1)
+		node := revalEditText(1, 0, 1, d.ID, twoTierBounds, text, "editor", "editor_box", focused)
+		if source {
+			node.TextSource, node.HasWindowID, node.WindowID =
+				"12345678-abcd-4321-8765-123456789abc:1", true, 7
+		}
+		nodes := []device.RawNode{root, node}
+		if ghostFocused {
+			ghost := revalEditText(2, 0, 1, d.ID, twoTierGhostBounds, "", "ghost", "ghost_box", true)
+			if source {
+				ghost.TextSource, ghost.HasWindowID, ghost.WindowID =
+					"12345678-abcd-4321-8765-123456789abd:2", true, 7
+			}
+			nodes[0].Children = []int{1, 2}
+			nodes = append(nodes, ghost)
+		}
+		return revalCapture(d, nodes...)
+	})
+}
+
+func newTwoTierHarness(t *testing.T, initial captureStep) (*harness, *textEvDevice, string, string) {
+	t.Helper()
+	h, rec := newRevalHarness(t)
+	dev := &textEvDevice{revalDevice: rec}
+	h.engine.dev = dev
+	h.device.scriptCaptures(initial)
+	start := h.startSession()
+	input := findRole(currentTree(t, h.engine).Root, protocol.RoleInput)
+	if input == nil {
+		t.Fatal("two-tier fixture input not found")
+	}
+	return h, dev, start.Observation.ID, input.Ref
+}
+
+func fastTextDeliverySettle(h *harness) {
+	fast := SettlePolicy{
+		Enabled: true, MinSamples: 2, MaxSamples: 2,
+		MinDwell: time.Millisecond, MaxBudget: 60 * time.Millisecond, InitialDelay: time.Millisecond,
+	}
+	h.engine.cfg.Settle.Act = fast
+	h.engine.cfg.Settle.ActTextWrite = fast
+}
+
+func coordinateTextRequest(obsRef string, x, y int, text string) *protocol.ActRequest {
+	return &protocol.ActRequest{
+		Reference: obsRef,
+		Operation: protocol.Operation{
+			Type: "text", Target: &protocol.Target{X: x, Y: y}, Text: text,
+		},
+	}
+}
+
+func TestReadbackMatchesAndClassification(t *testing.T) {
+	empty, placeholder := "", "占位"
+	if !readbackMatches("", &empty, false, false) {
+		t.Fatal("exact empty readback must match")
+	}
+	if readbackMatches("", nil, true, true) {
+		t.Fatal("nil value matched")
+	}
+	if !readbackMatches("", &placeholder, true, true) {
+		t.Fatal("accepted empty write must trust hintMatchesText")
+	}
+	if readbackMatches("搜索", &placeholder, true, true) {
+		t.Fatal("non-empty expectation trusted hintMatchesText")
+	}
+	if readbackMatches("", &placeholder, true, false) {
+		t.Fatal("rejected write trusted hintMatchesText")
+	}
+	cases := []struct {
+		expected, actual, reason string
+		expectedLen, actualLen   int
+	}{
+		{"", "x", textMismatchClearedNonEmpty, 0, 1},
+		{"a\nb", "a b", textMismatchWhitespace, 3, 3},
+		{"hello", "hi", textMismatchLengthChanged, 5, 2},
+		{"abc", "abd", textMismatchContentChanged, 3, 3},
+		{"😀", "😁", textMismatchContentChanged, 1, 1},
+	}
+	for _, tc := range cases {
+		reason, expectedLen, actualLen := classifyReadbackMismatch(tc.expected, tc.actual)
+		if reason != tc.reason || expectedLen != tc.expectedLen || actualLen != tc.actualLen {
+			t.Fatalf("classify(%q,%q) = %s/%d/%d, want %s/%d/%d",
+				tc.expected, tc.actual, reason, expectedLen, actualLen,
+				tc.reason, tc.expectedLen, tc.actualLen)
+		}
+	}
+}
+
+func TestTextTwoTierMismatchMatrix(t *testing.T) {
+	cases := []struct {
+		name, expected, actual, reason string
+		expectedLen, actualLen         int
+	}{
+		{"cleared_non_empty", "", "x", textMismatchClearedNonEmpty, 0, 1},
+		{"whitespace_normalized", "a\nb", "a b", textMismatchWhitespace, 3, 3},
+		{"length_changed", "hello", "hel", textMismatchLengthChanged, 5, 3},
+		{"content_changed", "abc", "abd", textMismatchContentChanged, 3, 3},
+	}
+	for _, tc := range cases {
+		for _, autoSubmit := range []bool{false, true} {
+			label := tc.name + ":write_only"
+			if autoSubmit {
+				label = tc.name + ":auto"
+			}
+			t.Run(label, func(t *testing.T) {
+				h, dev, obsRef, ref := newTwoTierHarness(t, twoTierPage(true, true, false, "old"))
+				fastTextDeliverySettle(h)
+				h.device.scriptCaptures(twoTierPage(true, true, false, tc.actual))
+				actual := tc.actual
+				dev.setSteps = []textSetStep{{result: device.TextResult{
+					CandidateCount: 1, Value: &actual, Issued: true, Accepted: true,
+					Focused: true, Receipt: device.DispatchTerminated,
+				}}}
+				dev.getSteps = []textGetStep{
+					textVerifyRead(tc.actual), textVerifyRead(tc.actual), textVerifyRead(tc.actual),
+				}
+				auto := autoSubmit
+				opID := "PtwoTierMismatchWrite"
+				if autoSubmit {
+					opID = "PtwoTierMismatchAuto"
+				}
+				result := h.actWith(t, opID, textFlowRequest(obsRef, ref, tc.expected, &auto))
+				if len(result.Warnings) != 1 {
+					t.Fatalf("warnings = %+v, want one mismatch warning", result.Warnings)
+				}
+				w := result.Warnings[0]
+				if w.Code != "text_readback_mismatch" || w.Stage != "verify" || w.Reason != tc.reason ||
+					w.ExpectedLen == nil || *w.ExpectedLen != tc.expectedLen ||
+					w.ActualLen == nil || *w.ActualLen != tc.actualLen || len(w.Refs) != 0 {
+					t.Fatalf("warning = %+v", w)
+				}
+				if autoSubmit {
+					if result.Outcome != OutcomePartial || result.Error == nil ||
+						result.Error.Code != protocol.CodeTextSubmitNotExecuted {
+						t.Fatalf("auto outcome=%q error=%+v, want partial", result.Outcome, result.Error)
+					}
+					details := textDetailsOf(t, result)
+					requireTextDetail(t, details, "stage", "verify")
+					requireTextDetail(t, details, "reason", "readback_mismatch")
+					requireTextInput(t, result, protocol.TextInputExecuted, protocol.TextInputNotExecuted)
+					if result.Observation == nil || result.Observation.Status != "complete" || result.Observation.ID == "" {
+						t.Fatalf("partial observation = %+v, want ready fresh O", result.Observation)
+					}
+					if result.Recovery != nil {
+						t.Fatalf("partial first response recovery = %+v, want omitted", result.Recovery)
+					}
+				} else {
+					if result.Outcome != OutcomeExecuted || result.Error != nil {
+						t.Fatalf("write-only outcome=%q error=%+v, want executed", result.Outcome, result.Error)
+					}
+					if result.TextInput != nil {
+						t.Fatalf("write-only text_input = %+v, want omitted", result.TextInput)
+					}
+					if result.Observation == nil || result.Observation.Status != "complete" || result.Observation.ID == "" {
+						t.Fatalf("write-only observation = %+v, want ready fresh O", result.Observation)
+					}
+				}
+				tap, set, get, key := dev.counts()
+				if tap != 0 || set != 1 || get != 3 || key != 0 {
+					t.Fatalf("primitive calls tap=%d set=%d get=%d key=%d, want 0/1/3/0", tap, set, get, key)
+				}
+			})
+		}
+	}
+}
+
+func TestTextTwoTierUnavailableMatrix(t *testing.T) {
+	cases := []struct {
+		name, reason string
+		get          []textGetStep
+		getCalls     int
+	}{
+		{
+			name: "node_stale", reason: textUnavailableNodeStale,
+			get: []textGetStep{{result: device.TextResult{CandidateCount: 0}}}, getCalls: 1,
+		},
+		{
+			name: "readback_failed", reason: textUnavailableReadbackFailed,
+			get: []textGetStep{
+				{result: device.TextResult{CandidateCount: 1}},
+				{result: device.TextResult{CandidateCount: 1}},
+				{result: device.TextResult{CandidateCount: 1}},
+			},
+			getCalls: 3,
+		},
+	}
+	for _, tc := range cases {
+		for _, autoSubmit := range []bool{false, true} {
+			label := tc.name + ":write_only"
+			if autoSubmit {
+				label = tc.name + ":auto"
+			}
+			t.Run(label, func(t *testing.T) {
+				h, dev, obsRef, ref := newTwoTierHarness(t, twoTierPage(true, true, false, "old"))
+				fastTextDeliverySettle(h)
+				h.device.scriptCaptures(twoTierPage(true, true, false, ""))
+				dev.setSteps = []textSetStep{{result: device.TextResult{
+					CandidateCount: 1, Value: nil, Issued: true, Accepted: true,
+					Receipt: device.DispatchTerminated,
+				}}}
+				dev.getSteps = tc.get
+				auto := autoSubmit
+				opID := "PtwoTierUnavailableWrite"
+				if autoSubmit {
+					opID = "PtwoTierUnavailableAuto"
+				}
+				result := h.actWith(t, opID, textFlowRequest(obsRef, ref, "new", &auto))
+				if len(result.Warnings) != 1 {
+					t.Fatalf("warnings = %+v, want one unavailable warning", result.Warnings)
+				}
+				w := result.Warnings[0]
+				if w.Code != "text_readback_unavailable" || w.Stage != "verify" || w.Reason != tc.reason ||
+					w.ExpectedLen != nil || w.ActualLen != nil || len(w.Refs) != 0 {
+					t.Fatalf("warning = %+v", w)
+				}
+				if autoSubmit {
+					if result.Outcome != OutcomePartial || result.Error == nil ||
+						result.Error.Code != protocol.CodeTextSubmitNotExecuted {
+						t.Fatalf("auto outcome=%q error=%+v, want partial", result.Outcome, result.Error)
+					}
+					details := textDetailsOf(t, result)
+					requireTextDetail(t, details, "stage", "verify")
+					requireTextDetail(t, details, "reason", "readback_unavailable")
+					requireTextInput(t, result, protocol.TextInputExecuted, protocol.TextInputNotExecuted)
+					if result.Observation == nil || result.Recovery != nil {
+						t.Fatalf("partial observation=%t recovery=%+v", result.Observation != nil, result.Recovery)
+					}
+				} else {
+					if result.Outcome != OutcomeExecuted || result.Error != nil {
+						t.Fatalf("write-only outcome=%q error=%+v, want executed", result.Outcome, result.Error)
+					}
+					if result.Observation == nil || result.Observation.Status != "complete" {
+						t.Fatalf("write-only observation = %+v", result.Observation)
+					}
+				}
+				tap, set, get, key := dev.counts()
+				if tap != 0 || set != 1 || get != tc.getCalls || key != 0 {
+					t.Fatalf("primitive calls tap=%d set=%d get=%d key=%d, want 0/1/%d/0",
+						tap, set, get, key, tc.getCalls)
+				}
+			})
+		}
+	}
+}
+
+func TestTextTwoTierAcceptedFalseStaysUncertain(t *testing.T) {
+	for _, autoSubmit := range []bool{false, true} {
+		label := "write_only"
+		if autoSubmit {
+			label = "auto"
+		}
+		t.Run(label, func(t *testing.T) {
+			h, dev, obsRef, ref := newTwoTierHarness(t, twoTierPage(true, true, false, "old"))
+			fastTextDeliverySettle(h)
+			h.device.scriptCaptures(twoTierPage(true, true, false, "other"))
+			other := "other"
+			dev.setSteps = []textSetStep{{result: device.TextResult{
+				CandidateCount: 1, Value: &other, Issued: true, Accepted: false,
+				Receipt: device.DispatchTerminated,
+			}}}
+			dev.getSteps = []textGetStep{
+				textVerifyRead("other"), textVerifyRead("other"), textVerifyRead("other"),
+			}
+			auto := autoSubmit
+			opID := "PtwoTierRejectedWrite"
+			if autoSubmit {
+				opID = "PtwoTierRejectedAuto"
+			}
+			result := h.actWith(t, opID, textFlowRequest(obsRef, ref, "new", &auto))
+			if result.Outcome != OutcomeUncertain || result.Error == nil ||
+				result.Error.Code != protocol.CodeTextResultUnknown {
+				t.Fatalf("outcome=%q error=%+v, want uncertain", result.Outcome, result.Error)
+			}
+			details := textDetailsOf(t, result)
+			requireTextDetail(t, details, "stage", "verify")
+			requireTextDetail(t, details, "reason", "readback_mismatch")
+			if result.Observation != nil || len(result.Warnings) != 0 {
+				t.Fatalf("observation=%+v warnings=%+v", result.Observation, result.Warnings)
+			}
+			if autoSubmit {
+				requireTextInput(t, result, protocol.TextInputUncertain, protocol.TextInputNotExecuted)
+			} else if result.TextInput != nil {
+				t.Fatalf("write-only text_input = %+v, want omitted", result.TextInput)
+			}
+			tap, set, get, key := dev.counts()
+			if tap != 0 || set != 1 || get != 3 || key != 0 {
+				t.Fatalf("primitive calls tap=%d set=%d get=%d key=%d, want 0/1/3/0", tap, set, get, key)
+			}
+		})
+	}
+}
+
+func TestTextHintClearTrustRules(t *testing.T) {
+	t.Run("clear_hint_accepted_is_executed", func(t *testing.T) {
+		h, dev, obsRef, ref := newTwoTierHarness(t, twoTierPage(true, true, false, "hello"))
+		fastTextDeliverySettle(h)
+		h.device.scriptCaptures(twoTierPage(true, true, false, ""))
+		placeholder := "占位"
+		dev.setSteps = []textSetStep{{result: device.TextResult{
+			CandidateCount: 1, Value: &placeholder, Issued: true, Accepted: true,
+			HintMatchesText: true, Focused: true, Receipt: device.DispatchTerminated,
+		}}}
+		auto := false
+		result := h.actWith(t, "PhintClear", textFlowRequest(obsRef, ref, "", &auto))
+		if result.Outcome != OutcomeExecuted || result.Error != nil || len(result.Warnings) != 0 {
+			t.Fatalf("outcome=%q error=%+v warnings=%+v", result.Outcome, result.Error, result.Warnings)
+		}
+		tap, set, get, key := dev.counts()
+		if tap != 0 || set != 1 || get != 0 || key != 0 {
+			t.Fatalf("primitive calls tap=%d set=%d get=%d key=%d, want 0/1/0/0", tap, set, get, key)
+		}
+	})
+
+	t.Run("nonempty_hint_not_trusted", func(t *testing.T) {
+		h, dev, obsRef, ref := newTwoTierHarness(t, twoTierPage(true, true, false, "old"))
+		fastTextDeliverySettle(h)
+		h.device.scriptCaptures(twoTierPage(true, true, false, "搜索提示"))
+		placeholder := "搜索提示"
+		dev.setSteps = []textSetStep{{result: device.TextResult{
+			CandidateCount: 1, Value: &placeholder, Issued: true, Accepted: true,
+			HintMatchesText: true, Focused: true, Receipt: device.DispatchTerminated,
+		}}}
+		read := device.TextResult{CandidateCount: 1, Value: &placeholder, HintMatchesText: true}
+		dev.getSteps = []textGetStep{{result: read}, {result: read}, {result: read}}
+		auto := false
+		result := h.actWith(t, "PhintNonEmpty", textFlowRequest(obsRef, ref, "搜索", &auto))
+		if result.Outcome != OutcomeExecuted || len(result.Warnings) != 1 {
+			t.Fatalf("outcome=%q warnings=%+v", result.Outcome, result.Warnings)
+		}
+		w := result.Warnings[0]
+		if w.Code != "text_readback_mismatch" || w.Reason != textMismatchLengthChanged ||
+			w.ExpectedLen == nil || *w.ExpectedLen != 2 || w.ActualLen == nil || *w.ActualLen != 4 {
+			t.Fatalf("warning = %+v", w)
+		}
+	})
+
+	t.Run("rejected_clear_hint_not_trusted", func(t *testing.T) {
+		h, dev, obsRef, ref := newTwoTierHarness(t, twoTierPage(true, true, false, "old"))
+		fastTextDeliverySettle(h)
+		h.device.scriptCaptures(twoTierPage(true, true, false, "占位"))
+		placeholder := "占位"
+		dev.setSteps = []textSetStep{{result: device.TextResult{
+			CandidateCount: 1, Value: &placeholder, Issued: true, Accepted: false,
+			HintMatchesText: true, Focused: true, Receipt: device.DispatchTerminated,
+		}}}
+		read := device.TextResult{CandidateCount: 1, Value: &placeholder, HintMatchesText: true}
+		dev.getSteps = []textGetStep{{result: read}, {result: read}, {result: read}}
+		auto := false
+		result := h.actWith(t, "PhintRejected", textFlowRequest(obsRef, ref, "", &auto))
+		if result.Outcome != OutcomeUncertain || result.Error == nil ||
+			result.Error.Code != protocol.CodeTextResultUnknown || len(result.Warnings) != 0 || result.Observation != nil {
+			t.Fatalf("outcome=%q error=%+v warnings=%+v obs=%+v",
+				result.Outcome, result.Error, result.Warnings, result.Observation)
+		}
+		details := textDetailsOf(t, result)
+		requireTextDetail(t, details, "stage", "verify")
+		requireTextDetail(t, details, "reason", "readback_mismatch")
+	})
+
+	t.Run("cleared_blur_stays_executed", func(t *testing.T) {
+		h, dev, obsRef, ref := newTwoTierHarness(t, twoTierPage(true, true, false, "draft"))
+		fastTextDeliverySettle(h)
+		h.device.scriptCaptures(twoTierPage(true, true, false, ""))
+		empty := ""
+		dev.setSteps = []textSetStep{{result: device.TextResult{
+			CandidateCount: 1, Value: &empty, Issued: true, Accepted: true,
+			Focused: false, Receipt: device.DispatchTerminated,
+		}}}
+		auto := false
+		result := h.actWith(t, "PhintBlur", textFlowRequest(obsRef, ref, "", &auto))
+		if result.Outcome != OutcomeExecuted || len(result.Warnings) != 0 {
+			t.Fatalf("outcome=%q warnings=%+v", result.Outcome, result.Warnings)
+		}
+	})
+}
+
+func TestTextFocusConflictWarningRefs(t *testing.T) {
+	t.Run("mapped_ghost", func(t *testing.T) {
+		h, dev, obsRef, ref := newTwoTierHarness(t, twoTierPage(true, true, true, "old"))
+		fastTextDeliverySettle(h)
+		ghost := mustFindNodeByTextOrResource(t, currentTree(t, h.engine).Root, "ghost").Ref
+		h.device.scriptCaptures(twoTierPage(true, true, true, "hello"))
+		dev.setSteps = []textSetStep{{result: exactText("hello")}}
+		auto := false
+		result := h.actWith(t, "PfocusClash", textFlowRequest(obsRef, ref, "hello", &auto))
+		if result.Outcome != OutcomeExecuted || result.Error != nil {
+			t.Fatalf("outcome=%q error=%+v", result.Outcome, result.Error)
+		}
+		if len(result.Warnings) != 1 {
+			t.Fatalf("warnings = %+v", result.Warnings)
+		}
+		w := result.Warnings[0]
+		if w.Code != "text_focus_conflict" || w.Stage != "focus" || w.Reason != "multiple_focused_editors" ||
+			len(w.Refs) != 1 || w.Refs[0] != ghost {
+			t.Fatalf("warning = %+v, want refs=[%s]", w, ghost)
+		}
+	})
+
+	t.Run("unmapped_ghost_omits_refs", func(t *testing.T) {
+		h, dev, obsRef, ref := newTwoTierHarness(t, twoTierPage(true, true, false, "old"))
+		fastTextDeliverySettle(h)
+		h.device.scriptCaptures(twoTierPage(true, true, true, "hello"))
+		dev.setSteps = []textSetStep{{result: exactText("hello")}}
+		auto := false
+		result := h.actWith(t, "PfocusClashUnmapped", textFlowRequest(obsRef, ref, "hello", &auto))
+		if result.Outcome != OutcomeExecuted || len(result.Warnings) != 1 {
+			t.Fatalf("outcome=%q warnings=%+v", result.Outcome, result.Warnings)
+		}
+		w := result.Warnings[0]
+		if w.Code != "text_focus_conflict" || w.Stage != "focus" || w.Reason != "multiple_focused_editors" ||
+			len(w.Refs) != 0 {
+			t.Fatalf("warning = %+v, want no refs", w)
+		}
+	})
+}
+
+func TestTextAutoSubmitEnterFocusConflictAndSourceGates(t *testing.T) {
+	t.Run("dual_focus_enter_blocked_as_partial", func(t *testing.T) {
+		h, dev, obsRef, ref := newTwoTierHarness(t, twoTierPage(true, true, true, "old"))
+		fastTextDeliverySettle(h)
+		ghost := mustFindNodeByTextOrResource(t, currentTree(t, h.engine).Root, "ghost").Ref
+		h.device.scriptCaptures(twoTierPage(true, true, true, "hello"))
+		dev.setSteps = []textSetStep{{result: exactText("hello")}}
+		value := "hello"
+		dev.getSteps = []textGetStep{{result: device.TextResult{
+			CandidateCount: 1, Value: &value, Focused: true,
+		}}}
+		auto := true
+		result := h.actWith(t, "PenterClash", textFlowRequest(obsRef, ref, "hello", &auto))
+		if result.Outcome != OutcomePartial || result.Error == nil ||
+			result.Error.Code != protocol.CodeTextSubmitNotExecuted {
+			t.Fatalf("outcome=%q error=%+v, want partial", result.Outcome, result.Error)
+		}
+		details := textDetailsOf(t, result)
+		requireTextDetail(t, details, "stage", "submit")
+		requireTextDetail(t, details, "reason", "submit_context_unconfirmed")
+		requireTextInput(t, result, protocol.TextInputExecuted, protocol.TextInputNotExecuted)
+		if len(result.Warnings) != 1 || result.Warnings[0].Code != "text_focus_conflict" ||
+			len(result.Warnings[0].Refs) != 1 || result.Warnings[0].Refs[0] != ghost {
+			t.Fatalf("warnings = %+v", result.Warnings)
+		}
+		if result.Observation == nil || result.Observation.Status != "complete" || result.Recovery != nil {
+			t.Fatalf("observation=%+v recovery=%+v", result.Observation, result.Recovery)
+		}
+		tap, set, _, key := dev.counts()
+		if tap != 0 || set != 1 || key != 0 {
+			t.Fatalf("tap=%d set=%d key=%d, want 0/1/0", tap, set, key)
+		}
+	})
+
+	t.Run("lost_focus_enter_blocked_as_partial", func(t *testing.T) {
+		h, dev, obsRef, ref := newTwoTierHarness(t, twoTierPage(true, true, false, "old"))
+		fastTextDeliverySettle(h)
+		h.device.scriptCaptures(twoTierPage(true, true, false, "hello"))
+		dev.setSteps = []textSetStep{{result: exactText("hello")}}
+		value := "hello"
+		dev.getSteps = []textGetStep{{result: device.TextResult{
+			CandidateCount: 1, Value: &value, Focused: false,
+		}}}
+		auto := true
+		result := h.actWith(t, "PenterBlur", textFlowRequest(obsRef, ref, "hello", &auto))
+		if result.Outcome != OutcomePartial || result.Error == nil ||
+			result.Error.Code != protocol.CodeTextSubmitNotExecuted {
+			t.Fatalf("outcome=%q error=%+v, want partial", result.Outcome, result.Error)
+		}
+		details := textDetailsOf(t, result)
+		requireTextDetail(t, details, "stage", "submit")
+		requireTextDetail(t, details, "reason", "submit_target_unconfirmed")
+		tap, set, get, key := dev.counts()
+		if tap != 0 || set != 1 || get != 1 || key != 0 {
+			t.Fatalf("tap=%d set=%d get=%d key=%d, want 0/1/1/0", tap, set, get, key)
+		}
+	})
+
+	t.Run("source_candidate_zero_never_rebinds", func(t *testing.T) {
+		h, dev, obsRef, ref := newTwoTierHarness(t, twoTierPage(true, true, false, "old"))
+		fastTextDeliverySettle(h)
+		h.device.scriptCaptures(twoTierPage(true, true, false, "hello"))
+		dev.setSteps = []textSetStep{{result: exactText("hello")}}
+		dev.getSteps = []textGetStep{{result: device.TextResult{CandidateCount: 0}}}
+		auto := true
+		result := h.actWith(t, "PenterStale", textFlowRequest(obsRef, ref, "hello", &auto))
+		if result.Outcome != OutcomePartial || result.Error == nil ||
+			result.Error.Code != protocol.CodeTextSubmitNotExecuted {
+			t.Fatalf("outcome=%q error=%+v, want partial", result.Outcome, result.Error)
+		}
+		details := textDetailsOf(t, result)
+		requireTextDetail(t, details, "stage", "submit")
+		requireTextDetail(t, details, "reason", "submit_target_unconfirmed")
+		_, set, get, key := dev.counts()
+		if set != 1 || get != 1 || key != 0 {
+			t.Fatalf("set=%d get=%d key=%d, want 1/1/0", set, get, key)
+		}
+	})
+}
+
+func TestTextFocusUnconfirmedDeliveryAndReplay(t *testing.T) {
+	setFocusPollDelays(t, time.Millisecond, time.Millisecond)
+	h, dev, obsRef, _ := newTwoTierHarness(t, twoTierPage(true, false, false, "old"))
+	fastTextDeliverySettle(h)
+	h.device.scriptCaptures(
+		twoTierPage(true, false, false, "old"),
+		twoTierPage(true, false, false, "old"),
+		twoTierPage(true, false, false, "old"),
+		twoTierPage(true, false, false, "old"),
+		twoTierPage(true, true, false, "new"),
+	)
+	req := coordinateTextRequest(obsRef, 500, 350, "hello")
+	result := h.actWith(t, "PfocusDelivered", req)
+	if result.Outcome != OutcomeUncertain || result.Error == nil ||
+		result.Error.Code != protocol.CodeTextTargetUnknown || result.HTTPStatus != 0 {
+		t.Fatalf("outcome=%q error=%+v http=%d", result.Outcome, result.Error, result.HTTPStatus)
+	}
+	details := textDetailsOf(t, result)
+	requireTextDetail(t, details, "stage", "focus")
+	requireTextDetail(t, details, "reason", "focus_unconfirmed")
+	requireTextDispatch(t, details, "dispatched", "not_attempted", "not_attempted")
+	if result.Observation == nil || result.Observation.Status != "complete" ||
+		result.Observation.ID == "" || result.Observation.ID == obsRef {
+		t.Fatalf("focus delivery observation = %+v", result.Observation)
+	}
+	if result.Recovery != nil {
+		t.Fatalf("focus delivery recovery = %+v, want omitted", result.Recovery)
+	}
+	if result.TextInput != nil || len(result.Warnings) != 0 {
+		t.Fatalf("text_input=%+v warnings=%+v, want omitted", result.TextInput, result.Warnings)
+	}
+	tap, set, _, key := dev.counts()
+	if tap != 1 || set != 0 || key != 0 {
+		t.Fatalf("tap=%d set=%d key=%d, want 1/0/0", tap, set, key)
+	}
+
+	status, apiErr := h.engine.Status("agent", result.OperationID)
+	if apiErr != nil || status == nil {
+		t.Fatalf("status(P) = %+v err=%+v", status, apiErr)
+	}
+	if status.Observation != nil {
+		t.Fatalf("status(P) observation = %+v, want omitted", status.Observation)
+	}
+	requireObserveRecovery(t, status.Recovery)
+
+	duplicate, apiErr := h.engine.Act(context.Background(), "agent", result.OperationID, req)
+	if apiErr != nil || duplicate == nil {
+		t.Fatalf("duplicate P = %+v err=%+v", duplicate, apiErr)
+	}
+	if duplicate.Observation != nil {
+		t.Fatalf("duplicate P observation = %+v, want omitted", duplicate.Observation)
+	}
+	requireObserveRecovery(t, duplicate.Recovery)
+}
+
+func TestTextFocusUnconfirmedDeliveryFailureDropsPlaceholder(t *testing.T) {
+	setFocusPollDelays(t, time.Millisecond, time.Millisecond)
+	h, dev, obsRef, _ := newTwoTierHarness(t, twoTierPage(true, false, false, "old"))
+	fastTextDeliverySettle(h)
+	h.device.scriptCaptures(twoTierPage(true, false, false, "old"), failingCapture())
+	req := coordinateTextRequest(obsRef, 500, 350, "hello")
+	result := h.actWith(t, "PfocusFailed", req)
+	if result.Outcome != OutcomeUncertain || result.Error == nil ||
+		result.Error.Code != protocol.CodeTextTargetUnknown {
+		t.Fatalf("outcome=%q error=%+v", result.Outcome, result.Error)
+	}
+	details := textDetailsOf(t, result)
+	requireTextDetail(t, details, "stage", "focus")
+	requireTextDetail(t, details, "reason", "focus_unconfirmed")
+	requireTextDispatch(t, details, "dispatched", "not_attempted", "not_attempted")
+	if result.Observation != nil {
+		t.Fatalf("failed focus delivery returned observation = %+v", result.Observation)
+	}
+	requireObserveRecovery(t, result.Recovery)
+	tap, set, _, key := dev.counts()
+	if tap != 1 || set != 0 || key != 0 {
+		t.Fatalf("tap=%d set=%d key=%d, want 1/0/0", tap, set, key)
+	}
+}
+
+func TestTextFocusUnknownReceiptDoesNotDeliver(t *testing.T) {
+	h, dev, obsRef, _ := newTwoTierHarness(t, twoTierPage(true, false, false, "old"))
+	fastTextDeliverySettle(h)
+	h.device.scriptCaptures(twoTierPage(true, false, false, "old"))
+	unknown := device.DispatchUnknown
+	dev.tapReceipt = &unknown
+	before := h.device.captureCount()
+	req := coordinateTextRequest(obsRef, 500, 350, "hello")
+	result := h.actWith(t, "PfocusUnknown", req)
+	if result.Outcome != OutcomeUncertain || result.Error == nil ||
+		result.Error.Code != protocol.CodeActionUnknown {
+		t.Fatalf("outcome=%q error=%+v", result.Outcome, result.Error)
+	}
+	details := textDetailsOf(t, result)
+	requireTextDetail(t, details, "stage", "focus")
+	requireTextDetail(t, details, "reason", "focus_unconfirmed")
+	requireTextDispatch(t, details, "unknown", "not_attempted", "not_attempted")
+	if result.Observation != nil {
+		t.Fatalf("unknown receipt delivered observation = %+v", result.Observation)
+	}
+	requireObserveRecovery(t, result.Recovery)
+	if got := h.device.captureCount() - before; got != 1 {
+		t.Fatalf("captures = %d, want only the revalidation frame", got)
+	}
+}
+
+type blockingTextReadDevice struct {
+	*textEvDevice
+}
+
+func (d *blockingTextReadDevice) GetTextOnDisplay(ctx context.Context, target device.TextTarget) (device.TextResult, error) {
+	<-ctx.Done()
+	return device.TextResult{}, ctx.Err()
+}
+
+func TestTextVerifyReadbackTimeoutBothTiers(t *testing.T) {
+	for _, autoSubmit := range []bool{false, true} {
+		label := "write_only"
+		if autoSubmit {
+			label = "auto"
+		}
+		t.Run(label, func(t *testing.T) {
+			h, dev, obsRef, ref := newTwoTierHarness(t, twoTierPage(true, true, false, "old"))
+			fastTextDeliverySettle(h)
+			h.device.scriptCaptures(twoTierPage(true, true, false, ""))
+			h.engine.dev = &blockingTextReadDevice{textEvDevice: dev}
+			dev.setSteps = []textSetStep{{result: device.TextResult{
+				CandidateCount: 1, Value: nil, Issued: true, Accepted: true,
+				Receipt: device.DispatchTerminated,
+			}}}
+			auto := autoSubmit
+			opID := "PverifyTimeoutWrite"
+			if autoSubmit {
+				opID = "PverifyTimeoutAuto"
+			}
+			result := h.actWith(t, opID, textFlowRequest(obsRef, ref, "new", &auto))
+			if len(result.Warnings) != 1 {
+				t.Fatalf("warnings = %+v", result.Warnings)
+			}
+			w := result.Warnings[0]
+			if w.Code != "text_readback_unavailable" || w.Reason != textUnavailableReadbackTimeout {
+				t.Fatalf("warning = %+v", w)
+			}
+			if autoSubmit {
+				if result.Outcome != OutcomePartial || result.Error == nil ||
+					result.Error.Code != protocol.CodeTextSubmitNotExecuted {
+					t.Fatalf("outcome=%q error=%+v", result.Outcome, result.Error)
+				}
+			} else if result.Outcome != OutcomeExecuted || result.Error != nil {
+				t.Fatalf("outcome=%q error=%+v", result.Outcome, result.Error)
+			}
+		})
+	}
+}
+
+func TestTextCoordinateDelayedFocusNotEarlyStoppedByElsewhereFocus(t *testing.T) {
+	setFocusPollDelays(t, time.Millisecond, time.Millisecond)
+	h, dev, obsRef, _ := newTwoTierHarness(t, twoTierPage(true, false, true, "old"))
+	fastTextDeliverySettle(h)
+	ghost := mustFindNodeByTextOrResource(t, currentTree(t, h.engine).Root, "ghost").Ref
+	unfocused := twoTierPage(true, false, true, "old")
+	focused := twoTierPage(true, true, true, "hello")
+	h.device.scriptCaptures(unfocused, unfocused, focused)
+	dev.setSteps = []textSetStep{{result: exactText("hello")}}
+	req := coordinateTextRequest(obsRef, 500, 350, "hello")
+	result := h.actWith(t, "PcoordDelayed", req)
+	if result.Outcome != OutcomeExecuted || result.Error != nil {
+		t.Fatalf("outcome=%q error=%+v", result.Outcome, result.Error)
+	}
+	if len(result.Warnings) != 1 || result.Warnings[0].Code != "text_focus_conflict" ||
+		len(result.Warnings[0].Refs) != 1 || result.Warnings[0].Refs[0] != ghost {
+		t.Fatalf("warnings = %+v", result.Warnings)
+	}
+	tap, set, _, key := dev.counts()
+	if tap != 1 || set != 1 || key != 0 {
+		t.Fatalf("tap=%d set=%d key=%d, want 1/1/0", tap, set, key)
+	}
+}
+
+func TestTextEnterFocusConflictClearedAllowsOneEnter(t *testing.T) {
+	h, dev, obsRef, ref := newTwoTierHarness(t, twoTierPage(true, true, true, "old"))
+	fastTextDeliverySettle(h)
+	ghost := mustFindNodeByTextOrResource(t, currentTree(t, h.engine).Root, "ghost").Ref
+	freshWithGhost := twoTierPage(true, true, true, "hello")
+	cleanFresh := twoTierPage(true, true, false, "hello")
+	h.device.scriptCaptures(freshWithGhost, cleanFresh)
+	dev.setSteps = []textSetStep{{result: exactText("hello")}}
+	value := "hello"
+	dev.getSteps = []textGetStep{{result: device.TextResult{
+		CandidateCount: 1, Value: &value, Focused: true,
+	}}}
+	auto := true
+	result := h.actWith(t, "PenterConflictCleared", textFlowRequest(obsRef, ref, "hello", &auto))
+	if result.Outcome != OutcomeExecuted || result.Error != nil {
+		t.Fatalf("outcome=%q error=%+v", result.Outcome, result.Error)
+	}
+	requireTextInput(t, result, protocol.TextInputExecuted, protocol.TextInputExecuted)
+	if len(result.Warnings) != 1 || result.Warnings[0].Code != "text_focus_conflict" ||
+		len(result.Warnings[0].Refs) != 1 || result.Warnings[0].Refs[0] != ghost {
+		t.Fatalf("warnings = %+v", result.Warnings)
+	}
+	tap, set, _, key := dev.counts()
+	if tap != 0 || set != 1 || key != 1 {
+		t.Fatalf("tap=%d set=%d key=%d, want 0/1/1", tap, set, key)
+	}
+}
+
+func TestCommitTextWriteVerifyPartialFreezesAsPartialStageVerify(t *testing.T) {
+	h := newHarness(t)
+	h.startSession()
+	op, session := newClaimedTextOperation(t, h, "PcommitPartial", true)
+	op.TextStage.currentStage = textStageVerify
+	ctx := generationContextFor(h.engine)
+	work := freezeTextWork(op.ID, session, time.Now().Add(time.Minute), ctx)
+	h.engine.mu.Lock()
+	h.engine.work = work
+	h.engine.mu.Unlock()
+	if !h.engine.commitTextWrite(work, op, false) {
+		t.Fatal("commitTextWrite rejected an authorized write")
+	}
+	if op.KnownOutcome != "" {
+		t.Fatalf("KnownOutcome = %q, want empty for auto-submit verify partial", op.KnownOutcome)
+	}
+	if got := textOverallOutcome(op.TextStage); got != OutcomePartial {
+		t.Fatalf("derived outcome = %q, want partial", got)
+	}
+	h.engine.mu.Lock()
+	work.Deadline = time.Now().Add(-time.Second)
+	h.engine.freezeWorkLocked(work)
+	h.engine.mu.Unlock()
+	if op.Outcome != OutcomePartial || op.Error == nil ||
+		op.Error.Code != protocol.CodeTextSubmitNotExecuted {
+		t.Fatalf("frozen outcome=%q error=%+v, want partial stage verify", op.Outcome, op.Error)
+	}
+	requireFrozenSubmitDetails(t, op.Error, "verify", "deadline_exceeded", "not_attempted")
+}
+
+type focusDeadlineContext struct {
+	context.Context
+}
+
+func (focusDeadlineContext) Err() error { return context.DeadlineExceeded }
+func (focusDeadlineContext) Done() <-chan struct{} {
+	done := make(chan struct{})
+	close(done)
+	return done
+}
+
+func TestTextFocusPollDeadlineReportsDeadlineNotRevocation(t *testing.T) {
+	setFocusPollDelays(t, time.Second, time.Second)
+	initial := proposalCaptureStep(func(d device.Display) device.Capture {
+		return focusOwnAnchorPage(d, focusFoldedBounds, false, "resource")
+	})
+	h, _, req, _ := newFocusPollHarness(t, initial, false)
+	h.device.scriptCaptures(initial, func(f *fakeDevice, d device.Display) (device.Capture, error) {
+		h.engine.mu.Lock()
+		if work := h.engine.work; work != nil {
+			work.Ctx = focusDeadlineContext{Context: context.Background()}
+		}
+		h.engine.mu.Unlock()
+		return focusOwnAnchorPage(d, focusFoldedBounds, false, "resource"), nil
+	})
+	result := h.actWith(t, "PfocusDeadline", req)
+	if result.Outcome != OutcomeUncertain || result.Error == nil ||
+		result.Error.Code != protocol.CodeTextResultUnknown {
+		t.Fatalf("outcome=%q error=%+v, want text_result_uncertain", result.Outcome, result.Error)
+	}
+	details := textDetailsOf(t, result)
+	requireTextDetail(t, details, "stage", "focus")
+	requireTextDetail(t, details, "reason", "deadline_exceeded")
+	if _, present := result.Error.Details["dispatch"]; !present {
+		t.Fatalf("details lack dispatch: %+v", details)
+	}
+	if result.Observation != nil {
+		t.Fatalf("deadline focus result returned observation: %+v", result.Observation)
+	}
+	requireObserveRecovery(t, result.Recovery)
+}
+
+func TestTextFocusUnconfirmedRefPathDeliversNewObservation(t *testing.T) {
+	setFocusPollDelays(t, time.Millisecond, time.Millisecond)
+	h, dev, obsRef, ref := newTwoTierHarness(t, twoTierPage(true, false, false, "old"))
+	fastTextDeliverySettle(h)
+	fail := twoTierPage(true, false, false, "old")
+	newPage := twoTierPage(true, true, false, "new")
+	h.device.scriptCaptures(fail, fail, fail, fail, newPage)
+	result := h.actWith(t, "PrefFocusDelivered", textFlowRequest(obsRef, ref, "hello", nil))
+	if result.Outcome != OutcomeUncertain || result.Error == nil ||
+		result.Error.Code != protocol.CodeTextTargetUnknown {
+		t.Fatalf("outcome=%q error=%+v", result.Outcome, result.Error)
+	}
+	details := textDetailsOf(t, result)
+	requireTextDetail(t, details, "stage", "focus")
+	requireTextDetail(t, details, "reason", "focus_unconfirmed")
+	requireTextDispatch(t, details, "dispatched", "not_attempted", "not_attempted")
+	if result.Observation == nil || result.Observation.Status != "complete" || result.Observation.ID == obsRef {
+		t.Fatalf("observation = %+v want delivered new O", result.Observation)
+	}
+	if result.Recovery != nil {
+		t.Fatalf("recovery = %+v, want omitted", result.Recovery)
+	}
+	tap, set, _, key := dev.counts()
+	if tap != 1 || set != 0 || key != 0 {
+		t.Fatalf("tap=%d set=%d key=%d, want 1/0/0", tap, set, key)
+	}
+}
+
+
+func TestTextFocusUnconfirmedImageFailureDropsPlaceholder(t *testing.T) {
+	setFocusPollDelays(t, time.Millisecond, time.Millisecond)
+	h, _, obsRef, _ := newTwoTierHarness(t, twoTierPage(true, false, false, "old"))
+	fastTextDeliverySettle(h)
+	h.device.scriptCaptures(twoTierPage(true, false, false, "old"), failingCapture())
+	req := coordinateTextRequest(obsRef, 500, 350, "hello")
+	req.Image = true
+	result := h.actWith(t, "PfocusImageFailed", req)
+	if result.Outcome != OutcomeUncertain || result.Error == nil ||
+		result.Error.Code != protocol.CodeTextTargetUnknown {
+		t.Fatalf("outcome=%q error=%+v", result.Outcome, result.Error)
+	}
+	details := textDetailsOf(t, result)
+	requireTextDetail(t, details, "stage", "focus")
+	requireTextDetail(t, details, "reason", "focus_unconfirmed")
+	if result.Observation != nil {
+		t.Fatalf("failed image focus delivery returned observation = %+v", result.Observation)
+	}
+	requireObserveRecovery(t, result.Recovery)
+}
+
+
+func TestFreezeTextFocusUnconfirmedKeepsTargetError(t *testing.T) {
+	h := newHarness(t)
+	h.startSession()
+	op, session := newClaimedTextOperation(t, h, "PfreezeFocus", false)
+	op.TextStage.currentStage = textStageFocus
+	op.TextStage.failureReason = textReasonFocusUnconfirmed
+	op.TextStage.dispatchFocus = textDispatchDispatched
+	work := freezeTextWork(op.ID, session, time.Now().Add(-time.Second), context.Background())
+	h.engine.mu.Lock()
+	h.engine.freezeWorkLocked(work)
+	h.engine.mu.Unlock()
+	if op.Outcome != OutcomeUncertain || op.Error == nil ||
+		op.Error.Code != protocol.CodeTextTargetUnknown {
+		t.Fatalf("frozen outcome=%q error=%+v, want focus_unconfirmed uncertain", op.Outcome, op.Error)
+	}
+	details := op.Error.Details
+	if details["stage"] != textStageFocus || details["reason"] != textReasonFocusUnconfirmed {
+		t.Fatalf("frozen details = %+v", details)
+	}
+	dispatch, ok := details["dispatch"].(map[string]any)
+	if !ok || dispatch["focus"] != textDispatchDispatched ||
+		dispatch["write"] != textDispatchNotAttempted || dispatch["submit"] != textDispatchNotAttempted {
+		t.Fatalf("frozen dispatch = %#v", details["dispatch"])
+	}
+	requireObserveRecovery(t, op.Recovery)
+}

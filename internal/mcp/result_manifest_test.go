@@ -125,8 +125,8 @@ var rmfCompositeInventory = map[string]string{
 	"DiagnosisView":     "Summary Issues Schedule ErrorCounts TimingMS Timeline Coverage Truncated Operation Outcome",
 	"DiagnosisSchedule": "OperationID Tool CacheHit QueueDepth WaitMS ExitReason EnqueueSeq AcquireSeq ReleaseSeq ExitSeq",
 	"AppView":           "Kind Items TaskItems HasItems Total HasTotal Truncated CapturedAt DisplayID Foreground Package TaskID Ownership Reused StatePreserved HasStatePreserved SourceDisplayID ForegroundRestore Tasks HasTasks Complete AndroidUserID SourceTaskID TargetTaskIDs HasTargetTaskIDs RemainingTaskIDs HasRemainingTaskIDs TargetPIDs KilledPIDs RemainingPIDs HasTargetPIDs HasKilledPIDs HasRemainingPIDs Restarted HasRestarted PackageState",
-	"TextInputView":     "Write Submit SelectionRestore",
-	"WarningView":       "Code Refs",
+	"TextInputView":     "Write Submit",
+	"WarningView":       "Code Stage Reason ExpectedLen ActualLen Refs",
 	"AutoRecoveryView":  "Strategy OriginalRef RecoveredRef Attempts",
 	"WaitResult":        "Trigger Matched ElapsedMS",
 	"WatchResult":       "FPS RequestedFrames CapturedFrames DroppedFrames Cols Rows ElapsedMS FrameOffsetsMS",
@@ -414,8 +414,6 @@ func TestCanonicalJSONCoversManifest(t *testing.T) {
 // fixtures must keep representable.
 func TestCanonicalTextInputStates(t *testing.T) {
 	cases := []*protocol.TextInputView{
-		{Write: protocol.TextInputUncertain, Submit: protocol.TextInputNotExecuted, SelectionRestore: protocol.TextInputUncertain},
-		{Write: protocol.TextInputExecuted, Submit: protocol.TextInputNotExecuted, SelectionRestore: protocol.TextInputUncertain},
 		{Write: protocol.TextInputNotExecuted, Submit: protocol.TextInputNotExecuted},
 		{Write: protocol.TextInputUncertain, Submit: protocol.TextInputNotExecuted},
 		{Write: protocol.TextInputExecuted, Submit: protocol.TextInputNotExecuted},
@@ -1461,8 +1459,7 @@ func rmfResultFixtures() []rmfFixture {
 			OperationID: "P20",
 			Outcome:     "uncertain",
 			TextInput: &protocol.TextInputView{
-				SelectionRestore: protocol.TextInputUncertain,
-				Write:            protocol.TextInputExecuted, Submit: protocol.TextInputNotExecuted,
+				Write: protocol.TextInputExecuted, Submit: protocol.TextInputNotExecuted,
 			},
 		},
 	}
@@ -1722,7 +1719,13 @@ func rmfResultFixtures() []rmfFixture {
 	}
 
 	return []rmfFixture{
-		{name: "act_warnings", result: protocol.Result{OperationID: "Pwarning", Outcome: "executed", Warnings: []protocol.WarningView{{Code: "ambiguous_point", Refs: []string{"n1", "n2"}}, {Code: "overlapped_trajectory"}}}},
+		{name: "act_warnings", result: protocol.Result{OperationID: "Pwarning", Outcome: "executed", Warnings: []protocol.WarningView{
+			{Code: "ambiguous_point", Refs: []string{"n1", "n2"}},
+			{Code: "text_focus_conflict", Stage: "focus", Reason: "multiple_focused_editors", Refs: []string{"n3"}},
+			{Code: "text_readback_mismatch", Stage: "verify", Reason: "whitespace_normalized",
+				ExpectedLen: rmfPtr(3), ActualLen: rmfPtr(3)},
+			{Code: "text_readback_unavailable", Stage: "verify", Reason: "node_stale"},
+		}}},
 		full, delta, query, snap, watch, actWatchComplete, actWatchFailed,
 		appFind, appList, appListUnknownForeground, appOpen, appClaim, appHandoff, appClose, appKill,
 		scrollNotObserved, scrollUnknownEffect, notSampled,

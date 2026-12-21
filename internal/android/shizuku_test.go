@@ -484,14 +484,10 @@ func TestShizukuTextWriteChecksPermissionBeforeRPC(t *testing.T) {
 	if !strings.Contains(deniedOrder, "permission") {
 		t.Fatalf("a denied write did not recheck permission: %v", deniedOrder)
 	}
-	result, err = d.SelectSourceText(ctx, sourceFixture(), 0, true)
-	if CodeOf(err) != CodeAvailability || result.Receipt != device.DispatchNotDispatched {
-		t.Fatal("selection bypassed denied permission")
-	}
 	orderMu.Lock()
 	defer orderMu.Unlock()
-	if rpcHits != 0 || order[len(order)-1] != "permission" {
-		t.Fatal("denied selection reached RPC or skipped permission check")
+	if rpcHits != 0 {
+		t.Fatal("a denied write reached RPC")
 	}
 }
 

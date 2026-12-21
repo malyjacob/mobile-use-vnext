@@ -2,9 +2,11 @@ package mcp
 
 import (
 	"bytes"
-	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
 )
 
 func TestWarningsTestDecoderStrict(t *testing.T) {
@@ -13,7 +15,7 @@ func TestWarningsTestDecoderStrict(t *testing.T) {
 		"warning code=ambiguous_point code=overlapped_point",
 		"warning refs=n1 code=ambiguous_point",
 		"warning code=ambiguous_point\nwarning code=ambiguous_point",
-		"warning code=ambiguous_point\nwarning code=overlapped_point\nwarning code=overlapped_trajectory",
+		"warning code=ambiguous_point\nwarning code=overlapped_point\nwarning code=overlapped_trajectory\nwarning code=text_focus_conflict stage=focus reason=multiple_focused_editors\nwarning code=text_readback_unavailable stage=verify reason=node_stale",
 		"warning code=ambiguous_point\njson v1 path=\"/warnings\" value=null",
 		"json v1 path=\"/warnings\" value=null\nwarning code=ambiguous_point",
 		"json v1 path=\"/warnings\" value=[null]\nwarning code=ambiguous_point",
@@ -25,8 +27,8 @@ func TestWarningsTestDecoderStrict(t *testing.T) {
 }
 
 func TestWarningsProjection(t *testing.T) {
-	good, _ := encodeResultText([]byte(`{"warnings":[{"code":"ambiguous_point","refs":["n1","n2"]},{"code":"overlapped_trajectory"}]}`), false, "")
-	if !strings.Contains(good, "warning code=ambiguous_point refs=n1,n2\nwarning code=overlapped_trajectory\n") {
+	good, _ := encodeResultText([]byte(`{"warnings":[{"code":"ambiguous_point","refs":["n1","n2"]},{"code":"text_readback_mismatch","stage":"verify","reason":"length_changed","expected_len":7,"actual_len":5}]}`), false, "")
+	if !strings.Contains(good, "warning code=ambiguous_point refs=n1,n2\nwarning code=text_readback_mismatch stage=verify reason=length_changed expected_len=7 actual_len=5\n") {
 		t.Fatal(good)
 	}
 	bad, _ := encodeResultText([]byte(`{"warnings":[{"code":"ambiguous_point"},{"code":"bad"}]}`), false, "")
@@ -36,7 +38,12 @@ func TestWarningsProjection(t *testing.T) {
 }
 
 func TestWarningsModeParity(t *testing.T) {
-	for _, warnings := range [][]protocol.WarningView{nil, {{Code: "overlapped_point", Refs: []string{"n3", "n1"}}}, {{Code: "ambiguous_point"}, {Code: "overlapped_trajectory", Refs: []string{"n2"}}}} {
+	expectedLen, actualLen := 12, 12
+	for _, warnings := range [][]protocol.WarningView{nil, {{Code: "overlapped_point", Refs: []string{"n3", "n1"}}}, {{Code: "ambiguous_point"}, {Code: "overlapped_trajectory", Refs: []string{"n2"}}}, {
+		{Code: "text_focus_conflict", Stage: "focus", Reason: "multiple_focused_editors", Refs: []string{"n3708"}},
+		{Code: "text_readback_mismatch", Stage: "verify", Reason: "whitespace_normalized", ExpectedLen: &expectedLen, ActualLen: &actualLen},
+		{Code: "text_readback_unavailable", Stage: "verify", Reason: "node_stale"},
+	}} {
 		source := &protocol.Result{OperationID: "P1", Outcome: "executed", AutoRecovery: &protocol.AutoRecoveryView{Strategy: protocol.AutoRecoveryTransientRetry, Attempts: 2}, Warnings: warnings, TargetReference: "O2"}
 		before := rmfResultBytes(t, source)
 		e := &execution{result: source}
@@ -47,6 +54,18 @@ func TestWarningsModeParity(t *testing.T) {
 		expected := ""
 		for _, w := range warnings {
 			expected += "warning code=" + w.Code
+			if w.Stage != "" {
+				expected += " stage=" + w.Stage
+			}
+			if w.Reason != "" {
+				expected += " reason=" + w.Reason
+			}
+			if w.ExpectedLen != nil {
+				expected += " expected_len=" + strconv.Itoa(*w.ExpectedLen)
+			}
+			if w.ActualLen != nil {
+				expected += " actual_len=" + strconv.Itoa(*w.ActualLen)
+			}
 			if len(w.Refs) > 0 {
 				expected += " refs=" + strings.Join(w.Refs, ",")
 			}
@@ -88,7 +107,7 @@ func TestWarningsModeParity(t *testing.T) {
 	}
 }
 func TestWarningsWholeFieldFallback(t *testing.T) {
-	for _, raw := range []string{`null`, `[]`, `[{"code":"ambiguous_point"},{"code":"bad"}]`, `[{"code":"ambiguous_point"},{"code":"ambiguous_point"}]`, `[{"code":"ambiguous_point"},{"code":"overlapped_point"},{"code":"overlapped_trajectory"}]`, `[{"code":"overlapped_point","refs":[]}]`, `[{"code":"overlapped_point","refs":["n1","n1"]}]`, `[{"code":"overlapped_point","future":true}]`, `[{"code":"overlapped_point","code":"ambiguous_point"}]`} {
+	for _, raw := range []string{`null`, `[]`, `[{"code":"ambiguous_point"},{"code":"bad"}]`, `[{"code":"ambiguous_point"},{"code":"ambiguous_point"}]`, `[{"code":"ambiguous_point"},{"code":"overlapped_point"},{"code":"overlapped_trajectory"},{"code":"text_focus_conflict","stage":"focus","reason":"multiple_focused_editors"},{"code":"text_readback_unavailable","stage":"verify","reason":"node_stale"}]`, `[{"code":"overlapped_point","refs":[]}]`, `[{"code":"overlapped_point","refs":["n1","n1"]}]`, `[{"code":"overlapped_point","future":true}]`, `[{"code":"overlapped_point","code":"ambiguous_point"}]`, `[{"code":"text_readback_mismatch","stage":"verify","reason":"length_changed","expected_len":3}]`} {
 		text, err := encodeResultText([]byte(`{"warnings":`+raw+`}`), false, "")
 		if err != nil {
 			t.Fatal(err)

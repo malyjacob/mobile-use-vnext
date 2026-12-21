@@ -597,16 +597,16 @@ func (c *Cleanup) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	return nil
 }
 
-// UnmarshalJSONFrom requires write and submit even on a restore failure.
+// UnmarshalJSONFrom requires exactly write and submit; selection_restore and
+// every other unknown member are rejected.
 func (v *TextInputView) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	raw, err := readObjectValue(dec, "text_input")
 	if err != nil {
 		return err
 	}
 	var wire struct {
-		Write            member[string] `json:"write"`
-		Submit           member[string] `json:"submit"`
-		SelectionRestore member[string] `json:"selection_restore"`
+		Write  member[string] `json:"write"`
+		Submit member[string] `json:"submit"`
 	}
 	if err := json.Unmarshal(raw, &wire, json.RejectUnknownMembers(true)); err != nil {
 		return err
@@ -619,10 +619,7 @@ func (v *TextInputView) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	if err != nil {
 		return err
 	}
-	if wire.SelectionRestore.Present && wire.SelectionRestore.Value == "" {
-		return fmt.Errorf("text_input.selection_restore cannot be empty")
-	}
-	view := &TextInputView{Write: write, Submit: submit, SelectionRestore: wire.SelectionRestore.Value}
+	view := &TextInputView{Write: write, Submit: submit}
 	if !ValidTextInput(view) {
 		return fmt.Errorf("text_input carries an invalid primitive combination")
 	}

@@ -20,7 +20,7 @@ instance, err := c.Discover(ctx)
 ```
 
 - **`Discover(ctx)`**：仅发起两次只读请求 —— `GET /health`（获取服务实例、契约版本与发行版本）与 `POST /api/status {}`（获取 `can_start`、`blocking_code`、本 Agent 的 `session`、`start_operation_id` 与 `cleanup`），不生成 `P`、不续租、不建会话。
-- **契约与准入**：当前共同契约为 `"59"`（不等时返回 `contract_mismatch`，客户端不自动刷新版本或重发）。端口可达或 `/health` 正常均不等于 `can_start=true`。
+- **契约与准入**：当前共同契约为 `"60"`（不等时返回 `contract_mismatch`，客户端不自动刷新版本或重发）。端口可达或 `/health` 正常均不等于 `can_start=true`。
 
 <details>
 <summary>展开查看：客户端观察树、基线池与 ReadApply 还原规则</summary>
@@ -69,7 +69,7 @@ type Response struct {
 ### 结果分层要点
 
 - **`Result` 原样保留**：包含 `outcome`（`executed`/`not_executed`/`uncertain`/`partial`）、`phase`、`session`、`observation`、`inspection`、`app`、`shell`、`wait`、`watch`、`act_watch`、`notification`、`diagnosis`、`cleanup`、`error`、`recovery` 与条件性 `Result.auto_recovery`（`act` 零派发重验恢复进入派发时出现，规则见 [接口契约 §2](interface.md#2-结果分层与错误)）。客户端不改写主事实：`observation.status=failed` 的 503 仍是带完整 `Result` 的正常结构化响应。
-- **失败结果携带观察/上下文**：`act` 重验在派发前失败且交付新帧时，`not_executed` 携带新 `observation` 与 `recovery(retry, O, effective)`；复合 `text` 的 `outcome=partial`（写入已确认、提交确定未派发且无选区恢复异常）首次结果在活动会话且现场正常时携带新 `ready O`（重复 `P`/`status(P)`/冻结结果携带 `observe(P, retired)`，不带 `O`）。错误响应上的 `observation` 与 `text_input` 客户端均完整解码保留。
+- **失败结果携带观察/上下文**：`act` 重验在派发前失败且交付新帧时，`not_executed` 携带新 `observation` 与 `recovery(retry, O, effective)`；复合 `text` 的 `outcome=partial`（写入已确认、提交确定未派发）首次结果在活动会话且现场正常时携带新 `ready O`（重复 `P`/`status(P)`/冻结结果携带 `observe(P, retired)`，不带 `O`）。错误响应上的 `observation` 与 `text_input` 客户端均完整解码保留。
 - **动态与严格解码**：`effect`、`observation.quality`、`observation.tree_change`、`observation.visual_change`、`wait`、`watch`、`act_watch`、`DiagnosisView.ErrorCounts` 与 `AppView`（含 `kill` 三态/空数组）均由 `internal/protocol` 严格解码器透明读取，显式非法 `null`、空键或枚举越界按 `invalid_response` 拒绝；请求由 `internal/protocol` 的 `Encode` 严格构造。
 
 ### Go 客户端方法全览
@@ -101,7 +101,7 @@ type Response struct {
 3. **`WaitFor`**：客户端仅在 `HasQuery`/`HasAbsentQuery` 为真时编码条件，并在 `QueryMode` 非空时保留其 presence（`literal`/`regex`）；发送前拒空 `reference`、1–40 外 `TimeoutSeconds` 与非法 `QueryMode`，其余组合由服务端与 MCP 严格解码拒绝。响应 `wait` 中 `trigger` 与 `elapsed_ms` 必填，`matched` 可缺席（但非合法 `null` 或空列表），向后兼容未知响应成员。
 4. **`Watch`**：`WatchRequest` 使用 `HasFPS`/`HasFrames` 存在位区分省略与零值，发送前拒非 `{0.5,1,2}` 的 `fps` 与 `2–12` 外的 `frames`；服务端按 `fps`/`frames` 默认 `1`/`6` 采样。成功响应必须同时携带 `watch` 与顶层 `image`，客户端解码后清空 base64；重复 `P` 与 `status(P)` 只回 `watch` 摘要。
 5. **`Shell`**：省略 `TimeoutSeconds` 时不写入成员（线上键为 `timeout_s`；服务端按 60s 处理），显式仅接受 1–900。未设 `Config.Timeout` 时使用 `TimeoutSeconds + 150s`（覆盖服务端 `timeout_s + 90s` 与写期限 `timeout_s + 110s`），其他工具仍为 90s；显式 `Config.Timeout > 0` 与更短的 `ctx`/`HTTPClient.Timeout` 优先。`cmd/device-mcp` 不设 `Timeout` 因此自动继承该预算。
-6. **`Act`**：可选 `Watch` 使用 presence-aware 的 `fps`/`frames`，与 `Image=true` 互斥（发送前拒绝）；仅编码所选分支成员：`scroll`（`container`/`direction`/`amount`）与 `swipe`（`from`/`to`/`duration_ms`）互斥；`scroll.amount` 仅限 `step`/`half`/`page`/`full`（省略 `page`，不接受 `duration_ms`）；`swipe.duration_ms=0` 表示省略（默认 300），1–49 或 >2000 拒绝。`key` 分支只接受固定 59 键白名单；`Modifiers` 仅用于 `key`（省略为无修饰，非 nil 空切片、重复、未知值与 `HOME`/`APP_SWITCH` 组合拒绝），编码时按 `CTRL`→`ALT`→`SHIFT`→`META` 规范顺序写出。`bubble` 仅限 ref `tap`/`long_press`，`auto_submit`（默认 `false`）与 `submit_ref`（`"enter_key"` 或 `^n[1-9][0-9]*$` ≤64 字符）仅限 `text`，且 `submit_ref` 仅在显式 `auto_submit=true` 时允许（省略或 `auto_submit=false` 时携带 `submit_ref` 在发送前拒绝）；已废除 `press_enter` 拒绝。`double_tap` 只编码 `target`（非负整数 `{x,y}`），`pinch` 编码 `target`、`Direction`（`expand`/`contract`）与 `Amount`（`small`/`normal`，省略按 `normal` 写出）；二者均拒绝 `ref` 目标与跨分支成员，`pinch` 缺 `direction` 或档位非法在发送前失败。`Result.text_input` 组合与 `text` 派发错误详情（`dispatch`/`stage`/`reason`/`candidate_count`）及 `409 target_changed`（`tap`/`long_press`/`text`/`scroll` 为 `phase=revalidate`，坐标手势只带 `reason`）均原样解码。[显式 ref 的直接执行](interface.md#显式-ref-的直接执行)优先在自带动作的原对象内重选：直接 tap 排除交互遮挡并允许已知被动文字重叠；直接 scroll 在完整裁剪视口内按二维 `ACTION_DOWN` 起点可行域规划，L1/L2 共同优先最大实际行程（等长优先 L1），方向证据冲突或未知且非扁平的非同视口子滚动容器进入 L3 风险层，每轴网格边线超过 128 条时改用确定性采样，`directAxis` 例外仅限显式直接 ref，其余起点规划与最短行程规则由坐标、祖先提升、轴回退和内层委托共用。
+6. **`Act`**：可选 `Watch` 使用 presence-aware 的 `fps`/`frames`，与 `Image=true` 互斥（发送前拒绝）；仅编码所选分支成员：`scroll`（`container`/`direction`/`amount`）与 `swipe`（`from`/`to`/`duration_ms`）互斥；`scroll.amount` 仅限 `step`/`half`/`page`/`full`（省略 `page`，不接受 `duration_ms`）；`swipe.duration_ms=0` 表示省略（默认 300），1–49 或 >2000 拒绝。`key` 分支只接受固定 59 键白名单；`Modifiers` 仅用于 `key`（省略为无修饰，非 nil 空切片、重复、未知值与 `HOME`/`APP_SWITCH` 组合拒绝），编码时按 `CTRL`→`ALT`→`SHIFT`→`META` 规范顺序写出。`bubble` 仅限 ref `tap`/`long_press`，`auto_submit`（默认 `false`）与 `submit_ref`（`"enter_key"` 或 `^n[1-9][0-9]*$` ≤64 字符）仅限 `text`，且 `submit_ref` 仅在显式 `auto_submit=true` 时允许（省略或 `auto_submit=false` 时携带 `submit_ref` 在发送前拒绝）；已废除 `press_enter` 拒绝。`double_tap` 只编码 `target`（非负整数 `{x,y}`），`pinch` 编码 `target`、`Direction`（`expand`/`contract`）与 `Amount`（`small`/`normal`，省略按 `normal` 写出）；二者均拒绝 `ref` 目标与跨分支成员，`pinch` 缺 `direction` 或档位非法在发送前失败。`Result.text_input`（仅 `write`/`submit` 两字段）、扩展 `Result.warnings`（含 `stage`/`reason`/`expected_len`/`actual_len` 与 text 运行期 warning）与 `text` 派发错误详情（`dispatch` 固定 `focus`/`write`/`submit`、`stage`/`reason`/`candidate_count`）及 `409 target_changed`（`tap`/`long_press`/`text`/`scroll` 为 `phase=revalidate`，坐标手势只带 `reason`）均原样解码。[显式 ref 的直接执行](interface.md#显式-ref-的直接执行)优先在自带动作的原对象内重选：直接 tap 排除交互遮挡并允许已知被动文字重叠；直接 scroll 在完整裁剪视口内按二维 `ACTION_DOWN` 起点可行域规划，L1/L2 共同优先最大实际行程（等长优先 L1），方向证据冲突或未知且非扁平的非同视口子滚动容器进入 L3 风险层，每轴网格边线超过 128 条时改用确定性采样，`directAxis` 例外仅限显式直接 ref，其余起点规划与最短行程规则由坐标、祖先提升、轴回退和内层委托共用。
 7. **`App`**：七分支仅编码生效成员，非生效字段忽略；`open` 仅接受 `target.app`，`kill` 接受 `target.task_id` 或 `target.app`，`claim`/`handoff`/`close` 二选一。`kill` 的 `AppView` 按固定顺序编码各任务/PID 数组、`restarted`（`null` 表示进程读未知）与 `package_state`（`stopped_at_check`/`still_present`/`unknown`），保留缺席与 `[]` 差异。`error.details.retry_parameter` / `target_center` 条件见 [接口契约](interface.md)。
 8. **`Keepalive`**：`KeepaliveWithDuration` 拒 `<5` 或 `>120`；覆盖截止时间，不继承也不自动归一化；重放不再次更新时间。
 
@@ -127,8 +127,8 @@ type Error struct {
 | `Code` | 含义与处理方式 |
 | --- | --- |
 | 服务稳定错误码（如 `session_ended`、`operation_unknown`、`device_busy`、`invalid_request` 等） | 服务已返回结构化 `Result`，保留完整阶段事实与可能的 `request_closed` |
-| `text_result_uncertain` | 写入结果缺证或选区恢复未确认。后者为 `reason=selection_restore_unconfirmed`，整体 `uncertain`，即使只写也附 `text_input`，保留 `write`、`submit=not_executed` 与 `selection_restore=uncertain`。终止错误优先，`dispatch` 可另含 `move`、`restore`。其他只写请求省略 `text_input` |
-| `text_submit_not_executed` | 复合 `text` 的 `outcome=partial`：写入已确认、提交确定未派发且无选区恢复异常；`Result` 可能带新 ready `O` 与 `text_input` |
+| `text_result_uncertain` | 写入结果缺证或未吻合。`reason` 为 `readback_mismatch` / `readback_unavailable` / `deadline_exceeded` 等，整体 `uncertain`；纯写入省略 `text_input`，`auto_submit=true` 保留实际阶段快照（如 `(uncertain,not_executed)`、`(executed,not_executed)` 或 `(executed,uncertain)`）。终止错误优先。 |
+| `text_submit_not_executed` | 复合 `text` 的 `outcome=partial`：写入已确认、提交确定未派发（读回不符/不可用在 `stage=verify` 拦截，或提交前复核在 `stage=submit` 拦截）；`Result` 可能带新 ready `O`、`text_input` 与受控 `warnings` |
 | `end_refused_borrowed` | 默认 `end` 被未交还借入任务拒绝；`Result.Session.State=active`、`Cleanup` 省略；按 `details.retry_parameter` 归还或显式 `allow_borrowed=true` |
 | `transport_unavailable` | 未取得服务响应（拨号、写入、读取、超时、取消），`Transport=true` 且保留本次 `P` |
 | `invalid_response` | 响应 JSON 无法解析、形状/枚举不符或图片载体无效 |

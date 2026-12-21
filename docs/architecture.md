@@ -35,7 +35,7 @@ flowchart TB
         ENG --> AND
     end
 
-    ICLI -->|HTTP + Bearer + Contract 59| HTTP
+    ICLI -->|HTTP + Bearer + Contract 60| HTTP
     UI <-->|/v1/control/sync & stop| HTTP
     App -.->|监督 stdin/stdout 回执| MCP
     App -.->|监督 & 桥接 Shizuku| SVC
@@ -62,8 +62,8 @@ flowchart TB
    `ShizukuU2Main` 提供 `/ping`、`/hierarchy` 与 `/jsonrpc/0`，其中 `/hierarchy` 与 `/jsonrpc/0` 复用同一 `UiAutomation` 连接：`/hierarchy` 只序列化目标显示（SDK 30+ 先取活跃根并按其窗口归属筛选，再取该屏窗口列表；窗口列表不可用时不伪造空屏），帧内缓存 `windowId` 的显示与边界元数据以避免逐节点 `getWindow()`，帧末同时回收全部窗口对象。连接循环使用有界守护线程池与 HTTP/1.1 Keep-Alive：首请求共用 15 秒绝对读截止，已认证复用连接等待下一首字节最多 30 秒，`GET` 携带请求体即拒回 `400` 并关闭，非 200 响应一律关闭。
    层级 XML 为每个节点输出源自 `AccessibilityNodeInfo.isEditable()` 的 `editable` 属性。
    Go 解析层优先采信该属性，显式 `false` 或非法值均判为不可编辑，仅在属性缺席时按 `EditText` 类名后缀回退。
-   同进程通过白名单代理提供 `dumpWindowHierarchy` 与文字操作，不实例化 `AutomatorServiceImpl`，不注册全局剪贴板监听。Shizuku 包装层复用同一连接，短期、有界地保留非密码可编辑节点副本，用 `AccessibilityNodeInfo.equals()` 比较来源。私有来源号仅在对应连接与显示代次内有效。带来源的目标在原窗口刷新并核验，直接在核验过的节点上执行一次 `ACTION_SET_TEXT`。仅从未取得来源的路径使用按 SHA-256 固定的 `u2.jar` 中 `DisplayBoundTextService` 的 `getTextOnDisplay`/`setTextOnDisplay`，两条路径互斥。
-   Java 按窗口、来源、设备单调时间和监听序号关联写入后的文字、选区及内容变化，向引擎提供匹配、冲突与缺失事实。来源号、节点副本和事件载荷不进入普通公共 O、树、差异或日志。显式开启的[维护证据导出](maintenance-evidence.md)可在私有 XML 与 Capture 文件中保留来源号，节点副本和事件载荷不写文件。公开 ref 保号规则独立，观察不回填请求文字。
+
+   同进程通过白名单代理提供 `dumpWindowHierarchy` 与文字操作，不实例化 `AutomatorServiceImpl`，不注册全局剪贴板监听。Shizuku 包装层复用同一连接，短期、有界地保留非密码可编辑节点副本，用 `AccessibilityNodeInfo.equals()` 比较来源。私有来源号仅在对应连接与显示代次内有效。写前刷新严格校验来源、窗口、包、类、焦点、启用与可见性；写后与读回使用宽松刷新，仅核同源有效非密码对象并采样 `value`、`hintMatchesText`、`focused`，不安装无障碍事件监听，不执行主动选区移动或恢复。带来源的目标直接在核验过的节点上执行一次 `ACTION_SET_TEXT`。仅从未取得来源的路径使用按 SHA-256 固定的 `u2.jar` 中 `DisplayBoundTextService` 的 `getTextOnDisplay`/`setTextOnDisplay`，两条路径互斥。
 
 </details>
 
@@ -170,17 +170,17 @@ scroll 按 direction/amount 在选定容器的完整裁剪视口内计算目标�
 
 double_tap/pinch 保留显示前后双读数、输入代次与唯一最高前台应用窗口要求，重验核对窗口 ID/类型/包/矩形、任务/Android 用户与 UID。pinch 使用屏与窗口可触区交集，按固定档位、原轴及端点复检异窗与物理范围。静态同窗阻塞按干净轴、包围层让位、局部重叠评分依次选轴。输入仍经受管链一次派发，STOP 不等待设备，也不保证撤回已派发事件。
 
-窗口检查不能保证识别同窗切页；无 warning 不证明命中，executed 只表达派发执行事实。warning 在 engine 按原观察规划并随实际派发累计，running 查询不清内部事实，仅在已派发终态投影；复合 text 免点聚焦和未派发提交不累计。首次响应、重复 P 与终态 status 使用同一终态快照。完整格式与能力边界见[接口契约](interface.md#warnings-规划降级提示)。
+窗口检查不能保证识别同窗切页；无 warning 不证明命中，executed 只表达派发执行事实。warning 在 engine 按原观察规划并随实际派发累计，运行期 `text_focus_conflict`、`text_readback_mismatch`、`text_readback_unavailable` 记录受控枚举与码点长度；running 查询不清内部事实，仅在已派发终态投影；`not_executed` 不输出 warning。首次响应、重复 P 与终态 status 使用同一终态快照。完整格式与能力边界见[接口契约](interface.md#warnings-规划降级与运行期提示)。
 
 ### text 的复合输入阶段
 
-引擎在同一 P、同一工作位内用 `textStage` 记录各原语事实。重验后按实际授权的编辑器绑定，原生来源唯一可区分同名框。已聚焦且绑定成功的 ref 跳过点击，其他路径至多安全点击一次并只读复查至多 3 次（上限 1200ms）。坐标输入须先唯一绑定覆盖授权点的安全焦点框。已绑定来源失效时停止，不切换路径重写。
+引擎在同一 P、同一工作位内用 `textStage` 记录各原语事实。重验后按实际授权的编辑器绑定，原生来源唯一可区分同名框。已聚焦且绑定成功的 ref 跳过点击，其他路径至多安全点击一次并只读复查至多 3 次（上限 1200ms）。坐标输入须先唯一绑定覆盖授权点的安全焦点框；仅当覆盖点击点的节点已持焦却仍绑定失败时早停，同屏残留焦点不打断轮询。已绑定来源失效时停止，不切换路径重写。写入阶段同屏其他聚焦编辑框不再一票否决，记录 `text_focus_conflict` warning。
 
-- 写入至多一次。获接受且即时精确读回无冲突时立即确认，否则按需退避读回、核对同源事件。写入验证受完整回执后 1000ms 与原工作期限双重限制。自动提交前独立复核原框、全文和上下文，ENTER 与按钮共用判据，不互相回退。确认只针对取证时刻。
-- 被动证据不足时，写入验证和提交复核共享一次主动选区探测。移动与恢复各是独立输入，分别由引擎重验授权和派发，Java 不自行连发。等待与设备 I/O 在锁外，提交事实前重验原会话、工作拥有者、显示代次、期限和撤权。STOP 不等恢复或监听释放，不补恢复，已派发命令可能继续生效。
-
-- `auto_submit=true` 的已认领请求发布 `text_input`。写入已确认、提交确定未派发且无选区恢复异常时为 `partial`，活动会话首次交付成功附新 `ready O`，重复 P、`status(P)` 或冻结结果按 `observe(P, retired)` 及实时阻塞规则投影。
-- 光标可能已移动且恢复未确认时，整体为 `uncertain`，保留写入事实并禁止提交。仅此时只写请求也附 `text_input`。完整时限、证据与错误见 [接口契约 §6](interface.md#6-post-apiact)。
+- 写入至多一次。获接受且即时读回吻合时立即确认；清空请求仅在获接受且控件上报 `hintMatchesText=true` 时采信；写后刷新不要求保持焦点/启用/可见，空文本归为空串。未立即吻合时按 `40ms`/`80ms`/`150ms` 最多只读轮询 3 次（完整回执后总预算 1000ms），读回不符与不可用按封闭原因分类。来源零候选立即记 `node_stale`；仅遗留无来源路径保留一次写后重绑。
+- 两档风险结算：`accepted=true` 遇读回不符/不可用时记录运行期 warning，纯写入返回 `executed` 并附后观察，自动提交不派发提交并返回 `partial`（`stage=verify`）+ 新 `ready O`；`accepted=false` 未精确吻合仍为 `uncertain` 且无后观察。
+- 自动提交前独立复核原框、全文、焦点与提交上下文；`enter_key` 在聚焦帧存在焦点冲突时先采集新树复核，失败走 `partial` 且不发 `ENTER`；来源路径读回失败/失焦/零候选不滑入遗留重绑。确认只针对取证时刻。STOP 不等设备，已派发命令可能继续生效。
+- `focus_unconfirmed`（聚焦点击已派发、写入未尝试）在原会话有效且未超时时经 `Act` 档短暂判稳交付新 `ready O`，首次响应省略 `recovery`；失败、重放与 `status(P)` 退回 `observe(P, retired)`。STOP/撤权优先。
+- `auto_submit=true` 的已认领请求发布仅含 `write`/`submit` 的 `text_input`；纯写入永远省略。完整时限、证据与错误见 [接口契约 §6](interface.md#6-post-apiact)。
 
 ### 条件等待（wait_for）
 
@@ -330,7 +330,7 @@ flowchart LR
 
 | 事实层 | 字段 | 语义边界 |
 | --- | --- | --- |
-| **动作执行** | `outcome` | `executed`/`not_executed`/`uncertain`/`partial`（`partial` 仅复合 `text` 写入确认且提交确定未派发且无选区恢复异常） |
+| **动作执行** | `outcome` | `executed`/`not_executed`/`uncertain`/`partial`（`partial` 仅复合 `text` 写入确认且提交确定未派发） |
 | **滚动效果** | `effect.state` | `observed`/`not_observed`/`unknown`（仅 `scroll` 与其 `P` 视图，判据见 [接口契约 §11](interface.md#11-数据对象)） |
 | **观察结果** | `observation.status` | `complete`/`partial`/`failed`（后观察失败不改判主 `executed`） |
 | **条件等待** | `wait.*` | `trigger`/`matched`/`elapsed_ms`（不保证返回后页面不再变化） |
@@ -353,7 +353,7 @@ flowchart LR
 
 ### 发布
 
-版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.83.1` / 契约 `59` / versionCode `88`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹，手机清单的 `mcp` 字段固定记录 SDK 版本、最新协议 `2026-07-28` 与有序 `supported_protocols=["2026-07-28","2025-11-25","2025-06-18"]`。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物，手机清单核验同时强制比对 `mcp` 字段。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。
+版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.84.0` / 契约 `60` / versionCode `89`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹，手机清单的 `mcp` 字段固定记录 SDK 版本、最新协议 `2026-07-28` 与有序 `supported_protocols=["2026-07-28","2025-11-25","2025-06-18"]`。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物，手机清单核验同时强制比对 `mcp` 字段。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。
 
 ## 维护采证隔离
 

@@ -1009,16 +1009,14 @@ const (
 	TextInputExecuted    = "executed"
 )
 
-// TextInputView always reports write and submit. SelectionRestore is present
-// only when a cursor probe may have moved the selection without confirmed
-// restoration, including interruption. This also applies to write-only actions.
+// TextInputView always reports exactly write and submit. It is published only
+// for auto_submit=true requests; write-only actions omit it entirely.
 type TextInputView struct {
-	Write            string
-	Submit           string
-	SelectionRestore string
+	Write  string
+	Submit string
 }
 
-// ValidTextInput checks stage ordering and the exceptional restore state.
+// ValidTextInput checks the closed primitive states and their ordering.
 func ValidTextInput(v *TextInputView) bool {
 	if v == nil {
 		return false
@@ -1033,13 +1031,10 @@ func ValidTextInput(v *TextInputView) bool {
 	default:
 		return false
 	}
-	if v.SelectionRestore != "" {
-		return v.SelectionRestore == TextInputUncertain && v.Write != TextInputNotExecuted && v.Submit == TextInputNotExecuted
-	}
 	return v.Write == TextInputExecuted || v.Submit == TextInputNotExecuted
 }
 
-// MarshalJSONTo writes the ordered text snapshot.
+// MarshalJSONTo writes the fixed two-member text snapshot.
 func (v *TextInputView) MarshalJSONTo(enc *jsontext.Encoder) error {
 	if v == nil {
 		return writeNull(enc)
@@ -1051,11 +1046,8 @@ func (v *TextInputView) MarshalJSONTo(enc *jsontext.Encoder) error {
 		return err
 	}
 	for _, field := range []struct{ name, value string }{
-		{"write", v.Write}, {"submit", v.Submit}, {"selection_restore", v.SelectionRestore},
+		{"write", v.Write}, {"submit", v.Submit},
 	} {
-		if field.value == "" {
-			continue
-		}
 		if err := writeName(enc, field.name); err != nil {
 			return err
 		}
@@ -1161,8 +1153,7 @@ type Result struct {
 	Outcome        string
 	Phase          string
 	Effect         *Effect
-	// TextInput reports auto-submit stages. Write-only actions omit it unless
-	// selection restoration is uncertain.
+	// TextInput reports auto-submit stages. Write-only actions omit it.
 	TextInput *TextInputView
 	// AutoRecovery is the explicit zero-dispatch recovery marker of an action
 	// that reached dispatch anyway. It is nil unless a transient retry or one

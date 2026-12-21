@@ -34,7 +34,7 @@ final class ShizukuSourceReader {
                 case "params":
                     in.beginArray();
                     while (in.hasNext()) {
-                        require(args.size() < 13);
+                        require(args.size() < 11);
                         switch (in.peek()) {
                             case BOOLEAN: args.add(in.nextBoolean()); break;
                             case NUMBER: args.add(number(in)); break;

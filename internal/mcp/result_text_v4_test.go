@@ -81,13 +81,34 @@ func TestResultV4HeaderRules(t *testing.T) {
 	}
 }
 
-func TestResultV4TextInputRestore(t *testing.T) {
-	text := assertResultTextProjection(t, []byte(`{"operation_id":"P6","outcome":"uncertain",
-        "text_input":{"write":"executed","submit":"not_executed","selection_restore":"uncertain"},
-        "error":{"code":"text_result_uncertain","message":"restore unconfirmed","details":{
-            "stage":"verify","reason":"selection_restore_unconfirmed",
-            "dispatch":{"focus":"not_attempted","write":"dispatched","move":"dispatched","restore":"unknown","submit":"not_attempted"}}}}`), true, "O1")
-	requireTestContains(t, text, "text_input write=executed submit=not_executed selection_restore=uncertain\n")
+func TestResultV4TextInputRetiredFieldFallback(t *testing.T) {
+	raw := []byte(`{"operation_id":"P6","outcome":"uncertain",
+        "text_input":{"write":"executed","submit":"not_executed","selection_restore":"uncertain"}}`)
+	text, err := encodeResultText(raw, true, "O1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireTestContains(t, text, `json v1 path="/text_input" value={"write":"executed","submit":"not_executed","selection_restore":"uncertain"}`)
+	requireTestNotContains(t, text, "selection_restore=uncertain")
+}
+
+func TestResultV4WarningExtendedLines(t *testing.T) {
+	raw := []byte(`{"operation_id":"P6","outcome":"executed","warnings":[` +
+		`{"code":"text_focus_conflict","stage":"focus","reason":"multiple_focused_editors","refs":["n3708"]},` +
+		`{"code":"text_readback_mismatch","stage":"verify","reason":"cleared_non_empty","expected_len":0,"actual_len":1},` +
+		`{"code":"text_readback_unavailable","stage":"verify","reason":"node_stale"}]}`)
+	text, err := encodeResultText(raw, false, "O1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{
+		"warning code=text_focus_conflict stage=focus reason=multiple_focused_editors refs=n3708\n",
+		"warning code=text_readback_mismatch stage=verify reason=cleared_non_empty expected_len=0 actual_len=1\n",
+		"warning code=text_readback_unavailable stage=verify reason=node_stale\n",
+	} {
+		requireTestContains(t, text, line)
+	}
+	requireTestNotContains(t, text, `json v1 path="/warnings"`)
 }
 
 func TestResultV4TextInputSubmitLine(t *testing.T) {

@@ -717,19 +717,19 @@ func (p *v4Parser) decodeEffect(line string) *checkError {
 	return p.set([]string{"effect"}, map[string]any{"state": value})
 }
 
-// decodeTextInput requires write and submit in order, then optional restore evidence.
+// decodeTextInput requires exactly write and submit in order.
 func (p *v4Parser) decodeTextInput(line string) *checkError {
 	tokens, failure := v4Tokens(line, "text_input ")
 	if failure != nil {
 		return failure
 	}
-	keys := []string{"write", "submit", "selection_restore"}
-	if len(tokens) < 2 || len(tokens) > len(keys) {
+	keys := []string{"write", "submit"}
+	if len(tokens) != len(keys) {
 		return failf("text_result_text_input_invalid")
 	}
 	for i, token := range tokens {
 		key, value, found := strings.Cut(token, "=")
-		if !found || key != keys[i] || !resultToken(value) || (key == "selection_restore" && value != textInputUncertain) {
+		if !found || key != keys[i] || !resultToken(value) {
 			return failf("text_result_text_input_invalid")
 		}
 		if failure := p.set([]string{"text_input", key}, value); failure != nil {
@@ -2164,34 +2164,118 @@ func (p *v4Parser) decodeWarning(line string) *checkError {
 	if failure != nil {
 		return failure
 	}
-	if len(tokens) < 1 || len(tokens) > 2 || !strings.HasPrefix(tokens[0], "code=") {
+	if len(tokens) < 1 {
 		return failf("text_result_warning_invalid")
 	}
-	code := strings.TrimPrefix(tokens[0], "code=")
+	type pair struct{ key, value string }
+	pairs := make([]pair, 0, len(tokens))
+	for _, token := range tokens {
+		key, value, found := strings.Cut(token, "=")
+		if !found || key == "" || value == "" {
+			return failf("text_result_warning_invalid")
+		}
+		pairs = append(pairs, pair{key: key, value: value})
+	}
+	if pairs[0].key != "code" || !resultToken(pairs[0].value) {
+		return failf("text_result_warning_invalid")
+	}
+	code := pairs[0].value
+	index := 1
+	next := func(expected string) (string, bool) {
+		if index < len(pairs) && pairs[index].key == expected {
+			value := pairs[index].value
+			index++
+			return value, true
+		}
+		return "", false
+	}
+	parseRefs := func(value string) ([]any, bool) {
+		parts := strings.Split(value, ",")
+		if len(parts) < 1 || len(parts) > 3 {
+			return nil, false
+		}
+		refs := make([]any, 0, len(parts))
+		seen := map[string]bool{}
+		for _, ref := range parts {
+			if !regexp.MustCompile(`^n[1-9][0-9]*$`).MatchString(ref) || seen[ref] {
+				return nil, false
+			}
+			seen[ref] = true
+			refs = append(refs, ref)
+		}
+		return refs, true
+	}
+	w := map[string]any{"code": code}
 	switch code {
 	case "ambiguous_point", "overlapped_point", "overlapped_trajectory":
+		if refs, ok := next("refs"); ok {
+			parsed, valid := parseRefs(refs)
+			if !valid {
+				return failf("text_result_warning_invalid")
+			}
+			w["refs"] = parsed
+		}
+	case "text_focus_conflict":
+		stage, ok := next("stage")
+		if !ok || stage != "focus" {
+			return failf("text_result_warning_invalid")
+		}
+		reason, ok := next("reason")
+		if !ok || reason != "multiple_focused_editors" {
+			return failf("text_result_warning_invalid")
+		}
+		w["stage"], w["reason"] = stage, reason
+		if refs, ok := next("refs"); ok {
+			parsed, valid := parseRefs(refs)
+			if !valid {
+				return failf("text_result_warning_invalid")
+			}
+			w["refs"] = parsed
+		}
+	case "text_readback_mismatch":
+		stage, ok := next("stage")
+		if !ok || stage != "verify" {
+			return failf("text_result_warning_invalid")
+		}
+		reason, ok := next("reason")
+		if !ok {
+			return failf("text_result_warning_invalid")
+		}
+		switch reason {
+		case "whitespace_normalized", "cleared_non_empty", "length_changed", "content_changed":
+		default:
+			return failf("text_result_warning_invalid")
+		}
+		w["stage"], w["reason"] = stage, reason
+		if expected, ok := next("expected_len"); ok {
+			actual, actualOK := next("actual_len")
+			expectedLen, expectedOK := parseWarningLength(expected)
+			actualLen, actualLenOK := parseWarningLength(actual)
+			if !actualOK || !expectedOK || !actualLenOK {
+				return failf("text_result_warning_invalid")
+			}
+			w["expected_len"], w["actual_len"] = expectedLen, actualLen
+		}
+	case "text_readback_unavailable":
+		stage, ok := next("stage")
+		if !ok || stage != "verify" {
+			return failf("text_result_warning_invalid")
+		}
+		reason, ok := next("reason")
+		if !ok {
+			return failf("text_result_warning_invalid")
+		}
+		switch reason {
+		case "node_stale", "readback_timeout", "readback_failed":
+		default:
+			return failf("text_result_warning_invalid")
+		}
+		w["stage"], w["reason"] = stage, reason
 	default:
 		return failf("text_result_warning_invalid")
 	}
-	w := map[string]any{"code": code}
-	if len(tokens) == 2 {
-		if !strings.HasPrefix(tokens[1], "refs=") {
-			return failf("text_result_warning_invalid")
-		}
-		rs := strings.Split(strings.TrimPrefix(tokens[1], "refs="), ",")
-		if len(rs) > 3 {
-			return failf("text_result_warning_invalid")
-		}
-		refs := []any{}
-		seen := map[string]bool{}
-		for _, r := range rs {
-			if !regexp.MustCompile(`^n[1-9][0-9]*$`).MatchString(r) || seen[r] {
-				return failf("text_result_warning_invalid")
-			}
-			seen[r] = true
-			refs = append(refs, r)
-		}
-		w["refs"] = refs
+	if index != len(pairs) {
+		return failf("text_result_warning_invalid")
 	}
 	items := []any{}
 	if p.warningLines == 0 {
@@ -2202,7 +2286,7 @@ func (p *v4Parser) decodeWarning(line string) *checkError {
 	} else {
 		items = p.object["warnings"].([]any)
 	}
-	if len(items) >= 2 {
+	if len(items) >= 4 {
 		return failf("text_result_warning_invalid")
 	}
 	for _, item := range items {
@@ -2213,4 +2297,17 @@ func (p *v4Parser) decodeWarning(line string) *checkError {
 	p.object["warnings"] = append(items, w)
 	p.warningLines++
 	return nil
+}
+
+func parseWarningLength(value string) (int, bool) {
+	if value == "" || (len(value) > 1 && value[0] == '0') {
+		return 0, false
+	}
+	for index := 0; index < len(value); index++ {
+		if value[index] < '0' || value[index] > '9' {
+			return 0, false
+		}
+	}
+	parsed, err := strconv.Atoi(value)
+	return parsed, err == nil && parsed >= 0
 }

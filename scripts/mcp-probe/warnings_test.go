@@ -20,12 +20,30 @@ func TestWarningsParser(t *testing.T) {
 	if err := p.decodeWarning("warning code=overlapped_trajectory"); err != nil {
 		t.Fatal(err)
 	}
+	if err := p.decodeWarning("warning code=text_readback_mismatch stage=verify reason=length_changed expected_len=7 actual_len=5"); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.decodeWarning("warning code=text_focus_conflict stage=focus reason=multiple_focused_editors refs=n2"); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{
+		"warning code=text_readback_mismatch stage=verify reason=length_changed expected_len=07 actual_len=5",
+		"warning code=text_readback_mismatch stage=verify reason=length_changed expected_len=-1 actual_len=5",
+		"warning code=text_readback_mismatch stage=verify reason=length_changed expected_len=7",
+		"warning code=text_readback_unavailable stage=verify reason=node_stale refs=n1",
+		"warning code=text_focus_conflict stage=verify reason=multiple_focused_editors",
+		"warning code=text_readback_mismatch reason=length_changed stage=verify expected_len=7 actual_len=5",
+	} {
+		if err := p.decodeWarning(bad); err == nil {
+			t.Fatalf("accepted %s", bad)
+		}
+	}
 }
 
 func TestWarningsSequenceRejects(t *testing.T) {
 	for _, body := range []string{
 		"warning code=ambiguous_point\nwarning code=ambiguous_point\n",
-		"warning code=ambiguous_point\nwarning code=overlapped_point\nwarning code=overlapped_trajectory\n",
+		"warning code=ambiguous_point\nwarning code=overlapped_point\nwarning code=overlapped_trajectory\nwarning code=text_focus_conflict stage=focus reason=multiple_focused_editors\nwarning code=text_readback_unavailable stage=verify reason=node_stale",
 		"warning code=ambiguous_point\njson v1 path=\"/warnings\" value=[{\"code\":\"overlapped_point\"}]\n",
 		"json v1 path=\"/warnings\" value=null\nwarning code=ambiguous_point\n",
 		"json v1 path=\"/warnings\" value=[null]\nwarning code=ambiguous_point\n",

@@ -249,7 +249,7 @@ Read execution outcome, observation status, and task progress separately.
 - uncertain: Execution could not be confirmed. Check the operation and current UI before deciding whether another action is safe.
 - partial: A compound operation completed only in part. Check which stages succeeded and continue from there.
 
-For act(text), confirmation holds at verification time only (the app may still alter text afterward). Inspect text_input.write and text_input.submit when present. text_input.selection_restore=uncertain (even on write-only calls) sets overall outcome=uncertain (not partial or executed), blocks automatic submission, and means the cursor may have moved; preserve any confirmed write and check the field and cursor before continuing. Complete a missing submission only if requested and known not to have occurred. Do not blindly rewrite or resubmit.
+For act(text), confirmation holds at verification time only (the app may still alter text afterward). Write-only calls omit text_input; auto-submit calls report text_input.write and text_input.submit. Warnings carry closed facts: text_focus_conflict (another focused editor was present when writing), text_readback_mismatch (the verified content differs; stage=verify with expected_len and actual_len), and text_readback_unavailable (the field could not be verified). A write-only call accepted by the device stays outcome=executed with a readback warning and its post observation; check the warning and the field. On auto_submit=true, a readback mismatch or unavailable result, or an unconfirmed submit context, returns outcome=partial with a fresh ready O and text_input write=executed submit=not_executed; no submit was sent, so verify the destination and complete only the missing submission if requested. A focus_unconfirmed rejection whose focus tap was dispatched may return the new page as a fresh ready O with recovery omitted; use that O before another action. Do not blindly rewrite or resubmit.
 
 Follow recovery entry=... ref=... using the supplied reference. If the reference is a placeholder O or P, substitute an appropriate current observation or active-session operation reference.
 
@@ -493,7 +493,7 @@ Prefer node refs where supported. In compact trees button, input, and scroll imp
 
 Check execution separately from the tree, image, and act_watch status. If only capture failed, recover the evidence without repeating the action.
 - A pre-claim rejection leaves O usable. Verify any suggested target against the user's goal. Use inspect for ambiguity. After target_changed, reassess using the returned O or obtain a fresh one.
-- Text confirmation holds at verification time only (the app may alter text later); verification may briefly move and restore the cursor. text_input.selection_restore=uncertain (even on write-only calls) sets overall outcome=uncertain (not partial), blocks automatic submission, and preserves any confirmed write; check the field and cursor before continuing.
+- Text confirmation holds at verification time only (the app may alter text later). Write-only calls omit text_input; auto-submit calls report text_input.write and text_input.submit. text_focus_conflict, text_readback_mismatch, and text_readback_unavailable warnings describe verification facts without exposing text. A write-only accepted write stays executed with its post observation even when readback differs or is unavailable; an auto-submit readback failure returns partial with a fresh ready O and never sends ENTER. A focus_unconfirmed rejection with a dispatched focus tap may return the new page as a fresh ready O with recovery omitted; use it before another action.
 - For partial or uncertain text input, check text_input.write and text_input.submit plus the current field or receipt. Complete a missing submission only when requested and known not to have occurred.
 - For uncertain effects follow recovery and check status(P) or current UI evidence before retrying. For protected input or a personal check, involve the user via app handoff in virtual mode or directly in primary mode.`,
 		schema: json.RawMessage(`{
@@ -671,7 +671,7 @@ Check execution separately from the tree, image, and act_watch status. If only c
               "enum": [
                 "text"
               ],
-              "description": "Focus an editable field and replace its full contents. Verification may briefly move the cursor. Submission is off by default."
+              "description": "Focus an editable field and replace its full contents. Submission is off by default."
             },
             "target": {
               "type": "object",
@@ -722,7 +722,7 @@ Check execution separately from the tree, image, and act_watch status. If only c
             },
             "auto_submit": {
               "type": "boolean",
-              "description": "False by default (write only, suitable for drafts, clearing, and multi-field forms). Set true to allow one submission after rechecking the full text. Unconfirmed cursor restoration blocks submission. Required whenever submit_ref is supplied.",
+              "description": "False by default (write only, suitable for drafts, clearing, and multi-field forms). Set true to allow one submission after rechecking the full text and submit context. Required whenever submit_ref is supplied.",
               "default": false
             },
             "submit_ref": {

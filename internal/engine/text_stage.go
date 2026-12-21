@@ -76,11 +76,9 @@ type textStage struct {
 
 	submitAttempted bool
 
-	dispatchFocus                 string
-	dispatchWrite                 string
-	dispatchSubmit                string
-	dispatchMove, dispatchRestore string
-	selectionPending              bool
+	dispatchFocus  string
+	dispatchWrite  string
+	dispatchSubmit string
 
 	currentStage  string
 	failureReason string
@@ -109,8 +107,6 @@ func newTextStage(session *sessionState, autoSubmit bool) *textStage {
 		dispatchFocus:     textDispatchNotAttempted,
 		dispatchWrite:     textDispatchNotAttempted,
 		dispatchSubmit:    textDispatchNotAttempted,
-		dispatchMove:      textDispatchNotAttempted,
-		dispatchRestore:   textDispatchNotAttempted,
 		currentStage:      textStageTarget,
 		sessionOrigin:     session.Origin,
 		sessionEpoch:      session.Epoch,
@@ -123,7 +119,7 @@ func newTextStage(session *sessionState, autoSubmit bool) *textStage {
 }
 
 // textOverallOutcome is the single cumulative-outcome derivation for one text
-// action. An unresolved cursor move keeps the action uncertain. Otherwise:
+// action.
 //  1. a confirmed write with no required submission, or with a confirmed
 //     submission, is executed;
 //  2. a confirmed write whose auto submission is still certainly not executed
@@ -134,9 +130,6 @@ func newTextStage(session *sessionState, autoSubmit bool) *textStage {
 func textOverallOutcome(stage *textStage) string {
 	if stage == nil {
 		return OutcomeNotExecuted
-	}
-	if stage.selectionPending {
-		return OutcomeUncertain
 	}
 	if stage.write == protocol.TextInputExecuted &&
 		(!stage.autoSubmit || stage.submit == protocol.TextInputExecuted) {
@@ -178,20 +171,18 @@ func (e *Engine) initTextStageLocked(op *operationState, session *sessionState) 
 	e.publishTextInputLocked(op)
 }
 
-// publishTextInputLocked replaces the public immutable snapshot. Write-only requests expose it only for an unresolved selection. The caller holds e.mu.
+// publishTextInputLocked replaces the public immutable snapshot. Write-only
+// requests always omit text_input. The caller holds e.mu.
 func (e *Engine) publishTextInputLocked(op *operationState) {
 	if op == nil || op.TextStage == nil {
 		return
 	}
-	if !op.TextStage.autoSubmit && !op.TextStage.selectionPending {
+	if !op.TextStage.autoSubmit {
 		op.TextInput = nil
 		return
 	}
 	op.TextInput = &protocol.TextInputView{
 		Write: op.TextStage.write, Submit: op.TextStage.submit,
-	}
-	if op.TextStage.selectionPending {
-		op.TextInput.SelectionRestore = protocol.TextInputUncertain
 	}
 }
 
@@ -202,8 +193,6 @@ func textPrimitiveField(stage *textStage, primitive, state string) bool {
 		return false
 	}
 	switch primitive {
-	case "move", "restore":
-		stage.selectionPending = true
 	case "focus":
 		stage.focus = state
 	case "write":
@@ -221,10 +210,6 @@ func textDispatchField(stage *textStage, primitive, state string) bool {
 		return false
 	}
 	switch primitive {
-	case "move":
-		stage.dispatchMove = state
-	case "restore":
-		stage.dispatchRestore = state
 	case "focus":
 		stage.dispatchFocus = state
 	case "write":
@@ -282,10 +267,6 @@ func (e *Engine) commitTextReceipt(work *workState, op *operationState,
 	}
 	textDispatchField(op.TextStage, primitive, dispatch)
 	switch primitive {
-	case "move":
-		if receipt == device.DispatchNotDispatched {
-			op.TextStage.selectionPending = false
-		}
 	case "focus":
 		switch {
 		case receipt == device.DispatchNotDispatched:
@@ -374,11 +355,11 @@ func (e *Engine) setTextWriteNotDispatched(work *workState, op *operationState) 
 	return true
 }
 
-// commitTextWrite publishes the confirmed write. The explicit-false branch also
-// commits KnownOutcome=executed in the same lock, so STOP cannot split the two
-// facts. The composite branch leaves the submission to its own independent
-// gate; a later confirmed absence of submission derives OutcomePartial.
-func (e *Engine) commitTextWrite(work *workState, op *operationState) bool {
+// commitTextWrite publishes the confirmed write. The explicit-false or
+// !advanceToSubmit branch commits KnownOutcome=executed in the same lock, so
+// STOP cannot split the two facts. When advanceToSubmit is true the submission
+// is the next boundary this action will run.
+func (e *Engine) commitTextWrite(work *workState, op *operationState, advanceToSubmit bool) bool {
 	if op == nil || op.TextStage == nil {
 		return false
 	}
@@ -393,11 +374,13 @@ func (e *Engine) commitTextWrite(work *workState, op *operationState) bool {
 	op.TextStage.write = protocol.TextInputExecuted
 	if !op.TextStage.autoSubmit {
 		op.KnownOutcome = OutcomeExecuted
-	} else {
+	} else if advanceToSubmit {
 		// The submission is the next boundary this action will run. Recording
 		// it in the same lock as the confirmed write keeps a freeze between the
 		// two from reporting the completed write stage as if the action had
-		// never advanced past verify.
+		// never advanced past verify. A verify-stage partial leaves
+		// KnownOutcome empty so a background freeze derives partial from the
+		// cumulative primitive facts.
 		op.TextStage.currentStage = textStageSubmit
 	}
 	e.publishTextInputLocked(op)
@@ -415,7 +398,7 @@ func (e *Engine) beginTextSubmit(work *workState, op *operationState) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if op.State != OperationRunning || e.work != work ||
-		op.TextStage.selectionPending || op.TextStage.submitAttempted ||
+		op.TextStage.submitAttempted ||
 		op.TextStage.write != protocol.TextInputExecuted ||
 		op.TextStage.submit != protocol.TextInputNotExecuted ||
 		!op.TextStage.autoSubmit ||
@@ -481,11 +464,7 @@ func textStageSnapshotLocked(op *operationState) (focus, write, submit string) {
 
 func textDispatchSnapshotLocked(op *operationState) map[string]any {
 	focus, write, submit := textStageSnapshotLocked(op)
-	d := map[string]any{"focus": focus, "write": write, "submit": submit}
-	if op != nil && op.TextStage != nil && op.TextStage.dispatchMove != textDispatchNotAttempted {
-		d["move"], d["restore"] = op.TextStage.dispatchMove, op.TextStage.dispatchRestore
-	}
-	return d
+	return map[string]any{"focus": focus, "write": write, "submit": submit}
 }
 
 // textError builds one controlled text error together with the stage, reason,

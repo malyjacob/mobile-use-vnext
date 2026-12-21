@@ -44,9 +44,9 @@ func (e *Engine) applyLiveTextRecoveryLocked(op *operationState, result *protoco
 	// the caller would not be allowed to use. A failed or read-only placeholder
 	// carries no identity: it is the delivery-failure fact itself and stays on
 	// the result, it simply cannot suppress recovery.
-	if op.Outcome == OutcomePartial && result.Observation != nil &&
-		result.Observation.ID != "" &&
-		!e.partialDeliveryReadyLocked(op, result.Observation, now) {
+	if (op.Outcome == OutcomePartial || focusUnconfirmedOutcome(op)) &&
+		result.Observation != nil && result.Observation.ID != "" &&
+		!e.textDeliveryReadyLocked(op, result.Observation, now) {
 		result.Observation = nil
 	}
 
@@ -167,19 +167,20 @@ func (e *Engine) applyLiveTextRecoveryLocked(op *operationState, result *protoco
 	result.Recovery = base
 	result.BlockingCode = ""
 	result.BlockingOperationID = ""
-	if op.Outcome == OutcomePartial && deliveredReadyObservation(result.Observation) {
-		// The caller already holds the fresh ready observation of a partial
-		// completion: there is no next semantic step to project on this first
-		// response. Replays and status(P) carry no observation and therefore
-		// keep the persisted observe(P, retired) base.
+	if (op.Outcome == OutcomePartial || focusUnconfirmedOutcome(op)) &&
+		deliveredReadyObservation(result.Observation) {
+		// The caller already holds the fresh ready observation of a partial or
+		// focus_unconfirmed completion: there is no next semantic step to
+		// project on this first response. Replays and status(P) carry no
+		// observation and therefore keep the persisted observe(P, retired) base.
 		result.Recovery = nil
 	}
 }
 
-// partialDeliveryReadyLocked reports whether the partial frame returned by this
+// textDeliveryReadyLocked reports whether the delivered frame returned by this
 // result is still exactly the current, ready, unexpired observation of the
 // original session and agent. The caller holds e.mu.
-func (e *Engine) partialDeliveryReadyLocked(op *operationState, observation *protocol.Observation,
+func (e *Engine) textDeliveryReadyLocked(op *operationState, observation *protocol.Observation,
 	now time.Time) bool {
 	if op == nil || op.TextStage == nil || observation == nil || observation.ID == "" ||
 		e.current == nil {

@@ -141,28 +141,46 @@ func testTextVerifyZeroCandidateRebind(t *testing.T, autoSubmit bool) {
 	}
 }
 
-func TestTextVerifyFormattedValueStaysMismatch(t *testing.T) {
+func TestTextVerifyFormattedValueSettlesAsExecutedWithWarning(t *testing.T) {
 	h, dev, obsRef, ref := newTextVerifyHarness(t)
 	dev.setSteps[0].result = exactText("a b")
 	dev.getSteps = []textGetStep{textVerifyRead("a b"), textVerifyRead("a b"), textVerifyRead("a b")}
 	var setAt time.Time
 	dev.setHook = func() { setAt = time.Now() }
-	result := h.actWith(t, "PtextVerifyFormatted", textFlowRequest(obsRef, ref, "a\nb", nil))
+	input := "a" + string(rune(10)) + "b"
+	result := h.actWith(t, "PtextVerifyFormatted", textFlowRequest(obsRef, ref, input, nil))
 	elapsed := time.Since(setAt)
-	requireTextVerifyUncertain(t, result, "readback_mismatch", 1)
-	if status := protocol.Status(result.Error.Code); status != 409 {
-		t.Fatalf("protocol status = %d, want 409", status)
+	requireTextVerifyExecuted(t, result)
+	if len(result.Warnings) != 1 {
+		t.Fatalf("warnings = %+v, want one mismatch warning", result.Warnings)
+	}
+	w := result.Warnings[0]
+	if w.Code != "text_readback_mismatch" || w.Stage != "verify" || w.Reason != "whitespace_normalized" ||
+		w.ExpectedLen == nil || *w.ExpectedLen != 3 || w.ActualLen == nil || *w.ActualLen != 3 {
+		t.Fatalf("warning = %+v", w)
 	}
 	requireTextVerifyCalls(t, dev, 3, 0)
 	t.Logf("set callback to result: %s, get=3", elapsed)
 }
 
-func TestTextVerifyMultiCandidateStopsImmediately(t *testing.T) {
+func TestTextVerifyMultiCandidateSettlesAsUnavailableWarning(t *testing.T) {
 	h, dev, obsRef, ref := newTextVerifyHarness(t)
-	dev.getSteps = []textGetStep{{result: device.TextResult{CandidateCount: 2}}, textVerifyRead("new")}
+	dev.setSteps[0].result = device.TextResult{
+		CandidateCount: 1, Issued: true, Accepted: true, Receipt: device.DispatchTerminated,
+	}
+	dev.getSteps = []textGetStep{
+		{result: device.TextResult{CandidateCount: 2}},
+		{result: device.TextResult{CandidateCount: 2}},
+		{result: device.TextResult{CandidateCount: 2}},
+	}
 	result := h.actWith(t, "PtextVerifyMulti", textFlowRequest(obsRef, ref, "new", nil))
-	requireTextVerifyUncertain(t, result, "readback_unavailable", 2)
-	requireTextVerifyCalls(t, dev, 1, 0)
+	requireTextVerifyExecuted(t, result)
+	if len(result.Warnings) != 1 || result.Warnings[0].Code != "text_readback_unavailable" ||
+		result.Warnings[0].Stage != "verify" || result.Warnings[0].Reason != "readback_failed" ||
+		result.Warnings[0].ExpectedLen != nil || result.Warnings[0].ActualLen != nil {
+		t.Fatalf("warnings = %+v", result.Warnings)
+	}
+	requireTextVerifyCalls(t, dev, 3, 0)
 }
 
 // cancelOnVerifyWait triggers cancellation when the backoff subscribes to Done,
@@ -203,7 +221,7 @@ func TestTextVerifyStopDuringBackoff(t *testing.T) {
 	t.Logf("set callback to result: %s, get=0 key=0", elapsed)
 }
 
-func TestTextVerifyRebindNotUniqueStaysUncertain(t *testing.T) {
+func TestTextVerifyRebindNotUniqueSettlesExecutedWithStaleWarning(t *testing.T) {
 	h, rec := newRevalHarness(t)
 	dev := &textEvDevice{revalDevice: rec}
 	h.engine.dev = dev
@@ -226,7 +244,11 @@ func TestTextVerifyRebindNotUniqueStaysUncertain(t *testing.T) {
 	dev.getSteps = []textGetStep{{result: device.TextResult{CandidateCount: 0}}}
 	autoSubmit := false
 	result := h.actWith(t, "PtextVerifyAmbiguous", textFlowRequest(start.Observation.ID, ref, "new", &autoSubmit))
-	requireTextVerifyUncertain(t, result, "readback_unavailable", 0)
+	requireTextVerifyExecuted(t, result)
+	if len(result.Warnings) != 1 || result.Warnings[0].Code != "text_readback_unavailable" ||
+		result.Warnings[0].Stage != "verify" || result.Warnings[0].Reason != "node_stale" {
+		t.Fatalf("warnings = %+v", result.Warnings)
+	}
 	requireTextVerifyCalls(t, dev, 1, 0)
 }
 

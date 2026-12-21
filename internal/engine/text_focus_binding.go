@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"regexp"
 	"time"
 
 	"github.com/malyjacob/mobile-use-vnext/internal/device"
@@ -61,14 +62,118 @@ func continuedTextSource(before, after *device.Capture, want *device.RawNode) *d
 	return uniqueTextSource(after, want)
 }
 
-func conflictingTextFocus(c *device.Capture, target *device.RawNode) bool {
+func conflictingFocusedNodes(c *device.Capture, target *device.RawNode) []*device.RawNode {
+	var conflicts []*device.RawNode
+	if c == nil || target == nil {
+		return conflicts
+	}
 	for i := range c.Nodes {
 		n := &c.Nodes[i]
 		if n != target && n.DisplayID == target.DisplayID && n.Editable && n.HasFocused && n.Focused {
-			return true
+			conflicts = append(conflicts, n)
 		}
 	}
-	return false
+	return conflicts
+}
+
+func conflictingTextFocus(c *device.Capture, target *device.RawNode) bool {
+	return len(conflictingFocusedNodes(c, target)) > 0
+}
+
+var engineWarningRef = regexp.MustCompile(`^n[1-9][0-9]*$`)
+
+// observationRefForRaw maps one live conflict node conservatively back to the
+// public ref of the request observation. It prefers a unique non-empty source
+// identity, then a unique raw identity with the same bounds, and never returns
+// a ref from the fresh frame.
+func observationRefForRaw(obs *observationState, node *device.RawNode) (string, bool) {
+	if obs == nil || obs.Projection == nil || obs.Projection.Capture == nil || node == nil {
+		return "", false
+	}
+	capture := obs.Projection.Capture
+	match := -1
+	if node.TextSource != "" {
+		count := 0
+		for i := range capture.Nodes {
+			if capture.Nodes[i].TextSource == node.TextSource {
+				count++
+				match = i
+			}
+		}
+		if count != 1 {
+			match = -1
+		}
+	}
+	if match < 0 {
+		want := identityOf(node)
+		count := 0
+		for i := range capture.Nodes {
+			n := &capture.Nodes[i]
+			if identityOf(n) == want && n.Bounds == node.Bounds {
+				count++
+				match = i
+			}
+		}
+		if count != 1 {
+			match = -1
+		}
+	}
+	if match < 0 {
+		return "", false
+	}
+	ref := ""
+	for candidate, index := range obs.Projection.Source {
+		if index != match {
+			continue
+		}
+		if ref != "" || !engineWarningRef.MatchString(candidate) {
+			return "", false
+		}
+		ref = candidate
+	}
+	for candidate, index := range obs.Projection.ContextSource {
+		if index != match {
+			continue
+		}
+		if ref != "" || !engineWarningRef.MatchString(candidate) {
+			return "", false
+		}
+		ref = candidate
+	}
+	if ref == "" {
+		return "", false
+	}
+	return ref, true
+}
+
+// detectTextFocusConflict reports whether the bound frame contains other
+// focused editable nodes on the same display and, when every conflict maps
+// uniquely back to the request observation, their public refs.
+func detectTextFocusConflict(obs *observationState, capture *device.Capture,
+	target *device.RawNode) ([]string, bool) {
+	conflicts := conflictingFocusedNodes(capture, target)
+	if len(conflicts) == 0 {
+		return nil, false
+	}
+	refs := make([]string, 0, len(conflicts))
+	seen := map[string]bool{}
+	for _, conflict := range conflicts {
+		ref, ok := observationRefForRaw(obs, conflict)
+		if !ok {
+			return nil, true
+		}
+		if seen[ref] {
+			continue
+		}
+		seen[ref] = true
+		if len(refs) < 3 {
+			refs = append(refs, ref)
+		}
+	}
+	if len(refs) == 0 {
+		return nil, true
+	}
+	return refs, true
 }
 
 // expandedTextGeometry permits vertical movement and growth while still
@@ -206,12 +311,6 @@ func bindFocusedTextByParentAnchor(original, fresh *device.Capture, wantIdx int,
 		(!sameHorizontalBand(want.Bounds, cand.Bounds) && !expandedTextGeometry(want.Bounds, cand.Bounds)) {
 		return textBinding{}, false
 	}
-	for i := range fresh.Nodes {
-		node := &fresh.Nodes[i]
-		if i != candIdx && node.DisplayID == want.DisplayID && textCandidateSafe(node) {
-			return textBinding{}, false
-		}
-	}
 	return textBinding{raw: cand, mode: textParentAnchor, capture: fresh}, true
 }
 
@@ -220,6 +319,11 @@ func (e *Engine) logTextFocus(operationID string, mode textBindingMode, attempt 
 	if apiErr != nil {
 		mode = "none"
 		outcome, reason = OutcomeUncertain, textReasonFocusUnconfirmed
+		if apiErr.Details != nil {
+			if detail, ok := apiErr.Details["reason"].(string); ok && detail != "" {
+				reason = detail
+			}
+		}
 		if apiErr.Code == protocol.CodeStopped {
 			outcome, reason = "stopped", textReasonAuthorizationRevoked
 		}

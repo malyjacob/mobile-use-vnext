@@ -413,7 +413,7 @@ func resultModeFixtures() []resultModeFixture {
 	add("act", "scroll_effect_quality", `{"operation_id":"P1","outcome":"executed","phase":"completed","effect":{"state":"observed"},"target_reference":"O1","observation":{"status":"complete","id":"O2","origin":"P1","revision":2,"quality":{"state":"unstable","samples":5,"stop_reason":"max_samples"},"tree":`+testFullTreeJSON+`}}`)
 	add("act", "scroll_effect_unknown", `{"operation_id":"P1","outcome":"uncertain","effect":{"state":"unknown"},"observation":{"status":"complete","id":"O3","quality":{"state":"unknown","samples":0,"stop_reason":"not_sampled"}},"error":{"code":"action_unknown","message":"动作结果不确定"}}`)
 	add("act", "error_image_v3_tree", `{"operation_id":"P1","outcome":"uncertain","observation":{"status":"complete","id":"O2","tree":`+v3RoleTree+`},"error":{"code":"action_unknown","message":"动作结果不确定"}}`)
-	add("act", "text_input_interrupted", `{"operation_id":"P1","outcome":"uncertain","text_input":{"write":"uncertain","submit":"not_executed","selection_restore":"uncertain"},"error":{"code":"control_revoked","message":"stopped"}}`)
+	add("act", "text_input_interrupted", `{"operation_id":"P1","outcome":"uncertain","text_input":{"write":"uncertain","submit":"not_executed"},"error":{"code":"control_revoked","message":"stopped"}}`)
 	add("act", "text_input_submit_deferred", `{"operation_id":"P1","outcome":"uncertain","text_input":{"write":"executed","submit":"not_executed"}}`)
 	add("act", "text_input_write_uncertain", `{"operation_id":"P1","outcome":"uncertain","text_input":{"write":"uncertain","submit":"not_executed"}}`)
 	add("act", "text_input_not_dispatched", `{"operation_id":"P1","outcome":"uncertain","text_input":{"write":"not_executed","submit":"not_executed"}}`)
@@ -673,7 +673,7 @@ func TestHTTPModesSelectProjectionPerCall(t *testing.T) {
 }
 
 func TestCatalogFingerprintBaseline(t *testing.T) {
-	const baseline = "5da88484175285a55abd28103cc144dd66b27bdd72e9607e7525166d23b58929"
+	const baseline = "2140e7288f672014113109a682f103ee62e01042a70fd21b317d053d1dfe160b"
 	if got := CatalogFingerprint(); got != baseline {
 		t.Fatalf("catalog changed: %s", got)
 	}

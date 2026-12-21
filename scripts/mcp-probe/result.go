@@ -229,11 +229,10 @@ type cleanupView struct {
 	Error     *errorView `json:"error"`
 }
 
-// textInputView requires write and submit. Only uncertain restoration is reported.
+// textInputView always carries exactly write and submit.
 type textInputView struct {
-	Write            string `json:"write"`
-	Submit           string `json:"submit"`
-	SelectionRestore string `json:"selection_restore,omitempty"`
+	Write  string `json:"write"`
+	Submit string `json:"submit"`
 }
 
 // autoRecoveryView is the explicit zero-dispatch recovery marker of an action
@@ -416,8 +415,8 @@ func project(result *sdk.CallToolResult, mode string, requestRefs ...string) (*c
 		projected.object = structuredObject
 		projected.textHeader = &decoded.header
 	}
-	if restore, present := lookupPath(projected.object, []string{"text_input", "selection_restore"}); present && restore != textInputUncertain {
-		return nil, failf("text_input_restore_invalid")
+	if _, present := lookupPath(projected.object, []string{"text_input", "selection_restore"}); present {
+		return nil, failf("text_input_restore_retired")
 	}
 	if failure := checkTextInputSnapshot(projected.view.TextInput); failure != nil {
 		return nil, failure
@@ -445,9 +444,6 @@ func checkTextInputSnapshot(input *textInputView) *checkError {
 	}
 	if !valid(input.Write) || !valid(input.Submit) {
 		return failf("text_input_state_invalid")
-	}
-	if input.SelectionRestore != "" && (input.SelectionRestore != textInputUncertain || input.Write == textInputNotExecuted || input.Submit != textInputNotExecuted) {
-		return failf("text_input_restore_invalid")
 	}
 	if input.Submit != textInputNotExecuted && input.Write != textInputExecuted {
 		return failf("text_input_stage_order_invalid")

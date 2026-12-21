@@ -43,9 +43,10 @@ var v4ResultFields = func() map[string]resultV4FieldKind {
 	add("", "text_input session cleanup error recovery observation app notification diagnosis", v4Object)
 	add("", "effect", v4Object)
 	add("effect.", "state", v4Token)
-	add("text_input.", "write submit selection_restore", v4Token)
+	add("text_input.", "write submit", v4Token)
 	add("", "warnings", v4Object)
-	add("warnings[*].", "code refs", v4Token)
+	add("warnings[*].", "code stage reason refs", v4Token)
+	add("warnings[*].", "expected_len actual_len", v4Literal)
 	add("", "auto_recovery", v4Object)
 	add("auto_recovery.", "strategy original_ref recovered_ref", v4Token)
 	add("auto_recovery.", "attempts", v4Literal)
@@ -491,11 +492,7 @@ func encodeResultText(raw []byte, isError bool, requestRef string) (string, erro
 			w.fallback("/warnings", raw)
 		} else {
 			for _, warning := range warnings {
-				line := "warning code=" + warning.Code
-				if len(warning.Refs) > 0 {
-					line += " refs=" + strings.Join(warning.Refs, ",")
-				}
-				w.line(line)
+				w.line(renderWarningV4(warning))
 			}
 		}
 	}
@@ -648,9 +645,32 @@ func renderEffectV4(raw []byte) (string, bool) {
 	return "effect=" + state, true
 }
 
+// renderWarningV4 renders one validated warning in the fixed column order
+// code, stage, reason, expected_len, actual_len, refs. Any unknown or invalid
+// shape is rejected as a whole by the caller's ValidWarnings gate.
+func renderWarningV4(warning protocol.WarningView) string {
+	line := "warning code=" + warning.Code
+	if warning.Stage != "" {
+		line += " stage=" + warning.Stage
+	}
+	if warning.Reason != "" {
+		line += " reason=" + warning.Reason
+	}
+	if warning.ExpectedLen != nil {
+		line += " expected_len=" + strconv.Itoa(*warning.ExpectedLen)
+	}
+	if warning.ActualLen != nil {
+		line += " actual_len=" + strconv.Itoa(*warning.ActualLen)
+	}
+	if len(warning.Refs) > 0 {
+		line += " refs=" + strings.Join(warning.Refs, ",")
+	}
+	return line
+}
+
 func renderTextInputV4(raw []byte) (string, bool) {
 	_, values, ok := resultMemberMap(raw)
-	if !ok {
+	if !ok || len(values) != 2 {
 		return "", false
 	}
 	write, writeOK := rawStringValue(values["write"])
@@ -658,15 +678,7 @@ func renderTextInputV4(raw []byte) (string, bool) {
 	if !writeOK || !submitOK || !resultToken(write) || !resultToken(submit) {
 		return "", false
 	}
-	line := "text_input write=" + write + " submit=" + submit
-	if len(values) == 2 {
-		return line, true
-	}
-	restore, ok := rawStringValue(values["selection_restore"])
-	if len(values) != 3 || !ok || restore != protocol.TextInputUncertain {
-		return "", false
-	}
-	return line + " selection_restore=" + restore, true
+	return "text_input write=" + write + " submit=" + submit, true
 }
 
 // renderAutoRecoveryV4 renders the fixed zero-dispatch recovery line:
@@ -2551,7 +2563,9 @@ var resultFields = func() map[string]resultFieldKind {
 	add("", "effect", fieldObject)
 	add("effect.", "state", fieldToken)
 	add("", "text_input", fieldObject)
-	add("text_input.", "write submit selection_restore", fieldToken)
+	add("text_input.", "write submit", fieldToken)
+	add("warnings[*].", "code stage reason refs", fieldToken)
+	add("warnings[*].", "expected_len actual_len", fieldLiteral)
 	add("", "auto_recovery", fieldObject)
 	add("auto_recovery.", "strategy original_ref recovered_ref", fieldToken)
 	add("auto_recovery.", "attempts", fieldLiteral)

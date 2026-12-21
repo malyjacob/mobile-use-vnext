@@ -7,7 +7,7 @@ import (
 )
 
 func TestWarningsRoundTrip(t *testing.T) {
-	raw := []byte(`{"warnings":[{"code":"overlapped_point","refs":["n1"]}]}`)
+	raw := []byte(`{"warnings":[{"code":"overlapped_point","refs":["n1"]},{"code":"text_focus_conflict","stage":"focus","reason":"multiple_focused_editors","refs":["n3708"]},{"code":"text_readback_mismatch","stage":"verify","reason":"whitespace_normalized","expected_len":12,"actual_len":12},{"code":"text_readback_unavailable","stage":"verify","reason":"node_stale"}]}`)
 	var r Result
 	if err := json.Unmarshal(raw, &r); err != nil {
 		t.Fatal(err)
@@ -22,7 +22,45 @@ func TestWarningsRoundTrip(t *testing.T) {
 }
 
 func TestWarningsRejectInvalid(t *testing.T) {
-	for _, raw := range []string{`null`, `[]`, `[null]`, `[{}]`, `[{"code":"x"}]`, `[{"code":"ambiguous_point","refs":[]}]`, `[{"code":"ambiguous_point","refs":null}]`, `[{"code":"ambiguous_point","refs":["n0"]}]`, `[{"code":"ambiguous_point","refs":["n1","n1"]}]`, `[{"code":"ambiguous_point","extra":1}]`, `[{"code":"ambiguous_point","code":"overlapped_point"}]`, `[{"code":"ambiguous_point"},{"code":"ambiguous_point"}]`, `[{"code":"ambiguous_point"},{"code":"overlapped_point"},{"code":"overlapped_trajectory"}]`} {
+	cases := []string{
+		`null`, `[]`, `[null]`, `[{}]`, `[{"code":"x"}]`,
+		`[{"code":"ambiguous_point","refs":[]}]`,
+		`[{"code":"ambiguous_point","refs":null}]`,
+		`[{"code":"ambiguous_point","refs":["n0"]}]`,
+		`[{"code":"ambiguous_point","refs":["n1","n1"]}]`,
+		`[{"code":"ambiguous_point","refs":["n1","n2","n3","n4"]}]`,
+		`[{"code":"ambiguous_point","extra":1}]`,
+		`[{"code":"ambiguous_point","code":"overlapped_point"}]`,
+		`[{"Code":"ambiguous_point"}]`,
+		`[{"code":""}]`,
+		`[{"code":"ambiguous_point"},{"code":"ambiguous_point"}]`,
+		`[{"code":"ambiguous_point","stage":"focus"}]`,
+		`[{"code":"ambiguous_point","stage":""}]`,
+		`[{"code":"ambiguous_point","reason":""}]`,
+		`[{"code":"overlapped_point","stage":"","reason":""}]`,
+		`[{"code":"ambiguous_point","reason":"x"}]`,
+		`[{"code":"ambiguous_point","expected_len":0,"actual_len":0}]`,
+		`[{"code":"ambiguous_point","expected_len":null}]`,
+		`[{"code":"text_focus_conflict"}]`,
+		`[{"code":"text_focus_conflict","stage":"verify","reason":"multiple_focused_editors"}]`,
+		`[{"code":"text_focus_conflict","stage":"focus","reason":"other"}]`,
+		`[{"code":"text_focus_conflict","stage":"focus","reason":"multiple_focused_editors","expected_len":0,"actual_len":0}]`,
+		`[{"code":"text_focus_conflict","stage":"focus","reason":"multiple_focused_editors","refs":["n0"]}]`,
+		`[{"code":"text_focus_conflict","stage":"","reason":"multiple_focused_editors"}]`,
+		`[{"code":"text_readback_mismatch","stage":"verify","reason":"whitespace_normalized","expected_len":3}]`,
+		`[{"code":"text_readback_mismatch","stage":"verify","reason":"whitespace_normalized","actual_len":3}]`,
+		`[{"code":"text_readback_mismatch","stage":"verify","reason":"whitespace_normalized","expected_len":-1,"actual_len":3}]`,
+		`[{"code":"text_readback_mismatch","stage":"verify","reason":"whitespace_normalized","expected_len":"3","actual_len":3}]`,
+		`[{"code":"text_readback_mismatch","stage":"verify","reason":"whitespace_normalized","expected_len":3,"actual_len":3,"refs":["n1"]}]`,
+		`[{"code":"text_readback_mismatch","stage":"focus","reason":"node_stale"}]`,
+		`[{"code":"text_readback_mismatch","stage":"verify","reason":"unknown"}]`,
+		`[{"code":"text_readback_mismatch","stage":"verify","reason":"content_changed","expected_len":1,"actual_len":0,"refs":[]}]`,
+		`[{"code":"text_readback_unavailable","stage":"verify","reason":"node_stale","expected_len":1,"actual_len":1}]`,
+		`[{"code":"text_readback_unavailable","stage":"verify","reason":"node_stale","refs":["n1"]}]`,
+		`[{"code":"text_readback_unavailable","stage":"verify","reason":"node_stale","reason":"readback_failed"}]`,
+		`[{"code":"ambiguous_point"},{"code":"overlapped_point"},{"code":"overlapped_trajectory"},{"code":"text_focus_conflict","stage":"focus","reason":"multiple_focused_editors"},{"code":"text_readback_unavailable","stage":"verify","reason":"node_stale"}]`,
+	}
+	for _, raw := range cases {
 		var r Result
 		if err := json.Unmarshal([]byte(`{"warnings":`+raw+`}`), &r); err == nil {
 			t.Errorf("accepted %s", raw)
@@ -46,5 +84,18 @@ func TestWarningsWireOrder(t *testing.T) {
 		if err != nil || bytes.Contains(got, []byte(`"warnings"`)) {
 			t.Fatalf("empty warnings: %s %v", got, err)
 		}
+	}
+	zero, one := 0, 1
+	r.Warnings = []WarningView{{
+		Code: "text_readback_mismatch", Stage: "verify", Reason: "cleared_non_empty",
+		ExpectedLen: &zero, ActualLen: &one,
+	}}
+	got, err = JSON(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = `{"operation_id":"P1","operation_state":"finished","outcome":"executed","phase":"dispatch","text_input":{"write":"executed","submit":"executed"},"auto_recovery":{"strategy":"transient_retry","attempts":2},"warnings":[{"code":"text_readback_mismatch","stage":"verify","reason":"cleared_non_empty","expected_len":0,"actual_len":1}],"target_reference":"O2"}`
+	if string(got) != want {
+		t.Fatalf("got %s want %s", got, want)
 	}
 }

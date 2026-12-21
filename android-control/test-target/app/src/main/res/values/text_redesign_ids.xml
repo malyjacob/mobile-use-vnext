@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="editor_hint_match" type="id" />
+    <item name="editor_hint_nonempty_guard" type="id" />
+    <item name="editor_hint_unexposed" type="id" />
+    <item name="editor_null_churn" type="id" />
+    <item name="editor_null_churn_alt" type="id" />
+    <item name="editor_auto_blur" type="id" />
+    <item name="editor_primary" type="id" />
+    <item name="editor_ghost" type="id" />
+    <item name="btn_submit" type="id" />
+    <item name="editor_ws" type="id" />
+    <item name="editor_trunc" type="id" />
+    <item name="editor_keep_nl" type="id" />
+    <item name="editor_reject" type="id" />
+    <item name="fake_input_btn" type="id" />
+    <item name="target_real_editor" type="id" />
+    <item name="password_editor" type="id" />
+    <item name="non_editable_pad" type="id" />
+</resources>
