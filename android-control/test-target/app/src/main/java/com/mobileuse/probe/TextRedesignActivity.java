@@ -266,7 +266,9 @@ public final class TextRedesignActivity extends Activity {
                     TextRedesignState.fakeBtnClicks++;
                     root.postDelayed(() -> {
                         if (isFinishing() || isDestroyed()) return;
-                        startActivity(new Intent(TextRedesignActivity.this, TextRedesignTargetActivity.class));
+                        Intent target = new Intent(TextRedesignActivity.this, TextRedesignTargetActivity.class);
+                        target.addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION);
+                        startActivity(target);
                     }, 180);
                 });
                 place(fake, left, y(700), width, h(200));
@@ -276,14 +278,20 @@ public final class TextRedesignActivity extends Activity {
                 TextProbeEditor password = editor("primary", R.id.password_editor, "TR:password_editor");
                 password.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
                 place(password, left, y(300), width, h(160));
-                View pad = new View(this);
+                View pad = new View(this) {
+                    @Override public boolean onTouchEvent(MotionEvent event) {
+                        if (event.getActionMasked() == MotionEvent.ACTION_UP) {
+                            TextRedesignState.nonEditableClicks++;
+                        }
+                        return true;
+                    }
+                };
                 pad.setId(R.id.non_editable_pad);
                 pad.setContentDescription("TR:non_editable_pad");
                 pad.setFocusable(true);
                 pad.setFocusableInTouchMode(true);
                 pad.setClickable(true);
                 pad.setBackgroundColor(0xffddeeff);
-                pad.setOnClickListener(ignored -> TextRedesignState.nonEditableClicks++);
                 place(pad, left, y(700), width, h(200));
                 break;
             }

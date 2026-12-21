@@ -3,9 +3,9 @@ package com.mobileuse.probe;
 import android.app.Activity;
 import android.graphics.Color;
 import android.os.Bundle;
+import android.util.DisplayMetrics;
 import android.view.Gravity;
 import android.view.WindowInsets;
-import android.view.View;
 import android.widget.FrameLayout;
 
 /** Jump target of the fake-box scenario: one auto-focused real EditText. */
@@ -21,16 +21,9 @@ public final class TextRedesignTargetActivity extends Activity {
         root.setBackgroundColor(Color.WHITE);
         setContentView(root);
         getWindow().getInsetsController().hide(WindowInsets.Type.systemBars());
-        root.post(this::build);
-    }
-
-    private int x(int design) { return Math.round(root.getWidth() * design / 1264f); }
-    private int y(int design) { return Math.round(root.getHeight() * design / 2780f); }
-    private int w(int design) { return Math.round(root.getWidth() * design / 1264f); }
-    private int h(int design) { return Math.round(root.getHeight() * design / 2780f); }
-
-    private void build() {
-        if (isFinishing() || isDestroyed() || root.getWidth() == 0) return;
+        DisplayMetrics metrics = getResources().getDisplayMetrics();
+        int width = metrics.widthPixels > 0 ? metrics.widthPixels : 1264;
+        int height = metrics.heightPixels > 0 ? metrics.heightPixels : 2780;
         editor = new TextProbeEditor(this, "target");
         editor.setId(R.id.target_real_editor);
         editor.setContentDescription("TR:target_real_editor");
@@ -39,28 +32,17 @@ public final class TextRedesignTargetActivity extends Activity {
         editor.setBackgroundColor(0xffeef4ff);
         editor.setTextColor(0xff152238);
         editor.setTextSize(18);
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(w(1024), h(180),
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                Math.round(width * 1024 / 1264f), Math.round(height * 180 / 2780f),
                 Gravity.TOP | Gravity.LEFT);
-        lp.leftMargin = x(120);
-        lp.topMargin = y(260);
+        lp.leftMargin = Math.round(width * 120 / 1264f);
+        lp.topMargin = Math.round(height * 260 / 2780f);
         root.addView(editor, lp);
-        root.postOnAnimation(new Runnable() {
-            int tries;
-            @Override public void run() {
-                if (isFinishing() || isDestroyed()) return;
-                if (root.isLayoutRequested() || !editor.isLaidOut()) {
-                    if (tries++ < 120) root.postOnAnimation(this);
-                    return;
-                }
-                editor.requestFocus();
-                if (!editor.isFocused() && tries++ < 120) {
-                    root.postOnAnimation(this);
-                    return;
-                }
-                TextRedesignState.displayId = root.getDisplay() != null
-                        ? root.getDisplay().getDisplayId() : TextRedesignState.displayId;
-            }
-        });
+        root.measure(android.view.View.MeasureSpec.makeMeasureSpec(width, android.view.View.MeasureSpec.EXACTLY),
+                android.view.View.MeasureSpec.makeMeasureSpec(height, android.view.View.MeasureSpec.EXACTLY));
+        root.layout(0, 0, width, height);
+        editor.requestFocus();
+        root.post(editor::requestFocus);
     }
 
     @Override protected void onResume() {

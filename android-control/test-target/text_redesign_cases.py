@@ -145,8 +145,8 @@ def parse_broadcast(output):
         raise RuntimeError("fixture_no_broadcast_data")
     raw = output[at + len(marker):].strip().splitlines()[0].strip()
     try:
-        if raw.startswith('"'):
-            raw = json.loads(raw)
+        if raw.startswith('"') and raw.endswith('"'):
+            raw = raw[1:-1]
         value = json.loads(raw)
     except Exception:
         raise RuntimeError("fixture_broadcast_invalid")
@@ -234,10 +234,25 @@ def root_of(obs):
     return None
 
 
-def locate(obs, token=None, role=None, protected=None):
-    root = root_of(obs)
-    if not isinstance(root, dict):
-        raise RuntimeError("observation_tree_missing")
+def inspection_root(resp):
+    inspection = resp.get("inspection") or {}
+    tree = inspection.get("tree") or {}
+    if isinstance(tree, dict):
+        if isinstance(tree.get("root"), dict):
+            return tree.get("root")
+        full = tree.get("full")
+        if isinstance(full, dict) and isinstance(full.get("root"), dict):
+            return full.get("root")
+    if isinstance(inspection.get("root"), dict):
+        return inspection.get("root")
+    raise RuntimeError("inspection_tree_missing")
+
+
+def locate_with(inspector, obs, token=None, role=None, protected=None):
+    resp = inspector({"reference": obs["id"]})
+    if resp.get("error"):
+        raise RuntimeError("inspect_error", resp["error"].get("code"))
+    root = inspection_root(resp)
     matches = []
     for node in walk(root):
         if role is not None and node.get("role") != role:
@@ -257,6 +272,14 @@ def locate(obs, token=None, role=None, protected=None):
     if not isinstance(ref, str) or not ref.startswith("n"):
         raise RuntimeError("target_ref_invalid")
     return ref
+
+
+def locate_rest(obs, **kwargs):
+    return locate_with(lambda args: rest_raw("inspect", args)[1], obs, **kwargs)
+
+
+def locate_mcp(obs, **kwargs):
+    return locate_with(lambda args: mcp_structured("inspect", args), obs, **kwargs)
 
 
 def inspect_bounds(invoke, obs_id, ref):
@@ -381,7 +404,7 @@ def assert_partial_replay_status(rest_call, p_id, reference, operation, label):
         raise RuntimeError("replay_status", label, status)
     assert_no_observation(replay, label + ":replay")
     assert_recovery_observe_p(replay, label + ":replay")
-    status_body = call("status", reference=p_id)
+    status_body = rest_raw("status", {"reference": p_id})[1]
     assert_no_observation(status_body, label + ":status")
     assert_recovery_observe_p(status_body, label + ":status")
 
@@ -392,7 +415,7 @@ def assert_focus_delivery_replay_status(p_id, reference, operation, label):
         raise RuntimeError("replay_status", label, status)
     assert_no_observation(replay, label + ":replay")
     assert_recovery_observe_p(replay, label + ":replay")
-    status_body = call("status", reference=p_id)
+    status_body = rest_raw("status", {"reference": p_id})[1]
     assert_no_observation(status_body, label + ":status")
     assert_recovery_observe_p(status_body, label + ":status")
 
@@ -401,7 +424,7 @@ def scene_clear_hint_match():
     global generation, instance
     f = launch_rest("clear_hint_match")
     obs = observe_rest(origin)
-    ref = locate(obs, token="TR:editor_hint_match")
+    ref = locate_rest(obs, token="TR:editor_hint_match")
     op = text_operation(ref=ref, text="")
     status, resp = act_rest(None, obs["id"], op)
     assert_status(status, 200, "clear_hint_match:clear")
@@ -414,7 +437,7 @@ def scene_clear_hint_match():
     assert_physical(current, "clear_hint_match:clear", set_selection_calls=0,
                     primary_set_text_calls=1, primary_buffer_len=0, enter_key_calls=0,
                     submit_btn_clicks=0)
-    guard = locate(post, token="TR:editor_hint_nonempty_guard")
+    guard = locate_rest(post, token="TR:editor_hint_nonempty_guard")
     op2 = text_operation(ref=guard, text="其他文本")
     status, resp2 = act_rest(None, post["id"], op2)
     assert_status(status, 200, "clear_hint_match:nonempty")
@@ -435,7 +458,7 @@ def scene_clear_hint_match():
 def scene_clear_hint_unexposed():
     f = launch_rest("clear_hint_unexposed")
     obs = observe_rest(origin)
-    ref = locate(obs, token="TR:editor_hint_unexposed")
+    ref = locate_rest(obs, token="TR:editor_hint_unexposed")
     op = text_operation(ref=ref, text="")
     status, resp = act_rest(None, obs["id"], op)
     assert_status(status, 200, "clear_hint_unexposed:write_only")
@@ -453,7 +476,7 @@ def scene_clear_hint_unexposed():
 
     launch_rest("clear_hint_unexposed")
     obs = observe_rest(origin)
-    ref = locate(obs, token="TR:editor_hint_unexposed")
+    ref = locate_rest(obs, token="TR:editor_hint_unexposed")
     op = text_operation(ref=ref, text="", auto_submit=True)
     status, resp = act_rest(None, obs["id"], op)
     assert_status(status, 409, "clear_hint_unexposed:auto")
@@ -477,7 +500,7 @@ def scene_clear_hint_unexposed():
 def scene_clear_null_id_churn():
     f = launch_rest("clear_null_id_churn")
     obs = observe_rest(origin)
-    ref = locate(obs, token="TR:editor_null_churn")
+    ref = locate_rest(obs, token="TR:editor_null_churn")
     op = text_operation(ref=ref, text="")
     status, resp = act_rest(None, obs["id"], op)
     assert_status(status, 200, "clear_null_id_churn")
@@ -497,7 +520,7 @@ def scene_clear_null_id_churn():
 def scene_clear_auto_blur():
     launch_rest("clear_auto_blur")
     obs = observe_rest(origin)
-    ref = locate(obs, token="TR:editor_auto_blur")
+    ref = locate_rest(obs, token="TR:editor_auto_blur")
     op = text_operation(ref=ref, text="")
     status, resp = act_rest(None, obs["id"], op)
     assert_status(status, 200, "clear_auto_blur:write_only")
@@ -513,7 +536,7 @@ def scene_clear_auto_blur():
 
     launch_rest("clear_auto_blur")
     obs = observe_rest(origin)
-    ref = locate(obs, token="TR:editor_auto_blur")
+    ref = locate_rest(obs, token="TR:editor_auto_blur")
     op = text_operation(ref=ref, text="", auto_submit=True)
     status, resp = act_rest(None, obs["id"], op)
     assert_status(status, 409, "clear_auto_blur:auto")
@@ -534,8 +557,8 @@ def scene_clear_auto_blur():
 def scene_dual_focus_ref_and_submit():
     f = launch_rest("dual_focus_ref_and_submit")
     obs = observe_rest(origin)
-    primary = locate(obs, token="TR:editor_primary")
-    ghost = locate(obs, token="TR:editor_ghost")
+    primary = locate_rest(obs, token="TR:editor_primary")
+    ghost = locate_rest(obs, token="TR:editor_ghost")
     op = text_operation(ref=primary, text="title")
     status, resp = act_rest(None, obs["id"], op)
     assert_status(status, 200, "dual_focus:ref")
@@ -554,8 +577,8 @@ def scene_dual_focus_ref_and_submit():
 
     launch_rest("dual_focus_ref_and_submit")
     obs = observe_rest(origin)
-    primary = locate(obs, token="TR:editor_primary")
-    ghost = locate(obs, token="TR:editor_ghost")
+    primary = locate_rest(obs, token="TR:editor_primary")
+    ghost = locate_rest(obs, token="TR:editor_ghost")
     op = text_operation(ref=primary, text="title2", auto_submit=True)
     status, resp = act_rest(None, obs["id"], op)
     assert_status(status, 409, "dual_focus:auto_enter")
@@ -576,9 +599,9 @@ def scene_dual_focus_ref_and_submit():
 
     launch_rest("dual_focus_ref_and_submit")
     obs = observe_rest(origin)
-    primary = locate(obs, token="TR:editor_primary")
-    ghost = locate(obs, token="TR:editor_ghost")
-    submit_ref = locate(obs, token="TR:btn_submit")
+    primary = locate_rest(obs, token="TR:editor_primary")
+    ghost = locate_rest(obs, token="TR:editor_ghost")
+    submit_ref = locate_rest(obs, token="TR:btn_submit")
     op = text_operation(ref=primary, text="title3", auto_submit=True, submit_ref=submit_ref)
     status, resp = act_rest(None, obs["id"], op)
     assert_status(status, 200, "dual_focus:auto_submit_ref")
@@ -601,8 +624,8 @@ def scene_dual_focus_ref_and_submit():
 def scene_dual_focus_coord_delayed():
     f = launch_rest("dual_focus_coord_delayed")
     obs = observe_rest(origin)
-    primary = locate(obs, token="TR:editor_primary")
-    ghost = locate(obs, token="TR:editor_ghost")
+    primary = locate_rest(obs, token="TR:editor_primary")
+    ghost = locate_rest(obs, token="TR:editor_ghost")
     bounds = inspect_bounds(lambda tool, args: rest_invoke(tool, args), obs["id"], primary)
     coord = ((bounds[0] + bounds[2]) // 2, (bounds[1] + bounds[3]) // 2)
     op = text_operation(coord=coord, text="delayed")
@@ -626,9 +649,9 @@ def scene_dual_focus_coord_delayed():
 def scene_richtext_normalize():
     f = launch_rest("richtext_normalize")
     obs = observe_rest(origin)
-    ws = locate(obs, token="TR:editor_ws")
-    trunc = locate(obs, token="TR:editor_trunc")
-    keep = locate(obs, token="TR:editor_keep_nl")
+    ws = locate_rest(obs, token="TR:editor_ws")
+    trunc = locate_rest(obs, token="TR:editor_trunc")
+    keep = locate_rest(obs, token="TR:editor_keep_nl")
     op1 = text_operation(ref=ws, text="a\nb")
     status, resp1 = act_rest(None, obs["id"], op1)
     assert_status(status, 200, "richtext:ws_write")
@@ -643,7 +666,7 @@ def scene_richtext_normalize():
     current = fact(generation, instance)
     assert_physical(current, "richtext:ws_write", set_selection_calls=0)
 
-    ws2 = locate(post1, token="TR:editor_ws")
+    ws2 = locate_rest(post1, token="TR:editor_ws")
     op2 = text_operation(ref=ws2, text="c\nd", auto_submit=True)
     status, resp2 = act_rest(None, post1["id"], op2)
     assert_status(status, 409, "richtext:ws_auto")
@@ -660,7 +683,7 @@ def scene_richtext_normalize():
     current = fact(generation, instance)
     assert_physical(current, "richtext:ws_auto", set_selection_calls=0, enter_key_calls=0)
 
-    trunc_ref = locate(post2, token="TR:editor_trunc")
+    trunc_ref = locate_rest(post2, token="TR:editor_trunc")
     op3 = text_operation(ref=trunc_ref, text="1234567")
     status, resp3 = act_rest(None, post2["id"], op3)
     assert_status(status, 200, "richtext:trunc")
@@ -673,7 +696,7 @@ def scene_richtext_normalize():
     assert_no_text_input(resp3, "richtext:trunc")
     post3 = assert_ready_observation(resp3, "richtext:trunc")
 
-    keep_ref = locate(post3, token="TR:editor_keep_nl")
+    keep_ref = locate_rest(post3, token="TR:editor_keep_nl")
     op4 = text_operation(ref=keep_ref, text="")
     status, resp4 = act_rest(None, post3["id"], op4)
     assert_status(status, 200, "richtext:keep_nl")
@@ -694,7 +717,7 @@ def scene_richtext_normalize():
 def scene_write_rejected_false():
     f = launch_rest("write_rejected_false")
     obs = observe_rest(origin)
-    ref = locate(obs, token="TR:editor_reject")
+    ref = locate_rest(obs, token="TR:editor_reject")
     op = text_operation(ref=ref, text="new")
     status, resp = act_rest(None, obs["id"], op)
     assert_status(status, 409, "rejected_false:write_only")
@@ -710,7 +733,7 @@ def scene_write_rejected_false():
 
     launch_rest("write_rejected_false")
     obs = observe_rest(origin)
-    ref = locate(obs, token="TR:editor_reject")
+    ref = locate_rest(obs, token="TR:editor_reject")
     op = text_operation(ref=ref, text="new", auto_submit=True)
     status, resp = act_rest(None, obs["id"], op)
     assert_status(status, 409, "rejected_false:auto")
@@ -729,7 +752,7 @@ def scene_write_rejected_false():
 def scene_fake_box_jump():
     f = launch_rest("fake_box_jump")
     obs = observe_rest(origin)
-    fake = locate(obs, token="TR:fake_input_btn")
+    fake = locate_rest(obs, token="TR:fake_input_btn")
     op_ref = text_operation(ref=fake, text="Hello world.")
     status, resp = act_rest(None, obs["id"], op_ref)
     assert_status(status, 422, "fake_box:ref")
@@ -757,7 +780,7 @@ def scene_fake_box_jump():
     assert_no_text_input(resp, "fake_box:coord")
     if post.get("id") == obs.get("id"):
         raise RuntimeError("fake_box:reused_old_observation")
-    target_ref = locate(post, token="TR:target_real_editor")
+    target_ref = locate_rest(post, token="TR:target_real_editor")
     for _ in range(20):
         current = fact(generation, instance)
         if current.get("target_activity_launched") is True:
@@ -781,7 +804,7 @@ def scene_fake_box_jump():
     assert_physical(current, "fake_box:write", set_selection_calls=0,
                     target_set_text_calls=1, target_buffer_len=12, enter_key_calls=0)
 
-    target_ref2 = locate(post2, token="TR:target_real_editor")
+    target_ref2 = locate_rest(post2, token="TR:target_real_editor")
     op5 = text_operation(ref=target_ref2, text="")
     status, resp5 = act_rest(None, post2["id"], op5)
     assert_status(status, 200, "fake_box:clear")
@@ -800,7 +823,7 @@ def scene_fake_box_jump():
 def scene_boundary_non_editable_and_password():
     f = launch_rest("boundary_non_editable_and_password")
     obs = observe_rest(origin)
-    password = locate(obs, role="input", protected=True)
+    password = locate_rest(obs, role="input", protected=True)
     op = text_operation(ref=password, text="1234")
     status, resp = act_rest(None, obs["id"], op)
     assert_status(status, 422, "boundary:password")
@@ -816,7 +839,7 @@ def scene_boundary_non_editable_and_password():
                     fake_btn_clicks=0, non_editable_clicks=0, enter_key_calls=0,
                     target_set_text_calls=0)
 
-    pad = locate(obs, token="TR:non_editable_pad")
+    pad = locate_rest(obs, token="TR:non_editable_pad")
     bounds = inspect_bounds(lambda tool, args: rest_invoke(tool, args), obs["id"], pad)
     coord = ((bounds[0] + bounds[2]) // 2, (bounds[1] + bounds[3]) // 2)
     op2 = text_operation(coord=coord, text="abc")
@@ -1002,8 +1025,8 @@ def scene_mcp_modes_parity():
         for mode in ("text", "structured", "both"):
             launch_mcp("dual_focus_ref_and_submit", mcp_origin, mcp_display)
             obs = observe_mcp(mcp_origin, mcp_display)
-            primary = locate(obs, token="TR:editor_primary")
-            ghost = locate(obs, token="TR:editor_ghost")
+            primary = locate_mcp(obs, token="TR:editor_primary")
+            ghost = locate_mcp(obs, token="TR:editor_ghost")
             op = text_operation(ref=primary, text="title")
             raw = mcp_result("act", {"reference": obs["id"], "operation": op}, mode)
             facts = mcp_mode_facts(raw, mode)
@@ -1026,8 +1049,8 @@ def scene_mcp_modes_parity():
 
             launch_mcp("dual_focus_ref_and_submit", mcp_origin, mcp_display)
             obs = observe_mcp(mcp_origin, mcp_display)
-            primary = locate(obs, token="TR:editor_primary")
-            ghost = locate(obs, token="TR:editor_ghost")
+            primary = locate_mcp(obs, token="TR:editor_primary")
+            ghost = locate_mcp(obs, token="TR:editor_ghost")
             op = text_operation(ref=primary, text="title2", auto_submit=True)
             raw = mcp_result("act", {"reference": obs["id"], "operation": op}, mode)
             facts = mcp_mode_facts(raw, mode)
@@ -1037,7 +1060,11 @@ def scene_mcp_modes_parity():
                 raise RuntimeError("mcp_focus_partial_details")
             if facts["text_input"] != {"write": "executed", "submit": "not_executed"}:
                 raise RuntimeError("mcp_focus_partial_text_input")
-            if facts["warnings"] != expected_warnings or not facts["observation"] or facts["recovery"]:
+            partial_warnings = [{
+                "code": "text_focus_conflict", "stage": "focus",
+                "reason": "multiple_focused_editors", "refs": [ghost],
+            }]
+            if facts["warnings"] != partial_warnings or not facts["observation"] or facts["recovery"]:
                 raise RuntimeError("mcp_focus_partial_warnings_or_obs")
             p_id = facts["operation_id"]
             status_raw = mcp_result("status", {"reference": p_id}, mode)
@@ -1055,11 +1082,14 @@ def scene_mcp_modes_parity():
                     raise RuntimeError("mcp_focus_first_recovery_present")
                 if "obs " not in text:
                     raise RuntimeError("mcp_focus_first_observation_missing")
+                mcp_warning_line_check(
+                    text,
+                    f"warning code=text_focus_conflict stage=focus reason=multiple_focused_editors refs={ghost}")
             verified += 1
 
             launch_mcp("richtext_normalize", mcp_origin, mcp_display)
             obs = observe_mcp(mcp_origin, mcp_display)
-            ws = locate(obs, token="TR:editor_ws")
+            ws = locate_mcp(obs, token="TR:editor_ws")
             op = text_operation(ref=ws, text="a\nb")
             raw = mcp_result("act", {"reference": obs["id"], "operation": op}, mode)
             facts = mcp_mode_facts(raw, mode)
@@ -1078,7 +1108,7 @@ def scene_mcp_modes_parity():
 
             launch_mcp("fake_box_jump", mcp_origin, mcp_display)
             obs = observe_mcp(mcp_origin, mcp_display)
-            fake = locate(obs, token="TR:fake_input_btn")
+            fake = locate_mcp(obs, token="TR:fake_input_btn")
             inspect = mcp_structured("inspect", {"reference": obs["id"], "node": fake})
             bounds = ((inspect.get("inspection") or {}).get("root") or {}).get("bounds")
             if not isinstance(bounds, list) or len(bounds) != 4:
