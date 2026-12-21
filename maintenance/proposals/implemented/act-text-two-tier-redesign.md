@@ -1,6 +1,7 @@
 # 提案：重构 `act.text` 为两档风险分层底座并简化写后取证链
 
-状态：提案，未实现。
+状态：已实现（实现提交 `a31efac0b5935dada848039e04075cceed1013a8`，2026-12-22）。
+实现与验证记录：[act-text-two-tier-redesign.md](../../verification/act-text-two-tier-redesign.md)
 基线提交：`c628972fc88978b89c5783004611b84b2ef67aba`（分支 `master`，2026-12-22）。
 适用范围：`POST /api/act` 中 `operation.type="text"`（含 `ref` 与坐标 `{x, y}` 两条入口、`auto_submit=false` 纯写入与 `auto_submit=true` 自动提交两条档位），以及经 `internal/client`、`internal/mcp`、`scripts/mcp-probe` 透传/投影和经 Android Shizuku `ShizukuTextSources` 执行的同一条文本输入路径。
 影响范围：`android-control/app/src/main/java/com/mobileuse/vnext/shizuku/`（`ShizukuTextSources.java`、`ShizukuSourceRequest.java`、`ShizukuSourceReader.java`、`ShizukuHierarchyDumper.java`，删除 `ShizukuTextListener.java`、`ShizukuTextEvidence.java`）、`android-control/app/src/test/java/com/mobileuse/vnext/shizuku/` 与 `android-control/test.ps1`、`android-control/test-target/`（独立探针 App `com.mobileuse.probe` 新增 `TextRedesignActivity.java`、`TextRedesignTargetActivity.java`、`res/values/text_redesign_ids.xml`、`AndroidManifest.xml` 注册与驱动 `text_redesign_cases.py`）、`internal/device/types.go`、`internal/android/`（`source_text.go`、`text.go` 及测试）、`internal/protocol/`（`warnings.go`、`responses.go`、`decode_response.go`、`errors.go` 及测试）、`internal/engine/`（`act.go`、`text_stage.go`、`text_focus_binding.go`、`text_submit.go`、`text_partial.go`、`text_recovery.go`、`retirement.go`、`act_warnings.go`、`ui_execution.go`、删除 `text_source.go` 及对应测试）、`internal/client/`、`internal/mcp/`（`result_text.go`、`schema.go` 及测试）、`skills/mobile-use/SKILL.md`、`scripts/mcp-probe/`、`release/versions.json` 及生成常量、`docs/`。
@@ -659,20 +660,33 @@ t≈500ms    换页动画落定，采集并发布新 ready O' (含真实 EditTex
 
 ---
 
-## 11. 实现结果（归档时补写）
+## 11. 实现结果
 
-实现提交：`<hash>`。实现与验证记录：`../../verification/act-text-two-tier-redesign.md`
-（本节在归档移动之后补写，届时文件在 `implemented/` 下，故链接比新建时多一层）。
+实现提交：`a31efac0b5935dada848039e04075cceed1013a8`（`420f9e9cf6dcf8789244d5ce17ed797a19e59320` 为引擎/Java/协议/客户端/MCP/探针夹具与正式文档实现主体，`a31efac0b5935dada848039e04075cceed1013a8` 为探针 App 与实机驱动加固）。实现与验证记录：[act-text-two-tier-redesign.md](../../verification/act-text-two-tier-redesign.md)。
 
 ### 11.1 已落地
 
 | 提案条目 | 落点 |
 | --- | --- |
+| §10.1 版本源与契约版本 | [release/versions.json](../../../release/versions.json)（`0.84.0` / `60` / `89`）、`internal/protocol/version_generated.go`、`android-control/app/src/main/java/com/mobileuse/vnext/GeneratedVersion.java`、`android-control/app/src/main/res/values/strings_version.xml`、`android-control/app/src/main/AndroidManifest.xml` |
+| §4.6 / §6.1 `WarningView` 扩展与 `TextInputView` 瘦身 | [internal/protocol/warnings.go](../../../internal/protocol/warnings.go)、[internal/protocol/responses.go](../../../internal/protocol/responses.go)、[internal/protocol/decode_response.go](../../../internal/protocol/decode_response.go)、[internal/protocol/errors.go](../../../internal/protocol/errors.go)、[internal/protocol/requests.go](../../../internal/protocol/requests.go) 及协议测试 |
+| §4.3 / §6.1 Android 来源节点写前/写后两档刷新与移除监听/选区探测 | [ShizukuTextSources.java](../../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuTextSources.java)、[ShizukuSourceRequest.java](../../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuSourceRequest.java)、[ShizukuSourceReader.java](../../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuSourceReader.java)、[ShizukuHierarchyDumper.java](../../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuHierarchyDumper.java)、`ShizukuSourceRequestTest.java`、`android-control/test.ps1`；删除 `ShizukuTextListener.java`、`ShizukuTextEvidence.java`、`ShizukuTextEvidenceTest.java` |
+| §4.3 / §6.1 Go 设备适配 8 字段协议 | [internal/device/types.go](../../../internal/device/types.go)、[internal/android/source_text.go](../../../internal/android/source_text.go)、[internal/android/text.go](../../../internal/android/text.go) 及测试 |
+| §4.2 / §4.4 / §4.5 / §5 / §6.1 引擎两档结算、双焦点 warning、enter_key 复核、`focus_unconfirmed` 交付、恢复投影与冻结 | [internal/engine/act.go](../../../internal/engine/act.go)、[internal/engine/text_stage.go](../../../internal/engine/text_stage.go)、[internal/engine/text_submit.go](../../../internal/engine/text_submit.go)、[internal/engine/text_partial.go](../../../internal/engine/text_partial.go)、[internal/engine/text_focus_binding.go](../../../internal/engine/text_focus_binding.go)、[internal/engine/text_recovery.go](../../../internal/engine/text_recovery.go)、[internal/engine/retirement.go](../../../internal/engine/retirement.go)、[internal/engine/act_warnings.go](../../../internal/engine/act_warnings.go)、[internal/engine/ui_execution.go](../../../internal/engine/ui_execution.go)；删除 `internal/engine/text_source.go` 及其旧测试；新增/更新 [text_two_tier_test.go](../../../internal/engine/text_two_tier_test.go) 等引擎测试 |
+| §4.6 / §6.1 客户端、MCP 投影、Skill 与主机探针 | [internal/client/](../../../internal/client/)、[internal/mcp/result_text.go](../../../internal/mcp/result_text.go)、[internal/mcp/schema.go](../../../internal/mcp/schema.go) 及测试、[skills/mobile-use/SKILL.md](../../../skills/mobile-use/SKILL.md)、[scripts/mcp-probe/](../../../scripts/mcp-probe/) |
+| §8.2 隔离探针 App 与实机驱动 | [TextRedesignActivity.java](../../../android-control/test-target/app/src/main/java/com/mobileuse/probe/TextRedesignActivity.java)、[TextRedesignTargetActivity.java](../../../android-control/test-target/app/src/main/java/com/mobileuse/probe/TextRedesignTargetActivity.java)、[text_redesign_ids.xml](../../../android-control/test-target/app/src/main/res/values/text_redesign_ids.xml)、`android-control/test-target/app/src/main/AndroidManifest.xml`、[text_redesign_cases.py](../../../android-control/test-target/text_redesign_cases.py) |
+| §6.5 正式文档与独立审计 | 11 份变更 `docs/*.md` 已同步；独立只读文档审计结论 `AUDIT CLEAN` |
+| §8.1 / §8.2 验证 | 主代理执行 Android JVM/Vitest、非引擎 19 Go 包、引擎 1130 用例/16 组、`linux/arm64` 交叉构建、双清单核验、OnePlus `PKR110` 同签名覆盖安装、Windows 独立探针 `RESULT PASS` 与 11 组 `com.mobileuse.probe` 实机矩阵全部通过；记录见验证记录 |
 
 ### 11.2 与提案不同或未执行
 
 | 项 | 结论与理由 |
 | --- | --- |
+| 探针目标页启动时序加固 | `TextRedesignTargetActivity.onCreate` 同步创建并强制布局目标 `EditText`、立即请求焦点；假框按钮仍延迟 `180ms` 在同 Task 内启动目标页，但附加 `FLAG_ACTIVITY_NO_ANIMATION`，避免焦点判稳在转场空根帧上提前收敛导致新 `O` 缺少目标输入框。不改变协议行为与场景语义。 |
+| 探针非可编辑垫片点击计数 | 使用匿名 `View.onTouchEvent(ACTION_UP)` 累计 `non_editable_clicks`，替代未在该虚拟屏夹具中触发的 `OnClickListener`；仍是只读物理触摸计数，不伪造动作。 |
+| 实机驱动解析增强 | 新 `O` 目标解析统一经 `inspect` 完整详细树（支持 delta 新观察），ADB 广播 JSON 引号容错，`status(P)` 保留已存储错误字段不抛异常，MCP 文本模式支持 `isError` 结果且成功结果不要求 `error.details`，partial 复核按本次启动的 ghost `ref` 断言。 |
+| §8.1 `focus_unconfirmed` 交付期间异步 STOP 采帧竞态用例 | 未新增独立异步 STOP 采帧瞬间用例；交付终止复用同一终态权限判定与短锁提交闸门，已由现有终态/冻结与 STOP 测试及审查复核覆盖，审查侧确认无异议。 |
+| 其他长期验证边界 | 实机结论严格限定在 `com.mobileuse.probe`，不外推到未实测第三方 App；依赖方 Agent 配置与 MCP 重连由用户处理。 |
 
 ---
 
