@@ -43,6 +43,7 @@ final class VirtualDisplayPreviewOverlay implements AutoCloseable {
     private final Context context;
     private final WindowManager windows;
     private final VirtualDisplayRenderer renderer;
+    private final PreviewHudTracker hudTracker;
     private final Listener listener;
     private final WindowManager.LayoutParams placement = new WindowManager.LayoutParams(0, 0,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
@@ -50,6 +51,7 @@ final class VirtualDisplayPreviewOverlay implements AutoCloseable {
             PixelFormat.TRANSLUCENT);
     private final Rect bounds = new Rect();
     private View root;
+    private PreviewHudView hudView;
     private Runnable onPositionChanged = () -> {};
 
     void onPositionChanged(Runnable listener) {
@@ -81,12 +83,14 @@ final class VirtualDisplayPreviewOverlay implements AutoCloseable {
         if (root != null) root.findViewById(R.id.preview_size_hint).setVisibility(View.GONE);
     };
 
-    VirtualDisplayPreviewOverlay(Context service, VirtualDisplayRenderer renderer, Listener listener) {
+    VirtualDisplayPreviewOverlay(Context service, VirtualDisplayRenderer renderer,
+            PreviewHudTracker hudTracker, Listener listener) {
         Display primary = service.getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY);
         context = service.createDisplayContext(primary)
                 .createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null);
         windows = context.getSystemService(WindowManager.class);
         this.renderer = renderer;
+        this.hudTracker = hudTracker;
         this.listener = listener;
         placement.gravity = Gravity.TOP | Gravity.LEFT;
         placement.setFitInsetsTypes(FIT_INSETS);
@@ -146,6 +150,9 @@ final class VirtualDisplayPreviewOverlay implements AutoCloseable {
             density = nextDensity;
             bounds.set(nextBounds);
             renderContents(root, state, densityChanged);
+            if (hudView != null) {
+                hudView.setDisplay(display);
+            }
             if (geometryChanged) {
                 // 主屏或画面几何已变，旧手势的起点不能继续用于新坐标。
                 gestureTarget = null;
@@ -186,6 +193,11 @@ final class VirtualDisplayPreviewOverlay implements AutoCloseable {
             if (root == view && display != null) listener.onDismiss(display.generation);
         });
         TextureView canvas = view.findViewById(R.id.preview_canvas);
+        PreviewHudView hud = view.findViewById(R.id.preview_hud_view);
+        if (hud != null) {
+            hud.bind(hudTracker, SINK);
+            hud.setDisplay(display);
+        }
         // 预览必须是不透明层：否则 EGL 缓冲的 alpha 会让主屏桌面从画面里透出来。
         canvas.setOpaque(true);
         canvas.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
@@ -208,12 +220,15 @@ final class VirtualDisplayPreviewOverlay implements AutoCloseable {
         try {
             windows.addView(view, placement);
             root = view;
+            hudView = hud;
             onPositionChanged.run();
             if (canvas.isAvailable()) renderer.setSink(SINK, canvas.getSurfaceTexture(), canvas.getWidth(), canvas.getHeight());
             failure = null;
         } catch (SecurityException | WindowManager.BadTokenException unavailable) {
+            if (hud != null) hud.unbind();
             recordFailure("overlay_add_failed");
         } catch (RuntimeException unavailable) {
+            if (hud != null) hud.unbind();
             if (!isInputChannelInitializationFailure(unavailable)) throw unavailable;
             recordFailure("input_channel_unavailable");
         }
@@ -450,7 +465,12 @@ final class VirtualDisplayPreviewOverlay implements AutoCloseable {
 
     @Override public void close() {
         View view = root;
+        PreviewHudView hud = hudView;
         root = null;
+        hudView = null;
+        if (hud != null) {
+            hud.unbind();
+        }
         onPositionChanged.run();
         display = null;
         gestureTarget = null;

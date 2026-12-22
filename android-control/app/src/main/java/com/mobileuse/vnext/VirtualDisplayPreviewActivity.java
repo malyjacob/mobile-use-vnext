@@ -40,6 +40,7 @@ public final class VirtualDisplayPreviewActivity extends Activity implements Tex
     private FrameLayout stage;
     private View canvasFrame;
     private TextureView canvas;
+    private PreviewHudView hudView;
     private View empty;
     private TextView emptyDetail;
     private TextView headerStatus;
@@ -64,6 +65,7 @@ public final class VirtualDisplayPreviewActivity extends Activity implements Tex
         stage = findViewById(R.id.preview_activity_stage);
         canvasFrame = findViewById(R.id.preview_activity_canvas_frame);
         canvas = findViewById(R.id.preview_activity_canvas);
+        hudView = findViewById(R.id.preview_activity_hud_view);
         empty = findViewById(R.id.preview_activity_empty);
         emptyDetail = findViewById(R.id.preview_activity_empty_detail);
         headerStatus = findViewById(R.id.preview_activity_header_status);
@@ -102,6 +104,9 @@ public final class VirtualDisplayPreviewActivity extends Activity implements Tex
         if (!ensurePrimaryDisplay() || application == null) return;
         started = true;
         application.reportPreviewActivityVisibility(lifecycleIdentity, true);
+        if (hudView != null) {
+            hudView.bind(application.previewHudTracker(), SINK);
+        }
         application.subscribe(listener);
         bindAvailableCanvas();
     }
@@ -116,6 +121,9 @@ public final class VirtualDisplayPreviewActivity extends Activity implements Tex
         if (application != null) {
             application.reportPreviewActivityVisibility(lifecycleIdentity, false);
             application.unsubscribe(listener);
+            if (hudView != null) {
+                hudView.unbind();
+            }
             clearSink();
         }
         super.onStop();
@@ -151,6 +159,9 @@ public final class VirtualDisplayPreviewActivity extends Activity implements Tex
         if (!started || isFinishing()) return;
         display = ServiceClient.MODE_VIRTUAL.equals(state.selectedMode) ? state.display : null;
         boolean available = display != null;
+        if (hudView != null) {
+            hudView.setDisplay(display);
+        }
         if (!available) clearSink();
         canvasFrame.setVisibility(available ? View.VISIBLE : View.GONE);
         empty.setVisibility(available ? View.GONE : View.VISIBLE);
@@ -347,8 +358,9 @@ public final class VirtualDisplayPreviewActivity extends Activity implements Tex
         canvas.setSurfaceTextureListener(this);
         FrameLayout frame = (FrameLayout) canvasFrame;
         FrameLayout.LayoutParams layout = (FrameLayout.LayoutParams) oldCanvas.getLayoutParams();
+        int index = frame.indexOfChild(oldCanvas);
         frame.removeView(oldCanvas);
-        frame.addView(canvas, layout);
+        frame.addView(canvas, index >= 0 ? index : 0, layout);
     }
 
     private void clearSink() {

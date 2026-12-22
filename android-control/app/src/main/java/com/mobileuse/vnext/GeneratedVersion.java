@@ -4,8 +4,8 @@ package com.mobileuse.vnext;
 
 /** 构建期单一版本源生成；不得手改。 */
 final class GeneratedVersion {
-    static final String RELEASE_VERSION = "0.85.0";
-    static final String CONTRACT_VERSION = "61";
-    static final int ANDROID_VERSION_CODE = 90;
+    static final String RELEASE_VERSION = "0.86.0";
+    static final String CONTRACT_VERSION = "62";
+    static final int ANDROID_VERSION_CODE = 91;
     private GeneratedVersion() {}
 }

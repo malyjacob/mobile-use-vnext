@@ -84,6 +84,14 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:importantForAccessibility="no" />
+
+            <com.mobileuse.vnext.PreviewHudView
+                android:id="@+id/preview_activity_hud_view"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:clickable="false"
+                android:focusable="false"
+                android:importantForAccessibility="no" />
         </FrameLayout>
 
         <ScrollView

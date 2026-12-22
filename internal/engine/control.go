@@ -173,12 +173,14 @@ func (e *Engine) SyncApp(ctx context.Context, req *protocol.AppSyncRequest) (*pr
 	view := e.controlViewLocked(now)
 	commands := e.pendingCommandsLocked(now)
 	messages := e.deliveryMessagesLocked()
+	previewHUD := e.previewHudSnapshotLocked(now)
 	response := &protocol.AppSyncResponse{
 		ContractVersion:   protocol.ContractVersion,
 		ServiceInstanceID: e.cfg.ServiceInstanceID,
 		Control:           view,
 		Commands:          commands,
 		Messages:          messages,
+		PreviewHUD:        previewHUD,
 	}
 	if req.StopPending != nil && e.stopBoundary != nil &&
 		e.stopBoundary.AppInstanceID == req.AppInstanceID &&
@@ -244,10 +246,14 @@ func (e *Engine) applyAppDisplayGeometryLocked(req *protocol.AppSyncRequest) {
 	}
 	session.lastAppGeometry = *reported
 	if e.work == nil {
+		changed := !sameScreenGeometry(session.Display, *reported)
 		session.Display.Width = reported.Width
 		session.Display.Height = reported.Height
 		session.Display.Rotation = reported.Rotation
 		session.pendingAppGeometry = nil
+		if changed {
+			session.hudEvents = nil
+		}
 		return
 	}
 	pending := *reported
@@ -262,10 +268,14 @@ func (e *Engine) applyPendingAppGeometryLocked() {
 		return
 	}
 	pending := session.pendingAppGeometry
+	changed := !sameScreenGeometry(session.Display, *pending)
 	session.Display.Width = pending.Width
 	session.Display.Height = pending.Height
 	session.Display.Rotation = pending.Rotation
 	session.pendingAppGeometry = nil
+	if changed {
+		session.hudEvents = nil
+	}
 }
 
 func appDisplayToDevice(display *protocol.AppDisplay) *device.Display {

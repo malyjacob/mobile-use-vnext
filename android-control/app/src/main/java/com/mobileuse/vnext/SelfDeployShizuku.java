@@ -423,6 +423,11 @@ final class SelfDeployShizuku implements DisplayHelperProvider {
                         public void onDisplayPrepared(String createCommandId, long preparationEpoch) {
                             notifyControlDisplayPrepared(createCommandId, preparationEpoch);
                         }
+                    }, new AppShizukuBridge.PreviewInputWakeListener() {
+                        @Override
+                        public void onPreviewInputWake(String createCommandId, boolean postDispatch) {
+                            notifyControlPreviewInputWake(createCommandId, postDispatch);
+                        }
                     }));
         }
         monitorWrapperExit();
@@ -509,6 +514,17 @@ final class SelfDeployShizuku implements DisplayHelperProvider {
         if (context instanceof ControlApplication) {
             ((ControlApplication) context).notifyDisplayPrepared(
                     createCommandId, preparationEpoch);
+        }
+    }
+
+    /**
+     * Forwards a non-blocking virtual-display input wake notification to the
+     * control service so an active preview can coalesce a low-latency sync.
+     */
+    private void notifyControlPreviewInputWake(String createCommandId, boolean postDispatch) {
+        if (context instanceof ControlApplication) {
+            ((ControlApplication) context).notifyPreviewInputWake(
+                    createCommandId, postDispatch);
         }
     }
 

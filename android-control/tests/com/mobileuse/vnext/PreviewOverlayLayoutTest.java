@@ -1,14 +1,19 @@
 package com.mobileuse.vnext;
 
 import java.io.File;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.Arrays;
 import javax.xml.parsers.DocumentBuilderFactory;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
 import org.w3c.dom.Node;
 
 /**
- * Structural guard for the floating preview header: the one-tap stop and the close button
- * must keep an explicit horizontal gap so a reach for close cannot land on stop.
+ * Structural guard for the floating preview header, dual-layout {@code PreviewHudView} z-order,
+ * {@code VirtualDisplayPreviewActivity.replaceCanvas()} index preservation, and zero-leak checks
+ * on {@code ControlState} / {@code UiSnapshotCodec}.
  */
 public final class PreviewOverlayLayoutTest {
     private static final String ANDROID = "http://schemas.android.com/apk/res/android";
@@ -16,6 +21,14 @@ public final class PreviewOverlayLayoutTest {
 
     public static void main(String[] args) throws Exception {
         File res = locateRes();
+        checkOverlayHeaderAndHudZOrder(res);
+        checkActivityHudZOrder(res);
+        checkReplaceCanvasPreservesIndex(res);
+        checkZeroHudLeakInControlStateAndUiSnapshot(res);
+        System.out.println("PreviewOverlayLayoutTest passed");
+    }
+
+    private static void checkOverlayHeaderAndHudZOrder(File res) throws Exception {
         Document layout = parse(new File(res, "layout/overlay_preview.xml"));
         Element topbar = byId(layout, "preview_topbar");
         check(topbar != null, "preview_topbar exists");
@@ -30,7 +43,96 @@ public final class PreviewOverlayLayoutTest {
         int gap = dp(stop, "layout_marginEnd") + dp(close, "layout_marginStart");
         check(gap >= MIN_GAP_DP,
                 "stop/close horizontal gap >= " + MIN_GAP_DP + "dp, actual " + gap + "dp");
-        System.out.println("PreviewOverlayLayoutTest passed");
+
+        Element frame = byId(layout, "preview_canvas_frame");
+        Element canvas = byId(layout, "preview_canvas");
+        Element hud = byId(layout, "preview_hud_view");
+        Element sizeHint = byId(layout, "preview_size_hint");
+        Element resizeHandle = byId(layout, "preview_resize_handle");
+        check(frame != null && canvas != null && hud != null && sizeHint != null && resizeHandle != null,
+                "overlay canvas frame, texture, hud, hint, and handle all exist");
+        check(hud.getParentNode() == frame && canvas.getParentNode() == frame
+                && sizeHint.getParentNode() == frame && resizeHandle.getParentNode() == frame,
+                "overlay hud shares preview_canvas_frame with canvas/hint/handle");
+        check("com.mobileuse.vnext.PreviewHudView".equals(hud.getTagName()),
+                "preview_hud_view uses PreviewHudView");
+        int canvasIdx = elementIndex(frame, canvas);
+        int hudIdx = elementIndex(frame, hud);
+        int hintIdx = elementIndex(frame, sizeHint);
+        int handleIdx = elementIndex(frame, resizeHandle);
+        check(canvasIdx >= 0 && canvasIdx < hudIdx && hudIdx < hintIdx && hudIdx < handleIdx,
+                "overlay z-order must be canvas < hud < size_hint & resize_handle");
+        check("false".equals(hud.getAttributeNS(ANDROID, "clickable"))
+                && "false".equals(hud.getAttributeNS(ANDROID, "focusable"))
+                && "no".equals(hud.getAttributeNS(ANDROID, "importantForAccessibility")),
+                "overlay hud must be non-interactive and excluded from accessibility");
+    }
+
+    private static void checkActivityHudZOrder(File res) throws Exception {
+        Document layout = parse(new File(res, "layout/activity_virtual_display_preview.xml"));
+        Element frame = byId(layout, "preview_activity_canvas_frame");
+        Element canvas = byId(layout, "preview_activity_canvas");
+        Element hud = byId(layout, "preview_activity_hud_view");
+        check(frame != null && canvas != null && hud != null,
+                "activity canvas frame, texture, and hud all exist");
+        check(canvas.getParentNode() == frame && hud.getParentNode() == frame,
+                "activity hud shares preview_activity_canvas_frame with canvas");
+        check("com.mobileuse.vnext.PreviewHudView".equals(hud.getTagName()),
+                "preview_activity_hud_view uses PreviewHudView");
+        int canvasIdx = elementIndex(frame, canvas);
+        int hudIdx = elementIndex(frame, hud);
+        check(canvasIdx >= 0 && canvasIdx < hudIdx,
+                "activity z-order must place hud above TextureView");
+        check("false".equals(hud.getAttributeNS(ANDROID, "clickable"))
+                && "false".equals(hud.getAttributeNS(ANDROID, "focusable"))
+                && "no".equals(hud.getAttributeNS(ANDROID, "importantForAccessibility")),
+                "activity hud must be non-interactive and excluded from accessibility");
+    }
+
+    private static void checkReplaceCanvasPreservesIndex(File res) throws IOException {
+        File javaFile = new File(res, "../java/com/mobileuse/vnext/VirtualDisplayPreviewActivity.java");
+        String source = readUtf8(javaFile);
+        int start = source.indexOf("private void replaceCanvas(");
+        check(start >= 0, "replaceCanvas method exists");
+        int end = source.indexOf("private void clearSink()", start);
+        check(end > start, "replaceCanvas method boundary found");
+        String body = source.substring(start, end);
+        int idxLookup = body.indexOf("indexOfChild(oldCanvas)");
+        int removeCall = body.indexOf("removeView(oldCanvas)");
+        int addAtIndex = body.indexOf("addView(canvas, index >= 0 ? index : 0");
+        check(idxLookup >= 0 && removeCall > idxLookup && addAtIndex > removeCall,
+                "replaceCanvas must capture indexOfChild(oldCanvas) before removeView and re-insert at index");
+    }
+
+    private static void checkZeroHudLeakInControlStateAndUiSnapshot(File res) throws IOException {
+        for (String name : Arrays.asList("ControlState.java", "UiSnapshotMapper.java", "UiSnapshotCodec.java")) {
+            File file = new File(res, "../java/com/mobileuse/vnext/" + name);
+            String source = readUtf8(file).toLowerCase();
+            check(!source.contains("preview_hud") && !source.contains("previewhud"),
+                    name + " must not reference preview_hud or PreviewHud");
+        }
+        UiSnapshotCodec.Input input = new UiSnapshotCodec.Input();
+        input.appVersion = "0.86.0";
+        input.contractVersion = "62";
+        input.connected = true;
+        input.fresh = true;
+        input.selectedMode = "virtual";
+        input.selectedModeLabel = "虚拟屏";
+        input.modeReady = true;
+        input.primaryText = "运行中";
+        input.heroSubline = "虚拟屏";
+        input.serviceInstanceId = "11111111-1111-4111-8111-111111111111";
+        String json = UiSnapshotCodec.snapshotJson(input).toLowerCase();
+        String summary = UiSnapshotCodec.runtimeSummary(input).toLowerCase();
+        check(!json.contains("preview_hud") && !json.contains("previewhud") && !json.contains("target_rect"),
+                "UiSnapshotCodec.snapshotJson contains zero HUD fields");
+        check(!summary.contains("preview_hud") && !summary.contains("previewhud") && !summary.contains("target_rect"),
+                "UiSnapshotCodec.runtimeSummary contains zero HUD fields");
+    }
+
+    private static String readUtf8(File file) throws IOException {
+        check(file.isFile(), "required source exists: " + file);
+        return new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
     }
 
     private static File locateRes() {
@@ -62,6 +164,17 @@ public final class PreviewOverlayLayoutTest {
             }
         }
         return null;
+    }
+
+    private static int elementIndex(Element parent, Element target) {
+        int index = 0;
+        for (Node node = parent.getFirstChild(); node != null; node = node.getNextSibling()) {
+            if (node instanceof Element) {
+                if (node == target) return index;
+                index++;
+            }
+        }
+        return -1;
     }
 
     private static Node nextNode(Node node) {

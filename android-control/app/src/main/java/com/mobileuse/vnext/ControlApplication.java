@@ -17,7 +17,12 @@ public final class ControlApplication extends Application {
     private final Set<PreviewActivityVisibilityListener> previewVisibilityListeners = new LinkedHashSet<>();
     // The single ControlService subscriber receives preparation notifications
     // from the Shizuku bridge thread; it posts them to its own main thread.
-    private DisplayPreparedListener displayPreparedListener;
+    private volatile DisplayPreparedListener displayPreparedListener;
+    // The single ControlService subscriber receives non-blocking input wake
+    // notifications from the Shizuku bridge call thread.
+    private volatile PreviewInputWakeListener previewInputWakeListener;
+    // Main-thread shared HUD state; deliberately isolated from ControlState/UiSnapshot.
+    private final PreviewHudTracker previewHudTracker = new PreviewHudTracker();
     // onStart 加入、onStop 删除独立 Activity token；配置重建时旧 onStop 不会覆盖新 onStart。
     private final Set<Object> visibleMainActivities = new LinkedHashSet<>();
     // 独立预览页与主页分开记录：进入预览页要同时隐藏状态悬浮窗，退出后按当前条件恢复。
@@ -61,6 +66,14 @@ public final class ControlApplication extends Application {
      */
     interface DisplayPreparedListener {
         void onDisplayPrepared(String createCommandId, long preparationEpoch);
+    }
+
+    /**
+     * Receives non-blocking virtual-display input wake notifications from the
+     * Shizuku bridge call thread; the subscriber posts to its own main thread.
+     */
+    interface PreviewInputWakeListener {
+        void onPreviewInputWake(String createCommandId, boolean postDispatch);
     }
 
     /**
@@ -176,6 +189,28 @@ public final class ControlApplication extends Application {
         if (listener != null) {
             listener.onDisplayPrepared(createCommandId, preparationEpoch);
         }
+    }
+
+    void subscribePreviewInputWake(PreviewInputWakeListener listener) {
+        previewInputWakeListener = listener;
+    }
+
+    void unsubscribePreviewInputWake(PreviewInputWakeListener listener) {
+        if (previewInputWakeListener == listener) {
+            previewInputWakeListener = null;
+        }
+    }
+
+    /** Bridge-thread entry; the subscriber posts to its own main thread. */
+    void notifyPreviewInputWake(String createCommandId, boolean postDispatch) {
+        PreviewInputWakeListener listener = previewInputWakeListener;
+        if (listener != null) {
+            listener.onPreviewInputWake(createCommandId, postDispatch);
+        }
+    }
+
+    PreviewHudTracker previewHudTracker() {
+        return previewHudTracker;
     }
 
     /** 单订阅者：新 Activity 在 onStart 订阅，onStop 注销；无订阅时下发被静默丢弃。 */

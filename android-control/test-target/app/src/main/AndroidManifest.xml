@@ -70,6 +70,14 @@
             android:name=".TouchCounterActivity"
             android:exported="true"
             android:launchMode="singleTop" />
+        <!-- 预览动作 HUD 实机验证夹具页：支持 8 类 act、失败触发、横竖屏与 BACK 拦截。 -->
+        <activity
+            android:name=".HudFixtureActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:resizeableActivity="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:windowSoftInputMode="stateAlwaysHidden|adjustNothing" />
         <service
             android:name=".ProbePlaybackService"
             android:exported="false"

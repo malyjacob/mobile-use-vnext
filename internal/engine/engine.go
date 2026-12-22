@@ -481,6 +481,8 @@ type Engine struct {
 	nextCommand     int64
 	nextSession     int64
 	nextMessage     int64
+	nextHudID       int64
+	nextHudSeq      int64
 
 	// shortInstanceTag is the 4-digit decimal prefix of every visible O/P
 	// identity of this process (for example "4821"). It is derived from
@@ -597,6 +599,9 @@ type sessionState struct {
 	// LastWork is the most recently finished ordinary operation of this
 	// session. It is in-memory only and cleared together with the session.
 	LastWork *controlLastWork
+	// hudEvents is the bounded in-memory preview HUD ring buffer of this
+	// virtual session. It never enters ControlView, eventlog or the ledger.
+	hudEvents []protocol.PreviewHudEvent
 }
 
 type baselineState struct {
@@ -1180,6 +1185,7 @@ func (e *Engine) revokeSessionLocked(reason string, now time.Time) *sessionState
 		return session
 	}
 	session.State = SessionEnded
+	session.hudEvents = nil
 	e.cancelReadsLocked(session, nil)
 	session.CloseEligibilities = nil
 	session.EndedAt = now

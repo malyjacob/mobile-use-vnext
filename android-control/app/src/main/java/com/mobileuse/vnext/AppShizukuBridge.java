@@ -81,6 +81,7 @@ final class AppShizukuBridge implements Runnable {
     private final Runnable permissionDenied;
     private final SelfDeployShizuku.DisplayPreparation displayPreparation;
     private final DisplayPreparedListener displayPrepared;
+    private final PreviewInputWakeListener previewInputWake;
 
     /**
      * Receives one preparation notification only after the ok reply was
@@ -88,6 +89,14 @@ final class AppShizukuBridge implements Runnable {
      */
     interface DisplayPreparedListener {
         void onDisplayPrepared(String createCommandId, long preparationEpoch);
+    }
+
+    /**
+     * Receives non-blocking wake notifications around virtual-display input
+     * dispatch on the bridge call thread. Does not carry coordinates or text.
+     */
+    interface PreviewInputWakeListener {
+        void onPreviewInputWake(String createCommandId, boolean postDispatch);
     }
 
     private final Object stateLock = new Object();
@@ -105,7 +114,8 @@ final class AppShizukuBridge implements Runnable {
     AppShizukuBridge(String socketPath, String bridgeToken, ShizukuUserServiceSession session,
             int expectedUid, SelfDeployLog log, Runnable permissionDenied,
             SelfDeployShizuku.DisplayPreparation displayPreparation,
-            DisplayPreparedListener displayPrepared) {
+            DisplayPreparedListener displayPrepared,
+            PreviewInputWakeListener previewInputWake) {
         this.socketPath = socketPath;
         this.bridgeToken = bridgeToken;
         this.session = session;
@@ -114,6 +124,7 @@ final class AppShizukuBridge implements Runnable {
         this.permissionDenied = permissionDenied;
         this.displayPreparation = displayPreparation;
         this.displayPrepared = displayPrepared;
+        this.previewInputWake = previewInputWake;
         this.thread.setDaemon(true);
         this.calls = new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
                 new ArrayBlockingQueue<Runnable>(1), new ThreadFactory() {
@@ -373,6 +384,7 @@ final class AppShizukuBridge implements Runnable {
                         createCommand, appInstance, timeoutMs);
                 return;
             }
+            String guardCreate = "";
             if ("command".equals(kind) || "screenshot".equals(kind)
                     || "gesture".equals(kind)) {
                 // A gesture carries its own App instance and virtual display
@@ -381,7 +393,7 @@ final class AppShizukuBridge implements Runnable {
                 // execution-side attempt gate.
                 String guardInstance = gestureRequest == null
                         ? appInstance : gestureRequest.appInstance;
-                String guardCreate = gestureRequest == null
+                guardCreate = gestureRequest == null
                         ? createCommand : ("virtual".equals(gestureRequest.mode)
                                 ? gestureRequest.displayGeneration : "");
                 if (!guardCreate.isEmpty()) {
@@ -443,6 +455,12 @@ final class AppShizukuBridge implements Runnable {
                 if (gesturePipe != null) {
                     startGestureDataMonitor(data, gesturePipe);
                 }
+                boolean wakePreview = previewInputWake != null && !guardCreate.isEmpty()
+                        && ("gesture".equals(kind)
+                                || ("command".equals(kind) && command.startsWith("input -d ")));
+                if (wakePreview) {
+                    previewInputWake.onPreviewInputWake(guardCreate, false);
+                }
                 ShizukuPrimitive.Result result = ShizukuPrimitive.execute(session, kind, timeoutMs,
                         expectedUid, command, sfid, bearer, upload,
                         SelfDeployShizuku.currentInputGuard(),
@@ -456,6 +474,9 @@ final class AppShizukuBridge implements Runnable {
                     return;
                 }
                 writeReply(output, result, linkGeneration, requestId);
+                if (wakePreview) {
+                    previewInputWake.onPreviewInputWake(guardCreate, true);
+                }
                 log.record("bridge_reply", requestId, result.status);
                 if (result.permissionLost) {
                     permissionDenied.run();

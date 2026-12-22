@@ -147,6 +147,15 @@ public final class ControlService extends Service {
     private final ControlApplication.DisplayPreparedListener displayPreparedListener =
             (commandId, preparationEpoch) -> main.post(
                     () -> onDisplayPrepared(commandId, preparationEpoch));
+    private final ControlApplication.PreviewInputWakeListener previewInputWakeListener =
+            (createCommandId, postDispatch) -> main.post(
+                    () -> onPreviewInputWake(createCommandId, postDispatch));
+    private long lastSyncIntervalMs = PreviewSyncCadence.IDLE_INTERVAL_MS;
+    private boolean hasLastPreviewWake;
+    private long lastPreviewWakeMs;
+    private Runnable pendingPreviewWake;
+    private String lastNotificationSummary;
+    private String lastHudDisplayKey;
     private ControlApplication application;
     private ServiceClient client;
     private SelfDeploySupervisor supervisor;
@@ -211,7 +220,9 @@ public final class ControlService extends Service {
             sendStop();
             // 不排积压请求；慢请求期间每秒刷新本地能力与失鲜状态，但最多只有一个同步在途。
             sendSync();
-            main.postDelayed(this, 1000);
+            long nextIntervalMs = syncIntervalMs();
+            lastSyncIntervalMs = nextIntervalMs;
+            main.postDelayed(this, nextIntervalMs);
         }
     };
 
@@ -260,7 +271,9 @@ public final class ControlService extends Service {
         // 进程重建后同一 seq 可能已送达也可能未送达，因此重建后的待同步意图按同一序号重发；
         // 服务按原意图幂等处理，重复送达不会作用于新会话。
         stopDelivered = stopPending;
-        startForeground(NOTIFICATION_ID, notification("虚拟屏 · 后台运行 · 等待连接"),
+        String initialSummary = "虚拟屏 · 后台运行 · 等待连接";
+        lastNotificationSummary = initialSummary;
+        startForeground(NOTIFICATION_ID, notification(initialSummary),
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
         foreground = true;
         // FGS 本身不会阻止 CPU 休眠；锁屏时的每秒本机同步与停止重试需要这把部分唤醒锁。
@@ -290,6 +303,7 @@ public final class ControlService extends Service {
         overlay = new StatusOverlay(this, () -> requestStop(ServiceClient.STOP_REASON_USER),
                 this::togglePreview);
         previewOverlay = new VirtualDisplayPreviewOverlay(this, renderer,
+                application.previewHudTracker(),
                 new VirtualDisplayPreviewOverlay.Listener() {
                     @Override public void onStop() {
                         requestStop(ServiceClient.STOP_REASON_USER);
@@ -304,6 +318,7 @@ public final class ControlService extends Service {
         application.subscribeMainActivityVisibility(mainActivityVisibilityListener);
         application.subscribePreviewActivityVisibility(previewActivityVisibilityListener);
         application.subscribeDisplayPrepared(displayPreparedListener);
+        application.subscribePreviewInputWake(previewInputWakeListener);
         // 订阅不会回放当前值；初始化快照必须来自 Application 的主线程事实。
         mainActivityVisible = application.mainActivityVisible();
         supervisor = new SelfDeploySupervisor(this, new SelfDeploySupervisor.Callbacks() {
@@ -565,6 +580,11 @@ public final class ControlService extends Service {
         }
         AppShizukuBridge.closeGestureWrite(cancelledWrite);
         displayWakeScheduler.onStopRequested();
+        cancelPendingPreviewWake();
+        hasLastPreviewWake = false;
+        if (application != null) {
+            application.previewHudTracker().clearActive();
+        }
         commandEpoch++;
         displays.release();
         displayError = null;
@@ -630,6 +650,94 @@ public final class ControlService extends Service {
             return;
         }
         displayWakeScheduler.onPrepared(createCommandId, commandEpoch);
+    }
+
+    private void onPreviewInputWake(String createCommandId, boolean postDispatch) {
+        if (destroyed || !foreground || stopPending || !previewVisibleNow()
+                || !powerInteractiveNow() || !matchesCurrentDisplay(createCommandId)) {
+            return;
+        }
+        if (supervisor != null && !supervisor.configReady()) {
+            return;
+        }
+        long now = SystemClock.elapsedRealtime();
+        long delayMs = PreviewSyncCadence.wakeDelayMs(
+                now, lastPreviewWakeMs, hasLastPreviewWake, postDispatch);
+        if (delayMs <= 0L) {
+            cancelPendingPreviewWake();
+            lastPreviewWakeMs = now;
+            hasLastPreviewWake = true;
+            requestImmediateSync();
+            return;
+        }
+        // Single-slot trailing-edge coalescing bound to the current commandEpoch.
+        cancelPendingPreviewWake();
+        final long capturedEpoch = commandEpoch;
+        final String capturedCreate = createCommandId;
+        Runnable task = new Runnable() {
+            @Override public void run() {
+                if (pendingPreviewWake != this) {
+                    return;
+                }
+                pendingPreviewWake = null;
+                if (capturedEpoch != commandEpoch || destroyed || !foreground || stopPending
+                        || !previewVisibleNow() || !powerInteractiveNow()
+                        || !matchesCurrentDisplay(capturedCreate)) {
+                    return;
+                }
+                lastPreviewWakeMs = SystemClock.elapsedRealtime();
+                hasLastPreviewWake = true;
+                requestImmediateSync();
+            }
+        };
+        pendingPreviewWake = task;
+        main.postDelayed(task, delayMs);
+    }
+
+    private void cancelPendingPreviewWake() {
+        if (pendingPreviewWake != null) {
+            main.removeCallbacks(pendingPreviewWake);
+            pendingPreviewWake = null;
+        }
+    }
+
+    private boolean matchesCurrentDisplay(String createCommandId) {
+        if (createCommandId == null || createCommandId.isEmpty() || displays == null) {
+            return false;
+        }
+        VirtualDisplayHost.Descriptor current = displays.descriptor();
+        return current != null && createCommandId.equals(current.generation);
+    }
+
+    private boolean previewVisibleNow() {
+        return (application != null && application.previewPageVisible()
+                        && ServiceClient.MODE_VIRTUAL.equals(selectedMode)
+                        && displays != null && displays.descriptor() != null)
+                || (previewOverlay != null && previewOverlay.isShowing());
+    }
+
+    private boolean activeVirtualSession() {
+        return latestControl != null && latestControl.session != null
+                && "active".equals(latestControl.session.state)
+                && ServiceClient.MODE_VIRTUAL.equals(latestControl.session.mode);
+    }
+
+    private boolean powerInteractiveNow() {
+        return powerManager != null && powerManager.isInteractive();
+    }
+
+    private long syncIntervalMs() {
+        return PreviewSyncCadence.syncIntervalMs(
+                foreground, destroyed, stopPending, controlFresh(),
+                previewVisibleNow(), activeVirtualSession(), powerInteractiveNow());
+    }
+
+    private static String hudDisplayKey(VirtualDisplayHost.Descriptor display) {
+        if (display == null) {
+            return null;
+        }
+        return display.generation + '|' + display.width + '|' + display.height
+                + '|' + display.rotation;
     }
 
     private void sendSync() {
@@ -964,6 +1072,10 @@ public final class ControlService extends Service {
             return;
         }
         displayWakeScheduler.onSyncFailed(requestEpoch);
+        cancelPendingPreviewWake();
+        if (application != null) {
+            application.previewHudTracker().clearActive();
+        }
         if (connected || !failureReported) {
             DiagnosticLog.event(DiagnosticLog.Event.DISCONNECTED, null, "control_request_failed");
             failureReported = true;
@@ -987,6 +1099,12 @@ public final class ControlService extends Service {
         if (changed) {
             DiagnosticLog.event(DiagnosticLog.Event.INSTANCE_CHANGED, response.serviceInstanceId, null);
             commandEpoch++;
+            cancelPendingPreviewWake();
+            hasLastPreviewWake = false;
+            if (application != null) {
+                application.previewHudTracker().clearAll();
+            }
+            lastHudDisplayKey = null;
             // 服务实例更换使旧手势绑定失效：先摘下在途手势写端，再轮换输入代次；
             // 关闭写端放在锁外，避免在授权锁内执行 I/O。
             ParcelFileDescriptor cancelledWrite;
@@ -1004,6 +1122,8 @@ public final class ControlService extends Service {
             // App 私有消息与已读状态不随服务实例切换清除；确认队列仍可继续发送。
         }
         serviceInstanceId = response.serviceInstanceId;
+        boolean hudRevisionAccepted = changed || latestControl == null
+                || response.control.revision >= lastRevision;
         // 同实例 revision 单调；旧/重复视图不得覆盖新的当前事实。实例切换后以新视图重新起算。
         if (changed || latestControl == null || response.control.revision > lastRevision) {
             latestControl = response.control;
@@ -1027,6 +1147,22 @@ public final class ControlService extends Service {
         failureReported = false;
         connected = true;
         lastSyncElapsedMs = SystemClock.elapsedRealtime();
+        // HUD 在 revision >= lastRevision 时更新（dispatchText 可在不递增 revision 时演化 HUD）。
+        if (application != null && hudRevisionAccepted) {
+            VirtualDisplayHost.Descriptor hudDisplay = displays == null ? null : displays.descriptor();
+            lastHudDisplayKey = hudDisplayKey(hudDisplay);
+            application.previewHudTracker().update(
+                    response.serviceInstanceId,
+                    true,
+                    stopPending,
+                    selectedMode,
+                    hudDisplay == null ? null : hudDisplay.generation,
+                    hudDisplay == null ? 0 : hudDisplay.width,
+                    hudDisplay == null ? 0 : hudDisplay.height,
+                    hudDisplay == null ? 0 : hudDisplay.rotation,
+                    response.previewHud,
+                    lastSyncElapsedMs);
+        }
         // 成功同步本身就是该实例的一份空闲视图；下一拍才允许附带偏移样本。
         utcOffsetCalibration.observe(response.serviceInstanceId,
                 controlViewIdle(response.control) && !stopPending && !shuttingDownBackground && !destroyed,
@@ -1326,14 +1462,38 @@ public final class ControlService extends Service {
             renderer.setPowerInteractive(powerManager != null && powerManager.isInteractive());
         }
         previewOverlay.render(snapshot, display, showPreview, null);
+        String currentHudKey = hudDisplayKey(display);
+        if (!fresh || stopPending || !ServiceClient.MODE_VIRTUAL.equals(selectedMode)
+                || display == null) {
+            application.previewHudTracker().clearActive();
+            lastHudDisplayKey = null;
+        } else if (lastHudDisplayKey != null && !lastHudDisplayKey.equals(currentHudKey)) {
+            application.previewHudTracker().clearActive();
+            lastHudDisplayKey = currentHudKey;
+        } else if (lastHudDisplayKey == null) {
+            lastHudDisplayKey = currentHudKey;
+        }
+        if (!previewVisibleNow()) {
+            cancelPendingPreviewWake();
+        }
+        long nextIntervalMs = syncIntervalMs();
+        if (PreviewSyncCadence.shouldRescheduleForFastCadence(lastSyncIntervalMs, nextIntervalMs)) {
+            main.removeCallbacks(tick);
+            main.postDelayed(tick, nextIntervalMs);
+        }
+        lastSyncIntervalMs = nextIntervalMs;
         // 三态面板展开时预览窗只显示不接收触摸：重叠区域的点击必须交给面板按钮，
         // 面板收起后恢复预览窗的拖动/双击/缩放。每秒发布时同步一次即可。
         previewOverlay.setTouchable(!overlay.panelOpen());
         overlay.setPreview(previewAvailable, previewOverlay != null && previewOverlay.isShowing());
         overlay.render(snapshot);
         banner.refresh();
-        // 前台通知与 Activity、悬浮窗共用同一快照主文案。
-        notifications.notify(NOTIFICATION_ID, notification(snapshot.summary()));
+        // 前台通知与 Activity、悬浮窗共用同一快照主文案；文案未变时不重复 notify。
+        String summary = snapshot.summary();
+        if (PreviewSyncCadence.shouldNotify(lastNotificationSummary, summary)) {
+            lastNotificationSummary = summary;
+            notifications.notify(NOTIFICATION_ID, notification(summary));
+        }
     }
 
     /** 独立预览悬浮窗的显示判据；所有输入都来自本机当前事实，不写回任何授权。 */
@@ -1433,6 +1593,7 @@ public final class ControlService extends Service {
         syncRequested = false;
         AppShizukuBridge.cancelActiveGesture();
         displayWakeScheduler.onDestroy();
+        cancelPendingPreviewWake();
         commandEpoch++;
         if (supervisor != null) {
             // 立即关闭两个保活写端并强杀残留子进程；UserService 的精确 stopU2/解绑
@@ -1444,6 +1605,8 @@ public final class ControlService extends Service {
             application.unsubscribeMainActivityVisibility(mainActivityVisibilityListener);
             application.unsubscribePreviewActivityVisibility(previewActivityVisibilityListener);
             application.unsubscribeDisplayPrepared(displayPreparedListener);
+            application.unsubscribePreviewInputWake(previewInputWakeListener);
+            application.previewHudTracker().clearAll();
         }
         if (banner != null) banner.close();
         main.removeCallbacksAndMessages(null);

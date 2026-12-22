@@ -1950,12 +1950,88 @@ type AppStopAck struct {
 
 // AppSyncResponse is the control heartbeat response.
 type AppSyncResponse struct {
-	ContractVersion   string       `json:"contract_version"`
-	ServiceInstanceID string       `json:"service_instance_id"`
-	Control           ControlView  `json:"control"`
-	Commands          []AppCommand `json:"commands"`
-	Messages          []AppMessage `json:"messages"`
-	Stop              *AppStopAck  `json:"stop,omitempty"`
+	ContractVersion   string            `json:"contract_version"`
+	ServiceInstanceID string            `json:"service_instance_id"`
+	Control           ControlView       `json:"control"`
+	Commands          []AppCommand      `json:"commands"`
+	Messages          []AppMessage      `json:"messages"`
+	PreviewHUD        []PreviewHudEvent `json:"preview_hud"`
+	Stop              *AppStopAck       `json:"stop,omitempty"`
+}
+
+// MarshalJSONTo writes the control sync response in fixed member order,
+// encoding empty/nil commands, messages and preview_hud slices as [] rather
+// than null and refusing oversized or invalid preview_hud payloads.
+func (r AppSyncResponse) MarshalJSONTo(enc *jsontext.Encoder) error {
+	if len(r.PreviewHUD) > MaxPreviewHudEvents {
+		return errors.New("preview_hud exceeds maximum length")
+	}
+	if err := enc.WriteToken(jsontext.BeginObject); err != nil {
+		return err
+	}
+	if err := writeStringMember(enc, "contract_version", r.ContractVersion); err != nil {
+		return err
+	}
+	if err := writeStringMember(enc, "service_instance_id", r.ServiceInstanceID); err != nil {
+		return err
+	}
+	if err := writeName(enc, "control"); err != nil {
+		return err
+	}
+	if err := MarshalJSONTo(enc, r.Control); err != nil {
+		return err
+	}
+	if err := writeName(enc, "commands"); err != nil {
+		return err
+	}
+	if err := enc.WriteToken(jsontext.BeginArray); err != nil {
+		return err
+	}
+	for _, cmd := range r.Commands {
+		if err := cmd.MarshalJSONTo(enc); err != nil {
+			return err
+		}
+	}
+	if err := enc.WriteToken(jsontext.EndArray); err != nil {
+		return err
+	}
+	if err := writeName(enc, "messages"); err != nil {
+		return err
+	}
+	if err := enc.WriteToken(jsontext.BeginArray); err != nil {
+		return err
+	}
+	for _, msg := range r.Messages {
+		if err := MarshalJSONTo(enc, msg); err != nil {
+			return err
+		}
+	}
+	if err := enc.WriteToken(jsontext.EndArray); err != nil {
+		return err
+	}
+	if err := writeName(enc, "preview_hud"); err != nil {
+		return err
+	}
+	if err := enc.WriteToken(jsontext.BeginArray); err != nil {
+		return err
+	}
+	for _, ev := range r.PreviewHUD {
+		if err := ev.MarshalJSONTo(enc); err != nil {
+			return err
+		}
+	}
+	if err := enc.WriteToken(jsontext.EndArray); err != nil {
+		return err
+	}
+	if r.Stop != nil {
+		if err := writeName(enc, "stop"); err != nil {
+			return err
+		}
+		if err := MarshalJSONTo(enc, r.Stop); err != nil {
+			return err
+		}
+	}
+	return enc.WriteToken(jsontext.EndObject)
 }
 
 // ControlStopRequest is the stable minimal stop carrier.

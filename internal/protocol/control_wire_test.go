@@ -121,6 +121,7 @@ func TestControlSyncWireCarriesMessagesAndAcks(t *testing.T) {
 		`"contract_version":"` + ContractVersion + `"`,
 		`"messages":[{"id":"M7","seq":7,"text":"消息正文","created_at":"2026-11-09T04:00:00Z"}]`,
 		`"commands":[]`,
+		`"preview_hud":[]`,
 	} {
 		if !strings.Contains(encoded, want) {
 			t.Fatalf("sync response missing %s: %s", want, encoded)

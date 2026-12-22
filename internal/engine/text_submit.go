@@ -693,7 +693,16 @@ func focusedSubmitTarget(bound textBinding, fresh *device.Capture, text string) 
 // bound input, keeps the one legacy non-source post-write rebind, optionally
 // rechecks a focus conflict on a fresh frame, and then sends at most one ENTER.
 func (e *Engine) dispatchTextEnterSubmit(work *workState, op *operationState, session *sessionState,
-	obs *observationState, bound textBinding, text string, writeAccepted bool) (string, *device.Capture, *protocol.APIError) {
+	obs *observationState, bound textBinding, text string, writeAccepted bool) (outcome string,
+	outCapture *device.Capture, apiErr *protocol.APIError) {
+	keyAttempted := false
+	defer func() {
+		if !keyAttempted && outcome == OutcomePartial {
+			e.emitWorkHudIgnoringDeadline(work, func(d device.Display) (protocol.PreviewHudEvent, bool) {
+				return buildKeyHudEvent(d, op.ID, "ENTER", nil, protocol.PreviewHudStagePartial)
+			})
+		}
+	}()
 	if !e.textSubmitWorkUsable(work) {
 		return e.textSubmitStopped(op, nil)
 	}
@@ -844,7 +853,7 @@ func (e *Engine) dispatchTextEnterSubmit(work *workState, op *operationState, se
 				textReasonSubmitContextUnconfirmed, nil)
 		}
 	}
-	return e.dispatchSubmitKey(work, op, session, conflictCapture)
+	return e.dispatchSubmitKey(work, op, session, conflictCapture, &keyAttempted)
 }
 
 // dispatchTextSubmitTap runs the node submit_ref path. Each attempt reads one
@@ -854,7 +863,13 @@ func (e *Engine) dispatchTextEnterSubmit(work *workState, op *operationState, se
 // proposal classifies as an unsettled post-write frame.
 func (e *Engine) dispatchTextSubmitTap(work *workState, op *operationState, session *sessionState,
 	obs *observationState, submit *textSubmitPlan, bound textBinding, text string,
-	writeAccepted bool) (string, *device.Capture, *protocol.APIError) {
+	writeAccepted bool) (outcome string, outCapture *device.Capture, submitErr *protocol.APIError) {
+	var submitHudID int64
+	defer func() {
+		if submitHudID > 0 {
+			e.finishWorkHud(work, submitHudID, previewHudStageForOutcome(outcome))
+		}
+	}()
 	if submit == nil || submit.tap == nil {
 		return OutcomePartial, nil, e.textSubmitError(op,
 			textReasonSubmitTargetUnconfirmed, nil)
@@ -865,6 +880,9 @@ func (e *Engine) dispatchTextSubmitTap(work *workState, op *operationState, sess
 	if !e.setTextStage(work, op, textStageSubmit) {
 		return e.textSubmitStageLost(work, op, nil)
 	}
+	submitHudID = e.emitWorkHud(work, func(d device.Display) (protocol.PreviewHudEvent, bool) {
+		return buildSubmitTapAimHudEvent(d, op.ID, submit.tap)
+	})
 	var lastCapture *device.Capture
 	for attempt := 0; attempt < textSubmitMaxCaptures; attempt++ {
 		if attempt > 0 {
@@ -913,7 +931,7 @@ func (e *Engine) dispatchTextSubmitTap(work *workState, op *operationState, sess
 				return OutcomePartial, lastCapture, e.textSubmitError(op, textReasonSubmitTargetUnconfirmed, nil)
 			}
 			e.setDispatchWarnings(work, submit.tap.warnings)
-			return e.dispatchSubmitTapPrimitive(work, op, session, frame, lastCapture)
+			return e.dispatchSubmitTapPrimitive(work, op, session, frame, lastCapture, submitHudID)
 		}
 		if !e.textSubmitWorkUsable(work) ||
 			(apiErr != nil && apiErr.Code == protocol.CodeStopped) {
@@ -977,7 +995,7 @@ func textSubmitRevalidationReason(apiErr *protocol.APIError) (string, bool) {
 // gate has already passed; a definite non-dispatch is a partial, a dispatched
 // but unconfirmed receipt is uncertain, and no path replays the key.
 func (e *Engine) dispatchSubmitKey(work *workState, op *operationState,
-	session *sessionState, capture *device.Capture) (string, *device.Capture, *protocol.APIError) {
+	session *sessionState, capture *device.Capture, keyAttempted *bool) (string, *device.Capture, *protocol.APIError) {
 	if !e.textSubmitWorkUsable(work) {
 		return e.textSubmitStopped(op, capture)
 	}
@@ -991,14 +1009,22 @@ func (e *Engine) dispatchSubmitKey(work *workState, op *operationState,
 		return OutcomePartial, capture, e.textSubmitError(op,
 			textReasonSubmitNotSent, nil)
 	}
+	if keyAttempted != nil {
+		*keyAttempted = true
+	}
+	enterHudID := e.emitWorkHud(work, func(d device.Display) (protocol.PreviewHudEvent, bool) {
+		return buildKeyHudEvent(d, op.ID, "ENTER", nil, protocol.PreviewHudStageActive)
+	})
 	receipt, keyErr := e.dev.Key(work.Ctx, session.Display.ID, "ENTER", nil)
-	return e.completeTextSubmit(work, op, capture, receipt, keyErr)
+	outcome, outCapture, submitErr := e.completeTextSubmit(work, op, capture, receipt, keyErr)
+	e.finishWorkHud(work, enterHudID, previewHudStageForOutcome(outcome))
+	return outcome, outCapture, submitErr
 }
 
 // dispatchSubmitTapPrimitive sends the one bounded submit_ref tap at the fresh
 // safe point. The tap is never replayed and never followed by an ENTER.
 func (e *Engine) dispatchSubmitTapPrimitive(work *workState, op *operationState,
-	session *sessionState, frame *tapFrame, capture *device.Capture) (string, *device.Capture, *protocol.APIError) {
+	session *sessionState, frame *tapFrame, capture *device.Capture, submitHudID int64) (string, *device.Capture, *protocol.APIError) {
 	if frame == nil {
 		return OutcomePartial, capture, e.textSubmitError(op,
 			textReasonSubmitTargetUnconfirmed, nil)
@@ -1016,6 +1042,9 @@ func (e *Engine) dispatchSubmitTapPrimitive(work *workState, op *operationState,
 		return OutcomePartial, capture, e.textSubmitError(op,
 			textReasonSubmitNotSent, nil)
 	}
+	e.updateWorkHud(work, submitHudID, func(d device.Display, ev *protocol.PreviewHudEvent) {
+		applyFreshSubmitTapHud(d, ev, frame)
+	})
 	receipt, tapErr := e.dev.Tap(work.Ctx, session.Display.ID, frame.x, frame.y)
 	return e.completeTextSubmit(work, op, capture, receipt, tapErr)
 }

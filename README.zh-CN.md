@@ -95,7 +95,7 @@ Authorization: Bearer <TOKEN>
 }
 ```
 
-使用 HTTP 时，向手机本机的 `http://127.0.0.1:18880` 发送 `POST /api/<tool>` 请求。电脑端先运行 `adb forward tcp:18881 tcp:18880`，再使用 `http://127.0.0.1:18881`。除上述 Bearer 认证头外，还需携带 `X-Mobile-Use-Contract: 60`。详见[接口契约](docs/interface.md)。
+使用 HTTP 时，向手机本机的 `http://127.0.0.1:18880` 发送 `POST /api/<tool>` 请求。电脑端先运行 `adb forward tcp:18881 tcp:18880`，再使用 `http://127.0.0.1:18881`。除上述 Bearer 认证头外，还需携带 `X-Mobile-Use-Contract: 62`。详见[接口契约](docs/interface.md)。
 
 </details>
 

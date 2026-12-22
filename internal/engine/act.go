@@ -112,19 +112,25 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 	var tap *tapPlan
 	var submit *textSubmitPlan
 	var gesture *gesturePlan
+	planAttempted := false
+	submitFailed := false
 	if staticErr == nil {
+		planAttempted = true
 		local.planningStopped = func() bool { return ctx != nil && ctx.Err() != nil }
 		switch operation.Type {
 		case gestureKindDoubleTap, gestureKindPinch:
 			gesture, staticErr = planStaticGesture(&local, &operation)
 		default:
-			point, scroll, tap, submit, staticErr = staticActContentCheckWithTap(&local, &operation)
+			point, scroll, tap, submit, submitFailed, staticErr = staticActContentCheckWithTapDetailed(&local, &operation)
 		}
 		if local.planningStopped() {
 			staticErr = stoppedActRevalidation()
 		}
 	}
 	if staticErr != nil {
+		if planAttempted && staticErr.Code != protocol.CodeStopped {
+			e.emitStaticFailedHud(staticObs, &local, op.ID, &operation, point, scroll, tap, gesture, submitFailed, staticErr)
+		}
 		e.logActPoint(op.ID, point, false, 0)
 		if tap != nil {
 			e.logTapPlan(op.ID, tap.action, tap.strategy, false, tap.took, tap)
@@ -183,6 +189,12 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 	}
 	e.setOperationPhase(op, "revalidate")
 	e.setWorkPhase(work, "act.revalidate")
+	var hudID int64
+	if operation.Type != protocol.PreviewHudKindKey {
+		hudID = e.emitWorkHud(work, func(d device.Display) (protocol.PreviewHudEvent, bool) {
+			return buildAimHudEvent(d, op.ID, &operation, point, scroll, tap, gesture)
+		})
+	}
 	revalidationStarted := time.Now()
 	originalRef := actOriginalRef(&operation)
 	var retryReason string
@@ -305,11 +317,13 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 		}
 	}
 	if revalidateErr != nil {
+		e.finishWorkHud(work, hudID, protocol.PreviewHudStageFailed)
 		e.logActPoint(op.ID, point, false, attempt)
 		return e.finishActRevalidation(work, op, session, obs, fresh, &operation, tap, point, scroll,
 			revalidateErr, originalRef, attempted), nil
 	}
 	if !e.commitActDispatch(work, op, obs, autoRecovery) {
+		e.finishWorkHud(work, hudID, protocol.PreviewHudStageFailed)
 		return e.finishWithError(op, "revalidate", stoppedActRevalidation()), nil
 	}
 	e.setWorkPhase(work, "act.dispatch")
@@ -342,9 +356,17 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 	var focusTapEndedAt time.Time
 	switch {
 	case gesture != nil:
+		e.updateWorkHud(work, hudID, func(d device.Display, ev *protocol.PreviewHudEvent) {
+			applyFreshGestureHud(d, ev, gestureFrame)
+		})
 		outcome, dispatchErr = e.dispatchGesture(work, gestureFrame)
+		e.finishWorkHud(work, hudID, previewHudStageForOutcome(outcome))
 	case scroll != nil:
+		e.updateWorkHud(work, hudID, func(d device.Display, ev *protocol.PreviewHudEvent) {
+			applyFreshScrollHud(d, ev, frame)
+		})
 		outcome, dispatchErr = e.dispatchScroll(work, frame)
+		e.finishWorkHud(work, hudID, previewHudStageForOutcome(outcome))
 		if outcome == OutcomeExecuted {
 			work.GestureSettle = newScrollGestureSettleClue(frame)
 		}
@@ -352,9 +374,19 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 		// The composite text branch owns its own submission plan and may hand
 		// back the last legal post-write frame for partial delivery.
 		outcome, partialCapture, focusTapEndedAt, dispatchErr = e.dispatchText(work, op, session, obs,
-			&operation, fresh, tapFrame, submit)
+			&operation, fresh, tapFrame, submit, hudID)
 	default:
+		if operation.Type == protocol.PreviewHudKindKey {
+			hudID = e.emitWorkHud(work, func(d device.Display) (protocol.PreviewHudEvent, bool) {
+				return buildKeyHudEvent(d, op.ID, operation.Key, operation.Modifiers, protocol.PreviewHudStageActive)
+			})
+		} else {
+			e.updateWorkHud(work, hudID, func(d device.Display, ev *protocol.PreviewHudEvent) {
+				applyFreshActHud(d, ev, &operation, tapFrame)
+			})
+		}
 		outcome, dispatchErr = e.dispatchAct(work, &operation, tapFrame)
+		e.finishWorkHud(work, hudID, previewHudStageForOutcome(outcome))
 		if outcome == OutcomeExecuted && operation.Type == "swipe" {
 			work.GestureSettle = e.newSwipeGestureSettleClue(work, fresh,
 				&operation, point)
@@ -633,29 +665,37 @@ func newStaticActInvalidTargetError(reason, ref, message string) *protocol.APIEr
 // claimed and no device I/O happens.
 func staticActContentCheckWithTap(obs *observationState, operation *protocol.Operation) (
 	*pointCheck, *scrollPlan, *tapPlan, *textSubmitPlan, *protocol.APIError) {
+	point, scroll, tap, submit, _, apiErr := staticActContentCheckWithTapDetailed(obs, operation)
+	return point, scroll, tap, submit, apiErr
+}
+
+func staticActContentCheckWithTapDetailed(obs *observationState, operation *protocol.Operation) (
+	*pointCheck, *scrollPlan, *tapPlan, *textSubmitPlan, bool, *protocol.APIError) {
 	if operation != nil && operation.Target != nil && operation.Target.UseRef {
 		switch operation.Type {
 		case "tap", "long_press":
 			point, scroll, tap, apiErr := staticTapRefCheck(obs, operation)
-			return point, scroll, tap, nil, apiErr
+			return point, scroll, tap, nil, false, apiErr
 		case "text":
 			point, scroll, tap, apiErr := staticTextRefCheck(obs, operation)
 			if apiErr != nil {
-				return point, scroll, tap, nil, apiErr
+				return point, scroll, tap, nil, false, apiErr
 			}
 			submit, apiErr := planTextSubmitRef(obs, operation)
-			return point, scroll, tap, submit, apiErr
+			return point, scroll, tap, submit, apiErr != nil, apiErr
 		}
 	}
 	point, scroll, apiErr := staticActContentCheck(obs, operation)
 	if apiErr != nil {
-		return point, scroll, nil, nil, apiErr
+		return point, scroll, nil, nil, false, apiErr
 	}
 	var submit *textSubmitPlan
+	submitFailed := false
 	if operation != nil && operation.Type == "text" {
 		submit, apiErr = planTextSubmitRef(obs, operation)
+		submitFailed = apiErr != nil
 	}
-	return point, scroll, nil, submit, apiErr
+	return point, scroll, nil, submit, submitFailed, apiErr
 }
 
 // claimObservationLocked performs the one-way ready->claimed transition and
@@ -2309,7 +2349,18 @@ func (e *Engine) dispatchAct(work *workState, operation *protocol.Operation,
 func (e *Engine) dispatchText(work *workState, op *operationState, session *sessionState,
 	obs *observationState, operation *protocol.Operation,
 	fresh *device.Capture, frame *tapFrame,
-	submit *textSubmitPlan) (string, *device.Capture, time.Time, *protocol.APIError) {
+	submit *textSubmitPlan, hudID int64) (outcome string, partialCapture *device.Capture,
+	focusTapEndedAt time.Time, dispatchErr *protocol.APIError) {
+	writeSettled := false
+	defer func() {
+		if hudID > 0 && !writeSettled {
+			stage := previewHudStageForOutcome(outcome)
+			if outcome == "" && dispatchErr != nil {
+				stage = previewHudStageForOutcome(dispatchErr.Outcome)
+			}
+			e.finishWorkHud(work, hudID, stage)
+		}
+	}()
 	if operation == nil || operation.Target == nil || fresh == nil {
 		return OutcomeNotExecuted, nil, time.Time{}, e.textError(op, 409, protocol.CodeTextTargetUnknown,
 			"无法唯一绑定目标输入对象", textStageTarget, textReasonTargetUnconfirmed,
@@ -2318,7 +2369,6 @@ func (e *Engine) dispatchText(work *workState, op *operationState, session *sess
 	autoSubmit := operation.EffectiveAutoSubmit()
 
 	var bound textBinding
-	var focusTapEndedAt time.Time
 	var apiErr *protocol.APIError
 	if operation.Target.UseRef {
 		if frame == nil || obs == nil || obs.Projection == nil || obs.Projection.Capture == nil {
@@ -2347,6 +2397,9 @@ func (e *Engine) dispatchText(work *workState, op *operationState, session *sess
 			}
 		}
 		if bound.raw == nil {
+			e.updateWorkHud(work, hudID, func(d device.Display, ev *protocol.PreviewHudEvent) {
+				applyTextFocusHud(d, ev, frame, tapX, tapY)
+			})
 			bound, focusTapEndedAt, apiErr = e.focusTextRef(work, op, session, fresh, want, tapX, tapY)
 			if apiErr != nil {
 				return apiErr.Outcome, nil, focusTapEndedAt, apiErr
@@ -2358,6 +2411,9 @@ func (e *Engine) dispatchText(work *workState, op *operationState, session *sess
 		if frame != nil {
 			editor = frame.raw
 		}
+		e.updateWorkHud(work, hudID, func(d device.Display, ev *protocol.PreviewHudEvent) {
+			applyTextFocusHud(d, ev, frame, tapX, tapY)
+		})
 		bound, focusTapEndedAt, apiErr = e.focusTextPoint(work, op, session, fresh, editor, tapX, tapY)
 		if apiErr != nil {
 			return apiErr.Outcome, nil, focusTapEndedAt, apiErr
@@ -2383,6 +2439,9 @@ func (e *Engine) dispatchText(work *workState, op *operationState, session *sess
 			"原工作已撤销", e.textCurrentStage(op), textReasonAuthorizationRevoked,
 			OutcomeUncertain, nil)
 	}
+	e.updateWorkHud(work, hudID, func(d device.Display, ev *protocol.PreviewHudEvent) {
+		applyTextWriteHud(d, ev, bound.raw)
+	})
 	if apiErr := e.beginUIDispatchStage(work, "text", "write"); apiErr != nil {
 		if apiErr.Code == protocol.CodeStopped {
 			return e.textFailureOutcome(op), nil, time.Time{}, e.textError(op, 409, protocol.CodeStopped,
@@ -2459,6 +2518,8 @@ func (e *Engine) dispatchText(work *workState, op *operationState, session *sess
 		if !autoSubmit {
 			return OutcomeExecuted, nil, time.Time{}, nil
 		}
+		e.finishWorkHud(work, hudID, protocol.PreviewHudStageSucceeded)
+		writeSettled = true
 		if operation.IsSubmitTap() {
 			outcome, capture, submitErr := e.dispatchTextSubmitTap(work, op, session, obs, submit,
 				bound, operation.Text, result.Accepted)

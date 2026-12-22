@@ -18,6 +18,10 @@ $overlayPaletteSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse
 $overlayLogicSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/OverlayLogic.java'
 $previewLogicSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/PreviewLogic.java'
 $displayRotationMatrixSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/DisplayRotationMatrix.java'
+$previewHudWireRulesSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/PreviewHudWireRules.java'
+$previewHudGeometrySource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/PreviewHudGeometry.java'
+$previewHudTrackerSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/PreviewHudTracker.java'
+$previewSyncCadenceSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/PreviewSyncCadence.java'
 $rootDisplayProtocolSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/RootDisplayProtocol.java'
 $uiSnapshotCodecSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/UiSnapshotCodec.java'
 $controlCopySource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/ControlCopy.java'
@@ -53,6 +57,10 @@ $controlCopyTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/ControlCop
 $controlWireRulesTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/ControlWireRulesTest.java'
 $utcOffsetCalibrationTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/UtcOffsetCalibrationTest.java'
 $previewLogicTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/PreviewLogicTest.java'
+$previewHudWireRulesTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/PreviewHudWireRulesTest.java'
+$previewHudGeometryTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/PreviewHudGeometryTest.java'
+$previewHudTrackerTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/PreviewHudTrackerTest.java'
+$previewSyncCadenceTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/PreviewSyncCadenceTest.java'
 $displayRotationMatrixTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/DisplayRotationMatrixTest.java'
 $displayRotationPolicyTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/DisplayRotationPolicyTest.java'
 $rootDisplayConnectionRotationTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/RootDisplayConnectionRotationTest.java'
@@ -98,6 +106,10 @@ $sources = @(
     $overlayLogicSource,
     $previewLogicSource,
     $displayRotationMatrixSource,
+    $previewHudWireRulesSource,
+    $previewHudGeometrySource,
+    $previewHudTrackerSource,
+    $previewSyncCadenceSource,
     $rootDisplayProtocolSource,
     $uiSnapshotCodecSource,
     $controlCopySource,
@@ -140,6 +152,10 @@ $tests = @(
     $controlWireRulesTest,
     $utcOffsetCalibrationTest,
     $previewLogicTest,
+    $previewHudWireRulesTest,
+    $previewHudGeometryTest,
+    $previewHudTrackerTest,
+    $previewSyncCadenceTest,
     $displayRotationMatrixTest,
     $displayRotationPolicyTest,
     $rootDisplayConnectionRotationTest,
@@ -235,6 +251,26 @@ if ($LASTEXITCODE -ne 0) {
 & $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.PreviewLogicTest
 if ($LASTEXITCODE -ne 0) {
     throw "PreviewLogicTest failed with exit code $LASTEXITCODE"
+}
+
+& $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.PreviewHudWireRulesTest
+if ($LASTEXITCODE -ne 0) {
+    throw "PreviewHudWireRulesTest failed with exit code $LASTEXITCODE"
+}
+
+& $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.PreviewHudGeometryTest
+if ($LASTEXITCODE -ne 0) {
+    throw "PreviewHudGeometryTest failed with exit code $LASTEXITCODE"
+}
+
+& $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.PreviewHudTrackerTest
+if ($LASTEXITCODE -ne 0) {
+    throw "PreviewHudTrackerTest failed with exit code $LASTEXITCODE"
+}
+
+& $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.PreviewSyncCadenceTest
+if ($LASTEXITCODE -ne 0) {
+    throw "PreviewSyncCadenceTest failed with exit code $LASTEXITCODE"
 }
 
 & $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.DisplayRotationMatrixTest

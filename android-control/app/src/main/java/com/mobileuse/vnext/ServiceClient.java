@@ -17,8 +17,11 @@ import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
@@ -220,12 +223,19 @@ final class ServiceClient implements AutoCloseable {
             for (int i = 0; i < messageArray.length(); i++) {
                 messages.add(message(messageArray.getJSONObject(i)));
             }
+            // preview_hud 是必填数组；缺失、显式 null 或非数组都使整份响应作废。
+            if (!json.has("preview_hud") || json.isNull("preview_hud")) {
+                throw new IllegalArgumentException("missing preview_hud");
+            }
+            List<PreviewHudWireRules.PreviewHudEvent> previewHud =
+                    PreviewHudWireRules.parseEvents(unpackHudEvents(json.getJSONArray("preview_hud")));
             StopState stop = json.isNull("stop") || !json.has("stop") ? null
                     : new StopState(json.getJSONObject("stop").getLong("seq"),
                             json.getJSONObject("stop").getString("state"));
             return new SyncResponse(serviceInstanceId, requestId,
                     new ControlView(revision, availability, session, work, lastWork, cleanup),
-                    Collections.unmodifiableList(commands), Collections.unmodifiableList(messages), stop);
+                    Collections.unmodifiableList(commands), Collections.unmodifiableList(messages),
+                    stop, Collections.unmodifiableList(previewHud));
         } catch (JSONException | IllegalArgumentException error) {
             // Instant/UUID/枚举解析错误同属外部响应错误，不回显原始输入。
             throw new ServiceException("响应格式错误", "服务返回的控制同步不符合共同契约版本 "
@@ -668,7 +678,50 @@ final class ServiceClient implements AutoCloseable {
         }
     }
 
-    /** 单次成功同步的不可变控制视图；commands 与 messages 只在主线程消费。 */
+    private static List<Object> unpackHudEvents(JSONArray array) throws JSONException {
+        if (array.length() > PreviewHudWireRules.MAX_EVENTS) {
+            throw new IllegalArgumentException("too many preview_hud events");
+        }
+        List<Object> unpacked = new ArrayList<>(array.length());
+        for (int i = 0; i < array.length(); i++) {
+            Object raw = array.get(i);
+            if (!(raw instanceof JSONObject)) {
+                throw new IllegalArgumentException("preview_hud item must be object");
+            }
+            unpacked.add(unpackJsonObject((JSONObject) raw));
+        }
+        return unpacked;
+    }
+
+    private static Map<String, Object> unpackJsonObject(JSONObject object) throws JSONException {
+        Map<String, Object> map = new LinkedHashMap<>();
+        Iterator<String> keys = object.keys();
+        while (keys.hasNext()) {
+            String key = keys.next();
+            map.put(key, unpackJsonValue(object.get(key)));
+        }
+        return map;
+    }
+
+    private static Object unpackJsonValue(Object raw) throws JSONException {
+        if (raw == null || raw == JSONObject.NULL) {
+            return PreviewHudWireRules.NULL_SENTINEL;
+        }
+        if (raw instanceof JSONArray) {
+            JSONArray array = (JSONArray) raw;
+            List<Object> list = new ArrayList<>(array.length());
+            for (int i = 0; i < array.length(); i++) {
+                list.add(unpackJsonValue(array.get(i)));
+            }
+            return list;
+        }
+        if (raw instanceof JSONObject) {
+            return unpackJsonObject((JSONObject) raw);
+        }
+        return raw;
+    }
+
+    /** 单次成功同步的不可变控制视图；commands、messages 与 previewHud 只在主线程消费。 */
     static final class SyncResponse {
         final String serviceInstanceId;
         final String requestId;
@@ -676,15 +729,18 @@ final class ServiceClient implements AutoCloseable {
         final List<Command> commands;
         final List<Message> messages;
         final StopState stop;
+        final List<PreviewHudWireRules.PreviewHudEvent> previewHud;
 
         SyncResponse(String serviceInstanceId, String requestId, ControlView control,
-                List<Command> commands, List<Message> messages, StopState stop) {
+                List<Command> commands, List<Message> messages, StopState stop,
+                List<PreviewHudWireRules.PreviewHudEvent> previewHud) {
             this.serviceInstanceId = serviceInstanceId;
             this.requestId = requestId;
             this.control = control;
             this.commands = commands;
             this.messages = messages;
             this.stop = stop;
+            this.previewHud = previewHud;
         }
     }
 
