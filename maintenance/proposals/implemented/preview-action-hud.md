@@ -1,6 +1,6 @@
 # 提案：为虚拟屏只读预览画布叠加引擎驱动的操作轨迹 HUD
 
-状态：提案，未实现。
+状态：已实现（实现提交 `61cf89a`，实机回归修复 `1eb4496`，`2026-12-23`）。
 基线提交：`f577256ae63d877191c4a8a8eab85dab87a3f938`（分支 `master`，`2026-12-23`）。
 适用范围：虚拟屏模式（`mode="virtual"`）下全部 8 类 `act` 操作（`tap`、`long_press`、`double_tap`、`swipe`、`scroll`、`pinch`、`text`、`key`）的控制同步投影，以及控制 App 的悬浮预览小窗（`VirtualDisplayPreviewOverlay`）与独立全屏预览页（`VirtualDisplayPreviewActivity`）纯本地叠加渲染；主屏共享模式（`mode="primary"`）与 Agent `/api/*`、MCP 工具接口行为不变。
 影响范围：`release/versions.json`、`internal/protocol/`、`internal/engine/`、`android-control/app/`、`android-control/tests/`、`android-control/test.ps1`、`android-control/test-target/`、`docs/`。
@@ -414,19 +414,32 @@ func (e *Engine) appendHudLocked(item protocol.PreviewHudEvent) int64 {
 
 ---
 
-## 11. 实现结果（归档时补写）
+## 11. 实现结果
 
-实现提交：`<hash>`。实现与验证记录：`../../verification/preview-action-hud.md`。
+实现提交：`61cf89ab430d8e75cba524c511c55cf6c2edab1e`（主实现与正式文档）、`1eb4496124babbb0daa37e455ff6a5a7a69dadbe`（实机复核发现的 `no_safe_point` 零值落点过滤与矩形中心徽标修复）。实现与验证记录：[preview-action-hud.md](../../verification/preview-action-hud.md)。
 
 ### 11.1 已落地
 
 | 提案条目 | 落点 |
 | --- | --- |
+| 单一版本源升版 `0.86.0` / 契约 `62` / `versionCode 91` | `release/versions.json` 及 `scripts/generate-version.ps1` 生成的 `internal/protocol/version_generated.go`、`GeneratedVersion.java`、`strings_version.xml`、`AndroidManifest.xml` |
+| `/v1/control/sync` 顶层必填数组 `preview_hud` 与严格编解码校验 | `internal/protocol/preview_hud.go`、`internal/protocol/responses.go`、`internal/protocol/preview_hud_test.go`、`internal/protocol/control_wire_test.go` |
+| 引擎内存 HUD 环缓冲、8 类 `act` 状态演进、锁内守卫、几何/撤权清零与零泄露隔离 | `internal/engine/preview_hud.go`、`internal/engine/engine.go`、`internal/engine/control.go`、`internal/engine/act.go`、`internal/engine/text_submit.go`、`internal/engine/preview_hud_test.go` |
+| Android 纯 Java 线协议校验、四向几何映射、去重/往返旋转防重播追踪器与 250ms/80ms 尾沿合并节拍 | `PreviewHudWireRules.java`、`PreviewHudGeometry.java`、`PreviewHudTracker.java`、`PreviewSyncCadence.java`、`android-control/test.ps1` 及 `PreviewHud*Test.java`、`PreviewSyncCadenceTest.java`、`PreviewOverlayLayoutTest.java` |
+| 非交互透明 `PreviewHudView`、双预览出口挂载与 `replaceCanvas` 索引守卫、编译期隔离、`revision >= lastRevision` 消费、桥接派发唤醒与通知去重 | `PreviewHudView.java`、`overlay_preview.xml`、`activity_virtual_display_preview.xml`、`ServiceClient.java`、`ControlApplication.java`、`ControlService.java`、`VirtualDisplayPreviewOverlay.java`、`VirtualDisplayPreviewActivity.java`、`AppShizukuBridge.java`、`SelfDeployShizuku.java` |
+| 探针 App 受控实机夹具（8 类靶点、`shift_target`、独立 `PopupWindow` 遮挡、`text` 自动禁用 `partial`、`r=0/1/3` 与 API 36 `BACK` 拦截） | `android-control/test-target/app/src/main/java/com/mobileuse/probe/HudFixtureActivity.java`、`android-control/test-target/app/src/main/AndroidManifest.xml` |
+| 12 份正式文档与双语 README 契约同步（独立只读文档审计 `CLEAN`） | `docs/architecture.md`、`benchmark.md`、`client.md`、`control-protocol.md`、`integration.md`、`interface.md`、`maintenance-evidence.md`、`mcp.md`、`phone-operations.md`、`quickstart.md`、`release.md`、`runbook.md`、`README.md`、`README.zh-CN.md` |
 
 ### 11.2 与提案不同或未执行
 
 | 项 | 结论与理由 |
 | --- | --- |
+| `internal/engine/act_recovery.go` 未改动 | 重验失败与恢复后的 HUD 状态结算均已在 `internal/engine/act.go` 与 `internal/engine/preview_hud.go` 完整覆盖，`act_recovery.go` 无需新增改动。 |
+| 静态拒绝零值点过滤与无落点徽标居中（`1eb4496`） | 首轮实机截屏核对发现 `422 no_safe_point` 时 `planStaticTapRef` 返回非空 `tapPlan`（`strategy=tapModeRejected`、`x=0,y=0`），导致 `×` 徽标落在画布左上角 `(0,0)`；已在 `preview_hud.go` 过滤 `tapModeRejected` 并以先红单测锁定，同时调整 `PreviewHudView.badgeAnchor()` 在无 `point`/`to` 时居中落于 `mappedRect` 内，复测截屏确认居中对齐。 |
+| `README.md` / `README.zh-CN.md` 契约头同步 | 额外将首页双语 README 中的 HTTP 直连示例 `X-Mobile-Use-Contract` 从 `60` 同步至 `62`，消除全仓文档漂移。 |
+| 横屏 `r=1`/`r=3` 跨 `x=1264` 节点实机现象 | 实机发现底层既有 `uiautomator` 节点树在虚拟屏横屏下对跨 `x=1264` 的节点会把 `bounds.right` 截断至 `1264`（HUD 如实绘制了引擎收到并实际点击的坐标）；属既有 `u2` 行为，不改入本次范围。左右半屏未跨界靶点（`HUD Tap Target`、`HUD Pinch Zone`、`HUD Double Tap Target`）实机截屏均已确认在悬浮小窗与全屏预览页精准对齐。 |
+| `96dp` 极窄小窗手动拖拽、`rotation=2` 与非 root `diagnostics.log` 直读 | 未单独采集真机截屏/私有日志（非 root 正式签名包不开放 `run-as`）；缩放钳位、窄胶囊限宽截断、四向矩阵 `r=2` 与日志/快照零泄露已由 `PreviewHudGeometryTest`、`PreviewHudTrackerTest`、`PreviewOverlayLayoutTest` 与引擎单测覆盖。 |
+| 外部 Agent 宿主配置与重连 | 按 `AGENTS.md` #19 由用户自行处理，本次未修改外部宿主配置。 |
 
 ---
 
