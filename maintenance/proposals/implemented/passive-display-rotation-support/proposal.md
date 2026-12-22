@@ -1,7 +1,8 @@
 # 提案：为虚拟屏与主屏共享模式提供被动横竖屏旋转支持及旋转态 GL 视觉快轨
 
-状态：提案，未实现。
+状态：已实现（实现提交 `656ec53da9d864a88156004cb39cf998805c066f`，2026-12-23）。
 基线提交：`a9a0d5f30e381517bc631d8ad6d6d417714294f3`（分支 `master`，`2026-12-22`）。
+实现与验证记录：[passive-display-rotation-support.md](../../../verification/passive-display-rotation-support.md)
 适用范围：`virtual` 与 `primary` 两种模式下的 `start`、`observe`、`act`（含 `act(image=true)`、`act(watch)` 与视觉变化采样）、`wait_for`、`snap`、`watch`、`app` 后观察，以及控制 App 虚拟屏创建、悬浮小窗预览、独立全屏预览页与 `VisualGlSampler` 缩略采样。
 影响范围：`internal/device`、`internal/android`、`internal/engine`、`internal/imaging`、`android-control/app`（`DisplayHelperCore`、`RootDisplayProtocol`、`RootDisplayConnection`、`DiagnosticLog`、`VirtualDisplayHost`、`ControlService`、`VirtualDisplayRenderer`、`VisualGlSampler`、`VisualSample`、`ShizukuBridgeRules`、`PreviewLogic`、`VirtualDisplayPreviewOverlay`、`VirtualDisplayPreviewActivity` 及对应单测）、`release/versions.json` 与 `scripts/generate-version.ps1` 生成常量、全部相关 `docs/` 文档（不改动 14 工具 MCP Schema 与工具目录指纹）。
 契约（`/api/*` 字段与 `contract_version`）：`/api/*` 公开请求/响应 JSON 字段与 MCP 工具 Schema、文本格式均**不改变**（`observation.screen` 与 `image.screen` 既有 `width`/`height`/`rotation`/`display_id` 字段原样复用，MCP 已在 `rotation != 0` 时输出 `rot=<1|2|3>`）；但因 `/v1/control/sync` 中虚拟屏 `display` 上报口径调整为“旋转后的逻辑宽高”且私有桥 `visual_sample` 的 `renderer` 轨放开 `rotation ∈ {0,1,2,3}`，`release/versions.json` 同步递增 `contract_version`（`60` → `61`）、`release_version`（`0.84.0` → `0.85.0`）、`android_version_code`（`89` → `90`）与 `source_commit`，确保 Go 服务与控制 App 严格版本锁步。
@@ -38,27 +39,27 @@
 按独立通路分别取证（均基于基线提交 `a9a0d5f30e381517bc631d8ad6d6d417714294f3`）：
 
 1. **通路 A：虚拟屏建屏未配置旋转策略，系统默认 `mFixedToUserRotation=true`**
-   - [DisplayHelperCore.java](../../../android-control/app/src/main/java/com/mobileuse/vnext/DisplayHelperCore.java#L43) 与 [DisplayHelperCore.java](../../../android-control/app/src/main/java/com/mobileuse/vnext/DisplayHelperCore.java#L384-L401)：`createDisplay` 以 `DISPLAY_FLAGS = 1 | 8 | (1 << 8) | (1 << 10)` 创建虚拟屏，随后仅调用 `applyImePolicy(id, imeMode)`，未通过 `IWindowManager` 设置单屏 `setFixedToUserRotation` 或 `freezeDisplayRotation`。
+   - [DisplayHelperCore.java](../../../../android-control/app/src/main/java/com/mobileuse/vnext/DisplayHelperCore.java#L43) 与 [DisplayHelperCore.java](../../../../android-control/app/src/main/java/com/mobileuse/vnext/DisplayHelperCore.java#L384-L401)：`createDisplay` 以 `DISPLAY_FLAGS = 1 | 8 | (1 << 8) | (1 << 10)` 创建虚拟屏，随后仅调用 `applyImePolicy(id, imeMode)`，未通过 `IWindowManager` 设置单屏 `setFixedToUserRotation` 或 `freezeDisplayRotation`。
    - 实机验证（OnePlus `PKR110`，Android 16）：默认创建的虚拟屏 `mFixedToUserRotation=true`；仅对该虚拟屏设置 `fixed-to-user-rotation=disabled` + `user-rotation=lock 0` 后，哔哩哔哩点击「展开全屏」立即进入 `real 2780×1264, rotation=1`，按 `BACK` 自动恢复 `1264×2780, rotation=0`，且 `display 0` 的 `DisplayRotation` 状态全程零干扰。
 
 2. **通路 B：Go 引擎冻结 `session.Display` 且节点解析以旧尺寸裁剪**
-   - [control.go](../../../internal/engine/control.go#L112-L120)：`SyncApp` 仅在 `e.session.State == SessionStarting` 时将 `*e.app.Display` 写入 `e.session.Display`；进入 `SessionActive` 后，无论是虚拟屏 `req.Display` 还是主屏 `req.PrimaryDisplay`（尽管 [ControlService.java](../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlService.java#L1279-L1292) 的 `primaryDisplay()` 已通过 `getRealMetrics` 与 `getRotation()` 持续上报最新旋转后宽高），引擎均不再更新 `e.session.Display`。
-   - [device.go](../../../internal/android/device.go#L639-L674) 与 [hierarchy.go](../../../internal/android/hierarchy.go#L135-L185)：`parseHierarchyFrame` 虽在 `#L153-L154` 就从 `<hierarchy>` 根属性解析出包含真实 `display-width` / `display-height` / `display-rotation` 的 `frame.evidence`，但 `#L147-L150` 的 `builder.bounds` 与 `device.go#L651,L656,L674` 的空根/多窗连接/输出 `capture.Display` 全部使用了调用方传入的旧 `display.Width, display.Height`。
-   - [capture.go](../../../internal/engine/capture.go#L1197)：`captureValidated` 强行执行 `cap.Display = session.Display`，把采集层读到的任何几何信息彻底覆盖回旧值；`publishTreeAttempt`（[capture.go](../../../internal/engine/capture.go#L665)）将旧 `e.session.Display` 写入 `obs.Screen`，且基线池（[capture.go](../../../internal/engine/capture.go#L469-L497)）未检查 `baseline` 与当前帧的几何一致性。
-   - [capture.go](../../../internal/engine/capture.go#L272-L284)、[wait_for.go](../../../internal/engine/wait_for.go#L536) 与 [wait_for.go](../../../internal/engine/wait_for.go#L554)：`captureAndPublishWithSettle` 在 `captureTree` 之前就用旧 `session.Display` 启动后台 `e.imaging.Encode`，`wait_for` 在无树只读图与常规附图路径也均对旧 `session.Display` 调用 `encodeImage`；而 [imaging.go](../../../internal/imaging/imaging.go#L128-L130) 严格比对 `decoded.width == display.Width && decoded.height == display.Height`，导致返回 `ErrGeometry` → `image_capture_failed`。
-   - [gesture.go](../../../internal/engine/gesture.go#L140-L145) 与 [gesture.go](../../../internal/engine/gesture.go#L218-L237)：`gestureDisplayFact` 比对帧内 `DisplayEvidence` 与 `obs.Screen`，因 `obs.Screen` 被冻结在竖屏而恒报 `409 stale_screen`。
-   - [act.go](../../../internal/engine/act.go#L699-L734) 与 [text_submit.go](../../../internal/engine/text_submit.go#L624-L641)：`captureForActRevalidation` 取得重验帧后，普通 `tap`/`long_press`/`text`/`scroll`/`swipe` 重验未统一拦截跨帧屏幕旋转；`textSubmitCaptureTrusted` 与 `textSubmitDisplayCurrent` 仅比较 `Width/Height`，未检查 `Rotation` 与 `!DisplayEvidence.Conflict`（漏掉 `0↔2`/`1↔3` 翻转）。
-   - [dumpsys.go](../../../internal/android/dumpsys.go#L38) 与 [device.go](../../../internal/android/device.go#L534-L550)：`rotationPattern` 写成 `\brotation (\d+), state ON,`，与真实 Android 14–16 `DisplayInfo`（`rotation 1,` 后接其他字段再出现 `state ON,`）不匹配，且 `parseDisplayInfoFields` 无 `hasRotation bool` 返回值，解析失败时会静默输出零值 `rotation = 0`。
-   - [snap.go](../../../internal/engine/snap.go#L115-L236)、[watch.go](../../../internal/engine/watch.go#L71-L188)、[act_watch.go](../../../internal/engine/act_watch.go#L97-L233)、[app.go](../../../internal/engine/app.go#L504) 与 [query_commit.go](../../../internal/engine/query_commit.go#L29)：只读 FIFO 等待与 `app.list` 复用含宽高/旋转的 `sameImageDisplay`，且 `snap`/`watch` 未利用 `ProbeDisplay` 实况对齐捕获前几何。
+   - [control.go](../../../../internal/engine/control.go#L112-L120)：`SyncApp` 仅在 `e.session.State == SessionStarting` 时将 `*e.app.Display` 写入 `e.session.Display`；进入 `SessionActive` 后，无论是虚拟屏 `req.Display` 还是主屏 `req.PrimaryDisplay`（尽管 [ControlService.java](../../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlService.java#L1279-L1292) 的 `primaryDisplay()` 已通过 `getRealMetrics` 与 `getRotation()` 持续上报最新旋转后宽高），引擎均不再更新 `e.session.Display`。
+   - [device.go](../../../../internal/android/device.go#L639-L674) 与 [hierarchy.go](../../../../internal/android/hierarchy.go#L135-L185)：`parseHierarchyFrame` 虽在 `#L153-L154` 就从 `<hierarchy>` 根属性解析出包含真实 `display-width` / `display-height` / `display-rotation` 的 `frame.evidence`，但 `#L147-L150` 的 `builder.bounds` 与 `device.go#L651,L656,L674` 的空根/多窗连接/输出 `capture.Display` 全部使用了调用方传入的旧 `display.Width, display.Height`。
+   - [capture.go](../../../../internal/engine/capture.go#L1197)：`captureValidated` 强行执行 `cap.Display = session.Display`，把采集层读到的任何几何信息彻底覆盖回旧值；`publishTreeAttempt`（[capture.go](../../../../internal/engine/capture.go#L665)）将旧 `e.session.Display` 写入 `obs.Screen`，且基线池（[capture.go](../../../../internal/engine/capture.go#L469-L497)）未检查 `baseline` 与当前帧的几何一致性。
+   - [capture.go](../../../../internal/engine/capture.go#L272-L284)、[wait_for.go](../../../../internal/engine/wait_for.go#L536) 与 [wait_for.go](../../../../internal/engine/wait_for.go#L554)：`captureAndPublishWithSettle` 在 `captureTree` 之前就用旧 `session.Display` 启动后台 `e.imaging.Encode`，`wait_for` 在无树只读图与常规附图路径也均对旧 `session.Display` 调用 `encodeImage`；而 [imaging.go](../../../../internal/imaging/imaging.go#L128-L130) 严格比对 `decoded.width == display.Width && decoded.height == display.Height`，导致返回 `ErrGeometry` → `image_capture_failed`。
+   - [gesture.go](../../../../internal/engine/gesture.go#L140-L145) 与 [gesture.go](../../../../internal/engine/gesture.go#L218-L237)：`gestureDisplayFact` 比对帧内 `DisplayEvidence` 与 `obs.Screen`，因 `obs.Screen` 被冻结在竖屏而恒报 `409 stale_screen`。
+   - [act.go](../../../../internal/engine/act.go#L699-L734) 与 [text_submit.go](../../../../internal/engine/text_submit.go#L624-L641)：`captureForActRevalidation` 取得重验帧后，普通 `tap`/`long_press`/`text`/`scroll`/`swipe` 重验未统一拦截跨帧屏幕旋转；`textSubmitCaptureTrusted` 与 `textSubmitDisplayCurrent` 仅比较 `Width/Height`，未检查 `Rotation` 与 `!DisplayEvidence.Conflict`（漏掉 `0↔2`/`1↔3` 翻转）。
+   - [dumpsys.go](../../../../internal/android/dumpsys.go#L38) 与 [device.go](../../../../internal/android/device.go#L534-L550)：`rotationPattern` 写成 `\brotation (\d+), state ON,`，与真实 Android 14–16 `DisplayInfo`（`rotation 1,` 后接其他字段再出现 `state ON,`）不匹配，且 `parseDisplayInfoFields` 无 `hasRotation bool` 返回值，解析失败时会静默输出零值 `rotation = 0`。
+   - [snap.go](../../../../internal/engine/snap.go#L115-L236)、[watch.go](../../../../internal/engine/watch.go#L71-L188)、[act_watch.go](../../../../internal/engine/act_watch.go#L97-L233)、[app.go](../../../../internal/engine/app.go#L504) 与 [query_commit.go](../../../../internal/engine/query_commit.go#L29)：只读 FIFO 等待与 `app.list` 复用含宽高/旋转的 `sameImageDisplay`，且 `snap`/`watch` 未利用 `ProbeDisplay` 实况对齐捕获前几何。
 
 3. **通路 C：控制 App 虚拟屏描述符、预览画布与 GL 视觉快轨均硬编码 `rotation == 0`**
-   - [VirtualDisplayHost.java](../../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayHost.java#L345-L358)：Shizuku 模式下 `descriptor()` 仅读取 `visible.getRotation()`，宽高却写死为创建时的 `candidate.width, candidate.height`，未随旋转返回逻辑宽高，且未在 `finishCreate` / `onDisplayChanged` 时通知渲染器更新旋转角。
-   - [VirtualDisplayRenderer.java](../../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayRenderer.java#L380-L404) 与 [VirtualDisplayRenderer.java](../../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayRenderer.java#L426-L470)：`sample` 硬编码 `current.width != request.size.width || current.height != request.size.height || request.rotation != 0` 且以自然尺寸构造 `Size`；`drawLatestFrame` 仅按 `(generation, frame)` 去重（`0↔2`/`1↔3` 静态旋转不会触发重绘）；`drawQuad` 未按 `SINK_PIP` 与 `SINK_ACTIVITY` 槽位区分旋转补偿。
-   - [VisualSample.java](../../../android-control/app/src/main/java/com/mobileuse/vnext/VisualSample.java#L110)、[ShizukuBridgeRules.java](../../../android-control/app/src/main/java/com/mobileuse/vnext/ShizukuBridgeRules.java#L168-L169)、[visual.go](../../../internal/device/visual.go#L26-L27) 以及 [visual_diff.go](../../../internal/imaging/visual_diff.go#L48-L57)：四处均显式限制 `renderer` 轨仅允许 `rotation == 0`。
-   - [RootDisplayProtocol.java](../../../android-control/app/src/main/java/com/mobileuse/vnext/RootDisplayProtocol.java#L1-L27) 与 [RootDisplayConnection.java](../../../android-control/app/src/main/java/com/mobileuse/vnext/RootDisplayConnection.java#L290-L321)：`DisplayHelperCore` 运行在独立 helper 进程，不直接写 App 私有 `DiagnosticLog`，现行 `CREATE_RESULT` 仅回传 `imePolicy`，缺少回传旋转策略结果的字段。
-   - [PreviewLogic.java](../../../android-control/app/src/main/java/com/mobileuse/vnext/PreviewLogic.java#L117-L132)：`computeWindowSize` 仅按固定下限 `MIN_WIDTH_DP = 96` 与 `MIN_CANVAS_HEIGHT_DP = 64` 钳位；在横屏宽长比（如 `2780/1264 ≈ 2.2`）下，小档位 `116dp` 算出高度 `53dp` 被钳到 `64dp`，导致 `116×64dp`（`1.81:1`）横向压扁变形。
-   - [VirtualDisplayPreviewOverlay.java](../../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayPreviewOverlay.java#L132-L135)：`geometryChanged` 未检查 `this.display.rotation != display.rotation`（对 0↔2 或 1↔3 的 180° 翻转会漏刷新）。
-   - [VirtualDisplayPreviewActivity.java](../../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayPreviewActivity.java#L191-L204)：`fitCanvas` 直接使用 `display.width / display.height`，当 `display` 上报横屏逻辑宽高 `2780×1264` 时，会把全屏预览页中间画布压扁为横条，不符合已确认的“保持原竖长画布框（理解 2）”交互。
+   - [VirtualDisplayHost.java](../../../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayHost.java#L345-L358)：Shizuku 模式下 `descriptor()` 仅读取 `visible.getRotation()`，宽高却写死为创建时的 `candidate.width, candidate.height`，未随旋转返回逻辑宽高，且未在 `finishCreate` / `onDisplayChanged` 时通知渲染器更新旋转角。
+   - [VirtualDisplayRenderer.java](../../../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayRenderer.java#L380-L404) 与 [VirtualDisplayRenderer.java](../../../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayRenderer.java#L426-L470)：`sample` 硬编码 `current.width != request.size.width || current.height != request.size.height || request.rotation != 0` 且以自然尺寸构造 `Size`；`drawLatestFrame` 仅按 `(generation, frame)` 去重（`0↔2`/`1↔3` 静态旋转不会触发重绘）；`drawQuad` 未按 `SINK_PIP` 与 `SINK_ACTIVITY` 槽位区分旋转补偿。
+   - [VisualSample.java](../../../../android-control/app/src/main/java/com/mobileuse/vnext/VisualSample.java#L110)、[ShizukuBridgeRules.java](../../../../android-control/app/src/main/java/com/mobileuse/vnext/ShizukuBridgeRules.java#L168-L169)、[visual.go](../../../../internal/device/visual.go#L26-L27) 以及 [visual_diff.go](../../../../internal/imaging/visual_diff.go#L48-L57)：四处均显式限制 `renderer` 轨仅允许 `rotation == 0`。
+   - [RootDisplayProtocol.java](../../../../android-control/app/src/main/java/com/mobileuse/vnext/RootDisplayProtocol.java#L1-L27) 与 [RootDisplayConnection.java](../../../../android-control/app/src/main/java/com/mobileuse/vnext/RootDisplayConnection.java#L290-L321)：`DisplayHelperCore` 运行在独立 helper 进程，不直接写 App 私有 `DiagnosticLog`，现行 `CREATE_RESULT` 仅回传 `imePolicy`，缺少回传旋转策略结果的字段。
+   - [PreviewLogic.java](../../../../android-control/app/src/main/java/com/mobileuse/vnext/PreviewLogic.java#L117-L132)：`computeWindowSize` 仅按固定下限 `MIN_WIDTH_DP = 96` 与 `MIN_CANVAS_HEIGHT_DP = 64` 钳位；在横屏宽长比（如 `2780/1264 ≈ 2.2`）下，小档位 `116dp` 算出高度 `53dp` 被钳到 `64dp`，导致 `116×64dp`（`1.81:1`）横向压扁变形。
+   - [VirtualDisplayPreviewOverlay.java](../../../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayPreviewOverlay.java#L132-L135)：`geometryChanged` 未检查 `this.display.rotation != display.rotation`（对 0↔2 或 1↔3 的 180° 翻转会漏刷新）。
+   - [VirtualDisplayPreviewActivity.java](../../../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayPreviewActivity.java#L191-L204)：`fitCanvas` 直接使用 `display.width / display.height`，当 `display` 上报横屏逻辑宽高 `2780×1264` 时，会把全屏预览页中间画布压扁为横条，不符合已确认的“保持原竖长画布框（理解 2）”交互。
 
 ### 1.3 为什么直觉会出错
 
@@ -126,15 +127,15 @@
 
 在所有依赖坐标/布局的 `act`（`tap`, `long_press`, `text`, `scroll`, `swipe`, `double_tap`, `pinch`）认领后重验阶段：
 - 必须满足 `sameScreenGeometry(freshCap.Display, obs.Screen)`（即 `Width`, `Height`, `Rotation` 完全相等），且 `freshCap.DisplayEvidence.Conflict == false`；
-- 任一不满足即**未派发**，保持标准不可交付 `409 stale_screen`（`outcome=not_executed`、`recovery(entry=observe, ref=P, input=retired)`，与既有 [delivery.go](../../../internal/engine/delivery.go#L79-L85) / [recovery.go](../../../internal/engine/recovery.go#L98-L105) 契约完全一致），调用方调 `observe` 即可立即取得新方向 `full` 观察 `O`；
-- 保留 `revalidateGestureTarget`（[gesture.go](../../../internal/engine/gesture.go#L575-L577)）对“缺失 `DisplayEvidence` 返回 `503 display_unavailable`”的既有手势语义；
+- 任一不满足即**未派发**，保持标准不可交付 `409 stale_screen`（`outcome=not_executed`、`recovery(entry=observe, ref=P, input=retired)`，与既有 [delivery.go](../../../../internal/engine/delivery.go#L79-L85) / [recovery.go](../../../../internal/engine/recovery.go#L98-L105) 契约完全一致），调用方调 `observe` 即可立即取得新方向 `full` 观察 `O`；
+- 保留 `revalidateGestureTarget`（[gesture.go](../../../../internal/engine/gesture.go#L575-L577)）对“缺失 `DisplayEvidence` 返回 `503 display_unavailable`”的既有手势语义；
 - `text` 聚焦/写后验证/提交链路中的二次 `Capture` 检查（`textSubmitCaptureTrusted` / `textSubmitDisplayCurrent`）同步核验 `sameScreenGeometry`（含 `Rotation`）与 `!DisplayEvidence.Conflict`；
 - `act(key)` 不依赖屏幕坐标，维持现有轻重验（`ProbeDisplay` + `Foreground`），不因旋转拒绝按键。
 
 ### 4.3 基线池与 `visual_change` 跨几何判据
 
 - **基线池（`publishTreeAttempt`）**：仅在 `publishTreeAttempt` 的 `delta` 探测候选过滤（及 `allowedBaseID` 选择）处校验 `sameScreenGeometry(baseline.Screen, tree.capture.Display)`，使屏幕几何改变后的首个发布必为 `full` 树；**不在 `baselineEligibleLocked` 中因旋转主动裁剪备份池内的原方向基线**，以便退出全屏回竖屏后仍可复用既有竖屏历史基线；`confirmBaselineLocked` 写入 `baselineState.Screen = obs.Screen`。
-- **`visual_change`**：沿用既有 `sameScreenGeometry(previousObs.Screen, tree.capture.Display)` 门禁（[capture.go](../../../internal/engine/capture.go#L459)）；导致旋转的动作天然省略 `visual_change`。同方向（含同为横屏 `rotation=1/3` 或倒置 `rotation=2`）的动作正常执行 GL 快轨采样并比较。
+- **`visual_change`**：沿用既有 `sameScreenGeometry(previousObs.Screen, tree.capture.Display)` 门禁（[capture.go](../../../../internal/engine/capture.go#L459)）；导致旋转的动作天然省略 `visual_change`。同方向（含同为横屏 `rotation=1/3` 或倒置 `rotation=2`）的动作正常执行 GL 快轨采样并比较。
 
 ### 4.4 `VisualGlSampler`、桥门禁与 Go `VisualRequest` 判据
 
@@ -454,20 +455,33 @@ runSnap / runWatch:
 
 ---
 
-## 11. 实现结果（归档时补写）
+## 11. 实现结果
 
-实现提交：`<hash>`。实现与验证记录：`../../../verification/passive-display-rotation-support.md`
-（本节在归档移动之后补写，届时目录在 `implemented/` 下，相对链接需同步多加一级 `../`）。
+实现提交：`656ec53da9d864a88156004cb39cf998805c066f`。实现与验证记录：[passive-display-rotation-support.md](../../../verification/passive-display-rotation-support.md)
 
 ### 11.1 已落地
 
 | 提案条目 | 落点 |
 | --- | --- |
+| 虚拟屏单屏旋转策略与回传 | `android-control/app/src/main/java/com/mobileuse/vnext/DisplayHelperCore.java`（`applyRotationPolicy` 仅对 `displayId > 0` 设置 `fixed-to-user-rotation=disabled` + `user-rotation=lock 0`，失败安全降级）、`RootDisplayProtocol.java` / `RootDisplayConnection.java`（`ROTATION_POLICY_APPLIED` / `ROTATION_POLICY_DEGRADED` 回传）、`DiagnosticLog.java`（`display.rotation_policy`）、`VirtualDisplayHost.java`（建屏策略诊断、Shizuku 逻辑宽高与渲染器代次旋转同步）；对应 JVM 测试 `DisplayRotationPolicyTest`、`RootDisplayConnectionRotationTest`、`VirtualDisplayHostRotationSyncTest`。 |
+| Go 设备与成像层 | `internal/device/types.go`（`DisplayState` 可选几何字段）、`internal/device/visual.go`（`renderer` 轨允许 `rotation 0..3`）、`internal/android/dumpsys.go`（`rotationPattern` 与 `state ON` 解耦）、`internal/android/device.go`（`ProbeDisplay` 填充几何，`HasGeometry` 仅在确认时置真）、`internal/android/hierarchy.go`（`parseFrameMetadata`/`DisplayEvidence` 确认几何裁剪）、`internal/imaging/visual_diff.go`（`ValidVisual` 放开 `renderer` 四向）；对应 `internal/android/display_rotation_test.go`、`internal/device/visual_test.go`、`internal/imaging/visual_diff_test.go`。 |
+| Go 引擎动态几何、防回卷与门禁 | `internal/engine/capture.go`（`captureValidated` 冲突/身份不符 `409 stale_screen`；`publishTreeAttempt` 同步几何、跨几何强制 `full`、基线探测过滤；`verifyImageTargetWithGeometry`）、`control.go` / `engine.go`（`SyncApp` 防回卷与 `pendingAppGeometry`）、`act.go` / `gesture.go`（七类几何动作派发前 `sameScreenGeometry` 硬门禁）、`text_submit.go`（二次采集几何检查）、`app.go` / `query_commit.go`（`sameDisplayIdentity` 与 `sameImageDisplay` 拆分）、`snap.go` / `watch.go` / `act_watch.go`（`ProbeDisplay` 对齐、捕获中段旋转、只读 FIFO 身份校验）、`wait_for.go`；对应 `internal/engine/display_rotation_test.go` 等。 |
+| Android 预览、渲染与全屏页 | 新增 `DisplayRotationMatrix.java`（`M_ST * M_rot(r)` 四向矩阵，渲染器与 `VisualGlSampler` 共用）；`VirtualDisplayRenderer.java`（代次 `rotation`、静态旋转重绘、`SINK_PIP` 四向正向 / `SINK_ACTIVITY` 0/90/270 原缓冲与 180 摆正）、`VisualSample.java` / `ShizukuBridgeRules.java`（桥门禁放开 `renderer` 四向）、`PreviewLogic.java`（横屏小窗最小宽度保比例）、`VirtualDisplayPreviewOverlay.java`（旋转变化检测，被动旋转不写偏好）、`VirtualDisplayPreviewActivity.java`（`naturalWidth`/`naturalHeight` 竖长画布框、顶栏逻辑尺寸）；对应 `DisplayRotationMatrixTest`、`PreviewLogicTest`、`VisualSampleTest`、`ShizukuBridgeRulesTest`。 |
+| 版本源与正式文档 | `release/versions.json` 升至 `0.85.0` / 契约 `61` / `versionCode 90`，并由 `scripts/generate-version.ps1` 同步生成常量；`docs/` 实际同步 12 份（见验证记录）。 |
+| 测试、审查与发布验证 | `scripts/test-nonengine.ps1`（19 包）、`scripts/test-engine.ps1`（1143 顶层用例/16 组）、`android-control/test.ps1`、`go vet ./...` 与 `linux/arm64` 构建全绿；独立只读实现审查复检 `CLEAN`、独立文档审计 `AUDIT CLEAN`；同源构建 APK/探针、双清单、OnePlus 覆盖安装与独立 HTTP MCP 探针通过；虚拟屏哔哩哔哩与主屏共享 YouTube 实机闭环通过（详见验证记录）。 |
 
 ### 11.2 与提案不同或未执行
 
 | 项 | 结论与理由 |
 | --- | --- |
+| `snap` 末次校验 | 提案 §5.2 写为捕获后单次 `verifyImageTargetWithGeometry`；实现保留既有“编码前丢弃脏帧”契约，在读图成功后先校验一次、编码后再末次校验，较提案多一次轻量探测；未放宽几何门禁。 |
+| `VisualGlSampler` | 既有接口已接受由 `DisplayRotationMatrix` 复合后的 `transform` 与旋转后逻辑目标尺寸，无需功能改动，本次仅补充类注释；四向矩阵由 `DisplayRotationMatrix` 统一承载。 |
+| 文档同步范围 | 提案 §6.5 原列 9 份，实际全仓引用复核后同步 12 份，增加 `docs/client.md`、`docs/integration.md`、`docs/maintenance-evidence.md`；已经独立只读文档审计 `AUDIT CLEAN`。 |
+| 既有测试断言 | 既有 `act_recovery` 子测 `rotation uses page ranking even when old coordinates intersect` 按新硬门禁改为 `rotation rejects stale_screen before dispatch even when old coordinates intersect`，断言 `409 stale_screen`、`outcome=not_executed` 与零派发。 |
+| 旋转态 `observation.visual_sample` / `renderer` 轨实机核对 | **未取得日志证据**：安装版中 Go 服务的 stderr 由自部署监督重定向到 `/dev/null`，本次未改构建以暴露私有日志。虚拟屏横屏 `double_tap` 实测得到 `visual_change=minor`；悬浮小窗和全屏预览页与采样共用 `DisplayRotationMatrix` 且实机方向正确；JVM/Go 单测覆盖四向矩阵与 `renderer` 门禁。未做 GL 缩略图与同帧 `screencap` 的像素差对比。 |
+| 真机旋转角度覆盖 | 真机仅触发到 `rotation=1`；`rotation=2/3`、`0↔2`/`1↔3` 与 `r=3` 的真机样本未取得，由 Go/JVM 单测覆盖；`r=1` 的小窗与预览页方向已由实机截图确认。 |
+| 实机未逐项触发的辅助路径 | `watch`、`act(watch)`、`wait_for` 的旋转态与 `text` 二次采集的 `0↔2` 由引擎单测覆盖，未纳入本次最小实机闭环；独立全屏预览页与悬浮小窗竖屏恢复由用户在主屏操作并截图确认，未自动化控制 App 自身界面。 |
+| 依赖方 Agent 宿主切换 | 未修改外部 Agent 的 MCP 配置或触发重连，按 AGENTS.md #19 由用户处理。 |
 
 ---
 
