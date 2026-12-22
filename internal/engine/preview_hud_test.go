@@ -746,8 +746,8 @@ func TestPreviewHudRevalidateFailureStaticAndRevision(t *testing.T) {
 	}
 	occ := hh.snapshotHud()
 	if len(occ) != 1 || occ[0].Stage != protocol.PreviewHudStageFailed || occ[0].TargetRect == nil ||
-		occ[0].TargetRect.Left != 200 || occ[0].TargetRect.Top != 500 {
-		t.Fatalf("no_safe_point HUD = %+v", occ)
+		occ[0].TargetRect.Left != 200 || occ[0].TargetRect.Top != 500 || occ[0].Point != nil {
+		t.Fatalf("no_safe_point HUD = %+v (want target_rect=[200,500,...] and nil point)", occ)
 	}
 }
 

@@ -743,7 +743,8 @@ public final class PreviewHudView extends View {
             return new float[]{p.x, p.y};
         }
         if (mappedRect != null) {
-            return new float[]{mappedRect.right, mappedRect.top};
+            return new float[]{(mappedRect.left + mappedRect.right) * 0.5f,
+                    (mappedRect.top + mappedRect.bottom) * 0.5f};
         }
         return null;
     }

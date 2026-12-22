@@ -483,7 +483,9 @@ func (e *Engine) emitStaticFailedHud(obs *observationState, local *observationSt
 				if tap.targetRaw != nil {
 					ev.TargetRect = clipPreviewHudRect(tap.targetRaw.Bounds, d)
 				}
-				ev.Point = hudPointIfInDisplay(tap.x, tap.y, d)
+				if tap.strategy != "" && tap.strategy != tapModeRejected {
+					ev.Point = hudPointIfInDisplay(tap.x, tap.y, d)
+				}
 			} else if op.Target != nil && op.Target.UseRef {
 				if fallbackBounds != nil {
 					ev.TargetRect = clipPreviewHudRectCoords(
