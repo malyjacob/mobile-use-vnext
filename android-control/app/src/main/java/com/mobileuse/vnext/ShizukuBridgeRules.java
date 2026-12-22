@@ -166,7 +166,8 @@ final class ShizukuBridgeRules {
                     && ("".equals(createCommand) || ShizukuServiceRules.isUuid(createCommand))
                     && ShizukuServiceRules.isVisualSfid(sfid)
                     && (!"renderer".equals(visual.track)
-                            || (visual.rotation == 0 && !createCommand.isEmpty()));
+                            || (visual.rotation >= 0 && visual.rotation <= 3
+                                    && !createCommand.isEmpty()));
         }
         if ("start_u2".equals(kind)) {
             return isLowerHex64(bearer) && size == 0;

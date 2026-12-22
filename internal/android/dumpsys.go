@@ -35,7 +35,10 @@ var (
 
 	realSizePattern = regexp.MustCompile(`\breal (\d+) x (\d+)`)
 
-	rotationPattern = regexp.MustCompile(`\brotation (\d+), state ON,`)
+	// Android 14-16 DisplayInfo puts other fields (for example
+	// renderFrameRate) between `rotation <r>,` and `state ON,`. The rotation
+	// field is decoupled from the awake state and bounded to legal values.
+	rotationPattern = regexp.MustCompile(`\brotation ([0-3])\b`)
 
 	windowHeader = regexp.MustCompile(`^  Window #\d+ Window\{[^\r\n]*\}:[ \t]*\r?$`)
 

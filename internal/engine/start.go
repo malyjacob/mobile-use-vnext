@@ -99,6 +99,7 @@ func (e *Engine) Start(ctx context.Context, agent, p string) (finalResult *proto
 	session.ExpiresAt = now.Add(e.cfg.StartLeaseDuration)
 	if mode == "primary" {
 		session.Display = primary
+		session.lastAppGeometry = primary
 	} else {
 		session.Display = device.Display{
 			Width: width, Height: height, Density: density, Generation: commandID,

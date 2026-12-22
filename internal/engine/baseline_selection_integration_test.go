@@ -225,6 +225,7 @@ func baselineSelectionCurrentBaseline(t *testing.T, h *harness) *baselineState {
 		CapturedAt:        current.CapturedAt,
 		DisplayID:         current.DisplayID,
 		DisplayGeneration: current.DisplayGeneration,
+		Screen:            current.Screen,
 		Tree:              current.Compact,
 		Projection:        current.Projection,
 	}

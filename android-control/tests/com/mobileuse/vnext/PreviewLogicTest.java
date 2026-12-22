@@ -13,6 +13,7 @@ public final class PreviewLogicTest {
         computeWindowSizeKeepsTheDisplayAspect();
         computeWindowSizeClampsRequestedWidthAndHeight();
         computeWindowSizeStaysInsideNarrowAndLandscapeBounds();
+        computeWindowSizeKeepsLandscapeSmallWindowProportion();
         computeWindowSizeDocumentsMinimumCanvasPrecedence();
         computeWindowSizeFallsBackOnInvalidDisplay();
         nextPresetWidthCyclesTheThreeWidths();
@@ -245,20 +246,66 @@ public final class PreviewLogicTest {
     }
 
     /**
-     * 提案 §5.3 明示的 64dp 画布高下限与 §4.3 的“等比且不越 74% 安全区”在极端 bounds 下不可同时满足。
-     * 实现按 §5.3 公式优先保下限；本用例锁定该优先级，避免后续误改。
+     * 提案 §4.6/§6.2 的 64dp 画布高下限在横屏下同步抬升最小宽度下限，避免小窗被压扁；
+     * bounds 窄到 maxW 低于所需最小宽度时仍以 maxW 为准。极端 bounds 下 64dp 画布高与
+     * 74% 安全区不可同时满足时实现仍优先保 64dp 下限。
      */
     private static void computeWindowSizeDocumentsMinimumCanvasPrecedence() {
-        // 横屏 2400x1080、116dp 档：等比高度约 52dp，但 64dp 下限获胜。
+        // 横屏 2400x1080、116dp 档：64dp 高对应最小宽 ceil(64*aspect)=143dp。
         PreviewLogic.WindowSize landscape = PreviewLogic.computeWindowSize(116, 2400, 1080, 400, 800, 28);
-        check(landscape.widthDp == 116, "landscape small preset keeps the requested width");
-        check(landscape.canvasHeightDp == 64, "the 64dp canvas minimum wins over the exact aspect height");
+        check(landscape.widthDp == 143,
+                "landscape small preset lifts to the 64dp-height minimum width 143dp");
+        check(landscape.canvasHeightDp == 64,
+                "the 64dp canvas minimum still bounds the lifted landscape height");
+        assertAspectRatio(landscape, 2400, 1080);
 
         // 800x250dp 可用区放 1080x2400：96dp 最小宽对应约 213dp 高，超过 74% 安全区的 185dp。
         PreviewLogic.WindowSize narrow = PreviewLogic.computeWindowSize(96, 1080, 2400, 800, 250, 28);
         check(narrow.widthDp == 96, "the 96dp minimum width still applies in short bounds");
         check(narrow.canvasHeightDp == 213, "the aspect height of the minimum width can exceed the 74% cap");
         check(narrow.totalHeightDp == 241, "the 28dp top bar is added after the canvas height");
+    }
+
+    private static void computeWindowSizeKeepsLandscapeSmallWindowProportion() {
+        int topBar = 28;
+        // 真实虚拟屏横屏逻辑尺寸 2780×1264，411×914dp 可用区、116dp 小档：
+        // 64dp * aspect = 140.76，向上取整得 141dp，画布高保持 64dp 且不再压扁。
+        PreviewLogic.WindowSize small = PreviewLogic.computeWindowSize(
+                116, 2780, 1264, 411, 914, topBar);
+        check(small.widthDp == 141,
+                "2780:1264 lifts the 116dp small preset to ceil(64 * aspect) = 141dp");
+        check(small.canvasHeightDp == 64, "the lifted width keeps the 64dp canvas floor");
+        check(small.maxWidthDp == 280, "the landscape max width stays the ordinary 280dp cap");
+        check(small.totalHeightDp == 92, "the total height adds the 28dp top bar");
+        assertAspectRatio(small, 2780, 1264);
+        assertCanvasHeightInsideSafeArea(small, 914, topBar);
+        assertCanvasWidthInsideBounds(small, 411);
+        check(Math.abs(small.widthDp / (double) small.canvasHeightDp
+                        - 2780.0 / 1264.0) < 0.01,
+                "the promoted landscape window preserves the display aspect");
+
+        // 反向对照：不抬升最小宽度会得到 116×64（1.81:1）而对 2780:1264≈2.20:1 明显压扁。
+        check(Math.abs(116.0 / 64.0 - 2780.0 / 1264.0) > 0.3,
+                "116x64 would be visibly squashed against 2780:1264");
+        check(small.widthDp != 116, "the landscape floor must reject the un-promoted width");
+
+        // 高于最小宽度的档位保持请求宽度与比例。
+        PreviewLogic.WindowSize medium = PreviewLogic.computeWindowSize(
+                168, 2780, 1264, 411, 914, topBar);
+        check(medium.widthDp == 168 && medium.canvasHeightDp == 76,
+                "presets above the landscape minimum keep their width and aspect height");
+        assertAspectRatio(medium, 2780, 1264);
+        assertCanvasWidthInsideBounds(medium, 411);
+
+        // 窄 bounds 的 maxW 小于所需最小宽度时，min(maxW, ...) 钳到 boundsWidth - 16。
+        PreviewLogic.WindowSize clamped = PreviewLogic.computeWindowSize(
+                116, 2400, 1080, 120, 800, topBar);
+        check(clamped.maxWidthDp == 104, "narrow bounds still cap width at boundsWidth - 16");
+        check(clamped.widthDp == 104,
+                "the protected minimum width never exceeds maxWidthDp");
+        assertCanvasWidthInsideBounds(clamped, 120);
+        check(clamped.widthDp <= clamped.maxWidthDp,
+                "the promoted minimum width must be clamped by maxWidthDp");
     }
 
     private static void computeWindowSizeFallsBackOnInvalidDisplay() {

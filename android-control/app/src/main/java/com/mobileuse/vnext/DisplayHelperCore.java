@@ -42,6 +42,9 @@ public final class DisplayHelperCore {
     private static final String DISPLAY_CALLBACK = "android.hardware.display.IVirtualDisplayCallback";
     private static final int DISPLAY_FLAGS = 1 | 8 | (1 << 8) | (1 << 10);
     private static final int MAX_IDENTITY_LENGTH = 64;
+    private static final int FIXED_TO_USER_ROTATION_DISABLED = 1;
+    private static final int USER_ROTATION_LOCKED = 0;
+    private static final String ROTATION_POLICY_CALLER = "MobileUseVirtualDisplay";
 
     private final Mode mode;
     private final String commandId;
@@ -256,6 +259,7 @@ public final class DisplayHelperCore {
         int status = RootDisplayProtocol.RESULT_CREATE_FAILED;
         int display = -1;
         int policy = -1;
+        int rotationPolicy = RootDisplayProtocol.ROTATION_POLICY_DEGRADED;
         long identity = Binder.clearCallingIdentity();
         try {
             sendCapability();
@@ -267,6 +271,7 @@ public final class DisplayHelperCore {
                         displayName, ownerPackage, imeMode);
                 display = created.displayId;
                 policy = created.policy;
+                rotationPolicy = created.rotationPolicy;
                 if (closed.get() || !currentOwner.isBinderAlive()) {
                     status = RootDisplayProtocol.RESULT_CANCELLED;
                 } else {
@@ -289,7 +294,9 @@ public final class DisplayHelperCore {
         }
         boolean delivered = sendCreateResult(request, status,
                 status == RootDisplayProtocol.RESULT_OK ? display : -1,
-                status == RootDisplayProtocol.RESULT_OK ? policy : -1);
+                status == RootDisplayProtocol.RESULT_OK ? policy : -1,
+                status == RootDisplayProtocol.RESULT_OK
+                        ? rotationPolicy : RootDisplayProtocol.ROTATION_POLICY_DEGRADED);
         if (status != RootDisplayProtocol.RESULT_OK || !delivered) {
             main.post(this::requestExit);
         }
@@ -394,10 +401,11 @@ public final class DisplayHelperCore {
         }
         ownedDisplayId = id;
         int policy = applyImePolicy(id, imeMode);
+        int rotationPolicy = applyRotationPolicy(id);
         if (closed.get()) {
             throw new IllegalStateException("display_create_failed");
         }
-        return new Created(id, policy);
+        return new Created(id, policy, rotationPolicy);
     }
 
     private static int applyImePolicy(int id, int imeMode) throws ReflectiveOperationException {
@@ -435,7 +443,36 @@ public final class DisplayHelperCore {
                 .getMethod("getDisplayImePolicy", int.class).invoke(wm, id);
     }
 
+    private static int applyRotationPolicy(int id) {
+        if (!RootDisplayProtocol.rotationPolicyTarget(id)) {
+            return RootDisplayProtocol.ROTATION_POLICY_DEGRADED;
+        }
+        try {
+            Object wm = Class.forName("android.view.IWindowManager$Stub")
+                    .getMethod("asInterface", IBinder.class).invoke(null, service("window"));
+            Class<?> windowApi = Class.forName("android.view.IWindowManager");
+            windowApi.getMethod("setFixedToUserRotation", int.class, int.class)
+                    .invoke(wm, id, FIXED_TO_USER_ROTATION_DISABLED);
+            try {
+                windowApi.getMethod("freezeDisplayRotation", int.class, int.class, String.class)
+                        .invoke(wm, id, USER_ROTATION_LOCKED, ROTATION_POLICY_CALLER);
+            } catch (NoSuchMethodException legacy) {
+                windowApi.getMethod("freezeDisplayRotation", int.class, int.class)
+                        .invoke(wm, id, USER_ROTATION_LOCKED);
+            }
+            return RootDisplayProtocol.ROTATION_POLICY_APPLIED;
+        } catch (ReflectiveOperationException | RuntimeException degraded) {
+            return RootDisplayProtocol.ROTATION_POLICY_DEGRADED;
+        }
+    }
+
     private boolean sendCreateResult(long request, int status, int display, int policy) {
+        return sendCreateResult(request, status, display, policy,
+                RootDisplayProtocol.ROTATION_POLICY_DEGRADED);
+    }
+
+    private boolean sendCreateResult(long request, int status, int display, int policy,
+            int rotationPolicy) {
         Parcel data = Parcel.obtain();
         try {
             data.writeInterfaceToken(RootDisplayProtocol.EVENTS);
@@ -445,6 +482,7 @@ public final class DisplayHelperCore {
             data.writeInt(status);
             data.writeInt(display);
             data.writeInt(policy);
+            data.writeInt(rotationPolicy);
             return sendEvent(RootDisplayProtocol.CREATE_RESULT, data);
         } finally {
             data.recycle();
@@ -496,10 +534,12 @@ public final class DisplayHelperCore {
     private static final class Created {
         final int displayId;
         final int policy;
+        final int rotationPolicy;
 
-        Created(int id, int imePolicy) {
+        Created(int id, int imePolicy, int displayRotationPolicy) {
             displayId = id;
             policy = imePolicy;
+            rotationPolicy = displayRotationPolicy;
         }
     }
 }

@@ -8,7 +8,7 @@
 
 | 类别 | 端点 / 章节 | 说明 |
 | --- | --- | --- |
-| **全局规则** | [§1 接入约定](#1-接入约定) · [§2 结果分层与错误](#2-结果分层与错误) | 方法、认证、契约头 `60`、严格 JSON、结果对象与 HTTP 错误映射 |
+| **全局规则** | [§1 接入约定](#1-接入约定) · [§2 结果分层与错误](#2-结果分层与错误) | 方法、认证、契约头 `61`、严格 JSON、结果对象与 HTTP 错误映射 |
 | **会话控制** | [§3 `start`](#3-post-apistart) · [§4 `status`](#4-post-apistatus) · [§12 `keepalive`](#post-apikeepalive) · [§7 `end`](#7-post-apiend) | 会话创建、只读查询、租期显式覆盖与独立撤权收尾 |
 | **观察与等待** | [§5 `observe`](#5-post-apiobserve) · [§5.1 `snap`](#51-post-apisnap) · [§5.2 `watch`](#52-post-apiwatch) · [§14 `wait_for`](#14-post-apiwait_for) · [§12 `inspect`](#post-apiinspect) | 观察树与附图、只读单图、连续分镜采样、服务端条件等待与历史补看 |
 | **交互与系统** | [§6 `act`](#6-post-apiact) · [§12 `app`](#post-apiapp) · [§12 `shell`](#post-apishell) | 界面操作（8 种动作）、应用生命周期（7 种 kind）与受管命令 |
@@ -25,7 +25,7 @@
 | **HTTP 方法** | 全部业务端点只接受 `POST`（除 `GET /health`）；其他方法返回 `405`，错误码 `invalid_request` |
 | **身份认证** | `/api/*` 用 `agent_token`；`/v1/control/*` 用 `control_token`；`Authorization: Bearer <token>` |
 | **身份隔离** | `agent_token` 不能访问 `/v1/control/*`，`control_token` 不能访问 `/api/*`；越权返回 `401 unauthorized` |
-| **共同契约** | `/api/*` 必须带 `X-Mobile-Use-Contract: 60`（精确相等）；缺失或不等返回 `409 contract_mismatch` |
+| **共同契约** | `/api/*` 必须带 `X-Mobile-Use-Contract: 61`（精确相等）；缺失或不等返回 `409 contract_mismatch` |
 | **预分配 `P`** | `/api/*` 可带 `X-Mobile-Use-Operation: P…`；缺省由服务端分配；`status` 不使用该头 |
 | **请求体上限** | 必须为单个 JSON 对象：`start`/`status`/`end`/`wait_for` `16 KiB`；`observe`/`shell`/`sync` `32 KiB`；`snap`/`watch`/`inspect`/`keepalive`/`diagnose`/`app`/`stop` `8 KiB`；`act` `64 KiB`；`notify` `16 KiB` |
 | **响应头** | `Content-Type: application/json; charset=utf-8`，`Cache-Control: no-store` |
@@ -544,7 +544,7 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 ## 8. `POST /v1/control/sync`
 
 控制 App 每秒心跳同步接口，完整请求/响应示例及规则见 **[控制端协议 §2](control-protocol.md#2-心跳控制同步)**。核心要点：
-- 必填（App 必发）：`contract_version`（必须 `"60"`）、`app_instance_id`、`selected_mode`、`mode_generation`、`input_generation`；App 应发 `app_version`/`mode_ready`/`stop_ready`/`notifications_enabled`/`background_running`，可选 `power_interactive`/`keyguard_locked`/`primary_display`/`display`/`display_lost`/`command_results`/`stop_pending`/`message_acks`/`utc_offset_minutes`（空闲校准，见控制端协议）。`input_generation` 为 App 本地输入授权代次 UUID，服务按 App 实例保存并在工作接纳时冻结；显式 `null`/空串或非 UUID 拒绝该拍，省略时该实例的坐标手势不可用（`503 device_unavailable`）。
+- 必填（App 必发）：`contract_version`（必须 `"61"`）、`app_instance_id`、`selected_mode`、`mode_generation`、`input_generation`；App 应发 `app_version`/`mode_ready`/`stop_ready`/`notifications_enabled`/`background_running`，可选 `power_interactive`/`keyguard_locked`/`primary_display`/`display`/`display_lost`/`command_results`/`stop_pending`/`message_acks`/`utc_offset_minutes`（空闲校准，见控制端协议）。`input_generation` 为 App 本地输入授权代次 UUID，服务按 App 实例保存并在工作接纳时冻结；显式 `null`/空串或非 UUID 拒绝该拍，省略时该实例的坐标手势不可用（`503 device_unavailable`）。
 - 响应返回 `contract_version`、`service_instance_id`、`control`（单调 `revision`、`availability`、`session`、`work`、`last_work`、`cleanup`）、`commands`（每拍 ≤1 条显示命令）、`messages`（每拍 ≤8 条 / 32 KiB 正文）与条件性 `stop` 确认。
 
 ---
@@ -560,7 +560,7 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 无认证探活端点，仅表明进程可应答（不代表设备就绪或准入开放）：
 
 ```json
-{"status":"ok","contract_version":"60","service_instance_id":"…","release_version":"0.84.0"}
+{"status":"ok","contract_version":"61","service_instance_id":"…","release_version":"0.85.0"}
 ```
 
 ---
@@ -595,7 +595,7 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 - **固定编码顺序**：`status`、`id`、`origin`、`revision`、`captured_at`、`actionable_until`、`quality`、`screen`、`foreground`、`tree_change`、`visual_change`、`tree`、`missing`、`image`、`error`。
 - **`quality`**：出现时固定 `state`（`stable`/`unstable`/`unknown`）、`samples`（有效可比帧数；`observe`/重验交付为 `0`，`act` 默认无图 ≤4/有图 ≤5，`text(auto_submit 省略或 false)` 与轻量编辑键无图 ≤3/有图 ≤4，`start` ≤4，`app` 变更 ≤5）、`stop_reason`（`stable`/`max_samples`/`budget`/`unreadable`/`not_sampled`/`condition`/`timeout`）。`quality` 仅材料事实，不限制后续动作授权（`complete+unstable` 与 `partial+stable` 均合法）。`scroll`/`swipe` 的 `stable` 可由连续两帧全等或连续三帧位移证据取得；后者只在唯一视口、同轴刚性平移、近期减速与连续几何余量均成立时使用。
 - **`tree_change`（仅 `act` 常规成功比较前后公开树与前景/屏幕语境）**：`unchanged`（紧凑树与完整树均同）、`detail_only`（紧凑树同但完整树不同）、`matched_base`（内容或语境有变但差分零差异命中历史基线；不是“未生效”）。常规变化输出非空差分/full 时省略。
-- **`visual_change`** 可选。仅在 `act` 常规 `executed` 后观察有树、前台与屏幕几何相同，且满足以下任一条件时比较画面。紧凑树相同，或仅有极小被动文本变化，或操作为 `pinch` / `double_tap`。纯写入 `text`（`auto_submit` 省略或 `false`）和最终命中 `matched_base` 的观察一律省略。若未旋转的虚屏渲染器在动作前明确确认当前代次尚未消费首帧且无消费错误，也省略 `visual_change`。本次不为比较补抓截图，不影响请求的附图或连拍。请求图片失败但树有效仍可比较。
+- **`visual_change`** 可选。仅在 `act` 常规 `executed` 后观察有树、前台与屏幕几何相同，且满足以下任一条件时比较画面。紧凑树相同，或仅有极小被动文本变化，或操作为 `pinch` / `double_tap`。纯写入 `text`（`auto_submit` 省略或 `false`）和最终命中 `matched_base` 的观察一律省略。若虚屏渲染器在动作前明确确认当前代次尚未消费首帧且无消费错误，也省略 `visual_change`。本次不为比较补抓截图，不影响请求的附图或连拍。请求图片失败但树有效仍可比较。
   - `unchanged` 表示样本差异未达显著阈值，`minor` 和 `major` 表示较小和较大的有效变化面积。`unknown` 表示符合比较条件但样本不可靠，省略表示没有提供比较结果。
   - 两个字段都不接受空串或 `null`，无树时均省略。观察对象本层禁止 `visual` 和 `hint`。节点的 `hint` 与差分字段语义不变。
   - 树相对于动作认领的 O（或所选历史基线），像素取自动作附近的两个时点。播放和动画可独立造成 `major`，细线和微小变化也可能漏检。两者均不证明动作成败。

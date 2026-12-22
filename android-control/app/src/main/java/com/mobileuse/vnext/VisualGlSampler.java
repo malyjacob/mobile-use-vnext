@@ -10,7 +10,13 @@ import java.nio.ByteBuffer;
 import java.nio.FloatBuffer;
 import java.util.function.BooleanSupplier;
 
-/** GL-thread only. Programs live with the EGL context. Pixel attachments live for one read. */
+/**
+ * GL-thread only. Programs live with the EGL context. Pixel attachments live for one read.
+ *
+ * <p>The {@code transform} passed to {@link #read} is already composed with the display
+ * rotation by {@link DisplayRotationMatrix} ({@code M_ST * M_rot(r)}), and {@code size}
+ * carries the rotated logical target dimensions, so staged reduction stays unchanged.</p>
+ */
 final class VisualGlSampler {
     private static final String VERTEX =
             "attribute vec2 position;\n"

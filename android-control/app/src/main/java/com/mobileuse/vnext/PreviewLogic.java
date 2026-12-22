@@ -107,9 +107,12 @@ final class PreviewLogic {
     /**
      * 按虚拟屏原始宽高比计算小窗尺寸：画布最大高
      * {@code max(64, min(floor(boundsHeightDp * 0.74), boundsHeightDp - topBarDp - 16))}，
-     * 宽度再受 {@code [96, min(280, boundsWidthDp - 16, floor(maxCanvasH * aspect))]}
-     * 约束，先钳位请求宽度，再以 {@code round(w / aspect)} 求画布高。显示尺寸非法
-     * （宽或高 {@code <= 0}）时回退 {@code 1080×2400}，不把异常比例带进布局。
+     * 宽度再受 {@code [minWidth, min(280, boundsWidthDp - 16, floor(maxCanvasH * aspect))]}
+     * 约束，先钳位请求宽度，再以 {@code round(w / aspect)} 求画布高。竖屏（或方形）时
+     * {@code minWidth = 96}；横屏（{@code displayW > displayH}）时把最小宽度提升为
+     * {@code min(maxW, max(96, ceil(64 * aspect)))}，保证 64dp 画布高下限不会把横屏
+     * 小窗压扁。显示尺寸非法（宽或高 {@code <= 0}）时回退 {@code 1080×2400}，不把异常比例
+     * 带进布局。
      *
      * <p>返回值同时携带 {@code maxWidthDp}（当前边界/比例下的最大可拖动宽度），供
      * {@link #nextPresetWidth} 与拖柄共用，避免两处各算一份上限。
@@ -125,7 +128,12 @@ final class PreviewLogic {
         int maxWByHeight = (int) Math.floor(maxCanvasH * aspect);
         int maxW = Math.max(MIN_WIDTH_DP, Math.min(MAX_WIDTH_DP,
                 Math.min(boundsWidthDp - WINDOW_MARGIN_DP, maxWByHeight)));
-        int widthDp = Math.max(MIN_WIDTH_DP, Math.min(maxW, requestedWidthDp));
+        int minWidth = MIN_WIDTH_DP;
+        if (safeDisplayW > safeDisplayH) {
+            int heightProtectedWidth = (int) Math.ceil(MIN_CANVAS_HEIGHT_DP * aspect);
+            minWidth = Math.min(maxW, Math.max(MIN_WIDTH_DP, heightProtectedWidth));
+        }
+        int widthDp = Math.max(minWidth, Math.min(maxW, requestedWidthDp));
         int canvasHeightDp = Math.max(MIN_CANVAS_HEIGHT_DP,
                 (int) Math.round(widthDp / aspect));
         return new WindowSize(widthDp, canvasHeightDp, canvasHeightDp + topBarDp, maxW);

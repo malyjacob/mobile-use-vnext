@@ -112,6 +112,7 @@ func (e *Engine) SyncApp(ctx context.Context, req *protocol.AppSyncRequest) (*pr
 	if req.Display != nil && e.session != nil && e.session.State == SessionStarting &&
 		e.session.AppInstanceID == req.AppInstanceID && req.Display.Generation == e.session.CreateCommand {
 		e.session.Display = *e.app.Display
+		e.session.lastAppGeometry = *e.app.Display
 		if e.log != nil {
 			e.log.Event(eventlog.Debug, "control.display_reported",
 				eventlog.Int("display_id", e.app.Display.ID),
@@ -151,6 +152,10 @@ func (e *Engine) SyncApp(ctx context.Context, req *protocol.AppSyncRequest) (*pr
 				eventlog.Str("state", state), eventlog.Int("display_id", lost.DisplayID))
 		}
 	}
+	// A geometry change reported by the heartbeat updates the idle session
+	// display immediately; during an ordinary work position it is deferred to
+	// the release so it cannot disturb a read or overwrite a fresher frame.
+	e.applyAppDisplayGeometryLocked(req)
 	e.acceptCommandResultsLocked(req)
 	if e.recovering && !e.recoveryLoading && e.recovery == nil && e.blockedReason == "" {
 		ready, _ := e.appReadyLocked(now)
@@ -207,6 +212,60 @@ func (e *Engine) SyncApp(ctx context.Context, req *protocol.AppSyncRequest) (*pr
 	}
 	e.persistAsync()
 	return response, nil
+}
+
+// applyAppDisplayGeometryLocked folds the App-reported screen geometry of one
+// active-session heartbeat into the session. Only a real Width/Height/Rotation
+// change against the last reported App geometry is accepted: a stale in-flight
+// heartbeat therefore never rolls a fresh published frame back. While the work
+// position is held the change is kept pending and applied on release.
+func (e *Engine) applyAppDisplayGeometryLocked(req *protocol.AppSyncRequest) {
+	session := e.session
+	if session == nil || session.State != SessionActive ||
+		session.AppInstanceID != req.AppInstanceID || session.Mode != req.SelectedMode ||
+		session.ModeGeneration != req.ModeGeneration {
+		return
+	}
+	var reported *device.Display
+	if req.SelectedMode == "primary" {
+		reported = e.app.Primary
+	} else {
+		reported = e.app.Display
+	}
+	if reported == nil || reported.Width <= 0 || reported.Height <= 0 ||
+		reported.Rotation < 0 || reported.Rotation > 3 {
+		return
+	}
+	if reported.ID != session.Display.ID || reported.Generation != session.Display.Generation {
+		return
+	}
+	if sameScreenGeometry(session.lastAppGeometry, *reported) {
+		return
+	}
+	session.lastAppGeometry = *reported
+	if e.work == nil {
+		session.Display.Width = reported.Width
+		session.Display.Height = reported.Height
+		session.Display.Rotation = reported.Rotation
+		session.pendingAppGeometry = nil
+		return
+	}
+	pending := *reported
+	session.pendingAppGeometry = &pending
+}
+
+// applyPendingAppGeometryLocked applies one deferred App-reported geometry
+// after the work position was released. The caller holds e.mu.
+func (e *Engine) applyPendingAppGeometryLocked() {
+	session := e.session
+	if session == nil || session.State != SessionActive || session.pendingAppGeometry == nil {
+		return
+	}
+	pending := session.pendingAppGeometry
+	session.Display.Width = pending.Width
+	session.Display.Height = pending.Height
+	session.Display.Rotation = pending.Rotation
+	session.pendingAppGeometry = nil
 }
 
 func appDisplayToDevice(display *protocol.AppDisplay) *device.Display {

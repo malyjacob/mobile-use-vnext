@@ -131,7 +131,8 @@ final class VirtualDisplayPreviewOverlay implements AutoCloseable {
         float nextDensity = context.getResources().getDisplayMetrics().density;
         boolean geometryChanged = root == null || configuration != null || nextDensity != density
                 || !bounds.equals(nextBounds) || this.display.width != display.width
-                || this.display.height != display.height;
+                || this.display.height != display.height
+                || this.display.rotation != display.rotation;
         if (this.display != null && !TextUtils.equals(this.display.generation, display.generation)) {
             lastTapTime = -1;
         }
@@ -150,6 +151,8 @@ final class VirtualDisplayPreviewOverlay implements AutoCloseable {
                 gestureTarget = null;
                 lastTapTime = -1;
                 if (densityChanged) applyControlSizes(root);
+                // 被动旋转只按已保存的 requestedWidthDp 重算临时尺寸，不写 PreviewPreference；
+                // 只有用户拖动缩放柄或双击换档（saveWidth）才持久化宽度偏好。
                 calculateSize(requestedWidthDp);
                 restorePosition();
                 updateLayout();

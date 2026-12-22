@@ -518,6 +518,10 @@ func (e *Engine) releaseWork(work *workState) {
 			obs.Status = ObservationRetired
 			obs.RetiredAt = time.Now()
 		}
+		// A geometry reported by the control heartbeat while this work position
+		// was held is applied only now, after the last frame authority of this
+		// work had its chance to replace it.
+		e.applyPendingAppGeometryLocked()
 		e.releaseReadPositionLocked(work)
 		if work.Cancel != nil {
 			work.Cancel()

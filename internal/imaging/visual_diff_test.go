@@ -104,10 +104,19 @@ func TestDecodeVisual(t *testing.T) {
 			t.Fatal("bad size")
 		}
 	}
-	q.Display.Rotation = 2
-	if _, err := DecodeVisual(q, b); err == nil {
-		t.Fatal("rotated renderer")
+	for rotation := 1; rotation <= 3; rotation++ {
+		q.Display.Rotation = rotation
+		if _, err := DecodeVisual(q, b); err != nil {
+			t.Fatalf("rotated decode %d: %v", rotation, err)
+		}
 	}
+	for _, rotation := range []int{-1, 4} {
+		q.Display.Rotation = rotation
+		if _, err := DecodeVisual(q, b); err == nil {
+			t.Fatalf("out-of-range rotation %d accepted", rotation)
+		}
+	}
+	q.Display.Rotation = 0
 	b[5] = 2
 	b[8] = 0
 	if _, err := DecodeVisual(q, b); err != nil {
@@ -185,6 +194,13 @@ func TestDecodeVisualNoFrame(t *testing.T) {
 	if marker, err := DecodeVisual(q, b); err != nil || !marker.NoFrame {
 		t.Fatalf("fresh virtual display: %v", err)
 	}
+	for rotation := 0; rotation <= 3; rotation++ {
+		rotated := q
+		rotated.Display.Rotation = rotation
+		if marker, err := DecodeVisual(rotated, b); err != nil || !marker.NoFrame {
+			t.Fatalf("fresh virtual display rotation %d: %v", rotation, err)
+		}
+	}
 	for _, i := range []int{5, 6, 7, 8, 16, 20, 24, 26} {
 		bad := bytes.Clone(b)
 		bad[i]++
@@ -203,7 +219,7 @@ func TestDecodeVisualNoFrame(t *testing.T) {
 		case 0:
 			bad.Display.ID = 0
 		case 1:
-			bad.Display.Rotation = 2
+			bad.Display.Rotation = 4
 		case 2:
 			bad.Display.Generation = ""
 		case 3:
@@ -215,6 +231,85 @@ func TestDecodeVisualNoFrame(t *testing.T) {
 		}
 		if _, err := DecodeVisual(bad, b); err == nil {
 			t.Errorf("accepted marker on request %d", i)
+		}
+	}
+}
+
+// TestDisplayRotationRendererVisual proves the renderer track and its NoFrame
+// marker follow every logical rotation in [0, 3] while mismatched sizes and
+// out-of-range rotations are still rejected.
+func TestDisplayRotationRendererVisual(t *testing.T) {
+	const width, height = 2400, 1080
+	for rotation := 0; rotation <= 3; rotation++ {
+		q := device.VisualRequest{
+			Display: device.Display{ID: 4, Generation: "gen", Width: width, Height: height, Rotation: rotation},
+			Track:   device.VisualRenderer, Max: 160, Since: 7,
+		}
+		if !q.Valid() {
+			t.Fatalf("renderer request rotation %d rejected", rotation)
+		}
+		w, h := outputSize(width, height, q.Max)
+		s := device.VisualSample{
+			Display: q.Display, Track: device.VisualRenderer, Frame: 7,
+			Width: w, Height: h, RGB: make([]byte, 3*w*h),
+		}
+		if !ValidVisual(q, s) {
+			t.Fatalf("renderer sample rotation %d rejected", rotation)
+		}
+		wrong := s
+		wrong.Width++
+		if ValidVisual(q, wrong) {
+			t.Fatalf("size mismatch accepted at rotation %d", rotation)
+		}
+		wrong = s
+		wrong.Display.Width = height
+		if ValidVisual(q, wrong) {
+			t.Fatalf("swapped display size accepted at rotation %d", rotation)
+		}
+		automatic := q
+		automatic.Track = device.VisualAuto
+		automatic.Since = 0
+		noFrame := device.VisualSample{
+			Display: q.Display, Track: device.VisualRenderer, NoFrame: true,
+			Width: w, Height: h,
+		}
+		if !ValidVisual(automatic, noFrame) {
+			t.Fatalf("renderer NoFrame rotation %d rejected", rotation)
+		}
+		wrongFrame := noFrame
+		wrongFrame.Display.Rotation = rotation ^ 2
+		if ValidVisual(automatic, wrongFrame) {
+			t.Fatalf("sampled rotation mismatch accepted at rotation %d", rotation)
+		}
+		wrongFrame = noFrame
+		wrongFrame.Width++
+		if ValidVisual(automatic, wrongFrame) {
+			t.Fatalf("NoFrame size mismatch accepted at rotation %d", rotation)
+		}
+	}
+	base := device.VisualRequest{
+		Display: device.Display{ID: 4, Generation: "gen", Width: width, Height: height, Rotation: 0},
+		Track:   device.VisualRenderer, Max: 160, Since: 7,
+	}
+	for _, rotation := range []int{-1, 4} {
+		bad := base
+		bad.Display.Rotation = rotation
+		if bad.Valid() {
+			t.Fatalf("renderer rotation %d accepted", rotation)
+		}
+	}
+	for _, track := range []string{device.VisualAuto, device.VisualScreencap, device.VisualGeometry} {
+		for _, rotation := range []int{-1, 4, 1} {
+			bad := base
+			bad.Track = track
+			bad.Display.Rotation = rotation
+			bad.Since = 0
+			if rotation == 1 && !bad.Valid() {
+				t.Fatalf("%s rotation %d rejected", track, rotation)
+			}
+			if rotation != 1 && bad.Valid() {
+				t.Fatalf("%s rotation %d accepted", track, rotation)
+			}
 		}
 	}
 }

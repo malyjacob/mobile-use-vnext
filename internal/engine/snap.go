@@ -3,9 +3,11 @@ package engine
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"time"
 
 	"github.com/malyjacob/mobile-use-vnext/internal/device"
+	"github.com/malyjacob/mobile-use-vnext/internal/imaging"
 	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
 )
 
@@ -123,7 +125,7 @@ func (e *Engine) admitImageRead(parent context.Context, agent, p, reference, kin
 			target.session.Mode != e.app.Mode || target.session.ModeGeneration != e.app.ModeGeneration {
 			return readStopped()
 		}
-		if !sameImageDisplay(display, current.session.Display) {
+		if !sameDisplayIdentity(display, current.session.Display) {
 			return staleImageDisplay()
 		}
 		return nil
@@ -135,6 +137,10 @@ func (e *Engine) admitImageRead(parent context.Context, agent, p, reference, kin
 		return imageReadAdmission{op: op, apiErr: err}
 	}
 	now = time.Now()
+	// A queued request keeps its display identity while waiting; when it takes
+	// the work position it binds the latest session geometry instead of the
+	// geometry that was current at admission.
+	display = target.session.Display
 	if e.maintenanceCancel != nil {
 		e.maintenanceCancel()
 	}
@@ -144,7 +150,7 @@ func (e *Engine) admitImageRead(parent context.Context, agent, p, reference, kin
 		OperationID: op.ID, Agent: op.Agent, Kind: kind, Phase: "admitted",
 		Start: now, Deadline: now.Add(timeout), Ctx: workCtx, Cancel: cancel,
 		Projector: e.projector, SessionEpoch: target.session.Epoch,
-		Parent: parentCtx, Display: target.session.Display, Activity: op.Activity,
+		Parent: parentCtx, Display: display, Activity: op.Activity,
 	}
 	op.SessionOrigin = target.session.Origin
 	op.EnteredWork = true
@@ -170,17 +176,30 @@ func (e *Engine) runSnap(work *workState, op *operationState) (*protocol.Result,
 		return e.finishImageReadPhase(op, work, "failed",
 			protocol.NewError(503, protocol.CodeDisplayUnavailable, "目标屏幕不可用")), nil
 	}
-	attempt, imageErr := e.readImageForAcquisitionOnDisplay(work.Ctx, work, displayTarget(work.Display),
-		"snap", probe.SFID)
-	if imageErr != nil {
-		return e.finishImageReadPhase(op, work, "failed", imageErr), nil
+	e.alignWorkDisplayFromProbe(work, probe)
+	target := displayTarget(work.Display)
+	attempt := e.readImage(work.Ctx, work, "snap", probe.SFID)
+	if attempt.read {
+		if verifyErr := e.verifyImageTargetWithGeometry(work.Ctx, target, probe.SFID, work.Display); verifyErr != nil {
+			attempt.meta, attempt.data, attempt.read = nil, nil, false
+			return e.finishImageReadPhase(op, work, "failed", verifyErr), nil
+		}
 	}
 	e.setOperationPhase(op, "image")
 	// The encode happens exactly once, outside the state lock, against the
-	// display geometry fixed at admission.
+	// display geometry aligned with the live probe.
 	e.encodeImageForDisplay(attempt, work.Display)
+	if errors.Is(attempt.rawErr, imaging.ErrGeometry) {
+		return e.finishImageReadPhase(op, work, "failed", staleImageDisplay()), nil
+	}
 	if attempt.err != nil {
 		return e.finishImageReadPhase(op, work, "failed", attempt.err), nil
+	}
+	if attempt.read {
+		if verifyErr := e.verifyImageTargetWithGeometry(work.Ctx, target, probe.SFID, work.Display); verifyErr != nil {
+			attempt.meta, attempt.data, attempt.read = nil, nil, false
+			return e.finishImageReadPhase(op, work, "failed", verifyErr), nil
+		}
 	}
 	if attempt.meta == nil || len(attempt.data) == 0 {
 		return e.finishImageReadPhase(op, work, "failed",
@@ -230,9 +249,43 @@ func (e *Engine) rejectImageReadCommitLocked(work *workState, op *operationState
 	return nil
 }
 
+// sameDisplayIdentity compares only the stable display identity. FIFO waits and
+// app.list revalidation must not be killed by a geometry change that the capture
+// itself re-aligns or rejects with a typed stale_screen.
+func sameDisplayIdentity(a, b device.Display) bool {
+	return a.ID == b.ID && a.Generation == b.Generation
+}
+
+// sameImageDisplay compares display identity and public geometry. Snap and
+// watch commit gates bind the encoded image to the exact geometry they used.
 func sameImageDisplay(a, b device.Display) bool {
-	return a.ID == b.ID && a.Generation == b.Generation && a.Width == b.Width &&
-		a.Height == b.Height && a.Rotation == b.Rotation
+	return sameDisplayIdentity(a, b) && sameScreenGeometry(a, b)
+}
+
+// alignWorkDisplayFromProbe aligns the capture geometry of a snap or watch with
+// a completed rotation that the heartbeat has not delivered yet. The short
+// state lock proves the work still belongs to the same live session and display
+// generation before both the session and the work geometry move.
+func (e *Engine) alignWorkDisplayFromProbe(work *workState, probe device.DisplayState) {
+	if work == nil || !probe.HasGeometry {
+		return
+	}
+	live := device.Display{Width: probe.Width, Height: probe.Height, Rotation: probe.Rotation}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.workAuthorizedLocked(work, time.Now()) || e.session == nil ||
+		e.session.Display.ID != work.Display.ID ||
+		e.session.Display.Generation != work.Display.Generation {
+		return
+	}
+	if sameScreenGeometry(work.Display, live) && sameScreenGeometry(e.session.Display, live) {
+		return
+	}
+	e.session.Display.Width, e.session.Display.Height, e.session.Display.Rotation =
+		probe.Width, probe.Height, probe.Rotation
+	e.session.pendingAppGeometry = nil
+	work.Display.Width, work.Display.Height, work.Display.Rotation =
+		probe.Width, probe.Height, probe.Rotation
 }
 
 func staleImageDisplay() *protocol.APIError {

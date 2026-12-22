@@ -695,8 +695,11 @@ func (e *Engine) claimObservationLocked(op *operationState, agent string, work *
 
 // captureForActRevalidation is the common ProbeDisplay/Capture prefix. A STOP
 // that lands while a device call is in flight wins over the device error, and
-// a frame obtained after revocation is never handed back for delivery.
-func (e *Engine) captureForActRevalidation(work *workState) (
+// a frame obtained after revocation is never handed back for delivery. Every
+// geometry-dependent action shares this exit: a fresh frame whose display
+// geometry no longer matches the referenced observation, or whose own display
+// readings conflict, is rejected before dispatch as a stale screen.
+func (e *Engine) captureForActRevalidation(work *workState, obs *observationState) (
 	*device.Capture, *sessionState, *protocol.APIError) {
 	if work == nil || work.Ctx == nil || e.workRevoked(work) ||
 		work.Ctx.Err() != nil {
@@ -730,7 +733,29 @@ func (e *Engine) captureForActRevalidation(work *workState) (
 	if e.workRevoked(work) || work.Ctx.Err() != nil {
 		return nil, nil, stoppedActRevalidation()
 	}
+	if apiErr := actRevalidationGeometryGuard(&capture, obs); apiErr != nil {
+		return nil, nil, apiErr
+	}
 	return &capture, session, nil
+}
+
+// actRevalidationGeometryGuard is a variable only so the reverse-control test
+// can prove every geometry-dependent act depends on this shared exit gate.
+// Production never assigns it.
+var actRevalidationGeometryGuard = func(capture *device.Capture, obs *observationState) *protocol.APIError {
+	if capture != nil && obs != nil && (capture.DisplayEvidence.Conflict ||
+		!sameScreenGeometry(capture.Display, obs.Screen)) {
+		return actStaleScreen()
+	}
+	return nil
+}
+
+// actStaleScreen is the standard undelivered stale_screen rejection of a
+// geometry-dependent act whose pre-dispatch frame moved to another screen
+// geometry. The caller keeps the standard not_executed outcome and observe
+// recovery of every capture failure.
+func actStaleScreen() *protocol.APIError {
+	return protocol.NewError(409, protocol.CodeStaleScreen, "目标屏幕身份或几何已变化，本次未派发")
 }
 
 func stoppedActRevalidation() *protocol.APIError {
@@ -933,7 +958,7 @@ func (e *Engine) revalidateActTarget(work *workState, obs *observationState,
 	if operation != nil && operation.Type == "key" {
 		return e.revalidateKeyTarget(work, obs)
 	}
-	capture, _, apiErr := e.captureForActRevalidation(work)
+	capture, _, apiErr := e.captureForActRevalidation(work, obs)
 	if apiErr != nil {
 		return nil, nil, 0, apiErr
 	}

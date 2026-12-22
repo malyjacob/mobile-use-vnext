@@ -564,7 +564,7 @@ func (e *Engine) revalidateGestureTarget(work *workState, obs *observationState,
 	if work == nil || obs == nil || plan == nil {
 		return nil, nil, gestureHierarchyUnavailable()
 	}
-	capture, _, apiErr := e.captureForActRevalidation(work)
+	capture, _, apiErr := e.captureForActRevalidation(work, obs)
 	if apiErr != nil {
 		return nil, nil, apiErr
 	}

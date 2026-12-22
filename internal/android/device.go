@@ -321,7 +321,8 @@ func (d *Device) screenshotTimeout() time.Duration {
 	return d.timeout
 }
 
-// ProbeDisplay resolves the original display and its SurfaceFlinger layer.
+// ProbeDisplay resolves the original display, its SurfaceFlinger layer and any
+// explicit logical geometry carried by the same display read.
 func (d *Device) ProbeDisplay(ctx context.Context, target device.DisplayTarget) (device.DisplayState, error) {
 	if d == nil {
 		return device.DisplayState{}, errNilDevice
@@ -336,13 +337,13 @@ func (d *Device) ProbeDisplay(ctx context.Context, target device.DisplayTarget) 
 		return device.DisplayState{}, newErr(CodeInvalidArgs, "display generation must be a UUID", nil)
 	}
 	expected := "MobileUseAgent-" + target.Generation
-	var logicalName string
+	var logical logicalDisplay
 	if target.ID > 0 {
-		present, name, err := d.probeLogicalDisplay(ctx, target.ID)
-		if err != nil || !present {
+		var err error
+		logical, err = d.probeLogicalDisplay(ctx, target.ID)
+		if err != nil || !logical.present {
 			return device.DisplayState{}, err
 		}
-		logicalName = name
 	}
 	listing, err := d.shellChecked(ctx, "dumpsys SurfaceFlinger --display-id")
 	if err != nil {
@@ -364,8 +365,19 @@ func (d *Device) ProbeDisplay(ctx context.Context, target device.DisplayTarget) 
 			return device.DisplayState{}, nil
 		}
 	case 1:
-		if logicalName == "" || logicalName == expected {
-			return device.DisplayState{Exists: true, SFID: matches[0]}, nil
+		if logical.name == "" || logical.name == expected {
+			state := device.DisplayState{Exists: true, SFID: matches[0]}
+			// Only a record that belongs to this exact generation can supply
+			// geometry: the displayId token and the managed name are both
+			// verified against the requested target.
+			if target.ID > 0 && logical.hasInfo && logical.name == expected &&
+				logical.info.hasName && logical.info.name == expected {
+				if width, height, rotation, ok := logical.info.geometry(); ok {
+					state.Width, state.Height, state.Rotation, state.HasGeometry =
+						width, height, rotation, true
+				}
+			}
+			return state, nil
 		}
 		return device.DisplayState{}, newErr(CodeDisplayUnknown, "the display identifiers disagree", nil)
 	default:
@@ -373,11 +385,11 @@ func (d *Device) ProbeDisplay(ctx context.Context, target device.DisplayTarget) 
 	}
 	// The listings may change independently. Re-read DisplayManager before
 	// deciding whether the logical ID is absent, reused, or still registering.
-	present, name, err := d.probeLogicalDisplay(ctx, target.ID)
-	if err != nil || !present {
+	recheck, err := d.probeLogicalDisplay(ctx, target.ID)
+	if err != nil || !recheck.present {
 		return device.DisplayState{}, err
 	}
-	if name != "" && name != expected {
+	if recheck.name != "" && recheck.name != expected {
 		return device.DisplayState{}, nil
 	}
 	return device.DisplayState{}, newErr(CodeDisplayUnknown, "the managed display surface is not listed yet", nil)
@@ -396,19 +408,38 @@ func (d *Device) probePrimaryDisplay(ctx context.Context) (device.DisplayState, 
 	if err != nil {
 		return device.DisplayState{}, err
 	}
-	if _, ok := parsePrimaryDisplayInfo(string(logical.Stdout)); !ok {
+	info, ok := parsePrimaryDisplayInfo(string(logical.Stdout))
+	if !ok {
 		return device.DisplayState{}, nil
 	}
-	return device.DisplayState{Exists: true, SFID: sfid}, nil
+	state := device.DisplayState{Exists: true, SFID: sfid}
+	if width, height, rotation, ok := info.geometry(); ok {
+		state.Width, state.Height, state.Rotation, state.HasGeometry = width, height, rotation, true
+	}
+	return state, nil
 }
 
-func (d *Device) probeLogicalDisplay(ctx context.Context, displayID int) (bool, string, error) {
+// logicalDisplay is the logical identity and effective DisplayInfo read from
+// one `dumpsys display` payload.
+type logicalDisplay struct {
+	present bool
+	name    string
+	info    displayInfoRecord
+	hasInfo bool
+}
+
+func (d *Device) probeLogicalDisplay(ctx context.Context, displayID int) (logicalDisplay, error) {
 	logical, err := d.shellChecked(ctx, "dumpsys display")
 	if err != nil || !displayIDMentioned(string(logical.Stdout)) {
-		return false, "", newErr(CodeDisplayUnknown, "the logical display listing is unreadable", nil)
+		return logicalDisplay{}, newErr(CodeDisplayUnknown, "the logical display listing is unreadable", nil)
 	}
 	text := string(logical.Stdout)
-	return displayIDPresent(text, displayID), logicalDisplayName(text, displayID), nil
+	state := logicalDisplay{
+		present: displayIDPresent(text, displayID),
+		name:    logicalDisplayName(text, displayID),
+	}
+	state.info, state.hasInfo = parseDisplayInfo(text, displayID)
+	return state, nil
 }
 
 // displayIDs holds the SurfaceFlinger ids grouped by display kind.
@@ -484,20 +515,36 @@ func parseDisplayRecords(output string) ([]displayRecord, bool) {
 	return records, complete && len(records) > 0
 }
 
-// primaryDisplayInfo is the effective logical display info of display 0.
-type primaryDisplayInfo struct {
-	width, height, rotation int
-	awake                   bool
+// displayInfoRecord is one parsed DisplayInfo record from `dumpsys display`.
+// The numeric fields stay raw even when incomplete so callers can distinguish
+// a missing rotation from an explicit zero.
+type displayInfoRecord struct {
+	name        string
+	hasName     bool
+	width       int
+	height      int
+	rotation    int
+	awake       bool
+	hasRotation bool
 }
 
-// parsePrimaryDisplayInfo reads the mOverrideDisplayInfo line, falling back to
-// mBaseDisplayInfo when the override record is absent.
-func parsePrimaryDisplayInfo(output string) (primaryDisplayInfo, bool) {
-	var info primaryDisplayInfo
+// geometry returns the complete legal logical geometry of the record. A
+// missing, malformed or out-of-range rotation never becomes rotation zero.
+func (r displayInfoRecord) geometry() (width, height, rotation int, ok bool) {
+	if r.width <= 0 || r.height <= 0 || !r.hasRotation || r.rotation < 0 || r.rotation > 3 {
+		return 0, 0, 0, false
+	}
+	return r.width, r.height, r.rotation, true
+}
+
+// parseDisplayInfo reads the mOverrideDisplayInfo line of one logical display,
+// falling back to mBaseDisplayInfo when the override record is absent.
+func parseDisplayInfo(output string, displayID int) (displayInfoRecord, bool) {
+	token := fmt.Sprintf("displayId %d,", displayID)
 	line := ""
 	for _, candidate := range strings.Split(output, "\n") {
 		if strings.Contains(candidate, "mOverrideDisplayInfo=DisplayInfo{") &&
-			strings.Contains(candidate, "displayId 0,") {
+			strings.Contains(candidate, token) {
 			line = candidate
 			break
 		}
@@ -505,33 +552,45 @@ func parsePrimaryDisplayInfo(output string) (primaryDisplayInfo, bool) {
 	if line == "" {
 		for _, candidate := range strings.Split(output, "\n") {
 			if strings.Contains(candidate, "mBaseDisplayInfo=DisplayInfo{") &&
-				strings.Contains(candidate, "displayId 0,") {
+				strings.Contains(candidate, token) {
 				line = candidate
 				break
 			}
 		}
 	}
 	if line == "" {
-		return info, false
+		return displayInfoRecord{}, false
 	}
-	index := strings.Index(line, "displayId 0,")
+	index := strings.Index(line, token)
 	if index < 0 {
-		return info, false
+		return displayInfoRecord{}, false
 	}
-	line = line[index:]
-	width, height, rotation, awake := parseDisplayInfoFields(line)
-	if width <= 0 || height <= 0 {
-		return info, false
+	var record displayInfoRecord
+	if _, rest, ok := strings.Cut(line, `DisplayInfo{"`); ok {
+		if name, _, closed := strings.Cut(rest, `",`); closed {
+			record.name, record.hasName = name, true
+		}
 	}
-	if !awake {
-		return info, false
-	}
-	info.width, info.height, info.rotation, info.awake = width, height, rotation, awake
-	return info, true
+	record.width, record.height, record.rotation, record.awake, record.hasRotation =
+		parseDisplayInfoFields(line[index:])
+	return record, true
 }
 
-// parseDisplayInfoFields extracts real/app size, rotation and state ON.
-func parseDisplayInfoFields(text string) (width, height, rotation int, awake bool) {
+// parsePrimaryDisplayInfo reads the effective logical display info of display
+// 0, preferring mOverrideDisplayInfo over mBaseDisplayInfo. A display that is
+// not ON is treated as unavailable.
+func parsePrimaryDisplayInfo(output string) (displayInfoRecord, bool) {
+	record, ok := parseDisplayInfo(output, 0)
+	if !ok || record.width <= 0 || record.height <= 0 || !record.awake {
+		return displayInfoRecord{}, false
+	}
+	return record, true
+}
+
+// parseDisplayInfoFields extracts real size, rotation and state ON. hasRotation
+// is true only when an explicit legal rotation field was present; a missing or
+// malformed field is never reported as rotation zero.
+func parseDisplayInfoFields(text string) (width, height, rotation int, awake, hasRotation bool) {
 	for _, match := range realSizePattern.FindAllStringSubmatch(text, -1) {
 		w, okW := parseIntStrict(match[1])
 		h, okH := parseIntStrict(match[2])
@@ -541,12 +600,12 @@ func parseDisplayInfoFields(text string) (width, height, rotation int, awake boo
 		}
 	}
 	if match := rotationPattern.FindStringSubmatch(text); match != nil {
-		if value, ok := parseIntStrict(match[1]); ok {
-			rotation = value
+		if value, ok := parseIntStrict(match[1]); ok && value >= 0 && value <= 3 {
+			rotation, hasRotation = value, true
 		}
 	}
 	awake = strings.Contains(text, "state ON,") || strings.Contains(text, "state ON}")
-	return width, height, rotation, awake
+	return width, height, rotation, awake, hasRotation
 }
 
 // logicalDisplayName reads the name of the same logical ID from a complete
@@ -636,7 +695,7 @@ func (d *Device) capture(ctx context.Context, display device.Display, evidence b
 	if err != nil {
 		return device.Capture{}, sidecar, err
 	}
-	frame, err := parseHierarchyFrame(xmlBytes, display.ID, display.Width, display.Height)
+	frame, err := parseHierarchyFrame(xmlBytes, display)
 	if err != nil {
 		d.logEvent(eventlog.Warn, "android.capture.failed",
 			eventlog.Int("display_id", display.ID),
@@ -644,16 +703,20 @@ func (d *Device) capture(ctx context.Context, display device.Display, evidence b
 			eventlog.Duration("ms", time.Since(started)))
 		return device.Capture{}, sidecar, err
 	}
+	resolved := display
+	if confirmed, ok := resolveDisplayGeometry(frame.evidence, display); ok {
+		resolved = confirmed
+	}
 	nodes, root := frame.nodes, frame.root
 	if len(nodes) == 0 {
 		// A valid dump with no window on the target display is a legal empty
 		// screen. Publish one synthetic display root; never invent descendants.
-		node := displayRootNode(display.ID, display.Width, display.Height)
+		node := displayRootNode(display.ID, resolved.Width, resolved.Height)
 		node.Index = 0
 		nodes = []device.RawNode{node}
 		root = 0
 	} else {
-		nodes, root = connectDisplayWindows(nodes, root, display.ID, display.Width, display.Height)
+		nodes, root = connectDisplayWindows(nodes, root, display.ID, resolved.Width, resolved.Height)
 	}
 	if display.ID != 0 && containsPackage(nodes, d.controlPackage) {
 		// The control App must never be reachable through a virtual display tree;
@@ -671,7 +734,7 @@ func (d *Device) capture(ctx context.Context, display device.Display, evidence b
 		foreground = unknownForeground("foreground_unreadable")
 	}
 	capture := device.Capture{
-		Display:             display,
+		Display:             resolved,
 		Nodes:               stampCapture(nodes),
 		Root:                root,
 		Foreground:          foreground,

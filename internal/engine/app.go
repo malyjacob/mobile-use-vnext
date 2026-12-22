@@ -501,7 +501,7 @@ func (e *Engine) acquireAppQueryWorkLocked(op *operationState, parent context.Co
 		if current != session || session != e.session || session.Origin != op.SessionOrigin || session.AppInstanceID != e.app.InstanceID || !e.deviceReady || e.deviceDisconnectedLocked() || session.Mode != e.app.Mode || session.ModeGeneration != e.app.ModeGeneration {
 			return readStopped()
 		}
-		if !sameImageDisplay(display, session.Display) {
+		if !sameDisplayIdentity(display, session.Display) {
 			return staleImageDisplay()
 		}
 		return nil

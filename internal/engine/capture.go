@@ -97,6 +97,10 @@ type imageAttempt struct {
 	meta   *protocol.ImageMeta
 	data   []byte
 	err    *protocol.APIError
+	// rawErr keeps the original encoder error so the acquisition can tell a
+	// pure geometry refusal (imaging.ErrGeometry) apart from every other
+	// encode failure and re-encode once against the tree geometry.
+	rawErr error
 }
 
 // imageEncodeOutcome is the single result of one background encode. The
@@ -106,6 +110,8 @@ type imageEncodeOutcome struct {
 	meta *protocol.ImageMeta
 	data []byte
 	err  error
+	// rawErr is the exact encoder error before mapping to the public code.
+	rawErr error
 }
 
 // awaitImageEncode aggregates the optional background encode. A nil channel
@@ -132,9 +138,11 @@ func (e *Engine) awaitImageEncode(ctx context.Context, work *workState,
 // errors as the synchronous encoder.
 func applyImageEncodeOutcome(attempt *imageAttempt, res imageEncodeOutcome) {
 	if res.err != nil {
+		attempt.rawErr = res.err
 		attempt.err = imageEncodeError(res.err)
 		return
 	}
+	attempt.rawErr = nil
 	if res.meta == nil || len(res.data) == 0 {
 		attempt.err = protocol.NewError(503, protocol.CodeImageEncode, "图片编码结果为空")
 		return
@@ -229,6 +237,14 @@ func (e *Engine) captureAndPublishWithSettle(ctx context.Context, work *workStat
 		imageErr := protocol.NewError(503, protocol.CodeImageCapture, "目标屏幕不可用")
 		return failedObservation(coreErr, imageFailure(imageErr), nil), nil, coreErr
 	}
+	// The probe may already know the confirmed logical geometry of the display
+	// (a completed rotation whose heartbeat has not arrived yet). It is the
+	// best available geometry for the optimistic background encode.
+	effectiveDisplay := session.Display
+	if probe.HasGeometry {
+		effectiveDisplay.Width, effectiveDisplay.Height, effectiveDisplay.Rotation =
+			probe.Width, probe.Height, probe.Rotation
+	}
 
 	// A phase with a settle policy waits for a converged tree before anything
 	// else is read. The settle loop must not sit between the image read and the
@@ -251,7 +267,13 @@ func (e *Engine) captureAndPublishWithSettle(ctx context.Context, work *workStat
 			// Revoked work never publishes an observation.
 			return nil, nil, coreErr
 		}
+		if run != nil && run.frame != nil {
+			// The settled frame already carries its confirmed DisplayEvidence
+			// geometry; it is the freshest authority before the tree read.
+			effectiveDisplay = run.frame.capture.Display
+		}
 	}
+	encodedDisplay := effectiveDisplay
 	if wantImage {
 		var reuse *visualReuse
 		if previousObs != nil && phase == "act" {
@@ -273,13 +295,13 @@ func (e *Engine) captureAndPublishWithSettle(ctx context.Context, work *workStat
 				ch := make(chan imageEncodeOutcome, 1)
 				encodeCh = ch
 				source := attempt.source
-				display := session.Display
+				display := encodedDisplay
 				maxLong := e.cfg.ImageMaxLongSide
 				quality := e.cfg.ImageQuality
 				maxBytes := e.cfg.MaxImageBytes
 				go func() {
 					meta, data, err := e.imaging.Encode(source, display, maxLong, quality, maxBytes)
-					ch <- imageEncodeOutcome{meta: meta, data: data, err: err}
+					ch <- imageEncodeOutcome{meta: meta, data: data, err: err, rawErr: err}
 				}()
 			}
 			targetOK := e.verifyImageTarget(ctx, displayTarget(session.Display), probe.SFID)
@@ -321,7 +343,7 @@ func (e *Engine) captureAndPublishWithSettle(ctx context.Context, work *workStat
 		if attempt.meta != nil {
 			attempt.meta.CapturedAt = formatter.formatSeconds(attempt.source.CapturedAt)
 			attempt.meta.Base64 = base64.StdEncoding.EncodeToString(attempt.data)
-			screen := screenOf(session.Display)
+			screen := screenOf(encodedDisplay)
 			return failedObservation(coreErr, attempt.meta, screen), nil, coreErr
 		}
 		if !wantImage {
@@ -331,6 +353,21 @@ func (e *Engine) captureAndPublishWithSettle(ctx context.Context, work *workStat
 			attempt.err = protocol.NewError(503, protocol.CodeImageEncode, "图片编码失败")
 		}
 		return failedObservation(coreErr, imageFailure(attempt.err), nil), nil, coreErr
+	}
+
+	// A rotation between the optimistic encode and the tree read leaves the two
+	// materials on different geometries. A pure geometry refusal proves the
+	// image itself was read at the new size, so one re-encode against the tree
+	// geometry is safe; a successfully encoded old-direction image must never be
+	// attached to a new-direction tree.
+	if errors.Is(attempt.rawErr, imaging.ErrGeometry) &&
+		!sameScreenGeometry(encodedDisplay, tree.capture.Display) {
+		attempt.err, attempt.rawErr = nil, nil
+		e.encodeImageForDisplay(attempt, tree.capture.Display)
+	} else if attempt.meta != nil &&
+		!sameScreenGeometry(encodedDisplay, tree.capture.Display) {
+		attempt.meta, attempt.data = nil, nil
+		attempt.err = protocol.NewError(503, protocol.CodeImageCapture, "截图与目标屏幕不匹配")
 	}
 
 	// The image was encoded exactly once, in parallel with the tree attempt,
@@ -445,7 +482,7 @@ func (e *Engine) publishTreeAttempt(work *workState, session *sessionState, phas
 		pool = nil
 	} else if selection.allowedBaseID != "" {
 		allowed := baselineWithID(pool, selection.allowedBaseID)
-		if allowed == nil {
+		if allowed == nil || !sameScreenGeometry(allowed.Screen, tree.capture.Display) {
 			pool = nil
 		} else {
 			pool = []*baselineState{allowed}
@@ -471,6 +508,13 @@ func (e *Engine) publishTreeAttempt(work *workState, session *sessionState, phas
 		for _, baseline := range pool {
 			if e.treeSelectionTerminated(work) {
 				return nil, nil, stopped
+			}
+			// A cross-geometry baseline can never express a valid delta: the
+			// first publication of a new geometry is always a full tree. The
+			// pool itself is not pruned so a return to the old direction can
+			// still reuse its historical baseline.
+			if !sameScreenGeometry(baseline.Screen, tree.capture.Display) {
+				continue
 			}
 			projection, commit, err := work.Projector.CandidateAgainst(
 				baseline.Projection, &tree.capture)
@@ -656,13 +700,20 @@ func (e *Engine) publishTreeAttempt(work *workState, session *sessionState, phas
 		e.current.Status = ObservationRetired
 		e.current.RetiredAt = commitAt
 	}
+	// The published frame is the geometry authority of the session. It
+	// supersedes any older heartbeat geometry still pending for the work
+	// position release, and the observation carries the frame's own display.
+	e.session.Display.Width = tree.capture.Display.Width
+	e.session.Display.Height = tree.capture.Display.Height
+	e.session.Display.Rotation = tree.capture.Display.Rotation
+	e.session.pendingAppGeometry = nil
 	obs := &observationState{
 		ID: observationID, Origin: e.session.Origin, Revision: e.session.Revision,
 		Agent: e.session.Agent, SessionEpoch: e.session.Epoch,
 		DisplayID: e.session.Display.ID, DisplayGeneration: e.session.Display.Generation,
 		CapturedAt: tree.capture.CapturedAt, ActionableUntil: actionableUntil,
 		Quality: quality,
-		Screen:  e.session.Display, Foreground: tree.capture.Foreground,
+		Screen:  tree.capture.Display, Foreground: tree.capture.Foreground,
 		Projection: chosenProjection, Compact: chosenCompact, Cost: chosenCost,
 		Status: ObservationReady, Full: delta == nil,
 	}
@@ -1186,6 +1237,37 @@ func (e *Engine) readPollCapture(ctx context.Context, session *sessionState) (de
 	return e.captureValidated(ctx, cap, session)
 }
 
+// resolveCaptureDisplay resolves the authoritative logical geometry of one
+// capture frame from its paired DisplayEvidence. A conflicting or identity-
+// mismatched evidence pair is a stale screen (409). Missing evidence on both
+// readings (unit fixtures and older adapters) or a half reading falls back to
+// the session display expected by the request.
+func resolveCaptureDisplay(expected device.Display,
+	evidence device.DisplayEvidence) (device.Display, *protocol.APIError) {
+	stale := protocol.NewError(409, protocol.CodeStaleScreen, "目标屏幕身份或几何已变化")
+	if evidence.Conflict {
+		return device.Display{}, stale
+	}
+	if evidence.Before.Present && evidence.After.Present {
+		if !evidence.Before.SameAs(evidence.After) {
+			return device.Display{}, stale
+		}
+		fact := evidence.Before
+		if fact.LogicalID != expected.ID || fact.Width <= 0 || fact.Height <= 0 ||
+			fact.Rotation < 0 || fact.Rotation > 3 {
+			return device.Display{}, stale
+		}
+		if expected.ID > 0 && fact.Name != "MobileUseAgent-"+expected.Generation {
+			return device.Display{}, stale
+		}
+		resolved := expected
+		resolved.Width, resolved.Height, resolved.Rotation =
+			fact.Width, fact.Height, fact.Rotation
+		return resolved, nil
+	}
+	return expected, nil
+}
+
 // captureValidated is the single per-capture validation source of every
 // acquisition path: capture age, target display binding and the control-UI
 // exclusion. It never projects, publishes or waits.
@@ -1194,7 +1276,11 @@ func (e *Engine) captureValidated(ctx context.Context, cap device.Capture, sessi
 	if cap.CapturedAt.IsZero() {
 		cap.CapturedAt = now
 	}
-	cap.Display = session.Display
+	resolved, apiErr := resolveCaptureDisplay(session.Display, cap.DisplayEvidence)
+	if apiErr != nil {
+		return device.Capture{}, apiErr
+	}
+	cap.Display = resolved
 	if now.Sub(cap.CapturedAt) > e.cfg.CaptureMaxAge {
 		return device.Capture{}, protocol.NewError(409, protocol.CodeStaleScreen, "节点采集已过期")
 	}
@@ -1348,6 +1434,26 @@ func (e *Engine) verifyImageTarget(ctx context.Context, target device.DisplayTar
 	return err == nil && state.Exists && state.SFID == sfid
 }
 
+// verifyImageTargetWithGeometry re-reads the display identity after an image
+// read and also proves the live geometry still matches the image's bound
+// geometry when the probe can report it. A missing display or changed surface
+// is 503 display_unavailable; a rotated/resized display is 409 stale_screen.
+func (e *Engine) verifyImageTargetWithGeometry(ctx context.Context,
+	target device.DisplayTarget, sfid uint64, want device.Display) *protocol.APIError {
+	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	state, err := e.dev.ProbeDisplay(probeCtx, target)
+	if err != nil || !state.Exists || state.SFID != sfid {
+		return protocol.NewError(503, protocol.CodeDisplayUnavailable, "目标屏幕不可用")
+	}
+	if state.HasGeometry && !sameScreenGeometry(device.Display{
+		Width: state.Width, Height: state.Height, Rotation: state.Rotation,
+	}, want) {
+		return protocol.NewError(409, protocol.CodeStaleScreen, "目标屏幕身份或几何已变化")
+	}
+	return nil
+}
+
 // encodeImage performs the single output encode of one attempt. It runs after
 // the tree attempt, whether that attempt succeeded or failed.
 func (e *Engine) encodeImage(attempt *imageAttempt, session *sessionState) {
@@ -1363,9 +1469,11 @@ func (e *Engine) encodeImageForDisplay(attempt *imageAttempt, display device.Dis
 	meta, data, err := e.imaging.Encode(attempt.source, display,
 		e.cfg.ImageMaxLongSide, e.cfg.ImageQuality, e.cfg.MaxImageBytes)
 	if err != nil {
+		attempt.rawErr = err
 		attempt.err = imageEncodeError(err)
 		return
 	}
+	attempt.rawErr = nil
 	if meta == nil || len(data) == 0 {
 		attempt.err = protocol.NewError(503, protocol.CodeImageEncode, "图片编码结果为空")
 		return
@@ -1558,6 +1666,7 @@ func (e *Engine) confirmBaselineLocked(obs *observationState) {
 		ObservationID: obs.ID, Origin: obs.Origin, Revision: obs.Revision,
 		CapturedAt: obs.CapturedAt, DisplayID: obs.DisplayID,
 		DisplayGeneration: obs.DisplayGeneration,
+		Screen:            obs.Screen,
 		Tree:              obs.Compact, Projection: obs.Projection,
 	}
 	replaced := false

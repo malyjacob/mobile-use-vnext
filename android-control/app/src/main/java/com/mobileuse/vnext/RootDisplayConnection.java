@@ -37,6 +37,7 @@ final class RootDisplayConnection {
     private final AtomicBoolean compensationAttempted = new AtomicBoolean();
     private final IBinder.DeathRecipient helperDied = this::onHelperDied;
     private volatile String imeOutcome = "ime_unknown";
+    private volatile String rotationOutcome = RootDisplayProtocol.ROTATION_OUTCOME_DEGRADED;
     private final Binder events = new Binder() {
         @Override protected boolean onTransact(int code, Parcel data, Parcel reply, int flags)
                 throws RemoteException {
@@ -62,9 +63,18 @@ final class RootDisplayConnection {
                     if (reply != null) reply.writeNoException();
                     listener.onHelperChanged();
                     return true;
-                case RootDisplayProtocol.CREATE_RESULT:
-                    finishCreateResult(data.readLong(), data.readInt(), data.readInt(), data.readInt());
+                case RootDisplayProtocol.CREATE_RESULT: {
+                    long resultToken = data.readLong();
+                    int resultStatus = data.readInt();
+                    int resultId = data.readInt();
+                    int resultPolicy = data.readInt();
+                    boolean hasRotationPolicy = data.dataAvail() >= Integer.BYTES;
+                    int rotationPolicy = RootDisplayProtocol.rotationPolicy(hasRotationPolicy,
+                            hasRotationPolicy ? data.readInt() : 0);
+                    finishCreateResult(resultToken, resultStatus, resultId, resultPolicy,
+                            rotationPolicy);
                     return true;
+                }
                 case RootDisplayProtocol.VERIFY_RESULT:
                     finishVerifyResult(data.readLong(), data.readInt(), data.readInt());
                     return true;
@@ -287,7 +297,8 @@ final class RootDisplayConnection {
         if (failed) finishVerify(pending, "display_helper_unavailable");
     }
 
-    private void finishCreateResult(long token, int status, int id, int policy) {
+    private void finishCreateResult(long token, int status, int id, int policy,
+            int rotationPolicy) {
         PendingCreate completed;
         String error;
         int resultId = -1;
@@ -311,6 +322,7 @@ final class RootDisplayConnection {
                 } else {
                     imeOutcome = "ime_unconfirmed";
                 }
+                rotationOutcome = RootDisplayProtocol.rotationOutcome(rotationPolicy);
             } else {
                 error = createError(status == RootDisplayProtocol.RESULT_OK
                         ? RootDisplayProtocol.RESULT_CREATE_FAILED : status);
@@ -451,6 +463,10 @@ final class RootDisplayConnection {
 
     String imeOutcome() {
         return imeOutcome;
+    }
+
+    String rotationOutcome() {
+        return rotationOutcome;
     }
 
     boolean shizukuMode() {

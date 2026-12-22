@@ -655,7 +655,7 @@ func TestActRecoveryRejectedDiagnostics(t *testing.T) {
 		proposalRequireNoDispatch(t, h)
 	})
 
-	t.Run("rotation uses page ranking even when old coordinates intersect", func(t *testing.T) {
+	t.Run("rotation rejects stale_screen before dispatch even when old coordinates intersect", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			h := newHarnessWithLogger(t, false, nil)
 			start := h.startSession()
@@ -673,10 +673,7 @@ func TestActRecoveryRejectedDiagnostics(t *testing.T) {
 			}
 			h.device.scriptCaptures(step)
 			result := h.actWith(t, "Protated", h.tapRefRequest(t, start.Observation.ID, before.Ref))
-			requireActRejectionDetails(t, result, "tap", before.Ref, targetChangedReasonTargetMissing)
-			if candidate := requireDeliveredActCandidate(t, h, result, "backup in new layout"); candidate["relation"] != candidateRelationCompeting {
-				t.Fatalf("rotated screen did not use the page fallback: %v", candidate)
-			}
+			requireNotExecuted(t, result, protocol.CodeStaleScreen)
 			proposalRequireNoDispatch(t, h)
 		})
 	})

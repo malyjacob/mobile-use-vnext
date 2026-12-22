@@ -93,7 +93,11 @@ type fakeDevice struct {
 	// probeSteps scripts the returned SurfaceFlinger id. The last step repeats;
 	// an empty script uses sfid.
 	probeSteps []uint64
-	shell      fakeShellHooks
+	// probeHasGeometry scripts the logical geometry a display probe reports.
+	// The zero value keeps the old Exists/SFID-only shape.
+	probeHasGeometry                       bool
+	probeWidth, probeHeight, probeRotation int
+	shell                                  fakeShellHooks
 
 	// App lifecycle facts: task moves/removals, process inventories and the
 	// kill guards. Nil receipt pointers default to a terminated dispatch.
@@ -155,11 +159,16 @@ func (f *fakeDevice) ProbeDisplay(_ context.Context, target device.DisplayTarget
 	f.probeCalls++
 	hook := f.probeHook
 	if target.Primary() {
+		state := device.DisplayState{Exists: true, SFID: 1}
+		if f.probeHasGeometry {
+			state.Width, state.Height, state.Rotation = f.probeWidth, f.probeHeight, f.probeRotation
+			state.HasGeometry = true
+		}
 		f.mu.Unlock()
 		if hook != nil {
 			hook()
 		}
-		return device.DisplayState{Exists: true, SFID: 1}, nil
+		return state, nil
 	}
 	sfid := f.sfid
 	if len(f.probeSteps) > 0 {
@@ -169,11 +178,16 @@ func (f *fakeDevice) ProbeDisplay(_ context.Context, target device.DisplayTarget
 		}
 	}
 	exists := f.displayExists
+	state := device.DisplayState{Exists: exists, SFID: sfid}
+	if f.probeHasGeometry {
+		state.Width, state.Height, state.Rotation = f.probeWidth, f.probeHeight, f.probeRotation
+		state.HasGeometry = true
+	}
 	f.mu.Unlock()
 	if hook != nil {
 		hook()
 	}
-	return device.DisplayState{Exists: exists, SFID: sfid}, nil
+	return state, nil
 }
 
 // probeCount returns the number of target-display probes.

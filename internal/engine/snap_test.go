@@ -397,7 +397,7 @@ func TestSnapMapsEncoderFailures(t *testing.T) {
 		code string
 	}{
 		{"too large", imaging.ErrTooLarge, protocol.CodeImageTooLarge},
-		{"geometry", imaging.ErrGeometry, protocol.CodeImageCapture},
+		{"geometry", imaging.ErrGeometry, protocol.CodeStaleScreen},
 		{"invalid source", imaging.ErrInvalidSource, protocol.CodeImageCapture},
 		{"unclassified", context.Canceled, protocol.CodeImageEncode},
 	} {

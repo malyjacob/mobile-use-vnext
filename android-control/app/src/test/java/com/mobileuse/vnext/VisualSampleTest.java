@@ -22,6 +22,7 @@ public final class VisualSampleTest {
     public static void main(String[] args) throws Exception {
         testProtocol();
         testTracks();
+        testRotationTracks();
         testNoFrame();
         testFrames();
         testDeadline();
@@ -51,6 +52,12 @@ public final class VisualSampleTest {
                 && !ShizukuBridgeRules.validTimeout("visual_sample", 0)
                 && !ShizukuBridgeRules.validTimeout("visual_sample", 2001), "timeout bounds");
         check(valid(AUTO, MAX, APP, "") && valid(RENDER, MAX, APP, CREATE), "primary and virtual");
+        check(valid(RENDER.replace("rot=0", "rot=1"), MAX, APP, CREATE)
+                        && valid(RENDER.replace("rot=0", "rot=2"), MAX, APP, CREATE)
+                        && valid(RENDER.replace("rot=0", "rot=3"), MAX, APP, CREATE),
+                "renderer accepts rotation 0..3");
+        check(!valid(RENDER.replace("rot=0", "rot=4"), MAX, APP, CREATE),
+                "renderer rejects rotation 4");
         check(valid(RENDER.replace("since=7", "since=" + MAX), MAX, APP, CREATE), "uint64");
         for (String command : new String[]{AUTO + "&w=1080", AUTO + "\n", AUTO + "&x=0",
                 AUTO.replace("auto", "Auto"), AUTO.replace("160", "31"), AUTO.replace("160", "257"),
@@ -58,8 +65,8 @@ public final class VisualSampleTest {
                 AUTO.replace("w=1080", "w=0"), AUTO.replace("h=2400", "h=16385"),
                 AUTO.replace("w=1080&h=2400", "h=2400&w=1080"), AUTO.replace("rot=0", "rot=4"),
                 AUTO.replace("2000", "0"), AUTO.replace("2000", "9223372036854775808"),
-                AUTO.replace("2000", "+1"), RENDER.replace("since=7", "since=18446744073709551616"),
-                RENDER.replace("rot=0", "rot=2")}) {
+                AUTO.replace("2000", "+1"),
+                RENDER.replace("since=7", "since=18446744073709551616")}) {
             check(!valid(command, MAX, APP, CREATE), "invalid command");
         }
         check(!valid(RENDER, MAX, APP, "") && !valid(AUTO, MAX, "", CREATE)
@@ -73,17 +80,20 @@ public final class VisualSampleTest {
     private static class Source implements VisualSample.DisplaySource {
         int measured, rendered, captured;
         int rotation, mismatchAt, missingAt, wrongIdAt, wrongWidthAt;
+        int displayWidth = 1080, displayHeight = 2400;
         boolean missingFrame, same;
         @Override public VisualSample.Geometry measure(String instance, String generation) {
             measured++;
             if (measured == missingAt || !APP.equals(instance)
                     || (!generation.isEmpty() && !CREATE.equals(generation))) return null;
             return new VisualSample.Geometry(generation.isEmpty() ? 0 : measured == wrongIdAt ? 9 : 4,
-                    measured == wrongWidthAt ? 1079 : 1080, 2400, measured == mismatchAt ? 2 : rotation);
+                    measured == wrongWidthAt ? displayWidth - 1 : displayWidth, displayHeight,
+                    measured == mismatchAt ? (rotation + 1) & 3 : rotation);
         }
         @Override public byte[] render(String generation, VisualSample sample, VisualDeadline d) {
             rendered++;
-            check(CREATE.equals(generation) && rotation == 0, "renderer guarded");
+            check(CREATE.equals(generation) && rotation >= 0 && rotation <= 3,
+                    "renderer guarded");
             return missingFrame ? null : sample.size.frame(7, same);
         }
         byte[] run(String command, String generation) throws Exception {
@@ -104,8 +114,9 @@ public final class VisualSampleTest {
         check(s.run(AUTO, "")[5] == 2 && s.rendered == 0 && s.measured == 2, "primary screenshot");
         s = new Source();
         s.rotation = 2;
-        check(s.run(AUTO.replace("rot=0", "rot=2"), CREATE)[5] == 2 && s.rendered == 0,
-                "180 degree direct screenshot");
+        byte[] rotated = s.run(AUTO.replace("rot=0", "rot=2"), CREATE);
+        check(rotated != null && rotated[5] == 1 && s.rendered == 1 && s.measured == 2,
+                "180 degree renderer sampling");
         s = new Source();
         s.missingFrame = true;
         check(s.run(AUTO, CREATE)[5] == 2 && s.rendered == 1 && s.captured == 1 && s.measured == 3,
@@ -142,6 +153,50 @@ public final class VisualSampleTest {
         s = new Source();
         s.wrongIdAt = 2;
         check(s.run(RENDER, CREATE) == null, "id changed");
+    }
+
+    private static void testRotationTracks() throws Exception {
+        for (int rot = 0; rot <= 3; rot++) {
+            Source renderer = new Source();
+            renderer.rotation = rot;
+            if (rot == 1 || rot == 3) {
+                renderer.displayWidth = 2400;
+                renderer.displayHeight = 1080;
+            }
+            String command = "track=renderer&max=160&since=7&w=" + renderer.displayWidth
+                    + "&h=" + renderer.displayHeight + "&rot=" + rot + "&until=2000";
+            byte[] result = renderer.run(command, CREATE);
+            check(result != null && result[5] == 1 && renderer.rendered == 1
+                            && renderer.measured == 2 && renderer.captured == 0,
+                    "renderer rotation " + rot + " uses the GL track");
+
+            Source auto = new Source();
+            auto.rotation = rot;
+            if (rot == 1 || rot == 3) {
+                auto.displayWidth = 2400;
+                auto.displayHeight = 1080;
+            }
+            auto.missingFrame = true;
+            String autoCommand = "track=auto&max=160&since=0&w=" + auto.displayWidth
+                    + "&h=" + auto.displayHeight + "&rot=" + rot + "&until=2000";
+            byte[] fallback = auto.run(autoCommand, CREATE);
+            check(fallback != null && fallback[5] == 2 && auto.rendered == 1
+                            && auto.captured == 1 && auto.measured == 3,
+                    "auto rotation " + rot + " falls back after a renderer miss");
+        }
+        // 反向对照：90°/270° 未按自然宽高交换、180° 错用交换尺寸时在测量阶段被拒。
+        Source wrong90 = new Source();
+        wrong90.rotation = 1;
+        wrong90.displayWidth = 2400;
+        wrong90.displayHeight = 1080;
+        check(wrong90.run("track=renderer&max=160&since=7&w=1080&h=2400&rot=1&until=2000",
+                CREATE) == null && wrong90.rendered == 0,
+                "rotation 1 rejects unswapped request size");
+        Source wrong180 = new Source();
+        wrong180.rotation = 2;
+        check(wrong180.run("track=renderer&max=160&since=7&w=2400&h=1080&rot=2&until=2000",
+                CREATE) == null && wrong180.rendered == 0,
+                "rotation 2 rejects swapped request size");
     }
 
     private static void testNoFrame() throws Exception {

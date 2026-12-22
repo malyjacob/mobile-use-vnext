@@ -307,6 +307,7 @@ func installFixtureBaseline(e *Engine, obs *observationState) {
 		ObservationID: obs.ID, Origin: origin, Revision: revision,
 		CapturedAt: time.Now(), DisplayID: displayID,
 		DisplayGeneration: displayGeneration,
+		Screen:            obs.Screen,
 		Tree:              obs.Compact, Projection: obs.Projection,
 	}
 	e.baselines = []*baselineState{entry}
@@ -835,6 +836,7 @@ func newFullFallbackBaseline(id string, session *sessionState, revision int,
 	return &baselineState{
 		ObservationID: id, Origin: session.Origin, Revision: revision,
 		CapturedAt: time.Now(), DisplayID: session.Display.ID,
-		DisplayGeneration: session.Display.Generation, Tree: tree,
+		DisplayGeneration: session.Display.Generation,
+		Screen:            session.Display, Tree: tree,
 	}
 }

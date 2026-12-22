@@ -7,6 +7,7 @@ import (
 	"image"
 	"time"
 
+	"github.com/malyjacob/mobile-use-vnext/internal/device"
 	"github.com/malyjacob/mobile-use-vnext/internal/eventlog"
 	"github.com/malyjacob/mobile-use-vnext/internal/imaging"
 	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
@@ -101,10 +102,24 @@ func (e *Engine) runActWatchBurst(work *workState, op *operationState, session *
 	if probeErr != nil || !probe.Exists || probe.SFID == 0 {
 		return burst.failed(protocol.NewError(503, protocol.CodeDisplayUnavailable, "目标屏幕不可用"))
 	}
+	// The action may just have triggered a rotation whose heartbeat has not
+	// reached the session yet. The burst binds its geometry to the live probe
+	// and aligns the session when the geometry truly moved, so the first frame
+	// of a freshly rotated action is not rejected against its own old snapshot.
+	burstDisplay := session.Display
+	if probe.HasGeometry {
+		burstDisplay.Width, burstDisplay.Height, burstDisplay.Rotation =
+			probe.Width, probe.Height, probe.Rotation
+	}
+	if !sameScreenGeometry(burstDisplay, session.Display) {
+		e.alignActWatchBurstDisplay(work, session, burstDisplay)
+	}
+	burstSession := *session
+	burstSession.Display = burstDisplay
 	if e.watchEncoder == nil {
 		return burst.failed(imageEncodeError(nil))
 	}
-	geometry := imaging.Geometry{Width: session.Display.Width, Height: session.Display.Height}
+	geometry := imaging.Geometry{Width: burstDisplay.Width, Height: burstDisplay.Height}
 	grid, gridErr := e.watchEncoder.PlanContactSheet(geometry, frames)
 	if gridErr != nil {
 		return burst.failed(imageEncodeError(gridErr))
@@ -118,15 +133,15 @@ func (e *Engine) runActWatchBurst(work *workState, op *operationState, session *
 
 	e.setOperationPhase(op, "watch_capture")
 	e.setWorkPhase(work, "act.watch_capture")
-	cells, offsets, lastCapturedAt, captureErr := e.captureActWatch(ctx, work, session,
+	cells, offsets, lastCapturedAt, captureErr := e.captureActWatch(ctx, work, &burstSession,
 		probe.SFID, frames, interval, geometry, grid, t0)
 	burst.loopRan = true
 	burst.loopEndedAt = time.Now()
 	if captureErr != nil {
 		return burst.failed(captureErr)
 	}
-	if !e.verifyImageTarget(ctx, target, probe.SFID) {
-		return burst.failed(protocol.NewError(503, protocol.CodeDisplayUnavailable, "目标屏幕不可用"))
+	if apiErr := e.verifyImageTargetWithGeometry(ctx, target, probe.SFID, burstDisplay); apiErr != nil {
+		return burst.failed(apiErr)
 	}
 	e.setOperationPhase(op, "watch_image")
 	e.setWorkPhase(work, "act.watch_image")
@@ -143,13 +158,36 @@ func (e *Engine) runActWatchBurst(work *workState, op *operationState, session *
 	}
 	burst.meta = &protocol.ImageMeta{
 		CapturedAt: formatter.formatSeconds(lastCapturedAt), Width: sheet.Width, Height: sheet.Height,
-		MediaType: sheet.MediaType, ReadOnly: true, Screen: screenOf(session.Display),
+		MediaType: sheet.MediaType, ReadOnly: true, Screen: screenOf(burstDisplay),
 	}
 	burst.data = sheet.Data
 	burst.lastCapturedAt = lastCapturedAt
 	burst.status = protocol.ActWatchComplete
 	burst.err = nil
 	return burst
+}
+
+// alignActWatchBurstDisplay folds the live probe geometry of the burst into the
+// active session when the action's rotation is already visible on the display
+// but no heartbeat or frame publication has reached the engine yet. It only
+// touches the original live session and this work's still-authorized position.
+func (e *Engine) alignActWatchBurstDisplay(work *workState, session *sessionState, display device.Display) {
+	if session == nil {
+		return
+	}
+	now := time.Now()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.session == nil || e.session.Epoch != session.Epoch ||
+		e.session.State != SessionActive ||
+		e.session.Display.ID != display.ID ||
+		e.session.Display.Generation != display.Generation ||
+		!e.workAuthorizedLocked(work, now) {
+		return
+	}
+	e.session.Display.Width, e.session.Display.Height, e.session.Display.Rotation =
+		display.Width, display.Height, display.Rotation
+	e.session.pendingAppGeometry = nil
 }
 
 // captureActWatch is the act-side absolute-beat sampler. It reuses the watch

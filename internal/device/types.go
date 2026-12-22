@@ -288,9 +288,20 @@ type TextResult struct {
 
 // DisplayState is the read-only display existence fact. SurfaceFlinger layer
 // ids exceed int64 on this device, so they are carried as unsigned 64-bit.
+//
+// Width, Height and Rotation are optional effective logical geometry parsed
+// from the display's own DisplayInfo. HasGeometry is true only when all three
+// were explicitly read and legal (positive size and a rotation in [0, 3]); the
+// zero value keeps the original existence-only behavior, so a caller must
+// check HasGeometry before using the geometry fields. A missing rotation is
+// never turned into a known zero rotation.
 type DisplayState struct {
-	Exists bool
-	SFID   uint64
+	Exists      bool
+	SFID        uint64
+	Width       int
+	Height      int
+	Rotation    int
+	HasGeometry bool
 }
 
 // ImageSource is one raw screenshot read bound to a SurfaceFlinger display id.

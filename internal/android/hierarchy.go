@@ -110,7 +110,9 @@ func parseHierarchyXML(data []byte) (*xmlElement, error) {
 // the top-level display root itself is not on the target display, that root is
 // the first kept node in source order.
 func parseHierarchy(data []byte, targetDisplay, width, height int) ([]device.RawNode, int, error) {
-	frame, err := parseHierarchyFrame(data, targetDisplay, width, height)
+	frame, err := parseHierarchyFrame(data, device.Display{
+		ID: targetDisplay, Width: width, Height: height,
+	})
 	if err != nil {
 		return nil, -1, err
 	}
@@ -132,11 +134,14 @@ type hierarchyFrame struct {
 
 // parseHierarchyFrame filters one dump to a single logical display and reads
 // the private display and window evidence emitted by the managed wrapper.
-func parseHierarchyFrame(data []byte, targetDisplay, width, height int) (*hierarchyFrame, error) {
-	if targetDisplay < 0 {
+// target carries the expected display identity and, for a virtual display, the
+// generation whose managed name the frame must match before its own geometry
+// is trusted.
+func parseHierarchyFrame(data []byte, target device.Display) (*hierarchyFrame, error) {
+	if target.ID < 0 {
 		return nil, newErr(CodeInvalidArgs, "invalid display id", nil)
 	}
-	if width <= 0 || height <= 0 {
+	if target.Width <= 0 || target.Height <= 0 {
 		return nil, newErr(CodeInvalidArgs, "invalid display size", nil)
 	}
 	root, err := parseHierarchyXML(data)
@@ -144,14 +149,17 @@ func parseHierarchyFrame(data []byte, targetDisplay, width, height int) (*hierar
 		return nil, err
 	}
 	frame := &hierarchyFrame{root: -1}
-	builder := &hierarchyBuilder{
-		target: strconv.Itoa(targetDisplay),
-		bounds: device.Rect{Left: 0, Top: 0, Right: width, Bottom: height},
-	}
+	bounds := device.Rect{Left: 0, Top: 0, Right: target.Width, Bottom: target.Height}
 	var top []*xmlElement
 	if root.name == "hierarchy" {
 		frame.evidence, frame.windows, frame.windowKnown, frame.windowFull,
 			frame.windowMalformed = parseFrameMetadata(root)
+		if resolved, ok := resolveDisplayGeometry(frame.evidence, target); ok {
+			// The frame's own display evidence supersedes the caller's expected
+			// size, so nodes on a rotated logical display are not clipped by a
+			// stale portrait bound.
+			bounds = device.Rect{Left: 0, Top: 0, Right: resolved.Width, Bottom: resolved.Height}
+		}
 		for _, element := range root.children {
 			switch element.name {
 			case "windows", "display":
@@ -162,6 +170,10 @@ func parseHierarchyFrame(data []byte, targetDisplay, width, height int) (*hierar
 		}
 	} else {
 		top = []*xmlElement{root}
+	}
+	builder := &hierarchyBuilder{
+		target: strconv.Itoa(target.ID),
+		bounds: bounds,
 	}
 	inherited := hierarchyBinding{display: "", parent: -1}
 	for ordinal, element := range top {
@@ -183,6 +195,31 @@ func parseHierarchyFrame(data []byte, targetDisplay, width, height int) (*hierar
 	}
 	frame.nodes, frame.root = builder.nodes, rootIndex
 	return frame, nil
+}
+
+// resolveDisplayGeometry applies the frame-level display evidence rules to the
+// expected target display. The evidence is authoritative only when both
+// readings exist, agree, carry no conflict and identify the expected display:
+// LogicalID matches the target, Width/Height are positive and Rotation is in
+// [0, 3]. A virtual display (ID > 0) must additionally carry the
+// generation-bound managed name. Every other case, including absent or
+// one-sided readings, returns the expected display unchanged so callers keep
+// their previous geometry behavior.
+func resolveDisplayGeometry(evidence device.DisplayEvidence, target device.Display) (device.Display, bool) {
+	if evidence.Conflict || !evidence.Complete() {
+		return target, false
+	}
+	fact := evidence.Before
+	if fact.LogicalID != target.ID || fact.Width <= 0 || fact.Height <= 0 ||
+		fact.Rotation < 0 || fact.Rotation > 3 {
+		return target, false
+	}
+	if target.ID > 0 && fact.Name != "MobileUseAgent-"+target.Generation {
+		return target, false
+	}
+	resolved := target
+	resolved.Width, resolved.Height, resolved.Rotation = fact.Width, fact.Height, fact.Rotation
+	return resolved, true
 }
 
 // parseFrameMetadata reads the private display and window evidence from the

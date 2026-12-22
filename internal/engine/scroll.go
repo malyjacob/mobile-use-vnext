@@ -1068,7 +1068,7 @@ func (e *Engine) revalidateScrollTarget(work *workState, obs *observationState,
 		obs.Projection.Tree == nil {
 		return nil, nil, protocol.NewError(503, protocol.CodeHierarchyFailed, "实时目标重验失败")
 	}
-	capture, _, apiErr := e.captureForActRevalidation(work)
+	capture, _, apiErr := e.captureForActRevalidation(work, obs)
 	if apiErr != nil {
 		return nil, nil, apiErr
 	}

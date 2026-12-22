@@ -669,7 +669,8 @@ func TestBaselinePoolSplitRevisionWindows(t *testing.T) {
 		return &baselineState{
 			ObservationID: id, Origin: session.Origin, Revision: revision,
 			CapturedAt: time.Now(), DisplayID: session.Display.ID,
-			DisplayGeneration: session.Display.Generation, Tree: tree,
+			DisplayGeneration: session.Display.Generation,
+			Screen:            session.Display, Tree: tree,
 		}
 	}
 	h.engine.baselines = []*baselineState{
@@ -706,12 +707,14 @@ func TestBaselinePoolPostSelectionPrunesOldCurrent(t *testing.T) {
 		ObservationID: "Oold_current", Origin: session.Origin,
 		Revision: session.Revision + 1, CapturedAt: time.Now(),
 		DisplayID: session.Display.ID, DisplayGeneration: session.Display.Generation,
+		Screen: session.Display,
 		Tree: tree,
 	}
 	selected := &baselineState{
 		ObservationID: "Oselected", Origin: session.Origin,
 		Revision: session.Revision + 6, CapturedAt: time.Now(),
 		DisplayID: session.Display.ID, DisplayGeneration: session.Display.Generation,
+		Screen: session.Display,
 		Tree: tree,
 	}
 	h.engine.baselines = []*baselineState{selected, oldCurrent}
@@ -911,12 +914,14 @@ func TestBaselinePoolExpiredDuringRetentionPlanningTriesNextCandidate(t *testing
 		ObservationID: firstObs.ID, Origin: session.Origin, Revision: firstObs.Revision,
 		CapturedAt: time.Now(), DisplayID: session.Display.ID,
 		DisplayGeneration: session.Display.Generation,
+		Screen:            firstObs.Screen,
 		Tree:              firstObs.Compact, Projection: firstObs.Projection,
 	}
 	second := &baselineState{
 		ObservationID: secondObs.ID, Origin: session.Origin, Revision: secondObs.Revision,
 		CapturedAt: time.Now(), DisplayID: session.Display.ID,
 		DisplayGeneration: session.Display.Generation,
+		Screen:            secondObs.Screen,
 		Tree:              secondObs.Compact, Projection: secondObs.Projection,
 	}
 	h.engine.baselines = []*baselineState{first, second}

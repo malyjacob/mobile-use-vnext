@@ -127,7 +127,8 @@ func TestHierarchyRegionProvenance(t *testing.T) {
 		{`region-read="true"`, `region-read="false"`, false}, {`touchable="[1,2][89,90]"`, "", false},
 		{"[1,2][89,90]", "[1,2][1,3]", false}, {"[1,2][89,90]", "bad", false},
 	} {
-		frame, err := parseHierarchyFrame([]byte(strings.Replace(base, tc.key, tc.value, 1)), 47, 500, 500)
+		frame, err := parseHierarchyFrame([]byte(strings.Replace(base, tc.key, tc.value, 1)),
+			device.Display{ID: 47, Width: 500, Height: 500})
 		if err != nil || !frame.windowKnown || len(frame.windows) != 1 || frame.windows[0].RegionVerified != tc.want {
 			t.Fatalf("%v %v", tc, err)
 		}

@@ -81,7 +81,12 @@ final class VirtualDisplayHost implements AutoCloseable {
     private final DisplayManager.DisplayListener displayListener = new DisplayManager.DisplayListener() {
         @Override public void onDisplayAdded(int id) { }
         @Override public void onDisplayChanged(int id) {
-            if (current != null && current.id == id && current.ready) listener.onDisplayChanged(null);
+            if (current != null && current.id == id && current.ready) {
+                if (renderer != null && !rendererClosed) {
+                    renderer.setGenerationRotation(current.generation, rotationOf(id));
+                }
+                listener.onDisplayChanged(null);
+            }
         }
         @Override public void onDisplayRemoved(int id) {
             if (current != null && current.id == id) lost(current);
@@ -274,6 +279,11 @@ final class VirtualDisplayHost implements AutoCloseable {
         issue = null;
         DiagnosticLog.event(DiagnosticLog.Event.DISPLAY_CREATED, null,
                 attempt.connection.imeOutcome(), -1, id, attempt.generation);
+        DiagnosticLog.event(DiagnosticLog.Event.DISPLAY_ROTATION_POLICY, null,
+                attempt.connection.rotationOutcome(), -1, id, attempt.generation);
+        if (renderer != null && !rendererClosed) {
+            renderer.setGenerationRotation(attempt.generation, rotationOf(id));
+        }
         if (attempt.shizuku) {
             // 里程碑 0 的 App 可见性事实：App 进程能否通过 DisplayManager
             // 读取 Shizuku 显示助手创建的显示。仅记录布尔结论。
@@ -348,13 +358,30 @@ final class VirtualDisplayHost implements AutoCloseable {
                 return null;
             }
             int rotation = 0;
+            int width = candidate.width;
+            int height = candidate.height;
             Display visible = manager.getDisplay(candidate.id);
             if (visible != null && visible.isValid()) {
                 candidate.visible = true;
                 rotation = visible.getRotation();
+                DisplayMetrics metrics = new DisplayMetrics();
+                boolean measured = false;
+                try {
+                    visible.getRealMetrics(metrics);
+                    measured = metrics.widthPixels > 0 && metrics.heightPixels > 0;
+                } catch (RuntimeException unavailable) {
+                    measured = false;
+                }
+                if (measured) {
+                    width = metrics.widthPixels;
+                    height = metrics.heightPixels;
+                } else if (rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270) {
+                    width = candidate.height;
+                    height = candidate.width;
+                }
             }
-            return new Descriptor(candidate.id, candidate.width, candidate.height,
-                    candidate.density, rotation, candidate.generation);
+            return new Descriptor(candidate.id, width, height, candidate.density, rotation,
+                    candidate.generation, candidate.width, candidate.height);
         }
         if (!present(candidate.id)) {
             lost(candidate);
@@ -369,7 +396,8 @@ final class VirtualDisplayHost implements AutoCloseable {
         DisplayMetrics metrics = new DisplayMetrics();
         display.getRealMetrics(metrics);
         return new Descriptor(candidate.id, metrics.widthPixels, metrics.heightPixels,
-                metrics.densityDpi, display.getRotation(), candidate.generation);
+                metrics.densityDpi, display.getRotation(), candidate.generation,
+                candidate.width, candidate.height);
     }
 
     boolean cleanupPending() {
@@ -562,6 +590,12 @@ final class VirtualDisplayHost implements AutoCloseable {
     private boolean present(int id) {
         Display display = id > 0 ? manager.getDisplay(id) : null;
         return display != null && display.isValid();
+    }
+
+    @SuppressWarnings("deprecation")
+    private int rotationOf(int id) {
+        Display display = manager.getDisplay(id);
+        return display != null && display.isValid() ? display.getRotation() : 0;
     }
 
     private void closeReader(Attempt attempt) {
@@ -768,14 +802,24 @@ final class VirtualDisplayHost implements AutoCloseable {
         final int densityDpi;
         final int rotation;
         final String generation;
+        // 进程内只读自然尺寸：仅预览布局消费，不写入 toJson() 控制同步载荷。
+        final int naturalWidth;
+        final int naturalHeight;
 
         Descriptor(int id, int w, int h, int dpi, int r, String epoch) {
+            this(id, w, h, dpi, r, epoch, w, h);
+        }
+
+        Descriptor(int id, int w, int h, int dpi, int r, String epoch,
+                int naturalW, int naturalH) {
             displayId = id;
             width = w;
             height = h;
             densityDpi = dpi;
             rotation = r;
             generation = epoch;
+            naturalWidth = naturalW;
+            naturalHeight = naturalH;
         }
 
         JSONObject toJson() throws JSONException {

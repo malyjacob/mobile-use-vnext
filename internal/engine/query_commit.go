@@ -26,7 +26,7 @@ func (e *Engine) validQueryLocked(ctx context.Context, op *operationState, work 
 	if e.work != work || work.Revoked || work.Ctx.Err() != nil || !now.Before(work.Deadline) || !e.deviceReady || e.deviceDisconnectedLocked() || device.TransportGenerationOf(work.Ctx) != e.deviceGeneration {
 		return false
 	}
-	return op.AppKind == protocol.AppKindFind || (e.workAuthorizedLocked(work, now) && sameImageDisplay(work.Display, e.session.Display))
+	return op.AppKind == protocol.AppKindFind || (e.workAuthorizedLocked(work, now) && sameDisplayIdentity(work.Display, e.session.Display))
 }
 
 // The public result and cache entry share a single publication point.

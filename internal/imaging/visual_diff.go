@@ -47,12 +47,15 @@ func ValidVisual(q device.VisualRequest, s device.VisualSample) bool {
 	}
 	if s.NoFrame {
 		return q.Track == device.VisualAuto && s.Track == device.VisualRenderer &&
-			s.Display.ID > 0 && s.Display.Generation != "" && s.Display.Rotation == 0 &&
+			s.Display.ID > 0 && s.Display.Generation != "" &&
+			s.Display.Rotation >= 0 && s.Display.Rotation <= 3 &&
 			s.Frame == 0 && !s.SameFrame && len(s.RGB) == 0
 	}
 	switch s.Track {
 	case device.VisualRenderer:
-		if s.Display.ID <= 0 || s.Display.Generation == "" || s.Display.Rotation != 0 || s.Frame == 0 || s.Frame < q.Since {
+		if s.Display.ID <= 0 || s.Display.Generation == "" ||
+			s.Display.Rotation < 0 || s.Display.Rotation > 3 ||
+			s.Frame == 0 || s.Frame < q.Since {
 			return false
 		}
 		if s.SameFrame {

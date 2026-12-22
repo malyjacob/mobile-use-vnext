@@ -107,7 +107,7 @@ final class VisualSample {
         if (id < 0) return null;
         if ("geometry".equals(track)) return new byte[0];
         boolean auto = "auto".equals(track);
-        if ((auto || "renderer".equals(track)) && id > 0 && rotation == 0) {
+        if ((auto || "renderer".equals(track)) && id > 0) {
             byte[] pixels = source.render(generation, this, deadline);
             if (measure(source, instance, generation, deadline) != id) return null;
             if (pixels != null) {

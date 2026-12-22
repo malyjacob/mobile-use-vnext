@@ -17,6 +17,8 @@ $themeLogicSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vne
 $overlayPaletteSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/OverlayPalette.java'
 $overlayLogicSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/OverlayLogic.java'
 $previewLogicSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/PreviewLogic.java'
+$displayRotationMatrixSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/DisplayRotationMatrix.java'
+$rootDisplayProtocolSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/RootDisplayProtocol.java'
 $uiSnapshotCodecSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/UiSnapshotCodec.java'
 $controlCopySource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/ControlCopy.java'
 $controlWireRulesSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/ControlWireRules.java'
@@ -51,6 +53,10 @@ $controlCopyTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/ControlCop
 $controlWireRulesTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/ControlWireRulesTest.java'
 $utcOffsetCalibrationTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/UtcOffsetCalibrationTest.java'
 $previewLogicTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/PreviewLogicTest.java'
+$displayRotationMatrixTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/DisplayRotationMatrixTest.java'
+$displayRotationPolicyTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/DisplayRotationPolicyTest.java'
+$rootDisplayConnectionRotationTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/RootDisplayConnectionRotationTest.java'
+$virtualDisplayHostRotationSyncTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/VirtualDisplayHostRotationSyncTest.java'
 $previewOverlayLayoutTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/PreviewOverlayLayoutTest.java'
 $verifyEpochTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/VerifyEpochTest.java'
 $displaySyncWakeSchedulerTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/DisplaySyncWakeSchedulerTest.java'
@@ -91,6 +97,8 @@ $sources = @(
     $overlayPaletteSource,
     $overlayLogicSource,
     $previewLogicSource,
+    $displayRotationMatrixSource,
+    $rootDisplayProtocolSource,
     $uiSnapshotCodecSource,
     $controlCopySource,
     $controlWireRulesSource,
@@ -132,6 +140,10 @@ $tests = @(
     $controlWireRulesTest,
     $utcOffsetCalibrationTest,
     $previewLogicTest,
+    $displayRotationMatrixTest,
+    $displayRotationPolicyTest,
+    $rootDisplayConnectionRotationTest,
+    $virtualDisplayHostRotationSyncTest,
     $previewOverlayLayoutTest,
     $verifyEpochTest,
     $displaySyncWakeSchedulerTest,
@@ -223,6 +235,26 @@ if ($LASTEXITCODE -ne 0) {
 & $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.PreviewLogicTest
 if ($LASTEXITCODE -ne 0) {
     throw "PreviewLogicTest failed with exit code $LASTEXITCODE"
+}
+
+& $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.DisplayRotationMatrixTest
+if ($LASTEXITCODE -ne 0) {
+    throw "DisplayRotationMatrixTest failed with exit code $LASTEXITCODE"
+}
+
+& $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.DisplayRotationPolicyTest
+if ($LASTEXITCODE -ne 0) {
+    throw "DisplayRotationPolicyTest failed with exit code $LASTEXITCODE"
+}
+
+& $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.RootDisplayConnectionRotationTest
+if ($LASTEXITCODE -ne 0) {
+    throw "RootDisplayConnectionRotationTest failed with exit code $LASTEXITCODE"
+}
+
+& $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.VirtualDisplayHostRotationSyncTest
+if ($LASTEXITCODE -ne 0) {
+    throw "VirtualDisplayHostRotationSyncTest failed with exit code $LASTEXITCODE"
 }
 
 $androidResDirectory = Join-Path $PSScriptRoot 'app/src/main/res'

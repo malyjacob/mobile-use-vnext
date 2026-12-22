@@ -546,30 +546,39 @@ type appState struct {
 }
 
 type sessionState struct {
-	Projector        Projector
-	Origin           string
-	Agent            string
-	Mode             string
-	State            string
-	StartedAt        time.Time
-	ExpiresAt        time.Time
-	EndedAt          time.Time
-	Reason           string
-	Display          device.Display
-	AppInstanceID    string
-	ModeGeneration   string
-	Epoch            int64
-	Revision         int
-	CreateCommand    string
-	CreateResult     *bool
-	CreateDispatched *bool
-	CreateDelivered  bool
-	DisplayLost      bool
-	CreateError      string
-	ExpireTimer      *time.Timer
-	CleanupStarted   bool
-	ExecutionUnknown bool // diagnostic projection; the input window and shell own the barriers
-	InputIdentity    device.BootIdentity
+	Projector Projector
+	Origin    string
+	Agent     string
+	Mode      string
+	State     string
+	StartedAt time.Time
+	ExpiresAt time.Time
+	EndedAt   time.Time
+	Reason    string
+	Display   device.Display
+	// lastAppGeometry is the geometry the control App last reported during the
+	// active session. Only a real change against it is allowed to write
+	// pendingAppGeometry, so a stale in-flight heartbeat can never roll a
+	// freshly published frame geometry back.
+	lastAppGeometry device.Display
+	// pendingAppGeometry holds an App-reported geometry waiting for the current
+	// work position to be released. It is memory only and is cleared when a
+	// frame publishes its own authority.
+	pendingAppGeometry *device.Display
+	AppInstanceID      string
+	ModeGeneration     string
+	Epoch              int64
+	Revision           int
+	CreateCommand      string
+	CreateResult       *bool
+	CreateDispatched   *bool
+	CreateDelivered    bool
+	DisplayLost        bool
+	CreateError        string
+	ExpireTimer        *time.Timer
+	CleanupStarted     bool
+	ExecutionUnknown   bool // diagnostic projection; the input window and shell own the barriers
+	InputIdentity      device.BootIdentity
 	// UIAnchorDurable records that this active session already wrote a valid
 	// may-dispatch UI anchor to the recovery ledger. While the anchor matches
 	// the current display generation and execution identity, a later ordinary
@@ -601,6 +610,9 @@ type baselineState struct {
 	// part in re-numbering or delta selection.
 	DisplayID         int
 	DisplayGeneration string
+	// Screen is the public geometry of the confirmed full observation. A delta
+	// may only be expressed against a baseline with the same screen geometry.
+	Screen device.Display
 	// Tree is the confirmed compact public read tree that a delta of this
 	// baseline is expressed against. The complete internal snapshot stays with
 	// its retained observation.

@@ -493,7 +493,7 @@ func TestGestureSyncRejectsInvalidInputGeneration(t *testing.T) {
 	}
 }
 
-func TestGestureDisplayConflictRejectedBeforeClaim(t *testing.T) {
+func TestGestureDisplayConflictRejectedAfterClaim(t *testing.T) {
 	h := newHarness(t)
 	page := gesturePage{}
 	base := gesturePageStep(page)
@@ -506,15 +506,16 @@ func TestGestureDisplayConflictRejectedBeforeClaim(t *testing.T) {
 		capture.DisplayEvidence.Conflict = true
 		return capture, nil
 	}
-	h.device.scriptCaptures(conflict)
+	h.device.scriptCaptures(gesturePageStep(page))
 	start := h.startSession()
 	h.armGestureTasks()
+	h.device.scriptCaptures(conflict)
 	result := h.actP(t, "", start.Observation.ID, protocol.Operation{
 		Type: "double_tap", Target: &protocol.Target{X: 540, Y: 1200},
 	})
 	requireNotExecuted(t, result, protocol.CodeStaleScreen)
-	if status := gestureObservationStatus(h, start.Observation.ID); status != ObservationReady {
-		t.Fatalf("O status = %q, want ready", status)
+	if status := gestureObservationStatus(h, start.Observation.ID); status == ObservationReady {
+		t.Fatal("conflict after claim left the observation ready")
 	}
 }
 

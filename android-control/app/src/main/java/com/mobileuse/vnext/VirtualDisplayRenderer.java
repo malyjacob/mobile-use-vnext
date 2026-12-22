@@ -36,8 +36,8 @@ import java.util.function.Consumer;
 
 /** 消费虚拟屏缓冲区，并按需单路直绘到可更换的预览窗口。 */
 final class VirtualDisplayRenderer implements AutoCloseable {
-    static final int SINK_ACTIVITY = 1;
-    static final int SINK_PIP = 2;
+    static final int SINK_ACTIVITY = DisplayRotationMatrix.SINK_ACTIVITY;
+    static final int SINK_PIP = DisplayRotationMatrix.SINK_PIP;
 
     private static final long SINK_RELEASE_TIMEOUT_NS = TimeUnit.MILLISECONDS.toNanos(200);
     private static final int GL_SAMPLE_MS = 150;
@@ -70,8 +70,8 @@ final class VirtualDisplayRenderer implements AutoCloseable {
     private final HandlerThread glThread = new HandlerThread("control-display-gl");
     private final Handler glHandler;
     private final Object sinkLock = new Object();
-    private final SinkSlot activitySink = new SinkSlot(16_666_666L);
-    private final SinkSlot pipSink = new SinkSlot(33_333_333L);
+    private final SinkSlot activitySink = new SinkSlot(SINK_ACTIVITY, 16_666_666L);
+    private final SinkSlot pipSink = new SinkSlot(SINK_PIP, 33_333_333L);
     private volatile boolean closing;
     private volatile boolean available;
     private volatile boolean powerInteractive = true;
@@ -85,6 +85,7 @@ final class VirtualDisplayRenderer implements AutoCloseable {
     private final Map<SurfaceTexture, Sink> failedSinks = new IdentityHashMap<>();
     private final Set<String> loggedFailures = ConcurrentHashMap.newKeySet();
     private final float[] transform = new float[16];
+    private final float[] composite = new float[16];
     private final VisualGlSampler thumbnails = new VisualGlSampler();
     private final Runnable redraw = this::drawLatestFrame;
     private EGLDisplay display = EGL14.EGL_NO_DISPLAY;
@@ -125,6 +126,22 @@ final class VirtualDisplayRenderer implements AutoCloseable {
 
     void activateGeneration(Generation generation) {
         activeGeneration.set(generation);
+    }
+
+    /**
+     * 同步当前活动代次的显示旋转角（Surface.ROTATION_0/90/180/270）。
+     * 旋转角变化即使帧序号不变（静态 0↔2 / 1↔3）也会触发一次重绘。
+     */
+    void setGenerationRotation(String generation, int rotation) {
+        if (generation == null || !DisplayRotationMatrix.isValidRotation(rotation) || closing) {
+            return;
+        }
+        Generation active = activeGeneration.get();
+        if (active == null || !active.id.equals(generation) || active.rotation == rotation) {
+            return;
+        }
+        active.rotation = rotation;
+        glHandler.post(this::drawLatestFrame);
     }
 
     void deactivateGeneration(String generation) {
@@ -380,8 +397,9 @@ final class VirtualDisplayRenderer implements AutoCloseable {
     byte[] sample(String id, VisualSample request, VisualDeadline deadline) {
         Generation current = activeGeneration.get();
         if (closing || !available || current == null || !current.id.equals(id)
-                || current.width != request.size.width || current.height != request.size.height
-                || request.rotation != 0 || !deadline.live()) return null;
+                || !DisplayRotationMatrix.matchesRequestSize(request.rotation,
+                        current.width, current.height, request.size.width, request.size.height)
+                || !deadline.live()) return null;
         long until = SystemClock.elapsedRealtime() + Math.min(GL_SAMPLE_MS, deadline.remaining());
         BooleanSupplier active = () -> !closing && available && current == activeGeneration.get()
                 && SystemClock.elapsedRealtime() < until && deadline.live();
@@ -391,7 +409,7 @@ final class VirtualDisplayRenderer implements AutoCloseable {
                     || GLES20.glGetError() != GLES20.GL_NO_ERROR || !active.getAsBoolean()) {
                 return null;
             }
-            Size actual = new Size(current.width, current.height, request.max);
+            Size actual = new Size(request.size.width, request.size.height, request.max);
             if ("auto".equals(request.track) && current.frames.awaitingFirstFrame()) {
                 return actual.noFrame();
             }
@@ -399,7 +417,8 @@ final class VirtualDisplayRenderer implements AutoCloseable {
             long frame = current.frames.sequence;
             if (frame == request.since) return actual.frame(frame, true);
             current.texture.getTransformMatrix(transform);
-            return thumbnails.read(actual, frame, current.textureName, transform, quad, active);
+            DisplayRotationMatrix.compose(transform, request.rotation, composite);
+            return thumbnails.read(actual, frame, current.textureName, composite, quad, active);
         });
         if (!glHandler.post(read)) return null;
         try {
@@ -423,8 +442,11 @@ final class VirtualDisplayRenderer implements AutoCloseable {
         SinkSlot slot = pickActiveSink();
         if (slot == null) return;
         Sink sink = slot.bound;
-        if (sink.lastDrawnGeneration == generation
-                && sink.lastDrawnFrame == generation.frames.sequence) return;
+        int rotation = generation.rotation;
+        if (!DisplayRotationMatrix.needsRedraw(sink.lastDrawnGeneration == generation,
+                sink.lastDrawnFrame, generation.frames.sequence, sink.lastDrawnRotation, rotation)) {
+            return;
+        }
         long now = System.nanoTime();
         long remaining = slot.frameIntervalNs - (now - sink.lastDrawNs);
         if (sink.lastDrawnGeneration != null && remaining > 0) {
@@ -437,12 +459,13 @@ final class VirtualDisplayRenderer implements AutoCloseable {
         String code = SURFACE_FAILED;
         try {
             require(makeCurrent(sink.eglSurface));
-            drawQuad(generation, sink);
+            drawQuad(generation, sink, slot.sinkId, rotation);
             code = SWAP_FAILED;
             require(EGL14.eglSwapBuffers(display, sink.eglSurface));
             sink.lastDrawNs = now;
             sink.lastDrawnGeneration = generation;
             sink.lastDrawnFrame = generation.frames.sequence;
+            sink.lastDrawnRotation = rotation;
         } catch (RuntimeException failure) {
             logFailure(code);
             destroySink(slot, sink);
@@ -451,14 +474,16 @@ final class VirtualDisplayRenderer implements AutoCloseable {
         }
     }
 
-    private void drawQuad(Generation generation, Sink sink) {
+    private void drawQuad(Generation generation, Sink sink, int sinkId, int rotation) {
         generation.texture.getTransformMatrix(transform);
+        DisplayRotationMatrix.compose(transform,
+                DisplayRotationMatrix.effectiveRotation(sinkId, rotation), composite);
         GLES20.glViewport(0, 0, sink.width, sink.height);
         GLES20.glUseProgram(program);
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
         GLES20.glBindTexture(OES, generation.textureName);
         GLES20.glUniform1i(textureLocation, 0);
-        GLES20.glUniformMatrix4fv(transformLocation, 1, false, transform, 0);
+        GLES20.glUniformMatrix4fv(transformLocation, 1, false, composite, 0);
         quad.position(0);
         GLES20.glVertexAttribPointer(positionLocation, 2, GLES20.GL_FLOAT, false, 16, quad);
         quad.position(2);
@@ -662,6 +687,7 @@ final class VirtualDisplayRenderer implements AutoCloseable {
         private boolean attached;
         private int textureName;
         private final int width, height;
+        private volatile int rotation;
         private final VisualSample.Frames frames = new VisualSample.Frames();
 
         private Generation(String id, SurfaceTexture texture, Surface surface, int width, int height) {
@@ -674,12 +700,14 @@ final class VirtualDisplayRenderer implements AutoCloseable {
     }
 
     private static final class SinkSlot {
+        final int sinkId;
         final long frameIntervalNs;
         // GL 线程写入 bound，UI 只在 sinkLock 内读取/标记销毁归属。
         Sink requested;
         Sink bound;
 
-        SinkSlot(long frameIntervalNs) {
+        SinkSlot(int sinkId, long frameIntervalNs) {
+            this.sinkId = sinkId;
             this.frameIntervalNs = frameIntervalNs;
         }
     }
@@ -695,6 +723,7 @@ final class VirtualDisplayRenderer implements AutoCloseable {
         long lastDrawNs;
         Generation lastDrawnGeneration;
         long lastDrawnFrame = -1;
+        int lastDrawnRotation = -1;
 
         Sink(SurfaceTexture texture, int width, int height) {
             this.texture = texture;

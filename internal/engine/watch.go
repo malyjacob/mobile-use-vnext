@@ -75,6 +75,7 @@ func (e *Engine) runWatch(work *workState, op *operationState, fps float64, fram
 	if probeErr != nil || !probe.Exists || probe.SFID == 0 {
 		return fail(protocol.NewError(503, protocol.CodeDisplayUnavailable, "目标屏幕不可用"))
 	}
+	e.alignWorkDisplayFromProbe(work, probe)
 	if e.watchEncoder == nil {
 		return fail(imageEncodeError(nil))
 	}
@@ -87,8 +88,8 @@ func (e *Engine) runWatch(work *workState, op *operationState, fps float64, fram
 	if captureErr != nil {
 		return fail(captureErr)
 	}
-	if !e.verifyImageTarget(work.Ctx, target, probe.SFID) {
-		return fail(protocol.NewError(503, protocol.CodeDisplayUnavailable, "目标屏幕不可用"))
+	if apiErr := e.verifyImageTargetWithGeometry(work.Ctx, target, probe.SFID, work.Display); apiErr != nil {
+		return fail(apiErr)
 	}
 	e.setOperationPhase(op, "image")
 	e.setWorkPhase(work, "watch.image")

@@ -506,6 +506,14 @@ func (e *Engine) completeWaitCapture(ctx context.Context, work *workState,
 		publication.public = failedObservation(coreErr, imageFailure(imageErr), nil)
 		return publication, coreErr
 	}
+	// The probe may already carry the confirmed geometry of a completed
+	// rotation whose heartbeat has not reached the session yet. It is the best
+	// available geometry for a read-only image when the tree read fails.
+	effectiveDisplay := session.Display
+	if probe.HasGeometry {
+		effectiveDisplay.Width, effectiveDisplay.Height, effectiveDisplay.Rotation =
+			probe.Width, probe.Height, probe.Rotation
+	}
 
 	attempt := &imageAttempt{}
 	if req.Image {
@@ -533,11 +541,11 @@ func (e *Engine) completeWaitCapture(ctx context.Context, work *workState,
 	}
 	publication.quality = waitQualityOf(e.cfg.Wait, run, source)
 	if tree == nil {
-		e.encodeImage(attempt, session)
+		e.encodeImageForDisplay(attempt, effectiveDisplay)
 		if attempt.meta != nil {
 			attempt.meta.CapturedAt = formatter.formatSeconds(attempt.source.CapturedAt)
 			attempt.meta.Base64 = encodeBase64(attempt.data)
-			screen := screenOf(session.Display)
+			screen := screenOf(effectiveDisplay)
 			publication.public = failedObservation(coreErr, attempt.meta, screen)
 			return publication, coreErr
 		}
@@ -551,7 +559,7 @@ func (e *Engine) completeWaitCapture(ctx context.Context, work *workState,
 		return publication, coreErr
 	}
 
-	e.encodeImage(attempt, session)
+	e.encodeImageForDisplay(attempt, tree.capture.Display)
 	if attempt.meta != nil {
 		if staleErr := e.staleImage(attempt.source, tree.capture.CapturedAt); staleErr != nil {
 			attempt.meta, attempt.data = nil, nil

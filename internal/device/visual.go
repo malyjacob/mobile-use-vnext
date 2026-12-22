@@ -24,7 +24,9 @@ func (q VisualRequest) Valid() bool {
 	case VisualAuto, VisualScreencap, VisualGeometry:
 		return q.Since == 0
 	case VisualRenderer:
-		return d.ID > 0 && d.Rotation == 0 && d.Generation != ""
+		// The renderer track follows the logical rotation; the generic check
+		// above already bounds Rotation to [0, 3].
+		return d.ID > 0 && d.Generation != ""
 	}
 	return false
 }

@@ -19,6 +19,7 @@ public final class ShizukuBridgeRulesTest {
         testScreenshotTimeoutStatus();
         testBoundedStreamBuffer();
         testProposal06Parameters();
+        testVisualSampleRotationGate();
         System.out.println("ShizukuBridgeRulesTest passed");
     }
 
@@ -125,6 +126,25 @@ public final class ShizukuBridgeRulesTest {
                 "overflow is not a timeout");
         check(!ShizukuBridgeRules.isScreenshotTimeout(0, false),
                 "a successful process is not a timeout");
+    }
+
+    private static void testVisualSampleRotationGate() {
+        String sfid = "18446744073709551615";
+        for (int rotation = 0; rotation <= 3; rotation++) {
+            String command = "track=renderer&max=160&since=7&w=1080&h=2400&rot="
+                    + rotation + "&until=2000";
+            check(ShizukuBridgeRules.validParameters(
+                            "visual_sample", command, sfid, "", 0, RUN_ID, BOOT_ID),
+                    "renderer track accepts rotation " + rotation);
+            check(!ShizukuBridgeRules.validParameters(
+                            "visual_sample", command, sfid, "", 0, "", BOOT_ID),
+                    "renderer track still requires a create command at rotation " + rotation);
+        }
+        check(!ShizukuBridgeRules.validParameters(
+                        "visual_sample",
+                        "track=renderer&max=160&since=7&w=1080&h=2400&rot=4&until=2000",
+                        sfid, "", 0, RUN_ID, BOOT_ID),
+                "renderer track rejects rotation 4");
     }
 
     private static void testBoundedStreamBuffer() {

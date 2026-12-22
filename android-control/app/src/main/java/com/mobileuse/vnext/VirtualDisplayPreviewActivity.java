@@ -189,13 +189,19 @@ public final class VirtualDisplayPreviewActivity extends Activity implements Tex
     }
 
     private void fitCanvas() {
-        if (display == null || display.width <= 0 || display.height <= 0) return;
+        if (display == null) return;
+        // 全屏预览页保持原自然竖长画布框（理解 2）：横屏逻辑宽高只影响顶栏文案与 GL 满幅旋转，
+        // 不把画布框压成横条。
+        int naturalWidth = display.naturalWidth > 0 ? display.naturalWidth : display.width;
+        int naturalHeight = display.naturalHeight > 0 ? display.naturalHeight : display.height;
+        if (naturalWidth <= 0 || naturalHeight <= 0) return;
         int availableWidth = stage.getWidth() - stage.getPaddingLeft() - stage.getPaddingRight();
         int availableHeight = stage.getHeight() - stage.getPaddingTop() - stage.getPaddingBottom();
         if (availableWidth <= 0 || availableHeight <= 0) return;
-        double scale = Math.min(availableWidth / (double) display.width, availableHeight / (double) display.height);
-        int width = Math.max(1, (int) Math.round(display.width * scale));
-        int height = Math.max(1, (int) Math.round(display.height * scale));
+        double scale = Math.min(availableWidth / (double) naturalWidth,
+                availableHeight / (double) naturalHeight);
+        int width = Math.max(1, (int) Math.round(naturalWidth * scale));
+        int height = Math.max(1, (int) Math.round(naturalHeight * scale));
         FrameLayout.LayoutParams layout = (FrameLayout.LayoutParams) canvasFrame.getLayoutParams();
         if (layout.width == width && layout.height == height) return;
         layout.width = width;

@@ -619,13 +619,14 @@ func rebindPostWriteTextTarget(before *device.Capture, want *device.RawNode,
 }
 
 // textSubmitCaptureTrusted requires the post-write frame to carry the exact
-// display identity the submission was authorized for. A frame from another
-// display instance or with different dimensions cannot name the same window.
+// display identity and geometry the submission was authorized for, with no
+// conflicting display readings. A frame from another display instance, another
+// orientation or with a display conflict cannot name the same window.
 func textSubmitCaptureTrusted(capture *device.Capture, display device.Display) bool {
 	return capture != nil && capture.Display.ID == display.ID &&
 		capture.Display.Generation == display.Generation &&
-		capture.Display.Width == display.Width &&
-		capture.Display.Height == display.Height
+		sameScreenGeometry(capture.Display, display) &&
+		!capture.DisplayEvidence.Conflict
 }
 
 // textSubmitDisplayCurrent compares the admission-time display snapshot with
@@ -636,8 +637,7 @@ func (e *Engine) textSubmitDisplayCurrent(work *workState, display device.Displa
 	current := e.sessionForWork(work)
 	return current != nil && current.Display.ID == display.ID &&
 		current.Display.Generation == display.Generation &&
-		current.Display.Width == display.Width &&
-		current.Display.Height == display.Height
+		sameScreenGeometry(current.Display, display)
 }
 
 // textSubmitError builds the one controlled partial submission error. The

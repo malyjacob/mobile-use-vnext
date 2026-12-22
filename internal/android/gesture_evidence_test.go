@@ -21,7 +21,9 @@ func TestParseHierarchyFramePrivateGestureEvidence(t *testing.T) {
 		<node class="android.widget.FrameLayout" display-id="12" window-id="12"
 			screen-bounds="[0,0][1080,2400]" bounds="[0,0][1080,2400]" visible-to-user="true"/>
 	</hierarchy>`
-	frame, err := parseHierarchyFrame([]byte(xml), 12, 1080, 2400)
+	frame, err := parseHierarchyFrame([]byte(xml), device.Display{
+		ID: 12, Generation: "abc", Width: 1080, Height: 2400,
+	})
 	if err != nil {
 		t.Fatalf("parseHierarchyFrame: %v", err)
 	}
@@ -80,7 +82,9 @@ func TestParseHierarchyFrameMissingAndConflictingEvidence(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			xml := tc.root + `<node class="android.widget.FrameLayout" display-id="12"
 				bounds="[0,0][100,100]" visible-to-user="true"/></hierarchy>`
-			frame, err := parseHierarchyFrame([]byte(xml), 12, 1080, 2400)
+			frame, err := parseHierarchyFrame([]byte(xml), device.Display{
+				ID: 12, Generation: "abc", Width: 1080, Height: 2400,
+			})
 			if err != nil {
 				t.Fatalf("parseHierarchyFrame: %v", err)
 			}
@@ -103,7 +107,7 @@ func TestParseHierarchyFrameWindowOverflow(t *testing.T) {
 			index, index)
 	}
 	xml := `<hierarchy window-list="ok"><windows>` + windows.String() + `</windows></hierarchy>`
-	frame, err := parseHierarchyFrame([]byte(xml), 0, 10, 10)
+	frame, err := parseHierarchyFrame([]byte(xml), device.Display{ID: 0, Width: 10, Height: 10})
 	if err != nil {
 		t.Fatalf("parseHierarchyFrame: %v", err)
 	}
