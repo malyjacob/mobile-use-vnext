@@ -5,9 +5,11 @@ import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.NotificationManager;
+import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipDescription;
 import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
@@ -49,6 +51,12 @@ import android.window.OnBackInvokedDispatcher;
 
 import org.json.JSONObject;
 
+import java.io.File;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.regex.Pattern;
 
 import rikka.shizuku.Shizuku;
@@ -63,6 +71,9 @@ public final class MainActivity extends Activity {
     private static final int CONTROL_NOTIFICATION_PERMISSION = 1;
     private static final int MESSAGE_NOTIFICATION_PERMISSION = 2;
     private static final int SHIZUKU_PERMISSION_REQUEST = 0x5348;
+    private static final int REQ_EXPORT_LOGS = 0x4C47;
+    private static final DateTimeFormatter EXPORT_FILE_TIME =
+            DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'").withZone(ZoneOffset.UTC);
     private static final long ACCESS_TOKEN_WAIT_MS = 8000L;
     private static final long BACKGROUND_START_COALESCE_MS = 1000L;
     private static final Pattern ACCESS_TOKEN_FORMAT = Pattern.compile("[0-9a-f]{64}");
@@ -102,6 +113,8 @@ public final class MainActivity extends Activity {
     private boolean backRegistered;
     private boolean resolvedDark;
     private boolean shizukuPermissionListenerRegistered;
+    private boolean exportingLogs;
+    private boolean suppressNextAutoStartForExport;
     private int backgroundColor;
     private String pendingNavigationRoute;
     private String lastSnapshotJson;
@@ -153,8 +166,12 @@ public final class MainActivity extends Activity {
         }
         started = true;
         application.reportMainActivityVisibility(lifecycleIdentity, true);
-        // 用户把 App 带回前台即表达“后台应当运行”；先同步 commit 再合并提交启动。
-        ensureBackgroundStart(false);
+        if (suppressNextAutoStartForExport) {
+            suppressNextAutoStartForExport = false;
+        } else {
+            // 用户把 App 带回前台即表达“后台应当运行”；先同步 commit 再合并提交启动。
+            ensureBackgroundStart(false);
+        }
         application.subscribeAccessToken(accessTokenListener);
         registerShizukuPermissionListener();
         if (webReady) {
@@ -1016,6 +1033,81 @@ public final class MainActivity extends Activity {
         if (application.state().backgroundRunning) {
             startService(new Intent(this, ControlService.class).setAction(ControlService.ACTION_REFRESH));
         }
+    }
+
+    void exportLogs() {
+        if (exportingLogs) {
+            showToast("正在导出日志");
+            return;
+        }
+        File logsDir = new File(new File(getFilesDir(), SelfDeployConfig.DIRECTORY), "logs");
+        if (!LogBundleExporter.hasAnyExportableLog(logsDir)) {
+            showToast("暂无可导出的服务日志");
+            return;
+        }
+        exportingLogs = true;
+        if (!ControlLifecycle.readBackgroundWanted(this)) {
+            suppressNextAutoStartForExport = true;
+        }
+        String timestamp = EXPORT_FILE_TIME.format(Instant.now());
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("application/zip");
+        intent.putExtra(Intent.EXTRA_TITLE, "mobile-use-logs-" + timestamp + ".zip");
+        try {
+            // Must use native startActivityForResult so PrimaryDisplayUi.open's NEW_TASK flag
+            // does not break result delivery to onActivityResult.
+            startActivityForResult(intent, REQ_EXPORT_LOGS, PrimaryDisplayUi.options());
+        } catch (ActivityNotFoundException unavailable) {
+            exportingLogs = false;
+            suppressNextAutoStartForExport = false;
+            showToast("当前系统不支持文件导出");
+        } catch (RuntimeException unavailable) {
+            exportingLogs = false;
+            suppressNextAutoStartForExport = false;
+            showToast("导出日志失败");
+        }
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQ_EXPORT_LOGS) {
+            return;
+        }
+        Uri uri = resultCode == RESULT_OK && data != null ? data.getData() : null;
+        if (uri == null || application == null) {
+            exportingLogs = false;
+            return;
+        }
+        final Context appContext = getApplicationContext();
+        final File logsDir = new File(new File(appContext.getFilesDir(), SelfDeployConfig.DIRECTORY), "logs");
+        ControlState state = application.state();
+        final boolean liveSnapshot = state.backgroundRunning;
+        final String serviceInstanceId = state.fresh() ? state.serviceInstanceId : null;
+        final String releaseVersion = GeneratedVersion.RELEASE_VERSION;
+        final String contractVersion = GeneratedVersion.CONTRACT_VERSION;
+        Thread worker = new Thread(() -> {
+            boolean ok = false;
+            try (OutputStream out = appContext.getContentResolver().openOutputStream(uri)) {
+                if (out != null) {
+                    LogBundleExporter.exportZip(
+                            out, logsDir, releaseVersion, contractVersion,
+                            liveSnapshot, serviceInstanceId);
+                    ok = true;
+                }
+            } catch (IOException | RuntimeException failure) {
+                ok = false;
+            }
+            final boolean exported = ok;
+            mainHandler.post(() -> {
+                exportingLogs = false;
+                if (!destroyed) {
+                    showToast(exported ? "已导出日志压缩包" : "导出日志失败");
+                }
+            });
+        }, "export-logs");
+        worker.setDaemon(true);
+        worker.start();
     }
 
     void openOverlaySettings() {

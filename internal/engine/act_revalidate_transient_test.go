@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -130,21 +129,32 @@ func TestActRevalidateTransientSingleRetryAndStop(t *testing.T) {
 				if tc.code == "" {
 					proposalRequireExecuted(t, result)
 					logger.Close()
-					attempt := "attempt=1"
+					attempt := 1
 					if tc.captures == 2 {
-						attempt = "attempt=2"
+						attempt = 2
 					}
-					var targetEvents, recoveryEvents []string
-					for _, line := range strings.Split(logged.String(), "\n") {
-						if strings.Contains(line, " act.auto_recovery ") {
-							recoveryEvents = append(recoveryEvents, line)
+					events := parseEngineEvents(t, logged.String())
+					recoveryEvents := filterEngineEvents(events, "act.auto_recovery")
+					var provenTargetEvents, rejectedTargetEvents []map[string]any
+					for _, ev := range filterEngineEvents(events, "act.target") {
+						if ev["operation_id"] != result.OperationID {
+							continue
 						}
-						if strings.Contains(line, " act.target ") && strings.Contains(line, `operation_id="`+result.OperationID+`"`) {
-							targetEvents = append(targetEvents, line)
+						if ev["outcome"] == "rejected" {
+							rejectedTargetEvents = append(rejectedTargetEvents, ev)
+						} else {
+							provenTargetEvents = append(provenTargetEvents, ev)
 						}
 					}
-					if len(targetEvents) != 1 || !strings.Contains(targetEvents[0], attempt) {
-						t.Fatalf("act.target events = %v, want one with %s", targetEvents, attempt)
+					if len(provenTargetEvents) != 1 || !hasEventFields(provenTargetEvents[0], map[string]any{"attempt": attempt}) {
+						t.Fatalf("proven act.target events = %v, want one with attempt=%d", provenTargetEvents, attempt)
+					}
+					if tc.captures == 2 {
+						if len(rejectedTargetEvents) != 1 || !hasEventFields(rejectedTargetEvents[0], map[string]any{"attempt": 1, "reason": "target_missing"}) {
+							t.Fatalf("rejected act.target events = %v, want attempt=1 reason=target_missing", rejectedTargetEvents)
+						}
+					} else if len(rejectedTargetEvents) != 0 {
+						t.Fatalf("unexpected rejected act.target events on first-frame success: %v", rejectedTargetEvents)
 					}
 					if tc.captures == 2 {
 						want := protocol.AutoRecoveryView{Strategy: protocol.AutoRecoveryTransientRetry,
@@ -156,15 +166,25 @@ func TestActRevalidateTransientSingleRetryAndStop(t *testing.T) {
 							t.Fatalf("want exactly one recovery event: %v", recoveryEvents)
 						}
 						event := recoveryEvents[0]
-						for _, field := range []string{`strategy="transient_retry"`, `attempt=2`, `outcome="proven"`,
-							`reason="target_missing"`, `ms=150`, `operation_id="Ptransient"`,
-							`observation_id="` + start.Observation.ID + `"`} {
-							if !strings.Contains(event, field) {
-								t.Fatalf("recovery event missing %s: %q", field, event)
-							}
+						wantFields := map[string]any{
+							"strategy":       "transient_retry",
+							"attempt":        2,
+							"outcome":        "proven",
+							"reason":         "target_missing",
+							"ms":             150,
+							"operation_id":   "Ptransient",
+							"observation_id": start.Observation.ID,
 						}
-						if strings.Contains(event, "ref=") || strings.Contains(event, targetLabel) || strings.Contains(event, `"`+button.Ref+`"`) {
-							t.Fatalf("recovery event leaked target details: %q", event)
+						if !hasEventFields(event, wantFields) {
+							t.Fatalf("recovery event %v missing expected fields %v", event, wantFields)
+						}
+						if _, hasRef := event["ref"]; hasRef {
+							t.Fatalf("recovery event leaked ref: %v", event)
+						}
+						for _, v := range event {
+							if s, ok := v.(string); ok && (s == targetLabel || s == button.Ref) {
+								t.Fatalf("recovery event leaked target details: %v", event)
+							}
 						}
 						requireRecoveryReplay(t, h, request, result)
 					} else if len(recoveryEvents) != 0 || result.AutoRecovery != nil {

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"reflect"
 	"strings"
@@ -247,7 +246,7 @@ func TestAppStrictAdmission(t *testing.T) {
 		testCase := testCase
 		t.Run(testCase.name, func(t *testing.T) {
 			fake := newTestDeviceService(t)
-			adapter := &adapter{client: newTestDeviceClient(t, fake), logger: slog.New(slog.DiscardHandler)}
+			adapter := &adapter{client: newTestDeviceClient(t, fake)}
 			execution := adapter.run(context.Background(), testDefinitionByName(t, "app"), []byte(testCase.body))
 			if !execution.admission || execution.result == nil || execution.result.Error == nil ||
 				execution.result.Error.Code != protocol.CodeInvalidRequest {
@@ -275,7 +274,7 @@ func TestAppFindArrayForwarding(t *testing.T) {
 		const response = `{"operation_id":%q,"app":{"kind":"find","items":[],"total":0,"truncated":false,"captured_at":"2026-11-12T03:00:00+08:00"}}`
 		writeTestJSON(w, http.StatusOK, fmt.Sprintf(response, testOperationHeader(r)))
 	})
-	a := &adapter{client: newTestDeviceClient(t, fake), logger: slog.New(slog.DiscardHandler)}
+	a := &adapter{client: newTestDeviceClient(t, fake)}
 	const body = `{"kind":"find","query":["设置"," Settings ","设置"]}`
 	out := a.handle(context.Background(), testDefinitionByName(t, "app"), []byte(body))
 	if requests := fake.requestsFor("app"); out.IsError || len(requests) != 1 || requests[0].Body != body {
@@ -569,7 +568,7 @@ func TestAppResultParityAcrossModes(t *testing.T) {
 			fake.setHandler("app", func(writer http.ResponseWriter, request *http.Request, body string) {
 				writeTestJSON(writer, http.StatusOK, fmt.Sprintf(fixture.service, testOperationHeader(request)))
 			})
-			adapter := &adapter{client: newTestDeviceClient(t, fake), logger: slog.New(slog.DiscardHandler)}
+			adapter := &adapter{client: newTestDeviceClient(t, fake)}
 			for _, mode := range []ResultMode{ResultModeText, ResultModeStructured, ResultModeBoth} {
 				mode := mode
 				t.Run(mode.String(), func(t *testing.T) {
@@ -718,7 +717,7 @@ func TestAppCancelledQueryKnownResultStaysError(t *testing.T) {
 func TestCancellationAppQueryDoesNotEnd(t *testing.T) {
 	fake := newTestDeviceService(t)
 	fake.setHandler("app", fake.blockTestUntilStopped)
-	adapter := &adapter{client: newTestDeviceClient(t, fake), logger: slog.New(slog.DiscardHandler)}
+	adapter := &adapter{client: newTestDeviceClient(t, fake)}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	resultChannel := make(chan *execution, 1)
@@ -778,7 +777,7 @@ func TestCancellationAppQueryDoesNotEnd(t *testing.T) {
 func TestCancellationAppQueryKeepsKnownFacts(t *testing.T) {
 	fake := newTestDeviceService(t)
 	fake.setHandler("end", testEndHandler())
-	adapter := &adapter{client: newTestDeviceClient(t, fake), logger: slog.New(slog.DiscardHandler)}
+	adapter := &adapter{client: newTestDeviceClient(t, fake)}
 	ready := make(chan struct{})
 	release := make(chan struct{})
 	var source *protocol.Result
@@ -871,7 +870,7 @@ func TestCancellationAppMutationKeepsBoundedEnd(t *testing.T) {
 	fake := newTestDeviceService(t)
 	fake.setHandler("app", fake.blockTestUntilStopped)
 	fake.setHandler("end", testEndHandler())
-	adapter := &adapter{client: newTestDeviceClient(t, fake), logger: slog.New(slog.DiscardHandler)}
+	adapter := &adapter{client: newTestDeviceClient(t, fake)}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	resultChannel := make(chan *execution, 1)
@@ -928,7 +927,7 @@ func TestCancellationAppMutationKeepsBoundedEnd(t *testing.T) {
 func TestEndToolPassesAllowBorrowed(t *testing.T) {
 	fake := newTestDeviceService(t)
 	fake.setHandler("end", testEndHandler())
-	adapter := &adapter{client: newTestDeviceClient(t, fake), logger: slog.New(slog.DiscardHandler)}
+	adapter := &adapter{client: newTestDeviceClient(t, fake)}
 	ctx, cancel := context.WithTimeout(context.Background(), mcpTestTimeout)
 	defer cancel()
 	execution := adapter.run(ctx, testDefinitionByName(t, "end"),
@@ -959,7 +958,7 @@ func TestAppTransportFailureKeepsKindOnly(t *testing.T) {
 			fake.setHandler("app", func(writer http.ResponseWriter, request *http.Request, body string) {
 				writer.WriteHeader(http.StatusBadGateway)
 			})
-			adapter := &adapter{client: newTestDeviceClient(t, fake), logger: slog.New(slog.DiscardHandler)}
+			adapter := &adapter{client: newTestDeviceClient(t, fake)}
 			execution := adapter.run(context.Background(), testDefinitionByName(t, "app"), []byte(testCase.body))
 			if execution.result.App == nil || execution.result.App.Kind != testCase.kind {
 				t.Fatalf("transport failure did not keep kind metadata: %#v", execution.result.App)
@@ -995,7 +994,7 @@ func TestAppQuerySummaryKeepsKindWithoutOutcome(t *testing.T) {
 	fake.setHandler("app", func(writer http.ResponseWriter, request *http.Request, body string) {
 		writeTestJSON(writer, http.StatusOK, `{"operation_id":"P1","operation_state":"finished","phase":"query_cancelled","app":{"kind":"list"}}`)
 	})
-	adapter := &adapter{client: newTestDeviceClient(t, fake), logger: slog.New(slog.DiscardHandler)}
+	adapter := &adapter{client: newTestDeviceClient(t, fake)}
 	for _, mode := range []ResultMode{ResultModeText, ResultModeStructured, ResultModeBoth} {
 		execution := adapter.run(context.Background(), testDefinitionByName(t, "app"), []byte(`{"kind":"list","reference":"P1"}`))
 		if execution.isError("app") {

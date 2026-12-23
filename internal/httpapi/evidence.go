@@ -82,11 +82,11 @@ func decodeEvidence(body []byte, export bool) (evidenceRequest, *protocol.APIErr
 func (s *Server) evidenceVersion(w http.ResponseWriter, r *http.Request) bool {
 	w.Header().Set("Cache-Control", "no-store")
 	if r.Header.Get(EvidenceVersionHeader) != "1" {
-		writeAPIError(w, protocol.NewError(409, "evidence_version_mismatch", "维护版本不匹配"))
+		writeAPIErrorCtx(w, r, protocol.NewError(409, "evidence_version_mismatch", "维护版本不匹配"))
 		return false
 	}
 	if r.Header.Get(EvidenceInstanceHeader) != s.engine.InstanceID() {
-		writeAPIError(w, protocol.NewError(409, "evidence_instance_mismatch", "维护服务实例不匹配"))
+		writeAPIErrorCtx(w, r, protocol.NewError(409, "evidence_instance_mismatch", "维护服务实例不匹配"))
 		return false
 	}
 	return true
@@ -96,13 +96,13 @@ func (s *Server) evidence(w http.ResponseWriter, r *http.Request, p string) {
 	if !s.evidenceVersion(w, r) {
 		return
 	}
-	body, ok := readBody(w, r, 8<<10)
+	body, ok := readBodyCtx(w, r, 8<<10)
 	if !ok {
 		return
 	}
 	req, apiErr := decodeEvidence(body, false)
 	if apiErr != nil {
-		writeAPIError(w, apiErr)
+		writeAPIErrorCtx(w, r, apiErr)
 		return
 	}
 	switch req.Kind {
@@ -110,20 +110,20 @@ func (s *Server) evidence(w http.ResponseWriter, r *http.Request, p string) {
 		writeJSON(w, 200, s.engine.EvidenceStatus(s.cfg.AgentName))
 	case "discard":
 		if apiErr := s.engine.DiscardEvidence(s.cfg.AgentName, req.Reference, req.Generation); apiErr != nil {
-			writeAPIError(w, apiErr)
+			writeAPIErrorCtx(w, r, apiErr)
 			return
 		}
 		writeJSON(w, 200, map[string]string{"state": "discarded"})
 	case "capture":
 		release, ok := s.delivery.acquire(deliveryReserveTree)
 		if !ok {
-			writeAPIError(w, protocol.NewError(503, protocol.CodeDeliveryUnavailable, "结果交付容量不足"))
+			s.rejectDelivery(w, r, "evidence", "结果交付容量不足")
 			return
 		}
 		defer release()
 		result, apiErr := s.engine.CaptureEvidence(r.Context(), s.cfg.AgentName, p, req.Reference, req.Generation)
 		if apiErr != nil {
-			writeAPIError(w, apiErr)
+			writeAPIErrorCtx(w, r, apiErr)
 			return
 		}
 		writeJSONDelivery(w, 200, result)
@@ -134,30 +134,30 @@ func (s *Server) evidenceExport(w http.ResponseWriter, r *http.Request, p string
 	if !s.evidenceVersion(w, r) {
 		return
 	}
-	body, ok := readBody(w, r, 8<<10)
+	body, ok := readBodyCtx(w, r, 8<<10)
 	if !ok {
 		return
 	}
 	req, apiErr := decodeEvidence(body, true)
 	if apiErr != nil {
-		writeAPIError(w, apiErr)
+		writeAPIErrorCtx(w, r, apiErr)
 		return
 	}
 	x, apiErr := s.engine.OpenEvidenceExport(r.Context(), s.cfg.AgentName, req.Reference)
 	if apiErr != nil {
-		writeAPIError(w, apiErr)
+		writeAPIErrorCtx(w, r, apiErr)
 		return
 	}
 	defer x.Close()
 	manifest, err := x.Manifest()
 	if err != nil {
-		writeAPIError(w, protocol.NewError(409, "evidence_unavailable", "维护证据不可用"))
+		writeAPIErrorCtx(w, r, protocol.NewError(409, "evidence_unavailable", "维护证据不可用"))
 		return
 	}
 	controller := http.NewResponseController(w)
 	deadline, _ := x.Context.Deadline()
 	if err := controller.SetWriteDeadline(deadline); err != nil {
-		writeAPIError(w, protocol.NewError(503, "evidence_unavailable", "维护传输不可用"))
+		writeAPIErrorCtx(w, r, protocol.NewError(503, "evidence_unavailable", "维护传输不可用"))
 		return
 	}
 	finishCancellation := evidenceWriteCancellation(x.Context, controller)

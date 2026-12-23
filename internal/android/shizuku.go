@@ -521,6 +521,11 @@ func (d *Device) callShizuku(ctx context.Context, session *shizukuSession,
 		return shizuku.Reply{}, false, errNilDevice
 	}
 	if !d.sessionIsCurrent(session) {
+		d.logEventCtx(ctx, eventlog.Warn, "android.shizuku.call_failed",
+			eventlog.Str("kind", string(req.Kind)),
+			eventlog.Str("generation", strconv.FormatUint(uint64(session.generation), 10)),
+			eventlog.Str("code", CodeAvailability),
+			eventlog.Duration("ms", 0))
 		return shizuku.Reply{}, false,
 			newErr(CodeAvailability, "the Shizuku generation closed before dispatch", nil)
 	}
@@ -531,7 +536,25 @@ func (d *Device) callShizuku(ctx context.Context, session *shizukuSession,
 	if req.TimeoutMS <= 0 {
 		req.TimeoutMS = durationMillisecondsWithin(d.timeout, shizukuCommandTimeoutMS)
 	}
-	return session.bridge.Call(ctx, req, payload)
+	started := time.Now()
+	reply, delivered, err := session.bridge.Call(ctx, req, payload)
+	if err != nil {
+		_, mapped := shizukuCallError(ctx, delivered, err)
+		d.logEventCtx(ctx, eventlog.Warn, "android.shizuku.call_failed",
+			eventlog.Str("kind", string(req.Kind)),
+			eventlog.Str("generation", strconv.FormatUint(uint64(session.generation), 10)),
+			eventlog.Str("code", CodeOf(mapped)),
+			eventlog.Duration("ms", time.Since(started)))
+		return reply, delivered, err
+	}
+	if reply.Status != shizukuStatusOK {
+		d.logEventCtx(ctx, eventlog.Warn, "android.shizuku.call_failed",
+			eventlog.Str("kind", string(req.Kind)),
+			eventlog.Str("generation", strconv.FormatUint(uint64(session.generation), 10)),
+			eventlog.Str("code", string(reply.Status)),
+			eventlog.Duration("ms", time.Since(started)))
+	}
+	return reply, delivered, nil
 }
 
 // PrepareShizukuDisplay binds one create command to its control App instance
@@ -595,7 +618,7 @@ func (d *Device) prepareShizuku(ctx context.Context) error {
 		return err
 	}
 	if err := d.CheckShizukuPermission(ctx); err != nil {
-		d.logEvent(eventlog.Warn, "android.transport.prepare_failed",
+		d.logEventCtx(ctx, eventlog.Warn, "android.transport.prepare_failed",
 			eventlog.Str("state", "shizuku"),
 			eventlog.Str("code", CodeOf(err)),
 			eventlog.Duration("ms", time.Since(started)))
@@ -616,7 +639,7 @@ func (d *Device) prepareShizuku(ctx context.Context) error {
 		}
 	}
 	fields = append(fields, eventlog.Duration("ms", time.Since(started)))
-	d.logEvent(eventlog.Info, "android.transport.prepared", fields...)
+	d.logEventCtx(ctx, eventlog.Info, "android.transport.prepared", fields...)
 	return nil
 }
 
@@ -1195,7 +1218,7 @@ func (d *Device) ensureShizukuU2(ctx context.Context) error {
 	}
 	started := time.Now()
 	if _, err := verifyLocalJar(d.localJarPath); err != nil {
-		d.logEvent(eventlog.Warn, "android.u2.artifact_rejected", eventlog.Str("code", CodeOf(err)))
+		d.logEventCtx(ctx, eventlog.Warn, "android.u2.artifact_rejected", eventlog.Str("code", CodeOf(err)))
 		return err
 	}
 	session, err := d.shizukuSessionFor(ctx)
@@ -1219,7 +1242,7 @@ func (d *Device) ensureShizukuU2(ctx context.Context) error {
 		if exited, _, _ := handle.ExitStatus(); !exited {
 			if base, bearer := handle.Endpoint(); base != "" &&
 				d.ping(ctx, d.client, base, bearer) {
-				d.logEvent(eventlog.Debug, "android.u2.ready",
+				d.logEventCtx(ctx, eventlog.Debug, "android.u2.ready",
 					eventlog.Duration("ms", time.Since(started)))
 				return nil
 			}
@@ -1250,12 +1273,12 @@ func (d *Device) ensureShizukuU2(ctx context.Context) error {
 	if err := d.waitShizukuReady(ctx, session, handle, readyDeadline); err != nil {
 		_ = handle.stopNow(ctx, 2*time.Second)
 		session.clearHandle(handle)
-		d.logEvent(eventlog.Warn, "android.u2.start_failed",
+		d.logEventCtx(ctx, eventlog.Warn, "android.u2.start_failed",
 			eventlog.Str("code", CodeOf(err)),
 			eventlog.Duration("ms", time.Since(started)))
 		return err
 	}
-	d.logEvent(eventlog.Info, "android.u2.started",
+	d.logEventCtx(ctx, eventlog.Info, "android.u2.started",
 		eventlog.Int("count", 1),
 		eventlog.Duration("ms", time.Since(started)))
 	return nil
@@ -1321,7 +1344,7 @@ func (d *Device) stopShizukuU2(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		d.logEvent(eventlog.Info, "android.u2.stopped", eventlog.Int("count", 1))
+		d.logEventCtx(ctx, eventlog.Info, "android.u2.stopped", eventlog.Int("count", 1))
 		return nil
 	}
 	stopCtx, cancel := context.WithTimeout(ctx, shizukuStopTimeout)
@@ -1331,7 +1354,7 @@ func (d *Device) stopShizukuU2(ctx context.Context) error {
 	if stopErr != nil {
 		return stopErr
 	}
-	d.logEvent(eventlog.Info, "android.u2.stopped", eventlog.Int("count", 1))
+	d.logEventCtx(ctx, eventlog.Info, "android.u2.stopped", eventlog.Int("count", 1))
 	return nil
 }
 

@@ -38,7 +38,7 @@ func (d *Device) Foreground(ctx context.Context, displayID int) (device.Foregrou
 	started := time.Now()
 	timeout := d.foregroundTimeout()
 	defer func() {
-		d.logEvent(eventlog.Debug, "android.foreground.read",
+		d.logEventCtx(ctx, eventlog.Debug, "android.foreground.read",
 			eventlog.Int("display_id", displayID),
 			eventlog.Duration("ms", time.Since(started)))
 	}()
@@ -92,7 +92,7 @@ func (d *Device) TaskSnapshot(ctx context.Context) (device.TaskSnapshot, error) 
 	if snapshot.Complete {
 		state = "complete"
 	}
-	d.logEvent(eventlog.Debug, "android.tasks.read",
+	d.logEventCtx(ctx, eventlog.Debug, "android.tasks.read",
 		eventlog.Str("state", state),
 		eventlog.Int("count", len(snapshot.Tasks)),
 		eventlog.Duration("ms", time.Since(started)))
@@ -237,7 +237,7 @@ func (d *Device) inputCommand(ctx context.Context, kind device.InputKind,
 	started := time.Now()
 	result, receipt, err := d.runShellV2(ctx, d.timeout, strings.Join(argv, " "))
 	if err != nil {
-		d.logEvent(eventlog.Warn, "android.input.failed",
+		d.logEventCtx(ctx, eventlog.Warn, "android.input.failed",
 			eventlog.Str("kind", string(kind)),
 			eventlog.Int("display_id", displayID),
 			eventlog.Str("code", CodeOf(err)),
@@ -245,14 +245,14 @@ func (d *Device) inputCommand(ctx context.Context, kind device.InputKind,
 		return receipt, err
 	}
 	if result.ExitCode != 0 {
-		d.logEvent(eventlog.Warn, "android.input.failed",
+		d.logEventCtx(ctx, eventlog.Warn, "android.input.failed",
 			eventlog.Str("kind", string(kind)),
 			eventlog.Int("display_id", displayID),
 			eventlog.Str("code", "exit_code"),
 			eventlog.Duration("ms", time.Since(started)))
 		return receipt, exitDetail(result.ExitCode)
 	}
-	d.logEvent(eventlog.Debug, "android.input.done",
+	d.logEventCtx(ctx, eventlog.Debug, "android.input.done",
 		eventlog.Str("kind", string(kind)),
 		eventlog.Int("display_id", displayID),
 		eventlog.Duration("ms", time.Since(started)))

@@ -15,7 +15,9 @@ flowchart TB
     subgraph MCP["cmd/device-mcp（127.0.0.1:18882/mcp）"]
         IMCP["internal/mcp<br/>14 工具 · Schema · result v4 / tree v6 · 取消包装"]
         ICLI["internal/client<br/>强类型 HTTP 客户端 · 预分配 P"]
+        MLOG["internal/eventlog<br/>有界白名单 JSONL 日志"]
         IMCP --> ICLI
+        IMCP --> MLOG
     end
 
     subgraph SVC["cmd/device-service（127.0.0.1:18880 · flock 进程锁）"]
@@ -46,8 +48,8 @@ flowchart TB
 
 - **严格单向组装**：请求链路为 `httpapi → engine →（注入的 Device 接口）android`；`engine` 不直接导入 `internal/android` 或 `internal/store`，而是通过 `cmd` 注入的小接口（`Device`、`Store`、`Projector`、`Differ`、`ImageEncoder`、`WatchEncoder`）解耦。
 - **纯算法与纯数据分离**：`internal/device` 仅放原始事实类型（零 I/O、零运行状态）；`internal/observation` 与 `internal/imaging` 为纯函数包（含分镜拼图编码），不接触会话、账本与设备；`internal/treetext` 为引擎与 MCP 共用的 `tree v6` 文本编码器；`internal/android` 仅做有界设备 I/O。
-- **适配层隔离**：`internal/mcp` 仅依赖 `protocol` 与 `client`，不访问 `engine`/`android`/`store`；`server/discover` 与兼容 `initialize` 发布同一份英文 Server Instructions，`tools/list` 发布工具描述及输入 Schema。同一 `/mcp` 入口按协议与 `Mcp-Session-Id` 分流为 `2026-07-28` 无会话通道与 `2025-11-25`/`2025-06-18` 内存有会话通道，旧会话默认空闲 `2 小时` 回收且不写入账本，不承载设备会话、租约、`O/P` 或输入授权权威。
-- **存储与日志分离**：`internal/store` 分别维护 `recovery-ledger.json`（只含归属与资源证据）与 `messages.json`（只含待投递消息正文）；`internal/eventlog` 有界 1024 条且仅收白名单字段，队列满丢弃计数，绝不阻塞 STOP。
+- **适配层隔离**：`internal/mcp` 仅依赖 `protocol`、`treetext`、`client` 与 `eventlog`，不访问 `engine`/`android`/`store`；`server/discover` 与兼容 `initialize` 发布同一份英文 Server Instructions，`tools/list` 发布工具描述及输入 Schema。同一 `/mcp` 入口按协议与 `Mcp-Session-Id` 分流为 `2026-07-28` 无会话通道与 `2025-11-25`/`2025-06-18` 内存有会话通道，旧会话默认空闲 `2 小时` 回收且不写入账本，不承载设备会话、租约、`O/P` 或输入授权权威。
+- **存储与日志分离**：`internal/store` 分别维护 `recovery-ledger.json`（只含归属与资源证据）与 `messages.json`（只含待投递消息正文）；`device-service` 与 `device-mcp` 共用 `internal/eventlog`（有界 1024 条，仅收白名单字段，单行 JSONL），队列满丢弃计数，绝不阻塞 STOP。
 - **只读预览动作 HUD 边界**：控制 App 的 `PreviewHudView` 是叠放于虚拟屏预览 `TextureView` 同级上方的纯本地非交互透明绘制层（`onTouchEvent` 恒返回 `false`），直接订阅 `ControlApplication` 持有的 `PreviewHudTracker` 单例。该轨迹仅经 `POST /v1/control/sync` 响应顶层 `preview_hud` 下发，在编译期与 `ControlState`、`ControlView`、`UiSnapshot` 及摘要/复制路径隔离，不写入虚拟屏 `Surface`，不触碰截图、节点树或视觉变化采样。
 - **进程锁与单实例**：`device-service` 启动时在固定运行目录取得 `flock` 进程锁后才加载账本与接触设备；抢锁失败以退出码 `3` 退出。
 
@@ -343,7 +345,11 @@ flowchart LR
 | **图片附件** | `observation.image` | 元数据与受控错误（图失败不改写树与主动作） |
 | **会话与收尾** | `session.state` / `cleanup.*` | 会话生命周期与异步物理释放证据 |
 
-**白名单事件日志**：`internal/eventlog` 仅记录白名单枚举、ID、布尔、计数与耗时（单行截断），涵盖 `ui.window_closed`、`scroll.*`、`act.target`/`act.point`、`act.watch`（连拍状态、帧计数、`elapsed_ms`、`capture_start_after_action_ms`、`capture_to_observation_ms` 与错误码）、`android.gesture.done`（`kind`、`display_id`、`state`、`ms`）、`baseline_pool`、`engine.text.focus`/`verify`、`watch.finished` 等事件；除通用操作 ID、工具与相态字段外，`watch.finished` 只记录 `fps`、`requested_frames`/`captured_frames`/`dropped_frames`、`elapsed_ms` 与输出 `width`/`height`/`bytes`，网格 `cols`/`rows` 与各帧时间戳仅存在于 `WatchResult`。树、差异、坐标、输入值、回读值、命令输出、消息正文、分镜字节与异常文本一律禁止入志（未入白名单的键会被静默丢弃）。
+**白名单事件日志**：`device-service` 与 `device-mcp` 共用 `internal/eventlog`，统一输出单行 JSONL（`schema_version: 1`）。每行前置 7 个保留头：`schema_version`、`time`、`level`、`component`（`"service"` / `"mcp"`）、可选 `instance_id`、单写协程严格递增分配的 `seq` 与 `event`，其后平铺白名单字段（业务字段无法覆写保留头，字符串按 UTF-8 码点边界截断至 128 字节，`fps` 的 `NaN`/`Inf` 编码为 `"?"`）。
+
+- **四级关联主键**：以 `request_id`（经可选请求头 `X-Mobile-Use-Request` 跨进程透传；缺失或非法时静默替换为 `R` + 12 hex，绝不拒绝请求）、`operation_id`、`origin` 与 `observation_id` 串联 MCP 接入（含取消补发 `end`）、HTTP 路由与交付槽拒单、引擎队列与状态机、算法决策及底层 Android/Shizuku 调用。`acquireWorkBudget` 仅将 `TraceContext` 复制到 `context.Background()`，不继承 HTTP 请求取消。
+- **有界轮转与非阻塞关停**：两个进程均支持可选 `-log-file`（省略写 `stderr`；App 托管下以 `0700` 目录/`0600` 文件自管理轮转）。`service.log` 单份 `2 MiB` 保留 `2` 份备份（`.1`/`.2`，总计 `≤ 6 MiB`）；`mcp.log` 单份 `1 MiB` 保留 `1` 份备份（`.1`，总计 `≤ 2 MiB`）。写盘失败按 `5s` 退避且不阻塞业务。异步队列容量 `1024`，`sendMu` 保护并发发送与关闭，`Close()` 排空上限 `200ms`，丢弃事件通过 `WARN eventlog.dropped`（`dropped` 累计与 `count` 增量）节流自报。
+- **事件范围与静态防漂移**：覆盖 `mcp.*`（`mcp.start`、`mcp.tool`、`mcp.tool.cancelled`、`mcp.http.rejected`、`mcp.session.created`/`closed`、`mcp.upstream.error`）、`http.*`（`http.request`、`http.control.rejected`、`http.delivery.rejected`、`http.logs.export`）、会话与控制（`session.*` 含单次收口 `session.end`、`control.stop`、`control.app.changed`、`display.geometry_changed`、`device.*`、`recovery.*`）、调度骨架（`op.finished`、`op.replayed`、`queue.*`）、业务路口（`act.*`、`gesture.*`、`app.action`、`snap.finished`、`observation.image`、`watch.finished` 等）与底层 `android.*`（含 `android.capture.done`、`android.probe_display`、`android.screenshot`、`android.launch_app`、`android.shizuku.call_failed`）。AST 静态守卫校验全仓 `cmd/` 与 `internal/` 生产代码全部日志键均在 `allowedKeys` 中。树、差异、坐标、输入值、回读值、命令输出、消息正文、分镜字节与异常文本一律禁止入志（未入白名单的键会被静默丢弃并计入 `RejectedKeys()`）。
 
 ---
 
@@ -355,7 +361,7 @@ flowchart LR
 
 ### 发布
 
-版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.86.0` / 契约 `62` / versionCode `91`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹，手机清单的 `mcp` 字段固定记录 SDK 版本、最新协议 `2026-07-28` 与有序 `supported_protocols=["2026-07-28","2025-11-25","2025-06-18"]`。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物，手机清单核验同时强制比对 `mcp` 字段。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。
+版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.87.0` / 契约 `62` / versionCode `92`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹，手机清单的 `mcp` 字段固定记录 SDK 版本、最新协议 `2026-07-28` 与有序 `supported_protocols=["2026-07-28","2025-11-25","2025-06-18"]`。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物，手机清单核验同时强制比对 `mcp` 字段。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。
 
 ## 维护采证隔离
 

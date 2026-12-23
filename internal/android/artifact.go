@@ -88,12 +88,12 @@ func (d *Device) ensurePinnedArtifact(ctx context.Context, art pinnedArtifact) e
 		return art.verifyFailed
 	}
 	if art.timed {
-		d.logEvent(eventlog.Info, art.event,
+		d.logEventCtx(ctx, eventlog.Info, art.event,
 			eventlog.Int("count", 1),
 			eventlog.Duration("ms", time.Since(started)))
 		return nil
 	}
-	d.logEvent(eventlog.Info, art.event, eventlog.Int("count", 1))
+	d.logEventCtx(ctx, eventlog.Info, art.event, eventlog.Int("count", 1))
 	return nil
 }
 

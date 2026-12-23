@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -470,10 +469,15 @@ func TestBaselinePoolLogsSelectedPath(t *testing.T) {
 
 func requireBaselineLogLine(t *testing.T, recorded, operationID, pool, format string) {
 	t.Helper()
-	want := `observation.baseline service_instance="instance-test"` + ` operation_id="` + operationID +
-		`" baseline_pool="` + pool + `" format="` + format + `"`
-	if !strings.Contains(recorded, want) {
-		t.Fatalf("event log has no baseline line %q:\n%s", want, recorded)
+	events := parseEngineEvents(t, recorded)
+	want := map[string]any{
+		"instance_id":   "instance-test",
+		"operation_id":  operationID,
+		"baseline_pool": pool,
+		"format":        format,
+	}
+	if findEngineEvent(events, "observation.baseline", want) == nil {
+		t.Fatalf("event log has no observation.baseline %v:\n%s", want, recorded)
 	}
 }
 

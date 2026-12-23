@@ -21,7 +21,7 @@ flowchart LR
 - **MCP 协议版本**：服务端支持集合为 `2026-07-28`、`2025-11-25`、`2025-06-18`，由 `server/discover` 返回完整有序列表。支持 `2026-07-28` 的客户端经 `server/discover` 协商后使用无会话通道；`2025-11-25` 与 `2025-06-18` 客户端经 `initialize` 原样协商这两个旧版本，并在同一 `/mcp` 入口使用内存有会话通道。`initialize` 请求其他版本（含 `2025-03-26`、`2024-11-05`、`2026-07-28`）时服务端回退应答 `2025-11-25`，由不兼容的客户端按生命周期规范自行断开。`2025-03-26` 及更早版本（含双端点 HTTP+SSE 传输）不受支持；携带 `< 2026-07-28` 且不属于两个旧版本的 `MCP-Protocol-Version` 请求头返回 `400` 并列出支持版本。三条通道均禁用 JSON-RPC 批处理。
 - **固定 14 个工具**：`start`、`status`、`observe`、`snap`、`wait_for`、`act`、`inspect`、`keepalive`、`end`、`app`、`notify`、`shell`、`diagnose`、`watch`（与 [接口契约](interface.md) 同名同义；不注册 `/health`、旧别名或认证初始化工具）。
 - **工具目录指纹**：由 `scripts/toolcatalog` 计算注册顺序、工具数、名称、描述与入参 Schema 的 canonical SHA-256，并记录于发布清单与主机工具清单。独立探针按工具名逐项核对 `tools/list` 描述、Schema、`annotations.readOnlyHint`，逐字节比对 `server/discover` 返回的 `server instructions`，核对支持版本列表，并分别验证 `2025-11-25` 与 `2025-06-18` 的完整有会话 HTTP 流程（会话 ID、版本头、工具目录、`status` 调用、`DELETE -> 204` 与会话复用 `404`）。
-- **进程 I/O 与凭据隔离**：`stdout` 只交付绑定监听后的单条启动就绪回执，诊断输出走 `stderr`；适配器绑定单一可信 Agent 的服务凭据，该凭据不进入工具参数、日志或响应正文。
+- **进程 I/O 与凭据隔离**：`stdout` 只交付绑定监听后的单条启动就绪回执，启动/配置错误走 `stderr`，事件日志默认写 `stderr`（App 托管时经 `-log-file` 写入私有轮转文件）；适配器绑定单一可信 Agent 的服务凭据，该凭据不进入工具参数、日志或响应正文。
 
 ---
 

@@ -19,14 +19,14 @@ func TestFinishUsesPhaseSpecificTextStatus(t *testing.T) {
 		Error:      &protocol.Error{Code: protocol.CodeTextTargetUnknown, Message: "文字操作需要可确认的真实输入对象"},
 		HTTPStatus: 422,
 	}
-	server.finish(recorder, result, nil)
+	server.finish(recorder, httptest.NewRequest(http.MethodPost, "/api/act", nil), result, nil)
 	if recorder.Code != 422 {
 		t.Fatalf("status = %d, want 422", recorder.Code)
 	}
 
 	recorder = httptest.NewRecorder()
 	result.HTTPStatus = 0
-	server.finish(recorder, result, nil)
+	server.finish(recorder, httptest.NewRequest(http.MethodPost, "/api/act", nil), result, nil)
 	if recorder.Code != 409 {
 		t.Fatalf("code-only status = %d, want 409", recorder.Code)
 	}
@@ -61,7 +61,7 @@ func TestFinishTextSubmitNotExecutedIsConflict(t *testing.T) {
 			InputState: protocol.RecoveryInputRetired,
 		},
 	}
-	server.finish(recorder, result, nil)
+	server.finish(recorder, httptest.NewRequest(http.MethodPost, "/api/act", nil), result, nil)
 	if recorder.Code != http.StatusConflict {
 		t.Fatalf("status = %d, want 409", recorder.Code)
 	}

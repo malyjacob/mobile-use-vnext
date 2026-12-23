@@ -1821,16 +1821,23 @@ func TestActTapPlanLogsOnlyWhitelistedFacts(t *testing.T) {
 	}
 	logger.Close()
 	recorded := buffer.String()
-	for _, want := range []string{
-		"act.tap_plan", `action="tap"`, `mode="carrier_node"`, "proven=true",
-	} {
-		if !strings.Contains(recorded, want) {
-			t.Fatalf("event log lacks %q:\n%s", want, recorded)
+	events := parseEngineEvents(t, recorded)
+	planEv := findEngineEvent(events, "act.tap_plan", map[string]any{
+		"action": "tap",
+		"mode":   "carrier_node",
+		"proven": true,
+	})
+	if planEv == nil {
+		t.Fatalf("event log lacks act.tap_plan action=tap mode=carrier_node proven=true:\n%s", recorded)
+	}
+	for _, forbidden := range []string{"x", "y", "ref", "safe_point"} {
+		if _, exists := planEv[forbidden]; exists {
+			t.Fatalf("event log carries forbidden key %q in %v", forbidden, planEv)
 		}
 	}
-	for _, forbidden := range []string{"x=", "y=", "ref=", "safe_point", "613", "501"} {
-		if strings.Contains(recorded, forbidden) {
-			t.Fatalf("event log carries %q:\n%s", forbidden, recorded)
+	for _, v := range planEv {
+		if s, ok := v.(string); ok && (strings.Contains(s, "613") || strings.Contains(s, "501")) {
+			t.Fatalf("event log carries coordinate value %q in %v", s, planEv)
 		}
 	}
 }

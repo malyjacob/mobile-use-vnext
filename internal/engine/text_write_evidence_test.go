@@ -717,14 +717,17 @@ func TestTextFinishedEventIsBounded(t *testing.T) {
 		t.Fatalf("outcome = %q, want uncertain", result.Outcome)
 	}
 	events := waitForEvent(t, sink, "engine.text.finished")
-	for _, required := range []string{
-		`operation_id="PtextLog"`, `outcome="uncertain"`, `stage="verify"`,
-		`reason="readback_mismatch"`, `focus_dispatch="dispatched"`,
-		`write_dispatch="dispatched"`, `submit_dispatch="not_attempted"`,
-	} {
-		if !strings.Contains(events, required) {
-			t.Fatalf("text event lacks %s: %s", required, events)
-		}
+	want := map[string]any{
+		"operation_id":    "PtextLog",
+		"outcome":         "uncertain",
+		"stage":           "verify",
+		"reason":          "readback_mismatch",
+		"focus_dispatch":  "dispatched",
+		"write_dispatch":  "dispatched",
+		"submit_dispatch": "not_attempted",
+	}
+	if findEngineEvent(parseEngineEvents(t, events), "engine.text.finished", want) == nil {
+		t.Fatalf("text event lacks %v: %s", want, events)
 	}
 	for _, forbidden := range []string{"top-secret", "other-secret"} {
 		if strings.Contains(events, forbidden) {

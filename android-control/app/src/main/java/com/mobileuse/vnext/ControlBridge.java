@@ -177,6 +177,10 @@ final class ControlBridge {
         }));
     }
 
+    @JavascriptInterface public void exportLogs() {
+        mainHandler.post(() -> runIfReady(activity::exportLogs));
+    }
+
     @JavascriptInterface public void setCanGoBack(boolean enabled) {
         mainHandler.post(() -> activity.setCanGoBackFromJs(source, enabled));
     }

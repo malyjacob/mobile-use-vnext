@@ -41,6 +41,7 @@ func (e *Engine) commitQuery(ctx context.Context, op *operationState, work *work
 	}
 	result := newResult(op)
 	result.App = view
+	e.logAppActionLocked(op, nil, view)
 	e.finishOperationLocked(op, "", "finished", nil)
 	e.mu.Unlock()
 	return result

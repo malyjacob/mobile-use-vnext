@@ -525,26 +525,48 @@ func TestScrollPlanRecordsControlledFacts(t *testing.T) {
 	}
 	logger.Close()
 	recorded := buffer.String()
-	for _, want := range []string{
-		"scroll.plan", "scroll.revalidate", "scroll.effect",
-		"P-log", `direction="down"`, `amount="page"`, `container_role="scroll"`,
-		`start_edge="bottom"`, `end_edge="top"`,
-		"container_proven=true", "start_scope_proven=true", "end_scope_proven=true",
-		"proven=true",
-		`coverage=100`, `anchors=3`, `dominant_axis="y"`,
-	} {
-		if !strings.Contains(recorded, want) {
-			t.Fatalf("event log lacks %q:\n%s", want, recorded)
+	events := parseEngineEvents(t, recorded)
+	if findEngineEvent(events, "scroll.plan", map[string]any{
+		"operation_id":   "P-log",
+		"direction":      "down",
+		"amount":         "page",
+		"container_role": "scroll",
+		"start_edge":     "bottom",
+		"end_edge":       "top",
+	}) == nil {
+		t.Fatalf("event log lacks expected scroll.plan:\n%s", recorded)
+	}
+	if findEngineEvent(events, "scroll.revalidate", map[string]any{
+		"operation_id":       "P-log",
+		"container_proven":   true,
+		"start_scope_proven": true,
+		"end_scope_proven":   true,
+		"proven":             true,
+	}) == nil {
+		t.Fatalf("event log lacks expected scroll.revalidate:\n%s", recorded)
+	}
+	effect := findEngineEvent(events, "scroll.effect", map[string]any{
+		"operation_id":  "P-log",
+		"coverage":      100,
+		"anchors":       3,
+		"dominant_axis": "y",
+	})
+	if effect == nil {
+		t.Fatalf("event log lacks expected scroll.effect:\n%s", recorded)
+	}
+	if _, hasReason := effect["reason"]; hasReason {
+		t.Fatalf("a decided effect must not carry an unobserved reason: %v", effect)
+	}
+	for _, ev := range events {
+		for _, forbidden := range []string{"ref", "x", "y", "text"} {
+			if _, exists := ev[forbidden]; exists {
+				t.Fatalf("event log carries forbidden key %q in %v", forbidden, ev)
+			}
 		}
 	}
-	for _, forbidden := range []string{" ref=", " x=", " y=", " text=", "alpha", "bravo"} {
+	for _, forbidden := range []string{"alpha", "bravo"} {
 		if strings.Contains(recorded, forbidden) {
 			t.Fatalf("event log carries %q:\n%s", forbidden, recorded)
-		}
-	}
-	for _, line := range strings.Split(recorded, "\n") {
-		if strings.Contains(line, "scroll.effect") && strings.Contains(line, "reason=") {
-			t.Fatalf("a decided effect must not carry an unobserved reason: %s", line)
 		}
 	}
 }
@@ -1022,23 +1044,23 @@ func TestScrollRevalidateLogSeparatesSegment(t *testing.T) {
 	requireNotExecuted(t, result, protocol.CodeTargetChanged)
 	logger.Close()
 	recorded := buffer.String()
-	var line string
-	for _, candidate := range strings.Split(recorded, "\n") {
-		if strings.Contains(candidate, "scroll.revalidate") {
-			line = candidate
-		}
-	}
-	if line == "" {
+	events := parseEngineEvents(t, recorded)
+	revalEvents := filterEngineEvents(events, "scroll.revalidate")
+	if len(revalEvents) == 0 {
 		t.Fatalf("no scroll.revalidate event recorded:\n%s", recorded)
 	}
-	for _, want := range []string{
-		"start_scope_proven=false", "end_scope_proven=true", "proven=false",
-	} {
-		if !strings.Contains(line, want) {
-			t.Fatalf("scroll.revalidate lacks %q: %s", want, line)
+	last := revalEvents[len(revalEvents)-1]
+	if !hasEventFields(last, map[string]any{
+		"start_scope_proven": false, "end_scope_proven": true, "proven": false,
+	}) {
+		t.Fatalf("scroll.revalidate lacks expected fields: %v", last)
+	}
+	for _, forbidden := range []string{"ref", "x", "y"} {
+		if _, exists := last[forbidden]; exists {
+			t.Fatalf("event log carries forbidden key %q in %v", forbidden, last)
 		}
 	}
-	for _, forbidden := range []string{" ref=", " x=", " y=", "alpha", "bravo"} {
+	for _, forbidden := range []string{"alpha", "bravo"} {
 		if strings.Contains(recorded, forbidden) {
 			t.Fatalf("event log carries %q:\n%s", forbidden, recorded)
 		}
@@ -1098,25 +1120,22 @@ func TestActPointLogCarriesOperationID(t *testing.T) {
 	}
 	logger.Close()
 	recorded := buffer.String()
-	found := false
-	for _, line := range strings.Split(recorded, "\n") {
-		if !strings.Contains(line, "act.point") {
-			continue
-		}
-		found = true
-		if !strings.Contains(line, `operation_id="P-point-log"`) {
-			t.Fatalf("act.point lacks operation_id: %s", line)
-		}
-		if !strings.Contains(line, "proven=true") {
-			t.Fatalf("act.point lacks the proof fact: %s", line)
-		}
-	}
-	if !found {
+	events := parseEngineEvents(t, recorded)
+	pointEvents := filterEngineEvents(events, "act.point")
+	if len(pointEvents) == 0 {
 		t.Fatalf("no act.point event recorded:\n%s", recorded)
 	}
-	for _, forbidden := range []string{" ref=", " x=", " y=", " text="} {
-		if strings.Contains(recorded, forbidden) {
-			t.Fatalf("act.point log carries %q:\n%s", forbidden, recorded)
+	for _, ev := range pointEvents {
+		if ev["operation_id"] != "P-point-log" {
+			t.Fatalf("act.point lacks operation_id: %v", ev)
+		}
+		if ev["proven"] != true {
+			t.Fatalf("act.point lacks the proof fact: %v", ev)
+		}
+		for _, forbidden := range []string{"ref", "x", "y", "text"} {
+			if _, exists := ev[forbidden]; exists {
+				t.Fatalf("act.point log carries %q: %v", forbidden, ev)
+			}
 		}
 	}
 }
@@ -1135,15 +1154,19 @@ func TestScrollLogWhitelistDropsUncontrolledField(t *testing.T) {
 		eventlog.Str("text", "secret"))
 	logger.Close()
 	recorded := buffer.String()
-	for _, want := range []string{`operation_id="P1"`, `state="unknown"`, "coverage=50"} {
-		if !strings.Contains(recorded, want) {
-			t.Fatalf("whitelisted field %q dropped:\n%s", want, recorded)
+	events := parseEngineEvents(t, recorded)
+	if findEngineEvent(events, "scroll.effect", map[string]any{
+		"operation_id": "P1", "state": protocol.EffectUnknown, "coverage": 50,
+	}) == nil {
+		t.Fatalf("whitelisted fields dropped:\n%s", recorded)
+	}
+	for _, forbidden := range []string{"ref", "text"} {
+		if _, exists := events[0][forbidden]; exists {
+			t.Fatalf("uncontrolled field %q reached the log: %v", forbidden, events[0])
 		}
 	}
-	for _, forbidden := range []string{"ref=", "text=", "secret"} {
-		if strings.Contains(recorded, forbidden) {
-			t.Fatalf("uncontrolled field %q reached the log:\n%s", forbidden, recorded)
-		}
+	if strings.Contains(recorded, "secret") {
+		t.Fatalf("uncontrolled value reached the log:\n%s", recorded)
 	}
 }
 

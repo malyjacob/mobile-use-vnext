@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/malyjacob/mobile-use-vnext/internal/device"
+	"github.com/malyjacob/mobile-use-vnext/internal/eventlog"
 	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
 )
 
@@ -13,15 +14,34 @@ import (
 // first tree capture fails; in that case the outcome is executed and the caller
 // recovers with observe(P).
 func (e *Engine) Start(ctx context.Context, agent, p string) (finalResult *protocol.Result, finalErr *protocol.APIError) {
-	op, duplicate, apiErr := e.registerOperation(p, agent, "start")
+	op, duplicate, apiErr := e.registerOperationCtx(ctx, p, agent, "start")
 	if apiErr != nil {
 		return nil, apiErr
 	}
 	if duplicate != nil {
 		return duplicate, nil
 	}
-	defer func() { e.applyFrozenResult(op, &finalResult) }()
 	now := time.Now()
+	var activated bool
+	defer func() {
+		e.applyFrozenResult(op, &finalResult)
+		if !activated && finalResult != nil && finalResult.Error != nil && e.log != nil {
+			fields := []eventlog.Field{
+				eventlog.Str("operation_id", op.ID),
+				eventlog.Str("code", finalResult.Error.Code),
+				eventlog.Duration("ms", time.Since(now)),
+			}
+			if finalResult.Phase != "" {
+				fields = append(fields, eventlog.Str("phase", finalResult.Phase))
+			} else if op.Phase != "" {
+				fields = append(fields, eventlog.Str("phase", op.Phase))
+			}
+			if finalResult.Outcome != "" {
+				fields = append(fields, eventlog.Str("outcome", finalResult.Outcome))
+			}
+			e.log.EventCtx(ctx, eventlog.Warn, "session.start_failed", fields...)
+		}
+	}()
 	e.mu.Lock()
 	ok, reason := e.canStartLocked(now)
 	modeForActivity := e.app.Mode
@@ -133,11 +153,18 @@ func (e *Engine) Start(ctx context.Context, agent, p string) (finalResult *proto
 	}
 	e.broadcastAppLocked()
 	e.mu.Unlock()
+	if e.log != nil {
+		e.log.EventCtx(ctx, eventlog.Info, "session.start",
+			eventlog.Str("origin", session.Origin),
+			eventlog.Str("mode", session.Mode))
+	}
 
 	// The ordinary work position serializes projector state, not the state lock.
 	work.Projector.Reset()
 
-	startCtx := device.WithDisplayGeneration(device.WithAppInstance(work.Ctx, appInstance), commandID)
+	startCtx := eventlog.WithContext(
+		device.WithDisplayGeneration(device.WithAppInstance(work.Ctx, appInstance), commandID),
+		eventlog.TraceContext{Origin: session.Origin})
 	identity, identityErr := e.dev.ExecutionIdentity(startCtx)
 	if identityErr == nil && validUIIdentity(identity) {
 		e.mu.Lock()
@@ -231,13 +258,27 @@ func (e *Engine) Start(ctx context.Context, agent, p string) (finalResult *proto
 		}
 	}
 
+	activated = true
 	persistCtx, persistCancel = context.WithTimeout(ctx, e.cfg.LedgerTimeout)
 	_ = e.persistSync(persistCtx)
 	persistCancel()
 
 	e.noteKnownOutcome(op, OutcomeExecuted)
 	e.setOperationPhase(op, "first_observation")
-	public, _, obsErr := e.captureAndPublish(startCtx, work, session, true, false, "start", nil)
+	public, obs, obsErr := e.captureAndPublish(startCtx, work, session, true, false, "start", nil)
+	if e.log != nil {
+		fields := []eventlog.Field{
+			eventlog.Str("origin", session.Origin),
+			eventlog.Str("mode", session.Mode),
+			eventlog.Int("display_id", session.Display.ID),
+			eventlog.Str("display_generation", session.Display.Generation),
+			eventlog.Duration("ms", time.Since(session.StartedAt)),
+		}
+		if obs != nil {
+			fields = append(fields, eventlog.Str("observation_id", obs.ID))
+		}
+		e.log.EventCtx(ctx, eventlog.Info, "session.activated", fields...)
+	}
 	result := newResult(op)
 	result.Outcome = OutcomeExecuted
 	e.mu.Lock()

@@ -667,7 +667,11 @@ func TestShellLogsNeverCarryCommandOrOutput(t *testing.T) {
 	if strings.Contains(logged, "LOG-SECRET") {
 		t.Fatalf("log leaked command or output: %s", logged)
 	}
-	if !strings.Contains(logged, "shell.finish") || !strings.Contains(logged, "termination") {
+	ev := findEngineEvent(parseEngineEvents(t, logged), "shell.finish", nil)
+	if ev == nil {
 		t.Fatalf("bounded shell event missing: %s", logged)
+	}
+	if _, ok := ev["termination"]; !ok {
+		t.Fatalf("bounded shell event lacks termination: %v", ev)
 	}
 }

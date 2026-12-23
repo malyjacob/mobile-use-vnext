@@ -1,4 +1,4 @@
-# 控制 App 的测试入口：纯 JVM 单测 + 前端 tsc/Vitest。
+﻿# 控制 App 的测试入口：纯 JVM 单测 + 前端 tsc/Vitest。
 # 加 -SkipWeb 只运行纯 JVM 测试。
 param(
     [string]$JdkRoot = 'D:/Android/Jdk/17',
@@ -46,6 +46,7 @@ $selfDeployPolicySource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileu
 $selfDeployTokensSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/SelfDeployTokens.java'
 $selfDeployConfigDocumentSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/SelfDeployConfigDocument.java'
 $selfDeployRecoverySource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/SelfDeployRecovery.java'
+$logBundleExporterSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/LogBundleExporter.java'
 $gateTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/control/DisplayAttemptGateTest.java'
 $messageListTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/MessageListTest.java'
 $webAssetPathTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/WebAssetPathTest.java'
@@ -80,6 +81,7 @@ $shizukuBridgeRulesTest = Join-Path $PSScriptRoot 'app/src/test/java/com/mobileu
 $selfDeployPolicyTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/SelfDeployPolicyTest.java'
 $selfDeployTokensTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/SelfDeployTokensTest.java'
 $selfDeployRecoveryTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/SelfDeployRecoveryTest.java'
+$logBundleExporterTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/LogBundleExporterTest.java'
 $testDirectory = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot 'build/test'))
 $classesDirectory = Join-Path $testDirectory 'classes'
 $webDirectory = Join-Path $PSScriptRoot 'web'
@@ -137,7 +139,8 @@ $sources = @(
     $selfDeployPolicySource,
     $selfDeployTokensSource,
     $selfDeployConfigDocumentSource,
-    $selfDeployRecoverySource
+    $selfDeployRecoverySource,
+    $logBundleExporterSource
 )
 $tests = @(
     $gateTest,
@@ -177,7 +180,8 @@ $tests = @(
     (Join-Path $PSScriptRoot 'app/src/test/java/com/mobileuse/vnext/shizuku/VisualThumbnailSamplerTest.java'),
     $selfDeployPolicyTest,
     $selfDeployTokensTest,
-    $selfDeployRecoveryTest
+    $selfDeployRecoveryTest,
+    $logBundleExporterTest
 )
 
 foreach ($required in ($sources + $tests)) {
@@ -380,6 +384,11 @@ if ($LASTEXITCODE -ne 0) {
 & $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.SelfDeployRecoveryTest
 if ($LASTEXITCODE -ne 0) {
     throw "SelfDeployRecoveryTest failed with exit code $LASTEXITCODE"
+}
+
+& $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.LogBundleExporterTest
+if ($LASTEXITCODE -ne 0) {
+    throw "LogBundleExporterTest failed with exit code $LASTEXITCODE"
 }
 
 # The adapter fixture targets the production class compiled against android.jar.

@@ -16,6 +16,7 @@ import (
 
 	"github.com/malyjacob/mobile-use-vnext/internal/android/shizuku"
 	"github.com/malyjacob/mobile-use-vnext/internal/engine"
+	"github.com/malyjacob/mobile-use-vnext/internal/eventlog"
 	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
 )
 
@@ -243,5 +244,120 @@ func TestDeviceServiceShutdownBudgetsFitSupervisorWindow(t *testing.T) {
 	}
 	if bridgeStopBudget > 4*time.Second {
 		t.Fatalf("bridge stop budget %v exceeds the 4s device stop budget", bridgeStopBudget)
+	}
+}
+
+func TestRunRejectsInvalidLogFilePath(t *testing.T) {
+	dirty := filepath.Join(t.TempDir(), "sub", "..", "service.log")
+	cases := []struct {
+		name string
+		path string
+	}{
+		{"relative", "logs/service.log"},
+		{"dirty", dirty},
+		{"nul", filepath.Join(t.TempDir(), "bad\x00.log")},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			code := run([]string{"-log-file", tc.path}, strings.NewReader(""), &stdout, &stderr)
+			if code != 2 {
+				t.Fatalf("run(-log-file %q) = %d, want 2 (stderr: %s)", tc.path, code, stderr.String())
+			}
+			if stdout.Len() != 0 {
+				t.Fatalf("unexpected stdout: %q", stdout.String())
+			}
+		})
+	}
+}
+
+func TestRunWritesServiceJSONLToLogFile(t *testing.T) {
+	useInertShizukuListener(t)
+	port := reserveLoopbackPort(t)
+	configPath := writeServiceConfig(t, port)
+	logPath := filepath.Join(t.TempDir(), "logs", "service.log")
+	stdinReader, stdinWriter := io.Pipe()
+	defer stdinWriter.Close()
+	var stdout, stderr safeBuffer
+	done := make(chan int, 1)
+	go func() {
+		done <- run([]string{"-config", configPath, "-log-file", logPath, "-watch-stdin-eof"},
+			stdinReader, &stdout, &stderr)
+	}()
+
+	_ = waitForReadyLine(t, &stdout, 8*time.Second)
+	_ = stdinWriter.Close()
+	select {
+	case code := <-done:
+		if code != 0 {
+			t.Fatalf("run() = %d, want 0 (stderr: %s)", code, stderr.String())
+		}
+	case <-time.After(6 * time.Second):
+		t.Fatal("run did not exit within 6s")
+	}
+
+	raw, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatalf("read log file: %v", err)
+	}
+	events, err := eventlog.ParseLines(string(raw))
+	if err != nil {
+		t.Fatalf("parse JSONL: %v\nraw:\n%s", err, string(raw))
+	}
+	var sawStart, sawStop bool
+	for _, ev := range events {
+		if ev["component"] != eventlog.ComponentService {
+			t.Fatalf("unexpected component in %v", ev)
+		}
+		if ev["event"] == "service.start" {
+			sawStart = true
+			if ev["available"] != false {
+				t.Fatalf("service.start available = %v, want false", ev["available"])
+			}
+			if _, hasReady := ev["ready"]; hasReady {
+				t.Fatalf("service.start still carries dropped key 'ready': %v", ev)
+			}
+		}
+		if ev["event"] == "service.stop" {
+			sawStop = true
+		}
+	}
+	if !sawStart || !sawStop {
+		t.Fatalf("missing service.start (%v) or service.stop (%v) in %s", sawStart, sawStop, string(raw))
+	}
+}
+
+func TestRunFlushesLogFileOnEarlyBindFailure(t *testing.T) {
+	useInertShizukuListener(t)
+	occupied, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("occupy loopback port: %v", err)
+	}
+	defer occupied.Close()
+	port := occupied.Addr().(*net.TCPAddr).Port
+	configPath := writeServiceConfig(t, port)
+	logPath := filepath.Join(t.TempDir(), "logs", "service.log")
+
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"-config", configPath, "-log-file", logPath}, strings.NewReader(""), &stdout, &stderr)
+	if code != 6 {
+		t.Fatalf("run() = %d, want 6", code)
+	}
+	raw, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatalf("read flushed log file: %v", err)
+	}
+	events, err := eventlog.ParseLines(string(raw))
+	if err != nil {
+		t.Fatalf("parse JSONL: %v", err)
+	}
+	var sawFailed bool
+	for _, ev := range events {
+		if ev["event"] == "service.start_failed" && ev["code"] == "listen" {
+			sawFailed = true
+		}
+	}
+	if !sawFailed {
+		t.Fatalf("missing service.start_failed code=listen in %s", string(raw))
 	}
 }

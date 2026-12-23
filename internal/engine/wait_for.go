@@ -170,7 +170,7 @@ func (e *Engine) WaitFor(ctx context.Context, agent, p string,
 	if req == nil {
 		return nil, protocol.Invalid("wait_for 请求缺失")
 	}
-	op, duplicate, apiErr := e.registerOperation(p, agent, "wait_for")
+	op, duplicate, apiErr := e.registerOperationCtx(ctx, p, agent, "wait_for")
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -576,13 +576,19 @@ func (e *Engine) completeWaitCapture(ctx context.Context, work *workState,
 		attempt.meta.CapturedAt = formatter.formatSeconds(attempt.source.CapturedAt)
 		attempt.meta.Base64 = encodeBase64(attempt.data)
 		image = attempt.meta
+		e.log.EventCtx(work.Ctx, eventlog.Debug, "observation.image",
+			eventlog.Str("operation_id", work.OperationID),
+			eventlog.Int("width", attempt.meta.Width),
+			eventlog.Int("height", attempt.meta.Height),
+			eventlog.Int("bytes", len(attempt.data)),
+			eventlog.Duration("ms", time.Since(attempt.source.CapturedAt)))
 	case req.Image:
 		status = "partial"
 		if attempt.err == nil {
 			attempt.err = protocol.NewError(503, protocol.CodeImageEncode, "图片编码失败")
 		}
 		image = imageFailure(attempt.err)
-		e.log.Event(eventlog.Warn, "observation.image",
+		e.log.EventCtx(work.Ctx, eventlog.Warn, "observation.image",
 			eventlog.Str("operation_id", work.OperationID),
 			eventlog.Str("code", attempt.err.Code), eventlog.Bool("available", attempt.read))
 	}

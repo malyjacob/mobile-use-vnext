@@ -1,5 +1,8 @@
 package com.mobileuse.vnext;
 
+import java.util.Arrays;
+import java.util.List;
+
 /**
  * Host-JVM checks for retry classification, the 1/2/4/8/15s ladder and the
  * supervision generation guard.
@@ -15,6 +18,7 @@ public final class SelfDeployPolicyTest {
         retryableExitsUseFixedLadder();
         fifthRetryExhaustsRole();
         staleGenerationCannotRestart();
+        commandBuilderPassesLogFile();
         System.out.println("SelfDeployPolicyTest passed");
     }
 
@@ -75,6 +79,46 @@ public final class SelfDeployPolicyTest {
         SelfDeployPolicy.Generation adopted = new SelfDeployPolicy.Generation();
         adopted.adopt(41L);
         check(adopted.isCurrent(41L), "the service-owned generation can be adopted verbatim");
+    }
+
+    private static void commandBuilderPassesLogFile() {
+        check("service.log".equals(SelfDeployPolicy.logFileName(SelfDeployPolicy.ROLE_SERVICE)),
+                "device-service writes service.log");
+        check("mcp.log".equals(SelfDeployPolicy.logFileName(SelfDeployPolicy.ROLE_MCP)),
+                "device-mcp writes mcp.log");
+        List<String> expectedService = Arrays.asList(
+                "/app/lib/libdevice_service.so",
+                "-config", "/data/files/self-deploy/config.json",
+                "-log-file", "/data/files/self-deploy/logs/service.log",
+                "--watch-stdin-eof");
+        check(expectedService.equals(SelfDeployPolicy.processCommand(
+                "/app/lib/libdevice_service.so",
+                "/data/files/self-deploy/config.json",
+                "/data/files/self-deploy/logs/service.log")),
+                "service argv must include -config, -log-file, and --watch-stdin-eof");
+        List<String> expectedMcp = Arrays.asList(
+                "/app/lib/libdevice_mcp.so",
+                "-config", "/data/files/self-deploy/mcp-config.json",
+                "-log-file", "/data/files/self-deploy/logs/mcp.log",
+                "--watch-stdin-eof");
+        check(expectedMcp.equals(SelfDeployPolicy.processCommand(
+                "/app/lib/libdevice_mcp.so",
+                "/data/files/self-deploy/mcp-config.json",
+                "/data/files/self-deploy/logs/mcp.log")),
+                "mcp argv must include -config, -log-file, and --watch-stdin-eof");
+        expectIllegalArgument(() -> SelfDeployPolicy.logFileName("unknown"));
+        expectIllegalArgument(() -> SelfDeployPolicy.processCommand("", "/c", "/l"));
+        expectIllegalArgument(() -> SelfDeployPolicy.processCommand("/e", null, "/l"));
+        expectIllegalArgument(() -> SelfDeployPolicy.processCommand("/e", "/c", ""));
+    }
+
+    private static void expectIllegalArgument(Runnable action) {
+        try {
+            action.run();
+        } catch (IllegalArgumentException expected) {
+            return;
+        }
+        throw new AssertionError("expected IllegalArgumentException");
     }
 
     private static void check(boolean condition, String message) {

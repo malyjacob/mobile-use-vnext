@@ -364,7 +364,7 @@ func TestWaitForRegexDoesNotLogPattern(t *testing.T) {
 	}
 	logger.Close()
 	recorded := buffer.String()
-	if !strings.Contains(recorded, "wait.done") || !strings.Contains(recorded, `trigger="query"`) {
+	if findEngineEvent(parseEngineEvents(t, recorded), "wait.done", map[string]any{"trigger": "query"}) == nil {
 		t.Fatalf("event log lacks the wait fact:\n%s", recorded)
 	}
 	if strings.Contains(recorded, "Load(") || strings.Contains(recorded, `Load(ing)?`) {

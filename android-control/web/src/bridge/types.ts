@@ -213,6 +213,7 @@ export interface ControlNative {
   markAllRead(): void;
   copyMessage(id: string): void;
   copyRuntimeSummary(): void;
+  exportLogs(): void;
   setCanGoBack(enabled: boolean): void;
 }
 

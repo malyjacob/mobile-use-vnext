@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/malyjacob/mobile-use-vnext/internal/device"
+	"github.com/malyjacob/mobile-use-vnext/internal/eventlog"
 	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
 )
 
@@ -744,10 +745,15 @@ func (e *Engine) dispatchGesture(work *workState, frame *gestureFrame) (string, 
 		Near:      frame.plan.near, Far: frame.plan.far,
 		Axis: frame.plan.axis,
 	}
+	dispatchStarted := time.Now()
 	receipt, dispatchErr := e.dev.Gesture(work.Ctx, request)
 	e.recordUIReceipt(work, gestureDispatchReceipt(receipt))
+	dispatchElapsed := time.Since(dispatchStarted)
 	switch receipt {
 	case device.GestureReceiptNotDispatched:
+		e.log.EventCtx(work.Ctx, eventlog.Debug, "act.dispatched",
+			eventlog.Str("action", frame.plan.kind), eventlog.Str("outcome", OutcomeNotExecuted),
+			eventlog.Duration("ms", dispatchElapsed))
 		if typed, ok := dispatchErr.(*protocol.APIError); ok && typed != nil {
 			return OutcomeNotExecuted, typed
 		}
@@ -755,10 +761,19 @@ func (e *Engine) dispatchGesture(work *workState, frame *gestureFrame) (string, 
 			protocol.NewError(503, protocol.CodeDeviceUnavailable, "手势未派发")
 	case device.GestureReceiptCompleted:
 		if !e.confirmGestureDispatch(work) {
+			e.log.EventCtx(work.Ctx, eventlog.Debug, "act.dispatched",
+				eventlog.Str("action", frame.plan.kind), eventlog.Str("outcome", OutcomeUncertain),
+				eventlog.Duration("ms", dispatchElapsed))
 			return OutcomeUncertain, actionUncertain()
 		}
+		e.log.EventCtx(work.Ctx, eventlog.Debug, "act.dispatched",
+			eventlog.Str("action", frame.plan.kind), eventlog.Str("outcome", OutcomeExecuted),
+			eventlog.Duration("ms", dispatchElapsed))
 		return OutcomeExecuted, nil
 	default:
+		e.log.EventCtx(work.Ctx, eventlog.Debug, "act.dispatched",
+			eventlog.Str("action", frame.plan.kind), eventlog.Str("outcome", OutcomeUncertain),
+			eventlog.Duration("ms", dispatchElapsed))
 		return OutcomeUncertain, actionUncertain()
 	}
 }

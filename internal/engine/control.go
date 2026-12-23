@@ -79,6 +79,8 @@ func (e *Engine) SyncApp(ctx context.Context, req *protocol.AppSyncRequest) (*pr
 	var messagesChanged bool
 
 	e.mu.Lock()
+	prevApp := e.app
+	prevStale := e.controlStaleLogged || (!prevApp.LastSync.IsZero() && now.Sub(prevApp.LastSync) > e.cfg.AppFreshness)
 	instanceChanged := e.app.InstanceID != "" && e.app.InstanceID != req.AppInstanceID
 	// The calibration decision uses facts from before this beat mutates the
 	// control state: only an already handshaked same App instance may carry a
@@ -109,6 +111,8 @@ func (e *Engine) SyncApp(ctx context.Context, req *protocol.AppSyncRequest) (*pr
 		ContractMatched: true,
 		InputGeneration: req.InputGeneration,
 	}
+	e.controlStaleLogged = false
+	e.logControlAppChangeLocked(prevApp, prevStale, instanceChanged)
 	if req.Display != nil && e.session != nil && e.session.State == SessionStarting &&
 		e.session.AppInstanceID == req.AppInstanceID && req.Display.Generation == e.session.CreateCommand {
 		e.session.Display = *e.app.Display
@@ -253,6 +257,7 @@ func (e *Engine) applyAppDisplayGeometryLocked(req *protocol.AppSyncRequest) {
 		session.pendingAppGeometry = nil
 		if changed {
 			session.hudEvents = nil
+			e.logDisplayGeometryChangedLocked(session.Display, "app")
 		}
 		return
 	}
@@ -275,7 +280,64 @@ func (e *Engine) applyPendingAppGeometryLocked() {
 	session.pendingAppGeometry = nil
 	if changed {
 		session.hudEvents = nil
+		e.logDisplayGeometryChangedLocked(session.Display, "app")
 	}
+}
+
+func boolPtrEqual(a, b *bool) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+func (e *Engine) logControlAppChangeLocked(prev appState, prevStale, instanceChanged bool) {
+	if e == nil || e.log == nil {
+		return
+	}
+	reason := ""
+	switch {
+	case prev.LastSync.IsZero():
+		reason = "first_sync"
+	case instanceChanged:
+		reason = "instance_changed"
+	case prevStale:
+		reason = "stale_recovered"
+	case prev.Mode != e.app.Mode || prev.StopReady != e.app.StopReady ||
+		!boolPtrEqual(prev.Keyguard, e.app.Keyguard) || !boolPtrEqual(prev.Power, e.app.Power):
+		reason = "state_changed"
+	default:
+		return
+	}
+	level := eventlog.Info
+	if !e.app.StopReady || (e.app.Keyguard != nil && *e.app.Keyguard) || (e.app.Power != nil && !*e.app.Power) {
+		level = eventlog.Warn
+	}
+	fields := []eventlog.Field{
+		eventlog.Str("app_instance", e.app.InstanceID),
+		eventlog.Str("mode", e.app.Mode),
+		eventlog.Bool("stop_ready", e.app.StopReady),
+		eventlog.Str("reason", reason),
+	}
+	if e.app.Keyguard != nil {
+		fields = append(fields, eventlog.Bool("locked", *e.app.Keyguard))
+	}
+	if e.app.Power != nil {
+		fields = append(fields, eventlog.Bool("interactive", *e.app.Power))
+	}
+	e.log.Event(level, "control.app.changed", fields...)
+}
+
+func (e *Engine) logDisplayGeometryChangedLocked(display device.Display, source string) {
+	if e == nil || e.log == nil {
+		return
+	}
+	e.log.Event(eventlog.Info, "display.geometry_changed",
+		eventlog.Int("display_id", display.ID),
+		eventlog.Int("width", display.Width),
+		eventlog.Int("height", display.Height),
+		eventlog.Int("rotation", display.Rotation),
+		eventlog.Str("source", source))
 }
 
 func appDisplayToDevice(display *protocol.AppDisplay) *device.Display {
@@ -640,6 +702,20 @@ func (e *Engine) bindStopLocked(appInstance string, seq int64, reason string, no
 	} else {
 		e.stopBoundary.State = "recorded"
 	}
+	if e.log != nil {
+		level := eventlog.Info
+		fields := []eventlog.Field{
+			eventlog.Str("app_instance", appInstance),
+			eventlog.Int64("stop_seq", seq),
+			eventlog.Str("state", e.stopBoundary.State),
+			eventlog.Str("reason", reason),
+		}
+		if session != nil {
+			level = eventlog.Warn
+			fields = append(fields, eventlog.Str("origin", session.Origin))
+		}
+		e.log.Event(level, "control.stop", fields...)
+	}
 	if e.current != nil && e.current.Status == ObservationReady {
 		e.current.Status = ObservationRetired
 		e.current.RetiredAt = now
@@ -813,7 +889,15 @@ func (e *Engine) driveRecovery(ctx context.Context) {
 		return
 	}
 	e.recoveryRunning = true
+	reason := e.recoveryReason
 	e.mu.Unlock()
+	if e.log != nil {
+		fields := []eventlog.Field{}
+		if reason != "" {
+			fields = append(fields, eventlog.Str("reason", reason))
+		}
+		e.log.EventCtx(ctx, eventlog.Info, "recovery.start", fields...)
+	}
 	defer func() { e.mu.Lock(); e.recoveryRunning = false; e.broadcastAppLocked(); e.mu.Unlock() }()
 
 	e.recoveryRetire(ctx, record)

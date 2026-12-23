@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -14,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/malyjacob/mobile-use-vnext/internal/client"
+	"github.com/malyjacob/mobile-use-vnext/internal/eventlog"
 	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -598,18 +598,28 @@ func TestNoContentInLogs(t *testing.T) {
 		writeTestJSON(w, 200, `{"operation_id":"P1","app":{"kind":"find","items":[{"name":"sensitive-app-name","package":"p"}],"total":1,"truncated":false,"captured_at":"now"}}`)
 	})
 	var buffer bytes.Buffer
-	a := &adapter{client: newTestDeviceClient(t, fake), logger: slog.New(slog.NewJSONHandler(&buffer, nil))}
+	logger := eventlog.NewWithOptions(eventlog.Options{Out: &buffer, Component: eventlog.ComponentMCP})
+	a := &adapter{client: newTestDeviceClient(t, fake), logger: logger}
 	for _, mode := range []ResultMode{ResultModeBoth, ResultModeText, ResultModeStructured} {
 		a.handle(context.Background(), testDefinitionByName(t, "app"), []byte(`{"kind":"find"}`), mode)
 	}
-	for _, line := range strings.Split(strings.TrimSpace(buffer.String()), "\n") {
-		var record map[string]any
-		if json.Unmarshal([]byte(line), &record) != nil {
-			t.Fatal("log json")
-		}
+	logger.Close()
+	if logger.RejectedKeys() != 0 {
+		t.Fatalf("rejected keys = %d, want 0", logger.RejectedKeys())
+	}
+	records, err := eventlog.ParseLines(buffer.String())
+	if err != nil {
+		t.Fatalf("ParseLines: %v\n%s", err, buffer.String())
+	}
+	if len(records) != 3 {
+		t.Fatalf("log records = %d, want 3", len(records))
+	}
+	for _, record := range records {
 		for key := range record {
 			switch key {
-			case "time", "level", "msg", "tool", "duration_ms", "is_error", "code", "result_mode":
+			case "schema_version", "time", "level", "component", "seq", "event",
+				"request_id", "operation_id", "tool", "app_kind", "protocol_version",
+				"result_mode", "http_status", "outcome", "code", "is_error", "ms":
 			default:
 				t.Fatalf("unapproved log key %s", key)
 			}

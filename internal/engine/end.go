@@ -1,9 +1,9 @@
 package engine
 
 import (
+	"context"
 	"time"
 
-	"github.com/malyjacob/mobile-use-vnext/internal/eventlog"
 	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
 )
 
@@ -27,11 +27,16 @@ func (e *Engine) End(agent, p, reference string) (*protocol.Result, *protocol.AP
 
 // EndWithOptions is the option-aware form of End.
 func (e *Engine) EndWithOptions(agent, p string, req *protocol.EndRequest) (*protocol.Result, *protocol.APIError) {
+	return e.EndWithOptionsCtx(context.Background(), agent, p, req)
+}
+
+// EndWithOptionsCtx is EndWithOptions carrying request trace metadata.
+func (e *Engine) EndWithOptionsCtx(ctx context.Context, agent, p string, req *protocol.EndRequest) (*protocol.Result, *protocol.APIError) {
 	if req == nil {
 		return nil, protocol.Invalid("end 请求缺失")
 	}
 	reference := req.Reference
-	op, duplicate, apiErr := e.registerOperation(p, agent, "end")
+	op, duplicate, apiErr := e.registerOperationCtx(ctx, p, agent, "end")
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -187,10 +192,6 @@ func (e *Engine) EndWithOptions(agent, p string, req *protocol.EndRequest) (*pro
 		e.launchPreparedCleanup(sessionToClean, "client_end", cleanup)
 	}
 	e.persistAsync()
-	if e.log != nil {
-		e.log.Event(eventlog.Info, "session.end", eventlog.Str("origin", session.Origin),
-			eventlog.Str("reason", "client_end"))
-	}
 	// The projection is planned from the cleanup state read under the same
 	// lock; a complete/not-applicable closure is deliberately omitted.
 	result.Recovery = e.finishOperation(op, OutcomeExecuted, "ended", nil)

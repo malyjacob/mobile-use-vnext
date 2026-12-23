@@ -7,7 +7,6 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -2875,7 +2874,6 @@ func newRealAdapterSession(t *testing.T, fake *fakeRecoveryService,
 	}
 	server, err := mcpserver.NewServer(mcpserver.Options{
 		Client:            service,
-		Logger:            slog.New(slog.DiscardHandler),
 		DefaultResultMode: sdkResultMode(mode),
 	})
 	if err != nil {
@@ -3085,7 +3083,6 @@ func TestProbeAgainstRealHTTPAdapter(t *testing.T) {
 			}
 			server, err := mcpserver.NewServer(mcpserver.Options{
 				Client: service,
-				Logger: slog.New(slog.DiscardHandler),
 			})
 			if err != nil {
 				t.Fatalf("adapter server: %v", err)
@@ -3863,7 +3860,7 @@ func TestProbeCompatibilityHTTPChecksAgainstRealAdapter(t *testing.T) {
 		t.Fatalf("client.New: %v", err)
 	}
 	server, err := mcpserver.NewServer(mcpserver.Options{
-		Client: service, Logger: slog.New(slog.DiscardHandler),
+		Client: service,
 	})
 	if err != nil {
 		t.Fatalf("adapter server: %v", err)

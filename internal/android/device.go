@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -110,12 +111,21 @@ func validPackageName(name string) bool {
 	return true
 }
 
-// logEvent records one whitelisted event. Callers pass only safe fields.
+// logEvent records one whitelisted event without a context. Callers pass only safe fields.
 func (d *Device) logEvent(level eventlog.Level, name string, fields ...eventlog.Field) {
 	if d == nil || d.log == nil {
 		return
 	}
 	d.log.Event(level, name, fields...)
+}
+
+// logEventCtx records one whitelisted event inheriting TraceContext fields from ctx.
+// Callers pass only safe fields.
+func (d *Device) logEventCtx(ctx context.Context, level eventlog.Level, name string, fields ...eventlog.Field) {
+	if d == nil || d.log == nil {
+		return
+	}
+	d.log.EventCtx(ctx, level, name, fields...)
 }
 
 // Shell runs one device shell command with a bounded timeout and returns its
@@ -297,9 +307,51 @@ func (d *Device) CaptureImage(ctx context.Context, sfid uint64) (device.ImageSou
 	started := time.Now()
 	raw, err := d.captureShizukuImage(ctx, sfid)
 	if err != nil {
+		d.logEventCtx(ctx, eventlog.Warn, "android.screenshot",
+			eventlog.Str("code", CodeOf(err)),
+			eventlog.Duration("ms", time.Since(started)))
 		return device.ImageSource{}, err
 	}
-	return d.finishScreenshot(raw, started)
+	src, err := d.finishScreenshot(raw, started)
+	if err != nil {
+		d.logEventCtx(ctx, eventlog.Warn, "android.screenshot",
+			eventlog.Str("code", CodeOf(err)),
+			eventlog.Duration("ms", time.Since(started)))
+		return device.ImageSource{}, err
+	}
+	w, h := screenshotDimensions(raw)
+	d.logEventCtx(ctx, eventlog.Debug, "android.screenshot",
+		eventlog.Int("bytes", len(raw)),
+		eventlog.Int("width", w),
+		eventlog.Int("height", h),
+		eventlog.Duration("ms", time.Since(started)))
+	return src, nil
+}
+
+// screenshotDimensions extracts image width and height from a PNG IHDR or raw
+// screencap header without decoding pixel data. Returns (0, 0) if unrecognized.
+func screenshotDimensions(raw []byte) (int, int) {
+	// PNG signature (8 bytes) + length (4) + "IHDR" (4) + width (4) + height (4).
+	if len(raw) >= 24 &&
+		raw[0] == 0x89 && raw[1] == 'P' && raw[2] == 'N' && raw[3] == 'G' &&
+		raw[4] == '\r' && raw[5] == '\n' && raw[6] == 0x1a && raw[7] == '\n' &&
+		raw[12] == 'I' && raw[13] == 'H' && raw[14] == 'D' && raw[15] == 'R' {
+		w := int(binary.BigEndian.Uint32(raw[16:20]))
+		h := int(binary.BigEndian.Uint32(raw[20:24]))
+		if w > 0 && h > 0 {
+			return w, h
+		}
+		return 0, 0
+	}
+	// Raw screencap header: little-endian uint32 width, height, format.
+	if len(raw) >= 12 {
+		w := int(binary.LittleEndian.Uint32(raw[0:4]))
+		h := int(binary.LittleEndian.Uint32(raw[4:8]))
+		if w > 0 && h > 0 {
+			return w, h
+		}
+	}
+	return 0, 0
 }
 
 // finishScreenshot applies the shared source bounds and format contract to the
@@ -323,10 +375,31 @@ func (d *Device) screenshotTimeout() time.Duration {
 
 // ProbeDisplay resolves the original display, its SurfaceFlinger layer and any
 // explicit logical geometry carried by the same display read.
-func (d *Device) ProbeDisplay(ctx context.Context, target device.DisplayTarget) (device.DisplayState, error) {
+func (d *Device) ProbeDisplay(ctx context.Context, target device.DisplayTarget) (state device.DisplayState, err error) {
 	if d == nil {
 		return device.DisplayState{}, errNilDevice
 	}
+	started := time.Now()
+	defer func() {
+		if err != nil {
+			d.logEventCtx(ctx, eventlog.Warn, "android.probe_display",
+				eventlog.Int("display_id", target.ID),
+				eventlog.Str("code", CodeOf(err)),
+				eventlog.Duration("ms", time.Since(started)))
+			return
+		}
+		presence := "absent"
+		if state.Exists {
+			presence = "present"
+		}
+		d.logEventCtx(ctx, eventlog.Debug, "android.probe_display",
+			eventlog.Int("display_id", target.ID),
+			eventlog.Str("state", presence),
+			eventlog.Int("width", state.Width),
+			eventlog.Int("height", state.Height),
+			eventlog.Int("rotation", state.Rotation),
+			eventlog.Duration("ms", time.Since(started)))
+	}()
 	if target.Primary() {
 		return d.probePrimaryDisplay(ctx)
 	}
@@ -697,7 +770,7 @@ func (d *Device) capture(ctx context.Context, display device.Display, evidence b
 	}
 	frame, err := parseHierarchyFrame(xmlBytes, display)
 	if err != nil {
-		d.logEvent(eventlog.Warn, "android.capture.failed",
+		d.logEventCtx(ctx, eventlog.Warn, "android.capture.failed",
 			eventlog.Int("display_id", display.ID),
 			eventlog.Str("reason", "hierarchy"),
 			eventlog.Duration("ms", time.Since(started)))
@@ -721,7 +794,7 @@ func (d *Device) capture(ctx context.Context, display device.Display, evidence b
 	if display.ID != 0 && containsPackage(nodes, d.controlPackage) {
 		// The control App must never be reachable through a virtual display tree;
 		// an isolation violation fails the capture instead of being filtered.
-		d.logEvent(eventlog.Warn, "android.capture.failed",
+		d.logEventCtx(ctx, eventlog.Warn, "android.capture.failed",
 			eventlog.Int("display_id", display.ID),
 			eventlog.Str("reason", "control_ui"))
 		return device.Capture{}, sidecar, newErr(CodeDisplayAbsent, "the control UI was captured on the virtual display", nil)
@@ -748,9 +821,11 @@ func (d *Device) capture(ctx context.Context, display device.Display, evidence b
 		// earliest actual source time.
 		CapturedAt: started,
 	}
-	d.logEvent(eventlog.Debug, "android.capture.done",
+	d.logEventCtx(ctx, eventlog.Debug, "android.capture.done",
 		eventlog.Int("display_id", display.ID),
+		eventlog.Str("source", source),
 		eventlog.Int("count", len(nodes)),
+		eventlog.Int("bytes", len(xmlBytes)),
 		eventlog.Duration("ms", time.Since(started)))
 	if evidence {
 		sidecar.Source, sidecar.Compressed, sidecar.MaxDepth = source, compressed, maxHierarchyDepth

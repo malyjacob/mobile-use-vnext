@@ -27,6 +27,7 @@
 | **身份隔离** | `agent_token` 不能访问 `/v1/control/*`，`control_token` 不能访问 `/api/*`；越权返回 `401 unauthorized` |
 | **共同契约** | `/api/*` 必须带 `X-Mobile-Use-Contract: 62`（精确相等）；缺失或不等返回 `409 contract_mismatch` |
 | **预分配 `P`** | `/api/*` 可带 `X-Mobile-Use-Operation: P…`；缺省由服务端分配；`status` 不使用该头 |
+| **追踪头** | `/api/*` 可带 `X-Mobile-Use-Request`（匹配 `^[A-Za-z0-9_-]{1,64}$`）用于日志跨进程关联；缺失或非法时静默替换为新生成 ID，绝不拒绝请求 |
 | **请求体上限** | 必须为单个 JSON 对象：`start`/`status`/`end`/`wait_for` `16 KiB`；`observe`/`shell`/`sync` `32 KiB`；`snap`/`watch`/`inspect`/`keepalive`/`diagnose`/`app`/`stop` `8 KiB`；`act` `64 KiB`；`notify` `16 KiB` |
 | **响应头** | `Content-Type: application/json; charset=utf-8`，`Cache-Control: no-store` |
 | **公开时间戳** | RFC 3339 绝对时刻按手机最近一次空闲校准的 UTC 偏移渲染（例如 `2026-12-08T15:30:00+08:00`）；未校准或服务重启后回退 UTC。偏移只影响展示，到期、时长与单调时钟判断不读取它。控制同步投影、消息存储、恢复账本与日志保持 UTC |
@@ -560,7 +561,7 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 无认证探活端点，仅表明进程可应答（不代表设备就绪或准入开放）：
 
 ```json
-{"status":"ok","contract_version":"62","service_instance_id":"…","release_version":"0.86.0"}
+{"status":"ok","contract_version":"62","service_instance_id":"…","release_version":"0.87.0"}
 ```
 
 ---
@@ -928,6 +929,7 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 - 等待期独占工作位（四类只读请求可排队，其余普通工作冲突报 `409 device_busy`）；工作位期限 `timeout_s + 40s`（41–80s），验证采集固定预留 `35s`（`5s` 探测 + `10s` 源图 + `5s` 复核 + `15s` 层级下限；最坏 `timeout_s + 35s = 75s < 80s` 严格受 `90s` HTTP/client 默认超时覆盖）。
 - STOP/通过借入保护的 `end` 立即释放工作位并返回 `409 control_revoked`；MCP 取消与断连立即终止等待并各自收尾（被 `end_refused_borrowed` 拒绝的 `end` 不改变等待或工作位）。验证采集失败仍带 `wait.trigger`/`elapsed_ms`（省略 `matched`）、`observation.status=failed`（HTTP 503）与 `recovery`。
 
-## 维护证据端点
+## 维护证据与日志导出端点
 
-默认关闭的 `/maintenance/evidence` 与 `/maintenance/evidence/export` 使用独立维护版本。其请求、预算、P 重放及 STOP 后历史读取规则见[维护观察证据](maintenance-evidence.md)；普通 `/api/*` 与 MCP 字段不变。
+- **观察证据**：默认关闭的 `/maintenance/evidence` 与 `/maintenance/evidence/export` 使用独立维护版本。其请求、预算、P 重放及 STOP 后历史读取规则见[维护观察证据](maintenance-evidence.md)；普通 `/api/*` 与 MCP 字段不变。
+- **白名单日志导出**：常驻只读端点 `POST /maintenance/logs/export` 独立于 14 个 `/api/*` 与 MCP 工具，使用 `agent_token`、`X-Mobile-Use-Contract: 62` 与 `X-Mobile-Use-Logs-Version: 1`（不符返回 `409 logs_version_mismatch`），请求体须为严格空对象 `{}`（上限 `1 KiB`）。未配置 `-log-file` 返回 `409 logs_unavailable`，并发导出返回 `409 logs_export_busy`。该端点不占用设备工作位、不续租、不阻断 STOP；响应为流式 Deflate ZIP（写超时 `15s`，包含固定 5 文件白名单与 `manifest.json`），主机拉取用法见 [运行手册](runbook.md#导出白名单日志)。

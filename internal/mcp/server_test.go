@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -182,7 +181,6 @@ func newTestMCPServer(t *testing.T, fake *testDeviceService) *sdk.Server {
 	t.Helper()
 	server, err := NewServer(Options{
 		Client:  newTestDeviceClient(t, fake),
-		Logger:  slog.New(slog.DiscardHandler),
 		Version: "test",
 	})
 	if err != nil {
@@ -606,7 +604,6 @@ func TestStrictAdmission(t *testing.T) {
 		fake := newTestDeviceService(t)
 		adapter := &adapter{
 			client: newTestDeviceClient(t, fake),
-			logger: slog.New(slog.DiscardHandler),
 		}
 		result := adapter.handle(context.Background(), testDefinitionByName(t, "observe"),
 			[]byte(`{"reference":"O1"} {"reference":"O2"}`))
@@ -623,7 +620,6 @@ func TestStrictAdmission(t *testing.T) {
 		fake := newTestDeviceService(t)
 		adapter := &adapter{
 			client: newTestDeviceClient(t, fake),
-			logger: slog.New(slog.DiscardHandler),
 		}
 		result := adapter.handle(context.Background(), testDefinitionByName(t, "observe"),
 			[]byte(`{"reference":"O1","reference":"O2"}`))
@@ -1054,7 +1050,6 @@ func TestCancellationWorkToolDirect(t *testing.T) {
 	fake.setHandler("end", testEndHandler())
 	adapter := &adapter{
 		client: newTestDeviceClient(t, fake),
-		logger: slog.New(slog.DiscardHandler),
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

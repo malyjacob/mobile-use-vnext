@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"strings"
 	"testing"
 	"time"
 
@@ -378,17 +377,18 @@ func TestActCoordinatePointRecordsDecisionFacts(t *testing.T) {
 	logger.Close()
 
 	recorded := buffer.String()
-	for _, want := range []string{
-		"act.point", `state="unique"`, "proven=true",
-		`state="none"`,
-	} {
-		if !strings.Contains(recorded, want) {
-			t.Fatalf("event log lacks %q:\n%s", want, recorded)
-		}
+	events := parseEngineEvents(t, recorded)
+	if findEngineEvent(events, "act.point", map[string]any{"state": "unique", "proven": true}) == nil {
+		t.Fatalf("event log lacks act.point state=unique proven=true:\n%s", recorded)
 	}
-	for _, forbidden := range []string{"x=", "y=", "ref=", "text="} {
-		if strings.Contains(recorded, forbidden) {
-			t.Fatalf("event log carries %q:\n%s", forbidden, recorded)
+	if findEngineEvent(events, "act.point", map[string]any{"state": "none"}) == nil {
+		t.Fatalf("event log lacks act.point state=none:\n%s", recorded)
+	}
+	for _, ev := range filterEngineEvents(events, "act.point") {
+		for _, forbidden := range []string{"x", "y", "ref", "text"} {
+			if _, exists := ev[forbidden]; exists {
+				t.Fatalf("event log carries forbidden key %q in %v", forbidden, ev)
+			}
 		}
 	}
 }

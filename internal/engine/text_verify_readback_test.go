@@ -2,7 +2,6 @@ package engine
 
 import (
 	"context"
-	"strings"
 	"testing"
 	"time"
 
@@ -70,17 +69,25 @@ func TestTextVerifyAsyncFirstPollConfirms(t *testing.T) {
 	requireTextVerifyCalls(t, dev, 1, 0)
 	const event = "engine.text.verify"
 	events := waitForEvent(t, sink, event)
-	if strings.Count(events, event) != 1 {
-		t.Fatalf("want a single verify event: %s", events)
+	matched := filterEngineEvents(parseEngineEvents(t, events), event)
+	if len(matched) != 1 {
+		t.Fatalf("want a single verify event: %v", matched)
 	}
-	_, line, _ := strings.Cut(events, event)
-	line, _, _ = strings.Cut(line, "\n")
-	for _, field := range []string{`operation_id="PtextVerifyFirstPoll"`, `mode="poll"`, "attempt=1", `outcome="executed"`, "count=1", "ms="} {
-		if !strings.Contains(line, field) {
-			t.Fatalf("verify event lacks %q: %s", field, line)
-		}
+	ev := matched[0]
+	want := map[string]any{
+		"operation_id": "PtextVerifyFirstPoll",
+		"mode":         "poll",
+		"attempt":      1,
+		"outcome":      "executed",
+		"count":        1,
 	}
-	t.Logf("verify event:%s, get=1", line)
+	if !hasEventFields(ev, want) {
+		t.Fatalf("verify event %v lacks expected fields %v", ev, want)
+	}
+	if _, hasMS := ev["ms"]; !hasMS {
+		t.Fatalf("verify event %v lacks ms", ev)
+	}
+	t.Logf("verify event:%v, get=1", ev)
 }
 
 func TestTextVerifyAsyncSecondPollConfirmsNilFirst(t *testing.T) {

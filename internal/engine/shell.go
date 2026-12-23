@@ -440,8 +440,7 @@ func (e *Engine) detachShellWorkLocked(work *workState) {
 // A request-context cancellation does not abandon the exact-chain barrier: the
 // termination confirmation uses an independent bounded context.
 func (e *Engine) Shell(ctx context.Context, agent, p string, req *protocol.ShellRequest) (finalResult *protocol.Result, finalErr *protocol.APIError) {
-	_ = ctx
-	op, duplicate, apiErr := e.registerOperation(p, agent, "shell")
+	op, duplicate, apiErr := e.registerOperationCtx(ctx, p, agent, "shell")
 	if apiErr != nil {
 		return nil, apiErr
 	}

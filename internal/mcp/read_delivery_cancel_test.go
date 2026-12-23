@@ -2,7 +2,6 @@ package mcp
 
 import (
 	"context"
-	"log/slog"
 	"net/http"
 	"testing"
 	"time"
@@ -27,7 +26,7 @@ func TestReadCancellationReachesService(t *testing.T) {
 				case <-fake.stop:
 				}
 			})
-			a := &adapter{client: newTestDeviceClient(t, fake), logger: slog.New(slog.DiscardHandler)}
+			a := &adapter{client: newTestDeviceClient(t, fake)}
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			def := testDefinitionByName(t, tc.tool)

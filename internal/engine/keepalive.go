@@ -1,8 +1,10 @@
 package engine
 
 import (
+	"context"
 	"time"
 
+	"github.com/malyjacob/mobile-use-vnext/internal/eventlog"
 	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
 )
 
@@ -17,6 +19,11 @@ type keepaliveResolution struct {
 // requested minutes (default thirty). It can shorten a long lease, takes no work
 // position or device I/O, and changes neither O's input deadline nor baseline.
 func (e *Engine) Keepalive(agent, p string, req *protocol.KeepaliveRequest) (*protocol.Result, *protocol.APIError) {
+	return e.KeepaliveCtx(context.Background(), agent, p, req)
+}
+
+// KeepaliveCtx is Keepalive carrying request trace metadata.
+func (e *Engine) KeepaliveCtx(ctx context.Context, agent, p string, req *protocol.KeepaliveRequest) (*protocol.Result, *protocol.APIError) {
 	if req == nil {
 		return nil, protocol.Invalid("keepalive 请求缺失")
 	}
@@ -24,7 +31,7 @@ func (e *Engine) Keepalive(agent, p string, req *protocol.KeepaliveRequest) (*pr
 	if apiErr != nil {
 		return nil, apiErr
 	}
-	op, duplicate, apiErr := e.registerOperation(p, agent, "keepalive")
+	op, duplicate, apiErr := e.registerOperationCtx(ctx, p, agent, "keepalive")
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -54,6 +61,11 @@ func (e *Engine) Keepalive(agent, p string, req *protocol.KeepaliveRequest) (*pr
 	result.IncludeSession = true
 	result.Session = resolution.view
 	e.finishOperation(op, OutcomeExecuted, "renewed", nil)
+	if e.log != nil {
+		e.log.EventCtx(ctx, eventlog.Info, "session.keepalive",
+			eventlog.Str("origin", resolution.session.Origin),
+			eventlog.Str("operation_id", op.ID))
+	}
 	return result, nil
 }
 

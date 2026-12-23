@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -36,7 +35,8 @@ func waitForEvent(t *testing.T, sink *syncBuffer, want string) string {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if text := sink.String(); strings.Contains(text, want) {
+		text := sink.String()
+		if text != "" && len(filterEngineEvents(parseEngineEvents(t, text), want)) > 0 {
 			return text
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -116,7 +116,7 @@ func TestUnknownUIReceiptPersistsClosedWindow(t *testing.T) {
 		t.Fatalf("persisted window state=%q, want %q", record.UI.State, uiStateUnknown)
 	}
 	text := waitForEvent(t, sink, "ui.window_closed")
-	if !strings.Contains(text, `state="unknown"`) {
+	if findEngineEvent(parseEngineEvents(t, text), "ui.window_closed", map[string]any{"state": "unknown"}) == nil {
 		t.Fatalf("window event does not carry its closed state: %s", text)
 	}
 	// No second deadline source: the token has no time bound at all.

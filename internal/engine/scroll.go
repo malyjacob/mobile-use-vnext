@@ -1099,11 +1099,11 @@ func (e *Engine) revalidateScrollTarget(work *workState, obs *observationState,
 		return capture, nil, protocol.NewError(503, protocol.CodeHierarchyFailed,
 			"实时目标重验失败")
 	case actProbeNone, actProbeAmbiguous:
-		e.actTargetLog(work.OperationID, actTargetProbeOutcome(matchState), 0, attempt)
 		changedErr := probeTargetChangedError(matchState, match, "滚动容器或实际轨迹已变化，本次未派发")
 		attachChangedRef(work.Ctx, changedErr, obs, capture, plan.container,
 			actMatchOptionsForOperation("scroll"))
 		reason, _ := changedErr.Details["reason"].(string)
+		e.actTargetLogWithReason(work.OperationID, actTargetProbeOutcome(matchState), 0, attempt, reason)
 		e.logScrollRevalidate(work.OperationID, false, false, false, false, qualityState, reason)
 		return capture, nil, changedErr
 	default:
@@ -1241,19 +1241,33 @@ func (e *Engine) dispatchScroll(work *workState, frame *scrollFrame) (string, *p
 	if apiErr := e.beginUIDispatch(work, "swipe"); apiErr != nil {
 		return OutcomeNotExecuted, apiErr
 	}
+	dispatchStarted := time.Now()
 	receipt, dispatchErr := e.dev.Swipe(work.Ctx, session.Display.ID,
 		frame.start.X, frame.start.Y, frame.end.X, frame.end.Y,
 		scrollDurationForAmount(frame.amount))
 	e.recordUIReceipt(work, receipt)
+	dispatchElapsed := time.Since(dispatchStarted)
 	if receipt == device.DispatchNotDispatched {
+		e.log.EventCtx(work.Ctx, eventlog.Debug, "act.dispatched",
+			eventlog.Str("action", "scroll"), eventlog.Str("outcome", OutcomeNotExecuted),
+			eventlog.Duration("ms", dispatchElapsed))
 		return OutcomeNotExecuted, protocol.NewError(503, protocol.CodeDeviceUnavailable, "输入未派发")
 	}
 	if dispatchErr != nil || receipt != device.DispatchTerminated {
+		e.log.EventCtx(work.Ctx, eventlog.Debug, "act.dispatched",
+			eventlog.Str("action", "scroll"), eventlog.Str("outcome", OutcomeUncertain),
+			eventlog.Duration("ms", dispatchElapsed))
 		return OutcomeUncertain, actionUncertain()
 	}
 	if !e.confirmDispatch(work) {
+		e.log.EventCtx(work.Ctx, eventlog.Debug, "act.dispatched",
+			eventlog.Str("action", "scroll"), eventlog.Str("outcome", OutcomeUncertain),
+			eventlog.Duration("ms", dispatchElapsed))
 		return OutcomeUncertain, actionUncertain()
 	}
+	e.log.EventCtx(work.Ctx, eventlog.Debug, "act.dispatched",
+		eventlog.Str("action", "scroll"), eventlog.Str("outcome", OutcomeExecuted),
+		eventlog.Duration("ms", dispatchElapsed))
 	return OutcomeExecuted, nil
 }
 

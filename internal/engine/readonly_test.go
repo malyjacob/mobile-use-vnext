@@ -1238,7 +1238,7 @@ func TestNotifyNeverLogsMessageText(t *testing.T) {
 	if strings.Contains(logged, secret) || strings.Contains(logged, "敏感消息") {
 		t.Fatalf("log leaked the message text")
 	}
-	if !strings.Contains(logged, "notify.saved") {
+	if findEngineEvent(parseEngineEvents(t, logged), "notify.saved", nil) == nil {
 		t.Fatalf("bounded notify event missing")
 	}
 	eng.mu.Lock()

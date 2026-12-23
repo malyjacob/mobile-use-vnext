@@ -190,22 +190,15 @@ func issue42PlanFields(t *testing.T, buffer *strings.Builder,
 	logger *eventlog.Logger) map[string]string {
 	t.Helper()
 	logger.Close()
-	var lines []string
-	for _, line := range strings.Split(buffer.String(), "\n") {
-		if strings.Contains(line, " scroll.plan ") {
-			lines = append(lines, line)
-		}
+	events := filterEngineEvents(parseEngineEvents(t, buffer.String()), "scroll.plan")
+	if len(events) != 1 {
+		t.Fatalf("scroll.plan lines = %d, want exactly one:\n%s", len(events), buffer.String())
 	}
-	if len(lines) != 1 {
-		t.Fatalf("scroll.plan lines = %d, want exactly one:\n%s", len(lines), buffer.String())
-	}
-	fields := make(map[string]string)
-	for _, token := range strings.Fields(lines[0]) {
-		key, value, ok := strings.Cut(token, "=")
-		if !ok {
-			continue
+	fields := make(map[string]string, len(events[0]))
+	for k, v := range events[0] {
+		if s, ok := v.(string); ok {
+			fields[k] = s
 		}
-		fields[key] = strings.Trim(value, `"`)
 	}
 	return fields
 }

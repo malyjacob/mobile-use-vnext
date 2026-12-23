@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/malyjacob/mobile-use-vnext/internal/device"
+	"github.com/malyjacob/mobile-use-vnext/internal/eventlog"
 	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
 )
 
@@ -49,12 +50,12 @@ func (e *Engine) App(ctx context.Context, agent, p string, req *protocol.AppRequ
 	)
 	switch req.Kind {
 	case protocol.AppKindFind:
-		op, duplicate, apiErr = e.registerDetachedOperation(p, agent, appTool)
+		op, duplicate, apiErr = e.registerDetachedOperationCtx(ctx, p, agent, appTool)
 	case protocol.AppKindList:
-		op, duplicate, apiErr = e.registerOperation(p, agent, appTool)
+		op, duplicate, apiErr = e.registerOperationCtx(ctx, p, agent, appTool)
 	case protocol.AppKindOpen, protocol.AppKindClaim, protocol.AppKindHandoff,
 		protocol.AppKindClose, protocol.AppKindKill:
-		op, duplicate, apiErr = e.registerOperation(p, agent, appTool)
+		op, duplicate, apiErr = e.registerOperationCtx(ctx, p, agent, appTool)
 	default:
 		return nil, protocol.Invalid("不支持的 app kind").WithDetail("allowed_kinds", protocol.AppKinds)
 	}
@@ -273,7 +274,65 @@ func (e *Engine) finishAppOperation(op *operationState, outcome, phase string,
 		return op.Recovery
 	}
 	op.App = cloneAppSummary(view)
-	return e.finishOperationLocked(op, outcome, phase, apiErr)
+	recovery := e.finishOperationLocked(op, outcome, phase, apiErr)
+	e.logAppActionLocked(op, apiErr, view)
+	return recovery
+}
+
+func (e *Engine) logAppActionLocked(op *operationState, apiErr *protocol.APIError, view *protocol.AppView) {
+	if e == nil || e.log == nil || op == nil || op.AppKind == "" {
+		return
+	}
+	level := eventlog.Info
+	if apiErr != nil || op.Outcome == OutcomeUncertain {
+		level = eventlog.Warn
+	}
+	fields := []eventlog.Field{
+		eventlog.Str("operation_id", op.ID),
+		eventlog.Str("app_kind", op.AppKind),
+	}
+	if op.RequestID != "" {
+		fields = append(fields, eventlog.Str("request_id", op.RequestID))
+	}
+	if op.Outcome != "" {
+		fields = append(fields, eventlog.Str("outcome", op.Outcome))
+	}
+	if apiErr != nil {
+		fields = append(fields, eventlog.Str("code", apiErr.Code))
+	}
+	if op.AppKind == protocol.AppKindFind && op.schedule.item.CacheHit != nil {
+		fields = append(fields, eventlog.Bool("cache_hit", *op.schedule.item.CacheHit))
+	}
+	if view != nil {
+		if view.Reused != nil {
+			fields = append(fields, eventlog.Bool("reused", *view.Reused))
+		}
+		if view.TaskID != nil {
+			fields = append(fields, eventlog.Int("task_id", *view.TaskID))
+		}
+		if view.Complete != nil {
+			fields = append(fields, eventlog.Bool("complete", *view.Complete))
+		}
+		switch op.AppKind {
+		case protocol.AppKindFind:
+			if view.HasItems {
+				fields = append(fields, eventlog.Int("count", len(view.Items)))
+			}
+		case protocol.AppKindList:
+			if view.HasItems {
+				fields = append(fields, eventlog.Int("count", len(view.TaskItems)))
+			}
+		case protocol.AppKindClose:
+			if view.HasTasks {
+				fields = append(fields, eventlog.Int("count", len(view.Tasks)))
+			}
+		case protocol.AppKindKill:
+			if view.HasKilledPIDs {
+				fields = append(fields, eventlog.Int("count", len(view.KilledPIDs)))
+			}
+		}
+	}
+	e.log.Event(level, "app.action", fields...)
 }
 
 // finishAppError is the single funnel of a mutating app branch that did not
@@ -437,6 +496,7 @@ func (e *Engine) appQueryClosed(op *operationState, work *workState) *protocol.R
 			op.Error = apiErr.Public()
 			op.Recovery = nil
 			e.recordSessionLastWorkLocked(op, apiErr.Code, op.FinishedAt)
+			e.logOpFinishedLocked(op, apiErr)
 		}
 		e.mu.Unlock()
 		result := newResult(op)
@@ -462,6 +522,7 @@ func (e *Engine) appQueryCancelled(op *operationState, phase string) *protocol.R
 		op.Error = nil
 		op.Recovery = nil
 		e.recordSessionLastWorkLocked(op, "", op.FinishedAt)
+		e.logOpFinishedLocked(op, nil)
 	}
 	e.mu.Unlock()
 	result := newResult(op)
@@ -511,6 +572,11 @@ func (e *Engine) acquireAppQueryWorkLocked(op *operationState, parent context.Co
 		return nil, err
 	}
 	timeout := e.cfg.WorkTimeout + 10*time.Second
+	origin := op.SessionOrigin
+	if e.session != nil {
+		origin = e.session.Origin
+	}
+	parent = workTraceContext(parent, parent, op, origin)
 	ctx, cancel := context.WithTimeout(e.bindWorkDeviceLocked(parent, e.session), timeout)
 	if e.maintenanceCancel != nil {
 		e.maintenanceCancel()

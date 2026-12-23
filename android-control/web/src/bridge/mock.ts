@@ -286,6 +286,7 @@ export function installMock() {
       const summary = `${state.statusKind}\n${state.mode.selectedLabel}\n停止序号 ${state.local.stopSeq}`;
       void navigator.clipboard?.writeText(summary).then(() => toast('已复制运行摘要'), () => toast('无法访问剪贴板'));
     },
+    exportLogs: () => toast('已导出日志压缩包'),
     setCanGoBack: () => {},
   };
 

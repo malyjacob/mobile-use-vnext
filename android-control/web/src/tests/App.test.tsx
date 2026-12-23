@@ -21,7 +21,7 @@ const native = {
   openControlNotificationSettings: vi.fn(),
   openMessageNotificationSettings: vi.fn(), openOverlaySettings: vi.fn(), requestMessages: vi.fn(),
   requestMessageDetail: vi.fn(), markAllRead: vi.fn(), copyMessage: vi.fn(), copyRuntimeSummary: vi.fn(),
-  setCanGoBack: vi.fn(),
+  exportLogs: vi.fn(), setCanGoBack: vi.fn(),
 } satisfies ControlNative;
 
 const payload: MessagesPayload = {
@@ -456,6 +456,8 @@ describe('桥接与路由', () => {
     expect(native.setCanGoBack).toHaveBeenLastCalledWith(true);
     click('复制摘要');
     expect(native.copyRuntimeSummary).toHaveBeenCalledTimes(1);
+    click('导出日志');
+    expect(native.exportLogs).toHaveBeenCalledTimes(1);
     act(() => { expect(window.ControlUI!.back()).toBe(true); });
     expect(container.querySelector('dialog')).toBeNull();
     expect(native.setCanGoBack).toHaveBeenLastCalledWith(false);

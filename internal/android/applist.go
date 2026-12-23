@@ -86,7 +86,7 @@ func (d *Device) AppList(ctx context.Context) ([]device.AppEntry, error) {
 	for _, entry := range entries {
 		out = append(out, device.AppEntry{Name: entry.name, Package: entry.pkg})
 	}
-	d.logEvent(eventlog.Info, "android.applist.read",
+	d.logEventCtx(ctx, eventlog.Info, "android.applist.read",
 		eventlog.Int("count", len(out)), eventlog.Duration("ms", time.Since(started)))
 	return out, nil
 }

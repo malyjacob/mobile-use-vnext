@@ -182,13 +182,10 @@ func TestScrollTrajectoryWindowChangeLog(t *testing.T) {
 		result := h.actP(t, "Pwinlog", start.Observation.ID, staticScrollOperation(ref, "down"))
 		requireActRejectionDetails(t, result, "scroll", ref, targetChangedReasonPointChanged)
 		logger.Close()
-		var line string
-		for _, candidate := range strings.Split(buffer.String(), "\n") {
-			if strings.Contains(candidate, "scroll.revalidate") {
-				line = candidate
-			}
-		}
-		if line == "" || !strings.Contains(line, `reason="point_changed"`) && !strings.Contains(line, "reason=point_changed") || !strings.Contains(line, "proven=false") {
+		reval := filterEngineEvents(parseEngineEvents(t, buffer.String()), "scroll.revalidate")
+		if len(reval) == 0 || !hasEventFields(reval[len(reval)-1], map[string]any{
+			"reason": "point_changed", "proven": false,
+		}) {
 			t.Fatalf("missing scroll.revalidate point_changed log:\n%s", buffer.String())
 		}
 	})

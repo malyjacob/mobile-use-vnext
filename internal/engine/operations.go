@@ -31,23 +31,55 @@ func validOperationID(id string) bool {
 	return true
 }
 
+// workTraceContext copies only immutable correlation identifiers onto base so
+// ordinary work contexts never inherit HTTP request cancellation.
+func workTraceContext(base, reqCtx context.Context, op *operationState, origin string) context.Context {
+	tc := eventlog.TraceContext{}
+	if reqCtx != nil {
+		tc.RequestID = eventlog.FromContext(reqCtx).RequestID
+	}
+	if tc.RequestID == "" && op != nil {
+		tc.RequestID = op.RequestID
+	}
+	if op != nil {
+		tc.OperationID = op.ID
+		if origin == "" {
+			origin = op.SessionOrigin
+		}
+	}
+	tc.Origin = origin
+	return eventlog.WithContext(base, tc)
+}
+
 // registerOperation atomically admits one P before any device side effect. A
 // duplicate P returns the original operation view and never dispatches again.
 func (e *Engine) registerOperation(p, agent, kind string) (*operationState, *protocol.Result, *protocol.APIError) {
-	return e.registerOperationBound(p, agent, kind, true)
+	return e.registerOperationBoundCtx(context.Background(), p, agent, kind, true)
+}
+
+func (e *Engine) registerOperationCtx(ctx context.Context, p, agent, kind string) (*operationState, *protocol.Result, *protocol.APIError) {
+	return e.registerOperationBoundCtx(ctx, p, agent, kind, true)
 }
 
 // registerDetachedOperation admits a P that is deliberately not bound to the
 // current session (app.find and notify discovery calls). end(thatP)
 // therefore cannot terminate an unrelated active session.
 func (e *Engine) registerDetachedOperation(p, agent, kind string) (*operationState, *protocol.Result, *protocol.APIError) {
-	return e.registerOperationBound(p, agent, kind, false)
+	return e.registerOperationBoundCtx(context.Background(), p, agent, kind, false)
+}
+
+func (e *Engine) registerDetachedOperationCtx(ctx context.Context, p, agent, kind string) (*operationState, *protocol.Result, *protocol.APIError) {
+	return e.registerOperationBoundCtx(ctx, p, agent, kind, false)
 }
 
 func (e *Engine) registerOperationBound(p, agent, kind string, bindSession bool) (*operationState, *protocol.Result, *protocol.APIError) {
+	return e.registerOperationBoundCtx(context.Background(), p, agent, kind, bindSession)
+}
+
+func (e *Engine) registerOperationBoundCtx(ctx context.Context, p, agent, kind string, bindSession bool) (*operationState, *protocol.Result, *protocol.APIError) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return e.registerOperationLocked(p, agent, kind, bindSession)
+	return e.registerOperationLockedCtx(ctx, p, agent, kind, bindSession)
 }
 
 // registerOperationLocked is the same admission without taking the state lock,
@@ -55,6 +87,10 @@ func (e *Engine) registerOperationBound(p, agent, kind string, bindSession bool)
 // position in one critical section. An explicit end(P) cannot close that P
 // between registration and work binding.
 func (e *Engine) registerOperationLocked(p, agent, kind string, bindSession bool) (*operationState, *protocol.Result, *protocol.APIError) {
+	return e.registerOperationLockedCtx(context.Background(), p, agent, kind, bindSession)
+}
+
+func (e *Engine) registerOperationLockedCtx(ctx context.Context, p, agent, kind string, bindSession bool) (*operationState, *protocol.Result, *protocol.APIError) {
 	if e.shuttingDown {
 		return nil, nil, protocol.NewError(503, protocol.CodeDeviceUnavailable, "服务正在退出")
 	}
@@ -72,10 +108,17 @@ func (e *Engine) registerOperationLocked(p, agent, kind string, bindSession bool
 	if !validOperationID(p) {
 		return nil, nil, protocol.Invalid("operation_id 格式无效")
 	}
+	reqID := eventlog.FromContext(ctx).RequestID
 	e.expireEvidenceLocked(time.Now())
 	if s := e.evidence; s != nil && s.status.OperationID == p {
 		if s.agent != agent {
 			return nil, nil, protocol.NewError(409, protocol.CodeOperationNotFound, "原操作不可用")
+		}
+		if e.log != nil {
+			e.log.EventCtx(ctx, eventlog.Debug, "op.replayed",
+				eventlog.Str("operation_id", p),
+				eventlog.Str("tool", kind),
+				eventlog.Str("state", "evidence"))
 		}
 		return nil, e.operationViewLocked(s.op), nil
 	}
@@ -83,11 +126,23 @@ func (e *Engine) registerOperationLocked(p, agent, kind string, bindSession bool
 		if existing.Agent != agent {
 			return nil, nil, protocol.NewError(409, protocol.CodeOperationNotFound, "原操作不可用")
 		}
+		if e.log != nil {
+			e.log.EventCtx(ctx, eventlog.Debug, "op.replayed",
+				eventlog.Str("operation_id", p),
+				eventlog.Str("tool", kind),
+				eventlog.Str("state", existing.State))
+		}
 		return nil, e.operationViewLocked(existing), nil
 	}
 	if closedAt, ok := e.closed[p]; ok {
 		_ = closedAt
 		closed := true
+		if e.log != nil {
+			e.log.EventCtx(ctx, eventlog.Debug, "op.replayed",
+				eventlog.Str("operation_id", p),
+				eventlog.Str("tool", kind),
+				eventlog.Str("state", "closed"))
+		}
 		return nil, &protocol.Result{
 			OperationID: p, OperationState: OperationFinished, Outcome: closedOutcome(e.closedKnown[p]),
 			RequestClosed: &closed,
@@ -105,6 +160,7 @@ func (e *Engine) registerOperationLocked(p, agent, kind string, bindSession bool
 	op := &operationState{
 		ID: p, Agent: agent, Kind: kind, State: OperationRunning,
 		Phase: "admitted", CreatedAt: time.Now(),
+		RequestID: reqID,
 		readEpoch: e.readFIFO.epoch, readInstance: e.app.InstanceID,
 	}
 	if bindSession && e.session != nil {
@@ -257,6 +313,7 @@ func (e *Engine) finishOperationLocked(op *operationState, outcome, phase string
 	// truthful last_work even when the whole action was shorter than one
 	// control heartbeat.
 	e.recordSessionLastWorkLocked(op, code, op.FinishedAt)
+	e.logOpFinishedLocked(op, apiErr)
 	if op.Kind == WorkWatch && phase != "finished" {
 		e.log.Event(eventlog.Info, "watch.finished", eventlog.Str("operation_id", op.ID),
 			eventlog.Str("tool", WorkWatch), eventlog.Str("phase", phase), eventlog.Str("code", code))
@@ -383,7 +440,12 @@ func (e *Engine) acquireWorkBudget(op *operationState, kind string, shellBudget 
 	if e.maintenanceCancel != nil {
 		e.maintenanceCancel()
 	}
-	ctx, cancel := context.WithTimeout(e.bindWorkDeviceLocked(context.Background(), e.session), timeout)
+	origin := op.SessionOrigin
+	if e.session != nil {
+		origin = e.session.Origin
+	}
+	baseCtx := workTraceContext(context.Background(), nil, op, origin)
+	ctx, cancel := context.WithTimeout(e.bindWorkDeviceLocked(baseCtx, e.session), timeout)
 	start := time.Now()
 	work := &workState{
 		OperationID: op.ID, Agent: op.Agent, Kind: kind, Phase: "admitted",
@@ -484,6 +546,7 @@ func (e *Engine) acquireWaitWork(op *operationState, agent, reference string,
 	if e.maintenanceCancel != nil {
 		e.maintenanceCancel()
 	}
+	parent = workTraceContext(parent, parent, op, target.session.Origin)
 	ctx, cancel := context.WithTimeout(e.bindWorkDeviceLocked(parent, target.session), workTimeout)
 	work := &workState{
 		OperationID: op.ID, Agent: op.Agent, Kind: WorkWaitFor, Phase: "admitted",
@@ -681,6 +744,65 @@ func (e *Engine) finishWithError(op *operationState, phase string, apiErr *proto
 		}
 	}
 	return result
+}
+
+func (e *Engine) logOpFinishedLocked(op *operationState, apiErr *protocol.APIError) {
+	if e == nil || e.log == nil || op == nil {
+		return
+	}
+	code := ""
+	blocking := ""
+	if apiErr != nil {
+		code = apiErr.Code
+		if apiErr.Code == protocol.CodeDeviceBusy && apiErr.Details != nil {
+			blocking, _ = apiErr.Details["blocking_operation_id"].(string)
+		}
+	} else if op.Error != nil {
+		code = op.Error.Code
+	}
+	level := eventlog.Info
+	if apiErr != nil || op.Error != nil || op.Outcome == OutcomeUncertain || op.Outcome == OutcomePartial {
+		level = eventlog.Warn
+	}
+	ms := op.FinishedAt.Sub(op.CreatedAt)
+	if ms < 0 {
+		ms = 0
+	}
+	fields := []eventlog.Field{
+		eventlog.Str("operation_id", op.ID),
+		eventlog.Str("tool", op.Kind),
+		eventlog.Bool("claimed", op.Claimed),
+		eventlog.Int("warning_count", len(op.Warnings)),
+		eventlog.Duration("ms", ms),
+	}
+	if op.RequestID != "" {
+		fields = append(fields, eventlog.Str("request_id", op.RequestID))
+	}
+	if op.SessionOrigin != "" {
+		fields = append(fields, eventlog.Str("origin", op.SessionOrigin))
+	}
+	if op.AppKind != "" {
+		fields = append(fields, eventlog.Str("app_kind", op.AppKind))
+	}
+	if op.ActAction != "" {
+		fields = append(fields, eventlog.Str("action", op.ActAction))
+	}
+	if op.Outcome != "" {
+		fields = append(fields, eventlog.Str("outcome", op.Outcome))
+	}
+	if op.Phase != "" {
+		fields = append(fields, eventlog.Str("phase", op.Phase))
+	}
+	if code != "" {
+		fields = append(fields, eventlog.Str("code", code))
+	}
+	if op.ObservationID != "" {
+		fields = append(fields, eventlog.Str("observation_id", op.ObservationID))
+	}
+	if blocking != "" {
+		fields = append(fields, eventlog.Str("blocking_operation_id", blocking))
+	}
+	e.log.Event(level, "op.finished", fields...)
 }
 
 var _ = context.Background

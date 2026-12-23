@@ -35,7 +35,7 @@ func (d *Device) Gesture(ctx context.Context, request device.GestureRequest) (
 	}
 	started := time.Now()
 	receipt, err := executor.Gesture(ctx, request)
-	d.logGesture(request.Kind, request.DisplayID, started, receipt)
+	d.logGesture(ctx, request.Kind, request.DisplayID, started, receipt)
 	return receipt, err
 }
 
@@ -273,10 +273,7 @@ const (
 )
 
 // logGesture records only the closed action, display id and duration.
-func (d *Device) logGesture(kind string, displayID int, started time.Time, receipt device.GestureReceipt) {
-	if d == nil || d.log == nil {
-		return
-	}
+func (d *Device) logGesture(ctx context.Context, kind string, displayID int, started time.Time, receipt device.GestureReceipt) {
 	state := "unknown"
 	switch receipt {
 	case device.GestureReceiptNotDispatched:
@@ -284,7 +281,7 @@ func (d *Device) logGesture(kind string, displayID int, started time.Time, recei
 	case device.GestureReceiptCompleted:
 		state = "completed"
 	}
-	d.log.Event(eventlog.Debug, "android.gesture.done",
+	d.logEventCtx(ctx, eventlog.Debug, "android.gesture.done",
 		eventlog.Str("kind", kind),
 		eventlog.Int("display_id", displayID),
 		eventlog.Str("state", state),

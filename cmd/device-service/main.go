@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -63,6 +64,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("device-service", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	configPath := flags.String("config", "/opt/mobile-use-vnext/config.json", "private service config")
+	logFile := flags.String("log-file", "", "optional rotating JSONL event log file path")
 	watchStdinEOF := flags.Bool("watch-stdin-eof", false,
 		"exit gracefully when the supervisor's keepalive stdin closes")
 	showVersion := flags.Bool("version", false, "print release version")
@@ -75,6 +77,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if *showVersion {
 		fmt.Fprintln(stdout, protocol.ReleaseVersion)
 		return 0
+	}
+	if *logFile != "" {
+		if err := eventlog.ValidateLogFilePath(*logFile); err != nil {
+			fmt.Fprintf(stderr, "device-service: log file rejected: %v\n", err)
+			return 2
+		}
 	}
 	cfg, err := loadConfig(*configPath)
 	if err != nil {
@@ -92,7 +100,26 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	defer lock.Release()
 
 	instanceID := engine.NewUUID()
-	logger := eventlog.New(stderr, instanceID)
+	var logDir string
+	var logSink io.Writer = stderr
+	var closeSink func() error
+	if *logFile != "" {
+		rotating, err := eventlog.NewRotatingFile(*logFile, eventlog.ServiceMaxFileBytes, eventlog.ServiceMaxBackups)
+		if err != nil {
+			fmt.Fprintf(stderr, "device-service: log file rejected: %v\n", err)
+			return 2
+		}
+		logDir = filepath.Dir(*logFile)
+		logSink = rotating
+		closeSink = rotating.Close
+	}
+	logger := eventlog.NewWithOptions(eventlog.Options{
+		Out:        logSink,
+		CloseSink:  closeSink,
+		Component:  eventlog.ComponentService,
+		InstanceID: instanceID,
+	})
+	defer logger.Close()
 	ledger, err := store.New(cfg.StateDir)
 	if err != nil {
 		fmt.Fprintln(stderr, "device-service: ledger directory unavailable")
@@ -168,6 +195,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		AgentName:         cfg.AgentName,
 		ServiceInstanceID: instanceID,
 		ReleaseVersion:    cfg.ReleaseVersion,
+		LogDir:            logDir,
+		SourceCommit:      sourceCommit,
 	}, eng, logger)
 
 	// Bind before announcing readiness. A failed bind is a structural startup
@@ -178,7 +207,6 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		logger.Event(eventlog.Error, "service.start_failed", eventlog.Str("code", "listen"))
 		stopServerAndEngine(server, eng)
 		logger.Event(eventlog.Info, "service.stop")
-		logger.Close()
 		return 6
 	}
 	if err := process.WriteReady(stdout, process.NewReadyReceipt(
@@ -188,14 +216,13 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		_ = listener.Close()
 		stopServerAndEngine(server, eng)
 		logger.Event(eventlog.Info, "service.stop")
-		logger.Close()
 		return 1
 	}
 
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- server.Serve(listener) }()
 	logger.Event(eventlog.Info, "service.start", eventlog.Str("version", cfg.ReleaseVersion),
-		eventlog.Bool("ready", false))
+		eventlog.Bool("available", false))
 
 	var stopBridge context.CancelFunc
 	bridgeDone := make(chan struct{})
@@ -218,7 +245,6 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	cancel()
 	stopService(server, eng, bridge, stopBridge, bridgeDone)
 	logger.Event(eventlog.Info, "service.stop")
-	logger.Close()
 	return exitCode
 }
 

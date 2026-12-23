@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"strings"
 	"testing"
@@ -41,7 +40,6 @@ func TestWatchProjectsOneContactSheetInEveryMode(t *testing.T) {
 			})
 			adapter := &adapter{
 				client:            newTestDeviceClient(t, fake),
-				logger:            slog.New(slog.DiscardHandler),
 				defaultResultMode: mode,
 			}
 			execution := adapter.run(context.Background(), testDefinitionByName(t, "watch"),
@@ -136,7 +134,6 @@ func TestWatchForwardsPresenceMembers(t *testing.T) {
 	})
 	adapter := &adapter{
 		client:            newTestDeviceClient(t, fake),
-		logger:            slog.New(slog.DiscardHandler),
 		defaultResultMode: ResultModeBoth,
 	}
 	execution := adapter.run(context.Background(), testDefinitionByName(t, "watch"),
@@ -165,7 +162,7 @@ func TestWatchDuplicateSummaryIsNotSuccess(t *testing.T) {
 	fake.setHandler("watch", func(writer http.ResponseWriter, request *http.Request, body string) {
 		writeTestJSON(writer, http.StatusOK, watchFrozenSummaryBody(testOperationHeader(request)))
 	})
-	adapter := &adapter{client: newTestDeviceClient(t, fake), logger: slog.New(slog.DiscardHandler)}
+	adapter := &adapter{client: newTestDeviceClient(t, fake)}
 	execution := adapter.run(context.Background(), testDefinitionByName(t, "watch"),
 		[]byte(`{"reference":"O1"}`))
 	if !execution.isError("watch") {
@@ -186,7 +183,7 @@ func TestWatchDuplicateSummaryIsNotSuccess(t *testing.T) {
 func TestWatchCancellationClearsImageAndSummaryAndSkipsEnd(t *testing.T) {
 	fake := newTestDeviceService(t)
 	fake.setHandler("watch", fake.blockTestUntilStopped)
-	adapter := &adapter{client: newTestDeviceClient(t, fake), logger: slog.New(slog.DiscardHandler)}
+	adapter := &adapter{client: newTestDeviceClient(t, fake)}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	resultChannel := make(chan *execution, 1)
@@ -240,7 +237,7 @@ func TestWatchCancellationClearsImageAndSummaryAndSkipsEnd(t *testing.T) {
 // adapter entered its cancellation branch: both halves must still be discarded.
 func TestWatchCancellationDropsKnownCommitResult(t *testing.T) {
 	fake := newTestDeviceService(t)
-	adapter := &adapter{client: newTestDeviceClient(t, fake), logger: slog.New(slog.DiscardHandler)}
+	adapter := &adapter{client: newTestDeviceClient(t, fake)}
 	call := &preparedCall{watch: true}
 	known := callOutcome{response: &client.Response{
 		Result: &protocol.Result{

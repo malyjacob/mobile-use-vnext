@@ -107,7 +107,7 @@ func (d *Device) PackageIdentity(ctx context.Context, pkg string, androidUserID 
 	}
 	started := time.Now()
 	fail := func(reason string) (device.PackageIdentity, error) {
-		d.logEvent(eventlog.Warn, "android.package.identity",
+		d.logEventCtx(ctx, eventlog.Warn, "android.package.identity",
 			eventlog.Str("state", "unknown"),
 			eventlog.Str("reason", reason),
 			eventlog.Duration("ms", time.Since(started)))
@@ -143,7 +143,7 @@ func (d *Device) PackageIdentity(ctx context.Context, pkg string, androidUserID 
 	result.AppUID = fullUID
 	result.FirstInstallTime = record.firstInstallTime
 	result.SignatureHash = record.signatureHash
-	d.logEvent(eventlog.Info, "android.package.identity",
+	d.logEventCtx(ctx, eventlog.Info, "android.package.identity",
 		eventlog.Str("state", "known"),
 		eventlog.Duration("ms", time.Since(started)))
 	return result, nil

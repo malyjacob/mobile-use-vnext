@@ -3,7 +3,6 @@ package engine
 import (
 	"bytes"
 	"context"
-	"strings"
 	"testing"
 	"time"
 
@@ -75,25 +74,14 @@ func requireCurrentTreeLabel(t *testing.T, h *harness, label string) {
 
 // requireQualityLogLine finds one logged event line carrying every wanted
 // fragment. It proves the field whitelist kept the controlled keys.
-func requireQualityLogLine(t *testing.T, recorded, event string, wants ...string) string {
+func requireQualityLogLine(t *testing.T, recorded, event string, want map[string]any) map[string]any {
 	t.Helper()
-	for _, line := range strings.Split(recorded, "\n") {
-		if !strings.Contains(line, event) {
-			continue
-		}
-		all := true
-		for _, want := range wants {
-			if !strings.Contains(line, want) {
-				all = false
-				break
-			}
-		}
-		if all {
-			return line
-		}
+	events := parseEngineEvents(t, recorded)
+	if ev := findEngineEvent(events, event, want); ev != nil {
+		return ev
 	}
-	t.Fatalf("event log has no %s line carrying %v: %s", event, wants, recorded)
-	return ""
+	t.Fatalf("event log has no %s line carrying %v: %s", event, want, recorded)
+	return nil
 }
 
 // TestQualitySingleFrameBudgetIsUnknown pins the smallest possible run: one
@@ -554,11 +542,13 @@ func TestQualityLogsPublishedObservation(t *testing.T) {
 	logger.Close()
 	recorded := buffer.String()
 
-	requireQualityLogLine(t, recorded, "observation.settle",
-		`operation_id="Pqualitylog"`, "samples=2", `stop_reason="max_samples"`)
-	requireQualityLogLine(t, recorded, "observation.quality",
-		`operation_id="Pqualitylog"`, `observation_id="`+result.Observation.ID+`"`,
-		`phase="act"`, `state="unstable"`, "samples=2", `stop_reason="max_samples"`)
+	requireQualityLogLine(t, recorded, "observation.settle", map[string]any{
+		"operation_id": "Pqualitylog", "samples": 2, "stop_reason": "max_samples",
+	})
+	requireQualityLogLine(t, recorded, "observation.quality", map[string]any{
+		"operation_id": "Pqualitylog", "observation_id": result.Observation.ID,
+		"phase": "act", "state": "unstable", "samples": 2, "stop_reason": "max_samples",
+	})
 }
 
 // TestQualityDeliveryLogsOperationID proves the delivered-frame event carries
@@ -582,12 +572,13 @@ func TestQualityDeliveryLogsOperationID(t *testing.T) {
 	logger.Close()
 	recorded := buffer.String()
 
-	requireQualityLogLine(t, recorded, "act.delivered",
-		`operation_id="Pqualitydeliverylog"`, `state="published"`)
-	requireQualityLogLine(t, recorded, "observation.quality",
-		`operation_id="Pqualitydeliverylog"`,
-		`observation_id="`+result.Observation.ID+`"`,
-		`state="unknown"`, "samples=0", `stop_reason="not_sampled"`)
+	requireQualityLogLine(t, recorded, "act.delivered", map[string]any{
+		"operation_id": "Pqualitydeliverylog", "state": "published",
+	})
+	requireQualityLogLine(t, recorded, "observation.quality", map[string]any{
+		"operation_id": "Pqualitydeliverylog", "observation_id": result.Observation.ID,
+		"state": "unknown", "samples": 0, "stop_reason": "not_sampled",
+	})
 }
 
 // TestQualityImageFailureLogsOperationID proves the image event of a requested
@@ -607,6 +598,7 @@ func TestQualityImageFailureLogsOperationID(t *testing.T) {
 		t.Fatalf("status = %q, want partial", result.Observation.Status)
 	}
 	logger.Close()
-	requireQualityLogLine(t, buffer.String(), "observation.image",
-		`operation_id="Pqualityimagelog"`)
+	requireQualityLogLine(t, buffer.String(), "observation.image", map[string]any{
+		"operation_id": "Pqualityimagelog",
+	})
 }

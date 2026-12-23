@@ -55,7 +55,7 @@ Invoke-RestMethod http://127.0.0.1:18881/health
 curl.exe -s -o NUL -w "%{http_code}" http://127.0.0.1:18883/mcp
 ```
 
-- `/health` 返回 `200` 及服务实例 ID、发行版本 `0.86.0` 和契约号 `"62"`，说明设备服务进程可达。
+- `/health` 返回 `200` 及服务实例 ID、发行版本 `0.87.0` 和契约号 `"62"`，说明设备服务进程可达。
 - 匿名请求 `/mcp` 返回 `401`，说明 MCP 认证入口可达。
 - `/health` 正常不代表可开始工作：正式发起 `start` 前，必须带上 `Authorization: Bearer <接入密钥>` 与 `X-Mobile-Use-Contract: 62` 调用 `POST /api/status {}`，确认 `can_start=true`（若为 `false`，查看 `blocking_code`）。调用示例见 [Agent 接入指南](integration.md)。
 
@@ -129,6 +129,19 @@ curl.exe -s -o NUL -w "%{http_code}" http://127.0.0.1:18883/mcp
 - 横幅和系统通知独立。横幅同时只展示一条，含当前项最多保留 8 个 ID，溢出时舍弃最早等待项。点击横幅进入详情、关闭开关、熄屏、锁屏、失去权限或无安全位置时清空横幅候选。重开不重放历史。主屏共享期间同样显示，横幅避让悬浮停止控件。上述行为均不改变消息中心的存储和同步确认。
 - 新消息通过独立通知频道 `agent-messages` 提醒；打开详情或点「全部已读」仅在本机标记已读，**任何已读状态均不向服务或 Agent 回报**。
 - 服务重启后未确认消息按原 ID 重投，App 按 ID 去重；App 私有消息与已读记录不因覆盖安装或服务重启而清空。消息正文绝不写入服务日志、App 诊断、恢复账本或发布清单。
+
+## 导出白名单日志
+
+`device-service` 与 `device-mcp` 落盘的 JSONL 白名单日志可通过手机端或主机端只读导出为 `.zip` 归档（含固定 5 文件白名单 `logs/service.log`、`service.log.1`、`service.log.2`、`mcp.log`、`mcp.log.1` 与带成员 SHA-256 的 `manifest.json`，单文件上限为轮转配额加 `256 KiB`，日志正文解压合计 `≤ 10 MiB`）。
+
+- **手机端**：在控制 App 打开「运行详情」，点击「导出日志」并经系统文件选择器保存 `.zip`。若 5 个白名单文件均不存在，App 直接提示暂无可导出的服务日志。
+- **主机端**：先按 §4 建立设备服务端口转发，再运行仓库脚本将 `.zip` 拉取到**仓库外**的新文件路径（脚本自动核对 `adb forward`、设备厂商与对应环境变量密钥，经 `POST /maintenance/logs/export` 携带 `X-Mobile-Use-Logs-Version: 1` 下载，并在 SHA-256 与 `manifest.json` 完整性校验通过后原子落盘）：
+
+```powershell
+./scripts/export-logs.ps1 -Device OnePlus -Serial <设备序列号> -Port 18881 -Output '<仓库外绝对路径.zip>'
+```
+
+导出包仅含前两层白名单日志，不含 UI 树、输入正文、命令正文、截图、接入密钥或 `notify` 消息正文。
 
 ## 维护采证
 

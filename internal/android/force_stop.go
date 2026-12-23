@@ -94,20 +94,20 @@ func (d *Device) ForceStopPackage(ctx context.Context, pkg string, androidUserID
 	shell, receipt, err := d.runShellV2(ctx, d.processTimeout(), command)
 	result.Receipt = receipt
 	if err != nil {
-		d.logForceStop(receipt, started)
+		d.logForceStop(ctx, receipt, started)
 		return result, err
 	}
 	if receipt == device.DispatchTerminated {
 		result.ExitCode = shell.ExitCode
 		result.HasExitCode = true
 	}
-	d.logForceStop(receipt, started)
+	d.logForceStop(ctx, receipt, started)
 	return result, nil
 }
 
 // logForceStop records the one command boundary with whitelisted fields only.
-func (d *Device) logForceStop(receipt device.DispatchReceipt, started time.Time) {
-	d.logEvent(eventlog.Info, "android.package.force_stop",
+func (d *Device) logForceStop(ctx context.Context, receipt device.DispatchReceipt, started time.Time) {
+	d.logEventCtx(ctx, eventlog.Info, "android.package.force_stop",
 		eventlog.Str("state", receiptName(receipt)),
 		eventlog.Duration("ms", time.Since(started)))
 }

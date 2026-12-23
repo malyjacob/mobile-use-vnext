@@ -1,5 +1,8 @@
 package com.mobileuse.vnext;
 
+import java.util.Arrays;
+import java.util.List;
+
 /**
  * Pure-Java supervision rules for the single-APK self-deploy runtime.
  *
@@ -16,6 +19,8 @@ package com.mobileuse.vnext;
 final class SelfDeployPolicy {
     static final String ROLE_SERVICE = "device-service";
     static final String ROLE_MCP = "device-mcp";
+    static final String SERVICE_LOG_NAME = "service.log";
+    static final String MCP_LOG_NAME = "mcp.log";
 
     /** Maximum consecutive automatic retries per role. */
     static final int MAX_RETRIES = 5;
@@ -24,6 +29,35 @@ final class SelfDeployPolicy {
     static final long READY_TIMEOUT_MS = 8000L;
 
     private SelfDeployPolicy() {
+    }
+
+    /** Fixed whitelisted JSONL log filename for the given managed Go role. */
+    static String logFileName(String role) {
+        if (ROLE_SERVICE.equals(role)) {
+            return SERVICE_LOG_NAME;
+        }
+        if (ROLE_MCP.equals(role)) {
+            return MCP_LOG_NAME;
+        }
+        throw new IllegalArgumentException("unknown role: " + role);
+    }
+
+    /** Builds the argv for a managed Go process with its config and rotating log file. */
+    static List<String> processCommand(String executablePath, String configFilePath, String logFilePath) {
+        if (executablePath == null || executablePath.isEmpty()) {
+            throw new IllegalArgumentException("executable path required");
+        }
+        if (configFilePath == null || configFilePath.isEmpty()) {
+            throw new IllegalArgumentException("config file path required");
+        }
+        if (logFilePath == null || logFilePath.isEmpty()) {
+            throw new IllegalArgumentException("log file path required");
+        }
+        return Arrays.asList(
+                executablePath,
+                "-config", configFilePath,
+                "-log-file", logFilePath,
+                "--watch-stdin-eof");
     }
 
     /**

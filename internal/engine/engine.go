@@ -505,10 +505,11 @@ type Engine struct {
 	// state lock recycle transfers of an older boot without device I/O.
 	lastBootID string
 
-	lastControl     *protocol.ControlView
-	lastFingerprint *controlComparable
-	controlRev      int64
-	ledgerUnsafe    bool
+	lastControl        *protocol.ControlView
+	lastFingerprint    *controlComparable
+	controlRev         int64
+	controlStaleLogged bool
+	ledgerUnsafe       bool
 
 	// The cached UTC offset of the phone's most recently accepted idle
 	// calibration. It only formats public timestamps: expiry, duration and
@@ -658,6 +659,10 @@ type observationState struct {
 }
 
 type operationState struct {
+	// RequestID and ObservationID are in-memory correlation identifiers for
+	// structured event logging. Neither appears on the wire or in the ledger.
+	RequestID          string
+	ObservationID      string
 	evidenceGeneration uint64
 	evidenceReference  string
 	schedule           scheduleState
@@ -1086,6 +1091,24 @@ func (e *Engine) housekeeping(ctx context.Context) {
 			eventlog.Str("operation_id", work.OperationID), eventlog.Str("phase", "work_deadline"))
 	}
 	e.detachRetiredLocked(now)
+	if !e.app.LastSync.IsZero() && !e.appFreshLocked(now) && !e.controlStaleLogged {
+		e.controlStaleLogged = true
+		if e.log != nil {
+			fields := []eventlog.Field{
+				eventlog.Str("app_instance", e.app.InstanceID),
+				eventlog.Str("mode", e.app.Mode),
+				eventlog.Bool("stop_ready", e.app.StopReady),
+				eventlog.Str("reason", "stale_timeout"),
+			}
+			if e.app.Keyguard != nil {
+				fields = append(fields, eventlog.Bool("locked", *e.app.Keyguard))
+			}
+			if e.app.Power != nil {
+				fields = append(fields, eventlog.Bool("interactive", *e.app.Power))
+			}
+			e.log.Event(eventlog.Warn, "control.app.changed", fields...)
+		}
+	}
 	if e.session != nil && e.session.State != SessionEnded && !now.Before(e.effectiveSessionExpiryLocked()) {
 		expired = e.revokeSessionLocked("lease_expired", now)
 		// Retire in the same transition so an unrelated snapshot taken between
@@ -1190,6 +1213,17 @@ func (e *Engine) revokeSessionLocked(reason string, now time.Time) *sessionState
 	session.CloseEligibilities = nil
 	session.EndedAt = now
 	session.Reason = reason
+	if e.log != nil {
+		level := eventlog.Warn
+		if reason == "client_end" {
+			level = eventlog.Info
+		}
+		e.log.Event(level, "session.end",
+			eventlog.Str("origin", session.Origin),
+			eventlog.Str("reason", reason),
+			eventlog.Str("mode", session.Mode),
+			eventlog.Int("display_id", session.Display.ID))
+	}
 	if session.ExpireTimer != nil {
 		session.ExpireTimer.Stop()
 	}

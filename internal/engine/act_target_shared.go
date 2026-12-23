@@ -206,6 +206,10 @@ func actTargetProbeOutcome(state actProbeState) string {
 // from a transient re-check. No ref, label, text or tree content is ever
 // written.
 func (e *Engine) actTargetLog(operationID, outcome string, tier, attempt int) {
+	e.actTargetLogWithReason(operationID, outcome, tier, attempt, "")
+}
+
+func (e *Engine) actTargetLogWithReason(operationID, outcome string, tier, attempt int, reason string) {
 	if e == nil || e.log == nil || operationID == "" || outcome == "" {
 		return
 	}
@@ -218,6 +222,9 @@ func (e *Engine) actTargetLog(operationID, outcome string, tier, attempt int) {
 	}
 	if attempt >= 1 && attempt <= 2 {
 		fields = append(fields, eventlog.Int("attempt", attempt))
+	}
+	if reason != "" {
+		fields = append(fields, eventlog.Str("reason", reason))
 	}
 	e.log.Event(eventlog.Debug, "act.target", fields...)
 }

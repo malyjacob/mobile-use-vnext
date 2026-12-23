@@ -18,7 +18,7 @@
   - 随四向旋转（`r=0/1/2/3`，含全屏预览页横屏 90° 满幅）精确映射坐标；绘制尺寸按画布短边钳位缩放（`s ∈ [0.45, 1.0]`）；面积超过画布 `60%` 的大目标框与 `scroll` 容器不填充内部色罩，仅画边框/角标。
   - 同屏最多保留 `3` 条空间轨迹与 `1` 条按键胶囊；`succeeded` 淡出 `1.2s`（`450ms` 保持 + `750ms` 缓出），`failed`/`uncertain`/`partial` 淡出 `1.8s`（`1000ms` 保持 + `800ms` 缓出），未终态安全兜底 `8s`；旋转、显示代次变更、断线失鲜或 STOP 时立即清屏且往返旋转不重播旧轨迹。
   - 严格零侵入：不写入虚拟屏 `Surface`，不污染截图、节点树或视觉变化采样，不消费触摸事件。
-- **接入信息与组件状态**：展示 `HTTP-MCP`（推荐）、`裸 HTTP` 地址与默认遮罩的 `接入密钥`，折叠面板「组件状态」及「运行详情」抽屉展示 Shizuku 状态、接入模式与双进程状态，并提供去隐私后的「复制摘要」用于排障。
+- **接入信息与组件状态**：展示 `HTTP-MCP`（推荐）、`裸 HTTP` 地址与默认遮罩的 `接入密钥`，折叠面板「组件状态」及「运行详情」抽屉展示 Shizuku 状态、接入模式与双进程状态，并提供去隐私后的「复制摘要」以及只读「导出日志」（流式导出前两层 Go 进程的白名单 JSONL 日志 ZIP）。
 - **文案与摘要红线**：输入正文仅以字符数与提交方式摘要出现，命令正文仅以权限与字符数摘要出现；原始坐标与受保护控件文本绝不进入 `ControlView`、`ControlState`、`UiSnapshot`、首页文案、「运行详情」、「复制摘要」或日志（仅虚拟屏预览画布通过顶层独立 `preview_hud` 接收有界绘制几何与脱敏键名）；完整文案映射规范见 [控制端协议 §5](control-protocol.md#5-最低控制视图文案映射)。
 
 ---
@@ -39,6 +39,8 @@
 | `files/self-deploy/state/device-service.lock` | 设备服务运行目录 `flock` 进程锁 |
 | `files/self-deploy/state/recovery-ledger.json` | 版本 5 恢复账本 |
 | `files/self-deploy/state/messages.json` | 有界的未确认 Agent 消息队列 |
+| `files/self-deploy/logs/service.log*` | `device-service` 自管理轮转 JSONL 白名单日志（`2 MiB × 3`，总计 `≤ 6 MiB`，权限 `0600`） |
+| `files/self-deploy/logs/mcp.log*` | `device-mcp` 自管理轮转 JSONL 白名单日志（`1 MiB × 2`，总计 `≤ 2 MiB`，权限 `0600`） |
 | `files/self-deploy/logs/supervisor.log`、`files/diagnostics.log` | 有界的 App 私有受控诊断 |
 | `files/messages.json` | App 消息中心列表、本机已读状态与去重记录 |
 
@@ -68,7 +70,7 @@
 ## 3. 自部署与恢复
 
 打开控制 App 后，监督器自动校验内嵌制品与配置文件、取得 Shizuku 授权并拉起 `device-service` 与 `device-mcp`：
-- **启动握手与保活**：Go 进程绑定回环端口后向 `stdout` 写入单条启动就绪回执（诊断走 `stderr`，App 托管时重定向至 `/dev/null`）；App 校验角色、版本、地址与实例后探测 `/health` 与认证 MCP 入口，并通过保持子进程 `stdin` 管道（EOF 即触发退出）完成生命绑定。
+- **启动握手与保活**：Go 进程绑定回环端口后向 `stdout` 写入单条启动就绪回执；监督器启动 `device-service` 与 `device-mcp` 时分别传入 `-log-file` 指向 `files/self-deploy/logs/service.log` 与 `mcp.log`，由进程自身按单行 JSONL 轮转落盘，进程 `stderr` 保持重定向至 `/dev/null`。App 校验角色、版本、地址与实例后探测 `/health` 与认证 MCP 入口，并通过保持子进程 `stdin` 管道（EOF 即触发退出）完成生命绑定。
 - **独立监督退避**：每个角色独立按 `1、2、4、8、15` 秒退避自愈，重试耗尽后在「运行详情」呈报可控故障。
 - **重启与身份切换**：重启时核对 App、模式、STOP、设备、锁屏与账本（旧收尾可与新准入并存）。服务实例变更使旧命令失效；App 重建默认恢复虚拟屏（主屏共享须重新确认）；Shizuku 服务重启后旧 u2 包装进程会自动探测服务器身份变更并退出释放原 UiAutomation。UID 接入模式与显示模式（`virtual`/`primary`）是两个完全独立的选择。
 

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/malyjacob/mobile-use-vnext/internal/device"
+	"github.com/malyjacob/mobile-use-vnext/internal/eventlog"
 	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
 )
 
@@ -32,6 +33,11 @@ func (e *Engine) SetDeviceGenerationReadyWithCapabilities(generation device.Tran
 	e.deviceRootAvailable = rootAvailable
 	e.deviceLinkLost = false
 	e.deviceIdentityRevision++
+	if e.log != nil {
+		e.log.Event(eventlog.Info, "device.generation_ready",
+			eventlog.Uint64("generation", uint64(generation)),
+			eventlog.Bool("root", rootAvailable))
+	}
 	e.broadcastAppLocked()
 	return true
 }
@@ -55,16 +61,29 @@ func (e *Engine) HandleDeviceDisconnected(generation device.TransportGeneration)
 	reason := protocol.CodeDeviceUnavailable
 	var session *sessionState
 	var cleanup *cleanupState
+	workRevoked := false
 	if e.session != nil && e.session.State != SessionEnded {
+		workRevoked = e.work != nil && !e.work.Revoked
 		session = e.revokeSessionLocked(reason, now)
 		cleanup = e.beginCleanupLocked(session, reason)
 	} else if work := e.work; work != nil && !work.Revoked {
 		// A start can already hold the work position before its session exists.
 		work.Revoked = true
 		work.RevokedAt = now
+		workRevoked = true
 		if work.Cancel != nil {
 			work.Cancel()
 		}
+	}
+	if e.log != nil {
+		fields := []eventlog.Field{
+			eventlog.Uint64("generation", uint64(generation)),
+			eventlog.Bool("work_revoked", workRevoked),
+		}
+		if session != nil {
+			fields = append(fields, eventlog.Str("origin", session.Origin))
+		}
+		e.log.Event(eventlog.Warn, "device.disconnected", fields...)
 	}
 	if e.maintenanceCancel != nil {
 		e.maintenanceCancel()

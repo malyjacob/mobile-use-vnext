@@ -269,24 +269,29 @@ func requireFocusEvent(t *testing.T, sink *syncBuffer, op, mode string, attempt 
 	t.Helper()
 	const event = "engine.text.focus"
 	events := waitForEvent(t, sink, event)
-	if strings.Count(events, event) != 1 {
-		t.Fatalf("want one focus event, got %s", events)
+	matched := filterEngineEvents(parseEngineEvents(t, events), event)
+	if len(matched) != 1 {
+		t.Fatalf("want one focus event, got %v", matched)
 	}
-	_, line, _ := strings.Cut(events, event)
-	line, _, _ = strings.Cut(line, "\n")
-	fields := []string{fmt.Sprintf("operation_id=%q", op), fmt.Sprintf("mode=%q", mode),
-		fmt.Sprintf("attempt=%d", attempt), fmt.Sprintf("outcome=%q", outcome), "ms="}
+	ev := matched[0]
+	want := map[string]any{
+		"operation_id": op,
+		"mode":         mode,
+		"attempt":      attempt,
+		"outcome":      outcome,
+	}
 	if reason != "" {
-		fields = append(fields, fmt.Sprintf("reason=%q", reason))
-	} else if strings.Contains(line, "reason=") {
-		t.Fatalf("successful focus event includes reason: %s", line)
+		want["reason"] = reason
+	} else if _, hasReason := ev["reason"]; hasReason {
+		t.Fatalf("successful focus event includes reason: %v", ev)
 	}
-	for _, field := range fields {
-		if !strings.Contains(line, field) {
-			t.Errorf("focus event lacks %q: %s", field, line)
-		}
+	if !hasEventFields(ev, want) {
+		t.Errorf("focus event %v lacks expected fields %v", ev, want)
 	}
-	return line
+	if _, hasMS := ev["ms"]; !hasMS {
+		t.Errorf("focus event %v lacks ms", ev)
+	}
+	return fmt.Sprintf("%v", ev)
 }
 
 func setFocusPollDelays(t *testing.T, delays ...time.Duration) {
@@ -427,25 +432,32 @@ func TestTextFocusLogWhitelistAndAttemptLimit(t *testing.T) {
 		t.Fatalf("got %d captures, want one claim frame, three focus frames and two settled delivery frames", n)
 	}
 
-	line := requireFocusEvent(t, sink, op, "none", 3, "uncertain", "focus_unconfirmed")
+	_ = requireFocusEvent(t, sink, op, "none", 3, "uncertain", "focus_unconfirmed")
+	ev := filterEngineEvents(parseEngineEvents(t, sink.String()), "engine.text.focus")[0]
+	line := sink.String()
 	keys := map[string]bool{
-		"service_instance": true, // Added to every event by the logger.
-		"operation_id":     true,
-		"mode":             true,
-		"attempt":          true,
-		"outcome":          true,
-		"reason":           true,
-		"ms":               true,
+		"schema_version": true,
+		"time":           true,
+		"level":          true,
+		"component":      true,
+		"instance_id":    true,
+		"seq":            true,
+		"event":          true,
+		"operation_id":   true,
+		"mode":           true,
+		"attempt":        true,
+		"outcome":        true,
+		"reason":         true,
+		"ms":             true,
 	}
-	for _, field := range strings.Fields(line) {
-		key, _, ok := strings.Cut(field, "=")
-		if !ok || !keys[key] {
-			t.Errorf("unexpected focus log field %q: %s", key, line)
+	for key := range ev {
+		if !keys[key] {
+			t.Errorf("unexpected focus log field %q: %v", key, ev)
 		}
 		delete(keys, key)
 	}
 	if len(keys) != 0 {
-		t.Errorf("missing focus log fields %v: %s", keys, line)
+		t.Errorf("missing focus log fields %v: %v", keys, ev)
 	}
 	for _, forbidden := range []string{privateValue, privateResource, privateDescription, fmt.Sprintf("%q", req.Operation.Target.Ref)} {
 		if strings.Contains(line, forbidden) {

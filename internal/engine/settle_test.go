@@ -586,13 +586,15 @@ func TestSettleRecordsConvergenceFacts(t *testing.T) {
 	}
 	logger.Close()
 	recorded := buffer.String()
-	for _, want := range []string{
-		"observation.settle", "observation.quality",
-		`operation_id="Psettlelog"`, "samples=2", "stable=true",
-		`stop_reason="stable"`, `state="stable"`,
-	} {
-		if !strings.Contains(recorded, want) {
-			t.Fatalf("event log lacks %q: %s", want, recorded)
-		}
+	events := parseEngineEvents(t, recorded)
+	if findEngineEvent(events, "observation.settle", map[string]any{
+		"operation_id": "Psettlelog", "samples": 2, "stable": true, "stop_reason": "stable",
+	}) == nil {
+		t.Fatalf("event log lacks observation.settle: %s", recorded)
+	}
+	if findEngineEvent(events, "observation.quality", map[string]any{
+		"operation_id": "Psettlelog", "samples": 2, "state": "stable", "stop_reason": "stable",
+	}) == nil {
+		t.Fatalf("event log lacks observation.quality: %s", recorded)
 	}
 }

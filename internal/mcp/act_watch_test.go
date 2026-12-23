@@ -3,7 +3,6 @@ package mcp
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"strings"
 	"testing"
@@ -38,7 +37,7 @@ func TestActWatchForwardsPlanAndProjectsBothHalves(t *testing.T) {
 				`"cause":"post_observation_failed"}}`,
 			testOperationHeader(request), actWatchSummaryJSON, actWatchImageJSON))
 	})
-	adapter := &adapter{client: newTestDeviceClient(t, fake), logger: slog.New(slog.DiscardHandler)}
+	adapter := &adapter{client: newTestDeviceClient(t, fake)}
 	execution := adapter.run(context.Background(), testDefinitionByName(t, "act"),
 		[]byte(`{"reference":"O1","operation":{"type":"key","key":"BACK"},"watch":{"fps":1,"frames":6}}`))
 	if execution.result == nil || execution.result.ActWatch == nil || execution.image == nil {
@@ -122,7 +121,7 @@ func TestActCancellationClearsStoryboardAndEnds(t *testing.T) {
 		writeTestJSON(writer, http.StatusOK, `{"operation_id":"P7","request_closed":true,`+
 			`"session":{"origin":"P7","state":"ended","mode":"virtual","reason":"client_cancelled"}}`)
 	})
-	adapter := &adapter{client: newTestDeviceClient(t, fake), logger: slog.New(slog.DiscardHandler)}
+	adapter := &adapter{client: newTestDeviceClient(t, fake)}
 	call := &preparedCall{act: true}
 	known := callOutcome{response: &client.Response{
 		Result: &protocol.Result{

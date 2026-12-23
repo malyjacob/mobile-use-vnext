@@ -389,6 +389,12 @@ func (e *Engine) captureAndPublishWithSettle(ctx context.Context, work *workStat
 		attempt.meta.CapturedAt = formatter.formatSeconds(attempt.source.CapturedAt)
 		attempt.meta.Base64 = base64.StdEncoding.EncodeToString(attempt.data)
 		image = attempt.meta
+		e.log.EventCtx(ctx, eventlog.Debug, "observation.image",
+			eventlog.Str("operation_id", work.OperationID),
+			eventlog.Int("width", attempt.meta.Width),
+			eventlog.Int("height", attempt.meta.Height),
+			eventlog.Int("bytes", len(attempt.data)),
+			eventlog.Duration("ms", time.Since(attempt.source.CapturedAt)))
 	case wantImage:
 		// The tree is still a valid observation; only the requested image is
 		// missing, so the observation is published as partial.
@@ -397,7 +403,7 @@ func (e *Engine) captureAndPublishWithSettle(ctx context.Context, work *workStat
 			attempt.err = protocol.NewError(503, protocol.CodeImageEncode, "图片编码失败")
 		}
 		image = imageFailure(attempt.err)
-		e.log.Event(eventlog.Warn, "observation.image",
+		e.log.EventCtx(ctx, eventlog.Warn, "observation.image",
 			eventlog.Str("operation_id", work.OperationID),
 			eventlog.Str("code", attempt.err.Code), eventlog.Bool("available", attempt.read))
 	}
@@ -703,10 +709,17 @@ func (e *Engine) publishTreeAttempt(work *workState, session *sessionState, phas
 	// The published frame is the geometry authority of the session. It
 	// supersedes any older heartbeat geometry still pending for the work
 	// position release, and the observation carries the frame's own display.
+	geometryChanged := !sameScreenGeometry(e.session.Display, tree.capture.Display)
 	e.session.Display.Width = tree.capture.Display.Width
 	e.session.Display.Height = tree.capture.Display.Height
 	e.session.Display.Rotation = tree.capture.Display.Rotation
 	e.session.pendingAppGeometry = nil
+	if geometryChanged {
+		e.logDisplayGeometryChangedLocked(e.session.Display, "capture")
+	}
+	if op := e.operations[work.OperationID]; op != nil {
+		op.ObservationID = observationID
+	}
 	obs := &observationState{
 		ID: observationID, Origin: e.session.Origin, Revision: e.session.Revision,
 		Agent: e.session.Agent, SessionEpoch: e.session.Epoch,

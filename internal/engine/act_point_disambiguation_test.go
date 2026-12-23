@@ -265,12 +265,9 @@ func TestActCoordinatePointDisambiguatesNestedOwners(t *testing.T) {
 			}
 			logger.Close()
 			recorded := buffer.String()
-			for _, want := range []string{
-				"act.point", "proven=true",
-			} {
-				if !strings.Contains(recorded, want) {
-					t.Fatalf("event log lacks %q:\n%s", want, recorded)
-				}
+			events := parseEngineEvents(t, recorded)
+			if findEngineEvent(events, "act.point", map[string]any{"proven": true}) == nil {
+				t.Fatalf("event log lacks act.point proven=true:\n%s", recorded)
 			}
 		})
 	}
@@ -323,7 +320,8 @@ func TestActCoordinatePointTextReducesOnlyMatchingOwners(t *testing.T) {
 		t.Fatalf("taps = %v, want the focus tap at the requested point", h.device.taps)
 	}
 	logger.Close()
-	if recorded := buffer.String(); !strings.Contains(recorded, "act.point") {
+	recorded := buffer.String()
+	if findEngineEvent(parseEngineEvents(t, recorded), "act.point", nil) == nil {
 		t.Fatalf("event log lacks the disambiguated text mode:\n%s", recorded)
 	}
 }
@@ -362,8 +360,7 @@ func TestActCoordinatePointDisambiguatesNestedInputs(t *testing.T) {
 	}
 	logger.Close()
 	recorded := buffer.String()
-	if !strings.Contains(recorded, "act.point") ||
-		!strings.Contains(recorded, "act.point") {
+	if findEngineEvent(parseEngineEvents(t, recorded), "act.point", nil) == nil {
 		t.Fatalf("event log lacks the disambiguated text admission:\n%s", recorded)
 	}
 }

@@ -67,7 +67,7 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 	// observe the same canonical copy.
 	operation := req.Operation
 	operation.Modifiers = protocol.CanonicalizeKeyModifiers(operation.Modifiers)
-	op, duplicate, apiErr := e.registerOperation(p, agent, "act")
+	op, duplicate, apiErr := e.registerOperationCtx(ctx, p, agent, "act")
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -120,6 +120,34 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 		switch operation.Type {
 		case gestureKindDoubleTap, gestureKindPinch:
 			gesture, staticErr = planStaticGesture(&local, &operation)
+			if e.log != nil {
+				if staticErr != nil {
+					fields := []eventlog.Field{
+						eventlog.Str("operation_id", op.ID),
+						eventlog.Str("action", operation.Type),
+						eventlog.Str("code", staticErr.Code),
+					}
+					if reason, ok := staticErr.Details["reason"].(string); ok && reason != "" {
+						fields = append(fields, eventlog.Str("reason", reason))
+					}
+					e.log.EventCtx(ctx, eventlog.Warn, "gesture.rejected", fields...)
+				} else if gesture != nil {
+					fields := []eventlog.Field{
+						eventlog.Str("operation_id", op.ID),
+						eventlog.Str("action", gesture.kind),
+					}
+					if gesture.direction != "" {
+						fields = append(fields, eventlog.Str("direction", gesture.direction))
+					}
+					if gesture.amount != "" {
+						fields = append(fields, eventlog.Str("amount", gesture.amount))
+					}
+					if gesture.axis != "" {
+						fields = append(fields, eventlog.Str("dominant_axis", gesture.axis))
+					}
+					e.log.EventCtx(ctx, eventlog.Debug, "gesture.plan", fields...)
+				}
+			}
 		default:
 			point, scroll, tap, submit, submitFailed, staticErr = staticActContentCheckWithTapDetailed(&local, &operation)
 		}
@@ -317,6 +345,26 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 		}
 	}
 	if revalidateErr != nil {
+		if e.log != nil && len(attempted) > 0 {
+			outcome := "failed"
+			if revalidateErr.Code == protocol.CodeTargetChanged {
+				outcome = "rejected"
+			}
+			fields := []eventlog.Field{
+				eventlog.Str("strategy", attempted[len(attempted)-1]),
+				eventlog.Int("attempt", attempt),
+				eventlog.Str("outcome", outcome),
+				eventlog.Duration("ms", time.Since(revalidationStarted)),
+				eventlog.Str("operation_id", op.ID),
+				eventlog.Str("observation_id", obs.ID),
+			}
+			if reason, ok := revalidateErr.Details["reason"].(string); ok && reason != "" {
+				fields = append(fields, eventlog.Str("reason", reason))
+			} else if retryReason != "" {
+				fields = append(fields, eventlog.Str("reason", retryReason))
+			}
+			e.log.EventCtx(work.Ctx, eventlog.Warn, "act.auto_recovery", fields...)
+		}
 		e.finishWorkHud(work, hudID, protocol.PreviewHudStageFailed)
 		e.logActPoint(op.ID, point, false, attempt)
 		return e.finishActRevalidation(work, op, session, obs, fresh, &operation, tap, point, scroll,
@@ -1048,6 +1096,10 @@ func (e *Engine) revalidateActTarget(work *workState, obs *observationState,
 		work.Ctx, revoked, work.Projector, obs, capture, tap, options)
 	took := time.Since(started)
 	if apiErr != nil {
+		if apiErr.Code == protocol.CodeTargetChanged {
+			reason, _ := apiErr.Details["reason"].(string)
+			e.actTargetLogWithReason(work.OperationID, "rejected", 0, attempt, reason)
+		}
 		return capture, nil, took, apiErr
 	}
 	if operation.Type == "text" {
@@ -2306,6 +2358,7 @@ func (e *Engine) dispatchAct(work *workState, operation *protocol.Operation,
 	}
 	var receipt device.DispatchReceipt
 	var dispatchErr error
+	dispatchStarted := time.Now()
 	switch operation.Type {
 	case "key":
 		receipt, dispatchErr = e.dev.Key(work.Ctx, displayID, operation.Key, operation.Modifiers)
@@ -2327,15 +2380,28 @@ func (e *Engine) dispatchAct(work *workState, operation *protocol.Operation,
 		dispatchErr = protocol.Invalid("不支持的操作")
 	}
 	e.recordUIReceipt(work, receipt)
+	dispatchElapsed := time.Since(dispatchStarted)
 	if receipt == device.DispatchNotDispatched {
+		e.log.EventCtx(work.Ctx, eventlog.Debug, "act.dispatched",
+			eventlog.Str("action", operation.Type), eventlog.Str("outcome", OutcomeNotExecuted),
+			eventlog.Duration("ms", dispatchElapsed))
 		return OutcomeNotExecuted, protocol.NewError(503, protocol.CodeDeviceUnavailable, "输入未派发")
 	}
 	if dispatchErr != nil || receipt != device.DispatchTerminated {
+		e.log.EventCtx(work.Ctx, eventlog.Debug, "act.dispatched",
+			eventlog.Str("action", operation.Type), eventlog.Str("outcome", OutcomeUncertain),
+			eventlog.Duration("ms", dispatchElapsed))
 		return OutcomeUncertain, actionUncertain()
 	}
 	if !e.confirmDispatch(work) {
+		e.log.EventCtx(work.Ctx, eventlog.Debug, "act.dispatched",
+			eventlog.Str("action", operation.Type), eventlog.Str("outcome", OutcomeUncertain),
+			eventlog.Duration("ms", dispatchElapsed))
 		return OutcomeUncertain, actionUncertain()
 	}
+	e.log.EventCtx(work.Ctx, eventlog.Debug, "act.dispatched",
+		eventlog.Str("action", operation.Type), eventlog.Str("outcome", OutcomeExecuted),
+		eventlog.Duration("ms", dispatchElapsed))
 	return OutcomeExecuted, nil
 }
 

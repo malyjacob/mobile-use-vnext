@@ -473,12 +473,16 @@ final class SelfDeploySupervisor {
         File executable = new File(context.getApplicationInfo().nativeLibraryDir, role.executable);
         Process process = null;
         try {
-            ProcessBuilder builder = new ProcessBuilder(executable.getAbsolutePath(),
-                    "-config", role.configFile.getAbsolutePath(), "--watch-stdin-eof");
+            File logDir = new File(new File(context.getFilesDir(), SelfDeployConfig.DIRECTORY), "logs");
+            File logFile = new File(logDir, SelfDeployPolicy.logFileName(role.role));
+            ProcessBuilder builder = new ProcessBuilder(SelfDeployPolicy.processCommand(
+                    executable.getAbsolutePath(),
+                    role.configFile.getAbsolutePath(),
+                    logFile.getAbsolutePath()));
             // Do not pipe stderr into Java: after an App SIGKILL the read end closes and
             // a Go log write could hit EPIPE/SIGPIPE before the stdin EOF graceful path.
-            // The Go event log is still written by the Go process itself; supervision
-            // keeps only controlled states and exit codes.
+            // Each Go process writes its own rotating whitelisted JSONL log via -log-file;
+            // supervision keeps only controlled states and exit codes.
             builder.redirectError(new File("/dev/null"));
             process = builder.start();
             role.process = process;

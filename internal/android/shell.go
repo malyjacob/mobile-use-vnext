@@ -164,7 +164,7 @@ func (d *Device) EnsureShellRunner(ctx context.Context, scope string) error {
 	if d.remoteHashOf(ctx, runnerPath) != want {
 		return newErr(CodeArtifact, "the shell runner did not verify", nil)
 	}
-	d.logEvent(eventlog.Debug, "android.shell.runner_pushed", eventlog.Int("count", 1))
+	d.logEventCtx(ctx, eventlog.Debug, "android.shell.runner_pushed", eventlog.Int("count", 1))
 	return nil
 }
 

@@ -3,6 +3,7 @@ package engine
 import (
 	"time"
 
+	"github.com/malyjacob/mobile-use-vnext/internal/eventlog"
 	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
 )
 
@@ -44,6 +45,17 @@ func (e *Engine) scheduleEnqueueLocked(op *operationState, depth int, now time.T
 	s.item.EnqueueSeq = e.scheduleTransitionLocked(op)
 	s.item.QueueDepth = depth
 	s.queuedAt = now
+	if e.log != nil {
+		fields := []eventlog.Field{
+			eventlog.Str("operation_id", op.ID),
+			eventlog.Str("tool", s.item.Tool),
+			eventlog.Int("queue_depth", depth),
+		}
+		if op.RequestID != "" {
+			fields = append(fields, eventlog.Str("request_id", op.RequestID))
+		}
+		e.log.Event(eventlog.Debug, "queue.enqueued", fields...)
+	}
 }
 
 func (s *scheduleState) waitMS(now time.Time) int64 {
@@ -60,6 +72,17 @@ func (e *Engine) scheduleAcquireLocked(op *operationState, now time.Time) {
 	}
 	s.item.WaitMS = s.waitMS(now)
 	s.item.AcquireSeq = e.scheduleTransitionLocked(op)
+	if e.log != nil && s.item.EnqueueSeq != 0 {
+		fields := []eventlog.Field{
+			eventlog.Str("operation_id", op.ID),
+			eventlog.Str("tool", s.item.Tool),
+			eventlog.Int64("wait_ms", s.item.WaitMS),
+		}
+		if op.RequestID != "" {
+			fields = append(fields, eventlog.Str("request_id", op.RequestID))
+		}
+		e.log.Event(eventlog.Debug, "queue.acquired", fields...)
+	}
 }
 
 func (e *Engine) scheduleReleaseLocked(op *operationState) {
@@ -81,6 +104,19 @@ func (e *Engine) scheduleExitLocked(op *operationState, reason string, now time.
 	s.item.WaitMS = s.waitMS(now)
 	s.item.ExitReason = reason
 	s.item.ExitSeq = e.scheduleTransitionLocked(op)
+	if e.log != nil {
+		fields := []eventlog.Field{
+			eventlog.Str("operation_id", op.ID),
+			eventlog.Str("tool", s.item.Tool),
+			eventlog.Str("reason", reason),
+			eventlog.Int64("wait_ms", s.item.WaitMS),
+			eventlog.Int("queue_depth", len(e.readFIFO.wait)),
+		}
+		if op.RequestID != "" {
+			fields = append(fields, eventlog.Str("request_id", op.RequestID))
+		}
+		e.log.Event(eventlog.Warn, "queue.exited", fields...)
+	}
 }
 
 func (s *scheduleState) snapshot(now time.Time) protocol.DiagnosisSchedule {

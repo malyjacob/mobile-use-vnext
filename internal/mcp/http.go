@@ -13,6 +13,9 @@ import (
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/malyjacob/mobile-use-vnext/internal/eventlog"
+	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
 )
 
 const (
@@ -30,11 +33,13 @@ const (
 
 // HTTPConfig configures the private Streamable HTTP entry point. Token is the
 // bearer credential required on every request; AllowedOrigins is the exact
-// origin allowlist used when a request carries an Origin header.
+// origin allowlist used when a request carries an Origin header. Logger is
+// optional and nil-safe.
 type HTTPConfig struct {
 	Token          string
 	AllowedOrigins []string
 	SessionTimeout time.Duration
+	Logger         *eventlog.Logger
 }
 
 // NewHTTPHandler wraps the SDK Streamable HTTP handlers with bearer
@@ -48,63 +53,136 @@ func NewHTTPHandler(server *sdk.Server, cfg HTTPConfig) http.Handler {
 	if sessionTimeout <= 0 {
 		sessionTimeout = defaultLegacySessionTimeout
 	}
+	logger := cfg.Logger
 	getServer := func(*http.Request) *sdk.Server { return server }
 	stateless := sdk.NewStreamableHTTPHandler(getServer, &sdk.StreamableHTTPOptions{
 		Stateless:                    true,
 		PropagateRequestCancellation: true,
 		MaxRequestBodyBytes:          maxRequestBodyBytes,
 	})
-	stateful := sdk.NewStreamableHTTPHandler(getServer, &sdk.StreamableHTTPOptions{
+	rawStateful := sdk.NewStreamableHTTPHandler(getServer, &sdk.StreamableHTTPOptions{
 		Stateless:           false,
 		SessionTimeout:      sessionTimeout,
 		MaxRequestBodyBytes: maxRequestBodyBytes,
 	})
+	stateful := http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		tw := &sessionTrackingWriter{ResponseWriter: writer}
+		rawStateful.ServeHTTP(tw, request)
+		status := tw.status
+		if !tw.wroteHeader {
+			status = http.StatusOK
+		}
+		pv := normalizeProtocolVersion(request.Header.Get(protocolVersionHeader))
+		if request.Method == http.MethodPost && status >= 200 && status < 300 &&
+			tw.Header().Get(sessionIDHeader) != "" && request.Header.Get(sessionIDHeader) == "" {
+			logger.Event(eventlog.Info, "mcp.session.created",
+				eventlog.Str("protocol_version", pv),
+				eventlog.Str("state", "created"),
+			)
+		}
+		if request.Method == http.MethodDelete && status >= 200 && status < 300 {
+			logger.Event(eventlog.Info, "mcp.session.closed",
+				eventlog.Str("reason", "client_delete"),
+				eventlog.Str("protocol_version", pv),
+			)
+		}
+	})
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if !authorized(request, cfg.Token) {
 			writer.Header().Set("WWW-Authenticate", "Bearer")
+			logHTTPRejected(logger, http.StatusUnauthorized, "unauthorized", "auth_failed",
+				request.Header.Get(protocolVersionHeader))
 			http.Error(writer, "unauthorized", http.StatusUnauthorized)
 			return
 		}
 		if origin := request.Header.Get("Origin"); origin != "" && !originAllowed(origin, allowedOrigins) {
+			logHTTPRejected(logger, http.StatusForbidden, "forbidden", "origin_denied",
+				request.Header.Get(protocolVersionHeader))
 			http.Error(writer, "forbidden", http.StatusForbidden)
 			return
 		}
 		if _, err := ResultModeFromHeader(request.Header, ResultModeBoth); err != nil {
+			logHTTPRejected(logger, http.StatusBadRequest, protocol.CodeInvalidRequest, "invalid_result_mode",
+				request.Header.Get(protocolVersionHeader))
 			http.Error(writer, "invalid result mode", http.StatusBadRequest)
 			return
 		}
-		routeMCPRequest(writer, request, stateless, stateful)
+		routeMCPRequest(writer, request, stateless, stateful, logger)
 	})
+}
+
+type sessionTrackingWriter struct {
+	http.ResponseWriter
+	status      int
+	wroteHeader bool
+}
+
+func (w *sessionTrackingWriter) WriteHeader(code int) {
+	if !w.wroteHeader {
+		w.status = code
+		w.wroteHeader = true
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *sessionTrackingWriter) Write(p []byte) (int, error) {
+	if !w.wroteHeader {
+		w.status = http.StatusOK
+		w.wroteHeader = true
+	}
+	return w.ResponseWriter.Write(p)
+}
+
+func (w *sessionTrackingWriter) Flush() {
+	if flusher, ok := w.ResponseWriter.(http.Flusher); ok {
+		flusher.Flush()
+	}
+}
+
+func (w *sessionTrackingWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}
+
+func logHTTPRejected(logger *eventlog.Logger, status int, code, reason, rawProtocol string) {
+	logger.Event(eventlog.Warn, "mcp.http.rejected",
+		eventlog.Str("route", "/mcp"),
+		eventlog.Int("http_status", status),
+		eventlog.Str("code", code),
+		eventlog.Str("reason", reason),
+		eventlog.Str("protocol_version", normalizeProtocolVersion(rawProtocol)),
+	)
 }
 
 // routeMCPRequest applies the fixed priority gates and routes one already
 // authenticated request to the stateless or stateful SDK handler.
 func routeMCPRequest(writer http.ResponseWriter, request *http.Request,
-	stateless, stateful http.Handler) {
+	stateless, stateful http.Handler, logger *eventlog.Logger) {
 	sessionID := request.Header.Get(sessionIDHeader)
-	protocol := request.Header.Get(protocolVersionHeader)
+	protocolVer := request.Header.Get(protocolVersionHeader)
 
 	// Invalid older protocol headers are rejected by the SDK's header check
 	// with the server's supported-version list.
-	if protocol != "" && protocol < protocolVersion && !isLegacyProtocolVersion(protocol) {
+	if protocolVer != "" && protocolVer < protocolVersion && !isLegacyProtocolVersion(protocolVer) {
 		stateless.ServeHTTP(writer, request)
 		return
 	}
 	// A session ID belongs to the legacy transport only. Reject the mixture
 	// before any session lookup or notification/discover dispatch.
-	if sessionID != "" && protocol >= protocolVersion {
+	if sessionID != "" && protocolVer >= protocolVersion {
+		logHTTPRejected(logger, http.StatusBadRequest, protocol.CodeInvalidRequest, "session_protocol_conflict", protocolVer)
 		http.Error(writer, "Mcp-Session-Id is not supported for protocol version >= 2026-07-28",
 			http.StatusBadRequest)
 		return
 	}
 
 	if sessionID != "" {
-		if request.Method == http.MethodPost && protocol == "" && isJSONContentType(request) {
-			body, ok := peekJSONBody(writer, request)
+		if request.Method == http.MethodPost && protocolVer == "" && isJSONContentType(request) {
+			body, ok := peekJSONBody(writer, request, logger)
 			if !ok {
 				return
 			}
 			if isBatchBody(body) {
+				logHTTPRejected(logger, http.StatusBadRequest, protocol.CodeInvalidRequest, "batch_not_supported", protocolVer)
 				http.Error(writer, "JSON-RPC batching is not supported", http.StatusBadRequest)
 				return
 			}
@@ -114,7 +192,7 @@ func routeMCPRequest(writer http.ResponseWriter, request *http.Request,
 	}
 
 	if request.Method == http.MethodPost {
-		if protocol >= protocolVersion {
+		if protocolVer >= protocolVersion {
 			stateless.ServeHTTP(writer, request)
 			return
 		}
@@ -122,11 +200,12 @@ func routeMCPRequest(writer http.ResponseWriter, request *http.Request,
 			stateless.ServeHTTP(writer, request)
 			return
 		}
-		body, ok := peekJSONBody(writer, request)
+		body, ok := peekJSONBody(writer, request, logger)
 		if !ok {
 			return
 		}
 		if isBatchBody(body) {
+			logHTTPRejected(logger, http.StatusBadRequest, protocol.CodeInvalidRequest, "batch_not_supported", protocolVer)
 			http.Error(writer, "JSON-RPC batching is not supported", http.StatusBadRequest)
 			return
 		}
@@ -134,7 +213,8 @@ func routeMCPRequest(writer http.ResponseWriter, request *http.Request,
 			stateful.ServeHTTP(writer, request)
 			return
 		}
-		if isLegacyProtocolVersion(protocol) {
+		if isLegacyProtocolVersion(protocolVer) {
+			logHTTPRejected(logger, http.StatusBadRequest, protocol.CodeInvalidRequest, "session_required", protocolVer)
 			http.Error(writer, "Mcp-Session-Id header is required", http.StatusBadRequest)
 			return
 		}
@@ -143,7 +223,7 @@ func routeMCPRequest(writer http.ResponseWriter, request *http.Request,
 	}
 
 	if (request.Method == http.MethodGet || request.Method == http.MethodDelete) &&
-		isLegacyProtocolVersion(protocol) {
+		isLegacyProtocolVersion(protocolVer) {
 		stateful.ServeHTTP(writer, request)
 		return
 	}
@@ -161,7 +241,7 @@ func isJSONContentType(request *http.Request) bool {
 
 // peekJSONBody reads at most maxRequestBodyBytes and restores the request body
 // for the selected handler. It writes the 413/400 response itself on failure.
-func peekJSONBody(writer http.ResponseWriter, request *http.Request) ([]byte, bool) {
+func peekJSONBody(writer http.ResponseWriter, request *http.Request, logger *eventlog.Logger) ([]byte, bool) {
 	if request.Body == nil {
 		return nil, true
 	}
@@ -169,8 +249,12 @@ func peekJSONBody(writer http.ResponseWriter, request *http.Request) ([]byte, bo
 	if err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
+			logHTTPRejected(logger, http.StatusRequestEntityTooLarge, "request_too_large", "body_too_large",
+				request.Header.Get(protocolVersionHeader))
 			http.Error(writer, "request body exceeds 1048576 bytes", http.StatusRequestEntityTooLarge)
 		} else {
+			logHTTPRejected(logger, http.StatusBadRequest, protocol.CodeInvalidRequest, "body_read_failed",
+				request.Header.Get(protocolVersionHeader))
 			http.Error(writer, "failed to read request body", http.StatusBadRequest)
 		}
 		return nil, false

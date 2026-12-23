@@ -66,12 +66,26 @@ func (d *Device) ResolveLauncher(ctx context.Context, pkg string) (string, bool,
 // LaunchApp starts the resolved component on the target display. Completion of
 // the am command is not proof that a task exists; the caller verifies the live
 // task list and foreground record.
-func (d *Device) LaunchApp(ctx context.Context, displayID int, component string) (device.LaunchResult, error) {
+func (d *Device) LaunchApp(ctx context.Context, displayID int, component string) (res device.LaunchResult, err error) {
 	if d == nil {
 		return device.LaunchResult{
 			State: device.LaunchNotStarted, Receipt: device.DispatchNotDispatched,
 		}, errNilDevice
 	}
+	started := time.Now()
+	defer func() {
+		if err != nil {
+			d.logEventCtx(ctx, eventlog.Warn, "android.launch_app",
+				eventlog.Int("display_id", displayID),
+				eventlog.Str("code", CodeOf(err)),
+				eventlog.Duration("ms", time.Since(started)))
+			return
+		}
+		d.logEventCtx(ctx, eventlog.Info, "android.launch_app",
+			eventlog.Int("display_id", displayID),
+			eventlog.Str("state", string(res.State)),
+			eventlog.Duration("ms", time.Since(started)))
+	}()
 	if displayID < 0 {
 		return device.LaunchResult{
 			State: device.LaunchNotStarted, Receipt: device.DispatchNotDispatched,
@@ -155,29 +169,29 @@ func (d *Device) RemoveTask(ctx context.Context, taskID int) (device.TaskRemoveR
 	shell, receipt, err := d.runShellV2(ctx, taskTimeout, "am stack remove "+strconv.Itoa(taskID))
 	result.Receipt = receipt
 	if err != nil {
-		d.logRemove(receipt, started)
+		d.logRemove(ctx, receipt, started)
 		return result, err
 	}
 	if receipt != device.DispatchTerminated {
 		// A returned command whose end could not be confirmed stays unknown.
 		result.Receipt = device.DispatchUnknown
-		d.logRemove(result.Receipt, started)
+		d.logRemove(ctx, result.Receipt, started)
 		return result, nil
 	}
 	if shell.ExitCode != 0 {
 		// The removal itself is unconfirmed; never report it as terminated.
 		result.Receipt = device.DispatchUnknown
-		d.logRemove(result.Receipt, started)
+		d.logRemove(ctx, result.Receipt, started)
 		return result, exitDetail(shell.ExitCode)
 	}
-	d.logRemove(result.Receipt, started)
+	d.logRemove(ctx, result.Receipt, started)
 	return result, nil
 }
 
 // logRemove records the removal dispatch boundary. Only whitelisted fields are
 // written: no package, task text or device output.
-func (d *Device) logRemove(receipt device.DispatchReceipt, started time.Time) {
-	d.logEvent(eventlog.Info, "android.task.remove",
+func (d *Device) logRemove(ctx context.Context, receipt device.DispatchReceipt, started time.Time) {
+	d.logEventCtx(ctx, eventlog.Info, "android.task.remove",
 		eventlog.Str("state", receiptName(receipt)),
 		eventlog.Duration("ms", time.Since(started)))
 }
@@ -223,26 +237,26 @@ func (d *Device) MoveTask(ctx context.Context, rootID, leafTaskID, targetDisplay
 	shell, receipt, err := d.runShellV2(ctx, taskTimeout, command)
 	result.Receipt = receipt
 	if err != nil {
-		d.logMove(targetDisplayID, receipt, started)
+		d.logMove(ctx, targetDisplayID, receipt, started)
 		return result, err
 	}
 	if receipt != device.DispatchTerminated {
 		result.Receipt = device.DispatchUnknown
-		d.logMove(targetDisplayID, result.Receipt, started)
+		d.logMove(ctx, targetDisplayID, result.Receipt, started)
 		return result, nil
 	}
 	if shell.ExitCode != 0 {
 		result.Receipt = device.DispatchUnknown
-		d.logMove(targetDisplayID, result.Receipt, started)
+		d.logMove(ctx, targetDisplayID, result.Receipt, started)
 		return result, exitDetail(shell.ExitCode)
 	}
-	d.logMove(targetDisplayID, result.Receipt, started)
+	d.logMove(ctx, targetDisplayID, result.Receipt, started)
 	return result, nil
 }
 
 // logMove records the move dispatch boundary with whitelisted fields only.
-func (d *Device) logMove(targetDisplayID int, receipt device.DispatchReceipt, started time.Time) {
-	d.logEvent(eventlog.Info, "android.task.move",
+func (d *Device) logMove(ctx context.Context, targetDisplayID int, receipt device.DispatchReceipt, started time.Time) {
+	d.logEventCtx(ctx, eventlog.Info, "android.task.move",
 		eventlog.Int("display_id", targetDisplayID),
 		eventlog.Str("state", receiptName(receipt)),
 		eventlog.Duration("ms", time.Since(started)))

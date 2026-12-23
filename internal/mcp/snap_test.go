@@ -6,7 +6,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"strings"
 	"testing"
@@ -68,7 +67,6 @@ func TestSnapProjectsOneImageInEveryMode(t *testing.T) {
 			})
 			adapter := &adapter{
 				client:            newTestDeviceClient(t, fake),
-				logger:            slog.New(slog.DiscardHandler),
 				defaultResultMode: mode,
 			}
 			execution := adapter.run(context.Background(), testDefinitionByName(t, "snap"),
@@ -139,7 +137,7 @@ func TestSnapDuplicateSummaryIsNotSuccess(t *testing.T) {
 		writeTestJSON(writer, http.StatusOK,
 			`{"operation_id":"P7","operation_state":"finished","phase":"finished"}`)
 	})
-	adapter := &adapter{client: newTestDeviceClient(t, fake), logger: slog.New(slog.DiscardHandler)}
+	adapter := &adapter{client: newTestDeviceClient(t, fake)}
 	execution := adapter.run(context.Background(), testDefinitionByName(t, "snap"),
 		[]byte(`{"reference":"O1"}`))
 	if !execution.isError("snap") {
@@ -153,7 +151,7 @@ func TestSnapDuplicateSummaryIsNotSuccess(t *testing.T) {
 func TestSnapCancellationClearsImageAndSkipsEnd(t *testing.T) {
 	fake := newTestDeviceService(t)
 	fake.setHandler("snap", fake.blockTestUntilStopped)
-	adapter := &adapter{client: newTestDeviceClient(t, fake), logger: slog.New(slog.DiscardHandler)}
+	adapter := &adapter{client: newTestDeviceClient(t, fake)}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	resultChannel := make(chan *execution, 1)
@@ -204,7 +202,7 @@ func TestSnapCancellationClearsImageAndSkipsEnd(t *testing.T) {
 // cancellation branch: the image must still be discarded.
 func TestSnapCancellationDropsKnownCommitResult(t *testing.T) {
 	fake := newTestDeviceService(t)
-	adapter := &adapter{client: newTestDeviceClient(t, fake), logger: slog.New(slog.DiscardHandler)}
+	adapter := &adapter{client: newTestDeviceClient(t, fake)}
 	call := &preparedCall{snap: true}
 	known := callOutcome{response: &client.Response{
 		Result: &protocol.Result{

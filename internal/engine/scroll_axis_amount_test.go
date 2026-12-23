@@ -212,10 +212,11 @@ func scrollAxisTestNode(t *testing.T, view *tapPublicView, rect device.Rect) *pr
 func requireScrollPlanMode(t *testing.T, buffer *strings.Builder, want string) {
 	t.Helper()
 	recorded := buffer.String()
-	if !strings.Contains(recorded, "scroll.plan") {
+	events := parseEngineEvents(t, recorded)
+	if len(filterEngineEvents(events, "scroll.plan")) == 0 {
 		t.Fatalf("no scroll.plan event recorded:\n%s", recorded)
 	}
-	if !strings.Contains(recorded, `mode="`+want+`"`) {
+	if findEngineEvent(events, "scroll.plan", map[string]any{"mode": want}) == nil {
 		t.Fatalf("scroll.plan lacks mode=%q:\n%s", want, recorded)
 	}
 }

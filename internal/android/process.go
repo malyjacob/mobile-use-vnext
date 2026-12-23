@@ -96,7 +96,7 @@ func (d *Device) PackageProcesses(ctx context.Context, pkg string, androidUserID
 	}
 	started := time.Now()
 	fail := func(reason string) (device.PackageProcesses, error) {
-		d.logEvent(eventlog.Warn, "android.processes.read_failed",
+		d.logEventCtx(ctx, eventlog.Warn, "android.processes.read_failed",
 			eventlog.Str("state", "unknown"),
 			eventlog.Str("reason", reason),
 			eventlog.Duration("ms", time.Since(started)))
@@ -151,7 +151,7 @@ func (d *Device) PackageProcesses(ctx context.Context, pkg string, androidUserID
 	result.Known = true
 	result.ReadFailed = false
 	result.Instances = instances
-	d.logEvent(eventlog.Info, "android.processes.read",
+	d.logEventCtx(ctx, eventlog.Info, "android.processes.read",
 		eventlog.Str("state", "known"),
 		eventlog.Int("count", len(instances)),
 		eventlog.Duration("ms", time.Since(started)))
@@ -371,13 +371,13 @@ func (d *Device) MediaPlayback(ctx context.Context) (device.MediaState, error) {
 	started := time.Now()
 	text, ok, err := d.readCommand(ctx, "dumpsys media_session", d.processTimeout())
 	if err != nil || !ok {
-		d.logEvent(eventlog.Debug, "android.media.read",
+		d.logEventCtx(ctx, eventlog.Debug, "android.media.read",
 			eventlog.Str("state", "unknown"),
 			eventlog.Duration("ms", time.Since(started)))
 		return device.MediaState{}, nil
 	}
 	state := parseMediaPlayback(text)
-	d.logEvent(eventlog.Debug, "android.media.read",
+	d.logEventCtx(ctx, eventlog.Debug, "android.media.read",
 		eventlog.Str("state", mediaStateToken(state)),
 		eventlog.Duration("ms", time.Since(started)))
 	return state, nil
@@ -450,13 +450,13 @@ func (d *Device) ForegroundService(ctx context.Context, pkg string) (device.Serv
 	started := time.Now()
 	text, ok, err := d.readCommand(ctx, "dumpsys activity services", d.processTimeout())
 	if err != nil || !ok {
-		d.logEvent(eventlog.Debug, "android.service.read",
+		d.logEventCtx(ctx, eventlog.Debug, "android.service.read",
 			eventlog.Str("state", "unknown"),
 			eventlog.Duration("ms", time.Since(started)))
 		return device.ServiceState{}, nil
 	}
 	state := parseForegroundService(text, pkg)
-	d.logEvent(eventlog.Debug, "android.service.read",
+	d.logEventCtx(ctx, eventlog.Debug, "android.service.read",
 		eventlog.Str("state", serviceStateToken(state)),
 		eventlog.Duration("ms", time.Since(started)))
 	return state, nil

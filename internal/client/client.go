@@ -22,6 +22,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/malyjacob/mobile-use-vnext/internal/eventlog"
 	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
 )
 
@@ -34,6 +35,7 @@ const (
 	authorizationHeader = "Authorization"
 	contractHeader      = "X-Mobile-Use-Contract"
 	operationHeader     = "X-Mobile-Use-Operation"
+	requestHeader       = "X-Mobile-Use-Request"
 )
 
 // Config is the immutable client configuration.
@@ -80,11 +82,13 @@ type Instance struct {
 
 // callOptions collects per-call overrides.
 type callOptions struct {
-	operationID string
-	explicit    bool
+	operationID     string
+	explicit        bool
+	requestID       string
+	explicitRequest bool
 }
 
-// CallOption overrides one call's pre-assigned operation ID.
+// CallOption overrides per-call headers such as operation or request ID.
 type CallOption func(*callOptions)
 
 // WithOperationID uses id instead of a generated operation ID. The ID is
@@ -94,6 +98,21 @@ func WithOperationID(id string) CallOption {
 		options.operationID = id
 		options.explicit = true
 	}
+}
+
+// WithRequestID overrides X-Mobile-Use-Request for this call. Only IDs accepted
+// by eventlog.IsValidRequestID are emitted; invalid IDs are silently omitted.
+func WithRequestID(id string) CallOption {
+	return func(options *callOptions) {
+		options.requestID = id
+		options.explicitRequest = true
+	}
+}
+
+// NewRequestID allocates one correlation request ID suitable for
+// X-Mobile-Use-Request.
+func NewRequestID() string {
+	return eventlog.NewRequestID()
 }
 
 // Client is safe for concurrent use. It owns no business state and keeps no
@@ -178,7 +197,7 @@ func validateBaseURL(raw string) (string, error) {
 
 // Start calls POST /api/start with the canonical empty object.
 func (c *Client) Start(ctx context.Context, opts ...CallOption) (*Response, error) {
-	operation, operationErr := c.newOperation(opts)
+	operation, options, operationErr := c.newCall(opts)
 	if operationErr != nil {
 		return nil, operationErr
 	}
@@ -186,7 +205,7 @@ func (c *Client) Start(ctx context.Context, opts ...CallOption) (*Response, erro
 	if err != nil {
 		return nil, invalidRequest(operation, messageInvalidRequest)
 	}
-	return c.post(ctx, "start", body, operation)
+	return c.post(ctx, "start", body, operation, options)
 }
 
 // Status calls POST /api/status. An empty reference encodes {}; status never
@@ -197,12 +216,12 @@ func (c *Client) Status(ctx context.Context, reference string) (*Response, error
 	if err != nil {
 		return nil, invalidRequest("", messageInvalidRequest)
 	}
-	return c.post(ctx, "status", body, "")
+	return c.post(ctx, "status", body, "", callOptions{})
 }
 
 // Observe calls POST /api/observe.
 func (c *Client) Observe(ctx context.Context, request *protocol.ObserveRequest, opts ...CallOption) (*Response, error) {
-	operation, operationErr := c.newOperation(opts)
+	operation, options, operationErr := c.newCall(opts)
 	if operationErr != nil {
 		return nil, operationErr
 	}
@@ -213,12 +232,12 @@ func (c *Client) Observe(ctx context.Context, request *protocol.ObserveRequest, 
 	if err != nil {
 		return nil, invalidRequest(operation, messageInvalidRequest)
 	}
-	return c.post(ctx, "observe", body, operation)
+	return c.post(ctx, "observe", body, operation, options)
 }
 
 // Act calls POST /api/act.
 func (c *Client) Act(ctx context.Context, request *protocol.ActRequest, opts ...CallOption) (*Response, error) {
-	operation, operationErr := c.newOperation(opts)
+	operation, options, operationErr := c.newCall(opts)
 	if operationErr != nil {
 		return nil, operationErr
 	}
@@ -229,13 +248,13 @@ func (c *Client) Act(ctx context.Context, request *protocol.ActRequest, opts ...
 	if err != nil {
 		return nil, invalidRequest(operation, messageInvalidRequest)
 	}
-	return c.post(ctx, "act", body, operation)
+	return c.post(ctx, "act", body, operation, options)
 }
 
 // Snap calls POST /api/snap. The top-level transport image is decoded into
 // Response.Image; the structured Result keeps the metadata without base64.
 func (c *Client) Snap(ctx context.Context, request *protocol.SnapRequest, opts ...CallOption) (*Response, error) {
-	operation, operationErr := c.newOperation(opts)
+	operation, options, operationErr := c.newCall(opts)
 	if operationErr != nil {
 		return nil, operationErr
 	}
@@ -246,7 +265,7 @@ func (c *Client) Snap(ctx context.Context, request *protocol.SnapRequest, opts .
 	if err != nil {
 		return nil, invalidRequest(operation, messageInvalidRequest)
 	}
-	return c.post(ctx, "snap", body, operation)
+	return c.post(ctx, "snap", body, operation, options)
 }
 
 // Watch calls POST /api/watch. It is read-only: it captures a short burst of
@@ -255,7 +274,7 @@ func (c *Client) Snap(ctx context.Context, request *protocol.SnapRequest, opts .
 // Result keeps the metadata without base64 and the watch facts under
 // Result.Watch. A watch success is the only response that carries both halves.
 func (c *Client) Watch(ctx context.Context, request *protocol.WatchRequest, opts ...CallOption) (*Response, error) {
-	operation, operationErr := c.newOperation(opts)
+	operation, options, operationErr := c.newCall(opts)
 	if operationErr != nil {
 		return nil, operationErr
 	}
@@ -266,12 +285,12 @@ func (c *Client) Watch(ctx context.Context, request *protocol.WatchRequest, opts
 	if err != nil {
 		return nil, invalidRequest(operation, messageInvalidRequest)
 	}
-	return c.post(ctx, "watch", body, operation)
+	return c.post(ctx, "watch", body, operation, options)
 }
 
 // WaitFor calls POST /api/wait_for.
 func (c *Client) WaitFor(ctx context.Context, request *protocol.WaitForRequest, opts ...CallOption) (*Response, error) {
-	operation, operationErr := c.newOperation(opts)
+	operation, options, operationErr := c.newCall(opts)
 	if operationErr != nil {
 		return nil, operationErr
 	}
@@ -282,7 +301,7 @@ func (c *Client) WaitFor(ctx context.Context, request *protocol.WaitForRequest, 
 	if err != nil {
 		return nil, invalidRequest(operation, messageInvalidRequest)
 	}
-	return c.post(ctx, "wait_for", body, operation)
+	return c.post(ctx, "wait_for", body, operation, options)
 }
 
 // End calls POST /api/end with the default borrowed-task protection. A virtual
@@ -294,7 +313,7 @@ func (c *Client) End(ctx context.Context, reference string, opts ...CallOption) 
 // EndWithOptions calls POST /api/end with explicit options. AllowBorrowed=true
 // ends the session and starts cleanup even when borrowed windows remain.
 func (c *Client) EndWithOptions(ctx context.Context, request *protocol.EndRequest, opts ...CallOption) (*Response, error) {
-	operation, operationErr := c.newOperation(opts)
+	operation, options, operationErr := c.newCall(opts)
 	if operationErr != nil {
 		return nil, operationErr
 	}
@@ -305,7 +324,7 @@ func (c *Client) EndWithOptions(ctx context.Context, request *protocol.EndReques
 	if err != nil {
 		return nil, invalidRequest(operation, messageInvalidRequest)
 	}
-	return c.post(ctx, "end", body, operation)
+	return c.post(ctx, "end", body, operation, options)
 }
 
 // Inspect calls POST /api/inspect. It is read-only and never uses a P.
@@ -317,7 +336,7 @@ func (c *Client) Inspect(ctx context.Context, request *protocol.InspectRequest) 
 	if err != nil {
 		return nil, invalidRequest("", messageInvalidRequest)
 	}
-	return c.post(ctx, "inspect", body, "")
+	return c.post(ctx, "inspect", body, "", callOptions{})
 }
 
 // Keepalive resets the session lease to thirty minutes from server application
@@ -338,7 +357,7 @@ func (c *Client) KeepaliveWithDuration(ctx context.Context, reference string, du
 }
 
 func (c *Client) keepalive(ctx context.Context, request *protocol.KeepaliveRequest, opts []CallOption) (*Response, error) {
-	operation, operationErr := c.newOperation(opts)
+	operation, options, operationErr := c.newCall(opts)
 	if operationErr != nil {
 		return nil, operationErr
 	}
@@ -346,14 +365,14 @@ func (c *Client) keepalive(ctx context.Context, request *protocol.KeepaliveReque
 	if err != nil {
 		return nil, invalidRequest(operation, messageInvalidRequest)
 	}
-	return c.post(ctx, "keepalive", body, operation)
+	return c.post(ctx, "keepalive", body, operation, options)
 }
 
 // App calls POST /api/app with one strict kind branch. The kind decides the
 // admitted members; Encode rejects a branch that is not fully specified before
 // any request is sent. The pre-assigned P is retained for every kind.
 func (c *Client) App(ctx context.Context, request *protocol.AppRequest, opts ...CallOption) (*Response, error) {
-	operation, operationErr := c.newOperation(opts)
+	operation, options, operationErr := c.newCall(opts)
 	if operationErr != nil {
 		return nil, operationErr
 	}
@@ -364,12 +383,12 @@ func (c *Client) App(ctx context.Context, request *protocol.AppRequest, opts ...
 	if err != nil {
 		return nil, invalidRequest(operation, messageInvalidRequest)
 	}
-	return c.post(ctx, "app", body, operation)
+	return c.post(ctx, "app", body, operation, options)
 }
 
 // Notify calls POST /api/notify.
 func (c *Client) Notify(ctx context.Context, request *protocol.NotifyRequest, opts ...CallOption) (*Response, error) {
-	operation, operationErr := c.newOperation(opts)
+	operation, options, operationErr := c.newCall(opts)
 	if operationErr != nil {
 		return nil, operationErr
 	}
@@ -380,12 +399,12 @@ func (c *Client) Notify(ctx context.Context, request *protocol.NotifyRequest, op
 	if err != nil {
 		return nil, invalidRequest(operation, messageInvalidRequest)
 	}
-	return c.post(ctx, "notify", body, operation)
+	return c.post(ctx, "notify", body, operation, options)
 }
 
 // Shell calls POST /api/shell.
 func (c *Client) Shell(ctx context.Context, request *protocol.ShellRequest, opts ...CallOption) (*Response, error) {
-	operation, operationErr := c.newOperation(opts)
+	operation, options, operationErr := c.newCall(opts)
 	if operationErr != nil {
 		return nil, operationErr
 	}
@@ -404,7 +423,7 @@ func (c *Client) Shell(ctx context.Context, request *protocol.ShellRequest, opts
 			timeout = time.Duration(seconds)*time.Second + shellMargin
 		}
 	}
-	return c.postTimeout(ctx, "shell", body, operation, timeout)
+	return c.postTimeout(ctx, "shell", body, operation, timeout, options)
 }
 
 // Diagnose calls POST /api/diagnose. It is read-only and never uses a P.
@@ -416,7 +435,7 @@ func (c *Client) Diagnose(ctx context.Context, request *protocol.DiagnoseRequest
 	if err != nil {
 		return nil, invalidRequest("", messageInvalidRequest)
 	}
-	return c.post(ctx, "diagnose", body, "")
+	return c.post(ctx, "diagnose", body, "", callOptions{})
 }
 
 // Discover reads GET /health and then POST /api/status {}. It performs exactly
@@ -512,14 +531,14 @@ func (c *Client) fetchHealth(ctx context.Context) (*protocol.Health, int, *Error
 }
 
 // post performs one authenticated tool request.
-func (c *Client) post(ctx context.Context, tool string, body []byte, operationID string) (*Response, error) {
-	return c.postTimeout(ctx, tool, body, operationID, c.timeout)
+func (c *Client) post(ctx context.Context, tool string, body []byte, operationID string, options callOptions) (*Response, error) {
+	return c.postTimeout(ctx, tool, body, operationID, c.timeout, options)
 }
 
 // postTimeout performs one authenticated tool request under an explicit wait
 // budget. A shorter caller context still wins.
 func (c *Client) postTimeout(ctx context.Context, tool string, body []byte, operationID string,
-	timeout time.Duration) (*Response, error) {
+	timeout time.Duration, options callOptions) (*Response, error) {
 	if ctx == nil {
 		return nil, invalidRequest(operationID, messageMissingContext)
 	}
@@ -535,6 +554,13 @@ func (c *Client) postTimeout(ctx context.Context, tool string, body []byte, oper
 	request.Header.Set("Content-Type", "application/json")
 	if operationID != "" {
 		request.Header.Set(operationHeader, operationID)
+	}
+	reqID := eventlog.FromContext(ctx).RequestID
+	if options.explicitRequest {
+		reqID = options.requestID
+	}
+	if eventlog.IsValidRequestID(reqID) {
+		request.Header.Set(requestHeader, reqID)
 	}
 
 	response, err := c.httpClient.Do(request)
@@ -748,9 +774,9 @@ func readBounded(reader io.Reader, limit int64) ([]byte, error) {
 // errBodyTooLarge marks a bounded read that saw more than its limit.
 var errBodyTooLarge = errors.New("client: response body exceeds limit")
 
-// newOperation validates an explicit P or allocates a fresh one before any
-// request is built. It never sends.
-func (c *Client) newOperation(opts []CallOption) (string, *Error) {
+// newCall validates an explicit P or allocates a fresh one before any request
+// is built, and collects optional per-call tracing overrides. It never sends.
+func (c *Client) newCall(opts []CallOption) (string, callOptions, *Error) {
 	var options callOptions
 	for _, option := range opts {
 		if option != nil {
@@ -759,15 +785,15 @@ func (c *Client) newOperation(opts []CallOption) (string, *Error) {
 	}
 	if options.explicit {
 		if !validOperationID(options.operationID) {
-			return "", invalidRequest("", messageInvalidOperation)
+			return "", options, invalidRequest("", messageInvalidOperation)
 		}
-		return options.operationID, nil
+		return options.operationID, options, nil
 	}
 	operation, err := NewOperationID()
 	if err != nil {
-		return "", &Error{Code: protocol.CodeInternal, Message: messageOperationID}
+		return "", options, &Error{Code: protocol.CodeInternal, Message: messageOperationID}
 	}
-	return operation, nil
+	return operation, options, nil
 }
 
 // Operation identity policy. One P identity is a 4-digit decimal process tag

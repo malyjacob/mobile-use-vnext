@@ -45,10 +45,11 @@ func TestActTargetLogRecordsProvenTier(t *testing.T) {
 	proposalRequireExecuted(t, result)
 	logger.Close()
 	logged := buffer.String()
-	if !strings.Contains(logged, "act.target") {
+	events := parseEngineEvents(t, logged)
+	if len(filterEngineEvents(events, "act.target")) == 0 {
 		t.Fatalf("no act.target event was recorded: %s", logged)
 	}
-	if !strings.Contains(logged, "tier=4") {
+	if findEngineEvent(events, "act.target", map[string]any{"tier": 4}) == nil {
 		t.Fatalf("act.target did not record the proving Tier 4: %s", logged)
 	}
 	if strings.Contains(logged, "Continue") || strings.Contains(logged, target.Ref) {

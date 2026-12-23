@@ -219,7 +219,7 @@ func (d *Device) GetTextOnDisplay(ctx context.Context, target device.TextTarget)
 	}
 	value, err := d.rpc(ctx, method, textArguments(target, nil), d.timeout)
 	if err != nil {
-		d.logEvent(eventlog.Warn, "android.text.get_failed",
+		d.logEventCtx(ctx, eventlog.Warn, "android.text.get_failed",
 			eventlog.Int("display_id", target.DisplayID),
 			eventlog.Str("code", CodeOf(err)),
 			eventlog.Duration("ms", time.Since(started)))
@@ -229,7 +229,7 @@ func (d *Device) GetTextOnDisplay(ctx context.Context, target device.TextTarget)
 	if decodeErr != nil {
 		return device.TextResult{}, decodeErr
 	}
-	d.logEvent(eventlog.Debug, "android.text.get_done",
+	d.logEventCtx(ctx, eventlog.Debug, "android.text.get_done",
 		eventlog.Int("display_id", target.DisplayID),
 		eventlog.Int("count", result.CandidateCount),
 		eventlog.Duration("ms", time.Since(started)))
@@ -265,7 +265,7 @@ func (d *Device) dispatchText(ctx context.Context, target device.TextTarget, met
 	started := time.Now()
 	value, err := d.rpc(ctx, method, args, d.timeout)
 	if err != nil {
-		d.logEvent(eventlog.Warn, "android.text.set_failed",
+		d.logEventCtx(ctx, eventlog.Warn, "android.text.set_failed",
 			eventlog.Int("display_id", target.DisplayID),
 			eventlog.Str("code", CodeOf(err)),
 			eventlog.Duration("ms", time.Since(started)))
@@ -280,7 +280,7 @@ func (d *Device) dispatchText(ctx context.Context, target device.TextTarget, met
 		return device.TextResult{Receipt: device.DispatchUnknown}, decodeErr
 	}
 	result.Receipt = device.DispatchTerminated
-	d.logEvent(eventlog.Debug, "android.text.set_done",
+	d.logEventCtx(ctx, eventlog.Debug, "android.text.set_done",
 		eventlog.Int("display_id", target.DisplayID),
 		eventlog.Int("count", result.CandidateCount),
 		eventlog.Bool("issued", result.Issued),

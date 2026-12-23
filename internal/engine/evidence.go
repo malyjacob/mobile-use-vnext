@@ -201,7 +201,7 @@ func (e *Engine) CaptureEvidence(ctx context.Context, agent, p, reference string
 		e.mu.Unlock()
 		return nil, evidenceError("evidence_busy")
 	}
-	op, duplicate, apiErr := e.registerOperationLocked(p, agent, "observe", true)
+	op, duplicate, apiErr := e.registerOperationLockedCtx(ctx, p, agent, "observe", true)
 	if apiErr != nil || duplicate != nil {
 		e.mu.Unlock()
 		if apiErr != nil {

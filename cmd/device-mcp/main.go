@@ -12,7 +12,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -23,6 +22,7 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/malyjacob/mobile-use-vnext/internal/client"
+	"github.com/malyjacob/mobile-use-vnext/internal/eventlog"
 	mcpserver "github.com/malyjacob/mobile-use-vnext/internal/mcp"
 	"github.com/malyjacob/mobile-use-vnext/internal/process"
 	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
@@ -47,6 +47,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer,
 	watchStdinEOF := flags.Bool("watch-stdin-eof", false,
 		"exit gracefully when the supervisor's keepalive stdin closes")
 	resultModeValue := flags.String("result-mode", "", "default result mode: both, text, or structured")
+	logFile := flags.String("log-file", "", "optional rotating JSONL log file path")
 	showVersion := flags.Bool("version", false, "print release version")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -71,23 +72,50 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer,
 		fmt.Fprintln(stderr, "device-mcp: -transport must be http")
 		return 2
 	}
+	var logOut io.Writer = stderr
+	var closeSink func() error
+	if *logFile != "" {
+		if err := eventlog.ValidateLogFilePath(*logFile); err != nil {
+			fmt.Fprintln(stderr, "device-mcp: invalid -log-file")
+			return 2
+		}
+		rotating, err := eventlog.NewRotatingFile(*logFile, eventlog.MCPMaxFileBytes, eventlog.MCPMaxBackups)
+		if err != nil {
+			fmt.Fprintln(stderr, "device-mcp: invalid -log-file")
+			return 2
+		}
+		logOut = rotating
+		closeSink = rotating.Close
+	}
 	cfg, err := loadConfig(*configPath)
 	if err != nil {
 		fmt.Fprintln(stderr, "device-mcp: configuration rejected:", err)
 		return 2
 	}
 
-	logger := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	instanceID, err := process.NewUUID()
 	if err != nil {
-		logger.Error("mcp.start_failed", "code", "instance_id")
+		logger := eventlog.NewWithOptions(eventlog.Options{
+			Out:       logOut,
+			CloseSink: closeSink,
+			Component: eventlog.ComponentMCP,
+		})
+		logger.Event(eventlog.Error, "mcp.start_failed", eventlog.Str("code", "instance_id"))
+		logger.Close()
 		return 1
 	}
+	logger := eventlog.NewWithOptions(eventlog.Options{
+		Out:        logOut,
+		CloseSink:  closeSink,
+		Component:  eventlog.ComponentMCP,
+		InstanceID: instanceID,
+	})
+	defer logger.Close()
 	service, err := client.New(client.Config{
 		BaseURL: cfg.Service.BaseURL, AgentToken: cfg.Service.AgentToken,
 	})
 	if err != nil {
-		logger.Error("mcp.config_failed", "code", "service_client")
+		logger.Event(eventlog.Error, "mcp.config_failed", eventlog.Str("code", "service_client"))
 		return 2
 	}
 	server, err := mcpserver.NewServer(mcpserver.Options{
@@ -95,7 +123,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer,
 		DefaultResultMode: resultMode,
 	})
 	if err != nil {
-		logger.Error("mcp.start_failed", "code", "tool_registration")
+		logger.Event(eventlog.Error, "mcp.start_failed", eventlog.Str("code", "tool_registration"))
 		return 3
 	}
 
@@ -128,18 +156,23 @@ func configuredResultMode(flags *flag.FlagSet, flagValue string, lookupEnv func(
 	return mcpserver.ResultModeText, nil
 }
 
-func logMCPStart(logger *slog.Logger, transport string, resultMode mcpserver.ResultMode) {
-	logger.Info("mcp.start", "transport", transport, "tools", mcpserver.ToolCount(), "result_mode", resultMode.String())
+func logMCPStart(logger *eventlog.Logger, mode string, resultMode mcpserver.ResultMode) {
+	logger.Event(eventlog.Info, "mcp.start",
+		eventlog.Str("mode", mode),
+		eventlog.Int("count", mcpserver.ToolCount()),
+		eventlog.Str("result_mode", resultMode.String()),
+	)
 }
 
 // serveHTTP runs the Streamable HTTP entry behind its own bearer identity and
 // origin allowlist. Modern MCP requests stay stateless per request; legacy
 // sessions live only in memory and never become device session authority.
-func serveHTTP(ctx context.Context, cfg *Config, server *sdk.Server, logger *slog.Logger,
+func serveHTTP(ctx context.Context, cfg *Config, server *sdk.Server, logger *eventlog.Logger,
 	resultMode mcpserver.ResultMode, stdout io.Writer, instanceID string) int {
 	handler := mcpserver.NewHTTPHandler(server, mcpserver.HTTPConfig{
 		Token:          cfg.HTTP.Token,
 		AllowedOrigins: cfg.HTTP.AllowedOrigins,
+		Logger:         logger,
 	})
 	httpServer := &http.Server{
 		Handler:           handler,
@@ -149,17 +182,17 @@ func serveHTTP(ctx context.Context, cfg *Config, server *sdk.Server, logger *slo
 		MaxHeaderBytes:    32 * 1024,
 	}
 	httpServer.RegisterOnShutdown(func() {
-		closeMCPSessions(server)
+		closeMCPSessions(server, logger)
 	})
 	listener, err := net.Listen("tcp", cfg.HTTP.Listen)
 	if err != nil {
-		logger.Error("mcp.start_failed", "code", "listen")
+		logger.Event(eventlog.Error, "mcp.start_failed", eventlog.Str("code", "listen"))
 		return 4
 	}
 	if err := process.WriteReady(stdout, process.NewReadyReceipt(
 		"device-mcp", instanceID, listener.Addr().String(),
 		protocol.ReleaseVersion, protocol.ContractVersion)); err != nil {
-		logger.Error("mcp.start_failed", "code", "readiness")
+		logger.Event(eventlog.Error, "mcp.start_failed", eventlog.Str("code", "readiness"))
 		_ = listener.Close()
 		return 1
 	}
@@ -171,7 +204,7 @@ func serveHTTP(ctx context.Context, cfg *Config, server *sdk.Server, logger *slo
 	case <-ctx.Done():
 	case err := <-serveErr:
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {
-			logger.Error("mcp.stopped", "code", "http")
+			logger.Event(eventlog.Error, "mcp.stopped", eventlog.Str("code", "http"))
 			exitCode = 1
 		}
 	}
@@ -190,13 +223,21 @@ func serveHTTP(ctx context.Context, cfg *Config, server *sdk.Server, logger *slo
 // hanging GET SSE streams unblock during HTTP shutdown. Each Close call may
 // still wait for its own in-flight requests; Shutdown's budget remains the
 // outer bound and httpServer.Close is the forced fallback.
-func closeMCPSessions(server *sdk.Server) {
+func closeMCPSessions(server *sdk.Server, logger *eventlog.Logger) {
 	if server == nil {
 		return
 	}
+	closedCount := 0
 	for session := range server.Sessions() {
+		closedCount++
 		go func(session *sdk.ServerSession) {
 			_ = session.Close()
 		}(session)
+	}
+	if closedCount > 0 {
+		logger.Event(eventlog.Info, "mcp.session.closed",
+			eventlog.Str("reason", "shutdown"),
+			eventlog.Int("count", closedCount),
+		)
 	}
 }

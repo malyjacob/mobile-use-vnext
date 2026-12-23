@@ -4,10 +4,17 @@ import (
 	"bytes"
 	"flag"
 	"io"
-	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/malyjacob/mobile-use-vnext/internal/eventlog"
 	mcpserver "github.com/malyjacob/mobile-use-vnext/internal/mcp"
 )
 
@@ -128,15 +135,162 @@ func TestLogMCPStartIncludesResultMode(t *testing.T) {
 		t.Run(mode.String(), func(t *testing.T) {
 			t.Parallel()
 			var output bytes.Buffer
-			logger := slog.New(slog.NewTextHandler(&output, nil))
+			logger := eventlog.NewWithOptions(eventlog.Options{
+				Out:       &output,
+				Component: eventlog.ComponentMCP,
+			})
 			logMCPStart(logger, "http", mode)
-			logged := output.String()
-			if !strings.Contains(logged, "msg=mcp.start") {
-				t.Fatalf("log = %q, want mcp.start", logged)
+			logger.Close()
+			if logger.RejectedKeys() != 0 {
+				t.Fatalf("rejected keys = %d, want 0", logger.RejectedKeys())
 			}
-			if !strings.Contains(logged, "result_mode="+mode.String()) {
-				t.Fatalf("log = %q, want result_mode=%s", logged, mode.String())
+			records, err := eventlog.ParseLines(output.String())
+			if err != nil {
+				t.Fatalf("ParseLines: %v\n%s", err, output.String())
+			}
+			if len(records) != 1 {
+				t.Fatalf("log records = %d, want 1", len(records))
+			}
+			rec := records[0]
+			if rec["event"] != "mcp.start" {
+				t.Fatalf("event = %v, want mcp.start", rec["event"])
+			}
+			if rec["component"] != eventlog.ComponentMCP {
+				t.Fatalf("component = %v, want %s", rec["component"], eventlog.ComponentMCP)
+			}
+			if rec["mode"] != "http" {
+				t.Fatalf("mode = %v, want http", rec["mode"])
+			}
+			if gotCount, ok := rec["count"].(float64); !ok || int(gotCount) != mcpserver.ToolCount() {
+				t.Fatalf("count = %v, want %d", rec["count"], mcpserver.ToolCount())
+			}
+			if rec["result_mode"] != mode.String() {
+				t.Fatalf("result_mode = %v, want %s", rec["result_mode"], mode.String())
 			}
 		})
+	}
+}
+
+func TestRunRejectsInvalidLogFileWithExitTwo(t *testing.T) {
+	dirty := t.TempDir() + string(filepath.Separator) + "sub" + string(filepath.Separator) + ".." + string(filepath.Separator) + "mcp.log"
+	nulPath := filepath.Join(t.TempDir(), "bad\x00.log")
+	for _, tc := range []struct {
+		name string
+		path string
+	}{
+		{name: "relative", path: "logs/mcp.log"},
+		{name: "dirty", path: dirty},
+		{name: "nul", path: nulPath},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			code := run([]string{"-config", "unused.json", "-log-file", tc.path},
+				strings.NewReader(""), &stdout, &stderr, func(string) (string, bool) { return "", false })
+			if code != 2 {
+				t.Fatalf("run() = %d, want 2 (stderr=%q)", code, stderr.String())
+			}
+			if !strings.Contains(stderr.String(), "invalid -log-file") {
+				t.Fatalf("stderr = %q, want invalid -log-file", stderr.String())
+			}
+			if stdout.Len() != 0 {
+				t.Fatalf("unexpected stdout: %q", stdout.String())
+			}
+		})
+	}
+}
+
+func TestRunWritesLogFileAndLogsShutdownSessionClosed(t *testing.T) {
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{}`)
+	}))
+	t.Cleanup(fake.Close)
+
+	reserved, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("reserve loopback port: %v", err)
+	}
+	port := reserved.Addr().(*net.TCPAddr).Port
+	_ = reserved.Close()
+
+	cfgBody := `{"service":{"base_url":"` + fake.URL + `","agent_token":"` + sharedAccessToken +
+		`"},"transport":"http","http":{"listen":"127.0.0.1:` + strconv.Itoa(port) +
+		`","token":"` + sharedAccessToken + `","allowed_origins":[]}}`
+	configPath := writeMCPTestConfig(t, port, cfgBody)
+	logPath := filepath.Join(t.TempDir(), "logs", "mcp.log")
+
+	stdinReader, stdinWriter := io.Pipe()
+	stdout := &syncedBuffer{}
+	var stderr syncedBuffer
+	done := make(chan int, 1)
+	go func() {
+		done <- run([]string{"-config", configPath, "-watch-stdin-eof", "-log-file", logPath},
+			stdinReader, stdout, &stderr, func(string) (string, bool) { return "", false })
+	}()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for !strings.Contains(stdout.String(), "\n") {
+		if time.Now().After(deadline) {
+			_ = stdinWriter.Close()
+			t.Fatalf("no readiness line: stdout=%q stderr=%q", stdout.String(), stderr.String())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	endpoint := "http://127.0.0.1:" + strconv.Itoa(port)
+	sid := initializeLegacyLifecycleSession(t, endpoint)
+	stream, streamCancel := openHangingLegacySSE(t, endpoint, sid)
+	defer func() {
+		_ = stream.Body.Close()
+		streamCancel()
+	}()
+	time.Sleep(30 * time.Millisecond)
+
+	_ = stdinWriter.Close()
+	select {
+	case code := <-done:
+		if code != 0 {
+			t.Fatalf("run() = %d, want 0 (stderr=%q)", code, stderr.String())
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("device-mcp did not shut down within 3s")
+	}
+
+	raw, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatalf("read log file: %v", err)
+	}
+	if strings.Contains(string(raw), sharedAccessToken) || strings.Contains(string(raw), sid) {
+		t.Fatal("log file leaked token or session ID")
+	}
+	records, err := eventlog.ParseLines(string(raw))
+	if err != nil {
+		t.Fatalf("ParseLines: %v\n%s", err, string(raw))
+	}
+	var prevSeq uint64
+	var sawStart, sawCreated, sawClosed bool
+	for _, rec := range records {
+		if rec["schema_version"] != float64(eventlog.SchemaVersion) || rec["component"] != eventlog.ComponentMCP {
+			t.Fatalf("bad header: %+v", rec)
+		}
+		seq := uint64(rec["seq"].(float64))
+		if seq <= prevSeq {
+			t.Fatalf("seq %d not strictly greater than %d", seq, prevSeq)
+		}
+		prevSeq = seq
+		switch rec["event"] {
+		case "mcp.start":
+			sawStart = rec["mode"] == "http" && rec["result_mode"] == "text"
+		case "mcp.session.created":
+			sawCreated = rec["state"] == "created"
+		case "mcp.session.closed":
+			if rec["reason"] == "shutdown" && rec["count"] == float64(1) {
+				sawClosed = true
+			}
+		}
+	}
+	if !sawStart || !sawCreated || !sawClosed {
+		t.Fatalf("missing expected events: start=%v created=%v closed=%v\n%s",
+			sawStart, sawCreated, sawClosed, string(raw))
 	}
 }

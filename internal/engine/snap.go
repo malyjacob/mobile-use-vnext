@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/malyjacob/mobile-use-vnext/internal/device"
+	"github.com/malyjacob/mobile-use-vnext/internal/eventlog"
 	"github.com/malyjacob/mobile-use-vnext/internal/imaging"
 	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
 )
@@ -75,7 +76,7 @@ func (e *Engine) admitImageRead(parent context.Context, agent, p, reference, kin
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	op, duplicate, apiErr := e.registerOperationLocked(p, agent, kind, false)
+	op, duplicate, apiErr := e.registerOperationLockedCtx(parentCtx, p, agent, kind, false)
 	if apiErr != nil || duplicate != nil {
 		return imageReadAdmission{op: op, duplicate: duplicate, apiErr: apiErr}
 	}
@@ -144,6 +145,7 @@ func (e *Engine) admitImageRead(parent context.Context, agent, p, reference, kin
 	if e.maintenanceCancel != nil {
 		e.maintenanceCancel()
 	}
+	parentCtx = workTraceContext(parentCtx, parentCtx, op, target.session.Origin)
 	workCtx, cancel := context.WithTimeout(e.bindWorkDeviceLocked(parentCtx, target.session), timeout)
 	op.Activity.Count = count
 	work := &workState{
@@ -227,6 +229,13 @@ func (e *Engine) commitSnap(work *workState, op *operationState, attempt *imageA
 	meta.Error = nil
 	meta.Base64 = base64.StdEncoding.EncodeToString(attempt.data)
 	e.finishOperationLocked(op, "", "finished", nil)
+	if e.log != nil {
+		e.log.EventCtx(work.Ctx, eventlog.Info, "snap.finished",
+			eventlog.Int("width", meta.Width),
+			eventlog.Int("height", meta.Height),
+			eventlog.Int("bytes", len(attempt.data)),
+			eventlog.Duration("ms", op.FinishedAt.Sub(op.CreatedAt)))
+	}
 	return &protocol.Result{OperationID: op.ID, Image: &meta}
 }
 
@@ -281,11 +290,15 @@ func (e *Engine) alignWorkDisplayFromProbe(work *workState, probe device.Display
 	if sameScreenGeometry(work.Display, live) && sameScreenGeometry(e.session.Display, live) {
 		return
 	}
+	changedSession := !sameScreenGeometry(e.session.Display, live)
 	e.session.Display.Width, e.session.Display.Height, e.session.Display.Rotation =
 		probe.Width, probe.Height, probe.Rotation
 	e.session.pendingAppGeometry = nil
 	work.Display.Width, work.Display.Height, work.Display.Rotation =
 		probe.Width, probe.Height, probe.Rotation
+	if changedSession {
+		e.logDisplayGeometryChangedLocked(e.session.Display, "capture")
+	}
 }
 
 func staleImageDisplay() *protocol.APIError {
@@ -348,9 +361,32 @@ func (e *Engine) finishImageReadPhaseLocked(op *operationState, phase string,
 	}
 	if apiErr == nil {
 		e.finishOperationLocked(op, "", phase, nil)
+		if op.Kind == WorkSnap && e.log != nil {
+			fields := []eventlog.Field{
+				eventlog.Str("operation_id", op.ID),
+				eventlog.Str("phase", phase),
+				eventlog.Duration("ms", op.FinishedAt.Sub(op.CreatedAt)),
+			}
+			if op.RequestID != "" {
+				fields = append(fields, eventlog.Str("request_id", op.RequestID))
+			}
+			e.log.Event(eventlog.Warn, "snap.finished", fields...)
+		}
 		return &protocol.Result{OperationID: op.ID}
 	}
 	e.finishOperationLocked(op, "", phase, apiErr)
+	if op.Kind == WorkSnap && e.log != nil {
+		fields := []eventlog.Field{
+			eventlog.Str("operation_id", op.ID),
+			eventlog.Str("phase", phase),
+			eventlog.Str("code", apiErr.Code),
+			eventlog.Duration("ms", op.FinishedAt.Sub(op.CreatedAt)),
+		}
+		if op.RequestID != "" {
+			fields = append(fields, eventlog.Str("request_id", op.RequestID))
+		}
+		e.log.Event(eventlog.Warn, "snap.finished", fields...)
+	}
 	result := &protocol.Result{OperationID: op.ID, Error: apiErr.Public()}
 	if apiErr.HTTPStatus != 0 && apiErr.HTTPStatus != protocol.Status(apiErr.Code) {
 		result.HTTPStatus = apiErr.HTTPStatus

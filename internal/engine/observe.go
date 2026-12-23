@@ -19,7 +19,7 @@ type observeTarget struct {
 // never creates a session, never changes ownership and never confirms another
 // caller's baseline.
 func (e *Engine) Observe(ctx context.Context, agent, p string, req *protocol.ObserveRequest) (finalResult *protocol.Result, finalErr *protocol.APIError) {
-	op, duplicate, apiErr := e.registerOperation(p, agent, "observe")
+	op, duplicate, apiErr := e.registerOperationCtx(ctx, p, agent, "observe")
 	if apiErr != nil {
 		return nil, apiErr
 	}

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"reflect"
 	"strconv"
@@ -2141,7 +2140,7 @@ func TestTextCarriesTreeBlock(t *testing.T) {
 			fake.setHandler(testCase.tool, func(writer http.ResponseWriter, request *http.Request, body string) {
 				writeTestJSON(writer, 200, testCase.response)
 			})
-			adapter := &adapter{client: newTestDeviceClient(t, fake), logger: slog.New(slog.DiscardHandler)}
+			adapter := &adapter{client: newTestDeviceClient(t, fake)}
 			result := adapter.handle(context.Background(), testDefinitionByName(t, testCase.tool), []byte(testCase.arguments))
 			if result.IsError {
 				t.Fatalf("%s reported an error: %s", testCase.name, testTextContent(t, result))

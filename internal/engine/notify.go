@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"time"
 	"unicode/utf8"
 
@@ -13,7 +14,12 @@ import (
 // (saved and queued) rather than a claim that the user saw it. executed still
 // means only "the message was saved".
 func (e *Engine) Notify(agent, p string, req *protocol.NotifyRequest) (*protocol.Result, *protocol.APIError) {
-	op, duplicate, apiErr := e.registerDetachedOperation(p, agent, "notify")
+	return e.NotifyCtx(context.Background(), agent, p, req)
+}
+
+// NotifyCtx is Notify carrying request trace metadata.
+func (e *Engine) NotifyCtx(ctx context.Context, agent, p string, req *protocol.NotifyRequest) (*protocol.Result, *protocol.APIError) {
+	op, duplicate, apiErr := e.registerDetachedOperationCtx(ctx, p, agent, "notify")
 	if apiErr != nil {
 		return nil, apiErr
 	}
@@ -43,7 +49,8 @@ func (e *Engine) Notify(agent, p string, req *protocol.NotifyRequest) (*protocol
 	e.finishOperation(op, OutcomeExecuted, "saved", nil)
 	if e.log != nil {
 		// Only bounded counts are logged; the text never is.
-		e.log.Event(eventlog.Info, "notify.saved",
+		e.log.EventCtx(ctx, eventlog.Info, "notify.saved",
+			eventlog.Str("operation_id", op.ID),
 			eventlog.Int("count", count), eventlog.Int("bytes", totalBytes))
 	}
 	return result, nil

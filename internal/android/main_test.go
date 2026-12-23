@@ -60,3 +60,22 @@ func newCaptureLog(t *testing.T) (*eventlog.Logger, *os.File) {
 	t.Cleanup(func() { _ = file.Close() })
 	return eventlog.New(file, "test"), file
 }
+
+// readCaptureEvents closes logger to flush all queued events, then parses the
+// JSONL file into structured event maps.
+func readCaptureEvents(t *testing.T, logger *eventlog.Logger, file *os.File) []map[string]any {
+	t.Helper()
+	logger.Close()
+	if _, err := file.Seek(0, 0); err != nil {
+		t.Fatalf("seek event log: %v", err)
+	}
+	data, err := os.ReadFile(file.Name())
+	if err != nil {
+		t.Fatalf("read event log: %v", err)
+	}
+	events, err := eventlog.ParseLines(string(data))
+	if err != nil {
+		t.Fatalf("parse JSONL event log: %v\nraw:\n%s", err, string(data))
+	}
+	return events
+}

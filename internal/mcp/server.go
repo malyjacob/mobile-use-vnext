@@ -9,13 +9,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"slices"
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/malyjacob/mobile-use-vnext/internal/client"
+	"github.com/malyjacob/mobile-use-vnext/internal/eventlog"
 	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
 )
 
@@ -41,12 +41,12 @@ const (
 	cancellationDrainTimeout = 2 * time.Second
 )
 
-// Options configures the MCP server. Client and Logger are required for
-// normal operation; Client must address the device service with an Agent
-// credential held in private configuration.
+// Options configures the MCP server. Client is required for normal operation;
+// Logger is optional and nil-safe. Client must address the device service with
+// an Agent credential held in private configuration.
 type Options struct {
 	Client            *client.Client
-	Logger            *slog.Logger
+	Logger            *eventlog.Logger
 	Version           string
 	DefaultResultMode ResultMode
 }
@@ -61,10 +61,6 @@ func NewServer(opts Options) (*sdk.Server, error) {
 	if !opts.DefaultResultMode.valid() {
 		return nil, errInvalidResultMode
 	}
-	logger := opts.Logger
-	if logger == nil {
-		logger = slog.New(slog.DiscardHandler)
-	}
 	version := opts.Version
 	if version == "" {
 		version = protocol.ReleaseVersion
@@ -76,7 +72,7 @@ func NewServer(opts Options) (*sdk.Server, error) {
 		SupportedProtocolVersions: slices.Clone(supportedProtocolVersions),
 		Instructions:              ServerInstructions(),
 	})
-	adapter := &adapter{client: opts.Client, logger: logger, defaultResultMode: opts.DefaultResultMode}
+	adapter := &adapter{client: opts.Client, logger: opts.Logger, defaultResultMode: opts.DefaultResultMode}
 	for _, definition := range toolCatalog {
 		definition := definition
 		tool := &sdk.Tool{
@@ -89,24 +85,39 @@ func NewServer(opts Options) (*sdk.Server, error) {
 		}
 		server.AddTool(tool, func(ctx context.Context, request *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
 			mode := adapter.defaultResultMode
+			pv := "default"
 			if request != nil && request.Extra != nil {
 				var err error
 				mode, err = ResultModeFromHeader(request.Extra.Header, mode)
 				if err != nil {
 					return projectExecution(&execution{result: &protocol.Result{Error: &protocol.Error{Code: protocol.CodeInvalidRequest, Message: "结果模式无效"}}}, definition.name, adapter.defaultResultMode), nil
 				}
+				pv = normalizeProtocolVersion(request.Extra.Header.Get(protocolVersionHeader))
 			}
-			return adapter.handle(ctx, definition, requestArguments(request), mode), nil
+			return adapter.handleWithVersion(ctx, definition, requestArguments(request), mode, pv), nil
 		})
 	}
 	return server, nil
+}
+
+// normalizeProtocolVersion maps Mcp-Protocol-Version to a bounded safe token
+// so arbitrary header strings never enter structured logs.
+func normalizeProtocolVersion(raw string) string {
+	switch raw {
+	case "":
+		return "default"
+	case protocolVersion, legacyProtocolVersion20251125, legacyProtocolVersion20250618:
+		return raw
+	default:
+		return "other"
+	}
 }
 
 // adapter is stateless beyond its service client and logger. It never keeps
 // operation IDs, observations or sessions across calls.
 type adapter struct {
 	client            *client.Client
-	logger            *slog.Logger
+	logger            *eventlog.Logger
 	defaultResultMode ResultMode
 }
 
@@ -123,28 +134,57 @@ type execution struct {
 	code         string
 	appKind      string
 	requestRef   string
+	operationID  string
+	httpStatus   int
 }
 
 func (a *adapter) handle(ctx context.Context, definition toolDefinition, arguments []byte, modes ...ResultMode) *sdk.CallToolResult {
-	started := time.Now()
 	mode := a.defaultResultMode
 	if len(modes) > 0 {
 		mode = modes[0]
 	}
-	execution := a.run(ctx, definition, arguments)
-	projected := projectExecution(execution, definition.name, mode)
+	return a.handleWithVersion(ctx, definition, arguments, mode, "default")
+}
 
-	logger := a.logger
-	if logger == nil {
-		logger = slog.New(slog.DiscardHandler)
+func (a *adapter) handleWithVersion(ctx context.Context, definition toolDefinition, arguments []byte, mode ResultMode, pv string) *sdk.CallToolResult {
+	started := time.Now()
+	reqID := eventlog.NewRequestID()
+	traceCtx := eventlog.WithContext(ctx, eventlog.TraceContext{RequestID: reqID})
+	exec := a.run(traceCtx, definition, arguments)
+	projected := projectExecution(exec, definition.name, mode)
+
+	level := eventlog.Info
+	if projected.IsError {
+		level = eventlog.Warn
 	}
-	logger.Info("mcp.tool",
-		"tool", definition.name,
-		"duration_ms", time.Since(started).Milliseconds(),
-		"is_error", projected.IsError,
-		"code", execution.code,
-		"result_mode", mode.String(),
-	)
+	fields := []eventlog.Field{
+		eventlog.Str("request_id", reqID),
+		eventlog.Str("tool", definition.name),
+		eventlog.Str("protocol_version", pv),
+		eventlog.Str("result_mode", mode.String()),
+		eventlog.Bool("is_error", projected.IsError),
+		eventlog.Duration("ms", time.Since(started)),
+	}
+	opID := exec.operationID
+	if opID == "" && exec.result != nil {
+		opID = exec.result.OperationID
+	}
+	if opID != "" {
+		fields = append(fields, eventlog.Str("operation_id", opID))
+	}
+	if exec.appKind != "" {
+		fields = append(fields, eventlog.Str("app_kind", exec.appKind))
+	}
+	if exec.httpStatus > 0 {
+		fields = append(fields, eventlog.Int("http_status", exec.httpStatus))
+	}
+	if exec.result != nil && exec.result.Outcome != "" {
+		fields = append(fields, eventlog.Str("outcome", exec.result.Outcome))
+	}
+	if exec.code != "" {
+		fields = append(fields, eventlog.Str("code", exec.code))
+	}
+	a.logger.Event(level, "mcp.tool", fields...)
 	return projected
 }
 
@@ -186,6 +226,7 @@ func (a *adapter) run(ctx context.Context, definition toolDefinition, arguments 
 // from the five mutating ones: the app tool is not read-only as a whole, but a
 // cancelled query must never issue end.
 type preparedCall struct {
+	tool     string
 	readOnly bool
 	kind     string
 	// snap is the one-frame image read that receives a pre-allocated P but
@@ -233,6 +274,9 @@ type callOutcome struct {
 // invoke runs the client call in its own goroutine so cancellation can be
 // observed without ever using the cancelled context for cleanup.
 func (a *adapter) invoke(ctx context.Context, call *preparedCall, operationID string) *execution {
+	callStarted := time.Now()
+	reqID := eventlog.FromContext(ctx).RequestID
+	tool := call.tool
 	done := make(chan callOutcome, 1)
 	go func() {
 		response, err := call.run(ctx, operationID)
@@ -242,19 +286,39 @@ func (a *adapter) invoke(ctx context.Context, call *preparedCall, operationID st
 	select {
 	case outcome := <-done:
 		if ctx.Err() != nil {
-			return a.cancelled(call, operationID, done, outcome, true)
+			return a.cancelledWithTrace(reqID, tool, call, operationID, done, outcome, true)
 		}
-		execution := projectCall(outcome.response, outcome.err, operationID, call.kind)
-		execution.requestRef = call.requestRef
-		return execution
+		if outcome.err != nil && pickResult(outcome.response, outcome.err) == nil {
+			a.logUpstreamError(reqID, operationID, tool, outcome.response, outcome.err, time.Since(callStarted))
+		}
+		exec := projectCall(outcome.response, outcome.err, operationID, call.kind)
+		exec.requestRef = call.requestRef
+		return exec
 	case <-ctx.Done():
 		select {
 		case outcome := <-done:
-			return a.cancelled(call, operationID, done, outcome, true)
+			return a.cancelledWithTrace(reqID, tool, call, operationID, done, outcome, true)
 		default:
-			return a.cancelled(call, operationID, done, callOutcome{}, false)
+			return a.cancelledWithTrace(reqID, tool, call, operationID, done, callOutcome{}, false)
 		}
 	}
+}
+
+func (a *adapter) logUpstreamError(reqID, operationID, tool string, response *client.Response, err error, elapsed time.Duration) {
+	code, _ := controlledError(err)
+	fields := []eventlog.Field{
+		eventlog.Str("tool", tool),
+		eventlog.Str("code", code),
+		eventlog.Int("http_status", httpStatusOf(response, err)),
+		eventlog.Duration("ms", elapsed),
+	}
+	if reqID != "" {
+		fields = append(fields, eventlog.Str("request_id", reqID))
+	}
+	if operationID != "" {
+		fields = append(fields, eventlog.Str("operation_id", operationID))
+	}
+	a.logger.Event(eventlog.Warn, "mcp.upstream.error", fields...)
 }
 
 const (
@@ -270,9 +334,20 @@ const (
 // and never claims an end was sent; the five mutation kinds retain the existing
 // bounded end behaviour and its real session/cleanup facts.
 func (a *adapter) cancelled(call *preparedCall, operationID string, done <-chan callOutcome, known callOutcome, haveKnown bool) *execution {
+	return a.cancelledWithTrace("", call.tool, call, operationID, done, known, haveKnown)
+}
+
+func (a *adapter) cancelledWithTrace(reqID, tool string, call *preparedCall, operationID string, done <-chan callOutcome, known callOutcome, haveKnown bool) *execution {
+	cancelStarted := time.Now()
 	var endResult *protocol.Result
+	endSent := false
 	if call.endsOnCancel() {
-		endCtx, cancel := context.WithTimeout(context.Background(), cancellationEndTimeout)
+		endSent = true
+		endBase := context.Background()
+		if reqID != "" {
+			endBase = eventlog.WithContext(endBase, eventlog.TraceContext{RequestID: reqID})
+		}
+		endCtx, cancel := context.WithTimeout(endBase, cancellationEndTimeout)
 		endResponse, endErr := a.client.EndWithOptions(endCtx, &protocol.EndRequest{
 			Reference: operationID, AllowBorrowed: true,
 		})
@@ -414,15 +489,39 @@ func (a *adapter) cancelled(call *preparedCall, operationID string, done <-chan 
 	if known.response != nil && !call.snap && !call.watch && !call.act {
 		image = known.response.Image
 	}
+	code := logCode(base)
+	cancelFields := []eventlog.Field{
+		eventlog.Str("tool", tool),
+		eventlog.Bool("end_sent", endSent),
+		eventlog.Duration("ms", time.Since(cancelStarted)),
+	}
+	if reqID != "" {
+		cancelFields = append(cancelFields, eventlog.Str("request_id", reqID))
+	}
+	if operationID != "" {
+		cancelFields = append(cancelFields, eventlog.Str("operation_id", operationID))
+	}
+	if call.kind != "" {
+		cancelFields = append(cancelFields, eventlog.Str("app_kind", call.kind))
+	}
+	if base.Outcome != "" {
+		cancelFields = append(cancelFields, eventlog.Str("outcome", base.Outcome))
+	}
+	if code != "" {
+		cancelFields = append(cancelFields, eventlog.Str("code", code))
+	}
+	a.logger.Event(eventlog.Warn, "mcp.tool.cancelled", cancelFields...)
 	return &execution{
 		result:       base,
 		image:        image,
 		service:      service,
 		cancelled:    true,
 		cancellation: cancellation,
-		code:         logCode(base),
+		code:         code,
 		appKind:      call.kind,
 		requestRef:   call.requestRef,
+		operationID:  operationID,
+		httpStatus:   httpStatusOf(known.response, known.err),
 	}
 }
 
@@ -466,12 +565,25 @@ func projectCall(response *client.Response, err error, operationID, appKind stri
 		image = response.Image
 	}
 	return &execution{
-		result:  result,
-		image:   image,
-		service: service,
-		code:    logCode(result),
-		appKind: appKind,
+		result:      result,
+		image:       image,
+		service:     service,
+		code:        logCode(result),
+		appKind:     appKind,
+		operationID: operationID,
+		httpStatus:  httpStatusOf(response, err),
 	}
+}
+
+func httpStatusOf(response *client.Response, err error) int {
+	if response != nil && response.HTTPStatus > 0 {
+		return response.HTTPStatus
+	}
+	var clientErr *client.Error
+	if errors.As(err, &clientErr) && clientErr.HTTPStatus > 0 {
+		return clientErr.HTTPStatus
+	}
+	return 0
 }
 
 func pickResult(response *client.Response, err error) *protocol.Result {
@@ -632,7 +744,7 @@ func requestArguments(request *sdk.CallToolRequest) []byte {
 // prepareCall decodes one tool's raw arguments with the shared strict
 // decoder. No client method is selected until admission succeeds.
 func prepareCall(service *client.Client, definition toolDefinition, body []byte) (*preparedCall, *protocol.APIError) {
-	call := &preparedCall{readOnly: definition.readOnly, snap: definition.snap,
+	call := &preparedCall{tool: definition.name, readOnly: definition.readOnly, snap: definition.snap,
 		watch: definition.watch, act: definition.name == "act"}
 	switch definition.name {
 	case "start":
