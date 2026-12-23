@@ -165,8 +165,16 @@ If you already expect to need visual evidence:
 - observe(image=true): obtain a fresh UI tree and screenshot together.
 
 If the need becomes apparent afterward:
-- snap(reference): capture the screen once admitted without replacing O.
-- watch(reference,...): capture a sequence once admitted without replacing O. Earlier frames cannot be recovered.
+- snap(reference) captures one live frame once admitted without replacing O. Use O or P alone for the full screen.
+- watch(reference,...) captures a sequence once admitted without replacing O. Earlier frames cannot be recovered.
+
+For a closer look, choose either node or region. Substitute actual references and coordinates. Nodes and rectangles require O.
+- snap({"reference":"O1","node":"n2"}) shows what is now at the node's original position. A ref from inspect on that O works too. The crop may include folded content.
+- snap({"reference":"O1","node":"n2","strict":true}) checks identity and position once. On success it captures the original area, even if the node moved slightly. Only node accepts strict.
+- snap({"reference":"O1","region":[120,360,960,1080]}) uses [left,top,right,bottom] in O.screen pixels. Right and bottom are exclusive.
+- snap({"reference":"P1","region":"middle"}) captures one of three overlapping full-width bands. Use top, middle or bottom with O or P.
+
+After target_changed or stale_screen, refresh the observation and locate the target again. For a cropped image, scale JPEG pixel centers to the width and height of image.crop, add its left and top offsets and round down. Without a crop, use the full screen. Do not rotate again. Input still requires a ready O for the same screen.
 
 Keep image=false by default. Do not attach images to every action or use bursts for ordinary static checks. If the existing evidence is sufficient, continue without another capture.
 

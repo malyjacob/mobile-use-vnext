@@ -49,8 +49,15 @@ func TestMobileUseSkillSync(t *testing.T) {
 	if !strings.Contains(frontmatter, "name: mobile-use") {
 		t.Errorf("frontmatter missing name: mobile-use")
 	}
-	if !strings.Contains(frontmatter, "description:") {
-		t.Errorf("frontmatter missing description")
+	_, description, ok := strings.Cut(frontmatter, "description:")
+	if !ok {
+		t.Fatal("frontmatter missing description")
+	}
+	description, _, _ = strings.Cut(description, "\n")
+	for _, topic := range []string{"Android", "screenshot", "node", "region"} {
+		if !strings.Contains(description, topic) {
+			t.Errorf("Skill description lacks %q", topic)
+		}
 	}
 
 	// Match whole tools, including the playbook's inline app(claim) notation.
@@ -81,7 +88,7 @@ func TestMobileUseSkillSync(t *testing.T) {
 	if _, err := protocol.DecodeAct([]byte(examples[0][1])); err != nil {
 		t.Fatal("invalid act example")
 	}
-	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(content))); got != "aad149e69a8de54c71a432af173ceea2984918b6d3417082d5dda97ca954c1c4" {
+	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(content))); got != "ff318d7188c6e72b62a1b8eb1e1728a109057fc9608a1e7d632ac8947ce4df1f" {
 		t.Errorf("skill digest %s", got)
 	}
 

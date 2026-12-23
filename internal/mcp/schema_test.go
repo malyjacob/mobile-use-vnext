@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -63,6 +64,43 @@ func TestServerInstructionsAreCallerOriented(t *testing.T) {
 	} {
 		if strings.Contains(instructions, retired) {
 			t.Errorf("server instructions retain retired implementation wording %q", retired)
+		}
+	}
+}
+
+// Exercise the actual snap arguments offered to callers, including the O/P
+// distinction. A matching discovery digest alone cannot detect missing advice.
+func TestSnapInstructionExamples(t *testing.T) {
+	guide := ServerInstructions()
+	examples := regexp.MustCompile(`snap\((\{[^{}\n]*\})\)`).FindAllStringSubmatch(guide, -1)
+	var node, strictNode, rect, band bool
+	for _, example := range examples {
+		req, err := protocol.DecodeSnap([]byte(example[1]))
+		if err != nil {
+			t.Errorf("invalid snap example %s: %s", example[1], err.Code)
+			continue
+		}
+		switch {
+		case req.Node != nil && req.Strict == nil:
+			node = true
+		case req.Node != nil && req.Strict != nil && *req.Strict:
+			strictNode = true
+		case req.Region != nil && req.Region.Rect != nil:
+			b := req.Region.Rect
+			if b.Left < 0 || b.Top < 0 || b.Right <= b.Left || b.Bottom <= b.Top {
+				t.Errorf("invalid example rectangle: %v", *b)
+			}
+			rect = true
+		case req.Region != nil && req.Region.Preset != "" && req.Reference[0] == 'P':
+			band = true
+		}
+	}
+	if !node || !strictNode || !rect || !band {
+		t.Errorf("missing snap examples: node=%t, strict=%t, rectangle=%t, P band=%t", node, strictNode, rect, band)
+	}
+	for _, field := range []string{"image.crop", "target_changed", "stale_screen"} {
+		if !strings.Contains(guide, field) {
+			t.Errorf("server instructions lack %q", field)
 		}
 	}
 }

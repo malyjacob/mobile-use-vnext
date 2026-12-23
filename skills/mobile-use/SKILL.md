@@ -1,6 +1,6 @@
 ---
 name: mobile-use
-description: Operate an Android phone through mobile-use-vnext MCP. Use when the user wants you to inspect a live app, perform an on-device task, or resume a phone workflow with their help.
+description: Operate an Android phone via mobile-use-vnext MCP. Use it to inspect live apps, perform or resume phone tasks with the user, or take a screenshot of the full screen, a UI node or a specific region.
 ---
 
 # Mobile Use

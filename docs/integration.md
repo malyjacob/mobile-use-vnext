@@ -76,7 +76,7 @@ adb forward tcp:18883 tcp:18882
 2. 新版客户端触发 `server/discover` 与 `tools/list`；旧版客户端重新执行 `initialize`（接受服务端返回的两个旧协议之一）并继续使用该会话的 `Mcp-Session-Id` 发起 `tools/list`；
 3. 确认存在固定 **14 个工具**：`start`、`status`、`observe`、`snap`、`wait_for`、`act`、`inspect`、`keepalive`、`end`、`app`、`notify`、`shell`、`diagnose`、`watch`（其中 `status`、`inspect`、`diagnose`、`snap`、`watch` 发布 `annotations.readOnlyHint=true`）。
 
-MCP 服务在 `server/discover` 与兼容 `initialize` 响应中发布同一份英文 Server Instructions。将其与 `tools/list` 返回的 14 个工具描述和输入 Schema 一起提供给 Agent，即可获得会话、等待、按需取图、用户协作、窗口保护与恢复指引。
+MCP 服务在 `server/discover` 与兼容 `initialize` 响应中发布同一份英文 Server Instructions。将其与 `tools/list` 返回的 14 个工具描述和输入 Schema 一起提供给 Agent，即可获得会话、等待、按需取图、用户协作、窗口保护与恢复指引。工具目录指纹覆盖工具数量、顺序、名称、描述与输入 Schema。核对局部截图指引时，还需查看 Server Instructions 中的 `snap` 示例与 `image.crop` 坐标说明。
 
 - 宿主应保留嵌套 Schema。按 `act` 的 `properties.operation.anyOf` 读取各动作分支及单值类型枚举。`image` 与 `watch` 位于动作请求根部。`app` 保留九个扁平根属性与扁平 `target`，仅 `properties.query` 使用属性级 `anyOf`（标量字符串或字符串数组），按工具描述选择对应签名。细节见 [MCP 工具契约](mcp.md)。
 - 部分宿主转换工具参数时会忽略 `not`、`if`/`then`、`minItems`、`maxItems` 或 `uniqueItems` 等约束（全目录统一采用单标量 `type` 与 `enum`，不使用数组型 `type` 或 `const`）。保留字段说明，并检查模型实际收到的动作分支和参数。服务端仍严格校验请求。
