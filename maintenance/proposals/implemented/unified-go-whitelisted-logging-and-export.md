@@ -1,6 +1,7 @@
 # 提案：统一 Go 前两层白名单结构化日志、全链路关联埋点与双端受控导出
 
-状态：提案，未实现。
+状态：已实现（实现提交 `a42fb7c94086a9cacf794eecdc205df11f632aef`，`2026-12-23`）。
+验证记录：[unified-go-whitelisted-logging-and-export.md](../../verification/unified-go-whitelisted-logging-and-export.md)。
 基线提交：`e90e7bb9144149b0665dcbcda61eca479c95193c`（分支 `master`，`2026-12-23`）。
 适用范围：`device-mcp` 与 `device-service`（含 `httpapi`、`engine`、`android`）的白名单结构化事件日志、跨进程与跨层请求关联、有界轮转落盘、主机脚本一键拉取与控制 App 一键导出；不涉及 Android Java 侧原有日志实现改造。
 影响范围：`internal/eventlog`、`cmd/device-service`、`cmd/device-mcp`、`internal/mcp`、`internal/client`、`internal/httpapi`、`internal/engine`、`internal/android`、`scripts/export-logs.ps1`、`scripts/log-export`、`android-control/app/src/main/java/com/mobileuse/vnext/`（仅 `SelfDeployPolicy.java`、`SelfDeploySupervisor.java`、`MainActivity.java`、`ControlBridge.java` 与新增纯 Java `LogBundleExporter.java`）、`android-control/web/src/`（仅 `RuntimeSheet.tsx`、`bridge/types.ts`、`bridge/mock.ts` 及单测）、`release/versions.json` 及受影响 `docs/`。
@@ -403,7 +404,7 @@ ExportLogs(destZipWriter, logDir, meta):
 
 ### 8.2 实机/系统级
 
-按 [AGENTS.md](../../AGENTS.md) 第 19 条完成三项默认发布交付与最小实机闭环（由主代理亲自执行）：
+按 [AGENTS.md](../../../AGENTS.md) 第 19 条完成三项默认发布交付与最小实机闭环（由主代理亲自执行）：
 1. **双清单构建与核验**：从干净提交运行 `./scripts/build-release.ps1` 构建正式签名 `build/release/control.apk` 与 `build/release/manifest.json`，并运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 核验；同源码提交运行 `./scripts/build-host-tools.ps1` 构建替换 Windows `build/mcp-probe.exe` 与 `build/host-tools-manifest.json`，再运行 `./scripts/build-host-tools.ps1 -VerifyOnly` 核验主机清单（工具目录指纹与契约 `62` 不变，发行号 `0.87.0` / `versionCode 92`）。
 2. **手机单 APK 同签名覆盖安装**：核对目标设备（如 OnePlus `PKR110`）与 `firstInstallTime` 不变，确认保留 App 私有数据与接入密钥；检查 `/health` 返回 `0.87.0` / 契约 `"62"`，并以新构建的 `build/mcp-probe.exe` 经双端口 `adb forward` 独立验证手机 HTTP MCP（`RESULT PASS`）。
 3. **变更行为最小实机闭环**：
@@ -452,24 +453,40 @@ ExportLogs(destZipWriter, logDir, meta):
    - 5b. 在 `SelfDeployPolicy.java` 抽离 `-log-file` 参数构造并由 `SelfDeploySupervisor.java` 调用，新增纯 Java `LogBundleExporter.java`（不依赖 `org.json`）+ `LogBundleExporterTest.java` + `SelfDeployPolicyTest.java`，在 `ControlBridge.java`、`MainActivity.java`（原生 `startActivityForResult` + `suppressNextAutoStartForExport`）、`RuntimeSheet.tsx`、`types.ts`、`mock.ts`、`App.test.tsx` 接入「导出日志」按钮。（独立验证：`./android-control/test.ps1`）
 6. **版本同步、正式文档与文档审计**：更新 `release/versions.json` 为 `0.87.0/62/92` 并运行 `./scripts/generate-version.ps1`；同步更新 §6.5 所列 5 份 `docs/`；委派独立只读文档审计 subagent 审核全部改动 `docs/` 并取得 `CLEAN`。
 7. **全量集中测试与交叉构建**：主代理亲自集中运行 `./scripts/generate-version.ps1 -Check`、`./scripts/test-nonengine.ps1`、`./scripts/test-engine.ps1`、`./android-control/test.ps1`、`go vet ./...` 与 `GOEXPERIMENT=jsonv2 GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build ./...`。
-8. **实现提交 → 发布构建与实机闭环 → 提案归档**：提交实现与 `docs/`；按 §8.2 构建并分别核验手机清单与主机清单，覆盖安装手机 APK、替换 Windows `build/mcp-probe.exe`，完成独立 HTTP MCP 探针与双端日志导出实机闭环；最后按 [工程流程](../process.md) 归档提案、补 §11 与写入验证记录并单独提交。
+8. **实现提交 → 发布构建与实机闭环 → 提案归档**：提交实现与 `docs/`；按 §8.2 构建并分别核验手机清单与主机清单，覆盖安装手机 APK、替换 Windows `build/mcp-probe.exe`，完成独立 HTTP MCP 探针与双端日志导出实机闭环；最后按 [工程流程](../../process.md) 归档提案、补 §11 与写入验证记录并单独提交。
 
 ---
 
-## 11. 实现结果（归档时补写）
+## 11. 实现结果（已归档）
 
-实现提交：`<hash>`。实现与验证记录：`../../verification/unified-go-whitelisted-logging-and-export.md`
-（本节在归档移动之后补写，届时文件在 `implemented/` 下，故链接比新建时多一层）。
+实现提交：`a42fb7c94086a9cacf794eecdc205df11f632aef`。
+实现与验证记录：[unified-go-whitelisted-logging-and-export.md](../../verification/unified-go-whitelisted-logging-and-export.md)。
 
 ### 11.1 已落地
 
 | 提案条目 | 落点 |
 | --- | --- |
+| 统一 JSONL 输出、7 保留头防覆盖、`sendMu` 无竞态 200ms 排空、单写协程严格递增 `seq` 与 `eventlog.dropped` 自报、UTF-8 128B 截断与 `NaN`/`Inf` 防护 | `internal/eventlog/log.go`、`log_test.go`、`overlap_test.go` |
+| 有界轮转 `RotatingFile`（`0700`/`0600`、`5s` 失败退避）与固定 5 文件流式 `ExportZIP`（`Lstat`/`Open`/`SameFile` 防 symlink、双端规范 `manifest.json`、1:1 `read_failed`） | `internal/eventlog/rotating.go`、`rotating_test.go` |
+| 全仓 AST 白名单防漂移守卫（零未登记键/动态键/dot import/僵尸键，含反向夹具对照） | `internal/eventlog/whitelist_guard_test.go`（`TestRepoWhitelistClean`） |
+| 跨进程 `X-Mobile-Use-Request` 透传、`device-mcp` 全面迁出 `log/slog` 并接入 `-log-file`（`1 MiB × 2`）与 MCP 域全路口（含取消补发 `P_end` 共享原 `request_id`） | `internal/client/client.go`、`cmd/device-mcp/main.go`、`internal/mcp/server.go`、`internal/mcp/http.go` 及迁移后的 9 个 MCP 测试与 `scripts/mcp-probe/probe_test.go` |
+| `device-service` `-log-file`（`2 MiB × 3`）、HTTP 全请求/拒单/真 503 埋点、常驻 `POST /maintenance/logs/export`（`X-Mobile-Use-Logs-Version: 1`、`shutdownCtx` 与 Keep-Alive 写截止复原） | `cmd/device-service/main.go`、`internal/httpapi/server.go`、`delivery.go`、`logs_export.go` |
+| 引擎 `op.RequestID`/`ObservationID`、`work.Ctx` 纯值拷贝不继承取消、统一单次 `session.end` 与 3–5 域关键路口埋点、修 `app_transfer.go` `task_id` 与 `service.start` `available`、22 个引擎测试迁移 | `internal/engine/`（`engine.go`、`operations.go`、`start.go`、`control.go`、`end.go`、`device_connection.go`、`read_queue.go`、`act.go`、`gesture.go`、`app*.go`、`openapp.go`、`snap.go`、`observe.go`、`keepalive.go`、`capture.go`、`wait_for.go` 及测试） |
+| `internal/android` `logEventCtx(ctx, ...)` 透传与 `capture.done`（`source`/`bytes`）、`probe_display`、`screenshot`、`launch_app`、`shizuku.call_failed` 补齐 | `internal/android/`（`device.go`、`shizuku.go`、`launch.go`、`artifact.go` 等） |
+| 主机一键拉取脚本与 Go 完整性校验工具 | `scripts/export-logs.ps1`、`scripts/log-export/main.go`、`scripts/log-export/main_test.go` |
+| 控制 App `-log-file` 参数注入、纯 Java `LogBundleExporter`、`MainActivity` `ACTION_CREATE_DOCUMENT` + 单飞 + `suppressNextAutoStartForExport` 与 `RuntimeSheet`「导出日志」 | `android-control/app/src/main/java/com/mobileuse/vnext/`（`SelfDeployPolicy.java`、`SelfDeploySupervisor.java`、`LogBundleExporter.java`、`ControlBridge.java`、`MainActivity.java`）、`android-control/web/src/`（`RuntimeSheet.tsx`、`bridge/types.ts`、`bridge/mock.ts`、`tests/App.test.tsx`）与 JVM 单测 |
+| 版本源推进与正式文档同步（独立只读文档审计 `AUDIT CLEAN`） | `release/versions.json`（`0.87.0` / 契约 `62` / `versionCode 92`）及 `docs/` 8 份文档 |
+| 双清单构建核验、OnePlus `PKR110` 同签名覆盖安装、独立 HTTP MCP 探针与双端日志导出实机闭环 | 见验证记录 `maintenance/verification/unified-go-whitelisted-logging-and-export.md` |
 
 ### 11.2 与提案不同或未执行
 
 | 项 | 结论与理由 |
 | --- | --- |
+| 正式文档同步范围（8 份 vs 提案 §6.5 所列 5 份） | 除提案列出的 `architecture.md`、`phone-operations.md`、`runbook.md`、`interface.md`、`release.md` 外，实施时额外同步了 `docs/mcp.md`、`docs/control-protocol.md` 与 `docs/benchmark.md` 以消除 `-log-file`/心跳日志口径漂移；全部 8 份均通过独立只读文档审计 `AUDIT CLEAN`。 |
+| `scripts/mcp-probe/probe_test.go` 同步迁出 `log/slog` | 提案基线统计 34 个既有测试文件，编译全仓时发现 `probe_test.go` 有 3 处传递 `slog.New(slog.DiscardHandler)` 给 `mcpserver.Options.Logger`，一并移除（依赖 nil-safe `*eventlog.Logger`），使全仓零 `slog` 残留。 |
+| 独立实现审查采纳的 4 项细节加固 | 不偏离提案设计：`RotatingFile.openActive` 改为 `Lstat` + `Open` + `os.SameFile` + `IsRegular()` + `f.Chmod(0o600)`；`MainActivity.java` 在 `ActivityNotFoundException` 外增补 `catch (RuntimeException)` 重置导出标志；`httpapi` 流式导出中途终止提升日志级别至 `WARN`；`scripts/log-export` 强化空 `ReleaseVersion`/ZIP mode 校验及 `export-logs.ps1` `$LASTEXITCODE` 守卫。 |
+| 超上限滚动、满队丢弃、409/中止与手机空目录分支未单独实机 | 单次实机闭环日志量约 `60 KiB`，未刻意造出 `> 2 MiB`/`10 MiB` 滚动截断、`1024` 突发满队、`409` 并发冲突或无日志目录场景；这些分支均已由 `internal/eventlog`、`internal/httpapi`、`LogBundleExporterTest` 与 `App.test.tsx` 单元测试覆盖。 |
+| 依赖方外部 Agent 宿主配置与重连 | 未执行；按 `AGENTS.md` 第 19 条默认由用户自行处理。 |
 
 ---
 
