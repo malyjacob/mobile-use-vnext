@@ -82,6 +82,7 @@ type ImageMeta struct {
 	MediaType  string
 	ReadOnly   bool
 	Screen     *Screen
+	Crop       *Bounds // Only on a local snap, in the original screen coordinates.
 	Error      *Error
 	Base64     string
 }
@@ -134,6 +135,14 @@ func (m ImageMeta) MarshalJSONTo(enc *jsontext.Encoder) error {
 			return err
 		}
 		if err := MarshalJSONTo(enc, m.Screen); err != nil {
+			return err
+		}
+	}
+	if m.Crop != nil {
+		if err := writeName(enc, "crop"); err != nil {
+			return err
+		}
+		if err := m.Crop.MarshalJSONTo(enc); err != nil {
 			return err
 		}
 	}

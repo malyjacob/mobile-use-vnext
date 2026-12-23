@@ -8,7 +8,7 @@
 
 | 类别 | 端点 / 章节 | 说明 |
 | --- | --- | --- |
-| **全局规则** | [§1 接入约定](#1-接入约定) · [§2 结果分层与错误](#2-结果分层与错误) | 方法、认证、契约头 `62`、严格 JSON、结果对象与 HTTP 错误映射 |
+| **全局规则** | [§1 接入约定](#1-接入约定) · [§2 结果分层与错误](#2-结果分层与错误) | 方法、认证、契约头 `63`、严格 JSON、结果对象与 HTTP 错误映射 |
 | **会话控制** | [§3 `start`](#3-post-apistart) · [§4 `status`](#4-post-apistatus) · [§12 `keepalive`](#post-apikeepalive) · [§7 `end`](#7-post-apiend) | 会话创建、只读查询、租期显式覆盖与独立撤权收尾 |
 | **观察与等待** | [§5 `observe`](#5-post-apiobserve) · [§5.1 `snap`](#51-post-apisnap) · [§5.2 `watch`](#52-post-apiwatch) · [§14 `wait_for`](#14-post-apiwait_for) · [§12 `inspect`](#post-apiinspect) | 观察树与附图、只读单图、连续分镜采样、服务端条件等待与历史补看 |
 | **交互与系统** | [§6 `act`](#6-post-apiact) · [§12 `app`](#post-apiapp) · [§12 `shell`](#post-apishell) | 界面操作（8 种动作）、应用生命周期（7 种 kind）与受管命令 |
@@ -25,7 +25,7 @@
 | **HTTP 方法** | 全部业务端点只接受 `POST`（除 `GET /health`）；其他方法返回 `405`，错误码 `invalid_request` |
 | **身份认证** | `/api/*` 用 `agent_token`；`/v1/control/*` 用 `control_token`；`Authorization: Bearer <token>` |
 | **身份隔离** | `agent_token` 不能访问 `/v1/control/*`，`control_token` 不能访问 `/api/*`；越权返回 `401 unauthorized` |
-| **共同契约** | `/api/*` 必须带 `X-Mobile-Use-Contract: 62`（精确相等）；缺失或不等返回 `409 contract_mismatch` |
+| **共同契约** | `/api/*` 必须带 `X-Mobile-Use-Contract: 63`（精确相等）；缺失或不等返回 `409 contract_mismatch` |
 | **预分配 `P`** | `/api/*` 可带 `X-Mobile-Use-Operation: P…`；缺省由服务端分配；`status` 不使用该头 |
 | **追踪头** | `/api/*` 可带 `X-Mobile-Use-Request`（匹配 `^[A-Za-z0-9_-]{1,64}$`）用于日志跨进程关联；缺失或非法时静默替换为新生成 ID，绝不拒绝请求 |
 | **请求体上限** | 必须为单个 JSON 对象：`start`/`status`/`end`/`wait_for` `16 KiB`；`observe`/`shell`/`sync` `32 KiB`；`snap`/`watch`/`inspect`/`keepalive`/`diagnose`/`app`/`stop` `8 KiB`；`act` `64 KiB`；`notify` `16 KiB` |
@@ -37,7 +37,7 @@
 
 基于 `encoding/json/v2` 与显式存在性检查，以下情况均以 `422 invalid_request` 拒绝：
 - 未知成员、重复成员名、大小写变体、尾随第二个 JSON 值、类型混用；
-- 必填字段缺失，或未声明 nullable 的字段传入显式 `null`（例如 `status.reference`、`observe` 的 `full`/`image`/`wait_ms`、`snap.reference`、`watch` 的 `reference`/`fps`/`frames`、`wait_for` 的 `query`/`absent_query`/`query_mode`/`stable`/`full`/`image`、`act` 的 `image`/`auto_submit`/`submit_ref`/`modifiers`、`text`/`key` 的值等）；
+- 必填字段缺失，或未声明 nullable 的字段传入显式 `null`（例如 `status.reference`、`observe` 的 `full`/`image`/`wait_ms`、`snap` 的 `reference`/`node`/`strict`/`region`、`watch` 的 `reference`/`fps`/`frames`、`wait_for` 的 `query`/`absent_query`/`query_mode`/`stable`/`full`/`image`、`act` 的 `image`/`auto_submit`/`submit_ref`/`modifiers`、`text`/`key` 的值等）；
 - 请求体为空、仅含空白或非 JSON 对象。
 
 控制同步的契约号是上述规则的例外。`/v1/control/sync` 请求通过解码后，`contract_version` 缺失、为 `null` 或与服务不匹配时，优先返回 `409 contract_mismatch`。
@@ -46,7 +46,7 @@
 
 - **不透明编号 `O` / `P`**：引用长度 `1–64`，首字符须为 `O` 或 `P`（客户端预分配 `P` 至少 2 个字符，服务按原值登记）。服务端生成形如 `O<4位>_<seq>` / `P<4位>_<seq>`（4 位无前导零实例标签 + 单调序号；`service_instance_id` 始终为完整 36 字符 UUID）。调用方不得解析编号数值，也不得跨服务实例复用。
 - **收敛采样点**：`start` 首观察、`act` 后观察与 `app` 五个变更 kind 后观察在树收敛（连续两帧内容身份、公开树与前台/显示语境一致）或该阶段预算耗尽时发布 `O` 并记录 `observation.quality`（`act(image=true)` 另加一次刷新读；静默窗口与总预算见 [架构 §4](architecture.md)）。`scroll`/`swipe` 另有连续三帧位移证据路径，满足唯一视口、同轴刚性平移、近期减速与连续几何余量时可在第 3 帧判稳；证据不足回退严格比较。
-- **无收敛采样点**：`observe`（由调用方传 `wait_ms`/`full`）、`snap`（只读单图不取树）、`watch`（只读连续采样不取树）、`wait_for`（质量来自条件等待，见 §14）、`shell`（不发布观察）及 `act` 重验失败交付观察点（直接复用最后一次重验读取帧并发布新 `ready O`，质量固定 `unknown`/`0`/`not_sampled`）。
+- **无收敛采样点**：`observe`（由调用方传 `wait_ms`/`full`）、`snap`（单张只读图，仅严格节点截图额外读取一次树）、`watch`（只读连续采样不取树）、`wait_for`（质量来自条件等待，见 §14）、`shell`（不发布观察）及 `act` 重验失败交付观察点（直接复用最后一次重验读取帧并发布新 `ready O`，质量固定 `unknown`/`0`/`not_sampled`）。
 
 ---
 
@@ -214,11 +214,41 @@ app, shell, wait, watch, act_watch, notification, diagnosis, cleanup, error, rec
 
 ## 5.1 `POST /api/snap`
 
-```json
-{"reference":"O1"}
-```
+在取得工作位后读取当前画面的一张 JPEG。必填 `reference` 为保留的 `O` 或同一活动会话的 `P`（最多 64 字节），本次另用新 `P`。非 ready 的保留 `O` 也可读。`P` 只定位会话，不回放旧图或选取该操作生成的 `O`。以下各行是独立请求。
 
-取得工作位后在活动会话绑定的屏幕上**读取单张图片**（请求体上限 8 KiB；`reference` 可为保留中的 `O` 或会话 `P`，拒绝本次 `P` 自引用 `409 operation_unknown`）。不读树、不发布或消费 `O`、不确认基线、不生成 `outcome`；引用通过工作位准入后按 20min 续租。
+| 目标 | 请求示例 | 引用 | 实时读树次数 |
+| --- | --- | --- | --- |
+| 全屏 | `{"reference":"O1"}` | O / P | 0 |
+| 原节点位置 | `{"reference":"O1","node":"n20"}` | O | 0 |
+| 严格核对节点 | `{"reference":"O1","node":"n20","strict":true}` | O | 1 |
+| 自由矩形 | `{"reference":"O1","region":[120,360,960,1080]}` | O | 0 |
+| 预设分区 | `{"reference":"P1","region":"middle"}` | O / P | 0 |
+
+`node` 匹配 `^n[1-9][0-9]*$`，与 `region` 互斥。仅有 `node` 时可带布尔 `strict`，默认 `false`。无节点时显式 `false` 也非法。`region` 只接受小写预设或四个 JSON 整数，拒绝浮点数、指数、字符串数字、溢出和 `null`。沿用 §1 严格接入及 `8 KiB` 体积上限。
+
+**原屏坐标。** `S=[0,0,W,H]` 含显示的系统栏，左上为原点，向右、下为正。`[l,t,r,b]` 左上含、右下不含。自由矩形要求 `0 ≤ l < r ≤ W` 且 `0 ≤ t < b ≤ H`，不裁边。预设占满视觉宽度，沿当前高度取以下区间，每次请求只读一帧。
+
+| `region` | y 区间 | 1080×2400 | 2400×1080 |
+| --- | --- | --- | --- |
+| `top` | `[0,ceil(4H/10))` | `[0,960)` | `[0,432)` |
+| `middle` | `[floor(3H/10),ceil(7H/10))` | `[720,1680)` | `[324,756)` |
+| `bottom` | `[floor(6H/10),H)` | `[1440,2400)` | `[648,1080)` |
+
+局部 `O` 请求绑定原观察的显示 ID、代次、宽高与旋转，包括同尺寸的 180° 转屏。全屏与 `P` 预设按取位后实时探测的屏幕读取。遮挡、键盘、弹层等画面内容会随像素一起交付。
+
+**节点选区。** 按原 `O` 的完整公开树找编号，自身矩形与 S 的正面积交集为 B。禁用或无点击动作也可读。原生叶、仍保留子项的 compact 节点和只在 detailed 中出现的节点均取 B。只有在 compact 中折叠为叶的目标可以扩大。被吸收的可见文字、描述或图像须裁屏后与 B 有正面积相交，且整体落在 B 每边向外最多扩展本轴尺寸 10%（向下取整）的范围内。取 B 与这些候选的外接框，越限候选整项跳过，不连锁扩展、不加留白。`inspect` 不改变选区。仅剩 1×1 也可取图，空框或纯上下文节点不借用父子框。
+
+**严格重验。** 默认只读取旧位置的当前像素，内容可能变化。`strict=true` 在读图前额外采一次实时树，核对前台、任务、窗口和可见性。通过双向唯一的 Tier 1–4 匹配核对包、类、编辑与保护属性及资源 ID，允许状态变化。新旧 B 与新旧最终选区分别要求交集同时覆盖双方各至少 95%。通过后仍截原选区。无平移追踪、动作资格检查、重试或降级。实时树与读图起点之差至多 3 秒，不计原 `O` 的年龄。两次采集不保证原子性。
+
+自身文字和描述逐字段比较，折叠目标还检查被吸收的可读内容。只在同一条目有独立、唯一且不变的业务文字或描述、字段一一对应、其余受检内容一致时，允许以下完整字段的数值变化。数字只用 ASCII，前缀、空格、符号与单位须相同。
+
+- `¥` 或 `￥` 紧跟整数金额，可带一至两位小数。
+- 非负整数紧跟 `秒前`、`分钟前` 或 `小时前`。
+- `下载中`、`上传中` 或 `进度` 后接零或一个空格和 0–100 的整数百分比。
+
+裸数字、型号、订单号、规格、拆开的标签和值不放宽。通用按钮名、资源 ID、字段自身不足以证明条目身份。每侧至多检查 64 个后代，必要证据缺失、歧义或截断时拒绝。详见[截图架构](architecture.md#只读截图snap)。
+
+**首次成功响应。** 整屏图省略 `crop`。局部图即使覆盖整屏，也返回实际原屏整数矩形。`screen` 始终描述完整显示，`width`/`height` 是输出 JPEG 尺寸。
 
 ```json
 {"operation_id":"P2","image":{"captured_at":"2026-11-18T00:00:00Z",
@@ -226,17 +256,32 @@ app, shell, wait, watch, act_watch, notification, diagnosis, cleanup, error, rec
  "screen":{"width":1080,"height":2400,"rotation":0,"display_id":115},"base64":"…"}}
 ```
 
-- **工作期限与过程**：可先排队至多 45 秒，取位后工作预算 25 秒（探测目标屏 ≤5s → 读源图 ≤10s → 再探 SFID 确认 → 编码 → 锁内重验提交，含 `CaptureMaxAge=15s`）；常规相态 `snap.capture`/`snap.image`/`snap.commit`。源图走无压缩 Raw RGBA 直采并保留 PNG 兼容，单帧输出预算不变；需要看动态画面连续变化时改用 [`watch`](#52-post-apiwatch)，需要界面树时用 `observe`。
-- **重放与分支表**：仅首次成功响应交付顶层 `image`（失败、重复 `P` 与 `status(P)` 摘要均无 `image`；显式 `null` 或非合法图由客户端拒绝解码）：
+```json
+{"operation_id":"P7291_3","image":{"captured_at":"2026-11-18T00:00:01Z",
+ "width":840,"height":720,"media_type":"image/jpeg","read_only":true,
+ "screen":{"width":1080,"height":2400,"rotation":0,"display_id":115},
+ "crop":[120,360,960,1080],"base64":"…"}}
+```
 
-| 分支 | `phase` | 结果 |
-| --- | --- | --- |
-| 成功 / 提交后丢包 | `finished` | 无 `error`（仅首响带图） |
-| 接纳拒绝 | `admission` | 沿用既有错误族（过期为 `409 session_expired`） |
-| 请求取消先于提交 | `cancelled` | 无服务端 `error`（MCP 投影 `call_cancelled`） |
-| 25 秒工作截止先于提交 | `work_deadline` | `503 image_capture_failed` |
-| STOP/撤销截图所属会话的 `end`/撤权/租期失效 | `revoked` | `409 control_revoked` |
-| 探测失败或 SFID 不一致 / 换屏 / 图异常 | `failed` | `503 display_unavailable` / `409 stale_screen` / `503 image_*` |
+JPEG 为 `w×h` 时，边界点 `(u,v)` 回投为 `(l+u×(r-l)/w, t+v×(b-t)/h)`。取像素索引用 `(u+0.5,v+0.5)`，向下取整并限于 `[l,r-1]×[t,b-1]`。框选左上向下、右下向上取整。全屏以 S 代入，无需再旋转。读图不发布、认领或消费 `O`，不确认基线、产生 `outcome` 或授予输入权。交互仍需核对同屏且有效的 ready `O`。
+
+**调度与结案。** FIFO 最多等 45 秒，取得工作位后续租一次至 20 分钟，工作预算 25 秒。探测显示（≤5 秒），按需重验，读整帧（≤10 秒），读后与编码后各复探一次。校验整帧后先裁再缩，长边最多 1024 像素，只编码一次 JPEG（质量 80，≤512 KiB）。提交前重查归属、几何和 15 秒图龄。常规相态为 `snap.capture`/`snap.image`/`snap.commit`。失败、取消、重复 `P` 与 `status(P)` 均无图片或选区。
+
+| 条件 | 结果 |
+| --- | --- |
+| 非法字段、类型、组合、引用种类或数组表示 | `422 invalid_request`，接入拒绝，不排队 |
+| 自引用本次 P、会话失效、队满或等待超时 | `admission`，沿用 `409 operation_unknown`/`session_expired`/`device_busy` 等接纳错误 |
+| O 不存在、归属不符或淘汰 | `409 observation_not_found` |
+| 原树不可用、原 ref 缺失 | 分别为 `409 content_unavailable`、`409 node_not_found` |
+| 原节点无有效 B、自由矩形为空或越界 | 分别为 `422 invalid_target`、`422 invalid_coordinates` |
+| 显示代次、尺寸、旋转冲突或源图尺寸与整屏不符 | `409 stale_screen` |
+| 探测不可读、局部图缺少实时几何或前后 SFID 不同 | 截图阶段为 `503 display_unavailable` |
+| 严格重验前台改变、无法确认 | `409 foreground_changed`、`409 foreground_unknown` |
+| 新目标缺失、换窗、位置、身份或内容不符 | `409 target_changed` |
+| 实时树读取失败、必要窗口资料损坏或匹配预算耗尽 | `503 hierarchy_unavailable` |
+| 读图失败、编码失败、超限、图龄或间隔超限 | `503 image_capture_failed`/`image_encode_failed`/`image_too_large`/`image_stale` |
+
+已有终态优先，成功提交为 `finished`，即使响应丢失也不重放图片。提交前依次判定撤权（含 STOP、撤销原会话的 `end`、租期失效，`revoked / 409 control_revoked`）、请求取消（`cancelled`，服务端无错误，MCP 为 `call_cancelled`）、工作截止（`work_deadline / 503 image_capture_failed`），其余工作错误为 `failed`。连续画面使用 [`watch`](#52-post-apiwatch)，需要同时获取公开树时用 `observe(image=true)`。
 
 ---
 
@@ -384,7 +429,7 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 
 ### 坐标手势（`double_tap` / `pinch`）
 
-两种坐标手势都以当前 `O` 的 `screen` 原始像素网格定位，只接受本分支成员，未知类型、显式 `null`、空值、负数坐标、`ref` 目标与跨分支成员均返回 `422 invalid_request`。用图取点时，先确认图与观察属于同一显示，再按图的 `screen.width`/`screen.height` 与 JPEG 像素尺寸分别换算两个轴；连拍分镜的格子与编号像素不能直接用于定位。`x`/`y` 达到或超过屏幕对应尺寸返回 `422 invalid_coordinates`。
+两种坐标手势都以当前 `O` 的 `screen` 原始像素网格定位，只接受本分支成员，未知类型、显式 `null`、空值、负数坐标、`ref` 目标与跨分支成员均返回 `422 invalid_request`。用图取点时，先确认图与观察属于同一显示，再按 [§5.1](#51-post-apisnap) 从 JPEG 分轴回投到 `crop`，全屏图按整屏回投；连拍分镜的格子与编号像素不能直接用于定位。`x`/`y` 达到或超过屏幕对应尺寸返回 `422 invalid_coordinates`。
 
 **静态规划（只读原 `O`）。** 显示证据来自原帧采集前后两次 `IDisplayManager.getDisplayInfo(displayId)` 读数，逐项记录逻辑 ID、系统唯一标识、名称、逻辑宽高与旋转；两次读数须一致且与 `O.screen` 相符，虚拟屏名称还须绑定该创建 UUID。读数缺失返回 `503 display_unavailable`；读数齐全但不一致或与 `O.screen` 冲突返回 `409 stale_screen`。原观察须有确定的前台包，否则返回 `409 foreground_unknown`。窗口证据取自目标屏有界列表（`window_id`、类型、层级、可触区域外接矩形、区域是否为单一矩形及可访问根节点的应用包），节点归属按同帧窗口 ID 关联，节点几何使用通用序列化裁剪前的屏幕范围；无根窗口仍提供遮挡几何。列表缺失、超过 `64` 项、窗口 ID 重复或节点归属无法可靠关联返回 `503 hierarchy_unavailable`，不得截取前 `64` 项再选择。
 
@@ -545,7 +590,7 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 ## 8. `POST /v1/control/sync`
 
 控制 App 自适应心跳同步接口（常规 1000ms，虚拟屏预览可见且活跃时 250ms），完整请求/响应示例及规则见 **[控制端协议 §2](control-protocol.md#2-心跳控制同步)**。核心要点：
-- 必填（App 必发）：`contract_version`（必须 `"62"`）、`app_instance_id`、`selected_mode`、`mode_generation`、`input_generation`；App 应发 `app_version`/`mode_ready`/`stop_ready`/`notifications_enabled`/`background_running`，可选 `power_interactive`/`keyguard_locked`/`primary_display`/`display`/`display_lost`/`command_results`/`stop_pending`/`message_acks`/`utc_offset_minutes`（空闲校准，见控制端协议）。`input_generation` 为 App 本地输入授权代次 UUID，服务按 App 实例保存并在工作接纳时冻结；显式 `null`/空串或非 UUID 拒绝该拍，省略时该实例的坐标手势不可用（`503 device_unavailable`）。
+- 必填（App 必发）：`contract_version`（必须 `"63"`）、`app_instance_id`、`selected_mode`、`mode_generation`、`input_generation`；App 应发 `app_version`/`mode_ready`/`stop_ready`/`notifications_enabled`/`background_running`，可选 `power_interactive`/`keyguard_locked`/`primary_display`/`display`/`display_lost`/`command_results`/`stop_pending`/`message_acks`/`utc_offset_minutes`（空闲校准，见控制端协议）。`input_generation` 为 App 本地输入授权代次 UUID，服务按 App 实例保存并在工作接纳时冻结；显式 `null`/空串或非 UUID 拒绝该拍，省略时该实例的坐标手势不可用（`503 device_unavailable`）。
 - 响应返回 `contract_version`、`service_instance_id`、`control`（单调 `revision`、`availability`、`session`、`work`、`last_work`、`cleanup`）、`commands`（每拍 ≤1 条显示命令）、`messages`（每拍 ≤8 条 / 32 KiB 正文）、`preview_hud`（必填受控数组，最多 8 条虚拟屏预览画布操作轨迹，空时为 `[]`，不影响 `control.revision`）与条件性 `stop` 确认。`/api/*` 请求/响应字段与 MCP 工具目录不因 `preview_hud` 改变。
 
 ---
@@ -561,7 +606,7 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 无认证探活端点，仅表明进程可应答（不代表设备就绪或准入开放）：
 
 ```json
-{"status":"ok","contract_version":"62","service_instance_id":"…","release_version":"0.87.0"}
+{"status":"ok","contract_version":"63","service_instance_id":"…","release_version":"0.88.0"}
 ```
 
 ---
@@ -578,7 +623,7 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 ```
 
 - `screen.display_id`：虚拟屏会话 `>0`，主屏会话 `0`（用于受管 `shell` 的 `input -d <display_id>`）；旧服务缺席时不可误作 `0`。
-- **坐标基准**：`tap`/`long_press`/`text`/`scroll`/`swipe`/`double_tap`/`pinch` 的 `{x,y}` 均为 `O.screen` 的原始像素网格；二维坐标原点在屏幕左上角，`x` 向右、`y` 向下。用图取点时按图的 `screen.width`/`screen.height` 与 JPEG 像素尺寸分别换算两个轴，不得直接使用连拍分镜的格子或编号像素。
+- **坐标基准**：`tap`/`long_press`/`text`/`scroll`/`swipe`/`double_tap`/`pinch` 的 `{x,y}` 均为 `O.screen` 的原始像素网格；二维坐标原点在屏幕左上角，`x` 向右、`y` 向下。用图取点时按 [§5.1](#51-post-apisnap) 从 JPEG 分轴回投到 `crop`，全屏图按整屏回投，不得直接使用连拍分镜的格子或编号像素。
 - `foreground`：`present` 时 `package` 可省略、`task_id` 可 `null`；`unknown` 带 `reason`；`none` 表示无前台应用。
 
 ### Observation 与 Quality
@@ -729,7 +774,7 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 "image": {"error":{"code":"image_capture_failed","message":"未能取得本次截图"}}
 ```
 
-`media_type` 固定 `image/jpeg`；`read_only` 仅见于无新 `O` 的只读图或 `snap`/`watch`/`act(watch)` 顶层图（附 `screen`）；HTTP 载体为 `base64`，MCP 投影至 `ImageContent`。`watch` 与 `act(watch)` 顶层图为分镜拼图（长边 ≤`2048px`、质量 `75`、上限 `2 MiB`），单帧图仍为长边 ≤`1024px`、质量 `80`、上限 `512 KiB`。
+`media_type` 固定 `image/jpeg`；`read_only` 仅见于无新 `O` 的只读图或 `snap`/`watch`/`act(watch)` 顶层图（附 `screen`）；仅局部 `snap` 的顶层图带 `crop`（[§5.1](#51-post-apisnap)）。HTTP 载体为 `base64`，MCP 投影至 `ImageContent`。`watch` 与 `act(watch)` 顶层图为分镜拼图（长边 ≤`2048px`、质量 `75`、上限 `2 MiB`），单帧图仍为长边 ≤`1024px`、质量 `80`、上限 `512 KiB`。
 
 ### Session / Cleanup
 
@@ -932,4 +977,4 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 ## 维护证据与日志导出端点
 
 - **观察证据**：默认关闭的 `/maintenance/evidence` 与 `/maintenance/evidence/export` 使用独立维护版本。其请求、预算、P 重放及 STOP 后历史读取规则见[维护观察证据](maintenance-evidence.md)；普通 `/api/*` 与 MCP 字段不变。
-- **白名单日志导出**：常驻只读端点 `POST /maintenance/logs/export` 独立于 14 个 `/api/*` 与 MCP 工具，使用 `agent_token`、`X-Mobile-Use-Contract: 62` 与 `X-Mobile-Use-Logs-Version: 1`（不符返回 `409 logs_version_mismatch`），请求体须为严格空对象 `{}`（上限 `1 KiB`）。未配置 `-log-file` 返回 `409 logs_unavailable`，并发导出返回 `409 logs_export_busy`。该端点不占用设备工作位、不续租、不阻断 STOP；响应为流式 Deflate ZIP（写超时 `15s`，包含固定 5 文件白名单与 `manifest.json`），主机拉取用法见 [运行手册](runbook.md#导出白名单日志)。
+- **白名单日志导出**：常驻只读端点 `POST /maintenance/logs/export` 独立于 14 个 `/api/*` 与 MCP 工具，使用 `agent_token`、`X-Mobile-Use-Contract: 63` 与 `X-Mobile-Use-Logs-Version: 1`（不符返回 `409 logs_version_mismatch`），请求体须为严格空对象 `{}`（上限 `1 KiB`）。未配置 `-log-file` 返回 `409 logs_unavailable`，并发导出返回 `409 logs_export_busy`。该端点不占用设备工作位、不续租、不阻断 STOP；响应为流式 Deflate ZIP（写超时 `15s`，包含固定 5 文件白名单与 `manifest.json`），主机拉取用法见 [运行手册](runbook.md#导出白名单日志)。

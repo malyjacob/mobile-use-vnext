@@ -162,10 +162,10 @@ func (r *WaitForRequest) Encode() ([]byte, error) {
 	})
 }
 
-// Encode writes the canonical snap(reference) body.
+// Encode writes a canonical snap request without filling optional defaults.
 func (r *SnapRequest) Encode() ([]byte, error) {
-	if r.Reference == "" {
-		return nil, errors.New("snap requires a reference")
+	if err := r.Validate(); err != nil {
+		return nil, err
 	}
 	return encodeRequest(func(enc *jsontext.Encoder) error {
 		if err := enc.WriteToken(jsontext.BeginObject); err != nil {
@@ -176,6 +176,34 @@ func (r *SnapRequest) Encode() ([]byte, error) {
 		}
 		if err := writeString(enc, r.Reference); err != nil {
 			return err
+		}
+		if r.Node != nil {
+			if err := writeName(enc, "node"); err != nil {
+				return err
+			}
+			if err := writeString(enc, *r.Node); err != nil {
+				return err
+			}
+		}
+		if r.Region != nil {
+			if err := writeName(enc, "region"); err != nil {
+				return err
+			}
+			if r.Region.Rect != nil {
+				if err := r.Region.Rect.MarshalJSONTo(enc); err != nil {
+					return err
+				}
+			} else if err := writeString(enc, r.Region.Preset); err != nil {
+				return err
+			}
+		}
+		if r.Strict != nil {
+			if err := writeName(enc, "strict"); err != nil {
+				return err
+			}
+			if err := writeBool(enc, *r.Strict); err != nil {
+				return err
+			}
 		}
 		return enc.WriteToken(jsontext.EndObject)
 	})

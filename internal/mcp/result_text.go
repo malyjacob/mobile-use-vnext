@@ -96,6 +96,7 @@ var v4ResultFields = func() map[string]resultV4FieldKind {
 	add("", "request_closed can_start saved", v4Literal)
 	add("", "inspection shell", v4Block)
 	addImageV4Fields(m, "image.")
+	m["image.crop"] = v4JSON
 	addImageV4Fields(m, "observation.image.")
 	addScreenV4Fields(m, "observation.screen.")
 	addScreenV4Fields(m, "observation.image.screen.")
@@ -887,6 +888,17 @@ func renderImageV4(w *resultV4Writer, prefix string, raw []byte) bool {
 			parts = append(parts, "rot="+strconv.Itoa(rotation))
 		}
 	}
+	if rawCrop, present := values["crop"]; present {
+		if prefix != "image" || values["error"] != nil {
+			return false
+		}
+		b, err := protocol.DecodeCropBounds(rawCrop)
+		var screen protocol.Screen
+		if err != nil || jsonv2.Unmarshal(values["screen"], &screen) != nil || !b.InScreen(screen.Width, screen.Height) {
+			return false
+		}
+		parts = append(parts, fmt.Sprintf("crop=[%d,%d,%d,%d]", b.Left, b.Top, b.Right, b.Bottom))
+	}
 	if rawValue, present := values["captured_at"]; present {
 		value, valid := rawStringValue(rawValue)
 		if !valid {
@@ -915,7 +927,7 @@ func renderImageV4(w *resultV4Writer, prefix string, raw []byte) bool {
 	}
 	for _, member := range members {
 		switch member.name {
-		case "width", "height", "read_only", "media_type", "screen", "captured_at", "error", "base64":
+		case "width", "height", "read_only", "media_type", "screen", "crop", "captured_at", "error", "base64":
 			continue
 		}
 		w.fallback(imageJSONPath(prefix)+"/"+pointerPart(member.name), member.value)

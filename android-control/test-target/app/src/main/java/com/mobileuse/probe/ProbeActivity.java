@@ -23,6 +23,19 @@ import android.widget.TextView;
  * 起停的 MediaSession/前台服务。这些能力只服务于受控验证，不读取或操作用户应用。
  */
 public final class ProbeActivity extends Activity {
+    // Only the shell-driven, display-bound snap suite can enter this page.
+    private final SnapFixtureActivity.Driver snapDriver = new SnapFixtureActivity.Driver(this);
+
+    @Override protected void onStart() {
+        super.onStart();
+        snapDriver.listen();
+    }
+
+    @Override protected void onStop() {
+        unregisterReceiver(snapDriver);
+        super.onStop();
+    }
+
     private int taps;
     private TextView status;
 

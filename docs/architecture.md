@@ -37,7 +37,7 @@ flowchart TB
         ENG --> AND
     end
 
-    ICLI -->|HTTP + Bearer + Contract 62| HTTP
+    ICLI -->|HTTP + Bearer + Contract 63| HTTP
     UI <-->|/v1/control/sync & stop| HTTP
     App -.->|监督 stdin/stdout 回执| MCP
     App -.->|监督 & 桥接 Shizuku| SVC
@@ -192,7 +192,13 @@ double_tap/pinch 保留显示前后双读数、输入代次与唯一最高前台
 
 ### 只读截图（snap）
 
-`snap` 独占普通工作位执行一次 `ProbeDisplay`（≤5s）→ 按实时 SFID 读取无压缩 Raw 显示帧（≤10s，PNG 字节兼容）→ 再探 SFID 校验 → 编码 → 提交，排队最多 45 秒，取位后工作预算 25 秒（来源 `CaptureMaxAge=15s`）。成功仅交付顶层 `image`（`read_only=true`），不读树、不发布或消耗 `O`；引用通过工作位准入后按 20min 续租。重放与 `status(P)` 仅回无图操作摘要。
+`snap` 在普通工作位读取当前帧。全屏与 `top`/`middle`/`bottom` 接受 O 或 P，节点与自由矩形只接受 O。排队至多 45 秒，期间只固定会话与显示身份。取位时重新解析引用，取得所需的不可变观察数据并按 20 分钟续租一次。取位后预算 25 秒。首次 `ProbeDisplay`（≤5 秒）对齐实时屏幕。局部 O 必须与原观察的显示 ID、代次、尺寸和旋转全部一致，P 预设按实时几何计算。局部读取每次探测都需要可靠几何。详见[坐标与错误分支](interface.md#51-post-apisnap)。
+
+**按观察保留选区。** 构造观察候选时先索引 compact 的最终叶节点，再按完整公开树前序访问。对有完整子树的 compact 叶，直接在该子树内归集合格的可见文字和图像，子树互不重叠。总工作量随两棵树的节点数线性增长。以目标裁屏后的自身框 B 为准，候选必须与 B 有正面积相交，且各边越出 B 不超过该轴长度的十分之一（向下取整）。只为外接框发生变化的编号保存稀疏映射，将有序条目的序列化开销计入单份和总保留预算。选区随原观察提交和淘汰，不进入公开树、差分或日志。普通节点读取通过原始映射和稀疏表直接取框。详细树查询与历史差分基线选择不改变这些范围。
+
+**严格节点。** 只有 `node` 配合 `strict=true` 额外采集一次实时树。引擎在锁外核对前台包、任务、窗口和可见性，使用临时投影和双向唯一的 Tier 1–4 匹配，不走整页平移、重锚、重试、冒泡或输入派发。自身文字和描述逐字段比对，折叠目标同时核对被吸收内容。金额、相对时间、明确进度的数值变化须有同一条目内独立且唯一的固定文字依据。独立字段至多向上借用最近可识别条目，不能跨滚动容器、窗口根或显示根。每侧检查至多 64 个后代，必要证据不足即拒绝。新旧 B 与新旧最终框各自要求交集覆盖双方至少 95%。通过后仍用旧框。实时树不推进公开编号、观察历史、基线或输入授权。
+
+**一次交付。** 按实时 SFID 读取一帧（≤10 秒），按整屏上限和尺寸校验 Raw 或 PNG，先按原步幅建立选区视图，再等比缩小并编码一次 JPEG。读帧和编码后各复探显示。严格节点的树、图采集起点相距不得超过 3 秒。提交前重查会话、工作位、显示代次、撤权、取消、期限和 15 秒图龄。成功首响交付顶层只读 `image`，局部图带原屏 `crop`。不发布或消耗 O。失败、重放和 `status(P)` 均无图与选区。
 
 ### 连续画面观察（watch）
 
@@ -361,7 +367,7 @@ flowchart LR
 
 ### 发布
 
-版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.87.0` / 契约 `62` / versionCode `92`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹，手机清单的 `mcp` 字段固定记录 SDK 版本、最新协议 `2026-07-28` 与有序 `supported_protocols=["2026-07-28","2025-11-25","2025-06-18"]`。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物，手机清单核验同时强制比对 `mcp` 字段。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。
+版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.88.0` / 契约 `63` / versionCode `93`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹，手机清单的 `mcp` 字段固定记录 SDK 版本、最新协议 `2026-07-28` 与有序 `supported_protocols=["2026-07-28","2025-11-25","2025-06-18"]`。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物，手机清单核验同时强制比对 `mcp` 字段。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。
 
 ## 维护采证隔离
 

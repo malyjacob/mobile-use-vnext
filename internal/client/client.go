@@ -13,6 +13,8 @@ import (
 	"encoding/binary"
 	"encoding/json/v2"
 	"errors"
+	"github.com/malyjacob/mobile-use-vnext/internal/imaging"
+	"image/jpeg"
 	"io"
 	"net/http"
 	"net/url"
@@ -56,6 +58,7 @@ type Image struct {
 	CapturedAt string
 	ReadOnly   bool
 	Screen     *protocol.Screen
+	Crop       *protocol.Bounds
 }
 
 // Response is one service response. OperationID is the P allocated or supplied
@@ -265,7 +268,40 @@ func (c *Client) Snap(ctx context.Context, request *protocol.SnapRequest, opts .
 	if err != nil {
 		return nil, invalidRequest(operation, messageInvalidRequest)
 	}
-	return c.post(ctx, "snap", body, operation, options)
+	response, err := c.post(ctx, "snap", body, operation, options)
+	if err == nil && response.Image != nil && !validSnapImage(request, response.Image) {
+		return nil, invalidResponseError(response)
+	}
+	return response, err
+}
+
+// validSnapImage binds a single delivered JPEG to this request. Reject bogus
+// headers before allocating any raster for the full stream check.
+func validSnapImage(request *protocol.SnapRequest, img *Image) bool {
+	screen := img.Screen
+	if screen == nil || screen.Width <= 0 || screen.Height <= 0 || screen.Width > imaging.MaxSourcePixels/screen.Height || len(img.Data) > 512<<10 {
+		return false
+	}
+	width, height := screen.Width, screen.Height
+	if (request.Node != nil || request.Region != nil) != (img.Crop != nil) {
+		return false
+	}
+	if b := img.Crop; b != nil {
+		if !b.InScreen(width, height) || request.Region != nil && *b != request.Region.BoundsFor(width, height) {
+			return false
+		}
+		width, height = b.Width(), b.Height()
+	}
+	w, h := imaging.SnapSize(width, height)
+	if img.Width != w || img.Height != h {
+		return false
+	}
+	cfg, err := jpeg.DecodeConfig(bytes.NewReader(img.Data))
+	if err != nil || cfg.Width != w || cfg.Height != h {
+		return false
+	}
+	_, err = jpeg.Decode(bytes.NewReader(img.Data))
+	return err == nil
 }
 
 // Watch calls POST /api/watch. It is read-only: it captures a short burst of
@@ -644,6 +680,10 @@ func decodeResponseImage(response *Response, tool string) *Error {
 	}
 	result := response.Result
 	if result.Image != nil {
+		if tool != "snap" && result.Image.Crop != nil || tool == "snap" && (result.OperationState != "" || result.ActWatch != nil) {
+			result.Image.Base64 = ""
+			return invalidResponseError(response)
+		}
 		allowActionFacts := false
 		switch tool {
 		case "snap":
@@ -675,7 +715,7 @@ func decodeResponseImage(response *Response, tool string) *Error {
 		}
 		return nil
 	}
-	if tool == "snap" && result.Watch != nil {
+	if tool == "snap" && (result.Watch != nil || result.Observation != nil || result.ActWatch != nil) {
 		return invalidResponseError(response)
 	}
 	// A watch result never carries an action outcome or an observation: it is
@@ -744,18 +784,27 @@ func decodeTopLevelImage(response *Response, meta *protocol.ImageMeta, allowActi
 		CapturedAt: meta.CapturedAt,
 		ReadOnly:   meta.ReadOnly,
 		Screen:     meta.Screen,
+		Crop:       meta.Crop,
 	}
 	meta.Base64 = ""
 	return nil
 }
 
 func invalidResponseError(response *Response) *Error {
+	// An adapter may project the error's Result for other proven facts.
+	// Never project metadata, crop or bytes from a rejected top-level image.
+	result := response.Result
+	if result != nil && result.Image != nil {
+		summary := *result
+		summary.Image = nil
+		result = &summary
+	}
 	return &Error{
 		OperationID: response.OperationID,
 		Code:        ErrorResponse,
 		Message:     messageInvalidResponse,
 		HTTPStatus:  response.HTTPStatus,
-		Result:      response.Result,
+		Result:      result,
 	}
 }
 

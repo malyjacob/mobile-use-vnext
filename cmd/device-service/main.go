@@ -402,3 +402,7 @@ func (imageEncoder) Encode(source device.ImageSource, display device.Display,
 		MaxLongSide: maxLongSide, Quality: quality, MaxBytes: maxBytes,
 	})
 }
+
+func (imageEncoder) EncodeCrop(source device.ImageSource, display device.Display, crop protocol.Bounds, maxLongSide, quality, maxBytes int) (*protocol.ImageMeta, []byte, error) {
+	return imaging.EncodeCrop(source, display, crop, imaging.Policy{MaxLongSide: maxLongSide, Quality: quality, MaxBytes: maxBytes})
+}

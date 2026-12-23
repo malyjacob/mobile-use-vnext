@@ -420,6 +420,21 @@ func normalizeImageView(textParent, wantParent map[string]any, key string) *chec
 }
 
 func normalizeImageObject(textImage, wantImage map[string]any) *checkError {
+	// Compare the four screen edges before timestamp and default normalization.
+	got, g := textImage["crop"]
+	want, w := wantImage["crop"]
+	if g != w {
+		return failf("both_mode_image_crop_presence")
+	}
+	if g {
+		a, okA := readCrop(got)
+		b, okB := readCrop(want)
+		if !okA || !okB || a != b {
+			return failf("both_mode_image_crop_mismatch")
+		}
+		delete(textImage, "crop")
+		delete(wantImage, "crop")
+	}
 	if media, ok := wantImage["media_type"].(string); ok {
 		if media == imageJPEG {
 			delete(wantImage, "media_type")

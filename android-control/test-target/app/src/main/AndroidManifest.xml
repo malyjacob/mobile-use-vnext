@@ -43,6 +43,10 @@
             android:name=".TextRedesignTargetActivity"
             android:exported="true"
             android:windowSoftInputMode="stateAlwaysHidden|adjustNothing" />
+        <activity android:name=".SnapFixtureActivity" android:exported="false"
+            android:resizeableActivity="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:windowSoftInputMode="stateAlwaysHidden|adjustNothing" />
         <activity android:name=".ProbeActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

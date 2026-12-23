@@ -95,7 +95,7 @@ Authorization: Bearer <TOKEN>
 }
 ```
 
-使用 HTTP 时，向手机本机的 `http://127.0.0.1:18880` 发送 `POST /api/<tool>` 请求。电脑端先运行 `adb forward tcp:18881 tcp:18880`，再使用 `http://127.0.0.1:18881`。除上述 Bearer 认证头外，还需携带 `X-Mobile-Use-Contract: 62`。详见[接口契约](docs/interface.md)。
+使用 HTTP 时，向手机本机的 `http://127.0.0.1:18880` 发送 `POST /api/<tool>` 请求。电脑端先运行 `adb forward tcp:18881 tcp:18880`，再使用 `http://127.0.0.1:18881`。除上述 Bearer 认证头外，还需携带 `X-Mobile-Use-Contract: 63`。详见[接口契约](docs/interface.md)。
 
 </details>
 
@@ -168,7 +168,7 @@ Authorization: Bearer <TOKEN>
 
 ### 页面变了，只读必要的变化
 
-Agent 读到的是一棵精简的控件树，可以用 `n2` 这样的短编号定位输入框。滚动列表后，引擎可以只返回变化的部分。回到之前的页面时，如果内容与历史基线一致，差分可以小到 `changes=0`。想看某个分支的细节可以用 `inspect`，需要看画面时再用 `snap`。
+Agent 读到的是一棵精简的控件树，可以用 `n2` 这样的短编号定位输入框。滚动列表后，引擎可以只返回变化的部分。回到之前的页面时，如果内容与历史基线一致，差分可以小到 `changes=0`。想看某个分支的细节可以用 `inspect`。`snap` 可看全屏、节点、矩形或上中下分区。例如 `{"reference":"O1","node":"n2","strict":true}` 会先核对目标仍在原位，再截取原选区。
 
 选择点击目标时，先确认控件和旁边的文字。完整节点有 `tap` 且省略 `tap_confidence` 时为 `native`，表示系统报告可点击。`declared` 表示应用声明了点击动作，`inferred` 表示布局支持这一判断，例如两个同类按钮旁的图文计数项。三档均可直接指定，也可按常规规则冒泡。被动标签自己没有点击等级。重试前先看实际状态有没有变化。
 

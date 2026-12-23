@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"image/jpeg"
 	"strconv"
 	"strings"
 
@@ -115,6 +116,7 @@ type imageView struct {
 	MediaType  string      `json:"media_type"`
 	ReadOnly   bool        `json:"read_only"`
 	Screen     *screenView `json:"screen"`
+	Crop       *[4]int     `json:"crop"`
 	Error      *errorView  `json:"error"`
 }
 
@@ -343,6 +345,9 @@ func project(result *sdk.CallToolResult, mode string, requestRefs ...string) (*c
 		projected.structured = encoded
 		if structuredObject, err = exactObject(encoded); err != nil {
 			return nil, failf("structured_content_unusable")
+		}
+		if failure := checkCropPaths(structuredObject); failure != nil {
+			return nil, failure
 		}
 		if failure := checkObservationChanges(structuredObject); failure != nil {
 			return nil, failure
@@ -791,8 +796,8 @@ func snapImageBytes(projected *callResult, meta *imageView) ([]byte, *checkError
 	if !jpegMagic(raw) {
 		return nil, failf("image_not_jpeg")
 	}
-	if len(raw) <= 1024 {
-		return nil, failf("image_too_small", field("image_bytes", strconv.Itoa(len(raw))))
+	if len(raw) > 512<<10 {
+		return nil, failf("image_too_large")
 	}
 	if meta == nil {
 		return nil, failf("image_metadata_missing")
@@ -817,12 +822,28 @@ func snapImageBytes(projected *callResult, meta *imageView) ([]byte, *checkError
 		meta.Screen.Rotation < 0 || meta.Screen.Rotation > 3 {
 		return nil, failf("image_metadata_screen_invalid")
 	}
-	expectedWidth, expectedHeight := expectedImageSize(
-		meta.Screen.Width, meta.Screen.Height, imageMaxLongSide)
+	w, h := meta.Screen.Width, meta.Screen.Height
+	if w > 16_000_000/h {
+		return nil, failf("image_metadata_screen_invalid")
+	}
+	if b := meta.Crop; b != nil {
+		if !validCrop(*b, w, h) {
+			return nil, failf("image_crop_invalid")
+		}
+		w, h = b[2]-b[0], b[3]-b[1]
+	}
+	expectedWidth, expectedHeight := expectedImageSize(w, h, imageMaxLongSide)
 	if meta.Width != expectedWidth || meta.Height != expectedHeight {
 		return nil, failf("image_dimension_mismatch",
 			field("expected", strconv.Itoa(expectedWidth)+"x"+strconv.Itoa(expectedHeight)),
 			field("actual", strconv.Itoa(meta.Width)+"x"+strconv.Itoa(meta.Height)))
+	}
+	cfg, err := jpeg.DecodeConfig(bytes.NewReader(raw))
+	if err != nil || cfg.Width != expectedWidth || cfg.Height != expectedHeight {
+		return nil, failf("jpeg_dimensions_invalid")
+	}
+	if _, err := jpeg.Decode(bytes.NewReader(raw)); err != nil {
+		return nil, failf("jpeg_decode_failed")
 	}
 	return raw, nil
 }

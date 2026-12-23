@@ -222,13 +222,23 @@ func (m *ImageMeta) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 		MediaType  member[string] `json:"media_type"`
 		ReadOnly   member[bool]   `json:"read_only"`
 		Screen     *Screen        `json:"screen"`
+		Crop       jsontext.Value `json:"crop"`
 		Error      *Error         `json:"error"`
 		Base64     member[string] `json:"base64"`
 	}
 	if err := readObject(dec, "image", &wire); err != nil {
 		return err
 	}
+	var crop *Bounds
+	if len(wire.Crop) > 0 {
+		b, err := DecodeCropBounds(wire.Crop)
+		if err != nil || wire.Error != nil || !wire.ReadOnly.Value || wire.Screen == nil || !b.InScreen(wire.Screen.Width, wire.Screen.Height) {
+			return fmt.Errorf("invalid image.crop")
+		}
+		crop = &b
+	}
 	*m = ImageMeta{
+		Crop:       crop,
 		CapturedAt: wire.CapturedAt.Value,
 		Width:      wire.Width.Value,
 		Height:     wire.Height.Value,
@@ -496,6 +506,9 @@ func (o *Observation) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	if err := readObject(dec, "observation", &wire); err != nil {
 		return err
 	}
+	if wire.Image != nil && wire.Image.Crop != nil {
+		return fmt.Errorf("observation.image must not carry crop")
+	}
 	status, err := requireResponseMember(wire.Status, "observation.status")
 	if err != nil {
 		return err
@@ -707,6 +720,9 @@ func (r *Result) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	}
 	if err := readObject(dec, "result", &wire); err != nil {
 		return err
+	}
+	if m := wire.Image.Value; m != nil && m.Crop != nil && (wire.Watch != nil || wire.ActWatch != nil || wire.Observation != nil || wire.Error != nil || wire.Outcome.Present || wire.OperationState.Present) {
+		return fmt.Errorf("crop requires a single snap image")
 	}
 	if wire.Warnings.Present && !ValidWarnings(wire.Warnings.Value) {
 		return fmt.Errorf("invalid warnings")

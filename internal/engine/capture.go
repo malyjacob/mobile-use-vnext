@@ -1376,7 +1376,7 @@ func (e *Engine) publicCandidate(cap device.Capture, projection *Projection) (*p
 	if len(compactBytes) > e.cfg.MaxFullTreeBytes {
 		return nil, nil, 0, budgetError("public_full", e.cfg.MaxFullTreeBytes)
 	}
-	cost, err := observation.SnapshotCost(&cap, projection.Tree)
+	cost, crops, err := observation.SnapshotCostAndCrops(&cap, projection.Tree, compact)
 	if err != nil {
 		return nil, nil, 0,
 			protocol.NewError(503, protocol.CodeHierarchyFailed, "公开树构造失败")
@@ -1385,6 +1385,7 @@ func (e *Engine) publicCandidate(cap device.Capture, projection *Projection) (*p
 		return nil, nil, 0,
 			budgetError("internal_snapshot", e.cfg.MaxSnapshotCostBytes)
 	}
+	projection.Crops = crops
 	return compact, compactBytes, cost, nil
 }
 
@@ -1453,10 +1454,14 @@ func (e *Engine) verifyImageTarget(ctx context.Context, target device.DisplayTar
 // is 503 display_unavailable; a rotated/resized display is 409 stale_screen.
 func (e *Engine) verifyImageTargetWithGeometry(ctx context.Context,
 	target device.DisplayTarget, sfid uint64, want device.Display) *protocol.APIError {
+	return e.verifyImageGeometry(ctx, target, sfid, want, false)
+}
+
+func (e *Engine) verifyImageGeometry(ctx context.Context, target device.DisplayTarget, sfid uint64, want device.Display, requireGeometry bool) *protocol.APIError {
 	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	state, err := e.dev.ProbeDisplay(probeCtx, target)
-	if err != nil || !state.Exists || state.SFID != sfid {
+	if err != nil || !state.Exists || state.SFID != sfid || requireGeometry && !validSnapGeometry(state) {
 		return protocol.NewError(503, protocol.CodeDisplayUnavailable, "目标屏幕不可用")
 	}
 	if state.HasGeometry && !sameScreenGeometry(device.Display{
@@ -1476,11 +1481,26 @@ func (e *Engine) encodeImage(attempt *imageAttempt, session *sessionState) {
 // encodeImageForDisplay is the same single encode bound to an explicit display
 // snapshot. Snap encodes against the geometry fixed at admission.
 func (e *Engine) encodeImageForDisplay(attempt *imageAttempt, display device.Display) {
+	e.encodeImageSelection(attempt, display, nil)
+}
+
+func (e *Engine) encodeImageSelection(attempt *imageAttempt, display device.Display, crop *protocol.Bounds) {
 	if !attempt.read || attempt.err != nil {
 		return
 	}
-	meta, data, err := e.imaging.Encode(attempt.source, display,
-		e.cfg.ImageMaxLongSide, e.cfg.ImageQuality, e.cfg.MaxImageBytes)
+	var meta *protocol.ImageMeta
+	var data []byte
+	var err error
+	if crop == nil {
+		meta, data, err = e.imaging.Encode(attempt.source, display, e.cfg.ImageMaxLongSide, e.cfg.ImageQuality, e.cfg.MaxImageBytes)
+	} else {
+		enc, ok := e.imaging.(CropEncoder)
+		if !ok {
+			attempt.err = protocol.NewError(503, protocol.CodeImageEncode, "局部图片编码不可用")
+			return
+		}
+		meta, data, err = enc.EncodeCrop(attempt.source, display, *crop, e.cfg.ImageMaxLongSide, e.cfg.ImageQuality, e.cfg.MaxImageBytes)
+	}
 	if err != nil {
 		attempt.rawErr = err
 		attempt.err = imageEncodeError(err)
@@ -1491,7 +1511,9 @@ func (e *Engine) encodeImageForDisplay(attempt *imageAttempt, display device.Dis
 		attempt.err = protocol.NewError(503, protocol.CodeImageEncode, "图片编码结果为空")
 		return
 	}
-	attempt.meta = meta
+	bound := *meta
+	bound.Crop = crop
+	attempt.meta = &bound
 	attempt.data = data
 }
 

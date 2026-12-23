@@ -104,6 +104,16 @@ func ValidateSource(data []byte) error {
 // carrier. Rotation is not applied: the source must already be in
 // the display orientation.
 func Encode(source device.ImageSource, display device.Display, policy Policy) (*protocol.ImageMeta, []byte, error) {
+	return encodeFrame(source, display, nil, policy)
+}
+
+// EncodeCrop verifies the entire source, then borrows only the requested
+// rectangle for sampling. Even a screen-sized selection is an explicit crop.
+func EncodeCrop(source device.ImageSource, display device.Display, crop protocol.Bounds, policy Policy) (*protocol.ImageMeta, []byte, error) {
+	return encodeFrame(source, display, &crop, policy)
+}
+
+func encodeFrame(source device.ImageSource, display device.Display, crop *protocol.Bounds, policy Policy) (*protocol.ImageMeta, []byte, error) {
 	policy, err := normalizePolicy(policy)
 	if err != nil {
 		return nil, nil, err
@@ -129,6 +139,20 @@ func Encode(source device.ImageSource, display device.Display, policy Policy) (*
 		return nil, nil, ErrGeometry
 	}
 
+	if crop != nil {
+		if !crop.InScreen(decoded.width, decoded.height) {
+			return nil, nil, ErrGeometry
+		}
+		// The validated source pixel budget bounds both products. Preserve
+		// stride, including at the right and bottom edges of a narrow slice.
+		start := int64(crop.Top)*int64(decoded.stride) + 4*int64(crop.Left)
+		end := int64(crop.Bottom-1)*int64(decoded.stride) + 4*int64(crop.Right)
+		if start < 0 || end <= start || end > int64(len(decoded.pix)) {
+			return nil, nil, ErrInvalidSource
+		}
+		decoded.pix = decoded.pix[start:end:end]
+		decoded.width, decoded.height = crop.Width(), crop.Height()
+	}
 	dstW, dstH := outputSize(decoded.width, decoded.height, policy.MaxLongSide)
 	var out *image.RGBA
 	if dstW == decoded.width && dstH == decoded.height {
@@ -147,6 +171,7 @@ func Encode(source device.ImageSource, display device.Display, policy Policy) (*
 		Width:      dstW,
 		Height:     dstH,
 		MediaType:  MediaTypeJPEG,
+		Crop:       crop,
 	}
 	return meta, data, nil
 }
@@ -172,6 +197,11 @@ func normalizePolicy(policy Policy) (Policy, error) {
 		policy.Quality = 100
 	}
 	return policy, nil
+}
+
+// SnapSize returns the wire dimensions of a single screen or crop.
+func SnapSize(width, height int) (int, int) {
+	return outputSize(width, height, defaultMaxLongSide)
 }
 
 // outputSize returns the proportional destination size. The source is never

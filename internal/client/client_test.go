@@ -7,6 +7,8 @@ import (
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
+	"image"
+	"image/jpeg"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -1636,8 +1638,16 @@ func TestInspectAndDiagnoseNeverAllocateOperation(t *testing.T) {
 	}
 }
 
+func snapJPEG(t *testing.T, w, h int) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, image.NewGray(image.Rect(0, 0, w, h)), nil); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
 func TestSnapImageDecodedAndCarrierCleared(t *testing.T) {
-	imageBytes := []byte{0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46}
+	imageBytes := snapJPEG(t, 461, 1024)
 	encoded := base64.StdEncoding.EncodeToString(imageBytes)
 	body := fmt.Sprintf(`{"operation_id":"Psnap","image":{"captured_at":"2026-11-18T00:00:00Z","width":461,"height":1024,"media_type":"image/jpeg","read_only":true,"screen":{"width":1080,"height":2400,"rotation":0},"base64":"%s"}}`, encoded)
 	var capture requestCapture
@@ -3070,5 +3080,45 @@ func TestExplicitClientTimeoutWinsForShell(t *testing.T) {
 	}
 	if got := <-deadline; got > 3*time.Second || got < time.Second {
 		t.Fatalf("explicit wait = %v, want about 2s", got)
+	}
+}
+
+func TestSnapCropBoundToRequest(t *testing.T) {
+	good := snapJPEG(t, 20, 40)
+	for _, tc := range []struct {
+		name, args, crop string
+		data             []byte
+		ok               bool
+	}{
+		{"node", `"node":"n2"`, `,"crop":[0,30,20,70]`, good, true},
+		{"preset", `"region":"middle"`, `,"crop":[0,30,20,70]`, good, true},
+		{"rect", `"region":[0,0,20,40]`, `,"crop":[0,0,20,40]`, good, true},
+		{"wrong_origin", `"region":[0,0,20,40]`, `,"crop":[0,1,20,41]`, good, false},
+		{"wrong_preset", `"region":"top"`, `,"crop":[0,1,20,41]`, good, false},
+		{"missing", `"node":"n2"`, "", good, false},
+		{"extra", "", `,"crop":[0,30,20,70]`, good, false},
+		{"wrong_size", `"node":"n2"`, `,"crop":[0,30,20,71]`, good, false},
+		{"wrong_jpeg", `"node":"n2"`, `,"crop":[0,30,20,70]`, snapJPEG(t, 20, 39), false},
+		{"short_jpeg", `"node":"n2"`, `,"crop":[0,30,20,70]`, good[:len(good)-8], false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := fmt.Sprintf(`{"operation_id":"Pc","image":{"captured_at":"2026-12-24T09:08:13+08:00","width":20,"height":40,"media_type":"image/jpeg","read_only":true,"screen":{"width":20,"height":100,"rotation":1}%s,"base64":%q}}`, tc.crop, base64.StdEncoding.EncodeToString(tc.data))
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { writeResponse(w, 200, body) }))
+			defer server.Close()
+			if tc.args != "" {
+				tc.args = "," + tc.args
+			}
+			req, e := protocol.DecodeSnap([]byte(`{"reference":"O1"` + tc.args + "}"))
+			if e != nil {
+				t.Fatal(e)
+			}
+			out, err := newTestClient(t, server.URL).Snap(t.Context(), req, WithOperationID("Pc"))
+			if (err == nil) != tc.ok {
+				t.Fatalf("accepted=%v, err=%v", err == nil, err)
+			}
+			if tc.ok && (out.Image == nil || out.Image.Crop == nil || out.Result.Image.Crop == nil || *out.Image.Crop != *out.Result.Image.Crop || out.Result.Image.Base64 != "" || !bytes.Equal(out.Image.Data, good)) {
+				t.Fatal("carrier mismatch")
+			}
+		})
 	}
 }

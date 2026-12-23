@@ -99,7 +99,7 @@ var rmfKnownExclusions = map[string]string{
 var rmfCompositeInventory = map[string]string{
 	"Screen":            "Width Height Rotation DisplayID",
 	"Foreground":        "State Package TaskID HasTask Reason",
-	"ImageMeta":         "CapturedAt Width Height MediaType ReadOnly Screen Error Base64",
+	"ImageMeta":         "CapturedAt Width Height MediaType ReadOnly Screen Crop Error Base64",
 	"ReadTree":          "Format Scope View Root",
 	"ReadNode":          "Ref Chain Role Bounds Label Actions TapConfidence Enabled Focused Selected Protected Checked Value Hint Axis Resource Truncated Context Children",
 	"ReadDelta":         "Format Base View Set Add Remove Children Replace",
@@ -827,6 +827,10 @@ func rmfAnalyzeManifest() rmfManifest {
 				}
 				goPath := rmfTypePath(valueType) + "." + field.Name
 				fieldPath := rmfJoinPath(wirePath, fieldWireName)
+				// Only the top-level snap arm can carry a crop.
+				if fieldPath == "observation.image.crop" {
+					continue
+				}
 				if _, excluded := rmfKnownExclusions[goPath]; excluded {
 					rmfRecordExclusion(&manifest, goPath)
 					continue
@@ -1651,6 +1655,12 @@ func rmfResultFixtures() []rmfFixture {
 			},
 		},
 	}
+	cropped := snap
+	cropped.name = "snap_crop"
+	meta := *snap.result.Image
+	meta.Error = nil
+	meta.Crop = &protocol.Bounds{Right: 1080, Bottom: 2400}
+	cropped.result.Image = &meta
 	watch := rmfFixture{
 		name: "watch_contact_sheet",
 		result: protocol.Result{
@@ -1726,7 +1736,7 @@ func rmfResultFixtures() []rmfFixture {
 				ExpectedLen: rmfPtr(3), ActualLen: rmfPtr(3)},
 			{Code: "text_readback_unavailable", Stage: "verify", Reason: "node_stale"},
 		}}},
-		full, delta, query, snap, watch, actWatchComplete, actWatchFailed,
+		full, delta, query, snap, cropped, watch, actWatchComplete, actWatchFailed,
 		appFind, appList, appListUnknownForeground, appOpen, appClaim, appHandoff, appClose, appKill,
 		scrollNotObserved, scrollUnknownEffect, notSampled,
 		textInputWriteOnly, textInputNotDispatched, textInputSubmitUncertain, textInputPartial,

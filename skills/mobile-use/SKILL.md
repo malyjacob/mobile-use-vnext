@@ -15,25 +15,29 @@ Start from the user's requested result. Identify what would prove it, which acti
 - **Opening an app?** An empty virtual display (`fg=none`) is normal. Use `app(open)` with a known `target.app`, or `app(find)` with an array of OR terms (localized name, English name, package fragment) when unsure. Check which task opened and whether it is borrowed.
 - **Continuing the user's existing work?** A package may match several windows. In virtual mode, use `app(list)` with `scope="primary"` to identify the task, coordinate before taking an active window, respect `open_refused_primary_foreground`, and claim by ID. In primary mode you share the screen directly.
 
-Track task IDs and ownership for handback, plus the latest ready `O` and relevant `P`. Serialize dependent or mutating calls; independent read-only calls (`app(find)`, `app(list)`, `snap`, `watch`) wait in a bounded FIFO behind active work (`snap` and `watch` capture only after acquiring the work slot).
+Track task IDs, ownership, the latest ready `O` and relevant `P`. Serialize dependent or mutating calls. Independent `app(find)`, `app(list)`, `snap` and `watch` calls share a bounded FIFO and read after admission.
 
 ## 2. Resolve the target before acting
 
 On a full node with tap, omitted `tap_confidence` means `native` (reported clickable). `declared` means the app advertises a click. `inferred` means the layout suggests one. No tap means no grade. A delta keeps the named full baseline's grade unless it sets one or clears it with `null`. All grades allow normal bubbling. Verify the effect before retrying.
 
-Check the row, parent, and nearby labels—two buttons named “Remove” may act on different items. Prefer a supported node ref; use a focused `inspect` on the same observation for ambiguous labels, and confirm any suggested candidate or ancestor matches the intended item. If blocked (`no_safe_point`, `no_safe_trajectory`, or `blocking_refs`, even by a scroll container), clear the overlay, scroll it into view, or inspect rather than blindly tapping coordinates through the blocker.
+Check parent, row and labels to distinguish similar buttons. Prefer a supported ref. Use `inspect` on that O to confirm ambiguous targets, suggested candidates or ancestors. For `no_safe_point`, `no_safe_trajectory` or `blocking_refs`, clear the overlay, scroll into view or inspect. Never tap through a blocker.
 
-**Reading a changing list.** Suppose full `O4821_72` shows “Ava” in `n4`, a delta on `_72` changes it to “Ben”, and the next delta on `_72` changes only the title. That last observation shows “Ava” again. Apply each delta to its named full tree, use the latest complete `O` for input, and call `observe(full=true)` if the base is missing.
+Apply each delta to its named full tree. If one delta changes Ava to Ben and the next on the same base changes only the title, Ava returns. Use the latest complete `O` for input. If the base is missing, call `observe(full=true)`.
 
 - Use `scroll` to reveal content in the intended container and track an edge item to confirm movement; check container, direction, or list end before repeating. Use `swipe` for a specific finger path.
-- For canvas or coordinate gestures, map a current single screenshot to the observation's screen dimensions (a contact-sheet cell has its own scale and position).
+- Map gestures from the current single frame as below. Contact-sheet cells have separate scales and positions.
 - If the target changed, relocate it from the returned or fresh observation instead of reusing an old node number or pixel.
 
 ## 3. Plan the evidence before the action
 
-Ask which fact will still be missing after the normal result; a launch, tap, app change, or wait often yields enough in the tree. Use `inspect` for stored detail and `observe` for fresh state.
+Use `inspect` for stored detail and `observe` for fresh state. Check the returned tree first.
 
-After `act`, weigh `tree_change` and `visual_change` separately against the user's goal (see MCP instructions for field meanings). Playback or animation can cause `visual_change=major` on a missed tap, a fine chart line can move under `visual_change=unchanged`, and `matched_base` means returning to an earlier full baseline. Never repeat an action based only on these signals. Use `snap` when your next decision lacks visual detail, or `wait_for` with a meaningful readiness condition when content is missing or loading (a sparse or stable tree alone cannot establish readiness).
+After `act`, assess `tree_change` and `visual_change` separately. Animation can cause `major` after a miss. `unchanged` may hide a fine line. `matched_base` means an earlier full baseline. Never repeat an action based only on these signals. Use `wait_for` with a readiness condition for loading content. A sparse or stable tree alone cannot prove readiness.
+
+Use `snap` for visual detail. `{"reference":"O1"}` reads the full screen. Add `"node":"n2"` (including `inspect` refs) for its original area, plus `"strict":true` to recheck identity and position once. Alternatively use `"region":[120,360,960,1080]` in screen pixels or `"top"`, `"middle"`, `"bottom"` for overlapping bands. Full and band reads also accept `P`. Refresh after `target_changed` or `stale_screen`.
+
+`image 461x1024 read_only screen=1080x2400` spans the screen. For `image 840x720 read_only screen=1080x2400 crop=[120,360,960,1080]`, map JPEG pixel centers through `image.crop`. Scale each axis, add the origin and round down without rotating. Input still requires a valid ready `O`.
 
 | What the user needs | How to get it |
 | --- | --- |

@@ -55,9 +55,9 @@ Invoke-RestMethod http://127.0.0.1:18881/health
 curl.exe -s -o NUL -w "%{http_code}" http://127.0.0.1:18883/mcp
 ```
 
-- `/health` 返回 `200` 及服务实例 ID、发行版本 `0.87.0` 和契约号 `"62"`，说明设备服务进程可达。
+- `/health` 返回 `200` 及服务实例 ID、发行版本 `0.88.0` 和契约号 `"63"`，说明设备服务进程可达。
 - 匿名请求 `/mcp` 返回 `401`，说明 MCP 认证入口可达。
-- `/health` 正常不代表可开始工作：正式发起 `start` 前，必须带上 `Authorization: Bearer <接入密钥>` 与 `X-Mobile-Use-Contract: 62` 调用 `POST /api/status {}`，确认 `can_start=true`（若为 `false`，查看 `blocking_code`）。调用示例见 [Agent 接入指南](integration.md)。
+- `/health` 正常不代表可开始工作：正式发起 `start` 前，必须带上 `Authorization: Bearer <接入密钥>` 与 `X-Mobile-Use-Contract: 63` 调用 `POST /api/status {}`，确认 `can_start=true`（若为 `false`，查看 `blocking_code`）。调用示例见 [Agent 接入指南](integration.md)。
 
 ---
 
@@ -93,6 +93,23 @@ curl.exe -s -o NUL -w "%{http_code}" http://127.0.0.1:18883/mcp
 
 核对输出中的 `RESULT PASS` 与各项明细（探针会核对线上工具目录、`server/discover` 说明与三版本支持列表、两份清单指纹，验证 `2025-11-25`/`2025-06-18` 有会话 HTTP 流程，并跑通会话闭环）。验收完成后及时移除临时转发与私有配置文件；探针验收代表独立进程通路，依赖方 Agent 宿主的重连需另行在宿主侧确认。如需在真实大模型上做全虚拟屏多任务量化评测，请参阅 **[E2E 基准评测](benchmark.md)**。
 
+### 6.1 局部截图验收
+
+`snap` 套件仅在虚拟屏运行，目标固定为 `com.mobileuse.probe`。单独构建合成测试页，核对其包名、测试签名与设备上同包安装的一致性。确认没有其他会话或正在使用该测试应用的任务。下列命令沿用 §4 的设备序列号、转发与 §6 的私有配置。
+
+```powershell
+./scripts/build-probe.ps1 -Isolated
+adb -s $serial install --no-incremental -r android-control/build-probe/test-target/probe.apk
+foreach ($mode in 'both','text','structured') {
+  ./build/mcp-probe.exe -transport http-remote -config '<私有探针配置路径>' `
+    -manifest build/release/manifest.json -manifest build/host-tools-manifest.json `
+    -suite snap -result-mode $mode -timeout 480
+  if ($LASTEXITCODE) { throw '截图验收失败' }
+}
+```
+
+逐项核对节点与折叠、贴边与自由矩形、分区与转屏、严格重验、HTTP 与 MCP 交付、排队与撤销的检查结果。`both` 还对五种读取方式各预热一次并交替采样。结束后以 `status` 确认没有遗留活动会话、工作位或测试任务，移除本次创建的临时转发与私有配置。
+
 ---
 
 ## 7. 常见故障
@@ -116,7 +133,7 @@ curl.exe -s -o NUL -w "%{http_code}" http://127.0.0.1:18883/mcp
 | **`503 display_unavailable`** | 无法探得目标 SFID，或首尾 SFID 不一致。确认会话显示可用后用新 `P` 重试。 |
 | **`503 image_stale`** | 末帧超出 15s 时效。用新 `P` 重试。 |
 | **`ledger_corrupt` / `ledger_unavailable`** | 检查 App 私有状态目录、存储空间与权限，**保留账本与现场**排查原因，勿随意删除。 |
-| **`409 contract_mismatch`** | 核对请求头 `X-Mobile-Use-Contract: 62` 及服务端/App/客户端版本，用同一套发行产物覆盖升级。 |
+| **`409 contract_mismatch`** | 核对请求头 `X-Mobile-Use-Contract: 63` 及服务端/App/客户端版本，用同一套发行产物覆盖升级。 |
 | **动作 `uncertain` 或传输漏收** | 用原 `P` 调 `status(P)` 查询服务真实结局，再按结果给出的 `recovery` 入口核验现场，保留原动作事实，勿盲目重放。 |
 
 ---

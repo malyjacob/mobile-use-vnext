@@ -963,6 +963,16 @@ func decodeResultV4ImageLine(body string) (map[string]any, error) {
 				return nil, err
 			}
 			screen["rotation"] = rotation
+		case strings.HasPrefix(part, "crop="):
+			v, err := decodeResultJSON([]byte(strings.TrimPrefix(part, "crop=")))
+			if err != nil {
+				return nil, err
+			}
+			coords, ok := v.([]any)
+			if !ok || len(coords) != 4 {
+				return nil, fmt.Errorf("invalid crop")
+			}
+			image["crop"] = coords
 		case strings.HasPrefix(part, "at="):
 			image["captured_at"] = strings.TrimPrefix(part, "at=")
 		case strings.Contains(part, "x"):

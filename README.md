@@ -95,7 +95,7 @@ For clients that use `mcpServers`, adapt the field names to your client.
 }
 ```
 
-For direct HTTP, send `POST /api/<tool>` to `http://127.0.0.1:18880` on the phone. On desktop, run `adb forward tcp:18881 tcp:18880` and use `http://127.0.0.1:18881`. Include the same Bearer header and `X-Mobile-Use-Contract: 62`. See the [HTTP contract](docs/interface.md).
+For direct HTTP, send `POST /api/<tool>` to `http://127.0.0.1:18880` on the phone. On desktop, run `adb forward tcp:18881 tcp:18880` and use `http://127.0.0.1:18881`. Include the same Bearer header and `X-Mobile-Use-Contract: 63`. See the [HTTP contract](docs/interface.md).
 
 </details>
 
@@ -168,7 +168,7 @@ Results depend on your agent, model and app. Android and the app decide how much
 
 ### Smaller updates after each action
 
-The agent sees a compact tree of controls with short references like `n2`. After a scroll, the engine can send just the changes. Returning to a familiar page can take just `changes=0` to describe the difference. Use `inspect` to look closer at one branch or `snap` when the layout matters.
+The agent sees a compact tree of controls with short references like `n2`. After a scroll, the engine can send just the changes. Returning to a familiar page can take just `changes=0` to describe the difference. Use `inspect` to look closer at one branch. For visual details, `snap` can capture the screen, a node, a rectangle, or the top, middle, or bottom band. For example, `{"reference":"O1","node":"n2","strict":true}` checks that the item is still in place before capturing its original area.
 
 For taps, check the control and its label together. A full node with `tap` and no `tap_confidence` is `native`. The app advertises a click on a `declared` target. Layout evidence supports an `inferred` target, for example an icon and counter beside two similar buttons. You can target any of them directly or use normal bubbling. Check the resulting state before repeating a tap. A label with no tap of its own has no grade.
 

@@ -21,26 +21,32 @@ type imageReadAdmission struct {
 }
 
 // Snap reads one image of the display bound to the referenced original session.
-// It performs no tree read, dispatches no input, publishes no observation,
+// Only strict node reads capture a tree. Snap dispatches no input, publishes no observation,
 // renews the lease at admission and changes no observation revision. Success
 // delivers one top-level image exactly once; a duplicate P or status(P) replays
 // only the bounded operation summary.
 func (e *Engine) Snap(ctx context.Context, agent, p string,
 	req *protocol.SnapRequest) (*protocol.Result, *protocol.APIError) {
-	if req == nil {
-		return nil, protocol.Invalid("snap 请求缺失")
+	if err := req.Validate(); err != nil {
+		return nil, err
 	}
 	timeout := e.cfg.SnapTimeout
 	if timeout <= 0 {
 		timeout = 25 * time.Second
 	}
-	return e.withImageRead(ctx, agent, p, req.Reference, WorkSnap, timeout, nil, e.runSnap)
+	var selection *snapSelection
+	if req.Node != nil || req.Region != nil {
+		selection = &snapSelection{request: req}
+	}
+	return e.withImageRead(ctx, agent, p, req.Reference, WorkSnap, timeout, nil, selection, func(w *workState, op *operationState) (*protocol.Result, *protocol.APIError) {
+		return e.runSnap(w, op, selection)
+	})
 }
 
 func (e *Engine) withImageRead(ctx context.Context, agent, p, reference, kind string,
-	timeout time.Duration, count *int, run func(*workState, *operationState) (*protocol.Result, *protocol.APIError),
+	timeout time.Duration, count *int, selection *snapSelection, run func(*workState, *operationState) (*protocol.Result, *protocol.APIError),
 ) (finalResult *protocol.Result, finalErr *protocol.APIError) {
-	admission := e.admitImageRead(ctx, agent, p, reference, kind, timeout, count)
+	admission := e.admitImageRead(ctx, agent, p, reference, kind, timeout, count, selection)
 	if admission.duplicate != nil {
 		return admission.duplicate, nil
 	}
@@ -68,7 +74,7 @@ func (e *Engine) withImageRead(ctx context.Context, agent, p, reference, kind st
 
 // A queued image P has no public session binding until it takes the position.
 func (e *Engine) admitImageRead(parent context.Context, agent, p, reference, kind string,
-	timeout time.Duration, count *int) imageReadAdmission {
+	timeout time.Duration, count *int, selection *snapSelection) imageReadAdmission {
 	now := time.Now()
 	parentCtx := parent
 	if parentCtx == nil {
@@ -115,6 +121,9 @@ func (e *Engine) admitImageRead(parent context.Context, agent, p, reference, kin
 	if barrier := e.ordinaryBarrierLocked(op, now); barrier != nil {
 		return imageReadAdmission{op: op, apiErr: barrier}
 	}
+	// Never pin a historical observation through a FIFO or delivery wait.
+	target.obs = nil
+	target.p = nil
 	display := target.session.Display
 	err := e.awaitReadLocked(parentCtx, op, target.session, false, func(now time.Time) *protocol.APIError {
 		current, err := e.resolveObserveTargetLocked(agent, reference)
@@ -136,6 +145,18 @@ func (e *Engine) admitImageRead(parent context.Context, agent, p, reference, kin
 			return imageReadAdmission{op: op, cancelled: true}
 		}
 		return imageReadAdmission{op: op, apiErr: err}
+	}
+	if selection != nil && reference[0] == 'O' {
+		// awaitReadLocked just revalidated the reference under this same lock.
+		obs := e.observations[reference]
+		if obs == nil {
+			return imageReadAdmission{op: op, apiErr: protocol.NewError(409, protocol.CodeObservationGone, "原观察不可用")}
+		}
+		selection.original = &observationState{DisplayID: obs.DisplayID, DisplayGeneration: obs.DisplayGeneration, Screen: obs.Screen, Foreground: obs.Foreground}
+		if selection.request.Node != nil {
+			selection.original.Projection = obs.Projection
+			selection.original.Compact = obs.Compact
+		}
 	}
 	now = time.Now()
 	// A queued request keeps its display identity while waiting; when it takes
@@ -168,29 +189,52 @@ func (e *Engine) admitImageRead(parent context.Context, agent, p, reference, kin
 
 // runSnap performs the one source read of the request and its single encode.
 // The commit remains the only publication point.
-func (e *Engine) runSnap(work *workState, op *operationState) (*protocol.Result, *protocol.APIError) {
+func (e *Engine) runSnap(work *workState, op *operationState, selection *snapSelection) (*protocol.Result, *protocol.APIError) {
 	e.setOperationPhase(op, "capture")
 	e.setWorkPhase(work, "snap.capture")
 	probeCtx, cancel := context.WithTimeout(work.Ctx, 5*time.Second)
 	probe, probeErr := e.dev.ProbeDisplay(probeCtx, displayTarget(work.Display))
 	cancel()
-	if probeErr != nil || !probe.Exists || probe.SFID == 0 {
+	if probeErr != nil || !probe.Exists || probe.SFID == 0 || selection != nil && !validSnapGeometry(probe) {
 		return e.finishImageReadPhase(op, work, "failed",
 			protocol.NewError(503, protocol.CodeDisplayUnavailable, "目标屏幕不可用")), nil
 	}
 	e.alignWorkDisplayFromProbe(work, probe)
+	var crop *protocol.Bounds
+	var treeTime time.Time
+	if selection != nil {
+		var err *protocol.APIError
+		crop, treeTime, err = e.resolveSnapCrop(work, selection)
+		if err != nil {
+			return e.finishImageReadPhase(op, work, "failed", err), nil
+		}
+	}
+	if selection != nil && work.Ctx.Err() != nil {
+		return e.finishImageReadPhase(op, work, "failed", readStopped()), nil
+	}
 	target := displayTarget(work.Display)
 	attempt := e.readImage(work.Ctx, work, "snap", probe.SFID)
 	if attempt.read {
-		if verifyErr := e.verifyImageTargetWithGeometry(work.Ctx, target, probe.SFID, work.Display); verifyErr != nil {
+		if verifyErr := e.verifyImageGeometry(work.Ctx, target, probe.SFID, work.Display, crop != nil); verifyErr != nil {
 			attempt.meta, attempt.data, attempt.read = nil, nil, false
 			return e.finishImageReadPhase(op, work, "failed", verifyErr), nil
 		}
 	}
+	if attempt.read && !treeTime.IsZero() {
+		if err := e.staleImage(attempt.source, treeTime); err != nil {
+			return e.finishImageReadPhase(op, work, "failed", err), nil
+		}
+	}
+	if selection != nil && work.Ctx.Err() != nil {
+		return e.finishImageReadPhase(op, work, "failed", readStopped()), nil
+	}
 	e.setOperationPhase(op, "image")
 	// The encode happens exactly once, outside the state lock, against the
 	// display geometry aligned with the live probe.
-	e.encodeImageForDisplay(attempt, work.Display)
+	e.encodeImageSelection(attempt, work.Display, crop)
+	if selection != nil && work.Ctx.Err() != nil {
+		return e.finishImageReadPhase(op, work, "failed", readStopped()), nil
+	}
 	if errors.Is(attempt.rawErr, imaging.ErrGeometry) {
 		return e.finishImageReadPhase(op, work, "failed", staleImageDisplay()), nil
 	}
@@ -198,7 +242,7 @@ func (e *Engine) runSnap(work *workState, op *operationState) (*protocol.Result,
 		return e.finishImageReadPhase(op, work, "failed", attempt.err), nil
 	}
 	if attempt.read {
-		if verifyErr := e.verifyImageTargetWithGeometry(work.Ctx, target, probe.SFID, work.Display); verifyErr != nil {
+		if verifyErr := e.verifyImageGeometry(work.Ctx, target, probe.SFID, work.Display, crop != nil); verifyErr != nil {
 			attempt.meta, attempt.data, attempt.read = nil, nil, false
 			return e.finishImageReadPhase(op, work, "failed", verifyErr), nil
 		}
@@ -216,9 +260,10 @@ func (e *Engine) runSnap(work *workState, op *operationState) (*protocol.Result,
 // terminal transition run under one short state lock: a STOP, display change,
 // cancellation or deadline that arrives first discards the candidate image.
 func (e *Engine) commitSnap(work *workState, op *operationState, attempt *imageAttempt) *protocol.Result {
-	now := time.Now()
+	carrier := base64.StdEncoding.EncodeToString(attempt.data)
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	now := time.Now()
 	if rejected := e.rejectImageReadCommitLocked(work, op, now, attempt.source.CapturedAt); rejected != nil {
 		return rejected
 	}
@@ -227,7 +272,7 @@ func (e *Engine) commitSnap(work *workState, op *operationState, attempt *imageA
 	meta.ReadOnly = true
 	meta.Screen = screenOf(work.Display)
 	meta.Error = nil
-	meta.Base64 = base64.StdEncoding.EncodeToString(attempt.data)
+	meta.Base64 = carrier
 	e.finishOperationLocked(op, "", "finished", nil)
 	if e.log != nil {
 		e.log.EventCtx(work.Ctx, eventlog.Info, "snap.finished",
@@ -310,16 +355,14 @@ func staleImageDisplay() *protocol.APIError {
 // cancellation and this tool's own deadline. It returns an empty phase when the
 // read may still commit.
 func (e *Engine) imageReadUncommittedOutcomeLocked(work *workState, now time.Time) (string, *protocol.APIError) {
-	if work == nil {
-		return "revoked", protocol.NewError(409, protocol.CodeStopped, "原会话已撤销")
-	}
-	session := e.session
-	if e.work != work ||
-		session == nil || session.State == SessionEnded ||
-		session.Epoch != work.SessionEpoch || e.shuttingDown || !e.deviceReady || e.deviceDisconnectedLocked() ||
-		session.AppInstanceID != e.app.InstanceID ||
-		session.ModeGeneration != e.app.ModeGeneration || session.Mode != e.app.Mode ||
-		!e.liveSessionBeforeDeadlineLocked(session, now) {
+	// Prove the same transport generation and work authority used at
+	// admission. A concurrent caller cancellation cannot mask revocation.
+	return imageReadOutcome(work, now, e.workAuthorizedIgnoringDeadlineLocked(work, now))
+}
+
+// The freeze path takes the same authority snapshot before setting Revoked.
+func imageReadOutcome(work *workState, now time.Time, authorityHeld bool) (string, *protocol.APIError) {
+	if !authorityHeld {
 		return "revoked", protocol.NewError(409, protocol.CodeStopped, "原会话已撤销")
 	}
 	if work.Parent != nil && work.Parent.Err() != nil {

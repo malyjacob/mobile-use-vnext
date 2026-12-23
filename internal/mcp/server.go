@@ -784,7 +784,7 @@ func prepareCall(service *client.Client, definition toolDefinition, body []byte)
 		}
 		call.requestRef = request.Reference
 		call.run = func(ctx context.Context, operationID string) (*client.Response, error) {
-			return service.Snap(ctx, &protocol.SnapRequest{Reference: request.Reference},
+			return service.Snap(ctx, request,
 				client.WithOperationID(operationID))
 		}
 	case "watch":

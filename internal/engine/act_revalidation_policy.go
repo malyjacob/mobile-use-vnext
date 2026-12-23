@@ -147,6 +147,9 @@ const (
 // value enables the ordinary tap-like policy through Tier 5. An absent limit
 // field means the default limit.
 type actMatchOptions struct {
+	// snap selects the read-only policy before either direction of matching.
+	// It never grants an action binding or Tier 5 recovery.
+	snap   bool
 	mode   actMatchMode
 	limits actMatchLimits
 	// allowEnabledTransition accepts a fresh explicit Enabled false -> true, or
@@ -804,6 +807,12 @@ func (matcher *tierMatcher) sameLineageKeysBudgeted(
 		if !matcher.budget.consumeLineage(0) {
 			return false, false
 		}
+		if matcher.opts.snap {
+			if snapAncestorKey(a[index].key) != snapAncestorKey(b[index].key) {
+				return false, true
+			}
+			continue
+		}
 		if a[index].key != b[index].key {
 			return false, true
 		}
@@ -831,6 +840,12 @@ func (matcher *tierMatcher) sameLineageKeysForActBudgeted(
 	for index := range a {
 		if !matcher.budget.consumeLineage(0) {
 			return false, false
+		}
+		if matcher.opts.snap {
+			if snapStructuralAncestor(a[index].key) != snapStructuralAncestor(b[index].key) {
+				return false, true
+			}
+			continue
 		}
 		if a[index].key != b[index].key {
 			return false, true
@@ -879,30 +894,35 @@ func (matcher *tierMatcher) edgeAtTier(oldIndex, newIndex int) (matched, lineage
 	if oldNode.DisplayID != newNode.DisplayID {
 		return false, false, true
 	}
-	compatible, _ := sameStructureForAct(oldNode, newNode, matcher.opts)
-	if !compatible {
-		return false, false, true
-	}
+	if matcher.opts.snap {
+		if !snapCandidate(oldNode, newNode, matcher.screen, matcher.tier) {
+			return false, false, true
+		}
+	} else {
+		compatible, _ := sameStructureForAct(oldNode, newNode, matcher.opts)
+		if !compatible {
+			return false, false, true
+		}
 
-	switch matcher.tier {
-	case 1:
-		if oldNode.Bounds != newNode.Bounds {
-			return false, false, true
+		switch matcher.tier {
+		case 1:
+			if oldNode.Bounds != newNode.Bounds {
+				return false, false, true
+			}
+		case 2:
+			if !geometryCompatible(
+				oldNode.Bounds, newNode.Bounds, matcher.screen, actTier2MinOverlap) {
+				return false, false, true
+			}
+		case 3:
+			if !geometryCompatible(
+				oldNode.Bounds, newNode.Bounds, matcher.screen, actTier3MinOverlap) {
+				return false, false, true
+			}
+		default:
+			return false, false, matcher.budget.failMalformed()
 		}
-	case 2:
-		if !geometryCompatible(
-			oldNode.Bounds, newNode.Bounds, matcher.screen, actTier2MinOverlap) {
-			return false, false, true
-		}
-	case 3:
-		if !geometryCompatible(
-			oldNode.Bounds, newNode.Bounds, matcher.screen, actTier3MinOverlap) {
-			return false, false, true
-		}
-	default:
-		return false, false, matcher.budget.failMalformed()
 	}
-
 	var equal bool
 	if matcher.tier == 3 {
 		equal, complete = matcher.sameAnchoredLineageForAct(oldIndex, newIndex)
@@ -1014,6 +1034,10 @@ func (matcher *tierMatcher) probeWant(wantIndex int) actProbeResult {
 	if !matcher.budget.checkActive() {
 		return actProbeResult{
 			state: matcher.budget.terminalState(), candidateIndex: -1}
+	}
+	if matcher.opts.snap {
+		// snap checks fields of the selected item after both projections exist.
+		return actProbeResult{candidateIndex: candidate, state: actProbeUnique}
 	}
 	independent, complete := matcher.independentTargetContent(
 		wantIndex, candidate, oldResourceCount, newResourceCount)
@@ -1569,6 +1593,11 @@ func (matcher *tierMatcher) tier4Edge(gate tier4Geometry, mode actMatchMode,
 	newNode := &matcher.fresh.Nodes[newIndex]
 	if oldNode.DisplayID != newNode.DisplayID {
 		return false, true
+	}
+	if matcher.opts.snap {
+		// A rebuild is still subject to the independent identity proof, even
+		// for a resource that is unique on both sides.
+		return snapCandidate(oldNode, newNode, matcher.screen, 4), true
 	}
 	compatible, _ := sameStructureForAct(oldNode, newNode, matcher.opts)
 	if !compatible {

@@ -54,7 +54,7 @@ func (e *Engine) Watch(ctx context.Context, agent, p string, req *protocol.Watch
 		reserve = defaultWatchReserve
 	}
 	budget := time.Duration(frames-1)*interval + reserve
-	return e.withImageRead(ctx, agent, p, req.Reference, WorkWatch, budget, controlInt(frames),
+	return e.withImageRead(ctx, agent, p, req.Reference, WorkWatch, budget, controlInt(frames), nil,
 		func(work *workState, op *operationState) (*protocol.Result, *protocol.APIError) {
 			return e.runWatch(work, op, fps, frames, interval), nil
 		})

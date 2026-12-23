@@ -60,7 +60,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	configPath := flags.String("config", "", "private MCP configuration (required)")
 	transport := flags.String("transport", modeHTTPRemote, "http-remote or p-recovery")
 	resultMode := flags.String("result-mode", resultModeBoth, "both, text or structured")
-	suite := flags.String("suite", suiteSmoke, "smoke or app-lifecycle")
+	suite := flags.String("suite", suiteSmoke, "smoke, app-lifecycle or snap")
 	appTarget := flags.String("app-target", controlledAppPackage, "controlled test package for app-lifecycle")
 	timeoutSeconds := flags.Int("timeout", 180, "overall probe timeout in seconds")
 	var manifests manifestPaths
@@ -90,9 +90,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	selectedSuite := *suite
 	switch selectedSuite {
+	case suiteSnap:
+		if *appTarget != controlledAppPackage || mode != modeHTTPRemote {
+			fmt.Fprintln(stderr, "mcp-probe: snap requires http-remote and com.mobileuse.probe")
+			return 1
+		}
 	case suiteSmoke, suiteAppLifecycle:
 	default:
-		fmt.Fprintln(stderr, "mcp-probe: -suite must be smoke or app-lifecycle")
+		fmt.Fprintln(stderr, "mcp-probe: -suite must be smoke, app-lifecycle or snap")
 		return 1
 	}
 	if !validPackageName(*appTarget) {

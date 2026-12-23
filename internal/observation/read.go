@@ -884,16 +884,33 @@ func mustJSON(value any) []byte {
 type snapshotCostWire struct {
 	RawCapture *device.Capture `json:"raw_capture"`
 	FullTree   *protocol.Tree  `json:"full_tree"`
+	Crops      []cropEntry     `json:"crops,omitempty"`
 }
 
 // SnapshotCost returns the deterministic JSON size of one snapshot's internal
 // accounting object. It is a repeatable accounting proxy, not Go heap or RSS.
 func SnapshotCost(capture *device.Capture, tree *protocol.Tree) (int, error) {
-	encoded, err := protocol.JSON(snapshotCostWire{RawCapture: capture, FullTree: tree})
+	cost, _, err := SnapshotCostAndCrops(capture, tree, ProjectCompactTree(tree))
+	return cost, err
+}
+
+// SnapshotCostAndCrops charges the exact sparse table of this projection.
+// The ordered entries only live for the deterministic accounting pass.
+func SnapshotCostAndCrops(capture *device.Capture, tree *protocol.Tree, compact *protocol.ReadTree) (int, map[string]protocol.Bounds, error) {
+	var entries []cropEntry
+	var crops map[string]protocol.Bounds
+	visitCrops(tree, compact, func(ref string, b protocol.Bounds) {
+		entries = append(entries, cropEntry{ref, b})
+		if crops == nil {
+			crops = make(map[string]protocol.Bounds)
+		}
+		crops[ref] = b
+	})
+	encoded, err := protocol.JSON(snapshotCostWire{RawCapture: capture, FullTree: tree, Crops: entries})
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
-	return len(encoded), nil
+	return len(encoded), crops, nil
 }
 
 // ReadTreeBytes returns the canonical byte length of one public read value.

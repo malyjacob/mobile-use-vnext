@@ -130,10 +130,83 @@ func (r *WaitForRequest) EffectiveQueryMode() (string, *APIError) {
 	}
 }
 
-// SnapRequest is snap(reference): one read-only image read of the display bound
-// to the referenced original session.
+// SnapRequest selects one live frame. Pointers preserve omitted fields,
+// especially the distinction between an absent strict and explicit false.
 type SnapRequest struct {
 	Reference string
+	Node      *string
+	Region    *SnapRegion
+	Strict    *bool
+}
+
+// SnapRegion carries exactly one of the preset name and a display-pixel rectangle.
+type SnapRegion struct {
+	Preset string
+	Rect   *Bounds
+}
+
+// Validate checks the wire shape. Coordinate validation needs the referenced O.
+func (r *SnapRequest) Validate() *APIError {
+	if r == nil {
+		return Invalid("snap 请求缺失")
+	}
+	if err := checkReference(r.Reference); err != nil {
+		return err
+	}
+	if r.Node != nil && (!ValidPublicRef(*r.Node) || r.Reference[0] != 'O' || r.Region != nil) {
+		return Invalid("node 需要 O 和有效节点编号，不能与 region 同用")
+	}
+	if r.Strict != nil && r.Node == nil {
+		return Invalid("strict 仅可与 node 同用")
+	}
+	if region := r.Region; region != nil {
+		if region.Rect != nil {
+			if region.Preset != "" || r.Reference[0] != 'O' {
+				return Invalid("矩形选区需要 O 且不能与预设同用")
+			}
+		} else if region.Preset != "top" && region.Preset != "middle" && region.Preset != "bottom" {
+			return Invalid("region 选区无效")
+		}
+	}
+	return nil
+}
+
+// InScreen requires a nonempty half-open crop fully inside the display.
+func (b Bounds) InScreen(width, height int) bool {
+	return b.Left >= 0 && b.Top >= 0 && b.Left < b.Right && b.Top < b.Bottom && b.Right <= width && b.Bottom <= height
+}
+
+// BoundsFor resolves a validated region in the current logical orientation.
+func (r SnapRegion) BoundsFor(width, height int) Bounds {
+	if r.Rect != nil {
+		return *r.Rect
+	}
+	// Split quotient and remainder so even a hostile screen size cannot overflow.
+	tenth := func(k, round int) int { return (height/10)*k + (height%10*k+round)/10 }
+	switch r.Preset {
+	case "top":
+		return Bounds{0, 0, width, tenth(4, 9)}
+	case "middle":
+		return Bounds{0, tenth(3, 0), width, tenth(7, 9)}
+	case "bottom":
+		return Bounds{0, tenth(6, 0), width, height}
+	}
+	return Bounds{}
+}
+
+// DecodeCropBounds checks the exact integer representation before the caller
+// applies the geometry rules for a request or for delivered metadata.
+func DecodeCropBounds(raw []byte) (Bounds, error) {
+	var v [4]*int
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return Bounds{}, err
+	}
+	for _, n := range v {
+		if n == nil {
+			return Bounds{}, errors.New("crop requires four integers")
+		}
+	}
+	return Bounds{*v[0], *v[1], *v[2], *v[3]}, nil
 }
 
 // WatchRequest is watch(reference, fps=1, frames=6): one read-only burst of
@@ -981,15 +1054,19 @@ func regexCanMatchEmptyWidth(re *syntax.Regexp) bool {
 	}
 }
 
-// DecodeSnap admits snap(reference). The reference is required and keeps the
-// ordinary O/P reference shape; it resolves the original session, while the
-// returned image always reads the current screen.
+// DecodeSnap uses the same strict object and combination rules as the SDK.
 func DecodeSnap(body []byte) (*SnapRequest, *APIError) {
 	var presence struct {
 		Reference jsontext.Value `json:"reference"`
+		Node      jsontext.Value `json:"node"`
+		Region    jsontext.Value `json:"region"`
+		Strict    jsontext.Value `json:"strict"`
 	}
 	var wire struct {
-		Reference string `json:"reference"`
+		Reference string         `json:"reference"`
+		Node      *string        `json:"node"`
+		Region    jsontext.Value `json:"region"`
+		Strict    *bool          `json:"strict"`
 	}
 	if err := decodeStrict(body, &presence, &wire); err != nil {
 		return nil, invalidDecode(err)
@@ -997,13 +1074,28 @@ func DecodeSnap(body []byte) (*SnapRequest, *APIError) {
 	if len(presence.Reference) == 0 {
 		return nil, Invalid("snap 需要 reference 参数")
 	}
-	if string(presence.Reference) == "null" {
-		return nil, Invalid("reference 不接受 null")
-	}
-	if err := checkReference(wire.Reference); err != nil {
+	if err := checkNulls(map[string]jsontext.Value{"reference": presence.Reference, "node": presence.Node, "region": presence.Region, "strict": presence.Strict}); err != nil {
 		return nil, err
 	}
-	return &SnapRequest{Reference: wire.Reference}, nil
+	r := &SnapRequest{Reference: wire.Reference, Node: wire.Node, Strict: wire.Strict}
+	if len(wire.Region) > 0 {
+		r.Region = &SnapRegion{}
+		if wire.Region.Kind() == '"' {
+			if err := json.Unmarshal(wire.Region, &r.Region.Preset); err != nil {
+				return nil, invalidDecode(err)
+			}
+		} else {
+			rect, err := DecodeCropBounds(wire.Region)
+			if err != nil {
+				return nil, invalidDecode(err)
+			}
+			r.Region.Rect = &rect
+		}
+	}
+	if err := r.Validate(); err != nil {
+		return nil, err
+	}
+	return r, nil
 }
 
 // DecodeWatch admits watch(reference, fps, frames). The reference is required

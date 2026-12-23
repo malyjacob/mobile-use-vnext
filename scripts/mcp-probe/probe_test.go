@@ -6,6 +6,8 @@ import (
 	"encoding/base64"
 	"encoding/json/v2"
 	"fmt"
+	"image"
+	"image/jpeg"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -177,6 +179,16 @@ func TestCheckSchemas(t *testing.T) {
 }
 
 // ---------------------------------------------------------------- images
+
+// Adapter fixtures go through real JPEG size and stream validation.
+// The small synthetic byte arrays below only exercise carrier checks.
+func testDisplayJPEG() []byte {
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, image.NewGray(image.Rect(0, 0, 461, 1024)), nil); err != nil {
+		panic(err)
+	}
+	return buf.Bytes()
+}
 
 func testJPEG(size int) []byte {
 	data := make([]byte, size)
@@ -418,7 +430,7 @@ func newFakeAdapter() *fakeAdapter {
 	return &fakeAdapter{
 		canStart:      true,
 		sessions:      make(map[string]bool),
-		image:         testJPEG(4096),
+		image:         testDisplayJPEG(),
 		resultMode:    resultModeBoth,
 		appNextTaskID: 41,
 	}
@@ -2181,7 +2193,7 @@ func startFakeRecoveryService(t *testing.T) *fakeRecoveryService {
 		canStart:      true,
 		operations:    make(map[string]string),
 		outcomes:      make(map[string]string),
-		image:         testJPEG(4096),
+		image:         testDisplayJPEG(),
 		appNextTaskID: 41,
 	}
 	fake.server = httptest.NewServer(http.HandlerFunc(fake.serve))

@@ -40,7 +40,7 @@ adb forward tcp:18881 tcp:18880
 adb forward tcp:18883 tcp:18882
 ```
 
-- **认证头**：两个入口均使用 `Authorization: Bearer <接入密钥>`；裸 HTTP 工具请求还必须携带 `X-Mobile-Use-Contract: 62`。
+- **认证头**：两个入口均使用 `Authorization: Bearer <接入密钥>`；裸 HTTP 工具请求还必须携带 `X-Mobile-Use-Contract: 63`。
 - **密钥轮换**：轮换后旧密钥立即失效，须从控制 App 复制新密钥并重新配置所有调用方，详见 [手机侧运维](phone-operations.md#6-凭据与轮换)。
 - **回环隔离**：服务仅监听 `127.0.0.1`，请保持宿主配置私有，不要将端口或凭据暴露到局域网或公网。
 
@@ -168,7 +168,7 @@ MCP 适配器提供三种结果表示模式，三者基于同一结果和图片�
 
 ```text
 Authorization: Bearer <接入密钥>
-X-Mobile-Use-Contract: 62
+X-Mobile-Use-Contract: 63
 Content-Type: application/json; charset=utf-8
 ```
 
@@ -176,7 +176,7 @@ Content-Type: application/json; charset=utf-8
 $accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
     Authorization           = "Bearer $accessToken"
-    'X-Mobile-Use-Contract' = '62'
+    'X-Mobile-Use-Contract' = '63'
 }
 Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
   -Headers $headers -ContentType 'application/json' -Body '{}'
@@ -229,7 +229,7 @@ Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
 {"reference":"O4821_72","operation":{"type":"pinch","target":{"x":540,"y":1200},"direction":"expand","amount":"small"}}
 ```
 
-- **坐标手势**：`double_tap` 只在 `target:{x,y}` 完成两次接触；`pinch` 以 `target` 为两触点固定中点，`direction` 取 `expand`（张开）或 `contract`（收拢），`amount` 取 `small`/`normal`（省略 `normal`）。坐标是 `O.screen` 原始像素，不是 JPEG 像素；用图取点时按图内 `screen.width/height` 与图像尺寸换算。一次调用消费一个 `O` 并只派发一项手势；应用决定实际缩放比例，效果请用返回的 `O`、`snap` 或 `wait_for` 核验。
+- **坐标手势**：`double_tap` 只在 `target:{x,y}` 完成两次接触；`pinch` 以 `target` 为两触点固定中点，`direction` 取 `expand`（张开）或 `contract`（收拢），`amount` 取 `small`/`normal`（省略 `normal`）。坐标是 `O.screen` 原始像素，不是 JPEG 像素；用图取点时按 §3.4 从 JPEG 回投到原屏。一次调用消费一个 `O` 并只派发一项手势；应用决定实际缩放比例，效果请用返回的 `O`、`snap` 或 `wait_for` 核验。
 - **智能定位与重试**：遇到静态 `422` 拒绝且 `error.details.candidates` 非空时，先根据行、父节点、附近文案和前后台关系确认候选符合原意，再用其 `executable=true` 的 `ref` 和**同一个 O + 新 P** 重试。重叠按钮可能都可执行，不能按列表顺序盲选。实际接收者由设备决定，点击后应核对业务效果；`422 unsupported_node_action`（`reason=no_interactive_ancestor`）若给出 `error.details.target_center`，可用原 O + 新 P 发起坐标点击（不传 `bubble`）。坐标手势的静态 `422`（`invalid_coordinates`/`invalid_target`/`ambiguous_point`/`no_safe_trajectory`）同样保留 `O`，可换坐标或显式换档后用新 `P` 重试。
 - **文字输入**。默认只写（`auto_submit=false`），适用于填表、草稿和清空，无需先 `tap`。显式 `auto_submit=true` 才可传 `submit_ref`，否则返回 `422 invalid_request`。自动提交默认用 ENTER，也可指定按钮 `submit_ref="n..."`。两者都在写入确认后独立复核原框、全文和提交上下文，最多提交一次。
 - **先看整体结果，再看阶段**。纯写入省略 `text_input`；写入获接受但读回不符/不可用时仍为 `executed` 并附后观察与 `text_readback_*` warning。自动提交读回失败或提交复核失败返回 `partial`（`409 text_submit_not_executed`、`text_input={write:executed,submit:not_executed}`），优先使用返回的新 ready O 与 warning 核对现场，只补缺失的提交，勿重放文字或盲目补交。`focus_unconfirmed`（聚焦点击已派发、未写入）可能直接返回新页面 `ready O` 且省略 `recovery`；失败、重放或 `status(P)` 按 `observe(P, retired)` 处理。
@@ -300,22 +300,33 @@ $newOid = $wait.observation.id
 - **各层超时对齐**：服务端工作位期限为 `timeout_s + 90s`，单请求 HTTP 写期限扩到 `timeout_s + 110s`（全局 `WriteTimeout=90s` 对其他请求不变，错误写入收敛 15s）；未显式设 `client.Config.Timeout` 的 Go 客户端与手机 MCP 对 `Shell` 自动使用 `timeout_s + 150s`（其他工具 90s）；宿主侧建议保留至少 `timeout_s + 160s` 余量。
 - **租期与恢复**：运行期间 `session.expires_at` 取 `max(常规租期, 工作位临时保护截止)`；越过派发标记后的首次结案解除临时保护，并按 `settle_at + 20min` 一次性、单调补足常规租期（`settle_at` 不晚于工作截止，已有更长租期不缩短）。宿主先取消但服务仍受管时用原 `P` 调 `status(P)` 查真实结局；仅当 `termination=unknown` / `shell_result_unconfirmed` 时用下一次 `observe` 核验现场。`status`/`inspect`/`diagnose`/`end`/STOP 在命令运行期间始终畅通。
 
-### 3.4 `snap` 立即查看当前画面
+### 3.4 `snap` 查看全屏与局部细节
 
-仅需确认弹窗遮挡、画布图像或布局时，无需取树即可直接截当前屏：
+只需要图像时，用新的操作 ID 发送 `snap`。例如要确认某个商品的价格仍在原位置，使用该次观察中的节点编号并打开严格重验。示例沿用 §3 的请求头，每次调用须换用新的 `X-Mobile-Use-Operation`。
 
 ```powershell
 $snap = Invoke-RestMethod http://127.0.0.1:18881/api/snap -Method Post `
-  -Headers $headers -ContentType 'application/json' -Body '{"reference":"O4821_72"}'
-$snap.operation_id       # 本次 P
-$snap.image.width        # 输出 JPEG 像素尺寸
-$snap.image.screen       # 准入时会话绑定显示的几何快照
-[IO.File]::WriteAllBytes("snap.jpg", [Convert]::FromBase64String($snap.image.base64))
+  -Headers $headers -ContentType 'application/json' `
+  -Body '{"reference":"O4821_72","node":"n20","strict":true}'
+$snap.operation_id
+$snap.image.screen    # 完整显示几何
+$snap.image.crop      # 局部图的原屏边界
+$snap.image.width     # JPEG 宽度
+$jpeg = [Convert]::FromBase64String($snap.image.base64)
 ```
 
-- **只读不消费**：不读树、不发布新 `O`、不认领原 `O`（前序工作可能消费它，后续动作仍须使用当前有效的 ready `O`）；引用通过准入后按 20min 续租。MCP `text` 通道写作单行 `image <W>x<H> read_only screen=<W>x<H>[@<display_id>] [at=<HH:MM:SS>]`。
-- **响应与重放**：成功仅含 `operation_id` 与顶层 `image`（`read_only=true`、`media_type=image/jpeg`）；重复 `P` 或 `status(P)` 只回无图操作摘要。需同时取树和图用 `observe(image=true)`，条件就绪后取图用 `wait_for(image=true)`。
-- **失败码**：`display_unavailable`、`stale_screen`、`image_capture_failed`、`image_stale`、`control_revoked` 等；取消请求仅终止本次读取，不撤销会话。
+- 整屏用 `{"reference":"O4821_72"}`。节点默认读取原观察所在位置的实时画面，折叠节点可能包含近旁被吸收的标签。`inspect` 里的详细编号也可直接传给 `node`。只有 `strict=true` 再读一次树，核对身份和双向 95% 覆盖率。严格重验不追踪新位置。
+- 已知原屏矩形时用 `{"reference":"O4821_72","region":[120,360,960,1080]}`。要看上、中、下区域时传 `"top"`、`"middle"`、`"bottom"`，均覆盖全宽和约 40% 屏高。全屏与预设也可用当前会话的 `P`。`node` 与 `region` 互斥。
+- 成功首响只交付顶层 `image` 和本次 `operation_id`。整屏图省略 `crop`。局部图如 `"crop":[120,360,960,1080]`，对应 840×720 JPEG。两种 MCP 文本行示例如下。
+
+```text
+image 461x1024 read_only screen=1080x2400@115 at=09:08:12
+image 840x720 read_only screen=1080x2400@115 crop=[120,360,960,1080] at=09:08:13
+```
+
+回投时按 `crop` 的实际宽、高除以各自的 JPEG 尺寸，乘以图中位置，再加左、上偏移。整屏图按整个 `screen` 计算。上例局部图的几何中心 (420,360) 对应原屏 (540,720)。像素索引按中心换算，详见[接口契约 §5.1](interface.md#51-post-apisnap)。
+
+读图取位后按 20 分钟续租，不发布或消费 `O`。后续输入仍须使用同屏的有效 ready `O`。`invalid_coordinates` 时核对原屏边界。`stale_screen` 或 `target_changed` 时重新观察并选取。取消只终止本次读取，失败、重复 `P` 或 `status(P)` 均无图。需要公开树和图时用 `observe(image=true)`，需要条件就绪时用 `wait_for(image=true)`。
 
 ### 3.5 `watch` 连续观察动态画面
 
@@ -410,7 +421,7 @@ $act.act_watch.capture_to_observation_ms       # 采样结束到最终树确定
 $accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
     Authorization           = "Bearer $accessToken"
-    'X-Mobile-Use-Contract' = '62'
+    'X-Mobile-Use-Contract' = '63'
 }
 $start = Invoke-RestMethod http://127.0.0.1:18881/api/start -Method Post `
   -Headers $headers -ContentType 'application/json' -Body '{}'

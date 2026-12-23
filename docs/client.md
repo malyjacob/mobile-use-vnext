@@ -20,7 +20,7 @@ instance, err := c.Discover(ctx)
 ```
 
 - **`Discover(ctx)`**：仅发起两次只读请求 —— `GET /health`（获取服务实例、契约版本与发行版本）与 `POST /api/status {}`（获取 `can_start`、`blocking_code`、本 Agent 的 `session`、`start_operation_id` 与 `cleanup`），不生成 `P`、不续租、不建会话。
-- **契约与准入**：当前共同契约为 `"62"`（不等时返回 `contract_mismatch`，客户端不自动刷新版本或重发）。端口可达或 `/health` 正常均不等于 `can_start=true`。
+- **契约与准入**：当前共同契约为 `"63"`（不等时返回 `contract_mismatch`，客户端不自动刷新版本或重发）。端口可达或 `/health` 正常均不等于 `can_start=true`。
 
 <details>
 <summary>展开查看：客户端观察树、基线池与 ReadApply 还原规则</summary>
@@ -79,7 +79,7 @@ type Response struct {
 | `Start` | 无 | 是 | 启动会话并取首个 full 观察 |
 | `Status` | `reference`（`""` 表无引用） | 否 | 只读查准入、`O` 或 `P`（5 种 `app` 变更可返回定格 `AppView`） |
 | `Observe` | `*protocol.ObserveRequest` | 是 | 支持 `full` / `image` / `wait_ms` |
-| `Snap` | `*protocol.SnapRequest` | 是 | 单张只读图，不读树不发 `O` |
+| `Snap` | `*protocol.SnapRequest` | 是 | 单张只读图，仅严格节点重验读树，不发 `O` |
 | `Watch` | `*protocol.WatchRequest` | 是 | `fps` 0.5/1/2（默认 1）、`frames` 2–12（默认 6）；单次返回分镜 JPEG 与 `watch` 摘要，成功必须同时具备 `Watch` 与 `Image` |
 | `WaitFor` | `*protocol.WaitForRequest` | 是 | `TimeoutSeconds` 1–40（`stable=true` ≥2）；`QueryMode` 为 `""`/`literal`/`regex`（省略等价 `literal`）；单次请求最长可达 `TimeoutSeconds + 35s`（默认 90s 覆盖） |
 | `Act` | `*protocol.ActRequest` | 是 | 支持 8 类分支与可选 `watch`（连拍计划）；`bubble`/`auto_submit` 使用 presence-aware 结构；`key` 分支的 `modifiers` 使用 presence-aware 切片；`double_tap` 只编码坐标 `target`；`pinch` 的 `Direction` 只接受 `expand`/`contract`（不接 scroll 四方向）、`Amount` 为 `small`/`normal`（省略按 `normal` 编码） |
@@ -143,6 +143,19 @@ type Error struct {
 - **观察附图（`observe`/`act` 且 `image=true`）**：解码一次 `observation.image.base64` 至 `Response.Image`（`Data` 为 JPEG 字节、`MediaType="image/jpeg"`，元数据来自 `observation.image`），随后**清空 `Base64` 载体**（结构化与可读文本均不再携带 base64）。
   - 核心树有效而图片失败：`observation.status=partial`、`missing=["image"]`、`image.error.code` 为 `image_capture_failed`/`image_encode_failed`/`image_too_large`/`image_stale`。
   - 图片成功而核心树失败：无新 `O`，`image.read_only=true`，不可作为输入依据。客户端不缓存图片，不提供历史图片补取。
-- **只读截图（`Client.Snap`）**：发送 `POST /api/snap`（仅 `reference`），成功仅带顶层 `image`（解码至 `Response.Image` 后清空 `Result.Image.Base64`）。校验必须有有效 `captured_at`、正整数输出 `width`/`height`、`media_type="image/jpeg"`、`read_only=true`、合法 `screen` 与非空 base64；顶层 `image` 与 `observation.image`/`error`/`outcome`/`observation` 同框，或字段缺失/`null`/越界均按 `invalid_response` 拒绝。重复 `P`、`status(P)` 与失败结果均无图片。
+- **只读截图（`Client.Snap`）** 通过 `POST /api/snap` 取当前帧。以下请求分别示范全屏、严格节点、原屏矩形与预设。`Node` 与 `Region` 互斥。只有 `Node` 允许 `Strict`，`nil` 与 `new(false)` 都按原位置直接取图。严格模式重验一次，失败不跟随目标移动。节点或矩形使用保留的 O，预设和全屏也可用当前会话 P。
+
+  ```go
+  requests := []*protocol.SnapRequest{
+      {Reference: "O1"},
+      {Reference: "O1", Node: new("n20"), Strict: new(true)},
+      {Reference: "O1", Region: &protocol.SnapRegion{Rect: &protocol.Bounds{Left: 120, Top: 360, Right: 960, Bottom: 1080}}},
+      {Reference: "P1", Region: &protocol.SnapRegion{Preset: "middle"}},
+  }
+  ```
+
+  首响 `Response.Image.Data` 是 JPEG 字节，`Result.Image.Base64` 已清空。`Response.Image.Crop` 和 `Result.Image.Crop` 均为原屏选区，全屏为 `nil`。例如 1080×2400 整屏图为 461×1024，上例矩形图为 840×720，左上对应原屏 (120,360)。按[图像回投规则](interface.md#51-post-apisnap)分别换算两轴并加上原点。读图不产生输入授权。
+
+  客户端核对 `captured_at`、`read_only=true`、`media_type="image/jpeg"`、`screen`、选区、长边与 JPEG 实际尺寸。局部图缺少 `crop`、矩形或预设与请求不符、全屏或其他图片带 `crop`、图与错误或观察同框，均按 `invalid_response` 拒绝。重复 `P`、`status(P)` 和失败结果无图。`stale_screen` 或 `target_changed` 后可重新观察再选取目标。
 - **连续观察（`Client.Watch`）**：发送 `POST /api/watch`（`reference` 与可选 `fps`/`frames`）。成功首响必须同时具备合法的 `Result.Watch` 摘要与顶层 `image`（分镜 JPEG，长边 ≤`2048px`）；客户端解码至 `Response.Image` 后清空 `Result.Image.Base64`，摘要保留 `fps`/`requested_frames`/`captured_frames`/`dropped_frames`/`cols`/`rows`/`elapsed_ms`/`frame_offsets_ms`。只有图片而无 `Watch` 摘要按 `invalid_response` 拒绝；只有 `Watch` 的重复 `P`/`status(P)` 冻结摘要与失败结果均不伪造图片。
 - **动作后连拍（`Client.Act` 且 `watch`）**：请求编码拒绝 `watch` 与 `image=true` 同发。首次成功响应的顶层 `image` 仅与 `outcome=executed`、`act_watch.status=complete` 同框（可同时携带 `observation`，含 `status=failed` 的 503 树失败）；客户端解码至 `Response.Image` 后清空载体。`act_watch=failed` 或 `not_started`、顶层 `error` 与图片同框，或 `act_watch` 缺失均按 `invalid_response` 拒绝；重复 `P`/`status(P)` 只回 `act_watch` 摘要，不带图片。

@@ -6,6 +6,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/jpeg"
 	"net/http"
 	"strings"
 	"testing"
@@ -15,7 +17,15 @@ import (
 	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
 )
 
-const snapTestImageBase64 = "77u/77u/77u/AAECAwQ="
+func snapJPEGBase64(w, h int) string {
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, image.NewGray(image.Rect(0, 0, w, h)), nil); err != nil {
+		panic(err)
+	}
+	return base64.StdEncoding.EncodeToString(buf.Bytes())
+}
+
+var snapTestImageBase64 = snapJPEGBase64(461, 1024)
 
 func snapTestImageBytes(t *testing.T) []byte {
 	t.Helper()
@@ -230,7 +240,7 @@ func TestSnapCancellationDropsKnownCommitResult(t *testing.T) {
 	}
 }
 
-// TestSnapStructuredSchemaIsClosed pins the one admitted member and the read
+// TestSnapStructuredSchemaIsClosed pins the admitted members and the read
 // path of the deployed tool definition.
 func TestSnapStructuredSchemaIsClosed(t *testing.T) {
 	definition := testDefinitionByName(t, "snap")
@@ -249,10 +259,73 @@ func TestSnapStructuredSchemaIsClosed(t *testing.T) {
 	if len(schema.Required) != 1 || schema.Required[0] != "reference" {
 		t.Fatalf("snap required = %v", schema.Required)
 	}
-	if len(schema.Properties) != 1 || schema.Properties["reference"] == nil {
+	if len(schema.Properties) != 4 || schema.Properties["reference"] == nil || schema.Properties["region"] == nil || schema.Properties["node"] == nil || schema.Properties["strict"] == nil {
 		t.Fatalf("snap properties = %v", schema.Properties)
 	}
 	if !definition.snap || definition.readOnly {
 		t.Fatalf("snap definition = snap=%v readOnly=%v", definition.snap, definition.readOnly)
+	}
+}
+
+func TestSnapLocalProjectionAndForwarding(t *testing.T) {
+	for _, tc := range []struct {
+		args                          string
+		w, h, width, height, rotation int
+		crop, line                    string
+	}{
+		{`{"reference":"O1","node":"n20","strict":false}`, 148, 106, 1080, 2400, 0, "[932,2294,1080,2400]", "image 148x106 read_only screen=1080x2400@115 crop=[932,2294,1080,2400] at=09:08:13"},
+		{`{"reference":"P1","region":"middle"}`, 1024, 910, 1080, 2400, 0, "[0,720,1080,1680]", "image 1024x910 read_only screen=1080x2400@115 crop=[0,720,1080,1680] at=09:08:13"},
+		{`{"reference":"O1","region":[600,100,1800,900]}`, 1024, 683, 2400, 1080, 1, "[600,100,1800,900]", "image 1024x683 read_only screen=2400x1080@115 rot=1 crop=[600,100,1800,900] at=09:08:13"},
+	} {
+		fake := newTestDeviceService(t)
+		fake.setHandler("snap", func(w http.ResponseWriter, r *http.Request, body string) {
+			if body != tc.args {
+				t.Errorf("selector lost: %s", body)
+			}
+			writeTestJSON(w, 200, fmt.Sprintf(`{"operation_id":%q,"image":{"width":%d,"height":%d,"media_type":"image/jpeg","read_only":true,"screen":{"width":%d,"height":%d,"rotation":%d,"display_id":115},"captured_at":"2026-12-24T09:08:13+08:00","crop":%s,"base64":%q}}`, testOperationHeader(r), tc.w, tc.h, tc.width, tc.height, tc.rotation, tc.crop, snapJPEGBase64(tc.w, tc.h)))
+		})
+		a := &adapter{client: newTestDeviceClient(t, fake)}
+		exec := a.run(t.Context(), testDefinitionByName(t, "snap"), []byte(tc.args))
+		if exec.isError("snap") {
+			t.Fatalf("snap failed: %+v", exec.result)
+		}
+		for _, mode := range []ResultMode{ResultModeText, ResultModeBoth, ResultModeStructured} {
+			out := projectExecution(exec, "snap", mode)
+			if out.IsError || len(testImageContents(out)) != 1 {
+				t.Fatal("image delivery")
+			}
+			if mode != ResultModeStructured {
+				line := testTextContent(t, out)
+				if !strings.Contains(line, "\n"+tc.line+"\nend result") || strings.Contains(line, "json v1") {
+					t.Fatal(line)
+				}
+			}
+			if mode != ResultModeText {
+				raw, _ := json.Marshal(testStructuredObject(t, out)["image"])
+				if !strings.Contains(string(raw), `"crop":`+tc.crop) || strings.Contains(string(raw), "base64") {
+					t.Fatal("structured metadata")
+				}
+			}
+		}
+	}
+}
+
+func TestSnapInvalidImageLosesCropBeforeProjection(t *testing.T) {
+	fake := newTestDeviceService(t)
+	fake.setHandler("snap", func(w http.ResponseWriter, r *http.Request, _ string) {
+		body := strings.Replace(snapSuccessBody(testOperationHeader(r)), `"base64":`, `"crop":[0,0,1080,2400],"base64":`, 1)
+		writeTestJSON(w, 200, body)
+	})
+	a := &adapter{client: newTestDeviceClient(t, fake)}
+	exec := a.run(t.Context(), testDefinitionByName(t, "snap"), []byte(`{"reference":"O1","region":"top"}`))
+	if !exec.isError("snap") || exec.result.Error == nil || exec.result.Error.Code != client.ErrorResponse {
+		t.Fatal("wrong crop accepted")
+	}
+	for _, mode := range []ResultMode{ResultModeBoth, ResultModeText, ResultModeStructured} {
+		out := projectExecution(exec, "snap", mode)
+		data, _ := json.Marshal(out)
+		if !out.IsError || len(testImageContents(out)) != 0 || bytes.Contains(data, []byte("crop")) || bytes.Contains(data, []byte(`"image"`)) || bytes.Contains(data, []byte("base64")) {
+			t.Fatalf("mode=%v retained the rejected image", mode)
+		}
 	}
 }

@@ -372,9 +372,11 @@ Set image=true when you need both the new tree and its appearance. wait_ms delay
 		name: "snap",
 		description: `Capture one screenshot for a visual question the tree leaves open, such as a color or icon. Even visual_change=unchanged can miss fine details. Skip the capture if you already have the evidence you need. A retained O or P from the active session selects the display. Even with an older reference, the image shows the screen once admitted to the work slot.
 
+Omit node and region for the full screen. With O, choose a node at its original position or a rectangle in original screen pixels. With O or P, choose a vertical band. A node may include folded content. strict=true checks identity and position once before capture and can reject a changed target. It never follows movement.
+
 If you already plan to call act, wait_for, or observe and need the resulting appearance, set image=true on that call. Use watch only when the sequence or a fleeting event matters.
 
-If device work is active, snap waits in the read-only FIFO (6 items, 45s; queue_full/queue_timeout returns device_busy). Renews the lease on admission (not while queued) and leaves O unchanged. Map scaled JPEG coordinates to the reported screen dimensions before acting. If the UI has changed, refresh the tree. Replay and status(P) omit the image.`,
+If device work is active, snap waits in the read-only FIFO (6 items, 45s; queue_full/queue_timeout returns device_busy). Renews the lease on admission (not while queued) and leaves O unchanged. Map JPEG coordinates through image.crop (full screen if absent) before acting. If the UI has changed, refresh the tree. Replay and status(P) omit the image.`,
 		schema: json.RawMessage(`{
   "type": "object",
   "properties": {
@@ -384,6 +386,22 @@ If device work is active, snap waits in the read-only FIFO (6 items, 45s; queue_
       "maxLength": 64,
       "pattern": "^[OP]",
       "description": "Full O or P of the active session. Captures the screen once admitted, even with an older reference. Leaves the ready O unchanged."
+    },
+    "node": {
+      "type": "string",
+      "pattern": "^n[1-9][0-9]*$",
+      "description": "Node ref from the referenced O. Excludes region."
+    },
+    "strict": {
+      "type": "boolean",
+      "description": "Only with node. Verify against one live tree before capture. Defaults to false."
+    },
+    "region": {
+      "description": "Full-width 40% band with overlap, or [left,top,right,bottom) in O screen pixels. Excludes node.",
+      "oneOf": [
+        {"type":"string","enum":["top","middle","bottom"]},
+        {"type":"array","items":{"type":"integer"},"minItems":4,"maxItems":4}
+      ]
     }
   },
   "required": [

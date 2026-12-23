@@ -338,6 +338,8 @@ type Projection struct {
 	// revalidation still need their raw evidence to keep the reading ancestry
 	// stable.
 	ContextSource map[string]int
+	// Crops contains only expanded compact leaves of this exact candidate.
+	Crops map[string]protocol.Bounds
 }
 
 // Projector builds the public tree and keeps conservative ref continuity.
@@ -375,6 +377,12 @@ type Differ interface {
 // start; the engine alone decides whether the image belongs to an observation.
 type ImageEncoder interface {
 	Encode(source device.ImageSource, display device.Display, maxLongSide, quality, maxBytes int) (*protocol.ImageMeta, []byte, error)
+}
+
+// CropEncoder is an optional capability. A local request must never fall back
+// to the full-screen encoder.
+type CropEncoder interface {
+	EncodeCrop(source device.ImageSource, display device.Display, crop protocol.Bounds, maxLongSide, quality, maxBytes int) (*protocol.ImageMeta, []byte, error)
 }
 
 // Option customizes engine capabilities that are not part of every test.

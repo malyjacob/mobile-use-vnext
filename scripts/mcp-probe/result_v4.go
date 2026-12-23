@@ -154,6 +154,9 @@ func decodeResultText(text string) (*decodedTextResult, *checkError) {
 	if err := json.Unmarshal(encoded, &view); err != nil {
 		return nil, failf("text_result_unusable")
 	}
+	if failure := checkCropPaths(parser.object); failure != nil {
+		return nil, failure
+	}
 	return &decodedTextResult{
 		view:    view,
 		isError: !header.Ok,
@@ -928,6 +931,7 @@ func (p *v4Parser) decodeImage(line, prefix string, path []string) *checkError {
 	haveRotation := false
 	var screen map[string]any
 	var screenWidth, screenHeight int
+	var crop *[4]int
 	var mediaType string
 	readOnly := false
 	capturedAt := ""
@@ -964,6 +968,17 @@ func (p *v4Parser) decodeImage(line, prefix string, path []string) *checkError {
 				return failure
 			}
 			haveRotation = true
+		case strings.HasPrefix(token, "crop="):
+			var b [4]int
+			value := strings.TrimPrefix(token, "crop=")
+			if prefix != "image" || screen == nil || json.Unmarshal([]byte(value), &b) != nil || !validCrop(b, screenWidth, screenHeight) {
+				return failf("text_result_image_crop_invalid")
+			}
+			canonical, _ := json.Marshal(b)
+			if string(canonical) != value {
+				return failf("text_result_image_crop_invalid")
+			}
+			crop = &b
 		case strings.HasPrefix(token, "at="):
 			capturedAt = strings.TrimPrefix(token, "at=")
 			if !validTimeToken(capturedAt) {
@@ -977,6 +992,14 @@ func (p *v4Parser) decodeImage(line, prefix string, path []string) *checkError {
 			}
 			haveGeometry = true
 			_ = display
+		}
+	}
+	if crop != nil {
+		if !readOnly || !haveGeometry || capturedAt == "" {
+			return failf("text_result_image_crop_invalid")
+		}
+		if failure := p.set(append(path, "crop"), *crop); failure != nil {
+			return failure
 		}
 	}
 	if haveGeometry {
@@ -1028,8 +1051,10 @@ func imageTokenRank(token string) (int, bool) {
 		return 3, true
 	case strings.HasPrefix(token, "rot="):
 		return 4, true
-	case strings.HasPrefix(token, "at="):
+	case strings.HasPrefix(token, "crop="):
 		return 5, true
+	case strings.HasPrefix(token, "at="):
+		return 6, true
 	case looksLikeGeometryToken(token):
 		return 0, true
 	default:

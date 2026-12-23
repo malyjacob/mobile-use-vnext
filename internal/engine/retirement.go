@@ -181,14 +181,15 @@ func (e *Engine) freezeWorkLocked(work *workState) {
 		return
 	}
 	// The authority seen before the freeze marker distinguishes the tool's own
-	// work deadline from a revocation for an accepted act burst.
-	authorityHeld := e.workAuthorizedIgnoringDeadlineLocked(work, time.Now())
+	// work deadline from a revocation for read-only images and act bursts.
+	now := time.Now()
+	authorityHeld := e.workAuthorizedIgnoringDeadlineLocked(work, now)
 	work.Revoked = true
 	if op := e.operations[work.OperationID]; op != nil && op.State == OperationRunning {
-		op.State, op.FinishedAt = OperationFinished, time.Now()
+		op.State, op.FinishedAt = OperationFinished, now
 		defer finishWarningsLocked(op)
 		if isReadOnlyImageWork(op.Kind) {
-			e.freezeImageReadLocked(op, work)
+			freezeImageReadLocked(op, work, authorityHeld)
 			e.recordSessionLastWorkLocked(op, controlCodeOf(op), op.FinishedAt)
 			return
 		}
@@ -265,8 +266,8 @@ func (e *Engine) freezeWorkLocked(work *workState) {
 // order as the image commit decision: session revocation and lease first, then
 // the caller's cancellation and this tool's own deadline. It never writes an
 // action outcome and never invents a recovery step.
-func (e *Engine) freezeImageReadLocked(op *operationState, work *workState) {
-	phase, apiErr := e.imageReadUncommittedOutcomeLocked(work, time.Now())
+func freezeImageReadLocked(op *operationState, work *workState, authorityHeld bool) {
+	phase, apiErr := imageReadOutcome(work, op.FinishedAt, authorityHeld)
 	if phase == "" {
 		phase, apiErr = "revoked", protocol.NewError(409, protocol.CodeStopped, "原会话已撤销")
 	}

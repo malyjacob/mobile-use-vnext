@@ -26,6 +26,7 @@ const (
 	probeUnknownObservation  = "Oprobe-unknown"
 	probeEmptyQuery          = "com.mobileuse.probe.no-such-application"
 
+	suiteSnap         = "snap"
 	suiteSmoke        = "smoke"
 	suiteAppLifecycle = "app-lifecycle"
 
@@ -123,6 +124,14 @@ func (p *probe) runChecks(ctx context.Context) bool {
 			p.cleanupOwnedSession(ctx, start.OperationID)
 		}
 	}()
+	if p.suiteMode() == suiteSnap {
+		run := &snapRun{probe: p, ctx: ctx, start: start}
+		if failure := run.check(); failure != nil {
+			p.reporter.fail("snap_suite", failure.reason, failure.fields...)
+		}
+		cleanupNeeded = !p.sessionClosed
+		return false
+	}
 	if !p.appQueryChecks(ctx, start.OperationID) {
 		return false
 	}
@@ -187,7 +196,18 @@ func (p *probe) call(ctx context.Context, name string, arguments any) (*callResu
 	if mode == "" {
 		mode = resultModeBoth
 	}
-	return project(result, mode, requestRefOf(arguments))
+	out, failure := project(result, mode, requestRefOf(arguments))
+	if failure != nil {
+		return nil, failure
+	}
+	if name == "snap" {
+		if failure := checkSnapDelivery(out, arguments); failure != nil {
+			return nil, failure
+		}
+	} else if out.view.Image != nil && out.view.Image.Crop != nil {
+		return nil, failf("unexpected_image_crop")
+	}
+	return out, nil
 }
 
 // requestRefOf extracts the single-call reference from the already decoded
@@ -502,6 +522,10 @@ func checkSchemas(tools []*sdk.Tool) *checkError {
 		case "app":
 			if failure := checkAppSchema(schema, tree); failure != nil {
 				return failure
+			}
+		case "snap":
+			if !sameStringSet(schema.Required, []string{"reference"}) || len(schema.Properties) != 4 || schema.Properties["region"] == nil || schema.Properties["strict"] == nil || schema.Properties["node"] == nil {
+				return failf("snap_schema_mismatch")
 			}
 		case "watch":
 			if failure := checkWatchSchema(tool, encoded); failure != nil {
