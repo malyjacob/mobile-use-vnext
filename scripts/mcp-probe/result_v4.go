@@ -309,7 +309,7 @@ func v4Split(rest string) ([]string, *checkError) {
 
 func isV4BlockHeader(line string) bool {
 	for _, prefix := range []string{
-		"tree v6 ", "inspect v4 ", "shell v2 ", "shell v1 ", "timeline v1 ",
+		treeBlockPrefix, "inspect v4 ", "shell v2 ", "shell v1 ", "timeline v1 ",
 		"app_items v1 ", "app_tasks v1 ",
 	} {
 		if strings.HasPrefix(line, prefix) {
@@ -336,7 +336,7 @@ func isForeignV4BlockHeader(line string) bool {
 func (p *v4Parser) decodeBlock(lines []string, start int) (int, *checkError) {
 	line := lines[start]
 	switch {
-	case strings.HasPrefix(line, "tree v6 "):
+	case strings.HasPrefix(line, treeBlockPrefix):
 		if failure := p.enter(15); failure != nil {
 			return 0, failure
 		}

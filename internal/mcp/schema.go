@@ -225,12 +225,12 @@ The obs line identifies the observation and its context:
 Reading nodes:
 - n<ref> identifies a node. Use it as the target ref where supported.
 - An omitted role defaults to text when the first item after the ref is a quoted string, otherwise to view.
-- root and scroll show bounds l,t,r,b. Other nodes show center x,y.
-- @ matches the nearest ancestor's geometry. - means unknown geometry.
+- Only root and scroll show bounds l,t,r,b.
+- @ matches the nearest ancestor with bounds. - means unknown geometry.
 - button, input, and scroll imply tap, text, and swipe respectively.
 - !tap, !text, and !swipe indicate missing capabilities.
 - tap_confidence grades a node's own tap. On a full node with tap, omission means native (reported clickable). declared means the app advertises a click. inferred means the layout suggests a tap. Nodes without tap have no grade. All three can receive bubbled taps.
-- Use inspect(node="n<ref>") or inspect(query="...") for detailed bounds, truncated text, or additional context.
+- Use inspect(node="n<ref>") or inspect(query="...") on the same O for detailed bounds, ambiguous positions, or truncated text.
 
 Reading tree updates:
 - A full tree is a complete baseline.

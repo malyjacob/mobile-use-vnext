@@ -507,7 +507,7 @@ func readPlainR(ref string, role protocol.Role, children ...*protocol.ReadNode) 
 func legacyPackedCompactTree(tree *protocol.Tree) *protocol.ReadTree {
 	read := &protocol.ReadTree{
 		Format: "full", Scope: protocol.Scope, View: protocol.ViewCompact,
-		Root: projectLegacyCompactNode(tree.Root, newCompactProjection(tree.Root), nil),
+		Root: projectLegacyCompactNode(tree.Root),
 	}
 	return PackTree(read)
 }

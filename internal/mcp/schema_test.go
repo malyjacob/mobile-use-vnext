@@ -43,13 +43,14 @@ func TestServerInstructionsAreCallerOriented(t *testing.T) {
 		"FIFO (6 items, 45s", "queue_full", "queue_timeout", "phase=queued", "once admitted",
 		"matched_base", "text_focus_conflict", "text_readback_mismatch", "text_readback_unavailable", "focus_unconfirmed",
 		"Keep full=false by default", "base=_72 is display shorthand only", "independently", "observe(full=true)",
-		"l,t,r,b", "center x,y", "@ matches", "unknown geometry", "status(P)",
+		"Only root and scroll show bounds l,t,r,b", "ambiguous positions", "@ matches", "unknown geometry", "status(P)",
 	} {
 		if !strings.Contains(instructions, required) {
 			t.Errorf("server instructions lack %q", required)
 		}
 	}
 	for _, retired := range []string{
+		"center x,y",
 		"result v4 <ok|err>",
 		"json v1",
 		"tap,long_press,text,swipe",

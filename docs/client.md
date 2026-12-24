@@ -20,15 +20,16 @@ instance, err := c.Discover(ctx)
 ```
 
 - **`Discover(ctx)`**：仅发起两次只读请求 —— `GET /health`（获取服务实例、契约版本与发行版本）与 `POST /api/status {}`（获取 `can_start`、`blocking_code`、本 Agent 的 `session`、`start_operation_id` 与 `cleanup`），不生成 `P`、不续租、不建会话。
-- **契约与准入**：当前共同契约为 `"63"`（不等时返回 `contract_mismatch`，客户端不自动刷新版本或重发）。端口可达或 `/health` 正常均不等于 `can_start=true`。
+- **契约与准入**：当前共同契约为 `"64"`（不等时返回 `contract_mismatch`，客户端不自动刷新版本或重发）。端口可达或 `/health` 正常均不等于 `can_start=true`。
 
 <details>
 <summary>展开查看：客户端观察树、基线池与 ReadApply 还原规则</summary>
 
-- 公开树与 `detailed` 补看共用完整节点的布尔默认/unknown 规则，信封不携带 `defaults`。compact 中 `root`/`scroll` 已知几何为四元矩形，其余角色为二元中心点；`detailed` 始终为四元矩形。delta 的 `set` 显式保留 `false`/`0`/`""`/`[]`/`null`，`bounds` 按同角色规则写中心点或矩形；五块作为固定基线的原子最终图声明，支持存续节点迁移与新增组装父。
+- compact 与 `detailed` 共用完整节点的布尔默认与未知值规则，信封不携带 `defaults`。仅 `root` 和 `scroll` 在 compact 交付已知四元矩形。其他角色已知时省略 `bounds`，补看 `inspect` 可取得四元矩形。两种视图的位置未知都写 `null`。
+- delta 的五块按指定 full 原子还原。`set` 保留显式 `false`、`0`、`""`、`[]` 和 `null`。`set.bounds` 缺席表示未修改，`"hidden"` 表示普通节点已知但不交付，`null` 表示未知，四元矩形仅用于 `root` 和 `scroll`。应用时须按角色复核几何，支持存续节点迁移与新增组装父。普通节点只改变已知位置且其他投影相同时，可以收到空差分。
 - `protocol.Node` 和 `ReadNode` 的 `TapConfidence` 只对自身 `tap` 有意义。解码完整节点时，有点击而省略的等级恢复为 `protocol.TapNative`，无点击则为空。应用声明和结构推断分别用 `TapDeclared`、`TapInferred` 表达。错误详情的 `candidates` 保留映射形式，对每个候选的完整动作集应用同一规则。
 - `SetNode` 和 `ReadSetNode` 用 `Field[*TapConfidence]` 区分沿用、清空和赋值。`Set=false` 沿用指定 full，`Set=true, Value=nil` 表示清除，非空指针可显式恢复 `native`。新增和删除点击必须同时更新等级。`Apply` 与 `ReadApply` 校验最终配对并保留原基线。同号角色变化使对应基线失效，升级契约后应重新取 full。
-- 服务端维护 1 条当前基线（跨度 1–12）与至多 4 条备用 full（跨度 1–10），要求同会话 origin、同目标显示 ID/代次且采集龄 `< 180s`；备用 full 选回后从下一次发布起成为当前基线。调用方需留存所有仍可能被引用的已确认 full 树（按 `delta.base` 独立应用，不叠加到上一份 delta）。服务按同一采集下实际 `tree v6` UTF-8 字节选最短合格（`< 80%`）差分，平手优先当前基线、再取较新 revision。
+- 服务端维护 1 条当前基线（跨度 1–12）与至多 4 条备用 full（跨度 1–10），要求同会话 origin、同目标显示 ID/代次且采集龄 `< 180s`；备用 full 选回后从下一次发布起成为当前基线。调用方需留存所有仍可能被引用的已确认 full 树（按 `delta.base` 独立应用，不叠加到上一份 delta）。服务按同一采集下实际 `tree v7` UTF-8 字节选最短合格（`< 80%`）差分，平手优先当前基线、再取较新 revision。
 - `observe(P)` 与 `full=true` 强制 full；基线在池内时可通过 `inspect(reference=base)` 回看。使用 `observation.ReadApply` 时，历史 full 与 `add`/`replace` 定义中的折叠链会展开为普通节点定义。格式细则见 [接口契约](interface.md)。
 
 </details>

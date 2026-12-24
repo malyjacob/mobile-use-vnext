@@ -78,7 +78,7 @@ func TestObservationChangesRejectInvalidEncoding(t *testing.T) {
 }
 
 func TestObservationChangesPreserveNestedHintsAndExtensions(t *testing.T) {
-	tree := compactTreeWithChild(RoleInput, PointBounds(5, 10))
+	tree := compactTreeWithChild(RoleInput, HiddenBounds())
 	hint := "Search"
 	tree.Root.Children[0].Hint = &hint
 	body := `{"status":"complete","future":{"visual":null,"hint":"nested"},"tree":` + string(marshal(t, tree)) + `}`

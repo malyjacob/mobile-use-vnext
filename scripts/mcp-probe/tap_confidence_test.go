@@ -5,26 +5,26 @@ import (
 	"testing"
 )
 
-func TestV6TapConfidenceGrammar(t *testing.T) {
-	full := func(line string) string { return v6FullText("n1 root 0,0,1080,2400\n n2 "+line+"\n", "2") }
-	delta := func(line string) string { return v6DeltaText("~ n2 "+line+"\n", "1", "O4821_2") }
+func TestV7TapConfidenceGrammar(t *testing.T) {
+	full := func(line string) string { return v7FullText("n1 root 0,0,1080,2400\n n2 "+line+"\n", "2") }
+	delta := func(line string) string { return v7DeltaText("~ n2 "+line+"\n", "1", "O4821_2") }
 	detail := func(line string) string {
 		return "result v4 ok\n\ninspect v4 scope=subtree observation=O1 revision=1 captured_at=22:00:00 tree_scope=reported_visible_with_context view=detailed root=n2 nodes=1 entries=1\n\nn2 button [0,0,100,200] " + line + "\nend inspect\nend result\n"
 	}
-	for _, s := range []string{full("button 45,60 long_press tap_confidence=declared enabled=false"),
-		full("text 45,60 \"tap_confidence=inferred\""), full("45,60 tap tap_confidence=inferred"),
-		delta("tap_confidence=native"), delta("actions=[] tap_confidence=null"), delta("actions=[\"tap\"] tap_confidence=declared bounds=[25,30]"),
+	for _, s := range []string{full("button long_press tap_confidence=declared enabled=false"),
+		full("text \"tap_confidence=inferred\""), full("tap tap_confidence=inferred"),
+		delta("tap_confidence=native"), delta("actions=[] tap_confidence=null"), delta("actions=[\"tap\"] tap_confidence=declared bounds=hidden"),
 		detail("tap tap_confidence=inferred")} {
 		if _, failure := decodeResultText(s); failure != nil {
 			t.Errorf("valid %q: %v", s, failure)
 		}
 	}
-	for _, s := range []string{full("button 45,60 !tap tap_confidence=declared"), full("button 45,60 tap_confidence=native"), full("button 45,60 tap_confidence=null"),
-		full("button 45,60 tap_confidence=inferred tap_confidence=inferred"), full("button 45,60 enabled=false tap_confidence=declared"),
-		full("45,60 tap_confidence=declared"), full("45,60 tap tap_confidence=invalid"), detail("tap_confidence=inferred"),
-		delta("tap_confidence=unknown"), delta("actions=[] tap_confidence=native"), delta("actions=[\"tap\"] tap_confidence=null"), delta("bounds=[1,2] tap_confidence=inferred"),
+	for _, s := range []string{full("button !tap tap_confidence=declared"), full("button tap_confidence=native"), full("button tap_confidence=null"),
+		full("button tap_confidence=inferred tap_confidence=inferred"), full("button enabled=false tap_confidence=declared"),
+		full("tap_confidence=declared"), full("tap tap_confidence=invalid"), detail("tap_confidence=inferred"),
+		delta("tap_confidence=unknown"), delta("actions=[] tap_confidence=native"), delta("actions=[\"tap\"] tap_confidence=null"), delta("bounds=[1,2,3,4] tap_confidence=inferred"),
 		delta("tap_confidence=native tap_confidence=native"),
-		strings.Replace(full("button 45,60"), "tree v6", "tree v5", 1), strings.Replace(detail("tap"), "inspect v4", "inspect v3", 1),
+		strings.Replace(full("button"), "tree v7", "tree v6", 1), strings.Replace(detail("tap"), "inspect v4", "inspect v3", 1),
 		strings.Replace(detail("tap"), "end inspect\n", "", 1)} {
 		if _, failure := decodeResultText(s); failure == nil {
 			t.Errorf("accepted %q", s)

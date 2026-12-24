@@ -60,8 +60,24 @@ func observationCarriesTree(observation map[string]any) bool {
 	return format == treeFull || format == treeDelta
 }
 
+// In structured-only mode there is no readable block to compare. Decode
+// observation trees here too, so legacy coordinates cannot pass unnoticed.
+func checkStructuredTree(object map[string]any) *checkError {
+	observation, _ := object["observation"].(map[string]any)
+	if observation["tree"] == nil {
+		return nil
+	}
+	tree, _ := observation["tree"].(map[string]any)
+	var decoded protocol.ReadTreeValue
+	encoded, err := json.Marshal(tree)
+	if err != nil || tree["view"] != "compact" || protocol.Decode(encoded, &decoded) != nil {
+		return failf("structured_tree_invalid")
+	}
+	return nil
+}
+
 // checkTreeBodyAgainstStructured re-renders the structured compact tree into its
-// canonical tree v6 block and compares the delivered body line by line. It is the
+// canonical tree v7 block and compares the delivered body line by line. It is the
 // lossless half of the three-mode contract: the readable block is a projection of
 // the same tree, so the two channels may not disagree about a label, a delivered
 // geometry, an action or a delta member. The independent grammar validation has
@@ -79,7 +95,7 @@ func checkTreeBodyAgainstStructured(projected *callResult) *checkError {
 		len(projected.structured) == 0 || projected.object == nil {
 		return nil
 	}
-	actualBlock, format, found := findV6TreeBlock(projected.texts[0])
+	actualBlock, format, found := findCompactTreeBlock(projected.texts[0])
 	if !found {
 		// No readable block: the JSON fallback is verified by the object comparison.
 		return nil
@@ -134,17 +150,17 @@ func failUnrenderableTreeBody(format, cause string) *checkError {
 		field("tree_format", format), field("cause", cause))
 }
 
-// findV6TreeBlock returns the first complete tree v6 block of one readable
+// findCompactTreeBlock returns the first complete tree block of one readable
 // projection and the format its header declares. A header without its trailer is
 // not a complete block; the grammar gate already reports that truncation.
-func findV6TreeBlock(text string) (string, string, bool) {
+func findCompactTreeBlock(text string) (string, string, bool) {
 	lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
 	for start, line := range lines {
 		format := ""
 		switch {
-		case strings.HasPrefix(line, "tree v6 full nodes="):
+		case strings.HasPrefix(line, treeFullPrefix):
 			format = treeFull
-		case strings.HasPrefix(line, "tree v6 delta base="):
+		case strings.HasPrefix(line, treeDeltaPrefix):
 			format = treeDelta
 		default:
 			continue
@@ -159,7 +175,7 @@ func findV6TreeBlock(text string) (string, string, bool) {
 	return "", "", false
 }
 
-// canonicalTreeBlock renders the canonical tree v6 block of one structured compact
+// canonicalTreeBlock renders the canonical tree v7 block of one structured compact
 // tree and reports the controlled cause when no canonical body exists.
 func canonicalTreeBlock(observationID, format string, encoded []byte) (string, string) {
 	switch format {

@@ -1325,9 +1325,9 @@ func writeFakeObservation(builder *strings.Builder, observation map[string]any, 
 	base, _ := tree["base"].(string)
 	block := ""
 	if format == treeDelta {
-		block = "tree v6 delta base=" + base + " changes=0\n\n"
+		block = "tree v7 delta base=" + base + " changes=0\n\n"
 	} else {
-		block = "tree v6 full nodes=1\n\nn1 root 0,0,1080,2400\n"
+		block = "tree v7 full nodes=1\n\nn1 root 0,0,1080,2400\n"
 	}
 	block += "end tree\n"
 	writeFakeBlock(builder, block)
@@ -1910,7 +1910,7 @@ func TestAdapterChecksAgainstFakeAdapter(t *testing.T) {
 				"RESULT PASS",
 			}
 			if mode != resultModeStructured {
-				wants = append(wants, "PASS observe", "tree_block=v6",
+				wants = append(wants, "PASS observe", "tree_block=v7",
 					"PASS inspect", "inspect_block=complete tree_block=v4")
 			}
 			for _, want := range wants {
@@ -2945,7 +2945,7 @@ func TestProbeAgainstRealAdapter(t *testing.T) {
 				"PASS cancel",
 			}
 			if mode != resultModeStructured {
-				wants = append(wants, "PASS observe", "tree_block=v6",
+				wants = append(wants, "PASS observe", "tree_block=v7",
 					"PASS inspect", "inspect_block=complete tree_block=v4")
 			}
 			for _, want := range wants {
@@ -3133,7 +3133,7 @@ func TestProbeAgainstRealHTTPAdapter(t *testing.T) {
 			}
 			if mode != resultModeStructured {
 				for _, want := range []string{
-					"PASS observe", "tree_block=v6",
+					"PASS observe", "tree_block=v7",
 					"PASS inspect", "inspect_block=complete tree_block=v4",
 				} {
 					if !strings.Contains(output.String(), want) {

@@ -84,9 +84,8 @@ var rmfKnownExclusions = map[string]string{
 	// complete tree, an add or a replace, so it cannot appear on every scanned
 	// definition path; the composite inventory still pins both members.
 	"protocol.ReadNode.Chain": "definition anchor variant",
-	// ReadBounds selects the wire geometry form (null, "hidden", one center
-	// point or one rectangle). Only delivered forms are tuples that need
-	// per-member coverage.
+	// ReadBounds selects null, "hidden" or a four-integer rectangle.
+	// Only the rectangle needs per-member coverage.
 	"protocol.ReadBounds.Kind": "public geometry variant",
 	"protocol.Field.Set":       "generic Field wrapper",
 	"protocol.Field.Value":     "generic Field wrapper",
@@ -104,8 +103,7 @@ var rmfCompositeInventory = map[string]string{
 	"ReadNode":          "Ref Chain Role Bounds Label Actions TapConfidence Enabled Focused Selected Protected Checked Value Hint Axis Resource Truncated Context Children",
 	"ReadDelta":         "Format Base View Set Add Remove Children Replace",
 	"ReadSetNode":       "Label Actions TapConfidence Bounds Enabled Focused Selected Checked Value Hint Protected Axis Resource Truncated",
-	"ReadBounds":        "Kind Rect Point",
-	"Point":             "X Y",
+	"ReadBounds":        "Kind Rect",
 	"AppItem":           "Name Package",
 	"AppTaskItem":       "TaskID Package Ownership OriginDisplay",
 	"AppCloseTask":      "TaskID Outcome RecentsCleaned HasRecentsCleaned Error",
@@ -219,16 +217,6 @@ func TestResultFieldManifest(t *testing.T) {
 	for index, name := range wantBounds {
 		if got := boundsType.Field(index).Name; got != name {
 			t.Errorf("Bounds field %d = %s, want %s", index, got, name)
-		}
-	}
-	pointType := reflect.TypeOf(protocol.Point{})
-	wantPoint := []string{"X", "Y"}
-	if pointType.NumField() != len(wantPoint) {
-		t.Fatalf("Point has %d fields, want tuple fields %v", pointType.NumField(), wantPoint)
-	}
-	for index, name := range wantPoint {
-		if got := pointType.Field(index).Name; got != name {
-			t.Errorf("Point field %d = %s, want %s", index, got, name)
 		}
 	}
 }
@@ -352,26 +340,22 @@ func TestCanonicalJSONCoversManifest(t *testing.T) {
 		})
 	}
 
-	// The truncation member only appears when true, and the legal compact
-	// positions it can occupy (delta add/replace) are already covered above.
-	// A compact full-tree root and every inspection position must stay
-	// untruncated in legal material, so their wire member is pinned with
-	// wire-shape-only documents instead of a renderable fixture.
-	for _, result := range rmfTruncatedWireResults() {
-		value, err := canonicalResult(&execution{result: result})
-		if err != nil {
-			t.Fatalf("truncated wire fixture canonicalResult: %v", err)
-		}
-		canonicalOutputs = append(canonicalOutputs, bytes.Clone(value))
-		rmfCollectJSONPaths(t, value, paths)
-	}
-
 	missing := make([]string, 0)
 	for _, field := range manifest.fields {
 		path := field.wirePath
-		// A tree root can never be a tap target. The same ReadNode type
-		// recurs on its children, where both wire facts must be exercised.
-		for _, root := range []string{"observation.tree.root", "inspection.tree.root"} {
+		// Truncation is legal only below compact roots. Require absence at
+		// forbidden positions and exercise the wire fact on a compact child.
+		switch path {
+		case "observation.tree.root.truncated", "inspection.tree.root.truncated",
+			"inspection.root.truncated", "inspection.matches[*].node.truncated":
+			if rmfJSONPathPresent(path, paths) {
+				t.Errorf("canonical fixtures exposed truncation at %s", path)
+			}
+			path = "observation.tree.root.children[*].truncated"
+		}
+		// Tree roots and the context nodes used as inspect targets cannot
+		// be tapped. Exercise both wire facts on their actionable children.
+		for _, root := range []string{"observation.tree.root", "inspection.tree.root", "inspection.root", "inspection.matches[*].node"} {
 			if path == root+".tap_confidence" || path == root+".actions" {
 				path = root + ".children[*]" + strings.TrimPrefix(path, root)
 			}
@@ -751,34 +735,16 @@ func rmfAnalyzeManifest() rmfManifest {
 			return
 		}
 
-		// ReadBounds selects the wire geometry form: null, the controlled
-		// string "hidden", one two-integer point tuple or one four-integer
-		// rectangle tuple. Both delivered forms are encoded at the bounds
-		// position itself.
+		// ReadBounds encodes a delivered rectangle at the bounds position.
 		if valueType == reflect.TypeOf(protocol.ReadBounds{}) {
 			rmfRecordExclusion(&manifest, "protocol.ReadBounds.Kind")
-			if valueType.NumField() != 3 ||
+			if valueType.NumField() != 2 ||
 				valueType.Field(0).Name != "Kind" ||
-				valueType.Field(1).Name != "Rect" ||
-				valueType.Field(2).Name != "Point" {
+				valueType.Field(1).Name != "Rect" {
 				manifest.problems = append(manifest.problems, "ReadBounds public geometry shape changed")
 				return
 			}
 			scanValue(valueType.Field(1).Type, wirePath, coveredBy, stack)
-			scanValue(valueType.Field(2).Type, wirePath, coveredBy, stack)
-			return
-		}
-
-		if valueType == reflect.TypeOf(protocol.Point{}) {
-			for index := 0; index < valueType.NumField(); index++ {
-				field := valueType.Field(index)
-				manifest.fields = append(manifest.fields, rmfWireField{
-					goPath:    "protocol.Point." + field.Name,
-					wirePath:  wirePath + "[*]",
-					coveredBy: coveredBy,
-					tuple:     true,
-				})
-			}
 			return
 		}
 
@@ -1752,88 +1718,46 @@ func rmfInt64Ptr(value int64) *int64 { return &value }
 // rmfFullTree builds one compact public tree. ReadTreeValue.Full is always a
 // compact complete tree; inspection material is built by rmfInspectionTree.
 func rmfFullTree(ref string) *protocol.ReadTree {
-	return &protocol.ReadTree{
-		Format: "full",
-		Scope:  protocol.Scope,
-		View:   protocol.ViewCompact,
-		Root:   rmfNode(ref, protocol.RoleRoot, true),
-	}
+	tree := rmfInspectionTree(ref)
+	tree.View = protocol.ViewCompact
+	tree.Root.Children[0].Bounds = protocol.HiddenBounds()
+	tree.Root.Children[0].Truncated = true
+	return tree
 }
 
 // rmfInspectionTree builds the detailed complete tree of the inspection tree
 // scope: detailed view, no hidden geometry.
 func rmfInspectionTree(ref string) *protocol.ReadTree {
-	tree := rmfFullTree(ref)
-	tree.View = protocol.ViewDetailed
-	return tree
+	return &protocol.ReadTree{
+		Format: "full",
+		Scope:  protocol.Scope,
+		View:   protocol.ViewDetailed,
+		Root:   rmfNode(ref, protocol.RoleRoot, true),
+	}
 }
 
 func rmfFullTreeValue(ref string) *protocol.ReadTreeValue {
 	return &protocol.ReadTreeValue{Full: rmfFullTree(ref)}
 }
 
-// rmfTruncatedWireResults pins the read-node truncation member on wire
-// positions that no legal traversal material can occupy: a compact full-tree
-// root and the three inspection scopes (inspect v4 is always the detailed view,
-// which must keep every label complete). They are wire-shape documents only and
-// stay out of rmfResultFixtures so the text parity oracle never has to render an
-// illegal detailed inspection.
-func rmfTruncatedWireResults() []*protocol.Result {
-	truncatedNode := func(ref string, role protocol.Role) *protocol.ReadNode {
-		node := rmfNode(ref, role, true)
-		node.Context = false
-		if role != protocol.RoleRoot {
-			node.Actions = []protocol.Action{protocol.ActionTap}
-			node.TapConfidence = protocol.TapDeclared
-		}
-		node.Truncated = true
-		return node
-	}
-	full := &protocol.ReadTreeValue{Full: &protocol.ReadTree{
-		Format: "full", Scope: protocol.Scope, View: protocol.ViewCompact,
-		Root: truncatedNode("n1", protocol.RoleRoot),
-	}}
-	subtree := &protocol.InspectionView{
-		ObservationID: "O3", Origin: "inspect", Revision: 1,
-		CapturedAt: "2026-11-10T00:00:05Z", Scope: "subtree", View: protocol.ViewDetailed,
-		Root: truncatedNode("n5", protocol.RoleButton),
-	}
-	query := &protocol.InspectionView{
-		ObservationID: "O4", Origin: "inspect", Revision: 1,
-		CapturedAt: "2026-11-10T00:00:05Z", Scope: "query", View: protocol.ViewDetailed,
-		Matches: []protocol.InspectionMatch{{Node: truncatedNode("n6", protocol.RoleButton), Path: []string{"n1"}}},
-		Total:   1, HasTotal: true,
-	}
-	tree := &protocol.InspectionView{
-		ObservationID: "O5", Origin: "inspect", Revision: 1,
-		CapturedAt: "2026-11-10T00:00:05Z", Scope: "tree",
-		Tree: &protocol.ReadTree{
-			Format: "full", Scope: protocol.Scope, View: protocol.ViewDetailed,
-			Root: truncatedNode("n7", protocol.RoleRoot),
-		},
-	}
-	return []*protocol.Result{
-		{OperationID: "P24", Observation: &protocol.Observation{ID: "O8", Tree: full}},
-		{OperationID: "P25", Inspection: subtree},
-		{OperationID: "P26", Inspection: query},
-		{OperationID: "P27", Inspection: tree},
-	}
-}
-
 func rmfDelta(base string) *protocol.ReadDelta {
 	// Add and replace definitions are valid compact positions for the
 	// truncation fact: they are neither context nor root nodes. A second pair
 	// keeps the context member covered on the same definition paths.
-	add := rmfNode("n4", protocol.RoleButton, true)
+	add := rmfNode("n4", protocol.RoleScroll, true)
+	add.Children[0].Bounds = protocol.HiddenBounds()
 	add.Context = false
 	add.Actions, add.TapConfidence = []protocol.Action{protocol.ActionTap}, protocol.TapInferred
 	add.Truncated = true
-	replace := rmfNode("n3", protocol.RoleGroup, true)
+	replace := rmfNode("n3", protocol.RoleScroll, true)
+	replace.Children[0].Bounds = protocol.HiddenBounds()
 	replace.Context = false
 	replace.Actions, replace.TapConfidence = []protocol.Action{protocol.ActionTap}, protocol.TapDeclared
 	replace.Truncated = true
 	addContext := rmfNode("n10", protocol.RoleButton, false)
+	addContext.Bounds = protocol.UnknownBounds()
 	replaceContext := rmfNode("n11", protocol.RoleGroup, false)
+	replaceContext.Bounds = protocol.UnknownBounds()
 	return &protocol.ReadDelta{
 		Format: "delta",
 		Base:   base,
@@ -1929,6 +1853,7 @@ func rmfDeterministicResult(iteration int) *protocol.Result {
 		set[key] = rmfSetNode()
 		children[key] = []string{"n1", "n2"}
 		replace[key] = rmfNode(key, protocol.RoleButton, false)
+		replace[key].Bounds = protocol.HiddenBounds()
 	}
 	for key, value := range rmfNoSafeTrajectoryDetails() {
 		details[key] = value
@@ -2144,22 +2069,12 @@ func v4ScanType(valueType reflect.Type, wirePath, coveredBy string, stack map[re
 	}
 	if valueType == reflect.TypeOf(protocol.ReadBounds{}) {
 		rmfRecordExclusion(manifest, "protocol.ReadBounds.Kind")
-		if valueType.NumField() != 3 || valueType.Field(0).Name != "Kind" ||
-			valueType.Field(1).Name != "Rect" || valueType.Field(2).Name != "Point" {
+		if valueType.NumField() != 2 || valueType.Field(0).Name != "Kind" ||
+			valueType.Field(1).Name != "Rect" {
 			return []string{"ReadBounds public geometry shape changed"}
 		}
 		problems = append(problems, v4ScanType(valueType.Field(1).Type, wirePath, coveredBy, stack, table, manifest)...)
-		problems = append(problems, v4ScanType(valueType.Field(2).Type, wirePath, coveredBy, stack, table, manifest)...)
 		return problems
-	}
-	if valueType == reflect.TypeOf(protocol.Point{}) {
-		for index := 0; index < valueType.NumField(); index++ {
-			field := valueType.Field(index)
-			manifest.fields = append(manifest.fields, rmfWireField{
-				goPath: "protocol.Point." + field.Name, wirePath: wirePath + "[*]", coveredBy: coveredBy, tuple: true,
-			})
-		}
-		return nil
 	}
 	if valueType == reflect.TypeOf(protocol.Bounds{}) {
 		for index := 0; index < valueType.NumField(); index++ {

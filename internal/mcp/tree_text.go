@@ -441,7 +441,7 @@ func validateBounds(bounds *protocol.Bounds) bool {
 // rely on ReadTree.Validate for global ref uniqueness and for the view rules,
 // including its rejection of truncated labels in the detailed view; the
 // inspection subtree and query paths add detailedRectanglesOnly, which rejects
-// truncated labels together with hidden and point geometry. Inspection keeps its
+// truncated labels together with hidden geometry. Inspection keeps its
 // existing subtree semantics.
 func validateReadNodeTree(root *protocol.ReadNode, requireRoot bool) bool {
 	if root == nil {
@@ -492,7 +492,7 @@ func validateReadNodeTree(root *protocol.ReadNode, requireRoot bool) bool {
 
 func validateBoundsForState(bounds protocol.ReadBounds) bool {
 	switch bounds.Kind {
-	case protocol.GeometryHidden, protocol.GeometryUnknown, protocol.GeometryPoint:
+	case protocol.GeometryHidden, protocol.GeometryUnknown:
 		return true
 	case protocol.GeometryKnown:
 		return validateBounds(&bounds.Rect)
@@ -543,8 +543,8 @@ func validateInspection(view *protocol.InspectionView) bool {
 
 // detailedRectanglesOnly reports whether a detailed subtree delivers every known
 // rectangle and no truncated label. The detailed inspection view keeps the
-// complete node set and the complete label text, so hidden and point geometry
-// are both invalid there, and a truncated label has no detailed spelling.
+// complete node set and the complete label text, so hidden geometry
+// is invalid there, and a truncated label has no detailed spelling.
 func detailedRectanglesOnly(root *protocol.ReadNode) bool {
 	type pendingNode struct{ node *protocol.ReadNode }
 	stack := []pendingNode{{node: root}}

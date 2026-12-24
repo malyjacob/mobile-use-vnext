@@ -6,30 +6,15 @@ import "github.com/malyjacob/mobile-use-vnext/internal/protocol"
 // exercise chain input. It applies geometry only and deliberately skips the
 // content purification rules, so it still produces the chainable anonymous
 // wrappers the historical definition format needs.
-func projectLegacyCompactNode(n *protocol.Node, screen compactProjection,
-	reference *protocol.Bounds) *protocol.ReadNode {
+func projectLegacyCompactNode(n *protocol.Node) *protocol.ReadNode {
 	if n == nil {
 		return nil
 	}
 	out := copyReadFields(n)
-	switch {
-	case n.Bounds == nil:
-		out.Bounds = protocol.UnknownBounds()
-	case n.Role == protocol.RoleRoot || len(n.Actions) != 0:
-		out.Bounds = compactDeliveredBounds(n.Role, *n.Bounds, screen)
-		reference = deliveredRect(*n.Bounds, screen)
-	case compactHidesBounds(n, out, screen, reference):
-		out.Bounds = protocol.HiddenBounds()
-	default:
-		out.Bounds = compactDeliveredBounds(n.Role, *n.Bounds, screen)
-		reference = deliveredRect(*n.Bounds, screen)
-	}
+	out.Bounds = compactBounds(n)
 	for _, child := range n.Children {
 		if child != nil {
-			out.Children = append(
-				out.Children,
-				projectLegacyCompactNode(child, screen, reference),
-			)
+			out.Children = append(out.Children, projectLegacyCompactNode(child))
 		}
 	}
 	return out

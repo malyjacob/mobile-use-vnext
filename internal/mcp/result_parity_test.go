@@ -137,7 +137,11 @@ func TestAgentResultLosslessParity(t *testing.T) {
 				}
 				if mode != ResultModeStructured {
 					wantText := expectedResultV4(t, a, out.IsError)
-					decoded, flag, err := decodeResultText(t, testTextContent(t, out))
+					text := testTextContent(t, out)
+					if r.Observation != nil && r.Observation.Tree != nil {
+						requireTestContains(t, text, "\n\ntree v7 ")
+					}
+					decoded, flag, err := decodeResultText(t, text)
 					if err != nil || !sameJSONValue(wantText, decoded) || flag != out.IsError {
 						t.Fatalf("text parity mode=%v err=%v\nwant=%#v\ngot=%#v\n%s", mode, err, wantText, decoded, testTextContent(t, out))
 					}
@@ -353,7 +357,7 @@ func resultModeFixtures() []resultModeFixture {
 		`{"ref":"n2","role":"view"},` +
 		`{"chain":["n10","n11"],"role":"view","children":[` +
 		`{"ref":"n12","role":"text","label":["child"]}]},` +
-		`{"ref":"n3","role":"view","bounds":[5,5],"actions":["tap"]}]}}`
+		`{"ref":"n3","role":"view","actions":["tap"]}]}}`
 	legacyChainDelta := `{"format":"delta","base":"O1","view":"compact",` +
 		`"add":[{"ref":"n20","role":"view","children":[` +
 		`{"chain":["n21","n22"],"role":"view","children":[` +
@@ -368,6 +372,13 @@ func resultModeFixtures() []resultModeFixture {
 	for _, tree := range []struct{ name, raw string }{{"full", testFullTreeJSON}, {"delta", testDeltaTreeJSON}} {
 		add("observe", tree.name, `{"observation":{"status":"complete","id":"O2","tree":`+tree.raw+`}}`)
 	}
+	add("observe", "compact_geometry", `{"observation":{"status":"complete","id":"O2","tree":`+
+		`{"format":"full","scope":"reported_visible_with_context","view":"compact","root":`+
+		`{"ref":"n1","role":"root","bounds":[0,0,1080,2400],"children":[`+
+		`{"ref":"n2","role":"scroll","bounds":[0,0,1080,2400],"children":[`+
+		`{"ref":"n3","role":"button","actions":["tap"],"label":["@"]},`+
+		`{"ref":"n4","role":"view","label":["120,300"]},`+
+		`{"ref":"n5","role":"text","bounds":null}]}]}}}}`)
 	add("observe", "v3_role_text", `{"observation":{"status":"complete","id":"O2","tree":`+v3RoleTree+`}}`)
 	add("observe", "legacy_v3_chain_delta", `{"observation":{"status":"complete","id":"O4","tree":`+legacyChainDelta+`}}`)
 	add("observe", "missing", `{"observation":{"status":"partial","id":"O1","missing":["image"],"image":{"error":{"code":"image_unavailable","message":"缺图"}}}}`)

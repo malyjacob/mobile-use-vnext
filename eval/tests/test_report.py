@@ -53,7 +53,7 @@ def _synthetic_eval_log() -> EvalLog:
                         "result v4 ok op=P1_1\n"
                         "session active mode=virtual origin=P1_1\n"
                         "obs O1_1 fg=none at=10:00:00 screen=1080x2400@61\n"
-                        "tree v6 full nodes=1\n"
+                        "\ntree v7 full nodes=1\n\n"
                         "n1 root 0,0,1080,2400 \"SENSITIVE_RAW_TREE_SECRET\"\n"
                         "end tree\nend result"
                     )
@@ -72,7 +72,7 @@ def _synthetic_eval_log() -> EvalLog:
                         "obs.error hierarchy_unavailable \"err\"\n"
                         "image.error image_capture_failed \"err\"\n"
                         "error target_changed \"changed\"\n"
-                        "tree v6 delta base=O1_1 nodes=1\n"
+                        "\ntree v7 delta base=_1 changes=0\n\n"
                         "end tree\nend result"
                     )
                 ),

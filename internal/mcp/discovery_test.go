@@ -19,7 +19,7 @@ func TestDiscoveryContent(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := fmt.Sprintf("%x", sha256.Sum256(append([]byte(ServerInstructions()), wire...)))
-	const want = "1d3fe49822727c73eac2be4713e596ce1ee6f064b85e785360c2e7e27018c080"
+	const want = "c7222d552e502bef41b573fce05acca5ff1ec22240062599b4c8256bf2cb3706"
 	if got != want {
 		t.Fatalf("discovery content digest = %s, want %s", got, want)
 	}

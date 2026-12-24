@@ -95,7 +95,7 @@ For clients that use `mcpServers`, adapt the field names to your client.
 }
 ```
 
-For direct HTTP, send `POST /api/<tool>` to `http://127.0.0.1:18880` on the phone. On desktop, run `adb forward tcp:18881 tcp:18880` and use `http://127.0.0.1:18881`. Include the same Bearer header and `X-Mobile-Use-Contract: 63`. See the [HTTP contract](docs/interface.md).
+For direct HTTP, send `POST /api/<tool>` to `http://127.0.0.1:18880` on the phone. On desktop, run `adb forward tcp:18881 tcp:18880` and use `http://127.0.0.1:18881`. Include the same Bearer header and `X-Mobile-Use-Contract: 64`. See the [HTTP contract](docs/interface.md).
 
 </details>
 
@@ -179,19 +179,19 @@ These illustrative excerpts show a search field, an edit and a return to the ini
 
 ```text
 obs O4821_72 fg=com.android.settings#177 at=22:05:11
-tree v6 full nodes=2
+tree v7 full nodes=2
 
 n1 root 0,0,1080,2400
- n2 input 540,120 "Search" value=""
+ n2 input "Search" value=""
 end tree
 
-tree v6 delta base=_72 changes=1
+tree v7 delta base=_72 changes=1
 
 ~ n2 value="Bluetooth"
 end tree
 
 obs O4821_74 fg=com.android.settings#177 at=22:05:14 tree_change=matched_base
-tree v6 delta base=_72 changes=0
+tree v7 delta base=_72 changes=0
 
 end tree
 ```

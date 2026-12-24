@@ -190,6 +190,7 @@ func TestReadSetNodeTruncatedThreeStates(t *testing.T) {
 func TestReadDeltaValidateTruncatedDefinitions(t *testing.T) {
 	actionable := func(ref string, context bool, truncated bool) *ReadNode {
 		node := testReadNode(ref, RoleButton)
+		node.Bounds = HiddenBounds()
 		node.Context = context
 		node.Truncated = truncated
 		return node

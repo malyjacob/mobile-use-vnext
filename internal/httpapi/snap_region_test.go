@@ -44,7 +44,7 @@ func (d *snapHTTPDevice) ExecutionIdentity(context.Context) (device.BootIdentity
 }
 func (d *snapHTTPDevice) Capture(_ context.Context, display device.Display) (device.Capture, error) {
 	return device.Capture{Display: display, CapturedAt: time.Now(), Foreground: device.Foreground{State: device.ForegroundPresent, Package: "test"},
-		Nodes: []device.RawNode{{Parent: -1, Visible: true, Children: []int{1}, Bounds: display.Bounds()}, {Index: 1, Parent: 0, Visible: true, Package: "test", ClassName: "android.widget.TextView", TextSet: true, Text: "fixture", Bounds: device.Rect{Left: 20, Top: 30, Right: 110, Bottom: 60}}}}, nil
+		Nodes: []device.RawNode{{Parent: -1, Visible: true, Children: []int{1}, Bounds: display.Bounds()}, {Index: 1, Parent: 0, Visible: true, Package: "test", ClassName: "android.widget.Button", HasClickable: true, Clickable: true, TextSet: true, Text: "fixture", Bounds: device.Rect{Left: 20, Top: 30, Right: 110, Bottom: 60}}}}, nil
 }
 func (d *snapHTTPDevice) CaptureImage(context.Context, uint64) (device.ImageSource, error) {
 	d.images++
@@ -80,19 +80,25 @@ func (snapHTTPEncoder) EncodeCrop(_ device.ImageSource, _ device.Display, b prot
 	return &protocol.ImageMeta{Width: b.Width(), Height: b.Height(), MediaType: "image/jpeg"}, []byte("fixture"), nil
 }
 
+func newSnapHTTPServer(t *testing.T) (*Server, *snapHTTPDevice) {
+	t.Helper()
+	d := &snapHTTPDevice{deliveryDevice: &deliveryDevice{first: make(chan struct{})}}
+	s := newAppTestServer()
+	cfg := engine.DefaultConfig(s.cfg.ServiceInstanceID, s.cfg.AgentName)
+	cfg.SnapTimeout = 60 * time.Second
+	s.engine = engine.New(cfg, nil, d, deliveryStore{}, snapHTTPProjector{b: observation.NewBuilder()}, nil, engine.WithImageEncoder(snapHTTPEncoder{}))
+	s.engine.SetDeviceGenerationReady(1, nil)
+	const gen = "22222222-2222-4222-8222-222222222222"
+	if _, err := s.engine.SyncApp(t.Context(), &protocol.AppSyncRequest{ContractVersion: protocol.ContractVersion, AppInstanceID: deliveryAppID, SelectedMode: "primary", ModeGeneration: gen, ModeReady: true, StopReady: true, NotificationsEnabled: true, BackgroundRunning: true, PowerInteractive: new(true), KeyguardLocked: new(false), PrimaryDisplay: &protocol.AppDisplay{Width: 400, Height: 800, Density: 300, Generation: gen}}); err != nil {
+		t.Fatal(err)
+	}
+	return s, d
+}
+
 func TestSnapHTTPQueue(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		d := &snapHTTPDevice{deliveryDevice: &deliveryDevice{first: make(chan struct{})}}
-		s := newAppTestServer()
-		cfg := engine.DefaultConfig(s.cfg.ServiceInstanceID, s.cfg.AgentName)
-		cfg.SnapTimeout = 60 * time.Second
-		s.engine = engine.New(cfg, nil, d, deliveryStore{}, snapHTTPProjector{b: observation.NewBuilder()}, nil, engine.WithImageEncoder(snapHTTPEncoder{}))
-		s.engine.SetDeviceGenerationReady(1, nil)
+		s, d := newSnapHTTPServer(t)
 		defer s.engine.Shutdown(t.Context())
-		const gen = "22222222-2222-4222-8222-222222222222"
-		if _, err := s.engine.SyncApp(t.Context(), &protocol.AppSyncRequest{ContractVersion: protocol.ContractVersion, AppInstanceID: deliveryAppID, SelectedMode: "primary", ModeGeneration: gen, ModeReady: true, StopReady: true, NotificationsEnabled: true, BackgroundRunning: true, PowerInteractive: new(true), KeyguardLocked: new(false), PrimaryDisplay: &protocol.AppDisplay{Width: 400, Height: 800, Density: 300, Generation: gen}}); err != nil {
-			t.Fatal(err)
-		}
 		start, e := s.engine.Start(t.Context(), s.cfg.AgentName, "Pstart")
 		if e != nil || start.Observation == nil || start.Observation.Tree == nil {
 			t.Fatal(e, start.Error, start.Observation)

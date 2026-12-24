@@ -17,7 +17,7 @@ func TestTinyPassiveTextChange(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			makePair := func(after bool) (*protocol.ReadTree, *protocol.Tree) {
-				root := &protocol.ReadNode{Ref: "n1", Role: protocol.RoleRoot}
+				root := &protocol.ReadNode{Ref: "n1", Role: protocol.RoleRoot, Bounds: readRect(0, 0, 100, 100)}
 				full := visualTree(100, 100)
 				for i := 0; i < tc.count; i++ {
 					ref := []string{"n2", "n3", "n4"}[i]

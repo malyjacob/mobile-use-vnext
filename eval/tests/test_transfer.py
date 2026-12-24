@@ -38,8 +38,35 @@ def test_transfer_negatives():
             assert not passed(play(ask, tid, path)), tid
         assert not passed(play(ask, "R10", [READ], "1936"))
         assert not passed(play(ask, "R11", [offline()], "5480"))
+
+
+def test_compact_history_keeps_detailed_positions_for_each_observation():
+    with fixture() as (_, ask):
         scene = Scene("T02", ask)
-        assert scene.initial().count("base=_1") == 2
-        current = asyncio.run(scene.call("inspect", {"reference":O3,"node":"n3"}))
-        assert "西区" in current.content[0].text
+        observed = scene.initial()
+        assert "tree v7 full nodes=4\n\nn1 root 0,0,640,640" in observed
+        assert observed.count("tree v7 delta base=_1") == 2
+        assert ' n3 button "预约西区"' in observed
+        assert "320," not in observed
+        for ref, label, west in [(O2, "预约东区", "n4 button [211,361,430,440]"),
+                                 (O3, "预约西区", "n3 button [211,261,430,340]")]:
+            detail = asyncio.run(scene.call("inspect", {"reference": ref, "node": "n3"}))
+            assert f"inspect v4 scope=subtree observation={ref}" in detail.content[0].text
+            assert f'n3 button [211,261,430,340] "{label}" tap' in detail.content[0].text
+            query = asyncio.run(scene.call("inspect", {"reference": ref, "query": "西区"}))
+            assert f'{west} "预约西区" tap' in query.content[0].text
         assert scene.ready == O3
+
+
+def test_identical_buttons_have_distinct_inspect_bounds_and_unchanged_hit_regions():
+    with fixture() as (_, ask):
+        scene = Scene("T01", ask)
+        assert scene.initial().count('button "标为待取"') == 2
+        details = asyncio.run(scene.call("inspect", {"reference": O1, "query": "标为待取"}))
+        assert 'n3 button [211,261,430,340] "标为待取" tap' in details.content[0].text
+        assert 'n5 button [211,461,430,540] "标为待取" tap' in details.content[0].text
+        assert scene.target({"ref": "n5"}) == scene.target({"x": 320, "y": 500}) == "n5"
+        for x, y in [(211, 461), (429, 539)]:
+            assert scene.target({"x": x, "y": y}) == "n5"
+        for x, y in [(210, 500), (430, 500), (320, 460), (320, 540)]:
+            assert scene.target({"x": x, "y": y}) == ""

@@ -86,10 +86,16 @@ func ReadApply(base *protocol.ReadTree, delta *protocol.ReadDelta) (*protocol.Re
 	if err != nil {
 		return nil, err
 	}
-	return &protocol.ReadTree{
+	result := &protocol.ReadTree{
 		Format: logicalBase.Format, Scope: logicalBase.Scope,
 		View: logicalBase.View, Root: root,
-	}, nil
+	}
+	// A set has no role of its own. Check it against the assembled tree
+	// before exposing any part of this atomic delta.
+	if err := result.Validate(); err != nil {
+		return nil, notRepresentable("reconstructed read tree is invalid: %v", err)
+	}
+	return result, nil
 }
 
 func expandReadDelta(delta *protocol.ReadDelta) structuralDelta[*protocol.ReadNode, protocol.ReadSetNode] {

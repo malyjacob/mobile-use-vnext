@@ -7,15 +7,6 @@ import (
 	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
 )
 
-// The compact geometry tests cover the fixed delivery policy: the root and every
-// scroll container keep their four-sided rectangle, every other delivered node
-// keeps the center point of its visible rectangle, actionless text and anonymous
-// plain nodes hide their known geometry, a rectangle identical to the nearest
-// delivered ancestor is hidden, and remaining rectangles below one percent of the
-// screen are hidden. Unlabeled non-interactive image leaves are omitted with their
-// now-empty anonymous wrappers. Detailed inspection always reveals the original
-// rectangles.
-
 func rectT(left, top, right, bottom int) *protocol.Bounds {
 	return &protocol.Bounds{Left: left, Top: top, Right: right, Bottom: bottom}
 }
@@ -45,245 +36,147 @@ func requireBoundsKind(t *testing.T, root *protocol.ReadNode, ref string, kind p
 	}
 }
 
-func requireCenterPoint(t *testing.T, root *protocol.ReadNode, ref string, x, y int) {
-	t.Helper()
-	node := childOf(t, root, ref)
-	if node == nil {
-		t.Fatalf("missing node %s", ref)
-	}
-	if node.Bounds.Kind != protocol.GeometryPoint {
-		t.Fatalf("node %s bounds kind = %v, want center point (%+v)",
-			ref, node.Bounds.Kind, node.Bounds)
-	}
-	if node.Bounds.Point != (protocol.Point{X: x, Y: y}) {
-		t.Fatalf("node %s center point = %+v, want (%d,%d)", ref, node.Bounds.Point, x, y)
-	}
-}
-
-func TestCompactGeometryDeliversCenterPoints(t *testing.T) {
+func TestCompactGeometryByRole(t *testing.T) {
+	context := nodeT("n13", protocol.RoleGroup, nil)
+	context.Context = true
+	// Both a small scroll with no swipe and a scroll sharing the root's
+	// rectangle must carry the full rectangle. Actions and area do not decide.
 	tree := rootT(
-		actionNodeT("n2", protocol.RoleButton, rectT(5, 5, 15, 15), protocol.ActionTap),
+		actionNodeT("n2", protocol.RoleButton, rectT(-100, 0, 100, 100), protocol.ActionTap),
 		actionNodeT("n3", protocol.RoleView, rectT(20, 21, 31, 30), protocol.ActionTap),
 		actionNodeT("n4", protocol.RoleInput, rectT(100, 200, 300, 260), protocol.ActionText),
 		actionNodeT("n5", protocol.RoleScroll, rectT(0, 300, 400, 500), protocol.ActionSwipe),
-		nodeT("n6", protocol.RoleScroll, rectT(0, 500, 400, 800)),
+		nodeT("n6", protocol.RoleScroll, rectT(0, 500, 1, 501)),
+		nodeT("n7", protocol.RoleScroll, rectT(0, 0, 400, 800)),
+		actionNodeT("n8", protocol.RoleText, rectT(0, 0, 400, 800), protocol.ActionTap),
+		nodeT("n9", protocol.RoleView, rectT(0, 0, 400, 800), "120,300"),
+		nodeT("n10", protocol.RoleGroup, rectT(10, 10, 390, 790), "card"),
+		actionNodeT("n11", protocol.RoleSwitch, rectT(0, 0, 1, 1), protocol.ActionTap),
+		nodeT("n12", protocol.RoleScroll, nil),
+		context,
+		nodeT("n14", protocol.RoleButton, nil, "unknown"),
 	)
 	compact := ProjectCompactTree(tree)
-
-	// The synthetic root and every scroll container keep all four edges.
-	requireBoundsKind(t, compact.Root, "n1", protocol.GeometryKnown)
-	if compact.Root.Bounds.Rect != *tree.Root.Bounds {
-		t.Fatalf("root rectangle = %+v, want %+v", compact.Root.Bounds.Rect, *tree.Root.Bounds)
+	detailed := ProjectDetailedTree(tree)
+	if err := compact.Validate(); err != nil {
+		t.Fatalf("compact geometry: %v", err)
 	}
-	for i, ref := range []string{"n5", "n6"} {
-		requireBoundsKind(t, compact.Root, ref, protocol.GeometryKnown)
-		node := childOf(t, compact.Root, ref)
-		want := *tree.Root.Children[3+i].Bounds
-		if node.Bounds.Rect != want {
-			t.Fatalf("scroll %s rectangle = %+v, want %+v", ref, node.Bounds.Rect, want)
+	for _, source := range append([]*protocol.Node{tree.Root}, tree.Root.Children...) {
+		node := childOf(t, compact.Root, source.Ref)
+		detail := childOf(t, detailed.Root, source.Ref)
+		if node == nil || detail == nil || node.Role != source.Role || node.Context != source.Context ||
+			!equalActions(node.Actions, source.Actions) || !equalStrings(node.Label, source.Label) {
+			t.Fatalf("lost node or semantic fields on %s", source.Ref)
+		}
+		if source.Bounds == nil {
+			if node.Bounds != protocol.UnknownBounds() || detail.Bounds != protocol.UnknownBounds() {
+				t.Fatalf("lost unknown geometry on %s", source.Ref)
+			}
+			continue
+		}
+		if detail.Bounds != protocol.KnownBounds(*source.Bounds) {
+			t.Fatalf("detailed rectangle changed on %s", source.Ref)
+		}
+		switch source.Ref {
+		case "n1", "n5", "n6", "n7":
+			if node.Bounds != detail.Bounds {
+				t.Fatalf("container rectangle changed on %s", source.Ref)
+			}
+		default:
+			if node.Bounds != protocol.HiddenBounds() {
+				t.Fatalf("unexpected geometry on %s", source.Ref)
+			}
 		}
 	}
-
-	// Every other delivered node keeps its center point.
-	requireCenterPoint(t, compact.Root, "n2", 10, 10)
-	requireCenterPoint(t, compact.Root, "n3", 25, 25)
-	requireCenterPoint(t, compact.Root, "n4", 200, 230)
+	wire := readWireText(t, compact)
+	if strings.Count(wire, `"bounds":[`) != 4 || strings.Count(wire, `"bounds":null`) != 3 ||
+		strings.Contains(wire, `"bounds":"hidden"`) {
+		t.Fatal("full compact geometry did not preserve rectangle, omitted and unknown states")
+	}
 }
 
-func TestCompactGeometryClipsCenterPoints(t *testing.T) {
-	tree := rootT(
-		// Half of this button lies left of the screen: its center is the center
-		// of the visible half.
-		actionNodeT("n2", protocol.RoleButton, rectT(-100, 0, 100, 100), protocol.ActionTap),
-		// A one-pixel control keeps the only pixel it owns.
-		actionNodeT("n3", protocol.RoleButton, rectT(0, 0, 1, 1), protocol.ActionTap),
-		// A rectangle far outside the screen keeps the center of its source
-		// rectangle: no delivered area exists to clip.
-		actionNodeT("n4", protocol.RoleButton, rectT(2000, 3000, 2100, 3100), protocol.ActionTap),
-	)
-	compact := ProjectCompactTree(tree)
-	requireCenterPoint(t, compact.Root, "n2", 50, 50)
-	requireCenterPoint(t, compact.Root, "n3", 0, 0)
-	requireCenterPoint(t, compact.Root, "n4", 2050, 3050)
-}
-
-func TestCompactGeometryHidesUndeliveredRects(t *testing.T) {
-	// An action delivers geometry even when the node is tiny or duplicated.
-	card := actionNodeT("n2", protocol.RoleButton, rectT(10, 10, 110, 110), protocol.ActionTap)
-	card.Label = []string{"card"}
-	// A labeled group with the very same clipped rectangle as its delivered
-	// parent is a duplicate of the nearest delivered ancestor and hides its
-	// geometry.
-	duplicate := nodeT("n3", protocol.RoleGroup, rectT(10, 10, 110, 110), "same")
-	card.Children = []*protocol.Node{duplicate}
-	// A text node always hides its rectangle.
-	text := nodeT("n4", protocol.RoleText, rectT(0, 400, 400, 460), "标题")
-	// An anonymous plain view hides whatever rectangle it has.
-	plain := plainT("n5", protocol.RoleView)
-	// A labeled group below one percent of the screen hides its rectangle.
-	small := nodeT("n6", protocol.RoleGroup, rectT(0, 470, 40, 490), "tiny")
-	// Missing source geometry stays explicitly unknown.
-	unknown := nodeT("n7", protocol.RoleGroup, nil, "unknown")
-
-	compact := ProjectCompactTree(rootT(card, text, plain, small, unknown))
-	requireBoundsKind(t, compact.Root, "n2", protocol.GeometryPoint)
-	requireBoundsKind(t, compact.Root, "n3", protocol.GeometryHidden)
-	requireBoundsKind(t, compact.Root, "n4", protocol.GeometryHidden)
-	requireBoundsKind(t, compact.Root, "n5", protocol.GeometryHidden)
-	requireBoundsKind(t, compact.Root, "n6", protocol.GeometryHidden)
-	requireBoundsKind(t, compact.Root, "n7", protocol.GeometryUnknown)
-}
-
-func TestCompactGeometryDuplicateRules(t *testing.T) {
-	// A direct duplicate of the root rectangle hides even when the node is not
-	// anonymous plain.
-	direct := nodeT("n2", protocol.RoleGroup, rectT(0, 0, 400, 800), "direct")
-
-	// The nearest delivered ancestor of the grandchild is the card, not the
-	// hidden anonymous wrapper.
-	card := nodeT("n4", protocol.RoleGroup, rectT(10, 10, 390, 790), "card")
-	card.Children = []*protocol.Node{nodeT("n5", protocol.RoleGroup, rectT(10, 10, 390, 790), "same")}
-	wrapper := plainT("n3", protocol.RoleGroup)
-	wrapper.Bounds = rectT(10, 10, 390, 790)
-	branch := nodeT("n12", protocol.RoleGroup, rectT(50, 50, 150, 150), "branch")
-	wrapper.Children = []*protocol.Node{card, branch}
-
-	// An unknown-geometry layer passes the root rectangle down.
-	unknownWrapper := nodeT("n6", protocol.RoleGroup, nil, "unknown")
-	unknownWrapper.Children = []*protocol.Node{nodeT("n7", protocol.RoleGroup, rectT(0, 0, 400, 800), "root-sized")}
-
-	// The nearest delivered ancestor differs, so a rectangle equal to a higher
-	// ancestor is still delivered.
-	inner := nodeT("n8", protocol.RoleGroup, rectT(0, 0, 200, 200), "inner")
-	inner.Children = []*protocol.Node{nodeT("n9", protocol.RoleGroup, rectT(0, 0, 400, 800), "outer-sized")}
-
-	// An action node keeps geometry that coincides with its ancestor.
-	action := actionNodeT("n10", protocol.RoleButton, rectT(0, 0, 400, 800), protocol.ActionTap)
-
-	// A large cover with its own position is delivered.
-	cover := nodeT("n11", protocol.RoleGroup, rectT(50, 50, 250, 250), "cover")
-
-	tree := ProjectCompactTree(rootT(direct, wrapper, unknownWrapper, inner, action, cover))
-	requireImmediateRefs(t, tree.Root, "n2", "n4", "n12", "n6", "n8", "n10", "n11")
-	requireBoundsKind(t, tree.Root, "n2", protocol.GeometryHidden)
-	requireBoundsKind(t, tree.Root, "n4", protocol.GeometryPoint)
-	requireBoundsKind(t, tree.Root, "n5", protocol.GeometryHidden)
-	requireBoundsKind(t, tree.Root, "n6", protocol.GeometryUnknown)
-	requireBoundsKind(t, tree.Root, "n7", protocol.GeometryHidden)
-	requireBoundsKind(t, tree.Root, "n8", protocol.GeometryPoint)
-	// The nearest delivered ancestor of n9 is n8, not the root, so the outer
-	// rectangle is a real position and stays delivered.
-	requireBoundsKind(t, tree.Root, "n9", protocol.GeometryPoint)
-	requireBoundsKind(t, tree.Root, "n10", protocol.GeometryPoint)
-	requireBoundsKind(t, tree.Root, "n11", protocol.GeometryPoint)
-	requireBoundsKind(t, tree.Root, "n12", protocol.GeometryPoint)
-}
-
-func TestCompactGeometryUnknownScreenSkipsRectangleRules(t *testing.T) {
-	tree := rootT(
-		nodeT("n2", protocol.RoleGroup, rectT(0, 0, 10, 10), "small"),
-		actionNodeT("n3", protocol.RoleButton, rectT(-5, -5, 5, 5), protocol.ActionTap),
-	)
-	tree.Root.Bounds = nil
-	compact := ProjectCompactTree(tree)
-	// The root has no source geometry, so it stays unknown and there is no
-	// screen denominator: the area rule is skipped and the point is the center
-	// of the source rectangle.
-	requireBoundsKind(t, compact.Root, "n1", protocol.GeometryUnknown)
-	requireBoundsKind(t, compact.Root, "n2", protocol.GeometryPoint)
-	requireCenterPoint(t, compact.Root, "n2", 5, 5)
-	// Without a screen, the mixed-sign center stays inside the source rectangle.
-	requireCenterPoint(t, compact.Root, "n3", 0, 0)
-}
-
-func TestCompactGeometryOverflowGuardSkipsAreaRule(t *testing.T) {
-	tree := rootT(nodeT("n2", protocol.RoleGroup, rectT(0, 0, 10, 10), "small"))
-	tree.Root.Bounds = rectT(0, 0, 1<<40, 1<<40)
-	compact := ProjectCompactTree(tree)
-	requireBoundsKind(t, compact.Root, "n2", protocol.GeometryPoint)
-	requireCenterPoint(t, compact.Root, "n2", 5, 5)
+func TestCompactGeometryIndependentOfAncestorAndScreen(t *testing.T) {
+	wrapper := plainT("n2", protocol.RoleGroup)
+	card := nodeT("n3", protocol.RoleGroup, rectT(10, 10, 390, 790), "card")
+	card.Children = []*protocol.Node{nodeT("n4", protocol.RoleGroup, card.Bounds, "same")}
+	wrapper.Children = []*protocol.Node{card, nodeT("n5", protocol.RoleGroup, rectT(50, 50, 150, 150), "branch")}
+	// Unknown geometry must not make a wrapper eligible for flattening.
+	unknown := nodeT("n6", protocol.RoleGroup, nil)
+	unknown.Children = []*protocol.Node{nodeT("n7", protocol.RoleGroup, rectT(0, 0, 400, 800), "root-sized")}
+	tree := rootT(wrapper, unknown)
+	for _, bounds := range []*protocol.Bounds{tree.Root.Bounds, nil, rectT(0, 0, 1<<40, 1<<40)} {
+		tree.Root.Bounds = bounds
+		compact := ProjectCompactTree(tree)
+		if bounds == nil {
+			requireBoundsKind(t, compact.Root, "n1", protocol.GeometryUnknown)
+		} else {
+			requireBoundsKind(t, compact.Root, "n1", protocol.GeometryKnown)
+		}
+		requireImmediateRefs(t, compact.Root, "n3", "n5", "n6")
+		requireBoundsKind(t, compact.Root, "n6", protocol.GeometryUnknown)
+		for _, ref := range []string{"n3", "n4", "n5", "n7"} {
+			requireBoundsKind(t, compact.Root, ref, protocol.GeometryHidden)
+		}
+	}
 }
 
 func TestCompactGeometryDeltaTriStates(t *testing.T) {
-	baseRoot := func(children ...*protocol.Node) *protocol.Tree {
-		tree := rootT(children...)
-		tree.Root.Bounds = rectT(0, 0, 1000, 1000)
-		return tree
-	}
-	baseScroll := actionNodeT("n2", protocol.RoleScroll, rectT(0, 0, 1000, 900), protocol.ActionSwipe)
-	base := ProjectCompactTree(baseRoot(
-		baseScroll,
+	base := ProjectCompactTree(rootT(
+		nodeT("n2", protocol.RoleScroll, rectT(0, 0, 400, 700)),
 		nodeT("n3", protocol.RoleText, rectT(0, 0, 100, 50), "同一文字"),
 		nodeT("n4", protocol.RoleCheckbox, rectT(0, 0, 200, 200)),
 		nodeT("n5", protocol.RoleGroup, rectT(0, 0, 300, 300), "a"),
 		nodeT("n6", protocol.RoleGroup, nil, "b"),
+		nodeT("n7", protocol.RoleScroll, nil),
+		nodeT("n8", protocol.RoleScroll, rectT(0, 0, 400, 800)),
 	))
-	current := ProjectCompactTree(baseRoot(
-		actionNodeT("n2", protocol.RoleScroll, rectT(0, 0, 1000, 900), protocol.ActionSwipe), // known -> unknown? no: scroll stays
+	current := ProjectCompactTree(rootT(
+		nodeT("n2", protocol.RoleScroll, rectT(0, 0, 400, 650)),
 		nodeT("n3", protocol.RoleText, rectT(0, 100, 100, 150), "同一文字"),
-		nodeT("n4", protocol.RoleCheckbox, rectT(0, 0, 40, 40)),     // point -> hidden (below 1%)
-		nodeT("n5", protocol.RoleGroup, rectT(0, 0, 300, 320), "a"), // point -> point
-		nodeT("n6", protocol.RoleGroup, rectT(0, 0, 50, 50), "b"),   // unknown -> hidden
+		nodeT("n4", protocol.RoleCheckbox, nil),
+		nodeT("n5", protocol.RoleGroup, rectT(0, 0, 300, 320), "a"),
+		nodeT("n6", protocol.RoleGroup, rectT(0, 0, 50, 50), "b"),
+		nodeT("n7", protocol.RoleScroll, rectT(0, 100, 400, 200)),
+		nodeT("n8", protocol.RoleScroll, nil),
 	))
-
-	// The fixtures really start in the states the delta must transition.
-	requireBoundsKind(t, base.Root, "n2", protocol.GeometryKnown)
-	requireBoundsKind(t, base.Root, "n3", protocol.GeometryHidden)
-	requireCenterPoint(t, base.Root, "n4", 100, 100)
-	requireCenterPoint(t, base.Root, "n5", 150, 150)
-	requireBoundsKind(t, base.Root, "n6", protocol.GeometryUnknown)
-
-	delta := mustReadDelta(t, "O1", base, current)
-	cases := map[string]protocol.GeometryKind{
-		"n4": protocol.GeometryHidden, // point -> hidden via the area threshold
-		"n5": protocol.GeometryPoint,  // point -> point
-		"n6": protocol.GeometryHidden, // unknown -> hidden via the area threshold
-	}
-	for ref, kind := range cases {
-		set, ok := delta.Set[ref]
-		if !ok || !set.Bounds.Set || set.Bounds.Value.Kind != kind {
-			t.Fatalf("delta set %s = %+v, want bounds kind %v", ref, set, kind)
+	for _, pair := range [][2]*protocol.ReadTree{{base, current}, {current, base}} {
+		from, to := pair[0], pair[1]
+		delta := mustReadRoundTrip(t, mustReadDelta(t, "O1", from, to))
+		if len(delta.Set) != 5 {
+			t.Fatalf("expected five geometry transitions, got %d", len(delta.Set))
 		}
-	}
-	if _, ok := delta.Set["n3"]; ok {
-		t.Fatalf("a still-hidden text rectangle must not produce a coordinate update: %+v", delta.Set["n3"])
-	}
-	if _, ok := delta.Set["n2"]; ok {
-		t.Fatalf("an unchanged scroll rectangle must not produce a coordinate update: %+v", delta.Set["n2"])
-	}
-	if point := delta.Set["n5"].Bounds.Value.Point; point != (protocol.Point{X: 150, Y: 160}) {
-		t.Fatalf("moved point = %+v, want (150,160)", point)
-	}
-	wire := readWireText(t, delta)
-	for _, want := range []string{`"bounds":"hidden"`, `"bounds":[150,160]`} {
-		if !strings.Contains(wire, want) {
-			t.Fatalf("delta wire lost %s: %s", want, wire)
+		for _, ref := range []string{"n2", "n4", "n6", "n7", "n8"} {
+			set := delta.Set[ref]
+			if !set.Bounds.Set || set.Bounds.Value != childOf(t, to.Root, ref).Bounds {
+				t.Fatalf("lost geometry transition on %s", ref)
+			}
 		}
+		wire := readWireText(t, delta)
+		if strings.Count(wire, `"bounds":"hidden"`) != 1 || strings.Count(wire, `"bounds":null`) != 2 ||
+			strings.Count(wire, `"bounds":[`) != 2 {
+			t.Fatal("geometry transitions lost on the wire")
+		}
+		mustReadApplyEqual(t, from, delta, to)
 	}
-	mustReadApplyEqual(t, base, delta, current)
+}
 
-	// A scroll container that loses its source rectangle becomes explicitly
-	// unknown instead of a point.
-	unknownScroll := ProjectCompactTree(baseRoot(nodeT("n2", protocol.RoleScroll, nil)))
-	unknownBase := ProjectCompactTree(baseRoot(baseScroll))
-	scrollDelta := mustReadDelta(t, "O1", unknownBase, unknownScroll)
-	if set := scrollDelta.Set["n2"]; !set.Bounds.Set || set.Bounds.Value.Kind != protocol.GeometryUnknown {
-		t.Fatalf("scroll rectangle loss = %+v, want bounds null", set)
-	}
-
-	// Detailed projection of the current frame restores the hidden text and the
-	// threshold-hidden control rectangles.
-	detailed := ProjectDetailedTree(baseRoot(
-		nodeT("n3", protocol.RoleText, rectT(0, 100, 100, 150), "同一文字"),
-		nodeT("n4", protocol.RoleCheckbox, rectT(0, 0, 40, 40)),
-	))
-	if node := childOf(t, detailed.Root, "n3"); node == nil ||
-		node.Bounds.Kind != protocol.GeometryKnown || node.Bounds.Rect.Top != 100 {
-		t.Fatalf("detailed view must restore the text rectangle: %+v", node)
-	}
-	if node := childOf(t, detailed.Root, "n4"); node == nil ||
-		node.Bounds.Kind != protocol.GeometryKnown || node.Bounds.Rect.Right != 40 {
-		t.Fatalf("detailed view must restore the control rectangle: %+v", node)
+func TestReadApplyRejectsBoundsIncompatibleWithFinalRole(t *testing.T) {
+	base := readRootR(readR("n2", protocol.RoleButton, "tap"), readR("n3", protocol.RoleScroll, "scroll"))
+	for ref, value := range map[string]protocol.ReadBounds{
+		"n1": protocol.HiddenBounds(),
+		"n2": readRect(0, 0, 20, 30),
+		"n3": protocol.HiddenBounds(),
+	} {
+		delta := &protocol.ReadDelta{
+			Format: "delta", Base: "O1", View: protocol.ViewCompact,
+			Set: map[string]protocol.ReadSetNode{
+				ref: {Bounds: protocol.Field[protocol.ReadBounds]{Set: true, Value: value}},
+			},
+		}
+		if err := delta.Validate(); err != nil {
+			t.Fatalf("standalone set should be valid for %s: %v", ref, err)
+		}
+		requireReadRejectedAtomically(t, base, delta)
 	}
 }
 
@@ -318,10 +211,9 @@ func TestCompactProjectionLeavesInternalTreeUnchanged(t *testing.T) {
 		revealed.Bounds.Kind != protocol.GeometryKnown {
 		t.Fatalf("detailed view must restore the pruned image: %+v", revealed)
 	}
-	node := childOf(t, compact.Root, "n4")
-	if node == nil || node.Bounds.Kind != protocol.GeometryPoint ||
-		node.Bounds.Point != (protocol.Point{X: 50, Y: 35}) {
-		t.Fatalf("action node must keep its center point: %+v", node)
+	requireBoundsKind(t, compact.Root, "n4", protocol.GeometryHidden)
+	if node := childOf(t, detailed.Root, "n4"); node == nil || node.Bounds != readRect(10, 10, 90, 60) {
+		t.Fatal("detailed action node lost its rectangle")
 	}
 }
 
@@ -373,11 +265,11 @@ func TestCompactGeometryViewInvariant(t *testing.T) {
 			if n.Role != protocol.RoleRoot && n.Role != protocol.RoleScroll {
 				t.Fatalf("compact rectangle on non-container role %s: %+v", n.Role, n)
 			}
-		case protocol.GeometryPoint:
+		case protocol.GeometryHidden:
 			if n.Role == protocol.RoleRoot || n.Role == protocol.RoleScroll {
-				t.Fatalf("compact point on container role %s: %+v", n.Role, n)
+				t.Fatalf("compact container %s has hidden bounds", n.Ref)
 			}
-		case protocol.GeometryHidden, protocol.GeometryUnknown:
+		case protocol.GeometryUnknown:
 		default:
 			t.Fatalf("invalid compact geometry kind for %s: %+v", n.Ref, n)
 		}

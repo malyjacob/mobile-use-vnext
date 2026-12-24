@@ -1,7 +1,6 @@
 package observation
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
@@ -100,8 +99,8 @@ func TestCompactPurificationHoistsTextChildren(t *testing.T) {
 		if node.Resource != nil {
 			t.Fatalf("a hoisted button must drop its resource hint: %v", *node.Resource)
 		}
-		if node.Bounds.Kind != protocol.GeometryPoint {
-			t.Fatalf("hoisted button geometry = %v, want center point", node.Bounds.Kind)
+		if node.Bounds.Kind != protocol.GeometryHidden {
+			t.Fatalf("hoisted button geometry = %v, want hidden", node.Bounds.Kind)
 		}
 	})
 
@@ -341,30 +340,32 @@ func TestCompactPurificationResourceTail(t *testing.T) {
 	}
 }
 
-func TestCompactPointGeometrySuppressesMicroResizeNoise(t *testing.T) {
-	// A symmetric one-pixel growth keeps the center, so the point geometry is
-	// unchanged and the delta stays empty.
-	before := actionNodeT("n2", protocol.RoleButton, rectT(0, 0, 100, 100), protocol.ActionTap)
-	after := actionNodeT("n2", protocol.RoleButton, rectT(0, 0, 101, 100), protocol.ActionTap)
-	base := ProjectCompactTree(rootT(before))
-	current := ProjectCompactTree(rootT(after))
-	delta := mustReadDelta(t, "O1", base, current)
-	if !delta.IsEmpty() {
-		t.Fatalf("an unchanged center point must not produce delta noise: %+v", delta)
-	}
+func TestCompactGeometryIgnoresOrdinaryMovementAndResize(t *testing.T) {
+	before := actionNodeT("n2", protocol.RoleSwitch, rectT(0, 0, 100, 100), protocol.ActionTap)
+	baseTree := rootT(before)
+	base := ProjectCompactTree(baseTree)
+	for _, bounds := range []*protocol.Bounds{rectT(0, 0, 101, 100), rectT(20, 0, 120, 100)} {
+		after := actionNodeT("n2", protocol.RoleSwitch, bounds, protocol.ActionTap)
+		afterTree := rootT(after)
+		moved := ProjectCompactTree(afterTree)
+		if !EqualCompactContent(base, moved) || EqualPublicTreeContent(baseTree, afterTree) {
+			t.Fatal("geometry change should remain visible only on the complete tree")
+		}
+		delta := mustReadRoundTrip(t, mustReadDelta(t, "O1", base, moved))
+		if delta.Base != "O1" || !delta.IsEmpty() {
+			t.Fatal("movement alone must keep the baseline with no delta entries")
+		}
+		mustReadApplyEqual(t, base, delta, moved)
 
-	// A real move publishes the new center point.
-	moved := actionNodeT("n2", protocol.RoleButton, rectT(0, 0, 102, 100), protocol.ActionTap)
-	movedTree := ProjectCompactTree(rootT(moved))
-	movedDelta := mustReadDelta(t, "O1", base, movedTree)
-	set, ok := movedDelta.Set["n2"]
-	if !ok || !set.Bounds.Set || set.Bounds.Value.Point != (protocol.Point{X: 51, Y: 50}) {
-		t.Fatalf("moved center point = %+v, want (51,50)", set.Bounds)
+		after.Checked = readBool(true)
+		changed := ProjectCompactTree(afterTree)
+		next := mustReadRoundTrip(t, mustReadDelta(t, "O1", base, changed))
+		set := next.Set["n2"]
+		if next.Base != "O1" || !set.Checked.Set || set.Checked.Value == nil || !*set.Checked.Value || set.Bounds.Set {
+			t.Fatal("movement with a state change must report the state and omit bounds")
+		}
+		mustReadApplyEqual(t, base, next, changed)
 	}
-	if !strings.Contains(readWireText(t, movedDelta), `"bounds":[51,50]`) {
-		t.Fatal("the delta wire must encode the binary point")
-	}
-	mustReadApplyEqual(t, base, movedDelta, movedTree)
 }
 
 func TestCompactPurificationDeltaRoleFlipIsNotRepresentable(t *testing.T) {

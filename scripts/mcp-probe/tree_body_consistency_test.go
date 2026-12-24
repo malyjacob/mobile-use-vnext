@@ -36,18 +36,22 @@ func compactNode(ref, role string, bounds []any, label []string, actions []strin
 	if children == nil {
 		children = []any{}
 	}
-	return map[string]any{
-		"ref": ref, "role": role, "bounds": bounds,
+	node := map[string]any{
+		"ref": ref, "role": role,
 		"label": labelValue, "actions": actionValue, "children": children,
 		"enabled": true, "focused": false, "selected": false,
 		"protected": false, "checked": false,
 	}
+	if bounds != nil {
+		node["bounds"] = bounds
+	}
+	return node
 }
 
 // compactFullTextPayload is the structured side of one two-node compact full tree:
-// a synthetic root and one labelled button delivering its center point.
+// a synthetic root with its rectangle and one labelled button.
 func compactFullTextPayload() map[string]any {
-	button := compactNode("n2", "button", []any{540, 120}, []string{"保存"}, []string{"tap"}, nil)
+	button := compactNode("n2", "button", nil, []string{"保存"}, []string{"tap"}, nil)
 	root := compactNode("n1", "root", []any{0, 0, 1080, 2400}, nil, nil, []any{button})
 	return map[string]any{
 		"operation_id": "P4821_1",
@@ -64,8 +68,39 @@ func compactFullTextPayload() map[string]any {
 
 // canonicalFullTextFrame is the canonical projection of compactFullTextPayload.
 const canonicalFullTextFrame = "result v4 ok op=P4821_1\nobs O4821_1\n\n" +
-	"tree v6 full nodes=2\n\nn1 root 0,0,1080,2400\n n2 button 540,120 \"保存\"\n" +
+	"tree v7 full nodes=2\n\nn1 root 0,0,1080,2400\n n2 button \"保存\"\n" +
 	"end tree\nend result\n"
+
+func TestV7StructuredTreeValidatesFullAndDeltaBounds(t *testing.T) {
+	payload := compactFullTextPayload()
+	result := &sdk.CallToolResult{StructuredContent: payload, Content: []sdk.Content{}}
+	observation := payload["observation"].(map[string]any)
+	root := observation["tree"].(map[string]any)["root"].(map[string]any)
+	button := root["children"].([]any)[0].(map[string]any)
+	check := func(want string) {
+		t.Helper()
+		_, failure := project(result, resultModeStructured)
+		if failure == nil && want != "" || failure != nil && failure.reason != want {
+			t.Fatalf("structured tree failure = %v, want %q", failure, want)
+		}
+	}
+	check("")
+	button["bounds"] = []any{540, 120}
+	check("structured_tree_invalid")
+	button["bounds"] = []any{0, 0, 100, 100}
+	check("structured_tree_invalid")
+	button["bounds"] = nil
+	check("")
+	observation["id"] = "O4821_2"
+	set := map[string]any{"bounds": "hidden"}
+	observation["tree"] = map[string]any{
+		"format": treeDelta, "base": "O4821_1", "view": "compact",
+		"set": map[string]any{"n2": set},
+	}
+	check("")
+	set["bounds"] = []any{540, 120}
+	check("structured_tree_invalid")
+}
 
 // TestBothModeComparesTreeBodyAgainstStructured pins the lossless contract of the
 // readable tree block: in both mode the delivered body must be exactly the
@@ -79,6 +114,16 @@ func TestBothModeComparesTreeBodyAgainstStructured(t *testing.T) {
 		}
 	})
 
+	t.Run("structured label changed with intact v7 body", func(t *testing.T) {
+		payload := compactFullTextPayload()
+		root := payload["observation"].(map[string]any)["tree"].(map[string]any)["root"].(map[string]any)
+		root["children"].([]any)[0].(map[string]any)["label"] = []any{"取消"}
+		result := bothModeResult(t, canonicalFullTextFrame, payload)
+		if _, failure := project(result, resultModeBoth); failure == nil || failure.reason != "both_mode_tree_body_mismatch" {
+			t.Fatalf("failure = %v, want both_mode_tree_body_mismatch", failure)
+		}
+	})
+
 	divergentBodies := []struct {
 		name string
 		text string
@@ -86,31 +131,31 @@ func TestBothModeComparesTreeBodyAgainstStructured(t *testing.T) {
 		{
 			name: "different label",
 			text: "result v4 ok op=P4821_1\nobs O4821_1\n\n" +
-				"tree v6 full nodes=2\n\nn1 root 0,0,1080,2400\n n2 button 540,120 \"取消\"\n" +
+				"tree v7 full nodes=2\n\nn1 root 0,0,1080,2400\n n2 button \"取消\"\n" +
 				"end tree\nend result\n",
 		},
 		{
-			name: "different point",
+			name: "unknown in place of hidden bounds",
 			text: "result v4 ok op=P4821_1\nobs O4821_1\n\n" +
-				"tree v6 full nodes=2\n\nn1 root 0,0,1080,2400\n n2 button 541,120 \"保存\"\n" +
+				"tree v7 full nodes=2\n\nn1 root 0,0,1080,2400\n n2 button - \"保存\"\n" +
 				"end tree\nend result\n",
 		},
 		{
 			name: "different rectangle",
 			text: "result v4 ok op=P4821_1\nobs O4821_1\n\n" +
-				"tree v6 full nodes=2\n\nn1 root 0,0,1080,2399\n n2 button 540,120 \"保存\"\n" +
+				"tree v7 full nodes=2\n\nn1 root 0,0,1080,2399\n n2 button \"保存\"\n" +
 				"end tree\nend result\n",
 		},
 		{
 			name: "extra definition",
 			text: "result v4 ok op=P4821_1\nobs O4821_1\n\n" +
-				"tree v6 full nodes=3\n\nn1 root 0,0,1080,2400\n n2 button 540,120 \"保存\"\n" +
-				" n3 view 5,5\nend tree\nend result\n",
+				"tree v7 full nodes=3\n\nn1 root 0,0,1080,2400\n n2 button \"保存\"\n" +
+				" n3 view\nend tree\nend result\n",
 		},
 		{
 			name: "lost action",
 			text: "result v4 ok op=P4821_1\nobs O4821_1\n\n" +
-				"tree v6 full nodes=2\n\nn1 root 0,0,1080,2400\n n2 button 540,120 \"保存\" !tap\n" +
+				"tree v7 full nodes=2\n\nn1 root 0,0,1080,2400\n n2 button \"保存\" !tap\n" +
 				"end tree\nend result\n",
 		},
 	}
@@ -143,7 +188,7 @@ func TestBothModeComparesDeltaBodyAgainstStructured(t *testing.T) {
 		},
 	}
 	canonical := "result v4 ok op=P4821_2\nobs O4821_2\n\n" +
-		"tree v6 delta base=O4821_1 changes=1\n\n~ n2 checked=false\n" +
+		"tree v7 delta base=O4821_1 changes=1\n\n~ n2 checked=false\n" +
 		"end tree\nend result\n"
 	if _, failure := project(bothModeResult(t, canonical, payload), resultModeBoth); failure != nil {
 		t.Fatalf("canonical delta body rejected: %s %v", failure.reason, failure.fields)
@@ -156,19 +201,19 @@ func TestBothModeComparesDeltaBodyAgainstStructured(t *testing.T) {
 		{
 			name: "different set value",
 			text: "result v4 ok op=P4821_2\nobs O4821_2\n\n" +
-				"tree v6 delta base=O4821_1 changes=1\n\n~ n2 checked=true\n" +
+				"tree v7 delta base=O4821_1 changes=1\n\n~ n2 checked=true\n" +
 				"end tree\nend result\n",
 		},
 		{
 			name: "missing set line",
 			text: "result v4 ok op=P4821_2\nobs O4821_2\n\n" +
-				"tree v6 delta base=O4821_1 changes=0\n\n" +
+				"tree v7 delta base=O4821_1 changes=0\n\n" +
 				"end tree\nend result\n",
 		},
 		{
 			name: "extra remove line",
 			text: "result v4 ok op=P4821_2\nobs O4821_2\n\n" +
-				"tree v6 delta base=O4821_1 changes=2\n\n~ n2 checked=false\n- n3\n" +
+				"tree v7 delta base=O4821_1 changes=2\n\n~ n2 checked=false\n- n3\n" +
 				"end tree\nend result\n",
 		},
 	}
@@ -190,7 +235,7 @@ func TestBothModeComparesDeltaBodyAgainstStructured(t *testing.T) {
 // would accept every one of those lines.
 func TestBothModeComparesTruncatedTreeBody(t *testing.T) {
 	fullPayload := func(truncated, withResource bool) map[string]any {
-		button := compactNode("n2", "button", []any{540, 120}, []string{"保存"},
+		button := compactNode("n2", "button", nil, []string{"保存"},
 			[]string{"tap"}, nil)
 		if withResource {
 			button["resource"] = "id/save"
@@ -214,11 +259,11 @@ func TestBothModeComparesTruncatedTreeBody(t *testing.T) {
 	}
 	fullFrame := func(line string) string {
 		return "result v4 ok op=P4821_1\nobs O4821_1\n\n" +
-			"tree v6 full nodes=2\n\nn1 root 0,0,1080,2400\n" + line +
+			"tree v7 full nodes=2\n\nn1 root 0,0,1080,2400\n" + line +
 			"end tree\nend result\n"
 	}
-	withResourceLine := " n2 button 540,120 \"保存\" resource=\"id/save\" truncated=true\n"
-	bareLine := " n2 button 540,120 \"保存\" truncated=true\n"
+	withResourceLine := " n2 button \"保存\" resource=\"id/save\" truncated=true\n"
+	bareLine := " n2 button \"保存\" truncated=true\n"
 
 	t.Run("canonical true fact passes", func(t *testing.T) {
 		for _, testCase := range []struct {
@@ -240,7 +285,7 @@ func TestBothModeComparesTruncatedTreeBody(t *testing.T) {
 	})
 
 	t.Run("text omits the true fact", func(t *testing.T) {
-		line := " n2 button 540,120 \"保存\" resource=\"id/save\"\n"
+		line := " n2 button \"保存\" resource=\"id/save\"\n"
 		if _, failure := project(bothModeResult(t, fullFrame(line),
 			fullPayload(true, true)), resultModeBoth); failure == nil ||
 			failure.reason != "both_mode_tree_body_mismatch" {
@@ -257,7 +302,7 @@ func TestBothModeComparesTruncatedTreeBody(t *testing.T) {
 	})
 
 	t.Run("text writes the forbidden default", func(t *testing.T) {
-		line := " n2 button 540,120 \"保存\" resource=\"id/save\" truncated=false\n"
+		line := " n2 button \"保存\" resource=\"id/save\" truncated=false\n"
 		if _, failure := project(bothModeResult(t, fullFrame(line),
 			fullPayload(true, true)), resultModeBoth); failure == nil ||
 			failure.reason != "text_tree_flag_default" {
@@ -280,7 +325,7 @@ func TestBothModeComparesTruncatedTreeBody(t *testing.T) {
 	}
 	deltaFrame := func(body string) string {
 		return "result v4 ok op=P4821_2\nobs O4821_2\n\n" +
-			"tree v6 delta base=O4821_1 changes=2\n\n" + body +
+			"tree v7 delta base=O4821_1 changes=2\n\n" + body +
 			"end tree\nend result\n"
 	}
 	canonicalDelta := "~ n2 resource=\"id/save\" truncated=true\n~ n3 truncated=false\n"
@@ -342,7 +387,7 @@ func TestBothModeComparesTreeJSONFallbackAsWholeObject(t *testing.T) {
 		"format": treeFull, "scope": "reported_visible_with_context",
 		"view": "compact",
 		"root": compactNode("n1", "root", []any{0, 0, 1080, 2400}, nil, nil,
-			[]any{compactNode("n2", "button", []any{540, 120}, []string{"保存"},
+			[]any{compactNode("n2", "button", nil, []string{"保存"},
 				[]string{"tap"}, nil)}),
 	}
 	payload := map[string]any{
@@ -355,7 +400,7 @@ func TestBothModeComparesTreeJSONFallbackAsWholeObject(t *testing.T) {
 		"json v1 path=\"/observation/tree\" value=" +
 		`{"format":"full","scope":"reported_visible_with_context","view":"compact",` +
 		`"root":{"ref":"n1","role":"root","bounds":[0,0,1080,2400],"label":[],"actions":[],` +
-		`"children":[{"ref":"n2","role":"button","bounds":[540,120],"label":["保存"],` +
+		`"children":[{"ref":"n2","role":"button","label":["保存"],` +
 		`"actions":["tap"],"children":[],"enabled":true,"focused":false,"selected":false,` +
 		`"protected":false,"checked":false}],"enabled":true,"focused":false,` +
 		`"selected":false,"protected":false,"checked":false}}` + "\nend result\n"
@@ -376,7 +421,7 @@ func TestBothModeComparesTreeJSONFallbackAsWholeObject(t *testing.T) {
 	// still a whole-object difference, so the reduced header comparison cannot hide
 	// it.
 	partial := strings.Replace(treeFallback,
-		`,"children":[{"ref":"n2","role":"button","bounds":[540,120],"label":["保存"],`+
+		`,"children":[{"ref":"n2","role":"button","label":["保存"],`+
 			`"actions":["tap"],"children":[],"enabled":true,"focused":false,"selected":false,`+
 			`"protected":false,"checked":false}]`, `,"children":[]`, 1)
 	if partial == treeFallback {
@@ -396,7 +441,7 @@ func TestBothModeComparesTreeJSONFallbackAsWholeObject(t *testing.T) {
 func TestBothModeComparesLegacyChainBody(t *testing.T) {
 	explicitChain := map[string]any{
 		"chain": []any{"n2", "n3"}, "role": "group",
-		"bounds": []any{5, 5}, "label": []any{"分组"}, "actions": []any{},
+		"label": []any{"分组"}, "actions": []any{},
 		"children": []any{}, "enabled": true, "focused": false, "selected": false,
 		"protected": false, "checked": false,
 	}
@@ -421,10 +466,10 @@ func TestBothModeComparesLegacyChainBody(t *testing.T) {
 		}
 	}
 	frame := "result v4 ok op=P4821_3\nobs O4821_3\n\n" +
-		"tree v6 full nodes=3\n\nn1 root 0,0,1080,2400\n%s\nend tree\nend result\n"
+		"tree v7 full nodes=3\n\nn1 root 0,0,1080,2400\n%s\nend tree\nend result\n"
 
 	explicit := "result v4 ok op=P4821_3\nobs O4821_3\n\n" +
-		"tree v6 full nodes=3\n\nn1 root 0,0,1080,2400\n chain [n2 n3] group 5,5 \"分组\"\n" +
+		"tree v7 full nodes=3\n\nn1 root 0,0,1080,2400\n chain [n2 n3] group \"分组\"\n" +
 		"end tree\nend result\n"
 	if _, failure := project(bothModeResult(t, explicit, fullPayload(explicitChain)),
 		resultModeBoth); failure != nil {
@@ -446,7 +491,7 @@ func TestBothModeComparesLegacyChainBody(t *testing.T) {
 }
 
 // TestBothModeFailsClosedOnUnrenderableStructuredTree pins the closed half of the
-// body gate: once a readable tree v6 block exists, a structured tree the canonical
+// body gate: once a readable tree v7 block exists, a structured tree the canonical
 // encoder cannot spell is the drift the gate exists to reject - it is never read as
 // "nothing to compare". This is the original silent-pass reproduction: a fabricated
 // body next to a header-only structured tree.
@@ -461,7 +506,7 @@ func TestBothModeFailsClosedOnUnrenderableStructuredTree(t *testing.T) {
 		return map[string]any{"operation_id": "P4821_1", "observation": observation}
 	}
 	fullText := "result v4 ok op=P4821_1\nobs O4821_1\n\n" +
-		"tree v6 full nodes=2\n\nn1 root 0,0,1080,2400\n n2 button 540,120 \"伪造\"\n" +
+		"tree v7 full nodes=2\n\nn1 root 0,0,1080,2400\n n2 button \"伪造\"\n" +
 		"end tree\nend result\n"
 
 	cases := []struct {
@@ -486,6 +531,16 @@ func TestBothModeFailsClosedOnUnrenderableStructuredTree(t *testing.T) {
 					"ref": "bad ref", "role": "root", "bounds": []any{0, 0, 1080, 2400},
 					"label": []any{}, "actions": []any{}, "children": []any{},
 				},
+			},
+			cause: "decode_invalid",
+		},
+		{
+			name: "ordinary node still carries a center point",
+			tree: map[string]any{
+				"format": treeFull, "scope": "reported_visible_with_context", "view": "compact",
+				"root": compactNode("n1", "root", []any{0, 0, 1080, 2400}, nil, nil, []any{
+					compactNode("n2", "button", []any{540, 120}, []string{"伪造"}, []string{"tap"}, nil),
+				}),
 			},
 			cause: "decode_invalid",
 		},
@@ -542,7 +597,7 @@ func TestBothModeFailsClosedOnUnrenderableStructuredTree(t *testing.T) {
 
 func TestObservationChangesAcrossModes(t *testing.T) {
 	const header = "result v4 ok op=P4821_1\nobs O4821_1"
-	const full = "\n\ntree v6 full nodes=1\n\nn1 root 0,0,1080,2400\nend tree\nend result\n"
+	const full = "\n\ntree v7 full nodes=1\n\nn1 root 0,0,1080,2400\nend tree\nend result\n"
 	newObservation := func() map[string]any {
 		return map[string]any{
 			"status": observationComplete, "id": "O4821_1",

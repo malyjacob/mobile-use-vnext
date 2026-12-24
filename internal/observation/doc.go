@@ -36,13 +36,12 @@
 // removes viewport-edge sliver views, drops an input label that merely repeats its
 // value, omits unlabeled non-interactive image leaves, prunes passive text leaves
 // whose text an ancestor composite label already carries, removes anonymous
-// containers left empty by those omissions, bypasses hidden anonymous singleton
+// containers left empty by those omissions, bypasses hidden anonymous
 // wrappers, folds the passive text children of an unlabeled tappable view into one
 // button and shortens a remaining source resource id to its semantic tail.
-// Multi-child anonymous containers are never flattened. Delivered geometry keeps
-// the four-sided rectangle of the root and of scroll containers and the center
-// point of every other visible rectangle; detailed inspection always reveals the
-// original rectangles. Retained nodes keep their logical fields, ordering and refs.
+// Only the root and scroll containers deliver known rectangles. Unknown geometry
+// stays explicit on every role. Detailed inspection reveals all original rectangles.
+// Retained nodes keep their logical fields, ordering and refs.
 // New compact output uses ordinary definitions only. Readers continue to expand
 // historical chain definitions, assigning indented children to the chain tail.
 //

@@ -209,7 +209,7 @@ func TestReadDeltaCombinedSetAndEmptyOmitDefaults(t *testing.T) {
 	}
 }
 
-func TestUnknownStateNodesKeepBoundsAndStayOutsideCompactPruning(t *testing.T) {
+func TestUnknownStateNodesStayOutsideCompactPruning(t *testing.T) {
 	unknownChild := plainT("n3", protocol.RoleView)
 	unknownChild.Selected = nil
 	unknownParent := plainT("n2", protocol.RoleView)
@@ -221,18 +221,11 @@ func TestUnknownStateNodesKeepBoundsAndStayOutsideCompactPruning(t *testing.T) {
 
 	compact := ProjectCompactTree(rootT(unknownParent))
 	requireNoReadChains(t, compact.Root)
-	// The unknown-state ancestor keeps its delivered center point; the descendant
-	// with the same clipped rectangle is a duplicate and hides it.
-	if node := childOf(t, compact.Root, "n2"); node == nil ||
-		node.Bounds.Kind != protocol.GeometryPoint ||
-		node.Bounds.Point != (protocol.Point{X: 50, Y: 50}) {
-		t.Fatalf("unknown-state ancestor n2 must keep its center point: %+v", node)
+	for _, ref := range []string{"n2", "n3", "n4"} {
+		requireBoundsKind(t, compact.Root, ref, protocol.GeometryHidden)
 	}
-	if node := childOf(t, compact.Root, "n3"); node == nil || node.Bounds.Kind != protocol.GeometryHidden {
-		t.Fatalf("duplicate unknown-state child n3 must hide its geometry: %+v", node)
-	}
-	if node := childOf(t, compact.Root, "n4"); node == nil || node.Bounds.Kind != protocol.GeometryHidden {
-		t.Fatalf("actionless text n4 must hide its geometry: %+v", node)
+	if childOf(t, compact.Root, "n2").Protected != nil || childOf(t, compact.Root, "n3").Selected != nil {
+		t.Fatal("hidden geometry changed unknown state flags")
 	}
 
 	// The historical fixture packer must apply the same anonymous-state guard.
@@ -266,11 +259,8 @@ func TestGeometryStatesAreDistinct(t *testing.T) {
 	if node := childOf(t, tree.Root, "n3"); node == nil || node.Bounds.Kind != protocol.GeometryHidden {
 		t.Fatalf("anonymous plain geometry must be hidden: %+v", node)
 	}
-	if node := childOf(t, tree.Root, "n4"); node == nil ||
-		node.Bounds.Kind != protocol.GeometryPoint ||
-		node.Bounds.Point != (protocol.Point{X: 2, Y: 3}) {
-		t.Fatalf("functional geometry must be delivered as its center point: %+v", node)
-	}
+	requireBoundsKind(t, tree.Root, "n4", protocol.GeometryHidden)
+	requireBoundsKind(t, tree.Root, "n1", protocol.GeometryKnown)
 	detailed := ProjectDetailedTree(rootT(unknown, anonymous, functional))
 	for _, ref := range []string{"n2", "n3", "n4"} {
 		node := childOf(t, detailed.Root, ref)
@@ -327,7 +317,7 @@ func TestAnonymousPlainPredicate(t *testing.T) {
 
 // projectRead projects one internal node in the compact view.
 func projectRead(node *protocol.Node) *protocol.ReadNode {
-	projected := projectCompactNodes(node, compactProjection{}, nil, nil)
+	projected := projectCompactNodes(node, compactProjection{}, nil)
 	if len(projected) == 0 {
 		return nil
 	}
@@ -351,7 +341,7 @@ func TestLegacyPackFoldsOnlyLegalChains(t *testing.T) {
 	root := rootT(head, sibling, action)
 	logical := &protocol.ReadTree{
 		Format: "full", Scope: protocol.Scope, View: protocol.ViewCompact,
-		Root: projectLegacyCompactNode(root.Root, newCompactProjection(root.Root), nil),
+		Root: projectLegacyCompactNode(root.Root),
 	}
 	compact := PackTree(logical)
 
@@ -424,8 +414,7 @@ func TestCompactWrapperBypassKeepsDistinctDetailedRects(t *testing.T) {
 }
 
 func TestReadDeltaFollowsDisplayStateChanges(t *testing.T) {
-	// A chain member gains an action without changing its internal rectangle:
-	// the public delta must add the action and publish the now-visible geometry.
+	// An anonymous leaf gains an action. Its known rectangle stays hidden.
 	before := plainT("n2", protocol.RoleView)
 	before.Children = []*protocol.Node{plainT("n3", protocol.RoleView)}
 	base := ProjectCompactTree(rootT(before))
@@ -444,11 +433,12 @@ func TestReadDeltaFollowsDisplayStateChanges(t *testing.T) {
 	if !ok || !set.Actions.Set || len(set.Actions.Value) != 1 {
 		t.Fatalf("expected an action set on n3: %+v", delta.Set)
 	}
-	if !set.Bounds.Set || set.Bounds.Value.Kind != protocol.GeometryPoint {
-		t.Fatalf("new visible geometry must be published as a center point: %+v", set.Bounds)
+	if set.Bounds.Set {
+		t.Fatal("gaining an action must not change compact geometry")
 	}
+	mustReadApplyEqual(t, base, delta, current)
 
-	// Back to the anonymous plain state: actions=[] and bounds=hidden.
+	// The reverse transition clears actions and leaves bounds untouched.
 	back, err := ReadDiff("O2", current, base)
 	if err != nil {
 		t.Fatalf("reverse diff: %v", err)
@@ -457,9 +447,10 @@ func TestReadDeltaFollowsDisplayStateChanges(t *testing.T) {
 	if !ok || !set.Actions.Set || len(set.Actions.Value) != 0 {
 		t.Fatalf("expected actions=[] on n3: %+v", back.Set)
 	}
-	if !set.Bounds.Set || set.Bounds.Value.Kind != protocol.GeometryHidden {
-		t.Fatalf("hidden geometry must be published as bounds=hidden: %+v", set.Bounds)
+	if set.Bounds.Set {
+		t.Fatal("losing an action must not change compact geometry")
 	}
+	mustReadApplyEqual(t, current, back, base)
 }
 
 func TestReadDeltaChildrenReferenceWrapperChild(t *testing.T) {
@@ -646,14 +637,12 @@ func readR(ref string, role protocol.Role, label string, children ...*protocol.R
 	}
 }
 
-// readFixtureBounds builds the delivered geometry a compact fixture may carry for
-// one role: the four-sided rectangle of the root and of scroll containers, the
-// binary center point of every other role.
+// readFixtureBounds builds a compact fixture from a known source rectangle.
 func readFixtureBounds(role protocol.Role) protocol.ReadBounds {
 	if role == protocol.RoleRoot || role == protocol.RoleScroll {
 		return readRect(0, 0, 100, 100)
 	}
-	return protocol.PointBounds(50, 50)
+	return protocol.HiddenBounds()
 }
 
 func readRootR(children ...*protocol.ReadNode) *protocol.ReadTree {

@@ -21,7 +21,7 @@ func TestResultV4GoldenActSuccess(t *testing.T) {
 	text := assertResultTextParity(t, raw, false)
 	want := "result v4 ok op=P7391_12\n" +
 		"obs O4821_85 fg=tv.danmaku.bili#177 at=22:08:55 tree_change=unchanged visual_change=major\n" +
-		"\ntree v6 full nodes=1\n\nn1 root 0,0,1080,2400\nend tree\nend result\n"
+		"\ntree v7 full nodes=1\n\nn1 root 0,0,1080,2400\nend tree\nend result\n"
 	if text != want {
 		t.Fatalf("golden mismatch\n got:\n%s\nwant:\n%s", text, want)
 	}
@@ -492,7 +492,7 @@ func TestResultV4UnknownAndInvalidTokensFallback(t *testing.T) {
 }
 
 func TestResultV4NestedUnknownFieldsFallback(t *testing.T) {
-	// A future tree member cannot enter the unchanged tree v6 block, so the
+	// A future tree member cannot enter the unchanged tree v7 block, so the
 	// whole tree keeps its facts through json v1.
 	tree := assertResultTextParity(t, []byte(`{"observation":{"status":"complete","id":"O1",`+
 		`"tree":{"format":"full","scope":"reported_visible_with_context","view":"compact",`+

@@ -95,7 +95,7 @@ Authorization: Bearer <TOKEN>
 }
 ```
 
-使用 HTTP 时，向手机本机的 `http://127.0.0.1:18880` 发送 `POST /api/<tool>` 请求。电脑端先运行 `adb forward tcp:18881 tcp:18880`，再使用 `http://127.0.0.1:18881`。除上述 Bearer 认证头外，还需携带 `X-Mobile-Use-Contract: 63`。详见[接口契约](docs/interface.md)。
+使用 HTTP 时，向手机本机的 `http://127.0.0.1:18880` 发送 `POST /api/<tool>` 请求。电脑端先运行 `adb forward tcp:18881 tcp:18880`，再使用 `http://127.0.0.1:18881`。除上述 Bearer 认证头外，还需携带 `X-Mobile-Use-Contract: 64`。详见[接口契约](docs/interface.md)。
 
 </details>
 
@@ -179,19 +179,19 @@ Agent 读到的是一棵精简的控件树，可以用 `n2` 这样的短编号�
 
 ```text
 obs O4821_72 fg=com.android.settings#177 at=22:05:11
-tree v6 full nodes=2
+tree v7 full nodes=2
 
 n1 root 0,0,1080,2400
- n2 input 540,120 "Search" value=""
+ n2 input "Search" value=""
 end tree
 
-tree v6 delta base=_72 changes=1
+tree v7 delta base=_72 changes=1
 
 ~ n2 value="Bluetooth"
 end tree
 
 obs O4821_74 fg=com.android.settings#177 at=22:05:14 tree_change=matched_base
-tree v6 delta base=_72 changes=0
+tree v7 delta base=_72 changes=0
 
 end tree
 ```

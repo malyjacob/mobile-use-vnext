@@ -13,7 +13,7 @@ flowchart TB
     end
 
     subgraph MCP["cmd/device-mcp（127.0.0.1:18882/mcp）"]
-        IMCP["internal/mcp<br/>14 工具 · Schema · result v4 / tree v6 · 取消包装"]
+        IMCP["internal/mcp<br/>14 工具 · Schema · result v4 / tree v7 · 取消包装"]
         ICLI["internal/client<br/>强类型 HTTP 客户端 · 预分配 P"]
         MLOG["internal/eventlog<br/>有界白名单 JSONL 日志"]
         IMCP --> ICLI
@@ -37,7 +37,7 @@ flowchart TB
         ENG --> AND
     end
 
-    ICLI -->|HTTP + Bearer + Contract 63| HTTP
+    ICLI -->|HTTP + Bearer + Contract 64| HTTP
     UI <-->|/v1/control/sync & stop| HTTP
     App -.->|监督 stdin/stdout 回执| MCP
     App -.->|监督 & 桥接 Shizuku| SVC
@@ -47,7 +47,7 @@ flowchart TB
 ### 依赖边界与隔离设计
 
 - **严格单向组装**：请求链路为 `httpapi → engine →（注入的 Device 接口）android`；`engine` 不直接导入 `internal/android` 或 `internal/store`，而是通过 `cmd` 注入的小接口（`Device`、`Store`、`Projector`、`Differ`、`ImageEncoder`、`WatchEncoder`）解耦。
-- **纯算法与纯数据分离**：`internal/device` 仅放原始事实类型（零 I/O、零运行状态）；`internal/observation` 与 `internal/imaging` 为纯函数包（含分镜拼图编码），不接触会话、账本与设备；`internal/treetext` 为引擎与 MCP 共用的 `tree v6` 文本编码器；`internal/android` 仅做有界设备 I/O。
+- **纯算法与纯数据分离**：`internal/device` 仅放原始事实类型（零 I/O、零运行状态）；`internal/observation` 与 `internal/imaging` 为纯函数包（含分镜拼图编码），不接触会话、账本与设备；`internal/treetext` 为引擎与 MCP 共用的 `tree v7` 文本编码器；`internal/android` 仅做有界设备 I/O。
 - **适配层隔离**：`internal/mcp` 仅依赖 `protocol`、`treetext`、`client` 与 `eventlog`，不访问 `engine`/`android`/`store`；`server/discover` 与兼容 `initialize` 发布同一份英文 Server Instructions，`tools/list` 发布工具描述及输入 Schema。同一 `/mcp` 入口按协议与 `Mcp-Session-Id` 分流为 `2026-07-28` 无会话通道与 `2025-11-25`/`2025-06-18` 内存有会话通道，旧会话默认空闲 `2 小时` 回收且不写入账本，不承载设备会话、租约、`O/P` 或输入授权权威。
 - **存储与日志分离**：`internal/store` 分别维护 `recovery-ledger.json`（只含归属与资源证据）与 `messages.json`（只含待投递消息正文）；`device-service` 与 `device-mcp` 共用 `internal/eventlog`（有界 1024 条，仅收白名单字段，单行 JSONL），队列满丢弃计数，绝不阻塞 STOP。
 - **只读预览动作 HUD 边界**：控制 App 的 `PreviewHudView` 是叠放于虚拟屏预览 `TextureView` 同级上方的纯本地非交互透明绘制层（`onTouchEvent` 恒返回 `false`），直接订阅 `ControlApplication` 持有的 `PreviewHudTracker` 单例。该轨迹仅经 `POST /v1/control/sync` 响应顶层 `preview_hud` 下发，在编译期与 `ControlState`、`ControlView`、`UiSnapshot` 及摘要/复制路径隔离，不写入虚拟屏 `Surface`，不触碰截图、节点树或视觉变化采样。
@@ -219,7 +219,7 @@ flowchart LR
     C1["1. ProbeDisplay 确认逻辑屏"] --> C2["2. 动作后连拍（act(watch)，可选）→ 收敛采样（start/act/app）或单次 Capture"]
     C2 --> C3["3. 可选源图抓取 + 树读取 + 单次 JPEG 编码"]
     C3 --> C4["4. 公开树构造、保号与 compact 裁剪投影"]
-    C4 --> C5["5. 按需比较画面、多基线池候选与 tree v6 字节对比"]
+    C4 --> C5["5. 按需比较画面、多基线池候选与 tree v7 字节对比"]
     C5 --> C6{"6. 锁内原子提交门禁<br/>（epoch / work / display / STOP / 期限）"}
     C6 -->|通过| OK["原子淘汰、更新基线与连续性、发布新 O"]
     C6 -->|失效或 STOP| DROP["整份丢弃候选（零污染）"]
@@ -247,10 +247,10 @@ flowchart LR
 3. **标签净化与 compact 投影**：
    - 构造期剔除固定零宽/占位码点并折叠残留空行、去除首尾空白（内部非占位换行与 `input.value` 原样保留）；`act`/`inspect`/`wait_for` 按对应口径读取原始或公开值。
    - 下行截断：有动作、非 `input`、非 `context` 节点超 `250` Unicode 码点段截取前 250 码点置 `truncated=true`（被动正文、`input.value` 与被动文本提升的 `button` 均保留全文）。
-   - 几何策略：`root`/`scroll` 保留四元矩形，`actions` 非空保留二元中心点，匿名普通节点与无动作 `text` 省略几何，与最近交付祖先同矩形或裁剪面积 `<1%` 屏幕面积省略几何。
+   - compact 按角色交付几何。`root` 和 `scroll` 保留已知四元矩形，其他角色的已知矩形在差分前省略。未知仍为 `null`。保号、动作规划、节点截图和 `inspect` 仍可使用完整树矩形。
    - 8 步压缩顺序：露边细条（≤4px）→ `input` 重复标签去重 → 无标注非交互 `image` 全裁 → 祖先复合标签覆盖的被动文本叶裁剪 → 变空匿名容器清理 → 隐藏匿名容器扁平化（按裁剪后全部孩子原顺序透传）→ 无字可点击 `view` 提升为 `button` → `resource` 短尾名提取。
 4. **6 阶段保号连续性**：唯一匿名结构 → 6 项局部/全局内容身份 pass → 父容器投票（3A 同锚定父、3B 自底向上跨重包裹）→ 新锚点下局部恢复（支持深度上限 `8` 的透明单枝匿名壳穿透）→ 零位移 ordinal 恢复 → 单次静止几何收尾（仅限非 `editable` 无子叶与纯装饰图子树构成的交互图标容器，按「真叶 / 图标容器」分桶、四边差 ≤4px、同桶 ≥2 项严格增序配对；匹配预算 `Wmax=128×(Np+Nc+1)+65_536`）。提交门禁通过后才推进高水位与 `prev`。
-5. **树与画面**。引擎在锁外展开历史链、忽略 Ref 比较紧凑树和完整树，按[观察契约](interface.md#observation-与-quality)决定是否比较画面。提交时按最终选中的差分判定 `matched_base`，命中即丢弃画面候选。像素不参与输入授权、收敛、滚动位移或恢复，不进入 O、P、日志与账本。
+5. **树与画面**。引擎在锁外展开历史链、忽略 Ref 比较紧凑树和完整树，按[观察契约](interface.md#observation-与-quality)决定是否比较画面。同前景和屏幕下，若普通节点仅改变已知位置，紧凑树内容相同而完整树不同，常规 `act` 标记 `detail_only`。提交时按最终选中的差分判定 `matched_base`，命中即丢弃画面候选。像素不参与输入授权、收敛、滚动位移或恢复，不进入 O、P、日志与账本。
    - 认领 O 后，除纯写入外，第一次显示探测成功后在实时目标或前台重验之前按工作上下文尝试采一张前帧。同帧重锚可沿用，第二次重验丢弃前帧且不重采。重验通过至派发间无采样。后帧使用常规后观察，连拍分镜不参与比较。
    - `visual_sample` 经原认证桥绑定 App 实例、显示代次、传输代次与 SFID。App 在读取前后复核真实尺寸和旋转。虚屏在 `rotation∈{0,1,2,3}` 时均优先在 GL 线程按 `DisplayRotationMatrix` 复合的纹理变换分级缩小，可信序号相同可仅回帧头。当有效渲染器在动作前明确报告当前代次尚无首帧且没有消费错误时，`auto` 返回无像素的 `NO_FRAME` 帧头。本次跳过视觉比较，省略 `visual_change`，下次动作重新判断。首帧消费出错、渲染读取失败或采用 ImageReader 时仍可降级。主屏与降级路径经 Shizuku `screenshot_thumb` 逐行分区平均。缩略图读到 EOF 后按剩余预算分段等待进程退出，每次请求最多 5 毫秒，只有退出码为零且请求仍有效才接纳。后帧只读同轨。截图轨有附图请求时，在原图读取前后各复核一次几何，只复用通过目标、尺寸和时距检查、带 16 字节头的 RGBA/RGBX 原图。12 字节头或 PNG 仍可用于附图，不能用于画面比较，符合比较条件时给出 `unknown`，不补抓。
    - 每帧最多 2 秒，GL 最多 150 毫秒。各阶段共用开机时钟截止点，工作和后帧树龄各留 250 毫秒余量，后帧读图起点与树的时距最多 3 秒。采样专用的额外 SFID 复核只允许两条固定的只读显示查询，在内部桥接 `command` 携带 `visual_until` 时与缩略采样共用单个在途、无队列的辅助执行器。串行通道不等超期 Binder 或 GPU 物理结束。原有显示探测和普通附图仍按各自期限执行。采样失败只使证据不可用，撤权、原始显示错误和提交门禁仍独立生效。
@@ -270,7 +270,7 @@ flowchart LR
 ### full/delta 与基线池
 
 - **池容量与跨度**：保留同会话 origin、同目标显示 ID/代次、采集龄 `< 180s` 的 1 条当前基线（可用跨度 `1–12`）与至多 4 条备用 full（可用跨度 `1–10`）；备用 full 被选回发布 delta 后，从下一次发布起晋升为当前基线。
-- **选择口径**：锁外以每份合格 full 各自节点编号重匹配当前采集，按实际 `tree v6` UTF-8 字节（块头至 `end tree` 换行）计量；仅 `10×deltaBytes < 8×candidateFullBytes` 合格，取最短 delta（平手优先当前基线，再取较新 revision）。`start`、强制 full 的 `app` 后观察、`observe(P)`、`wait_for(P)`、`full=true` 与 `act` 重验失败交付不参与全池选择。
+- **选择口径**：锁外以每份合格 full 各自节点编号重匹配当前采集，按实际 `tree v7` UTF-8 字节（块头至 `end tree` 换行）计量；仅 `10×deltaBytes < 8×candidateFullBytes` 合格，取最短 delta（平手优先当前基线，再取较新 revision）。`start`、强制 full 的 `app` 后观察、`observe(P)`、`wait_for(P)`、`full=true` 与 `act` 重验失败交付不参与全池选择。
 - **基线唯一确认入口**：仅被接纳的 `observe(O)`、`wait_for(O)` 或 `act` 认领 `full O` 会将该 `full` 纳入基线池；delta 五块（`set`/`add`/`remove`/`children`/`replace`）作为原子最终图声明校验单父、无环、可达与跨父迁移一致性。
 
 ---
@@ -367,7 +367,7 @@ flowchart LR
 
 ### 发布
 
-版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.88.1` / 契约 `63` / versionCode `94`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹，手机清单的 `mcp` 字段固定记录 SDK 版本、最新协议 `2026-07-28` 与有序 `supported_protocols=["2026-07-28","2025-11-25","2025-06-18"]`。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物，手机清单核验同时强制比对 `mcp` 字段。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。
+版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.89.0` / 契约 `64` / versionCode `95`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹，手机清单的 `mcp` 字段固定记录 SDK 版本、最新协议 `2026-07-28` 与有序 `supported_protocols=["2026-07-28","2025-11-25","2025-06-18"]`。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物，手机清单核验同时强制比对 `mcp` 字段。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。
 
 ## 维护采证隔离
 

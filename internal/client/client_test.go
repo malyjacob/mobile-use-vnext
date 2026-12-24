@@ -2170,10 +2170,10 @@ func TestObservationTreeTriStateDecode(t *testing.T) {
 	const responseBody = `{"observation":{"status":"complete","id":"O1","tree":{` +
 		`"format":"full","scope":"reported_visible_with_context","view":"compact",` +
 		`"root":{"ref":"n1","role":"root","bounds":[0,0,1080,2400],"children":[` +
-		`{"ref":"n2","role":"text","bounds":[50,50]},` +
-		`{"ref":"n3","role":"text","bounds":[50,50],` +
+		`{"ref":"n2","role":"text"},` +
+		`{"ref":"n3","role":"text","bounds":null,` +
 		`"enabled":null,"focused":null,"selected":null,"checked":null,"protected":null},` +
-		`{"ref":"n4","role":"button","bounds":[50,50],` +
+		`{"ref":"n4","role":"button",` +
 		`"enabled":false,"focused":true,"selected":true,"checked":true,"protected":true}` +
 		`]}}}}`
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
@@ -2200,7 +2200,7 @@ func TestObservationTreeTriStateDecode(t *testing.T) {
 	}
 
 	defaults := byRef["n2"]
-	if defaults == nil || defaults.Enabled == nil || !*defaults.Enabled {
+	if defaults == nil || defaults.Bounds.Kind != protocol.GeometryHidden || defaults.Enabled == nil || !*defaults.Enabled {
 		t.Fatal("missing enabled did not restore known true")
 	}
 	for name, value := range map[string]*bool{
@@ -2213,7 +2213,7 @@ func TestObservationTreeTriStateDecode(t *testing.T) {
 	}
 
 	unknown := byRef["n3"]
-	if unknown == nil || unknown.Enabled != nil || unknown.Focused != nil ||
+	if unknown == nil || unknown.Bounds.Kind != protocol.GeometryUnknown || unknown.Enabled != nil || unknown.Focused != nil ||
 		unknown.Selected != nil || unknown.Checked != nil || unknown.Protected != nil {
 		t.Fatal("explicit null was not preserved as unknown")
 	}
@@ -2239,7 +2239,7 @@ func TestObservationTreeTriStateDecode(t *testing.T) {
 	if strings.Contains(text, "defaults") {
 		t.Fatal("client re-encode emitted a defaults declaration")
 	}
-	for _, member := range []string{"enabled", "focused", "selected", "checked", "protected"} {
+	for _, member := range []string{"bounds", "enabled", "focused", "selected", "checked", "protected"} {
 		if !strings.Contains(text, `"`+member+`":null`) {
 			t.Fatalf("explicit null %s was not retained: %s", member, text)
 		}
@@ -2248,7 +2248,7 @@ func TestObservationTreeTriStateDecode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, member := range []string{"enabled", "focused", "selected", "checked", "protected"} {
+	for _, member := range []string{"bounds", "enabled", "focused", "selected", "checked", "protected"} {
 		if strings.Contains(string(defaultNode), `"`+member+`"`) {
 			t.Fatalf("known default %s was not omitted: %s", member, defaultNode)
 		}

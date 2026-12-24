@@ -80,6 +80,10 @@ func TestActTreeChangeMatrix(t *testing.T) {
 	detailSpecs := append(visualTextPage(), button)
 	detailSpecs[1].Bounds.Right--
 	pageDetail := baselinePageStep(detailSpecs)
+	moved := button
+	moved.Bounds.Left += 20
+	moved.Bounds.Right += 20
+	pageMoved := baselinePageStep(append(visualTextPage(), moved))
 
 	for _, tc := range []struct {
 		name     string
@@ -91,6 +95,7 @@ func TestActTreeChangeMatrix(t *testing.T) {
 		{"unchanged zero delta", false, pageA, 0, protocol.TreeChangeUnchanged},
 		{"unchanged repeated nonempty delta", true, pageB, 2, protocol.TreeChangeUnchanged},
 		{"detail only", false, pageDetail, 0, protocol.TreeChangeDetailOnly},
+		{"button moved", false, pageMoved, 0, protocol.TreeChangeDetailOnly},
 		{"matched old baseline", true, pageA, 0, protocol.TreeChangeMatchedBase},
 		{"regular change", false, pageB, 2, ""},
 	} {
@@ -139,6 +144,18 @@ func TestActTreeChangeMatrix(t *testing.T) {
 			requireChanges(t, result.Observation, tc.change, visual)
 			if samples != wantSamples {
 				t.Fatalf("samples=%d want %d", samples, wantSamples)
+			}
+			if tc.name == "button moved" {
+				for id, want := range map[string]device.Rect{before.ID: button.Bounds, result.Observation.ID: moved.Bounds} {
+					r, err := h.engine.Inspect("agent", &protocol.InspectRequest{Reference: id, Node: target.Ref, HasNode: true})
+					if err != nil || r == nil || r.Inspection == nil || r.Inspection.Root == nil {
+						t.Fatalf("inspect %s: %v", id, err)
+					}
+					rect := protocol.Bounds{Left: want.Left, Top: want.Top, Right: want.Right, Bottom: want.Bottom}
+					if !r.Inspection.Root.Bounds.Equal(protocol.KnownBounds(rect)) {
+						t.Fatalf("inspect %s returned wrong historical rectangle", id)
+					}
+				}
 			}
 		})
 	}

@@ -1,4 +1,4 @@
-// Package treetext encodes ordinary compact trees and deltas as tree v6 text.
+// Package treetext encodes ordinary compact trees and deltas as tree v7 text.
 package treetext
 
 import (
@@ -15,8 +15,8 @@ const (
 	hexDigits  = "0123456789abcdef"
 )
 
-// EncodeFull renders one complete compact tree as a tree v6 block. The block
-// starts with "tree v6 full" and ends with the "end tree" line and newline.
+// EncodeFull renders one complete compact tree as a tree v7 block. The block
+// starts with "tree v7 full" and ends with the "end tree" line and newline.
 // A false result means the caller must use canonical JSON.
 func EncodeFull(observationID string, tree *protocol.ReadTree) (string, bool) {
 	if !validObservationID(observationID) || !validFullTree(tree) ||
@@ -26,14 +26,14 @@ func EncodeFull(observationID string, tree *protocol.ReadTree) (string, bool) {
 	body := textBuffer{}
 	nodes, _ := writeSubtree(&body, tree.Root, "")
 	block := textBlock{
-		header:  "tree v6 full nodes=" + strconv.Itoa(nodes),
+		header:  "tree v7 full nodes=" + strconv.Itoa(nodes),
 		body:    body,
 		trailer: "end tree",
 	}
 	return block.finish()
 }
 
-// EncodeDelta renders one compact delta as a tree v6 block. observationID is
+// EncodeDelta renders one compact delta as a tree v7 block. observationID is
 // the current full O used only to abbreviate a matching delta base.
 func EncodeDelta(observationID string, delta *protocol.ReadDelta) (string, bool) {
 	if !validObservationID(observationID) || !validDelta(delta) {
@@ -44,7 +44,7 @@ func EncodeDelta(observationID string, delta *protocol.ReadDelta) (string, bool)
 	body := textBuffer{}
 	writeDeltaBody(&body, delta)
 	block := textBlock{
-		header: "tree v6 delta base=" + shortDeltaBase(observationID, delta.Base) +
+		header: "tree v7 delta base=" + shortDeltaBase(observationID, delta.Base) +
 			" changes=" + strconv.Itoa(changes),
 		body:    body,
 		trailer: "end tree",
@@ -188,8 +188,6 @@ func writeSetNode(body *textBuffer, set protocol.ReadSetNode) {
 			body.write("hidden")
 		case protocol.GeometryUnknown:
 			body.write("null")
-		case protocol.GeometryPoint:
-			writePointArray(body, set.Bounds.Value.Point)
 		default:
 			writeBounds(body, &set.Bounds.Value.Rect)
 		}
@@ -298,20 +296,13 @@ func writeActionArray(body *textBuffer, values []protocol.Action) {
 
 func writeBounds(body *textBuffer, bounds *protocol.Bounds) {
 	body.write("[")
-	body.writeInt(bounds.Left)
-	body.write(",")
-	body.writeInt(bounds.Top)
-	body.write(",")
-	body.writeInt(bounds.Right)
-	body.write(",")
-	body.writeInt(bounds.Bottom)
+	writeRectangle(body, bounds)
 	body.write("]")
 }
 
 // Each definition owns an ancestor stack, so delta + and = roots never inherit
-// @ references from another definition or historical result. The nearest known
-// ancestor geometry is compared by kind and payload, so a point only abbreviates
-// an equal point and a rectangle only an equal rectangle.
+// @ references from another definition or historical result. Only a rectangle
+// identical to the nearest delivered ancestor rectangle can be abbreviated.
 func writeSubtree(body *textBuffer, root *protocol.ReadNode, prefix string) (int, int) {
 	if root == nil {
 		return 0, 0
@@ -320,17 +311,16 @@ func writeSubtree(body *textBuffer, root *protocol.ReadNode, prefix string) (int
 		node           *protocol.ReadNode
 		depth          int
 		prefix         string
-		ancestorKnown  bool
-		ancestorBounds protocol.ReadBounds
+		ancestorBounds *protocol.Bounds
 	}
 	stack := []pendingNode{{node: root, prefix: prefix}}
 	nodes, entries := 0, 0
 	for len(stack) > 0 {
 		entry := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
-		referenceBounds := deliveredGeometryKnown(entry.node.Bounds.Kind) &&
-			!entry.node.IsChain() && entry.ancestorKnown &&
-			entry.node.Bounds.Equal(entry.ancestorBounds)
+		referenceBounds := entry.node.Bounds.Kind == protocol.GeometryKnown &&
+			!entry.node.IsChain() && entry.ancestorBounds != nil &&
+			entry.node.Bounds.Rect == *entry.ancestorBounds
 		writeIndent(body, entry.depth)
 		if entry.prefix != "" {
 			body.write(entry.prefix)
@@ -339,27 +329,19 @@ func writeSubtree(body *textBuffer, root *protocol.ReadNode, prefix string) (int
 		nodes += len(entry.node.Refs())
 		entries++
 
-		childKnown := entry.ancestorKnown
 		childBounds := entry.ancestorBounds
-		if deliveredGeometryKnown(entry.node.Bounds.Kind) {
-			childKnown = true
-			childBounds = entry.node.Bounds
+		if entry.node.Bounds.Kind == protocol.GeometryKnown {
+			childBounds = &entry.node.Bounds.Rect
 		}
 		for index := len(entry.node.Children) - 1; index >= 0; index-- {
 			stack = append(stack, pendingNode{
 				node:           entry.node.Children[index],
 				depth:          entry.depth + 1,
-				ancestorKnown:  childKnown,
 				ancestorBounds: childBounds,
 			})
 		}
 	}
 	return nodes, entries
-}
-
-// deliveredGeometryKnown reports whether the kind carries delivered geometry.
-func deliveredGeometryKnown(kind protocol.GeometryKind) bool {
-	return kind == protocol.GeometryKnown || kind == protocol.GeometryPoint
 }
 
 func writeIndent(body *textBuffer, depth int) {
@@ -403,7 +385,7 @@ func writeChainRefs(body *textBuffer, refs []string) {
 	body.write("]")
 }
 
-// omitsNodeRole applies the v6 recovery rule to an ordinary node. An unquoted
+// omitsNodeRole applies the v7 recovery rule to an ordinary node. An unquoted
 // role word in the first surviving column is always explicit, while a quoted
 // label defaults to text and every other first column defaults to view.
 func omitsNodeRole(node *protocol.ReadNode) bool {
@@ -496,10 +478,6 @@ func writeNodeGeometry(body *textBuffer, node *protocol.ReadNode, referenceBound
 	}
 	if referenceBounds {
 		body.write("@")
-		return
-	}
-	if node.Bounds.Kind == protocol.GeometryPoint {
-		writePoint(body, node.Bounds.Point)
 		return
 	}
 	writeRectangle(body, &node.Bounds.Rect)
@@ -599,18 +577,6 @@ func writeRectangle(body *textBuffer, bounds *protocol.Bounds) {
 	body.writeInt(bounds.Right)
 	body.write(",")
 	body.writeInt(bounds.Bottom)
-}
-
-func writePoint(body *textBuffer, point protocol.Point) {
-	body.writeInt(point.X)
-	body.write(",")
-	body.writeInt(point.Y)
-}
-
-func writePointArray(body *textBuffer, point protocol.Point) {
-	body.write("[")
-	writePoint(body, point)
-	body.write("]")
 }
 
 func writeDefaultFalseFlag(body *textBuffer, name string, value *bool) {
@@ -787,7 +753,7 @@ func validReadNodeTreeDetails(
 
 func validBoundsForState(bounds protocol.ReadBounds) bool {
 	switch bounds.Kind {
-	case protocol.GeometryHidden, protocol.GeometryUnknown, protocol.GeometryPoint:
+	case protocol.GeometryHidden, protocol.GeometryUnknown:
 		return true
 	case protocol.GeometryKnown:
 		return validBounds(&bounds.Rect)

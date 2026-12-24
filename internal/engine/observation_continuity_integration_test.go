@@ -339,9 +339,7 @@ func sameOptionalString(left, right *string) bool {
 
 // assertReadContentConsistent checks that every node delivered by compact also
 // exists in detailed with the same public content. Compact may omit a pruned
-// subtree, may hide a retained node's geometry and delivers the center point of a
-// non-root/non-scroll node instead of its rectangle, so this is a
-// projection-subset check rather than a pairwise tree comparison. An actionable
+// subtree and hides known rectangles except on root and scroll. An actionable
 // non-input label longer than the compact truncation limit is additionally
 // delivered as a leading UTF-8 codepoint prefix with Truncated=true, while the
 // detailed view keeps the full text.
@@ -351,10 +349,6 @@ func assertReadContentConsistent(t *testing.T, compact, detailed *protocol.ReadT
 	detailed = observation.UnpackTree(detailed)
 	if compact == nil || detailed == nil {
 		t.Fatalf("missing compact/detailed tree: %+v %+v", compact, detailed)
-	}
-	screen := protocol.Bounds{}
-	if compact.Root != nil && compact.Root.Bounds.Kind == protocol.GeometryKnown {
-		screen = compact.Root.Bounds.Rect
 	}
 	detailedByRef := make(map[string]*protocol.ReadNode)
 	var indexDetailed func(*protocol.ReadNode)
@@ -403,34 +397,12 @@ func assertReadContentConsistent(t *testing.T, compact, detailed *protocol.ReadT
 			t.Fatalf("compact/detailed content mismatch at %q:\ncompact=%+v\ndetailed=%+v",
 				node.Ref, node, expected)
 		}
-		switch node.Bounds.Kind {
-		case protocol.GeometryKnown:
-			if expected.Bounds.Kind != protocol.GeometryKnown ||
-				node.Bounds.Rect != expected.Bounds.Rect {
-				t.Fatalf("known compact geometry differs at %q: compact=%+v detailed=%+v",
-					node.Ref, node.Bounds, expected.Bounds)
-			}
-		case protocol.GeometryPoint:
-			if expected.Bounds.Kind != protocol.GeometryKnown {
-				t.Fatalf("point compact geometry has no known detailed source at %q: %+v",
-					node.Ref, expected.Bounds)
-			}
-			wantX, wantY := compactCenterOf(expected.Bounds.Rect, screen)
-			if node.Bounds.Point.X != wantX || node.Bounds.Point.Y != wantY {
-				t.Fatalf("compact point %q = (%d,%d), want the center (%d,%d) of %+v",
-					node.Ref, node.Bounds.Point.X, node.Bounds.Point.Y, wantX, wantY,
-					expected.Bounds.Rect)
-			}
-		case protocol.GeometryUnknown:
-			if expected.Bounds.Kind != protocol.GeometryUnknown {
-				t.Fatalf("unknown compact geometry differs at %q: compact=%+v detailed=%+v",
-					node.Ref, node.Bounds, expected.Bounds)
-			}
-		case protocol.GeometryHidden:
-			if expected.Bounds.Kind != protocol.GeometryKnown {
-				t.Fatalf("hidden compact geometry has no known detailed source at %q: %+v",
-					node.Ref, expected.Bounds)
-			}
+		want := expected.Bounds
+		if want.Kind == protocol.GeometryKnown && node.Role != protocol.RoleRoot && node.Role != protocol.RoleScroll {
+			want = protocol.HiddenBounds()
+		}
+		if !node.Bounds.Equal(want) {
+			t.Fatalf("compact geometry at %q = %+v, want %+v", node.Ref, node.Bounds, want)
 		}
 		for _, child := range node.Children {
 			walkCompact(child)
@@ -484,24 +456,6 @@ func truncatedLabelsMatch(compact, detailed *protocol.ReadNode) bool {
 		}
 	}
 	return truncated
-}
-
-// compactCenterOf returns the center point the compact projection publishes for one
-// complete rectangle: the truncated half-open center of its visible part, or of the
-// whole rectangle when nothing of it is visible. Device edges are non-negative, so
-// this is the plain truncated midpoint the projection uses, clamped by construction
-// inside the rectangle.
-func compactCenterOf(rect, screen protocol.Bounds) (int, int) {
-	visible := protocol.Bounds{
-		Left:   max(rect.Left, screen.Left),
-		Top:    max(rect.Top, screen.Top),
-		Right:  min(rect.Right, screen.Right),
-		Bottom: min(rect.Bottom, screen.Bottom),
-	}
-	if visible.Right > visible.Left && visible.Bottom > visible.Top {
-		rect = visible
-	}
-	return (rect.Left + rect.Right) / 2, (rect.Top + rect.Bottom) / 2
 }
 
 func assertSourceMapping(t *testing.T, state *observationState) {
@@ -1198,7 +1152,7 @@ func TestI04ActualProjectionPruningDeltaTopology(t *testing.T) {
 		t.Fatal("start projection has no sliver ref")
 	}
 	initialSliver := readNodeByRef(base.Root, sliverRef)
-	if initialSliver == nil || initialSliver.Bounds.Kind != protocol.GeometryPoint {
+	if initialSliver == nil || initialSliver.Bounds.Kind != protocol.GeometryHidden {
 		t.Fatalf("initial full did not contain the full-size sliver %q: %+v",
 			sliverRef, initialSliver)
 	}
@@ -1283,7 +1237,7 @@ func TestI04ActualProjectionPruningDeltaTopology(t *testing.T) {
 				t.Fatalf("%s sliver parent=%+v, want anchor %q",
 					frame.name, parent, frame.sliverParent)
 			}
-			if sliver.Bounds.Kind != protocol.GeometryPoint ||
+			if sliver.Bounds.Kind != protocol.GeometryHidden ||
 				len(sliver.Label) != 0 ||
 				!slices.Equal(sliver.Actions, []protocol.Action{protocol.ActionTap}) ||
 				sliver.Value != nil || sliver.Hint != nil ||
@@ -1310,7 +1264,7 @@ func TestI04ActualProjectionPruningDeltaTopology(t *testing.T) {
 				t.Fatalf("%s has no mapped late sliver ref", frame.name)
 			}
 			lateDefinition := readNodeInDefinitions(delta.Add, lateSliverRef)
-			if lateDefinition == nil || lateDefinition.Bounds.Kind != protocol.GeometryPoint {
+			if lateDefinition == nil || lateDefinition.Bounds.Kind != protocol.GeometryHidden {
 				t.Fatalf("%s add definitions lack late sliver %q: %+v",
 					frame.name, lateSliverRef, delta.Add)
 			}

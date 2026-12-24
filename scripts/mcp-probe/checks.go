@@ -882,7 +882,7 @@ func (p *probe) startCheck(ctx context.Context) (startSummary, bool) {
 		"session=active", field("session_mode", view.Session.Mode), "tree=full",
 	}
 	if p.mode() != resultModeStructured {
-		passFields = append(passFields, "tree_block=v6")
+		passFields = append(passFields, "tree_block="+treeBlockVersion)
 	}
 	p.reporter.pass("start",
 		passFields...)
@@ -968,7 +968,7 @@ func (p *probe) observeCheck(ctx context.Context, reference string) (string, boo
 		field("height", strconv.Itoa(observation.Image.Height)),
 	}
 	if p.mode() != resultModeStructured {
-		passFields = append(passFields, "tree_block=v6")
+		passFields = append(passFields, "tree_block="+treeBlockVersion)
 	}
 	p.reporter.pass("observe", passFields...)
 	return observation.ID, true
@@ -1030,9 +1030,9 @@ func checkObservationTreeBlock(projected *callResult, observation *observationVi
 	headerPrefix := ""
 	switch format {
 	case treeFull:
-		headerPrefix = "tree v6 full nodes="
+		headerPrefix = treeFullPrefix
 	case treeDelta:
-		headerPrefix = "tree v6 delta base="
+		headerPrefix = treeDeltaPrefix
 	default:
 		return failf("text_tree_format_invalid")
 	}
@@ -1076,7 +1076,7 @@ func checkObservationTreeBlock(projected *callResult, observation *observationVi
 }
 
 func treeHeaderBase(header string) (string, *checkError) {
-	rest, found := strings.CutPrefix(header, "tree v6 delta base=")
+	rest, found := strings.CutPrefix(header, treeDeltaPrefix)
 	if !found {
 		return "", failf("text_tree_header_invalid")
 	}

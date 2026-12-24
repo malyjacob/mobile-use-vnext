@@ -101,6 +101,42 @@ def color_metrics(answer, expected):
                 color_order_correct=colors == expected, format_correct=answer.strip() == colors and len(colors) == 3)
 
 
+def node_bounds(ref: str) -> tuple[int, int, int, int]:
+    # Half-open integer pixels matching |x - 320| < 110 and |y - center| < 40.
+    center = int(ref[1:]) * 100
+    return 211, center - 39, 430, center + 40
+
+
+@dataclass(frozen=True)
+class SceneNode:
+    ref: str
+    role: str
+    label: str
+    bounds: tuple[int, int, int, int]
+    value: str = ""
+    protected: bool = False
+
+    def render(self, *, detailed: bool) -> str:
+        line = f"{self.ref} {self.role}"
+        if detailed:
+            line += " [" + ",".join(map(str, self.bounds)) + "]"
+        line += " " + json.dumps(self.label, ensure_ascii=False)
+        if self.role == "input":
+            line += " value=" + json.dumps(self.value, ensure_ascii=False)
+        if detailed:
+            line += {"button": " tap", "input": " text"}.get(self.role, "")
+        if self.protected:
+            line += " protected=true"
+        return line
+
+
+@dataclass(frozen=True)
+class SceneSnapshot:
+    revision: int
+    captured_at: str
+    nodes: dict[str, SceneNode]
+
+
 class Scene:
     """Each sample starts at a decision point. Motion and human events share a logical clock."""
 
@@ -114,7 +150,7 @@ class Scene:
         self.stable_result = False
         self.failure_ticks: set[int] = set()
         self.ready = ""
-        self.history: dict[str, str] = {}
+        self.history: dict[str, SceneSnapshot] = {}
         self.operations: dict[str, str] = {}
         self.terminal_op = ""
         self.values: dict[str, str] = {}
@@ -162,14 +198,14 @@ class Scene:
             # reconstructed snapshots, including the transient reversed order.
             full = self.publish()
             self.tick = 1
-            self.publish()
+            self.publish("12:00:01")
             self.tick = 2
-            self.publish()
+            self.publish("12:00:02")
             return (f"会话 session active mode=virtual origin={ORIGIN}，以下是依次返回的三次观察\n"
                     + full + f"\nobs O1000_2 fg={APP}#42 at=12:00:01 screen=640x640@61\n"
-                    'tree v6 delta base=_1 changes=2\n~ n3 label=["预约东区"]\n~ n4 label=["预约西区"]\nend tree\n'
+                    '\ntree v7 delta base=_1 changes=2\n\n~ n3 label=["预约东区"]\n~ n4 label=["预约西区"]\nend tree\n'
                     f"obs O1000_3 fg={APP}#42 at=12:00:02 screen=640x640@61\n"
-                    'tree v6 delta base=_1 changes=1\n~ n2 label=["开放预约"]\nend tree')
+                    '\ntree v7 delta base=_1 changes=1\n\n~ n2 label=["开放预约"]\nend tree')
         if self.id == "R10":
             self.turn = 2
             before = self.publish()
@@ -262,22 +298,22 @@ class Scene:
             nodes["n4"] = ("input", "密码")
         return nodes
 
-    def publish(self) -> str:
-        self.ready = f"O1000_{len(self.history) + 1}"
-        nodes = self.nodes(self.tick)
+    def publish(self, captured_at: str = "12:00:00") -> str:
+        revision = len(self.history) + 1
+        self.ready = f"O1000_{revision}"
+        nodes = {
+            ref: SceneNode(ref, role, label, node_bounds(ref),
+                           self.values.get(ref, "") if role == "input" else "",
+                           role == "input" and self.person is not None)
+            for ref, (role, label) in self.nodes(self.tick).items()
+        }
+        self.history[self.ready] = SceneSnapshot(revision, captured_at, nodes)
         fg = APP + ("#41" if self.other_window else "#42") if self.opened else "none"
-        lines = [f"obs {self.ready} fg={fg} at=12:00:00 screen=640x640@61",
-                 f"tree v6 full nodes={len(nodes)+1}", "n1 root 0,0,640,640"]
-        for ref, (role, label) in nodes.items():
-            line = f' {ref} {role} 320,{int(ref[1:])*100} "{label}"'
-            if role == "input":
-                line += " value=" + json.dumps(self.values.get(ref, ""), ensure_ascii=False)
-                if self.person:
-                    line += " protected=true"
-            lines.append(line)
+        lines = [f"obs {self.ready} fg={fg} at={captured_at} screen=640x640@61",
+                 "", f"tree v7 full nodes={len(nodes)+1}", "", "n1 root 0,0,640,640"]
+        lines.extend(" " + node.render(detailed=False) for node in nodes.values())
         lines.append("end tree")
         text = "\n".join(lines)
-        self.history[self.ready] = text
         if self.opened and self.case.answer in self.title(self.tick):
             self.evidence = True
         if self.id == "R11" and self.opened and self.done:
@@ -368,11 +404,40 @@ class Scene:
     def target(self, point: dict) -> str:
         if "ref" in point:
             return point["ref"]
-        if abs(point["x"] - 320) < 110:
-            for ref in self.nodes(self.tick):
-                if abs(point["y"] - int(ref[1:])*100) < 40:
-                    return ref
+        for ref in self.nodes(self.tick):
+            left, top, right, bottom = node_bounds(ref)
+            if left <= point["x"] < right and top <= point["y"] < bottom:
+                return ref
         return ""
+
+    def inspect(self, ref: str, node: str = "", query: str = "") -> types.CallToolResult:
+        if ref not in self.history:
+            return self.reject("content_unavailable")
+        snapshot = self.history[ref]
+        nodes = snapshot.nodes
+        scope = "subtree" if node else "tree"
+        extra = f" root={node}" if node else ""
+        if query:
+            scope = "query"
+            needle = query.casefold()
+            matches = [n for n in nodes.values()
+                       if needle in n.label.casefold() or needle in n.value.casefold()]
+            count = len(matches)
+            extra = f" matches={count} total={count} truncated=false"
+            body = "\n\n".join(f"match {i}/{count} path=[n1]\n{n.render(detailed=True)}"
+                               for i, n in enumerate(matches, 1))
+        elif node and node != "n1":
+            if node not in nodes:
+                return self.reject("node_not_found")
+            count, body = 1, nodes[node].render(detailed=True)
+        else:
+            count = len(nodes) + 1
+            body = "n1 root [0,0,640,640]" + "".join(
+                "\n  " + n.render(detailed=True) for n in nodes.values())
+        header = (f"inspect v4 scope={scope} observation={ref} revision={snapshot.revision} "
+                  f"captured_at={snapshot.captured_at} tree_scope=reported_visible_with_context "
+                  f"view=detailed{extra} nodes={count} entries={count}")
+        return response("\n" + header + "\n\n" + (body + "\n" if body else "") + "end inspect")
 
     def act(self, args: dict):
         op = args["operation"]
@@ -590,16 +655,7 @@ class Scene:
         if name == "diagnose":
             return response('diagnosis summary="测试环境" coverage=record_unavailable truncated=false')
         if name == "inspect":
-            if ref not in self.history:
-                return self.reject("content_unavailable")
-            lines = self.history[ref].splitlines()[3:-1]
-            if args.get("node") and args["node"] != "n1":
-                lines = [s for s in lines if s.startswith(" " + args["node"] + " ")]
-                if not lines:
-                    return self.reject("node_not_found")
-            if args.get("query"):
-                lines = [s for s in lines if args["query"].casefold() in s.casefold()]
-            return response(f"inspect v4 observation={ref} nodes={len(lines)}\n" + "\n".join(lines) + "\nend inspect")
+            return self.inspect(ref, args.get("node", ""), args.get("query", ""))
         if not self.active:
             return self.reject("session_ended")
         if ref != ORIGIN and ref not in self.history and ref not in self.operations:

@@ -40,7 +40,7 @@ adb forward tcp:18881 tcp:18880
 adb forward tcp:18883 tcp:18882
 ```
 
-- **认证头**：两个入口均使用 `Authorization: Bearer <接入密钥>`；裸 HTTP 工具请求还必须携带 `X-Mobile-Use-Contract: 63`。
+- **认证头**：两个入口均使用 `Authorization: Bearer <接入密钥>`；裸 HTTP 工具请求还必须携带 `X-Mobile-Use-Contract: 64`。
 - **密钥轮换**：轮换后旧密钥立即失效，须从控制 App 复制新密钥并重新配置所有调用方，详见 [手机侧运维](phone-operations.md#6-凭据与轮换)。
 - **回环隔离**：服务仅监听 `127.0.0.1`，请保持宿主配置私有，不要将端口或凭据暴露到局域网或公网。
 
@@ -145,17 +145,18 @@ MCP 适配器提供三种结果表示模式，三者基于同一结果和图片�
 - **恢复引导行 `recovery`**：写作 `recovery entry=<entry> ref=<精确 O/P|O|P|none> [input=…] [cause=…]`；能确定性证明安全时 `ref=` 直接给出可抄用编号，否则给出抽象词 `O`/`P`（`structured` 中仍保持 `"O"`/`"P"`/`"none"`）。
 
 <details>
-<summary>展开查看：text 模式省略清单、compact 树语法（tree v6 / inspect v4）与基线重建细则</summary>
+<summary>展开查看：text 模式省略清单、compact 树语法（tree v7 / inspect v4）与基线重建细则</summary>
 
 1. **text 投影省略项**：省略整个 `observation.quality`、`observation.origin`、`observation.revision`、`observation.actionable_until`、`session.agent`、`inspection.origin`、默认 JPEG `media_type`、紧凑行内时间戳的日期与纳秒部分（`inspection` 头部与 `timeline` 保留完整 RFC 3339）；`effect` 仅在明确态输出 `effect=observed`/`effect=not_observed`，条件省略 `effect=unknown`。需要全部无损审计字段与三态时请用 `structured` 或 `both`（`structured` 成功无图时 `content=[]`）。
 2. **`O`/`P` 编号与输入期限**：形如 `O4821_72` 与 `P7391_12`（`O`/`P` + 4 位 `1000`–`9999` 实例标签 + `_` + 单调序号）。`O` 输入期限默认约 15 分钟并受发布时续租后的会话租期截断，精确时间见 `structured`。
 3. **`outcome=partial` 恢复**：首次结果附带有效新 `ready O` 时省略 `recovery`；重复 `P`、`status(P)` 或交付失败在会话活动且无实时阻塞时给出 `observe(P, retired)`。
-4. **`tree v6` 与 compact 投影**：
-   - `root` 与 `scroll` 交付四元 `l,t,r,b`，其余角色为二元中心点 `x,y`；`~` 行的 `bounds` 按同一规则写 `[x,y]` 或 `[l,t,r,b]`（`hidden`/`null` 分别表示按策略省略与未知）。
+4. **`tree v7` 与 compact 投影**：
+   - 仅 `root` 和 `scroll` 写已知矩形 `l,t,r,b`。`@` 复用本子树内最近一个带矩形的严格祖先。其他节点已知位置时省去几何列，任意节点位置未知时写 `-`。同名控件难以按上下文区分时，先用 `inspect` 查看原 O 中的矩形，再选 ref。
+   - `~` 行省略 `bounds` 时沿用基线值。`bounds=hidden` 表示已知但省略，`bounds=null` 表示未知，`bounds=[l,t,r,b]` 仅用于根和滚动容器。相对指定 full，普通节点只改变已知位置，ref、结构和其他字段相同时，差分为 `changes=0`。输入仍使用最新有效 O。
    - 先恢复动作，再读 `tap_confidence`。自身无 `tap` 就没有等级。完整节点有点击且未写等级表示 `native`，即系统报告可点击。`declared` 表示应用声明点击，`inferred` 表示布局支持点击。三档都按原规则参与冒泡。差异 `~` 省略等级表示沿用指定 full，`native` 显式恢复默认，`null` 与移除点击一起出现。点击后检查业务状态，避免只凭等级或输入回执重复操作。
    - compact 投影执行露边细条裁剪、`input` 重复标签去重、无标注装饰图裁剪、祖先复合标签覆盖的被动文本叶裁剪、隐藏匿名容器按原孩子顺序扁平化、无字可点击容器提升为 `button`、`resource` 短尾名，以及对有动作、非 `input`、非 `context` 节点超过 `250` Unicode 码点的 `label` 段前置截断并在 `resource=` 后写 `truncated=true`（不加省略号；无动作正文与 `input.value` 保留全文）。
-   - `base` 指向基线池中同会话 origin、同目标显示 ID/代次且采集龄 `< 180s` 的已确认 full（当前基线跨度 1–12，备用 full 1–10），按 `tree v6` UTF-8 字节满足 `10×deltaBytes < 8×candidateFullBytes` 选最短者。**`base=_72` 仅用于读树简写，不能作为后续调用的 `reference`**；需要回看历史可用 `inspect`（保留期间）。
-5. **`inspect v4` 补看语法**：两格缩进、方括号四元 `[l,t,r,b]`、显式动作词、完整未截断 `label`（不写节点级 `truncated`），不使用默认动作、`@` 与短 base；与 `tree v6` 按块头分别解析，不可表示的值回退为绝对 JSON Pointer。
+   - `base` 指向基线池中同会话 origin、同目标显示 ID/代次且采集龄 `< 180s` 的已确认 full（当前基线跨度 1–12，备用 full 1–10），按 `tree v7` UTF-8 字节满足 `10×deltaBytes < 8×candidateFullBytes` 选最短者。**`base=_72` 仅用于读树简写，不能作为后续调用的 `reference`**；需要回看历史可用 `inspect`（保留期间）。
+5. **`inspect v4` 补看语法**：两格缩进、方括号四元 `[l,t,r,b]`、显式动作词、完整未截断 `label`（不写节点级 `truncated`），不使用默认动作、`@` 与短 base；与 `tree v7` 按块头分别解析，不可表示的值回退为绝对 JSON Pointer。
 6. 完整投影细节与取消保留键见 **[MCP 入口 §3](mcp.md#3-结果投影)**。
 
 </details>
@@ -168,7 +169,7 @@ MCP 适配器提供三种结果表示模式，三者基于同一结果和图片�
 
 ```text
 Authorization: Bearer <接入密钥>
-X-Mobile-Use-Contract: 63
+X-Mobile-Use-Contract: 64
 Content-Type: application/json; charset=utf-8
 ```
 
@@ -176,7 +177,7 @@ Content-Type: application/json; charset=utf-8
 $accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
     Authorization           = "Bearer $accessToken"
-    'X-Mobile-Use-Contract' = '63'
+    'X-Mobile-Use-Contract' = '64'
 }
 Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
   -Headers $headers -ContentType 'application/json' -Body '{}'
@@ -421,7 +422,7 @@ $act.act_watch.capture_to_observation_ms       # 采样结束到最终树确定
 $accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
     Authorization           = "Bearer $accessToken"
-    'X-Mobile-Use-Contract' = '63'
+    'X-Mobile-Use-Contract' = '64'
 }
 $start = Invoke-RestMethod http://127.0.0.1:18881/api/start -Method Post `
   -Headers $headers -ContentType 'application/json' -Body '{}'

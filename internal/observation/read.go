@@ -59,14 +59,13 @@ func compactKnownDefaultState(n *protocol.ReadNode) bool {
 // One recursive traversal decides geometry before descending and then reduces
 // bottom-up. On the way down it removes viewport-edge sliver views, de-duplicates
 // an input label that repeats its value, truncates long actionable labels on
-// non-input nodes, and decides geometry. The root and scroll containers keep
-// their rectangles. Other delivered nodes keep the center point of their visible
-// rectangle. On the way back it prunes decorative image leaves and passive text
-// leaves covered by delivered ancestor labels, removes anonymous containers left
-// empty by pruning, and flattens hidden anonymous wrappers. It then hoists
-// passive text children of an unlabeled tappable view into a button and shortens
-// remaining resource IDs. A missing or degenerate root rectangle skips the rules
-// that need a screen rectangle.
+// non-input nodes, and decides geometry. Only the root and scroll containers
+// deliver known rectangles. On the way back it prunes decorative images and
+// passive text leaves covered by delivered ancestor labels, removes anonymous
+// containers left empty by pruning, and flattens hidden anonymous wrappers.
+// It then hoists passive text children of an unlabeled tappable view into a
+// button and shortens remaining resource IDs. A missing or degenerate root
+// rectangle skips the rules that need a screen rectangle.
 func ProjectCompactTree(t *protocol.Tree) *protocol.ReadTree {
 	if t == nil || t.Root == nil {
 		return nil
@@ -74,7 +73,7 @@ func ProjectCompactTree(t *protocol.Tree) *protocol.ReadTree {
 	screen := newCompactProjection(t.Root)
 	return &protocol.ReadTree{
 		Format: "full", Scope: protocol.Scope, View: protocol.ViewCompact,
-		Root: projectCompactNodes(t.Root, screen, nil, nil)[0],
+		Root: projectCompactNodes(t.Root, screen, nil)[0],
 	}
 }
 
@@ -97,24 +96,21 @@ func ProjectDetailedNode(n *protocol.Node) *protocol.ReadNode {
 }
 
 // compactProjection carries the fixed screen facts of one compact projection.
-// screenKnown is false when the synthetic root rectangle is missing or
-// degenerate, which skips the area rule, the visible-sliver rule and the clipping
-// of delivered center points.
+// screenKnown is false for a missing or degenerate synthetic root rectangle.
 type compactProjection struct {
 	screen      protocol.Bounds
 	screenKnown bool
-	screenArea  int64
 }
 
 func newCompactProjection(root *protocol.Node) compactProjection {
 	if root == nil || root.Bounds == nil {
 		return compactProjection{}
 	}
-	area, ok := boundsArea(*root.Bounds)
+	_, ok := boundsArea(*root.Bounds)
 	if !ok {
 		return compactProjection{}
 	}
-	return compactProjection{screen: *root.Bounds, screenKnown: true, screenArea: area}
+	return compactProjection{screen: *root.Bounds, screenKnown: true}
 }
 
 // projectDetailedNode copies one internal node and every known rectangle.
@@ -149,7 +145,7 @@ const compactActionableLabelMaxRunes = 250
 // projectCompactNodes returns the compact definitions contributed by one source
 // node. A flattened wrapper contributes its projected children in source order.
 func projectCompactNodes(n *protocol.Node, screen compactProjection,
-	ancestors [][]string, reference *protocol.Bounds) []*protocol.ReadNode {
+	ancestors [][]string) []*protocol.ReadNode {
 	if n == nil {
 		return nil
 	}
@@ -178,25 +174,14 @@ func projectCompactNodes(n *protocol.Node, screen compactProjection,
 		}
 	}
 
-	switch {
-	case n.Bounds == nil:
-		out.Bounds = protocol.UnknownBounds()
-	case n.Role == protocol.RoleRoot || len(n.Actions) != 0:
-		out.Bounds = compactDeliveredBounds(n.Role, *n.Bounds, screen)
-		reference = deliveredRect(*n.Bounds, screen)
-	case compactHidesBounds(n, out, screen, reference):
-		out.Bounds = protocol.HiddenBounds()
-	default:
-		out.Bounds = compactDeliveredBounds(n.Role, *n.Bounds, screen)
-		reference = deliveredRect(*n.Bounds, screen)
-	}
+	out.Bounds = compactBounds(n)
 
 	childAncestors := ancestors
 	if originalHasChildren && len(out.Label) > 0 {
 		childAncestors = appendCompactAncestorLabel(ancestors, out.Label)
 	}
 	for _, child := range n.Children {
-		out.Children = append(out.Children, projectCompactNodes(child, screen, childAncestors, reference)...)
+		out.Children = append(out.Children, projectCompactNodes(child, screen, childAncestors)...)
 	}
 
 	if !originalHasChildren && compactImageLeafCanPrune(out) {
@@ -369,59 +354,16 @@ func allASCIIDigits(s string) bool {
 	return true
 }
 
-// compactDeliveredBounds builds the delivered geometry of one node. The root and
-// every scroll container keep their four-sided rectangle; every other node keeps
-// a binary center point of its visible rectangle, which is the nearest visible
-// part of the original rectangle when the screen is known.
-func compactDeliveredBounds(role protocol.Role, rect protocol.Bounds,
-	screen compactProjection) protocol.ReadBounds {
-	if role == protocol.RoleRoot || role == protocol.RoleScroll {
-		return protocol.KnownBounds(rect)
+// compactBounds preserves the distinction between missing source geometry
+// and a known rectangle intentionally omitted from the compact view.
+func compactBounds(n *protocol.Node) protocol.ReadBounds {
+	if n.Bounds == nil {
+		return protocol.UnknownBounds()
 	}
-	point := rect
-	if screen.screenKnown {
-		if clipped, positive := compactRect(rect, screen); positive {
-			point = clipped
-		}
+	if n.Role == protocol.RoleRoot || n.Role == protocol.RoleScroll {
+		return protocol.KnownBounds(*n.Bounds)
 	}
-	x, y := compactCenter(point)
-	return protocol.PointBounds(x, y)
-}
-
-// compactCenter returns the truncated half-open center of one rectangle. The
-// mixed-sign branch and the final clamp keep the point inside the rectangle for
-// every representable edge pair.
-func compactCenter(rect protocol.Bounds) (int, int) {
-	x := compactMidpoint(rect.Left, rect.Right)
-	y := compactMidpoint(rect.Top, rect.Bottom)
-	if rect.Right > rect.Left {
-		x = clampInt(x, rect.Left, rect.Right-1)
-	}
-	if rect.Bottom > rect.Top {
-		y = clampInt(y, rect.Top, rect.Bottom-1)
-	}
-	return x, y
-}
-
-// compactMidpoint returns the truncated integer midpoint of two edges without
-// overflowing for same-sign extremes; it mirrors the tap planner's safe average
-// so a published coordinate and a planned tap agree.
-func compactMidpoint(a, b int) int {
-	if (a < 0) != (b < 0) {
-		return (a + b) / 2
-	}
-	return a/2 + b/2 + (a%2+b%2)/2
-}
-
-// clampInt limits v to the inclusive range [low, high].
-func clampInt(v, low, high int) int {
-	if v < low {
-		return low
-	}
-	if v > high {
-		return high
-	}
-	return v
+	return protocol.HiddenBounds()
 }
 
 // appendCompactAncestorLabel appends one retained ancestor label to the
@@ -549,34 +491,6 @@ func asciiNumberConnector(b byte) bool {
 	return b == ':' || b == '.' || b == '/' || b == '-'
 }
 
-// compactHidesBounds applies the non-action part of the compact geometry
-// policy. The caller has already delivered the root and every node with an
-// action.
-func compactHidesBounds(n *protocol.Node, out *protocol.ReadNode,
-	screen compactProjection, reference *protocol.Bounds) bool {
-	if AnonymousPlain(out) || n.Role == protocol.RoleText {
-		return true
-	}
-	rect, positive := compactRect(*n.Bounds, screen)
-	if reference != nil && rect == *reference {
-		return true
-	}
-	if !screen.screenKnown {
-		return false
-	}
-	if !positive {
-		return true
-	}
-	return belowPercent(rectArea(rect), screen.screenArea)
-}
-
-// deliveredRect is the rectangle a delivered node passes to its descendants:
-// the visible part on the target screen when the screen is known.
-func deliveredRect(rect protocol.Bounds, screen compactProjection) *protocol.Bounds {
-	clipped, _ := compactRect(rect, screen)
-	return &clipped
-}
-
 // compactRect intersects one internal rectangle with the target screen. The
 // positive result reports whether the visible part has area.
 func compactRect(rect protocol.Bounds, screen compactProjection) (protocol.Bounds, bool) {
@@ -590,20 +504,6 @@ func compactRect(rect protocol.Bounds, screen compactProjection) (protocol.Bound
 		Bottom: minInt(rect.Bottom, screen.screen.Bottom),
 	}
 	return clipped, clipped.Right > clipped.Left && clipped.Bottom > clipped.Top
-}
-
-// belowPercent reports whether area is strictly smaller than one percent of
-// screenArea. The comparison is exact for every screen area and avoids an
-// overflowing multiplication.
-func belowPercent(area, screenArea int64) bool {
-	if area <= 0 || screenArea <= 0 {
-		return area <= 0 && screenArea > 0
-	}
-	threshold := screenArea / 100
-	if area > threshold {
-		return false
-	}
-	return area*100 < screenArea
 }
 
 // boundsArea returns the positive integer area of one rectangle. It reports

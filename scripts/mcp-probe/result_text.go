@@ -7,6 +7,15 @@ import (
 	"strings"
 )
 
+// Keep the probe's grammar independent of the service encoder. Framing,
+// body comparison and smoke reports must all look for the same block.
+const (
+	treeBlockVersion = "v7"
+	treeBlockPrefix  = "tree " + treeBlockVersion + " "
+	treeFullPrefix   = treeBlockPrefix + "full nodes="
+	treeDeltaPrefix  = treeBlockPrefix + "delta base="
+)
+
 // decodedTextResult is the probe-local oracle for result v4. It is deliberately
 // narrow: it restores the facts this external probe checks, while keeping the
 // decoded object available to prove that the readable projection preserves
@@ -36,15 +45,15 @@ func decodeTreeBlock(lines []string, start int, object map[string]any,
 	expectedChanges := 0
 	var failure *checkError
 	switch {
-	case strings.HasPrefix(lines[start], "tree v6 full nodes="):
+	case strings.HasPrefix(lines[start], treeFullPrefix):
 		format = treeFull
-		rawNodes := strings.TrimPrefix(lines[start], "tree v6 full nodes=")
+		rawNodes := strings.TrimPrefix(lines[start], treeFullPrefix)
 		if expectedNodes, failure = parseCanonicalPositive(rawNodes, "text_tree_count_invalid", "nodes"); failure != nil {
 			return 0, failure
 		}
-	case strings.HasPrefix(lines[start], "tree v6 delta base="):
+	case strings.HasPrefix(lines[start], treeDeltaPrefix):
 		format = treeDelta
-		rest := strings.TrimPrefix(lines[start], "tree v6 delta base=")
+		rest := strings.TrimPrefix(lines[start], treeDeltaPrefix)
 		separator := strings.LastIndex(rest, " changes=")
 		if separator <= 0 {
 			return 0, failf("text_tree_header_invalid")
@@ -350,8 +359,6 @@ type treeBodyLine struct {
 // so a nested @ can only abbreviate the nearest delivered ancestor.
 type treeGeometry struct {
 	delivered bool
-	point     bool
-	x, y      int
 	left      int
 	top       int
 	right     int
@@ -484,7 +491,7 @@ func analyzeTreeDeltaBody(lines []treeBodyLine,
 			ancestors = ancestors[:0]
 			switch tokens[0] {
 			case "~":
-				if len(tokens) < 2 || !isPublicRef(tokens[1]) {
+				if len(tokens) < 3 || !isPublicRef(tokens[1]) {
 					return treeBodyStats{}, failf(rules.prefix + "_body_invalid")
 				}
 				if failure := validateSetNodeFlags(tokens[2:], rules.prefix); failure != nil {
@@ -758,7 +765,7 @@ func validateTreeNodeTokens(tokens []string, rules treeNodeRules) (treeNodeValid
 	if strings.HasPrefix(tokens[0], "[") {
 		// Historical anonymous chain shorthand: consecutive anonymous single-child
 		// nodes fold into one definition that carries only its ref list. The
-		// canonical v6 encoder never emits it and the live product gate rejects
+		// canonical v7 encoder never emits it and the live product gate rejects
 		// it, but the reader still decodes it. The detailed syntax never uses it
 		// because every node there spells a rectangle.
 		if !rules.allowChain || rules.requireGeometry || rules.rootRoleRequired ||
@@ -804,14 +811,12 @@ func validateTreeNodeColumns(tokens []string, start int, allowGeometry bool,
 	haveGeometry := false
 	// Only a geometry-shaped column may be consumed as geometry. A label is a
 	// JSON string, and value=/hint=/resource= are JSON strings too, so a comma
-	// inside one of those values must never be mistaken for a point or a
-	// rectangle.
+	// inside one of those values must never be mistaken for geometry.
 	if allowGeometry && index < len(tokens) && isGeometryColumn(tokens[index], rules.compact) {
 		token := tokens[index]
 		switch {
 		case token == "@":
-			// A chain definition must spell its own geometry; the live compact
-			// encoder never abbreviates it. Everything else may abbreviate.
+			// A chain definition must spell its own geometry.
 			if !rules.compact || rules.forbidAt {
 				return treeNodeValidation{}, failf(prefix + "_body_invalid")
 			}
@@ -823,14 +828,6 @@ func validateTreeNodeColumns(tokens []string, start int, allowGeometry bool,
 			haveGeometry = true
 			index++
 		case token == "-":
-			haveGeometry = true
-			index++
-		case rules.compact && looksLikeCompactPoint(token):
-			point, ok := parseCompactPointGeometry(token)
-			if !ok {
-				return treeNodeValidation{}, failf(prefix + "_body_invalid")
-			}
-			geometry = point
 			haveGeometry = true
 			index++
 		case rules.compact:
@@ -851,13 +848,11 @@ func validateTreeNodeColumns(tokens []string, start int, allowGeometry bool,
 			index++
 		}
 	}
-	// Only the compact view binds the delivered form to the role: root and
-	// scroll keep the four-sided rectangle, every other role a center point. The
-	// detailed view delivers rectangles for every role. An @ abbreviation
-	// resolves to its ancestor's form, so the compact check covers it too.
-	if rules.compact && geometry.delivered {
+	// An explicit "-" is unknown for any role. Otherwise compact containers
+	// require a rectangle (possibly @), and other roles omit the column.
+	if rules.compact {
 		container := role == "root" || role == "scroll"
-		if container == geometry.point {
+		if (container && !haveGeometry) || (!container && geometry.delivered) {
 			return treeNodeValidation{}, failf(prefix + "_body_invalid")
 		}
 	}
@@ -995,7 +990,7 @@ var treeRoleDefaultAction = map[string]string{
 }
 
 // nearestDeliveredGeometry returns the geometry of the nearest strict ancestor
-// that delivered a rectangle or a point. Hidden and unknown columns are skipped.
+// that delivered a rectangle. Hidden and unknown columns are skipped.
 func nearestDeliveredGeometry(ancestors []treeGeometry) (treeGeometry, bool) {
 	for index := len(ancestors) - 1; index >= 0; index-- {
 		if ancestors[index].delivered {
@@ -1033,29 +1028,6 @@ func isIntegerListToken(token string) bool {
 		}
 	}
 	return true
-}
-
-// looksLikeCompactPoint reports whether a token has the two-integer shape of a
-// compact center point.
-func looksLikeCompactPoint(token string) bool {
-	return strings.Count(token, ",") == 1
-}
-
-// parseCompactPointGeometry parses x,y into a delivered point.
-func parseCompactPointGeometry(token string) (treeGeometry, bool) {
-	parts := strings.Split(token, ",")
-	if len(parts) != 2 {
-		return treeGeometry{}, false
-	}
-	x, ok := parseCanonicalTreeInteger(parts[0])
-	if !ok {
-		return treeGeometry{}, false
-	}
-	y, ok := parseCanonicalTreeInteger(parts[1])
-	if !ok {
-		return treeGeometry{}, false
-	}
-	return treeGeometry{delivered: true, point: true, x: x, y: y}, true
 }
 
 // parseCompactRectangleGeometry parses l,t,r,b into a delivered rectangle.
@@ -1254,23 +1226,14 @@ func validateSetNodeFlags(tokens []string, prefix string) *checkError {
 	return nil
 }
 
-// validSetBoundsValue accepts the four explicit set forms: hidden, null, a
-// delivered rectangle and a delivered center point. A set line carries no role,
-// so the two delivered arities are told apart by shape alone.
+// A set line has no role. Validate its shape here and leave role checks to
+// readers with the named baseline.
 func validSetBoundsValue(value string) bool {
 	switch value {
 	case "hidden", "null":
 		return true
 	}
-	if len(value) < 2 || value[0] != '[' || value[len(value)-1] != ']' {
-		return false
-	}
-	inner := value[1 : len(value)-1]
-	if strings.Count(inner, ",") == 1 {
-		_, ok := parseCompactPointGeometry(inner)
-		return ok
-	}
-	_, ok := parseCompactRectangleGeometry(inner)
+	_, ok := parseDetailedRectangleGeometry(value)
 	return ok
 }
 

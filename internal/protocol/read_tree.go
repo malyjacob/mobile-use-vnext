@@ -23,32 +23,23 @@ const (
 //	GeometryHidden  known geometry that this view does not deliver
 //	GeometryUnknown the source did not provide usable geometry
 //	GeometryKnown   a delivered rectangle
-//	GeometryPoint   a delivered center point
 type GeometryKind uint8
 
 const (
 	GeometryHidden GeometryKind = iota
 	GeometryUnknown
 	GeometryKnown
-	GeometryPoint
 )
 
-// ReadBounds is the four-state public geometry of one node. Kind selects the
-// wire form and which payload member is meaningful; the zero-value payload of
-// the other member is ignored.
+// ReadBounds distinguishes hidden, unknown and delivered geometry.
+// Rect is meaningful only for GeometryKnown.
 type ReadBounds struct {
-	Kind  GeometryKind
-	Rect  Bounds
-	Point Point
+	Kind GeometryKind
+	Rect Bounds
 }
 
 // KnownBounds builds a delivered rectangle.
 func KnownBounds(rect Bounds) ReadBounds { return ReadBounds{Kind: GeometryKnown, Rect: rect} }
-
-// PointBounds builds a delivered center point.
-func PointBounds(x, y int) ReadBounds {
-	return ReadBounds{Kind: GeometryPoint, Point: Point{X: x, Y: y}}
-}
 
 // UnknownBounds builds the "source did not provide geometry" state.
 func UnknownBounds() ReadBounds { return ReadBounds{Kind: GeometryUnknown} }
@@ -56,55 +47,45 @@ func UnknownBounds() ReadBounds { return ReadBounds{Kind: GeometryUnknown} }
 // HiddenBounds builds the "known but not delivered by this view" state.
 func HiddenBounds() ReadBounds { return ReadBounds{Kind: GeometryHidden} }
 
-// Equal reports whether two public geometry states are identical, including the
-// delivered payload of the selected form.
+// Equal compares the state and any delivered rectangle.
 func (b ReadBounds) Equal(other ReadBounds) bool {
-	if b.Kind != other.Kind {
-		return false
-	}
-	switch b.Kind {
-	case GeometryKnown:
-		return b.Rect == other.Rect
-	case GeometryPoint:
-		return b.Point == other.Point
-	}
-	return true
+	return b.Kind == other.Kind && (b.Kind != GeometryKnown || b.Rect == other.Rect)
 }
 
-// writePoint encodes one delivered center point as [x,y].
-func writePoint(enc *jsontext.Encoder, point Point) error {
-	if err := enc.WriteToken(jsontext.BeginArray); err != nil {
-		return err
-	}
-	for _, value := range []int{point.X, point.Y} {
-		if err := writeInt(enc, value); err != nil {
-			return err
+// A delta set does not carry the target role. Check the value here and
+// enforce the role-specific rule on the complete tree after applying it.
+func (b ReadBounds) validate() error {
+	switch b.Kind {
+	case GeometryHidden, GeometryUnknown:
+	case GeometryKnown:
+		if b.Rect.Right < b.Rect.Left || b.Rect.Bottom < b.Rect.Top {
+			return fmt.Errorf("bounds must be a non-negative rectangle")
 		}
+	default:
+		return fmt.Errorf("invalid public geometry state")
 	}
-	return enc.WriteToken(jsontext.EndArray)
+	return nil
 }
 
 // MarshalJSONTo encodes the modifying form: null for unknown, the controlled
-// string "hidden" for hidden geometry, the point array for point geometry and
-// the rectangle array for rectangle geometry. A complete node omits hidden
-// geometry instead of writing it.
+// string "hidden" for hidden geometry and a rectangle array otherwise.
+// A complete node omits hidden geometry.
 func (b ReadBounds) MarshalJSONTo(enc *jsontext.Encoder) error {
+	if err := b.validate(); err != nil {
+		return err
+	}
 	switch b.Kind {
 	case GeometryHidden:
 		return writeString(enc, "hidden")
 	case GeometryUnknown:
 		return writeNull(enc)
-	case GeometryKnown:
+	default:
 		return MarshalJSONTo(enc, &b.Rect)
-	case GeometryPoint:
-		return writePoint(enc, b.Point)
 	}
-	return fmt.Errorf("invalid public geometry state")
 }
 
-// UnmarshalJSONFrom decodes null, the controlled string "hidden", a two-integer
-// point array or a four-integer rectangle array. Absence is never seen here: the
-// caller decides whether a missing member means hidden or "not modified".
+// UnmarshalJSONFrom decodes null, "hidden" or a four-integer rectangle.
+// The caller distinguishes an omitted geometry column from an unchanged one.
 func (b *ReadBounds) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	raw, err := dec.ReadValue()
 	if err != nil {
@@ -122,25 +103,16 @@ func (b *ReadBounds) decodeValue(raw jsontext.Value) error {
 		*b = ReadBounds{Kind: GeometryHidden}
 		return nil
 	}
-	var values []int
-	if err := json.Unmarshal(raw, &values); err != nil {
-		return fmt.Errorf("bounds must be null, %q, [x,y] or [left,top,right,bottom]", "hidden")
+	rect, err := DecodeCropBounds(raw)
+	if err != nil {
+		return fmt.Errorf("bounds must be null, %q or [left,top,right,bottom]", "hidden")
 	}
-	switch len(values) {
-	case 2:
-		*b = PointBounds(values[0], values[1])
-		return nil
-	case 4:
-		if values[2] < values[0] || values[3] < values[1] {
-			return fmt.Errorf("bounds must be a non-negative rectangle")
-		}
-		*b = KnownBounds(Bounds{
-			Left: values[0], Top: values[1], Right: values[2], Bottom: values[3],
-		})
-		return nil
-	default:
-		return fmt.Errorf("bounds must be null, %q, [x,y] or [left,top,right,bottom]", "hidden")
+	value := KnownBounds(rect)
+	if err := value.validate(); err != nil {
+		return err
 	}
+	*b = value
+	return nil
 }
 
 // ReadNode is one public node definition. Exactly one of Ref and Chain is
@@ -186,11 +158,38 @@ func readNodeTruncationError(view string, n *ReadNode) error {
 	return nil
 }
 
-// validateReadNodeTruncation checks one definition subtree against the view
-// and position rules of the truncation flag.
-func validateReadNodeTruncation(view string, n *ReadNode) error {
+// validateReadDefinition checks full, add and replace definitions recursively.
+// Only complete trees can check global ref uniqueness here.
+func validateReadDefinition(view string, n *ReadNode, seen map[string]bool) error {
 	if n == nil {
-		return nil
+		return fmt.Errorf("read tree holds a nil node")
+	}
+	if seen != nil {
+		for _, ref := range n.Refs() {
+			if seen[ref] {
+				return fmt.Errorf("duplicate public ref %q", ref)
+			}
+			seen[ref] = true
+		}
+	}
+	if err := n.Bounds.validate(); err != nil {
+		return err
+	}
+	switch view {
+	case ViewDetailed:
+		if n.Bounds.Kind == GeometryHidden {
+			return fmt.Errorf("detailed view must not hide geometry")
+		}
+	case ViewCompact:
+		container := n.Role == RoleRoot || n.Role == RoleScroll
+		if container && n.Bounds.Kind == GeometryHidden {
+			return fmt.Errorf("compact view must not hide root or scroll geometry")
+		}
+		if !container && n.Bounds.Kind == GeometryKnown {
+			return fmt.Errorf("compact view delivers rectangles only on root and scroll nodes")
+		}
+	default:
+		return fmt.Errorf("unsupported tree view %q", view)
 	}
 	if !ValidTapConfidence(n.Actions, n.TapConfidence, n.Context || n.Role == RoleRoot || n.IsChain()) {
 		return fmt.Errorf("invalid tap confidence")
@@ -199,7 +198,7 @@ func validateReadNodeTruncation(view string, n *ReadNode) error {
 		return err
 	}
 	for _, child := range n.Children {
-		if err := validateReadNodeTruncation(view, child); err != nil {
+		if err := validateReadDefinition(view, child, seen); err != nil {
 			return err
 		}
 	}
@@ -621,6 +620,9 @@ func (t *ReadTree) MarshalJSONTo(enc *jsontext.Encoder) error {
 	if t == nil {
 		return writeNull(enc)
 	}
+	if err := t.Validate(); err != nil {
+		return err
+	}
 	if err := enc.WriteToken(jsontext.BeginObject); err != nil {
 		return err
 	}
@@ -685,60 +687,10 @@ func (t *ReadTree) Validate() error {
 	if t == nil || t.Root == nil {
 		return fmt.Errorf("read tree requires a root")
 	}
-	if err := validateReadNodeTruncation(t.View, t.Root); err != nil {
-		return err
+	if t.Root.IsChain() || t.Root.Role != RoleRoot {
+		return fmt.Errorf("read tree root must be one ordinary root node")
 	}
-	seen := make(map[string]bool)
-	var walk func(n *ReadNode, isRoot bool) error
-	walk = func(n *ReadNode, isRoot bool) error {
-		if n == nil {
-			return fmt.Errorf("read tree holds a nil node")
-		}
-		if isRoot && (n.IsChain() || n.Role != RoleRoot) {
-			return fmt.Errorf("read tree root must be one ordinary root node")
-		}
-		for _, ref := range n.Refs() {
-			if seen[ref] {
-				return fmt.Errorf("duplicate public ref %q", ref)
-			}
-			seen[ref] = true
-		}
-		switch t.View {
-		case ViewDetailed:
-			switch n.Bounds.Kind {
-			case GeometryKnown, GeometryUnknown:
-			case GeometryPoint:
-				return fmt.Errorf("detailed view must not deliver point geometry")
-			case GeometryHidden:
-				return fmt.Errorf("detailed view must not hide geometry")
-			default:
-				return fmt.Errorf("invalid public geometry state")
-			}
-		case ViewCompact:
-			switch n.Bounds.Kind {
-			case GeometryKnown:
-				if n.Role != RoleRoot && n.Role != RoleScroll {
-					return fmt.Errorf("compact view delivers rectangle geometry only on root and scroll nodes")
-				}
-			case GeometryPoint:
-				if n.Role == RoleRoot || n.Role == RoleScroll {
-					return fmt.Errorf("compact view delivers point geometry only on non-root and non-scroll nodes")
-				}
-			case GeometryHidden, GeometryUnknown:
-			default:
-				return fmt.Errorf("invalid public geometry state")
-			}
-		default:
-			return fmt.Errorf("unsupported tree view %q", t.View)
-		}
-		for _, child := range n.Children {
-			if err := walk(child, false); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-	return walk(t.Root, true)
+	return validateReadDefinition(t.View, t.Root, make(map[string]bool))
 }
 
 // ReadSetNode is one delta set entry of the read representation. Every emitted
@@ -929,6 +881,11 @@ func (d *ReadDelta) Validate() error {
 		return fmt.Errorf("delta view must be compact")
 	}
 	for ref, set := range d.Set {
+		if set.Bounds.Set {
+			if err := set.Bounds.Value.validate(); err != nil {
+				return err
+			}
+		}
 		if err := CheckTapSet(set.Actions, set.TapConfidence); err != nil {
 			return err
 		}
@@ -943,7 +900,7 @@ func (d *ReadDelta) Validate() error {
 		if node == nil || node.IsChain() || !ValidPublicRef(node.Ref) {
 			return fmt.Errorf("add requires an ordinary definition root")
 		}
-		if err := validateReadNodeTruncation(d.View, node); err != nil {
+		if err := validateReadDefinition(d.View, node, nil); err != nil {
 			return err
 		}
 	}
@@ -966,7 +923,7 @@ func (d *ReadDelta) Validate() error {
 		if node == nil || node.IsChain() || node.Ref != ref {
 			return fmt.Errorf("replace %q must define that ordinary ref", ref)
 		}
-		if err := validateReadNodeTruncation(d.View, node); err != nil {
+		if err := validateReadDefinition(d.View, node, nil); err != nil {
 			return err
 		}
 	}

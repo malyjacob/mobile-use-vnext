@@ -17,8 +17,6 @@ func testRect(left, top, right, bottom int) protocol.ReadBounds {
 	})
 }
 
-func testPoint(x, y int) protocol.ReadBounds { return protocol.PointBounds(x, y) }
-
 func testNode(
 	ref string,
 	role protocol.Role,
@@ -35,21 +33,20 @@ func testNode(
 	}
 }
 
-// testFullTree exercises the compact tree v6 geometry split: the synthetic root
-// and scroll containers carry rectangles while every other delivered node
-// carries only its center point.
+// The root and scroll container carry rectangles. All other nodes have
+// hidden geometry except for n12, whose source rectangle is unknown.
 func testFullTree() *protocol.ReadTree {
 	root := testNode("n1", protocol.RoleRoot, testRect(0, 0, 1080, 2400))
-	group := testNode("n2", protocol.RoleGroup, testPoint(540, 110))
+	group := testNode("n2", protocol.RoleGroup, protocol.HiddenBounds())
 
-	back := testNode("n3", protocol.RoleButton, testPoint(84, 120))
+	back := testNode("n3", protocol.RoleButton, protocol.HiddenBounds())
 	back.Label = []string{"返回"}
 	back.Actions = []protocol.Action{protocol.ActionTap}
 
-	title := testNode("n4", protocol.RoleText, testPoint(540, 120))
+	title := testNode("n4", protocol.RoleText, protocol.HiddenBounds())
 	title.Label = []string{"设置"}
 
-	toggle := testNode("n6", protocol.RoleSwitch, testPoint(966, 120))
+	toggle := testNode("n6", protocol.RoleSwitch, protocol.HiddenBounds())
 	toggle.Label = []string{"启用"}
 	toggle.Actions = []protocol.Action{protocol.ActionTap}
 	toggle.Checked = testBoolPtr(true)
@@ -58,7 +55,7 @@ func testFullTree() *protocol.ReadTree {
 	scroll.Axis = protocol.AxisY
 
 	group12 := testNode("n12", protocol.RoleGroup, protocol.UnknownBounds())
-	search := testNode("n13", protocol.RoleInput, testPoint(540, 1920))
+	search := testNode("n13", protocol.RoleInput, protocol.HiddenBounds())
 	search.Label = []string{"搜索设置"}
 	search.Value = testStringPtr("")
 	search.Hint = testStringPtr("输入关键词")
@@ -77,31 +74,31 @@ func testFullTree() *protocol.ReadTree {
 	}
 }
 
-const fullGolden = `tree v6 full nodes=9
+const fullGolden = `tree v7 full nodes=9
 
 n1 root 0,0,1080,2400
- n2 group 540,110
-  n3 button 84,120 "返回"
-  n4 text 540,120 "设置"
-  n6 switch 966,120 "启用" tap checked=true
+ n2 group
+  n3 button "返回"
+  n4 "设置"
+  n6 switch "启用" tap checked=true
  n5 scroll 0,220,1080,2400 !swipe axis=y
   n12 group -
-   n13 input 540,1920 "搜索设置" value="" hint="输入关键词" tap
+   n13 input "搜索设置" value="" hint="输入关键词" tap
   n14 group checked=null
 end tree
 `
 
 func testDelta() *protocol.ReadDelta {
-	add := testNode("n14", protocol.RoleGroup, testPoint(540, 520))
-	mobile := testNode("n15", protocol.RoleText, testPoint(374, 520))
+	add := testNode("n14", protocol.RoleScroll, testRect(0, 500, 1080, 540))
+	mobile := testNode("n15", protocol.RoleText, protocol.HiddenBounds())
 	mobile.Label = []string{"移动网络"}
 	mobile.Actions = []protocol.Action{protocol.ActionTap}
 	add.Children = []*protocol.ReadNode{mobile}
 
-	// The replace root repeats the add root point on purpose: each definition is
+	// The replace root repeats the add root rectangle on purpose: each definition is
 	// an independent serialization and must not inherit its ancestor stack.
-	replace := testNode("n12", protocol.RoleGroup, testPoint(540, 520))
-	search := testNode("n91", protocol.RoleInput, testPoint(540, 1920))
+	replace := testNode("n12", protocol.RoleScroll, testRect(0, 500, 1080, 540))
+	search := testNode("n91", protocol.RoleInput, protocol.HiddenBounds())
 	search.Label = []string{"搜索设置"}
 	search.Value = testStringPtr("")
 	search.Hint = testStringPtr("输入关键词")
@@ -118,7 +115,7 @@ func testDelta() *protocol.ReadDelta {
 			},
 			"n9": {
 				Bounds: protocol.Field[protocol.ReadBounds]{
-					Set: true, Value: testPoint(40, 50),
+					Set: true, Value: testRect(0, 40, 100, 50),
 				},
 			},
 			"n7": {
@@ -137,17 +134,17 @@ func testDelta() *protocol.ReadDelta {
 	}
 }
 
-const deltaGolden = `tree v6 delta base=O3 changes=7
+const deltaGolden = `tree v7 delta base=O3 changes=7
 
 ~ n7 label=["WLAN 已关闭"] actions=["tap"]
 ~ n8 checked=false
-~ n9 bounds=[40,50]
-+ n14 group 540,520
- n15 text 374,520 "移动网络" tap
+~ n9 bounds=[0,40,100,50]
++ n14 scroll 0,500,1080,540 !swipe
+ n15 "移动网络" tap
 - n16
 children n5 = [n6 n9 n14]
-= n12 group 540,520
- n91 input 540,1920 "搜索设置" value="" hint="输入关键词" tap
+= n12 scroll 0,500,1080,540 !swipe
+ n91 input "搜索设置" value="" hint="输入关键词" tap
 end tree
 `
 
@@ -169,14 +166,14 @@ func TestEncodeDeltaGoldenBytesAndShortBase(t *testing.T) {
 	if !ok {
 		t.Fatal("delta is not encodable")
 	}
-	const wantHeader = "tree v6 delta base=_3 changes=7\n\n"
+	const wantHeader = "tree v7 delta base=_3 changes=7\n\n"
 	if !strings.HasPrefix(block, wantHeader) {
 		t.Fatalf("delta header = %q, want prefix %q", block, wantHeader)
 	}
 	withLongBase := deltaGolden
 	withShortBase := strings.Replace(
 		withLongBase,
-		"tree v6 delta base=O3 changes=7\n\n",
+		"tree v7 delta base=O3 changes=7\n\n",
 		wantHeader,
 		1,
 	)
@@ -186,26 +183,23 @@ func TestEncodeDeltaGoldenBytesAndShortBase(t *testing.T) {
 	}
 }
 
-// TestEncodeFullEqualAncestorAbbreviation pins the @ rule: an ordinary node with
-// delivered geometry abbreviates only when the nearest known ancestor geometry
-// has the same Kind and payload. Hidden and unknown ancestors are skipped rather
-// than resetting the chain, and a point never abbreviates a rectangle.
+// @ references the nearest delivered rectangle across hidden and unknown
+// ancestors. Ordinary controls remain geometry-free even inside a scroll.
 func TestEncodeFullEqualAncestorAbbreviation(t *testing.T) {
 	root := testNode("n1", protocol.RoleRoot, testRect(0, 0, 100, 200))
 
-	group := testNode("n2", protocol.RoleGroup, testPoint(10, 20))
-	button := testNode("n3", protocol.RoleButton, testPoint(10, 20))
+	group := testNode("n2", protocol.RoleGroup, protocol.HiddenBounds())
+	button := testNode("n3", protocol.RoleButton, protocol.HiddenBounds())
 	button.Actions = []protocol.Action{protocol.ActionTap}
 	unknown := testNode("n8", protocol.RoleGroup, protocol.UnknownBounds())
-	deepButton := testNode("n9", protocol.RoleButton, testPoint(10, 20))
-	deepButton.Actions = []protocol.Action{protocol.ActionTap}
+	deepScroll := testNode("n9", protocol.RoleScroll, root.Bounds)
 	group.Children = []*protocol.ReadNode{button, unknown}
-	unknown.Children = []*protocol.ReadNode{deepButton}
+	unknown.Children = []*protocol.ReadNode{deepScroll}
 
 	equalScroll := testNode("n4", protocol.RoleScroll, testRect(0, 0, 100, 200))
-	kindMismatch := testNode("n7", protocol.RoleButton, testPoint(0, 0))
-	kindMismatch.Actions = []protocol.Action{protocol.ActionTap}
-	equalScroll.Children = []*protocol.ReadNode{kindMismatch}
+	nestedButton := testNode("n7", protocol.RoleButton, protocol.HiddenBounds())
+	nestedButton.Actions = []protocol.Action{protocol.ActionTap}
+	equalScroll.Children = []*protocol.ReadNode{nestedButton}
 
 	movedScroll := testNode("n5", protocol.RoleScroll, testRect(0, 50, 100, 200))
 
@@ -218,15 +212,15 @@ func TestEncodeFullEqualAncestorAbbreviation(t *testing.T) {
 	if !ok {
 		t.Fatal("tree is not encodable")
 	}
-	const want = `tree v6 full nodes=8
+	const want = `tree v7 full nodes=8
 
 n1 root 0,0,100,200
- n2 group 10,20
-  n3 button @
+ n2 group
+  n3 button
   n8 group -
-   n9 button @
+   n9 scroll @ !swipe
  n4 scroll @ !swipe
-  n7 button 0,0
+  n7 button
  n5 scroll 0,50,100,200 !swipe
 end tree
 `
@@ -242,18 +236,18 @@ end tree
 func TestEncodeFullTruncatedColumnOrder(t *testing.T) {
 	root := testNode("n1", protocol.RoleRoot, testRect(0, 0, 1080, 2400))
 
-	truncated := testNode("n2", protocol.RoleButton, testPoint(540, 120))
+	truncated := testNode("n2", protocol.RoleButton, protocol.HiddenBounds())
 	truncated.Label = []string{"很长的标题"}
 	truncated.Actions = []protocol.Action{protocol.ActionTap}
 	truncated.Resource = testStringPtr("app:id/title")
 	truncated.Truncated = true
 
-	untruncated := testNode("n3", protocol.RoleButton, testPoint(540, 200))
+	untruncated := testNode("n3", protocol.RoleButton, protocol.HiddenBounds())
 	untruncated.Label = []string{"短标题"}
 	untruncated.Actions = []protocol.Action{protocol.ActionTap}
 	untruncated.Resource = testStringPtr("app:id/title")
 
-	contextNode := testNode("n4", protocol.RoleText, testPoint(540, 280))
+	contextNode := testNode("n4", protocol.RoleText, protocol.UnknownBounds())
 	contextNode.Label = []string{"说明"}
 	contextNode.Resource = testStringPtr("app:id/desc")
 	contextNode.Context = true
@@ -264,7 +258,7 @@ func TestEncodeFullTruncatedColumnOrder(t *testing.T) {
 	chain.Resource = testStringPtr("app:id/row")
 	chain.Truncated = true
 
-	child := testNode("n7", protocol.RoleButton, testPoint(540, 360))
+	child := testNode("n7", protocol.RoleButton, protocol.HiddenBounds())
 	child.Label = []string{"继续"}
 	child.Actions = []protocol.Action{protocol.ActionTap}
 	chain.Children = []*protocol.ReadNode{child}
@@ -281,14 +275,14 @@ func TestEncodeFullTruncatedColumnOrder(t *testing.T) {
 	if !ok {
 		t.Fatal("tree with truncated labels is not encodable")
 	}
-	const want = `tree v6 full nodes=7
+	const want = `tree v7 full nodes=7
 
 n1 root 0,0,1080,2400
- n2 button 540,120 "很长的标题" resource="app:id/title" truncated=true
- n3 button 540,200 "短标题" resource="app:id/title"
- n4 text 540,280 "说明" resource="app:id/desc" context
+ n2 button "很长的标题" resource="app:id/title" truncated=true
+ n3 button "短标题" resource="app:id/title"
+ n4 text - "说明" resource="app:id/desc" context
  chain [n5 n6] group "折叠标题" resource="app:id/row" truncated=true
-  n7 button 540,360 "继续"
+  n7 button "继续"
 end tree
 `
 	if block != want {
@@ -312,27 +306,26 @@ end tree
 	// A truncated context node is refused at the public entry, so the fixed
 	// resource -> truncated -> context order is pinned on the column writer
 	// itself to keep the contract testable.
-	contextColumns := testNode("n9", protocol.RoleText, testPoint(1, 2))
+	contextColumns := testNode("n9", protocol.RoleText, protocol.UnknownBounds())
 	contextColumns.Resource = testStringPtr("app:id/x")
 	contextColumns.Truncated = true
 	contextColumns.Context = true
 	var body textBuffer
 	writeNodeColumns(&body, contextColumns, false, false)
-	const wantColumns = ` 1,2 resource="app:id/x" truncated=true context`
+	const wantColumns = ` - resource="app:id/x" truncated=true context`
 	if got := string(body.store); got != wantColumns {
 		t.Fatalf("node columns = %q, want %q", got, wantColumns)
 	}
 }
 
-// TestEncodeDeltaSetBoundsForms covers the four explicit ReadBounds forms on a
-// set line: hidden, unknown, point and rectangle.
+// TestEncodeDeltaSetBoundsForms covers the three explicit ReadBounds forms on a
+// set line: hidden, unknown and rectangle.
 func TestEncodeDeltaSetBoundsForms(t *testing.T) {
 	delta := &protocol.ReadDelta{
 		Format: "delta", Base: "O1", View: protocol.ViewCompact,
 		Set: map[string]protocol.ReadSetNode{
 			"n2": {Bounds: protocol.Field[protocol.ReadBounds]{Set: true, Value: protocol.HiddenBounds()}},
 			"n3": {Bounds: protocol.Field[protocol.ReadBounds]{Set: true, Value: protocol.UnknownBounds()}},
-			"n4": {Bounds: protocol.Field[protocol.ReadBounds]{Set: true, Value: testPoint(10, 20)}},
 			"n5": {Bounds: protocol.Field[protocol.ReadBounds]{Set: true, Value: testRect(1, 2, 3, 4)}},
 		},
 	}
@@ -340,11 +333,10 @@ func TestEncodeDeltaSetBoundsForms(t *testing.T) {
 	if !ok {
 		t.Fatal("delta is not encodable")
 	}
-	const want = `tree v6 delta base=O1 changes=4
+	const want = `tree v7 delta base=O1 changes=3
 
 ~ n2 bounds=hidden
 ~ n3 bounds=null
-~ n4 bounds=[10,20]
 ~ n5 bounds=[1,2,3,4]
 end tree
 `
@@ -377,7 +369,7 @@ func TestEncodeDeltaSetTruncatedThreeStates(t *testing.T) {
 	if !ok {
 		t.Fatal("delta with truncation assignment is not encodable")
 	}
-	const want = `tree v6 delta base=O1 changes=4
+	const want = `tree v7 delta base=O1 changes=4
 
 ~ n2 truncated=true
 ~ n3 truncated=false
@@ -402,7 +394,7 @@ end tree
 // TestEncodeDeltaTruncatedDefinitions covers the same truncation column on the
 // add and replace definition lines, which share the node column writer.
 func TestEncodeDeltaTruncatedDefinitions(t *testing.T) {
-	add := testNode("n2", protocol.RoleButton, testPoint(10, 20))
+	add := testNode("n2", protocol.RoleButton, protocol.HiddenBounds())
 	add.Label = []string{"很长的标题"}
 	add.Actions = []protocol.Action{protocol.ActionTap}
 	add.Resource = testStringPtr("app:id/title")
@@ -420,9 +412,9 @@ func TestEncodeDeltaTruncatedDefinitions(t *testing.T) {
 	if !ok {
 		t.Fatal("delta definitions with truncation are not encodable")
 	}
-	const want = `tree v6 delta base=O1 changes=2
+	const want = `tree v7 delta base=O1 changes=2
 
-+ n2 button 10,20 "很长的标题" resource="app:id/title" truncated=true
++ n2 button "很长的标题" resource="app:id/title" truncated=true
 = n4 group truncated=true
 end tree
 `
@@ -441,7 +433,7 @@ func TestEncodeChainDefinitionsRemainLossless(t *testing.T) {
 
 	chain := testNode("", protocol.RoleGroup, protocol.HiddenBounds())
 	chain.Chain = []string{"n2", "n3"}
-	button := testNode("n4", protocol.RoleButton, testPoint(10, 20))
+	button := testNode("n4", protocol.RoleButton, protocol.HiddenBounds())
 	button.Label = []string{"继续"}
 	button.Actions = []protocol.Action{protocol.ActionTap}
 	chain.Children = []*protocol.ReadNode{button}
@@ -459,11 +451,11 @@ func TestEncodeChainDefinitionsRemainLossless(t *testing.T) {
 	if !ok {
 		t.Fatal("chain tree is not encodable")
 	}
-	const want = `tree v6 full nodes=5
+	const want = `tree v7 full nodes=5
 
 n1 root 0,0,100,200
  chain [n2 n3] group
-  n4 button 10,20 "继续"
+  n4 button "继续"
  n5 scroll @ !swipe
 end tree
 `
@@ -487,7 +479,7 @@ func TestEncodeRejectsNonCompactOrInvalidInputs(t *testing.T) {
 	}
 }
 
-// TestEncodeRejectsInvalidGeometry keeps the v6 geometry invariants at the
+// TestEncodeRejectsInvalidGeometry keeps the v7 geometry invariants at the
 // encoder boundary: compact rectangles belong to root and scroll only, details
 // never carry points, and malformed rectangles or unknown states are rejected.
 func TestEncodeRejectsInvalidGeometry(t *testing.T) {
@@ -498,11 +490,25 @@ func TestEncodeRejectsInvalidGeometry(t *testing.T) {
 			t.Fatalf("compact button rectangle encoding = (%q, %t), want rejection", block, ok)
 		}
 	})
-	t.Run("compact root point", func(t *testing.T) {
+	t.Run("hidden compact root", func(t *testing.T) {
 		tree := testFullTree()
-		tree.Root.Bounds = testPoint(540, 1200)
+		tree.Root.Bounds = protocol.HiddenBounds()
 		if block, ok := EncodeFull("O1", tree); ok || block != "" {
-			t.Fatalf("compact root point encoding = (%q, %t), want rejection", block, ok)
+			t.Fatalf("hidden compact root encoding = (%q, %t), want rejection", block, ok)
+		}
+	})
+	t.Run("delta add nested text rectangle", func(t *testing.T) {
+		delta := testDelta()
+		delta.Add[0].Children[0].Bounds = testRect(0, 0, 10, 20)
+		if block, ok := EncodeDelta("O4", delta); ok || block != "" {
+			t.Fatalf("add text rectangle encoding = (%q, %t), want rejection", block, ok)
+		}
+	})
+	t.Run("delta replace hidden scroll", func(t *testing.T) {
+		delta := testDelta()
+		delta.Replace["n12"].Bounds = protocol.HiddenBounds()
+		if block, ok := EncodeDelta("O4", delta); ok || block != "" {
+			t.Fatalf("replace hidden scroll encoding = (%q, %t), want rejection", block, ok)
 		}
 	})
 	t.Run("negative rectangle", func(t *testing.T) {
@@ -532,12 +538,12 @@ func testTruncationTree(rootTruncated, contextTruncated bool) *protocol.ReadTree
 	root := testNode("n1", protocol.RoleRoot, testRect(0, 0, 100, 200))
 	root.Truncated = rootTruncated
 
-	button := testNode("n2", protocol.RoleButton, testPoint(10, 20))
+	button := testNode("n2", protocol.RoleButton, protocol.HiddenBounds())
 	button.Label = []string{"很长的标题"}
 	button.Actions = []protocol.Action{protocol.ActionTap}
 	button.Truncated = true
 
-	contextNode := testNode("n3", protocol.RoleText, testPoint(10, 40))
+	contextNode := testNode("n3", protocol.RoleText, protocol.UnknownBounds())
 	contextNode.Label = []string{"说明"}
 	contextNode.Context = true
 	contextNode.Truncated = contextTruncated
@@ -565,7 +571,7 @@ func TestEncodeRejectsTruncatedRootOrContext(t *testing.T) {
 	})
 	t.Run("delta context definition", func(t *testing.T) {
 		delta := testDelta()
-		contextNode := testNode("n30", protocol.RoleText, testPoint(10, 40))
+		contextNode := testNode("n30", protocol.RoleText, protocol.UnknownBounds())
 		contextNode.Label = []string{"说明"}
 		contextNode.Context = true
 		contextNode.Truncated = true
@@ -576,7 +582,7 @@ func TestEncodeRejectsTruncatedRootOrContext(t *testing.T) {
 	})
 	t.Run("delta root role definition", func(t *testing.T) {
 		delta := testDelta()
-		rootRole := testNode("n30", protocol.RoleRoot, testPoint(10, 40))
+		rootRole := testNode("n30", protocol.RoleRoot, testRect(0, 0, 100, 200))
 		rootRole.Truncated = true
 		delta.Add = []*protocol.ReadNode{rootRole}
 		if block, ok := EncodeDelta("O3", delta); ok || block != "" {
@@ -603,7 +609,7 @@ func TestValidReadNodeTreeDetailsKeepsTruncationInScope(t *testing.T) {
 
 	// Delta add and replace definitions validate without a required root, so a
 	// root-role definition root is refused here as well.
-	rootRole := testNode("n30", protocol.RoleRoot, testPoint(10, 40))
+	rootRole := testNode("n30", protocol.RoleRoot, testRect(0, 0, 100, 200))
 	rootRole.Truncated = true
 	if validDeltaNodeTree(rootRole) {
 		t.Fatal("truncated root-role delta definition must be rejected")

@@ -6,36 +6,7 @@ import (
 	"testing"
 )
 
-// TestReadBoundsPointWire pins the two-integer point form next to the existing
-// rectangle form and the two omission states.
-func TestReadBoundsPointWire(t *testing.T) {
-	point := PointBounds(30, 40)
-	if point.Kind != GeometryPoint || point.Point != (Point{X: 30, Y: 40}) {
-		t.Fatalf("PointBounds = %#v, want geometry point (30,40)", point)
-	}
-	if wire := string(marshal(t, point)); wire != "[30,40]" {
-		t.Fatalf("point wire = %s, want [30,40]", wire)
-	}
-	var decoded ReadBounds
-	if err := json.Unmarshal([]byte("[30,40]"), &decoded); err != nil {
-		t.Fatalf("decode point: %v", err)
-	}
-	if !decoded.Equal(point) {
-		t.Fatalf("decoded point = %#v, want %#v", decoded, point)
-	}
-	if PointBounds(30, 40).Equal(PointBounds(30, 41)) {
-		t.Fatal("different points compared equal")
-	}
-	if PointBounds(30, 40).Equal(KnownBounds(Bounds{Left: 30, Top: 40, Right: 30, Bottom: 40})) {
-		t.Fatal("point compared equal to a rectangle with the same numbers")
-	}
-	if PointBounds(0, 0) != (ReadBounds{Kind: GeometryPoint}) {
-		t.Fatal("zero point is not the zero-value point geometry")
-	}
-}
-
-// TestReadBoundsDecodeForms covers every admitted wire form and the strict
-// rejections that keep the two arrays unambiguous.
+// ReadBounds is also the modifying form used by delta.set.
 func TestReadBoundsDecodeForms(t *testing.T) {
 	valid := []struct {
 		body string
@@ -43,8 +14,7 @@ func TestReadBoundsDecodeForms(t *testing.T) {
 	}{
 		{`null`, UnknownBounds()},
 		{`"hidden"`, HiddenBounds()},
-		{`[1,2]`, PointBounds(1, 2)},
-		{`[-5,0]`, PointBounds(-5, 0)},
+		{`[-5,0,8,12]`, KnownBounds(Bounds{Left: -5, Right: 8, Bottom: 12})},
 		{`[1,2,3,4]`, KnownBounds(Bounds{Left: 1, Top: 2, Right: 3, Bottom: 4})},
 		{`[7,8,7,8]`, KnownBounds(Bounds{Left: 7, Top: 8, Right: 7, Bottom: 8})},
 	}
@@ -53,14 +23,14 @@ func TestReadBoundsDecodeForms(t *testing.T) {
 		if err := json.Unmarshal([]byte(tc.body), &decoded); err != nil {
 			t.Fatalf("decode %s: %v", tc.body, err)
 		}
-		if !decoded.Equal(tc.want) {
+		if !decoded.Equal(tc.want) || string(marshal(t, decoded)) != tc.body {
 			t.Fatalf("decode %s = %#v, want %#v", tc.body, decoded, tc.want)
 		}
 	}
 	invalid := []string{
-		`nullish`, `"visible"`, `true`, `{}`, `[]`, `[1]`, `[1,2,3]`,
-		`[1,2,3,4,5]`, `[1.5,2]`, `["1",2]`, `[3,4,1,2]`, `[0,0,0,-1]`,
-		`[1,2.0]`, `[1e2,2]`,
+		`nullish`, `"visible"`, `true`, `{}`, `[]`, `[1]`, `[1,2]`, `[-5,0]`, `[1,2,3]`,
+		`[1,2,3,4,5]`, `[1.5,2,3,4]`, `["1",2,3,4]`, `[3,4,1,2]`, `[0,0,0,-1]`,
+		`[1,2.0,3,4]`, `[1e2,2,300,4]`, `[0,null,3,4]`,
 	}
 	for _, body := range invalid {
 		var decoded ReadBounds
@@ -76,58 +46,39 @@ func compactTreeWithChild(role Role, bounds ReadBounds) *ReadTree {
 	return &ReadTree{Format: "full", Scope: Scope, View: ViewCompact, Root: root}
 }
 
-// TestReadTreeValidateCompactGeometry pins the compact view invariant: only root
-// and scroll may deliver a rectangle; every other delivered known geometry is a
-// point. Hidden and unknown stay legal on any role.
 func TestReadTreeValidateCompactGeometry(t *testing.T) {
-	validRoot := []ReadBounds{
-		KnownBounds(Bounds{Left: 0, Top: 0, Right: 10, Bottom: 20}),
-		HiddenBounds(),
-		UnknownBounds(),
-	}
-	for _, bounds := range validRoot {
-		tree := compactTreeWithChild(RoleButton, PointBounds(5, 10))
-		tree.Root.Bounds = bounds
-		if err := tree.Validate(); err != nil {
-			t.Fatalf("compact root %#v rejected: %v", bounds, err)
-		}
-	}
-	pointRoot := compactTreeWithChild(RoleButton, PointBounds(5, 10))
-	pointRoot.Root.Bounds = PointBounds(5, 10)
-	if err := pointRoot.Validate(); err == nil {
-		t.Fatal("compact root point was admitted")
-	}
-	validChildren := []struct {
+	rect := KnownBounds(Bounds{Right: 10, Bottom: 20})
+	for _, tc := range []struct {
 		role   Role
 		bounds ReadBounds
+		valid  bool
 	}{
-		{RoleScroll, KnownBounds(Bounds{Left: 0, Top: 0, Right: 10, Bottom: 20})},
-		{RoleButton, PointBounds(5, 10)},
-		{RoleInput, PointBounds(5, 10)},
-		{RoleImage, HiddenBounds()},
-		{RoleText, UnknownBounds()},
-		{RoleGroup, HiddenBounds()},
-	}
-	for _, tc := range validChildren {
-		if err := compactTreeWithChild(tc.role, tc.bounds).Validate(); err != nil {
-			t.Fatalf("compact child %s %#v rejected: %v", tc.role, tc.bounds, err)
+		{RoleRoot, rect, true},
+		{RoleRoot, UnknownBounds(), true},
+		{RoleRoot, HiddenBounds(), false},
+		{RoleScroll, rect, true},
+		{RoleScroll, UnknownBounds(), true},
+		{RoleScroll, HiddenBounds(), false},
+		{RoleButton, HiddenBounds(), true},
+		{RoleButton, UnknownBounds(), true},
+		{RoleButton, rect, false},
+		{RoleText, rect, false},
+		{RoleGroup, ReadBounds{Kind: GeometryKind(3)}, false},
+		{RoleScroll, KnownBounds(Bounds{Left: 1}), false},
+	} {
+		tree := compactTreeWithChild(tc.role, tc.bounds)
+		if tc.role == RoleRoot {
+			tree.Root.Bounds = tc.bounds
+			tree.Root.Children = nil
+		}
+		if err := tree.Validate(); (err == nil) != tc.valid {
+			t.Errorf("validate %s %+v: %v, want valid=%t", tc.role, tc.bounds, err, tc.valid)
+		}
+		if _, err := json.Marshal(tree); (err == nil) != tc.valid {
+			t.Errorf("marshal %s %+v: %v, want valid=%t", tc.role, tc.bounds, err, tc.valid)
 		}
 	}
-	invalidChildren := []struct {
-		role   Role
-		bounds ReadBounds
-	}{
-		{RoleButton, KnownBounds(Bounds{Left: 0, Top: 0, Right: 10, Bottom: 20})},
-		{RoleText, KnownBounds(Bounds{Left: 0, Top: 0, Right: 10, Bottom: 20})},
-		{RoleScroll, PointBounds(5, 10)},
-		{RoleGroup, ReadBounds{Kind: GeometryKind(9)}},
-	}
-	for _, tc := range invalidChildren {
-		if err := compactTreeWithChild(tc.role, tc.bounds).Validate(); err == nil {
-			t.Fatalf("compact child %s %#v was admitted", tc.role, tc.bounds)
-		}
-	}
-	unsupported := compactTreeWithChild(RoleButton, PointBounds(5, 10))
+	unsupported := compactTreeWithChild(RoleButton, HiddenBounds())
 	unsupported.View = "expanded"
 	if err := unsupported.Validate(); err == nil {
 		t.Fatal("unsupported tree view was admitted")
@@ -135,7 +86,7 @@ func TestReadTreeValidateCompactGeometry(t *testing.T) {
 }
 
 // TestReadTreeValidateDetailedGeometry pins the detailed view invariant: every
-// geometry is a rectangle or unknown; hidden and point geometry are rejected.
+// geometry is a rectangle or unknown.
 func TestReadTreeValidateDetailedGeometry(t *testing.T) {
 	detailedTree := func(bounds ReadBounds) *ReadTree {
 		tree := compactTreeWithChild(RoleButton, KnownBounds(Bounds{Left: 1, Top: 2, Right: 3, Bottom: 4}))
@@ -150,7 +101,7 @@ func TestReadTreeValidateDetailedGeometry(t *testing.T) {
 		t.Fatalf("detailed unknown geometry rejected: %v", err)
 	}
 	for _, bounds := range []ReadBounds{
-		PointBounds(2, 3), HiddenBounds(), ReadBounds{Kind: GeometryKind(9)},
+		HiddenBounds(), ReadBounds{Kind: GeometryKind(3)},
 	} {
 		if err := detailedTree(bounds).Validate(); err == nil {
 			t.Fatalf("detailed %#v was admitted", bounds)
@@ -158,12 +109,10 @@ func TestReadTreeValidateDetailedGeometry(t *testing.T) {
 	}
 }
 
-// TestReadTreePointGeometryRoundTrip keeps a compact tree with all four geometry
-// states lossless across the canonical wire encoding.
-func TestReadTreePointGeometryRoundTrip(t *testing.T) {
+func TestReadTreeGeometryRoundTrip(t *testing.T) {
 	root := testReadNode("n1", RoleRoot)
 	button := testReadNode("n2", RoleButton)
-	button.Bounds = PointBounds(30, 40)
+	button.Bounds = HiddenBounds()
 	button.Label = []string{"确定"}
 	button.Actions = []Action{ActionTap}
 	button.TapConfidence = TapNative
@@ -187,25 +136,83 @@ func TestReadTreePointGeometryRoundTrip(t *testing.T) {
 	}
 }
 
-// TestReadSetNodePointBoundsRoundTrip keeps the point form of a delta set value
-// explicit on the wire and lossless on decode.
-func TestReadSetNodePointBoundsRoundTrip(t *testing.T) {
+func TestReadSetBoundsRoundTrip(t *testing.T) {
 	delta := &ReadDelta{
 		Format: "delta", Base: "O1", View: ViewCompact,
 		Set: map[string]ReadSetNode{
-			"n2": {Bounds: Field[ReadBounds]{Set: true, Value: PointBounds(10, 20)}},
+			"n1": {Bounds: Field[ReadBounds]{Set: true, Value: KnownBounds(Bounds{Right: 10, Bottom: 20})}},
+			"n2": {Bounds: Field[ReadBounds]{Set: true, Value: HiddenBounds()}},
+			"n3": {Bounds: Field[ReadBounds]{Set: true, Value: UnknownBounds()}},
 		},
 	}
 	wire := string(marshal(t, delta))
-	if !strings.Contains(wire, `"bounds":[10,20]`) {
-		t.Fatalf("delta set wire = %s, want point bounds", wire)
+	for _, want := range []string{`"bounds":[0,0,10,20]`, `"bounds":"hidden"`, `"bounds":null`} {
+		if !strings.Contains(wire, want) {
+			t.Errorf("missing %s", want)
+		}
 	}
-	var decoded ReadDelta
-	if err := json.Unmarshal([]byte(wire), &decoded); err != nil {
-		t.Fatalf("decode delta: %v", err)
+	roundTripDecode(t, delta)
+	for _, invalid := range []ReadBounds{KnownBounds(Bounds{Left: 10}), {Kind: GeometryKind(3)}} {
+		delta.Set["n2"] = ReadSetNode{Bounds: Field[ReadBounds]{Set: true, Value: invalid}}
+		if delta.Validate() == nil {
+			t.Fatalf("invalid bounds admitted in set: %+v", invalid)
+		}
+		if _, err := json.Marshal(delta); err == nil {
+			t.Fatalf("invalid bounds encoded in set: %+v", invalid)
+		}
 	}
-	set := decoded.Set["n2"]
-	if !set.Bounds.Set || !set.Bounds.Value.Equal(PointBounds(10, 20)) {
-		t.Fatalf("decoded set bounds = %#v, want point (10,20)", set.Bounds)
+}
+
+func TestReadGeometryRejectsInvalidDefinitionsAtAnyDepth(t *testing.T) {
+	// Start with valid full, add and replace payloads. Change only the leaf
+	// geometry in each case so malformed surrounding syntax cannot mask a pass.
+	leaf := &ReadNode{Ref: "n3", Role: RoleButton, Bounds: UnknownBounds()}
+	parent := &ReadNode{Ref: "n2", Role: RoleGroup, Children: []*ReadNode{leaf}}
+	full := testReadFullTree(ViewCompact)
+	full.Root.Children = []*ReadNode{parent}
+	add := &ReadDelta{Format: "delta", Base: "O1", View: ViewCompact, Add: []*ReadNode{parent}}
+	replace := &ReadDelta{Format: "delta", Base: "O1", View: ViewCompact, Replace: map[string]*ReadNode{"n2": parent}}
+	for _, tc := range []struct {
+		name string
+		tree any
+	}{
+		{"full", full}, {"add", add}, {"replace", replace},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var dst any = new(ReadDelta)
+			if tc.name == "full" {
+				dst = new(ReadTree)
+			}
+			for _, role := range []Role{RoleButton, RoleScroll} {
+				leaf.Role, leaf.Bounds = role, UnknownBounds()
+				wire := string(marshal(t, tc.tree))
+				if err := json.Unmarshal([]byte(wire), dst); err != nil {
+					t.Fatalf("control rejected: %v", err)
+				}
+				bad := []string{`"bounds":[1,2]`}
+				if role == RoleButton {
+					leaf.Bounds = KnownBounds(Bounds{Right: 3, Bottom: 4})
+					bad = append(bad, `"bounds":[1,2,3,4]`)
+				} else {
+					leaf.Bounds = HiddenBounds()
+					bad = append(bad, `"bounds":"hidden"`, `"label":["scroll"]`) // explicit or omitted
+				}
+				if _, err := json.Marshal(tc.tree); err == nil {
+					t.Errorf("encoded invalid geometry on %s", role)
+				}
+				for _, field := range bad {
+					raw := strings.Replace(wire, `"bounds":null`, field, 1)
+					if err := json.Unmarshal([]byte(raw), dst); err == nil {
+						t.Errorf("decoded invalid geometry on %s: %s", role, field)
+					}
+				}
+			}
+		})
+	}
+	for _, value := range []string{`[1,2]`, `[0,0,null,4]`, `[2,1,0,3]`} {
+		raw := `{"format":"delta","base":"O1","view":"compact","set":{"n2":{"bounds":` + value + `}}}`
+		if err := json.Unmarshal([]byte(raw), new(ReadDelta)); err == nil {
+			t.Errorf("decoded invalid bounds in set: %s", value)
+		}
 	}
 }

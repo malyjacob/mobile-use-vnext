@@ -188,7 +188,7 @@ func measureBaselineSelectionCandidate(
 	delta, textBytes, ok := h.engine.treeTextBaselineDelta(
 		previewObservationID, baseline, compact)
 	if !ok {
-		t.Fatalf("candidate against %s did not pass the tree-v6 gate", baseline.ObservationID)
+		t.Fatalf("candidate against %s did not pass the tree-v7 gate", baseline.ObservationID)
 	}
 	encoded, err := json.Marshal(delta)
 	if err != nil {
@@ -233,7 +233,7 @@ func baselineSelectionCurrentBaseline(t *testing.T, h *harness) *baselineState {
 
 // TestBaselineSelectionUsesTextOrderWhenJSONOrderIsOpposite drives Start and
 // Observe through the real publication path. Candidate A has fewer JSON bytes,
-// while candidate B has fewer tree-v6 bytes and must become delta.base.
+// while candidate B has fewer tree-v7 bytes and must become delta.base.
 func TestBaselineSelectionUsesTextOrderWhenJSONOrderIsOpposite(t *testing.T) {
 	h := newHarness(t)
 	const count = 12
@@ -310,7 +310,7 @@ func TestBaselineSelectionUsesTextOrderWhenJSONOrderIsOpposite(t *testing.T) {
 			baselineSelectionDeltaJSON(t, candidateB))
 	}
 	if candidateA.textBytes <= candidateB.textBytes {
-		t.Fatalf("fixture tree-v6 order is not B < A: A(json=%d text=%d) B(json=%d text=%d)\nA=%s\nB=%s",
+		t.Fatalf("fixture tree-v7 order is not B < A: A(json=%d text=%d) B(json=%d text=%d)\nA=%s\nB=%s",
 			candidateA.jsonBytes, candidateA.textBytes,
 			candidateB.jsonBytes, candidateB.textBytes,
 			baselineSelectionDeltaJSON(t, candidateA),
@@ -323,7 +323,7 @@ func TestBaselineSelectionUsesTextOrderWhenJSONOrderIsOpposite(t *testing.T) {
 }
 
 // TestBaselineSelectionFallsBackWhenShortestHasNoRetentionPlan uses the real
-// Observe commit path. Candidate A has the shortest tree-v6 delta but cannot
+// Observe commit path. Candidate A has the shortest tree-v7 delta but cannot
 // fit even after pool pressure. Candidate B, which can evict backup A and fit,
 // must be published instead of a full fallback.
 func TestBaselineSelectionFallsBackWhenShortestHasNoRetentionPlan(t *testing.T) {
@@ -338,12 +338,12 @@ func TestBaselineSelectionFallsBackWhenShortestHasNoRetentionPlan(t *testing.T) 
 	stepA := baselineSelectionStep(labelsA, targetBounds)
 
 	labelsB := append([]string(nil), targetLabels...)
-	boundsB := append([]device.Rect(nil), targetBounds...)
+	// Moving ordinary controls has no compact cost. Use three visible edits
+	// so B is still eligible but more expensive than A's single edit.
 	for _, index := range []int{2, 6, 9} {
-		boundsB[index].Left += 120
-		boundsB[index].Right += 120
+		labelsB[index] = "old-" + labelsB[index]
 	}
-	stepB := baselineSelectionStep(labelsB, boundsB)
+	stepB := baselineSelectionStep(labelsB, targetBounds)
 
 	h.device.scriptCaptures(stepA)
 	start := h.startSession()

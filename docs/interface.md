@@ -8,7 +8,7 @@
 
 | 类别 | 端点 / 章节 | 说明 |
 | --- | --- | --- |
-| **全局规则** | [§1 接入约定](#1-接入约定) · [§2 结果分层与错误](#2-结果分层与错误) | 方法、认证、契约头 `63`、严格 JSON、结果对象与 HTTP 错误映射 |
+| **全局规则** | [§1 接入约定](#1-接入约定) · [§2 结果分层与错误](#2-结果分层与错误) | 方法、认证、契约头 `64`、严格 JSON、结果对象与 HTTP 错误映射 |
 | **会话控制** | [§3 `start`](#3-post-apistart) · [§4 `status`](#4-post-apistatus) · [§12 `keepalive`](#post-apikeepalive) · [§7 `end`](#7-post-apiend) | 会话创建、只读查询、租期显式覆盖与独立撤权收尾 |
 | **观察与等待** | [§5 `observe`](#5-post-apiobserve) · [§5.1 `snap`](#51-post-apisnap) · [§5.2 `watch`](#52-post-apiwatch) · [§14 `wait_for`](#14-post-apiwait_for) · [§12 `inspect`](#post-apiinspect) | 观察树与附图、只读单图、连续分镜采样、服务端条件等待与历史补看 |
 | **交互与系统** | [§6 `act`](#6-post-apiact) · [§12 `app`](#post-apiapp) · [§12 `shell`](#post-apishell) | 界面操作（8 种动作）、应用生命周期（7 种 kind）与受管命令 |
@@ -25,7 +25,7 @@
 | **HTTP 方法** | 全部业务端点只接受 `POST`（除 `GET /health`）；其他方法返回 `405`，错误码 `invalid_request` |
 | **身份认证** | `/api/*` 用 `agent_token`；`/v1/control/*` 用 `control_token`；`Authorization: Bearer <token>` |
 | **身份隔离** | `agent_token` 不能访问 `/v1/control/*`，`control_token` 不能访问 `/api/*`；越权返回 `401 unauthorized` |
-| **共同契约** | `/api/*` 必须带 `X-Mobile-Use-Contract: 63`（精确相等）；缺失或不等返回 `409 contract_mismatch` |
+| **共同契约** | `/api/*` 必须带 `X-Mobile-Use-Contract: 64`（精确相等）；缺失或不等返回 `409 contract_mismatch` |
 | **预分配 `P`** | `/api/*` 可带 `X-Mobile-Use-Operation: P…`；缺省由服务端分配；`status` 不使用该头 |
 | **追踪头** | `/api/*` 可带 `X-Mobile-Use-Request`（匹配 `^[A-Za-z0-9_-]{1,64}$`）用于日志跨进程关联；缺失或非法时静默替换为新生成 ID，绝不拒绝请求 |
 | **请求体上限** | 必须为单个 JSON 对象：`start`/`status`/`end`/`wait_for` `16 KiB`；`observe`/`shell`/`sync` `32 KiB`；`snap`/`watch`/`inspect`/`keepalive`/`diagnose`/`app`/`stop` `8 KiB`；`act` `64 KiB`；`notify` `16 KiB` |
@@ -194,7 +194,7 @@ app, shell, wait, watch, act_watch, notification, diagnosis, cleanup, error, rec
 | `image` | 否 | 布尔，默认 `false` | `true` 附加本次同采集 JPEG 图片 |
 | `wait_ms` | 否 | 整数 `0–10000`，默认 `0` | 采集前等待毫秒数（期间撤权报 `409 control_revoked`） |
 
-- **多基线池输出**：若 `reference` 是 `ready` full 候选则先确认入池。基线池保留同会话同显示且采集龄 `< 180s` 的 1 条当前基线（跨度 1–12）与至多 4 条备用 full（跨度 1–10），按 `tree v6` UTF-8 字节取最短且满足 `10×deltaBytes < 8×candidateFullBytes` 的差分（备用候选选回后下次起晋升当前基线）。
+- **多基线池输出**：若 `reference` 是 `ready` full 候选则先确认入池。基线池保留同会话同显示且采集龄 `< 180s` 的 1 条当前基线（跨度 1–12）与至多 4 条备用 full（跨度 1–10），按 `tree v7` UTF-8 字节取最短且满足 `10×deltaBytes < 8×candidateFullBytes` 的差分（备用候选选回后下次起晋升当前基线）。
 - **`reference=P` 用法**：`observe({"reference":"P9"})` 引用已有原操作以强制 full，本次请求仍需分配或传入新 `P`（把 `P9` 当请求头 `P` 只会重放原视图）。
 - **无收敛采样**：`observe` 与重验失败交付的观察质量固定为 `unknown/0/not_sampled`（质量是材料事实，不阻碍后续 `act`）。
 - **常见错误**：`409 session_ended`/`observation_not_found`/`request_closed`/`operation_unknown`/`reference_has_no_session`/`control_revoked`；采集失败报 `503`（`observation.status=failed`、`missing=["tree"]`、`hierarchy_unavailable`/`display_unavailable`/`tree_too_large`/`stale_screen`/`control_ui_on_virtual_display`）。
@@ -352,7 +352,7 @@ JPEG 为 `w×h` 时，边界点 `(u,v)` 回投为 `(l+u×(r-l)/w, t+v×(b-t)/h)`
 {"reference":"O1","operation":{"type":"tap","target":{"ref":"n6"}},"watch":{"fps":1,"frames":12}}
 ```
 
-顶层必填 `reference`（当前 ready `O`）与 `operation`（非 null 对象），可选布尔 `image`（默认 `false`）与可选对象 `watch`。目标解析、规划、重验与候选 `bounds` 全程采用**完整内部公开树四元矩形与原始采集**（compact 二元中心点仅用于视觉阅读）。
+顶层必填 `reference`（当前 ready `O`）与 `operation`（非 null 对象），可选布尔 `image`（默认 `false`）与可选对象 `watch`。目标解析、规划、重验与候选 `bounds` 全程采用**完整内部公开树四元矩形与原始采集**。
 
 `watch` 只接受 `fps`（闭合 `0.5`/`1`/`2`，默认 `1`）与 `frames`（整数 `2–12`，默认 `6`），显式 `null`、未知键、类型混用与集合外值返回 `422 invalid_request`；`watch` 与 `image=true` 同时请求在认领 `O` 之前返回 `422 invalid_request`。八种动作均可携带。动作确认后在同一工作位按独立子阶段采样，成功时首次响应在顶层 `image` 交付一张只读分镜（规格与独立 `watch` 相同），并在 `act_watch` 报告连拍事实，随后照常执行后观察树。
 
@@ -590,7 +590,7 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 ## 8. `POST /v1/control/sync`
 
 控制 App 自适应心跳同步接口（常规 1000ms，虚拟屏预览可见且活跃时 250ms），完整请求/响应示例及规则见 **[控制端协议 §2](control-protocol.md#2-心跳控制同步)**。核心要点：
-- 必填（App 必发）：`contract_version`（必须 `"63"`）、`app_instance_id`、`selected_mode`、`mode_generation`、`input_generation`；App 应发 `app_version`/`mode_ready`/`stop_ready`/`notifications_enabled`/`background_running`，可选 `power_interactive`/`keyguard_locked`/`primary_display`/`display`/`display_lost`/`command_results`/`stop_pending`/`message_acks`/`utc_offset_minutes`（空闲校准，见控制端协议）。`input_generation` 为 App 本地输入授权代次 UUID，服务按 App 实例保存并在工作接纳时冻结；显式 `null`/空串或非 UUID 拒绝该拍，省略时该实例的坐标手势不可用（`503 device_unavailable`）。
+- 必填（App 必发）：`contract_version`（必须 `"64"`）、`app_instance_id`、`selected_mode`、`mode_generation`、`input_generation`；App 应发 `app_version`/`mode_ready`/`stop_ready`/`notifications_enabled`/`background_running`，可选 `power_interactive`/`keyguard_locked`/`primary_display`/`display`/`display_lost`/`command_results`/`stop_pending`/`message_acks`/`utc_offset_minutes`（空闲校准，见控制端协议）。`input_generation` 为 App 本地输入授权代次 UUID，服务按 App 实例保存并在工作接纳时冻结；显式 `null`/空串或非 UUID 拒绝该拍，省略时该实例的坐标手势不可用（`503 device_unavailable`）。
 - 响应返回 `contract_version`、`service_instance_id`、`control`（单调 `revision`、`availability`、`session`、`work`、`last_work`、`cleanup`）、`commands`（每拍 ≤1 条显示命令）、`messages`（每拍 ≤8 条 / 32 KiB 正文）、`preview_hud`（必填受控数组，最多 8 条虚拟屏预览画布操作轨迹，空时为 `[]`，不影响 `control.revision`）与条件性 `stop` 确认。`/api/*` 请求/响应字段与 MCP 工具目录不因 `preview_hud` 改变。
 
 ---
@@ -606,7 +606,7 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 无认证探活端点，仅表明进程可应答（不代表设备就绪或准入开放）：
 
 ```json
-{"status":"ok","contract_version":"63","service_instance_id":"…","release_version":"0.88.1"}
+{"status":"ok","contract_version":"64","service_instance_id":"…","release_version":"0.89.0"}
 ```
 
 ---
@@ -705,18 +705,18 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 ### Node
 
 ```json
-{"ref":"n7","role":"button","bounds":[140,340],
+{"ref":"n7","role":"button",
  "label":["确定"],"actions":["tap"],"enabled":false}
 ```
 
 - **构造净化**：剔除空默认普通叶；公开可读 `label` 与输入框描述锚点先剔除闭集零宽与占位码点（`U+200B`/`U+200C`/`U+200D`/`U+2060`/`U+FEFF`/`U+FFFC`）并折叠连续空行为单换行，再去除首尾空白（含 `U+00A0`/`U+0085`/`U+3000` 等 Unicode 空白；`input.value` 与内部正常空行原样保留）。非可见必要祖先保留为 `context`（五态全未知、无动作授权）。
-- **节点字段编码规则**：全集为 `ref`/`chain`、`role`、`bounds`、`label`、`actions`、`enabled`、`focused`、`selected`、`checked`、`value`、`hint`、`protected`、`axis`、`resource`、`truncated`、`context`、`children`：
+- **节点字段编码规则**：全集为 `ref`/`chain`、`role`、`bounds`、`label`、`actions`、`tap_confidence`、`enabled`、`focused`、`selected`、`checked`、`value`、`hint`、`protected`、`axis`、`resource`、`truncated`、`context`、`children`：
 
 | 字段 | 编码规则 |
 | --- | --- |
 | `ref` / `chain` | 二选一；历史 `chain` 表示 ≥2 个连续共享字段无几何 ref 的展开链 |
 | `role` | 必出，12 值闭集：`root`、`group`、`text`、`button`、`input`、`checkbox`、`radio`、`switch`、`toggle`、`scroll`、`image`、`view` |
-| `bounds` | compact 中 `root`/`scroll` 为四元矩形 `[l,t,r,b]`，其余为二元中心点 `[x,y]`；`null` 未知；策略省略则缺席。detailed 恒为四元矩形或 `null` |
+| `bounds` | compact 仅 `root` 和 `scroll` 交付已知矩形 `[l,t,r,b]`，其余角色已知时省略此字段。detailed 对所有已知矩形都交付四元数组。两种视图的未知位置均为 `null` |
 | `label`/`actions`/`children` | 空时省略；`actions` 取 `tap`/`long_press`/`text`/`swipe`（`scroll` 由 `act` 容器表达） |
 | `tap_confidence` | 仅适用于自身 `actions` 含 `tap` 的节点。完整节点有点击且省略时为 `native`，其余值为 `declared` 或 `inferred`。完整节点不接受 `null` |
 | `enabled` | 默认 `true`；已知 `false` 显式；未知 `null` |
@@ -730,7 +730,7 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 <summary>展开查看：axis 投影规则、compact 几何省略、标签截断与 8 步逻辑树精简顺序</summary>
 
 1. **`axis` 投影**：优先按子项排布（非 `context` 正面积直接子项、最多展开 1 层、前 16 项、主轴中心跨度 ≥24px、位移与跨度 ≥ 交轴 2 倍、≥ 半数相邻项交轴重叠），未判定再看类名（`HorizontalScrollView`→`x`，`NestedScrollView`/`ListView`/`AbsListView`/非横向 `ScrollView`→`y`，`ViewPager` 默认 `x` 含 `Vertical`→`y`）。
-2. **compact 几何与标签截断**：合成根、`scroll` 与非空 `actions` 保留几何；匿名普通节点与无动作 `text` 省略几何；其余节点裁屏后与最近交付祖先四边全同或面积 `<1%` 屏幕则省略。下行截断只截取有动作、非 `input`、非 `context` 节点超过 `250` 码点的 `label` 段并置 `truncated=true`（不加省略号，被动正文、`input.value` 与被动文本提升的 `button` 保持全文）。
+2. **compact 几何与标签截断**。已知矩形仅按角色保留，`scroll` 即使缺少 `swipe`、与祖先同框或面积很小也保留矩形。需要普通节点位置时，用原 O 调用 `inspect`。下行截断只截取有动作、非 `input`、非 `context` 节点超过 `250` 码点的 `label` 段并置 `truncated=true`（不加省略号，被动正文、`input.value` 与被动文本提升的 `button` 保持全文）。
 3. **compact 8 步精简顺序**：① 露边细条（≤4px 普通无字叶，含只带点击/长按的细条）→ ② `input` 重复 `label` 去重 → ③ 无标注非交互 `image` 全裁 → ④ 祖先复合标签覆盖的被动文本叶裁剪（带词边界守卫）→ ⑤ 变空匿名容器清理 → ⑥ 隐藏匿名容器扁平化（按裁剪后孩子原顺序透传）→ ⑦ 无字可点击 `view` 纯文本后代提升合并为 `button` → ⑧ `resource` 短尾名提取（按 `:`/`/` 自右向左首个非纯数字段）。
 
 </details>
@@ -746,7 +746,7 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 | `inferred` | 两项直接证据明确为假，结构满足[组合规则](architecture.md#点击证据的生成与重验) | `{"ref":"n9","role":"view","actions":["tap"],"tap_confidence":"inferred"}` |
 | 不适用 | 无自身 `tap`。根与纯上下文也没有等级 | `{"ref":"n10","role":"button","label":["说明"]}` |
 
-完整定义接受与动作一致的显式 `native`，规范输出省略它。等级只说明节点自身点击的依据，无法预测业务效果，也不替代 `enabled`、遮挡或定位检查。它不适用于长按、写入和滑动。原生父级与声明子级分别保留，命中子级时不因父级等级而上移。三档都能成为直接、冒泡、共位及同视口委托的候选，不按等级消歧。compact 将文字并入无字按钮时保留外层的 ref、几何及等级。详细树中的被动文字不复制父级的点击。
+完整定义接受与动作一致的显式 `native`，规范输出省略它。等级只说明节点自身点击的依据，无法预测业务效果，也不替代 `enabled`、遮挡或定位检查。它不适用于长按、写入和滑动。原生父级与声明子级分别保留，命中子级时不因父级等级而上移。三档都能成为直接、冒泡、共位及同视口委托的候选，不按等级消歧。compact 将文字并入无字按钮时保留外层的 ref 与点击等级，已知矩形仍省略。详细树中的被动文字不复制父级的点击。
 
 普通 ref 点击在认领后用新帧重新定位并核对承接节点和相关锚点。唯一匹配后若等级、推断主规则或被动资格改变，按 `409 target_changed`、`reason=capability_changed` 零派发处理。原 O 已退休。即使两帧公开值都是 `inferred`，内部依据也可能改变。重锚不能绕过这项检查。写后 `submit_ref` 同样核对原点击依据，复查耗尽而写入已确认、提交确定未派发时走 `partial` 规则。没有自动改用无障碍动作、补点或回退到 ENTER 的路径。
 
@@ -763,7 +763,9 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 - `set` 中省略 `tap_confidence` 始终沿用指定 full 的逻辑值。举例而言，`{"label":["更新"]}` 保留原 `declared`，`{"tap_confidence":"native"}` 显式恢复原生。给原来无点击的节点增加原生点击须同时写 `{"actions":["tap"],"tap_confidence":"native"}`。移除点击须同时写 `{"actions":[],"tap_confidence":null}`，若还保留长按则改用 `"actions":["long_press"]`。只增删点击而漏改等级会导致整份差异无效，原基线保持不变。
 - `add` 和 `replace` 内的完整定义使用完整节点默认值。若同一个 ref 从 `view` 变为 `button`，放弃该基线，不能用 `replace` 绕开角色限制。所有基线都不合格时发送 full。
 - delta 五块作为原子最终图声明（顺序无关，不允许双父、循环或孤儿）：`set` 保留显式 `false`/`0`/`""`/`[]`/`null`（省略表未改，`bounds:"hidden"` 表策略隐藏，`truncated` 显式 `true|false` 不可 `null`）。
-- 仅当 `delta` 匹配同会话同显示 `<180s` 池内基线（当前跨度 1–12，备用 1–10）且 `tree v6` 字节 `<80%` 对应 full 时发出（同 ref 角色或根变化退回 full）。
+- `add` 与 `replace` 的每层定义都遵循完整节点的几何规则。`set.bounds` 缺席时保留基线值。未知位置写 `null`，普通节点从未知转为已知写 `"hidden"`，`root` 与 `scroll` 的已知位置写四元矩形。二元数组无效。`set` 不携带角色，应用时按最终角色校验，普通节点收到矩形或容器收到 `"hidden"` 都使整份差分无效，原基线保持不变。
+- 相对指定 full，若仅普通节点已知位置改变，编号、结构及其他 compact 内容均相同，差分五块均空。新 O 仍按自身状态和时限用于输入。常规 `act` 在同前景同屏幕下比较动作前后两棵树时，这类位移可得到 `tree_change=detail_only`。空差分不能证明画面静止或动作无效。
+- 仅当 `delta` 匹配同会话同显示 `<180s` 池内基线（当前跨度 1–12，备用 1–10）且 `tree v7` 字节 `<80%` 对应 full 时发出。同 ref 角色或根变化时淘汰该基线，继续比较其他候选。无合格候选时交付 full。
 - 容量预算超限返回 `503 tree_too_large`（`details.budget` 为 `public_full` 128 KiB、`internal_snapshot` 4 MiB 或 `retained_snapshots` 32 MiB）。
 
 ### Image
@@ -977,4 +979,4 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 ## 维护证据与日志导出端点
 
 - **观察证据**：默认关闭的 `/maintenance/evidence` 与 `/maintenance/evidence/export` 使用独立维护版本。其请求、预算、P 重放及 STOP 后历史读取规则见[维护观察证据](maintenance-evidence.md)；普通 `/api/*` 与 MCP 字段不变。
-- **白名单日志导出**：常驻只读端点 `POST /maintenance/logs/export` 独立于 14 个 `/api/*` 与 MCP 工具，使用 `agent_token`、`X-Mobile-Use-Contract: 63` 与 `X-Mobile-Use-Logs-Version: 1`（不符返回 `409 logs_version_mismatch`），请求体须为严格空对象 `{}`（上限 `1 KiB`）。未配置 `-log-file` 返回 `409 logs_unavailable`，并发导出返回 `409 logs_export_busy`。该端点不占用设备工作位、不续租、不阻断 STOP；响应为流式 Deflate ZIP（写超时 `15s`，包含固定 5 文件白名单与 `manifest.json`），主机拉取用法见 [运行手册](runbook.md#导出白名单日志)。
+- **白名单日志导出**：常驻只读端点 `POST /maintenance/logs/export` 独立于 14 个 `/api/*` 与 MCP 工具，使用 `agent_token`、`X-Mobile-Use-Contract: 64` 与 `X-Mobile-Use-Logs-Version: 1`（不符返回 `409 logs_version_mismatch`），请求体须为严格空对象 `{}`（上限 `1 KiB`）。未配置 `-log-file` 返回 `409 logs_unavailable`，并发导出返回 `409 logs_export_busy`。该端点不占用设备工作位、不续租、不阻断 STOP；响应为流式 Deflate ZIP（写超时 `15s`，包含固定 5 文件白名单与 `manifest.json`），主机拉取用法见 [运行手册](runbook.md#导出白名单日志)。
