@@ -1,5 +1,7 @@
 # 项目实施状态
 
+2026-12-24，`0.89.0`（契约 64，versionCode 95，实现 `d22dd69`）的 compact 树只为根和滚动容器保留已知矩形，`inspect v4` 不变。OnePlus PKR110 覆盖安装后，新 Windows 探针独立接入通过。实测普通卡片平移 20 px 时相对原 full 差分为空，补看仍可区分两帧。改价后同基线只更新标签，按最新 ref 点击一次，收尾完成。见[验证记录](verification/compact-tree-container-bounds.md)与[归档提案](proposals/implemented/compact-tree-container-bounds.md)。
+
 2026-12-24，`0.88.1`（契约 63，versionCode 94，实现 `6a48165`）同步局部截图的 Skill 触发描述和 MCP 全局指引。本机安装副本与仓库逐字节一致。OnePlus PKR110 覆盖安装后，新 Windows 探针在三种协议下取得与源码相同的指引，三个结果模式共 141 项符合预期，另有 100 次稳定采样成功。见[验证记录](verification/snap-guidance-sync.md)。
 
 2026-12-24，`0.88.0`（契约 63，versionCode 93，实现 `fb5a6c1`）的 `snap` 支持节点、可选严格重验、原屏矩形和上中下分区。OnePlus PKR110 同签名覆盖安装后，新 Windows 探针经手机 HTTP MCP 以三种结果模式各核验 47 项，117 次单图、24 次预期无图、0 项跳过。另完成 100 次稳定采样和控制 App 用户 STOP 验证，收尾完成。见[验证记录](verification/snap-node-and-region.md)与[归档提案](proposals/implemented/snap-node-and-region.md)。
