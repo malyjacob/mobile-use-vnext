@@ -1,5 +1,7 @@
 # 项目实施状态
 
+2026-12-25，`0.91.0`（契约 66，versionCode 97，实现 `4b16499`）统一 `inspect` 与 `wait_for` 的精简树目标和三态匹配。补看按完整公开树去重展开并标记来源，等待绑定发布终帧。OnePlus PKR110 保数据覆盖安装和新 Windows 探针独立验证通过，HTTP 与手机 MCP 均实测卡片、同名开关、空与非空差分，另核对 STOP 和定时等待文案。外部 Agent 由用户切换。见[验证记录](verification/compact-target-inspect-wait.md)与[归档提案](proposals/implemented/compact-target-inspect-wait.md)。
+
 2026-12-24，`0.90.0`（契约 65，versionCode 96，实现 `d49ebf7`）交付单角按钮卡片文字提升、按被动文字省略资源名及 `tree v8` 两块差分。OnePlus PKR110 覆盖安装和新 Windows 探针独立验证通过。手机 MCP 与 HTTP 分别实测父子计数 `(0,0) → (1,0) → (1,1)`、资源名省 1 留 4、两份差分从同一 full 独立还原，收尾完成。见[验证记录](verification/compact-tree-presentation.md)与[归档提案](proposals/implemented/compact-tree-presentation.md)。
 
 2026-12-24，`0.89.0`（契约 64，versionCode 95，实现 `d22dd69`）的 compact 树只为根和滚动容器保留已知矩形，`inspect v4` 不变。OnePlus PKR110 覆盖安装后，新 Windows 探针独立接入通过。实测普通卡片平移 20 px 时相对原 full 差分为空，补看仍可区分两帧。改价后同基线只更新标签，按最新 ref 点击一次，收尾完成。见[验证记录](verification/compact-tree-container-bounds.md)与[归档提案](proposals/implemented/compact-tree-container-bounds.md)。
