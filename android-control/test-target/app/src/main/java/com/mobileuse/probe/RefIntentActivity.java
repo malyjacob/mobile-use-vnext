@@ -9,6 +9,7 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.Switch;
 import android.widget.TextView;
 
 /** Isolated, reset-on-launch touch routing fixture. All offsets are physical pixels. */
@@ -141,6 +142,14 @@ public final class RefIntentActivity extends Activity {
             }
         }, 0, 230, w, h);
         switch (scene) {
+            case "switches":
+                // Same accessible name, different public checked states.
+                for (int i = 0; i < 2; i++) {
+                    Switch control = place(area, new Switch(this), 24, i * 200, w - 48, 160);
+                    control.setText("Updates");
+                    control.setChecked(i == 1);
+                }
+                break;
             case "card":
                 int side = Math.min(w * 43 / 100, h * 3 / 10);
                 coverCard(area, "A", w / 20, 0, side);

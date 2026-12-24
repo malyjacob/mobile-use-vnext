@@ -45,11 +45,11 @@ func TestCompactButtonAndInspectHTTP(t *testing.T) {
 		if button.Role != protocol.RoleButton || button.Bounds.Kind != protocol.GeometryHidden || strings.Count(w.Body.String(), `"bounds":`) != 1 {
 			t.Fatal("compact must omit the button's known rectangle")
 		}
-		body := fmt.Sprintf(`{"reference":%q,"node":%q}`, o.ID, button.Ref)
+		body := fmt.Sprintf(`{"reference":%q,"ref":%q}`, o.ID, button.Ref)
 		detail := doAppRequest(t, s, http.MethodPost, "/api/inspect", body, true)
 		view := decodeAppResult(t, detail).Inspection
 		want := protocol.KnownBounds(protocol.Bounds{Left: 20, Top: 30, Right: 110, Bottom: 60})
-		if detail.Code != http.StatusOK || view == nil || view.Root == nil || !view.Root.Bounds.Equal(want) {
+		if detail.Code != http.StatusOK || view == nil || view.Blocks[0].Root == nil || !view.Blocks[0].Root.Bounds.Equal(want) {
 			t.Fatal("detailed view lost the button rectangle")
 		}
 	})
@@ -171,26 +171,26 @@ func TestCompactPresentationHTTP(t *testing.T) {
 			numeric.Resource == nil || *numeric.Resource != "number" || numeric.Role != protocol.RoleButton || !slices.Equal(numeric.Label, []string{"28"}) {
 			t.Fatal("resource omission crossed an interaction boundary or lost a numeric hint")
 		}
-		inspect, err := c.Inspect(t.Context(), &protocol.InspectRequest{Reference: first.ID, HasNode: true, Node: card.Ref})
+		inspect, err := c.Inspect(t.Context(), &protocol.InspectRequest{Reference: first.ID, Ref: card.Ref})
 		if err != nil {
 			t.Fatal(err)
 		}
 		detail := inspect.Result.Inspection
-		if detail == nil || detail.ObservationID != first.ID || detail.Root == nil || detail.Root.Role != protocol.RoleView ||
-			len(detail.Root.Children) != 4 || detail.Root.Children[2].Ref != corner.Ref ||
-			!slices.Equal(detail.Root.Children[3].Label, []string{"城市漫步"}) || detail.Root.Children[3].Bounds.Kind != protocol.GeometryKnown {
+		if detail == nil || detail.ObservationID != first.ID || detail.Blocks[0].Root == nil || detail.Blocks[0].Root.Role != protocol.RoleView ||
+			len(detail.Blocks[0].Root.Children) != 4 || detail.Blocks[0].Root.Children[2].Ref != corner.Ref ||
+			!slices.Equal(detail.Blocks[0].Root.Children[3].Label, []string{"城市漫步"}) || detail.Blocks[0].Root.Children[3].Bounds.Kind != protocol.GeometryKnown {
 			t.Fatal("original card evidence missing from inspect")
 		}
-		lookup, err := c.Inspect(t.Context(), &protocol.InspectRequest{Reference: first.ID, HasQuery: true, Query: "test:id/inner"})
+		lookup, err := c.Inspect(t.Context(), &protocol.InspectRequest{Reference: first.ID, Target: &protocol.QueryTarget{Text: "城市漫步", Match: "exact", Role: "button", Action: "tap"}, State: &protocol.QueryState{Enabled: new(true)}})
 		if err != nil {
 			t.Fatal(err)
 		}
 		if lookup.Result.Inspection == nil {
 			t.Fatal("inspect query result missing")
 		}
-		hits := lookup.Result.Inspection.Matches
-		if len(hits) != 1 || hits[0].Node.Ref != outer.Children[0].Ref || hits[0].Node.Resource == nil || *hits[0].Node.Resource != "test:id/inner" {
-			t.Fatal("detailed lookup lost the original resource ID")
+		hits := lookup.Result.Inspection.Blocks
+		if len(hits) != 1 || hits[0].Root.Ref != card.Ref || !slices.Equal(hits[0].Marks[0].Hit, []string{detail.Blocks[0].Root.Children[3].Ref}) {
+			t.Fatal("lookup lost the compact object or its original text source")
 		}
 		current := first.ID
 		for stage := range 4 {

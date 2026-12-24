@@ -1188,14 +1188,16 @@ def _extract_display_id(text: str) -> int | None:
     return int(match.group(1))
 
 
-def _is_node_tappable(stripped: str) -> bool:
+def _is_node_tappable(stripped: str, *, detailed: bool) -> bool:
     unquoted = re.sub(r'"(?:\\.|[^"\\])*"', '""', stripped)
     tokens = unquoted.split()
     if "!tap" in tokens:
         return False
     if "tap" in tokens:
         return True
-    return len(tokens) >= 2 and tokens[1] == "button"
+    # Only compact rows can omit their default actions. Inspect v5 always
+    # declares a node's own actions, even when its role is button.
+    return not detailed and len(tokens) >= 2 and tokens[1] == "button"
 
 
 def _find_node_ref(
@@ -1205,11 +1207,12 @@ def _find_node_ref(
     require_tap: bool = False,
 ) -> str | None:
     nodes: list[tuple[str, str]] = []
+    detailed = bool(re.search(r"^inspect v5\b", tree_text, re.MULTILINE))
     for line in tree_text.splitlines():
         stripped = line.strip()
         if not re.match(r"^n\d+\b", stripped):
             continue
-        if require_tap and not _is_node_tappable(stripped):
+        if require_tap and not _is_node_tappable(stripped, detailed=detailed):
             continue
         ref = stripped.split(None, 1)[0]
         nodes.append((ref, stripped.lower()))

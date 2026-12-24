@@ -66,6 +66,7 @@ from mobile_use_eval.oracles import (
     ERROR_HTTP_STATUS_MAP,
     CalendarEventRecord,
     TrajectoryMetrics,
+    _find_node_ref,
     error_http_status,
     evaluate_c01,
     evaluate_c02,
@@ -434,6 +435,14 @@ def test_trajectory_parses_real_status_and_obs_without_id() -> None:
     assert metrics.opened_packages == ["net.gsantner.markor"]
 
 
+def test_calendar_tap_uses_explicit_actions_in_inspect_v5() -> None:
+    view = ('inspect v5 scope=tree observation=O1_2\n\n'
+            'n2 button [1,2,3,4] "确定 tap"\n'
+            'n3 view [3,4,5,6] "确定" tap\nend inspect')
+    assert _find_node_ref(view, ("确定",), require_tap=True) == "n3"
+    assert _find_node_ref('tree v8 full\n\nn2 button "确定"\nend tree', ("确定",), require_tap=True) == "n2"
+
+
 def test_import_ics_grants_uri_and_omits_flag_f1(monkeypatch: pytest.MonkeyPatch) -> None:
     adb = AdbClient(device="dummy")
     shell_cmds: list[str] = []
@@ -477,7 +486,7 @@ def test_import_ics_grants_uri_and_omits_flag_f1(monkeypatch: pytest.MonkeyPatch
         return_value=McpCallResult(
             tool_name="inspect",
             text=(
-                "inspect v4 scope=tree observation=O1_2\n\n"
+                "inspect v5 scope=tree observation=O1_2\n\n"
                 'n9 text [200,963,536,1074] "导入活动"\n'
                 'n21 button [588,1662,812,1830] "取消" tap\n'
                 'n22 button [840,1662,1064,1830] "确定" tap\n'
@@ -574,22 +583,22 @@ def test_readback_calendar_uses_inspect_to_switch_to_simple_list(
         side_effect=[
             McpCallResult(
                 tool_name="inspect",
-                text='inspect v4\n\nn10 text "12月"\nn14 button "更改视图" tap\nend inspect',
+                text='inspect v5\n\nn10 text "12月"\nn14 button "更改视图" tap\nend inspect',
                 is_error=False,
             ),
             McpCallResult(
                 tool_name="inspect",
-                text='inspect v4\n\nn70 text "视图"\nn79 radio "简单活动列表" tap\nend inspect',
+                text='inspect v5\n\nn70 text "视图"\nn79 radio "简单活动列表" tap\nend inspect',
                 is_error=False,
             ),
             McpCallResult(
                 tool_name="inspect",
-                text='inspect v4\n\nn88 text "[C03] 保留例会A"\nn90 text "2026-12-12"\nend inspect',
+                text='inspect v5\n\nn88 text "[C03] 保留例会A"\nn90 text "2026-12-12"\nend inspect',
                 is_error=False,
             ),
             McpCallResult(
                 tool_name="inspect",
-                text='inspect v4\n\nn95 text "[C03] 保留例会A"\nn96 text "14:00 - 15:00"\nend inspect',
+                text='inspect v5\n\nn95 text "[C03] 保留例会A"\nn96 text "14:00 - 15:00"\nend inspect',
                 is_error=False,
             ),
         ]

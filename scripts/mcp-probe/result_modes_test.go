@@ -902,15 +902,15 @@ func TestDecodeResultTextEmptyDeltaWithWait(t *testing.T) {
 		"tree v8 delta base=O4821_8\n" +
 		"\n" +
 		"end tree\n" +
-		"wait trigger=timeout matched=timeout elapsed=1000ms\n" +
+		"wait trigger=timeout observation=O4821_9 condition=met matches=[n3 n8] total=2 elapsed_ms=1000\n" +
 		"end result\n"
 	decoded, failure := decodeResultText(text)
 	if failure != nil {
 		t.Fatalf("empty delta with wait rejected: %s %v", failure.reason, failure.fields)
 	}
-	if decoded.view.Wait == nil || decoded.view.Wait.Trigger != waitTriggerTimeout ||
-		len(decoded.view.Wait.Matched) != 1 ||
-		decoded.view.Wait.Matched[0] != waitTriggerTimeout ||
+	if decoded.view.Wait == nil || decoded.view.Wait.Trigger != "timeout" || decoded.view.Wait.ObservationID != "O4821_9" ||
+		len(decoded.view.Wait.Matches) != 2 ||
+		decoded.view.Wait.Matches[0] != "n3" || decoded.view.Wait.Matches[1] != "n8" ||
 		decoded.view.Wait.ElapsedMS != 1000 {
 		t.Fatalf("wait projection = %+v", decoded.view.Wait)
 	}
@@ -919,9 +919,9 @@ func TestDecodeResultTextEmptyDeltaWithWait(t *testing.T) {
 func TestDecodeResultTextEmptyInspection(t *testing.T) {
 	text := "result v4 ok\n" +
 		"\n" +
-		"inspect v4 scope=query observation=O1 revision=1 captured_at=22:00:00 " +
+		"inspect v5 scope=target observation=O1 revision=1 captured_at=22:00:00 " +
 		"tree_scope=reported_visible_with_context view=detailed " +
-		"matches=0 nodes=0 entries=0\n" +
+		"matches=0 total=0 truncated=false nodes=0 entries=0\n" +
 		"\n" +
 		"end inspect\n" +
 		"end result\n"
@@ -929,7 +929,7 @@ func TestDecodeResultTextEmptyInspection(t *testing.T) {
 	if failure != nil {
 		t.Fatalf("empty inspection rejected: %s %v", failure.reason, failure.fields)
 	}
-	if decoded.view.Inspection == nil || decoded.view.Inspection.Scope != "query" ||
+	if decoded.view.Inspection == nil || decoded.view.Inspection.Scope != "target" ||
 		decoded.view.Inspection.ObservationID != "O1" ||
 		decoded.view.Inspection.Revision != 1 {
 		t.Fatalf("inspection projection = %+v", decoded.view.Inspection)
@@ -1141,7 +1141,7 @@ func TestDecodeResultTextRejectsIncompleteProjection(t *testing.T) {
 		{
 			name: "legacy inspection defaults line",
 			text: "result v4 ok\n\n" +
-				"inspect v4 scope=tree observation=O1 revision=1 captured_at=22:00:00 " +
+				"inspect v5 scope=tree observation=O1 revision=1 captured_at=22:00:00 " +
 				"tree_scope=reported_visible_with_context view=detailed nodes=1 entries=1\n" +
 				"defaults {\"checked\":false}\n\nn1 root [0,0,1080,2400]\nend inspect\nend result\n",
 			reason: "text_inspect_separator_invalid",
@@ -1170,7 +1170,7 @@ func TestDecodeResultTextRejectsIncompleteProjection(t *testing.T) {
 		{
 			name: "inspection node writes checked default",
 			text: "result v4 ok\n\n" +
-				"inspect v4 scope=tree observation=O1 revision=1 captured_at=22:00:00 " +
+				"inspect v5 scope=tree observation=O1 revision=1 captured_at=22:00:00 " +
 				"tree_scope=reported_visible_with_context view=detailed nodes=1 entries=1\n\n" +
 				"n1 root [0,0,1080,2400] checked=false\nend inspect\nend result\n",
 			reason: "text_inspect_flag_default",
@@ -1253,9 +1253,9 @@ func TestDecodeResultTextAcceptsTriStateContract(t *testing.T) {
 	}
 
 	inspection := "result v4 ok\n\n" +
-		"inspect v4 scope=query observation=O1 revision=1 captured_at=22:00:00 " +
+		"inspect v5 scope=target observation=O1 revision=1 captured_at=22:00:00 " +
 		"tree_scope=reported_visible_with_context view=detailed matches=1 total=1 truncated=false nodes=1 entries=1\n\n" +
-		"match 1/1 path=[n1 n2]\nn3 text [0,0,10,10] checked=null\nend inspect\nend result\n"
+		"match n3 hit n3\nsubtree\n  n3 text [0,0,10,10] checked=null\nend inspect\nend result\n"
 	if _, failure := decodeResultText(inspection); failure != nil {
 		t.Fatalf("valid query inspection rejected: %s %v", failure.reason, failure.fields)
 	}
@@ -1280,26 +1280,26 @@ func TestDecodeResultTextV8Blocks(t *testing.T) {
 		"updates\n n2 group focused=null\n n24 checked=true\n\n" +
 		"children n4\n refs n5 n6\n n20 group\n  n21 button !tap\n\n" +
 		"children n24\n rest - n3\n n25 scroll 0,0,3,3\nend tree\n"
-	inspectTree := "inspect v4 scope=tree observation=O1 revision=1 captured_at=22:00:00 " +
+	inspectTree := "inspect v5 scope=tree observation=O1 revision=1 captured_at=22:00:00 " +
 		"tree_scope=reported_visible_with_context view=detailed nodes=3 entries=3\n\n" +
 		"n1 root [0,0,1080,2400]\n" +
 		"  n2 text [0,0,10,10] \"Hello\" value=\"v\"\n" +
 		"  n3 view [0,0,20,20] text\n" +
 		"end inspect\n"
-	inspectSubtree := "inspect v4 scope=subtree observation=O1 revision=1 captured_at=22:00:00 " +
-		"tree_scope=reported_visible_with_context view=detailed root=n5 nodes=2 entries=2\n\n" +
-		"n5 group [0,0,10,10] \"sub\"\n" +
-		"  n6 [0,0,5,5] tap\n" +
+	inspectRef := "inspect v5 scope=ref observation=O1 revision=1 captured_at=22:00:00 " +
+		"tree_scope=reported_visible_with_context view=detailed matches=1 total=1 truncated=false nodes=2 entries=2\n\n" +
+		"match n5 hit n5\nsubtree\n  n5 group [0,0,10,10] \"sub\"\n" +
+		"    n6 view [0,0,5,5] tap\n" +
 		"end inspect\n"
-	inspectQuery := "inspect v4 scope=query observation=O1 revision=1 captured_at=22:00:00 " +
+	inspectTarget := "inspect v5 scope=target observation=O1 revision=1 captured_at=22:00:00 " +
 		"tree_scope=reported_visible_with_context view=detailed " +
 		"matches=2 total=2 truncated=false nodes=3 entries=3\n\n" +
-		"match 1/2 path=[n1 n2]\n" +
-		"n2 text [0,0,10,10] \"one\"\n" +
+		"match n2 hit n2\nsubtree\n" +
+		"  n2 text [0,0,10,10] \"one\"\n" +
 		"\n" +
-		"match 2/2 path=[n1 n3]\n" +
-		"n3 group [0,0,20,20]\n" +
-		"  n4 [0,0,5,5] checked=null\n" +
+		"match n3 hit n4\nsubtree\n" +
+		"  n3 group [0,0,20,20]\n" +
+		"    n4 view [0,0,5,5] checked=null\n" +
 		"end inspect\n"
 
 	cases := []struct {
@@ -1322,14 +1322,14 @@ func TestDecodeResultTextV8Blocks(t *testing.T) {
 			scope: "tree",
 		},
 		{
-			name:  "inspect subtree",
-			text:  "result v4 ok\n\n" + inspectSubtree + "end result\n",
-			scope: "subtree",
+			name:  "inspect ref",
+			text:  "result v4 ok\n\n" + inspectRef + "end result\n",
+			scope: "ref",
 		},
 		{
-			name:  "inspect query",
-			text:  "result v4 ok\n\n" + inspectQuery + "end result\n",
-			scope: "query",
+			name:  "inspect target",
+			text:  "result v4 ok\n\n" + inspectTarget + "end result\n",
+			scope: "target",
 		},
 		{
 			name: "empty delta",
@@ -1547,7 +1547,7 @@ func TestDecodeResultTextV8RejectsInvalidBodies(t *testing.T) {
 		{
 			name: "inspect unknown scope",
 			text: "result v4 ok\n\n" +
-				"inspect v4 scope=page observation=O1 revision=1 captured_at=22:00:00 " +
+				"inspect v5 scope=page observation=O1 revision=1 captured_at=22:00:00 " +
 				"tree_scope=reported_visible_with_context view=detailed nodes=1 entries=1\n\n" +
 				"n1 root [0,0,1080,2400]\nend inspect\nend result\n",
 			reason: "text_inspect_scope_invalid",
@@ -1555,7 +1555,7 @@ func TestDecodeResultTextV8RejectsInvalidBodies(t *testing.T) {
 		{
 			name: "inspect revision invalid",
 			text: "result v4 ok\n\n" +
-				"inspect v4 scope=tree observation=O1 revision=x captured_at=22:00:00 " +
+				"inspect v5 scope=tree observation=O1 revision=x captured_at=22:00:00 " +
 				"tree_scope=reported_visible_with_context view=detailed nodes=1 entries=1\n\n" +
 				"n1 root [0,0,1080,2400]\nend inspect\nend result\n",
 			reason: "text_inspect_revision_invalid",
@@ -1563,7 +1563,7 @@ func TestDecodeResultTextV8RejectsInvalidBodies(t *testing.T) {
 		{
 			name: "inspect nodes mismatch",
 			text: "result v4 ok\n\n" +
-				"inspect v4 scope=tree observation=O1 revision=1 captured_at=22:00:00 " +
+				"inspect v5 scope=tree observation=O1 revision=1 captured_at=22:00:00 " +
 				"tree_scope=reported_visible_with_context view=detailed nodes=2 entries=1\n\n" +
 				"n1 root [0,0,1080,2400]\nend inspect\nend result\n",
 			reason: "text_inspect_count_mismatch",
@@ -1571,7 +1571,7 @@ func TestDecodeResultTextV8RejectsInvalidBodies(t *testing.T) {
 		{
 			name: "inspect missing observation",
 			text: "result v4 ok\n\n" +
-				"inspect v4 scope=tree revision=1 captured_at=22:00:00 " +
+				"inspect v5 scope=tree revision=1 captured_at=22:00:00 " +
 				"tree_scope=reported_visible_with_context view=detailed nodes=1 entries=1\n\n" +
 				"n1 root [0,0,1080,2400]\nend inspect\nend result\n",
 			reason: "text_inspect_observation_missing",
@@ -1579,17 +1579,17 @@ func TestDecodeResultTextV8RejectsInvalidBodies(t *testing.T) {
 		{
 			name: "inspect bad view",
 			text: "result v4 ok\n\n" +
-				"inspect v4 scope=tree observation=O1 revision=1 captured_at=22:00:00 " +
+				"inspect v5 scope=tree observation=O1 revision=1 captured_at=22:00:00 " +
 				"tree_scope=reported_visible_with_context view=compact nodes=1 entries=1\n\n" +
 				"n1 root [0,0,1080,2400]\nend inspect\nend result\n",
 			reason: "text_inspect_view_invalid",
 		},
 		{
-			name: "inspect query matches mismatch",
+			name: "inspect target matches mismatch",
 			text: "result v4 ok\n\n" +
-				"inspect v4 scope=query observation=O1 revision=1 captured_at=22:00:00 " +
+				"inspect v5 scope=target observation=O1 revision=1 captured_at=22:00:00 " +
 				"tree_scope=reported_visible_with_context view=detailed matches=2 total=2 truncated=false nodes=1 entries=1\n\n" +
-				"match 1/2 path=[n1]\nn2 text [0,0,1,1]\nend inspect\nend result\n",
+				"match n2 hit n2\nsubtree\n  n2 text [0,0,1,1]\nend inspect\nend result\n",
 			reason: "text_inspect_count_mismatch",
 		},
 	}

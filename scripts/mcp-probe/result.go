@@ -36,7 +36,7 @@ const (
 
 	qualityUnknown        = "unknown"
 	qualityStopNotSampled = "not_sampled"
-	waitTriggerTimeout    = "timeout"
+	waitTriggerElapsed    = "elapsed"
 
 	// The three published scroll-effect states. The text layer projects only the
 	// two definite states and omits unknown.
@@ -188,13 +188,18 @@ func effectStateToken(value any) (string, bool) {
 	return state, ok
 }
 
-// waitView is the bounded condition-wait outcome. A frozen trigger and an
-// elapsed time are always carried; the matched list is omitted when empty and
-// is never null, so a decoded null is indistinguishable from an absent member.
+// waitView keeps terminal matches separate from the reason sampling ended.
 type waitView struct {
-	Trigger   string   `json:"trigger"`
-	Matched   []string `json:"matched"`
-	ElapsedMS int64    `json:"elapsed_ms"`
+	Trigger       string   `json:"trigger"`
+	ObservationID string   `json:"observation_id"`
+	Condition     string   `json:"condition"`
+	Matches       []string `json:"matches"`
+	Total         *int     `json:"total"`
+	TargetTotal   *int     `json:"target_total"`
+	Unknown       []string `json:"unknown"`
+	UnknownTotal  *int     `json:"unknown_total"`
+	Truncated     bool     `json:"truncated"`
+	ElapsedMS     int64    `json:"elapsed_ms"`
 }
 
 // observationView is the observation header; tree bodies are not interpreted.
@@ -347,6 +352,9 @@ func project(result *sdk.CallToolResult, mode string, requestRefs ...string) (*c
 			return nil, failf("structured_content_unusable")
 		}
 		if failure := checkCropPaths(structuredObject); failure != nil {
+			return nil, failure
+		}
+		if failure := checkQueryFacts(structuredObject, false); failure != nil {
 			return nil, failure
 		}
 		if failure := checkObservationChanges(structuredObject); failure != nil {

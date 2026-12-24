@@ -58,7 +58,7 @@ func TestStrictAdmission(t *testing.T) {
 		{"act old observation_id", `{"observation_id":"O1","operation":{"type":"key","key":"BACK"}}`, false},
 		{"act missing reference", `{"operation":{"type":"key","key":"BACK"}}`, false},
 		{"wait_for ok sleep", `{"reference":"O1","timeout_s":1}`, true},
-		{"wait_for ok conditions", `{"reference":"O1","query":"加载","absent_query":"错误","timeout_s":40,"stable":true,"full":true,"image":true}`, true},
+		{"wait_for ok conditions", `{"reference":"O1","target":{"text":"加载"},"until":"absent","timeout_s":40,"stable":true,"full":true,"image":true}`, true},
 		{"wait_for missing timeout", `{"reference":"O1"}`, false},
 		{"wait_for null timeout", `{"reference":"O1","timeout_s":null}`, false},
 		{"wait_for timeout zero", `{"reference":"O1","timeout_s":0}`, false},
@@ -67,10 +67,10 @@ func TestStrictAdmission(t *testing.T) {
 		{"wait_for missing reference", `{"timeout_s":5}`, false},
 		{"wait_for null reference", `{"reference":null,"timeout_s":5}`, false},
 		{"wait_for stable short", `{"reference":"O1","timeout_s":1,"stable":true}`, false},
-		{"wait_for null query", `{"reference":"O1","timeout_s":5,"query":null}`, false},
-		{"wait_for blank query", `{"reference":"O1","timeout_s":5,"query":"   "}`, false},
-		{"wait_for blank absent", `{"reference":"O1","timeout_s":5,"absent_query":""}`, false},
-		{"wait_for same condition", `{"reference":"O1","timeout_s":5,"query":"加载","absent_query":"加载"}`, false},
+		{"wait_for null target", `{"reference":"O1","timeout_s":5,"target":null}`, false},
+		{"wait_for blank text", `{"reference":"O1","timeout_s":5,"target":{"text":"   "}}`, false},
+		{"wait_for blank absent", `{"reference":"O1","timeout_s":5,"until":"absent"}`, false},
+		{"wait_for old OR", `{"reference":"O1","timeout_s":5,"query":"加载","absent_query":"加载"}`, false},
 		{"wait_for null stable", `{"reference":"O1","timeout_s":5,"stable":null}`, false},
 		{"wait_for unknown member", `{"reference":"O1","timeout_s":5,"wait_ms":10}`, false},
 		{"wait_for duplicate member", `{"reference":"O1","timeout_s":5,"timeout_s":6}`, false},
@@ -891,37 +891,26 @@ func TestObservationEncoding(t *testing.T) {
 
 func intptr(v int) *int { return &v }
 
-// TestWaitForEncodeRoundTrip pins the canonical wire form of one condition wait:
-// an omitted condition is an absent member, a long Unicode timeout is rejected
-// past the documented bound, and the result fact keeps its member order and its
-// never-null matched list.
+// TestWaitForEncodeRoundTrip pins the canonical representation. The
+// omitted match and until defaults stay absent even on a second encode.
 func TestWaitForEncodeRoundTrip(t *testing.T) {
 	request := &WaitForRequest{
-		Reference: "O1", Query: "加载", HasQuery: true, TimeoutSeconds: 15,
+		Reference: "O1", Target: &QueryTarget{Text: "加载"}, TimeoutSeconds: 15,
 	}
 	body, err := request.Encode()
 	if err != nil {
-		t.Fatalf("encode: %v", err)
+		t.Fatal(err)
 	}
-	want := `{"reference":"O1","query":"加载","timeout_s":15,"stable":false,"full":false,"image":false}`
+	want := `{"reference":"O1","target":{"text":"加载"},"timeout_s":15,"stable":false,"full":false,"image":false}`
 	if string(body) != want {
 		t.Fatalf("encode = %s, want %s", body, want)
 	}
 	decoded, apiErr := DecodeWaitFor(body)
-	if apiErr != nil {
-		t.Fatalf("decode: %v", apiErr)
+	if apiErr != nil || !reflect.DeepEqual(decoded, request) || decoded.EffectiveUntil() != WaitTriggerExists {
+		t.Fatalf("round trip = %+v, %v", decoded, apiErr)
 	}
-	if *decoded != *request {
-		t.Fatalf("round trip = %+v, want %+v", decoded, request)
-	}
-
-	long := strings.Repeat("测", MaxQueryRunes+1)
-	if _, apiErr := DecodeWaitFor([]byte(`{"reference":"O1","timeout_s":5,"query":"` + long + `"}`)); apiErr == nil {
-		t.Fatal("an over-long condition was admitted")
-	}
-
 	for _, raw := range []string{
-		`{"wait":{"trigger":"query","matched":["query","timeout"],"elapsed_ms":1200}}`,
+		`{"wait":{"trigger":"exists","observation_id":"O2","condition":"met","matches":["n1"],"total":1,"elapsed_ms":1200}}`,
 		`{"wait":{"trigger":"stable","elapsed_ms":0}}`,
 	} {
 		var result Result
@@ -934,11 +923,11 @@ func TestWaitForEncodeRoundTrip(t *testing.T) {
 	}
 	for _, raw := range []string{
 		`{"wait":{"trigger":"poll","elapsed_ms":1}}`,
-		`{"wait":{"trigger":"query","matched":null,"elapsed_ms":1}}`,
-		`{"wait":{"trigger":"query","matched":[],"elapsed_ms":1}}`,
-		`{"wait":{"trigger":"query","matched":["stable"],"elapsed_ms":1}}`,
-		`{"wait":{"trigger":"query","elapsed_ms":-1}}`,
-		`{"wait":{"trigger":"query"}}`,
+		`{"wait":{"trigger":"query","elapsed_ms":1}}`,
+		`{"wait":{"trigger":"elapsed","matched":[],"elapsed_ms":1}}`,
+		`{"wait":{"trigger":"absent","matches":null,"elapsed_ms":1}}`,
+		`{"wait":{"trigger":"timeout","elapsed_ms":-1}}`,
+		`{"wait":{"trigger":"stable"}}`,
 	} {
 		var result Result
 		if err := json.Unmarshal([]byte(raw), &result); err == nil {

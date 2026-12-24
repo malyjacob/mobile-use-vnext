@@ -809,18 +809,7 @@ func prepareCall(service *client.Client, definition toolDefinition, body []byte)
 		}
 		call.requestRef = request.Reference
 		call.run = func(ctx context.Context, operationID string) (*client.Response, error) {
-			return service.WaitFor(ctx, &protocol.WaitForRequest{
-				Reference:      request.Reference,
-				Query:          request.Query,
-				HasQuery:       request.HasQuery,
-				AbsentQuery:    request.AbsentQuery,
-				HasAbsentQuery: request.HasAbsentQuery,
-				QueryMode:      request.QueryMode,
-				TimeoutSeconds: request.TimeoutSeconds,
-				Stable:         request.Stable,
-				Full:           request.Full,
-				Image:          request.Image,
-			}, client.WithOperationID(operationID))
+			return service.WaitFor(ctx, request, client.WithOperationID(operationID))
 		}
 	case "act":
 		request, apiErr := protocol.DecodeAct(body)
@@ -843,13 +832,7 @@ func prepareCall(service *client.Client, definition toolDefinition, body []byte)
 		}
 		call.requestRef = request.Reference
 		call.run = func(ctx context.Context, _ string) (*client.Response, error) {
-			return service.Inspect(ctx, &protocol.InspectRequest{
-				Reference: request.Reference,
-				Node:      request.Node,
-				Query:     request.Query,
-				HasNode:   request.HasNode,
-				HasQuery:  request.HasQuery,
-			})
+			return service.Inspect(ctx, request)
 		}
 	case "keepalive":
 		request, apiErr := protocol.DecodeKeepalive(body)

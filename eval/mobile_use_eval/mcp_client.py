@@ -493,20 +493,20 @@ class MobileUseControlClient:
         self,
         reference: str,
         timeout: int,
-        query: str | None = None,
-        absent_query: str | None = None,
+        target: dict[str, str] | None = None,
+        state: dict[str, bool | str] | None = None,
+        until: str | None = None,
         stable: bool = False,
         full: bool = False,
         image: bool = False,
-        query_mode: str | None = None,
     ) -> McpCallResult:
         args: dict[str, Any] = {"reference": reference, "timeout_s": timeout}
-        if query is not None:
-            args["query"] = query
-        if absent_query is not None:
-            args["absent_query"] = absent_query
-        if query_mode is not None:
-            args["query_mode"] = query_mode
+        if target is not None:
+            args["target"] = target
+        if state is not None:
+            args["state"] = state
+        if until is not None:
+            args["until"] = until
         if stable:
             args["stable"] = True
         if full:

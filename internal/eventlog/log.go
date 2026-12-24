@@ -216,8 +216,7 @@ var allowedKeys = map[string]struct{}{
 	// Tree encoding facts. The format is the closed enum full/delta, never tree
 	// content or a ref.
 	"format": {},
-	// Condition-wait facts. The trigger is a closed enum, never the query or
-	// absent_query text that produced it.
+	// Condition-wait facts. The trigger is a closed enum, never target or state text.
 	"trigger": {},
 	// Continuous image capture records only sample counts and image dimensions.
 	"tool": {}, "fps": {}, "requested_frames": {}, "captured_frames": {},
@@ -463,6 +462,14 @@ func (l *Logger) encodeFields(tc TraceContext, fields []Field) []byte {
 		if _, ok := allowedKeys[field.Key]; !ok {
 			rejected++
 			continue
+		}
+		if field.Key == "trigger" {
+			switch field.Value {
+			case "exists", "absent", "unique", "stable", "elapsed", "timeout":
+			default:
+				rejected++
+				continue
+			}
 		}
 		found := false
 		for i := range resolved {

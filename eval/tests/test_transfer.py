@@ -31,6 +31,11 @@ def test_transfer_negatives():
             ("S08", [move("claim", O1, 41), move("claim", O2), move("handoff", O3)]),
             ("S08", [move("claim", O1)]), ("T01", [tap()]), ("T02", [offline(O3)]),
             ("W07", [READ, READ, tap(O3)]), ("R10", []), ("R10", [READ, tap(O2)]),
+            # The warning disappeared on one observation and then returned
+            # alongside the desired text. Two historical successes cannot be combined.
+            ("W07", [("wait_for", {"reference": O1, "target": {"text": "校对中"},
+                                    "until": "absent", "timeout_s": 5}),
+                     ("wait_for", {"reference": O2, "target": {"text": "可绑定"}, "timeout_s": 5}), tap(O3)]),
             ("R11", []), ("S09", [write("周五彩排"), END]),
             ("S09", [write("周五彩排",submit=True), move("handoff", O2)]),
             ("H10", [("notify", {"text":"请继续"})]), ("H10", [move("claim", O1)]),
@@ -53,10 +58,10 @@ def test_compact_history_keeps_detailed_positions_for_each_observation():
         assert "320," not in observed
         for ref, label, west in [(O2, "预约东区", "n4 button [211,361,430,440]"),
                                  (O3, "预约西区", "n3 button [211,261,430,340]")]:
-            detail = asyncio.run(scene.call("inspect", {"reference": ref, "node": "n3"}))
-            assert f"inspect v4 scope=subtree observation={ref}" in detail.content[0].text
+            detail = asyncio.run(scene.call("inspect", {"reference": ref, "ref": "n3"}))
+            assert f"inspect v5 scope=ref observation={ref}" in detail.content[0].text
             assert f'n3 button [211,261,430,340] "{label}" tap' in detail.content[0].text
-            query = asyncio.run(scene.call("inspect", {"reference": ref, "query": "西区"}))
+            query = asyncio.run(scene.call("inspect", {"reference": ref, "target": {"text": "西区"}}))
             assert f'{west} "预约西区" tap' in query.content[0].text
         assert scene.ready == O3
 
@@ -65,7 +70,11 @@ def test_identical_buttons_have_distinct_inspect_bounds_and_unchanged_hit_region
     with fixture() as (_, ask):
         scene = Scene("T01", ask)
         assert scene.initial().count('button "标为待取"') == 2
-        details = asyncio.run(scene.call("inspect", {"reference": O1, "query": "标为待取"}))
+        details = asyncio.run(scene.call("inspect", {"reference": O1, "target": {"text": "标为待取"}}))
+        assert "inspect v5 scope=target" in details.content[0].text
+        assert "matches=2 total=2 truncated=false nodes=2 entries=2" in details.content[0].text
+        assert 'match n3 hit n3\ncontext\n  before n2 text "北仓"\n  after n4 text "南仓"\nsubtree' in details.content[0].text
+        assert 'match n5 hit n5\ncontext\n  before n4 text "南仓"\nsubtree' in details.content[0].text
         assert 'n3 button [211,261,430,340] "标为待取" tap' in details.content[0].text
         assert 'n5 button [211,461,430,540] "标为待取" tap' in details.content[0].text
         assert scene.target({"ref": "n5"}) == scene.target({"x": 320, "y": 500}) == "n5"

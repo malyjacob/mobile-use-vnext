@@ -27,6 +27,14 @@ type member[T any] struct {
 	Value   T
 }
 
+// pointer preserves optional values, including false, zero and "".
+func (m *member[T]) pointer() *T {
+	if !m.Present {
+		return nil
+	}
+	return &m.Value
+}
+
 // UnmarshalJSONFrom records the member. Null is not a valid scalar, array or
 // map value on this wire shape, so it is an error instead of a silent zero.
 func (m *member[T]) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
@@ -294,52 +302,33 @@ func (q *Quality) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	return nil
 }
 
-// UnmarshalJSONFrom decodes the bounded condition-wait outcome. trigger and
-// elapsed_ms are required and enum/number bound; matched is optional, but when
-// present it must be a non-empty array of closed-vocabulary entries, so an
-// explicit null or an empty list is rejected instead of being folded into
-// "no match".
+// UnmarshalJSONFrom preserves the difference between unavailable and empty
+// terminal matches. Removed wait.matched is never a valid result.
 func (w *WaitResult) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	var wire struct {
-		Trigger   member[string]           `json:"trigger"`
-		Matched   nullableMember[[]string] `json:"matched"`
-		ElapsedMS member[int64]            `json:"elapsed_ms"`
+		Trigger       member[string]   `json:"trigger"`
+		ObservationID member[string]   `json:"observation_id"`
+		Condition     member[string]   `json:"condition"`
+		Matches       member[[]string] `json:"matches"`
+		Total         member[int]      `json:"total"`
+		TargetTotal   member[int]      `json:"target_total"`
+		Unknown       member[[]string] `json:"unknown"`
+		UnknownTotal  member[int]      `json:"unknown_total"`
+		Truncated     member[bool]     `json:"truncated"`
+		ElapsedMS     member[int64]    `json:"elapsed_ms"`
 	}
-	if err := readObject(dec, "wait", &wire); err != nil {
+	if err := readObjectWithoutMember(dec, "wait", "matched", &wire); err != nil {
 		return err
 	}
-	trigger, err := requireResponseMember(wire.Trigger, "wait.trigger")
-	if err != nil {
-		return err
+	if !wire.ElapsedMS.Present || wire.Truncated.Present && !wire.Truncated.Value ||
+		wire.ObservationID.Present && wire.ObservationID.Value == "" || wire.Condition.Present && wire.Condition.Value == "" {
+		return fmt.Errorf("invalid wait fields")
 	}
-	switch trigger {
-	case WaitTriggerQuery, WaitTriggerAbsentQuery, WaitTriggerStable, WaitTriggerTimeout:
-	default:
-		return fmt.Errorf("invalid wait.trigger")
-	}
-	elapsed, err := requireResponseMember(wire.ElapsedMS, "wait.elapsed_ms")
-	if err != nil {
-		return err
-	}
-	if elapsed < 0 {
-		return fmt.Errorf("wait.elapsed_ms must not be negative")
-	}
-	var matched []string
-	if wire.Matched.Present {
-		if len(wire.Matched.Value) == 0 {
-			return fmt.Errorf("wait.matched must be a non-empty array when present")
-		}
-		matched = append(matched, wire.Matched.Value...)
-		for _, item := range matched {
-			switch item {
-			case WaitTriggerQuery, WaitTriggerAbsentQuery, WaitTriggerTimeout:
-			default:
-				return fmt.Errorf("invalid wait.matched entry")
-			}
-		}
-	}
-	*w = WaitResult{Trigger: trigger, Matched: matched, ElapsedMS: elapsed}
-	return nil
+	*w = WaitResult{Trigger: wire.Trigger.Value, ObservationID: wire.ObservationID.Value, Condition: wire.Condition.Value,
+		Matches: wire.Matches.Value, Total: wire.Total.pointer(), TargetTotal: wire.TargetTotal.pointer(),
+		Unknown: wire.Unknown.Value, UnknownTotal: wire.UnknownTotal.pointer(),
+		Truncated: wire.Truncated.Value, ElapsedMS: wire.ElapsedMS.Value}
+	return w.Validate()
 }
 
 // UnmarshalJSONFrom decodes the bounded multi-frame sampling fact. Every member
@@ -706,10 +695,10 @@ func (r *Result) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 		Image               member[*ImageMeta]        `json:"image"`
 		Session             nullableMember[*Session]  `json:"session"`
 		Observation         *Observation              `json:"observation"`
-		Inspection          *InspectionView           `json:"inspection"`
+		Inspection          member[*InspectionView]   `json:"inspection"`
 		App                 *AppView                  `json:"app"`
 		Shell               *ShellView                `json:"shell"`
-		Wait                *WaitResult               `json:"wait"`
+		Wait                member[*WaitResult]       `json:"wait"`
 		Watch               *WatchResult              `json:"watch"`
 		ActWatch            *ActWatchResult           `json:"act_watch"`
 		Notification        *NotificationView         `json:"notification"`
@@ -723,6 +712,9 @@ func (r *Result) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	}
 	if m := wire.Image.Value; m != nil && m.Crop != nil && (wire.Watch != nil || wire.ActWatch != nil || wire.Observation != nil || wire.Error != nil || wire.Outcome.Present || wire.OperationState.Present) {
 		return fmt.Errorf("crop requires a single snap image")
+	}
+	if err := validateWaitBinding(wire.Wait.Value, wire.Observation); err != nil {
+		return err
 	}
 	if wire.Warnings.Present && !ValidWarnings(wire.Warnings.Value) {
 		return fmt.Errorf("invalid warnings")
@@ -750,10 +742,10 @@ func (r *Result) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 		IncludeSession:      wire.Session.Present,
 		Session:             wire.Session.Value,
 		Observation:         wire.Observation,
-		Inspection:          wire.Inspection,
+		Inspection:          wire.Inspection.Value,
 		App:                 wire.App,
 		Shell:               wire.Shell,
-		Wait:                wire.Wait,
+		Wait:                wire.Wait.Value,
 		Watch:               wire.Watch,
 		ActWatch:            wire.ActWatch,
 		Notification:        wire.Notification,
@@ -788,9 +780,8 @@ func (r *Recovery) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	return nil
 }
 
-// UnmarshalJSONFrom decodes the historical inspection material. The tree scope
-// declares its view in the nested complete tree; the subtree and query scopes
-// declare it once on this envelope.
+// UnmarshalJSONFrom decodes one historical inspection. The complete tree
+// declares its view inside tree. All other branches declare it once here.
 func (v *InspectionView) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	var wire struct {
 		ObservationID member[string]            `json:"observation_id"`
@@ -799,86 +790,68 @@ func (v *InspectionView) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 		CapturedAt    member[string]            `json:"captured_at"`
 		Scope         member[string]            `json:"scope"`
 		View          member[string]            `json:"view"`
-		Tree          *ReadTree                 `json:"tree"`
-		Root          *ReadNode                 `json:"root"`
-		Matches       member[[]InspectionMatch] `json:"matches"`
+		Tree          member[*ReadTree]         `json:"tree"`
+		Root          jsontext.Value            `json:"root"`
+		Matches       member[int]               `json:"matches"`
 		Total         member[int]               `json:"total"`
-		Truncated     *bool                     `json:"truncated"`
+		TargetTotal   member[int]               `json:"target_total"`
+		Unknown       member[[]string]          `json:"unknown"`
+		UnknownTotal  member[int]               `json:"unknown_total"`
+		Truncated     member[bool]              `json:"truncated"`
+		Blocks        member[[]InspectionBlock] `json:"blocks"`
 	}
 	if err := readObjectWithoutMember(dec, "inspection", "defaults", &wire); err != nil {
 		return err
 	}
-	observationID, err := requireResponseMember(wire.ObservationID, "inspection.observation_id")
-	if err != nil {
+	if !wire.ObservationID.Present || !wire.Origin.Present || !wire.Revision.Present || !wire.CapturedAt.Present || len(wire.Root) > 0 {
+		return fmt.Errorf("invalid inspection envelope")
+	}
+	detail := wire.Scope.Value != "tree"
+	if wire.View.Present != detail || wire.Matches.Present != detail || wire.Total.Present != detail || wire.Truncated.Present != detail || wire.Blocks.Present != detail {
+		return fmt.Errorf("invalid inspection scope fields")
+	}
+	*v = InspectionView{ObservationID: wire.ObservationID.Value, Origin: wire.Origin.Value, Revision: wire.Revision.Value,
+		CapturedAt: wire.CapturedAt.Value, Scope: wire.Scope.Value, View: wire.View.Value, Tree: wire.Tree.Value,
+		Blocks: wire.Blocks.Value, Matches: wire.Matches.Value, Total: wire.Total.Value, TargetTotal: wire.TargetTotal.pointer(),
+		Unknown: wire.Unknown.Value, UnknownTotal: wire.UnknownTotal.pointer(), Truncated: wire.Truncated.Value}
+	return v.Validate()
+}
+
+// UnmarshalJSONFrom distinguishes the optional context omission flag from
+// an explicit false. Required marks and root are checked with their view.
+func (b *InspectionBlock) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	var wire struct {
+		Context          member[[]InspectionContext] `json:"context"`
+		ContextTruncated member[bool]                `json:"context_truncated"`
+		Root             *ReadNode                   `json:"root"`
+		Marks            []InspectionMark            `json:"marks"`
+	}
+	if err := readObject(dec, "inspection block", &wire); err != nil {
 		return err
 	}
-	origin, err := requireResponseMember(wire.Origin, "inspection.origin")
-	if err != nil {
-		return err
+	if wire.ContextTruncated.Present && !wire.ContextTruncated.Value {
+		return fmt.Errorf("context_truncated can only be true")
 	}
-	revision, err := requireResponseMember(wire.Revision, "inspection.revision")
-	if err != nil {
-		return err
-	}
-	capturedAt, err := requireResponseMember(wire.CapturedAt, "inspection.captured_at")
-	if err != nil {
-		return err
-	}
-	scope, err := requireResponseMember(wire.Scope, "inspection.scope")
-	if err != nil {
-		return err
-	}
-	*v = InspectionView{
-		ObservationID: observationID,
-		Origin:        origin,
-		Revision:      revision,
-		CapturedAt:    capturedAt,
-		Scope:         scope,
-		View:          wire.View.Value,
-		Tree:          wire.Tree,
-		Root:          wire.Root,
-		Total:         wire.Total.Value,
-		HasTotal:      wire.Total.Present,
-		Truncated:     wire.Truncated,
-	}
-	switch scope {
-	case "tree":
-		if wire.View.Present {
-			return fmt.Errorf("inspection tree scope declares view in the nested tree")
-		}
-		if wire.Tree == nil || wire.Tree.View != ViewDetailed {
-			return fmt.Errorf("inspection tree scope requires a detailed complete tree")
-		}
-	case "subtree", "query":
-		if !wire.View.Present {
-			return fmt.Errorf("inspection %s scope requires view", scope)
-		}
-		if v.View != ViewDetailed {
-			return fmt.Errorf("inspection view must be detailed")
-		}
-	default:
-		return fmt.Errorf("unsupported inspection scope %q", scope)
-	}
-	if wire.Matches.Present {
-		v.Matches = wire.Matches.Value
-	}
+	*b = InspectionBlock{Context: wire.Context.Value, ContextTruncated: wire.ContextTruncated.Value, Root: wire.Root, Marks: wire.Marks}
 	return nil
 }
 
-// UnmarshalJSONFrom decodes one matched subtree and its ancestor ref path.
-func (m *InspectionMatch) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+// UnmarshalJSONFrom rejects explicit null or false in optional summary fields.
+func (c *InspectionContext) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	var wire struct {
-		Node *ReadNode        `json:"node"`
-		Path member[[]string] `json:"path"`
+		Relation  string         `json:"relation"`
+		Ref       string         `json:"ref"`
+		Role      Role           `json:"role"`
+		Text      member[string] `json:"text"`
+		Shortened member[bool]   `json:"shortened"`
 	}
-	if err := readObject(dec, "inspection match", &wire); err != nil {
+	if err := readObject(dec, "inspection context", &wire); err != nil {
 		return err
 	}
-	path, err := requireResponseMember(wire.Path, "inspection match path")
-	if err != nil {
-		return err
+	if wire.Shortened.Present && !wire.Shortened.Value || wire.Text.Present && wire.Text.Value == "" {
+		return fmt.Errorf("invalid inspection context text")
 	}
-	*m = InspectionMatch{Node: wire.Node, Path: path}
+	*c = InspectionContext{Relation: wire.Relation, Ref: wire.Ref, Role: wire.Role, Text: wire.Text.Value, Shortened: wire.Shortened.Value}
 	return nil
 }
 

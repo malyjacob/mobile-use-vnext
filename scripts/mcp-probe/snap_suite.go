@@ -303,11 +303,16 @@ func (s *snapRun) nodes(card *protocol.ReadNode) *checkError {
 	if status == nil || status.Image != nil || status.OperationState != operationFinished {
 		return failf("snap_status_replay")
 	}
-	res, e := s.service.Inspect(s.ctx, &protocol.InspectRequest{Reference: s.obs.ID, Node: card.Ref, HasNode: true})
-	if e != nil || res.Result.Inspection == nil || res.Result.Inspection.Root == nil {
+	res, e := s.service.Inspect(s.ctx, &protocol.InspectRequest{Reference: s.obs.ID, Ref: card.Ref})
+	if e != nil || res == nil || res.Result == nil || res.Result.Inspection == nil {
 		return failf("fixture_inspect_failed")
 	}
-	detail := res.Result.Inspection.Root
+	inspection := res.Result.Inspection
+	if inspection.ObservationID != s.obs.ID || inspection.Scope != "ref" || len(inspection.Blocks) != 1 ||
+		inspection.Blocks[0].Root == nil || inspection.Blocks[0].Root.Ref != card.Ref {
+		return failf("fixture_inspect_failed")
+	}
+	detail := inspection.Blocks[0].Root
 	title := snapFind(detail, "iPhone 15 Pro")
 	if title == nil || title.Ref == card.Ref || detail.Bounds.Kind != protocol.GeometryKnown || detail.Bounds.Rect.Width() != 400 || detail.Bounds.Rect.Height() != 200 {
 		return failf("fixture_detail_geometry")

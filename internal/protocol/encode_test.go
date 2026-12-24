@@ -119,15 +119,15 @@ func TestRequestEncodersRoundTrip(t *testing.T) {
 		}
 	})
 	t.Run("inspect", func(t *testing.T) {
-		body, err := (&InspectRequest{Reference: "O2", Query: "确定", HasQuery: true}).Encode()
+		body, err := (&InspectRequest{Reference: "O2", Target: &QueryTarget{Text: "确定"}}).Encode()
 		if err != nil {
 			t.Fatal(err)
 		}
 		req, apiErr := DecodeInspect(body)
-		if apiErr != nil || req.Query != "确定" || !req.HasQuery || req.HasNode {
+		if apiErr != nil || req.Target == nil || req.Target.Text != "确定" || req.Ref != "" {
 			t.Fatalf("DecodeInspect: %v %+v", apiErr, req)
 		}
-		if _, err := (&InspectRequest{Reference: "O2", Node: "n1", HasNode: true, Query: "x", HasQuery: true}).Encode(); err == nil {
+		if _, err := (&InspectRequest{Reference: "O2", Ref: "n1", Target: &QueryTarget{Text: "x"}}).Encode(); err == nil {
 			t.Fatal("mutually exclusive inspect members were encoded")
 		}
 	})

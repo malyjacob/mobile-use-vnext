@@ -139,13 +139,13 @@ func (r *ShellRequest) EffectiveTimeoutSeconds() (int, *APIError) {
 	return r.TimeoutSeconds, nil
 }
 
-// InspectRequest is inspect(reference, node=None, query=None).
+// InspectRequest reads a retained observation. Ref selects one detailed node,
+// while Target and State query its compact view.
 type InspectRequest struct {
-	Reference string
-	Node      string
-	Query     string
-	HasNode   bool
-	HasQuery  bool
+	Reference string       `json:"reference"`
+	Ref       string       `json:"ref,omitzero"`
+	Target    *QueryTarget `json:"target,omitzero"`
+	State     *QueryState  `json:"state,omitzero"`
 }
 
 // KeepaliveRequest is keepalive(reference, duration_minutes=30). Presence is
@@ -453,52 +453,6 @@ func DecodeShell(body []byte) (*ShellRequest, *APIError) {
 		return nil, apiErr
 	}
 	return req, nil
-}
-
-// DecodeInspect admits inspect(reference, node, query). node and query
-// are mutually exclusive and both are literals, never selector languages.
-func DecodeInspect(body []byte) (*InspectRequest, *APIError) {
-	var presence struct {
-		Reference jsontext.Value `json:"reference"`
-		Node      jsontext.Value `json:"node"`
-		Query     jsontext.Value `json:"query"`
-	}
-	var wire struct {
-		Reference string `json:"reference"`
-		Node      string `json:"node"`
-		Query     string `json:"query"`
-	}
-	if err := decodeStrict(body, &presence, &wire); err != nil {
-		return nil, invalidDecode(err)
-	}
-	if len(presence.Reference) == 0 || string(presence.Reference) == "null" {
-		return nil, Invalid("inspect 需要 reference")
-	}
-	if err := checkReference(wire.Reference); err != nil {
-		return nil, err
-	}
-	hasNode := len(presence.Node) > 0
-	hasQuery := len(presence.Query) > 0
-	if hasNode && string(presence.Node) == "null" {
-		return nil, Invalid("node 不接受 null")
-	}
-	if hasQuery && string(presence.Query) == "null" {
-		return nil, Invalid("query 不接受 null")
-	}
-	if hasNode && hasQuery {
-		return nil, Invalid("node 与 query 不能同时出现")
-	}
-	if hasNode && wire.Node == "" {
-		return nil, Invalid("node 不能为空")
-	}
-	if hasQuery && utf8.RuneCountInString(wire.Query) > MaxQueryRunes {
-		return nil, Invalid("query 超过长度上限").WithDetail("limit", MaxQueryRunes)
-	}
-	return &InspectRequest{
-		Reference: wire.Reference,
-		Node:      wire.Node, Query: wire.Query,
-		HasNode: hasNode, HasQuery: hasQuery,
-	}, nil
 }
 
 // DecodeKeepalive admits keepalive(reference, duration_minutes).
@@ -1128,158 +1082,47 @@ func (n *NotificationView) MarshalJSONTo(enc *jsontext.Encoder) error {
 	return enc.WriteToken(jsontext.EndObject)
 }
 
-// InspectionView is the historical reading material returned by inspect. It
-// never grants input authority and never triggers a new capture. Historical
-// inspection is always the detailed view: every retained field is expanded and
-// no geometry is hidden.
+// InspectionView is a detailed historical tree or a bounded list of
+// subtrees. Matches counts delivered match marks, including nested ones.
 type InspectionView struct {
 	ObservationID string
 	Origin        string
 	Revision      int
 	CapturedAt    string
 	Scope         string
-	// View is declared once on the inspection envelope for the subtree and query
-	// scopes. The tree scope declares it in its nested complete tree instead, so
-	// the same metadata is never stated twice.
-	View      string
-	Tree      *ReadTree
-	Root      *ReadNode
-	Matches   []InspectionMatch
-	Total     int
-	HasTotal  bool
-	Truncated *bool
+	View          string
+	Tree          *ReadTree
+	Blocks        []InspectionBlock
+	Matches       int
+	Total         int
+	TargetTotal   *int
+	Unknown       []string
+	UnknownTotal  *int
+	Truncated     bool
 }
 
-// InspectionMatch is one complete matched subtree and its ancestor ref path.
-type InspectionMatch struct {
-	Node *ReadNode
-	Path []string
+// InspectionBlock defines each detailed node once, even for nested matches.
+type InspectionBlock struct {
+	Context          []InspectionContext `json:"context,omitzero"`
+	ContextTruncated bool                `json:"context_truncated,omitzero"`
+	Root             *ReadNode           `json:"root"`
+	Marks            []InspectionMark    `json:"marks"`
 }
 
-// MarshalJSONTo writes one inspection branch.
-func (v *InspectionView) MarshalJSONTo(enc *jsontext.Encoder) error {
-	if v == nil {
-		return writeNull(enc)
-	}
-	if err := enc.WriteToken(jsontext.BeginObject); err != nil {
-		return err
-	}
-	fields := []struct {
-		name  string
-		value string
-	}{
-		{"observation_id", v.ObservationID},
-		{"origin", v.Origin},
-	}
-	for _, field := range fields {
-		if err := writeName(enc, field.name); err != nil {
-			return err
-		}
-		if err := writeString(enc, field.value); err != nil {
-			return err
-		}
-	}
-	if err := writeName(enc, "revision"); err != nil {
-		return err
-	}
-	if err := writeInt(enc, v.Revision); err != nil {
-		return err
-	}
-	if err := writeName(enc, "captured_at"); err != nil {
-		return err
-	}
-	if err := writeString(enc, v.CapturedAt); err != nil {
-		return err
-	}
-	if err := writeName(enc, "scope"); err != nil {
-		return err
-	}
-	if err := writeString(enc, v.Scope); err != nil {
-		return err
-	}
-	if v.Scope != "tree" {
-		if err := writeName(enc, "view"); err != nil {
-			return err
-		}
-		if err := writeString(enc, v.View); err != nil {
-			return err
-		}
-	}
-	switch v.Scope {
-	case "tree":
-		if v.Tree != nil {
-			if err := writeName(enc, "tree"); err != nil {
-				return err
-			}
-			if err := MarshalJSONTo(enc, v.Tree); err != nil {
-				return err
-			}
-		}
-	case "subtree":
-		if v.Root != nil {
-			if err := writeName(enc, "root"); err != nil {
-				return err
-			}
-			if err := MarshalJSONTo(enc, v.Root); err != nil {
-				return err
-			}
-		}
-	case "query":
-		if err := writeName(enc, "matches"); err != nil {
-			return err
-		}
-		if err := enc.WriteToken(jsontext.BeginArray); err != nil {
-			return err
-		}
-		for _, match := range v.Matches {
-			if err := enc.WriteToken(jsontext.BeginObject); err != nil {
-				return err
-			}
-			if err := writeName(enc, "node"); err != nil {
-				return err
-			}
-			if err := MarshalJSONTo(enc, match.Node); err != nil {
-				return err
-			}
-			if err := writeName(enc, "path"); err != nil {
-				return err
-			}
-			if err := enc.WriteToken(jsontext.BeginArray); err != nil {
-				return err
-			}
-			for _, ref := range match.Path {
-				if err := writeString(enc, ref); err != nil {
-					return err
-				}
-			}
-			if err := enc.WriteToken(jsontext.EndArray); err != nil {
-				return err
-			}
-			if err := enc.WriteToken(jsontext.EndObject); err != nil {
-				return err
-			}
-		}
-		if err := enc.WriteToken(jsontext.EndArray); err != nil {
-			return err
-		}
-		if v.HasTotal {
-			if err := writeName(enc, "total"); err != nil {
-				return err
-			}
-			if err := writeInt(enc, v.Total); err != nil {
-				return err
-			}
-		}
-		if v.Truncated != nil {
-			if err := writeName(enc, "truncated"); err != nil {
-				return err
-			}
-			if err := writeBool(enc, *v.Truncated); err != nil {
-				return err
-			}
-		}
-	}
-	return enc.WriteToken(jsontext.EndObject)
+// InspectionMark identifies the compact object and its detailed evidence.
+type InspectionMark struct {
+	Kind string   `json:"kind"`
+	Ref  string   `json:"ref"`
+	Hit  []string `json:"hit"`
+}
+
+// InspectionContext is a short summary, never another node definition.
+type InspectionContext struct {
+	Relation  string `json:"relation"`
+	Ref       string `json:"ref"`
+	Role      Role   `json:"role"`
+	Text      string `json:"text,omitzero"`
+	Shortened bool   `json:"shortened,omitzero"`
 }
 
 // DiagnosisView is the bounded diagnose report. It contains only controlled

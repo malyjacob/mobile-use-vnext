@@ -95,7 +95,7 @@ Authorization: Bearer <TOKEN>
 }
 ```
 
-使用 HTTP 时，向手机本机的 `http://127.0.0.1:18880` 发送 `POST /api/<tool>` 请求。电脑端先运行 `adb forward tcp:18881 tcp:18880`，再使用 `http://127.0.0.1:18881`。除上述 Bearer 认证头外，还需携带 `X-Mobile-Use-Contract: 65`。详见[接口契约](docs/interface.md)。
+使用 HTTP 时，向手机本机的 `http://127.0.0.1:18880` 发送 `POST /api/<tool>` 请求。电脑端先运行 `adb forward tcp:18881 tcp:18880`，再使用 `http://127.0.0.1:18881`。除上述 Bearer 认证头外，还需携带 `X-Mobile-Use-Contract: 66`。详见[接口契约](docs/interface.md)。
 
 </details>
 
@@ -236,7 +236,7 @@ end tree
 | --- | --- |
 | 填写输入框 | `act` 的 `text` 操作按需聚焦、写入并读回核对，默认只写不提交（`auto_submit=false`）。需要提交时显式传 `auto_submit=true`（默认按回车，或配合 `submit_ref` 点击按钮）。 |
 | 滚动列表 | 给 `act` 指定容器、方向和幅度（如 `half`），它会报告是否观察到位移。 |
-| 等待结果 | `wait_for` 在手机端等待文字出现、消失或界面稳定。 |
+| 等待结果 | `wait_for` 和 `inspect` 按文字、角色、动作和状态查找同一类精简对象。可以等待出现、消失、目标唯一或界面稳定，也可定时等待。 |
 | 捕捉短暂动画 | `act(watch=...)` 可在同一次响应中返回由 2–12 帧拼成的分镜图和最终观察。 |
 
 <details>

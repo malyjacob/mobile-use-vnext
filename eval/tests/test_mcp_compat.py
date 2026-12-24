@@ -9,11 +9,13 @@ import json
 from pathlib import Path
 import threading
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 
 from mobile_use_eval.mcp_client import (
     McpSetupError,
+    MobileUseControlClient,
     mobile_use_streamable_client,
     parse_result_v4_text,
     resolve_mcp_token,
@@ -21,6 +23,18 @@ from mobile_use_eval.mcp_client import (
 
 SESSION_ID = "session-compat-1"
 PROTOCOL_VERSION = "2025-11-25"
+
+
+def test_wait_for_preserves_target_and_explicit_empty_state_values() -> None:
+    client = MobileUseControlClient()
+    client.call_tool = AsyncMock()
+    target = {"role": "input", "action": "text", "text": "姓名", "match": "exact"}
+    state = {"value": "", "focused": False}
+    asyncio.run(client.wait_for("O1", 4, target=target, state=state, until="unique", stable=True))
+    client.call_tool.assert_awaited_once_with("wait_for", {
+        "reference": "O1", "timeout_s": 4, "target": target, "state": state,
+        "until": "unique", "stable": True,
+    })
 
 
 def test_check_health_ignores_host_proxy_environment(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -1595,9 +1595,7 @@ func TestInspectAndDiagnoseNeverAllocateOperation(t *testing.T) {
 
 	client := newTestClient(t, server.URL)
 	inspectResponse, err := client.Inspect(context.Background(), &protocol.InspectRequest{
-		Reference: "O2",
-		HasNode:   true,
-		Node:      "n7",
+		Reference: "O2", Ref: "n7",
 	})
 	if err != nil {
 		t.Fatalf("Inspect() error: %v", err)
@@ -1619,7 +1617,7 @@ func TestInspectAndDiagnoseNeverAllocateOperation(t *testing.T) {
 
 	assertToolRequest(t, inspectCapture, "/api/inspect")
 	assertNoOperationHeader(t, inspectCapture.headers)
-	if inspectCapture.body != `{"reference":"O2","node":"n7"}` {
+	if inspectCapture.body != `{"reference":"O2","ref":"n7"}` {
 		t.Fatalf("inspect body = %q", inspectCapture.body)
 	}
 	assertToolRequest(t, diagnoseCapture, "/api/diagnose")

@@ -367,22 +367,13 @@ func controlWaitActivity(req *protocol.WaitForRequest) controlActivity {
 		activity.WithImage = controlBool(true)
 	}
 	switch {
-	case req.HasQuery && req.HasAbsentQuery:
-		activity.Action = "both"
-	case req.HasQuery:
-		activity.Action = protocol.WaitTriggerQuery
-	case req.HasAbsentQuery:
-		activity.Action = protocol.WaitTriggerAbsentQuery
+	case req.Target != nil:
+		activity.Action = req.EffectiveUntil()
 	case req.Stable:
 		activity.Action = protocol.WaitTriggerStable
 	default:
-		activity.Action = protocol.WaitTriggerTimeout
+		activity.Action = protocol.WaitTriggerElapsed
 	}
-	target := req.Query
-	if strings.TrimSpace(target) == "" {
-		target = req.AbsentQuery
-	}
-	activity.Target = clipControlText(normalizeControlText(target), protocol.MaxControlTargetRunes)
 	return activity
 }
 
@@ -579,13 +570,17 @@ func controlLastWorkDetail(op *operationState, code string) string {
 		}
 		return "effect_unknown"
 	case op.Kind == WorkWaitFor:
-		if op.Wait != nil {
+		// A frozen exit reason can outlive a failed or revoked capture.
+		// Use it for the control summary only after successful publication.
+		if op.Wait != nil && controlLastWorkStatus(op, code) == "succeeded" {
 			switch op.Wait.Trigger {
 			case protocol.WaitTriggerStable:
 				return "wait_stable"
 			case protocol.WaitTriggerTimeout:
 				return "wait_timeout"
-			case protocol.WaitTriggerQuery, protocol.WaitTriggerAbsentQuery:
+			case protocol.WaitTriggerElapsed:
+				return "wait_elapsed"
+			case protocol.WaitTriggerExists, protocol.WaitTriggerAbsent, protocol.WaitTriggerUnique:
 				return "wait_matched"
 			}
 		}

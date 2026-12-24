@@ -2,6 +2,8 @@ package engine
 
 import (
 	"context"
+	"fmt"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -43,6 +45,7 @@ func attachObservation(t *testing.T, e *Engine, id, agent, status string, tree *
 	}
 	if tree != nil {
 		obs.Projection = &Projection{Tree: tree}
+		obs.Compact = observation.ProjectCompactTree(tree)
 	}
 	e.mu.Lock()
 	e.observations[id] = obs
@@ -50,10 +53,12 @@ func attachObservation(t *testing.T, e *Engine, id, agent, status string, tree *
 }
 
 func inspectionMatchRefs(view *protocol.InspectionView) []string {
-	refs := make([]string, 0, len(view.Matches))
-	for _, match := range view.Matches {
-		if match.Node != nil {
-			refs = append(refs, match.Node.Ref)
+	refs := make([]string, 0, view.Matches)
+	for _, b := range view.Blocks {
+		for _, mark := range b.Marks {
+			if mark.Kind == "match" {
+				refs = append(refs, mark.Ref)
+			}
 		}
 	}
 	return refs
@@ -120,14 +125,14 @@ func detailedTreeWithSize(t *testing.T, size int) *protocol.Node {
 
 func detailedSubtreeContentBytes(t *testing.T, node *protocol.Node) int {
 	t.Helper()
-	detailed := observation.ProjectDetailedNode(node)
-	encoded, err := protocol.JSON(inspectionSubtreeContent{
-		View: protocol.ViewDetailed, Root: detailed,
-	})
+	v := protocol.InspectionView{Scope: "ref", View: "detailed", Matches: 1, Total: 1, Blocks: []protocol.InspectionBlock{
+		{Root: observation.ProjectDetailedNode(node), Marks: []protocol.InspectionMark{{Kind: "match", Ref: node.Ref, Hit: []string{node.Ref}}}},
+	}}
+	size, err := v.ContentSize()
 	if err != nil {
-		t.Fatalf("encode detailed subtree content: %v", err)
+		t.Fatal(err)
 	}
-	return len(encoded)
+	return size
 }
 
 func detailedSubtreeWithSize(t *testing.T, size int) (*protocol.Node, string) {
@@ -182,24 +187,24 @@ func TestInspectReturnsTreeAndSubtree(t *testing.T) {
 		t.Fatal("fixture button missing")
 	}
 	subtree, apiErr := h.engine.Inspect("agent", &protocol.InspectRequest{
-		Reference: start.Observation.ID, Node: button.Ref, HasNode: true,
+		Reference: start.Observation.ID, Ref: button.Ref,
 	})
 	if apiErr != nil {
 		t.Fatalf("inspect subtree rejected: %v", apiErr)
 	}
-	if subtree.Inspection.Scope != "subtree" || subtree.Inspection.Root == nil ||
-		subtree.Inspection.Root.Ref != button.Ref {
+	if subtree.Inspection.Scope != "ref" || subtree.Inspection.Blocks[0].Root == nil ||
+		subtree.Inspection.Blocks[0].Root.Ref != button.Ref {
 		t.Fatalf("inspect subtree: %+v", subtree.Inspection)
 	}
 
 	if _, apiErr := h.engine.Inspect("agent", &protocol.InspectRequest{
-		Reference: start.Observation.ID, Node: "n404", HasNode: true,
+		Reference: start.Observation.ID, Ref: "n404",
 	}); apiErr == nil || apiErr.Code != protocol.CodeNodeNotFound || apiErr.HTTPStatus != 409 {
 		t.Fatalf("missing node must be a controlled 409: %+v", apiErr)
 	}
 }
 
-func TestInspectQueryMatchesLabelValueHintResource(t *testing.T) {
+func TestInspectQueryMatchesLabelValueHintExcludesResource(t *testing.T) {
 	h := newHarness(t)
 	root := readonlyNode("n1", protocol.RoleRoot)
 	confirm := readonlyNode("n2", protocol.RoleButton, "确定")
@@ -217,7 +222,7 @@ func TestInspectQueryMatchesLabelValueHintResource(t *testing.T) {
 		query string
 		refs  []string
 	}{
-		{"确", []string{"n2", "n4"}},
+		{"确", []string{"n2"}}, {"请输入", []string{"n3"}},
 		{"姓名", []string{"n3"}},
 		{"张", []string{"n3"}},
 		{"ok", []string{"n5"}},
@@ -226,13 +231,13 @@ func TestInspectQueryMatchesLabelValueHintResource(t *testing.T) {
 		{"没有任何命中", nil},
 	} {
 		result, apiErr := h.engine.Inspect("agent", &protocol.InspectRequest{
-			Reference: "O901", Query: tc.query, HasQuery: true,
+			Reference: "O901", Target: &protocol.QueryTarget{Text: tc.query},
 		})
 		if apiErr != nil {
 			t.Fatalf("query %q rejected: %v", tc.query, apiErr)
 		}
 		view := result.Inspection
-		if view.Scope != "query" || !view.HasTotal {
+		if view.Scope != "target" || view.Matches != view.Total {
 			t.Fatalf("query %q view: %+v", tc.query, view)
 		}
 		if view.Total != len(tc.refs) {
@@ -241,32 +246,32 @@ func TestInspectQueryMatchesLabelValueHintResource(t *testing.T) {
 		if refs := inspectionMatchRefs(view); !equalStrings(refs, tc.refs) {
 			t.Fatalf("query %q refs %v, want %v", tc.query, refs, tc.refs)
 		}
-		if view.Truncated == nil || *view.Truncated {
+		if view.Truncated {
 			t.Fatalf("query %q must report truncated=false", tc.query)
 		}
-		for _, match := range view.Matches {
-			if len(match.Path) != 1 || match.Path[0] != "n1" {
-				t.Fatalf("query %q path %v, want [n1]", tc.query, match.Path)
+		for _, block := range view.Blocks {
+			if len(block.Marks) != 1 || !equalStrings(block.Marks[0].Hit, []string{block.Root.Ref}) {
+				t.Fatal("source lost")
 			}
 		}
 	}
 
-	// Empty matches stay a JSON array, never null.
+	// Empty blocks stay a JSON array, never null.
 	result, apiErr := h.engine.Inspect("agent", &protocol.InspectRequest{
-		Reference: "O901", Query: "没有", HasQuery: true,
+		Reference: "O901", Target: &protocol.QueryTarget{Text: "没有"},
 	})
 	if apiErr != nil {
 		t.Fatalf("empty query result rejected: %v", apiErr)
 	}
-	if len(result.Inspection.Matches) != 0 || result.Inspection.Matches == nil {
-		t.Fatalf("empty matches must be an empty array: %+v", result.Inspection)
+	if result.Inspection.Matches != 0 || result.Inspection.Blocks == nil {
+		t.Fatalf("empty blocks must be an empty array: %+v", result.Inspection)
 	}
 	encoded, err := protocol.JSON(result)
 	if err != nil {
 		t.Fatalf("encode result: %v", err)
 	}
-	if !strings.Contains(string(encoded), `"matches":[]`) {
-		t.Fatalf("empty matches must encode as []")
+	if !strings.Contains(string(encoded), `"blocks":[]`) {
+		t.Fatalf("empty blocks must encode as []")
 	}
 }
 
@@ -331,13 +336,13 @@ func TestInspectBudgetsRejectOversizedUnits(t *testing.T) {
 	attachObservation(t, h.engine, "O903", "agent", ObservationRetired, readonlyTree(huge))
 
 	if _, apiErr := h.engine.Inspect("agent", &protocol.InspectRequest{
-		Reference: "O903", Node: "n2", HasNode: true,
+		Reference: "O903", Ref: "n2",
 	}); apiErr == nil || apiErr.Code != protocol.CodeInspectionTooLarge ||
 		apiErr.Details["limit"] != h.engine.cfg.MaxInspectionUnitBytes {
 		t.Fatalf("oversized subtree: %+v", apiErr)
 	}
 	if _, apiErr := h.engine.Inspect("agent", &protocol.InspectRequest{
-		Reference: "O903", Query: "宽", HasQuery: true,
+		Reference: "O903", Target: &protocol.QueryTarget{Text: "宽"},
 	}); apiErr == nil || apiErr.Code != protocol.CodeInspectionTooLarge {
 		t.Fatalf("oversized query hit: %+v", apiErr)
 	}
@@ -363,6 +368,10 @@ func TestInspectDetailedTreeBudgetBoundary(t *testing.T) {
 		t.Fatalf("accepted detailed tree = %d bytes, want %d", len(encoded), limit)
 	}
 
+	h.engine.cfg.MaxFullTreeBytes = limit + 1
+	if _, err := h.engine.Inspect("agent", &protocol.InspectRequest{Reference: "O905"}); err != nil {
+		t.Fatal(err)
+	}
 	h.engine.cfg.MaxFullTreeBytes = limit - 1
 	if _, apiErr := h.engine.Inspect("agent", &protocol.InspectRequest{
 		Reference: "O905",
@@ -379,189 +388,156 @@ func TestInspectSubtreeBudgetBoundary(t *testing.T) {
 	attachObservation(t, h.engine, "O906", "agent", ObservationRetired, readonlyTree(root))
 
 	result, apiErr := h.engine.Inspect("agent", &protocol.InspectRequest{
-		Reference: "O906", Node: ref, HasNode: true,
+		Reference: "O906", Ref: ref,
 	})
 	if apiErr != nil {
 		t.Fatalf("inspect subtree at its exact budget: %v", apiErr)
 	}
-	encoded, err := protocol.JSON(inspectionSubtreeContent{
-		View: protocol.ViewDetailed, Root: result.Inspection.Root,
-	})
-	if err != nil {
-		t.Fatalf("encode accepted detailed subtree: %v", err)
+	size, err := result.Inspection.ContentSize()
+	if err != nil || size != limit {
+		t.Fatalf("content at N: %d %v", size, err)
 	}
-	if len(encoded) != limit {
-		t.Fatalf("accepted detailed subtree = %d bytes, want %d", len(encoded), limit)
+	h.engine.cfg.MaxInspectionUnitBytes = limit + 1
+	if _, err := h.engine.Inspect("agent", &protocol.InspectRequest{Reference: "O906", Ref: ref}); err != nil {
+		t.Fatal(err)
 	}
-
 	h.engine.cfg.MaxInspectionUnitBytes = limit - 1
 	if _, apiErr := h.engine.Inspect("agent", &protocol.InspectRequest{
-		Reference: "O906", Node: ref, HasNode: true,
+		Reference: "O906", Ref: ref,
 	}); apiErr == nil || apiErr.Code != protocol.CodeInspectionTooLarge ||
 		apiErr.Details["limit"] != limit-1 {
 		t.Fatalf("detailed subtree at N-1: %+v", apiErr)
 	}
 }
 
-func TestInspectQueryUnitBudgetBoundary(t *testing.T) {
+func TestInspectQueryBudgetAndPrefix(t *testing.T) {
 	h := newHarness(t)
 	root := readonlyNode("n1", protocol.RoleRoot)
-	hit := readonlyNode("n2", protocol.RoleText, "needle")
-	root.Children = []*protocol.Node{hit}
+	for i := 2; i <= 7; i++ {
+		n := readonlyNode(fmt.Sprintf("n%d", i), protocol.RoleButton, "needle")
+		n.Actions = []protocol.Action{"tap"}
+		root.Children = append(root.Children, n)
+	}
 	attachObservation(t, h.engine, "O907", "agent", ObservationRetired, readonlyTree(root))
-
-	encodedHit, err := protocol.JSON(inspectMatchWire{
-		Node: observation.ProjectDetailedNode(hit),
-		Path: []string{"n1"},
-	})
-	if err != nil {
-		t.Fatalf("encode query hit: %v", err)
+	req := &protocol.InspectRequest{Reference: "O907", Target: &protocol.QueryTarget{Text: "needle"}}
+	got, err := h.engine.Inspect("agent", req)
+	if err != nil || got.Inspection.Matches != 5 || got.Inspection.Total != 6 || !got.Inspection.Truncated || len(got.Inspection.Blocks) != 5 {
+		t.Fatalf("five blocks: %v %+v", err, got)
 	}
-	base, err := queryEmptyBytes(1, false)
-	if err != nil {
-		t.Fatalf("measure query content header: %v", err)
-	}
-	limit := base + len(encodedHit)
-	h.engine.cfg.MaxInspectionUnitBytes = limit
-	result, apiErr := h.engine.Inspect("agent", &protocol.InspectRequest{
-		Reference: "O907", Query: "needle", HasQuery: true,
-	})
-	if apiErr != nil {
-		t.Fatalf("query hit at its exact budget: %v", apiErr)
-	}
-	if len(result.Inspection.Matches) != 1 || result.Inspection.Truncated == nil ||
-		*result.Inspection.Truncated {
-		t.Fatalf("single-hit query at N: %+v", result.Inspection)
-	}
-
-	h.engine.cfg.MaxInspectionUnitBytes = limit - 1
-	if _, apiErr := h.engine.Inspect("agent", &protocol.InspectRequest{
-		Reference: "O907", Query: "needle", HasQuery: true,
-	}); apiErr == nil || apiErr.Code != protocol.CodeInspectionTooLarge ||
-		apiErr.Details["limit"] != limit-1 {
-		t.Fatalf("query hit at N-1: %+v", apiErr)
+	for _, count := range []int{2, 1} {
+		prefix := *got.Inspection
+		prefix.Blocks = prefix.Blocks[:count]
+		prefix.Matches = count
+		limit, e := prefix.ContentSize()
+		if e != nil {
+			t.Fatal(e)
+		}
+		for _, offset := range []int{1, 0, -1} {
+			h.engine.cfg.MaxInspectionUnitBytes = limit + offset
+			reply, e := h.engine.Inspect("agent", req)
+			want := count
+			if offset < 0 {
+				want--
+			}
+			if want == 0 {
+				if e == nil || e.Code != protocol.CodeInspectionTooLarge || e.Details["limit"] != limit-1 {
+					t.Fatalf("first block overflow: %v", e)
+				}
+				continue
+			}
+			if e != nil || reply.Inspection.Matches != want || !reflect.DeepEqual(reply.Inspection.Blocks, prefix.Blocks[:want]) {
+				t.Fatalf("prefix %d %+d: %v %+v", count, offset, e, reply)
+			}
+		}
 	}
 }
 
-func TestInspectQueryPrefixBudgetBoundary(t *testing.T) {
-	const total = 4
+func TestInspectNestedMarksAndContext(t *testing.T) {
 	h := newHarness(t)
 	root := readonlyNode("n1", protocol.RoleRoot)
-	for index := 0; index < total; index++ {
-		label := "prefix" + strings.Repeat("x", 90+index)
-		root.Children = append(root.Children, readonlyNode(
-			"n"+string(rune('2'+index)), protocol.RoleText, label,
-		))
+	group := readonlyNode("n2", protocol.RoleGroup, strings.Repeat("旅", 49))
+	root.Children = []*protocol.Node{group}
+	button := readonlyNode("n5", protocol.RoleButton, "a | match n9 hit n6")
+	button.Actions = []protocol.Action{"tap"}
+	group.Children = []*protocol.Node{readonlyNode("n3", "text", "before"), readonlyNode("n4", "image"), button, readonlyNode("n6", "text", "after")}
+	for i := 7; i <= 14; i++ {
+		child := readonlyNode(fmt.Sprintf("n%d", i), "button", "a")
+		child.Actions = []protocol.Action{"tap"}
+		button.Children = append(button.Children, child)
 	}
 	attachObservation(t, h.engine, "O908", "agent", ObservationRetired, readonlyTree(root))
-
-	base, err := queryEmptyBytes(total, true)
+	req := &protocol.InspectRequest{Reference: "O908", Target: &protocol.QueryTarget{Action: "tap"}}
+	reply, err := h.engine.Inspect("agent", req)
 	if err != nil {
-		t.Fatalf("measure query content header: %v", err)
+		t.Fatal(err)
 	}
-	unitBytes := func(index int) int {
-		encoded, err := protocol.JSON(inspectMatchWire{
-			Node: observation.ProjectDetailedNode(root.Children[index]),
-			Path: []string{root.Ref},
-		})
-		if err != nil {
-			t.Fatalf("encode query hit %d: %v", index, err)
-		}
-		return len(encoded)
+	v := reply.Inspection
+	if len(v.Blocks) != 1 || v.Matches != 9 || v.Total != 9 || v.Truncated || len(v.Blocks[0].Marks) != 9 {
+		t.Fatalf("nested marks: %+v", v)
 	}
-	first, second := unitBytes(0), unitBytes(1)
-	limit := base + first + 1 + second
-	h.engine.cfg.MaxInspectionUnitBytes = limit
-	result, apiErr := h.engine.Inspect("agent", &protocol.InspectRequest{
-		Reference: "O908", Query: "prefix", HasQuery: true,
-	})
-	if apiErr != nil {
-		t.Fatalf("query prefix at its exact budget: %v", apiErr)
+	b := v.Blocks[0]
+	if len(b.Context) != 3 || b.Context[0].Text != strings.Repeat("旅", 48) || !b.Context[0].Shortened || b.Context[1].Ref != "n3" || b.Context[2].Ref != "n6" {
+		t.Fatalf("context: %+v", b.Context)
 	}
-	view := result.Inspection
-	if view.Total != total || len(view.Matches) != 2 || view.Truncated == nil ||
-		!*view.Truncated {
-		t.Fatalf("query prefix at N: total=%d matches=%d truncated=%v",
-			view.Total, len(view.Matches), view.Truncated)
+	ref, err := h.engine.Inspect("agent", &protocol.InspectRequest{Reference: "O908", Ref: "n5"})
+	if err != nil || !reflect.DeepEqual(ref.Inspection.Blocks[0].Context, b.Context) || !reflect.DeepEqual(ref.Inspection.Blocks[0].Root, b.Root) {
+		t.Fatalf("ref content: %v", err)
 	}
-	if refs := inspectionMatchRefs(view); !equalStrings(refs, []string{"n2", "n3"}) {
-		t.Fatalf("query prefix refs = %v, want [n2 n3]", refs)
+	v.Blocks[0].Context = nil
+	v.Blocks[0].ContextTruncated = true
+	n, e := v.ContentSize()
+	if e != nil {
+		t.Fatal(e)
 	}
-
-	h.engine.cfg.MaxInspectionUnitBytes = limit - 1
-	result, apiErr = h.engine.Inspect("agent", &protocol.InspectRequest{
-		Reference: "O908", Query: "prefix", HasQuery: true,
-	})
-	if apiErr != nil {
-		t.Fatalf("query prefix at N-1: %v", apiErr)
-	}
-	view = result.Inspection
-	if view.Total != total || len(view.Matches) != 1 || view.Truncated == nil ||
-		!*view.Truncated {
-		t.Fatalf("query prefix at N-1: total=%d matches=%d truncated=%v",
-			view.Total, len(view.Matches), view.Truncated)
-	}
-	if refs := inspectionMatchRefs(view); !equalStrings(refs, []string{"n2"}) {
-		t.Fatalf("query prefix refs at N-1 = %v, want [n2]", refs)
+	h.engine.cfg.MaxInspectionUnitBytes = n
+	reply, err = h.engine.Inspect("agent", req)
+	if err != nil || !reflect.DeepEqual(reply.Inspection, v) {
+		t.Fatalf("context cut: %v", err)
 	}
 }
 
-func TestInspectQueryTruncatesOnlyCompleteUnits(t *testing.T) {
+func TestInspectUnknownBudgetAndAncestor(t *testing.T) {
 	h := newHarness(t)
-	root := readonlyNode("n1", protocol.RoleRoot)
-	for i := 0; i < 400; i++ {
-		root.Children = append(root.Children, readonlyNode(
-			"n"+string(rune('a'+i%26))+string(rune('a'+i/26)),
-			protocol.RoleText, "命中"+strings.Repeat("x", 120),
-		))
-	}
-	attachObservation(t, h.engine, "O904", "agent", ObservationRetired, readonlyTree(root))
-
-	result, apiErr := h.engine.Inspect("agent", &protocol.InspectRequest{
-		Reference: "O904", Query: "命中", HasQuery: true,
-	})
-	if apiErr != nil {
-		t.Fatalf("truncating query rejected: %v", apiErr)
-	}
-	view := result.Inspection
-	if view.Total != 400 {
-		t.Fatalf("total matches %d, want 400", view.Total)
-	}
-	if view.Truncated == nil || !*view.Truncated {
-		t.Fatalf("expected truncated=true")
-	}
-	if len(view.Matches) == 0 || len(view.Matches) >= view.Total {
-		t.Fatalf("expected a non-empty prefix, got %d of %d", len(view.Matches), view.Total)
-	}
-	base, err := queryEmptyBytes(view.Total, *view.Truncated)
-	if err != nil {
-		t.Fatalf("measure query response header: %v", err)
-	}
-	fullResponseBytes := base
-	used := 0
-	for index, match := range view.Matches {
-		if match.Node == nil || len(match.Node.Label) != 1 ||
-			!strings.HasPrefix(match.Node.Label[0], "命中") {
-			t.Fatalf("truncation returned an incomplete unit")
-		}
-		encoded, err := protocol.JSON(inspectMatchWire{
-			Node: match.Node, Path: append([]string{}, match.Path...),
-		})
+	req := &protocol.InspectRequest{Reference: "O909", Target: &protocol.QueryTarget{Role: "switch"}, State: &protocol.QueryState{Checked: new(false)}}
+	read := func(root *protocol.Node) *protocol.InspectionView {
+		attachObservation(t, h.engine, req.Reference, "agent", ObservationRetired, readonlyTree(root))
+		result, err := h.engine.Inspect("agent", req)
 		if err != nil {
-			t.Fatalf("encode unit: %v", err)
+			t.Fatal(err)
 		}
-		used += len(encoded)
-		if index > 0 {
-			fullResponseBytes++
+		if _, err := protocol.JSON(result); err != nil {
+			t.Fatal(err)
 		}
-		fullResponseBytes += len(encoded)
+		return result.Inspection
 	}
-	if used > h.engine.cfg.MaxInspectionUnitBytes {
-		t.Fatalf("returned units use %d bytes, budget %d", used, h.engine.cfg.MaxInspectionUnitBytes)
+	root := readonlyNode("n1", "root")
+	for i := 2; i <= 26; i++ {
+		n := readonlyNode(fmt.Sprintf("n%d", i), "switch", "x")
+		if i >= 23 {
+			n.Checked = new(false)
+		}
+		root.Children = append(root.Children, n)
 	}
-	if fullResponseBytes > h.engine.cfg.MaxInspectionUnitBytes {
-		t.Fatalf("complete query response uses %d bytes, budget %d",
-			fullResponseBytes, h.engine.cfg.MaxInspectionUnitBytes)
+	v := read(root)
+	if len(v.Blocks) != 5 || v.Blocks[0].Root.Ref != "n2" || !equalStrings(inspectionMatchRefs(v), []string{"n23", "n24", "n25", "n26"}) || !v.Truncated || *v.UnknownTotal != 21 || len(v.Unknown) != 20 || *v.TargetTotal != 25 {
+		t.Fatalf("priority and order: %+v", v)
+	}
+	parent := root.Children[0]
+	parent.Children = []*protocol.Node{root.Children[21]}
+	root.Children = []*protocol.Node{parent, root.Children[22]}
+	v = read(root)
+	if len(v.Blocks) != 2 || len(v.Blocks[0].Marks) != 2 || v.Blocks[0].Marks[0].Kind != "unknown" || v.Blocks[0].Marks[1].Kind != "match" || v.Truncated {
+		t.Fatalf("ancestor: %+v", v)
+	}
+	parent.Label = []string{strings.Repeat("x", 33000)}
+	v = read(root)
+	if len(v.Blocks) != 2 || v.Blocks[0].Root.Ref != "n23" || v.Matches != 2 || !v.Truncated || !equalStrings(v.Unknown, []string{"n2"}) {
+		t.Fatalf("failed merge lost descendants: %+v", v)
+	}
+	root.Children = []*protocol.Node{root.Children[1], parent}
+	v = read(root)
+	if v.Blocks[0].Root.Ref != "n24" {
+		t.Fatal("selection was reordered")
 	}
 }
 
@@ -585,7 +561,7 @@ func TestInspectRenewsOnlyTheActiveSessionLease(t *testing.T) {
 		t.Fatalf("inspect tree: %v", apiErr)
 	}
 	if _, apiErr := h.engine.Inspect("agent", &protocol.InspectRequest{
-		Reference: start.Observation.ID, Query: "ok", HasQuery: true,
+		Reference: start.Observation.ID, Target: &protocol.QueryTarget{Text: "ok"},
 	}); apiErr != nil {
 		t.Fatalf("inspect query: %v", apiErr)
 	}

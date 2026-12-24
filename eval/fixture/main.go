@@ -14,10 +14,10 @@ import (
 	"image/draw"
 	"image/jpeg"
 	"os"
-	"strings"
 
 	"github.com/malyjacob/mobile-use-vnext/internal/imaging"
 	"github.com/malyjacob/mobile-use-vnext/internal/mcp"
+	"github.com/malyjacob/mobile-use-vnext/internal/observation"
 	p "github.com/malyjacob/mobile-use-vnext/internal/protocol"
 )
 
@@ -36,33 +36,22 @@ var decoders = map[string]func([]byte) *p.APIError{
 type request struct {
 	Tool   string
 	Args   json.RawMessage
-	Frames [][]string
+	Frames [][]*p.ReadNode
 	Colors []string
 	Sheet  bool
 }
 
-func match(fields []string, query, mode string) bool {
-	if query == "" {
-		return false
-	}
-	if mode == p.QueryModeRegex {
-		re, err := p.CompileWaitQuery("query", query)
-		if err != nil {
-			return false
-		}
-		for _, s := range fields {
-			if re.MatchString(s) {
-				return true
-			}
-		}
-	} else {
-		for _, s := range fields {
-			if strings.Contains(strings.ToLower(s), strings.ToLower(query)) {
-				return true
-			}
-		}
-	}
-	return false
+// The private fixture pipe carries complete logical fields for each of the
+// flat scene's compact nodes, including explicit false and unknown states.
+// Unlike tool arguments, these do not come from an agent or the public wire.
+type frameResult struct {
+	Condition    string   `json:"condition"`
+	Readable     bool     `json:"readable"`
+	Matches      []string `json:"matches"`
+	Total        int      `json:"total"`
+	TargetTotal  int      `json:"target_total"`
+	Unknown      []string `json:"unknown"`
+	UnknownTotal int      `json:"unknown_total"`
 }
 
 // Synthetic color tiles are the only image payload. Never read a screenshot.
@@ -112,20 +101,38 @@ func answer(q request) any {
 	if err := decode(q.Args); err != nil {
 		return map[string]string{"error": err.Code}
 	}
-	if q.Tool != "wait_for" {
+	var target *p.QueryTarget
+	var state *p.QueryState
+	var until string
+	switch q.Tool {
+	case "wait_for":
+		w, _ := p.DecodeWaitFor(q.Args)
+		target, state, until = w.Target, w.State, w.EffectiveUntil()
+	case "inspect":
+		i, _ := p.DecodeInspect(q.Args)
+		target, state = i.Target, i.State
+	default:
 		return struct{}{}
 	}
-	w, _ := p.DecodeWaitFor(q.Args)
-	matches := make([][]string, len(q.Frames))
-	for i, fields := range q.Frames {
-		if w.HasQuery && match(fields, w.Query, w.QueryMode) {
-			matches[i] = append(matches[i], "query")
-		}
-		if w.HasAbsentQuery && !match(fields, w.AbsentQuery, w.QueryMode) {
-			matches[i] = append(matches[i], "absent_query")
+	matcher, err := observation.CompileQuery(target, state)
+	if err != nil {
+		return map[string]string{"error": err.Code}
+	}
+	frames := make([]frameResult, len(q.Frames))
+	if matcher != nil {
+		for i, nodes := range q.Frames {
+			result := matcher.Evaluate(&p.ReadTree{
+				Format: "full", Scope: p.Scope, View: p.ViewCompact,
+				Root: &p.ReadNode{Ref: "n1", Role: p.RoleRoot, Children: nodes},
+			})
+			frames[i] = frameResult{
+				Condition: result.Condition(until), Readable: result.Readable,
+				Matches: result.Matches, Total: result.Total, TargetTotal: result.TargetTotal,
+				Unknown: result.Unknown, UnknownTotal: result.UnknownTotal,
+			}
 		}
 	}
-	return map[string]any{"matches": matches}
+	return map[string]any{"frames": frames}
 }
 
 func main() {

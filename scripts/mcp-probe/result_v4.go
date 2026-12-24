@@ -143,6 +143,9 @@ func decodeResultText(text string) (*decodedTextResult, *checkError) {
 		return nil, failure
 	}
 
+	if failure := checkQueryFacts(parser.object, true); failure != nil {
+		return nil, failure
+	}
 	if failure := checkObservationChanges(parser.object); failure != nil {
 		return nil, failure
 	}
@@ -317,7 +320,7 @@ func v4Split(rest string) ([]string, *checkError) {
 
 func isV4BlockHeader(line string) bool {
 	for _, prefix := range []string{
-		treeBlockPrefix, "inspect v4 ", "shell v2 ", "shell v1 ", "timeline v1 ",
+		treeBlockPrefix, "inspect v5 ", "shell v2 ", "shell v1 ", "timeline v1 ",
 		"app_items v1 ", "app_tasks v1 ",
 	} {
 		if strings.HasPrefix(line, prefix) {
@@ -350,7 +353,7 @@ func (p *v4Parser) decodeBlock(lines []string, start int) (int, *checkError) {
 		}
 		p.haveTreeBlock = true
 		return decodeTreeBlock(lines, start, p.object, p.seen)
-	case strings.HasPrefix(line, "inspect v4 "):
+	case strings.HasPrefix(line, "inspect v5 "):
 		if failure := p.enter(16); failure != nil {
 			return 0, failure
 		}
@@ -1923,64 +1926,6 @@ func (p *v4Parser) decodeActWatch(line string) *checkError {
 		watch["summary"] = summary
 	}
 	return p.set([]string{"act_watch"}, watch)
-}
-
-func (p *v4Parser) decodeWait(line string) *checkError {
-	tokens, failure := v4Tokens(line, "wait ")
-	if failure != nil {
-		return failure
-	}
-	if len(tokens) == 0 {
-		return failf("text_result_wait_invalid")
-	}
-	order := map[string]int{"trigger": 0, "matched": 1, "elapsed": 2}
-	last := -1
-	var trigger string
-	var elapsed int64
-	haveElapsed := false
-	for _, token := range tokens {
-		key, value, found := strings.Cut(token, "=")
-		rank, known := order[key]
-		if !found || !known || rank <= last || value == "" {
-			return failf("text_result_wait_invalid")
-		}
-		last = rank
-		switch key {
-		case "trigger":
-			if !resultToken(value) {
-				return failf("text_result_wait_invalid")
-			}
-			trigger = value
-		case "matched":
-			matched := make([]any, 0)
-			for _, item := range strings.Split(value, ",") {
-				if !resultToken(item) {
-					return failf("text_result_wait_invalid")
-				}
-				matched = append(matched, item)
-			}
-			if failure := p.set([]string{"wait", "matched"}, matched); failure != nil {
-				return failure
-			}
-		case "elapsed":
-			if !strings.HasSuffix(value, "ms") {
-				return failf("text_result_wait_invalid")
-			}
-			parsed, err := strconv.ParseInt(strings.TrimSuffix(value, "ms"), 10, 64)
-			if err != nil || parsed < 0 {
-				return failf("text_result_wait_invalid")
-			}
-			elapsed = parsed
-			haveElapsed = true
-		}
-	}
-	if trigger == "" || !haveElapsed {
-		return failf("text_result_wait_invalid")
-	}
-	if failure := p.set([]string{"wait", "trigger"}, trigger); failure != nil {
-		return failure
-	}
-	return p.set([]string{"wait", "elapsed_ms"}, elapsed)
 }
 
 func (p *v4Parser) decodeDiagnosis(line string) *checkError {

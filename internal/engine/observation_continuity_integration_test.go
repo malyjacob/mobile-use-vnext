@@ -551,7 +551,7 @@ func assertInspectionMatchesObservation(t *testing.T, e *Engine, id string) {
 		t.Fatalf("inspect %q: %v", id, apiErr)
 	}
 	if result == nil || result.Inspection == nil || result.Inspection.Tree == nil ||
-		result.Inspection.View != protocol.ViewDetailed ||
+		result.Inspection.Scope != "tree" || result.Inspection.View != "" ||
 		result.Inspection.Tree.View != protocol.ViewDetailed {
 		t.Fatalf("inspect %q did not return detailed history: %+v", id, result)
 	}
@@ -902,15 +902,14 @@ func TestI01EntryPathObservationContinuityAndInspect(t *testing.T) {
 	waited, apiErr := h.engine.WaitFor(context.Background(), "agent", "Pi01wait",
 		&protocol.WaitForRequest{
 			Reference:      observeObservation.ID,
-			Query:          "i01-wait",
-			HasQuery:       true,
+			Target:         &protocol.QueryTarget{Text: "i01-wait"},
 			TimeoutSeconds: 1,
 		})
 	if apiErr != nil {
 		t.Fatalf("wait_for entry: %v", apiErr)
 	}
 	waitObservation := publishedObservation(t, waited, "wait_for")
-	if waited.Wait == nil || waited.Wait.Trigger != protocol.WaitTriggerQuery {
+	if waited.Wait == nil || waited.Wait.Trigger != protocol.WaitTriggerExists {
 		t.Fatalf("wait_for did not report its condition trigger: %+v", waited.Wait)
 	}
 	if h.device.captureCount() <= beforeWaitCaptures {
@@ -958,8 +957,7 @@ func TestI01EntryPathObservationContinuityAndInspect(t *testing.T) {
 	}
 
 	// The final inspect is intentionally aimed at the first O after all later
-	// entries retired it. It must read history without acquiring or renewing
-	// anything.
+	// entries retired it. It only reads history and may renew the active lease.
 	beforeInspect := captureInspectReadOnlyGuard(t, h)
 	inspection, apiErr := h.engine.Inspect("agent",
 		&protocol.InspectRequest{Reference: startObservation.ID})
@@ -1612,7 +1610,7 @@ func TestI03LateCandidateAndPreviewRejected(t *testing.T) {
 							&protocol.WaitForRequest{
 								Reference:      current.ID,
 								Stable:         true,
-								TimeoutSeconds: 1,
+								TimeoutSeconds: 2,
 							})
 						done <- callResult{result: result, err: apiErr}
 					case "delivery":

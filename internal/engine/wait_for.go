@@ -3,11 +3,11 @@ package engine
 import (
 	"context"
 	"encoding/base64"
-	"regexp"
 	"time"
 
 	"github.com/malyjacob/mobile-use-vnext/internal/device"
 	"github.com/malyjacob/mobile-use-vnext/internal/eventlog"
+	"github.com/malyjacob/mobile-use-vnext/internal/observation"
 	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
 )
 
@@ -39,7 +39,7 @@ type waitFrame struct {
 type waitFrameSource string
 
 const (
-	// waitFrameMatched is the frame that satisfied a literal condition or the
+	// waitFrameMatched is the frame that satisfied a target condition or the
 	// stability gate during the waiting phase.
 	waitFrameMatched waitFrameSource = "matched"
 	// waitFrameTerminalReuse is the last successful poll frame, published
@@ -76,89 +76,10 @@ type waitRun struct {
 type waitPublication struct {
 	public  *protocol.Observation
 	quality *protocol.Quality
-	matched []string
+	compact *protocol.ReadTree
 }
 
-// waitMatcher is the immutable condition matcher of one wait. Literal mode
-// keeps the existing folded substring comparison; regex mode keeps one
-// compiled RE2 expression per supplied condition. The matcher is built once at
-// admission, before the work position, and is never mutated during the wait.
-type waitMatcher struct {
-	regex        bool
-	hasQuery     bool
-	hasAbsent    bool
-	foldedQuery  string
-	foldedAbsent string
-	queryRE      *regexp.Regexp
-	absentRE     *regexp.Regexp
-}
-
-// newWaitMatcher applies the mode and compiles regex conditions once. The
-// decoder already admitted the same expressions; this is the engine's defence
-// for direct callers.
-func newWaitMatcher(req *protocol.WaitForRequest) (*waitMatcher, *protocol.APIError) {
-	mode, apiErr := req.EffectiveQueryMode()
-	if apiErr != nil {
-		return nil, apiErr
-	}
-	matcher := &waitMatcher{
-		regex:    mode == protocol.QueryModeRegex,
-		hasQuery: req.HasQuery, hasAbsent: req.HasAbsentQuery,
-	}
-	if !matcher.regex {
-		matcher.foldedQuery = foldText(req.Query)
-		matcher.foldedAbsent = foldText(req.AbsentQuery)
-		return matcher, nil
-	}
-	if req.HasQuery {
-		compiled, apiErr := protocol.CompileWaitQuery("query", req.Query)
-		if apiErr != nil {
-			return nil, apiErr
-		}
-		matcher.queryRE = compiled
-	}
-	if req.HasAbsentQuery {
-		compiled, apiErr := protocol.CompileWaitQuery("absent_query", req.AbsentQuery)
-		if apiErr != nil {
-			return nil, apiErr
-		}
-		matcher.absentRE = compiled
-	}
-	return matcher, nil
-}
-
-func (m *waitMatcher) queryMatches(tree *protocol.Tree) bool {
-	if m.regex {
-		return treeMatchesRegex(tree, m.queryRE)
-	}
-	return treeMatchesFolded(tree, m.foldedQuery)
-}
-
-func (m *waitMatcher) absentMatches(tree *protocol.Tree) bool {
-	if m.regex {
-		return treeMatchesRegex(tree, m.absentRE)
-	}
-	return treeMatchesFolded(tree, m.foldedAbsent)
-}
-
-// waitConditionsConflict reports the two conditions that name the same frame.
-// The raw equality is refused in both modes. Folding is only valid for literals:
-// it would rewrite regex escapes such as \D and \d into the same condition.
-func waitConditionsConflict(req *protocol.WaitForRequest) bool {
-	if !req.HasQuery || !req.HasAbsentQuery {
-		return false
-	}
-	if req.Query == req.AbsentQuery {
-		return true
-	}
-	mode, apiErr := req.EffectiveQueryMode()
-	if apiErr != nil || mode == protocol.QueryModeRegex {
-		return false
-	}
-	return foldText(req.Query) == foldText(req.AbsentQuery)
-}
-
-// WaitFor waits for a condition (literal or RE2) or a fixed stability gate on
+// WaitFor waits for a compact target or a fixed stability gate on
 // the current ordinary work flow and then delivers one new observation.
 //
 // The waiting phase never publishes: it only samples the target display in
@@ -179,21 +100,15 @@ func (e *Engine) WaitFor(ctx context.Context, agent, p string,
 	}
 	defer func() { e.applyFrozenResult(op, &finalResult) }()
 	e.setOperationReference(op, referenceKind(req.Reference))
-	e.setControlActivity(op, controlWaitActivity(req))
-
-	// A condition and its own negation name the same frame. The wire-level
-	// equality is already refused by the decoder; the folded equality is the
-	// same contradiction written differently. Regex patterns are only compared
-	// literally because folding would rewrite their escapes.
-	if waitConditionsConflict(req) {
-		return e.finishObserveError(op, "admission",
-			protocol.Invalid("query 与 absent_query 是同一条件")), nil
+	if apiErr := req.ValidateOptions(); apiErr != nil {
+		return e.finishObserveError(op, "admission", apiErr), nil
 	}
-	matcher, matcherErr := newWaitMatcher(req)
+	matcher, matcherErr := observation.CompileQuery(req.Target, req.State)
 	if matcherErr != nil {
 		return e.finishObserveError(op, "admission", matcherErr), nil
 	}
 
+	e.setControlActivity(op, controlWaitActivity(req))
 	timeout := time.Duration(req.TimeoutSeconds) * time.Second
 	work, forceFull, admissionErr := e.acquireWaitWork(op, agent, req.Reference, ctx, timeout)
 	if admissionErr != nil {
@@ -235,7 +150,7 @@ func (e *Engine) WaitFor(ctx context.Context, agent, p string,
 	}
 	captureCtx, captureCancel := context.WithTimeout(work.Ctx, waitCaptureReserve)
 	publication, captureErr := e.completeWaitCapture(captureCtx, work, session, candidate,
-		req, matcher, run, trigger, source, forceFull)
+		req, run, source, forceFull)
 	captureCancel()
 	// T2: the elapsed fact covers admission through publication, including the
 	// verification acquisition.
@@ -268,8 +183,22 @@ func (e *Engine) WaitFor(ctx context.Context, agent, p string,
 		return result, nil
 	}
 	result.Observation = publication.public
-	if len(publication.matched) > 0 {
-		wait.Matched = publication.matched
+	if matcher != nil {
+		// The winning historical baseline may have renumbered the preview.
+		// Only the compact snapshot actually bound to this O can supply refs.
+		q := matcher.Evaluate(publication.compact)
+		wait.ObservationID = publication.public.ID
+		wait.Condition = q.Condition(req.EffectiveUntil())
+		if q.Readable {
+			wait.Matches, wait.Total = q.Matches, new(q.Total)
+			if req.State != nil {
+				wait.TargetTotal = new(q.TargetTotal)
+			}
+			if q.UnknownTotal > 0 {
+				wait.Unknown, wait.UnknownTotal = q.Unknown, new(q.UnknownTotal)
+			}
+			wait.Truncated = q.Total > len(q.Matches) || q.UnknownTotal > len(q.Unknown)
+		}
 	}
 	result.Wait = wait
 	e.setOperationWait(op, wait)
@@ -290,16 +219,15 @@ func (e *Engine) WaitFor(ctx context.Context, agent, p string,
 // last attempt failed returns a nil candidate, which the verification
 // acquisition re-reads exactly once.
 func (e *Engine) pollWaitConditions(work *workState, session *sessionState,
-	req *protocol.WaitForRequest, matcher *waitMatcher, run *waitRun, deadline time.Time) (string, *waitFrame, *protocol.APIError) {
+	req *protocol.WaitForRequest, matcher *observation.Query, run *waitRun, deadline time.Time) (string, *waitFrame, *protocol.APIError) {
 	policy := e.cfg.Wait
-	conditioned := req.HasQuery || req.HasAbsentQuery
+	conditioned := matcher != nil
 	if !conditioned && !req.Stable {
 		// Pure sleep: one terminal acquisition is the only device work.
 		if !pauseInterruptible(work.Ctx, time.Until(deadline)) {
 			return "", nil, stoppedWaitError()
 		}
-		run.stopReason = protocol.QualityStopTimeout
-		return protocol.WaitTriggerTimeout, nil, nil
+		return protocol.WaitTriggerElapsed, nil, nil
 	}
 	failStreak := 0
 	for {
@@ -384,27 +312,27 @@ func (e *Engine) pollWaitConditions(work *workState, session *sessionState,
 		// replaced on every readable frame and cleared on every failure above.
 		run.lastFrame = frame
 
-		readable := hasReadableContent(frame.tree)
-		queryHit := matcher.hasQuery && readable && matcher.queryMatches(frame.tree)
-		absentHit := matcher.hasAbsent && readable && !matcher.absentMatches(frame.tree)
-		stableHit := run.consecutive >= policy.StableFrames
-		switch {
-		case req.Stable && conditioned:
-			// The gate: the condition must still hold on a frame that also
-			// completes the fixed number of consecutive equal frames.
-			if !conditionHit(queryHit, absentHit) || !stableHit {
-				break
-			}
-			return waitConditionTrigger(queryHit, absentHit), frame, nil
-		case req.Stable:
-			if stableHit {
+		// Stability counts all good frames. Only the current frame needs to
+		// satisfy the target, so there is no query work before the gate opens.
+		if !req.Stable || run.consecutive >= policy.StableFrames {
+			if !conditioned {
 				run.stopReason = protocol.QualityStopStable
 				return protocol.WaitTriggerStable, frame, nil
 			}
-		default:
-			if conditionHit(queryHit, absentHit) {
+			if work.Ctx.Err() != nil {
+				return "", nil, stoppedWaitError()
+			}
+			q, err := matcher.EvaluateContext(work.Ctx, observation.ProjectCompactTree(frame.tree))
+			if err != nil || work.Ctx.Err() != nil {
+				return "", nil, stoppedWaitError()
+			}
+			if time.Until(deadline) <= 0 {
+				run.stopReason = protocol.QualityStopTimeout
+				return protocol.WaitTriggerTimeout, e.terminalReuse(run), nil
+			}
+			if q.Condition(req.EffectiveUntil()) == protocol.WaitConditionMet {
 				run.stopReason = protocol.QualityStopCondition
-				return waitConditionTrigger(queryHit, absentHit), frame, nil
+				return req.EffectiveUntil(), frame, nil
 			}
 		}
 
@@ -487,7 +415,7 @@ func (e *Engine) sampleWaitFrame(work *workState, session *sessionState,
 // sources share projectCapture and the single publishTreeAttempt commit gate.
 func (e *Engine) completeWaitCapture(ctx context.Context, work *workState,
 	session *sessionState, candidate *waitFrame, req *protocol.WaitForRequest,
-	matcher *waitMatcher, run *waitRun, trigger string, source waitFrameSource,
+	run *waitRun, source waitFrameSource,
 	forceFull bool) (*waitPublication, *protocol.APIError) {
 	const phase = "wait_for"
 	publication := &waitPublication{}
@@ -597,14 +525,14 @@ func (e *Engine) completeWaitCapture(ctx context.Context, work *workState,
 	if attempt.meta != nil && attempt.source.CapturedAt.Before(base) {
 		base = attempt.source.CapturedAt
 	}
-	publication.matched = waitMatched(tree.projection.Tree, matcher, trigger)
-	public, _, publishErr := e.publishTreeAttempt(work, session, phase, tree, base,
+	public, obs, publishErr := e.publishTreeAttempt(work, session, phase, tree, base,
 		treeSelection{forceFull: forceFull || req.Full}, status, image, publication.quality, nil)
 	e.logQuality(work.OperationID, phase, public, publication.quality)
 	if publishErr != nil {
 		return publication, publishErr
 	}
 	publication.public = public
+	publication.compact = obs.Compact
 	return publication, nil
 }
 
@@ -724,119 +652,6 @@ func waitQualityOf(policy WaitPolicy, run *waitRun, source waitFrameSource) *pro
 			StopReason: stopReason,
 		}
 	}
-}
-
-// waitMatched reports which single-frame conditions hold on the published frame,
-// in the fixed public order. A temporal fact is never mixed in; the stability
-// result is expressed by observation.quality alone.
-func waitMatched(tree *protocol.Tree, matcher *waitMatcher, trigger string) []string {
-	var matched []string
-	if tree != nil && hasReadableContent(tree) {
-		if matcher.hasQuery && matcher.queryMatches(tree) {
-			matched = append(matched, protocol.WaitTriggerQuery)
-		}
-		if matcher.hasAbsent && !matcher.absentMatches(tree) {
-			matched = append(matched, protocol.WaitTriggerAbsentQuery)
-		}
-	}
-	if trigger == protocol.WaitTriggerTimeout {
-		matched = append(matched, protocol.WaitTriggerTimeout)
-	}
-	return matched
-}
-
-// conditionHit reports whether one of the two conditions holds. The two are
-// independent observations, not complements of each other.
-func conditionHit(queryHit, absentHit bool) bool { return queryHit || absentHit }
-
-// waitConditionTrigger resolves the fixed priority of the two conditions.
-func waitConditionTrigger(queryHit, absentHit bool) string {
-	if queryHit {
-		return protocol.WaitTriggerQuery
-	}
-	if absentHit {
-		return protocol.WaitTriggerAbsentQuery
-	}
-	return protocol.WaitTriggerTimeout
-}
-
-// hasReadableContent is the minimum reading evidence of one frame: at least one
-// published content node besides the synthetic root. A frame that only carries
-// the empty root of an activity transition is not a finished page, so an
-// absent-condition wait never fires on it.
-func hasReadableContent(tree *protocol.Tree) bool {
-	if tree == nil {
-		return false
-	}
-	return hasContentNode(tree.Root)
-}
-
-func hasContentNode(node *protocol.Node) bool {
-	if node == nil {
-		return false
-	}
-	for _, child := range node.Children {
-		if child == nil {
-			continue
-		}
-		// Context nodes exist for reading ancestry only: no geometry, no
-		// capability and no readable content of their own.
-		if !child.Context {
-			return true
-		}
-		if hasContentNode(child) {
-			return true
-		}
-	}
-	return false
-}
-
-// treeMatchesFolded is one literal casefolded substring search over the published
-// labels, values, hints and resources of a whole public tree.
-func treeMatchesFolded(tree *protocol.Tree, folded string) bool {
-	if tree == nil {
-		return false
-	}
-	return nodeMatchesFolded(tree.Root, folded)
-}
-
-func nodeMatchesFolded(node *protocol.Node, folded string) bool {
-	if node == nil || folded == "" {
-		return false
-	}
-	if nodeMatchesQuery(node, folded) {
-		return true
-	}
-	for _, child := range node.Children {
-		if nodeMatchesFolded(child, folded) {
-			return true
-		}
-	}
-	return false
-}
-
-// treeMatchesRegex is one unanchored RE2 search over the published labels,
-// values, hints and resources of a whole public tree.
-func treeMatchesRegex(tree *protocol.Tree, expression *regexp.Regexp) bool {
-	if tree == nil || expression == nil {
-		return false
-	}
-	return nodeMatchesRegex(tree.Root, expression)
-}
-
-func nodeMatchesRegex(node *protocol.Node, expression *regexp.Regexp) bool {
-	if node == nil {
-		return false
-	}
-	if nodeMatchesAnyField(node, expression.MatchString) {
-		return true
-	}
-	for _, child := range node.Children {
-		if nodeMatchesRegex(child, expression) {
-			return true
-		}
-	}
-	return false
 }
 
 // encodeBase64 is the transport carrier of one already-encoded image.

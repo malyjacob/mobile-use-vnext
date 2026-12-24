@@ -237,9 +237,9 @@ def check_initial_fixture(scene, f, disp):
 
 
 def inspect_target(invoke, obs_id, target):
-    resp = invoke("inspect", reference=obs_id, node=target["ref"])
+    resp = invoke("inspect", reference=obs_id, ref=target["ref"])
     insp = resp.get("inspection") or {}
-    root = insp.get("root") or {}
+    root = (insp.get("blocks") or [{}])[0].get("root") or {}
     if insp.get("view") != "detailed" or root.get("ref") != target["ref"] or "swipe" not in (root.get("actions") or []):
         raise RuntimeError("inspect_mismatch", target.get("role"))
 
@@ -315,8 +315,8 @@ def assert_case(scene, amount, resp, after, target, orig_refs, risk_ref, before_
             if fresh_obs and details.get("blocking_refs"):
                 if fresh_obs.get("id") and invoke is not None:
                     for bref in details["blocking_refs"]:
-                        insp = invoke("inspect", reference=fresh_obs["id"], node=bref)
-                        root = (insp.get("inspection") or {}).get("root") or {}
+                        insp = invoke("inspect", reference=fresh_obs["id"], ref=bref)
+                        root = ((insp.get("inspection") or {}).get("blocks") or [{}])[0].get("root") or {}
                         if root.get("ref") != bref:
                             raise RuntimeError("blocking_refs_not_in_fresh_obs", case_id)
                 elif (fresh_obs.get("tree") or {}).get("root"):

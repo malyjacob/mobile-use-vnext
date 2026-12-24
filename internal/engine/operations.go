@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -481,6 +482,24 @@ func (e *Engine) setWorkPhase(work *workState, phase string) {
 	e.mu.Unlock()
 }
 
+// The two bounded prefixes and counts belong to P. In particular, [] is a
+// readable zero-match frame and must survive both storage and replay.
+func cloneWaitResult(wait *protocol.WaitResult) *protocol.WaitResult {
+	out := *wait
+	out.Matches = slices.Clone(wait.Matches)
+	out.Unknown = slices.Clone(wait.Unknown)
+	if wait.Total != nil {
+		out.Total = new(*wait.Total)
+	}
+	if wait.TargetTotal != nil {
+		out.TargetTotal = new(*wait.TargetTotal)
+	}
+	if wait.UnknownTotal != nil {
+		out.UnknownTotal = new(*wait.UnknownTotal)
+	}
+	return &out
+}
+
 // setOperationWait saves the bounded condition-wait outcome of one operation.
 // The write is conditional: a finished or frozen operation never accepts a
 // later value, so a late phase-C result can never rewrite a closed P.
@@ -493,11 +512,7 @@ func (e *Engine) setOperationWait(op *operationState, wait *protocol.WaitResult)
 	if op.State != OperationRunning {
 		return false
 	}
-	saved := *wait
-	if len(wait.Matched) > 0 {
-		saved.Matched = append([]string(nil), wait.Matched...)
-	}
-	op.Wait = &saved
+	op.Wait = cloneWaitResult(wait)
 	return true
 }
 

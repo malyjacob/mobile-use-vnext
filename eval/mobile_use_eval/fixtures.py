@@ -610,7 +610,7 @@ def build_task_specs(device_date: date | str | None = None) -> dict[str, TaskSpe
             working_limit_s=180,
             prompt=(
                 f"请在虚拟屏中打开 Markor（{PKG_MARKOR}）并打开 `{M03_FILENAME}`（只读查看，切勿修改文件内容）。\n"
-                "注意：若首段在界面树中显示 truncated=true，请使用 inspect(node=...) 查看完整首段，并向下滚动阅读至文档末尾。\n"
+                "注意：若首段在界面树中显示 truncated=true，请使用 inspect(reference=..., ref=...) 查看完整首段，并向下滚动阅读至文档末尾。\n"
                 "请在最终回答中严格按以下三行格式输出提取结果：\n"
                 "项目代号: <值>\n"
                 "最终核验码: <值>\n"

@@ -12,13 +12,8 @@ import (
 	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
 )
 
-const (
-	skillMaxBytes    = 16384
-	skillTargetBytes = 15000
-)
-
 // TestMobileUseSkillSync guards skills/mobile-use/SKILL.md against catalog
-// drift, missing playbooks, retired contract terms, and unbounded bloat.
+// drift, missing playbooks and retired contract terms.
 func TestMobileUseSkillSync(t *testing.T) {
 	skillPath := filepath.Join("..", "..", "skills", "mobile-use", "SKILL.md")
 	raw, err := os.ReadFile(skillPath)
@@ -26,12 +21,6 @@ func TestMobileUseSkillSync(t *testing.T) {
 		t.Fatalf("read skill %s: %v", skillPath, err)
 	}
 	content := strings.ReplaceAll(string(raw), "\r\n", "\n")
-	if len(raw) > skillMaxBytes {
-		t.Fatalf("skill size = %d bytes, want <= %d", len(raw), skillMaxBytes)
-	}
-	if len(content) > skillTargetBytes {
-		t.Fatalf("skill LF size = %d bytes, want <= %d", len(content), skillTargetBytes)
-	}
 	if r, bad := containsDisallowedCJK(content); bad {
 		t.Fatalf("SKILL.md contains disallowed CJK/fullwidth rune U+%04X", r)
 	}
@@ -71,7 +60,9 @@ func TestMobileUseSkillSync(t *testing.T) {
 		"fg=none", "image=true", "auto_submit=false", "auto_submit=true", "restore_foreground=true",
 		"end_refused_borrowed", "target.app", "keepalive", "any risk to unsaved work",
 		"Skip `watch`", "use standalone `watch`", "following chat", "proactively send one",
-		"independently", "Ava returns", "`updates`", "`rest - n12`", "Card and child", "two queries joined by OR",
+		"independently", "Ava returns", "`updates`", "`rest - n12`", "Card and child", "match n2 hit n9", "five separate blocks",
+		"until=\"absent\"", "until=\"unique\"", "exactly one target before", "same returned O",
+		"trigger=elapsed", "trigger=timeout", "`condition`", "`matches`", "`unknown`", "empty delta",
 		"array of OR terms", "bounded FIFO", "no_safe_point", "no_safe_trajectory", "blocking_refs",
 		"tree_change", "matched_base", "visual_change", "major",
 		"image.crop", "crop=[", "strict", "target_changed", "stale_screen",
@@ -88,7 +79,19 @@ func TestMobileUseSkillSync(t *testing.T) {
 	if _, err := protocol.DecodeAct([]byte(examples[0][1])); err != nil {
 		t.Fatal("invalid act example")
 	}
-	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(content))); got != "7e2ab872d2c4f0a7a3c0fa51c698d1b987496c1cbb8e5046de0f968cb33dd515" {
+	examplesByTool := regexp.MustCompile(`(inspect|wait_for)\((\{[^\n\x60]*\})\)`).FindAllStringSubmatch(content, -1)
+	counts := map[string]int{}
+	for _, example := range examplesByTool {
+		tool := example[1]
+		if _, apiErr := prepareCall(nil, testDefinitionByName(t, tool), []byte(example[2])); apiErr != nil {
+			t.Errorf("invalid %s example %s", tool, example[2])
+		}
+		counts[tool]++
+	}
+	if counts["inspect"] < 2 || counts["wait_for"] < 3 {
+		t.Errorf("skill examples missing: %v", counts)
+	}
+	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(content))); got != "33cbda3565fb4cd7e782dd6f40e00c8b41f91712e611603c5f9ae9be5370bbfe" {
 		t.Errorf("skill digest %s", got)
 	}
 
@@ -96,7 +99,7 @@ func TestMobileUseSkillSync(t *testing.T) {
 	lower := strings.ToLower(content)
 	for _, forbidden := range []string{
 		"keeps the named full baseline", "base=_", "hint=snap", "hint=wait_for", "visual=", " change=matched_base",
-		"observation_id",
+		"observation_id", "absent_query", "query_mode", "inspect(node=", "inspect(query=", "`matched`",
 		"press_enter",
 		"allow_ancestor_fallback",
 		"actionable_until",

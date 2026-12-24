@@ -522,7 +522,7 @@ func (f *fakeAdapter) render(payload map[string]any, isError, withImage bool) *s
 	}
 	text := fakeResultText(textPayload, isError)
 	if f.legacyInspect {
-		text = strings.ReplaceAll(text, "inspect v4 ", "inspect v2 ")
+		text = strings.ReplaceAll(text, "inspect v5 ", "inspect v2 ")
 	}
 	if f.omitInspectBlock {
 		text = omitFakeInspectBlock(text, payload)
@@ -619,7 +619,7 @@ func (f *fakeAdapter) handle(ctx context.Context, name string, request *sdk.Call
 			"operation_id": f.nextID("P"),
 			"observation":  observation,
 			"wait": map[string]any{
-				"trigger": waitTriggerTimeout, "matched": []any{waitTriggerTimeout},
+				"trigger":    waitTriggerElapsed,
 				"elapsed_ms": 1000,
 			},
 		}, false, false), nil
@@ -649,7 +649,7 @@ func (f *fakeAdapter) handle(ctx context.Context, name string, request *sdk.Call
 			}), nil
 		}
 		text := "inspection.observation_id=" + observationID +
-			"\n\ninspect v4 scope=tree observation=" + observationID +
+			"\n\ninspect v5 scope=tree observation=" + observationID +
 			" revision=2 captured_at=2026-01-01T00:00:00Z" +
 			" tree_scope=reported_visible_with_context view=detailed nodes=1 entries=1\n" +
 			"\n" +
@@ -1402,7 +1402,7 @@ func writeFakeInspection(builder *strings.Builder, value any) {
 	scope, _ := inspection["scope"].(string)
 	revision, _ := inspection["revision"].(int)
 	capturedAt, _ := inspection["captured_at"].(string)
-	block := "inspect v4 scope=" + scope +
+	block := "inspect v5 scope=" + scope +
 		" observation=" + observationID +
 		" revision=" + strconv.Itoa(revision) +
 		" captured_at=" + capturedAt +
@@ -1421,7 +1421,7 @@ func omitFakeInspectBlock(text string, payload map[string]any) string {
 	filtered := make([]string, 0, len(lines))
 	skipping := false
 	for _, line := range lines {
-		if strings.HasPrefix(line, "inspect v4 ") {
+		if strings.HasPrefix(line, "inspect v5 ") {
 			if len(filtered) > 0 && filtered[len(filtered)-1] == "" {
 				filtered = filtered[:len(filtered)-1]
 			}
@@ -1690,18 +1690,7 @@ func writeFakeShell(builder *strings.Builder, value any) {
 func writeFakeWait(builder *strings.Builder, wait map[string]any) {
 	trigger, _ := wait["trigger"].(string)
 	builder.WriteString("wait trigger=" + trigger)
-	if matched, ok := wait["matched"].([]any); ok && len(matched) > 0 {
-		parts := make([]string, 0, len(matched))
-		for _, item := range matched {
-			parts = append(parts, item.(string))
-		}
-		builder.WriteString(" matched=" + strings.Join(parts, ","))
-	}
-	if elapsed, ok := wait["elapsed_ms"].(int64); ok {
-		builder.WriteString(" elapsed=" + strconv.FormatInt(elapsed, 10) + "ms")
-	} else if elapsed, ok := wait["elapsed_ms"].(int); ok {
-		builder.WriteString(" elapsed=" + strconv.Itoa(elapsed) + "ms")
-	}
+	builder.WriteString(" elapsed_ms=" + fmt.Sprint(wait["elapsed_ms"]))
 	builder.WriteByte('\n')
 }
 
@@ -1900,6 +1889,7 @@ func TestAdapterChecksAgainstFakeAdapter(t *testing.T) {
 				"PASS app_list_primary",
 				"PASS app_admission",
 				"PASS observe",
+				"PASS wait_for trigger=elapsed target=false",
 				"PASS snap",
 				"PASS shell_projection",
 				"PASS timeline_projection",
@@ -1911,7 +1901,7 @@ func TestAdapterChecksAgainstFakeAdapter(t *testing.T) {
 			}
 			if mode != resultModeStructured {
 				wants = append(wants, "PASS observe", "tree_block=v8",
-					"PASS inspect", "inspect_block=complete tree_block=v4")
+					"PASS inspect", "inspect_block=complete tree_block=v5")
 			}
 			for _, want := range wants {
 				if !strings.Contains(output.String(), want) {
@@ -2370,8 +2360,7 @@ func (f *fakeRecoveryService) writeWait(writer http.ResponseWriter, operationID 
 		OperationID: operationID,
 		Observation: observation,
 		Wait: &protocol.WaitResult{
-			Trigger:   protocol.WaitTriggerTimeout,
-			Matched:   []string{protocol.WaitTriggerTimeout},
+			Trigger:   protocol.WaitTriggerElapsed,
 			ElapsedMS: 1000,
 		},
 	}
@@ -2448,7 +2437,6 @@ func (f *fakeRecoveryService) writeInspect(writer http.ResponseWriter, body []by
 		Revision:      f.revision,
 		CapturedAt:    time.Now().UTC().Format(time.RFC3339Nano),
 		Scope:         "tree",
-		View:          protocol.ViewDetailed,
 		Tree:          testDetailedTree(),
 	}
 	f.mutex.Unlock()
@@ -2939,6 +2927,7 @@ func TestProbeAgainstRealAdapter(t *testing.T) {
 				"PASS app_list_primary",
 				"PASS app_admission",
 				"PASS observe",
+				"PASS wait_for trigger=elapsed target=false",
 				"PASS snap",
 				"PASS shell_projection",
 				"PASS timeline_projection",
@@ -2949,7 +2938,7 @@ func TestProbeAgainstRealAdapter(t *testing.T) {
 			}
 			if mode != resultModeStructured {
 				wants = append(wants, "PASS observe", "tree_block=v8",
-					"PASS inspect", "inspect_block=complete tree_block=v4")
+					"PASS inspect", "inspect_block=complete tree_block=v5")
 			}
 			for _, want := range wants {
 				if !strings.Contains(output.String(), want) {
@@ -3137,7 +3126,7 @@ func TestProbeAgainstRealHTTPAdapter(t *testing.T) {
 			if mode != resultModeStructured {
 				for _, want := range []string{
 					"PASS observe", "tree_block=v8",
-					"PASS inspect", "inspect_block=complete tree_block=v4",
+					"PASS inspect", "inspect_block=complete tree_block=v5",
 				} {
 					if !strings.Contains(output.String(), want) {
 						t.Fatalf("missing %q in:\n%s", want, output.String())

@@ -163,13 +163,13 @@ public final class ControlCopyTest {
     }
 
     private static void waitAndObservationCopy() {
-        String[][] waits = {{"query", "等待「首页」出现"}, {"absent_query", "等待「首页」消失"},
-                {"both", "等待「首页」等条件"}, {"stable", "等待界面稳定"}, {"timeout", "等待界面变化"},
+        String[][] waits = {{"exists", "等待目标出现"}, {"absent", "等待目标消失"},
+                {"unique", "等待唯一目标满足条件"}, {"stable", "等待界面稳定"}, {"elapsed", "定时等待"},
                 {"future_condition", "等待界面"}};
         for (String[] row : waits) {
             equal("正在" + row[1], ControlCopy.workTitle(work("wait_for", row[0], "首页")));
         }
-        ControlCopy.WorkView wait = new ControlCopy.WorkView("P1", "wait_for", null, "wait_for.poll", "query",
+        ControlCopy.WorkView wait = new ControlCopy.WorkView("P1", "wait_for", null, "wait_for.poll", "exists",
                 null, null, null, null, null, null, null, null, null, 10, null, true);
         equal("正在等待目标出现", ControlCopy.workTitle(wait));
         equal("最多等待 10 秒", ControlCopy.workDetailLine(wait));
@@ -355,7 +355,7 @@ public final class ControlCopyTest {
         }
         String[][] details = {{"effect_observed", "页面已变化"}, {"effect_not_observed", "未见变化"},
                 {"effect_unknown", "变化未确认"}, {"wait_matched", "已匹配"}, {"wait_stable", "界面已稳定"},
-                {"wait_timeout", "等待超时"}, {"shell_exited", "已退出"}, {"shell_timeout", "执行超时"},
+                {"wait_elapsed", "定时等待结束"}, {"wait_timeout", "等待超时"}, {"shell_exited", "已退出"}, {"shell_timeout", "执行超时"},
                 {"shell_cancelled", "已取消"}, {"shell_not_started", "未启动"}, {"shell_unknown", "状态未知"},
                 {"device_busy", "设备忙，未执行"}, {"session_ended", "会话已结束"}, {"stopped", "已被停止"},
                 {"control_revoked", "已被停止"}, {"permission_denied", "权限受限"},

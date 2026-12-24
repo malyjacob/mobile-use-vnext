@@ -1674,11 +1674,7 @@ func (e *Engine) operationViewLocked(op *operationState) *protocol.Result {
 	// The wait fact is one saved bounded outcome: a duplicate P or status(P)
 	// copies it and never recomputes a trigger, a match list or an elapsed time.
 	if op.Wait != nil {
-		wait := *op.Wait
-		if len(op.Wait.Matched) > 0 {
-			wait.Matched = append([]string(nil), op.Wait.Matched...)
-		}
-		result.Wait = &wait
+		result.Wait = cloneWaitResult(op.Wait)
 	}
 	if op.Watch != nil {
 		result.Watch = cloneWatchResult(op.Watch)

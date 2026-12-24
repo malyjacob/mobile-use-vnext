@@ -147,12 +147,12 @@ func TestActTreeChangeMatrix(t *testing.T) {
 			}
 			if tc.name == "button moved" {
 				for id, want := range map[string]device.Rect{before.ID: button.Bounds, result.Observation.ID: moved.Bounds} {
-					r, err := h.engine.Inspect("agent", &protocol.InspectRequest{Reference: id, Node: target.Ref, HasNode: true})
-					if err != nil || r == nil || r.Inspection == nil || r.Inspection.Root == nil {
+					r, err := h.engine.Inspect("agent", &protocol.InspectRequest{Reference: id, Ref: target.Ref})
+					if err != nil || r == nil || r.Inspection == nil || r.Inspection.Blocks[0].Root == nil {
 						t.Fatalf("inspect %s: %v", id, err)
 					}
 					rect := protocol.Bounds{Left: want.Left, Top: want.Top, Right: want.Right, Bottom: want.Bottom}
-					if !r.Inspection.Root.Bounds.Equal(protocol.KnownBounds(rect)) {
+					if !r.Inspection.Blocks[0].Root.Bounds.Equal(protocol.KnownBounds(rect)) {
 						t.Fatalf("inspect %s returned wrong historical rectangle", id)
 					}
 				}

@@ -69,10 +69,20 @@ func compactKnownDefaultState(n *protocol.ReadNode) bool {
 // pass omits names using only delivered text. A missing or degenerate root
 // rectangle skips the rules that need a screen rectangle.
 func ProjectCompactTree(t *protocol.Tree) *protocol.ReadTree {
+	return projectCompactTree(t, nil)
+}
+
+// Only text inspection asks for provenance. A label part belongs to its
+// original ref unless it was hoisted from a passive leaf. The optional map
+// then stores one source ref per delivered part, in exactly the same order.
+type labelOrigins map[string][]string
+
+func projectCompactTree(t *protocol.Tree, origins labelOrigins) *protocol.ReadTree {
 	if t == nil || t.Root == nil {
 		return nil
 	}
 	screen := newCompactProjection(t.Root)
+	screen.origins = origins
 	root := projectCompactNodes(t.Root, screen, nil)[0]
 	omitNamedResources(root)
 	return &protocol.ReadTree{
@@ -104,6 +114,7 @@ func ProjectDetailedNode(n *protocol.Node) *protocol.ReadNode {
 type compactProjection struct {
 	screen      protocol.Bounds
 	screenKnown bool
+	origins     labelOrigins
 }
 
 func newCompactProjection(root *protocol.Node) compactProjection {
@@ -208,6 +219,9 @@ func projectCompactNodes(n *protocol.Node, screen compactProjection,
 			for _, part := range child.Label {
 				if part != "" {
 					hoisted = append(hoisted, part)
+					if screen.origins != nil {
+						screen.origins[out.Ref] = append(screen.origins[out.Ref], child.Ref)
+					}
 				}
 			}
 		}

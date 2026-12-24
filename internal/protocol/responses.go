@@ -227,64 +227,46 @@ func (q *Quality) MarshalJSONTo(enc *jsontext.Encoder) error {
 	return enc.WriteToken(jsontext.EndObject)
 }
 
-// Wait trigger and matched values are a closed vocabulary. A trigger states
-// which wait branch stopped the waiting phase; a matched entry states which
-// single-frame condition actually holds on the published frame.
+// Wait triggers describe why sampling ended. Condition describes only the
+// target predicate on the published frame and may differ from the trigger.
 const (
-	WaitTriggerQuery       = "query"
-	WaitTriggerAbsentQuery = "absent_query"
-	WaitTriggerStable      = "stable"
-	WaitTriggerTimeout     = "timeout"
+	WaitTriggerExists  = "exists"
+	WaitTriggerAbsent  = "absent"
+	WaitTriggerUnique  = "unique"
+	WaitTriggerStable  = "stable"
+	WaitTriggerElapsed = "elapsed"
+	WaitTriggerTimeout = "timeout"
+
+	WaitConditionMet     = "met"
+	WaitConditionUnmet   = "unmet"
+	WaitConditionUnknown = "unknown"
 )
 
-// WaitResult is the bounded outcome fact of one condition wait. Trigger is
-// frozen before the verification acquisition; Matched lists only the
-// single-frame conditions that hold on the published frame and is omitted when
-// empty; ElapsedMS measures admission through publication.
+// WaitResult preserves the original observation binding when replayed.
+// A nil Matches means no readable target result, an empty slice means zero.
 type WaitResult struct {
-	Trigger   string
-	Matched   []string
-	ElapsedMS int64
+	Trigger       string   `json:"trigger"`
+	ObservationID string   `json:"observation_id,omitzero"`
+	Condition     string   `json:"condition,omitzero"`
+	Matches       []string `json:"matches,omitzero"`
+	Total         *int     `json:"total,omitzero"`
+	TargetTotal   *int     `json:"target_total,omitzero"`
+	Unknown       []string `json:"unknown,omitzero"`
+	UnknownTotal  *int     `json:"unknown_total,omitzero"`
+	Truncated     bool     `json:"truncated,omitzero"`
+	ElapsedMS     int64    `json:"elapsed_ms"`
 }
 
-// MarshalJSONTo writes the wait object in its fixed member order. matched is
-// never null: it is either absent or a non-empty array.
+// MarshalJSONTo checks the same bounded facts that the client decodes.
 func (w *WaitResult) MarshalJSONTo(enc *jsontext.Encoder) error {
 	if w == nil {
 		return writeNull(enc)
 	}
-	if err := enc.WriteToken(jsontext.BeginObject); err != nil {
+	if err := w.Validate(); err != nil {
 		return err
 	}
-	if err := writeName(enc, "trigger"); err != nil {
-		return err
-	}
-	if err := writeString(enc, w.Trigger); err != nil {
-		return err
-	}
-	if len(w.Matched) > 0 {
-		if err := writeName(enc, "matched"); err != nil {
-			return err
-		}
-		if err := enc.WriteToken(jsontext.BeginArray); err != nil {
-			return err
-		}
-		for _, item := range w.Matched {
-			if err := writeString(enc, item); err != nil {
-				return err
-			}
-		}
-		if err := enc.WriteToken(jsontext.EndArray); err != nil {
-			return err
-		}
-	}
-	if err := writeName(enc, "elapsed_ms"); err != nil {
-		return err
-	}
-	if err := writeInt64(enc, w.ElapsedMS); err != nil {
-		return err
-	}
-	return enc.WriteToken(jsontext.EndObject)
+	type wire WaitResult
+	return MarshalJSONTo(enc, (*wire)(w))
 }
 
 // WatchResult is the bounded multi-frame sampling fact of one watch result. It
@@ -1217,6 +1199,9 @@ type Result struct {
 
 // MarshalJSONTo writes the result fields in the fixed public order.
 func (r *Result) MarshalJSONTo(enc *jsontext.Encoder) error {
+	if err := validateWaitBinding(r.Wait, r.Observation); err != nil {
+		return err
+	}
 	if err := enc.WriteToken(jsontext.BeginObject); err != nil {
 		return err
 	}

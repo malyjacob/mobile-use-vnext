@@ -33,7 +33,13 @@ Apply each delta independently to its named full. If one renames Ava to Ben and 
 
 ## 3. Plan the evidence before the action
 
-Use `inspect` for stored detail and `observe` for fresh state. Check the returned tree first.
+Use `inspect` for stored detail and `observe` for fresh state. Check the returned tree first. If a ref is clear, use it directly. For bounds, a truncated label or an ambiguous object, use `inspect({"reference":"O1","ref":"n2"})`. You can expand a ref seen only in that O's detailed tree. Omit the ref for the whole detailed tree (up to 128 KiB). Inspect leaves input rights unchanged.
+
+Use the same `target` in `inspect` and `wait_for` to find an object in the **compact** tree. For example, `inspect({"reference":"O1","target":{"text":"City Walk","role":"button","action":"tap"}})` finds buttons showing that text with their own tap action. Supply any combination of text, role and action on one object. Text searches each displayed label, value and hint separately. It ignores case and defaults to a substring. Add `"match":"exact"` inside target for an entire segment or `"match":"regex"` for RE2. Hidden text, truncated suffixes and resource names are outside this search.
+
+If a card displays several labels, a match on any one can return the card. In `match n2 hit n9`, n2 is the matching object and n9 supplied the text. Inspect shows the original detailed subtree, plus short parent and nearby text context when available. Another match inside that subtree appears at the end of its own line. Multiple text sources still count as one object. Choose a tap target based on the intended action. A text source need not be clickable.
+
+Inspect can expand up to five separate blocks within 32 KiB. It prioritizes matches, then unknown candidates. Check `total` and `truncated`. On truncation or `inspection_too_large`, narrow the target or use a known ref on that O.
 
 After `act`, assess `tree_change` and `visual_change` separately. Animation can cause `major` after a miss. `unchanged` may hide a fine line. `matched_base` means an earlier full baseline. Never repeat an action based only on these signals. Use `wait_for` with a readiness condition for loading content. A sparse or stable tree alone cannot prove readiness.
 
@@ -62,7 +68,15 @@ At fixed frame count, raising `fps` shortens `(frames - 1) / fps`. Read returned
 
 ## 4. Wait for the condition that still matters
 
-**Example.** The user wants an export opened only after “Preparing” disappears **and** “Download” appears. A wait with `query="Download"` and `absent_query="Preparing"` can return on the first sample satisfying **either** condition. Adding `stable=true` requires stability too, leaving the two queries joined by OR.
+Use a fresh compact tree for each check. `wait_for` takes one target and an optional `state`. It cannot follow a node ref across observations.
+
+- `until="exists"` (default with a target) needs any match.
+- `until="absent"` needs a readable compact tree with no match and no unresolved candidate. The object might have disappeared entirely.
+- `until="unique"` needs exactly one target before checking its state. For example, `wait_for({"reference":"O1","target":{"text":"Sync","role":"switch"},"state":{"checked":false},"until":"unique","timeout_s":5})` will keep waiting if two switches match the name, even if just one is off.
+
+In either tool add `state` beside `target` to require known `checked`, `selected`, `enabled`, `focused` or an exact input `value`. Any definite mismatch rules an object out. Otherwise, missing evidence for a requested state means `unknown`. Treat unknown separately from false.
+
+**Example.** The user wants an export opened only after “Preparing” disappears **and** “Download” appears. Wait for the likely last signal with `wait_for({"reference":"O1","target":{"text":"Download"},"timeout_s":8})`. Check both requirements on the same returned O. If “Preparing” remains, use that new O to wait for `"target":{"text":"Preparing"},"until":"absent"` and recheck both.
 
 | Returned evidence | Decision |
 | --- | --- |
@@ -71,9 +85,9 @@ At fixed frame count, raising `fps` shortens `(frames - 1) / fps`. Read returned
 | Both requirements satisfied for the intended export | Proceed if authorized. |
 | A stable error or personal verification request | Address the blocker; more stability will not resolve it. |
 
-Alternatively, wait for the likely last signal and check both in the final tree. Recheck both after any follow-up wait instead of reusing a pair that already partially holds.
+Read `trigger`, `condition` and the new O together. `trigger=timeout` can still yield usable evidence. `condition` reports the target decision on the final frame alone. On a readable frame, `matches` and `unknown` list up to 20 refs each from that O, even for an empty delta. Use the counts for larger sets. A successful wait cannot establish the identity of an earlier object.
 
-Read `trigger`, `matched`, and the tree together. A timeout can still yield usable evidence, and a stable screen can still be intermediate. Account for elapsed time against any user deadline; use `observe(wait_ms=...)` for a single delayed check.
+`stable=true` requires three consecutive equal content summaries. Only the last sample must also satisfy the target condition. Stability alone can describe an intermediate screen. With no target or stability, `wait_for({"reference":"O1","timeout_s":3})` delays once, then captures (`trigger=elapsed`). Allow for final capture time. Use `observe(wait_ms=...)` for a short delay.
 
 ## 5. Separate writing, submitting, and verifying
 

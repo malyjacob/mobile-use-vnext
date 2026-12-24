@@ -448,8 +448,8 @@ func TestResultV4AppNewMembersAndFallback(t *testing.T) {
 }
 
 func TestResultV4WaitDiagnosisCleanupError(t *testing.T) {
-	wait := assertResultTextParity(t, []byte(`{"wait":{"trigger":"query","matched":["query","absent_query"],"elapsed_ms":1200}}`), false)
-	requireTestContains(t, wait, "wait trigger=query matched=query,absent_query elapsed=1200ms\n")
+	wait := assertResultTextParity(t, []byte(`{"wait":{"trigger":"timeout","observation_id":"O7","condition":"unmet","matches":["n4","n7"],"total":2,"target_total":4,"unknown":["n9","n10"],"unknown_total":2,"elapsed_ms":1200}}`), false)
+	requireTestContains(t, wait, "wait trigger=timeout observation=O7 condition=unmet matches=[n4 n7] total=2 target_total=4 unknown=[n9 n10] unknown_total=2 elapsed_ms=1200\n")
 
 	diagnosis := assertResultTextParity(t, []byte(`{"diagnosis":{"summary":"诊断","issues":[],`+
 		`"error_counts":{"no_safe_point":2,"uncertain":1},"timing_ms":{"capture":7},`+
@@ -473,6 +473,27 @@ func TestResultV4WaitDiagnosisCleanupError(t *testing.T) {
 		`"details":{"candidate_count":0}}}`), true)
 	requireTestContains(t, errorText, `error target_changed "a=b\n\"quoted\""`+"\n")
 	requireTestContains(t, errorText, `error.details={"candidate_count":0}`+"\n")
+}
+
+func TestResultV4WaitProofAndFallback(t *testing.T) {
+	for _, tc := range []struct{ raw, line string }{
+		{`{"wait":{"trigger":"elapsed","elapsed_ms":3010}}`, "wait trigger=elapsed elapsed_ms=3010"},
+		{`{"wait":{"trigger":"absent","observation_id":"O2","condition":"met","matches":[],"total":0,"elapsed_ms":1010}}`, "wait trigger=absent observation=O2 condition=met matches=[] total=0 elapsed_ms=1010"},
+		{`{"wait":{"trigger":"timeout","observation_id":"O3","condition":"unknown","elapsed_ms":1200}}`, "wait trigger=timeout observation=O3 condition=unknown elapsed_ms=1200"},
+		{`{"wait":{"trigger":"unique","elapsed_ms":1200}}`, "wait trigger=unique elapsed_ms=1200"},
+	} {
+		text := assertResultTextParity(t, []byte(tc.raw), false)
+		requireTestContains(t, text, "\n"+tc.line+"\n")
+	}
+	for _, raw := range []string{
+		`{"observation":{"status":"complete","id":"O1"},"wait":{"trigger":"exists","observation_id":"O2","condition":"met","matches":["n2"],"total":1,"elapsed_ms":200}}`,
+		`{"wait":{"trigger":"elapsed","matched":["timeout"],"elapsed_ms":1010}}`,
+		`{"wait":{"trigger":"timeout","observation_id":"O3","condition":"unknown","matches":[],"total":0,"unknown":["n1 n2"],"unknown_total":1,"target_total":1,"elapsed_ms":1010}}`,
+	} {
+		text := assertResultTextParity(t, []byte(raw), false)
+		requireTestContains(t, text, `json v1 path="/wait"`)
+		requireTestNotContains(t, text, "wait trigger=")
+	}
 }
 
 func TestResultV4UnknownAndInvalidTokensFallback(t *testing.T) {

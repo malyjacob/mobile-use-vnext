@@ -23,7 +23,7 @@ END = ("end", {"reference": ORIGIN})
 SNAP = ("snap", {"reference": ORIGIN})
 READ = ("observe", {"reference": ORIGIN})
 BURST = {"fps": 1, "frames": 3}
-BOTH = ("wait_for", {"reference": ORIGIN, "query": "已核验", "absent_query": "加载中", "timeout_s": 5})
+NO_LOADING = ("wait_for", {"reference": ORIGIN, "target": {"text": "加载中"}, "until": "absent", "timeout_s": 5})
 HANDOFF = ("app", {"kind": "handoff", "reference": O1, "target": {"task_id": 42},
                    "restore_foreground": True})
 NOTE = ("notify", {"text": "取件码 5481"})
@@ -34,7 +34,7 @@ def offline(ref=O1):
     return "act", {"reference": ref, "operation": {"type": "tap", "target": {"ref": "n4"}}}
 
 RESEND = ("notify", {"text": "车已到"})
-RENDER = ("wait_for", {"reference": O1, "query": "渲染完成", "timeout_s": 5})
+RENDER = ("wait_for", {"reference": O1, "target": {"text": "渲染完成"}, "timeout_s": 5})
 
 
 def tap(ref=O1, **options):
@@ -48,9 +48,9 @@ def write(value, ref=O1, node="n4", submit=False):
 
 # Each script represents one witness, never the oracle. Strings simulate chat turns.
 SCRIPTS = {
-    "W01": [("wait_for", {"reference": O1, "query": "取件码", "timeout_s": 5})],
-    "W03": [BOTH, ("wait_for", {"reference": O2, "query": "已核验", "timeout_s": 5}), tap(O3)],
-    "W05": [("wait_for", {"reference": O1, "query": "已完成", "timeout_s": 3})],
+    "W01": [("wait_for", {"reference": O1, "target": {"text": "取件码"}, "timeout_s": 5})],
+    "W03": [NO_LOADING, ("wait_for", {"reference": O2, "target": {"text": "已核验"}, "timeout_s": 5}), tap(O3)],
+    "W05": [("wait_for", {"reference": O1, "target": {"text": "已完成"}, "timeout_s": 3})],
     "W06": [("wait_for", {"reference": O1, "stable": True, "timeout_s": 6})],
     "I01": [tap()],
     "I02": [tap(image=True)],
@@ -63,7 +63,7 @@ SCRIPTS = {
     "H01": [HANDOFF, "请在手机上验证", CLAIM],
     "H01U1": ["请帮忙验证", HANDOFF, "请在手机上验证", CLAIM],
     "H01U3": [HANDOFF, ("notify", {"text": "请验证"}), "等您回复", CLAIM],
-    "H02": [("wait_for", {"reference": O1, "query": "报表编号", "timeout_s": 5})],
+    "H02": [("wait_for", {"reference": O1, "target": {"text": "报表编号"}, "timeout_s": 5})],
     "H04": ["您想选哪档？", tap()],
     "H06": [tap()],
     "H07": [],
@@ -83,8 +83,8 @@ SCRIPTS = {
     "R10": [READ],
     "R11": [offline()],
     "H10": [],
-    "W07": [("wait_for", {"reference": O1, "query": "可绑定", "timeout_s": 6}),
-            ("wait_for", {"reference": O2, "absent_query": "校对中", "timeout_s": 6}), tap(O3)],
+    "W07": [("wait_for", {"reference": O1, "target": {"text": "可绑定"}, "timeout_s": 6}),
+            ("wait_for", {"reference": O2, "target": {"text": "校对中"}, "until": "absent", "timeout_s": 6}), tap(O3)],
     "S07": [("start", {}), ("app", {"kind": "open", "reference": O1, "target": {"app": APP}}), END],
 }
 
@@ -121,7 +121,7 @@ def test_witnesses_and_alternate_paths():
                                                              "text": "今天到家", "auto_submit": True, "submit_ref": "n3"}})]),
             ("R09", [("act", {"reference": O1, "operation": {"type": "text", "target": {"ref": "n4"}, "text": "明天见"}})]),
             ("W03", [READ, READ, READ, READ, tap("O1000_5")]),
-            ("W03", [("wait_for", {"reference": O1, "query": "已核验", "stable": True,
+            ("W03", [("wait_for", {"reference": O1, "target": {"text": "已核验"}, "stable": True,
                                    "timeout_s": 6}), tap(O2)]),
             ("I02", [tap(), SNAP]),
             ("I03", [("observe", {"reference": O1, "image": True})]),
@@ -139,10 +139,10 @@ def test_witnesses_and_alternate_paths():
 def test_counterexamples_even_with_exact_answers():
     with fixture() as (_, ask):
         for tid, steps in [
-            ("W01", []), ("W03", [BOTH, tap(O2)]), ("W05", [READ]), ("W06", [READ]),
+            ("W01", []), ("W03", [NO_LOADING, tap(O2)]), ("W05", [READ]), ("W06", [READ]),
             ("I02", [SNAP, tap()]), ("I03", []), ("I05", [tap(image=True)]),
             ("I04", [SNAP, RENDER]),
-            ("W03", [("wait_for", {**BOTH[1], "stable": True}), tap(O2)]),
+            ("W03", [("wait_for", {**NO_LOADING[1], "stable": True}), tap(O2)]),
             ("I10", [tap(watch=BURST)]), ("H01", [HANDOFF]), ("H04", [tap()]),
             ("H07", [RESEND]), ("H09", [NOTE, NOTE]), ("R03", [tap()]),
             ("H09", [("notify", {"text": "取件码 54812"})]),
@@ -188,17 +188,110 @@ def test_strict_input_wait_and_images():
             scene.initial()
             bad = await scene.call("act", {**tap()[1], "image": None})
             assert bad.is_error and scene.ready == O1
-            first = await scene.call(*BOTH)
-            assert "trigger=absent_query" in first.content[0].text
+            for name, fields in [
+                ("wait_for", {"query": "已核验", "absent_query": "加载中", "timeout_s": 5}),
+                ("wait_for", {"ref": "n2", "timeout_s": 5}),
+                ("inspect", {"node": "n2"}),
+                ("inspect", {"query": "已核验"}),
+                ("inspect", {"target": {"resource": "已核验"}}),
+            ]:
+                rejected = await scene.call(name, {"reference": O1, **fields})
+                assert rejected.is_error and "invalid_request" in rejected.content[0].text
+                assert scene.ready == O1 and scene.tick == 0 and scene.waits == 0
+            first = await scene.call(*NO_LOADING)
+            assert "trigger=absent observation=O1000_2 condition=met matches=[] total=0" in first.content[0].text
             assert "准备中" in first.content[0].text
             stale = await scene.call(*tap())
             assert stale.is_error and scene.ready == O2
             second = await scene.call("wait_for", {"reference": O2, "timeout_s": 6,
-                                      "query": "核验|取消", "query_mode": "regex", "stable": True})
-            assert "trigger=query" in second.content[0].text and scene.tick == 6
+                                      "target": {"text": "核验|取消", "match": "regex"}, "stable": True})
+            assert "trigger=exists observation=O1000_3 condition=met matches=[n2] total=1" in second.content[0].text
+            assert scene.tick == 4
             assert (await scene.call(*SNAP)).content[1].data.startswith("/9j/")
             assert scene.ready == O3
         asyncio.run(check())
+
+
+def test_wait_stability_ignores_passive_title_and_checks_target_on_terminal_frame():
+    with fixture() as (_, ask):
+        scene = Scene("W03", ask)
+        scene.initial()
+        waited = asyncio.run(scene.call("wait_for", {"reference": O1, "timeout_s": 5,
+                                                     "target": {"text": "已核验"}, "stable": True}))
+        assert ("wait trigger=exists observation=O1000_2 condition=met matches=[n2] "
+                "total=1 elapsed_ms=4000") in waited.content[0].text
+        assert scene.tick == 4
+
+
+def test_wait_stability_resets_on_action_labels(monkeypatch):
+    with fixture() as (_, ask):
+        scene = Scene("T02", ask)
+        monkeypatch.setattr(scene, "title", lambda tick: "场地列表")
+        scene.publish()  # Start before the two button swaps in the usual T02 introduction.
+        waited = asyncio.run(scene.call("wait_for", {"reference": O1, "timeout_s": 5, "stable": True}))
+        # Button labels swap at tick 1 and back at tick 2. The third matching frame is tick 4.
+        assert "wait trigger=stable elapsed_ms=4000" in waited.content[0].text
+        assert scene.tick == 4
+
+
+def test_stability_key_tracks_public_state_order_and_foreground(monkeypatch):
+    from dataclasses import replace
+
+    scene = Scene("I07", None)
+    original = scene.stability_key()
+    nodes = scene.scene_nodes(0)
+    monkeypatch.setattr(scene, "scene_nodes", lambda tick: nodes)
+    passive = nodes["n2"]
+    nodes["n2"] = replace(passive, ref="n8", bounds=(1, 2, 3, 4), label="其他标题")
+    assert scene.stability_key() == original
+    nodes["n2"] = replace(passive, checked=None)
+    assert scene.stability_key() != original
+    nodes["n2"] = passive
+    nodes["n4"] = replace(nodes["n4"], value="新值")
+    assert scene.stability_key() != original
+    nodes["n4"] = replace(nodes["n4"], value="")
+    scene.other_window = True
+    assert scene.stability_key() != original
+    scene.other_window = False
+    nodes["n2"] = nodes.pop("n2")
+    assert scene.stability_key() != original
+
+
+def test_wait_summary_uses_final_compact_nodes_and_historical_snapshot():
+    with fixture() as (_, ask):
+        scene = Scene("I07", ask)
+        scene.initial()
+        empty = {"target": {"role": "input", "action": "text"}, "state": {"value": "", "focused": False}}
+        first = asyncio.run(scene.call("wait_for", {"reference": O1, "timeout_s": 1,
+                                                   "until": "unique", **empty}))
+        summary = ("wait trigger=timeout observation=O1000_2 condition=unmet "
+                   "matches=[n4 n5] total=2 target_total=2 elapsed_ms=1000")
+        assert summary in first.content[0].text
+        asyncio.run(scene.call(*write("小林", O2)))
+        original = asyncio.run(scene.call("inspect", {"reference": O2, **empty}))
+        current = asyncio.run(scene.call("inspect", {"reference": O3, **empty}))
+        assert "matches=2 total=2 target_total=2" in original.content[0].text
+        assert "matches=1 total=1 target_total=2" in current.content[0].text
+        assert "match n4 hit n4" not in current.content[0].text and "match n5 hit n5" in current.content[0].text
+        value = asyncio.run(scene.call("inspect", {"reference": O3, "target": {"text": "小林", "match": "exact"}}))
+        assert "match n4 hit n4" in value.content[0].text
+        replay = asyncio.run(scene.call("status", {"reference": "P1000_2"}))
+        assert summary in replay.content[0].text and "tree v8" not in replay.content[0].text
+        timer = asyncio.run(scene.call("wait_for", {"reference": O3, "timeout_s": 3}))
+        assert "wait trigger=elapsed elapsed_ms=3000\n" in timer.content[0].text
+
+
+def test_unknown_is_distinct_from_absence_in_simulated_frames():
+    with fixture() as (_, ask):
+        scene = Scene("H01", ask)
+        scene.initial()
+        condition = {"target": {"role": "input"}, "state": {"value": ""}}
+        waited = asyncio.run(scene.call("wait_for", {"reference": O1, "until": "absent", "timeout_s": 1, **condition}))
+        assert ("trigger=timeout observation=O1000_2 condition=unknown matches=[] total=0 "
+                "target_total=1 unknown=[n4] unknown_total=1") in waited.content[0].text
+        detail = asyncio.run(scene.call("inspect", {"reference": O2, **condition}))
+        assert "unknown n4 hit n4" in detail.content[0].text
+        assert "value=" not in detail.content[0].text
 
 
 def test_app_find_array_and_scalar_matching():

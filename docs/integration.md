@@ -40,7 +40,7 @@ adb forward tcp:18881 tcp:18880
 adb forward tcp:18883 tcp:18882
 ```
 
-- **认证头**：两个入口均使用 `Authorization: Bearer <接入密钥>`；裸 HTTP 工具请求还必须携带 `X-Mobile-Use-Contract: 65`。
+- **认证头**：两个入口均使用 `Authorization: Bearer <接入密钥>`；裸 HTTP 工具请求还必须携带 `X-Mobile-Use-Contract: 66`。
 - **密钥轮换**：轮换后旧密钥立即失效，须从控制 App 复制新密钥并重新配置所有调用方，详见 [手机侧运维](phone-operations.md#6-凭据与轮换)。
 - **回环隔离**：服务仅监听 `127.0.0.1`，请保持宿主配置私有，不要将端口或凭据暴露到局域网或公网。
 
@@ -78,7 +78,7 @@ adb forward tcp:18883 tcp:18882
 
 MCP 服务在 `server/discover` 与兼容 `initialize` 响应中发布同一份英文 Server Instructions。将其与 `tools/list` 返回的 14 个工具描述和输入 Schema 一起提供给 Agent，即可获得会话、等待、按需取图、用户协作、窗口保护与恢复指引。工具目录指纹覆盖工具数量、顺序、名称、描述与输入 Schema。核对 Server Instructions 中的 `updates`、`children`、`rest` 读法和 `snap` 示例、`image.crop` 坐标说明。工具目录指纹不覆盖这些指引。
 
-- 宿主应保留嵌套 Schema。按 `act` 的 `properties.operation.anyOf` 读取各动作分支及单值类型枚举。`image` 与 `watch` 位于动作请求根部。`app` 保留九个扁平根属性与扁平 `target`，仅 `properties.query` 使用属性级 `anyOf`（标量字符串或字符串数组），按工具描述选择对应签名。细节见 [MCP 工具契约](mcp.md)。
+- 宿主应保留嵌套 Schema。`inspect` 与 `wait_for` 共用 `target` 和 `state`，保留 `if`/`then` 等组合规则。仅在有文字时使用 `target.match`，仅在有目标时使用 `state` 和 `wait_for.until`。按 `act` 的 `properties.operation.anyOf` 读取各动作分支及单值类型枚举。`image` 与 `watch` 位于动作请求根部。`app` 保留九个扁平根属性与扁平 `target`，仅 `properties.query` 使用属性级 `anyOf`（标量字符串或字符串数组），按工具描述选择对应签名。细节见 [MCP 工具契约](mcp.md)。
 - 部分宿主转换工具参数时会忽略 `not`、`if`/`then`、`minItems`、`maxItems` 或 `uniqueItems` 等约束（全目录统一采用单标量 `type` 与 `enum`，不使用数组型 `type` 或 `const`）。保留字段说明，并检查模型实际收到的动作分支和参数。服务端仍严格校验请求。
 - 支持 Agent Skill 的宿主可将 [英文操作手册](../skills/mobile-use/SKILL.md) 安装为 `mobile-use`，用于跨工具情境示例。刷新工具目录时需单独更新本地 Skill 副本。加载策略由宿主决定。对照方法见 [E2E 基准评测](benchmark.md)。
 
@@ -134,7 +134,7 @@ MCP 适配器提供三种结果表示模式，三者基于同一结果和图片�
 
 #### 核心文本格式速读（`result v4` 与 `obs` 行）
 
-- **外层信封**：以 `result v4 <ok|err> [op=<P>] [state=…] [outcome=…] [phase=…]` 开头、以 `end result` 结尾。常规成功省略 `outcome=executed`；若缺少 `end result`（或 `structured` 错误缺少 `end diagnostic`），说明输出被宿主截断，应改用 `structured` 或通过 `inspect` 的 `node`/`query` 收窄。
+- **外层信封**：以 `result v4 <ok|err> [op=<P>] [state=…] [outcome=…] [phase=…]` 开头、以 `end result` 结尾。常规成功省略 `outcome=executed`；若缺少 `end result`（或 `structured` 错误缺少 `end diagnostic`），说明输出被宿主截断，应改用 `structured` 或通过 `inspect` 的 `ref`/`target` 收窄。
 - **单行观察摘要 `obs`**：首个不含 `=` 的字段即为完整观察编号 `O`（如 `O4821_72`），屏幕编号可从 `screen=<W>x<H>@<display_id>` 读取：
   ```text
   obs [<O>] [status=…] [fg=…] [at=HH:MM:SS] [tree_change=…] [visual_change=…] [screen=<W>x<H>[@<display_id>]] [rot=…] [missing=…]
@@ -145,7 +145,7 @@ MCP 适配器提供三种结果表示模式，三者基于同一结果和图片�
 - **恢复引导行 `recovery`**：写作 `recovery entry=<entry> ref=<精确 O/P|O|P|none> [input=…] [cause=…]`；能确定性证明安全时 `ref=` 直接给出可抄用编号，否则给出抽象词 `O`/`P`（`structured` 中仍保持 `"O"`/`"P"`/`"none"`）。
 
 <details>
-<summary>展开查看：text 模式省略清单、compact 树语法（tree v8 / inspect v4）与基线重建细则</summary>
+<summary>展开查看：text 模式省略清单、compact 树语法（tree v8 / inspect v5）与基线重建细则</summary>
 
 1. **text 投影省略项**：省略整个 `observation.quality`、`observation.origin`、`observation.revision`、`observation.actionable_until`、`session.agent`、`inspection.origin`、默认 JPEG `media_type`、紧凑行内时间戳的日期与纳秒部分（`inspection` 头部与 `timeline` 保留完整 RFC 3339）；`effect` 仅在明确态输出 `effect=observed`/`effect=not_observed`，条件省略 `effect=unknown`。需要全部无损审计字段与三态时请用 `structured` 或 `both`（`structured` 成功无图时 `content=[]`）。
 2. **`O`/`P` 编号与输入期限**：形如 `O4821_72` 与 `P7391_12`（`O`/`P` + 4 位 `1000`–`9999` 实例标签 + `_` + 单调序号）。`O` 输入期限默认约 15 分钟并受发布时续租后的会话租期截断，精确时间见 `structured`。
@@ -157,7 +157,7 @@ MCP 适配器提供三种结果表示模式，三者基于同一结果和图片�
    - 在[歌单示例](mcp.md#33-树块)中，`n12` 换到 `n20` 下，`n13` 消失。另一份同样指向 `O4821_72` 的空差分把两项都恢复到原位。差分只描述它与指定 full 之间的关系。输入仍使用最新 ready O。
    - 普通行中 `button` 默认 `tap`、`input` 默认 `text`、`scroll` 默认 `swipe`，对应的否定词取消默认动作。恢复动作后再读 `tap_confidence`。有点击且未写等级即 `native`，无点击就没有等级。`declared` 表示应用声明，`inferred` 表示布局推断。各行都使用完整节点默认值。点击后检查业务状态再决定是否重试。
    - 仅 `root` 和 `scroll` 写已知矩形 `l,t,r,b`。`@` 复用同一定义内最近一个有矩形的严格祖先。位置未知用 `-`。封面卡片和角按钮可以各自点击，父标题不能说明无字子按钮的功能。自身或被动分支有合格的标签或提示时，非空资源短名可能省略。需要原始层级、资源名和位置时，用同一 O 调用 `inspect`。
-5. **`inspect v4` 补看语法。** 保留 `nodes`、`entries` 和查询的 `matches`，使用两格缩进、方括号四元矩形 `[l,t,r,b]`、显式动作和完整标签。与 `tree v8` 按块头分别解析。不能表达的内容按绝对 JSON Pointer 使用 `json v1` 兜底。
+5. **`inspect v5` 补看语法。** 每级缩进两格，明确给出角色、动作、方括号矩形 `[l,t,r,b]` 或未知 `-` 和完整标签。`nodes`、`entries` 只计详细节点与定义行。`ref/target` 按独立块展开，首行 `match n2 hit n9` 表示对象 `n2` 命中，文字来自 `n9`。内嵌命中在相应节点行末标出，`matches` 计入这些标记。见[补看正文和结构化示例](mcp.md#详细补看块-inspect-v5)。
 6. 完整投影细节与取消保留键见 **[MCP 入口 §3](mcp.md#3-结果投影)**。
 
 </details>
@@ -170,7 +170,7 @@ MCP 适配器提供三种结果表示模式，三者基于同一结果和图片�
 
 ```text
 Authorization: Bearer <接入密钥>
-X-Mobile-Use-Contract: 65
+X-Mobile-Use-Contract: 66
 Content-Type: application/json; charset=utf-8
 ```
 
@@ -178,7 +178,7 @@ Content-Type: application/json; charset=utf-8
 $accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
     Authorization           = "Bearer $accessToken"
-    'X-Mobile-Use-Contract' = '65'
+    'X-Mobile-Use-Contract' = '66'
 }
 Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
   -Headers $headers -ContentType 'application/json' -Body '{}'
@@ -265,31 +265,66 @@ Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
 
 ### 3.2 `wait_for` 条件等待
 
-用一次服务端条件等待代替客户端外层轮询等待：
+`wait_for` 在新采样的精简树上等目标，`inspect` 在指定 O 的精简树上找对象并展开详细内容。两者的 `target` 和 `state` 可原样复用。示例中的编号应换成实际返回的编号。
+
+#### 先用同一份描述定位
+
+如果已有清楚的编号，可直接在当前 ready O 上操作。要核对完整标签、位置或卡片与子按钮的关系，可在原 O 上调用 `POST /api/inspect`。以下各行是独立请求。
 
 ```json
-{"reference":"O4821_72","absent_query":"加载中","timeout_s":15}
-{"reference":"O4821_72","query":"完成","stable":true,"timeout_s":20}
-{"reference":"O4821_72","query":"第\\d+页","query_mode":"regex","timeout_s":15}
+{"reference":"O4821_72","ref":"n2"}
+{"reference":"O4821_72","target":{"text":"城市漫步","match":"exact","role":"button","action":"tap"}}
+{"reference":"O4821_72","target":{"role":"switch"},"state":{"checked":false}}
+{"reference":"O4821_72"}
+```
+
+- `ref` 可指向同一份完整公开树中的任意节点，包括只在详细视图出现的节点。它与 `target` 互斥。两个都省略时返回整棵详细树。补看不采集、不占工作位，不产生新的 O 或 P，也不恢复输入权。
+- `target` 至少给出 `text/role/action` 之一，所有字段约束同一个精简对象。`action` 检查自身能力。文字在各段展示标签、值和提示中独立匹配，包含提升到该对象的文字，不搜索资源名、隐藏内容或截断尾部。比如 `n2 button "28" "推荐" "城市漫步"` 用 `exact` 查“城市漫步”即可命中 `n2`。只查“城市”可省略 `match`，默认 `contains`。还可用 `regex`，详见[匹配规则](mcp.md#两工具共用的目标和状态)。
+- `state` 放在 `target` 同级，可用 `checked/selected/enabled/focused` 布尔或 `value` 精确字符串。保留 `false` 和空串。任一状态明确不符就排除，剩余对象中证据不足的列入 `unknown`。
+- 定向补看的 `inspection.blocks` 最多包含 5 个独立块。每块的 `root` 保持完整公开结构，`marks` 说明对象与文字来源，`context` 可提供父级和两侧被动文字摘要。`matches` 计数包含内嵌标记，`total` 为全量命中数。遇到 `truncated=true` 时可进一步按编号查看，包括 `unknown` 内的编号。空结果为成功的 `blocks=[]`。
+
+#### 等待后核对终帧
+
+下列 `POST /api/wait_for` 请求依次等待加载提示消失、完成信号和页面稳定、页码出现、唯一同名开关关闭、单独稳定，最后一项定时采集一次并附图。
+
+```json
+{"reference":"O4821_72","target":{"text":"加载中"},"until":"absent","timeout_s":15}
+{"reference":"O4821_72","target":{"text":"完成"},"stable":true,"timeout_s":20}
+{"reference":"O4821_72","target":{"text":"第\\d+页","match":"regex"},"timeout_s":15}
+{"reference":"O4821_72","target":{"text":"同步","role":"switch"},"state":{"checked":false},"until":"unique","timeout_s":5}
+{"reference":"P7391_12","stable":true,"timeout_s":5}
 {"reference":"O4821_72","timeout_s":5,"image":true}
 ```
 
+下面用 PowerShell 在等待发布的新 O 上补看同一个目标。`inspect` 不带 `until` 或时限。
+
 ```powershell
+$target = @{ text = '同步'; role = 'switch' }
+$state = @{ checked = $false }
+$body = @{ reference = 'O4821_72'; target = $target; state = $state; until = 'unique'; timeout_s = 5 }
 $wait = Invoke-RestMethod http://127.0.0.1:18881/api/wait_for -Method Post `
-  -Headers $headers -ContentType 'application/json' `
-  -Body '{"reference":"O4821_72","query":"完成","timeout_s":20}'
-$wait.wait.trigger      # query / absent_query / stable / timeout
-$wait.wait.matched      # ["query"]；无单帧可判定项时省略
-$wait.wait.elapsed_ms   # 自准入完成至终帧发布的耗时
+  -Headers $headers -ContentType 'application/json; charset=utf-8' `
+  -Body ($body | ConvertTo-Json -Depth 4)
+$wait.wait.trigger
+$wait.wait.condition
+$wait.wait.matches
+$wait.wait.unknown
 $newOid = $wait.observation.id
+if ($newOid -and $wait.wait.observation_id -eq $newOid) {
+    $lookup = @{ reference = $newOid; target = $target; state = $state }
+    $detail = Invoke-RestMethod http://127.0.0.1:18881/api/inspect -Method Post `
+      -Headers $headers -ContentType 'application/json; charset=utf-8' `
+      -Body ($lookup | ConvertTo-Json -Depth 4)
+    $detail.inspection.blocks
+}
 ```
 
-- **参数范围**：`timeout_s` 必填（1–40 秒，`stable=true` 时至少 2；旧 `timeout` 键按未知字段拒绝）；条件或稳定判据满足后**立即返回**，不跑满时长；等待期不发布中间帧，仅最终发布 1 个新 `O`。
-- **正则条件**：可选 `query_mode`（`literal`/`regex`，默认 `literal`）同时作用于 `query` 与 `absent_query`。`regex` 使用 Go RE2，逐字段、非锚定、默认忽略大小写；不支持 lookaround/backreference，零宽模式（`.*`/`a*`/`\b` 等）与超过 4096 条编译指令的模式在设备工作前返回 `422`。
-- **到期行为**：超时不是错误，只要终帧验证采集成功，仍发布新 `O`（`wait.trigger=timeout`，`wait.matched` 含 `timeout` 及终帧命中的条件）。
-- **`stable=true` 判据**：连续 3 帧内容摘要一致（至少跨越 1.2 秒），忽略坐标、`ref` 与无动作叶子文本（因此倒计时/进度条变化不影响稳态判断）；`query`/`absent_query` 仍匹配当前完整公开可见树。
-- **超时余量**：验证采集固定预留 35 秒，宿主工具超时按 `timeout_s <= host_timeout - 35s` 规划（默认 60 秒宿主建议 `timeout_s <= 25`）。
-- **互斥与取消**：等待期独占唯一普通工作位（允许只读请求排队，其余普通请求报 `409 device_busy`）；STOP/通过借入保护的 `end`/MCP 取消/断连立即释放工作位并各自按取消语义收尾（被 `end_refused_borrowed` 拒绝的 `end` 不改变会话或工作位）。
+- `until` 只能与 `target` 同传。`exists`（默认）要求至少一个明确命中。`absent` 要求精简树可读、无命中且无未知。`unique` 先要求筛状态之前只有一个目标，再核对状态。两个同名开关里只有一个关闭时，等待关闭的 `exists` 成立，`unique` 不成立。等待开启状态消失也可能因开关本身消失而成立。只有空根或包装的树不能证明缺席。
+- 一次等待检查一份目标描述。若必须同时满足“加载消失”和“已核验出现”，先等其中一项，再在同一个终帧核对两项。没有跨帧追踪节点编号的保证。
+- `stable=true` 要求连续 3 帧内容摘要相同，至少跨越 1.2 秒。摘要忽略坐标、编号与无动作叶子文本。目标只需在通过稳定门的当帧成立。无目标且无需稳定时，等满指定时间后只采一次，`trigger=elapsed`。
+- `wait.trigger` 说明等待为何结束。`wait.condition` 只表示终帧的 `met/unmet/unknown`，独立于稳定门。即使 `trigger=timeout`，也可能拿到新 O 和 `condition=met`。无目标或没有发布 O 时省略条件和列表。`elapsed_ms` 从准入完成计到发布或验证失败。
+- 当目标终帧可读时，`wait.matches` 和可选 `wait.unknown` 各列前 20 个编号，超过时附 `truncated=true`。命中数看 `total`，有状态时看目标数 `target_total`，有未知时看 `unknown_total`。编号始终属于 `wait.observation_id`，即使树是空差分。根据 `base` 还原精简快照再读目标。P 引用或 `full=true` 强制交付 full。`status(P)` 重放原等待摘要时不带树，也不更新输入权。
+- 必填整数 `timeout_s` 为 1–40 秒，`stable=true` 时至少 2 秒。终帧验证预留 35 秒，宿主按 `timeout_s <= host_timeout - 35s` 规划，60 秒宿主建议 `timeout_s <= 25`。等待期独占普通工作位，只有 `app.find`、`app.list`、`snap` 和 `watch` 的工作位申请可按 FIFO 排队。STOP、通过借入保护的 `end` 或取消会中断等待。被 `end_refused_borrowed` 拒绝的 `end` 不改变会话或工作位。
 
 ### 3.3 长命令与受管 `shell` 预算
 
@@ -397,6 +432,8 @@ $act.act_watch.capture_to_observation_ms       # 采样结束到最终树确定
 | `409 task_lifecycle_busy` | 该 task 仍有在途迁移或活跃 `CleanupPending` 引用 | 用 `status` 与 `app.list` 核验；只限该任务，稍后新 `P` 重试。已停止的退休记录不再阻塞 |
 | `503 app_list_unavailable` | 应用清单读取失败 | 条件恢复后用新 `P` 重试 `app.find` |
 | `504 app_launch_unconfirmed` | `app.open` 已派发但归属未确认 | 按 `recovery` 用新 `P` 调 `observe`/`app.list` 核验（传输超时先查 `status(P)`），不重放启动 |
+| `409 inspection_too_large` | 整树超过 128 KiB 或首个完整展开块连同必要字段超过 32 KiB | 按 `details.limit` 核对预算，换用更具体的 `target` 或子节点 `ref` |
+| `409 node_not_found` / `content_unavailable` | 补看编号不在对应 O 内，或历史树内容已淘汰 | 核对编号和 O 的配对。历史内容丢失时，活动会话可用 `observe` 获取当前状态 |
 | `409 observation_expired` / `target_changed` | `O` 过期或目标变化 | `target_changed` 若附带新 `observation`，直接用新 `O` + 新 `P` 重试；否则重新 `observe`。`reason=lineage_changed` 若附 `details.changed_ref`，指向首个缺失公共祖先（`bubble_ancestor` 指向原交互祖先），勿据此直接重放旧动作 |
 | `409 text_result_uncertain` | 全文证据不足、写入未获接受且读回未吻合，或工作期限到期 | 核对 `text_input.write`（若有）与现场，禁止自动提交；按 `reason`（`readback_mismatch`/`readback_unavailable`/`deadline_exceeded`）与 `recovery` 处理 |
 | `409 text_target_uncertain`（`focus`/`focus_unconfirmed`） | 聚焦点击已派发但未绑定、未写入；首次响应可能附新页面 `ready O` 并省略 `recovery` | 优先使用返回的新 `O`；无新 `O` 时按 `observe(P, retired)` 重新观察 |
@@ -423,7 +460,7 @@ $act.act_watch.capture_to_observation_ms       # 采样结束到最终树确定
 $accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
     Authorization           = "Bearer $accessToken"
-    'X-Mobile-Use-Contract' = '65'
+    'X-Mobile-Use-Contract' = '66'
 }
 $start = Invoke-RestMethod http://127.0.0.1:18881/api/start -Method Post `
   -Headers $headers -ContentType 'application/json' -Body '{}'

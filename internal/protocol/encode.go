@@ -86,80 +86,12 @@ func (r *ObserveRequest) Encode() ([]byte, error) {
 	})
 }
 
-// Encode writes the canonical wait_for(reference, query, absent_query,
-// query_mode, timeout_s, stable, full, image) body. Omitted conditions are
-// simply absent members. An omitted query_mode means literal; an explicit
-// literal or regex keeps its wire presence.
+// Encode preserves omitted selectors and explicit false and empty state values.
 func (r *WaitForRequest) Encode() ([]byte, error) {
-	if r.Reference == "" {
-		return nil, errors.New("wait_for requires a reference")
+	if err := r.Validate(); err != nil {
+		return nil, err
 	}
-	if r.TimeoutSeconds < MinWaitTimeoutSeconds || r.TimeoutSeconds > MaxWaitTimeoutSeconds {
-		return nil, errors.New("wait_for timeout_s is out of range")
-	}
-	if _, apiErr := r.EffectiveQueryMode(); apiErr != nil {
-		return nil, errors.New("wait_for query_mode is out of range")
-	}
-	return encodeRequest(func(enc *jsontext.Encoder) error {
-		if err := enc.WriteToken(jsontext.BeginObject); err != nil {
-			return err
-		}
-		if err := writeName(enc, "reference"); err != nil {
-			return err
-		}
-		if err := writeString(enc, r.Reference); err != nil {
-			return err
-		}
-		if r.HasQuery {
-			if err := writeName(enc, "query"); err != nil {
-				return err
-			}
-			if err := writeString(enc, r.Query); err != nil {
-				return err
-			}
-		}
-		if r.HasAbsentQuery {
-			if err := writeName(enc, "absent_query"); err != nil {
-				return err
-			}
-			if err := writeString(enc, r.AbsentQuery); err != nil {
-				return err
-			}
-		}
-		if r.QueryMode != "" {
-			if err := writeName(enc, "query_mode"); err != nil {
-				return err
-			}
-			if err := writeString(enc, r.QueryMode); err != nil {
-				return err
-			}
-		}
-		if err := writeName(enc, "timeout_s"); err != nil {
-			return err
-		}
-		if err := writeInt(enc, r.TimeoutSeconds); err != nil {
-			return err
-		}
-		if err := writeName(enc, "stable"); err != nil {
-			return err
-		}
-		if err := writeBool(enc, r.Stable); err != nil {
-			return err
-		}
-		if err := writeName(enc, "full"); err != nil {
-			return err
-		}
-		if err := writeBool(enc, r.Full); err != nil {
-			return err
-		}
-		if err := writeName(enc, "image"); err != nil {
-			return err
-		}
-		if err := writeBool(enc, r.Image); err != nil {
-			return err
-		}
-		return enc.WriteToken(jsontext.EndObject)
-	})
+	return JSON(r)
 }
 
 // Encode writes a canonical snap request without filling optional defaults.
@@ -746,42 +678,12 @@ func writePointField(enc *jsontext.Encoder, name string, point *Point) error {
 	return enc.WriteToken(jsontext.EndObject)
 }
 
-// Encode writes the canonical inspect(reference, node, query) body.
+// Encode writes a single historical inspection request.
 func (r *InspectRequest) Encode() ([]byte, error) {
-	if r.Reference == "" {
-		return nil, errors.New("inspect requires a reference")
+	if err := r.Validate(); err != nil {
+		return nil, err
 	}
-	if r.HasNode && r.HasQuery {
-		return nil, errors.New("inspect node and query are mutually exclusive")
-	}
-	return encodeRequest(func(enc *jsontext.Encoder) error {
-		if err := enc.WriteToken(jsontext.BeginObject); err != nil {
-			return err
-		}
-		if err := writeName(enc, "reference"); err != nil {
-			return err
-		}
-		if err := writeString(enc, r.Reference); err != nil {
-			return err
-		}
-		if r.HasNode {
-			if err := writeName(enc, "node"); err != nil {
-				return err
-			}
-			if err := writeString(enc, r.Node); err != nil {
-				return err
-			}
-		}
-		if r.HasQuery {
-			if err := writeName(enc, "query"); err != nil {
-				return err
-			}
-			if err := writeString(enc, r.Query); err != nil {
-				return err
-			}
-		}
-		return enc.WriteToken(jsontext.EndObject)
-	})
+	return JSON(r)
 }
 
 // Encode writes the canonical keepalive(reference, duration_minutes) body.

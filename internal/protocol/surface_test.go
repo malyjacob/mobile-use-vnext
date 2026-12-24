@@ -92,12 +92,12 @@ func TestToolSurfaceStrictAdmission(t *testing.T) {
 			func(b []byte) *APIError { _, e := DecodeShell(b); return e }},
 
 		{"inspect tree", `{"reference":"O1"}`, true, func(b []byte) *APIError { _, e := DecodeInspect(b); return e }},
-		{"inspect node", `{"reference":"O1","node":"n2"}`, true, func(b []byte) *APIError { _, e := DecodeInspect(b); return e }},
-		{"inspect query", `{"reference":"O1","query":"确定"}`, true, func(b []byte) *APIError { _, e := DecodeInspect(b); return e }},
-		{"inspect both", `{"reference":"O1","node":"n2","query":"x"}`, false, func(b []byte) *APIError { _, e := DecodeInspect(b); return e }},
-		{"inspect null node", `{"reference":"O1","node":null}`, false, func(b []byte) *APIError { _, e := DecodeInspect(b); return e }},
-		{"inspect empty node", `{"reference":"O1","node":""}`, false, func(b []byte) *APIError { _, e := DecodeInspect(b); return e }},
-		{"inspect missing id", `{"query":"x"}`, false, func(b []byte) *APIError { _, e := DecodeInspect(b); return e }},
+		{"inspect ref", `{"reference":"O1","ref":"n2"}`, true, func(b []byte) *APIError { _, e := DecodeInspect(b); return e }},
+		{"inspect target", `{"reference":"O1","target":{"text":"确定"}}`, true, func(b []byte) *APIError { _, e := DecodeInspect(b); return e }},
+		{"inspect both", `{"reference":"O1","ref":"n2","target":{"text":"x"}}`, false, func(b []byte) *APIError { _, e := DecodeInspect(b); return e }},
+		{"inspect null ref", `{"reference":"O1","ref":null}`, false, func(b []byte) *APIError { _, e := DecodeInspect(b); return e }},
+		{"inspect empty ref", `{"reference":"O1","ref":""}`, false, func(b []byte) *APIError { _, e := DecodeInspect(b); return e }},
+		{"inspect missing id", `{"target":{"text":"x"}}`, false, func(b []byte) *APIError { _, e := DecodeInspect(b); return e }},
 		{"inspect old observation_id", `{"observation_id":"O1"}`, false, func(b []byte) *APIError { _, e := DecodeInspect(b); return e }},
 
 		{"keepalive ok", `{"reference":"O1"}`, true, func(b []byte) *APIError { _, e := DecodeKeepalive(b); return e }},
@@ -333,26 +333,25 @@ func TestShellViewNullTriState(t *testing.T) {
 func TestInspectionEncoding(t *testing.T) {
 	view := &InspectionView{
 		ObservationID: "O2", Origin: "P1", Revision: 2, CapturedAt: "2026-11-09T00:00:00Z",
-		Scope: "query", View: ViewDetailed, Total: 1, HasTotal: true,
-		Matches: []InspectionMatch{{
-			Node: &ReadNode{Ref: "n2", Role: RoleButton, Bounds: KnownBounds(Bounds{1, 2, 3, 4})},
-			Path: []string{"n1"},
+		Scope: "target", View: ViewDetailed, Matches: 1, Total: 1,
+		Blocks: []InspectionBlock{{
+			Root:  testReadNode("n2", RoleButton),
+			Marks: []InspectionMark{{Kind: "match", Ref: "n2", Hit: []string{"n2"}}},
 		}},
 	}
 	got := string(marshal(t, view))
 	for _, want := range []string{
-		`"scope":"query"`, `"view":"detailed"`, `"matches":[`, `"node":{`,
-		`"path":["n1"]`, `"total":1`,
+		`"scope":"target"`, `"view":"detailed"`, `"matches":1`, `"blocks":[{"root":{`,
+		`"marks":[{"kind":"match","ref":"n2","hit":["n2"]}]`, `"total":1`, `"truncated":false`,
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("missing %s in %s", want, got)
 		}
 	}
-	if strings.Contains(got, `"defaults"`) {
-		t.Fatalf("query inspection carried defaults: %s", got)
-	}
-	if strings.Contains(got, `"tree"`) || strings.Contains(got, `"root"`) {
-		t.Fatalf("query inspection must not carry tree/root: %s", got)
+	for _, removed := range []string{`"defaults"`, `"tree"`, `"node"`, `"path"`} {
+		if strings.Contains(got, removed) {
+			t.Fatalf("unexpected %s in %s", removed, got)
+		}
 	}
 }
 

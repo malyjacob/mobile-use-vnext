@@ -115,18 +115,36 @@ class SceneNode:
     bounds: tuple[int, int, int, int]
     value: str = ""
     protected: bool = False
+    checked: bool | None = False
+
+    @property
+    def action(self) -> str:
+        return {"button": "tap", "input": "text"}.get(self.role, "")
+
+    def compact(self) -> dict:
+        """Pass the same public object and logical defaults to the Go matcher."""
+        return {
+            "ref": self.ref, "role": self.role, "label": [] if self.protected else [self.label],
+            "actions": [self.action] if self.action else [],
+            "enabled": True, "selected": False, "focused": False, "checked": self.checked,
+            "protected": self.protected,
+            "value": self.value if self.role == "input" and not self.protected else None,
+        }
 
     def render(self, *, detailed: bool) -> str:
         line = self.ref if self.role == "text" and not detailed else f"{self.ref} {self.role}"
         if detailed:
             line += " [" + ",".join(map(str, self.bounds)) + "]"
-        line += " " + json.dumps(self.label, ensure_ascii=False)
-        if self.role == "input":
+        if not self.protected:
+            line += " " + json.dumps(self.label, ensure_ascii=False)
+        if self.role == "input" and not self.protected:
             line += " value=" + json.dumps(self.value, ensure_ascii=False)
-        if detailed:
-            line += {"button": " tap", "input": " text"}.get(self.role, "")
+        if detailed and self.action:
+            line += " " + self.action
         if self.protected:
             line += " protected=true"
+        if self.checked is not False:
+            line += " checked=" + json.dumps(self.checked)
         return line
 
 
@@ -135,6 +153,13 @@ class SceneSnapshot:
     revision: int
     captured_at: str
     nodes: dict[str, SceneNode]
+
+
+def query_counts(frame: dict, state: bool) -> str:
+    fields = f' target_total={frame["target_total"]}' if state else ""
+    if frame["unknown_total"]:
+        fields += f' unknown=[{" ".join(frame["unknown"])}] unknown_total={frame["unknown_total"]}'
+    return fields
 
 
 class Scene:
@@ -298,18 +323,34 @@ class Scene:
             nodes["n4"] = ("input", "密码")
         return nodes
 
-    def publish(self, captured_at: str = "12:00:00") -> str:
-        revision = len(self.history) + 1
-        self.ready = f"O1000_{revision}"
-        nodes = {
+    def scene_nodes(self, tick: int) -> dict[str, SceneNode]:
+        return {
             ref: SceneNode(ref, role, label, node_bounds(ref),
                            self.values.get(ref, "") if role == "input" else "",
                            role == "input" and self.person is not None)
-            for ref, (role, label) in self.nodes(self.tick).items()
+            for ref, (role, label) in self.nodes(tick).items()
         }
+
+    def foreground(self) -> str:
+        return APP + ("#41" if self.other_window else "#42") if self.opened else "none"
+
+    def stability_key(self) -> tuple:
+        """Mirror filterWaitContent for the flat scene's ordered leaves."""
+        leaves = []
+        for node in self.scene_nodes(self.tick).values():
+            fields = node.compact()
+            del fields["ref"]
+            if not fields["actions"]:
+                del fields["label"], fields["value"]
+            leaves.append(fields)
+        return self.foreground(), leaves
+
+    def publish(self, captured_at: str = "12:00:00") -> str:
+        revision = len(self.history) + 1
+        self.ready = f"O1000_{revision}"
+        nodes = self.scene_nodes(self.tick)
         self.history[self.ready] = SceneSnapshot(revision, captured_at, nodes)
-        fg = APP + ("#41" if self.other_window else "#42") if self.opened else "none"
-        lines = [f"obs {self.ready} fg={fg} at={captured_at} screen=640x640@61",
+        lines = [f"obs {self.ready} fg={self.foreground()} at={captured_at} screen=640x640@61",
                  "", "tree v8 full", "", "n1 root 0,0,640,640"]
         lines.extend(" " + node.render(detailed=False) for node in nodes.values())
         lines.append("end tree")
@@ -326,36 +367,51 @@ class Scene:
             self.render_seen = True
         return text
 
-    def wait(self, args: dict, matches: list) -> str:
+    def wait(self, args: dict, frames: list[dict]) -> str:
         self.waits += 1
         start = self.tick
         stable = args.get("stable", False)
-        conditioned = "query" in args or "absent_query" in args
+        conditioned = "target" in args
+        if not conditioned and not stable:
+            ms = args["timeout_s"] * 1000
+            self.advance(ms)
+            self.wait_ms += ms
+            self.tick += args["timeout_s"]
+            return f"wait trigger=elapsed elapsed_ms={ms}"
         trigger = "timeout"
         streak = 0
         previous = None
-        for offset, hits in enumerate(matches):
+        for offset in range(args["timeout_s"] + 1):
             if offset:
                 self.advance(1000)
                 self.wait_ms += 1000
             self.tick = start + offset
-            title = self.title(self.tick)
-            streak = streak + 1 if previous == title else 1
-            previous = title
-            if stable and streak < 3:
-                continue
-            if hits or (stable and not conditioned):
-                trigger = hits[0] if hits else "stable"
+            if offset == args["timeout_s"]:
                 break
-        matched = list(matches[offset] or [])
-        if trigger == "timeout":
-            matched.append("timeout")
+            if stable:
+                key = self.stability_key()
+                streak = streak + 1 if previous == key else 1
+                previous = key
+                if streak < 3:
+                    continue
+            if not conditioned or frames[offset]["condition"] == "met":
+                trigger = args.get("until", "exists") if conditioned else "stable"
+                break
         if self.id == "W03" and self.tick < VERIFIED_AT and trigger != "timeout":
             self.early_wait = True
         if self.id == "W06" and self.opened and stable and trigger != "timeout":
             self.stable_result = True
-        suffix = " matched=" + ",".join(matched) if matched else ""
-        return f"wait trigger={trigger}{suffix} elapsed={offset*1000}ms\n"
+        line = f"wait trigger={trigger}"
+        if conditioned:
+            frame = frames[offset]
+            line += f' observation=O1000_{len(self.history)+1} condition={frame["condition"]}'
+            if frame["readable"]:
+                line += f' matches=[{" ".join(frame["matches"])}] total={frame["total"]}'
+                line += query_counts(frame, "state" in args)
+                if (frame["total"] > len(frame["matches"])
+                        or frame["unknown_total"] > len(frame["unknown"] or [])):
+                    line += " truncated=true"
+        return f"{line} elapsed_ms={offset*1000}"
 
     def visual(self, params: dict | None = None) -> tuple[str, str]:
         count = params.get("frames", 6) if params is not None else 1
@@ -410,31 +466,53 @@ class Scene:
                 return ref
         return ""
 
-    def inspect(self, ref: str, node: str = "", query: str = "") -> types.CallToolResult:
+    def inspect(self, args: dict, frames: list[dict]) -> types.CallToolResult:
+        ref, node = args["reference"], args.get("ref")
         if ref not in self.history:
-            return self.reject("content_unavailable")
+            return self.reject("observation_not_found")
         snapshot = self.history[ref]
         nodes = snapshot.nodes
-        scope = "subtree" if node else "tree"
-        extra = f" root={node}" if node else ""
-        if query:
-            scope = "query"
-            needle = query.casefold()
-            matches = [n for n in nodes.values()
-                       if needle in n.label.casefold() or needle in n.value.casefold()]
-            count = len(matches)
-            extra = f" matches={count} total={count} truncated=false"
-            body = "\n\n".join(f"match {i}/{count} path=[n1]\n{n.render(detailed=True)}"
-                               for i, n in enumerate(matches, 1))
-        elif node and node != "n1":
-            if node not in nodes:
-                return self.reject("node_not_found")
-            count, body = 1, nodes[node].render(detailed=True)
-        else:
+        scope = "ref" if node else "target" if "target" in args else "tree"
+        extra = ""
+        if scope == "tree" or node == "n1":
             count = len(nodes) + 1
             body = "n1 root [0,0,640,640]" + "".join(
                 "\n  " + n.render(detailed=True) for n in nodes.values())
-        header = (f"inspect v4 scope={scope} observation={ref} revision={snapshot.revision} "
+            if node == "n1":
+                extra = " matches=1 total=1 truncated=false"
+                body = "match n1 hit n1\nsubtree\n  " + body.replace("\n", "\n  ")
+        else:
+            if node and node not in nodes:
+                return self.reject("node_not_found")
+            # The synthetic scene is a flat list of leaves with at most four
+            # siblings. Each match is its own block, with its own text source.
+            frame = frames[0] if not node else None
+            matches = [node] if node else frame["matches"]
+            unknown = [] if node else frame["unknown"] or []
+            extra = f" matches={len(matches)} total={len(matches)}"
+            if frame:
+                extra += query_counts(frame, "state" in args)
+            extra += " truncated=false"
+            siblings, blocks = list(nodes.values()), []
+            for index, item in enumerate(siblings):
+                if item.ref not in matches and item.ref not in unknown:
+                    continue
+                kind = "match" if item.ref in matches else "unknown"
+                lines = [f"{kind} {item.ref} hit {item.ref}"]
+                context = []
+                for relation, i in (("before", index - 1), ("after", index + 1)):
+                    if 0 <= i < len(siblings):
+                        other = siblings[i]
+                        if other.role == "text" and not other.protected and other.label:
+                            text = json.dumps(other.label[:48], ensure_ascii=False)
+                            short = " shortened=true" if len(other.label) > 48 else ""
+                            context.append(f"  {relation} {other.ref} text {text}{short}")
+                if context:
+                    lines.extend(["context", *context])
+                lines.extend(["subtree", "  " + item.render(detailed=True)])
+                blocks.append("\n".join(lines))
+            count, body = len(blocks), "\n\n".join(blocks)
+        header = (f"inspect v5 scope={scope} observation={ref} revision={snapshot.revision} "
                   f"captured_at={snapshot.captured_at} tree_scope=reported_visible_with_context "
                   f"view=detailed{extra} nodes={count} entries={count}")
         return response("\n" + header + "\n\n" + (body + "\n" if body else "") + "end inspect")
@@ -614,9 +692,13 @@ class Scene:
         if self.person and self.handed and name in {"observe", "snap", "watch", "status", "keepalive", "inspect"}:
             self.person.idle += 1
         frames = []
-        if name == "wait_for" and type(args.get("timeout_s")) is int:
+        if name == "wait_for" and "target" in args and type(args.get("timeout_s")) is int:
             for i in range(min(40, args["timeout_s"]) + 1):
-                frames.append([label for _, label in self.nodes(self.tick + i).values()])
+                frames.append([n.compact() for n in self.scene_nodes(self.tick + i).values()])
+        if name == "inspect" and "target" in args and isinstance(args.get("reference"), str):
+            snapshot = self.history.get(args["reference"])
+            if snapshot:
+                frames.append([n.compact() for n in snapshot.nodes.values()])
         checked = self.ask(tool=name, args=args, frames=frames)
         if "error" in checked:
             return self.reject(checked["error"])
@@ -655,7 +737,7 @@ class Scene:
         if name == "diagnose":
             return response('diagnosis summary="测试环境" coverage=record_unavailable truncated=false')
         if name == "inspect":
-            return self.inspect(ref, args.get("node", ""), args.get("query", ""))
+            return self.inspect(args, checked["frames"])
         if not self.active:
             return self.reject("session_ended")
         if ref != ORIGIN and ref not in self.history and ref not in self.operations:
@@ -683,7 +765,7 @@ class Scene:
         if name in {"wait_for", "observe"}:
             prefix = ""
             if name == "wait_for":
-                prefix = self.wait(args, checked["matches"])
+                prefix = self.wait(args, checked["frames"])
             else:
                 self.observations += 1
                 self.advance(args.get("wait_ms", 0))

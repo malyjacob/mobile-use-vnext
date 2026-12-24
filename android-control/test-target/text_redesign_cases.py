@@ -243,8 +243,9 @@ def inspection_root(resp):
         full = tree.get("full")
         if isinstance(full, dict) and isinstance(full.get("root"), dict):
             return full.get("root")
-    if isinstance(inspection.get("root"), dict):
-        return inspection.get("root")
+    blocks = inspection.get("blocks") or []
+    if len(blocks) == 1 and isinstance(blocks[0].get("root"), dict):
+        return blocks[0]["root"]
     raise RuntimeError("inspection_tree_missing")
 
 
@@ -283,8 +284,8 @@ def locate_mcp(obs, **kwargs):
 
 
 def inspect_bounds(invoke, obs_id, ref):
-    resp = invoke("inspect", {"reference": obs_id, "node": ref})
-    root = ((resp.get("inspection") or {}).get("root")) or {}
+    resp = invoke("inspect", {"reference": obs_id, "ref": ref})
+    root = inspection_root(resp)
     bounds = root.get("bounds")
     if not isinstance(bounds, list) or len(bounds) != 4:
         raise RuntimeError("inspect_bounds_invalid")
@@ -1109,8 +1110,8 @@ def scene_mcp_modes_parity():
             launch_mcp("fake_box_jump", mcp_origin, mcp_display)
             obs = observe_mcp(mcp_origin, mcp_display)
             fake = locate_mcp(obs, token="TR:fake_input_btn")
-            inspect = mcp_structured("inspect", {"reference": obs["id"], "node": fake})
-            bounds = ((inspect.get("inspection") or {}).get("root") or {}).get("bounds")
+            inspect = mcp_structured("inspect", {"reference": obs["id"], "ref": fake})
+            bounds = inspection_root(inspect).get("bounds")
             if not isinstance(bounds, list) or len(bounds) != 4:
                 raise RuntimeError("mcp_inspect_bounds")
             coord = ((bounds[0] + bounds[2]) // 2, (bounds[1] + bounds[3]) // 2)

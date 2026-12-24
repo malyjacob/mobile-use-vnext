@@ -63,7 +63,6 @@ func rmfNoSafeTrajectoryDetails() map[string]any {
 var rmfKnownExclusions = map[string]string{
 	"protocol.Result.IncludeSession":          "presence flag",
 	"protocol.Foreground.HasTask":             "presence flag",
-	"protocol.InspectionView.HasTotal":        "presence flag",
 	"protocol.AppView.HasTotal":               "presence flag",
 	"protocol.AppView.HasStatePreserved":      "presence flag",
 	"protocol.AppView.HasItems":               "presence flag",
@@ -106,8 +105,10 @@ var rmfCompositeInventory = map[string]string{
 	"AppTaskItem":       "TaskID Package Ownership OriginDisplay",
 	"AppCloseTask":      "TaskID Outcome RecentsCleaned HasRecentsCleaned Error",
 	"ShellView":         "Termination ExitCode Output Truncated OutputError",
-	"InspectionView":    "ObservationID Origin Revision CapturedAt Scope View Tree Root Matches Total HasTotal Truncated",
-	"InspectionMatch":   "Node Path",
+	"InspectionView":    "ObservationID Origin Revision CapturedAt Scope View Tree Blocks Matches Total TargetTotal Unknown UnknownTotal Truncated",
+	"InspectionBlock":   "Context ContextTruncated Root Marks",
+	"InspectionMark":    "Kind Ref Hit",
+	"InspectionContext": "Relation Ref Role Text Shortened",
 	"DiagnosisIssue":    "Phase Code",
 	"DiagnosisEvent":    "At Phase Code",
 	"Error":             "Code Message Details",
@@ -124,7 +125,7 @@ var rmfCompositeInventory = map[string]string{
 	"TextInputView":     "Write Submit",
 	"WarningView":       "Code Stage Reason ExpectedLen ActualLen Refs",
 	"AutoRecoveryView":  "Strategy OriginalRef RecoveredRef Attempts",
-	"WaitResult":        "Trigger Matched ElapsedMS",
+	"WaitResult":        "Trigger ObservationID Condition Matches Total TargetTotal Unknown UnknownTotal Truncated ElapsedMS",
 	"WatchResult":       "FPS RequestedFrames CapturedFrames DroppedFrames Cols Rows ElapsedMS FrameOffsetsMS",
 	"ActWatchResult":    "Status CaptureStartAfterActionMS CaptureToObservationMS Summary Error",
 }
@@ -168,7 +169,6 @@ func TestResultFieldManifest(t *testing.T) {
 	requiredPresence := map[string]string{
 		"protocol.Result.IncludeSession":       "session",
 		"protocol.Foreground.HasTask":          "observation.foreground.task_id",
-		"protocol.InspectionView.HasTotal":     "inspection.total",
 		"protocol.AppView.HasTotal":            "app.total",
 		"protocol.AppView.HasStatePreserved":   "app.state_preserved",
 		"protocol.AppView.HasTasks":            "app.tasks",
@@ -339,7 +339,7 @@ func TestCanonicalJSONCoversManifest(t *testing.T) {
 		// forbidden positions and exercise the wire fact on a compact child.
 		switch path {
 		case "observation.tree.root.truncated", "inspection.tree.root.truncated",
-			"inspection.root.truncated", "inspection.matches[*].node.truncated":
+			"inspection.blocks[*].root.truncated":
 			if rmfJSONPathPresent(path, paths) {
 				t.Errorf("canonical fixtures exposed truncation at %s", path)
 			}
@@ -347,7 +347,7 @@ func TestCanonicalJSONCoversManifest(t *testing.T) {
 		}
 		// Tree roots and the context nodes used as inspect targets cannot
 		// be tapped. Exercise both wire facts on their actionable children.
-		for _, root := range []string{"observation.tree.root", "inspection.tree.root", "inspection.root", "inspection.matches[*].node"} {
+		for _, root := range []string{"observation.tree.root", "inspection.tree.root", "inspection.blocks[*].root"} {
 			if path == root+".tap_confidence" || path == root+".actions" {
 				path = root + ".children[*]" + strings.TrimPrefix(path, root)
 			}
@@ -1001,8 +1001,10 @@ func rmfResultFixtures() []rmfFixture {
 			MessageID:           "M1",
 			Saved:               rmfPtr(false),
 			Wait: &protocol.WaitResult{
-				Trigger:   protocol.WaitTriggerQuery,
-				Matched:   []string{protocol.WaitTriggerQuery},
+				Trigger: protocol.WaitTriggerExists, ObservationID: "O1", Condition: "met",
+				Matches: []string{"n11"}, Total: new(1), TargetTotal: new(22), UnknownTotal: new(21),
+				Unknown:   []string{"n2", "n3", "n4", "n5", "n6", "n7", "n8", "n9", "n10", "n12", "n13", "n14", "n15", "n16", "n17", "n18", "n19", "n20", "n21", "n22"},
+				Truncated: true,
 				ElapsedMS: 1500,
 			},
 			Session: &protocol.Session{
@@ -1167,9 +1169,11 @@ func rmfResultFixtures() []rmfFixture {
 				Origin:        "inspect",
 				Revision:      2,
 				CapturedAt:    "2026-11-10T00:00:04Z",
-				Scope:         "subtree",
+				Scope:         "ref",
 				View:          protocol.ViewDetailed,
-				Root:          rmfNode("n5", protocol.RoleButton, true),
+				Matches:       1, Total: 1,
+				Blocks: []protocol.InspectionBlock{{Root: rmfNode("n5", protocol.RoleButton, true),
+					Marks: []protocol.InspectionMark{{Kind: "match", Ref: "n5", Hit: []string{"n5"}}}}},
 			},
 		},
 	}
@@ -1183,17 +1187,14 @@ func rmfResultFixtures() []rmfFixture {
 				Origin:        "inspect",
 				Revision:      3,
 				CapturedAt:    "2026-11-10T00:00:05Z",
-				Scope:         "query",
-				View:          protocol.ViewDetailed,
-				Matches: []protocol.InspectionMatch{
-					{
-						Node: rmfNode("n6", protocol.RoleButton, true),
-						Path: []string{"n1", "n6"},
-					},
-				},
-				Total:     1,
-				HasTotal:  true,
-				Truncated: rmfPtr(false),
+				Scope:         "target", View: protocol.ViewDetailed,
+				Blocks: []protocol.InspectionBlock{{
+					Context:          []protocol.InspectionContext{{Relation: "parent", Ref: "n3", Role: protocol.RoleView, Text: strings.Repeat("x", 48), Shortened: true}},
+					ContextTruncated: true,
+					Root:             testNode("n6", protocol.RoleButton, protocol.UnknownBounds()),
+					Marks:            []protocol.InspectionMark{{Kind: "match", Ref: "n6", Hit: []string{"n6"}}},
+				}},
+				Matches: 1, Total: 1, TargetTotal: new(2), Unknown: []string{"n8"}, UnknownTotal: new(1), Truncated: true,
 			},
 		},
 	}

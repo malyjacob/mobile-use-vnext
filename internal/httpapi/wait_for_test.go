@@ -35,7 +35,7 @@ func TestWaitForRouteRejectsBodyOverLimit(t *testing.T) {
 }
 
 // TestWaitForRouteKeepsStrictAdmission proves the route shares the one strict
-// decoder: an unknown member, a missing timeout and a contradictory condition
+// decoder: an unknown member, a missing timeout and an obsolete query
 // pair are all refused before the engine is reached.
 func TestWaitForRouteKeepsStrictAdmission(t *testing.T) {
 	cases := []struct {
@@ -48,11 +48,11 @@ func TestWaitForRouteKeepsStrictAdmission(t *testing.T) {
 		{"stable needs two seconds", `{"reference":"O1","timeout_s":1,"stable":true}`},
 		{"same condition", `{"reference":"O1","timeout_s":5,"query":"加载","absent_query":"加载"}`},
 		{"null image", `{"reference":"O1","timeout_s":1,"image":null}`},
-		{"unknown query mode", `{"reference":"O1","timeout_s":1,"query":"完成","query_mode":"glob"}`},
-		{"null query mode", `{"reference":"O1","timeout_s":1,"query":"完成","query_mode":null}`},
-		{"invalid regex", `{"reference":"O1","timeout_s":1,"query":"查询(","query_mode":"regex"}`},
-		{"zero-width regex", `{"reference":"O1","timeout_s":1,"query":".*","query_mode":"regex"}`},
-		{"oversized regex program", `{"reference":"O1","timeout_s":1,"query":"(?:abcdefghij){500}","query_mode":"regex"}`},
+		{"unknown query mode", `{"reference":"O1","timeout_s":1,"target":{"text":"完成","match":"glob"}}`},
+		{"null query mode", `{"reference":"O1","timeout_s":1,"target":{"text":"完成","match":null}}`},
+		{"invalid regex", `{"reference":"O1","timeout_s":1,"target":{"text":"查询(","match":"regex"}}`},
+		{"zero-width regex", `{"reference":"O1","timeout_s":1,"target":{"text":".*","match":"regex"}}`},
+		{"oversized regex program", `{"reference":"O1","timeout_s":1,"target":{"text":"(?:abcdefghij){500}","match":"regex"}}`},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {

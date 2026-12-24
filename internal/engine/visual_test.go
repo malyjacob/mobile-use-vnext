@@ -69,7 +69,7 @@ func TestWaitForQueryMatchesPurifiedPublicLabel(t *testing.T) {
 	h.device.scriptCaptures(baselinePageStep(specs))
 	result, apiErr := h.engine.WaitFor(context.Background(), "agent", "",
 		&protocol.WaitForRequest{
-			Reference: reference, Query: "个人闲置", HasQuery: true, TimeoutSeconds: 10,
+			Reference: reference, Target: &protocol.QueryTarget{Text: "个人闲置"}, TimeoutSeconds: 10,
 		})
 	if apiErr != nil {
 		t.Fatalf("wait_for rejected: %v", apiErr)
@@ -77,7 +77,7 @@ func TestWaitForQueryMatchesPurifiedPublicLabel(t *testing.T) {
 	if result.Error != nil {
 		t.Fatalf("wait_for failed: %+v", result.Error)
 	}
-	if result.Wait == nil || result.Wait.Trigger != protocol.WaitTriggerQuery {
+	if result.Wait == nil || result.Wait.Trigger != protocol.WaitTriggerExists {
 		t.Fatalf("trigger = %+v, want the literal query hit", result.Wait)
 	}
 
@@ -113,13 +113,13 @@ func TestWaitForQueryMatchesPurifiedPublicLabel(t *testing.T) {
 	// The same literal query addresses the retained history through inspect, so
 	// the cleaned label is the one query surface both tools share.
 	inspection, apiErr := h.engine.Inspect("agent", &protocol.InspectRequest{
-		Reference: current.ID, Query: "个人闲置", HasQuery: true,
+		Reference: current.ID, Target: &protocol.QueryTarget{Text: "个人闲置"},
 	})
 	if apiErr != nil {
 		t.Fatalf("inspect query rejected: %v", apiErr)
 	}
 	if inspection.Inspection == nil || inspection.Inspection.Total < 1 ||
-		len(inspection.Inspection.Matches) == 0 {
+		inspection.Inspection.Matches == 0 {
 		t.Fatalf("inspect query did not match the cleaned label: %+v", inspection.Inspection)
 	}
 }

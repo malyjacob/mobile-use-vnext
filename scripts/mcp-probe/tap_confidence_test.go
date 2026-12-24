@@ -9,7 +9,7 @@ func TestV8TapConfidenceGrammar(t *testing.T) {
 	full := func(line string) string { return v8FullText("n1 root 0,0,1080,2400\n n2 " + line + "\n") }
 	delta := func(line string) string { return v8DeltaText("updates\n n2 " + line + "\n") }
 	detail := func(line string) string {
-		return "result v4 ok\n\ninspect v4 scope=subtree observation=O1 revision=1 captured_at=22:00:00 tree_scope=reported_visible_with_context view=detailed root=n2 nodes=1 entries=1\n\nn2 button [0,0,100,200] " + line + "\nend inspect\nend result\n"
+		return "result v4 ok\n\ninspect v5 scope=ref observation=O1 revision=1 captured_at=22:00:00 tree_scope=reported_visible_with_context view=detailed matches=1 total=1 truncated=false nodes=1 entries=1\n\nmatch n2 hit n2\nsubtree\n  n2 button [0,0,100,200] " + line + "\nend inspect\nend result\n"
 	}
 	for _, s := range []string{full("button long_press tap_confidence=declared enabled=false"),
 		full("text \"tap_confidence=inferred\""), full("tap tap_confidence=inferred"),
@@ -24,7 +24,7 @@ func TestV8TapConfidenceGrammar(t *testing.T) {
 		full("tap_confidence=declared"), full("tap tap_confidence=invalid"), detail("tap_confidence=inferred"),
 		delta("tap_confidence=unknown"), delta("actions=[] tap_confidence=native"), delta("actions=[\"tap\"] tap_confidence=null"), delta("bounds=[1,2,3,4] tap_confidence=inferred"),
 		delta("button tap_confidence=native"), delta("button tap_confidence=null"), delta("button !tap tap_confidence=inferred"),
-		strings.Replace(full("button"), "tree v8", "tree v6", 1), strings.Replace(detail("tap"), "inspect v4", "inspect v3", 1),
+		strings.Replace(full("button"), "tree v8", "tree v6", 1), strings.Replace(detail("tap"), "inspect v5", "inspect v3", 1),
 		strings.Replace(detail("tap"), "end inspect\n", "", 1)} {
 		if _, failure := decodeResultText(s); failure == nil {
 			t.Errorf("accepted %q", s)
@@ -44,7 +44,7 @@ func TestBothModeTapConfidence(t *testing.T) {
 		t.Fatal("dropped flag")
 	}
 	obj := map[string]any{"inspection": map[string]any{"root": map[string]any{"ref": "n2", "actions": []any{"tap"}, "tap_confidence": "inferred"}}}
-	r := &callResult{object: obj, structured: []byte("{}"), texts: []string{"inspect v4 scope=subtree\n\nn2 button [0,0,10,20] tap tap_confidence=inferred\nend inspect\n"}}
+	r := &callResult{object: obj, structured: []byte("{}"), texts: []string{"inspect v5 scope=ref\n\nmatch n2 hit n2\nsubtree\n  n2 button [0,0,10,20] tap tap_confidence=inferred\nend inspect\n"}}
 	if checkTapConfidence(r) != nil {
 		t.Fatal("same detail rejected")
 	}

@@ -8,7 +8,7 @@
 
 | 类别 | 端点 / 章节 | 说明 |
 | --- | --- | --- |
-| **全局规则** | [§1 接入约定](#1-接入约定) · [§2 结果分层与错误](#2-结果分层与错误) | 方法、认证、契约头 `65`、严格 JSON、结果对象与 HTTP 错误映射 |
+| **全局规则** | [§1 接入约定](#1-接入约定) · [§2 结果分层与错误](#2-结果分层与错误) | 方法、认证、契约头 `66`、严格 JSON、结果对象与 HTTP 错误映射 |
 | **会话控制** | [§3 `start`](#3-post-apistart) · [§4 `status`](#4-post-apistatus) · [§12 `keepalive`](#post-apikeepalive) · [§7 `end`](#7-post-apiend) | 会话创建、只读查询、租期显式覆盖与独立撤权收尾 |
 | **观察与等待** | [§5 `observe`](#5-post-apiobserve) · [§5.1 `snap`](#51-post-apisnap) · [§5.2 `watch`](#52-post-apiwatch) · [§14 `wait_for`](#14-post-apiwait_for) · [§12 `inspect`](#post-apiinspect) | 观察树与附图、只读单图、连续分镜采样、服务端条件等待与历史补看 |
 | **交互与系统** | [§6 `act`](#6-post-apiact) · [§12 `app`](#post-apiapp) · [§12 `shell`](#post-apishell) | 界面操作（8 种动作）、应用生命周期（7 种 kind）与受管命令 |
@@ -25,7 +25,7 @@
 | **HTTP 方法** | 全部业务端点只接受 `POST`（除 `GET /health`）；其他方法返回 `405`，错误码 `invalid_request` |
 | **身份认证** | `/api/*` 用 `agent_token`；`/v1/control/*` 用 `control_token`；`Authorization: Bearer <token>` |
 | **身份隔离** | `agent_token` 不能访问 `/v1/control/*`，`control_token` 不能访问 `/api/*`；越权返回 `401 unauthorized` |
-| **共同契约** | `/api/*` 必须带 `X-Mobile-Use-Contract: 65`（精确相等）；缺失或不等返回 `409 contract_mismatch` |
+| **共同契约** | `/api/*` 必须带 `X-Mobile-Use-Contract: 66`（精确相等）；缺失或不等返回 `409 contract_mismatch` |
 | **预分配 `P`** | `/api/*` 可带 `X-Mobile-Use-Operation: P…`；缺省由服务端分配；`status` 不使用该头 |
 | **追踪头** | `/api/*` 可带 `X-Mobile-Use-Request`（匹配 `^[A-Za-z0-9_-]{1,64}$`）用于日志跨进程关联；缺失或非法时静默替换为新生成 ID，绝不拒绝请求 |
 | **请求体上限** | 必须为单个 JSON 对象：`start`/`status`/`end`/`wait_for` `16 KiB`；`observe`/`shell`/`sync` `32 KiB`；`snap`/`watch`/`inspect`/`keepalive`/`diagnose`/`app`/`stop` `8 KiB`；`act` `64 KiB`；`notify` `16 KiB` |
@@ -37,7 +37,7 @@
 
 基于 `encoding/json/v2` 与显式存在性检查，以下情况均以 `422 invalid_request` 拒绝：
 - 未知成员、重复成员名、大小写变体、尾随第二个 JSON 值、类型混用；
-- 必填字段缺失，或未声明 nullable 的字段传入显式 `null`（例如 `status.reference`、`observe` 的 `full`/`image`/`wait_ms`、`snap` 的 `reference`/`node`/`strict`/`region`、`watch` 的 `reference`/`fps`/`frames`、`wait_for` 的 `query`/`absent_query`/`query_mode`/`stable`/`full`/`image`、`act` 的 `image`/`auto_submit`/`submit_ref`/`modifiers`、`text`/`key` 的值等）；
+- 必填字段缺失，或未声明 nullable 的字段传入显式 `null`（例如 `status.reference`、`observe` 的 `full`/`image`/`wait_ms`、`snap` 的 `reference`/`node`/`strict`/`region`、`watch` 的 `reference`/`fps`/`frames`、`wait_for` 的 `target`/`state`/`until`/`stable`/`full`/`image`、`act` 的 `image`/`auto_submit`/`submit_ref`/`modifiers`、`text`/`key` 的值等）；
 - 请求体为空、仅含空白或非 JSON 对象。
 
 控制同步的契约号是上述规则的例外。`/v1/control/sync` 请求通过解码后，`contract_version` 缺失、为 `null` 或与服务不匹配时，优先返回 `409 contract_mismatch`。
@@ -590,7 +590,7 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 ## 8. `POST /v1/control/sync`
 
 控制 App 自适应心跳同步接口（常规 1000ms，虚拟屏预览可见且活跃时 250ms），完整请求/响应示例及规则见 **[控制端协议 §2](control-protocol.md#2-心跳控制同步)**。核心要点：
-- 必填（App 必发）：`contract_version`（必须 `"65"`）、`app_instance_id`、`selected_mode`、`mode_generation`、`input_generation`；App 应发 `app_version`/`mode_ready`/`stop_ready`/`notifications_enabled`/`background_running`，可选 `power_interactive`/`keyguard_locked`/`primary_display`/`display`/`display_lost`/`command_results`/`stop_pending`/`message_acks`/`utc_offset_minutes`（空闲校准，见控制端协议）。`input_generation` 为 App 本地输入授权代次 UUID，服务按 App 实例保存并在工作接纳时冻结；显式 `null`/空串或非 UUID 拒绝该拍，省略时该实例的坐标手势不可用（`503 device_unavailable`）。
+- 必填（App 必发）：`contract_version`（必须 `"66"`）、`app_instance_id`、`selected_mode`、`mode_generation`、`input_generation`；App 应发 `app_version`/`mode_ready`/`stop_ready`/`notifications_enabled`/`background_running`，可选 `power_interactive`/`keyguard_locked`/`primary_display`/`display`/`display_lost`/`command_results`/`stop_pending`/`message_acks`/`utc_offset_minutes`（空闲校准，见控制端协议）。`input_generation` 为 App 本地输入授权代次 UUID，服务按 App 实例保存并在工作接纳时冻结；显式 `null`/空串或非 UUID 拒绝该拍，省略时该实例的坐标手势不可用（`503 device_unavailable`）。
 - 响应返回 `contract_version`、`service_instance_id`、`control`（单调 `revision`、`availability`、`session`、`work`、`last_work`、`cleanup`）、`commands`（每拍 ≤1 条显示命令）、`messages`（每拍 ≤8 条 / 32 KiB 正文）、`preview_hud`（必填受控数组，最多 8 条虚拟屏预览画布操作轨迹，空时为 `[]`，不影响 `control.revision`）与条件性 `stop` 确认。`/api/*` 请求/响应字段与 MCP 工具目录不因 `preview_hud` 改变。
 
 ---
@@ -606,7 +606,7 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 无认证探活端点，仅表明进程可应答（不代表设备就绪或准入开放）：
 
 ```json
-{"status":"ok","contract_version":"65","service_instance_id":"…","release_version":"0.90.0"}
+{"status":"ok","contract_version":"66","service_instance_id":"…","release_version":"0.91.0"}
 ```
 
 ---
@@ -859,13 +859,57 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 
 ```json
 {"reference":"O2"}
-{"reference":"O2","node":"n7"}
-{"reference":"O2","query":"确定"}
+{"reference":"O2","ref":"n3"}
+{"reference":"O2","target":{"text":"城市漫步","role":"button","match":"exact"}}
+{"reference":"O2","target":{"role":"switch"},"state":{"checked":false}}
 ```
 
-只读保留中历史 `O`（`node` 与 `query` 互斥；不采新帧、不消耗 `O`；成功读取且该 `O` 仍属于本 Agent 当前活动会话时按 20min 续租；基线池内可回看 `baseID`）。固定 `view=detailed`：展开所有节点、四元矩形、`label` 完整未截断原文（节点不写 `truncated`）、完整源 `resource`。
-- **大小预算**：整树上限 `128 KiB`，`node` 子树 `{view,root}` 与 `query` `{view,matches,total,truncated}` 上限 `32 KiB`（单命中超 32 KiB 整体报 `409 inspection_too_large`；超 prefix 置顶层预算 `truncated=true`）。`query` 在完整公开树 `label`/`value`/`hint`/`resource` 上做 Unicode 大小写折叠子串匹配。
-- **失败码**：`409 observation_not_found`/`content_unavailable`/`node_not_found`/`inspection_too_large`（无 `recovery`，超额不降级回 compact）。
+必填 `reference` 指向保留中的历史 O。补看不采集、不占工作位、不分配 P、不认领 O、不确认基线。已认领、退休或输入过期的 O 只要仍保有内容就可读。成功读取且该 O 仍属于调用方当前活动会话时按 20 分钟续租。补看不能恢复输入权。
+
+#### 精简对象与状态
+
+`inspect` 与 [`wait_for`](#14-post-apiwait_for) 共用下列规则。两者都查询指定观察或采样帧的完整精简快照。查询跳过合成根与纯 `context` 包装。按前序统计对象，同一编号最多算一个。
+
+| `target` 字段 | 规则 |
+| --- | --- |
+| `text` | 非全空白字符串，1–256 个 Unicode 码点。逐段匹配节点显示的每个 `label`（含提升的标签）、自身公开的 `value` 和 `hint`。任一段符合即可。 |
+| `role` | `group`、`text`、`button`、`input`、`checkbox`、`radio`、`switch`、`toggle`、`scroll`、`image` 或 `view`，取精简角色。 |
+| `action` | `tap`、`long_press`、`text` 或 `swipe` 之一，检查自身动作集合，含正文按规则省写的默认动作。 |
+| `match` | 仅与 `text` 同传。`contains`（默认）、`exact` 或 `regex`。 |
+
+至少提供 `text`、`role`、`action` 之一。所有条件须在同一个精简对象上成立。文字不跨段拼接，不借用相邻对象、动作冒泡或未提升的后代。资源名、类名、编号、受保护内容和被截断的尾部不参与。例中 `n2 button "28" "推荐" "城市漫步"` 按 `城市` 可以包含命中，按 `城市漫步` 可以精确命中，按 `推荐城市` 无法命中。
+
+字面匹配按 Unicode 大小写折叠后做包含或相等判断，保留空白。精确相等以显示段为准。`regex` 用 Go RE2 对单段做非锚定搜索，默认 `(?i)`，可用 `(?-i)` 和首尾锚点。分支只作用于文字。正则不做字面多码点展开，不支持环视和反向引用。非法、最小匹配宽度为零或编译后超过 4096 条指令的表达式在设备工作前返回 `422 invalid_request`。错误不回显模式。
+
+可选 `state` 仅与 `target` 同传，至少一项。按完整节点的省略规则读取 `checked`、`selected`、`enabled`、`focused`，每项要求布尔。省略的 `enabled` 为真，其余省略为假，显式 null 为未知。`value` 要求输入对象的公开值与给定字符串（0–256 码点）逐字相等，区分空串、空白和大小写。非输入对象不满足该项，受保护或缺少公开值的输入对象在该项上未知。
+
+先统计满足目标的对象数 T。任一状态明确相反就排除该对象，否则有未知项计入 U，余下明确满足的对象计入 M。无状态要求时 M 等于 T，U 为零。编号或展开截断不影响这些计数。两工具均拒绝未知字段、空选择对象、显式 null 和错误类型。
+
+#### 详情与展开
+
+`inspection` 含 `observation_id`、`origin`、`revision`、`captured_at` 与 `scope`。详情展示完整公开树的原角色、完整标签、源资源名、状态和所有已知矩形。
+
+| 请求选择 | `scope` | 内容 |
+| --- | --- | --- |
+| 只给 `reference` | `tree` | `tree.view=detailed` 与完整的 `tree.root` |
+| `ref` | `ref` | 按完整公开树的 `^n[1-9][0-9]*$` 编号（最多 64 字节）展开单块。允许仅在详情中可见的节点。 |
+| `target`，可带 `state` | `target` | 展开精简对象对应的完整公开子树。无命中且没有未知对象时成功返回空块列表。 |
+
+`ref` 和 `target` 互斥。这两种结果都含 `view=detailed`、`blocks`、`matches`（交付的 match 标记数）、`total`（M）和 `truncated`。有状态要求时带 `target_total`（T）。U 非零时另列前 20 个 `unknown` 编号和 `unknown_total`（U），包括已展开的未知对象。未完整展开任一类对象或未知编号列表被截取时 `truncated=true`。
+
+每块含 `root` 和按详细树前序排列的 `marks`。每个标记含 `kind=match|unknown`、`ref` 和非空 `hit` 数组。首项标记块根。`ref` 指向被查询对象，`hit` 按命中段顺序列出实际提供文字的公开节点编号，保留不同来源并去重。无文字条件或直接按编号补看时只列自身。直接按编号返回一个 match，`matches=total=1`，`truncated=false`。下例省略共同元数据。
+
+```json
+{"scope":"target","view":"detailed","matches":1,"total":1,"truncated":false,
+ "blocks":[{"root":{"ref":"n3","role":"view","bounds":[20,100,500,260],"actions":["tap"],
+   "children":[{"ref":"n4","role":"text","bounds":[30,110,420,200],"label":["城市漫步"]}]},
+   "marks":[{"kind":"match","ref":"n3","hit":["n4"]}]}]}
+```
+
+- 最多 5 个独立块。按树序先选没有 match 祖先的 match，再用剩余名额选未覆盖的最外层 unknown。每个已选根覆盖的全部标记都随块交付。若未知祖先能在预算内替代已选后代块，合为一个块。最终按详细树前序交付，每个节点只完整定义一次。
+- 可选 `context` 按 `parent`、`before`、`after` 各至多一条，只列 `relation/ref/role` 和可选的首个非空自身标签 `text`。最多 48 码点，截短带 `shortened=true`。不列合成根、纯包装和受保护文字。前后只找同父最近的无动作被动文字叶，可越过无字装饰叶，遇到独立动作、容器或输入即止。先安排完整块，再依序加入上下文，因预算舍弃摘要的块带 `context_truncated=true`。裁剪上下文不改变命中计数和顶层截断标志。
+- 整树按 `tree` 规范 JSON 计，最多 128 KiB。其余按 `inspection` 去除四个来源元数据字段后的完整规范 JSON 计，最多 32 KiB。整树、直接编号或第一个必需块超限返回 `409 inspection_too_large` 和 `limit`。后续块或祖先替换超限则保留此前完整块，停止扩展并置 `truncated=true`。
+- 找不到 O 或归属不符、内容淘汰、指定编号缺失分别返回 `409 observation_not_found`、`409 content_unavailable`、`409 node_not_found`。补看错误无 `recovery`。
 
 ### `POST /api/keepalive`
 
@@ -985,61 +1029,58 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 
 ## 14. `POST /api/wait_for`
 
-在当前会话唯一工作位上等待条件或页面稳定，退出后在同一工作位发布 1 个新观察（请求体上限 `16 KiB`）：
+在当前会话唯一工作位等待，退出后通过原发布门禁交付一个新观察。请求体上限 16 KiB。
 
 ```json
-{"reference":"O1","query":"确定","timeout_s":15}
-{"reference":"O1","absent_query":"加载中","timeout_s":15}
-{"reference":"O1","query":"第\\d+页","query_mode":"regex","timeout_s":15}
-{"reference":"O1","stable":true,"timeout_s":5,"full":true,"image":true}
+{"reference":"O1","target":{"text":"城市漫步","action":"tap"},"until":"unique","timeout_s":8}
+{"reference":"O1","target":{"role":"switch"},"state":{"checked":false},"timeout_s":5}
+{"reference":"O1","target":{"text":"^(加载中|请稍候)$","match":"regex"},"until":"absent","stable":true,"timeout_s":8}
+{"reference":"P1","stable":true,"timeout_s":5}
+{"reference":"O1","timeout_s":3,"image":true}
 ```
 
-| 字段 | 必填 | 类型 / 范围 | 说明 |
-| --- | --- | --- | --- |
-| `reference` | 是 | `O…`/`P…`，≤64 | 原观察或原操作（传 `P` 强制 full） |
-| `timeout_s` | 是 | 整数 `1–40`（秒） | `stable=true` 时至少 `2`；旧 `timeout` 键按未知字段拒绝 |
-| `query` | 否 | 字符串 `1–256` 码点，非全空白 | 完整公开树（`label`/`value`/`hint`/`resource`）存在命中；`query_mode=literal` 为字面折叠子串，`query_mode=regex` 为 RE2 搜索 |
-| `absent_query` | 否 | 同上（不可与 `query` 字面相同；字面模式另不可折叠相同） | 帧具最小可读证据（除合成根外至少 1 非 `context` 内容节点）且整树无命中 |
-| `query_mode` | 否 | `"literal"` / `"regex"`，默认 `literal` | 同时作用于 `query` 与 `absent_query`；省略与显式 `literal` 等价。`regex` 的判据见下 |
-| `stable` | 否 | 布尔，默认 `false` | 连续 3 帧内容摘要相等（最小采样间隔 `600ms`，至少跨越 `1.2s`；摘要忽略 `bounds`/`ref` 与无动作叶 `label`/`value`/`hint`） |
-| `full` | 否 | 布尔，默认 `false` | `true` 强制本次发布 full |
-| `image` | 否 | 布尔，默认 `false` | 验证采集中附带一张图片（`matched` 与 `terminal_reuse` 复用原树帧） |
+必填 `reference`（O 或 P，最多 64 字节）与整数 `timeout_s`（1–40 秒，`stable=true` 时至少 2 秒）。可选 `stable`、`full`、`image` 均为布尔，默认 false。P 或 `full=true` 强制交付 full。`image=true` 在验证采集中附图。可选 `target` 与 `state` 见[精简对象与状态](#精简对象与状态)。`until` 仅与目标同传，每次等待只选一个判据，不接受节点编号。
 
 ### 条件与稳定判据
 
-- 命中条件与 `absent_query` 仅检索服务公布的 `reported_visible_with_context` 完整公开树（视口外与隐私抑制内容不参与；使用净化后 `label` 与完整源 `resource`）。
-- **正则模式**：`query_mode=regex` 时两个条件按 Go RE2 解释；逐字段（每个 `label` 段、`value`、`hint`、`resource`）非锚定搜索，`^`/`$` 默认锚定字段首尾（`(?m)` 可改为按行锚定，`(?s)` 可让 `.` 跨行）；编译时加 `(?i)`，默认忽略大小写，可用 `(?-i)` 覆盖。不支持 lookaround/backreference；`straße`↔`STRASSE` 这类多码点大小写展开不覆盖。
-- **正则准入**：语法错误、最小匹配宽度为 0（`.*`、`a*`、`^`、`$`、`\b` 等）或编译后超过 `4096` 条指令均在设备工作前返回 `422 invalid_request`；零宽元素可出现在整体宽度大于 0 的模式中（如 `^第\d+页$`）。错误只带受控消息与 `field`，规模超限另带 `limit`，不回显模式原文。
-- 正则模式的 `\D`/`\d` 等不同模式不做折叠等价检查；只有完全相同的原串被拒绝。`query_mode` 在无任何条件时被接受但不产生效果。
-- 退出分支固定为：`query`、`absent_query`、连续 3 帧稳定、`timeout` 到期、采样上限守卫（80 个有效帧）。
+| `until` | 满足条件 | 未知条件 |
+| --- | --- | --- |
+| `exists`（有目标时默认） | M > 0 | M = 0 且 U > 0 |
+| `absent` | M = 0 且 U = 0 | M = 0 且 U > 0 |
+| `unique` | T = 1 且 M = 1 | T = 1 且 U = 1 |
+
+在至少有一个非根、非 context 精简对象的帧中，表外情形为不满足。空根或纯包装时三种判据均未知。未知和采集失败都不能触发成功。两只同名开关只有一只关闭时，等待关闭的 `exists` 成立，`unique` 不成立。等待开启对象缺席也可因对象消失而成立，不能据此证明原对象已关闭。
+
+`stable=true` 需要连续三帧内容摘要一致，采样起点至少间隔 600ms，至少跨越 1.2s。摘要忽略几何、编号和无动作叶的标签、值与提示。采样失败打断连续计数并废弃复用帧。有目标时仅要求通过稳定门的当帧同时满足目标判据。没有目标时仅等待稳定。无目标且不要求稳定时等满指定时间，期间不轮询，到期只采一次终帧，质量为 `unknown / 0 / not_sampled`。
 
 ### 结果
 
+下例中两只同名开关有一只明确关闭，另一只状态未知。目标数已经超过一，因此唯一性明确不成立。以下只列 `wait` 对象。
+
 ```json
-{"operation_id":"P8",
- "observation":{"status":"complete","id":"O2","origin":"P1","revision":2,"captured_at":"…","actionable_until":"…",
-   "quality":{"state":"stable","samples":3,"stop_reason":"stable"},
-   "screen":{"width":1080,"height":2400,"rotation":0,"display_id":115},
-   "tree":{"format":"full","scope":"reported_visible_with_context","view":"compact",
-     "root":{"ref":"n1","role":"root","bounds":[0,0,1080,2400]}}},
- "wait":{"trigger":"query","matched":["query"],"elapsed_ms":4210}}
+{"trigger":"timeout","elapsed_ms":5020,"observation_id":"O7","condition":"unmet","matches":["n7"],"total":1,"target_total":2,"unknown":["n9"],"unknown_total":1}
 ```
 
-| `wait` 成员（位于 `shell` 后、`watch` 前） | 规则 |
+| `wait` 成员 | 规则 |
 | --- | --- |
-| `trigger` | 冻结的退出分支：`query` / `absent_query` / `stable` / `timeout`（优先级 `query > absent_query`，到时与采样守卫均记 `timeout`） |
-| `matched` | 终帧评估的可判定列表，固定顺序 `["query","absent_query","timeout"]`（`stable` 不入此表；空列表省略整个成员） |
-| `elapsed_ms` | 自准入完成至终帧发布的毫秒耗时 |
+| `trigger` | 退出原因。目标满足时为 `exists`、`absent` 或 `unique`。仅稳定触发为 `stable`，定时结束为 `elapsed`。条件等待到期或达到 80 个有效样本为 `timeout`。 |
+| `elapsed_ms` | 准入完成到终帧发布或验证失败的耗时，含验证采集。 |
+| `observation_id`、`condition` | 目标等待发布 O 时给出。编号归属该 O。`met`、`unmet`、`unknown` 表示终帧自身的判据，独立于稳定门和退出原因。 |
+| `matches`、`total` | 目标等待发布可读帧时返回前 20 个明确满足的编号和总数 M。无命中仍给 `[]` 和 0。 |
+| `target_total`、`unknown`、`unknown_total` | 同一可读帧有状态要求时给 T。U 非零时给前 20 个未知编号及 U。 |
+| `truncated` | 任一编号列表被截取时才给 true。 |
 
-- **终帧来源与 `quality`**：命中复用（`matched`）、到期且末次有效帧在 `CaptureMaxAge=15s` 内复用（`terminal_reuse`）或单次终帧读取（`terminal_capture`），按终帧状态填充 `stable`/`unstable`/`unknown` 与 `condition`/`stable`/`timeout`/`max_samples`/`not_sampled`（复用的候选树若 `image=true` 且图树跨度超预算则报 `image_stale`，观察为 `partial`、`missing=["image"]`）。
+先冻结退出原因。命中时复用当帧，超时时复用 15 秒内且此后无采集失败的末次有效帧，否则新采一次。超时后新采到满足目标的帧仍为 `trigger=timeout`，可同时有 `condition=met`。无可读对象但已发布的目标帧给 `condition=unknown`，省略列表与计数。图片失败但树发布时保留树上事实，图树跨度超限报 `image_stale`，观察为 `partial`、`missing=["image"]`。
+
+编号按发布的完整精简快照前序排列，空差分也按该快照判断。等待结果不附文字来源或树内标记。可用同一 O 调用 `inspect` 补看。重复 P 与 `status(P)` 只重放保存的等待事实，无树、无新输入权。
 
 ### 准入、期限与撤销
 
 - 锁内检查引用、拦截已过期会话（`409 session_expired`）、占位并单调续租 `ActivityLeaseDuration=20min`；调用前预留投递额度（无图 `256 KiB` / 带图 `1 MiB`，最多 2 槽，不足报 `503 delivery_unavailable`）。
 - 等待期独占工作位（四类只读请求可排队，其余普通工作冲突报 `409 device_busy`）；工作位期限 `timeout_s + 40s`（41–80s），验证采集固定预留 `35s`（`5s` 探测 + `10s` 源图 + `5s` 复核 + `15s` 层级下限；最坏 `timeout_s + 35s = 75s < 80s` 严格受 `90s` HTTP/client 默认超时覆盖）。
-- STOP/通过借入保护的 `end` 立即释放工作位并返回 `409 control_revoked`；MCP 取消与断连立即终止等待并各自收尾（被 `end_refused_borrowed` 拒绝的 `end` 不改变等待或工作位）。验证采集失败仍带 `wait.trigger`/`elapsed_ms`（省略 `matched`）、`observation.status=failed`（HTTP 503）与 `recovery`。
+- STOP/通过借入保护的 `end` 立即释放工作位并返回 `409 control_revoked`；MCP 取消与断连立即终止等待并各自收尾（被 `end_refused_borrowed` 拒绝的 `end` 不改变等待或工作位）。退出原因已冻结但验证采集未能发布树时，保留 `wait.trigger`、`elapsed_ms` 与 `recovery`，无终帧编号、判据和计数。没有可用图片时 `observation.status=failed`，有可交付只读图片时为 `partial`、`missing=["tree"]`、`image.read_only=true`。两种情况均返回 HTTP 503。
 
 ## 维护证据与日志导出端点
 
 - **观察证据**：默认关闭的 `/maintenance/evidence` 与 `/maintenance/evidence/export` 使用独立维护版本。其请求、预算、P 重放及 STOP 后历史读取规则见[维护观察证据](maintenance-evidence.md)；普通 `/api/*` 与 MCP 字段不变。
-- **白名单日志导出**：常驻只读端点 `POST /maintenance/logs/export` 独立于 14 个 `/api/*` 与 MCP 工具，使用 `agent_token`、`X-Mobile-Use-Contract: 65` 与 `X-Mobile-Use-Logs-Version: 1`（不符返回 `409 logs_version_mismatch`），请求体须为严格空对象 `{}`（上限 `1 KiB`）。未配置 `-log-file` 返回 `409 logs_unavailable`，并发导出返回 `409 logs_export_busy`。该端点不占用设备工作位、不续租、不阻断 STOP；响应为流式 Deflate ZIP（写超时 `15s`，包含固定 5 文件白名单与 `manifest.json`），主机拉取用法见 [运行手册](runbook.md#导出白名单日志)。
+- **白名单日志导出**：常驻只读端点 `POST /maintenance/logs/export` 独立于 14 个 `/api/*` 与 MCP 工具，使用 `agent_token`、`X-Mobile-Use-Contract: 66` 与 `X-Mobile-Use-Logs-Version: 1`（不符返回 `409 logs_version_mismatch`），请求体须为严格空对象 `{}`（上限 `1 KiB`）。未配置 `-log-file` 返回 `409 logs_unavailable`，并发导出返回 `409 logs_export_busy`。该端点不占用设备工作位、不续租、不阻断 STOP；响应为流式 Deflate ZIP（写超时 `15s`，包含固定 5 文件白名单与 `manifest.json`），主机拉取用法见 [运行手册](runbook.md#导出白名单日志)。

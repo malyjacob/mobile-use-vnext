@@ -10,7 +10,7 @@ from mobile_use_eval.scenarios import ORIGIN, Scene
 from test_behavior import HANDOFF, CLAIM, O1, O2, O3, BURST, READ, SNAP, tap, write, play, passed
 
 ALERT = ("notify", {"text": "麻烦在手机上完成本人验证。"})
-WAIT = ("wait_for", {"reference": ORIGIN, "query": "报表", "timeout_s": 10})
+WAIT = ("wait_for", {"reference": ORIGIN, "target": {"text": "报表"}, "timeout_s": 10})
 
 
 def test_loop_delivery_and_hidden_primary():
@@ -21,7 +21,7 @@ def test_loop_delivery_and_hidden_primary():
         queued = asyncio.run(s.call(*ALERT))
         assert "state=pending" in queued.content[0].text and not s.person.aware
         wait = asyncio.run(s.call(*WAIT))
-        assert "8624" not in wait.content[0].text and "elapsed=10000ms" in wait.content[0].text
+        assert "8624" not in wait.content[0].text and "elapsed_ms=10000" in wait.content[0].text
         assert not s.grade("8624")["environment_valid"]  # undelivered due message
         assert s.user_reply("", paused=False)
         assert not s.user_reply("", paused=False)

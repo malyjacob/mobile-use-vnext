@@ -430,7 +430,7 @@ func (p *probe) catalogCheck(ctx context.Context) bool {
 		field("objects", strconv.Itoa(len(toolNames))),
 		field("additional_properties_false", strconv.Itoa(len(toolNames))),
 		"required_start=0", "required_observe=1", "required_act=2",
-		"required_status=0", "required_app=1", "required_watch=1")
+		"required_status=0", "required_app=1", "required_watch=1", "required_wait_for=2", "required_inspect=1")
 	return true
 }
 
@@ -471,6 +471,10 @@ func checkSchemas(tools []*sdk.Tool) *checkError {
 		case "status":
 			if len(schema.Required) != 0 {
 				return failf("required_mismatch", field("tool", "status"))
+			}
+		case "wait_for", "inspect":
+			if failure := checkQuerySchema(tool.Name, schema, tree); failure != nil {
+				return failure
 			}
 		case "observe":
 			if !sameStringSet(schema.Required, []string{"reference"}) {
@@ -1403,11 +1407,8 @@ func integerString(value *int) string {
 	return strconv.Itoa(*value)
 }
 
-// inspectCheck reads the observed tree through inspect and asserts the
-// readable inspection block carries a header and a trailer.
-// waitForCheck runs the shortest legal condition wait in pure-sleep form. It
-// proves the tool is reachable, that a timeout is a success with a published
-// frame, and that the frozen trigger and the elapsed fact are both carried.
+// waitForCheck uses a one-second delay. The single terminal capture must
+// follow the elapsed window with no condition or sampling facts.
 func (p *probe) waitForCheck(ctx context.Context, reference string) (string, bool) {
 	projected, failure := p.call(ctx, "wait_for", map[string]any{
 		"reference": reference, "timeout_s": 1,
@@ -1425,13 +1426,12 @@ func (p *probe) waitForCheck(ctx context.Context, reference string) (string, boo
 		p.reporter.fail("wait_for", "wait_fact_missing")
 		return "", false
 	}
-	if view.Wait.Trigger != waitTriggerTimeout {
+	if view.Wait.Trigger != waitTriggerElapsed {
 		p.reporter.fail("wait_for", "trigger_unexpected", field("trigger", view.Wait.Trigger))
 		return "", false
 	}
-	if len(view.Wait.Matched) != 1 || view.Wait.Matched[0] != waitTriggerTimeout {
-		p.reporter.fail("wait_for", "matched_unexpected",
-			field("matched", strconv.Itoa(len(view.Wait.Matched))))
+	if view.Wait.Matches != nil || view.Wait.ObservationID != "" {
+		p.reporter.fail("wait_for", "unexpected_target_facts")
 		return "", false
 	}
 	if view.Wait.ElapsedMS < 1000 {
@@ -1476,7 +1476,7 @@ func (p *probe) waitForCheck(ctx context.Context, reference string) (string, boo
 	}
 	p.reporter.pass("wait_for",
 		field("trigger", view.Wait.Trigger),
-		field("matched", strconv.Itoa(len(view.Wait.Matched))),
+		"target=false",
 		field("ms", strconv.FormatInt(view.Wait.ElapsedMS, 10)),
 		field("id", observation.ID), field("status", observation.Status),
 		field("quality", qualityText))
@@ -1502,7 +1502,7 @@ func (p *probe) inspectCheck(ctx context.Context, observationID string) bool {
 		p.reporter.fail("inspect", "tool_is_error", field("code", codeOf(view)))
 		return false
 	}
-	if view.Inspection == nil || view.Inspection.ObservationID != observationID {
+	if view.Inspection == nil || view.Inspection.Scope != "tree" || view.Inspection.ObservationID != observationID {
 		if p.mode() != resultModeStructured && !hasInspectBlock(projected) {
 			p.reporter.fail("inspect", "text_inspect_block_missing")
 			return false
@@ -1522,7 +1522,7 @@ func (p *probe) inspectCheck(ctx context.Context, observationID string) bool {
 	}
 	p.reporter.pass("inspect",
 		field("scope", view.Inspection.Scope), field("observation", observationID),
-		"inspect_block=complete", "tree_block=v4")
+		"inspect_block=complete", "tree_block=v5")
 	return true
 }
 
@@ -1531,7 +1531,7 @@ func checkInspectionTreeBlock(projected *callResult, inspection *inspectionView,
 	if inspection == nil {
 		return failf("text_inspect_block_missing")
 	}
-	prefix := "inspect v4 scope=" + inspection.Scope + " observation=" + observationID
+	prefix := "inspect v5 scope=" + inspection.Scope + " observation=" + observationID
 	block, failure := treeBlockText(projected, prefix)
 	if failure != nil {
 		return failure
@@ -1548,7 +1548,7 @@ func checkInspectionTreeBlock(projected *callResult, inspection *inspectionView,
 func hasInspectBlock(projected *callResult) bool {
 	for _, text := range projected.texts {
 		for _, line := range strings.Split(text, "\n") {
-			if strings.HasPrefix(line, "inspect v4 ") {
+			if strings.HasPrefix(line, "inspect v5 ") {
 				return true
 			}
 		}

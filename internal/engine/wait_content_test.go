@@ -34,9 +34,10 @@ func TestWaitForContentStabilityWithAnimatedFrames(t *testing.T) {
 		stable                            bool
 	}{
 		{"content", "", protocol.WaitTriggerStable, protocol.QualityStable, protocol.QualityStopStable, true},
-		{"content_with_query", "0:03", protocol.WaitTriggerQuery, protocol.QualityStable, protocol.QualityStopStable, true},
+		{"content_with_query", "0:03", protocol.WaitTriggerExists, protocol.QualityStable, protocol.QualityStopStable, true},
+		{"early_match_lost", "0:01", protocol.WaitTriggerTimeout, protocol.QualityStable, protocol.QualityStopStable, true},
 		{"terminal_reuse", "absent marker", protocol.WaitTriggerTimeout, protocol.QualityStable, protocol.QualityStopStable, true},
-		{"condition_only", "0:03", protocol.WaitTriggerQuery, protocol.QualityUnstable, protocol.QualityStopCondition, false},
+		{"condition_only", "0:03", protocol.WaitTriggerExists, protocol.QualityUnstable, protocol.QualityStopCondition, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, reference := waitForTestHarness(t)
@@ -45,9 +46,13 @@ func TestWaitForContentStabilityWithAnimatedFrames(t *testing.T) {
 				animatedWaitCapture("0:01", 0), animatedWaitCapture("0:02", 10),
 				animatedWaitCapture("0:03", 20))
 			before := h.device.captureCount()
+			var target *protocol.QueryTarget
+			if tc.query != "" {
+				target = &protocol.QueryTarget{Text: tc.query}
+			}
 			result, apiErr := h.engine.WaitFor(context.Background(), "agent", "",
 				&protocol.WaitForRequest{Reference: reference, TimeoutSeconds: 5,
-					Stable: tc.stable, Query: tc.query, HasQuery: tc.query != "", Full: true})
+					Stable: tc.stable, Target: target, Full: true})
 			if apiErr != nil || result == nil || result.Error != nil {
 				t.Fatalf("wait failed: result=%+v error=%v", result, apiErr)
 			}
@@ -223,12 +228,8 @@ func TestWaitForStableAttemptedFailureAtDeadlineClearsConsecutive(t *testing.T) 
 	}
 	run := &waitRun{stopReason: protocol.QualityStopNotSampled}
 	request := &protocol.WaitForRequest{Stable: true}
-	matcher, matcherErr := newWaitMatcher(request)
-	if matcherErr != nil {
-		t.Fatalf("matcher: %+v", matcherErr)
-	}
 	trigger, candidate, apiErr := h.engine.pollWaitConditions(work, session,
-		request, matcher, run,
+		request, nil, run,
 		time.Now().Add(200*time.Millisecond))
 	if apiErr != nil {
 		t.Fatalf("wait poll failed: %+v", apiErr)

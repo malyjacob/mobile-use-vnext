@@ -40,6 +40,9 @@ func compactCardText(source *protocol.Node, out *protocol.ReadNode, screen compa
 	labels := make([]string, len(text))
 	for i, leaf := range text {
 		labels[i] = leaf.Label[0]
+		if screen.origins != nil {
+			screen.origins[out.Ref] = append(screen.origins[out.Ref], leaf.Ref)
+		}
 	}
 	return labels, control
 }

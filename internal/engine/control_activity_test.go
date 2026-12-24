@@ -201,14 +201,11 @@ func TestControlWaitActivity(t *testing.T) {
 		action string
 		target string
 	}{
-		{"query", protocol.WaitForRequest{HasQuery: true, Query: "登录", TimeoutSeconds: 5},
-			"query", "登录"},
-		{"absent", protocol.WaitForRequest{HasAbsentQuery: true, AbsentQuery: "加载中", TimeoutSeconds: 5},
-			"absent_query", "加载中"},
-		{"both", protocol.WaitForRequest{HasQuery: true, Query: "登录",
-			HasAbsentQuery: true, AbsentQuery: "加载中", TimeoutSeconds: 5}, "both", "登录"},
+		{"exists", protocol.WaitForRequest{Target: &protocol.QueryTarget{Text: "登录"}, TimeoutSeconds: 5}, "exists", ""},
+		{"absent", protocol.WaitForRequest{Target: &protocol.QueryTarget{Text: "加载中"}, Until: "absent", TimeoutSeconds: 5}, "absent", ""},
+		{"unique", protocol.WaitForRequest{Target: &protocol.QueryTarget{Role: "input"}, State: &protocol.QueryState{Value: new("私密")}, Until: "unique", TimeoutSeconds: 5}, "unique", ""},
 		{"stable", protocol.WaitForRequest{Stable: true, TimeoutSeconds: 5}, "stable", ""},
-		{"timeout", protocol.WaitForRequest{TimeoutSeconds: 5}, "timeout", ""},
+		{"elapsed", protocol.WaitForRequest{TimeoutSeconds: 5}, "elapsed", ""},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -224,10 +221,9 @@ func TestControlWaitActivity(t *testing.T) {
 			}
 		})
 	}
-	long := protocol.WaitForRequest{HasQuery: true, Query: strings.Repeat("查", 30), TimeoutSeconds: 1}
-	if activity := controlWaitActivity(&long); utf8.RuneCountInString(activity.Target) !=
-		protocol.MaxControlTargetRunes {
-		t.Fatalf("wait target clipping = %q", activity.Target)
+	long := protocol.WaitForRequest{Target: &protocol.QueryTarget{Text: strings.Repeat("查", 30)}, TimeoutSeconds: 1}
+	if activity := controlWaitActivity(&long); activity.Target != "" {
+		t.Fatal("wait carried target text")
 	}
 }
 
@@ -314,12 +310,15 @@ func TestControlLastWorkDetail(t *testing.T) {
 		{"scroll unknown", &operationState{Kind: WorkAct, ActAction: "scroll"}, "", "effect_unknown"},
 		{"scroll revoked without effect", &operationState{Kind: WorkAct, ActAction: "scroll",
 			Effect: &protocol.Effect{State: protocol.EffectUnknown}}, protocol.CodeStopped, "effect_unknown"},
-		{"wait stable", &operationState{Kind: WorkWaitFor,
+		{"wait capture failed", &operationState{Kind: WorkWaitFor, Phase: "failed", Wait: &protocol.WaitResult{Trigger: protocol.WaitTriggerElapsed}}, protocol.CodeStaleScreen, protocol.CodeStaleScreen},
+		{"wait revoked after trigger", &operationState{Kind: WorkWaitFor, Phase: "revoked", Wait: &protocol.WaitResult{Trigger: protocol.WaitTriggerExists}}, protocol.CodeStopped, protocol.CodeStopped},
+		{"wait cancelled", &operationState{Kind: WorkWaitFor, Phase: "cancelled", Wait: &protocol.WaitResult{Trigger: protocol.WaitTriggerAbsent}}, "", ""},
+		{"wait stable", &operationState{Kind: WorkWaitFor, Phase: "finished",
 			Wait: &protocol.WaitResult{Trigger: protocol.WaitTriggerStable}}, "", "wait_stable"},
-		{"wait timeout", &operationState{Kind: WorkWaitFor,
+		{"wait timeout", &operationState{Kind: WorkWaitFor, Phase: "finished",
 			Wait: &protocol.WaitResult{Trigger: protocol.WaitTriggerTimeout}}, "", "wait_timeout"},
-		{"wait matched", &operationState{Kind: WorkWaitFor,
-			Wait: &protocol.WaitResult{Trigger: protocol.WaitTriggerQuery}}, "", "wait_matched"},
+		{"wait matched", &operationState{Kind: WorkWaitFor, Phase: "finished",
+			Wait: &protocol.WaitResult{Trigger: protocol.WaitTriggerExists}}, "", "wait_matched"},
 		{"shell exited", &operationState{Kind: WorkShell,
 			Activity: controlActivity{ShellTermination: terminationExited}}, "", "shell_exited"},
 		{"shell timeout", &operationState{Kind: WorkShell,
@@ -687,8 +686,8 @@ func TestControlLastWorkShellAndWait(t *testing.T) {
 		t.Fatalf("wait_for: err=%+v result=%+v", apiErr, waitResult)
 	}
 	view = controlViewOf(h, time.Now())
-	waitLast := requireLastWork(t, view, "wait_for", "timeout", "succeeded")
-	if waitLast.Detail != "wait_timeout" || waitLast.TimeoutSec == nil ||
+	waitLast := requireLastWork(t, view, "wait_for", "elapsed", "succeeded")
+	if waitLast.Detail != "wait_elapsed" || waitLast.TimeoutSec == nil ||
 		*waitLast.TimeoutSec != 1 {
 		t.Fatalf("wait last_work = %+v", waitLast)
 	}

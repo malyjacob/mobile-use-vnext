@@ -19,7 +19,7 @@ func TestDiscoveryContent(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := fmt.Sprintf("%x", sha256.Sum256(append([]byte(ServerInstructions()), wire...)))
-	const want = "92173a9bb9f23609a5b339bce940b604b9b620466a8f0910c5f44c96bfb85ae2"
+	const want = "bf5142895efa1ba62b57624741d4519372b7a430190d201f8be289855a21e9d7"
 	if got != want {
 		t.Fatalf("discovery content digest = %s, want %s", got, want)
 	}
@@ -183,9 +183,33 @@ func TestPublishedSchemas(t *testing.T) {
 				check(`{"kind":"list"}`, true, false)
 				check(`{"kind":"open","reference":"O1","app":"com.example"}`, true, false)
 				check(`{"kind":"claim","reference":"O1","target":{"app":"com.example","task_id":1}}`, true, false)
-			case "wait_for":
-				check(`{"reference":"O1","timeout_s":1,"stable":true}`, true, false)
-				check(`{"reference":"O1","timeout_s":2,"query":"ready","absent_query":"busy","stable":true}`, true, true)
+			case "wait_for", "inspect":
+				prefix := `{"reference":"O1"`
+				if def.name == "wait_for" {
+					check(`{"reference":"O1","timeout_s":1,"stable":true}`, true, false)
+					prefix += `,"timeout_s":2`
+					check(prefix+`,"ref":"n1"}`, false, false)
+					check(prefix+`,"until":"absent"}`, false, false)
+					check(prefix+`,"target":{"role":"switch"},"until":"unique","state":{"checked":false},"stable":true}`, true, true)
+				} else {
+					check(prefix+`,"ref":"n2"}`, true, true)
+					check(prefix+`,"ref":"n0"}`, false, false)
+					check(prefix+`,"ref":"n2","target":{"role":"view"}}`, false, false)
+				}
+				check(prefix+"}", true, true)
+				check(prefix+`,"target":{"text":"Ready|Download","role":"button","action":"tap","match":"regex"}}`, true, true)
+				check(prefix+`,"target":{"action":"text"},"state":{"value":"","focused":false}}`, true, true)
+				check(prefix+`,"target":{"text":" "}}`, true, false)
+				check(prefix+`,"target":{"text":"^","match":"regex"}}`, true, false)
+				for _, field := range []string{
+					`"query":"ready"`, `"absent_query":"busy"`, `"query_mode":"regex"`, `"node":"n1"`,
+					`"state":{"checked":false}`, `"target":{}`, `"target":{"ref":"n3"}`, `"target":{"match":"exact"}`,
+					`"target":{"text":"a","match":"literal"}`, `"target":{"role":"root"}`,
+					`"target":{"action":"text","match":"exact"}`, `"target":{"resource":"id"}`,
+					`"target":{"text":"a"},"state":{}`, `"target":{"role":"text"},"state":{"checked":null}`,
+				} {
+					check(prefix+","+field+"}", false, false)
+				}
 			}
 		})
 	}

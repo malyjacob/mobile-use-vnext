@@ -515,34 +515,20 @@ func reduceTreeHeader(wantObs map[string]any) {
 	}
 }
 
-// compareInspection reduces the structured inspection to the header facts the
-// inspect v4 block declares (origin is always omitted by v4).
+// inspect v5 reconstructs complete blocks. Only origin is omitted by the
+// readable form. Compare every subtree, context, mark and source in order.
 func compareInspection(text, want map[string]any) *checkError {
-	wantInspection, wantHas := want["inspection"].(map[string]any)
-	textInspection, textHas := text["inspection"].(map[string]any)
-	if wantHas != textHas {
+	expected, hasExpected := want["inspection"].(map[string]any)
+	actual, hasActual := text["inspection"].(map[string]any)
+	if hasExpected != hasActual {
 		return failf("both_mode_inspection_mismatch")
 	}
-	if !wantHas {
-		return nil
-	}
-	header := make(map[string]any, 6)
-	for _, key := range []string{"observation_id", "revision", "captured_at", "scope", "view"} {
-		if value, exists := wantInspection[key]; exists {
-			header[key] = value
+	if hasActual {
+		if _, explicit := actual["origin"]; !explicit {
+			delete(expected, "origin")
 		}
+		normalizeTimestampField(actual, "captured_at", expected, "captured_at")
 	}
-	if tree, ok := wantInspection["tree"].(map[string]any); ok {
-		if view, exists := tree["view"]; exists {
-			header["tree"] = map[string]any{"view": view}
-		}
-	}
-	if capturedAt, exists := header["captured_at"]; exists {
-		textValue, _ := textInspection["captured_at"]
-		header["captured_at"] = normalizeClockValue(capturedAt)
-		textInspection["captured_at"] = normalizeClockValue(textValue)
-	}
-	want["inspection"] = header
 	return nil
 }
 

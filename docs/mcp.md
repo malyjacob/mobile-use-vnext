@@ -9,8 +9,8 @@
 flowchart LR
     Host["MCP 宿主<br/>(RikkaHub / Cursor / Antigravity / Claude)"] -->|POST /mcp + Bearer + 可选 Result-Mode| Adapter["cmd/device-mcp (127.0.0.1:18882)"]
     Adapter -->|strict decode + P 预分配| Client["internal/client"]
-    Client -->|POST /api/tool + Contract 65| Service["device-service (127.0.0.1:18880)"]
-    Adapter -.->|文本投影| Text["result v4 + tree v8 / inspect v4 / shell v2 + ImageContent"]
+    Client -->|POST /api/tool + Contract 66| Service["device-service (127.0.0.1:18880)"]
+    Adapter -.->|文本投影| Text["result v4 + tree v8 / inspect v5 / shell v2 + ImageContent"]
     Adapter -.->|结构化投影| Struct["structuredContent (无损 Result JSON) + ImageContent"]
 ```
 
@@ -31,9 +31,9 @@ flowchart LR
 
 - 每个工具均以显式 JSON Schema 发布：`type=object`、`properties`、`required` 与 `additionalProperties=false`。
 - 入参在进入客户端前由 `internal/protocol` 严格解码器校验：未知成员、重复键、大小写变体、尾随第二个 JSON 值、类型混用与未声明 `null` 均直接返回 `IsError=true` 与 `invalid_request`，不产生设备调用。
-- **请求引用统一为 `reference`**（旧 `observation_id` 已废除）：`act` 与 `app` 五个变更 kind 需当前 ready `O`；`inspect` 需保留中历史 `O`；`app.list` 支持 ready `O` 或活动原会话 `P`（`act` 与 `inspect` 的 Schema 要求以 `O` 开头）。`end` 另有可选布尔 `allow_borrowed`（默认 `false`）：活跃虚拟会话仍有未交还借入任务时默认返回 `409 end_refused_borrowed`，`details` 携带 `task_ids` 与 `retry_parameter="allow_borrowed"`。
+- **请求引用统一为 `reference`**：`act` 与 `app` 五个变更 kind 需当前 ready `O`；`inspect` 需保留中历史 `O`；`app.list` 支持 ready `O` 或活动原会话 `P`（`act` 与 `inspect` 的 Schema 要求以 `O` 开头）。`end` 另有可选布尔 `allow_borrowed`（默认 `false`）：活跃虚拟会话仍有未交还借入任务时默认返回 `409 end_refused_borrowed`，`details` 携带 `task_ids` 与 `retry_parameter="allow_borrowed"`。
 - **只读注解**。`app.find` 缓存未命中、`app.list`、`snap` 与 `watch` 可在引擎工作位前按 FIFO 等待（共 6 项，各 45 秒）。MCP 不聚合结果。仅 `status`、`inspect`、`diagnose`、`snap` 与 `watch` 发布 `annotations.readOnlyHint=true`。前三者无本次 `P`，`snap` 与 `watch` 仍预分配 `P` 并占工作位。
-- **发现内容**。英文 Server Instructions 说明会话、工具选择、证据、用户协作与恢复。其中的 `snap` 示例涵盖普通节点、严格节点、原屏矩形与分区，并说明如何按 `image.crop` 回投坐标。各工具的 Description 给出适用条件与主要风险，输入 Schema 描述字段和分支。宿主可另外加载 [英文 Skill](../skills/mobile-use/SKILL.md)。[目录测试](../internal/mcp/schema_test.go) 报告 SDK 序列化的工具数组与说明正文的 UTF-8 字节数，合计不含 RPC 外壳或 Skill。发现内容按正文和结构校验，测试不设固定字节上限。
+- **发现内容**。英文 Server Instructions 说明会话、工具选择、证据、用户协作与恢复。其中的 `snap` 示例涵盖普通节点、严格节点、原屏矩形与分区，并说明如何按 `image.crop` 回投坐标。各工具的 Description 给出适用条件与主要风险，输入 Schema 描述字段和分支。宿主可另外加载 [英文 Skill](../skills/mobile-use/SKILL.md)。[目录测试](../internal/mcp/schema_test.go) 报告 SDK 序列化的工具数组与说明正文的 UTF-8 字节数，合计不含 RPC 外壳或 Skill。Schema、Server Instructions、各工具 Description 和 Skill 按正文与结构校验，字节统计只作诊断，单项及合计均不设篇幅上限。
 - **校验边界**。Schema 的 `default` 说明省略时的行为。客户端应省略无关参数，避免为所有分支统一填充默认值。跨字段条件、当前授权、会话模式和设备状态仍由服务判断。
 
 ### 各工具核心 Schema 要点
@@ -51,10 +51,24 @@ flowchart LR
   - 可选顶层 `watch={fps,frames}`：动作确认后、后观察树之前按独立连拍子阶段采样，成功时在同一次响应中交付一张分镜 JPEG（`ImageContent`）与最终 `O`，并用 `act_watch` 报告 `complete`/`failed`/`not_started`；根对象通过 `not` 声明与 `image=true` 互斥，严格解码在认领前拒绝该组合。MCP 返回 `isError=true` 和 `invalid_request`，直接调用 HTTP API 时返回 `422 invalid_request`。`image=false` 可与 `watch` 同传。八种动作均可携带。
 - **`snap`**：必填 `reference`（`O…`/`P…`，≤64 字节，拒绝自引用本次 `P`）。省略选择器读取全屏。`region` 可为 `top`/`middle`/`bottom`，仅 `O` 可传四整数矩形或改用 `node`。仅 `node` 可附布尔 `strict`，默认 `false`，开启时读图前重验一次，仍截原位置。不消费 `O`，取位后按 20min 续租。见[截图规则与坐标回投](interface.md#51-post-apisnap)。
 - **`watch`**：必填 `reference`（`O…`/`P…`，≤64；拒绝自引用本次 `P`），可选 `fps`（闭合 `0.5`/`1`/`2`，默认 `1`）与 `frames`（整数 `2–12`，默认 `6`）。在单次调用内按绝对节拍连续采样，成功返回一张带 `#1..#N` 角标的分镜 JPEG（长边 ≤`2048px`、≤`2 MiB`）与 `watch` 摘要，共 1 个 `ImageContent`；不读树、不消费 `O`；引用通过准入后按 20min 续租。动作刚发生后的短暂画面优先用 `act(watch=…)`，采样从动作确认开始而不是等下一次工具调用。
-- **`wait_for`**：必填 `reference` 与 `timeout_s`（1–40s，`stable=true` 时 ≥2s；旧 `timeout` 键按未知字段拒绝），可选 `query`/`absent_query`（1–256 码点，非全空白，不可字面相同；字面模式另不可折叠相同）、`query_mode`（`literal`/`regex`，默认 `literal`）、`stable`、`full`、`image`。`regex` 使用 Go RE2：逐字段、非锚定、默认忽略大小写，拒绝零宽与超过 4096 条编译指令的模式。验证采集整体固定预留 35 秒，宿主工具超时按 `timeout_s <= host_timeout - 35s` 留出余量。
+- **`wait_for`** 必填活动会话的 `reference`（O 或 P）和整数 `timeout_s`（1–40 秒）。可选 `target`、`state`、`until`、`stable`、`full`、`image`。后三个布尔默认 `false`。`stable=true` 要求至少 2 秒。只有带 `target` 时才能传 `until`，取 `exists`（默认）、`absent` 或 `unique`。不接受节点编号。终帧验证预留 35 秒，宿主需按 `timeout_s <= host_timeout - 35s` 留出余量。
 - **`keepalive`**：可选整数 `duration_minutes`（5–120，省略按 30 分钟），直接覆盖当前活动会话常规租期（可延长也可缩短；适配器如实透传，不改写成单调续租）。
 - **`shell`**：可选监管 `timeout_s`（1–900s，省略 60s；旧 `timeout` 键按未知字段拒绝），适配器自动继承客户端 `timeout_s + 150s` 超时预算；不消耗也不产出新 `O`。用于系统诊断、文件或属性等非 UI 场景（应用生命周期与常规交互应使用 `app` 与 `act`；Android 不支持 `cmd clipboard` shell 命令，UI 复制粘贴请走 `act` 的 `key`）。受管命令不绑定会话屏，默认作用于 display 0；确需显式定向显示时须传 `-d <display_id>`（从 `obs`、`snap` 或 `app(list)` 读取）并通过 `observe` 核验。
-- **`inspect`**：`query` 声明 1–256 Unicode 码点；`node` 与 `query` 互斥。
+- **`inspect`** 必填 `reference`（保留中的 O）。可用顶层 `ref`（`^n[1-9][0-9]*$`，最多 64 个 ASCII 字节）直接补看，也可用 `target` 查找精简对象。两者互斥，均省略时返回整棵详细树。只有 `target` 可附 `state`。
+
+### 两工具共用的目标和状态
+
+`inspect` 和 `wait_for` 的输入 Schema 都内联同一对封闭对象。条件默认值在字段描述中给出，宿主无需补齐 `match` 或 `until`。`target` 和 `state` 是同级字段。它们只用于这两个工具，`act.operation.target` 和 `app.target` 各自使用本工具的字段。
+
+| 字段 | 含义 |
+| --- | --- |
+| `target.text` | 非全空白的 1–256 个 Unicode 码点。逐段查精简节点展示的标签（含提升文字）、值和提示，任一段命中即可。排除资源名、隐藏文字和截断尾部。 |
+| `target.role` | 精简树的 `group/text/button/input/checkbox/radio/switch/toggle/scroll/image/view` 之一。合成根和纯 `context` 包装不参与目标查询。 |
+| `target.action` | 要求对象自身具备 `tap/long_press/text/swipe` 中指定的一项，含正文省略的默认动作。 |
+| `target.match` | 仅随 `text` 使用。`contains`（默认包含）与 `exact`（整段相等）按 Unicode 折叠大小写。`regex` 用 Go RE2 逐段匹配，默认非锚定且忽略大小写。拒绝最小宽度为零或编译后超过 4096 条指令的模式。 |
+| `state` | 仅随 `target` 使用。可选布尔 `checked/selected/enabled/focused` 和字符串 `value`（0–256 码点）。值按原样精确核对，空串有效。非输入节点不满足值要求，输入值缺失或受保护时未知。 |
+
+`target` 至少给出 `text/role/action` 之一，所有条件都在同一对象上成立才计入目标。`state` 至少给一项，任一项明确相反即排除，否则有未知项归入 `unknown`，其余归入 `match`。无状态要求时全部目标均命中。多段文字命中同一对象只计一次。两个工具均拒绝 `query`、`absent_query`、`query_mode` 和 `node`。`app.find` 的 `query`、`snap` 的 `node` 仍适用。
 
 ### `app` 七分支扁平矩阵
 
@@ -103,7 +117,7 @@ flowchart LR
 | **`structured`** | 图片（成功无图时 `[]`）；`isError=true` 时附最小 `diagnostic v1` | 完整无损 `Result` JSON（无 base64） |
 
 - **文本 vs 结构化分工**：`text`/`both` 中的 `result v4` 为上下文效率做紧凑投影，省略 `observation.quality`/`origin`/`revision`/`actionable_until`、`session.agent`、`inspection.origin`、默认 `image/jpeg` 与紧凑行内时间戳的日期/纳秒部分（`inspection` 头部与 `timeline` 保留完整 RFC 3339），并将 `effect` 明确态投影为单行 `effect=observed`/`not_observed`（条件省略 `effect=unknown`）。`/api/*` 与 `structuredContent` 100% 保留全部审计字段与三态；base64 仅存在于 HTTP `observation.image.base64`/`image.base64` 与 MCP `ImageContent.data`。
-- **`structured` 错误辅助（`diagnostic v1`）**：以 `diagnostic v1 is_error=true` 开头、`end diagnostic` 结束，仅摘要操作号、状态、outcome、phase、恢复与等待耗时等解释字段（不展开 `app` 列表、不包含 `wait.matched`；`watch` 的非图像摘要字段保留）。
+- **`structured` 错误辅助（`diagnostic v1`）**：以 `diagnostic v1 is_error=true` 开头、`end diagnostic` 结束，摘要操作号、状态、outcome、phase、恢复等解释字段。`wait` 仅列 `trigger` 和 `elapsed_ms`。不展开 `app` 列表，保留 `watch` 的非图像摘要字段。
 
 每条 warning 在 auto_recovery 之后独占一行，固定键序为 `code` → `stage` → `reason` → `expected_len` → `actual_len` → `refs`：
 `warning code=<code> [stage=<stage>] [reason=<reason>] [expected_len=<n> actual_len=<m>] [refs=n1,n2]`
@@ -183,7 +197,7 @@ end result
 
 - **无引号 token**：须非空且不含 `<= U+0020`、`=`、`"`、`\`、`U+007F` 或非 ASCII 字符；非法值回退为 `json v1 path="<绝对 RFC 6901 Pointer>" value=<紧凑 JSON>`（`~`→`~0`，`/`→`~1`）。
 - **双引号文本负载**：`error`、`diagnosis.summary` 与 `app_items` 名称使用严格单行 JSON 字符串，转义 `\n`/`\r`/`"`/`\` 与控制字符。
-- **块分帧规则**：块前恰 1 个空行，相邻块间恰 1 个空行，块后接行无多余空行。compact 树头不带计数。`inspect v4` 保留节点和条目计数，查询另有匹配数。`events` 与 `output_bytes` 分别用于时间线和命令输出。
+- **块分帧规则**：块前恰 1 个空行，相邻块间恰 1 个空行，块后接行无多余空行。compact 树头不带计数。`inspect v5` 保留节点和条目计数，查询另有匹配数。`events` 与 `output_bytes` 分别用于时间线和命令输出。
 
 </details>
 
@@ -196,7 +210,7 @@ end result
   - `fg`：`<package>#<task_id>` / `<package>` / `#<task_id>` / `present` / `none` / `unknown(<reason>)`；
   - `tree_change` 可取 `unchanged`、`detail_only` 或 `matched_base`。空差分相对于指定 full 基线。
   - `visual_change` 可取 `unchanged`、`minor`、`major` 或 `unknown`。前三级描述采样差异，末项表示比较不可靠。省略时没有比较结论，例如虚屏渲染器明确报告尚无首帧时。仅 `act` 常规成功交付树时按[观察契约](interface.md#observation-与-quality)输出这两个可选字段。
-  - 动画会干扰比较，任何等级都不能单独作为重复输入的依据。调用方按视觉细节需求选择 `snap`，按预期内容选择 `wait_for`。文本头仍为 `result v4`，解析器须按契约 65 识别观察列。节点行的 `hint` 仍表示控件提示文字。
+  - 动画会干扰比较，任何等级都不能单独作为重复输入的依据。调用方按视觉细节需求选择 `snap`，按预期内容选择 `wait_for`。文本头仍为 `result v4`，解析器须按契约 66 识别观察列与等待行。节点行的 `hint` 仍表示控件提示文字。
 - `focus_unconfirmed` 首次响应可附新 `ready O` 且省略 `recovery`；重放与 `status(P)` 不附 `observation` 并投影 `recovery entry=observe ref=<P> input=retired`。
 - **`text_input` 与 `partial` 示例**：
   ```text
@@ -239,7 +253,7 @@ end result
   - `notify [id=…] [saved=…] [state=…]` / `notify.error …`
   - `image [<W>x<H>] [read_only] [media=…] [screen=<W>x<H>[@<id>]] [rot=…] [crop=[l,t,r,b]] [at=HH:MM:SS]`（单帧图长边上限 `1024`，如 `1080×2400` → `461×1024`；`watch` 分镜长边上限 `2048`；均只缩小不放大）
   - `session <state> mode=<mode> origin=<origin> [started=…] [expires=…] [ended=…] [reason=…]`
-  - `wait trigger=<trigger> [matched=<a,b>] elapsed=<ms>ms`
+  - `wait trigger=<trigger> [observation=<O> condition=<met|unmet|unknown>] [matches=[…] total=<M>] [target_total=<T>] [unknown=[…] unknown_total=<U>] [truncated=true] elapsed_ms=<ms>`
   - `watch fps=<fps> frames=<captured>/<requested> dropped=<n> grid=<cols>x<rows> elapsed=<ms>ms offsets=<o0>,…ms`
   - `act_watch status=<complete|failed|not_started> [start_after=<ms>ms] [to_tree=<ms>ms] [fps=… frames=<captured>/<requested> dropped=<n> grid=<cols>x<rows> elapsed=<ms>ms offsets=<…>ms]` / `act_watch.error <code> "<message>"`
   - `cleanup <state> [exec=…] [tasks=…] [recents=…] [display=…]` / `cleanup.error …`
@@ -250,6 +264,24 @@ end result
   - `app_items v1 kind=find|list count=<n> ... end app_items`
   - `app_tasks v1 count=<n> ... end app_tasks`
 - **`diagnosis` 行**：`diagnosis summary="…" coverage=… truncated=… [op=…] [outcome=…]` 接 `diagnosis.issues=` / 可选 `diagnosis.schedule=` / `diagnosis.error_counts=` / `diagnosis.timing_ms=` 及可选 `timeline v1`。
+
+#### 等待终帧与重放
+
+`trigger` 记录结束原因。目标等待达到判据时取 `exists/absent/unique`。单独等稳定取 `stable`。既无目标也不要求稳定时，延时后只采一次，取 `elapsed`。条件或稳定门到期、达到采样保护上限时取 `timeout`。`elapsed_ms` 从工作准入完成计到发布或验证失败，包含终帧采集时间。
+
+- 有目标且成功发布 O 时，正文的 `observation` 对应 `wait.observation_id`。首次响应与 `observation.id` 一致。`condition` 只判断终帧的目标条件，独立于稳定门和退出原因。因此可以同时出现 `trigger=timeout` 和 `condition=met`。稳定性见结构化 `observation.quality`。
+- 针对可读的完整精简快照，`matches` 是明确满足的编号，零个也写 `[]`。`total` 是命中总数。有 `state` 时附筛选前的 `target_total`。有未知项才附 `unknown` 和 `unknown_total`。两份列表各按前序取前 20 个，文本用空格分隔，任一超出才附 `truncated=true`。编号属于终帧 O，空差分也适用，树行不带标记。
+- 只有合成根或纯包装的树，目标判断为 `unknown`，省略列表和计数。无目标或验证失败未发布 O 时，若已有退出原因，`wait` 只给 `trigger` 和 `elapsed_ms`。`status(P)` 或重复 P 只重放冻结的摘要，不附旧树、不恢复输入权。
+
+例如，`until="unique"` 要求只有一个目标且满足状态。两个同名开关中一个已关，另一个状态未知，判定不唯一。以下为同一份 `wait` 的正文和结构化结果。
+
+```text
+wait trigger=timeout observation=O4821_78 condition=unmet matches=[n7] total=1 target_total=2 unknown=[n9] unknown_total=1 elapsed_ms=5020
+```
+
+```json
+{"trigger":"timeout","observation_id":"O4821_78","condition":"unmet","matches":["n7"],"total":1,"target_total":2,"unknown":["n9"],"unknown_total":1,"elapsed_ms":5020}
+```
 
 <details>
 <summary>展开查看：recovery 行 ref= 确定性解析顺序与 4 条安全红线</summary>
@@ -346,7 +378,6 @@ end result
 - 先恢复动作，再读 `tap_confidence`。完整树、更新行和新增行都遵循相同默认值。有 `tap` 且未写等级即 `native`，无 `tap` 就没有等级。其他等级在动作词和否定词后写 `tap_confidence=declared` 或 `tap_confidence=inferred`。例如 `n7 button "收藏" tap_confidence=inferred enabled=false`。若更新为 `n7 button "收藏"`，它就恢复原生点击和启用状态。`n7 button "收藏" !tap` 表示无点击。详细节点须显式写 `tap`。
 - 仅 `root` 和 `scroll` 写已知矩形 `l,t,r,b`。与同一定义内最近一个有矩形的严格祖先四边全等时写 `@`。每个更新行和每棵顶层新增子树独立起算，不能从基线、指令行、另一行或 `refs` 借框。其他角色位置已知时省略几何列。任意角色位置未知时写 `-`。例如 `n7 view "详情" tap` 显式给出角色，`n7 - "详情"` 的默认角色也是 `view`。
 - **完整性检查。** 核对版本、字段和块序、缩进及结束标记。缺少 `end tree`、`end inspect` 或 `end result` 时不要据此操作。可使用 `structured` 或收窄 `inspect` 范围。仅有结束标记不能发现中间缺行，`both` 模式可从结构化结果重新编码并核对整个树块。
-- **详细补看块 `inspect v4`。** 固定 `view=detailed`、两格缩进、方括号 `[l,t,r,b]`、显式动作词和完整标签。块头含 `nodes` 和 `entries`，查询另含 `matches`。节点不输出 `truncated`，不使用默认动作或 `@`。整树上限 128 KiB，`subtree`/`query` 上限 32 KiB。
 
 <details>
 <summary>展开查看状态、标签和卡片的读法</summary>
@@ -357,6 +388,44 @@ end result
 4. 自身或被动分支中有含 Unicode 字母且不含十进制数字的标签段或提示时，可省去非空资源短名。文字不会越过独立动作节点向上传递。需要原结构、位置或完整资源名时，在同一 O 上用 `inspect`。
 
 </details>
+
+#### 详细补看块 `inspect v5`
+
+整树 `scope=tree` 在 `tree.view` 声明 `detailed`，正文直接从根开始。`scope=ref` 与 `scope=target` 在 `inspection.view` 声明 `detailed`，由 `blocks` 交付完整公开子树。普通节点一律写明角色、矩形 `[l,t,r,b]` 或未知 `-`、完整标签和显式动作，每级缩进两格。没有 `@`、默认动作省略或节点级 `truncated`。`nodes` 和 `entries` 仅统计详细节点数和定义行数。
+
+例如，按 `{"reference":"O4821_79","target":{"text":"城市"}}` 查到两个精简对象。父对象 `n3` 自带标题，子对象 `n4` 显示从 `n5` 提升的文字。两者共享一个展开块。以下两段分别展示正文和对应的 `inspection`。
+
+```text
+inspect v5 scope=target observation=O4821_79 revision=8 captured_at=2026-12-24T10:00:00+08:00 tree_scope=reported_visible_with_context view=detailed matches=2 total=2 truncated=false nodes=3 entries=3
+
+match n3 hit n3
+context
+  parent n2 group "旅行"
+subtree
+  n3 button [20,100,500,260] "城市漫步" tap
+    n4 view [30,110,300,200] tap | match n4 hit n5
+      n5 text [40,120,290,190] "城市地图"
+end inspect
+```
+
+```json
+{
+  "observation_id":"O4821_79","origin":"P7391_12","revision":8,"captured_at":"2026-12-24T10:00:00+08:00",
+  "scope":"target","view":"detailed","matches":2,"total":2,"truncated":false,
+  "blocks":[{
+    "context":[{"relation":"parent","ref":"n2","role":"group","text":"旅行"}],
+    "root":{"ref":"n3","role":"button","bounds":[20,100,500,260],"label":["城市漫步"],"actions":["tap"],
+      "children":[{"ref":"n4","role":"view","bounds":[30,110,300,200],"actions":["tap"],
+        "children":[{"ref":"n5","role":"text","bounds":[40,120,290,190],"label":["城市地图"]}]}]},
+    "marks":[{"kind":"match","ref":"n3","hit":["n3"]},{"kind":"match","ref":"n4","hit":["n5"]}]
+  }]
+}
+```
+
+- 头部 `matches` 为实际交付的命中标记数，含内嵌项。`total` 为全部命中数。之后按序写可选 `target_total`、`unknown=[…] unknown_total=…`，以及必填 `truncated`、`nodes`、`entries`。未知列表包含已展开与未展开项，按前序限 20 个。缺少任一命中或未知的展开、或列表截短时 `truncated=true`。无命中也无未知时 `blocks=[]`，块头空行后直接写 `end inspect`。
+- 每块首行为 `match <ref> hit <ref> …` 或 `unknown <ref> hit <ref> …`，后代标记写在本行末尾的 ` | ` 后。只在 JSON 字符串之外识别分隔符。`hit` 按命中文字的来源去重，直接按 `ref` 或未给文字时只列自身。块间留一个空行。`ref` 只给一个根标记。
+- 可选 `context` 按 `parent/before/after` 排列，至多各一条。父级仅给自身摘要，两侧只取同父被动文字叶。每条可带最多 48 码点的标签，截短时行末写 `shortened=true`。预算裁掉摘要时，块头 `hit` 编号后写 `context_truncated=true`，即使全部摘要被裁也保留。上下文不计入命中数。`subtree` 必出，根行缩进两格。
+- 整树按规范 JSON 的 `tree` 计 128 KiB。`ref/target` 按 `inspection` 去掉 `observation_id/origin/revision/captured_at` 后计 32 KiB。最多 5 个独立块，先给明确命中分配名额，再尝试未知项，最终按详细树前序交付。嵌套对象无需另占块。整树、直接编号或首个必需块超限时返回 `inspection_too_large`。已有可交付块时遇超限，保留已选块并报告截断，不裁开子树。
 
 ### 3.4 shell 与 timeline 块
 

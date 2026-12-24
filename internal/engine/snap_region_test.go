@@ -98,7 +98,7 @@ func TestSnapLocalModesAndReplay(t *testing.T) {
 	if err != nil || replay.Image != nil || enc.callCount() != 1 {
 		t.Fatal("replayed image")
 	}
-	if _, err := h.engine.Inspect("agent", &protocol.InspectRequest{Reference: o, Node: ref, HasNode: true}); err != nil {
+	if _, err := h.engine.Inspect("agent", &protocol.InspectRequest{Reference: o, Ref: ref}); err != nil {
 		t.Fatal(err)
 	}
 	snapCheckResult(t, h, r, &expected, "")

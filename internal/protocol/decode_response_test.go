@@ -255,35 +255,32 @@ func TestDecodeInspectTree(t *testing.T) {
 	roundTripDecode(t, original)
 }
 
-func TestDecodeInspectSubtree(t *testing.T) {
+func TestDecodeInspectRef(t *testing.T) {
 	original := &Result{Inspection: &InspectionView{
-		ObservationID: "O1",
-		Origin:        "P1",
-		Revision:      3,
-		CapturedAt:    "2026-11-09T03:00:02Z",
-		Scope:         "subtree",
-		View:          ViewDetailed,
-		Root:          testReadNode("n5", RoleGroup),
+		ObservationID: "O1", Origin: "P1", Revision: 3, CapturedAt: "2026-11-09T03:00:02Z",
+		Scope: "ref", View: ViewDetailed, Matches: 1, Total: 1,
+		Blocks: []InspectionBlock{{
+			Root:  testReadNode("n5", RoleGroup),
+			Marks: []InspectionMark{{Kind: "match", Ref: "n5", Hit: []string{"n5"}}},
+		}},
 	}}
 	roundTripDecode(t, original)
 }
 
-func TestDecodeInspectQueryMatches(t *testing.T) {
-	yes := true
+func TestDecodeInspectTargetMatches(t *testing.T) {
+	node := testReadNode("n6", RoleButton)
+	node.Children = []*ReadNode{testReadNode("n7", RoleText), testReadNode("n8", RoleSwitch)}
 	original := &Result{Inspection: &InspectionView{
-		ObservationID: "O1",
-		Origin:        "P1",
-		Revision:      3,
-		CapturedAt:    "2026-11-09T03:00:02Z",
-		Scope:         "query",
-		View:          ViewDetailed,
-		Matches: []InspectionMatch{{
-			Node: testReadNode("n6", RoleButton),
-			Path: []string{"n1", "n5", "n6"},
+		ObservationID: "O1", Origin: "P1", Revision: 3, CapturedAt: "2026-11-09T03:00:02Z",
+		Scope: "target", View: ViewDetailed, Matches: 1, Total: 9, Truncated: true,
+		TargetTotal: intptr(10), Unknown: []string{"n8"}, UnknownTotal: intptr(1),
+		Blocks: []InspectionBlock{{
+			Root: node, Context: []InspectionContext{{Relation: "parent", Ref: "n5", Role: RoleView}},
+			Marks: []InspectionMark{
+				{Kind: "match", Ref: "n6", Hit: []string{"n7"}},
+				{Kind: "unknown", Ref: "n8", Hit: []string{"n8"}},
+			},
 		}},
-		Total:     9,
-		HasTotal:  true,
-		Truncated: &yes,
 	}}
 	roundTripDecode(t, original)
 }
@@ -296,14 +293,14 @@ func TestDecodeInspectionRejectsLegacyDeclaration(t *testing.T) {
 		body string
 	}{
 		{
-			name: "query envelope",
-			body: prefix + `"scope":"query","view":"detailed","defaults":{"checked":false},` +
-				`"matches":[],"total":0}`,
+			name: "target envelope",
+			body: prefix + `"scope":"target","view":"detailed","defaults":{"checked":false},` +
+				`"matches":0,"total":0,"truncated":false,"blocks":[]}`,
 		},
 		{
-			name: "query envelope null",
-			body: prefix + `"scope":"query","view":"detailed","defaults":null,` +
-				`"matches":[],"total":0}`,
+			name: "target envelope null",
+			body: prefix + `"scope":"target","view":"detailed","defaults":null,` +
+				`"matches":0,"total":0,"truncated":false,"blocks":[]}`,
 		},
 		{
 			name: "subtree envelope",
@@ -362,12 +359,12 @@ func TestDecodeInspectionShapeValidation(t *testing.T) {
 				`"root":{"ref":"n5","role":"group","bounds":[0,0,1,1]}}`,
 		},
 		{
-			name: "query missing view",
-			body: prefix + `"scope":"query","matches":[],"total":0}`,
+			name: "target missing view",
+			body: prefix + `"scope":"target","matches":0,"total":0,"truncated":false,"blocks":[]}`,
 		},
 		{
-			name: "query compact view",
-			body: prefix + `"scope":"query","view":"compact","matches":[],"total":0}`,
+			name: "target compact view",
+			body: prefix + `"scope":"target","view":"compact","matches":0,"total":0,"truncated":false,"blocks":[]}`,
 		},
 	}
 	for _, tc := range cases {

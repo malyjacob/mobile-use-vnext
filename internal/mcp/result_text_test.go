@@ -600,7 +600,7 @@ func resultObservationIDFromMap(root map[string]any) string {
 
 func isResultV4BlockStart(line string) bool {
 	for _, prefix := range []string{
-		"tree v8 ", "inspect v4 ", "shell v2 ", "shell v1 ",
+		"tree v8 ", "inspect v5 ", "shell v2 ", "shell v1 ",
 		"timeline v1 ", "app_items v1 ", "app_tasks v1 ",
 	} {
 		if strings.HasPrefix(line, prefix) {
@@ -1404,7 +1404,7 @@ func decodeResultV4AppLine(line string, put func(string, any) error) error {
 }
 
 func decodeResultV4WaitLine(line string, put func(string, any) error) error {
-	fields := strings.Fields(strings.TrimPrefix(line, "wait "))
+	fields := queryFields(strings.TrimPrefix(line, "wait "))
 	wait := map[string]any{}
 	for _, part := range fields {
 		key, value, ok := strings.Cut(part, "=")
@@ -1412,16 +1412,29 @@ func decodeResultV4WaitLine(line string, put func(string, any) error) error {
 			return fmt.Errorf("bad wait field")
 		}
 		switch key {
-		case "trigger":
-			wait["trigger"] = value
-		case "matched":
-			wait["matched"] = strings.Split(value, ",")
-		case "elapsed":
-			elapsed, err := strconv.ParseInt(strings.TrimSuffix(value, "ms"), 10, 64)
+		case "trigger", "condition":
+			wait[key] = value
+		case "observation":
+			wait["observation_id"] = value
+		case "matches", "unknown":
+			refs, err := parseQueryRefs(value)
 			if err != nil {
 				return err
 			}
-			wait["elapsed_ms"] = elapsed
+			wait[key] = refs
+		case "elapsed_ms", "total", "target_total", "unknown_total":
+			n, err := strconv.ParseInt(value, 10, 64)
+			if err != nil {
+				return err
+			}
+			wait[key] = n
+		case "truncated":
+			if value != "true" {
+				return fmt.Errorf("bad wait truncation")
+			}
+			wait[key] = true
+		default:
+			return fmt.Errorf("unexpected wait field %s", key)
 		}
 	}
 	return put("/wait", wait)
@@ -1800,7 +1813,7 @@ func expectedResultV4(t *testing.T, raw []byte, isError bool, requestRef ...stri
 	pruneResultV4Image(root, "image")
 	pruneResultV4Time(root, "captured_at")
 	if inspection, ok := root["inspection"].(map[string]any); ok {
-		// The inspect v4 block omits inspection.origin; the decoder restores
+		// The inspect v5 block omits inspection.origin; the decoder restores
 		// presence with an empty placeholder so protocol.Decode still admits
 		// discovery examples.
 		inspection["origin"] = ""

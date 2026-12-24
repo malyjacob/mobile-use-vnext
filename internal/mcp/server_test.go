@@ -562,6 +562,13 @@ func TestStrictAdmission(t *testing.T) {
 			"operation": map[string]any{"type": "key", "key": "A",
 				"modifiers": []any{"CTRL", "CTRL"}},
 		}},
+		{name: "retired inspect node", tool: "inspect", arguments: map[string]any{"reference": "O1", "node": "n1"}},
+		{name: "retired inspect query", tool: "inspect", arguments: map[string]any{"reference": "O1", "query": "n1"}},
+		{name: "inspect target label", tool: "inspect", arguments: map[string]any{"reference": "O1", "target": map[string]any{"label": "secret"}}},
+		{name: "retired wait_for query", tool: "wait_for", arguments: map[string]any{"reference": "O1", "timeout_s": 1, "query": "ok"}},
+		{name: "retired wait_for absent_query", tool: "wait_for", arguments: map[string]any{"reference": "O1", "timeout_s": 1, "absent_query": "ok"}},
+		{name: "wait_for ref", tool: "wait_for", arguments: map[string]any{"reference": "O1", "timeout_s": 1, "ref": "n1"}},
+		{name: "wait_for null state", tool: "wait_for", arguments: map[string]any{"reference": "O1", "timeout_s": 1, "target": map[string]any{"text": "OK"}, "state": map[string]any{"checked": nil}}},
 		{name: "retired inspect observation_id", tool: "inspect", arguments: map[string]any{"observation_id": "O1"}},
 		{name: "wrong type", tool: "observe", arguments: map[string]any{"reference": "O1", "wait_ms": "soon"}},
 		{name: "explicit null", tool: "observe", arguments: map[string]any{"reference": "O1", "full": nil}},
@@ -852,6 +859,49 @@ func TestActOutcomes(t *testing.T) {
 		}
 		requireTestContains(t, testTextContent(t, result), "outcome=not_executed")
 	})
+}
+
+// Match refs belong to the new O even when the compact tree is unchanged.
+// The adapter must not try to derive them from delta updates or from hits.
+func TestMCPWaitEmptyDeltaThenInspect(t *testing.T) {
+	fake := newTestDeviceService(t)
+	fake.setHandler("wait_for", func(w http.ResponseWriter, r *http.Request, body string) {
+		writeTestJSON(w, 200, fmt.Sprintf(`{"operation_id":%q,"observation":{"status":"complete","id":"O2","revision":2,"tree":%s},`+
+			`"wait":{"trigger":"timeout","observation_id":"O2","condition":"unmet","matches":["n3","n4"],"total":2,"elapsed_ms":1020}}`,
+			testOperationHeader(r), testDeltaTreeJSON))
+	})
+	fake.setHandler("inspect", func(w http.ResponseWriter, r *http.Request, body string) {
+		if testOperationHeader(r) != "" {
+			t.Error("historical inspect sent an operation ID")
+		}
+		writeTestJSON(w, 200, `{"inspection":{"observation_id":"O2","origin":"P1","revision":2,"captured_at":"2026-12-24T10:00:00+08:00",`+
+			`"scope":"target","view":"detailed","matches":2,"total":2,"truncated":false,"blocks":[{`+
+			`"context":[{"relation":"parent","ref":"n2","role":"group","text":"旅行"}],`+
+			`"root":{"ref":"n3","role":"button","bounds":[20,100,500,260],"label":["城市漫步"],"actions":["tap"],`+
+			`"children":[{"ref":"n4","role":"view","bounds":[30,110,300,200],"actions":["tap"],`+
+			`"children":[{"ref":"n5","role":"text","bounds":[40,120,290,190],"label":["城市地图"]}]}]},`+
+			`"marks":[{"kind":"match","ref":"n3","hit":["n3"]},{"kind":"match","ref":"n4","hit":["n5"]}]}]}}`)
+	})
+	session := connectTestInMemory(t, newTestMCPServer(t, fake))
+	target := map[string]any{"text": "城市"}
+	wait := callTestTool(t, session, "wait_for", map[string]any{"reference": "O1", "timeout_s": 1, "target": target, "until": "unique"})
+	if wait.IsError {
+		t.Fatal(testTextContent(t, wait))
+	}
+	requireTestContains(t, testTextContent(t, wait), "\ntree v8 delta base=O1\n\nend tree\nwait trigger=timeout observation=O2 condition=unmet matches=[n3 n4] total=2 elapsed_ms=1020\n")
+	fact := testStructuredObject(t, wait)["wait"].(map[string]any)
+	inspect := callTestTool(t, session, "inspect", map[string]any{"reference": fact["observation_id"], "target": target})
+	if inspect.IsError {
+		t.Fatal(testTextContent(t, inspect))
+	}
+	text := testTextContent(t, inspect)
+	requireTestContains(t, text, "inspect v5 scope=target observation=O2 ")
+	requireTestContains(t, text, "matches=2 total=2 truncated=false nodes=3 entries=3\n\nmatch n3 hit n3\ncontext\n  parent n2 group \"旅行\"\nsubtree\n")
+	requireTestContains(t, text, "\n    n4 view [30,110,300,200] tap | match n4 hit n5\n      n5 text [40,120,290,190] \"城市地图\"\nend inspect\n")
+	requireTestContains(t, testStructuredJSON(t, inspect), `"hit":["n5"]`)
+	if fake.totalRequests() != 2 {
+		t.Fatal("unexpected extra acquisition")
+	}
 }
 
 func TestReadOnlyToolProjections(t *testing.T) {

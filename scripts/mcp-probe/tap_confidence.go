@@ -7,9 +7,8 @@ import (
 
 type tapGrade struct{ ref, grade string }
 
-// Compact blocks have a byte-for-byte oracle. Inspection instead has three
-// shapes, with possible duplicate refs across query matches. Record taps in
-// delivery order so that no occurrence can hide a missing or altered grade.
+// Compact blocks have a byte-for-byte oracle. Inspection defines a node
+// once, including nested matches. Record detailed taps in delivery order.
 func checkTapConfidence(r *callResult) *checkError {
 	var inspection []tapGrade
 	var check func(any, bool) bool
@@ -58,7 +57,7 @@ func checkTapConfidence(r *callResult) *checkError {
 	var body []tapGrade
 	inside := false
 	for line := range strings.SplitSeq(r.texts[0], "\n") {
-		if strings.HasPrefix(line, "inspect v4 ") {
+		if strings.HasPrefix(line, "inspect v5 ") {
 			inside = true
 			continue
 		}
@@ -72,6 +71,9 @@ func checkTapConfidence(r *callResult) *checkError {
 			return nil
 		}
 		tokens, ok := treeLineTokens(strings.TrimSpace(line))
+		if i := slices.Index(tokens, "|"); i >= 0 {
+			tokens = tokens[:i]
+		}
 		if !ok || len(tokens) < 2 || !isPublicRef(tokens[0]) || !slices.Contains(tokens, "tap") {
 			continue
 		}

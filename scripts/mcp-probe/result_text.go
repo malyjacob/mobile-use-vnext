@@ -50,10 +50,7 @@ func decodeTreeBlock(lines []string, start int, object map[string]any,
 	if failure != nil {
 		return 0, failure
 	}
-	rules := treeBodyRules{
-		kind: format, prefix: "text_tree", indentWidth: 1, compact: true, rootRoleRequired: format == treeFull,
-	}
-	if _, failure := analyzeTreeBody(lines[start+2:end-1], rules); failure != nil {
+	if failure := validateCompactBody(lines[start+2:end-1], format); failure != nil {
 		return 0, failure
 	}
 	if failure := setDecodedPath(object, seen, []string{"observation", "tree"}, tree); failure != nil {
@@ -93,122 +90,6 @@ func requireBlockSeparator(lines []string, start int, reason string) *checkError
 	return nil
 }
 
-func decodeInspectionBlock(lines []string, start int, object map[string]any,
-	seen map[string]bool) (int, *checkError) {
-	fields, failure := decodeBlockHeader(lines[start], "inspect v4 ")
-	if failure != nil {
-		return 0, failure
-	}
-	observationID := fields["observation"]
-	if observationID == "" {
-		return 0, failf("text_inspect_observation_missing")
-	}
-	scope := fields["scope"]
-	if scope != "tree" && scope != "subtree" && scope != "query" {
-		return 0, failf("text_inspect_scope_invalid")
-	}
-	if fields["view"] != "detailed" {
-		return 0, failf("text_inspect_view_invalid")
-	}
-	revision, ok := parseInteger(fields["revision"])
-	if !ok {
-		return 0, failf("text_inspect_revision_invalid")
-	}
-	for key, value := range map[string]any{
-		"observation_id": observationID,
-		"scope":          scope,
-		"revision":       revision,
-	} {
-		if failure := setDecodedPath(object, seen, []string{"inspection", key}, value); failure != nil {
-			return 0, failure
-		}
-	}
-	if capturedAt := fields["captured_at"]; capturedAt != "" {
-		if failure := setDecodedPath(object, seen,
-			[]string{"inspection", "captured_at"}, capturedAt); failure != nil {
-			return 0, failure
-		}
-	}
-	if failure := requireBlockSeparator(lines, start, "text_inspect_separator_invalid"); failure != nil {
-		return 0, failure
-	}
-	expectedNodes, failure := treeHeaderCount(fields, "nodes", "text_inspect")
-	if failure != nil {
-		return 0, failure
-	}
-	expectedEntries, failure := treeHeaderCount(fields, "entries", "text_inspect")
-	if failure != nil {
-		return 0, failure
-	}
-	expectedMatches := 0
-	if scope == "query" {
-		if expectedMatches, failure = treeHeaderCount(fields, "matches", "text_inspect"); failure != nil {
-			return 0, failure
-		}
-	}
-	// The tree scope declares view in the nested complete tree; the subtree and
-	// query scopes declare it once on the inspection envelope.
-	viewPath := []string{"inspection", "view"}
-	if scope == "tree" {
-		viewPath = []string{"inspection", "tree", "view"}
-	}
-	if failure := setDecodedPath(object, seen, viewPath, fields["view"]); failure != nil {
-		return 0, failure
-	}
-	end, failure := findBlockEnd(lines, start+2, "end inspect", "text_inspect_unterminated")
-	if failure != nil {
-		return 0, failure
-	}
-	rules := treeBodyRules{
-		kind:               "full",
-		prefix:             "text_inspect",
-		detailed:           true,
-		indentWidth:        2,
-		rootRoleRequired:   scope == "tree",
-		expectedMatches:    expectedMatches,
-		hasExpectedMatches: scope == "query",
-	}
-	if scope == "query" {
-		rules.kind = "query"
-	}
-	stats, failure := analyzeTreeBody(lines[start+2:end-1], rules)
-	if failure != nil {
-		return 0, failure
-	}
-	if failure := compareTreeBodyCount(fields, "nodes", stats.nodes,
-		expectedNodes, "text_inspect"); failure != nil {
-		return 0, failure
-	}
-	if failure := compareTreeBodyCount(fields, "entries", stats.entries,
-		expectedEntries, "text_inspect"); failure != nil {
-		return 0, failure
-	}
-	if scope == "query" {
-		if failure := compareTreeBodyCount(fields, "matches", stats.matches,
-			expectedMatches, "text_inspect"); failure != nil {
-			return 0, failure
-		}
-	}
-	return end, nil
-}
-
-type treeBodyRules struct {
-	kind               string
-	prefix             string
-	detailed           bool
-	indentWidth        int
-	compact            bool
-	rootRoleRequired   bool
-	expectedMatches    int
-	hasExpectedMatches bool
-}
-
-type treeBodyStats struct {
-	nodes   int
-	entries int
-	matches int
-}
-
 type treeBodyLine struct {
 	depth int
 	text  string
@@ -243,30 +124,22 @@ type treeNodeValidation struct {
 	geometry treeGeometry
 }
 
-func analyzeTreeBody(body []string, rules treeBodyRules) (treeBodyStats, *checkError) {
+func validateCompactBody(body []string, format string) *checkError {
 	lines := make([]treeBodyLine, len(body))
-	for index, raw := range body {
-		line, failure := parseTreeBodyLine(raw, rules)
+	for i, raw := range body {
+		line, failure := parseTreeBodyLine(raw, "text_tree", 1)
 		if failure != nil {
-			return treeBodyStats{}, failure
+			return failure
 		}
-		lines[index] = line
+		lines[i] = line
 	}
-	switch rules.kind {
-	case "full":
-		nodes, entries, failure := analyzeTreeDefinitionTree(lines, rules)
-		return treeBodyStats{nodes: nodes, entries: entries}, failure
-	case "delta":
-		return treeBodyStats{}, validateDeltaBlocks(lines)
-	case "query":
-		return analyzeTreeQueryBody(lines, rules)
-	default:
-		return treeBodyStats{}, failf(rules.prefix + "_body_invalid")
+	if format == treeDelta {
+		return validateDeltaBlocks(lines)
 	}
+	return validateCompactTree(lines)
 }
 
-func parseTreeBodyLine(raw string, rules treeBodyRules) (treeBodyLine, *checkError) {
-	prefix := rules.prefix
+func parseTreeBodyLine(raw, prefix string, indentWidth int) (treeBodyLine, *checkError) {
 	if strings.ContainsRune(raw, '\t') || strings.TrimRight(raw, " ") != raw {
 		return treeBodyLine{}, failf(prefix + "_body_invalid")
 	}
@@ -280,176 +153,39 @@ func parseTreeBodyLine(raw string, rules treeBodyRules) (treeBodyLine, *checkErr
 		}
 		return treeBodyLine{blank: true}, nil
 	}
-	indentWidth := rules.indentWidth
-	if indentWidth == 0 {
-		indentWidth = 2
-	}
 	if indent%indentWidth != 0 {
 		return treeBodyLine{}, failf(prefix + "_body_invalid")
 	}
 	return treeBodyLine{depth: indent / indentWidth, text: raw[indent:]}, nil
 }
 
-// analyzeTreeDefinitionTree validates one full/compact or detailed subtree.
-// Only the first line is a root. Later depth-zero lines are siblings without a
-// parent and therefore invalid.
-func analyzeTreeDefinitionTree(lines []treeBodyLine,
-	rules treeBodyRules) (int, int, *checkError) {
+// Only the first line of a full compact tree is a root. Later depth-zero
+// lines are siblings without a parent and therefore invalid.
+func validateCompactTree(lines []treeBodyLine) *checkError {
 	if len(lines) == 0 {
-		return 0, 0, failf(rules.prefix + "_body_invalid")
+		return failf("text_tree_body_invalid")
 	}
 	seen := make(map[string]bool)
-	nodes, entries := 0, 0
-	previousDepth := 0
-	ancestors := make([]treeGeometry, 0)
-	for index, line := range lines {
-		if line.blank {
-			return 0, 0, failf(rules.prefix + "_body_invalid")
-		}
-		if index == 0 {
-			if line.depth != 0 {
-				return 0, 0, failf(rules.prefix + "_body_invalid")
-			}
-		} else if line.depth == 0 || line.depth > previousDepth+1 {
-			return 0, 0, failf(rules.prefix + "_body_invalid")
+	var ancestors []treeGeometry
+	for i, line := range lines {
+		if line.blank || line.depth > len(ancestors) || i > 0 && line.depth == 0 {
+			return failf("text_tree_body_invalid")
 		}
 		validated, failure := validateTreeDefinition(line.text, treeNodeRules{
-			prefix:           rules.prefix,
-			allowChain:       !rules.detailed && index > 0,
-			requireGeometry:  rules.detailed,
-			rootRoleRequired: index == 0 && rules.rootRoleRequired,
-			compact:          rules.compact,
-			detailed:         rules.detailed,
-			ancestors:        ancestors[:line.depth],
+			prefix: "text_tree", allowChain: i > 0, rootRoleRequired: i == 0, compact: true, ancestors: ancestors[:line.depth],
 		})
 		if failure != nil {
-			return 0, 0, failure
+			return failure
 		}
-		if rules.compact {
-			for _, ref := range validated.refs {
-				if seen[ref] {
-					return 0, 0, failf(rules.prefix + "_body_invalid")
-				}
-				seen[ref] = true
+		for _, ref := range validated.refs {
+			if seen[ref] {
+				return failf("text_tree_body_invalid")
 			}
-		} else {
-			nodes += len(validated.refs)
-			entries++
+			seen[ref] = true
 		}
 		ancestors = append(ancestors[:line.depth], validated.geometry)
-		previousDepth = line.depth
 	}
-	return nodes, entries, nil
-}
-
-func analyzeTreeQueryBody(lines []treeBodyLine,
-	rules treeBodyRules) (treeBodyStats, *checkError) {
-	stats := treeBodyStats{}
-	matchNumber := 0
-	declaredMatches := 0
-	for index := 0; index < len(lines); {
-		line := lines[index]
-		if line.blank || line.depth != 0 || !strings.HasPrefix(line.text, "match ") {
-			return treeBodyStats{}, failf(rules.prefix + "_body_invalid")
-		}
-		matchNumber++
-		total, failure := validateTreeMatchLine(line.text, matchNumber, rules)
-		if failure != nil {
-			return treeBodyStats{}, failure
-		}
-		if matchNumber == 1 {
-			declaredMatches = total
-		} else if declaredMatches != total {
-			return treeBodyStats{}, failf(rules.prefix + "_body_invalid")
-		}
-		index++
-		start := index
-		for index < len(lines) {
-			if lines[index].blank {
-				break
-			}
-			if lines[index].depth == 0 && strings.HasPrefix(lines[index].text, "match ") {
-				break
-			}
-			index++
-		}
-		if index == start {
-			return treeBodyStats{}, failf(rules.prefix + "_body_invalid")
-		}
-		nodes, entries, failure := analyzeTreeDefinitionTree(lines[start:index], treeBodyRules{
-			kind:     "full",
-			prefix:   rules.prefix,
-			detailed: true,
-		})
-		if failure != nil {
-			return treeBodyStats{}, failure
-		}
-		stats.nodes += nodes
-		stats.entries += entries
-		if index < len(lines) {
-			if !lines[index].blank {
-				return treeBodyStats{}, failf(rules.prefix + "_body_invalid")
-			}
-			index++
-			if index >= len(lines) || lines[index].blank ||
-				lines[index].depth != 0 ||
-				!strings.HasPrefix(lines[index].text, "match ") {
-				return treeBodyStats{}, failf(rules.prefix + "_body_invalid")
-			}
-		}
-	}
-	stats.matches = matchNumber
-	if declaredMatches != matchNumber {
-		return treeBodyStats{}, failf(rules.prefix+"_count_mismatch",
-			field("count", "matches"),
-			field("header", strconv.Itoa(declaredMatches)),
-			field("body", strconv.Itoa(matchNumber)))
-	}
-	expected := declaredMatches
-	if rules.hasExpectedMatches {
-		expected = rules.expectedMatches
-	}
-	if expected != matchNumber {
-		return treeBodyStats{}, failf(rules.prefix+"_count_mismatch",
-			field("count", "matches"),
-			field("header", strconv.Itoa(expected)),
-			field("body", strconv.Itoa(matchNumber)))
-	}
-	return stats, nil
-}
-
-func validateTreeMatchLine(text string, number int,
-	rules treeBodyRules) (int, *checkError) {
-	rest, found := strings.CutPrefix(text, "match ")
-	if !found {
-		return 0, failf(rules.prefix + "_body_invalid")
-	}
-	separator := strings.IndexByte(rest, ' ')
-	if separator <= 0 {
-		return 0, failf(rules.prefix + "_body_invalid")
-	}
-	position := rest[:separator]
-	rest = rest[separator+1:]
-	parts := strings.Split(position, "/")
-	if len(parts) != 2 {
-		return 0, failf(rules.prefix + "_body_invalid")
-	}
-	current, currentOK := parsePositiveDecimal(parts[0])
-	total, totalOK := parsePositiveDecimal(parts[1])
-	if !currentOK || !totalOK || current != number || total < number {
-		return 0, failf(rules.prefix + "_body_invalid")
-	}
-	path, found := strings.CutPrefix(rest, "path=[")
-	if !found || !strings.HasSuffix(path, "]") {
-		return 0, failf(rules.prefix + "_body_invalid")
-	}
-	path = strings.TrimSuffix(path, "]")
-	for _, ref := range strings.Fields(path) {
-		if !isPublicRef(ref) {
-			return 0, failf(rules.prefix + "_body_invalid")
-		}
-	}
-	return total, nil
+	return nil
 }
 
 func treeHeaderCount(fields map[string]string, key, prefix string) (int, *checkError) {
@@ -534,7 +270,7 @@ func validateTreeNodeTokens(tokens []string, rules treeNodeRules) (treeNodeValid
 		refs, _ := parseTreeRefListToken(tokens[0])
 		return treeNodeValidation{refs: refs}, nil
 	}
-	if !isPublicRef(tokens[0]) {
+	if !isPublicRef(tokens[0]) || rules.detailed && (len(tokens) < 2 || !treeRoleSet[tokens[1]]) {
 		return treeNodeValidation{}, failf(rules.prefix + "_body_invalid")
 	}
 	role := "view"
@@ -640,7 +376,7 @@ func validateTreeNodeColumns(tokens []string, start int, allowGeometry bool,
 	for index < len(tokens) {
 		action := tokens[index]
 		if treeActionSet[action] {
-			if negatedAction != "" || rules.compact && explicitActions[action] {
+			if negatedAction != "" || explicitActions[action] {
 				return treeNodeValidation{}, failf(prefix + "_body_invalid")
 			}
 			explicitActions[action] = true

@@ -44,7 +44,7 @@ func TestRequestIDHeaderPropagationAndPrecedence(t *testing.T) {
 		if _, err := c.Status(ctx, ""); err != nil {
 			t.Fatalf("Status: %v", err)
 		}
-		if _, err := c.Inspect(ctx, &protocol.InspectRequest{Reference: "O1", HasNode: true, Node: "n1"}); err != nil {
+		if _, err := c.Inspect(ctx, &protocol.InspectRequest{Reference: "O1", Ref: "n1"}); err != nil {
 			t.Fatalf("Inspect: %v", err)
 		}
 		if _, err := c.Diagnose(ctx, &protocol.DiagnoseRequest{}); err != nil {

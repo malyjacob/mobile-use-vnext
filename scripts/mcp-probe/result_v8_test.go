@@ -328,10 +328,10 @@ func TestV8TruncatedColumnGrammar(t *testing.T) {
 }
 
 // TestInspectRejectsTruncatedColumn pins the detailed view half of the same
-// contract: inspect v4 always delivers full text, so neither the true fact nor
+// contract: inspect v5 always delivers full text, so neither the true fact nor
 // its default spelling is writable there.
 func TestInspectRejectsTruncatedColumn(t *testing.T) {
-	header := "inspect v4 scope=tree observation=O1 revision=1 captured_at=22:00:00 " +
+	header := "inspect v5 scope=tree observation=O1 revision=1 captured_at=22:00:00 " +
 		"tree_scope=reported_visible_with_context view=detailed nodes=1 entries=1\n\n"
 	rejected := []struct {
 		name   string
@@ -365,11 +365,11 @@ func TestInspectRejectsTruncatedColumn(t *testing.T) {
 	}
 
 	t.Run("query matches keep the same ban", func(t *testing.T) {
-		queryHeader := "inspect v4 scope=query observation=O1 revision=1 captured_at=22:00:00 " +
+		queryHeader := "inspect v5 scope=target observation=O1 revision=1 captured_at=22:00:00 " +
 			"tree_scope=reported_visible_with_context view=detailed " +
 			"matches=1 total=1 truncated=false nodes=2 entries=2\n\n"
 		text := "result v4 ok\n\n" + queryHeader +
-			"match 1/1 path=[n1 n2]\nn1 group [0,0,10,10]\n  n2 text [0,0,5,5] " +
+			"match n1 hit n2\nsubtree\n  n1 group [0,0,10,10]\n    n2 text [0,0,5,5] " +
 			"truncated=true\nend inspect\nend result\n"
 		if _, failure := decodeResultText(text); failure == nil ||
 			failure.reason != "text_inspect_flag_invalid" {
@@ -428,7 +428,7 @@ func TestObsLineChangeTokenGrammar(t *testing.T) {
 // inspection body always delivers the bracketed four-sided rectangle, whatever the
 // role, and never a center point or the compact "@" abbreviation.
 func TestInspectKeepsBracketedRectanglesForEveryRole(t *testing.T) {
-	header := "inspect v4 scope=tree observation=O1 revision=1 captured_at=22:00:00 " +
+	header := "inspect v5 scope=tree observation=O1 revision=1 captured_at=22:00:00 " +
 		"tree_scope=reported_visible_with_context view=detailed nodes=5 entries=5\n\n"
 	accepted := header +
 		"n1 root [0,0,1080,2400]\n" +

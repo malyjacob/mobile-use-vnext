@@ -51,9 +51,9 @@ var v4ResultFields = func() map[string]resultV4FieldKind {
 	add("auto_recovery.", "strategy original_ref recovered_ref", v4Token)
 	add("auto_recovery.", "attempts", v4Literal)
 	add("", "image inspection shell wait watch act_watch", v4Object)
-	add("wait.", "trigger", v4Token)
-	add("wait.", "matched", v4JSON)
-	add("wait.", "elapsed_ms", v4Literal)
+	add("wait.", "trigger observation_id condition", v4Token)
+	add("wait.", "matches unknown", v4JSON)
+	add("wait.", "total target_total unknown_total truncated elapsed_ms", v4Literal)
 	add("watch.", "fps requested_frames captured_frames dropped_frames cols rows elapsed_ms", v4Literal)
 	add("watch.", "frame_offsets_ms", v4JSON)
 	add("act_watch.", "status", v4Token)
@@ -569,7 +569,7 @@ func encodeResultText(raw []byte, isError bool, requestRef string) (string, erro
 	// 9. Condition wait.
 	if rawValue, present := values["wait"]; present {
 		handled["wait"] = true
-		if !renderWaitV4(w, rawValue) {
+		if !renderWaitV4(w, rawValue, values["observation"]) {
 			w.fallback("/wait", rawValue)
 		}
 	}
@@ -1601,39 +1601,34 @@ func renderAppTasksV4(w *resultV4Writer, raw []byte) bool {
 	return true
 }
 
-func renderWaitV4(w *resultV4Writer, raw []byte) bool {
-	_, values, ok := resultMemberMap(raw)
-	if !ok {
+func renderWaitV4(w *resultV4Writer, raw, observation []byte) bool {
+	var wait protocol.WaitResult
+	if !losslessTypedResult(raw, &wait) || wait.Validate() != nil {
 		return false
 	}
-	trigger, triggerOK := rawStringValue(values["trigger"])
-	elapsed, elapsedOK := rawIntValue(values["elapsed_ms"])
-	if !triggerOK || !elapsedOK || !resultToken(trigger) {
-		return false
-	}
-	line := "wait trigger=" + trigger
-	if rawMatched, present := values["matched"]; present {
-		matched, valid := rawStringList(rawMatched)
-		if !valid || rawIsNull(rawMatched) {
+	line := "wait trigger=" + wait.Trigger
+	if wait.ObservationID != "" {
+		if !validateV4ObservationToken(wait.ObservationID) {
 			return false
 		}
-		if len(matched) > 0 {
-			joined := strings.Join(matched, ",")
-			if !resultToken(joined) {
+		// A replay keeps the original O without reattaching its tree.
+		if observation != nil {
+			_, values, ok := resultMemberMap(observation)
+			id, valid := rawStringValue(values["id"])
+			if !ok || !valid || id != wait.ObservationID {
 				return false
 			}
-			line += " matched=" + joined
+		}
+		line += " observation=" + wait.ObservationID + " condition=" + wait.Condition
+		if wait.Total != nil {
+			line += " matches=[" + strings.Join(wait.Matches, " ") + "] total=" + strconv.Itoa(*wait.Total)
+			line += queryCounts(wait.TargetTotal, wait.Unknown, wait.UnknownTotal)
+			if wait.Truncated {
+				line += " truncated=true"
+			}
 		}
 	}
-	line += " elapsed=" + strconv.Itoa(elapsed) + "ms"
-	for name := range values {
-		switch name {
-		case "trigger", "matched", "elapsed_ms":
-		default:
-			return false
-		}
-	}
-	w.line(line)
+	w.line(line + " elapsed_ms=" + strconv.FormatInt(wait.ElapsedMS, 10))
 	return true
 }
 
@@ -2308,7 +2303,7 @@ func errorCodeIs(code string, values ...string) bool {
 
 // Before using a typed renderer, require its wire round trip to retain every
 // member and presence distinction. Future/unrepresentable composites go whole
-// into json v1, including unknown nested Node/SetNode/InspectionMatch fields.
+// into json v1, including unknown nested Node/SetNode/InspectionBlock fields.
 func sameResultJSON(a, b []byte) bool {
 	x, y := jsontext.Value(bytes.Clone(a)), jsontext.Value(bytes.Clone(b))
 	// JCS normally rounds numbers to float64. Disable numeric rewriting: the
@@ -2586,9 +2581,9 @@ var resultFields = func() map[string]resultFieldKind {
 	add("", "image", fieldJSON)
 	add("", "inspection shell", fieldBlock)
 	add("", "wait", fieldObject)
-	add("wait.", "trigger", fieldToken)
-	add("wait.", "matched", fieldJSON)
-	add("wait.", "elapsed_ms", fieldLiteral)
+	add("wait.", "trigger observation_id condition", fieldToken)
+	add("wait.", "matches unknown", fieldJSON)
+	add("wait.", "total target_total unknown_total truncated elapsed_ms", fieldLiteral)
 	add("", "watch", fieldObject)
 	add("watch.", "fps requested_frames captured_frames dropped_frames cols rows elapsed_ms", fieldLiteral)
 	add("watch.", "frame_offsets_ms", fieldJSON)

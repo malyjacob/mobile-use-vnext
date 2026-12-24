@@ -56,11 +56,18 @@ def test_step_whitelist():
         call("act", operation={"type": "text", "text": "private", "auto_submit": True}),
         call("act", operation={"type": "text", "text": "private", "auto_submit": True, "submit_ref": "n3"}),
         call("app", kind="private"), call("private"), call("act", operation=None),
-        call("wait_for", absent_query="private", stable=True),
+        call("wait_for", target={"text": "private"}, until="absent", stable=True),
+        call("wait_for", target={"text": "private"}, state={"value": "private"}),
+        call("wait_for", target={}, until="private"),
+        call("wait_for"), call("wait_for", stable=True),
+        call("inspect", target={"text": "private"}, state={"value": "private"}),
+        call("inspect", ref="private"), call("inspect"),
     ])]
     assert paired.steps(messages) == ["notify", "act.text.draft", "act.text.draft", "act.text.auto",
                                       "act.text.button", "app.other", "other", "act.other",
-                                      "wait_for.absent_query.stable"]
+                                      "wait_for.absent.stable", "wait_for.exists.state",
+                                      "wait_for.other", "wait_for.elapsed", "wait_for.stable",
+                                      "inspect.target.state", "inspect.ref", "inspect.tree"]
 
 
 def test_report_separates_unpaired_and_user_turn_review():

@@ -323,7 +323,7 @@ func schemaRequiresString(schema map[string]any, name string) bool {
 
 // schemaAccepts reports whether one decoded instance satisfies the JSON Schema
 // subset the published schemas use: boolean subschemas, type, const, enum,
-// minLength, maxLength, minItems, maxItems, items, required, properties,
+// minLength, maxLength, minItems, maxItems, items, minProperties, required, properties,
 // additionalProperties, anyOf, oneOf, allOf, not and if/then.
 // The probe uses it only to exercise published schema constraints; it never
 // admits a request.
@@ -394,6 +394,11 @@ func schemaObjectAccepts(schema map[string]any, instance any) bool {
 					return false
 				}
 			}
+		}
+	}
+	if object, ok := instance.(map[string]any); ok {
+		if minimum, ok := schemaIntValue(schema["minProperties"]); ok && len(object) < minimum {
+			return false
 		}
 	}
 	if required, ok := schema["required"].([]any); ok {

@@ -564,20 +564,20 @@ func requirePrunedRefInspectable(t *testing.T, h *harness, observation *protocol
 		t.Fatalf("pruned ref %q remained in compact full", ref)
 	}
 	result, apiErr := h.engine.Inspect("agent", &protocol.InspectRequest{
-		Reference: observation.ID, Node: ref, HasNode: true,
+		Reference: observation.ID, Ref: ref,
 	})
 	if apiErr != nil {
 		t.Fatalf("inspect pruned ref %q from original O %q: %v", ref, observation.ID, apiErr)
 	}
 	if result == nil || result.Inspection == nil ||
 		result.Inspection.ObservationID != observation.ID ||
-		result.Inspection.Scope != "subtree" ||
+		result.Inspection.Scope != "ref" ||
 		result.Inspection.View != protocol.ViewDetailed ||
 		result.Inspection.Tree != nil ||
-		result.Inspection.Root == nil ||
-		result.Inspection.Root.Ref != ref ||
-		result.Inspection.Root.Role != role ||
-		result.Inspection.Root.Bounds.Kind != protocol.GeometryKnown {
+		result.Inspection.Blocks[0].Root == nil ||
+		result.Inspection.Blocks[0].Root.Ref != ref ||
+		result.Inspection.Blocks[0].Root.Role != role ||
+		result.Inspection.Blocks[0].Root.Bounds.Kind != protocol.GeometryKnown {
 		t.Fatalf("detailed inspection for pruned ref %q: %+v", ref, result)
 	}
 }

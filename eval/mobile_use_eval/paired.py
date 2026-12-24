@@ -122,7 +122,19 @@ def steps(messages):
                 if "watch" in args:
                     flags.append("burst")
             elif name == "wait_for":
-                flags.extend(k for k in ("query", "absent_query", "stable") if args.get(k))
+                if "target" in args:
+                    until = args.get("until", "exists")
+                    flags.append(until if until in ("exists", "absent", "unique") else "other")
+                    if "state" in args:
+                        flags.append("state")
+                if args.get("stable") is True:
+                    flags.append("stable")
+                elif "target" not in args:
+                    flags.append("elapsed")
+            elif name == "inspect":
+                flags.append("ref" if "ref" in args else "target" if "target" in args else "tree")
+                if "state" in args:
+                    flags.append("state")
             if args.get("image") is True:
                 flags.append("image")
             path.append(".".join([name, *flags]))

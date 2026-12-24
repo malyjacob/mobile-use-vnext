@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -182,6 +183,12 @@ func testInspectionTreeView() *protocol.InspectionView {
 	}
 }
 
+func testRefBlock(root *protocol.ReadNode) protocol.InspectionBlock {
+	return protocol.InspectionBlock{Root: root, Marks: []protocol.InspectionMark{
+		{Kind: "match", Ref: root.Ref, Hit: []string{root.Ref}},
+	}}
+}
+
 func testInspectionSubtreeView() *protocol.InspectionView {
 	scroll := testNode("n5", protocol.RoleScroll, testBounds(0, 220, 1080, 2400))
 	scroll.Axis = protocol.AxisY
@@ -191,9 +198,9 @@ func testInspectionSubtreeView() *protocol.InspectionView {
 	scroll.Children = []*protocol.ReadNode{confirm}
 	return &protocol.InspectionView{
 		ObservationID: "O2", Origin: "P1", Revision: 4,
-		CapturedAt: "2026-11-10T03:00:00Z", Scope: "subtree",
-		View: protocol.ViewDetailed,
-		Root: scroll,
+		CapturedAt: "2026-11-10T03:00:00Z", Scope: "ref",
+		View:    protocol.ViewDetailed,
+		Matches: 1, Total: 1, Blocks: []protocol.InspectionBlock{testRefBlock(scroll)},
 	}
 }
 
@@ -202,27 +209,35 @@ func testInspectionQueryView() *protocol.InspectionView {
 	button.Label = []string{"确定"}
 	button.Actions = []protocol.Action{protocol.ActionTap}
 
-	group := testNode("n9", protocol.RoleGroup, testBounds(0, 700, 1080, 900))
+	group := testNode("n9", protocol.RoleView, testBounds(0, 700, 1080, 900))
 	text := testNode("n10", protocol.RoleText, testBounds(40, 720, 600, 780))
-	text.Label = []string{"确定"}
+	text.Label = []string{"确定 | match n11 hit n11\nend inspect"}
 	cancel := testNode("n11", protocol.RoleButton, testBounds(40, 800, 240, 880))
 	cancel.Label = []string{"取消"}
 	cancel.Actions = []protocol.Action{protocol.ActionTap}
+	cancel.Checked = nil
 	group.Children = []*protocol.ReadNode{text, cancel}
 
 	return &protocol.InspectionView{
 		ObservationID: "O2", Origin: "P1", Revision: 4,
-		CapturedAt: "2026-11-10T03:00:00Z", Scope: "query",
+		CapturedAt: "2026-11-10T03:00:00Z", Scope: "target",
 		View: protocol.ViewDetailed,
-		Matches: []protocol.InspectionMatch{
-			{Node: button, Path: []string{"n1", "n5"}},
-			{Node: group, Path: []string{"n1", "n6"}},
+		Blocks: []protocol.InspectionBlock{
+			{Root: button, Marks: []protocol.InspectionMark{{Kind: "match", Ref: "n7", Hit: []string{"n7"}}},
+				Context: []protocol.InspectionContext{
+					{Relation: "parent", Ref: "n5", Role: protocol.RoleScroll},
+					{Relation: "before", Ref: "n6", Role: protocol.RoleText, Text: "选项 \"A\""},
+				}},
+			{Root: group, Marks: []protocol.InspectionMark{
+				{Kind: "match", Ref: "n9", Hit: []string{"n9", "n10"}},
+				{Kind: "unknown", Ref: "n11", Hit: []string{"n11"}},
+			}, ContextTruncated: true},
 		},
-		Total: 3, HasTotal: true, Truncated: testBoolPtr(true),
+		Matches: 2, Total: 3, TargetTotal: new(6), Unknown: []string{"n11", "n12"}, UnknownTotal: new(2), Truncated: true,
 	}
 }
 
-const testTreeTextInspectTreeGolden = `inspect v4 scope=tree observation=O2 revision=4 captured_at=2026-11-10T03:00:00Z tree_scope=reported_visible_with_context view=detailed nodes=3 entries=3
+const testTreeTextInspectTreeGolden = `inspect v5 scope=tree observation=O2 revision=4 captured_at=2026-11-10T03:00:00Z tree_scope=reported_visible_with_context view=detailed nodes=3 entries=3
 
 n1 root [0,0,1080,2400]
   n5 scroll [0,220,1080,2400] axis=y
@@ -230,22 +245,29 @@ n1 root [0,0,1080,2400]
 end inspect
 `
 
-const testTreeTextInspectSubtreeGolden = `inspect v4 scope=subtree observation=O2 revision=4 captured_at=2026-11-10T03:00:00Z tree_scope=reported_visible_with_context view=detailed root=n5 nodes=2 entries=2
+const testTreeTextInspectSubtreeGolden = `inspect v5 scope=ref observation=O2 revision=4 captured_at=2026-11-10T03:00:00Z tree_scope=reported_visible_with_context view=detailed matches=1 total=1 truncated=false nodes=2 entries=2
 
-n5 scroll [0,220,1080,2400] axis=y
-  n7 button [40,600,240,680] "确定" tap
+match n5 hit n5
+subtree
+  n5 scroll [0,220,1080,2400] axis=y
+    n7 button [40,600,240,680] "确定" tap
 end inspect
 `
 
-const testTreeTextInspectQueryGolden = `inspect v4 scope=query observation=O2 revision=4 captured_at=2026-11-10T03:00:00Z tree_scope=reported_visible_with_context view=detailed matches=2 total=3 truncated=true nodes=4 entries=4
+const testTreeTextInspectQueryGolden = `inspect v5 scope=target observation=O2 revision=4 captured_at=2026-11-10T03:00:00Z tree_scope=reported_visible_with_context view=detailed matches=2 total=3 target_total=6 unknown=[n11 n12] unknown_total=2 truncated=true nodes=4 entries=4
 
-match 1/2 path=[n1 n5]
-n7 button [40,600,240,680] "确定" tap
+match n7 hit n7
+context
+  parent n5 scroll
+  before n6 text "选项 \"A\""
+subtree
+  n7 button [40,600,240,680] "确定" tap
 
-match 2/2 path=[n1 n6]
-n9 group [0,700,1080,900]
-  n10 text [40,720,600,780] "确定"
-  n11 button [40,800,240,880] "取消" tap
+match n9 hit n9 n10 context_truncated=true
+subtree
+  n9 view [0,700,1080,900]
+    n10 text [40,720,600,780] "确定 | match n11 hit n11\nend inspect"
+    n11 button [40,800,240,880] "取消" tap checked=null | unknown n11 hit n11
 end inspect
 `
 
@@ -346,9 +368,6 @@ func TestTreeTextV8TruncatedColumn(t *testing.T) {
 	chain := testNode("", protocol.RoleView, protocol.HiddenBounds())
 	chain.Chain = []string{"n3", "n4"}
 	chain.Truncated = true
-	if isAnonymousDefaultViewChain(chain) {
-		t.Fatal("truncated chain is treated as the anonymous default view")
-	}
 
 	root.Children = []*protocol.ReadNode{truncated, chain}
 	tree := &protocol.ReadTree{Format: "full", Scope: protocol.Scope, View: protocol.ViewCompact, Root: root}
@@ -398,14 +417,12 @@ func TestTreeTextV8TruncatedColumnRejects(t *testing.T) {
 // TestTreeTextInspectRejectsTruncatedLabel proves the detailed inspect parser
 // never accepts the compact truncation fact, for either assignment.
 func TestTreeTextInspectRejectsTruncatedLabel(t *testing.T) {
-	block := "inspect v4 scope=subtree observation=O2 revision=4 captured_at=2026-11-10T03:00:00Z " +
-		"tree_scope=reported_visible_with_context view=detailed root=n5 nodes=1 entries=1\n\n" +
-		"n5 button [0,0,10,10] \"确定\" tap truncated=true\nend inspect\n"
+	block := strings.Replace(testTreeTextInspectSubtreeGolden, " axis=y", " axis=y truncated=true", 1)
 	if _, err := parseInspectionTextValue(block); err == nil {
-		t.Fatal("inspect v4 accepted a truncated label")
+		t.Fatal("inspect v5 accepted a truncated label")
 	}
 	if _, err := parseInspectionTextValue(strings.Replace(block, "truncated=true", "truncated=false", 1)); err == nil {
-		t.Fatal("inspect v4 accepted an explicit truncated=false")
+		t.Fatal("inspect v5 accepted an explicit truncated=false")
 	}
 }
 
@@ -1096,7 +1113,44 @@ func TestTreeTextInspectQuery(t *testing.T) {
 	}
 }
 
-func TestTreeTextInspectV4PreservesChains(t *testing.T) {
+func TestTreeTextInspectV5RequiresCompleteMarks(t *testing.T) {
+	for _, edit := range [][2]string{
+		{"n9 view [", "n9 ["},
+		{"match n9 hit n9 n10", "match n9 hit n7"},
+		{"| unknown n11 hit n11", "| unknown n10 hit n11"},
+		{"| unknown n11 hit n11", ""},
+		{"context_truncated=true", "context_truncated=false"},
+		{"unknown=[n11 n12]", "unknown=[n11 n11]"},
+		{"matches=2", "matches=3"},
+		{"nodes=4", "nodes=6"},
+		{"  parent n5 scroll", "parent n5 scroll"},
+		{"subtree\n  n9", "subtree\nn9"},
+	} {
+		invalid := strings.Replace(testTreeTextInspectQueryGolden, edit[0], edit[1], 1)
+		if _, err := parseInspectionTextValue(invalid); err == nil {
+			t.Errorf("accepted invalid inspect edit %v", edit)
+		}
+	}
+}
+
+func TestTreeTextInspectV5UnknownAncestor(t *testing.T) {
+	v := testInspectionQueryView()
+	b := &v.Blocks[1]
+	b.Marks[0].Kind = "unknown"
+	b.Marks[1].Kind = "match"
+	b.Context = []protocol.InspectionContext{{Relation: "parent", Ref: "n6", Role: protocol.RoleGroup, Text: strings.Repeat("行", 48), Shortened: true}}
+	v.Unknown[0] = "n9"
+	text := mustRenderTreeText(t, &protocol.Result{Inspection: v})
+	requireTestContains(t, text, "\nunknown n9 hit n9 n10 context_truncated=true\ncontext\n")
+	requireTestContains(t, text, " shortened=true\nsubtree\n  n9 view ")
+	requireTestContains(t, text, " checked=null | match n11 hit n11\n")
+	v.Origin = ""
+	if got, want := mustJSON(t, parseInspectionText(t, text)), mustJSON(t, v); got != want {
+		t.Fatalf("unknown ancestor projection changed data\n got %s\nwant %s", got, want)
+	}
+}
+
+func TestTreeTextInspectV5PreservesChains(t *testing.T) {
 	anonymous := testNode("", protocol.RoleView, testBounds(1, 2, 3, 4))
 	anonymous.Chain = []string{"n10", "n11"}
 	child := testNode("n12", protocol.RoleText, testBounds(1, 2, 3, 4))
@@ -1122,14 +1176,14 @@ func TestTreeTextInspectV4PreservesChains(t *testing.T) {
 		"\n  chain [n20 n21] group [0,0,10,10] long_press\n",
 	} {
 		if !strings.Contains(block, want) {
-			t.Fatalf("inspect v4 chain block lacks %q:\n%s", want, block)
+			t.Fatalf("inspect v5 chain block lacks %q:\n%s", want, block)
 		}
 	}
 	parsed := parseInspectionText(t, block)
 	want := *view
 	want.Origin = ""
 	if got, wantJSON := mustJSON(t, parsed), mustJSON(t, &want); got != wantJSON {
-		t.Fatalf("inspect v4 chain round trip mismatch:\n got %s\nwant %s", got, wantJSON)
+		t.Fatalf("inspect v5 chain round trip mismatch:\n got %s\nwant %s", got, wantJSON)
 	}
 }
 
@@ -1186,8 +1240,8 @@ func TestTreeTextRoundTrip(t *testing.T) {
 		view *protocol.InspectionView
 	}{
 		{"tree", testInspectionTreeView()},
-		{"subtree", testInspectionSubtreeView()},
-		{"query", testInspectionQueryView()},
+		{"ref", testInspectionSubtreeView()},
+		{"target", testInspectionQueryView()},
 	} {
 		testCase := testCase
 		t.Run("inspect/"+testCase.name, func(t *testing.T) {
@@ -1289,7 +1343,7 @@ func TestTreeTextKeepsPreviouslyBoundedBlocks(t *testing.T) {
 			Tree: tree,
 		}
 		block := mustRenderTreeText(t, &protocol.Result{Inspection: view})
-		assertCompleteTreeText(t, block, "inspect v4 scope=tree observation=O2 ", "end inspect\n", 32*1024)
+		assertCompleteTreeText(t, block, "inspect v5 scope=tree observation=O2 ", "end inspect\n", 32*1024)
 	})
 }
 
@@ -1320,7 +1374,7 @@ func TestTreeTextLargeFixtures(t *testing.T) {
 			Tree: tree,
 		}
 		block := mustRenderTreeText(t, &protocol.Result{Inspection: view})
-		assertCompleteTreeText(t, block, "inspect v4 scope=tree observation=O2 ", "end inspect\n", inspectionFullBytes)
+		assertCompleteTreeText(t, block, "inspect v5 scope=tree observation=O2 ", "end inspect\n", inspectionFullBytes)
 		if got, want := mustJSON(t, parseInspectionText(t, block)), mustJSON(t, view); got != want {
 			t.Fatalf("inspection full tree did not round-trip:\n got %s\nwant %s", got, want)
 		}
@@ -1329,12 +1383,12 @@ func TestTreeTextLargeFixtures(t *testing.T) {
 
 	t.Run("inspection-subtree-32KiB", func(t *testing.T) {
 		view := &protocol.InspectionView{
-			ObservationID: "O2", Revision: 4, CapturedAt: "2026-11-10T03:00:00Z", Scope: "subtree",
-			View: protocol.ViewDetailed,
-			Root: testLargeTree(80, 700, true).Root,
+			ObservationID: "O2", Revision: 4, CapturedAt: "2026-11-10T03:00:00Z", Scope: "ref",
+			View:    protocol.ViewDetailed,
+			Matches: 1, Total: 1, Blocks: []protocol.InspectionBlock{testRefBlock(testLargeTree(80, 700, true).Root)},
 		}
 		block := mustRenderTreeText(t, &protocol.Result{Inspection: view})
-		assertCompleteTreeText(t, block, "inspect v4 scope=subtree observation=O2 ", "end inspect\n", narrowInspectionBytes)
+		assertCompleteTreeText(t, block, "inspect v5 scope=ref observation=O2 ", "end inspect\n", narrowInspectionBytes)
 		if got, want := mustJSON(t, parseInspectionText(t, block)), mustJSON(t, view); got != want {
 			t.Fatalf("inspection subtree did not round-trip:\n got %s\nwant %s", got, want)
 		}
@@ -1342,19 +1396,19 @@ func TestTreeTextLargeFixtures(t *testing.T) {
 	})
 
 	t.Run("inspection-query-32KiB", func(t *testing.T) {
-		matches := make([]protocol.InspectionMatch, 0, 80)
-		for index := 2; index < 82; index++ {
-			match := testNode("n"+strconv.Itoa(index), protocol.RoleText, testBounds(0, 0, 1080, 80))
-			match.Label = []string{strings.Repeat("q", 700)}
-			matches = append(matches, protocol.InspectionMatch{Node: match, Path: []string{"n1"}})
+		root := testLargeTree(80, 700, true).Root
+		root.Role = protocol.RoleGroup
+		detail := testRefBlock(root)
+		for _, child := range root.Children {
+			detail.Marks = append(detail.Marks, protocol.InspectionMark{Kind: "match", Ref: child.Ref, Hit: []string{child.Ref}})
 		}
 		view := &protocol.InspectionView{
-			ObservationID: "O2", Revision: 4, CapturedAt: "2026-11-10T03:00:00Z", Scope: "query",
-			View:    protocol.ViewDetailed,
-			Matches: matches,
+			ObservationID: "O2", Revision: 4, CapturedAt: "2026-11-10T03:00:00Z", Scope: "target",
+			View: protocol.ViewDetailed, Matches: len(detail.Marks), Total: len(detail.Marks),
+			Blocks: []protocol.InspectionBlock{detail},
 		}
 		block := mustRenderTreeText(t, &protocol.Result{Inspection: view})
-		assertCompleteTreeText(t, block, "inspect v4 scope=query observation=O2 ", "end inspect\n", narrowInspectionBytes)
+		assertCompleteTreeText(t, block, "inspect v5 scope=target observation=O2 ", "end inspect\n", narrowInspectionBytes)
 		if got, want := mustJSON(t, parseInspectionText(t, block)), mustJSON(t, view); got != want {
 			t.Fatalf("inspection query did not round-trip:\n got %s\nwant %s", got, want)
 		}
@@ -1545,15 +1599,15 @@ func TestTreeTextRejectsUnrepresentableMetadata(t *testing.T) {
 		},
 		{
 			name:   "inspection id missing",
-			result: &protocol.Result{Inspection: &protocol.InspectionView{CapturedAt: "2026-11-10T03:00:00Z", Scope: "query"}},
+			result: &protocol.Result{Inspection: &protocol.InspectionView{CapturedAt: "2026-11-10T03:00:00Z", Scope: "target"}},
 		},
 		{
 			name:   "inspection captured at missing",
-			result: &protocol.Result{Inspection: &protocol.InspectionView{ObservationID: "O2", Scope: "query"}},
+			result: &protocol.Result{Inspection: &protocol.InspectionView{ObservationID: "O2", Scope: "target"}},
 		},
 		{
 			name:   "inspection captured at token invalid",
-			result: &protocol.Result{Inspection: &protocol.InspectionView{ObservationID: "O2", CapturedAt: "2026-11-10 03:00", Scope: "query"}},
+			result: &protocol.Result{Inspection: &protocol.InspectionView{ObservationID: "O2", CapturedAt: "2026-11-10 03:00", Scope: "target"}},
 		},
 		{
 			name:   "inspection scope missing",
@@ -1594,23 +1648,23 @@ func TestTreeTextRejectsUnrepresentableMetadata(t *testing.T) {
 		{
 			name: "inspection subtree view missing",
 			result: &protocol.Result{Inspection: &protocol.InspectionView{
-				ObservationID: "O2", CapturedAt: "2026-11-10T03:00:00Z", Scope: "subtree",
-				Root: testNode("n5", protocol.RoleScroll, protocol.UnknownBounds()),
+				ObservationID: "O2", CapturedAt: "2026-11-10T03:00:00Z", Scope: "ref",
+				Matches: 1, Total: 1, Blocks: []protocol.InspectionBlock{testRefBlock(testNode("n5", protocol.RoleScroll, protocol.UnknownBounds()))},
 			}},
 		},
 		{
 			name: "inspection subtree root missing",
 			result: &protocol.Result{Inspection: &protocol.InspectionView{
-				ObservationID: "O2", CapturedAt: "2026-11-10T03:00:00Z", Scope: "subtree",
+				ObservationID: "O2", CapturedAt: "2026-11-10T03:00:00Z", Scope: "ref",
 				View: protocol.ViewDetailed,
 			}},
 		},
 		{
 			name: "inspection subtree hides geometry",
 			result: &protocol.Result{Inspection: &protocol.InspectionView{
-				ObservationID: "O2", CapturedAt: "2026-11-10T03:00:00Z", Scope: "subtree",
-				View: protocol.ViewDetailed,
-				Root: testNode("n5", protocol.RoleScroll, protocol.HiddenBounds()),
+				ObservationID: "O2", CapturedAt: "2026-11-10T03:00:00Z", Scope: "ref",
+				View:    protocol.ViewDetailed,
+				Matches: 1, Total: 1, Blocks: []protocol.InspectionBlock{testRefBlock(testNode("n5", protocol.RoleScroll, protocol.HiddenBounds()))},
 			}},
 		},
 		{
@@ -1624,16 +1678,16 @@ func TestTreeTextRejectsUnrepresentableMetadata(t *testing.T) {
 		{
 			name: "inspection subtree delivers invalid geometry",
 			result: &protocol.Result{Inspection: &protocol.InspectionView{
-				ObservationID: "O2", CapturedAt: "2026-11-10T03:00:00Z", Scope: "subtree",
-				View: protocol.ViewDetailed,
-				Root: testNode("n5", protocol.RoleScroll, protocol.ReadBounds{Kind: protocol.GeometryKind(9)}),
+				ObservationID: "O2", CapturedAt: "2026-11-10T03:00:00Z", Scope: "ref",
+				View:    protocol.ViewDetailed,
+				Matches: 1, Total: 1, Blocks: []protocol.InspectionBlock{testRefBlock(testNode("n5", protocol.RoleScroll, protocol.ReadBounds{Kind: protocol.GeometryKind(9)}))},
 			}},
 		},
 		{
 			name: "inspection query match delivers invalid geometry",
 			result: func() *protocol.Result {
 				view := testInspectionQueryView()
-				view.Matches[0].Node = testNode("n7", protocol.RoleButton, protocol.ReadBounds{Kind: protocol.GeometryKind(9)})
+				view.Blocks[0].Root = testNode("n7", protocol.RoleButton, protocol.ReadBounds{Kind: protocol.GeometryKind(9)})
 				return &protocol.Result{Inspection: view}
 			}(),
 		},
@@ -1641,7 +1695,7 @@ func TestTreeTextRejectsUnrepresentableMetadata(t *testing.T) {
 			name: "inspection query match chain",
 			result: func() *protocol.Result {
 				view := testInspectionQueryView()
-				view.Matches[0].Node = &protocol.ReadNode{
+				view.Blocks[0].Root = &protocol.ReadNode{
 					Chain:  []string{"n7", "n8"},
 					Role:   protocol.RoleButton,
 					Bounds: protocol.UnknownBounds(),
@@ -1653,7 +1707,7 @@ func TestTreeTextRejectsUnrepresentableMetadata(t *testing.T) {
 			name: "inspection subtree carries truncated label",
 			result: func() *protocol.Result {
 				view := testInspectionSubtreeView()
-				view.Root.Children[0].Truncated = true
+				view.Blocks[0].Root.Children[0].Truncated = true
 				return &protocol.Result{Inspection: view}
 			}(),
 		},
@@ -1661,7 +1715,7 @@ func TestTreeTextRejectsUnrepresentableMetadata(t *testing.T) {
 			name: "inspection query match carries truncated label",
 			result: func() *protocol.Result {
 				view := testInspectionQueryView()
-				view.Matches[0].Node.Truncated = true
+				view.Blocks[0].Root.Truncated = true
 				return &protocol.Result{Inspection: view}
 			}(),
 		},
@@ -1710,11 +1764,11 @@ func TestTreeTextRejectsMalformedRef(t *testing.T) {
 	}
 
 	query := testInspectionQueryView()
-	query.Matches[0].Path = []string{"n1", "n01"}
+	query.Blocks[0].Marks[0].Hit = []string{"n1", "n01"}
 	requireNoTreeText(t, &protocol.Result{Inspection: query})
 
 	query = testInspectionQueryView()
-	query.Matches[0].Node.Ref = "n1 2"
+	query.Blocks[0].Root.Ref = "n1 2"
 	requireNoTreeText(t, &protocol.Result{Inspection: query})
 }
 
@@ -1776,7 +1830,7 @@ func TestTreeTextEmptyTree(t *testing.T) {
 		Tree: &protocol.ReadTree{Format: "full", Scope: protocol.Scope, View: protocol.ViewDetailed, Root: root},
 	}
 	block = mustRenderTreeText(t, &protocol.Result{Inspection: empty})
-	want = "inspect v4 scope=tree observation=O2 revision=4 captured_at=2026-11-10T03:00:00Z " +
+	want = "inspect v5 scope=tree observation=O2 revision=4 captured_at=2026-11-10T03:00:00Z " +
 		"tree_scope=reported_visible_with_context view=detailed nodes=1 entries=1\n" +
 		blockSeparator +
 		"n1 root [0,0,1080,2400]\nend inspect\n"
@@ -1785,19 +1839,19 @@ func TestTreeTextEmptyTree(t *testing.T) {
 	}
 
 	query := &protocol.InspectionView{
-		ObservationID: "O2", Revision: 4, CapturedAt: "2026-11-10T03:00:00Z", Scope: "query",
-		View:    protocol.ViewDetailed,
-		Matches: nil,
+		ObservationID: "O2", Revision: 4, CapturedAt: "2026-11-10T03:00:00Z", Scope: "target",
+		View:   protocol.ViewDetailed,
+		Blocks: []protocol.InspectionBlock{},
 	}
 	block = mustRenderTreeText(t, &protocol.Result{Inspection: query})
-	want = "inspect v4 scope=query observation=O2 revision=4 captured_at=2026-11-10T03:00:00Z " +
-		"tree_scope=reported_visible_with_context view=detailed matches=0 nodes=0 entries=0\n" +
+	want = "inspect v5 scope=target observation=O2 revision=4 captured_at=2026-11-10T03:00:00Z " +
+		"tree_scope=reported_visible_with_context view=detailed matches=0 total=0 truncated=false nodes=0 entries=0\n" +
 		blockSeparator + "end inspect\n"
 	if block != want {
 		t.Fatalf("empty query block = %q, want %q", block, want)
 	}
 	parsed := parseInspectionText(t, block)
-	if parsed.Matches == nil || len(parsed.Matches) != 0 || parsed.HasTotal || parsed.Truncated != nil {
+	if parsed.Blocks == nil || len(parsed.Blocks) != 0 || parsed.Matches != 0 || parsed.Total != 0 || parsed.Truncated {
 		t.Fatalf("empty query presence changed: %#v", parsed)
 	}
 }
@@ -1866,7 +1920,7 @@ func TestTextCarriesTreeBlock(t *testing.T) {
 			name: "inspect", tool: "inspect", arguments: `{"reference":"O1"}`,
 			response: `{"inspection":{"observation_id":"O1","origin":"P1","revision":1,` +
 				`"captured_at":"2026-11-09T00:00:01Z","scope":"tree","tree":` + testDetailedTreeJSON + `}}`,
-			header:  "inspect v4 scope=tree observation=O1 revision=1 captured_at=2026-11-09T00:00:01Z tree_scope=reported_visible_with_context view=detailed nodes=1 entries=1",
+			header:  "inspect v5 scope=tree observation=O1 revision=1 captured_at=2026-11-09T00:00:01Z tree_scope=reported_visible_with_context view=detailed nodes=1 entries=1",
 			trailer: "end inspect\n",
 		},
 	}
@@ -1895,7 +1949,7 @@ func TestTextCarriesTreeBlock(t *testing.T) {
 			if !strings.Contains(text, "\n"+testCase.header+"\n") && !strings.HasPrefix(text, testCase.header+"\n") {
 				t.Fatalf("%s text lacks header %q:\n%s", testCase.name, testCase.header, text)
 			}
-			if strings.Count(text, "\n\ntree v8 ") != 1 && strings.Count(text, "\n\ninspect v4 ") != 1 {
+			if strings.Count(text, "\n\ntree v8 ") != 1 && strings.Count(text, "\n\ninspect v5 ") != 1 {
 				t.Fatalf("%s text does not carry exactly one tree block:\n%s", testCase.name, text)
 			}
 			structured := testStructuredJSON(t, result)
@@ -1914,7 +1968,7 @@ func TestTextCarriesTreeBlock(t *testing.T) {
 func TestTreeTextParserVersionGate(t *testing.T) {
 	for _, header := range []string{
 		"tree v8 full",
-		"inspect v4 scope=tree",
+		"inspect v5 scope=tree",
 	} {
 		if err := validateTreeTextHeaderVersion(header); err != nil {
 			t.Errorf("current header rejected: %q: %v", header, err)
@@ -1925,6 +1979,7 @@ func TestTreeTextParserVersionGate(t *testing.T) {
 		"tree v6 full nodes=1",
 		"tree v3 format=full",
 		"tree v2 format=full",
+		"inspect v4 scope=tree",
 		"inspect v2 scope=tree",
 		"shell v1 termination=exited",
 	} {
@@ -1957,7 +2012,7 @@ type parsedTreeTextBlock struct {
 }
 
 // parseTreeTextBlock checks the framed block shape. Ordinary trees use v8;
-// historical inspection material remains inspect v4.
+// historical inspection material remains inspect v5.
 func parseTreeTextBlock(t *testing.T, block string) parsedTreeTextBlock {
 	t.Helper()
 	parsed, err := parseTreeTextBlockValue(block)
@@ -2016,7 +2071,7 @@ func validateTreeTextHeaderVersion(header string) error {
 	switch kind {
 	case "tree v8":
 		return nil
-	case "inspect v4":
+	case "inspect v5":
 		return nil
 	case "tree v1", "tree v2", "tree v3", "tree v4", "tree v5", "tree v6", "inspect v1", "inspect v2":
 		return fmt.Errorf("retired block version %q", kind)
@@ -2052,11 +2107,44 @@ func parseHeaderFields(t *testing.T, header string) (string, map[string]string) 
 	return kind, fields
 }
 
+// Only the unquoted query summaries use bracketed space-separated refs.
+func queryFields(line string) []string {
+	fields := []string{}
+	for len(line) > 0 {
+		part, rest, _ := strings.Cut(line, " ")
+		if strings.Contains(part, "=[") && !strings.HasSuffix(part, "]") {
+			if end := strings.IndexByte(line, ']'); end >= 0 {
+				part = line[:end+1]
+				rest = strings.TrimPrefix(line[end+1:], " ")
+			}
+		}
+		fields = append(fields, part)
+		line = rest
+	}
+	return fields
+}
+
+func parseQueryRefs(value string) ([]string, error) {
+	if len(value) < 2 || value[0] != '[' || value[len(value)-1] != ']' {
+		return nil, fmt.Errorf("invalid ref list %q", value)
+	}
+	if value == "[]" {
+		return []string{}, nil
+	}
+	refs := strings.Split(value[1:len(value)-1], " ")
+	for _, ref := range refs {
+		if !protocol.ValidPublicRef(ref) {
+			return nil, fmt.Errorf("invalid ref %q", ref)
+		}
+	}
+	return refs, nil
+}
+
 func parseHeaderFieldsValue(header string) (string, map[string]string, []string, error) {
 	if header != strings.TrimSpace(header) || strings.ContainsAny(header, "\t\r\n") {
 		return "", nil, nil, fmt.Errorf("header whitespace is not canonical: %q", header)
 	}
-	tokens := strings.Split(header, " ")
+	tokens := queryFields(header)
 	if len(tokens) < 2 {
 		return "", nil, nil, fmt.Errorf("header has too few fields: %q", header)
 	}
@@ -2891,8 +2979,8 @@ func parseInspectionTextValue(block string) (*protocol.InspectionView, error) {
 	if err != nil {
 		return nil, err
 	}
-	if kind != "inspect v4" {
-		return nil, fmt.Errorf("inspection uses %q, want inspect v4", kind)
+	if kind != "inspect v5" {
+		return nil, fmt.Errorf("inspection uses %q, want inspect v5", kind)
 	}
 	revision, err := strconv.Atoi(fields["revision"])
 	if err != nil || strconv.Itoa(revision) != fields["revision"] {
@@ -2918,80 +3006,68 @@ func parseInspectionTextValue(block string) (*protocol.InspectionView, error) {
 		if fields["tree_scope"] != protocol.Scope || fields["view"] != protocol.ViewDetailed {
 			return nil, fmt.Errorf("inspect tree metadata is invalid")
 		}
-		root, nodes, err := parseInspectV4Subtree(parsed.body, true)
+		root, nodes, err := parseInspectV5Subtree(parsed.body, true)
 		if err != nil {
 			return nil, err
 		}
 		view.Tree.Root = root
-		if err := validateInspectV4Counts(fields, nodes, len(parsed.body)); err != nil {
+		if err := validateInspectV5Counts(fields, nodes, len(parsed.body)); err != nil {
 			return nil, err
 		}
-	case "subtree":
-		wantOrder := append(append([]string{}, baseOrder...), "root", "nodes", "entries")
-		if !reflect.DeepEqual(order, wantOrder) {
-			return nil, fmt.Errorf("inspect subtree header fields are invalid")
-		}
+	case "ref", "target":
 		view.View = fields["view"]
-		if view.View != protocol.ViewDetailed {
-			return nil, fmt.Errorf("inspect subtree view is invalid")
+		if view.View != protocol.ViewDetailed || fields["tree_scope"] != protocol.Scope {
+			return nil, fmt.Errorf("inspect block view is invalid")
 		}
-		root, nodes, err := parseInspectV4Subtree(parsed.body, false)
+		wantOrder := append(baseOrder, "matches", "total")
+		for _, key := range []string{"matches", "total", "target_total", "unknown_total"} {
+			v, ok := fields[key]
+			if !ok {
+				continue
+			}
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 0 || strconv.Itoa(n) != v {
+				return nil, fmt.Errorf("invalid inspect %s", key)
+			}
+			switch key {
+			case "matches":
+				view.Matches = n
+			case "total":
+				view.Total = n
+			case "target_total":
+				view.TargetTotal = &n
+				wantOrder = append(wantOrder, key)
+			case "unknown_total":
+				view.UnknownTotal = &n
+				view.Unknown, err = parseQueryRefs(fields["unknown"])
+				if err != nil {
+					return nil, err
+				}
+				wantOrder = append(wantOrder, "unknown", key)
+			}
+		}
+		if !reflect.DeepEqual(order, append(wantOrder, "truncated", "nodes", "entries")) {
+			return nil, fmt.Errorf("inspect block header fields are invalid")
+		}
+		if fields["truncated"] != "true" && fields["truncated"] != "false" {
+			return nil, fmt.Errorf("invalid inspect truncation")
+		}
+		view.Truncated = fields["truncated"] == "true"
+		blocks, nodes, err := parseInspectV5Blocks(parsed.body)
 		if err != nil {
 			return nil, err
 		}
-		view.Root = root
-		if root == nil || root.Ref != fields["root"] {
-			return nil, fmt.Errorf("inspect subtree root does not match header")
-		}
-		if err := validateInspectV4Counts(fields, nodes, len(parsed.body)); err != nil {
-			return nil, err
-		}
-	case "query":
-		prefixOrder := append(append([]string{}, baseOrder...), "matches")
-		view.View = fields["view"]
-		if view.View != protocol.ViewDetailed {
-			return nil, fmt.Errorf("inspect query view is invalid")
-		}
-		matches, nodes, entries, err := parseInspectV4Query(parsed.body)
-		if err != nil {
-			return nil, err
-		}
-		view.Matches = matches
-		wantOrder := prefixOrder
-		if total, ok := fields["total"]; ok {
-			value, err := strconv.Atoi(total)
-			if err != nil || strconv.Itoa(value) != total {
-				return nil, fmt.Errorf("total %q is not a canonical integer", total)
-			}
-			view.Total = value
-			view.HasTotal = true
-			wantOrder = append(wantOrder, "total")
-		}
-		if truncated, ok := fields["truncated"]; ok {
-			value, err := strconv.ParseBool(truncated)
-			if err != nil || (truncated != "true" && truncated != "false") {
-				return nil, fmt.Errorf("truncated %q is not canonical", truncated)
-			}
-			view.Truncated = &value
-			wantOrder = append(wantOrder, "truncated")
-		}
-		wantOrder = append(wantOrder, "nodes", "entries")
-		if !reflect.DeepEqual(order, wantOrder) {
-			return nil, fmt.Errorf("inspect query header fields are invalid")
-		}
-		if fields["matches"] != strconv.Itoa(len(matches)) {
-			return nil, fmt.Errorf("inspect query match count is wrong")
-		}
-		if err := validateInspectV4Counts(fields, nodes, entries); err != nil {
+		view.Blocks = blocks
+		if err := validateInspectV5Counts(fields, nodes, nodes); err != nil {
 			return nil, err
 		}
 	default:
 		return nil, fmt.Errorf("unexpected inspect scope %q", view.Scope)
 	}
-	return view, nil
+	return view, view.Validate()
 }
 
-func validateInspectV4Counts(fields map[string]string, nodes, entries int) error {
+func validateInspectV5Counts(fields map[string]string, nodes, entries int) error {
 	if fields["nodes"] != strconv.Itoa(nodes) || fields["entries"] != strconv.Itoa(entries) {
 		return fmt.Errorf("inspect counts nodes=%s entries=%s, want %d and %d",
 			fields["nodes"], fields["entries"], nodes, entries)
@@ -2999,7 +3075,7 @@ func validateInspectV4Counts(fields map[string]string, nodes, entries int) error
 	return nil
 }
 
-func parseInspectV4Subtree(lines []string, allowChains bool) (*protocol.ReadNode, int, error) {
+func parseInspectV5Subtree(lines []string, allowChains bool) (*protocol.ReadNode, int, error) {
 	if len(lines) == 0 {
 		return nil, 0, fmt.Errorf("inspect subtree has no root")
 	}
@@ -3032,12 +3108,12 @@ func parseInspectV4Subtree(lines []string, allowChains bool) (*protocol.ReadNode
 		for len(stack) > 0 && stack[len(stack)-1].depth >= depth {
 			stack = stack[:len(stack)-1]
 		}
-		node, err := parseInspectV4NodeContent(line[spaces:])
+		node, err := parseInspectV5NodeContent(line[spaces:])
 		if err != nil {
 			return nil, 0, fmt.Errorf("inspect line %d: %w", index+1, err)
 		}
 		if node.IsChain() && !allowChains {
-			return nil, 0, fmt.Errorf("inspect v4 does not use chain definitions")
+			return nil, 0, fmt.Errorf("inspect v5 does not use chain definitions")
 		}
 		for _, ref := range node.Refs() {
 			if refs[ref] {
@@ -3063,7 +3139,7 @@ func parseInspectV4Subtree(lines []string, allowChains bool) (*protocol.ReadNode
 	return root, len(refs), nil
 }
 
-func parseInspectV4NodeContent(content string) (*protocol.ReadNode, error) {
+func parseInspectV5NodeContent(content string) (*protocol.ReadNode, error) {
 	tokens, err := tokenizeTreeTextLineStrict(content)
 	if err != nil {
 		return nil, err
@@ -3090,36 +3166,13 @@ func parseInspectV4NodeContent(content string) (*protocol.ReadNode, error) {
 		node.Chain = refs
 		node.Role = protocol.Role(tokens[next])
 		index = next + 1
-	case strings.HasPrefix(tokens[0], "["):
-		refs, err := parseAnonymousChainShorthand(tokens)
-		if err != nil {
-			return nil, err
-		}
-		node.Chain = refs
-		node.Role = protocol.RoleView
-		return node, nil
 	default:
-		if !protocol.ValidPublicRef(tokens[0]) {
-			return nil, fmt.Errorf("inspect node has no valid ref")
+		if len(tokens) < 2 || !protocol.ValidPublicRef(tokens[0]) || !protocol.Role(tokens[1]).Valid() {
+			return nil, fmt.Errorf("inspect node requires ref and role")
 		}
 		node.Ref = tokens[0]
-		index = 1
-	}
-	if index < len(tokens) && protocol.Role(tokens[index]).Valid() {
-		if len(node.Chain) == 0 {
-			node.Role = protocol.Role(tokens[index])
-			index++
-		}
-	} else if index < len(tokens) && strings.HasPrefix(tokens[index], `"`) {
-		if len(node.Chain) == 0 {
-			node.Role = protocol.RoleText
-		}
-	}
-	if !node.Role.Valid() {
-		if len(node.Chain) > 0 {
-			return nil, fmt.Errorf("inspect chain has no valid role")
-		}
-		node.Role = protocol.RoleView
+		node.Role = protocol.Role(tokens[1])
+		index = 2
 	}
 	if index < len(tokens) && (tokens[index] == "-" || strings.HasPrefix(tokens[index], "[")) {
 		if tokens[index] == "-" {
@@ -3140,84 +3193,104 @@ func parseInspectV4NodeContent(content string) (*protocol.ReadNode, error) {
 	if err := parseNodeTailFields(node, tokens[index:], false, false); err != nil {
 		return nil, err
 	}
-	// inspect v4 is always the detailed view: it keeps the complete label text,
+	// inspect v5 is always the detailed view: it keeps the complete label text,
 	// so a truncated label has no detailed spelling.
 	if node.Truncated {
-		return nil, fmt.Errorf("inspect v4 detailed view must not deliver truncated labels")
+		return nil, fmt.Errorf("inspect v5 detailed view must not deliver truncated labels")
 	}
 	return node, nil
 }
 
-func parseInspectV4Query(lines []string) ([]protocol.InspectionMatch, int, int, error) {
-	matches := []protocol.InspectionMatch{}
+func parseInspectMark(fields []string) (protocol.InspectionMark, error) {
+	if len(fields) < 4 || fields[2] != "hit" {
+		return protocol.InspectionMark{}, fmt.Errorf("invalid mark %v", fields)
+	}
+	return protocol.InspectionMark{Kind: fields[0], Ref: fields[1], Hit: fields[3:]}, nil
+}
+
+func parseInspectContext(line string) (protocol.InspectionContext, error) {
+	item := protocol.InspectionContext{}
+	content, ok := strings.CutPrefix(line, "  ")
+	content, item.Shortened = strings.CutSuffix(content, " shortened=true")
+	fields, err := tokenizeTreeTextLineStrict(content)
+	if !ok || err != nil || len(fields) < 3 || len(fields) > 4 {
+		return item, fmt.Errorf("invalid context %q", line)
+	}
+	item.Relation = fields[0]
+	item.Ref = fields[1]
+	item.Role = protocol.Role(fields[2])
+	if len(fields) == 4 {
+		item.Text, err = decodeJSONStringToken(fields[3])
+	}
+	return item, err
+}
+
+func parseInspectV5Blocks(lines []string) ([]protocol.InspectionBlock, int, error) {
+	blocks := []protocol.InspectionBlock{}
 	nodes := 0
-	entries := 0
-	index := 0
-	totalMatches := -1
-	for index < len(lines) {
-		if lines[index] == "" {
-			return nil, 0, 0, fmt.Errorf("inspect query has an unexpected blank line")
-		}
-		line := lines[index]
-		prefix := "match " + strconv.Itoa(len(matches)+1) + "/"
-		if !strings.HasPrefix(line, prefix) {
-			return nil, 0, 0, fmt.Errorf("malformed inspect match line %q", line)
-		}
-		rest := strings.TrimPrefix(line, prefix)
-		totalText, pathText, ok := strings.Cut(rest, " path=[")
-		if !ok || !strings.HasSuffix(pathText, "]") || strings.Contains(totalText, " ") {
-			return nil, 0, 0, fmt.Errorf("malformed inspect match line %q", line)
-		}
-		total, err := parseCanonicalPositive(totalText)
+	for len(lines) > 0 {
+		header, truncated := strings.CutSuffix(lines[0], " context_truncated=true")
+		mark, err := parseInspectMark(strings.Split(header, " "))
 		if err != nil {
-			return nil, 0, 0, err
+			return nil, 0, err
 		}
-		inside := strings.TrimSuffix(pathText, "]")
-		path := []string{}
-		if inside != "" {
-			if strings.Contains(inside, "  ") || strings.TrimSpace(inside) != inside {
-				return nil, 0, 0, fmt.Errorf("inspect match path spacing is invalid")
-			}
-			path = strings.Split(inside, " ")
-			for _, ref := range path {
-				if !protocol.ValidPublicRef(ref) {
-					return nil, 0, 0, fmt.Errorf("invalid inspect path ref %q", ref)
+		b := protocol.InspectionBlock{Marks: []protocol.InspectionMark{mark}, ContextTruncated: truncated}
+		lines = lines[1:]
+		if len(lines) > 0 && lines[0] == "context" {
+			lines = lines[1:]
+			for len(lines) > 0 && lines[0] != "subtree" {
+				c, err := parseInspectContext(lines[0])
+				if err != nil {
+					return nil, 0, err
 				}
+				b.Context = append(b.Context, c)
+				lines = lines[1:]
+			}
+			if len(b.Context) == 0 {
+				return nil, 0, fmt.Errorf("empty context")
 			}
 		}
-		if totalMatches < 0 {
-			totalMatches = total
+		if len(lines) == 0 || lines[0] != "subtree" {
+			return nil, 0, fmt.Errorf("missing subtree")
 		}
-		if total != totalMatches || total < len(matches)+1 {
-			return nil, 0, 0, fmt.Errorf("inspect match denominator is inconsistent")
+		lines = lines[1:]
+		var subtree []string
+		for len(lines) > 0 && lines[0] != "" {
+			line, ok := strings.CutPrefix(lines[0], "  ")
+			if !ok {
+				return nil, 0, fmt.Errorf("subtree missing indentation")
+			}
+			// Tokenize before splitting on "|" so quoted labels cannot add a mark.
+			fields, err := tokenizeTreeTextLineStrict(strings.TrimLeft(line, " "))
+			if err != nil {
+				return nil, 0, err
+			}
+			if i := slices.Index(fields, "|"); i >= 0 {
+				inline, err := parseInspectMark(fields[i+1:])
+				if err != nil || i == 0 || fields[0] != inline.Ref || len(subtree) == 0 {
+					return nil, 0, fmt.Errorf("invalid nested mark")
+				}
+				line = strings.TrimSuffix(line, " "+strings.Join(fields[i:], " "))
+				b.Marks = append(b.Marks, inline)
+			}
+			subtree = append(subtree, line)
+			lines = lines[1:]
 		}
-		index++
-		subtree := []string{}
-		for index < len(lines) && lines[index] != "" {
-			subtree = append(subtree, lines[index])
-			index++
-		}
-		node, count, err := parseInspectV4Subtree(subtree, false)
+		root, n, err := parseInspectV5Subtree(subtree, false)
 		if err != nil {
-			return nil, 0, 0, err
+			return nil, 0, err
 		}
-		matches = append(matches, protocol.InspectionMatch{Node: node, Path: path})
-		nodes += count
-		entries += len(subtree)
-		if index < len(lines) {
-			if lines[index] != "" {
-				return nil, 0, 0, fmt.Errorf("inspect matches require a blank separator")
-			}
-			index++
-			if index == len(lines) {
-				return nil, 0, 0, fmt.Errorf("inspect query has a trailing blank line")
+		b.Root = root
+		blocks = append(blocks, b)
+		nodes += n
+		if len(lines) > 0 {
+			lines = lines[1:]
+			if len(lines) == 0 {
+				return nil, 0, fmt.Errorf("trailing blank line")
 			}
 		}
 	}
-	if totalMatches >= 0 && totalMatches != len(matches) {
-		return nil, 0, 0, fmt.Errorf("inspect query expected %d matches, decoded %d", totalMatches, len(matches))
-	}
-	return matches, nodes, entries, nil
+	return blocks, nodes, nil
 }
 
 func parseAnonymousChainShorthand(tokens []string) ([]string, error) {
@@ -3341,10 +3414,10 @@ func mustJSONValue(t *testing.T, value any) any {
 func countInspectNodeLines(lines []string) int {
 	count := 0
 	for _, line := range lines {
-		if line == "" || strings.HasPrefix(line, "match ") {
-			continue
+		ref, _, _ := strings.Cut(strings.TrimLeft(line, " "), " ")
+		if protocol.ValidPublicRef(ref) {
+			count++
 		}
-		count++
 	}
 	return count
 }
@@ -3505,7 +3578,7 @@ func TestTreeTextTapConfidence(t *testing.T) {
 	n.TapConfidence = protocol.TapDeclared
 	n.Enabled = testBoolPtr(false)
 	detail, ok := renderInspectionText(view)
-	if !ok || !strings.HasPrefix(detail, "inspect v4 ") || !strings.Contains(detail, " tap tap_confidence=declared enabled=false") {
+	if !ok || !strings.HasPrefix(detail, "inspect v5 ") || !strings.Contains(detail, " tap tap_confidence=declared enabled=false") {
 		t.Fatalf("%s", detail)
 	}
 	n.Actions = nil

@@ -817,7 +817,7 @@ public final class UiSnapshotCodecTest {
     }
 
     private static UiSnapshotCodec.LastWorkView lastWait() {
-        ControlCopy.WorkView wait = new ControlCopy.WorkView("P14_5", "wait_for", null, "finished", "query",
+        ControlCopy.WorkView wait = new ControlCopy.WorkView("P14_5", "wait_for", null, "finished", "exists",
                 "WAIT_QUERY_MARKER", null, null, null, null, null, null, null, null, 10, null, true);
         return new UiSnapshotCodec.LastWorkView(new ControlCopy.LastWorkView(wait, "succeeded", "wait_matched",
                 null, "2026-12-04T03:10:00Z"), "正在等待界面", "应用操作", "已结束");

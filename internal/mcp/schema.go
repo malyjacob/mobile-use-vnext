@@ -94,7 +94,7 @@ Choose according to what you need to accomplish:
 
 - Find, launch, switch, borrow, return, close, or stop applications: app.
 - Interact with the UI: act. Prefer a node ref over coordinates when the operation supports it.
-- Read additional details from an existing observation: inspect, preferably narrowed by node or query.
+- Read additional details from an existing observation: inspect, preferably narrowed by ref or target.
 - Obtain a fresh UI tree without performing an action: observe.
 - Wait for UI content to appear, disappear, or settle: wait_for.
 - Examine the current screen visually: snap for a single frame, watch for a sequence.
@@ -116,32 +116,23 @@ Before making another observation call, check the result you already have:
 For text entry, decide whether submission is intended before acting. act(text) auto-focuses and replaces the field without submitting by default (auto_submit=false). Pass auto_submit=true when you want to submit after writing (optionally with submit_ref for a submit button, which requires auto_submit=true), or submit separately after reviewing the draft. Do not submit a second time after a successful automatic submission. If the user wants to continue editing, verify the contents and keep the editor available through handback.
 
 
-# 5. Waiting for UI changes
+# 5. Finding a target and waiting for change
 
-Use wait_for when progress depends on a UI condition. Prefer it over repeatedly polling with observe.
+If you already have a clear ref on the current ready O, use it directly. For details, inspect({"reference":"O1","ref":"n2"}) reads that O, including a node seen only in its detailed tree. Omit ref for the whole detailed tree.
 
-Understand the conditions:
-- query: matching content appears.
-- absent_query: matching content is absent from a readable UI tree.
-- query and absent_query together: EITHER condition can trigger the wait (OR).
-- stable=true alone: wait for three consecutive content-steady samples.
-- stable=true with query and/or absent_query: the content must also be stable when a supplied query condition holds.
+You can give inspect and wait_for the same target. For example, inspect({"reference":"O1","target":{"text":"Download","role":"button","action":"tap"}}) finds compact buttons with their own tap action and a matching label, value or hint. Text matches a substring of any single displayed segment by default. Use match="exact" for a whole segment or match="regex" for RE2. A label displayed on a card belongs to that compact object. Resource names, hidden text and truncated suffixes are outside this search.
 
-In logical terms, when both queries are supplied:
-- Without stability: query OR absent_query
-- With stability: (query OR absent_query) AND stable
+Inspect expands complete detailed subtrees. In "match n2 hit n9", n2 is the object and n9 supplied the text. An indented line ending in "| match ..." is another match in that subtree. Use the object appropriate to the user's goal. A text source alone does not establish where to tap.
 
-If the task requires multiple conditions to hold simultaneously, verify all of them in the returned observation before acting. Wait again for any unmet condition as needed.
+Use wait_for when progress depends on a UI condition. It checks fresh compact trees. It cannot track a ref across observations.
+- wait_for({"reference":"O1","target":{"text":"Ready"},"timeout_s":5}) waits for any matching object (until="exists").
+- until="absent" requires a readable tree with no matches and no unresolved candidates. Absence covers the compact tree only.
+- until="unique" requires exactly one target before checking state. For example, two switches with the same name still prevent uniqueness when only one is off.
+- Optional state filters the targets for either tool. For instance, state={"checked":false} requires a known off state. Unknown is distinct from false. Waiting for an enabled button to be absent can succeed if the button disappears.
+- stable=true requires three consecutive equal content summaries. Only the last sample must meet any target condition. Stability alone cannot prove visual stillness or task success.
+- Without target or stability, wait_for delays for timeout_s and captures once (trigger=elapsed). For a short delay, observe also accepts wait_ms.
 
-For example, waiting for "Loading" to disappear OR "Ready" to appear may return while the screen is still transitioning. If the task requires both, check that "Loading" is gone AND "Ready" is present.
-
-Read wait.trigger, wait.matched, and the returned observation together:
-- trigger explains why the wait ended.
-- matched reports applicable conditions on the final frame.
-- trigger=timeout can still return a successful observation.
-- A stable UI may show an error, an intermediate state, or an incomplete task.
-
-Choose a meaningful condition whenever possible. Use observe(wait_ms=...) for a delayed single capture when a condition-based wait is unsuitable.
+Read trigger, condition and the new O together. trigger=timeout can still return usable evidence. condition reports the final frame alone, even if the stability requirement failed. matches and unknown list refs on that O, even for an empty delta. Resolve deltas against their named full base. For multiple requirements, wait for one and recheck all on the same final observation. For example, confirm both that "Loading" is gone and "Ready" is present before continuing.
 
 
 # 6. Choosing visual evidence
@@ -230,7 +221,7 @@ Reading nodes:
 - button, input, and scroll imply tap, text, and swipe respectively.
 - !tap, !text, and !swipe indicate missing capabilities.
 - tap_confidence grades a node's own tap. On every row with tap, omission means native (reported clickable). declared means the app advertises a click. inferred means the layout suggests a tap. Nodes without tap have no grade. All three can receive bubbled taps.
-- Use inspect(node="n<ref>") or inspect(query="...") on the same O for detailed bounds, ambiguous positions, or truncated text.
+- Use inspect(ref="n<ref>") or inspect(target={"text":"..."}) on the same O for detailed bounds, ambiguous positions, or truncated text.
 
 Reading tree v8 updates:
 - Read each delta independently against the full O named by base. Never stack deltas. Keep full=false by default. If that full is missing, request observe(full=true). Use the latest ready O for input.
@@ -290,6 +281,58 @@ const serverInstructions = callerGuide
 func ServerInstructions() string {
 	return serverInstructions
 }
+
+// queryProperties is inlined in both published schemas. Describe conditional
+// defaults in prose so callers never insert match or until without its filter.
+const queryProperties = `
+    "target": {
+      "type": "object",
+      "description": "Find an object in the compact tree. All supplied filters apply to that same object. Give at least one of text, role or action.",
+      "minProperties": 1,
+      "properties": {
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "description": "Nonblank text or pattern. Test each displayed label, value and hint independently, including labels promoted onto this object. Excludes resource names and hidden text."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["group", "text", "button", "input", "checkbox", "radio", "switch", "toggle", "scroll", "image", "view"],
+          "description": "The role in the compact tree. Root and context wrappers are excluded."
+        },
+        "action": {
+          "type": "string",
+          "enum": ["tap", "long_press", "text", "swipe"],
+          "description": "Require this action on the object itself, including a default action. An ancestor's action does not count."
+        },
+        "match": {
+          "type": "string",
+          "enum": ["contains", "exact", "regex"],
+          "description": "Only with text. Use contains (default) for a substring or exact for a whole displayed segment. Both ignore case. Use regex for unanchored RE2, case-insensitive by default. No lookaround, backreferences or patterns that can match empty text. Limit 4096 compiled instructions."
+        }
+      },
+      "if": {"required": ["match"]},
+      "then": {"required": ["text"]},
+      "additionalProperties": false
+    },
+    "state": {
+      "type": "object",
+      "description": "Only with target. All supplied states must be known and equal. Any contrary state rules out a match. Unresolved candidates are reported as unknown.",
+      "minProperties": 1,
+      "properties": {
+        "checked": {"type": "boolean"},
+        "selected": {"type": "boolean"},
+        "enabled": {"type": "boolean"},
+        "focused": {"type": "boolean"},
+        "value": {
+          "type": "string",
+          "maxLength": 256,
+          "description": "Require this exact public input value, including case, spaces and empty strings. Missing or protected input values are unknown."
+        }
+      },
+      "additionalProperties": false
+    }`
 
 // toolCatalog is the complete public tool surface. Order is stable for tests
 // and for clients that display tools in registration order.
@@ -421,22 +464,15 @@ If device work is active, snap waits in the read-only FIFO (6 items, 45s; queue_
 	},
 	{
 		name: "wait_for",
-		description: `Wait for a UI tree condition or stability instead of polling with observe. Pass an active-session O or P and timeout_s (1–40 seconds, at least 2 with stable=true). Final verification may take up to 35 additional seconds.
+		description: `Wait for a target or stable content instead of polling with observe. Pass an active-session O or P and timeout_s (1–40 seconds, at least 2 with stable=true). Final verification may take up to 35 additional seconds.
 
-Evaluate the supplied conditions on each sample. A query condition can be true on the first sample.
-- query alone matches content present in the visible tree.
-- absent_query alone matches a readable tree with no match.
-- Both queries without stability use query OR absent_query.
-- stable=true alone requires three consecutive equal content summaries. Animations and passive text may still change.
-- With one query condition and stable=true, require that condition AND stable.
-- With both queries and stable=true, require (query OR absent_query) AND stable.
-- With neither query and stable=false, wait the specified duration and capture once. For a short delayed capture, observe also accepts wait_ms.
+Use the same target and optional state as inspect. Each sample checks the compact tree, and the first sample can already satisfy the condition. For example, {"reference":"O1","target":{"text":"Sync","role":"switch"},"state":{"checked":false},"until":"unique","timeout_s":5} waits for exactly one named switch, checked off. Two named switches prevent uniqueness even if only one is off. A target describes the current frame and does not follow an earlier ref.
 
-If the task needs "Loading" gone AND "Ready" present, verify both in the returned tree. Wait for whichever is missing and recheck both before acting. When expected content is missing or loading, choose a condition that shows it is ready. A sparse or stable tree alone cannot establish readiness.
+stable=true requires three consecutive equal content summaries. Only the current sample must also satisfy the target condition. A sparse or stable tree alone cannot establish readiness. Without target or stability, wait the specified duration and capture once (trigger=elapsed).
 
-Matching defaults to case-insensitive substring search. query_mode="regex" applies RE2 to both conditions, one field at a time.
+Read trigger for the exit reason and condition for the final frame (met, unmet or unknown). A timeout can still publish a new ready O with condition=met. For a readable frame, matches lists up to 20 refs satisfying target and state. Unknown lists up to 20 refs whose state could not be established. Read total, target_total and unknown_total for full counts when present. Refs belong to the new O, even for an empty delta. If you need "Loading" gone and "Ready" present, wait for one and check both on that same O.
 
-trigger explains why waiting stopped. matched lists applicable conditions on the final frame and may include timeout. Stability is reported separately. Even on timeout, a new ready O may show the desired result. Check the final evidence. A P reference forces a full tree. Set image=true if you also need the final appearance. For a final visual result after an animation, wait for a completion signal if needed and skip watch.`,
+A P reference forces a full tree. Set image=true if you also need the final appearance. For a final visual result after an animation, wait for a completion signal if needed and skip watch.`,
 		schema: json.RawMessage(`{
   "type": "object",
   "properties": {
@@ -446,38 +482,22 @@ trigger explains why waiting stopped. matched lists applicable conditions on the
       "maxLength": 64,
       "pattern": "^[OP]",
       "description": "Full O or P of the active session. Use the new O if published, including on timeout."
-    },
-    "query": {
+    },` + queryProperties + `,
+    "until": {
       "type": "string",
-      "minLength": 1,
-      "maxLength": 256,
-      "description": "Nonblank text or RE2 pattern present in the visible tree. Can match immediately. With absent_query, either match suffices (OR). Use distinct queries."
-    },
-    "absent_query": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 256,
-      "description": "Match when the readable tree has no match for this nonblank text or RE2 pattern. May already hold. Combined with query by OR, so verify both yourself if both are required."
-    },
-    "query_mode": {
-      "type": "string",
-      "enum": [
-        "literal",
-        "regex"
-      ],
-      "default": "literal",
-      "description": "Applies to both conditions. literal uses case-insensitive substrings. regex uses per-field RE2, case-insensitive by default. No lookaround, backreferences, patterns that can match empty text, or oversized programs."
+      "enum": ["exists", "absent", "unique"],
+      "description": "Only with target. Default exists needs at least one match. Absent requires a readable compact tree with neither matches nor unresolved candidates. Unique needs exactly one target before checking its state, and that state must match."
     },
     "timeout_s": {
       "type": "integer",
       "minimum": 1,
       "maximum": 40,
-      "description": "Required wait budget in seconds. Minimum 2 when stable=true. Final verification may add up to 35 seconds. Without queries or stability, delay this long then capture once."
+      "description": "Required wait budget in seconds. Minimum 2 when stable=true. Final verification may add up to 35 seconds. Without target or stability, delay this long then capture once."
     },
     "stable": {
       "type": "boolean",
       "default": false,
-      "description": "Require three consecutive equal content summaries. Alone, wait for stability. With one condition, require condition AND stable. With both, require (query OR absent_query) AND stable. Does not imply visual stillness or task success."
+      "description": "Require three consecutive equal content summaries. With a target, only the last sample must also meet the target condition. Does not imply visual stillness or task success."
     },
     "full": {
       "type": "boolean",
@@ -494,6 +514,8 @@ trigger explains why waiting stopped. matched lists applicable conditions on the
     "reference",
     "timeout_s"
   ],
+  "if": {"anyOf": [{"required": ["state"]}, {"required": ["until"]}]},
+  "then": {"required": ["target"]},
   "additionalProperties": false
 }`),
 	},
@@ -1195,7 +1217,9 @@ Check execution separately from the tree, image, and act_watch status. If only c
 		name: "inspect",
 		description: `Expand an existing observation O without a new capture. Use this for truncated labels, full bounds, or an ambiguous target. A retained O may still be readable after its input rights expire. Reading it preserves O and cannot restore those rights.
 
-Choose node for one subtree or query for a case-insensitive substring search over label, value, hint, and resource. Omit both only if you need the entire detailed tree (up to 128 KiB).
+Use ref for a known node in this O, including a ref seen only in detailed output. Or use target with optional state to find objects in the compact tree, just as in wait_for. For example, {"reference":"O1","target":{"text":"Download","match":"exact"}} matches any entire displayed segment. Omit both ref and target only if you need the whole detailed tree (up to 128 KiB).
+
+Each block expands a complete detailed subtree, with short parent and nearby passive text context when available. "match n2 hit n9" identifies object n2 and text source n9. Nested matches appear on their own node lines. Unknown means the requested state could not be established. Up to five independent blocks share 32 KiB, with matches first in allocation. Compare matches with total and check truncated. Use ref for a specific omitted object.
 
 Narrow the lookup on inspection_too_large or truncated results. On content_unavailable, observe can give you the current UI of an active session, but the old screen cannot be reconstructed. A successful read renews the lease only for the current active session.`,
 		schema: json.RawMessage(`{
@@ -1208,28 +1232,18 @@ Narrow the lookup on inspection_too_large or truncated results. On content_unava
       "pattern": "^O",
       "description": "Full retained observation O, including historical observations. Reads stored details without refreshing the UI or granting input."
     },
-    "node": {
+    "ref": {
       "type": "string",
-      "minLength": 1,
-      "description": "A node ref from this O, e.g. n4. Expand its detailed subtree and full bounds. Omit query when using node."
-    },
-    "query": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 256,
-      "description": "Case-insensitive substring in label, value, hint, or resource. Omit node when using query. Prefer one narrow filter over the whole tree."
-    }
+      "pattern": "^n[1-9][0-9]*$",
+      "maxLength": 64,
+      "description": "Expand one detailed subtree by ref on this O. Omit target and state when using ref."
+    },` + queryProperties + `
   },
-  "required": [
-    "reference"
-  ],
+  "required": ["reference"],
   "additionalProperties": false,
-  "not": {
-    "required": [
-      "node",
-      "query"
-    ]
-  }
+  "not": {"required": ["ref", "target"]},
+  "if": {"required": ["state"]},
+  "then": {"required": ["target"]}
 }`),
 		readOnly: true,
 	},

@@ -88,41 +88,41 @@ func renderInspectionText(view *protocol.InspectionView) (string, bool) {
 	case "tree":
 		treeScope = view.Tree.Scope
 		viewName = view.Tree.View
-		nodes, entries = writeSubtree(&body, view.Tree.Root, "")
-	case "subtree":
-		extra = " root=" + view.Root.Ref
-		nodes, entries = writeSubtree(&body, view.Root, "")
-	case "query":
-		matches := len(view.Matches)
-		extra = " matches=" + strconv.Itoa(matches)
-		if view.HasTotal {
-			extra += " total=" + strconv.Itoa(view.Total)
-		}
-		if view.Truncated != nil {
-			extra += " truncated=" + boolText(*view.Truncated)
-		}
-		for index, match := range view.Matches {
-			if index > 0 {
+		nodes, entries = writeSubtree(&body, view.Tree.Root, 0, nil)
+	case "ref", "target":
+		extra = " matches=" + strconv.Itoa(view.Matches) + " total=" + strconv.Itoa(view.Total)
+		extra += queryCounts(view.TargetTotal, view.Unknown, view.UnknownTotal)
+		extra += " truncated=" + strconv.FormatBool(view.Truncated)
+		for i, block := range view.Blocks {
+			if i != 0 {
 				body.write("\n")
 			}
-			body.write("match ")
-			body.writeInt(index + 1)
-			body.write("/")
-			body.writeInt(matches)
-			body.write(" path=[")
-			for pathIndex, ref := range match.Path {
-				if pathIndex > 0 {
-					body.write(" ")
-				}
-				body.write(ref)
+			writeInspectionMark(&body, block.Marks[0])
+			if block.ContextTruncated {
+				body.write(" context_truncated=true")
 			}
-			body.write("]\n")
-			matchNodes, matchEntries := writeSubtree(&body, match.Node, "")
-			nodes += matchNodes
-			entries += matchEntries
+			body.write("\n")
+			if len(block.Context) > 0 {
+				body.write("context\n")
+				for _, item := range block.Context {
+					body.write("  " + item.Relation + " " + item.Ref + " " + string(item.Role))
+					if item.Text != "" {
+						body.write(" ")
+						writeJSONString(&body, item.Text)
+					}
+					if item.Shortened {
+						body.write(" shortened=true")
+					}
+					body.write("\n")
+				}
+			}
+			body.write("subtree\n")
+			n, e := writeSubtree(&body, block.Root, 1, block.Marks[1:])
+			nodes += n
+			entries += e
 		}
 	}
-	header := "inspect v4 scope=" + view.Scope +
+	header := "inspect v5 scope=" + view.Scope +
 		" observation=" + view.ObservationID +
 		" revision=" + strconv.Itoa(view.Revision) +
 		" captured_at=" + view.CapturedAt +
@@ -133,11 +133,19 @@ func renderInspectionText(view *protocol.InspectionView) (string, bool) {
 	return block.finish()
 }
 
-func boolText(value bool) string {
-	if value {
-		return "true"
+func queryCounts(targetTotal *int, unknown []string, unknownTotal *int) string {
+	extra := ""
+	if targetTotal != nil {
+		extra += " target_total=" + strconv.Itoa(*targetTotal)
 	}
-	return "false"
+	if unknownTotal != nil {
+		extra += " unknown=[" + strings.Join(unknown, " ") + "] unknown_total=" + strconv.Itoa(*unknownTotal)
+	}
+	return extra
+}
+
+func writeInspectionMark(body *treeTextBuffer, mark protocol.InspectionMark) {
+	body.write(mark.Kind + " " + mark.Ref + " hit " + strings.Join(mark.Hit, " "))
 }
 
 func writeBounds(body *treeTextBuffer, bounds *protocol.Bounds) {
@@ -152,26 +160,29 @@ func writeBounds(body *treeTextBuffer, bounds *protocol.Bounds) {
 	body.write("]")
 }
 
-// writeSubtree writes one explicit inspect v4 subtree.
-func writeSubtree(body *treeTextBuffer, root *protocol.ReadNode, prefix string) (int, int) {
+// writeSubtree writes one explicit inspect v5 subtree.
+func writeSubtree(body *treeTextBuffer, root *protocol.ReadNode, depth int, marks []protocol.InspectionMark) (int, int) {
 	if root == nil {
 		return 0, 0
 	}
 	type pendingNode struct {
-		node   *protocol.ReadNode
-		depth  int
-		prefix string
+		node  *protocol.ReadNode
+		depth int
 	}
-	stack := []pendingNode{{node: root, prefix: prefix}}
+	stack := []pendingNode{{node: root, depth: depth}}
 	nodes, entries := 0, 0
 	for len(stack) > 0 {
 		entry := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
 		writeIndent(body, entry.depth)
-		if entry.prefix != "" {
-			body.write(entry.prefix)
-		}
 		writeNodeContent(body, entry.node)
+		// Validation establishes preorder for both the mark list and subtree.
+		if len(marks) > 0 && marks[0].Ref == entry.node.Ref {
+			body.write(" | ")
+			writeInspectionMark(body, marks[0])
+			marks = marks[1:]
+		}
+		body.write("\n")
 		nodes += len(entry.node.Refs())
 		entries++
 
@@ -199,83 +210,12 @@ func writeIndent(body *treeTextBuffer, depth int) {
 
 func writeNodeContent(body *treeTextBuffer, node *protocol.ReadNode) {
 	if node.IsChain() {
-		if isAnonymousDefaultViewChain(node) {
-			writeChainRefs(body, node.Chain)
-			body.write("\n")
-			return
-		}
-		body.write("chain ")
-		writeChainRefs(body, node.Chain)
-		body.write(" ")
-		body.write(string(node.Role))
-		writeNodeColumns(body, node)
-		body.write("\n")
-		return
+		body.write("chain [" + strings.Join(node.Chain, " ") + "]")
+	} else {
+		body.write(node.Ref)
 	}
-	body.write(node.Ref)
-	if !omitsNodeRole(node) {
-		body.write(" ")
-		body.write(string(node.Role))
-	}
+	body.write(" " + string(node.Role))
 	writeNodeColumns(body, node)
-	body.write("\n")
-}
-
-func writeChainRefs(body *treeTextBuffer, refs []string) {
-	body.write("[")
-	for index, ref := range refs {
-		if index > 0 {
-			body.write(" ")
-		}
-		body.write(ref)
-	}
-	body.write("]")
-}
-
-// isAnonymousDefaultViewChain recognizes the one chain definition whose role
-// and hidden shared columns add no information: an anonymous default view with
-// every other shared field at its complete-node default. A truncated label is
-// never the default, so a truncated definition always spells its columns.
-func isAnonymousDefaultViewChain(node *protocol.ReadNode) bool {
-	return len(node.Chain) > 0 &&
-		node.Role == protocol.RoleView &&
-		node.Bounds.Kind == protocol.GeometryHidden &&
-		len(node.Label) == 0 &&
-		node.Value == nil &&
-		node.Hint == nil &&
-		len(node.Actions) == 0 &&
-		node.Enabled != nil && *node.Enabled &&
-		node.Focused != nil && !*node.Focused &&
-		node.Selected != nil && !*node.Selected &&
-		node.Protected != nil && !*node.Protected &&
-		node.Checked != nil && !*node.Checked &&
-		node.Axis == "" &&
-		node.Resource == nil &&
-		!node.Truncated &&
-		!node.Context
-}
-
-// omitsNodeRole applies the v4 recovery rule to an ordinary node. The first
-// surviving column determines the default role. An unquoted role word in that
-// position is always the explicit role, so it can never be omitted, while a
-// quoted label defaults to text and every other first column defaults to view.
-func omitsNodeRole(node *protocol.ReadNode) bool {
-	if nodeFirstColumnIsRole(node) {
-		return false
-	}
-	defaultRole := protocol.RoleView
-	if node.Bounds.Kind == protocol.GeometryHidden && len(node.Label) > 0 {
-		defaultRole = protocol.RoleText
-	}
-	return node.Role == defaultRole
-}
-
-func nodeFirstColumnIsRole(node *protocol.ReadNode) bool {
-	if node.Bounds.Kind != protocol.GeometryHidden || len(node.Label) > 0 ||
-		node.Value != nil || node.Hint != nil || len(node.Actions) == 0 {
-		return false
-	}
-	return protocol.Role(node.Actions[0]).Valid()
 }
 
 func writeNodeColumns(body *treeTextBuffer, node *protocol.ReadNode) {
@@ -418,149 +358,48 @@ func writeJSONString(body *treeTextBuffer, value string) {
 	body.write("\"")
 }
 
-func validatePublicRef(ref string) bool {
-	return protocol.ValidPublicRef(ref)
-}
-
-func validateTreeTextToken(value string) bool {
-	return resultToken(value)
-}
-
 // validateV4ObservationToken is shared by result grouping and tree rendering.
 func validateV4ObservationToken(value string) bool {
 	return len(value) > 1 && len(value) <= protocol.MaxReferenceLen &&
-		value[0] == 'O' && validateTreeTextToken(value)
+		value[0] == 'O' && resultToken(value)
 }
 
-func validateBounds(bounds *protocol.Bounds) bool {
-	return bounds == nil ||
-		(bounds.Right >= bounds.Left && bounds.Bottom >= bounds.Top)
-}
-
-// validateReadNodeTree checks one definition subtree iteratively. Full trees
-// rely on ReadTree.Validate for global ref uniqueness and for the view rules,
-// including its rejection of truncated labels in the detailed view; the
-// inspection subtree and query paths add detailedRectanglesOnly, which rejects
-// truncated labels together with hidden geometry. Inspection keeps its
-// existing subtree semantics.
-func validateReadNodeTree(root *protocol.ReadNode, requireRoot bool) bool {
-	if root == nil {
+// The shared validator checks geometry, block order, counts and hit ownership.
+// The text format also needs valid header tokens and explicit node columns.
+func validateInspection(view *protocol.InspectionView) bool {
+	if view == nil || !validateV4ObservationToken(view.ObservationID) ||
+		!resultToken(view.CapturedAt) || view.Validate() != nil {
 		return false
 	}
-	type pendingNode struct {
-		node       *protocol.ReadNode
-		mustBeRoot bool
+	if view.Tree != nil {
+		return view.Tree.Format == "full" && view.Tree.Scope == protocol.Scope && validInspectionColumns(view.Tree.Root)
 	}
-	stack := []pendingNode{{node: root, mustBeRoot: requireRoot}}
-	for len(stack) > 0 {
-		entry := stack[len(stack)-1]
-		stack = stack[:len(stack)-1]
-		node := entry.node
-		if node == nil || !node.Role.Valid() {
+	for _, block := range view.Blocks {
+		if !validInspectionColumns(block.Root) {
 			return false
-		}
-		if len(node.Chain) > 0 {
-			if node.Ref != "" || len(node.Chain) < 2 || entry.mustBeRoot {
-				return false
-			}
-			for _, ref := range node.Chain {
-				if !validatePublicRef(ref) {
-					return false
-				}
-			}
-		} else if !validatePublicRef(node.Ref) {
-			return false
-		}
-		if (entry.mustBeRoot && (node.IsChain() || node.Role != protocol.RoleRoot)) ||
-			!validateBoundsForState(node.Bounds) || (node.Axis != "" && !node.Axis.Valid()) {
-			return false
-		}
-		if !protocol.ValidTapConfidence(node.Actions, node.TapConfidence, node.IsChain() || node.Context || node.Role == protocol.RoleRoot) {
-			return false
-		}
-		for _, action := range node.Actions {
-			if !action.Valid() {
-				return false
-			}
-		}
-		for _, child := range node.Children {
-			stack = append(stack, pendingNode{node: child})
 		}
 	}
 	return true
 }
 
-func validateBoundsForState(bounds protocol.ReadBounds) bool {
-	switch bounds.Kind {
-	case protocol.GeometryHidden, protocol.GeometryUnknown:
-		return true
-	case protocol.GeometryKnown:
-		return validateBounds(&bounds.Rect)
-	}
-	return false
-}
-
-func validateFullTree(tree *protocol.ReadTree) bool {
-	return tree != nil && tree.Format == "full" && tree.Scope == protocol.Scope &&
-		(tree.View == protocol.ViewCompact || tree.View == protocol.ViewDetailed) &&
-		validateReadNodeTree(tree.Root, true) && tree.Validate() == nil
-}
-
-func validateInspection(view *protocol.InspectionView) bool {
-	if view == nil || !validateTreeTextToken(view.ObservationID) ||
-		!validateTreeTextToken(view.CapturedAt) {
+// Invalid enums or identifiers could otherwise become extra tokens in text.
+func validInspectionColumns(n *protocol.ReadNode) bool {
+	if !n.Role.Valid() || n.Axis != "" && !n.Axis.Valid() || n.IsChain() && (n.Ref != "" || len(n.Chain) < 2) {
 		return false
 	}
-	switch view.Scope {
-	case "tree":
-		if view.View != "" {
+	for _, ref := range n.Refs() {
+		if !protocol.ValidPublicRef(ref) {
 			return false
 		}
-		return validateFullTree(view.Tree) && view.Tree.View == protocol.ViewDetailed
-	case "subtree":
-		if view.View != protocol.ViewDetailed {
-			return false
-		}
-		return validateReadNodeTree(view.Root, false) && detailedRectanglesOnly(view.Root)
-	case "query":
-		if view.View != protocol.ViewDetailed {
-			return false
-		}
-		for _, match := range view.Matches {
-			for _, ref := range match.Path {
-				if !validatePublicRef(ref) {
-					return false
-				}
-			}
-			if !validateReadNodeTree(match.Node, false) || !detailedRectanglesOnly(match.Node) {
-				return false
-			}
-		}
-		return true
 	}
-	return false
-}
-
-// detailedRectanglesOnly reports whether a detailed subtree delivers every known
-// rectangle and no truncated label. The detailed inspection view keeps the
-// complete node set and the complete label text, so hidden geometry
-// is invalid there, and a truncated label has no detailed spelling.
-func detailedRectanglesOnly(root *protocol.ReadNode) bool {
-	type pendingNode struct{ node *protocol.ReadNode }
-	stack := []pendingNode{{node: root}}
-	for len(stack) > 0 {
-		entry := stack[len(stack)-1]
-		stack = stack[:len(stack)-1]
-		if entry.node == nil || entry.node.IsChain() || entry.node.Truncated {
+	for _, action := range n.Actions {
+		if !action.Valid() {
 			return false
 		}
-		switch entry.node.Bounds.Kind {
-		case protocol.GeometryKnown, protocol.GeometryUnknown:
-		default:
+	}
+	for _, child := range n.Children {
+		if !validInspectionColumns(child) {
 			return false
-		}
-		for _, child := range entry.node.Children {
-			stack = append(stack, pendingNode{node: child})
 		}
 	}
 	return true

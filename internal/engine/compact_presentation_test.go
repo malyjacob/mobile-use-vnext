@@ -85,11 +85,11 @@ func TestCompactPresentationTapAndInspect(t *testing.T) {
 	}
 	// Reading the retired O still exposes the original unpromoted source.
 	before := h.device.captureCount()
-	result, err := h.engine.Inspect("agent", &protocol.InspectRequest{Reference: first.ID, Node: card.Ref, HasNode: true})
+	result, err := h.engine.Inspect("agent", &protocol.InspectRequest{Reference: first.ID, Ref: card.Ref})
 	if err != nil || result.Inspection == nil || result.Inspection.ObservationID != first.ID {
 		t.Fatalf("inspect original card: %v", err)
 	}
-	full := result.Inspection.Root
+	full := result.Inspection.Blocks[0].Root
 	if full == nil || full.Role != protocol.RoleView || len(full.Label) != 0 || len(full.Children) != 4 ||
 		full.Children[0].Role != protocol.RoleImage || full.Children[2].Ref != child.Ref ||
 		!slices.Equal(full.Children[1].Label, []string{"28"}) || !slices.Equal(full.Children[3].Label, []string{"City Walk"}) {
@@ -212,16 +212,16 @@ func TestCompactPresentationResourceWaitAndDetail(t *testing.T) {
 	proposalRequireExecuted(t, result)
 	requireChanges(t, result.Observation, protocol.TreeChangeDetailOnly, "")
 
-	// Even though both compact frames omit the name, wait and inspect still
-	// address the complete resource on the appropriate original observation.
+	// A hidden resource cannot trigger a match. It stays available by ref.
+	h.engine.cfg.Wait.MaxSamples = 1
 	before := h.device.captureCount()
 	wait, err := h.engine.WaitFor(t.Context(), "agent", "PwaitResource", &protocol.WaitForRequest{
-		Reference: result.Observation.ID, HasQuery: true, Query: renamed[2].ResourceID,
+		Reference: result.Observation.ID, Target: &protocol.QueryTarget{Text: renamed[2].ResourceID},
 		Full: true, TimeoutSeconds: 1,
 	})
-	if err != nil || wait.Error != nil || wait.Wait == nil || wait.Wait.Trigger != protocol.WaitTriggerQuery ||
+	if err != nil || wait.Error != nil || wait.Wait == nil || wait.Wait.Trigger != protocol.WaitTriggerTimeout || wait.Wait.Condition != "unmet" ||
 		h.device.captureCount() != before+1 {
-		t.Fatalf("hidden resource did not match immediately: %v %+v", err, wait)
+		t.Fatalf("hidden resource matched: %v %+v", err, wait)
 	}
 	requireFullTree(t, wait.Observation, 3)
 	for _, tc := range []struct {
@@ -229,11 +229,15 @@ func TestCompactPresentationResourceWaitAndDetail(t *testing.T) {
 		id  string
 	}{{first, page[2].ResourceID}, {wait.Observation, renamed[2].ResourceID}} {
 		card := presentationCard(t, tc.obs.Tree.Full.Root)
-		checked, err := h.engine.Inspect("agent", &protocol.InspectRequest{Reference: tc.obs.ID, HasQuery: true, Query: tc.id})
-		if err != nil || checked.Inspection == nil || len(checked.Inspection.Matches) != 1 {
+		checked, err := h.engine.Inspect("agent", &protocol.InspectRequest{Reference: tc.obs.ID, Target: &protocol.QueryTarget{Text: tc.id}})
+		if err != nil || checked.Inspection == nil || checked.Inspection.Total != 0 {
 			t.Fatalf("inspect hidden name: %v", err)
 		}
-		detail := checked.Inspection.Matches[0].Node
+		checked, err = h.engine.Inspect("agent", &protocol.InspectRequest{Reference: tc.obs.ID, Ref: card.Ref})
+		if err != nil {
+			t.Fatal(err)
+		}
+		detail := checked.Inspection.Blocks[0].Root
 		if detail == nil || card.Resource != nil || card.Ref != detail.Ref || detail.Resource == nil || *detail.Resource != tc.id {
 			t.Fatal("detailed name or target lost across observations")
 		}

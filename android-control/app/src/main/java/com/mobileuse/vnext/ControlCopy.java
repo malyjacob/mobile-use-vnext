@@ -224,6 +224,7 @@ final class ControlCopy {
             case "effect_unknown": return "变化未确认";
             case "wait_matched": return "已匹配";
             case "wait_stable": return "界面已稳定";
+            case "wait_elapsed": return "定时等待结束";
             case "wait_timeout": return "等待超时";
             case "shell_exited":
                 if (last.exitCode == null) return "已退出";
@@ -279,7 +280,7 @@ final class ControlCopy {
         switch (enumValue(work.kind)) {
             case "act": return actText(work, target);
             case "app": return appText(work.appKind, target, work.count);
-            case "wait_for": return waitText(work.action, target);
+            case "wait_for": return waitText(work.action);
             case "observe":
                 String action = "wait".equals(work.action) ? "等待后观察界面" : "观察当前界面";
                 return Boolean.TRUE.equals(work.withImage) ? action + "并截图" : action;
@@ -536,14 +537,13 @@ final class ControlCopy {
         }
     }
 
-    private static String waitText(String action, String target) {
-        String label = target == null ? "目标" : quote(target);
+    private static String waitText(String action) {
         switch (enumValue(action)) {
-            case "query": return "等待" + label + "出现";
-            case "absent_query": return "等待" + label + "消失";
-            case "both": return target == null ? "等待界面满足条件" : "等待" + label + "等条件";
+            case "exists": return "等待目标出现";
+            case "absent": return "等待目标消失";
+            case "unique": return "等待唯一目标满足条件";
             case "stable": return "等待界面稳定";
-            case "timeout": return "等待界面变化";
+            case "elapsed": return "定时等待";
             default: return "等待界面";
         }
     }

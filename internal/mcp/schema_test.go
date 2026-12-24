@@ -34,7 +34,7 @@ func TestServerInstructionsAreCallerOriented(t *testing.T) {
 		"start({})", "status({})", "can_start=false", "30-minute session", "at least 20 minutes",
 		"blank/black screen (fg=none)", "keepalive(reference, duration_minutes=30..60)", "15 minutes",
 		"ready O", "session.origin", "never send explicit null", "Do not reuse an older O",
-		"(query OR absent_query) AND stable", "trigger=timeout", "three consecutive",
+		"match n2 hit n9", "until=\"unique\"", "until=\"absent\"", "trigger=timeout", "trigger=elapsed", "three consecutive",
 		"act(image=true)", "act(watch={fps,frames})", "wait_for(image=true)", "observe(image=true)",
 		"skip watch", "cannot fill a gap", "Never repeat an executed action", "image=false by default",
 		"app(handoff, restore_foreground=true)", "proactively send one concise notify", "following the conversation",
@@ -156,7 +156,7 @@ func TestDiscoveryOmitsObservationInternals(t *testing.T) {
 func TestServerInstructionsKeepContractBoundary(t *testing.T) {
 	instructions := ServerInstructions()
 	for _, forbidden := range []string{
-		"allow_ancestor_fallback",
+		"allow_ancestor_fallback", "absent_query", "query_mode", "inspect(node=", "inspect(query=", "wait.matched",
 		"observation.actionable_until",
 		"recovery.entry=observe",
 		"recovery.reference=P",
@@ -273,8 +273,8 @@ func TestToolDescriptionsAreCallerOriented(t *testing.T) {
 		"observe": {"inspect", "snap", "image=true", "wait_ms", "named full base"},
 		"snap":    {"one screenshot", "once admitted", "FIFO", "queue_full", "queue_timeout", "visual_change=unchanged", "fine details", "leaves O unchanged", "image=true"},
 		"wait_for": {
-			"query OR absent_query", "(query OR absent_query) AND stable", "three consecutive",
-			"first sample", "timeout", "matched", "sparse or stable tree",
+			"target", "state", "unique", "three consecutive", "trigger=elapsed", "condition=met", "empty delta",
+			"first sample", "timeout", "matches", "sparse or stable tree",
 			"image=true",
 		},
 		"act": {
@@ -286,7 +286,7 @@ func TestToolDescriptionsAreCallerOriented(t *testing.T) {
 			"target_changed", "pre-claim", "without repeating",
 			"act_watch",
 		},
-		"inspect":   {"retained O", "node", "query", "inspection_too_large", "content_unavailable"},
+		"inspect":   {"retained O", "node", "ref", "target", "match n2 hit n9", "state", "compact tree", "inspection_too_large", "content_unavailable"},
 		"keepalive": {"duration_minutes", "shorten", "input window"},
 		"end":       {"owned", "editable", "end_refused_borrowed", "retry_parameter", "allow_borrowed=true", "revokes control"},
 		"app": {
@@ -333,18 +333,14 @@ func TestLiveQuerySchemaMinimum(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListTools: %v", err)
 	}
-	expected := map[string][]string{"inspect": {"query"}, "wait_for": {"query", "absent_query"}}
+	var shared []byte
 	matched := 0
 	for _, tool := range list.Tools {
-		fields, ok := expected[tool.Name]
-		if !ok {
+		if tool.Name != "wait_for" && tool.Name != "inspect" {
 			continue
 		}
 		var schema struct {
-			Properties map[string]struct {
-				MinLength int `json:"minLength"`
-				MaxLength int `json:"maxLength"`
-			} `json:"properties"`
+			Properties map[string]json.RawMessage `json:"properties"`
 		}
 		encoded, err := json.Marshal(tool.InputSchema)
 		if err != nil {
@@ -353,16 +349,37 @@ func TestLiveQuerySchemaMinimum(t *testing.T) {
 		if err := json.Unmarshal(encoded, &schema); err != nil {
 			t.Fatal(err)
 		}
-		for _, field := range fields {
-			got := schema.Properties[field]
-			if got.MinLength != 1 || got.MaxLength != protocol.MaxQueryRunes {
-				t.Errorf("%s.%s: minLength=%d maxLength=%d", tool.Name, field, got.MinLength, got.MaxLength)
-			}
-			matched++
+		var nested struct {
+			Properties map[string]struct {
+				MinLength int `json:"minLength"`
+				MaxLength int `json:"maxLength"`
+			} `json:"properties"`
 		}
+		for name, field := range map[string]string{"target": "text", "state": "value"} {
+			if err := json.Unmarshal(schema.Properties[name], &nested); err != nil {
+				t.Fatal(err)
+			}
+			wantMin := 0
+			if name == "target" {
+				wantMin = 1
+			}
+			got := nested.Properties[field]
+			if got.MinLength != wantMin || got.MaxLength != protocol.MaxQueryRunes {
+				t.Errorf("%s.%s.%s: minLength=%d maxLength=%d", tool.Name, name, field, got.MinLength, got.MaxLength)
+			}
+		}
+		pair, err := json.Marshal([]json.RawMessage{schema.Properties["target"], schema.Properties["state"]})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if shared != nil && !sameResultJSON(pair, shared) {
+			t.Error("inspect and wait_for publish different target or state schemas")
+		}
+		shared = pair
+		matched++
 	}
-	if matched != 3 {
-		t.Errorf("checked %d live query fields, want 3", matched)
+	if matched != 2 {
+		t.Errorf("checked %d live query tools, want 2", matched)
 	}
 }
 

@@ -4,19 +4,19 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/malyjacob/mobile-use-vnext/internal/device"
 	"github.com/malyjacob/mobile-use-vnext/internal/eventlog"
+	"github.com/malyjacob/mobile-use-vnext/internal/observation"
 	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
 )
 
 func regexWaitRequest(reference string, mutate func(*protocol.WaitForRequest)) *protocol.WaitForRequest {
 	request := &protocol.WaitForRequest{
-		Reference: reference, QueryMode: protocol.QueryModeRegex, TimeoutSeconds: 10,
+		Reference: reference, Target: &protocol.QueryTarget{Match: "regex"}, TimeoutSeconds: 10,
 	}
 	if mutate != nil {
 		mutate(request)
@@ -30,7 +30,7 @@ func TestWaitForRegexQueryHitReusesCandidateFrame(t *testing.T) {
 	before := h.device.captureCount()
 	result, apiErr := h.engine.WaitFor(context.Background(), "agent", "",
 		regexWaitRequest(reference, func(request *protocol.WaitForRequest) {
-			request.Query, request.HasQuery = `第\s*\d+\s*页`, true
+			request.Target.Text = `第\s*\d+\s*页`
 		}))
 	if apiErr != nil {
 		t.Fatalf("wait_for rejected: %v", apiErr)
@@ -38,11 +38,11 @@ func TestWaitForRegexQueryHitReusesCandidateFrame(t *testing.T) {
 	if result.Error != nil {
 		t.Fatalf("wait_for failed: %+v", result.Error)
 	}
-	if result.Wait == nil || result.Wait.Trigger != protocol.WaitTriggerQuery {
+	if result.Wait == nil || result.Wait.Trigger != protocol.WaitTriggerExists {
 		t.Fatalf("trigger = %+v", result.Wait)
 	}
-	if len(result.Wait.Matched) != 1 || result.Wait.Matched[0] != protocol.WaitTriggerQuery {
-		t.Fatalf("matched = %v", result.Wait.Matched)
+	if result.Wait.Condition != "met" || result.Wait.ObservationID != result.Observation.ID || result.Wait.Matches == nil || len(result.Wait.Matches) != 1 {
+		t.Fatalf("terminal summary = %+v", result.Wait)
 	}
 	if result.Observation == nil || result.Observation.ID == "" {
 		t.Fatal("no observation published")
@@ -58,7 +58,7 @@ func TestWaitForRegexAbsentQuery(t *testing.T) {
 	before := h.device.captureCount()
 	result, apiErr := h.engine.WaitFor(context.Background(), "agent", "",
 		regexWaitRequest(reference, func(request *protocol.WaitForRequest) {
-			request.AbsentQuery, request.HasAbsentQuery = `加载(中|失败)`, true
+			request.Target.Text, request.Until = `加载(中|失败)`, "absent"
 		}))
 	if apiErr != nil {
 		t.Fatalf("wait_for rejected: %v", apiErr)
@@ -66,11 +66,11 @@ func TestWaitForRegexAbsentQuery(t *testing.T) {
 	if result.Error != nil {
 		t.Fatalf("wait_for failed: %+v", result.Error)
 	}
-	if result.Wait == nil || result.Wait.Trigger != protocol.WaitTriggerAbsentQuery {
+	if result.Wait == nil || result.Wait.Trigger != protocol.WaitTriggerAbsent {
 		t.Fatalf("trigger = %+v", result.Wait)
 	}
-	if len(result.Wait.Matched) != 1 || result.Wait.Matched[0] != protocol.WaitTriggerAbsentQuery {
-		t.Fatalf("matched = %v", result.Wait.Matched)
+	if result.Wait.Condition != "met" || result.Wait.ObservationID != result.Observation.ID || result.Wait.Matches == nil || len(result.Wait.Matches) != 0 {
+		t.Fatalf("terminal summary = %+v", result.Wait)
 	}
 	if calls := h.device.captureCount() - before; calls != 2 {
 		t.Fatalf("capture calls = %d, want the first frame to block the absence", calls)
@@ -83,12 +83,12 @@ func TestWaitForRegexCaseInsensitiveDefault(t *testing.T) {
 	before := h.device.captureCount()
 	result, apiErr := h.engine.WaitFor(context.Background(), "agent", "",
 		regexWaitRequest(reference, func(request *protocol.WaitForRequest) {
-			request.Query, request.HasQuery = "loading", true
+			request.Target.Text = "loading"
 		}))
 	if apiErr != nil || result.Error != nil {
 		t.Fatalf("wait_for: %v / %+v", apiErr, result.Error)
 	}
-	if result.Wait == nil || result.Wait.Trigger != protocol.WaitTriggerQuery {
+	if result.Wait == nil || result.Wait.Trigger != protocol.WaitTriggerExists {
 		t.Fatalf("trigger = %+v", result.Wait)
 	}
 	if calls := h.device.captureCount() - before; calls != 1 {
@@ -102,12 +102,12 @@ func TestWaitForRegexInlineCaseSensitive(t *testing.T) {
 	before := h.device.captureCount()
 	result, apiErr := h.engine.WaitFor(context.Background(), "agent", "",
 		regexWaitRequest(reference, func(request *protocol.WaitForRequest) {
-			request.Query, request.HasQuery = `(?-i)loading`, true
+			request.Target.Text = `(?-i)loading`
 		}))
 	if apiErr != nil || result.Error != nil {
 		t.Fatalf("wait_for: %v / %+v", apiErr, result.Error)
 	}
-	if result.Wait == nil || result.Wait.Trigger != protocol.WaitTriggerQuery {
+	if result.Wait == nil || result.Wait.Trigger != protocol.WaitTriggerExists {
 		t.Fatalf("trigger = %+v", result.Wait)
 	}
 	if calls := h.device.captureCount() - before; calls != 2 {
@@ -138,12 +138,12 @@ func TestWaitForRegexPerFieldNoCrossField(t *testing.T) {
 	before := h.device.captureCount()
 	result, apiErr := h.engine.WaitFor(context.Background(), "agent", "",
 		regexWaitRequest(reference, func(request *protocol.WaitForRequest) {
-			request.Query, request.HasQuery = `第.*页`, true
+			request.Target.Text = `第.*页`
 		}))
 	if apiErr != nil || result.Error != nil {
 		t.Fatalf("wait_for: %v / %+v", apiErr, result.Error)
 	}
-	if result.Wait == nil || result.Wait.Trigger != protocol.WaitTriggerQuery {
+	if result.Wait == nil || result.Wait.Trigger != protocol.WaitTriggerExists {
 		t.Fatalf("trigger = %+v", result.Wait)
 	}
 	if calls := h.device.captureCount() - before; calls != 2 {
@@ -151,7 +151,7 @@ func TestWaitForRegexPerFieldNoCrossField(t *testing.T) {
 	}
 }
 
-func TestWaitForRegexResourceField(t *testing.T) {
+func TestWaitForRegexIgnoresResourceField(t *testing.T) {
 	h, reference := waitForTestHarness(t)
 	resourceStep := func(f *fakeDevice, display device.Display) (device.Capture, error) {
 		capture, err := f.captureLocked(display)
@@ -168,16 +168,20 @@ func TestWaitForRegexResourceField(t *testing.T) {
 		}
 		return capture, nil
 	}
-	h.device.scriptCaptures(resourceStep)
+	before := h.device.captureCount()
+	h.device.scriptCaptures(resourceStep, markerCapture("btn_ok"))
 	result, apiErr := h.engine.WaitFor(context.Background(), "agent", "",
 		regexWaitRequest(reference, func(request *protocol.WaitForRequest) {
-			request.Query, request.HasQuery = `btn_ok`, true
+			request.Target.Text = `btn_ok`
 		}))
 	if apiErr != nil || result.Error != nil {
 		t.Fatalf("wait_for: %v / %+v", apiErr, result.Error)
 	}
-	if result.Wait == nil || result.Wait.Trigger != protocol.WaitTriggerQuery {
+	if result.Wait == nil || result.Wait.Trigger != protocol.WaitTriggerExists {
 		t.Fatalf("trigger = %+v", result.Wait)
+	}
+	if h.device.captureCount() != before+2 {
+		t.Fatal("matched a resource name")
 	}
 }
 
@@ -187,13 +191,13 @@ func TestWaitForRegexStableGate(t *testing.T) {
 	before := h.device.captureCount()
 	result, apiErr := h.engine.WaitFor(context.Background(), "agent", "",
 		regexWaitRequest(reference, func(request *protocol.WaitForRequest) {
-			request.Query, request.HasQuery = `完(成|结)`, true
+			request.Target.Text = `完(成|结)`
 			request.Stable = true
 		}))
 	if apiErr != nil || result.Error != nil {
 		t.Fatalf("wait_for: %v / %+v", apiErr, result.Error)
 	}
-	if result.Wait == nil || result.Wait.Trigger != protocol.WaitTriggerQuery {
+	if result.Wait == nil || result.Wait.Trigger != protocol.WaitTriggerExists {
 		t.Fatalf("trigger = %+v", result.Wait)
 	}
 	if calls := h.device.captureCount() - before; calls != 3 {
@@ -231,8 +235,7 @@ func TestWaitForRegexFinalFrameMatched(t *testing.T) {
 	})
 	result, apiErr := h.engine.WaitFor(context.Background(), "agent", "",
 		&protocol.WaitForRequest{
-			Reference: reference, AbsentQuery: `加载(中|失败)`, HasAbsentQuery: true,
-			QueryMode: protocol.QueryModeRegex, TimeoutSeconds: 1,
+			Reference: reference, Until: "absent", Target: &protocol.QueryTarget{Text: `加载(中|失败)`, Match: "regex"}, TimeoutSeconds: 1,
 		})
 	if apiErr != nil || result.Error != nil {
 		t.Fatalf("wait_for: %v / %+v", apiErr, result.Error)
@@ -240,8 +243,8 @@ func TestWaitForRegexFinalFrameMatched(t *testing.T) {
 	if result.Wait == nil || result.Wait.Trigger != protocol.WaitTriggerTimeout {
 		t.Fatalf("trigger = %+v", result.Wait)
 	}
-	if len(result.Wait.Matched) != 1 || result.Wait.Matched[0] != protocol.WaitTriggerTimeout {
-		t.Fatalf("matched = %v, want only timeout because the terminal frame still matches", result.Wait.Matched)
+	if result.Wait.Condition != "unmet" || result.Wait.ObservationID != result.Observation.ID || result.Wait.Matches == nil || len(result.Wait.Matches) != 1 {
+		t.Fatalf("terminal summary = %+v", result.Wait)
 	}
 }
 
@@ -250,7 +253,7 @@ func TestWaitForRegexInvalidPatternRejectedBeforeWork(t *testing.T) {
 	before := h.device.captureCount()
 	result, apiErr := h.engine.WaitFor(context.Background(), "agent", "",
 		regexWaitRequest(reference, func(request *protocol.WaitForRequest) {
-			request.Query, request.HasQuery = "查询(", true
+			request.Target.Text = "查询("
 		}))
 	if apiErr != nil {
 		t.Fatalf("wait_for rejected at the transport: %v", apiErr)
@@ -277,7 +280,7 @@ func TestWaitForRegexProgramTooLargeRejectedBeforeWork(t *testing.T) {
 	before := h.device.captureCount()
 	result, apiErr := h.engine.WaitFor(context.Background(), "agent", "",
 		regexWaitRequest(reference, func(request *protocol.WaitForRequest) {
-			request.Query, request.HasQuery = `(?:abcdefghij){500}`, true
+			request.Target.Text = `(?:abcdefghij){500}`
 		}))
 	if apiErr != nil {
 		t.Fatalf("wait_for rejected at the transport: %v", apiErr)
@@ -293,57 +296,12 @@ func TestWaitForRegexProgramTooLargeRejectedBeforeWork(t *testing.T) {
 	}
 }
 
-func TestWaitForRegexNoConditionsIsNoop(t *testing.T) {
+func TestWaitForRegexWithoutTextRejected(t *testing.T) {
 	h, reference := waitForTestHarness(t)
 	before := h.device.captureCount()
-	result, apiErr := h.engine.WaitFor(context.Background(), "agent", "",
-		&protocol.WaitForRequest{
-			Reference: reference, QueryMode: protocol.QueryModeRegex, TimeoutSeconds: 1,
-		})
-	if apiErr != nil || result.Error != nil {
-		t.Fatalf("wait_for: %v / %+v", apiErr, result.Error)
-	}
-	if result.Wait == nil || result.Wait.Trigger != protocol.WaitTriggerTimeout {
-		t.Fatalf("trigger = %+v", result.Wait)
-	}
-	if calls := h.device.captureCount() - before; calls != 1 {
-		t.Fatalf("capture calls = %d, want one terminal frame", calls)
-	}
-}
-
-func TestWaitForRegexFoldedContradictionNotApplied(t *testing.T) {
-	h, reference := waitForTestHarness(t)
-	h.device.scriptCaptures(markerCapture("OK"))
-	result, apiErr := h.engine.WaitFor(context.Background(), "agent", "",
-		&protocol.WaitForRequest{
-			Reference: reference, Query: `\D`, HasQuery: true,
-			AbsentQuery: `\d`, HasAbsentQuery: true,
-			QueryMode: protocol.QueryModeRegex, TimeoutSeconds: 5,
-		})
-	if apiErr != nil {
-		t.Fatalf("wait_for rejected: %v", apiErr)
-	}
-	if result.Error != nil {
-		t.Fatalf("regex negation was treated as a folded contradiction: %+v", result.Error)
-	}
-	if result.Wait == nil || result.Wait.Trigger != protocol.WaitTriggerQuery {
-		t.Fatalf("trigger = %+v, want the query branch", result.Wait)
-	}
-}
-
-func TestWaitForRegexSameRawConditionRejected(t *testing.T) {
-	h, reference := waitForTestHarness(t)
-	result, apiErr := h.engine.WaitFor(context.Background(), "agent", "",
-		&protocol.WaitForRequest{
-			Reference: reference, Query: "a", HasQuery: true,
-			AbsentQuery: "a", HasAbsentQuery: true,
-			QueryMode: protocol.QueryModeRegex, TimeoutSeconds: 5,
-		})
-	if apiErr != nil {
-		t.Fatalf("wait_for rejected: %v", apiErr)
-	}
-	if result.Error == nil || result.Error.Code != protocol.CodeInvalidRequest {
-		t.Fatalf("error = %+v, want invalid_request", result.Error)
+	result, apiErr := h.engine.WaitFor(t.Context(), "agent", "", regexWaitRequest(reference, nil))
+	if apiErr != nil || result.Error == nil || result.Error.Code != protocol.CodeInvalidRequest || h.device.captureCount() != before {
+		t.Fatalf("missing regex did not fail at admission: %+v %v", result, apiErr)
 	}
 }
 
@@ -356,15 +314,14 @@ func TestWaitForRegexDoesNotLogPattern(t *testing.T) {
 	h.device.scriptCaptures(markerCapture("Loading"), markerCapture("Loading"))
 	result, apiErr := h.engine.WaitFor(context.Background(), "agent", "",
 		&protocol.WaitForRequest{
-			Reference: start.Observation.ID, Query: `Load(ing)?`, HasQuery: true,
-			QueryMode: protocol.QueryModeRegex, TimeoutSeconds: 5,
+			Reference: start.Observation.ID, Target: &protocol.QueryTarget{Text: `Load(ing)?`, Match: "regex"}, TimeoutSeconds: 5,
 		})
 	if apiErr != nil || result.Error != nil {
 		t.Fatalf("wait_for: %v / %+v", apiErr, result.Error)
 	}
 	logger.Close()
 	recorded := buffer.String()
-	if findEngineEvent(parseEngineEvents(t, recorded), "wait.done", map[string]any{"trigger": "query"}) == nil {
+	if findEngineEvent(parseEngineEvents(t, recorded), "wait.done", map[string]any{"trigger": "exists"}) == nil {
 		t.Fatalf("event log lacks the wait fact:\n%s", recorded)
 	}
 	if strings.Contains(recorded, "Load(") || strings.Contains(recorded, `Load(ing)?`) {
@@ -380,9 +337,10 @@ func BenchmarkWaitRegexMatch(b *testing.B) {
 	text := strings.Repeat("abcdefghij", 100)
 	root := &protocol.Node{Label: []string{text}, Children: make([]*protocol.Node, 0, 128)}
 	for range 128 {
-		root.Children = append(root.Children, &protocol.Node{Label: []string{text}})
+		root.Children = append(root.Children, &protocol.Node{Role: protocol.RoleText, Label: []string{text}})
 	}
-	tree := &protocol.Tree{Root: root}
+	root.Role, root.Label = protocol.RoleRoot, nil
+	compact := observation.ProjectCompactTree(&protocol.Tree{Root: root})
 	cases := []struct {
 		name    string
 		pattern string
@@ -392,10 +350,13 @@ func BenchmarkWaitRegexMatch(b *testing.B) {
 	}
 	for _, testCase := range cases {
 		b.Run(testCase.name, func(b *testing.B) {
-			expression := regexp.MustCompile(testCase.pattern)
+			matcher, err := observation.CompileQuery(&protocol.QueryTarget{Text: testCase.pattern, Match: "regex"}, nil)
+			if err != nil {
+				b.Fatal(err)
+			}
 			b.ResetTimer()
 			for range b.N {
-				if treeMatchesRegex(tree, expression) {
+				if matcher.Evaluate(compact).Total != 0 {
 					b.Fatal("synthetic tree unexpectedly matched")
 				}
 			}

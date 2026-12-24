@@ -141,6 +141,12 @@ func TestAgentResultLosslessParity(t *testing.T) {
 					if r.Observation != nil && r.Observation.Tree != nil {
 						requireTestContains(t, text, "\n\ntree v8 ")
 					}
+					if r.Inspection != nil {
+						requireTestContains(t, text, "\n\ninspect v5 scope="+r.Inspection.Scope+" ")
+					}
+					if r.Wait != nil {
+						requireTestContains(t, text, "\nwait trigger="+r.Wait.Trigger+" ")
+					}
 					decoded, flag, err := decodeResultText(t, text)
 					if err != nil || !sameJSONValue(wantText, decoded) || flag != out.IsError {
 						t.Fatalf("text parity mode=%v err=%v\nwant=%#v\ngot=%#v\n%s", mode, err, wantText, decoded, testTextContent(t, out))
@@ -382,9 +388,13 @@ func resultModeFixtures() []resultModeFixture {
 	// success; a condition hit carries both the frozen trigger and the matched
 	// subset; a failed verification acquisition keeps the trigger and elapsed
 	// time but never a match list.
-	add("wait_for", "timeout", `{"operation_id":"P1","phase":"finished","observation":{"status":"complete","id":"O2","quality":{"state":"unknown","samples":0,"stop_reason":"not_sampled"}},"wait":{"trigger":"timeout","matched":["timeout"],"elapsed_ms":1200}}`)
-	add("wait_for", "condition_stable", `{"operation_id":"P1","phase":"finished","observation":{"status":"complete","id":"O3","quality":{"state":"stable","samples":3,"stop_reason":"stable"}},"wait":{"trigger":"query","elapsed_ms":2400}}`)
-	add("wait_for", "failed", `{"operation_id":"P1","phase":"failed","observation":{"status":"failed","missing":["tree"],"error":{"code":"hierarchy_unavailable","message":"读取失败"}},"wait":{"trigger":"absent_query","elapsed_ms":3000},"error":{"code":"hierarchy_unavailable","message":"读取失败"},"recovery":{"entry":"observe","reference":"P"}}`)
+	add("wait_for", "timeout", `{"operation_id":"P1","phase":"finished","observation":{"status":"complete","id":"O2","quality":{"state":"unknown","samples":0,"stop_reason":"not_sampled"}},"wait":{"trigger":"timeout","observation_id":"O2","condition":"unknown","matches":[],"total":0,"target_total":2,"unknown":["n3","n4"],"unknown_total":2,"elapsed_ms":1200}}`)
+	add("wait_for", "condition_stable", `{"operation_id":"P1","phase":"finished","observation":{"status":"complete","id":"O3","quality":{"state":"stable","samples":3,"stop_reason":"stable"}},"wait":{"trigger":"exists","observation_id":"O3","condition":"met","matches":["n3","n4"],"total":2,"elapsed_ms":2400}}`)
+	add("wait_for", "elapsed", `{"operation_id":"P1","observation":{"status":"complete","id":"O3"},"wait":{"trigger":"elapsed","elapsed_ms":1200}}`)
+	add("wait_for", "unreadable", `{"operation_id":"P1","observation":{"status":"complete","id":"O3"},"wait":{"trigger":"timeout","observation_id":"O3","condition":"unknown","elapsed_ms":1200}}`)
+	add("wait_for", "absent", `{"operation_id":"P1","observation":{"status":"complete","id":"O3"},"wait":{"trigger":"absent","observation_id":"O3","condition":"met","matches":[],"total":0,"elapsed_ms":1200}}`)
+	add("status", "wait_replay", `{"operation_id":"P1","wait":{"trigger":"timeout","observation_id":"O3","condition":"met","matches":["n4"],"total":1,"elapsed_ms":1200}}`)
+	add("wait_for", "failed", `{"operation_id":"P1","phase":"failed","observation":{"status":"failed","missing":["tree"],"error":{"code":"hierarchy_unavailable","message":"读取失败"}},"wait":{"trigger":"absent","elapsed_ms":3000},"error":{"code":"hierarchy_unavailable","message":"读取失败"},"recovery":{"entry":"observe","reference":"P"}}`)
 	for _, outcome := range []string{"executed", "not_executed", "uncertain"} {
 		add("act", outcome, `{"operation_id":"P1","outcome":"`+outcome+`","error":{"code":"target_changed","message":"目标变化"},"recovery":{"entry":"observe","reference":"P"}}`)
 	}
@@ -453,13 +463,13 @@ func resultModeFixtures() []resultModeFixture {
 		`"recovery":{"entry":"retry","reference":"O","input_state":"effective"}}`)
 	fixtures = append(fixtures, resultModeFixture{tool: "act", name: "executed_cancelled", raw: `{"outcome":"executed"}`, cancelled: true})
 	// The inspection tree scope carries the detailed view inside the nested
-	// complete tree; subtree and query declare it on the envelope.
+	// complete tree; ref and target declare it on the envelope.
 	inspectionEnvelope := `"view":"detailed",`
 	for _, scope := range []struct{ name, fields string }{
 		{"tree", `"tree":` + testDetailedTreeJSON},
-		{"subtree", inspectionEnvelope + `"root":{"ref":"n1","role":"root","bounds":null}`},
-		{"query", inspectionEnvelope + `"matches":[{"node":{"ref":"n2","role":"text","bounds":null,"label":["a"]},"path":["n1"]}],"total":2,"truncated":true`},
-		{"query", inspectionEnvelope + `"matches":[],"total":0,"truncated":false`},
+		{"ref", inspectionEnvelope + `"blocks":[{"root":{"ref":"n3","role":"view","bounds":null},"marks":[{"kind":"match","ref":"n3","hit":["n3"]}]}],"matches":1,"total":1,"truncated":false`},
+		{"target", inspectionEnvelope + `"blocks":[{"context":[{"relation":"parent","ref":"n1","role":"group","text":"Heading"}],"root":{"ref":"n2","role":"view","bounds":null,"label":["a"],"children":[{"ref":"n3","role":"text","bounds":null,"label":["b"]}]},"marks":[{"kind":"match","ref":"n2","hit":["n2"]},{"kind":"unknown","ref":"n3","hit":["n3"]}]}],"matches":1,"total":2,"target_total":3,"unknown":["n3"],"unknown_total":1,"truncated":true`},
+		{"target", inspectionEnvelope + `"blocks":[],"matches":0,"total":0,"truncated":false`},
 	} {
 		add("inspect", scope.name, `{"inspection":{"observation_id":"O1","origin":"P1","revision":1,"captured_at":"now","scope":"`+scope.name+`",`+scope.fields+`}}`)
 	}
@@ -688,7 +698,7 @@ func TestHTTPModesSelectProjectionPerCall(t *testing.T) {
 }
 
 func TestCatalogFingerprintBaseline(t *testing.T) {
-	const baseline = "222957900295eb9a791523ffe2892ab8bfcbe89e7c375628f3b1a050ed38ff33"
+	const baseline = "ca1f21dfc79204f217fd2ad4fd13afb4569894f7c417ac20c1759158603e1b38"
 	if got := CatalogFingerprint(); got != baseline {
 		t.Fatalf("catalog changed: %s", got)
 	}

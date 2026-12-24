@@ -37,7 +37,7 @@ flowchart TB
         ENG --> AND
     end
 
-    ICLI -->|HTTP + Bearer + Contract 65| HTTP
+    ICLI -->|HTTP + Bearer + Contract 66| HTTP
     UI <-->|/v1/control/sync & stop| HTTP
     App -.->|监督 stdin/stdout 回执| MCP
     App -.->|监督 & 桥接 Shizuku| SVC
@@ -188,7 +188,11 @@ double_tap/pinch 保留显示前后双读数、输入代次与唯一最高前台
 
 ### 条件等待（wait_for）
 
-`wait_for` 独占普通工作位等待 `query`、`absent_query` 或 `stable=true`（连续 3 帧内容摘要一致，最小采样间隔 `MinDwell=600ms`，至少跨越 1.2s，`MaxSamples=80`，`FrameTimeout=16s`），退出冻结 `wait.trigger` 后通过同一提交门禁复用命中帧、新鲜终帧（`CaptureMaxAge=15s`）或采集一次终帧发布 1 个新 `O`。`query`/`absent_query` 默认是字面折叠子串；可选 `query_mode=regex` 时按 Go RE2 在同样的公开字段上逐字段、非锚定匹配（默认 `(?i)`，编译期拒绝零宽与超过 4096 条指令的模式），字面路径不变。`wait.matched` 仅评估最终发布帧上的单帧条件（`query`/`absent_query`/`timeout`）。
+`inspect` 和 `wait_for` 在 `internal/observation` 共用[精简对象查询](interface.md#精简对象与状态)。查询在锁外按精简节点前序匹配文字、角色和自身动作，再逐项判断状态。完整公开树用于补看和解释文字来源。仅在补看文字时按原规则重做精简投影，随标签提升保留逐段来源，并核对投影与留存快照一致。展开块按详细树区间去重，优先保留明确命中。索引仅在本次读取中使用。
+
+`wait_for` 独占普通工作位。采样用不推进保号的预览，目标判据和稳定门相互独立。稳定门要求连续三帧内容摘要相同，采样起点至少相隔 600ms，三帧至少跨越 1.2s。目标只需在通过稳定门的当帧满足。单帧上限 16s，最多 80 个有效样本。无目标且不要求稳定时可中断地等满指定时间，只采一次终帧。
+
+退出时冻结 `wait.trigger`。命中帧、新鲜末帧（15s 内且之后没有失败）或新采终帧经过同一发布门禁。引擎从提交选中的完整精简快照计算 `condition` 与有界编号列表，差分为空时也能返回命中。等待事实绑定原观察，`status(P)` 和重复 P 只复制事实。控制端和日志不接收目标正文。
 
 ### 只读截图（snap）
 
@@ -250,7 +254,7 @@ flowchart LR
    - compact 按角色交付几何。`root` 和 `scroll` 保留已知四元矩形，其他角色的已知矩形在差分前省略。未知仍为 `null`。保号、动作规划、节点截图和 `inspect` 仍可使用完整树矩形。
    - 精简顺序见[节点契约](interface.md#node)。先裁去露边细条，去掉 `input` 的重复标签，按规则截断并决定几何。递归投影子节点后，裁去可省的装饰图片、祖先复合标签覆盖的被动文字和变空的匿名包装，再按原顺序拍平匿名包装。
    - 无字可点 `view` 的孩子全为纯被动文字叶时，按原序将文字提升到 `button`。混有一个无字点击叶的封面卡片还需同时核对精简结果与完整公开子树，每个候选至多复核 32 个原节点。核对唯一动作后代、原父路径、封面下角分区和标题归属后，仅将文字并入父按钮，保留角按钮。父子各自的动作、点击等级和 ref 不变。保留角按钮的卡片是非叶，截图使用原框。
-   - 结构确定后，对已有 `resource` 提取短名，在整棵 compact 树上做一次后序遍历。任一最终标签段或提示含 Unicode 字母且没有十进制数字时，省去本节点非空短名。无动作节点可以向父级传递文字证据，任一动作都截断该分支。省略不触发重新裁剪，不影响保号、输入授权、`inspect` 和 `wait_for` 使用的原始或完整树证据。
+   - 结构确定后，对已有 `resource` 提取短名，在整棵 compact 树上做一次后序遍历。任一最终标签段或提示含 Unicode 字母且没有十进制数字时，省去本节点非空短名。无动作节点可以向父级传递文字证据，任一动作都截断该分支。省略不触发重新裁剪，不影响保号和输入授权。完整资源名可在 `inspect` 详情中读取，资源名不参与目标匹配。
 4. **6 阶段保号连续性**：唯一匿名结构 → 6 项局部/全局内容身份 pass → 父容器投票（3A 同锚定父、3B 自底向上跨重包裹）→ 新锚点下局部恢复（支持深度上限 `8` 的透明单枝匿名壳穿透）→ 零位移 ordinal 恢复 → 单次静止几何收尾（仅限非 `editable` 无子叶与纯装饰图子树构成的交互图标容器，按「真叶 / 图标容器」分桶、四边差 ≤4px、同桶 ≥2 项严格增序配对；匹配预算 `Wmax=128×(Np+Nc+1)+65_536`）。提交门禁通过后才推进高水位与 `prev`。
 5. **树与画面**。引擎在锁外展开历史链、忽略 Ref 比较紧凑树和完整树，按[观察契约](interface.md#observation-与-quality)决定是否比较画面。同前景和屏幕下，若紧凑树内容仍相同、完整树不同，常规 `act` 标记 `detail_only`。普通节点的位置或已省略的资源名改变时可能满足该条件。角按钮移出角区则会影响文字提升，须比较实际投影结果。父按钮的标签改变或短名显隐变化都不适用极小被动文字变化的例外。提交时按最终选中的差分判定 `matched_base`，命中即丢弃画面候选。像素不参与输入授权、收敛、滚动位移或恢复，不进入 O、P、日志与账本。
    - 认领 O 后，除纯写入外，第一次显示探测成功后在实时目标或前台重验之前按工作上下文尝试采一张前帧。同帧重锚可沿用，第二次重验丢弃前帧且不重采。重验通过至派发间无采样。后帧使用常规后观察，连拍分镜不参与比较。
@@ -348,7 +352,7 @@ flowchart LR
 | **动作执行** | `outcome` | `executed`/`not_executed`/`uncertain`/`partial`（`partial` 仅复合 `text` 写入确认且提交确定未派发） |
 | **滚动效果** | `effect.state` | `observed`/`not_observed`/`unknown`（仅 `scroll` 与其 `P` 视图，判据见 [接口契约 §11](interface.md#11-数据对象)） |
 | **观察结果** | `observation.status` | `complete`/`partial`/`failed`（后观察失败不改判主 `executed`） |
-| **条件等待** | `wait.*` | `trigger`/`matched`/`elapsed_ms`（不保证返回后页面不再变化） |
+| **条件等待** | `wait.*` | `trigger`、`elapsed_ms` 及目标等待的终帧判据、计数和编号（不保证返回后页面不再变化） |
 | **连续采样** | `watch.*` | 帧率、请求/实际/掉帧数、网格、耗时与各帧相对时间；不表示像素差异或业务结果 |
 | **动作后连拍** | `act_watch.*` | 状态（`complete`/`failed`/`not_started`）、摘要与错误、起止耗时；与 `outcome`、后观察和会话终态各自独立 |
 | **观察质量** | `observation.quality` | `state`/`samples`/`stop_reason`（材料事实，不限制输入授权） |
@@ -372,7 +376,7 @@ flowchart LR
 
 ### 发布
 
-版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.90.0` / 契约 `65` / versionCode `96`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹，手机清单的 `mcp` 字段固定记录 SDK 版本、最新协议 `2026-07-28` 与有序 `supported_protocols=["2026-07-28","2025-11-25","2025-06-18"]`。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物，手机清单核验同时强制比对 `mcp` 字段。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。
+版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.91.0` / 契约 `66` / versionCode `97`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹，手机清单的 `mcp` 字段固定记录 SDK 版本、最新协议 `2026-07-28` 与有序 `supported_protocols=["2026-07-28","2025-11-25","2025-06-18"]`。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物，手机清单核验同时强制比对 `mcp` 字段。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。
 
 ## 维护采证隔离
 

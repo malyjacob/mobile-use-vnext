@@ -549,3 +549,15 @@ func TestParseLineRejectsMalformedInputs(t *testing.T) {
 		}
 	}
 }
+
+func TestWaitTriggerEnumOnly(t *testing.T) {
+	var out bytes.Buffer
+	l := New(&out, "svc")
+	for _, trigger := range []string{"exists", "unique", "absent", "stable", "elapsed", "timeout", "untrusted-body"} {
+		l.Event(Info, "wait.done", Str("trigger", trigger))
+	}
+	l.Close()
+	if strings.Contains(out.String(), "untrusted-body") || strings.Count(out.String(), `"trigger":`) != 6 {
+		t.Fatal("closed trigger vocabulary lost")
+	}
+}
