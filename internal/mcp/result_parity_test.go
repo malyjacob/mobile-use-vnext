@@ -139,7 +139,7 @@ func TestAgentResultLosslessParity(t *testing.T) {
 					wantText := expectedResultV4(t, a, out.IsError)
 					text := testTextContent(t, out)
 					if r.Observation != nil && r.Observation.Tree != nil {
-						requireTestContains(t, text, "\n\ntree v7 ")
+						requireTestContains(t, text, "\n\ntree v8 ")
 					}
 					decoded, flag, err := decodeResultText(t, text)
 					if err != nil || !sameJSONValue(wantText, decoded) || flag != out.IsError {
@@ -358,13 +358,7 @@ func resultModeFixtures() []resultModeFixture {
 		`{"chain":["n10","n11"],"role":"view","children":[` +
 		`{"ref":"n12","role":"text","label":["child"]}]},` +
 		`{"ref":"n3","role":"view","actions":["tap"]}]}}`
-	legacyChainDelta := `{"format":"delta","base":"O1","view":"compact",` +
-		`"add":[{"ref":"n20","role":"view","children":[` +
-		`{"chain":["n21","n22"],"role":"view","children":[` +
-		`{"ref":"n23","role":"button","label":["增加"],"actions":["tap"]}]}]}],` +
-		`"replace":{"n30":{"ref":"n30","role":"group","children":[` +
-		`{"chain":["n31","n32"],"role":"group","children":[` +
-		`{"ref":"n33","role":"text","label":["替换"]}]}]}}}`
+	nestedDelta := `{"format":"delta","base":"O1","view":"compact","updates":[{"ref":"n2","role":"button","label":["角标","标题"],"actions":["tap"]}],"children":{"n1":[{"rest":true,"except":["n3"]},{"ref":"n20","role":"group","children":[{"refs":["n3"]},{"ref":"n21","role":"view","actions":["tap"],"resource":"number"}]}],"n2":[]}}`
 	add("status", "not_seen", `{"operation_state":"not_seen","can_start":true,"session":null}`)
 	add("status", "closed", `{"request_closed":true,"can_start":false,"blocking_operation_id":"P1","blocking_code":"cleanup_pending"}`)
 	add("start", "full", `{"operation_id":"P1","outcome":"executed","session":`+testActiveSessionJSON+`,"observation":{"status":"complete","id":"O1","tree":`+testFullTreeJSON+`}}`)
@@ -380,7 +374,7 @@ func resultModeFixtures() []resultModeFixture {
 		`{"ref":"n4","role":"view","label":["120,300"]},`+
 		`{"ref":"n5","role":"text","bounds":null}]}]}}}}`)
 	add("observe", "v3_role_text", `{"observation":{"status":"complete","id":"O2","tree":`+v3RoleTree+`}}`)
-	add("observe", "legacy_v3_chain_delta", `{"observation":{"status":"complete","id":"O4","tree":`+legacyChainDelta+`}}`)
+	add("observe", "nested_v8_delta", `{"observation":{"status":"complete","id":"O4","tree":`+nestedDelta+`}}`)
 	add("observe", "missing", `{"observation":{"status":"partial","id":"O1","missing":["image"],"image":{"error":{"code":"image_unavailable","message":"缺图"}}}}`)
 	add("observe", "read_only_image", `{"observation":{"status":"failed","image":{"read_only":true,"width":2,"height":3,"media_type":"image/jpeg","base64":"secret"}}}`)
 	add("observe", "empty", `{}`)

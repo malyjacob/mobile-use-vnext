@@ -143,14 +143,6 @@ func (s SetNode) MarshalJSONTo(enc *jsontext.Encoder) error {
 	return MarshalJSONTo(enc, wire(s))
 }
 
-func (s ReadSetNode) MarshalJSONTo(enc *jsontext.Encoder) error {
-	if err := CheckTapSet(s.Actions, s.TapConfidence); err != nil {
-		return err
-	}
-	type wire ReadSetNode
-	return MarshalJSONTo(enc, wire(s))
-}
-
 // Error details stay maps for client compatibility. Validate the closed
 // candidate object before exposing that map and normalize explicit native.
 func validateCandidateDetails(details map[string]any) error {

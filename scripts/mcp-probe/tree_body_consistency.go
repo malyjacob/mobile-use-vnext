@@ -77,7 +77,7 @@ func checkStructuredTree(object map[string]any) *checkError {
 }
 
 // checkTreeBodyAgainstStructured re-renders the structured compact tree into its
-// canonical tree v7 block and compares the delivered body line by line. It is the
+// canonical tree v8 block and compares the delivered body line by line. It is the
 // lossless half of the three-mode contract: the readable block is a projection of
 // the same tree, so the two channels may not disagree about a label, a delivered
 // geometry, an action or a delta member. The independent grammar validation has
@@ -158,7 +158,7 @@ func findCompactTreeBlock(text string) (string, string, bool) {
 	for start, line := range lines {
 		format := ""
 		switch {
-		case strings.HasPrefix(line, treeFullPrefix):
+		case line == treeFullPrefix:
 			format = treeFull
 		case strings.HasPrefix(line, treeDeltaPrefix):
 			format = treeDelta
@@ -175,7 +175,7 @@ func findCompactTreeBlock(text string) (string, string, bool) {
 	return "", "", false
 }
 
-// canonicalTreeBlock renders the canonical tree v7 block of one structured compact
+// canonicalTreeBlock renders the canonical tree v8 block of one structured compact
 // tree and reports the controlled cause when no canonical body exists.
 func canonicalTreeBlock(observationID, format string, encoded []byte) (string, string) {
 	switch format {

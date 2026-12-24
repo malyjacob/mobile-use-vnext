@@ -37,7 +37,7 @@ func testNode(ref string, role protocol.Role, bounds protocol.ReadBounds) *proto
 		Enabled: testBoolPtr(true), Focused: testBoolPtr(false),
 		Selected: testBoolPtr(false), Protected: testBoolPtr(false),
 		Checked:  testBoolPtr(false),
-		Children: []*protocol.ReadNode{},
+		Children: nil,
 	}
 }
 
@@ -117,7 +117,7 @@ func testFullTree() *protocol.ReadTree {
 	return &protocol.ReadTree{Format: "full", Scope: protocol.Scope, View: protocol.ViewCompact, Root: root}
 }
 
-const testTreeTextFullGolden = `tree v7 full nodes=9
+const testTreeTextFullGolden = `tree v8 full
 
 n1 root 0,0,1080,2400
  n2 group
@@ -132,46 +132,35 @@ end tree
 `
 
 func testDelta() *protocol.ReadDelta {
-	add := testNode("n14", protocol.RoleGroup, protocol.HiddenBounds())
-	mobile := testNode("n15", protocol.RoleText, protocol.HiddenBounds())
-	mobile.Label = []string{"移动网络"}
-	mobile.Actions = []protocol.Action{protocol.ActionTap}
-	add.Children = []*protocol.ReadNode{mobile}
-
-	replace := testNode("n12", protocol.RoleGroup, protocol.HiddenBounds())
-	search := testNode("n91", protocol.RoleInput, protocol.HiddenBounds())
-	search.Label = []string{"搜索设置"}
-	search.Value = testStringPtr("")
-	search.Hint = testStringPtr("输入关键词")
-	search.Actions = []protocol.Action{protocol.ActionTap, protocol.ActionText}
-	replace.Children = []*protocol.ReadNode{search}
-
-	return &protocol.ReadDelta{
-		Format: "delta", Base: "O3", View: protocol.ViewCompact,
-		Set: map[string]protocol.ReadSetNode{
-			"n8": {Checked: protocol.Field[*bool]{Set: true, Value: testBoolPtr(false)}},
-			"n7": {
-				Label:   protocol.Field[[]string]{Set: true, Value: []string{"WLAN 已关闭"}},
-				Actions: protocol.Field[[]protocol.Action]{Set: true, Value: []protocol.Action{protocol.ActionTap}},
-			},
-		},
-		Add:      []*protocol.ReadNode{add},
-		Remove:   []string{"n16"},
-		Children: map[string][]string{"n5": {"n6", "n9", "n14"}},
-		Replace:  map[string]*protocol.ReadNode{"n12": replace},
-	}
+	n := testNode("n3", protocol.RoleButton, protocol.HiddenBounds())
+	n.Actions = []protocol.Action{protocol.ActionTap}
+	n.Label = []string{"返回"}
+	n.Selected = new(true)
+	group := testNode("n20", protocol.RoleGroup, protocol.HiddenBounds())
+	group.Label = []string{"rest"}
+	child := testNode("n21", protocol.RoleButton, protocol.UnknownBounds())
+	child.Truncated = true
+	child.Label = []string{"更多"}
+	return &protocol.ReadDelta{Format: "delta", Base: "O3", View: protocol.ViewCompact,
+		Updates: []*protocol.ReadNode{n},
+		Children: map[string][]protocol.ReadChild{
+			"n2":  {{Rest: true, Except: []string{"n4"}}, {Node: group, Children: []protocol.ReadChild{{Refs: []string{"n4"}}, {Node: child}}}},
+			"n12": {},
+		}}
 }
 
-const testTreeTextDeltaGolden = `tree v7 delta base=O3 changes=6
+const testTreeTextDeltaGolden = `tree v8 delta base=O3
 
-~ n7 label=["WLAN 已关闭"] actions=["tap"]
-~ n8 checked=false
-+ n14 group
- n15 "移动网络" tap
-- n16
-children n5 = [n6 n9 n14]
-= n12 group
- n91 input "搜索设置" value="" hint="输入关键词" tap
+updates
+ n3 button "返回" selected=true
+
+children n2
+ rest - n4
+ n20 group "rest"
+  refs n4
+  n21 button - "更多" !tap truncated=true
+
+children n12 []
 end tree
 `
 
@@ -315,116 +304,38 @@ func TestTreeTextUsesExtractedEncoderByteForByte(t *testing.T) {
 	}
 }
 
-func TestTreeTextDeltaExplicitValues(t *testing.T) {
-	delta := &protocol.ReadDelta{
-		Format: "delta", Base: "O1", View: protocol.ViewCompact,
-		Set: map[string]protocol.ReadSetNode{
-			"n1": {
-				Label:     protocol.Field[[]string]{Set: true, Value: []string{}},
-				Actions:   protocol.Field[[]protocol.Action]{Set: true, Value: []protocol.Action{}},
-				Bounds:    protocol.Field[protocol.ReadBounds]{Set: true, Value: protocol.UnknownBounds()},
-				Enabled:   protocol.Field[*bool]{Set: true, Value: testBoolPtr(false)},
-				Focused:   protocol.Field[*bool]{Set: true, Value: testBoolPtr(false)},
-				Selected:  protocol.Field[*bool]{Set: true, Value: testBoolPtr(false)},
-				Checked:   protocol.Field[*bool]{Set: true, Value: testBoolPtr(true)},
-				Value:     protocol.Field[*string]{Set: true, Value: testStringPtr("")},
-				Hint:      protocol.Field[*string]{Set: true, Value: testStringPtr("h")},
-				Protected: protocol.Field[*bool]{Set: true, Value: testBoolPtr(false)},
-				Axis:      protocol.Field[*protocol.Axis]{Set: true, Value: testAxisPtr(protocol.AxisY)},
-				Resource:  protocol.Field[*string]{Set: true, Value: testStringPtr("r")},
-			},
-			"n2": {
-				Label:     protocol.Field[[]string]{Set: true},
-				Actions:   protocol.Field[[]protocol.Action]{Set: true},
-				Bounds:    protocol.Field[protocol.ReadBounds]{Set: true, Value: testBounds(1, 2, 3, 4)},
-				Enabled:   protocol.Field[*bool]{Set: true},
-				Focused:   protocol.Field[*bool]{Set: true, Value: testBoolPtr(true)},
-				Selected:  protocol.Field[*bool]{Set: true},
-				Checked:   protocol.Field[*bool]{Set: true},
-				Value:     protocol.Field[*string]{Set: true},
-				Hint:      protocol.Field[*string]{Set: true},
-				Protected: protocol.Field[*bool]{Set: true, Value: testBoolPtr(true)},
-				Axis:      protocol.Field[*protocol.Axis]{Set: true},
-				Resource:  protocol.Field[*string]{Set: true},
-			},
-			"n3": {
-				Bounds: protocol.Field[protocol.ReadBounds]{Set: true, Value: protocol.HiddenBounds()},
-			},
-		},
+func TestTreeTextDeltaOwnDefaultsAndNestedReferences(t *testing.T) {
+	base := testFullTree()
+	base.Root.Children[0].Children[0].TapConfidence = protocol.TapInferred
+	target := testFullTree()
+	group := target.Root.Children[0]
+	group.Children[0].Selected = new(true)
+	nested := testNode("n20", protocol.RoleGroup, protocol.HiddenBounds())
+	nested.Label = []string{"rest"}
+	child := testNode("n21", protocol.RoleButton, protocol.UnknownBounds())
+	child.Label = []string{"更多"}
+	child.Truncated = true
+	nested.Children = []*protocol.ReadNode{group.Children[1], child}
+	group.Children = []*protocol.ReadNode{group.Children[0], group.Children[2], nested}
+	target.Root.Children[1].Children[0].Children = nil
+	text := mustParseDeltaFixture(t, testTreeTextDeltaGolden, "O4")
+	var structured protocol.ReadDelta
+	if err := protocol.Decode([]byte(mustJSON(t, testDelta())), &structured); err != nil {
+		t.Fatal(err)
 	}
-	result := &protocol.Result{Observation: &protocol.Observation{
-		ID: "O9", Tree: &protocol.ReadTreeValue{Delta: delta},
-	}}
-	block := mustRenderTreeText(t, result)
-	for _, want := range []string{
-		"~ n1 label=[] actions=[] bounds=null enabled=false focused=false selected=false checked=true value=\"\" hint=\"h\" protected=false axis=y resource=\"r\"",
-		"~ n2 label=null actions=null bounds=[1,2,3,4] enabled=null focused=true selected=null checked=null value=null hint=null protected=true axis=null resource=null",
-		"~ n3 bounds=hidden",
-		"end tree\n",
-	} {
-		if !strings.Contains(block, want) {
-			t.Fatalf("missing %q in:\n%s", want, block)
+	for _, d := range []*protocol.ReadDelta{text, &structured} {
+		got, err := observation.ReadApply(base, d)
+		if err != nil || !observation.ReadEqual(got, target) || mustJSON(t, got) != mustJSON(t, target) {
+			t.Fatalf("independent reconstruction failed: %v", err)
 		}
-	}
-	parsed := parseDeltaText(t, block)
-	if got, want := mustJSONValue(t, parsed), mustJSONValue(t, delta); !reflect.DeepEqual(got, want) {
-		t.Fatalf("explicit delta did not round-trip:\n got %s\nwant %s", mustJSON(t, got), mustJSON(t, want))
 	}
 }
 
-// TestTreeTextV7SetTruncatedTriState pins the set-line truncation column: an
-// omitted member keeps the baseline value, while both explicit assignments stay
-// visible and null is never an assignment.
-func TestTreeTextV7SetTruncatedTriState(t *testing.T) {
-	for _, raw := range []string{"true", "false"} {
-		ref, set, err := parseV7SetLineValue("~ n2 truncated=" + raw)
-		if err != nil {
-			t.Fatalf("truncated=%s: %v", raw, err)
-		}
-		if ref != "n2" || !set.Truncated.Set || set.Truncated.Value != (raw == "true") {
-			t.Fatalf("truncated=%s parsed as ref=%q field=%+v", raw, ref, set.Truncated)
-		}
-	}
-	for _, raw := range []string{"null", "yes", "True"} {
-		if _, _, err := parseV7SetLineValue("~ n2 truncated=" + raw); err == nil {
-			t.Fatalf("truncated=%q was accepted", raw)
-		}
-	}
-	for _, line := range []string{
-		"~ n2 truncated=true truncated=false",
-		"~ n2 truncated=true resource=\"r\"",
-	} {
-		if _, _, err := parseV7SetLineValue(line); err == nil {
-			t.Fatalf("set line %q was accepted", line)
-		}
-	}
-
-	delta := &protocol.ReadDelta{
-		Format: "delta", Base: "O1", View: protocol.ViewCompact,
-		Set: map[string]protocol.ReadSetNode{
-			"n2": {Truncated: protocol.Field[bool]{Set: true, Value: true}},
-			"n3": {Truncated: protocol.Field[bool]{Set: true, Value: false}},
-		},
-	}
-	block := mustRenderTreeText(t, &protocol.Result{Observation: &protocol.Observation{
-		ID: "O2", Tree: &protocol.ReadTreeValue{Delta: delta},
-	}})
-	for _, want := range []string{"~ n2 truncated=true\n", "~ n3 truncated=false\n"} {
-		if !strings.Contains(block, want) {
-			t.Fatalf("missing %q in:\n%s", want, block)
-		}
-	}
-	parsed := parseDeltaText(t, block)
-	if got, want := mustJSONValue(t, parsed), mustJSONValue(t, delta); !reflect.DeepEqual(got, want) {
-		t.Fatalf("truncated delta did not round-trip:\n got %s\nwant %s", mustJSON(t, got), mustJSON(t, want))
-	}
-}
-
-// TestTreeTextV7TruncatedColumn pins the complete-node truncation column: it
+// TestTreeTextV8TruncatedColumn pins the complete-node truncation column: it
 // sits after resource and before context, only the true fact is written, and a
 // chain definition carrying it always spells its columns instead of using the
 // anonymous shorthand.
-func TestTreeTextV7TruncatedColumn(t *testing.T) {
+func TestTreeTextV8TruncatedColumn(t *testing.T) {
 	root := testNode("n1", protocol.RoleRoot, testBounds(0, 0, 1080, 2400))
 	truncated := testNode("n2", protocol.RoleButton, protocol.HiddenBounds())
 	truncated.Label = []string{"超长标题"}
@@ -466,10 +377,10 @@ func TestTreeTextV7TruncatedColumn(t *testing.T) {
 	}
 }
 
-// TestTreeTextV7TruncatedColumnRejects keeps the complete-node column strict:
+// TestTreeTextV8TruncatedColumnRejects keeps the complete-node column strict:
 // the false default is omitted, the column appears exactly once between
 // resource and context, and null or other values are never spellable.
-func TestTreeTextV7TruncatedColumnRejects(t *testing.T) {
+func TestTreeTextV8TruncatedColumnRejects(t *testing.T) {
 	for _, column := range []string{
 		"button tap truncated=false",
 		"button tap truncated=null",
@@ -478,7 +389,7 @@ func TestTreeTextV7TruncatedColumnRejects(t *testing.T) {
 		"button tap truncated=true resource=\"r\"",
 		"button context truncated=true",
 	} {
-		if _, err := parseV7NodeContent("n2 "+column, nil); err == nil {
+		if _, err := parseV8NodeContent("n2 "+column, nil); err == nil {
 			t.Fatalf("column %q was accepted", column)
 		}
 	}
@@ -498,8 +409,8 @@ func TestTreeTextInspectRejectsTruncatedLabel(t *testing.T) {
 	}
 }
 
-func TestTreeTextV7FieldInverse(t *testing.T) {
-	block := `tree v7 full nodes=2
+func TestTreeTextV8FieldInverse(t *testing.T) {
+	block := `tree v8 full
 
 n1 root 0,0,1080,2400
  n2 group "label @ !tap _72" value="v" hint="h" long_press text swipe enabled=false focused=true selected=null protected=false checked=true axis=both resource="r" context
@@ -534,7 +445,7 @@ end tree
 	}
 }
 
-func TestTreeTextV7DefaultActionInverse(t *testing.T) {
+func TestTreeTextV8DefaultActionInverse(t *testing.T) {
 	cases := []struct {
 		name   string
 		column string
@@ -561,7 +472,7 @@ func TestTreeTextV7DefaultActionInverse(t *testing.T) {
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
-			block := "tree v7 full nodes=2\n\nn1 root 0,0,100,100\n n2 " +
+			block := "tree v8 full\n\nn1 root 0,0,100,100\n n2 " +
 				testCase.column + "\nend tree\n"
 			tree, err := parseFullTreeTextValue(block, "O1")
 			if err != nil {
@@ -582,7 +493,7 @@ func TestTreeTextV7DefaultActionInverse(t *testing.T) {
 		"button !tap !tap",
 	} {
 		t.Run("reject/"+column, func(t *testing.T) {
-			block := "tree v7 full nodes=2\n\nn1 root 0,0,100,100\n n2 " +
+			block := "tree v8 full\n\nn1 root 0,0,100,100\n n2 " +
 				column + "\nend tree\n"
 			if _, err := parseFullTreeTextValue(block, "O1"); err == nil {
 				t.Fatalf("invalid default-action spelling was accepted: %s", column)
@@ -591,7 +502,7 @@ func TestTreeTextV7DefaultActionInverse(t *testing.T) {
 	}
 }
 
-func TestTreeTextV7PreservesDuplicateExplicitActions(t *testing.T) {
+func TestTreeTextV8PreservesDuplicateExplicitActions(t *testing.T) {
 	button := testNode("n2", protocol.RoleButton, protocol.HiddenBounds())
 	button.Actions = []protocol.Action{
 		protocol.ActionTap, protocol.ActionTap, protocol.ActionLongPress,
@@ -625,35 +536,36 @@ func TestTreeTextV7PreservesDuplicateExplicitActions(t *testing.T) {
 	}
 }
 
-func TestTreeTextV7StrictGeometryAndCounts(t *testing.T) {
+func TestTreeTextV8StrictGeometryAndCounts(t *testing.T) {
 	cases := []struct {
 		name  string
 		block string
 	}{
-		{"full-count-too-large", "tree v7 full nodes=3\n\nn1 root 0,0,1,1\n n2 group\nend tree\n"},
-		{"full-count-nonpositive", "tree v7 full nodes=0\n\nn1 root 0,0,1,1\nend tree\n"},
-		{"full-count-leading-zero", "tree v7 full nodes=02\n\nn1 root 0,0,1,1\n n2 group\nend tree\n"},
-		{"duplicate-header-field", "tree v7 full nodes=1 nodes=1\n\nn1 root 0,0,1,1\nend tree\n"},
-		{"old-bracket-geometry", "tree v7 full nodes=1\n\nn1 root [0,0,1,1]\nend tree\n"},
-		{"two-space-indent", "tree v7 full nodes=2\n\nn1 root 0,0,1,1\n  n2 group\nend tree\n"},
-		{"indent-skip", "tree v7 full nodes=2\n\nn1 root 0,0,1,1\n  n2 group\nend tree\n"},
-		{"leading-zero-coordinate", "tree v7 full nodes=1\n\nn1 root 01,0,1,1\nend tree\n"},
-		{"negative-zero-coordinate", "tree v7 full nodes=1\n\nn1 root -0,0,1,1\nend tree\n"},
-		{"reversed-rectangle", "tree v7 full nodes=1\n\nn1 root 2,0,1,1\nend tree\n"},
-		{"duplicate-node-ref", "tree v7 full nodes=2\n\nn1 root 0,0,1,1\n n1 group\nend tree\n"},
-		{"point", "tree v7 full nodes=2\n\nn1 root 0,0,1,1\n n2 button 0,0\nend tree\n"},
-		{"button-rectangle", "tree v7 full nodes=2\n\nn1 root 0,0,1,1\n n2 button 0,0,1,1\nend tree\n"},
-		{"button-at", "tree v7 full nodes=2\n\nn1 root 0,0,1,1\n n2 button @\nend tree\n"},
-		{"hidden-scroll", "tree v7 full nodes=2\n\nn1 root 0,0,1,1\n n2 scroll\nend tree\n"},
-		{"hidden-root", "tree v7 full nodes=1\n\nn1 root\nend tree\n"},
-		{"set-point", "tree v7 delta base=O1 changes=1\n\n~ n2 bounds=[0,0]\nend tree\n"},
-		{"add-point", "tree v7 delta base=O1 changes=1\n\n+ n2 group\n n3 button 0,0\nend tree\n"},
-		{"replace-point", "tree v7 delta base=O1 changes=1\n\n= n2 group\n n3 button 0,0\nend tree\n"},
-		{"orphan-at", "tree v7 full nodes=1\n\nn1 root @\nend tree\n"},
-		{"chain-at", "tree v7 full nodes=3\n\nn1 root 0,0,1,1\n chain [n2 n3] scroll @\nend tree\n"},
-		{"no-delivered-ancestor-at", "tree v7 full nodes=2\n\nn1 root -\n n2 scroll @\nend tree\n"},
-		{"delta-count", "tree v7 delta base=O1 changes=2\n\n~ n2 label=[\"x\"]\nend tree\n"},
-		{"delta-cross-definition-at", "tree v7 delta base=O1 changes=2\n\n+ n2 scroll 0,0,1,1\n+ n3 scroll @\nend tree\n"},
+		{"full-count-too-large", "tree v8 full nodes=3\n\nn1 root 0,0,1,1\n n2 group\nend tree\n"},
+		{"full-count-nonpositive", "tree v8 full nodes=0\n\nn1 root 0,0,1,1\nend tree\n"},
+		{"full-count-leading-zero", "tree v8 full nodes=02\n\nn1 root 0,0,1,1\n n2 group\nend tree\n"},
+		{"duplicate-header-field", "tree v8 full nodes=1\n\nn1 root 0,0,1,1\nend tree\n"},
+		{"old-bracket-geometry", "tree v8 full\n\nn1 root [0,0,1,1]\nend tree\n"},
+		{"two-space-indent", "tree v8 full\n\nn1 root 0,0,1,1\n  n2 group\nend tree\n"},
+		{"indent-skip", "tree v8 full\n\nn1 root 0,0,1,1\n  n2 group\nend tree\n"},
+		{"leading-zero-coordinate", "tree v8 full\n\nn1 root 01,0,1,1\nend tree\n"},
+		{"negative-zero-coordinate", "tree v8 full\n\nn1 root -0,0,1,1\nend tree\n"},
+		{"reversed-rectangle", "tree v8 full\n\nn1 root 2,0,1,1\nend tree\n"},
+		{"duplicate-node-ref", "tree v8 full\n\nn1 root 0,0,1,1\n n1 group\nend tree\n"},
+		{"point", "tree v8 full\n\nn1 root 0,0,1,1\n n2 button 0,0\nend tree\n"},
+		{"button-rectangle", "tree v8 full\n\nn1 root 0,0,1,1\n n2 button 0,0,1,1\nend tree\n"},
+		{"button-at", "tree v8 full\n\nn1 root 0,0,1,1\n n2 button @\nend tree\n"},
+		{"hidden-scroll", "tree v8 full\n\nn1 root 0,0,1,1\n n2 scroll\nend tree\n"},
+		{"hidden-root", "tree v8 full\n\nn1 root\nend tree\n"},
+		{"update-point", "tree v8 delta base=O1\n\nupdates\n n2 button 0,0\nend tree\n"},
+		{"new-point", "tree v8 delta base=O1\n\nchildren n1\n n2 group\n  n3 button 0,0\nend tree\n"},
+		{"short-base", "tree v8 delta base=_1\n\nend tree\n"},
+		{"new-chain", "tree v8 delta base=O1\n\nchildren n1\n chain [n2 n3] view\nend tree\n"},
+		{"orphan-at", "tree v8 full\n\nn1 root @\nend tree\n"},
+		{"chain-at", "tree v8 full\n\nn1 root 0,0,1,1\n chain [n2 n3] scroll @\nend tree\n"},
+		{"no-delivered-ancestor-at", "tree v8 full\n\nn1 root -\n n2 scroll @\nend tree\n"},
+		{"delta-count", "tree v8 delta base=O1 changes=2\n\n~ n2 label=[\"x\"]\nend tree\n"},
+		{"delta-cross-definition-at", "tree v8 delta base=O1\n\nchildren n1\n n2 scroll 0,0,1,1\n n3 scroll @\nend tree\n"},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -664,13 +576,13 @@ func TestTreeTextV7StrictGeometryAndCounts(t *testing.T) {
 				_, err = parseFullTreeTextValue(testCase.block, "O2")
 			}
 			if err == nil {
-				t.Fatalf("invalid v7 tree was accepted:\n%s", testCase.block)
+				t.Fatalf("invalid v8 tree was accepted:\n%s", testCase.block)
 			}
 		})
 	}
 }
 
-func TestTreeTextV7SameBaseIndependentDeltas(t *testing.T) {
+func TestTreeTextV8SameBaseIndependentDeltas(t *testing.T) {
 	baseChild := testNode("n2", protocol.RoleText, protocol.HiddenBounds())
 	baseChild.Label = []string{"base"}
 	baseRoot := testNode("n1", protocol.RoleRoot, testBounds(0, 0, 100, 100))
@@ -678,15 +590,17 @@ func TestTreeTextV7SameBaseIndependentDeltas(t *testing.T) {
 	base := &protocol.ReadTree{
 		Format: "full", Scope: protocol.Scope, View: protocol.ViewCompact, Root: baseRoot,
 	}
-	add := mustParseDeltaFixture(t, `tree v7 delta base=_72 changes=2
+	add := mustParseDeltaFixture(t, `tree v8 delta base=Oabc_72
 
-+ n3 button "added"
-children n1 = [n2 n3]
+children n1
+ rest
+ n3 button "added"
 end tree
 `, "Oabc_76")
-	update := mustParseDeltaFixture(t, `tree v7 delta base=_72 changes=1
+	update := mustParseDeltaFixture(t, `tree v8 delta base=Oabc_72
 
-~ n2 label=["updated"]
+updates
+ n2 "updated"
 end tree
 `, "Oabc_76")
 	if add.Base != "Oabc_72" || update.Base != "Oabc_72" {
@@ -744,7 +658,7 @@ func cloneReadTree(t *testing.T, tree *protocol.ReadTree) *protocol.ReadTree {
 	return &clone
 }
 
-// TestTreeTextChainDefinition pins the v7 explicit chain definition: consecutive
+// TestTreeTextChainDefinition pins the v8 explicit chain definition: consecutive
 // anonymous single-child nodes fold into one definition line whose ref list
 // expands to distinct logical nodes in nodes=. The refs are not re-expanded as
 // separate lines; entries= counts definition lines only.
@@ -769,15 +683,15 @@ func TestTreeTextChainDefinition(t *testing.T) {
 	block := mustRenderTreeText(t, &protocol.Result{Observation: &protocol.Observation{
 		ID: "O5", Tree: &protocol.ReadTreeValue{Full: tree},
 	}})
-	want := "tree v7 full nodes=4\n\n" +
+	want := "tree v8 full\n\n" +
 		"n1 root 0,0,1080,2400\n" +
 		" chain [n2 n3] view\n" +
 		"  n4 \"标题\"\nend tree\n"
 	if block != want {
 		t.Fatalf("chain block mismatch:\n--- got ---\n%s\n--- want ---\n%s", block, want)
 	}
-	if got, want := headerInt(t, parseTreeTextBlock(t, block).header, "nodes"), 4; got != want {
-		t.Fatalf("chain nodes = %d, want %d", got, want)
+	if _, got, err := parseV8Subtree(parseTreeTextBlock(t, block).body, true); err != nil || got != 4 {
+		t.Fatalf("chain nodes=%d, %v", got, err)
 	}
 	parsed := parseFullTreeText(t, block)
 	if got, want := mustJSON(t, parsed), mustJSON(t, tree); got != want {
@@ -785,59 +699,7 @@ func TestTreeTextChainDefinition(t *testing.T) {
 	}
 }
 
-// TestTreeTextLegacyChainTailInDeltaAddAndReplace keeps v7 chain tails bound to
-// the last ref, including inside independent add and replace definitions.
-func TestTreeTextLegacyChainTailInDeltaAddAndReplace(t *testing.T) {
-	addedButton := testNode("n23", protocol.RoleButton, protocol.HiddenBounds())
-	addedButton.Label = []string{"增加"}
-	addedButton.Actions = []protocol.Action{protocol.ActionTap}
-	addedChain := testNode("", protocol.RoleView, protocol.HiddenBounds())
-	addedChain.Chain = []string{"n21", "n22"}
-	addedChain.Children = []*protocol.ReadNode{addedButton}
-	addedRoot := testNode("n20", protocol.RoleView, protocol.HiddenBounds())
-	addedRoot.Children = []*protocol.ReadNode{addedChain}
-
-	replacedText := testNode("n33", protocol.RoleText, protocol.HiddenBounds())
-	replacedText.Label = []string{"替换"}
-	replacedChain := testNode("", protocol.RoleGroup, protocol.HiddenBounds())
-	replacedChain.Chain = []string{"n31", "n32"}
-	replacedChain.Children = []*protocol.ReadNode{replacedText}
-	replacedRoot := testNode("n30", protocol.RoleGroup, protocol.HiddenBounds())
-	replacedRoot.Children = []*protocol.ReadNode{replacedChain}
-
-	delta := &protocol.ReadDelta{
-		Format: "delta", Base: "O1", View: protocol.ViewCompact,
-		Add:     []*protocol.ReadNode{addedRoot},
-		Replace: map[string]*protocol.ReadNode{"n30": replacedRoot},
-	}
-	block := mustRenderTreeText(t, &protocol.Result{Observation: &protocol.Observation{
-		ID: "O2", Tree: &protocol.ReadTreeValue{Delta: delta},
-	}})
-	for _, wanted := range []string{
-		"+ n20\n chain [n21 n22] view\n  n23 button \"增加\"\n",
-		"= n30 group\n chain [n31 n32] group\n  n33 \"替换\"\n",
-	} {
-		if !strings.Contains(block, wanted) {
-			t.Fatalf("legacy chain delta lacks %q:\n%s", wanted, block)
-		}
-	}
-	parsed := parseDeltaText(t, block)
-	if got, want := mustJSON(t, parsed), mustJSON(t, delta); got != want {
-		t.Fatalf("legacy chain delta did not round-trip:\n got %s\nwant %s", got, want)
-	}
-	if len(parsed.Add) != 1 || len(parsed.Add[0].Children) != 1 ||
-		len(parsed.Add[0].Children[0].Chain) != 2 ||
-		len(parsed.Add[0].Children[0].Children) != 1 {
-		t.Fatalf("add chain tail children were not preserved: %#v", parsed.Add)
-	}
-	if replaced := parsed.Replace["n30"]; replaced == nil ||
-		len(replaced.Children) != 1 || len(replaced.Children[0].Chain) != 2 ||
-		len(replaced.Children[0].Children) != 1 {
-		t.Fatalf("replace chain tail children were not preserved: %#v", replaced)
-	}
-}
-
-func TestTreeTextV7OmitsViewRoles(t *testing.T) {
+func TestTreeTextV8OmitsViewRoles(t *testing.T) {
 	cases := []struct {
 		name   string
 		mutate func(*protocol.ReadNode)
@@ -929,7 +791,7 @@ func TestTreeTextV7OmitsViewRoles(t *testing.T) {
 	}
 }
 
-func TestTreeTextV7RoleRecoveryMatrix(t *testing.T) {
+func TestTreeTextV8RoleRecoveryMatrix(t *testing.T) {
 	type firstColumn struct {
 		name             string
 		mutate           func(*protocol.ReadNode)
@@ -1046,7 +908,7 @@ func TestTreeTextV7RoleRecoveryMatrix(t *testing.T) {
 
 // A scroll can reference an ancestor. Hidden or unknown ancestors
 // preserve the nearest rectangle, and a different nearer rectangle shadows it.
-func TestTreeTextV7AtAbbreviation(t *testing.T) {
+func TestTreeTextV8AtAbbreviation(t *testing.T) {
 	root := testNode("n1", protocol.RoleRoot, testBounds(0, 0, 1080, 2400))
 	group := testNode("n2", protocol.RoleGroup, protocol.HiddenBounds())
 	button := testNode("n3", protocol.RoleButton, protocol.HiddenBounds())
@@ -1070,7 +932,7 @@ func TestTreeTextV7AtAbbreviation(t *testing.T) {
 	block := mustRenderTreeText(t, &protocol.Result{Observation: &protocol.Observation{
 		ID: "O1", Tree: &protocol.ReadTreeValue{Full: tree},
 	}})
-	const want = `tree v7 full nodes=11
+	const want = `tree v8 full
 
 n1 root 0,0,1080,2400
  n2 group
@@ -1094,7 +956,7 @@ end tree
 	}
 }
 
-func TestTreeTextV7ChainAndGeometry(t *testing.T) {
+func TestTreeTextV8ChainAndGeometry(t *testing.T) {
 	chainNode := func(refs []string, role protocol.Role, bounds protocol.ReadBounds) *protocol.ReadNode {
 		node := testNode("", role, bounds)
 		node.Chain = refs
@@ -1126,7 +988,7 @@ func TestTreeTextV7ChainAndGeometry(t *testing.T) {
 	block := mustRenderTreeText(t, &protocol.Result{Observation: &protocol.Observation{
 		ID: "O1", Tree: &protocol.ReadTreeValue{Full: tree},
 	}})
-	want := "tree v7 full nodes=18\n\n" +
+	want := "tree v8 full\n\n" +
 		"n1 root 0,0,1080,2400\n" +
 		" chain [n10 n11] view\n" +
 		"  n12 \"child\"\n" +
@@ -1141,9 +1003,8 @@ func TestTreeTextV7ChainAndGeometry(t *testing.T) {
 	if block != want {
 		t.Fatalf("chain rendering mismatch:\n--- got ---\n%s\n--- want ---\n%s", block, want)
 	}
-	parsedBlock := parseTreeTextBlock(t, block)
-	if got, want := headerInt(t, parsedBlock.header, "nodes"), 18; got != want {
-		t.Fatalf("chain nodes = %d, want %d", got, want)
+	if _, got, err := parseV8Subtree(parseTreeTextBlock(t, block).body, true); err != nil || got != 18 {
+		t.Fatalf("chain nodes=%d, %v", got, err)
 	}
 	parsed := parseFullTreeText(t, block)
 	if got, want := mustJSON(t, parsed), mustJSON(t, tree); got != want {
@@ -1151,63 +1012,7 @@ func TestTreeTextV7ChainAndGeometry(t *testing.T) {
 	}
 }
 
-func TestTreeTextV7ChainDelta(t *testing.T) {
-	chainNode := func(refs []string, role protocol.Role, bounds protocol.ReadBounds) *protocol.ReadNode {
-		node := testNode("", role, bounds)
-		node.Chain = refs
-		return node
-	}
-	addRoot := testNode("n50", protocol.RoleGroup, protocol.HiddenBounds())
-	addChain := chainNode([]string{"n51", "n52"}, protocol.RoleView, protocol.HiddenBounds())
-	addChild := testNode("n53", protocol.RoleText, protocol.HiddenBounds())
-	addChild.Label = []string{"moved"}
-	addChain.Children = []*protocol.ReadNode{addChild}
-	addRoot.Children = []*protocol.ReadNode{addChain}
-
-	replaceRoot := testNode("n60", protocol.RoleButton, protocol.HiddenBounds())
-	replaceChain := chainNode([]string{"n61", "n62"}, protocol.RoleGroup, protocol.HiddenBounds())
-	replaceRoot.Children = []*protocol.ReadNode{replaceChain}
-
-	delta := &protocol.ReadDelta{
-		Format: "delta", Base: "O1", View: protocol.ViewCompact,
-		Add:      []*protocol.ReadNode{addRoot},
-		Remove:   []string{"n70"},
-		Children: map[string][]string{"n60": {"n61", "n62"}},
-		Replace:  map[string]*protocol.ReadNode{"n60": replaceRoot},
-	}
-	block := mustRenderTreeText(t, &protocol.Result{Observation: &protocol.Observation{
-		ID: "O2", Tree: &protocol.ReadTreeValue{Delta: delta},
-	}})
-	want := "tree v7 delta base=O1 changes=4\n\n" +
-		"+ n50 group\n" +
-		" chain [n51 n52] view\n" +
-		"  n53 \"moved\"\n" +
-		"- n70\n" +
-		"children n60 = [n61 n62]\n" +
-		"= n60 button !tap\n" +
-		" chain [n61 n62] group\n" +
-		"end tree\n"
-	if block != want {
-		t.Fatalf("delta chain rendering mismatch:\n--- got ---\n%s\n--- want ---\n%s", block, want)
-	}
-	parsed := parseDeltaText(t, block)
-	if got, want := mustJSONValue(t, parsed), mustJSONValue(t, delta); !reflect.DeepEqual(got, want) {
-		t.Fatalf("delta chain definitions did not round-trip:\n got %s\nwant %s", mustJSON(t, got), mustJSON(t, want))
-	}
-	if got := parsed.Add[0].Children[0]; got == nil || !reflect.DeepEqual(got.Chain, []string{"n51", "n52"}) ||
-		len(got.Children) != 1 || got.Children[0].Ref != "n53" {
-		t.Fatalf("add chain lost refs or child ownership: %#v", got)
-	}
-	if got := parsed.Replace["n60"].Children[0]; got == nil ||
-		!reflect.DeepEqual(got.Chain, []string{"n61", "n62"}) {
-		t.Fatalf("replace chain lost refs: %#v", got)
-	}
-	if got, want := headerInt(t, parseTreeTextBlock(t, block).header, "changes"), 4; got != want {
-		t.Fatalf("delta changes = %d, want %d", got, want)
-	}
-}
-
-func TestTreeTextV7CompactBytesWin(t *testing.T) {
+func TestTreeTextV8CompactBytesWin(t *testing.T) {
 	root := testNode("n1", protocol.RoleRoot, testBounds(0, 0, 1080, 2400))
 	view := testNode("n2", protocol.RoleView, protocol.HiddenBounds())
 	text := testNode("n3", protocol.RoleText, protocol.HiddenBounds())
@@ -1225,7 +1030,7 @@ func TestTreeTextV7CompactBytesWin(t *testing.T) {
 		ID: "O1", Tree: &protocol.ReadTreeValue{Full: tree},
 	}})
 	if !strings.Contains(block, "\n chain [n10 n11] view\n") || !strings.Contains(block, "\n n2\n") {
-		t.Fatalf("fixture does not exercise v7 omissions:\n%s", block)
+		t.Fatalf("fixture does not exercise v8 omissions:\n%s", block)
 	}
 	expanded := expandTreeTextRoles(block)
 	if len(block) >= len(expanded) {
@@ -1233,88 +1038,40 @@ func TestTreeTextV7CompactBytesWin(t *testing.T) {
 	}
 }
 
-func TestTreeTextDeltaReplayAndSetPresence(t *testing.T) {
-	baseNode := testNode("n2", protocol.RoleText, protocol.UnknownBounds())
-	baseNode.Label = []string{"base"}
-	baseNode.Value = testStringPtr("keep-value")
-	baseNode.Hint = testStringPtr("keep-hint")
-	baseNode.Axis = protocol.AxisY
-	baseNode.Resource = testStringPtr("keep-resource")
-	baseRoot := testNode("n1", protocol.RoleRoot, testBounds(0, 0, 1080, 2400))
-	baseRoot.Children = []*protocol.ReadNode{baseNode}
-	base := &protocol.ReadTree{Format: "full", Scope: protocol.Scope, View: protocol.ViewCompact, Root: baseRoot}
-
-	addRoot := testNode("n3", protocol.RoleGroup, protocol.HiddenBounds())
-	chain := testNode("", protocol.RoleView, protocol.HiddenBounds())
-	chain.Chain = []string{"n10", "n11"}
-	chainChild := testNode("n12", protocol.RoleText, protocol.HiddenBounds())
-	chainChild.Label = []string{"new"}
-	chain.Children = []*protocol.ReadNode{chainChild}
-	addRoot.Children = []*protocol.ReadNode{chain}
-	delta := &protocol.ReadDelta{
-		Format: "delta", Base: "O1", View: protocol.ViewCompact,
-		Set: map[string]protocol.ReadSetNode{
-			"n2": {
-				Label:   protocol.Field[[]string]{Set: true, Value: []string{}},
-				Actions: protocol.Field[[]protocol.Action]{Set: true, Value: []protocol.Action{}},
-				Bounds:  protocol.Field[protocol.ReadBounds]{Set: true, Value: protocol.HiddenBounds()},
-				Enabled: protocol.Field[*bool]{Set: true, Value: testBoolPtr(false)},
-				Checked: protocol.Field[*bool]{Set: true},
-				Value:   protocol.Field[*string]{Set: true, Value: testStringPtr("")},
-				Resource: protocol.Field[*string]{
-					Set: true,
-				},
-			},
-		},
-		Add:      []*protocol.ReadNode{addRoot},
-		Children: map[string][]string{"n1": {"n2", "n3"}},
-	}
-	block := mustRenderTreeText(t, &protocol.Result{Observation: &protocol.Observation{
-		ID: "O2", Tree: &protocol.ReadTreeValue{Delta: delta},
-	}})
-	if !strings.Contains(block, "~ n2 ") || !strings.Contains(block, " bounds=hidden") {
-		t.Fatalf("hidden assignment must be explicit:\n%s", block)
-	}
-	parsed := parseDeltaText(t, block)
-	if got, want := mustJSONValue(t, parsed), mustJSONValue(t, delta); !reflect.DeepEqual(got, want) {
-		t.Fatalf("delta replay fixture did not round-trip:\n got %s\nwant %s", mustJSON(t, got), mustJSON(t, want))
-	}
-	applied, err := observation.ReadApply(base, parsed)
-	if err != nil {
-		t.Fatalf("ReadApply: %v", err)
-	}
-	logical := observation.UnpackTree(applied)
-	if logical == nil || logical.Root == nil || len(logical.Root.Children) != 2 {
-		t.Fatalf("replayed tree children = %#v", logical)
-	}
-	replayed := logical.Root.Children[0]
-	if replayed.Ref != "n2" {
-		t.Fatalf("replayed first child = %q, want n2", replayed.Ref)
-	}
-	if len(replayed.Label) != 0 || len(replayed.Actions) != 0 {
-		t.Fatalf("empty set values were lost: %#v", replayed)
-	}
-	if replayed.Bounds.Kind != protocol.GeometryHidden {
-		t.Fatalf("hidden assignment was not preserved: %#v", replayed.Bounds)
-	}
-	if replayed.Enabled == nil || *replayed.Enabled {
-		t.Fatalf("enabled=false was not preserved: %#v", replayed.Enabled)
-	}
-	if replayed.Checked != nil {
-		t.Fatalf("checked=null was not preserved: %#v", replayed.Checked)
-	}
-	if replayed.Value == nil || *replayed.Value != "" {
-		t.Fatalf("value=\"\" was not preserved: %#v", replayed.Value)
-	}
-	if replayed.Resource != nil {
-		t.Fatalf("resource=null was not preserved: %#v", replayed.Resource)
-	}
-	if replayed.Hint == nil || *replayed.Hint != "keep-hint" ||
-		replayed.Axis != protocol.AxisY || replayed.Focused == nil || *replayed.Focused {
-		t.Fatalf("unset set fields changed: %#v", replayed)
-	}
-	if len(logical.Root.Children[1].Children) != 1 {
-		t.Fatalf("added chain child ownership changed: %#v", logical.Root.Children[1])
+func TestTreeTextV8RestoreFullDefaults(t *testing.T) {
+	base := testFullTree()
+	n := base.Root.Children[0].Children[0]
+	n.Enabled = new(false)
+	n.Selected = new(true)
+	n.TapConfidence = protocol.TapDeclared
+	n.Resource = new("button")
+	n.Truncated = true
+	for _, tap := range []bool{true, false} {
+		current := cloneReadTree(t, base)
+		row := current.Root.Children[0].Children[0]
+		row.Enabled = new(true)
+		row.Selected = new(false)
+		row.Focused = nil
+		row.Label = nil
+		row.Resource = nil
+		row.Value = new("")
+		row.TapConfidence = ""
+		row.Truncated = false
+		if !tap {
+			row.Actions = nil
+		}
+		d, err := observation.ReadDiff("O3", base, current)
+		if err != nil {
+			t.Fatal(err)
+		}
+		block, ok := treetext.EncodeDelta("O4", d)
+		if !ok || strings.Contains(block, "tap_confidence") || strings.Contains(block, "!tap") == tap {
+			t.Fatalf("bad defaults: %q", block)
+		}
+		got, err := observation.ReadApply(base, parseDeltaText(t, block))
+		if err != nil || mustJSON(t, got) != mustJSON(t, current) {
+			t.Fatalf("defaults did not round trip: %v", err)
+		}
 	}
 }
 
@@ -1446,16 +1203,11 @@ func TestTreeTextRoundTrip(t *testing.T) {
 }
 
 func TestTreeTextCounts(t *testing.T) {
-	full := parseTreeTextBlock(t, testTreeTextFullGolden)
-	if got, want := headerInt(t, full.header, "nodes"), countNodeLines(full.body); got != want {
-		t.Fatalf("full nodes = %d, want %d", got, want)
+	for _, block := range []string{testTreeTextFullGolden, testTreeTextDeltaGolden} {
+		if strings.Contains(parseTreeTextBlock(t, block).header, "s=") {
+			t.Fatal("unexpected compact count")
+		}
 	}
-
-	delta := parseTreeTextBlock(t, testTreeTextDeltaGolden)
-	if got, want := headerInt(t, delta.header, "changes"), countDeltaChanges(delta.body); got != want {
-		t.Fatalf("delta changes = %d, want %d", got, want)
-	}
-
 	query := parseTreeTextBlock(t, testTreeTextInspectQueryGolden)
 	if got, want := headerInt(t, query.header, "nodes"), countInspectNodeLines(query.body); got != want {
 		t.Fatalf("inspect nodes = %d, want %d", got, want)
@@ -1513,20 +1265,20 @@ func TestTreeTextKeepsPreviouslyBoundedBlocks(t *testing.T) {
 		block := mustRenderTreeText(t, &protocol.Result{Observation: &protocol.Observation{
 			ID: "O3", Tree: &protocol.ReadTreeValue{Full: tree},
 		}})
-		assertCompleteTreeText(t, block, "tree v7 full nodes=", "end tree\n", 24*1024)
+		assertCompleteTreeText(t, block, "tree v8 full", "end tree\n", 24*1024)
 	})
 
 	t.Run("delta", func(t *testing.T) {
-		delta := &protocol.ReadDelta{Format: "delta", Base: "O3", View: protocol.ViewCompact, Set: map[string]protocol.ReadSetNode{}}
+		delta := &protocol.ReadDelta{Format: "delta", Base: "O3", View: protocol.ViewCompact}
 		for index := 1; index <= 600; index++ {
-			delta.Set["n"+strconv.Itoa(index)] = protocol.ReadSetNode{
-				Label: protocol.Field[[]string]{Set: true, Value: []string{strings.Repeat("y", 60)}},
-			}
+			row := testNode("n"+strconv.Itoa(index), protocol.RoleText, protocol.HiddenBounds())
+			row.Label = []string{strings.Repeat("y", 60)}
+			delta.Updates = append(delta.Updates, row)
 		}
 		block := mustRenderTreeText(t, &protocol.Result{Observation: &protocol.Observation{
 			ID: "O4", Tree: &protocol.ReadTreeValue{Delta: delta},
 		}})
-		assertCompleteTreeText(t, block, "tree v7 delta base=O3 ", "end tree\n", 24*1024)
+		assertCompleteTreeText(t, block, "tree v8 delta base=O3", "end tree\n", 24*1024)
 	})
 
 	t.Run("inspect", func(t *testing.T) {
@@ -1554,7 +1306,7 @@ func TestTreeTextLargeFixtures(t *testing.T) {
 			ID: "O3", Tree: &protocol.ReadTreeValue{Full: tree},
 		}}
 		block := mustRenderTreeText(t, result)
-		assertCompleteTreeText(t, block, "tree v7 full nodes=", "end tree\n", observationFullBytes)
+		assertCompleteTreeText(t, block, "tree v8 full", "end tree\n", observationFullBytes)
 		if got, want := mustJSON(t, parseFullTreeText(t, block)), mustJSON(t, tree); got != want {
 			t.Fatalf("observation full tree did not round-trip:\n got %s\nwant %s", got, want)
 		}
@@ -1787,11 +1539,7 @@ func TestTreeTextRejectsUnrepresentableMetadata(t *testing.T) {
 			result: &protocol.Result{Observation: &protocol.Observation{
 				ID: "O3", Tree: &protocol.ReadTreeValue{Delta: &protocol.ReadDelta{
 					Format: "delta", Base: "O1", View: protocol.ViewCompact,
-					Set: map[string]protocol.ReadSetNode{
-						"n2": {Actions: protocol.Field[[]protocol.Action]{
-							Set: true, Value: []protocol.Action{protocol.Action("hover")},
-						}},
-					},
+					Updates: []*protocol.ReadNode{{Ref: "n2", Role: protocol.RoleButton, Bounds: protocol.HiddenBounds(), Actions: []protocol.Action{"hover"}}},
 				}},
 			}},
 		},
@@ -1947,12 +1695,11 @@ func TestTreeTextRejectsMalformedRef(t *testing.T) {
 	}})
 
 	cases := []*protocol.ReadDelta{
-		{Format: "delta", Base: "O3", View: protocol.ViewCompact, Set: map[string]protocol.ReadSetNode{"n0": {}}},
-		{Format: "delta", Base: "O3", View: protocol.ViewCompact, Children: map[string][]string{"n 1": {"n2"}}},
-		{Format: "delta", Base: "O3", View: protocol.ViewCompact, Children: map[string][]string{"n1": {"n02"}}},
-		{Format: "delta", Base: "O3", View: protocol.ViewCompact, Add: []*protocol.ReadNode{testNode("n02", protocol.RoleGroup, protocol.UnknownBounds())}},
-		{Format: "delta", Base: "O3", View: protocol.ViewCompact, Remove: []string{"n1\n2"}},
-		{Format: "delta", Base: "O3", View: protocol.ViewCompact, Replace: map[string]*protocol.ReadNode{"n1": testNode("n03", protocol.RoleGroup, protocol.UnknownBounds())}},
+		{Format: "delta", Base: "O3", View: protocol.ViewCompact, Updates: []*protocol.ReadNode{testNode("n0", protocol.RoleView, protocol.HiddenBounds())}},
+		{Format: "delta", Base: "O3", View: protocol.ViewCompact, Children: map[string][]protocol.ReadChild{"n 1": {}}},
+		{Format: "delta", Base: "O3", View: protocol.ViewCompact, Children: map[string][]protocol.ReadChild{"n1": {{Refs: []string{"n02"}}}}},
+		{Format: "delta", Base: "O3", View: protocol.ViewCompact, Children: map[string][]protocol.ReadChild{"n1": {{Node: testNode("n02", protocol.RoleGroup, protocol.UnknownBounds())}}}},
+		{Format: "delta", Base: "O3", View: protocol.ViewCompact, Children: map[string][]protocol.ReadChild{"n1": {{Rest: true, Except: []string{"n1\n2"}}}}},
 	}
 	for index, delta := range cases {
 		t.Run("delta-"+strconv.Itoa(index), func(t *testing.T) {
@@ -2007,7 +1754,7 @@ func TestTreeTextEmptyTree(t *testing.T) {
 	block := mustRenderTreeText(t, &protocol.Result{Observation: &protocol.Observation{
 		ID: "O1", Tree: &protocol.ReadTreeValue{Full: &protocol.ReadTree{Format: "full", Scope: protocol.Scope, View: protocol.ViewCompact, Root: root}},
 	}})
-	want := "tree v7 full nodes=1\n" +
+	want := "tree v8 full\n" +
 		blockSeparator +
 		"n1 root 0,0,1080,2400\nend tree\n"
 	if block != want {
@@ -2018,7 +1765,7 @@ func TestTreeTextEmptyTree(t *testing.T) {
 	block = mustRenderTreeText(t, &protocol.Result{Observation: &protocol.Observation{
 		ID: "O2", Tree: &protocol.ReadTreeValue{Delta: delta},
 	}})
-	want = "tree v7 delta base=O1 changes=0\n" +
+	want = "tree v8 delta base=O1\n" +
 		blockSeparator + "end tree\n"
 	if block != want {
 		t.Fatalf("empty delta block = %q, want %q", block, want)
@@ -2086,25 +1833,25 @@ func TestTextCarriesTreeBlock(t *testing.T) {
 		{
 			name: "start", tool: "start", arguments: `{}`,
 			response: `{"operation_id":"P1","outcome":"executed","session":` + testActiveSessionJSON + `,"observation":` + observation + `}`,
-			header:   "tree v7 full nodes=1",
+			header:   "tree v8 full",
 			trailer:  "end tree\n",
 		},
 		{
 			name: "observe", tool: "observe", arguments: `{"reference":"O1"}`,
 			response: `{"operation_id":"P2","observation":` + observation + `}`,
-			header:   "tree v7 full nodes=1",
+			header:   "tree v8 full",
 			trailer:  "end tree\n",
 		},
 		{
 			name: "observe-delta", tool: "observe", arguments: `{"reference":"O1"}`,
 			response: `{"operation_id":"P2","observation":{"status":"complete","id":"O2","revision":2,"tree":` + testDeltaTreeJSON + `}}`,
-			header:   "tree v7 delta base=O1 changes=0",
+			header:   "tree v8 delta base=O1",
 			trailer:  "end tree\n",
 		},
 		{
 			name: "act", tool: "act", arguments: `{"reference":"O1","operation":{"type":"key","key":"BACK"}}`,
 			response: `{"operation_id":"P2","outcome":"executed","observation":` + observation + `}`,
-			header:   "tree v7 full nodes=1",
+			header:   "tree v8 full",
 			trailer:  "end tree\n",
 		},
 		{
@@ -2112,7 +1859,7 @@ func TestTextCarriesTreeBlock(t *testing.T) {
 			response: `{"operation_id":"P2","outcome":"executed","app":{"kind":"open",` +
 				`"package":"com.example.probe","task_id":42,"display_id":12,"ownership":"owned",` +
 				`"reused":false,"state_preserved":false},"observation":` + observation + `}`,
-			header:  "tree v7 full nodes=1",
+			header:  "tree v8 full",
 			trailer: "end tree\n",
 		},
 		{
@@ -2148,14 +1895,14 @@ func TestTextCarriesTreeBlock(t *testing.T) {
 			if !strings.Contains(text, "\n"+testCase.header+"\n") && !strings.HasPrefix(text, testCase.header+"\n") {
 				t.Fatalf("%s text lacks header %q:\n%s", testCase.name, testCase.header, text)
 			}
-			if strings.Count(text, "\n\ntree v7 ") != 1 && strings.Count(text, "\n\ninspect v4 ") != 1 {
+			if strings.Count(text, "\n\ntree v8 ") != 1 && strings.Count(text, "\n\ninspect v4 ") != 1 {
 				t.Fatalf("%s text does not carry exactly one tree block:\n%s", testCase.name, text)
 			}
 			structured := testStructuredJSON(t, result)
 			switch {
 			case testCase.tool == "inspect":
 				requireTestContains(t, structured, `"scope":"tree"`)
-			case strings.Contains(testCase.header, "tree v7 delta "):
+			case strings.Contains(testCase.header, "tree v8 delta "):
 				requireTestContains(t, structured, `"format":"delta"`)
 			default:
 				requireTestContains(t, structured, `"format":"full"`)
@@ -2166,7 +1913,7 @@ func TestTextCarriesTreeBlock(t *testing.T) {
 
 func TestTreeTextParserVersionGate(t *testing.T) {
 	for _, header := range []string{
-		"tree v7 full nodes=1",
+		"tree v8 full",
 		"inspect v4 scope=tree",
 	} {
 		if err := validateTreeTextHeaderVersion(header); err != nil {
@@ -2174,6 +1921,7 @@ func TestTreeTextParserVersionGate(t *testing.T) {
 		}
 	}
 	for _, header := range []string{
+		"tree v7 full nodes=1",
 		"tree v6 full nodes=1",
 		"tree v3 format=full",
 		"tree v2 format=full",
@@ -2208,7 +1956,7 @@ type parsedTreeTextBlock struct {
 	trailer string
 }
 
-// parseTreeTextBlock checks the framed block shape. Ordinary trees use v7;
+// parseTreeTextBlock checks the framed block shape. Ordinary trees use v8;
 // historical inspection material remains inspect v4.
 func parseTreeTextBlock(t *testing.T, block string) parsedTreeTextBlock {
 	t.Helper()
@@ -2238,7 +1986,7 @@ func parseTreeTextBlockValue(block string) (parsedTreeTextBlock, error) {
 	}
 	kind := strings.Join(strings.Split(lines[0], " ")[:2], " ")
 	trailer := "end inspect"
-	if kind == "tree v7" {
+	if kind == "tree v8" {
 		trailer = "end tree"
 	}
 	if lines[len(lines)-1] != trailer {
@@ -2266,7 +2014,7 @@ func validateTreeTextHeaderVersion(header string) error {
 	}
 	kind := tokens[0] + " " + tokens[1]
 	switch kind {
-	case "tree v7":
+	case "tree v8":
 		return nil
 	case "inspect v4":
 		return nil
@@ -2279,23 +2027,23 @@ func validateTreeTextHeaderVersion(header string) error {
 
 func parseHeaderFields(t *testing.T, header string) (string, map[string]string) {
 	t.Helper()
-	if strings.HasPrefix(header, "tree v7 ") {
+	if strings.HasPrefix(header, "tree v8 ") {
 		tokens := strings.Split(header, " ")
-		if len(tokens) < 4 {
-			t.Fatalf("short tree v7 header: %q", header)
+		if len(tokens) < 3 {
+			t.Fatalf("short tree v8 header: %q", header)
 		}
 		fields := map[string]string{}
 		for _, token := range tokens[3:] {
 			key, value, ok := strings.Cut(token, "=")
 			if !ok || key == "" || value == "" || strings.Contains(value, "=") {
-				t.Fatalf("malformed tree v7 field %q", token)
+				t.Fatalf("malformed tree v8 field %q", token)
 			}
 			if _, exists := fields[key]; exists {
-				t.Fatalf("duplicate tree v7 field %q", key)
+				t.Fatalf("duplicate tree v8 field %q", key)
 			}
 			fields[key] = value
 		}
-		return "tree v7", fields
+		return "tree v8", fields
 	}
 	kind, fields, _, err := parseHeaderFieldsValue(header)
 	if err != nil {
@@ -2368,24 +2116,15 @@ func parseFullTreeTextValue(block, currentO string) (*protocol.ReadTree, error) 
 	if err != nil {
 		return nil, err
 	}
-	tokens := strings.Split(parsed.header, " ")
-	if len(tokens) != 4 || tokens[0] != "tree" || tokens[1] != "v7" ||
-		tokens[2] != "full" || !strings.HasPrefix(tokens[3], "nodes=") {
-		return nil, fmt.Errorf("full header fields or order are invalid: %q", parsed.header)
-	}
-	wantNodes, err := parseCanonicalPositive(strings.TrimPrefix(tokens[3], "nodes="))
-	if err != nil {
-		return nil, fmt.Errorf("full nodes: %w", err)
+	if parsed.header != "tree v8 full" {
+		return nil, fmt.Errorf("invalid full header")
 	}
 	if currentO != "" && !validTreeTextObservationID(currentO) {
 		return nil, fmt.Errorf("tree has no readable current observation id")
 	}
-	root, nodes, err := parseV7Subtree(parsed.body, true)
+	root, _, err := parseV8Subtree(parsed.body, true)
 	if err != nil {
 		return nil, err
-	}
-	if nodes != wantNodes {
-		return nil, fmt.Errorf("full nodes=%d but definitions expand to %d", wantNodes, nodes)
 	}
 	return &protocol.ReadTree{
 		Format: "full",
@@ -2400,61 +2139,107 @@ func parseDeltaTextValue(block, currentO string) (*protocol.ReadDelta, error) {
 	if err != nil {
 		return nil, err
 	}
-	tokens := strings.Split(parsed.header, " ")
-	if len(tokens) != 5 || tokens[0] != "tree" || tokens[1] != "v7" ||
-		tokens[2] != "delta" || !strings.HasPrefix(tokens[3], "base=") ||
-		!strings.HasPrefix(tokens[4], "changes=") {
-		return nil, fmt.Errorf("delta header fields or order are invalid: %q", parsed.header)
+	base, ok := strings.CutPrefix(parsed.header, "tree v8 delta base=")
+	if !ok || !validTreeTextObservationID(base) || (currentO != "" && !validTreeTextObservationID(currentO)) {
+		return nil, fmt.Errorf("invalid delta header")
 	}
-	wantChanges, err := parseCanonicalNatural(strings.TrimPrefix(tokens[4], "changes="))
-	if err != nil {
-		return nil, fmt.Errorf("delta changes: %w", err)
+	d := &protocol.ReadDelta{Format: "delta", Base: base, View: protocol.ViewCompact}
+	lines := parsed.body
+	var previous string
+	for len(lines) > 0 {
+		header := lines[0]
+		lines = lines[1:]
+		end := 0
+		for end < len(lines) && lines[end] != "" {
+			end++
+		}
+		rows := lines[:end]
+		lines = lines[end:]
+		if len(lines) > 0 {
+			lines = lines[1:]
+			if len(lines) == 0 {
+				return nil, fmt.Errorf("trailing blank line")
+			}
+		}
+		if header == "updates" {
+			if len(rows) == 0 || d.Children != nil || d.Updates != nil {
+				return nil, fmt.Errorf("misplaced updates")
+			}
+			for _, line := range rows {
+				if !strings.HasPrefix(line, " ") || strings.HasPrefix(line, "  ") {
+					return nil, fmt.Errorf("invalid update indent")
+				}
+				node, err := parseV8NodeContent(line[1:], nil)
+				if err != nil {
+					return nil, err
+				}
+				d.Updates = append(d.Updates, node)
+			}
+			continue
+		}
+		parent, ok := strings.CutPrefix(header, "children ")
+		parent, empty := strings.CutSuffix(parent, " []")
+		if !ok || !protocol.ValidPublicRef(parent) || empty != (len(rows) == 0) || previous != "" && !protocol.LessPublicRef(previous, parent) {
+			return nil, fmt.Errorf("invalid parent block")
+		}
+		previous = parent
+		if d.Children == nil {
+			d.Children = map[string][]protocol.ReadChild{}
+		}
+		list := []protocol.ReadChild{}
+		if !empty {
+			list, err = parseDeltaRows(&rows, 1, nil)
+			if err != nil || len(rows) != 0 {
+				return nil, fmt.Errorf("invalid list: %v", err)
+			}
+		}
+		d.Children[parent] = list
 	}
-	base, err := expandTreeTextBase(currentO, strings.TrimPrefix(tokens[3], "base="))
-	if err != nil {
-		return nil, err
+	return d, d.Validate()
+}
+
+// Parse each definition with its own ancestry, independent of the encoder.
+func parseDeltaRows(rows *[]string, depth int, ancestors []v8Ancestor) ([]protocol.ReadChild, error) {
+	var list []protocol.ReadChild
+	for len(*rows) > 0 {
+		line := (*rows)[0]
+		content := strings.TrimLeft(line, " ")
+		indent := len(line) - len(content)
+		if indent < depth {
+			break
+		}
+		if indent != depth {
+			return nil, fmt.Errorf("skipped indentation")
+		}
+		*rows = (*rows)[1:]
+		var item protocol.ReadChild
+		switch {
+		case strings.HasPrefix(content, "refs "):
+			item.Refs = strings.Split(content[5:], " ")
+		case content == "rest":
+			item.Rest = true
+		case strings.HasPrefix(content, "rest - "):
+			item.Rest = true
+			item.Except = strings.Split(content[7:], " ")
+		default:
+			node, err := parseV8NodeContent(content, ancestors)
+			if err != nil {
+				return nil, err
+			}
+			item.Node = node
+			item.Children, err = parseDeltaRows(rows, depth+1, append(ancestors, v8Ancestor{depth: depth, bounds: node.Bounds}))
+			if err != nil {
+				return nil, err
+			}
+		}
+		list = append(list, item)
 	}
-	delta, changes, err := parseV7DeltaBody(parsed.body, base)
-	if err != nil {
-		return nil, err
-	}
-	if changes != wantChanges {
-		return nil, fmt.Errorf("delta changes=%d but body has %d declarations", wantChanges, changes)
-	}
-	return delta, nil
+	return list, nil
 }
 
 func validTreeTextObservationID(id string) bool {
 	return len(id) > 1 && len(id) <= protocol.MaxReferenceLen &&
 		id[0] == 'O' && resultToken(id)
-}
-
-func expandTreeTextBase(currentO, encoded string) (string, error) {
-	if !strings.HasPrefix(encoded, "_") {
-		if !validTreeTextObservationID(encoded) {
-			return "", fmt.Errorf("invalid full base %q", encoded)
-		}
-		return encoded, nil
-	}
-	sequence := strings.TrimPrefix(encoded, "_")
-	if _, err := parseCanonicalUint64(sequence); err != nil {
-		return "", fmt.Errorf("invalid short base %q", encoded)
-	}
-	if !validTreeTextObservationID(currentO) {
-		return "", fmt.Errorf("short base %q has no current observation id", encoded)
-	}
-	at := strings.LastIndexByte(currentO, '_')
-	if at <= 1 || currentO[0] != 'O' {
-		return "", fmt.Errorf("short base %q cannot be completed from %q", encoded, currentO)
-	}
-	if _, err := parseCanonicalUint64(currentO[at+1:]); err != nil {
-		return "", fmt.Errorf("short base %q cannot be completed from %q", encoded, currentO)
-	}
-	expanded := currentO[:at+1] + sequence
-	if len(expanded) > protocol.MaxReferenceLen || !resultToken(expanded) {
-		return "", fmt.Errorf("completed base is not a readable observation id")
-	}
-	return expanded, nil
 }
 
 func parseCanonicalNatural(raw string) (int, error) {
@@ -2496,109 +2281,12 @@ func parseCanonicalUint64(raw string) (uint64, error) {
 	return value, nil
 }
 
-func parseV7DeltaBody(lines []string, base string) (*protocol.ReadDelta, int, error) {
-	delta := &protocol.ReadDelta{Format: "delta", Base: base, View: protocol.ViewCompact}
-	seenAdd := map[string]bool{}
-	changes := 0
-	for index := 0; index < len(lines); {
-		line := lines[index]
-		if line == "" {
-			return nil, 0, fmt.Errorf("delta body contains a blank line")
-		}
-		if strings.HasPrefix(line, "~ ") {
-			ref, set, err := parseV7SetLineValue(line)
-			if err != nil {
-				return nil, 0, err
-			}
-			if delta.Set == nil {
-				delta.Set = map[string]protocol.ReadSetNode{}
-			}
-			if _, exists := delta.Set[ref]; exists {
-				return nil, 0, fmt.Errorf("duplicate set ref %q", ref)
-			}
-			delta.Set[ref] = set
-			changes++
-			index++
-			continue
-		}
-		if strings.HasPrefix(line, "+ ") || strings.HasPrefix(line, "= ") {
-			prefix := line[:2]
-			subtree := []string{line[2:]}
-			index++
-			for index < len(lines) && strings.HasPrefix(lines[index], " ") {
-				subtree = append(subtree, lines[index])
-				index++
-			}
-			root, _, err := parseV7Subtree(subtree, false)
-			if err != nil {
-				return nil, 0, err
-			}
-			if prefix == "+ " {
-				if root.IsChain() {
-					return nil, 0, fmt.Errorf("add definitions must have an ordinary root ref")
-				}
-				if seenAdd[root.Ref] {
-					return nil, 0, fmt.Errorf("duplicate add root %q", root.Ref)
-				}
-				seenAdd[root.Ref] = true
-				delta.Add = append(delta.Add, root)
-			} else {
-				if root.IsChain() {
-					return nil, 0, fmt.Errorf("replace definitions must have an ordinary root ref")
-				}
-				if delta.Replace == nil {
-					delta.Replace = map[string]*protocol.ReadNode{}
-				}
-				if _, exists := delta.Replace[root.Ref]; exists {
-					return nil, 0, fmt.Errorf("duplicate replace ref %q", root.Ref)
-				}
-				delta.Replace[root.Ref] = root
-			}
-			changes++
-			continue
-		}
-		if strings.HasPrefix(line, "- ") {
-			ref := strings.TrimPrefix(line, "- ")
-			if !protocol.ValidPublicRef(ref) {
-				return nil, 0, fmt.Errorf("invalid remove ref %q", ref)
-			}
-			for _, existing := range delta.Remove {
-				if existing == ref {
-					return nil, 0, fmt.Errorf("duplicate remove ref %q", ref)
-				}
-			}
-			delta.Remove = append(delta.Remove, ref)
-			changes++
-			index++
-			continue
-		}
-		if strings.HasPrefix(line, "children ") {
-			ref, children, err := parseChildrenLineValue(line)
-			if err != nil {
-				return nil, 0, err
-			}
-			if delta.Children == nil {
-				delta.Children = map[string][]string{}
-			}
-			if _, exists := delta.Children[ref]; exists {
-				return nil, 0, fmt.Errorf("duplicate children ref %q", ref)
-			}
-			delta.Children[ref] = children
-			changes++
-			index++
-			continue
-		}
-		return nil, 0, fmt.Errorf("unexpected delta line %q", line)
-	}
-	return delta, changes, nil
-}
-
-type v7Ancestor struct {
+type v8Ancestor struct {
 	depth  int
 	bounds protocol.ReadBounds
 }
 
-func parseV7Subtree(lines []string, requireRoot bool) (*protocol.ReadNode, int, error) {
+func parseV8Subtree(lines []string, requireRoot bool) (*protocol.ReadNode, int, error) {
 	if len(lines) == 0 {
 		return nil, 0, fmt.Errorf("definition has no root")
 	}
@@ -2608,7 +2296,7 @@ func parseV7Subtree(lines []string, requireRoot bool) (*protocol.ReadNode, int, 
 	}
 	var root *protocol.ReadNode
 	stack := []pendingNode{}
-	ancestors := []v7Ancestor{}
+	ancestors := []v8Ancestor{}
 	seen := map[string]bool{}
 	logicalNodes := 0
 	previousDepth := -1
@@ -2635,7 +2323,7 @@ func parseV7Subtree(lines []string, requireRoot bool) (*protocol.ReadNode, int, 
 		for len(ancestors) > 0 && ancestors[len(ancestors)-1].depth >= depth {
 			ancestors = ancestors[:len(ancestors)-1]
 		}
-		node, err := parseV7NodeContent(line[depth:], ancestors)
+		node, err := parseV8NodeContent(line[depth:], ancestors)
 		if err != nil {
 			return nil, 0, fmt.Errorf("definition line %d: %w", index+1, err)
 		}
@@ -2663,13 +2351,13 @@ func parseV7Subtree(lines []string, requireRoot bool) (*protocol.ReadNode, int, 
 		}
 		logicalNodes += len(refs)
 		stack = append(stack, pendingNode{depth: depth, node: node})
-		ancestors = append(ancestors, v7Ancestor{depth: depth, bounds: node.Bounds})
+		ancestors = append(ancestors, v8Ancestor{depth: depth, bounds: node.Bounds})
 		previousDepth = depth
 	}
 	return root, logicalNodes, nil
 }
 
-func parseV7NodeContent(content string, ancestors []v7Ancestor) (*protocol.ReadNode, error) {
+func parseV8NodeContent(content string, ancestors []v8Ancestor) (*protocol.ReadNode, error) {
 	tokens, err := tokenizeTreeTextLineStrict(content)
 	if err != nil {
 		return nil, err
@@ -2678,7 +2366,7 @@ func parseV7NodeContent(content string, ancestors []v7Ancestor) (*protocol.ReadN
 		return nil, fmt.Errorf("node line has no columns")
 	}
 	node := &protocol.ReadNode{
-		Label: []string{}, Actions: []protocol.Action{}, Children: []*protocol.ReadNode{},
+		Label: []string{}, Actions: []protocol.Action{}, Children: nil,
 		Enabled: testBoolPtr(true), Focused: testBoolPtr(false),
 		Selected: testBoolPtr(false), Protected: testBoolPtr(false),
 		Checked: testBoolPtr(false), Bounds: protocol.HiddenBounds(),
@@ -2733,7 +2421,7 @@ func parseV7NodeContent(content string, ancestors []v7Ancestor) (*protocol.ReadN
 		return nil, fmt.Errorf("invalid role %q", node.Role)
 	}
 	geometry := ""
-	if index < len(tokens) && isV7GeometryToken(tokens[index]) {
+	if index < len(tokens) && isV8GeometryToken(tokens[index]) {
 		geometry = tokens[index]
 		index++
 	}
@@ -2778,7 +2466,7 @@ func parseV7NodeContent(content string, ancestors []v7Ancestor) (*protocol.ReadN
 	return node, nil
 }
 
-func isV7GeometryToken(token string) bool {
+func isV8GeometryToken(token string) bool {
 	if token == "-" || token == "@" {
 		return true
 	}
@@ -2979,7 +2667,7 @@ func parseNodeTailFields(
 		node.Actions = explicitActions
 		return validateTestGrade(node)
 	}
-	actions, err := restoreV7DefaultActions(node.Role, explicitActions, negated)
+	actions, err := restoreV8DefaultActions(node.Role, explicitActions, negated)
 	if err != nil {
 		return err
 	}
@@ -2994,7 +2682,7 @@ func validateTestGrade(n *protocol.ReadNode) error {
 	return nil
 }
 
-func restoreV7DefaultActions(role protocol.Role, explicit []protocol.Action, negated protocol.Action) ([]protocol.Action, error) {
+func restoreV8DefaultActions(role protocol.Role, explicit []protocol.Action, negated protocol.Action) ([]protocol.Action, error) {
 	defaultAction := protocol.Action("")
 	switch role {
 	case protocol.RoleButton:
@@ -3185,256 +2873,6 @@ func tokenizeTreeTextLineStrict(line string) ([]string, error) {
 	return tokens, nil
 }
 
-func parseV7SetLineValue(line string) (string, protocol.ReadSetNode, error) {
-	if !strings.HasPrefix(line, "~ ") || strings.HasPrefix(line, "~  ") {
-		return "", protocol.ReadSetNode{}, fmt.Errorf("malformed set line %q", line)
-	}
-	tokens, err := tokenizeTreeTextLineStrict(strings.TrimPrefix(line, "~ "))
-	if err != nil {
-		return "", protocol.ReadSetNode{}, err
-	}
-	if len(tokens) < 2 || !protocol.ValidPublicRef(tokens[0]) {
-		return "", protocol.ReadSetNode{}, fmt.Errorf("set line has an invalid ref")
-	}
-	ref := tokens[0]
-	seen := map[string]bool{}
-	lastRank := -1
-	var set protocol.ReadSetNode
-	for _, token := range tokens[1:] {
-		key, raw, ok := strings.Cut(token, "=")
-		if !ok || key == "" || raw == "" {
-			return "", protocol.ReadSetNode{}, fmt.Errorf("malformed set field %q", token)
-		}
-		if seen[key] {
-			return "", protocol.ReadSetNode{}, fmt.Errorf("duplicate set field %q", key)
-		}
-		seen[key] = true
-		rank := -1
-		switch key {
-		case "label":
-			rank = 0
-			values, err := decodeStringArrayOrNull(raw)
-			if err != nil {
-				return "", protocol.ReadSetNode{}, fmt.Errorf("label: %w", err)
-			}
-			set.Label = protocol.Field[[]string]{Set: true, Value: values}
-		case "actions":
-			rank = 1
-			values, err := decodeStringArrayOrNull(raw)
-			if err != nil {
-				return "", protocol.ReadSetNode{}, fmt.Errorf("actions: %w", err)
-			}
-			var actions []protocol.Action
-			if values != nil {
-				actions = make([]protocol.Action, len(values))
-				for index, value := range values {
-					action := protocol.Action(value)
-					if !action.Valid() {
-						return "", protocol.ReadSetNode{}, fmt.Errorf("invalid set action %q", value)
-					}
-					actions[index] = action
-				}
-			}
-			set.Actions = protocol.Field[[]protocol.Action]{Set: true, Value: actions}
-		case "tap_confidence":
-			rank = 2
-			set.TapConfidence.Set = true
-			if raw != "null" {
-				c := protocol.TapConfidence(raw)
-				if !c.Valid() {
-					return "", protocol.ReadSetNode{}, fmt.Errorf("invalid confidence")
-				}
-				set.TapConfidence.Value = &c
-			}
-		case "bounds":
-			rank = 3
-			switch raw {
-			case "null":
-				set.Bounds = protocol.Field[protocol.ReadBounds]{Set: true, Value: protocol.UnknownBounds()}
-			case "hidden":
-				set.Bounds = protocol.Field[protocol.ReadBounds]{Set: true, Value: protocol.HiddenBounds()}
-			default:
-				if len(raw) < 2 || !strings.HasPrefix(raw, "[") || !strings.HasSuffix(raw, "]") {
-					return "", protocol.ReadSetNode{}, fmt.Errorf("set bounds must be bracketed")
-				}
-				inner := strings.TrimSuffix(strings.TrimPrefix(raw, "["), "]")
-				bounds, err := parseBoundsValue(inner)
-				if err != nil {
-					return "", protocol.ReadSetNode{}, err
-				}
-				set.Bounds = protocol.Field[protocol.ReadBounds]{Set: true, Value: protocol.KnownBounds(bounds)}
-			}
-		case "enabled":
-			rank = 4
-			var err error
-			set.Enabled, err = parseOptionalBoolFieldValue(raw)
-			if err != nil {
-				return "", protocol.ReadSetNode{}, err
-			}
-		case "focused":
-			rank = 5
-			var err error
-			set.Focused, err = parseOptionalBoolFieldValue(raw)
-			if err != nil {
-				return "", protocol.ReadSetNode{}, err
-			}
-		case "selected":
-			rank = 6
-			var err error
-			set.Selected, err = parseOptionalBoolFieldValue(raw)
-			if err != nil {
-				return "", protocol.ReadSetNode{}, err
-			}
-		case "checked":
-			rank = 7
-			var err error
-			set.Checked, err = parseOptionalBoolFieldValue(raw)
-			if err != nil {
-				return "", protocol.ReadSetNode{}, err
-			}
-		case "value":
-			rank = 8
-			var err error
-			set.Value, err = parseOptionalStringFieldValue(raw)
-			if err != nil {
-				return "", protocol.ReadSetNode{}, err
-			}
-		case "hint":
-			rank = 9
-			var err error
-			set.Hint, err = parseOptionalStringFieldValue(raw)
-			if err != nil {
-				return "", protocol.ReadSetNode{}, err
-			}
-		case "protected":
-			rank = 10
-			var err error
-			set.Protected, err = parseOptionalBoolFieldValue(raw)
-			if err != nil {
-				return "", protocol.ReadSetNode{}, err
-			}
-		case "axis":
-			rank = 11
-			if raw == "null" {
-				set.Axis = protocol.Field[*protocol.Axis]{Set: true}
-			} else {
-				axis := protocol.Axis(raw)
-				if !axis.Valid() {
-					return "", protocol.ReadSetNode{}, fmt.Errorf("invalid set axis %q", raw)
-				}
-				set.Axis = protocol.Field[*protocol.Axis]{Set: true, Value: &axis}
-			}
-		case "resource":
-			rank = 12
-			var err error
-			set.Resource, err = parseOptionalStringFieldValue(raw)
-			if err != nil {
-				return "", protocol.ReadSetNode{}, err
-			}
-		case "truncated":
-			// A set assignment keeps all three truncation states: an omitted
-			// member keeps the baseline value while an explicit false and true
-			// stay visible. null is never a legal assignment.
-			rank = 13
-			value, err := parseRequiredBoolFieldValue(raw)
-			if err != nil {
-				return "", protocol.ReadSetNode{}, err
-			}
-			set.Truncated = value
-		default:
-			return "", protocol.ReadSetNode{}, fmt.Errorf("unexpected set field %q", key)
-		}
-		if rank < lastRank {
-			return "", protocol.ReadSetNode{}, fmt.Errorf("set fields are out of order at %q", key)
-		}
-		lastRank = rank
-		if key != "label" && key != "actions" && key != "tap_confidence" && key != "bounds" &&
-			key != "enabled" && key != "focused" && key != "selected" &&
-			key != "checked" && key != "value" && key != "hint" &&
-			key != "protected" && key != "axis" && key != "resource" &&
-			key != "truncated" {
-			return "", protocol.ReadSetNode{}, fmt.Errorf("unexpected set field %q", key)
-		}
-	}
-	return ref, set, nil
-}
-
-func decodeStringArrayOrNull(raw string) ([]string, error) {
-	if raw == "null" {
-		return nil, nil
-	}
-	decoder := json.NewDecoder(strings.NewReader(raw))
-	var values []string
-	if err := decoder.Decode(&values); err != nil {
-		return nil, err
-	}
-	var extra any
-	if err := decoder.Decode(&extra); err != io.EOF {
-		return nil, fmt.Errorf("array has a second JSON value")
-	}
-	return values, nil
-}
-
-func parseOptionalBoolFieldValue(raw string) (protocol.Field[*bool], error) {
-	value, err := decodeTriBool(raw)
-	if err != nil {
-		return protocol.Field[*bool]{}, err
-	}
-	return protocol.Field[*bool]{Set: true, Value: value}, nil
-}
-
-// parseRequiredBoolFieldValue decodes one explicit true/false assignment. It is
-// used by the explicitly three-state members such as truncated, where an omitted
-// member means "keep" and null is not an assignment.
-func parseRequiredBoolFieldValue(raw string) (protocol.Field[bool], error) {
-	switch raw {
-	case "true":
-		return protocol.Field[bool]{Set: true, Value: true}, nil
-	case "false":
-		return protocol.Field[bool]{Set: true, Value: false}, nil
-	default:
-		return protocol.Field[bool]{}, fmt.Errorf("%q is not true or false", raw)
-	}
-}
-
-func parseOptionalStringFieldValue(raw string) (protocol.Field[*string], error) {
-	value, err := decodeNullableJSONString(raw)
-	if err != nil {
-		return protocol.Field[*string]{}, err
-	}
-	return protocol.Field[*string]{Set: true, Value: value}, nil
-}
-
-func parseChildrenLineValue(line string) (string, []string, error) {
-	if !strings.HasPrefix(line, "children ") {
-		return "", nil, fmt.Errorf("malformed children line %q", line)
-	}
-	rest := strings.TrimPrefix(line, "children ")
-	separator := " = ["
-	at := strings.Index(rest, separator)
-	if at < 0 || !strings.HasSuffix(rest, "]") || strings.Contains(rest[:at], " ") {
-		return "", nil, fmt.Errorf("malformed children line %q", line)
-	}
-	ref := rest[:at]
-	if !protocol.ValidPublicRef(ref) {
-		return "", nil, fmt.Errorf("invalid children ref %q", ref)
-	}
-	inside := strings.TrimSuffix(rest[at+len(separator):], "]")
-	if inside == "" {
-		return ref, []string{}, nil
-	}
-	if strings.Contains(inside, "  ") || strings.TrimSpace(inside) != inside {
-		return "", nil, fmt.Errorf("children refs use non-canonical spacing")
-	}
-	children := strings.Split(inside, " ")
-	for _, child := range children {
-		if !protocol.ValidPublicRef(child) {
-			return "", nil, fmt.Errorf("invalid child ref %q", child)
-		}
-	}
-	return ref, children, nil
-}
-
 func parseInspectionText(t *testing.T, block string) *protocol.InspectionView {
 	t.Helper()
 	view, err := parseInspectionTextValue(block)
@@ -3485,7 +2923,7 @@ func parseInspectionTextValue(block string) (*protocol.InspectionView, error) {
 			return nil, err
 		}
 		view.Tree.Root = root
-		if err := validateInspectV4Counts(fields, nodes, countNodeLines(parsed.body)); err != nil {
+		if err := validateInspectV4Counts(fields, nodes, len(parsed.body)); err != nil {
 			return nil, err
 		}
 	case "subtree":
@@ -3505,7 +2943,7 @@ func parseInspectionTextValue(block string) (*protocol.InspectionView, error) {
 		if root == nil || root.Ref != fields["root"] {
 			return nil, fmt.Errorf("inspect subtree root does not match header")
 		}
-		if err := validateInspectV4Counts(fields, nodes, countNodeLines(parsed.body)); err != nil {
+		if err := validateInspectV4Counts(fields, nodes, len(parsed.body)); err != nil {
 			return nil, err
 		}
 	case "query":
@@ -3634,7 +3072,7 @@ func parseInspectV4NodeContent(content string) (*protocol.ReadNode, error) {
 		return nil, fmt.Errorf("inspect node has no columns")
 	}
 	node := &protocol.ReadNode{
-		Label: []string{}, Actions: []protocol.Action{}, Children: []*protocol.ReadNode{},
+		Label: []string{}, Actions: []protocol.Action{}, Children: nil,
 		Bounds: protocol.HiddenBounds(), Enabled: testBoolPtr(true),
 		Focused: testBoolPtr(false), Selected: testBoolPtr(false),
 		Protected: testBoolPtr(false), Checked: testBoolPtr(false),
@@ -3900,31 +3338,6 @@ func mustJSONValue(t *testing.T, value any) any {
 	return decoded
 }
 
-func countNodeLines(lines []string) int {
-	count := 0
-	for _, line := range lines {
-		if line != "" {
-			count++
-		}
-	}
-	return count
-}
-
-func countDeltaChanges(lines []string) int {
-	count := 0
-	for _, line := range lines {
-		switch {
-		case strings.HasPrefix(line, "~ "),
-			strings.HasPrefix(line, "+ "),
-			strings.HasPrefix(line, "- "),
-			strings.HasPrefix(line, "= "),
-			strings.HasPrefix(line, "children "):
-			count++
-		}
-	}
-	return count
-}
-
 func countInspectNodeLines(lines []string) int {
 	count := 0
 	for _, line := range lines {
@@ -4081,7 +3494,7 @@ func TestTreeTextReflectsCompactBoundsPolicy(t *testing.T) {
 			ID: "O2", Tree: &protocol.ReadTreeValue{Delta: delta},
 		},
 	})
-	if deltaBlock != "tree v7 delta base=O1 changes=0\n\nend tree\n" {
+	if deltaBlock != "tree v8 delta base=O1\n\nend tree\n" {
 		t.Fatalf("ordinary size change produced a delta:\n%s", deltaBlock)
 	}
 }
@@ -4100,15 +3513,10 @@ func TestTreeTextTapConfidence(t *testing.T) {
 		t.Fatal("grade without explicit tap")
 	}
 	for _, line := range []string{"n2 button tap_confidence=declared", "n2 tap tap_confidence=inferred"} {
-		node, err := parseV7NodeContent(line, nil)
+		node, err := parseV8NodeContent(line, nil)
 		if err != nil || node.TapConfidence == "" {
 			t.Fatalf("%s %v", line, err)
 		}
 	}
-	for _, line := range []string{"~ n2 tap_confidence=native", "~ n2 actions=[] tap_confidence=null", "~ n2 actions=[\"tap\"] tap_confidence=inferred bounds=hidden"} {
-		_, set, err := parseV7SetLineValue(line)
-		if err != nil || !set.TapConfidence.Set {
-			t.Fatalf("%s %v", line, err)
-		}
-	}
+
 }

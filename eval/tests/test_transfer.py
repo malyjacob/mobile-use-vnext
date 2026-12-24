@@ -44,8 +44,11 @@ def test_compact_history_keeps_detailed_positions_for_each_observation():
     with fixture() as (_, ask):
         scene = Scene("T02", ask)
         observed = scene.initial()
-        assert "tree v7 full nodes=4\n\nn1 root 0,0,640,640" in observed
-        assert observed.count("tree v7 delta base=_1") == 2
+        assert "tree v8 full\n\nn1 root 0,0,640,640" in observed
+        assert observed.count("tree v8 delta base=O1000_1") == 2
+        _, first, second = observed.split("tree v8 delta base=O1000_1")
+        assert first.startswith('\n\nupdates\n n3 button "预约东区"\n n4 button "预约西区"\nend tree')
+        assert second == '\n\nupdates\n n2 "开放预约"\nend tree'
         assert ' n3 button "预约西区"' in observed
         assert "320," not in observed
         for ref, label, west in [(O2, "预约东区", "n4 button [211,361,430,440]"),

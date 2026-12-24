@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item type="id" name="resource_outer_words" />
+    <item type="id" name="resource_inner_words" />
+    <item type="id" name="resource_outer_time" />
+    <item type="id" name="resource_inner_time" />
+    <item type="id" name="resource_number" />
+</resources>

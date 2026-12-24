@@ -229,16 +229,16 @@ Reading nodes:
 - @ matches the nearest ancestor with bounds. - means unknown geometry.
 - button, input, and scroll imply tap, text, and swipe respectively.
 - !tap, !text, and !swipe indicate missing capabilities.
-- tap_confidence grades a node's own tap. On a full node with tap, omission means native (reported clickable). declared means the app advertises a click. inferred means the layout suggests a tap. Nodes without tap have no grade. All three can receive bubbled taps.
+- tap_confidence grades a node's own tap. On every row with tap, omission means native (reported clickable). declared means the app advertises a click. inferred means the layout suggests a tap. Nodes without tap have no grade. All three can receive bubbled taps.
 - Use inspect(node="n<ref>") or inspect(query="...") on the same O for detailed bounds, ambiguous positions, or truncated text.
 
-Reading tree updates:
-- A full tree is a complete baseline.
-- Apply each delta independently to the full tree identified by base. Never stack deltas onto previous deltas.
-- ~ updates fields, + adds, - removes, children updates child ordering, and = replaces.
-- In ~, a missing tap_confidence keeps the baseline grade. native explicitly restores it and null clears it when tap goes away.
-- base=_72 is display shorthand only. Use the complete O... in tool requests.
-- Keep full=false by default. Request observe(full=true) when the required baseline is missing from your context.
+Reading tree v8 updates:
+- Read each delta independently against the full O named by base. Never stack deltas. Keep full=false by default. If that full is missing, request observe(full=true). Use the latest ready O for input.
+- Each row under updates replaces all own fields of an existing node using full-node defaults. Omitted selected means false and omitted enabled means true. Keep its children unless a children block changes them.
+- A children block gives the final ordered list. [] clears it. Ordinary rows there define new nodes. Use refs to reuse existing nodes, even under a new parent. @ can only refer to an ancestor within the same definition.
+- rest inserts the remaining original children in order, excluding direct refs anywhere in this list. rest - n12 n13 also excludes n12 and n13. Without rest, keep only the listed children. Read all blocks together before deciding which nodes disappeared.
+- An empty delta matches its named full. Check end tree and end result before acting.
+- A card and its child can be separate targets. The title does not explain an unlabeled child. Resource names may be omitted. Check the target with inspect on that O.
 
 Read changes after act:
 - tree_change describes accessibility content: unchanged (both trees match input O), detail_only (only compact tree matches), matched_base (screen returned to an earlier named full baseline, not unchanged from the last O). The screen may still look different.

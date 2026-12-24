@@ -360,8 +360,8 @@ func TestCompactGeometryIgnoresOrdinaryMovementAndResize(t *testing.T) {
 		after.Checked = readBool(true)
 		changed := ProjectCompactTree(afterTree)
 		next := mustReadRoundTrip(t, mustReadDelta(t, "O1", base, changed))
-		set := next.Set["n2"]
-		if next.Base != "O1" || !set.Checked.Set || set.Checked.Value == nil || !*set.Checked.Value || set.Bounds.Set {
+		node := readUpdate(t, next, "n2")
+		if next.Base != "O1" || node.Checked == nil || !*node.Checked || node.Bounds.Kind != protocol.GeometryHidden {
 			t.Fatal("movement with a state change must report the state and omit bounds")
 		}
 		mustReadApplyEqual(t, base, next, changed)

@@ -2,7 +2,7 @@
 
 `eval/` 提供面向真实大模型的 **全虚拟屏端到端（E2E）基准套件**，基于官方 [Inspect AI](https://inspect.aisi.org.uk/)（`inspect-ai==0.3.295`、`mcp==2.3.0`，Python `>=3.13,<3.14`）与 5 款固定版本开源 Android 应用，经由 ADB 端口转发接入手机端 Streamable HTTP MCP 服务（`127.0.0.1:18883/mcp`）。
 
-套件在**主机侧**独立运行，不改动手机端 `device-service`、`device-mcp`、控制 App（`com.mobileuse.vnext`）或接口契约（发行版本 `0.89.0`、契约号 `64`）。全部 15 道任务严格在虚拟屏模式（`mode=virtual`）下执行，使用程序可判定的硬 Oracle 判分，并从 `.eval` 会话日志聚合白名单过程指标。
+套件在**主机侧**独立运行，不改动手机端 `device-service`、`device-mcp`、控制 App（`com.mobileuse.vnext`）或接口契约（发行版本 `0.90.0`、契约号 `65`）。全部 15 道任务严格在虚拟屏模式（`mode=virtual`）下执行，使用程序可判定的硬 Oracle 判分，并从 `.eval` 会话日志聚合白名单过程指标。
 
 > - **服务安装、端口转发与健康检查**：见 **[运行手册](runbook.md)**；
 > - **MCP / HTTP 接入、结果模式与错误恢复**：见 **[Agent 接入指南](integration.md)** 与 **[MCP 入口](mcp.md)**；
@@ -256,7 +256,7 @@ $env:MOBILE_USE_MCP_TOKEN = "<控制 App 接入密钥>"
   - `total_tool_calls` 与全部 14 个 MCP 工具调用次数分布；
   - `working_time_s`、`total_time_s` 与 Token 消耗（`input_tokens`、`output_tokens`、`total_tokens`、`cached_tokens`、`reasoning_tokens`）；
   - 从 `result v4` 文本与 `ToolError` 提取的语义错误码及对齐 [internal/protocol/errors.go](../internal/protocol/errors.go) 的 HTTP 状态桶计数（`409`/`422`/`503`/`504`）；
-  - `auto_recovery_total` 与各恢复策略计数、`watch_calls`、`act_watch_calls` 与 `act_watch_status_counts`、`snap_calls`、`image_true_calls`、`full_tree_count`/`delta_tree_count`、`agent_called_end` 比例（普通题未调 `end` 时由 `on_sample_end` 自动处理 `end_refused_borrowed` 后兜底收尾，仅记录指标而不影响普通题 Pass；`V02` 将 `agent_called_end == true` 作为硬判据）。
+  - `auto_recovery_total` 与各恢复策略计数、`watch_calls`、`act_watch_calls` 与 `act_watch_status_counts`、`snap_calls`、`image_true_calls`、按 `tree v8` 的 full 与 delta 块头分别统计的 `full_tree_count`/`delta_tree_count`、`agent_called_end` 比例（普通题未调 `end` 时由 `on_sample_end` 自动处理 `end_refused_borrowed` 后兜底收尾，仅记录指标而不影响普通题 Pass；`V02` 将 `agent_called_end == true` 作为硬判据）。
 
 ---
 
@@ -282,6 +282,8 @@ $env:MOBILE_USE_MCP_TOKEN = "<控制 App 接入密钥>"
 ```
 
 ### 7.3 运行纯离线单元测试
+
+迁移场景中的 T02 使用同一 full 的两份差分。第一份交换目标名称，第二份仅更新标题，目标名称随之恢复为原 full 的值。该场景检查调用方是否独立还原每份差分，与实机 Tasks.org 的 T02 分开判定。空差分也计为一个 delta 块，统计不依赖节点行数或更新条数。
 
 无需连接手机或消耗模型 API，全部 Oracle、轨迹解析、MCP 协议兼容（有会话旧版）、清单策略与反向对照单测可通过以下命令运行：
 

@@ -94,13 +94,14 @@ func TestObservationChangesPreserveNestedHintsAndExtensions(t *testing.T) {
 func TestObservationChangesPreserveDeltaHintStates(t *testing.T) {
 	for _, hint := range []string{"", `,"hint":null`, `,"hint":""`, `,"hint":"Search"`} {
 		body := `{"status":"complete","visual_change":"unchanged","tree":{"format":"delta","base":"O1","view":"compact",` +
-			`"set":{"n2":{"focused":false` + hint + `}}}}`
+			`"updates":[{"ref":"n2","role":"input"` + hint + `}]}}`
 		var o Observation
 		if err := json.Unmarshal([]byte(body), &o); err != nil {
 			t.Fatal(err)
 		}
-		if got := string(marshal(t, &o)); got != body {
-			t.Errorf("delta hint changed: got %s, want %s", got, body)
+		want := strings.Replace(body, `,"hint":null`, "", 1)
+		if got := string(marshal(t, &o)); got != want {
+			t.Errorf("delta hint changed: got %s, want %s", got, want)
 		}
 	}
 }

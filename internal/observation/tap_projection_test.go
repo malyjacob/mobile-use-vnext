@@ -145,13 +145,17 @@ func TestTapDeltaTransitions(t *testing.T) {
 				}
 				for _, raw := range []any{d, rd} {
 					wire, err := protocol.JSON(raw)
-					if err != nil || bytes.Contains(wire, []byte("tap_confidence")) != (a != z) {
+					wantGrade := a != z
+					if raw == rd {
+						wantGrade = !rd.IsEmpty() && (z == protocol.TapDeclared || z == protocol.TapInferred)
+					}
+					if err != nil || bytes.Contains(wire, []byte("tap_confidence")) != wantGrade {
 						t.Fatalf("%s -> %s %s %v", a, z, wire, err)
 					}
-					if a != z && z == "" && !bytes.Contains(wire, []byte(`"tap_confidence":null`)) {
+					if raw == d && a != z && z == "" && !bytes.Contains(wire, []byte(`"tap_confidence":null`)) {
 						t.Fatalf("missing null %s", wire)
 					}
-					if a != z && z == protocol.TapNative && !bytes.Contains(wire, []byte(`"tap_confidence":"native"`)) {
+					if raw == d && a != z && z == protocol.TapNative && !bytes.Contains(wire, []byte(`"tap_confidence":"native"`)) {
 						t.Fatalf("missing native %s", wire)
 					}
 					switch raw.(type) {
@@ -195,17 +199,14 @@ func TestTapDeltaRejectIncomplete(t *testing.T) {
 		rb := ProjectCompactTree(base)
 		before, readBefore := mustJSON(base), mustJSON(rb)
 		var s protocol.SetNode
-		var rs protocol.ReadSetNode
+		var rs protocol.ReadDelta
 		if err := json.Unmarshal([]byte(tc.change), &s); err != nil {
 			t.Fatal(err)
 		}
-		if err := json.Unmarshal([]byte(tc.change), &rs); err != nil {
-			t.Fatal(err)
+		if err := json.Unmarshal([]byte(`{"format":"delta","view":"compact","base":"O1","updates":[`+tc.change+`]}`), &rs); err == nil {
+			t.Fatal("incomplete own row")
 		}
 		if _, err := Apply(base, &protocol.Delta{Format: "delta", Base: "O1", Set: map[string]protocol.SetNode{tc.key: s}}); err == nil {
-			t.Fatal(tc)
-		}
-		if _, err := ReadApply(rb, &protocol.ReadDelta{Format: "delta", View: protocol.ViewCompact, Base: "O1", Set: map[string]protocol.ReadSetNode{tc.key: rs}}); err == nil {
 			t.Fatal(tc)
 		}
 		if !bytes.Equal(before, mustJSON(base)) || !bytes.Equal(readBefore, mustJSON(rb)) {

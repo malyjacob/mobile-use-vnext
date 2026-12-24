@@ -95,7 +95,7 @@ For clients that use `mcpServers`, adapt the field names to your client.
 }
 ```
 
-For direct HTTP, send `POST /api/<tool>` to `http://127.0.0.1:18880` on the phone. On desktop, run `adb forward tcp:18881 tcp:18880` and use `http://127.0.0.1:18881`. Include the same Bearer header and `X-Mobile-Use-Contract: 64`. See the [HTTP contract](docs/interface.md).
+For direct HTTP, send `POST /api/<tool>` to `http://127.0.0.1:18880` on the phone. On desktop, run `adb forward tcp:18881 tcp:18880` and use `http://127.0.0.1:18881`. Include the same Bearer header and `X-Mobile-Use-Contract: 65`. See the [HTTP contract](docs/interface.md).
 
 </details>
 
@@ -168,35 +168,65 @@ Results depend on your agent, model and app. Android and the app decide how much
 
 ### Smaller updates after each action
 
-The agent sees a compact tree of controls with short references like `n2`. After a scroll, the engine can send just the changes. Returning to a familiar page can take just `changes=0` to describe the difference. Use `inspect` to look closer at one branch. For visual details, `snap` can capture the screen, a node, a rectangle, or the top, middle, or bottom band. For example, `{"reference":"O1","node":"n2","strict":true}` checks that the item is still in place before capturing its original area.
+The agent sees a compact tree of controls with short references like `n11`. A card can carry the title and still have a separate, unlabeled button. Check that button with `inspect` on the same observation before using it. This also shows the original text and any resource names omitted from the compact tree.
 
-For taps, check the control and its label together. A full node with `tap` and no `tap_confidence` is `native`. The app advertises a click on a `declared` target. Layout evidence supports an `inferred` target, for example an icon and counter beside two similar buttons. You can target any of them directly or use normal bubbling. Check the resulting state before repeating a tap. A label with no tap of its own has no grade.
+For visual details, `snap` can capture the screen, a node, a rectangle, or the top, middle, or bottom band. For example, `{"reference":"O1","node":"n2","strict":true}` checks that the item is still in place before capturing its original area.
+
+For taps, check the control and its label together. On any node row, including an update, `tap` with no `tap_confidence` means `native`. The app advertises a click on a `declared` target. Layout evidence supports an `inferred` target, for example an icon and counter beside two similar buttons. You can target any of them directly or use normal bubbling. Check the resulting state before repeating a tap. A label with no tap of its own has no grade.
 
 <details>
 <summary>How to read full, delta and matched_base</summary>
 
-These illustrative excerpts show a search field, an edit and a return to the initial state. Each delta refers to its named full tree. Both updates below use `_72`.
+Each delta uses the original full tree named by `base`. Keep that full tree. If you no longer have it, request `observe(full=true)`.
+
+In these three excerpts, the first observation lists seven playlists. The second selects “Morning run”, moves “Reading” under “Favorites” and removes “Travel”. The third returns to the original list.
 
 ```text
-obs O4821_72 fg=com.android.settings#177 at=22:05:11
-tree v7 full nodes=2
+obs O4821_72 fg=com.example.music#177 at=22:05:11
+
+tree v8 full
 
 n1 root 0,0,1080,2400
- n2 input "Search" value=""
+ n10 group "Playlists"
+  n11 button "Morning run"
+  n12 button "Reading"
+  n13 button "Travel"
+  n14 button "Bedtime"
+  n15 button "Commute"
+  n16 button "Afternoon"
+  n17 button "Workout"
 end tree
+```
 
-tree v7 delta base=_72 changes=1
+```text
+obs O4821_73 fg=com.example.music#177 at=22:05:12
 
-~ n2 value="Bluetooth"
+tree v8 delta base=O4821_72
+
+updates
+ n11 button "Morning run" selected=true
+
+children n10
+ rest - n12 n13
+ n20 group "Favorites"
+  refs n12
+  n21 button "Study"
 end tree
+```
 
-obs O4821_74 fg=com.android.settings#177 at=22:05:14 tree_change=matched_base
-tree v7 delta base=_72 changes=0
+```text
+obs O4821_74 fg=com.example.music#177 at=22:05:14 tree_change=matched_base
+
+tree v8 delta base=O4821_72
 
 end tree
 ```
 
-The engine keeps one active baseline and up to four recent full snapshots for 180 seconds. It uses a delta when the encoding is smaller than 80% of a full tree. Node IDs carry over when the engine can match controls confidently.
+Each row in `updates` replaces all of that node’s own fields. A `children` block gives the final order. `rest - n12 n13` keeps the other children of `n10` in order, and `refs n12` places “Reading” under `n20`.
+
+The empty delta in `O4821_74` refers to `O4821_72` again. “Morning run” is unselected and “Travel” is back. Here `matched_base` means the action returned to a known tree. Use the latest ready observation for input.
+
+The engine considers one active baseline and up to four other full trees less than 180 seconds old. It chooses a delta only when its text is smaller than 80% of the corresponding full tree. See the [tree format](docs/mcp.md#33-树块).
 
 </details>
 

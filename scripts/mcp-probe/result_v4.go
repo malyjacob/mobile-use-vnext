@@ -25,18 +25,18 @@ type resultHeader struct {
 // v4Parser accumulates one decoded object. seen enforces the no-duplicate and
 // no-ancestor/child-conflict rules across every line and block.
 type v4Parser struct {
-	object       map[string]any
-	warningLines int
-	seen         map[string]bool
-	header       resultHeader
-	lastRank     int
-	bindings     []treeBaseBinding
-	haveObs      bool
-	obsIDPresent bool
-	obsScreenTok bool
-	sessionSet   bool
-	sessionNull  bool
-	sessionLive  bool
+	object        map[string]any
+	warningLines  int
+	seen          map[string]bool
+	header        resultHeader
+	lastRank      int
+	haveTreeBlock bool
+	haveObs       bool
+	obsIDPresent  bool
+	obsScreenTok  bool
+	sessionSet    bool
+	sessionNull   bool
+	sessionLive   bool
 }
 
 // decodeResultText parses one complete result v4 projection. It rejects a
@@ -154,14 +154,22 @@ func decodeResultText(text string) (*decodedTextResult, *checkError) {
 	if err := json.Unmarshal(encoded, &view); err != nil {
 		return nil, failf("text_result_unusable")
 	}
+	// An empty delta in json v1 has exactly the same members as a parsed
+	// v8 header. Only an actual readable block receives header-only comparison.
+	if !parser.haveTreeBlock && view.Observation != nil && treeFormatOf(view.Observation) == treeDelta {
+		if failure := checkStructuredTree(parser.object); failure != nil {
+			return nil, failure
+		}
+	}
 	if failure := checkCropPaths(parser.object); failure != nil {
 		return nil, failure
 	}
 	return &decodedTextResult{
-		view:    view,
-		isError: !header.Ok,
-		object:  parser.object,
-		header:  *header,
+		haveTreeBlock: parser.haveTreeBlock,
+		view:          view,
+		isError:       !header.Ok,
+		object:        parser.object,
+		header:        *header,
 	}, nil
 }
 
@@ -340,7 +348,8 @@ func (p *v4Parser) decodeBlock(lines []string, start int) (int, *checkError) {
 		if failure := p.enter(15); failure != nil {
 			return 0, failure
 		}
-		return decodeTreeBlock(lines, start, p.object, p.seen, &p.bindings)
+		p.haveTreeBlock = true
+		return decodeTreeBlock(lines, start, p.object, p.seen)
 	case strings.HasPrefix(line, "inspect v4 "):
 		if failure := p.enter(16); failure != nil {
 			return 0, failure
@@ -2145,10 +2154,7 @@ func (p *v4Parser) finish() *checkError {
 		return failf("text_result_outcome_redundant")
 	}
 	if !p.haveObs {
-		if failure := p.checkTreeObservationOwner(); failure != nil {
-			return failure
-		}
-		return resolveTreeBindings(p.object, p.seen, p.obsIDPresent, p.bindings)
+		return p.checkTreeObservationOwner()
 	}
 	screenValue, hasScreen := lookupPath(p.object, []string{"observation", "screen"})
 	screen, screenIsObject := screenValue.(map[string]any)
@@ -2160,16 +2166,12 @@ func (p *v4Parser) finish() *checkError {
 			}
 		}
 	}
-	if failure := p.checkTreeObservationOwner(); failure != nil {
-		return failure
-	}
-	return resolveTreeBindings(p.object, p.seen, p.obsIDPresent, p.bindings)
+	return p.checkTreeObservationOwner()
 }
 
-// checkTreeObservationOwner proves a tree block belongs to the observation
-// frame and that its short base can be expanded from the obs line id.
+// A readable block must belong to the observation named on the obs line.
 func (p *v4Parser) checkTreeObservationOwner() *checkError {
-	if len(p.bindings) == 0 {
+	if !p.haveTreeBlock {
 		return nil
 	}
 	if !p.haveObs {
@@ -2180,6 +2182,10 @@ func (p *v4Parser) checkTreeObservationOwner() *checkError {
 	}
 	if !p.obsIDPresent {
 		return failf("text_tree_id_group_required")
+	}
+	value, _ := lookupPath(p.object, []string{"observation", "id"})
+	if id, ok := value.(string); !ok || !validTreeTextO(id) {
+		return failf("text_tree_id_missing")
 	}
 	return nil
 }

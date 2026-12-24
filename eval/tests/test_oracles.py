@@ -468,7 +468,7 @@ def test_import_ics_grants_uri_and_omits_flag_f1(monkeypatch: pytest.MonkeyPatch
     client.wait_for = AsyncMock(
         return_value=McpCallResult(
             tool_name="wait_for",
-            text="result v4 ok op=P1_2\nobs O1_2 fg=org.fossify.calendar#10\n\ntree v7 delta base=_1 changes=0\n\nend tree\nend result",
+            text="result v4 ok op=P1_2\nobs O1_2 fg=org.fossify.calendar#10\n\ntree v8 delta base=O1_1\n\nend tree\nend result",
             is_error=False,
             obs_id="O1_2",
         )
@@ -540,19 +540,19 @@ def test_readback_calendar_uses_inspect_to_switch_to_simple_list(
         side_effect=[
             McpCallResult(
                 tool_name="wait_for",
-                text="result v4 ok op=P1_3\nobs O1_3 fg=org.fossify.calendar#10\n\ntree v7 delta base=_2 changes=0\n\nend tree\nend result",
+                text="result v4 ok op=P1_3\nobs O1_3 fg=org.fossify.calendar#10\n\ntree v8 delta base=O1_2\n\nend tree\nend result",
                 is_error=False,
                 obs_id="O1_3",
             ),
             McpCallResult(
                 tool_name="wait_for",
-                text="result v4 ok op=P1_5\nobs O1_5 fg=org.fossify.calendar#10\n\ntree v7 delta base=_4 changes=0\n\nend tree\nend result",
+                text="result v4 ok op=P1_5\nobs O1_5 fg=org.fossify.calendar#10\n\ntree v8 delta base=O1_4\n\nend tree\nend result",
                 is_error=False,
                 obs_id="O1_5",
             ),
             McpCallResult(
                 tool_name="wait_for",
-                text="result v4 ok op=P1_7\nobs O1_7 fg=org.fossify.calendar#10\n\ntree v7 delta base=_6 changes=0\n\nend tree\nend result",
+                text="result v4 ok op=P1_7\nobs O1_7 fg=org.fossify.calendar#10\n\ntree v8 delta base=O1_6\n\nend tree\nend result",
                 is_error=False,
                 obs_id="O1_7",
             ),

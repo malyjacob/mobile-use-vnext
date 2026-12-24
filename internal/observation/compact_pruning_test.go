@@ -28,11 +28,20 @@ func requireNoReadChains(t *testing.T, node *protocol.ReadNode) {
 
 func requireNoDeltaChains(t *testing.T, delta *protocol.ReadDelta) {
 	t.Helper()
-	for _, node := range delta.Add {
-		requireNoReadChains(t, node)
+	for _, n := range delta.Updates {
+		requireNoReadChains(t, n)
 	}
-	for _, node := range delta.Replace {
-		requireNoReadChains(t, node)
+	var check func([]protocol.ReadChild)
+	check = func(list []protocol.ReadChild) {
+		for _, item := range list {
+			if item.Node != nil {
+				requireNoReadChains(t, item.Node)
+				check(item.Children)
+			}
+		}
+	}
+	for _, list := range delta.Children {
+		check(list)
 	}
 }
 
@@ -476,19 +485,19 @@ func TestCompactPruningNewDeltaRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reappearance ReadDiff: %v", err)
 	}
-	if len(addDelta.Add) == 0 {
+	if len(addDelta.Children) == 0 {
 		t.Fatalf("reappearance must exercise add definitions: %+v", addDelta)
 	}
 }
 
-func TestCompactPruningReplaceDefinitionsAreOrdinary(t *testing.T) {
+func TestCompactPruningDenseUpdatesAreOrdinary(t *testing.T) {
 	base, current := movedReadReplaceTrees()
 	requireNoReadChains(t, base.Root)
 	requireNoReadChains(t, current.Root)
 
 	delta := mustReadDelta(t, "O1", base, current)
-	if len(delta.Replace) == 0 {
-		t.Fatalf("fixture must exercise replace definitions: %+v", delta)
+	if len(delta.Updates) != 8 {
+		t.Fatalf("fixture must exercise dense updates: %+v", delta)
 	}
 	requireNoDeltaChains(t, delta)
 	mustReadApplyEqual(t, base, delta, current)
@@ -581,16 +590,9 @@ func TestLegacyCompactChainAddDefinitions(t *testing.T) {
 	inner := readPlainR("n12", protocol.RoleView, tail)
 	outer := readPlainR("n11", protocol.RoleView, inner)
 	addRoot := readPlainR("n10", protocol.RoleGroup, outer)
-	delta := PackDelta(&protocol.ReadDelta{
-		Format: "delta", Base: "O1", View: protocol.ViewCompact,
-		Add:      []*protocol.ReadNode{addRoot},
-		Children: map[string][]string{"n1": {"n2", "n10"}},
-	})
-	if !hasChain(delta.Add[0], []string{"n11", "n12"}) {
-		t.Fatalf("fixture did not embed a chain in add: %+v", delta.Add[0])
-	}
-
-	decoded := mustReadRoundTrip(t, delta)
+	current := readRootR(base.Root.Children[0], addRoot)
+	decoded := mustReadRoundTrip(t, mustReadDelta(t, "O1", base, current))
+	requireNoDeltaChains(t, decoded)
 	applied, err := ReadApply(base, decoded)
 	if err != nil {
 		t.Fatalf("ReadApply legacy add: %v", err)
@@ -622,7 +624,7 @@ func readLegacyReplaceTree(labelSuffix string) *protocol.ReadTree {
 	return readRootR(region)
 }
 
-func TestLegacyCompactChainReplaceDefinitions(t *testing.T) {
+func TestLegacyCompactChainDenseUpdates(t *testing.T) {
 	legacyBase := PackTree(readLegacyReplaceTree("old"))
 	current := UnpackTree(readLegacyReplaceTree("new"))
 	if !hasChain(legacyBase.Root, []string{"n3", "n4"}) {
@@ -630,21 +632,10 @@ func TestLegacyCompactChainReplaceDefinitions(t *testing.T) {
 	}
 
 	delta := mustReadDelta(t, "O1", legacyBase, current)
-	if len(delta.Replace) == 0 {
-		t.Fatalf("fixture must produce a replace region: %+v", delta)
+	if len(delta.Updates) != 8 {
+		t.Fatalf("fixture must update each row: %+v", delta)
 	}
-	packed := PackDelta(delta)
-	foundChain := false
-	for _, definition := range packed.Replace {
-		if hasChain(definition, []string{"n3", "n4"}) {
-			foundChain = true
-			break
-		}
-	}
-	if !foundChain {
-		t.Fatalf("packed replace fixture did not contain a chain: %+v", packed.Replace)
-	}
-	decoded := mustReadRoundTrip(t, packed)
+	decoded := mustReadRoundTrip(t, delta)
 	mustReadApplyEqual(t, legacyBase, decoded, current)
 	applied, err := ReadApply(legacyBase, decoded)
 	if err != nil {
@@ -666,10 +657,9 @@ func TestLegacyCompactChainTailChildReparent(t *testing.T) {
 
 	delta := &protocol.ReadDelta{
 		Format: "delta", Base: "O1", View: protocol.ViewCompact,
-		Children: map[string][]string{
-			"n1": {"n2", "n6"},
+		Children: map[string][]protocol.ReadChild{
 			"n4": {},
-			"n6": {"n5"},
+			"n6": {{Refs: []string{"n5"}}},
 		},
 	}
 	decoded := mustReadRoundTrip(t, delta)

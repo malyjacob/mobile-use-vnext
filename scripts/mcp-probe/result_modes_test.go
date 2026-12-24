@@ -784,7 +784,7 @@ func TestProjectBothPreservesTreeMetadata(t *testing.T) {
 		},
 	}
 	fullText := "result v4 ok op=P4821_1\nobs O4821_1\n\n" +
-		"tree v7 full nodes=1\n\nn1 root 0,0,1080,2400\nend tree\nend result\n"
+		"tree v8 full\n\nn1 root 0,0,1080,2400\nend tree\nend result\n"
 	fullResult := &sdk.CallToolResult{
 		Content:           []sdk.Content{&sdk.TextContent{Text: fullText}},
 		StructuredContent: fullPayload,
@@ -826,13 +826,13 @@ func TestProjectBothPreservesTreeMetadata(t *testing.T) {
 		},
 	}
 	deltaText := "result v4 ok op=P4821_2\nobs O4821_2\n\n" +
-		"tree v7 delta base=_1 changes=0\n\nend tree\nend result\n"
+		"tree v8 delta base=O4821_1\n\nend tree\nend result\n"
 	deltaResult := &sdk.CallToolResult{
 		Content:           []sdk.Content{&sdk.TextContent{Text: deltaText}},
 		StructuredContent: deltaPayload,
 	}
 	if _, failure := project(deltaResult, resultModeBoth); failure != nil {
-		t.Fatalf("matching expanded base rejected: %s %v", failure.reason, failure.fields)
+		t.Fatalf("matching full base rejected: %s %v", failure.reason, failure.fields)
 	}
 
 	deltaPayload["observation"].(map[string]any)["tree"].(map[string]any)["base"] = "O4821_9"
@@ -899,7 +899,7 @@ func TestDecodeResultTextEmptyDeltaWithWait(t *testing.T) {
 	text := "result v4 ok op=P7391_3 phase=finished\n" +
 		"obs O4821_9 at=22:08:55\n" +
 		"\n" +
-		"tree v7 delta base=_8 changes=0\n" +
+		"tree v8 delta base=O4821_8\n" +
 		"\n" +
 		"end tree\n" +
 		"wait trigger=timeout matched=timeout elapsed=1000ms\n" +
@@ -1077,7 +1077,7 @@ func TestDecodeResultTextObsLine(t *testing.T) {
 		{
 			name: "screen with tree but no session",
 			text: "result v4 ok\nobs O4821_85 screen=1080x2400@148\n\n" +
-				"tree v7 full nodes=1\n\nn1 root 0,0,1080,2400\nend tree\nend result\n",
+				"tree v8 full\n\nn1 root 0,0,1080,2400\nend tree\nend result\n",
 			reason: "text_result_obs_screen_redundant",
 		},
 	}
@@ -1105,14 +1105,14 @@ func TestDecodeResultTextRejectsIncompleteProjection(t *testing.T) {
 		{
 			name: "empty delta missing tree tail",
 			text: "result v4 ok\nobs O4821_2\n\n" +
-				"tree v7 delta base=O4821_1 changes=0\n\n" +
+				"tree v8 delta base=O4821_1\n\n" +
 				"end result\n",
 			reason: "text_tree_unterminated",
 		},
 		{
 			name: "omitted tree",
 			text: "result v4 ok\nobs O4821_1\n\n" +
-				"tree v7 omitted reason=ref_format\nend result\n",
+				"tree v8 omitted reason=ref_format\nend result\n",
 			reason: "text_result_block_omitted",
 		},
 		{
@@ -1134,7 +1134,7 @@ func TestDecodeResultTextRejectsIncompleteProjection(t *testing.T) {
 		{
 			name: "legacy tree defaults line",
 			text: "result v4 ok\nobs O4821_1\n\n" +
-				"tree v7 full nodes=1\n" +
+				"tree v8 full\n" +
 				"defaults {\"checked\":false}\n\nn1 root 0,0,1080,2400\nend tree\nend result\n",
 			reason: "text_tree_separator_invalid",
 		},
@@ -1149,21 +1149,21 @@ func TestDecodeResultTextRejectsIncompleteProjection(t *testing.T) {
 		{
 			name: "defaults line inside tree body",
 			text: "result v4 ok\nobs O4821_1\n\n" +
-				"tree v7 full nodes=1\n\n" +
+				"tree v8 full\n\n" +
 				"defaults {\"checked\":false}\nn1 root 0,0,1080,2400\nend tree\nend result\n",
 			reason: "text_tree_body_invalid",
 		},
 		{
 			name: "full node writes checked default",
 			text: "result v4 ok\nobs O4821_1\n\n" +
-				"tree v7 full nodes=1\n\n" +
+				"tree v8 full\n\n" +
 				"n1 root 0,0,1080,2400 checked=false\nend tree\nend result\n",
 			reason: "text_tree_flag_default",
 		},
 		{
 			name: "full node writes enabled default",
 			text: "result v4 ok\nobs O4821_1\n\n" +
-				"tree v7 full nodes=1\n\n" +
+				"tree v8 full\n\n" +
 				"n1 root 0,0,1080,2400 enabled=true\nend tree\nend result\n",
 			reason: "text_tree_flag_default",
 		},
@@ -1230,11 +1230,11 @@ func TestDecodeResultTextJSONFallbackNumericObjectKey(t *testing.T) {
 }
 
 // TestDecodeResultTextAcceptsTriStateContract proves the body validator does
-// not reject explicit unknown values, explicit non-default known values, delta
-// set false, or a quoted label that merely looks like a state member.
+// not reject explicit unknown values, explicit non-default known values, update
+// defaults, or a quoted label that merely looks like a state member.
 func TestDecodeResultTextAcceptsTriStateContract(t *testing.T) {
 	text := "result v4 ok\nobs O4821_1\n\n" +
-		"tree v7 full nodes=3\n\n" +
+		"tree v8 full\n\n" +
 		"n1 root 0,0,1080,2400\n" +
 		" n2 text \"checked=false is a label\" value=\"x\" enabled=false focused=true selected=null protected=null checked=null\n" +
 		" n3 button enabled=null checked=true\n" +
@@ -1244,12 +1244,12 @@ func TestDecodeResultTextAcceptsTriStateContract(t *testing.T) {
 	}
 
 	delta := "result v4 ok\nobs O4821_2\n\n" +
-		"tree v7 delta base=O4821_1 changes=2\n\n" +
-		"~ n2 focused=null checked=false\n" +
-		"+ n4 text checked=true\n" +
+		"tree v8 delta base=O4821_1\n\n" +
+		"updates\n n2 focused=null\n\n" +
+		"children n1\n n4 text checked=true\n" +
 		"end tree\nend result\n"
 	if _, failure := decodeResultText(delta); failure != nil {
-		t.Fatalf("valid delta set rejected: %s %v", failure.reason, failure.fields)
+		t.Fatalf("valid delta update rejected: %s %v", failure.reason, failure.fields)
 	}
 
 	inspection := "result v4 ok\n\n" +
@@ -1261,8 +1261,8 @@ func TestDecodeResultTextAcceptsTriStateContract(t *testing.T) {
 	}
 }
 
-func TestDecodeResultTextV7Blocks(t *testing.T) {
-	full := "tree v7 full nodes=11\n\n" +
+func TestDecodeResultTextV8Blocks(t *testing.T) {
+	full := "tree v8 full\n\n" +
 		"n1 root 0,0,1080,2400\n" +
 		" n2 group \"菜单\"\n" +
 		"  n3 button \"设置\"\n" +
@@ -1271,20 +1271,15 @@ func TestDecodeResultTextV7Blocks(t *testing.T) {
 		" n5 button tap long_press text swipe\n" +
 		" n6 input tap text " +
 		"enabled=false focused=true selected=null protected=null checked=true " +
-		"axis=y resource=\"res\" context\n" +
+		"axis=y resource=\"res\"\n" +
 		" n7 scroll - swipe axis=both\n" +
 		" n8 view \"sibling\"\n" +
 		" n9 button !tap\n" +
 		"end tree\n"
-	delta := "tree v7 delta base=_1 changes=5\n\n" +
-		"~ n2 focused=null checked=false\n" +
-		"+ n20 group\n" +
-		" n21 button !tap\n" +
-		"= n24 view checked=true\n" +
-		" n25 scroll 0,0,3,3 swipe\n" +
-		"- n3\n" +
-		"children n4 = [n5 n6]\n" +
-		"end tree\n"
+	delta := "tree v8 delta base=Otest_1\n\n" +
+		"updates\n n2 group focused=null\n n24 checked=true\n\n" +
+		"children n4\n refs n5 n6\n n20 group\n  n21 button !tap\n\n" +
+		"children n24\n rest - n3\n n25 scroll 0,0,3,3\nend tree\n"
 	inspectTree := "inspect v4 scope=tree observation=O1 revision=1 captured_at=22:00:00 " +
 		"tree_scope=reported_visible_with_context view=detailed nodes=3 entries=3\n\n" +
 		"n1 root [0,0,1080,2400]\n" +
@@ -1339,7 +1334,7 @@ func TestDecodeResultTextV7Blocks(t *testing.T) {
 		{
 			name: "empty delta",
 			text: "result v4 ok\nobs Otest_3\n\n" +
-				"tree v7 delta base=_1 changes=0\n\n" +
+				"tree v8 delta base=Otest_1\n\n" +
 				"end tree\nend result\n",
 		},
 	}
@@ -1347,7 +1342,7 @@ func TestDecodeResultTextV7Blocks(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			decoded, failure := decodeResultText(testCase.text)
 			if failure != nil {
-				t.Fatalf("valid v7 block rejected: %s %v", failure.reason, failure.fields)
+				t.Fatalf("valid v8 block rejected: %s %v", failure.reason, failure.fields)
 			}
 			if testCase.format != "" && (decoded.view.Observation == nil ||
 				decoded.view.Observation.Tree == nil ||
@@ -1362,17 +1357,17 @@ func TestDecodeResultTextV7Blocks(t *testing.T) {
 	}
 }
 
-func TestShortTreeBaseUsesUint64Sequence(t *testing.T) {
+func TestTreeBasePreservesCompleteObservationID(t *testing.T) {
 	text := "result v4 ok\nobs Otest_18446744073709551615\n\n" +
-		"tree v7 delta base=_18446744073709551615 changes=0\n\n" +
+		"tree v8 delta base=Otest_18446744073709551615\n\n" +
 		"end tree\nend result\n"
 	decoded, failure := decodeResultText(text)
 	if failure != nil {
-		t.Fatalf("uint64 max base rejected: %s %v", failure.reason, failure.fields)
+		t.Fatalf("complete base rejected: %s %v", failure.reason, failure.fields)
 	}
 	base, ok := lookupPath(decoded.object, []string{"observation", "tree", "base"})
 	if !ok || base != "Otest_18446744073709551615" {
-		t.Fatalf("expanded base = %#v, %v", base, ok)
+		t.Fatalf("full base = %#v, %v", base, ok)
 	}
 }
 
@@ -1391,14 +1386,14 @@ func TestTreeTextOUsesV4TokenGrammar(t *testing.T) {
 	}
 
 	full := "result v4 ok\nobs Oabc+foo_2\n\n" +
-		"tree v7 full nodes=1\n\nn1 root 0,0,1080,2400\nend tree\nend result\n"
+		"tree v8 full\n\nn1 root 0,0,1080,2400\nend tree\nend result\n"
 	if _, failure := decodeResultText(full); failure != nil {
-		t.Fatalf("full v7 O rejected: %s %v", failure.reason, failure.fields)
+		t.Fatalf("full v8 O rejected: %s %v", failure.reason, failure.fields)
 	}
 	fullMaxO := "result v4 ok\nobs " + maxO + "\n\n" +
-		"tree v7 full nodes=1\n\nn1 root 0,0,1080,2400\nend tree\nend result\n"
+		"tree v8 full\n\nn1 root 0,0,1080,2400\nend tree\nend result\n"
 	if _, failure := decodeResultText(fullMaxO); failure != nil {
-		t.Fatalf("64-byte v7 O rejected: %s %v", failure.reason, failure.fields)
+		t.Fatalf("64-byte v8 O rejected: %s %v", failure.reason, failure.fields)
 	}
 	observation := &observationView{ID: maxO, Tree: &treeView{Format: treeFull}}
 	if failure := checkObservationTreeBlock(&callResult{texts: []string{fullMaxO}},
@@ -1410,15 +1405,15 @@ func TestTreeTextOUsesV4TokenGrammar(t *testing.T) {
 func TestDecodeResultTextActionReconstructionSyntax(t *testing.T) {
 	valid := []string{
 		"result v4 ok\nobs O4821_1\n\n" +
-			"tree v7 full nodes=1\n\nn1 root 0,0,1080,2400\nend tree\nend result\n",
+			"tree v8 full\n\nn1 root 0,0,1080,2400\nend tree\nend result\n",
 		"result v4 ok\nobs O4821_1\n\n" +
-			"tree v7 full nodes=2\n\nn1 root 0,0,1080,2400\n n2 button\nend tree\nend result\n",
+			"tree v8 full\n\nn1 root 0,0,1080,2400\n n2 button\nend tree\nend result\n",
 		"result v4 ok\nobs O4821_1\n\n" +
-			"tree v7 full nodes=2\n\nn1 root 0,0,1080,2400\n n2 button tap\nend tree\nend result\n",
+			"tree v8 full\n\nn1 root 0,0,1080,2400\n n2 button tap\nend tree\nend result\n",
 		"result v4 ok\nobs O4821_1\n\n" +
-			"tree v7 full nodes=2\n\nn1 root 0,0,1080,2400\n n2 button tap long_press\nend tree\nend result\n",
+			"tree v8 full\n\nn1 root 0,0,1080,2400\n n2 button tap long_press\nend tree\nend result\n",
 		"result v4 ok\nobs O4821_1\n\n" +
-			"tree v7 full nodes=2\n\nn1 root 0,0,1080,2400\n n2 button tap long_press text swipe\nend tree\nend result\n",
+			"tree v8 full\n\nn1 root 0,0,1080,2400\n n2 button tap long_press text swipe\nend tree\nend result\n",
 	}
 	for _, text := range valid {
 		if _, failure := decodeResultText(text); failure != nil {
@@ -1427,11 +1422,11 @@ func TestDecodeResultTextActionReconstructionSyntax(t *testing.T) {
 	}
 	invalid := []string{
 		"result v4 ok\nobs O4821_1\n\n" +
-			"tree v7 full nodes=2\n\nn1 root 0,0,1080,2400\n n2 button !tap tap\nend tree\nend result\n",
+			"tree v8 full\n\nn1 root 0,0,1080,2400\n n2 button !tap tap\nend tree\nend result\n",
 		"result v4 ok\nobs O4821_1\n\n" +
-			"tree v7 full nodes=2\n\nn1 root 0,0,1080,2400\n n2 view !tap\nend tree\nend result\n",
+			"tree v8 full\n\nn1 root 0,0,1080,2400\n n2 view !tap\nend tree\nend result\n",
 		"result v4 ok\nobs O4821_1\n\n" +
-			"tree v7 full nodes=2\n\nn1 root 0,0,1080,2400\n n2 button tap swipe tap\nend tree\nend result\n",
+			"tree v8 full\n\nn1 root 0,0,1080,2400\n n2 button tap swipe tap\nend tree\nend result\n",
 	}
 	for _, text := range invalid {
 		if _, failure := decodeResultText(text); failure == nil {
@@ -1458,7 +1453,7 @@ func TestDecodeResultTextRejectsLegacyAndMissingBlocks(t *testing.T) {
 		"tree_scope=reported_visible_with_context view=detailed nodes=1 entries=1\n\n" +
 		"n1 root [0,0,1080,2400]\nend inspect\nend result\n"
 	legacyTreeWithoutSeparator := "result v4 ok\nblocking_code=complete\n" +
-		"tree v7 full nodes=1\n\nn1 root 0,0,1080,2400\nend tree\nend result\n"
+		"tree v8 full\n\nn1 root 0,0,1080,2400\nend tree\nend result\n"
 	for name, text := range map[string]string{
 		"legacy tree":                   legacyTree,
 		"legacy inspect":                legacyInspect,
@@ -1473,12 +1468,12 @@ func TestDecodeResultTextRejectsLegacyAndMissingBlocks(t *testing.T) {
 	}
 }
 
-func TestV7BlockChecksRequireCompleteBlocks(t *testing.T) {
+func TestV8BlockChecksRequireCompleteBlocks(t *testing.T) {
 	projected := &callResult{texts: []string{
 		"result v4 ok\nobs O4821_1\n\n" +
-			"tree v7 full nodes=1\n\nn1 root 0,0,1080,2400\nend tree\nend result\n",
+			"tree v8 full\n\nn1 root 0,0,1080,2400\nend tree\nend result\n",
 	}}
-	block, failure := treeBlockText(projected, "tree v7 full nodes=")
+	block, failure := treeBlockText(projected, "tree v8 full")
 	if failure != nil {
 		t.Fatalf("complete tree block rejected: %s", failure.reason)
 	}
@@ -1487,59 +1482,67 @@ func TestV7BlockChecksRequireCompleteBlocks(t *testing.T) {
 	}
 
 	missing := "result v4 ok\nobs O4821_1\n\n" +
-		"tree v7 full nodes=1\n\nn1 root 0,0,1080,2400\nend result\n"
+		"tree v8 full\n\nn1 root 0,0,1080,2400\nend result\n"
 	if _, failure := decodeResultText(missing); failure == nil ||
 		failure.reason != "text_tree_unterminated" {
 		t.Fatalf("unterminated tree = %v", failure)
 	}
 
 	projected.texts = []string{"result v4 ok\nobs O4821_1\nend result\n"}
-	if _, failure := treeBlockText(projected, "tree v7 full nodes="); failure == nil ||
+	if _, failure := treeBlockText(projected, "tree v8 full"); failure == nil ||
 		failure.reason != "text_tree_block_missing" {
 		t.Fatalf("missing tree block = %v", failure)
 	}
 }
 
-func TestDecodeResultTextV7RejectsInvalidBodies(t *testing.T) {
+func v8DeltaTextWithHeader(header string) string {
+	return "result v4 ok\nobs O4821_2\n\n" + header + "\n\nend tree\nend result\n"
+}
+
+func TestDecodeResultTextV8RejectsInvalidBodies(t *testing.T) {
 	cases := []struct {
 		name   string
 		text   string
 		reason string
 	}{
 		{
-			name: "tree full count invalid",
+			name: "tree full empty",
 			text: "result v4 ok\nobs O4821_1\n\n" +
-				"tree v7 full nodes=0\n\nend tree\nend result\n",
-			reason: "text_tree_count_invalid",
+				"tree v8 full\n\nend tree\nend result\n",
+			reason: "text_tree_body_invalid",
 		},
 		{
-			name: "tree full count mismatch",
+			name: "tree full count forbidden",
 			text: "result v4 ok\nobs O4821_1\n\n" +
-				"tree v7 full nodes=2\n\nn1 root 0,0,1080,2400\nend tree\nend result\n",
-			reason: "text_tree_count_mismatch",
+				"tree v8 full nodes=1\n\nn1 root 0,0,1080,2400\nend tree\nend result\n",
+			reason: "text_tree_header_invalid",
 		}, {
 			name: "tree delta base invalid",
 			text: "result v4 ok\nobs O4821_1\n\n" +
-				"tree v7 delta base=_0 changes=0\n\nend tree\nend result\n",
+				"tree v8 delta base=_0\n\nend tree\nend result\n",
 			reason: "text_tree_base_invalid",
 		},
 		{
 			name: "tree missing observation id",
 			text: "result v4 ok\n\n" +
-				"tree v7 delta base=O4821_1 changes=0\n\nend tree\nend result\n",
+				"tree v8 delta base=O4821_1\n\nend tree\nend result\n",
 			reason: "text_tree_id_missing",
 		},
 		{
 			name: "tree id outside obs line",
 			text: "result v4 ok\njson v1 path=\"/observation/id\" value=\"O4821_1\"\n\n" +
-				"tree v7 delta base=O4821_1 changes=0\n\nend tree\nend result\n",
+				"tree v8 delta base=O4821_1\n\nend tree\nend result\n",
 			reason: "text_tree_id_group_required",
 		},
 		{
-			name: "tree count mismatch",
-			text: "result v4 ok\nobs O4821_1\n\n" +
-				"tree v7 delta base=_1 changes=3\n\n~ n2 checked=false\nend tree\nend result\n",
-			reason: "text_tree_count_mismatch",
+			name:   "tree delta count forbidden",
+			text:   v8DeltaTextWithHeader("tree v8 delta base=O4821_1 changes=0"),
+			reason: "text_tree_base_invalid",
+		},
+		{
+			name:   "short delta base forbidden",
+			text:   v8DeltaTextWithHeader("tree v8 delta base=_1"),
+			reason: "text_tree_base_invalid",
 		},
 		{
 			name: "inspect unknown scope",
@@ -1967,7 +1970,7 @@ func TestCompareResultTextToStructuredOmissions(t *testing.T) {
 		"session active mode=virtual origin=P7391_12 started=22:05:10 expires=22:10:10\n" +
 		"obs O4821_85 fg=none at=22:08:55 screen=1080x2400@148\n" +
 		"\n" +
-		"tree v7 full nodes=1\n\nn1 root 0,0,1080,2400\nend tree\nend result\n"
+		"tree v8 full\n\nn1 root 0,0,1080,2400\nend tree\nend result\n"
 	decoded, failure := decodeResultText(text)
 	if failure != nil {
 		t.Fatalf("decode omitted frame: %s %v", failure.reason, failure.fields)

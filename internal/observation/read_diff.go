@@ -2,260 +2,292 @@ package observation
 
 import (
 	"bytes"
+	"sort"
 
 	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
 )
 
-// ReadDiff computes the public delta of two compact read trees. Legacy chains
-// are expanded before planning and Add/Replace definitions remain ordinary.
-// The delta is applied and compared with the expanded current tree by both
-// logical equality and canonical wire bytes before it is returned.
+type readIndex = planIndex[*protocol.ReadNode]
+
+// Historical full trees can contain chains. The current public delta always
+// addresses individual nodes and never uses a chain as a definition.
+func indexCompact(t *protocol.ReadTree) (*protocol.ReadTree, readIndex, error) {
+	if t == nil || t.View != protocol.ViewCompact {
+		return nil, readIndex{}, notRepresentable("compact tree required")
+	}
+	if err := t.Validate(); err != nil {
+		return nil, readIndex{}, notRepresentable("invalid compact tree: %v", err)
+	}
+	if readTreeHasChain(t.Root) {
+		t = UnpackTree(t)
+	}
+	idx, err := indexPlanTree(t.Root, planAdapter[*protocol.ReadNode, struct{}]{
+		IsNil: func(n *protocol.ReadNode) bool { return n == nil },
+		ValidTap: func(n *protocol.ReadNode) bool {
+			return protocol.ValidTapConfidence(n.Actions, n.TapConfidence, n.Context || n.Role == protocol.RoleRoot)
+		},
+		Ref:      func(n *protocol.ReadNode) string { return n.Ref },
+		Children: func(n *protocol.ReadNode) []*protocol.ReadNode { return n.Children },
+	})
+	return t, idx, err
+}
+
+// ReadDiff represents current directly against the specified full. Verify
+// both logical equality and the canonical full encoding before selection.
 func ReadDiff(baseID string, base, current *protocol.ReadTree) (*protocol.ReadDelta, error) {
-	if baseID == "" {
-		return nil, notRepresentable("delta base id is empty")
-	}
-	if base == nil || base.Root == nil || current == nil || current.Root == nil {
-		return nil, notRepresentable("baseline or current read tree is missing")
-	}
-	if base.View != protocol.ViewCompact || current.View != protocol.ViewCompact {
-		return nil, notRepresentable("only compact read trees share a delta baseline")
-	}
-	logicalBase, logicalCurrent := UnpackTree(base), UnpackTree(current)
-	plan, err := planReadStructuralDelta(logicalBase, logicalCurrent)
+	base, b, err := indexCompact(base)
 	if err != nil {
 		return nil, err
 	}
-	delta := &protocol.ReadDelta{
-		Format: "delta", Base: baseID, View: protocol.ViewCompact,
-		Set: plan.Set, Add: plan.Add, Remove: plan.Remove,
-		Children: plan.Children, Replace: plan.Replace,
+	current, c, err := indexCompact(current)
+	if err != nil {
+		return nil, err
 	}
-	if err := delta.Validate(); err != nil {
-		return nil, notRepresentable("delta is invalid: %v", err)
+	if b.Root != c.Root {
+		return nil, notRepresentable("root ref changed")
 	}
-	applied, err := ReadApply(base, delta)
+	d := &protocol.ReadDelta{Format: "delta", Base: baseID, View: protocol.ViewCompact}
+	for _, ref := range c.Order {
+		old, now := b.Nodes[ref], c.Nodes[ref]
+		if old == nil {
+			continue
+		}
+		if old.Role != now.Role {
+			return nil, notRepresentable("role of %q changed", ref)
+		}
+		if !sameReadOwn(old, now) {
+			d.Updates = append(d.Updates, now.CloneOwn())
+		}
+		if !sameRefList(b.Children[ref], c.Children[ref]) {
+			if d.Children == nil {
+				d.Children = make(map[string][]protocol.ReadChild)
+			}
+			d.Children[ref] = readList(b, c, ref)
+		}
+	}
+	sort.Slice(d.Updates, func(i, j int) bool { return protocol.LessPublicRef(d.Updates[i].Ref, d.Updates[j].Ref) })
+	applied, err := applyReadDelta(base, b, d)
 	if err != nil {
 		return nil, notRepresentable("delta does not apply: %v", err)
 	}
-	if !ReadEqual(applied, logicalCurrent) {
+	if applied.Format != current.Format || applied.Scope != current.Scope || !equalReadNode(applied.Root, current.Root) {
 		return nil, notRepresentable("delta does not reconstruct the current read tree")
 	}
-	if !bytes.Equal(mustJSON(applied), mustJSON(logicalCurrent)) {
-		return nil, notRepresentable("delta does not reconstruct the canonical current encoding")
+	encoded, err := protocol.JSON(applied)
+	if err != nil || !bytes.Equal(encoded, mustJSON(current)) {
+		return nil, notRepresentable("delta does not reconstruct canonical full bytes")
 	}
-	return delta, nil
-}
-
-func planReadStructuralDelta(base, current *protocol.ReadTree) (*structuralDelta[*protocol.ReadNode, protocol.ReadSetNode], error) {
-	adapter := readPlanAdapter()
-	baseIndex, err := indexPlanTree(base.Root, adapter)
-	if err != nil {
-		return nil, err
-	}
-	currentIndex, err := indexPlanTree(current.Root, adapter)
-	if err != nil {
-		return nil, err
-	}
-	return planStructuralDelta(baseIndex, currentIndex, adapter)
-}
-
-// ReadApply reconstructs a compact read tree. Legacy chains in the baseline and
-// in Add/Replace definitions are expanded before the shared final-graph applier.
-// The returned full tree always contains ordinary node definitions.
-func ReadApply(base *protocol.ReadTree, delta *protocol.ReadDelta) (*protocol.ReadTree, error) {
-	if base == nil || base.Root == nil {
-		return nil, notRepresentable("baseline read tree is missing")
-	}
-	if delta == nil {
-		return nil, notRepresentable("delta is missing")
-	}
-	if err := delta.Validate(); err != nil {
-		return nil, notRepresentable("%v", err)
-	}
-	if base.View != protocol.ViewCompact || delta.View != protocol.ViewCompact {
-		return nil, notRepresentable("only compact read trees share a delta baseline")
-	}
-	if err := base.Validate(); err != nil {
-		return nil, notRepresentable("baseline read tree is invalid: %v", err)
-	}
-	logicalBase := UnpackTree(base)
-	if logicalBase == nil || logicalBase.Root == nil {
-		return nil, notRepresentable("baseline read tree is missing")
-	}
-	root, err := applyStructuralDelta(logicalBase.Root, expandReadDelta(delta), readApplyAdapter())
-	if err != nil {
-		return nil, err
-	}
-	result := &protocol.ReadTree{
-		Format: logicalBase.Format, Scope: logicalBase.Scope,
-		View: logicalBase.View, Root: root,
-	}
-	// A set has no role of its own. Check it against the assembled tree
-	// before exposing any part of this atomic delta.
-	if err := result.Validate(); err != nil {
-		return nil, notRepresentable("reconstructed read tree is invalid: %v", err)
-	}
-	return result, nil
-}
-
-func expandReadDelta(delta *protocol.ReadDelta) structuralDelta[*protocol.ReadNode, protocol.ReadSetNode] {
-	out := structuralDelta[*protocol.ReadNode, protocol.ReadSetNode]{
-		Set: delta.Set, Remove: delta.Remove, Children: delta.Children,
-	}
-	if len(delta.Add) > 0 {
-		out.Add = make([]*protocol.ReadNode, len(delta.Add))
-		for i, node := range delta.Add {
-			out.Add[i] = unpackNode(node)
-		}
-	}
-	if len(delta.Replace) > 0 {
-		out.Replace = make(map[string]*protocol.ReadNode, len(delta.Replace))
-		for ref, node := range delta.Replace {
-			out.Replace[ref] = unpackNode(node)
-		}
-	}
-	return out
-}
-
-func readPlanAdapter() planAdapter[*protocol.ReadNode, protocol.ReadSetNode] {
-	return planAdapter[*protocol.ReadNode, protocol.ReadSetNode]{
-		IsNil: func(node *protocol.ReadNode) bool { return node == nil },
-		ValidTap: func(n *protocol.ReadNode) bool {
-			return protocol.ValidTapConfidence(n.Actions, n.TapConfidence, n.Context || n.Role == protocol.RoleRoot || n.IsChain())
-		},
-		Ref:      func(node *protocol.ReadNode) string { return node.Ref },
-		Role:     func(node *protocol.ReadNode) protocol.Role { return node.Role },
-		Children: func(node *protocol.ReadNode) []*protocol.ReadNode { return node.Children },
-		SameOwn:  sameReadOwn,
-		DiffSet:  diffReadFields,
-		CloneOwn: cloneReadNodeFields,
-		WithChildren: func(node *protocol.ReadNode, children []*protocol.ReadNode) *protocol.ReadNode {
-			node.Children = children
-			return node
-		},
-		CloneSubtree: func(node *protocol.ReadNode) *protocol.ReadNode {
-			return node.Clone()
-		},
-	}
-}
-
-func readApplyAdapter() applyAdapter[*protocol.ReadNode, protocol.ReadSetNode] {
-	return applyAdapter[*protocol.ReadNode, protocol.ReadSetNode]{
-		planAdapter: readPlanAdapter(),
-		ApplySet:    applyReadSet,
-		SetTouchesInteraction: func(change protocol.ReadSetNode) bool {
-			return change.Label.Set || change.Actions.Set || change.TapConfidence.Set || change.Checked.Set ||
-				change.Value.Set || change.Hint.Set || change.Axis.Set || change.Resource.Set || change.Truncated.Set
-		},
-	}
+	return d, nil
 }
 
 func sameReadOwn(a, b *protocol.ReadNode) bool {
 	left, right := *a, *b
 	left.Children, right.Children = nil, nil
-	left.Chain, right.Chain = nil, nil
 	return equalReadNode(&left, &right)
 }
 
-// diffReadFields builds the explicit set entry of two logical nodes.
-func diffReadFields(prev, cur *protocol.ReadNode) (protocol.ReadSetNode, bool) {
-	var change protocol.ReadSetNode
-	if !equalStrings(prev.Label, cur.Label) {
-		change.Label = protocol.Field[[]string]{Set: true, Value: append([]string{}, cur.Label...)}
+// readRest chooses an interval [start,end) to inherit. Every maximal run
+// contains baseline siblings in increasing original order. A new definition
+// or foreign sibling splits the run. Only the refs line containing the run
+// changes cost, so neither new subtrees nor candidate lists are copied.
+func readRest(b, c readIndex, parent string) (start, end int, except []string) {
+	old, list := b.Children[parent], c.Children[parent]
+	if len(old) == 0 || len(list) == 0 {
+		return
 	}
-	change.TapConfidence = diffTapConfidence(prev.TapConfidence.For(prev.Actions), cur.TapConfidence.For(cur.Actions))
-	if !equalActions(prev.Actions, cur.Actions) {
-		change.Actions = protocol.Field[[]protocol.Action]{Set: true, Value: append([]protocol.Action{}, cur.Actions...)}
-	}
-	if !prev.Bounds.Equal(cur.Bounds) {
-		change.Bounds = protocol.Field[protocol.ReadBounds]{Set: true, Value: cur.Bounds}
-	}
-	if !equalOptionalBool(prev.Enabled, cur.Enabled) {
-		change.Enabled = protocol.Field[*bool]{Set: true, Value: cloneOptionalBool(cur.Enabled)}
-	}
-	if !equalOptionalBool(prev.Focused, cur.Focused) {
-		change.Focused = protocol.Field[*bool]{Set: true, Value: cloneOptionalBool(cur.Focused)}
-	}
-	if !equalOptionalBool(prev.Selected, cur.Selected) {
-		change.Selected = protocol.Field[*bool]{Set: true, Value: cloneOptionalBool(cur.Selected)}
-	}
-	if !equalOptionalBool(prev.Protected, cur.Protected) {
-		change.Protected = protocol.Field[*bool]{Set: true, Value: cloneOptionalBool(cur.Protected)}
-	}
-	if !equalOptionalBool(prev.Checked, cur.Checked) {
-		change.Checked = protocol.Field[*bool]{Set: true, Value: cloneOptionalBool(cur.Checked)}
-	}
-	if !equalOptionalString(prev.Value, cur.Value) {
-		change.Value = protocol.Field[*string]{Set: true, Value: cloneOptionalString(cur.Value)}
-	}
-	if !equalOptionalString(prev.Hint, cur.Hint) {
-		change.Hint = protocol.Field[*string]{Set: true, Value: cloneOptionalString(cur.Hint)}
-	}
-	if prev.Axis != cur.Axis {
-		var axis *protocol.Axis
-		if cur.Axis != "" {
-			value := cur.Axis
-			axis = &value
+	pos := make(map[string]int, len(old))
+	restCost := len(" rest\n")
+	for i, r := range old {
+		pos[r] = i + 1
+		if c.Parent[r] != parent {
+			if len(except) == 0 {
+				restCost += len(" -")
+			}
+			except = append(except, r)
+			restCost += 1 + len(r)
 		}
-		change.Axis = protocol.Field[*protocol.Axis]{Set: true, Value: axis}
 	}
-	if !equalOptionalString(prev.Resource, cur.Resource) {
-		change.Resource = protocol.Field[*string]{Set: true, Value: cloneOptionalString(cur.Resource)}
+	best := 0
+	for i := 0; i < len(list); {
+		if pos[list[i]] == 0 {
+			i++
+			continue
+		}
+		lo, saved, prev := i, len(" refs\n")-restCost, 0
+		for i < len(list) && pos[list[i]] > prev {
+			prev = pos[list[i]]
+			saved += 1 + len(list[i])
+			i++
+		}
+		// The old line is replaced by zero, one, or two residual refs lines.
+		if lo > 0 && b.Nodes[list[lo-1]] != nil {
+			saved -= len(" refs\n")
+		}
+		if i < len(list) && b.Nodes[list[i]] != nil {
+			saved -= len(" refs\n")
+		}
+		if saved > best {
+			start, end, best = lo, i, saved
+		}
 	}
-	if prev.Truncated != cur.Truncated {
-		change.Truncated = protocol.Field[bool]{Set: true, Value: cur.Truncated}
-	}
-	return change, !change.IsZero()
+	return
 }
 
-func applyReadSet(node *protocol.ReadNode, change protocol.ReadSetNode) error {
-	c, err := protocol.ApplyTapSet(node.Actions, node.TapConfidence, change.Actions, change.TapConfidence, node.Context || node.Role == protocol.RoleRoot || node.IsChain())
-	if err != nil {
-		return err
+func readList(b, c readIndex, parent string) []protocol.ReadChild {
+	list := c.Children[parent]
+	if len(list) == 0 {
+		if b.Nodes[parent] != nil {
+			return []protocol.ReadChild{}
+		}
+		return nil
 	}
-	node.TapConfidence = c
-	if change.Label.Set {
-		node.Label = append([]string{}, change.Label.Value...)
-	}
-	if change.Actions.Set {
-		node.Actions = append([]protocol.Action{}, change.Actions.Value...)
-	}
-	if change.Bounds.Set {
-		node.Bounds = change.Bounds.Value
-	}
-	if change.Enabled.Set {
-		node.Enabled = cloneOptionalBool(change.Enabled.Value)
-	}
-	if change.Focused.Set {
-		node.Focused = cloneOptionalBool(change.Focused.Value)
-	}
-	if change.Selected.Set {
-		node.Selected = cloneOptionalBool(change.Selected.Value)
-	}
-	if change.Checked.Set {
-		node.Checked = cloneOptionalBool(change.Checked.Value)
-	}
-	if change.Value.Set {
-		node.Value = cloneOptionalString(change.Value.Value)
-	}
-	if change.Hint.Set {
-		node.Hint = cloneOptionalString(change.Hint.Value)
-	}
-	if change.Protected.Set {
-		node.Protected = cloneOptionalBool(change.Protected.Value)
-	}
-	if change.Axis.Set {
-		if change.Axis.Value == nil {
-			node.Axis = ""
+	lo, hi, except := readRest(b, c, parent)
+	var out []protocol.ReadChild
+	for i := 0; i < len(list); {
+		if i == lo && hi > lo {
+			out = append(out, protocol.ReadChild{Rest: true, Except: except})
+			i = hi
+			continue
+		}
+		r := list[i]
+		if b.Nodes[r] == nil {
+			out = append(out, protocol.ReadChild{Node: c.Nodes[r].CloneOwn(), Children: readList(b, c, r)})
 		} else {
-			node.Axis = *change.Axis.Value
+			if len(out) == 0 || out[len(out)-1].Refs == nil {
+				out = append(out, protocol.ReadChild{})
+			}
+			last := &out[len(out)-1]
+			last.Refs = append(last.Refs, r)
+		}
+		i++
+	}
+	return out
+}
+
+// ReadApply constructs a fresh tree from a named compact full. The caller
+// holding observation IDs must bind delta.Base to that full before calling.
+func ReadApply(base *protocol.ReadTree, delta *protocol.ReadDelta) (*protocol.ReadTree, error) {
+	base, b, err := indexCompact(base)
+	if err != nil {
+		return nil, err
+	}
+	return applyReadDelta(base, b, delta)
+}
+
+func applyReadDelta(base *protocol.ReadTree, b readIndex, d *protocol.ReadDelta) (*protocol.ReadTree, error) {
+	if d == nil {
+		return nil, notRepresentable("missing delta")
+	}
+	if err := d.Validate(); err != nil {
+		return nil, notRepresentable("invalid delta: %v", err)
+	}
+	updates := make(map[string]*protocol.ReadNode, len(d.Updates))
+	for _, n := range d.Updates {
+		old := b.Nodes[n.Ref]
+		if old == nil || old.Role != n.Role {
+			return nil, notRepresentable("missing update target or changed role")
+		}
+		updates[n.Ref] = n
+	}
+	// Follow final edges from the root. Edges in detached old subtrees do
+	// not count, even if one of their descendants is reattached elsewhere.
+	seen := make(map[string]bool, len(b.Nodes))
+	var build func(string, *protocol.ReadNode, []protocol.ReadChild) (*protocol.ReadNode, error)
+	build = func(ref string, def *protocol.ReadNode, list []protocol.ReadChild) (*protocol.ReadNode, error) {
+		if seen[ref] {
+			return nil, notRepresentable("duplicate edge or cycle at %q", ref)
+		}
+		seen[ref] = true
+		if def == nil {
+			def = b.Nodes[ref]
+			if def == nil {
+				return nil, notRepresentable("unknown ref %q", ref)
+			}
+			if update := updates[ref]; update != nil {
+				def = update
+			}
+			list = d.Children[ref]
+		} else if b.Nodes[ref] != nil {
+			return nil, notRepresentable("duplicate definition %q", ref)
+		}
+		node := def.CloneOwn()
+		attach := func(r string, n *protocol.ReadNode, children []protocol.ReadChild) error {
+			child, err := build(r, n, children)
+			if err == nil {
+				node.Children = append(node.Children, child)
+			}
+			return err
+		}
+		// A missing block inherits every edge. An explicit [] inherits none.
+		if list == nil {
+			for _, r := range b.Children[ref] {
+				if err := attach(r, nil, nil); err != nil {
+					return nil, err
+				}
+			}
+			return node, nil
+		}
+		var skip map[string]bool
+		for _, item := range list {
+			if !item.Rest {
+				continue
+			}
+			skip = make(map[string]bool)
+			for _, r := range item.Except {
+				if b.Parent[r] != ref {
+					return nil, notRepresentable("except is not an original child")
+				}
+				skip[r] = true
+			}
+			// Only direct mentions on this level count, including those after rest.
+			for _, peer := range list {
+				for _, r := range peer.Refs {
+					skip[r] = true
+				}
+			}
+		}
+		for _, item := range list {
+			switch {
+			case item.Rest:
+				for _, r := range b.Children[ref] {
+					if !skip[r] {
+						if err := attach(r, nil, nil); err != nil {
+							return nil, err
+						}
+					}
+				}
+			case item.Node != nil:
+				if err := attach(item.Node.Ref, item.Node, item.Children); err != nil {
+					return nil, err
+				}
+			default:
+				for _, r := range item.Refs {
+					if err := attach(r, nil, nil); err != nil {
+						return nil, err
+					}
+				}
+			}
+		}
+		return node, nil
+	}
+	root, err := build(b.Root, nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	for ref := range updates {
+		if !seen[ref] {
+			return nil, notRepresentable("unreachable update")
 		}
 	}
-	if change.Resource.Set {
-		node.Resource = cloneOptionalString(change.Resource.Value)
+	for ref := range d.Children {
+		if b.Nodes[ref] == nil || !seen[ref] {
+			return nil, notRepresentable("invalid children target")
+		}
 	}
-	if change.Truncated.Set {
-		node.Truncated = change.Truncated.Value
+	out := *base
+	out.Root = root
+	if err := out.Validate(); err != nil {
+		return nil, notRepresentable("invalid reconstructed tree: %v", err)
 	}
-	return nil
+	return &out, nil
 }

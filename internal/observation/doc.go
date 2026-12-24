@@ -37,11 +37,16 @@
 // value, omits unlabeled non-interactive image leaves, prunes passive text leaves
 // whose text an ancestor composite label already carries, removes anonymous
 // containers left empty by those omissions, bypasses hidden anonymous
-// wrappers, folds the passive text children of an unlabeled tappable view into one
-// button and shortens a remaining source resource id to its semantic tail.
+// wrappers and folds passive text children of an unlabeled tappable view into
+// one button. A cover card may also keep a separate native corner control
+// when its projected children and at most 32 original nodes agree on the
+// structure and layout. After shortening resource IDs to their semantic tail,
+// a final pass omits non-empty names supported by a delivered label part or
+// hint with letters and no decimal digits. Only passive branches pass this
+// evidence to a parent.
 // Only the root and scroll containers deliver known rectangles. Unknown geometry
 // stays explicit on every role. Detailed inspection reveals all original rectangles.
-// Retained nodes keep their logical fields, ordering and refs.
+// Retained targets keep their own actions, ordering and refs.
 // New compact output uses ordinary definitions only. Readers continue to expand
 // historical chain definitions, assigning indented children to the chain tail.
 //
@@ -87,10 +92,17 @@
 //
 // # Delta
 //
-// Diff computes T = apply(base, delta) for a confirmed full baseline. It emits
+// ReadDiff and ReadApply use a compact full as the sole baseline for a
+// public delta. Updates replace all own fields, retaining child lists.
+// Children declares final lists using new definitions, explicit baseline
+// refs and at most one rest per existing parent. ReadApply resolves all
+// declarations together, keeping reachable nodes and rejecting conflicting
+// or unreachable claims. ReadDiff also checks canonical full wire equality.
+//
+// Diff computes an internal delta between complete trees. It emits
 // set, add, remove, children and replace blocks, verifies the result with
 // Apply and Equal, and returns ErrNotRepresentable when no legal delta exists.
-// Apply is the atomic interpreter of the delta format (design §8.1).
+// Apply interprets these internal blocks atomically.
 //
 // Generated forms:
 //   - set for every changed field of a surviving ref, always with the complete
@@ -110,9 +122,7 @@
 // while descendants may survive through final reachable claims. Replace roots
 // may move, but surviving descendants inside closed definitions keep baseline
 // parents. Cycles, duplicate parents, orphaned nodes, unreachable declarations,
-// changed roots and surviving role changes are rejected. Node and Read share
-// the planner and applier; Read additionally expands historical chains, emits
-// ordinary definitions, and checks canonical wire equality. All five bools
-// retain strict tri-state equality; set preserves explicit null and default
-// values.
+// changed roots and surviving role changes are rejected. All five bools
+// retain strict tri-state equality. Internal set preserves explicit null and
+// default values.
 package observation

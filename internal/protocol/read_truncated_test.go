@@ -126,114 +126,35 @@ func TestReadTreeValidateTruncatedViewRules(t *testing.T) {
 	}
 }
 
-// TestReadSetNodeTruncatedThreeStates keeps the delta set member's omission,
-// explicit false and explicit true distinct, and rejects null outright.
-func TestReadSetNodeTruncatedThreeStates(t *testing.T) {
-	build := func(truncated Field[bool]) *ReadDelta {
-		return &ReadDelta{
-			Format: "delta", Base: "O1", View: ViewCompact,
-			Set: map[string]ReadSetNode{"n2": {Truncated: truncated}},
-		}
-	}
-	off := build(Field[bool]{Set: true, Value: false})
-	on := build(Field[bool]{Set: true, Value: true})
-	if wire := string(marshal(t, off)); !strings.Contains(wire, `"truncated":false`) {
-		t.Fatalf("explicit false lost: %s", wire)
-	}
-	if wire := string(marshal(t, on)); !strings.Contains(wire, `"truncated":true`) {
-		t.Fatalf("explicit true lost: %s", wire)
-	}
-	if (ReadSetNode{Truncated: Field[bool]{Set: true, Value: false}}).IsZero() {
-		t.Fatal("set with truncated=false reports zero")
-	}
-
-	var decoded ReadDelta
-	if err := json.Unmarshal(marshal(t, on), &decoded); err != nil {
-		t.Fatalf("decode set: %v", err)
-	}
-	if got := decoded.Set["n2"].Truncated; !got.Set || !got.Value {
-		t.Fatalf("truncated=true lost: %#v", got)
-	}
-	decoded = ReadDelta{}
-	if err := json.Unmarshal(marshal(t, off), &decoded); err != nil {
-		t.Fatalf("decode set: %v", err)
-	}
-	if got := decoded.Set["n2"].Truncated; !got.Set || got.Value {
-		t.Fatalf("truncated=false lost: %#v", got)
-	}
-
-	base := `{"format":"delta","base":"O1","view":"compact","set":{"n2":{%s}}}`
-	for _, tc := range []struct {
-		name string
-		body string
-		ok   bool
-	}{
-		{"null", `"truncated":null`, false},
-		{"string", `"truncated":"true"`, false},
-		{"number", `"truncated":1`, false},
-		{"unknown member", `"truncated":true,"unknown":1`, false},
-		{"duplicate member", `"truncated":true,"truncated":false`, false},
+func TestReadDeltaTruncatedDefinitions(t *testing.T) {
+	node := testReadNode("n2", RoleButton)
+	node.Bounds = HiddenBounds()
+	node.Actions = []Action{ActionTap}
+	node.TapConfidence = TapNative
+	for _, delta := range []*ReadDelta{
+		{Format: "delta", Base: "O1", View: ViewCompact, Updates: []*ReadNode{node}},
+		{Format: "delta", Base: "O1", View: ViewCompact, Children: map[string][]ReadChild{"n1": {{Node: node}}}},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			body := strings.Replace(base, "%s", tc.body, 1)
-			var delta ReadDelta
-			err := json.Unmarshal([]byte(body), &delta)
-			if (err == nil) != tc.ok {
-				t.Fatalf("Unmarshal() = %v, want ok=%v: %s", err, tc.ok, body)
+		for _, flag := range []bool{false, true} {
+			node.Truncated = flag
+			wire := string(marshal(t, delta))
+			if strings.Contains(wire, `"truncated"`) != flag {
+				t.Fatalf("wrong truncation encoding: %s", wire)
 			}
-		})
+			roundTripDecode(t, delta)
+		}
+		node.Context = true
+		node.Actions, node.TapConfidence = []Action{}, ""
+		if delta.Validate() == nil {
+			t.Fatal("accepted truncated context")
+		}
+		node.Context = false
+		node.Actions, node.TapConfidence = []Action{ActionTap}, TapNative
 	}
-}
-
-// TestReadDeltaValidateTruncatedDefinitions applies the compact position rule
-// to add and replace definition subtrees.
-func TestReadDeltaValidateTruncatedDefinitions(t *testing.T) {
-	actionable := func(ref string, context bool, truncated bool) *ReadNode {
-		node := testReadNode(ref, RoleButton)
-		node.Bounds = HiddenBounds()
-		node.Context = context
-		node.Truncated = truncated
-		return node
-	}
-	cases := []struct {
-		name  string
-		delta *ReadDelta
-		ok    bool
-	}{
-		{
-			name: "add actionable truncated",
-			delta: &ReadDelta{Format: "delta", Base: "O1", View: ViewCompact,
-				Add: []*ReadNode{actionable("n2", false, true)}},
-			ok: true,
-		},
-		{
-			name: "add context truncated",
-			delta: &ReadDelta{Format: "delta", Base: "O1", View: ViewCompact,
-				Add: []*ReadNode{actionable("n2", true, true)}},
-			ok: false,
-		},
-		{
-			name: "replace context truncated",
-			delta: &ReadDelta{Format: "delta", Base: "O1", View: ViewCompact,
-				Replace: map[string]*ReadNode{"n2": actionable("n2", true, true)}},
-			ok: false,
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if err := tc.delta.Validate(); (err == nil) != tc.ok {
-				t.Fatalf("Validate() = %v, want ok=%v", err, tc.ok)
-			}
-		})
-	}
-
-	delta := &ReadDelta{Format: "delta", Base: "O1", View: ViewCompact,
-		Add: []*ReadNode{actionable("n2", false, true)}}
-	var decoded ReadDelta
-	if err := json.Unmarshal(marshal(t, delta), &decoded); err != nil {
-		t.Fatalf("decode delta: %v", err)
-	}
-	if !decoded.Add[0].Truncated {
-		t.Fatal("add definition lost truncated")
+	for _, invalid := range []string{"null", `"true"`, "1", `true,"unknown":1`, `true,"truncated":false`} {
+		body := deltaPrefix + `,"updates":[{"ref":"n2","role":"view","truncated":` + invalid + `}]}`
+		if err := json.Unmarshal([]byte(body), new(ReadDelta)); err == nil {
+			t.Errorf("accepted %s", body)
+		}
 	}
 }

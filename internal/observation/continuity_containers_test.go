@@ -64,13 +64,12 @@ func TestContinuityTemplateResourceRowsKeepRefs(t *testing.T) {
 	}
 
 	base, current := ProjectCompactTree(first.Tree), ProjectCompactTree(second.Tree)
-	delta, err := ReadDiff(first.Tree.Root.Ref, base, current)
+	delta, err := ReadDiff("O1", base, current)
 	if err != nil {
 		t.Fatalf("identical static list is not representable: %v", err)
 	}
 	if !delta.IsEmpty() {
-		t.Fatalf("static list produced a non-empty delta: set=%d add=%d remove=%d children=%d replace=%d",
-			len(delta.Set), len(delta.Add), len(delta.Remove), len(delta.Children), len(delta.Replace))
+		t.Fatalf("static list produced a non-empty delta: updates=%d children=%d", len(delta.Updates), len(delta.Children))
 	}
 	if got := b.lastStats.stage3Matched; got != len(titles) {
 		t.Fatalf("expected %d rows anchored by descendant vote, got %d", len(titles), got)

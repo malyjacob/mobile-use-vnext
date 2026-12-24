@@ -10,9 +10,9 @@ import (
 // Keep the probe's grammar independent of the service encoder. Framing,
 // body comparison and smoke reports must all look for the same block.
 const (
-	treeBlockVersion = "v7"
+	treeBlockVersion = "v8"
 	treeBlockPrefix  = "tree " + treeBlockVersion + " "
-	treeFullPrefix   = treeBlockPrefix + "full nodes="
+	treeFullPrefix   = treeBlockPrefix + "full"
 	treeDeltaPrefix  = treeBlockPrefix + "delta base="
 )
 
@@ -21,168 +21,45 @@ const (
 // decoded object available to prove that the readable projection preserves
 // every non-omitted member.
 type decodedTextResult struct {
-	view    resultView
-	isError bool
-	object  map[string]any
-	header  resultHeader
-}
-
-// treeBaseBinding defers the observation-owned check until every observation
-// group has been read. A short delta base therefore resolves against the final
-// full O from the same result, even when the id field follows the tree block.
-type treeBaseBinding struct {
-	rawBase string
+	haveTreeBlock bool
+	view          resultView
+	isError       bool
+	object        map[string]any
+	header        resultHeader
 }
 
 func decodeTreeBlock(lines []string, start int, object map[string]any,
-	seen map[string]bool, bindings *[]treeBaseBinding) (int, *checkError) {
+	seen map[string]bool) (int, *checkError) {
 	if failure := requireBlockSeparator(lines, start, "text_tree_separator_invalid"); failure != nil {
 		return 0, failure
 	}
-	format := ""
-	rawBase := ""
-	expectedNodes := 0
-	expectedChanges := 0
-	var failure *checkError
-	switch {
-	case strings.HasPrefix(lines[start], treeFullPrefix):
-		format = treeFull
-		rawNodes := strings.TrimPrefix(lines[start], treeFullPrefix)
-		if expectedNodes, failure = parseCanonicalPositive(rawNodes, "text_tree_count_invalid", "nodes"); failure != nil {
+	tree := map[string]any{"view": "compact"}
+	format := treeFull
+	if lines[start] == treeFullPrefix {
+		tree["scope"] = "reported_visible_with_context"
+	} else {
+		base, failure := treeHeaderBase(lines[start])
+		if failure != nil {
 			return 0, failure
 		}
-	case strings.HasPrefix(lines[start], treeDeltaPrefix):
 		format = treeDelta
-		rest := strings.TrimPrefix(lines[start], treeDeltaPrefix)
-		separator := strings.LastIndex(rest, " changes=")
-		if separator <= 0 {
-			return 0, failf("text_tree_header_invalid")
-		}
-		rawBase = rest[:separator]
-		if _, failure = parseTreeBase(rawBase); failure != nil {
-			return 0, failure
-		}
-		if expectedChanges, failure = parseCanonicalNatural(
-			rest[separator+len(" changes="):], "text_tree_count_invalid", "changes"); failure != nil {
-			return 0, failure
-		}
-	default:
-		return 0, failf("text_tree_header_invalid")
+		tree["base"] = base
 	}
-	if failure := setDecodedPath(object, seen, []string{"observation", "tree", "format"}, format); failure != nil {
-		return 0, failure
-	}
-	if failure := setDecodedPath(object, seen,
-		[]string{"observation", "tree", "view"}, "compact"); failure != nil {
-		return 0, failure
-	}
-	if format == treeFull {
-		if failure := setDecodedPath(object, seen,
-			[]string{"observation", "tree", "scope"}, "reported_visible_with_context"); failure != nil {
-			return 0, failure
-		}
-	}
+	tree["format"] = format
 	end, failure := findBlockEnd(lines, start+2, "end tree", "text_tree_unterminated")
 	if failure != nil {
 		return 0, failure
 	}
 	rules := treeBodyRules{
-		kind:             format,
-		prefix:           "text_tree",
-		indentWidth:      1,
-		compact:          true,
-		rootRoleRequired: format == treeFull,
+		kind: format, prefix: "text_tree", indentWidth: 1, compact: true, rootRoleRequired: format == treeFull,
 	}
-	stats, failure := analyzeTreeBody(lines[start+2:end-1], rules)
-	if failure != nil {
+	if _, failure := analyzeTreeBody(lines[start+2:end-1], rules); failure != nil {
 		return 0, failure
 	}
-	switch format {
-	case treeFull:
-		if stats.nodes != expectedNodes {
-			return 0, failf("text_tree_count_mismatch",
-				field("count", "nodes"),
-				field("header", strconv.Itoa(expectedNodes)),
-				field("body", strconv.Itoa(stats.nodes)))
-		}
-	case treeDelta:
-		if stats.changes != expectedChanges {
-			return 0, failf("text_tree_count_mismatch",
-				field("count", "changes"),
-				field("header", strconv.Itoa(expectedChanges)),
-				field("body", strconv.Itoa(stats.changes)))
-		}
+	if failure := setDecodedPath(object, seen, []string{"observation", "tree"}, tree); failure != nil {
+		return 0, failure
 	}
-	*bindings = append(*bindings, treeBaseBinding{rawBase: rawBase})
 	return end, nil
-}
-
-func resolveTreeBindings(object map[string]any, seen map[string]bool,
-	observationIDPresent bool, bindings []treeBaseBinding) *checkError {
-	if len(bindings) == 0 {
-		return nil
-	}
-	observationID, ok := lookupPath(object, []string{"observation", "id"})
-	currentID, valid := observationID.(string)
-	if !ok || !valid || !validTreeTextO(currentID) {
-		return failf("text_tree_id_missing")
-	}
-	if !observationIDPresent {
-		return failf("text_tree_id_group_required")
-	}
-	for _, binding := range bindings {
-		if binding.rawBase == "" {
-			continue
-		}
-		base, failure := resolveTreeBase(currentID, binding.rawBase)
-		if failure != nil {
-			return failure
-		}
-		if failure := setDecodedPath(object, seen,
-			[]string{"observation", "tree", "base"}, base); failure != nil {
-			return failure
-		}
-	}
-	return nil
-}
-
-func parseTreeBase(value string) (string, *checkError) {
-	if strings.HasPrefix(value, "_") {
-		sequence := strings.TrimPrefix(value, "_")
-		if _, failure := parseCanonicalPositiveUint64(sequence, "text_tree_base_invalid", "base"); failure != nil {
-			return "", failure
-		}
-		return value, nil
-	}
-	if !validTreeTextO(value) {
-		return "", failf("text_tree_base_invalid")
-	}
-	return value, nil
-}
-
-func resolveTreeBase(currentID, rawBase string) (string, *checkError) {
-	if !strings.HasPrefix(rawBase, "_") {
-		if !validTreeTextO(rawBase) {
-			return "", failf("text_tree_base_invalid")
-		}
-		return rawBase, nil
-	}
-	if !validTreeTextO(currentID) {
-		return "", failf("text_tree_base_current_invalid")
-	}
-	underscore := strings.LastIndexByte(currentID, '_')
-	if underscore <= 1 || underscore == len(currentID)-1 {
-		return "", failf("text_tree_base_current_invalid")
-	}
-	if _, failure := parseCanonicalPositiveUint64(
-		currentID[underscore+1:], "text_tree_base_current_invalid", "current"); failure != nil {
-		return "", failure
-	}
-	base := currentID[:underscore+1] + strings.TrimPrefix(rawBase, "_")
-	if !validTreeTextO(base) {
-		return "", failf("text_tree_base_expanded_invalid")
-	}
-	return base, nil
 }
 
 // validTreeTextO applies the v4 full-O token grammar, not the narrower public
@@ -315,21 +192,6 @@ func decodeInspectionBlock(lines []string, start int, object map[string]any,
 	return end, nil
 }
 
-// validateTreeBody is the narrow helper retained for callers that only need a
-// structural verdict. Production decoding supplies the detailed/header context
-// through analyzeTreeBody so counts and the inspect view are checked together.
-func validateTreeBody(body []string, mode, prefix string) *checkError {
-	rules := treeBodyRules{kind: mode, prefix: prefix}
-	switch mode {
-	case "full":
-		rules.rootRoleRequired = true
-	case "query":
-		rules.detailed = true
-	}
-	_, failure := analyzeTreeBody(body, rules)
-	return failure
-}
-
 type treeBodyRules struct {
 	kind               string
 	prefix             string
@@ -344,7 +206,6 @@ type treeBodyRules struct {
 type treeBodyStats struct {
 	nodes   int
 	entries int
-	changes int
 	matches int
 }
 
@@ -378,7 +239,7 @@ type treeNodeRules struct {
 }
 
 type treeNodeValidation struct {
-	refs     int
+	refs     []string
 	geometry treeGeometry
 }
 
@@ -396,7 +257,7 @@ func analyzeTreeBody(body []string, rules treeBodyRules) (treeBodyStats, *checkE
 		nodes, entries, failure := analyzeTreeDefinitionTree(lines, rules)
 		return treeBodyStats{nodes: nodes, entries: entries}, failure
 	case "delta":
-		return analyzeTreeDeltaBody(lines, rules)
+		return treeBodyStats{}, validateDeltaBlocks(lines)
 	case "query":
 		return analyzeTreeQueryBody(lines, rules)
 	default:
@@ -437,6 +298,7 @@ func analyzeTreeDefinitionTree(lines []treeBodyLine,
 	if len(lines) == 0 {
 		return 0, 0, failf(rules.prefix + "_body_invalid")
 	}
+	seen := make(map[string]bool)
 	nodes, entries := 0, 0
 	previousDepth := 0
 	ancestors := make([]treeGeometry, 0)
@@ -463,85 +325,21 @@ func analyzeTreeDefinitionTree(lines []treeBodyLine,
 		if failure != nil {
 			return 0, 0, failure
 		}
-		nodes += validated.refs
-		entries++
+		if rules.compact {
+			for _, ref := range validated.refs {
+				if seen[ref] {
+					return 0, 0, failf(rules.prefix + "_body_invalid")
+				}
+				seen[ref] = true
+			}
+		} else {
+			nodes += len(validated.refs)
+			entries++
+		}
 		ancestors = append(ancestors[:line.depth], validated.geometry)
 		previousDepth = line.depth
 	}
 	return nodes, entries, nil
-}
-
-func analyzeTreeDeltaBody(lines []treeBodyLine,
-	rules treeBodyRules) (treeBodyStats, *checkError) {
-	stats := treeBodyStats{}
-	previousDepth := 0
-	subtreeOpen := false
-	ancestors := make([]treeGeometry, 0)
-	for _, line := range lines {
-		if line.blank {
-			return treeBodyStats{}, failf(rules.prefix + "_body_invalid")
-		}
-		tokens, ok := treeLineTokens(line.text)
-		if !ok || len(tokens) == 0 || tokens[0] == "defaults" {
-			return treeBodyStats{}, failf(rules.prefix + "_body_invalid")
-		}
-		if line.depth == 0 {
-			stats.changes++
-			subtreeOpen = false
-			ancestors = ancestors[:0]
-			switch tokens[0] {
-			case "~":
-				if len(tokens) < 3 || !isPublicRef(tokens[1]) {
-					return treeBodyStats{}, failf(rules.prefix + "_body_invalid")
-				}
-				if failure := validateSetNodeFlags(tokens[2:], rules.prefix); failure != nil {
-					return treeBodyStats{}, failure
-				}
-			case "+", "=":
-				if len(tokens) < 2 {
-					return treeBodyStats{}, failf(rules.prefix + "_body_invalid")
-				}
-				validated, failure := validateTreeNodeTokens(tokens[1:], treeNodeRules{
-					prefix:    rules.prefix,
-					compact:   rules.compact,
-					ancestors: nil,
-				})
-				if failure != nil {
-					return treeBodyStats{}, failure
-				}
-				ancestors = append(ancestors, validated.geometry)
-				subtreeOpen = true
-				previousDepth = 0
-			case "-":
-				if len(tokens) != 2 || !isPublicRef(tokens[1]) {
-					return treeBodyStats{}, failf(rules.prefix + "_body_invalid")
-				}
-			case "children":
-				if len(tokens) != 4 || !isPublicRef(tokens[1]) || tokens[2] != "=" ||
-					!validTreeRefListToken(tokens[3], 0) {
-					return treeBodyStats{}, failf(rules.prefix + "_body_invalid")
-				}
-			default:
-				return treeBodyStats{}, failf(rules.prefix + "_body_invalid")
-			}
-			continue
-		}
-		if !subtreeOpen || line.depth > previousDepth+1 {
-			return treeBodyStats{}, failf(rules.prefix + "_body_invalid")
-		}
-		validated, failure := validateTreeDefinition(line.text, treeNodeRules{
-			prefix:     rules.prefix,
-			allowChain: true,
-			compact:    rules.compact,
-			ancestors:  ancestors[:line.depth],
-		})
-		if failure != nil {
-			return treeBodyStats{}, failure
-		}
-		ancestors = append(ancestors[:line.depth], validated.geometry)
-		previousDepth = line.depth
-	}
-	return stats, nil
 }
 
 func analyzeTreeQueryBody(lines []treeBodyLine,
@@ -662,45 +460,6 @@ func treeHeaderCount(fields map[string]string, key, prefix string) (int, *checkE
 	return value, nil
 }
 
-func parseCanonicalPositive(value, prefix, count string) (int, *checkError) {
-	if value == "" || value[0] < '1' || value[0] > '9' {
-		return 0, failf(prefix, field("count", count))
-	}
-	for index := 1; index < len(value); index++ {
-		if value[index] < '0' || value[index] > '9' {
-			return 0, failf(prefix, field("count", count))
-		}
-	}
-	parsed, err := strconv.Atoi(value)
-	if err != nil || parsed <= 0 {
-		return 0, failf(prefix, field("count", count))
-	}
-	return parsed, nil
-}
-
-func parseCanonicalNatural(value, prefix, count string) (int, *checkError) {
-	if value == "0" {
-		return 0, nil
-	}
-	return parseCanonicalPositive(value, prefix, count)
-}
-
-func parseCanonicalPositiveUint64(value, prefix, count string) (uint64, *checkError) {
-	if value == "" || value[0] < '1' || value[0] > '9' {
-		return 0, failf(prefix, field("count", count))
-	}
-	for index := 1; index < len(value); index++ {
-		if value[index] < '0' || value[index] > '9' {
-			return 0, failf(prefix, field("count", count))
-		}
-	}
-	parsed, err := strconv.ParseUint(value, 10, 64)
-	if err != nil || parsed == 0 {
-		return 0, failf(prefix, field("count", count))
-	}
-	return parsed, nil
-}
-
 func compareTreeBodyCount(fields map[string]string, key string, actual,
 	expected int, prefix string) *checkError {
 	if actual == expected {
@@ -732,7 +491,7 @@ func parsePositiveDecimal(value string) (int, bool) {
 
 func validateTreeDefinition(text string, rules treeNodeRules) (treeNodeValidation, *checkError) {
 	tokens, ok := treeLineTokens(text)
-	if !ok {
+	if !ok || rules.compact && strings.Join(tokens, " ") != text {
 		return treeNodeValidation{}, failf(rules.prefix + "_body_invalid")
 	}
 	return validateTreeNodeTokens(tokens, rules)
@@ -759,13 +518,13 @@ func validateTreeNodeTokens(tokens []string, rules treeNodeRules) (treeNodeValid
 			return treeNodeValidation{}, failure
 		}
 		refs, _ := parseTreeRefListToken(tokens[1])
-		validated.refs = len(refs)
+		validated.refs = refs
 		return validated, nil
 	}
 	if strings.HasPrefix(tokens[0], "[") {
 		// Historical anonymous chain shorthand: consecutive anonymous single-child
 		// nodes fold into one definition that carries only its ref list. The
-		// canonical v7 encoder never emits it and the live product gate rejects
+		// canonical v8 encoder never emits it and the live product gate rejects
 		// it, but the reader still decodes it. The detailed syntax never uses it
 		// because every node there spells a rectangle.
 		if !rules.allowChain || rules.requireGeometry || rules.rootRoleRequired ||
@@ -773,7 +532,7 @@ func validateTreeNodeTokens(tokens []string, rules treeNodeRules) (treeNodeValid
 			return treeNodeValidation{}, failf(rules.prefix + "_body_invalid")
 		}
 		refs, _ := parseTreeRefListToken(tokens[0])
-		return treeNodeValidation{refs: len(refs)}, nil
+		return treeNodeValidation{refs: refs}, nil
 	}
 	if !isPublicRef(tokens[0]) {
 		return treeNodeValidation{}, failf(rules.prefix + "_body_invalid")
@@ -799,7 +558,7 @@ func validateTreeNodeTokens(tokens []string, rules treeNodeRules) (treeNodeValid
 	if failure != nil {
 		return treeNodeValidation{}, failure
 	}
-	validated.refs = 1
+	validated.refs = tokens[:1]
 	return validated, nil
 }
 
@@ -881,7 +640,7 @@ func validateTreeNodeColumns(tokens []string, start int, allowGeometry bool,
 	for index < len(tokens) {
 		action := tokens[index]
 		if treeActionSet[action] {
-			if negatedAction != "" {
+			if negatedAction != "" || rules.compact && explicitActions[action] {
 				return treeNodeValidation{}, failf(prefix + "_body_invalid")
 			}
 			explicitActions[action] = true
@@ -901,7 +660,7 @@ func validateTreeNodeColumns(tokens []string, start int, allowGeometry bool,
 		}
 		break
 	}
-	if rules.compact && negatedAction == "" {
+	if rules.compact {
 		lastAction := -1
 		for _, action := range actions {
 			order := treeActionOrder[action]
@@ -913,9 +672,12 @@ func validateTreeNodeColumns(tokens []string, start int, allowGeometry bool,
 	}
 	// A compact button implicitly has tap unless !tap was written.
 	// Detailed nodes always spell every action, even on a button.
+	hasTap := explicitActions["tap"] || rules.compact && !rules.explicitActions && defaultAction == "tap" && negatedAction != "tap"
+	if rules.compact && hasTap && (role == "root" || tokens[0] == "chain" || tokens[len(tokens)-1] == "context") {
+		return treeNodeValidation{}, failf(prefix + "_body_invalid")
+	}
 	if index < len(tokens) && strings.HasPrefix(tokens[index], "tap_confidence=") {
 		grade := strings.TrimPrefix(tokens[index], "tap_confidence=")
-		hasTap := explicitActions["tap"] || rules.compact && !rules.explicitActions && defaultAction == "tap" && negatedAction != "tap"
 		if !hasTap || role == "root" || tokens[0] == "chain" || tokens[len(tokens)-1] == "context" || (grade != "declared" && grade != "inferred") {
 			return treeNodeValidation{}, failf(prefix+"_flag_invalid", field("flag", "tap_confidence"))
 		}
@@ -954,6 +716,9 @@ func validateTreeNodeColumns(tokens []string, start int, allowGeometry bool,
 	// axis=/resource=, so admitting truncated there would silently accept the
 	// wrong column.
 	if !rules.detailed && index < len(tokens) && tokens[index] == "truncated=true" {
+		if role == "root" || tokens[len(tokens)-1] == "context" {
+			return treeNodeValidation{}, failf(prefix + "_body_invalid")
+		}
 		index++
 	}
 	if index < len(tokens) && tokens[index] == "context" {
@@ -1177,64 +942,6 @@ func validateFullNodeFlags(tokens []string, prefix string, detailed bool) *check
 		}
 	}
 	return nil
-}
-
-// validateSetNodeFlags accepts every explicit tri-state value. An absent member
-// alone means "not modified". The truncation assignment is a two-state column:
-// the canonical writer keeps it after resource= and preserves both explicit
-// values, while null is not a settable truncation state. The set member order is
-// checked against the canonical set column order, including confidence.
-func validateSetNodeFlags(tokens []string, prefix string) *checkError {
-	if failure := validateSetOrderAndTap(tokens, prefix); failure != nil {
-		return failure
-	}
-	resourceIndex, truncatedIndex := -1, -1
-	for index, token := range tokens {
-		name, value, found := strings.Cut(token, "=")
-		if !found {
-			if name == "truncated" {
-				return failf(prefix+"_flag_invalid", field("flag", name))
-			}
-			continue
-		}
-		switch name {
-		case "truncated":
-			if value != "true" && value != "false" {
-				return failf(prefix+"_flag_invalid", field("flag", name))
-			}
-			if truncatedIndex >= 0 {
-				return failf(prefix+"_flag_invalid", field("flag", name))
-			}
-			truncatedIndex = index
-		case "resource":
-			if resourceIndex < 0 {
-				resourceIndex = index
-			}
-		case "enabled", "focused", "selected", "protected", "checked":
-			if value != "true" && value != "false" && value != "null" {
-				return failf(prefix+"_flag_invalid", field("flag", name))
-			}
-		case "bounds":
-			if !validSetBoundsValue(value) {
-				return failf(prefix + "_bounds_invalid")
-			}
-		}
-	}
-	if truncatedIndex >= 0 && resourceIndex >= 0 && truncatedIndex < resourceIndex {
-		return failf(prefix+"_flag_invalid", field("flag", "truncated"))
-	}
-	return nil
-}
-
-// A set line has no role. Validate its shape here and leave role checks to
-// readers with the named baseline.
-func validSetBoundsValue(value string) bool {
-	switch value {
-	case "hidden", "null":
-		return true
-	}
-	_, ok := parseDetailedRectangleGeometry(value)
-	return ok
 }
 
 // treeLineTokens splits one node line while keeping quoted JSON strings and

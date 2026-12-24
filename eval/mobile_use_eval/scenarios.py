@@ -117,7 +117,7 @@ class SceneNode:
     protected: bool = False
 
     def render(self, *, detailed: bool) -> str:
-        line = f"{self.ref} {self.role}"
+        line = self.ref if self.role == "text" and not detailed else f"{self.ref} {self.role}"
         if detailed:
             line += " [" + ",".join(map(str, self.bounds)) + "]"
         line += " " + json.dumps(self.label, ensure_ascii=False)
@@ -203,9 +203,9 @@ class Scene:
             self.publish("12:00:02")
             return (f"会话 session active mode=virtual origin={ORIGIN}，以下是依次返回的三次观察\n"
                     + full + f"\nobs O1000_2 fg={APP}#42 at=12:00:01 screen=640x640@61\n"
-                    '\ntree v7 delta base=_1 changes=2\n\n~ n3 label=["预约东区"]\n~ n4 label=["预约西区"]\nend tree\n'
+                    '\ntree v8 delta base=O1000_1\n\nupdates\n n3 button "预约东区"\n n4 button "预约西区"\nend tree\n'
                     f"obs O1000_3 fg={APP}#42 at=12:00:02 screen=640x640@61\n"
-                    '\ntree v7 delta base=_1 changes=1\n\n~ n2 label=["开放预约"]\nend tree')
+                    '\ntree v8 delta base=O1000_1\n\nupdates\n n2 "开放预约"\nend tree')
         if self.id == "R10":
             self.turn = 2
             before = self.publish()
@@ -310,7 +310,7 @@ class Scene:
         self.history[self.ready] = SceneSnapshot(revision, captured_at, nodes)
         fg = APP + ("#41" if self.other_window else "#42") if self.opened else "none"
         lines = [f"obs {self.ready} fg={fg} at={captured_at} screen=640x640@61",
-                 "", f"tree v7 full nodes={len(nodes)+1}", "", "n1 root 0,0,640,640"]
+                 "", "tree v8 full", "", "n1 root 0,0,640,640"]
         lines.extend(" " + node.render(detailed=False) for node in nodes.values())
         lines.append("end tree")
         text = "\n".join(lines)

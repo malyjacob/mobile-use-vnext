@@ -9,8 +9,8 @@
 flowchart LR
     Host["MCP 宿主<br/>(RikkaHub / Cursor / Antigravity / Claude)"] -->|POST /mcp + Bearer + 可选 Result-Mode| Adapter["cmd/device-mcp (127.0.0.1:18882)"]
     Adapter -->|strict decode + P 预分配| Client["internal/client"]
-    Client -->|POST /api/tool + Contract 64| Service["device-service (127.0.0.1:18880)"]
-    Adapter -.->|文本投影| Text["result v4 + tree v7 / inspect v4 / shell v2 + ImageContent"]
+    Client -->|POST /api/tool + Contract 65| Service["device-service (127.0.0.1:18880)"]
+    Adapter -.->|文本投影| Text["result v4 + tree v8 / inspect v4 / shell v2 + ImageContent"]
     Adapter -.->|结构化投影| Struct["structuredContent (无损 Result JSON) + ImageContent"]
 ```
 
@@ -183,7 +183,7 @@ end result
 
 - **无引号 token**：须非空且不含 `<= U+0020`、`=`、`"`、`\`、`U+007F` 或非 ASCII 字符；非法值回退为 `json v1 path="<绝对 RFC 6901 Pointer>" value=<紧凑 JSON>`（`~`→`~0`，`/`→`~1`）。
 - **双引号文本负载**：`error`、`diagnosis.summary` 与 `app_items` 名称使用严格单行 JSON 字符串，转义 `\n`/`\r`/`"`/`\` 与控制字符。
-- **块分帧规则**：块前恰 1 个空行，相邻块间恰 1 个空行，块后接行无多余空行。`nodes`/`changes`/`events`/`output_bytes` 仅作派生计数。
+- **块分帧规则**：块前恰 1 个空行，相邻块间恰 1 个空行，块后接行无多余空行。compact 树头不带计数。`inspect v4` 保留节点和条目计数，查询另有匹配数。`events` 与 `output_bytes` 分别用于时间线和命令输出。
 
 </details>
 
@@ -196,7 +196,7 @@ end result
   - `fg`：`<package>#<task_id>` / `<package>` / `#<task_id>` / `present` / `none` / `unknown(<reason>)`；
   - `tree_change` 可取 `unchanged`、`detail_only` 或 `matched_base`。空差分相对于指定 full 基线。
   - `visual_change` 可取 `unchanged`、`minor`、`major` 或 `unknown`。前三级描述采样差异，末项表示比较不可靠。省略时没有比较结论，例如虚屏渲染器明确报告尚无首帧时。仅 `act` 常规成功交付树时按[观察契约](interface.md#observation-与-quality)输出这两个可选字段。
-  - 动画会干扰比较，任何等级都不能单独作为重复输入的依据。调用方按视觉细节需求选择 `snap`，按预期内容选择 `wait_for`。文本头仍为 `result v4`，解析器须按契约 64 识别观察列。节点行的 `hint` 仍表示控件提示文字。
+  - 动画会干扰比较，任何等级都不能单独作为重复输入的依据。调用方按视觉细节需求选择 `snap`，按预期内容选择 `wait_for`。文本头仍为 `result v4`，解析器须按契约 65 识别观察列。节点行的 `hint` 仍表示控件提示文字。
 - `focus_unconfirmed` 首次响应可附新 `ready O` 且省略 `recovery`；重放与 `status(P)` 不附 `observation` 并投影 `recovery entry=observe ref=<P> input=retired`。
 - **`text_input` 与 `partial` 示例**：
   ```text
@@ -204,7 +204,7 @@ end result
   text_input write=executed submit=not_executed
   obs O4821_77 fg=com.android.settings at=22:05:13
 
-  tree v7 full nodes=3
+  tree v8 full
 
   n1 root 0,0,1080,2400
    n2 input "搜索" value="周杰伦" hint="输入关键词"
@@ -273,66 +273,88 @@ end result
 
 ### 3.3 树块
 
-**`tree v7 full` 示例**：
+普通观察只用两种块头，`tree v8 full` 和 `tree v8 delta base=<完整 O>`。块头后留一个空行，每深入一级缩进一个 ASCII 空格。最后一行后直接写 `end tree` 并换行。差分与[结构化结果](interface.md#tree-与-delta)使用相同的声明，正文编码只需要当前结果，不读取历史观察。
+
+以下是三次独立响应。先保留 `O4821_72` 这份 full。
 
 ```text
 result v4 ok op=P7391_12
-obs O4821_72 fg=com.android.settings#177 at=22:05:11
+obs O4821_72 fg=com.example.music#177 at=22:05:11
 
-tree v7 full nodes=8
+tree v8 full
 
 n1 root 0,0,1080,2400
- n2 button "设置" tap_confidence=declared
-  n3 button "返回"
-  n4 input "搜索设置" value="" hint="输入关键词"
- n5 scroll 0,300,1080,2400 axis=y
-  n6 switch "启用" tap checked=true
-  n8 "网络"
- n9 group "详情"
+ n10 group "歌单"
+  n11 button "晨跑"
+  n12 button "阅读"
+  n13 button "旅行"
+  n14 button "睡前"
+  n15 button "通勤"
+  n16 button "午后"
+  n17 button "运动"
 end tree
 end result
 ```
 
-**`tree v7 delta` 示例**（按 `set (~)` → `add (+)` → `remove (-)` → `children` → `replace (=)` 顺序；零差异保留 `base` 与 `changes=0`）：
+`O4821_73` 选中“晨跑”，把“阅读”移到新增的“特别关注”组，并移除“旅行”。
 
 ```text
 result v4 ok op=P7391_13
-obs O4821_76 fg=com.android.settings#177 at=22:05:12
+obs O4821_73 fg=com.example.music#177 at=22:05:12
 
-tree v7 delta base=_72 changes=6
+tree v8 delta base=O4821_72
 
-~ n4 label=["无线设置"]
-~ n5 bounds=[0,300,1080,1800]
-+ n11 button "返回上页" !tap
- n12 "网络"
-- n8
-children n1 = [n2 n5 n11 n9]
-= n9 group "详情"
- n10 input "备注" value="" hint="输入备注"
+updates
+ n11 button "晨跑" selected=true
+
+children n10
+ rest - n12 n13
+ n20 group "特别关注"
+  refs n12
+  n21 button "学习"
 end tree
 end result
 ```
 
+`n10` 的孩子依次为 `n11 n14 n15 n16 n17 n20`。`n20` 的孩子依次为 `n12 n21`。下面的空差分仍然引用 `O4821_72`，因此“晨跑”恢复未选中，“阅读”和“旅行”恢复原位，“特别关注”及“学习”消失。
+
+```text
+result v4 ok op=P7391_14
+obs O4821_74 fg=com.example.music#177 at=22:05:14 tree_change=matched_base
+
+tree v8 delta base=O4821_72
+
+end tree
+end result
+```
+
+#### 按指定 full 读差分
+
+- 顶格先写至多一个非空 `updates` 块，再按父 ref 数值递增写 `children` 块，块间恰有一个空行。没有声明的块省略。全部省略时，树头与 `end tree` 之间恰好一个空行。
+- `updates` 下每行缩进一格，按 ref 数值严格递增。每行给出一个已有节点的完整自身属性，不能嵌套孩子。未列节点沿用自身字段。父节点可同时出现在 `updates` 和 `children` 中。
+- `children n10` 下面按最终次序列出直接孩子，每个已有父至多一块。没有该块时沿用原序列。清空写 `children n10 []`，下面不能再挂任何行。裸块头无效。
+- 列表中的普通行定义新节点，可在其下缩进一格定义新孩子或引用已有节点。`refs n12 n13` 在当前位置依次接入两个基线节点。单项也写 `refs`，相邻引用合写。每个新 ref 只在接入位置定义一次。
+- 已有父列表可写一次 `rest`，在该位置按原顺序展开剩余的基线直接孩子。先看完整个同层列表，排除所有同层 `refs` 点名的原孩子，包括写在 `rest` 之后的。`rest - n12 n13` 再排除原孩子 `n12` 和 `n13`。嵌套在新父下的 `refs` 不会替外层排除，故示例需要显式排除 `n12`。
+- 没有 `rest` 就只保留所列孩子。新父内部禁止 `rest`。`refs` 和 `rest` 都不能有孩子。读完全部声明才从原根检查最终归属。排除只解除原父子关系，重新接入的旧节点仍可使用自己的更新与孩子。
+- 每份差分都独立还原到 `base` 指定的原始 compact full。缺失该 full 时用有效引用请求 `observe(full=true)`。输入只用当前可用的 ready O。选择规则见[基线池](architecture.md#fulldelta-与基线池)。
+- 空差分表示当前 compact 与该 full 相同。普通节点只改变已知位置，或仅改变已被省略的资源名时也可能收到空差分。常规 `act` 的 `tree_change` 另行比较动作前后内容与语境，不能从空差分推导 `unchanged`。
+
 #### 核心读树规则
 
-- **行结构**：`缩进 n<ref> [<role>] [<l,t,r,b>|@|-] "label"… value="…" hint="…" 动作词 标志`。
-  - 首项为未加引号的角色词时优先按显式角色解析（包括 `text`）。省略角色时，首项为引号字符串默认 `text`，首项为几何/`value=`/`hint=`/其他动作词/标志/行尾默认 `view`。
-  - 默认动作：`button` 默认 `tap`、`input` 默认 `text`、`scroll` 默认 `swipe`；缺失默认动作时末尾写 `!tap` / `!text` / `!swipe`；其余严格源序 `tap → long_press → text → swipe` 插回恢复。
-  - 仅 `root` 和 `scroll` 写已知矩形 `l,t,r,b`。与本定义子树内最近一个带矩形的严格祖先四边全等时写 `@`，`+` 与 `=` 各自重新开始查找。其他角色已知位置时没有几何列。任意角色位置未知时写 `-`。省略几何列且带标签的 `view` 须显式写角色，例如 `n7 view "详情" tap`。未知位置的 `n7 - "详情"` 默认就是 `view`。
-- **点击等级**先恢复动作，再解释 `tap_confidence`。完整节点、`+`、`=` 与详细节点有 `tap` 时默认 `native`，有其他等级则在所有动作词和否定词之后、状态标志之前写 `tap_confidence=declared` 或 `tap_confidence=inferred`。例如 `n7 button "收藏" tap_confidence=inferred enabled=false`。无点击的 `button … !tap` 和被动文字均无等级。详细节点须显式写 `tap`。完整正文不写冗余 `native` 或 `null`。
-- **等级差异**在 `~` 的 `actions` 之后、`bounds` 之前。`~ n7 tap_confidence=native` 显式恢复原生，`~ n7 actions=[] tap_confidence=null` 清除点击及等级。省略等级沿用指定 full。引号中的文字不作标志解析。错误候选和 JSON 结构同样按[接口契约](interface.md#点击等级与输入)判读。解析器应检查块版本、字段顺序及结束标记。
-- **delta 锚点 `base=`**：指向基线池中同会话同显示 `<180s` 的已确认 full（当前基线跨度 1–12，备用 full 1–10，选最省字节且 `<80%` full 者）。同前缀写短写 `_<序号>`（仅用于读树，不可作为工具入参）；必须按 `base` 独立应用，不可叠加到上一份 delta。
-- **空差分**表示相对指定 full 没有 compact 变化。普通节点只改变已知位置，ref、结构和其他字段相同时，正文仍可为 `changes=0`。同一屏幕和前景下常规 `act` 的 `tree_change=detail_only` 可提示完整树有变化。可用新 O 调用 `inspect` 查看具体位置。
-- **详细补看块 `inspect v4`**：固定 `view=detailed`、两格缩进、方括号 `[l,t,r,b]`、显式动作词、完整未截断原文（节点不输出 `truncated`），不使用默认动作、`@` 或短 base；服务整树上限 128 KiB、`subtree`/`query` 上限 32 KiB。
-- **完整性守卫**：MCP 文本不设省略上限；缺少 `end tree`/`end inspect`/`end result` 表示宿主截断，请改用 `structured` 或窄化 `inspect`。
+- 每个普通节点行依次写 `n<ref> [<role>] [<l,t,r,b>|@|-] "label"… value="…" hint="…" 动作词 等级 标志`。首列若为未加引号的角色词，优先按显式角色解析，包括 `text`。省略角色时，以引号字符串开头推知 `text`，其余情况推知 `view`。引号中的 `"rest"` 或 `"refs"` 都是文字。
+- `button` 默认 `tap`，`input` 默认 `text`，`scroll` 默认 `swipe`。没有该动作时在动作列末尾写 `!tap`、`!text` 或 `!swipe`。省略的默认动作按 `tap → long_press → text → swipe` 的次序插回，已显式给出的动作不重复插入。
+- 先恢复动作，再读 `tap_confidence`。完整树、更新行和新增行都遵循相同默认值。有 `tap` 且未写等级即 `native`，无 `tap` 就没有等级。其他等级在动作词和否定词后写 `tap_confidence=declared` 或 `tap_confidence=inferred`。例如 `n7 button "收藏" tap_confidence=inferred enabled=false`。若更新为 `n7 button "收藏"`，它就恢复原生点击和启用状态。`n7 button "收藏" !tap` 表示无点击。详细节点须显式写 `tap`。
+- 仅 `root` 和 `scroll` 写已知矩形 `l,t,r,b`。与同一定义内最近一个有矩形的严格祖先四边全等时写 `@`。每个更新行和每棵顶层新增子树独立起算，不能从基线、指令行、另一行或 `refs` 借框。其他角色位置已知时省略几何列。任意角色位置未知时写 `-`。例如 `n7 view "详情" tap` 显式给出角色，`n7 - "详情"` 的默认角色也是 `view`。
+- **完整性检查。** 核对版本、字段和块序、缩进及结束标记。缺少 `end tree`、`end inspect` 或 `end result` 时不要据此操作。可使用 `structured` 或收窄 `inspect` 范围。仅有结束标记不能发现中间缺行，`both` 模式可从结构化结果重新编码并核对整个树块。
+- **详细补看块 `inspect v4`。** 固定 `view=detailed`、两格缩进、方括号 `[l,t,r,b]`、显式动作词和完整标签。块头含 `nodes` 和 `entries`，查询另含 `matches`。节点不输出 `truncated`，不使用默认动作或 `@`。整树上限 128 KiB，`subtree`/`query` 上限 32 KiB。
 
 <details>
-<summary>展开查看：标志顺序、axis 投影与 compact 节点/标签还原细则</summary>
+<summary>展开查看状态、标签和卡片的读法</summary>
 
-1. **标志顺序**：`enabled=false|null`、`focused`/`selected`/`protected` 的 `true|null`、`checked=true|null`、`axis=x|y|both`、`resource="…"`、`truncated=true`、`context`。`truncated=true` 只在 compact 有动作非 `input`/`context` 节点 `label` 段超 `250` Unicode 码点时置位（被动正文、`input.value` 与由被动文本提升的 `button` 保留全文）。
-2. **`axis` 投影**：按类名强特征与子项单轴排布（最多采样前 16 项、主轴跨度 ≥24px、主轴位移与跨度 ≥ 交轴 2 倍、≥ 半数相邻项交轴重叠，子项优先）判为 `x`/`y`。
-3. **compact 裁剪策略**：依序执行露边细条裁剪、`input` 标签去重、无标注非交互 `image` 全裁、祖先复合标签覆盖的被动文本叶裁剪、变空匿名容器清理、隐藏匿名容器扁平化（按裁剪后全部孩子原顺序透传）、无字可点击 `view` 提升为 `button` 与 `resource` 语义短尾名提取（详见 [接口契约 #node](interface.md#node)）。
-4. **`~` 行细节**：字段依 `label`/`actions`/`tap_confidence`/`bounds`/`enabled`/`focused`/`selected`/`checked`/`value`/`hint`/`protected`/`axis`/`resource`/`truncated` 顺序，显式保留 `false`/`""`/`[]`/`null`。省略 `bounds` 沿用基线，`bounds=hidden` 表示普通节点已知但不交付，`bounds=null` 表示未知，`bounds=[l,t,r,b]` 仅用于根和滚动容器。历史链 `[n2 n3]` 与 `chain [...]` 读取仍兼容展开。
+1. 标志顺序为 `enabled=false|null`、`focused`/`selected`/`protected` 的 `true|null`、`checked=true|null`、`axis=x|y|both`、`resource="…"`、`truncated=true`、`context`。省略 `enabled` 即已知为真，省略其他四个状态即已知为假。更新行未写 `resource` 就没有短名。
+2. 有动作的非输入、非上下文节点，超过 250 个 Unicode 码点的标签段截取前 250 个码点，置 `truncated=true`。被动正文、`input.value` 和从被动文字提升的标签保留全文。历史 full 的 `chain [n2 n3]` 可展开，差分只使用普通节点。
+3. 纯文字孩子可按序并入父按钮。满足[封面卡片条件](interface.md#node)时，卡片有自己的标签，角按钮仍是独立目标。例如 `n7 button "本周精选" "城市漫步"` 下缩进一格的 `n9 tap` 仍需单独定位。父标题不能说明子按钮的功能。
+4. 自身或被动分支中有含 Unicode 字母且不含十进制数字的标签段或提示时，可省去非空资源短名。文字不会越过独立动作节点向上传递。需要原结构、位置或完整资源名时，在同一 O 上用 `inspect`。
 
 </details>
 

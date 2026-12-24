@@ -71,7 +71,7 @@ func TestMobileUseSkillSync(t *testing.T) {
 		"fg=none", "image=true", "auto_submit=false", "auto_submit=true", "restore_foreground=true",
 		"end_refused_borrowed", "target.app", "keepalive", "any risk to unsaved work",
 		"Skip `watch`", "use standalone `watch`", "following chat", "proactively send one",
-		"independently", "two queries joined by OR",
+		"independently", "Ava returns", "`updates`", "`rest - n12`", "Card and child", "two queries joined by OR",
 		"array of OR terms", "bounded FIFO", "no_safe_point", "no_safe_trajectory", "blocking_refs",
 		"tree_change", "matched_base", "visual_change", "major",
 		"image.crop", "crop=[", "strict", "target_changed", "stale_screen",
@@ -88,14 +88,14 @@ func TestMobileUseSkillSync(t *testing.T) {
 	if _, err := protocol.DecodeAct([]byte(examples[0][1])); err != nil {
 		t.Fatal("invalid act example")
 	}
-	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(content))); got != "ff318d7188c6e72b62a1b8eb1e1728a109057fc9608a1e7d632ac8947ce4df1f" {
+	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(content))); got != "7e2ab872d2c4f0a7a3c0fa51c698d1b987496c1cbb8e5046de0f968cb33dd515" {
 		t.Errorf("skill digest %s", got)
 	}
 
 	// Guard against retired contract spellings and internal implementation jargon.
 	lower := strings.ToLower(content)
 	for _, forbidden := range []string{
-		"hint=snap", "hint=wait_for", "visual=", " change=matched_base",
+		"keeps the named full baseline", "base=_", "hint=snap", "hint=wait_for", "visual=", " change=matched_base",
 		"observation_id",
 		"press_enter",
 		"allow_ancestor_fallback",

@@ -1,8 +1,7 @@
-// Package treetext encodes ordinary compact trees and deltas as tree v7 text.
+// Package treetext encodes ordinary compact trees and deltas as tree v8 text.
 package treetext
 
 import (
-	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -15,41 +14,85 @@ const (
 	hexDigits  = "0123456789abcdef"
 )
 
-// EncodeFull renders one complete compact tree as a tree v7 block. The block
-// starts with "tree v7 full" and ends with the "end tree" line and newline.
+// EncodeFull renders one complete compact tree as a tree v8 block. The block
+// starts with "tree v8 full" and ends with the "end tree" line and newline.
 // A false result means the caller must use canonical JSON.
 func EncodeFull(observationID string, tree *protocol.ReadTree) (string, bool) {
-	if !validObservationID(observationID) || !validFullTree(tree) ||
+	if !protocol.ValidObservationID(observationID) || !validFullTree(tree) ||
 		tree.View != protocol.ViewCompact {
 		return "", false
 	}
 	body := textBuffer{}
-	nodes, _ := writeSubtree(&body, tree.Root, "")
+	writeSubtree(&body, tree.Root)
 	block := textBlock{
-		header:  "tree v7 full nodes=" + strconv.Itoa(nodes),
+		header:  "tree v8 full",
 		body:    body,
 		trailer: "end tree",
 	}
 	return block.finish()
 }
 
-// EncodeDelta renders one compact delta as a tree v7 block. observationID is
-// the current full O used only to abbreviate a matching delta base.
+// EncodeDelta renders complete updates and final child lists from the delta
+// alone. The named full is required to apply it, never to serialize it.
 func EncodeDelta(observationID string, delta *protocol.ReadDelta) (string, bool) {
-	if !validObservationID(observationID) || !validDelta(delta) {
+	if !protocol.ValidObservationID(observationID) || delta == nil || delta.Validate() != nil {
 		return "", false
 	}
-	changes := len(delta.Set) + len(delta.Add) + len(delta.Remove) +
-		len(delta.Children) + len(delta.Replace)
-	body := textBuffer{}
-	writeDeltaBody(&body, delta)
-	block := textBlock{
-		header: "tree v7 delta base=" + shortDeltaBase(observationID, delta.Base) +
-			" changes=" + strconv.Itoa(changes),
-		body:    body,
-		trailer: "end tree",
+	block := textBlock{header: "tree v8 delta base=" + delta.Base, trailer: "end tree"}
+	body := &block.body
+	if len(delta.Updates) > 0 {
+		body.write("updates\n")
+		for _, node := range delta.Updates {
+			body.write(" ")
+			writeNodeContent(body, node, false)
+		}
+	}
+	for _, ref := range delta.ParentRefs() {
+		if body.total > 0 {
+			body.write("\n")
+		}
+		body.write("children ")
+		body.write(ref)
+		children := delta.Children[ref]
+		if len(children) == 0 {
+			body.write(" []\n")
+			continue
+		}
+		body.write("\n")
+		writeChildren(body, children, 1, nil)
 	}
 	return block.finish()
+}
+
+// Only a new definition can contribute geometry to its own descendants.
+// The parent block, refs, rest and preceding rows never supply a rectangle.
+func writeChildren(body *textBuffer, children []protocol.ReadChild, depth int, ancestor *protocol.Bounds) {
+	for _, child := range children {
+		writeIndent(body, depth)
+		switch {
+		case child.Rest:
+			body.write("rest")
+			if len(child.Except) > 0 {
+				body.write(" -")
+				writeRefs(body, child.Except)
+			}
+			body.write("\n")
+		case child.Refs != nil:
+			body.write("refs")
+			writeRefs(body, child.Refs)
+			body.write("\n")
+		default:
+			next := writeDefinition(body, child.Node, ancestor)
+			writeChildren(body, child.Children, depth+1, next)
+		}
+	}
+}
+
+func writeRefs(body *textBuffer, refs []string) {
+	for _, ref := range refs {
+		body.write(" ")
+		body.write(ref)
+	}
 }
 
 type textBuffer struct {
@@ -64,14 +107,6 @@ func (b *textBuffer) write(value string) {
 
 func (b *textBuffer) writeInt(value int) {
 	b.write(strconv.Itoa(value))
-}
-
-func (b *textBuffer) writeBool(value bool) {
-	if value {
-		b.write("true")
-		return
-	}
-	b.write("false")
 }
 
 type textBlock struct {
@@ -92,247 +127,27 @@ func (b *textBlock) finish() (string, bool) {
 	return builder.String(), true
 }
 
-// shortDeltaBase abbreviates a historical base only when both observations
-// have a canonical positive sequence suffix and byte-identical O prefixes.
-func shortDeltaBase(current, base string) string {
-	currentPrefix, _, currentOK := splitObservationSequence(current)
-	basePrefix, baseSequence, baseOK := splitObservationSequence(base)
-	if !currentOK || !baseOK || currentPrefix != basePrefix {
-		return base
+func writeDefinition(body *textBuffer, node *protocol.ReadNode, ancestor *protocol.Bounds) *protocol.Bounds {
+	known := node.Bounds.Kind == protocol.GeometryKnown
+	writeNodeContent(body, node, known && ancestor != nil && node.Bounds.Rect == *ancestor && !node.IsChain())
+	if known {
+		return &node.Bounds.Rect
 	}
-	return "_" + baseSequence
+	return ancestor
 }
 
-func splitObservationSequence(value string) (string, string, bool) {
-	if !validObservationID(value) {
-		return "", "", false
-	}
-	index := strings.LastIndexByte(value, '_')
-	if index <= 1 || index == len(value)-1 {
-		return "", "", false
-	}
-	sequence := value[index+1:]
-	if sequence[0] == '0' {
-		return "", "", false
-	}
-	parsed, err := strconv.ParseUint(sequence, 10, 64)
-	if err != nil || parsed == 0 {
-		return "", "", false
-	}
-	return value[:index], sequence, true
-}
-
-// writeDeltaBody writes change blocks in protocol.ReadDelta field order.
-func writeDeltaBody(body *textBuffer, delta *protocol.ReadDelta) {
-	for _, ref := range sortedDeltaKeys(delta.Set) {
-		body.write("~ ")
-		body.write(ref)
-		writeSetNode(body, delta.Set[ref])
-		body.write("\n")
-	}
-	for _, node := range delta.Add {
-		writeSubtree(body, node, "+ ")
-	}
-	for _, ref := range delta.Remove {
-		body.write("- ")
-		body.write(ref)
-		body.write("\n")
-	}
-	for _, ref := range sortedDeltaKeys(delta.Children) {
-		body.write("children ")
-		body.write(ref)
-		body.write(" = [")
-		for index, child := range delta.Children[ref] {
-			if index > 0 {
-				body.write(" ")
-			}
-			body.write(child)
-		}
-		body.write("]\n")
-	}
-	for _, ref := range sortedDeltaKeys(delta.Replace) {
-		writeSubtree(body, delta.Replace[ref], "= ")
-	}
-}
-
-// writeSetNode preserves explicit false, zero, empty, and null assignments.
-func writeSetNode(body *textBuffer, set protocol.ReadSetNode) {
-	if set.Label.Set {
-		body.write(" label=")
-		if set.Label.Value == nil {
-			body.write("null")
-		} else {
-			writeStringArray(body, set.Label.Value)
-		}
-	}
-	if set.Actions.Set {
-		body.write(" actions=")
-		if set.Actions.Value == nil {
-			body.write("null")
-		} else {
-			writeActionArray(body, set.Actions.Value)
-		}
-	}
-	if set.TapConfidence.Set {
-		body.write(" tap_confidence=")
-		if set.TapConfidence.Value == nil {
-			body.write("null")
-		} else {
-			body.write(string(*set.TapConfidence.Value))
-		}
-	}
-	if set.Bounds.Set {
-		body.write(" bounds=")
-		switch set.Bounds.Value.Kind {
-		case protocol.GeometryHidden:
-			body.write("hidden")
-		case protocol.GeometryUnknown:
-			body.write("null")
-		default:
-			writeBounds(body, &set.Bounds.Value.Rect)
-		}
-	}
-	if set.Enabled.Set {
-		body.write(" enabled=")
-		if set.Enabled.Value == nil {
-			body.write("null")
-		} else {
-			body.writeBool(*set.Enabled.Value)
-		}
-	}
-	if set.Focused.Set {
-		body.write(" focused=")
-		if set.Focused.Value == nil {
-			body.write("null")
-		} else {
-			body.writeBool(*set.Focused.Value)
-		}
-	}
-	if set.Selected.Set {
-		body.write(" selected=")
-		if set.Selected.Value == nil {
-			body.write("null")
-		} else {
-			body.writeBool(*set.Selected.Value)
-		}
-	}
-	if set.Checked.Set {
-		body.write(" checked=")
-		if set.Checked.Value == nil {
-			body.write("null")
-		} else {
-			body.writeBool(*set.Checked.Value)
-		}
-	}
-	if set.Value.Set {
-		body.write(" value=")
-		if set.Value.Value == nil {
-			body.write("null")
-		} else {
-			writeJSONString(body, *set.Value.Value)
-		}
-	}
-	if set.Hint.Set {
-		body.write(" hint=")
-		if set.Hint.Value == nil {
-			body.write("null")
-		} else {
-			writeJSONString(body, *set.Hint.Value)
-		}
-	}
-	if set.Protected.Set {
-		body.write(" protected=")
-		if set.Protected.Value == nil {
-			body.write("null")
-		} else {
-			body.writeBool(*set.Protected.Value)
-		}
-	}
-	if set.Axis.Set {
-		body.write(" axis=")
-		if set.Axis.Value == nil {
-			body.write("null")
-		} else {
-			body.write(string(*set.Axis.Value))
-		}
-	}
-	if set.Resource.Set {
-		body.write(" resource=")
-		if set.Resource.Value == nil {
-			body.write("null")
-		} else {
-			writeJSONString(body, *set.Resource.Value)
-		}
-	}
-	// A set assignment keeps all three truncation states: an absent member
-	// leaves the baseline value, while an explicit false and true stay visible.
-	if set.Truncated.Set {
-		body.write(" truncated=")
-		body.writeBool(set.Truncated.Value)
-	}
-}
-
-func writeStringArray(body *textBuffer, values []string) {
-	body.write("[")
-	for index, value := range values {
-		if index > 0 {
-			body.write(",")
-		}
-		writeJSONString(body, value)
-	}
-	body.write("]")
-}
-
-func writeActionArray(body *textBuffer, values []protocol.Action) {
-	body.write("[")
-	for index, value := range values {
-		if index > 0 {
-			body.write(",")
-		}
-		writeJSONString(body, string(value))
-	}
-	body.write("]")
-}
-
-func writeBounds(body *textBuffer, bounds *protocol.Bounds) {
-	body.write("[")
-	writeRectangle(body, bounds)
-	body.write("]")
-}
-
-// Each definition owns an ancestor stack, so delta + and = roots never inherit
-// @ references from another definition or historical result. Only a rectangle
-// identical to the nearest delivered ancestor rectangle can be abbreviated.
-func writeSubtree(body *textBuffer, root *protocol.ReadNode, prefix string) (int, int) {
-	if root == nil {
-		return 0, 0
-	}
+func writeSubtree(body *textBuffer, root *protocol.ReadNode) {
 	type pendingNode struct {
 		node           *protocol.ReadNode
 		depth          int
-		prefix         string
 		ancestorBounds *protocol.Bounds
 	}
-	stack := []pendingNode{{node: root, prefix: prefix}}
-	nodes, entries := 0, 0
+	stack := []pendingNode{{node: root}}
 	for len(stack) > 0 {
 		entry := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
-		referenceBounds := entry.node.Bounds.Kind == protocol.GeometryKnown &&
-			!entry.node.IsChain() && entry.ancestorBounds != nil &&
-			entry.node.Bounds.Rect == *entry.ancestorBounds
 		writeIndent(body, entry.depth)
-		if entry.prefix != "" {
-			body.write(entry.prefix)
-		}
-		writeNodeContent(body, entry.node, referenceBounds)
-		nodes += len(entry.node.Refs())
-		entries++
-
-		childBounds := entry.ancestorBounds
-		if entry.node.Bounds.Kind == protocol.GeometryKnown {
-			childBounds = &entry.node.Bounds.Rect
-		}
+		childBounds := writeDefinition(body, entry.node, entry.ancestorBounds)
 		for index := len(entry.node.Children) - 1; index >= 0; index-- {
 			stack = append(stack, pendingNode{
 				node:           entry.node.Children[index],
@@ -341,7 +156,6 @@ func writeSubtree(body *textBuffer, root *protocol.ReadNode, prefix string) (int
 			})
 		}
 	}
-	return nodes, entries
 }
 
 func writeIndent(body *textBuffer, depth int) {
@@ -385,7 +199,7 @@ func writeChainRefs(body *textBuffer, refs []string) {
 	body.write("]")
 }
 
-// omitsNodeRole applies the v7 recovery rule to an ordinary node. An unquoted
+// omitsNodeRole applies the v8 recovery rule to an ordinary node. An unquoted
 // role word in the first surviving column is always explicit, while a quoted
 // label defaults to text and every other first column defaults to view.
 func omitsNodeRole(node *protocol.ReadNode) bool {
@@ -650,43 +464,12 @@ func writeJSONString(body *textBuffer, value string) {
 	body.write("\"")
 }
 
-func validObservationID(value string) bool {
-	return len(value) > 1 && len(value) <= protocol.MaxReferenceLen &&
-		value[0] == 'O' && resultToken(value)
-}
-
-func resultToken(value string) bool {
-	if value == "" {
-		return false
-	}
-	for _, character := range value {
-		if character <= ' ' || character >= 127 || character == '=' ||
-			character == '"' || character == '\\' {
-			return false
-		}
-	}
-	return true
-}
-
 func validBounds(bounds *protocol.Bounds) bool {
 	return bounds == nil ||
 		(bounds.Right >= bounds.Left && bounds.Bottom >= bounds.Top)
 }
 
 func validReadNodeTree(root *protocol.ReadNode, requireRoot bool) bool {
-	return validReadNodeTreeDetails(root, requireRoot, false)
-}
-
-// Delta add and replace definitions are independent serialized subtrees.
-func validDeltaNodeTree(root *protocol.ReadNode) bool {
-	return validReadNodeTreeDetails(root, false, true)
-}
-
-func validReadNodeTreeDetails(
-	root *protocol.ReadNode,
-	requireRoot bool,
-	checkUniqueRefs bool,
-) bool {
 	if root == nil {
 		return false
 	}
@@ -695,10 +478,6 @@ func validReadNodeTreeDetails(
 		mustBeRoot bool
 	}
 	stack := []pendingNode{{node: root, mustBeRoot: requireRoot}}
-	var seenRefs map[string]bool
-	if checkUniqueRefs {
-		seenRefs = make(map[string]bool)
-	}
 	for len(stack) > 0 {
 		entry := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
@@ -717,14 +496,6 @@ func validReadNodeTreeDetails(
 			}
 		} else if !protocol.ValidPublicRef(node.Ref) {
 			return false
-		}
-		if seenRefs != nil {
-			for _, ref := range node.Refs() {
-				if seenRefs[ref] {
-					return false
-				}
-				seenRefs[ref] = true
-			}
 		}
 		if (entry.mustBeRoot && (node.IsChain() || node.Role != protocol.RoleRoot)) ||
 			!validBoundsForState(node.Bounds) ||
@@ -762,89 +533,8 @@ func validBoundsForState(bounds protocol.ReadBounds) bool {
 	}
 }
 
-func validSetNode(set protocol.ReadSetNode) bool {
-	if protocol.CheckTapSet(set.Actions, set.TapConfidence) != nil {
-		return false
-	}
-	if set.Actions.Set && set.Actions.Value != nil {
-		for _, action := range set.Actions.Value {
-			if !action.Valid() {
-				return false
-			}
-		}
-	}
-	if set.Bounds.Set && !validBoundsForState(set.Bounds.Value) {
-		return false
-	}
-	if set.Axis.Set && set.Axis.Value != nil && !set.Axis.Value.Valid() {
-		return false
-	}
-	return true
-}
-
 func validFullTree(tree *protocol.ReadTree) bool {
 	return tree != nil && tree.Format == "full" && tree.Scope == protocol.Scope &&
 		(tree.View == protocol.ViewCompact || tree.View == protocol.ViewDetailed) &&
-		validReadNodeTree(tree.Root, true) && tree.Validate() == nil
-}
-
-func validDelta(delta *protocol.ReadDelta) bool {
-	if delta == nil || delta.Format != "delta" || !validObservationID(delta.Base) ||
-		delta.View != protocol.ViewCompact || delta.Validate() != nil {
-		return false
-	}
-	for ref := range delta.Set {
-		if !protocol.ValidPublicRef(ref) || !validSetNode(delta.Set[ref]) {
-			return false
-		}
-	}
-	added := make(map[string]bool, len(delta.Add))
-	for _, node := range delta.Add {
-		if !validDeltaNodeTree(node) || added[node.Ref] {
-			return false
-		}
-		added[node.Ref] = true
-	}
-	removed := make(map[string]bool, len(delta.Remove))
-	for _, ref := range delta.Remove {
-		if removed[ref] {
-			return false
-		}
-		removed[ref] = true
-	}
-	for ref, children := range delta.Children {
-		if !protocol.ValidPublicRef(ref) {
-			return false
-		}
-		for _, child := range children {
-			if !protocol.ValidPublicRef(child) {
-				return false
-			}
-		}
-	}
-	for ref, node := range delta.Replace {
-		if !protocol.ValidPublicRef(ref) || !validDeltaNodeTree(node) ||
-			node.Ref != ref {
-			return false
-		}
-	}
-	return true
-}
-
-func sortedDeltaKeys[T any](values map[string]T) []string {
-	keys := make([]string, 0, len(values))
-	for key := range values {
-		keys = append(keys, key)
-	}
-	sort.Slice(keys, func(left, right int) bool {
-		return lessPublicRef(keys[left], keys[right])
-	})
-	return keys
-}
-
-func lessPublicRef(left, right string) bool {
-	if len(left) != len(right) {
-		return len(left) < len(right)
-	}
-	return left < right
+		tree.Validate() == nil && validReadNodeTree(tree.Root, true)
 }

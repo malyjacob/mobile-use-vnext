@@ -1,36 +1,22 @@
 package main
 
 import (
-	"strconv"
 	"testing"
 )
 
-// geometryColumnsFullFrameNodes wraps one compact tree body in a legal result v4
-// frame with the declared logical node count, so a grammar case needs no live
-// adapter.
-func geometryColumnsFullFrameNodes(nodes int, body string) string {
-	return "result v4 ok\nobs O4821_1\n\ntree v7 full nodes=" +
-		strconv.Itoa(nodes) + "\n\n" + body + "\nend tree\nend result\n"
-}
-
-// geometryColumnsFullFrame wraps one two-node compact tree body.
-func geometryColumnsFullFrame(body string) string {
-	return geometryColumnsFullFrameNodes(2, body)
-}
+func geometryColumnsFullFrame(body string) string { return v8FullText(body + "\n") }
 
 // TestAnonymousChainShorthandDecodes is the positive gate for the historical
 // bare `[n2 n3]` anonymous chain: the reader decodes it in a compact tree even
-// though the canonical v7 encoder never emits it and the live smoke gate still
+// though the canonical v8 encoder never emits it and the live smoke gate still
 // rejects every chain in product output.
 func TestAnonymousChainShorthandDecodes(t *testing.T) {
-	full := geometryColumnsFullFrameNodes(3, "n1 root 0,0,100,100\n [n2 n3]")
+	full := geometryColumnsFullFrame("n1 root 0,0,100,100\n [n2 n3]")
 	if _, failure := decodeResultText(full); failure != nil {
 		t.Fatalf("bare shorthand full tree rejected: %s %v", failure.reason, failure.fields)
 	}
-	delta := "result v4 ok\nobs O4821_2\n\ntree v7 delta base=O4821_1 changes=1\n\n" +
-		"+ n20\n [n21 n22]\nend tree\nend result\n"
-	if _, failure := decodeResultText(delta); failure != nil {
-		t.Fatalf("bare shorthand delta subtree rejected: %s %v", failure.reason, failure.fields)
+	if _, failure := decodeResultText(v8DeltaText("children n1\n n20\n  [n21 n22]\n")); failure == nil {
+		t.Fatal("bare shorthand in delta accepted")
 	}
 	rejected := []struct {
 		name string
@@ -38,16 +24,16 @@ func TestAnonymousChainShorthandDecodes(t *testing.T) {
 	}{
 		{
 			name: "shorthand as delta definition root",
-			text: "result v4 ok\nobs O4821_2\n\ntree v7 delta base=O4821_1 changes=1\n\n" +
+			text: "result v4 ok\nobs O4821_2\n\ntree v8 delta base=O4821_1\n\n" +
 				"[n21 n22]\nend tree\nend result\n",
 		},
 		{
 			name: "shorthand with an extra column",
-			text: geometryColumnsFullFrameNodes(3, "n1 root 0,0,100,100\n [n2 n3] view"),
+			text: geometryColumnsFullFrame("n1 root 0,0,100,100\n [n2 n3] view"),
 		},
 		{
 			name: "shorthand with one ref",
-			text: geometryColumnsFullFrameNodes(2, "n1 root 0,0,100,100\n [n2]"),
+			text: geometryColumnsFullFrame("n1 root 0,0,100,100\n [n2]"),
 		},
 	}
 	for _, testCase := range rejected {
@@ -104,55 +90,34 @@ func TestGeometryColumnDoesNotSwallowCommaAttributes(t *testing.T) {
 // The reader accepts historical chains with the same role-bound geometry
 // as ordinary definitions. Chains cannot abbreviate with "@".
 func TestLegacyChainDefinitionsUseContainerGeometry(t *testing.T) {
-	accepted := []string{
-		"result v4 ok\nobs O4821_2\n\ntree v7 delta base=O4821_1 changes=2\n\n" +
-			"+ n20\n chain [n21 n22] view\n  n23 button \"增加\"\n" +
-			"+ n30\n chain [n31 n32] view -\n  n33 text \"分组\"\n" +
-			"end tree\nend result\n",
-		"result v4 ok\nobs O4821_2\n\ntree v7 delta base=O4821_1 changes=1\n\n" +
-			"+ n40\n chain [n41 n42] scroll 0,0,30,40\n  n43 text \"子\"\n" +
-			"end tree\nend result\n",
-	}
-	for index, text := range accepted {
-		if _, failure := decodeResultText(text); failure != nil {
-			t.Fatalf("legacy chain %d rejected: %s %v", index, failure.reason, failure.fields)
+	for _, body := range []string{
+		" chain [n21 n22] view\n  n23 button \"增加\"",
+		" chain [n31 n32] view -\n  n33 text \"分组\"",
+		" chain [n41 n42] scroll 0,0,30,40\n  n43 text \"子\"",
+	} {
+		if _, failure := decodeResultText(geometryColumnsFullFrame("n1 root 0,0,30,40\n" + body)); failure != nil {
+			t.Fatal(failure)
+		}
+		if _, failure := decodeResultText(v8DeltaText("children n1\n" + body + "\n")); failure == nil {
+			t.Fatal("chain in delta")
 		}
 	}
-	rejected := []string{
-		// A chain may not abbreviate its geometry with @.
-		"result v4 ok\nobs O4821_2\n\ntree v7 delta base=O4821_1 changes=1\n\n" +
-			"+ n50 scroll 0,0,10,10\n chain [n51 n52] scroll @\nend tree\nend result\n",
-		// A chain still obeys the compact role binding: scroll is a rectangle.
-		"result v4 ok\nobs O4821_2\n\ntree v7 delta base=O4821_1 changes=1\n\n" +
-			"+ n60\n chain [n61 n62] scroll 5,5\nend tree\nend result\n",
-		v7DeltaText("+ n60\n chain [n61 n62] group 5,5\n", "1", "O4821_2"),
-	}
-	for index, text := range rejected {
-		if _, failure := decodeResultText(text); failure == nil {
-			t.Fatalf("malformed chain %d accepted", index)
+	for _, body := range []string{"scroll @", "scroll 5,5", "group 5,5"} {
+		if _, failure := decodeResultText(geometryColumnsFullFrame("n1 root 0,0,30,40\n chain [n2 n3] " + body)); failure == nil {
+			t.Fatal("malformed chain accepted")
 		}
 	}
 }
 
-func TestSetBoundsShapeAcceptsRectanglesAndStates(t *testing.T) {
-	accepted := []string{"[-1,-2,3,4]", "[1,2,3,4]", "hidden", "null"}
-	for _, value := range accepted {
-		t.Run("accept "+value, func(t *testing.T) {
-			text := "result v4 ok\nobs O4821_2\n\ntree v7 delta base=O4821_1 changes=1\n\n" +
-				"~ n2 bounds=" + value + "\nend tree\nend result\n"
-			if _, failure := decodeResultText(text); failure != nil {
-				t.Fatalf("valid set bounds rejected: %s %v", failure.reason, failure.fields)
-			}
-		})
+func TestUpdateBoundsShapeAcceptsRectanglesAndStates(t *testing.T) {
+	for _, value := range []string{"scroll -1,-2,3,4", "root 1,2,3,4", "scroll -", "button -", "button"} {
+		if _, failure := decodeResultText(v8DeltaText("updates\n n2 " + value + "\n")); failure != nil {
+			t.Errorf("valid update %s rejected: %v", value, failure)
+		}
 	}
-	rejected := []string{"[1]", "[1,2]", "[-1,-2]", "[1,2,3]", "[1,2,3,4,5]", "[]", "[1,2", "1,2", "unknown"}
-	for _, value := range rejected {
-		t.Run("reject "+value, func(t *testing.T) {
-			text := "result v4 ok\nobs O4821_2\n\ntree v7 delta base=O4821_1 changes=1\n\n" +
-				"~ n2 bounds=" + value + "\nend tree\nend result\n"
-			if _, failure := decodeResultText(text); failure == nil {
-				t.Fatalf("malformed set bounds accepted: %q", value)
-			}
-		})
+	for _, value := range []string{"scroll @", "scroll 1,2", "scroll 1,2,3", "scroll [1,2,3,4]", "scroll", "scroll null", "button 1,2,3,4", "button hidden", "bounds=hidden"} {
+		if _, failure := decodeResultText(v8DeltaText("updates\n n2 " + value + "\n")); failure == nil {
+			t.Errorf("malformed update %s accepted", value)
+		}
 	}
 }

@@ -431,7 +431,7 @@ func (e *Engine) captureAndPublishWithSettle(ctx context.Context, work *workStat
 // Baseline pool policy. The current baseline stays eligible for twelve
 // revisions, while every backup and every page-return probe stays inside ten.
 // The pool keeps at most one current plus four backups, and all entries share
-// the same strict age and tree-v7 size rules. A backup selected back into
+// the same strict age and tree-v8 size rules. A backup selected back into
 // service becomes the current baseline and inherits the longer window from the
 // next revision on; its selection itself still has to satisfy the backup span.
 const (
@@ -455,7 +455,7 @@ const (
 //
 // Delta selection projects the same capture against every eligible confirmed
 // full, without publishing continuity state. Each matching full/delta pair is
-// encoded as tree v7 text and a delta is eligible only when it is strictly below
+// encoded as tree v8 text and a delta is eligible only when it is strictly below
 // 80% of the matching full block. The smallest eligible delta wins, with the
 // current baseline and then the newer full breaking ties. If no candidate
 // qualifies, the default full tree is published.
@@ -943,8 +943,8 @@ func (e *Engine) truncateBaselinesLocked() {
 }
 
 // treeTextBaselineDelta computes the fixed-baseline delta and measures the two
-// exact tree v7 blocks the caller would receive. Both blocks use the live
-// preview observation ID, so short-base spelling and every UTF-8 byte count are
+// exact tree v8 blocks the caller would receive. Both blocks use the live
+// preview observation ID, so the complete baseline ID and every UTF-8 byte count are
 // represented by the final selector. A delta is eligible only while it is
 // strictly below 80% of the full block; the exactly-80% case falls back to full.
 func (e *Engine) treeTextBaselineDelta(previewObservationID string, b *baselineState,

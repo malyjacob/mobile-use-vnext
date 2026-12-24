@@ -1,6 +1,7 @@
 package treetext
 
 import (
+	"encoding/json/v2"
 	"strings"
 	"testing"
 
@@ -28,8 +29,7 @@ func testNode(
 		Actions: []protocol.Action{},
 		Enabled: testBoolPtr(true), Focused: testBoolPtr(false),
 		Selected: testBoolPtr(false), Protected: testBoolPtr(false),
-		Checked:  testBoolPtr(false),
-		Children: []*protocol.ReadNode{},
+		Checked: testBoolPtr(false),
 	}
 }
 
@@ -74,7 +74,7 @@ func testFullTree() *protocol.ReadTree {
 	}
 }
 
-const fullGolden = `tree v7 full nodes=9
+const fullGolden = `tree v8 full
 
 n1 root 0,0,1080,2400
  n2 group
@@ -89,62 +89,34 @@ end tree
 `
 
 func testDelta() *protocol.ReadDelta {
-	add := testNode("n14", protocol.RoleScroll, testRect(0, 500, 1080, 540))
-	mobile := testNode("n15", protocol.RoleText, protocol.HiddenBounds())
-	mobile.Label = []string{"移动网络"}
-	mobile.Actions = []protocol.Action{protocol.ActionTap}
-	add.Children = []*protocol.ReadNode{mobile}
-
-	// The replace root repeats the add root rectangle on purpose: each definition is
-	// an independent serialization and must not inherit its ancestor stack.
-	replace := testNode("n12", protocol.RoleScroll, testRect(0, 500, 1080, 540))
-	search := testNode("n91", protocol.RoleInput, protocol.HiddenBounds())
-	search.Label = []string{"搜索设置"}
-	search.Value = testStringPtr("")
-	search.Hint = testStringPtr("输入关键词")
-	search.Actions = []protocol.Action{protocol.ActionTap, protocol.ActionText}
-	replace.Children = []*protocol.ReadNode{search}
-
+	scroll := testNode("n12", protocol.RoleScroll, testRect(0, 500, 1080, 540))
+	equal := testNode("n14", protocol.RoleScroll, scroll.Bounds)
+	inner := testNode("n15", protocol.RoleScroll, scroll.Bounds)
+	more := testNode("n16", protocol.RoleScroll, scroll.Bounds)
 	return &protocol.ReadDelta{
 		Format: "delta", Base: "O3", View: protocol.ViewCompact,
-		Set: map[string]protocol.ReadSetNode{
-			"n8": {
-				Checked: protocol.Field[*bool]{
-					Set: true, Value: testBoolPtr(false),
-				},
-			},
-			"n9": {
-				Bounds: protocol.Field[protocol.ReadBounds]{
-					Set: true, Value: testRect(0, 40, 100, 50),
-				},
-			},
-			"n7": {
-				Label: protocol.Field[[]string]{
-					Set: true, Value: []string{"WLAN 已关闭"},
-				},
-				Actions: protocol.Field[[]protocol.Action]{
-					Set: true, Value: []protocol.Action{protocol.ActionTap},
-				},
-			},
+		Updates: []*protocol.ReadNode{testNode("n2", protocol.RoleView, protocol.HiddenBounds()), scroll},
+		Children: map[string][]protocol.ReadChild{
+			"n12": {},
+			"n5":  {{Refs: []string{"n8", "n7"}}, {Rest: true}, {Node: equal, Children: []protocol.ReadChild{{Node: inner}}}, {Node: more}},
 		},
-		Add:      []*protocol.ReadNode{add},
-		Remove:   []string{"n16"},
-		Children: map[string][]string{"n5": {"n6", "n9", "n14"}},
-		Replace:  map[string]*protocol.ReadNode{"n12": replace},
 	}
 }
 
-const deltaGolden = `tree v7 delta base=O3 changes=7
+const deltaGolden = `tree v8 delta base=O3
 
-~ n7 label=["WLAN 已关闭"] actions=["tap"]
-~ n8 checked=false
-~ n9 bounds=[0,40,100,50]
-+ n14 scroll 0,500,1080,540 !swipe
- n15 "移动网络" tap
-- n16
-children n5 = [n6 n9 n14]
-= n12 scroll 0,500,1080,540 !swipe
- n91 input "搜索设置" value="" hint="输入关键词" tap
+updates
+ n2
+ n12 scroll 0,500,1080,540 !swipe
+
+children n5
+ refs n8 n7
+ rest
+ n14 scroll 0,500,1080,540 !swipe
+  n15 scroll @ !swipe
+ n16 scroll 0,500,1080,540 !swipe
+
+children n12 []
 end tree
 `
 
@@ -159,27 +131,40 @@ func TestEncodeFullGoldenBytes(t *testing.T) {
 	}
 }
 
-func TestEncodeDeltaGoldenBytesAndShortBase(t *testing.T) {
+func TestEncodeDeltaGoldenBytesAndCompleteBase(t *testing.T) {
 	delta := testDelta()
 	delta.Base = "O18446744073709551615_3"
 	block, ok := EncodeDelta("O18446744073709551615_4", delta)
-	if !ok {
-		t.Fatal("delta is not encodable")
+	if !ok || block != strings.Replace(deltaGolden, "O3", delta.Base, 1) {
+		t.Fatalf("delta block mismatch:\n%s", block)
 	}
-	const wantHeader = "tree v7 delta base=_3 changes=7\n\n"
-	if !strings.HasPrefix(block, wantHeader) {
-		t.Fatalf("delta header = %q, want prefix %q", block, wantHeader)
-	}
-	withLongBase := deltaGolden
-	withShortBase := strings.Replace(
-		withLongBase,
-		"tree v7 delta base=O3 changes=7\n\n",
-		wantHeader,
-		1,
-	)
-	if block != withShortBase {
-		t.Fatalf("delta block mismatch:\n--- got ---\n%s\n--- want ---\n%s",
-			block, withShortBase)
+}
+
+// The expected payloads come from the public grammar, independently of ReadDiff.
+func TestEncodeV8Examples(t *testing.T) {
+	for _, tc := range []struct{ source, want string }{
+		{`{"format":"delta","base":"O100_1","view":"compact"}`, "tree v8 delta base=O100_1\n\nend tree\n"},
+		{`{"format":"delta","base":"O100_1","view":"compact","updates":[{"ref":"n11","role":"button","label":["晨跑"],"actions":["tap"],"selected":true}],"children":{"n10":[{"rest":true,"except":["n12","n13"]},{"ref":"n20","role":"group","label":["特别关注"],"children":[{"refs":["n12"]},{"ref":"n21","role":"button","label":["学习"],"actions":["tap"]}]}]}}`, `tree v8 delta base=O100_1
+
+updates
+ n11 button "晨跑" selected=true
+
+children n10
+ rest - n12 n13
+ n20 group "特别关注"
+  refs n12
+  n21 button "学习"
+end tree
+`},
+	} {
+		var delta protocol.ReadDelta
+		if err := json.Unmarshal([]byte(tc.source), &delta); err != nil {
+			t.Fatal(err)
+		}
+		block, ok := EncodeDelta("O100_2", &delta)
+		if !ok || block != tc.want {
+			t.Fatalf("got %q, want %q", block, tc.want)
+		}
 	}
 }
 
@@ -212,7 +197,7 @@ func TestEncodeFullEqualAncestorAbbreviation(t *testing.T) {
 	if !ok {
 		t.Fatal("tree is not encodable")
 	}
-	const want = `tree v7 full nodes=8
+	const want = `tree v8 full
 
 n1 root 0,0,100,200
  n2 group
@@ -275,7 +260,7 @@ func TestEncodeFullTruncatedColumnOrder(t *testing.T) {
 	if !ok {
 		t.Fatal("tree with truncated labels is not encodable")
 	}
-	const want = `tree v7 full nodes=7
+	const want = `tree v8 full
 
 n1 root 0,0,1080,2400
  n2 button "很长的标题" resource="app:id/title" truncated=true
@@ -318,109 +303,37 @@ end tree
 	}
 }
 
-// TestEncodeDeltaSetBoundsForms covers the three explicit ReadBounds forms on a
-// set line: hidden, unknown and rectangle.
-func TestEncodeDeltaSetBoundsForms(t *testing.T) {
+func TestEncodeDeltaCompleteRows(t *testing.T) {
+	hidden := testNode("n2", protocol.RoleButton, protocol.HiddenBounds())
+	hidden.Resource = testStringPtr("")
+	unknown := testNode("n3", protocol.RoleButton, protocol.UnknownBounds())
+	unknown.Actions = []protocol.Action{protocol.ActionTap}
+	unknown.Label = []string{"rest", "标题"}
+	unknown.TapConfidence = protocol.TapDeclared
+	unknown.Selected = nil
+	unknown.Resource = testStringPtr("id/title")
+	unknown.Truncated = true
+	child := unknown.CloneOwn()
+	child.Ref = "n8"
+	child.TapConfidence = protocol.TapNative
+	child.Selected = testBoolPtr(false)
 	delta := &protocol.ReadDelta{
 		Format: "delta", Base: "O1", View: protocol.ViewCompact,
-		Set: map[string]protocol.ReadSetNode{
-			"n2": {Bounds: protocol.Field[protocol.ReadBounds]{Set: true, Value: protocol.HiddenBounds()}},
-			"n3": {Bounds: protocol.Field[protocol.ReadBounds]{Set: true, Value: protocol.UnknownBounds()}},
-			"n5": {Bounds: protocol.Field[protocol.ReadBounds]{Set: true, Value: testRect(1, 2, 3, 4)}},
-		},
+		Updates:  []*protocol.ReadNode{hidden, unknown},
+		Children: map[string][]protocol.ReadChild{"n3": {{Node: child}}},
 	}
-	block, ok := EncodeDelta("O2", delta)
-	if !ok {
-		t.Fatal("delta is not encodable")
-	}
-	const want = `tree v7 delta base=O1 changes=3
+	const want = `tree v8 delta base=O1
 
-~ n2 bounds=hidden
-~ n3 bounds=null
-~ n5 bounds=[1,2,3,4]
+updates
+ n2 button !tap resource=""
+ n3 button - "rest" "标题" tap_confidence=declared selected=null resource="id/title" truncated=true
+
+children n3
+ n8 button - "rest" "标题" resource="id/title" truncated=true
 end tree
 `
-	if block != want {
-		t.Fatalf("delta block mismatch:\n--- got ---\n%s\n--- want ---\n%s",
-			block, want)
-	}
-}
-
-// TestEncodeDeltaSetTruncatedThreeStates keeps the set assignment three-state:
-// an unset member stays omitted, while an explicit false and true are both
-// written after resource.
-func TestEncodeDeltaSetTruncatedThreeStates(t *testing.T) {
-	delta := &protocol.ReadDelta{
-		Format: "delta", Base: "O1", View: protocol.ViewCompact,
-		Set: map[string]protocol.ReadSetNode{
-			"n2": {Truncated: protocol.Field[bool]{Set: true, Value: true}},
-			"n3": {Truncated: protocol.Field[bool]{Set: true, Value: false}},
-			"n4": {
-				Label:    protocol.Field[[]string]{Set: true, Value: []string{"标题"}},
-				Resource: protocol.Field[*string]{Set: true, Value: testStringPtr("app:id/title")},
-			},
-			"n5": {
-				Resource:  protocol.Field[*string]{Set: true, Value: testStringPtr("app:id/row")},
-				Truncated: protocol.Field[bool]{Set: true, Value: true},
-			},
-		},
-	}
-	block, ok := EncodeDelta("O2", delta)
-	if !ok {
-		t.Fatal("delta with truncation assignment is not encodable")
-	}
-	const want = `tree v7 delta base=O1 changes=4
-
-~ n2 truncated=true
-~ n3 truncated=false
-~ n4 label=["标题"] resource="app:id/title"
-~ n5 resource="app:id/row" truncated=true
-end tree
-`
-	if block != want {
-		t.Fatalf("delta block mismatch:\n--- got ---\n%s\n--- want ---\n%s",
-			block, want)
-	}
-	// An unset truncation member must not fabricate a value, and the set line
-	// never spells the unrepresentable null form.
-	if strings.Contains(block, "~ n4 label=[\"标题\"] resource=\"app:id/title\" truncated=") {
-		t.Fatalf("unset truncation member leaked into the set line:\n%s", block)
-	}
-	if strings.Contains(block, "truncated=null") {
-		t.Fatalf("set line must never write truncated=null:\n%s", block)
-	}
-}
-
-// TestEncodeDeltaTruncatedDefinitions covers the same truncation column on the
-// add and replace definition lines, which share the node column writer.
-func TestEncodeDeltaTruncatedDefinitions(t *testing.T) {
-	add := testNode("n2", protocol.RoleButton, protocol.HiddenBounds())
-	add.Label = []string{"很长的标题"}
-	add.Actions = []protocol.Action{protocol.ActionTap}
-	add.Resource = testStringPtr("app:id/title")
-	add.Truncated = true
-
-	replace := testNode("n4", protocol.RoleGroup, protocol.HiddenBounds())
-	replace.Truncated = true
-
-	delta := &protocol.ReadDelta{
-		Format: "delta", Base: "O1", View: protocol.ViewCompact,
-		Add:     []*protocol.ReadNode{add},
-		Replace: map[string]*protocol.ReadNode{"n4": replace},
-	}
-	block, ok := EncodeDelta("O2", delta)
-	if !ok {
-		t.Fatal("delta definitions with truncation are not encodable")
-	}
-	const want = `tree v7 delta base=O1 changes=2
-
-+ n2 button "很长的标题" resource="app:id/title" truncated=true
-= n4 group truncated=true
-end tree
-`
-	if block != want {
-		t.Fatalf("delta block mismatch:\n--- got ---\n%s\n--- want ---\n%s",
-			block, want)
+	if block, ok := EncodeDelta("O2", delta); !ok || block != want {
+		t.Fatalf("delta block mismatch: %q", block)
 	}
 }
 
@@ -451,7 +364,7 @@ func TestEncodeChainDefinitionsRemainLossless(t *testing.T) {
 	if !ok {
 		t.Fatal("chain tree is not encodable")
 	}
-	const want = `tree v7 full nodes=5
+	const want = `tree v8 full
 
 n1 root 0,0,100,200
  chain [n2 n3] group
@@ -473,13 +386,13 @@ func TestEncodeRejectsNonCompactOrInvalidInputs(t *testing.T) {
 	}
 
 	delta := testDelta()
-	delta.Remove = []string{"n16", "n16"}
+	delta.Children["n5"][0].Refs = []string{"n7", "n7"}
 	if block, ok := EncodeDelta("O3", delta); ok || block != "" {
-		t.Fatalf("duplicate remove encoding = (%q, %t), want rejection", block, ok)
+		t.Fatalf("duplicate refs encoding = (%q, %t), want rejection", block, ok)
 	}
 }
 
-// TestEncodeRejectsInvalidGeometry keeps the v7 geometry invariants at the
+// TestEncodeRejectsInvalidGeometry keeps the v8 geometry invariants at the
 // encoder boundary: compact rectangles belong to root and scroll only, details
 // never carry points, and malformed rectangles or unknown states are rejected.
 func TestEncodeRejectsInvalidGeometry(t *testing.T) {
@@ -499,16 +412,16 @@ func TestEncodeRejectsInvalidGeometry(t *testing.T) {
 	})
 	t.Run("delta add nested text rectangle", func(t *testing.T) {
 		delta := testDelta()
-		delta.Add[0].Children[0].Bounds = testRect(0, 0, 10, 20)
+		delta.Children["n5"][2].Children[0].Node.Role = protocol.RoleText
 		if block, ok := EncodeDelta("O4", delta); ok || block != "" {
 			t.Fatalf("add text rectangle encoding = (%q, %t), want rejection", block, ok)
 		}
 	})
-	t.Run("delta replace hidden scroll", func(t *testing.T) {
+	t.Run("delta update hidden scroll", func(t *testing.T) {
 		delta := testDelta()
-		delta.Replace["n12"].Bounds = protocol.HiddenBounds()
+		delta.Updates[1].Bounds = protocol.HiddenBounds()
 		if block, ok := EncodeDelta("O4", delta); ok || block != "" {
-			t.Fatalf("replace hidden scroll encoding = (%q, %t), want rejection", block, ok)
+			t.Fatalf("update hidden scroll encoding = (%q, %t), want rejection", block, ok)
 		}
 	})
 	t.Run("negative rectangle", func(t *testing.T) {
@@ -520,11 +433,11 @@ func TestEncodeRejectsInvalidGeometry(t *testing.T) {
 	})
 	t.Run("unknown geometry state", func(t *testing.T) {
 		delta := testDelta()
-		delta.Add = []*protocol.ReadNode{{
+		delta.Children["n5"] = []protocol.ReadChild{{Node: &protocol.ReadNode{
 			Ref: "n20", Role: protocol.RoleButton,
 			Bounds: protocol.ReadBounds{Kind: protocol.GeometryKind(9)},
 			Label:  []string{},
-		}}
+		}}}
 		if block, ok := EncodeDelta("O3", delta); ok || block != "" {
 			t.Fatalf("unknown geometry state encoding = (%q, %t), want rejection", block, ok)
 		}
@@ -557,7 +470,7 @@ func testTruncationTree(rootTruncated, contextTruncated bool) *protocol.ReadTree
 
 // TestEncodeRejectsTruncatedRootOrContext keeps full text on the compact root
 // and on every context node: both positions refuse the truncation fact at the
-// public encoding entry, for a full tree and for delta add/replace definitions.
+// public encoding entry, for a full tree and for delta updates and definitions.
 func TestEncodeRejectsTruncatedRootOrContext(t *testing.T) {
 	t.Run("full root", func(t *testing.T) {
 		if block, ok := EncodeFull("O1", testTruncationTree(true, false)); ok || block != "" {
@@ -575,7 +488,7 @@ func TestEncodeRejectsTruncatedRootOrContext(t *testing.T) {
 		contextNode.Label = []string{"说明"}
 		contextNode.Context = true
 		contextNode.Truncated = true
-		delta.Add = []*protocol.ReadNode{contextNode}
+		delta.Children["n5"] = []protocol.ReadChild{{Node: contextNode}}
 		if block, ok := EncodeDelta("O3", delta); ok || block != "" {
 			t.Fatalf("truncated delta context encoding = (%q, %t), want rejection", block, ok)
 		}
@@ -584,39 +497,27 @@ func TestEncodeRejectsTruncatedRootOrContext(t *testing.T) {
 		delta := testDelta()
 		rootRole := testNode("n30", protocol.RoleRoot, testRect(0, 0, 100, 200))
 		rootRole.Truncated = true
-		delta.Add = []*protocol.ReadNode{rootRole}
+		delta.Children["n5"] = []protocol.ReadChild{{Node: rootRole}}
 		if block, ok := EncodeDelta("O3", delta); ok || block != "" {
 			t.Fatalf("truncated delta root encoding = (%q, %t), want rejection", block, ok)
 		}
 	})
 }
 
-// TestValidReadNodeTreeDetailsKeepsTruncationInScope is the direct reverse
+// TestValidReadNodeTreeKeepsTruncationInScope is the direct reverse
 // control for the treetext-side gate. The public entry already refuses these
 // shapes through protocol.ReadTree.Validate, so the local rule is asserted on
 // its own: removing it must turn this test red even though the entry stays
 // closed.
-func TestValidReadNodeTreeDetailsKeepsTruncationInScope(t *testing.T) {
-	if !validReadNodeTreeDetails(testTruncationTree(false, false).Root, true, false) {
+func TestValidReadNodeTreeKeepsTruncationInScope(t *testing.T) {
+	if !validReadNodeTree(testTruncationTree(false, false).Root, true) {
 		t.Fatal("truncated actionable nodes must stay encodable")
 	}
-	if validReadNodeTreeDetails(testTruncationTree(true, false).Root, true, false) {
+	if validReadNodeTree(testTruncationTree(true, false).Root, true) {
 		t.Fatal("truncated compact root must be rejected")
 	}
-	if validReadNodeTreeDetails(testTruncationTree(false, true).Root, true, false) {
+	if validReadNodeTree(testTruncationTree(false, true).Root, true) {
 		t.Fatal("truncated context node must be rejected")
 	}
 
-	// Delta add and replace definitions validate without a required root, so a
-	// root-role definition root is refused here as well.
-	rootRole := testNode("n30", protocol.RoleRoot, testRect(0, 0, 100, 200))
-	rootRole.Truncated = true
-	if validDeltaNodeTree(rootRole) {
-		t.Fatal("truncated root-role delta definition must be rejected")
-	}
-	// The same definition without the flag stays a plain valid subtree.
-	rootRole.Truncated = false
-	if !validDeltaNodeTree(rootRole) {
-		t.Fatal("untruncated definition must stay valid")
-	}
 }

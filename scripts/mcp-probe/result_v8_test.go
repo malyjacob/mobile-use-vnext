@@ -3,32 +3,25 @@ package main
 import (
 	"bytes"
 	"context"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
 )
 
-// v7FullText wraps one compact full body into a complete result projection.
-func v7FullText(body string, nodes string) string {
-	return "result v4 ok\nobs O4821_1\n\n" +
-		"tree v7 full nodes=" + nodes + "\n\n" + body + "end tree\nend result\n"
+func v8FullText(body string) string {
+	return "result v4 ok\nobs O4821_1\n\ntree v8 full\n\n" + body + "end tree\nend result\n"
 }
 
-// v7DeltaText wraps one compact delta body into a complete result projection.
-func v7DeltaText(body string, changes string, observation string) string {
-	return "result v4 ok\nobs " + observation + "\n\n" +
-		"tree v7 delta base=O4821_1 changes=" + changes + "\n\n" + body +
-		"end tree\nend result\n"
+func v8DeltaText(body string) string {
+	return "result v4 ok\nobs O4821_2\n\ntree v8 delta base=O4821_1\n\n" + body + "end tree\nend result\n"
 }
 
 // Only root and scroll deliver a rectangle. Every role may report an unknown
 // rectangle with "-", while known ordinary nodes omit the column.
-func TestV7CompactGeometryBindsRoleToDeliveredForm(t *testing.T) {
+func TestV8CompactGeometryBindsRoleToDeliveredForm(t *testing.T) {
 	accepted := []struct {
-		name  string
-		body  string
-		nodes string
+		name string
+		body string
 	}{
 		{
 			name: "every role in its delivered form",
@@ -41,28 +34,24 @@ func TestV7CompactGeometryBindsRoleToDeliveredForm(t *testing.T) {
 				" n7 group \"分组\"\n" +
 				" n8 scroll - axis=both\n" +
 				" n9 \"120,300\"\n",
-			nodes: "9",
 		},
 		{
-			name:  "view with label and view with action only",
-			body:  "n1 root 0,0,1080,2400\n n2 view \"@\" tap\n n3 tap\n",
-			nodes: "3",
+			name: "view with label and view with action only",
+			body: "n1 root 0,0,1080,2400\n n2 view \"@\" tap\n n3 tap\n",
 		},
 		{
-			name:  "hidden geometry omits the column",
-			body:  "n1 root 0,0,1080,2400\n n2 \"hidden text\"\n n3 view tap\n",
-			nodes: "3",
+			name: "hidden geometry omits the column",
+			body: "n1 root 0,0,1080,2400\n n2 \"hidden text\"\n n3 view tap\n",
 		},
 		{
-			name:  "unknown root and disabled scroll gesture",
-			body:  "n1 root -\n n2 scroll 0,0,1,1 !swipe\n n3 button -\n",
-			nodes: "3",
+			name: "unknown root and disabled scroll gesture",
+			body: "n1 root -\n n2 scroll 0,0,1,1 !swipe\n n3 button -\n",
 		},
 	}
 	for _, testCase := range accepted {
 		t.Run(testCase.name, func(t *testing.T) {
-			if _, failure := decodeResultText(v7FullText(testCase.body, testCase.nodes)); failure != nil {
-				t.Fatalf("valid v7 compact geometry rejected: %s %v",
+			if _, failure := decodeResultText(v8FullText(testCase.body)); failure != nil {
+				t.Fatalf("valid v8 compact geometry rejected: %s %v",
 					failure.reason, failure.fields)
 			}
 		})
@@ -86,7 +75,7 @@ func TestV7CompactGeometryBindsRoleToDeliveredForm(t *testing.T) {
 	}
 	for _, testCase := range rejected {
 		t.Run(testCase.name, func(t *testing.T) {
-			frame := v7FullText(testCase.body, strconv.Itoa(strings.Count(testCase.body, "\n")))
+			frame := v8FullText(testCase.body)
 			if _, failure := decodeResultText(frame); failure == nil ||
 				failure.reason != "text_tree_body_invalid" {
 				t.Fatalf("failure = %v, want text_tree_body_invalid", failure)
@@ -97,33 +86,29 @@ func TestV7CompactGeometryBindsRoleToDeliveredForm(t *testing.T) {
 
 // The "@" marker resolves to the nearest strict ancestor that
 // actually delivered geometry (hidden and unknown columns are skipped), the
-// resolved form must still match the role, and each added or replaced subtree
+// resolved form must still match the role, and each added subtree
 // starts with its own ancestor stack.
-func TestV7AtAbbreviationResolvesNearestDeliveredAncestor(t *testing.T) {
+func TestV8AtAbbreviationResolvesNearestDeliveredAncestor(t *testing.T) {
 	accepted := []struct {
-		name  string
-		body  string
-		nodes string
+		name string
+		body string
 	}{
 		{
-			name:  "nested rectangle abbreviation",
-			body:  "n1 root 0,0,1080,2400\n n2 scroll 0,0,100,100\n  n3 scroll @ !swipe\n",
-			nodes: "3",
+			name: "nested rectangle abbreviation",
+			body: "n1 root 0,0,1080,2400\n n2 scroll 0,0,100,100\n  n3 scroll @ !swipe\n",
 		},
 		{
-			name:  "rectangle abbreviation follows the root",
-			body:  "n1 root 0,0,1080,2400\n n2 scroll @ axis=y\n",
-			nodes: "2",
+			name: "rectangle abbreviation follows the root",
+			body: "n1 root 0,0,1080,2400\n n2 scroll @ axis=y\n",
 		},
 		{
-			name:  "hidden and unknown ancestors are skipped",
-			body:  "n1 root 0,0,1080,2400\n n2 button \"设置\"\n  n3 \"hidden\"\n   n4 view -\n    n5 scroll @\n",
-			nodes: "5",
+			name: "hidden and unknown ancestors are skipped",
+			body: "n1 root 0,0,1080,2400\n n2 button \"设置\"\n  n3 \"hidden\"\n   n4 view -\n    n5 scroll @\n",
 		},
 	}
 	for _, testCase := range accepted {
 		t.Run(testCase.name, func(t *testing.T) {
-			if _, failure := decodeResultText(v7FullText(testCase.body, testCase.nodes)); failure != nil {
+			if _, failure := decodeResultText(v8FullText(testCase.body)); failure != nil {
 				t.Fatalf("valid @ abbreviation rejected: %s %v", failure.reason, failure.fields)
 			}
 		})
@@ -131,7 +116,7 @@ func TestV7AtAbbreviationResolvesNearestDeliveredAncestor(t *testing.T) {
 
 	// An added subtree keeps its own ancestor stack, so a nested "@" resolves
 	// against the subtree root and never against the block or its base.
-	addSubtree := v7DeltaText("+ n20 scroll 0,0,10,10\n n21 scroll @\n", "1", "O4821_2")
+	addSubtree := v8DeltaText("children n10\n n20 scroll 0,0,10,10\n  n21 scroll @\n")
 	if _, failure := decodeResultText(addSubtree); failure != nil {
 		t.Fatalf("subtree-local @ abbreviation rejected: %s %v", failure.reason, failure.fields)
 	}
@@ -142,24 +127,24 @@ func TestV7AtAbbreviationResolvesNearestDeliveredAncestor(t *testing.T) {
 	}{
 		{
 			name: "no delivered ancestor",
-			text: v7FullText("n1 root -\n n2 scroll @\n", "2"),
+			text: v8FullText("n1 root -\n n2 scroll @\n"),
 		},
 		{
 			name: "no reference across sibling definitions",
-			text: v7DeltaText("+ n20 scroll 0,0,10,10\n= n21 view\n n22 scroll @\n", "2", "O4821_2"),
+			text: v8DeltaText("children n10\n n20 scroll 0,0,10,10\n n21 view\n  n22 scroll @\n"),
 		},
 		{
 			name: "ordinary nodes cannot abbreviate rectangles",
-			text: v7FullText("n1 root 0,0,1080,2400\n n2 button @\n", "2"),
+			text: v8FullText("n1 root 0,0,1080,2400\n n2 button @\n"),
 		},
 		{
 			name: "subtree root has no ancestor stack",
-			text: v7DeltaText("+ n20 scroll @\n", "1", "O4821_2"),
+			text: v8DeltaText("children n10\n n20 scroll @\n"),
 		},
 		{
 			name: "chain definition never abbreviates",
-			text: v7FullText(
-				"n1 root 0,0,1080,2400\n chain [n10 n11] scroll @ \"分组\"\n", "3"),
+			text: v8FullText(
+				"n1 root 0,0,1080,2400\n chain [n10 n11] scroll @ \"分组\"\n"),
 		},
 	}
 	for _, testCase := range rejected {
@@ -172,140 +157,79 @@ func TestV7AtAbbreviationResolvesNearestDeliveredAncestor(t *testing.T) {
 	}
 }
 
-func TestV7DeltaRejectsLegacyDefinitions(t *testing.T) {
-	for _, prefix := range []string{"+ ", "= "} {
-		for _, body := range []string{
-			"n2 button 10,20", "n2 group\n n3 button 10,20",
-			"n2 scroll", "n2 group\n n3 scroll",
-			"n2 scroll 0,0,10,10\n n3 view @", "n2 group\n n3 view 0,0,10,10",
-		} {
-			text := v7DeltaText(prefix+body+"\n", "1", "O4821_2")
-			if _, failure := decodeResultText(text); failure == nil || failure.reason != "text_tree_body_invalid" {
-				t.Errorf("definition %q: got %v, want text_tree_body_invalid", prefix+body, failure)
-			}
+func TestV8DeltaGrammar(t *testing.T) {
+	for _, body := range []string{
+		"", "updates\n n2\n n10 text - \"rest\"\n", "children n2 []\n",
+		"updates\n n1 root -\n n2 group\n\nchildren n2\n refs n3\n n8 button\n  n9 tap\n rest\n refs n4 n5\n\nchildren n10 []\n",
+		"children n2\n rest - n7 n8\n n10 group \"refs n7\"\n  refs n7\n  n15 button\n\nchildren n3\n refs n8\n rest\n",
+		"children n1\n n2\n  refs n9\n refs n7\n",
+		"children n1\n n2 \"rest - n4\"\n  n3 button \"[]\"\n   n4 tap\n",
+	} {
+		if _, failure := decodeResultText(v8DeltaText(body)); failure != nil {
+			t.Errorf("valid %q rejected: %v", body, failure)
+		}
+	}
+	for _, body := range []string{
+		"\n", "updates\n", "updates\n\nchildren n1 []\n", "updates\n n1\n\n", " updates\n n1\n", "updates\n n1\n  n2\n",
+		"updates\n n1\n\nupdates\n n2\n", "updates\n n1\n n1\n", "updates\n n10\n n2\n",
+		"updates\n n1\nchildren n1 []\n", "updates\n n1\n\n\nchildren n1 []\n",
+		"updates\n refs n1\n", "updates\n n1  tap\n", "updates\n n1 root 0,0,5,5\n n2 scroll @\n",
+		"updates\n n1\n\nchildren n2\n n1\n", "updates\n n1 root -\n\nchildren n2\n refs n1\n",
+		"children n1 []\n\nupdates\n n1\n", "children n1 []\n\nchildren n1 []\n",
+		"children n10 []\n\nchildren n2 []\n", "children n1 []\n n2\n", "children n1\n []\n", "children n1\n",
+		"children n01 []\n", "children n1\n  n2\n", "children n1\n n2\n   n3\n", "children n1\n n2\n n2\n",
+		"children n1\n n2\n\nchildren n2 []\n", "children n1\n n2\n\nchildren n3\n n2\n",
+		"children n1\n n2\n  n3\n refs n3\n", "children n1\n refs n2\n n2\n", "children n1\n refs n2 n2\n",
+		"children n1\n refs n2\n refs n3\n", "children n1\n refs\n", "children n1\n refs n0\n", "children n1\n refs n1\n",
+		"children n1\n refs n2\n  n3\n", "children n1\n refs n2\n\nchildren n3\n refs n2\n",
+		"children n1\n rest\n rest\n", "children n1\n rest -\n", "children n1\n rest n3\n", "children n1\n rest - n2 n2\n",
+		"children n1\n rest - n2\n refs n2\n", "children n1\n refs n2\n rest - n2\n", "children n1\n rest - n2\n n2\n",
+		"children n1\n rest\n  n2\n", "children n1\n n2\n  rest\n", "children n1\n n2 root -\n",
+		"children n1\n n2 scroll\n", "children n1\n n2 button 5,5\n", "children n1\n n2 group\n  n3 button 0,0,5,5\n",
+		"updates\n chain [n2 n3] view\n", "children n1\n n2\n  chain [n3 n4] view\n",
+		"~ n2 checked=false\n", "+ n2 button\n", "- n2\n", "= n2\n", "children n1 = [n2]\n", "unknown\n n2\n",
+	} {
+		if _, failure := decodeResultText(v8DeltaText(body)); failure == nil {
+			t.Errorf("invalid body accepted: %q", body)
 		}
 	}
 }
 
-func TestV7DeltaEmptyBlockAndEmptySet(t *testing.T) {
-	if _, failure := decodeResultText(v7DeltaText("", "0", "O4821_2")); failure != nil {
-		t.Fatalf("valid empty delta rejected: %v", failure)
-	}
-	if _, failure := decodeResultText(v7DeltaText("~ n2\n", "1", "O4821_2")); failure == nil ||
-		failure.reason != "text_tree_body_invalid" {
-		t.Fatalf("empty set: got %v, want text_tree_body_invalid", failure)
-	}
-}
-
-// A set line carries no role. Only hidden, null and a four-sided rectangle
-// can be checked without consulting the baseline.
-func TestV7DeltaSetBoundsForms(t *testing.T) {
-	accepted := []string{
-		"~ n2 bounds=hidden\n",
-		"~ n2 bounds=null\n",
-		"~ n2 bounds=[0,300,1080,2400]\n",
-		"~ n6 bounds=hidden checked=false\n",
-	}
-	for _, body := range accepted {
-		t.Run("accept "+body, func(t *testing.T) {
-			if _, failure := decodeResultText(v7DeltaText(body, "1", "O4821_2")); failure != nil {
-				t.Fatalf("valid set bounds rejected: %s %v", failure.reason, failure.fields)
-			}
-		})
-	}
-
-	rejected := []string{
-		"~ n2 bounds=@\n",
-		"~ n2 bounds=540,120\n",
-		"~ n2 bounds=0,300,1080,2400\n",
-		"~ n2 bounds=[540]\n",
-		"~ n2 bounds=[540,120]\n",
-		"~ n2 bounds=[1,2,3]\n",
-		"~ n2 bounds=[1,2,3,4,5]\n",
-		"~ n2 bounds=[]\n",
-		"~ n2 bounds=hiddenish\n",
-		"~ n2 bounds=[1,2]trailing\n",
-	}
-	for _, body := range rejected {
-		t.Run("reject "+body, func(t *testing.T) {
-			if _, failure := decodeResultText(v7DeltaText(body, "1", "O4821_2")); failure == nil ||
-				failure.reason != "text_tree_bounds_invalid" {
-				t.Fatalf("failure = %v, want text_tree_bounds_invalid", failure)
-			}
-		})
-	}
-}
-
-// TestV7TruncatedColumnGrammar pins the contract 29 truncation column of the
-// compact tree block. A complete node writes only the true fact, between
-// resource= and context; the same column applies to chain and delta +/=
-// definitions; a delta set line preserves both explicit booleans after
-// resource=; and the detailed inspection view never carries the column at all.
-func TestV7TruncatedColumnGrammar(t *testing.T) {
+func TestV8TruncatedColumnGrammar(t *testing.T) {
 	acceptedFull := []struct {
-		name  string
-		body  string
-		nodes string
+		name string
+		body string
 	}{
 		{
-			name: "true after resource and before context",
+			name: "true after resource",
 			body: "n1 root 0,0,1080,2400\n" +
 				" n2 button \"设置\" truncated=true\n" +
-				" n3 text \"说明\" resource=\"id/text\" truncated=true context\n",
-			nodes: "3",
+				" n3 text \"说明\" resource=\"id/text\" truncated=true\n",
 		},
 		{
 			name: "chain definition keeps the same column",
 			body: "n1 root 0,0,1080,2400\n" +
 				" chain [n2 n3] group \"分组\" resource=\"id/group\" truncated=true\n",
-			nodes: "3",
 		},
 	}
 	for _, testCase := range acceptedFull {
 		t.Run("full accept "+testCase.name, func(t *testing.T) {
 			if _, failure := decodeResultText(
-				v7FullText(testCase.body, testCase.nodes)); failure != nil {
+				v8FullText(testCase.body)); failure != nil {
 				t.Fatalf("valid truncated full node rejected: %s %v",
 					failure.reason, failure.fields)
 			}
 		})
 	}
 
-	acceptedDelta := []struct {
-		name    string
-		body    string
-		changes string
-	}{
-		{
-			name: "add and replace definitions",
-			body: "+ n20 button \"x\" resource=\"id/x\" truncated=true\n" +
-				"= n24 view resource=\"id/v\" truncated=true\n",
-			changes: "2",
-		},
-		{
-			name:    "set keeps both explicit values",
-			body:    "~ n2 resource=\"id/b\" truncated=true\n~ n3 truncated=false\n",
-			changes: "2",
-		},
-		{
-			name:    "set keeps the column after an earlier flag",
-			body:    "~ n4 checked=false resource=\"id/c\" truncated=true\n",
-			changes: "1",
-		},
-		{
-			name:    "set keeps an explicit false after resource",
-			body:    "~ n5 resource=\"id/d\" truncated=false\n",
-			changes: "1",
-		},
-	}
-	for _, testCase := range acceptedDelta {
-		t.Run("delta accept "+testCase.name, func(t *testing.T) {
-			if _, failure := decodeResultText(
-				v7DeltaText(testCase.body, testCase.changes, "O4821_2")); failure != nil {
-				t.Fatalf("valid truncated delta line rejected: %s %v",
-					failure.reason, failure.fields)
-			}
-		})
+	for _, body := range []string{
+		"children n2\n n20 button \"x\" resource=\"id/x\" truncated=true\n",
+		"updates\n n2 resource=\"id/b\" truncated=true\n n3\n",
+		"updates\n n4 checked=true resource=\"id/c\" truncated=true\n",
+	} {
+		if _, failure := decodeResultText(v8DeltaText(body)); failure != nil {
+			t.Fatalf("valid truncated delta line rejected: %s %v", failure.reason, failure.fields)
+		}
 	}
 
 	rejected := []struct {
@@ -315,90 +239,82 @@ func TestV7TruncatedColumnGrammar(t *testing.T) {
 	}{
 		{
 			name: "full column before resource",
-			text: v7FullText(
-				"n1 root 0,0,1080,2400\n n2 text \"x\" truncated=true resource=\"r\"\n",
-				"2"),
+			text: v8FullText(
+				"n1 root 0,0,1080,2400\n n2 text \"x\" truncated=true resource=\"r\"\n"),
 			reason: "text_tree_body_invalid",
 		},
 		{
 			name: "full column before axis",
-			text: v7FullText(
-				"n1 root 0,0,1080,2400\n n2 scroll 0,0,1080,2400 truncated=true axis=y\n",
-				"2"),
+			text: v8FullText(
+				"n1 root 0,0,1080,2400\n n2 scroll 0,0,1080,2400 truncated=true axis=y\n"),
 			reason: "text_tree_body_invalid",
 		},
 		{
 			name: "full column after context",
-			text: v7FullText(
-				"n1 root 0,0,1080,2400\n n2 text \"x\" resource=\"r\" context truncated=true\n",
-				"2"),
+			text: v8FullText(
+				"n1 root 0,0,1080,2400\n n2 text \"x\" resource=\"r\" context truncated=true\n"),
 			reason: "text_tree_body_invalid",
 		},
 		{
 			name: "full column repeated",
-			text: v7FullText(
-				"n1 root 0,0,1080,2400\n n2 text \"x\" resource=\"r\" truncated=true truncated=true\n",
-				"2"),
+			text: v8FullText(
+				"n1 root 0,0,1080,2400\n n2 text \"x\" resource=\"r\" truncated=true truncated=true\n"),
 			reason: "text_tree_body_invalid",
 		},
 		{
 			name: "full node writes the default false",
-			text: v7FullText(
-				"n1 root 0,0,1080,2400\n n2 text \"x\" truncated=false\n",
-				"2"),
+			text: v8FullText(
+				"n1 root 0,0,1080,2400\n n2 text \"x\" truncated=false\n"),
 			reason: "text_tree_flag_default",
 		},
 		{
 			name: "full node writes null",
-			text: v7FullText(
-				"n1 root 0,0,1080,2400\n n2 text \"x\" truncated=null\n",
-				"2"),
+			text: v8FullText(
+				"n1 root 0,0,1080,2400\n n2 text \"x\" truncated=null\n"),
 			reason: "text_tree_flag_invalid",
 		},
 		{
 			name: "full node writes an unknown word",
-			text: v7FullText(
-				"n1 root 0,0,1080,2400\n n2 text \"x\" truncated=maybe\n",
-				"2"),
+			text: v8FullText(
+				"n1 root 0,0,1080,2400\n n2 text \"x\" truncated=maybe\n"),
 			reason: "text_tree_flag_invalid",
 		},
 		{
 			name: "full node member has no value",
-			text: v7FullText(
-				"n1 root 0,0,1080,2400\n n2 text \"x\" truncated\n",
-				"2"),
+			text: v8FullText(
+				"n1 root 0,0,1080,2400\n n2 text \"x\" truncated\n"),
 			reason: "text_tree_flag_invalid",
 		},
 		{
 			name: "delta add writes the default false",
-			text: v7DeltaText(
-				"+ n20 button \"x\" truncated=false\n", "1", "O4821_2"),
+			text: v8DeltaText(
+				"children n1\n n20 button \"x\" truncated=false\n"),
 			reason: "text_tree_flag_default",
 		},
 		{
-			name:   "set line writes null",
-			text:   v7DeltaText("~ n2 truncated=null\n", "1", "O4821_2"),
+			name:   "update row writes null",
+			text:   v8DeltaText("updates\n n2 truncated=null\n"),
 			reason: "text_tree_flag_invalid",
 		},
 		{
-			name:   "set line writes an unknown word",
-			text:   v7DeltaText("~ n2 truncated=maybe\n", "1", "O4821_2"),
+			name:   "update row writes an unknown word",
+			text:   v8DeltaText("updates\n n2 truncated=maybe\n"),
 			reason: "text_tree_flag_invalid",
 		},
 		{
-			name:   "set line member has no value",
-			text:   v7DeltaText("~ n2 truncated\n", "1", "O4821_2"),
+			name:   "update row member has no value",
+			text:   v8DeltaText("updates\n n2 truncated\n"),
 			reason: "text_tree_flag_invalid",
 		},
 		{
-			name:   "set line column before resource",
-			text:   v7DeltaText("~ n2 truncated=true resource=\"r\"\n", "1", "O4821_2"),
-			reason: "text_tree_flag_invalid",
+			name:   "update row column before resource",
+			text:   v8DeltaText("updates\n n2 truncated=true resource=\"r\"\n"),
+			reason: "text_tree_body_invalid",
 		},
 		{
-			name:   "set line column repeated",
-			text:   v7DeltaText("~ n2 truncated=true truncated=false\n", "1", "O4821_2"),
-			reason: "text_tree_flag_invalid",
+			name:   "update row column repeated",
+			text:   v8DeltaText("updates\n n2 truncated=true truncated=true\n"),
+			reason: "text_tree_body_invalid",
 		},
 	}
 	for _, testCase := range rejected {
@@ -464,7 +380,7 @@ func TestInspectRejectsTruncatedColumn(t *testing.T) {
 
 func TestObsLineChangeTokenGrammar(t *testing.T) {
 	const prefix = "result v4 ok\nobs O4821_85 "
-	const suffix = "\n\ntree v7 delta base=_72 changes=0\n\nend tree\nend result\n"
+	const suffix = "\n\ntree v8 delta base=O4821_72\n\nend tree\nend result\n"
 	for _, test := range []struct{ line, tree, visual string }{
 		{"tree_change=unchanged", "unchanged", ""},
 		{"tree_change=matched_base", "matched_base", ""},
@@ -554,8 +470,9 @@ func TestInspectKeepsBracketedRectanglesForEveryRole(t *testing.T) {
 }
 
 // Old blocks must be rejected even if their nodes fit the new grammar.
-func TestV7RejectsLegacyTreeBlockHeaders(t *testing.T) {
+func TestV8RejectsLegacyTreeBlockHeaders(t *testing.T) {
 	for _, text := range []string{
+		"result v4 ok\nobs O4821_1\n\ntree v7 full nodes=1\n\nn1 root 0,0,1080,2400\nend tree\nend result\n",
 		"result v4 ok\nobs O4821_1\n\ntree v4 full nodes=1\n\nn1 root 0,0,1080,2400\nend tree\nend result\n",
 		"result v4 ok\nobs O4821_1\n\ntree v4 delta base=O4821_1 changes=0\n\nend tree\nend result\n",
 		"result v4 ok\nobs O4821_1\n\ntree v6 full nodes=1\n\nn1 root 0,0,1080,2400\nend tree\nend result\n",
@@ -566,13 +483,13 @@ func TestV7RejectsLegacyTreeBlockHeaders(t *testing.T) {
 			t.Fatalf("failure = %v, want text_result_block_unknown", failure)
 		}
 	}
-	// The v7 header check cannot be satisfied by a legacy block either.
+	// The v8 header check cannot be satisfied by a legacy block either.
 	projected := &callResult{texts: []string{
 		"result v4 ok\nobs O4821_1\n\ntree v6 full nodes=1\n\nn1 root 0,0,1080,2400\nend tree\nend result\n",
 	}}
-	if _, failure := treeBlockText(projected, "tree v7 full nodes="); failure == nil ||
+	if _, failure := treeBlockText(projected, "tree v8 full"); failure == nil ||
 		failure.reason != "text_tree_block_missing" {
-		t.Fatalf("v6 block satisfied the v7 header check: %v", failure)
+		t.Fatalf("v6 block satisfied the v8 header check: %v", failure)
 	}
 }
 

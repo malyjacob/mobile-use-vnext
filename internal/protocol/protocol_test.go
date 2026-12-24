@@ -736,60 +736,21 @@ func TestSetNodeExplicitStateValues(t *testing.T) {
 	}
 }
 
-func TestReadSetNodeExplicitStateValues(t *testing.T) {
-	zeroBounds := KnownBounds(Bounds{})
-	emptyValue := ""
-	set := ReadSetNode{
-		Bounds:  Field[ReadBounds]{Set: true, Value: zeroBounds},
-		Label:   Field[[]string]{Set: true, Value: []string{}},
-		Actions: Field[[]Action]{Set: true, Value: []Action{}},
-		Enabled: Field[*bool]{Set: true, Value: optionalBoolPtr(false)},
-		Focused: Field[*bool]{Set: true, Value: optionalBoolPtr(true)},
-		Checked: Field[*bool]{Set: true, Value: nil},
-		Value:   Field[*string]{Set: true, Value: &emptyValue},
+func TestReadUpdateCompleteStateValues(t *testing.T) {
+	empty := ""
+	row := &ReadNode{
+		Ref: "n2", Role: RoleScroll, Bounds: KnownBounds(Bounds{}),
+		Label: []string{}, Actions: []Action{}, Value: &empty,
+		Enabled: optionalBoolPtr(false), Focused: optionalBoolPtr(true),
+		Selected: optionalBoolPtr(false), Protected: optionalBoolPtr(false), Checked: nil,
 	}
-	wire := string(marshal(t, &ReadDelta{
-		Format: "delta", Base: "O1", View: ViewCompact,
-		Set: map[string]ReadSetNode{"n2": set},
-	}))
-	for _, want := range []string{
-		`"bounds":[0,0,0,0]`, `"label":[]`, `"actions":[]`,
-		`"enabled":false`, `"focused":true`, `"checked":null`, `"value":""`,
-	} {
-		if !strings.Contains(wire, want) {
-			t.Fatalf("read set wire missing %s: %s", want, wire)
-		}
+	delta := &ReadDelta{Format: "delta", Base: "O1", View: ViewCompact, Updates: []*ReadNode{row}}
+	want := `{"format":"delta","base":"O1","view":"compact","updates":[{"ref":"n2","role":"scroll",` +
+		`"bounds":[0,0,0,0],"enabled":false,"focused":true,"checked":null,"value":""}]}`
+	if got := string(marshal(t, delta)); got != want {
+		t.Fatalf("got %s, want %s", got, want)
 	}
-	if strings.Contains(wire, `"defaults"`) {
-		t.Fatalf("read delta carried defaults: %s", wire)
-	}
-
-	var decoded ReadDelta
-	if err := json.Unmarshal([]byte(wire), &decoded); err != nil {
-		t.Fatalf("decode read set: %v", err)
-	}
-	got := decoded.Set["n2"]
-	if !got.Bounds.Set || !got.Bounds.Value.Equal(zeroBounds) {
-		t.Fatalf("zero bounds lost: %#v", got.Bounds)
-	}
-	if !got.Label.Set || got.Label.Value == nil || len(got.Label.Value) != 0 {
-		t.Fatalf("empty label lost: %#v", got.Label)
-	}
-	if !got.Actions.Set || got.Actions.Value == nil || len(got.Actions.Value) != 0 {
-		t.Fatalf("empty actions lost: %#v", got.Actions)
-	}
-	if !got.Enabled.Set || got.Enabled.Value == nil || *got.Enabled.Value {
-		t.Fatalf("enabled=false lost: %#v", got.Enabled)
-	}
-	if !got.Focused.Set || got.Focused.Value == nil || !*got.Focused.Value {
-		t.Fatalf("focused=true lost: %#v", got.Focused)
-	}
-	if !got.Checked.Set || got.Checked.Value != nil {
-		t.Fatalf("checked=null lost: %#v", got.Checked)
-	}
-	if !got.Value.Set || got.Value.Value == nil || *got.Value.Value != "" {
-		t.Fatalf("empty value lost: %#v", got.Value)
-	}
+	roundTripDecode(t, delta)
 }
 
 func TestReadTreeAndDeltaWireWithoutLegacyDeclaration(t *testing.T) {

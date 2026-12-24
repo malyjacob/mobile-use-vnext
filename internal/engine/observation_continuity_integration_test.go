@@ -656,15 +656,29 @@ func requireOrdinaryReadDefinitions(t *testing.T, root *protocol.ReadNode) {
 
 func requireOrdinaryReadDelta(t *testing.T, delta *protocol.ReadDelta) {
 	t.Helper()
-	for _, node := range delta.Add {
+	for _, node := range delta.Updates {
 		requireOrdinaryReadDefinitions(t, node)
 	}
-	for ref, node := range delta.Replace {
-		if node == nil || node.Ref != ref {
-			t.Fatalf("replace %q is not rooted at its ordinary ref: %+v", ref, node)
+	for _, node := range inlineDefinitions(delta) {
+		requireOrdinaryReadDefinitions(t, node)
+	}
+}
+
+func inlineDefinitions(delta *protocol.ReadDelta) []*protocol.ReadNode {
+	var out []*protocol.ReadNode
+	var walk func([]protocol.ReadChild)
+	walk = func(items []protocol.ReadChild) {
+		for _, item := range items {
+			if item.Node != nil {
+				out = append(out, item.Node)
+				walk(item.Children)
+			}
 		}
-		requireOrdinaryReadDefinitions(t, node)
 	}
+	for _, list := range delta.Children {
+		walk(list)
+	}
+	return out
 }
 
 func refByResource(t *testing.T, state *observationState, resource string) string {
@@ -1047,10 +1061,8 @@ func TestI02FixedBaselineDeltaChain(t *testing.T) {
 			t.Fatalf("delta %d applied checked=%s, want %s",
 				index, checkedState(appliedCheckbox.Checked), checkedState(checked))
 		}
-		if set, ok := delta.Set[checkboxRef]; ok && set.Checked.Set &&
-			!sameOptionalBool(set.Checked.Value, checked) {
-			t.Fatalf("delta %d set checked=%s, want %s",
-				index, checkedState(set.Checked.Value), checkedState(checked))
+		if row := readNodeInDefinitions(delta.Updates, checkboxRef); row != nil && !sameOptionalBool(row.Checked, checked) {
+			t.Fatalf("delta %d row checked=%s, want %s", index, checkedState(row.Checked), checkedState(checked))
 		}
 		deltaBytes, err := protocol.JSON(delta)
 		if err != nil {
@@ -1250,11 +1262,11 @@ func TestI04ActualProjectionPruningDeltaTopology(t *testing.T) {
 
 		delta := stateDeltaFromObserve(t, result, state, base)
 		requireOrdinaryReadDelta(t, delta)
-		if frame.wantLateSliverAdded && len(delta.Add) == 0 {
+		if frame.wantLateSliverAdded && len(inlineDefinitions(delta)) == 0 {
 			t.Fatalf("%s did not exercise an ordinary add definition: %+v", frame.name, delta)
 		}
 		if frame.wantRemoved {
-			if len(delta.Remove) == 0 && len(delta.Replace) == 0 {
+			if len(delta.Children) == 0 {
 				t.Fatalf("%s pruning emitted no structural removal: %+v", frame.name, delta)
 			}
 		}
@@ -1263,10 +1275,10 @@ func TestI04ActualProjectionPruningDeltaTopology(t *testing.T) {
 			if !mapped {
 				t.Fatalf("%s has no mapped late sliver ref", frame.name)
 			}
-			lateDefinition := readNodeInDefinitions(delta.Add, lateSliverRef)
+			lateDefinition := readNodeInDefinitions(inlineDefinitions(delta), lateSliverRef)
 			if lateDefinition == nil || lateDefinition.Bounds.Kind != protocol.GeometryHidden {
 				t.Fatalf("%s add definitions lack late sliver %q: %+v",
-					frame.name, lateSliverRef, delta.Add)
+					frame.name, lateSliverRef, inlineDefinitions(delta))
 			}
 			if readNodeByRef(state.Compact.Root, lateSliverRef) == nil {
 				t.Fatalf("%s current full omitted the late sliver %q", frame.name, lateSliverRef)
@@ -1309,10 +1321,10 @@ func TestI04ActualProjectionPruningDeltaTopology(t *testing.T) {
 			t.Fatalf("%s has no mapped input ref", frame.name)
 		}
 		if frame.inputEmpty {
-			set, exists := delta.Set[inputRef]
-			if !exists || !set.Value.Set || set.Value.Value == nil || *set.Value.Value != "" {
+			row := readNodeInDefinitions(delta.Updates, inputRef)
+			if row == nil || row.Value == nil || *row.Value != "" {
 				t.Fatalf("%s delta did not explicitly preserve an empty input value: %+v",
-					frame.name, delta.Set)
+					frame.name, delta.Updates)
 			}
 		}
 		appliedInput := readNodeByRef(applied.Root, inputRef)

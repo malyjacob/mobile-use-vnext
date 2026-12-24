@@ -111,9 +111,9 @@ func TestReadDeltaTruncationTransitions(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			set := delta.Set["n2"]
-			if !set.Truncated.Set || set.Truncated.Value != tc.want || set.Label.Set || len(delta.Set) != 1 {
-				t.Fatalf("expected only truncated=%v on n2, got %+v", tc.want, delta)
+			set := readUpdate(t, delta, "n2")
+			if set.Truncated != tc.want || len(set.Label) == 0 || len(delta.Updates) != 1 {
+				t.Fatalf("expected truncated=%v on n2, got %+v", tc.want, delta)
 			}
 			rebuilt, err := ReadApply(tc.base, mustReadRoundTrip(t, delta))
 			if err != nil || !ReadEqual(rebuilt, tc.next) || rebuilt.Root.Children[0].Truncated != tc.want {
@@ -131,10 +131,9 @@ func TestReadApplyRejectsRootTruncationSet(t *testing.T) {
 	base := ProjectCompactTree(rootT())
 	delta := &protocol.ReadDelta{
 		Format: "delta", Base: "O1", View: protocol.ViewCompact,
-		Set: map[string]protocol.ReadSetNode{
-			base.Root.Ref: {Truncated: protocol.Field[bool]{Set: true, Value: false}},
-		},
+		Updates: []*protocol.ReadNode{base.Root.CloneOwn()},
 	}
+	delta.Updates[0].Truncated = true
 	if _, err := ReadApply(base, delta); !errors.Is(err, ErrNotRepresentable) {
 		t.Fatalf("ReadApply must reject any root Truncated set: %v", err)
 	}

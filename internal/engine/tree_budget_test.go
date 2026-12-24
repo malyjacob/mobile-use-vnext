@@ -648,13 +648,13 @@ func TestBaselinePoolPressureEvictsOldestUnselectedBackup(t *testing.T) {
 }
 
 // exactRatioDeltaFixture builds one base/target pair and its structural delta
-// whose canonical tree v7 blocks are exactly deltaBytes and fullBytes. The
+// whose canonical tree v8 blocks are exactly deltaBytes and fullBytes. The
 // changed label appears in both blocks, so one more byte lengthens both alike;
 // the unchanged sibling label appears only in the full block and can absorb the
 // remaining difference at codepoint granularity. deltaBase fixes the one
 // delta-block-only constant (the delta header's base spelling) that makes an exact
 // even ratio constructible without changing the node shape. The measured lengths
-// are asserted, so a tree-v7 encoding change cannot silently move the boundary.
+// are asserted, so a tree-v8 encoding change cannot silently move the boundary.
 func exactRatioDeltaFixture(t *testing.T, previewID, deltaBase string,
 	deltaBytes, fullBytes int) (*protocol.ReadTree, *protocol.ReadTree, *protocol.ReadDelta) {
 	t.Helper()
@@ -695,12 +695,12 @@ func exactRatioDeltaFixture(t *testing.T, previewID, deltaBase string,
 		}
 		return base, target, delta
 	}
-	t.Fatalf("could not construct exact %d/%d tree v7 blocks", deltaBytes, fullBytes)
+	t.Fatalf("could not construct exact %d/%d tree v8 blocks", deltaBytes, fullBytes)
 	return nil, nil, nil
 }
 
 // TestDeltaCostGateExactByteRatioBoundary pins the strict "< 80%" comparison with
-// the exact 799/1000 and 800/1000 tree v7 blocks from the proposal: 7990 < 8000
+// the exact 799/1000 and 800/1000 tree v8 blocks from the proposal: 7990 < 8000
 // publishes the delta, while 8000 >= 8000 must fall back to the full block. The
 // previous 7/10 gate rejects the 799/1000 case and a non-strict `<=` comparator
 // publishes the 800/1000 case, so this pair is the reverse control for both.
@@ -713,6 +713,7 @@ func TestDeltaCostGateExactByteRatioBoundary(t *testing.T) {
 	}{
 		{name: "seven_nine_nine_over_one_thousand", deltaBytes: 799, wantDelta: true},
 		{name: "eight_hundred_over_one_thousand", deltaBytes: 800, wantDelta: false},
+		{name: "above_eighty_percent", deltaBytes: 801, wantDelta: false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			base, target, delta := exactRatioDeltaFixture(
@@ -725,7 +726,7 @@ func TestDeltaCostGateExactByteRatioBoundary(t *testing.T) {
 			selected, deltaBytes, accepted := engine.treeTextBaselineDelta(
 				"Osynthetic", &baselineState{ObservationID: deltaBase, Tree: base}, target)
 			if accepted != test.wantDelta {
-				t.Fatalf("delta accepted=%t, want %t (%d/1000 tree v7 blocks)",
+				t.Fatalf("delta accepted=%t, want %t (%d/1000 tree v8 blocks)",
 					accepted, test.wantDelta, test.deltaBytes)
 			}
 			if !test.wantDelta {

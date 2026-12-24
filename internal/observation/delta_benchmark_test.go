@@ -3,6 +3,8 @@ package observation
 import (
 	"bytes"
 	"fmt"
+	"github.com/malyjacob/mobile-use-vnext/internal/treetext"
+	"strings"
 	"testing"
 
 	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
@@ -135,10 +137,6 @@ func BenchmarkStructuralDeltaB03(b *testing.B) {
 				if err != nil {
 					b.Fatalf("encode delta: %v", err)
 				}
-				if len(deltaBytes)*10 >= len(fullBytes)*7 {
-					b.Fatalf("delta is not below the 70%% selection boundary: delta=%d full=%d",
-						len(deltaBytes), len(fullBytes))
-				}
 				b.ReportAllocs()
 				b.ResetTimer()
 				for i := 0; i < b.N; i++ {
@@ -152,5 +150,71 @@ func BenchmarkStructuralDeltaB03(b *testing.B) {
 				b.ReportMetric(float64(len(fullBytes)), "full-bytes")
 			})
 		}
+	}
+}
+
+func BenchmarkReadV8(b *testing.B) {
+	for _, scenario := range []string{"long", "dense", "alternating", "deep", "near_budget", "three_bases"} {
+		b.Run(scenario, func(b *testing.B) {
+			base := benchmarkDeltaTree(256)
+			target := UnpackTree(base)
+			node := target.Root.Children[0]
+			repeats := 1
+			switch scenario {
+			case "long":
+				node.Children[0].Label = []string{strings.Repeat("汉", 4096)}
+			case "dense":
+				for _, child := range node.Children {
+					child.Label[0] += "改"
+				}
+			case "alternating":
+				var list []*protocol.ReadNode
+				for i, child := range node.Children {
+					list = append(list, child, readR("n"+itoa(i+500), protocol.RoleText, "新"))
+				}
+				node.Children = list
+			case "deep":
+				for i := range 96 {
+					next := readR("n"+itoa(i+500), protocol.RoleGroup, "group")
+					node.Children = append(node.Children, next)
+					node = next
+				}
+			case "near_budget":
+				node.Children[0].Label = []string{"x"}
+				node.Children[0].Label[0] = strings.Repeat("x", 128*1024-len(mustJSON(target)))
+			case "three_bases":
+				repeats = 3
+			}
+			bases := []*protocol.ReadTree{base}
+			for i := 1; i < repeats; i++ {
+				other := UnpackTree(base)
+				other.Root.Children[0].Children[i].Label = []string{"other"}
+				bases = append(bases, other)
+			}
+			var deltaText, fullText, deltaJSON int
+			b.ReportAllocs()
+			b.ResetTimer()
+			for b.Loop() {
+				for i, source := range bases {
+					d, err := ReadDiff("O100_"+itoa(i+1), source, target)
+					if err != nil {
+						b.Fatal(err)
+					}
+					ft, ok := treetext.EncodeFull("O100_4", target)
+					if !ok {
+						b.Fatal("full encoding")
+					}
+					dt, ok := treetext.EncodeDelta("O100_4", d)
+					if !ok {
+						b.Fatal("delta encoding")
+					}
+					fullText, deltaText, deltaJSON = len(ft), len(dt), len(mustJSON(d))
+				}
+			}
+			b.ReportMetric(float64(deltaJSON), "deltaJSON-B")
+			b.ReportMetric(float64(deltaText), "deltaText-B")
+			b.ReportMetric(float64(len(mustJSON(target))), "fullJSON-B")
+			b.ReportMetric(float64(fullText), "fullText-B")
+		})
 	}
 }

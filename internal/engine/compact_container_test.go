@@ -40,7 +40,7 @@ func TestCompactContainerBoundsBlocks(t *testing.T) {
 
 	const baseID, nextID = "O4821_72", "O4821_73"
 	base := observation.ProjectCompactTree(&protocol.Tree{Root: root})
-	const wantFull = `tree v7 full nodes=8
+	const wantFull = `tree v8 full
 
 n1 root 0,0,1080,2400
  n2 button "设置" tap_confidence=declared
@@ -52,8 +52,8 @@ n1 root 0,0,1080,2400
  n9 group "详情"
 end tree
 `
-	if full, ok := treetext.EncodeFull(baseID, base); !ok || full != wantFull || len(full) != 281 {
-		t.Errorf("full block: rendered=%v bytes=%d, want exact 281-byte fixture", ok, len(full))
+	if full, ok := treetext.EncodeFull(baseID, base); !ok || full != wantFull || len(full) != 273 {
+		t.Errorf("full block: rendered=%v bytes=%d, want exact 273-byte fixture", ok, len(full))
 	}
 	if backNode := base.Root.Children[0].Children[0]; backNode.Bounds.Kind != protocol.GeometryHidden {
 		t.Error("ordinary button still delivers geometry")
@@ -71,8 +71,8 @@ end tree
 	if !delta.IsEmpty() {
 		t.Error("ordinary movement produced a compact difference")
 	}
-	const wantDelta = "tree v7 delta base=_72 changes=0\n\nend tree\n"
-	if block, ok := treetext.EncodeDelta(nextID, delta); !ok || block != wantDelta || len(block) != 43 {
-		t.Errorf("delta block: rendered=%v bytes=%d, want exact 43-byte fixture", ok, len(block))
+	const wantDelta = "tree v8 delta base=O4821_72\n\nend tree\n"
+	if block, ok := treetext.EncodeDelta(nextID, delta); !ok || block != wantDelta || len(block) != 38 {
+		t.Errorf("delta block: rendered=%v bytes=%d, want exact 38-byte fixture", ok, len(block))
 	}
 }

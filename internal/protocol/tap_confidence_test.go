@@ -37,19 +37,18 @@ func TestTapConfidenceWire(t *testing.T) {
 }
 func TestTapConfidenceSetWire(t *testing.T) {
 	for _, v := range []string{`"native"`, `"declared"`, `"inferred"`, "null", `"maybe"`, "false", "0", `""`} {
-		for _, obj := range []any{new(SetNode), new(ReadSetNode)} {
-			raw := `{"tap_confidence":` + v + "}"
-			err := json.Unmarshal([]byte(raw), obj)
-			good := v == `"native"` || v == `"declared"` || v == `"inferred"` || v == "null"
-			if (err == nil) != good {
-				t.Errorf("%T %s: %v", obj, v, err)
-				continue
-			}
-			if good {
-				out, e := JSON(obj)
-				if e != nil || string(out) != raw {
-					t.Errorf("%T: %s: %v", obj, out, e)
-				}
+		obj := new(SetNode)
+		raw := `{"tap_confidence":` + v + "}"
+		err := json.Unmarshal([]byte(raw), obj)
+		good := v == `"native"` || v == `"declared"` || v == `"inferred"` || v == "null"
+		if (err == nil) != good {
+			t.Errorf("%T %s: %v", obj, v, err)
+			continue
+		}
+		if good {
+			out, e := JSON(obj)
+			if e != nil || string(out) != raw {
+				t.Errorf("%T: %s: %v", obj, out, e)
 			}
 		}
 	}

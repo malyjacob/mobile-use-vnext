@@ -142,17 +142,17 @@ func TestCompactGeometryDeltaTriStates(t *testing.T) {
 	for _, pair := range [][2]*protocol.ReadTree{{base, current}, {current, base}} {
 		from, to := pair[0], pair[1]
 		delta := mustReadRoundTrip(t, mustReadDelta(t, "O1", from, to))
-		if len(delta.Set) != 5 {
-			t.Fatalf("expected five geometry transitions, got %d", len(delta.Set))
+		if len(delta.Updates) != 5 {
+			t.Fatalf("expected five geometry transitions, got %d", len(delta.Updates))
 		}
 		for _, ref := range []string{"n2", "n4", "n6", "n7", "n8"} {
-			set := delta.Set[ref]
-			if !set.Bounds.Set || set.Bounds.Value != childOf(t, to.Root, ref).Bounds {
+			set := readUpdate(t, delta, ref)
+			if set.Bounds != childOf(t, to.Root, ref).Bounds {
 				t.Fatalf("lost geometry transition on %s", ref)
 			}
 		}
 		wire := readWireText(t, delta)
-		if strings.Count(wire, `"bounds":"hidden"`) != 1 || strings.Count(wire, `"bounds":null`) != 2 ||
+		if strings.Count(wire, `"bounds":"hidden"`) != 0 || strings.Count(wire, `"bounds":null`) != 2 ||
 			strings.Count(wire, `"bounds":[`) != 2 {
 			t.Fatal("geometry transitions lost on the wire")
 		}
@@ -169,14 +169,15 @@ func TestReadApplyRejectsBoundsIncompatibleWithFinalRole(t *testing.T) {
 	} {
 		delta := &protocol.ReadDelta{
 			Format: "delta", Base: "O1", View: protocol.ViewCompact,
-			Set: map[string]protocol.ReadSetNode{
-				ref: {Bounds: protocol.Field[protocol.ReadBounds]{Set: true, Value: value}},
-			},
+			Updates: []*protocol.ReadNode{childOf(t, base.Root, ref).CloneOwn()},
 		}
-		if err := delta.Validate(); err != nil {
-			t.Fatalf("standalone set should be valid for %s: %v", ref, err)
+		delta.Updates[0].Bounds = value
+		if delta.Validate() == nil {
+			t.Fatal("invalid update geometry")
 		}
-		requireReadRejectedAtomically(t, base, delta)
+		if got, err := ReadApply(base, delta); err == nil || got != nil {
+			t.Fatal("invalid update applied")
+		}
 	}
 }
 

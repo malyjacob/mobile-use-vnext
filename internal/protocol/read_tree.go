@@ -52,8 +52,7 @@ func (b ReadBounds) Equal(other ReadBounds) bool {
 	return b.Kind == other.Kind && (b.Kind != GeometryKnown || b.Rect == other.Rect)
 }
 
-// A delta set does not carry the target role. Check the value here and
-// enforce the role-specific rule on the complete tree after applying it.
+// Each complete definition also checks its role-specific geometry rule.
 func (b ReadBounds) validate() error {
 	switch b.Kind {
 	case GeometryHidden, GeometryUnknown:
@@ -67,7 +66,7 @@ func (b ReadBounds) validate() error {
 	return nil
 }
 
-// MarshalJSONTo encodes the modifying form: null for unknown, the controlled
+// MarshalJSONTo encodes the standalone value: null for unknown, the controlled
 // string "hidden" for hidden geometry and a rectangle array otherwise.
 // A complete node omits hidden geometry.
 func (b ReadBounds) MarshalJSONTo(enc *jsontext.Encoder) error {
@@ -85,7 +84,6 @@ func (b ReadBounds) MarshalJSONTo(enc *jsontext.Encoder) error {
 }
 
 // UnmarshalJSONFrom decodes null, "hidden" or a four-integer rectangle.
-// The caller distinguishes an omitted geometry column from an unchanged one.
 func (b *ReadBounds) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	raw, err := dec.ReadValue()
 	if err != nil {
@@ -158,8 +156,8 @@ func readNodeTruncationError(view string, n *ReadNode) error {
 	return nil
 }
 
-// validateReadDefinition checks full, add and replace definitions recursively.
-// Only complete trees can check global ref uniqueness here.
+// validateReadDefinition checks view rules on full trees and individual
+// definitions. A complete tree also checks global ref uniqueness here.
 func validateReadDefinition(view string, n *ReadNode, seen map[string]bool) error {
 	if n == nil {
 		return fmt.Errorf("read tree holds a nil node")
@@ -220,15 +218,16 @@ func (n *ReadNode) Refs() []string {
 	return []string{n.Ref}
 }
 
-// Clone returns a deep copy; published read trees are immutable.
-func (n *ReadNode) Clone() *ReadNode {
+// CloneOwn deep-copies one definition without copying any descendants.
+func (n *ReadNode) CloneOwn() *ReadNode {
 	if n == nil {
 		return nil
 	}
 	c := *n
+	c.Children = nil
 	c.Chain = append([]string(nil), n.Chain...)
-	c.Label = append([]string(nil), n.Label...)
-	c.Actions = append([]Action(nil), n.Actions...)
+	c.Label = append([]string{}, n.Label...)
+	c.Actions = append([]Action{}, n.Actions...)
 	c.Enabled = cloneBool(n.Enabled)
 	c.Focused = cloneBool(n.Focused)
 	c.Selected = cloneBool(n.Selected)
@@ -237,13 +236,22 @@ func (n *ReadNode) Clone() *ReadNode {
 	c.Value = cloneString(n.Value)
 	c.Hint = cloneString(n.Hint)
 	c.Resource = cloneString(n.Resource)
+	return &c
+}
+
+// Clone returns a deep copy; published read trees are immutable.
+func (n *ReadNode) Clone() *ReadNode {
+	c := n.CloneOwn()
+	if c == nil {
+		return nil
+	}
 	if n.Children != nil {
 		c.Children = make([]*ReadNode, len(n.Children))
 		for i, child := range n.Children {
 			c.Children[i] = child.Clone()
 		}
 	}
-	return &c
+	return c
 }
 
 // MarshalJSONTo writes one complete read node in the fixed public column order.
@@ -251,6 +259,11 @@ func (n *ReadNode) MarshalJSONTo(enc *jsontext.Encoder) error {
 	if n == nil {
 		return writeNull(enc)
 	}
+	return writeReadDefinition(enc, n, n.Children)
+}
+
+// Only the child grammar differs between a full node and a new delta node.
+func writeReadDefinition[T *ReadNode | ReadChild](enc *jsontext.Encoder, n *ReadNode, children []T) error {
 	if err := enc.WriteToken(jsontext.BeginObject); err != nil {
 		return err
 	}
@@ -435,14 +448,14 @@ func (n *ReadNode) MarshalJSONTo(enc *jsontext.Encoder) error {
 			return err
 		}
 	}
-	if len(n.Children) > 0 {
+	if len(children) > 0 {
 		if err := writeName(enc, "children"); err != nil {
 			return err
 		}
 		if err := enc.WriteToken(jsontext.BeginArray); err != nil {
 			return err
 		}
-		for _, child := range n.Children {
+		for _, child := range children {
 			if err := MarshalJSONTo(enc, child); err != nil {
 				return err
 			}
@@ -454,46 +467,61 @@ func (n *ReadNode) MarshalJSONTo(enc *jsontext.Encoder) error {
 	return enc.WriteToken(jsontext.EndObject)
 }
 
-// readNodeWire mirrors ReadNode with raw values for the members whose presence
-// and null distinction the Go zero value cannot express.
-type readNodeWire struct {
-	Ref           jsontext.Value `json:"ref"`
-	Chain         []string       `json:"chain"`
-	Role          Role           `json:"role"`
-	Bounds        jsontext.Value `json:"bounds"`
-	Label         []string       `json:"label"`
-	Actions       []Action       `json:"actions"`
-	TapConfidence jsontext.Value `json:"tap_confidence"`
-	Enabled       jsontext.Value `json:"enabled"`
-	Focused       jsontext.Value `json:"focused"`
-	Selected      jsontext.Value `json:"selected"`
-	Checked       jsontext.Value `json:"checked"`
-	Value         jsontext.Value `json:"value"`
-	Hint          jsontext.Value `json:"hint"`
-	Protected     jsontext.Value `json:"protected"`
-	Axis          jsontext.Value `json:"axis"`
-	Resource      jsontext.Value `json:"resource"`
-	Truncated     jsontext.Value `json:"truncated"`
-	Context       bool           `json:"context"`
-	Children      []*ReadNode    `json:"children"`
+// readOwnWire deliberately excludes chain and children. Only full nodes
+// admit those members in their ordinary form.
+type readOwnWire struct {
+	Ref           jsontext.Value    `json:"ref"`
+	Role          Role              `json:"role"`
+	Bounds        jsontext.Value    `json:"bounds"`
+	Label         member[[]*string] `json:"label"`
+	Actions       member[[]Action]  `json:"actions"`
+	TapConfidence jsontext.Value    `json:"tap_confidence"`
+	Enabled       jsontext.Value    `json:"enabled"`
+	Focused       jsontext.Value    `json:"focused"`
+	Selected      jsontext.Value    `json:"selected"`
+	Checked       jsontext.Value    `json:"checked"`
+	Value         jsontext.Value    `json:"value"`
+	Hint          jsontext.Value    `json:"hint"`
+	Protected     jsontext.Value    `json:"protected"`
+	Axis          jsontext.Value    `json:"axis"`
+	Resource      jsontext.Value    `json:"resource"`
+	Truncated     jsontext.Value    `json:"truncated"`
+	Context       member[bool]      `json:"context"`
 }
 
 // UnmarshalJSONFrom decodes one complete read node. A missing bounds member
 // means hidden geometry; null means unknown.
 func (n *ReadNode) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
-	var wire readNodeWire
+	var wire struct {
+		readOwnWire
+		Chain    []string    `json:"chain"`
+		Children []*ReadNode `json:"children"`
+	}
 	if err := json.UnmarshalDecode(dec, &wire, json.RejectUnknownMembers(true)); err != nil {
 		return err
 	}
+	if err := n.decodeOwn(wire.readOwnWire, wire.Chain); err != nil {
+		return err
+	}
+	n.Children = wire.Children
+	return nil
+}
+
+func (n *ReadNode) decodeOwn(wire readOwnWire, chain []string) error {
 	*n = ReadNode{
-		Role:     wire.Role,
-		Label:    append([]string{}, wire.Label...),
-		Actions:  append([]Action{}, wire.Actions...),
-		Context:  wire.Context,
-		Children: wire.Children,
+		Role:    wire.Role,
+		Label:   make([]string, len(wire.Label.Value)),
+		Actions: append([]Action{}, wire.Actions.Value...),
+		Context: wire.Context.Value,
+	}
+	for i, label := range wire.Label.Value {
+		if label == nil {
+			return fmt.Errorf("label must contain only strings")
+		}
+		n.Label[i] = *label
 	}
 	hasRef := len(wire.Ref) > 0 && string(wire.Ref) != "null"
-	hasChain := len(wire.Chain) > 0
+	hasChain := len(chain) > 0
 	switch {
 	case hasRef && hasChain:
 		return fmt.Errorf("read node cannot carry ref and chain at once")
@@ -502,10 +530,10 @@ func (n *ReadNode) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 			return fmt.Errorf("read node ref must be a string")
 		}
 	case hasChain:
-		if len(wire.Chain) < 2 {
+		if len(chain) < 2 {
 			return fmt.Errorf("chain requires at least two refs")
 		}
-		n.Chain = append([]string{}, wire.Chain...)
+		n.Chain = append([]string{}, chain...)
 	default:
 		return fmt.Errorf("read node requires ref or chain")
 	}
@@ -527,7 +555,7 @@ func (n *ReadNode) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 			return fmt.Errorf("invalid node action %q", action)
 		}
 	}
-	confidence, err := decodeNodeConfidence(wire.TapConfidence, n.Actions, n.Role == RoleRoot || wire.Context || n.IsChain())
+	confidence, err := decodeNodeConfidence(wire.TapConfidence, n.Actions, n.Role == RoleRoot || n.Context || n.IsChain())
 	if err != nil {
 		return err
 	}
@@ -693,285 +721,6 @@ func (t *ReadTree) Validate() error {
 	return validateReadDefinition(t.View, t.Root, make(map[string]bool))
 }
 
-// ReadSetNode is one delta set entry of the read representation. Every emitted
-// member is a complete new value; omission means "keep the baseline value".
-type ReadSetNode struct {
-	Label         Field[[]string]       `json:"label,omitzero"`
-	Actions       Field[[]Action]       `json:"actions,omitzero"`
-	TapConfidence Field[*TapConfidence] `json:"tap_confidence,omitzero"`
-	Bounds        Field[ReadBounds]     `json:"bounds,omitzero"`
-	Enabled       Field[*bool]          `json:"enabled,omitzero"`
-	Focused       Field[*bool]          `json:"focused,omitzero"`
-	Selected      Field[*bool]          `json:"selected,omitzero"`
-	Checked       Field[*bool]          `json:"checked,omitzero"`
-	Value         Field[*string]        `json:"value,omitzero"`
-	Hint          Field[*string]        `json:"hint,omitzero"`
-	Protected     Field[*bool]          `json:"protected,omitzero"`
-	Axis          Field[*Axis]          `json:"axis,omitzero"`
-	Resource      Field[*string]        `json:"resource,omitzero"`
-	Truncated     Field[bool]           `json:"truncated,omitzero"`
-}
-
-// IsZero reports whether no member is set.
-func (s ReadSetNode) IsZero() bool {
-	return !s.Label.Set && !s.Actions.Set && !s.TapConfidence.Set && !s.Bounds.Set && !s.Enabled.Set &&
-		!s.Focused.Set && !s.Selected.Set && !s.Checked.Set && !s.Value.Set &&
-		!s.Hint.Set && !s.Protected.Set && !s.Axis.Set && !s.Resource.Set &&
-		!s.Truncated.Set
-}
-
-// readSetNodeWire mirrors ReadSetNode for decoding: every member keeps its raw
-// JSON so absence stays distinguishable from an explicit value, and the
-// truncation flag can reject JSON null before the generic Field decode would
-// silently record a zero boolean.
-type readSetNodeWire struct {
-	Label         jsontext.Value `json:"label"`
-	Actions       jsontext.Value `json:"actions"`
-	TapConfidence jsontext.Value `json:"tap_confidence"`
-	Bounds        jsontext.Value `json:"bounds"`
-	Enabled       jsontext.Value `json:"enabled"`
-	Focused       jsontext.Value `json:"focused"`
-	Selected      jsontext.Value `json:"selected"`
-	Checked       jsontext.Value `json:"checked"`
-	Value         jsontext.Value `json:"value"`
-	Hint          jsontext.Value `json:"hint"`
-	Protected     jsontext.Value `json:"protected"`
-	Axis          jsontext.Value `json:"axis"`
-	Resource      jsontext.Value `json:"resource"`
-	Truncated     jsontext.Value `json:"truncated"`
-}
-
-// UnmarshalJSONFrom decodes one delta set entry. Absent members stay unset, an
-// explicit value of every other member (including null) is preserved, and
-// truncated only accepts true or false.
-func (s *ReadSetNode) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
-	var wire readSetNodeWire
-	if err := json.UnmarshalDecode(dec, &wire, json.RejectUnknownMembers(true)); err != nil {
-		return err
-	}
-	var out ReadSetNode
-	if len(wire.Label) > 0 {
-		var value []string
-		if err := json.Unmarshal(wire.Label, &value); err != nil {
-			return fmt.Errorf("label: %w", err)
-		}
-		out.Label = Field[[]string]{Set: true, Value: value}
-	}
-	if len(wire.Actions) > 0 {
-		var value []Action
-		if err := json.Unmarshal(wire.Actions, &value); err != nil {
-			return fmt.Errorf("actions: %w", err)
-		}
-		out.Actions = Field[[]Action]{Set: true, Value: value}
-	}
-	if len(wire.TapConfidence) > 0 {
-		var v *TapConfidence
-		if err := json.Unmarshal(wire.TapConfidence, &v); err != nil {
-			return err
-		}
-		out.TapConfidence = Field[*TapConfidence]{Set: true, Value: v}
-	}
-	if err := CheckTapSet(out.Actions, out.TapConfidence); err != nil {
-		return err
-	}
-	if len(wire.Bounds) > 0 {
-		var value ReadBounds
-		if err := value.decodeValue(wire.Bounds); err != nil {
-			return fmt.Errorf("bounds: %w", err)
-		}
-		out.Bounds = Field[ReadBounds]{Set: true, Value: value}
-	}
-	for _, field := range []struct {
-		name string
-		raw  jsontext.Value
-		dst  *Field[*bool]
-	}{
-		{"enabled", wire.Enabled, &out.Enabled},
-		{"focused", wire.Focused, &out.Focused},
-		{"selected", wire.Selected, &out.Selected},
-		{"checked", wire.Checked, &out.Checked},
-		{"protected", wire.Protected, &out.Protected},
-	} {
-		if len(field.raw) == 0 {
-			continue
-		}
-		var value *bool
-		if !isJSONNull(field.raw) {
-			if err := json.Unmarshal(field.raw, &value); err != nil {
-				return fmt.Errorf("%s: %w", field.name, err)
-			}
-		}
-		*field.dst = Field[*bool]{Set: true, Value: value}
-	}
-	for _, field := range []struct {
-		name string
-		raw  jsontext.Value
-		dst  *Field[*string]
-	}{
-		{"value", wire.Value, &out.Value},
-		{"hint", wire.Hint, &out.Hint},
-		{"resource", wire.Resource, &out.Resource},
-	} {
-		if len(field.raw) == 0 {
-			continue
-		}
-		var value *string
-		if !isJSONNull(field.raw) {
-			if err := json.Unmarshal(field.raw, &value); err != nil {
-				return fmt.Errorf("%s: %w", field.name, err)
-			}
-		}
-		*field.dst = Field[*string]{Set: true, Value: value}
-	}
-	if len(wire.Axis) > 0 {
-		var value *Axis
-		if !isJSONNull(wire.Axis) {
-			var decoded Axis
-			if err := json.Unmarshal(wire.Axis, &decoded); err != nil {
-				return fmt.Errorf("axis: %w", err)
-			}
-			value = &decoded
-		}
-		out.Axis = Field[*Axis]{Set: true, Value: value}
-	}
-	if len(wire.Truncated) > 0 {
-		if isJSONNull(wire.Truncated) {
-			return fmt.Errorf("truncated must be a boolean")
-		}
-		var value bool
-		if err := json.Unmarshal(wire.Truncated, &value); err != nil {
-			return fmt.Errorf("truncated must be a boolean")
-		}
-		out.Truncated = Field[bool]{Set: true, Value: value}
-	}
-	*s = out
-	return nil
-}
-
-// ReadDelta is the fixed-baseline difference between two read trees.
-type ReadDelta struct {
-	Format   string                 `json:"format"`
-	Base     string                 `json:"base"`
-	View     string                 `json:"view"`
-	Set      map[string]ReadSetNode `json:"set,omitzero"`
-	Add      []*ReadNode            `json:"add,omitzero"`
-	Remove   []string               `json:"remove,omitzero"`
-	Children map[string][]string    `json:"children,omitzero"`
-	Replace  map[string]*ReadNode   `json:"replace,omitzero"`
-}
-
-// IsEmpty reports whether the delta declares no change block.
-func (d *ReadDelta) IsEmpty() bool {
-	return len(d.Set) == 0 && len(d.Add) == 0 && len(d.Remove) == 0 &&
-		len(d.Children) == 0 && len(d.Replace) == 0
-}
-
-// Validate checks the fixed view, the definition anchors and every ref.
-func (d *ReadDelta) Validate() error {
-	if d == nil {
-		return fmt.Errorf("delta is missing")
-	}
-	if d.Format != "delta" {
-		return fmt.Errorf("delta format is invalid")
-	}
-	if d.Base == "" {
-		return fmt.Errorf("delta base is required")
-	}
-	if d.View != ViewCompact {
-		return fmt.Errorf("delta view must be compact")
-	}
-	for ref, set := range d.Set {
-		if set.Bounds.Set {
-			if err := set.Bounds.Value.validate(); err != nil {
-				return err
-			}
-		}
-		if err := CheckTapSet(set.Actions, set.TapConfidence); err != nil {
-			return err
-		}
-		if !ValidPublicRef(ref) {
-			return fmt.Errorf("invalid set ref %q", ref)
-		}
-		if set.IsZero() {
-			return fmt.Errorf("set %q declares no field", ref)
-		}
-	}
-	for _, node := range d.Add {
-		if node == nil || node.IsChain() || !ValidPublicRef(node.Ref) {
-			return fmt.Errorf("add requires an ordinary definition root")
-		}
-		if err := validateReadDefinition(d.View, node, nil); err != nil {
-			return err
-		}
-	}
-	for _, ref := range d.Remove {
-		if !ValidPublicRef(ref) {
-			return fmt.Errorf("invalid remove ref %q", ref)
-		}
-	}
-	for ref, children := range d.Children {
-		if !ValidPublicRef(ref) {
-			return fmt.Errorf("invalid children ref %q", ref)
-		}
-		for _, child := range children {
-			if !ValidPublicRef(child) {
-				return fmt.Errorf("invalid child ref %q", child)
-			}
-		}
-	}
-	for ref, node := range d.Replace {
-		if node == nil || node.IsChain() || node.Ref != ref {
-			return fmt.Errorf("replace %q must define that ordinary ref", ref)
-		}
-		if err := validateReadDefinition(d.View, node, nil); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// MarshalJSONTo validates and encodes a read delta.
-func (d *ReadDelta) MarshalJSONTo(enc *jsontext.Encoder) error {
-	if err := d.Validate(); err != nil {
-		return err
-	}
-	type wire struct {
-		Format   string                 `json:"format"`
-		Base     string                 `json:"base"`
-		View     string                 `json:"view"`
-		Set      map[string]ReadSetNode `json:"set,omitzero"`
-		Add      []*ReadNode            `json:"add,omitzero"`
-		Remove   []string               `json:"remove,omitzero"`
-		Children map[string][]string    `json:"children,omitzero"`
-		Replace  map[string]*ReadNode   `json:"replace,omitzero"`
-	}
-	return MarshalJSONTo(enc, wire{
-		Format: d.Format, Base: d.Base, View: d.View,
-		Set: d.Set, Add: d.Add, Remove: d.Remove, Children: d.Children, Replace: d.Replace,
-	})
-}
-
-// UnmarshalJSONFrom decodes a read delta with its fixed format and view.
-func (d *ReadDelta) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
-	type wire struct {
-		Format   string                 `json:"format"`
-		Base     string                 `json:"base"`
-		View     string                 `json:"view"`
-		Set      map[string]ReadSetNode `json:"set"`
-		Add      []*ReadNode            `json:"add"`
-		Remove   []string               `json:"remove"`
-		Children map[string][]string    `json:"children"`
-		Replace  map[string]*ReadNode   `json:"replace"`
-	}
-	var w wire
-	if err := json.UnmarshalDecode(dec, &w, json.RejectUnknownMembers(true)); err != nil {
-		return err
-	}
-	*d = ReadDelta{Format: w.Format, Base: w.Base, View: w.View, Set: w.Set,
-		Add: w.Add, Remove: w.Remove, Children: w.Children, Replace: w.Replace}
-	return d.Validate()
-}
-
 // ReadTreeValue is the observation "tree" member: exactly one compact full
 // tree or one compact delta object.
 type ReadTreeValue struct {
@@ -1023,7 +772,3 @@ func (t *ReadTreeValue) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	}
 	return nil
 }
-
-// IsZero implements the omitzero contract for a read set member. It is unused
-// on the wire but keeps the type usable as an optional member in tests.
-func (s ReadSetNode) IsEmptyValue() bool { return s.IsZero() }

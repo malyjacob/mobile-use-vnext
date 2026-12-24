@@ -83,16 +83,21 @@ func (snapHTTPEncoder) EncodeCrop(_ device.ImageSource, _ device.Display, b prot
 func newSnapHTTPServer(t *testing.T) (*Server, *snapHTTPDevice) {
 	t.Helper()
 	d := &snapHTTPDevice{deliveryDevice: &deliveryDevice{first: make(chan struct{})}}
+	return newPrimaryHTTPServer(t, d, nil), d
+}
+
+func newPrimaryHTTPServer(t *testing.T, d engine.Device, differ engine.Differ) *Server {
+	t.Helper()
 	s := newAppTestServer()
 	cfg := engine.DefaultConfig(s.cfg.ServiceInstanceID, s.cfg.AgentName)
 	cfg.SnapTimeout = 60 * time.Second
-	s.engine = engine.New(cfg, nil, d, deliveryStore{}, snapHTTPProjector{b: observation.NewBuilder()}, nil, engine.WithImageEncoder(snapHTTPEncoder{}))
+	s.engine = engine.New(cfg, nil, d, deliveryStore{}, snapHTTPProjector{b: observation.NewBuilder()}, differ, engine.WithImageEncoder(snapHTTPEncoder{}))
 	s.engine.SetDeviceGenerationReady(1, nil)
 	const gen = "22222222-2222-4222-8222-222222222222"
 	if _, err := s.engine.SyncApp(t.Context(), &protocol.AppSyncRequest{ContractVersion: protocol.ContractVersion, AppInstanceID: deliveryAppID, SelectedMode: "primary", ModeGeneration: gen, ModeReady: true, StopReady: true, NotificationsEnabled: true, BackgroundRunning: true, PowerInteractive: new(true), KeyguardLocked: new(false), PrimaryDisplay: &protocol.AppDisplay{Width: 400, Height: 800, Density: 300, Generation: gen}}); err != nil {
 		t.Fatal(err)
 	}
-	return s, d
+	return s
 }
 
 func TestSnapHTTPQueue(t *testing.T) {

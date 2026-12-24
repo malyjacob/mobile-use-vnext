@@ -151,11 +151,13 @@ func TestDecodeObserveDeltaWithImage(t *testing.T) {
 				Format: "delta",
 				Base:   "O1",
 				View:   ViewCompact,
-				Set: map[string]ReadSetNode{
-					"n2": {Label: Field[[]string]{Set: true, Value: []string{"Done"}}},
-					"n3": {Checked: Field[*bool]{Set: true, Value: &yes}},
+				Updates: []*ReadNode{
+					{Ref: "n2", Role: RoleText, Label: []string{"Done"}, Actions: []Action{}},
+					{Ref: "n3", Role: RoleCheckbox, Label: []string{}, Actions: []Action{}, Checked: &yes},
 				},
-				Remove: []string{"n9"},
+				Children: map[string][]ReadChild{
+					"n1": {{Rest: true, Except: []string{"n9"}}},
+				},
 			}},
 			Image: &ImageMeta{
 				CapturedAt: "2026-11-09T03:00:01Z",

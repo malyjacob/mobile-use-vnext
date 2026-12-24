@@ -1040,22 +1040,18 @@ func checkObservationTreeBlock(projected *callResult, observation *observationVi
 	if failure != nil {
 		return failure
 	}
-	if strings.Contains(block, " omitted ") {
+	header, _, _ := strings.Cut(block, "\n")
+	if strings.Contains(header, " omitted ") {
 		return failf("tree_block_omitted", field("tree_format", format))
+	}
+	if format == treeFull && header != treeFullPrefix {
+		return failf("text_tree_header_invalid")
 	}
 	if !strings.HasSuffix(block, "end tree\n") {
 		return failf("tree_block_unterminated", field("tree_format", format))
 	}
 	if format == treeDelta {
-		firstLine := block
-		if separator := strings.IndexByte(block, '\n'); separator >= 0 {
-			firstLine = block[:separator]
-		}
-		rawBase, failure := treeHeaderBase(firstLine)
-		if failure != nil {
-			return failure
-		}
-		base, failure := resolveTreeBase(observation.ID, rawBase)
+		base, failure := treeHeaderBase(header)
 		if failure != nil {
 			return failure
 		}
@@ -1080,11 +1076,10 @@ func treeHeaderBase(header string) (string, *checkError) {
 	if !found {
 		return "", failf("text_tree_header_invalid")
 	}
-	separator := strings.LastIndex(rest, " changes=")
-	if separator <= 0 {
-		return "", failf("text_tree_header_invalid")
+	if !validTreeTextO(rest) {
+		return "", failf("text_tree_base_invalid")
 	}
-	return rest[:separator], nil
+	return rest, nil
 }
 
 // containsCompactTreeChain reports whether a readable compact block uses the

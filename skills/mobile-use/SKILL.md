@@ -19,11 +19,13 @@ Track task IDs, ownership, the latest ready `O` and relevant `P`. Serialize depe
 
 ## 2. Resolve the target before acting
 
-On a full node with tap, omitted `tap_confidence` means `native` (reported clickable). `declared` means the app advertises a click. `inferred` means the layout suggests one. No tap means no grade. A delta keeps the named full baseline's grade unless it sets one or clears it with `null`. All grades allow normal bubbling. Verify the effect before retrying.
+With tap, omitted `tap_confidence` means `native` (reported clickable). `declared` is app-advertised, `inferred` layout-based. No tap means no grade. All three grades allow bubbling. Check the effect before retrying.
 
-Check parent, row and labels to distinguish similar buttons. Prefer a supported ref. Use `inspect` on that O to confirm ambiguous targets, suggested candidates or ancestors. For `no_safe_point`, `no_safe_trajectory` or `blocking_refs`, clear the overlay, scroll into view or inspect. Never tap through a blocker.
+Card and child can act separately. Names may be omitted. Check ambiguous refs with `inspect` on that O. For `no_safe_point`, `no_safe_trajectory` or `blocking_refs`, clear the overlay, scroll or inspect. Never tap through a blocker.
 
-Apply each delta to its named full tree. If one delta changes Ava to Ben and the next on the same base changes only the title, Ava returns. Use the latest complete `O` for input. If the base is missing, call `observe(full=true)`.
+Apply each delta independently to its named full. If one renames Ava to Ben and the next on that base only changes the title, Ava returns. Missing base? Use `observe(full=true)`. Act on the latest ready `O`.
+
+`updates` rows replace all own fields. Keep children unless `children` gives a final list. `[]` clears it. New rows there add nodes. `refs` reuses nodes even under new parents. `rest` keeps unlisted children in order. `rest - n12` also excludes n12.
 
 - Use `scroll` to reveal content in the intended container and track an edge item to confirm movement; check container, direction, or list end before repeating. Use `swipe` for a specific finger path.
 - Map gestures from the current single frame as below. Contact-sheet cells have separate scales and positions.

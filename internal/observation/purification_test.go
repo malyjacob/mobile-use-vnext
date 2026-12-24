@@ -655,7 +655,13 @@ func TestCheckedWireAndStrictTriBool(t *testing.T) {
 							if err != nil {
 								t.Fatalf("protocol.JSON(readDelta): %v", err)
 							}
-							if !strings.Contains(string(readDeltaJSON), wantSnippet) {
+							// Internal sets always spell the new value. Complete public
+							// rows encode known defaults by omission, even on a transition.
+							if to.val != nil && *to.val == (field.name == "enabled") {
+								if strings.Contains(string(readDeltaJSON), field.wire) {
+									t.Fatalf("unexpected explicit default: %s", readDeltaJSON)
+								}
+							} else if !strings.Contains(string(readDeltaJSON), wantSnippet) {
 								t.Fatalf("readDelta JSON missing %s: %s", wantSnippet, readDeltaJSON)
 							}
 							if strings.Contains(string(readDeltaJSON), `"defaults"`) {
@@ -670,7 +676,7 @@ func TestCheckedWireAndStrictTriBool(t *testing.T) {
 						if !Equal(applied, cur) {
 							t.Fatalf("Apply mismatch")
 						}
-						readApplied, err := ReadApply(readBase, readDelta)
+						readApplied, err := ReadApply(readBase, mustReadRoundTrip(t, readDelta))
 						if err != nil {
 							t.Fatalf("ReadApply: %v", err)
 						}
@@ -688,7 +694,9 @@ func TestCheckedWireAndStrictTriBool(t *testing.T) {
 						if !bytes.Equal(gotBytes, wantBytes) {
 							t.Fatalf("canonical JSON mismatch:\ngot:  %s\nwant: %s", gotBytes, wantBytes)
 						}
-						_ = field.read(readApplied.Root.Children[0])
+						if !equalOptionalBool(field.read(readApplied.Root.Children[0]), to.val) {
+							t.Fatal("state not restored")
+						}
 					})
 				}
 			}

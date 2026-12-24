@@ -65,7 +65,7 @@ func requireChanges(t *testing.T, obs *protocol.Observation, tree, visual string
 
 func TestActTreeChangeMatrix(t *testing.T) {
 
-	// The banner adds exactly one definition and one children declaration to the delta.
+	// The banner adds exactly one children block with an inline definition to the delta.
 	button := rawNodeSpec{
 		Parent: 0, Bounds: device.Rect{Left: 40, Top: 1800, Right: 400, Bottom: 1900},
 		Class: "android.widget.Button", Text: "Close", Clickable: true,
@@ -93,11 +93,11 @@ func TestActTreeChangeMatrix(t *testing.T) {
 		change   string
 	}{
 		{"unchanged zero delta", false, pageA, 0, protocol.TreeChangeUnchanged},
-		{"unchanged repeated nonempty delta", true, pageB, 2, protocol.TreeChangeUnchanged},
+		{"unchanged repeated nonempty delta", true, pageB, 1, protocol.TreeChangeUnchanged},
 		{"detail only", false, pageDetail, 0, protocol.TreeChangeDetailOnly},
 		{"button moved", false, pageMoved, 0, protocol.TreeChangeDetailOnly},
 		{"matched old baseline", true, pageA, 0, protocol.TreeChangeMatchedBase},
-		{"regular change", false, pageB, 2, ""},
+		{"regular change", false, pageB, 1, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := settleHarness(t)
@@ -131,7 +131,7 @@ func TestActTreeChangeMatrix(t *testing.T) {
 				t.Fatalf("act = %q, error = %+v", result.Outcome, result.Error)
 			}
 			delta := requireBaselineDelta(t, result.Observation, before.Revision+1, first.ID)
-			changes := len(delta.Add) + len(delta.Remove) + len(delta.Set) + len(delta.Children) + len(delta.Replace)
+			changes := len(delta.Updates) + len(delta.Children)
 			if changes != tc.changes {
 				t.Fatalf("delta declares %d changes, want %d: %+v", changes, tc.changes, delta)
 			}

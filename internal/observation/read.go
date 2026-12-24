@@ -3,6 +3,7 @@ package observation
 import (
 	"math"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/malyjacob/mobile-use-vnext/internal/device"
@@ -63,17 +64,20 @@ func compactKnownDefaultState(n *protocol.ReadNode) bool {
 // deliver known rectangles. On the way back it prunes decorative images and
 // passive text leaves covered by delivered ancestor labels, removes anonymous
 // containers left empty by pruning, and flattens hidden anonymous wrappers.
-// It then hoists passive text children of an unlabeled tappable view into a
-// button and shortens remaining resource IDs. A missing or degenerate root
+// It then hoists passive text into a button (retaining an independently
+// verified corner control on cover cards) and shortens resource IDs. A final
+// pass omits names using only delivered text. A missing or degenerate root
 // rectangle skips the rules that need a screen rectangle.
 func ProjectCompactTree(t *protocol.Tree) *protocol.ReadTree {
 	if t == nil || t.Root == nil {
 		return nil
 	}
 	screen := newCompactProjection(t.Root)
+	root := projectCompactNodes(t.Root, screen, nil)[0]
+	omitNamedResources(root)
 	return &protocol.ReadTree{
 		Format: "full", Scope: protocol.Scope, View: protocol.ViewCompact,
-		Root: projectCompactNodes(t.Root, screen, nil)[0],
+		Root: root,
 	}
 }
 
@@ -210,7 +214,10 @@ func projectCompactNodes(n *protocol.Node, screen compactProjection,
 		out.Role = protocol.RoleButton
 		out.Label = hoisted
 		out.Children = []*protocol.ReadNode{}
-		out.Resource = nil
+	} else if labels, control := compactCardText(n, out, screen); control != nil {
+		out.Role = protocol.RoleButton
+		out.Label = labels
+		out.Children = []*protocol.ReadNode{control}
 	}
 	if out.Resource != nil && *out.Resource != "" {
 		short := compactResourceTail(*out.Resource)
@@ -341,6 +348,38 @@ func compactResourceTail(resource string) string {
 		return ""
 	}
 	return segments[len(segments)-1]
+}
+
+// omitNamedResources runs after every structural decision. A target may use
+// passive descendants to describe itself but never names its own parent.
+func omitNamedResources(n *protocol.ReadNode) bool {
+	named := n.Hint != nil && resourceNameEvidence(*n.Hint)
+	for _, label := range n.Label {
+		if resourceNameEvidence(label) {
+			named = true
+			break
+		}
+	}
+	for _, child := range n.Children {
+		if omitNamedResources(child) {
+			named = true
+		}
+	}
+	if named && n.Resource != nil && *n.Resource != "" {
+		n.Resource = nil
+	}
+	return named && len(n.Actions) == 0
+}
+
+func resourceNameEvidence(part string) bool {
+	letter := false
+	for _, r := range part {
+		if unicode.IsDigit(r) {
+			return false
+		}
+		letter = letter || unicode.IsLetter(r)
+	}
+	return letter
 }
 
 // allASCIIDigits reports whether every byte of s is an ASCII decimal digit. The
@@ -536,27 +575,34 @@ func minInt(a, b int) int {
 	return b
 }
 
-// copyReadFields copies every public field of one internal node except its
-// children; each projection adds the geometry state and the children.
-func copyReadFields(n *protocol.Node) *protocol.ReadNode {
-	return &protocol.ReadNode{
+// readOwnFields borrows source fields for read-only predicates. It carries no
+// children. The caller supplies the geometry appropriate to its view.
+func readOwnFields(n *protocol.Node) protocol.ReadNode {
+	return protocol.ReadNode{
 		Ref:           n.Ref,
 		Role:          n.Role,
-		Label:         append([]string{}, n.Label...),
-		Actions:       append([]protocol.Action{}, n.Actions...),
+		Label:         n.Label,
+		Actions:       n.Actions,
 		TapConfidence: n.TapConfidence.For(n.Actions),
-		Enabled:       cloneReadBool(n.Enabled),
-		Focused:       cloneReadBool(n.Focused),
-		Selected:      cloneReadBool(n.Selected),
-		Protected:     cloneReadBool(n.Protected),
-		Checked:       cloneReadBool(n.Checked),
-		Value:         cloneReadString(n.Value),
-		Hint:          cloneReadString(n.Hint),
+		Enabled:       n.Enabled,
+		Focused:       n.Focused,
+		Selected:      n.Selected,
+		Protected:     n.Protected,
+		Checked:       n.Checked,
+		Value:         n.Value,
+		Hint:          n.Hint,
 		Axis:          n.Axis,
-		Resource:      cloneReadString(n.Resource),
+		Resource:      n.Resource,
 		Context:       n.Context,
-		Children:      make([]*protocol.ReadNode, 0, len(n.Children)),
 	}
+}
+
+// copyReadFields makes an independent copy for either projection.
+func copyReadFields(n *protocol.Node) *protocol.ReadNode {
+	fields := readOwnFields(n)
+	out := cloneReadNodeFields(&fields)
+	out.Children = make([]*protocol.ReadNode, 0, len(n.Children))
+	return out
 }
 
 // UnpackTree expands every chain definition into its consecutive logical nodes.
@@ -728,43 +774,19 @@ func equalPublicNodes(a, b *protocol.Node) bool {
 	return true
 }
 
-// cloneReadBool copies an optional boolean fact.
-func cloneReadBool(v *bool) *bool {
-	if v == nil {
-		return nil
-	}
-	c := *v
-	return &c
-}
-
-// cloneReadString copies an optional string fact.
-func cloneReadString(v *string) *string {
-	if v == nil {
-		return nil
-	}
-	c := *v
-	return &c
-}
-
-// cloneReadNodeFields copies one node without its children.
+// Keep the projection's non-nil empty collections when cloning own fields.
 func cloneReadNodeFields(n *protocol.ReadNode) *protocol.ReadNode {
-	if n == nil {
+	out := n.CloneOwn()
+	if out == nil {
 		return nil
 	}
-	out := *n
-	out.Chain = append([]string(nil), n.Chain...)
-	out.Label = append([]string{}, n.Label...)
-	out.Actions = append([]protocol.Action{}, n.Actions...)
-	out.Enabled = cloneReadBool(n.Enabled)
-	out.Focused = cloneReadBool(n.Focused)
-	out.Selected = cloneReadBool(n.Selected)
-	out.Protected = cloneReadBool(n.Protected)
-	out.Checked = cloneReadBool(n.Checked)
-	out.Value = cloneReadString(n.Value)
-	out.Hint = cloneReadString(n.Hint)
-	out.Resource = cloneReadString(n.Resource)
-	out.Children = nil
-	return &out
+	if out.Label == nil {
+		out.Label = []string{}
+	}
+	if out.Actions == nil {
+		out.Actions = []protocol.Action{}
+	}
+	return out
 }
 
 // mustJSON encodes one already validated read value. A marshaling error is a

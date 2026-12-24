@@ -95,7 +95,7 @@ Authorization: Bearer <TOKEN>
 }
 ```
 
-使用 HTTP 时，向手机本机的 `http://127.0.0.1:18880` 发送 `POST /api/<tool>` 请求。电脑端先运行 `adb forward tcp:18881 tcp:18880`，再使用 `http://127.0.0.1:18881`。除上述 Bearer 认证头外，还需携带 `X-Mobile-Use-Contract: 64`。详见[接口契约](docs/interface.md)。
+使用 HTTP 时，向手机本机的 `http://127.0.0.1:18880` 发送 `POST /api/<tool>` 请求。电脑端先运行 `adb forward tcp:18881 tcp:18880`，再使用 `http://127.0.0.1:18881`。除上述 Bearer 认证头外，还需携带 `X-Mobile-Use-Contract: 65`。详见[接口契约](docs/interface.md)。
 
 </details>
 
@@ -168,35 +168,65 @@ Authorization: Bearer <TOKEN>
 
 ### 页面变了，只读必要的变化
 
-Agent 读到的是一棵精简的控件树，可以用 `n2` 这样的短编号定位输入框。滚动列表后，引擎可以只返回变化的部分。回到之前的页面时，如果内容与历史基线一致，差分可以小到 `changes=0`。想看某个分支的细节可以用 `inspect`。`snap` 可看全屏、节点、矩形或上中下分区。例如 `{"reference":"O1","node":"n2","strict":true}` 会先核对目标仍在原位，再截取原选区。
+Agent 读到的是一棵精简的控件树，可以用 `n11` 这样的短编号定位目标。卡片可以带有标题，同时保留一个独立的无字按钮。先在同一份观察上用 `inspect` 核对按钮，还能查看原始文字和精简时省去的资源名。
 
-选择点击目标时，先确认控件和旁边的文字。完整节点有 `tap` 且省略 `tap_confidence` 时为 `native`，表示系统报告可点击。`declared` 表示应用声明了点击动作，`inferred` 表示布局支持这一判断，例如两个同类按钮旁的图文计数项。三档均可直接指定，也可按常规规则冒泡。被动标签自己没有点击等级。重试前先看实际状态有没有变化。
+`snap` 可看全屏、节点、矩形或上中下分区。例如 `{"reference":"O1","node":"n2","strict":true}` 会先核对目标仍在原位，再截取原选区。
+
+选择点击目标时，先确认控件和旁边的文字。每行节点都按完整定义读取，包括更新行。有 `tap` 且省略 `tap_confidence` 时为 `native`，表示系统报告可点击。`declared` 表示应用声明了点击动作，`inferred` 表示布局支持这一判断，例如两个同类按钮旁的图文计数项。三档均可直接指定，也可按常规规则冒泡。被动标签自己没有点击等级。重试前先看实际状态有没有变化。
 
 <details>
 <summary>如何读懂 full、delta 与 matched_base</summary>
 
-以下示意片段依次展示搜索框、输入后的变化，以及回到初始状态。每份差分都以指定的完整树为准，下面两次更新都基于 `_72`。
+每份差分都从 `base` 指定的原始完整树独立还原。请保留那份完整树，缺失时请求 `observe(full=true)`。
+
+第一次观察列出七个歌单。第二次选中“晨跑”，把“阅读”移到“特别关注”下，并移除“旅行”。第三次回到原列表。
 
 ```text
-obs O4821_72 fg=com.android.settings#177 at=22:05:11
-tree v7 full nodes=2
+obs O4821_72 fg=com.example.music#177 at=22:05:11
+
+tree v8 full
 
 n1 root 0,0,1080,2400
- n2 input "Search" value=""
+ n10 group "歌单"
+  n11 button "晨跑"
+  n12 button "阅读"
+  n13 button "旅行"
+  n14 button "睡前"
+  n15 button "通勤"
+  n16 button "午后"
+  n17 button "运动"
 end tree
+```
 
-tree v7 delta base=_72 changes=1
+```text
+obs O4821_73 fg=com.example.music#177 at=22:05:12
 
-~ n2 value="Bluetooth"
+tree v8 delta base=O4821_72
+
+updates
+ n11 button "晨跑" selected=true
+
+children n10
+ rest - n12 n13
+ n20 group "特别关注"
+  refs n12
+  n21 button "学习"
 end tree
+```
 
-obs O4821_74 fg=com.android.settings#177 at=22:05:14 tree_change=matched_base
-tree v7 delta base=_72 changes=0
+```text
+obs O4821_74 fg=com.example.music#177 at=22:05:14 tree_change=matched_base
+
+tree v8 delta base=O4821_72
 
 end tree
 ```
 
-除当前基线外，引擎还可保留最多四份 180 秒内的完整快照。差分编码体积小于完整树的 80% 时才使用差分。引擎只在有把握识别同一控件时沿用编号。
+`updates` 中每一行都替换该节点的完整自身属性。`children` 块给出最终顺序。`rest - n12 n13` 按原序保留 `n10` 的其他孩子，`refs n12` 把“阅读”放在 `n20` 下。
+
+`O4821_74` 的空差分仍然引用 `O4821_72`。“晨跑”恢复未选中，“旅行”回到原位。这里的 `matched_base` 表示动作后回到了历史基线对应的树。输入仍使用最新的 ready O。
+
+除当前基线外，引擎还可保留最多四份采集龄小于 180 秒的完整树。差分正文小于对应完整树的 80% 时才使用差分。详见[树块格式](docs/mcp.md#33-树块)。
 
 </details>
 

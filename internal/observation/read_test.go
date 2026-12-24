@@ -99,53 +99,18 @@ func TestProjectCompactCheckedDefault(t *testing.T) {
 	}
 }
 
-func TestReadSetPreservesExplicitValues(t *testing.T) {
-	yes, no := true, false
-	empty := ""
-	delta := &protocol.ReadDelta{
-		Format: "delta", Base: "O1", View: protocol.ViewCompact,
-		Set: map[string]protocol.ReadSetNode{
-			"n2": {
-				Checked: protocol.Field[*bool]{Set: true, Value: &no},
-				Label:   protocol.Field[[]string]{Set: true, Value: []string{}},
-				Value:   protocol.Field[*string]{Set: true, Value: &empty},
-				Bounds:  protocol.Field[protocol.ReadBounds]{Set: true, Value: protocol.UnknownBounds()},
-			},
-			"n3": {
-				Checked: protocol.Field[*bool]{Set: true},
-				Focused: protocol.Field[*bool]{Set: true, Value: &yes},
-				Bounds:  protocol.Field[protocol.ReadBounds]{Set: true, Value: protocol.HiddenBounds()},
-			},
-		},
-	}
-	encoded, err := protocol.JSON(delta)
-	if err != nil {
-		t.Fatalf("encode delta: %v", err)
-	}
-	for _, want := range []string{
-		`"checked":false`, `"label":[]`, `"value":""`, `"bounds":null`,
-		`"checked":null`, `"focused":true`, `"bounds":"hidden"`,
-	} {
-		if !strings.Contains(string(encoded), want) {
-			t.Fatalf("delta lost %s: %s", want, encoded)
+func readUpdate(t *testing.T, d *protocol.ReadDelta, ref string) *protocol.ReadNode {
+	t.Helper()
+	for _, n := range d.Updates {
+		if n.Ref == ref {
+			return n
 		}
 	}
-	var back protocol.ReadDelta
-	if err := protocolDecode(encoded, &back); err != nil {
-		t.Fatalf("decode delta: %v", err)
-	}
-	if !back.Set["n2"].Checked.Set || back.Set["n2"].Checked.Value == nil || *back.Set["n2"].Checked.Value {
-		t.Fatal("explicit checked=false lost")
-	}
-	if back.Set["n3"].Bounds.Value.Kind != protocol.GeometryHidden {
-		t.Fatal("explicit hidden bounds lost")
-	}
-	if back.Set["n2"].Bounds.Value.Kind != protocol.GeometryUnknown {
-		t.Fatal("explicit unknown bounds lost")
-	}
+	t.Fatalf("no update for %s", ref)
+	return nil
 }
 
-func TestReadDeltaCombinedSetAndEmptyOmitDefaults(t *testing.T) {
+func TestReadDeltaCombinedUpdateAndEmptyOmitDefaults(t *testing.T) {
 	baseLeaf := plainT("n2", protocol.RoleInput)
 	baseLeaf.Value = readString("hello")
 	baseLeaf.Label = []string{"标签"}
@@ -181,12 +146,12 @@ func TestReadDeltaCombinedSetAndEmptyOmitDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("protocol.JSON(delta): %v", err)
 	}
-	for _, want := range []string{`"checked":false`, `"focused":true`, `"enabled":null`, `"value":""`, `"label":[]`} {
+	for _, want := range []string{`"ref":"n2","role":"input"`, `"focused":true`, `"enabled":null`, `"value":""`} {
 		if !strings.Contains(string(deltaJSON), want) {
 			t.Fatalf("delta JSON lost %s: %s", want, deltaJSON)
 		}
 	}
-	if strings.Contains(string(deltaJSON), `"defaults"`) {
+	if strings.Contains(string(deltaJSON), `"checked"`) || strings.Contains(string(deltaJSON), `"label"`) || strings.Contains(string(deltaJSON), `"defaults"`) {
 		t.Fatalf("delta JSON must not include defaults: %s", deltaJSON)
 	}
 	applied, err := ReadApply(base, delta)
@@ -229,18 +194,8 @@ func TestUnknownStateNodesStayOutsideCompactPruning(t *testing.T) {
 	}
 
 	// The historical fixture packer must apply the same anonymous-state guard.
-	delta := PackDelta(&protocol.ReadDelta{
-		Format: "delta", Base: "O1", View: protocol.ViewCompact,
-		Add: []*protocol.ReadNode{projectRead(unknownParent)},
-		Replace: map[string]*protocol.ReadNode{
-			"n2": projectRead(unknownParent),
-		},
-	})
-	if hasChain(delta.Add[0], []string{"n2", "n3"}) {
-		t.Fatalf("PackDelta must not chain unknown-state add nodes: %+v", delta.Add[0])
-	}
-	if hasChain(delta.Replace["n2"], []string{"n2", "n3"}) {
-		t.Fatalf("PackDelta must not chain unknown-state replace nodes: %+v", delta.Replace["n2"])
+	if hasChain(PackTree(compact).Root, []string{"n2", "n3"}) {
+		t.Fatal("unknown states folded")
 	}
 }
 
@@ -429,12 +384,8 @@ func TestReadDeltaFollowsDisplayStateChanges(t *testing.T) {
 	if err != nil {
 		t.Fatalf("diff: %v", err)
 	}
-	set, ok := delta.Set["n3"]
-	if !ok || !set.Actions.Set || len(set.Actions.Value) != 1 {
-		t.Fatalf("expected an action set on n3: %+v", delta.Set)
-	}
-	if set.Bounds.Set {
-		t.Fatal("gaining an action must not change compact geometry")
+	if node := readUpdate(t, delta, "n3"); len(node.Actions) != 1 || node.Bounds.Kind != protocol.GeometryHidden {
+		t.Fatal("action transition or geometry")
 	}
 	mustReadApplyEqual(t, base, delta, current)
 
@@ -443,12 +394,8 @@ func TestReadDeltaFollowsDisplayStateChanges(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reverse diff: %v", err)
 	}
-	set, ok = back.Set["n3"]
-	if !ok || !set.Actions.Set || len(set.Actions.Value) != 0 {
-		t.Fatalf("expected actions=[] on n3: %+v", back.Set)
-	}
-	if set.Bounds.Set {
-		t.Fatal("losing an action must not change compact geometry")
+	if node := readUpdate(t, back, "n3"); len(node.Actions) != 0 || node.Bounds.Kind != protocol.GeometryHidden {
+		t.Fatal("action transition or geometry")
 	}
 	mustReadApplyEqual(t, current, back, base)
 }
@@ -493,8 +440,8 @@ func TestReadDeltaSameBaselineReplacesPreviousDelta(t *testing.T) {
 	if err != nil {
 		t.Fatalf("d1: %v", err)
 	}
-	if !d1.Set["n2"].Checked.Set || !*d1.Set["n2"].Checked.Value {
-		t.Fatalf("d1 must set checked=true: %+v", d1.Set)
+	if !*readUpdate(t, d1, "n2").Checked {
+		t.Fatalf("d1 must set checked=true: %+v", d1.Updates)
 	}
 
 	// A later delta against the same baseline omits the field, so applying it
@@ -685,26 +632,23 @@ func mustReadApplyEqual(t *testing.T, base *protocol.ReadTree, delta *protocol.R
 
 func requireReadChildBlock(t *testing.T, delta *protocol.ReadDelta, parent string, want ...string) {
 	t.Helper()
-	got, ok := delta.Children[parent]
-	if !ok {
-		t.Fatalf("missing children[%s]: %+v", parent, delta.Children)
+	list, ok := delta.Children[parent]
+	if !ok || list == nil {
+		t.Fatalf("missing children %q", parent)
 	}
-	if got == nil {
-		t.Fatalf("children[%s] must be an explicit list, not nil", parent)
+	var got []string
+	for _, item := range list {
+		if item.Node != nil {
+			got = append(got, item.Node.Ref)
+		} else if item.Rest {
+			got = append(got, "rest")
+		} else {
+			got = append(got, item.Refs...)
+		}
 	}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("children[%s] = %v, want %v", parent, got, want)
 	}
-}
-
-func readDefinitionRefs(defs []*protocol.ReadNode) []string {
-	out := make([]string, 0, len(defs))
-	for _, def := range defs {
-		if def != nil {
-			out = append(out, def.Ref)
-		}
-	}
-	return out
 }
 
 func readWireText(t *testing.T, value any) string {
@@ -770,16 +714,11 @@ func TestReadDeltaWrapperAddAndUnwrap(t *testing.T) {
 	))
 
 	delta := mustReadDelta(t, "O1", base, current)
-	if got := fmt.Sprint(readDefinitionRefs(delta.Add)); got != "[n90 n91]" {
-		t.Fatalf("add roots = %s, want [n90 n91]", got)
-	}
-	for _, def := range delta.Add {
-		if len(def.Children) != 0 {
-			t.Fatalf("assembly definition %s must not inline children: %+v", def.Ref, def)
-		}
-	}
 	requireReadChildBlock(t, delta, "n1", "n90")
-	requireReadChildBlock(t, delta, "n90", "n15", "n91")
+	wrapper := delta.Children["n1"][0]
+	if len(delta.Children) != 1 || len(wrapper.Children) != 2 || !reflect.DeepEqual(wrapper.Children[0].Refs, []string{"n15"}) || wrapper.Children[1].Node.Ref != "n91" {
+		t.Fatal("new parent must inline refs and new definitions")
+	}
 	mustReadApplyEqual(t, base, delta, current)
 }
 
@@ -807,11 +746,10 @@ func TestReadDeltaLegacyChainBoundaryWithAssemblyRoot(t *testing.T) {
 	current := ProjectCompactTree(rootT(wrapper))
 
 	delta := mustReadDelta(t, "O1", base, current)
-	if got := fmt.Sprint(readDefinitionRefs(delta.Add)); got != "[n90]" {
-		t.Fatalf("chain boundary add roots = %s, want [n90]", got)
-	}
 	requireReadChildBlock(t, delta, "n1", "n90")
-	requireReadChildBlock(t, delta, "n90", "n4")
+	if !reflect.DeepEqual(delta.Children["n1"][0].Children[0].Refs, []string{"n4"}) {
+		t.Fatal("wrong survivor")
+	}
 	mustReadApplyEqual(t, base, delta, current)
 }
 
@@ -823,85 +761,10 @@ func TestReadDeltaWireRoundTripAssembly(t *testing.T) {
 	))
 	delta := mustReadDelta(t, "O1", base, current)
 	decoded := mustReadRoundTrip(t, delta)
-	if got := fmt.Sprint(readDefinitionRefs(decoded.Add)); got != "[n90 n91]" {
-		t.Fatalf("decoded add roots = %s, want [n90 n91]", got)
+	if len(decoded.Children) != 1 || decoded.Children["n1"][0].Children[1].Node.Ref != "n91" {
+		t.Fatal("nested definition lost")
 	}
-	requireReadChildBlock(t, decoded, "n90", "n15", "n91")
 	mustReadApplyEqual(t, base, decoded, current)
-}
-
-func TestReadDeltaStandaloneAddRootChildrenOverride(t *testing.T) {
-	base := readRootR(readR("n3", protocol.RoleText, "survivor"))
-	current := readRootR(readR("n2", protocol.RoleGroup, "wrapper",
-		readR("n3", protocol.RoleText, "survivor"),
-		readR("n4", protocol.RoleButton, "new"),
-	))
-	delta := mustReadDelta(t, "O1", base, current)
-	var standalone *protocol.ReadNode
-	for _, def := range delta.Add {
-		if def.Ref == "n2" {
-			standalone = def
-			break
-		}
-	}
-	if standalone == nil {
-		t.Fatalf("missing standalone assembly root n2: %+v", delta.Add)
-	}
-	if len(standalone.Children) != 0 {
-		t.Fatalf("standalone assembly root must start with no inline children: %+v", standalone)
-	}
-	decoded := mustReadRoundTrip(t, delta)
-	var decodedRoot *protocol.ReadNode
-	for _, def := range decoded.Add {
-		if def.Ref == "n2" {
-			decodedRoot = def
-			break
-		}
-	}
-	if decodedRoot == nil || len(decodedRoot.Children) != 0 {
-		t.Fatalf("strict wire round trip changed the assembly-root shape: %+v", decodedRoot)
-	}
-	requireReadChildBlock(t, decoded, "n2", "n3", "n4")
-	mustReadApplyEqual(t, base, decoded, current)
-}
-
-func TestReadDeltaNestedClosedDefinitionRejectsChildren(t *testing.T) {
-	base := readRootR()
-	cases := []struct {
-		name  string
-		delta *protocol.ReadDelta
-	}{
-		{"nested_closed_node", &protocol.ReadDelta{
-			Format: "delta", Base: "O1", View: protocol.ViewCompact,
-			Add: []*protocol.ReadNode{
-				readR("n2", protocol.RoleGroup, "add",
-					readR("n3", protocol.RoleGroup, "closed")),
-			},
-			Children: map[string][]string{
-				"n1": {"n2"},
-				"n3": {},
-			},
-		}},
-		{"top_level_add_with_inline_children", &protocol.ReadDelta{
-			Format: "delta", Base: "O1", View: protocol.ViewCompact,
-			Add: []*protocol.ReadNode{
-				readR("n2", protocol.RoleGroup, "add",
-					readR("n3", protocol.RoleText, "inline")),
-			},
-			Children: map[string][]string{
-				"n1": {"n2"},
-				"n2": {"n3"},
-			},
-		}},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if err := tc.delta.Validate(); err != nil {
-				t.Fatalf("fixture validation: %v", err)
-			}
-			requireReadRejectedAtomically(t, base, tc.delta)
-		})
-	}
 }
 
 func movedReadReplaceTrees() (*protocol.ReadTree, *protocol.ReadTree) {
@@ -926,8 +789,8 @@ func movedReadReplaceTrees() (*protocol.ReadTree, *protocol.ReadTree) {
 func TestReadDeltaHeaderAndStrictWireRoundTrip(t *testing.T) {
 	base, current := movedReadReplaceTrees()
 	delta := mustReadDelta(t, "O1", base, current)
-	if _, ok := delta.Replace["n4"]; !ok {
-		t.Fatalf("expected a moved replace region: %+v", delta.Replace)
+	if len(delta.Updates) != 8 {
+		t.Fatal("expected all eight moved rows")
 	}
 	requireReadChildBlock(t, delta, "n2")
 	requireReadChildBlock(t, delta, "n3", "n4")
@@ -941,7 +804,7 @@ func TestReadDeltaHeaderAndStrictWireRoundTrip(t *testing.T) {
 	}
 	allowed := map[string]bool{
 		"format": true, "base": true, "view": true,
-		"set": true, "add": true, "remove": true, "children": true, "replace": true,
+		"updates": true, "children": true,
 	}
 	for key := range wire {
 		if !allowed[key] {
@@ -976,31 +839,20 @@ func TestReadDeltaFiveBoolStatesSurviveWire(t *testing.T) {
 	current := readRootR(currentNode)
 
 	delta := mustReadDelta(t, "O1", base, current)
-	change, ok := delta.Set["n2"]
-	if !ok {
-		t.Fatalf("missing five-state set: %+v", delta)
-	}
-	for name, field := range map[string]protocol.Field[*bool]{
-		"enabled": change.Enabled, "focused": change.Focused, "selected": change.Selected,
-		"checked": change.Checked, "protected": change.Protected,
-	} {
-		if !field.Set {
-			t.Fatalf("%s must be explicitly set", name)
-		}
-	}
-	if change.Enabled.Value != nil || change.Focused.Value == nil || !*change.Focused.Value ||
-		change.Selected.Value != nil || change.Checked.Value == nil || !*change.Checked.Value ||
-		change.Protected.Value == nil || *change.Protected.Value {
+	change := readUpdate(t, delta, "n2")
+	if change.Enabled != nil || change.Focused == nil || !*change.Focused ||
+		change.Selected != nil || change.Checked == nil || !*change.Checked ||
+		change.Protected == nil || *change.Protected {
 		t.Fatalf("ReadDiff merged a five-state transition: %+v", change)
 	}
 
 	decoded := mustReadRoundTrip(t, delta)
-	decodedChange := decoded.Set["n2"]
-	if decodedChange.Enabled.Value != nil ||
-		decodedChange.Focused.Value == nil || !*decodedChange.Focused.Value ||
-		decodedChange.Selected.Value != nil ||
-		decodedChange.Checked.Value == nil || !*decodedChange.Checked.Value ||
-		decodedChange.Protected.Value == nil || *decodedChange.Protected.Value {
+	decodedChange := readUpdate(t, decoded, "n2")
+	if decodedChange.Enabled != nil ||
+		decodedChange.Focused == nil || !*decodedChange.Focused ||
+		decodedChange.Selected != nil ||
+		decodedChange.Checked == nil || !*decodedChange.Checked ||
+		decodedChange.Protected == nil || *decodedChange.Protected {
 		t.Fatalf("wire round trip merged null, false and true: %+v", decodedChange)
 	}
 	applied, err := ReadApply(base, decoded)
@@ -1019,91 +871,43 @@ func TestReadDeltaFiveBoolStatesSurviveWire(t *testing.T) {
 	mustReadApplyEqual(t, base, decoded, current)
 }
 
-func TestMalformedReadDeltaRejectsClosedOverrideAndOrphan(t *testing.T) {
-	base := readRootR(
-		readR("n2", protocol.RoleGroup, "a",
-			readR("n4", protocol.RoleGroup, "region"),
-		),
-		readR("n3", protocol.RoleGroup, "b"),
-	)
-	cases := []struct {
-		name  string
-		delta *protocol.ReadDelta
-	}{
-		{"closed_definition_override", &protocol.ReadDelta{
-			Format: "delta", Base: "O1", View: protocol.ViewCompact,
-			Add: []*protocol.ReadNode{
-				readR("n20", protocol.RoleGroup, "new",
-					readR("n21", protocol.RoleGroup, "closed")),
-			},
-			Children: map[string][]string{
-				"n1":  {"n2", "n3", "n20"},
-				"n21": {},
-			},
-		}},
-		{"orphan_add", &protocol.ReadDelta{
-			Format: "delta", Base: "O1", View: protocol.ViewCompact,
-			Add: []*protocol.ReadNode{readR("n20", protocol.RoleText, "orphan")},
-		}},
-		{"replace_move_keeps_old_parent", &protocol.ReadDelta{
-			Format: "delta", Base: "O1", View: protocol.ViewCompact,
-			Replace: map[string]*protocol.ReadNode{
-				"n4": readR("n4", protocol.RoleGroup, "region"),
-			},
-			Children: map[string][]string{"n3": {"n4"}},
-		}},
-		{"remove_root_revival", &protocol.ReadDelta{
-			Format: "delta", Base: "O1", View: protocol.ViewCompact,
-			Remove:   []string{"n2"},
-			Children: map[string][]string{"n1": {"n2"}},
-		}},
-		{"dead_parent_children", &protocol.ReadDelta{
-			Format: "delta", Base: "O1", View: protocol.ViewCompact,
-			Remove:   []string{"n2"},
-			Children: map[string][]string{"n2": {}},
-		}},
-		{"self_cycle", &protocol.ReadDelta{
-			Format: "delta", Base: "O1", View: protocol.ViewCompact,
-			Children: map[string][]string{"n2": {"n2"}},
-		}},
-		{"multiple_live_parents", &protocol.ReadDelta{
-			Format: "delta", Base: "O1", View: protocol.ViewCompact,
-			Children: map[string][]string{
-				"n1": {"n2", "n3"},
-				"n2": {"n3"},
-			},
-		}},
-		{"unreachable_survivor", &protocol.ReadDelta{
-			Format: "delta", Base: "O1", View: protocol.ViewCompact,
-			Children: map[string][]string{"n1": {"n2"}},
-		}},
-		{"isolated_replace", &protocol.ReadDelta{
-			Format: "delta", Base: "O1", View: protocol.ViewCompact,
-			Replace: map[string]*protocol.ReadNode{
-				"n4": readR("n4", protocol.RoleGroup, "region"),
-			},
-			Children: map[string][]string{
-				"n1": {"n2"},
-				"n2": {},
-			},
-		}},
-		{"unreachable_explicit_cycle", &protocol.ReadDelta{
-			Format: "delta", Base: "O1", View: protocol.ViewCompact,
-			Add: []*protocol.ReadNode{readR("n20", protocol.RoleGroup, "cycle")},
-			Children: map[string][]string{
-				"n1":  {"n2"},
-				"n3":  {"n20"},
-				"n20": {"n3"},
-			},
-		}},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if err := tc.delta.Validate(); err != nil {
-				t.Fatalf("fixture validation: %v", err)
-			}
-			requireReadRejectedAtomically(t, base, tc.delta)
+func TestReadDeltaInvalidFinalGraph(t *testing.T) {
+	base := readRootR(readR("n2", protocol.RoleGroup, "a", readR("n4", protocol.RoleText, "c")), readR("n3", protocol.RoleGroup, "b"))
+	refs := func(r ...string) protocol.ReadChild { return protocol.ReadChild{Refs: r} }
+	rest := protocol.ReadChild{Rest: true}
+	newParent := protocol.ReadChild{Node: readR("n9", protocol.RoleGroup, "new"), Children: []protocol.ReadChild{refs("n4")}}
+	for name, lists := range map[string]map[string][]protocol.ReadChild{
+		"unknown-parent":           {"n99": {}},
+		"unknown-reference":        {"n3": {refs("n90")}},
+		"root":                     {"n3": {refs("n1")}},
+		"inherit-double":           {"n3": {refs("n4")}},
+		"nested-is-not-direct":     {"n2": {rest, newParent}},
+		"invalid-except":           {"n1": {{Rest: true, Except: []string{"n4"}}}},
+		"disconnected-cycle":       {"n1": {}, "n2": {refs("n3")}, "n3": {refs("n2")}},
+		"disconnected-declaration": {"n1": {}, "n2": {}},
+		"unreachable-new":          {"n1": {}, "n2": {newParent}},
+		"redefinition":             {"n1": {{Node: readR("n2", protocol.RoleGroup, "other")}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := emptyReadDelta("O1")
+			d.Children = lists
+			requireReadRejectedAtomically(t, base, d)
 		})
+	}
+	for _, update := range []*protocol.ReadNode{readR("n4", protocol.RoleView, "role"), readR("n90", protocol.RoleView, "unknown")} {
+		d := emptyReadDelta("O1")
+		d.Updates = []*protocol.ReadNode{update}
+		requireReadRejectedAtomically(t, base, d)
+	}
+	// A direct ref after rest is excluded from inheritance. A nested ref
+	// instead needs an explicit exclusion.
+	for _, list := range [][]protocol.ReadChild{{rest, refs("n4")}, {{Rest: true, Except: []string{"n4"}}, newParent}} {
+		d := emptyReadDelta("O1")
+		d.Children = map[string][]protocol.ReadChild{"n2": list}
+		got, err := ReadApply(base, d)
+		if err != nil || childOf(t, got.Root, "n4") == nil {
+			t.Fatalf("valid reattachment %v", err)
+		}
 	}
 }
 
@@ -1115,7 +919,7 @@ func TestReadDeltaRemoveResidueUsesFinalReachability(t *testing.T) {
 
 	pureRemove := &protocol.ReadDelta{
 		Format: "delta", Base: "O1", View: protocol.ViewCompact,
-		Remove: []string{"n2"},
+		Children: map[string][]protocol.ReadChild{"n1": {}},
 	}
 	got, err := ReadApply(base, pureRemove)
 	if err != nil {
@@ -1129,19 +933,14 @@ func TestReadDeltaRemoveResidueUsesFinalReachability(t *testing.T) {
 		readR("n4", protocol.RoleText, "b"),
 	))
 	delta := mustReadDelta(t, "O1", base, current)
-	if fmt.Sprint(delta.Remove) != "[n2]" {
-		t.Fatalf("remove = %v, want [n2]", delta.Remove)
-	}
 	requireReadChildBlock(t, delta, "n1", "n3")
 	requireReadChildBlock(t, delta, "n3", "n4")
 	mustReadApplyEqual(t, base, delta, current)
 
 	declared := &protocol.ReadDelta{
 		Format: "delta", Base: "O1", View: protocol.ViewCompact,
-		Remove: []string{"n2"},
-		Set: map[string]protocol.ReadSetNode{
-			"n3": {Label: protocol.Field[[]string]{Set: true, Value: []string{"declared"}}},
-		},
+		Children: map[string][]protocol.ReadChild{"n1": {}},
+		Updates:  []*protocol.ReadNode{readR("n3", protocol.RoleText, "declared")},
 	}
 	requireReadRejectedAtomically(t, base, declared)
 }
@@ -1153,15 +952,12 @@ func TestReadDeltaHighestRemovedAncestorAcrossSurvivingMiddle(t *testing.T) {
 	))
 	current := readRootR(readR("n3", protocol.RoleGroup, "middle"))
 	delta := mustReadDelta(t, "O1", base, current)
-	if fmt.Sprint(delta.Remove) != "[n2]" {
-		t.Fatalf("remove = %v, want only n2", delta.Remove)
-	}
 	requireReadChildBlock(t, delta, "n1", "n3")
 	requireReadChildBlock(t, delta, "n3")
 	mustReadApplyEqual(t, base, delta, current)
 }
 
-func TestReadDeltaReplaceClosurePropagatesDeepParentChange(t *testing.T) {
+func TestReadDeltaDeepParentChange(t *testing.T) {
 	var bRows, cRows []*protocol.ReadNode
 	for i := 10; i <= 15; i++ {
 		bRows = append(bRows, readR(fmt.Sprintf("n%d", i), protocol.RoleText, fmt.Sprintf("b-%d", i)))
@@ -1177,11 +973,11 @@ func TestReadDeltaReplaceClosurePropagatesDeepParentChange(t *testing.T) {
 				readR("n4", protocol.RoleGroup, "c", cRows...))...),
 	))
 	delta := mustReadDelta(t, "O1", base, current)
-	if len(delta.Replace) != 0 {
-		t.Fatalf("deep parent change must not select a closed replace region: %+v", delta.Replace)
+	if len(delta.Updates) != 0 {
+		t.Fatal("unexpected own changes")
 	}
 	requireReadChildBlock(t, delta, "n2", "n3")
-	requireReadChildBlock(t, delta, "n3", "n10", "n11", "n12", "n13", "n14", "n15", "n4")
+	requireReadChildBlock(t, delta, "n3", "rest", "n4")
 	mustReadApplyEqual(t, base, delta, current)
 }
 
@@ -1201,16 +997,11 @@ func escapingReadReplaceTrees() (*protocol.ReadTree, *protocol.ReadTree) {
 	return base, current
 }
 
-func TestReadDeltaReplaceSurvivesThroughEscapingAncestor(t *testing.T) {
+func TestReadDeltaUpdatesSurviveThroughEscapingAncestor(t *testing.T) {
 	base, current := escapingReadReplaceTrees()
 	delta := mustReadDelta(t, "O1", base, current)
-	if fmt.Sprint(delta.Remove) != "[n2]" {
-		t.Fatalf("remove = %v, want [n2]", delta.Remove)
-	}
-	if _, ok := delta.Replace["n4"]; !ok {
-		if _, enclosing := delta.Replace["n3"]; !enclosing {
-			t.Fatalf("replace inside the old removed closure is not represented: %+v", delta.Replace)
-		}
+	if len(delta.Updates) != 8 {
+		t.Fatal("missing surviving updates")
 	}
 	requireReadChildBlock(t, delta, "n1", "n3")
 	mustReadApplyEqual(t, base, delta, current)

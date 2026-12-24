@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// ReadBounds is also the modifying form used by delta.set.
+// ReadBounds has a standalone codec. Complete rows omit hidden geometry.
 func TestReadBoundsDecodeForms(t *testing.T) {
 	valid := []struct {
 		body string
@@ -136,47 +136,47 @@ func TestReadTreeGeometryRoundTrip(t *testing.T) {
 	}
 }
 
-func TestReadSetBoundsRoundTrip(t *testing.T) {
+func TestReadUpdateBoundsRoundTrip(t *testing.T) {
 	delta := &ReadDelta{
 		Format: "delta", Base: "O1", View: ViewCompact,
-		Set: map[string]ReadSetNode{
-			"n1": {Bounds: Field[ReadBounds]{Set: true, Value: KnownBounds(Bounds{Right: 10, Bottom: 20})}},
-			"n2": {Bounds: Field[ReadBounds]{Set: true, Value: HiddenBounds()}},
-			"n3": {Bounds: Field[ReadBounds]{Set: true, Value: UnknownBounds()}},
-		},
+		Updates: []*ReadNode{testReadNode("n1", RoleRoot), testReadNode("n2", RoleView), testReadNode("n3", RoleScroll)},
 	}
+	delta.Updates[0].Bounds = KnownBounds(Bounds{Right: 10, Bottom: 20})
+	delta.Updates[1].Bounds = HiddenBounds()
+	delta.Updates[2].Bounds = UnknownBounds()
 	wire := string(marshal(t, delta))
-	for _, want := range []string{`"bounds":[0,0,10,20]`, `"bounds":"hidden"`, `"bounds":null`} {
+	for _, want := range []string{`"bounds":[0,0,10,20]`, `"role":"view","focused":null`, `"bounds":null`} {
 		if !strings.Contains(wire, want) {
 			t.Errorf("missing %s", want)
 		}
 	}
 	roundTripDecode(t, delta)
 	for _, invalid := range []ReadBounds{KnownBounds(Bounds{Left: 10}), {Kind: GeometryKind(3)}} {
-		delta.Set["n2"] = ReadSetNode{Bounds: Field[ReadBounds]{Set: true, Value: invalid}}
+		delta.Updates[0].Bounds = invalid
 		if delta.Validate() == nil {
-			t.Fatalf("invalid bounds admitted in set: %+v", invalid)
+			t.Fatalf("invalid bounds admitted in update: %+v", invalid)
 		}
 		if _, err := json.Marshal(delta); err == nil {
-			t.Fatalf("invalid bounds encoded in set: %+v", invalid)
+			t.Fatalf("invalid bounds encoded in update: %+v", invalid)
 		}
 	}
 }
 
 func TestReadGeometryRejectsInvalidDefinitionsAtAnyDepth(t *testing.T) {
-	// Start with valid full, add and replace payloads. Change only the leaf
+	// Start with valid full, new child and update payloads. Change only the leaf
 	// geometry in each case so malformed surrounding syntax cannot mask a pass.
 	leaf := &ReadNode{Ref: "n3", Role: RoleButton, Bounds: UnknownBounds()}
 	parent := &ReadNode{Ref: "n2", Role: RoleGroup, Children: []*ReadNode{leaf}}
 	full := testReadFullTree(ViewCompact)
 	full.Root.Children = []*ReadNode{parent}
-	add := &ReadDelta{Format: "delta", Base: "O1", View: ViewCompact, Add: []*ReadNode{parent}}
-	replace := &ReadDelta{Format: "delta", Base: "O1", View: ViewCompact, Replace: map[string]*ReadNode{"n2": parent}}
+	add := &ReadDelta{Format: "delta", Base: "O1", View: ViewCompact,
+		Children: map[string][]ReadChild{"n1": {{Node: parent.CloneOwn(), Children: []ReadChild{{Node: leaf}}}}}}
+	update := &ReadDelta{Format: "delta", Base: "O1", View: ViewCompact, Updates: []*ReadNode{leaf}}
 	for _, tc := range []struct {
 		name string
 		tree any
 	}{
-		{"full", full}, {"add", add}, {"replace", replace},
+		{"full", full}, {"new", add}, {"update", update},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var dst any = new(ReadDelta)
@@ -210,9 +210,9 @@ func TestReadGeometryRejectsInvalidDefinitionsAtAnyDepth(t *testing.T) {
 		})
 	}
 	for _, value := range []string{`[1,2]`, `[0,0,null,4]`, `[2,1,0,3]`} {
-		raw := `{"format":"delta","base":"O1","view":"compact","set":{"n2":{"bounds":` + value + `}}}`
+		raw := deltaPrefix + `,"updates":[{"ref":"n2","role":"scroll","bounds":` + value + `}]}`
 		if err := json.Unmarshal([]byte(raw), new(ReadDelta)); err == nil {
-			t.Errorf("decoded invalid bounds in set: %s", value)
+			t.Errorf("decoded invalid bounds in update: %s", value)
 		}
 	}
 }

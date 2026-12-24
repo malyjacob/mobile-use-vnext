@@ -87,8 +87,6 @@ var rmfKnownExclusions = map[string]string{
 	// ReadBounds selects null, "hidden" or a four-integer rectangle.
 	// Only the rectangle needs per-member coverage.
 	"protocol.ReadBounds.Kind": "public geometry variant",
-	"protocol.Field.Set":       "generic Field wrapper",
-	"protocol.Field.Value":     "generic Field wrapper",
 }
 
 // Explicit inventories close the reflection loophole where a new field always
@@ -101,8 +99,8 @@ var rmfCompositeInventory = map[string]string{
 	"ImageMeta":         "CapturedAt Width Height MediaType ReadOnly Screen Crop Error Base64",
 	"ReadTree":          "Format Scope View Root",
 	"ReadNode":          "Ref Chain Role Bounds Label Actions TapConfidence Enabled Focused Selected Protected Checked Value Hint Axis Resource Truncated Context Children",
-	"ReadDelta":         "Format Base View Set Add Remove Children Replace",
-	"ReadSetNode":       "Label Actions TapConfidence Bounds Enabled Focused Selected Checked Value Hint Protected Axis Resource Truncated",
+	"ReadDelta":         "Format Base View Updates Children",
+	"ReadChild":         "Node Children Refs Rest Except",
 	"ReadBounds":        "Kind Rect",
 	"AppItem":           "Name Package",
 	"AppTaskItem":       "TaskID Package Ownership OriginDisplay",
@@ -203,12 +201,6 @@ func TestResultFieldManifest(t *testing.T) {
 	if manifest.exclusions["protocol.ReadBounds.Kind"] != "public geometry variant" {
 		t.Error("ReadBounds.Kind is not declared as the public geometry variant")
 	}
-	for _, exclusion := range []string{"protocol.Field.Set", "protocol.Field.Value"} {
-		if manifest.exclusions[exclusion] != "generic Field wrapper" {
-			t.Errorf("%s is not declared as a generic Field wrapper", exclusion)
-		}
-	}
-
 	boundsType := reflect.TypeOf(protocol.Bounds{})
 	wantBounds := []string{"Left", "Top", "Right", "Bottom"}
 	if boundsType.NumField() != len(wantBounds) {
@@ -707,20 +699,6 @@ func rmfAnalyzeManifest() rmfManifest {
 			return
 		}
 
-		if valueType.PkgPath() == reflect.TypeOf(protocol.Result{}).PkgPath() &&
-			strings.HasPrefix(valueType.Name(), "Field[") {
-			rmfRecordExclusion(&manifest, "protocol.Field.Set")
-			rmfRecordExclusion(&manifest, "protocol.Field.Value")
-			if valueType.NumField() != 2 ||
-				valueType.Field(0).Name != "Set" ||
-				valueType.Field(1).Name != "Value" {
-				manifest.problems = append(manifest.problems, "generic protocol.Field wrapper shape changed")
-				return
-			}
-			scanValue(valueType.Field(1).Type, wirePath, coveredBy, stack)
-			return
-		}
-
 		if valueType.PkgPath() == reflect.TypeOf(protocol.Result{}).PkgPath() && valueType.Name() == "ReadTreeValue" {
 			rmfRecordExclusion(&manifest, "protocol.ReadTreeValue.Full")
 			rmfRecordExclusion(&manifest, "protocol.ReadTreeValue.Delta")
@@ -793,6 +771,14 @@ func rmfAnalyzeManifest() rmfManifest {
 				}
 				goPath := rmfTypePath(valueType) + "." + field.Name
 				fieldPath := rmfJoinPath(wirePath, fieldWireName)
+				// New node fields are inline. Its list belongs to ReadChild, while an
+				// update only carries own fields.
+				if goPath == "protocol.ReadChild.Node" {
+					fieldPath = wirePath
+				}
+				if goPath == "protocol.ReadNode.Children" && (wirePath == "observation.tree.updates[*]" || wirePath == "observation.tree.children[*][*]") {
+					continue
+				}
 				// Only the top-level snap arm can carry a crop.
 				if fieldPath == "observation.image.crop" {
 					continue
@@ -1741,61 +1727,22 @@ func rmfFullTreeValue(ref string) *protocol.ReadTreeValue {
 }
 
 func rmfDelta(base string) *protocol.ReadDelta {
-	// Add and replace definitions are valid compact positions for the
-	// truncation fact: they are neither context nor root nodes. A second pair
-	// keeps the context member covered on the same definition paths.
-	add := rmfNode("n4", protocol.RoleScroll, true)
-	add.Children[0].Bounds = protocol.HiddenBounds()
-	add.Context = false
-	add.Actions, add.TapConfidence = []protocol.Action{protocol.ActionTap}, protocol.TapInferred
-	add.Truncated = true
-	replace := rmfNode("n3", protocol.RoleScroll, true)
-	replace.Children[0].Bounds = protocol.HiddenBounds()
-	replace.Context = false
-	replace.Actions, replace.TapConfidence = []protocol.Action{protocol.ActionTap}, protocol.TapDeclared
-	replace.Truncated = true
-	addContext := rmfNode("n10", protocol.RoleButton, false)
-	addContext.Bounds = protocol.UnknownBounds()
-	replaceContext := rmfNode("n11", protocol.RoleGroup, false)
-	replaceContext.Bounds = protocol.UnknownBounds()
-	return &protocol.ReadDelta{
-		Format: "delta",
-		Base:   base,
-		View:   protocol.ViewCompact,
-		Set: map[string]protocol.ReadSetNode{
-			"n1": rmfSetNode(),
-			"n2": rmfSetNode(),
-		},
-		Add:    []*protocol.ReadNode{add, addContext},
-		Remove: []string{"n9"},
-		Children: map[string][]string{
-			"n1": {"n2"},
-		},
-		Replace: map[string]*protocol.ReadNode{
-			"n3":  replace,
-			"n11": replaceContext,
-		},
+	// Exercise every branch and every complete own field at both positions.
+	row := func(ref string, context bool) *protocol.ReadNode {
+		n := rmfNode(ref, protocol.RoleScroll, false)
+		n.Context = context
+		if !context {
+			n.Actions = []protocol.Action{protocol.ActionTap}
+			n.TapConfidence = protocol.TapDeclared
+			n.Truncated = true
+		}
+		return n
 	}
-}
-
-func rmfSetNode() protocol.ReadSetNode {
-	return protocol.ReadSetNode{
-		Label:         protocol.Field[[]string]{Set: true, Value: []string{}},
-		Actions:       protocol.Field[[]protocol.Action]{Set: true, Value: []protocol.Action{}},
-		TapConfidence: protocol.Field[*protocol.TapConfidence]{Set: true},
-		Bounds:        protocol.Field[protocol.ReadBounds]{Set: true, Value: protocol.KnownBounds(protocol.Bounds{Left: 1, Top: 2, Right: 3, Bottom: 4})},
-		Enabled:       protocol.Field[*bool]{Set: true, Value: rmfPtr(false)},
-		Focused:       protocol.Field[*bool]{Set: true, Value: nil},
-		Selected:      protocol.Field[*bool]{Set: true, Value: rmfPtr(true)},
-		Checked:       protocol.Field[*bool]{Set: true, Value: rmfPtr(false)},
-		Value:         protocol.Field[*string]{Set: true, Value: rmfPtr("")},
-		Hint:          protocol.Field[*string]{Set: true, Value: rmfPtr("")},
-		Protected:     protocol.Field[*bool]{Set: true, Value: nil},
-		Axis:          protocol.Field[*protocol.Axis]{Set: true, Value: rmfPtr(protocol.AxisY)},
-		Resource:      protocol.Field[*string]{Set: true, Value: rmfPtr("")},
-		// An explicit false must stay distinguishable from an omitted member.
-		Truncated: protocol.Field[bool]{Set: true, Value: false},
-	}
+	return &protocol.ReadDelta{Format: "delta", Base: base, View: protocol.ViewCompact,
+		Updates: []*protocol.ReadNode{row("n3", false), row("n11", true)},
+		Children: map[string][]protocol.ReadChild{
+			"n1": {{Refs: []string{"n2"}}, {Rest: true, Except: []string{"n9"}}, {Node: row("n4", false), Children: []protocol.ReadChild{{Refs: []string{"n9"}}}}, {Node: row("n10", true)}},
+		}}
 }
 
 func rmfNode(ref string, role protocol.Role, withChildren bool) *protocol.ReadNode {
@@ -1842,18 +1789,13 @@ func rmfDeterministicResult(iteration int) *protocol.Result {
 	details := make(map[string]any, len(keys))
 	timing := make(map[string]int64, len(keys))
 	counts := make(map[string]int, len(keys))
-	set := make(map[string]protocol.ReadSetNode, len(keys))
-	children := make(map[string][]string, len(keys))
-	replace := make(map[string]*protocol.ReadNode, len(keys))
+	children := make(map[string][]protocol.ReadChild, len(keys))
 	for offset := range keys {
 		key := keys[(offset+rotate)%len(keys)]
 		details[key] = values[key]
 		timing[key] = values[key]
 		counts[key] = int(values[key]) + 1
-		set[key] = rmfSetNode()
-		children[key] = []string{"n1", "n2"}
-		replace[key] = rmfNode(key, protocol.RoleButton, false)
-		replace[key].Bounds = protocol.HiddenBounds()
+		children[key] = []protocol.ReadChild{{Rest: true, Except: []string{key + "0"}}}
 	}
 	for key, value := range rmfNoSafeTrajectoryDetails() {
 		details[key] = value
@@ -1868,12 +1810,11 @@ func rmfDeterministicResult(iteration int) *protocol.Result {
 		Observation: &protocol.Observation{
 			ID: "O1",
 			Tree: &protocol.ReadTreeValue{Delta: &protocol.ReadDelta{
-				Format:   "delta",
-				Base:     "O0",
-				View:     protocol.ViewCompact,
-				Set:      set,
+				Format: "delta",
+				Base:   "O0",
+				View:   protocol.ViewCompact,
+
 				Children: children,
-				Replace:  replace,
 			}},
 		},
 		Diagnosis: &protocol.DiagnosisView{
@@ -1978,6 +1919,11 @@ func rmfPathSegmentsMatch(pattern, actual []string) bool {
 			actual = actual[1:]
 			continue
 		}
+		// A delta parent map is keyed by ref, each value an ordered array.
+		if prefix, ok := strings.CutSuffix(pattern[0], "[*][*]"); ok && len(actual) >= 2 && actual[0] == prefix && strings.HasSuffix(actual[1], "[*]") && protocol.ValidPublicRef(strings.TrimSuffix(actual[1], "[*]")) {
+			pattern, actual = pattern[1:], actual[2:]
+			continue
+		}
 		prefix := strings.TrimSuffix(pattern[0], "[*]")
 		if prefix != pattern[0] && actual[0] == prefix && len(actual) >= 2 {
 			pattern = pattern[1:]
@@ -2048,15 +1994,6 @@ func v4ScanType(valueType reflect.Type, wirePath, coveredBy string, stack map[re
 	if valueType == nil {
 		return nil
 	}
-	if valueType.PkgPath() == reflect.TypeOf(protocol.Result{}).PkgPath() &&
-		strings.HasPrefix(valueType.Name(), "Field[") {
-		rmfRecordExclusion(manifest, "protocol.Field.Set")
-		rmfRecordExclusion(manifest, "protocol.Field.Value")
-		if valueType.NumField() != 2 || valueType.Field(0).Name != "Set" || valueType.Field(1).Name != "Value" {
-			return []string{"generic protocol.Field wrapper shape changed"}
-		}
-		return v4ScanType(valueType.Field(1).Type, wirePath, coveredBy, stack, table, manifest)
-	}
 	if valueType.PkgPath() == reflect.TypeOf(protocol.Result{}).PkgPath() && valueType.Name() == "ReadTreeValue" {
 		rmfRecordExclusion(manifest, "protocol.ReadTreeValue.Full")
 		rmfRecordExclusion(manifest, "protocol.ReadTreeValue.Delta")
@@ -2117,6 +2054,14 @@ func v4ScanType(valueType reflect.Type, wirePath, coveredBy string, stack map[re
 			}
 			goPath := rmfTypePath(valueType) + "." + field.Name
 			fieldPath := rmfJoinPath(wirePath, fieldWireName)
+			// New node fields are inline. Its list belongs to ReadChild, while an
+			// update only carries own fields.
+			if goPath == "protocol.ReadChild.Node" {
+				fieldPath = wirePath
+			}
+			if goPath == "protocol.ReadNode.Children" && (wirePath == "observation.tree.updates[*]" || wirePath == "observation.tree.children[*][*]") {
+				continue
+			}
 			if _, excluded := rmfKnownExclusions[goPath]; excluded {
 				rmfRecordExclusion(manifest, goPath)
 				continue

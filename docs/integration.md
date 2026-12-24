@@ -40,7 +40,7 @@ adb forward tcp:18881 tcp:18880
 adb forward tcp:18883 tcp:18882
 ```
 
-- **认证头**：两个入口均使用 `Authorization: Bearer <接入密钥>`；裸 HTTP 工具请求还必须携带 `X-Mobile-Use-Contract: 64`。
+- **认证头**：两个入口均使用 `Authorization: Bearer <接入密钥>`；裸 HTTP 工具请求还必须携带 `X-Mobile-Use-Contract: 65`。
 - **密钥轮换**：轮换后旧密钥立即失效，须从控制 App 复制新密钥并重新配置所有调用方，详见 [手机侧运维](phone-operations.md#6-凭据与轮换)。
 - **回环隔离**：服务仅监听 `127.0.0.1`，请保持宿主配置私有，不要将端口或凭据暴露到局域网或公网。
 
@@ -76,13 +76,13 @@ adb forward tcp:18883 tcp:18882
 2. 新版客户端触发 `server/discover` 与 `tools/list`；旧版客户端重新执行 `initialize`（接受服务端返回的两个旧协议之一）并继续使用该会话的 `Mcp-Session-Id` 发起 `tools/list`；
 3. 确认存在固定 **14 个工具**：`start`、`status`、`observe`、`snap`、`wait_for`、`act`、`inspect`、`keepalive`、`end`、`app`、`notify`、`shell`、`diagnose`、`watch`（其中 `status`、`inspect`、`diagnose`、`snap`、`watch` 发布 `annotations.readOnlyHint=true`）。
 
-MCP 服务在 `server/discover` 与兼容 `initialize` 响应中发布同一份英文 Server Instructions。将其与 `tools/list` 返回的 14 个工具描述和输入 Schema 一起提供给 Agent，即可获得会话、等待、按需取图、用户协作、窗口保护与恢复指引。工具目录指纹覆盖工具数量、顺序、名称、描述与输入 Schema。核对局部截图指引时，还需查看 Server Instructions 中的 `snap` 示例与 `image.crop` 坐标说明。
+MCP 服务在 `server/discover` 与兼容 `initialize` 响应中发布同一份英文 Server Instructions。将其与 `tools/list` 返回的 14 个工具描述和输入 Schema 一起提供给 Agent，即可获得会话、等待、按需取图、用户协作、窗口保护与恢复指引。工具目录指纹覆盖工具数量、顺序、名称、描述与输入 Schema。核对 Server Instructions 中的 `updates`、`children`、`rest` 读法和 `snap` 示例、`image.crop` 坐标说明。工具目录指纹不覆盖这些指引。
 
 - 宿主应保留嵌套 Schema。按 `act` 的 `properties.operation.anyOf` 读取各动作分支及单值类型枚举。`image` 与 `watch` 位于动作请求根部。`app` 保留九个扁平根属性与扁平 `target`，仅 `properties.query` 使用属性级 `anyOf`（标量字符串或字符串数组），按工具描述选择对应签名。细节见 [MCP 工具契约](mcp.md)。
 - 部分宿主转换工具参数时会忽略 `not`、`if`/`then`、`minItems`、`maxItems` 或 `uniqueItems` 等约束（全目录统一采用单标量 `type` 与 `enum`，不使用数组型 `type` 或 `const`）。保留字段说明，并检查模型实际收到的动作分支和参数。服务端仍严格校验请求。
 - 支持 Agent Skill 的宿主可将 [英文操作手册](../skills/mobile-use/SKILL.md) 安装为 `mobile-use`，用于跨工具情境示例。刷新工具目录时需单独更新本地 Skill 副本。加载策略由宿主决定。对照方法见 [E2E 基准评测](benchmark.md)。
 
-处理文本观察时，客户端需保留仍可能被引用的历史 full 树，按 `delta.base` 独立重建当前树（不可叠加到上一份 delta 上）。
+切换共同契约时清除旧协议基线，重新取得 full。文本和结构化结果都按 `base` 的完整 O 独立重建当前树。保留仍可能被引用的同契约原始 full，缺失时用有效引用请求 `observe(full=true)`。
 
 <details>
 <summary>展开查看：act（scroll / text / 坐标手势）与基线池的 MCP 关键行为边界</summary>
@@ -98,7 +98,7 @@ MCP 服务在 `server/discover` 与兼容 `initialize` 响应中发布同一份�
   - 自动内层委托仅用于 `container.ref` 路径，坐标 `container={x,y}` 不触发。
   - `container.ref` 为有效 `role=scroll` 但轴向不兼容时，先沿公开父链回退兼容外层滚动祖先，全部试败后才允许唯一轴向兼容的严格内层子滚动容器接管（不要求双向 ≥85% 同视口或面积占比门槛）；均无解时返回兼容祖先的首个规划错误或 `422 unsupported_node_action`（`reason=axis_mismatch`）。同轴原目标在 L3 合法时不提前委托，无可用起点且未被整体硬覆盖时的内层兜底仍不接受同视口子容器。显式目标或进入规划的兼容祖先被外部硬层整体覆盖时截断该分支回退。
   - 非滚动包装壳仅在“没有滚动祖先，或至少一个有几何的有效滚动祖先仅因轴向失配被跳过且无兼容祖先进入规划”且无首层 `ancestor_invalid` 时，下探覆盖主体（≥50%）的唯一内层滚动容器；缺 `swipe` 的未禁用 `role=scroll` 节点（含非滚动目标的最近滚动祖先）向兼容祖先提升（`ancestor_invalid` 首层停步只适用于该提升路径）。各类内层委托（同轴兜底、轴失配委托与包装壳下探）在筛选阶段经遮罩/浮层过滤，并在最终选点、重验与判稳中按帧重建准入遮罩；无兼容祖先进入规划时按原入口返回 `not_scrollable` / `target_missing_action` / `ancestor_missing_action` 等 `422`。
-- **多基线池**：保存 1 条当前基线（跨度 1–12）与至多 4 条备用 full（跨度 1–10），均要求采集龄 `< 180s`；备用 full 选回后从下一次发布起成为当前基线。不能按修订数提前淘汰仍可能被引用的 full。
+- **多基线池**：保存 1 条当前基线（跨度 1–12）与至多 4 条备用 full（跨度 1–10），要求同会话、同目标显示及代次，且采集龄 `< 180s`。仅考虑 `tree v8` 正文严格小于对应 full 的 80% 的差分，选取 UTF-8 字节最少的一份。备用 full 选回后从下一次发布起成为当前基线。不能按修订数提前淘汰仍可能被引用的 full。
 - 完整判据与树编码见 [接口契约](interface.md) 与 [MCP 入口](mcp.md)。
 
 </details>
@@ -139,24 +139,25 @@ MCP 适配器提供三种结果表示模式，三者基于同一结果和图片�
   ```text
   obs [<O>] [status=…] [fg=…] [at=HH:MM:SS] [tree_change=…] [visual_change=…] [screen=<W>x<H>[@<display_id>]] [rot=…] [missing=…]
   ```
-- **解读变化**。例如 `obs O7 tree_change=unchanged visual_change=major` 表示树内容相同、两次画面差异较大。视频播放也可能产生这一组合。`tree_change=matched_base` 只说明空差分与指定基线相同。
+- **解读变化**。例如 `obs O7 tree_change=unchanged visual_change=major` 表示树内容相同、两次画面差异较大。视频播放也可能产生这一组合。`tree_change=matched_base` 表示动作前后的内容或语境发生变化，当前 compact 恰好回到指定的历史 full。
   - `visual_change` 省略时没有比较结论，`unknown` 表示样本不可靠。`unchanged` 也可能漏掉细小文字或折线。不要单凭任一变化信号重复输入。
   - 缺少决定所需的画面细节时用 `snap`。预期内容尚未出现时用 `wait_for` 等待明确条件。树稀疏或稳定都不足以证明页面就绪。
 - **恢复引导行 `recovery`**：写作 `recovery entry=<entry> ref=<精确 O/P|O|P|none> [input=…] [cause=…]`；能确定性证明安全时 `ref=` 直接给出可抄用编号，否则给出抽象词 `O`/`P`（`structured` 中仍保持 `"O"`/`"P"`/`"none"`）。
 
 <details>
-<summary>展开查看：text 模式省略清单、compact 树语法（tree v7 / inspect v4）与基线重建细则</summary>
+<summary>展开查看：text 模式省略清单、compact 树语法（tree v8 / inspect v4）与基线重建细则</summary>
 
 1. **text 投影省略项**：省略整个 `observation.quality`、`observation.origin`、`observation.revision`、`observation.actionable_until`、`session.agent`、`inspection.origin`、默认 JPEG `media_type`、紧凑行内时间戳的日期与纳秒部分（`inspection` 头部与 `timeline` 保留完整 RFC 3339）；`effect` 仅在明确态输出 `effect=observed`/`effect=not_observed`，条件省略 `effect=unknown`。需要全部无损审计字段与三态时请用 `structured` 或 `both`（`structured` 成功无图时 `content=[]`）。
 2. **`O`/`P` 编号与输入期限**：形如 `O4821_72` 与 `P7391_12`（`O`/`P` + 4 位 `1000`–`9999` 实例标签 + `_` + 单调序号）。`O` 输入期限默认约 15 分钟并受发布时续租后的会话租期截断，精确时间见 `structured`。
 3. **`outcome=partial` 恢复**：首次结果附带有效新 `ready O` 时省略 `recovery`；重复 `P`、`status(P)` 或交付失败在会话活动且无实时阻塞时给出 `observe(P, retired)`。
-4. **`tree v7` 与 compact 投影**：
-   - 仅 `root` 和 `scroll` 写已知矩形 `l,t,r,b`。`@` 复用本子树内最近一个带矩形的严格祖先。其他节点已知位置时省去几何列，任意节点位置未知时写 `-`。同名控件难以按上下文区分时，先用 `inspect` 查看原 O 中的矩形，再选 ref。
-   - `~` 行省略 `bounds` 时沿用基线值。`bounds=hidden` 表示已知但省略，`bounds=null` 表示未知，`bounds=[l,t,r,b]` 仅用于根和滚动容器。相对指定 full，普通节点只改变已知位置，ref、结构和其他字段相同时，差分为 `changes=0`。输入仍使用最新有效 O。
-   - 先恢复动作，再读 `tap_confidence`。自身无 `tap` 就没有等级。完整节点有点击且未写等级表示 `native`，即系统报告可点击。`declared` 表示应用声明点击，`inferred` 表示布局支持点击。三档都按原规则参与冒泡。差异 `~` 省略等级表示沿用指定 full，`native` 显式恢复默认，`null` 与移除点击一起出现。点击后检查业务状态，避免只凭等级或输入回执重复操作。
-   - compact 投影执行露边细条裁剪、`input` 重复标签去重、无标注装饰图裁剪、祖先复合标签覆盖的被动文本叶裁剪、隐藏匿名容器按原孩子顺序扁平化、无字可点击容器提升为 `button`、`resource` 短尾名，以及对有动作、非 `input`、非 `context` 节点超过 `250` Unicode 码点的 `label` 段前置截断并在 `resource=` 后写 `truncated=true`（不加省略号；无动作正文与 `input.value` 保留全文）。
-   - `base` 指向基线池中同会话 origin、同目标显示 ID/代次且采集龄 `< 180s` 的已确认 full（当前基线跨度 1–12，备用 full 1–10），按 `tree v7` UTF-8 字节满足 `10×deltaBytes < 8×candidateFullBytes` 选最短者。**`base=_72` 仅用于读树简写，不能作为后续调用的 `reference`**；需要回看历史可用 `inspect`（保留期间）。
-5. **`inspect v4` 补看语法**：两格缩进、方括号四元 `[l,t,r,b]`、显式动作词、完整未截断 `label`（不写节点级 `truncated`），不使用默认动作、`@` 与短 base；与 `tree v7` 按块头分别解析，不可表示的值回退为绝对 JSON Pointer。
+4. **`tree v8` 与 compact 投影**
+   - 读 `tree v8 full` 或 `tree v8 delta base=O4821_72`，两种头都没有计数。头后留一个空行，每层缩进一个空格。检查 `end tree` 和 `end result`。`both` 模式还可对照结构化结果核对中间是否缺行。
+   - `updates` 的每一行都给出节点完整自身属性，孩子另行处理。已有父的 `children n10` 给出最终顺序，`children n10 []` 清空，未列父沿用原列表。普通行定义新节点，`refs n12` 接入旧节点，也可接在新父下。
+   - `rest` 按原序插入该父剩余的原直接孩子，跳过同层所有 `refs` 点名的孩子，包括写在它后面的。`rest - n12 n13` 还要排除 `n12 n13`。没有 `rest` 就只保留所列孩子。读完所有块再决定哪些节点消失。
+   - 在[歌单示例](mcp.md#33-树块)中，`n12` 换到 `n20` 下，`n13` 消失。另一份同样指向 `O4821_72` 的空差分把两项都恢复到原位。差分只描述它与指定 full 之间的关系。输入仍使用最新 ready O。
+   - 普通行中 `button` 默认 `tap`、`input` 默认 `text`、`scroll` 默认 `swipe`，对应的否定词取消默认动作。恢复动作后再读 `tap_confidence`。有点击且未写等级即 `native`，无点击就没有等级。`declared` 表示应用声明，`inferred` 表示布局推断。各行都使用完整节点默认值。点击后检查业务状态再决定是否重试。
+   - 仅 `root` 和 `scroll` 写已知矩形 `l,t,r,b`。`@` 复用同一定义内最近一个有矩形的严格祖先。位置未知用 `-`。封面卡片和角按钮可以各自点击，父标题不能说明无字子按钮的功能。自身或被动分支有合格的标签或提示时，非空资源短名可能省略。需要原始层级、资源名和位置时，用同一 O 调用 `inspect`。
+5. **`inspect v4` 补看语法。** 保留 `nodes`、`entries` 和查询的 `matches`，使用两格缩进、方括号四元矩形 `[l,t,r,b]`、显式动作和完整标签。与 `tree v8` 按块头分别解析。不能表达的内容按绝对 JSON Pointer 使用 `json v1` 兜底。
 6. 完整投影细节与取消保留键见 **[MCP 入口 §3](mcp.md#3-结果投影)**。
 
 </details>
@@ -169,7 +170,7 @@ MCP 适配器提供三种结果表示模式，三者基于同一结果和图片�
 
 ```text
 Authorization: Bearer <接入密钥>
-X-Mobile-Use-Contract: 64
+X-Mobile-Use-Contract: 65
 Content-Type: application/json; charset=utf-8
 ```
 
@@ -177,7 +178,7 @@ Content-Type: application/json; charset=utf-8
 $accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
     Authorization           = "Bearer $accessToken"
-    'X-Mobile-Use-Contract' = '64'
+    'X-Mobile-Use-Contract' = '65'
 }
 Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
   -Headers $headers -ContentType 'application/json' -Body '{}'
@@ -422,7 +423,7 @@ $act.act_watch.capture_to_observation_ms       # 采样结束到最终树确定
 $accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
     Authorization           = "Bearer $accessToken"
-    'X-Mobile-Use-Contract' = '64'
+    'X-Mobile-Use-Contract' = '65'
 }
 $start = Invoke-RestMethod http://127.0.0.1:18881/api/start -Method Post `
   -Headers $headers -ContentType 'application/json' -Body '{}'

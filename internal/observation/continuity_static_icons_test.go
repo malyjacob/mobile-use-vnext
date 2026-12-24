@@ -75,7 +75,7 @@ func TestContinuityStaticIconContainers(t *testing.T) {
 				t.Fatalf("stationary toolbar icon %d changed ref %s -> %s", i, icon.Ref, got)
 			}
 		}
-		delta, err := ReadDiff(first.Tree.Root.Ref, ProjectCompactTree(first.Tree), ProjectCompactTree(second.Tree))
+		delta, err := ReadDiff("O1", ProjectCompactTree(first.Tree), ProjectCompactTree(second.Tree))
 		if err != nil || !delta.IsEmpty() {
 			t.Fatalf("stationary toolbar produced a compact delta: %+v, %v", delta, err)
 		}

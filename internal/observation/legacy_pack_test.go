@@ -33,28 +33,6 @@ func PackTree(t *protocol.ReadTree) *protocol.ReadTree {
 	}
 }
 
-// PackDelta builds historical add/replace chain fixtures. Definition roots
-// remain ordinary ref anchors.
-func PackDelta(d *protocol.ReadDelta) *protocol.ReadDelta {
-	if d == nil {
-		return nil
-	}
-	out := *d
-	if len(d.Add) > 0 {
-		out.Add = make([]*protocol.ReadNode, len(d.Add))
-		for i, node := range d.Add {
-			out.Add[i] = packDefinitionRoot(node)
-		}
-	}
-	if len(d.Replace) > 0 {
-		out.Replace = make(map[string]*protocol.ReadNode, len(d.Replace))
-		for ref, node := range d.Replace {
-			out.Replace[ref] = packDefinitionRoot(node)
-		}
-	}
-	return &out
-}
-
 func packDefinitionRoot(n *protocol.ReadNode) *protocol.ReadNode {
 	if n == nil {
 		return nil

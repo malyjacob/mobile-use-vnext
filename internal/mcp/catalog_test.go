@@ -35,7 +35,7 @@ func TestCatalogSnapshotCarriesResultV4Discovery(t *testing.T) {
 		"start({})",
 		"n<ref>",
 		"!tap", "!text", "!swipe",
-		"base=_72",
+		"tree v8", "updates", "[] clears it", "rest - n12", "separate targets",
 		"matched_base", "earlier named full baseline",
 		"visual_change", "no significant difference", "minor and major", "unknown", "omitted",
 		"Playback and animations", "Never repeat an action based only on these signals",
@@ -49,6 +49,7 @@ func TestCatalogSnapshotCarriesResultV4Discovery(t *testing.T) {
 		}
 	}
 	for _, retired := range []string{
+		"base=_", "~ updates fields", "keeps the baseline grade",
 		"hint=snap", "hint=wait_for", "visual=", " change=matched_base",
 		"result v3",
 		"result v4 <ok|err>",

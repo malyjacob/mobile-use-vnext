@@ -1325,9 +1325,9 @@ func writeFakeObservation(builder *strings.Builder, observation map[string]any, 
 	base, _ := tree["base"].(string)
 	block := ""
 	if format == treeDelta {
-		block = "tree v7 delta base=" + base + " changes=0\n\n"
+		block = "tree v8 delta base=" + base + "\n\n"
 	} else {
-		block = "tree v7 full nodes=1\n\nn1 root 0,0,1080,2400\n"
+		block = "tree v8 full\n\nn1 root 0,0,1080,2400\n"
 	}
 	block += "end tree\n"
 	writeFakeBlock(builder, block)
@@ -1910,7 +1910,7 @@ func TestAdapterChecksAgainstFakeAdapter(t *testing.T) {
 				"RESULT PASS",
 			}
 			if mode != resultModeStructured {
-				wants = append(wants, "PASS observe", "tree_block=v7",
+				wants = append(wants, "PASS observe", "tree_block=v8",
 					"PASS inspect", "inspect_block=complete tree_block=v4")
 			}
 			for _, want := range wants {
@@ -2035,11 +2035,14 @@ func TestInstructionsCheck(t *testing.T) {
 		}
 	}
 	source := mcpserver.ServerInstructions()
+	if strings.Contains(source, "base=_") || strings.Contains(source, "~ updates fields") {
+		t.Fatal("legacy tree guidance")
+	}
 	for _, required := range []string{
 		"start({})",
 		"n<ref>",
 		"!tap", "!text", "!swipe",
-		"base=_72",
+		"updates", "children", "refs", "rest -", "end tree",
 		"matched_base", "visual_change", "Never repeat an action based only on these signals",
 		"queue_full", "text_focus_conflict", "text_readback_mismatch", "text_readback_unavailable", "focus_unconfirmed", "outcome=partial", "recovery omitted",
 		"recovery entry=... ref=...",
@@ -2945,7 +2948,7 @@ func TestProbeAgainstRealAdapter(t *testing.T) {
 				"PASS cancel",
 			}
 			if mode != resultModeStructured {
-				wants = append(wants, "PASS observe", "tree_block=v7",
+				wants = append(wants, "PASS observe", "tree_block=v8",
 					"PASS inspect", "inspect_block=complete tree_block=v4")
 			}
 			for _, want := range wants {
@@ -3133,7 +3136,7 @@ func TestProbeAgainstRealHTTPAdapter(t *testing.T) {
 			}
 			if mode != resultModeStructured {
 				for _, want := range []string{
-					"PASS observe", "tree_block=v7",
+					"PASS observe", "tree_block=v8",
 					"PASS inspect", "inspect_block=complete tree_block=v4",
 				} {
 					if !strings.Contains(output.String(), want) {
