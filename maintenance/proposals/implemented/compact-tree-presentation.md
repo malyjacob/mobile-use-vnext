@@ -1,6 +1,8 @@
 # 提案：提升卡片文字、按语义省略资源名，统一 compact 差分正文与 JSON
 
-状态：提案，未实现。
+状态：已实现（实现提交 `d49ebf71de20ddaa3c550c7622a438cb6a17c61f`，2026-12-24）。
+实现与验证见[同名验证记录](../../verification/compact-tree-presentation.md)。§0–10 保留确认时的方案和基线行号，落地结果见 §11。
+
 基线提交：`b7c14df25a2a395a67be734c7d5d4b111ffc0049`（分支 `master`，2026-12-24）。
 适用范围：给调用方的 compact 观察树及相对指定 full 的差分，覆盖 HTTP、Go 客户端、手机 HTTP MCP 正文和结构化结果。各议题对不同通道的影响分开判定。
 影响范围：`internal/protocol`、`internal/observation`、`internal/treetext`、`internal/engine`、`internal/httpapi`、`internal/client`、`internal/mcp`、`scripts/mcp-probe`、`skills/mobile-use`、`eval`、`android-control/test-target`、正式文档、README、版本源与生成物。分工见 §6。
@@ -33,7 +35,7 @@
 
 ### 1.1 现象与代价
 
-分诊为**取舍**。现行[投影顺序](../../docs/interface.md#L734)符合规范。在 0.89.0 的 OnePlus 虚拟屏首页样本中，两个完整可见的同类卡片各有四个被动文字叶和一个无字点击叶。每张卡片需要六行，调用方要从多个孩子拼出父目标名称。同排另一张只露出部分封面，在当帧没有独立点击后代，四段文字已并入一行。
+分诊为**取舍**。现行[投影顺序](../../../docs/interface.md#L734)符合规范。在 0.89.0 的 OnePlus 虚拟屏首页样本中，两个完整可见的同类卡片各有四个被动文字叶和一个无字点击叶。每张卡片需要六行，调用方要从多个孩子拼出父目标名称。同排另一张只露出部分封面，在当帧没有独立点击后代，四段文字已并入一行。
 
 复看同一份留存观察的 `inspect`，对照五张带无字子按钮的卡片。以下是屏幕坐标换算后的尺寸汇总，不含原始节点、标签或截图。
 
@@ -49,11 +51,11 @@
 
 | 路径 | 基线事实与影响 |
 | --- | --- |
-| 入口 | [引擎构造公开候选](../../internal/engine/capture.go#L1361)从保留完整几何的树生成 compact。[备用基线](../../internal/engine/capture.go#L525)也经过相同入口，不应在某个客户端单独拼标签。 |
-| 先裁剪再提升 | [普通节点先隐藏已知矩形](../../internal/observation/read.go#L177)，[匿名包装和图片等先归约](../../internal/observation/read.go#L187)。[原提升条件](../../internal/observation/read.go#L299)要求剩余孩子全部通过[纯被动文字检查](../../internal/observation/read.go#L280)，[命中后清空全部孩子](../../internal/observation/read.go#L201)。只放宽原布尔判断会把独立按钮一起清空。 |
-| 隐藏的第二个动作 | [露边裁剪](../../internal/observation/read.go#L240)可以略去短边至多 4 px 的无字可点 `view`。只数投影后孩子可能漏掉完整公开树中仍有动作的后代。 |
-| 以往反例 | [历史取舍](implemented/compact-tree-flattening-truncation-continuity-and-pool.md#L76)记录过通用混排提升吸入全屏控制容器、25 子节点评论区和文字脱钩。已有[内按钮保护测试](../../internal/observation/read_purification_test.go#L147)仍应通过。 |
-| 消费与失败 | [完整树保号](../../internal/observation/build.go#L136)、[点击规划](../../internal/engine/tap_scope.go#L311)、[动作重验](../../internal/engine/act.go#L1940)与[原帧补看](../../internal/engine/inspect.go#L105)保留各自证据。[同 ref 角色改变](../../internal/observation/diff.go#L118)使该基线不可用，[候选循环](../../internal/engine/capture.go#L535)继续尝试其他基线。 |
+| 入口 | [引擎构造公开候选](../../../internal/engine/capture.go#L1361)从保留完整几何的树生成 compact。[备用基线](../../../internal/engine/capture.go#L525)也经过相同入口，不应在某个客户端单独拼标签。 |
+| 先裁剪再提升 | [普通节点先隐藏已知矩形](../../../internal/observation/read.go#L177)，[匿名包装和图片等先归约](../../../internal/observation/read.go#L187)。[原提升条件](../../../internal/observation/read.go#L299)要求剩余孩子全部通过[纯被动文字检查](../../../internal/observation/read.go#L280)，[命中后清空全部孩子](../../../internal/observation/read.go#L201)。只放宽原布尔判断会把独立按钮一起清空。 |
+| 隐藏的第二个动作 | [露边裁剪](../../../internal/observation/read.go#L240)可以略去短边至多 4 px 的无字可点 `view`。只数投影后孩子可能漏掉完整公开树中仍有动作的后代。 |
+| 以往反例 | [历史取舍](compact-tree-flattening-truncation-continuity-and-pool.md#L76)记录过通用混排提升吸入全屏控制容器、25 子节点评论区和文字脱钩。已有[内按钮保护测试](../../../internal/observation/read_purification_test.go#L147)仍应通过。 |
+| 消费与失败 | [完整树保号](../../../internal/observation/build.go#L136)、[点击规划](../../../internal/engine/tap_scope.go#L311)、[动作重验](../../../internal/engine/act.go#L1940)与[原帧补看](../../../internal/engine/inspect.go#L105)保留各自证据。[同 ref 角色改变](../../../internal/observation/diff.go#L118)使该基线不可用，[候选循环](../../../internal/engine/capture.go#L535)继续尝试其他基线。 |
 
 ### 1.3 为什么直觉会出错
 
@@ -61,21 +63,21 @@
 
 ### 1.4 其余议题的现状与证据
 
-**B · 资源名。** 同一首屏底部有两层无自身标签、可独立点击的容器，内层含一段无动作的曲名和两个按钮。两列 `resource` 含前导空格各占 38 B 和 33 B。按 §4.4，只省内层的 33 B。曲名不越过内层点击边界，外层仍保留 38 B。命名无法证明点击效果。[历史全删实验](implemented/compact-tree-flattening-truncation-continuity-and-pool.md#L76)曾让 315 个无字图标失去线索。
+**B · 资源名。** 同一首屏底部有两层无自身标签、可独立点击的容器，内层含一段无动作的曲名和两个按钮。两列 `resource` 含前导空格各占 38 B 和 33 B。按 §4.4，只省内层的 33 B。曲名不越过内层点击边界，外层仍保留 38 B。命名无法证明点击效果。[历史全删实验](compact-tree-flattening-truncation-continuity-and-pool.md#L76)曾让 315 个无字图标失去线索。
 
-- [完整树构造](../../internal/observation/build.go#L509)只在来源提供非空 ID 且[自身无标签、有有效点击](../../internal/observation/build.go#L544)时交付资源名。当前采集[不填充 hint](../../internal/observation/build.go#L533)。因此实机主要看被动后代，节点自带标签或提示的组合另用合成树验证。不能从未交付的原始 ID 反向补名。
-- [原纯文字提升](../../internal/observation/read.go#L201)无条件清空父资源名。若只在末尾追加省略逻辑，纯数字孩子被提升时已经失去父节点原有的线索。建议把清空时机统一移到 §5.2，保持[语义尾段提取](../../internal/observation/read.go#L331)不变。
-- [compact 投影](../../internal/observation/read.go#L69)同时决定完整输出和[差分字段](../../internal/observation/read_diff.go#L202)。仅在[正文层](../../internal/treetext/encode.go#L455)删列会破坏[探针双通道核对](../../scripts/mcp-probe/tree_body_consistency.go#L93)。
+- [完整树构造](../../../internal/observation/build.go#L509)只在来源提供非空 ID 且[自身无标签、有有效点击](../../../internal/observation/build.go#L544)时交付资源名。当前采集[不填充 hint](../../../internal/observation/build.go#L533)。因此实机主要看被动后代，节点自带标签或提示的组合另用合成树验证。不能从未交付的原始 ID 反向补名。
+- [原纯文字提升](../../../internal/observation/read.go#L201)无条件清空父资源名。若只在末尾追加省略逻辑，纯数字孩子被提升时已经失去父节点原有的线索。建议把清空时机统一移到 §5.2，保持[语义尾段提取](../../../internal/observation/read.go#L331)不变。
+- [compact 投影](../../../internal/observation/read.go#L69)同时决定完整输出和[差分字段](../../../internal/observation/read_diff.go#L202)。仅在[正文层](../../../internal/treetext/encode.go#L455)删列会破坏[探针双通道核对](../../../scripts/mcp-probe/tree_body_consistency.go#L93)。
 
 **C · 正文与 JSON。** 首页滚动后的一份 v7 `observe` 正文为 442 B，其中树块 349 B。三个横向容器只出现矩形补丁。两个新增定义和最后一行的父子关系分开，纯尾部追加仍列出五个旧孩子。现有 `changes=6` 统计三次字段更新、两项新增和一项孩子顺序变更，新增子树中的四个按钮没有单独计数。这个数字无法告知下一步哪些目标可用。
 
 | 路径 | 基线事实与影响 |
 | --- | --- |
-| 公开响应 | [服务装配](../../cmd/device-service/main.go#L390)接入 [ReadDiff](../../internal/observation/read_diff.go#L13)，[引擎](../../internal/engine/capture.go#L1614)通过 [ReadTreeValue](../../internal/protocol/read_tree.go#L977)交付。现行 [ReadDelta](../../internal/protocol/read_tree.go#L852) 及 [set 语义](../../docs/interface.md#L763)要求读者区分完整节点默认值和增量字段缺席。 |
-| 结构 | [替换区域选择](../../internal/observation/diff.go#L176)按经验成本合并定义，[孩子列表](../../internal/observation/diff.go#L364)可重列旧编号。已有[新父包旧孩子](../../internal/observation/read_test.go#L765)、[移除旧祖先仍保留后代](../../internal/observation/read_test.go#L1204)用例，简单地先删再加可能丢掉现存目标。 |
-| 选择与渲染 | [引擎](../../internal/engine/capture.go#L950)按候选对应的实际树块字节选取差分。[MCP](../../internal/mcp/tree_text.go#L18)与[探针](../../scripts/mcp-probe/tree_body_consistency.go#L180)从结果本身调用[编码器](../../internal/treetext/encode.go#L38)。只看字段补丁无法写出完整节点，也无法从最终序列推知哪些编号可以继承。 |
-| 计数与边界 | [full 和 delta 头](../../internal/treetext/encode.go#L19)与[探针重数](../../scripts/mcp-probe/result_text.go#L99)能发现部分漏行，[基线提取](../../scripts/mcp-probe/checks.go#L1078)还依赖 ` changes=` 分隔。删除计数须同时修改解析与校验。 |
-| 调用方指引 | [MCP](../../internal/mcp/schema.go#L235)仍讲五类声明、短 base 和点击等级局部更新，[skill](../../skills/mobile-use/SKILL.md#L22)也指导沿用基线等级。照搬会把已恢复原生的点击误读为旧等级。 |
+| 公开响应 | [服务装配](../../../cmd/device-service/main.go#L390)接入 [ReadDiff](../../../internal/observation/read_diff.go#L13)，[引擎](../../../internal/engine/capture.go#L1614)通过 [ReadTreeValue（基线 L977）](../../../internal/protocol/read_tree.go)交付。现行 [ReadDelta（基线 L852）](../../../internal/protocol/read_tree.go) 及 [set 语义](../../../docs/interface.md#L763)要求读者区分完整节点默认值和增量字段缺席。 |
+| 结构 | [替换区域选择](../../../internal/observation/diff.go#L176)按经验成本合并定义，[孩子列表](../../../internal/observation/diff.go#L364)可重列旧编号。已有[新父包旧孩子](../../../internal/observation/read_test.go#L765)、[移除旧祖先仍保留后代（基线 L1204）](../../../internal/observation/read_test.go)用例，简单地先删再加可能丢掉现存目标。 |
+| 选择与渲染 | [引擎](../../../internal/engine/capture.go#L950)按候选对应的实际树块字节选取差分。[MCP](../../../internal/mcp/tree_text.go#L18)与[探针](../../../scripts/mcp-probe/tree_body_consistency.go#L180)从结果本身调用[编码器](../../../internal/treetext/encode.go#L38)。只看字段补丁无法写出完整节点，也无法从最终序列推知哪些编号可以继承。 |
+| 计数与边界 | [full 和 delta 头](../../../internal/treetext/encode.go#L19)与[探针重数](../../../scripts/mcp-probe/result_text.go#L99)能发现部分漏行，[基线提取](../../../scripts/mcp-probe/checks.go#L1078)还依赖 ` changes=` 分隔。删除计数须同时修改解析与校验。 |
+| 调用方指引 | [MCP](../../../internal/mcp/schema.go#L235)仍讲五类声明、短 base 和点击等级局部更新，[skill](../../../skills/mobile-use/SKILL.md#L22)也指导沿用基线等级。照搬会把已恢复原生的点击误读为旧等级。 |
 
 ## 2. 目标与非目标
 
@@ -128,14 +130,14 @@
 
 以下条件只约束**新增分支**。用 P 指候选卡片，C 指它内部的独立按钮。输入为同一候选中的完整公开节点和执行原有裁剪、拍平后的当前输出。父级自身的点击不计入后代数。
 
-1. P 和 C 的原节点均为 `view`，自身动作恰为 `[tap]`，[按完整节点规则恢复等级](../../internal/protocol/tap_confidence.go#L24)后均为 `native`。两者都无标签、值、提示、资源名、轴和上下文标志。[五项状态](../../internal/observation/read.go#L44)均已知且为默认值。C 在完整树中已是叶，不能是裁掉文字或拍平孩子之后才变空的节点。
-2. 在 P 的**完整公开子树**中恰有一个具备任一动作的严格后代 C。其余后代只允许已知默认状态的[匿名普通包装](../../internal/observation/read.go#L21)、[可裁的无字被动图片叶](../../internal/observation/read.go#L269)和原本就是叶的纯被动文字。拒绝上下文、空壳叶、输入、滚动、勾选、非默认状态和未知证据。包装只透传，不得参与命名。
+1. P 和 C 的原节点均为 `view`，自身动作恰为 `[tap]`，[按完整节点规则恢复等级](../../../internal/protocol/tap_confidence.go#L24)后均为 `native`。两者都无标签、值、提示、资源名、轴和上下文标志。[五项状态](../../../internal/observation/read.go#L44)均已知且为默认值。C 在完整树中已是叶，不能是裁掉文字或拍平孩子之后才变空的节点。
+2. 在 P 的**完整公开子树**中恰有一个具备任一动作的严格后代 C。其余后代只允许已知默认状态的[匿名普通包装](../../../internal/observation/read.go#L21)、[可裁的无字被动图片叶](../../../internal/observation/read.go#L269)和原本就是叶的纯被动文字。拒绝上下文、空壳叶、输入、滚动、勾选、非默认状态和未知证据。包装只透传，不得参与命名。
 3. 在 P 的**精简结果**中，直接孩子恰为同一个 C 和 2–4 个纯被动文字叶。C 仍须是未改角色、等级和动作的无字叶。完整树的文字叶与当前文字叶必须按原深度优先顺序逐项匹配 ref 和标签，不能从 `inspect` 补回被原规则删去的文字。每叶只含一个非空标签段，原样保留，不拼串、不重排、不去重。所有 ref 唯一，不能有其他类型、链或更深结构。
 4. 仅计完整公开子树中的可见证据。若出现第二动作，即使它在精简时会被裁掉，也拒绝新增提升。父节点只剩纯被动文字时仍先走原有分支。
 
 ### 4.2 文字须能归属同一张封面卡片
 
-用[完整节点矩形](../../internal/protocol/node.go#L128)按左闭右开、上闭下开比较。普通 compact 节点不恢复坐标。以下均须满足。
+用[完整节点矩形](../../../internal/protocol/node.go#L128)按左闭右开、上闭下开比较。普通 compact 节点不恢复坐标。以下均须满足。
 
 | 条件 | 判定 |
 | --- | --- |
@@ -148,7 +150,7 @@
 
 **独立操作条保护。** 在完整公开树中求 C 与 I 的最近公共祖先。从 C 的直接父节点向上走，直到该公共祖先之前，沿途每一层包装都不得包含任何文字后代。否则即使按钮与文字相距很远，也可能属于同一条独立操作栏，整张卡片维持原投影。C 与 I 同父时路径为空。拍平后无法恢复这条证据，检查必须使用原始路径。
 
-四分之一角区以封面宽高分别向下取整。相切不算重叠。用正尺寸、差值和整除比较，面积沿用[带溢出检查的实现](../../internal/observation/read.go#L511)。不对裁屏前的不可见布局作推断。
+四分之一角区以封面宽高分别向下取整。相切不算重叠。用正尺寸、差值和整除比较，面积沿用[带溢出检查的实现](../../../internal/observation/read.go#L511)。不对裁屏前的不可见布局作推断。
 
 ### 4.3 命中后的唯一改写
 
@@ -168,7 +170,7 @@ n7 button "本周精选" "城市漫步"
  n9 tap
 ```
 
-`inspect` 仍能从原 O 查到 `n8` 与 `n10` 的原标签和矩形。调用方只读 compact 时不再直接看到这两个文字 ref，必要时可查父子树或按原 O 查询。新规则不改变正文默认动作的[既有读法](../../docs/mcp.md#L316)。
+`inspect` 仍能从原 O 查到 `n8` 与 `n10` 的原标签和矩形。调用方只读 compact 时不再直接看到这两个文字 ref，必要时可查父子树或按原 O 查询。新规则不改变正文默认动作的[既有读法](../../../docs/mcp.md#L316)。
 
 ### 4.4 B · 资源名省略
 
@@ -183,7 +185,7 @@ n7 button "本周精选" "城市漫步"
 
 **只向上穿过被动节点。** 每个节点先独立判断自己，随后决定能否把结果传给父节点。自身有合格段，或任一孩子允许上送合格文字，便省略自己的 `resource`。只要本节点存在自身动作，便截断整条分支向父级的传播，包括本节点自己的文字。其他兄弟分支照常检查。祖先和兄弟的文字不能反向清除本节点的资源名。没有资源名的中间节点同样参与传播或截断。
 
-独立交互边界按最终节点的[逻辑动作集](../../internal/protocol/node.go#L44)非空判断，覆盖 `tap`、`long_press`、`text`、`swipe`，与正文是否隐含默认动作、点击等级、标签和 `selected` 状态无关。没有自身动作的节点可透传，不能用“看上去像按钮”替代实际动作集。上下文节点沿用[原有无自身文字和动作的定义](../../internal/observation/build.go#L493)。
+独立交互边界按最终节点的[逻辑动作集](../../../internal/protocol/node.go#L44)非空判断，覆盖 `tap`、`long_press`、`text`、`swipe`，与正文是否隐含默认动作、点击等级、标签和 `selected` 状态无关。没有自身动作的节点可透传，不能用“看上去像按钮”替代实际动作集。上下文节点沿用[原有无自身文字和动作的定义](../../../internal/observation/build.go#L493)。
 
 **合成对照。** 外层可点容器只有一个内层可点容器。内层有被动文字和独立控制按钮，故只省去内层的资源名。下例是拟交付的正文片段。
 
@@ -198,7 +200,7 @@ n1 tap resource="outerPanel"
 
 ### 4.5 C · tree v8 正文
 
-以下为拟议语法。块头独占一行，full 用 `tree v8 full`，delta 用 `tree v8 delta base=<完整 O>`。保留块头后一个空行、`end tree` 和末尾 LF。外层仍有 `end result`。两种头都不写 `nodes`、`changes`、`edits` 等计数。full 继续使用[现行节点行](../../internal/treetext/encode.go#L358)和树形缩进。`inspect` 的版本、计数、详细矩形、动作和两格缩进均不变。
+以下为拟议语法。块头独占一行，full 用 `tree v8 full`，delta 用 `tree v8 delta base=<完整 O>`。保留块头后一个空行、`end tree` 和末尾 LF。外层仍有 `end result`。两种头都不写 `nodes`、`changes`、`edits` 等计数。full 继续使用[现行节点行](../../../internal/treetext/encode.go#L358)和树形缩进。`inspect` 的版本、计数、详细矩形、动作和两格缩进均不变。
 
 **同一份合成基线与差分。** 设 `O100_1` 的 full 如下。示例专门演示语义，是否达到交付门槛另按 §5.5 计算。
 
@@ -233,7 +235,7 @@ end tree
 
 此时 `n10` 的直接孩子依次为 `n11 n14 n15 n16 n17 n20`。`n11` 已选中，`n12` 保号移入 `n20`，排在新按钮 `n21` 前。`n13` 没有再被接入最终树，随之消失。排除项只解除原有父子关系。
 
-**分块规则。** 顶格先写至多一个非空 `updates`，再写零个或多个 `children nP`，块间一个空行，最后一行后直接换行写 `end tree`。没有更新便省略整块。每深入一级使用一个 ASCII 空格。更新行和各父块按[公开 ref 数值序](../../internal/treetext/encode.go#L834)排列，孩子列表本身严格按目标顺序书写。排序只用于规范输出。
+**分块规则。** 顶格先写至多一个非空 `updates`，再写零个或多个 `children nP`，块间一个空行，最后一行后直接换行写 `end tree`。没有更新便省略整块。每深入一级使用一个 ASCII 空格。更新行和各父块按[公开 ref 数值序（基线 L834）](../../../internal/treetext/encode.go)排列，孩子列表本身严格按目标顺序书写。排序只用于规范输出。
 
 | 位置 | 声明 | 语义 |
 | --- | --- | --- |
@@ -284,7 +286,7 @@ end tree
 ```
 
 - `format`、`base`、`view` 必填，取值见上例，`base` 是本次选中的完整 O。无变化时规范结果仅有 `{"format":"delta","base":"O100_1","view":"compact"}`。空的顶层 `updates` 数组和 `children` 映射由发送端省略。提议严格解码也拒绝显式空顶层集合，避免与清空某个父节点混淆。
-- `updates` 是按 ref 排序的数组。每项必须含 `ref` 和 `role`，禁止 `children` 键（含 `[]` 和 `null`）。更新与新增定义复用[完整节点自身字段](../../docs/interface.md#L716)。JSON 无动作时省略 `actions`，有动作时写入数组。正文隐含的默认动作需先恢复再与 JSON 比较。完整行省略 `selected` 表示已知 false，省略 `enabled` 表示已知 true，未知状态仍为 `null`。有 tap 且未给等级即 native，无 tap 无等级，不能沿用旧等级或写 `tap_confidence=null`。
+- `updates` 是按 ref 排序的数组。每项必须含 `ref` 和 `role`，禁止 `children` 键（含 `[]` 和 `null`）。更新与新增定义复用[完整节点自身字段](../../../docs/interface.md#L716)。JSON 无动作时省略 `actions`，有动作时写入数组。正文隐含的默认动作需先恢复再与 JSON 比较。完整行省略 `selected` 表示已知 false，省略 `enabled` 表示已知 true，未知状态仍为 `null`。有 tap 且未给等级即 native，无 tap 无等级，不能沿用旧等级或写 `tap_confidence=null`。
 - `children` 是父 ref 到有序数组的映射。键缺席继承，`"n10":[]` 清空，`"n10":null` 非法。列表项只能是 `{"refs":["n12"]}`、`{"rest":true}`（可带 `"except":["n12"]`）或有 `ref`、`role` 的新节点。新节点内的可选 `children` 是有序数组，空时省略，元素仅限新定义或 `refs`。完整 full 与 inspect 的节点数组不接受这些指令。
 - 仅允许上述形状。拒绝旧字段 `set/add/remove/replace`、旧式孩子字符串数组、`chain` 差分定义、混合分支、未知字段、重复键、非法 ref、`rest:false`、孤立 `except`、空 `refs` 或 `except`、未声明可空的 `null`。字段在场性须从原始键判断，不能让零值替代验证。JSON 对象键顺序无语义。规范编码固定字段次序及映射遍历顺序，引用数组与孩子数组不得按编号重新排序。
 
@@ -322,13 +324,13 @@ end tree
 再由引擎校验、计量、选择基线并条件提交
 ```
 
-- 在[原提升分支](../../internal/observation/read.go#L201)旁增加独立分支，先检查当前投影，再用当前递归帧持有的完整 P 检查来源。只读既有节点，禁止重投影整棵树、复制完整子树、扫描其他卡片或向设备补取事实。
+- 在[原提升分支](../../../internal/observation/read.go#L201)旁增加独立分支，先检查当前投影，再用当前递归帧持有的完整 P 检查来源。只读既有节点，禁止重投影整棵树、复制完整子树、扫描其他卡片或向设备补取事实。
 - 本地复核预算为每个候选至多 32 个完整节点，含 P。对超出余量的孩子数提前拒绝，不能先压入无界队列。原始空指针、重复 ref 或第 33 个节点都停止本分支。核对成功前不更改标签和孩子，不分配新 ref。每棵树最多线性额外工作，临时空间与该局部上限有关。
-- 规则不匹配只放弃此次新提升。真实候选非法或超额仍走[现有失败路径](../../internal/engine/capture.go#L1366)，不得用旧帧替代。基线计算、[严格小于 80% 的正文门槛](../../internal/engine/capture.go#L945)和[留存与提交重验](../../internal/engine/capture.go#L581)不变。被撤权、取消或超时的工作不得借新增分支发布结果。
+- 规则不匹配只放弃此次新提升。真实候选非法或超额仍走[现有失败路径](../../../internal/engine/capture.go#L1366)，不得用旧帧替代。基线计算、[严格小于 80% 的正文门槛](../../../internal/engine/capture.go#L945)和[留存与提交重验](../../../internal/engine/capture.go#L581)不变。被撤权、取消或超时的工作不得借新增分支发布结果。
 
 ### 5.2 B · 结构完成后统一处理资源名
 
-先按原始字段完成裁剪、包装拍平、纯文字提升、A 判定和短尾提取。将[原有的无条件清空](../../internal/observation/read.go#L213)改为统一判定。此时完成整棵 compact 树的一次后序遍历，在[校验与计量](../../internal/engine/capture.go#L1366)之前返回最终候选。
+先按原始字段完成裁剪、包装拍平、纯文字提升、A 判定和短尾提取。将[原有的无条件清空](../../../internal/observation/read.go#L213)改为统一判定。此时完成整棵 compact 树的一次后序遍历，在[校验与计量](../../../internal/engine/capture.go#L1366)之前返回最终候选。
 
 ```text
 处理当前节点：
@@ -340,7 +342,7 @@ end tree
     返回 有文字 且 当前节点没有自身动作
 ```
 
-即使当前节点已命中，也要访问其他孩子，让所有目标完成各自的判定。只返回一个布尔值，不复制文字或缓存跨帧结论。不得因为清除资源名而再次进行[匿名包装拍平](../../internal/observation/read.go#L21)、[文字叶判定](../../internal/observation/read.go#L280)或 A 的候选检查。使用当前完整树投影出的独立副本，不改原树、已发布对象及基线。
+即使当前节点已命中，也要访问其他孩子，让所有目标完成各自的判定。只返回一个布尔值，不复制文字或缓存跨帧结论。不得因为清除资源名而再次进行[匿名包装拍平](../../../internal/observation/read.go#L21)、[文字叶判定](../../../internal/observation/read.go#L280)或 A 的候选检查。使用当前完整树投影出的独立副本，不改原树、已发布对象及基线。
 
 完整定义中无资源名时省略该字段，适用于 full、更新和新增的每一层。相对指定 full 比较最终投影。原有短名消失时在 `updates` 中交付完整自身定义并省略 `resource`，重新出现时写入本帧短名。若上一份差分清除了短名，而本帧所有自身属性又与同一基线一致，就不再更新该节点。保持显式空串与缺席的区别。不得生成旧式 `set.resource=null`。
 
@@ -375,12 +377,12 @@ end tree
 
 ### 5.5 C · 独立还原、失败与计量
 
-1. **绑定。** 由持有观察 ID 的调用方按 `delta.base` 取同会话、同显示代次的原始 compact full，核实 ID 一致。现行 [ReadApply](../../internal/observation/read_diff.go#L65) 的树参数本身没有 O，不能凭 ref 相似猜基线。没有基线时请求 `observe(full=true)`。不得以最近 O 或上一份 delta 的结果替代。新输入仍须使用当前可用的 ready O。
+1. **绑定。** 由持有观察 ID 的调用方按 `delta.base` 取同会话、同显示代次的原始 compact full，核实 ID 一致。现行 [ReadApply](../../../internal/observation/read_diff.go#L65) 的树参数本身没有 O，不能凭 ref 相似猜基线。没有基线时请求 `observe(full=true)`。不得以最近 O 或上一份 delta 的结果替代。新输入仍须使用当前可用的 ready O。
 2. **分层校验。** 无基线也能检查帧、标记、缩进、对象形状、同层冲突与新定义唯一性。持有 F 后再验角色、成员与归属。`updates` 和独立父块的目标必须存在于 F 且最终存续。`refs` 只能引用 F 中非根节点。`except` 各项唯一、属于此父原直接孩子且不与同层 `refs` 重叠。禁止冲突定义、多次显式接入、无效动作等级、非法几何或状态。解析只生成候选，不碰原始 full。
 3. **构图。** 在独立副本上处理全部自身更新。对每个父块，先收齐本层 `refs` 和 `except`，按 §4.5 展开原有孩子，再按所列位置建立最终边。嵌套新父下的 `refs` 不替外层自动排除。未声明的存续父沿用原序列。即使迁移目标先出现在正文中，也不先删除来源分支。
 4. **校验最终树。** 从原根遍历，仅保留可达节点。原有入边已解除且未接回的旧分支自然消失，重接后代只按最终父级计。拒绝根被引用、双父、重复孩子、循环、未知引用、不可达的新定义或显式声明。原父仍可达却未解除原边时，不得暗中挪走孩子。整体验证后再输出，任一错误均拒绝整份差分，原 F 和其他观察不变。
-5. **还原与选择。** 服务端延续 [ReadDiff 双重核对](../../internal/observation/read_diff.go#L29)，还原后逻辑树与规范 full JSON 字节均须等于 T，再比较配对的 v8 full 与 delta 真实 UTF-8 字节，含块头至 `end tree` 后 LF。严格 `10 × deltaBytes < 8 × fullBytes`，恰好 80% 淘汰。按[既有排序](../../internal/engine/capture.go#L976)取最短，平手先当前基线，再较新 revision。单一候选不能表示、校验或计量失败时继续比较其他合格候选，全部不合格则走合法 full。原观察本身失败或超预算仍报原错误。
-6. **交付。** 保持[基线池](../../docs/architecture.md#L270)的资格、确认入口、强制 full 场景及[条件提交](../../internal/engine/capture.go#L581)。锁外生成和验证，撤权、超期或失去归属的候选不得提交。保留[动作前后比较](../../internal/engine/capture.go#L672)次序，`IsEmpty` 仅检查两个变化集合，空 delta 不自行推导 `unchanged`。保持现有 JSON 回退边界，不能把合法 v8 被误判而回退 JSON 当作正文验收通过。
+5. **还原与选择。** 服务端延续 [ReadDiff 双重核对](../../../internal/observation/read_diff.go#L29)，还原后逻辑树与规范 full JSON 字节均须等于 T，再比较配对的 v8 full 与 delta 真实 UTF-8 字节，含块头至 `end tree` 后 LF。严格 `10 × deltaBytes < 8 × fullBytes`，恰好 80% 淘汰。按[既有排序](../../../internal/engine/capture.go#L976)取最短，平手先当前基线，再较新 revision。单一候选不能表示、校验或计量失败时继续比较其他合格候选，全部不合格则走合法 full。原观察本身失败或超预算仍报原错误。
+6. **交付。** 保持[基线池](../../../docs/architecture.md#L270)的资格、确认入口、强制 full 场景及[条件提交](../../../internal/engine/capture.go#L581)。锁外生成和验证，撤权、超期或失去归属的候选不得提交。保留[动作前后比较](../../../internal/engine/capture.go#L672)次序，`IsEmpty` 仅检查两个变化集合，空 delta 不自行推导 `unchanged`。保持现有 JSON 回退边界，不能把合法 v8 被误判而回退 JSON 当作正文验收通过。
 
 ## 6. 实现方案
 
@@ -388,17 +390,17 @@ end tree
 
 | 文件 | 拟改动 |
 | --- | --- |
-| [read.go](../../internal/observation/read.go#L147)、[doc.go](../../internal/observation/doc.go#L37)，可新增同包 `card_text.go` | 在 `projectCompactNodes` 中调用私有判定函数，返回已核实的标签和唯一 C。复用 `compactKnownDefaultState`、`AnonymousPlain`、`isPlainPassiveTextLeaf` 等现有定义，不给通用谓词放宽条件。 |
-| [read.go](../../internal/observation/read.go#L69) | 在 `ProjectCompactTree` 取得根节点后调用私有后序函数。纯文字提升处移除无条件清空，保留短尾提取。详细投影不调用此函数。 |
-| [read_purification_test.go](../../internal/observation/read_purification_test.go#L74)、[read_bounds_test.go](../../internal/observation/read_bounds_test.go#L123) 和同包专项测试 | 保留[短尾与空串测试](../../internal/observation/read_purification_test.go#L311)，补充 §8.1 的卡片、传播边界、差分、纯折叠及非叶截图过渡。 |
-| [公开数据类型](../../internal/protocol/read_tree.go#L852)、[解码](../../internal/protocol/decode_response.go#L497)、[点击等级](../../internal/protocol/tap_confidence.go#L146) | 公开 `ReadDelta` 改用 `Updates` 和 `Children`，同步 `Validate`、`IsEmpty`、严格编解码及嵌套声明类型。复用完整自身字段校验。用差分专用类型区分更新、引用、继承、新子树，禁止扩宽 full 与 inspect 的 [ReadNode.Children](../../internal/protocol/read_tree.go#L478)。 |
-| [ReadDiff 与 ReadApply](../../internal/observation/read_diff.go#L13) | 直接实现两块算法，移除公开 `ReadSetNode` 路径及五块中间表示。复用索引、属性比较与规范字节核对。另一个[完整树 Delta](../../internal/protocol/node.go#L614) 及其内部 `Diff/Apply` 不作为公开结果或转换层，保留其显式值保护。 |
-| [treetext](../../internal/treetext/encode.go#L19)、[引擎](../../internal/engine/capture.go#L950) | 共用 v8 编码与局部计量，更新块头、排序、缩进、分帧、空差分与切换阈值测试。移除普通树计数依赖与短 base 编码。 |
-| [HTTP](../../internal/httpapi/server.go#L300)、[Go 客户端](../../internal/client/client.go#L589)、[MCP](../../internal/mcp/result_text.go#L2327) | 透传同一对象，覆盖嵌套定义解码、严格契约和三模式。校验 typed 重编码不丢字段，更新[响应成员清单](../../internal/mcp/result_manifest_test.go#L104)。 |
-| [探针](../../scripts/mcp-probe/result_text.go#L37)、[头解析](../../scripts/mcp-probe/checks.go#L1079)、[双通道核对](../../scripts/mcp-probe/tree_body_consistency.go#L93) | 独立解析 v8 整块，直接取完整 base，检查词法、块序、缩进、引用与形状。取消 compact 计数读取和重数，保留 inspect 计数及结束标记。both 模式核对结构化结果、头与规范正文。 |
-| [MCP 指引](../../internal/mcp/schema.go#L225)、[仓库 skill](../../skills/mobile-use/SKILL.md#L20)、[评测](../../eval/mobile_use_eval/scenarios.py#L197) | 按 §6.6 迁移指引和内容摘要。改 T02 同基线连续两份差分、[模拟 full](../../eval/mobile_use_eval/scenarios.py#L313) 和相关离线样本。保留[评测统计的 full/delta 块数](../../eval/mobile_use_eval/oracles.py#L204)。 |
-| [RefIntentActivity.java](../../android-control/test-target/app/src/main/java/com/mobileuse/probe/RefIntentActivity.java#L60) | 在独立测试 APK 增加隔离场景，A 使用已有父子计数和固定合成布局。B 在[测试资源目录](../../android-control/test-target/app/src/main/res/values/)中单独声明 ID，仅在 B 场景使用。旧场景和正式控制 App 的 UI 行为不变。 |
-| [版本源](../../release/versions.json#L2)与生成物、相关正式文档 | 按 §6.5 同步。 |
+| [read.go](../../../internal/observation/read.go#L147)、[doc.go](../../../internal/observation/doc.go#L37)，可新增同包 `card_text.go` | 在 `projectCompactNodes` 中调用私有判定函数，返回已核实的标签和唯一 C。复用 `compactKnownDefaultState`、`AnonymousPlain`、`isPlainPassiveTextLeaf` 等现有定义，不给通用谓词放宽条件。 |
+| [read.go](../../../internal/observation/read.go#L69) | 在 `ProjectCompactTree` 取得根节点后调用私有后序函数。纯文字提升处移除无条件清空，保留短尾提取。详细投影不调用此函数。 |
+| [read_purification_test.go](../../../internal/observation/read_purification_test.go#L74)、[read_bounds_test.go](../../../internal/observation/read_bounds_test.go#L123) 和同包专项测试 | 保留[短尾与空串测试](../../../internal/observation/read_purification_test.go#L311)，补充 §8.1 的卡片、传播边界、差分、纯折叠及非叶截图过渡。 |
+| [公开数据类型（基线 L852）](../../../internal/protocol/read_tree.go)、[解码](../../../internal/protocol/decode_response.go#L497)、[点击等级](../../../internal/protocol/tap_confidence.go#L146) | 公开 `ReadDelta` 改用 `Updates` 和 `Children`，同步 `Validate`、`IsEmpty`、严格编解码及嵌套声明类型。复用完整自身字段校验。用差分专用类型区分更新、引用、继承、新子树，禁止扩宽 full 与 inspect 的 [ReadNode.Children](../../../internal/protocol/read_tree.go#L478)。 |
+| [ReadDiff 与 ReadApply](../../../internal/observation/read_diff.go#L13) | 直接实现两块算法，移除公开 `ReadSetNode` 路径及五块中间表示。复用索引、属性比较与规范字节核对。另一个[完整树 Delta](../../../internal/protocol/node.go#L614) 及其内部 `Diff/Apply` 不作为公开结果或转换层，保留其显式值保护。 |
+| [treetext](../../../internal/treetext/encode.go#L19)、[引擎](../../../internal/engine/capture.go#L950) | 共用 v8 编码与局部计量，更新块头、排序、缩进、分帧、空差分与切换阈值测试。移除普通树计数依赖与短 base 编码。 |
+| [HTTP](../../../internal/httpapi/server.go#L300)、[Go 客户端](../../../internal/client/client.go#L589)、[MCP](../../../internal/mcp/result_text.go#L2327) | 透传同一对象，覆盖嵌套定义解码、严格契约和三模式。校验 typed 重编码不丢字段，更新[响应成员清单](../../../internal/mcp/result_manifest_test.go#L104)。 |
+| [探针](../../../scripts/mcp-probe/result_text.go#L37)、[头解析](../../../scripts/mcp-probe/checks.go#L1079)、[双通道核对](../../../scripts/mcp-probe/tree_body_consistency.go#L93) | 独立解析 v8 整块，直接取完整 base，检查词法、块序、缩进、引用与形状。取消 compact 计数读取和重数，保留 inspect 计数及结束标记。both 模式核对结构化结果、头与规范正文。 |
+| [MCP 指引](../../../internal/mcp/schema.go#L225)、[仓库 skill](../../../skills/mobile-use/SKILL.md#L20)、[评测](../../../eval/mobile_use_eval/scenarios.py#L197) | 按 §6.6 迁移指引和内容摘要。改 T02 同基线连续两份差分、[模拟 full](../../../eval/mobile_use_eval/scenarios.py#L313) 和相关离线样本。保留[评测统计的 full/delta 块数](../../../eval/mobile_use_eval/oracles.py#L204)。 |
+| [RefIntentActivity.java](../../../android-control/test-target/app/src/main/java/com/mobileuse/probe/RefIntentActivity.java#L60) | 在独立测试 APK 增加隔离场景，A 使用已有父子计数和固定合成布局。B 在[测试资源目录](../../../android-control/test-target/app/src/main/res/values)中单独声明 ID，仅在 B 场景使用。旧场景和正式控制 App 的 UI 行为不变。 |
+| [版本源](../../../release/versions.json#L2)与生成物、相关正式文档 | 按 §6.5 同步。 |
 
 ### 6.2 配置与取值
 
@@ -422,27 +424,27 @@ A、B 固定在投影层，C 固定在公开差分与编码层。无新开关、
 | 不变式 | 处理 |
 | --- | --- |
 | 唯一权威、工作位、STOP | 只做锁外的纯投影，无新等待或第二份状态。沿用原 O/P 接纳、一次消费、派发、撤权及迟到候选拒绝流程。 |
-| 输入和补看 | 卡片标签不授予点击，不将 C 的点击归给 P。重验继续使用完整树、原采集和来源映射。原 O 的 [inspect 子树](../../internal/engine/inspect.go#L140) 保留原始结构，拒绝凭新标签猜测子按钮用途。 |
-| 截图 | [折叠判定](../../internal/observation/snap.go#L97)要求 compact 叶。保留 C 时 P 仍为非叶，沿用原矩形。子按钮出入屏导致任一帧转为纯折叠叶时遵守[原严格重验](../../internal/engine/snap_strict.go#L162)，不将父标签提升等同于折叠扩框。 |
-| 差分 | 按指定 full 独立 [ReadDiff 和 ReadApply](../../internal/observation/read_diff.go#L13)。完整行遵循完整节点默认值。区分未声明父与显式空列表。若 P 仍是 `button`，独立子按钮出现或消失可参与结构差分。若同 ref 切换角色，淘汰该基线。不得用自身更新绕过角色限制或强制空 delta。 |
-| 资源名 | [inspect 搜索](../../internal/engine/inspect.go#L295)与详细树仍使用原始公开字段。两帧仅有被省略的资源名不同且其他条件相同时，compact 可相同，完整树仍不同，常规动作可能得到 [detail_only](../../docs/interface.md#L643)。反过来，文字变化使短名出现或消失时，[比较器](../../internal/observation/read.go#L678)仍检查该差异，不能按微小文字变化豁免。 |
-| 比较与状态 | [等待条件](../../internal/engine/wait_content.go#L26)仍基于完整树。提升后动态角标可能成为整个按钮的标签变动，不再满足[微小被动文字例外](../../internal/observation/read.go#L663)，会影响[视觉比较资格](../../internal/engine/visual_change.go#L176)。不额外放宽资格，动作结果独立判定。 |
+| 输入和补看 | 卡片标签不授予点击，不将 C 的点击归给 P。重验继续使用完整树、原采集和来源映射。原 O 的 [inspect 子树](../../../internal/engine/inspect.go#L140) 保留原始结构，拒绝凭新标签猜测子按钮用途。 |
+| 截图 | [折叠判定](../../../internal/observation/snap.go#L97)要求 compact 叶。保留 C 时 P 仍为非叶，沿用原矩形。子按钮出入屏导致任一帧转为纯折叠叶时遵守[原严格重验](../../../internal/engine/snap_strict.go#L162)，不将父标签提升等同于折叠扩框。 |
+| 差分 | 按指定 full 独立 [ReadDiff 和 ReadApply](../../../internal/observation/read_diff.go#L13)。完整行遵循完整节点默认值。区分未声明父与显式空列表。若 P 仍是 `button`，独立子按钮出现或消失可参与结构差分。若同 ref 切换角色，淘汰该基线。不得用自身更新绕过角色限制或强制空 delta。 |
+| 资源名 | [inspect 搜索](../../../internal/engine/inspect.go#L295)与详细树仍使用原始公开字段。两帧仅有被省略的资源名不同且其他条件相同时，compact 可相同，完整树仍不同，常规动作可能得到 [detail_only](../../../docs/interface.md#L643)。反过来，文字变化使短名出现或消失时，[比较器](../../../internal/observation/read.go#L678)仍检查该差异，不能按微小文字变化豁免。 |
+| 比较与状态 | [等待条件](../../../internal/engine/wait_content.go#L26)仍基于完整树。提升后动态角标可能成为整个按钮的标签变动，不再满足[微小被动文字例外](../../../internal/observation/read.go#L663)，会影响[视觉比较资格](../../../internal/engine/visual_change.go#L176)。不额外放宽资格，动作结果独立判定。 |
 
 ### 6.5 契约与文档影响
 
-这是一次不兼容的公开契约升级。按[发布规范](../../docs/release.md#L35)，建议 `0.89.0 / 64 / 95 → 0.90.0 / 65 / 96`。普通树改为 `tree v8`，外层 `result v4`、`inspect v4`、`shell v2` 不动。14 个工具和入参不变。只手改 [版本源](../../release/versions.json#L2)，`source_commit` 取实施时冻结基线短哈希，若基线不变则为 `b7c14df`。运行 `./scripts/generate-version.ps1` 和 `./scripts/generate-version.ps1 -Check`。
+这是一次不兼容的公开契约升级。按[发布规范](../../../docs/release.md#L35)，建议 `0.89.0 / 64 / 95 → 0.90.0 / 65 / 96`。普通树改为 `tree v8`，外层 `result v4`、`inspect v4`、`shell v2` 不动。14 个工具和入参不变。只手改 [版本源](../../../release/versions.json#L2)，`source_commit` 取实施时冻结基线短哈希，若基线不变则为 `b7c14df`。运行 `./scripts/generate-version.ps1` 和 `./scripts/generate-version.ps1 -Check`。
 
 旧共同契约的普通调用按现行规则拒绝，独立 STOP 不变。升级 HTTP 与控制同步双方、Go 客户端、MCP 和探针，消费端按版本解析，拒绝把五块当作空差分。不增协议协商。切换后取得新 full，清除旧协议基线。消费端保留仍可能被引用的同契约 full，不以最新 delta 覆写。历史验证记录与归档提案保留原版本。
 
-- 同步 [architecture](../../docs/architecture.md#L270)、[interface](../../docs/interface.md#L724)、[client](../../docs/client.md#L29)、[mcp](../../docs/mcp.md#L296)、[integration](../../docs/integration.md#L148) 的投影顺序、资源名、动作等级、基线、JSON、正文、完整性与恢复示例。用同一个例子对照最终树。删除现行指引中的短 base、计数和字段补丁语义。
-- 核对 [release](../../docs/release.md#L40)、[control-protocol](../../docs/control-protocol.md#L5)、[maintenance-evidence](../../docs/maintenance-evidence.md)、[benchmark](../../docs/benchmark.md)、[quickstart](../../docs/quickstart.md)、[runbook](../../docs/runbook.md) 和 [英文 README](../../README.md#L176)、[中文 README](../../README.zh-CN.md#L176)。仅更新受影响的内容，包括版本、示例和同一基线回归示意。
-- [工程约束第 7 条](../../AGENTS.md#L27)仍保护存续的内部 `delta.set`，不把旧规则套到新公开完整行上。实施时若需澄清工程规范的适用范围，按[规范流程](../process.md#L42)同步工程约束与流程并在决策记录说明，不能静默削弱现有校验。
+- 同步 [architecture](../../../docs/architecture.md#L270)、[interface](../../../docs/interface.md#L724)、[client](../../../docs/client.md#L29)、[mcp](../../../docs/mcp.md#L296)、[integration](../../../docs/integration.md#L148) 的投影顺序、资源名、动作等级、基线、JSON、正文、完整性与恢复示例。用同一个例子对照最终树。删除现行指引中的短 base、计数和字段补丁语义。
+- 核对 [release](../../../docs/release.md#L40)、[control-protocol](../../../docs/control-protocol.md#L5)、[maintenance-evidence](../../../docs/maintenance-evidence.md)、[benchmark](../../../docs/benchmark.md)、[quickstart](../../../docs/quickstart.md)、[runbook](../../../docs/runbook.md) 和 [英文 README](../../../README.md#L176)、[中文 README](../../../README.zh-CN.md#L176)。仅更新受影响的内容，包括版本、示例和同一基线回归示意。
+- [工程约束第 7 条](../../../AGENTS.md#L27)仍保护存续的内部 `delta.set`，不把旧规则套到新公开完整行上。实施时若需澄清工程规范的适用范围，按[规范流程](../../process.md#L42)同步工程约束与流程并在决策记录说明，不能静默削弱现有校验。
 
 ### 6.6 C · 给 Agent 的 MCP 指引与 skill
 
 两份英文指引必须与编码器同一实现提交交付。只读 MCP 指引就能独立读树，skill 用场景帮助选择当前目标。对 A、B 保留父子独立操作的提示，无字目标不能从父标题推断用途。资源名可能省略，需要细节仍在同 O 使用 `inspect`。
 
-**服务指引。** 重写 [callerGuide](../../internal/mcp/schema.go#L225) 中的节点默认值、更新和基线段，删除旧五块读法（`~`、`+`、`-`、`children` 整表、`=`）、`base=_72` 和“缺失点击等级沿用旧值”的说法。复核 [observe](../../internal/mcp/schema.go#L344) 与 [wait_for](../../internal/mcp/schema.go#L485) 的 full 说明，保留 P 强制 full、等待和动作证据边界。以下为建议替换的核心读法，最终英语措辞与测试同步收敛。
+**服务指引。** 重写 [callerGuide](../../../internal/mcp/schema.go#L225) 中的节点默认值、更新和基线段，删除旧五块读法（`~`、`+`、`-`、`children` 整表、`=`）、`base=_72` 和“缺失点击等级沿用旧值”的说法。复核 [observe](../../../internal/mcp/schema.go#L344) 与 [wait_for](../../../internal/mcp/schema.go#L485) 的 full 说明，保留 P 强制 full、等待和动作证据边界。以下为建议替换的核心读法，最终英语措辞与测试同步收敛。
 
 ```text
 Read each delta independently against the full O named by base. Never stack deltas.
@@ -456,7 +458,7 @@ An empty delta matches its named full. Check end tree and end result before acti
 A card and its child can be separate targets. If the child is unlabeled or a resource name is missing, use inspect on that O to check the target.
 ```
 
-**仓库 skill。** 替换 [§2 前三段](../../skills/mobile-use/SKILL.md#L22)，保留 Ava 的同基线示例、目标消歧、阻挡和最新 O。下列英文替换稿按原文件其余内容不变推算为 14,977 B（LF），实施时以实测为准。不要向现有正文直接追加长篇规范。
+**仓库 skill。** 替换 [§2 前三段](../../../skills/mobile-use/SKILL.md#L22)，保留 Ava 的同基线示例、目标消歧、阻挡和最新 O。下列英文替换稿按原文件其余内容不变推算为 14,977 B（LF），实施时以实测为准。不要向现有正文直接追加长篇规范。
 
 ````text
 With tap, omitted `tap_confidence` means `native` (reported clickable). `declared` is app-advertised, `inferred` layout-based. No tap means no grade. All three grades allow bubbling. Check the effect before retrying.
@@ -468,7 +470,7 @@ Apply each delta to its named full. If one renames Ava to Ben and the next on th
 `updates` rows replace all own fields. Keep children unless `children` gives a final list. `[]` clears it. New rows there add nodes. `refs` reuses nodes even under new parents. `rest` keeps unlisted children in order. `rest - n12` also excludes n12.
 ````
 
-**验收必须分开。** [发现内容摘要](../../internal/mcp/discovery_test.go#L16)覆盖 Server Instructions 与目录快照，[输入结构摘要](../../internal/mcp/schema_slimming_test.go#L13)保护请求结构，[发行目录指纹](../../internal/mcp/catalog.go#L48)覆盖工具名称、描述和输入 schema。只改指引和 skill 不一定改变发行指纹，按实际目录复算并比对两份清单。skill 另验 [LF 摘要、大小与示例](../../internal/mcp/skill_test.go#L16)，先核语义再更新摘要。[宿主安装副本](../../docs/integration.md#L83)需另行刷新，仓库交付不代表各宿主已重载。
+**验收必须分开。** [发现内容摘要](../../../internal/mcp/discovery_test.go#L16)覆盖 Server Instructions 与目录快照，[输入结构摘要](../../../internal/mcp/schema_slimming_test.go#L13)保护请求结构，[发行目录指纹](../../../internal/mcp/catalog.go#L48)覆盖工具名称、描述和输入 schema。只改指引和 skill 不一定改变发行指纹，按实际目录复算并比对两份清单。skill 另验 [LF 摘要、大小与示例](../../../internal/mcp/skill_test.go#L16)，先核语义再更新摘要。[宿主安装副本](../../../docs/integration.md#L83)需另行刷新，仓库交付不代表各宿主已重载。
 
 ## 7. 预期效果与能力边界
 
@@ -500,7 +502,7 @@ C 让 Agent 在更新行直接读到操作能力与标签，避免尾部追加�
 
 A 每个具备候选形状的父节点最多额外核对 32 个原节点和 4 个文字框。B 单独遍历一次最终投影，时间与节点数及扫描的文字总长成正比，额外栈空间与树深成正比。无设备往返和持久索引。精简后调用方若需单独的文字编号，可能多一次补看。具体 CPU、内存、字节和 token 收益不能从一屏推及其他应用。
 
-C 对每份候选按两棵树的节点、边和字段字节建索引、生成与还原，按 ref 规范排序另计 O(k log k)，k 为有变化的既有目标数。局部继承选择按 §5.4 线性扫描，额外内存与树、声明和编码字节规模成正比。沿用[至多五份基线](../../internal/engine/capture.go#L438)和现有[公开 full 与快照预算](../../internal/engine/capture.go#L1366)。以大样本测算 CPU、分配、JSON 与正文大小，区分 [HTTP 交付预留](../../internal/httpapi/delivery.go#L19)和[客户端整包上限](../../internal/client/client.go#L34)，不把 256 KiB 预留当作新的 delta 限额。
+C 对每份候选按两棵树的节点、边和字段字节建索引、生成与还原，按 ref 规范排序另计 O(k log k)，k 为有变化的既有目标数。局部继承选择按 §5.4 线性扫描，额外内存与树、声明和编码字节规模成正比。沿用[至多五份基线](../../../internal/engine/capture.go#L438)和现有[公开 full 与快照预算](../../../internal/engine/capture.go#L1366)。以大样本测算 CPU、分配、JSON 与正文大小，区分 [HTTP 交付预留](../../../internal/httpapi/delivery.go#L19)和[客户端整包上限](../../../internal/client/client.go#L34)，不把 256 KiB 预留当作新的 delta 限额。
 
 ## 8. 验证计划
 
@@ -544,10 +546,10 @@ B 单项对照固定 A 的处理，不引入产品开关。扣除 `resource` 后
 | 基线与预算 | F→D1，F→D2 只改其他节点，应恢复 D1 改过的原值。覆盖备用基线、ID 不同但 ref 相同、缺基线、跨版本、换角色、强制 full、空差分下的三种 `tree_change` 场景。实编 UTF-8 恰等于 80%、低于与高于门槛，复核平手及迟到提交。 |
 | 生成与性能 | 小列表穷举顺序和继承位置，断言选择、成本和实际正文相符。长列表纯追加不得重复旧编号。测长标签、密集更新、交错引用、深嵌套、近预算和多基线的耗时、分配与双通道大小。 |
 | 接入与探针 | HTTP 和 Go 往返，MCP text、structured、both 三模式一致。模拟正文中间丢行但尾标完好，both 必须检出与结构化结果的偏差。测试完整头提取不再依赖 ` changes=`，合法 v8 不进入 JSON 兜底，旧契约拒绝。 |
-| 启动指引与 skill | [schema_test](../../internal/mcp/schema_test.go#L45)、[catalog_test](../../internal/mcp/catalog_test.go#L38)、[skill_test](../../internal/mcp/skill_test.go#L22) 断言新规则必备、旧规则消失。核验发现内容和 skill 两个摘要，输入结构摘要不变。skill 保持英文、14 工具、唯一可解码 act JSON 示例、原始 ≤16,384 B、LF ≤15,000 B。 |
-| 调用方理解 | 更新 [T02](../../eval/tests/test_transfer.py#L47)、[oracle](../../eval/tests/test_oracles.py#L471)、[report](../../eval/tests/test_report.py#L56) 和对应模拟输出。在同一 full 的两次差分中，后一次只更新标题，既有正确目标应恢复。增加换父、默认值恢复与清空的离线对照。断言统计仍按块，不以内容计数。 |
+| 启动指引与 skill | [schema_test](../../../internal/mcp/schema_test.go#L45)、[catalog_test](../../../internal/mcp/catalog_test.go#L38)、[skill_test](../../../internal/mcp/skill_test.go#L22) 断言新规则必备、旧规则消失。核验发现内容和 skill 两个摘要，输入结构摘要不变。skill 保持英文、14 工具、唯一可解码 act JSON 示例、原始 ≤16,384 B、LF ≤15,000 B。 |
+| 调用方理解 | 更新 [T02](../../../eval/tests/test_transfer.py#L47)、[oracle](../../../eval/tests/test_oracles.py#L471)、[report](../../../eval/tests/test_report.py#L56) 和对应模拟输出。在同一 full 的两次差分中，后一次只更新标题，既有正确目标应恢复。增加换父、默认值恢复与清空的离线对照。断言统计仍按块，不以内容计数。 |
 
-先跑定向用例和反向对照。执行[离线评测测试](../../docs/benchmark.md#L289)中受影响的用例，记录实际命令。代码及正式文档收敛后由主代理集中执行 `./scripts/test-nonengine.ps1` 与 `./scripts/test-engine.ps1`。核验版本、`GOEXPERIMENT=jsonv2` 下的 `go run ./scripts/toolcatalog`、改动包静态检查和目标架构构建。失败先归因再定向验证。
+先跑定向用例和反向对照。执行[离线评测测试](../../../docs/benchmark.md#L289)中受影响的用例，记录实际命令。代码及正式文档收敛后由主代理集中执行 `./scripts/test-nonengine.ps1` 与 `./scripts/test-engine.ps1`。核验版本、`GOEXPERIMENT=jsonv2` 下的 `go run ./scripts/toolcatalog`、改动包静态检查和目标架构构建。失败先归因再定向验证。
 
 ### 8.2 实机/系统级
 
@@ -555,19 +557,19 @@ B 单项对照固定 A 的处理，不引入产品开关。扣除 `resource` 后
 
 1. **同源构建及交付。** 在干净实现提交执行 `./scripts/build-release.ps1`、`./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json`、`./scripts/build-host-tools.ps1` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`。核对双清单的源码、干净状态、版本、契约、目录指纹和产物，核对 APK 签名及载荷，记录 Windows `build/mcp-probe.exe` 替换前后哈希。
 2. **覆盖安装。** 先核对 `adb devices -l`、`adb forward --list`、设备归属及会话，妥善结束测试会话。清单核验通过后执行 `adb -s $serial install -r build/release/control.apk`，同签名覆盖含手机 HTTP MCP 的单个正式 APK，保留 App 私有数据。打开控制 App，检查授权、STOP、版本、虚拟屏及准入。另用 `./scripts/build-probe.ps1 -Isolated` 构建合成测试靶，核对包名和签名后覆盖测试靶，不计入正式交付。
-3. **独立验证。** 确认空闲后在选定设备建立主机 `18881 → 18880` 和 `18883 → 18882` 两条转发，每次接入前核对归属。按 [AGENTS.md 第 26 条](../../AGENTS.md)获取对应设备密钥，仓库外私有临时配置用后删除。按[运行说明](../../docs/runbook.md#L75)用新探针独立进程运行下述命令。检查 HTTP、手机 MCP 协议、指引、目录、清单及会话闭环。
+3. **独立验证。** 确认空闲后在选定设备建立主机 `18881 → 18880` 和 `18883 → 18882` 两条转发，每次接入前核对归属。按 [AGENTS.md 第 26 条](../../../AGENTS.md)获取对应设备密钥，仓库外私有临时配置用后删除。按[运行说明](../../../docs/runbook.md#L75)用新探针独立进程运行下述命令。检查 HTTP、手机 MCP 协议、指引、目录、清单及会话闭环。
 
 ```powershell
 ./build/mcp-probe.exe -transport http-remote -config '<仓库外私有配置路径>' -manifest build/release/manifest.json -manifest build/host-tools-manifest.json -suite smoke -result-mode both
 ```
 
-4. **最小行为闭环。** 另开虚拟会话，核实 `com.mobileuse.probe` 的测试任务归属及显示。仅在测试屏通过受管命令进入新增场景，观察确认前台。复用[独立计数](../../android-control/test-target/app/src/main/java/com/mobileuse/probe/RefIntentActivity.java#L14)，在卡片外显示父子计数。正例以无资源、无描述的封面图、父卡、角按钮和有文字的普通叶构成。另设双按钮与标题旁按钮反例。优先用详细树核对实际角色、默认状态、有效矩形和独立动作，夹具不符必须修正夹具并复验，不以缺失目标冒充通过。
-5. HTTP 与手机 MCP `both` 分别取 full，用同 O 的 `inspect` 核对结构。正例只保留父子两行，原文字均可补看，反例零误合并。使用单独的稳定场景，强制取得 MCP full F，不在此期间发布其他观察。以 `observe(reference=F, full=false)` [确认基线](../../internal/engine/observe.go#L78)，要求 `base` 等于 F 的完整 ID、JSON 省略 `updates` 与 `children`、正文头与 `end tree` 间只有一个空行，并核对新 O 可用。
+4. **最小行为闭环。** 另开虚拟会话，核实 `com.mobileuse.probe` 的测试任务归属及显示。仅在测试屏通过受管命令进入新增场景，观察确认前台。复用[独立计数](../../../android-control/test-target/app/src/main/java/com/mobileuse/probe/RefIntentActivity.java#L14)，在卡片外显示父子计数。正例以无资源、无描述的封面图、父卡、角按钮和有文字的普通叶构成。另设双按钮与标题旁按钮反例。优先用详细树核对实际角色、默认状态、有效矩形和独立动作，夹具不符必须修正夹具并复验，不以缺失目标冒充通过。
+5. HTTP 与手机 MCP `both` 分别取 full，用同 O 的 `inspect` 核对结构。正例只保留父子两行，原文字均可补看，反例零误合并。使用单独的稳定场景，强制取得 MCP full F，不在此期间发布其他观察。以 `observe(reference=F, full=false)` [确认基线](../../../internal/engine/observe.go#L78)，要求 `base` 等于 F 的完整 ID、JSON 省略 `updates` 与 `children`、正文头与 `end tree` 间只有一个空行，并核对新 O 可用。
 6. 用最新 ready O 和动态取得的 ref 依次点击父、子，各用新 P，要求两次 `executed`，外部计数严格为 `(0,0) → (1,0) → (1,1)`，其他计数不变。由实际返回的 `base` 独立还原每份 delta，不将后一份叠加在前一份上。固定场景须取得空差分和至少一份含计数变化的非空差分，分别验证正文及结构化结果。意外 full 不能当成差分通过，单列点击效果与差分缺证，先排查场景变化、基线选择与预算。不得依靠重复点击碰结果。
 7. **B 的独立场景。** 并排设置两组有不同资源 ID、无自身文字的两层可点容器。外层只有内层一个孩子。内层有一段被动文字和一个独立的“操作”按钮。两组文字分别为“城市漫步”和“03:42”。另设只有被动文字“28”的带 ID 可点容器。用详细树先核实所有 ID、动作和实际结构，再分别核对 HTTP 与手机 MCP `both` 的 full 及各自同 O 的 `inspect`。第一组只省内层，第二组两层均保留，独立按钮均可定位。最后一个容器提升为按钮并保留短名。动态显隐和精确字段差分另由单元用例验证。
 
 8. **C 的独立场景。** 在测试靶另设足够多的稳定可见同级项、固定位置的控制按钮和可切换的末项。让父层在 compact 中可定位，避免被拍平。初态取得并确认新的 full F。第一次操作同时选中既有项并在末尾增加一组含独立按钮的孩子，第二次恢复选中项的初始状态且保留新增组。每次使用最新 ready O、动态 ref 和新 P。固定布局要求两份 delta 均指向 F。第一份应有 `updates` 和 `children`，两份均应只用 `rest` 继承旧孩子并定义新增组，第二份不再携带已恢复项的更新。按原 F 各自还原，核实无重复追加、状态恢复、可在最新 O 找到新增目标。保号或布局不符先定位夹具和算法，不能把换号后的新增当作状态更新。
-9. **通道与指引。** 在独立场景通过手机 MCP `both` 逐项核对文字和结构。受控复位后经 HTTP 单独取得各自的 full 与非空差分，按各自实际 ID 比较预期结果，不跨会话共用 ref。验证完整 base、两个 compact 头无计数、`inspect v4` 保留计数。核对[发现与兼容初始化](../../scripts/mcp-probe/checks.go#L260)的实际指引一致，均含新版语义。核验[目录与双清单](../../scripts/mcp-probe/catalog.go#L653)。报告仓库 skill 校验和宿主副本状态，不能用探针通过推断宿主已更新。
+9. **通道与指引。** 在独立场景通过手机 MCP `both` 逐项核对文字和结构。受控复位后经 HTTP 单独取得各自的 full 与非空差分，按各自实际 ID 比较预期结果，不跨会话共用 ref。验证完整 base、两个 compact 头无计数、`inspect v4` 保留计数。核对[发现与兼容初始化](../../../scripts/mcp-probe/checks.go#L260)的实际指引一致，均含新版语义。核验[目录与双清单](../../../scripts/mcp-probe/catalog.go#L653)。报告仓库 skill 校验和宿主副本状态，不能用探针通过推断宿主已更新。
 
 验证完成后 `end`、`status` 核对会话与收尾，清除本次配置及转发。
 
@@ -609,7 +611,30 @@ B 与 A 的衔接已通过独立只读审阅，无修订项。审阅范围包括
 2. 先用 §4 的合成样本固定两通道期望与错误样本。实现 A、B 投影与 C 的公开类型、生成和还原，切换 v8 编码、引擎计量及消费端。核对旧公开五块已退出、新投影不改变输入授权。完成定向测试、反向对照和离线评测。同步准备三类实机场景。
 3. 同步 MCP 英文指引、工具说明、仓库 skill、双语示例及测试，分开核验摘要与目录。更新唯一版本源并生成，核验版本与指纹，同步正式文档。独立只读文档审计收敛至 clean 后，由主代理集中运行两份全量脚本，记录结果。先提交实现、文档和状态不变的提案原稿。
 4. 主代理从同一干净实现提交构建并核验手机及 Windows 清单。替换 Windows 探针，同签名覆盖安装含手机 HTTP MCP 的单 APK，保留数据。经双端口转发用新探针独立验证，再完成卡片正反例及父子点击、资源名、空与非空差分、尾部追加、同基线恢复、指引和收尾。依赖方配置、skill 副本刷新和重连由用户处理。
-5. 按[流程](../process.md)另行归档。移入 `implemented/`，重写相对链接，写入实现提交和 §11 的落点、偏差、未执行原因与审阅取舍。补验证记录，仅在结论变化时更新状态，单独提交。
+5. 按[流程](../../process.md)另行归档。移入 `implemented/`，重写相对链接，写入实现提交和 §11 的落点、偏差、未执行原因与审阅取舍。补验证记录，仅在结论变化时更新状态，单独提交。
+
+## 11. 实现结果
+
+### 11.1 已落地
+
+| 提案条目 | 实现提交 `d49ebf7` 的落点与结果 |
+| --- | --- |
+| §4.1–4.3、§5.1 卡片文字 | [card_text.go](../../../internal/observation/card_text.go) 的 `compactCardText`、`cardProof.check`、`cardProof.layout` 复核完整子树、原父路径、唯一原生点击叶和封面几何，最多检查 32 个原节点。[read.go](../../../internal/observation/read.go) 的 `projectCompactNodes` 按序提升文字，保留父子两个 ref 和点击等级。未命中沿用原投影。 |
+| §4.4、§5.2 资源名 | [read.go](../../../internal/observation/read.go) 的 `ProjectCompactTree` 在结构完成后调用 `omitNamedResources`。`resourceNameEvidence` 逐段检查标签和提示中的 Unicode 字母与十进制数字。动作截断向上传播，数字按钮保留短名，补看仍提供原名。 |
+| §4.5–4.7 两块差分 | [read_delta.go](../../../internal/protocol/read_delta.go) 的 `ReadDelta.Validate`、`MarshalJSONTo`、`UnmarshalJSONFrom` 与 `ReadChild` 约束完整更新行及最终列表。新增定义、引用和继承分开编码。内部 `delta.set` 仍保留三态。[encode.go](../../../internal/treetext/encode.go) 的 `EncodeFull`、`EncodeDelta`、`writeChildren` 输出无计数的 v8 树块和完整 base。 |
+| §5.3–5.5 独立还原及成本 | [read_diff.go](../../../internal/observation/read_diff.go) 的 `ReadDiff`、`readRest`、`readList`、`ReadApply` 按指定 full 生成和还原，检查图、角色、逻辑树及规范字节。[capture.go](../../../internal/engine/capture.go) 的 `treeTextBaselineDelta` 和 `sortBaselineDeltaCandidates` 沿用实际正文严格小于 80% 的门槛和基线平手规则。 |
+| §6 接入、指引与版本 | [schema.go](../../../internal/mcp/schema.go) 的 `ServerInstructions`、[仓库 skill](../../../skills/mobile-use/SKILL.md)、[探针](../../../scripts/mcp-probe/tree_body_consistency.go) 的 `checkTreeBodyAgainstStructured`、[离线场景](../../../eval/mobile_use_eval/scenarios.py) 的 `Scene.initial` 与 `Scene.publish` 同步 v8。HTTP、Go 客户端及 MCP 覆盖新旧边界。[唯一版本源](../../../release/versions.json) 生成 `0.90.0 / 65 / 96`，同步 11 份正式文档与两份 README。14 个工具及请求结构不变。 |
+| §8 验证与交付 | [引擎回归](../../../internal/engine/compact_presentation_test.go) 覆盖输入、严格截图、角色变化、补看与视觉比较。[测试靶](../../../android-control/test-target/app/src/main/java/com/mobileuse/probe/RefIntentActivity.java) 的 `coverCard`、`resourcePair` 和 `deltaList` 支持三组实测。OnePlus 同签名覆盖安装、新 Windows 探针独立接入、手机 MCP 和 HTTP 各自复位验证均完成。数据与证明范围见[验证记录](../../verification/compact-tree-presentation.md)。 |
+
+### 11.2 与提案不同或未执行
+
+| 事项 | 结论与理由 |
+| --- | --- |
+| §5.4 局部成本 | 每个最大递增段只扫描一次，直接累计引用字节并扣除左右残行开销，省去单独的前缀和数组。排除项只计一次，仅构造胜出列表。穷举真实正文验证同长优先显式列表、继承同长取靠前段。 |
+| 审阅意见 | 采纳 §9.2 三项澄清，原始父链能区分操作条，非法树与合法反例需分别断言，意外 full 不能证明 delta。采纳独立实现审查的无基线冲突检查，避免正文与 JSON 接受范围不同。采纳文档审计的两项修正，限定 `detail_only` 及图片、包装节点的裁剪条件。理由均已反馈，独立文档复检 clean。 |
+| 验证中的修正 | 全量非引擎脚本暴露旧断言将内部字段差分规则用于公开完整行，修正测试后仅重跑观察包。实机计数标签变化可能换 ref，改为核对完整还原结果与父子目标，不限定计数变化必须由 `updates` 表达。未调整 A、B、C 的判据。 |
+| §8 证据边界 | 产品代码穷举 2,364 个小列表变化序列，另测 1,500 项追加。§8.1 的 125,663 个序列是独立设计推演，未按该规模重跑产品编码器。性能数据取自主机合成树，未做手机性能推断。实机限 OnePlus 合成页，未操作业务应用。 |
+| 外部依赖 | 按 §10 分工，未执行宿主 skill 覆盖、依赖 Agent 配置变更或重连。宿主副本摘要与仓库不同，磁盘替换与独立进程通过均不证明依赖方已切换。 |
 
 ---
 
