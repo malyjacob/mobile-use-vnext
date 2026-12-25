@@ -614,6 +614,14 @@ public final class MainActivity extends Activity {
         }
     }
 
+    // Some Android 16 builds still deliver both gestures and keys via the legacy callback.
+    // Use exactly the same guard as predictive back. Home and native dialogs stay with Android.
+    @SuppressWarnings("deprecation")
+    @Override public void onBackPressed() {
+        if (backRegistered && sendControlUi("back", "")) return;
+        super.onBackPressed();
+    }
+
     private void unregisterBackCallback() {
         if (backRegistered) {
             getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(webBack);
