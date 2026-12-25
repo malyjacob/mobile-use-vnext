@@ -66,6 +66,7 @@ final class SelfDeploySupervisor {
 
     private volatile SelfDeployStatus status = SelfDeployStatus.inactive();
     private volatile boolean stopped;
+    private volatile boolean installPaused;
     private volatile boolean rotating;
     private volatile boolean rotationRestartPending;
     private volatile boolean rotationFailed;
@@ -314,7 +315,56 @@ final class SelfDeploySupervisor {
         }
     }
 
+    // All transitions run on the same queue as the watchdog and process start.
+    void pauseForInstall(String expected, java.util.function.Consumer<Boolean> done) {
+        enqueue(() -> {
+            boolean valid = !stopped && !rotating && !installPaused && callbacks.backgroundWanted()
+                    && live(service) && expected.equals(service.instance) && live(mcp);
+            if (valid) installPaused = true;
+            done.accept(valid);
+        });
+    }
+
+    private static boolean live(RoleProcess role) {
+        return role != null && SelfDeployStatus.ROLE_RUNNING.equals(role.state)
+                && role.process != null && role.process.isAlive();
+    }
+
+    void stopForInstall(String expected, java.util.function.Consumer<Boolean> done) {
+        enqueue(() -> {
+            boolean confirmed = false;
+            try {
+                if (installPaused && !stopped && live(service) && expected.equals(service.instance)
+                        && live(mcp) && stopRole(mcp, 3000L)
+                        && !stopped && live(service) && stopRole(service, 6000L)) {
+                    confirmed = true;
+                }
+            } finally {
+                publishStatus();
+                done.accept(confirmed);
+            }
+        });
+    }
+
+    boolean installProcessGone(String instance) {
+        RoleProcess role = service;
+        Process process = role == null ? null : role.process;
+        return installPaused && (process == null || !process.isAlive() || !instance.equals(role.instance));
+    }
+
+    void resumeAfterInstall() {
+        enqueue(() -> {
+            for (RoleProcess role : new RoleProcess[]{service, mcp}) {
+                if (installPaused && role != null && "stop_timeout".equals(role.fault))
+                    role.retryAfterInstallExit = true;
+            }
+            installPaused = false;
+            tickSafely();
+        });
+    }
+
     private void tick(long requestedGeneration) {
+        if (installPaused) return;
         if (stopped || !isCurrent(requestedGeneration) || !callbacks.backgroundWanted()) {
             return;
         }
@@ -433,6 +483,12 @@ final class SelfDeploySupervisor {
             int exitCode = exitCodeOf(role.process);
             closeRoleStreams(role);
             role.process = null;
+            if (role.retryAfterInstallExit) {
+                role.retryAfterInstallExit = false;
+                resetRole(role);
+                publishStatus();
+                return;
+            }
             if (SelfDeployStatus.ROLE_RUNNING.equals(role.state)
                     || SelfDeployStatus.ROLE_STARTING.equals(role.state)) {
                 handleFailure(role, exitCode, null);
@@ -463,6 +519,7 @@ final class SelfDeploySupervisor {
     }
 
     private void startRole(final RoleProcess role, final long requestedGeneration) {
+        if (installPaused) return;
         if (stopped || !isCurrent(requestedGeneration) || !callbacks.backgroundWanted()) {
             return;
         }
@@ -548,6 +605,7 @@ final class SelfDeploySupervisor {
                 }
                 return;
             }
+            role.instance = receiptInstance;
             role.state = SelfDeployStatus.ROLE_RUNNING;
             role.fault = null;
             role.readySince = SystemClock.elapsedRealtime();
@@ -944,6 +1002,8 @@ final class SelfDeploySupervisor {
         final String role;
         final String executable;
         final File configFile;
+        boolean retryAfterInstallExit;
+        volatile String instance;
         volatile Process process;
         volatile OutputStream stdin;
         volatile String state = SelfDeployStatus.ROLE_STOPPED;

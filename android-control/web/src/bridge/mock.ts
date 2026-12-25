@@ -1,4 +1,4 @@
-import type { MessageDetail, MessagesPayload, ScreenMode, SelfDeploy, Snapshot, ThemeMode } from './types';
+import type { MessageDetail, MessagesPayload, ScreenMode, SelfDeploy, Snapshot, ThemeMode, UpdatePage, UpdateView } from './types';
 
 const display = { displayId: 12, width: 1080, height: 2400, densityDpi: 420, rotation: 0, generation: '8f0b2e2e-1a2b-4c3d-8e9f' };
 const DEV_ACCESS_TOKEN = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
@@ -153,6 +153,40 @@ export function installMock() {
   const counts = () => ({ revision, unread: messages.filter(message => !message.read).length, total: messages.length });
   const toast = (text: string) => window.ControlUI?.toast(text);
   const pushSnapshot = () => window.ControlUI?.snapshot({ ...state, messages: counts() });
+  let updatePage: UpdatePage = 'blocked';
+  let update: UpdateView = {
+    revision: 1, id: 'demo1', versionCode: 67, system: 'OnePlus PKR110 / Android 16 / SDK 36',
+    auto: true, badge: true, stage: 'available', prompt: false, version: '0.65.0',
+    contract: 49, date: '2026-12-04', bytes: 24857992,
+    summary: '虚拟屏准备就绪后，预览会显示待命画面。打开应用即切换到实况，离开最后一个应用后自动恢复待命。',
+  };
+  let remind = false;
+  let timer: number | undefined;
+  function pushUpdate(change: Partial<UpdateView>) {
+    const revision = update.revision + 1;
+    update = { ...update, ...change, revision, id: change.stage ? 'demo' + revision : update.id };
+    window.ControlUI?.update(update);
+  }
+  function canPrompt() {
+    return updatePage !== 'blocked' && (state.statusKind === 'standby' || state.statusKind === 'ended');
+  }
+  function reviewPrompt() {
+    window.clearTimeout(timer);
+    if (update.prompt && !canPrompt()) pushUpdate({ prompt: false });
+    if (remind && canPrompt()) timer = window.setTimeout(() => pushUpdate({ prompt: true }), 2000);
+  }
+  function downloadStep(id: string) {
+    if (update.stage !== 'downloading' || update.id !== id) return;
+    const received = Math.min(update.bytes!, (update.received ?? 0) + 2_000_000);
+    if (received === update.bytes) {
+      pushUpdate({ stage: 'ready', received });
+      remind = true;
+      reviewPrompt();
+    } else {
+      pushUpdate({ received });
+      window.setTimeout(downloadStep, 300, id);
+    }
+  }
   function pushMessages() {
     const payload: MessagesPayload = {
       ...counts(), items: messages.map(({ id, seq, createdAt, receivedAt, read, snippet }) => ({ id, seq, createdAt, receivedAt, read, snippet })),
@@ -169,6 +203,7 @@ export function installMock() {
   function usePreset(preset: Snapshot) {
     state = structuredClone(preset);
     pushSnapshot();
+    reviewPrompt();
   }
   function setMode(mode: ScreenMode) {
     usePreset(mode === 'primary' ? presets.primaryShared : presets.standby);
@@ -195,7 +230,42 @@ export function installMock() {
   }
 
   window.ControlNative = {
-    pageReady: () => { sendTheme(); pushSnapshot(); },
+    pageReady: () => { sendTheme(); pushSnapshot(); pushUpdate({}); },
+    updatePage: page => { updatePage = page; reviewPrompt(); },
+    updateAction: (action, id) => {
+      if (update.id !== id) return;
+      switch (action) {
+        case 'autoOn':
+        case 'autoOff': return pushUpdate({ auto: action === 'autoOn' });
+        case 'show': return pushUpdate({ prompt: canPrompt() });
+        case 'check':
+          if (update.stage !== 'available') return toast('已检查更新');
+          pushUpdate({ stage: 'checking' });
+          window.setTimeout(() => pushUpdate({ stage: 'available', prompt: canPrompt() }), 700);
+          return;
+        case 'download':
+          pushUpdate({ stage: 'downloading', prompt: false, received: 0, badge: true });
+          toast('已开始后台下载，可以离开此页');
+          window.setTimeout(downloadStep, 300, update.id);
+          return;
+        case 'cancel':
+        case 'delete':
+          remind = false;
+          window.clearTimeout(timer);
+          return pushUpdate({ stage: 'available', prompt: false, received: 0 });
+        case 'skip': return pushUpdate({ prompt: false, badge: false });
+        case 'install':
+        case 'later':
+          window.clearTimeout(timer);
+          remind = false;
+          pushUpdate({ prompt: false });
+          if (action === 'install') toast('已请求系统安装');
+          return;
+        default:
+          pushUpdate({ prompt: false });
+          toast('在系统浏览器中打开');
+      }
+    },
     requestSnapshot: pushSnapshot,
     selectMode: mode => {
       if (!state.local.backgroundRunning) return toast('请先启动后台服务');

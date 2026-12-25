@@ -165,6 +165,7 @@ public final class MainActivity extends Activity {
             return;
         }
         started = true;
+        UpdateCoordinator.get(this).attach(this, pendingNavigationRoute == null);
         application.reportMainActivityVisibility(lifecycleIdentity, true);
         if (suppressNextAutoStartForExport) {
             suppressNextAutoStartForExport = false;
@@ -190,6 +191,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onStop() {
         started = false;
+        UpdateCoordinator.get(this).detach(this);
         unregisterBackCallback();
         dismissPrimaryConfirmation();
         dismissShutdownConfirmation();
@@ -237,6 +239,7 @@ public final class MainActivity extends Activity {
         if (hasFocus) {
             ensurePrimaryDisplay("onWindowFocusChanged");
         }
+        if (started) UpdateCoordinator.get(this).focus(this, hasFocus);
     }
 
     @Override protected void onDestroy() {
@@ -560,6 +563,7 @@ public final class MainActivity extends Activity {
         flushPendingNavigation();
         hideFallback();
         updateBackCallback();
+        UpdateCoordinator.get(this).push();
     }
 
     private void consumeNavigationIntent(Intent intent) {
@@ -567,7 +571,13 @@ public final class MainActivity extends Activity {
             return;
         }
         String action = intent.getAction();
-        if (ACTION_OPEN_MESSAGE_CENTER.equals(action)) {
+        if (started && (UpdateDownloadJob.ACTION_ABOUT.equals(action)
+                || ACTION_OPEN_MESSAGE_CENTER.equals(action) || ACTION_OPEN_MESSAGE.equals(action))) {
+            UpdateCoordinator.get(this).navigation(this);
+        }
+        if (UpdateDownloadJob.ACTION_ABOUT.equals(action)) {
+            pendingNavigationRoute = "/about";
+        } else if (ACTION_OPEN_MESSAGE_CENTER.equals(action)) {
             pendingNavigationRoute = "/messages";
         } else if (ACTION_OPEN_MESSAGE.equals(action)) {
             String id = intent.getStringExtra(EXTRA_MESSAGE_ID);
@@ -616,6 +626,12 @@ public final class MainActivity extends Activity {
             renderFallback(state);
         }
         pushSnapshot(state);
+        UpdateCoordinator.get(this).changed();
+    }
+
+    boolean updateForeground() {
+        return canSendControlUi() && hasWindowFocus() && primaryConfirmation == null
+                && shutdownConfirmation == null && fallback.getVisibility() != View.VISIBLE;
     }
 
     void pushCurrentSnapshot() {
@@ -669,6 +685,7 @@ public final class MainActivity extends Activity {
      * 1s 窗口内合并重复调用，避免 onCreate/onStart 与页面重建各拉一次。
      */
     private void ensureBackgroundStart(boolean force) {
+        if (UpdateCoordinator.get(this).blocksStartup()) return;
         if (destroyed || isFinishing()) {
             return;
         }

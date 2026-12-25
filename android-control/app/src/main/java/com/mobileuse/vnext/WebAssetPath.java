@@ -130,6 +130,7 @@ final class WebAssetPath {
         }
 
         if ("/".equals(decodedPath)
+                || "/about".equals(decodedPath)
                 || "/messages".equals(decodedPath)
                 || MESSAGE_DETAIL_ROUTE.matcher(decodedPath).matches()) {
             return ok(INDEX_ASSET, MIME_HTML, INDEX_CACHE_CONTROL);

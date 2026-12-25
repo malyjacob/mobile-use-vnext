@@ -80,7 +80,7 @@ final class ServiceClient implements AutoCloseable {
                     "服务不接受本 App 的普通契约（HTTP " + reply.statusCode
                             + "），请同时更新 App 与服务。", code);
         }
-        return parseSync(requireOk(reply), config, reply.requestId);
+        return parseSync(requireOk(reply), config, reply.requestId, request.install);
     }
 
     /**
@@ -191,7 +191,8 @@ final class ServiceClient implements AutoCloseable {
      * 严格解析控制视图。缺字段、未知枚举或未知命令 kind 直接拒绝整份响应，
      * 不用 idle/ready 默认值补齐。
      */
-    private static SyncResponse parseSync(JSONObject json, ConnectionConfig config, String requestId)
+    private static SyncResponse parseSync(JSONObject json, ConnectionConfig config, String requestId,
+            UpdateLease.Request install)
             throws ServiceException {
         try {
             requireContract(json);
@@ -234,7 +235,18 @@ final class ServiceClient implements AutoCloseable {
             StopState stop = json.isNull("stop") || !json.has("stop") ? null
                     : new StopState(json.getJSONObject("stop").getLong("seq"),
                             json.getJSONObject("stop").getString("state"));
-            return new SyncResponse(serviceInstanceId, requestId,
+            String installState = null;
+            if (json.has("install") != (install != null)) throw new JSONException("install presence");
+            if (install != null) {
+                JSONObject ack = json.getJSONObject("install");
+                Object seq = ack.get("seq");
+                Object state = ack.get("state");
+                if (ack.length() != 2 || !(seq instanceof Integer || seq instanceof Long)
+                        || ((Number) seq).longValue() != install.seq || !(state instanceof String)
+                        || !install.accepts((String) state)) throw new JSONException("install ack");
+                installState = (String) state;
+            }
+            return new SyncResponse(serviceInstanceId, requestId, installState,
                     new ControlView(revision, availability, session, work, lastWork, cleanup),
                     Collections.unmodifiableList(commands), Collections.unmodifiableList(messages),
                     stop, Collections.unmodifiableList(previewHud), previewContent);
@@ -517,6 +529,7 @@ final class ServiceClient implements AutoCloseable {
 
         final PreviewContentTracker.Window previewWindow;
         final long previewFrameMs;
+        final UpdateLease.Request install;
 
         SyncRequest(String selectedMode, String modeGeneration, String inputGeneration,
                 boolean modeReady, boolean stopReady,
@@ -525,7 +538,9 @@ final class ServiceClient implements AutoCloseable {
                 VirtualDisplayHost.Descriptor display, DisplayLost displayLost,
                 List<CommandResult> results,
                 List<String> messageAcks, Long stopSeq, String stopReason, Integer utcOffsetMinutes,
-                PreviewContentTracker.Window previewWindow, long previewFrameMs) {
+                PreviewContentTracker.Window previewWindow, long previewFrameMs,
+                UpdateLease.Request install) {
+            this.install = install;
             this.selectedMode = selectedMode;
             this.modeGeneration = modeGeneration;
             this.inputGeneration = inputGeneration;
@@ -596,6 +611,10 @@ final class ServiceClient implements AutoCloseable {
                 if (previewWindow != null) {
                     body.put("preview_visible_since_ms", previewWindow.sinceMs);
                     if (previewFrameMs > 0) body.put("preview_frame_ms", previewFrameMs);
+                }
+                if (install != null) {
+                    body.put("install", new JSONObject().put("service_instance_id", install.instance)
+                            .put("seq", install.seq).put("action", install.action));
                 }
                 if (utcOffsetMinutes != null) {
                     body.put("utc_offset_minutes", utcOffsetMinutes.intValue());
@@ -744,7 +763,9 @@ final class ServiceClient implements AutoCloseable {
         final List<PreviewHudWireRules.PreviewHudEvent> previewHud;
         final PreviewContent previewContent;
 
-        SyncResponse(String serviceInstanceId, String requestId, ControlView control,
+        final String installState;
+
+        SyncResponse(String serviceInstanceId, String requestId, String installState, ControlView control,
                 List<Command> commands, List<Message> messages, StopState stop,
                 List<PreviewHudWireRules.PreviewHudEvent> previewHud, PreviewContent previewContent) {
             this.serviceInstanceId = serviceInstanceId;
@@ -753,6 +774,7 @@ final class ServiceClient implements AutoCloseable {
             this.commands = commands;
             this.messages = messages;
             this.stop = stop;
+            this.installState = installState;
             this.previewHud = previewHud;
             this.previewContent = previewContent;
         }

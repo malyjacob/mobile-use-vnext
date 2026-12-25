@@ -1606,6 +1606,7 @@ type AppSyncRequest struct {
 	DisplayLost           *AppDisplayLost    `json:"display_lost,omitempty"`
 	CommandResults        []AppCommandResult `json:"command_results"`
 	StopPending           *AppStopPending    `json:"stop_pending"`
+	Install               *AppInstallRequest `json:"install,omitempty"`
 	// MessageAcks releases messages the App has durably stored. Unknown or
 	// already released ids are ignored.
 	MessageAcks []string `json:"message_acks"`
@@ -1955,7 +1956,7 @@ type PreviewContent struct {
 }
 
 func (p PreviewContent) MarshalJSONTo(enc *jsontext.Encoder) error {
-	if p.DisplayID <= 0 || p.DisplayID > 1<<31-1 || !validPreviewHudUUID(p.DisplayGeneration) ||
+	if p.DisplayID <= 0 || p.DisplayID > 1<<31-1 || !validControlUUID(p.DisplayGeneration) ||
 		p.Seq <= 0 || p.SampledAtMS < 0 || p.EmptyAtMS < 0 ||
 		(p.State != "unknown" && p.State != "present" && p.State != "empty") ||
 		(p.State != "unknown" && p.SampledAtMS == 0) ||
@@ -1964,6 +1965,13 @@ func (p PreviewContent) MarshalJSONTo(enc *jsontext.Encoder) error {
 	}
 	type wire PreviewContent
 	return MarshalJSONTo(enc, wire(p))
+}
+
+// AppInstallAck reports only this service's admission decision. It does not
+// report whether an Android installation has started or finished.
+type AppInstallAck struct {
+	Seq   int64  `json:"seq"`
+	State string `json:"state"` // held / refused / released
 }
 
 // AppSyncResponse is the control heartbeat response.
@@ -1976,6 +1984,7 @@ type AppSyncResponse struct {
 	PreviewHUD        []PreviewHudEvent `json:"preview_hud"`
 	PreviewContent    *PreviewContent   `json:"preview_content,omitempty"`
 	Stop              *AppStopAck       `json:"stop,omitempty"`
+	Install           *AppInstallAck    `json:"install,omitempty"`
 }
 
 // MarshalJSONTo writes the control sync response in fixed member order,
@@ -2055,6 +2064,17 @@ func (r AppSyncResponse) MarshalJSONTo(enc *jsontext.Encoder) error {
 			return err
 		}
 		if err := MarshalJSONTo(enc, r.Stop); err != nil {
+			return err
+		}
+	}
+	if ack := r.Install; ack != nil {
+		if ack.Seq <= 0 || (ack.State != "held" && ack.State != "refused" && ack.State != "released") {
+			return errors.New("invalid install acknowledgement")
+		}
+		if err := writeName(enc, "install"); err != nil {
+			return err
+		}
+		if err := MarshalJSONTo(enc, ack); err != nil {
 			return err
 		}
 	}

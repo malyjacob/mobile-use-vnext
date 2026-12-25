@@ -21,7 +21,7 @@ public final class WebAssetPathTest {
     }
 
     private static void spaRoutesMapToIndex() {
-        for (String path : new String[] {"/", "/messages", "/messages/M18", "/messages/M1"}) {
+        for (String path : new String[] {"/", "/about", "/messages", "/messages/M18", "/messages/M1"}) {
             WebAssetPath.Resolved resolved = WebAssetPath.resolve("GET", ORIGIN + path);
             check(resolved.status == WebAssetPath.STATUS_OK, "route must resolve: " + path);
             check("ui/index.html".equals(resolved.assetPath), "route maps to index: " + path);

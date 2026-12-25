@@ -41,6 +41,14 @@ final class ControlBridge {
         mainHandler.post(() -> activity.onPageReady(source));
     }
 
+    @JavascriptInterface public void updatePage(String page) {
+        mainHandler.post(() -> runIfReady(() -> UpdateCoordinator.get(activity).page(activity, page)));
+    }
+
+    @JavascriptInterface public void updateAction(String action, String id) {
+        mainHandler.post(() -> runIfReady(() -> UpdateCoordinator.get(activity).action(activity, action, id)));
+    }
+
     @JavascriptInterface public void requestSnapshot() {
         mainHandler.post(() -> runIfReady(activity::pushCurrentSnapshot));
     }

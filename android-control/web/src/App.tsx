@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { ControlUI, MessageDetail, MessagesPayload, Snapshot, ThemeMode, UiEnvironment } from './bridge/types';
+import type { ControlUI, MessageDetail, MessagesPayload, Snapshot, ThemeMode, UiEnvironment, UpdatePage, UpdateView } from './bridge/types';
+import { About } from './About';
+import { UpdateDialog, updateIdle, type PromptAction } from './UpdateDialog';
 import { Home } from './Home';
 import { MessagePage } from './Messages';
 import { RuntimeSheet } from './RuntimeSheet';
@@ -9,11 +11,11 @@ const nextTheme = { system: 'light', light: 'dark', dark: 'system' } as const;
 const detailPath = /^\/messages\/(M[1-9][0-9]{0,62})$/;
 
 function validRoute(path: string) {
-  return path === '/' || path === '/messages' || detailPath.test(path);
+  return path === '/' || path === '/about' || path === '/messages' || detailPath.test(path);
 }
 
 function parentRoute(path: string) {
-  return path === '/messages' ? '/' : '/messages';
+  return detailPath.test(path) ? '/messages' : '/';
 }
 
 function systemDark() {
@@ -27,6 +29,10 @@ export function App() {
   const drawerRef = useRef(false);
   const traversing = useRef(false);
   const [snapshot, setSnapshot] = useState<Snapshot>();
+  const [update, setUpdate] = useState<UpdateView>();
+  const [foreground, setForeground] = useState(() => document.visibilityState === 'visible');
+  const [accessBusy, setAccessBusy] = useState(false);
+  const promptRef = useRef<UpdateView>(undefined);
   const [accessToken, setAccessToken] = useState<string>();
   const [tokenWaiting, setTokenWaiting] = useState(false);
   const tokenWaitingRef = useRef(false);
@@ -38,6 +44,26 @@ export function App() {
   const toastTimer = useRef<number>(undefined);
   const pageReady = useRef(false);
   const requestedRevision = useRef<number>(undefined);
+
+  // 只报告页面是否适合交互。限频、完成提醒与安装预留均由原生处理。
+  const updatePage: UpdatePage = !foreground || drawer || accessBusy || tokenWaiting || accessToken
+    ? 'blocked' : route === '/' ? 'home' : route === '/about' ? 'about' : 'blocked';
+  const pageRef = useRef<UpdatePage>('blocked');
+  const prompt = updatePage !== 'blocked' && updateIdle(snapshot) && update?.prompt
+    && (update.stage === 'available' || update.stage === 'ready') ? update : undefined;
+
+  const clearPrompt = useCallback(() => {
+    promptRef.current = undefined;
+    setUpdate(old => old?.prompt ? { ...old, prompt: false } : old);
+  }, []);
+
+  const respond = useCallback((action: PromptAction) => {
+    const current = promptRef.current;
+    if (!current) return false;
+    clearPrompt();
+    window.ControlNative?.updateAction(action, current.id);
+    return true;
+  }, [clearPrompt]);
 
   const showDrawer = useCallback((open: boolean) => {
     drawerRef.current = open;
@@ -69,12 +95,13 @@ export function App() {
   const updateRoute = useCallback((path: string) => {
     if (path === routeRef.current) return;
     routeRef.current = path;
-    // 明文接入密钥不跟随路由：切走消息页/详情即从内存清除并取消未完成请求。
+    // 明文密钥和未处理的弹窗都不跨路由；被动打断不替用户选择「稍后」。
+    clearPrompt();
     clearAccessToken();
     showDrawer(false);
     setDetail(undefined);
     setRoute(path);
-  }, [clearAccessToken, showDrawer]);
+  }, [clearAccessToken, clearPrompt, showDrawer]);
 
   const goToParent = useCallback(() => {
     if (traversing.current) return;
@@ -90,7 +117,12 @@ export function App() {
   }, [updateRoute]);
 
   const navigate = useCallback((path: string) => {
-    if (!validRoute(path) || path === routeRef.current) return;
+    if (!validRoute(path)) return;
+    if (path === routeRef.current) {
+      // 同一路由的通知回跳没有 React 路由变更，仍要确认本次页面可见性。
+      window.ControlNative?.updatePage(pageRef.current);
+      return;
+    }
     const current = routeRef.current;
     if (current !== '/' && path === parentRoute(current)) {
       goToParent();
@@ -110,6 +142,7 @@ export function App() {
   }, [goToParent, updateRoute]);
 
   const back = useCallback(() => {
+    if (respond('later')) return true;
     if (drawerRef.current) {
       showDrawer(false);
       return true;
@@ -117,11 +150,12 @@ export function App() {
     if (routeRef.current === '/') return false;
     goToParent();
     return true;
-  }, [goToParent, showDrawer]);
+  }, [goToParent, respond, showDrawer]);
 
   useLayoutEffect(() => {
     // 推送可能丢失一次；页面重新可见时主动补取，避免界面停在旧快照上。
     const requestVisibleSnapshot = () => {
+      setForeground(document.visibilityState === 'visible');
       if (document.visibilityState === 'visible') {
         window.ControlNative?.requestSnapshot();
       } else {
@@ -129,13 +163,22 @@ export function App() {
         clearAccessToken();
       }
     };
+    const blur = () => setForeground(false);
+    const focus = () => setForeground(document.visibilityState === 'visible');
     document.addEventListener('visibilitychange', requestVisibleSnapshot);
-    return () => document.removeEventListener('visibilitychange', requestVisibleSnapshot);
+    window.addEventListener('blur', blur);
+    window.addEventListener('focus', focus);
+    return () => {
+      document.removeEventListener('visibilitychange', requestVisibleSnapshot);
+      window.removeEventListener('blur', blur);
+      window.removeEventListener('focus', focus);
+    };
   }, [clearAccessToken]);
 
   useLayoutEffect(() => {
     const ui: ControlUI = {
       snapshot: setSnapshot,
+      update: value => setUpdate(old => old && old.revision >= value.revision ? old : value),
       accessToken: token => {
         // 只接受当前未取消的「查看」请求；迟到或未经请求的明文一律丢弃。
         if (!tokenWaitingRef.current) return;
@@ -182,8 +225,19 @@ export function App() {
   }, [back, navigate, showDrawer, updateRoute]);
 
   useLayoutEffect(() => {
-    window.ControlNative?.setCanGoBack(drawerRef.current || routeRef.current !== '/');
-  }, [drawer, route]);
+    pageRef.current = updatePage;
+    window.ControlNative?.updatePage(updatePage);
+  }, [updatePage]);
+
+  useLayoutEffect(() => {
+    promptRef.current = prompt;
+    // 会话开始、失鲜或失焦后，禁止沿用上一个展示请求。恢复后等待新的原生事件。
+    if (update?.prompt && !prompt) clearPrompt();
+  }, [clearPrompt, prompt, update]);
+
+  useLayoutEffect(() => {
+    window.ControlNative?.setCanGoBack(Boolean(prompt) || drawerRef.current || routeRef.current !== '/');
+  }, [drawer, route, prompt]);
 
   const revision = snapshot?.messages.revision;
   useEffect(() => {
@@ -240,14 +294,18 @@ export function App() {
             themeMode={themeMode} accessToken={accessToken} tokenWaiting={tokenWaiting}
             requestAccessToken={requestAccessToken} clearAccessToken={clearAccessToken}
             copyAccessToken={copyAccessToken}
+            updateBadge={update?.badge ?? false} openAbout={() => navigate('/about')} setAccessBusy={setAccessBusy}
             cycleTheme={cycleTheme} openMessages={() => navigate('/messages')}
             openDrawer={() => showDrawer(true)} />
+        ) : route === '/about' ? (
+          <About snapshot={snapshot} update={update} back={back} />
         ) : (
           <MessagePage messageId={messageId} detail={detail} payload={messages} counts={counts}
             local={snapshot?.local} back={back}
             openDetail={id => navigate(`/messages/${id}`)} />
         )}
       </div>
+      {prompt && snapshot && <UpdateDialog key={prompt.id} update={prompt} snapshot={snapshot} respond={respond} />}
       {drawer ? <RuntimeSheet snapshot={snapshot} close={() => showDrawer(false)} toast={toast} />
         : <div role="status" className="toast" data-visible={Boolean(toast)}>{toast}</div>}
     </>

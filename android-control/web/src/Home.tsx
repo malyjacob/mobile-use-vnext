@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { MessageSummary, SelfDeploy, SelfDeployRole, Snapshot, ThemeMode, Tone } from './bridge/types';
 import { displaySummary, Icon, settingActions, shortTime } from './ui';
 
@@ -13,6 +13,9 @@ interface HomeProps {
   clearAccessToken(): void;
   copyAccessToken(): void;
   cycleTheme(): void;
+  updateBadge: boolean;
+  openAbout(): void;
+  setAccessBusy(busy: boolean): void;
   openMessages(): void;
   openDrawer(): void;
 }
@@ -369,7 +372,7 @@ function accessBadge(deploy: SelfDeploy | undefined, running: boolean | undefine
   return { tone: 'amber', label: '服务启动中' };
 }
 
-function AccessCard({ snapshot, accessToken, tokenWaiting, requestAccessToken, clearAccessToken, copyAccessToken }: Pick<HomeProps, 'snapshot' | 'accessToken' | 'tokenWaiting' | 'requestAccessToken' | 'clearAccessToken' | 'copyAccessToken'>) {
+function AccessCard({ snapshot, accessToken, tokenWaiting, requestAccessToken, clearAccessToken, copyAccessToken, setAccessBusy }: Pick<HomeProps, 'snapshot' | 'accessToken' | 'tokenWaiting' | 'requestAccessToken' | 'clearAccessToken' | 'copyAccessToken' | 'setAccessBusy'>) {
   const deploy = snapshot?.selfDeploy;
   const running = snapshot?.local.backgroundRunning === true;
   const rotating = deploy?.rotating === true;
@@ -385,6 +388,12 @@ function AccessCard({ snapshot, accessToken, tokenWaiting, requestAccessToken, c
   const shutdownDialog = useRef<HTMLDialogElement>(null);
   const busy = rotating || rotationPending;
   const tokenReady = running && deploy?.published === true && deploy.configReady === true && !busy;
+
+  useLayoutEffect(() => {
+    if (!rotateOpen && !shutdownOpen && !rotationPending) return;
+    setAccessBusy(true);
+    return () => setAccessBusy(false);
+  }, [rotateOpen, shutdownOpen, rotationPending, setAccessBusy]);
 
   useEffect(() => {
     setLayersExpanded(false);
@@ -582,11 +591,25 @@ function AccessCard({ snapshot, accessToken, tokenWaiting, requestAccessToken, c
   );
 }
 
-export function Home({ snapshot, counts, latest, themeMode, accessToken, tokenWaiting, requestAccessToken, clearAccessToken, copyAccessToken, cycleTheme, openMessages, openDrawer }: HomeProps) {
+export function StopDock({ snapshot }: Pick<HomeProps, 'snapshot'>) {
+  const running = snapshot?.local.backgroundRunning;
+  // 服务 onDestroy 会以 backgroundRunning=false 保留 stopPending；此时必须仍能启动后台，否则没有入口。
+  const pending = Boolean(running && snapshot?.local.stopPending);
+  return (
+    <footer className="stop-dock">
+      <button className={`dock-action ${pending ? 'stop-pending' : running ? 'stop-action' : 'start-action'}`}
+        disabled={pending || !snapshot}
+        onClick={() => running ? window.ControlNative?.requestStop() : window.ControlNative?.startBackground()}>
+        <Icon name={pending ? 'spin' : running ? 'stop' : 'play'} className={pending ? 'spinner' : ''} />
+        {pending ? '正在停止，等待服务同步…' : running ? '停止操作' : '启动后台服务'}
+      </button>
+    </footer>
+  );
+}
+
+export function Home({ snapshot, counts, latest, themeMode, accessToken, tokenWaiting, requestAccessToken, clearAccessToken, copyAccessToken, cycleTheme, updateBadge, openAbout, setAccessBusy, openMessages, openDrawer }: HomeProps) {
   const { local, mode, connection } = snapshot ?? {};
   const running = local?.backgroundRunning;
-  // 服务 onDestroy 会以 backgroundRunning=false 保留 stopPending；此时必须仍能启动后台，否则没有入口。
-  const pending = Boolean(running && local?.stopPending);
   const primary = mode?.selected === 'primary';
   const display = primary ? mode.primaryDisplay : mode?.display;
   const unread = counts?.unread ?? 0;
@@ -596,13 +619,22 @@ export function Home({ snapshot, counts, latest, themeMode, accessToken, tokenWa
   return (
     <>
       <header className="home-header">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <span className="app-mark tone-blue"><Icon name="phone" /></span>
-          <div className="min-w-0">
-            <h1 className="font-semibold text-sm tracking-tight">Mobile Use 控制</h1>
-            <p className="muted font-mono text-[0.6875rem]">v{snapshot?.appVersion ?? '—'} · 契约 {snapshot?.contractVersion ?? '—'}</p>
-          </div>
-        </div>
+        <h1 className="min-w-0">
+          <button className="about-entry" onClick={openAbout} aria-label="关于" aria-describedby="home-version">
+            <span className="app-mark tone-blue"><Icon name="phone" />
+              {updateBadge && <i className="update-dot" aria-hidden="true" />}
+            </span>
+            <span className="min-w-0">
+              <span className="flex items-center gap-0.5 font-semibold text-sm tracking-tight">
+                Mobile Use 控制<Icon name="right" className="muted" />
+              </span>
+              <span id="home-version" className="block muted font-mono text-[0.6875rem]">
+                v{snapshot?.appVersion ?? '—'} · 契约 {snapshot?.contractVersion ?? '—'}
+                {updateBadge && <span className="sr-only">，有更新</span>}
+              </span>
+            </span>
+          </button>
+        </h1>
         <div className="flex items-center gap-1.5">
           <span aria-live="polite" className={`pill connection-pill tone-${snapshot?.tone ?? 'neutral'}`}>
             <i aria-hidden="true" />{connectionLabel}
@@ -634,21 +666,14 @@ export function Home({ snapshot, counts, latest, themeMode, accessToken, tokenWa
         </button>
         <AccessCard snapshot={snapshot} accessToken={accessToken} tokenWaiting={tokenWaiting}
           requestAccessToken={requestAccessToken} clearAccessToken={clearAccessToken}
-          copyAccessToken={copyAccessToken} />
+          copyAccessToken={copyAccessToken} setAccessBusy={setAccessBusy} />
         <button className="card runtime-trigger" onClick={openDrawer}>
           <span><strong>运行详情</strong><small className="muted font-mono">{display ? displaySummary(display, primary)
             : primary ? '主屏不可用' : mode?.selected === 'virtual' ? '虚拟屏未创建 · 查看连接与清理明细' : '屏幕状态未知'}</small></span>
           <Icon name="up" className="muted" />
         </button>
       </main>
-      <footer className="stop-dock">
-        <button className={`dock-action ${pending ? 'stop-pending' : running ? 'stop-action' : 'start-action'}`}
-          disabled={pending || !snapshot}
-          onClick={() => running ? window.ControlNative?.requestStop() : window.ControlNative?.startBackground()}>
-          <Icon name={pending ? 'spin' : running ? 'stop' : 'play'} className={pending ? 'spinner' : ''} />
-          {pending ? '正在停止，等待服务同步…' : running ? '停止操作' : '启动后台服务'}
-        </button>
-      </footer>
+      <StopDock snapshot={snapshot} />
     </>
   );
 }

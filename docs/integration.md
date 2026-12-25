@@ -40,7 +40,7 @@ adb forward tcp:18881 tcp:18880
 adb forward tcp:18883 tcp:18882
 ```
 
-- **认证头**：两个入口均使用 `Authorization: Bearer <接入密钥>`；裸 HTTP 工具请求还必须携带 `X-Mobile-Use-Contract: 68`。
+- **认证头**：两个入口均使用 `Authorization: Bearer <接入密钥>`；裸 HTTP 工具请求还必须携带 `X-Mobile-Use-Contract: 69`。
 - **密钥轮换**：轮换后旧密钥立即失效，须从控制 App 复制新密钥并重新配置所有调用方，详见 [手机侧运维](phone-operations.md#6-凭据与轮换)。
 - **回环隔离**：服务仅监听 `127.0.0.1`，请保持宿主配置私有，不要将端口或凭据暴露到局域网或公网。
 
@@ -171,7 +171,7 @@ MCP 适配器提供三种结果表示模式，三者基于同一结果和图片�
 
 ```text
 Authorization: Bearer <接入密钥>
-X-Mobile-Use-Contract: 68
+X-Mobile-Use-Contract: 69
 Content-Type: application/json; charset=utf-8
 ```
 
@@ -179,7 +179,7 @@ Content-Type: application/json; charset=utf-8
 $accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
     Authorization           = "Bearer $accessToken"
-    'X-Mobile-Use-Contract' = '68'
+    'X-Mobile-Use-Contract' = '69'
 }
 Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
   -Headers $headers -ContentType 'application/json' -Body '{}'
@@ -445,7 +445,7 @@ $act.act_watch.capture_to_observation_ms       # 采样结束到最终树确定
 | `400 invalid result mode` | `X-Mobile-Use-Result-Mode` 值不规范 | 仅填单个小写值 `both`/`text`/`structured`，无空格/逗号/多值 |
 | MCP 适配器启动即退出 | 端口被占用、配置错误或产物不匹配 | 查看控制 App 的「组件状态」和「运行详情」 |
 | `409 contract_mismatch` | 普通契约版本不一致 | 整组覆盖更新服务、App 与客户端 |
-| `409 device_busy` | 普通工作冲突、queue_full 或 queue_timeout | 查看 reason 和可用的 blocking_operation_id，按恢复提示重试 |
+| `409 device_busy` | 普通工作冲突、queue_full、queue_timeout 或控制 App 安装预留 | 查看可用的 reason 与 blocking_operation_id。安装期间连接可能断开，待服务恢复后重连并查 `status` |
 | `409 task_target_ambiguous` | `claim`/`handoff` 按包名匹配多任务 | 读取 `details.task_ids`，改用精确 `task_id` 加新 `P` 重试 |
 | `409 close_refused_borrowed` | 关闭目标含借入窗口且 `allow_borrowed=false` | 先 `handoff` 该窗口，或按 `details.retry_parameter="allow_borrowed"` 显式传 `true` |
 | `409 end_refused_borrowed` | 会话仍有未交还的借入任务，默认 `end` 拒绝 | 先 `handoff` 归还后以新 `P` 重调默认 `end`，或传 `allow_borrowed=true` 并以新 `P` 调用。`details.task_ids` 与 `retry_parameter` 指出任务；放行收尾允许异步清理移除仍在私屏、通过清理校验的借入任务 |
@@ -485,7 +485,7 @@ $act.act_watch.capture_to_observation_ms       # 采样结束到最终树确定
 $accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
     Authorization           = "Bearer $accessToken"
-    'X-Mobile-Use-Contract' = '68'
+    'X-Mobile-Use-Contract' = '69'
 }
 $start = Invoke-RestMethod http://127.0.0.1:18881/api/start -Method Post `
   -Headers $headers -ContentType 'application/json' -Body '{}'

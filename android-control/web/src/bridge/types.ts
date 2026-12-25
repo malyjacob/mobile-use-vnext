@@ -48,6 +48,31 @@ export interface UiEnvironment {
   insets: { top: number; right: number; bottom: number; left: number };
 }
 
+export type UpdatePage = 'home' | 'about' | 'blocked';
+export type UpdateAction = 'check' | 'show' | 'autoOn' | 'autoOff' | 'download' | 'cancel'
+  | 'delete' | 'install' | 'later' | 'skip' | 'cancelInstall' | 'recheck'
+  | 'history' | 'github' | 'docs' | 'issues' | 'license' | 'release';
+
+/** 本机更新状态。仅回传原生下发的操作代次，页面不能指定下载地址或安装包。 */
+export interface UpdateView {
+  revision: number;
+  id: string;
+  versionCode: number;
+  system: string;
+  auto: boolean;
+  badge: boolean;
+  stage: 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'ready' | 'installing' | 'pending' | 'error';
+  prompt: boolean;
+  needsPermission?: boolean;
+  version?: string;
+  contract?: number;
+  date?: string;
+  bytes?: number;
+  received?: number;
+  summary?: string;
+  note?: string;
+}
+
 export type ShizukuState = 'unavailable' | 'permission_required' | 'connecting' | 'ready' | 'denied' | 'stopped' | 'unknown';
 export type BridgeState = 'idle' | 'connected' | 'lost' | 'unknown';
 export type RoleState = 'stopped' | 'starting' | 'running' | 'backoff' | 'failed' | 'unknown';
@@ -187,6 +212,8 @@ export interface Snapshot {
 
 export interface ControlNative {
   pageReady(): void;
+  updatePage(page: UpdatePage): void;
+  updateAction(action: UpdateAction, id: string): void;
   requestSnapshot(): void;
   startBackground(): void;
   requestStop(): void;
@@ -219,6 +246,7 @@ export interface ControlNative {
 
 export interface ControlUI {
   snapshot(viewModel: Snapshot): void;
+  update(viewModel: UpdateView): void;
   messages(payload: MessagesPayload): void;
   messageDetail(payload: MessageDetail): void;
   navigate(route: string): void;

@@ -25,6 +25,9 @@ type readQueue struct {
 	epoch  uint64
 	direct *readTicket // position reserved while trying delivery outside mu
 	wait   []*readTicket
+	// Cache hits own no work position or FIFO ticket. Count their delivery
+	// checks only for installation, never to serialize ordinary reads.
+	cacheDelivery int
 }
 
 type readTicket struct {
@@ -133,6 +136,7 @@ func (e *Engine) cancelReadsLocked(session *sessionState, op *operationState) {
 func (e *Engine) stopReadsLocked(now time.Time) {
 	q := &e.readFIFO
 	q.epoch++
+	q.cacheDelivery = 0
 	if q.direct != nil {
 		e.withdrawReadLocked(q.direct, readStopped())
 	}
@@ -219,9 +223,15 @@ func (e *Engine) awaitReadLocked(ctx context.Context, op *operationState, sessio
 		if cache || (e.work == nil && (q.direct == t || (q.direct == nil && len(q.wait) > 0 && q.wait[0] == t))) {
 			var release func()
 			if try != nil {
+				if cache {
+					q.cacheDelivery++
+				}
 				e.mu.Unlock()
 				release, changed = try()
 				e.mu.Lock()
+				if cache && t.op.readEpoch == q.epoch {
+					q.cacheDelivery--
+				}
 			}
 			err := check(time.Now())
 			if err == nil && !cache && (e.work != nil || (q.direct != t && (q.direct != nil || len(q.wait) == 0 || q.wait[0] != t))) {

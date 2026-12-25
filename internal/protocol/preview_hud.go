@@ -85,7 +85,7 @@ func ValidPreviewHudStage(stage string) bool {
 	}
 }
 
-func validPreviewHudUUID(value string) bool {
+func validControlUUID(value string) bool {
 	if len(value) != 36 {
 		return false
 	}
@@ -182,7 +182,7 @@ func ValidPreviewHudEvent(ev PreviewHudEvent) bool {
 		strings.TrimSpace(ev.OperationID) == "" {
 		return false
 	}
-	if !validPreviewHudUUID(ev.DisplayGeneration) {
+	if !validControlUUID(ev.DisplayGeneration) {
 		return false
 	}
 	if ev.ScreenWidth < 1 || ev.ScreenWidth > MaxPreviewHudScreenDim ||

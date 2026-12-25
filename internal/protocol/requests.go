@@ -1632,6 +1632,21 @@ func invalidDecode(err error) *APIError {
 	return Invalid("请求参数不符合工具契约")
 }
 
+// AppInstallRequest belongs only to the authenticated control heartbeat.
+// Seq is scoped to one App instance and retained until release is confirmed.
+type AppInstallRequest struct {
+	ServiceInstanceID string `json:"service_instance_id"`
+	Seq               int64  `json:"seq"`
+	Action            string `json:"action"`
+}
+
+// Valid excludes the zero value of every required member, including fields
+// omitted or explicitly null in the wire object.
+func (r *AppInstallRequest) Valid() bool {
+	return r != nil && validControlUUID(r.ServiceInstanceID) && r.Seq > 0 &&
+		(r.Action == "prepare" || r.Action == "release")
+}
+
 // DecodeAppSync admits one control heartbeat. The optional UTC offset keeps its
 // presence: an omitted member means "this beat carries no sample", an explicit
 // zero is UTC, and an explicit null or a non-integer value rejects the whole
@@ -1659,6 +1674,7 @@ func DecodeAppSync(body []byte) (*AppSyncRequest, *APIError) {
 		DisplayLost           jsontext.Value `json:"display_lost"`
 		CommandResults        jsontext.Value `json:"command_results"`
 		StopPending           jsontext.Value `json:"stop_pending"`
+		Install               jsontext.Value `json:"install"`
 		MessageAcks           jsontext.Value `json:"message_acks"`
 		UTCOffsetMinutes      jsontext.Value `json:"utc_offset_minutes"`
 		InputGeneration       jsontext.Value `json:"input_generation"`
@@ -1698,8 +1714,11 @@ func DecodeAppSync(body []byte) (*AppSyncRequest, *APIError) {
 	if err := json.Unmarshal(body, req, json.RejectUnknownMembers(true)); err != nil {
 		return nil, invalidDecode(err)
 	}
+	if len(presence.Install) != 0 && !req.Install.Valid() {
+		return nil, Invalid("install 需要服务实例 UUID、正整数 seq 和 prepare 或 release 动作").WithDetail("field", "install")
+	}
 	if len(presence.PreviewVisibleSinceMS) != 0 && (req.PreviewVisibleSinceMS <= 0 ||
-		req.SelectedMode != "virtual" || req.Display == nil || req.Display.DisplayID <= 0 || !validPreviewHudUUID(req.Display.Generation)) {
+		req.SelectedMode != "virtual" || req.Display == nil || req.Display.DisplayID <= 0 || !validControlUUID(req.Display.Generation)) {
 		return nil, Invalid("preview_visible_since_ms 需要正整数和有效的虚拟屏描述").WithDetail("field", "preview_visible_since_ms")
 	}
 	if len(presence.PreviewFrameMS) != 0 && (req.PreviewFrameMS <= 0 || req.PreviewVisibleSinceMS <= 0) {

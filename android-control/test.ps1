@@ -1,4 +1,4 @@
-﻿# 控制 App 的测试入口：纯 JVM 单测 + 前端 tsc/Vitest。
+# 控制 App 的测试入口：纯 JVM 单测 + 前端 tsc/Vitest。
 # 加 -SkipWeb 只运行纯 JVM 测试。
 param(
     [string]$JdkRoot = 'D:/Android/Jdk/17',
@@ -102,6 +102,8 @@ if (-not $SkipWeb) {
     }
 }
 
+$updates = @('UpdateFailure', 'UpdateRelease', 'UpdateJson', 'UpdateTransfer',
+    'UpdateDownloadLogic', 'UpdateLease', 'UpdatePolicy')
 $sources = @(
     $gateSource,
     $messageListSource,
@@ -192,6 +194,13 @@ $tests = @(
     $logBundleExporterTest
 )
 
+foreach ($name in $updates) {
+    $sources += Join-Path $PSScriptRoot "app/src/main/java/com/mobileuse/vnext/$name.java"
+}
+$updateTests = @('UpdateDownloadLogicTest', 'UpdatePolicyTest')
+foreach ($name in $updateTests) {
+    $tests += Join-Path $PSScriptRoot "tests/com/mobileuse/vnext/$name.java"
+}
 foreach ($required in ($sources + $tests)) {
     if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
         throw "Required JVM test file is missing: $required"
@@ -206,6 +215,11 @@ New-Item -ItemType Directory -Path $classesDirectory -Force | Out-Null
     -d $classesDirectory $sources $tests
 if ($LASTEXITCODE -ne 0) {
     throw "JVM test compilation failed with exit code $LASTEXITCODE"
+}
+
+foreach ($name in $updateTests) {
+    & $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory "com.mobileuse.vnext.$name"
+    if ($LASTEXITCODE -ne 0) { throw "$name failed with exit code $LASTEXITCODE" }
 }
 
 & $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.DisplayAttemptGateTest

@@ -37,7 +37,7 @@ flowchart TB
         ENG --> AND
     end
 
-    ICLI -->|HTTP + Bearer + Contract 68| HTTP
+    ICLI -->|HTTP + Bearer + Contract 69| HTTP
     UI <-->|/v1/control/sync & stop| HTTP
     App -.->|监督 stdin/stdout 回执| MCP
     App -.->|监督 & 桥接 Shizuku| SVC
@@ -308,11 +308,12 @@ flowchart LR
 
 ## 5. 工作位置与并发
 
+- **安装预留**。控制 App 的版本检查和 APK 下载由原生组件执行，与工作位、心跳、停止及消息投递分离。用户选择安装后，`internal/engine` 在同一状态锁内确认空闲并[预留安装时段](control-protocol.md#安装预留)。两处 `start` 准入检查、普通工作屏障和只读交付复检都检查该预留。缓存命中的只读请求在锁外申请交付额度时也会阻止新预留。预留期间不接纳新会话或普通工作，控制同步、状态查询与独立 STOP 仍可用。
 - **单工作位与只读 FIFO**：普通工作同一时刻只有一个。需要工作位的 `app.find`、`app.list`、`snap`、`watch` 按引擎入队顺序共享六个等待位置，各自最多等待 45 秒。写操作占位时也可等待。`act` 的连拍或等待、编码与后观察共用原工作位。其余普通工作不能插队，冲突返回 `409 device_busy`。`end`、STOP、`status` 与控制同步不占普通工作位。
 - **交接**：等待项不占交付槽、不续租。队首在工作位空闲后于锁外尝试预留交付额度，等待额度释放也受原截止、取消和撤权约束。重获锁后重验原请求、STOP 代次、控制实例、引用和适用的会话与显示身份，成功才取位。释放或退休脱离时唤醒队首。可信应用清单缓存命中绕过工作位，提交仍受撤权检查。
 - **5 秒逻辑交接上限**：会话撤权后旧 work、UI 与 shell 进入退休记录，旧逻辑交接最多等待 5 秒（提前取得终结证据则提前释放，到期强制冻结并脱离当前工作位）。交接仅封闭逻辑派发与提交权，不保证物理调用已撤回。
 - **单次输入窗口**：每次 UI 派发只有一个窗口（`may_dispatch` → `terminated`/`not_dispatched`/`unknown`），调用返回即关闭，不阻塞后续 `observe`/`act`。
-- **受管 `shell` 唯一跨调用屏障**：受管 shell 工作位期限为 `timeout_s + 90s`（`timeout_s` 1–900s，默认 60s），屏障上限 `run.DeadlineAt + cfg.ShellConfirmTimeout + 3s`（派发时 `dispatch_at + 53s + timeout_s`，启动后收敛 `start_at + timeout_s`）；超时/到界未证实结束时以 `termination=unknown` 封闭并让位（活动会话常规租期同次补至 `max(expires_at, settle_at + 20min)`；首次结案在状态锁内取时，已达工作截止按 `work_deadline` 结算，否则用结案取锁时刻，迟到回执与时钟谁先取得锁都按同一工作截止结算；身份移入单槽孤儿位供收尾再试一次终止）。
+- **受管 `shell` 的跨调用屏障**：受管 shell 工作位期限为 `timeout_s + 90s`（`timeout_s` 1–900s，默认 60s），屏障上限 `run.DeadlineAt + cfg.ShellConfirmTimeout + 3s`（派发时 `dispatch_at + 53s + timeout_s`，启动后收敛 `start_at + timeout_s`）；超时/到界未证实结束时以 `termination=unknown` 封闭并让位（活动会话常规租期同次补至 `max(expires_at, settle_at + 20min)`；首次结案在状态锁内取时，已达工作截止按 `work_deadline` 结算，否则用结案取锁时刻，迟到回执与时钟谁先取得锁都按同一工作截止结算；身份移入单槽孤儿位供收尾再试一次终止）。
 - **工具工作上下文上限**：`start` 40s、`observe` 35s、`snap` 25s、`watch` 计划跨度 + `15s`（最长 37s）、`wait_for` `timeout_s + 40s`（41–80s，含 35s 固定验证采集预留）、普通 `act`（含连拍）与 `app` 变更 50s、`act.wait_for` 按[动作与只读后观察分阶段计时](#动作后等待的阶段与期限)、`app` 查询 30s、`shell` `timeout_s + 90s`。其他工作 `work.Deadline` 到期仅冻结该 `P`，不撤销会话。
 
 ---
@@ -351,7 +352,7 @@ flowchart LR
 进程取得目录 `flock` 后由 `StartRecovery` 读取账本：
 - **账本损坏/不可读**：`blockedReason=ledger_corrupt`，可用性 `blocked`。
 - **存在旧记录**：将旧 `session` 及未决 UI/shell/create/cleanup 转入有界退休记录（版本 3/4/5 中已发过预算的 `pending` 退休记录直接固化为 `unconfirmed`，不授予第二次补偿；先保存迁移快照再允许补偿）。按旧记录避让本次进程的 4 位 `O/P` 实例标签；跨 boot 物理清理保持只读；不恢复旧 `O/P`、主屏授权或普通派发权。
-- **准入判定（`can_start`）**：仅取决于**当前**目录锁、账本可载入保存新归属、无活动会话与当前工作、App 心跳新鲜且 `background_running`/`notifications_enabled`/`stop_ready` 为真、模式就绪、设备交互未锁屏、无未确认 STOP。旧 cleanup、legacy UI、退休容量或物理未确认事实绝不形成永久封锁（逻辑交接最多影响 5 秒）。
+- **准入判定（`can_start`）**：仅取决于**当前**目录锁、账本可载入保存新归属、无启动中或活跃会话、无当前工作、无只读队列占用或安装预留、App 心跳新鲜且 `background_running`/`notifications_enabled`/`stop_ready` 为真、模式就绪、设备交互未锁屏、无未确认 STOP。旧 cleanup、legacy UI、退休容量或物理未确认事实绝不形成永久封锁（逻辑交接最多影响 5 秒）。
 
 ---
 
@@ -396,9 +397,15 @@ flowchart LR
 
 `notify` 保存消息并进入有界队列（256 条 / 1 MiB 正文），未确认项独立持久化在 `<state_dir>/messages.json`（与恢复账本隔离；加载损坏保运行期投递并停写不破坏现场）。服务重启后按原 ID 重投，App 去重写入本地后确认释放服务队列；App 本地已读不回传。消息正文绝不进入日志、错误、账本或发布清单。
 
+### 手机端更新
+
+控制 App 从固定 GitHub 仓库读取正式版本和发布清单。WebView 只显示原生投影的版本资料与摘要，不能直接请求网络、指定任意下载地址或安装路径。用户发起的下载由 Android 调度，进度、文件、安装记录与服务恢复账本分开保存。原生层校验包名、版本、证书和清单，系统安装会话负责暂存和最终确认。
+
+安装前监督器暂停自动拉起。获引擎预留并确认原 `device-mcp` 和 `device-service` 依次退出后，App 才提交安装。系统安装未决时保持暂停。进程重建后，App 核对系统安装会话与本机版本，再按实际结果和后台运行意愿恢复。操作入口与权限见[关于与更新](phone-operations.md#关于与更新)。
+
 ### 发布
 
-版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.93.0` / 契约 `68` / versionCode `99`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹，手机清单的 `mcp` 字段固定记录 SDK 版本、最新协议 `2026-07-28` 与有序 `supported_protocols=["2026-07-28","2025-11-25","2025-06-18"]`。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物，手机清单核验同时强制比对 `mcp` 字段。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。
+版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.94.0` / 契约 `69` / versionCode `100`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹，手机清单的 `mcp` 字段固定记录 SDK 版本、最新协议 `2026-07-28` 与有序 `supported_protocols=["2026-07-28","2025-11-25","2025-06-18"]`。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物，手机清单核验同时强制比对 `mcp` 字段。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。
 
 ## 维护采证隔离
 

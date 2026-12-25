@@ -31,15 +31,16 @@
 
 | 字段 | 当前值 | 说明 |
 | --- | --- | --- |
-| `release_version` | `0.93.0` | 产物发行标识 |
-| `contract_version` | `68` | 普通 `/api/*` 与 `/v1/control/sync` 共同契约（须精确匹配；独立 STOP 不校验此值） |
-| `android_version_code` | `99` | Android APK 整数递增版本号 |
-| `source_commit` | `c1195ac` | 版本冻结基线（发布清单 `source_commit` 记录实际构建时的完整 HEAD） |
+| `release_version` | `0.94.0` | 产物发行标识 |
+| `contract_version` | `69` | 普通 `/api/*` 与 `/v1/control/sync` 共同契约（须精确匹配；独立 STOP 不校验此值） |
+| `android_version_code` | `100` | Android APK 整数递增版本号 |
+| `source_commit` | `c8df5ff` | 版本冻结基线（发布清单 `source_commit` 记录实际构建时的完整 HEAD） |
 
 - 使用 `./scripts/generate-version.ps1` 自动生成并同步 Go、Java、XML 常量与 `AndroidManifest.xml`；用 `-Check` 参数校验一致性（生成文件随源码提交）。
 - 当新增或变更 `/api/*` 请求/响应字段、严格 JSON 接入规则或控制同步契约时，**必须递增 `contract_version`**，并同步递增 `release_version` 与 `android_version_code`。
 - `GOEXPERIMENT=jsonv2` 下运行 `go run ./scripts/toolcatalog`，14 个工具的目录指纹（SHA-256）为 `94606974369ffd4e0ed1d4ea37135735bf98275f3e2ee959f198c916f07ee7a8`。
-- MCP 文本格式版本 `result v4`、`tree v8`、`inspect v5`、`shell v2` 为各自独立的协议标识。共同契约 `68` 的[公开差分](interface.md#tree-与-delta)使用 `updates` 与 `children`，服务、App、客户端和探针须配套升级。切换后清除旧协议基线并重新取得 full。宿主还需刷新 Server Instructions 和本地 Skill 副本。
+- 共同契约 `69` 的控制同步支持[安装预留](control-protocol.md#安装预留)。服务、App、HTTP 与 Go 客户端和探针须使用匹配的契约。旧契约的普通 API 请求返回 `409 contract_mismatch`。MCP 宿主应重连并刷新工具列表、Server Instructions 和本地 Skill 副本。
+- MCP 文本格式版本 `result v4`、`tree v8`、`inspect v5`、`shell v2` 为各自独立的协议标识。[公开差分](interface.md#tree-与-delta)使用 `updates` 与 `children`。切换协议后清除旧基线并重新取得 full。
 
 ---
 
@@ -84,7 +85,7 @@ flowchart LR
 1. **准备产物**：完成手机与 Windows 探针构建及清单核验。
 2. **结束活动会话**：暂停新会话，对当前活动会话执行 `end` 或在控制 App 点「停止操作」（旧逻辑交接最多 5 秒，保留原会话收尾事实）。若 `end` 返回 `end_refused_borrowed`，先 `handoff` 借入任务后以新 `P` 重调 `end`，或以新 `P` 传 `allow_borrowed=true`（放行收尾允许异步清理移除仍在私屏、通过清理校验的借入任务），确认会话结束后继续覆盖安装。
 3. **同签名覆盖安装**：执行 `adb install -r build/release/control.apk`（多设备加 `-s <序列号>`）或在手机端覆盖安装。**若安装失败，保留现场排查，禁止通过卸载、清除 App 数据或删除账本来绕过签名、版本或配对问题。**
-4. **启动与基础核验**：打开控制 App，确认 Shizuku 授权、控制通知与显示模式，查看「接入信息」与「运行详情」版本号，然后核验 `/health` 与 `status`（`can_start=true`）。
+4. **启动与基础核验**。打开控制 App，确认 Shizuku 授权、控制通知与显示模式，在「关于」核对发行号、构建号和契约号，在「运行详情」查看服务状态，然后核验 `/health` 与 `status`（`can_start=true`）。
 5. **独立探针与宿主重连**：确认磁盘 `build/mcp-probe.exe` 过检后，建立双端口转发运行独立探针及最小实机闭环（命令见 [运行手册 §6](runbook.md#6-windows-独立探针)）。局部截图使用[虚拟屏专项探针](runbook.md#61-局部截图验收)，合成测试 App 单独构建安装，不进入发行包。分别记录磁盘替换、独立探针结果与宿主切换状态（依赖方 Agent 的配置与重连由使用者自行处理）。
 
 ---
@@ -93,3 +94,17 @@ flowchart LR
 
 - **覆盖保留边界**：同签名覆盖安装完整保留 App 私有配置、配对、恢复账本 v5、消息与本机已读状态；服务重启后未确认消息继续按原 ID 投递，旧归属由恢复屏障处理。主屏共享授权在 App 重建后须重新由用户确认。
 - **回退约束**：回退必须使用经过核验且与设备安装签名、Android `versionCode` 策略及现存账本兼容的 APK（若系统策略拒绝降级，使用满足 `android_version_code` 约束的前滚发行版）。账本写版本为 `5`，保留既有退休记录与未确认事实；回退后须重新核对共同契约与准入状态，再用新 `P` 启动会话。
+
+---
+
+## 6. GitHub 正式版与 App 内更新
+
+在 [GitHub Releases](https://github.com/malyjacob/mobile-use-vnext/releases) 发布供控制 App 检查的正式版时，使用 `v<release_version>` 标签，在同一 Release 下各上传一份已核验的 `control.apk` 和 `manifest.json`。两份附件须来自同一次普通发行构建，`source_dirty` 和 `maintenance_evidence` 均为 `false`。清单的 `source_commit` 指向实际构建提交，不能用标签指向的其他提交替换。
+
+正文首个有效段落写用户可见的变化。App 跳过开头的标题、图片和代码块，将首段转成纯文本，超过 150 个 Unicode 码点时截断并加省略号。完整说明链接指向该版本。契约变化提示来自清单中的 `contract_version`，不依赖正文措辞。
+
+控制 App 从固定仓库的 `releases/latest` 读取正式版本，不接受草稿或预发布。检查时按附件 ID 获取小清单，核对标签、版本名、包名、构建目标、签名指纹及附件大小。以整数 `android.version_code` 比较，仅允许升级到更高版本码。发布资料不完整、网络失败或限流时不能据此判断当前已是最新版。
+
+用户选择下载后，App 按同一发布记录的附件 ID 拉取 APK，核对字节数、SHA-256、包名、版本名和版本码。下载包与当前安装的单一签名证书、外部清单的证书指纹都须匹配[固定证书指纹](../release/release-signing.json)。包内清单的发行号、版本码、契约号、ABI、普通构建标志、构建提交和工具目录须与外部清单一致。安装前重新校验。校验失败不提交安装，禁止卸载或清库绕过。
+
+Release 元数据上限为 512 KiB，外部和包内清单各 64 KiB，APK 为 128 MiB。元数据来自 `api.github.com`。附件仅接受 HTTPS 443，最多跟随 3 次跳转，主机限 `api.github.com`、`release-assets.githubusercontent.com` 和 `objects.githubusercontent.com`。检查预算 25 秒，单次下载含等候网络最多 30 分钟。用户操作见[关于与更新](phone-operations.md#关于与更新)。

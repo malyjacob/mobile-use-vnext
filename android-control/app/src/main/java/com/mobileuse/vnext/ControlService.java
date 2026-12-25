@@ -234,9 +234,12 @@ public final class ControlService extends Service {
         }
     };
 
+    private UpdateCoordinator updates;
+
     @Override public void onCreate() {
         super.onCreate();
         application = (ControlApplication) getApplication();
+        updates = UpdateCoordinator.get(this);
         IntentFilter power = new IntentFilter(Intent.ACTION_SCREEN_OFF);
         power.addAction(Intent.ACTION_SCREEN_ON);
         power.addAction(Intent.ACTION_USER_PRESENT);
@@ -246,7 +249,7 @@ public final class ControlService extends Service {
         messageStore = application.messages();
         // 系统 START_STICKY 重建时后台意图可能已被用户关闭：先读持久化事实，
         // 为 false 时绝不初始化前台通知、唤醒锁、渲染器、悬浮窗或双 Go 进程。
-        if (!ControlLifecycle.readBackgroundWanted(this)) {
+        if (!ControlLifecycle.readBackgroundWanted(this) || updates.blocksStartup()) {
             return;
         }
         initializeForeground();
@@ -258,6 +261,7 @@ public final class ControlService extends Service {
             return;
         }
         heavyInitialized = true;
+        updates.bind(this);
         client = new ServiceClient(application.instanceId, GeneratedVersion.RELEASE_VERSION);
         notifications = getSystemService(NotificationManager.class);
         powerManager = getSystemService(PowerManager.class);
@@ -373,6 +377,14 @@ public final class ControlService extends Service {
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent == null ? null : intent.getAction();
+        if (updates.blocksStartup() && !heavyInitialized) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        if (updates.blocksStartup() && !ACTION_STOP.equals(action)
+                && !ACTION_SHUTDOWN_BACKGROUND.equals(action)) {
+            return START_STICKY;
+        }
         if (shuttingDownBackground) {
             ControlLifecycle.commitBackgroundWanted(this, false);
             return START_NOT_STICKY;
@@ -623,6 +635,7 @@ public final class ControlService extends Service {
         }
         // 先派发独立停止请求，再发布状态、移除预览窗。停止不等设备或清理。
         sendStop();
+        updates.installer.interrupt();
         publishState();
     }
 
@@ -769,6 +782,34 @@ public final class ControlService extends Service {
                 now, lastSyncElapsedMs + ControlState.STALE_AFTER_MS + 1);
     }
 
+    boolean updateIdle() {
+        return !destroyed && foreground && mainActivityVisible && !shuttingDownBackground
+                && !rotationInFlight && !stopPending && supervisor != null && !supervisor.isRotating()
+                && controlFresh() && controlViewIdle(latestControl) && powerInteractiveNow()
+                && keyguardManager != null && !keyguardManager.isKeyguardLocked();
+    }
+
+    void updateSync() { requestImmediateSync(); }
+
+    void pauseForInstall(String instance, java.util.function.Consumer<Boolean> done) {
+        supervisor.pauseForInstall(instance, valid -> main.post(() -> done.accept(valid)));
+    }
+
+    void stopForInstall(String instance, java.util.function.Consumer<Boolean> done) {
+        supervisor.stopForInstall(instance, valid -> main.post(() -> done.accept(valid)));
+    }
+
+    boolean serviceGone(String instance) {
+        return destroyed || supervisor == null || supervisor.installProcessGone(instance);
+    }
+
+    void resumeAfterInstall() {
+        if (!destroyed && !shuttingDownBackground && supervisor != null) {
+            supervisor.resumeAfterInstall();
+            requestImmediateSync();
+        }
+    }
+
     private void sendSync() {
         if (syncInFlight || !foreground) {
             return;
@@ -803,7 +844,8 @@ public final class ControlService extends Service {
                 previewPageOpen() || (previewOverlay != null && previewOverlay.isShowing()),
                 Boolean.TRUE.equals(powerInteractive), Boolean.FALSE.equals(keyguardLocked), nowElapsed);
         final long previewFrameMs = preview == null ? 0 : renderer.lastFrameMs(preview.generation);
-        final boolean offsetCandidate = offsetCalibrationEligible(nowElapsed, stopAtBuild);
+        final UpdateLease.Request install = updates.installer.heartbeat();
+        final boolean offsetCandidate = install == null && offsetCalibrationEligible(nowElapsed, stopAtBuild);
         final UtcOffsetCalibration.Candidate offsetMarker = offsetCandidate
                 ? UtcOffsetCalibration.candidate(mainActivityVisible, visibilityGeneration, stopAtBuild)
                 : null;
@@ -822,7 +864,7 @@ public final class ControlService extends Service {
                         foreground && visible, visible, foreground,
                         powerInteractive, keyguardLocked, primary, display, displayLost,
                         results, messageAcks, syncStopSeq, stopReasonAtBuild, utcOffsetMinutes,
-                        preview, previewFrameMs);
+                        preview, previewFrameMs, install);
                 ConnectionConfig config = loadConfig();
                 ServiceClient.SyncResponse response = client.sync(config, request);
                 main.post(() -> finishSync(syncId, requestEpoch, request, response));
@@ -906,6 +948,7 @@ public final class ControlService extends Service {
                         instanceChanged ? "instance_changed" : "stop_pending");
             }
             publishState();
+            updates.synced(this, request.install, response);
             displayWakeScheduler.onSyncCompleted(requestEpoch, deliveredIds, executedIds,
                     instanceChanged, stopPending);
         } finally {
@@ -1647,6 +1690,7 @@ public final class ControlService extends Service {
             // 在独立线程完成，不阻塞 STOP 收尾。
             supervisor.shutdownNow();
         }
+        updates.unbind(this);
         SelfDeployShizuku.setDisplayInputGuard(null);
         if (application != null) {
             application.unsubscribeMainActivityVisibility(mainActivityVisibilityListener);

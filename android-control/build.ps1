@@ -206,6 +206,15 @@ final class GeneratedToolCatalog {
 [IO.File]::WriteAllText((Join-Path $generatedDirectory 'GeneratedToolCatalog.java'), $catalogJava,
     [Text.UTF8Encoding]::new($false))
 
+$updateBuild = @"
+package com.mobileuse.vnext;
+final class UpdateBuild {
+    static final String SIGNING_CERT_SHA256 = "$signingFingerprint";
+}
+"@
+[IO.File]::WriteAllText((Join-Path $generatedDirectory 'UpdateBuild.java'), $updateBuild,
+    [Text.UTF8Encoding]::new($false))
+
 $previousJavaHome = $env:JAVA_HOME
 try {
     $env:JAVA_HOME = $JdkRoot

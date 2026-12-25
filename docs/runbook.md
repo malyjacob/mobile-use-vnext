@@ -55,9 +55,9 @@ Invoke-RestMethod http://127.0.0.1:18881/health
 curl.exe -s -o NUL -w "%{http_code}" http://127.0.0.1:18883/mcp
 ```
 
-- `/health` 返回 `200` 及服务实例 ID、发行版本 `0.93.0` 和契约号 `"68"`，说明设备服务进程可达。
+- `/health` 返回 `200` 及服务实例 ID、发行版本 `0.94.0` 和契约号 `"69"`，说明设备服务进程可达。
 - 匿名请求 `/mcp` 返回 `401`，说明 MCP 认证入口可达。
-- `/health` 正常不代表可开始工作：正式发起 `start` 前，必须带上 `Authorization: Bearer <接入密钥>` 与 `X-Mobile-Use-Contract: 68` 调用 `POST /api/status {}`，确认 `can_start=true`（若为 `false`，查看 `blocking_code`）。调用示例见 [Agent 接入指南](integration.md)。
+- `/health` 正常不代表可开始工作：正式发起 `start` 前，必须带上 `Authorization: Bearer <接入密钥>` 与 `X-Mobile-Use-Contract: 69` 调用 `POST /api/status {}`，确认 `can_start=true`（若为 `false`，查看 `blocking_code`）。调用示例见 [Agent 接入指南](integration.md)。
 
 ---
 
@@ -114,8 +114,13 @@ foreach ($mode in 'both','text','structured') {
 
 ## 7. 常见故障
 
+使用控制 App 内的[关于与更新](phone-operations.md#关于与更新)时，安装确认期间两个托管服务会暂时离线。安装完成后重新打开 App，按[健康检查与准入](#4-健康检查与准入)核对版本与服务，重连客户端并刷新工具列表。
+
 | 现象 / 错误码 | 处置方法 |
 | --- | --- |
+| **无法检查更新或下载** | 在「关于」手动检查，核对 [GitHub 附件要求和网络范围](release.md#6-github-正式版与-app-内更新)、系统通知及「更新下载」频道。限流时稍后重试。为安装包和系统暂存保留空间 |
+| **已有新版却没有弹窗** | 打开「关于」查看更新行。保持手机解锁、控制服务就绪，等待会话和工作结束。检查是否关闭自动检查、选择过稍后提醒或跳过此版本 |
+| **系统拒绝安装或状态不明** | 在系统设置中确认安装来源权限。若显示「安装待确认」，在「关于」点「重新检查安装状态」或「取消安装并恢复服务」。系统安装仍未结束或状态不可查询时，服务保持暂停。请勿清库或卸载 |
 | **手机端口不可达或主机转发失败** | 打开控制 App 查看「组件状态」和「运行详情」，确认 Shizuku 正在运行且已授权；若手机回环可达，核对 `adb devices` 目标序列号与 `adb forward` 映射。 |
 | **`401 unauthorized`** | 核对 `Authorization: Bearer <接入密钥>` 格式与 App「接入信息」当前密钥（密钥是否已重新生成）。 |
 | **MCP 返回 `403 forbidden`** | 正式 APK 的 `allowed_origins` 为空，请改用不带浏览器 `Origin` 头的原生 HTTP MCP 客户端。 |
@@ -127,13 +132,13 @@ foreach ($mode in 'both','text','structured') {
 | **`shell_pending`** | 受管命令执行屏障最长持续至 `run.deadline_at + ShellConfirmTimeout + 3s`（`deadline_at` 派发时为 `dispatch_at + 53s + timeout_s`，收到启动证据后收敛为 `start_at + timeout_s`）。工作位总期限为 `timeout_s + 90s`，到界仍未证实结束则以 `termination=unknown` 让位。已派发的 `shell` 在活动会话内结案时按 `max(expires_at, settle_at + 20min)` 补齐租期，到达工作位截止时 `settle_at` 取 `work_deadline`。短暂退避后观察现状即可。 |
 | **受管 `shell` 变慢、`start`/`app find` 同时失败，或 Shizuku 进程 FD 接近上限** | 用 `adb shell pidof com.mobileuse.vnext:shizuku` 定位 UserService 并检查 `/proc/<pid>/fd` 及指向 `/proc/*/stat` 的项；若旧版存在文件描述符泄漏，请升级到 `0.49.0` 及以上正式发行版，**不要**靠调高 ulimit、强杀进程或清空 App 数据绕过。 |
 | **`409 root_unavailable`** | `shell(root=true)` 需要当前处于 Root（UID 0）的 Shizuku 代次；若只需要 Shell 权限，改传 `root=false`。 |
-| **`409 device_busy`** | 读取 `blocking_operation_id`，等待当前工作结束或最多 5 秒的旧逻辑交接后串行发起新调用。`watch` 采样期间同样独占工作位。 |
+| **`409 device_busy`** | 查看可用的 `blocking_operation_id`，等待当前工作结束或最多 5 秒的旧逻辑交接后串行发起新调用。`watch` 采样期间同样独占工作位。安装预留不附带阻塞操作 ID，需等预留释放或安装结束并恢复服务后再查 `status` |
 | **`503 image_capture_failed` / `503 image_too_large`** | 连续观察有效帧不足 2 帧、单帧读取超时，或分镜 JPEG 超出 `2 MiB`。确认屏幕点亮、未被 DRM/`FLAG_SECURE` 保护，降低 `fps` 或 `frames` 后用新 `P` 重试；只需单帧细节时改用 `snap`。 |
 | **`409 stale_screen`** | 帧尺寸与快照不符，或会话显示 ID、代次、尺寸或旋转变化。重新 `observe` 取新 `O` 后用新 `P` 重试。 |
 | **`503 display_unavailable`** | 无法探得目标 SFID，或首尾 SFID 不一致。确认会话显示可用后用新 `P` 重试。 |
 | **`503 image_stale`** | 末帧超出 15s 时效。用新 `P` 重试。 |
 | **`ledger_corrupt` / `ledger_unavailable`** | 检查 App 私有状态目录、存储空间与权限，**保留账本与现场**排查原因，勿随意删除。 |
-| **`409 contract_mismatch`** | 核对请求头 `X-Mobile-Use-Contract: 68` 及服务端/App/客户端版本，用同一套发行产物覆盖升级。 |
+| **`409 contract_mismatch`** | 核对请求头 `X-Mobile-Use-Contract: 69` 及服务端/App/客户端版本，用同一套发行产物覆盖升级。 |
 | **动作 `uncertain` 或传输漏收** | 用原 `P` 调 `status(P)` 查询服务真实结局，再按结果给出的 `recovery` 入口核验现场，保留原动作事实，勿盲目重放。 |
 
 ---

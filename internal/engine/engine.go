@@ -445,6 +445,7 @@ type Engine struct {
 
 	app       appState
 	appNotify chan struct{}
+	install   installAttempt
 
 	commands           []*appCommand
 	closeAttempted     map[displayOwner]bool
@@ -1015,6 +1016,9 @@ func (e *Engine) appReadyLocked(now time.Time) (bool, string) {
 
 // canStartLocked is the full start admission gate including the work position.
 func (e *Engine) canStartLocked(now time.Time) (bool, string) {
+	if e.install.held {
+		return false, protocol.CodeDeviceBusy
+	}
 	if e.deviceDisconnectedLocked() {
 		_, reason := e.availabilityLocked(now)
 		return false, reason
@@ -1029,6 +1033,9 @@ func (e *Engine) canStartLocked(now time.Time) (bool, string) {
 // Start holds the position while creating the session, so its second admission
 // check must use this variant.
 func (e *Engine) canStartStateLocked(now time.Time) (bool, string) {
+	if e.install.held {
+		return false, protocol.CodeDeviceBusy
+	}
 	state, reason := e.availabilityLocked(now)
 	if state != AvailabilityReady {
 		return false, reason

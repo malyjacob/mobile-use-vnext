@@ -16,6 +16,9 @@ import (
 // check remains separate so a trusted apps cache can still be served while
 // unrelated work is active.
 func (e *Engine) ordinaryBarrierLocked(op *operationState, now time.Time) *protocol.APIError {
+	if e.install.held {
+		return ordinaryBusyError(op, "", "", "正在准备安装更新")
+	}
 	if e.ledgerUnsafe {
 		return protocol.NewErrorOutcome(503, protocol.CodeDeviceUnavailable,
 			"恢复账本不可用，普通工作已暂停", OutcomeNotExecuted)

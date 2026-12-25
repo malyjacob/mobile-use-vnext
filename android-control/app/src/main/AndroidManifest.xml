@@ -1,11 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.mobileuse.vnext"
-    android:versionCode="99"
+    android:versionCode="100"
     android:versionName="@string/app_version">
 
     <uses-sdk android:minSdkVersion="36" android:targetSdkVersion="36" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.RUN_USER_INITIATED_JOBS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -39,6 +42,11 @@
         <activity android:name=".VirtualDisplayPreviewActivity" android:exported="false"
             android:launchMode="singleTop"
             android:configChanges="uiMode|orientation|screenSize|screenLayout|smallestScreenSize|density|fontScale" />
+        <service android:name=".UpdateDownloadJob" android:exported="true"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+        <receiver android:name=".UpdateDownloadJob$CancelReceiver" android:exported="false" />
+        <receiver android:name=".UpdateInstaller$ResultReceiver" android:exported="false" />
+
         <!-- 停止 PendingIntent 显式指向本服务；外部应用不能发送控制 action。 -->
         <service android:name=".ControlService" android:exported="false"
             android:stopWithTask="false" android:foregroundServiceType="specialUse">

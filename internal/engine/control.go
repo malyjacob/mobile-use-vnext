@@ -30,6 +30,9 @@ func (e *Engine) SyncApp(ctx context.Context, req *protocol.AppSyncRequest) (*pr
 	if req.InputGeneration != "" && !ValidateUUID(req.InputGeneration) {
 		return nil, protocol.Invalid("input_generation 无效")
 	}
+	if req.Install != nil && !req.Install.Valid() {
+		return nil, protocol.Invalid("install 无效").WithDetail("field", "install")
+	}
 	if req.PrimaryDisplay != nil {
 		if err := req.PrimaryDisplay.Validate(); err != nil || req.PrimaryDisplay.DisplayID != 0 {
 			return nil, protocol.Invalid("primary_display 描述无效")
@@ -69,7 +72,6 @@ func (e *Engine) SyncApp(ctx context.Context, req *protocol.AppSyncRequest) (*pr
 		}
 	}
 
-	now := time.Now()
 	var revoked *sessionState
 	var instanceRevoked *sessionState
 	var instanceCleanup *cleanupState
@@ -79,9 +81,22 @@ func (e *Engine) SyncApp(ctx context.Context, req *protocol.AppSyncRequest) (*pr
 	var messagesChanged bool
 
 	e.mu.Lock()
+	now := time.Now()
 	prevApp := e.app
 	prevStale := e.controlStaleLogged || (!prevApp.LastSync.IsZero() && now.Sub(prevApp.LastSync) > e.cfg.AppFreshness)
 	instanceChanged := e.app.InstanceID != "" && e.app.InstanceID != req.AppInstanceID
+	// Installation is only a follow-up to an established handshake. A delayed
+	// beat from another App must not take over or revoke the current session.
+	// An explicit STOP still takes the normal control path below.
+	if req.Install != nil && instanceChanged && req.StopPending == nil {
+		response := &protocol.AppSyncResponse{
+			ContractVersion: protocol.ContractVersion, ServiceInstanceID: e.cfg.ServiceInstanceID,
+			Control: e.controlViewLocked(now),
+			Install: e.installAckLocked(req, false),
+		}
+		e.mu.Unlock()
+		return response, nil
+	}
 	// The calibration decision uses facts from before this beat mutates the
 	// control state: only an already handshaked same App instance may carry a
 	// sample, and only a beat that starts idle and carries no STOP may end it.
@@ -89,6 +104,7 @@ func (e *Engine) SyncApp(ctx context.Context, req *protocol.AppSyncRequest) (*pr
 		e.app.ContractMatched
 	beatStop := req.StopPending != nil
 	wasIdle := e.calibrationIdleLocked(now, beatStop)
+	installReady := req.Install != nil && handshaked && wasIdle && e.installReadyLocked(now)
 	if instanceChanged {
 		instanceRevoked, instanceCleanup = e.onAppInstanceChangedLocked(req.AppInstanceID, now)
 	}
@@ -174,6 +190,10 @@ func (e *Engine) SyncApp(ctx context.Context, req *protocol.AppSyncRequest) (*pr
 		// is silently ignored; the rest of the beat is still applied.
 		e.acceptUTCOffsetLocked(req.UTCOffsetMinutes, handshaked, wasIdle, beatStop, now)
 	}
+	var install *protocol.AppInstallAck
+	if req.Install != nil {
+		install = e.installAckLocked(req, installReady && e.calibrationIdleLocked(now, beatStop) && e.installReadyLocked(now))
+	}
 	view := e.controlViewLocked(now)
 	commands := e.pendingCommandsLocked(now)
 	messages := e.deliveryMessagesLocked()
@@ -187,6 +207,7 @@ func (e *Engine) SyncApp(ctx context.Context, req *protocol.AppSyncRequest) (*pr
 		Messages:          messages,
 		PreviewHUD:        previewHUD,
 		PreviewContent:    previewContent,
+		Install:           install,
 	}
 	if req.StopPending != nil && e.stopBoundary != nil &&
 		e.stopBoundary.AppInstanceID == req.AppInstanceID &&

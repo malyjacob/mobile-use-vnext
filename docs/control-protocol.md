@@ -2,7 +2,7 @@
 
 本页定义手机内控制 App（`com.mobileuse.vnext`）与设备服务之间的最小配对协议，涵盖显示生命周期、控制状态同步、消息中心投递、独立 STOP 以及最低控制视图文案映射。
 
-> Agent 工具接口见 **[接口契约](interface.md)**。本协议与普通业务契约共用同一个 `contract_version`（当前为 `"68"`），但独立 STOP 端点不校验普通契约版本。MCP 的 `result v4`、`tree v8` 与 `inspect v5` 只面向 Agent，不进入控制同步。
+> Agent 工具接口见 **[接口契约](interface.md)**。本协议与普通业务契约共用同一个 `contract_version`（当前为 `"69"`），但独立 STOP 端点不校验普通契约版本。MCP 的 `result v4`、`tree v8` 与 `inspect v5` 只面向 Agent，不进入控制同步。
 
 ```mermaid
 sequenceDiagram
@@ -23,7 +23,7 @@ sequenceDiagram
 
 - **端点与传输**：全部请求均为 `POST` JSON，仅监听本机回环 `127.0.0.1`；控制 App 从私有 `files/self-deploy/connection.json` 读取 `base_url` 与令牌。
 - **双身份隔离**：`control_token` 仅允许访问 `/v1/control/*`，`agent_token` 仅允许访问 `/api/*`，越权访问返回 `401 unauthorized`。
-- **契约匹配**：`/v1/control/sync` 必须精确匹配 `contract_version="68"`（否则返回 `409 contract_mismatch` 并带 `recovery(entry=update, reference=none)`，同步成功不附带 `recovery`）。`/v1/control/stop` **不校验普通契约**。控制 App 不解析工具结果，只按 `contract_version` 重建。
+- **契约匹配**：`/v1/control/sync` 必须精确匹配 `contract_version="69"`（否则返回 `409 contract_mismatch` 并带 `recovery(entry=update, reference=none)`，同步成功不附带 `recovery`）。`/v1/control/stop` **不校验普通契约**。控制 App 不解析工具结果，只按 `contract_version` 重建。
 
 ---
 
@@ -35,9 +35,9 @@ sequenceDiagram
 
 ```json
 {
-  "contract_version": "68",
+  "contract_version": "69",
   "app_instance_id": "0b0b8c0e-5f3d-4c1a-9b2e-7d6f1a2b3c4d",
-  "app_version": "0.93.0",
+  "app_version": "0.94.0",
   "selected_mode": "virtual",
   "mode_generation": "8f0b2e2e-1a2b-4c3d-8e9f-0a1b2c3d4e5f",
   "input_generation": "6f2c1a53-2fb0-4d4d-9c43-1c1d0a2a3b4c",
@@ -60,7 +60,7 @@ sequenceDiagram
 
 | 字段 | 必填 | 含义与校验规则 |
 | --- | --- | --- |
-| `contract_version` | 是 | 共同普通契约，必须等于 `"68"` |
+| `contract_version` | 是 | 共同普通契约，必须等于 `"69"` |
 | `app_instance_id` | 是 | 本次 App 进程实例 UUID，重建即变化 |
 | `app_version` | 否（App 应发） | 仅发行标识，不参与能力协商 |
 | `selected_mode` | 是 | `virtual` 或 `primary`（App 重建默认 `virtual`） |
@@ -78,6 +78,7 @@ sequenceDiagram
 | `command_results` | 否 | 上一拍命令回执 `{command_id, ok, error_code, dispatched?}`（省略/`null` 按 `[]`；`dispatched` 仅 `create_display` 可有，`false` 表确定未跨 CREATE 派发，`true`/省略按不确定） |
 | `display_lost` | 否 | 已就绪后显示丢失私有事实 `{create_command_id, display_id, generation}`（不进入 `/api/*`） |
 | `stop_pending` | 否 | 未被服务受理的本地停止意图 `{seq, reason}`（`seq` 为正整数；空闲心跳省略） |
+| `install` | 否 | [安装预留](#安装预留)请求 `{service_instance_id, seq, action}`。省略保持预留状态，不允许显式 `null` |
 | `message_acks` | 否 | App 已保存的消息 ID（至多 32 个；省略/`null` 按 `[]`；未知/已释放 ID 忽略） |
 | `utc_offset_minutes` | 否 | 手机当前 UTC 偏移（整分钟，`-1080..1080`）。省略表示本拍不校准；显式 `0` 为 UTC；显式 `null` 或非整数拒绝整拍（`422 invalid_request`）。合法整数越界或不合格时静默忽略，其余控制事实照常处理 |
 
@@ -89,7 +90,7 @@ sequenceDiagram
 
 ```json
 {
-  "contract_version": "68",
+  "contract_version": "69",
   "service_instance_id": "d0e1f2a3-b4c5-4d6e-8f90-1a2b3c4d5e6f",
   "control": {
     "revision": 42,
@@ -141,6 +142,24 @@ sequenceDiagram
 
 ---
 
+### 安装预留
+
+用户选择安装后，控制 App 通过心跳请求引擎暂停新会话与普通工作。版本检查和下载不发起预留。请求与成功响应中的顶层字段示例如下。
+
+```json
+{"install":{"service_instance_id":"d0e1f2a3-b4c5-4d6e-8f90-1a2b3c4d5e6f","seq":1,"action":"prepare"}}
+```
+
+```json
+{"install":{"seq":1,"state":"held"}}
+```
+
+- 请求对象的三个字段均必填。`service_instance_id` 为已握手服务实例的 36 位小写 UUID。`seq` 是当前 App 实例内按安装尝试递增的正整数，范围为 `1..9223372036854775807`，独立于停止序号。`action` 仅限 `prepare` 或 `release`。缺字段、显式 `null`、类型或范围错误、重复键、未知键和大小写变体均拒绝整拍，返回 `422 invalid_request`。
+- 仅当请求携带 `install` 时，成功响应才包含同名对象，内含原 `seq` 与 `state`。App 按当前尝试、服务实例、序号和动作核对回执。`prepare` 对应 `held` 或 `refused`，`release` 对应 `released` 或 `refused`。合法请求未获准时仍返回正常同步响应。
+- **申请**。引擎在状态锁内核对同一 App 与服务实例、本拍处理前后的空闲状态及会话准入条件。无启动中或活跃会话、当前工作、FIFO 等待、交付预留、阻塞准入的受管 shell、关停或 STOP 冲突时才可取得 `held`。同拍 STOP 优先。安装申请不撤销会话，不取消其他工作。
+- **持有与释放**。持有者由 App 实例、服务实例和序号共同确定。持有期间只有匹配的 `release` 能解除预留，其他实例或序号的申请与释放均返回 `refused`，不推进持有者的序号。匹配的重复申请在同一 App 且无同拍 STOP 时仍返回 `held`。无持有者时，当前实例可提前释放对应或更高序号。重复释放当前序号返回 `released`。已记为拒绝或释放的序号不能靠重发申请获准，过期序号返回 `refused`。
+- **并发与超时**。若会话或工作先取得位置，安装申请被拒。若预留先取得，服务仍可达时 `status({})` 返回 `can_start=false`、`blocking_code=device_busy`，`start` 和普通工作准入返回 `409 device_busy`。预留不改变 `O/P`、租期或独立 STOP。App 等待申请回执最多 5 秒，超时、取消或失去资格时放弃本次安装，迟到的 `held` 无效。若已开始停止进程，先等该次停止任务结束，再按原序号请求释放，直至收到 `released` 或确认原服务已退出。引擎不凭超时解除预留。
+
 ### 预览画布的内容状态
 
 可见的虚拟屏预览在请求顶层报告两个同机开机后单调毫秒值。下列片段假定本拍已带匹配的虚拟屏描述。显式 `null`、小数、溢出或缺少配对字段返回 `422 invalid_request`。未来时刻和失效的显示代次不能触发后台读取。
@@ -188,13 +207,13 @@ App 不执行任意 shell、intent、键值或坐标；服务端下发的显示�
 `POST /v1/control/stop`
 
 ```json
-{"contract_version":"68","app_instance_id":"0b0b8c0e-5f3d-4c1a-9b2e-7d6f1a2b3c4d","stop_seq":7,"reason":"user_stop"}
+{"contract_version":"69","app_instance_id":"0b0b8c0e-5f3d-4c1a-9b2e-7d6f1a2b3c4d","stop_seq":7,"reason":"user_stop"}
 ```
 
 响应（最小载体，不含普通服务状态、消息或设备命令）：
 
 ```json
-{"contract_version":"68","service_instance_id":"d0e1f2a3-b4c5-4d6e-8f90-1a2b3c4d5e6f","accepted":true,"stop_seq":7,"state":"revoked"}
+{"contract_version":"69","service_instance_id":"d0e1f2a3-b4c5-4d6e-8f90-1a2b3c4d5e6f","accepted":true,"stop_seq":7,"state":"revoked"}
 ```
 
 - **本地优先、不等待**：App 先在本地提升停止代次、拒绝旧命令/回调恢复授权，再于独立线程发出请求（有待确认停止意图、`stop_seq` 为正整数、前台服务有效且无同意图在途发送时触发）；不等待心跳、设备工作、日志/账本或资源清理。

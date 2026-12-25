@@ -330,6 +330,7 @@ MCP and `POST /api/<tool>` expose the same 14 tools.
 
 - **Stop at any time** from the control app, notification or optional floating overlay. STOP immediately blocks new actions and starts cleanup. Commands already sent to Android may still finish.
 - Use a trusted client. Both services listen on `127.0.0.1`. The token grants access to powerful tools including `shell`. Reconnect and refresh the tool list after rotating the token or upgrading the APK.
+- By default, opening the home screen checks GitHub for a new release at most once every 24 hours. Tap the app name to open [About (关于)](docs/quickstart.md#如何更新控制-app) to turn off automatic checks or check manually. The APK downloads only when you choose **后台下载**. The app prompts you to install when no session is running.
 - Return borrowed tasks with `handoff` before ending a session. By default, `end` refuses while a borrowed task remains on the virtual display.
 
 ## FAQ

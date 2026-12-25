@@ -3,7 +3,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { presets } from '../bridge/mock';
-import type { ControlNative, MessagesPayload, Snapshot, UiEnvironment } from '../bridge/types';
+import type { ControlNative, MessagesPayload, Snapshot, UiEnvironment, UpdateView } from '../bridge/types';
 
 // jsdom does not implement the native dialog top layer.
 Object.defineProperties(HTMLDialogElement.prototype, {
@@ -21,7 +21,7 @@ const native = {
   openControlNotificationSettings: vi.fn(),
   openMessageNotificationSettings: vi.fn(), openOverlaySettings: vi.fn(), requestMessages: vi.fn(),
   requestMessageDetail: vi.fn(), markAllRead: vi.fn(), copyMessage: vi.fn(), copyRuntimeSummary: vi.fn(),
-  exportLogs: vi.fn(), setCanGoBack: vi.fn(),
+  exportLogs: vi.fn(), setCanGoBack: vi.fn(), updatePage: vi.fn(), updateAction: vi.fn(),
 } satisfies ControlNative;
 
 const payload: MessagesPayload = {
@@ -485,6 +485,251 @@ describe('桥接与路由', () => {
       expect(location.pathname).toBe(path);
     }
     expect(native.setCanGoBack).toHaveBeenLastCalledWith(false);
+  });
+});
+
+describe('关于与更新', () => {
+  const version: UpdateView = {
+    revision: 1, id: 'rev-one', versionCode: 67, system: '测试手机 / Android 16 / SDK 36',
+    auto: true, badge: true, stage: 'available', prompt: false,
+    version: '0.65.0', date: '2026-12-04', bytes: 24857992, contract: 49, summary: '新增虚拟屏预览。',
+  };
+  function push(change: Partial<UpdateView> = {}) {
+    act(() => window.ControlUI!.update({ ...version, ...change }));
+  }
+  const modal = () => container.querySelector('dialog.update-dialog[open]');
+
+  it('左上入口带标记，按系统返回从关于页回到首页，切页后原密钥不能再出现', async () => {
+    render(presets.standby);
+    push();
+    expect(button('关于').querySelector('.update-dot')).not.toBeNull();
+    expect(container.textContent).not.toContain('检查更新');
+    click('查看接入密钥');
+    act(() => window.ControlUI!.accessToken('test-secret'));
+    expect(native.updatePage).toHaveBeenLastCalledWith('blocked');
+    click('关于');
+    expect(native.updatePage).toHaveBeenLastCalledWith('about');
+    expect(native.cancelAccessTokenRequest).toHaveBeenCalled();
+    expect(location.pathname).toBe('/about');
+    expect(container.textContent).toContain('v0.64.0 · 构建 67');
+    expect(container.textContent).toContain('Contract 48');
+    expect(container.textContent).toContain(version.system);
+    expect(container.textContent).not.toContain('test-secret');
+    expect(container.querySelectorAll('.about-group')).toHaveLength(3);
+    expect(container.querySelector('.stop-dock')).toBeNull();
+    act(() => window.ControlUI!.navigate('/about/invalid'));
+    expect(location.pathname).toBe('/about');
+    native.updatePage.mockClear();
+    act(() => window.ControlUI!.navigate('/about'));
+    expect(native.updatePage).toHaveBeenCalledExactlyOnceWith('about');
+    await act(async () => {
+      const done = new Promise(resolve => window.addEventListener('popstate', resolve, { once: true }));
+      expect(window.ControlUI!.back()).toBe(true);
+      await done;
+    });
+    expect(location.pathname).toBe('/');
+    expect(container.textContent).not.toContain('test-secret');
+    expect(native.updatePage).toHaveBeenLastCalledWith('home');
+    expect(native.setCanGoBack).toHaveBeenLastCalledWith(false);
+  });
+
+  it('独立切换自动检查，只把枚举和原生操作代次传给原生打开链接', () => {
+    history.replaceState(null, '', '/about');
+    render(presets.standby);
+    push();
+    act(() => window.ControlUI!.config(config));
+    expect(document.documentElement.classList.contains('dark')).toBe(true);
+    expect(document.documentElement.classList.contains('reduce-motion')).toBe(true);
+    expect(button('自动检查更新').getAttribute('aria-checked')).toBe('true');
+    click('自动检查更新');
+    expect(native.updateAction).toHaveBeenCalledWith('autoOff', 'rev-one');
+    push({ revision: 2, auto: false });
+    click('自动检查更新');
+    expect(native.updateAction).toHaveBeenCalledWith('autoOn', 'rev-one');
+    for (const [label, action] of [['更新历史', 'history'], ['GitHub', 'github'], ['使用文档', 'docs'],
+      ['问题反馈', 'issues'], ['开源许可', 'license']]) {
+      click(label);
+      expect(native.updateAction).toHaveBeenLastCalledWith(action, 'rev-one');
+    }
+    expect(container.querySelector('a')).toBeNull();
+    click('返回');
+    expect(location.pathname).toBe('/');
+  });
+
+  it('手动检查不依赖自动开关，检查中不可重复提交，失败不得显示为最新', () => {
+    render(presets.standby);
+    click('关于');
+    push({ auto: false, stage: 'idle' });
+    click('检查更新');
+    expect(native.updateAction).toHaveBeenCalledExactlyOnceWith('check', 'rev-one');
+    push({ revision: 2, stage: 'checking' });
+    expect(button('正在检查更新').disabled).toBe(true);
+    push({ revision: 3, stage: 'error', note: '网络不可达' });
+    expect(container.textContent).not.toContain('已是最新版本');
+    expect(container.textContent).toContain('网络不可达');
+    click('重新检查更新');
+    expect(native.updateAction).toHaveBeenCalledTimes(2);
+    push({ revision: 4, stage: 'current' });
+    expect(container.textContent).toContain('已是最新版本');
+  });
+
+  it('下载只在确认弹窗，错序回调不覆盖目标，摘要按纯文本显示', () => {
+    render(presets.standby);
+    click('关于');
+    push({ note: '下载中断' });
+    expect(container.textContent).not.toContain('后台下载');
+    click('查看新版');
+    expect(native.updateAction).toHaveBeenCalledExactlyOnceWith('show', 'rev-one');
+    expect(modal()).toBeNull();
+    const summary = '<img src=x onerror=alert(0)> [跳转](https://example.test)';
+    push({ revision: 3, id: 'rev-three', prompt: true, summary });
+    push({ revision: 2, id: 'rev-two', stage: 'ready', prompt: true });
+    const dialog = modal()!;
+    expect(dialog.textContent).toContain(summary);
+    expect(dialog.querySelector('a,img,script')).toBeNull();
+    expect(dialog.textContent).toContain('契约 48 → 49，请同步升级客户端');
+    expect(dialog.textContent).toContain('2026-12-04');
+    expect(dialog.textContent).toContain('后台下载 · 23.7 MB');
+    const download = button('后台下载', dialog);
+    act(() => { download.click(); download.click(); });
+    expect(native.updateAction.mock.calls).toEqual([['show', 'rev-one'], ['download', 'rev-three']]);
+    push({ revision: 3, prompt: true });
+    expect(modal()).toBeNull();
+  });
+
+  it('进度可访问，可取消和重新检查。完成后仅有安装动作和删除入口', () => {
+    render(presets.standby);
+    act(() => window.ControlUI!.navigate('/about'));
+    push({ stage: 'downloading', received: version.bytes! / 2 });
+    expect(container.querySelector('progress')?.value).toBe(50);
+    click('取消下载');
+    expect(native.updateAction).toHaveBeenLastCalledWith('cancel', 'rev-one');
+    push({ revision: 2, stage: 'ready', prompt: true, summary: '', contract: 48 });
+    expect(modal()!.textContent).toContain('新版本已下载');
+    expect(modal()!.querySelector('.update-warning, .update-summary')).toBeNull();
+    expect(modal()!.textContent).not.toContain('下载 ·');
+    click('稍后安装');
+    expect(native.updateAction).toHaveBeenLastCalledWith('later', 'rev-one');
+    expect(modal()).toBeNull();
+    click('重新检查');
+    expect(native.updateAction).toHaveBeenLastCalledWith('check', 'rev-one');
+    click('删除安装包');
+    expect(native.updateAction).toHaveBeenLastCalledWith('delete', 'rev-one');
+    click('已下载，查看安装');
+    expect(native.updateAction).toHaveBeenLastCalledWith('show', 'rev-one');
+    push({ revision: 3, stage: 'ready', prompt: true, note: '需要安装授权' });
+    click('立即安装');
+    expect(native.updateAction).toHaveBeenLastCalledWith('install', 'rev-one');
+    expect(modal()).toBeNull();
+  });
+
+  it('只在已下载且需要来源授权时说明权限，授权回来仍需再次确认安装', () => {
+    render(presets.standby);
+    push({ prompt: true, needsPermission: true });
+    expect(modal()!.textContent).toContain('后台下载');
+    expect(modal()!.textContent).not.toContain('前往授权');
+    push({ revision: 2, stage: 'ready', prompt: true, needsPermission: true });
+    expect(modal()!.textContent).toContain('首次安装更新需要在系统设置中允许此来源安装应用。返回后请再次确认安装。');
+    expect(modal()!.textContent).toContain('稍后安装');
+    expect(modal()!.textContent).not.toContain('立即安装');
+    click('前往授权');
+    expect(native.updateAction).toHaveBeenCalledExactlyOnceWith('install', 'rev-one');
+    expect(modal()).toBeNull();
+    push({ revision: 3, id: 'rev-three', stage: 'ready', prompt: true, needsPermission: false });
+    expect(modal()!.textContent).not.toContain('前往授权');
+    expect(native.updateAction).toHaveBeenCalledOnce();
+    click('立即安装');
+    expect(native.updateAction).toHaveBeenLastCalledWith('install', 'rev-three');
+  });
+
+  it('会话开始立即撤下来源授权提示，不触发授权或阻挡停止', () => {
+    render(presets.standby);
+    push({ stage: 'ready', prompt: true, needsPermission: true });
+    expect(modal()!.textContent).toContain('前往授权');
+    act(() => window.ControlUI!.snapshot(presets.activeIdle));
+    expect(modal()).toBeNull();
+    expect(native.updateAction).not.toHaveBeenCalled();
+    click('停止操作');
+    expect(native.requestStop).toHaveBeenCalledOnce();
+  });
+
+  it('安装结果未知时可以重查、取消并恢复服务，安装准备中不可再次提交', () => {
+    render(presets.bgStopped);
+    click('关于');
+    push({ stage: 'installing' });
+    expect(button('正在准备安装').disabled).toBe(true);
+    push({ revision: 2, stage: 'pending' });
+    click('重新检查安装状态');
+    click('取消安装并恢复服务');
+    expect(native.updateAction.mock.calls).toEqual([['recheck', 'rev-one'], ['cancelInstall', 'rev-one']]);
+  });
+
+  it('系统返回、遮罩和取消只关闭弹窗，跳过与外链分别提交固定动作', () => {
+    render(presets.standby);
+    const trigger = button('关于');
+    trigger.focus();
+    push({ prompt: true });
+    expect(native.setCanGoBack).toHaveBeenLastCalledWith(true);
+    act(() => { expect(window.ControlUI!.back()).toBe(true); });
+    expect(modal()).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+    expect(native.setCanGoBack).toHaveBeenLastCalledWith(false);
+    push({ revision: 2, prompt: true });
+    act(() => (modal() as HTMLDialogElement).click());
+    push({ revision: 3, prompt: true });
+    act(() => { modal()!.dispatchEvent(new Event('cancel', { cancelable: true })); });
+    push({ revision: 4, prompt: true });
+    click('跳过此版本');
+    push({ revision: 5, prompt: true });
+    click('查看完整更新说明');
+    expect(native.updateAction.mock.calls.map(call => call[0])).toEqual(['later', 'later', 'later', 'skip', 'release']);
+  });
+
+  it.each(['acting', 'starting', 'activeIdle', 'stopPending', 'recovering', 'disconnected', 'permissionAlert'])(
+    '状态变为 %s 时立即撤下安装弹窗，状态恢复不会重放旧提示', preset => {
+      render(presets.ended);
+      click('关于');
+      push({ stage: 'ready', prompt: true });
+      expect(modal()).not.toBeNull();
+      act(() => window.ControlUI!.snapshot(presets[preset]));
+      expect(modal()).toBeNull();
+      expect(native.updateAction).not.toHaveBeenCalled();
+      expect(container.querySelector('.stop-dock')).not.toBeNull();
+      if (preset === 'activeIdle') {
+        click('停止操作');
+        expect(native.requestStop).toHaveBeenCalledOnce();
+      }
+      act(() => window.ControlUI!.snapshot(presets.standby));
+      expect(modal()).toBeNull();
+      push({ revision: 2, stage: 'ready', prompt: true });
+      expect(modal()).not.toBeNull();
+    });
+
+  it.each(['运行详情', '重新生成接入密钥', '关闭后台', '查看接入密钥', 'Agent 消息'])(
+    '交互「%s」期间不接受更新弹窗，不替用户选择稍后提醒', action => {
+      render(presets.standby);
+      click(action);
+      expect(native.updatePage).toHaveBeenLastCalledWith('blocked');
+      push({ prompt: true });
+      expect(modal()).toBeNull();
+      expect(native.updateAction).not.toHaveBeenCalled();
+    });
+
+  it('失焦或退至后台丢弃未处理弹窗，恢复后等待原生重发', () => {
+    render(presets.standby);
+    push({ prompt: true });
+    act(() => { window.dispatchEvent(new Event('blur')); });
+    expect(modal()).toBeNull();
+    expect(native.updatePage).toHaveBeenLastCalledWith('blocked');
+    act(() => { window.dispatchEvent(new Event('focus')); });
+    expect(native.updatePage).toHaveBeenLastCalledWith('home');
+    expect(modal()).toBeNull();
+    push({ revision: 2, prompt: true });
+    expect(modal()).not.toBeNull();
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(modal()).toBeNull();
+    expect(native.updateAction).not.toHaveBeenCalled();
   });
 });
 
