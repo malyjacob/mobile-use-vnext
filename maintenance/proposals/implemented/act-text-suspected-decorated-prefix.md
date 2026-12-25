@@ -1,12 +1,13 @@
 # 提案：为 act(text) 的回读不符增加疑似装饰前缀诊断
 
-状态：提案，未实现。
+状态：已实现（实现提交 `5f0b0a57f6f8e9e4c0b912fb5b2772f5de6633a9`，2026-12-25）。
+主体实现提交 `ef7c4c15edbf59bc085e4f232069803773b9fd20`，最终提交修正实机验收脚本。详见[实现结果](#11-实现结果)与[验证记录](../../verification/act-text-suspected-decorated-prefix.md)。
 基线提交：`17a904c9884e1e4bbe567598aa7b72796bda117e`（分支 `master`，`2026-12-25`）。
 适用范围：`act(text)` 的原生来源写入与验证、首次响应、重复 P 与 `status(P)`，以及 Go 客户端、手机 HTTP MCP、Windows 探针和 Agent 操作指引。
 影响范围：`android-control` 的 Shizuku 包装层和测试、`internal/{device,android,engine,protocol,httpapi,client,mcp}`、`scripts/mcp-probe`、`skills/mobile-use`、`docs/`、版本源与生成物。各文件职责见 §6.1。
 契约（`/api/*` 字段与 `contract_version`）：改变。仅扩展 `warnings[].reason` 的封闭枚举，建议共同契约 `69 → 70`。请求、错误码、执行结论、提交门槛与公开树语义保持原样。
 
-本文引用的函数名、行号、常量与默认值均以该基线提交为准。代码前进后须重新核对，重点检查 `ShizukuTextSources.java`、`source_text.go`、`text_submit.go`、`act.go`、`warnings.go`、MCP 指引、探针解码器及版本源。
+本文引用的函数名、行号、常量与默认值均以该基线提交为准。归档时保留 §1–10 的基线行号标签，链接跳至交付提交中对应的代码，原始行号可在基线提交复核。代码前进后须重新核对，重点检查 `ShizukuTextSources.java`、`source_text.go`、`text_submit.go`、`act.go`、`warnings.go`、MCP 指引、探针解码器及版本源。
 
 ---
 
@@ -21,7 +22,7 @@ Agent 可以在新观察上核对输入框和目标，按用户授权只完成�
 
 ### 1.1 现象与代价
 
-分诊为**取舍**。[现行契约 §6](../../docs/interface.md#L579-L584) 要求非空写入精确吻合才进入自动提交复核。小红书发生的拦截符合这一约定。问题在于同一个长度警告既可表示应用截断正文，也可表示无障碍展示值多出一段文字。调用方容易重复写入、等待一个永远不会匹配的 `state.value`，或把异常误判为可以直接提交。
+分诊为**取舍**。[现行契约 §6](../../../docs/interface.md#L579-L588) 要求非空写入精确吻合才进入自动提交复核。小红书发生的拦截符合这一约定。问题在于同一个长度警告既可表示应用截断正文，也可表示无障碍展示值多出一段文字。调用方容易重复写入、等待一个永远不会匹配的 `state.value`，或把异常误判为可以直接提交。
 
 2026-12-25 的现场报告（本地 `.state/oneplus-field-test-20261225-120400.md` 第 52–58 行）记录了连续的 `P3920_41` 至 `P3920_43`。只写 4 个码点时读到 8 个，随后覆盖为 6 个码点并指定按钮提交时读到 10 个，结果为 `409 text_submit_not_executed`，需另发一次点击。以下摘要足以复核问题，不依赖本地报告文件。
 
@@ -55,13 +56,13 @@ Agent 可以在新观察上核对输入框和目标，按用户授权只完成�
 
 | 环节 | 基线位置与事实 |
 | --- | --- |
-| 接入与派发 | [internal/httpapi/server.go:524–559](../../internal/httpapi/server.go#L524-L559) 将请求交给引擎。[internal/engine/act.go:2534–2598](../../internal/engine/act.go#L2534-L2598) 先过派发门，检查回执、候选数和 `issued`，再验证写入。 |
-| 原生来源 | [ShizukuTextSources.java:183–234](../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuTextSources.java#L183-L234) 在同一节点副本上执行写前刷新、一次 `ACTION_SET_TEXT`、写后刷新和采样。[同文件:238–301](../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuTextSources.java#L238-L301) 校验连接、显示、窗口和来源，提示正在显示或原始文字为 null 时将 `value` 归为空串。没有把写前提示态原文交给引擎。 |
-| 私有传输及遗留路径 | [internal/android/text.go:208–249](../../internal/android/text.go#L208-L249) 按 `target.Source` 选择方法。[internal/android/source_text.go:29–87](../../internal/android/source_text.go#L29-L87) 对来源回复核对八个成员、来源与窗口，遗留方法走独立解码。无来源重绑见 [internal/engine/text_submit.go:242–325](../../internal/engine/text_submit.go#L242-L325)。 |
-| 验证与归因 | [internal/engine/text_submit.go:28–94](../../internal/engine/text_submit.go#L28-L94) 分开处理吻合判定、细分警告与错误通用原因。[同文件:111–239](../../internal/engine/text_submit.go#L111-L239) 即时与轮询分别分类，保留最近一次有值的不符样本，来源零候选立即结束。 |
-| 两档结算与提交重验 | [internal/engine/act.go:2598–2638](../../internal/engine/act.go#L2598-L2638) 区分确认、接受但不符、未接受且不符。回车和按钮各自再次调用 `readbackMatches`，见 [text_submit.go:728–746](../../internal/engine/text_submit.go#L728-L746) 和 [同文件:921–934](../../internal/engine/text_submit.go#L921-L934)。 |
-| 终态与查询 | [internal/engine/act_warnings.go:83–140](../../internal/engine/act_warnings.go#L83-L140) 只向获授权的运行操作记录警告，终态统一投影。[internal/observation/build.go:514–537](../../internal/observation/build.go#L514-L537) 公开输入框使用原始文本，[query.go:207–215](../../internal/observation/query.go#L207-L215) 对 `state.value` 精确比较。 |
-| 结果消费 | [internal/protocol/warnings.go:72–86](../../internal/protocol/warnings.go#L72-L86) 与 [scripts/mcp-probe/result_v4.go:2211–2234](../../scripts/mcp-probe/result_v4.go#L2211-L2234) 各有一份封闭原因校验。[internal/client/client.go:627–671](../../internal/client/client.go#L627-L671) 解码公共结果，结构化错误在图片解码前返回。[internal/mcp/server.go:559–564](../../internal/mcp/server.go#L559-L564) 取独立图片载体，[同文件:666–670](../../internal/mcp/server.go#L666-L670) 将 `partial` 视作工具错误。 |
+| 接入与派发 | [internal/httpapi/server.go:524–559](../../../internal/httpapi/server.go#L524-L559) 将请求交给引擎。[internal/engine/act.go:2534–2598](../../../internal/engine/act.go#L2534-L2598) 先过派发门，检查回执、候选数和 `issued`，再验证写入。 |
+| 原生来源 | [ShizukuTextSources.java:183–234](../../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuTextSources.java#L183-L237) 在同一节点副本上执行写前刷新、一次 `ACTION_SET_TEXT`、写后刷新和采样。[同文件:238–301](../../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuTextSources.java#L241-L286) 校验连接、显示、窗口和来源。[采样逻辑](../../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuSourceRequest.java#L84-L93)在提示正在显示或原始文字为 null 时将 `value` 归为空串。基线没有把写前提示态原文交给引擎。 |
+| 私有传输及遗留路径 | [internal/android/text.go:208–249](../../../internal/android/text.go#L208-L249) 按 `target.Source` 选择方法。[internal/android/source_text.go:29–87](../../../internal/android/source_text.go#L32-L105) 对来源回复核对八个成员、来源与窗口，遗留方法走独立解码。无来源重绑见 [internal/engine/text_submit.go:242–325](../../../internal/engine/text_submit.go#L258-L341)。 |
+| 验证与归因 | [internal/engine/text_submit.go:28–94](../../../internal/engine/text_submit.go#L29-L106) 分开处理吻合判定、细分警告与错误通用原因。[同文件:111–239](../../../internal/engine/text_submit.go#L123-L255) 即时与轮询分别分类，保留最近一次有值的不符样本，来源零候选立即结束。 |
+| 两档结算与提交重验 | [internal/engine/act.go:2598–2638](../../../internal/engine/act.go#L2598-L2638) 区分确认、接受但不符、未接受且不符。回车和按钮各自再次调用 `readbackMatches`，见 [text_submit.go:728–746](../../../internal/engine/text_submit.go#L744-L762) 和 [同文件:921–934](../../../internal/engine/text_submit.go#L937-L950)。 |
+| 终态与查询 | [internal/engine/act_warnings.go:83–140](../../../internal/engine/act_warnings.go#L83-L140) 只向获授权的运行操作记录警告，终态统一投影。[internal/observation/build.go:514–537](../../../internal/observation/build.go#L514-L537) 公开输入框使用原始文本，[query.go:207–215](../../../internal/observation/query.go#L207-L215) 对 `state.value` 精确比较。 |
+| 结果消费 | [internal/protocol/warnings.go:72–86](../../../internal/protocol/warnings.go#L72-L86) 与 [scripts/mcp-probe/result_v4.go:2211–2234](../../../scripts/mcp-probe/result_v4.go#L2211-L2234) 各有一份封闭原因校验。[internal/client/client.go:627–671](../../../internal/client/client.go#L627-L671) 解码公共结果，结构化错误在图片解码前返回。[internal/mcp/server.go:559–564](../../../internal/mcp/server.go#L559-L564) 取独立图片载体，[同文件:666–670](../../../internal/mcp/server.go#L666-L670) 将 `partial` 视作工具错误。 |
 
 ### 1.3 为什么直觉会出错
 
@@ -95,7 +96,7 @@ Agent 可以在新观察上核对输入框和目标，按用户授权只完成�
 1. ref 或坐标已按现行规则绑定实际可编辑节点。该节点具备原生来源，写前严格刷新成功，写入与所用读回都通过原有同源、同窗、同包、连接和显示代次校验。
 2. 在本次 `setSourceText` 内，严格刷新之后、派发 `ACTION_SET_TEXT` 之前，节点的 `isShowingHintText() == true`，且 `getText()` 返回完整非空的 D。D 仅取自该节点当时的快照，禁止取自 `getHintText()`、请求 O、公开树、历史 P 或别的编辑器。
 3. W 非空。写入终止回执有效，`candidateCount == 1`、`issued == true`、`accepted == true`。后续只读 RPC 的 `accepted=false` 不覆盖原写入事实。
-4. V 属于唯一候选且有值，写后该次采样 `isShowingHintText() == false`。按 [Java 现有归一化](../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuTextSources.java#L289-L295)，非空 V 已蕴含该事实。保留这一前提的测试，不增设第二个写后布尔字段。
+4. V 属于唯一候选且有值，写后该次采样 `isShowingHintText() == false`。按 [Java 现有归一化](../../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuSourceRequest.java#L84-L93)，非空 V 已蕴含该事实。保留这一前提的测试，不增设第二个写后布尔字段。
 5. `V == D + W`。按原始序列严格比较，包括大小写、空白、标点、组合字符和重复前缀。不得把任意长度差、模糊包含、后缀相同、相同资源名或相同位置当作证据。
 
 条件全部满足时，V 必然比 W 长。`expected_len`、`actual_len` 继续取 W、V 的 Unicode 码点数。只在已有不匹配分支分类，不对 V 做删除或替换。写后失焦沿用现行宽松刷新规则，焦点冲突另报，提交前的聚焦要求不变。
@@ -129,15 +130,15 @@ Agent 可以在新观察上核对输入框和目标，按用户授权只完成�
 
 时间轴为 `绑定 → 写前严格刷新 → 就地快照 D → 单次写入 → 写后刷新 → 即时验证 → 必要时只读轮询 → 最终结算`。只有原吻合分支可以到达提交前复核。
 
-1. 在 [ShizukuTextSources.run](../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuTextSources.java#L197-L226) 通过来源检查后、调用 `performAction` 前，仅对非空写入，读取已有非密码节点副本的提示态。清空无需该证据。仅在显示提示且原始文字非空时复制不可变字符串，不保留可变 `CharSequence`。新增读取失败时放弃 D，不改变原写入路径，不增加 `refresh()`。
+1. 在 [ShizukuTextSources.run](../../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuTextSources.java#L197-L229) 通过来源检查后、调用 `performAction` 前，仅对非空写入，读取已有非密码节点副本的提示态。清空无需该证据。仅在显示提示且原始文字非空时复制不可变字符串，不保留可变 `CharSequence`。新增读取失败时放弃 D，不改变原写入路径，不增加 `refresh()`。
 2. 仅给 `setSourceText` 的私有结果增加一个可选字符串 `textBeforeWhenShowingHint`。其存在表示写前显示提示且取到完整非空原文。仅在唯一候选、已发出且获接受、写后样本有效并通过末尾来源检查时附带。写后 `value=""` 仍是有值样本，允许后续轮询使用 D。来源失效、歧义、`resetSample` 或无证据时省略，禁止空串和显式 null。
-3. 保留 [ShizukuSourceRequest.java:13–24、41–51](../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuSourceRequest.java#L13-L51) 的位置参数和八个基础成员。`getSourceText` 仍恰好八项，`setSourceText` 为八项或八项加上述唯一可选键。固定 JAR 两个遗留方法不接收该键。Java 只携带客观样本，不判断 W 和 V 是否吻合。
-4. Go 在 `decodeTextResult` 校验方法、完整键集、类型和组合。原八项回复合法且不推测 D。拒绝未知键、重复键、大小写变体、错误类型、超限、空值及矛盾组合，例如未接受却带 D 或 `value=null` 却带 D。沿用 [RPC 重复键检查](../../internal/android/rpc.go#L270-L297) 和 [写回执异常路径](../../internal/android/text.go#L266-L288)，不得把损坏的回执降为普通不匹配或重发写入。
+3. 保留 [ShizukuSourceRequest.java:13–24、41–51](../../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuSourceRequest.java#L18-L56) 的位置参数和八个基础成员。`getSourceText` 仍恰好八项，`setSourceText` 为八项或八项加上述唯一可选键。固定 JAR 两个遗留方法不接收该键。Java 只携带客观样本，不判断 W 和 V 是否吻合。
+4. Go 在 `decodeTextResult` 校验方法、完整键集、类型和组合。原八项回复合法且不推测 D。拒绝未知键、重复键、大小写变体、错误类型、超限、空值及矛盾组合，例如未接受却带 D 或 `value=null` 却带 D。沿用 [RPC 重复键检查](../../../internal/android/rpc.go#L270-L297) 和 [写回执异常路径](../../../internal/android/text.go#L266-L288)，不得把损坏的回执降为普通不匹配或重发写入。
 5. 在 `device.TextResult` 中用可空的私有样本字段承载 D，只存活于这次写入和验证调用。进入验证时固定原始写回执的 `Accepted` 和 D，后续读回只更新样本。不要把 D 存进来源表、`operationState`、`workState`、会话、观察基线、账本或 Agent 本地规则。
 
 ### 5.2 引擎归类
 
-以下为对 [verifyTextWriteReadback](../../internal/engine/text_submit.go#L111-L239) 的局部改动示意。所有权限、期限、候选数和原有重绑分支留在原位。
+以下为对 [verifyTextWriteReadback](../../../internal/engine/text_submit.go#L123-L255) 的局部改动示意。所有权限、期限、候选数和原有重绑分支留在原位。
 
 ```text
 D ← 本次有效来源写回执的可选写前文字
@@ -156,14 +157,14 @@ accepted ← 写回执的 Accepted
 只在原有 warning 出口发布最终原因
 ```
 
-可按 UTF-8 字节总长相等、前段等于 D、余段等于 W 分段比较，避免分配拼接副本。码点长度仍沿用 [text_submit.go:46–60](../../internal/engine/text_submit.go#L46-L60)。`matched`、`genericReason()` 和 `text_input` 均不读取新原因来决定执行权。
+可按 UTF-8 字节总长相等、前段等于 D、余段等于 W 分段比较，避免分配拼接副本。码点长度仍沿用 [text_submit.go:46–60](../../../internal/engine/text_submit.go#L47-L61)。`matched`、`genericReason()` 和 `text_input` 均不读取新原因来决定执行权。
 
 ### 5.3 失败、期限与交付
 
-- 沿用 [原验证预算](../../internal/engine/text_submit.go#L14-L16)，完整回执后 1000 ms，退避 40、80、150 ms，最多三次只读轮询。单次读取完成先判断吻合，再应用原期限规则。新分类不触发重试、额外采树或延时。
+- 沿用 [原验证预算](../../../internal/engine/text_submit.go#L14-L16)，完整回执后 1000 ms，退避 40、80、150 ms，最多三次只读轮询。单次读取完成先判断吻合，再应用原期限规则。新分类不触发重试、额外采树或延时。
 - 新的有值不符样本覆盖旧分类，包含非 nil 的空串。后续读取出错、超时、多候选或没有值时，按现有规则保留最近一次有值不符及其长度。始终没有值则按原不可用原因返回。来源零候选立即以 `node_stale` 结束，优先于旧不符，无来源只走旧重绑，永远不能合成 D。
-- 写入回执未知、非法、未派发，或原工作到期、STOP、撤权时，走原阶段结算，不从截图或迟到样本补判。验证期间失权见 [text_submit.go:339–357](../../internal/engine/text_submit.go#L339-L357)。已经进入 `partial` 交付时，撤权优先 `control_revoked`，仅工作到期保留 `partial / deadline_exceeded`，均不交付迟到观察，见 [text_partial.go:177–210](../../internal/engine/text_partial.go#L177-L210)。
-- [act.go:475–496](../../internal/engine/act.go#L475-L496) 的部分执行提前结算。首次交付成功可带新 ready O，不进入内联等待。纯写入已执行时继续按请求处理 `wait_for`。交付失败或缺少可用 O 按 `recovery` 恢复。重复 P 和终态 `status(P)` 复用终态警告，不重读、不重写、不补交原观察。
+- 写入回执未知、非法、未派发，或原工作到期、STOP、撤权时，走原阶段结算，不从截图或迟到样本补判。验证期间失权见 [text_submit.go:339–357](../../../internal/engine/text_submit.go#L355-L373)。已经进入 `partial` 交付时，撤权优先 `control_revoked`，仅工作到期保留 `partial / deadline_exceeded`，均不交付迟到观察，见 [text_partial.go:177–210](../../../internal/engine/text_partial.go#L177-L210)。
+- [act.go:475–496](../../../internal/engine/act.go#L475-L496) 的部分执行提前结算。首次交付成功可带新 ready O，不进入内联等待。纯写入已执行时继续按请求处理 `wait_for`。交付失败或缺少可用 O 按 `recovery` 恢复。重复 P 和终态 `status(P)` 复用终态警告，不重读、不重写、不补交原观察。
 
 ## 6. 实现方案
 
@@ -172,23 +173,23 @@ accepted ← 写回执的 Accepted
 | 文件 | 改动 |
 | --- | --- |
 | `android-control/app/src/main/java/com/mobileuse/vnext/shizuku/{ShizukuTextSources,ShizukuSourceRequest,ShizukuU2Main}.java` | 复用写前节点快照、明确可选结果成员与失效清理，处理私有回复大小边界。保持固定 JAR 和请求参数不变。 |
-| `internal/device/types.go`、`internal/android/source_text.go` | 为 [TextResult](../../internal/device/types.go#L283-L292) 增加 `TextBeforeWhenShowingHint *string`，标记 `json:"-"` 防止经通用序列化外传。仅在私有解码器中按方法严格解码。`text.go` 保留现有来源路由和回执映射。 |
+| `internal/device/types.go`、`internal/android/source_text.go` | 为 [TextResult](../../../internal/device/types.go#L283-L295) 增加 `TextBeforeWhenShowingHint *string`，标记 `json:"-"` 防止经通用序列化外传。仅在私有解码器中按方法严格解码。`text.go` 保留现有来源路由和回执映射。 |
 | `internal/engine/text_submit.go` | 在即时和轮询两处共用带证据的不符分类。保留旧分类函数作为无证据回退。`act.go`、`act_warnings.go` 和 `text_partial.go` 通过测试锁定现有行为。 |
 | `internal/protocol/warnings.go`、`scripts/mcp-probe/result_v4.go` | 同步两处封闭枚举。`internal/httpapi/text_status_test.go`、`internal/client/warnings_test.go` 覆盖 409 和成功两条解码路径。 |
-| `internal/mcp/schema.go`、`skills/mobile-use/SKILL.md` | 同步英文 Server Instructions、`act` Description 和仓库 Skill 的提示及恢复步骤。结果投影沿用 [result_text.go:649–670](../../internal/mcp/result_text.go#L649-L670)，核对文本、结构化与双模式。 |
+| `internal/mcp/schema.go`、`skills/mobile-use/SKILL.md` | 同步英文 Server Instructions、`act` Description 和仓库 Skill 的提示及恢复步骤。结果投影沿用 [result_text.go:649–670](../../../internal/mcp/result_text.go#L649-L670)，核对文本、结构化与双模式。 |
 | `internal/mcp/{catalog,skill,schema,warnings,result_parity}_test.go`、`scripts/mcp-probe/{warnings,probe}_test.go` | 校验指引、双向解析与目录指纹，避免旧探针把合法警告判成无效。 |
-| `android-control/test-target/app/src/main/java/com/mobileuse/probe/TextRedesignActivity.java`、`android-control/test-target/text_redesign_cases.py` | 按需扩展隔离夹具，复用[动作次数和缓冲区长度](../../android-control/test-target/app/src/main/java/com/mobileuse/probe/TextRedesignActivity.java#L384-L400)及[无障碍委托](../../android-control/test-target/app/src/main/java/com/mobileuse/probe/TextRedesignActivity.java#L432-L476)，只输出受控事实。 |
+| `android-control/test-target/app/src/main/java/com/mobileuse/probe/TextRedesignActivity.java`、`android-control/test-target/text_redesign_cases.py` | 按需扩展隔离夹具，复用[动作次数和缓冲区长度](../../../android-control/test-target/app/src/main/java/com/mobileuse/probe/TextRedesignActivity.java#L404-L420)及[无障碍委托](../../../android-control/test-target/app/src/main/java/com/mobileuse/probe/TextRedesignActivity.java#L453-L504)，只输出受控事实。 |
 | `release/versions.json`、生成物、`docs/` | 见 §6.5。`internal/observation` 的值与查询语义只做对照，生产代码无改动计划。 |
 
 ### 6.2 配置与取值
 
-不增加配置。建议仅为这份可选私有证据设置 **4096 个 Unicode 码点**的复制上限，与[单次请求全文上限](../../internal/protocol/requests.go#L14)同量级。该值是本稿的资源预算，原有请求与回读长度限制不变。Java 先用 UTF-16 长度快速排除超过 8192 个代码单元的值，再有界检查码点数和代理对。超限、无效 Unicode、读取失败时整体省略，禁止截取一部分作为 D。Go 同步检查上限。
+不增加配置。建议仅为这份可选私有证据设置 **4096 个 Unicode 码点**的复制上限，与[单次请求全文上限](../../../internal/protocol/requests.go#L14)同量级。该值是本稿的资源预算，原有请求与回读长度限制不变。Java 先用 UTF-16 长度快速排除超过 8192 个代码单元的值，再有界检查码点数和代理对。超限、无效 Unicode、读取失败时整体省略，禁止截取一部分作为 D。Go 同步检查上限。
 
-[ShizukuU2Http.java:37](../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuU2Http.java#L37) 和 [rpc.go:19–21](../../internal/android/rpc.go#L19-L21) 的单条回复上限均为 64 MiB。在[私有响应写出前](../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuU2Main.java#L443-L467)按 UTF-8 编码后长度判断。若添加可选证据才导致超限，先移除它再序列化原结果，最多回退一次，只写出一份回复，不重新执行 RPC 或 Android 动作。原回复本身超限照旧处理。
+[ShizukuU2Http.java:37](../../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuU2Http.java#L37) 和 [rpc.go:19–21](../../../internal/android/rpc.go#L19-L21) 的单条回复上限均为 64 MiB。在[私有响应写出前](../../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuU2Main.java#L443-L468)按 UTF-8 编码后长度判断。若添加可选证据才导致超限，先移除它再序列化原结果，最多回退一次，只写出一份回复，不重新执行 RPC 或 Android 动作。原回复本身超限照旧处理。
 
 ### 6.3 日志与可观测性
 
-只扩展对调用方的警告原因。继续使用 [engine.text.verify](../../internal/engine/text_submit.go#L359-L407) 的模式、尝试次数、耗时、结论、通用原因和候选数，以及 [op.finished 的 warning_count](../../internal/engine/operations.go#L809)。新细分值不替代日志和错误详情里的 `readback_mismatch`，不增事件、字段或日志正文。
+只扩展对调用方的警告原因。继续使用 [engine.text.verify](../../../internal/engine/text_submit.go#L375-L423) 的模式、尝试次数、耗时、结论、通用原因和候选数，以及 [op.finished 的 warning_count](../../../internal/engine/operations.go#L809)。新细分值不替代日志和错误详情里的 `readback_mismatch`，不增事件、字段或日志正文。
 
 禁止在日志、错误、警告、诊断文本、恢复账本、发布清单及验证记录中复制写前文字、输入或读回正文、原始 RPC、树、截图、凭据或异常文本。正常公开树和用户请求的图片仍按原契约交付。测试用合成哨兵检查泄漏，失败只打印用例名和字段位置。
 
@@ -203,7 +204,7 @@ accepted ← 写回执的 Accepted
 
 ### 6.5 契约与文档影响
 
-公共变更仅为 `code=text_readback_mismatch`、`stage=verify` 下的一个 `reason`。不新增 warning code、错误码、请求键、响应键或 `refs`。保留[最多四条、同 code 去重](../../internal/engine/act_warnings.go#L37-L81)的规则。按原形状允许成对省略长度，实际命中新分类时引擎始终填两项非负码点数。以下为合成的 **已聚焦空框首写** 自动提交结果节选。派发详情沿用[现有错误结构](../../internal/engine/text_stage.go#L488-L505)。
+公共变更仅为 `code=text_readback_mismatch`、`stage=verify` 下的一个 `reason`。不新增 warning code、错误码、请求键、响应键或 `refs`。保留[最多四条、同 code 去重](../../../internal/engine/act_warnings.go#L37-L81)的规则。按原形状允许成对省略长度，实际命中新分类时引擎始终填两项非负码点数。以下为合成的 **已聚焦空框首写** 自动提交结果节选。派发详情沿用[现有错误结构](../../../internal/engine/text_stage.go#L488-L505)。
 
 ```json
 {
@@ -234,15 +235,15 @@ accepted ← 写回执的 Accepted
 warning code=text_readback_mismatch stage=verify reason=suspected_decorated_prefix expected_len=4 actual_len=8
 ```
 
-**版本与兼容性。** 旧消费者的封闭校验会拒绝新值。按[发布规则](../../docs/release.md#L28-L43)，若版本源不前进，建议 `0.94.0 → 0.95.0`、`contract_version 69 → 70`、`android_version_code 100 → 101`。实施时只手改 [release/versions.json](../../release/versions.json)，`source_commit` 取版本冻结基线，构建清单另记实际完整提交。用 `./scripts/generate-version.ps1` 和 `-Check` 同步 Go、Java、XML 与 AndroidManifest。旧版普通 API 与控制同步不混用，最小 STOP 不增加版本检查。
+**版本与兼容性。** 旧消费者的封闭校验会拒绝新值。按[发布规则](../../../docs/release.md#L28-L43)，若版本源不前进，建议 `0.94.0 → 0.95.0`、`contract_version 69 → 70`、`android_version_code 100 → 101`。实施时只手改 [release/versions.json](../../../release/versions.json)，`source_commit` 取版本冻结基线，构建清单另记实际完整提交。用 `./scripts/generate-version.ps1` 和 `-Check` 同步 Go、Java、XML 与 AndroidManifest。旧版普通 API 与控制同步不混用，最小 STOP 不增加版本检查。
 
-保留 `result v4 / tree v8 / inspect v5 / shell v2`、14 工具和输入 Schema。`act` 的 Description 参与[工具目录指纹](../../internal/mcp/catalog.go#L54-L75)，改文案后用 Go 1.27 和 `GOEXPERIMENT=jsonv2` 运行 `go run ./scripts/toolcatalog`，用真实结果同步 [TestCatalogFingerprintBaseline](../../internal/mcp/result_parity_test.go#L700-L705)、发行说明及两份清单。Server Instructions 另行逐字节核对，Skill 独立更新。
+保留 `result v4 / tree v8 / inspect v5 / shell v2`、14 工具和输入 Schema。`act` 的 Description 参与[工具目录指纹](../../../internal/mcp/catalog.go#L54-L75)，改文案后用 Go 1.27 和 `GOEXPERIMENT=jsonv2` 运行 `go run ./scripts/toolcatalog`，用真实结果同步 [TestCatalogFingerprintBaseline](../../../internal/mcp/result_parity_test.go#L700-L705)、发行说明及两份清单。Server Instructions 另行逐字节核对，Skill 独立更新。
 
-**调用方指引。** 在 [schema.go:251](../../internal/mcp/schema.go#L251)、[同文件:553–554](../../internal/mcp/schema.go#L553-L554) 与 [Skill §5](../../skills/mobile-use/SKILL.md#L114-L129) 明确以下操作。
+**调用方指引。** 在 [schema.go:251](../../../internal/mcp/schema.go#L251-L253)、[同文件:553–554](../../../internal/mcp/schema.go#L555-L557) 与 [Skill §5](../../../skills/mobile-use/SKILL.md#L114-L133) 明确以下操作。
 
 1. 遇到 `text_readback_mismatch`，先读 `outcome`、`text_input`、警告和最新观察。新原因只表明回读符合 §4 的拼接关系。覆盖写入仍报 `length_changed` 时也应先核对全文，不能仅凭多出四个码点猜测前缀。两种情况都不得自动修剪、重写、重按回车或假定业务成功。
 2. 已知易发生此类差异的低风险搜索，可用 `act(text, auto_submit=false, image=true)`。核对可见全文、当前应用及目标按钮，用户已授权且证据充分时，以最新 ready O 的按钮 ref 单独 `act(tap)`，可在这次点击附 `wait_for` 验证结果页。不要用无前缀正文对装饰后的 `state.value` 做必达断言。
-3. 若已收到 `partial`，仅在 `write=executed`、`submit=not_executed` 且没有撤权时考虑补齐用户要求的提交。优先复用新 O。MCP 错误结果可能缺少内联图片，必要时用当前 O 的 [`snap(reference=O, node=输入框, strict=true)`](../../docs/interface.md#L219-L243) 核对。没有可用 O 先按 `recovery` 恢复。截图被裁切、目标变更、提交不确定或有其他疑点时停止补交。
+3. 若已收到 `partial`，仅在 `write=executed`、`submit=not_executed` 且没有撤权时考虑补齐用户要求的提交。优先复用新 O。MCP 错误结果可能缺少内联图片，必要时用当前 O 的 [`snap(reference=O, node=输入框, strict=true)`](../../../docs/interface.md#L219-L243) 核对。没有可用 O 先按 `recovery` 恢复。截图被裁切、目标变更、提交不确定或有其他疑点时停止补交。
 4. 草稿保持未提交。发消息、发布、交易等高后果操作不得仅凭新原因或局部截图推断正文无误，应使用独立的内容与目标证据，不能确认时交用户核对。
 
 **正式文档。** 实现阶段同步 `docs/interface.md` 的警告表和文字判据，`architecture.md` 的原生采样与结算，`mcp.md`、`integration.md`、`client.md` 的结果示例与恢复指引。复核 `release.md`、`runbook.md`、`quickstart.md`、`control-protocol.md`、`maintenance-evidence.md`、`benchmark.md` 的版本、契约头、指纹及命令。验证记录、过程决策和未决内容留在 `maintenance/`。
@@ -285,13 +286,13 @@ Agent 能区分“写前提示态的一整段文字仍在请求全文之前”�
 | 协议与投影 | 新值限于指定 code/stage，长度成对、无 refs。未知枚举及错误形状仍拒绝。核对 HTTP 200/409、Go 强类型、MCP 三模式、`isError`、文本行序、Windows 反解析及指引。与原有焦点和规划警告合并后不得重复或超过四条。 |
 | 观察与隐私 | `value`、full/delta 还原、`inspect(state.value)` 保持原样。纯写的内联等待照常执行，`partial` 无 `wait`。使用专用哨兵验证私有字段不进入公共结构，正常观察之外不得输出输入或回读正文。 |
 
-在 [text_two_tier_test.go](../../internal/engine/text_two_tier_test.go)、[text_verify_readback_test.go](../../internal/engine/text_verify_readback_test.go) 与 [source_text_test.go](../../internal/android/source_text_test.go) 的现有夹具上扩展。无 Android 运行时的 JVM 测试验证纯采样与结果组装，真实 `AccessibilityNodeInfo.refresh()` 由 §8.2 验证。定向用例与反向对照先做，收敛后集中运行 §10 的全量脚本。
+在 [text_two_tier_test.go](../../../internal/engine/text_two_tier_test.go)、[text_verify_readback_test.go](../../../internal/engine/text_verify_readback_test.go) 与 [source_text_test.go](../../../internal/android/source_text_test.go) 的现有夹具上扩展。无 Android 运行时的 JVM 测试验证纯采样与结果组装，真实 `AccessibilityNodeInfo.refresh()` 由 §8.2 验证。定向用例与反向对照先做，收敛后集中运行 §10 的全量脚本。
 
 ### 8.2 实机/系统级
 
 由主代理亲自执行，默认使用 OnePlus。各步骤按以下顺序验收。
 
-**交付准备。** 在干净的实现提交上构建单 APK 和 Windows 主机探针，按[发布说明 §3–4](../../docs/release.md#L47-L89) 核验两份清单。
+**交付准备。** 在干净的实现提交上构建单 APK 和 Windows 主机探针，按[发布说明 §3–4](../../../docs/release.md#L47-L89) 核验两份清单。
 
 ```powershell
 ./scripts/build-release.ps1
@@ -304,7 +305,7 @@ Agent 能区分“写前提示态的一整段文字仍在请求全文之前”�
 
 **手机和独立进程。** 先核对 `adb devices -l`、目标型号和 `adb forward --list`。结束旧会话前先交还借入任务，确认无其他人在用。以 `adb -s <serial> install -r build/release/control.apk` 同签名覆盖安装含手机 HTTP MCP 的单一正式 APK，保留私有数据、配对和账本。不得卸载或清库。打开控制 App，核对 Shizuku、模式与停止入口。
 
-按[运行手册 §4、§6](../../docs/runbook.md#L46-L94) 对已核实的 OnePlus 建立或复用两条转发。设备服务是 `18881 → 18880`，HTTP MCP 是 `18883 → 18882`。若端口已有其他用途，另选空闲主机端口并同步私有配置，保留原有映射。复核归属后再使用密钥，Windows 优先读用户级 `MOBILE_USE_TEST_TOKEN_ONEPLUS`，为空再读同名进程变量。缺失或复核后仍 401 时请用户检查对应变量，不跨设备试钥、不要求明文、不轮换。
+按[运行手册 §4、§6](../../../docs/runbook.md#L46-L94) 对已核实的 OnePlus 建立或复用两条转发。设备服务是 `18881 → 18880`，HTTP MCP 是 `18883 → 18882`。若端口已有其他用途，另选空闲主机端口并同步私有配置，保留原有映射。复核归属后再使用密钥，Windows 优先读用户级 `MOBILE_USE_TEST_TOKEN_ONEPLUS`，为空再读同名进程变量。缺失或复核后仍 401 时请用户检查对应变量，不跨设备试钥、不要求明文、不轮换。
 
 核对 `/health`、共同契约与认证 `status({})` 的 `can_start=true`。在仓库外创建短期私有配置，凭据不进入命令行、回显、日志或记录。在已核验的主机上运行以下命令，`$privateConfig` 仅指向该文件。
 
@@ -356,6 +357,29 @@ Agent 能区分“写前提示态的一整段文字仍在请求全文之前”�
 4. 代码和文档收敛后，由主代理集中执行 `./android-control/test.ps1`、`./scripts/test-nonengine.ps1` 和 `./scripts/test-engine.ps1`。采用 Go 1.27、`GOEXPERIMENT=jsonv2`，按实际失败定位，不反复重跑碰结果。先提交实现，说明取舍、用户指定的提案审阅例外及正式文档审计结论。实现提交落盘前提案状态保持“提案，未实现”。
 5. 从该实现提交构建并核验手机与主机清单，替换 Windows 的 `build/mcp-probe.exe` 并核验。按 §8.2 同签名单 APK 保数据覆盖安装，以双端口转发和新探针独立验证手机 HTTP MCP，完成最小行为闭环与任务交还。 依赖方 Agent 配置和重连由用户处理，与独立验证分开记录。
 6. 另行归档。移入 `maintenance/proposals/implemented/` 并重写、检查相对链接。头部记实现提交、日期和验证记录，补 §11.1 落点与 §11.2 差异、未执行项及理由，注明本次审阅例外。部分实现标明缺口。仅在实测结论改变时更新 `maintenance/status.md`，单独提交归档。
+
+## 11. 实现结果
+
+实现提交为 `5f0b0a57f6f8e9e4c0b912fb5b2772f5de6633a9`，日期为 2026-12-25。用户确认路线 D、版本和采样上限。实现内容及实机结果见[同名验证记录](../../verification/act-text-suspected-decorated-prefix.md)。
+
+### 11.1 已落地
+
+| 提案条目 | 落点 |
+| --- | --- |
+| §4–5 原生采样 | `ef7c4c15edbf59bc085e4f232069803773b9fd20`。[ShizukuTextSources.run](../../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuTextSources.java#L197-L235) 在严格刷新与动作之间取样。[ShizukuSourceRequest](../../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuSourceRequest.java#L60-L114) 限制 4096 个码点，校验代理对，失效时移除快照。`ShizukuU2Main` 在回复超限时最多重新编码一次。 |
+| §4–6 私有解码与结算 | [decodeTextResult](../../../internal/android/source_text.go#L32-L105) 限定方法、键和组合。[TextResult](../../../internal/device/types.go#L284-L295) 禁止通用 JSON 序列化该字段。[classifyWriteMismatch](../../../internal/engine/text_submit.go#L63-L72) 仅细分警告，[verifyTextWriteReadback](../../../internal/engine/text_submit.go#L123-L203) 即时和轮询共用当次证据。吻合、复核和提交门槛不变。 |
+| §6.5 契约与操作指引 | 同步[公共校验](../../../internal/protocol/warnings.go#L77)、[探针反解析](../../../scripts/mcp-probe/result_v4.go#L2221)、[Server Instructions](../../../internal/mcp/schema.go#L253)、[act 描述](../../../internal/mcp/schema.go#L556)、[仓库 Skill](../../../skills/mobile-use/SKILL.md#L120) 及正式文档。版本 `0.95.0 / 70 / 101`，工具数 14。 |
+| §8 定向验证与反向对照 | [引擎用例](../../../internal/engine/text_decorated_prefix_test.go) 覆盖零提交、正文自带前缀、即时与轮询、覆盖写入、撤权、超时和隐私。原分类与放宽后缀判据的两种反向对照均被测试发现。Android、非引擎 Go 和引擎 16 组全量检查通过。 |
+| §8、§10 交付 | `5f0b0a57f6f8e9e4c0b912fb5b2772f5de6633a9` 修正[隔离测试脚本](../../../android-control/test-target/text_redesign_cases.py#L466-L473) 对复合操作错误的处理。最终手机 APK 与 Windows 探针均从此提交构建。OnePlus 同签名覆盖安装、隔离控件七项检查、手机 HTTP MCP 独立验证和小红书原任务验证通过。 |
+
+### 11.2 与提案不同或未执行
+
+| 项 | 结论与理由 |
+| --- | --- |
+| 提案审阅与文档审计 | 按用户明确要求跳过独立提案审阅。正式文档另行独立只读审计，结论 clean。主代理核对证据后采纳，审计无修正项。 |
+| 额外文件与测试落点 | 为了只在编码层移除可选字段，`ShizukuHierarchyDumper.sourceRequest` 返回私有结果映射，由 `ShizukuU2Main` 包装 JSON。基线发现内容另有摘要，故同步 `discovery_test.go`。引擎专项用例放进同包新文件，沿用既有夹具。Windows 解析用例放在 `warnings_test.go`，指纹和线上指引由原探针流程验证，无需修改 `probe_test.go`。 |
+| 实测期间的修正 | 首轮隔离验收中，通用脚本把 `status(P)` 携带的原操作错误误判成查询失败。仅修正脚本并重建两端，最终交付重验通过。判据、时序和版本未改。 |
+| 验收边界 | 真实搜索框用于验证写入、覆盖、清空和两种拦截。成功提交及补点由隔离按钮计数，避免产生真实搜索。未操作外部 Agent 配置、重连和 Skill 副本，按约定由用户处理。 |
 
 ---
 
