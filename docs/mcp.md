@@ -33,7 +33,8 @@ flowchart LR
 - 入参在进入客户端前由 `internal/protocol` 严格解码器校验：未知成员、重复键、大小写变体、尾随第二个 JSON 值、类型混用与未声明 `null` 均直接返回 `IsError=true` 与 `invalid_request`，不产生设备调用。
 - **请求引用统一为 `reference`**：`act` 与 `app` 五个变更 kind 需当前 ready `O`；`inspect` 需保留中历史 `O`；`app.list` 支持 ready `O` 或活动原会话 `P`（`act` 与 `inspect` 的 Schema 要求以 `O` 开头）。`end` 另有可选布尔 `allow_borrowed`（默认 `false`）：活跃虚拟会话仍有未交还借入任务时默认返回 `409 end_refused_borrowed`，`details` 携带 `task_ids` 与 `retry_parameter="allow_borrowed"`。
 - **只读注解**。`app.find` 缓存未命中、`app.list`、`snap` 与 `watch` 可在引擎工作位前按 FIFO 等待（共 6 项，各 45 秒）。MCP 不聚合结果。仅 `status`、`inspect`、`diagnose`、`snap` 与 `watch` 发布 `annotations.readOnlyHint=true`。前三者无本次 `P`，`snap` 与 `watch` 仍预分配 `P` 并占工作位。
-- **发现内容**。英文 Server Instructions 说明会话、工具选择、证据、用户协作与恢复。其中的 `snap` 示例涵盖普通节点、严格节点、原屏矩形与分区，并说明如何按 `image.crop` 回投坐标。各工具的 Description 给出适用条件与主要风险，输入 Schema 描述字段和分支。宿主可另外加载 [英文 Skill](../skills/mobile-use/SKILL.md)。[目录测试](../internal/mcp/schema_test.go) 报告 SDK 序列化的工具数组与说明正文的 UTF-8 字节数，合计不含 RPC 外壳或 Skill。Schema、Server Instructions、各工具 Description 和 Skill 按正文与结构校验，字节统计只作诊断，单项及合计均不设篇幅上限。
+- **发现内容**。英文 Server Instructions 从已有证据、用户授权和完成条件出发，说明会话与任务、读树定位、动作前取证选择、结果核验、恢复与交还。调用方可直接复用充分的证据，无需固定调用顺序。其中的 `snap` 示例涵盖普通节点、严格节点、原屏矩形与分区，并说明如何按 `image.crop` 回投坐标。各工具的 Description 区分相邻工具并说明误用风险及恢复动作。输入 Schema 给出字段、互斥与依赖，字段旁的提示保留宿主转换时可能丢失的限制。三层指引合用即可完成调用与恢复。宿主可另外加载含跨工具案例的 [英文 Skill](../skills/mobile-use/SKILL.md)。[目录测试](../internal/mcp/schema_test.go) 报告 SDK 序列化的工具数组与说明正文的 UTF-8 字节数，合计不含 RPC 外壳或 Skill。Schema、Server Instructions、各工具 Description 和 Skill 按正文与结构校验，字节统计只作诊断，单项及合计均不设篇幅上限。
+- **指引维护**。每条规则按调用方的决策确定主要说明位置、遗漏风险、宿主可能裁剪的部分及一个反例。长例只保留一处。涉及授权、不可逆后果、投影丢失和不同入口默认值的提示，可在调用点重复。
 - **校验边界**。Schema 的 `default` 说明省略时的行为。客户端应省略无关参数，避免为所有分支统一填充默认值。跨字段条件、当前授权、会话模式和设备状态仍由服务判断。
 
 ### 各工具核心 Schema 要点
@@ -50,7 +51,7 @@ flowchart LR
   - `pinch`：有效成员为 `type`、`target:{x,y}`（两触点固定中点）、必填 `direction`（`expand`/`contract`）与可选 `amount`（`small`/`normal`，省略 `normal`）；该分支的 Schema 排除节点引用及其他动作专用字段。触点沿固定中点对称张开或收拢，应用决定实际缩放比例。
   - 知道要找的终页时，八种动作都可在 `operation` 同级传 `wait_for`。完整执行确认后按 [动作契约](interface.md#6-post-apiact) 选择后观察。内层只接受 `target/state/until/timeout_s/stable/full`，与独立等待共用三种模式。超时默认 5 秒，范围 1–40，要求稳定时至少 2 秒。空对象表示定时 5 秒。顶层 `image=true` 可附终页图，`watch` 与 `wait_for` 同传会在认领前被拒绝。
   - 可选顶层 `watch={fps,frames}`：动作确认后、后观察树之前按独立连拍子阶段采样，成功时在同一次响应中交付一张分镜 JPEG（`ImageContent`）与最终 `O`，并用 `act_watch` 报告 `complete`/`failed`/`not_started`；根对象通过 `not` 声明与 `image=true` 互斥，严格解码在认领前拒绝该组合。MCP 返回 `isError=true` 和 `invalid_request`，直接调用 HTTP API 时返回 `422 invalid_request`。`image=false` 可与 `watch` 同传。八种动作均可携带。
-- **`snap`**：必填 `reference`（`O…`/`P…`，≤64 字节，拒绝自引用本次 `P`）。省略选择器读取全屏。`region` 可为 `top`/`middle`/`bottom`，仅 `O` 可传四整数矩形或改用 `node`。仅 `node` 可附布尔 `strict`，默认 `false`，开启时读图前重验一次，仍截原位置。不消费 `O`，取位后按 20min 续租。见[截图规则与坐标回投](interface.md#51-post-apisnap)。
+- **`snap`**：必填 `reference`（`O…`/`P…`，≤64 字节，拒绝自引用本次 `P`）。省略选择器读取全屏。`properties.region.anyOf` 依次列出 `top`/`middle`/`bottom` 字符串和四整数数组 `[left,top,right,bottom)`（右下边界不含）。两支类型互斥，故此处与 `oneOf` 接纳集合相同。仅 `O` 可传矩形或改用 `node`。`node` 与 `region` 互斥。显式 `strict` 即使为 `false` 也要求 `node`，默认 `false`，开启时读图前重验一次，仍截原位置。遇 `target_changed`、`stale_screen` 或 `foreground_changed`，先重新观察、核对前台与目标。截图失败不交付替代 `O`。不消费 `O`，取位后按 20min 续租。见[截图规则与坐标回投](interface.md#51-post-apisnap)。
 - **`watch`**：必填 `reference`（`O…`/`P…`，≤64；拒绝自引用本次 `P`），可选 `fps`（闭合 `0.5`/`1`/`2`，默认 `1`）与 `frames`（整数 `2–12`，默认 `6`）。在单次调用内按绝对节拍连续采样，成功返回一张带 `#1..#N` 角标的分镜 JPEG（长边 ≤`2048px`、≤`2 MiB`）与 `watch` 摘要，共 1 个 `ImageContent`；不读树、不消费 `O`；引用通过准入后按 20min 续租。动作刚发生后的短暂画面优先用 `act(watch=…)`，采样从动作确认开始而不是等下一次工具调用。
 - **`wait_for`** 必填活动会话的 `reference`（O 或 P）和整数 `timeout_s`（1–40 秒）。可选 `target`、`state`、`until`、`stable`、`full`、`image`。后三个布尔默认 `false`。`stable=true` 要求至少 2 秒。只有带 `target` 时才能传 `until`，取 `exists`（默认）、`absent` 或 `unique`。不接受节点编号。终帧验证预留 35 秒，宿主需按 `timeout_s <= host_timeout - 35s` 留出余量。
 - **`keepalive`**：可选整数 `duration_minutes`（5–120，省略按 30 分钟），直接覆盖当前活动会话常规租期（可延长也可缩短；适配器如实透传，不改写成单调续租）。
@@ -73,7 +74,7 @@ flowchart LR
 
 ### `app` 七分支扁平矩阵
 
-`app` 根 Schema 固定为扁平封闭对象（`properties={kind,query,reference,scope,app,target,restore_foreground,allow_borrowed,allow_stop_playback}`、`required=["kind"]`、`additionalProperties=false`），嵌套 `target` 为 `{task_id,app}`（`additionalProperties=false`）；全工具仅 `properties.query` 使用属性级二分支 `anyOf`（标量字符串或 1–16 项非空字符串数组，空白项由服务端严格解码拒绝），其余成员与根/目标对象均保持扁平无条件关键字。字段说明和工具描述按七个 kind 列出建议发送的成员。七个 kind 都可携带已声明的顶层成员，服务只对下表的**生效成员**做分支语义校验。其余成员通过类型检查后忽略。即使 `target` 不生效，服务仍严格检查其嵌套键与类型，并拒绝显式 `null`。
+`app` 根 Schema 固定为扁平封闭对象（`properties={kind,query,reference,scope,app,target,restore_foreground,allow_borrowed,allow_stop_playback}`、`required=["kind"]`、`additionalProperties=false`），嵌套 `target` 为 `{task_id,app}`（`additionalProperties=false`）；在 `app` 内仅 `properties.query` 使用属性级二分支 `anyOf`（标量字符串或 1–16 项非空字符串数组，空白项由服务端严格解码拒绝），其余成员与根/目标对象均保持扁平无条件关键字。字段说明和工具描述按七个 kind 列出建议发送的成员。建议字段集与实际接纳集合有别。服务对下表的**生效成员**做分支语义校验。非 `find` 不接受数组型 `query`，未生效的声明成员仍须通过类型检查。即使 `target` 不生效，服务仍严格检查其嵌套键与类型，并拒绝显式 `null`。
 
 | `kind` | 必填（除 `kind`） | 生效成员 | 消费 ready `O` | 关键补充规则 |
 | --- | --- | --- | --- | --- |
@@ -99,7 +100,7 @@ flowchart LR
    - 原生来源唯一时可区分重复资源名，仅已聚焦且绑定成功的 ref 跳过点击。写入获接受且即时读回吻合时立即确认；清空还可在获接受且控件上报 `hintMatchesText=true` 时确认；写后宽松刷新不要求保持焦点/启用/可见。确认仅针对取证时刻。写入阶段同屏其他聚焦编辑框不再一票否决，改记 `text_focus_conflict` warning；自动提交前独立复核原框、文本与上下文（`enter_key` 另核对目标持焦与焦点冲突，`submit_ref` 定向按钮不受输入焦点冲突影响），至多发一次 ENTER 或点击一次重验通过的按钮。
    - 纯写入（`auto_submit=false`）在写入获接受但读回不符/不可用时仍返回 `outcome=executed`，附后观察与 `text_readback_mismatch`（带 `stage=verify`、`reason`、`expected_len`/`actual_len`）或 `text_readback_unavailable`（`reason=node_stale|readback_timeout|readback_failed`）warning。`accepted=false` 且读回未吻合仍为 `uncertain`。
    - 已认领且 `auto_submit=true` 时发布仅含 `write` 与 `submit` 两字段的 `text_input`。自动提交在 `stage=verify` 因读回不符/不可用，或在 `stage=submit` 因目标/上下文复核失败时，均返回 `outcome=partial`（`409 text_submit_not_executed`）；首次成功交付带新 ready `O` 且省略 `recovery`，重复 `P`/冻结/交付失败投影 `observe(P, retired)`。
-   - `text_readback_mismatch` 的 `suspected_decorated_prefix` 表明本次写前提示态显示的文字完整出现在请求全文之前。该前缀可能属于真实正文。覆盖写入仍可能报 `length_changed`。遇到 `partial` 先读 `text_input` 和新观察，错误结果不保证附图，必要时用 `snap` 严格核对节点。核清全文、目标和授权后只补缺失的搜索点击。草稿保持未提交。
+   - `text_readback_mismatch` 的 `suspected_decorated_prefix` 表明本次写前提示态显示的文字完整出现在请求全文之前。该前缀可能属于真实正文。覆盖写入仍可能报 `length_changed`。遇到 `partial` 先读 `text_input` 和新观察，错误结果不保证附图，必要时用 `snap` 严格核对节点。核清全文、目标和授权后只补确定未派发的搜索点击。提交不明时先核对 `status(P)` 和页面回执，有重复风险时停止。草稿保持未提交。
    - `focus_unconfirmed`（聚焦点击已派发、写入未尝试）返回 `409 text_target_uncertain`（`stage=focus`、`outcome=uncertain`）；在原会话有效且未超时时经短暂判稳交付新 `ready O`，首次响应附 `observation` 并省略 `recovery`。交付失败、重放或 `status(P)` 不附 `observation` 并返回 `observe(P, retired)`；STOP/撤权优先返回 `409 control_revoked`。
    - 阶段错误的 `error.details` 含 `stage`、`reason`、`dispatch`（固定 `focus`/`write`/`submit` 三键）及可选 `candidate_count`。文本模式写作 `error.details=<紧凑 JSON>`。详见 [接口契约 §6](interface.md#6-post-apiact)。
 2. **`kill` 结果边界**：按核验 Android 用户执行一次 `am force-stop --user <id> <pkg>`，按固定顺序投影 `package`、`android_user_id`、`source_task_id`、`target_task_ids`、`display_id`、`remaining_task_ids`、`target_pids`、`killed_pids`、`remaining_pids`、`restarted`、`package_state`（`stopped_at_check`/`still_present`/`unknown`），保留缺席、显式 `null` 与 `[]` 差异，不为展示额外扫描设备。
@@ -165,6 +166,7 @@ result v4 <ok|err> [op=<P>] [state=<operation_state>] [outcome=<outcome>] [phase
 end result
 ```
 
+- 文本头的 `op`、`state` 分别对应结构化的 `operation_id`、`operation_state`。排队时 `status(P)` 的文本头为 `state=running phase=queued`，对应结构化的 `operation_state=running` 与 `phase=queued`，表示仍在等工作位。
 - `outcome=` 仅在 `ok`、`executed` 且头行无 `state=` 时省略；错误、`not_executed`、`uncertain`、`partial` 与带 `state=` 重放摘要均显式输出。
 - `O`/`P` 形态为 `O4821_85` / `P7391_12`（4 位 `1000`–`9999` 实例标签 + `_` + 序号）。
 

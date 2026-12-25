@@ -30,27 +30,44 @@ func TestServerInstructionsAreCallerOriented(t *testing.T) {
 	if got := strings.Count(instructions, callerGuide); got != 1 {
 		t.Fatalf("callerGuide occurrences = %d, want 1", got)
 	}
-	for _, required := range []string{
-		"start({})", "status({})", "can_start=false", "30-minute session", "at least 20 minutes",
-		"blank/black screen (fg=none)", "keepalive(reference, duration_minutes=30..60)", "15 minutes",
-		"ready O", "session.origin", "never send explicit null", "Do not reuse an older O",
-		"match n2 hit n9", "until=\"unique\"", "until=\"absent\"", "trigger=timeout", "trigger=elapsed", "three consecutive",
-		"act(image=true)", "act(watch={fps,frames})", "wait_for(image=true)", "observe(image=true)",
-		"plain act", "wait_for alongside operation", "standalone wait_for", "defaults to 5 seconds",
-		"wait.trigger", "wait.condition", "first match", "may predate the action", "without repeating the action",
-		"skip watch", "cannot fill a gap", "Never repeat an executed action", "image=false by default",
-		"app(handoff, restore_foreground=true)", "proactively send one concise notify", "following the conversation",
-		"owned window", "end_refused_borrowed", "allow_borrowed=true", "auto_submit=false", "auto_submit=true",
-		"Never bypass them", "not_executed", "uncertain", "partial", "device_busy", "blocking_operation_id",
-		"FIFO (6 items, 45s", "queue_full", "queue_timeout", "phase=queued", "once admitted",
-		"matched_base", "text_focus_conflict", "text_readback_mismatch", "text_readback_unavailable", "focus_unconfirmed",
-		"suspected_decorated_prefix", "length_changed", "strict=true",
-		"Keep full=false by default", "full O named by base", "updates", "rest - n12 n13", "direct refs", "end tree", "independently", "observe(full=true)",
-		"Only root and scroll show bounds l,t,r,b", "ambiguous positions", "@ matches", "unknown geometry", "status(P)",
-	} {
-		if !strings.Contains(instructions, required) {
-			t.Errorf("server instructions lack %q", required)
+	// A decision must be explained where the caller needs it. A keyword
+	// elsewhere in the guide or the optional Skill cannot fill that gap.
+	sections := strings.Split(instructions, "\n# ")
+	want := [][]string{
+		{"Decide what would finish", "already prove?", "user authorized?", "prove completion", "missing evidence", "no required sequence"},
+		{"Enter or resume", "status({})", "start({})", "can_start=false", "30-minute session", "at least 20 minutes",
+			"blank/black screen (fg=none)", "Claim always", "keepalive", "shorten", "15 minutes",
+			"ready O", "session.origin", "never send explicit null", "Do not reuse an older O", "Never grants input",
+			"Static rejection", "operation.type", "target.action", "Never bypass them", "FIFO (6 items, 45s", "cache miss", "once admitted", "readOnlyHint"},
+		{"Locate the target", "match n2 hit n9", "Omit both ref and target", "ambiguous positions", "standalone wait_for",
+			"Only root and scroll show bounds l,t,r,b", "@ matches", "unknown geometry", "tap_confidence", "declared", "inferred",
+			"Keep full=false by default", "full O named by base", "updates", "rest - n12 n13", "direct refs", "end tree", "end result",
+			"independently", "observe(full=true)", "refs n12", "n11 n14 n20", "empty delta against O1"},
+		{"Choose evidence", "plain act", "wait_for alongside operation", "defaults to 5 seconds", "Standalone wait_for requires",
+			"first match", "may predate the action", "same O", "until=\"unique\"", "until=\"absent\"", "before state", "Unknown differs from false",
+			"trigger=elapsed", "three consecutive", "sparse or stable tree", "act(image=true)", "act(watch={fps,frames})", "wait_for(image=true)", "observe(image=true)",
+			"skip watch", "cannot fill a gap", "image=false by default", "image.crop", "floor(l+", "floor(t+", "Do not rotate", "sheet coordinates"},
+		{"Separate execution", "operation_id and operation_state", "omit outcome=executed", "Warning refs belong to the request O",
+			"wait.trigger", "wait.condition", "trigger=timeout", "condition=met", "without repeating the action", "matched_base", "visual_change"},
+		{"Recover only", "not_executed", "partial", "uncertain", "Never repeat an executed action", "unknown P", "recovery.reference", "placeholders",
+			"target_changed", "stale_screen", "foreground_changed", "stop using", "device_busy", "blocking_operation_id", "It can be absent",
+			"queue_full", "queue_timeout", "phase=queued", "text state=running", "structured operation_state=running",
+			"text_focus_conflict", "text_readback_mismatch", "text_readback_unavailable", "focus_unconfirmed", "suspected_decorated_prefix", "length_changed", "strict=true"},
+		{"Involve the user", "app(handoff, restore_foreground=true)", "proactively send one concise notify", "following the conversation",
+			"owned window", "end_refused_borrowed", "allow_borrowed=true", "all remaining borrowed", "cleanup are independent"},
+	}
+	if len(sections) != len(want) {
+		t.Fatalf("workflow sections = %d, want %d", len(sections), len(want))
+	}
+	for i, fragments := range want {
+		for _, fragment := range fragments {
+			if !strings.Contains(sections[i], fragment) {
+				t.Errorf("instructions section %d lacks %q", i+1, fragment)
+			}
 		}
+	}
+	for _, fragment := range []string{"auto_submit=false", "auto_submit=true"} {
+		requireTestContains(t, sections[3], fragment)
 	}
 	for _, retired := range []string{
 		"base=_", "~ updates fields", "keeps the baseline grade",
@@ -73,6 +90,25 @@ func TestServerInstructionsAreCallerOriented(t *testing.T) {
 	}
 }
 
+func TestAppDescriptionExamples(t *testing.T) {
+	def := testDefinitionByName(t, "app")
+	examples := regexp.MustCompile(`(?m)^\{[^\n]+\}$`).FindAllString(def.description, -1)
+	if len(examples) != 2 {
+		t.Fatalf("expected find and open examples, got %d", len(examples))
+	}
+	for i, kind := range []string{"find", "open"} {
+		body := []byte(examples[i])
+		call, err := prepareCall(nil, def, body)
+		if err != nil || call.kind != kind {
+			t.Errorf("example %d must prepare app %s", i+1, kind)
+		}
+	}
+	find, err := protocol.DecodeApp([]byte(examples[0]))
+	if err != nil || len(find.QueryTerms) != 2 {
+		t.Error("first example must show array lookup")
+	}
+}
+
 func TestActWaitInstructionExample(t *testing.T) {
 	example := regexp.MustCompile(`act\((\{[^\n]*?\})\)`).FindStringSubmatch(ServerInstructions())
 	if example == nil {
@@ -91,6 +127,10 @@ func TestSnapInstructionExamples(t *testing.T) {
 	examples := regexp.MustCompile(`snap\((\{[^{}\n]*\})\)`).FindAllStringSubmatch(guide, -1)
 	var node, strictNode, rect, band bool
 	for _, example := range examples {
+		if _, err := prepareCall(nil, testDefinitionByName(t, "snap"), []byte(example[1])); err != nil {
+			t.Errorf("snap example refused: %s", err.Code)
+			continue
+		}
 		req, err := protocol.DecodeSnap([]byte(example[1]))
 		if err != nil {
 			t.Errorf("invalid snap example %s: %s", example[1], err.Code)
@@ -278,56 +318,78 @@ func TestToolDescriptionsExcludeTreeGuide(t *testing.T) {
 	}
 }
 
-// TestToolDescriptionsAreCallerOriented checks the concise English caller rules
-// for each tool independently of ServerInstructions, and guards against
-// implementation jargon leaking back in.
-func TestToolDescriptionsAreCallerOriented(t *testing.T) {
-	required := map[string][]string{
-		"start":   {"can_start=false", "fg=none", "primary", "Before end"},
-		"status":  {"can_start", "observation_state", "input_state", "phase=queued", "uncertain", "preserves O"},
-		"observe": {"inspect", "snap", "image=true", "wait_ms", "named full base"},
-		"snap":    {"one screenshot", "once admitted", "FIFO", "queue_full", "queue_timeout", "visual_change=unchanged", "fine details", "leaves O unchanged", "image=true"},
-		"wait_for": {
-			"target", "state", "unique", "three consecutive", "trigger=elapsed", "condition=met", "empty delta",
-			"first sample", "timeout", "matches", "sparse or stable tree",
-			"image=true", "standalone call requires", "include wait_for in act",
-		},
-		"act": {
-			"ready O", "image=true", "watch={fps,frames}",
-			"tree_change", "visual_change", "Neither proves success or failure",
-			"omit watch", "no_safe_point", "no_safe_trajectory", "blocking_refs",
-			"auto_submit=false", "auto_submit=true", "successful automatic submission",
-			"text_input.write", "text_focus_conflict", "text_readback_mismatch", "text_readback_unavailable", "focus_unconfirmed",
-			"suspected_decorated_prefix", "length_changed", "Never strip a prefix",
-			"target_changed", "pre-claim", "without repeating",
-			"act_watch", "wait_for alongside operation", "wait.trigger", "wait.condition", "defaults to 5 seconds",
-			"confirmed execution", "may predate the action", "Omit wait_for and image=true",
-		},
-		"inspect":   {"retained O", "node", "ref", "target", "match n2 hit n9", "state", "compact tree", "inspection_too_large", "content_unavailable"},
-		"keepalive": {"duration_minutes", "shorten", "input window"},
-		"end":       {"owned", "editable", "end_refused_borrowed", "retry_parameter", "allow_borrowed=true", "revokes control"},
-		"app": {
-			"find(query?)", "Mail", "truncated=true", "FIFO", "queue_full", "list(reference, scope?, app?)", "open(reference, target.app)",
-			"claim(reference, target)", "handoff(reference, target, restore_foreground?)", "close(reference, target, allow_borrowed?)",
-			"kill(reference, target, allow_stop_playback?)", "owned windows", "borrowed",
-			"best effort", "notify",
-		},
-		"notify":   {"one-way", "following chat", "Proactively alert once", "saved=true", "Do not resend"},
-		"shell":    {"am start", "act", "virtual display", "timeout_s", "shell_pending", "observe"},
-		"diagnose": {"schedule", "8 recent", "coverage=record_unavailable", "status", "app handoff"},
-		"watch":    {"once admitted", "FIFO", "queue_full", "queue_timeout", "skip watch", "offsets", "dropped frames", "leaves O unchanged"},
+// Keep high-cost mistakes visible even when the host hides nested fields.
+// Queue limits and the full handoff workflow belong in the shared guide.
+var descriptionDecisions = map[string][]string{
+	"start":   {"can_start=false", "fg=none", "primary", "creation succeeded", "observe", "origin P"},
+	"status":  {"can_start", "observation_state", "input_state", "phase=queued", "text state=running", "structured operation_state=running", "uncertain", "unknown P", "preserves O"},
+	"observe": {"inspect", "snap", "image=true", "wait_ms", "named full base", "P forces a full tree"},
+	"snap": {"one screenshot", "once admitted", "original position", "visual_change=unchanged", "fine details", "leaves O unchanged", "image=true",
+		"Only node allows strict, even when false", "After target_changed or stale_screen, use observe and locate the target again",
+		"On foreground_changed, use observe", "no replacement O", "Replay and status(P) omit the image"},
+	"wait_for": {"target", "state", "unique", "three consecutive", "trigger=elapsed", "condition=met", "empty delta",
+		"first sample", "timeout", "matches and unknown", "20 refs", "target_total", "unknown_total", "Stability cannot prove readiness",
+		"image=true", "standalone call requires", "include wait_for in act", "35 seconds"},
+	"act": {"ready O", "image=true", "watch={fps,frames}", "tree_change nor visual_change proves success or failure",
+		"no_safe_point", "no_safe_trajectory", "blocking_refs", "Only a ref accepts bubble", "declared and inferred", "through a blocker",
+		"auto_submit=false", "submit_ref requires explicit auto_submit=true", "no fallback to ENTER", "Never submit again after a successful automatic submission",
+		"text_input.write", "text_input.submit", "text_focus_conflict", "text_readback_mismatch", "text_readback_unavailable", "focus_unconfirmed",
+		"suspected_decorated_prefix", "length_changed", "Never strip a prefix", "submit=not_executed", "duplicate is possible",
+		"target_changed", "foreground_changed", "pre-claim", "without repeating", "Missing effect", "duration_ms", "page",
+		"one to four distinct modifiers", "HOME and APP_SWITCH forbid modifiers", "META shortcuts require primary", "pinch", "midpoint",
+		"act_watch", "wait_for alongside operation", "wait.trigger", "wait.condition", "defaults to 5 seconds", "full inside wait_for",
+		"confirmed execution", "may predate the action", "Omit wait_for and image=true with watch", "image=false", "state or until", "text for match"},
+	"inspect": {"retained O", "node", "ref", "target", "match n2 hit n9", "state", "compact tree", "inspection_too_large", "content_unavailable",
+		"Omit both ref and target", "128 KiB", "five independent blocks", "32 KiB", "truncated"},
+	"keepalive": {"duration_minutes", "shorten", "from now", "input window", "cannot be revived"},
+	"end":       {"owned", "editable", "end_refused_borrowed", "retry_parameter", "allow_borrowed=true", "all remaining borrowed", "revokes control", "pending cleanup"},
+	"app": {"Choose kind", "find(query?)", "Mail", "truncated=true", "once admitted", "type checks", "array query is accepted only for find",
+		"list(reference, scope?, app?)", "open(reference, target.app)", "open_refused_primary_foreground", "claim(reference, target)",
+		"handoff(reference, target, restore_foreground?)", "close(reference, target, allow_borrowed?)", "kill(reference, target, allow_stop_playback?)",
+		"owned windows", "borrowed", "best effort", "entire package even by task_id", "explicit authorization"},
+	"notify":   {"one-way", "following chat", "Alert once", "saved=true with state=pending confirms queuing only", "Do not resend", "Never request credentials"},
+	"shell":    {"am start", "act", "virtual display", "timeout_s", "exit_code", "truncation", "shell_pending", "observe"},
+	"diagnose": {"schedule", "8 recent", "truncated", "coverage=record_unavailable", "status", "user help"},
+	"watch":    {"once admitted", "attach watch to act", "skip watch", "offsets", "dropped frames", "leaves O unchanged", "no tree", "Replay and status(P) omit the image"},
+}
+
+func missingDecisions(name, description string) []string {
+	var missing []string
+	for _, fragment := range descriptionDecisions[name] {
+		if !strings.Contains(description, fragment) {
+			missing = append(missing, fragment)
+		}
 	}
+	return missing
+}
+
+func TestDescriptionCounterexamples(t *testing.T) {
+	for _, tc := range []struct{ name, before, after string }{
+		{"snap", "use observe and locate the target again", "use the old ref"},
+		{"notify", "confirms queuing only", "confirms delivery"},
+		{"act", "submit_ref requires explicit auto_submit=true", "submit_ref is always allowed"},
+		{"act", "Omit wait_for and image=true with watch", "Combine wait_for and watch"},
+	} {
+		d := testDefinitionByName(t, tc.name).description
+		if len(missingDecisions(tc.name, d)) != 0 || len(missingDecisions(tc.name, strings.Replace(d, tc.before, tc.after, 1))) == 0 {
+			t.Errorf("%s guard failed to distinguish changed advice for %q", tc.name, tc.before)
+		}
+	}
+}
+
+func TestToolDescriptionsAreCallerOriented(t *testing.T) {
+	required := descriptionDecisions
 	if len(required) != len(toolCatalog) {
 		t.Fatalf("description expectations cover %d tools, want %d", len(required), len(toolCatalog))
 	}
 	for _, definition := range toolCatalog {
 		t.Run(definition.name, func(t *testing.T) {
-			fragments, declared := required[definition.name]
+			_, declared := required[definition.name]
 			if !declared {
 				t.Fatal("no description expectations")
 			}
-			for _, fragment := range fragments {
-				requireTestContains(t, definition.description, fragment)
+			for _, fragment := range missingDecisions(definition.name, definition.description) {
+				t.Errorf("description lacks %q", fragment)
 			}
 			for _, forbidden := range []string{
 				"hint=snap", "hint=wait_for", "allow_ancestor_fallback", "server instructions", "账本", "base=_72", "两格缩进",

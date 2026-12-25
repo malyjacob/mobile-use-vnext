@@ -27,251 +27,119 @@ func (d toolDefinition) readOnlyHint() bool {
 }
 
 // callerGuide is shared by server/discover and compatibility initialize.
-const callerGuide = `# 1. Operating model
+const callerGuide = `# Decide what would finish the task
 
-You control an Android device through a stateful session. Each UI observation is a snapshot of the device, not a live view.
+What does the latest result already prove? What has the user authorized? What evidence would prove completion, and which windows must the user keep?
 
-Work toward the user's goal by repeating this decision process:
-- Read the latest available evidence.
-- Decide what action or additional information is actually needed.
-- Choose a tool and request the evidence you expect to need afterward.
-- Check the result before continuing.
+Use the answer you have, act on a clear target, or fetch only the missing evidence. There is no required sequence of calls. Expect a fresh observation from start, app changes, act and wait_for. Read it first, even on error. If the goal is met, protect the user's work and finish.
 
-There is no mandatory sequence of tools. Many calls already return enough information for the next decision. Avoid unnecessary observations, screenshots, waits, and repeated actions.
+# Enter or resume
 
-Distinguish three questions throughout the task:
-- Was the action executed?
-- What does the UI show now?
-- Has the user's goal actually been achieved?
+Use status({}) when session state is unclear. Continue an active session with its references. To open a new 30-minute session, use start({}). If can_start=false, check blocking_code first. If the session opened but its first tree failed, follow recovery and use observe with the active session's origin P.
 
-These can have different answers. Verify important outcomes using relevant evidence, especially before repeating an action that may have side effects.
+Choose the right display and task before looking for a control.
+- In virtual mode a fresh blank/black screen (fg=none) is normal. Use app with kind="open" for a known package or kind="find" to look one up. To continue existing work, list primary tasks and claim the right task_id. Check ownership after every move. Open can return borrowed. Claim always makes a task borrowed, even after a previous handoff.
+- In primary mode you share the user's screen. Only find, list and open are available in app. Refresh after the user interacts.
+- Use shell only for authorized diagnostics or file work. Use app for task management and act for UI input. Never bypass them with launch, stop, clipboard or input commands. Shell has no automatic virtual display binding.
 
+Use full IDs in reference. Replace O1, P1, node refs, packages and coordinates in examples with actual values. Send strict JSON, omit unused fields, never send explicit null. Select app operations with kind, UI actions with operation.type and query capabilities with target.action.
 
-# 2. Sessions & displays
+Reference | What it tells you | What it allows
+--- | --- | ---
+O... on the obs line | Snapshot of one display at capture time | Only the current ready O with effective input permits act or an app change. The window lasts about 15 minutes. Once claimed, O is consumed even on failure. Static rejection before claim does not consume it. Do not reuse an older O when a new one arrives.
+P... in op= or session.origin | Operation to check with status(P) | Can locate an associated session. Never grants input.
+n<ref> such as n4 | Node within one O | Use only with that O. A retained tree may stay readable after input expires.
 
-Call start({}) to open a 30-minute session, or continue an existing active session. Use status({}) when session state is unclear. Do not call start when can_start=false.
+Accepted work and qualifying reads with an explicit active-session reference renew the lease to at least 20 minutes. Thinking, app find, notify, status({}) and diagnose({}) do not. Before a long pause, use keepalive if needed. It sets a new deadline from now and can shorten the lease. The O input window is independent.
 
-Check the session mode:
-- virtual: You operate a separate display. A fresh blank/black screen (fg=none) is normal. Use app(find) (one term or an array of OR terms) and app(open) to launch an app, or app(list, scope="primary") and app(claim) to borrow an existing task from the user's primary display.
-- primary: You operate the user's primary display directly. The user may also interact with it. App management is limited to find, list, and open.
+Only one ordinary device operation runs at a time. Only app find on a cache miss, app list, snap and watch can wait for that slot in a FIFO (6 items, 45s each). They read once admitted. Other competing work returns device_busy immediately. The readOnlyHint annotation does not determine queue eligibility.
 
-Track task IDs and ownership from app results. A successful claim makes the task borrowed, even if you originally opened it and handed it to the user. An open can also return borrowed. Preserve borrowed work by default. An owned virtual task can also hold work the user needs. Session cleanup can remove it.
+# Locate the target in the right observation
 
-Session lifetime:
-- Accepted device work and qualifying read-only calls with an explicit active-session O/P extend the remaining lease to at least 20 minutes.
-- app(find), notify, status({}), diagnose({}), and time spent thinking do not renew the lease.
-- Before a long pause, extended reasoning, or waiting for the user, proactively call keepalive(reference, duration_minutes=30..60) when needed.
-- keepalive sets a new deadline from now (5–120 minutes) and can shorten an existing lease. It does not extend an observation's input window.
+Read fg=package#task and screen=WxH@display_id. If a dialog or another task took over, understand it first. Do not hunt for the old label across windows.
+- Clear target and current ready O? Use the intended node directly. A card and its child can be separate targets.
+- Missing detail on this O? inspect({"reference":"O1","ref":"n2"}) expands a subtree, including detailed-only nodes. For ambiguous positions or truncated labels, narrow by ref or target. Omit both ref and target for the whole detailed tree.
+- Need the live UI? Use observe for a fresh tree, or standalone wait_for for a change in progress. A new O replaces previous input rights. Both accept an active-session O or P. A P forces a full tree for either call. For a visual question alone, use snap.
 
+## Read the compact tree
+- If role is omitted, a quoted first item after the ref implies text, otherwise view. Only root and scroll show bounds l,t,r,b. @ matches the nearest bounded ancestor within this definition. A dash (-) means unknown geometry.
+- button, input and scroll imply tap, text and swipe. !tap, !text and !swipe remove those actions. Only a node with its own tap has tap_confidence. Omission then means native (reported clickable), declared means an advertised click and inferred means a layout clue. Check the result even for native taps.
+- inspect({"reference":"O1","target":{"text":"Download","role":"button","action":"tap"}}) selects one kind of compact object. All filters apply to the same object. Match each visible segment of label, value or hint, including promoted labels. Resource names, hidden text and truncated suffixes are outside the search. In "match n2 hit n9", n2 is the object, n9 its text source. Confirm which control does the job before tapping.
 
-# 3. References & inputs
+Read tree v8 deltas independently against the full O named by base. Never stack deltas. Keep full=false by default. If that full is missing, request observe(full=true) with a valid reference.
+- Each row in updates replaces all of that node's own fields with full-node defaults for omissions (selected=false, enabled=true). Children stay unless changed separately.
+- A children block specifies the final list. [] clears it. Ordinary rows define new nodes. Use refs to reuse existing nodes under the same or a different parent. Only an existing parent can use rest. It keeps the original order, excluding direct refs anywhere in this list and any explicit exclusions. Without rest keep only the listed children.
+- In this example full O1 originally had n11 n12 n13 n14 under n10.
 
-Keep track of two kinds of references:
+tree v8 delta base=O1
 
-O... = observation
-- Found on the obs line. Identifies a particular UI snapshot.
-- Only the current ready O authorizes act and mutating app operations.
-- A ready O has an input window of approximately 15 minutes and can be consumed only once.
-- When a new O is published, use that O for subsequent input. Do not reuse an older O for another action.
-- A retained historical O can still be inspected even when it no longer authorizes input.
+updates
+ n11 button "Morning" selected=true
 
-P... = operation
-- Found in op=... or session.origin.
-- Identifies an operation and can also locate its associated session.
-- Use status(P) to check an operation's recorded outcome.
-- A P does not authorize UI input.
+children n10
+ rest - n12 n13
+ n20 group "Favorites"
+  refs n12
+end tree
 
-Use an active-session O or P where accepted by observe, wait_for, snap, watch, keepalive, shell, end, status, and diagnose. app(list) accepts a ready O or active-session P.
+Now n10 has n11 n14 n20. The new group contains n12. Only after reading all blocks can you tell that n13 is gone. A later empty delta against O1 restores the original four children and original selection. Check end tree, end inspect where applicable and end result before using text output.
 
-Use the complete O... or P... value in the reference field. Node references such as n4 identify UI elements within an observation and are not observation IDs.
+# Choose evidence before acting
 
-Send strict JSON. Omit unused optional fields, never send explicit null, and include only fields applicable to the selected operation.
+For an unfamiliar destination, use a plain act and read its tree. Prefer a ref to coordinates. Resolve blockers before touching the screen. For text, decide first whether to leave a draft (auto_submit=false) or authorize one submission (auto_submit=true). Never submit again after automatic success.
 
+For a known signal, put wait_for alongside operation. For example, act({"reference":"O1","operation":{"type":"tap","target":{"ref":"n6"}},"wait_for":{"target":{"role":"input","action":"text"},"until":"unique"}}) looks for a single editable field after confirmed execution. The nested timeout_s defaults to 5 seconds. Standalone wait_for requires reference and timeout_s. Both budgets cover waiting alone. Allow time for the action and final verification.
 
-# 4. Choosing the next action
+Choose a signal that distinguishes the result from the previous screen. The first match can end the wait and may predate the action. A title may appear before results. Prefer the actual result, a specific empty state or a control unique to the destination. For multiple requirements, wait for the later signal and verify all on that same O.
+- Both waits and inspect use the same target and optional state. Targets are evaluated afresh, never tracked by ref. A checked=false filter needs a known off state. Unknown differs from false. A label match alone cannot prove selection.
+- With target, until="exists" is the default. Each match must meet any supplied state. until="unique" counts target objects before state. Two switches with the same label prevent uniqueness even if only one is off. until="absent" needs a readable compact tree with no matches and no unresolved candidates. Disappearance can satisfy absence of a particular state.
+- Use stable=true only when repeated content helps. It requires three consecutive equal content summaries, with any target condition met on the last sample. A sparse or stable tree cannot prove visual stillness or readiness. With neither target nor stability, the tool delays and captures once (trigger=elapsed). Even act's wait_for={} delays five seconds.
 
-Choose according to what you need to accomplish:
+## Choose the moment to see
+- Keep image=false by default. For final appearance alone, skip watch. Use act(image=true), wait_for(image=true) or observe(image=true) to get a still with the tree. An act can combine a known completion signal and top-level image=true.
+- For a fleeting event starting at action confirmation, use act(watch={fps,frames}) before the final tree, without wait_for or image=true. Standalone watch samples only from admission onward. Read numbered frames by offset and check gaps and drops. Several frames can show one event. A later still cannot fill a gap.
+- For a live still alone, snap accepts an active-session O or P. Like watch it leaves O unchanged. Omit selectors for full screen. For one area choose either node or region. Nodes and rectangles require O.
 
-- Find, launch, switch, borrow, return, close, or stop applications: app.
-- Interact with the UI: act. Prefer a node ref over coordinates when the operation supports it.
-- Read additional details from an existing observation: inspect, preferably narrowed by ref or target.
-- Obtain a fresh UI tree without performing an action: observe.
-- For a known condition after an action, include wait_for in act. For a change already in progress, call standalone wait_for.
-- Examine the current screen visually: snap for a single frame, watch for a sequence.
-- Check session or operation state: status.
-- Investigate recurring errors or session problems: diagnose.
-- Extend the session before a pause: keepalive.
-- Alert the user on the phone: notify.
-- Run authorized system-level diagnostics or file operations: shell.
+snap({"reference":"O1","node":"n2"}) shows the original area now, possibly including folded content.
+snap({"reference":"O1","node":"n2","strict":true}) first checks identity and position once. It still captures the original area.
+snap({"reference":"O1","region":[120,360,960,1080]}) uses O.screen pixels with exclusive right and bottom edges.
+snap({"reference":"P1","region":"middle"}) takes a full-width band. Choose top, middle or bottom with O or P.
 
-Reserve shell for tasks that genuinely require it. Use app for application management and act for UI input. Never bypass them with am start, monkey, am force-stop, pm list, or input commands. Shell commands are not automatically scoped to the virtual display.
+For a still JPEG of size W by H use image.crop=[l,t,r,b], or the full screen when absent. Map pixel (x,y) by its center to (floor(l+(x+0.5)*(r-l)/W), floor(t+(y+0.5)*(b-t)/H)). Do not rotate again. A numbered burst sheet lays out several frames. Never use sheet coordinates as screen coordinates. Input needs a ready O for that same screen.
 
-Only one ordinary device work runs at a time. app(find) (on cache miss), app(list), snap, and watch wait in a bounded FIFO (6 items, 45s each) behind active work; other device calls return device_busy immediately.
+# Separate execution, capture and the user's goal
 
-Before making another observation call, check the result you already have:
-- start, act, mutating app operations, and wait_for normally provide a fresh observation. If it still shows loading, use standalone wait_for without repeating the action.
-- inspect reads stored observation details without capturing a new screen.
-- snap and watch capture current visual evidence without replacing the ready O.
+The text header uses op and state for the structured fields operation_id and operation_state. A successful act can omit outcome=executed in text when the header has no state. Read session state separately. Check the observation, requested image or act_watch and the business result independently.
+- Warning refs belong to the request O. Even a touch without warnings can miss. The refs in wait matches and unknown belong to the new O, even with an empty delta. Read wait.trigger for why waiting stopped and wait.condition for the published target frame when present. Even trigger=timeout can show condition=met while stability was pending. Read that frame. If it still shows loading, wait for a better signal without repeating the action.
+- tree_change compares accessibility content. unchanged means both trees match the input, detail_only means only compact matches, matched_base means a return to an earlier named full baseline. visual_change compares samples around eligible actions. unchanged means no significant difference, minor and major indicate extent, unknown means unreliable, omitted means no comparison. Playback and animations can change pixels independently. Never repeat an action based only on these signals.
+- Check what matters to the user, such as a changed count beside the intended item or an independent receipt. A successful dispatch or later successful capture alone cannot establish that result.
 
-For text entry, decide whether submission is intended before acting. act(text) auto-focuses and replaces the field without submitting by default (auto_submit=false). Pass auto_submit=true when you want to submit after writing (optionally with submit_ref for a submit button, which requires auto_submit=true), or submit separately after reviewing the draft. Do not submit a second time after a successful automatic submission. If the user wants to continue editing, verify the contents and keep the editor available through handback.
+# Recover only what is missing
 
+Read any new O first. Follow recovery entry=... ref=... using an exact ID when supplied. Structured recovery.reference gives a kind. Replace O or P placeholders with the relevant full observation or operation ID, never a guessed ID. none needs no reference. For entry=status check the recorded facts. Use observe for a fresh tree, retry only after resolving the cause and end to release control. For entry=user seek help. For entry=update align client and service versions.
 
-# 5. Finding a target and waiting for change
+- not_executed means no dispatch. Check claim, input_state and any replacement O before correcting the cause. Obtain a new observation for consumed or expired input.
+- On target_changed or stale_screen, refresh the observation and locate the target again. For foreground_changed read a returned O first or obtain a fresh one. Recheck the task and any prompt. A failed snap publishes no O. A still-ready O cannot prove the target stayed in place.
+- executed stands even when a later capture failed. Recover only missing evidence. Never repeat an executed action for an image or a missed moment.
+- For partial or uncertain check stages, status(P) and current evidence. An unknown P cannot rule out dispatch. Complete only a known missing and authorized step. If a submission could have gone through and you cannot verify it, stop.
+- On device_busy check error.details.reason for queue_full or queue_timeout. Check blocking_operation_id if supplied. It can be absent. Allow existing work to finish. In status(P), text state=running or structured operation_state=running with phase=queued means still waiting for admission. Use diagnose for recurring failures and change approach.
+- On cancellation check the returned session and operation facts. After STOP, expiry or revocation, stop using those references for device work. Already dispatched commands may still take effect.
 
-If you already have a clear ref on the current ready O, use it directly. For details, inspect({"reference":"O1","ref":"n2"}) reads that O, including a node seen only in its detailed tree. Omit ref for the whole detailed tree.
+For text, verify the field and the submission separately. Write-only calls omit text_input. With auto-submit read text_input.write and text_input.submit. A focus tap with focus_unconfirmed can return a new O with recovery omitted and no write attempted. text_focus_conflict flags another focused editor. text_readback_unavailable gives no usable value. text_readback_mismatch compares content at verification time (expected_len and actual_len). An accepted write with either readback warning stays executed for write-only. Auto-submit blocked at verification returns outcome=partial with write=executed and submit=not_executed.
 
-You can give inspect and wait_for the same target. For example, inspect({"reference":"O1","target":{"text":"Download","role":"button","action":"tap"}}) finds compact buttons with their own tap action and a matching label, value or hint. Text matches a substring of any single displayed segment by default. Use match="exact" for a whole segment or match="regex" for RE2. A label displayed on a card belongs to that compact object. Resource names, hidden text and truncated suffixes are outside this search.
+suspected_decorated_prefix means the readback equals the pre-write hint display followed by the entire requested text. The prefix could be real. An overwrite may show length_changed. Never strip it or rewrite blindly. For search, verify the entire visible query and destination on the latest O, using a strict=true input snap if needed. Tap only a missing, authorized Search action. For consequential submissions require independent confirmation of content and destination. Keep drafts unsent.
 
-Inspect expands complete detailed subtrees. In "match n2 hit n9", n2 is the object and n9 supplied the text. An indented line ending in "| match ..." is another match in that subtree. Use the object appropriate to the user's goal. A text source alone does not establish where to tap.
+# Involve the user and return control
 
-Use a plain act to explore an unfamiliar page. If you know what to look for, put wait_for alongside operation. For example, act({"reference":"O1","operation":{"type":"tap","target":{"ref":"n6"}},"wait_for":{"target":{"role":"input","action":"text"},"until":"unique"}}) waits for a single editable field after the action is confirmed. The nested timeout_s defaults to 5 seconds. Standalone wait_for requires both reference and timeout_s. The timeout covers waiting only. Allow additional time for the action and final capture.
+Ask in conversation for a decision, missing information or authorization. For login, protected input, CAPTCHA, biometrics or a personal check, let the user act directly. Never ask them to send credentials. If they are following the conversation, use chat even after a handoff. Otherwise respect their channel preference and proactively send one concise notify for a needed action, requested phone alert or time-sensitive update. Skip routine alerts. Pending means queued. Wait for a reply or reliable evidence of completion.
 
-Both forms check fresh compact trees and return on the first match by default. A match may predate the action. Neither form follows a ref across observations.
-- Given a new O2, wait_for({"reference":"O2","target":{"text":"Ready"},"timeout_s":5}) waits for any matching object (until="exists").
-- until="absent" requires a readable tree with no matches and no unresolved candidates. Absence covers the compact tree only.
-- until="unique" requires exactly one target before checking state. For example, two switches with the same name still prevent uniqueness when only one is off.
-- Optional state filters the targets for inspect and both forms of wait_for. For instance, state={"checked":false} requires a known off state. Unknown is distinct from false. Waiting for an enabled button to be absent can succeed if the button disappears.
-- stable=true requires three consecutive equal content summaries. Only the last sample must meet any target condition. Stability alone cannot prove visual stillness or task success.
-- Without target or stability, wait_for delays for timeout_s and captures once (trigger=elapsed). In act, wait_for={} delays five seconds. Omit it for a plain action.
+In virtual mode use app(handoff, restore_foreground=true) for direct help. Verify the move and foreground result before saying the window is ready. Explain the next step and how to signal completion. Virtual observations cannot show progress on the primary screen. Leave the task there until completion is confirmed. Claim it only if automation must continue. In primary mode skip the move and refresh with observe after user interaction.
 
-Check outcome for execution and wait.trigger for why waiting ended. A successful act can omit outcome=executed in text. Only a target wait with a published O has wait.condition. It describes that frame alone. Even trigger=timeout can return condition=met if stability was still pending. Check the page before proceeding. Never repeat an action solely because the wait timed out. The matches and unknown lists refer to that O, even for an empty delta. For multiple requirements, wait for one and check all on that same observation.
+Before end, return borrowed tasks by default. Protect any owned window the user still needs to edit. Verify its contents, hand it off and confirm location with app list if uncertain. An owned lookup window can normally close. In primary mode leave the requested work in place. Once required windows are safe and the task is done, call end.
+- end_refused_borrowed leaves the session active. Return each listed task using its task_id and the latest ready O for each handoff, then retry end. A retry_parameter grants no permission. Use allow_borrowed=true only with authorization to remove all remaining borrowed tasks.
+- Accepted end revokes control immediately. New admission and old cleanup are independent. Check pending cleanup with status on the end P only if confirmation matters.
 
-
-# 6. Choosing visual evidence
-
-UI trees and images provide different evidence. Choose based on the information needed for your next decision.
-
-Use the UI tree alone when it already answers the question, such as reading labels, locating controls, checking form values, or confirming a textual result.
-
-Use a screenshot when the answer depends on visual appearance, such as colors, icons, layout, images, canvas content, or a screen poorly represented by the UI tree.
-
-If only the final appearance matters, skip watch even when the action starts an animation. For a known completion signal, use act with wait_for and top-level image=true. Check for completion in the returned tree. Tree stability alone cannot prove an animation has finished.
-
-Use a burst only when the answer depends on a fleeting event or changes over time, such as which item appeared first. Choose a frame rate and count that sample the relevant moments. The planned span is (frames - 1) / fps seconds. Read the numbered frames in time order using their reported offsets. Several frames can show the same event. Check for gaps and dropped frames before drawing conclusions.
-
-Plan visual evidence before calling a tool:
-
-If you already expect to need visual evidence:
-- act(image=true): capture a screenshot with the post-action observation.
-- act(watch={fps,frames}): begin burst capture at action confirmation, before the final UI tree. Useful when the beginning of a transition matters. Omit wait_for and image=true.
-- wait_for(image=true): capture a screenshot with the final observation after waiting.
-- observe(image=true): obtain a fresh UI tree and screenshot together.
-
-If the need becomes apparent afterward:
-- snap(reference) captures one live frame once admitted without replacing O. Use O or P alone for the full screen.
-- watch(reference,...) captures a sequence once admitted without replacing O. Earlier frames cannot be recovered.
-
-For a closer look, choose either node or region. Substitute actual references and coordinates. Nodes and rectangles require O.
-- snap({"reference":"O1","node":"n2"}) shows what is now at the node's original position. A ref from inspect on that O works too. The crop may include folded content.
-- snap({"reference":"O1","node":"n2","strict":true}) checks identity and position once. On success it captures the original area, even if the node moved slightly. Only node accepts strict.
-- snap({"reference":"O1","region":[120,360,960,1080]}) uses [left,top,right,bottom] in O.screen pixels. Right and bottom are exclusive.
-- snap({"reference":"P1","region":"middle"}) captures one of three overlapping full-width bands. Use top, middle or bottom with O or P.
-
-After target_changed or stale_screen, refresh the observation and locate the target again. For a cropped image, scale JPEG pixel centers to the width and height of image.crop, add its left and top offsets and round down. Without a crop, use the full screen. Do not rotate again. Input still requires a ready O for the same screen.
-
-Keep image=false by default. Do not attach images to every action or use bursts for ordinary static checks. If the existing evidence is sufficient, continue without another capture.
-
-Answer for the moments the user asked about. A later still can clarify the current state but cannot fill a gap in an earlier sequence. Once the requested evidence is complete, stop capturing. If a moment is missing, report the uncertainty. Never repeat an executed action just to recover its image or burst.
-
-
-# 7. Working with the user
-
-The user can participate in the task. Consider involving them whenever their input, judgment, authorization, or direct interaction would resolve a blocker more reliably.
-
-Choose the appropriate form of assistance:
-
-Ask in conversation when:
-- The user's preference or decision is needed.
-- Essential information is missing.
-- The intended action or authorization is unclear.
-
-Ask the user to interact with the device when:
-- A login, protected password field, CAPTCHA, biometric check, or personal confirmation requires them.
-- A device interaction cannot be completed reliably through the available tools.
-- Continued automated attempts would risk unwanted actions or repeatedly encounter the same obstacle.
-
-For direct user interaction in virtual mode:
-- Arrange help in the order that fits the situation. You can ask first. For the user to act, move the relevant task to the primary display with app(handoff, restore_foreground=true). Check the result before saying the window is available. Extend the lease beforehand if needed.
-- Explain what to do and how to signal completion. Give the user time to act. A virtual-display observation cannot show their progress on the primary display. Leave the task there until the user confirms completion or you have reliable evidence.
-- If more automation is needed, claim the task and read the returned observation. When finished, hand the borrowed task back. If the user can finish on the primary display, leave it there.
-
-In primary mode the user can interact directly. Skip handoff and claim. Refresh the observation after their interaction before continuing.
-
-Choose how to reach the user:
-- If they are following the conversation, ask here, even when they need to act on the phone. A handoff alone is no reason to send a second prompt.
-- If they may be away and need to act, proactively send one concise notify with the next step. Also use it for a requested phone alert or a time-sensitive update they could miss in chat.
-- Respect the user's channel preference. Skip routine status and completion alerts. Avoid unnecessary sensitive details. If circumstances change, reassess whether another message adds useful information.
-
-notify works without a session. Success means saved and queued. Delivery, reading, authorization and completion remain unconfirmed. Do not resend just because the message is pending.
-
-When blocked, reassess the situation before retrying. A different tool, better evidence, or a small amount of user assistance may resolve the problem. Do not keep repeating an ineffective approach without new information.
-
-
-# 8. Reading UI observations
-
-The obs line identifies the observation and its context:
-- fg=<package#task> identifies the foreground application and task.
-- screen=WxH@<display_id> identifies the screen dimensions and display.
-
-Reading nodes:
-- n<ref> identifies a node. Use it as the target ref where supported.
-- An omitted role defaults to text when the first item after the ref is a quoted string, otherwise to view.
-- Only root and scroll show bounds l,t,r,b.
-- @ matches the nearest ancestor with bounds. - means unknown geometry.
-- button, input, and scroll imply tap, text, and swipe respectively.
-- !tap, !text, and !swipe indicate missing capabilities.
-- tap_confidence grades a node's own tap. On every row with tap, omission means native (reported clickable). declared means the app advertises a click. inferred means the layout suggests a tap. Nodes without tap have no grade. All three can receive bubbled taps.
-- Use inspect(ref="n<ref>") or inspect(target={"text":"..."}) on the same O for detailed bounds, ambiguous positions, or truncated text.
-
-Reading tree v8 updates:
-- Read each delta independently against the full O named by base. Never stack deltas. Keep full=false by default. If that full is missing, request observe(full=true). Use the latest ready O for input.
-- Each row under updates replaces all own fields of an existing node using full-node defaults. Omitted selected means false and omitted enabled means true. Keep its children unless a children block changes them.
-- A children block gives the final ordered list. [] clears it. Ordinary rows there define new nodes. Use refs to reuse existing nodes, even under a new parent. @ can only refer to an ancestor within the same definition.
-- rest inserts the remaining original children in order, excluding direct refs anywhere in this list. rest - n12 n13 also excludes n12 and n13. Without rest, keep only the listed children. Read all blocks together before deciding which nodes disappeared.
-- An empty delta matches its named full. Check end tree and end result before acting.
-- A card and its child can be separate targets. The title does not explain an unlabeled child. Resource names may be omitted. Check the target with inspect on that O.
-
-Read changes after act:
-- tree_change describes accessibility content: unchanged (both trees match input O), detail_only (only compact tree matches), matched_base (screen returned to an earlier named full baseline, not unchanged from the last O). The screen may still look different.
-- visual_change compares samples around eligible low-tree-change actions (omitted for normal tree changes, write-only text, matched_base, or displays with no rendered frame): unchanged (no significant difference), minor and major (extent of change), unknown (unreliable comparison), or omitted (no comparison).
-- Scroll effect=observed or effect=not_observed describes detected content movement. A missing effect means the tree could not determine it.
-
-Playback and animations can change the screen independently. Neither change signal proves success or failure. Never repeat an action based only on these signals. Use snap if your next decision needs visual detail you lack. If expected content is missing or loading, use wait_for with a meaningful readiness condition. A sparse or stable tree alone cannot establish readiness.
-
-
-# 9. Verifying results & recovering
-
-Read execution outcome, observation status, and task progress separately.
-
-- executed: The action was executed. Check its effect when relevant. A failed post-action observation does not undo the action.
-- not_executed: The action was not dispatched. Correct the cause before retrying. Pre-claim rejections leave O usable, but other failures may consume it.
-- uncertain: Execution could not be confirmed. Check the operation and current UI before deciding whether another action is safe.
-- partial: A compound operation completed only in part. Check which stages succeeded and continue from there.
-
-For act(text), confirmation holds only at verification time. The app may later change the text. Write-only calls omit text_input. Auto-submit calls report text_input.write and text_input.submit. Check text_focus_conflict (another focused editor), text_readback_mismatch (different content at stage=verify with expected_len and actual_len) and text_readback_unavailable (no usable readback). An accepted write alone stays outcome=executed with a readback warning. With auto_submit=true, a readback failure or an unconfirmed submit context yields outcome=partial with write=executed submit=not_executed. No submit was sent. Use the new ready O if delivered or follow recovery. A dispatched focus tap ending in focus_unconfirmed may also return a fresh ready O with recovery omitted.
-
-A suspected_decorated_prefix mismatch means the readback equals the pre-write hint display followed by the requested text. That prefix may be real content. An overwrite can still report length_changed. Never strip a prefix or blindly rewrite or resubmit. For a search, check the full visible query and destination on the latest O. Use snap with strict=true on the input if the error lacks an image. Tap only a missing, authorized Search action. Keep drafts unsent. For consequential submissions, require independent confirmation of content and destination.
-
-Follow recovery entry=... ref=... using the supplied reference. If the reference is a placeholder O or P, substitute an appropriate current observation or active-session operation reference.
-
-Common recovery choices:
-- A new usable O is returned: examine it before requesting another observation.
-- The previous O was consumed or expired: obtain a fresh observation before further input.
-- An operation is uncertain: usually check status(P), or follow an explicit recovery entry=observe.
-- device_busy: check error.details.reason (queue_full or queue_timeout for queued reads) and blocking_operation_id when present, and let current work finish. Queued reads report operation_state=running and phase=queued in status(P).
-- Repeated unexplained failures: use diagnose and reconsider your approach.
-- The session ended or control was revoked: stop using its references for further device work.
-
-Avoid restarting sessions, repeating submissions, or escalating to destructive operations simply to clear an error. A suggested retry flag explains how an operation can proceed; first consider whether its consequences are appropriate for the user's goal.
-
-Before calling end, ask what the user still needs after the session.
-- In virtual mode, return borrowed tasks by default. Also hand off any owned window the user needs to keep editing, such as a draft or an unsubmitted form. Verify the contents before moving it and check that app(handoff) succeeded before ending. If the move is uncertain, check the task location with app(list). Avoid ending while required work is still at risk.
-- An owned window used only to look up an answer normally needs no handoff. In primary mode, leave requested work in place.
-- Once the work is complete and any necessary windows are safe, call end.
-
-On end_refused_borrowed the session is still active. Return the listed tasks using the latest ready O for each move, then retry end. A retry_parameter only describes an available option. Use allow_borrowed=true only if the user authorized removal of all affected borrowed tasks.
-
-Report the verified result in the user's requested format. If they asked for only a value or sequence, give just that result, without labels, frame-by-frame commentary or a recap of tool calls. If the evidence is insufficient, state what remains uncertain instead of guessing.
+Report only the verified result in the requested format. If the user asked for a value or sequence, give it directly. If the evidence falls short, say what remains uncertain.
 `
 
 const serverInstructions = callerGuide
@@ -296,7 +164,7 @@ const queryProperties = `
           "type": "string",
           "minLength": 1,
           "maxLength": 256,
-          "description": "Nonblank text or pattern. Test each displayed label, value and hint independently, including labels promoted onto this object. Excludes resource names and hidden text."
+          "description": "Nonblank text or pattern. Test each displayed label, value and hint independently, including labels promoted onto this object. Excludes resource names, hidden text and truncated suffixes."
         },
         "role": {
           "type": "string",
@@ -320,7 +188,7 @@ const queryProperties = `
     },
     "state": {
       "type": "object",
-      "description": "Only with target. All supplied states must be known and equal. Any contrary state rules out a match. Unresolved candidates are reported as unknown.",
+      "description": "Only with target. Provide at least one state. Each supplied state must be known and match the requested value. Any contrary state rules out a match. Unresolved candidates are reported as unknown.",
       "minProperties": 1,
       "properties": {
         "checked": {"type": "boolean"},
@@ -358,13 +226,11 @@ const waitDependencies = `
 var toolCatalog = []toolDefinition{
 	{
 		name: "start",
-		description: `Open a new 30-minute session with {}. Continue an existing active session using its references. If unsure, check status({}) first. When can_start=false, check the blocking_code before trying to start.
+		description: `Open a new 30-minute session with {} only when you need one. Reuse active session references. If unsure, check status({}) first. When can_start=false, resolve the blocking_code before starting.
 
-Read mode, origin P, and the initial full observation O. Use the ready O for one act or app change. The origin P can locate the session for observe or end.
-- virtual uses a separate display. A blank screen (fg=none) is normal. Use app find if you need the package, then open it. To continue existing work, use app list with scope="primary" and claim the task.
-- primary shares the user's screen. App operations are limited to find, list, and open.
+Read mode, origin P and the initial full observation. A blank virtual display with fg=none is normal. Open a package or borrow the intended primary task with app. On the primary display you share the user's screen.
 
-If creation succeeded but the first tree failed, check session state and follow recovery. For an active session use observe with its P instead of starting again. Before end, return borrowed windows and preserve any live work the user needs.`,
+If creation succeeded but the first capture failed, check session state. Use observe with the active session's origin P to get a tree. Starting again risks losing track of the session.`,
 		schema: json.RawMessage(`{
   "type": "object",
   "properties": {},
@@ -374,13 +240,13 @@ If creation succeeded but the first tree failed, check session state and follow 
 	},
 	{
 		name: "status",
-		description: `Check session readiness, input authorization, or a recorded operation. Choose the request that answers your question and substitute the actual full ID.
+		description: `Check readiness, input rights or one operation without reading the screen. Substitute the full ID.
 
-- {} checks can_start and any blocking_code. Check session state before reusing a returned session, which may already have ended.
-- {"reference":"O1"} checks observation_state and input_state. Only a current ready O with effective input authorizes an action.
-- {"reference":"P1"} checks operation progress, outcome, recovery, or cleanup. Queued read-only calls report operation_state=running and phase=queued. A finished operation may still have an uncertain outcome. An unknown P does not prove the action was never dispatched.
+- {} checks can_start and blocking_code without renewing the lease. A returned session may already have ended.
+- {"reference":"O1"} checks observation_state and input_state. For input you need the current ready O and effective rights.
+- {"reference":"P1"} checks execution, recovery and cleanup. With phase=queued, text state=running and structured operation_state=running mean waiting for admission. Device work may not have started. A finished operation can be uncertain. An unknown P cannot rule out dispatch.
 
-This read preserves O. Only an explicit reference to the active session renews its lease. For a current tree or image use observe or snap. For recurring errors use diagnose.`,
+This read preserves O. Only an explicit active-session reference renews the lease. Use observe for a fresh tree and diagnose for recurring trouble.`,
 		schema: json.RawMessage(`{
   "type": "object",
   "properties": {
@@ -399,11 +265,9 @@ This read preserves O. Only an explicit reference to the active session renews i
 	},
 	{
 		name: "observe",
-		description: `Capture a fresh UI tree without acting, for example after user interaction, an expired input window, or a failed post-action capture. Pass an active-session O or P. A new ready O replaces the old one.
+		description: `Get a fresh tree without acting when the screen may have changed, input expired or a capture failed. For detail on the same O use inspect. For a live image alone use snap. Read any observation already returned before adding a call.
 
-Check the result of start, act, app changes, or wait_for first. Reuse a sufficient observation. For details of that same snapshot use inspect. For just a current screenshot use snap.
-
-Set image=true when you need both the new tree and its appearance. wait_ms delays this one capture. For a condition or stability use wait_for. Apply each delta to its named full base, never to another delta. Keep full=false unless the base is missing from context. A P reference forces a full tree.`,
+Supply an active-session O or P. A new ready O replaces the previous one. A P forces a full tree. Keep full=false for deltas against their named full base unless that base is missing. Use image=true for a still with the new tree. wait_ms delays one capture. Use wait_for to check a condition.`,
 		schema: json.RawMessage(`{
   "type": "object",
   "properties": {
@@ -440,13 +304,13 @@ Set image=true when you need both the new tree and its appearance. wait_ms delay
 	},
 	{
 		name: "snap",
-		description: `Capture one screenshot for a visual question the tree leaves open, such as a color or icon. Even visual_change=unchanged can miss fine details. Skip the capture if you already have the evidence you need. A retained O or P from the active session selects the display. Even with an older reference, the image shows the screen once admitted to the work slot.
+		description: `Take one screenshot of the live display once admitted, even with an older O or P from the active session. Use it for missing visual evidence such as fine details that visual_change=unchanged can miss. For a planned act, observe or wait_for, consider image=true on that call.
 
-Omit node and region for the full screen. With O, choose a node at its original position or a rectangle in original screen pixels. With O or P, choose a vertical band. A node may include folded content. strict=true checks identity and position once before capture and can reject a changed target. It never follows movement.
+Omit selectors for full screen or pass region as top, middle or bottom. Only O allows a rectangle of four integer screen coordinates or a node from that O. Choose node or region, never both. Only node allows strict, even when false. A node shows its original position now and can include folded content. strict=true checks identity and position once before capture. It never follows movement.
 
-If you already plan to call act, wait_for, or observe and need the resulting appearance, set image=true on that call. On act it can accompany wait_for. Use watch only when the sequence or a fleeting event matters.
+After target_changed or stale_screen, use observe and locate the target again. On foreground_changed, use observe to identify the live task and any dialog before choosing a new target. Never use a weaker crop or an old ref as proof of identity. A failed snap gives no replacement O.
 
-If device work is active, snap waits in the read-only FIFO (6 items, 45s; queue_full/queue_timeout returns device_busy). Renews the lease on admission (not while queued) and leaves O unchanged. Map JPEG coordinates through image.crop (full screen if absent) before acting. If the UI has changed, refresh the tree. Replay and status(P) omit the image.`,
+Admission renews the lease and leaves O unchanged. Use image.crop to map pixels. Replay and status(P) omit the image.`,
 		schema: json.RawMessage(`{
   "type": "object",
   "properties": {
@@ -460,15 +324,15 @@ If device work is active, snap waits in the read-only FIFO (6 items, 45s; queue_
     "node": {
       "type": "string",
       "pattern": "^n[1-9][0-9]*$",
-      "description": "Node ref from the referenced O. Excludes region."
+      "description": "Only with O. Use a node ref from that observation for its original bounds. Omit region."
     },
     "strict": {
       "type": "boolean",
-      "description": "Only with node. Verify against one live tree before capture. Defaults to false."
+      "description": "Only with node, even if false (the default). True checks identity and position once before capturing the original area."
     },
     "region": {
-      "description": "Full-width 40% band with overlap, or [left,top,right,bottom) in O screen pixels. Excludes node.",
-      "oneOf": [
+      "description": "Choose top, middle or bottom for an overlapping full-width 40% band with O or P. For O only, pass four integers [left,top,right,bottom) in screen pixels. Right and bottom are exclusive. Omit node and strict.",
+      "anyOf": [
         {"type":"string","enum":["top","middle","bottom"]},
         {"type":"array","items":{"type":"integer"},"minItems":4,"maxItems":4}
       ]
@@ -483,15 +347,13 @@ If device work is active, snap waits in the read-only FIFO (6 items, 45s; queue_
 	},
 	{
 		name: "wait_for",
-		description: `Wait without performing an action, for example when the latest page is still loading. This standalone call requires an active-session O or P and timeout_s (1–40 seconds, at least 2 with stable=true). Final verification may take up to 35 additional seconds. For a known condition after a planned action, include wait_for in act. Never repeat an action just to wait.
+		description: `Wait for a change already in progress without repeating the action. For a planned action with a known signal, include wait_for in act. This standalone call requires an active-session O or P and timeout_s (1–40 seconds, at least 2 with stable=true). A P forces a full tree. Final verification may add up to 35 seconds.
 
-Use the same target and optional state as inspect. Each sample checks the compact tree, and the first sample can already satisfy the condition. For example, {"reference":"O1","target":{"text":"Sync","role":"switch"},"state":{"checked":false},"until":"unique","timeout_s":5} waits for exactly one named switch, checked off. Two named switches prevent uniqueness even if only one is off. A target describes the current frame and does not follow an earlier ref.
+Choose a signal that distinguishes the new page. The first sample may already match. Use the same compact target and optional state as inspect. For example, {"reference":"O1","target":{"text":"Sync","role":"switch"},"state":{"checked":false},"until":"unique","timeout_s":5} needs just one named switch and it must be off. A second named switch prevents uniqueness.
 
-stable=true requires three consecutive equal content summaries. Only the current sample must also satisfy the target condition. A sparse or stable tree alone cannot establish readiness. Without target or stability, wait the specified duration and capture once (trigger=elapsed).
+stable=true needs three consecutive equal content summaries. Only the last sample must satisfy any target condition. Stability cannot prove readiness. With neither target nor stability, delay then capture once (trigger=elapsed). Use image=true for the final appearance.
 
-Read trigger for the exit reason and condition for the final frame (met, unmet or unknown). A timeout can still publish a new ready O with condition=met. For a readable frame, matches lists up to 20 refs satisfying target and state. Unknown lists up to 20 refs whose state could not be established. Read total, target_total and unknown_total for full counts when present. Refs belong to the new O, even for an empty delta. If you need "Loading" gone and "Ready" present, wait for one and check both on that same O.
-
-A P reference forces a full tree. Set image=true if you also need the final appearance. For a final visual result after an animation, wait for a completion signal if needed and skip watch.`,
+Read trigger and the final page, even on timeout. A published target frame can have condition=met while stability was pending. On a readable tree, matches and unknown each list up to 20 refs from the new O even for an empty delta. Check total, target_total before state filtering and unknown_total when present. If you need both results and the end of loading, verify both on that O.`,
 		schema: json.RawMessage(`{
   "type": "object",
   "properties": {
@@ -500,13 +362,13 @@ A P reference forces a full tree. Set image=true if you also need the final appe
       "minLength": 1,
       "maxLength": 64,
       "pattern": "^[OP]",
-      "description": "Full O or P of the active session. Use the new O if published, including on timeout."
+      "description": "Full O or P of the active session. Use the new O if published, including on timeout. P forces a full tree."
     },` + waitProperties + `,
     "timeout_s": {
       "type": "integer",
       "minimum": 1,
       "maximum": 40,
-      "description": "Required wait budget in seconds. Minimum 2 when stable=true. Final verification may add up to 35 seconds. Without target or stability, delay this long then capture once."
+      "description": "Required standalone budget in seconds. Minimum 2 when stable=true. Final verification may add up to 35 seconds. Without target or stability, delay this long then capture once."
     },
     "full": {
       "type": "boolean",
@@ -528,34 +390,23 @@ A P reference forces a full tree. Set image=true if you also need the final appe
 	},
 	{
 		name: "act",
-		description: `Perform one UI action with the current ready O as reference. Once claimed, O is consumed even if the action is not executed or its outcome is uncertain. Use the new ready O when returned. Choose one operation.type and omit unrelated fields and nulls.
+		description: `Perform one UI action using the current ready O as reference. Choose one operation.type. A pre-claim rejection leaves O usable if input is still effective. Once claimed, O is consumed even on failure. Use any new ready O.
 
-Prefer ref targets; coordinates are a visual fallback. Warnings describe planning degradation, not action success. Their refs belong to the request observation, not the returned observation. No warning does not prove touch delivery; check the post-action state.
+Plan evidence before input
+- Use plain act to explore. For a known condition put wait_for alongside operation. Waiting starts after confirmed execution. The first match may predate the action. timeout_s defaults to 5 seconds for waiting alone. Even {} delays five seconds. Put full inside wait_for, reference and image at the top level. Use a nonempty target for state or until, text for match and at least 2 seconds for stable=true.
+- For the final appearance use image=true, optionally with wait_for. For timing from action confirmation use top-level watch={fps,frames} before the final tree. Omit wait_for and image=true with watch. An explicit image=false is allowed. A later watch cannot recover the start.
 
-The returned tree usually suffices. tree_change describes accessibility content. visual_change compares samples around the action and can reflect unrelated motion. Neither proves success or failure. Never repeat an action based only on these signals.
+Choose one action
+- tap or long_press targets either {ref} or {x,y}. Only a ref accepts bubble (default true) to resolve a related control. Prefer the intended node's own action. Check declared and inferred taps. On blocking_refs, no_safe_point or no_safe_trajectory, inspect, clear the obstruction or scroll into view. Never force coordinates through a blocker.
+- text focuses and replaces the field at target. Supply text, even an empty string to clear. Leave drafts unsent (auto_submit=false). For one authorized submission set auto_submit=true. Omit submit_ref for one ENTER or specify a button ref with no fallback to ENTER. submit_ref requires explicit auto_submit=true. Never submit again after a successful automatic submission.
+- swipe specifies a finger path with from, to and optional duration_ms (50–2000, default 300). scroll takes a container and the direction of content to reveal, with amount defaulting to page. Compare edge items and effect=observed or not_observed. Missing effect means movement is unknown.
+- key takes a key name. Omit modifiers for plain keys or choose one to four distinct modifiers for a shortcut. HOME and APP_SWITCH forbid modifiers. Both keys and META shortcuts require primary mode.
+- double_tap and pinch take screen coordinates only. For pinch give the midpoint and expand or contract (amount defaults to normal). Check the app's zoom visually.
 
-Use plain act to explore an unfamiliar page. If you know what should appear, include wait_for alongside operation. For example, wait_for={"target":{"text":"Search","role":"input","action":"text"},"until":"unique"} waits for one editable Search field. Waiting starts only after confirmed execution. By default the first matching page ends the wait. timeout_s defaults to 5 seconds for waiting alone. Allow additional time for the action and final capture.
-
-Check outcome for execution and wait.trigger for why waiting ended. Only target waits with a published observation include wait.condition. A timeout can still return a matching page, and a match may predate the action. Check the returned page. If still loading, use standalone wait_for without repeating the action.
-
-For a single screenshot, add image=true alongside operation, including when you use wait_for. If only the final result of an animation matters, omit watch and verify completion.
-
-Choose top-level watch={fps,frames} only when you need the timing, order or a fleeting detail from the start. Sampling begins at action confirmation before the final tree. Omit wait_for and image=true when using watch. Match numbered frames to the requested moments using their offsets. Later snap or watch calls capture only what happens from then on.
-
-Prefer node refs where supported. In compact trees button, input, and scroll imply tap, text, and swipe respectively. A ! prefix marks a missing capability on that node.
-- A declared or inferred tap can miss. Choose the intended control and check the result before retrying, especially for submissions. A grade describes the evidence for tap only.
-- tap and long_press can resolve a passive label to a related interactive target with the default bubble behavior. On no_safe_point, no_safe_trajectory, or blocking_refs (even a scroll container or non-button), clear the overlay, scroll into view, or inspect rather than blindly tapping coordinates through the blocker.
-- text focuses the field and replaces its contents without submitting by default (auto_submit=false). Pass auto_submit=true to submit after an independent full-text check (omit submit_ref for one ENTER, or pass submit_ref to tap a button with no fallback to ENTER; submit_ref requires auto_submit=true). Do not submit again after a successful automatic submission. For work the user will edit, preserve the window before end.
-- Use scroll to reveal content ("down" reveals lower content). Use swipe for an exact finger path or duration. A missing scroll effect means movement is unknown.
-- Use key for navigation, editing, and shortcuts. HOME, APP_SWITCH, and META shortcuts require primary mode.
-- Use double_tap at one screen position or pinch for two-finger expansion or contraction. Use screen pixels from O.
-
-Check execution separately from the tree, image, and act_watch status. If only capture failed, recover the evidence without repeating the action.
-- A pre-claim rejection leaves O usable. Verify any suggested target against the user's goal. Use inspect for ambiguity. After target_changed, reassess using the returned O or obtain a fresh one.
-- Text confirmation holds only at verification time. Write-only calls omit text_input. Auto-submit reports text_input.write and text_input.submit. Check text_focus_conflict, text_readback_mismatch and text_readback_unavailable. Accepted writes with a readback warning stay executed for write-only calls. With auto-submit they return partial without sending ENTER or tapping submit. Use the fresh ready O when delivered, including after a dispatched tap with focus_unconfirmed, or follow recovery.
-- A suspected_decorated_prefix warning cannot confirm the actual text. Never strip a prefix or retry blindly. An overwrite may show length_changed. For a search, verify the full query and destination with image=true or a strict input snap before a separate authorized tap.
-- For partial or uncertain text input, check text_input.write and text_input.submit plus the current field or receipt. Complete a missing submission only when requested and known not to have occurred.
-- For uncertain effects follow recovery and check status(P) or current UI evidence before retrying. For protected input or a personal check, involve the user via app handoff in virtual mode or directly in primary mode.`,
+Read the result before another action
+- Check execution separately from observation, image and act_watch. Warning refs belong to the request O. Check the intended effect even without warnings. Neither tree_change nor visual_change proves success or failure. Compare wait.trigger with wait.condition and the new O even on timeout. Recover missing evidence without repeating the action. On target_changed or foreground_changed read a returned O first or refresh, then locate the target again.
+- Write-only calls omit text_input. For auto-submit check text_input.write and text_input.submit. focus_unconfirmed can return a fresh O after a focus tap without a write. text_focus_conflict flags a competing editor. With text_readback_mismatch or text_readback_unavailable an accepted write alone stays executed. With auto-submit a failed verification gives partial and submit=not_executed.
+- Never strip a prefix or blindly rewrite after suspected_decorated_prefix or length_changed. For search check the complete query and destination on the latest O, with a strict input snap if needed. Complete only a known missing, authorized submission. If uncertain, check status(P) and the current receipt. Stop if a duplicate is possible. Involve the user for protected input.`,
 		schema: json.RawMessage(`{
   "type": "object",
   "properties": {
@@ -735,7 +586,7 @@ Check execution separately from the tree, image, and act_watch status. If only c
             },
             "target": {
               "type": "object",
-              "description": "Prefer {ref} for a known editable field; otherwise use {x,y}. No separate focus tap needed. Involve the user for protected input.",
+              "description": "Prefer {ref} for a known editable field. Otherwise use {x,y}. No separate focus tap needed. Involve the user for protected input.",
               "anyOf": [
                 {
                   "type": "object",
@@ -782,7 +633,7 @@ Check execution separately from the tree, image, and act_watch status. If only c
             },
             "auto_submit": {
               "type": "boolean",
-              "description": "False by default (write only, suitable for drafts, clearing, and multi-field forms). Set true to allow one submission after rechecking the full text and submit context. Required whenever submit_ref is supplied.",
+              "description": "False by default (write only, suitable for drafts, clearing, and multi-field forms). Set true to allow one submission after rechecking the full text and submit context. With submit_ref, set auto_submit=true explicitly.",
               "default": false
             },
             "submit_ref": {
@@ -790,7 +641,7 @@ Check execution separately from the tree, image, and act_watch status. If only c
               "minLength": 1,
               "maxLength": 64,
               "pattern": "^(enter_key|n[1-9][0-9]*)$",
-              "description": "Only allowed when auto_submit=true (rejected otherwise). Omit for enter_key (one ENTER) or give a button ref such as n8 to tap instead. No fallback to ENTER."
+              "description": "Requires explicit auto_submit=true. With automatic submission, omit for enter_key (one ENTER) or give a button ref such as n8 to tap instead. No fallback to ENTER."
             }
           },
           "required": [
@@ -1172,11 +1023,11 @@ Check execution separately from the tree, image, and act_watch status. If only c
           "additionalProperties": false
         }
       ],
-      "description": "Choose exactly one action by type and send only its fields. Put wait_for, image or watch alongside operation. Omit unused fields and nulls."
+      "description": "Choose exactly one of the eight actions by type and send only its fields. Put wait_for, image or watch alongside operation. Omit unused fields and nulls."
     },
     "wait_for": {
       "type": "object",
-      "description": "After confirmed execution, wait for a condition on the resulting page. The first match ends the wait by default. Without a target, use stable=true for stable content or timeout_s alone to delay and capture once. An empty object {} delays five seconds. Omit this member for a plain action. Keep reference and image at the top level. Mutually exclusive with watch.",
+      "description": "After confirmed execution, check the resulting page. Put full here when needed. The first match ends the wait by default. Without a target, use stable=true for stable content or timeout_s alone to delay and capture once. An empty object {} delays five seconds. Omit this member for a plain action. Keep reference and image at the top level. Mutually exclusive with watch.",
       "properties": {` + waitProperties + `,
         "timeout_s": {
           "type": "integer",
@@ -1225,7 +1076,7 @@ Check execution separately from the tree, image, and act_watch status. If only c
       },
       "required": [],
       "additionalProperties": false,
-      "description": "Optional burst after action confirmation, before the final tree. Use for motion whose start matters. Mutually exclusive with wait_for or image=true."
+      "description": "Capture from action confirmation before the final tree. Omit wait_for. Mutually exclusive with image=true. An explicit image=false is allowed."
     }
   },
   "required": [
@@ -1244,13 +1095,13 @@ Check execution separately from the tree, image, and act_watch status. If only c
 	},
 	{
 		name: "inspect",
-		description: `Expand an existing observation O without a new capture. Use this for truncated labels, full bounds, or an ambiguous target. A retained O may still be readable after its input rights expire. Reading it preserves O and cannot restore those rights.
+		description: `Read details already stored for a retained O. Use observe for a live tree. Reading preserves O and cannot restore expired input. A successful read renews the lease only for the active session.
 
-Use ref for a known node in this O, including a ref seen only in detailed output. Or use target with optional state to find objects in the compact tree, just as in wait_for. For example, {"reference":"O1","target":{"text":"Download","match":"exact"}} matches any entire displayed segment. Omit both ref and target only if you need the whole detailed tree (up to 128 KiB).
+Choose ref for one known node, even if seen only in detailed output. Or search the compact tree by target with optional state. Omit both ref and target to request the whole detailed tree (128 KiB limit).
 
-Each block expands a complete detailed subtree, with short parent and nearby passive text context when available. "match n2 hit n9" identifies object n2 and text source n9. Nested matches appear on their own node lines. Unknown means the requested state could not be established. Up to five independent blocks share 32 KiB, with matches first in allocation. Compare matches with total and check truncated. Use ref for a specific omitted object.
+Each block expands a complete detailed subtree with brief surrounding context when available. In "match n2 hit n9" the object is n2 and the text source is n9. Nested matches appear on their own lines. Unknown means the requested state could not be established.
 
-Narrow the lookup on inspection_too_large or truncated results. On content_unavailable, observe can give you the current UI of an active session, but the old screen cannot be reconstructed. A successful read renews the lease only for the current active session.`,
+Up to five independent blocks share 32 KiB, with matches allocated first. Compare matches with total and check truncated. Narrow by target or ref on truncation or inspection_too_large. On content_unavailable, a fresh observation cannot reconstruct the old screen.`,
 		schema: json.RawMessage(`{
   "type": "object",
   "properties": {
@@ -1259,7 +1110,7 @@ Narrow the lookup on inspection_too_large or truncated results. On content_unava
       "minLength": 1,
       "maxLength": 64,
       "pattern": "^O",
-      "description": "Full retained observation O, including historical observations. Reads stored details without refreshing the UI or granting input."
+      "description": "Full retained observation O, including historical observations. Omit both ref and target for the whole tree. Reads stored details without refreshing the UI or granting input."
     },
     "ref": {
       "type": "string",
@@ -1278,11 +1129,9 @@ Narrow the lookup on inspection_too_large or truncated results. On content_unava
 	},
 	{
 		name: "keepalive",
-		description: `Reset the active session's lease using its O or P. Before a long pause or handoff, choose duration_minutes to cover the expected wait if the remaining time is short. The new deadline runs from now (default 30 minutes) and can shorten the lease.
+		description: `Set the active session's deadline before a long pause or user interaction if time is short. To check readiness alone use status({}). With an active-session O or P, duration_minutes sets 5–120 minutes from now (default 30) and can shorten the current lease.
 
-Accepted work and qualifying reads with an explicit active-session reference already renew to at least 20 minutes. Skip routine renewals between steps. Thinking, notify, app find, status({}), and diagnose({}) do not renew.
-
-The O input window stays about 15 minutes. Refresh with observe after user interaction or input expiry. On reference_has_no_session check status. An ended or expired session cannot be revived.`,
+Ordinary accepted work and qualifying reads already renew to at least 20 minutes. The O input window remains about 15 minutes. Refresh after user interaction or input expiry. An ended session cannot be revived. On reference_has_no_session check status.`,
 		schema: json.RawMessage(`{
   "type": "object",
   "properties": {
@@ -1309,15 +1158,13 @@ The O input window stays about 15 minutes. Refresh with observe after user inter
 	},
 	{
 		name: "end",
-		description: `Release control with a session O or P once the work is complete and any required windows are safe. In virtual mode, cleanup can remove owned tasks without a borrowed-task warning. For a draft or form that must remain editable, verify the contents and confirm app handoff to the primary display before ending, even for an owned task. An owned lookup window normally needs no handoff. In primary mode leave the work in place.
+		description: `Release control with a session O or P after protecting the user's work. If more automation is needed after user help, keep the session open.
 
-If you need to resume after the user's help, keep the session active and use app handoff in virtual mode when they need the window.
+In virtual mode check app list when ownership is unclear. Return borrowed tasks and any owned window that must stay editable. Verify drafts and confirm each handoff to the primary display. Cleanup can remove owned tasks without warning. A lookup window usually needs no handoff. In primary mode leave requested work in place.
 
-Preserve borrowed tasks by default, including any you claimed after user assistance. If ownership is unclear, check app list. Return each borrowed task with app handoff using its task_id and the latest ready O, then call end without allow_borrowed.
+On end_refused_borrowed the session stays active. Use the listed task_ids and a fresh ready O for each handoff, then retry end. A retry_parameter grants no authority. Set allow_borrowed=true only for authorized removal of all remaining borrowed tasks.
 
-On end_refused_borrowed the session stays active. Return the remaining tasks identified by task_ids, then retry end. The suggested retry_parameter grants no permission. Set allow_borrowed=true only if the user authorized removal of all remaining borrowed tasks.
-
-Acceptance revokes control immediately. Already dispatched actions may still take effect. If cleanup is pending, follow recovery with status when confirmation matters. Avoid endless polling on unconfirmed cleanup.`,
+Acceptance revokes control immediately. Dispatched actions may still take effect. For pending cleanup check status on the end P only when needed. Unconfirmed cleanup can outlast the session.`,
 		schema: json.RawMessage(`{
   "type": "object",
   "properties": {
@@ -1342,22 +1189,22 @@ Acceptance revokes control immediately. Already dispatched actions may still tak
 	},
 	{
 		name: "app",
-		description: `Use app for application discovery, switching, and task management. Send one JSON object with kind and the relevant fields. In the signatures below, ? marks an optional field. Primary mode supports only find, list, and open.
+		description: `Find apps or manage tasks. Choose kind. Use these JSON examples with the real package and O.
+{"kind":"find","query":["Mail","com.example.mail"]}
+{"kind":"open","reference":"O1","target":{"app":"com.example.mail"}}
 
-Lookups leave O unchanged. A cache-miss find or list waits in the read-only FIFO (6 items, 45s; queue_full/queue_timeout returns device_busy) if device work is active.
-- find(query?) searches app names and packages. For multiple terms, use {"kind":"find","query":["Mail","Email","com.example.mail"]}. Any term can match. Array results include each package once in inventory order. If truncated=true, only a prefix was returned, so an omitted app may still be installed. Requires no session and does not renew a lease.
-- list(reference, scope?, app?) shows live tasks and ownership. Use a ready O or active-session P. Admission renews the lease. scope="session" is the default. Use "primary" to locate a task to borrow. Top-level app filters this list only.
+The signatures below show what to send (? marks optional fields). Omit unrelated fields. Even unused fields undergo type checks. An array query is accepted only for find. Primary mode supports only find, list and open.
 
-Changes require a ready O as reference and consume it once claimed. Expect a fresh tree of the session display without an image. If capture fails, check execution before retrying.
-- open(reference, target.app) launches or reuses a package. For example, {"kind":"open","reference":"O1","target":{"app":"com.example.app"}}. Substitute the real O and package. On open_refused_primary_foreground, respect the user's current activity.
-- claim(reference, target) moves a primary task to your virtual display as borrowed, even after a previous handoff. Return it with handoff before ending unless the user authorized its removal.
-- handoff(reference, target, restore_foreground?) moves a task to the primary display for personal interaction or to preserve work before end. Include owned windows with drafts or forms the user needs to keep editing. Verify the move before end. Foreground placement is best effort even with restore_foreground=true.
-- close(reference, target, allow_borrowed?) removes matching virtual-display tasks. Prefer task_id for one window. A package can match several. Check per-task results before retrying.
-- kill(reference, target, allow_stop_playback?) force-stops the entire package even when selected by task_id. All live tasks must be owned on this display, with none elsewhere.
+Lookups preserve O. On a cache miss, find reads once admitted. The same timing applies to list.
+- find(query?) searches names and packages without a session, reference or lease renewal. Omit query or use an empty string to request the full inventory. Spaces count. An array of 1–16 nonblank terms matches any term, keeping one result per package in inventory order. With truncated=true you have only a prefix. A missing app may still be installed.
+- list(reference, scope?, app?) shows tasks and ownership. Use a ready O or active-session P. Admission renews the lease. scope defaults to session. Choose primary to locate work to borrow. Top-level app filters this list only.
 
-For changes other than open, supply exactly one of target.task_id or target.app. A package must identify a unique task for claim or handoff. A retry_parameter offers a choice. Use allow_borrowed only for authorized removal of affected borrowed tasks, or allow_stop_playback only when interrupting playback or a foreground service is acceptable.
-
-For assistance, explain the next step in chat if the user is present. If they may miss it, alert the phone with notify. A successful handoff confirms only the move. Virtual observations cannot track work on the primary display. Wait for confirmation or reliable evidence of completion and reclaim only if work remains. In primary mode ask directly and refresh with observe.`,
+Changes consume the ready O once claimed. Expect a fresh tree without an image. Check execution before recovering a failed capture. Except for open, choose exactly one of target.task_id (preferred) or target.app. Claim and handoff require one unique task.
+- open(reference, target.app) launches or reuses a package. Check whether it is borrowed. Respect open_refused_primary_foreground.
+- claim(reference, target) moves a primary task to the virtual display as borrowed, even if previously handed off.
+- handoff(reference, target, restore_foreground?) returns a task to the primary display. Preserve borrowed tasks and owned windows with unfinished work. Foreground placement is best effort. Verify the move before end or asking the user to interact.
+- close(reference, target, allow_borrowed?) removes matching virtual tasks. A package can match several. Check each result. Removing borrowed work needs explicit authorization.
+- kill(reference, target, allow_stop_playback?) stops the entire package even by task_id. Every live task must be owned on this display. Only permit interruption of playback or a foreground service with explicit authorization.`,
 		schema: json.RawMessage(`{
   "type": "object",
   "properties": {
@@ -1391,7 +1238,7 @@ For assistance, explain the next step in chat if the user is present. If they ma
           }
         }
       ],
-      "description": "find only. Case-insensitive literal substring of the app name or package, or 1–16 nonblank substrings (OR). Spaces are preserved. Omit or use an empty string to list available apps. The app request must fit in 8 KiB."
+      "description": "For find, supply a case-insensitive literal substring of the app name or package, or 1–16 nonblank substrings (OR). Spaces are preserved. Omit or use an empty string to list available apps. Array query is rejected for other kinds. The app request must fit in 8 KiB."
     },
     "reference": {
       "type": "string",
@@ -1459,13 +1306,9 @@ For assistance, explain the next step in chat if the user is present. If they ma
 	},
 	{
 		name: "notify",
-		description: `Queue a one-way message now in the phone control app. Send text alone, without a session or reference. This does not renew a lease or schedule a future alert.
+		description: `Queue one immediate, one-way phone message. If the user is following chat, ask there first. Alert once for a requested phone reminder, a needed action they might miss or a time-sensitive update. Respect channel preferences. Never request credentials.
 
-Send a requested phone alert. Proactively alert once if the user may be away and needs to act, or could miss a time-sensitive update. State what needs attention and the next step. Avoid unnecessary sensitive details.
-
-If the user is following chat, ask there, including after handoff. Skip duplicate prompts and routine progress or completion alerts. Respect any channel preference.
-
-saved=true with state=pending confirms queuing only. Do not resend solely because it is pending. Delivery and reading are unconfirmed. For a decision or approval, wait for the user's reply. For a device step, wait for confirmation or check reliable evidence of completion.`,
+Send text alone. No session is needed and no lease is renewed. saved=true with state=pending confirms queuing only. Delivery, reading, authorization and completion remain unconfirmed. Do not resend just because it is pending.`,
 		schema: json.RawMessage(`{
   "type": "object",
   "properties": {
@@ -1473,7 +1316,7 @@ saved=true with state=pending confirms queuing only. Do not resend solely becaus
       "type": "string",
       "minLength": 1,
       "maxLength": 4096,
-      "description": "A concise message for the phone control app. State what needs attention and any next step. Queued immediately, without a delivery or read receipt. Do not resend solely because it is pending."
+      "description": "A concise message for the phone control app. State what needs attention and any next step. Avoid sensitive details and requests for credentials. No delivery or read receipt."
     }
   },
   "required": [
@@ -1484,13 +1327,11 @@ saved=true with state=pending confirms queuing only. Do not resend solely becaus
 	},
 	{
 		name: "shell",
-		description: `Run an authorized Android shell command for diagnostics, properties, or file operations using an active-session O or P. Use app for discovery and lifecycle, act for UI input, and act key for clipboard shortcuts. Do not bypass them with am start, monkey, am force-stop, pm list, input, or cmd clipboard.
+		description: `Run an authorized Android shell command for non-UI diagnostics or files with an active-session O or P. Use app for lifecycle and act for input. Never bypass them with am start, monkey, am force-stop, pm list, input or cmd clipboard.
 
-The command runs outside a chroot and is not automatically bound to your virtual display. For a display-specific diagnostic, check the command's display option and the display ID in screen=WxH@id. root=true requires an available root execution context.
+Commands run outside a chroot with no automatic binding to the virtual display. Check display options and the display ID for display-specific diagnostics. root=true requires an available root context.
 
-Set timeout_s for commands that may exceed the default 60 seconds. Check termination, exit_code, and output truncation. An executed command may time out or exit nonzero. On uncertain, shell_pending, or device_busy, follow recovery or check the blocking operation. Verify effects before retrying.
-
-This call neither consumes nor publishes O. If the screen may have changed, use observe before acting.`,
+Set timeout_s for work exceeding the default 60 seconds. Check termination, exit_code and truncation independently. An executed command can time out or exit nonzero. For uncertain, shell_pending or device_busy follow recovery and verify effects before retrying. This call neither consumes nor publishes O. Use observe if the screen may have changed.`,
 		schema: json.RawMessage(`{
   "type": "object",
   "properties": {
@@ -1517,7 +1358,7 @@ This call neither consumes nor publishes O. If the screen may have changed, use 
       "minimum": 1,
       "maximum": 900,
       "default": 60,
-      "description": "Supervised execution budget in seconds (default 60). Increase for long commands. Check termination and exit_code even when executed."
+      "description": "Supervised execution budget in seconds (default 60). Increase for long commands. Inspect termination, exit_code and truncation even when executed."
     }
   },
   "required": [
@@ -1529,11 +1370,9 @@ This call neither consumes nor publishes O. If the screen may have changed, use 
 	},
 	{
 		name: "diagnose",
-		description: `Investigate recurring errors, queueing, or session failures when status alone is insufficient. Use {} for summary, timeline, error counts for the current session (or recent activity when idle), and schedule (up to 8 recent scheduled operations). Pass an O or P to focus on one record (with schedule for P). Only an explicit reference to the active session renews the lease.
+		description: `Investigate recurring failures or queue delays after status leaves a question open. Use {} for a summary, timeline, error counts and schedule with up to 8 recent operations. Pass an O or P for one record (schedule with P). Only an explicit active-session reference renews the lease.
 
-Check coverage and truncated (schedule trims first under the size limit). This bounded report excludes UI trees, raw logs, inputs, commands, and output. On coverage=record_unavailable try status. Missing records leave the outcome unresolved.
-
-Use the findings to change the next attempt. If direct user interaction can resolve the blocker, ask for help and consider app handoff in virtual mode.`,
+Check coverage and truncated. The schedule is trimmed first. The report excludes UI trees, raw logs, inputs, commands and output. On coverage=record_unavailable try status. Missing records cannot rule out execution. Change approach or seek user help if the blocker persists.`,
 		schema: json.RawMessage(`{
   "type": "object",
   "properties": {
@@ -1552,13 +1391,11 @@ Use the findings to change the next attempt. If direct user interaction can reso
 	},
 	{
 		name: "watch",
-		description: `Capture a short sequence once admitted to the work slot when motion, timing, order or a fleeting detail matters. An active-session O or P selects the session. Earlier frames cannot be recovered. To catch the start of an action-triggered event, attach watch alongside operation in act.
+		description: `Sample a future sequence once admitted to the work slot. For the start of an action-triggered event attach watch to act. For final appearance alone skip watch and use snap, or wait_for with image=true if still loading.
 
-For the final appearance alone, skip watch even if the screen animates. If you know the completion signal before acting, use act with wait_for and top-level image=true. Afterward use snap if ready or standalone wait_for with image=true if still loading.
+Choose fps and frames to cover the moment. The planned span is (frames - 1) / fps seconds. Check frame numbers, offsets and dropped frames. Several samples can show one event. Earlier moments cannot be recovered.
 
-Choose fps and frames for the event. The planned span is (frames - 1) / fps seconds. Higher fps gives finer timing but covers less time for the same frame count. Use offsets and frame numbers to identify what happened at the requested times. Allow for dropped frames and multiple samples of one event. A later capture cannot fill an earlier gap. Once covered, report the requested result in the user's format and skip extra captures.
-
-If device work is active, watch waits in the read-only FIFO (6 items, 45s; queue_full/queue_timeout returns device_busy) and begins sampling only on admission. Renews the lease on admission (not while queued) and leaves O unchanged. It captures no tree. Replay and status(P) omit the image.`,
+Supply an active-session O or P. Admission renews the lease and leaves O unchanged. This call reads no tree. Replay and status(P) omit the image.`,
 		schema: json.RawMessage(`{
   "type": "object",
   "properties": {

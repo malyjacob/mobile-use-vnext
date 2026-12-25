@@ -334,6 +334,62 @@ func TestDiscoveryMutations(t *testing.T) {
 	}
 }
 
+// Exercise the independent guard with the source/live equality check bypassed.
+func TestSnapRegionMutations(t *testing.T) {
+	type object = map[string]any
+	for _, tc := range []struct {
+		name   string
+		change func(region, band, rect object)
+	}{
+		{"oneOf", func(r, _, _ object) { r["oneOf"] = r["anyOf"]; delete(r, "anyOf") }},
+		{"extra branch", func(r, _, _ object) { r["anyOf"] = append(r["anyOf"].([]any), object{"type": "null"}) }},
+		{"reordered", func(r, b, a object) { r["anyOf"] = []any{a, b} }},
+		{"wrong band type", func(_, b, _ object) { b["type"] = "number" }},
+		{"missing top", func(_, b, _ object) { b["enum"] = []any{"middle", "bottom"} }},
+		{"missing middle", func(_, b, _ object) { b["enum"] = []any{"top", "bottom"} }},
+		{"missing bottom", func(_, b, _ object) { b["enum"] = []any{"top", "middle"} }},
+		{"wrong rectangle type", func(_, _, a object) { a["type"] = "object" }},
+		{"fractional", func(_, _, a object) { a["items"].(object)["type"] = "number" }},
+		{"short", func(_, _, a object) { a["minItems"] = 3 }},
+		{"long", func(_, _, a object) { a["maxItems"] = 5 }},
+		{"extra restriction", func(_, _, a object) { a["items"].(object)["minimum"] = 1 }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tool := findTool(sourceCatalogTools(t), "snap")
+			var schema object
+			if err := json.Unmarshal(tool.InputSchema.(jsontext.Value), &schema); err != nil {
+				t.Fatal(err)
+			}
+			region, _ := schemaProperty(schema, "region")
+			choices, _ := region["anyOf"].([]any)
+			if len(choices) != 2 {
+				t.Fatal("expected two snap alternatives")
+			}
+			tc.change(region, choices[0].(object), choices[1].(object))
+			tool.InputSchema = schema
+			if failure := checkSchemas([]*sdk.Tool{tool}); failure == nil || failure.reason != "snap_region_schema_invalid" {
+				t.Fatalf("failure = %v", failure)
+			}
+		})
+	}
+}
+
+func TestSnapRegionHintMutations(t *testing.T) {
+	tool := findTool(sourceCatalogTools(t), "snap")
+	var schema map[string]any
+	if err := json.Unmarshal(tool.InputSchema.(jsontext.Value), &schema); err != nil {
+		t.Fatal(err)
+	}
+	region, _ := schemaProperty(schema, "region")
+	hint := region["description"].(string)
+	for _, missing := range []string{"middle", "O or P", "O only", "four integers", "[left,top,right,bottom)", "Omit node"} {
+		region["description"] = strings.Replace(hint, missing, "", 1)
+		if failure := checkSnapRegionSchema(region); failure == nil || failure.reason != "snap_region_hint_missing" {
+			t.Fatalf("missing %s: failure = %v", missing, failure)
+		}
+	}
+}
+
 func TestSchemaAcceptsAnyOf(t *testing.T) {
 	schema := map[string]any{"anyOf": []any{map[string]any{"type": "number"}, map[string]any{"type": "integer"}}}
 	if !schemaAccepts(schema, 1) || !schemaAccepts(schema, 1.5) || schemaAccepts(schema, "wrong") {

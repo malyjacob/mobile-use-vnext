@@ -540,8 +540,12 @@ func checkSchemas(tools []*sdk.Tool) *checkError {
 				return failure
 			}
 		case "snap":
-			if !sameStringSet(schema.Required, []string{"reference"}) || len(schema.Properties) != 4 || schema.Properties["region"] == nil || schema.Properties["strict"] == nil || schema.Properties["node"] == nil {
+			if !sameStringSet(schema.Required, []string{"reference"}) || len(schema.Properties) != 4 ||
+				schema.Properties["strict"] == nil || schema.Properties["node"] == nil {
 				return failf("snap_schema_mismatch")
+			}
+			if failure := checkSnapRegionSchema(schema.Properties["region"]); failure != nil {
+				return failure
 			}
 		case "watch":
 			if failure := checkWatchSchema(tool, encoded); failure != nil {

@@ -149,6 +149,28 @@ func containsHiddenResultTerm(description string) bool {
 	return false
 }
 
+// The source and live catalog could both drift. Pin the exact disjoint
+// alternatives independently: Inspect keeps anyOf but drops oneOf and item
+// counts. Reference and node restrictions are enforced by the decoder.
+func checkSnapRegionSchema(raw any) *checkError {
+	region, _ := raw.(map[string]any)
+	want := []any{
+		map[string]any{"type": "string", "enum": []any{"top", "middle", "bottom"}},
+		map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "minItems": 4, "maxItems": 4},
+	}
+	if len(region) != 2 || !semanticEqual(region["anyOf"], want) {
+		return failf("snap_region_schema_invalid")
+	}
+	description, _ := region["description"].(string)
+	hint := strings.ToLower(strings.Join(strings.Fields(description), " "))
+	for _, term := range []string{"top, middle or bottom", "o or p", "o only", "four integers", "[left,top,right,bottom)", "omit node"} {
+		if !strings.Contains(hint, term) {
+			return failf("snap_region_hint_missing")
+		}
+	}
+	return nil
+}
+
 // Check each branch independently of live/source equality. In particular, a
 // misplaced duration or a shared amount enum must fail even if both ends drift.
 func checkActSchemas(tool *sdk.Tool) *checkError {

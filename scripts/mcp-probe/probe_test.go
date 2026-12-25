@@ -2025,6 +2025,10 @@ func TestInstructionsCheck(t *testing.T) {
 		}
 	}
 	source := mcpserver.ServerInstructions()
+	if failure := checkInstructions(&sdk.InitializeResult{Instructions: source + "stale"}); failure == nil ||
+		failure.reason != "instructions_mismatch" {
+		t.Fatalf("stale instructions: failure = %v", failure)
+	}
 	if strings.Contains(source, "base=_") || strings.Contains(source, "~ updates fields") {
 		t.Fatal("legacy tree guidance")
 	}
@@ -2034,6 +2038,8 @@ func TestInstructionsCheck(t *testing.T) {
 		"!tap", "!text", "!swipe",
 		"updates", "children", "refs", "rest -", "end tree",
 		"matched_base", "visual_change", "Never repeat an action based only on these signals",
+		"text state=running", "structured operation_state=running", "phase=queued",
+		"target_changed", "stale_screen", "foreground_changed", "locate the target again",
 		"queue_full", "text_focus_conflict", "text_readback_mismatch", "text_readback_unavailable", "focus_unconfirmed", "outcome=partial", "recovery omitted",
 		"recovery entry=... ref=...",
 	} {

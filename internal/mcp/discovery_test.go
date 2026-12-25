@@ -9,6 +9,8 @@ import (
 	"unicode"
 
 	"github.com/google/jsonschema-go/jsonschema"
+
+	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
 )
 
 // Keep a content baseline alongside the description-free structural baseline.
@@ -19,7 +21,7 @@ func TestDiscoveryContent(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := fmt.Sprintf("%x", sha256.Sum256(append([]byte(ServerInstructions()), wire...)))
-	const want = "18e876e2f11f795a0d80d5dd286df68e6c92531628c4dd040cfac4db7c1e5d5b"
+	const want = "7cedef6e91425d266d98ffb844092650590534c091df1c9bab60718967ffe6fb"
 	if got != want {
 		t.Fatalf("discovery content digest = %s, want %s", got, want)
 	}
@@ -101,20 +103,70 @@ func TestPublishedSchemas(t *testing.T) {
 			}
 			// Compare validation with actual adapter admission. The flat app shape and
 			// cross-field conditions deliberately leave some decisions to the decoder.
+			var example int
 			check := func(body string, shape, admit bool) {
 				t.Helper()
+				example++
 				var instance any
 				if err := json.Unmarshal([]byte(body), &instance); err != nil {
 					t.Fatal(err)
 				}
 				if err := rs.Validate(instance); (err == nil) != shape {
-					t.Errorf("shape(%s) want %t, error %v", body, shape, err)
+					t.Errorf("example %d: schema acceptance = %t, want %t", example, err == nil, shape)
 				}
 				if _, apiErr := prepareCall(nil, def, []byte(body)); (apiErr == nil) != admit {
-					t.Errorf("decode(%s) want %t", body, admit)
+					t.Errorf("example %d: decoder acceptance = %t, want %t", example, apiErr == nil, admit)
 				}
 			}
 			switch def.name {
+			case "start":
+				check(`{}`, true, true)
+				check(`{"reference":"O1"}`, false, false)
+			case "status", "diagnose":
+				check(`{}`, true, true)
+				check(`{"reference":"P1"}`, true, true)
+				check(`{"reference":"O1"}`, true, true)
+				check(`{"reference":null}`, false, false)
+			case "observe":
+				check(`{"reference":"P1","wait_ms":10000,"image":true}`, true, true)
+				check(`{"reference":"O1","wait_ms":10001}`, false, false)
+				check(`{"full":true}`, false, false)
+			case "snap":
+				check(`{"reference":"P1"}`, true, true)
+				for _, band := range []string{"top", "middle", "bottom"} {
+					check(`{"reference":"P1","region":"`+band+`"}`, true, true)
+				}
+				check(`{"reference":"O1","node":"n1"}`, true, true)
+				check(`{"reference":"O1","node":"n1","strict":true}`, true, true)
+				check(`{"reference":"O1","node":"n1","strict":false}`, true, true)
+				check(`{"reference":"O1","region":[0,0,20,30]}`, true, true)
+				// Whether a rectangle fits the screen is checked later by the engine.
+				check(`{"reference":"O1","region":[-1,0,20,30]}`, true, true)
+				for _, region := range []string{`"center"`, `[0,0,20]`, `[0,0,20,30,40]`, `[0,0,20.5,30]`, `[0,0,null,30]`} {
+					check(`{"reference":"O1","region":`+region+"}", false, false)
+				}
+				// These combinations fit the published shape but fail DecodeSnap.
+				check(`{"reference":"P1","region":[0,0,20,30]}`, true, false)
+				check(`{"reference":"P1","node":"n1"}`, true, false)
+				check(`{"reference":"O1","node":"n1","region":"top"}`, true, false)
+				check(`{"reference":"O1","strict":false}`, true, false)
+			case "keepalive":
+				check(`{"reference":"P1","duration_minutes":5}`, true, true)
+				check(`{"reference":"O1","duration_minutes":120}`, true, true)
+				check(`{"reference":"O1","duration_minutes":121}`, false, false)
+			case "end":
+				check(`{"reference":"O1","allow_borrowed":false}`, true, true)
+				check(`{"allow_borrowed":true}`, false, false)
+			case "notify":
+				check(`{"text":"Please check the screen."}`, true, true)
+				check(`{"text":""}`, false, false)
+			case "shell":
+				check(`{"reference":"P1","command":"pwd","timeout_s":1}`, true, true)
+				check(`{"reference":"O1","command":"pwd","timeout_s":901}`, false, false)
+			case "watch":
+				check(`{"reference":"O1","fps":0.5,"frames":12}`, true, true)
+				check(`{"reference":"P1","fps":3}`, false, false)
+				check(`{"reference":"P1","frames":1}`, false, false)
 			case "act":
 				act := func(op, extra string, shape, admit bool) {
 					t.Helper()
@@ -141,6 +193,9 @@ func TestPublishedSchemas(t *testing.T) {
 					act(op, `,"watch":{},"wait_for":{},"image":false`, false, false)
 				}
 				const key = `{"type":"key","key":"BACK"}`
+				act(`{"type":"key","key":"A","modifiers":["CTRL"]}`, "", true, true)
+				act(`{"type":"key","key":"A","modifiers":["CTRL","ALT","SHIFT","META"]}`, "", true, true)
+				act(`{"type":"text","text":"x","target":{"ref":"n1"},"auto_submit":true}`, "", true, true)
 				act(key, `,"wait_for":{"timeout_s":1,"stable":false}`, true, true)
 				act(key, `,"wait_for":{"timeout_s":40,"target":{"text":"Loading"},"until":"absent"}`, true, true)
 				act(key, `,"wait_for":{"target":{"text":"[","match":"regex"}}`, true, false)
@@ -161,6 +216,9 @@ func TestPublishedSchemas(t *testing.T) {
 					`{"type":"text","text":"a","target":{"ref":"n1"},"submit_ref":"n2"}`,
 					`{"type":"text","text":"","auto_submit":false,"target":{"ref":"n1"},"submit_ref":"n2"}`,
 					`{"type":"key","key":"HOME","modifiers":["CTRL"]}`,
+					`{"type":"key","key":"APP_SWITCH","modifiers":["ALT"]}`,
+					`{"type":"key","key":"A","modifiers":[]}`,
+					`{"type":"key","key":"A","modifiers":["CTRL","ALT","SHIFT","META","CTRL"]}`,
 					`{"type":"key","key":"A","modifiers":["CTRL","CTRL"]}`,
 					`{"type":"scroll","container":{"ref":"n1"},"direction":"down","amount":"normal"}`,
 					`{"type":"pinch","target":{"x":1,"y":1},"direction":"expand","amount":"full"}`,
@@ -171,11 +229,14 @@ func TestPublishedSchemas(t *testing.T) {
 				}
 				act(`{"type":"swipe","from":{"x":0,"y":0},"to":{"x":0,"y":0}}`, "", true, false)
 			case "app":
+				check(`{"action":"find","query":"Mail"}`, false, false)
+				check(`{"kind":"find","action":"find"}`, false, false)
 				check(`{"kind":"find","query":""}`, true, true)
 				check(`{"kind":"find","query":" "}`, true, true)
 				check(`{"kind":"find","query":["Mail","Email","com.example.mail"]}`, true, true)
 				check(`{"kind":"find","query":["设置","Settings"]}`, true, true)
 				check(`{"kind":"list","reference":"O1","query":["x"]}`, true, false)
+				check(`{"kind":"list","reference":"O1","query":"x"}`, true, true)
 				for _, n := range []int{16, 17} {
 					check(`{"kind":"find","query":[`+strings.Repeat(`"x",`, n-1)+`"x"]}`, n == 16, n == 16)
 				}
@@ -200,11 +261,18 @@ func TestPublishedSchemas(t *testing.T) {
 				}
 				check(`{"kind":"list"}`, true, false)
 				check(`{"kind":"open","reference":"O1","app":"com.example"}`, true, false)
+				check(`{"kind":"open","reference":"O1","target":{"task_id":1}}`, true, false)
 				check(`{"kind":"claim","reference":"O1","target":{"app":"com.example","task_id":1}}`, true, false)
+				for _, kind := range []string{"handoff", "close", "kill"} {
+					check(`{"kind":"`+kind+`","reference":"O1","target":{}}`, true, false)
+				}
 			case "wait_for", "inspect":
 				prefix := `{"reference":"O1"`
 				if def.name == "wait_for" {
 					check(`{"reference":"O1","target":{"role":"input"}}`, false, false)
+					check(`{"reference":"P1","timeout_s":1,"image":true}`, true, true)
+					check(`{"reference":"O1","timeout_s":40,"target":{"text":"Loading"},"until":"absent"}`, true, true)
+					check(`{"reference":"O1","timeout_s":41}`, false, false)
 					check(`{"reference":"O1","timeout_s":1,"stable":true}`, true, false)
 					prefix += `,"timeout_s":2`
 					check(prefix+`,"ref":"n1"}`, false, false)
@@ -229,7 +297,51 @@ func TestPublishedSchemas(t *testing.T) {
 				} {
 					check(prefix+","+field+"}", false, false)
 				}
+			default:
+				t.Fatalf("missing admission cases for %s", def.name)
 			}
 		})
+	}
+}
+
+func TestWaitEntrySchemas(t *testing.T) {
+	properties := func(raw []byte) map[string]json.RawMessage {
+		t.Helper()
+		var schema struct {
+			Properties map[string]json.RawMessage `json:"properties"`
+		}
+		if err := json.Unmarshal(raw, &schema); err != nil {
+			t.Fatal(err)
+		}
+		return schema.Properties
+	}
+	standalone := properties(testDefinitionByName(t, "wait_for").schema)
+	act := properties(testDefinitionByName(t, "act").schema)
+	inline := properties(act["wait_for"])
+	for _, field := range []string{"until", "stable"} {
+		if standalone[field] == nil || !sameResultJSON(standalone[field], inline[field]) {
+			t.Errorf("act.wait_for and wait_for disagree on %s", field)
+		}
+	}
+	for _, field := range []string{"reference", "image"} {
+		if inline[field] != nil || standalone[field] == nil || act[field] == nil {
+			t.Errorf("%s must appear on the two roots only", field)
+		}
+	}
+	if inline["full"] == nil || standalone["full"] == nil || act["full"] != nil {
+		t.Error("full belongs inside each wait")
+	}
+}
+
+func TestQueuedStatusDiscoveryAliases(t *testing.T) {
+	out := projectExecution(&execution{result: &protocol.Result{
+		OperationID: "P1", OperationState: "running", Phase: "queued",
+	}}, "status", ResultModeBoth)
+	if !strings.HasPrefix(testTextContent(t, out), "result v4 ok op=P1 state=running phase=queued\n") {
+		t.Error("queued status must use state in the v4 header")
+	}
+	fields := testStructuredObject(t, out)
+	if _, alias := fields["state"]; alias || fields["operation_state"] != "running" || fields["phase"] != "queued" {
+		t.Error("queued status must use operation_state in structured results")
 	}
 }
