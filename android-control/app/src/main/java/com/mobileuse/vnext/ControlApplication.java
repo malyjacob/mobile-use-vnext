@@ -22,6 +22,7 @@ public final class ControlApplication extends Application {
     // notifications from the Shizuku bridge call thread.
     private volatile PreviewInputWakeListener previewInputWakeListener;
     // Main-thread shared HUD state; deliberately isolated from ControlState/UiSnapshot.
+    final PreviewContentTracker previewContent = new PreviewContentTracker();
     private final PreviewHudTracker previewHudTracker = new PreviewHudTracker();
     // onStart 加入、onStop 删除独立 Activity token；配置重建时旧 onStop 不会覆盖新 onStart。
     private final Set<Object> visibleMainActivities = new LinkedHashSet<>();

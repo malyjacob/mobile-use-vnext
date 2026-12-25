@@ -160,6 +160,11 @@ type Capture struct {
 	Root       int
 	Foreground Foreground
 	CapturedAt time.Time
+	// Internal virtual-preview evidence only. These boot-clock readings bracket
+	// the original acquisition, including when a waiting operation reuses it.
+	PreviewStartMS       int64 `json:"-"`
+	PreviewEndMS         int64 `json:"-"`
+	PreviewSyntheticRoot bool  `json:"-"`
 	// DisplayEvidence carries the two IDisplayManager readings taken around
 	// the window and node collection. It is empty on captures that did not
 	// request the extra evidence (the legacy RPC fallback).

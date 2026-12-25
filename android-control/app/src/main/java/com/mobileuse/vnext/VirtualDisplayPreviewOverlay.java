@@ -7,7 +7,6 @@ import android.graphics.Color;
 import android.graphics.Insets;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
-import android.graphics.SurfaceTexture;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.hardware.display.DisplayManager;
@@ -44,6 +43,8 @@ final class VirtualDisplayPreviewOverlay implements AutoCloseable {
     private final WindowManager windows;
     private final VirtualDisplayRenderer renderer;
     private final PreviewHudTracker hudTracker;
+    private final PreviewContentTracker content;
+    private PreviewCanvas preview;
     private final Listener listener;
     private final WindowManager.LayoutParams placement = new WindowManager.LayoutParams(0, 0,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
@@ -84,13 +85,14 @@ final class VirtualDisplayPreviewOverlay implements AutoCloseable {
     };
 
     VirtualDisplayPreviewOverlay(Context service, VirtualDisplayRenderer renderer,
-            PreviewHudTracker hudTracker, Listener listener) {
+            PreviewHudTracker hudTracker, PreviewContentTracker content, Listener listener) {
         Display primary = service.getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY);
         context = service.createDisplayContext(primary)
                 .createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null);
         windows = context.getSystemService(WindowManager.class);
         this.renderer = renderer;
         this.hudTracker = hudTracker;
+        this.content = content;
         this.listener = listener;
         placement.gravity = Gravity.TOP | Gravity.LEFT;
         placement.setFitInsetsTypes(FIT_INSETS);
@@ -150,6 +152,7 @@ final class VirtualDisplayPreviewOverlay implements AutoCloseable {
             density = nextDensity;
             bounds.set(nextBounds);
             renderContents(root, state, densityChanged);
+            preview.render(renderer, display.generation, chromeDark);
             if (hudView != null) {
                 hudView.setDisplay(display);
             }
@@ -198,23 +201,8 @@ final class VirtualDisplayPreviewOverlay implements AutoCloseable {
             hud.bind(hudTracker, SINK);
             hud.setDisplay(display);
         }
-        // 预览必须是不透明层：否则 EGL 缓冲的 alpha 会让主屏桌面从画面里透出来。
-        canvas.setOpaque(true);
-        canvas.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
-            @Override public void onSurfaceTextureAvailable(SurfaceTexture texture, int width, int height) {
-                if (root == view) renderer.setSink(SINK, texture, width, height);
-            }
-
-            @Override public void onSurfaceTextureSizeChanged(SurfaceTexture texture, int width, int height) {
-                if (root == view) renderer.resizeSink(SINK, width, height);
-            }
-
-            @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture texture) {
-                return renderer.clearSinkAndRelease(SINK, texture);
-            }
-
-            @Override public void onSurfaceTextureUpdated(SurfaceTexture texture) {}
-        });
+        PreviewCanvas binding = new PreviewCanvas(SINK, content, canvas,
+                view.findViewById(R.id.preview_standby));
         applyControlSizes(view);
         renderContents(view, state, true);
         try {
@@ -222,7 +210,8 @@ final class VirtualDisplayPreviewOverlay implements AutoCloseable {
             root = view;
             hudView = hud;
             onPositionChanged.run();
-            if (canvas.isAvailable()) renderer.setSink(SINK, canvas.getSurfaceTexture(), canvas.getWidth(), canvas.getHeight());
+            preview = binding;
+            preview.render(renderer, display.generation, chromeDark);
             failure = null;
         } catch (SecurityException | WindowManager.BadTokenException unavailable) {
             if (hud != null) hud.unbind();
@@ -262,7 +251,6 @@ final class VirtualDisplayPreviewOverlay implements AutoCloseable {
         ImageView grip = view.findViewById(R.id.preview_resize_handle);
         // 不铺任何底色/渐变：只留细 L 抓手，避免在画面上形成可见阴影框。
         grip.setBackground(null);
-        grip.setImageTintList(ColorStateList.valueOf(0xF2FFFFFF));
         TextView hint = view.findViewById(R.id.preview_size_hint);
         hint.setBackground(rounded(colors.surface, 7));
         hint.setTextColor(colors.primaryText);
@@ -477,7 +465,8 @@ final class VirtualDisplayPreviewOverlay implements AutoCloseable {
         lastTapTime = -1;
         if (view != null) {
             view.removeCallbacks(hideSizeHint);
-            renderer.clearSink(SINK);
+            preview.stop();
+            preview = null;
             try {
                 windows.removeView(view);
             } catch (SecurityException | WindowManager.BadTokenException | IllegalArgumentException unavailable) {

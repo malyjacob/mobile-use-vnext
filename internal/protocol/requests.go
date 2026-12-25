@@ -1641,25 +1641,27 @@ func invalidDecode(err error) *APIError {
 // non-string value rejects the beat.
 func DecodeAppSync(body []byte) (*AppSyncRequest, *APIError) {
 	var presence struct {
-		ContractVersion      jsontext.Value `json:"contract_version"`
-		AppInstanceID        jsontext.Value `json:"app_instance_id"`
-		AppVersion           jsontext.Value `json:"app_version"`
-		SelectedMode         jsontext.Value `json:"selected_mode"`
-		ModeGeneration       jsontext.Value `json:"mode_generation"`
-		ModeReady            jsontext.Value `json:"mode_ready"`
-		StopReady            jsontext.Value `json:"stop_ready"`
-		NotificationsEnabled jsontext.Value `json:"notifications_enabled"`
-		BackgroundRunning    jsontext.Value `json:"background_running"`
-		PowerInteractive     jsontext.Value `json:"power_interactive"`
-		KeyguardLocked       jsontext.Value `json:"keyguard_locked"`
-		PrimaryDisplay       jsontext.Value `json:"primary_display"`
-		Display              jsontext.Value `json:"display"`
-		DisplayLost          jsontext.Value `json:"display_lost"`
-		CommandResults       jsontext.Value `json:"command_results"`
-		StopPending          jsontext.Value `json:"stop_pending"`
-		MessageAcks          jsontext.Value `json:"message_acks"`
-		UTCOffsetMinutes     jsontext.Value `json:"utc_offset_minutes"`
-		InputGeneration      jsontext.Value `json:"input_generation"`
+		ContractVersion       jsontext.Value `json:"contract_version"`
+		AppInstanceID         jsontext.Value `json:"app_instance_id"`
+		AppVersion            jsontext.Value `json:"app_version"`
+		SelectedMode          jsontext.Value `json:"selected_mode"`
+		ModeGeneration        jsontext.Value `json:"mode_generation"`
+		ModeReady             jsontext.Value `json:"mode_ready"`
+		StopReady             jsontext.Value `json:"stop_ready"`
+		NotificationsEnabled  jsontext.Value `json:"notifications_enabled"`
+		BackgroundRunning     jsontext.Value `json:"background_running"`
+		PowerInteractive      jsontext.Value `json:"power_interactive"`
+		KeyguardLocked        jsontext.Value `json:"keyguard_locked"`
+		PrimaryDisplay        jsontext.Value `json:"primary_display"`
+		Display               jsontext.Value `json:"display"`
+		PreviewVisibleSinceMS jsontext.Value `json:"preview_visible_since_ms"`
+		PreviewFrameMS        jsontext.Value `json:"preview_frame_ms"`
+		DisplayLost           jsontext.Value `json:"display_lost"`
+		CommandResults        jsontext.Value `json:"command_results"`
+		StopPending           jsontext.Value `json:"stop_pending"`
+		MessageAcks           jsontext.Value `json:"message_acks"`
+		UTCOffsetMinutes      jsontext.Value `json:"utc_offset_minutes"`
+		InputGeneration       jsontext.Value `json:"input_generation"`
 	}
 	if err := json.Unmarshal(body, &presence, json.RejectUnknownMembers(true)); err != nil {
 		return nil, invalidDecode(err)
@@ -1695,6 +1697,13 @@ func DecodeAppSync(body []byte) (*AppSyncRequest, *APIError) {
 	}
 	if err := json.Unmarshal(body, req, json.RejectUnknownMembers(true)); err != nil {
 		return nil, invalidDecode(err)
+	}
+	if len(presence.PreviewVisibleSinceMS) != 0 && (req.PreviewVisibleSinceMS <= 0 ||
+		req.SelectedMode != "virtual" || req.Display == nil || req.Display.DisplayID <= 0 || !validPreviewHudUUID(req.Display.Generation)) {
+		return nil, Invalid("preview_visible_since_ms 需要正整数和有效的虚拟屏描述").WithDetail("field", "preview_visible_since_ms")
+	}
+	if len(presence.PreviewFrameMS) != 0 && (req.PreviewFrameMS <= 0 || req.PreviewVisibleSinceMS <= 0) {
+		return nil, Invalid("preview_frame_ms 需要正整数和可见起点").WithDetail("field", "preview_frame_ms")
 	}
 	req.HasUTCOffset = len(presence.UTCOffsetMinutes) > 0
 	return req, nil

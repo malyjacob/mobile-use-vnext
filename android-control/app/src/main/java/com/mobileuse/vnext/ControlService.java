@@ -7,8 +7,10 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
@@ -169,6 +171,12 @@ public final class ControlService extends Service {
     private NotificationManager notifications;
     private PowerManager powerManager;
     private KeyguardManager keyguardManager;
+    private final BroadcastReceiver previewPower = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            if (Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) application.previewContent.hide();
+            if (previewVisibleNow()) publishState();
+        }
+    };
     private PowerManager.WakeLock wakeLock;
     private volatile boolean foreground;
     private boolean heavyInitialized;
@@ -229,6 +237,10 @@ public final class ControlService extends Service {
     @Override public void onCreate() {
         super.onCreate();
         application = (ControlApplication) getApplication();
+        IntentFilter power = new IntentFilter(Intent.ACTION_SCREEN_OFF);
+        power.addAction(Intent.ACTION_SCREEN_ON);
+        power.addAction(Intent.ACTION_USER_PRESENT);
+        registerReceiver(previewPower, power);
         DiagnosticLog.initialize(this, application.instanceId);
         DiagnosticLog.event(DiagnosticLog.Event.STARTED, null, null);
         messageStore = application.messages();
@@ -303,7 +315,7 @@ public final class ControlService extends Service {
         overlay = new StatusOverlay(this, () -> requestStop(ServiceClient.STOP_REASON_USER),
                 this::togglePreview);
         previewOverlay = new VirtualDisplayPreviewOverlay(this, renderer,
-                application.previewHudTracker(),
+                application.previewHudTracker(), application.previewContent,
                 new VirtualDisplayPreviewOverlay.Listener() {
                     @Override public void onStop() {
                         requestStop(ServiceClient.STOP_REASON_USER);
@@ -586,6 +598,7 @@ public final class ControlService extends Service {
             application.previewHudTracker().clearActive();
         }
         commandEpoch++;
+        application.previewContent.hide();
         displays.release();
         displayError = null;
         // STOP 同步期间再次请求时，用户停止覆盖模式切换；用户停止一经请求便保持最高优先级。
@@ -608,8 +621,7 @@ public final class ControlService extends Service {
                 .commit()) {
             stopError = "停止意图保存失败；本次运行仍保持本地停止，请恢复存储后再重启后台。";
         }
-        // 先派发独立停止请求，再发布状态/移除预览窗：窗口移除触碰 TextureView 销毁锁存时，
-        // 不会再占住停止意图进入专用 worker 的时机；停止本身仍不等设备或清理。
+        // 先派发独立停止请求，再发布状态、移除预览窗。停止不等设备或清理。
         sendStop();
         publishState();
     }
@@ -710,10 +722,13 @@ public final class ControlService extends Service {
     }
 
     private boolean previewVisibleNow() {
-        return (application != null && application.previewPageVisible()
-                        && ServiceClient.MODE_VIRTUAL.equals(selectedMode)
-                        && displays != null && displays.descriptor() != null)
+        return (previewPageOpen() && displays != null && displays.descriptor() != null)
                 || (previewOverlay != null && previewOverlay.isShowing());
+    }
+
+    private boolean previewPageOpen() {
+        return application != null && application.previewPageVisible()
+                && ServiceClient.MODE_VIRTUAL.equals(selectedMode);
     }
 
     private boolean activeVirtualSession() {
@@ -738,6 +753,20 @@ public final class ControlService extends Service {
         }
         return display.generation + '|' + display.width + '|' + display.height
                 + '|' + display.rotation;
+    }
+
+    private PreviewContentTracker.Window previewWindow(VirtualDisplayHost.Descriptor display,
+            boolean visible, boolean interactive, boolean unlocked, long now) {
+        PreviewContentTracker tracker = application.previewContent;
+        if (destroyed || !foreground || stopPending || !visible || !interactive || !unlocked
+                || display == null || !ServiceClient.MODE_VIRTUAL.equals(selectedMode)
+                || !controlFresh() || (latestControl.session != null
+                        && "ended".equals(latestControl.session.state))) {
+            tracker.hide();
+            return null;
+        }
+        return tracker.visible(display.displayId, display.generation, activeVirtualSession(),
+                now, lastSyncElapsedMs + ControlState.STALE_AFTER_MS + 1);
     }
 
     private void sendSync() {
@@ -770,6 +799,10 @@ public final class ControlService extends Service {
         final Long syncStopSeq = stopPending ? stopSeq : null;
         final boolean stopAtBuild = stopPending;
         final long nowElapsed = SystemClock.elapsedRealtime();
+        final PreviewContentTracker.Window preview = previewWindow(display,
+                previewPageOpen() || (previewOverlay != null && previewOverlay.isShowing()),
+                Boolean.TRUE.equals(powerInteractive), Boolean.FALSE.equals(keyguardLocked), nowElapsed);
+        final long previewFrameMs = preview == null ? 0 : renderer.lastFrameMs(preview.generation);
         final boolean offsetCandidate = offsetCalibrationEligible(nowElapsed, stopAtBuild);
         final UtcOffsetCalibration.Candidate offsetMarker = offsetCandidate
                 ? UtcOffsetCalibration.candidate(mainActivityVisible, visibilityGeneration, stopAtBuild)
@@ -788,7 +821,8 @@ public final class ControlService extends Service {
                         modeReady,
                         foreground && visible, visible, foreground,
                         powerInteractive, keyguardLocked, primary, display, displayLost,
-                        results, messageAcks, syncStopSeq, stopReasonAtBuild, utcOffsetMinutes);
+                        results, messageAcks, syncStopSeq, stopReasonAtBuild, utcOffsetMinutes,
+                        preview, previewFrameMs);
                 ConnectionConfig config = loadConfig();
                 ServiceClient.SyncResponse response = client.sync(config, request);
                 main.post(() -> finishSync(syncId, requestEpoch, request, response));
@@ -834,7 +868,7 @@ public final class ControlService extends Service {
                         destroyed ? "service_destroyed" : "epoch_changed");
                 return;
             }
-            boolean instanceChanged = acceptSync(response);
+            boolean instanceChanged = acceptSync(request, response);
             if (instanceChanged) {
                 displayWakeScheduler.onInstanceChanged();
             }
@@ -1093,7 +1127,7 @@ public final class ControlService extends Service {
      * 接受一次成功同步。返回 true 表示服务实例切换：旧命令/回执/视图失效，
      * 但停止意图保留；本拍不执行任何命令，下一拍先上报本实例实际 display。
      */
-    private boolean acceptSync(ServiceClient.SyncResponse response) {
+    private boolean acceptSync(ServiceClient.SyncRequest request, ServiceClient.SyncResponse response) {
         boolean changed = serviceInstanceId != null
                 && !serviceInstanceId.equals(response.serviceInstanceId);
         if (changed) {
@@ -1102,6 +1136,7 @@ public final class ControlService extends Service {
             cancelPendingPreviewWake();
             hasLastPreviewWake = false;
             if (application != null) {
+                application.previewContent.hide();
                 application.previewHudTracker().clearAll();
             }
             lastHudDisplayKey = null;
@@ -1151,6 +1186,10 @@ public final class ControlService extends Service {
         if (application != null && hudRevisionAccepted) {
             VirtualDisplayHost.Descriptor hudDisplay = displays == null ? null : displays.descriptor();
             lastHudDisplayKey = hudDisplayKey(hudDisplay);
+            if (application.previewContent.accept(request.previewWindow, response.previewContent,
+                    lastSyncElapsedMs)) {
+                application.previewHudTracker().clearActive();
+            }
             application.previewHudTracker().update(
                     response.serviceInstanceId,
                     true,
@@ -1161,7 +1200,7 @@ public final class ControlService extends Service {
                     hudDisplay == null ? 0 : hudDisplay.height,
                     hudDisplay == null ? 0 : hudDisplay.rotation,
                     response.previewHud,
-                    lastSyncElapsedMs);
+                    lastSyncElapsedMs, application.previewContent.showingLive());
         }
         // 成功同步本身就是该实例的一份空闲视图；下一拍才允许附带偏移样本。
         utcOffsetCalibration.observe(response.serviceInstanceId,
@@ -1456,14 +1495,19 @@ public final class ControlService extends Service {
                 fresh ? latestControl : null, unreadMessages,
                 lastEndedSessionSummary, lastObservedWorkSummary,
                 supervisor == null ? SelfDeployStatus.inactive() : supervisor.status());
+        boolean interactive = powerInteractiveNow();
+        boolean previewVisible = previewAvailable && (showPreview || application.previewPageVisible());
+        previewWindow(display, previewVisible, interactive,
+                previewVisible && keyguardManager != null && !keyguardManager.isKeyguardLocked(), now);
         application.publish(snapshot);
         // 渲染器只在息屏时停止绘制；帧队列仍被排空，亮屏后无需重建 EGL 资源。
         if (renderer != null) {
-            renderer.setPowerInteractive(powerManager != null && powerManager.isInteractive());
+            renderer.setPowerInteractive(interactive);
         }
         previewOverlay.render(snapshot, display, showPreview, null);
         String currentHudKey = hudDisplayKey(display);
-        if (!fresh || stopPending || !ServiceClient.MODE_VIRTUAL.equals(selectedMode)
+        if (!fresh || stopPending || !application.previewContent.showingLive()
+                || !ServiceClient.MODE_VIRTUAL.equals(selectedMode)
                 || display == null) {
             application.previewHudTracker().clearActive();
             lastHudDisplayKey = null;
@@ -1474,6 +1518,7 @@ public final class ControlService extends Service {
             lastHudDisplayKey = currentHudKey;
         }
         if (!previewVisibleNow()) {
+            application.previewContent.hide();
             cancelPendingPreviewWake();
         }
         long nextIntervalMs = syncIntervalMs();
@@ -1586,6 +1631,8 @@ public final class ControlService extends Service {
     }
 
     @Override public void onDestroy() {
+        unregisterReceiver(previewPower);
+        application.previewContent.hide();
         DiagnosticLog.event(DiagnosticLog.Event.STOPPED, null, null);
         // 先阻断后续状态/命令回调。HTTP 已发出不能假定撤回，迟到响应只会被丢弃。
         destroyed = true;

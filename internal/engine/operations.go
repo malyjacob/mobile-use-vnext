@@ -478,6 +478,7 @@ func (e *Engine) acquireWorkBudget(op *operationState, kind string, shellBudget 
 			work.Projector = e.session.Projector
 		}
 	}
+	e.preemptPreviewLocked()
 	e.work = work
 	e.scheduleAcquireLocked(op, now)
 	e.broadcastAppLocked()
@@ -585,6 +586,7 @@ func (e *Engine) acquireWaitWork(op *operationState, agent, reference string,
 		target.session.Projector != nil {
 		work.Projector = target.session.Projector
 	}
+	e.preemptPreviewLocked()
 	e.work = work
 	e.scheduleAcquireLocked(op, now)
 	// A successful wait(O) reads one still-usable full candidate, so it is the

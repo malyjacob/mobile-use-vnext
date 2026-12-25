@@ -229,13 +229,15 @@ final class ServiceClient implements AutoCloseable {
             }
             List<PreviewHudWireRules.PreviewHudEvent> previewHud =
                     PreviewHudWireRules.parseEvents(unpackHudEvents(json.getJSONArray("preview_hud")));
+            PreviewContent previewContent = json.has("preview_content")
+                    ? PreviewContent.parse(unpackJsonObject(json.getJSONObject("preview_content"))) : null;
             StopState stop = json.isNull("stop") || !json.has("stop") ? null
                     : new StopState(json.getJSONObject("stop").getLong("seq"),
                             json.getJSONObject("stop").getString("state"));
             return new SyncResponse(serviceInstanceId, requestId,
                     new ControlView(revision, availability, session, work, lastWork, cleanup),
                     Collections.unmodifiableList(commands), Collections.unmodifiableList(messages),
-                    stop, Collections.unmodifiableList(previewHud));
+                    stop, Collections.unmodifiableList(previewHud), previewContent);
         } catch (JSONException | IllegalArgumentException error) {
             // Instant/UUID/枚举解析错误同属外部响应错误，不回显原始输入。
             throw new ServiceException("响应格式错误", "服务返回的控制同步不符合共同契约版本 "
@@ -513,13 +515,17 @@ final class ServiceClient implements AutoCloseable {
         // 可选空闲时区校准样本（整分钟）。null 表示本拍省略该成员。
         final Integer utcOffsetMinutes;
 
+        final PreviewContentTracker.Window previewWindow;
+        final long previewFrameMs;
+
         SyncRequest(String selectedMode, String modeGeneration, String inputGeneration,
                 boolean modeReady, boolean stopReady,
                 boolean notificationsEnabled, boolean backgroundRunning, Boolean powerInteractive,
                 Boolean keyguardLocked, VirtualDisplayHost.Descriptor primaryDisplay,
                 VirtualDisplayHost.Descriptor display, DisplayLost displayLost,
                 List<CommandResult> results,
-                List<String> messageAcks, Long stopSeq, String stopReason, Integer utcOffsetMinutes) {
+                List<String> messageAcks, Long stopSeq, String stopReason, Integer utcOffsetMinutes,
+                PreviewContentTracker.Window previewWindow, long previewFrameMs) {
             this.selectedMode = selectedMode;
             this.modeGeneration = modeGeneration;
             this.inputGeneration = inputGeneration;
@@ -549,6 +555,8 @@ final class ServiceClient implements AutoCloseable {
             this.stopSeq = stopSeq;
             this.stopReason = stopReason;
             this.utcOffsetMinutes = utcOffsetMinutes;
+            this.previewWindow = previewWindow;
+            this.previewFrameMs = previewFrameMs;
         }
 
         JSONObject toJson(String instanceId, String appVersion) throws ServiceException {
@@ -585,6 +593,10 @@ final class ServiceClient implements AutoCloseable {
                         .put("stop_pending", stopSeq == null ? JSONObject.NULL
                                 : new JSONObject().put("seq", stopSeq).put("reason", stopReason));
                 // 未校准时省略成员；显式 0 只会在发送线程实际采到 UTC 时出现。
+                if (previewWindow != null) {
+                    body.put("preview_visible_since_ms", previewWindow.sinceMs);
+                    if (previewFrameMs > 0) body.put("preview_frame_ms", previewFrameMs);
+                }
                 if (utcOffsetMinutes != null) {
                     body.put("utc_offset_minutes", utcOffsetMinutes.intValue());
                 }
@@ -730,10 +742,11 @@ final class ServiceClient implements AutoCloseable {
         final List<Message> messages;
         final StopState stop;
         final List<PreviewHudWireRules.PreviewHudEvent> previewHud;
+        final PreviewContent previewContent;
 
         SyncResponse(String serviceInstanceId, String requestId, ControlView control,
                 List<Command> commands, List<Message> messages, StopState stop,
-                List<PreviewHudWireRules.PreviewHudEvent> previewHud) {
+                List<PreviewHudWireRules.PreviewHudEvent> previewHud, PreviewContent previewContent) {
             this.serviceInstanceId = serviceInstanceId;
             this.requestId = requestId;
             this.control = control;
@@ -741,6 +754,7 @@ final class ServiceClient implements AutoCloseable {
             this.messages = messages;
             this.stop = stop;
             this.previewHud = previewHud;
+            this.previewContent = previewContent;
         }
     }
 

@@ -17,6 +17,8 @@ $themeLogicSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vne
 $overlayPaletteSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/OverlayPalette.java'
 $overlayLogicSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/OverlayLogic.java'
 $previewLogicSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/PreviewLogic.java'
+$previewContentSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/PreviewContent.java'
+$previewContentTrackerSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/PreviewContentTracker.java'
 $displayRotationMatrixSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/DisplayRotationMatrix.java'
 $previewHudWireRulesSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/PreviewHudWireRules.java'
 $previewHudGeometrySource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/PreviewHudGeometry.java'
@@ -34,6 +36,7 @@ $shizukuServiceRulesSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobi
 $shizukuBinderInputRunnerSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuBinderInputRunner.java'
 $shizukuBinderCommandRunnerSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuBinderCommandRunner.java'
 $shizukuU2HttpSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuU2Http.java'
+$previewForegroundSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/shizuku/PreviewForeground.java'
 $managedFdStreamSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/shizuku/ManagedFdStream.java'
 $shizukuHierarchyXmlSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuHierarchyXml.java'
 $shizukuHierarchyEvidenceSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuHierarchyEvidence.java'
@@ -58,6 +61,7 @@ $controlCopyTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/ControlCop
 $controlWireRulesTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/ControlWireRulesTest.java'
 $utcOffsetCalibrationTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/UtcOffsetCalibrationTest.java'
 $previewLogicTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/PreviewLogicTest.java'
+$previewContentTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/PreviewContentTest.java'
 $previewHudWireRulesTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/PreviewHudWireRulesTest.java'
 $previewHudGeometryTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/PreviewHudGeometryTest.java'
 $previewHudTrackerTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/PreviewHudTrackerTest.java'
@@ -107,6 +111,8 @@ $sources = @(
     $overlayPaletteSource,
     $overlayLogicSource,
     $previewLogicSource,
+    $previewContentSource,
+    $previewContentTrackerSource,
     $displayRotationMatrixSource,
     $previewHudWireRulesSource,
     $previewHudGeometrySource,
@@ -124,6 +130,7 @@ $sources = @(
     $shizukuBinderInputRunnerSource,
     $shizukuBinderCommandRunnerSource,
     $shizukuU2HttpSource,
+    $previewForegroundSource,
     $managedFdStreamSource,
     $shizukuHierarchyXmlSource,
     (Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuSourceRequest.java'),
@@ -155,6 +162,7 @@ $tests = @(
     $controlWireRulesTest,
     $utcOffsetCalibrationTest,
     $previewLogicTest,
+    $previewContentTest,
     $previewHudWireRulesTest,
     $previewHudGeometryTest,
     $previewHudTrackerTest,
@@ -256,6 +264,10 @@ if ($LASTEXITCODE -ne 0) {
 if ($LASTEXITCODE -ne 0) {
     throw "PreviewLogicTest failed with exit code $LASTEXITCODE"
 }
+& $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.PreviewContentTest
+if ($LASTEXITCODE -ne 0) {
+    throw "PreviewContentTest failed with exit code $LASTEXITCODE"
+}
 
 & $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.PreviewHudWireRulesTest
 if ($LASTEXITCODE -ne 0) {
@@ -333,7 +345,7 @@ if ($LASTEXITCODE -ne 0) {
     throw "ShizukuBinderCommandRunnerTest failed with exit code $LASTEXITCODE"
 }
 
-& $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.shizuku.ShizukuU2HttpTest
+& $java "-Djava.io.tmpdir=$testDirectory" "-Dpreview.fixture=$PSScriptRoot/../internal/android/testdata/preview-activities.txt" -cp $classesDirectory com.mobileuse.vnext.shizuku.ShizukuU2HttpTest
 if ($LASTEXITCODE -ne 0) {
     throw "ShizukuU2HttpTest failed with exit code $LASTEXITCODE"
 }

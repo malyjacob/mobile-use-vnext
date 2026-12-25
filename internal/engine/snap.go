@@ -177,6 +177,7 @@ func (e *Engine) admitImageRead(parent context.Context, agent, p, reference, kin
 	}
 	op.SessionOrigin = target.session.Origin
 	op.EnteredWork = true
+	e.preemptPreviewLocked()
 	e.work = work
 	e.scheduleAcquireLocked(op, now)
 	// Admission proved the reference still names the caller's current live

@@ -8,6 +8,7 @@ package com.mobileuse.vnext;
 public final class PreviewLogicTest {
     public static void main(String[] args) {
         admissionRequiresEnabledVirtualDisplay();
+        standbyLayoutAndMotion();
         floatingPreviewRequiresOverlayAndVisibility();
         dismissedGenerationOnlySuppressesTheSameGeneration();
         computeWindowSizeKeepsTheDisplayAspect();
@@ -22,6 +23,30 @@ public final class PreviewLogicTest {
         displaySummaryFormatsControlledSpec();
         constantsMatchTheImplementationContract();
         System.out.println("PreviewLogicTest passed");
+    }
+
+    private static void standbyLayoutAndMotion() {
+        check(PreviewLogic.standbyLayout(true, 96, 64, 48, 14)
+                == PreviewLogic.StandbyLayout.TITLE, "narrow short window prioritizes title");
+        check(PreviewLogic.standbyLayout(true, 96, 188, 52, 16)
+                == PreviewLogic.StandbyLayout.STACK, "narrow portrait window keeps icon");
+        check(PreviewLogic.standbyLayout(true, 168, 64, 52, 16)
+                == PreviewLogic.StandbyLayout.ROW, "landscape row leaves room for grip");
+        check(PreviewLogic.standbyLayout(false, 310, 600, 160, 30)
+                == PreviewLogic.StandbyLayout.DETAILED, "full-screen branded content");
+        check(PreviewLogic.pulseCursor(true, true, true, true)
+                && !PreviewLogic.pulseCursor(true, true, true, false)
+                && !PreviewLogic.pulseCursor(true, true, false, true)
+                && !PreviewLogic.pulseCursor(true, false, true, true)
+                && !PreviewLogic.pulseCursor(false, true, true, true),
+                "pulse only in visible, interactive standby with system animation enabled");
+        check(PreviewLogic.CURSOR_STEP_MS == 125 && 60_000 / PreviewLogic.CURSOR_STEP_MS == 480,
+                "cursor updates are bounded at 8Hz even on a 120Hz display");
+        check(PreviewLogic.cursorAlpha(0) == 1f && PreviewLogic.cursorAlpha(1_250) == .26f
+                && PreviewLogic.cursorAlpha(2_500) == 1f, "2.5s breathing cycle");
+        check(PreviewLogic.cursorAlpha(700) < PreviewLogic.cursorAlpha(625)
+                && PreviewLogic.cursorAlpha(700) == PreviewLogic.cursorAlpha(5_700),
+                "a delayed callback samples the current phase without replay");
     }
 
     private static void admissionRequiresEnabledVirtualDisplay() {

@@ -561,6 +561,7 @@ func (e *Engine) publishTreeAttempt(work *workState, session *sessionState, phas
 		prepareEvidence(tree.evidenceCtx, tree.evidence, tree)
 		e.prepareEvidenceManifest(tree.evidenceCtx, tree.evidence, tree, session)
 	}
+	preview := previewObservation(&tree.capture)
 	e.setWorkPhase(work, phase+".commit")
 	e.mu.Lock()
 	if a := tree.evidence; a != nil && (e.evidence != a.slot || a.slot.removed || tree.evidenceCtx.Err() != nil || a.slot.ctx.Err() != nil || a.requestCtx.Err() != nil) {
@@ -772,6 +773,7 @@ func (e *Engine) publishTreeAttempt(work *workState, session *sessionState, phas
 		e.commitEvidenceLocked(tree.evidence, obs, commitAt)
 	}
 	e.current = obs
+	e.commitPreviewObservationLocked(preview)
 	e.observations[observationID] = obs
 	e.pruneObservationsLocked()
 	prunedObservations := retainedBefore - len(e.observations) + 1

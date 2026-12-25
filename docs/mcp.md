@@ -9,7 +9,7 @@
 flowchart LR
     Host["MCP 宿主<br/>(RikkaHub / Cursor / Antigravity / Claude)"] -->|POST /mcp + Bearer + 可选 Result-Mode| Adapter["cmd/device-mcp (127.0.0.1:18882)"]
     Adapter -->|strict decode + P 预分配| Client["internal/client"]
-    Client -->|POST /api/tool + Contract 67| Service["device-service (127.0.0.1:18880)"]
+    Client -->|POST /api/tool + Contract 68| Service["device-service (127.0.0.1:18880)"]
     Adapter -.->|文本投影| Text["result v4 + tree v8 / inspect v5 / shell v2 + ImageContent"]
     Adapter -.->|结构化投影| Struct["structuredContent (无损 Result JSON) + ImageContent"]
 ```
@@ -212,7 +212,7 @@ end result
   - `fg`：`<package>#<task_id>` / `<package>` / `#<task_id>` / `present` / `none` / `unknown(<reason>)`；
   - `tree_change` 可取 `unchanged`、`detail_only` 或 `matched_base`。空差分相对于指定 full 基线。
   - `visual_change` 可取 `unchanged`、`minor`、`major` 或 `unknown`。前三级描述采样差异，末项表示比较不可靠。省略时没有比较结论，例如虚屏渲染器明确报告尚无首帧时。`act` 完整执行并交付后观察树时（含 `act.wait_for` 选中的终帧），按[观察契约](interface.md#observation-与-quality)输出这两个可选字段。
-  - 动画会干扰比较，任何等级都不能单独作为重复输入的依据。调用方按视觉细节需求选择 `snap`，按预期内容选择 `wait_for`。文本头仍为 `result v4`，解析器须按契约 67 识别观察列与等待行。节点行的 `hint` 仍表示控件提示文字。
+  - 动画会干扰比较，任何等级都不能单独作为重复输入的依据。调用方按视觉细节需求选择 `snap`，按预期内容选择 `wait_for`。文本头仍为 `result v4`，解析器须按契约 68 识别观察列与等待行。节点行的 `hint` 仍表示控件提示文字。
 - `focus_unconfirmed` 首次响应可附新 `ready O` 且省略 `recovery`；重放与 `status(P)` 不附 `observation` 并投影 `recovery entry=observe ref=<P> input=retired`。
 - **`text_input` 与 `partial` 示例**：
   ```text

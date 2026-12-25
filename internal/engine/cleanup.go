@@ -201,6 +201,7 @@ func (e *Engine) performCleanup(ctx context.Context, target cleanupTarget, clean
 			// Use the same prepared link for the identity reads and mutations in
 			// this attempt. Disconnect cancels it before another is used.
 			ioCtx = e.bindDeviceGenerationLocked(ioCtx)
+			e.preemptPreviewLocked()
 			e.maintenanceCancel = ioCancel
 			e.maintenanceOwner = cleanup
 		}
@@ -236,6 +237,7 @@ func (e *Engine) performCleanup(ctx context.Context, target cleanupTarget, clean
 		if e.maintenanceOwner == cleanup {
 			e.maintenanceCancel = nil
 			e.maintenanceOwner = nil
+			e.schedulePreviewLocked()
 		}
 		e.mu.Unlock()
 		if closureComplete(cleanup) {

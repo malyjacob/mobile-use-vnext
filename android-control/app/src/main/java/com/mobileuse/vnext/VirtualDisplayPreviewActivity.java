@@ -6,7 +6,6 @@ import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Insets;
-import android.graphics.SurfaceTexture;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
@@ -15,7 +14,6 @@ import android.graphics.drawable.LayerDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.os.Bundle;
 import android.text.TextUtils;
-import android.view.TextureView;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
@@ -25,21 +23,19 @@ import android.widget.ImageView;
 import android.widget.TextView;
 
 /** 主屏独立预览页，按可见生命周期借用渲染器的优先输出槽。 */
-public final class VirtualDisplayPreviewActivity extends Activity implements TextureView.SurfaceTextureListener {
+public final class VirtualDisplayPreviewActivity extends Activity {
     private static final int SINK = VirtualDisplayRenderer.SINK_ACTIVITY;
     private static final int SAFE_INSETS = WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout();
     private static final int LIGHT_BARS = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
             | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
 
-    // 预览页重建时，旧页稍晚到达的停止或尺寸回调不能改动新页的槽位。
-    private static Object sinkOwner;
     private final Object lifecycleIdentity = new Object();
     private final ControlApplication.Listener listener = this::render;
     private ControlApplication application;
     private View root;
     private FrameLayout stage;
     private View canvasFrame;
-    private TextureView canvas;
+    private PreviewCanvas preview;
     private PreviewHudView hudView;
     private View empty;
     private TextView emptyDetail;
@@ -49,8 +45,6 @@ public final class VirtualDisplayPreviewActivity extends Activity implements Tex
     private Button pip;
     private VirtualDisplayHost.Descriptor display;
     private boolean started;
-    private VirtualDisplayRenderer surfaceRenderer;
-    private SurfaceTexture requestedTexture;
     private String chromeTone;
     private boolean chromeDark;
     private boolean chromeAvailable;
@@ -64,7 +58,8 @@ public final class VirtualDisplayPreviewActivity extends Activity implements Tex
         root = findViewById(R.id.preview_activity_root);
         stage = findViewById(R.id.preview_activity_stage);
         canvasFrame = findViewById(R.id.preview_activity_canvas_frame);
-        canvas = findViewById(R.id.preview_activity_canvas);
+        preview = new PreviewCanvas(SINK, application.previewContent,
+                findViewById(R.id.preview_activity_canvas), findViewById(R.id.preview_activity_standby));
         hudView = findViewById(R.id.preview_activity_hud_view);
         empty = findViewById(R.id.preview_activity_empty);
         emptyDetail = findViewById(R.id.preview_activity_empty_detail);
@@ -80,8 +75,6 @@ public final class VirtualDisplayPreviewActivity extends Activity implements Tex
         });
         root.requestApplyInsets();
         canvasFrame.setClipToOutline(true);
-        canvas.setOpaque(true);
-        canvas.setSurfaceTextureListener(this);
         stage.addOnLayoutChangeListener((view, l, t, r, b, oldL, oldT, oldR, oldB) -> fitCanvas());
         findViewById(R.id.preview_activity_back).setOnClickListener(button -> finish());
         findViewById(R.id.preview_activity_return).setOnClickListener(button -> finish());
@@ -108,7 +101,6 @@ public final class VirtualDisplayPreviewActivity extends Activity implements Tex
             hudView.bind(application.previewHudTracker(), SINK);
         }
         application.subscribe(listener);
-        bindAvailableCanvas();
     }
 
     @Override protected void onResume() {
@@ -124,7 +116,7 @@ public final class VirtualDisplayPreviewActivity extends Activity implements Tex
             if (hudView != null) {
                 hudView.unbind();
             }
-            clearSink();
+            if (preview != null) preview.stop();
         }
         super.onStop();
     }
@@ -150,7 +142,7 @@ public final class VirtualDisplayPreviewActivity extends Activity implements Tex
     private boolean ensurePrimaryDisplay() {
         if (PrimaryDisplayUi.isPrimary(this)) return true;
         // 离开主屏时先摘除输出，再移除异常任务。
-        clearSink();
+        if (preview != null) preview.stop();
         finishAndRemoveTask();
         return false;
     }
@@ -162,7 +154,7 @@ public final class VirtualDisplayPreviewActivity extends Activity implements Tex
         if (hudView != null) {
             hudView.setDisplay(display);
         }
-        if (!available) clearSink();
+        if (!available) preview.stop();
         canvasFrame.setVisibility(available ? View.VISIBLE : View.GONE);
         empty.setVisibility(available ? View.GONE : View.VISIBLE);
         pip.setEnabled(available);
@@ -181,7 +173,7 @@ public final class VirtualDisplayPreviewActivity extends Activity implements Tex
         findViewById(R.id.preview_activity_read_only).setVisibility(available ? View.VISIBLE : View.GONE);
         if (available) {
             fitCanvas();
-            bindAvailableCanvas();
+            preview.render(application.renderer(), display.generation, ThemePreference.isDark(this));
         } else {
             setText(emptyDetail, emptyReason(state));
         }
@@ -320,77 +312,4 @@ public final class VirtualDisplayPreviewActivity extends Activity implements Tex
         if (!TextUtils.equals(view.getText(), text)) view.setText(text);
     }
 
-    private void bindAvailableCanvas() {
-        if (canvas.isAvailable()) bindSink(canvas.getSurfaceTexture(), canvas.getWidth(), canvas.getHeight());
-    }
-
-    private void bindSink(SurfaceTexture texture, int width, int height) {
-        if (!started || isFinishing() || display == null || width <= 0 || height <= 0) return;
-        VirtualDisplayRenderer current = application.renderer();
-        if (current == null) return;
-        if (surfaceRenderer != null && surfaceRenderer != current) {
-            replaceCanvas(surfaceRenderer);
-            return;
-        }
-        if (requestedTexture == texture && sinkOwner == lifecycleIdentity) return;
-        surfaceRenderer = current;
-        requestedTexture = texture;
-        sinkOwner = lifecycleIdentity;
-        surfaceRenderer.setSink(SINK, texture, width, height);
-    }
-
-    private void replaceCanvas(VirtualDisplayRenderer previous) {
-        TextureView oldCanvas = canvas;
-        // 旧窗口的迟到回调只找旧渲染器。新渲染器获得一张独立纹理。
-        oldCanvas.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
-            @Override public void onSurfaceTextureAvailable(SurfaceTexture texture, int width, int height) {}
-            @Override public void onSurfaceTextureSizeChanged(SurfaceTexture texture, int width, int height) {}
-            @Override public void onSurfaceTextureUpdated(SurfaceTexture texture) {}
-            @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture texture) {
-                return previous.clearSinkAndRelease(SINK, texture);
-            }
-        });
-        clearSink();
-        surfaceRenderer = null;
-        canvas = new TextureView(this);
-        canvas.setId(oldCanvas.getId());
-        canvas.setImportantForAccessibility(oldCanvas.getImportantForAccessibility());
-        canvas.setSurfaceTextureListener(this);
-        FrameLayout frame = (FrameLayout) canvasFrame;
-        FrameLayout.LayoutParams layout = (FrameLayout.LayoutParams) oldCanvas.getLayoutParams();
-        int index = frame.indexOfChild(oldCanvas);
-        frame.removeView(oldCanvas);
-        frame.addView(canvas, index >= 0 ? index : 0, layout);
-    }
-
-    private void clearSink() {
-        requestedTexture = null;
-        if (sinkOwner == lifecycleIdentity) {
-            sinkOwner = null;
-            // 销毁回调仍需要知道这张纹理最后交给了哪个渲染器。
-            if (surfaceRenderer != null) surfaceRenderer.clearSink(SINK);
-        }
-    }
-
-    @Override public void onSurfaceTextureAvailable(SurfaceTexture texture, int width, int height) {
-        bindSink(texture, width, height);
-    }
-
-    @Override public void onSurfaceTextureSizeChanged(SurfaceTexture texture, int width, int height) {
-        if (requestedTexture == texture && sinkOwner == lifecycleIdentity) {
-            surfaceRenderer.resizeSink(SINK, width, height);
-        } else {
-            bindSink(texture, width, height);
-        }
-    }
-
-    @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture texture) {
-        VirtualDisplayRenderer renderer = surfaceRenderer;
-        if (sinkOwner == lifecycleIdentity) sinkOwner = null;
-        surfaceRenderer = null;
-        requestedTexture = null;
-        return renderer == null || renderer.clearSinkAndRelease(SINK, texture);
-    }
-
-    @Override public void onSurfaceTextureUpdated(SurfaceTexture texture) {}
 }

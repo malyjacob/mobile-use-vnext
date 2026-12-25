@@ -2,7 +2,7 @@
 
 本页定义手机内控制 App（`com.mobileuse.vnext`）与设备服务之间的最小配对协议，涵盖显示生命周期、控制状态同步、消息中心投递、独立 STOP 以及最低控制视图文案映射。
 
-> Agent 工具接口见 **[接口契约](interface.md)**。本协议与普通业务契约共用同一个 `contract_version`（当前为 `"67"`），但独立 STOP 端点不校验普通契约版本。MCP 的 `result v4`、`tree v8` 与 `inspect v5` 只面向 Agent，不进入控制同步。
+> Agent 工具接口见 **[接口契约](interface.md)**。本协议与普通业务契约共用同一个 `contract_version`（当前为 `"68"`），但独立 STOP 端点不校验普通契约版本。MCP 的 `result v4`、`tree v8` 与 `inspect v5` 只面向 Agent，不进入控制同步。
 
 ```mermaid
 sequenceDiagram
@@ -23,7 +23,7 @@ sequenceDiagram
 
 - **端点与传输**：全部请求均为 `POST` JSON，仅监听本机回环 `127.0.0.1`；控制 App 从私有 `files/self-deploy/connection.json` 读取 `base_url` 与令牌。
 - **双身份隔离**：`control_token` 仅允许访问 `/v1/control/*`，`agent_token` 仅允许访问 `/api/*`，越权访问返回 `401 unauthorized`。
-- **契约匹配**：`/v1/control/sync` 必须精确匹配 `contract_version="67"`（否则返回 `409 contract_mismatch` 并带 `recovery(entry=update, reference=none)`，同步成功不附带 `recovery`）。`/v1/control/stop` **不校验普通契约**。控制 App 不解析工具结果，只按 `contract_version` 重建。
+- **契约匹配**：`/v1/control/sync` 必须精确匹配 `contract_version="68"`（否则返回 `409 contract_mismatch` 并带 `recovery(entry=update, reference=none)`，同步成功不附带 `recovery`）。`/v1/control/stop` **不校验普通契约**。控制 App 不解析工具结果，只按 `contract_version` 重建。
 
 ---
 
@@ -35,9 +35,9 @@ sequenceDiagram
 
 ```json
 {
-  "contract_version": "67",
+  "contract_version": "68",
   "app_instance_id": "0b0b8c0e-5f3d-4c1a-9b2e-7d6f1a2b3c4d",
-  "app_version": "0.92.0",
+  "app_version": "0.93.0",
   "selected_mode": "virtual",
   "mode_generation": "8f0b2e2e-1a2b-4c3d-8e9f-0a1b2c3d4e5f",
   "input_generation": "6f2c1a53-2fb0-4d4d-9c43-1c1d0a2a3b4c",
@@ -60,7 +60,7 @@ sequenceDiagram
 
 | 字段 | 必填 | 含义与校验规则 |
 | --- | --- | --- |
-| `contract_version` | 是 | 共同普通契约，必须等于 `"67"` |
+| `contract_version` | 是 | 共同普通契约，必须等于 `"68"` |
 | `app_instance_id` | 是 | 本次 App 进程实例 UUID，重建即变化 |
 | `app_version` | 否（App 应发） | 仅发行标识，不参与能力协商 |
 | `selected_mode` | 是 | `virtual` 或 `primary`（App 重建默认 `virtual`） |
@@ -73,6 +73,8 @@ sequenceDiagram
 | `power_interactive` / `keyguard_locked` | 否 | `true`/`false`，未知为 `null` 或省略 |
 | `primary_display` | `virtual` 模式应有 | 主屏逻辑尺寸。同步时校验描述形状和 `display_id=0`。`primary` 模式准入要求 `generation` 等于 `mode_generation`。`virtual` 模式缺失此项仍可准入。可选 `ime_hide`（布尔）。 |
 | `display` | 有自有虚拟屏时 | 当前 attempt 实际持有的虚拟屏（系统仍报告该显示时才出现，退休 attempt 不回退为此项；`width`/`height` 为按 `rotation` 上报旋转后的逻辑宽高；可选 `ime_hide`） |
+| `preview_visible_since_ms` | 预览可见且持有虚拟屏时 | 连续可见期起点，正 int64。要求 `selected_mode=virtual` 和有效的 `display`（正 ID、创建代次 UUID）。省略表示不可见 |
+| `preview_frame_ms` | 上报可见且同代已有源帧时 | 最近一次成功消费源帧的时刻，正 int64，可早于本次可见起点。省略表示无帧证据，单独提交此字段拒绝整拍 |
 | `command_results` | 否 | 上一拍命令回执 `{command_id, ok, error_code, dispatched?}`（省略/`null` 按 `[]`；`dispatched` 仅 `create_display` 可有，`false` 表确定未跨 CREATE 派发，`true`/省略按不确定） |
 | `display_lost` | 否 | 已就绪后显示丢失私有事实 `{create_command_id, display_id, generation}`（不进入 `/api/*`） |
 | `stop_pending` | 否 | 未被服务受理的本地停止意图 `{seq, reason}`（`seq` 为正整数；空闲心跳省略） |
@@ -87,7 +89,7 @@ sequenceDiagram
 
 ```json
 {
-  "contract_version": "67",
+  "contract_version": "68",
   "service_instance_id": "d0e1f2a3-b4c5-4d6e-8f90-1a2b3c4d5e6f",
   "control": {
     "revision": 42,
@@ -139,6 +141,32 @@ sequenceDiagram
 
 ---
 
+### 预览画布的内容状态
+
+可见的虚拟屏预览在请求顶层报告两个同机开机后单调毫秒值。下列片段假定本拍已带匹配的虚拟屏描述。显式 `null`、小数、溢出或缺少配对字段返回 `422 invalid_request`。未来时刻和失效的显示代次不能触发后台读取。
+
+```json
+{"preview_visible_since_ms":807000,"preview_frame_ms":812360}
+```
+
+服务仅对当前会话有效、屏幕匹配、预览可见且控制条件有效的同步返回顶层 `preview_content`，其他情况省略。它与 `preview_hud` 分开传输，独立于 `control.revision`，不进入摘要、日志、账本或工具结果。
+
+```json
+{"preview_content":{"display_id":7,"display_generation":"84be1e84-eccd-4ee0-8e52-49757cea447b","seq":9,"state":"present","sampled_at_ms":812400,"empty_at_ms":810230}}
+```
+
+对象严格限定六个必填成员，不接受未知键或 `null`。整数不得用浮点数表示。
+
+| 字段 | 约束 |
+| --- | --- |
+| `display_id`、`display_generation` | 正 int32 和显示创建 UUID，须与当前输出匹配 |
+| `seq` | 每个显示代次从 1 起的正 int64，每次接纳事实递增。重发保持相同值和内容 |
+| `state` | `unknown` 表示证据不足，`empty` 表示确认无应用，`present` 表示有应用 |
+| `sampled_at_ms` | 此次证据的采样起点，非负 int64。只有 `unknown` 可以为 0 |
+| `empty_at_ms` | 最近一次确认空屏的采样结束时刻，非负 int64，未确认过为 0。`empty` 时不得早于本次采样起点。随后状态变化仍保留该值 |
+
+初始快照为 `unknown`，两时刻均为 0。App 同时核对可见期、显示代次、序号和时间。边界推进时立即遮住旧图，清除上一批轨迹。首次展示、重绑或恢复需要本可见期内、采样未满 2 秒的 `present` 和晚于空屏边界的已呈现源帧。相同序号的重发不能延长有效期。连续实况不按两秒周期反复遮盖，`unknown` 不能证明空屏或揭开遮罩。
+
 ## 3. 显示命令
 
 App 不执行任意 shell、intent、键值或坐标；服务端下发的显示命令集合固定为以下三种：
@@ -160,13 +188,13 @@ App 不执行任意 shell、intent、键值或坐标；服务端下发的显示�
 `POST /v1/control/stop`
 
 ```json
-{"contract_version":"67","app_instance_id":"0b0b8c0e-5f3d-4c1a-9b2e-7d6f1a2b3c4d","stop_seq":7,"reason":"user_stop"}
+{"contract_version":"68","app_instance_id":"0b0b8c0e-5f3d-4c1a-9b2e-7d6f1a2b3c4d","stop_seq":7,"reason":"user_stop"}
 ```
 
 响应（最小载体，不含普通服务状态、消息或设备命令）：
 
 ```json
-{"contract_version":"67","service_instance_id":"d0e1f2a3-b4c5-4d6e-8f90-1a2b3c4d5e6f","accepted":true,"stop_seq":7,"state":"revoked"}
+{"contract_version":"68","service_instance_id":"d0e1f2a3-b4c5-4d6e-8f90-1a2b3c4d5e6f","accepted":true,"stop_seq":7,"state":"revoked"}
 ```
 
 - **本地优先、不等待**：App 先在本地提升停止代次、拒绝旧命令/回调恢复授权，再于独立线程发出请求（有待确认停止意图、`stop_seq` 为正整数、前台服务有效且无同意图在途发送时触发）；不等待心跳、设备工作、日志/账本或资源清理。

@@ -92,6 +92,13 @@
                 android:clickable="false"
                 android:focusable="false"
                 android:importantForAccessibility="no" />
+
+            <com.mobileuse.vnext.PreviewStandbyView
+                android:id="@+id/preview_activity_standby"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:clickable="false"
+                android:focusable="false" />
         </FrameLayout>
 
         <ScrollView

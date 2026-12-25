@@ -29,14 +29,7 @@ import java.lang.reflect.Proxy;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
-import java.net.Socket;
 import java.nio.charset.StandardCharsets;
-import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.Semaphore;
-import java.util.concurrent.SynchronousQueue;
-import java.util.concurrent.ThreadFactory;
-import java.util.concurrent.ThreadPoolExecutor;
-import java.util.concurrent.TimeUnit;
 
 /**
  * Standalone uiautomator RPC entry for the Shizuku 04 wrapper process.
@@ -56,13 +49,13 @@ import java.util.concurrent.TimeUnit;
  *
  * <p>The process serves {@code /ping}, {@code /hierarchy}, {@code /windows}
  * and {@code /jsonrpc/0} on {@code 127.0.0.1:0} over HTTP/1.1 Keep-Alive. The
+ * preview foreground read has a separate one-shot slot and deadline. The
  * startup receipt is one line on stdout: {@code MU04U2 <port>}.</p>
  */
 public final class ShizukuU2Main {
 
     private static final int MAX_TOKEN_BYTES = 64;
     private static final int MAX_RESPONSE_BYTES = ShizukuU2Http.MAX_RESPONSE_BYTES;
-    private static final int MAX_CONNECTIONS = 8;
 
     private static final String PING_PATH = "/ping";
     private static final String HIERARCHY_PATH = "/hierarchy";
@@ -76,20 +69,6 @@ public final class ShizukuU2Main {
     private static final String SERVER_PROCESS = "shizuku_server";
     private static final long SERVER_CHECK_INTERVAL_MS = 5000L;
     private static final int SERVER_MISS_LIMIT = 2;
-
-    // Bounded daemon pool: one worker per accepted loopback connection. The
-    // semaphore stays the hard admission bound; a rejected submission releases
-    // its slot immediately instead of growing an unbounded queue.
-    private static final ThreadPoolExecutor HTTP_POOL = new ThreadPoolExecutor(
-            2, MAX_CONNECTIONS, 30L, TimeUnit.SECONDS, new SynchronousQueue<Runnable>(),
-            new ThreadFactory() {
-                @Override
-                public Thread newThread(Runnable task) {
-                    Thread thread = new Thread(task, "mu04-http-client");
-                    thread.setDaemon(true);
-                    return thread;
-                }
-            });
 
     private ShizukuU2Main() {
     }
@@ -380,82 +359,25 @@ public final class ShizukuU2Main {
 
     private static final class Acceptor implements Runnable {
         private final ServerSocket server;
-        private final String bearer;
-        private final RequestHandler handler;
-        private final Semaphore slots = new Semaphore(MAX_CONNECTIONS, true);
+        private final ShizukuU2Http http;
 
         Acceptor(ServerSocket server, String bearer, Object jsonRpc,
                 ShizukuHierarchyDumper hierarchyDumper) throws NoSuchMethodException {
             this.server = server;
-            this.bearer = bearer;
-            this.handler = new RequestHandler(jsonRpc, hierarchyDumper);
+            this.http = new ShizukuU2Http(bearer, SystemClock::elapsedRealtime,
+                    new RequestHandler(jsonRpc, hierarchyDumper));
         }
 
         @Override
         public void run() {
             while (true) {
-                Socket socket = null;
                 try {
-                    socket = server.accept();
-                    // Anchor the first-request budget at acceptance, not at
-                    // worker entry.
-                    final long acceptedAt = SystemClock.elapsedRealtime();
-                    if (!slots.tryAcquire()) {
-                        closeQuietly(socket);
-                        continue;
-                    }
-                    final Socket client = socket;
-                    try {
-                        HTTP_POOL.execute(new Runnable() {
-                            @Override
-                            public void run() {
-                                try {
-                                    serve(client, acceptedAt);
-                                } catch (Throwable ignored) {
-                                    // No request content or exception text is logged.
-                                } finally {
-                                    slots.release();
-                                    closeQuietly(client);
-                                }
-                            }
-                        });
-                    } catch (RejectedExecutionException rejected) {
-                        slots.release();
-                        closeQuietly(client);
-                    }
+                    http.accept(server.accept(), PreviewForegroundReader::read);
                 } catch (IOException e) {
-                    if (server.isClosed()) {
-                        return;
-                    }
-                    closeQuietly(socket);
+                    if (server.isClosed()) return;
                     sleepQuietly(10L);
                 }
             }
-        }
-
-        private void serve(Socket socket, long acceptedAt) throws IOException {
-            ShizukuU2Http.Connection connection = new ShizukuU2Http.Connection() {
-                @Override
-                public InputStream input() throws IOException {
-                    return socket.getInputStream();
-                }
-
-                @Override
-                public OutputStream output() throws IOException {
-                    return socket.getOutputStream();
-                }
-
-                @Override
-                public void setReadTimeout(int millis) throws IOException {
-                    socket.setSoTimeout(millis);
-                }
-            };
-            new ShizukuU2Http(bearer, new ShizukuU2Http.Clock() {
-                @Override
-                public long elapsedMillis() {
-                    return SystemClock.elapsedRealtime();
-                }
-            }, handler).serve(connection, acceptedAt + ShizukuU2Http.SOCKET_TIMEOUT_MS);
         }
     }
 

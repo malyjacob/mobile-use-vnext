@@ -97,6 +97,14 @@ final class PreviewHudTracker {
             String selectedMode, String displayGeneration,
             int screenWidth, int screenHeight, int rotation,
             List<PreviewHudWireRules.PreviewHudEvent> events, long nowMs) {
+        update(serviceInstanceId, fresh, stopPending, selectedMode, displayGeneration,
+                screenWidth, screenHeight, rotation, events, nowMs, true);
+    }
+
+    void update(String serviceInstanceId, boolean fresh, boolean stopPending,
+            String selectedMode, String displayGeneration,
+            int screenWidth, int screenHeight, int rotation,
+            List<PreviewHudWireRules.PreviewHudEvent> events, long nowMs, boolean showingLive) {
         if (serviceInstanceId == null || serviceInstanceId.isEmpty()) {
             clearAll();
             return;
@@ -136,7 +144,7 @@ final class PreviewHudTracker {
             this.rotation = rotation;
         }
 
-        changed |= pruneExpired(nowMs);
+        changed |= showingLive ? pruneExpired(nowMs) : clearActiveInternal();
 
         if (events != null) {
             for (int i = 0; i < events.size(); i++) {
@@ -152,6 +160,8 @@ final class PreviewHudTracker {
                     continue;
                 }
                 recordWatermark(event.id, event.seq);
+                // 遮盖下只认领同实例去重水位，不触发动画或在揭盖时重播。
+                if (!showingLive) continue;
                 applyEvent(event, nowMs);
                 changed = true;
             }

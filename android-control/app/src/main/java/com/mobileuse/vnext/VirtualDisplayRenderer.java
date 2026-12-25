@@ -10,6 +10,7 @@ import android.opengl.GLES11Ext;
 import android.opengl.GLES20;
 import android.os.Handler;
 import android.os.HandlerThread;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.view.Surface;
 
@@ -24,7 +25,6 @@ import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
@@ -39,7 +39,6 @@ final class VirtualDisplayRenderer implements AutoCloseable {
     static final int SINK_ACTIVITY = DisplayRotationMatrix.SINK_ACTIVITY;
     static final int SINK_PIP = DisplayRotationMatrix.SINK_PIP;
 
-    private static final long SINK_RELEASE_TIMEOUT_NS = TimeUnit.MILLISECONDS.toNanos(200);
     private static final int GL_SAMPLE_MS = 150;
     private static final int OES = GLES11Ext.GL_TEXTURE_EXTERNAL_OES;
     private static final String INIT_FAILED = "egl_init_failed";
@@ -76,6 +75,7 @@ final class VirtualDisplayRenderer implements AutoCloseable {
     private volatile boolean available;
     private volatile boolean powerInteractive = true;
     private final AtomicReference<Generation> activeGeneration = new AtomicReference<>();
+    private final Handler main = new Handler(Looper.getMainLooper());
     // 若驱动阻塞，只保留一次 GPU 准备，后续 CREATE 可直接用 ImageReader。
     private final AtomicBoolean preparing = new AtomicBoolean();
 
@@ -161,25 +161,42 @@ final class VirtualDisplayRenderer implements AutoCloseable {
         });
     }
 
-    void setSink(int sinkId, SurfaceTexture texture, int width, int height) {
+    boolean hasGeneration(String id) {
+        Generation generation = activeGeneration.get();
+        return !closing && available && generation != null && generation.id.equals(id);
+    }
+
+    long lastFrameMs(String id) {
+        Generation generation = activeGeneration.get();
+        return generation != null && generation.id.equals(id) ? generation.lastFrameMs : 0;
+    }
+
+    void setSink(int sinkId, SurfaceTexture texture, int width, int height,
+            PreviewContentTracker.Output output, Runnable swapped, Runnable failed) {
         SinkSlot slot = sinkSlot(sinkId);
-        if (slot == null || texture == null || width <= 0 || height <= 0 || closing) return;
+        if (slot == null || texture == null || width <= 0 || height <= 0 || closing) {
+            main.post(failed);
+            return;
+        }
         synchronized (sinkLock) {
             // 销毁持续失败时不再创建 EGL 窗口，避免累积无法回收的窗口。
-            if (!failedSinks.isEmpty()) return;
-            slot.requested = new Sink(texture, width, height);
+            if (!failedSinks.isEmpty()) {
+                main.post(failed);
+                return;
+            }
+            slot.requested = new Sink(texture, width, height, output, swapped, failed);
         }
         glHandler.post(() -> syncSink(slot));
     }
 
-    void resizeSink(int sinkId, int width, int height) {
+    void resizeSink(int sinkId, SurfaceTexture texture, int width, int height) {
         SinkSlot slot = sinkSlot(sinkId);
         if (slot == null || width <= 0 || height <= 0 || closing) return;
         final Sink requested;
         synchronized (sinkLock) {
             requested = slot.requested;
         }
-        if (requested == null) return;
+        if (requested == null || requested.texture != texture) return;
         glHandler.post(() -> {
             if (closing) return;
             requested.width = width;
@@ -189,10 +206,16 @@ final class VirtualDisplayRenderer implements AutoCloseable {
         });
     }
 
+    /** Host shutdown revokes both slots regardless of which window still owns the texture. */
     void clearSink(int sinkId) {
+        clearSink(sinkId, null);
+    }
+
+    void clearSink(int sinkId, SurfaceTexture texture) {
         SinkSlot slot = sinkSlot(sinkId);
         if (slot == null || closing) return;
         synchronized (sinkLock) {
+            if (slot.requested == null || texture != null && slot.requested.texture != texture) return;
             slot.requested = null;
         }
         glHandler.post(() -> syncSink(slot));
@@ -202,7 +225,6 @@ final class VirtualDisplayRenderer implements AutoCloseable {
         SinkSlot slot = sinkSlot(sinkId);
         if (slot == null) return true;
         if (Thread.currentThread() == glThread) throw new IllegalStateException("preview_gl_thread");
-        long deadline = System.nanoTime() + SINK_RELEASE_TIMEOUT_NS;
         Sink bound;
         synchronized (sinkLock) {
             if (slot.requested != null && slot.requested.texture == texture) slot.requested = null;
@@ -213,19 +235,14 @@ final class VirtualDisplayRenderer implements AutoCloseable {
             }
             bound = slot.bound;
             if (bound == null || bound.texture != texture) return true;
+            // EGL 仍持有窗口时由 GL 线程在销毁后释放纹理。切窗、封盖和 STOP 不等驱动。
+            bound.releaseTextureAfterDestroy = true;
         }
-        if (glHandler.post(() -> {
+        glHandler.post(() -> {
             destroySink(slot, bound);
             drawLatestFrame();
-        })) {
-            awaitUntil(bound.destroyed, deadline);
-        }
-        // 超时和销毁失败都将纹理所有权交给 GL；成功时仍由 TextureView 回收。
-        synchronized (sinkLock) {
-            if (slot.bound != bound && failedSinks.get(texture) != bound) return true;
-            bound.releaseTextureAfterDestroy = true;
-            return false;
-        }
+        });
+        return false;
     }
 
     void setPowerInteractive(boolean interactive) {
@@ -385,6 +402,7 @@ final class VirtualDisplayRenderer implements AutoCloseable {
             generation.texture.updateTexImage();
             require(GLES20.glGetError() == GLES20.GL_NO_ERROR);
             generation.frames.consumed();
+            generation.lastFrameMs = SystemClock.elapsedRealtime();
         } catch (RuntimeException failure) {
             generation.frames.failed();
             logFailure(DRAIN_FAILED);
@@ -442,6 +460,7 @@ final class VirtualDisplayRenderer implements AutoCloseable {
         SinkSlot slot = pickActiveSink();
         if (slot == null) return;
         Sink sink = slot.bound;
+        if (!sink.output.eligible(generation.id, generation.lastFrameMs)) return;
         int rotation = generation.rotation;
         if (!DisplayRotationMatrix.needsRedraw(sink.lastDrawnGeneration == generation,
                 sink.lastDrawnFrame, generation.frames.sequence, sink.lastDrawnRotation, rotation)) {
@@ -462,12 +481,14 @@ final class VirtualDisplayRenderer implements AutoCloseable {
             drawQuad(generation, sink, slot.sinkId, rotation);
             code = SWAP_FAILED;
             require(EGL14.eglSwapBuffers(display, sink.eglSurface));
+            if (sink.lastDrawnGeneration == null) main.post(sink.swapped);
             sink.lastDrawNs = now;
             sink.lastDrawnGeneration = generation;
             sink.lastDrawnFrame = generation.frames.sequence;
             sink.lastDrawnRotation = rotation;
         } catch (RuntimeException failure) {
             logFailure(code);
+            main.post(sink.failed);
             destroySink(slot, sink);
             // Activity 交换失败时，小窗也能接到缓存帧，无需等静态画面再次变化。
             if (slot == activitySink) glHandler.post(this::drawLatestFrame);
@@ -515,6 +536,7 @@ final class VirtualDisplayRenderer implements AutoCloseable {
         synchronized (sinkLock) {
             sink = slot.requested;
             if (closing || !available || sink == null || !failedSinks.isEmpty()) {
+                if (sink != null) main.post(sink.failed);
                 sink = null;
             } else {
                 // EGL 创建可能正与 TextureView 销毁交错，先公布占用，再调用驱动。
@@ -529,6 +551,7 @@ final class VirtualDisplayRenderer implements AutoCloseable {
                 require(!sink.eglSurface.equals(EGL14.EGL_NO_SURFACE));
             } catch (RuntimeException failure) {
                 logFailure(SURFACE_FAILED);
+                main.post(sink.failed);
                 destroySink(slot, sink);
             }
         }
@@ -568,7 +591,7 @@ final class VirtualDisplayRenderer implements AutoCloseable {
             }
             slot.bound = null;
             releaseTexture = sink.releaseTextureAfterDestroy && eglReleased;
-            sink.destroyed.countDown();
+            sink.swapped = sink.failed = null;
         }
         if (releaseTexture) runSafely(SURFACE_FAILED, sink.texture::release);
     }
@@ -672,14 +695,6 @@ final class VirtualDisplayRenderer implements AutoCloseable {
         if (!success) throw new IllegalStateException();
     }
 
-    private static void awaitUntil(CountDownLatch latch, long deadline) {
-        try {
-            latch.await(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
-        } catch (InterruptedException interrupted) {
-            Thread.currentThread().interrupt();
-        }
-    }
-
     static final class Generation {
         final Surface surface;
         private final String id;
@@ -688,6 +703,7 @@ final class VirtualDisplayRenderer implements AutoCloseable {
         private int textureName;
         private final int width, height;
         private volatile int rotation;
+        private volatile long lastFrameMs;
         private final VisualSample.Frames frames = new VisualSample.Frames();
 
         private Generation(String id, SurfaceTexture texture, Surface surface, int width, int height) {
@@ -714,7 +730,8 @@ final class VirtualDisplayRenderer implements AutoCloseable {
 
     private static final class Sink {
         final SurfaceTexture texture;
-        final CountDownLatch destroyed = new CountDownLatch(1);
+        final PreviewContentTracker.Output output;
+        Runnable swapped, failed;
         Surface surface;
         EGLSurface eglSurface = EGL14.EGL_NO_SURFACE;
         boolean releaseTextureAfterDestroy;
@@ -725,7 +742,11 @@ final class VirtualDisplayRenderer implements AutoCloseable {
         long lastDrawnFrame = -1;
         int lastDrawnRotation = -1;
 
-        Sink(SurfaceTexture texture, int width, int height) {
+        Sink(SurfaceTexture texture, int width, int height, PreviewContentTracker.Output output,
+                Runnable swapped, Runnable failed) {
+            this.output = output;
+            this.swapped = swapped;
+            this.failed = failed;
             this.texture = texture;
             this.width = width;
             this.height = height;

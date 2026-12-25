@@ -24,6 +24,7 @@
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
         android:allowBackup="false"
         android:debuggable="true">
+        <activity android:name=".PreviewFixtureActivity" android:exported="true" />
         <activity android:name=".RefIntentActivity" android:exported="true" />
         <activity android:name=".ScrollTrajectoryActivity" android:exported="true"
             android:windowSoftInputMode="stateAlwaysHidden|adjustNothing" />

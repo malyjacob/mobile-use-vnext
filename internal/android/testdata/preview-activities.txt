@@ -1,0 +1,17 @@
+ACTIVITY MANAGER ACTIVITIES (dumpsys activity activities)
+Display #0 (activities from top to bottom):
+  * Task{aa #10 type=standard A=10010:com.example.phone U=0 visible=true visibleRequested=true}
+    topResumedActivity=ActivityRecord{bb u0 com.example.phone/.Main t10}
+Display #35 (activities from top to bottom):
+  * Task{cc #12 type=standard A=10012:com.example.calc U=0 visible=true visibleRequested=true}
+    topResumedActivity=ActivityRecord{dd u0 com.example.calc/.Main t12}
+Display #43 (activities from top to bottom):
+  * Task{ee #13 type=standard A=10013:com.example.notes U=0 visible=true visibleRequested=true}
+Display #51 (activities from top to bottom):
+  * Task{ff #18 type=standard A=10018:com.example.mail U=0 visible=false visibleRequested=false}
+Display #61 (activities from top to bottom):
+
+  ResumedActivity: ActivityRecord{bb u0 com.example.phone/.Main t10}
+
+ActivityTaskSupervisor state:
+  Other display facts visible=true

@@ -46,6 +46,15 @@
     <string name="preview_empty_footer_hint">无画面时不显示停止按钮与只读徽标</string>
     <string name="preview_return">返回控制</string>
     <string name="preview_size_hint">%1$d × %2$d dp</string>
+    <string name="preview_brand" translatable="false">Mobile Use</string>
+    <string name="preview_preparing">正在准备虚拟屏</string>
+    <string name="preview_standby_title">虚拟屏已就绪</string>
+    <string name="preview_standby_caption">应用打开后，画面会自动显示</string>
+    <string name="preview_unavailable">预览暂不可用</string>
+    <string name="preview_unavailable_caption">暂时无法获取虚拟屏画面</string>
+    <string name="preview_compact_preparing">准备中</string>
+    <string name="preview_compact_standby">等待应用</string>
+    <string name="preview_compact_unavailable">预览异常</string>
 
     <!-- 原生回退层：WebView 未就绪或渲染进程退出时仍提供状态与停止入口。 -->
     <string name="fallback_loading">正在加载控制界面…</string>

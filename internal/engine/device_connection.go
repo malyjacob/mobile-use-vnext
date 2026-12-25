@@ -27,6 +27,7 @@ func (e *Engine) SetDeviceGenerationReadyWithCapabilities(generation device.Tran
 	if generation <= e.deviceGeneration || e.shuttingDown {
 		return false
 	}
+	e.preemptPreviewLocked()
 	e.deviceGeneration = generation
 	e.deviceGenerationDone = done
 	e.deviceReady = true

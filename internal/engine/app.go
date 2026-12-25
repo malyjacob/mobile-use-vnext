@@ -591,6 +591,7 @@ func (e *Engine) acquireAppQueryWorkLocked(op *operationState, parent context.Co
 		work.SessionEpoch = e.session.Epoch
 		work.Projector = e.session.Projector
 	}
+	e.preemptPreviewLocked()
 	e.work = work
 	e.scheduleAcquireLocked(op, work.Start)
 	if session != nil {

@@ -1588,22 +1588,24 @@ type AppMessage struct {
 
 // AppSyncRequest is the control App heartbeat.
 type AppSyncRequest struct {
-	ContractVersion      string             `json:"contract_version"`
-	AppInstanceID        string             `json:"app_instance_id"`
-	AppVersion           string             `json:"app_version"`
-	SelectedMode         string             `json:"selected_mode"`
-	ModeGeneration       string             `json:"mode_generation"`
-	ModeReady            bool               `json:"mode_ready"`
-	StopReady            bool               `json:"stop_ready"`
-	NotificationsEnabled bool               `json:"notifications_enabled"`
-	BackgroundRunning    bool               `json:"background_running"`
-	PowerInteractive     *bool              `json:"power_interactive"`
-	KeyguardLocked       *bool              `json:"keyguard_locked"`
-	PrimaryDisplay       *AppDisplay        `json:"primary_display"`
-	Display              *AppDisplay        `json:"display"`
-	DisplayLost          *AppDisplayLost    `json:"display_lost,omitempty"`
-	CommandResults       []AppCommandResult `json:"command_results"`
-	StopPending          *AppStopPending    `json:"stop_pending"`
+	ContractVersion       string             `json:"contract_version"`
+	AppInstanceID         string             `json:"app_instance_id"`
+	AppVersion            string             `json:"app_version"`
+	SelectedMode          string             `json:"selected_mode"`
+	ModeGeneration        string             `json:"mode_generation"`
+	ModeReady             bool               `json:"mode_ready"`
+	StopReady             bool               `json:"stop_ready"`
+	NotificationsEnabled  bool               `json:"notifications_enabled"`
+	BackgroundRunning     bool               `json:"background_running"`
+	PowerInteractive      *bool              `json:"power_interactive"`
+	KeyguardLocked        *bool              `json:"keyguard_locked"`
+	PrimaryDisplay        *AppDisplay        `json:"primary_display"`
+	Display               *AppDisplay        `json:"display"`
+	PreviewVisibleSinceMS int64              `json:"preview_visible_since_ms,omitzero"`
+	PreviewFrameMS        int64              `json:"preview_frame_ms,omitzero"`
+	DisplayLost           *AppDisplayLost    `json:"display_lost,omitempty"`
+	CommandResults        []AppCommandResult `json:"command_results"`
+	StopPending           *AppStopPending    `json:"stop_pending"`
 	// MessageAcks releases messages the App has durably stored. Unknown or
 	// already released ids are ignored.
 	MessageAcks []string `json:"message_acks"`
@@ -1941,6 +1943,29 @@ type AppStopAck struct {
 	State string `json:"state"` // accepted / duplicate
 }
 
+// PreviewContent is a display-scoped snapshot. Both times use Android boot
+// milliseconds. EmptyAtMS survives a later present or unknown snapshot.
+type PreviewContent struct {
+	DisplayID         int    `json:"display_id"`
+	DisplayGeneration string `json:"display_generation"`
+	Seq               int64  `json:"seq"`
+	State             string `json:"state"`
+	SampledAtMS       int64  `json:"sampled_at_ms"`
+	EmptyAtMS         int64  `json:"empty_at_ms"`
+}
+
+func (p PreviewContent) MarshalJSONTo(enc *jsontext.Encoder) error {
+	if p.DisplayID <= 0 || p.DisplayID > 1<<31-1 || !validPreviewHudUUID(p.DisplayGeneration) ||
+		p.Seq <= 0 || p.SampledAtMS < 0 || p.EmptyAtMS < 0 ||
+		(p.State != "unknown" && p.State != "present" && p.State != "empty") ||
+		(p.State != "unknown" && p.SampledAtMS == 0) ||
+		(p.State == "empty" && p.SampledAtMS > p.EmptyAtMS) {
+		return errors.New("invalid preview_content")
+	}
+	type wire PreviewContent
+	return MarshalJSONTo(enc, wire(p))
+}
+
 // AppSyncResponse is the control heartbeat response.
 type AppSyncResponse struct {
 	ContractVersion   string            `json:"contract_version"`
@@ -1949,6 +1974,7 @@ type AppSyncResponse struct {
 	Commands          []AppCommand      `json:"commands"`
 	Messages          []AppMessage      `json:"messages"`
 	PreviewHUD        []PreviewHudEvent `json:"preview_hud"`
+	PreviewContent    *PreviewContent   `json:"preview_content,omitempty"`
 	Stop              *AppStopAck       `json:"stop,omitempty"`
 }
 
@@ -2015,6 +2041,14 @@ func (r AppSyncResponse) MarshalJSONTo(enc *jsontext.Encoder) error {
 	}
 	if err := enc.WriteToken(jsontext.EndArray); err != nil {
 		return err
+	}
+	if r.PreviewContent != nil {
+		if err := writeName(enc, "preview_content"); err != nil {
+			return err
+		}
+		if err := r.PreviewContent.MarshalJSONTo(enc); err != nil {
+			return err
+		}
 	}
 	if r.Stop != nil {
 		if err := writeName(enc, "stop"); err != nil {

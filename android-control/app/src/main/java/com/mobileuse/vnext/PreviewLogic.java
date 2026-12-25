@@ -10,6 +10,33 @@ package com.mobileuse.vnext;
  * 界面代码只消费这里的判定结果，不复制第二份阈值、比例公式或轮转规则。
  */
 final class PreviewLogic {
+    enum StandbyLayout { DETAILED, STACK, ROW, TITLE }
+
+    /** Sizes include scaled text measurements. Keep the bottom-right 22dp grip unobstructed. */
+    static StandbyLayout standbyLayout(boolean compact, float width, float height,
+            float titleWidth, float lineHeight) {
+        if (!compact) {
+            if (height > 115 + lineHeight * 2) return StandbyLayout.DETAILED;
+            return height >= lineHeight + 50 ? StandbyLayout.STACK : StandbyLayout.TITLE;
+        }
+        if (height >= 86 + lineHeight) return StandbyLayout.STACK;
+        return width >= titleWidth + 58 ? StandbyLayout.ROW : StandbyLayout.TITLE;
+    }
+
+    static boolean pulseCursor(boolean empty, boolean visible, boolean interactive,
+            boolean animatorsEnabled) {
+        return empty && visible && interactive && animatorsEnabled;
+    }
+
+    static final long CURSOR_STEP_MS = 125;
+    private static final long CURSOR_PERIOD_MS = 2_500;
+
+    /** Sample by elapsed time so a delayed callback skips missed steps instead of catching up. */
+    static float cursorAlpha(long elapsedMs) {
+        double phase = (elapsedMs % CURSOR_PERIOD_MS) * (2 * Math.PI / CURSOR_PERIOD_MS);
+        return (float) (.63 + .37 * Math.cos(phase));
+    }
+
     /** 自由缩放与所有宽度钳位的下限（dp）。 */
     static final int MIN_WIDTH_DP = 96;
     /** 自由缩放与所有宽度钳位的上限（dp）。 */

@@ -37,7 +37,7 @@ flowchart TB
         ENG --> AND
     end
 
-    ICLI -->|HTTP + Bearer + Contract 67| HTTP
+    ICLI -->|HTTP + Bearer + Contract 68| HTTP
     UI <-->|/v1/control/sync & stop| HTTP
     App -.->|监督 stdin/stdout 回执| MCP
     App -.->|监督 & 桥接 Shizuku| SVC
@@ -50,6 +50,9 @@ flowchart TB
 - **纯算法与纯数据分离**：`internal/device` 仅放原始事实类型（零 I/O、零运行状态）；`internal/observation` 与 `internal/imaging` 为纯函数包（含分镜拼图编码），不接触会话、账本与设备；`internal/treetext` 为引擎与 MCP 共用的 `tree v8` 文本编码器；`internal/android` 仅做有界设备 I/O。
 - **适配层隔离**：`internal/mcp` 仅依赖 `protocol`、`treetext`、`client` 与 `eventlog`，不访问 `engine`/`android`/`store`；`server/discover` 与兼容 `initialize` 发布同一份英文 Server Instructions，`tools/list` 发布工具描述及输入 Schema。同一 `/mcp` 入口按协议与 `Mcp-Session-Id` 分流为 `2026-07-28` 无会话通道与 `2025-11-25`/`2025-06-18` 内存有会话通道，旧会话默认空闲 `2 小时` 回收且不写入账本，不承载设备会话、租约、`O/P` 或输入授权权威。
 - **存储与日志分离**：`internal/store` 分别维护 `recovery-ledger.json`（只含归属与资源证据）与 `messages.json`（只含待投递消息正文）；`device-service` 与 `device-mcp` 共用 `internal/eventlog`（有界 1024 条，仅收白名单字段，单行 JSONL），队列满丢弃计数，绝不阻塞 STOP。
+- **预览内容状态**。引擎仅在虚拟屏观察提交时复用原始前台、窗口和采样区间。明确有前台应用时记录 `present`。仅当前台为 `none`、原始数据为合成单根且同屏窗口表已知为空，无溢出、畸形或冲突时确认 `empty`。证据不足或采样已满 2 秒记为 `unknown`。复用等待终帧不刷新采样时间。
+- **空闲复核**。预览可见报告在 1 秒内、屏幕交互且未锁定、会话与显示有效、普通工作及其队列、预留、恢复和清理均空闲时，引擎可独立读取前台。下次起点至少晚于最近明确观察的采样起点和上次发起时刻各 2 秒。仅在连续两次明确无前台时确认空屏，两次间隔 120 ms，每读最多 150 ms，整轮最多 420 ms。稳定空屏无新源帧时暂停，重新可见或与采样区间交叠的帧需复核。普通工作、STOP、失去资格立即取消并使迟到结果失效，无需等待物理读取。复核不占普通工作位，不发布观察、不续租、不产生 P。
+- **显示与输出隔离**。全屏和小窗共享[预览内容状态](control-protocol.md#预览画布的内容状态)。本地不透明画面盖住纹理与 HUD。空屏边界推进时丢弃旧输出，只有同代、晚于边界的源帧完成交换并收到对应纹理更新后才可揭开。待命视图不写虚拟屏，也不以像素、帧率或静止时长推断应用退出。
 - **只读预览动作 HUD 边界**：控制 App 的 `PreviewHudView` 是叠放于虚拟屏预览 `TextureView` 同级上方的纯本地非交互透明绘制层（`onTouchEvent` 恒返回 `false`），直接订阅 `ControlApplication` 持有的 `PreviewHudTracker` 单例。该轨迹仅经 `POST /v1/control/sync` 响应顶层 `preview_hud` 下发，在编译期与 `ControlState`、`ControlView`、`UiSnapshot` 及摘要/复制路径隔离，不写入虚拟屏 `Surface`，不触碰截图、节点树或视觉变化采样。
 - **进程锁与单实例**：`device-service` 启动时在固定运行目录取得 `flock` 进程锁后才加载账本与接触设备；抢锁失败以退出码 `3` 退出。
 
@@ -62,7 +65,8 @@ flowchart TB
 4. **失联与模式切换**：旧通道断开立即封闭派发并撤销活动/启动中的会话，原回执按各自证据结算；u2 包装进程监视启动时的 Shizuku 服务器身份，变更时主动退出释放原 UiAutomation。STOP 继续独立经 App worker 与 `/v1/control/stop` 送达。
 5. **受控命令唤醒与高频只读采集**：`ShizukuUserService` 通过阻塞 `process.waitFor()` 与 `CountDownLatch` 配合有界线程池执行受管命令与管道流传输；对精确匹配的 5 条高频只读命令（`dumpsys display`、`dumpsys SurfaceFlinger --display-id`、`dumpsys activity activities`、`dumpsys activity recents`、`dumpsys window displays`），先经独立线程池与限流内部管道直读 `IBinder.dump`（保持 8 MiB 输出上限与原超时预算），仅在服务不可解析、池满拒绝或 0 字节写出前失败且仍有剩余预算时回退子进程路径。对白名单内的结构化 `input` 命令（`input -d <id> tap|swipe|keyevent|keycombination ...`），复用同一 `parseInput` 校验后经独立的 `mu04-binder-input` 有界线程池直调 `"input"` 系统服务的 `IBinder.shellCommand`：同步 `invoke` 返回与异步 `ResultReceiver` 退出码同时到达才按 POSIX 低 8 位结算；仅在服务或反射方法不可用、`/dev/null` 打开失败、线程池拒绝等确定未跨过远程调用边界的失败且仍有剩余预算时回退子进程，跨过边界后的失败、超时与中断绝不回退。`wm size`/`wm density`、`am stack list`、`cmd package resolve-activity` 与写操作 `am start -W`/`am task focus`/`am stack remove`/`am display move-stack` 复用同一已校验 argv，经 `"window"`/`"activity"`/`"package"` 服务的 `IBinder.shellCommand` 执行；只读命令在零字节写出前可回退，写操作一经跨过远程边界即按 `RESULT_UNKNOWN` 结算。`cat /proc/sys/kernel/random/boot_id` 与 4 条固定 `getprop` 在进程内直读，读取失败或空值才回退。取执行身份时的回执能力自检在同代次已验证时复用 `capability`（显式 `VerifyReceiptCapability` 仍每次重验），同代次迟到或失效的回执不提交成功。`internal/android` 的 `Capture` 并行发起按目标屏的 `GET /hierarchy?display=<id>&compressed=0&max_depth=50` 原始 UTF-8 XML 读取（无代理 HTTP/1.1 Keep-Alive 连接池）与 Shizuku 前台查询；仅当端点返回 `404`（旧包装进程）且总预算仍有余量时，用同一截止与同一端点快照回退 `dumpWindowHierarchy`，其余状态、重定向、取消与传输失败都不回退。层级读取或虚拟屏控制 UI 隔离检查失败时立即取消前台查询并返回错误，前台不可读时降级为 `unknown`。
 
-   `ShizukuU2Main` 提供 `/ping`、`/hierarchy` 与 `/jsonrpc/0`，其中 `/hierarchy` 与 `/jsonrpc/0` 复用同一 `UiAutomation` 连接：`/hierarchy` 只序列化目标显示（SDK 30+ 先取活跃根并按其窗口归属筛选，再取该屏窗口列表；窗口列表不可用时不伪造空屏），帧内缓存 `windowId` 的显示与边界元数据以避免逐节点 `getWindow()`，帧末同时回收全部窗口对象。连接循环使用有界守护线程池与 HTTP/1.1 Keep-Alive：首请求共用 15 秒绝对读截止，已认证复用连接等待下一首字节最多 30 秒，`GET` 携带请求体即拒回 `400` 并关闭，非 200 响应一律关闭。
+   `ShizukuU2Main` 提供 `/ping`、`/hierarchy`、`/windows`、`/jsonrpc/0` 与 `/preview-foreground`，其中 `/hierarchy` 与 `/jsonrpc/0` 复用同一 `UiAutomation` 连接：`/hierarchy` 只序列化目标显示（SDK 30+ 先取活跃根并按其窗口归属筛选，再取该屏窗口列表；窗口列表不可用时不伪造空屏），帧内缓存 `windowId` 的显示与边界元数据以避免逐节点 `getWindow()`，帧末同时回收全部窗口对象。连接循环使用有界守护线程池与 HTTP/1.1 Keep-Alive：首请求共用 15 秒绝对读截止，已认证复用连接等待下一首字节最多 30 秒，`GET` 携带请求体即拒回 `400` 并关闭，非 200 响应一律关闭。
+   预览复核使用现有认证回环端点的独立短连接 `GET /preview-foreground?display=<正整数>&until_ms=<绝对截止>`。截止采用同机开机后单调毫秒。接入与处理共容纳 8 个普通连接和 1 个预览连接，首请求认证后分流。预览不复用连接，不重试或启动 u2。专用单线程直接调用 Activity 服务的固定 `activities` Binder dump，通过管道流式筛取目标显示，上限 8 MiB。此路径不调用 UiAutomation 或串行命令，不启动备选子进程。只有完整读完、唯一目标段可判定且无已恢复活动或可见任务时才返回 `none`。有明确前台返回 `present`，超时、断开、异常或矛盾按 `unknown` 处理。物理读取尚未结束时不并发重派。
    层级 XML 为每个节点输出源自 `AccessibilityNodeInfo.isEditable()` 的 `editable` 属性。
    Go 解析层优先采信该属性，显式 `false` 或非法值均判为不可编辑，仅在属性缺席时按 `EditText` 类名后缀回退。
 
@@ -394,7 +398,7 @@ flowchart LR
 
 ### 发布
 
-版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.92.0` / 契约 `67` / versionCode `98`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹，手机清单的 `mcp` 字段固定记录 SDK 版本、最新协议 `2026-07-28` 与有序 `supported_protocols=["2026-07-28","2025-11-25","2025-06-18"]`。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物，手机清单核验同时强制比对 `mcp` 字段。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。
+版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.93.0` / 契约 `68` / versionCode `99`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹，手机清单的 `mcp` 字段固定记录 SDK 版本、最新协议 `2026-07-28` 与有序 `supported_protocols=["2026-07-28","2025-11-25","2025-06-18"]`。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物，手机清单核验同时强制比对 `mcp` 字段。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。
 
 ## 维护采证隔离
 

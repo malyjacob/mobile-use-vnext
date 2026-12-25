@@ -59,6 +59,7 @@ func (e *Engine) releaseReadPositionLocked(work *workState) {
 	}
 	e.work = nil
 	e.notifyReadLocked()
+	e.schedulePreviewLocked()
 }
 
 func readStopped() *protocol.APIError {
@@ -195,6 +196,7 @@ func (e *Engine) awaitReadLocked(ctx context.Context, op *operationState, sessio
 				e.withdrawReadLocked(q.wait[i], err)
 			}
 		}
+		e.preemptPreviewLocked()
 		if e.work == nil && !q.busy() {
 			q.direct = t
 		} else {

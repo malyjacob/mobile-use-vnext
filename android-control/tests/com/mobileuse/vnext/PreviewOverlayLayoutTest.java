@@ -12,7 +12,7 @@ import org.w3c.dom.Node;
 
 /**
  * Structural guard for the floating preview header, dual-layout {@code PreviewHudView} z-order,
- * {@code VirtualDisplayPreviewActivity.replaceCanvas()} index preservation, and zero-leak checks
+ * {@code PreviewCanvas.replaceCanvas()} index preservation, and zero-leak checks
  * on {@code ControlState} / {@code UiSnapshotCodec}.
  */
 public final class PreviewOverlayLayoutTest {
@@ -24,6 +24,7 @@ public final class PreviewOverlayLayoutTest {
         checkOverlayHeaderAndHudZOrder(res);
         checkActivityHudZOrder(res);
         checkReplaceCanvasPreservesIndex(res);
+        checkStandbyDelivery(res);
         checkZeroHudLeakInControlStateAndUiSnapshot(res);
         System.out.println("PreviewOverlayLayoutTest passed");
     }
@@ -60,8 +61,10 @@ public final class PreviewOverlayLayoutTest {
         int hudIdx = elementIndex(frame, hud);
         int hintIdx = elementIndex(frame, sizeHint);
         int handleIdx = elementIndex(frame, resizeHandle);
-        check(canvasIdx >= 0 && canvasIdx < hudIdx && hudIdx < hintIdx && hudIdx < handleIdx,
-                "overlay z-order must be canvas < hud < size_hint & resize_handle");
+        int standbyIdx = checkStandby(layout, frame, "preview_standby");
+        check(canvasIdx >= 0 && canvasIdx < hudIdx && hudIdx < standbyIdx
+                && standbyIdx < hintIdx && standbyIdx < handleIdx,
+                "overlay z-order must be canvas < hud < standby < size_hint & resize_handle");
         check("false".equals(hud.getAttributeNS(ANDROID, "clickable"))
                 && "false".equals(hud.getAttributeNS(ANDROID, "focusable"))
                 && "no".equals(hud.getAttributeNS(ANDROID, "importantForAccessibility")),
@@ -81,16 +84,44 @@ public final class PreviewOverlayLayoutTest {
                 "preview_activity_hud_view uses PreviewHudView");
         int canvasIdx = elementIndex(frame, canvas);
         int hudIdx = elementIndex(frame, hud);
-        check(canvasIdx >= 0 && canvasIdx < hudIdx,
-                "activity z-order must place hud above TextureView");
+        int standbyIdx = checkStandby(layout, frame, "preview_activity_standby");
+        check(canvasIdx >= 0 && canvasIdx < hudIdx && hudIdx < standbyIdx,
+                "activity z-order must place hud and standby above TextureView");
         check("false".equals(hud.getAttributeNS(ANDROID, "clickable"))
                 && "false".equals(hud.getAttributeNS(ANDROID, "focusable"))
                 && "no".equals(hud.getAttributeNS(ANDROID, "importantForAccessibility")),
                 "activity hud must be non-interactive and excluded from accessibility");
     }
 
+    private static int checkStandby(Document layout, Element frame, String id) {
+        Element cover = byId(layout, id);
+        check(cover != null && cover.getParentNode() == frame, id + " must be inside the canvas");
+        check("com.mobileuse.vnext.PreviewStandbyView".equals(cover.getTagName())
+                && "match_parent".equals(cover.getAttributeNS(ANDROID, "layout_width"))
+                && "match_parent".equals(cover.getAttributeNS(ANDROID, "layout_height"))
+                && !cover.hasAttributeNS(ANDROID, "visibility")
+                && "false".equals(cover.getAttributeNS(ANDROID, "clickable"))
+                && "false".equals(cover.getAttributeNS(ANDROID, "focusable")),
+                "standby starts visible, covers canvas, and accepts no touches");
+        return elementIndex(frame, cover);
+    }
+
+    private static void checkStandbyDelivery(File res) throws IOException {
+        File source = new File(res, "../java/com/mobileuse/vnext");
+        String canvas = readUtf8(new File(source, "PreviewCanvas.java"));
+        String refresh = canvas.substring(canvas.indexOf("private void refresh()"),
+                canvas.indexOf("private void replaceCanvas("));
+        check(refresh.indexOf("standby.show(") == refresh.lastIndexOf("standby.show(")
+                        && refresh.contains("standby.show(stage,"),
+                "a new empty watermark must not interpose preparing and replay the entry animation");
+        String cover = readUtf8(new File(source, "PreviewStandbyView.java"));
+        check(!cover.contains("ObjectAnimator") && !cover.contains("ValueAnimator.INFINITE")
+                        && cover.contains("postDelayed(") && cover.contains("removeCallbacks("),
+                "standby cursor must use a cancellable timer instead of display-rate animation");
+    }
+
     private static void checkReplaceCanvasPreservesIndex(File res) throws IOException {
-        File javaFile = new File(res, "../java/com/mobileuse/vnext/VirtualDisplayPreviewActivity.java");
+        File javaFile = new File(res, "../java/com/mobileuse/vnext/PreviewCanvas.java");
         String source = readUtf8(javaFile);
         int start = source.indexOf("private void replaceCanvas(");
         check(start >= 0, "replaceCanvas method exists");
@@ -110,6 +141,8 @@ public final class PreviewOverlayLayoutTest {
             String source = readUtf8(file).toLowerCase();
             check(!source.contains("preview_hud") && !source.contains("previewhud"),
                     name + " must not reference preview_hud or PreviewHud");
+            check(!source.contains("preview_content") && !source.contains("previewcontent"),
+                    name + " must not reference preview content");
         }
         UiSnapshotCodec.Input input = new UiSnapshotCodec.Input();
         input.appVersion = "0.86.0";

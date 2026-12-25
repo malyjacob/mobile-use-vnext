@@ -5,10 +5,18 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Host-JVM tests of the production HTTP/1.1 connection loop. No Android type is
@@ -29,6 +37,23 @@ public final class ShizukuU2HttpTest {
         honorsHttp10AndExplicitClose();
         servesHierarchyResponseBytes();
         usesAcceptAnchoredFirstDeadline();
+        servesOneShotPreview();
+        rejectsUnsafePreview();
+        previewParser();
+        busyPhysicalWorkerDoesNotQueue();
+        eightOrdinaryConnectionsWhilePreviewBlocked();
+    }
+
+    private static final String PREVIEW = "GET /preview-foreground?display=35&until_ms=5150 HTTP/1.1\r\n";
+
+    private static void servesOneShotPreview() throws Exception {
+        String request = PREVIEW + AUTH + "\r\n";
+        ScriptedConnection connection = new ScriptedConnection(
+                new ByteArrayInputStream(request.getBytes(StandardCharsets.US_ASCII)));
+        new ShizukuU2Http(TOKEN, new FixedClock(), new PongHandler()).serve(connection);
+        Response response = parseResponses(connection.output.toByteArray()).get(0);
+        check(response.status == 200 && "none".equals(response.body)
+                && "close".equals(response.header("connection")), "one-shot preview status " + response.status);
     }
 
     private static void reusesAuthenticatedConnectionAndResetsDeadline() throws Exception {
@@ -169,6 +194,202 @@ public final class ShizukuU2HttpTest {
                 "accept-anchored request still succeeds");
     }
 
+    private static ScriptedConnection script(String data) {
+        return new ScriptedConnection(new ByteArrayInputStream(data.getBytes(StandardCharsets.US_ASCII)));
+    }
+
+    private static int lastStatus(ShizukuU2Http http, String raw) throws Exception {
+        ScriptedConnection connection = script(raw);
+        http.serve(connection);
+        List<Response> responses = parseResponses(connection.output.toByteArray());
+        return responses.get(responses.size() - 1).status;
+    }
+
+    private static void rejectsUnsafePreview() throws Exception {
+        ShizukuU2Http http = new ShizukuU2Http(TOKEN, new FixedClock(), new PongHandler());
+        check(lastStatus(http, PREVIEW + "\r\n") == 401, "missing preview auth");
+        check(lastStatus(http, PREVIEW + "Authorization: Bearer invalid\r\n\r\n") == 401, "bad auth");
+        check(lastStatus(http, PREVIEW.replace("GET", "POST") + AUTH + "\r\n") == 405, "POST");
+        for (String extra : new String[] {"Content-Length: 1\r\n\r\nx",
+                "Transfer-Encoding: chunked\r\n\r\n0\r\n\r\n", "\r\nx"}) {
+            check(lastStatus(http, PREVIEW + AUTH + extra) == 400, "forbidden body");
+        }
+        String valid = PREVIEW + AUTH + "\r\n";
+        check(lastStatus(http, "GET /ping HTTP/1.1\r\n" + AUTH + "\r\n" + valid) == 400,
+                "ordinary connection became preview");
+        for (String fields : new String[] {"", "display=35", "until_ms=5150",
+                "display=35&display=35", "until_ms=5150&until_ms=5150",
+                "display=0&until_ms=5150", "display=&until_ms=5150", "display=-1&until_ms=5150",
+                "display=035&until_ms=5150", "display=+35&until_ms=5150", "display=%33&until_ms=5150",
+                "display=2147483648&until_ms=5150", "display=35&until_ms=",
+                "display=35&until_ms=05150", "display=35&until_ms=5000", "display=35&until_ms=4999",
+                "display=35&until_ms=5151", "display=35&until_ms=9223372036854775808",
+                "display=35&until_ms=5150&", "display=35&until_ms=5150&display=35",
+                "display=35&until_ms=5150&command=bad", "unknown=35&until_ms=5150"}) {
+            check(lastStatus(http, valid.replace("display=35&until_ms=5150", fields)) == 400,
+                    "bad preview parameters: " + fields);
+        }
+        check(lastStatus(http, valid.replace("display=35&until_ms=5150", "until_ms=5150&display=35"))
+                == 200, "order of fields");
+        ScriptedConnection delayed = script(valid);
+        http.serve(delayed, 19999L);
+        check(parseResponses(delayed.output.toByteArray()).get(0).status == 400,
+                "accepted socket age was ignored");
+        for (boolean late : new boolean[] {true, false}) {
+            long[] now = {5000L};
+            ScriptedConnection connection = new ScriptedConnection(
+                    new ByteArrayInputStream(valid.getBytes(StandardCharsets.US_ASCII))) {
+                @Override public String previewForeground(PreviewForeground.Query query) {
+                    if (late) now[0] = query.until;
+                    return late ? "none" : "not an enum";
+                }
+            };
+            new ShizukuU2Http(TOKEN, () -> now[0], new PongHandler()).serve(connection);
+            Response result = parseResponses(connection.output.toByteArray()).get(0);
+            check("unknown".equals(result.body), "late or unsafe response escaped");
+        }
+    }
+
+    private static void previewParser() throws Exception {
+        byte[] shared = Files.readAllBytes(Paths.get(System.getProperty("preview.fixture")));
+        for (int id : new int[] {35, 43, 51, 61, 77}) {
+            PreviewForeground.Parser parser = new PreviewForeground.Parser(id);
+            for (byte b : shared) check(parser.accept(new byte[] {b}, 1), "shared fixture");
+            String want = id == 77 ? "unknown" : id == 35 || id == 43 ? "present" : "none";
+            check(want.equals(parser.finish(true)), "shared fixture display " + id);
+        }
+        String header = "Display #35 (activities from top to bottom):\n";
+        String resumed = "    topResumedActivity=ActivityRecord{cc u0 com.example.calc/.Main t12}\n";
+        String task = "  * Task{aa #12 type=standard A=10012:com.example.calc U=0 visible=true}\n";
+        check("none".equals(parse(header, true)), "complete empty target");
+        check("present".equals(parse(header + resumed, true)), "resumed activity");
+        check("unknown".equals(parse(header, false)), "incomplete Binder");
+        check("unknown".equals(parse(header + task, false)), "partial positive evidence");
+        String other = "Display #36 (activities from top to bottom):\n";
+        for (String kind : new String[] {"VendorTask", "TaskRecord"}) {
+            String record = kind + "{aa #12 A=10012:com.example U=0 visible=true}\n";
+            check("unknown".equals(parse(header + "  " + record, true)), kind + " without bullet");
+            check("none".equals(parse(header + other + "  " + record, true)), kind + " on another display");
+            check("none".equals(parse(header + "    mLastTask=" + record, true)), kind + " field reference");
+        }
+        check("none".equals(parse(header + "    WindowState{visible=true}\n", true)),
+                "unrelated visible child");
+        for (String malformed : new String[] {
+                header, "incomplete", "Permission Denial: denied\n", "java.lang.SecurityException\n",
+                "Permission denied\n", "  * VendorTask{bad visible=true}\n",
+                "  * topResumedActivity=unreadable\n", "  * TaskRecord{vendor visible=true}\n",
+                "  * Task{aa #12 visible=false visible=unknown}\n",
+                task + task.replace("true", "false"), "  * Task{hidden #12 visible=false} extra\n",
+                "Exception occurred while dumping\n", "  * Task{vendor visible=true}\n",
+                "  * Task{vendor visible=false}\n", "  * Task{aa #12 visible=true}\n",
+                task.replace("true", "maybe"), task.replace("true", "true visible=false"),
+                task.replace("}", ""), task.replace("  * ", "    * "), task.replace("#12", "#999999999999"),
+                resumed.replace("t12", "t?"), resumed + resumed, resumed.replace(".Main", "--"),
+                task + resumed.replace("t12", "t23"), task.replace("true", "false") + resumed}) {
+            check("unknown".equals(parse(header + malformed, true)), "ambiguous display evidence");
+        }
+        PreviewForeground.Parser max = new PreviewForeground.Parser(35);
+        byte[] chunk = new byte[8192];
+        Arrays.fill(chunk, (byte) ' ');
+        chunk[chunk.length - 1] = '\n';
+        byte[] prefix = header.getBytes(StandardCharsets.US_ASCII);
+        System.arraycopy(prefix, 0, chunk, 0, prefix.length);
+        check(max.accept(chunk, chunk.length), "first chunk");
+        Arrays.fill(chunk, 0, prefix.length, (byte) ' ');
+        for (int i = chunk.length; i < 8 << 20; i += chunk.length) {
+            check(max.accept(chunk, chunk.length), "premature size rejection");
+        }
+        check("none".equals(max.finish(true)), "8 MiB limit inclusive");
+        check(!max.accept(chunk, 1) && "unknown".equals(max.finish(true)), "size overflow");
+    }
+
+    private static String parse(String raw, boolean completed) {
+        PreviewForeground.Parser parser = new PreviewForeground.Parser(35);
+        byte[] bytes = raw.getBytes(StandardCharsets.US_ASCII);
+        parser.accept(bytes, bytes.length);
+        return parser.finish(completed);
+    }
+
+    private static void waitFor(CountDownLatch latch) {
+        try {
+            check(latch.await(5, TimeUnit.SECONDS), "barrier timeout");
+        } catch (InterruptedException interrupted) {
+            throw new AssertionError(interrupted);
+        }
+    }
+
+    private static void busyPhysicalWorkerDoesNotQueue() {
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch returned = new CountDownLatch(1);
+        try {
+            check(PreviewForeground.dispatch(() -> {
+                started.countDown();
+                waitFor(release);
+                returned.countDown();
+            }), "physical worker unavailable");
+            waitFor(started);
+            check(!PreviewForeground.dispatch(() -> { }), "stuck Binder acquired a second task");
+        } finally {
+            release.countDown();
+        }
+        waitFor(returned);
+    }
+
+    /** Exercise both the accept bound and the actual production worker pool on loopback. */
+    private static void eightOrdinaryConnectionsWhilePreviewBlocked() throws Exception {
+        CountDownLatch previewStarted = new CountDownLatch(1);
+        CountDownLatch finishPreview = new CountDownLatch(1);
+        CountDownLatch allOrdinary = new CountDownLatch(8);
+        CountDownLatch finishOrdinary = new CountDownLatch(1);
+        ShizukuU2Http http = new ShizukuU2Http(TOKEN, new FixedClock(), request -> {
+            allOrdinary.countDown();
+            waitFor(finishOrdinary);
+            return ShizukuU2Http.Response.text(200, "OK", "pong");
+        });
+        ShizukuU2Http.PreviewReader reader = (socket, query) -> {
+            previewStarted.countDown();
+            waitFor(finishPreview);
+            return "present";
+        };
+        List<Socket> peers = new ArrayList<>();
+        try (ServerSocket listener = new ServerSocket(0, 12, InetAddress.getByName("127.0.0.1"))) {
+            String ordinary = "GET /ping HTTP/1.1\r\n" + AUTH + "Connection: close\r\n\r\n";
+            String probe = PREVIEW + AUTH + "\r\n";
+            for (int i = 0; i <= 8; i++) {
+                Socket peer = new Socket(listener.getInetAddress(), listener.getLocalPort());
+                peers.add(peer);
+                peer.setSoTimeout(5000);
+                http.accept(listener.accept(), reader);
+                peer.getOutputStream().write((i == 0 ? probe : ordinary).getBytes(StandardCharsets.US_ASCII));
+                if (i == 0) {
+                    waitFor(previewStarted);
+                    check(lastStatus(http, probe) == 503, "second preview admitted");
+                }
+            }
+            waitFor(allOrdinary);
+            check(lastStatus(http, ordinary) == 503, "ninth ordinary connection admitted");
+            finishOrdinary.countDown();
+            for (int i = 1; i <= 8; i++) {
+                check("pong".equals(networkResponse(peers.get(i)).body), "ordinary connection " + i);
+            }
+            finishPreview.countDown();
+            check("present".equals(networkResponse(peers.get(0)).body), "preview reply");
+        } finally {
+            finishOrdinary.countDown();
+            finishPreview.countDown();
+            for (Socket socket : peers) socket.close();
+        }
+    }
+
+    private static Response networkResponse(Socket socket) throws IOException {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        InputStream input = socket.getInputStream();
+        int b;
+        while ((b = input.read()) != -1) bytes.write(b);
+        return parseResponses(bytes.toByteArray()).get(0);
+    }
+
     // ------------------------------------------------------------- fixtures
 
     private static final class FixedClock implements ShizukuU2Http.Clock {
@@ -185,7 +406,7 @@ public final class ShizukuU2HttpTest {
         }
     }
 
-    private static final class ScriptedConnection implements ShizukuU2Http.Connection {
+    private static class ScriptedConnection implements ShizukuU2Http.Connection {
         private final InputStream input;
         final ByteArrayOutputStream output = new ByteArrayOutputStream();
         final List<Integer> timeouts = new ArrayList<Integer>();
@@ -207,6 +428,12 @@ public final class ShizukuU2HttpTest {
         @Override
         public void setReadTimeout(int millis) {
             timeouts.add(millis);
+        }
+
+        @Override
+        public String previewForeground(PreviewForeground.Query query) {
+            check(query.display == 35 && query.until == 5150, "preview binding");
+            return "none";
         }
 
         int countTimeouts(int value) {

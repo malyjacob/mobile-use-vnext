@@ -178,6 +178,7 @@ func (e *Engine) SyncApp(ctx context.Context, req *protocol.AppSyncRequest) (*pr
 	commands := e.pendingCommandsLocked(now)
 	messages := e.deliveryMessagesLocked()
 	previewHUD := e.previewHudSnapshotLocked(now)
+	previewContent := e.syncPreviewLocked(req)
 	response := &protocol.AppSyncResponse{
 		ContractVersion:   protocol.ContractVersion,
 		ServiceInstanceID: e.cfg.ServiceInstanceID,
@@ -185,6 +186,7 @@ func (e *Engine) SyncApp(ctx context.Context, req *protocol.AppSyncRequest) (*pr
 		Commands:          commands,
 		Messages:          messages,
 		PreviewHUD:        previewHUD,
+		PreviewContent:    previewContent,
 	}
 	if req.StopPending != nil && e.stopBoundary != nil &&
 		e.stopBoundary.AppInstanceID == req.AppInstanceID &&
@@ -251,6 +253,9 @@ func (e *Engine) applyAppDisplayGeometryLocked(req *protocol.AppSyncRequest) {
 	session.lastAppGeometry = *reported
 	if e.work == nil {
 		changed := !sameScreenGeometry(session.Display, *reported)
+		if changed {
+			e.preemptPreviewLocked()
+		}
 		session.Display.Width = reported.Width
 		session.Display.Height = reported.Height
 		session.Display.Rotation = reported.Rotation

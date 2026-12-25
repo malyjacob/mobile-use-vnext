@@ -401,6 +401,8 @@ type Engine struct {
 	evidenceGeneration uint64
 	scheduleSeq        uint64
 	readFIFO           readQueue
+	preview            previewState
+	previewProbe       *previewProbe
 	cfg                Config
 	log                *eventlog.Logger
 	dev                Device
@@ -1220,6 +1222,8 @@ func (e *Engine) revokeSessionLocked(reason string, now time.Time) *sessionState
 	if session == nil || session.State == SessionEnded {
 		return session
 	}
+	e.preemptPreviewLocked()
+	e.preview = previewState{}
 	session.State = SessionEnded
 	session.hudEvents = nil
 	e.cancelReadsLocked(session, nil)

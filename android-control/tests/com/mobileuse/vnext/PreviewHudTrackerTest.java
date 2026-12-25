@@ -17,6 +17,7 @@ public final class PreviewHudTrackerTest {
 
     public static void main(String[] args) {
         testDedupAndInPlaceEvolution();
+        testStandbyConsumesHiddenEvents();
         testSpatialAndKeyLimits();
         testFadeTimingsAndHasActiveItems();
         testClearOnStopStaleModeAndGeneration();
@@ -24,6 +25,22 @@ public final class PreviewHudTrackerTest {
         testServiceInstanceSwitchResetsWatermarks();
         testWatermarkCap64();
         System.out.println("PreviewHudTrackerTest passed");
+    }
+
+    private static void testStandbyConsumesHiddenEvents() {
+        PreviewHudTracker tracker = new PreviewHudTracker();
+        PreviewHudWireRules.PreviewHudEvent first = tap(1, 1, GEN_1, 1080, 2400, 0, "aim");
+        PreviewHudWireRules.PreviewHudEvent hidden = tap(2, 1, GEN_1, 1080, 2400, 0, "aim");
+        tracker.update(SVC_A, true, false, "virtual", GEN_1, 1080, 2400, 0,
+                Collections.singletonList(first), 1000L, true);
+        tracker.clearActive();
+        int[] redraws = {0};
+        tracker.addListener(() -> redraws[0]++);
+        tracker.update(SVC_A, true, false, "virtual", GEN_1, 1080, 2400, 0,
+                Arrays.asList(first, hidden), 1050L, false);
+        tracker.update(SVC_A, true, false, "virtual", GEN_1, 1080, 2400, 0,
+                Arrays.asList(first, hidden), 1100L, true);
+        check(redraws[0] == 0 && !tracker.hasActiveItems(1100L), "covered IDs never replay");
     }
 
     private static void testDedupAndInPlaceEvolution() {

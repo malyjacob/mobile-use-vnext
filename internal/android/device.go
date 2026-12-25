@@ -67,6 +67,9 @@ type Device struct {
 	client *http.Client
 	// testBase overrides the RPC base URL for httptest fixtures only.
 	testBase string
+	// The preview reader never waits for another reader or shares the RPC pool.
+	previewMu    sync.Mutex
+	previewClock func() int64 // injected boot clock in host tests
 
 	// shizukuMu publishes the one authenticated Shizuku connection. It is only
 	// held for bounded memory work: never across Bind, RPC or process I/O.
@@ -750,6 +753,10 @@ func (d *Device) capture(ctx context.Context, display device.Display, evidence b
 		return device.Capture{}, sidecar, errContextEnded
 	}
 	started := time.Now()
+	var previewStart, previewEnd int64
+	if display.ID > 0 {
+		previewStart = d.PreviewBootMS()
+	}
 	fgCtx, fgCancel := context.WithCancel(ctx)
 	defer fgCancel()
 	type fgResult struct {
@@ -781,7 +788,8 @@ func (d *Device) capture(ctx context.Context, display device.Display, evidence b
 		resolved = confirmed
 	}
 	nodes, root := frame.nodes, frame.root
-	if len(nodes) == 0 {
+	syntheticRoot := len(nodes) == 0
+	if syntheticRoot {
 		// A valid dump with no window on the target display is a legal empty
 		// screen. Publish one synthetic display root; never invent descendants.
 		node := displayRootNode(display.ID, resolved.Width, resolved.Height)
@@ -800,6 +808,9 @@ func (d *Device) capture(ctx context.Context, display device.Display, evidence b
 		return device.Capture{}, sidecar, newErr(CodeDisplayAbsent, "the control UI was captured on the virtual display", nil)
 	}
 	fg := <-fgCh
+	if display.ID > 0 {
+		previewEnd = d.PreviewBootMS()
+	}
 	foreground, ferr := fg.value, fg.err
 	if ferr != nil {
 		// Foreground is descriptive evidence; an unreadable source is unknown, not
@@ -807,15 +818,18 @@ func (d *Device) capture(ctx context.Context, display device.Display, evidence b
 		foreground = unknownForeground("foreground_unreadable")
 	}
 	capture := device.Capture{
-		Display:             resolved,
-		Nodes:               stampCapture(nodes),
-		Root:                root,
-		Foreground:          foreground,
-		DisplayEvidence:     frame.evidence,
-		Windows:             frame.windows,
-		WindowListKnown:     frame.windowKnown,
-		WindowListOverflow:  frame.windowFull,
-		WindowListMalformed: frame.windowMalformed,
+		PreviewStartMS:       previewStart,
+		PreviewEndMS:         previewEnd,
+		PreviewSyntheticRoot: syntheticRoot,
+		Display:              resolved,
+		Nodes:                stampCapture(nodes),
+		Root:                 root,
+		Foreground:           foreground,
+		DisplayEvidence:      frame.evidence,
+		Windows:              frame.windows,
+		WindowListKnown:      frame.windowKnown,
+		WindowListOverflow:   frame.windowFull,
+		WindowListMalformed:  frame.windowMalformed,
 		// CapturedAt is the start of the hierarchy read (T), not the end of
 		// the dumpsys/foreground work, so freshness and image pairing use the
 		// earliest actual source time.

@@ -7,19 +7,25 @@ import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Pure-Java HTTP/1.1 connection loop of the pinned uiautomator wrapper.
  *
  * <p>It owns framing, the constant-time Bearer check, request-body limits and
- * the Keep-Alive decision; the Android-specific server only adapts a socket and
- * supplies the hierarchy/JSON-RPC handlers. The loop accepts at most one
- * authenticated Keep-Alive connection for the fixed budget:
+ * the Keep-Alive decision. Android supplies the hierarchy/JSON-RPC handlers
+ * and the isolated preview reader. Ordinary Keep-Alive connections use
+ * the original fixed budget:
  * the first request shares one absolute 15 s read deadline from accept time,
  * a reused connection waits at most 30 s for its next first byte and then gets
  * a fresh 15 s deadline for that request.</p>
@@ -31,6 +37,17 @@ final class ShizukuU2Http {
     static final int MAX_RESPONSE_BYTES = 64 << 20;
     static final int KEEP_ALIVE_IDLE_TIMEOUT_MS = 30000;
     static final int SOCKET_TIMEOUT_MS = 15000;
+    private static final int ORDINARY = 8;
+    private static final int TOTAL = ORDINARY + 1;
+    private static final ThreadPoolExecutor HTTP_POOL = new ThreadPoolExecutor(
+            2, TOTAL, 30, TimeUnit.SECONDS, new SynchronousQueue<>(), task -> {
+                Thread worker = new Thread(task, "mu04-http-client");
+                worker.setDaemon(true);
+                return worker;
+            });
+    private final Semaphore slots = new Semaphore(TOTAL);
+    private final Semaphore ordinary = new Semaphore(ORDINARY);
+    private final Semaphore preview = new Semaphore(1);
 
     interface Clock {
         long elapsedMillis();
@@ -41,6 +58,11 @@ final class ShizukuU2Http {
         InputStream input() throws IOException;
         OutputStream output() throws IOException;
         void setReadTimeout(int millis) throws IOException;
+        String previewForeground(PreviewForeground.Query query);
+    }
+
+    interface PreviewReader {
+        String read(Socket peer, PreviewForeground.Query query);
     }
 
     /** One parsed, authenticated request. */
@@ -100,6 +122,42 @@ final class ShizukuU2Http {
         this.handler = handler;
     }
 
+    /** Takes ownership of a newly accepted socket. Never queues for a worker. */
+    void accept(Socket socket, PreviewReader reader) throws IOException {
+        long deadline = clock.elapsedMillis() + SOCKET_TIMEOUT_MS;
+        if (!slots.tryAcquire()) {
+            socket.close();
+            return;
+        }
+        try {
+            HTTP_POOL.execute(() -> {
+                try (Socket client = socket) {
+                    serve(new Connection() {
+                        @Override public InputStream input() throws IOException {
+                            return client.getInputStream();
+                        }
+                        @Override public OutputStream output() throws IOException {
+                            return client.getOutputStream();
+                        }
+                        @Override public void setReadTimeout(int ms) throws IOException {
+                            client.setSoTimeout(ms);
+                        }
+                        @Override public String previewForeground(PreviewForeground.Query query) {
+                            return reader.read(client, query);
+                        }
+                    }, deadline);
+                } catch (Throwable ignored) {
+                    // No request content or exception text is logged.
+                } finally {
+                    slots.release();
+                }
+            });
+        } catch (RejectedExecutionException busy) {
+            slots.release();
+            socket.close();
+        }
+    }
+
     /** Serves one connection with a first-request deadline starting now. */
     void serve(Connection connection) throws IOException {
         serve(connection, clock.elapsedMillis() + SOCKET_TIMEOUT_MS);
@@ -112,6 +170,28 @@ final class ShizukuU2Http {
      * the peer a fresh 15 seconds.
      */
     void serve(Connection connection, long firstDeadlineMillis) throws IOException {
+        try (Admission admission = new Admission()) {
+            serve(connection, firstDeadlineMillis, admission);
+        }
+    }
+
+    /** Lock the route class for the entire connection after its first authentication. */
+    private static final class Admission implements AutoCloseable {
+        private Semaphore held;
+
+        boolean acquire(Semaphore lane) {
+            if (!lane.tryAcquire()) return false;
+            held = lane;
+            return true;
+        }
+
+        @Override public void close() {
+            if (held != null) held.release();
+        }
+    }
+
+    private void serve(Connection connection, long firstDeadlineMillis, Admission admission)
+            throws IOException {
         BufferedInputStream input = new BufferedInputStream(connection.input(), 8192);
         BufferedOutputStream output = new BufferedOutputStream(connection.output(), 8192);
         boolean reused = false;
@@ -183,6 +263,27 @@ final class ShizukuU2Http {
                     respond(output, Response.text(400, "Bad Request", "bad request"), false);
                     return;
                 }
+            }
+
+            boolean probe = PreviewForeground.PATH.equals(path);
+            if (!reused && !admission.acquire(probe ? preview : ordinary)) {
+                respond(output, new Response(503, "Busy", null, null), false);
+                return;
+            }
+            if (probe) {
+                PreviewForeground.Query query = PreviewForeground.Query.parse(target,
+                        firstDeadlineMillis - SOCKET_TIMEOUT_MS, clock.elapsedMillis());
+                if (reused || query == null || input.available() != 0) {
+                    respond(output, new Response(400, "Bad Request", null, null), false);
+                    return;
+                }
+                String state = connection.previewForeground(query);
+                if (clock.elapsedMillis() >= query.until
+                        || !("present".equals(state) || "none".equals(state))) {
+                    state = PreviewForeground.UNKNOWN;
+                }
+                respond(output, Response.text(200, "OK", state), false);
+                return;
             }
 
             Response response;
@@ -283,7 +384,8 @@ final class ShizukuU2Http {
 
     private static boolean isKnownPath(String path) {
         return "/ping".equals(path) || "/hierarchy".equals(path)
-                || "/windows".equals(path) || "/jsonrpc/0".equals(path);
+                || "/windows".equals(path) || "/jsonrpc/0".equals(path)
+                || PreviewForeground.PATH.equals(path);
     }
 
     private static boolean connectionClosed(Map<String, String> headers) {
