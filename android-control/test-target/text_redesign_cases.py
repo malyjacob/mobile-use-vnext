@@ -463,7 +463,14 @@ def scene_decorated_prefix():
             assert_text_input(resp, "executed", "executed", label)
         else:
             assert_no_text_input(resp, label)
-        assert_warnings(call("status", reference=resp["operation_id"]), warnings, label)
+        # status(P) preserves the original operation's structured error on partial.
+        status_code, saved = rest_raw("status", {"reference": resp["operation_id"]})
+        if status_code not in (200, 409) or saved.get("outcome") != resp["outcome"]:
+            raise RuntimeError("status_mismatch", label, status_code)
+        if partial:
+            assert_error_shape(saved, "partial", "text_submit_not_executed",
+                               "verify", "readback_mismatch", label + ":status")
+        assert_warnings(saved, warnings, label + ":status")
         tree = inspection_root(call("inspect", reference=after["id"]))
         if [n.get("value") for n in walk(tree) if n.get("role") == "input"] != [
                 value if exact else "搜索, " + value]:
