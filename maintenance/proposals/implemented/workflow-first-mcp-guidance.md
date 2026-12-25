@@ -1,12 +1,14 @@
 # 提案：按调用决策重排 MCP 发现指引、输入 Schema 与可选 Skill
 
-状态：提案，未实现。
+状态：已实现（实现提交 `9b633a85024525007d5cebe4bb68015eecc12e26`，2026-12-25）。
 基线提交：`8053230b1aab7067371a7637b56839d8b698b963`（分支 `master`，2026-12-25）。
 适用范围：手机 HTTP MCP 的 `server/discover`、兼容 `initialize`、`tools/list`，加载或不加载英文 mobile-use Skill 的调用方。
 影响范围：`internal/mcp/schema.go` 及发现、投影对照和内容测试，`skills/mobile-use/SKILL.md`，`scripts/mcp-probe/` 的目录守卫与反例，`eval/tests/` 的离线投影检查，§6.5 所列正式文档，`release/versions.json` 及版本生成文件。
 契约（`/api/*` 字段与 `contract_version`）：不改变，维持 `70`。发现正文、目录指纹与 Skill 内容会变。仅允许 §4.4 列明的等价结构改写，不改变请求接纳集合、执行与结果语义。
 
-本文行号、函数名、常量和默认值以此基线为准。代码前进后须重新核对，尤其是 [发现目录](../../internal/mcp/schema.go)、[Skill](../../skills/mobile-use/SKILL.md)、[严格请求解码](../../internal/protocol/requests.go)、[MCP 契约](../../docs/mcp.md)、探针、评测依赖锁与[版本源](../../release/versions.json)。方向与边界已经讨论，方案细节待用户确认。
+[实现结果](#11-实现结果)与[验证记录](../../verification/workflow-first-mcp-guidance.md)。以下 §0–10 保留提案时的判断和计划，实际执行范围见 §11。
+
+本文行号、函数名、常量和默认值以此基线为准。代码前进后须重新核对，尤其是 [发现目录](../../../internal/mcp/schema.go)、[Skill](../../../skills/mobile-use/SKILL.md)、[严格请求解码](../../../internal/protocol/requests.go)、[MCP 契约](../../../docs/mcp.md)、探针、评测依赖锁与[版本源](../../../release/versions.json)。方向与边界已经讨论，方案细节待用户确认。
 
 ## 0. 摘要
 
@@ -40,22 +42,22 @@ OnePlus 虚拟屏四个 App，310 次调用，305 个 ok、5 个 err。10 次超
 
 #### 历史决策与现行约束
 
-- [0.71.0 提案](implemented/agent-guidance/README.md) 第 42–72、98–112、138–162、307–325 行。继承发现自足、Skill 可选、按决策审核、八个封闭动作分支、app 平面对象、内容与结构双基线、SDK 实测和探针反例。该版通过四份附件固定交付文字，也记录了宿主裁剪风险及未对最终文案专项复测的边界。旧查询 OR 示例已不适用于现行单目标，不能回填旧附件。
-- [0.78.0 提案](implemented/guidance-realignment-post-071.md) 第 13–30、120、159、180、294–313 行。保留 FIFO 的排队与采集时机、find 数组与截断、宿主丢条件时的字段提示、全英文与方言限制、探针精确例外。其时的 selection_restore 说明以现行 [docs/mcp.md](../../docs/mcp.md) 第 101–102 行的 write/submit 两阶段为准。历史评测数组缺陷已处理，不重复立项。
-- [统一目标查询提案](implemented/compact-target-inspect-wait.md) 第 287 行及 [docs/mcp.md](../../docs/mcp.md) 第 36 行取消了旧 Skill 16 KiB 门槛。四层体积只作诊断。不会借整顿恢复字节、token 或百分比上限。
+- [0.71.0 提案](agent-guidance/README.md) 第 42–72、98–112、138–162、307–325 行。继承发现自足、Skill 可选、按决策审核、八个封闭动作分支、app 平面对象、内容与结构双基线、SDK 实测和探针反例。该版通过四份附件固定交付文字，也记录了宿主裁剪风险及未对最终文案专项复测的边界。旧查询 OR 示例已不适用于现行单目标，不能回填旧附件。
+- [0.78.0 提案](guidance-realignment-post-071.md) 第 13–30、120、159、180、294–313 行。保留 FIFO 的排队与采集时机、find 数组与截断、宿主丢条件时的字段提示、全英文与方言限制、探针精确例外。其时的 selection_restore 说明以现行 [docs/mcp.md](../../../docs/mcp.md) 第 101–102 行的 write/submit 两阶段为准。历史评测数组缺陷已处理，不重复立项。
+- [统一目标查询提案](compact-target-inspect-wait.md) 第 287 行及 [docs/mcp.md](../../../docs/mcp.md) 第 36 行取消了旧 Skill 16 KiB 门槛。四层体积只作诊断。不会借整顿恢复字节、token 或百分比上限。
 
 #### 当前产品路径
 
-下文 S 表示 [internal/mcp/schema.go](../../internal/mcp/schema.go)，K 表示 [skills/mobile-use/SKILL.md](../../skills/mobile-use/SKILL.md)。数字为基线行号。
+下文 S 表示 [internal/mcp/schema.go](../../../internal/mcp/schema.go)，K 表示 [skills/mobile-use/SKILL.md](../../../skills/mobile-use/SKILL.md)。数字为基线行号。
 
 | 路径 | 入口、数据来源和失败边界 |
 |---|---|
-| 发现与注册 | S:25–30、277–289、356 起定义单份 callerGuide 与固定目录。[server.go](../../internal/mcp/server.go):57–102 将说明、描述、Schema 和只读注解交给 SDK。[schema_test.go](../../internal/mcp/schema_test.go):484、501 分测 discover 与兼容 initialize。目录由 [catalog.go](../../internal/mcp/catalog.go):25–80 导出。发布指纹只含数量、源顺序、名称、描述、Schema，漏改全局说明或只读注解不能靠指纹发现 |
-| 请求 | [server.go](../../internal/mcp/server.go):193–217、743–894 按工具准备请求，准备失败返回接入错误，工作工具在其后才分配 P。[discovery_test.go](../../internal/mcp/discovery_test.go):90–224 分别检查 Schema 形状与 prepareCall 接纳。例：list 缺 reference、空白数组项、独立 stable 加一秒可通过形状而被解码拒绝。不得把建议发送的字段误述为所有组合的拒绝规则 |
-| 观察与查询 | S:210–239、289–354，[inspect.go](../../internal/engine/inspect.go):32–95、146–188 读存量树并选择展开块。[query.go](../../internal/observation/query.go):85–114、193–218 分开目标、命中、未知；[wait_for.go](../../internal/engine/wait_for.go):178–201、220–352 用发布帧重判目标，采样失败打断连续计数。[act_wait.go](../../internal/engine/act_wait.go):17–63 与独立等待共享等待逻辑，预算入口不同 |
-| 截图与失败 | [requests.go](../../internal/protocol/requests.go):120–149、928 起区分 O/P、节点、矩形和预设，strict 即使为 false 也须有 node。[snap_strict.go](../../internal/engine/snap_strict.go):43–55、96–177 单次核验，前台变化、候选不唯一、裁剪不合等不能视为一次成功定位，不产生替代 O。S:170 已说刷新，S:443–449 的本工具描述只泛称界面变化，K:48 提示夹在选区说明末尾 |
-| 结果读法 | S:261、381以 operation_state=running 表述排队。[result_text.go](../../internal/mcp/result_text.go):396–416 和 [docs/mcp.md](../../docs/mcp.md):163 的 v4 文本头为 state=running，结构化键为 operation_state。指引应标明两种读法。质量对象在文本中省略，见 result_text.go:74–78、155–158。不能教 Agent 查找文本中没有的字段 |
-| 离线与在线 | [eval/fixture/main.go](../../eval/fixture/main.go):151–154 直接导出说明与目录，[guidance.py](../../eval/mobile_use_eval/guidance.py):49–60、98–117 加载和投递，[behavior.py](../../eval/mobile_use_eval/behavior.py):34–58 组装提示。[checks.go](../../scripts/mcp-probe/checks.go):272–315、381–402、447–558 和 [探针目录](../../scripts/mcp-probe/catalog.go):27–103、600–662 分别核对双入口、目录与清单。宿主加载的 Skill 为另一条交付路径，见 [integration.md](../../docs/integration.md):79–83 |
+| 发现与注册 | S:25–30、277–289、356 起定义单份 callerGuide 与固定目录。[server.go](../../../internal/mcp/server.go):57–102 将说明、描述、Schema 和只读注解交给 SDK。[schema_test.go](../../../internal/mcp/schema_test.go):484、501 分测 discover 与兼容 initialize。目录由 [catalog.go](../../../internal/mcp/catalog.go):25–80 导出。发布指纹只含数量、源顺序、名称、描述、Schema，漏改全局说明或只读注解不能靠指纹发现 |
+| 请求 | [server.go](../../../internal/mcp/server.go):193–217、743–894 按工具准备请求，准备失败返回接入错误，工作工具在其后才分配 P。[discovery_test.go](../../../internal/mcp/discovery_test.go):90–224 分别检查 Schema 形状与 prepareCall 接纳。例：list 缺 reference、空白数组项、独立 stable 加一秒可通过形状而被解码拒绝。不得把建议发送的字段误述为所有组合的拒绝规则 |
+| 观察与查询 | S:210–239、289–354，[inspect.go](../../../internal/engine/inspect.go):32–95、146–188 读存量树并选择展开块。[query.go](../../../internal/observation/query.go):85–114、193–218 分开目标、命中、未知；[wait_for.go](../../../internal/engine/wait_for.go):178–201、220–352 用发布帧重判目标，采样失败打断连续计数。[act_wait.go](../../../internal/engine/act_wait.go):17–63 与独立等待共享等待逻辑，预算入口不同 |
+| 截图与失败 | [requests.go](../../../internal/protocol/requests.go):120–149、928 起区分 O/P、节点、矩形和预设，strict 即使为 false 也须有 node。[snap_strict.go](../../../internal/engine/snap_strict.go):43–55、96–177 单次核验，前台变化、候选不唯一、裁剪不合等不能视为一次成功定位，不产生替代 O。S:170 已说刷新，S:443–449 的本工具描述只泛称界面变化，K:48 提示夹在选区说明末尾 |
+| 结果读法 | S:261、381以 operation_state=running 表述排队。[result_text.go](../../../internal/mcp/result_text.go):396–416 和 [docs/mcp.md](../../../docs/mcp.md):163 的 v4 文本头为 state=running，结构化键为 operation_state。指引应标明两种读法。质量对象在文本中省略，见 result_text.go:74–78、155–158。不能教 Agent 查找文本中没有的字段 |
+| 离线与在线 | [eval/fixture/main.go](../../../eval/fixture/main.go):151–154 直接导出说明与目录，[guidance.py](../../../eval/mobile_use_eval/guidance.py):49–60、98–117 加载和投递，[behavior.py](../../../eval/mobile_use_eval/behavior.py):34–58 组装提示。[checks.go](../../../scripts/mcp-probe/checks.go):272–315、381–402、447–558 和 [探针目录](../../../scripts/mcp-probe/catalog.go):27–103、600–662 分别核对双入口、目录与清单。宿主加载的 Skill 为另一条交付路径，见 [integration.md](../../../docs/integration.md):79–83 |
 
 #### 量化与宿主审查
 
@@ -75,10 +77,10 @@ go run ./eval/fixture -export
 | 发现合计（说明 + 数组） | 54,017 | 58,072 | 72,476 |
 | Skill 单列（LF） | 13,794 | 13,584 | 20,469 |
 
-前两版分别取提交 `7b8a4de`、`3f00142` 的 S、K 原文与前述归档 §11、[0.78 验证记录](../verification/guidance-realignment-post-071.md):27–34，0.71 数组由合计减说明。基线 [TestDiscoveryFootprint](../../internal/mcp/schema_test.go#L415) 测得 Schema 合计 27,612 B，已含在数组中，不能重复累加。此前 64,126 B 是说明、描述和 Skill 三项正文之和，不是 SDK 目录体积。
+前两版分别取提交 `7b8a4de`、`3f00142` 的 S、K 原文与前述归档 §11、[0.78 验证记录](../../verification/guidance-realignment-post-071.md):27–34，0.71 数组由合计减说明。基线 [TestDiscoveryFootprint](../../../internal/mcp/schema_test.go#L415) 测得 Schema 合计 27,612 B，已含在数组中，不能重复累加。此前 64,126 B 是说明、描述和 Skill 三项正文之和，不是 SDK 目录体积。
 
 - **宿主一，当前会话可见工具元数据。** 取 mobile-use-oneplus 前缀的工具，逐项检查是否包含导出的自身 description 与完整 instructions，均为 14/14。act 的 TypeScript 声明可见联合类型，未呈现嵌套字段说明。此为会话包装观察，不能断言 SDK 在线重复发送 14 份，也不能推算模型实际 token、缓存或计费。后续不要求用户重连来复现此包装。
-- **宿主二，离线投影。** 按 [锁定版本](../../docs/benchmark.md#L3) Inspect AI 0.3.295 的 `inspect_ai/tool/_mcp/_local.py:335`，对导出的每份 schema 做 `ToolParams.model_validate(s).model_dump(by_alias=True, exclude_none=True)`，递归按属性及数组下标比较。实测 snap.region 丢 oneOf，投影仅余 description。app.query 数组丢 minItems/maxItems。inspect 与独立等待丢 minProperties、if/then，inspect 还丢 not。act 有分支和顶层 not、if/then、修饰键数量与唯一性以及内联等待条件丢失。其余九项在这一轮键路径比较中未发现缺键，不保证所有模型供应商保留相同内容。
+- **宿主二，离线投影。** 按 [锁定版本](../../../docs/benchmark.md#L3) Inspect AI 0.3.295 的 `inspect_ai/tool/_mcp/_local.py:335`，对导出的每份 schema 做 `ToolParams.model_validate(s).model_dump(by_alias=True, exclude_none=True)`，递归按属性及数组下标比较。实测 snap.region 丢 oneOf，投影仅余 description。app.query 数组丢 minItems/maxItems。inspect 与独立等待丢 minProperties、if/then，inspect 还丢 not。act 有分支和顶层 not、if/then、修饰键数量与唯一性以及内联等待条件丢失。其余九项在这一轮键路径比较中未发现缺键，不保证所有模型供应商保留相同内容。
 - **等价性预查。** 仅将内存副本的 snap.region.oneOf 键替换为 anyOf 再投影，可见三项枚举和 integer 数组，仍丢 minItems/maxItems。只证明该版本投影可表达两支。未修改源文件、未实测新目录，未把合法 oneOf 归为引擎缺陷。
 - **重复度。** 以说明、14 描述、Skill 共 16 份独立文本，按正则 `(?<=[.!?])\s+|\n+` 分句，依次 strip、lstrip("- ")、去反引号、转小写，保留至少 50 字符。按句统计出现过的不同文本数 n，基线 n≥2 有 9 句，Σ(n−1)=13。例为连续三帧、先看 outcome 和 trigger、不能仅凭变化信号重放。未计 Schema 字段、同义改写和宿主拼接。§4 用语义矩阵补足这项统计，不能靠换同义词验收。
 
@@ -130,7 +132,7 @@ Instructions 保留以下全局信息，避免只有逐个查看全部工具才�
 
 ### 4.2 十四工具逐项审查与目标分配
 
-下表按源注册顺序列出描述 D、输入 Schema J 及 [prepareCall](../../internal/mcp/server.go#L743) 分支行。D/J 位于 S，末列为必保或拟增强的调用决策。未列出的原有参数限制同样受 §4.4 结构对照保护。无需为产生差异改动已清楚的字段。
+下表按源注册顺序列出描述 D、输入 Schema J 及 [prepareCall](../../../internal/mcp/server.go#L743) 分支行。D/J 位于 S，末列为必保或拟增强的调用决策。未列出的原有参数限制同样受 §4.4 结构对照保护。无需为产生差异改动已清楚的字段。
 
 | 工具 | D / J / 分支 | 审查与描述去向 | Schema 与调用边界 |
 |---|---|---|---|
@@ -162,7 +164,7 @@ Instructions 保留以下全局信息，避免只有逐个查看全部工具才�
 | double_tap 1086、pinch 1124 | 仅屏幕坐标，pinch 用中点、expand/contract 和默认 normal。App 的缩放效果看视觉证据 |
 | 动作后证据 1175–1243 | 已知目标才附 wait_for，确认执行后开始，默认 5 秒，空对象是延迟。watch 与 wait_for 或 image=true 互斥，image=false 可与 watch 共存。watch 从动作确认开始，独立调用不能补过去 |
 
-**app。** 保留 [docs/mcp.md:76](../../docs/mcp.md#L76) 的有意宽形状和 [discovery_test.go:173–203](../../internal/mcp/discovery_test.go#L173) 的接纳差异。描述中把签名简写与 JSON 正例分开。首个正例应能原样送入解码器，如 `{"kind":"find","query":["Mail","com.example.mail"]}`，再给 `{"kind":"open","reference":"O1","target":{"app":"com.example.mail"}}`。示例里的 O 和包需替换。
+**app。** 保留 [docs/mcp.md:76](../../../docs/mcp.md#L76) 的有意宽形状和 [discovery_test.go:173–203](../../../internal/mcp/discovery_test.go#L173) 的接纳差异。描述中把签名简写与 JSON 正例分开。首个正例应能原样送入解码器，如 `{"kind":"find","query":["Mail","com.example.mail"]}`，再给 `{"kind":"open","reference":"O1","target":{"app":"com.example.mail"}}`。示例里的 O 和包需替换。
 
 - find 免会话、无引用、不续期，空标量与空白项数组的规则不同。1–16 项 OR，保留空格、目录顺序和包去重，截断只代表前缀。list 用 ready O 或活动 P，scope 默认 session，可选 primary，顶层 app 仅用于过滤。
 - open 用 target.app，可能复用或借入，尊重 open_refused_primary_foreground。claim 与 handoff 选唯一任务，优先 task_id，认领后即 borrowed，restore_foreground 仅尽力。close 可匹配多个窗口，核对逐任务结果。kill 即使按任务选取也停整包，全部活任务须归属本显示且 owned。allow_borrowed、allow_stop_playback 各自按明确授权使用。
@@ -233,13 +235,13 @@ Instructions 保留以下全局信息，避免只有逐个查看全部工具才�
 
 | 文件 | 拟改动 |
 |---|---|
-| [schema.go](../../internal/mcp/schema.go) | 保留单份 callerGuide、toolCatalog 和 queryProperties/waitProperties/waitDependencies。按 §4 迁移正文和字段提示，只在 snap.region 替换联合关键字 |
-| [SKILL.md](../../skills/mobile-use/SKILL.md) | 按 §5 重排英文任务手册，保留触发元数据、案例、恢复表与交还场景 |
-| [schema_test.go](../../internal/mcp/schema_test.go):25–127、270–415，[skill_test.go](../../internal/mcp/skill_test.go):15–106，[catalog_test.go](../../internal/mcp/catalog_test.go) | 将旧整句定位断言逐条映射到新主讲位置和必要短提醒。保留负例、示例解码、禁词和摘要，不能仅更新哈希或改成全目录任意命中 |
-| [discovery_test.go](../../internal/mcp/discovery_test.go)、[schema_slimming_test.go](../../internal/mcp/schema_slimming_test.go)、[result_parity_test.go](../../internal/mcp/result_parity_test.go#L700) | 覆盖结构白名单、内容与发布指纹、snap 双支及现有 shape/admit 差异。同步检查 app、snap、act_wait、act_watch、排队投影相关测试 |
-| [探针 checks.go](../../scripts/mcp-probe/checks.go#L542)、[catalog.go](../../scripts/mcp-probe/catalog.go#L154)、相应 catalog_test.go 和 probe_test.go | 现有 snap 分支检查根字段。补 region 类型、枚举、项数、整型和说明的受控检查及反向破坏例；保留 app 例外、八动作与键约束、双入口逐字比对 |
-| [eval/tests](../../eval/tests) | 用既有 fixture 导出和锁定 ToolParams 复查投影，补有无 Skill 的离线投递断言。只动测试，不改生产评测适配、场景标准、模型或依赖 |
-| [release/versions.json](../../release/versions.json)、[生成脚本](../../scripts/generate-version.ps1):8–16、§6.5 文档 | 只手改版本源，脚本生成 Go/Java/XML。按真实新目录生成指纹并核对两份清单 |
+| [schema.go](../../../internal/mcp/schema.go) | 保留单份 callerGuide、toolCatalog 和 queryProperties/waitProperties/waitDependencies。按 §4 迁移正文和字段提示，只在 snap.region 替换联合关键字 |
+| [SKILL.md](../../../skills/mobile-use/SKILL.md) | 按 §5 重排英文任务手册，保留触发元数据、案例、恢复表与交还场景 |
+| [schema_test.go](../../../internal/mcp/schema_test.go):25–127、270–415，[skill_test.go](../../../internal/mcp/skill_test.go):15–106，[catalog_test.go](../../../internal/mcp/catalog_test.go) | 将旧整句定位断言逐条映射到新主讲位置和必要短提醒。保留负例、示例解码、禁词和摘要，不能仅更新哈希或改成全目录任意命中 |
+| [discovery_test.go](../../../internal/mcp/discovery_test.go)、[schema_slimming_test.go](../../../internal/mcp/schema_slimming_test.go)、[result_parity_test.go](../../../internal/mcp/result_parity_test.go#L700) | 覆盖结构白名单、内容与发布指纹、snap 双支及现有 shape/admit 差异。同步检查 app、snap、act_wait、act_watch、排队投影相关测试 |
+| [探针 checks.go](../../../scripts/mcp-probe/checks.go#L542)、[catalog.go](../../../scripts/mcp-probe/catalog.go#L154)、相应 catalog_test.go 和 probe_test.go | 现有 snap 分支检查根字段。补 region 类型、枚举、项数、整型和说明的受控检查及反向破坏例；保留 app 例外、八动作与键约束、双入口逐字比对 |
+| [eval/tests](../../../eval/tests) | 用既有 fixture 导出和锁定 ToolParams 复查投影，补有无 Skill 的离线投递断言。只动测试，不改生产评测适配、场景标准、模型或依赖 |
+| [release/versions.json](../../../release/versions.json)、[生成脚本](../../../scripts/generate-version.ps1):8–16、§6.5 文档 | 只手改版本源，脚本生成 Go/Java/XML。按真实新目录生成指纹并核对两份清单 |
 
 ### 6.2 配置与取值
 
@@ -260,7 +262,7 @@ Instructions 保留以下全局信息，避免只有逐个查看全部工具才�
 
 ### 6.5 契约与文档影响
 
-以 [docs/mcp.md](../../docs/mcp.md):36–43、76、101–102、163 和 [docs/integration.md](../../docs/integration.md):79–83 同步分层、等价写法、读法和刷新边界。保持现有全局四种截图示例及图像映射承诺。目录指纹变化不等于 HTTP 契约变化。同步 [release.md](../../docs/release.md):34–42、[architecture.md](../../docs/architecture.md):410、[benchmark.md](../../docs/benchmark.md):5、[control-protocol.md](../../docs/control-protocol.md):40、[interface.md](../../docs/interface.md):642、[runbook.md](../../docs/runbook.md):58 的发行、示例与相关指纹。核查其它受影响引用，只改涉及内容。正式文档不得写测试过程、提案或结论进度。
+以 [docs/mcp.md](../../../docs/mcp.md):36–43、76、101–102、163 和 [docs/integration.md](../../../docs/integration.md):79–83 同步分层、等价写法、读法和刷新边界。保持现有全局四种截图示例及图像映射承诺。目录指纹变化不等于 HTTP 契约变化。同步 [release.md](../../../docs/release.md):34–42、[architecture.md](../../../docs/architecture.md):410、[benchmark.md](../../../docs/benchmark.md):5、[control-protocol.md](../../../docs/control-protocol.md):40、[interface.md](../../../docs/interface.md):642、[runbook.md](../../../docs/runbook.md):58 的发行、示例与相关指纹。核查其它受影响引用，只改涉及内容。正式文档不得写测试过程、提案或结论进度。
 
 ## 7. 预期效果与能力边界
 
@@ -304,13 +306,13 @@ Instructions 保留以下全局信息，避免只有逐个查看全部工具才�
 
 ### 8.2 实机/系统级
 
-仅涉及发现、宿主投影和英文指引，选 OnePlus 虚拟屏。以下由主代理亲自执行，不操作旧仓库。按 [发布说明](../../docs/release.md) 和 [工程约束](../../AGENTS.md) 核验。
+仅涉及发现、宿主投影和英文指引，选 OnePlus 虚拟屏。以下由主代理亲自执行，不操作旧仓库。按 [发布说明](../../../docs/release.md) 和 [工程约束](../../../AGENTS.md) 核验。
 
-**接入前提。** 安装前核对 OnePlus 目标序列。按[运行手册](../../docs/runbook.md#L52)为该机建立或复用主机到手机的转发，设备服务 `18881 → 18880`，HTTP MCP `18883 → 18882`。安装后、首次 HTTP 请求前及启动新探针前复核 `adb forward --list` 中的设备归属。已有转发不符时先查明，不能直接当成有效路径。仅用 MOBILE_USE_TEST_TOKEN_ONEPLUS，Windows 用户级优先、为空时读同名进程变量。临时配置在仓库外，用后删除，密钥不进参数、输出、日志或记录。目标不明、变量缺失或核对后仍 401 时按规则停下。
+**接入前提。** 安装前核对 OnePlus 目标序列。按[运行手册](../../../docs/runbook.md#L52)为该机建立或复用主机到手机的转发，设备服务 `18881 → 18880`，HTTP MCP `18883 → 18882`。安装后、首次 HTTP 请求前及启动新探针前复核 `adb forward --list` 中的设备归属。已有转发不符时先查明，不能直接当成有效路径。仅用 MOBILE_USE_TEST_TOKEN_ONEPLUS，Windows 用户级优先、为空时读同名进程变量。临时配置在仓库外，用后删除，密钥不进参数、输出、日志或记录。目标不明、变量缺失或核对后仍 401 时按规则停下。
 
 1. 从同一干净实现提交执行 `scripts/build-release.ps1` 与 `scripts/verify-manifest.ps1 -Manifest build/release/manifest.json`，核对源码、版本、工具指纹、APK 大小及 SHA-256、签名和载荷。核实目标与签名一致后仅以清单中的单个 control.apk 同签名覆盖安装，保留 App 私有数据和内置 HTTP MCP。启动控制 App，复核转发后确认 /health、契约和 status。不得卸载、清库、绕过清单或强制重配对。
 2. 同一提交执行 `scripts/build-host-tools.ps1` 构建替换 Windows `build/mcp-probe.exe`，执行 `scripts/build-host-tools.ps1 -VerifyOnly`，两端清单身份相同、磁盘产物核验成功后才用新探针。
-3. 新独立进程以 `-transport http-remote -config <仓库外临时配置路径> -manifest build/release/manifest.json -manifest build/host-tools-manifest.json -suite smoke -result-mode both` 运行。核对双入口与支持版本、14 工具和 Schema、指纹、查询、观察、截图、等待和会话结束。以 [checks.go:88–180](../../scripts/mcp-probe/checks.go#L88) 的实际检查项为准，跳过或无法准入不能记通过。
+3. 新独立进程以 `-transport http-remote -config <仓库外临时配置路径> -manifest build/release/manifest.json -manifest build/host-tools-manifest.json -suite smoke -result-mode both` 运行。核对双入口与支持版本、14 工具和 Schema、指纹、查询、观察、截图、等待和会话结束。以 [checks.go:88–180](../../../scripts/mcp-probe/checks.go#L88) 的实际检查项为准，跳过或无法准入不能记通过。
 4. 补一个真实调用闭环，使用同一转发上的独立 MCP 客户端读取新目录，避免依赖宿主缓存。status → start 确认虚屏 → app.find 数组查询 → open 可用的自有普通测试窗口 → inspect 定位一个可安全导航的控件 → act 内联等待已知目标 → 读新 O，分别 snap 分带与屏内四整数矩形，核对返回 crop 和屏幕映射 → 需要时单独等待而不重放 → 核对任务归属、交还必要窗口、end，按需查 P。坐标、目标和引用现场获取。至少一条有实际命中和页面证据的动作路径、两种 region 均成功，未取得证据则记录缺口。无需为了文字改写安装附加测试 APK、模拟发送或执行破坏性操作。
 5. 分开记录磁盘替换、独立进程验收、依赖方切换。用户负责依赖 Agent 的配置、重连、目录刷新和本地 Skill 副本更新。未重连不能宣称已切换。清单、签名或发现内容不符时停止对应交付，保留事实并按正式回退边界处理。
 
@@ -342,6 +344,29 @@ Instructions 保留以下全局信息，避免只有逐个查看全部工具才�
 4. 单一版本源更新并运行 `scripts/generate-version.ps1`，以 `go run ./scripts/toolcatalog` 核对指纹，同步正式文档。主代理集中运行两份全量脚本。提交前由另一独立只读文档审计 subagent 按 AGENTS.md 第 15 条审核变更的 docs，修正复检 clean 后提交实现，注明审计结论。此时提案状态仍为“提案，未实现”。
 5. 按 §8.2 由主代理从同一干净提交构建核验手机单 APK、核对设备与转发后保留数据覆盖安装，构建替换并核验 Windows 探针，经归属已核对的双端口转发独立验证手机 HTTP MCP 和最小实机闭环。依赖方配置和重连归用户。
 6. 先有实现提交，再单独归档。移入 implemented、改写相对链接，头部写实现 hash，补 §11.1 和 §11.2、验证记录、审阅意见取舍及缺口。仅实测结论变化时更新维护状态。未执行项目写明理由。
+
+## 11. 实现结果
+
+### 11.1 已落地
+
+| 条目 | 交付位置与结果 |
+| --- | --- |
+| §4.1、§5 决策顺序 | [schema.go](../../../internal/mcp/schema.go) 的 callerGuide 将旧九段合入七个一级主题。先读已有证据和授权，按显示与任务定位，再选动作后证据，分开判断结果、恢复和交还。ServerInstructions 仍为单源。 |
+| §4.2–4.4 发现与结构 | toolCatalog 重排 14 项描述和字段提示，queryProperties、waitProperties、waitDependencies 共用。只把互斥的 snap.region 两支改用 anyOf，未改业务解码和结果。 |
+| §5.1–5.2 可选手册 | [Skill](../../../skills/mobile-use/SKILL.md) 保留 YAML 与 14 工具，三问、八行恢复表、八节任务案例。[skill_test.go](../../../internal/mcp/skill_test.go) 的 skillOmissions、checkSkillExamples 核对落点与 19 个完整请求。 |
+| §6、§8.1 双基线与反例 | [schema_test.go](../../../internal/mcp/schema_test.go) 的 TestDescriptionCounterexamples、TestAppDescriptionExamples 和分层守卫，[discovery_test.go](../../../internal/mcp/discovery_test.go) 的 TestPublishedSchemas、TestWaitEntrySchemas、TestQueuedStatusDiscoveryAliases，[结构对照](../../../internal/mcp/schema_slimming_test.go) 的 matchesWorkflowSchema 及 [目录指纹](../../../internal/mcp/result_parity_test.go) 同步。 |
+| §8.1 投影和探针 | [离线投递](../../../eval/tests/test_discovery_projection.py) 比较开关 Skill 的模型输入、逐路径缺键与字段提示。[checkSnapRegionSchema](../../../scripts/mcp-probe/catalog.go) 由 checkSchemas 调用，核对结构、裁剪提示和破坏例。 |
+| §6.5、§8.2 发布 | [发现分工](../../../docs/mcp.md)、[接入](../../../docs/integration.md)、[版本源](../../../release/versions.json)及相关正式说明同步。实现提交 `9b633a85024525007d5cebe4bb68015eecc12e26` 构建 0.96.0 / 70 / 102 双清单，OnePlus 单包保数据覆盖、Windows 探针替换及独立手机 MCP 两条路径通过。 |
+
+### 11.2 与提案不同或未执行
+
+| 事项 | 处理与理由 |
+| --- | --- |
+| 草案审阅 | 三项均采纳。按控制 App 监听常量改正设备服务端口；前移设备与转发归属核对以防误发认证；正则例用可选字符避免 Markdown 表格分列。原提案中的讨论、基线与待确认文字均为当时记录，用户随后明确要求直接实施并发布。 |
+| §8.1、§10 全量与正式文档审核 | 用户在实施时明确指定略过两者，仅做定向测试。未跑全量脚本，未委派文档审计，不宣称审计 clean。同步正式说明并自行核对版本与指纹。 |
+| §8.2 服务转发 | 主机 18881 已指向同机 1888。为了保留既有映射，沿用上一版 tcp:0 方式，核验 59815 → 18880 与 18883 → 18882。设备端口与验收条件不变。 |
+| 复用已有检查 | [catalog_test.go](../../../internal/mcp/catalog_test.go) 的指引与退役词断言保持有效，沿用原测试。新增落点检查集中在 schema_test.go。未改评测生产适配或计分。 |
+| 交付边界 | 内联等待一次达成，未追加独立等待，独立入口由 smoke 覆盖。没有借入窗口，无需交还。无真实模型 A/B 或压力复跑。外部宿主配置、重连和本地 Skill 更新由用户负责。 |
 
 ## 附：本提案不改变的事项
 

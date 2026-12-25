@@ -1,5 +1,7 @@
 # 项目实施状态
 
+2026-12-25，`0.96.0`（契约 70，versionCode 102，实现 `9b633a8`）按调用决策重排 MCP 发现与可选 Skill。Inspect AI 0.3.295 投影保留 snap 分带与矩形两支。OnePlus PKR110 完成保数据覆盖、Windows 新探针独立验收和同任务导航、内联唯一命中、两类区域截图核对，收尾 complete。依赖方刷新与重连由用户处理。见[提案归档](proposals/implemented/workflow-first-mcp-guidance.md)与[验证记录](verification/workflow-first-mcp-guidance.md)。
+
 2026-12-25，`0.95.0`（契约 70，versionCode 101，实现 `ef7c4c1`、验收脚本修正 `5f0b0a5`）增加 `suspected_decorated_prefix` 诊断。OnePlus PKR110 上小红书空框首写命中，非空覆盖保留原分类。两种自动提交均未派发，真实正文含前缀的隔离反例也未误提交。正式包保数据覆盖、七项隔离检查和 Windows 新探针独立 HTTP MCP 验收通过。外部 Agent 重连由用户处理。见[提案归档](proposals/implemented/act-text-suspected-decorated-prefix.md)与[验证记录](verification/act-text-suspected-decorated-prefix.md)。
 
 2026-12-25，`0.94.0`（契约 69，versionCode 100，实现 `e51ff90`、返回兼容修正 `2177206`）增加 Zinc 关于页、自动检查、用户发起的后台下载与空闲安装提示。OnePlus PKR110 上正式包保数据覆盖、GitHub 检查、会话 STOP 和 Windows 新探针独立验收通过。隔离包完成系统自更新和取消恢复，未在两个公开正式版之间升级。外部 Agent 配置与重连由用户处理。见[提案归档](proposals/implemented/control-app-about-and-updates.md)与[验证记录](verification/control-app-about-and-updates.md)。
