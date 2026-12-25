@@ -1,6 +1,7 @@
 # 提案：控制 App 增加关于页、后台下载和空闲安装提醒
 
-状态：提案，未实现。
+状态：已实现（实现提交 `e51ff90540c57a813d5ebf0615c8ce74a19aa20c`，2026-12-25）。
+实机兼容修正提交 `2177206ed0dff753e612271e9c5df00adcba141a`。详见[实现结果](#11-实现结果)与[验证记录](../../verification/control-app-about-and-updates.md)。
 基线提交：`c8df5ff0538c1b67783b78433d9a282de0d69195`（分支 `master`，`2026-12-25`）。
 适用范围：手机端控制 App，从首页进入关于页、检查正式版、用户发起下载、空闲时确认覆盖安装，以及安装与 Agent 启动会话的竞争。
 影响范围：`android-control/`、`internal/{protocol,engine,httpapi}`、版本源与生成文件、测试、正式文档和发布验证，详见 §6.1。
@@ -25,18 +26,18 @@
 
 ### 1.2 证据链
 
-下表中的 Java 文件相对[原生源码目录](../../android-control/app/src/main/java/com/mobileuse/vnext/)，Web 文件相对[前端目录](../../android-control/web/src/)。
+下表中的 Java 文件相对[原生源码目录](../../../android-control/app/src/main/java/com/mobileuse/vnext/)，Web 文件相对[前端目录](../../../android-control/web/src/)。
 
 | 环节 | 基线事实 |
 | --- | --- |
 | 入口与导航 | `Home.tsx:598–614,644–650` 左上已有图标、名称、版本与契约，右侧是连接和主题，底部为停止入口。`App.tsx:11–17,69–77,112–120` 和 `WebAssetPath.java:132–137` 分别限定页面，切页清除明文密钥。 |
 | 视觉与隔离 | `styles.css:4–85,232–240,564–576,705` 定义 Zinc 双色主题、卡片、弹窗和减少动效。`WebAssetInterceptor.java:21–23,78–80` 禁止页面联网及任意跳转。`ControlBridge.java:40–60` 只提供具体动作。 |
 | 打开与恢复 | `MainActivity.java:149–188,546–576,668–686` 打开和回前台可能拉起后台，页面就绪还要处理消息导航。`ControlService.java:837–857` 已有新鲜度、可见性和空闲视图判定。`ControlState.java:111–123` 失联也会返回空会话，`UiSnapshotCodec.java:305–333` 的 `active_idle` 仍有有效会话。 |
-| 版本与附件 | [安装指南](../../docs/quickstart.md#L41)指向 GitHub。[版本源](../../release/versions.json#L2)和 `GeneratedVersion.java:7–9` 给出本地版本。[构建脚本](../../scripts/build-release.ps1#L50)产出外部清单，`SelfDeployManifest.java:18–35` 读取当前 APK 内部的四项载荷，二者用途不同。 |
+| 版本与附件 | [安装指南](../../../docs/quickstart.md#L41)指向 GitHub。[版本源](../../../release/versions.json#L2)和 `GeneratedVersion.java:7–9` 给出本地版本。[构建脚本](../../../scripts/build-release.ps1#L50)产出外部清单，`SelfDeployManifest.java:18–35` 读取当前 APK 内部的四项载荷，二者用途不同。 |
 | 真实样本 | [v0.93.0](https://github.com/malyjacob/mobile-use-vnext/releases/tag/v0.93.0) 的首段介绍预览，下一段提示契约升级。其[附件](https://github.com/malyjacob/mobile-use-vnext/releases/expanded_assets/v0.93.0)同时提供 `manifest.json` 与 `control.apk`。标签指向归档提交，清单记录 APK 构建提交，二者可不同。 |
-| 安装与停止 | [AndroidManifest.xml:7–15,43–46](../../android-control/app/src/main/AndroidManifest.xml#L7) 目标与最低 API 为 36，已有联网权限，未声明请求安装权限。`ControlService.java:386–395,475–488` 的「关闭后台」会主动 STOP。`SelfDeploySupervisor.java:158–190,220–229,635–666` 的通用完成回调与逐进程退出确认不同。 |
-| 权威与竞争 | [start.go:45–68,102–115](../../internal/engine/start.go#L45) 分两次检查并在锁内写入 starting。[工作位](../../internal/engine/operations.go#L387)和 [FIFO](../../internal/engine/read_queue.go#L39) 也会被无会话查询使用。[控制同步](../../internal/engine/control.go#L81)在短锁内处理状态，[空闲判断](../../internal/engine/control.go#L1195)检查工作、shell 与 STOP。 |
-| 发布约束 | [发布规则](../../docs/release.md#L35)要求变更控制同步时同步升级共同契约。[部署与回退](../../docs/release.md#L85)要求暂停新会话、保留 App 私有数据并核对签名。 |
+| 安装与停止 | [AndroidManifest.xml:7–15,43–46](../../../android-control/app/src/main/AndroidManifest.xml#L7) 目标与最低 API 为 36，已有联网权限，未声明请求安装权限。`ControlService.java:386–395,475–488` 的「关闭后台」会主动 STOP。`SelfDeploySupervisor.java:158–190,220–229,635–666` 的通用完成回调与逐进程退出确认不同。 |
+| 权威与竞争 | [start.go:45–68,102–115](../../../internal/engine/start.go#L45) 分两次检查并在锁内写入 starting。[工作位](../../../internal/engine/operations.go#L387)和 [FIFO](../../../internal/engine/read_queue.go#L39) 也会被无会话查询使用。[控制同步](../../../internal/engine/control.go#L81)在短锁内处理状态，[空闲判断](../../../internal/engine/control.go#L1195)检查工作、shell 与 STOP。 |
+| 发布约束 | [发布规则](../../../docs/release.md#L35)要求变更控制同步时同步升级共同契约。[部署与回退](../../../docs/release.md#L85)要求暂停新会话、保留 App 私有数据并核对签名。 |
 
 ### 1.3 为什么直觉会出错
 
@@ -104,7 +105,7 @@
 - 原生层异步匿名请求固定仓库的 [Release 与附件](https://docs.github.com/en/rest/releases/assets#get-a-release-asset)，只拿版本元数据和小清单。固定使用不含设备信息的 `User-Agent: Mobile-Use-Updater`。使用固定 API 路径和已核实的数值附件 ID，下载时重新请求附件，不保存临时跳转地址。仅 HTTPS 443，禁用户信息、降级和自动跟随跳转。元数据固定 `api.github.com`，附件只允许该端点及 `release-assets.githubusercontent.com`、`objects.githubusercontent.com`，每跳核验，未知主机失败关闭。不得携带内部鉴权、设备型号、会话、配对、当前操作或消息。原生浏览器外链由固定项目页枚举和合法版本标签构造。
 - 每次只允许一个目标。弹窗绑定发行 ID、APK 附件 ID、版本码、SHA-256 及操作代次，原生端按当前快照验证明确选择，拒绝迟到或重复动作。按键后在可见期提交一个[用户发起的数据传输任务](https://developer.android.com/develop/background-work/background-tasks/uidt)，要求网络可用、声明预估大小，使用 JobScheduler 分配的网络。独立 JobService 立即用 `setNotification` 展示通知，网络与校验在专用线程完成。若下载通知不可用或任务未被接受，给出行内原因，不暗中另起任务。
 - 用 `files/updates/` 中单写者原子记录保存选择、有限摘要、完整性字段、下载代次、任务 ID、提示偏好及安装步骤。只保留一个 APK，下载中只有一个临时文件。取消先使代次失效，再取消任务、关闭流和删除临时文件。传输失败、系统中止、任务丢失或进程重建时核对调度器、文件和代次，丢弃孤立半包。中止后不主动重排，重试经原弹窗从头下载。结束调用 `jobFinished`，已被系统停止则按 `onStopJob` 结束，不再提交。独立下载通知随任务移除。
-- 流式限长并检查实际字节数与 SHA-256。用系统包解析器和 [SigningInfo](https://developer.android.com/reference/android/content/pm/SigningInfo#getApkContentsSigners()) 核对目标包名、版本名、递增版本码、单个当前签名证书。下载包、当前安装、清单均须匹配由[仓库固定证书](../../release/release-signing.json)生成的指纹。核对包内清单的发行号、契约、版本码、ABI、普通发行标志、构建提交和工具目录与外部清单一致。失败删除，不交安装器。校验通过后同步落盘、重验代次、同目录原子更名，再发布「已下载」。重启后重新核验。
+- 流式限长并检查实际字节数与 SHA-256。用系统包解析器和 [SigningInfo](https://developer.android.com/reference/android/content/pm/SigningInfo#getApkContentsSigners()) 核对目标包名、版本名、递增版本码、单个当前签名证书。下载包、当前安装、清单均须匹配由[仓库固定证书](../../../release/release-signing.json)生成的指纹。核对包内清单的发行号、契约、版本码、ABI、普通发行标志、构建提交和工具目录与外部清单一致。失败删除，不交安装器。校验通过后同步落盘、重验代次、同目录原子更名，再发布「已下载」。重启后重新核验。
 - 检查失败不覆盖已核验结果。发现更高版本时不替换用户已选任务、不代下新版，关于页可提示还有新版，用户取消或删除原包后可选新版。若同版本附件或摘要哈希变更、获知原版已撤回、当前已升级到相同或更高版本，废弃不再有效的目标及迟到结果。仅从 latest 消失无法证明撤回。系统已接手的安装按 §5.4 处理。
 
 ### 5.2 点击安装前后
@@ -138,7 +139,7 @@
   持有期间其他序号或实例的请求 → refused，不改变持有者和最高序号
 ```
 
-- 沿用 [calibrationIdleLocked](../../internal/engine/control.go#L1195) 的空闲条件，另查 FIFO、准入和实例。持有期间 `status.can_start=false`，新 `start` 及普通工作返回已有 `device_busy`。同时覆盖 [canStartLocked 和 canStartStateLocked](../../internal/engine/engine.go#L1016)、[普通工作屏障](../../internal/engine/ordinary_admission.go#L18)与 [FIFO 交付复检](../../internal/engine/read_queue.go#L171)。STOP、状态、控制同步和必要收尾保持可用。锁内不做文件、下载、关进程或系统调用。
+- 沿用 [calibrationIdleLocked](../../../internal/engine/control.go#L1195) 的空闲条件，另查 FIFO、准入和实例。持有期间 `status.can_start=false`，新 `start` 及普通工作返回已有 `device_busy`。同时覆盖 [canStartLocked 和 canStartStateLocked](../../../internal/engine/engine.go#L1016)、[普通工作屏障](../../../internal/engine/ordinary_admission.go#L18)与 [FIFO 交付复检](../../../internal/engine/read_queue.go#L171)。STOP、状态、控制同步和必要收尾保持可用。锁内不做文件、下载、关进程或系统调用。
 - `start` 或普通工作先取得位置，安装申请立即失败。预留先取得，已通过早期检查的 `start` 也不能写入 starting。预留不改 O/P、租期和 STOP 序号，不编造会话和操作 ID。退休记录数量及过往未确认事实不增加准入条件。
 - 以当前 App 与服务实例对记录最高序号与处理结果。持有 N 时只接受匹配的释放或重复申请，冲突的任何动作返回 refused 且不推进序号。普通同步不解锁。无持有者时，低于最高序号的请求或错误实例返回 refused。相同序号的 prepare 只重放 held 或 refused，释放后再到的 prepare 返回 refused。无持有者时匹配或更高序号的 release 也记为已终止，重复 release 返回 released，防止释放先到、迟到申请反而生效。App 在确认释放或原进程退出前不得发起下一次尝试，不得把旧实例的回执用于新进程。
 - 回执丢失、超时、取消或停止时，App 先作废本次安装权，放弃未提交的系统 session。若原服务仍在，继续随同步重送对应 release，直至获得释放确认或确认该进程已退出。即使之后收到 held 也不能继续安装。已进入停进程阶段必须先等该次停止任务明确结束，防止释放后迟到的停进程动作打断新会话。App 进程死亡由原有 stdin 生命周期关闭旧托管进程。新实例在安装状态核对前禁止自启；未决期间不以计时器猜测解锁。
@@ -242,8 +243,8 @@
 以下均为计划，未执行。全量测试、部署、实机操作和最终判断由主代理完成。
 
 1. **先核验双清单**。在同一干净实现提交执行 `./scripts/build-release.ps1`、`./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json`，核对签名、SHA-256、大小、契约、实际构建提交、工具目录和内嵌载荷。运行 `./scripts/build-host-tools.ps1` 替换 Windows `build/mcp-probe.exe`，再运行 `./scripts/build-host-tools.ps1 -VerifyOnly`，比对两份清单的提交、版本、契约和工具目录指纹。任一不符停止部署。
-2. **手机端覆盖安装**。用 `adb devices -l` 核对目标、现有包名、签名及可覆盖版本。暂停新接入，按[部署顺序](../../docs/release.md#L85)确认已有会话结束，不为测试强行抢断。再执行 `adb -s $serial install -r build/release/control.apk`。仅一份正式 APK，含手机 HTTP MCP，保留私有数据。打开 App 复核版本、配对、本地消息与服务。失败保留现场。
-3. **健康与独立探针**。按[运行手册](../../docs/runbook.md#L46)查 `adb forward --list`，用指定设备 `forward --no-rebind` 分别转发手机服务 18880 和 HTTP MCP 18882 至可用主机端口并复核归属。遵照 [AGENTS.md 第 26 条](../../AGENTS.md) 读取对应设备环境变量，用户级优先，不回显、不跨设备、不进命令行。变量缺失或核对后仍为 401 时请用户检查对应变量。先确认 `/health` 返回 200、版本和契约匹配，认证调用 `/api/status` 得到 `can_start=true`。再用新探针以独立进程验证手机 HTTP MCP。私有配置存仓库外，用后删除，只清理本次创建的转发。
+2. **手机端覆盖安装**。用 `adb devices -l` 核对目标、现有包名、签名及可覆盖版本。暂停新接入，按[部署顺序](../../../docs/release.md#L85)确认已有会话结束，不为测试强行抢断。再执行 `adb -s $serial install -r build/release/control.apk`。仅一份正式 APK，含手机 HTTP MCP，保留私有数据。打开 App 复核版本、配对、本地消息与服务。失败保留现场。
+3. **健康与独立探针**。按[运行手册](../../../docs/runbook.md#L46)查 `adb forward --list`，用指定设备 `forward --no-rebind` 分别转发手机服务 18880 和 HTTP MCP 18882 至可用主机端口并复核归属。遵照 [AGENTS.md 第 26 条](../../../AGENTS.md) 读取对应设备环境变量，用户级优先，不回显、不跨设备、不进命令行。变量缺失或核对后仍为 401 时请用户检查对应变量。先确认 `/health` 返回 200、版本和契约匹配，认证调用 `/api/status` 得到 `can_start=true`。再用新探针以独立进程验证手机 HTTP MCP。私有配置存仓库外，用后删除，只清理本次创建的转发。
 
    ```powershell
    ./build/mcp-probe.exe -transport http-remote -config $privateConfig -manifest build/release/manifest.json -manifest build/host-tools-manifest.json -suite smoke -result-mode both
@@ -280,6 +281,32 @@
 3. 按 §6.5 仅手改版本源，填写冻结基线，执行 `./scripts/generate-version.ps1` 与 `-Check`。同步正式文档，另请独立只读文档审计，修正并复检至 clean。由主代理集中执行 §8.1，处理有证据的失败。
 4. 提交实现及现行文档，在提交说明记录审计结论。本提案状态保持「提案，未实现」。主代理从同一干净提交构建单 APK 与 Windows 探针，完成磁盘替换及双清单核验，随后保数据覆盖安装、双端口转发，核对健康与准入后用新探针独立验证手机 HTTP MCP，完成 §8.2 最小实机闭环。依赖 Agent 的配置和重连由用户处理。
 5. 单独归档提交。移入 `maintenance/proposals/implemented/` 并重写相对链接，补实现 hash、§11.1 落点及 §11.2 差异、理由和审阅意见处理，写验证记录，按实际结果更新维护状态。部分落地明确缺口。
+
+---
+
+## 11. 实现结果
+
+### 11.1 已落地
+
+| 提案条目 | 代码与行为 |
+| --- | --- |
+| §4.1 关于和更新界面 | [Home.tsx](../../../android-control/web/src/Home.tsx) 的首页标题进入 [About.tsx](../../../android-control/web/src/About.tsx)。[App.tsx](../../../android-control/web/src/App.tsx) 的 `back` 处理内部层级，[UpdateDialog.tsx](../../../android-control/web/src/UpdateDialog.tsx) 给出唯一的后台下载动作、说明链接和契约差异。Zinc 样式复用主题变量。 |
+| §4.2 提醒时序 | [UpdatePolicy](../../../android-control/app/src/main/java/com/mobileuse/vnext/UpdatePolicy.java) 的 `discover`、`remaining` 和 [UpdateCoordinator](../../../android-control/app/src/main/java/com/mobileuse/vnext/UpdateCoordinator.java) 的 `eligible`、`changed` 分开处理自动检查、发现和完成提醒。默认开启，自动检查间隔 24 小时，完成后需前台连续空闲 2 秒。 |
+| §4.3、§5.1 发行来源与文件 | [ReleaseClient.latest](../../../android-control/app/src/main/java/com/mobileuse/vnext/ReleaseClient.java)、[UpdateSource](../../../android-control/app/src/main/java/com/mobileuse/vnext/UpdateSource.java)、[UpdateDownloadLogic](../../../android-control/app/src/main/java/com/mobileuse/vnext/UpdateDownloadLogic.java) 绑定正式 Release 与附件。[UpdateDownloadJob](../../../android-control/app/src/main/java/com/mobileuse/vnext/UpdateDownloadJob.java) 的 `schedule`、`onStartJob` 管理系统任务与通知。[UpdateVerifier.verify](../../../android-control/app/src/main/java/com/mobileuse/vnext/UpdateVerifier.java) 核对大小、摘要、包名、版本、签名与内嵌清单。 |
+| §5.2、§5.4 安装 | [UpdateInstaller](../../../android-control/app/src/main/java/com/mobileuse/vnext/UpdateInstaller.java) 的 `stage`、`reply`、`commit`、`recover` 处理暂存、预留、系统确认与重建。[SelfDeploySupervisor](../../../android-control/app/src/main/java/com/mobileuse/vnext/SelfDeploySupervisor.java) 的 `pauseForInstall`、`stopForInstall`、`resumeAfterInstall` 协调两个托管进程。 |
+| §5.3 启动竞争 | [install.go](../../../internal/engine/install.go) 的 `installAckLocked` 和 [control.go](../../../internal/engine/control.go) 在同步前后核对服务实例及空闲条件。[ordinary_admission.go](../../../internal/engine/ordinary_admission.go) 与 [read_queue.go](../../../internal/engine/read_queue.go) 约束工作接纳和读队列。STOP 保留独立入口。 |
+| §6、§8 发行与验证 | [版本源](../../../release/versions.json) 为 0.94.0、契约 69、构建 100。[隔离靶](../../../android-control/test-target/updates/build.ps1) 与 [Go 测试入口](../../../internal/engine/install_phone_fixture_test.go) 支持复验。正式包和 Windows 探针均由 `2177206` 构建，双清单核验、手机覆盖安装和独立进程验收通过。 |
+
+### 11.2 与提案不同或未执行
+
+| 事项 | 结论与理由 |
+| --- | --- |
+| 草案初审及复检 | 采纳序号冲突与释放重放建议。持有 N 时拒绝 N+1 不推进水位，释放 N 可重放，避免旧预留无法释放。采纳双清单先核验、固定 User-Agent、分层记录 Go 竞争与 Android 系统提交的建议，避免提前部署、泄露设备信息或跨层误判。 |
+| 实现审查 | 采纳冷启动恢复、持久化安装身份、停止超时、回执迟到和提示过期方面的意见。用当前实例、文件身份、前台状态和实际进程退出事实限制提交。安装来源说明留在 Zinc 弹窗，授权返回后需用户再点安装，避免原生说明框挡住停止入口。 |
+| 厂商遗留安装任务 | OnePlus 在已装同签目标版本后仍保留原任务。补充清理本应用匹配的旧任务并二次核对，仍存在或无法查询时保持暂停。仅等待回执无法让这台设备恢复。 |
+| 系统返回 | 正式包首轮实测发现这台设备把侧滑和返回键都交给旧回调。采纳按层核对注册情况的建议。提高回调优先级在隔离试验中无效，保留原优先级，增加同一条件下的 `onBackPressed` 兼容处理，另提交 `2177206`。 |
+| 实测范围 | GitHub 最新公开版本为 0.93.0，正式包验证拒绝降级。正向升级使用独立包名与测试签名，设备执行与托管进程由替身提供，未执行两个线上正式版本间的自更新。未发布临时 Release。未逐项注入的故障及原因见[验证记录](../../verification/control-app-about-and-updates.md)。 |
+| 外部 Agent | 只替换 Windows 磁盘探针并以独立进程连接手机验收。依赖方配置及重连由用户处理。 |
 
 ---
 

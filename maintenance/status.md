@@ -1,5 +1,7 @@
 # 项目实施状态
 
+2026-12-25，`0.94.0`（契约 69，versionCode 100，实现 `e51ff90`、返回兼容修正 `2177206`）增加 Zinc 关于页、自动检查、用户发起的后台下载与空闲安装提示。OnePlus PKR110 上正式包保数据覆盖、GitHub 检查、会话 STOP 和 Windows 新探针独立验收通过。隔离包完成系统自更新和取消恢复，未在两个公开正式版之间升级。外部 Agent 配置与重连由用户处理。见[提案归档](proposals/implemented/control-app-about-and-updates.md)与[验证记录](verification/control-app-about-and-updates.md)。
+
 2026-12-25，`0.93.0`（契约 68，versionCode 99，实现 `bbb9493`、首帧修正 `60c1b5e`）为虚拟屏全屏和小窗增加统一待命画面。OnePlus PKR110 实测应用自行退出后，六次有效样本的恢复上界为 0.83～2.64 秒。静态页重开、普通请求和 STOP 抢占通过。保数据覆盖安装和 Windows 新探针独立 HTTP MCP 验收通过。首次空屏采集较慢时仍可能短暂提示预览不可用。见[验证记录](verification/virtual-preview-standby.md)和[归档提案](proposals/implemented/virtual-preview-standby.md)。
 
 2026-12-25，`0.92.0`（契约 67，versionCode 98，实现 `564e8ca`）支持 `act.wait_for` 在同一 P 等待目标、稳定或定时结束。OnePlus PKR110 已保数据覆盖安装，Windows 新探针独立验收通过。手机 HTTP 与 MCP 均实测一次点击交付匹配的输入框和单图、同名目标超时与互斥拒绝，HTTP 长等待中控制 App STOP 后无迟到观察。见[验证记录](verification/act-post-wait-for.md)和[归档提案](proposals/implemented/act-post-wait-for.md)。
