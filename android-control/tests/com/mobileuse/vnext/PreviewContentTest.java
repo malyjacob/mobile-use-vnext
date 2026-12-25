@@ -13,6 +13,7 @@ public final class PreviewContentTest {
         wire();
         frameWatermark();
         deliveryAndHandoff();
+        delayedTextureTimestamp();
         freshnessAndReentry();
         badSnapshotsNeverReveal();
         timeoutAndRecovery();
@@ -85,14 +86,34 @@ public final class PreviewContentTest {
         check(out.eligible(GEN, 221), "received once after E before heartbeat");
         t.accept(w, content(3, "present", 5_050, 220), 5_060);
         old.swapped();
-        old.updated();
+        old.updated(1);
         check(t.stage(out, true, 5_060) == PREPARING, "stale callbacks cannot reveal");
         out.swapped();
         check(t.stage(out, true, 5_070) == PREPARING, "swap without TextureView update");
-        out.updated();
+        out.updated(1);
         check(t.stage(out, true, 5_080) == LIVE, "unique static frame accepted");
         check(t.accept(w, content(5, "present", 5_110, 5_100), 5_130)
                 && !t.matches(out) && !t.showingLive(), "missed empty still clears HUD and seals");
+    }
+
+    private static void delayedTextureTimestamp() {
+        PreviewContentTracker t = new PreviewContentTracker();
+        PreviewContentTracker.Window w = t.visible(7, GEN, true, 100, 9_000);
+        t.accept(w, content(2, "empty", 101, 102), 103);
+        t.accept(w, content(3, "present", 110, 102), 111);
+        PreviewContentTracker.Output out = t.bind(112);
+        out.swapped();
+        out.recheckTimestamp(1);
+        check(t.stage(out, true, 113) == PREPARING, "timestamp without texture update");
+        out.updated(0);
+        out.recheckTimestamp(0);
+        check(t.stage(out, true, 114) == PREPARING, "update before latch");
+        out.recheckTimestamp(1);
+        check(t.stage(out, true, 130) == LIVE, "static frame latched after its only callback");
+        t.accept(w, content(4, "empty", 135, 136), 137);
+        out.recheckTimestamp(2);
+        check(!t.matches(out) && t.stage(t.bind(138), true, 138) == EMPTY,
+                "late timestamp after an empty boundary");
     }
 
     private static void deliveryAndHandoff() {
@@ -100,7 +121,7 @@ public final class PreviewContentTest {
         PreviewContentTracker.Window w = t.visible(7, GEN, true, 1, 9_000);
         t.accept(w, content(2, "present", 20, 0), 30);
         PreviewContentTracker.Output pip = t.bind(31);
-        pip.updated();
+        pip.updated(1);
         check(t.stage(pip, true, 32) == PREPARING, "update without swap");
         pip.swapped();
         check(t.stage(pip, true, 33) == LIVE && t.showingLive(), "reverse callback order");
@@ -109,7 +130,7 @@ public final class PreviewContentTest {
                 && t.visible(7, GEN, true, 34, 9_000) == w, "direct handoff");
         PreviewContentTracker.Output full = t.bind(34);
         check(t.stage(full, true, 35) == PREPARING, "new full-screen canvas must get its own frame");
-        full.updated();
+        full.updated(1);
         full.swapped();
         check(t.stage(full, true, 36) == LIVE, "new full-screen canvas delivered");
         check(t.stage(full, true, 4_000) == LIVE, "playing over 2s does not flicker");
@@ -131,7 +152,7 @@ public final class PreviewContentTest {
         t.hide();
         PreviewContentTracker.Window next = t.visible(7, GEN, true, 22, 10_000);
         PreviewContentTracker.Output out = t.bind(22);
-        out.updated();
+        out.updated(1);
         out.swapped();
         t.accept(w, content(4, "present", 23, 0), 24);
         check(t.stage(out, true, 24) == PREPARING, "reply for prior visibility period");
@@ -153,7 +174,7 @@ public final class PreviewContentTest {
         t.accept(w, latest, 31);
         PreviewContentTracker.Output out = t.bind(31);
         out.swapped();
-        out.updated();
+        out.updated(1);
         Map<String, Object> wrongId = fields(6, "present", 32, 20);
         wrongId.put("display_id", 8);
         Map<String, Object> wrongGeneration = fields(6, "present", 32, 20);
@@ -187,7 +208,7 @@ public final class PreviewContentTest {
         check(t.stage(out, true, 3_200) == ERROR, "no valid delivery for three seconds");
         t.accept(w, content(4, "present", 3_200, 130), 3_210);
         out.swapped();
-        out.updated();
+        out.updated(1);
         check(t.stage(out, true, 3_220) == LIVE, "delivery recovers from timeout");
         out.failed = true;
         check(t.stage(out, true, 3_230) == ERROR, "output failure covers immediately");

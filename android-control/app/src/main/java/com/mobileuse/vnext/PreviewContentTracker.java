@@ -22,6 +22,7 @@ final class PreviewContentTracker {
         private final Window window;
         private final long boundary;
         private boolean swapped;
+        private boolean updateSeen;
         private boolean updated;
         private boolean live;
         private boolean detached;
@@ -39,8 +40,15 @@ final class PreviewContentTracker {
         }
 
         void swapped() { swapped = true; }
-        void updated() { updated = true; }
-        boolean needsUpdate() { return !updated; }
+        void updated(long timestamp) {
+            updateSeen = true;
+            recheckTimestamp(timestamp);
+        }
+        void recheckTimestamp(long timestamp) {
+            if (awaitingTimestamp() && timestamp > 0) updated = true;
+        }
+        boolean awaitingTimestamp() { return updateSeen && !updated && !detached; }
+        boolean needsUpdate() { return !updated && !detached; }
     }
 
     private Window window;

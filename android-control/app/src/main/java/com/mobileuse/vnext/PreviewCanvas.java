@@ -57,6 +57,9 @@ final class PreviewCanvas implements TextureView.SurfaceTextureListener {
             if (output != null) clearSink();
             if (gpu) output = tracker.bind(now);
         }
+        if (requested != null && output != null && output.awaitingTimestamp()) {
+            output.recheckTimestamp(requested.getTimestamp());
+        }
         PreviewContentTracker.Stage stage = tracker.stage(output, gpu, now);
         long deadline = stage == PreviewContentTracker.Stage.PREPARING ? tracker.prepareUntil(output) : 0;
         if (deadline != scheduled) {
@@ -137,9 +140,18 @@ final class PreviewCanvas implements TextureView.SurfaceTextureListener {
     }
 
     @Override public void onSurfaceTextureUpdated(SurfaceTexture texture) {
-        if (texture == requested && output != null && output.needsUpdate() && texture.getTimestamp() > 0) {
-            output.updated();
+        if (texture != requested || output == null || !output.needsUpdate()) return;
+        PreviewContentTracker.Output bound = output;
+        boolean first = !bound.awaitingTimestamp();
+        bound.updated(texture.getTimestamp());
+        if (!bound.needsUpdate()) {
             refresh();
+        } else if (first) {
+            // A static page may send only this callback, before the render thread
+            // latches its buffer. Recheck once next frame, then on existing syncs.
+            canvas.postOnAnimation(() -> {
+                if (bound == output && texture == requested && bound.awaitingTimestamp()) refresh();
+            });
         }
     }
 }
