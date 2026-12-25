@@ -115,7 +115,11 @@ Only a target wait with a published O includes `wait.condition`, which describes
 
 Check destination and submit authority first. `act(text)` focuses and replaces without submitting by default (`auto_submit=false`), for drafts, clearing and forms. Pass `auto_submit=true` (optionally with `submit_ref` for a submit button) or tap submit separately after checking. Avoid a second submit after a successful automatic submission.
 
-Prefer the field’s ref. Confirmation holds at verification only—the app may later reformat or truncate text. Write-only calls omit `text_input`; `auto_submit=true` calls report `text_input.write` and `text_input.submit`. Warnings without user text: `text_focus_conflict` (extra focused editor), `text_readback_mismatch` (content differs; `stage=verify` with `expected_len` and `actual_len`), and `text_readback_unavailable` (readback unavailable).
+Prefer the field’s ref. Confirmation holds at verification time only. The app may later reformat or truncate text. Write-only calls omit `text_input`. Calls with `auto_submit=true` report `text_input.write` and `text_input.submit`. Look for `text_focus_conflict` (extra focused editor), `text_readback_mismatch` (different content at `stage=verify` with `expected_len` and `actual_len`) and `text_readback_unavailable` (no usable readback).
+
+**Search fields with extra text.** A mismatch with `reason=suspected_decorated_prefix` means the readback equals the text shown in the hint state just before this write followed by the entire request. The prefix may be real content. A nonempty field can still give `length_changed` on overwrite. Never infer a prefix from length alone, strip it, or retry automatically. Both `inspect` and `wait_for` compare `state.value` to the reported value, which may include the prefix.
+
+For an authorized search in such a field, prefer `auto_submit=false` with `image=true`. If a partial response lacks an image, use the latest ready O and `snap` with the field's node and `strict=true`, or follow recovery if needed. Check the entire visible query and destination. If they are clear and the requested search is still unsent, tap Search once using its current ref and verify the results. Stop if text is clipped, the target changed, or submission is uncertain. Keep drafts unsent. For messages, purchases and other consequential actions, require independent evidence of the content and destination.
 
 **When a result is incomplete**, read outcome, `text_input`, warnings, and UI independently.
 

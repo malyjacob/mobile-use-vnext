@@ -3,6 +3,7 @@ package android
 import (
 	"math"
 	"regexp"
+	"unicode/utf8"
 
 	"github.com/malyjacob/mobile-use-vnext/internal/device"
 )
@@ -11,6 +12,8 @@ const (
 	getSourceText = "getSourceText"
 	setSourceText = "setSourceText"
 	maxAndroidInt = math.MaxInt32
+	// Private source evidence budget, independent of the public request limit.
+	maxTextBeforeRunes = 4096
 )
 
 var (
@@ -50,8 +53,13 @@ func decodeTextResult(value any, target device.TextTarget, method string) (devic
 	default:
 		return device.TextResult{}, errTextResultInvalid
 	}
-	// Two original members, four result members and two sampled facts.
-	if len(m) != 8 || m["source"] != target.Source {
+	// All eight base fields are required below. Only a set may add a snapshot.
+	before, hasBefore := m["textBeforeWhenShowingHint"]
+	fields := 8
+	if hasBefore {
+		fields++
+	}
+	if len(m) != fields || m["source"] != target.Source {
 		return device.TextResult{}, errTextResultInvalid
 	}
 	window, ok := strictInt(m["window"])
@@ -70,6 +78,16 @@ func decodeTextResult(value any, target device.TextTarget, method string) (devic
 	}
 	if err != nil || result.CandidateCount > maxAndroidInt {
 		return device.TextResult{}, errTextResultInvalid
+	}
+	if hasBefore {
+		text, ok := before.(string)
+		if method != setSourceText || !result.Accepted || !result.Issued ||
+			result.CandidateCount != 1 || result.Value == nil || !ok || text == "" ||
+			len(text) > maxTextBeforeRunes*utf8.UTFMax || !utf8.ValidString(text) ||
+			utf8.RuneCountInString(text) > maxTextBeforeRunes {
+			return device.TextResult{}, errTextResultInvalid
+		}
+		result.TextBeforeWhenShowingHint = &text
 	}
 	hintMatches, ok := m["hintMatchesText"].(bool)
 	if !ok {

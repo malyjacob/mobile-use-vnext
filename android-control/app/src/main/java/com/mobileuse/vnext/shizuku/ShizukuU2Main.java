@@ -453,10 +453,11 @@ public final class ShizukuU2Main {
                     handleRequest.invoke(jsonRpc, new ByteArrayInputStream(request.body), response);
                 } else {
                     try {
-                        Object result = hierarchyDumper.sourceRequest(source);
-                        String json = new org.json.JSONObject().put("jsonrpc", "2.0")
-                                .put("id", source.id).put("result", result).toString();
-                        response.write(json.getBytes(StandardCharsets.UTF_8));
+                        response.write(ShizukuSourceRequest.encodeReply(
+                                hierarchyDumper.sourceRequest(source), MAX_RESPONSE_BYTES,
+                                result -> new org.json.JSONObject().put("jsonrpc", "2.0")
+                                        .put("id", source.id).put("result", new org.json.JSONObject(result))
+                                        .toString().getBytes(StandardCharsets.UTF_8)));
                     } catch (Throwable failure) {
                         return internalErrorResponse();
                     }

@@ -106,6 +106,39 @@ func TestWarningsModeParity(t *testing.T) {
 		}
 	}
 }
+func TestWarningsDecoratedPrefixModes(t *testing.T) {
+	for _, partial := range []bool{false, true} {
+		r := &protocol.Result{OperationID: "P1", Outcome: "executed", Warnings: []protocol.WarningView{{
+			Code: "text_readback_mismatch", Stage: "verify", Reason: "suspected_decorated_prefix", ExpectedLen: new(4), ActualLen: new(8),
+		}}}
+		if partial {
+			r.Outcome = protocol.OutcomePartial
+			r.TextInput = &protocol.TextInputView{Write: protocol.TextInputExecuted, Submit: protocol.TextInputNotExecuted}
+			r.Error = &protocol.Error{Code: protocol.CodeTextSubmitNotExecuted, Message: "partial", Details: map[string]any{"stage": "verify", "reason": "readback_mismatch"}}
+		}
+		e := &execution{result: r}
+		want, err := canonicalResult(e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, mode := range []ResultMode{ResultModeText, ResultModeStructured, ResultModeBoth} {
+			out := projectExecution(e, "act", mode)
+			if out.IsError != partial {
+				t.Fatalf("wrong isError in %v", mode)
+			}
+			if mode != ResultModeText && !bytes.Equal(rmfStructuredBytes(t, out.StructuredContent), want) {
+				t.Fatal("structured warning mismatch")
+			}
+			if mode != ResultModeStructured {
+				line := "warning code=text_readback_mismatch stage=verify reason=suspected_decorated_prefix expected_len=4 actual_len=8\n"
+				if strings.Count(testTextContent(t, out), line) != 1 {
+					t.Fatal("missing or duplicated prefix warning")
+				}
+			}
+		}
+	}
+}
+
 func TestWarningsWholeFieldFallback(t *testing.T) {
 	for _, raw := range []string{`null`, `[]`, `[{"code":"ambiguous_point"},{"code":"bad"}]`, `[{"code":"ambiguous_point"},{"code":"ambiguous_point"}]`, `[{"code":"ambiguous_point"},{"code":"overlapped_point"},{"code":"overlapped_trajectory"},{"code":"text_focus_conflict","stage":"focus","reason":"multiple_focused_editors"},{"code":"text_readback_unavailable","stage":"verify","reason":"node_stale"}]`, `[{"code":"overlapped_point","refs":[]}]`, `[{"code":"overlapped_point","refs":["n1","n1"]}]`, `[{"code":"overlapped_point","future":true}]`, `[{"code":"overlapped_point","code":"ambiguous_point"}]`, `[{"code":"text_readback_mismatch","stage":"verify","reason":"length_changed","expected_len":3}]`} {
 		text, err := encodeResultText([]byte(`{"warnings":`+raw+`}`), false, "")

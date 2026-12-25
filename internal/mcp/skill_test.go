@@ -70,6 +70,7 @@ func TestMobileUseSkillSync(t *testing.T) {
 		"image.crop", "crop=[", "strict", "target_changed", "stale_screen",
 		"Never repeat an action based only on these signals",
 		"sparse or stable tree", "text_focus_conflict", "text_readback_mismatch", "text_readback_unavailable", "focus_unconfirmed", "`outcome=uncertain`",
+		"suspected_decorated_prefix", "length_changed", "Keep drafts unsent", "strict=true",
 		"successful automatic submission", "`schedule`", "`tap_confidence`", "`native`", "`declared`", "`inferred`",
 	} {
 		requireTestContains(t, content, required)
@@ -101,7 +102,7 @@ func TestMobileUseSkillSync(t *testing.T) {
 	if counts["inspect"] < 2 || counts["wait_for"] < 4 {
 		t.Errorf("skill examples missing: %v", counts)
 	}
-	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(content))); got != "fe3bdf37503758ea89b57d75841732c6d413d7c41e838722261d61d1bcbb7ea8" {
+	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(content))); got != "cbe37232d89c98d86d723af9ddadef7a3a40c3bdf2a05d6d9fe81b19aeac64e2" {
 		t.Errorf("skill digest %s", got)
 	}
 

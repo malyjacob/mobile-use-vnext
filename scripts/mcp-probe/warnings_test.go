@@ -6,6 +6,27 @@ import (
 	"testing"
 )
 
+func TestWarningsDecoratedPrefix(t *testing.T) {
+	const line = "warning code=text_readback_mismatch stage=verify reason=suspected_decorated_prefix"
+	for _, tc := range []struct {
+		line string
+		ok   bool
+	}{
+		{line, true},
+		{line + " expected_len=4 actual_len=8", true},
+		{line + " refs=n1", false},
+		{line + " actual_len=8", false},
+		{line + "_unknown", false},
+		{"warning code=text_readback_unavailable stage=verify reason=suspected_decorated_prefix", false},
+		{"warning code=text_readback_mismatch stage=submit reason=suspected_decorated_prefix", false},
+	} {
+		p := &v4Parser{object: map[string]any{}, seen: map[string]bool{}}
+		if err := p.decodeWarning(tc.line); (err == nil) != tc.ok {
+			t.Errorf("unexpected validity for %s", tc.line)
+		}
+	}
+}
+
 func TestWarningsParser(t *testing.T) {
 	p := &v4Parser{object: map[string]any{}, seen: map[string]bool{}}
 	if err := p.decodeWarning("warning code=ambiguous_point refs=n1,n2"); err != nil {

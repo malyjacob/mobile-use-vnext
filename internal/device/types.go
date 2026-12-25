@@ -289,6 +289,9 @@ type TextResult struct {
 	Issued          bool
 	Accepted        bool
 	Receipt         DispatchReceipt
+
+	// A private snapshot from this source write only. Never part of a public node.
+	TextBeforeWhenShowingHint *string `json:"-"`
 }
 
 // DisplayState is the read-only display existence fact. SurfaceFlinger layer

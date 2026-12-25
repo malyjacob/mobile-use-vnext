@@ -8,7 +8,7 @@
 
 | 类别 | 端点 / 章节 | 说明 |
 | --- | --- | --- |
-| **全局规则** | [§1 接入约定](#1-接入约定) · [§2 结果分层与错误](#2-结果分层与错误) | 方法、认证、契约头 `69`、严格 JSON、结果对象与 HTTP 错误映射 |
+| **全局规则** | [§1 接入约定](#1-接入约定) · [§2 结果分层与错误](#2-结果分层与错误) | 方法、认证、契约头 `70`、严格 JSON、结果对象与 HTTP 错误映射 |
 | **会话控制** | [§3 `start`](#3-post-apistart) · [§4 `status`](#4-post-apistatus) · [§12 `keepalive`](#post-apikeepalive) · [§7 `end`](#7-post-apiend) | 会话创建、只读查询、租期显式覆盖与独立撤权收尾 |
 | **观察与等待** | [§5 `observe`](#5-post-apiobserve) · [§5.1 `snap`](#51-post-apisnap) · [§5.2 `watch`](#52-post-apiwatch) · [§14 `wait_for`](#14-post-apiwait_for) · [§12 `inspect`](#post-apiinspect) | 观察树与附图、只读单图、连续分镜采样、服务端条件等待与历史补看 |
 | **交互与系统** | [§6 `act`](#6-post-apiact) · [§12 `app`](#post-apiapp) · [§12 `shell`](#post-apishell) | 界面操作（8 种动作）、应用生命周期（7 种 kind）与受管命令 |
@@ -25,7 +25,7 @@
 | **HTTP 方法** | 全部业务端点只接受 `POST`（除 `GET /health`）；其他方法返回 `405`，错误码 `invalid_request` |
 | **身份认证** | `/api/*` 用 `agent_token`；`/v1/control/*` 用 `control_token`；`Authorization: Bearer <token>` |
 | **身份隔离** | `agent_token` 不能访问 `/v1/control/*`，`control_token` 不能访问 `/api/*`；越权返回 `401 unauthorized` |
-| **共同契约** | `/api/*` 必须带 `X-Mobile-Use-Contract: 69`（精确相等）；缺失或不等返回 `409 contract_mismatch` |
+| **共同契约** | `/api/*` 必须带 `X-Mobile-Use-Contract: 70`（精确相等）；缺失或不等返回 `409 contract_mismatch` |
 | **预分配 `P`** | `/api/*` 可带 `X-Mobile-Use-Operation: P…`；缺省由服务端分配；`status` 不使用该头 |
 | **追踪头** | `/api/*` 可带 `X-Mobile-Use-Request`（匹配 `^[A-Za-z0-9_-]{1,64}$`）用于日志跨进程关联；缺失或非法时静默替换为新生成 ID，绝不拒绝请求 |
 | **请求体上限** | 必须为单个 JSON 对象：`start`/`status`/`end`/`wait_for` `16 KiB`；`observe`/`shell`/`sync` `32 KiB`；`snap`/`watch`/`inspect`/`keepalive`/`diagnose`/`app`/`stop` `8 KiB`；`act` `64 KiB`；`notify` `16 KiB` |
@@ -107,7 +107,7 @@ app, shell, wait, watch, act_watch, notification, diagnosis, cleanup, error, rec
 | --- | --- | --- | --- | --- |
 | `ambiguous_point` / `overlapped_point` / `overlapped_trajectory` | 必须省略 | 必须省略 | 必须省略 | 可选，1–3 个去重编号 |
 | `text_focus_conflict` | 必填 `focus` | 必填 `multiple_focused_editors` | 必须省略 | 可选，1–3 个去重原 `O` 编号 |
-| `text_readback_mismatch` | 必填 `verify` | 必填 `whitespace_normalized` / `cleared_non_empty` / `length_changed` / `content_changed` | 可选，成对出现或同时省略，均非负 | 必须省略 |
+| `text_readback_mismatch` | 必填 `verify` | 必填 `cleared_non_empty` / `suspected_decorated_prefix` / `whitespace_normalized` / `length_changed` / `content_changed` | 可选，成对出现或同时省略，均非负 | 必须省略 |
 | `text_readback_unavailable` | 必填 `verify` | 必填 `node_stale` / `readback_timeout` / `readback_failed` | 必须省略 | 必须省略 |
 
 未知键、重复键、显式 `null`、空字符串、空数组 `refs: []`、越界数量及非法枚举均拒绝。仅已派发的 `executed` / `uncertain` / `partial` 终态输出；running 查询只省略响应字段，不清除内部派发事实，`not_executed` 终态清空。首次响应在终态提交后投影，与重复 P、终态 `status(P)` 一致。规划 warning 与运行期 text warning 合并去重，单次最多 4 条，同 code 保留最多 3 个 refs。`text_focus_conflict` 的 refs 只有在冲突编辑框逐个唯一映射回请求 `O` 时输出，无法唯一映射时省略 refs；绝不填入新帧编号。`text_readback_mismatch`/`text_readback_unavailable` 仅在纯写入或自动提交因写入获接受而读到不符/不可用读回时输出，不包含任何输入或回读正文。
@@ -576,10 +576,14 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 1. **先绑定编辑器，再比较文字**。保留静态保护、目标子树、安全落点与认领后新帧重验。以实际授权的可编辑节点（含委托子框）为准。在同一连接代次、显示代次、前台任务、包和有效窗口内，Android 原生来源须唯一匹配，仍核对类、来源属性、可见、启用、可编辑和非密码条件。资源名重复也可凭来源区分，聚焦后同源边界可移动或缩短。来源冲突、多解、失效、换代或焦点转到其他来源时停止，不改按几何找框或改用坐标。写入阶段同屏其他 `Editable && Focused` 节点不再否决绑定；绑定成功后在该帧中检测冲突并记录 `text_focus_conflict`（`stage=focus`、`reason=multiple_focused_editors`），可按原 `O` 唯一映射附 `refs`，无法唯一映射则省略 `refs`。
 2. **聚焦与 `focus_unconfirmed` 交付**。仅已聚焦且完整绑定成功的 ref 可跳过点击。其余路径最多安全点击一次，随后最多只读复查 3 次（首帧立即，后续退避 `60ms`、`120ms`，总上限 `1200ms`）。坐标输入先唯一绑定覆盖原点击点的安全焦点框；仅当覆盖该点的可编辑节点已持焦却仍绑定失败时才早停，同屏他处残留焦点不得打断轮询。写入前确认焦点仍在绑定框上。
    - 聚焦点击获得终止回执但绑定失败时返回 `409 text_target_uncertain`（`stage=focus`、`reason=focus_unconfirmed`、`dispatch.focus=dispatched`、`write/submit=not_attempted`），不写入。在能力允许时以点击返回时刻锚定 `Act` 档判稳采集一次，成功发布当前会话的新 `ready O` 时首次响应附带该 `observation` 并省略 `recovery`；交付失败、重复 `P` 或 `status(P)` 不附带 `observation` 并保持 `observe(P, retired)`；期间 STOP/撤权返回 `409 control_revoked`（`stage=focus`、`reason=authorization_revoked`）且不发布迟到观察。聚焦点击回执未知/报错的 `504 action_result_uncertain` 不进入判稳交付（回执未知时 `dispatch.focus=unknown`，已终止但命令报错时为 `dispatched`）。
-3. **全文覆盖与轻量读回**。同一 P 最多写一次。只有唯一目标、`issued=true`、回执完整且授权仍有效才验证。Android 来源节点在写前与写后使用两档刷新：写前严格校验节点可刷新、非密码、同窗、同包、同类名、同来源对象、聚焦、可编辑、启用、可见及窗口/屏幕几何；写后宽松刷新仅校验可刷新、非密码、同窗、同包、连接/显示代次与同一来源对象，采样 `value`、`hintMatchesText`、`focused` 三个客观事实，`getText()==null` 归为空串。
-   - 读回吻合判据：`value != nil && (*value == expected || (writeAccepted && expected == "" && hintMatchesText))`；空值请求仅在写入 RPC 返回 `accepted=true` 时采信设备的 `hintMatchesText`，非空请求永不采信，后续 `getText` 轮询复用保存的写入态 `accepted`。读回不符按码点长度编码 `expected_len`/`actual_len` 并按固定优先级归类：`cleared_non_empty`、`whitespace_normalized`、`length_changed`、`content_changed`。读回不可用归类为 `node_stale`（候选数为 0，来源节点写后失效时立即早停）、`readback_timeout`（读回上下文或验证预算耗尽且原工作未撤权）或 `readback_failed`（其他 RPC 错误、多候选或唯一候选空值）。
-   - 即时读回不吻合时按 `40ms`、`80ms`、`150ms` 退避最多只读轮询 3 次，总预算为完整回执后 `1000ms`；每次成功读回先评估吻合再判断预算期限。来源路径零候选立即记 `node_stale`；仅无来源遗留路径保留一次严格写后重绑定与补读。先获非空不符值、后续轮询不可用时，`node_stale` 优先，其次保留最近一次非空不符值归类为 `text_readback_mismatch`，否则按最近不可用原因归类。
-4. **两档风险结算**。`accepted=true` 且读回精确吻合（或空串命中 `hintMatchesText`）时写入确认；纯写入直接返回 `executed` 并后观察，自动提交进入提交前复核。`accepted=true` 但读回不符或不可用时，引擎记录对应运行期 warning：纯写入仍返回 `outcome=executed` 并附后观察；自动提交绝不派发提交，返回 `outcome=partial`（`409 text_submit_not_executed`、`stage=verify`、`reason=readback_mismatch|readback_unavailable`、`text_input={write:executed,submit:not_executed}`）、新 `ready O` 与 warning。`accepted=false` 仅在轮询获得精确匹配时确认写入（`hintMatchesText` 仅在 `accepted=true` 的空串清空时采信）；否则两档均返回 `outcome=uncertain`、`409 text_result_uncertain`（`stage=verify`、`reason=readback_mismatch|readback_unavailable`），无后观察且不附读回 warning。
+3. **全文覆盖与轻量读回**。同一 P 最多写一次。只有唯一目标、`issued=true`、回执完整且授权仍有效才验证。Android 原生来源写前严格校验节点可刷新、非密码、同窗、同包、同类名、同来源对象、聚焦、可编辑、启用、可见及窗口和屏幕几何。写后与轮询仅校验可刷新、非密码、同窗、同包、连接与显示代次及同一来源对象，采样 `value`、`hintMatchesText`、`focused`。正在显示提示或 `getText()==null` 时，私有读回值归为空串。
+   - 吻合条件为 `value != nil && (*value == expected || (writeAccepted && expected == "" && hintMatchesText))`。仅获接受的清空请求可用 `hintMatchesText` 确认清空。轮询复用写入回执的 `accepted`。非空请求始终要求全文精确相等。
+   - 不符时按请求和读回全文的 Unicode 码点数给出 `expected_len` 和 `actual_len`。原因按 `cleared_non_empty`、`suspected_decorated_prefix`、`whitespace_normalized`、`length_changed`、`content_changed` 的顺序取首个命中项。
+   - `suspected_decorated_prefix` 仅用于获接受的非空原生来源写入。在本次写前严格刷新后、动作派发前，节点须有 `isShowingHintText()==true` 且 `getText()` 为可完整采样的非空串 D。写后同源读回须恰好等于 D 与请求全文的拼接，此时已退出提示态。逐字保留空白、大小写、标点、组合字符及重复前缀。D 可仅含空白，不使用 `getHintText()`、长度差或后缀猜测。D 缺失、超过 4096 码点或写前已有正文时沿用其余分类。该原因只解释差异，不剥离 D、不改变公开 `value` 或 `state.value` 查询，也不允许自动提交。
+   - 即时读回不吻合时按 `40ms`、`80ms`、`150ms` 退避，最多只读轮询 3 次，总预算为完整回执后 `1000ms`。每次成功读回先评估吻合，再判断预算期限。后续吻合即丢弃暂存分类。来源零候选立即以 `node_stale` 结束，优先于早先不符。仅无来源遗留路径保留一次严格写后重绑定与补读。
+   - 其余情形使用最近一次有值的不符样本（含空串）及其长度，后续读回不可用不覆盖这组证据。没有可用的不符样本时，`text_readback_unavailable` 的原因取 `node_stale`、`readback_timeout`（读取超时或验证预算耗尽且原工作未撤权）或 `readback_failed`（其他 RPC 错误、多候选或唯一候选缺值）。
+4. **两档风险结算**。读回吻合时，纯写入返回 `executed` 并后观察，自动提交进入提交前复核。`accepted=false` 且最终没有精确吻合时，两档均为 `uncertain`、`409 text_result_uncertain`，无后观察和读回警告。
+   - `accepted=true` 且最终读回不符或不可用时，记录 `text_readback_mismatch` 或 `text_readback_unavailable`。纯写入仍为 `executed` 并后观察。自动提交不派发 ENTER 或指定按钮，返回 `partial`、`409 text_submit_not_executed`、`text_input={write:executed,submit:not_executed}`。首次交付成功时返回新 `ready O`。上述验证失败产生错误时，错误详情使用 `stage=verify` 与通用原因 `readback_mismatch` 或 `readback_unavailable`。细分原因只出现在 `warnings[].reason`。
 5. **提交前复核**。仅 `auto_submit=true` 且写入已确认才进入，最多派发一次，永不重放。`enter_key` 先核对前台任务与写后读回，来源路径要求最新 `getSourceText` 满足 `readErr==nil && CandidateCount==1 && focused==true && readbackMatches`，任一不满足直接走 `partial`（`stage=submit`、`reason=submit_target_unconfirmed`），绝不滑入遗留重绑；仅无来源遗留路径在零候选时保留一次写后重绑。若聚焦帧已记录 `text_focus_conflict`，派发 `ENTER` 前必须采集一帧新树复核：新帧前台/显示不可信、目标不再唯一聚焦或焦点冲突仍在时，不再发 `ENTER`，复用该帧交付 `partial`（`reason=submit_context_unconfirmed`）；原本无冲突时保持零额外整树采集。`submit_ref="n..."` 定向按钮提交不受输入焦点冲突影响，继续按写后按钮启用与安全落点重验，至多点击一次，失败不补发 `ENTER`。
 6. **边界**。已移除反射无障碍事件监听与主动 `ACTION_SET_SELECTION` 光标探测/恢复，`selection_restore*`、`dispatch.move`、`dispatch.restore` 均不再出现。确认仅针对取证时刻，应用可能在复核与派发之间或之后改写、截断或归一化文本；公开树仍反映无障碍展示值，不回填请求原文。STOP 不等待设备，已派发 Android 命令不保证撤回；撤权后迟到候选不得发布。
 
@@ -619,7 +623,7 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 可选顶层对象 [`install`](control-protocol.md#安装预留) 只用于申请和释放安装预留。请求携带该对象时，成功响应返回同序号的 `install` 回执。更新检查和后台下载不改变普通心跳。
 
 控制 App 自适应心跳同步接口（常规 1000ms，虚拟屏预览可见且活跃时 250ms），完整请求/响应示例及规则见 **[控制端协议 §2](control-protocol.md#2-心跳控制同步)**。核心要点：
-- 必填（App 必发）：`contract_version`（必须 `"69"`）、`app_instance_id`、`selected_mode`、`mode_generation`、`input_generation`；App 应发 `app_version`/`mode_ready`/`stop_ready`/`notifications_enabled`/`background_running`，可选 `install`/`power_interactive`/`keyguard_locked`/`primary_display`/`display`/`display_lost`/`command_results`/`stop_pending`/`message_acks`/`utc_offset_minutes`（空闲校准，见控制端协议）。虚拟屏预览可见时带 `preview_visible_since_ms`，同代已有源帧时另带 `preview_frame_ms`。`input_generation` 为 App 本地输入授权代次 UUID，服务按 App 实例保存并在工作接纳时冻结；显式 `null`/空串或非 UUID 拒绝该拍，省略时该实例的坐标手势不可用（`503 device_unavailable`）。
+- 必填（App 必发）：`contract_version`（必须 `"70"`）、`app_instance_id`、`selected_mode`、`mode_generation`、`input_generation`；App 应发 `app_version`/`mode_ready`/`stop_ready`/`notifications_enabled`/`background_running`，可选 `install`/`power_interactive`/`keyguard_locked`/`primary_display`/`display`/`display_lost`/`command_results`/`stop_pending`/`message_acks`/`utc_offset_minutes`（空闲校准，见控制端协议）。虚拟屏预览可见时带 `preview_visible_since_ms`，同代已有源帧时另带 `preview_frame_ms`。`input_generation` 为 App 本地输入授权代次 UUID，服务按 App 实例保存并在工作接纳时冻结；显式 `null`/空串或非 UUID 拒绝该拍，省略时该实例的坐标手势不可用（`503 device_unavailable`）。
 - 响应返回 `contract_version`、`service_instance_id`、`control`（单调 `revision`、`availability`、`session`、`work`、`last_work`、`cleanup`）、`commands`（每拍 ≤1 条显示命令）、`messages`（每拍 ≤8 条 / 32 KiB 正文）、`preview_hud`（必填受控数组，最多 8 条虚拟屏预览画布操作轨迹，空时为 `[]`，不影响 `control.revision`）、仅在匹配有效可见虚拟屏时返回的 `preview_content` 与条件性 `stop`、`install` 确认。[预览画布的内容状态](control-protocol.md#预览画布的内容状态)与 `preview_hud` 均不改变 `/api/*` 请求、响应字段或 MCP 工具目录。
 
 ---
@@ -635,7 +639,7 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 无认证探活端点，仅表明进程可应答（不代表设备就绪或准入开放）：
 
 ```json
-{"status":"ok","contract_version":"69","service_instance_id":"…","release_version":"0.94.0"}
+{"status":"ok","contract_version":"70","service_instance_id":"…","release_version":"0.95.0"}
 ```
 
 ---
@@ -1112,4 +1116,4 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 ## 维护证据与日志导出端点
 
 - **观察证据**：默认关闭的 `/maintenance/evidence` 与 `/maintenance/evidence/export` 使用独立维护版本。其请求、预算、P 重放及 STOP 后历史读取规则见[维护观察证据](maintenance-evidence.md)；普通 `/api/*` 与 MCP 字段不变。
-- **白名单日志导出**：常驻只读端点 `POST /maintenance/logs/export` 独立于 14 个 `/api/*` 与 MCP 工具，使用 `agent_token`、`X-Mobile-Use-Contract: 69` 与 `X-Mobile-Use-Logs-Version: 1`（不符返回 `409 logs_version_mismatch`），请求体须为严格空对象 `{}`（上限 `1 KiB`）。未配置 `-log-file` 返回 `409 logs_unavailable`，并发导出返回 `409 logs_export_busy`。该端点不占用设备工作位、不续租、不阻断 STOP；响应为流式 Deflate ZIP（写超时 `15s`，包含固定 5 文件白名单与 `manifest.json`），主机拉取用法见 [运行手册](runbook.md#导出白名单日志)。
+- **白名单日志导出**：常驻只读端点 `POST /maintenance/logs/export` 独立于 14 个 `/api/*` 与 MCP 工具，使用 `agent_token`、`X-Mobile-Use-Contract: 70` 与 `X-Mobile-Use-Logs-Version: 1`（不符返回 `409 logs_version_mismatch`），请求体须为严格空对象 `{}`（上限 `1 KiB`）。未配置 `-log-file` 返回 `409 logs_unavailable`，并发导出返回 `409 logs_export_busy`。该端点不占用设备工作位、不续租、不阻断 STOP；响应为流式 Deflate ZIP（写超时 `15s`，包含固定 5 文件白名单与 `manifest.json`），主机拉取用法见 [运行手册](runbook.md#导出白名单日志)。

@@ -34,7 +34,8 @@ public final class TextRedesignActivity extends Activity {
             "clear_hint_match", "clear_hint_unexposed", "clear_null_id_churn",
             "clear_auto_blur", "dual_focus_ref_and_submit", "dual_focus_coord_delayed",
             "richtext_normalize", "write_rejected_false", "fake_box_jump",
-            "boundary_non_editable_and_password", "mcp_modes_parity"));
+            "boundary_non_editable_and_password", "mcp_modes_parity",
+            "prefix_decoration", "prefix_buffer", "prefix_exact"));
 
     private final BroadcastReceiver query = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
@@ -198,6 +199,21 @@ public final class TextRedesignActivity extends Activity {
                 focusEditor = primary;
                 break;
             }
+            case "prefix_decoration":
+            case "prefix_buffer":
+            case "prefix_exact": {
+                TextProbeEditor primary = editor("primary", R.id.editor_primary, "TR:editor_primary");
+                primary.behavior = scene;
+                if ("prefix_buffer".equals(scene)) {
+                    // Same accessibility string as prefix_decoration, different real buffer.
+                    primary.setFilters(new InputFilter[]{(source, start, end, dest, dstart, dend) ->
+                            start == end ? null : TextProbeEditor.PREFIX + source.subSequence(start, end)});
+                }
+                place(primary, left, y(300), width, h(180));
+                focusEditor = primary;
+                placeSubmitButton();
+                break;
+            }
             case "dual_focus_ref_and_submit":
             case "dual_focus_coord_delayed": {
                 boolean delayed = scene.equals("dual_focus_coord_delayed");
@@ -214,12 +230,7 @@ public final class TextRedesignActivity extends Activity {
                 TextProbeEditor ghost = editor("ghost", R.id.editor_ghost, "TR:editor_ghost");
                 ghost.ghostFocus = true;
                 place(ghost, left, y(650), width, h(180));
-                Button submit = new Button(this);
-                submit.setId(R.id.btn_submit);
-                submit.setContentDescription("TR:btn_submit");
-                submit.setText("Submit");
-                submit.setOnClickListener(ignored -> TextRedesignState.submitBtnClicks++);
-                place(submit, x(342), y(1000), w(580), h(160));
+                placeSubmitButton();
                 break;
             }
             case "richtext_normalize": {
@@ -319,6 +330,15 @@ public final class TextRedesignActivity extends Activity {
             }
         });
     }
+
+    private void placeSubmitButton() {
+        Button submit = new Button(this);
+        submit.setId(R.id.btn_submit);
+        submit.setContentDescription("TR:btn_submit");
+        submit.setText("Submit");
+        submit.setOnClickListener(ignored -> TextRedesignState.submitBtnClicks++);
+        place(submit, x(342), y(1000), w(580), h(160));
+    }
 }
 
 /** Process-local physical facts for one scene launch. Never stores text or coordinates. */
@@ -415,6 +435,7 @@ final class TextRedesignState {
 
 /** One instrumented EditText: counts physical actions without forging them. */
 class TextProbeEditor extends EditText {
+    static final String PREFIX = "搜索, ";
     final String role;
     String behavior = "";
     String placeholder = "";
@@ -436,6 +457,13 @@ class TextProbeEditor extends EditText {
         }
         Editable text = getText();
         boolean empty = text == null || text.length() == 0;
+        if (behavior.startsWith("prefix_")) {
+            info.setShowingHintText(empty);
+            info.setHintText("recommendation");
+            if (empty) info.setText(PREFIX);
+            else if ("prefix_decoration".equals(behavior)) info.setText(PREFIX + text);
+            return;
+        }
         if (empty) {
             switch (behavior) {
                 case "hint_match":

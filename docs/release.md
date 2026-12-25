@@ -31,15 +31,15 @@
 
 | 字段 | 当前值 | 说明 |
 | --- | --- | --- |
-| `release_version` | `0.94.0` | 产物发行标识 |
-| `contract_version` | `69` | 普通 `/api/*` 与 `/v1/control/sync` 共同契约（须精确匹配；独立 STOP 不校验此值） |
-| `android_version_code` | `100` | Android APK 整数递增版本号 |
-| `source_commit` | `c8df5ff` | 版本冻结基线（发布清单 `source_commit` 记录实际构建时的完整 HEAD） |
+| `release_version` | `0.95.0` | 产物发行标识 |
+| `contract_version` | `70` | 普通 `/api/*` 与 `/v1/control/sync` 共同契约（须精确匹配；独立 STOP 不校验此值） |
+| `android_version_code` | `101` | Android APK 整数递增版本号 |
+| `source_commit` | `17a904c` | 版本冻结基线（发布清单 `source_commit` 记录实际构建时的完整 HEAD） |
 
 - 使用 `./scripts/generate-version.ps1` 自动生成并同步 Go、Java、XML 常量与 `AndroidManifest.xml`；用 `-Check` 参数校验一致性（生成文件随源码提交）。
 - 当新增或变更 `/api/*` 请求/响应字段、严格 JSON 接入规则或控制同步契约时，**必须递增 `contract_version`**，并同步递增 `release_version` 与 `android_version_code`。
-- `GOEXPERIMENT=jsonv2` 下运行 `go run ./scripts/toolcatalog`，14 个工具的目录指纹（SHA-256）为 `94606974369ffd4e0ed1d4ea37135735bf98275f3e2ee959f198c916f07ee7a8`。
-- 共同契约 `69` 的控制同步支持[安装预留](control-protocol.md#安装预留)。服务、App、HTTP 与 Go 客户端和探针须使用匹配的契约。旧契约的普通 API 请求返回 `409 contract_mismatch`。MCP 宿主应重连并刷新工具列表、Server Instructions 和本地 Skill 副本。
+- `GOEXPERIMENT=jsonv2` 下运行 `go run ./scripts/toolcatalog`，14 个工具的目录指纹（SHA-256）为 `bc782e350d2c18bb3c744d18cff257d50c66f13792f21673dfc3a40fe986f469`。
+- 共同契约 `70` 支持 `text_readback_mismatch` 的 `suspected_decorated_prefix` 原因，控制同步支持[安装预留](control-protocol.md#安装预留)。服务、App、HTTP 与 Go 客户端和探针须使用匹配的契约。旧契约的普通 API 请求返回 `409 contract_mismatch`。MCP 宿主应重连并刷新工具列表、Server Instructions 和本地 Skill 副本。
 - MCP 文本格式版本 `result v4`、`tree v8`、`inspect v5`、`shell v2` 为各自独立的协议标识。[公开差分](interface.md#tree-与-delta)使用 `updates` 与 `children`。切换协议后清除旧基线并重新取得 full。
 
 ---

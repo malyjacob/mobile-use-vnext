@@ -40,9 +40,8 @@ final class ShizukuHierarchyDumper implements ShizukuHierarchyXml.DisplayTextSer
     private final SystemDisplayReader systemDisplay;
     private final ShizukuTextSources sources = new ShizukuTextSources();
 
-    Object sourceRequest(ShizukuSourceRequest request) throws Throwable {
-        return new org.json.JSONObject(sources.execute(request, requireUiAutomation(),
-                systemDisplay::read));
+    Map<String, Object> sourceRequest(ShizukuSourceRequest request) throws Throwable {
+        return sources.execute(request, requireUiAutomation(), systemDisplay::read);
     }
 
     ShizukuHierarchyDumper(Class<?> wrapperClass, Object wrapper) throws ReflectiveOperationException {

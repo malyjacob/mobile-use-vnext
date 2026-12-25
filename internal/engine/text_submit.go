@@ -17,6 +17,7 @@ const textVerifyMaxElapsed = 1000 * time.Millisecond
 
 const (
 	textMismatchClearedNonEmpty    = "cleared_non_empty"
+	textMismatchDecoratedPrefix    = "suspected_decorated_prefix"
 	textMismatchWhitespace         = "whitespace_normalized"
 	textMismatchLengthChanged      = "length_changed"
 	textMismatchContentChanged     = "content_changed"
@@ -57,6 +58,17 @@ func classifyReadbackMismatch(expected, actual string) (reason string, expectedL
 		reason = textMismatchContentChanged
 	}
 	return reason, expectedLen, actualLen
+}
+
+// A hint shown before this write may explain a mismatch, but the same
+// readback can also be the actual buffer. Never use this to confirm a write.
+func classifyWriteMismatch(expected, actual string, before *string) (string, int, int) {
+	if before != nil && *before != "" && expected != "" {
+		if rest, ok := strings.CutPrefix(actual, *before); ok && rest == expected {
+			return textMismatchDecoratedPrefix, utf8.RuneCountInString(expected), utf8.RuneCountInString(actual)
+		}
+	}
+	return classifyReadbackMismatch(expected, actual)
 }
 
 type textVerifyOutcome struct {
@@ -123,6 +135,10 @@ func (e *Engine) verifyTextWriteReadback(work *workState, op *operationState, se
 
 	mode = "poll"
 	deadline := started.Add(textVerifyMaxElapsed)
+	var before *string
+	if bound.raw.TextSource != "" && writeAccepted {
+		before = result.TextBeforeWhenShowingHint
+	}
 	lastValue := (*string)(nil)
 	lastMismatchReason := ""
 	lastMismatchExpected, lastMismatchActual := 0, 0
@@ -136,7 +152,7 @@ func (e *Engine) verifyTextWriteReadback(work *workState, op *operationState, se
 		lastValue = stringPointer(*result.Value)
 		lastValueCount = lastCount
 		lastMismatchReason, lastMismatchExpected, lastMismatchActual =
-			classifyReadbackMismatch(text, *result.Value)
+			classifyWriteMismatch(text, *result.Value, before)
 	} else {
 		lastUnavailable = textUnavailableReadbackFailed
 		lastValue = nil
@@ -182,7 +198,7 @@ func (e *Engine) verifyTextWriteReadback(work *workState, op *operationState, se
 				lastValue = stringPointer(*read.Value)
 				lastValueCount = 1
 				lastMismatchReason, lastMismatchExpected, lastMismatchActual =
-					classifyReadbackMismatch(text, *read.Value)
+					classifyWriteMismatch(text, *read.Value, before)
 			} else {
 				lastUnavailable = textUnavailableReadbackFailed
 			}

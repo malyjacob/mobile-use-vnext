@@ -9,7 +9,7 @@
 flowchart LR
     Host["MCP 宿主<br/>(RikkaHub / Cursor / Antigravity / Claude)"] -->|POST /mcp + Bearer + 可选 Result-Mode| Adapter["cmd/device-mcp (127.0.0.1:18882)"]
     Adapter -->|strict decode + P 预分配| Client["internal/client"]
-    Client -->|POST /api/tool + Contract 69| Service["device-service (127.0.0.1:18880)"]
+    Client -->|POST /api/tool + Contract 70| Service["device-service (127.0.0.1:18880)"]
     Adapter -.->|文本投影| Text["result v4 + tree v8 / inspect v5 / shell v2 + ImageContent"]
     Adapter -.->|结构化投影| Struct["structuredContent (无损 Result JSON) + ImageContent"]
 ```
@@ -96,9 +96,10 @@ flowchart LR
 
 1. **`text` 复合流程与失败细节**：
    - 直接合法输入框需 `role=input`、含 `text`、未禁用、`protected=false` 与正面积几何（`protected != false` 报 `target_protected` 无候选；`role=input` 缺 `text` 报 `target_not_editable`）；包装壳/占位子/共位输入按三步硬停顺序定向绑定（不绕过密码/禁用/受保护框）。
-   - 原生来源唯一时可区分重复资源名，仅已聚焦且绑定成功的 ref 跳过点击。写入获接受且即时读回吻合时立即确认；空串清空仅在获接受且控件上报 `hintMatchesText=true` 时采信；写后宽松刷新不要求保持焦点/启用/可见。确认仅针对取证时刻。写入阶段同屏其他聚焦编辑框不再一票否决，改记 `text_focus_conflict` warning；自动提交前独立复核原框、文本与上下文（`enter_key` 另核对目标持焦与焦点冲突，`submit_ref` 定向按钮不受输入焦点冲突影响），至多发一次 ENTER 或点击一次重验通过的按钮。
+   - 原生来源唯一时可区分重复资源名，仅已聚焦且绑定成功的 ref 跳过点击。写入获接受且即时读回吻合时立即确认；清空还可在获接受且控件上报 `hintMatchesText=true` 时确认；写后宽松刷新不要求保持焦点/启用/可见。确认仅针对取证时刻。写入阶段同屏其他聚焦编辑框不再一票否决，改记 `text_focus_conflict` warning；自动提交前独立复核原框、文本与上下文（`enter_key` 另核对目标持焦与焦点冲突，`submit_ref` 定向按钮不受输入焦点冲突影响），至多发一次 ENTER 或点击一次重验通过的按钮。
    - 纯写入（`auto_submit=false`）在写入获接受但读回不符/不可用时仍返回 `outcome=executed`，附后观察与 `text_readback_mismatch`（带 `stage=verify`、`reason`、`expected_len`/`actual_len`）或 `text_readback_unavailable`（`reason=node_stale|readback_timeout|readback_failed`）warning。`accepted=false` 且读回未吻合仍为 `uncertain`。
    - 已认领且 `auto_submit=true` 时发布仅含 `write` 与 `submit` 两字段的 `text_input`。自动提交在 `stage=verify` 因读回不符/不可用，或在 `stage=submit` 因目标/上下文复核失败时，均返回 `outcome=partial`（`409 text_submit_not_executed`）；首次成功交付带新 ready `O` 且省略 `recovery`，重复 `P`/冻结/交付失败投影 `observe(P, retired)`。
+   - `text_readback_mismatch` 的 `suspected_decorated_prefix` 表明本次写前提示态显示的文字完整出现在请求全文之前。该前缀可能属于真实正文。覆盖写入仍可能报 `length_changed`。遇到 `partial` 先读 `text_input` 和新观察，错误结果不保证附图，必要时用 `snap` 严格核对节点。核清全文、目标和授权后只补缺失的搜索点击。草稿保持未提交。
    - `focus_unconfirmed`（聚焦点击已派发、写入未尝试）返回 `409 text_target_uncertain`（`stage=focus`、`outcome=uncertain`）；在原会话有效且未超时时经短暂判稳交付新 `ready O`，首次响应附 `observation` 并省略 `recovery`。交付失败、重放或 `status(P)` 不附 `observation` 并返回 `observe(P, retired)`；STOP/撤权优先返回 `409 control_revoked`。
    - 阶段错误的 `error.details` 含 `stage`、`reason`、`dispatch`（固定 `focus`/`write`/`submit` 三键）及可选 `candidate_count`。文本模式写作 `error.details=<紧凑 JSON>`。详见 [接口契约 §6](interface.md#6-post-apiact)。
 2. **`kill` 结果边界**：按核验 Android 用户执行一次 `am force-stop --user <id> <pkg>`，按固定顺序投影 `package`、`android_user_id`、`source_task_id`、`target_task_ids`、`display_id`、`remaining_task_ids`、`target_pids`、`killed_pids`、`remaining_pids`、`restarted`、`package_state`（`stopped_at_check`/`still_present`/`unknown`），保留缺席、显式 `null` 与 `[]` 差异，不为展示额外扫描设备。
@@ -123,6 +124,14 @@ flowchart LR
 每条 warning 在 auto_recovery 之后独占一行，固定键序为 `code` → `stage` → `reason` → `expected_len` → `actual_len` → `refs`：
 `warning code=<code> [stage=<stage>] [reason=<reason>] [expected_len=<n> actual_len=<m>] [refs=n1,n2]`
 code 为 `ambiguous_point` / `overlapped_point` / `overlapped_trajectory` / `text_focus_conflict` / `text_readback_mismatch` / `text_readback_unavailable`，最多四条且 code 不重复，每条 refs 最多三个；各 code 的字段约束见 [接口契约 §2](interface.md#2-结果分层与错误)。非法或未知结构整字段退回 `json v1 path="/warnings" value=...`，不半渲染。三模式共享同一 warning 事实，running 不输出，终态首次响应与重放一致。
+
+以下示例中，请求和写前提示态原文各有 4 个码点。读回值符合[疑似前缀的全部条件](interface.md#6-post-apiact)，文本模式输出一行警告。
+
+```text
+warning code=text_readback_mismatch stage=verify reason=suspected_decorated_prefix expected_len=4 actual_len=8
+```
+
+相应的自动提交失败仍为 `isError=true`，`error.details.reason` 保持 `readback_mismatch`。
 
 ### `isError` 判定口径
 

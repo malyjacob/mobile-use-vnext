@@ -37,7 +37,7 @@ flowchart TB
         ENG --> AND
     end
 
-    ICLI -->|HTTP + Bearer + Contract 69| HTTP
+    ICLI -->|HTTP + Bearer + Contract 70| HTTP
     UI <-->|/v1/control/sync & stop| HTTP
     App -.->|监督 stdin/stdout 回执| MCP
     App -.->|监督 & 桥接 Shizuku| SVC
@@ -71,6 +71,7 @@ flowchart TB
    Go 解析层优先采信该属性，显式 `false` 或非法值均判为不可编辑，仅在属性缺席时按 `EditText` 类名后缀回退。
 
    同进程通过白名单代理提供 `dumpWindowHierarchy` 与文字操作，不实例化 `AutomatorServiceImpl`，不注册全局剪贴板监听。Shizuku 包装层复用同一连接，短期、有界地保留非密码可编辑节点副本，用 `AccessibilityNodeInfo.equals()` 比较来源。私有来源号仅在对应连接与显示代次内有效。写前刷新严格校验来源、窗口、包、类、焦点、启用与可见性；写后与读回使用宽松刷新，仅核同源有效非密码对象并采样 `value`、`hintMatchesText`、`focused`，不安装无障碍事件监听，不执行主动选区移动或恢复。带来源的目标直接在核验过的节点上执行一次 `ACTION_SET_TEXT`。仅从未取得来源的路径使用按 SHA-256 固定的 `u2.jar` 中 `DisplayBoundTextService` 的 `getTextOnDisplay`/`setTextOnDisplay`，两条路径互斥。
+   对非空的 `setSourceText`，包装层在严格刷新和 `ACTION_SET_TEXT` 之间复用同一节点。仅显示提示时复制非空的 `getText()` 原文。获接受且写后唯一同源样本仍有效时，私有回执可在八个基础成员之外附 `textBeforeWhenShowingHint`。超过 4096 个码点、代理项不配对或采样失败均省略，禁止截断。若该字段使 UTF-8 回复超过 64 MiB，移除后只重新编码一次。`getSourceText` 保持八项，遗留路径不接收此字段。Go 按方法和回执组合严格解码。私有快照仅供当次验证，不写入观察、操作状态、账本或日志。公开树仍反映节点在观察时上报的展示值。
 
 </details>
 
@@ -184,7 +185,8 @@ double_tap/pinch 保留显示前后双读数、输入代次与唯一最高前台
 
 引擎在同一 P、同一工作位内用 `textStage` 记录各原语事实。重验后按实际授权的编辑器绑定，原生来源唯一可区分同名框。已聚焦且绑定成功的 ref 跳过点击，其他路径至多安全点击一次并只读复查至多 3 次（上限 1200ms）。坐标输入须先唯一绑定覆盖授权点的安全焦点框；仅当覆盖点击点的节点已持焦却仍绑定失败时早停，同屏残留焦点不打断轮询。已绑定来源失效时停止，不切换路径重写。写入阶段同屏其他聚焦编辑框不再一票否决，记录 `text_focus_conflict` warning。
 
-- 写入至多一次。获接受且即时读回吻合时立即确认；清空请求仅在获接受且控件上报 `hintMatchesText=true` 时采信；写后刷新不要求保持焦点/启用/可见，空文本归为空串。未立即吻合时按 `40ms`/`80ms`/`150ms` 最多只读轮询 3 次（完整回执后总预算 1000ms），读回不符与不可用按封闭原因分类。来源零候选立即记 `node_stale`；仅遗留无来源路径保留一次写后重绑。
+- 写入至多一次。非空请求只接受全文精确吻合。清空还可在写入获接受且控件上报 `hintMatchesText=true` 时确认。写后刷新不要求保持焦点、启用或可见，提示态与空文本均读作空串。即时不符时按 `40ms`、`80ms`、`150ms` 退避，只读轮询至多 3 次，完整回执后总预算为 1000ms。来源零候选立即记 `node_stale`。仅遗留无来源路径保留一次写后重绑。
+- 引擎对即时与轮询样本复用原始写回执。若获接受的非空写入读回值恰好等于写前提示态原文加请求全文，归类为 `suspected_decorated_prefix`。只有最终选中的不符样本决定警告。后续精确吻合仍可确认写入。前缀可能属于真实正文，因此该警告不改变原始展示值、吻合判据或提交前复核。
 - 两档风险结算：`accepted=true` 遇读回不符/不可用时记录运行期 warning，纯写入返回 `executed` 并附后观察，自动提交不派发提交并返回 `partial`（`stage=verify`）+ 新 `ready O`；`accepted=false` 未精确吻合仍为 `uncertain` 且无后观察。
 - 自动提交前独立复核原框、全文、焦点与提交上下文；`enter_key` 在聚焦帧存在焦点冲突时先采集新树复核，失败走 `partial` 且不发 `ENTER`；来源路径读回失败/失焦/零候选不滑入遗留重绑。确认只针对取证时刻。STOP 不等设备，已派发命令可能继续生效。
 - `focus_unconfirmed`（聚焦点击已派发、写入未尝试）在原会话有效且未超时时经 `Act` 档短暂判稳交付新 `ready O`，首次响应省略 `recovery`；失败、重放与 `status(P)` 退回 `observe(P, retired)`。STOP/撤权优先。
@@ -405,7 +407,7 @@ flowchart LR
 
 ### 发布
 
-版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.94.0` / 契约 `69` / versionCode `100`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹，手机清单的 `mcp` 字段固定记录 SDK 版本、最新协议 `2026-07-28` 与有序 `supported_protocols=["2026-07-28","2025-11-25","2025-06-18"]`。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物，手机清单核验同时强制比对 `mcp` 字段。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。
+版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.95.0` / 契约 `70` / versionCode `101`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹，手机清单的 `mcp` 字段固定记录 SDK 版本、最新协议 `2026-07-28` 与有序 `supported_protocols=["2026-07-28","2025-11-25","2025-06-18"]`。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物，手机清单核验同时强制比对 `mcp` 字段。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。
 
 ## 维护采证隔离
 

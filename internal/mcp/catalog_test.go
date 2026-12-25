@@ -42,6 +42,7 @@ func TestCatalogSnapshotCarriesResultV4Discovery(t *testing.T) {
 		"sparse or stable tree",
 		"FIFO (6 items, 45s", "queue_full", "queue_timeout", "phase=queued", "once admitted",
 		"text_focus_conflict", "text_readback_mismatch", "text_readback_unavailable", "focus_unconfirmed", "Write-only calls omit text_input",
+		"suspected_decorated_prefix", "length_changed", "Keep drafts unsent",
 		"recovery entry=... ref=...",
 	} {
 		if !strings.Contains(instructions, required) {

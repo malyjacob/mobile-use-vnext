@@ -87,6 +87,30 @@ func TestFinishTextSubmitNotExecutedIsConflict(t *testing.T) {
 	}
 }
 
+func TestFinishDecoratedPrefix(t *testing.T) {
+	for _, status := range []int{http.StatusOK, http.StatusConflict} {
+		r := &protocol.Result{OperationID: "Pverify", Outcome: "executed", Warnings: []protocol.WarningView{{
+			Code: "text_readback_mismatch", Stage: "verify", Reason: "suspected_decorated_prefix", ExpectedLen: new(4), ActualLen: new(8),
+		}}}
+		if status == http.StatusConflict {
+			r.Outcome = protocol.OutcomePartial
+			r.TextInput = &protocol.TextInputView{Write: protocol.TextInputExecuted, Submit: protocol.TextInputNotExecuted}
+			r.Error = &protocol.Error{Code: protocol.CodeTextSubmitNotExecuted, Message: "partial", Details: map[string]any{
+				"stage": "verify", "reason": "readback_mismatch", "dispatch": map[string]any{"focus": "not_attempted", "write": "dispatched", "submit": "not_attempted"},
+			}}
+		}
+		rec := httptest.NewRecorder()
+		(&Server{}).finish(rec, httptest.NewRequest(http.MethodPost, "/api/act", nil), r, nil)
+		var body protocol.Result
+		if rec.Code != status || protocol.Decode(rec.Body.Bytes(), &body) != nil || body.Outcome != r.Outcome || len(body.Warnings) != 1 || body.Warnings[0].Reason != r.Warnings[0].Reason {
+			t.Fatalf("prefix projection failed for HTTP %d", status)
+		}
+		if status == http.StatusConflict && (body.Error == nil || body.Error.Details["reason"] != "readback_mismatch") {
+			t.Fatal("generic error reason changed")
+		}
+	}
+}
+
 // TestActRouteRejectsRetiredAndIllegalSubmitMembers proves the HTTP boundary
 // shares the strict act decoder: the retired press_enter name, a null or
 // mistyped auto_submit and an illegal submit_ref all stop as 422 before any

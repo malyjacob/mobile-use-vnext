@@ -21,6 +21,19 @@ func TestWarningsRoundTrip(t *testing.T) {
 	}
 }
 
+func TestWarningsDecoratedPrefix(t *testing.T) {
+	for _, lengths := range []string{"", `,"expected_len":4,"actual_len":8`} {
+		raw := []byte(`{"warnings":[{"code":"text_readback_mismatch","stage":"verify","reason":"suspected_decorated_prefix"` + lengths + `}]}`)
+		var r Result
+		if err := json.Unmarshal(raw, &r); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := JSON(&r); err != nil || !bytes.Equal(got, raw) {
+			t.Error("prefix warning did not round-trip")
+		}
+	}
+}
+
 func TestWarningsRejectInvalid(t *testing.T) {
 	cases := []string{
 		`null`, `[]`, `[null]`, `[{}]`, `[{"code":"x"}]`,
@@ -54,6 +67,10 @@ func TestWarningsRejectInvalid(t *testing.T) {
 		`[{"code":"text_readback_mismatch","stage":"verify","reason":"whitespace_normalized","expected_len":3,"actual_len":3,"refs":["n1"]}]`,
 		`[{"code":"text_readback_mismatch","stage":"focus","reason":"node_stale"}]`,
 		`[{"code":"text_readback_mismatch","stage":"verify","reason":"unknown"}]`,
+		`[{"code":"text_readback_unavailable","stage":"verify","reason":"suspected_decorated_prefix"}]`,
+		`[{"code":"text_readback_mismatch","stage":"submit","reason":"suspected_decorated_prefix"}]`,
+		`[{"code":"text_readback_mismatch","stage":"verify","reason":"suspected_decorated_prefix","refs":["n1"]}]`,
+		`[{"code":"text_readback_mismatch","stage":"verify","reason":"suspected_decorated_prefix","expected_len":1}]`,
 		`[{"code":"text_readback_mismatch","stage":"verify","reason":"content_changed","expected_len":1,"actual_len":0,"refs":[]}]`,
 		`[{"code":"text_readback_unavailable","stage":"verify","reason":"node_stale","expected_len":1,"actual_len":1}]`,
 		`[{"code":"text_readback_unavailable","stage":"verify","reason":"node_stale","refs":["n1"]}]`,

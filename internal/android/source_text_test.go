@@ -95,6 +95,66 @@ func TestSourceTextWire(t *testing.T) {
 	check("getSourceText")
 }
 
+func TestSourceTextHintSnapshot(t *testing.T) {
+	m := sourceReply()
+	m["issued"], m["accepted"], m["value"] = true, true, ""
+	const key = "textBeforeWhenShowingHint"
+	for _, value := range []string{"private-sentinel ", " ", strings.Repeat("😀", 4096)} {
+		m[key] = value
+		got, err := decodeTextResult(m, sourceFixture(), setSourceText)
+		if err != nil || got.TextBeforeWhenShowingHint == nil || *got.TextBeforeWhenShowingHint != value ||
+			got.Value == nil || *got.Value != "" {
+			t.Fatal("valid set snapshot was lost or changed")
+		}
+		raw, err := json.Marshal(got)
+		if err != nil || strings.Contains(string(raw), "private-sentinel") || strings.Contains(string(raw), "TextBefore") {
+			t.Fatal("private snapshot serialized")
+		}
+	}
+	for _, bad := range []map[string]any{
+		{key: nil}, {key: ""}, {key: 1}, {key: false}, {key: string([]byte{0xff})},
+		{key: strings.Repeat("a", 4097)}, {key: strings.Repeat("😀", 4097)},
+		{"extra": true}, {"hintMatchesText": nil}, {"value": nil, "focused": false},
+		{"accepted": false}, {"issued": false}, {"candidateCount": 0}, {"candidateCount": 2},
+	} {
+		invalid := maps.Clone(m)
+		maps.Copy(invalid, bad)
+		if _, err := decodeTextResult(invalid, sourceFixture(), setSourceText); !errors.Is(err, device.ErrTextResultInvalid) {
+			t.Error("invalid snapshot accepted")
+		}
+	}
+	for field := range sourceReply() {
+		invalid := maps.Clone(m)
+		delete(invalid, field)
+		invalid["other"] = true
+		if _, err := decodeTextResult(invalid, sourceFixture(), setSourceText); !errors.Is(err, device.ErrTextResultInvalid) {
+			t.Errorf("missing base field %s", field)
+		}
+	}
+	delete(m, key)
+	if r, err := decodeTextResult(m, sourceFixture(), setSourceText); err != nil || r.TextBeforeWhenShowingHint != nil {
+		t.Fatal("eight-member set reply must stay valid")
+	}
+	m["TextBeforeWhenShowingHint"] = "x"
+	if _, err := decodeTextResult(m, sourceFixture(), setSourceText); !errors.Is(err, device.ErrTextResultInvalid) {
+		t.Fatal("case variant accepted")
+	}
+	read := sourceReply()
+	read[key] = "x"
+	if _, err := decodeTextResult(read, sourceFixture(), getSourceText); !errors.Is(err, device.ErrTextResultInvalid) {
+		t.Fatal("snapshot accepted on get")
+	}
+	for _, method := range []string{"getTextOnDisplay", "setTextOnDisplay"} {
+		legacy := map[string]any{"candidateCount": 1, "value": "x", key: "x"}
+		if method == "setTextOnDisplay" {
+			legacy["issued"], legacy["accepted"] = true, true
+		}
+		if _, err := decodeTextResult(legacy, textTargetFixture(), method); !errors.Is(err, device.ErrTextResultInvalid) {
+			t.Fatal("snapshot accepted on legacy reply")
+		}
+	}
+}
+
 func TestSourceTextEvidence(t *testing.T) {
 	target := sourceFixture()
 	valid := sourceReply()
@@ -133,9 +193,13 @@ func TestSourceTextEvidence(t *testing.T) {
 }
 
 func TestSourceTextRejectsMalformedWire(t *testing.T) {
-	for _, fragment := range []string{`"window":2,"window":2`, `"window":2.0`, `"window":2.000000000000000001`, `"Window":2`} {
+	for _, fragment := range []string{`"window":2,"window":2`, `"window":2.0`, `"window":2.000000000000000001`, `"Window":2`,
+		`"window":2,"textBeforeWhenShowingHint":"x","textBeforeWhenShowingHint":"y"`,
+		`"window":2,"textBeforeWhenShowingHint":null`,
+		`"window":2,"textBeforeWhenShowingHint":"\ud800"`,
+	} {
 		m := sourceReply()
-		m["issued"] = true
+		m["issued"], m["accepted"] = true, true
 		data, _ := json.Marshal(m)
 		payload := strings.Replace(string(data), `"window":2`, fragment, 1)
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

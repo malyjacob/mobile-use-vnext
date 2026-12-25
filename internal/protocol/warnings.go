@@ -74,7 +74,7 @@ func ValidWarnings(v []WarningView) bool {
 				return false
 			}
 			switch w.Reason {
-			case "whitespace_normalized", "cleared_non_empty", "length_changed", "content_changed":
+			case "cleared_non_empty", "suspected_decorated_prefix", "whitespace_normalized", "length_changed", "content_changed":
 			default:
 				return false
 			}

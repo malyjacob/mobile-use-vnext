@@ -200,7 +200,7 @@ final class ShizukuTextSources {
             if (!refreshed) {
                 synchronized (this) {
                     invalidate(r.source, entry);
-                    resetSample(result);
+                    ShizukuSourceRequest.resetSample(result);
                 }
                 return result;
             }
@@ -208,7 +208,9 @@ final class ShizukuTextSources {
                 if (entry.ambiguous || entries.get(r.source) != entry) return result;
                 result.put("candidateCount", 1);
             }
+            String before = null;
             if (set) {
+                before = r.snapshotHint(node::isShowingHintText, node::getText);
                 android.os.Bundle args = new android.os.Bundle();
                 args.putCharSequence(
                         AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, r.text);
@@ -218,15 +220,16 @@ final class ShizukuTextSources {
                 if (!refreshAfterWrite(r, owner, displays, entry, node)) {
                     synchronized (this) {
                         invalidate(r.source, entry);
-                        resetSample(result);
+                        ShizukuSourceRequest.resetSample(result);
                     }
                     return result;
                 }
             }
-            sample(result, node);
+            ShizukuSourceRequest.sample(result, node.getText(), node.getHintText(),
+                    node.isShowingHintText(), node.isFocused(), before);
             synchronized (this) {
                 if (entry.ambiguous || entries.get(r.source) != entry) {
-                    resetSample(result);
+                    ShizukuSourceRequest.resetSample(result);
                 }
             }
             return result;
@@ -284,20 +287,5 @@ final class ShizukuTextSources {
 
     private static String string(CharSequence value) {
         return value == null ? "" : value.toString();
-    }
-
-    private static void sample(Map<String, Object> result, AccessibilityNodeInfo node) {
-        CharSequence rawText = node.getText();
-        CharSequence rawHint = node.getHintText();
-        result.put("value", node.isShowingHintText() || rawText == null ? "" : rawText.toString());
-        result.put("hintMatchesText", rawHint != null && rawHint.length() > 0
-                && rawText != null && rawHint.toString().equals(rawText.toString()));
-        result.put("focused", node.isFocused());
-    }
-
-    private static void resetSample(Map<String, Object> result) {
-        result.put("value", null);
-        result.put("hintMatchesText", false);
-        result.put("focused", false);
     }
 }

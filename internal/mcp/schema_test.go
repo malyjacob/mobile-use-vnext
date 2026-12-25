@@ -44,6 +44,7 @@ func TestServerInstructionsAreCallerOriented(t *testing.T) {
 		"Never bypass them", "not_executed", "uncertain", "partial", "device_busy", "blocking_operation_id",
 		"FIFO (6 items, 45s", "queue_full", "queue_timeout", "phase=queued", "once admitted",
 		"matched_base", "text_focus_conflict", "text_readback_mismatch", "text_readback_unavailable", "focus_unconfirmed",
+		"suspected_decorated_prefix", "length_changed", "strict=true",
 		"Keep full=false by default", "full O named by base", "updates", "rest - n12 n13", "direct refs", "end tree", "independently", "observe(full=true)",
 		"Only root and scroll show bounds l,t,r,b", "ambiguous positions", "@ matches", "unknown geometry", "status(P)",
 	} {
@@ -297,6 +298,7 @@ func TestToolDescriptionsAreCallerOriented(t *testing.T) {
 			"omit watch", "no_safe_point", "no_safe_trajectory", "blocking_refs",
 			"auto_submit=false", "auto_submit=true", "successful automatic submission",
 			"text_input.write", "text_focus_conflict", "text_readback_mismatch", "text_readback_unavailable", "focus_unconfirmed",
+			"suspected_decorated_prefix", "length_changed", "Never strip a prefix",
 			"target_changed", "pre-claim", "without repeating",
 			"act_watch", "wait_for alongside operation", "wait.trigger", "wait.condition", "defaults to 5 seconds",
 			"confirmed execution", "may predate the action", "Omit wait_for and image=true",

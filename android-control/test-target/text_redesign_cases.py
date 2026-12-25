@@ -18,13 +18,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 VERSIONS = json.loads((ROOT / "release/versions.json").read_text(encoding="utf-8"))
 SERIAL = os.environ["PROBE_SERIAL"]
+SERVICE_PORT = int(os.environ.get("PROBE_SERVICE_PORT", "18881"))
+MCP_PORT = int(os.environ.get("PROBE_MCP_PORT", "18883"))
 PKG = "com.mobileuse.probe"
 
 SCENES = [
     "clear_hint_match", "clear_hint_unexposed", "clear_null_id_churn",
     "clear_auto_blur", "dual_focus_ref_and_submit", "dual_focus_coord_delayed",
     "richtext_normalize", "write_rejected_false", "fake_box_jump",
-    "boundary_non_editable_and_password", "mcp_modes_parity",
+    "boundary_non_editable_and_password", "mcp_modes_parity", "decorated_prefix",
 ]
 
 REQUIRED_FACTS = {
@@ -71,7 +73,7 @@ def rest_raw(tool, payload, op_id=None, mode=None):
     if tool != "status":
         headers["X-Mobile-Use-Operation"] = op_id or ("Pprobe" + uuid.uuid4().hex)
     req = urllib.request.Request(
-        "http://127.0.0.1:18881/api/" + tool, json.dumps(payload).encode("utf-8"), headers)
+        f"http://127.0.0.1:{SERVICE_PORT}/api/" + tool, json.dumps(payload).encode("utf-8"), headers)
     try:
         with urllib.request.urlopen(req, timeout=60) as resp:
             return resp.status, json.load(resp)
@@ -114,7 +116,7 @@ def mcp_result(tool, arguments, mode="structured"):
             "arguments": arguments,
         },
     }
-    req = urllib.request.Request("http://127.0.0.1:18883/mcp", json.dumps(body).encode("utf-8"), headers=headers)
+    req = urllib.request.Request(f"http://127.0.0.1:{MCP_PORT}/mcp", json.dumps(body).encode("utf-8"), headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=60) as resp:
             raw = resp.read().decode("utf-8")
@@ -419,6 +421,71 @@ def assert_focus_delivery_replay_status(p_id, reference, operation, label):
     status_body = rest_raw("status", {"reference": p_id})[1]
     assert_no_observation(status_body, label + ":status")
     assert_recovery_observe_p(status_body, label + ":status")
+
+
+def scene_decorated_prefix():
+    """Identical readbacks can correspond to two different real buffer lengths."""
+    cases = []
+    for scene, mode in [
+        ("prefix_decoration", "write"), ("prefix_buffer", "write"),
+        ("prefix_decoration", "enter"), ("prefix_buffer", "enter"),
+        ("prefix_decoration", "button"), ("prefix_buffer", "button"),
+        ("prefix_exact", "button"),
+    ]:
+        label = scene + ":" + mode
+        launch_rest(scene)
+        obs = observe_rest(origin)
+        field = locate_rest(obs, token="TR:editor_primary")
+        button = locate_rest(obs, token="TR:btn_submit") if mode == "button" else None
+        value = "咖啡😀A"
+        exact = scene == "prefix_exact"
+        partial = not exact and mode != "write"
+        operation = text_operation(ref=field, text=value, auto_submit=mode != "write", submit_ref=button)
+        code, resp = act_rest(None, obs["id"], operation)
+        assert_status(code, 409 if partial else 200, label)
+        after = assert_ready_observation(resp, label)
+        assert_recovery_omitted(resp, label)
+        warnings = [] if exact else [{
+            "code": "text_readback_mismatch", "stage": "verify",
+            "reason": "suspected_decorated_prefix", "expected_len": 4, "actual_len": 8,
+        }]
+        assert_warnings(resp, warnings, label)
+        if partial:
+            _, details = assert_error_shape(resp, "partial", "text_submit_not_executed",
+                                            "verify", "readback_mismatch", label)
+            if details.get("dispatch", {}).get("submit") != "not_attempted":
+                raise RuntimeError("submit_attempted", label)
+            assert_text_input(resp, "executed", "not_executed", label)
+            assert_partial_replay_status(act_rest, resp["operation_id"], obs["id"], operation, label)
+        elif resp.get("outcome") != "executed":
+            raise RuntimeError("outcome_mismatch", label)
+        elif exact:
+            assert_text_input(resp, "executed", "executed", label)
+        else:
+            assert_no_text_input(resp, label)
+        assert_warnings(call("status", reference=resp["operation_id"]), warnings, label)
+        tree = inspection_root(call("inspect", reference=after["id"]))
+        if [n.get("value") for n in walk(tree) if n.get("role") == "input"] != [
+                value if exact else "搜索, " + value]:
+            raise RuntimeError("public_value", label)
+        current = fact(generation, instance)
+        assert_physical(current, label, primary_set_text_calls=1, set_selection_calls=0,
+                        primary_buffer_len=8 if scene == "prefix_buffer" else 4,
+                        enter_key_calls=0, submit_btn_clicks=int(exact))
+        cases.append({"scene": scene, "mode": mode, "http": code,
+                      "length": current["primary_buffer_len"], "writes": current["primary_set_text_calls"],
+                      "enter": current["enter_key_calls"], "taps": current["submit_btn_clicks"],
+                      "selection": current["set_selection_calls"]})
+        if scene == "prefix_decoration" and mode == "button":
+            new_button = locate_rest(after, token="TR:btn_submit")
+            code, tapped = act_rest(None, after["id"], {"type": "tap", "target": {"ref": new_button}})
+            assert_status(code, 200, label)
+            if tapped.get("outcome") != "executed":
+                raise RuntimeError("tap_mismatch", label)
+            assert_physical(fact(generation, instance), label, primary_set_text_calls=1,
+                            set_selection_calls=0, enter_key_calls=0, submit_btn_clicks=1)
+            cases[-1]["after_separate_tap"] = 1
+    return {"scene": "decorated_prefix", "checks": cases}
 
 
 def scene_clear_hint_match():
@@ -1146,31 +1213,37 @@ def scene_mcp_modes_parity():
 
 def main():
     global origin, display, TOKEN
-    TOKEN = _token()
+    if sys.argv[1:] not in ([], ["--decorated-prefix"]):
+        raise SystemExit("usage: text_redesign_cases.py [--decorated-prefix]")
+    prefix_only = bool(sys.argv[1:])
     forwards = adb("forward", "--list").splitlines()
-    if (SERIAL + " tcp:18881 tcp:18880") not in forwards or \
-            (SERIAL + " tcp:18883 tcp:18882") not in forwards:
+    if (f"{SERIAL} tcp:{SERVICE_PORT} tcp:18880" not in forwards or
+            f"{SERIAL} tcp:{MCP_PORT} tcp:18882" not in forwards):
         raise RuntimeError("forward")
+    TOKEN = _token()
     if call("status").get("can_start") is not True:
         raise RuntimeError("busy")
     start = call("start")
-    if start.get("session", {}).get("mode") != "virtual":
-        raise RuntimeError("session_mode")
     origin = start["operation_id"]
-    display = start["observation"]["screen"]["display_id"]
     results = []
     try:
-        for runner in (
+        if start.get("session", {}).get("mode") != "virtual":
+            raise RuntimeError("session_mode")
+        display = start["observation"]["screen"]["display_id"]
+        runners = (scene_decorated_prefix,) if prefix_only else (
             scene_clear_hint_match, scene_clear_hint_unexposed,
             scene_clear_null_id_churn, scene_clear_auto_blur,
             scene_dual_focus_ref_and_submit, scene_dual_focus_coord_delayed,
             scene_richtext_normalize, scene_write_rejected_false,
             scene_fake_box_jump, scene_boundary_non_editable_and_password,
-        ):
+            scene_decorated_prefix,
+        )
+        for runner in runners:
             results.append(runner())
         call("end", reference=origin)
         origin = None
-        results.append(scene_mcp_modes_parity())
+        if not prefix_only:
+            results.append(scene_mcp_modes_parity())
         print(json.dumps({"pass": True, "count": len(results), "cases": results}, ensure_ascii=False))
     finally:
         if origin:
