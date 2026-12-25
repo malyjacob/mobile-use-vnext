@@ -36,6 +36,8 @@ func TestServerInstructionsAreCallerOriented(t *testing.T) {
 		"ready O", "session.origin", "never send explicit null", "Do not reuse an older O",
 		"match n2 hit n9", "until=\"unique\"", "until=\"absent\"", "trigger=timeout", "trigger=elapsed", "three consecutive",
 		"act(image=true)", "act(watch={fps,frames})", "wait_for(image=true)", "observe(image=true)",
+		"plain act", "wait_for alongside operation", "standalone wait_for", "defaults to 5 seconds",
+		"wait.trigger", "wait.condition", "first match", "may predate the action", "without repeating the action",
 		"skip watch", "cannot fill a gap", "Never repeat an executed action", "image=false by default",
 		"app(handoff, restore_foreground=true)", "proactively send one concise notify", "following the conversation",
 		"owned window", "end_refused_borrowed", "allow_borrowed=true", "auto_submit=false", "auto_submit=true",
@@ -67,6 +69,17 @@ func TestServerInstructionsAreCallerOriented(t *testing.T) {
 		if strings.Contains(instructions, retired) {
 			t.Errorf("server instructions retain retired implementation wording %q", retired)
 		}
+	}
+}
+
+func TestActWaitInstructionExample(t *testing.T) {
+	example := regexp.MustCompile(`act\((\{[^\n]*?\})\)`).FindStringSubmatch(ServerInstructions())
+	if example == nil {
+		t.Fatal("missing act.wait_for example")
+	}
+	act, err := protocol.DecodeAct([]byte(example[1]))
+	if err != nil || act.WaitFor == nil || act.WaitFor.Target == nil || act.WaitFor.TimeoutSeconds != nil {
+		t.Fatal("expected an act target wait using the default timeout")
 	}
 }
 
@@ -139,6 +152,7 @@ func TestDiscoveryOmitsObservationInternals(t *testing.T) {
 	discovery := strings.ToLower(string(catalog) + "\n" + ServerInstructions())
 	for _, forbidden := range []string{
 		"quality",
+		"initialdelay", "initial delay", "initial_delay", "first-frame delay", "first frame delay",
 		"观察质量",
 		"unstable",
 		"内容位移状态",
@@ -275,7 +289,7 @@ func TestToolDescriptionsAreCallerOriented(t *testing.T) {
 		"wait_for": {
 			"target", "state", "unique", "three consecutive", "trigger=elapsed", "condition=met", "empty delta",
 			"first sample", "timeout", "matches", "sparse or stable tree",
-			"image=true",
+			"image=true", "standalone call requires", "include wait_for in act",
 		},
 		"act": {
 			"ready O", "image=true", "watch={fps,frames}",
@@ -284,7 +298,8 @@ func TestToolDescriptionsAreCallerOriented(t *testing.T) {
 			"auto_submit=false", "auto_submit=true", "successful automatic submission",
 			"text_input.write", "text_focus_conflict", "text_readback_mismatch", "text_readback_unavailable", "focus_unconfirmed",
 			"target_changed", "pre-claim", "without repeating",
-			"act_watch",
+			"act_watch", "wait_for alongside operation", "wait.trigger", "wait.condition", "defaults to 5 seconds",
+			"confirmed execution", "may predate the action", "Omit wait_for and image=true",
 		},
 		"inspect":   {"retained O", "node", "ref", "target", "match n2 hit n9", "state", "compact tree", "inspection_too_large", "content_unavailable"},
 		"keepalive": {"duration_minutes", "shorten", "input window"},
@@ -336,7 +351,7 @@ func TestLiveQuerySchemaMinimum(t *testing.T) {
 	var shared []byte
 	matched := 0
 	for _, tool := range list.Tools {
-		if tool.Name != "wait_for" && tool.Name != "inspect" {
+		if tool.Name != "wait_for" && tool.Name != "inspect" && tool.Name != "act" {
 			continue
 		}
 		var schema struct {
@@ -348,6 +363,17 @@ func TestLiveQuerySchemaMinimum(t *testing.T) {
 		}
 		if err := json.Unmarshal(encoded, &schema); err != nil {
 			t.Fatal(err)
+		}
+		if tool.Name == "act" {
+			encoded := schema.Properties["wait_for"]
+			schema.Properties = nil
+			if err := json.Unmarshal(encoded, &schema); err != nil {
+				t.Fatal(err)
+			}
+			var timeout struct{ Default int }
+			if err := json.Unmarshal(schema.Properties["timeout_s"], &timeout); err != nil || timeout.Default != protocol.DefaultActWaitTimeoutSeconds {
+				t.Errorf("act.wait_for.timeout_s default = %d, err = %v", timeout.Default, err)
+			}
 		}
 		var nested struct {
 			Properties map[string]struct {
@@ -373,13 +399,13 @@ func TestLiveQuerySchemaMinimum(t *testing.T) {
 			t.Fatal(err)
 		}
 		if shared != nil && !sameResultJSON(pair, shared) {
-			t.Error("inspect and wait_for publish different target or state schemas")
+			t.Error("inspect, act.wait_for and wait_for disagree on target or state schema")
 		}
 		shared = pair
 		matched++
 	}
-	if matched != 2 {
-		t.Errorf("checked %d live query tools, want 2", matched)
+	if matched != 3 {
+		t.Errorf("checked %d live query tools, want 3", matched)
 	}
 }
 

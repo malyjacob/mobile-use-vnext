@@ -26,9 +26,9 @@ const (
 	OperationHeader = "X-Mobile-Use-Operation"
 	RequestHeader   = "X-Mobile-Use-Request"
 
-	// shellWriteMargin covers the engine's work slot (N+90s) and the bounded
-	// confirmation/read phase before the response is written.
-	shellWriteMargin = 110 * time.Second
+	// Both shell (N+90s) and act.wait_for (N+90.5s) need a longer write
+	// deadline while the engine works. Actual delivery has its own bound.
+	requestWriteMargin = 110 * time.Second
 )
 
 // Config is the local listener and identity configuration.
@@ -531,6 +531,17 @@ func (s *Server) act(w http.ResponseWriter, r *http.Request, p string) {
 		writeAPIErrorCtx(w, r, apiErr)
 		return
 	}
+	if req.WaitFor != nil {
+		// Even the shortest wait can exceed the global 90s write timeout.
+		// Fail before claiming the observation if the deadline cannot be set.
+		controller := http.NewResponseController(w)
+		budget := time.Duration(req.WaitFor.EffectiveTimeoutSeconds())*time.Second + requestWriteMargin
+		if err := controller.SetWriteDeadline(time.Now().Add(budget)); err != nil {
+			s.rejectDelivery(w, r, "act", "无法设置动作等待的结果交付期限")
+			return
+		}
+		defer controller.SetWriteDeadline(time.Time{})
+	}
 	reserve := int64(deliveryReserveTree)
 	if req.Watch != nil {
 		// The combined act delivery carries one bounded storyboard plus the final
@@ -685,7 +696,7 @@ func (s *Server) shell(w http.ResponseWriter, r *http.Request, p string) {
 	if seconds, timeoutErr := req.EffectiveTimeoutSeconds(); timeoutErr == nil {
 		controller := http.NewResponseController(w)
 		if err := controller.SetWriteDeadline(time.Now().Add(
-			time.Duration(seconds)*time.Second + shellWriteMargin)); err == nil {
+			time.Duration(seconds)*time.Second + requestWriteMargin)); err == nil {
 			defer controller.SetWriteDeadline(time.Time{})
 		}
 	}
@@ -833,13 +844,8 @@ func writeAPIError(w http.ResponseWriter, apiErr *protocol.APIError) {
 	if apiErr.Outcome != "" {
 		result.Outcome = apiErr.Outcome
 	}
-	// A failed shell handler may still carry its long request deadline. Bound
-	// this error write and clear the deadline so a reused connection never
-	// inherits it.
-	controller := http.NewResponseController(w)
-	_ = controller.SetWriteDeadline(time.Now().Add(deliveryDeadline))
-	writeJSON(w, status, result)
-	_ = controller.SetWriteDeadline(time.Time{})
+	// A failed shell or act handler may still carry its long request deadline.
+	writeJSONDelivery(w, status, result)
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {

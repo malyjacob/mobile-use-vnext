@@ -467,10 +467,13 @@ class MobileUseControlClient:
         reference: str,
         operation: dict[str, Any],
         image: bool = False,
+        wait_for: dict[str, Any] | None = None,
     ) -> McpCallResult:
         args: dict[str, Any] = {"reference": reference, "operation": operation}
         if image:
             args["image"] = True
+        if wait_for is not None:
+            args["wait_for"] = wait_for
         return await self.call_tool("act", args)
 
     async def observe(

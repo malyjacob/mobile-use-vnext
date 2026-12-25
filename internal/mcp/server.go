@@ -238,9 +238,7 @@ type preparedCall struct {
 	// cancellation and discards both the image and the watch summary when
 	// cancelled.
 	watch bool
-	// act marks the one action tool whose optional post-action burst may carry a
-	// storyboard image. A cancelled act never delivers that uncommitted image
-	// or its act_watch metadata.
+	// Cancelled actions keep execution facts but drop post-action material.
 	act bool
 	// requestRef is the decoded request reference of this call only. It feeds
 	// result v4 recovery resolution and is never retained.
@@ -434,11 +432,10 @@ func (a *adapter) cancelledWithTrace(reqID, tool string, call *preparedCall, ope
 	default:
 		base.OperationID = operationID
 		if call.act {
-			// A cancelled action never delivers the burst storyboard, its
-			// metadata or the final tree; the service P keeps the frozen facts
-			// for recovery.
+			// Frozen post-action summaries remain recoverable through status(P).
 			base.Image = nil
 			base.ActWatch = nil
+			base.Wait = nil
 			base.Observation = nil
 		}
 		if base.App == nil && !service && call.appMutation() {
@@ -818,12 +815,7 @@ func prepareCall(service *client.Client, definition toolDefinition, body []byte)
 		}
 		call.requestRef = request.Reference
 		call.run = func(ctx context.Context, operationID string) (*client.Response, error) {
-			return service.Act(ctx, &protocol.ActRequest{
-				Reference: request.Reference,
-				Operation: request.Operation,
-				Image:     request.Image,
-				Watch:     request.Watch,
-			}, client.WithOperationID(operationID))
+			return service.Act(ctx, request, client.WithOperationID(operationID))
 		}
 	case "inspect":
 		request, apiErr := protocol.DecodeInspect(body)

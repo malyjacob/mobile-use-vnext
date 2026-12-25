@@ -93,6 +93,22 @@ def plan(folder, snapshots, ids, seed, epoch, workers):
     return data, paths
 
 
+def wait_flags(args):
+    if not isinstance(args, dict):
+        return ["other"]
+    flags = []
+    if "target" in args:
+        until = args.get("until", "exists")
+        flags.append(until if until in ("exists", "absent", "unique") else "other")
+        if "state" in args:
+            flags.append("state")
+    if args.get("stable") is True:
+        flags.append("stable")
+    elif "target" not in args:
+        flags.append("elapsed")
+    return flags
+
+
 def steps(messages):
     """Only known tool names, branches and boolean options. Never persist arguments."""
     path = []
@@ -121,16 +137,11 @@ def steps(messages):
                                  "button" if op.get("submit_ref", "enter_key") != "enter_key" else "auto")
                 if "watch" in args:
                     flags.append("burst")
+                if "wait_for" in args:
+                    flags.append("wait_for")
+                    flags.extend(wait_flags(args["wait_for"]))
             elif name == "wait_for":
-                if "target" in args:
-                    until = args.get("until", "exists")
-                    flags.append(until if until in ("exists", "absent", "unique") else "other")
-                    if "state" in args:
-                        flags.append("state")
-                if args.get("stable") is True:
-                    flags.append("stable")
-                elif "target" not in args:
-                    flags.append("elapsed")
+                flags.extend(wait_flags(args))
             elif name == "inspect":
                 flags.append("ref" if "ref" in args else "target" if "target" in args else "tree")
                 if "state" in args:

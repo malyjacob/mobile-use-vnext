@@ -55,6 +55,11 @@ def test_step_whitelist():
         call("act", operation={"type": "text", "text": "private"}),
         call("act", operation={"type": "text", "text": "private", "auto_submit": True}),
         call("act", operation={"type": "text", "text": "private", "auto_submit": True, "submit_ref": "n3"}),
+        call("act", operation={"type": "tap"}, image=True,
+             wait_for={"target": {"text": "private"}, "state": {"value": "private"}, "until": "unique", "stable": True}),
+        call("act", operation={"type": "tap"}, wait_for={}),
+        call("act", operation={"type": "tap"}, wait_for={"stable": True}),
+        call("act", operation={"type": "tap"}, wait_for="private"),
         call("app", kind="private"), call("private"), call("act", operation=None),
         call("wait_for", target={"text": "private"}, until="absent", stable=True),
         call("wait_for", target={"text": "private"}, state={"value": "private"}),
@@ -64,7 +69,9 @@ def test_step_whitelist():
         call("inspect", ref="private"), call("inspect"),
     ])]
     assert paired.steps(messages) == ["notify", "act.text.draft", "act.text.draft", "act.text.auto",
-                                      "act.text.button", "app.other", "other", "act.other",
+                                      "act.text.button", "act.tap.wait_for.unique.state.stable.image",
+                                      "act.tap.wait_for.elapsed", "act.tap.wait_for.stable", "act.tap.wait_for.other",
+                                      "app.other", "other", "act.other",
                                       "wait_for.absent.stable", "wait_for.exists.state",
                                       "wait_for.other", "wait_for.elapsed", "wait_for.stable",
                                       "inspect.target.state", "inspect.ref", "inspect.tree"]

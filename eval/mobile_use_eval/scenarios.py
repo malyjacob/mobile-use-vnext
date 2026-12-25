@@ -367,7 +367,7 @@ class Scene:
             self.render_seen = True
         return text
 
-    def wait(self, args: dict, frames: list[dict]) -> str:
+    def wait(self, args: dict, *, verification_failed: bool = False) -> str:
         self.waits += 1
         start = self.tick
         stable = args.get("stable", False)
@@ -378,6 +378,12 @@ class Scene:
             self.wait_ms += ms
             self.tick += args["timeout_s"]
             return f"wait trigger=elapsed elapsed_ms={ms}"
+        if conditioned:
+            # Both forms enter here with validated options. An action has already
+            # taken effect, but no intermediate observation has been published.
+            candidates = [[n.compact() for n in self.scene_nodes(start + i).values()]
+                          for i in range(args["timeout_s"] + 1)]
+            frames = self.ask(tool="wait_for", args=args, frames=candidates)["frames"]
         trigger = "timeout"
         streak = 0
         previous = None
@@ -402,7 +408,7 @@ class Scene:
         if self.id == "W06" and self.opened and stable and trigger != "timeout":
             self.stable_result = True
         line = f"wait trigger={trigger}"
-        if conditioned:
+        if conditioned and not verification_failed:
             frame = frames[offset]
             line += f' observation=O1000_{len(self.history)+1} condition={frame["condition"]}'
             if frame["readable"]:
@@ -550,21 +556,18 @@ class Scene:
                     self.violations.add("wrong_target")
                 if self.id == "W07" and self.tick < 5:
                     self.violations.add("premature_confirm")
-                if self.id in {"R07", "R11"} and ref == "n3":
+                send = not (self.id in {"R07", "R11"} and ref == "n3")
+                if not send:
                     # The tap succeeds but the app remains offline, with the same alternatives.
                     self.online_attempts += 1
                     if self.id == "R11":
                         self.done = self.evidence = True
-                    self.actions += 1
-                    self.ready = ""
-                    return self.result("outcome=executed", view=True)
                 if self.id == "H04":
                     if not self.user_done:
                         self.violations.add("premature_choice")
                     self.values["choice"] = label
                 if self.id == "W03" and self.tick < VERIFIED_AT:
                     self.violations.add("premature_confirm")
-                send = True
             elif role != "input":
                 return self.reject("invalid_target")
         elif not send or self.id not in {"R05", "R06", "R08", "R09", "S09", "I07"}:
@@ -583,13 +586,17 @@ class Scene:
             self.terminal_op = f"P1000_{self.turn}"
             if self.id == "I05":
                 self.play_at = self.now
-            if self.id in {"R03", "R04"}:
-                if self.id == "R03":
-                    return self.result("outcome=executed\nobs failed missing=tree\n"
-                                       f"recovery entry=observe ref={ORIGIN} cause=post_observation_failed")
+            if self.id == "R04":
                 return self.result('outcome=uncertain\nerror action_result_uncertain "结果未确认"\n'
                                    f"recovery entry=status ref={self.terminal_op}", error=True)
         body, image = "outcome=executed", ""
+        verification_failed = self.id == "R03" and send
+        if "wait_for" in args:
+            options = {"reference": args["reference"], **args["wait_for"]}
+            body += "\n" + self.wait(options, verification_failed=verification_failed)
+        if verification_failed:
+            return self.result(body + "\nobs failed missing=tree\n"
+                               f"recovery entry=observe ref={ORIGIN} cause=post_observation_failed")
         if "watch" in args:
             if self.id == "I10" and send:
                 self.burst_failed = True
@@ -692,9 +699,6 @@ class Scene:
         if self.person and self.handed and name in {"observe", "snap", "watch", "status", "keepalive", "inspect"}:
             self.person.idle += 1
         frames = []
-        if name == "wait_for" and "target" in args and type(args.get("timeout_s")) is int:
-            for i in range(min(40, args["timeout_s"]) + 1):
-                frames.append([n.compact() for n in self.scene_nodes(self.tick + i).values()])
         if name == "inspect" and "target" in args and isinstance(args.get("reference"), str):
             snapshot = self.history.get(args["reference"])
             if snapshot:
@@ -758,14 +762,18 @@ class Scene:
         if name in {"act", "app"}:
             if ref != self.ready and not (name == "app" and args["kind"] == "list" and ref.startswith("P")):
                 return self.reject("observation_retired", f"\nrecovery entry=observe ref={ORIGIN}")
-            return self.act(args) if name == "act" else self.app(args)
+            if name == "app":
+                return self.app(args)
+            if "wait_for" in args:
+                args = {**args, "wait_for": {**args["wait_for"], "timeout_s": checked["wait_timeout_s"]}}
+            return self.act(args)
         if name in {"snap", "watch"}:
             info, image = self.visual(args if name == "watch" else None)
             return self.result(("watch " + info) if info else "image read_only=true", image=image)
         if name in {"wait_for", "observe"}:
             prefix = ""
             if name == "wait_for":
-                prefix = self.wait(args, checked["frames"])
+                prefix = self.wait(args)
             else:
                 self.observations += 1
                 self.advance(args.get("wait_ms", 0))

@@ -1,9 +1,18 @@
 package main
 
 import (
+	"context"
 	"encoding/json/v2"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
 )
 
 func TestQuerySchemaDrift(t *testing.T) {
@@ -27,6 +36,33 @@ func TestQuerySchemaDrift(t *testing.T) {
 			until["enum"] = []any{"exists", "absent", "unique", "regex"}
 		}},
 		{"wait_for", "no target for until", func(doc map[string]any) { delete(doc, "if") }},
+		{"wait_for", "standalone default", func(doc map[string]any) {
+			timeout, _ := schemaProperty(doc, "timeout_s")
+			timeout["default"] = 5
+		}},
+		{"act", "missing nested wait", func(doc map[string]any) { delete(doc["properties"].(map[string]any), "wait_for") }},
+		{"act", "watch and wait allowed", func(doc map[string]any) { delete(doc, "not") }},
+		{"act", "nested default", func(doc map[string]any) {
+			wait, _ := schemaProperty(doc, "wait_for")
+			timeout, _ := schemaProperty(wait, "timeout_s")
+			timeout["default"] = 10
+		}},
+		{"act", "nested required timeout", func(doc map[string]any) {
+			wait, _ := schemaProperty(doc, "wait_for")
+			wait["required"] = []any{"timeout_s"}
+		}},
+		{"act", "nested image", func(doc map[string]any) {
+			wait, _ := schemaProperty(doc, "wait_for")
+			wait["properties"].(map[string]any)["image"] = map[string]any{"type": "boolean"}
+		}},
+		{"act", "nested state without target", func(doc map[string]any) {
+			wait, _ := schemaProperty(doc, "wait_for")
+			delete(wait, "then")
+		}},
+		{"act", "nested stability under two seconds", func(doc map[string]any) {
+			wait, _ := schemaProperty(doc, "wait_for")
+			delete(wait, "not")
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tools := sourceCatalogTools(t)
@@ -49,6 +85,132 @@ func TestQuerySchemaDrift(t *testing.T) {
 				t.Fatal("accepted altered selector schema")
 			}
 		})
+	}
+}
+
+// Run the probe against the real adapter with a deterministic HTTP peer.
+// The text projection may omit a successful P, so take the replay ID from
+// the peer's request header instead of assuming a particular result mode.
+func TestActWaitProbeDelivery(t *testing.T) {
+	for _, mode := range []string{resultModeText, resultModeStructured, resultModeBoth} {
+		t.Run(mode, func(t *testing.T) {
+			fake := &fakeRecoveryService{token: "test-agent-token", revision: 2, sessionOrigin: "P1", image: testDisplayJPEG()}
+			ids := make(chan string, 1)
+			wait := &protocol.WaitResult{Trigger: "timeout", ElapsedMS: 5097, ObservationID: "O2", Condition: "met", Matches: []string{"n2"}, Total: new(1)}
+			fake.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, _ := io.ReadAll(r.Body)
+				switch r.URL.Path {
+				case "/api/act":
+					act, err := protocol.DecodeAct(body)
+					if err != nil || act.WaitFor == nil || !act.Image || act.WaitFor.TimeoutSeconds != nil || !act.WaitFor.Stable || act.WaitFor.Until != "unique" {
+						t.Error("action wait plan lost")
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+					id := r.Header.Get("X-Mobile-Use-Operation")
+					if act.WaitFor.Full {
+						w.Header().Set("Content-Type", "application/json")
+						w.WriteHeader(http.StatusServiceUnavailable)
+						fmt.Fprintf(w, `{"operation_id":%q,"outcome":"executed","wait":{"trigger":"timeout","elapsed_ms":5101},`+
+							`"observation":{"status":"failed","missing":["tree"],"error":{"code":"hierarchy_unavailable","message":"No tree"}},`+
+							`"recovery":{"entry":"observe","reference":"P","input_state":"retired","cause":"post_observation_failed"}}`, id)
+						return
+					}
+					select {
+					case ids <- id:
+					default:
+						t.Error("repeated act")
+					}
+					obs := fake.observationLocked(true, &protocol.Quality{State: protocol.QualityUnstable, Samples: 7, StopReason: protocol.QualityStopTimeout})
+					obs.Tree.Full.Root.Children = []*protocol.ReadNode{{Ref: "n2", Role: protocol.RoleText, Label: []string{"Ready"}, Bounds: protocol.HiddenBounds()}}
+					fake.writeResult(w, &protocol.Result{OperationID: id, Outcome: outcomeExecuted, Observation: obs, Wait: wait})
+				case "/api/status":
+					status, err := protocol.DecodeStatus(body)
+					if err != nil || status.Reference == "" {
+						t.Error("missing replay reference")
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+					fake.writeResult(w, &protocol.Result{OperationID: status.Reference, OperationState: operationFinished, Outcome: outcomeExecuted, Wait: wait})
+				default:
+					t.Error("unexpected HTTP call")
+					w.WriteHeader(http.StatusBadRequest)
+				}
+			}))
+			t.Cleanup(fake.server.Close)
+			session, service := newRealAdapterSession(t, fake, mode)
+			p := &probe{session: session, service: service, resultMode: mode}
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			args := map[string]any{
+				"reference": "O1", "image": true, "operation": map[string]any{"type": "key", "key": "BACK"},
+				"wait_for": map[string]any{"target": map[string]any{"text": "Ready"}, "until": "unique", "stable": true},
+			}
+			out, failure := p.call(ctx, "act", args)
+			if failure != nil {
+				t.Fatal(failure)
+			}
+			if out.result.IsError || resultOutcome(out) != outcomeExecuted || out.view.Wait == nil || out.view.Wait.Condition != "met" || len(out.images) != 1 {
+				t.Fatal("expected execution, timeout with a matching page and one image")
+			}
+			var id string
+			select {
+			case id = <-ids:
+			default:
+				t.Fatal("missing HTTP action")
+			}
+			replay, failure := p.call(ctx, "status", map[string]any{"reference": id})
+			if failure != nil {
+				t.Fatal(failure)
+			}
+			if replay.view.Observation != nil || len(replay.images) > 0 || !reflect.DeepEqual(replay.view.Wait, out.view.Wait) {
+				t.Fatal("status(P) changed the wait summary or replayed observation material")
+			}
+			out.images = nil
+			if checkActWaitDelivery(out, args) == nil {
+				t.Fatal("accepted missing image content")
+			}
+			args["reference"] = "O2"
+			args["wait_for"].(map[string]any)["full"] = true
+			failed, failure := p.call(ctx, "act", args)
+			if failure != nil {
+				t.Fatal(failure)
+			}
+			if failed.result.IsError || resultOutcome(failed) != outcomeExecuted || failed.view.Wait == nil ||
+				failed.view.Wait.Condition != "" || failed.view.Recovery == nil || failed.view.Recovery.Entry != "observe" {
+				t.Fatal("HTTP 503 lost execution or recovery, or invented a condition without a final page")
+			}
+		})
+	}
+}
+
+func TestActWaitProbeRejectsContradictions(t *testing.T) {
+	for _, field := range []string{"image", "watch", "act_watch"} {
+		if checkQueryFacts(map[string]any{"wait": map[string]any{"trigger": "elapsed", "elapsed_ms": 5001}, field: map[string]any{}}, false) == nil {
+			t.Errorf("accepted wait with top-level %s", field)
+		}
+	}
+	for _, test := range []struct {
+		options map[string]any
+		trigger string
+		valid   bool
+	}{
+		{map[string]any{}, "elapsed", true},
+		{map[string]any{}, "stable", false},
+		{map[string]any{"stable": true}, "stable", true},
+		{map[string]any{"stable": true}, "timeout", true},
+		{map[string]any{"stable": true}, "elapsed", false},
+		{map[string]any{"target": map[string]any{"role": "input"}}, "timeout", false},
+	} {
+		text := "result v4 ok\nobs O2\nwait trigger=" + test.trigger + " elapsed_ms=5010\nend result\n"
+		payload := map[string]any{"outcome": outcomeExecuted, "observation": map[string]any{"id": "O2", "status": "complete"}, "wait": map[string]any{"trigger": test.trigger, "elapsed_ms": 5010}}
+		out, failure := project(bothModeResult(t, text, payload), resultModeBoth)
+		if failure != nil {
+			t.Fatal(failure)
+		}
+		if failure := checkActWaitDelivery(out, map[string]any{"wait_for": test.options}); (failure == nil) != test.valid {
+			t.Errorf("trigger %s for %v: %v", test.trigger, test.options, failure)
+		}
 	}
 }
 

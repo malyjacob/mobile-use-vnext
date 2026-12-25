@@ -121,6 +121,17 @@ public final class ControlCopyTest {
                 null, null, "down", "page", null, null, null, null, null, null, null, null);
         equal("正在向下翻页", ControlCopy.workTitle(scroll));
         equal("正在等待操作后界面稳定", ControlCopy.workDetailLine(scroll));
+        ControlCopy.WorkView polling = new ControlCopy.WorkView("P1", "act", null, "act.wait.poll", "scroll",
+                null, null, "down", "page", null, null, null, null, null, null, null, null);
+        equal("正在向下翻页", ControlCopy.workTitle(polling));
+        equal("正在等待操作后的界面", hero("working", false, polling, true));
+        ControlCopy.WorkView capture = new ControlCopy.WorkView("P1", "act", null, "act.wait.capture", "tap",
+                "搜索", null, null, null, null, null, null, null, null, null, null, null);
+        equal("正在点击「搜索」", ControlCopy.workTitle(capture));
+        equal("正在读取操作后的界面", hero("working", false, capture, true));
+        ControlCopy.WorkView submitting = new ControlCopy.WorkView("P1", "act", null, "act.wait.poll", "text",
+                "搜索框", "input", null, null, null, 6, true, "搜索", null, null, null, null);
+        equal("输入 6 字 · 将点击「搜索」提交", ControlCopy.workDetailLine(submitting));
         String[][] scrollCases = {{"up", "step", "向上微调"}, {"left", "half", "向左半屏滑动"},
                 {"right", "full", "向右整屏滚动"}, {"future_direction", "future_amount", "滚动页面"}};
         for (String[] row : scrollCases) {
@@ -233,6 +244,11 @@ public final class ControlCopyTest {
                 new String[]{"admitted", "dispatch", "dispatch", "execute", "execute", "execute",
                         "execute", "execute", "execute", "execute", "commit", "commit"});
         assertStageTimeline(
+                new String[]{"admitted", "act.dispatch", "act.wait.poll", "act.wait.capture", "act.wait.tree",
+                        "act.wait.image", "act.wait.project", "act.wait.baseline", "act.wait.commit", "finished"},
+                new String[]{"admitted", "dispatch", "execute", "execute", "execute", "execute", "execute",
+                        "execute", "commit", "commit"});
+        assertStageTimeline(
                 new String[]{"admitted", "shell.preparing", "shell.dispatch", "shell.running",
                         "shell.terminating", "finished"},
                 new String[]{"admitted", "admitted", "dispatch", "execute", "execute", "commit"});
@@ -276,6 +292,7 @@ public final class ControlCopyTest {
         equal("unknown", ControlCopy.phaseStage("future"));
         equal("unknown", ControlCopy.phaseStage("future.step"));
         equal("unknown", ControlCopy.phaseStage("act.future_step"));
+        equal("unknown", ControlCopy.phaseStage("act.wait.dispatch"));
         equal("unknown", ControlCopy.phaseStage("snap.read"));
         equal("unknown", ControlCopy.phaseStage("wait_for.dispatch"));
         StringBuilder longPhase = new StringBuilder("act.");

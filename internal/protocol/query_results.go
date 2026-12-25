@@ -117,9 +117,12 @@ func (w *WaitResult) Validate() error {
 	return nil
 }
 
-// validateWaitBinding applies when the response also carries the observation.
-// Replays retain the original wait fact without attaching the old tree.
-func validateWaitBinding(w *WaitResult, o *Observation) error {
+// The two post-action plans cannot both run. Replays retain the original
+// wait fact without attaching the old tree.
+func validateWaitBinding(w *WaitResult, o *Observation, watch *ActWatchResult) error {
+	if w != nil && watch != nil {
+		return fmt.Errorf("wait and act_watch are mutually exclusive")
+	}
 	if w == nil || o == nil {
 		return nil
 	}

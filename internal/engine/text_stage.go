@@ -374,6 +374,9 @@ func (e *Engine) commitTextWrite(work *workState, op *operationState, advanceToS
 	op.TextStage.write = protocol.TextInputExecuted
 	if !op.TextStage.autoSubmit {
 		op.KnownOutcome = OutcomeExecuted
+		if op.ActWaitRequested {
+			work.SettleAnchor = time.Now()
+		}
 	} else if advanceToSubmit {
 		// The submission is the next boundary this action will run. Recording
 		// it in the same lock as the confirmed write keeps a freeze between the
@@ -429,6 +432,9 @@ func (e *Engine) confirmTextSubmit(work *workState, op *operationState) bool {
 	op.TextStage.submit = protocol.TextInputExecuted
 	e.publishTextInputLocked(op)
 	op.KnownOutcome = OutcomeExecuted
+	if op.ActWaitRequested {
+		work.SettleAnchor = time.Now()
+	}
 	return true
 }
 

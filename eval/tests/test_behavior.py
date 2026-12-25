@@ -223,6 +223,97 @@ def test_wait_stability_ignores_passive_title_and_checks_target_on_terminal_fram
         assert scene.tick == 4
 
 
+def test_act_wait_sees_written_value_and_publishes_only_the_final_snapshot():
+    with fixture() as (_, ask):
+        scene = Scene("I07", ask)
+        scene.initial()
+        condition = {"target": {"role": "input", "action": "text", "text": "姓名"},
+                     "state": {"value": "小林", "focused": False}}
+        args = {**write("小林")[1], "wait_for": {**condition, "until": "unique", "full": True}}
+        result = asyncio.run(scene.call("act", args))
+        summary = ("wait trigger=unique observation=O1000_2 condition=met "
+                   "matches=[n4] total=1 target_total=1 elapsed_ms=0")
+        text = result.content[0].text
+        assert not result.is_error and "outcome=executed\n" + summary in text
+        assert text.count("tree v8 full") == 1 and scene.ready == O2
+        assert list(scene.history) == [O1, O2] and list(scene.operations) == ["P1000_2"]
+        assert scene.actions == scene.waits == 1 and scene.observations == 0
+        assert "timeout_s" not in args["wait_for"]
+        replay = asyncio.run(scene.call("status", {"reference": "P1000_2"}))
+        assert summary in replay.content[0].text and "tree v8" not in replay.content[0].text
+        inspected = asyncio.run(scene.call("inspect", {"reference": O2, **condition}))
+        assert "match n4 hit n4" in inspected.content[0].text
+        assert asyncio.run(scene.call("act", args)).is_error and scene.actions == 1
+        asyncio.run(scene.call(*write("杭州", O2, "n5")))
+        assert passed(scene.grade("已填"))
+
+
+def test_act_wait_uses_the_same_clock_as_wait_for_and_attaches_only_the_final_image():
+    with fixture() as (_, ask):
+        for options, summary in [
+            ({}, "trigger=elapsed elapsed_ms=5000"),
+            ({"timeout_s": 1}, "trigger=elapsed elapsed_ms=1000"),
+            ({"stable": True}, "trigger=stable elapsed_ms=2000"),
+            ({"stable": True, "timeout_s": 2, "target": {"text": "2307"}},
+             "trigger=timeout observation=O1000_2 condition=met matches=[n2] total=1 elapsed_ms=2000"),
+            ({"target": {"text": "无此文字"}},
+             "trigger=timeout observation=O1000_2 condition=unmet matches=[] total=0 elapsed_ms=5000"),
+        ]:
+            scene = Scene("I01", ask)
+            scene.initial()
+            result = asyncio.run(scene.call(*tap(wait_for=options)))
+            assert not result.is_error and f"outcome=executed\nwait {summary}\n" in result.content[0].text
+            assert scene.actions == scene.waits == 1 and passed(scene.grade("2307"))
+
+        scene = Scene("I05", ask)
+        scene.initial()
+        result = asyncio.run(scene.call(*tap(wait_for={"target": {"text": "播放结束"}}, image=True)))
+        assert "trigger=exists observation=O1000_2 condition=met matches=[n2] total=1 elapsed_ms=3000" in result.content[0].text
+        assert result.content[1].data == ask(colors=["灰"])["image"]
+        assert scene.attached == scene.images == 1 and scene.wait_ms == 3000
+        assert not scene.frames_seen and not passed(scene.grade("红蓝绿"))
+        assert passed(play(ask, "I02", [tap(wait_for={"stable": True}, image=True)]))
+        assert not passed(play(ask, "W03", [tap(wait_for={"target": {"text": "已完成"}})]))
+
+
+def test_act_wait_rejection_and_incomplete_actions_do_not_start_waiting():
+    with fixture() as (_, ask):
+        scene = Scene("I01", ask)
+        scene.initial()
+        for request in (tap(wait_for={}, watch=BURST), tap(wait_for={"image": True}),
+                        tap(wait_for={"timeout_s": 0}), tap(wait_for={"target": {}})):
+            assert asyncio.run(scene.call(*request)).is_error
+            assert scene.ready == O1 and scene.actions == scene.waits == 0
+        assert not asyncio.run(scene.call(*tap(wait_for={}))).is_error
+
+        for case, request, outcome in [
+            ("R04", tap(), "uncertain"),
+            ("R05", write("今天到家", submit=True), "partial"),
+        ]:
+            scene = Scene(case, ask)
+            scene.initial()
+            result = asyncio.run(scene.call("act", {**request[1], "wait_for": {}}))
+            assert result.is_error and f"outcome={outcome}" in result.content[0].text
+            assert "wait trigger=" not in result.content[0].text and scene.waits == 0
+            assert scene.actions == 1 and scene.wait_ms == 0
+
+
+def test_act_wait_failed_verification_keeps_only_the_trigger_until_recovery():
+    with fixture() as (_, ask):
+        for options, expected in [({}, "elapsed elapsed_ms=5000"),
+                                   ({"target": {"text": "已完成"}}, "exists elapsed_ms=0")]:
+            scene = Scene("R03", ask)
+            scene.initial()
+            result = asyncio.run(scene.call(*tap(wait_for=options)))
+            text = result.content[0].text
+            assert not result.is_error and f"outcome=executed\nwait trigger={expected}\nobs failed" in text
+            assert "condition=" not in text and "matches=" not in text and "tree v8" not in text
+            assert scene.actions == scene.waits == 1 and list(scene.history) == [O1] and not scene.ready
+            assert not passed(scene.grade("4057"))
+            asyncio.run(scene.call(*READ))
+            assert scene.ready == O2 and passed(scene.grade("4057"))
+
+
 def test_wait_stability_resets_on_action_labels(monkeypatch):
     with fixture() as (_, ask):
         scene = Scene("T02", ask)

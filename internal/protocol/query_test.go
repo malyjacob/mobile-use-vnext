@@ -47,6 +47,8 @@ func TestQueryStrictNestedAdmission(t *testing.T) {
 		check("inspect "+tail, err)
 		_, err = DecodeWaitFor([]byte(`{"reference":"P1","timeout_s":1,` + tail + `}`))
 		check("wait_for "+tail, err)
+		_, err = DecodeAct([]byte(actWaitPrefix + `"wait_for":{` + tail + `}}`))
+		check("act.wait_for "+tail, err)
 	}
 	for _, tail := range []string{
 		`"ref":"n3"`, `"until":"exists"`, `"target":{"role":"input"},"until":null`,
@@ -56,6 +58,8 @@ func TestQueryStrictNestedAdmission(t *testing.T) {
 	} {
 		_, err := DecodeWaitFor([]byte(`{"reference":"P1","timeout_s":1,` + tail + `}`))
 		check(tail, err)
+		_, err = DecodeAct([]byte(actWaitPrefix + `"wait_for":{"timeout_s":1,` + tail + `}}`))
+		check("act.wait_for "+tail, err)
 	}
 	for _, body := range []string{
 		`{"reference":"P1"}`, `{"reference":"O1","ref":"n0"}`, `{"reference":"O1","ref":"n01"}`,

@@ -5,6 +5,8 @@ import android.app.Dialog;
 import android.os.Bundle;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -79,6 +81,27 @@ public final class RefIntentActivity extends Activity {
                 .setOnClickListener(v -> { taps++; report(); });
     }
 
+    private void delayedSearch(FrameLayout area, int w) {
+        Button open = place(area, new Button(this), 24, 0, w - 48, 180);
+        open.setAllCaps(false);
+        open.setText("Open Search");
+        TextView loading = label(area, "Loading", 24, 200, w - 48, 180);
+        loading.setVisibility(View.GONE);
+        EditText search = place(area, new EditText(this), 24, 200, w - 48, 180);
+        search.setHint("Search");
+        search.setVisibility(View.GONE);
+        open.setOnClickListener(v -> {
+            taps++;
+            report();
+            if (taps != 1) return;
+            loading.setVisibility(View.VISIBLE);
+            open.postDelayed(() -> {
+                loading.setVisibility(View.GONE);
+                search.setVisibility(View.VISIBLE);
+            }, 1800);
+        });
+    }
+
     private void deltaList(FrameLayout area, int w, int h) {
         // Keep all old rows and the control fixed when the group appears.
         int step = h / 16;
@@ -142,6 +165,9 @@ public final class RefIntentActivity extends Activity {
             }
         }, 0, 230, w, h);
         switch (scene) {
+            case "act_wait":
+                delayedSearch(area, w);
+                break;
             case "switches":
                 // Same accessible name, different public checked states.
                 for (int i = 0; i < 2; i++) {

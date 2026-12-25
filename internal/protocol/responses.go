@@ -1157,8 +1157,7 @@ type Result struct {
 	Inspection  *InspectionView
 	App         *AppView
 	Shell       *ShellView
-	// Wait is the bounded outcome fact of a condition wait. It is published for
-	// the tool that owns this kind only, between shell and notification.
+	// Wait records a standalone wait or a confirmed action's post-action wait.
 	Wait *WaitResult
 	// Watch is the bounded sampling summary of a successful watch. It sits
 	// between wait and notification. The first success also carries an image;
@@ -1199,7 +1198,7 @@ type Result struct {
 
 // MarshalJSONTo writes the result fields in the fixed public order.
 func (r *Result) MarshalJSONTo(enc *jsontext.Encoder) error {
-	if err := validateWaitBinding(r.Wait, r.Observation); err != nil {
+	if err := validateWaitBinding(r.Wait, r.Observation, r.ActWatch); err != nil {
 		return err
 	}
 	if err := enc.WriteToken(jsontext.BeginObject); err != nil {

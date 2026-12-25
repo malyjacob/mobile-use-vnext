@@ -700,7 +700,7 @@ func (r *Result) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 		Shell               *ShellView                `json:"shell"`
 		Wait                member[*WaitResult]       `json:"wait"`
 		Watch               *WatchResult              `json:"watch"`
-		ActWatch            *ActWatchResult           `json:"act_watch"`
+		ActWatch            member[*ActWatchResult]   `json:"act_watch"`
 		Notification        *NotificationView         `json:"notification"`
 		Diagnosis           *DiagnosisView            `json:"diagnosis"`
 		Cleanup             *Cleanup                  `json:"cleanup"`
@@ -710,10 +710,10 @@ func (r *Result) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	if err := readObject(dec, "result", &wire); err != nil {
 		return err
 	}
-	if m := wire.Image.Value; m != nil && m.Crop != nil && (wire.Watch != nil || wire.ActWatch != nil || wire.Observation != nil || wire.Error != nil || wire.Outcome.Present || wire.OperationState.Present) {
+	if m := wire.Image.Value; m != nil && m.Crop != nil && (wire.Watch != nil || wire.ActWatch.Present || wire.Observation != nil || wire.Error != nil || wire.Outcome.Present || wire.OperationState.Present) {
 		return fmt.Errorf("crop requires a single snap image")
 	}
-	if err := validateWaitBinding(wire.Wait.Value, wire.Observation); err != nil {
+	if err := validateWaitBinding(wire.Wait.Value, wire.Observation, wire.ActWatch.Value); err != nil {
 		return err
 	}
 	if wire.Warnings.Present && !ValidWarnings(wire.Warnings.Value) {
@@ -747,7 +747,7 @@ func (r *Result) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 		Shell:               wire.Shell,
 		Wait:                wire.Wait.Value,
 		Watch:               wire.Watch,
-		ActWatch:            wire.ActWatch,
+		ActWatch:            wire.ActWatch.Value,
 		Notification:        wire.Notification,
 		Diagnosis:           wire.Diagnosis,
 		Cleanup:             wire.Cleanup,

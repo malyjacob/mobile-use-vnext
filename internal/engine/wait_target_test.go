@@ -9,7 +9,23 @@ import (
 	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
 )
 
-func TestWaitForPublishedRefsFollowHistoricalBaseline(t *testing.T) {
+// The same fixtures exercise both entrances, including projected refs after
+// a historical base wins. BACK revalidates foreground without reading a tree.
+func runPageWait(t *testing.T, h *harness, act bool, p string, req *protocol.WaitForRequest) (*protocol.Result, *protocol.APIError) {
+	t.Helper()
+	if !act {
+		return h.engine.WaitFor(t.Context(), "agent", p, req)
+	}
+	return h.engine.Act(t.Context(), "agent", p, &protocol.ActRequest{
+		Reference: req.Reference, Operation: protocol.Operation{Type: "key", Key: "BACK"},
+		WaitFor: &protocol.ActWaitOptions{Target: req.Target, State: req.State, Until: req.Until,
+			TimeoutSeconds: &req.TimeoutSeconds, Stable: req.Stable, Full: req.Full},
+	})
+}
+
+func TestActWaitPublishedRefsFollowHistoricalBaseline(t *testing.T) { checkWaitHistorical(t, true) }
+func TestWaitForPublishedRefsFollowHistoricalBaseline(t *testing.T) { checkWaitHistorical(t, false) }
+func checkWaitHistorical(t *testing.T, act bool) {
 	h := newHarness(t)
 	h.engine.cfg.Wait = fastWaitPolicy()
 	page := baselineBannerRows()
@@ -27,7 +43,7 @@ func TestWaitForPublishedRefsFollowHistoricalBaseline(t *testing.T) {
 		}
 		h.device.scriptCaptures(baselinePageStep(page))
 		target := &protocol.QueryTarget{Text: "temporary-banner", Match: "exact"}
-		reply, err := h.engine.WaitFor(t.Context(), "agent", fmt.Sprintf("Pback%d", i), &protocol.WaitForRequest{
+		reply, err := runPageWait(t, h, act, fmt.Sprintf("Pback%d", i), &protocol.WaitForRequest{
 			Reference: next.ID, Target: target, Until: "unique", TimeoutSeconds: 1,
 		})
 		if err != nil || reply.Wait == nil || reply.Wait.Trigger != "unique" {
@@ -35,6 +51,9 @@ func TestWaitForPublishedRefsFollowHistoricalBaseline(t *testing.T) {
 		}
 		next = reply.Observation
 		delta := requireBaselineDelta(t, next, 3+i, first.ID)
+		if act && i == 0 && next.TreeChange != protocol.TreeChangeMatchedBase {
+			t.Fatalf("change = %s", next.TreeChange)
+		}
 		if delta.IsEmpty() != (i == 0) {
 			t.Fatalf("unexpected delta in step %d", i)
 		}
@@ -69,7 +88,9 @@ func TestWaitForCompactCardSources(t *testing.T) {
 	}
 }
 
-func TestWaitForStateSummariesAndReplay(t *testing.T) {
+func TestActWaitStateSummariesAndReplay(t *testing.T) { checkWaitStates(t, true) }
+func TestWaitForStateSummariesAndReplay(t *testing.T) { checkWaitStates(t, false) }
+func checkWaitStates(t *testing.T, act bool) {
 	for _, tc := range []struct {
 		name, until, trigger, condition string
 		count, known                    int
@@ -97,7 +118,7 @@ func TestWaitForStateSummariesAndReplay(t *testing.T) {
 				return frame, nil
 			})
 			req := &protocol.WaitForRequest{Reference: ref, Target: &protocol.QueryTarget{Text: "Updates", Role: "switch"}, State: &protocol.QueryState{Checked: new(false)}, TimeoutSeconds: 2, Until: tc.until, Full: true, Stable: tc.stable}
-			reply, e := h.engine.WaitFor(t.Context(), "agent", "Pstate", req)
+			reply, e := runPageWait(t, h, act, "Pstate", req)
 			if e != nil || reply.Wait == nil {
 				t.Fatalf("wait: %v %+v", e, reply)
 			}
@@ -134,7 +155,7 @@ func TestWaitForStateSummariesAndReplay(t *testing.T) {
 			for i := range 2 {
 				status, err := h.engine.Status("agent", "Pstate")
 				if i == 1 {
-					status, err = h.engine.WaitFor(t.Context(), "agent", "Pstate", req)
+					status, err = runPageWait(t, h, act, "Pstate", req)
 				}
 				if err != nil || status.Observation != nil || status.Wait == nil || h.device.captureCount() != before {
 					t.Fatalf("replay: %v %+v", err, status)

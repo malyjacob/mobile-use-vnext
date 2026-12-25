@@ -14,13 +14,13 @@
 c, err := client.New(client.Config{
     BaseURL:    "http://127.0.0.1:18881",
     AgentToken: agentToken,
-    // HTTPClient / Timeout 可选；普通工具默认 90s，Shell 动态预算见 §3；不跟随重定向
+    // HTTPClient 和 Timeout 可选。默认 90s，Shell 与带 WaitFor 的 Act 见 §3。
 })
 instance, err := c.Discover(ctx)
 ```
 
 - **`Discover(ctx)`**：仅发起两次只读请求 —— `GET /health`（获取服务实例、契约版本与发行版本）与 `POST /api/status {}`（获取 `can_start`、`blocking_code`、本 Agent 的 `session`、`start_operation_id` 与 `cleanup`），不生成 `P`、不续租、不建会话。
-- **契约与准入**：当前共同契约为 `"66"`（不等时返回 `contract_mismatch`，客户端不自动刷新版本或重发）。端口可达或 `/health` 正常均不等于 `can_start=true`。
+- **契约与准入**：当前共同契约为 `"67"`（不等时返回 `contract_mismatch`，客户端不自动刷新版本或重发）。端口可达或 `/health` 正常均不等于 `can_start=true`。
 
 <details>
 <summary>展开查看：客户端观察树、基线池与 ReadApply 还原规则</summary>
@@ -83,8 +83,8 @@ type Response struct {
 | `Observe` | `*protocol.ObserveRequest` | 是 | 支持 `full` / `image` / `wait_ms` |
 | `Snap` | `*protocol.SnapRequest` | 是 | 单张只读图，仅严格节点重验读树，不发 `O` |
 | `Watch` | `*protocol.WatchRequest` | 是 | `fps` 0.5/1/2（默认 1）、`frames` 2–12（默认 6）；单次返回分镜 JPEG 与 `watch` 摘要，成功必须同时具备 `Watch` 与 `Image` |
-| `WaitFor` | `*protocol.WaitForRequest` | 是 | `TimeoutSeconds` 1–40（`stable=true` ≥2）；目标可带 `Until`（默认 `exists`），纯定时等待返回 `elapsed`。单次请求最长可达 `TimeoutSeconds + 35s`（默认 90s 覆盖） |
-| `Act` | `*protocol.ActRequest` | 是 | 支持 8 类分支与可选 `watch`（连拍计划）；`bubble`/`auto_submit` 使用 presence-aware 结构；`key` 分支的 `modifiers` 使用 presence-aware 切片；`double_tap` 只编码坐标 `target`；`pinch` 的 `Direction` 只接受 `expand`/`contract`（不接 scroll 四方向）、`Amount` 为 `small`/`normal`（省略按 `normal` 编码） |
+| `WaitFor` | `*protocol.WaitForRequest` | 是 | 必填 `Reference` 与 `TimeoutSeconds` 1–40（`Stable=true` 时至少 2）。独立等待默认客户端期限为 90 秒 |
+| `Act` | `*protocol.ActRequest` | 是 | 8 类动作都可选 `WaitFor`（等待页面条件）或 `Watch`（连拍）。只使用当前 ready O 和一个操作编号 P |
 | `End` | `reference` | 是 | 默认借入保护后撤权并启动独立收尾 |
 | `EndWithOptions` | `*protocol.EndRequest` | 是 | 同上，可显式传 `allow_borrowed=true` 强制结束仍有借入任务的会话 |
 | `Inspect` | `*protocol.InspectRequest` | 否 | `detailed` 视图，完整未截断原文与四元矩形 |
@@ -95,6 +95,28 @@ type Response struct {
 | `Shell` | `*protocol.ShellRequest` | 是 | 可选 `TimeoutSeconds` 1–900s；未显式设 `Config.Timeout` 时自动采用 `TimeoutSeconds + 150s` 预算 |
 | `Diagnose` | `*protocol.DiagnoseRequest` | 否 | 有界窗口问题、耗时、时间线与可选 `error_counts` |
 
+### 动作后等待
+
+已知点击后应出现什么时，将 `WaitFor` 放在 `Operation` 同级。下例假设 `n6` 是当前观察中的搜索入口，要等的输入框自身显示“搜索”。
+
+```go
+resp, err := c.Act(ctx, &protocol.ActRequest{
+    Reference: "O4821_72",
+    Operation: protocol.Operation{Type: "tap", Target: &protocol.Target{UseRef: true, Ref: "n6"}},
+    WaitFor: &protocol.ActWaitOptions{
+        Target: &protocol.QueryTarget{Text: "搜索", Role: protocol.RoleInput, Action: protocol.ActionText},
+        Until:  protocol.WaitTriggerUnique,
+    },
+    Image: true,
+})
+```
+
+- 省略 `WaitFor` 和 `Watch` 时走普通后观察。指定 `WaitFor` 时，完整动作确认后才开始等待。`Target`、`State`、`Until`、`Stable` 和 `Full` 与独立等待同义。有目标时默认首次满足 `exists` 即返回，`Stable=true` 附加稳定要求。无目标时可只等稳定，也可只等时长。`&protocol.ActWaitOptions{}` 会定时等待 5 秒。
+- `TimeoutSeconds *int` 省略时由 `EffectiveTimeoutSeconds()` 取 5，指定时用 `new(2)` 等写法。合法范围同独立等待，`new(0)` 非法。单图使用外层 `Image=true`。`Watch` 与 `WaitFor`、`Image=true` 分别互斥，冲突时客户端拒绝发送。
+- 收到结果后，用 `resp.Result.Outcome` 确认动作执行情况。若 `resp.Result.Wait` 非空，`Trigger` 给出等待退出原因。只有指定目标且发布了 O 才有 `Condition`。超时仍可能得到满足目标的新 O。不要因超时重发动作。若后观察失败，HTTP 503 仍可带 `executed` 和等待摘要，按 `Recovery` 恢复。传输中断时用原 P 查询 `Status`。
+
+`TimeoutSeconds` 只计等待，动作与最终采集另计。设生效值为 N 秒，带 `WaitFor` 的 `Act` 使用 N + 110 秒的服务端写期限，实际发送限 15 秒。Go 客户端与手机 MCP 的默认请求期限为 N + 150 秒。显式 `Config.Timeout > 0` 覆盖默认值，较短的 `ctx` 或 `HTTPClient.Timeout` 仍优先。
+
 <details>
 <summary>展开查看：各方法参数编码、校验与响应解码细节</summary>
 
@@ -102,8 +124,8 @@ type Response struct {
 2. **`observation.*` 严密性**：`effect` 出现时 `state` 必填；`quality` 出现时 `state`/`samples`/`stop_reason` 均必填（`samples=0` 合法）；`tree_change`、`visual_change` 显式 `null`、空串、枚举越界、无树携带变化或 `matched_base` 同时携带画面变化，均按 `invalid_response` 拒绝。观察本层的 `visual` 与 `hint` 即使为 `null` 也拒绝，其他未知响应成员保持前向兼容。详见 [观察契约](interface.md#observation-与-quality)。
 3. **`WaitFor` 与 `Inspect`** 共用 `Target *protocol.QueryTarget` 和 `State *protocol.QueryState`。省略条件用 nil，`Checked: new(false)` 和 `Value: new("")` 表示明确要求。补看原观察可单传 `InspectRequest.Ref`，或只传 `Reference` 读整树。查看 `Inspection.Blocks[i].Root` 与同块 `Marks`。等待使用 `Until`，仅定时或仅稳定时省略目标和 `Until`。`WaitResult.Matches` 为 nil 时没有可报告的编号集合，空切片表示可读但没有明确命中。请按 `ObservationID` 解释编号，按 `Condition` 核对终帧，`Trigger` 只说明退出原因。详情见[查询](interface.md#精简对象与状态)和[等待](interface.md#14-post-apiwait_for)。
 4. **`Watch`**：`WatchRequest` 使用 `HasFPS`/`HasFrames` 存在位区分省略与零值，发送前拒非 `{0.5,1,2}` 的 `fps` 与 `2–12` 外的 `frames`；服务端按 `fps`/`frames` 默认 `1`/`6` 采样。成功响应必须同时携带 `watch` 与顶层 `image`，客户端解码后清空 base64；重复 `P` 与 `status(P)` 只回 `watch` 摘要。
-5. **`Shell`**：省略 `TimeoutSeconds` 时不写入成员（线上键为 `timeout_s`；服务端按 60s 处理），显式仅接受 1–900。未设 `Config.Timeout` 时使用 `TimeoutSeconds + 150s`（覆盖服务端 `timeout_s + 90s` 与写期限 `timeout_s + 110s`），其他工具仍为 90s；显式 `Config.Timeout > 0` 与更短的 `ctx`/`HTTPClient.Timeout` 优先。`cmd/device-mcp` 不设 `Timeout` 因此自动继承该预算。
-6. **`Act`**：可选 `Watch` 使用 presence-aware 的 `fps`/`frames`，与 `Image=true` 互斥（发送前拒绝）；仅编码所选分支成员：`scroll`（`container`/`direction`/`amount`）与 `swipe`（`from`/`to`/`duration_ms`）互斥；`scroll.amount` 仅限 `step`/`half`/`page`/`full`（省略 `page`，不接受 `duration_ms`）；`swipe.duration_ms=0` 表示省略（默认 300），1–49 或 >2000 拒绝。`key` 分支只接受固定 59 键白名单；`Modifiers` 仅用于 `key`（省略为无修饰，非 nil 空切片、重复、未知值与 `HOME`/`APP_SWITCH` 组合拒绝），编码时按 `CTRL`→`ALT`→`SHIFT`→`META` 规范顺序写出。`bubble` 仅限 ref `tap`/`long_press`，`auto_submit`（默认 `false`）与 `submit_ref`（`"enter_key"` 或 `^n[1-9][0-9]*$` ≤64 字符）仅限 `text`，且 `submit_ref` 仅在显式 `auto_submit=true` 时允许（省略或 `auto_submit=false` 时携带 `submit_ref` 在发送前拒绝）；已废除 `press_enter` 拒绝。`double_tap` 只编码 `target`（非负整数 `{x,y}`），`pinch` 编码 `target`、`Direction`（`expand`/`contract`）与 `Amount`（`small`/`normal`，省略按 `normal` 写出）；二者均拒绝 `ref` 目标与跨分支成员，`pinch` 缺 `direction` 或档位非法在发送前失败。`Result.text_input`（仅 `write`/`submit` 两字段）、扩展 `Result.warnings`（含 `stage`/`reason`/`expected_len`/`actual_len` 与 text 运行期 warning）与 `text` 派发错误详情（`dispatch` 固定 `focus`/`write`/`submit`、`stage`/`reason`/`candidate_count`）及 `409 target_changed`（`tap`/`long_press`/`text`/`scroll` 为 `phase=revalidate`，坐标手势只带 `reason`）均原样解码。[显式 ref 的直接执行](interface.md#显式-ref-的直接执行)优先在自带动作的原对象内重选：直接 tap 排除交互遮挡并允许已知被动文字重叠；直接 scroll 在完整裁剪视口内按二维 `ACTION_DOWN` 起点可行域规划，L1/L2 共同优先最大实际行程（等长优先 L1），方向证据冲突或未知且非扁平的非同视口子滚动容器进入 L3 风险层，每轴网格边线超过 128 条时改用确定性采样，`directAxis` 例外仅限显式直接 ref，其余起点规划与最短行程规则由坐标、祖先提升、轴回退和内层委托共用。
+5. **`Shell`** 省略 `TimeoutSeconds` 时不写入 `timeout_s`，服务端按 60 秒处理，显式仅接受 1–900。未设 `Config.Timeout` 时使用 `TimeoutSeconds + 150s`，覆盖服务端 `timeout_s + 90s` 与写期限 `timeout_s + 110s`。显式超时和父上下文的优先级同上。
+6. **`Act`**：可选 `Watch` 使用 presence-aware 的 `fps`/`frames`，与 `WaitFor`、`Image=true` 分别互斥（发送前拒绝）；仅编码所选分支成员：`scroll`（`container`/`direction`/`amount`）与 `swipe`（`from`/`to`/`duration_ms`）互斥；`scroll.amount` 仅限 `step`/`half`/`page`/`full`（省略 `page`，不接受 `duration_ms`）；`swipe.duration_ms=0` 表示省略（默认 300），1–49 或 >2000 拒绝。`key` 分支只接受固定 59 键白名单；`Modifiers` 仅用于 `key`（省略为无修饰，非 nil 空切片、重复、未知值与 `HOME`/`APP_SWITCH` 组合拒绝），编码时按 `CTRL`→`ALT`→`SHIFT`→`META` 规范顺序写出。`bubble` 仅限 ref `tap`/`long_press`，`auto_submit`（默认 `false`）与 `submit_ref`（`"enter_key"` 或 `^n[1-9][0-9]*$` ≤64 字符）仅限 `text`，且 `submit_ref` 仅在显式 `auto_submit=true` 时允许（省略或 `auto_submit=false` 时携带 `submit_ref` 在发送前拒绝）；已废除 `press_enter` 拒绝。`double_tap` 只编码 `target`（非负整数 `{x,y}`），`pinch` 编码 `target`、`Direction`（`expand`/`contract`）与 `Amount`（`small`/`normal`，省略按 `normal` 写出）；二者均拒绝 `ref` 目标与跨分支成员，`pinch` 缺 `direction` 或档位非法在发送前失败。`Result.text_input`（仅 `write`/`submit` 两字段）、扩展 `Result.warnings`（含 `stage`/`reason`/`expected_len`/`actual_len` 与 text 运行期 warning）与 `text` 派发错误详情（`dispatch` 固定 `focus`/`write`/`submit`、`stage`/`reason`/`candidate_count`）及 `409 target_changed`（`tap`/`long_press`/`text`/`scroll` 为 `phase=revalidate`，坐标手势只带 `reason`）均原样解码。[显式 ref 的直接执行](interface.md#显式-ref-的直接执行)优先在自带动作的原对象内重选：直接 tap 排除交互遮挡并允许已知被动文字重叠；直接 scroll 在完整裁剪视口内按二维 `ACTION_DOWN` 起点可行域规划，L1/L2 共同优先最大实际行程（等长优先 L1），方向证据冲突或未知且非扁平的非同视口子滚动容器进入 L3 风险层，每轴网格边线超过 128 条时改用确定性采样，`directAxis` 例外仅限显式直接 ref，其余起点规划与最短行程规则由坐标、祖先提升、轴回退和内层委托共用。
 7. **`App`**：七分支仅编码生效成员，非生效字段忽略；`open` 仅接受 `target.app`，`kill` 接受 `target.task_id` 或 `target.app`，`claim`/`handoff`/`close` 二选一。`kill` 的 `AppView` 按固定顺序编码各任务/PID 数组、`restarted`（`null` 表示进程读未知）与 `package_state`（`stopped_at_check`/`still_present`/`unknown`），保留缺席与 `[]` 差异。`error.details.retry_parameter` / `target_center` 条件见 [接口契约](interface.md)。
 8. **`Keepalive`**：`KeepaliveWithDuration` 拒 `<5` 或 `>120`；覆盖截止时间，不继承也不自动归一化；重放不再次更新时间。
 
@@ -142,7 +164,7 @@ type Error struct {
 
 ## 5. 图片
 
-- **观察附图（`observe`/`act` 且 `image=true`）**：解码一次 `observation.image.base64` 至 `Response.Image`（`Data` 为 JPEG 字节、`MediaType="image/jpeg"`，元数据来自 `observation.image`），随后**清空 `Base64` 载体**（结构化与可读文本均不再携带 base64）。
+- **观察附图（`observe`、`wait_for` 或 `act` 搭配 `image=true`）** 解码一次 `observation.image.base64` 至 `Response.Image`（`Data` 为 JPEG 字节、`MediaType="image/jpeg"`，元数据来自 `observation.image`），随后**清空 `Base64` 载体**。`act.wait_for` 的单图属于等待结束时的观察。
   - 核心树有效而图片失败：`observation.status=partial`、`missing=["image"]`、`image.error.code` 为 `image_capture_failed`/`image_encode_failed`/`image_too_large`/`image_stale`。
   - 图片成功而核心树失败：无新 `O`，`image.read_only=true`，不可作为输入依据。客户端不缓存图片，不提供历史图片补取。
 - **只读截图（`Client.Snap`）** 通过 `POST /api/snap` 取当前帧。以下请求分别示范全屏、严格节点、原屏矩形与预设。`Node` 与 `Region` 互斥。只有 `Node` 允许 `Strict`，`nil` 与 `new(false)` 都按原位置直接取图。严格模式重验一次，失败不跟随目标移动。节点或矩形使用保留的 O，预设和全屏也可用当前会话 P。
@@ -160,4 +182,4 @@ type Error struct {
 
   客户端核对 `captured_at`、`read_only=true`、`media_type="image/jpeg"`、`screen`、选区、长边与 JPEG 实际尺寸。局部图缺少 `crop`、矩形或预设与请求不符、全屏或其他图片带 `crop`、图与错误或观察同框，均按 `invalid_response` 拒绝。重复 `P`、`status(P)` 和失败结果无图。`stale_screen` 或 `target_changed` 后可重新观察再选取目标。
 - **连续观察（`Client.Watch`）**：发送 `POST /api/watch`（`reference` 与可选 `fps`/`frames`）。成功首响必须同时具备合法的 `Result.Watch` 摘要与顶层 `image`（分镜 JPEG，长边 ≤`2048px`）；客户端解码至 `Response.Image` 后清空 `Result.Image.Base64`，摘要保留 `fps`/`requested_frames`/`captured_frames`/`dropped_frames`/`cols`/`rows`/`elapsed_ms`/`frame_offsets_ms`。只有图片而无 `Watch` 摘要按 `invalid_response` 拒绝；只有 `Watch` 的重复 `P`/`status(P)` 冻结摘要与失败结果均不伪造图片。
-- **动作后连拍（`Client.Act` 且 `watch`）**：请求编码拒绝 `watch` 与 `image=true` 同发。首次成功响应的顶层 `image` 仅与 `outcome=executed`、`act_watch.status=complete` 同框（可同时携带 `observation`，含 `status=failed` 的 503 树失败）；客户端解码至 `Response.Image` 后清空载体。`act_watch=failed` 或 `not_started`、顶层 `error` 与图片同框，或 `act_watch` 缺失均按 `invalid_response` 拒绝；重复 `P`/`status(P)` 只回 `act_watch` 摘要，不带图片。
+- **动作后连拍（`Client.Act` 且 `watch`）**：请求编码拒绝 `watch` 与 `wait_for` 或 `image=true` 同发。首次成功响应的顶层 `image` 仅与 `outcome=executed`、`act_watch.status=complete` 同框（可同时携带 `observation`，含 `status=failed` 的 503 树失败）；客户端解码至 `Response.Image` 后清空载体。`act_watch=failed` 或 `not_started`、顶层 `error` 与图片同框，或 `act_watch` 缺失均按 `invalid_response` 拒绝；重复 `P`/`status(P)` 只回 `act_watch` 摘要，不带图片。

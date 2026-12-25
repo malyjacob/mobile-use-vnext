@@ -99,7 +99,7 @@ func (e *Engine) beginUIDispatch(work *workState, kind string) *protocol.APIErro
 // exact terminal states that the anchor conservatively covers.
 func (e *Engine) beginUIDispatchStage(work *workState, kind, primitive string) *protocol.APIError {
 	e.mu.Lock()
-	if !e.workAuthorizedLocked(work, time.Now()) || !e.textStageAuthorizedLocked(work) {
+	if !e.workAuthorizedLocked(work, time.Now()) || work.actReadOnly || !e.textStageAuthorizedLocked(work) {
 		e.mu.Unlock()
 		return protocol.NewError(409, protocol.CodeStopped, "输入未派发：原工作已撤销")
 	}
@@ -114,7 +114,7 @@ func (e *Engine) beginUIDispatchStage(work *workState, kind, primitive string) *
 		}
 	}
 	e.mu.Lock()
-	if !e.workAuthorizedLocked(work, time.Now()) || e.deviceIdentityRevision != identityRevision ||
+	if !e.workAuthorizedLocked(work, time.Now()) || work.actReadOnly || e.deviceIdentityRevision != identityRevision ||
 		!e.textStageAuthorizedLocked(work) {
 		e.mu.Unlock()
 		return protocol.NewError(409, protocol.CodeStopped, "输入未派发：原会话已撤销")

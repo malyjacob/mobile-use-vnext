@@ -96,7 +96,7 @@ Choose according to what you need to accomplish:
 - Interact with the UI: act. Prefer a node ref over coordinates when the operation supports it.
 - Read additional details from an existing observation: inspect, preferably narrowed by ref or target.
 - Obtain a fresh UI tree without performing an action: observe.
-- Wait for UI content to appear, disappear, or settle: wait_for.
+- For a known condition after an action, include wait_for in act. For a change already in progress, call standalone wait_for.
 - Examine the current screen visually: snap for a single frame, watch for a sequence.
 - Check session or operation state: status.
 - Investigate recurring errors or session problems: diagnose.
@@ -109,7 +109,7 @@ Reserve shell for tasks that genuinely require it. Use app for application manag
 Only one ordinary device work runs at a time. app(find) (on cache miss), app(list), snap, and watch wait in a bounded FIFO (6 items, 45s each) behind active work; other device calls return device_busy immediately.
 
 Before making another observation call, check the result you already have:
-- start, act, mutating app operations, and wait_for normally provide a fresh observation.
+- start, act, mutating app operations, and wait_for normally provide a fresh observation. If it still shows loading, use standalone wait_for without repeating the action.
 - inspect reads stored observation details without capturing a new screen.
 - snap and watch capture current visual evidence without replacing the ready O.
 
@@ -124,15 +124,17 @@ You can give inspect and wait_for the same target. For example, inspect({"refere
 
 Inspect expands complete detailed subtrees. In "match n2 hit n9", n2 is the object and n9 supplied the text. An indented line ending in "| match ..." is another match in that subtree. Use the object appropriate to the user's goal. A text source alone does not establish where to tap.
 
-Use wait_for when progress depends on a UI condition. It checks fresh compact trees. It cannot track a ref across observations.
-- wait_for({"reference":"O1","target":{"text":"Ready"},"timeout_s":5}) waits for any matching object (until="exists").
+Use a plain act to explore an unfamiliar page. If you know what to look for, put wait_for alongside operation. For example, act({"reference":"O1","operation":{"type":"tap","target":{"ref":"n6"}},"wait_for":{"target":{"role":"input","action":"text"},"until":"unique"}}) waits for a single editable field after the action is confirmed. The nested timeout_s defaults to 5 seconds. Standalone wait_for requires both reference and timeout_s. The timeout covers waiting only. Allow additional time for the action and final capture.
+
+Both forms check fresh compact trees and return on the first match by default. A match may predate the action. Neither form follows a ref across observations.
+- Given a new O2, wait_for({"reference":"O2","target":{"text":"Ready"},"timeout_s":5}) waits for any matching object (until="exists").
 - until="absent" requires a readable tree with no matches and no unresolved candidates. Absence covers the compact tree only.
 - until="unique" requires exactly one target before checking state. For example, two switches with the same name still prevent uniqueness when only one is off.
-- Optional state filters the targets for either tool. For instance, state={"checked":false} requires a known off state. Unknown is distinct from false. Waiting for an enabled button to be absent can succeed if the button disappears.
+- Optional state filters the targets for inspect and both forms of wait_for. For instance, state={"checked":false} requires a known off state. Unknown is distinct from false. Waiting for an enabled button to be absent can succeed if the button disappears.
 - stable=true requires three consecutive equal content summaries. Only the last sample must meet any target condition. Stability alone cannot prove visual stillness or task success.
-- Without target or stability, wait_for delays for timeout_s and captures once (trigger=elapsed). For a short delay, observe also accepts wait_ms.
+- Without target or stability, wait_for delays for timeout_s and captures once (trigger=elapsed). In act, wait_for={} delays five seconds. Omit it for a plain action.
 
-Read trigger, condition and the new O together. trigger=timeout can still return usable evidence. condition reports the final frame alone, even if the stability requirement failed. matches and unknown list refs on that O, even for an empty delta. Resolve deltas against their named full base. For multiple requirements, wait for one and recheck all on the same final observation. For example, confirm both that "Loading" is gone and "Ready" is present before continuing.
+Check outcome for execution and wait.trigger for why waiting ended. A successful act can omit outcome=executed in text. Only a target wait with a published O has wait.condition. It describes that frame alone. Even trigger=timeout can return condition=met if stability was still pending. Check the page before proceeding. Never repeat an action solely because the wait timed out. The matches and unknown lists refer to that O, even for an empty delta. For multiple requirements, wait for one and check all on that same observation.
 
 
 # 6. Choosing visual evidence
@@ -143,7 +145,7 @@ Use the UI tree alone when it already answers the question, such as reading labe
 
 Use a screenshot when the answer depends on visual appearance, such as colors, icons, layout, images, canvas content, or a screen poorly represented by the UI tree.
 
-If only the final appearance matters, skip watch even when the action starts an animation. Check for completion in the returned tree. If ready, use the image you have or take one snap if needed. If still changing, wait for a completion signal and capture the final appearance with wait_for(image=true) when possible. Tree stability alone cannot prove an animation has finished.
+If only the final appearance matters, skip watch even when the action starts an animation. For a known completion signal, use act with wait_for and top-level image=true. Check for completion in the returned tree. Tree stability alone cannot prove an animation has finished.
 
 Use a burst only when the answer depends on a fleeting event or changes over time, such as which item appeared first. Choose a frame rate and count that sample the relevant moments. The planned span is (frames - 1) / fps seconds. Read the numbered frames in time order using their reported offsets. Several frames can show the same event. Check for gaps and dropped frames before drawing conclusions.
 
@@ -151,7 +153,7 @@ Plan visual evidence before calling a tool:
 
 If you already expect to need visual evidence:
 - act(image=true): capture a screenshot with the post-action observation.
-- act(watch={fps,frames}): begin burst capture immediately after the action, before the final UI tree. Useful when the beginning of a transition matters.
+- act(watch={fps,frames}): begin burst capture at action confirmation, before the final UI tree. Useful when the beginning of a transition matters. Omit wait_for and image=true.
 - wait_for(image=true): capture a screenshot with the final observation after waiting.
 - observe(image=true): obtain a fresh UI tree and screenshot together.
 
@@ -168,8 +170,6 @@ For a closer look, choose either node or region. Substitute actual references an
 After target_changed or stale_screen, refresh the observation and locate the target again. For a cropped image, scale JPEG pixel centers to the width and height of image.crop, add its left and top offsets and round down. Without a crop, use the full screen. Do not rotate again. Input still requires a ready O for the same screen.
 
 Keep image=false by default. Do not attach images to every action or use bursts for ordinary static checks. If the existing evidence is sufficient, continue without another capture.
-
-act(image=true) and act(watch=...) are mutually exclusive.
 
 Answer for the moments the user asked about. A later still can clarify the current state but cannot fill a gap in an earlier sequence. Once the requested evidence is complete, stop capturing. If a moment is missing, report the uncertainty. Never repeat an executed action just to recover its image or burst.
 
@@ -282,7 +282,7 @@ func ServerInstructions() string {
 	return serverInstructions
 }
 
-// queryProperties is inlined in both published schemas. Describe conditional
+// queryProperties is shared by inspect and both wait forms. Describe conditional
 // defaults in prose so callers never insert match or until without its filter.
 const queryProperties = `
     "target": {
@@ -333,6 +333,23 @@ const queryProperties = `
       },
       "additionalProperties": false
     }`
+
+// Keep reference, timeout defaults and full-tree advice local to each caller.
+const waitProperties = queryProperties + `,
+    "until": {
+      "type": "string",
+      "enum": ["exists", "absent", "unique"],
+      "description": "Only with target. Default exists needs at least one match. Absent requires a readable compact tree with neither matches nor unresolved candidates. Unique needs exactly one target before checking its state, and that state must match."
+    },
+    "stable": {
+      "type": "boolean",
+      "default": false,
+      "description": "Require three consecutive equal content summaries. With a target, only the last sample must also meet the target condition. Does not imply visual stillness or task success."
+    }`
+
+const waitDependencies = `
+    "if": {"anyOf": [{"required": ["state"]}, {"required": ["until"]}]},
+    "then": {"required": ["target"]}`
 
 // toolCatalog is the complete public tool surface. Order is stable for tests
 // and for clients that display tools in registration order.
@@ -425,7 +442,7 @@ Set image=true when you need both the new tree and its appearance. wait_ms delay
 
 Omit node and region for the full screen. With O, choose a node at its original position or a rectangle in original screen pixels. With O or P, choose a vertical band. A node may include folded content. strict=true checks identity and position once before capture and can reject a changed target. It never follows movement.
 
-If you already plan to call act, wait_for, or observe and need the resulting appearance, set image=true on that call. Use watch only when the sequence or a fleeting event matters.
+If you already plan to call act, wait_for, or observe and need the resulting appearance, set image=true on that call. On act it can accompany wait_for. Use watch only when the sequence or a fleeting event matters.
 
 If device work is active, snap waits in the read-only FIFO (6 items, 45s; queue_full/queue_timeout returns device_busy). Renews the lease on admission (not while queued) and leaves O unchanged. Map JPEG coordinates through image.crop (full screen if absent) before acting. If the UI has changed, refresh the tree. Replay and status(P) omit the image.`,
 		schema: json.RawMessage(`{
@@ -464,7 +481,7 @@ If device work is active, snap waits in the read-only FIFO (6 items, 45s; queue_
 	},
 	{
 		name: "wait_for",
-		description: `Wait for a target or stable content instead of polling with observe. Pass an active-session O or P and timeout_s (1–40 seconds, at least 2 with stable=true). Final verification may take up to 35 additional seconds.
+		description: `Wait without performing an action, for example when the latest page is still loading. This standalone call requires an active-session O or P and timeout_s (1–40 seconds, at least 2 with stable=true). Final verification may take up to 35 additional seconds. For a known condition after a planned action, include wait_for in act. Never repeat an action just to wait.
 
 Use the same target and optional state as inspect. Each sample checks the compact tree, and the first sample can already satisfy the condition. For example, {"reference":"O1","target":{"text":"Sync","role":"switch"},"state":{"checked":false},"until":"unique","timeout_s":5} waits for exactly one named switch, checked off. Two named switches prevent uniqueness even if only one is off. A target describes the current frame and does not follow an earlier ref.
 
@@ -482,22 +499,12 @@ A P reference forces a full tree. Set image=true if you also need the final appe
       "maxLength": 64,
       "pattern": "^[OP]",
       "description": "Full O or P of the active session. Use the new O if published, including on timeout."
-    },` + queryProperties + `,
-    "until": {
-      "type": "string",
-      "enum": ["exists", "absent", "unique"],
-      "description": "Only with target. Default exists needs at least one match. Absent requires a readable compact tree with neither matches nor unresolved candidates. Unique needs exactly one target before checking its state, and that state must match."
-    },
+    },` + waitProperties + `,
     "timeout_s": {
       "type": "integer",
       "minimum": 1,
       "maximum": 40,
       "description": "Required wait budget in seconds. Minimum 2 when stable=true. Final verification may add up to 35 seconds. Without target or stability, delay this long then capture once."
-    },
-    "stable": {
-      "type": "boolean",
-      "default": false,
-      "description": "Require three consecutive equal content summaries. With a target, only the last sample must also meet the target condition. Does not imply visual stillness or task success."
     },
     "full": {
       "type": "boolean",
@@ -513,9 +520,7 @@ A P reference forces a full tree. Set image=true if you also need the final appe
   "required": [
     "reference",
     "timeout_s"
-  ],
-  "if": {"anyOf": [{"required": ["state"]}, {"required": ["until"]}]},
-  "then": {"required": ["target"]},
+  ],` + waitDependencies + `,
   "additionalProperties": false
 }`),
 	},
@@ -527,9 +532,13 @@ Prefer ref targets; coordinates are a visual fallback. Warnings describe plannin
 
 The returned tree usually suffices. tree_change describes accessibility content. visual_change compares samples around the action and can reflect unrelated motion. Neither proves success or failure. Never repeat an action based only on these signals.
 
-For a visual detail expected in the post-action state, add image=true alongside operation. If only the final result of an animation matters, omit watch. Check readiness, then use snap if needed or wait_for with image=true if still in progress.
+Use plain act to explore an unfamiliar page. If you know what should appear, include wait_for alongside operation. For example, wait_for={"target":{"text":"Search","role":"input","action":"text"},"until":"unique"} waits for one editable Search field. Waiting starts only after confirmed execution. By default the first matching page ends the wait. timeout_s defaults to 5 seconds for waiting alone. Allow additional time for the action and final capture.
 
-Choose top-level watch={fps,frames} only when you need the timing, order or a fleeting detail from the start. Sampling begins at action confirmation before the final tree. Omit image=true when using watch. Match numbered frames to the requested moments using their offsets. Later snap or watch calls capture only what happens from then on.
+Check outcome for execution and wait.trigger for why waiting ended. Only target waits with a published observation include wait.condition. A timeout can still return a matching page, and a match may predate the action. Check the returned page. If still loading, use standalone wait_for without repeating the action.
+
+For a single screenshot, add image=true alongside operation, including when you use wait_for. If only the final result of an animation matters, omit watch and verify completion.
+
+Choose top-level watch={fps,frames} only when you need the timing, order or a fleeting detail from the start. Sampling begins at action confirmation before the final tree. Omit wait_for and image=true when using watch. Match numbered frames to the requested moments using their offsets. Later snap or watch calls capture only what happens from then on.
 
 Prefer node refs where supported. In compact trees button, input, and scroll imply tap, text, and swipe respectively. A ! prefix marks a missing capability on that node.
 - A declared or inferred tap can miss. Choose the intended control and check the result before retrying, especially for submissions. A grade describes the evidence for tap only.
@@ -1160,12 +1169,35 @@ Check execution separately from the tree, image, and act_watch status. If only c
           "additionalProperties": false
         }
       ],
-      "description": "Choose exactly one action by type and send only its fields. Put image or watch alongside operation. Omit unused fields and nulls."
+      "description": "Choose exactly one action by type and send only its fields. Put wait_for, image or watch alongside operation. Omit unused fields and nulls."
+    },
+    "wait_for": {
+      "type": "object",
+      "description": "After confirmed execution, wait for a condition on the resulting page. The first match ends the wait by default. Without a target, use stable=true for stable content or timeout_s alone to delay and capture once. An empty object {} delays five seconds. Omit this member for a plain action. Keep reference and image at the top level. Mutually exclusive with watch.",
+      "properties": {` + waitProperties + `,
+        "timeout_s": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 40,
+          "default": 5,
+          "description": "Waiting window in seconds (1–40, default 5). Minimum 2 with stable=true. The action and final capture take additional time."
+        },
+        "full": {
+          "type": "boolean",
+          "default": false,
+          "description": "Request a full tree if the named full base is missing from context. Default false allows deltas."
+        }
+      },` + waitDependencies + `,
+      "not": {
+        "required": ["stable", "timeout_s"],
+        "properties": {"stable": {"enum": [true]}, "timeout_s": {"enum": [1]}}
+      },
+      "additionalProperties": false
     },
     "image": {
       "type": "boolean",
       "default": false,
-      "description": "Attach one post-action screenshot when the next decision needs static visual evidence. Omit for tree-only checks. True is incompatible with watch."
+      "description": "Attach one screenshot to the final observation, including after wait_for. Omit for tree-only checks. True is incompatible with watch."
     },
     "watch": {
       "type": "object",
@@ -1190,7 +1222,7 @@ Check execution separately from the tree, image, and act_watch status. If only c
       },
       "required": [],
       "additionalProperties": false,
-      "description": "Optional burst after action confirmation, before the final tree. Use for motion whose start matters. Omit for static checks. Mutually exclusive with image=true."
+      "description": "Optional burst after action confirmation, before the final tree. Use for motion whose start matters. Mutually exclusive with wait_for or image=true."
     }
   },
   "required": [
@@ -1199,17 +1231,11 @@ Check execution separately from the tree, image, and act_watch status. If only c
   ],
   "additionalProperties": false,
   "not": {
-    "required": [
-      "watch",
-      "image"
-    ],
-    "properties": {
-      "image": {
-        "enum": [
-          true
-        ]
-      }
-    }
+    "required": ["watch"],
+    "anyOf": [
+      {"required": ["wait_for"]},
+      {"required": ["image"], "properties": {"image": {"enum": [true]}}}
+    ]
   }
 }`),
 	},
@@ -1525,7 +1551,7 @@ Use the findings to change the next attempt. If direct user interaction can reso
 		name: "watch",
 		description: `Capture a short sequence once admitted to the work slot when motion, timing, order or a fleeting detail matters. An active-session O or P selects the session. Earlier frames cannot be recovered. To catch the start of an action-triggered event, attach watch alongside operation in act.
 
-For the final appearance alone, skip watch even if the screen animates. Use snap if the result is ready or wait_for with image=true if a completion signal is still pending.
+For the final appearance alone, skip watch even if the screen animates. If you know the completion signal before acting, use act with wait_for and top-level image=true. Afterward use snap if ready or standalone wait_for with image=true if still loading.
 
 Choose fps and frames for the event. The planned span is (frames - 1) / fps seconds. Higher fps gives finer timing but covers less time for the same frame count. Use offsets and frame numbers to identify what happened at the requested times. Allow for dropped frames and multiple samples of one event. A later capture cannot fill an earlier gap. Once covered, report the requested result in the user's format and skip extra captures.
 

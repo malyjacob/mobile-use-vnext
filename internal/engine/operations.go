@@ -212,13 +212,14 @@ func (e *Engine) recordActAction(op *operationState, action string) {
 
 // setOperationSettleAction fixes the act convergence tier before the work
 // position is taken, so the work record carries it into captureAndPublish.
-func (e *Engine) setOperationSettleAction(op *operationState, action string) {
+func (e *Engine) setOperationSettleAction(op *operationState, action string, wait bool) {
 	if op == nil {
 		return
 	}
 	e.mu.Lock()
 	if op.State == OperationRunning {
 		op.SettleAction = action
+		op.ActWaitRequested = wait
 	}
 	e.mu.Unlock()
 }
@@ -254,11 +255,10 @@ func (e *Engine) commitScrollEffect(work *workState, op *operationState, state s
 	if op == nil || state == "" {
 		return false
 	}
-	now := time.Now()
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if op.State != OperationRunning || e.work != work ||
-		!e.workAuthorizedLocked(work, now) || work.Ctx.Err() != nil ||
+		!e.workAuthorizedLocked(work, time.Now()) || work.Ctx.Err() != nil ||
 		op.ActAction != "scroll" {
 		return false
 	}
@@ -446,12 +446,23 @@ func (e *Engine) acquireWorkBudget(op *operationState, kind string, shellBudget 
 		origin = e.session.Origin
 	}
 	baseCtx := workTraceContext(context.Background(), nil, op, origin)
-	ctx, cancel := context.WithTimeout(e.bindWorkDeviceLocked(baseCtx, e.session), timeout)
+	bound := e.bindWorkDeviceLocked(baseCtx, e.session)
+	var root context.Context
+	var cancelRoot context.CancelFunc
+	if op.ActWaitRequested {
+		root, cancelRoot = context.WithCancel(bound)
+		bound = root
+	}
 	start := time.Now()
+	ctx, cancel := context.WithDeadline(bound, start.Add(timeout))
+	if cancelRoot != nil {
+		cancelAction := cancel
+		cancel = func() { cancelRoot(); cancelAction() }
+	}
 	work := &workState{
 		OperationID: op.ID, Agent: op.Agent, Kind: kind, Phase: "admitted",
 		Start: start, Deadline: start.Add(timeout), Ctx: ctx, Cancel: cancel, Projector: e.projector,
-		Activity: op.Activity, SettleAction: op.SettleAction,
+		Activity: op.Activity, SettleAction: op.SettleAction, actRoot: root,
 		InputGeneration: e.app.InputGeneration,
 	}
 	op.EnteredWork = true
@@ -648,6 +659,7 @@ func sessionBeforeDeadline(session *sessionState, now time.Time) bool {
 func (e *Engine) workAuthorizedLocked(work *workState, now time.Time) bool {
 	return work != nil && e.work == work && !work.Revoked && !e.shuttingDown && e.deviceReady &&
 		!e.deviceDisconnectedLocked() && work.Ctx.Err() == nil &&
+		(work.actRoot == nil || now.Before(work.Deadline)) &&
 		device.TransportGenerationOf(work.Ctx) == e.deviceGeneration &&
 		e.session != nil && e.session.State != SessionEnded && e.session.Epoch == work.SessionEpoch &&
 		e.liveSessionBeforeDeadlineLocked(e.session, now) &&
@@ -674,8 +686,13 @@ func (e *Engine) workAuthorizedIgnoringDeadlineLocked(work *workState, now time.
 func (e *Engine) confirmDispatch(work *workState) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if !e.workAuthorizedLocked(work, time.Now()) {
+	now := time.Now()
+	if !e.workAuthorizedLocked(work, now) || work.actReadOnly {
 		return false
+	}
+	if op := e.operations[work.OperationID]; op != nil && op.ActWaitRequested && op.State == OperationRunning {
+		op.KnownOutcome = OutcomeExecuted
+		work.SettleAnchor = now
 	}
 	work.DispatchUnknown = false
 	return true

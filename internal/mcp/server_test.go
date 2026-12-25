@@ -552,6 +552,14 @@ func TestStrictAdmission(t *testing.T) {
 			"observation_id": "O1",
 			"operation":      map[string]any{"type": "key", "key": "BACK"},
 		}},
+		{name: "act wait and watch", tool: "act", arguments: map[string]any{
+			"reference": "O1", "operation": map[string]any{"type": "key", "key": "BACK"},
+			"wait_for": map[string]any{}, "watch": map[string]any{}, "image": false,
+		}},
+		{name: "act wait invalid regex", tool: "act", arguments: map[string]any{
+			"reference": "O1", "operation": map[string]any{"type": "key", "key": "BACK"},
+			"wait_for": map[string]any{"target": map[string]any{"text": "[", "match": "regex"}},
+		}},
 		{name: "key modifiers on tap", tool: "act", arguments: map[string]any{
 			"reference": "O1",
 			"operation": map[string]any{"type": "tap", "target": map[string]any{"ref": "n1"},

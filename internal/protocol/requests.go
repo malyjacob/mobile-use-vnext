@@ -34,6 +34,8 @@ const (
 	// MinStableWaitTimeoutSeconds is the shortest timeout that can contain the
 	// fixed three-frame stability gate.
 	MinStableWaitTimeoutSeconds = 2
+	// Only act.wait_for can omit timeout_s. A standalone wait requires it.
+	DefaultActWaitTimeoutSeconds = 5
 
 	// Watch frame-rate values form a closed set of 0.5, 1 and 2 frames per
 	// second. No interpolated, negative or larger value is admitted, so the
@@ -591,13 +593,25 @@ func checkSubmitRef(ref string) *APIError {
 // Point is one absolute screen coordinate.
 type Point struct{ X, Y int }
 
-// ActRequest is act(reference, operation, image=false, watch?). Watch is the
-// optional post-action burst plan; it is mutually exclusive with image=true.
+// ActRequest selects at most one post-action plan. Only watch excludes image.
 type ActRequest struct {
 	Reference string
 	Operation Operation
 	Image     bool
 	Watch     *ActWatchOptions
+	WaitFor   *ActWaitOptions
+}
+
+// ActWaitOptions reuses the page query and wait modes of WaitForRequest.
+// Reference and image belong to the enclosing action. A nil TimeoutSeconds
+// selects the default, while an explicit zero is invalid.
+type ActWaitOptions struct {
+	Target         *QueryTarget `json:"target,omitzero"`
+	State          *QueryState  `json:"state,omitzero"`
+	Until          string       `json:"until,omitzero"`
+	TimeoutSeconds *int         `json:"timeout_s,omitzero"`
+	Stable         bool         `json:"stable,omitzero"`
+	Full           bool         `json:"full,omitzero"`
 }
 
 // Keys is the fixed key whitelist. It admits application-level navigation,
@@ -1031,22 +1045,21 @@ func DecodeEnd(body []byte) (*EndRequest, *APIError) {
 	return &EndRequest{Reference: wire.Reference, AllowBorrowed: wire.AllowBorrowed}, nil
 }
 
-// DecodeAct admits act(reference, operation, image, watch). The retired
-// observation_id member is not an alias: it is an unknown field. The optional
-// watch object reuses the watch request's closed members, rejects explicit
-// null, and is mutually exclusive with image=true before any operation claim.
+// DecodeAct checks operation and post-action options before any claim.
 func DecodeAct(body []byte) (*ActRequest, *APIError) {
 	var presence struct {
 		Reference jsontext.Value `json:"reference"`
 		Operation jsontext.Value `json:"operation"`
 		Image     jsontext.Value `json:"image"`
 		Watch     jsontext.Value `json:"watch"`
+		WaitFor   jsontext.Value `json:"wait_for"`
 	}
 	var wire struct {
-		Reference string        `json:"reference"`
-		Operation *rawOperation `json:"operation"`
-		Image     bool          `json:"image"`
-		Watch     *rawActWatch  `json:"watch"`
+		Reference string          `json:"reference"`
+		Operation *rawOperation   `json:"operation"`
+		Image     bool            `json:"image"`
+		Watch     *rawActWatch    `json:"watch"`
+		WaitFor   *rawWaitOptions `json:"wait_for"`
 	}
 	if err := decodeStrict(body, &presence, &wire); err != nil {
 		return nil, invalidDecode(err)
@@ -1057,8 +1070,11 @@ func DecodeAct(body []byte) (*ActRequest, *APIError) {
 	if len(presence.Operation) == 0 || string(presence.Operation) == "null" {
 		return nil, Invalid("act 需要 operation 对象")
 	}
-	if err := checkNulls(map[string]jsontext.Value{"image": presence.Image}); err != nil {
+	if err := checkNulls(map[string]jsontext.Value{"image": presence.Image, "wait_for": presence.WaitFor}); err != nil {
 		return nil, err
+	}
+	if len(presence.Watch) != 0 && len(presence.WaitFor) != 0 {
+		return nil, Invalid("watch 与 wait_for 互斥")
 	}
 	if err := checkReference(wire.Reference); err != nil {
 		return nil, err
@@ -1080,6 +1096,16 @@ func DecodeAct(body []byte) (*ActRequest, *APIError) {
 			return nil, apiErr
 		}
 		req.Watch = watch
+	}
+	if wire.WaitFor != nil {
+		options, apiErr := wire.WaitFor.options()
+		if apiErr != nil {
+			return nil, apiErr
+		}
+		if apiErr := options.Validate(); apiErr != nil {
+			return nil, apiErr
+		}
+		req.WaitFor = options
 	}
 	return req, nil
 }

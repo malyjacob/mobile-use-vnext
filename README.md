@@ -95,7 +95,7 @@ For clients that use `mcpServers`, adapt the field names to your client.
 }
 ```
 
-For direct HTTP, send `POST /api/<tool>` to `http://127.0.0.1:18880` on the phone. On desktop, run `adb forward tcp:18881 tcp:18880` and use `http://127.0.0.1:18881`. Include the same Bearer header and `X-Mobile-Use-Contract: 66`. See the [HTTP contract](docs/interface.md).
+For direct HTTP, send `POST /api/<tool>` to `http://127.0.0.1:18880` on the phone. On desktop, run `adb forward tcp:18881 tcp:18880` and use `http://127.0.0.1:18881`. Include the same Bearer header and `X-Mobile-Use-Contract: 67`. See the [HTTP contract](docs/interface.md).
 
 </details>
 
@@ -237,7 +237,28 @@ The engine considers one active baseline and up to four other full trees less th
 | Fill a field | `act` with `text` focuses the field if needed, writes and reads back the value without submitting by default (`auto_submit=false`). Set `auto_submit=true` to submit (Enter by default, or `submit_ref` for a button). |
 | Scroll a list | Give `act` a container, direction and distance such as `half`. It reports whether it observed movement. |
 | Wait for results | `wait_for` and `inspect` find the same compact objects by text, role, action and state. Wait for a match, absence, a unique target, stability or a set duration. |
-| Catch a brief animation | `act(watch=...)` can return a contact sheet of 2–12 frames alongside the final observation. |
+| Tap and wait for the next screen | Add `wait_for` to `act` to check a page condition after the action is confirmed. The default wait is 5 seconds. Add `image=true` for a screenshot of the final page. |
+| Catch a brief animation | `act(watch=...)` can return a contact sheet of 2–12 frames alongside the final observation. Omit `wait_for` and `image=true` when using `watch`. |
+
+<details>
+<summary>Example MCP arguments for opening Search and waiting for its input field</summary>
+
+Pass these arguments to `act` if `n6` opens Search and the field itself displays “Search”. Replace the observation ID and button reference with those from the current tree.
+
+```json
+{
+  "reference": "O4821_72",
+  "operation": {"type": "tap", "target": {"ref": "n6"}},
+  "wait_for": {
+    "target": {"text": "Search", "role": "input", "action": "text"},
+    "until": "unique"
+  }
+}
+```
+
+A match can predate the tap. If `wait.trigger=timeout`, check the returned page. If it is still loading, use standalone `wait_for` with the new observation ID and an explicit `timeout_s`. Never repeat the tap solely because the wait timed out.
+
+</details>
 
 <details>
 <summary>Example MCP arguments for filling a field without submitting</summary>

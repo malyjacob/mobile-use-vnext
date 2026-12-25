@@ -2,7 +2,7 @@
 
 `eval/` 提供面向真实大模型的 **全虚拟屏端到端（E2E）基准套件**，基于官方 [Inspect AI](https://inspect.aisi.org.uk/)（`inspect-ai==0.3.295`、`mcp==2.3.0`，Python `>=3.13,<3.14`）与 5 款固定版本开源 Android 应用，经由 ADB 端口转发接入手机端 Streamable HTTP MCP 服务（`127.0.0.1:18883/mcp`）。
 
-套件在**主机侧**独立运行，不改动手机端 `device-service`、`device-mcp`、控制 App（`com.mobileuse.vnext`）或接口契约（发行版本 `0.91.0`、契约号 `66`）。全部 15 道任务严格在虚拟屏模式（`mode=virtual`）下执行，使用程序可判定的硬 Oracle 判分，并从 `.eval` 会话日志聚合白名单过程指标。
+套件在**主机侧**独立运行，不改动手机端 `device-service`、`device-mcp`、控制 App（`com.mobileuse.vnext`）或接口契约（发行版本 `0.92.0`、契约号 `67`）。全部 15 道任务严格在虚拟屏模式（`mode=virtual`）下执行，使用程序可判定的硬 Oracle 判分，并从 `.eval` 会话日志聚合白名单过程指标。
 
 > - **服务安装、端口转发与健康检查**：见 **[运行手册](runbook.md)**；
 > - **MCP / HTTP 接入、结果模式与错误恢复**：见 **[Agent 接入指南](integration.md)** 与 **[MCP 入口](mcp.md)**；
@@ -284,6 +284,10 @@ $env:MOBILE_USE_MCP_TOKEN = "<控制 App 接入密钥>"
 ### 7.3 运行纯离线单元测试
 
 离线决策场景使用[合成界面](../eval/mobile_use_eval/scenarios.py)。[Go 夹具](../eval/fixture/main.go)按正式请求解码器校验参数，使用[共享匹配器](../internal/observation/query.go)在同一帧的精简节点上判断 `target` 和 `state`。场景采用平铺节点和逻辑时钟，只模拟工具语义，不测量设备采样延迟。
+
+动作携带 `wait_for` 时，夹具在派发前校验组合参数，按协议补齐省略的 `timeout_s`（5 秒）。完整动作生效后，场景才从新页面生成候选帧。它与独立 `wait_for` 共用每秒一帧的逻辑时钟和选帧规则，分别支持目标、纯稳定和纯定时。等待结束后按顶层 `image` 请求附图，最多发布一份观察。若终帧验证失败，只保留实际触发原因与耗时，不生成观察编号或条件判定。
+
+[配对评测](../eval/mobile_use_eval/paired.py)将组合请求记作一次 `act` 调用，用 `act.tap.wait_for.unique.state.stable.image` 等白名单路径区分等待模式与附图选项。场景的 `waits` 只统计实际启动的等待。判分仍依据可见证据、任务目标和动作副作用，命中条件不能抵消过早确认或重复派发。
 
 - W03 要求“加载中”消失且出现“已核验”。W07 中“校对中”可能先消失，再与“可绑定”同时出现。每次 `wait_for` 等待一个条件，调用方需在同一份终帧观察里核实两项要求。单独一次等待成功或先后两次见到不同条件都不足以证明可以点击。
 - 离线 T01 的两枚“标为待取”按钮使用不同编号。`inspect` 按文字查询会在 `inspect v5` 中列出两块详情，调用方可核对前后文字和位置。此题与实机 Tasks.org 的 T01 分开判定。

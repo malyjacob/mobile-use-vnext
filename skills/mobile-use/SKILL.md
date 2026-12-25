@@ -41,7 +41,9 @@ If a card displays several labels, a match on any one can return the card. In `m
 
 Inspect can expand up to five separate blocks within 32 KiB. It prioritizes matches, then unknown candidates. Check `total` and `truncated`. On truncation or `inspection_too_large`, narrow the target or use a known ref on that O.
 
-After `act`, assess `tree_change` and `visual_change` separately. Animation can cause `major` after a miss. `unchanged` may hide a fine line. `matched_base` means an earlier full baseline. Never repeat an action based only on these signals. Use `wait_for` with a readiness condition for loading content. A sparse or stable tree alone cannot prove readiness.
+Explore an unfamiliar page with a plain `act`. If you know what should appear, include `wait_for` in that action. If the page is already loading, call standalone `wait_for`.
+
+After `act`, assess `tree_change` and `visual_change` separately. Animation can cause `major` after a miss. `unchanged` may hide a fine line. `matched_base` means an earlier full baseline. Never repeat an action based only on these signals. A sparse or stable tree alone cannot prove readiness.
 
 Use `snap` for visual detail. `{"reference":"O1"}` reads the full screen. Add `"node":"n2"` (including `inspect` refs) for its original area, plus `"strict":true` to recheck identity and position once. Alternatively use `"region":[120,360,960,1080]` in screen pixels or `"top"`, `"middle"`, `"bottom"` for overlapping bands. Full and band reads also accept `P`. Refresh after `target_changed` or `stale_screen`.
 
@@ -51,14 +53,14 @@ Use `snap` for visual detail. `{"reference":"O1"}` reads the full screen. Add `"
 | --- | --- |
 | Read a reference number shown as text | Use the returned tree; skip the image. |
 | Check a diagram as soon as a panel opens | Set `image=true` on the opening `act`. |
-| Read a chart only after rendering finishes | Wait for a readiness signal with `wait_for(image=true)` and verify readiness before using it. |
+| Read a chart only after rendering finishes | On the opening `act`, set `wait_for` to a completion signal and add top-level `image=true`. Verify the chart is ready. |
 | Check layout after the user made a change | Use `observe(image=true)` for both tree and image, or `snap` for the image alone. |
 | Check the final indicator after an animation | Skip `watch`. Use the available image or one `snap` if complete; otherwise `wait_for(image=true)` with a completion signal. |
 | Determine which indicator flashed first | Attach `watch` to the triggering `act`; use standalone `watch` when the relevant motion is still ahead. |
 
 A progress animation can keep moving while the tree stays stable; verify completion before treating a still as final.
 
-On `act`, put `image` or `watch` alongside `operation` (at most one). To answer “Which indicator flashed first?”, this example samples about two seconds from action confirmation (substitute the current observation and target):
+To catch the start of a transition, put `watch` alongside `operation`. Omit `wait_for` and `image=true` when using `watch`. To answer “Which indicator flashed first?”, sample about two seconds from action confirmation. Substitute the current observation and target.
 
 ```json
 {"reference":"O4821_76","operation":{"type":"tap","target":{"ref":"n8"}},"watch":{"fps":2,"frames":5}}
@@ -68,13 +70,33 @@ At fixed frame count, raising `fps` shortens `(frames - 1) / fps`. Read returned
 
 ## 4. Wait for the condition that still matters
 
-Use a fresh compact tree for each check. `wait_for` takes one target and an optional `state`. It cannot follow a node ref across observations.
+Suppose `n6` opens Search and you need both the editable field and its appearance. If the field itself displays “Search”, tap `n6` and wait for one such input. Put `wait_for` alongside `operation`. Keep `reference` and `image` at the top level.
+
+```json
+{
+  "reference": "O1",
+  "operation": {"type": "tap", "target": {"ref": "n6"}},
+  "wait_for": {
+    "target": {"text": "Search", "role": "input", "action": "text"},
+    "until": "unique"
+  },
+  "image": true
+}
+```
+
+Check `outcome` for execution and `wait.trigger` for why waiting ended. A successful `act` can omit `outcome=executed` in text. If the new ready `O2` shows the intended field and you are authorized to type, use its ref with `O2`.
+
+On timeout, check for a prompt or error. If still loading, call standalone `wait_for({"reference":"O2","target":{"text":"Search","role":"input","action":"text"},"until":"unique","timeout_s":5})` without tapping Search again. If there is no new O, follow the recovery guidance.
+
+In `act`, waiting starts only after confirmed execution. Nested `timeout_s` defaults to 5 seconds. Standalone `wait_for` requires both `reference` and `timeout_s`. Use 1–40 seconds, at least 2 with `stable=true`. The budget covers waiting only. Allow additional time for the action and final capture.
+
+Both forms check fresh compact trees and return on the first match by default. A match may predate the action. Neither form follows a node ref across observations.
 
 - `until="exists"` (default with a target) needs any match.
-- `until="absent"` needs a readable compact tree with no match and no unresolved candidate. The object might have disappeared entirely.
-- `until="unique"` needs exactly one target before checking its state. For example, `wait_for({"reference":"O1","target":{"text":"Sync","role":"switch"},"state":{"checked":false},"until":"unique","timeout_s":5})` will keep waiting if two switches match the name, even if just one is off.
+- `until="absent"` needs a readable compact tree with no match and no unresolved candidate. An absent loading indicator does not prove loading ever started.
+- `until="unique"` needs exactly one target before checking its state. For example, `wait_for({"reference":"O1","target":{"text":"Sync","role":"switch"},"state":{"checked":false},"until":"unique","timeout_s":5})` will keep waiting if two switches match the name, even if just one is off. A unique match cannot prove it is the original switch.
 
-In either tool add `state` beside `target` to require known `checked`, `selected`, `enabled`, `focused` or an exact input `value`. Any definite mismatch rules an object out. Otherwise, missing evidence for a requested state means `unknown`. Treat unknown separately from false.
+In `inspect` and both forms of `wait_for`, add `state` beside `target` to require known `checked`, `selected`, `enabled`, `focused` or an exact input `value`. Any definite mismatch rules an object out. Otherwise, missing evidence for a requested state means `unknown`. Treat unknown separately from false.
 
 **Example.** The user wants an export opened only after “Preparing” disappears **and** “Download” appears. Wait for the likely last signal with `wait_for({"reference":"O1","target":{"text":"Download"},"timeout_s":8})`. Check both requirements on the same returned O. If “Preparing” remains, use that new O to wait for `"target":{"text":"Preparing"},"until":"absent"` and recheck both.
 
@@ -85,9 +107,9 @@ In either tool add `state` beside `target` to require known `checked`, `selected
 | Both requirements satisfied for the intended export | Proceed if authorized. |
 | A stable error or personal verification request | Address the blocker; more stability will not resolve it. |
 
-Read `trigger`, `condition` and the new O together. `trigger=timeout` can still yield usable evidence. `condition` reports the target decision on the final frame alone. On a readable frame, `matches` and `unknown` list up to 20 refs each from that O, even for an empty delta. Use the counts for larger sets. A successful wait cannot establish the identity of an earlier object.
+Only a target wait with a published O includes `wait.condition`, which describes that frame alone. `trigger=timeout` can coexist with `condition=met` when stability was still pending. On a readable frame, `matches` and `unknown` list up to 20 refs each from that O, even for an empty delta. Use the counts for larger sets.
 
-`stable=true` requires three consecutive equal content summaries. Only the last sample must also satisfy the target condition. Stability alone can describe an intermediate screen. With no target or stability, `wait_for({"reference":"O1","timeout_s":3})` delays once, then captures (`trigger=elapsed`). Allow for final capture time. Use `observe(wait_ms=...)` for a short delay.
+`stable=true` requires three consecutive equal content summaries. Only the last sample must also satisfy any target condition. For stability alone, omit the target. With neither target nor stability, `wait_for({"reference":"O1","timeout_s":3})` delays once, then captures (`trigger=elapsed`). In `act`, `"wait_for":{}` delays five seconds. Omit the member for an ordinary action.
 
 ## 5. Separate writing, submitting, and verifying
 

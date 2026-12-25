@@ -9,7 +9,7 @@
 flowchart LR
     Host["MCP 宿主<br/>(RikkaHub / Cursor / Antigravity / Claude)"] -->|POST /mcp + Bearer + 可选 Result-Mode| Adapter["cmd/device-mcp (127.0.0.1:18882)"]
     Adapter -->|strict decode + P 预分配| Client["internal/client"]
-    Client -->|POST /api/tool + Contract 66| Service["device-service (127.0.0.1:18880)"]
+    Client -->|POST /api/tool + Contract 67| Service["device-service (127.0.0.1:18880)"]
     Adapter -.->|文本投影| Text["result v4 + tree v8 / inspect v5 / shell v2 + ImageContent"]
     Adapter -.->|结构化投影| Struct["structuredContent (无损 Result JSON) + ImageContent"]
 ```
@@ -40,7 +40,7 @@ flowchart LR
 
 带显式 `O`/`P` 的只读工具（`status`/`inspect`/`diagnose`/`snap`/`watch`/`app list`）在该引用仍定位到本 Agent 当前未过期活动会话时续租至 20 分钟：`snap`/`watch`/`app list` 在通过工作位准入后续租，`inspect` 仅在树读取成功后重验归属再续租，`status`/`diagnose` 在按引用定位到该会话后续租；准入被拒、`inspect` 读取失败或引用未定位到当前活动会话时不续租。取得工作位后的截图失败不回退续租。`status({})`/`diagnose({})`、`app find` 与 `notify` 不续租。`keepalive` 省略或显式覆盖常规租期不影响 `O` 的 15 分钟输入窗口。
 
-- **`act`** 的根对象必填 `reference` 与 `operation`，可选 `image` 与 `watch`。读取 `properties.operation.anyOf` 中的八个封闭对象，按各自的 `properties.type.enum` 单值选择动作。每个分支分别声明必填项、允许字段和默认值。节点和坐标都适用时，目标内的 `anyOf` 区分 `{ref}` 和 `{x,y}`，两种写法不可混用。
+- **`act`** 的根对象必填 `reference` 与 `operation`，可选 `image`、`watch` 和 `wait_for`。读取 `properties.operation.anyOf` 中的八个封闭对象，按各自的 `properties.type.enum` 单值选择动作。每个分支分别声明必填项、允许字段和默认值。节点和坐标都适用时，目标内的 `anyOf` 区分 `{ref}` 和 `{x,y}`，两种写法不可混用。
   - `scroll`：`container`（`ref` 或坐标 `{x,y}`）+ `direction`（`up`/`down`/`left`/`right`）+ 可选 `amount`（闭合四档 `step`/`half`/`page`/`full`，在完整裁剪视口内按二维 ACTION_DOWN 起点规划，可用跨度 15%/30%/60%/85%，注入时长固定 500/450/400/300ms，最小行程 32/48/48/48px，省略为 `page`；不接受 `duration_ms`）；
   - `swipe`：`from`/`to` + 可选 `duration_ms`（50–2000，默认 300）；
   - `tap`/`long_press`：ref 目标支持 presence-aware `bubble`（默认 `true`，坐标目标禁止携带）；
@@ -48,6 +48,7 @@ flowchart LR
   - `key`：`key` 为 59 键固定枚举（导航/编辑/光标/剪贴板/`A`–`Z`/`0`–`9`），可选 `modifiers` 数组（`CTRL`/`ALT`/`SHIFT`/`META`，1–4 项、无重复、无 Schema 默认值）；`HOME`/`APP_SWITCH` 仅主屏且不接受修饰键，含 `META` 的组合仅主屏。
   - `double_tap`：有效成员为 `type` 与 `target:{x,y}`（`O.screen` 像素、非负整数）。同一像素完成两次接触；该分支的 Schema 排除节点引用及所有其他动作专用字段。
   - `pinch`：有效成员为 `type`、`target:{x,y}`（两触点固定中点）、必填 `direction`（`expand`/`contract`）与可选 `amount`（`small`/`normal`，省略 `normal`）；该分支的 Schema 排除节点引用及其他动作专用字段。触点沿固定中点对称张开或收拢，应用决定实际缩放比例。
+  - 知道要找的终页时，八种动作都可在 `operation` 同级传 `wait_for`。完整执行确认后按 [动作契约](interface.md#6-post-apiact) 选择后观察。内层只接受 `target/state/until/timeout_s/stable/full`，与独立等待共用三种模式。超时默认 5 秒，范围 1–40，要求稳定时至少 2 秒。空对象表示定时 5 秒。顶层 `image=true` 可附终页图，`watch` 与 `wait_for` 同传会在认领前被拒绝。
   - 可选顶层 `watch={fps,frames}`：动作确认后、后观察树之前按独立连拍子阶段采样，成功时在同一次响应中交付一张分镜 JPEG（`ImageContent`）与最终 `O`，并用 `act_watch` 报告 `complete`/`failed`/`not_started`；根对象通过 `not` 声明与 `image=true` 互斥，严格解码在认领前拒绝该组合。MCP 返回 `isError=true` 和 `invalid_request`，直接调用 HTTP API 时返回 `422 invalid_request`。`image=false` 可与 `watch` 同传。八种动作均可携带。
 - **`snap`**：必填 `reference`（`O…`/`P…`，≤64 字节，拒绝自引用本次 `P`）。省略选择器读取全屏。`region` 可为 `top`/`middle`/`bottom`，仅 `O` 可传四整数矩形或改用 `node`。仅 `node` 可附布尔 `strict`，默认 `false`，开启时读图前重验一次，仍截原位置。不消费 `O`，取位后按 20min 续租。见[截图规则与坐标回投](interface.md#51-post-apisnap)。
 - **`watch`**：必填 `reference`（`O…`/`P…`，≤64；拒绝自引用本次 `P`），可选 `fps`（闭合 `0.5`/`1`/`2`，默认 `1`）与 `frames`（整数 `2–12`，默认 `6`）。在单次调用内按绝对节拍连续采样，成功返回一张带 `#1..#N` 角标的分镜 JPEG（长边 ≤`2048px`、≤`2 MiB`）与 `watch` 摘要，共 1 个 `ImageContent`；不读树、不消费 `O`；引用通过准入后按 20min 续租。动作刚发生后的短暂画面优先用 `act(watch=…)`，采样从动作确认开始而不是等下一次工具调用。
@@ -56,9 +57,9 @@ flowchart LR
 - **`shell`**：可选监管 `timeout_s`（1–900s，省略 60s；旧 `timeout` 键按未知字段拒绝），适配器自动继承客户端 `timeout_s + 150s` 超时预算；不消耗也不产出新 `O`。用于系统诊断、文件或属性等非 UI 场景（应用生命周期与常规交互应使用 `app` 与 `act`；Android 不支持 `cmd clipboard` shell 命令，UI 复制粘贴请走 `act` 的 `key`）。受管命令不绑定会话屏，默认作用于 display 0；确需显式定向显示时须传 `-d <display_id>`（从 `obs`、`snap` 或 `app(list)` 读取）并通过 `observe` 核验。
 - **`inspect`** 必填 `reference`（保留中的 O）。可用顶层 `ref`（`^n[1-9][0-9]*$`，最多 64 个 ASCII 字节）直接补看，也可用 `target` 查找精简对象。两者互斥，均省略时返回整棵详细树。只有 `target` 可附 `state`。
 
-### 两工具共用的目标和状态
+### 精简对象查询共用的目标和状态
 
-`inspect` 和 `wait_for` 的输入 Schema 都内联同一对封闭对象。条件默认值在字段描述中给出，宿主无需补齐 `match` 或 `until`。`target` 和 `state` 是同级字段。它们只用于这两个工具，`act.operation.target` 和 `app.target` 各自使用本工具的字段。
+`inspect`、`wait_for` 和 `act.wait_for` 的输入 Schema 都内联同一对封闭对象。条件默认值在字段描述中给出，宿主无需补齐 `match` 或 `until`。`target` 和 `state` 是同级字段。它们描述页面条件，`act.operation.target` 和 `app.target` 各自使用本工具的字段。
 
 | 字段 | 含义 |
 | --- | --- |
@@ -68,7 +69,7 @@ flowchart LR
 | `target.match` | 仅随 `text` 使用。`contains`（默认包含）与 `exact`（整段相等）按 Unicode 折叠大小写。`regex` 用 Go RE2 逐段匹配，默认非锚定且忽略大小写。拒绝最小宽度为零或编译后超过 4096 条指令的模式。 |
 | `state` | 仅随 `target` 使用。可选布尔 `checked/selected/enabled/focused` 和字符串 `value`（0–256 码点）。值按原样精确核对，空串有效。非输入节点不满足值要求，输入值缺失或受保护时未知。 |
 
-`target` 至少给出 `text/role/action` 之一，所有条件都在同一对象上成立才计入目标。`state` 至少给一项，任一项明确相反即排除，否则有未知项归入 `unknown`，其余归入 `match`。无状态要求时全部目标均命中。多段文字命中同一对象只计一次。两个工具均拒绝 `query`、`absent_query`、`query_mode` 和 `node`。`app.find` 的 `query`、`snap` 的 `node` 仍适用。
+`target` 至少给出 `text/role/action` 之一，所有条件都在同一对象上成立才计入目标。`state` 至少给一项，任一项明确相反即排除，否则有未知项归入 `unknown`，其余归入 `match`。无状态要求时全部目标均命中。多段文字命中同一对象只计一次。各查询入口均拒绝 `query`、`absent_query`、`query_mode` 和 `node`。`app.find` 的 `query`、`snap` 的 `node` 仍适用。
 
 ### `app` 七分支扁平矩阵
 
@@ -130,6 +131,7 @@ code 为 `ambiguous_point` / `overlapped_point` / `overlapped_trajectory` / `tex
 | 事实 | `isError` |
 | --- | --- |
 | 主动作 `executed`，仅后观察/图片/清理独立失败（含 `shell` 自然非零退出码） | `false` |
+| `act` 带 `wait_for`，动作 `executed`，等待超时或后观察失败（含 HTTP 503） | `false`，分别检查 `wait` 和 `observation` |
 | `act` 请求了 `watch`：主动作 `executed`，`act_watch=failed` 或最终树失败 | `false`（动作事实优先；分镜与树各自报告） |
 | 主动作 `not_executed` / `uncertain` / `partial`（复合 `text` 写入已确认、提交确定未派发） | `true` |
 | `observe` / `wait_for` 发布出合法核心 `O`（含仅缺图或 `wait_for` 到期未命中） | `false` |
@@ -209,8 +211,8 @@ end result
   ```
   - `fg`：`<package>#<task_id>` / `<package>` / `#<task_id>` / `present` / `none` / `unknown(<reason>)`；
   - `tree_change` 可取 `unchanged`、`detail_only` 或 `matched_base`。空差分相对于指定 full 基线。
-  - `visual_change` 可取 `unchanged`、`minor`、`major` 或 `unknown`。前三级描述采样差异，末项表示比较不可靠。省略时没有比较结论，例如虚屏渲染器明确报告尚无首帧时。仅 `act` 常规成功交付树时按[观察契约](interface.md#observation-与-quality)输出这两个可选字段。
-  - 动画会干扰比较，任何等级都不能单独作为重复输入的依据。调用方按视觉细节需求选择 `snap`，按预期内容选择 `wait_for`。文本头仍为 `result v4`，解析器须按契约 66 识别观察列与等待行。节点行的 `hint` 仍表示控件提示文字。
+  - `visual_change` 可取 `unchanged`、`minor`、`major` 或 `unknown`。前三级描述采样差异，末项表示比较不可靠。省略时没有比较结论，例如虚屏渲染器明确报告尚无首帧时。`act` 完整执行并交付后观察树时（含 `act.wait_for` 选中的终帧），按[观察契约](interface.md#observation-与-quality)输出这两个可选字段。
+  - 动画会干扰比较，任何等级都不能单独作为重复输入的依据。调用方按视觉细节需求选择 `snap`，按预期内容选择 `wait_for`。文本头仍为 `result v4`，解析器须按契约 67 识别观察列与等待行。节点行的 `hint` 仍表示控件提示文字。
 - `focus_unconfirmed` 首次响应可附新 `ready O` 且省略 `recovery`；重放与 `status(P)` 不附 `observation` 并投影 `recovery entry=observe ref=<P> input=retired`。
 - **`text_input` 与 `partial` 示例**：
   ```text
@@ -267,9 +269,11 @@ end result
 
 #### 等待终帧与重放
 
-`trigger` 记录结束原因。目标等待达到判据时取 `exists/absent/unique`。单独等稳定取 `stable`。既无目标也不要求稳定时，延时后只采一次，取 `elapsed`。条件或稳定门到期、达到采样保护上限时取 `timeout`。`elapsed_ms` 从工作准入完成计到发布或验证失败，包含终帧采集时间。
+独立等待和动作后等待使用同一行 `wait`。先读 `outcome` 判断动作，再读 `trigger` 和实际页面。页面可能原先就满足条件。若已返回的观察仍显示加载中，可基于它单独等待，避免再次点击。没有新 O 时遵循 `recovery`。动作确认前或等待提前失败且无触发原因时不附 `wait`。发布后结案前撤权或工作截止时，只保留已提交的历史摘要。
 
-- 有目标且成功发布 O 时，正文的 `observation` 对应 `wait.observation_id`。首次响应与 `observation.id` 一致。`condition` 只判断终帧的目标条件，独立于稳定门和退出原因。因此可以同时出现 `trigger=timeout` 和 `condition=met`。稳定性见结构化 `observation.quality`。
+`trigger` 记录结束原因。目标等待达到判据时取 `exists/absent/unique`。单独等稳定取 `stable`。既无目标也不要求稳定时，延时后只采一次，取 `elapsed`。条件或稳定门到期、达到采样保护上限时取 `timeout`。`elapsed_ms` 从等待开始计到发布或验证失败，包含终帧采集时间。独立等待在工作准入完成时开始。动作后等待单独计时，`timeout_s` 只约束等待窗口。
+
+- 有目标且成功发布 O 时，正文的 `observation` 对应 `wait.observation_id`。首次交付观察时与 `observation.id` 一致。`condition` 只判断终帧的目标条件，独立于稳定门和退出原因。因此可以同时出现 `trigger=timeout` 和 `condition=met`。稳定性见结构化 `observation.quality`。
 - 针对可读的完整精简快照，`matches` 是明确满足的编号，零个也写 `[]`。`total` 是命中总数。有 `state` 时附筛选前的 `target_total`。有未知项才附 `unknown` 和 `unknown_total`。两份列表各按前序取前 20 个，文本用空格分隔，任一超出才附 `truncated=true`。编号属于终帧 O，空差分也适用，树行不带标记。
 - 只有合成根或纯包装的树，目标判断为 `unknown`，省略列表和计数。无目标或验证失败未发布 O 时，若已有退出原因，`wait` 只给 `trigger` 和 `elapsed_ms`。`status(P)` 或重复 P 只重放冻结的摘要，不附旧树、不恢复输入权。
 
@@ -369,7 +373,7 @@ end result
 - 已有父列表可写一次 `rest`，在该位置按原顺序展开剩余的基线直接孩子。先看完整个同层列表，排除所有同层 `refs` 点名的原孩子，包括写在 `rest` 之后的。`rest - n12 n13` 再排除原孩子 `n12` 和 `n13`。嵌套在新父下的 `refs` 不会替外层排除，故示例需要显式排除 `n12`。
 - 没有 `rest` 就只保留所列孩子。新父内部禁止 `rest`。`refs` 和 `rest` 都不能有孩子。读完全部声明才从原根检查最终归属。排除只解除原父子关系，重新接入的旧节点仍可使用自己的更新与孩子。
 - 每份差分都独立还原到 `base` 指定的原始 compact full。缺失该 full 时用有效引用请求 `observe(full=true)`。输入只用当前可用的 ready O。选择规则见[基线池](architecture.md#fulldelta-与基线池)。
-- 空差分表示当前 compact 与该 full 相同。普通节点只改变已知位置，或仅改变已被省略的资源名时也可能收到空差分。常规 `act` 的 `tree_change` 另行比较动作前后内容与语境，不能从空差分推导 `unchanged`。
+- 空差分表示当前 compact 与该 full 相同。普通节点只改变已知位置，或仅改变已被省略的资源名时也可能收到空差分。`act` 的 `tree_change` 另行比较动作前后内容与语境，不能从空差分推导 `unchanged`。
 
 #### 核心读树规则
 
@@ -441,6 +445,7 @@ end timeline
 ```
 
 - `shell v2` 头行按 `termination`、`exit_code`、`truncated`、`output_bytes`（可选 `output_encoding=json`）顺序输出。`output_bytes` 为 `null`（未取到）或 `0`（已知空）时无正文；正整数时紧跟恰好 `output_bytes` 字节原始输出（含控制字符/C1/`Cf`/`\r`/`U+2028`/`U+2029` 时改用 `output_encoding=json` 单行严格 JSON 字符串）。可选后跟 `output_error <canonical JSON>`。
+- `act.wait_for` 的生效秒数为 N，服务写期限 N + 110 秒，适配器默认请求期限 N + 150 秒。宿主需为动作、等待和终帧采集留出时间。
 - `shell` 可选 `timeout_s`（1–900s，省略 60s），调用方应留足工作位 `timeout_s + 90s`、HTTP 写期限 `timeout_s + 110s` 与适配器等待 `timeout_s + 150s` 余量。
 
 ---
@@ -466,7 +471,7 @@ end timeline
 | **`watch`** | 仅停等，**不发 `end(P)`** | 强制返回 `call_cancelled` 并丢弃已采帧与分镜图（原会话继续有效） |
 | **无 `P` 只读类**（`status`/`inspect`/`diagnose`） | 仅中断读取，不发 `end` | 未取到服务结果时省略 `operation_id` 与 `recovery` |
 
-所有取消结果一律 `isError=true`，并在 `error.details` 注入保留键 `mcp.cancelled=true` 与 `mcp.cancellation`（`/api/*` 永不产生 `mcp.*`）。
+`act` 取消回包保留已知执行事实，省略图树与 `wait`。可用原 P 查证服务端留存的结局。所有取消结果一律 `isError=true`，并在 `error.details` 注入保留键 `mcp.cancelled=true` 与 `mcp.cancellation`（`/api/*` 永不产生 `mcp.*`）。
 
 - **独立操作编号与有会话旧版**：取消包装对工作工具发起的自动 `end` 使用独立操作编号 `P_end`（`P_end != P_work`），请求体引用原 `P_work` 并携带 `allow_borrowed=true`，不复用原工作编号。`2025-11-25` 与 `2025-06-18` 会话中的 `notifications/cancelled` 仅取消同一 `Mcp-Session-Id` 内对应 JSON-RPC 请求 ID 的在途 handler，不跨会话影响相同请求 ID 的其他会话；取消包装保留已知服务事实或返回 `operation_unknown`/`uncertain`/`call_cancelled`，只读工具不发 `end`。`2026-07-28` 的流断开取消语义保持不变。
 

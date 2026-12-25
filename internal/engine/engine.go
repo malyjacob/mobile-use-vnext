@@ -735,6 +735,7 @@ type operationState struct {
 	// ActWatchRequested and its plan record an act that asked for the
 	// post-action burst. They are fixed at admission.
 	ActWatchRequested bool
+	ActWaitRequested  bool
 	ActWatchFPS       float64
 	ActWatchFrames    int
 	// ActWatchAccepted records the separate sampling-phase admission after the
@@ -777,6 +778,10 @@ type workState struct {
 	// SettleAnchor is the non-persisted dispatch-confirmation time that
 	// settleCapture deducts from InitialDelay.
 	SettleAnchor time.Time
+	// Only the owning act goroutine switches stages, under mu. The old
+	// dispatch context keeps its own deadline. STOP cancels both children.
+	actRoot      context.Context
+	actReadOnly  bool
 	Projector    Projector
 	Deadline     time.Time
 	RevokedAt    time.Time
@@ -1673,7 +1678,7 @@ func (e *Engine) operationViewLocked(op *operationState) *protocol.Result {
 	}
 	// The wait fact is one saved bounded outcome: a duplicate P or status(P)
 	// copies it and never recomputes a trigger, a match list or an elapsed time.
-	if op.Wait != nil {
+	if op.Wait != nil && (!op.ActWaitRequested || op.State == OperationFinished) {
 		result.Wait = cloneWaitResult(op.Wait)
 	}
 	if op.Watch != nil {

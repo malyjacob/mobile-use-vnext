@@ -40,7 +40,7 @@ adb forward tcp:18881 tcp:18880
 adb forward tcp:18883 tcp:18882
 ```
 
-- **认证头**：两个入口均使用 `Authorization: Bearer <接入密钥>`；裸 HTTP 工具请求还必须携带 `X-Mobile-Use-Contract: 66`。
+- **认证头**：两个入口均使用 `Authorization: Bearer <接入密钥>`；裸 HTTP 工具请求还必须携带 `X-Mobile-Use-Contract: 67`。
 - **密钥轮换**：轮换后旧密钥立即失效，须从控制 App 复制新密钥并重新配置所有调用方，详见 [手机侧运维](phone-operations.md#6-凭据与轮换)。
 - **回环隔离**：服务仅监听 `127.0.0.1`，请保持宿主配置私有，不要将端口或凭据暴露到局域网或公网。
 
@@ -78,7 +78,7 @@ adb forward tcp:18883 tcp:18882
 
 MCP 服务在 `server/discover` 与兼容 `initialize` 响应中发布同一份英文 Server Instructions。将其与 `tools/list` 返回的 14 个工具描述和输入 Schema 一起提供给 Agent，即可获得会话、等待、按需取图、用户协作、窗口保护与恢复指引。工具目录指纹覆盖工具数量、顺序、名称、描述与输入 Schema。核对 Server Instructions 中的 `updates`、`children`、`rest` 读法和 `snap` 示例、`image.crop` 坐标说明。工具目录指纹不覆盖这些指引。
 
-- 宿主应保留嵌套 Schema。`inspect` 与 `wait_for` 共用 `target` 和 `state`，保留 `if`/`then` 等组合规则。仅在有文字时使用 `target.match`，仅在有目标时使用 `state` 和 `wait_for.until`。按 `act` 的 `properties.operation.anyOf` 读取各动作分支及单值类型枚举。`image` 与 `watch` 位于动作请求根部。`app` 保留九个扁平根属性与扁平 `target`，仅 `properties.query` 使用属性级 `anyOf`（标量字符串或字符串数组），按工具描述选择对应签名。细节见 [MCP 工具契约](mcp.md)。
+- 宿主应保留嵌套 Schema。`inspect`、`wait_for` 与 `act.wait_for` 共用 `target` 和 `state`，保留 `if`/`then` 等组合规则。仅在有文字时使用 `target.match`，仅在有目标时使用 `state` 和 `wait_for.until`。按 `act` 的 `properties.operation.anyOf` 读取各动作分支及单值类型枚举。`image`、`watch` 与 `wait_for` 都与 `operation` 同级。嵌套 `wait_for` 允许省略 `timeout_s`，独立工具必须填写。`app` 保留九个扁平根属性与扁平 `target`，仅 `properties.query` 使用属性级 `anyOf`（标量字符串或字符串数组），按工具描述选择对应签名。细节见 [MCP 工具契约](mcp.md)。
 - 部分宿主转换工具参数时会忽略 `not`、`if`/`then`、`minItems`、`maxItems` 或 `uniqueItems` 等约束（全目录统一采用单标量 `type` 与 `enum`，不使用数组型 `type` 或 `const`）。保留字段说明，并检查模型实际收到的动作分支和参数。服务端仍严格校验请求。
 - 支持 Agent Skill 的宿主可将 [英文操作手册](../skills/mobile-use/SKILL.md) 安装为 `mobile-use`，用于跨工具情境示例。刷新工具目录时需单独更新本地 Skill 副本。加载策略由宿主决定。对照方法见 [E2E 基准评测](benchmark.md)。
 
@@ -142,6 +142,7 @@ MCP 适配器提供三种结果表示模式，三者基于同一结果和图片�
 - **解读变化**。例如 `obs O7 tree_change=unchanged visual_change=major` 表示树内容相同、两次画面差异较大。视频播放也可能产生这一组合。`tree_change=matched_base` 表示动作前后的内容或语境发生变化，当前 compact 恰好回到指定的历史 full。
   - `visual_change` 省略时没有比较结论，`unknown` 表示样本不可靠。`unchanged` 也可能漏掉细小文字或折线。不要单凭任一变化信号重复输入。
   - 缺少决定所需的画面细节时用 `snap`。预期内容尚未出现时用 `wait_for` 等待明确条件。树稀疏或稳定都不足以证明页面就绪。
+- **等待行 `wait`** 在独立等待和动作后等待中含义相同。例如 `wait trigger=unique observation=O4821_73 condition=met matches=[n12] total=1 elapsed_ms=675` 表示终页中只有一个符合目标描述的对象，编号 `n12` 属于 `O4821_73`。动作执行情况另看 `outcome`。
 - **恢复引导行 `recovery`**：写作 `recovery entry=<entry> ref=<精确 O/P|O|P|none> [input=…] [cause=…]`；能确定性证明安全时 `ref=` 直接给出可抄用编号，否则给出抽象词 `O`/`P`（`structured` 中仍保持 `"O"`/`"P"`/`"none"`）。
 
 <details>
@@ -170,7 +171,7 @@ MCP 适配器提供三种结果表示模式，三者基于同一结果和图片�
 
 ```text
 Authorization: Bearer <接入密钥>
-X-Mobile-Use-Contract: 66
+X-Mobile-Use-Contract: 67
 Content-Type: application/json; charset=utf-8
 ```
 
@@ -178,7 +179,7 @@ Content-Type: application/json; charset=utf-8
 $accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
     Authorization           = "Bearer $accessToken"
-    'X-Mobile-Use-Contract' = '66'
+    'X-Mobile-Use-Contract' = '67'
 }
 Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
   -Headers $headers -ContentType 'application/json' -Body '{}'
@@ -265,7 +266,7 @@ Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
 
 ### 3.2 `wait_for` 条件等待
 
-`wait_for` 在新采样的精简树上等目标，`inspect` 在指定 O 的精简树上找对象并展开详细内容。两者的 `target` 和 `state` 可原样复用。示例中的编号应换成实际返回的编号。
+已知动作后要等什么，可在 `act` 中指定 `wait_for`。页面已经在变化时，直接调用独立 `wait_for`。两种等待都在新采样的精简树上检查目标，也都能和 `inspect` 共用 `target` 和 `state`。示例编号请换成实际返回的编号。
 
 #### 先用同一份描述定位
 
@@ -279,13 +280,34 @@ Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
 ```
 
 - `ref` 可指向同一份完整公开树中的任意节点，包括只在详细视图出现的节点。它与 `target` 互斥。两个都省略时返回整棵详细树。补看不采集、不占工作位，不产生新的 O 或 P，也不恢复输入权。
-- `target` 至少给出 `text/role/action` 之一，所有字段约束同一个精简对象。`action` 检查自身能力。文字在各段展示标签、值和提示中独立匹配，包含提升到该对象的文字，不搜索资源名、隐藏内容或截断尾部。比如 `n2 button "28" "推荐" "城市漫步"` 用 `exact` 查“城市漫步”即可命中 `n2`。只查“城市”可省略 `match`，默认 `contains`。还可用 `regex`，详见[匹配规则](mcp.md#两工具共用的目标和状态)。
+- `target` 至少给出 `text/role/action` 之一，所有字段约束同一个精简对象。`action` 检查自身能力。文字在各段展示标签、值和提示中独立匹配，包含提升到该对象的文字，不搜索资源名、隐藏内容或截断尾部。比如 `n2 button "28" "推荐" "城市漫步"` 用 `exact` 查“城市漫步”即可命中 `n2`。只查“城市”可省略 `match`，默认 `contains`。还可用 `regex`，详见[匹配规则](mcp.md#精简对象查询共用的目标和状态)。
 - `state` 放在 `target` 同级，可用 `checked/selected/enabled/focused` 布尔或 `value` 精确字符串。保留 `false` 和空串。任一状态明确不符就排除，剩余对象中证据不足的列入 `unknown`。
 - 定向补看的 `inspection.blocks` 最多包含 5 个独立块。每块的 `root` 保持完整公开结构，`marks` 说明对象与文字来源，`context` 可提供父级和两侧被动文字摘要。`matches` 计数包含内嵌标记，`total` 为全量命中数。遇到 `truncated=true` 时可进一步按编号查看，包括 `unknown` 内的编号。空结果为成功的 `blocks=[]`。
 
-#### 等待后核对终帧
+#### 点击搜索并等待输入框
 
-下列 `POST /api/wait_for` 请求依次等待加载提示消失、完成信号和页面稳定、页码出现、唯一同名开关关闭、单独稳定，最后一项定时采集一次并附图。
+假设当前 ready O 中的 `n6` 是搜索入口，预期页面有且只有一个自身显示“搜索”的可输入框。向 `POST /api/act` 发送以下请求，末尾的 `image=true` 可选。
+
+```json
+{
+  "reference": "O4821_72",
+  "operation": {"type": "tap", "target": {"ref": "n6"}},
+  "wait_for": {
+    "target": {"text": "搜索", "role": "input", "action": "text"},
+    "until": "unique"
+  },
+  "image": true
+}
+```
+
+- `operation.target` 指向要点击的对象，`wait_for.target` 描述要等的页面条件。完整动作确认后才等待。目标默认首次满足即返回，匹配项可能在点击前就存在。查询不追踪原节点。
+- 八种动作都可用 `wait_for`，其中只接受 `target`、`state`、`until`、`timeout_s`、`stable` 和 `full`。省略 `timeout_s` 取 5 秒。`{"stable":true}` 只等稳定，`{}` 等 5 秒后采集一次。普通动作省略整个 `wait_for`。`full=true` 强制返回完整树，否则沿用动作的基线选择。单图在 `observation.image` 中。需要看转场过程时改用 `watch`，不能同时指定 `wait_for`。
+- 看 `outcome` 确认执行事实，再读 `wait` 和 `observation`。若超时后新 O 仍显示加载，可用该 O 独立等待，勿仅因超时再次点击。若后观察失败，首次 HTTP 503 仍保留 `executed`，按 `recovery` 使用 `observe(P)`。若返回 `executed / work_deadline`，用 `observe(P)` 恢复，勿将其当作 `wait.trigger=timeout`。MCP 非取消结果中 `executed` 仍对应 `isError=false`。若没有收到 HTTP 响应，用原 P 查询 `status(P)`。
+- 设生效的 `timeout_s` 为 N 秒。动作和最终采集另计，服务端写期限为 N + 110 秒，实际发送限 15 秒。Go 客户端与手机 MCP 默认给这次调用 N + 150 秒，宿主总时限须另留传输余量。
+
+#### 独立等待与终帧核对
+
+下列 `POST /api/wait_for` 请求各自独立，必须提供 `reference` 和 `timeout_s`。依次示范等待加载提示消失、完成信号和页面稳定、页码出现、唯一同名开关关闭、单独稳定，最后一项定时采集一次并附图。
 
 ```json
 {"reference":"O4821_72","target":{"text":"加载中"},"until":"absent","timeout_s":15}
@@ -319,12 +341,15 @@ if ($newOid -and $wait.wait.observation_id -eq $newOid) {
 }
 ```
 
+以下规则适用于两种等待。
+
 - `until` 只能与 `target` 同传。`exists`（默认）要求至少一个明确命中。`absent` 要求精简树可读、无命中且无未知。`unique` 先要求筛状态之前只有一个目标，再核对状态。两个同名开关里只有一个关闭时，等待关闭的 `exists` 成立，`unique` 不成立。等待开启状态消失也可能因开关本身消失而成立。只有空根或包装的树不能证明缺席。
 - 一次等待检查一份目标描述。若必须同时满足“加载消失”和“已核验出现”，先等其中一项，再在同一个终帧核对两项。没有跨帧追踪节点编号的保证。
 - `stable=true` 要求连续 3 帧内容摘要相同，至少跨越 1.2 秒。摘要忽略坐标、编号与无动作叶子文本。目标只需在通过稳定门的当帧成立。无目标且无需稳定时，等满指定时间后只采一次，`trigger=elapsed`。
-- `wait.trigger` 说明等待为何结束。`wait.condition` 只表示终帧的 `met/unmet/unknown`，独立于稳定门。即使 `trigger=timeout`，也可能拿到新 O 和 `condition=met`。无目标或没有发布 O 时省略条件和列表。`elapsed_ms` 从准入完成计到发布或验证失败。
-- 当目标终帧可读时，`wait.matches` 和可选 `wait.unknown` 各列前 20 个编号，超过时附 `truncated=true`。命中数看 `total`，有状态时看目标数 `target_total`，有未知时看 `unknown_total`。编号始终属于 `wait.observation_id`，即使树是空差分。根据 `base` 还原精简快照再读目标。P 引用或 `full=true` 强制交付 full。`status(P)` 重放原等待摘要时不带树，也不更新输入权。
-- 必填整数 `timeout_s` 为 1–40 秒，`stable=true` 时至少 2 秒。终帧验证预留 35 秒，宿主按 `timeout_s <= host_timeout - 35s` 规划，60 秒宿主建议 `timeout_s <= 25`。等待期独占普通工作位，只有 `app.find`、`app.list`、`snap` 和 `watch` 的工作位申请可按 FIFO 排队。STOP、通过借入保护的 `end` 或取消会中断等待。被 `end_refused_borrowed` 拒绝的 `end` 不改变会话或工作位。
+- `wait.trigger` 说明等待为何结束。`wait.condition` 只表示终帧的 `met/unmet/unknown`，独立于稳定门。即使 `trigger=timeout`，也可能拿到新 O 和 `condition=met`。无目标或没有发布 O 时省略条件和列表。`elapsed_ms` 从等待开始计到发布或验证失败，排除之前的动作耗时。
+- 当目标终帧可读时，`wait.matches` 和可选 `wait.unknown` 各列前 20 个编号，超过时附 `truncated=true`。命中数看 `total`，有状态时看目标数 `target_total`，有未知时看 `unknown_total`。编号始终属于 `wait.observation_id`，即使树是空差分。根据 `base` 还原精简快照再读目标。独立等待引用 P 或任一等待使用 `full=true` 时强制交付 full。`status(P)` 重放原等待摘要时不带树，也不更新输入权。
+- `timeout_s` 为 1–40 的整数，`stable=true` 时至少 2 秒。独立等待必须显式填写，宿主还应为终帧验证预留 35 秒和传输时间。
+- 等待占用普通工作位，只有 `app.find`、`app.list`、`snap` 和 `watch` 可按 FIFO 排队。STOP 或通过借入保护的 `end` 会中断等待。独立等待随请求取消。裸 HTTP 断连不会撤回动作或取消它的后续等待。MCP 取消 `act` 沿用动作收尾规则，取消响应不交付等待摘要或图树。
 
 ### 3.3 长命令与受管 `shell` 预算
 
@@ -334,7 +359,7 @@ if ($newOid -and $wait.wait.observation_id -eq $newOid) {
 {"reference":"O4821_72","command":"logcat -d -t 500","timeout_s":120}
 ```
 
-- **各层超时对齐**：服务端工作位期限为 `timeout_s + 90s`，单请求 HTTP 写期限扩到 `timeout_s + 110s`（全局 `WriteTimeout=90s` 对其他请求不变，错误写入收敛 15s）；未显式设 `client.Config.Timeout` 的 Go 客户端与手机 MCP 对 `Shell` 自动使用 `timeout_s + 150s`（其他工具 90s）；宿主侧建议保留至少 `timeout_s + 160s` 余量。
+- **各层超时对齐**。服务端 `shell` 工作期限为 `timeout_s + 90s`。与 `act.wait_for` 一样，单请求 HTTP 写期限为 `timeout_s + 110s`，实际发送限 15 秒。未显式设 `client.Config.Timeout` 时，Go 客户端与手机 MCP 采用 `timeout_s + 150s`，宿主可按 `timeout_s + 160s` 规划总时限。其他工具仍用 90 秒的默认请求期限。
 - **租期与恢复**：运行期间 `session.expires_at` 取 `max(常规租期, 工作位临时保护截止)`；越过派发标记后的首次结案解除临时保护，并按 `settle_at + 20min` 一次性、单调补足常规租期（`settle_at` 不晚于工作截止，已有更长租期不缩短）。宿主先取消但服务仍受管时用原 `P` 调 `status(P)` 查真实结局；仅当 `termination=unknown` / `shell_result_unconfirmed` 时用下一次 `observe` 核验现场。`status`/`inspect`/`diagnose`/`end`/STOP 在命令运行期间始终畅通。
 
 ### 3.4 `snap` 查看全屏与局部细节
@@ -398,7 +423,7 @@ $act.act_watch.capture_to_observation_ms       # 采样结束到最终树确定
 [IO.File]::WriteAllBytes("storyboard.jpg", [Convert]::FromBase64String($act.image.base64))
 ```
 
-- **规则**：`fps`/`frames` 与独立 `watch` 相同；`watch` 与 `image=true` 互斥（同时请求 `422 invalid_request`）。连拍从完整动作确认开始，子期限不改变 `act` 总工作期限；采样结束后照常执行后观察。
+- **规则**：`fps`/`frames` 与独立 `watch` 相同；`watch` 与 `wait_for`、`image=true` 分别互斥，冲突时返回 `422 invalid_request`。显式 `image=false` 可以和 `watch` 同传。连拍从完整动作确认开始，子期限不改变 `act` 总工作期限；采样结束后照常执行后观察。
 - **交付分层**：`outcome`、`act_watch` 与最终 `observation` 各自表达。树失败而分镜成功时 HTTP 为 `503`，同一响应仍带分镜；分镜失败而树成功时 HTTP `200`，只多一个 `act_watch.error`。重复 `P`/`status(P)` 只回 `act_watch` 摘要，不带图片。
 - **冻结**：STOP/`end` 或工作期限先到时，已接纳但未提交的连拍为 `failed`；完整动作已确认且会话仍有效、仅工作期限到期时，组合结果为 `executed`/`work_deadline`、无顶层错误与图树，`act_watch.error.code=image_capture_failed`，用 `observe(P)` 恢复。
 
@@ -438,11 +463,11 @@ $act.act_watch.capture_to_observation_ms       # 采样结束到最终树确定
 | `409 text_result_uncertain` | 全文证据不足、写入未获接受且读回未吻合，或工作期限到期 | 核对 `text_input.write`（若有）与现场，禁止自动提交；按 `reason`（`readback_mismatch`/`readback_unavailable`/`deadline_exceeded`）与 `recovery` 处理 |
 | `409 text_target_uncertain`（`focus`/`focus_unconfirmed`） | 聚焦点击已派发但未绑定、未写入；首次响应可能附新页面 `ready O` 并省略 `recovery` | 优先使用返回的新 `O`；无新 `O` 时按 `observe(P, retired)` 重新观察 |
 | `409 text_submit_not_executed` | `text` 写入已确认、提交确定未派发（`outcome=partial`），含 `stage=verify` 读回拦截与 `stage=submit` 复核拦截 | 直接使用结果附带的新 ready `O` 与 warning 继续（无新 `O` 时按 `recovery` 调 `observe`）；不重放原文字或盲目补 submit |
-| `503 delivery_unavailable` | 慢交付额度不足 | 等待既有结果传输完毕后再试 |
+| `503 delivery_unavailable` | 交付额度不足，或 `act.wait_for` 在动作派发前无法设置写期限 | 额度不足时等待已有传输完成。写期限设置失败时检查 HTTP 服务是否支持按请求设置期限，原 O 未被认领 |
 | `503 image_capture_failed` | `watch` 有效帧不足 2 帧、单帧读取超时，或 `snap`/带图采集读图失败 | 确认屏幕未熄灭且未受 DRM 保护；降低 `fps` 或 `frames` 后用新 `P` 重试 |
 | `409 stale_screen` | 帧尺寸与快照不符，或会话显示 ID、代次、尺寸或旋转变化；坐标手势的采前/采后读数冲突或与 `O.screen` 不符 | 重新 `observe` 取新 `O` 后用新 `P` 重试 |
 | `503 display_unavailable` | 无法探得目标 SFID，首尾 SFID 不一致，或坐标手势缺少显示读数 | 确认会话显示可用后用新 `P` 重试；手势需先恢复可读显示证据 |
-| `503 hierarchy_unavailable` | 层级或坐标手势的窗口/节点证据不可用（缺失、超过 64 项、重复或归属不可关联） | 用 `observe` 或 `snap` 确认目标屏，再以新 `P` 重新发起手势 |
+| `503 hierarchy_unavailable` | 层级、坐标手势的窗口证据不可用，或等待后的验证超时 | 已执行的动作按 `recovery` 用 `observe(P)` 恢复。派发前拒绝时，先核对当前页面再决定是否重试 |
 | `503 image_stale` | 末帧超出 15s 时效 | 用新 `P` 重试 |
 | `504 action_result_uncertain` | 输入已派发但结果未知 | 用 `status(P)` 查询或 `observe` 核验现场，不重放动作 |
 | `409 session_not_found` / `operation_not_found` | 引用不属于当前身份或已淘汰 | 重新建立会话 |
@@ -460,7 +485,7 @@ $act.act_watch.capture_to_observation_ms       # 采样结束到最终树确定
 $accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
     Authorization           = "Bearer $accessToken"
-    'X-Mobile-Use-Contract' = '66'
+    'X-Mobile-Use-Contract' = '67'
 }
 $start = Invoke-RestMethod http://127.0.0.1:18881/api/start -Method Post `
   -Headers $headers -ContentType 'application/json' -Body '{}'

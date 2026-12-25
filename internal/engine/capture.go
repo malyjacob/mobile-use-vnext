@@ -173,6 +173,7 @@ type treeAttempt struct {
 // bypasses that selection, while allowedBaseID restricts it to the one full the
 // caller actually referenced.
 type treeSelection struct {
+	actWait       *actWaitCommit
 	forceFull     bool
 	allowedBaseID string
 }
@@ -504,7 +505,7 @@ func (e *Engine) publishTreeAttempt(work *workState, session *sessionState, phas
 		if compactSame && previousObs.Projection != nil {
 			fullSame = observation.EqualPublicTreeContent(previousObs.Projection.Tree, tree.projection.Tree)
 		}
-		if phase == "act" && work.visual != nil {
+		if (phase == "act" || selection.actWait != nil) && work.visual != nil {
 			visualChange = e.compareActionVisual(work, previousObs, tree, compactSame)
 		}
 	}
@@ -512,6 +513,9 @@ func (e *Engine) publishTreeAttempt(work *workState, session *sessionState, phas
 	if len(pool) > 0 {
 		e.setWorkPhase(work, phase+".baseline")
 		for _, baseline := range pool {
+			if selection.actWait.expired(time.Now()) {
+				return nil, nil, waitCaptureExpired()
+			}
 			if e.treeSelectionTerminated(work) {
 				return nil, nil, stopped
 			}
@@ -547,6 +551,11 @@ func (e *Engine) publishTreeAttempt(work *workState, session *sessionState, phas
 	}
 
 	sortBaselineDeltaCandidates(candidates)
+	if selection.actWait != nil {
+		if err := selection.actWait.prepare(tree.compact, candidates); err != nil {
+			return nil, nil, err
+		}
+	}
 
 	if tree.evidence != nil {
 		prepareEvidence(tree.evidenceCtx, tree.evidence, tree)
@@ -680,6 +689,18 @@ func (e *Engine) publishTreeAttempt(work *workState, session *sessionState, phas
 	}
 	prunedBaselines := baselineIDsMissingFrom(e.baselines, finalPool)
 	retainedBefore := len(e.observations)
+	commitAt := time.Now()
+	if a := selection.actWait; a != nil {
+		op := e.operations[work.OperationID]
+		if op == nil || op.State != OperationRunning || !work.actReadOnly || e.treeSelectionTerminatedLocked(work, commitAt) {
+			e.mu.Unlock()
+			return nil, nil, stopped
+		}
+		if a.expired(commitAt) {
+			e.mu.Unlock()
+			return nil, nil, waitCaptureExpired()
+		}
+	}
 	e.baselines = finalPool
 	e.session.Revision++
 	observationID := e.nextObservationIDLocked()
@@ -689,7 +710,6 @@ func (e *Engine) publishTreeAttempt(work *workState, session *sessionState, phas
 	// keepalive that ran before this commit is therefore re-raised only by the
 	// ordinary publish renewal, and every already published O keeps its own
 	// deadline.
-	commitAt := time.Now()
 	renewal := e.cfg.ActivityLeaseDuration
 	if work.Kind == WorkStart {
 		renewal = e.cfg.StartLeaseDuration
@@ -719,6 +739,9 @@ func (e *Engine) publishTreeAttempt(work *workState, session *sessionState, phas
 	}
 	if op := e.operations[work.OperationID]; op != nil {
 		op.ObservationID = observationID
+		if a := selection.actWait; a != nil {
+			a.bindLocked(op, chosenCompact, observationID, commitAt)
+		}
 	}
 	obs := &observationState{
 		ID: observationID, Origin: e.session.Origin, Revision: e.session.Revision,
@@ -1165,7 +1188,7 @@ func (e *Engine) captureTree(ctx context.Context, work *workState, session *sess
 	if apiErr != nil {
 		return nil, apiErr
 	}
-	tree, projectErr := e.projectCapture(work, phase, cap)
+	tree, projectErr := e.projectCaptureContext(ctx, work, phase, cap)
 	if tree != nil {
 		tree.evidence, _ = ctx.Value(evidenceContextKey{}).(*evidenceAttempt)
 		tree.evidenceCtx = ctx
@@ -1334,9 +1357,13 @@ func prepareCaptureTap(ctx context.Context, frame *device.Capture) *protocol.API
 // snapshot.
 // Neither check may delete or crop content.
 func (e *Engine) projectCapture(work *workState, phase string, cap device.Capture) (*treeAttempt, *protocol.APIError) {
+	return e.projectCaptureContext(work.Ctx, work, phase, cap)
+}
+
+func (e *Engine) projectCaptureContext(ctx context.Context, work *workState, phase string, cap device.Capture) (*treeAttempt, *protocol.APIError) {
 	e.setWorkPhase(work, phase+".project")
 	// Foreground-changed rejections can arrive here before identity matching.
-	if apiErr := prepareCaptureTap(work.Ctx, &cap); apiErr != nil {
+	if apiErr := prepareCaptureTap(ctx, &cap); apiErr != nil {
 		return nil, apiErr
 	}
 	projection, commit, err := work.Projector.Candidate(&cap)

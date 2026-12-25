@@ -2,7 +2,7 @@
 
 本页定义手机内控制 App（`com.mobileuse.vnext`）与设备服务之间的最小配对协议，涵盖显示生命周期、控制状态同步、消息中心投递、独立 STOP 以及最低控制视图文案映射。
 
-> Agent 工具接口见 **[接口契约](interface.md)**。本协议与普通业务契约共用同一个 `contract_version`（当前为 `"66"`），但独立 STOP 端点不校验普通契约版本。MCP 的 `result v4`、`tree v8` 与 `inspect v5` 只面向 Agent，不进入控制同步。
+> Agent 工具接口见 **[接口契约](interface.md)**。本协议与普通业务契约共用同一个 `contract_version`（当前为 `"67"`），但独立 STOP 端点不校验普通契约版本。MCP 的 `result v4`、`tree v8` 与 `inspect v5` 只面向 Agent，不进入控制同步。
 
 ```mermaid
 sequenceDiagram
@@ -23,7 +23,7 @@ sequenceDiagram
 
 - **端点与传输**：全部请求均为 `POST` JSON，仅监听本机回环 `127.0.0.1`；控制 App 从私有 `files/self-deploy/connection.json` 读取 `base_url` 与令牌。
 - **双身份隔离**：`control_token` 仅允许访问 `/v1/control/*`，`agent_token` 仅允许访问 `/api/*`，越权访问返回 `401 unauthorized`。
-- **契约匹配**：`/v1/control/sync` 必须精确匹配 `contract_version="66"`（否则返回 `409 contract_mismatch` 并带 `recovery(entry=update, reference=none)`，同步成功不附带 `recovery`）。`/v1/control/stop` **不校验普通契约**。控制 App 不解析工具结果，只按 `contract_version` 重建。
+- **契约匹配**：`/v1/control/sync` 必须精确匹配 `contract_version="67"`（否则返回 `409 contract_mismatch` 并带 `recovery(entry=update, reference=none)`，同步成功不附带 `recovery`）。`/v1/control/stop` **不校验普通契约**。控制 App 不解析工具结果，只按 `contract_version` 重建。
 
 ---
 
@@ -35,9 +35,9 @@ sequenceDiagram
 
 ```json
 {
-  "contract_version": "66",
+  "contract_version": "67",
   "app_instance_id": "0b0b8c0e-5f3d-4c1a-9b2e-7d6f1a2b3c4d",
-  "app_version": "0.91.0",
+  "app_version": "0.92.0",
   "selected_mode": "virtual",
   "mode_generation": "8f0b2e2e-1a2b-4c3d-8e9f-0a1b2c3d4e5f",
   "input_generation": "6f2c1a53-2fb0-4d4d-9c43-1c1d0a2a3b4c",
@@ -60,7 +60,7 @@ sequenceDiagram
 
 | 字段 | 必填 | 含义与校验规则 |
 | --- | --- | --- |
-| `contract_version` | 是 | 共同普通契约，必须等于 `"66"` |
+| `contract_version` | 是 | 共同普通契约，必须等于 `"67"` |
 | `app_instance_id` | 是 | 本次 App 进程实例 UUID，重建即变化 |
 | `app_version` | 否（App 应发） | 仅发行标识，不参与能力协商 |
 | `selected_mode` | 是 | `virtual` 或 `primary`（App 重建默认 `virtual`） |
@@ -87,7 +87,7 @@ sequenceDiagram
 
 ```json
 {
-  "contract_version": "66",
+  "contract_version": "67",
   "service_instance_id": "d0e1f2a3-b4c5-4d6e-8f90-1a2b3c4d5e6f",
   "control": {
     "revision": 42,
@@ -122,8 +122,9 @@ sequenceDiagram
    - `control.revision`：同实例内单调递增，仅实际控制事实变化才递增。
    - `availability.state`：`ready`/`recovering`/`blocked`（带受控 `reason`）。
    - `session`：`null` 或 `{origin, agent, mode, state, started_at, expires_at/ended_at, reason}`（受管 `shell` 运行期 `expires_at` 取 `max(常规租期, 工作位临时保护截止)`）。
-   - `work`：`null` 或受控当前工作投影。固定成员 `operation_id`、`kind`（`start`/`observe`/`snap`/`watch`/`wait_for`/`act`/`app`/`shell`）、`phase` 与可选 `app_kind`（7 种 `app` kind）；可选成员含 `action`（`tap`/`long_press`/`text`/`swipe`/`scroll`/`key`/`double_tap`/`pinch`，等待取 `exists`/`absent`/`unique`/`stable`/`elapsed`）、`target`（≤24 rune 非敏感短标签）、`target_role`（12 个 `protocol.Role`）、`direction`（`scroll` 的 `up`/`down`/`left`/`right` 或 `pinch` 的 `expand`/`contract`）、`amount`（`scroll` 的 `step`/`half`/`page`/`full` 或 `pinch` 的 `small`/`normal`）、`key`（键名、`CHAR`/`DIGIT` 或 `<MOD>+...+<KEY>` 受控摘要）、`text_len`、`auto_submit`、`submit_target`（≤16 rune）、`command_len`、`timeout_sec`、`count`（`watch` 为请求帧数）、`with_image`。数值/布尔以 presence 编码，`0`/`false` 合法；投影绝不含节点、输入正文、命令正文、受保护文本或原始坐标。
-   - 等待用 `action` 表达目标判据，同时要求稳定时仍写目标判据。仅等待稳定写 `stable`，纯定时写 `elapsed`。成功结束时 `detail` 按触发原因分别取 `wait_matched`、`wait_stable`、`wait_elapsed` 或 `wait_timeout`。失败、取消仍优先。
+   - `work`：`null` 或受控当前工作投影。固定成员 `operation_id`、`kind`（`start`/`observe`/`snap`/`watch`/`wait_for`/`act`/`app`/`shell`）、`phase` 与可选 `app_kind`（7 种 `app` kind）；可选成员含 `action`（`tap`/`long_press`/`text`/`swipe`/`scroll`/`key`/`double_tap`/`pinch`，独立等待取 `exists`/`absent`/`unique`/`stable`/`elapsed`）、`target`（≤24 rune 非敏感短标签）、`target_role`（12 个 `protocol.Role`）、`direction`（`scroll` 的 `up`/`down`/`left`/`right` 或 `pinch` 的 `expand`/`contract`）、`amount`（`scroll` 的 `step`/`half`/`page`/`full` 或 `pinch` 的 `small`/`normal`）、`key`（键名、`CHAR`/`DIGIT` 或 `<MOD>+...+<KEY>` 受控摘要）、`text_len`、`auto_submit`、`submit_target`（≤16 rune）、`command_len`、`timeout_sec`、`count`（`watch` 为请求帧数）、`with_image`。数值/布尔以 presence 编码，`0`/`false` 合法；投影绝不含节点、输入正文、命令正文、受保护文本或原始坐标。
+   - 独立 `wait_for` 用 `action` 表达目标判据，同时要求稳定时仍写目标判据。仅等待稳定写 `stable`，纯定时写 `elapsed`。成功结束时 `detail` 按触发原因分别取 `wait_matched`、`wait_stable`、`wait_elapsed` 或 `wait_timeout`。失败、取消优先。
+   - `act.wait_for` 从派发到等待和验证共用原 `operation_id`，保持 `kind=act` 和动作摘要。`target` 仍指动作对象，不传等待目标、正则或状态值。`last_work` 按动作结果结案，滚动优先表达 `effect`。`succeeded` 只说明动作执行完成，不能据此判断等待条件是否满足。
    - `last_work`：`null` 或本会话最近一次已结束普通操作加 `status`（`succeeded`/`partial`/`uncertain`/`cancelled`/`failed`）、`detail`、`exit_code`（仅 `shell_exited`）、`finished_at`。`app(find)` 的数组查询目标摘要仅显示原数组项数（`N 个关键词`）。`app(find)` 仅在 `active` 时写入；`status`/`inspect`/`diagnose`/`keepalive`/`notify` 不写；失败 `start` 抢占、`device_busy` 与 `SessionEnded` 后静态拒绝不覆写。
    - `cleanup`：`null` 或 `{state, execution, tasks, recents, display}`。
    - `commands`：每拍至多 1 条显示命令（每个 ID 仅投递一次）；`messages`：未确认消息数组（每拍至多 8 条 / 32 KiB 正文）；`stop`：仅请求含 `stop_pending` 时出现。App 须拒绝不可解析或版本不匹配的响应，不得擅自用默认 `idle/ready` 补齐。
@@ -159,13 +160,13 @@ App 不执行任意 shell、intent、键值或坐标；服务端下发的显示�
 `POST /v1/control/stop`
 
 ```json
-{"contract_version":"66","app_instance_id":"0b0b8c0e-5f3d-4c1a-9b2e-7d6f1a2b3c4d","stop_seq":7,"reason":"user_stop"}
+{"contract_version":"67","app_instance_id":"0b0b8c0e-5f3d-4c1a-9b2e-7d6f1a2b3c4d","stop_seq":7,"reason":"user_stop"}
 ```
 
 响应（最小载体，不含普通服务状态、消息或设备命令）：
 
 ```json
-{"contract_version":"66","service_instance_id":"d0e1f2a3-b4c5-4d6e-8f90-1a2b3c4d5e6f","accepted":true,"stop_seq":7,"state":"revoked"}
+{"contract_version":"67","service_instance_id":"d0e1f2a3-b4c5-4d6e-8f90-1a2b3c4d5e6f","accepted":true,"stop_seq":7,"state":"revoked"}
 ```
 
 - **本地优先、不等待**：App 先在本地提升停止代次、拒绝旧命令/回调恢复授权，再于独立线程发出请求（有待确认停止意图、`stop_seq` 为正整数、前台服务有效且无同意图在途发送时触发）；不等待心跳、设备工作、日志/账本或资源清理。
@@ -191,7 +192,7 @@ App 不执行任意 shell、intent、键值或坐标；服务端下发的显示�
 | 待命 | `<虚拟屏|主屏共享> · 待命` | 虚拟屏隐藏；主屏共享为 `共享当前主屏，Agent 启动后将直接操作` | 无 |
 | 准备 | 正在准备虚拟屏 / 正在准备主屏控制 | 正在创建独立虚拟屏并读取初始界面 / 正在连接主屏并读取初始界面 | 无 |
 | 执行中 | 具体用户动作（如 `正在点击「搜索」`、`正在连续观察画面`、`正在双击屏幕`、`正在双指缩放（张开 · 小幅）`） | 操作补充（如 `输入 6 字 · 并提交`、`Shell 权限 · 42 字符 · 运行中`、`采样 6 帧`） | 上一步：<动作> · <结果> |
-| 活动空闲 | Agent 运行中 · 等待下一步 | 无最近操作时 `会话已就绪，等待 Agent 发起操作` | 刚刚：<动作> · <结果> |
+| 活动空闲 | 提示 Agent 正在等待操作 | 无最近操作时 `会话已就绪，等待 Agent 发起操作` | 刚刚：<动作> · <结果> |
 | 已结束 | Agent 会话已结束 | 受控中文结束原因 | 最后操作：<动作> · <结果> |
 
 <details>
@@ -199,7 +200,9 @@ App 不执行任意 shell、intent、键值或坐标；服务端下发的显示�
 
 1. **受控动作文案构造**：点击/长按展示 `正在点击「<target>」`、角色中文名或 `屏幕位置`；`act(text)` 只展示 `text_len` 与提交方式；`act(scroll)` 展示方向与幅度（如 `正在向下翻页`）；`act(swipe)` 展示方向；`act(double_tap)` 展示 `双击屏幕`（坐标手势没有公开目标标签）；`act(pinch)` 展示 `双指缩放` 与受控方向和幅度摘要（`张开`/`收拢`、`小幅`/`常规`，如 `双指缩放（张开 · 小幅）`）；`act(key)` 只接受受控摘要：单功能键原样传递键名（如 `DPAD_LEFT`），组合键按 `CTRL+ALT+SHIFT+META` 规范顺序拼接（如 `CTRL+C`、`SHIFT+ENTER`），单按及仅 `SHIFT` 的字母/数字键传递 `CHAR`/`DIGIT`（分别显示 `按字符键`/`按数字键`），绝不传递明文字符；`watch` 展示 `正在连续观察画面` 并以 `count` 渲染 `采样 N 帧`；`app` 展示应用短名/包名/查询词/读取窗口列表；`wait_for` 只按动作枚举展示等待类型，附超时秒数和附图标志，不传目标正文、状态值或模式；`shell` 只展示 `shell`/`root` 权限、命令 rune 数与相态。`target` 与 `submit_target` 在服务端受保护节点短路、`RoleInput.Value` 规整去重、空白折叠与 24/16 rune 截断，App 按同一上限清洗后渲染。
 2. **结果与详情映射**：`last_work.status` 映射为 `已完成`/`部分完成`/`结果待确认`/`已取消`/`未完成`；`detail` 映射为滚动结论（与 `scroll` 的 `effect` 同源）、等待结论、受管 shell 结束方式或受控中文错误码（未知错误码收敛为 `操作失败`）。
-3. **相态映射**：`work.phase` 仅用于非 `text` `act` 的 `act.revalidate`（“正在确认目标”）/`act.capture`（“正在等待操作后界面稳定”）、`watch.capture`（“连续采集中”）/`watch.image`（“拼图编码”）/`watch.commit`（“提交画面”）及 `shell.*` 相态（`act(text)` 优先显示输入字数与提交方式）；`last_work.phase` 仅用于抽屉。支持裸短码（`admitted`、`read`、`dispatch`、`capture`、`observe`、`running`、`finished`）与 `<tool>.<step>`（`act.revalidate`、`watch.capture` 等），未列出步骤一律显示“未知”，不回显服务原文，也不参与授权或停止判定。控制 App 可复用同一受控白名单把当前 `work.phase` 映射为首卡四段只读进度轨（准入 → 派发 → 执行 → 提交）；该派生结果以 App 本地快照字段 `phaseStage` 取 `admitted`/`dispatch`/`execute`/`commit` 四值（未知回落 `unknown`，不进入同步响应载荷），四段全灭且不回显服务原文；该映射只用于显示，不参与授权、停止或完成判定。
+3. **相态映射**。`work.phase` 识别裸短码（`admitted`、`read`、`dispatch`、`capture`、`observe`、`running`、`finished`）与带工具前缀的受控步骤。`last_work.phase` 仅用于抽屉。首卡的只读进度轨依次显示准入、派发、执行、提交。本地快照的 `phaseStage` 依次取 `admitted`、`dispatch`、`execute`、`commit`，不进入同步响应。未知阶段显示“未知”，`phaseStage=unknown` 时四段全灭。相态映射不回显未知原文，不参与授权、停止或完成判定。
+   - `act.revalidate` 显示“正在确认目标”，`act.capture` 显示“正在等待操作后界面稳定”。`watch.capture`、`watch.image`、`watch.commit` 分别对应“连续采集中”“拼图编码”“提交画面”。`shell` 展示受控运行阶段。
+   - `act.wait.poll` 对应“等待条件”，首卡副行显示“正在等待操作后的界面”。`act.wait.capture` 及 `act.wait.tree`、`act.wait.image`、`act.wait.project`、`act.wait.baseline` 对应“验证采集”，副行显示“正在读取操作后的界面”。这些阶段均属 `execute`。`act.wait.commit` 对应“提交观察”，进度轨进入 `commit`。文字输入优先显示字数与提交方式，滚动标题保留方向和幅度。
 4. **运行详情与复制摘要**：「运行详情」保留 `operation_id`、相态、来源、`expires_at`、连接说明与最近操作技术字段；「复制摘要」仅含受控枚举、标签、数值与受控 ID，不含 `target`、`submit_target`、查询词、输入/命令/消息正文或凭据。
 
 </details>

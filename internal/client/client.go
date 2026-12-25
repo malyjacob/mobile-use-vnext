@@ -29,10 +29,12 @@ import (
 )
 
 const (
-	defaultTimeout   = 90 * time.Second
-	shellMargin      = 150 * time.Second
-	maxResponseBytes = 8 << 20
-	maxHealthBytes   = 64 << 10
+	defaultTimeout = 90 * time.Second
+	// Shell and act.wait_for both need room beyond their N+110s write
+	// deadline for the request, final delivery and transport.
+	requestTimeoutMargin = 150 * time.Second
+	maxResponseBytes     = 8 << 20
+	maxHealthBytes       = 64 << 10
 
 	authorizationHeader = "Authorization"
 	contractHeader      = "X-Mobile-Use-Contract"
@@ -45,7 +47,7 @@ type Config struct {
 	BaseURL    string        // e.g. http://127.0.0.1:18881
 	AgentToken string        // bearer credential for /api/*
 	HTTPClient *http.Client  // optional; default a fresh client with no redirects
-	Timeout    time.Duration // optional per-call deadline, default 90s
+	Timeout    time.Duration // optional override; 90s except shell and act.wait_for
 }
 
 // Image is one decoded observation image. Base64 is the HTTP transport carrier
@@ -126,7 +128,7 @@ type Client struct {
 	httpClient *http.Client
 	timeout    time.Duration
 	// explicitTimeout records whether Config.Timeout was supplied. Only an
-	// implicit default may be replaced by a managed shell's own budget.
+	// implicit default may be replaced by a request-specific budget.
 	explicitTimeout bool
 }
 
@@ -251,7 +253,11 @@ func (c *Client) Act(ctx context.Context, request *protocol.ActRequest, opts ...
 	if err != nil {
 		return nil, invalidRequest(operation, messageInvalidRequest)
 	}
-	return c.post(ctx, "act", body, operation, options)
+	timeout := c.timeout
+	if request.WaitFor != nil && !c.explicitTimeout {
+		timeout = time.Duration(request.WaitFor.EffectiveTimeoutSeconds())*time.Second + requestTimeoutMargin
+	}
+	return c.postTimeout(ctx, "act", body, operation, timeout, options)
 }
 
 // Snap calls POST /api/snap. The top-level transport image is decoded into
@@ -456,7 +462,7 @@ func (c *Client) Shell(ctx context.Context, request *protocol.ShellRequest, opts
 		// An implicit default must not truncate a legitimate long command:
 		// cover the server's N+110s write budget plus transport slack.
 		if seconds, apiErr := request.EffectiveTimeoutSeconds(); apiErr == nil {
-			timeout = time.Duration(seconds)*time.Second + shellMargin
+			timeout = time.Duration(seconds)*time.Second + requestTimeoutMargin
 		}
 	}
 	return c.postTimeout(ctx, "shell", body, operation, timeout, options)

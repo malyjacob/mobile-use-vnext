@@ -213,15 +213,21 @@ func (r *EndRequest) Encode() ([]byte, error) {
 	})
 }
 
-// Encode writes the canonical act(reference, operation, image, watch?) body. A
-// watch plan is mutually exclusive with image=true; an out-of-set watch value
-// is refused before encoding.
+// Encode validates the selected post-action plan before writing the act body.
 func (r *ActRequest) Encode() ([]byte, error) {
 	if r.Reference == "" {
 		return nil, errors.New("act requires a reference")
 	}
 	if err := r.Operation.ValidateEffectiveDefaults(); err != nil {
 		return nil, errors.New("act operation has an invalid branch member")
+	}
+	if r.WaitFor != nil {
+		if r.Watch != nil {
+			return nil, errors.New("act watch and wait_for are mutually exclusive")
+		}
+		if apiErr := r.WaitFor.Validate(); apiErr != nil {
+			return nil, errors.New("act wait_for options are invalid")
+		}
 	}
 	if r.Watch != nil {
 		if r.Image {
@@ -255,6 +261,14 @@ func (r *ActRequest) Encode() ([]byte, error) {
 		}
 		if err := writeBool(enc, r.Image); err != nil {
 			return err
+		}
+		if r.WaitFor != nil {
+			if err := writeName(enc, "wait_for"); err != nil {
+				return err
+			}
+			if err := MarshalJSONTo(enc, r.WaitFor); err != nil {
+				return err
+			}
 		}
 		if r.Watch != nil {
 			if err := writeName(enc, "watch"); err != nil {

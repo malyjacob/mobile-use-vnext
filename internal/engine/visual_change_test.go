@@ -140,7 +140,9 @@ func TestActVisualStop(t *testing.T) {
 	}
 }
 
-func TestActVisualScreencap(t *testing.T) {
+func TestActWaitVisualScreencap(t *testing.T) { checkVisualScreencap(t, true) }
+func TestActVisualScreencap(t *testing.T)     { checkVisualScreencap(t, false) }
+func checkVisualScreencap(t *testing.T, wait bool) {
 	for _, tc := range []struct {
 		name   string
 		want   string
@@ -157,6 +159,9 @@ func TestActVisualScreencap(t *testing.T) {
 			ref := h.startSession().Observation.ID
 			req := tapButtonRequest(t, h, ref)
 			req.Image = tc.name != "independent"
+			if wait {
+				req.WaitFor = &protocol.ActWaitOptions{Target: &protocol.QueryTarget{Text: "OK"}}
+			}
 			if tc.name != "image failed" && req.Image {
 				data := bytes.Repeat([]byte{200}, 16+1080*2400*4)
 				le := binary.LittleEndian

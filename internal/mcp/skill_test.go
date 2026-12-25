@@ -62,7 +62,9 @@ func TestMobileUseSkillSync(t *testing.T) {
 		"Skip `watch`", "use standalone `watch`", "following chat", "proactively send one",
 		"independently", "Ava returns", "`updates`", "`rest - n12`", "Card and child", "match n2 hit n9", "five separate blocks",
 		"until=\"absent\"", "until=\"unique\"", "exactly one target before", "same returned O",
-		"trigger=elapsed", "trigger=timeout", "`condition`", "`matches`", "`unknown`", "empty delta",
+		"trigger=elapsed", "trigger=timeout", "`wait.condition`", "`matches`", "`unknown`", "empty delta",
+		"plain `act`", "standalone `wait_for`", "without tapping Search again", "wait.trigger", "first match",
+		"defaults to 5 seconds", "delays five seconds", "original switch", "loading ever started",
 		"array of OR terms", "bounded FIFO", "no_safe_point", "no_safe_trajectory", "blocking_refs",
 		"tree_change", "matched_base", "visual_change", "major",
 		"image.crop", "crop=[", "strict", "target_changed", "stale_screen",
@@ -73,11 +75,19 @@ func TestMobileUseSkillSync(t *testing.T) {
 		requireTestContains(t, content, required)
 	}
 	examples := regexp.MustCompile("(?s)```json\\n(.*?)\\n```").FindAllStringSubmatch(content, -1)
-	if len(examples) != 1 {
-		t.Fatalf("expected one act example, got %d", len(examples))
+	var burst, search bool
+	for _, example := range examples {
+		act, err := protocol.DecodeAct([]byte(example[1]))
+		if err != nil {
+			t.Errorf("invalid act example: %s", err.Code)
+			continue
+		}
+		burst = burst || act.Watch != nil
+		w := act.WaitFor
+		search = search || (w != nil && w.Target != nil && w.Until == "unique" && w.TimeoutSeconds == nil && act.Image)
 	}
-	if _, err := protocol.DecodeAct([]byte(examples[0][1])); err != nil {
-		t.Fatal("invalid act example")
+	if !burst || !search {
+		t.Fatalf("missing act example: watch=%t wait_for with image=%t", burst, search)
 	}
 	examplesByTool := regexp.MustCompile(`(inspect|wait_for)\((\{[^\n\x60]*\})\)`).FindAllStringSubmatch(content, -1)
 	counts := map[string]int{}
@@ -88,16 +98,17 @@ func TestMobileUseSkillSync(t *testing.T) {
 		}
 		counts[tool]++
 	}
-	if counts["inspect"] < 2 || counts["wait_for"] < 3 {
+	if counts["inspect"] < 2 || counts["wait_for"] < 4 {
 		t.Errorf("skill examples missing: %v", counts)
 	}
-	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(content))); got != "33cbda3565fb4cd7e782dd6f40e00c8b41f91712e611603c5f9ae9be5370bbfe" {
+	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(content))); got != "fe3bdf37503758ea89b57d75841732c6d413d7c41e838722261d61d1bcbb7ea8" {
 		t.Errorf("skill digest %s", got)
 	}
 
 	// Guard against retired contract spellings and internal implementation jargon.
 	lower := strings.ToLower(content)
 	for _, forbidden := range []string{
+		"initialdelay", "initial delay", "initial_delay", "first-frame delay", "first frame delay",
 		"keeps the named full baseline", "base=_", "hint=snap", "hint=wait_for", "visual=", " change=matched_base",
 		"observation_id", "absent_query", "query_mode", "inspect(node=", "inspect(query=", "`matched`",
 		"press_enter",

@@ -27,7 +27,7 @@ func check[T any](decode func([]byte) (*T, *p.APIError)) func([]byte) *p.APIErro
 
 var decoders = map[string]func([]byte) *p.APIError{
 	"start": check(p.DecodeStart), "end": check(p.DecodeEnd), "keepalive": check(p.DecodeKeepalive),
-	"status": check(p.DecodeStatus), "diagnose": check(p.DecodeDiagnose), "act": check(p.DecodeAct),
+	"status": check(p.DecodeStatus), "diagnose": check(p.DecodeDiagnose),
 	"snap": check(p.DecodeSnap), "watch": check(p.DecodeWatch), "observe": check(p.DecodeObserve),
 	"inspect": check(p.DecodeInspect), "notify": check(p.DecodeNotify), "shell": check(p.DecodeShell),
 	"app": check(p.DecodeApp), "wait_for": check(p.DecodeWaitFor),
@@ -93,6 +93,18 @@ func tiles(names []string, sheet bool) map[string]string {
 func answer(q request) any {
 	if len(q.Colors) > 0 && len(q.Colors) <= 12 {
 		return tiles(q.Colors, q.Sheet)
+	}
+	if q.Tool == "act" {
+		act, err := p.DecodeAct(q.Args)
+		if err != nil {
+			return map[string]string{"error": err.Code}
+		}
+		// Validate before dispatch. The scene supplies wait_for frames separately
+		// once the simulated action has actually changed the page.
+		if act.WaitFor != nil {
+			return map[string]int{"wait_timeout_s": act.WaitFor.EffectiveTimeoutSeconds()}
+		}
+		return struct{}{}
 	}
 	decode := decoders[q.Tool]
 	if decode == nil {

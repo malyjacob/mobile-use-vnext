@@ -217,20 +217,26 @@ func (e *Engine) freezeWorkLocked(work *workState) {
 		// top-level error, no tree and no image; the accepted burst phase reports
 		// the post-phase timeout instead of a revocation. The handler's final
 		// commit uses the same projection.
-		if op.Kind == "act" && op.ActWatchRequested && op.KnownOutcome == OutcomeExecuted {
-			now := time.Now()
+		if op.Kind == "act" && (op.ActWatchRequested || op.ActWaitRequested) && op.KnownOutcome == OutcomeExecuted {
 			session := e.session
 			sessionValid := session != nil && session.State != SessionEnded && now.Before(session.ExpiresAt)
 			deadline := !work.Deadline.IsZero() && !now.Before(work.Deadline)
 			if !deadline && work.Ctx != nil && work.Ctx.Err() == context.DeadlineExceeded {
 				deadline = true
 			}
-			if authorityHeld && sessionValid && deadline {
-				op.Phase = "work_deadline"
+			if authorityHeld && sessionValid && deadline || op.ActWaitRequested {
+				op.Phase = "executed_revoked"
+				if authorityHeld && sessionValid && deadline {
+					op.Phase = "work_deadline"
+				}
 				op.Outcome = OutcomeExecuted
 				op.Error = nil
-				e.actWatchFreezeLocked(op, true)
-				op.Recovery = e.actWatchFrozenRecoveryLocked(op)
+				if op.ActWaitRequested {
+					e.retireActWaitObservationLocked(op, work, now)
+				} else {
+					e.actWatchFreezeLocked(op, true)
+				}
+				op.Recovery = e.actPostFrozenRecoveryLocked(op)
 				e.recordSessionLastWorkLocked(op, controlCodeOf(op), op.FinishedAt)
 				return
 			}
@@ -700,6 +706,10 @@ func (e *Engine) applyFrozenResult(op *operationState, result **protocol.Result)
 	}
 	switch op.Phase {
 	case "work_deadline", "query_cancelled", "query_timeout":
+	case "executed_revoked":
+		if !op.ActWaitRequested {
+			return
+		}
 	case "cancelled", "revoked":
 		// These image terminals are frozen facts of an uncommitted read. A late
 		// device result must replay the frozen summary and never deliver an image.

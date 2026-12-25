@@ -7,6 +7,7 @@ import (
 
 	"github.com/malyjacob/mobile-use-vnext/internal/device"
 	"github.com/malyjacob/mobile-use-vnext/internal/eventlog"
+	"github.com/malyjacob/mobile-use-vnext/internal/observation"
 	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
 )
 
@@ -48,6 +49,20 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 	var watchFPS float64
 	var watchFrames int
 	watchRequested := req.Watch != nil
+	var matcher *observation.Query
+	if options := req.WaitFor; options != nil {
+		if watchRequested {
+			return nil, protocol.Invalid("watch 与 wait_for 互斥")
+		}
+		if err := options.ValidateOptions(); err != nil {
+			return nil, err
+		}
+		var err *protocol.APIError
+		matcher, err = observation.CompileQuery(options.Target, options.State)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if watchRequested {
 		if req.Image {
 			return nil, protocol.Invalid("watch 与 image=true 互斥")
@@ -84,7 +99,7 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 	e.setOperationReference(op, protocol.RecoveryReferenceO)
 	// The convergence tier is fixed before the work position is taken, so the
 	// post observation of this act can never inherit another action's policy.
-	e.setOperationSettleAction(op, settleActionForOperation(&operation))
+	e.setOperationSettleAction(op, settleActionForOperation(&operation), req.WaitFor != nil)
 	if watchRequested {
 		// The burst plan is a request fact only; sampling needs its own separate
 		// admission after the complete action is confirmed.
@@ -471,17 +486,16 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 
 	e.clearDispatchUnknown(work)
 	e.noteKnownOutcome(op, OutcomeExecuted)
-	work.SettleAnchor = time.Now()
+	if req.WaitFor == nil || work.SettleAnchor.IsZero() {
+		work.SettleAnchor = time.Now()
+	}
 	e.setOperationPhase(op, "post_observation")
 	var burst *actWatchBurst
-	if e.workRevoked(work) {
-		result := e.newResult(op)
-		result.Outcome = OutcomeExecuted
-		addScrollUnknownEffect(result, scroll)
-		e.addSessionIfEnded(result)
-		return e.commitActWatchTerminal(work, op, result, "executed_revoked", burst), nil
+	if req.WaitFor != nil {
+		session = e.enterActWait(work, op, session, req.WaitFor)
+	} else {
+		session = e.sessionForWork(work)
 	}
-	session = e.sessionForWork(work)
 	if session == nil {
 		result := e.newResult(op)
 		result.Outcome = OutcomeExecuted
@@ -495,7 +509,15 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 	if watchRequested {
 		burst = e.runActWatchBurst(work, op, session, watchFPS, watchFrames)
 	}
-	public, postObs, postErr := e.captureAndPublish(work.Ctx, work, session, false, req.Image, "act", obs)
+	var public *protocol.Observation
+	var postObs *observationState
+	var wait *protocol.WaitResult
+	var postErr *protocol.APIError
+	if req.WaitFor != nil {
+		public, postObs, wait, postErr = e.captureActWait(work, session, obs, req, matcher)
+	} else {
+		public, postObs, postErr = e.captureAndPublish(work.Ctx, work, session, false, req.Image, "act", obs)
+	}
 	// The settle clue is local to this post observation and must not outlive it.
 	work.GestureSettle = nil
 	if burst != nil && burst.loopRan {
@@ -514,6 +536,7 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 	}
 	result := e.newResult(op)
 	result.Outcome = OutcomeExecuted
+	result.Wait = wait
 	if postErr != nil {
 		// The action outcome stays executed; the post observation only reports
 		// the failed tree, or read-only image material of that failed tree.
@@ -2580,7 +2603,9 @@ func (e *Engine) dispatchText(work *workState, op *operationState, session *sess
 		if !e.commitTextWrite(work, op, autoSubmit) {
 			return OutcomeUncertain, nil, time.Time{}, e.textPostWriteAuthorityError(op, work)
 		}
-		work.SettleAnchor = time.Now()
+		if autoSubmit || !op.ActWaitRequested {
+			work.SettleAnchor = time.Now()
+		}
 		if !autoSubmit {
 			return OutcomeExecuted, nil, time.Time{}, nil
 		}
@@ -2602,7 +2627,9 @@ func (e *Engine) dispatchText(work *workState, op *operationState, session *sess
 		if !e.commitTextWrite(work, op, false) {
 			return OutcomeUncertain, nil, time.Time{}, e.textPostWriteAuthorityError(op, work)
 		}
-		work.SettleAnchor = time.Now()
+		if autoSubmit || !op.ActWaitRequested {
+			work.SettleAnchor = time.Now()
+		}
 		if !autoSubmit {
 			return OutcomeExecuted, nil, time.Time{}, nil
 		}

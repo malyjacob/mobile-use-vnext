@@ -316,10 +316,10 @@ func (e *Engine) encodeActWatchSheet(ctx context.Context, cells []*image.RGBA,
 	}
 }
 
-// actWatchFrozenRecoveryLocked builds the terminal recovery of the combined
+// actPostFrozenRecoveryLocked builds the terminal recovery of the combined
 // act freeze exactly like finishOperationLocked would, so the clock and the
 // handler project the same next step. The caller holds e.mu.
-func (e *Engine) actWatchFrozenRecoveryLocked(op *operationState) *protocol.Recovery {
+func (e *Engine) actPostFrozenRecoveryLocked(op *operationState) *protocol.Recovery {
 	inputState := inputStateFor(op.Kind, op.AppKind, op.Reference, "", op.Claimed)
 	recovery := planRecovery(recoveryInput{
 		Tool: op.Kind, AppKind: op.AppKind, Reference: op.Reference,
@@ -402,8 +402,8 @@ func (e *Engine) commitActWatchTerminal(work *workState, op *operationState,
 	if burst != nil && burst.status == protocol.ActWatchComplete && len(burst.data) > 0 {
 		carrier = base64.StdEncoding.EncodeToString(burst.data)
 	}
-	now := time.Now()
 	e.mu.Lock()
+	now := time.Now()
 	if op.State != OperationRunning {
 		frozen := e.operationViewLocked(op)
 		e.mu.Unlock()
@@ -413,6 +413,24 @@ func (e *Engine) commitActWatchTerminal(work *workState, op *operationState,
 	deadlinePassed := (!work.Deadline.IsZero() && !now.Before(work.Deadline)) ||
 		(work.Ctx != nil && errors.Is(work.Ctx.Err(), context.DeadlineExceeded))
 	sessionValid := e.session != nil && e.session.State != SessionEnded && now.Before(e.session.ExpiresAt)
+	if op.ActWaitRequested {
+		if !authorized || deadlinePassed || phase == "executed_revoked" {
+			terminal := "executed_revoked"
+			if deadlinePassed && sessionValid && e.workAuthorizedIgnoringDeadlineLocked(work, now) {
+				terminal = "work_deadline"
+			}
+			e.retireActWaitObservationLocked(op, work, now)
+			e.finishOperationLocked(op, OutcomeExecuted, terminal, nil)
+			frozen := e.operationViewLocked(op)
+			e.mu.Unlock()
+			return frozen
+		}
+		// The O commit already froze successful verification. A failure
+		// can only freeze its actual trigger while this P is still live.
+		if op.Wait == nil && result.Wait != nil {
+			op.Wait = cloneWaitResult(result.Wait)
+		}
+	}
 	if op.ActWatchRequested && deadlinePassed && sessionValid &&
 		op.KnownOutcome == OutcomeExecuted &&
 		e.workAuthorizedIgnoringDeadlineLocked(work, now) {

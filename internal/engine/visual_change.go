@@ -23,6 +23,7 @@ func WithVisualSampler(s VisualSampler) Option {
 }
 
 type actVisual struct {
+	end                                time.Time // Optional, tighter verification deadline.
 	gesture, attempted, imageRequested bool
 	noFrame                            bool // Explicit skip for this action, distinct from a failed pre-read.
 	pre                                *device.VisualSample
@@ -95,6 +96,9 @@ func (e *Engine) sampleBeforeProof(w *workState, d device.Display, sfid uint64) 
 
 func (e *Engine) readVisual(w *workState, q device.VisualRequest, end, treeTime time.Time) (device.VisualSample, string) {
 	var empty device.VisualSample
+	if v := w.visual; v != nil && !v.end.IsZero() && v.end.Before(end) {
+		end = v.end
+	}
 	if time.Until(end) < time.Millisecond {
 		return empty, "budget"
 	}

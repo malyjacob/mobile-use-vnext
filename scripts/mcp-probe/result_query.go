@@ -349,6 +349,11 @@ func checkQueryFacts(object map[string]any, readable bool) *checkError {
 		}
 	}
 	if value, ok := object["wait"]; ok {
+		for _, name := range []string{"act_watch", "watch", "image"} {
+			if _, present := object[name]; present {
+				return failf("wait_incompatible_member", field("member", name))
+			}
+		}
 		var w protocol.WaitResult
 		if !queryWireEqual(value, &w) {
 			return failf("wait_invalid")
@@ -370,6 +375,58 @@ func checkQueryFacts(object map[string]any, readable bool) *checkError {
 		}
 	}
 	return nil
+}
+
+// Use the request to distinguish a target timeout from a stability timeout.
+// A failed capture can retain the trigger without any published observation.
+func checkActWaitDelivery(out *callResult, args map[string]any) *checkError {
+	options, requested := args["wait_for"].(map[string]any)
+	w, obs := out.view.Wait, out.view.Observation
+	if !requested || resultOutcome(out) != outcomeExecuted || out.result.IsError {
+		if w != nil {
+			return failf("act_wait_unexpected")
+		}
+		return nil
+	}
+	published := obs != nil && obs.ID != ""
+	if w == nil {
+		if published {
+			return failf("act_wait_missing")
+		}
+		return nil
+	}
+	switch {
+	case options["target"] != nil:
+		until, _ := options["until"].(string)
+		if until == "" {
+			until = "exists"
+		}
+		if !oneOf(w.Trigger, until, "timeout") || published && w.ObservationID == "" {
+			return failf("act_wait_target_mismatch")
+		}
+	case options["stable"] == true:
+		if !oneOf(w.Trigger, "stable", "timeout") || w.ObservationID != "" {
+			return failf("act_wait_stable_mismatch")
+		}
+	default:
+		if w.Trigger != waitTriggerElapsed {
+			return failf("act_wait_elapsed_mismatch")
+		}
+	}
+	if obs == nil || obs.Image == nil || obs.Image.Error != nil {
+		if len(out.images) != 0 || args["image"] == true && obs != nil && obs.Status == observationComplete {
+			return failf("act_wait_image_mismatch")
+		}
+		return nil
+	}
+	if args["image"] != true || len(out.images) != 1 || !published && !obs.Image.ReadOnly {
+		return failf("act_wait_image_mismatch")
+	}
+	raw, failure := imageBytes(out, obs)
+	if failure != nil {
+		return failure
+	}
+	return checkNoImageCarrier(out, raw)
 }
 
 // Check membership only when the complete structured compact snapshot is

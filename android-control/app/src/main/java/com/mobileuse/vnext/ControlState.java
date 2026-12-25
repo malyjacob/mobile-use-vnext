@@ -385,7 +385,7 @@ final class ControlState {
         }
         String prefix = phase.substring(0, dot);
         String step = phase.substring(dot + 1);
-        if (hasPhasePrefix(prefix, "wait_for")) {
+        if (hasPhasePrefix(prefix, "wait_for") || hasPhasePrefix(prefix, "act.wait")) {
             switch (step) {
                 case "poll": return "等待条件";
                 case "capture":

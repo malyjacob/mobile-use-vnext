@@ -19,7 +19,7 @@ func TestDiscoveryContent(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := fmt.Sprintf("%x", sha256.Sum256(append([]byte(ServerInstructions()), wire...)))
-	const want = "bf5142895efa1ba62b57624741d4519372b7a430190d201f8be289855a21e9d7"
+	const want = "835d95bc7811d07992a0306aa93e298b3d8abdec239fc7295f93fd70967724a5"
 	if got != want {
 		t.Fatalf("discovery content digest = %s, want %s", got, want)
 	}
@@ -135,6 +135,24 @@ func TestPublishedSchemas(t *testing.T) {
 					act(op, "", true, true)
 					act(op, `,"image":false,"watch":{}`, true, true)
 					act(op, `,"image":true,"watch":{}`, false, false)
+					act(op, `,"wait_for":{}`, true, true)
+					act(op, `,"wait_for":{"stable":true,"timeout_s":2}`, true, true)
+					act(op, `,"wait_for":{"target":{"role":"input","action":"text"},"state":{"focused":false,"value":""},"until":"unique","full":true},"image":true`, true, true)
+					act(op, `,"watch":{},"wait_for":{},"image":false`, false, false)
+				}
+				const key = `{"type":"key","key":"BACK"}`
+				act(key, `,"wait_for":{"timeout_s":1,"stable":false}`, true, true)
+				act(key, `,"wait_for":{"timeout_s":40,"target":{"text":"Loading"},"until":"absent"}`, true, true)
+				act(key, `,"wait_for":{"target":{"text":"[","match":"regex"}}`, true, false)
+				act(key, `,"wait_for":{"timeout_s":2,"timeout_s":2}`, true, false)
+				act(key, `,"wait_for":{},"full":true`, false, false)
+				act(`{"type":"key","key":"BACK","wait_for":{}}`, "", false, false)
+				for _, options := range []string{
+					`null`, `{"timeout_s":null}`, `{"Timeout_s":3}`, `{"timeout_s":"1"}`, `{"timeout_s":0}`, `{"timeout_s":41}`,
+					`{"timeout_s":1,"stable":true}`, `{"image":false}`, `{"reference":"O1"}`, `{"target":{"ref":"n2"}}`,
+					`{"target":{}}`, `{"state":{"focused":false}}`, `{"until":"exists"}`, `{"target":{"match":"regex"}}`,
+				} {
+					act(key, `,"wait_for":`+options, false, false)
 				}
 				for _, op := range []string{
 					`{"type":"tap"}`,
@@ -186,6 +204,7 @@ func TestPublishedSchemas(t *testing.T) {
 			case "wait_for", "inspect":
 				prefix := `{"reference":"O1"`
 				if def.name == "wait_for" {
+					check(`{"reference":"O1","target":{"role":"input"}}`, false, false)
 					check(`{"reference":"O1","timeout_s":1,"stable":true}`, true, false)
 					prefix += `,"timeout_s":2`
 					check(prefix+`,"ref":"n1"}`, false, false)

@@ -791,6 +791,9 @@ func (e *Engine) confirmGestureDispatch(work *workState) bool {
 	work.DispatchUnknown = false
 	if op := e.operations[work.OperationID]; op != nil && op.State == OperationRunning {
 		op.KnownOutcome = OutcomeExecuted
+		if op.ActWaitRequested {
+			work.SettleAnchor = time.Now()
+		}
 	}
 	return true
 }

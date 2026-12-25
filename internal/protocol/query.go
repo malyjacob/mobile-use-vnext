@@ -135,16 +135,45 @@ func (r *WaitForRequest) ValidateOptions() *APIError {
 	if err := checkReference(r.Reference); err != nil {
 		return err
 	}
-	if r.TimeoutSeconds < MinWaitTimeoutSeconds || r.TimeoutSeconds > MaxWaitTimeoutSeconds {
+	return validateWaitOptions(r.Target, r.Until, r.TimeoutSeconds, r.Stable)
+}
+
+// EffectiveTimeoutSeconds applies the act-only default to an omitted timeout.
+func (o *ActWaitOptions) EffectiveTimeoutSeconds() int {
+	if o.TimeoutSeconds == nil {
+		return DefaultActWaitTimeoutSeconds
+	}
+	return *o.TimeoutSeconds
+}
+
+// ValidateOptions checks the post-action wait before the engine compiles its query.
+func (o *ActWaitOptions) ValidateOptions() *APIError {
+	if o == nil {
+		return Invalid("wait_for 需要对象")
+	}
+	return validateWaitOptions(o.Target, o.Until, o.EffectiveTimeoutSeconds(), o.Stable)
+}
+
+// Validate includes query validation for wire and typed callers.
+func (o *ActWaitOptions) Validate() *APIError {
+	if err := o.ValidateOptions(); err != nil {
+		return err
+	}
+	_, err := ValidateQuery(o.Target, o.State)
+	return err
+}
+
+func validateWaitOptions(target *QueryTarget, until string, timeoutSeconds int, stable bool) *APIError {
+	if timeoutSeconds < MinWaitTimeoutSeconds || timeoutSeconds > MaxWaitTimeoutSeconds {
 		return Invalid("timeout_s 超出允许范围").WithDetail("limit_s", MaxWaitTimeoutSeconds)
 	}
-	if r.Stable && r.TimeoutSeconds < MinStableWaitTimeoutSeconds {
+	if stable && timeoutSeconds < MinStableWaitTimeoutSeconds {
 		return Invalid("stable=true 时 timeout_s 不能小于 2 秒").WithDetail("limit_s", MinStableWaitTimeoutSeconds)
 	}
-	switch r.Until {
+	switch until {
 	case "":
 	case WaitTriggerExists, WaitTriggerAbsent, WaitTriggerUnique:
-		if r.Target == nil {
+		if target == nil {
 			return Invalid("until 需要 target")
 		}
 	default:
@@ -215,24 +244,18 @@ func DecodeInspect(body []byte) (*InspectRequest, *APIError) {
 	return r, nil
 }
 
-// DecodeWaitFor admits a target wait, a stability-only wait or a timed wait.
-func DecodeWaitFor(body []byte) (*WaitForRequest, *APIError) {
-	var w struct {
-		Reference      member[string] `json:"reference"`
-		Target         jsontext.Value `json:"target"`
-		State          jsontext.Value `json:"state"`
-		Until          member[string] `json:"until"`
-		TimeoutSeconds member[int]    `json:"timeout_s"`
-		Stable         member[bool]   `json:"stable"`
-		Full           member[bool]   `json:"full"`
-		Image          member[bool]   `json:"image"`
-	}
-	if err := Decode(body, &w); err != nil {
-		return nil, invalidDecode(err)
-	}
-	if !w.TimeoutSeconds.Present {
-		return nil, Invalid("wait_for 需要 timeout_s 参数")
-	}
+// rawWaitOptions is the exact closed object accepted by act.wait_for. The
+// standalone request adds reference and image and requires timeout_s.
+type rawWaitOptions struct {
+	Target         jsontext.Value `json:"target"`
+	State          jsontext.Value `json:"state"`
+	Until          member[string] `json:"until"`
+	TimeoutSeconds member[int]    `json:"timeout_s"`
+	Stable         member[bool]   `json:"stable"`
+	Full           member[bool]   `json:"full"`
+}
+
+func (w *rawWaitOptions) options() (*ActWaitOptions, *APIError) {
 	if w.Until.Present && w.Until.Value == "" {
 		return nil, Invalid("until 不能为空")
 	}
@@ -240,8 +263,29 @@ func DecodeWaitFor(body []byte) (*WaitForRequest, *APIError) {
 	if err != nil {
 		return nil, err
 	}
-	r := &WaitForRequest{Reference: w.Reference.Value, Target: target, State: state, Until: w.Until.Value,
-		TimeoutSeconds: w.TimeoutSeconds.Value, Stable: w.Stable.Value, Full: w.Full.Value, Image: w.Image.Value}
+	return &ActWaitOptions{Target: target, State: state, Until: w.Until.Value,
+		TimeoutSeconds: w.TimeoutSeconds.pointer(), Stable: w.Stable.Value, Full: w.Full.Value}, nil
+}
+
+// DecodeWaitFor admits a target wait, a stability-only wait or a timed wait.
+func DecodeWaitFor(body []byte) (*WaitForRequest, *APIError) {
+	var w struct {
+		rawWaitOptions
+		Reference member[string] `json:"reference"`
+		Image     member[bool]   `json:"image"`
+	}
+	if err := Decode(body, &w); err != nil {
+		return nil, invalidDecode(err)
+	}
+	if !w.TimeoutSeconds.Present {
+		return nil, Invalid("wait_for 需要 timeout_s 参数")
+	}
+	options, err := w.options()
+	if err != nil {
+		return nil, err
+	}
+	r := &WaitForRequest{Reference: w.Reference.Value, Target: options.Target, State: options.State, Until: options.Until,
+		TimeoutSeconds: w.TimeoutSeconds.Value, Stable: options.Stable, Full: options.Full, Image: w.Image.Value}
 	if err := r.Validate(); err != nil {
 		return nil, err
 	}

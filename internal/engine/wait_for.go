@@ -76,7 +76,7 @@ type waitRun struct {
 type waitPublication struct {
 	public  *protocol.Observation
 	quality *protocol.Quality
-	compact *protocol.ReadTree
+	obs     *observationState
 }
 
 // WaitFor waits for a compact target or a fixed stability gate on
@@ -131,15 +131,6 @@ func (e *Engine) WaitFor(ctx context.Context, agent, p string,
 	if pollErr != nil {
 		return e.finishObserveError(op, "wait", pollErr), nil
 	}
-	source := waitFrameTerminalCapture
-	switch {
-	case candidate == nil:
-	case run.reuse:
-		source = waitFrameTerminalReuse
-	default:
-		source = waitFrameMatched
-	}
-
 	e.setOperationPhase(op, "capture")
 	e.setWorkPhase(work, "wait_for.capture")
 	// Keep the display identity under which the waiting candidate was read.
@@ -150,7 +141,7 @@ func (e *Engine) WaitFor(ctx context.Context, agent, p string,
 	}
 	captureCtx, captureCancel := context.WithTimeout(work.Ctx, waitCaptureReserve)
 	publication, captureErr := e.completeWaitCapture(captureCtx, work, session, candidate,
-		req, run, source, forceFull)
+		req, run, forceFull, nil)
 	captureCancel()
 	// T2: the elapsed fact covers admission through publication, including the
 	// verification acquisition.
@@ -186,30 +177,37 @@ func (e *Engine) WaitFor(ctx context.Context, agent, p string,
 	if matcher != nil {
 		// The winning historical baseline may have renumbered the preview.
 		// Only the compact snapshot actually bound to this O can supply refs.
-		q := matcher.Evaluate(publication.compact)
 		wait.ObservationID = publication.public.ID
-		wait.Condition = q.Condition(req.EffectiveUntil())
-		if q.Readable {
-			wait.Matches, wait.Total = q.Matches, new(q.Total)
-			if req.State != nil {
-				wait.TargetTotal = new(q.TargetTotal)
-			}
-			if q.UnknownTotal > 0 {
-				wait.Unknown, wait.UnknownTotal = q.Unknown, new(q.UnknownTotal)
-			}
-			wait.Truncated = q.Total > len(q.Matches) || q.UnknownTotal > len(q.Unknown)
-		}
+		setWaitCondition(wait, req, matcher.Evaluate(publication.obs.Compact))
 	}
 	result.Wait = wait
 	e.setOperationWait(op, wait)
+	e.logWaitDone(op.ID, trigger, run, started)
+	e.finishOperation(op, "", "finished", nil)
+	return result, nil
+}
+
+func setWaitCondition(wait *protocol.WaitResult, req *protocol.WaitForRequest, q observation.QueryResult) {
+	wait.Condition = q.Condition(req.EffectiveUntil())
+	if q.Readable {
+		wait.Matches, wait.Total = q.Matches, new(q.Total)
+		if req.State != nil {
+			wait.TargetTotal = new(q.TargetTotal)
+		}
+		if q.UnknownTotal > 0 {
+			wait.Unknown, wait.UnknownTotal = q.Unknown, new(q.UnknownTotal)
+		}
+		wait.Truncated = q.Total > len(q.Matches) || q.UnknownTotal > len(q.Unknown)
+	}
+}
+
+func (e *Engine) logWaitDone(id, trigger string, run *waitRun, started time.Time) {
 	e.log.Event(eventlog.Debug, "wait.done",
-		eventlog.Str("operation_id", op.ID),
+		eventlog.Str("operation_id", id),
 		eventlog.Str("trigger", trigger),
 		eventlog.Int("samples", run.samples),
 		eventlog.Bool("stable", run.consecutive >= e.cfg.Wait.StableFrames),
 		eventlog.Duration("ms", time.Since(started)))
-	e.finishOperation(op, "", "finished", nil)
-	return result, nil
 }
 
 // pollWaitConditions runs the waiting phase. It returns the frozen trigger and,
@@ -316,6 +314,10 @@ func (e *Engine) pollWaitConditions(work *workState, session *sessionState,
 		// satisfy the target, so there is no query work before the gate opens.
 		if !req.Stable || run.consecutive >= policy.StableFrames {
 			if !conditioned {
+				if !time.Now().Before(deadline) {
+					run.stopReason = protocol.QualityStopTimeout
+					return protocol.WaitTriggerTimeout, e.terminalReuse(run), nil
+				}
 				run.stopReason = protocol.QualityStopStable
 				return protocol.WaitTriggerStable, frame, nil
 			}
@@ -384,11 +386,14 @@ func (e *Engine) terminalReuse(run *waitRun) *waitFrame {
 // attempt and must not invalidate the previous successful frame.
 func (e *Engine) sampleWaitFrame(work *workState, session *sessionState,
 	deadline time.Time, stable bool) (*waitFrame, bool, bool) {
-	frameTimeout := min(time.Until(deadline), e.cfg.Wait.FrameTimeout)
-	if frameTimeout <= 0 {
+	now := time.Now()
+	if !now.Before(deadline) {
 		return nil, false, false
 	}
-	frameCtx, cancel := context.WithTimeout(work.Ctx, frameTimeout)
+	if capEnd := now.Add(e.cfg.Wait.FrameTimeout); capEnd.Before(deadline) {
+		deadline = capEnd
+	}
+	frameCtx, cancel := context.WithDeadline(work.Ctx, deadline)
 	defer cancel()
 	cap, apiErr := e.readPollCapture(frameCtx, session)
 	if apiErr != nil {
@@ -401,6 +406,11 @@ func (e *Engine) sampleWaitFrame(work *workState, session *sessionState,
 	digest, digestErr := waitDigestOf(&cap, projection.Tree, stable)
 	if digestErr != nil {
 		return nil, false, true
+	}
+	// Preview and digest are synchronous CPU work. A late frame cannot
+	// open the stability gate or survive as the last reusable sample.
+	if frameCtx.Err() != nil || !time.Now().Before(deadline) {
+		return nil, true, true
 	}
 	return &waitFrame{capture: cap, tree: projection.Tree, digest: digest}, false, true
 }
@@ -415,9 +425,19 @@ func (e *Engine) sampleWaitFrame(work *workState, session *sessionState,
 // sources share projectCapture and the single publishTreeAttempt commit gate.
 func (e *Engine) completeWaitCapture(ctx context.Context, work *workState,
 	session *sessionState, candidate *waitFrame, req *protocol.WaitForRequest,
-	run *waitRun, source waitFrameSource,
-	forceFull bool) (*waitPublication, *protocol.APIError) {
-	const phase = "wait_for"
+	run *waitRun, forceFull bool, act *actWaitCommit) (*waitPublication, *protocol.APIError) {
+	source := waitFrameTerminalCapture
+	if candidate != nil {
+		source = waitFrameMatched
+		if run.reuse {
+			source = waitFrameTerminalReuse
+		}
+	}
+	phase := "wait_for"
+	var previous *observationState
+	if act != nil {
+		phase, previous = "act.wait", act.previous
+	}
 	publication := &waitPublication{}
 	formatter := e.publicTimeFormatterSnapshot()
 
@@ -444,9 +464,20 @@ func (e *Engine) completeWaitCapture(ctx context.Context, work *workState,
 	}
 
 	attempt := &imageAttempt{}
+	if act != nil && work.visual != nil {
+		work.visual.postSFID, work.visual.imageRequested = probe.SFID, req.Image
+		work.visual.end = act.deadline
+	}
 	if req.Image {
+		var reuse *visualReuse
+		if act != nil {
+			reuse = e.beginVisualReuse(work, session.Display, probe.SFID)
+		}
 		var imageErr *protocol.APIError
 		attempt, imageErr = e.readImageForAcquisition(ctx, work, session, phase, probe.SFID)
+		if reuse != nil {
+			e.endVisualReuse(work, reuse, attempt)
+		}
 		if imageErr != nil {
 			publication.public = failedObservation(imageErr, imageFailure(attempt.err), nil)
 			return publication, imageErr
@@ -460,7 +491,7 @@ func (e *Engine) completeWaitCapture(ctx context.Context, work *workState,
 	if candidate != nil {
 		// The frame that satisfied the condition is published as it was read;
 		// the projection is local CPU work and never touches the device again.
-		tree, coreErr = e.projectCapture(work, phase, candidate.capture)
+		tree, coreErr = e.projectCaptureContext(ctx, work, phase, candidate.capture)
 	} else {
 		tree, coreErr = e.captureTree(ctx, work, session, phase)
 		if tree != nil {
@@ -526,13 +557,13 @@ func (e *Engine) completeWaitCapture(ctx context.Context, work *workState,
 		base = attempt.source.CapturedAt
 	}
 	public, obs, publishErr := e.publishTreeAttempt(work, session, phase, tree, base,
-		treeSelection{forceFull: forceFull || req.Full}, status, image, publication.quality, nil)
+		treeSelection{forceFull: forceFull || req.Full, actWait: act}, status, image, publication.quality, previous)
 	e.logQuality(work.OperationID, phase, public, publication.quality)
 	if publishErr != nil {
 		return publication, publishErr
 	}
 	publication.public = public
-	publication.compact = obs.Compact
+	publication.obs = obs
 	return publication, nil
 }
 

@@ -163,6 +163,10 @@ final class ControlCopy {
                     if (detail != null) return detail;
                 }
                 if ("act.revalidate".equals(work.phase)) return "正在确认目标";
+                if ("act.wait.poll".equals(work.phase)) return "正在等待操作后的界面";
+                if ("act.wait.capture".equals(work.phase) || "act.wait.tree".equals(work.phase)
+                        || "act.wait.image".equals(work.phase) || "act.wait.project".equals(work.phase)
+                        || "act.wait.baseline".equals(work.phase)) return "正在读取操作后的界面";
                 if ("act.capture".equals(work.phase) || "act.post_observation".equals(work.phase)
                         || "act.settle".equals(work.phase)
                         || (work.phase != null && work.phase.startsWith("act.settle."))) {
@@ -588,7 +592,7 @@ final class ControlCopy {
         }
         String prefix = p.substring(0, dot);
         String step = p.substring(dot + 1);
-        if (hasToolPrefix(prefix, "wait_for")) {
+        if (hasToolPrefix(prefix, "wait_for") || hasToolPrefix(prefix, "act.wait")) {
             switch (step) {
                 case "poll":
                 case "capture":

@@ -207,6 +207,15 @@ func (p *probe) call(ctx context.Context, name string, arguments any) (*callResu
 	} else if out.view.Image != nil && out.view.Image.Crop != nil {
 		return nil, failf("unexpected_image_crop")
 	}
+	if name == "act" {
+		args, _ := arguments.(map[string]any)
+		if failure := checkActWaitDelivery(out, args); failure != nil {
+			return nil, failure
+		}
+	}
+	if name == "status" && out.view.Wait != nil && (out.view.Observation != nil || len(out.images) != 0) {
+		return nil, failf("wait_replay_has_material")
+	}
 	return out, nil
 }
 
@@ -473,7 +482,7 @@ func checkSchemas(tools []*sdk.Tool) *checkError {
 				return failf("required_mismatch", field("tool", "status"))
 			}
 		case "wait_for", "inspect":
-			if failure := checkQuerySchema(tool.Name, schema, tree); failure != nil {
+			if failure := checkQuerySchema(tool.Name, tree); failure != nil {
 				return failure
 			}
 		case "observe":
@@ -483,6 +492,9 @@ func checkSchemas(tools []*sdk.Tool) *checkError {
 		case "act":
 			if !sameStringSet(schema.Required, []string{"reference", "operation"}) {
 				return failf("required_mismatch", field("tool", "act"))
+			}
+			if failure := checkActWaitSchema(tree); failure != nil {
+				return failure
 			}
 			if _, retired := schema.Properties["observation_id"]; retired {
 				return failf("act_retired_observation_id", field("tool", "act"))
