@@ -1,5 +1,7 @@
 # 项目实施状态
 
+2026-12-26，`0.97.0`（契约 71，versionCode 103，实现 `706d56e`）将 `notify` 入参改为必填非全空白 `title`（1–128 码点）与 `message`（1–4096 码点，废除 `text`、无默认值、保持 `invalidDecode` 不变），成功响应 `notification.state` 由 `pending` 改为 `queued`，同步升级控制同步 `messages[]` 与 `messages.json`（写 v2 兼容读 v1、预算计 `title+message`）并抽离纯 Java `MessageStoreCodec`；控制 App 四处展示面按 Zinc 预览同步适配。全量 Go（非引擎 20 包 + 引擎 1,213 项/16 组）、Android（JVM 含 `MessageStoreCodecTest` + Vitest 115 项）、`eval`（84 项）、`linux/arm64` 构建与 12 份 `docs/` 独立只读审计均通过；双清单核验、OnePlus PKR110 保数据覆盖安装、HTTP/MCP `notify` 契约与 `state=queued` 闭环及 Windows `build/mcp-probe.exe` 独立验证 `RESULT PASS`。依赖方刷新与重连由用户处理。见[提案归档](proposals/implemented/notify-title-message-and-queued/README.md)与[验证记录](verification/notify-title-message-and-queued.md)。
+
 2026-12-25，`0.96.0`（契约 70，versionCode 102，实现 `9b633a8`）按调用决策重排 MCP 发现与可选 Skill。Inspect AI 0.3.295 投影保留 snap 分带与矩形两支。OnePlus PKR110 完成保数据覆盖、Windows 新探针独立验收和同任务导航、内联唯一命中、两类区域截图核对，收尾 complete。依赖方刷新与重连由用户处理。见[提案归档](proposals/implemented/workflow-first-mcp-guidance.md)与[验证记录](verification/workflow-first-mcp-guidance.md)。
 
 2026-12-25，`0.95.0`（契约 70，versionCode 101，实现 `ef7c4c1`、验收脚本修正 `5f0b0a5`）增加 `suspected_decorated_prefix` 诊断。OnePlus PKR110 上小红书空框首写命中，非空覆盖保留原分类。两种自动提交均未派发，真实正文含前缀的隔离反例也未误提交。正式包保数据覆盖、七项隔离检查和 Windows 新探针独立 HTTP MCP 验收通过。外部 Agent 重连由用户处理。见[提案归档](proposals/implemented/act-text-suspected-decorated-prefix.md)与[验证记录](verification/act-text-suspected-decorated-prefix.md)。
@@ -172,7 +174,7 @@
 | `inspect` | 已实现 | 已验证：整树/子树/查询 |
 | `wait_for` | 已实现（契约 12，第 12 个工具） | 已实测（virtual 模式）：`query`+`stable=true` 提前命中 1651ms（`stable/3/stable`）、`absent_query` 首帧命中 469ms、纯 sleep+image 4338ms（`unknown/0/not_sampled`，图片 540×1200 complete）、等待期 `end` 撤销后约 50ms 返回 `409 control_revoked` 且无迟到 `O`；主机与手机侧探针均 `PASS`。primary 模式表征与 App STOP 按钮未执行（[记录](verification/wait-for.md)） |
 | `keepalive` | 已实现 | 已验证：续租/结束会话拒绝 |
-| `notify` | 已实现 | 已验证：保存/重复/空正文；经控制同步进入 App 消息中心、系统通知与本地已读，确认后释放服务端队列 |
+| `notify` | 已实现 | 已验证（0.97.0 / 契约 71）：必填 `title`+`message`、拒绝旧键 `text` 与空白标题、返回 `state=queued`、重复幂等；v1/v2 `messages.json` 兼容与 Zinc 四处界面由 JVM/Vitest/Go 单测覆盖（[记录](verification/notify-title-message-and-queued.md)） |
 | `diagnose` | 已实现 | 已验证：无参/指定 O |
 | `shell` | 已实现 | 已验证：正常/非零/自行124/超时/输出截断/STOP/重启恢复；命令结束不发布观察、同一 O 仍可用（`shell` 后 `act` 未变屏成功、改屏 `target_changed`、过期 `observation_expired`），实机 delta 回退见[记录](verification/shell-keeps-observation.md)。受管命令不绑定会话显示屏、`input` 默认作用于 display 0，该语义与 `screen.display_id` 已写入契约与工具说明，并在 0.22.0 上整组部署验证（[记录](verification/managed-shell-display-semantics.md)） |
 | `observe`/`act` 的 `image=true` | 已实现（HTTP + MCP） | 已验证：JPEG（0.25.0 起长边上限 1024，`1080×2400` 实机为 `461×1024`；此前记录为 `540×1200`）、MIME、无 base64、只读图分支由单元测试覆盖 |

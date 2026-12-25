@@ -1,6 +1,7 @@
 # 提案：将 `notify` 入参改为必填 `title` 与 `message`、返回状态改为 `queued` 并同步 Zinc 界面展示
 
-状态：提案，未实现。  
+状态：已实现（实现提交 `706d56e`，2026-12-26）。  
+[实现与验证记录](../../../verification/notify-title-message-and-queued.md)。  
 基线提交：`f627e3602de2d044225a6b4fed7d80042aeacc89`（分支 `master`，`2026-12-26`）。  
 适用范围：`notify` 工具的 HTTP/MCP 接入、引擎消息队列与持久化、`/v1/control/sync` 消息投递、控制 App 的本地存储与四个消息展示面（顶部横幅、系统通知、消息中心列表/详情、首页消息入口卡片），以及对应的 MCP 指引、文档、测试与评测桩。  
 影响范围：`internal/protocol/`、`internal/engine/`、`internal/store/`、`internal/client/`、`internal/httpapi/`、`internal/mcp/`、`scripts/mcp-probe/`、`android-control/`（Java + XML + Web React/CSS + 单测）、`release/versions.json` 及版本生成文件、`docs/`、`skills/mobile-use/SKILL.md`、`eval/`。  
@@ -334,20 +335,31 @@ POST /api/notify {title, message}
 
 ---
 
-## 11. 实现结果（归档时补写）
+## 11. 实现结果
 
-实现提交：`<hash>`。实现与验证记录：`../../../verification/notify-title-message-and-queued.md`
-（本节在归档移动之后补写，届时文件在 `implemented/notify-title-message-and-queued/` 下，故链接比新建时多一层）。
+实现提交：`706d56e`。实现与验证记录：[notify-title-message-and-queued.md](../../../verification/notify-title-message-and-queued.md)。
 
 ### 11.1 已落地
 
 | 提案条目 | 落点 |
 | --- | --- |
+| 单一版本源升版（`0.97.0 / 71 / 103`） | `release/versions.json`、`internal/protocol/version_generated.go`、`GeneratedVersion.java`、`strings_version.xml`、`AndroidManifest.xml` |
+| `notify` 必填 `title`（1–128 码点，非全空白）与 `message`（1–4096 码点，非全空白），废除 `text`，保持 `invalidDecode` 不变 | `internal/protocol/{requests,surface,encode}.go`、`internal/engine/notify.go`、`internal/mcp/{schema,server}.go` |
+| 成功响应 `notification.state="queued"`（JSON 与 `result v4` 一致） | `internal/engine/notify.go`、`internal/mcp/schema.go`、`skills/mobile-use/SKILL.md` |
+| 服务端 `messages.json` v2 写入 + v1 无损兼容加载（含 Version 归一化）与 `title+message` 字节预算；控制同步 `AppMessage` 升至 `{id,seq,title,message,created_at}` | `internal/protocol/responses.go`、`internal/engine/messagebox.go`、`internal/store/messages.go` |
+| Android 纯 Java `MessageStoreCodec`（v1/v2 编解码、严格校型、v2 拒 `text` 与同步消息校验）及纯 JVM 单测接入 | `android-control/.../{UpdateJson,MessageStoreCodec,MessageStore,MessageList,ServiceClient}.java`、`android-control/tests/.../{MessageStoreCodecTest,MessageListTest,MessageBannerLogicTest}.java`、`android-control/test.ps1` |
+| 控制 App 四处 Zinc 展示面（分层顶部横幅、系统通知用 `title`、消息中心三层列表/详情顶标题与复制提示、首页两行分层入口卡片）及 v1 无标题回落 | `android-control/.../{ControlService,MessageBannerOverlay,ControlBridge}.java`、`overlay_message_banner.xml`、`android-control/web/src/{Messages.tsx,Home.tsx,styles.css,bridge/types.ts,bridge/mock.ts,tests/App.test.tsx}` |
+| `eval` 离线桩与测试、全部 12 份正式 `docs/`（含 `docs/release.md` 新工具目录指纹 `7d6648e6…`） | `eval/mobile_use_eval/scenarios.py`、`eval/tests/test_{behavior,decisions,paired,transfer}.py`、`docs/{interface,mcp,control-protocol,architecture,phone-operations,runbook,release,client,integration,quickstart,maintenance-evidence,benchmark}.md` |
+| 独立审阅、独立文档审计、全量回归与 OnePlus 实机/探针发布闭环 | 提案独立只读审阅复检 `CLEAN`；12 份 `docs/` 独立只读审计 `CLEAN`；双清单核验、OnePlus PKR110 保数据覆盖安装、HTTP/MCP `notify` 闭环及 Windows `build/mcp-probe.exe` 独立验证 `RESULT PASS` |
 
 ### 11.2 与提案不同或未执行
 
 | 项 | 结论与理由 |
 | --- | --- |
+| 提案独立审阅 7 项发现（2 阻断 + 4 建议 + 1 组细节） | 全部采纳并在实现前修订入提案（抽离纯 Java `MessageStoreCodec`、补齐 6 份 `docs/`、修正 16 KiB UTF-8 算术说明、明确 v1 版本归一化与严格校型、微调预览与横幅摘要色），复检 `CLEAN`。 |
+| 独立文档审计 2 条非阻塞润色参考（`docs/runbook.md:148-149` 既有措辞） | 未修改；文档审计已直接判定 `CLEAN`，且该两处为历史既有描述而非本次变更引入，避免为非阻塞措辞扩大改动并触发二次审计。 |
+| 手机端物理屏幕肉眼/截屏核验四处 UI 展示与非 root 私有目录 `files/messages.json` 落盘直读 | 未执行；OnePlus PKR110 为非 root 设备无法经 `adb` 直读 App 私有目录，且本次实机闭环聚焦保数据覆盖安装、HTTP/MCP `notify` 新旧入参/契约边界、`state=queued` 响应与独立 `mcp-probe` 全量冒烟；v1/v2 存储编解码与 Zinc UI 渲染由 `MessageStoreCodecTest`、`MessageListTest`、Vitest 115 项（含 v1 回落、详情、复制与首页卡片用例）及 Go 单元/反向对照测试覆盖。 |
+| 外部依赖 Agent 宿主配置更新、工具目录刷新与重连 | 未执行；按 `AGENTS.md` 第 19 条由用户自行处理，独立于本次发布验收。 |
 
 ---
 
