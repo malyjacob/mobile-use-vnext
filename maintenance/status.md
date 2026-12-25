@@ -1,5 +1,7 @@
 # 项目实施状态
 
+2026-12-25，`0.93.0`（契约 68，versionCode 99，实现 `bbb9493`、首帧修正 `60c1b5e`）为虚拟屏全屏和小窗增加统一待命画面。OnePlus PKR110 实测应用自行退出后，六次有效样本的恢复上界为 0.83～2.64 秒。静态页重开、普通请求和 STOP 抢占通过。保数据覆盖安装和 Windows 新探针独立 HTTP MCP 验收通过。首次空屏采集较慢时仍可能短暂提示预览不可用。见[验证记录](verification/virtual-preview-standby.md)和[归档提案](proposals/implemented/virtual-preview-standby.md)。
+
 2026-12-25，`0.92.0`（契约 67，versionCode 98，实现 `564e8ca`）支持 `act.wait_for` 在同一 P 等待目标、稳定或定时结束。OnePlus PKR110 已保数据覆盖安装，Windows 新探针独立验收通过。手机 HTTP 与 MCP 均实测一次点击交付匹配的输入框和单图、同名目标超时与互斥拒绝，HTTP 长等待中控制 App STOP 后无迟到观察。见[验证记录](verification/act-post-wait-for.md)和[归档提案](proposals/implemented/act-post-wait-for.md)。
 
 2026-12-25，`0.91.0`（契约 66，versionCode 97，实现 `4b16499`）统一 `inspect` 与 `wait_for` 的精简树目标和三态匹配。补看按完整公开树去重展开并标记来源，等待绑定发布终帧。OnePlus PKR110 保数据覆盖安装和新 Windows 探针独立验证通过，HTTP 与手机 MCP 均实测卡片、同名开关、空与非空差分，另核对 STOP 和定时等待文案。外部 Agent 由用户切换。见[验证记录](verification/compact-target-inspect-wait.md)与[归档提案](proposals/implemented/compact-target-inspect-wait.md)。

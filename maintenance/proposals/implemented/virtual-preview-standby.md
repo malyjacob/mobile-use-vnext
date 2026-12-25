@@ -1,6 +1,8 @@
 # 提案：虚拟屏无前台应用时，全屏和小窗显示统一的待命画面
 
-状态：提案，未实现。
+状态：已实现（实现提交 `60c1b5ea88df57e27dc524cb2fdedecdf30c259d`，2026-12-25）。
+实现与验证见[验证记录](../../verification/virtual-preview-standby.md)。第 0–10 节保留确认时的方案及基线行号，第 11 节记录两次实现提交、实测结果和差异。
+
 基线提交：`c1195acfb904bfeae5db89b73818f8e06de26aca`（分支 `master`，`2026-12-25`）。
 适用范围：控制 App 的虚拟屏只读全屏预览与悬浮小窗，含首次启动、返回空屏、应用自行退出及重新出画。
 影响范围：`internal/{engine,device,android,protocol}`、控制同步入口测试、`android-control/` 原生预览、Shizuku 进程内的 u2 包装层、测试靶、版本生成物和正式文档。文件见 §6.1。
@@ -27,22 +29,22 @@
 
 ### 1.2 证据链
 
-以下 Java 路径相对 [控制 App 源码](../../android-control/app/src/main/java/com/mobileuse/vnext/)。行号指向基线。
+以下 Java 路径相对 [控制 App 源码](../../../android-control/app/src/main/java/com/mobileuse/vnext/)。行号指向基线。
 
 | 路径 | 证据及边界 |
 | --- | --- |
-| 调用方 | [运行手册](../../docs/runbook.md#L34) 和 [MCP 指引](../../internal/mcp/schema.go#L55) 允许 `fg=none`。采集端[合成单个根并拒绝控制 UI 混入](../../internal/android/device.go#L784)，前台不可读时保留 unknown。 |
-| 全屏 | [VirtualDisplayPreviewActivity.java:158–199](../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayPreviewActivity.java#L158) 按显示描述是否存在切换画布、关闭提示和 STOP。[第 242 行](../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayPreviewActivity.java#L242) 使用黑底。复用关闭提示会错误隐藏停止入口。 |
-| 小窗 | [PreviewLogic.java:59–74](../../android-control/app/src/main/java/com/mobileuse/vnext/PreviewLogic.java#L59) 管准入与互斥。[小窗绑定不透明画布](../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayPreviewOverlay.java#L195)并[设置黑底](../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayPreviewOverlay.java#L294)，未按前台应用切换。 |
-| 两端共用的帧 | [消费](../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayRenderer.java#L381)后才推进序号。[绘制](../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayRenderer.java#L438)在零帧时跳过，按代次、序号与旋转判重，换输出可重绘缓存。若最后一窗退出后没有新清空帧，旧图可留在输出端。具体设备是否停止送帧须实测。[ImageReader 降级](../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayHost.java#L203)也不能按有效预览处理。 |
-| B 的来源 | [start 首观察](../../internal/engine/start.go#L267)、[act 含等待](../../internal/engine/act.go#L516)、[应用变更后观察及失败](../../internal/engine/app.go#L364)共用观察发布链。[提交检查](../../internal/engine/capture.go#L565)后[绑定前台、代次并替换当前观察](../../internal/engine/capture.go#L746)。[等待可复用旧终帧](../../internal/engine/wait_for.go#L370)，提交时间不代表采样时间。 |
-| 控制同步 | [App 在本地计算可见性](../../android-control/app/src/main/java/com/mobileuse/vnext/ControlService.java#L712)，[请求](../../internal/protocol/responses.go#L1590)未上报该事实。[响应](../../internal/engine/control.go#L177)有独立动作轨迹，没有预览内容状态。活跃可见时[周期为 250 ms，其余为 1000 ms](../../android-control/app/src/main/java/com/mobileuse/vnext/PreviewSyncCadence.java#L8)，[同一时间最多一拍](../../android-control/app/src/main/java/com/mobileuse/vnext/ControlService.java#L743)。 |
-| C3 的阻塞风险 | [Foreground](../../internal/android/foreground.go#L17) 使用至少 10 秒的设备预算，虚屏读取活动列表。[普通命令下传预算](../../internal/android/shizuku.go#L788)与[串行通道](../../internal/android/shizuku/listener.go#L540)、[App 单执行线程](../../android-control/app/src/main/java/com/mobileuse/vnext/AppShizukuBridge.java#L129)相连，[队列满会拒绝](../../android-control/app/src/main/java/com/mobileuse/vnext/AppShizukuBridge.java#L262)。取消 Go 等待不能保证 Android 已结束读取。 |
+| 调用方 | [运行手册](../../../docs/runbook.md#L34) 和 [MCP 指引](../../../internal/mcp/schema.go#L55) 允许 `fg=none`。采集端[合成单个根并拒绝控制 UI 混入](../../../internal/android/device.go#L784)，前台不可读时保留 unknown。 |
+| 全屏 | [VirtualDisplayPreviewActivity.java:158–199](../../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayPreviewActivity.java#L158) 按显示描述是否存在切换画布、关闭提示和 STOP。[第 242 行](../../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayPreviewActivity.java#L242) 使用黑底。复用关闭提示会错误隐藏停止入口。 |
+| 小窗 | [PreviewLogic.java:59–74](../../../android-control/app/src/main/java/com/mobileuse/vnext/PreviewLogic.java#L59) 管准入与互斥。[小窗绑定不透明画布](../../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayPreviewOverlay.java#L195)并[设置黑底](../../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayPreviewOverlay.java#L294)，未按前台应用切换。 |
+| 两端共用的帧 | [消费](../../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayRenderer.java#L381)后才推进序号。[绘制](../../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayRenderer.java#L438)在零帧时跳过，按代次、序号与旋转判重，换输出可重绘缓存。若最后一窗退出后没有新清空帧，旧图可留在输出端。具体设备是否停止送帧须实测。[ImageReader 降级](../../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayHost.java#L203)也不能按有效预览处理。 |
+| B 的来源 | [start 首观察](../../../internal/engine/start.go#L267)、[act 含等待](../../../internal/engine/act.go#L516)、[应用变更后观察及失败](../../../internal/engine/app.go#L364)共用观察发布链。[提交检查](../../../internal/engine/capture.go#L565)后[绑定前台、代次并替换当前观察](../../../internal/engine/capture.go#L746)。[等待可复用旧终帧](../../../internal/engine/wait_for.go#L370)，提交时间不代表采样时间。 |
+| 控制同步 | [App 在本地计算可见性](../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlService.java#L712)，[请求](../../../internal/protocol/responses.go#L1590)未上报该事实。[响应](../../../internal/engine/control.go#L177)有独立动作轨迹，没有预览内容状态。活跃可见时[周期为 250 ms，其余为 1000 ms](../../../android-control/app/src/main/java/com/mobileuse/vnext/PreviewSyncCadence.java#L8)，[同一时间最多一拍](../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlService.java#L743)。 |
+| C3 的阻塞风险 | [Foreground](../../../internal/android/foreground.go#L17) 使用至少 10 秒的设备预算，虚屏读取活动列表。[普通命令下传预算](../../../internal/android/shizuku.go#L788)与[串行通道](../../../internal/android/shizuku/listener.go#L540)、[App 单执行线程](../../../android-control/app/src/main/java/com/mobileuse/vnext/AppShizukuBridge.java#L129)相连，[队列满会拒绝](../../../android-control/app/src/main/java/com/mobileuse/vnext/AppShizukuBridge.java#L262)。取消 Go 等待不能保证 Android 已结束读取。 |
 
 ### 1.3 为什么直觉会出错
 
 - 黑色可能来自受保护的内容，静止可能是正常阅读。返回键也可能只关闭对话框或回到另一个应用。仅看像素、停帧、动作类型、任务数或节点数都不能宣布空屏。
-- [目标屏窗口枚举](../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuHierarchyDumper.java#L190)可保留无可读根的窗口。[现有短查询](../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuHierarchyDumper.java#L363)会清缓存、枚举所有显示、读根取包名。每拍照搬它，会把预览负担带到自动化路径。
+- [目标屏窗口枚举](../../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuHierarchyDumper.java#L190)可保留无可读根的窗口。[现有短查询](../../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuHierarchyDumper.java#L363)会清缓存、枚举所有显示、读根取包名。每拍照搬它，会把预览负担带到自动化路径。
 - 如果只等收到“有应用”通知之后才开始等帧，应用唯一的静态首帧可能已经到达。反过来，窗口重绑成功不能证明画面是新的。
 
 ## 2. 目标与非目标
@@ -62,7 +64,7 @@
 | B + C2 | 监听系统任务栈再复核 | 隐藏接口、权限与厂商兼容成本 | 部分回调缺少显示 ID，主屏变化也会触发 |
 | **B + C3** | 已有观察优先，空闲时约每 2 秒只查前台，疑似空屏再确认 | 有少量额外系统读取，需隔离执行资源 | 设备忙、读取失败或长期没有可用同步时会延后 |
 
-采用 B + C3。用户接受空闲时 2～3 秒的恢复时间。C1 的冲突可从 [UiDevice 初始化](../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuHierarchyDumper.java#L51)、固定 `third_party/uiautomator/u2.jar!classes2.dex` 的 `QueryController.<init>`（代码项 `0x10074`，PC `0x27`）和 [Android 的单监听器赋值](https://android.googlesource.com/platform/frameworks/base/+/master/core/java/android/app/UiAutomation.java#505)核对。C2 见 [ITaskStackListener](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/core/java/android/app/ITaskStackListener.aidl#35) 和[注册权限](https://android.googlesource.com/platform/frameworks/base/+/master/services/core/java/com/android/server/wm/ActivityTaskManagerService.java#3141)。本次不改固定制品。若 C3 无法满足性能或恢复目标，回到讨论，不自行切换路线。
+采用 B + C3。用户接受空闲时 2～3 秒的恢复时间。C1 的冲突可从 [UiDevice 初始化](../../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuHierarchyDumper.java#L51)、固定 `third_party/uiautomator/u2.jar!classes2.dex` 的 `QueryController.<init>`（代码项 `0x10074`，PC `0x27`）和 [Android 的单监听器赋值](https://android.googlesource.com/platform/frameworks/base/+/master/core/java/android/app/UiAutomation.java#505)核对。C2 见 [ITaskStackListener](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/core/java/android/app/ITaskStackListener.aidl#35) 和[注册权限](https://android.googlesource.com/platform/frameworks/base/+/master/services/core/java/com/android/server/wm/ActivityTaskManagerService.java#3141)。本次不改固定制品。若 C3 无法满足性能或恢复目标，回到讨论，不自行切换路线。
 
 ## 4. 判据
 
@@ -84,8 +86,8 @@
 
 ### 4.2 视觉和动作
 
-- 复用 [OverlayPalette](../../android-control/app/src/main/java/com/mobileuse/vnext/OverlayPalette.java#L36) 的浅深主题。浅灰白或深灰蓝不透明底，低对比静态点阵，中央淡蓝光晕。垂直居中放蓝色手机线框、内嵌 `>_`、等宽 `Mobile Use`、半粗标题和次要说明。文案使用原生字符串资源，随字体缩放。无输入框、加载转圈或可点击提示。
-- 全屏建议图标高 60 dp，品牌 13 sp，标题 20 sp，说明 13 sp。小窗仅保留图标和短文案，按[现有最小尺寸](../../android-control/app/src/main/java/com/mobileuse/vnext/PreviewLogic.java#L13)适配 96 dp 窄窗和 64 dp 高横窗，横向不足时优先文字，避开缩放柄。待命文字按用户持机方向正读。
+- 复用 [OverlayPalette](../../../android-control/app/src/main/java/com/mobileuse/vnext/OverlayPalette.java#L36) 的浅深主题。浅灰白或深灰蓝不透明底，低对比静态点阵，中央淡蓝光晕。垂直居中放蓝色手机线框、内嵌 `>_`、等宽 `Mobile Use`、半粗标题和次要说明。文案使用原生字符串资源，随字体缩放。无输入框、加载转圈或可点击提示。
+- 全屏建议图标高 60 dp，品牌 13 sp，标题 20 sp，说明 13 sp。小窗仅保留图标和短文案，按[现有最小尺寸](../../../android-control/app/src/main/java/com/mobileuse/vnext/PreviewLogic.java#L13)适配 96 dp 窄窗和 64 dp 高横窗，横向不足时优先文字，避开缩放柄。待命文字按用户持机方向正读。
 - 只在待命可见且交互亮屏时让下划线做约 2.5 秒一周期的透明度呼吸。系统关闭动效时静态显示。点阵和光晕只随尺寸或主题重建，避免每帧分配、整屏重绘或驱动控制同步。
 - 待命层位于 TextureView 和 HUD 上方、缩放提示和手柄下方，不吃触摸。回空先完全盖住内容，再淡入图文。出画确认后用约 180 ms 淡出待命层。中途回空、STOP 或换代立即取消过渡并封盖。应用画面之间直接切换。
 
@@ -96,7 +98,7 @@
 | B | 同会话、同屏的新提交观察有明确 `foreground.state=present` | `none` 且同帧为合成单根、目标屏窗口表已知且为空，无溢出、畸形或显示冲突 | 无明确前台、矛盾证据、过旧或未完成核实 |
 | C3 | 一次可完整解析的目标屏前台为 present | 同一探测连续两次明确 none，中间未被抢占、撤权或更新覆盖 | 读取失败、证据冲突、第二次无法确认 |
 
-B 只消费正式提交的那一帧，使用[原始窗口标志](../../internal/device/types.go#L157)与采样时刻。两秒以上的旧帧不能当作刚确认，未提交候选、回放、仅有动作成功或后观察失败都不能提供新证据。C3 只证明前台活动，不能据此删除任务或推断 Android 已停止进程。
+B 只消费正式提交的那一帧，使用[原始窗口标志](../../../internal/device/types.go#L157)与采样时刻。两秒以上的旧帧不能当作刚确认，未提交候选、回放、仅有动作成功或后观察失败都不能提供新证据。C3 只证明前台活动，不能据此删除任务或推断 Android 已停止进程。
 
 一次疑似空屏只留在探测内部。复核变为 present 就保留实况。明确 unknown 不生成空屏边界，不撤下已有遮罩，已正常出画的同代窗口在同步仍新鲜时继续播放，等下个有效事实。首次进入或重开预览无有效证据时先准备，超时按 §4.1。采集失败不伪造空屏。
 
@@ -131,11 +133,11 @@ B 只消费正式提交的那一帧，使用[原始窗口标志](../../internal/
 空闲门同时要求：
 
 - 当前 App 实例、服务实例、模式代次、传输代次、会话和虚拟屏 ID / generation / 几何一致，授权及租期有效，无停止、显示丢失、失鲜、退出、恢复或清理占用。当前同步明确报告预览可见、亮屏且未锁定。可见报告超过 1 秒未更新就暂停 C3，恢复时按重新进入处理。原控制失鲜期限不变。
-- `e.work == nil`、[普通屏障](../../internal/engine/ordinary_admission.go#L18)放行、`maintenanceOwner == nil`、[读队列和直接交付预留](../../internal/engine/read_queue.go#L24)均为空。没有另一轮未释放的探测。已提交观察足够新时跳过本轮。
+- `e.work == nil`、[普通屏障](../../../internal/engine/ordinary_admission.go#L18)放行、`maintenanceOwner == nil`、[读队列和直接交付预留](../../../internal/engine/read_queue.go#L24)均为空。没有另一轮未释放的探测。已提交观察足够新时跳过本轮。
 - 同代次下次最早检查时间取“上次 C3 发起时刻 + 2 秒”和“最近新鲜明确 B 的采样起点 + 2 秒”的较晚者，未发生者忽略。被抢占、切换窗口、反复收起或失败都不清除发起时刻。120 ms 后的复核属于同一轮。每轮最多两读，无并发补发。
 - 首次可见、恢复可见或亮屏后重新核实。App 在真正收起、熄屏、失鲜或代次失效时结束本次可见期。恢复时换一个可见起点，即使中间没有发出隐藏拍也可识别。全屏和小窗直接交接、旋转重绑可延续连续可见期。既有明确事实过期或早于本次可见期时不准用旧 present 揭盖，按上面的限速等待一次新 B 或 C3。已空屏后，后续正常观察仍走 B，新帧唤醒见 §5.3。停帧本身不触发空屏判断。
 
-**抢占点。** 在[常规工作安装](../../internal/engine/operations.go#L481)、[另一工作入口](../../internal/engine/operations.go#L588)、[应用查询](../../internal/engine/app.go#L594)、[截图读取](../../internal/engine/snap.go#L180)、[预留或入列](../../internal/engine/read_queue.go#L198)、[清理接管](../../internal/engine/cleanup.go#L195)之前，同一短锁内撤销探测身份并发出取消。覆盖新旧会话交接、[会话撤权](../../internal/engine/engine.go#L1218)、传输断开、模式或显示变化、STOP 及服务关闭。撤销只做内存失效与非阻塞通知，关闭连接与等待返回都在锁外。先抢占再恢复空闲也不能接纳旧结果。探测不设置 `e.work`、`maintenanceOwner`、读排队票或交付预留，不影响后续工作准入。
+**抢占点。** 在[常规工作安装](../../../internal/engine/operations.go#L481)、[另一工作入口](../../../internal/engine/operations.go#L588)、[应用查询](../../../internal/engine/app.go#L594)、[截图读取](../../../internal/engine/snap.go#L180)、[预留或入列](../../../internal/engine/read_queue.go#L198)、[清理接管](../../../internal/engine/cleanup.go#L195)之前，同一短锁内撤销探测身份并发出取消。覆盖新旧会话交接、[会话撤权](../../../internal/engine/engine.go#L1218)、传输断开、模式或显示变化、STOP 及服务关闭。撤销只做内存失效与非阻塞通知，关闭连接与等待返回都在锁外。先抢占再恢复空闲也不能接纳旧结果。探测不设置 `e.work`、`maintenanceOwner`、读排队票或交付预留，不影响后续工作准入。
 
 ```text
 正常退出    动作 → 满足 §4.3 的新鲜空屏观察 → 下一次有效同步 → 盖住画布
@@ -148,18 +150,18 @@ B 只消费正式提交的那一帧，使用[原始窗口标志](../../internal/
 
 ### 5.2 隔离 C3 与普通操作
 
-复用现有“按显示核对 Activity 前台”的事实口径。正常 `Foreground`、完整树与截图保持原路径。C3 拟在现有 [u2 包装进程](../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuU2Main.java#L121)内增加一次性私有读入口，借用其已认证回环连接能力，避开 App 的串行命令线程。不启动第二个 UiAutomation，不为预览启动、重启或续活 u2。
+复用现有“按显示核对 Activity 前台”的事实口径。正常 `Foreground`、完整树与截图保持原路径。C3 拟在现有 [u2 包装进程](../../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuU2Main.java#L121)内增加一次性私有读入口，借用其已认证回环连接能力，避开 App 的串行命令线程。不启动第二个 UiAutomation，不为预览启动、重启或续活 u2。
 
-1. 由 `internal/android` 实现独立的预览前台读取能力。使用[绑定原传输代次的端点](../../internal/android/rpc.go#L185)，仅允许本机既有 bearer 认证的 `GET /preview-foreground?display=<正整数>&until_ms=<同机绝对截止>`。两键各一次，拒绝主屏、空值、未知键、非规范数字、越界或过期截止及请求体。无自选命令、参数、文件或包名。拒绝重定向、代理、跨代重连、自动重试和普通通道降级。
-2. 预览短连接每次用完关闭。独立 Go 客户端最多一个在途。当前 [u2 上限为 8](../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuU2Main.java#L65)，[接入在读请求前取槽](../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuU2Main.java#L385)。接入与处理总容量各预留额外 1 个，首请求认证后按 **8 普通 + 1 预览** 限流，普通长连接只走普通路由，预览不复用连接。分流后无可用名额即放弃，不占普通名额等候。探测阻塞期间，原 8 个连接仍须各自完成请求和回复。
-3. 仅固定读取 [activity 服务的 activities](../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuServiceRules.java#L387)。使用独立、无排队的 Binder 执行线程及有界管道，接收端并发排空，按已有 8 MiB 上限流式筛取目标显示，不保留整份输出。单次 150 ms 覆盖连接、读取和回复，Java 再以本机剩余时间钳位。超时或对端断开关闭管道，已进入系统的调用可能继续。物理线程退出前不得并发重派。无子进程回退，不访问 UiAutomation、节点根或文字缓存。
-4. 私有响应仅允许 200 与 ASCII 单值 `present`、`none`、`unknown`，最多 7 字节。其余状态、格式或异常在设备适配层均折为 unknown。按 [Go 前台解析](../../internal/android/dumpsys.go#L177)制作两端共享的合成样例，目标屏存在已恢复活动或可见任务即判 present。仅在调用正常完成、管道完整到 EOF、目标段唯一且无这些记录时允许 none。服务缺失、截断、权限错误、矛盾记录、可见任务或活动无法解析都返回 unknown。预览采用更保守的判空，工具前台语义不改。
+1. 由 `internal/android` 实现独立的预览前台读取能力。使用[绑定原传输代次的端点](../../../internal/android/rpc.go#L185)，仅允许本机既有 bearer 认证的 `GET /preview-foreground?display=<正整数>&until_ms=<同机绝对截止>`。两键各一次，拒绝主屏、空值、未知键、非规范数字、越界或过期截止及请求体。无自选命令、参数、文件或包名。拒绝重定向、代理、跨代重连、自动重试和普通通道降级。
+2. 预览短连接每次用完关闭。独立 Go 客户端最多一个在途。当前 [u2 上限为 8](../../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuU2Main.java#L65)，[接入在读请求前取槽](../../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuU2Main.java#L385)。接入与处理总容量各预留额外 1 个，首请求认证后按 **8 普通 + 1 预览** 限流，普通长连接只走普通路由，预览不复用连接。分流后无可用名额即放弃，不占普通名额等候。探测阻塞期间，原 8 个连接仍须各自完成请求和回复。
+3. 仅固定读取 [activity 服务的 activities](../../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuServiceRules.java#L387)。使用独立、无排队的 Binder 执行线程及有界管道，接收端并发排空，按已有 8 MiB 上限流式筛取目标显示，不保留整份输出。单次 150 ms 覆盖连接、读取和回复，Java 再以本机剩余时间钳位。超时或对端断开关闭管道，已进入系统的调用可能继续。物理线程退出前不得并发重派。无子进程回退，不访问 UiAutomation、节点根或文字缓存。
+4. 私有响应仅允许 200 与 ASCII 单值 `present`、`none`、`unknown`，最多 7 字节。其余状态、格式或异常在设备适配层均折为 unknown。按 [Go 前台解析](../../../internal/android/dumpsys.go#L177)制作两端共享的合成样例，目标屏存在已恢复活动或可见任务即判 present。仅在调用正常完成、管道完整到 EOF、目标段唯一且无这些记录时允许 none。服务缺失、截断、权限错误、矛盾记录、可见任务或活动无法解析都返回 unknown。预览采用更保守的判空，工具前台语义不改。
 
 ### 5.3 避免旧图闪回，也接住静态首帧
 
-使用同机单调时间。[Go 已有 CLOCK_BOOTTIME](../../internal/android/boottime_linux.go#L7)，App 使用 `elapsedRealtime()`。分开记录两个时刻。
+使用同机单调时间。[Go 已有 CLOCK_BOOTTIME](../../../internal/android/boottime_linux.go#L7)，App 使用 `elapsedRealtime()`。分开记录两个时刻。
 
-1. `sampled_at_ms` 是判断新鲜度的采样起点 S。B 在 [Capture 启动](../../internal/android/device.go#L752)时取 S，收齐该帧前台与窗口证据后取 E，二者只保留在内部候选中，不改变[原始 CapturedAt](../../internal/android/device.go#L819)。C3 取决定结果的那次读取从 Go 发起到完整读回的区间 [S,E]，确认空屏时取第二读。等待终帧复用沿用原值。提交、重发和重绘均不刷新 S 或 E。
+1. `sampled_at_ms` 是判断新鲜度的采样起点 S。B 在 [Capture 启动](../../../internal/android/device.go#L752)时取 S，收齐该帧前台与窗口证据后取 E，二者只保留在内部候选中，不改变[原始 CapturedAt](../../../internal/android/device.go#L819)。C3 取决定结果的那次读取从 Go 发起到完整读回的区间 [S,E]，确认空屏时取第二读。等待终帧复用沿用原值。提交、重发和重绘均不刷新 S 或 E。
 2. `empty_at_ms` 是拒绝旧图的边界。每次新确认 empty 取该次 E，随后 present 或 unknown 仍带上最后边界。即使终端漏过 empty 那一拍，也能看到边界前移。未取得可信的单调时刻时只报 unknown，不用墙钟替代。
 
 **跨读到帧。** 引擎记住同代上报的最新源帧时刻 F。一次明确空屏只核销 F < S 的信号。若 F ≥ S（包括读取中和读完后才到的帧），即使跨拍迟报也保留一次待复核，空屏停表不能吞掉它。按 §5.1 的间隔等下一次 B 或 C3。明确 present 后按下方出画条件处理，明确 empty 且新 S > F 才能按旧帧去重并停表。unknown、失败或抢占保留待复核，恢复空闲后继续。仅保留最新一帧的时间，不积累事件队列。
@@ -167,9 +169,9 @@ B 只消费正式提交的那一帧，使用[原始窗口标志](../../internal/
 - GL 线程在成功消费源帧时记录该代次最新的序号与单调时刻。旋转、缓存重画、输出切换、重复同步都不能伪造新源帧。没有空屏历史时只要求本代次已成功消费。否则必须 F > 最后边界。若唯一帧落在 [S,E] 内，虽可触发复核，仍无法证明其像素新旧。复核为 present 后保持遮盖，等合格帧，3 秒仍无帧转可恢复的预览异常，不能永远留在“等待应用”。
 - 首次出画、恢复、重绑或从待命揭盖时，App 在实际揭盖前复验 `0 ≤ 当前时间 − sampled_at_ms < 2000` 且 S 不早于本次可见起点。超龄同序号只能保持遮盖，等待更新。连续可见的已出画窗口不因每两秒经过门限就重新遮盖。已确认 empty 且无新信号的连续待命也不反复进入准备态。
 - 首次绑定、换代、收到新空屏边界时，先给当前画布加盖。丢弃先前输出资格。给每次绑定独立标识，必要时在盖下换新 TextureView，禁止旧输出缓冲满足新一轮揭盖条件。只替换预览输出，原虚拟屏 Surface 和输入帧序号保持不变。重复的同一边界不重新绑定。
-- 当 present 与合格源帧都具备时，允许重画符合条件的缓存帧，静态应用无需再动一次。只在[当前输出成功交换](../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayRenderer.java#L459)且对应 TextureView 实际更新后揭盖。两个信号用同一输出标识和帧资格配对，先后均可。只在等待揭盖时发一次通知，不逐帧向主线程投递。旧纹理的迟到回调一律丢弃。正常连续出画沿用原有限帧。
-- 回空时清除当前会话此前的 [HUD 环](../../internal/engine/preview_hud.go#L35)，App 同一轮先清活动轨迹再处理新快照，保留[同实例去重记录](../../android-control/app/src/main/java/com/mobileuse/vnext/PreviewHudTracker.java#L146)。同一代次若错过 empty 那一拍，也按边界变化清空。遮盖下不积攒随后重播的旧轨迹。
-- 本地 STOP、命令代次失效或显示消失时同步取消揭盖资格和所有动画，不等帧或网络。预览收起时移除输出监听，停动画。重新进入先核对 §5.1 的新鲜度。监控层始终不改 [视觉采样](../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayRenderer.java#L396)。
+- 当 present 与合格源帧都具备时，允许重画符合条件的缓存帧，静态应用无需再动一次。只在[当前输出成功交换](../../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayRenderer.java#L459)且对应 TextureView 实际更新后揭盖。两个信号用同一输出标识和帧资格配对，先后均可。只在等待揭盖时发一次通知，不逐帧向主线程投递。旧纹理的迟到回调一律丢弃。正常连续出画沿用原有限帧。
+- 回空时清除当前会话此前的 [HUD 环](../../../internal/engine/preview_hud.go#L35)，App 同一轮先清活动轨迹再处理新快照，保留[同实例去重记录](../../../android-control/app/src/main/java/com/mobileuse/vnext/PreviewHudTracker.java#L146)。同一代次若错过 empty 那一拍，也按边界变化清空。遮盖下不积攒随后重播的旧轨迹。
+- 本地 STOP、命令代次失效或显示消失时同步取消揭盖资格和所有动画，不等帧或网络。预览收起时移除输出监听，停动画。重新进入先核对 §5.1 的新鲜度。监控层始终不改 [视觉采样](../../../android-control/app/src/main/java/com/mobileuse/vnext/VirtualDisplayRenderer.java#L396)。
 
 ## 6. 实现方案
 
@@ -177,7 +179,7 @@ B 只消费正式提交的那一帧，使用[原始窗口标志](../../internal/
 
 | 文件（Java 类相对 §1.2 的目录） | 改动 |
 | --- | --- |
-| `internal/protocol/{requests,responses}.go`、`internal/httpapi` 相关用例 | [双阶段严格解码](../../internal/protocol/requests.go#L1642)和[手写响应编码](../../internal/protocol/responses.go#L1944)同步增加 §6.5 的字段及反例 |
+| `internal/protocol/{requests,responses}.go`、`internal/httpapi` 相关用例 | [双阶段严格解码](../../../internal/protocol/requests.go#L1642)和[手写响应编码](../../../internal/protocol/responses.go#L1944)同步增加 §6.5 的字段及反例 |
 | `internal/engine/{capture,control,engine,preview_hud}.go`，新增 `preview_content.go` | B 提交、专用快照、低频定时与取消、同拍 HUD 清理 |
 | `internal/engine/{operations,app,snap,read_queue,cleanup,retirement,device_connection}.go` | 公共抢占钩子覆盖 §5.1 的取位、预留、清理、失联及交接，相关测试覆盖每个入口 |
 | `internal/device`、`internal/android/{device,rpc,boottime_*,preview_foreground}.go` | 只读能力、内部采样区间、共享单调时间、专属短连接、取消和代次校验，Windows 测试注入时钟 |
@@ -191,7 +193,7 @@ B 只消费正式提交的那一帧，使用[原始窗口标志](../../internal/
 | 值 | 依据与约束 |
 | --- | --- |
 | 2 秒基础周期，120 ms 确认间隔，每读 150 ms，整轮 420 ms | 为 3 秒目标留出同步与绘制余量。第二读只用剩余时间。全部为内部上限，无请求参数。租期或撤权先到则提前结束 |
-| 可见报告 1 秒，已激活准备提示 3 秒 | 允许短时同步波动。仅管预览，不缩短[现有 6 秒控制新鲜度](../../android-control/app/src/main/java/com/mobileuse/vnext/ControlState.java#L12) |
+| 可见报告 1 秒，已激活准备提示 3 秒 | 允许短时同步波动。仅管预览，不缩短[现有 6 秒控制新鲜度](../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlState.java#L12) |
 | 一个在途、无积压、无轮内补发 | 隔离常规操作，避免探测拖尾叠加。未进入探测的同步只做有限内存检查 |
 | 2.5 秒呼吸、180 ms 淡出 | 采用用户认可的设计。关闭系统动画时直接切换 |
 
@@ -222,8 +224,8 @@ B 只消费正式提交的那一帧，使用[原始窗口标志](../../internal/
 
 - 请求：`preview_visible_since_ms` 为当前连续可见期起点，可见且有虚拟屏描述时每拍发送，缺省按不可见。`preview_frame_ms` 为同代最近一次成功消费的源帧时间，仅在携带可见起点且已有帧时发送，可早于本次可见期。缺省表示没有新帧证据。两者均为正 int64。错型、显式 null、重复、错拼、大小写变体或缺少配对起点与虚拟屏描述时拒绝该请求。未来时刻、过时代次不得唤醒探测。首次创建尚未有匹配显示的拍不启动 C3。
 - 响应：仅对匹配当前有效虚拟屏、可见且未撤权的请求返回顶层 `preview_content`，其余省略。对象六键均必填，拒绝未知键、错型、null、非法枚举。显示 ID 为正 int32，代次为当前创建 UUID。`seq` 为同一显示代次内从 1 起的正 int64，每次接纳新事实递增，重复传输原样返回。`state` 仅 `unknown|empty|present`。`sampled_at_ms`、`empty_at_ms` 为非负 int64，前者为 0 只能是 unknown，后者为 0 仅表示未确认过空屏。初始快照为 unknown、序号 1、两个时间均为 0。empty 要求 0 < S ≤ E。时间均为同机开机后单调毫秒，拒绝小数和溢出，未来时刻禁止揭盖。
-- App 先验[发送时的命令代次](../../android-control/app/src/main/java/com/mobileuse/vnext/ControlService.java#L825)、服务实例、显示 ID、代次、可见生命周期和当前控制新鲜度。与 [HUD 相同](../../android-control/app/src/main/java/com/mobileuse/vnext/ControlService.java#L1125)，相同 `control.revision` 可接纳更高预览序号，较低 revision、较旧序号或倒退边界不能更新画面。相同序号只可重用完全一致的状态。失配、换实例握手或应有却缺失时不给揭盖资格。不得因该字段变化单独推进 `control.revision`。
-- 私有 u2 读见 §5.2。无新增对外端口或工具。`/api/*` 业务字段、MCP 工具数、说明、Schema、指纹与文本格式不变。遵照[发布规则](../../docs/release.md#L30)，拟从[唯一版本源](../../release/versions.json)的 `0.92.0 / 67 / 98` 升为 `0.93.0 / 68 / 99`。普通契约精确匹配，旧版普通请求按原规则拒绝，独立 `/v1/control/stop` 继续跨版本生效。
+- App 先验[发送时的命令代次](../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlService.java#L825)、服务实例、显示 ID、代次、可见生命周期和当前控制新鲜度。与 [HUD 相同](../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlService.java#L1125)，相同 `control.revision` 可接纳更高预览序号，较低 revision、较旧序号或倒退边界不能更新画面。相同序号只可重用完全一致的状态。失配、换实例握手或应有却缺失时不给揭盖资格。不得因该字段变化单独推进 `control.revision`。
+- 私有 u2 读见 §5.2。无新增对外端口或工具。`/api/*` 业务字段、MCP 工具数、说明、Schema、指纹与文本格式不变。遵照[发布规则](../../../docs/release.md#L30)，拟从[唯一版本源](../../../release/versions.json)的 `0.92.0 / 67 / 98` 升为 `0.93.0 / 68 / 99`。普通契约精确匹配，旧版普通请求按原规则拒绝，独立 `/v1/control/stop` 继续跨版本生效。
 - 实施时同步 `docs/control-protocol.md`、`interface.md`、`architecture.md`、`phone-operations.md`、`quickstart.md`、`runbook.md`、`release.md`，并逐一核对 `client.md`、`integration.md`、`benchmark.md`、`mcp.md`、`maintenance-evidence.md` 的现行版本和示例。仅改实际受影响处，历史记录不批量替换。调用方仍按真实空屏理解 `fg=none`。
 
 ## 7. 预期效果与能力边界
@@ -246,7 +248,7 @@ B 只消费正式提交的那一帧，使用[原始窗口标志](../../internal/
 
 - B 在已有提交上增加常数次内存判断。C3 不增加主动作链、首观察或后观察的设备读数，不在绘制路径读回像素。仍有极短锁竞争、控制报文增量及 Android 系统服务的资源竞争，不能承诺物理开销为零。
 - 连续可见、无新操作且始终有应用时，2 秒周期约 30 次读取/分钟，30 分钟约 900 次。仅第一读为 none 才有第二读。每轮最多两次。静置空屏没有新源帧、收起、熄屏、停止或持续工作时，目标为零次新派发。可见性变化从引擎收到相应事实起生效，App 本地立即停止动画。
-- [历史 OnePlus 底层 activity 读取](implemented/device-call-latency-reduction-and-settle-anchor.md#L47)中位数 3.23 ms。[历史 Redmi 整次观察](../verification/display-scoped-hierarchy-sync-wake-and-binder-commands.md#L106)空屏 67.3 / 73.4 ms，设置页 169.9～302.4 ms。设备和口径不同，不能据此推算本方案延迟、CPU 或耗电。真实成本见实施后的 §8 记录。
+- [历史 OnePlus 底层 activity 读取](device-call-latency-reduction-and-settle-anchor.md#L47)中位数 3.23 ms。[历史 Redmi 整次观察](../../verification/display-scoped-hierarchy-sync-wake-and-binder-commands.md#L106)空屏 67.3 / 73.4 ms，设置页 169.9～302.4 ms。设备和口径不同，不能据此推算本方案延迟、CPU 或耗电。真实成本见实施后的 §8 记录。
 
 ## 8. 验证计划
 
@@ -270,7 +272,7 @@ B 只消费正式提交的那一帧，使用[原始窗口标志](../../internal/
 
 1. **同机基线。** 在变更前记录源码、已装版本、设备、模式、方向、亮度、动画设置、温度及预览窗口类型。用同一隔离靶、同一路由与相同操作序列记录现象、正常耗时和失败数。若已装版本不对应基线，先核对并明确实际对照版本，不进行卸载降级。需要自退场景时使用 `./scripts/build-probe.ps1 -Isolated` 的测试靶，单独核对测试包，不能混入正式交付。
 2. **核验与覆盖。** 从干净的实现提交执行 `./scripts/build-release.ps1`、`./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json`。核验源码、版本、签名、载荷、APK 哈希、大小及工具目录。比对设备包名和证书，再 `adb -s $serial install -r build/release/control.apk`，保留私有数据、配对和预览偏好。启动控制 App，核实手机 HTTP MCP、版本、原配对可用与安装后哈希。签名不符则停止部署并记录。
-3. **主机与独立通道。** 从同一提交运行 `./scripts/build-host-tools.ps1` 替换 Windows 的 `build/mcp-probe.exe`，再运行 `./scripts/build-host-tools.ps1 -VerifyOnly`。比对双清单的源码、共同契约和目录指纹。按[运行手册](../../docs/runbook.md#L46)核对设备和 `adb forward --list`，使用 `adb -s $serial forward --no-rebind` 分别转发本机可用端口到手机 `18880`、`18882`，复查归属。按 [AGENTS.md 第 26 条](../../AGENTS.md)取对应设备环境变量，用户级优先。私有配置仅存仓库外，用后删除。密钥不进命令行、日志或记录。缺失或核对后仍为 401 时请用户检查相应变量。
+3. **主机与独立通道。** 从同一提交运行 `./scripts/build-host-tools.ps1` 替换 Windows 的 `build/mcp-probe.exe`，再运行 `./scripts/build-host-tools.ps1 -VerifyOnly`。比对双清单的源码、共同契约和目录指纹。按[运行手册](../../../docs/runbook.md#L46)核对设备和 `adb forward --list`，使用 `adb -s $serial forward --no-rebind` 分别转发本机可用端口到手机 `18880`、`18882`，复查归属。按 [AGENTS.md 第 26 条](../../../AGENTS.md)取对应设备环境变量，用户级优先。私有配置仅存仓库外，用后删除。密钥不进命令行、日志或记录。缺失或核对后仍为 401 时请用户检查相应变量。
 
    ```powershell
    ./build/mcp-probe.exe -transport http-remote -config $privateConfig -manifest build/release/manifest.json -manifest build/host-tools-manifest.json -suite smoke -result-mode both
@@ -312,6 +314,32 @@ B 只消费正式提交的那一帧，使用[原始窗口标志](../../internal/
 5. 代码与文档收敛后，由主代理集中执行 `./scripts/test-nonengine.ps1`、`./scripts/test-engine.ps1` 和相关 `./android-control/test.ps1`。先提交实现，注明分诊、取舍及文档审计结论，提案保持“提案，未实现”。
 6. 按 §8.2 从该提交核验清单、覆盖安装含 HTTP MCP 的手机单 APK、替换并核验 Windows 探针、双端口独立验证和最小实机闭环。依赖 Agent 配置与重连由用户处理。把可用结果、依赖方边界和缺口分别记实。
 7. 实现提交落盘后单独归档。移动本文件及同名设计图目录至 `maintenance/proposals/implemented/`，重写并校验相对链接。归档头补实现 hash 和验证链接，补 §11.1 落点与 §11.2 差异、原因和审阅取舍。若有缺口标为部分实现，按实际验证变化决定是否更新维护状态。归档另交一次提交。
+
+---
+
+## 11. 实现结果
+
+### 11.1 已落地
+
+| 提案条目 | 落点 |
+| --- | --- |
+| §4、§5、§6 | `bbb9493143e55536fb9392ac79b98a87f5c9d49a`。全屏和小窗共用原生待命层，控制同步携带可见期、帧时间和独立状态快照。引擎从提交观察取得 B 证据，C3 用可抢占定时器和独立的 u2 前台短读。见[协议](../../../docs/control-protocol.md#预览画布的内容状态)和[架构](../../../docs/architecture.md) |
+| §4 画布与动作 | [PreviewStandbyView.java](../../../android-control/app/src/main/java/com/mobileuse/vnext/PreviewStandbyView.java) 的 `show` 与 [PreviewContentTracker.java](../../../android-control/app/src/main/java/com/mobileuse/vnext/PreviewContentTracker.java) 的 `accept`、`stage` 共用两端的状态、动效及清轨迹判据 |
+| §5.1 前台证据与抢占 | [device.go](../../../internal/android/device.go) 的 `capture` 保留采样区间。[preview_content.go](../../../internal/engine/preview_content.go) 的 `previewObservation`、`commitPreviewObservationLocked`、`schedulePreviewLocked`、`preemptPreviewLocked`、`ownsPreviewLocked` 负责提交、调度、抢占与提交前复查 |
+| §5.2 私有读 | [preview_foreground.go](../../../internal/android/preview_foreground.go) 的 `PreviewForeground` 与 [ShizukuU2Http.java](../../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/ShizukuU2Http.java) 的 `accept` 隔离短连接和配额。[PreviewForegroundReader.java](../../../android-control/app/src/main/java/com/mobileuse/vnext/shizuku/PreviewForegroundReader.java) 的 `read`、`drain` 只收固定查询 |
+| §5.3 静态首帧 | `60c1b5ea88df57e27dc524cb2fdedecdf30c259d`。首次正式包实测发现唯一更新回调可能早于纹理时间戳。[PreviewCanvas.java](../../../android-control/app/src/main/java/com/mobileuse/vnext/PreviewCanvas.java) 的 `onSurfaceTextureUpdated` 与 `refresh` 保留同一输出的回调证据，在下一显示帧与既有同步中复核。过期输出、缺更新、缺交换或未超过空屏边界都不揭盖 |
+| §6.5 控制同步 | [requests.go](../../../internal/protocol/requests.go) 的 `DecodeAppSync` 和 [responses.go](../../../internal/protocol/responses.go) 中 `AppSyncResponse.MarshalJSONTo` 配合 [ControlService.java](../../../android-control/app/src/main/java/com/mobileuse/vnext/ControlService.java) 的 `sendSync` 和 `acceptSync`。同一控制 revision 可更新预览 |
+| §8 交付 | 最后一次实现提交构建 `0.93.0 / 68 / 99`，OnePlus PKR110 保数据覆盖安装。Windows 探针已替换，双清单核验、独立 HTTP MCP、两种画布各 3 次定时自退、正常操作对照和隔离抢占验证见[实测记录](../../verification/virtual-preview-standby.md) |
+
+### 11.2 与提案不同或未执行
+
+| 项 | 结论与理由 |
+| --- | --- |
+| 提案与独立审查 | 采纳首轮提案审阅意见。序号无法证明新鲜度，故区分可见期、采样起点和最后空屏边界。连续调用会压制探测，故另证真实重叠和 8 路并发。实现审查指出无星号厂商可见任务可能误报空屏、连续空屏可能反复淡入，均已修复并补反例。文审指出接口摘要漏字段，补齐后独立复检 clean |
+| 文件划分 | 复用既有 HUD 环、退休撤权路径、传输端点、单调时钟和 Host 的清槽入口，未重复修改相应文件。图标用原生矢量绘制，便于单独驱动光标。旧纹理由 GL 线程异步释放，避免切窗和停止等待驱动 |
+| 动效与读取资源 | 保持 2.5 秒周期，仅光标按 125 ms 步进。初版随高刷新率重绘的 CPU 成本过高。活动列表除 8 MiB 总限外再限单行 64 KiB、目标屏 4096 个任务，超限按未知处理，防止异常数据放大解析成本 |
+| 实机差异与边界 | 此机旧包回空见黑框，未稳定复现旧图残留。以帧边界反向对照和实机重开核实。首次空屏采集偶见约 5 秒，关闭预览后也可见。按既定 3 秒规则显示短暂异常，随后恢复。无可靠功耗数据，不据此判断续航。未替用户切换依赖 Agent |
+| 验证范围 | 全套测试在首次提交前集中执行。末次修正仅动 Java 输出判定及其 JVM 回归，针对该路径补测并重建双端、重验正式包。受控延迟与计数仅在隔离副本，未进正式构建 |
 
 ---
 
