@@ -11,7 +11,7 @@ import java.util.Set;
 public final class MessageBannerLogicTest {
     public static void main(String[] args) {
         MessageList list = new MessageList();
-        MessageList.Item item = new MessageList.Item("M1", 1, "A\nB", "", false, "");
+        MessageList.Item item = new MessageList.Item("M1", 1, "Title", "A\nB", "", false, "");
         Map<String, MessageList.Item> pending = new LinkedHashMap<>();
         Set<String> acks = new HashSet<>();
         List<String> banners = new ArrayList<>();

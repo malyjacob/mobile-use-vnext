@@ -58,6 +58,16 @@ final class UpdateJson {
         return fields.get(key) == null ? null : text(key);
     }
 
+    boolean has(String key) {
+        return fields.containsKey(key);
+    }
+
+    boolean bool(String key) throws UpdateFailure {
+        Object item = fields.get(key);
+        require(item instanceof Boolean);
+        return (Boolean) item;
+    }
+
     void requireFalse(String key) throws UpdateFailure {
         require(Boolean.FALSE.equals(fields.get(key)));
     }

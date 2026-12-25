@@ -1,4 +1,4 @@
-# 控制 App 的测试入口：纯 JVM 单测 + 前端 tsc/Vitest。
+﻿# 控制 App 的测试入口：纯 JVM 单测 + 前端 tsc/Vitest。
 # 加 -SkipWeb 只运行纯 JVM 测试。
 param(
     [string]$JdkRoot = 'D:/Android/Jdk/17',
@@ -12,6 +12,7 @@ $javac = Join-Path $JdkRoot 'bin/javac.exe'
 $java = Join-Path $JdkRoot 'bin/java.exe'
 $gateSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/DisplayAttemptGate.java'
 $messageListSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/MessageList.java'
+$messageStoreCodecSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/MessageStoreCodec.java'
 $webAssetPathSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/WebAssetPath.java'
 $themeLogicSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/ThemeLogic.java'
 $overlayPaletteSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/OverlayPalette.java'
@@ -52,6 +53,7 @@ $selfDeployRecoverySource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobil
 $logBundleExporterSource = Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/LogBundleExporter.java'
 $gateTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/control/DisplayAttemptGateTest.java'
 $messageListTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/MessageListTest.java'
+$messageStoreCodecTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/MessageStoreCodecTest.java'
 $webAssetPathTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/WebAssetPathTest.java'
 $themeLogicTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/ThemeLogicTest.java'
 $overlayPaletteTest = Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/OverlayPaletteTest.java'
@@ -107,6 +109,7 @@ $updates = @('UpdateFailure', 'UpdateRelease', 'UpdateJson', 'UpdateTransfer',
 $sources = @(
     $gateSource,
     $messageListSource,
+    $messageStoreCodecSource,
     (Join-Path $PSScriptRoot 'app/src/main/java/com/mobileuse/vnext/MessageBannerLogic.java'),
     $webAssetPathSource,
     $themeLogicSource,
@@ -154,6 +157,7 @@ $sources = @(
 $tests = @(
     $gateTest,
     $messageListTest,
+    $messageStoreCodecTest,
     (Join-Path $PSScriptRoot 'tests/com/mobileuse/vnext/MessageBannerLogicTest.java'),
     $webAssetPathTest,
     $themeLogicTest,
@@ -232,6 +236,11 @@ if ($LASTEXITCODE -ne 0) { throw 'MessageBannerLogicTest failed' }
 & $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.MessageListTest
 if ($LASTEXITCODE -ne 0) {
     throw "MessageListTest failed with exit code $LASTEXITCODE"
+}
+
+& $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.MessageStoreCodecTest
+if ($LASTEXITCODE -ne 0) {
+    throw "MessageStoreCodecTest failed with exit code $LASTEXITCODE"
 }
 
 & $java "-Djava.io.tmpdir=$testDirectory" -cp $classesDirectory com.mobileuse.vnext.WebAssetPathTest

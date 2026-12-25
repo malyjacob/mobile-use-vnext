@@ -15,26 +15,30 @@ import java.util.Set;
 final class MessageList {
     static final int MAX_ITEMS = 256;
     static final int MAX_TEXT_BYTES = 1 << 20;
+    static final int MAX_TITLE_CODE_POINTS = 128;
 
     static final class Item {
         final String id;
         final long seq;
-        final String text;
+        final String title;
+        final String message;
         final String createdAt;
         final boolean read;
         final String receivedAt;
 
-        Item(String id, long seq, String text, String createdAt, boolean read, String receivedAt) {
+        Item(String id, long seq, String title, String message, String createdAt, boolean read,
+                String receivedAt) {
             this.id = id;
             this.seq = seq;
-            this.text = text;
+            this.title = title == null ? "" : title;
+            this.message = message;
             this.createdAt = createdAt;
             this.read = read;
             this.receivedAt = receivedAt;
         }
 
         Item asRead() {
-            return read ? this : new Item(id, seq, text, createdAt, true, receivedAt);
+            return read ? this : new Item(id, seq, title, message, createdAt, true, receivedAt);
         }
     }
 
@@ -67,13 +71,13 @@ final class MessageList {
         }
         for (Item item : delivered) {
             if (item == null || item.id == null || item.id.isEmpty()
-                    || item.text == null || item.text.isEmpty() || item.seq <= 0) {
+                    || item.message == null || item.message.isEmpty() || item.seq <= 0) {
                 continue;
             }
             if (ids.contains(item.id)) {
                 continue;
             }
-            if (utf8Length(item.text) > MAX_TEXT_BYTES) {
+            if (itemBytes(item) > MAX_TEXT_BYTES) {
                 // 保存单条就会突破总量预算；不能靠淘汰其他消息腾出空间。
                 continue;
             }
@@ -150,6 +154,11 @@ final class MessageList {
         return changed;
     }
 
+    static String displayTitle(String title, String fallback) {
+        String normalized = oneLineSnippet(title, MAX_TITLE_CODE_POINTS);
+        return normalized.isEmpty() ? fallback : normalized;
+    }
+
     /** 单行摘要：换行/制表折叠为空格并按 Unicode 码点截断。 */
     static String oneLineSnippet(String text, int maxCodePoints) {
         if (text == null || maxCodePoints <= 0) {
@@ -180,7 +189,7 @@ final class MessageList {
 
     private void add(Item item) {
         items.add(item);
-        textBytes += utf8Length(item.text);
+        textBytes += itemBytes(item);
     }
 
     private void replace(Item current, Item replacement) {
@@ -198,11 +207,15 @@ final class MessageList {
         while (items.size() > MAX_ITEMS || textBytes > MAX_TEXT_BYTES) {
             Item removed = items.remove(0);
             ids.remove(removed.id);
-            textBytes -= utf8Length(removed.text);
+            textBytes -= itemBytes(removed);
         }
     }
 
-    private static int utf8Length(String text) {
-        return text.getBytes(StandardCharsets.UTF_8).length;
+    static int itemBytes(Item item) {
+        return utf8Length(item.title) + utf8Length(item.message);
+    }
+
+    static int utf8Length(String text) {
+        return text == null || text.isEmpty() ? 0 : text.getBytes(StandardCharsets.UTF_8).length;
     }
 }

@@ -1671,7 +1671,7 @@ func TestDecodeResultTextAppBlocks(t *testing.T) {
 // media.
 func TestDecodeResultTextNotifySessionAndImages(t *testing.T) {
 	notify := "result v4 ok\n" +
-		"notify id=msg_1 saved=true state=pending\n" +
+		"notify id=msg_1 saved=true state=queued\n" +
 		"notify.error delivery_unavailable \"控制端未连接\"\n" +
 		"notify.error.details={\"retryable\":true}\n" +
 		"end result\n"
@@ -1680,7 +1680,7 @@ func TestDecodeResultTextNotifySessionAndImages(t *testing.T) {
 		t.Fatalf("notify rejected: %s %v", failure.reason, failure.fields)
 	}
 	if decoded.view.MessageID != "msg_1" || decoded.view.Saved == nil || !*decoded.view.Saved ||
-		decoded.view.Notification == nil || decoded.view.Notification.State != "pending" ||
+		decoded.view.Notification == nil || decoded.view.Notification.State != "queued" ||
 		decoded.view.Notification.Error == nil ||
 		decoded.view.Notification.Error.Code != "delivery_unavailable" {
 		t.Fatalf("notify projection = %+v", decoded.view.Notification)

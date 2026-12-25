@@ -82,7 +82,7 @@ func syncWithAcks(t *testing.T, eng *Engine, acks []string) *protocol.AppSyncRes
 func TestSyncDeliversSavedMessagesOldestFirst(t *testing.T) {
 	eng := newMessageEngine(t, nil)
 	for i := 0; i < 10; i++ {
-		if _, apiErr := eng.Notify("agent", "", &protocol.NotifyRequest{Text: "消息"}); apiErr != nil {
+		if _, apiErr := eng.Notify("agent", "", &protocol.NotifyRequest{Title: "标题", Message: "消息"}); apiErr != nil {
 			t.Fatalf("notify %d rejected: %v", i, apiErr)
 		}
 	}
@@ -94,7 +94,7 @@ func TestSyncDeliversSavedMessagesOldestFirst(t *testing.T) {
 		response.Messages[len(response.Messages)-1].ID != "M8" {
 		t.Fatalf("unexpected delivery order: %+v", response.Messages)
 	}
-	if response.Messages[0].CreatedAt == "" || response.Messages[0].Text != "消息" {
+	if response.Messages[0].CreatedAt == "" || response.Messages[0].Title != "标题" || response.Messages[0].Message != "消息" {
 		t.Fatalf("message projection: %+v", response.Messages[0])
 	}
 	// Delivery is not acknowledgement: the same unconfirmed items are resent.
@@ -107,7 +107,7 @@ func TestSyncDeliversSavedMessagesOldestFirst(t *testing.T) {
 func TestSyncAcksReleaseMessagesAndIgnoreUnknown(t *testing.T) {
 	eng := newMessageEngine(t, nil)
 	for i := 0; i < 3; i++ {
-		if _, apiErr := eng.Notify("agent", "", &protocol.NotifyRequest{Text: "消息"}); apiErr != nil {
+		if _, apiErr := eng.Notify("agent", "", &protocol.NotifyRequest{Title: "标题", Message: "消息"}); apiErr != nil {
 			t.Fatalf("notify %d rejected: %v", i, apiErr)
 		}
 	}
@@ -151,16 +151,17 @@ func TestSyncRejectsMalformedMessageAcks(t *testing.T) {
 
 func TestSyncDeliveryStaysWithinByteBudget(t *testing.T) {
 	eng := newMessageEngine(t, nil)
+	title := strings.Repeat("标", protocol.MaxNotifyTitleRunes)
 	large := strings.Repeat("字", protocol.MaxTextRunes)
 	for i := 0; i < 4; i++ {
-		if _, apiErr := eng.Notify("agent", "", &protocol.NotifyRequest{Text: large}); apiErr != nil {
+		if _, apiErr := eng.Notify("agent", "", &protocol.NotifyRequest{Title: title, Message: large}); apiErr != nil {
 			t.Fatalf("large notify %d rejected: %v", i, apiErr)
 		}
 	}
 	response := syncWithAcks(t, eng, nil)
 	total := 0
 	for _, message := range response.Messages {
-		total += len(message.Text)
+		total += len(message.Title) + len(message.Message)
 	}
 	if total > messageDeliveryMaxBytes || len(response.Messages) != 2 {
 		t.Fatalf("delivery budget: items=%d bytes=%d", len(response.Messages), total)
@@ -171,7 +172,7 @@ func TestMessagesSurviveRestartAndPersistAcks(t *testing.T) {
 	store := &fakeMessageStore{}
 	first := newMessageEngine(t, store)
 	for i := 0; i < 2; i++ {
-		if _, apiErr := first.Notify("agent", "", &protocol.NotifyRequest{Text: "消息"}); apiErr != nil {
+		if _, apiErr := first.Notify("agent", "", &protocol.NotifyRequest{Title: "标题", Message: "消息"}); apiErr != nil {
 			t.Fatalf("notify %d rejected: %v", i, apiErr)
 		}
 	}
@@ -184,7 +185,7 @@ func TestMessagesSurviveRestartAndPersistAcks(t *testing.T) {
 		t.Fatalf("restart must keep only unacknowledged messages: %+v", response.Messages)
 	}
 	// The next message gets a fresh id even after a restart.
-	if _, apiErr := second.Notify("agent", "", &protocol.NotifyRequest{Text: "新消息"}); apiErr != nil {
+	if _, apiErr := second.Notify("agent", "", &protocol.NotifyRequest{Title: "新标题", Message: "新消息"}); apiErr != nil {
 		t.Fatalf("post-restart notify rejected: %v", apiErr)
 	}
 	third := newMessageEngine(t, store)
@@ -203,7 +204,7 @@ func TestMessageStoreFailureKeepsRuntimeDelivery(t *testing.T) {
 	if eng.messageStore != nil {
 		t.Fatalf("an unreadable message file must disable overwriting it")
 	}
-	first, apiErr := eng.Notify("agent", "", &protocol.NotifyRequest{Text: "消息"})
+	first, apiErr := eng.Notify("agent", "", &protocol.NotifyRequest{Title: "标题", Message: "消息"})
 	if apiErr != nil {
 		t.Fatalf("notify must still work in memory: %v", apiErr)
 	}
@@ -218,7 +219,7 @@ func TestMessageStoreFailureKeepsRuntimeDelivery(t *testing.T) {
 
 	missing := newMessageEngine(t, &fakeMessageStore{})
 	missing.loadMessages()
-	first, apiErr = missing.Notify("agent", "", &protocol.NotifyRequest{Text: "消息"})
+	first, apiErr = missing.Notify("agent", "", &protocol.NotifyRequest{Title: "标题", Message: "消息"})
 	if apiErr != nil {
 		t.Fatalf("notify with a missing message file: %v", apiErr)
 	}
@@ -228,7 +229,7 @@ func TestMessageStoreFailureKeepsRuntimeDelivery(t *testing.T) {
 
 	saveFailing := &fakeMessageStore{saveErr: errors.New("disk full")}
 	failing := newMessageEngine(t, saveFailing)
-	if _, apiErr := failing.Notify("agent", "", &protocol.NotifyRequest{Text: "消息"}); apiErr != nil {
+	if _, apiErr := failing.Notify("agent", "", &protocol.NotifyRequest{Title: "标题", Message: "消息"}); apiErr != nil {
 		t.Fatalf("notify must not fail on a message store error: %v", apiErr)
 	}
 	if response := syncWithAcks(t, failing, nil); len(response.Messages) != 1 {
@@ -246,21 +247,46 @@ func TestMessageTextNeverReachesLogs(t *testing.T) {
 		defer cancel()
 		eng.Shutdown(ctx)
 	})
+	secretTitle := "敏感标题-只允许出现在同步响应"
 	secret := "敏感消息-只允许出现在同步响应"
-	if _, apiErr := eng.Notify("agent", "", &protocol.NotifyRequest{Text: secret}); apiErr != nil {
+	if _, apiErr := eng.Notify("agent", "", &protocol.NotifyRequest{Title: secretTitle, Message: secret}); apiErr != nil {
 		t.Fatalf("notify rejected: %v", apiErr)
 	}
 	response := syncWithAcks(t, eng, nil)
-	if len(response.Messages) != 1 || response.Messages[0].Text != secret {
-		t.Fatalf("sync delivery lost the message body")
+	if len(response.Messages) != 1 || response.Messages[0].Title != secretTitle || response.Messages[0].Message != secret {
+		t.Fatalf("sync delivery lost the message title or body")
 	}
 	syncWithAcks(t, eng, []string{"M1"})
 	logger.Close()
 	logged := out.String()
-	if strings.Contains(logged, secret) || strings.Contains(logged, "敏感消息") {
-		t.Fatalf("log leaked the message text")
+	if strings.Contains(logged, secretTitle) || strings.Contains(logged, "敏感标题") ||
+		strings.Contains(logged, secret) || strings.Contains(logged, "敏感消息") {
+		t.Fatalf("log leaked the message title or text")
 	}
 	if findEngineEvent(parseEngineEvents(t, logged), "notify.saved", nil) == nil {
 		t.Fatalf("bounded notify event missing")
+	}
+}
+
+func TestValidateMessageBoxLegacyAndTitleBounds(t *testing.T) {
+	now := time.Now()
+	validLegacy := &MessageBox{
+		Format: MessageFormat, Version: MessageVersion, NextSeq: 1,
+		Messages: []StoredMessage{{ID: "M1", Seq: 1, Title: "", Message: "   ", CreatedAt: now}},
+	}
+	if msgs, bytes, _, ok := validateMessageBox(validLegacy); !ok || len(msgs) != 1 || bytes != 3 {
+		t.Fatalf("migrated v1 legacy message rejected: ok=%v len=%d bytes=%d", ok, len(msgs), bytes)
+	}
+	for name, box := range map[string]*MessageBox{
+		"unmigrated-v1-version": {Format: MessageFormat, Version: LegacyMessageVersion, NextSeq: 1,
+			Messages: []StoredMessage{{ID: "M1", Seq: 1, Title: "", Message: "ok", CreatedAt: now}}},
+		"whitespace-only-title": {Format: MessageFormat, Version: MessageVersion, NextSeq: 1,
+			Messages: []StoredMessage{{ID: "M1", Seq: 1, Title: "   ", Message: "ok", CreatedAt: now}}},
+		"overlong-title": {Format: MessageFormat, Version: MessageVersion, NextSeq: 1,
+			Messages: []StoredMessage{{ID: "M1", Seq: 1, Title: strings.Repeat("t", protocol.MaxNotifyTitleRunes+1), Message: "ok", CreatedAt: now}}},
+	} {
+		if _, _, _, ok := validateMessageBox(box); ok {
+			t.Fatalf("%s was unexpectedly accepted", name)
+		}
 	}
 }

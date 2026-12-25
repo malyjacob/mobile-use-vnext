@@ -65,7 +65,7 @@ func TestMobileUseSkillSync(t *testing.T) {
 		t.Error(missing)
 	}
 	checkSkillExamples(t, content)
-	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(content))); got != "e8a70746a74fdc2bea249dc89a04416074374f3b9f4dc550a8b8b150b470cf74" {
+	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(content))); got != "8cee35bedc79f62b7d016bc0839a6b6bc8e9915f00560494752b625128b46092" {
 		t.Errorf("skill digest %s", got)
 	}
 
@@ -146,7 +146,7 @@ func skillOmissions(content string) []string {
 		},
 		{
 			"keepalive", "can shorten", "restore_foreground=true", "Verify the move", "following chat",
-			"proactively send one", "`pending` means saved and queued only", "Do not resend",
+			"proactively send one", "`queued` means saved and queued only", "Do not resend or poll `status`",
 			"cannot show progress on the primary display", "only if more automation is needed", "refresh with `observe`",
 		},
 		{
@@ -176,7 +176,7 @@ func TestMobileUseSkillCounterexamples(t *testing.T) {
 	}
 	for _, tc := range []struct{ before, after string }{
 		{"Refresh with `observe`.", "Use the old ref."},
-		{"`pending` means saved and queued only", "`pending` means delivered"},
+		{"`queued` means saved and queued only", "`queued` means delivered"},
 		{"`submit_ref` requires explicit `auto_submit=true`", "`submit_ref` is always allowed"},
 	} {
 		changed := strings.Replace(content, tc.before, tc.after, 1)

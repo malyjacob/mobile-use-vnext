@@ -347,7 +347,7 @@ var descriptionDecisions = map[string][]string{
 		"list(reference, scope?, app?)", "open(reference, target.app)", "open_refused_primary_foreground", "claim(reference, target)",
 		"handoff(reference, target, restore_foreground?)", "close(reference, target, allow_borrowed?)", "kill(reference, target, allow_stop_playback?)",
 		"owned windows", "borrowed", "best effort", "entire package even by task_id", "explicit authorization"},
-	"notify":   {"one-way", "following chat", "Alert once", "saved=true with state=pending confirms queuing only", "Do not resend", "Never request credentials"},
+	"notify":   {"one-way", "following chat", "Alert once", "Supply both title and message", "saved=true with state=queued confirms queuing only", "Do not resend or poll status", "Never request credentials"},
 	"shell":    {"am start", "act", "virtual display", "timeout_s", "exit_code", "truncation", "shell_pending", "observe"},
 	"diagnose": {"schedule", "8 recent", "truncated", "coverage=record_unavailable", "status", "user help"},
 	"watch":    {"once admitted", "attach watch to act", "skip watch", "offsets", "dropped frames", "leaves O unchanged", "no tree", "Replay and status(P) omit the image"},

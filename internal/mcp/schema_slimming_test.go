@@ -21,7 +21,7 @@ var workflowSchemaBaseline = map[string]string{
 	"keepalive": "35889d08c9493a83a50cb44c2848d1198f69ec0ae2b1233fc3c8cfb97b1b0970",
 	"end":       "e52c67a84a90a1c59f0518503733e6848e9564e05b5eaac53ccfa3b10f938e6e",
 	"app":       "9aad18147bb1d502337cd4fdc7c28e9ee1ee80de1cb187c539d911e042128c78",
-	"notify":    "8f9fb8deaf1f1f5b1934ed004c70977c7841d17a659d667231a394dcfb17a463",
+	"notify":    "bcadc55747f883878e414e82bcc4476225992141430f94d883dc5025c3ad8fe6",
 	"shell":     "2573bf6398d116e46b6f5946c8f169dd051babf617e243fbdf77ff55d8cd6c46",
 	"diagnose":  "fc1c211f28264125975b57d4dce3a063636e2b6bc39ad4a5df96a9c5dff5e993",
 	"watch":     "143f95a3ca54c0d073e2ff0cce10ca33f699ba94ea2d5af946446e5377c4fabd",
@@ -79,7 +79,7 @@ func TestDiscoverySchemaStructureBaseline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const baseline = "3d8b8c5dfc4dcfdb4734921bd8f5fc7cffe8b2ebfc5d880beb17d895f9b7ebaa"
+	const baseline = "790225d16ce8ce9279ef504c2f0beaf7454b762f3ca3a8c266124e395fbec4b5"
 	if got := fmt.Sprintf("%x", sha256.Sum256(wire)); got != baseline {
 		t.Fatalf("catalog structure digest = %s, want %s", got, baseline)
 	}

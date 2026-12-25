@@ -32,7 +32,7 @@ var routeAdmissionBase = []struct {
 	{"inspect", "reference", map[string]any{"reference": "O1"}},
 	{"keepalive", "reference", map[string]any{"reference": "O1"}},
 	{"diagnose", "", map[string]any{}},
-	{"notify", "text", map[string]any{"text": "message"}},
+	{"notify", "title", map[string]any{"title": "heading", "message": "message"}},
 	{"app", "kind", map[string]any{"kind": "find"}},
 	{"shell", "reference", map[string]any{"reference": "O1", "command": "echo hi"}},
 }

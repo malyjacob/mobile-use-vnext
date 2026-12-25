@@ -4,6 +4,7 @@ import (
 	"context"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -15,8 +16,9 @@ import (
 // the recovery ledger and holds no execution authority: a message store
 // failure never changes STOP, cleanup or admission.
 const (
-	MessageFormat  = "mobile-use-vnext-messages"
-	MessageVersion = 1
+	MessageFormat        = "mobile-use-vnext-messages"
+	MessageVersion       = 2
+	LegacyMessageVersion = 1
 
 	maxStoredMessages     = 256
 	maxStoredMessageBytes = 1 << 20
@@ -29,12 +31,13 @@ const (
 	maxMessageIDLen         = 64
 )
 
-// messageState is one saved Agent message. Its body stays in memory and in the
-// private message file only; it never reaches a log, error or ledger.
+// messageState is one saved Agent message. Its title and body stay in memory
+// and in the private message file only; they never reach a log, error or ledger.
 type messageState struct {
 	ID        string
 	Seq       int64
-	Text      string
+	Title     string
+	Message   string
 	CreatedAt time.Time
 }
 
@@ -42,7 +45,8 @@ type messageState struct {
 type StoredMessage struct {
 	ID        string    `json:"id"`
 	Seq       int64     `json:"seq"`
-	Text      string    `json:"text"`
+	Title     string    `json:"title"`
+	Message   string    `json:"message"`
 	CreatedAt time.Time `json:"created_at"`
 }
 
@@ -141,12 +145,16 @@ func validateMessageBox(box *MessageBox) ([]messageState, int, int64, bool) {
 		if !validMessageID(stored.ID) || seen[stored.ID] || stored.Seq <= 0 || stored.Seq > box.NextSeq {
 			return nil, 0, 0, false
 		}
-		if stored.CreatedAt.IsZero() || stored.Text == "" ||
-			utf8.RuneCountInString(stored.Text) > protocol.MaxTextRunes {
+		if stored.CreatedAt.IsZero() || stored.Message == "" ||
+			utf8.RuneCountInString(stored.Message) > protocol.MaxTextRunes {
+			return nil, 0, 0, false
+		}
+		if stored.Title != "" &&
+			(strings.TrimSpace(stored.Title) == "" || utf8.RuneCountInString(stored.Title) > protocol.MaxNotifyTitleRunes) {
 			return nil, 0, 0, false
 		}
 		seen[stored.ID] = true
-		total += len(stored.Text)
+		total += len(stored.Title) + len(stored.Message)
 		if total > maxStoredMessageBytes {
 			return nil, 0, 0, false
 		}
@@ -157,7 +165,7 @@ func validateMessageBox(box *MessageBox) ([]messageState, int, int64, bool) {
 	messages := make([]messageState, 0, len(box.Messages))
 	for _, stored := range box.Messages {
 		messages = append(messages, messageState{
-			ID: stored.ID, Seq: stored.Seq, Text: stored.Text, CreatedAt: stored.CreatedAt,
+			ID: stored.ID, Seq: stored.Seq, Title: stored.Title, Message: stored.Message, CreatedAt: stored.CreatedAt,
 		})
 	}
 	sort.SliceStable(messages, func(i, j int) bool { return messages[i].Seq < messages[j].Seq })
@@ -166,23 +174,23 @@ func validateMessageBox(box *MessageBox) ([]messageState, int, int64, bool) {
 
 // storeMessage appends one message and evicts the oldest entries until both
 // bounds hold. It returns the assigned identity and bounded store facts.
-func (e *Engine) storeMessage(text string, now time.Time) (string, int, int) {
+func (e *Engine) storeMessage(title, message string, now time.Time) (string, int, int) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.nextMessage++
-	message := messageState{
+	entry := messageState{
 		ID: "M" + strconv.FormatInt(e.nextMessage, 10), Seq: e.nextMessage,
-		Text: text, CreatedAt: now,
+		Title: title, Message: message, CreatedAt: now,
 	}
-	e.messages = append(e.messages, message)
-	e.messageBytes += len(text)
+	e.messages = append(e.messages, entry)
+	e.messageBytes += len(title) + len(message)
 	for len(e.messages) > maxStoredMessages || e.messageBytes > maxStoredMessageBytes {
-		e.messageBytes -= len(e.messages[0].Text)
+		e.messageBytes -= len(e.messages[0].Title) + len(e.messages[0].Message)
 		copy(e.messages, e.messages[1:])
 		e.messages[len(e.messages)-1] = messageState{}
 		e.messages = e.messages[:len(e.messages)-1]
 	}
-	return message.ID, len(e.messages), e.messageBytes
+	return entry.ID, len(e.messages), e.messageBytes
 }
 
 // ackMessagesLocked releases exactly the acknowledged ids. Unknown or already
@@ -199,7 +207,7 @@ func (e *Engine) ackMessagesLocked(ids []string) bool {
 	kept := e.messages[:0]
 	for _, message := range e.messages {
 		if acked[message.ID] {
-			e.messageBytes -= len(message.Text)
+			e.messageBytes -= len(message.Title) + len(message.Message)
 			changed = true
 			continue
 		}
@@ -219,14 +227,15 @@ func (e *Engine) deliveryMessagesLocked() []protocol.AppMessage {
 		if len(out) >= messageDeliveryMaxItems {
 			break
 		}
-		if bytes+len(message.Text) > messageDeliveryMaxBytes && len(out) > 0 {
+		size := len(message.Title) + len(message.Message)
+		if bytes+size > messageDeliveryMaxBytes && len(out) > 0 {
 			break
 		}
 		out = append(out, protocol.AppMessage{
-			ID: message.ID, Seq: message.Seq, Text: message.Text,
+			ID: message.ID, Seq: message.Seq, Title: message.Title, Message: message.Message,
 			CreatedAt: formatTimeUTC(message.CreatedAt),
 		})
-		bytes += len(message.Text)
+		bytes += size
 	}
 	return out
 }
@@ -268,7 +277,7 @@ func (e *Engine) messageBoxLocked() *MessageBox {
 	messages := make([]StoredMessage, 0, len(e.messages))
 	for _, message := range e.messages {
 		messages = append(messages, StoredMessage{
-			ID: message.ID, Seq: message.Seq, Text: message.Text, CreatedAt: message.CreatedAt,
+			ID: message.ID, Seq: message.Seq, Title: message.Title, Message: message.Message, CreatedAt: message.CreatedAt,
 		})
 	}
 	return &MessageBox{Format: MessageFormat, Version: MessageVersion,

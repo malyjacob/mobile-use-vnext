@@ -193,13 +193,25 @@ func TestRequestEncodersRoundTrip(t *testing.T) {
 			req.Target.App != "com.android.settings" || !req.AllowStopPlayback || req.AllowBorrowed {
 			t.Fatalf("DecodeApp kill: %v %+v", apiErr, req)
 		}
-		notify := &NotifyRequest{Text: "消息正文"}
+		notify := &NotifyRequest{Title: "消息标题", Message: "消息正文"}
 		body, err = notify.Encode()
 		if err != nil {
 			t.Fatal(err)
 		}
-		if req, apiErr := DecodeNotify(body); apiErr != nil || req.Text != "消息正文" {
+		if req, apiErr := DecodeNotify(body); apiErr != nil || req.Title != "消息标题" || req.Message != "消息正文" {
 			t.Fatalf("DecodeNotify: %v %+v", apiErr, req)
+		}
+		for _, bad := range []*NotifyRequest{
+			{Title: "", Message: "正文"},
+			{Title: "   ", Message: "正文"},
+			{Title: strings.Repeat("题", MaxNotifyTitleRunes+1), Message: "正文"},
+			{Title: "标题", Message: ""},
+			{Title: "标题", Message: " \t\n"},
+			{Title: "标题", Message: strings.Repeat("测", MaxTextRunes+1)},
+		} {
+			if _, err := bad.Encode(); err == nil {
+				t.Fatalf("NotifyRequest.Encode accepted invalid input: %+v", bad)
+			}
 		}
 		shell := &ShellRequest{Reference: "O1", Command: "id -u", Root: true}
 		body, err = shell.Encode()

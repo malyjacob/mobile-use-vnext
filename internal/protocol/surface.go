@@ -111,9 +111,10 @@ func (r *AppRequest) MutatesTasks() bool {
 	return false
 }
 
-// NotifyRequest is notify(text).
+// NotifyRequest is notify(title, message).
 type NotifyRequest struct {
-	Text string
+	Title   string
+	Message string
 }
 
 // ShellRequest is shell(reference, command, root=false, timeout_s=60). Presence
@@ -379,28 +380,40 @@ func parseAppTarget(kind string, raw appTargetWire) (*AppTarget, *APIError) {
 	return &AppTarget{App: *raw.App}, nil
 }
 
-// DecodeNotify admits notify(text). The text must be present and non-empty;
-// empty strings are not a message and are rejected instead of silently saved.
+// DecodeNotify admits notify(title, message). Both title and message must be
+// present, non-null, non-empty and not whitespace-only; legacy keys such as
+// text or body are rejected as unknown members.
 func DecodeNotify(body []byte) (*NotifyRequest, *APIError) {
 	var presence struct {
-		Text jsontext.Value `json:"text"`
+		Title   jsontext.Value `json:"title"`
+		Message jsontext.Value `json:"message"`
 	}
 	var wire struct {
-		Text string `json:"text"`
+		Title   string `json:"title"`
+		Message string `json:"message"`
 	}
 	if err := decodeStrict(body, &presence, &wire); err != nil {
 		return nil, invalidDecode(err)
 	}
-	if len(presence.Text) == 0 || string(presence.Text) == "null" {
-		return nil, Invalid("notify 需要非 null 的 text")
+	if len(presence.Title) == 0 || string(presence.Title) == "null" {
+		return nil, Invalid("notify 需要非 null 的 title")
 	}
-	if wire.Text == "" {
-		return nil, Invalid("notify 的 text 不能为空")
+	if len(presence.Message) == 0 || string(presence.Message) == "null" {
+		return nil, Invalid("notify 需要非 null 的 message")
 	}
-	if utf8.RuneCountInString(wire.Text) > MaxTextRunes {
-		return nil, Invalid("text 超过长度上限").WithDetail("limit", MaxTextRunes)
+	if strings.TrimSpace(wire.Title) == "" {
+		return nil, Invalid("notify 的 title 不能为空或全空白")
 	}
-	return &NotifyRequest{Text: wire.Text}, nil
+	if utf8.RuneCountInString(wire.Title) > MaxNotifyTitleRunes {
+		return nil, Invalid("title 超过长度上限").WithDetail("limit", MaxNotifyTitleRunes)
+	}
+	if strings.TrimSpace(wire.Message) == "" {
+		return nil, Invalid("notify 的 message 不能为空或全空白")
+	}
+	if utf8.RuneCountInString(wire.Message) > MaxTextRunes {
+		return nil, Invalid("message 超过长度上限").WithDetail("limit", MaxTextRunes)
+	}
+	return &NotifyRequest{Title: wire.Title, Message: wire.Message}, nil
 }
 
 // DecodeShell admits shell(reference, command, root, timeout_s). The former

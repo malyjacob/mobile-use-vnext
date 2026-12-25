@@ -21,7 +21,7 @@ func TestDiscoveryContent(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := fmt.Sprintf("%x", sha256.Sum256(append([]byte(ServerInstructions()), wire...)))
-	const want = "7cedef6e91425d266d98ffb844092650590534c091df1c9bab60718967ffe6fb"
+	const want = "7a8c09d7efb4784960210e28371accfbf27a198fa3e3bf5a9712fa849e9230a7"
 	if got != want {
 		t.Fatalf("discovery content digest = %s, want %s", got, want)
 	}
@@ -158,8 +158,11 @@ func TestPublishedSchemas(t *testing.T) {
 				check(`{"reference":"O1","allow_borrowed":false}`, true, true)
 				check(`{"allow_borrowed":true}`, false, false)
 			case "notify":
-				check(`{"text":"Please check the screen."}`, true, true)
-				check(`{"text":""}`, false, false)
+				check(`{"title":"Check phone","message":"Please check the screen."}`, true, true)
+				check(`{"title":"","message":"Please check the screen."}`, false, false)
+				check(`{"title":"Check phone","message":""}`, false, false)
+				check(`{"title":"   ","message":"Please check the screen."}`, true, false)
+				check(`{"text":"legacy"}`, false, false)
 			case "shell":
 				check(`{"reference":"P1","command":"pwd","timeout_s":1}`, true, true)
 				check(`{"reference":"O1","command":"pwd","timeout_s":901}`, false, false)

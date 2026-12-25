@@ -109,7 +109,7 @@ func TestControlSyncWireCarriesMessagesAndAcks(t *testing.T) {
 		Control:           view,
 		Commands:          []AppCommand{},
 		Messages: []AppMessage{
-			{ID: "M7", Seq: 7, Text: "消息正文", CreatedAt: "2026-11-09T04:00:00Z"},
+			{ID: "M7", Seq: 7, Title: "消息标题", Message: "消息正文", CreatedAt: "2026-11-09T04:00:00Z"},
 		},
 	}
 	data, err := JSON(response)
@@ -119,7 +119,7 @@ func TestControlSyncWireCarriesMessagesAndAcks(t *testing.T) {
 	encoded := string(data)
 	for _, want := range []string{
 		`"contract_version":"` + ContractVersion + `"`,
-		`"messages":[{"id":"M7","seq":7,"text":"消息正文","created_at":"2026-11-09T04:00:00Z"}]`,
+		`"messages":[{"id":"M7","seq":7,"title":"消息标题","message":"消息正文","created_at":"2026-11-09T04:00:00Z"}]`,
 		`"commands":[]`,
 		`"preview_hud":[]`,
 	} {

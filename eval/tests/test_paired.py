@@ -50,7 +50,7 @@ def test_step_whitelist():
     def call(name, **kw):
         return SimpleNamespace(function=name, arguments=kw)
     messages = [SimpleNamespace(role="assistant", tool_calls=[
-        call("notify", text="private"),
+        call("notify", title="private", message="private"),
         call("act", operation={"type": "text", "text": "private", "auto_submit": False}),
         call("act", operation={"type": "text", "text": "private"}),
         call("act", operation={"type": "text", "text": "private", "auto_submit": True}),

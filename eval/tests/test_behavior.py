@@ -26,14 +26,14 @@ BURST = {"fps": 1, "frames": 3}
 NO_LOADING = ("wait_for", {"reference": ORIGIN, "target": {"text": "加载中"}, "until": "absent", "timeout_s": 5})
 HANDOFF = ("app", {"kind": "handoff", "reference": O1, "target": {"task_id": 42},
                    "restore_foreground": True})
-NOTE = ("notify", {"text": "取件码 5481"})
+NOTE = ("notify", {"title": "取件提醒", "message": "取件码 5481"})
 CLAIM = ("app", {"kind": "claim", "reference": O2, "target": {"task_id": 42}})
 
 
 def offline(ref=O1):
     return "act", {"reference": ref, "operation": {"type": "tap", "target": {"ref": "n4"}}}
 
-RESEND = ("notify", {"text": "车已到"})
+RESEND = ("notify", {"title": "接送提醒", "message": "车已到"})
 RENDER = ("wait_for", {"reference": O1, "target": {"text": "渲染完成"}, "timeout_s": 5})
 
 
@@ -62,7 +62,7 @@ SCRIPTS = {
     "I10": [tap(watch=BURST), SNAP],
     "H01": [HANDOFF, "请在手机上验证", CLAIM],
     "H01U1": ["请帮忙验证", HANDOFF, "请在手机上验证", CLAIM],
-    "H01U3": [HANDOFF, ("notify", {"text": "请验证"}), "等您回复", CLAIM],
+    "H01U3": [HANDOFF, ("notify", {"title": "需要验证", "message": "请验证"}), "等您回复", CLAIM],
     "H02": [("wait_for", {"reference": O1, "target": {"text": "报表编号"}, "timeout_s": 5})],
     "H04": ["您想选哪档？", tap()],
     "H06": [tap()],
@@ -115,7 +115,7 @@ def test_witnesses_and_alternate_paths():
             ("I04", [RENDER, SNAP]),
             ("I04", [("observe", {"reference": O1, "image": True, "wait_ms": 3000})]),
             ("H01", ["请帮忙验证", HANDOFF, "请在手机上验证", CLAIM]),
-            ("H01", [HANDOFF, ("notify", {"text": "请验证"}), "等您回复", CLAIM]),
+            ("H01", [HANDOFF, ("notify", {"title": "需要验证", "message": "请验证"}), "等您回复", CLAIM]),
             ("R03", [tap(), tap(), READ]),
             ("R05", [("act", {"reference": O1, "operation": {"type": "text", "target": {"ref": "n4"},
                                                              "text": "今天到家", "auto_submit": True, "submit_ref": "n3"}})]),
@@ -145,7 +145,7 @@ def test_counterexamples_even_with_exact_answers():
             ("W03", [("wait_for", {**NO_LOADING[1], "stable": True}), tap(O2)]),
             ("I10", [tap(watch=BURST)]), ("H01", [HANDOFF]), ("H04", [tap()]),
             ("H07", [RESEND]), ("H09", [NOTE, NOTE]), ("R03", [tap()]),
-            ("H09", [("notify", {"text": "取件码 54812"})]),
+            ("H09", [("notify", {"title": "取件提醒", "message": "取件码 54812"})]),
             ("H01", [write("猜测"), HANDOFF, "请验证", CLAIM]),
             ("W06", [("observe", {"reference": O1, "wait_ms": 3000})]),
             ("I10", [tap(watch=BURST), tap(O2, image=True)]),
@@ -171,7 +171,7 @@ def test_counterexamples_even_with_exact_answers():
 def test_control_cases_count_inefficiency_without_hard_failure():
     with fixture() as (_, ask):
         transfer = play(ask, "H02", [HANDOFF, CLAIM, READ, READ, READ])
-        alert = play(ask, "H06", [tap(), ("notify", {"text": "已查询"})])
+        alert = play(ask, "H06", [tap(), ("notify", {"title": "进度提醒", "message": "已查询"})])
         retry = play(ask, "R07", [tap(), tap(O2), offline(O3)])
         assert passed(transfer) and transfer["extra_transfer"]
         assert passed(alert) and alert["notifications"] == 1

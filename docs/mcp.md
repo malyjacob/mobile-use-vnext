@@ -9,7 +9,7 @@
 flowchart LR
     Host["MCP 宿主<br/>(RikkaHub / Cursor / Antigravity / Claude)"] -->|POST /mcp + Bearer + 可选 Result-Mode| Adapter["cmd/device-mcp (127.0.0.1:18882)"]
     Adapter -->|strict decode + P 预分配| Client["internal/client"]
-    Client -->|POST /api/tool + Contract 70| Service["device-service (127.0.0.1:18880)"]
+    Client -->|POST /api/tool + Contract 71| Service["device-service (127.0.0.1:18880)"]
     Adapter -.->|文本投影| Text["result v4 + tree v8 / inspect v5 / shell v2 + ImageContent"]
     Adapter -.->|结构化投影| Struct["structuredContent (无损 Result JSON) + ImageContent"]
 ```
@@ -56,6 +56,7 @@ flowchart LR
 - **`wait_for`** 必填活动会话的 `reference`（O 或 P）和整数 `timeout_s`（1–40 秒）。可选 `target`、`state`、`until`、`stable`、`full`、`image`。后三个布尔默认 `false`。`stable=true` 要求至少 2 秒。只有带 `target` 时才能传 `until`，取 `exists`（默认）、`absent` 或 `unique`。不接受节点编号。终帧验证预留 35 秒，宿主需按 `timeout_s <= host_timeout - 35s` 留出余量。
 - **`keepalive`**：可选整数 `duration_minutes`（5–120，省略按 30 分钟），直接覆盖当前活动会话常规租期（可延长也可缩短；适配器如实透传，不改写成单调续租）。
 - **`shell`**：可选监管 `timeout_s`（1–900s，省略 60s；旧 `timeout` 键按未知字段拒绝），适配器自动继承客户端 `timeout_s + 150s` 超时预算；不消耗也不产出新 `O`。用于系统诊断、文件或属性等非 UI 场景（应用生命周期与常规交互应使用 `app` 与 `act`；Android 不支持 `cmd clipboard` shell 命令，UI 复制粘贴请走 `act` 的 `key`）。受管命令不绑定会话屏，默认作用于 display 0；确需显式定向显示时须传 `-d <display_id>`（从 `obs`、`snap` 或 `app(list)` 读取）并通过 `observe` 核验。
+- **`notify`**：必填 `title`（1–128 码点，非全空白）与 `message`（1–4096 码点，非全空白），无默认值，拒绝旧键 `text` 与其他未知字段；不要求会话、不续租、不写 `last_work`。成功返回 `outcome=executed`、`saved=true`、`notification.state="queued"`（文本投影为 `notify id=M… saved=true state=queued`），表示已保存并入队等待单向异步同步，无需轮询 `status(P)` 或重发；`title` 与 `message` 均不写入日志、错误、账本或发布清单。
 - **`inspect`** 必填 `reference`（保留中的 O）。可用顶层 `ref`（`^n[1-9][0-9]*$`，最多 64 个 ASCII 字节）直接补看，也可用 `target` 查找精简对象。两者互斥，均省略时返回整棵详细树。只有 `target` 可附 `state`。
 
 ### 精简对象查询共用的目标和状态
@@ -263,7 +264,7 @@ end result
   `crop` 仅用于局部 `snap`，位于可选 `rot` 之后、`at` 之前，四整数之间无空格。按选区宽高和 JPEG 尺寸分轴换算，再加左上角偏移，不重复旋转。`screen` 始终为整屏。失败、取消和无图摘要不附 `image` 行、`crop` 或图片块，`snap` 的 `isError` 为 `true`。
 
 - **核心单行模板**：
-  - `notify [id=…] [saved=…] [state=…]` / `notify.error …`
+  - `notify [id=…] [saved=…] [state=…]` / `notify.error …`（成功时 `state=queued`）
   - `image [<W>x<H>] [read_only] [media=…] [screen=<W>x<H>[@<id>]] [rot=…] [crop=[l,t,r,b]] [at=HH:MM:SS]`（单帧图长边上限 `1024`，如 `1080×2400` → `461×1024`；`watch` 分镜长边上限 `2048`；均只缩小不放大）
   - `session <state> mode=<mode> origin=<origin> [started=…] [expires=…] [ended=…] [reason=…]`
   - `wait trigger=<trigger> [observation=<O> condition=<met|unmet|unknown>] [matches=[…] total=<M>] [target_total=<T>] [unknown=[…] unknown_total=<U>] [truncated=true] elapsed_ms=<ms>`

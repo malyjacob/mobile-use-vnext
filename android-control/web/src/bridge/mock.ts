@@ -136,11 +136,14 @@ export const presets: Record<string, Snapshot> = {
 type DevMessage = Extract<MessageDetail, { missing: false }> & { snippet: string };
 const initialMessages: DevMessage[] = [
   { missing: false, id: 'M18', seq: 18, createdAt: '2026-11-29 21:29:14', receivedAt: '2026-11-29 21:29:15', read: false,
-    snippet: '已完成订单筛选，当前页面存在 2 笔待确认账单。', text: '已完成订单筛选，当前页面存在 2 笔待确认账单。\n\n请确认金额后告知下一步指令。' },
+    title: '账单待确认',
+    snippet: '已完成订单筛选，当前页面存在 2 笔待确认账单。', message: '已完成订单筛选，当前页面存在 2 笔待确认账单。\n\n请确认金额后告知下一步指令。' },
   { missing: false, id: 'M17', seq: 17, createdAt: '2026-11-29 21:14:02', receivedAt: '2026-11-29 21:14:03', read: false,
-    snippet: '目标应用已在虚拟屏 12 中进入首页。', text: '应用列表检查完毕：目标应用已在虚拟屏 12 中进入首页。' },
+    title: '已进入目标应用首页',
+    snippet: '目标应用已在虚拟屏 12 中进入首页。', message: '应用列表检查完毕：目标应用已在虚拟屏 12 中进入首页。' },
   { missing: false, id: 'M16', seq: 16, createdAt: '2026-11-29 20:41:50', receivedAt: '2026-11-29 20:41:51', read: true,
-    snippet: '上一次会话已正常结束。', text: '上一次会话已正常结束，虚拟屏与受管任务已完成清理确认。' },
+    title: '',
+    snippet: '上一次会话已正常结束。', message: '上一次会话已正常结束，虚拟屏与受管任务已完成清理确认。' },
 ];
 
 export function installMock() {
@@ -189,7 +192,7 @@ export function installMock() {
   }
   function pushMessages() {
     const payload: MessagesPayload = {
-      ...counts(), items: messages.map(({ id, seq, createdAt, receivedAt, read, snippet }) => ({ id, seq, createdAt, receivedAt, read, snippet })),
+      ...counts(), items: messages.map(({ id, seq, title, createdAt, receivedAt, read, snippet }) => ({ id, seq, title, createdAt, receivedAt, read, snippet })),
     };
     window.ControlUI?.messages(payload);
   }
@@ -338,8 +341,8 @@ export function installMock() {
         revision++;
         pushSnapshot();
       }
-      const { seq, createdAt, receivedAt, read, text } = message;
-      window.ControlUI?.messageDetail({ missing: false, id, seq, createdAt, receivedAt, read, text });
+      const { seq, createdAt, receivedAt, read, title, message: body } = message;
+      window.ControlUI?.messageDetail({ missing: false, id, seq, createdAt, receivedAt, read, title, message: body });
     },
     markAllRead: () => {
       messages.forEach(message => { message.read = true; });
@@ -350,7 +353,10 @@ export function installMock() {
     copyMessage: id => {
       const message = messages.find(item => item.id === id);
       if (!message) return toast('消息已不存在');
-      void navigator.clipboard?.writeText(message.text).then(() => toast('已复制消息全文'), () => toast('无法访问剪贴板'));
+      const hasTitle = message.title.trim() !== '';
+      const content = hasTitle ? `${message.title}\n\n${message.message}` : message.message;
+      const toastText = hasTitle ? '已复制标题与正文' : '已复制消息全文';
+      void navigator.clipboard?.writeText(content).then(() => toast(toastText), () => toast('无法访问剪贴板'));
     },
     copyRuntimeSummary: () => {
       const summary = `${state.statusKind}\n${state.mode.selectedLabel}\n停止序号 ${state.local.stopSeq}`;

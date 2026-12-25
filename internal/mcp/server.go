@@ -863,7 +863,7 @@ func prepareCall(service *client.Client, definition toolDefinition, body []byte)
 			return nil, apiErr
 		}
 		call.run = func(ctx context.Context, operationID string) (*client.Response, error) {
-			return service.Notify(ctx, &protocol.NotifyRequest{Text: request.Text},
+			return service.Notify(ctx, &protocol.NotifyRequest{Title: request.Title, Message: request.Message},
 				client.WithOperationID(operationID))
 		}
 	case "shell":

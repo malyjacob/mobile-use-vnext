@@ -49,7 +49,12 @@ export function MessagePage({ messageId, detail, payload, counts, local, back, o
                 <div><dt>创建时间</dt><dd>{currentDetail.createdAt ?? '未知'}</dd></div>
                 <div><dt>本机收到</dt><dd>{currentDetail.receivedAt ?? '未知'}</dd></div>
               </dl>
-              <article className="card detail-body whitespace-pre-wrap select-text" aria-label="消息正文">{currentDetail.text}</article>
+              <article className="card detail-card" aria-label="消息内容">
+                {currentDetail.title.trim() !== '' && (
+                  <h2 className="detail-title">{currentDetail.title}</h2>
+                )}
+                <div className="detail-body whitespace-pre-wrap select-text">{currentDetail.message}</div>
+              </article>
             </>
           )}
         </main>
@@ -88,6 +93,7 @@ export function MessagePage({ messageId, detail, payload, counts, local, back, o
                   <span>{message.read ? '已读' : '未读'}</span>
                   <span className="ml-auto">{shortTime(message.createdAt)}</span>
                 </span>
+                <span className="message-title">{message.title.trim() || 'Agent 消息'}</span>
                 <span className="message-snippet">{message.snippet}</span>
               </button>
             )) : (

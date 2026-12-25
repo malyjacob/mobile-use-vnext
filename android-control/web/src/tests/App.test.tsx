@@ -2,7 +2,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
-import { presets } from '../bridge/mock';
+import { installMock, presets } from '../bridge/mock';
 import type { ControlNative, MessagesPayload, Snapshot, UiEnvironment, UpdateView } from '../bridge/types';
 
 // jsdom does not implement the native dialog top layer.
@@ -26,8 +26,8 @@ const native = {
 
 const payload: MessagesPayload = {
   revision: 5, unread: 1, total: 2, items: [
-    { id: 'M18', seq: 18, createdAt: '2026-11-29T21:29:14Z', receivedAt: null, read: false, snippet: '最新未读摘要' },
-    { id: 'M17', seq: 17, createdAt: null, receivedAt: null, read: true, snippet: '另一条已读摘要' },
+    { id: 'M18', seq: 18, title: '最新未读标题', createdAt: '2026-11-29T21:29:14Z', receivedAt: null, read: false, snippet: '最新未读摘要' },
+    { id: 'M17', seq: 17, title: '', createdAt: null, receivedAt: null, read: true, snippet: '另一条已读摘要' },
   ],
 };
 
@@ -353,7 +353,9 @@ describe('桥接与路由', () => {
     expect(native.requestSnapshot).toHaveBeenCalledTimes(1);
     expect(native.requestMessages).toHaveBeenCalledTimes(1);
     expect(button('Agent 消息').textContent).toContain('未读 1');
-    expect(button('Agent 消息').textContent).toContain('21:29 · 最新未读摘要');
+    expect(button('Agent 消息').querySelector('.entry-two-title strong')?.textContent).toBe('最新未读标题');
+    expect(button('Agent 消息').querySelector('.entry-two-title span')?.textContent).toBe('21:29');
+    expect(button('Agent 消息').querySelector('.entry-two-snippet')?.textContent).toBe('最新未读摘要');
     expect(document.documentElement.classList.contains('dark')).toBe(true);
     act(() => window.ControlUI!.snapshot(presets.standby));
     expect(native.requestMessages).toHaveBeenCalledTimes(2);
@@ -752,8 +754,11 @@ describe('消息中心', () => {
     expect(button('Agent 消息').textContent).toContain('未读 1');
     click('Agent 消息');
     expect(container.querySelectorAll('.message-row')).toHaveLength(2);
+    expect(container.querySelector('.message-row.unread .message-title')?.textContent).toBe('最新未读标题');
     expect(container.querySelector('.message-row.unread .message-snippet')?.textContent).toBe('最新未读摘要');
     expect(container.querySelector('.message-row.unread .message-dot')).not.toBeNull();
+    expect(container.querySelector('.message-row:not(.unread) .message-title')?.textContent).toBe('Agent 消息');
+    expect(container.querySelector('.message-row:not(.unread) .message-snippet')?.textContent).toBe('另一条已读摘要');
     expect(native.requestMessageDetail).not.toHaveBeenCalled();
     click('未读（1）');
     expect(container.querySelectorAll('.message-row')).toHaveLength(1);
@@ -780,27 +785,100 @@ describe('消息中心', () => {
     expect(container.querySelector('.message-row')).toBeNull();
   });
 
-  it('详情正文保留原文为文本节点，复制交给原生，并支持已淘汰消息', () => {
+  it('首页消息入口支持有标题两行分层、v1 无标题单行、空态与加载态', () => {
+    render({ ...presets.standby, messages: { revision: 5, unread: 0, total: 2 } });
+    expect(button('Agent 消息').textContent).toContain('正在读取消息摘要…');
+
+    act(() => window.ControlUI!.messages({ revision: 5, unread: 0, total: 0, items: [] }));
+    act(() => window.ControlUI!.snapshot({ ...presets.standby, messages: { revision: 5, unread: 0, total: 0 } }));
+    expect(button('Agent 消息').textContent).toContain('暂时没有 Agent 消息');
+
+    const titledPayload: MessagesPayload = {
+      revision: 6, unread: 1, total: 1, items: [
+        { id: 'M20', seq: 20, title: '账单待确认', createdAt: '2026-11-29T10:24:00Z', receivedAt: null, read: false, snippet: '存在 2 笔待确认账单' },
+      ],
+    };
+    act(() => {
+      window.ControlUI!.snapshot({ ...presets.standby, messages: titledPayload });
+      window.ControlUI!.messages(titledPayload);
+    });
+    const entry = button('Agent 消息');
+    expect(entry.querySelector('.entry-two-title strong')?.textContent).toBe('账单待确认');
+    expect(entry.querySelector('.entry-two-title span')?.textContent).toBe('10:24');
+    expect(entry.querySelector('.entry-two-snippet')?.textContent).toBe('存在 2 笔待确认账单');
+
+    const legacyPayload: MessagesPayload = {
+      revision: 7, unread: 0, total: 1, items: [
+        { id: 'M19', seq: 19, title: '   ', createdAt: '2026-11-29T09:15:00Z', receivedAt: null, read: true, snippet: 'v1 历史消息摘要' },
+      ],
+    };
+    act(() => {
+      window.ControlUI!.snapshot({ ...presets.standby, messages: legacyPayload });
+      window.ControlUI!.messages(legacyPayload);
+    });
+    expect(entry.querySelector('.entry-two-title strong')?.textContent).toBe('v1 历史消息摘要');
+    expect(entry.querySelector('.entry-two-title span')?.textContent).toBe('09:15');
+    expect(entry.querySelector('.entry-two-snippet')).toBeNull();
+    expect(entry.textContent!.split('Agent 消息')).toHaveLength(2);
+  });
+
+  it('详情正文保留原文为文本节点，有标题展示标题、v1 无标题隐藏标题栏，复制交给原生，并支持已淘汰消息', () => {
     history.replaceState(null, '', '/messages/M18');
     render(presets.standby);
     expect(native.requestMessageDetail).toHaveBeenCalledExactlyOnceWith('M18');
-    const text = '<script>bad()</script>\n<b>保留原文</b>';
+    const title = '安全验证 <script>t()</script>';
+    const message = '<script>bad()</script>\n<b>保留原文</b>';
     const { id, seq, createdAt, receivedAt } = payload.items[0];
-    act(() => window.ControlUI!.messageDetail({ missing: false, id, seq, createdAt, receivedAt, read: true, text }));
+    act(() => window.ControlUI!.messageDetail({ missing: false, id, seq, createdAt, receivedAt, read: true, title, message }));
+    const heading = container.querySelector('.detail-title')!;
     const body = container.querySelector('.detail-body')!;
     expect(container.querySelector('script')).toBeNull();
-    expect(body.textContent).toBe(text);
+    expect(heading.textContent).toBe(title);
+    expect(heading.firstChild?.nodeType).toBe(Node.TEXT_NODE);
+    expect(body.textContent).toBe(message);
     expect(body.firstChild?.nodeType).toBe(Node.TEXT_NODE);
     expect(body.innerHTML).toContain('&lt;script&gt;');
     expect(body.innerHTML).not.toContain('<b>');
     click('复制全文');
     expect(native.copyMessage).toHaveBeenCalledExactlyOnceWith('M18');
+
+    // v1 历史无标题记录隐藏标题栏，不生造假标题
+    act(() => window.ControlUI!.messageDetail({ missing: false, id, seq, createdAt, receivedAt, read: true, title: '', message }));
+    expect(container.querySelector('.detail-title')).toBeNull();
+    expect(container.querySelector('.detail-body')?.textContent).toBe(message);
+
     act(() => window.ControlUI!.messageDetail({ missing: true, id: 'M17' }));
     expect(container.querySelector('.detail-body')).not.toBeNull();
     act(() => window.ControlUI!.messageDetail({ missing: true, id: 'M18' }));
     expect(container.textContent).toContain('消息已不存在');
     click('返回消息列表');
     expect(location.pathname).toBe('/messages');
+  });
+
+  it('mock copyMessage 对有标题与 v1 无标题消息使用不同剪贴板内容和提示', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const toast = vi.fn();
+    vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({
+      matches: false,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    window.ControlUI = {
+      snapshot: vi.fn(), update: vi.fn(), messages: vi.fn(), messageDetail: vi.fn(),
+      navigate: vi.fn(), config: vi.fn(), back: vi.fn(() => false), toast, accessToken: vi.fn(),
+    };
+    installMock();
+    window.ControlNative!.copyMessage('M18');
+    await Promise.resolve();
+    expect(writeText).toHaveBeenLastCalledWith('账单待确认\n\n已完成订单筛选，当前页面存在 2 笔待确认账单。\n\n请确认金额后告知下一步指令。');
+    expect(toast).toHaveBeenLastCalledWith('已复制标题与正文');
+
+    window.ControlNative!.copyMessage('M16');
+    await Promise.resolve();
+    expect(writeText).toHaveBeenLastCalledWith('上一次会话已正常结束，虚拟屏与受管任务已完成清理确认。');
+    expect(toast).toHaveBeenLastCalledWith('已复制消息全文');
+    document.querySelectorAll('aside').forEach(el => el.remove());
   });
 });
 

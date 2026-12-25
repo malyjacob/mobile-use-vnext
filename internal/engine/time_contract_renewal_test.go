@@ -168,7 +168,7 @@ func TestUnreferencedQueriesNeverRenewTheLease(t *testing.T) {
 		t.Fatalf("app find: %v", apiErr)
 	}
 	if _, apiErr := h.engine.Notify("agent", "Pnotify",
-		&protocol.NotifyRequest{Text: "hello"}); apiErr != nil {
+		&protocol.NotifyRequest{Title: "hello", Message: "world"}); apiErr != nil {
 		t.Fatalf("notify: %v", apiErr)
 	}
 	if got := sessionExpiryOf(h); !got.Equal(before) {

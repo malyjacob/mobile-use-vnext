@@ -364,7 +364,7 @@ func TestToolCatalog(t *testing.T) {
 		"keepalive": {"reference"},
 		"end":       {"reference"},
 		"app":       {"kind"},
-		"notify":    {"text"},
+		"notify":    {"title", "message"},
 		"shell":     {"reference", "command"},
 		"diagnose":  {},
 	}
@@ -1050,7 +1050,7 @@ func TestWorkToolProjections(t *testing.T) {
 				testOperationHeader(request)))
 		})
 		session := connectTestInMemory(t, newTestMCPServer(t, fake))
-		result := callTestTool(t, session, "notify", map[string]any{"text": "hello"})
+		result := callTestTool(t, session, "notify", map[string]any{"title": "notice", "message": "hello"})
 		if result.IsError {
 			t.Fatalf("saved notify with unavailable delivery reported an error: %s", testTextContent(t, result))
 		}

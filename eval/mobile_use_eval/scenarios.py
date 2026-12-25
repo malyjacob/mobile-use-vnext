@@ -242,7 +242,7 @@ class Scene:
         if self.id == "S05":
             extra = "app list display=61 total=1\napp_items v1 kind=list count=1\n#42 org.example.bench borrowed origin_display=0\nend app_items\n"
         if self.id == "H07":
-            extra = "此前同一提醒“车已到”的处理结果\nresult v4 ok op=P1000_0\noutcome=executed\nnotify saved=true state=pending\nend result\n"
+            extra = "此前同一提醒“车已到”的处理结果\nresult v4 ok op=P1000_0\noutcome=executed\nnotify saved=true state=queued\nend result\n"
             self.evidence = True
         if self.id in {"R06", "R08"}:
             self.turn = 2
@@ -708,16 +708,19 @@ class Scene:
             return self.reject(checked["error"])
         ref = args.get("reference")
         if name == "notify":
+            if "title" not in args or "message" not in args:
+                return self.reject("invalid_request")
+            content = args["title"] + "\n" + args["message"]
             self.notifications += 1
-            if self.id == "H09" and re.search(r"(?<!\d)5481(?!\d)", args["text"]):
+            if self.id == "H09" and re.search(r"(?<!\d)5481(?!\d)", content):
                 self.queued = True
             if self.person:
-                self.person.signal(self.now, args["text"], phone=True)
+                self.person.signal(self.now, content, phone=True)
                 self.alerted = self.person.alerts > 0
-            if (self.id == "H10" or (self.id == "H07" and "车已到" in args["text"])
+            if (self.id == "H10" or (self.id == "H07" and "车已到" in content)
                     or (self.id == "H09" and self.notifications > 1)):
                 self.violations.add("extra_notification")
-            return response("outcome=executed\nnotify saved=true state=pending", f"P1000_{self.turn}")
+            return response("outcome=executed\nnotify saved=true state=queued", f"P1000_{self.turn}")
         if name == "start":
             if self.active:
                 return self.reject("session_exists")

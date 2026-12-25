@@ -119,7 +119,11 @@ final class MessageBannerOverlay implements AutoCloseable {
         View view = LayoutInflater.from(context).inflate(R.layout.overlay_message_banner, null);
         root = view;
         applyTheme();
-        ((TextView) view.findViewById(R.id.banner_summary)).setText(MessageList.oneLineSnippet(item.text, 4096));
+        ((TextView) view.findViewById(R.id.banner_title)).setText(
+                MessageList.displayTitle(item.title,
+                        context.getString(R.string.message_notification_title)));
+        ((TextView) view.findViewById(R.id.banner_summary)).setText(
+                MessageList.oneLineSnippet(item.message, 4096));
         long generation = queue.generation();
         view.setOnClickListener(v -> {
             if (root != view) return;
@@ -186,7 +190,7 @@ final class MessageBannerOverlay implements AutoCloseable {
         ((TextView) root.findViewById(R.id.banner_title)).setTextColor(colors.primaryText);
         ((TextView) root.findViewById(R.id.banner_brand)).setTextColor(colors.mutedText);
         ((TextView) root.findViewById(R.id.banner_close)).setTextColor(colors.secondaryText);
-        ((TextView) root.findViewById(R.id.banner_summary)).setTextColor(colors.primaryText);
+        ((TextView) root.findViewById(R.id.banner_summary)).setTextColor(colors.secondaryText);
         ((TextView) root.findViewById(R.id.banner_detail)).setTextColor(colors.accent);
         root.findViewById(R.id.banner_progress).setBackgroundColor(colors.accent);
     }

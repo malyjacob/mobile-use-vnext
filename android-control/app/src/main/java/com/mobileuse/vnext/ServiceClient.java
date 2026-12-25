@@ -411,24 +411,12 @@ final class ServiceClient implements AutoCloseable {
         }
     }
 
-    /** 消息投影；id/seq/时间形状不合法时拒绝整份响应。正文只交给 App 私有存储。 */
-    private static Message message(JSONObject json) throws JSONException {
-        String id = text(json, "id");
-        if (!MESSAGE_ID.matcher(id).matches()) {
-            throw new IllegalArgumentException("invalid message id");
-        }
-        long seq = json.getLong("seq");
-        if (seq <= 0) {
-            throw new IllegalArgumentException("invalid message seq");
-        }
-        String text = text(json, "text");
-        String createdAt = text(json, "created_at");
-        try {
-            Instant.parse(createdAt);
-        } catch (DateTimeParseException invalidTime) {
-            throw new IllegalArgumentException("invalid message time");
-        }
-        return new Message(id, seq, text, createdAt);
+    /** 消息投影；id/seq/时间/字段类型不合法时拒绝整份响应。标题与正文只交给 App 私有存储。 */
+    private static Message message(JSONObject json) {
+        MessageStoreCodec.SyncFields fields = MessageStoreCodec.validateSyncMessage(
+                json.opt("id"), json.opt("seq"), json.opt("title"),
+                json.opt("message"), json.opt("created_at"));
+        return new Message(fields.id, fields.seq, fields.title, fields.message, fields.createdAt);
     }
 
     private static String nullableString(JSONObject json, String key) throws JSONException {
@@ -780,17 +768,19 @@ final class ServiceClient implements AutoCloseable {
         }
     }
 
-    /** 服务端保存的 Agent 消息投影；正文只进入 App 私有存储与界面。 */
+    /** 服务端保存的 Agent 消息投影；标题与正文只进入 App 私有存储与界面。 */
     static final class Message {
         final String id;
         final long seq;
-        final String text;
+        final String title;
+        final String message;
         final String createdAt;
 
-        Message(String id, long seq, String text, String createdAt) {
+        Message(String id, long seq, String title, String message, String createdAt) {
             this.id = id;
             this.seq = seq;
-            this.text = text;
+            this.title = title;
+            this.message = message;
             this.createdAt = createdAt;
         }
     }

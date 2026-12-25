@@ -60,11 +60,11 @@
 | `files/self-deploy/control.sock` | 控制 App 与 Go 服务间的 Unix 域套接字 |
 | `files/self-deploy/state/device-service.lock` | 设备服务运行目录 `flock` 进程锁 |
 | `files/self-deploy/state/recovery-ledger.json` | 版本 5 恢复账本 |
-| `files/self-deploy/state/messages.json` | 有界的未确认 Agent 消息队列 |
+| `files/self-deploy/state/messages.json` | 有界的未确认 Agent 消息队列（写格式版本 `2`，读兼容版本 `1` 与 `2`） |
 | `files/self-deploy/logs/service.log*` | `device-service` 自管理轮转 JSONL 白名单日志（`2 MiB × 3`，总计 `≤ 6 MiB`，权限 `0600`） |
 | `files/self-deploy/logs/mcp.log*` | `device-mcp` 自管理轮转 JSONL 白名单日志（`1 MiB × 2`，总计 `≤ 2 MiB`，权限 `0600`） |
 | `files/self-deploy/logs/supervisor.log`、`files/diagnostics.log` | 有界的 App 私有受控诊断 |
-| `files/messages.json` | App 消息中心列表、本机已读状态与去重记录 |
+| `files/messages.json` | App 消息中心列表、本机已读状态与去重记录（写格式版本 `2`，读兼容版本 `1` 与 `2`） |
 | `files/updates/selection.json` | 更新偏好、有限摘要、选定版本、下载代次与截止时间 |
 | `files/updates/<代次>.part.apk`、`files/updates/ready.apk` | 下载临时文件及核验后可安装的 APK，单包上限 128 MiB。安装时还需为系统暂存留出空间 |
 | `files/updates/install.json` | 本机系统安装会话与恢复标记，独立于服务恢复账本 |

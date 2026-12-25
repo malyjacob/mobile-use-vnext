@@ -1,0 +1,832 @@
+<!doctype html>
+<html lang="zh-CN" class="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>notify 标题与正文显示 · 静态预览</title>
+<style>
+/* ---------- 设计 Token：单一 Zinc 取值表，Web 与原生共用 ---------- */
+.light{
+  color-scheme:light;
+  --bg:#FAFAFA; --surface:#FFFFFF; --surface-2:#F4F4F5; --surface-3:#E4E4E7;
+  --border:rgba(9,9,11,.10); --border-strong:rgba(9,9,11,.20);
+  --text:#18181B; --text-2:#52525B; --text-3:#6B6B74;
+  --blue:#2563EB; --green:#16A34A; --amber:#D97706; --red:#DC2626; --neutral:#71717A;
+  --blue-ink:#1D4ED8; --green-ink:#166534; --amber-ink:#92400E; --red-ink:#B91C1C; --neutral-ink:#52525B;
+  --blue-soft:rgba(37,99,235,.10); --green-soft:rgba(22,163,74,.11);
+  --amber-soft:rgba(217,119,6,.12); --red-soft:rgba(220,38,38,.10); --neutral-soft:rgba(113,113,122,.12);
+  --blue-border:rgba(37,99,235,.28); --green-border:rgba(22,163,74,.28);
+  --amber-border:rgba(217,119,6,.32); --red-border:rgba(220,38,38,.28); --neutral-border:rgba(113,113,122,.22);
+  --solid-blue:#2563EB; --solid-red:#DC2626;
+  --page-bg:#EDEDEF; --page-panel:#FFFFFF;
+  --shade-bg:#E4E4E7;
+  --shadow:0 6px 20px rgba(9,9,11,.15), 0 2px 4px rgba(9,9,11,.05);
+}
+.dark{
+  color-scheme:dark;
+  --bg:#09090B; --surface:#111113; --surface-2:#18181B; --surface-3:#27272A;
+  --border:rgba(255,255,255,.10); --border-strong:rgba(255,255,255,.20);
+  --text:#FAFAFA; --text-2:#A1A1AA; --text-3:#8E8E98;
+  --blue:#3B82F6; --green:#22C55E; --amber:#F59E0B; --red:#EF4444; --neutral:#71717A;
+  --blue-ink:#60A5FA; --green-ink:#4ADE80; --amber-ink:#FBBF24; --red-ink:#F87171; --neutral-ink:#A1A1AA;
+  --blue-soft:rgba(59,130,246,.16); --green-soft:rgba(34,197,94,.15);
+  --amber-soft:rgba(245,158,11,.16); --red-soft:rgba(239,68,68,.16); --neutral-soft:rgba(161,161,170,.14);
+  --blue-border:rgba(59,130,246,.34); --green-border:rgba(34,197,94,.32);
+  --amber-border:rgba(245,158,11,.34); --red-border:rgba(239,68,68,.34); --neutral-border:rgba(161,161,170,.24);
+  --solid-blue:#2563EB; --solid-red:#DC2626;
+  --page-bg:#050506; --page-panel:#111113;
+  --shade-bg:#0B0B0D;
+  --shadow:0 8px 24px rgba(0,0,0,.48), 0 2px 6px rgba(0,0,0,.28);
+}
+:root{
+  --sans:system-ui,-apple-system,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;
+  --mono:ui-monospace,SFMono-Regular,"Roboto Mono",Menlo,Consolas,monospace;
+  --r-card:10px; --r-ctl:7px; --r-pill:999px;
+}
+*,*::before,*::after{box-sizing:border-box}
+body{
+  margin:0;background:var(--page-bg);color:var(--text);font-family:var(--sans);
+  font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased;line-height:1.45;
+}
+code,.mono{font-family:var(--mono);font-size:.92em}
+h1,h2,h3,h4,p,figure,dl,dd{margin:0}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;-webkit-tap-highlight-color:transparent}
+button:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+[hidden]{display:none!important}
+
+/* ---------- 预览文档顶栏 ---------- */
+.top{
+  position:sticky;top:0;z-index:20;
+  background:var(--page-panel);border-bottom:1px solid var(--border);
+  padding:10px 16px;
+}
+.top-inner{
+  max-width:1240px;margin:0 auto;display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+}
+.top h1{font-size:14px;font-weight:600;letter-spacing:.01em}
+.top .tag{
+  font-size:11px;font-weight:600;color:var(--amber-ink);background:var(--amber-soft);
+  border-radius:var(--r-pill);padding:2px 8px;
+}
+.seg-ctl{
+  display:inline-flex;border:1px solid var(--border-strong);border-radius:var(--r-ctl);
+  background:var(--surface-2);padding:2px;gap:2px;
+}
+.seg-ctl button{
+  font-size:12px;padding:3px 10px;color:var(--text-2);border-radius:5px;font-weight:500;
+}
+.seg-ctl button[aria-pressed="true"]{
+  background:var(--surface);color:var(--text);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.06);
+}
+.end{margin-left:auto}
+.flex{display:flex;align-items:center;gap:8px}
+
+main{max-width:1240px;margin:0 auto;padding:22px 16px 40px;display:grid;gap:28px}
+.toolbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+section>header{margin-bottom:14px}
+section>header h2{font-size:15px;font-weight:600}
+section>header p{font-size:12px;color:var(--text-2);margin-top:4px;max-width:86ch}
+.note{font-size:12px;color:var(--text-2);border-left:2px solid var(--border-strong);padding-left:10px;max-width:88ch}
+
+/* ---------- 手机框与通用 Zinc 控件 ---------- */
+.frames{display:flex;flex-wrap:wrap;gap:22px;align-items:flex-start}
+figure.phone{display:grid;gap:8px;width:min(390px,100%);min-width:0}
+figure.phone figcaption{font-size:12px;color:var(--text-2);line-height:1.5}
+figure.phone figcaption b{color:var(--text);font-weight:600}
+
+.screen{
+  position:relative;width:100%;height:612px;
+  background:var(--bg);border:1px solid var(--border-strong);border-radius:16px;
+  overflow:hidden;display:flex;flex-direction:column;
+}
+.status{
+  flex:none;display:flex;align-items:center;justify-content:space-between;
+  font:600 12px var(--sans);padding:8px 18px 6px;color:var(--text);
+}
+.t-blue{--tone:var(--blue);--tone-ink:var(--blue-ink);--tone-soft:var(--blue-soft);--tone-border:var(--blue-border)}
+.t-green{--tone:var(--green);--tone-ink:var(--green-ink);--tone-soft:var(--green-soft);--tone-border:var(--green-border)}
+.t-amber{--tone:var(--amber);--tone-ink:var(--amber-ink);--tone-soft:var(--amber-soft);--tone-border:var(--amber-border)}
+.t-neutral{--tone:var(--neutral);--tone-ink:var(--neutral-ink);--tone-soft:var(--neutral-soft);--tone-border:var(--neutral-border)}
+
+.icon{width:15px;height:15px;flex:none;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.blue-ink{color:var(--blue-ink)}
+.secondary{color:var(--text-2)}
+.muted{color:var(--text-3)}
+.small{font-size:12px;color:var(--text-3)}
+
+.btn{
+  display:inline-flex;align-items:center;justify-content:center;gap:5px;
+  font-size:12px;font-weight:500;padding:5px 10px;
+  border:1px solid var(--border-strong);border-radius:var(--r-ctl);
+  background:var(--surface);color:var(--text);white-space:nowrap;flex:none;
+}
+.btn.subtle{background:var(--surface-2);border-color:var(--border);color:var(--text-2);font-size:11.5px;padding:4px 8px}
+.btn.icon-only{padding:5px 6px;border-color:transparent;background:transparent;color:var(--text-2)}
+.btn.solid-primary{border-color:transparent;background:var(--solid-blue);color:#fff;font-weight:600}
+.btn:disabled{opacity:.45;cursor:default}
+
+.pill{
+  display:inline-flex;align-items:center;gap:5px;
+  font-size:11px;font-weight:600;padding:2px 8px;
+  border-radius:var(--r-pill);background:var(--surface-2);color:var(--text-2);white-space:nowrap;
+}
+.pill.tone{background:var(--tone-soft);color:var(--tone-ink)}
+.pill i{width:6px;height:6px;border-radius:50%;background:var(--tone)}
+.unread-badge{background:var(--blue-soft);color:var(--blue-ink)}
+
+.card{
+  background:var(--surface);border:1px solid var(--border);
+  border-radius:var(--r-card);padding:13px 14px;overflow-wrap:anywhere;
+}
+.switch{
+  position:relative;width:38px;height:22px;border-radius:var(--r-pill);
+  background:var(--surface-3);border:1px solid var(--border-strong);flex:none;
+  transition:background .15s,border-color .15s;
+}
+.switch::after{
+  content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;
+  border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.22);
+  transition:transform .15s;
+}
+.switch.on{background:var(--solid-blue);border-color:var(--solid-blue)}
+.switch.on::after{transform:translateX(16px)}
+
+/* ---------- 1. 主屏顶部消息弹窗（overlay_message_banner.xml） ---------- */
+.agenda{padding:12px 20px;flex:1;overflow:hidden}
+.agenda h3{font-size:15px;font-weight:600}
+.agenda h4{font-size:13px;font-weight:600;color:var(--text-2);margin-top:8px}
+.week{display:grid;grid-template-columns:repeat(7,1fr);text-align:center;font-size:12px;color:var(--text-2);margin:14px 0 88px}
+.week b{display:grid;place-items:center;width:30px;height:30px;margin:6px auto;font-size:13px;border-radius:50%}
+.today{background:var(--text);color:var(--bg)}
+.event{display:flex;gap:14px;margin:13px 0;color:var(--text-2);font-size:12px}
+.event div{flex:1;padding:10px 12px;border-radius:6px;background:var(--tone-soft);border-left:3px solid var(--tone);color:var(--tone-ink)}
+.event strong{display:block;font-size:13.5px;margin-bottom:3px}
+.ball{
+  position:absolute;right:8px;top:350px;width:48px;height:48px;border-radius:50%;
+  background:var(--surface);border:2px solid var(--blue);color:var(--text);
+  display:grid;place-items:center;font-size:10.5px;font-weight:700;line-height:1.15;text-align:center;
+  box-shadow:0 4px 12px rgba(0,0,0,.18);
+}
+
+#banner{
+  position:absolute;top:34px;left:10px;right:10px;
+  background:var(--surface);border:1px solid var(--border-strong);border-radius:10px;
+  box-shadow:var(--shadow);overflow:hidden;
+}
+#banner-open{
+  display:block;width:100%;text-align:left;padding:12px 15px 11px;
+}
+#banner-open:hover{background:var(--surface-2)}
+.banner-source{
+  display:flex;align-items:center;gap:7px;padding-right:32px;
+  font-size:12px;color:var(--text-3);font-weight:500;
+}
+.banner-source .icon{width:15px;height:15px;color:var(--blue)}
+.banner-title{
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
+  margin-top:7px;padding-right:16px;
+  font-size:14px;font-weight:600;line-height:1.4;color:var(--text);
+}
+.banner-summary{
+  display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;
+  margin-top:4px;margin-bottom:8px;
+  font-size:13px;line-height:1.55;color:var(--text-2);
+}
+.banner-detail{
+  display:inline-flex;align-items:center;gap:2px;
+  font-size:12px;font-weight:600;color:var(--blue-ink);
+}
+#banner-close{
+  position:absolute;right:0;top:0;width:44px;height:44px;
+  display:grid;place-items:center;color:var(--text-2);
+}
+#banner-close:hover{color:var(--text)}
+#banner-bar{
+  position:absolute;left:0;bottom:0;width:100%;height:2px;
+  background:var(--blue);transform-origin:left;
+}
+@keyframes drain{to{transform:scaleX(0)}}
+
+/* ---------- 2. 控制 App 消息页（Messages.tsx + styles.css） ---------- */
+.appbar{
+  flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;
+  padding:6px 12px 9px;border-bottom:1px solid var(--border);
+}
+.appbar-left{display:flex;align-items:center;gap:6px;min-width:0}
+.appbar h3{font-size:15px;font-weight:600;white-space:nowrap}
+.scroll{
+  flex:1;min-height:0;overflow-y:auto;padding:12px 14px;
+  display:flex;flex-direction:column;gap:10px;
+  scrollbar-width:thin;scrollbar-color:rgba(113,113,122,.25) transparent;
+}
+.message-tools{flex:none;padding:10px 14px 0;display:flex;flex-direction:column;gap:8px}
+.banner-setting{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  width:100%;text-align:left;padding:11px 13px;
+}
+.banner-setting strong{font-size:13px;font-weight:600}
+.banner-setting .hint{display:block;margin-top:2px;font-size:11.5px;color:var(--text-3)}
+
+.message-row{
+  display:block;width:100%;text-align:left;padding:12px 13px;
+  transition:background .12s;
+}
+.message-row:hover{background:var(--surface-2)}
+.message-row.unread{border-color:var(--blue-border)}
+.message-meta{
+  display:flex;align-items:center;gap:7px;font-size:11px;color:var(--text-3);
+}
+.message-dot{
+  width:7px;height:7px;border-radius:50%;background:var(--text-3);opacity:.4;flex:none;
+}
+.message-row.unread .message-dot{background:var(--blue);opacity:1}
+.message-title{
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
+  margin-top:6px;font-size:13.5px;line-height:1.4;font-weight:600;color:var(--text-2);
+}
+.message-row.unread .message-title{color:var(--text)}
+.message-snippet{
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
+  margin-top:3px;font-size:12.5px;line-height:1.5;color:var(--text-3);
+}
+.message-row.unread .message-snippet{color:var(--text-2)}
+.message-footer{
+  flex:none;padding:9px 14px;border-top:1px solid var(--border);
+  text-align:center;font-size:11px;color:var(--text-3);
+}
+
+/* 消息详情页 */
+.detail-meta{
+  padding:12px 14px;border:1px solid var(--border);border-radius:var(--r-card);
+  background:var(--surface-2);font-size:12px;
+}
+.detail-meta div{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px}
+.detail-meta div+div{margin-top:6px}
+.detail-meta dt{color:var(--text-2)}
+.detail-meta dd{text-align:right;overflow-wrap:anywhere}
+.detail-card{padding:0;overflow:hidden}
+.detail-title{
+  padding:13px 15px 11px;border-bottom:1px solid var(--border);
+  font-size:15px;font-weight:600;line-height:1.45;color:var(--text);
+}
+.detail-body{
+  padding:14px 15px;font-size:13.5px;line-height:1.68;color:var(--text);
+  white-space:pre-wrap;user-select:text;
+}
+.toast{
+  position:absolute;left:50%;bottom:16px;transform:translateX(-50%);
+  background:var(--text);color:var(--bg);font-size:12px;font-weight:500;
+  padding:6px 12px;border-radius:var(--r-pill);pointer-events:none;
+  box-shadow:0 4px 14px rgba(0,0,0,.22);white-space:nowrap;
+}
+
+/* ---------- 3. 首页「Agent 消息」入口卡片（Home.tsx） ---------- */
+.home-header{
+  flex:none;display:flex;align-items:center;justify-content:space-between;gap:8px;
+  padding:6px 14px 9px;border-bottom:1px solid var(--border);
+}
+.app-mark{
+  width:28px;height:28px;display:grid;place-items:center;
+  border:1px solid var(--border);border-radius:var(--r-ctl);
+  background:var(--surface);color:var(--blue-ink);flex:none;
+}
+.hero-mini{padding:14px}
+.hero-mini .big{font-size:19px;font-weight:700;letter-spacing:-.02em;margin-top:6px}
+.message-entry{display:block;width:100%;text-align:left}
+.message-entry:hover{background:var(--surface-2)}
+.entry-head{display:flex;align-items:center;gap:7px;font-size:13.5px;font-weight:600}
+.entry-single{
+  display:block;margin-top:8px;font-size:12px;color:var(--text-2);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.entry-single b{font-weight:600;color:var(--text)}
+.entry-two-title{
+  display:flex;align-items:baseline;gap:6px;margin-top:8px;font-size:12.5px;
+}
+.entry-two-title strong{
+  font-weight:600;color:var(--text);min-width:0;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.entry-two-title span{font-size:11.5px;color:var(--text-3);flex:none;margin-left:auto}
+.entry-two-snippet{
+  display:block;margin-top:2px;font-size:12px;color:var(--text-2);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.placeholder-card{opacity:.72}
+.placeholder-card .label{font-size:12px;font-weight:600;color:var(--text-2)}
+.placeholder-card .sub{font-size:11.5px;color:var(--text-3);margin-top:3px}
+.stop-dock{
+  flex:none;padding:10px 14px 12px;border-top:1px solid var(--border);background:var(--bg);
+}
+.dock-btn{
+  width:100%;min-height:42px;border-radius:var(--r-ctl);
+  background:var(--solid-blue);color:#fff;font-size:13.5px;font-weight:600;
+}
+
+/* ---------- 4. Android 系统通知（收起 / 展开对照） ---------- */
+.shade-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px}
+.shade-panel{
+  background:var(--shade-bg);border:1px solid var(--border-strong);border-radius:14px;
+  padding:14px;display:grid;gap:10px;
+}
+.shade-label{font-size:11.5px;font-weight:600;color:var(--text-2)}
+.sys-notif{
+  background:var(--surface);border:1px solid var(--border);border-radius:12px;
+  padding:12px 14px;box-shadow:0 2px 8px rgba(0,0,0,.06);
+}
+.sys-head{
+  display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--text-3);
+}
+.sys-head .icon{width:13px;height:13px;color:var(--blue)}
+.sys-title{
+  margin-top:6px;font-size:14px;font-weight:600;color:var(--text);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.sys-body{margin-top:3px;font-size:13px;line-height:1.5;color:var(--text-2)}
+.sys-body.collapsed{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sys-body.expanded{display:-webkit-box;-webkit-line-clamp:5;-webkit-box-orient:vertical;overflow:hidden}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="top-inner">
+    <h1>notify 标题与正文显示</h1>
+    <span class="tag">静态预览 · Zinc</span>
+    <div class="seg-ctl end" id="themes" role="group" aria-label="主题切换">
+      <button aria-pressed="true">浅色</button>
+      <button>深色</button>
+      <button>跟随系统</button>
+    </div>
+  </div>
+</header>
+
+<main>
+  <div class="toolbar">
+    <div id="samples" class="seg-ctl" role="group" aria-label="消息样例">
+      <button aria-pressed="true">长标题 + 长正文</button>
+      <button>短标题 + 短正文</button>
+      <button>历史无标题（v1 兼容）</button>
+    </div>
+    <span id="banner-state" class="small" aria-live="polite">静态展示</span>
+    <button id="play" class="btn solid-primary end">演示横幅 8 秒</button>
+  </div>
+
+  <!-- 第一区：主屏顶部弹窗 + 控制 App 消息页 + 首页入口卡片 -->
+  <section>
+    <header>
+      <h2>1. 主屏顶部弹窗、消息中心与首页入口</h2>
+      <p>沿用既有 Zinc Token（浅色 <code>#FAFAFA / #FFFFFF / #18181B</code>、深色 <code>#09090B / #111113 / #FAFAFA</code>、<code>10px</code> 卡片圆角与 1px 细描边）。点击顶部横幅可直接跳转到中间屏的对应消息详情；右侧屏可对照首页入口卡片的「单行紧凑」与「两行分层」两种排布。</p>
+    </header>
+
+    <div class="frames">
+      <!-- 屏 1：主屏顶部消息弹窗 -->
+      <figure class="phone">
+        <figcaption><b>主屏顶部弹窗</b>：来源栏固定为 <code>Mobile Use</code>（不与长标题争抢水平空间），正文区拆为加粗标题（≤2 行）+ 正文摘要（≤3 行）。</figcaption>
+        <div class="screen" id="phone-banner">
+          <div class="status"></div>
+          <div class="agenda">
+            <h3>2026 年 12 月</h3>
+            <div class="week" id="week"></div>
+            <h4>今天 · 12 月 26 日</h4>
+            <div class="event t-neutral">09:30<div><strong>项目周会</strong>09:30 – 10:00 · 会议室 A</div></div>
+            <div class="event t-blue">14:00<div><strong>设计评审</strong>14:00 – 15:30 · 线上会议</div></div>
+            <div class="event t-green">16:30<div><strong>整理评审记录</strong>16:30 – 17:00</div></div>
+          </div>
+          <div class="ball">虚<br>操作</div>
+
+          <div id="banner">
+            <button id="banner-open">
+              <span class="banner-source">
+                <svg class="icon" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                <span>Mobile Use</span>
+              </span>
+              <span class="banner-title" id="banner-title"></span>
+              <span class="banner-summary" id="banner-summary"></span>
+              <span class="banner-detail">
+                查看全文
+                <svg class="icon" style="width:13px;height:13px" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
+              </span>
+            </button>
+            <button id="banner-close" aria-label="关闭消息弹窗">
+              <svg class="icon" viewBox="0 0 24 24"><path d="M5 5l14 14M5 19 19 5"/></svg>
+            </button>
+            <div id="banner-bar" hidden></div>
+          </div>
+        </div>
+      </figure>
+
+      <!-- 屏 2：控制 App 消息列表 / 详情页 -->
+      <figure class="phone">
+        <figcaption><b>消息中心（列表 &amp; 详情）</b>：列表卡片保持独立 Zinc 卡片与未读蓝描边，结构为「元信息 → 标题 → 摘要」；详情页顶部展示标题，v1 历史无标题消息仅展示正文。</figcaption>
+        <div class="screen" id="phone-messages">
+          <div class="status"></div>
+          <div class="appbar">
+            <div class="appbar-left">
+              <button id="msg-back" class="btn icon-only" aria-label="返回" disabled>
+                <svg class="icon" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg>
+              </button>
+              <h3 id="msg-page-title">Agent 消息</h3>
+            </div>
+            <button id="msg-action" class="btn subtle">全部已读</button>
+          </div>
+
+          <div id="msg-list-view" style="display:flex;flex-direction:column;flex:1;min-height:0">
+            <div class="message-tools">
+              <button id="banner-toggle" role="switch" aria-checked="true" class="card banner-setting">
+                <span>
+                  <strong>消息弹窗</strong>
+                  <span id="toggle-hint" class="hint">在屏幕顶部显示摘要，8 秒后自动消失</span>
+                </span>
+                <span class="switch on" id="toggle-knob"></span>
+              </button>
+              <div>
+                <div class="seg-ctl" id="msg-filters" role="group" aria-label="筛选消息">
+                  <button aria-pressed="true">全部</button>
+                  <button>未读</button>
+                </div>
+              </div>
+            </div>
+            <div class="scroll" id="msg-rows"></div>
+            <footer class="message-footer">消息正文与已读状态仅保存在本机，不会同步给服务或日志</footer>
+          </div>
+
+          <div id="msg-detail-view" class="scroll" hidden>
+            <dl class="detail-meta">
+              <div><dt>消息 ID</dt><dd class="mono" id="detail-id"></dd></div>
+              <div><dt>创建时间</dt><dd id="detail-created"></dd></div>
+              <div><dt>本机收到</dt><dd id="detail-received"></dd></div>
+            </dl>
+            <article class="card detail-card" aria-label="消息内容">
+              <h4 class="detail-title" id="detail-title"></h4>
+              <div class="detail-body" id="detail-body"></div>
+            </article>
+          </div>
+
+          <div class="toast" id="toast" hidden></div>
+        </div>
+      </figure>
+
+      <!-- 屏 3：首页「Agent 消息」入口卡片 -->
+      <figure class="phone">
+        <figcaption>
+          <b>首页入口卡片</b>：可对照两种密度——
+          <span class="seg-ctl" id="home-density" style="vertical-align:middle;margin-left:4px">
+            <button aria-pressed="true">两行分层（推荐）</button>
+            <button>单行紧凑</button>
+          </span>
+        </figcaption>
+        <div class="screen" id="phone-home">
+          <div class="status"></div>
+          <div class="home-header">
+            <div class="flex">
+              <span class="app-mark">
+                <svg class="icon" viewBox="0 0 24 24"><rect x="6" y="3" width="12" height="18" rx="2"/><path d="M10 17h4"/></svg>
+              </span>
+              <div>
+                <div style="font-size:13.5px;font-weight:600;line-height:1.2">Mobile Use 控制</div>
+                <div class="mono" style="font-size:11px;color:var(--text-3)">0.97.0 · 契约 71</div>
+              </div>
+            </div>
+            <span class="pill tone t-green"><i></i>服务就绪</span>
+          </div>
+
+          <div class="scroll">
+            <div class="card hero-mini">
+              <div class="flex" style="justify-content:space-between">
+                <span class="pill tone t-blue"><i></i>虚拟屏</span>
+                <span class="small mono">1080×2400</span>
+              </div>
+              <div class="big">等待 Agent 接入</div>
+              <div class="small" style="margin-top:4px">后台同步正常，Shizuku 与停止通知均已就绪。</div>
+            </div>
+
+            <!-- 首页 Agent 消息入口卡片 -->
+            <button class="card message-entry" id="home-msg-card" aria-label="Agent 消息">
+              <span class="entry-head">
+                <svg class="icon blue-ink" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                <span>Agent 消息</span>
+                <span class="pill unread-badge" id="home-badge">未读 2</span>
+                <svg class="icon muted end" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
+              </span>
+              <span id="home-preview-two">
+                <span class="entry-two-title">
+                  <strong id="home-latest-title"></strong>
+                  <span id="home-latest-time"></span>
+                </span>
+                <span class="entry-two-snippet" id="home-latest-snippet"></span>
+              </span>
+              <span id="home-preview-one" class="entry-single" hidden></span>
+            </button>
+
+            <div class="card placeholder-card">
+              <div class="label">接入信息</div>
+              <div class="sub">本机 MCP 地址 127.0.0.1:18882/mcp · 令牌已保护</div>
+            </div>
+            <div class="card placeholder-card">
+              <div class="label">运行详情</div>
+              <div class="sub">虚拟屏未创建 · 查看连接与清理明细</div>
+            </div>
+          </div>
+
+          <div class="stop-dock">
+            <button class="dock-btn" type="button">后台运行中</button>
+          </div>
+        </div>
+      </figure>
+    </div>
+  </section>
+
+  <!-- 第二区：Android 系统通知 -->
+  <section>
+    <header>
+      <h2>2. Android 系统通知（通知栏收起态 vs BigTextStyle 展开态）</h2>
+      <p>系统通知本身已携带 <code>Mobile Use 控制</code> 应用名与图标，因此 <code>setContentTitle</code> 直接承载消息 <code>title</code>（历史 v1 无标题消息回落 <code>Agent 消息</code>），正文区承载折叠后的 <code>message</code> 摘要（上限 200 码点）。</p>
+    </header>
+    <div class="shade-grid">
+      <div class="shade-panel">
+        <div class="shade-label">收起态（单行标题 + 单行正文）</div>
+        <div class="sys-notif">
+          <div class="sys-head">
+            <svg class="icon" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+            <span>Mobile Use 控制 · 刚刚</span>
+          </div>
+          <div class="sys-title" id="sys-title-c"></div>
+          <div class="sys-body collapsed" id="sys-body-c"></div>
+        </div>
+      </div>
+
+      <div class="shade-panel">
+        <div class="shade-label">展开态（BigTextStyle）</div>
+        <div class="sys-notif">
+          <div class="sys-head">
+            <svg class="icon" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+            <span>Mobile Use 控制 · 刚刚</span>
+          </div>
+          <div class="sys-title" id="sys-title-e"></div>
+          <div class="sys-body expanded" id="sys-body-e"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <p class="note">注：本页仅做离线视觉与交互对照，所有消息数据均为模拟。历史 v1 无标题记录（<code>title=""</code>）在顶部弹窗、系统通知与消息列表标题位均回落为「Agent 消息」，在详情页仅呈现正文、不生成伪标题。</p>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+
+document.querySelectorAll('.status').forEach(el => {
+  el.innerHTML = '10:24<svg width="53" height="12" viewBox="0 0 53 12" fill="currentColor" aria-hidden="true">'
+    + '<path d="M0 11 11 1v10zM15 3Q22 -2 29 3L22 11z"/>'
+    + '<rect x="33" y="1" width="17" height="10" rx="2" fill="none" stroke="currentColor"/>'
+    + '<path d="M35 3h12v6H35zM51 4h2v4h-2z"/></svg>';
+});
+$('week').innerHTML = [...'一二三四五六日'].map((d, i) =>
+  '<div>' + d + '<b class="' + (i === 5 ? 'today' : '') + '">' + (21 + i) + '</b></div>'
+).join('');
+
+const FALLBACK_TITLE = 'Agent 消息';
+const items = [
+  {
+    id: 'M21', seq: 21, time: '10:24', created: '2026-12-26 10:24:08', received: '2026-12-26 10:24:09',
+    title: '需要你在手机上完成短信验证码校验并确认登录设备',
+    message: '已自动填好手机号并触发验证码发送，应用目前停留在安全验证页。由于涉及短信验证码与本机登录授权，请直接在手机上输入验证码并点击确认。\n\n完成后在对话里告诉我一声，我会继续帮你处理后续的订单导出步骤。'
+  },
+  {
+    id: 'M20', seq: 20, time: '10:10', created: '2026-12-26 10:10:42', received: '2026-12-26 10:10:43',
+    title: '取件码 5481',
+    message: '丰巢东门 2 号柜已到达，凭取件码 5481 取件。'
+  },
+  {
+    id: 'M19', seq: 19, time: '09:15', created: '2026-12-26 09:15:11', received: '2026-12-26 09:15:12',
+    title: '',
+    message: '这是一条覆盖安装前保存的 v1 历史消息（不含 title 字段），用于验证回落显示：弹窗、通知与列表标题回落为“Agent 消息”，详情页只展示正文。'
+  },
+  {
+    id: 'M18', seq: 18, time: '08:30', created: '2026-12-26 08:30:02', received: '2026-12-26 08:30:03',
+    title: '会议日程已同步',
+    message: '已将本周三下午 2 点的产品设计评审同步到系统日历，并设置了提前 15 分钟提醒。'
+  }
+];
+
+const unread = new Set([0, 1]);
+let themeMode = 0; // 0 light, 1 dark, 2 system
+let sampleIdx = 0; // 0 long, 1 short, 2 legacy v1
+let bannerEnabled = true;
+let filterIdx = 0; // 0 all, 1 unread
+let currentDetail = -1;
+let homeTwoLine = true;
+let bannerTimer = null;
+let toastTimer = null;
+
+function bindSegment(id, onChange) {
+  const buttons = [...$(id).children];
+  buttons.forEach((btn, idx) => {
+    btn.onclick = () => {
+      buttons.forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
+      onChange(idx);
+    };
+  });
+}
+
+const darkMedia = matchMedia('(prefers-color-scheme: dark)');
+function applyTheme() {
+  const isDark = themeMode === 1 || (themeMode === 2 && darkMedia.matches);
+  document.documentElement.className = isDark ? 'dark' : 'light';
+}
+bindSegment('themes', i => { themeMode = i; applyTheme(); });
+darkMedia.addEventListener('change', applyTheme);
+
+function oneLine(str) {
+  return str.replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
+}
+
+function displayTitle(item) {
+  const t = oneLine(item.title || '');
+  return t || FALLBACK_TITLE;
+}
+
+function showToast(msg) {
+  const el = $('toast');
+  el.textContent = msg;
+  el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.hidden = true; }, 2200);
+}
+
+function hideBanner(label) {
+  clearTimeout(bannerTimer);
+  $('banner-bar').hidden = true;
+  $('banner').hidden = true;
+  $('banner-state').textContent = label;
+}
+
+function renderBanner(runDemo = false) {
+  const item = items[sampleIdx];
+  hideBanner(bannerEnabled ? '静态展示' : '弹窗已关闭');
+  if (!bannerEnabled) return;
+  $('banner').hidden = false;
+  $('banner-title').textContent = displayTitle(item);
+  $('banner-summary').textContent = oneLine(item.message);
+  if (runDemo) {
+    const bar = $('banner-bar');
+    bar.hidden = false;
+    bar.style.animation = 'none';
+    void bar.offsetWidth;
+    bar.style.animation = 'drain 8s linear forwards';
+    $('banner-state').textContent = '8 秒演示中…';
+    bannerTimer = setTimeout(() => hideBanner('已自动收起'), 8000);
+  }
+}
+
+function renderSystemNotification() {
+  const item = items[sampleIdx];
+  const title = displayTitle(item);
+  const body = oneLine(item.message);
+  $('sys-title-c').textContent = title;
+  $('sys-body-c').textContent = body;
+  $('sys-title-e').textContent = title;
+  $('sys-body-e').textContent = body;
+}
+
+function renderHomeCard() {
+  const latest = items[sampleIdx];
+  const badge = $('home-badge');
+  if (unread.size > 0) {
+    badge.className = 'pill unread-badge';
+    badge.textContent = '未读 ' + unread.size;
+  } else {
+    badge.className = 'pill';
+    badge.textContent = '共 ' + items.length + ' 条';
+  }
+  const hasTitle = Boolean(oneLine(latest.title || ''));
+  const snippet = oneLine(latest.message);
+
+  $('home-preview-two').hidden = !homeTwoLine;
+  $('home-preview-one').hidden = homeTwoLine;
+
+  if (homeTwoLine) {
+    $('home-latest-title').textContent = hasTitle ? oneLine(latest.title) : snippet;
+    $('home-latest-time').textContent = latest.time;
+    $('home-latest-snippet').hidden = !hasTitle;
+    $('home-latest-snippet').textContent = snippet;
+  } else {
+    const el = $('home-preview-one');
+    if (hasTitle) {
+      el.innerHTML = '';
+      el.append(latest.time + ' · ');
+      const b = document.createElement('b');
+      b.textContent = oneLine(latest.title);
+      el.append(b, ' — ' + snippet);
+    } else {
+      el.textContent = latest.time + ' · ' + snippet;
+    }
+  }
+}
+
+function renderMessages(detailIdx = currentDetail) {
+  currentDetail = detailIdx;
+  const inDetail = detailIdx >= 0;
+  $('msg-list-view').hidden = inDetail;
+  $('msg-detail-view').hidden = !inDetail;
+  $('msg-back').disabled = !inDetail;
+  $('msg-page-title').textContent = inDetail ? '消息详情' : 'Agent 消息';
+  $('msg-action').textContent = inDetail ? '复制全文' : '全部已读';
+  $('msg-action').disabled = !inDetail && unread.size === 0;
+
+  if (inDetail) {
+    const item = items[detailIdx];
+    unread.delete(detailIdx);
+    $('detail-id').textContent = item.id + ' (seq ' + item.seq + ')';
+    $('detail-created').textContent = item.created;
+    $('detail-received').textContent = item.received;
+    const hasTitle = Boolean(oneLine(item.title || ''));
+    $('detail-title').hidden = !hasTitle;
+    $('detail-title').textContent = hasTitle ? oneLine(item.title) : '';
+    $('detail-body').textContent = item.message;
+  } else {
+    const filterButtons = $('msg-filters').children;
+    filterButtons[0].textContent = '全部（' + items.length + '）';
+    filterButtons[1].textContent = '未读（' + unread.size + '）';
+    const box = $('msg-rows');
+    box.replaceChildren();
+    items.forEach((item, idx) => {
+      const isUnread = unread.has(idx);
+      if (filterIdx === 1 && !isUnread) return;
+      const btn = document.createElement('button');
+      btn.className = 'card message-row' + (isUnread ? ' unread' : '');
+      btn.onclick = () => renderMessages(idx);
+
+      const meta = document.createElement('span');
+      meta.className = 'message-meta';
+      meta.innerHTML = '<i class="message-dot" aria-hidden="true"></i>'
+        + '<span class="mono">' + item.id + '</span>'
+        + '<span>' + (isUnread ? '未读' : '已读') + '</span>'
+        + '<span class="end">' + item.time + '</span>';
+
+      const title = document.createElement('span');
+      title.className = 'message-title';
+      title.textContent = displayTitle(item);
+
+      const snip = document.createElement('span');
+      snip.className = 'message-snippet';
+      snip.textContent = oneLine(item.message);
+
+      btn.append(meta, title, snip);
+      box.append(btn);
+    });
+    if (!box.children.length) {
+      const empty = document.createElement('div');
+      empty.className = 'small';
+      empty.style.cssText = 'text-align:center;padding:36px 8px';
+      empty.textContent = '没有未读消息';
+      box.append(empty);
+    }
+  }
+  renderHomeCard();
+}
+
+bindSegment('samples', i => {
+  sampleIdx = i;
+  renderBanner(false);
+  renderSystemNotification();
+  renderHomeCard();
+});
+bindSegment('msg-filters', i => { filterIdx = i; renderMessages(-1); });
+bindSegment('home-density', i => { homeTwoLine = (i === 0); renderHomeCard(); });
+
+$('play').onclick = () => renderBanner(true);
+$('banner-close').onclick = () => hideBanner('已手动关闭');
+$('banner-open').onclick = () => {
+  hideBanner('已打开详情');
+  renderMessages(sampleIdx);
+};
+$('msg-back').onclick = () => renderMessages(-1);
+$('home-msg-card').onclick = () => renderMessages(-1);
+$('banner-toggle').onclick = () => {
+  bannerEnabled = !bannerEnabled;
+  $('banner-toggle').setAttribute('aria-checked', String(bannerEnabled));
+  $('toggle-knob').classList.toggle('on', bannerEnabled);
+  $('toggle-hint').textContent = bannerEnabled
+    ? '在屏幕顶部显示摘要，8 秒后自动消失'
+    : '已关闭，仍可在消息列表查看全文';
+  renderBanner(false);
+};
+$('msg-action').onclick = () => {
+  if (currentDetail < 0) {
+    unread.clear();
+    renderMessages(-1);
+    showToast('已全部标为已读');
+    return;
+  }
+  const item = items[currentDetail];
+  const hasTitle = Boolean(oneLine(item.title || ''));
+  showToast(hasTitle ? '已复制标题与正文' : '已复制消息全文');
+};
+
+renderBanner(false);
+renderSystemNotification();
+renderMessages(-1);
+</script>
+</body>
+</html>

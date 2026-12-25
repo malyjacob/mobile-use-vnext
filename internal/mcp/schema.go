@@ -131,7 +131,7 @@ suspected_decorated_prefix means the readback equals the pre-write hint display 
 
 # Involve the user and return control
 
-Ask in conversation for a decision, missing information or authorization. For login, protected input, CAPTCHA, biometrics or a personal check, let the user act directly. Never ask them to send credentials. If they are following the conversation, use chat even after a handoff. Otherwise respect their channel preference and proactively send one concise notify for a needed action, requested phone alert or time-sensitive update. Skip routine alerts. Pending means queued. Wait for a reply or reliable evidence of completion.
+Ask in conversation for a decision, missing information or authorization. For login, protected input, CAPTCHA, biometrics or a personal check, let the user act directly. Never ask them to send credentials. If they are following the conversation, use chat even after a handoff. Otherwise respect their channel preference and proactively send one concise notify for a needed action, requested phone alert or time-sensitive update. Skip routine alerts. state=queued means saved and queued only; do not resend or poll status. Wait for a reply or reliable evidence of completion.
 
 In virtual mode use app(handoff, restore_foreground=true) for direct help. Verify the move and foreground result before saying the window is ready. Explain the next step and how to signal completion. Virtual observations cannot show progress on the primary screen. Leave the task there until completion is confirmed. Claim it only if automation must continue. In primary mode skip the move and refresh with observe after user interaction.
 
@@ -1308,19 +1308,26 @@ Changes consume the ready O once claimed. Expect a fresh tree without an image. 
 		name: "notify",
 		description: `Queue one immediate, one-way phone message. If the user is following chat, ask there first. Alert once for a requested phone reminder, a needed action they might miss or a time-sensitive update. Respect channel preferences. Never request credentials.
 
-Send text alone. No session is needed and no lease is renewed. saved=true with state=pending confirms queuing only. Delivery, reading, authorization and completion remain unconfirmed. Do not resend just because it is pending.`,
+Supply both title and message. No session is needed and no lease is renewed. saved=true with state=queued confirms queuing only. Delivery, reading, authorization and completion remain unconfirmed. Do not resend or poll status just because it is queued.`,
 		schema: json.RawMessage(`{
   "type": "object",
   "properties": {
-    "text": {
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "A concise, non-blank heading shown in the phone notification, banner and message list. Avoid sensitive details and requests for credentials."
+    },
+    "message": {
       "type": "string",
       "minLength": 1,
       "maxLength": 4096,
-      "description": "A concise message for the phone control app. State what needs attention and any next step. Avoid sensitive details and requests for credentials. No delivery or read receipt."
+      "description": "A concise, non-blank body for the phone control app. State what needs attention and any next step. Avoid sensitive details and requests for credentials. No delivery or read receipt."
     }
   },
   "required": [
-    "text"
+    "title",
+    "message"
   ],
   "additionalProperties": false
 }`),

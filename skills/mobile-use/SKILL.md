@@ -157,11 +157,11 @@ A preference question needs only a conversation. A protected login, personal con
 
 **Offer the right window.** In virtual mode, use `app(handoff)` with the intended task ID. `restore_foreground=true` is best effort. Verify the move before telling the user where the window is. In primary mode they can act directly.
 
-**Choose one channel.** If the user is following chat, ask there even after handoff. If they may be away and need to act, proactively send one concise `notify`. Also use it for a requested alert or time-sensitive update. Respect their preference and omit sensitive details.
+**Choose one channel.** If the user is following chat, ask there even after handoff. If they may be away and need to act, proactively send one concise `notify` with a clear `title` and `message`. Also use it for a requested alert or time-sensitive update. Respect their preference and omit sensitive details.
 
 > Please finish the identity check on your phone. Leave the result open and tell me here when you're done.
 
-`pending` means saved and queued only. Delivery, reading and consent remain unconfirmed. Do not resend just because it is pending.
+`queued` means saved and queued only. Delivery, reading and consent remain unconfirmed. Do not resend or poll `status` just because it is queued.
 
 **Resume from evidence.** Virtual observations cannot show progress on the primary display. Wait for confirmation or reliable evidence. If the user cannot find the window, check its location first. Claim it again only if more automation is needed and read the new O. After primary-screen interaction, refresh with `observe` before acting. A completed login may only unlock the next step.
 

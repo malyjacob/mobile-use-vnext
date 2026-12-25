@@ -55,9 +55,9 @@ Invoke-RestMethod http://127.0.0.1:18881/health
 curl.exe -s -o NUL -w "%{http_code}" http://127.0.0.1:18883/mcp
 ```
 
-- `/health` 返回 `200` 及服务实例 ID、发行版本 `0.96.0` 和契约号 `"70"`，说明设备服务进程可达。
+- `/health` 返回 `200` 及服务实例 ID、发行版本 `0.97.0` 和契约号 `"71"`，说明设备服务进程可达。
 - 匿名请求 `/mcp` 返回 `401`，说明 MCP 认证入口可达。
-- `/health` 正常不代表可开始工作：正式发起 `start` 前，必须带上 `Authorization: Bearer <接入密钥>` 与 `X-Mobile-Use-Contract: 70` 调用 `POST /api/status {}`，确认 `can_start=true`（若为 `false`，查看 `blocking_code`）。调用示例见 [Agent 接入指南](integration.md)。
+- `/health` 正常不代表可开始工作：正式发起 `start` 前，必须带上 `Authorization: Bearer <接入密钥>` 与 `X-Mobile-Use-Contract: 71` 调用 `POST /api/status {}`，确认 `can_start=true`（若为 `false`，查看 `blocking_code`）。调用示例见 [Agent 接入指南](integration.md)。
 
 ---
 
@@ -138,19 +138,19 @@ foreach ($mode in 'both','text','structured') {
 | **`503 display_unavailable`** | 无法探得目标 SFID，或首尾 SFID 不一致。确认会话显示可用后用新 `P` 重试。 |
 | **`503 image_stale`** | 末帧超出 15s 时效。用新 `P` 重试。 |
 | **`ledger_corrupt` / `ledger_unavailable`** | 检查 App 私有状态目录、存储空间与权限，**保留账本与现场**排查原因，勿随意删除。 |
-| **`409 contract_mismatch`** | 核对请求头 `X-Mobile-Use-Contract: 70` 及服务端/App/客户端版本，用同一套发行产物覆盖升级。 |
+| **`409 contract_mismatch`** | 核对请求头 `X-Mobile-Use-Contract: 71` 及服务端/App/客户端版本，用同一套发行产物覆盖升级。 |
 | **动作 `uncertain` 或传输漏收** | 用原 `P` 调 `status(P)` 查询服务真实结局，再按结果给出的 `recovery` 入口核验现场，保留原动作事实，勿盲目重放。 |
 
 ---
 
 ## 8. 消息中心
 
-- Agent 调用 `POST /api/notify` 后，消息进入服务有界队列；控制 App 每秒同步拉取未确认消息，写入私有 `messages.json` 后在下次同步确认（确认仅释放服务端队列，不代表用户已读）。
-- 控制 App 消息中心为单页路由 `/messages`（列表展示元信息与按 120 Unicode 码点截断的单行摘要，点击进入 `/messages/<M id>` 按需读取正文），支持「全部」/「未读」筛选、「全部已读」、详情页「复制全文」及运行详情「复制摘要」。
-- 在「Agent 消息」列表顶部可切换「消息弹窗」，默认开启，偏好保存在本机。主屏解锁、亮屏并允许悬浮显示时，新保存的未读消息可在顶部显示最多四行摘要。蓝线指示剩余时间，显示 8 秒后自动收起。点击横幅进入详情，点 ×、上滑或到期收起均不标已读。
+- Agent 调用 `POST /api/notify`（必填 `title` 与 `message`）后，消息进入服务有界队列（返回 `notification.state="queued"`，无需轮询 `status(P)` 或重发）；控制 App 每秒同步拉取未确认消息，写入私有 `messages.json`（写格式版本 `2`，读兼容版本 `1` 与 `2`）后在下次同步确认（确认仅释放服务端队列，不代表用户已读）。
+- 控制 App 消息中心为单页路由 `/messages`（列表展示元信息、标题与按 120 Unicode 码点截断的正文摘要，无标题的历史记录在列表标题位回落 `"Agent 消息"`；点击进入 `/messages/<M id>` 按需读取标题与正文，有标题时「复制全文」复制 `title + "\n\n" + message`），支持「全部」/「未读」筛选、「全部已读」、详情页「复制全文」及运行详情「复制摘要」。
+- 在「Agent 消息」列表顶部可切换「消息弹窗」，默认开启，偏好保存在本机。主屏解锁、亮屏并允许悬浮显示时，新保存的未读消息可在顶部显示固定来源栏、标题（最多 2 行）与正文摘要（最多 3 行）。蓝线指示剩余时间，显示 8 秒后自动收起。点击横幅进入详情，点 ×、上滑或到期收起均不标已读。
 - 横幅和系统通知独立。横幅同时只展示一条，含当前项最多保留 8 个 ID，溢出时舍弃最早等待项。点击横幅进入详情、关闭开关、熄屏、锁屏、失去权限或无安全位置时清空横幅候选。重开不重放历史。主屏共享期间同样显示，横幅避让悬浮停止控件。上述行为均不改变消息中心的存储和同步确认。
-- 新消息通过独立通知频道 `agent-messages` 提醒；打开详情或点「全部已读」仅在本机标记已读，**任何已读状态均不向服务或 Agent 回报**。
-- 服务重启后未确认消息按原 ID 重投，App 按 ID 去重；App 私有消息与已读记录不因覆盖安装或服务重启而清空。消息正文绝不写入服务日志、App 诊断、恢复账本或发布清单。
+- 新消息通过独立通知频道 `agent-messages` 提醒（通知标题取 `title`，无标题的历史记录回落 `"Agent 消息"`）；打开详情或点「全部已读」仅在本机标记已读，**任何已读状态均不向服务或 Agent 回报**。
+- 服务重启后未确认消息按原 ID 重投，App 按 ID 去重；App 私有消息与已读记录不因覆盖安装或服务重启而清空。`title` 与 `message` 均绝不写入服务日志、App 诊断、恢复账本或发布清单。
 
 ## 导出白名单日志
 
@@ -163,7 +163,7 @@ foreach ($mode in 'both','text','structured') {
 ./scripts/export-logs.ps1 -Device OnePlus -Serial <设备序列号> -Port 18881 -Output '<仓库外绝对路径.zip>'
 ```
 
-导出包仅含前两层白名单日志，不含 UI 树、输入正文、命令正文、截图、接入密钥或 `notify` 消息正文。
+导出包仅含前两层白名单日志，不含 UI 树、输入正文、命令正文、截图、接入密钥或 `notify` 消息标题与正文。
 
 ## 维护采证
 

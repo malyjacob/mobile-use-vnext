@@ -657,9 +657,24 @@ export function Home({ snapshot, counts, latest, themeMode, accessToken, tokenWa
               : <span className="muted font-normal text-[0.6875rem]">共 {total} 条</span>}
             <Icon name="right" className="muted ml-auto" />
           </span>
-          <span className="secondary mt-2 block truncate text-xs">
-            {total === 0 ? '暂时没有 Agent 消息' : latest ? `${shortTime(latest.createdAt)} · ${latest.snippet}` : '正在读取消息摘要…'}
-          </span>
+          {total === 0 ? (
+            <span className="secondary mt-2 block truncate text-xs">暂时没有 Agent 消息</span>
+          ) : !latest ? (
+            <span className="secondary mt-2 block truncate text-xs">正在读取消息摘要…</span>
+          ) : latest.title.trim() !== '' ? (
+            <>
+              <span className="entry-two-title">
+                <strong>{latest.title}</strong>
+                <span>{shortTime(latest.createdAt)}</span>
+              </span>
+              <span className="entry-two-snippet">{latest.snippet}</span>
+            </>
+          ) : (
+            <span className="entry-two-title">
+              <strong>{latest.snippet}</strong>
+              <span>{shortTime(latest.createdAt)}</span>
+            </span>
+          )}
           {local?.messageNotificationsEnabled === false && (
             <span className="tone-amber tone-ink mt-2 block text-[0.6875rem]">消息通知频道已关闭，仍可在本机查看</span>
           )}

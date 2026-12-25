@@ -4,32 +4,25 @@ import android.content.Context;
 import android.system.ErrnoException;
 import android.system.Os;
 
-import org.json.JSONArray;
-import org.json.JSONException;
-import org.json.JSONObject;
-
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.time.Instant;
-import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Set;
 
 /**
  * App 私有的 Agent 消息存储，文件位于 files/messages.json，重启后保留。
- * 只保存消息正文与 App 本地已读状态；已读状态不进入同步请求，也不向服务上报。
- * 上限、去重与字节预算由 MessageList 执行；写入使用同目录临时文件、fsync 与原子 rename，
- * 权限尽量保持 0600。加载或保存失败只记录受控代码，不记录消息正文，也不阻断控制同步或停止。
+ * 只保存消息标题、正文与 App 本地已读状态；已读状态不进入同步请求，也不向服务上报。
+ * 上限、去重与字节预算由 MessageList 执行；编解码与 v1 兼容由 MessageStoreCodec 执行；
+ * 写入使用同目录临时文件、fsync 与原子 rename，权限尽量保持 0600。
+ * 加载或保存失败只记录受控代码，不记录消息标题或正文，也不阻断控制同步或停止。
  */
 final class MessageStore {
     static final String FILE_NAME = "messages.json";
-    static final String FORMAT = "mobile-use-vnext-app-messages";
-    static final int VERSION = 1;
-    // 正文上限 1 MiB；JSON 转义最坏会放大数倍，因此文件读取上限留出余量。
+    static final String FORMAT = MessageStoreCodec.FORMAT;
+    static final int VERSION = MessageStoreCodec.VERSION;
+    // 标题与正文总上限 1 MiB；JSON 转义最坏会放大数倍，因此文件读取上限留出余量。
     private static final long MAX_FILE_BYTES = 8L * 1024 * 1024;
 
     private final File file;
@@ -53,37 +46,8 @@ final class MessageStore {
                 throw new IOException("message_file_too_large");
             }
             byte[] body = read(file);
-            JSONObject root = new JSONObject(new String(body, StandardCharsets.UTF_8));
-            if (!FORMAT.equals(root.getString("format")) || root.getInt("version") != VERSION) {
-                throw new IllegalArgumentException("message_file_header");
-            }
-            JSONArray array = root.getJSONArray("messages");
-            if (array.length() > MessageList.MAX_ITEMS) {
-                throw new IllegalArgumentException("message_file_count");
-            }
-            List<MessageList.Item> loaded = new ArrayList<>(array.length());
-            Set<String> ids = new HashSet<>();
-            int bytes = 0;
-            for (int i = 0; i < array.length(); i++) {
-                JSONObject item = array.getJSONObject(i);
-                String id = item.getString("id");
-                long seq = item.getLong("seq");
-                String text = item.getString("text");
-                String createdAt = item.getString("created_at");
-                String receivedAt = item.getString("received_at");
-                boolean read = item.getBoolean("read");
-                if (id.isEmpty() || seq <= 0 || text.isEmpty()
-                        || createdAt.isEmpty() || receivedAt.isEmpty() || !ids.add(id)) {
-                    throw new IllegalArgumentException("message_file_item");
-                }
-                bytes += utf8Length(text);
-                if (bytes > MessageList.MAX_TEXT_BYTES) {
-                    throw new IllegalArgumentException("message_file_bytes");
-                }
-                loaded.add(new MessageList.Item(id, seq, text, createdAt, read, receivedAt));
-            }
-            list = MessageList.restored(loaded);
-        } catch (IOException | JSONException | RuntimeException failure) {
+            list = MessageList.restored(MessageStoreCodec.decode(body));
+        } catch (IOException | RuntimeException failure) {
             DiagnosticLog.event(DiagnosticLog.Event.MESSAGE_STORE_LOAD_FAILED, null,
                     "message_store_load_failed");
             list = new MessageList();
@@ -147,15 +111,7 @@ final class MessageStore {
         File temp = new File(file.getPath() + ".tmp");
         FileOutputStream output = null;
         try {
-            JSONArray array = new JSONArray();
-            for (MessageList.Item item : list.oldestFirst()) {
-                array.put(new JSONObject().put("id", item.id).put("seq", item.seq)
-                        .put("text", item.text).put("created_at", item.createdAt)
-                        .put("read", item.read).put("received_at", item.receivedAt));
-            }
-            JSONObject root = new JSONObject().put("format", FORMAT)
-                    .put("version", VERSION).put("messages", array);
-            byte[] body = root.toString().getBytes(StandardCharsets.UTF_8);
+            byte[] body = MessageStoreCodec.encode(list.oldestFirst());
             output = new FileOutputStream(temp);
             output.write(body);
             output.flush();
@@ -166,7 +122,7 @@ final class MessageStore {
             Os.rename(temp.getAbsolutePath(), file.getAbsolutePath());
             chmod(file);
             return true;
-        } catch (IOException | JSONException | ErrnoException | RuntimeException failure) {
+        } catch (IOException | ErrnoException | RuntimeException failure) {
             DiagnosticLog.event(DiagnosticLog.Event.MESSAGE_STORE_SAVE_FAILED, null,
                     "message_store_save_failed");
             return false;
@@ -206,10 +162,6 @@ final class MessageStore {
         } catch (ErrnoException ignored) {
             // 私有目录通常已限制访问；权限设置失败不影响消息可用性。
         }
-    }
-
-    private static int utf8Length(String text) {
-        return text.getBytes(StandardCharsets.UTF_8).length;
     }
 
     /** 供 ControlService 生成收到时间；存储层不解析服务时间。 */

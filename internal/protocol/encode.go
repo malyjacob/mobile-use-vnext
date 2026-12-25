@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json/jsontext"
 	"errors"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -931,19 +932,34 @@ func encodeAppOptions(enc *jsontext.Encoder, r *AppRequest) error {
 	return nil
 }
 
-// Encode writes the canonical notify(text) body.
+// Encode writes the canonical notify(title, message) body.
 func (r *NotifyRequest) Encode() ([]byte, error) {
-	if r.Text == "" {
-		return nil, errors.New("notify requires text")
+	if strings.TrimSpace(r.Title) == "" {
+		return nil, errors.New("notify requires non-blank title")
+	}
+	if utf8.RuneCountInString(r.Title) > MaxNotifyTitleRunes {
+		return nil, errors.New("notify title exceeds length limit")
+	}
+	if strings.TrimSpace(r.Message) == "" {
+		return nil, errors.New("notify requires non-blank message")
+	}
+	if utf8.RuneCountInString(r.Message) > MaxTextRunes {
+		return nil, errors.New("notify message exceeds length limit")
 	}
 	return encodeRequest(func(enc *jsontext.Encoder) error {
 		if err := enc.WriteToken(jsontext.BeginObject); err != nil {
 			return err
 		}
-		if err := writeName(enc, "text"); err != nil {
+		if err := writeName(enc, "title"); err != nil {
 			return err
 		}
-		if err := writeString(enc, r.Text); err != nil {
+		if err := writeString(enc, r.Title); err != nil {
+			return err
+		}
+		if err := writeName(enc, "message"); err != nil {
+			return err
+		}
+		if err := writeString(enc, r.Message); err != nil {
 			return err
 		}
 		return enc.WriteToken(jsontext.EndObject)

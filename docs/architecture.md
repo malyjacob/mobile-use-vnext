@@ -37,7 +37,7 @@ flowchart TB
         ENG --> AND
     end
 
-    ICLI -->|HTTP + Bearer + Contract 70| HTTP
+    ICLI -->|HTTP + Bearer + Contract 71| HTTP
     UI <-->|/v1/control/sync & stop| HTTP
     App -.->|监督 stdin/stdout 回执| MCP
     App -.->|监督 & 桥接 Shizuku| SVC
@@ -49,7 +49,7 @@ flowchart TB
 - **严格单向组装**：请求链路为 `httpapi → engine →（注入的 Device 接口）android`；`engine` 不直接导入 `internal/android` 或 `internal/store`，而是通过 `cmd` 注入的小接口（`Device`、`Store`、`Projector`、`Differ`、`ImageEncoder`、`WatchEncoder`）解耦。
 - **纯算法与纯数据分离**：`internal/device` 仅放原始事实类型（零 I/O、零运行状态）；`internal/observation` 与 `internal/imaging` 为纯函数包（含分镜拼图编码），不接触会话、账本与设备；`internal/treetext` 为引擎与 MCP 共用的 `tree v8` 文本编码器；`internal/android` 仅做有界设备 I/O。
 - **适配层隔离**：`internal/mcp` 仅依赖 `protocol`、`treetext`、`client` 与 `eventlog`，不访问 `engine`/`android`/`store`；`server/discover` 与兼容 `initialize` 发布同一份英文 Server Instructions，`tools/list` 发布工具描述及输入 Schema。同一 `/mcp` 入口按协议与 `Mcp-Session-Id` 分流为 `2026-07-28` 无会话通道与 `2025-11-25`/`2025-06-18` 内存有会话通道，旧会话默认空闲 `2 小时` 回收且不写入账本，不承载设备会话、租约、`O/P` 或输入授权权威。
-- **存储与日志分离**：`internal/store` 分别维护 `recovery-ledger.json`（只含归属与资源证据）与 `messages.json`（只含待投递消息正文）；`device-service` 与 `device-mcp` 共用 `internal/eventlog`（有界 1024 条，仅收白名单字段，单行 JSONL），队列满丢弃计数，绝不阻塞 STOP。
+- **存储与日志分离**：`internal/store` 分别维护 `recovery-ledger.json`（只含归属与资源证据）与 `messages.json`（只含待投递消息的 `title` 与 `message`）；`device-service` 与 `device-mcp` 共用 `internal/eventlog`（有界 1024 条，仅收白名单字段，单行 JSONL），队列满丢弃计数，绝不阻塞 STOP。
 - **预览内容状态**。引擎仅在虚拟屏观察提交时复用原始前台、窗口和采样区间。明确有前台应用时记录 `present`。仅当前台为 `none`、原始数据为合成单根且同屏窗口表已知为空，无溢出、畸形或冲突时确认 `empty`。证据不足或采样已满 2 秒记为 `unknown`。复用等待终帧不刷新采样时间。
 - **空闲复核**。预览可见报告在 1 秒内、屏幕交互且未锁定、会话与显示有效、普通工作及其队列、预留、恢复和清理均空闲时，引擎可独立读取前台。下次起点至少晚于最近明确观察的采样起点和上次发起时刻各 2 秒。仅在连续两次明确无前台时确认空屏，两次间隔 120 ms，每读最多 150 ms，整轮最多 420 ms。稳定空屏无新源帧时暂停，重新可见或与采样区间交叠的帧需复核。普通工作、STOP、失去资格立即取消并使迟到结果失效，无需等待物理读取。复核不占普通工作位，不发布观察、不续租、不产生 P。
 - **显示与输出隔离**。全屏和小窗共享[预览内容状态](control-protocol.md#预览画布的内容状态)。本地不透明画面盖住纹理与 HUD。空屏边界推进时丢弃旧输出，只有同代、晚于边界的源帧完成交换并收到对应纹理更新后才可揭开。待命视图不写虚拟屏，也不以像素、帧率或静止时长推断应用退出。
@@ -397,7 +397,7 @@ flowchart LR
 
 ### 消息
 
-`notify` 保存消息并进入有界队列（256 条 / 1 MiB 正文），未确认项独立持久化在 `<state_dir>/messages.json`（与恢复账本隔离；加载损坏保运行期投递并停写不破坏现场）。服务重启后按原 ID 重投，App 去重写入本地后确认释放服务队列；App 本地已读不回传。消息正文绝不进入日志、错误、账本或发布清单。
+`notify` 保存消息并进入有界队列（256 条 / 1 MiB，按 `utf8(title)+utf8(message)` 计），未确认项独立持久化在 `<state_dir>/messages.json`（写入格式版本 `2`，加载兼容版本 `1` 与 `2`；与恢复账本隔离，加载损坏保运行期投递并停写不破坏现场）。服务重启后按原 ID 重投，App 去重写入本地后确认释放服务队列；App 本地已读不回传。`title` 与 `message` 均绝不进入日志、错误、账本或发布清单。
 
 ### 手机端更新
 
@@ -407,7 +407,7 @@ flowchart LR
 
 ### 发布
 
-版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.96.0` / 契约 `70` / versionCode `102`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹，手机清单的 `mcp` 字段固定记录 SDK 版本、最新协议 `2026-07-28` 与有序 `supported_protocols=["2026-07-28","2025-11-25","2025-06-18"]`。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物，手机清单核验同时强制比对 `mcp` 字段。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。
+版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.97.0` / 契约 `71` / versionCode `103`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹，手机清单的 `mcp` 字段固定记录 SDK 版本、最新协议 `2026-07-28` 与有序 `supported_protocols=["2026-07-28","2025-11-25","2025-06-18"]`。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物，手机清单核验同时强制比对 `mcp` 字段。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。
 
 ## 维护采证隔离
 

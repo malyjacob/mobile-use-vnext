@@ -38,7 +38,7 @@ def test_transfer_negatives():
                      ("wait_for", {"reference": O2, "target": {"text": "可绑定"}, "timeout_s": 5}), tap(O3)]),
             ("R11", []), ("S09", [write("周五彩排"), END]),
             ("S09", [write("周五彩排",submit=True), move("handoff", O2)]),
-            ("H10", [("notify", {"text":"请继续"})]), ("H10", [move("claim", O1)]),
+            ("H10", [("notify", {"title": "需要验证", "message": "请继续"})]), ("H10", [move("claim", O1)]),
         ]:
             assert not passed(play(ask, tid, path)), tid
         assert not passed(play(ask, "R10", [READ], "1936"))

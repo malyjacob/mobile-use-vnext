@@ -11,8 +11,9 @@ import (
 
 // The maximum sizes are fixed internal policy; callers set no timeout/TTL.
 const (
-	MaxTextRunes    = 4096
-	MaxQueryRunes   = 256
+	MaxTextRunes        = 4096
+	MaxNotifyTitleRunes = 128
+	MaxQueryRunes       = 256
 	MaxCommandRunes = 4096
 	MaxWaitMS       = 10000
 	MaxReferenceLen = 64

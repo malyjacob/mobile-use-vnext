@@ -8,9 +8,24 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/malyjacob/mobile-use-vnext/internal/engine"
 )
+
+type legacyStoredMessageV1 struct {
+	ID        string    `json:"id"`
+	Seq       int64     `json:"seq"`
+	Text      string    `json:"text"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type legacyMessageBoxV1 struct {
+	Format   string                  `json:"format"`
+	Version  int                     `json:"version"`
+	NextSeq  int64                   `json:"next_seq"`
+	Messages []legacyStoredMessageV1 `json:"messages"`
+}
 
 // MaxMessagesBytes bounds the private message file. The engine enforces the
 // message count and body budget; this is the outer file guard.
@@ -53,14 +68,49 @@ func (m *Messages) Load() (*engine.MessageBox, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read messages: %w", err)
 	}
-	var box engine.MessageBox
-	if err := json.Unmarshal(data, &box, json.RejectUnknownMembers(true)); err != nil {
+	var header struct {
+		Format  string `json:"format"`
+		Version int    `json:"version"`
+	}
+	if err := json.Unmarshal(data, &header); err != nil {
 		return nil, errors.New("message file is unreadable")
 	}
-	if box.Format != engine.MessageFormat || box.Version != engine.MessageVersion {
+	if header.Format != engine.MessageFormat {
 		return nil, errors.New("message file format is unsupported")
 	}
-	return &box, nil
+	switch header.Version {
+	case engine.LegacyMessageVersion:
+		var legacy legacyMessageBoxV1
+		if err := json.Unmarshal(data, &legacy, json.RejectUnknownMembers(true)); err != nil {
+			return nil, errors.New("message file is unreadable")
+		}
+		if legacy.Format != engine.MessageFormat || legacy.Version != engine.LegacyMessageVersion {
+			return nil, errors.New("message file format is unsupported")
+		}
+		migrated := make([]engine.StoredMessage, 0, len(legacy.Messages))
+		for _, item := range legacy.Messages {
+			migrated = append(migrated, engine.StoredMessage{
+				ID: item.ID, Seq: item.Seq, Title: "", Message: item.Text, CreatedAt: item.CreatedAt,
+			})
+		}
+		return &engine.MessageBox{
+			Format:   engine.MessageFormat,
+			Version:  engine.MessageVersion,
+			NextSeq:  legacy.NextSeq,
+			Messages: migrated,
+		}, nil
+	case engine.MessageVersion:
+		var box engine.MessageBox
+		if err := json.Unmarshal(data, &box, json.RejectUnknownMembers(true)); err != nil {
+			return nil, errors.New("message file is unreadable")
+		}
+		if box.Format != engine.MessageFormat || box.Version != engine.MessageVersion {
+			return nil, errors.New("message file format is unsupported")
+		}
+		return &box, nil
+	default:
+		return nil, errors.New("message file format is unsupported")
+	}
 }
 
 // Save durably writes the immutable message snapshot.

@@ -30,6 +30,7 @@ interface MessageMetadata {
 }
 
 export interface MessageSummary extends MessageMetadata {
+  title: string;
   snippet: string;
 }
 
@@ -37,7 +38,7 @@ export interface MessagesPayload extends MessageCounts {
   items: MessageSummary[];
 }
 
-export type MessageDetail = (MessageMetadata & { missing: false; text: string })
+export type MessageDetail = (MessageMetadata & { missing: false; title: string; message: string })
   | { missing: true; id: string };
 
 export interface UiEnvironment {

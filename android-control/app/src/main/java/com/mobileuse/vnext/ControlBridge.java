@@ -204,9 +204,11 @@ final class ControlBridge {
         try {
             JSONArray items = new JSONArray();
             for (MessageList.Item item : store.listNewestFirst()) {
-                String snippet = MessageList.oneLineSnippet(item.text, SNIPPET_CODE_POINTS);
-                snippet = UNICODE_LINE_BREAK.matcher(snippet).replaceAll(" ").trim();
-                items.put(messageMetadata(item, item.read).put("snippet", snippet));
+                String title = normalizeSingleLine(item.title, MessageList.MAX_TITLE_CODE_POINTS);
+                String snippet = normalizeSingleLine(item.message, SNIPPET_CODE_POINTS);
+                items.put(messageMetadata(item, item.read)
+                        .put("title", title)
+                        .put("snippet", snippet));
             }
             JSONObject payload = new JSONObject().put("revision", store.revision())
                     .put("unread", store.unreadCount()).put("total", store.totalCount()).put("items", items);
@@ -227,7 +229,10 @@ final class ControlBridge {
                 boolean changed = store.markRead(id);
                 pushMessages();
                 activity.pushCurrentSnapshot();
-                payload = messageMetadata(item, true).put("missing", false).put("text", item.text);
+                String title = normalizeSingleLine(item.title, MessageList.MAX_TITLE_CODE_POINTS);
+                payload = messageMetadata(item, true).put("missing", false)
+                        .put("title", title)
+                        .put("message", item.message);
                 if (changed) {
                     activity.refreshRunningService();
                 }
@@ -249,8 +254,19 @@ final class ControlBridge {
             activity.showToast("消息已不存在");
             return;
         }
-        copyToClipboard("Agent 消息", item.text, true);
-        activity.showToast("已复制消息全文");
+        String title = normalizeSingleLine(item.title, MessageList.MAX_TITLE_CODE_POINTS);
+        if (!title.isEmpty()) {
+            copyToClipboard("Agent 消息", title + "\n\n" + item.message, true);
+            activity.showToast("已复制标题与正文");
+        } else {
+            copyToClipboard("Agent 消息", item.message, true);
+            activity.showToast("已复制消息全文");
+        }
+    }
+
+    private static String normalizeSingleLine(String value, int maxCodePoints) {
+        String normalized = MessageList.oneLineSnippet(value, maxCodePoints);
+        return UNICODE_LINE_BREAK.matcher(normalized).replaceAll(" ").trim();
     }
 
     private void copyToClipboard(String label, String text, boolean sensitive) {

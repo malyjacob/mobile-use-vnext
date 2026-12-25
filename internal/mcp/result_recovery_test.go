@@ -336,7 +336,7 @@ func TestPrepareCallRequestRef(t *testing.T) {
 	for _, tool := range []string{"start", "notify"} {
 		body := `{}`
 		if tool == "notify" {
-			body = `{"text":"hello"}`
+			body = `{"title":"notice","message":"hello"}`
 		}
 		call, apiErr := prepareCall(nil, testDefinitionByName(t, tool), []byte(body))
 		if apiErr != nil {

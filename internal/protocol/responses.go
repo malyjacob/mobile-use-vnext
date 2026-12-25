@@ -1582,7 +1582,8 @@ type AppStopPending struct {
 type AppMessage struct {
 	ID        string `json:"id"`
 	Seq       int64  `json:"seq"`
-	Text      string `json:"text"`
+	Title     string `json:"title"`
+	Message   string `json:"message"`
 	CreatedAt string `json:"created_at"`
 }
 

@@ -989,8 +989,8 @@ public final class ControlService extends Service {
             String receivedAt = MessageStore.receivedAtNow();
             ArrayList<MessageList.Item> incoming = new ArrayList<>(delivered.size());
             for (ServiceClient.Message message : delivered) {
-                incoming.add(new MessageList.Item(message.id, message.seq, message.text,
-                        message.createdAt, false, receivedAt));
+                incoming.add(new MessageList.Item(message.id, message.seq, message.title,
+                        message.message, message.createdAt, false, receivedAt));
                 deliveredIds.add(message.id);
             }
             for (MessageList.Item item : messageStore.merge(incoming)) {
@@ -1022,12 +1022,14 @@ public final class ControlService extends Service {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
     }
 
-    /** 每条新消息一条独立通知；频道/权限不可用时静默跳过，正文不进入日志。 */
+    /** 每条新消息一条独立通知；频道/权限不可用时静默跳过，标题与正文不进入日志。 */
     private void notifyMessage(MessageList.Item message) {
         if (!notificationsEnabled(this, CHANNEL_ID_MESSAGES)) {
             return;
         }
-        String text = MessageList.oneLineSnippet(message.text, MAX_NOTIFICATION_CODE_POINTS);
+        String title = MessageList.displayTitle(message.title,
+                getString(R.string.message_notification_title));
+        String body = MessageList.oneLineSnippet(message.message, MAX_NOTIFICATION_CODE_POINTS);
         Intent open = messageIntent(message.id);
         PendingIntent pending = PendingIntent.getActivity(this,
                 100000 + Math.floorMod(message.id.hashCode(), 100000), open,
@@ -1035,9 +1037,9 @@ public final class ControlService extends Service {
                 PrimaryDisplayUi.options());
         Notification notification = new Notification.Builder(this, CHANNEL_ID_MESSAGES)
                 .setSmallIcon(R.drawable.ic_notification)
-                .setContentTitle(getString(R.string.message_notification_title))
-                .setContentText(text)
-                .setStyle(new Notification.BigTextStyle().bigText(text))
+                .setContentTitle(title)
+                .setContentText(body)
+                .setStyle(new Notification.BigTextStyle().bigText(body))
                 .setContentIntent(pending)
                 .setAutoCancel(true)
                 .setGroup(MESSAGE_GROUP)

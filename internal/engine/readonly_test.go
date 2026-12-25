@@ -1014,7 +1014,7 @@ func TestDiagnoseTimelineIsOrdered(t *testing.T) {
 func TestNotifySavesWithoutSession(t *testing.T) {
 	eng := New(DefaultConfig("instance-test", "agent"), nil, newFakeDevice(),
 		&fakeStore{}, &testProjector{builder: observation.NewBuilder()}, testDiffer{})
-	result, apiErr := eng.Notify("agent", "", &protocol.NotifyRequest{Text: "第一条"})
+	result, apiErr := eng.Notify("agent", "", &protocol.NotifyRequest{Title: "标题一", Message: "第一条"})
 	if apiErr != nil {
 		t.Fatalf("notify rejected: %v", apiErr)
 	}
@@ -1022,14 +1022,14 @@ func TestNotifySavesWithoutSession(t *testing.T) {
 		result.Saved == nil || !*result.Saved {
 		t.Fatalf("notify result: %+v", result)
 	}
-	if result.Notification == nil || result.Notification.State != "pending" ||
+	if result.Notification == nil || result.Notification.State != "queued" ||
 		result.Notification.Error != nil {
 		t.Fatalf("notify notification branch: %+v", result.Notification)
 	}
 	if result.Session != nil || result.IncludeSession || result.Cleanup != nil {
 		t.Fatalf("notify must not attach a session or cleanup")
 	}
-	second, apiErr := eng.Notify("agent", "", &protocol.NotifyRequest{Text: "第二条"})
+	second, apiErr := eng.Notify("agent", "", &protocol.NotifyRequest{Title: "标题二", Message: "第二条"})
 	if apiErr != nil {
 		t.Fatalf("second notify rejected: %v", apiErr)
 	}
@@ -1047,14 +1047,14 @@ func TestNotifySavesWithoutSession(t *testing.T) {
 func TestNotifyDuplicatePSavesOnce(t *testing.T) {
 	eng := New(DefaultConfig("instance-test", "agent"), nil, newFakeDevice(),
 		&fakeStore{}, &testProjector{builder: observation.NewBuilder()}, testDiffer{})
-	first, apiErr := eng.Notify("agent", "PNdup", &protocol.NotifyRequest{Text: "第一条"})
+	first, apiErr := eng.Notify("agent", "PNdup", &protocol.NotifyRequest{Title: "标题一", Message: "第一条"})
 	if apiErr != nil {
 		t.Fatalf("first notify rejected: %v", apiErr)
 	}
 	if first.MessageID != "M1" {
 		t.Fatalf("first message id %q", first.MessageID)
 	}
-	duplicate, apiErr := eng.Notify("agent", "PNdup", &protocol.NotifyRequest{Text: "第二条"})
+	duplicate, apiErr := eng.Notify("agent", "PNdup", &protocol.NotifyRequest{Title: "标题二", Message: "第二条"})
 	if apiErr != nil {
 		t.Fatalf("duplicate notify rejected: %v", apiErr)
 	}
@@ -1078,7 +1078,7 @@ func TestNotifyCapacityStaysBounded(t *testing.T) {
 	eng := New(DefaultConfig("instance-test", "agent"), nil, newFakeDevice(),
 		&fakeStore{}, &testProjector{builder: observation.NewBuilder()}, testDiffer{})
 	for i := 0; i < 300; i++ {
-		if _, apiErr := eng.Notify("agent", "", &protocol.NotifyRequest{Text: "x"}); apiErr != nil {
+		if _, apiErr := eng.Notify("agent", "", &protocol.NotifyRequest{Title: "t", Message: "x"}); apiErr != nil {
 			t.Fatalf("notify %d rejected: %v", i, apiErr)
 		}
 	}
@@ -1099,7 +1099,7 @@ func TestNotifyCapacityStaysBounded(t *testing.T) {
 		&fakeStore{}, &testProjector{builder: observation.NewBuilder()}, testDiffer{})
 	long := strings.Repeat("字", protocol.MaxTextRunes)
 	for i := 0; i < 90; i++ {
-		if _, apiErr := large.Notify("agent", "", &protocol.NotifyRequest{Text: long}); apiErr != nil {
+		if _, apiErr := large.Notify("agent", "", &protocol.NotifyRequest{Title: "标", Message: long}); apiErr != nil {
 			t.Fatalf("large notify %d rejected: %v", i, apiErr)
 		}
 	}
@@ -1119,22 +1119,22 @@ func TestNotifyCapacityStaysBounded(t *testing.T) {
 func TestNotifyRejectsEmptyAndOversizedText(t *testing.T) {
 	eng := New(DefaultConfig("instance-test", "agent"), nil, newFakeDevice(),
 		&fakeStore{}, &testProjector{builder: observation.NewBuilder()}, testDiffer{})
-	empty, apiErr := eng.Notify("agent", "", &protocol.NotifyRequest{Text: ""})
-	if apiErr != nil {
-		t.Fatalf("empty notify transport error: %v", apiErr)
-	}
-	if empty.Error == nil || empty.Error.Code != protocol.CodeInvalidRequest ||
-		empty.Outcome != OutcomeNotExecuted {
-		t.Fatalf("empty text result: %+v", empty)
-	}
-	overlong, apiErr := eng.Notify("agent", "", &protocol.NotifyRequest{
-		Text: strings.Repeat("x", protocol.MaxTextRunes+1),
-	})
-	if apiErr != nil {
-		t.Fatalf("overlong notify transport error: %v", apiErr)
-	}
-	if overlong.Error == nil || overlong.Error.Code != protocol.CodeInvalidRequest {
-		t.Fatalf("overlong text result: %+v", overlong)
+	for name, req := range map[string]*protocol.NotifyRequest{
+		"empty-title":     {Title: "", Message: "ok"},
+		"blank-title":     {Title: " \t\n", Message: "ok"},
+		"overlong-title":  {Title: strings.Repeat("t", protocol.MaxNotifyTitleRunes+1), Message: "ok"},
+		"empty-message":   {Title: "ok", Message: ""},
+		"blank-message":   {Title: "ok", Message: " \t\n"},
+		"overlong-msg":    {Title: "ok", Message: strings.Repeat("x", protocol.MaxTextRunes+1)},
+	} {
+		got, apiErr := eng.Notify("agent", "", req)
+		if apiErr != nil {
+			t.Fatalf("%s notify transport error: %v", name, apiErr)
+		}
+		if got.Error == nil || got.Error.Code != protocol.CodeInvalidRequest ||
+			got.Outcome != OutcomeNotExecuted {
+			t.Fatalf("%s result: %+v", name, got)
+		}
 	}
 	eng.mu.Lock()
 	count := len(eng.messages)
@@ -1144,17 +1144,17 @@ func TestNotifyRejectsEmptyAndOversizedText(t *testing.T) {
 	}
 }
 
-func TestNotifyPendingIsIndependentOfAppState(t *testing.T) {
+func TestNotifyQueuedIsIndependentOfAppState(t *testing.T) {
 	h := newHarness(t)
 	h.engine.mu.Lock()
 	h.engine.app.Notifications = false
 	h.engine.mu.Unlock()
-	disabled, apiErr := h.engine.Notify("agent", "", &protocol.NotifyRequest{Text: "提醒"})
+	disabled, apiErr := h.engine.Notify("agent", "", &protocol.NotifyRequest{Title: "提醒标题", Message: "提醒"})
 	if apiErr != nil {
 		t.Fatalf("disabled notify rejected: %v", apiErr)
 	}
 	if disabled.Saved == nil || !*disabled.Saved || disabled.Notification == nil ||
-		disabled.Notification.State != "pending" || disabled.Notification.Error != nil {
+		disabled.Notification.State != "queued" || disabled.Notification.Error != nil {
 		t.Fatalf("disabled app must not change the saved/queued fact: %+v", disabled)
 	}
 
@@ -1162,12 +1162,12 @@ func TestNotifyPendingIsIndependentOfAppState(t *testing.T) {
 	h.engine.app.Notifications = true
 	h.engine.app.LastSync = time.Now().Add(-time.Minute)
 	h.engine.mu.Unlock()
-	stale, apiErr := h.engine.Notify("agent", "", &protocol.NotifyRequest{Text: "提醒"})
+	stale, apiErr := h.engine.Notify("agent", "", &protocol.NotifyRequest{Title: "提醒标题", Message: "提醒"})
 	if apiErr != nil {
 		t.Fatalf("stale notify rejected: %v", apiErr)
 	}
 	if stale.Saved == nil || !*stale.Saved || stale.Notification == nil ||
-		stale.Notification.State != "pending" || stale.Notification.Error != nil {
+		stale.Notification.State != "queued" || stale.Notification.Error != nil {
 		t.Fatalf("stale app must not change the saved/queued fact: %+v", stale)
 	}
 }
@@ -1194,15 +1194,16 @@ func TestNotifyNeverLogsMessageText(t *testing.T) {
 	logger := eventlog.New(out, "instance-test")
 	eng := New(DefaultConfig("instance-test", "agent"), logger, newFakeDevice(),
 		&fakeStore{}, &testProjector{builder: observation.NewBuilder()}, testDiffer{})
+	secretTitle := "敏感标题-不要出现在日志"
 	secret := "敏感消息-不要出现在日志"
-	result, apiErr := eng.Notify("agent", "", &protocol.NotifyRequest{Text: secret})
+	result, apiErr := eng.Notify("agent", "", &protocol.NotifyRequest{Title: secretTitle, Message: secret})
 	if apiErr != nil {
 		t.Fatalf("notify rejected: %v", apiErr)
 	}
 	if result.Error != nil {
 		t.Fatalf("notify returned an unexpected error: %+v", result.Error)
 	}
-	if result.Notification == nil || result.Notification.State != "pending" ||
+	if result.Notification == nil || result.Notification.State != "queued" ||
 		result.Notification.Error != nil {
 		t.Fatalf("notification branch must only state the queued fact: %+v", result.Notification)
 	}
@@ -1211,8 +1212,9 @@ func TestNotifyNeverLogsMessageText(t *testing.T) {
 	if logged == "" {
 		t.Fatalf("expected a bounded notify event")
 	}
-	if strings.Contains(logged, secret) || strings.Contains(logged, "敏感消息") {
-		t.Fatalf("log leaked the message text")
+	if strings.Contains(logged, secretTitle) || strings.Contains(logged, "敏感标题") ||
+		strings.Contains(logged, secret) || strings.Contains(logged, "敏感消息") {
+		t.Fatalf("log leaked the message title or text")
 	}
 	if findEngineEvent(parseEngineEvents(t, logged), "notify.saved", nil) == nil {
 		t.Fatalf("bounded notify event missing")
