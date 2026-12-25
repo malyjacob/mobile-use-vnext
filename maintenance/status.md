@@ -1,5 +1,7 @@
 # 项目实施状态
 
+2026-12-25，`0.92.0`（契约 67，versionCode 98，实现 `564e8ca`）支持 `act.wait_for` 在同一 P 等待目标、稳定或定时结束。OnePlus PKR110 已保数据覆盖安装，Windows 新探针独立验收通过。手机 HTTP 与 MCP 均实测一次点击交付匹配的输入框和单图、同名目标超时与互斥拒绝，HTTP 长等待中控制 App STOP 后无迟到观察。见[验证记录](verification/act-post-wait-for.md)和[归档提案](proposals/implemented/act-post-wait-for.md)。
+
 2026-12-25，`0.91.0`（契约 66，versionCode 97，实现 `4b16499`）统一 `inspect` 与 `wait_for` 的精简树目标和三态匹配。补看按完整公开树去重展开并标记来源，等待绑定发布终帧。OnePlus PKR110 保数据覆盖安装和新 Windows 探针独立验证通过，HTTP 与手机 MCP 均实测卡片、同名开关、空与非空差分，另核对 STOP 和定时等待文案。外部 Agent 由用户切换。见[验证记录](verification/compact-target-inspect-wait.md)与[归档提案](proposals/implemented/compact-target-inspect-wait.md)。
 
 2026-12-24，`0.90.0`（契约 65，versionCode 96，实现 `d49ebf7`）交付单角按钮卡片文字提升、按被动文字省略资源名及 `tree v8` 两块差分。OnePlus PKR110 覆盖安装和新 Windows 探针独立验证通过。手机 MCP 与 HTTP 分别实测父子计数 `(0,0) → (1,0) → (1,1)`、资源名省 1 留 4、两份差分从同一 full 独立还原，收尾完成。见[验证记录](verification/compact-tree-presentation.md)与[归档提案](proposals/implemented/compact-tree-presentation.md)。
