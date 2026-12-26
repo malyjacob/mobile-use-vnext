@@ -1,0 +1,1297 @@
+{
+  "start": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+  },
+  "status": {
+    "type": "object",
+    "properties": {
+      "reference": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "pattern": "^[OP]",
+        "description": "Full O or P; omit for can_start."
+      }
+    },
+    "required": [],
+    "additionalProperties": false
+  },
+  "observe": {
+    "type": "object",
+    "properties": {
+      "reference": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "pattern": "^[OP]",
+        "description": "Active-session O or P (P forces full)."
+      },
+      "full": {
+        "type": "boolean",
+        "default": false,
+        "description": "True only if full base is missing."
+      },
+      "image": {
+        "type": "boolean",
+        "default": false,
+        "description": "Attach one screenshot."
+      },
+      "wait_ms": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 10000,
+        "default": 0,
+        "description": "Delay single capture (ms)."
+      }
+    },
+    "required": [
+      "reference"
+    ],
+    "additionalProperties": false
+  },
+  "snap": {
+    "type": "object",
+    "properties": {
+      "reference": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "pattern": "^[OP]",
+        "description": "Active-session O or P (preserves O)."
+      },
+      "node": {
+        "type": "string",
+        "pattern": "^n[1-9][0-9]*$",
+        "description": "O only: node ref for original bounds. Omit region."
+      },
+      "strict": {
+        "type": "boolean",
+        "description": "Only with node (even false). True checks identity/position once."
+      },
+      "region": {
+        "description": "Band top, middle or bottom (O or P), or four integers [left,top,right,bottom) (O only, exclusive right/bottom). Omit node and strict.",
+        "anyOf": [
+          {
+            "type": "string",
+            "enum": [
+              "top",
+              "middle",
+              "bottom"
+            ]
+          },
+          {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "minItems": 4,
+            "maxItems": 4
+          }
+        ]
+      }
+    },
+    "required": [
+      "reference"
+    ],
+    "additionalProperties": false
+  },
+  "wait_for": {
+    "type": "object",
+    "properties": {
+      "reference": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "pattern": "^[OP]",
+        "description": "Active-session O or P (P forces full)."
+      },
+      "target": {
+        "type": "object",
+        "description": "Compact object filter; at least one of text, role or action.",
+        "minProperties": 1,
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "description": "Visible label/value/hint segment (no resource names)."
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "group",
+              "text",
+              "button",
+              "input",
+              "checkbox",
+              "radio",
+              "switch",
+              "toggle",
+              "scroll",
+              "image",
+              "view"
+            ]
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "tap",
+              "long_press",
+              "text",
+              "swipe"
+            ],
+            "description": "Node's own action."
+          },
+          "match": {
+            "type": "string",
+            "enum": [
+              "contains",
+              "exact",
+              "regex"
+            ],
+            "description": "Only with text (default contains; RE2)."
+          }
+        },
+        "if": {
+          "required": [
+            "match"
+          ]
+        },
+        "then": {
+          "required": [
+            "text"
+          ]
+        },
+        "additionalProperties": false
+      },
+      "state": {
+        "type": "object",
+        "description": "Only with target; at least one state (unknown != false).",
+        "minProperties": 1,
+        "properties": {
+          "checked": {
+            "type": "boolean"
+          },
+          "selected": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "focused": {
+            "type": "boolean"
+          },
+          "value": {
+            "type": "string",
+            "maxLength": 256,
+            "description": "Exact public input value."
+          }
+        },
+        "additionalProperties": false
+      },
+      "until": {
+        "type": "string",
+        "enum": [
+          "exists",
+          "absent",
+          "unique"
+        ],
+        "description": "Only with target (default exists; absent fails on unknown)."
+      },
+      "stable": {
+        "type": "boolean",
+        "default": false,
+        "description": "Require 3 equal content summaries."
+      },
+      "timeout_s": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 40,
+        "description": "Wait budget in seconds (Minimum 2 with stable=true)."
+      },
+      "full": {
+        "type": "boolean",
+        "default": false,
+        "description": "True only if full base is missing."
+      },
+      "image": {
+        "type": "boolean",
+        "default": false,
+        "description": "Attach final screenshot."
+      }
+    },
+    "required": [
+      "reference",
+      "timeout_s"
+    ],
+    "if": {
+      "anyOf": [
+        {
+          "required": [
+            "state"
+          ]
+        },
+        {
+          "required": [
+            "until"
+          ]
+        }
+      ]
+    },
+    "then": {
+      "required": [
+        "target"
+      ]
+    },
+    "additionalProperties": false
+  },
+  "act": {
+    "type": "object",
+    "properties": {
+      "reference": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "pattern": "^O",
+        "description": "Current ready O (consumed on claim)."
+      },
+      "operation": {
+        "type": "object",
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "tap",
+                  "long_press"
+                ],
+                "description": "Tap once or press and hold."
+              },
+              "target": {
+                "type": "object",
+                "description": "{ref} (preferred) or {x,y}; never mix.",
+                "minProperties": 1,
+                "properties": {
+                  "ref": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "x": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "y": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "additionalProperties": false
+              },
+              "bubble": {
+                "type": "boolean",
+                "description": "For a ref only (default true); omit for coordinates."
+              }
+            },
+            "required": [
+              "type",
+              "target"
+            ],
+            "additionalProperties": false,
+            "not": {
+              "required": [
+                "bubble",
+                "target"
+              ],
+              "properties": {
+                "target": {
+                  "required": [
+                    "x",
+                    "y"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "text"
+                ],
+                "description": "Focus and replace editable field text."
+              },
+              "target": {
+                "type": "object",
+                "description": "{ref} (preferred) or {x,y}; never mix.",
+                "minProperties": 1,
+                "properties": {
+                  "ref": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "x": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "y": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "additionalProperties": false
+              },
+              "text": {
+                "type": "string",
+                "maxLength": 4096,
+                "description": "Replacement text (\"\" clears)."
+              },
+              "auto_submit": {
+                "type": "boolean",
+                "default": false,
+                "description": "False (default) writes only; true allows one submit."
+              },
+              "submit_ref": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64,
+                "pattern": "^(enter_key|n[1-9][0-9]*)$",
+                "description": "Requires explicit auto_submit=true. Omit for ENTER or give button ref (no ENTER fallback)."
+              }
+            },
+            "required": [
+              "type",
+              "target",
+              "text"
+            ],
+            "additionalProperties": false,
+            "if": {
+              "required": [
+                "submit_ref"
+              ]
+            },
+            "then": {
+              "required": [
+                "auto_submit"
+              ],
+              "properties": {
+                "auto_submit": {
+                  "enum": [
+                    true
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "swipe"
+                ],
+                "description": "Drag finger from pixel to pixel."
+              },
+              "from": {
+                "type": "object",
+                "description": "Start pixels (O.screen).",
+                "properties": {
+                  "x": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "y": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "x",
+                  "y"
+                ],
+                "additionalProperties": false
+              },
+              "to": {
+                "type": "object",
+                "description": "End pixels distinct from start.",
+                "properties": {
+                  "x": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "y": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "x",
+                  "y"
+                ],
+                "additionalProperties": false
+              },
+              "duration_ms": {
+                "type": "integer",
+                "minimum": 50,
+                "maximum": 2000,
+                "default": 300
+              }
+            },
+            "required": [
+              "type",
+              "from",
+              "to"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "scroll"
+                ],
+                "description": "Reveal content in a scrollable container."
+              },
+              "container": {
+                "type": "object",
+                "description": "{ref} (preferred) or {x,y}; never mix.",
+                "minProperties": 1,
+                "properties": {
+                  "ref": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "x": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "y": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "additionalProperties": false
+              },
+              "direction": {
+                "type": "string",
+                "enum": [
+                  "up",
+                  "down",
+                  "left",
+                  "right"
+                ],
+                "description": "Content direction to reveal (down reveals lower content)."
+              },
+              "amount": {
+                "type": "string",
+                "enum": [
+                  "step",
+                  "half",
+                  "page",
+                  "full"
+                ],
+                "default": "page",
+                "description": "step 15%, half 30%, page 60% (default), full 85%."
+              }
+            },
+            "required": [
+              "type",
+              "container",
+              "direction"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "key"
+                ],
+                "description": "Send key or shortcut."
+              },
+              "key": {
+                "type": "string",
+                "enum": [
+                  "BACK",
+                  "ENTER",
+                  "DEL",
+                  "TAB",
+                  "ESCAPE",
+                  "DPAD_UP",
+                  "DPAD_DOWN",
+                  "DPAD_LEFT",
+                  "DPAD_RIGHT",
+                  "DPAD_CENTER",
+                  "FORWARD_DEL",
+                  "MOVE_HOME",
+                  "MOVE_END",
+                  "PAGE_UP",
+                  "PAGE_DOWN",
+                  "SPACE",
+                  "MENU",
+                  "SEARCH",
+                  "COPY",
+                  "CUT",
+                  "PASTE",
+                  "HOME",
+                  "APP_SWITCH",
+                  "A",
+                  "B",
+                  "C",
+                  "D",
+                  "E",
+                  "F",
+                  "G",
+                  "H",
+                  "I",
+                  "J",
+                  "K",
+                  "L",
+                  "M",
+                  "N",
+                  "O",
+                  "P",
+                  "Q",
+                  "R",
+                  "S",
+                  "T",
+                  "U",
+                  "V",
+                  "W",
+                  "X",
+                  "Y",
+                  "Z",
+                  "0",
+                  "1",
+                  "2",
+                  "3",
+                  "4",
+                  "5",
+                  "6",
+                  "7",
+                  "8",
+                  "9"
+                ],
+                "description": "HOME/APP_SWITCH: primary mode only, no modifiers."
+              },
+              "modifiers": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "CTRL",
+                    "ALT",
+                    "SHIFT",
+                    "META"
+                  ]
+                },
+                "minItems": 1,
+                "maxItems": 4,
+                "uniqueItems": true,
+                "description": "One to four distinct modifiers; omit for plain key, HOME, or APP_SWITCH (META: primary only)."
+              }
+            },
+            "required": [
+              "type",
+              "key"
+            ],
+            "additionalProperties": false,
+            "not": {
+              "required": [
+                "modifiers",
+                "key"
+              ],
+              "properties": {
+                "key": {
+                  "enum": [
+                    "HOME",
+                    "APP_SWITCH"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "double_tap"
+                ],
+                "description": "Tap fixed pixel twice."
+              },
+              "target": {
+                "type": "object",
+                "description": "O.screen pixels only.",
+                "properties": {
+                  "x": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "y": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "x",
+                  "y"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "type",
+              "target"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "pinch"
+                ],
+                "description": "Two-finger zoom around midpoint."
+              },
+              "target": {
+                "type": "object",
+                "description": "Midpoint in O.screen pixels only.",
+                "properties": {
+                  "x": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "y": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "x",
+                  "y"
+                ],
+                "additionalProperties": false
+              },
+              "direction": {
+                "type": "string",
+                "enum": [
+                  "expand",
+                  "contract"
+                ]
+              },
+              "amount": {
+                "type": "string",
+                "enum": [
+                  "small",
+                  "normal"
+                ],
+                "default": "normal"
+              }
+            },
+            "required": [
+              "type",
+              "target",
+              "direction"
+            ],
+            "additionalProperties": false
+          }
+        ],
+        "description": "One action object selected by type. Omit unused fields and nulls."
+      },
+      "wait_for": {
+        "type": "object",
+        "description": "Post-execution wait (default 5s; {} delays 5s). Keep reference and image at the top level. Mutually exclusive with watch.",
+        "properties": {
+          "target": {
+            "type": "object",
+            "description": "Compact object filter; at least one of text, role or action.",
+            "minProperties": 1,
+            "properties": {
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256,
+                "description": "Visible label/value/hint segment (no resource names)."
+              },
+              "role": {
+                "type": "string",
+                "enum": [
+                  "group",
+                  "text",
+                  "button",
+                  "input",
+                  "checkbox",
+                  "radio",
+                  "switch",
+                  "toggle",
+                  "scroll",
+                  "image",
+                  "view"
+                ]
+              },
+              "action": {
+                "type": "string",
+                "enum": [
+                  "tap",
+                  "long_press",
+                  "text",
+                  "swipe"
+                ],
+                "description": "Node's own action."
+              },
+              "match": {
+                "type": "string",
+                "enum": [
+                  "contains",
+                  "exact",
+                  "regex"
+                ],
+                "description": "Only with text (default contains; RE2)."
+              }
+            },
+            "if": {
+              "required": [
+                "match"
+              ]
+            },
+            "then": {
+              "required": [
+                "text"
+              ]
+            },
+            "additionalProperties": false
+          },
+          "state": {
+            "type": "object",
+            "description": "Only with target; at least one state (unknown != false).",
+            "minProperties": 1,
+            "properties": {
+              "checked": {
+                "type": "boolean"
+              },
+              "selected": {
+                "type": "boolean"
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "focused": {
+                "type": "boolean"
+              },
+              "value": {
+                "type": "string",
+                "maxLength": 256,
+                "description": "Exact public input value."
+              }
+            },
+            "additionalProperties": false
+          },
+          "until": {
+            "type": "string",
+            "enum": [
+              "exists",
+              "absent",
+              "unique"
+            ],
+            "description": "Only with target (default exists; absent fails on unknown)."
+          },
+          "stable": {
+            "type": "boolean",
+            "default": false,
+            "description": "Require 3 equal content summaries."
+          },
+          "timeout_s": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 40,
+            "default": 5,
+            "description": "Wait budget in seconds (default 5; Minimum 2 with stable=true)."
+          },
+          "full": {
+            "type": "boolean",
+            "default": false,
+            "description": "True only if full base is missing."
+          }
+        },
+        "if": {
+          "anyOf": [
+            {
+              "required": [
+                "state"
+              ]
+            },
+            {
+              "required": [
+                "until"
+              ]
+            }
+          ]
+        },
+        "then": {
+          "required": [
+            "target"
+          ]
+        },
+        "not": {
+          "required": [
+            "stable",
+            "timeout_s"
+          ],
+          "properties": {
+            "stable": {
+              "enum": [
+                true
+              ]
+            },
+            "timeout_s": {
+              "enum": [
+                1
+              ]
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "image": {
+        "type": "boolean",
+        "default": false,
+        "description": "Attach final screenshot (incompatible with watch)."
+      },
+      "watch": {
+        "type": "object",
+        "description": "Burst from action confirmation before final tree. Omit wait_for and image=true (image=false allowed).",
+        "properties": {
+          "fps": {
+            "type": "number",
+            "enum": [
+              0.5,
+              1,
+              2
+            ],
+            "default": 1
+          },
+          "frames": {
+            "type": "integer",
+            "minimum": 2,
+            "maximum": 12,
+            "default": 6
+          }
+        },
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "reference",
+      "operation"
+    ],
+    "additionalProperties": false,
+    "not": {
+      "required": [
+        "watch"
+      ],
+      "anyOf": [
+        {
+          "required": [
+            "wait_for"
+          ]
+        },
+        {
+          "required": [
+            "image"
+          ],
+          "properties": {
+            "image": {
+              "enum": [
+                true
+              ]
+            }
+          }
+        }
+      ]
+    }
+  },
+  "inspect": {
+    "type": "object",
+    "properties": {
+      "reference": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "pattern": "^O",
+        "description": "Retained O; omit ref and target for whole detailed tree."
+      },
+      "ref": {
+        "type": "string",
+        "pattern": "^n[1-9][0-9]*$",
+        "maxLength": 64,
+        "description": "One node subtree. Omit target and state."
+      },
+      "target": {
+        "type": "object",
+        "description": "Compact object filter; at least one of text, role or action.",
+        "minProperties": 1,
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "description": "Visible label/value/hint segment (no resource names)."
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "group",
+              "text",
+              "button",
+              "input",
+              "checkbox",
+              "radio",
+              "switch",
+              "toggle",
+              "scroll",
+              "image",
+              "view"
+            ]
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "tap",
+              "long_press",
+              "text",
+              "swipe"
+            ],
+            "description": "Node's own action."
+          },
+          "match": {
+            "type": "string",
+            "enum": [
+              "contains",
+              "exact",
+              "regex"
+            ],
+            "description": "Only with text (default contains; RE2)."
+          }
+        },
+        "if": {
+          "required": [
+            "match"
+          ]
+        },
+        "then": {
+          "required": [
+            "text"
+          ]
+        },
+        "additionalProperties": false
+      },
+      "state": {
+        "type": "object",
+        "description": "Only with target; at least one state (unknown != false).",
+        "minProperties": 1,
+        "properties": {
+          "checked": {
+            "type": "boolean"
+          },
+          "selected": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "focused": {
+            "type": "boolean"
+          },
+          "value": {
+            "type": "string",
+            "maxLength": 256,
+            "description": "Exact public input value."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "reference"
+    ],
+    "additionalProperties": false,
+    "not": {
+      "required": [
+        "ref",
+        "target"
+      ]
+    },
+    "if": {
+      "required": [
+        "state"
+      ]
+    },
+    "then": {
+      "required": [
+        "target"
+      ]
+    }
+  },
+  "keepalive": {
+    "type": "object",
+    "properties": {
+      "reference": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "pattern": "^[OP]",
+        "description": "Active-session O or P."
+      },
+      "duration_minutes": {
+        "type": "integer",
+        "minimum": 5,
+        "maximum": 120,
+        "default": 30,
+        "description": "Minutes from now (may shorten lease)."
+      }
+    },
+    "required": [
+      "reference"
+    ],
+    "additionalProperties": false
+  },
+  "end": {
+    "type": "object",
+    "properties": {
+      "reference": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "pattern": "^[OP]",
+        "description": "Session O or P to end."
+      },
+      "allow_borrowed": {
+        "type": "boolean",
+        "default": false,
+        "description": "True only with authorization to remove remaining borrowed tasks."
+      }
+    },
+    "required": [
+      "reference"
+    ],
+    "additionalProperties": false
+  },
+  "app": {
+    "type": "object",
+    "properties": {
+      "kind": {
+        "type": "string",
+        "enum": [
+          "find",
+          "list",
+          "open",
+          "claim",
+          "handoff",
+          "close",
+          "kill"
+        ],
+        "description": "Operation kind; send only its fields."
+      },
+      "query": {
+        "anyOf": [
+          {
+            "type": "string",
+            "maxLength": 256
+          },
+          {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 16,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        ],
+        "description": "find only: substring or 1–16 nonblank OR terms (omit/empty lists all). Array rejected for other kinds."
+      },
+      "reference": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "pattern": "^[OP]",
+        "description": "Omit for find; active O/P for list; ready O for mutations."
+      },
+      "scope": {
+        "type": "string",
+        "enum": [
+          "session",
+          "primary"
+        ],
+        "default": "session",
+        "description": "list only."
+      },
+      "app": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 255,
+        "pattern": "^[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)*$",
+        "description": "list only: package filter (use target.app for mutations)."
+      },
+      "target": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Preferred for claim/handoff/close/kill (omit app)."
+          },
+          "app": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255,
+            "pattern": "^[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)*$",
+            "description": "Required for open; alternative to task_id for other mutations."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Mutations only: app for open, else task_id or app."
+      },
+      "restore_foreground": {
+        "type": "boolean",
+        "default": false,
+        "description": "handoff only: best-effort primary foreground."
+      },
+      "allow_borrowed": {
+        "type": "boolean",
+        "default": false,
+        "description": "close only: permit removing borrowed tasks."
+      },
+      "allow_stop_playback": {
+        "type": "boolean",
+        "default": false,
+        "description": "kill only: permit interrupting playback/FGS."
+      }
+    },
+    "required": [
+      "kind"
+    ],
+    "additionalProperties": false
+  },
+  "notify": {
+    "type": "object",
+    "properties": {
+      "title": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128,
+        "description": "Concise heading (no credentials)."
+      },
+      "message": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 4096,
+        "description": "Concise body with next step (no credentials)."
+      }
+    },
+    "required": [
+      "title",
+      "message"
+    ],
+    "additionalProperties": false
+  },
+  "shell": {
+    "type": "object",
+    "properties": {
+      "reference": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "pattern": "^[OP]",
+        "description": "Active-session O or P (no virtual display binding)."
+      },
+      "command": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 4096,
+        "description": "Non-UI diagnostic/file command."
+      },
+      "root": {
+        "type": "boolean",
+        "default": false
+      },
+      "timeout_s": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 900,
+        "default": 60,
+        "description": "Budget in seconds (default 60)."
+      }
+    },
+    "required": [
+      "reference",
+      "command"
+    ],
+    "additionalProperties": false
+  },
+  "diagnose": {
+    "type": "object",
+    "properties": {
+      "reference": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "pattern": "^[OP]",
+        "description": "Optional O/P for one record; omit for summary."
+      }
+    },
+    "required": [],
+    "additionalProperties": false
+  },
+  "watch": {
+    "type": "object",
+    "properties": {
+      "reference": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "pattern": "^[OP]",
+        "description": "Active-session O or P (samples once admitted)."
+      },
+      "fps": {
+        "type": "number",
+        "enum": [
+          0.5,
+          1,
+          2
+        ],
+        "default": 1
+      },
+      "frames": {
+        "type": "integer",
+        "minimum": 2,
+        "maximum": 12,
+        "default": 6
+      }
+    },
+    "required": [
+      "reference"
+    ],
+    "additionalProperties": false
+  }
+}
