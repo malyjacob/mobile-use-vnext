@@ -1,12 +1,13 @@
 # 提案：增强动态页面与瞬态控件的认领后重校验、零派发重锚与拒绝候选重定位
 
-状态：提案，未实现。
+状态：已实现（实现提交 `68fc012d5a7d356661e92c2688731030a18537cf`，2026-12-27）。
+实现与验证见[同名验证记录](../../verification/act-dynamic-revalidation-rebind-and-candidates.md)。第 0–10 节保留确认时的方案和基线行号，第 11 节记录落地结果。
 基线提交：`eff099951d8ae318ad1be06485d234ef651344c9`（分支 `master`，提交日期 `2026-12-26`，撰稿日期 `2026-12-27`）。
 适用范围：`act` 工具（`tap`、`long_press`、`text`、`scroll`）认领观察 `O` 后的实时重校验阶段（`phase=revalidate`）、零派发自动重锚（`container_rebind` / `text_rebind` / 新增 `scroll_rebind`）以及 `409 target_changed` 首响应交付新 `O` 后的拒绝候选重定位与排序过滤；不改变静态准入、raw `swipe`、`key`、坐标手势（`double_tap` / `pinch`）、`text` 派发后阶段（`focus` / `write` / `verify` / `submit`）、`observe` / `snap` / `wait_for` / `watch` / `app` / `shell` / `notify` / `diagnose`，也不改变 `internal/observation/match.go` 跨观察 `ref` 连续性算法与固定制品 `third_party/uiautomator/u2.jar`。
 影响范围：`release/versions.json` 及版本生成脚本产物、`internal/protocol`、`internal/engine`、`internal/client`、`internal/mcp`、`scripts/mcp-probe`、`docs/{architecture,benchmark,client,control-protocol,integration,interface,maintenance-evidence,mcp,quickstart,release,runbook}.md`、`maintenance/verification/` 及发布交付物（手机单 APK 覆盖安装与 Windows `build/mcp-probe.exe` 替换）。
-契约（`/api/*` 字段与 `contract_version`）：改变——① `Result.auto_recovery.strategy`（以及 `error.details.recovery_attempted`）的封闭策略集合由 3 值扩展为 4 值（新增 `"scroll_rebind"`，沿用 `original_ref` 与 `recovered_ref` 成对必填规则）；② 认领后重校验与零派发重锚的匹配/放宽语义与 `409 target_changed` 候选重定位排序过滤语义升级；不增删 `/api/*` 请求/响应字段、`error.details` 白名单键、`candidates` 6/7 字段结构、`error.details.reason` 9 值闭集、MCP 14 工具名称与工具目录指纹。通过单一版本源 [release/versions.json](../../release/versions.json) 同步递增 `release_version`（`0.99.0` → `0.100.0`）、共同 `contract_version`（`72` → `73`）与 `android_version_code`（`105` → `106`）。
+契约（`/api/*` 字段与 `contract_version`）：改变——① `Result.auto_recovery.strategy`（以及 `error.details.recovery_attempted`）的封闭策略集合由 3 值扩展为 4 值（新增 `"scroll_rebind"`，沿用 `original_ref` 与 `recovered_ref` 成对必填规则）；② 认领后重校验与零派发重锚的匹配/放宽语义与 `409 target_changed` 候选重定位排序过滤语义升级；不增删 `/api/*` 请求/响应字段、`error.details` 白名单键、`candidates` 6/7 字段结构、`error.details.reason` 9 值闭集、MCP 14 工具名称与工具目录指纹。通过单一版本源 [release/versions.json](../../../release/versions.json) 同步递增 `release_version`（`0.99.0` → `0.100.0`）、共同 `contract_version`（`72` → `73`）与 `android_version_code`（`105` → `106`）。
 
-本文引用的函数名、行号、常量与默认值均以该基线提交为准；实现落地前若代码已前进，须按当时的 `HEAD` 重新核对（重点：[internal/engine/act.go](../../internal/engine/act.go)、[internal/engine/act_recovery.go](../../internal/engine/act_recovery.go)、[internal/engine/act_rebind.go](../../internal/engine/act_rebind.go)、[internal/engine/act_revalidation_policy.go](../../internal/engine/act_revalidation_policy.go)、[internal/engine/act_rejection_diagnostics.go](../../internal/engine/act_rejection_diagnostics.go)、[internal/engine/act_target_shared.go](../../internal/engine/act_target_shared.go)、[internal/engine/ref_overlap.go](../../internal/engine/ref_overlap.go)、[internal/engine/ref_overlap_scroll.go](../../internal/engine/ref_overlap_scroll.go)、[internal/engine/scroll.go](../../internal/engine/scroll.go)、[internal/engine/scroll_ref_plan.go](../../internal/engine/scroll_ref_plan.go)、[internal/engine/scroll_overlay.go](../../internal/engine/scroll_overlay.go)、[internal/engine/tap_scope.go](../../internal/engine/tap_scope.go)、[internal/protocol/responses.go](../../internal/protocol/responses.go)、[internal/protocol/errors.go](../../internal/protocol/errors.go)、[internal/mcp/result_text.go](../../internal/mcp/result_text.go)、[scripts/mcp-probe/result.go](../../scripts/mcp-probe/result.go)、[scripts/mcp-probe/result_v4.go](../../scripts/mcp-probe/result_v4.go)）。
+本文引用的函数名、行号、常量与默认值均以该基线提交为准；实现落地前若代码已前进，须按当时的 `HEAD` 重新核对（重点：[internal/engine/act.go](../../../internal/engine/act.go)、[internal/engine/act_recovery.go](../../../internal/engine/act_recovery.go)、[internal/engine/act_rebind.go](../../../internal/engine/act_rebind.go)、[internal/engine/act_revalidation_policy.go](../../../internal/engine/act_revalidation_policy.go)、[internal/engine/act_rejection_diagnostics.go](../../../internal/engine/act_rejection_diagnostics.go)、[internal/engine/act_target_shared.go](../../../internal/engine/act_target_shared.go)、[internal/engine/ref_overlap.go](../../../internal/engine/ref_overlap.go)、[internal/engine/ref_overlap_scroll.go](../../../internal/engine/ref_overlap_scroll.go)、[internal/engine/scroll.go](../../../internal/engine/scroll.go)、[internal/engine/scroll_ref_plan.go](../../../internal/engine/scroll_ref_plan.go)、[internal/engine/scroll_overlay.go](../../../internal/engine/scroll_overlay.go)、[internal/engine/tap_scope.go](../../../internal/engine/tap_scope.go)、[internal/protocol/responses.go](../../../internal/protocol/responses.go)、[internal/protocol/errors.go](../../../internal/protocol/errors.go)、[internal/mcp/result_text.go](../../../internal/mcp/result_text.go)、[scripts/mcp-probe/result.go](../../../scripts/mcp-probe/result.go)、[scripts/mcp-probe/result_v4.go](../../../scripts/mcp-probe/result_v4.go)）。
 
 ---
 
@@ -34,40 +35,40 @@
 
 分诊结论：**2 处实现缺陷 + 主体属行为契约与取舍演进**（按两条独立通路逐一核对当前 `HEAD` 代码）。
 
-#### 通路 A：认领后重校验与零派发重锚（[act.go](../../internal/engine/act.go)、[act_recovery.go](../../internal/engine/act_recovery.go)、[act_rebind.go](../../internal/engine/act_rebind.go)、[act_revalidation_policy.go](../../internal/engine/act_revalidation_policy.go)、[scroll.go](../../internal/engine/scroll.go)）
+#### 通路 A：认领后重校验与零派发重锚（[act.go](../../../internal/engine/act.go)、[act_recovery.go](../../../internal/engine/act_recovery.go)、[act_rebind.go](../../../internal/engine/act_rebind.go)、[act_revalidation_policy.go](../../../internal/engine/act_revalidation_policy.go)、[scroll.go](../../../internal/engine/scroll.go)）
 
 | 序号 | 代码位置 | 核实事实 |
 |---|---|---|
-| A1 | [act_rebind.go:80-86](../../internal/engine/act_rebind.go#L80-L86)、[L320-L364](../../internal/engine/act_rebind.go#L320-L364)、[L414-L422](../../internal/engine/act_rebind.go#L414-L422) | `container_rebind` 完全未读取 `ResourceID`/`Role`/`Package`/`ClassName`；`actRebindStaticTexts` 第 417 行剔除一切含 `unicode.IsDigit` 的文本，凡唯一 `resource-id` 图标按钮或含数字文本控件（如 `"Wi-Fi 6"`、`"5G"`、`"赛博朋克2077"`、`"1080P"`）在 L82 因 `len(oldAnchors) == 0` 直接放弃（`Attempted=false`）。 |
-| A2（缺陷） | [act_rebind.go:366-377](../../internal/engine/act_rebind.go#L366-L377)、[L424-L453](../../internal/engine/act_rebind.go#L424-L453) | `actRebindOwnTexts` 对同一非编辑节点同时输出 `Text` 与 `Description`，`actRebindUniqueTexts` 全树逐条累加 `counts[text]++`。只要单节点 `Text == Description` 或容器 `Description` 复述其子 `TextView.Text`（Android 无障碍常规写法），该唯一文本就会计次 `2` 并落入 `repeated = true`，在 [act_rebind.go:325-329](../../internal/engine/act_rebind.go#L325-L329) 误报 `target_ambiguous`，并于 Attempt 2 经 [act.go:340-342](../../internal/engine/act.go#L340-L342) 覆写原 `target_missing`。 |
-| A3 | [act_recovery.go:80-92](../../internal/engine/act_recovery.go#L80-L92)、[act_rebind.go:47-61](../../internal/engine/act_rebind.go#L47-L61)、[act.go:1349](../../internal/engine/act.go#L1349)、[ref_overlap.go:199-224](../../internal/engine/ref_overlap.go#L199-L224) | `canRebindActTarget` 第 81 行硬性要求 `tap.relaxLevel == relaxLevelL1`（尽管 `act_rebind.go:121` 的 `scope.revalidateRelaxation(req.OrigPlan, 4)` 已校验 `L2` 的 `enclosingSigs` 覆盖守恒且 `L2` 不产生 `warnings`）；第 89 行禁止一切 `bubble_ancestor`、`coextensive_child` 与 `colocated` 进入重锚；`revalidateBubbleTapFrame` 子节点失配返回 `child_changed` 亦被第 81 行排除；`scroll` 在第 85-91 行完全未接入重锚。 |
-| A4 | [act_revalidation_policy.go:1426-1483](../../internal/engine/act_revalidation_policy.go#L1426-L1483)、[act_rebind.go:424-453,474-485](../../internal/engine/act_rebind.go#L474-L485) | `subtreeSkeletonMatch` 强制至少 1 条不含任何 `unicode.IsDigit` 的锚点；`numericSkeleton` 仅处理 ASCII `'0'..'9'`，未覆盖全角/Unicode 数字；`actRebindSkeletonOverlap` 要求整个子树 `inter*3 >= union*2`（2/3 Jaccard），2 文本行副标题变更（`inter=1, union=3`）直接失败；重复模板按钮（如列表卡内“关注/赞”）在 `actRebindUniqueTexts` 命中 `repeated=true` 即拒，不会利用上层唯一卡片消歧。 |
-| A5 | [scroll.go:1024-1226](../../internal/engine/scroll.go#L1024-L1226)、[scroll_ref_plan.go:209-253](../../internal/engine/scroll_ref_plan.go#L209-L253)、[scroll_overlay.go:33-91,349-415](../../internal/engine/scroll_overlay.go#L349-L415)、[responses.go:1058-1099](../../internal/protocol/responses.go#L1058-L1099) | `revalidateScrollTarget` 仅针对静态 `plan.container` 探测并要求 `sameScrollScope`（主轴重叠 ≥50%、副轴边距差 ≤2%），容器消失或重建失配即返回 `target_missing` / `lineage_changed`；`AutoRecoveryView.Strategy` 当前封闭 3 值为 `transient_retry` / `text_rebind` / `container_rebind`，在 [responses.go:1091](../../internal/protocol/responses.go#L1091)、[result_text.go:825](../../internal/mcp/result_text.go#L825) 与 [scripts/mcp-probe/result.go:59](../../scripts/mcp-probe/result.go#L59) 三处同步校验。 |
+| A1 | [act_rebind.go:80-86](../../../internal/engine/act_rebind.go#L80-L86)、[L320-L364](../../../internal/engine/act_rebind.go#L320-L364)、[L414-L422](../../../internal/engine/act_rebind.go#L414-L422) | `container_rebind` 完全未读取 `ResourceID`/`Role`/`Package`/`ClassName`；`actRebindStaticTexts` 第 417 行剔除一切含 `unicode.IsDigit` 的文本，凡唯一 `resource-id` 图标按钮或含数字文本控件（如 `"Wi-Fi 6"`、`"5G"`、`"赛博朋克2077"`、`"1080P"`）在 L82 因 `len(oldAnchors) == 0` 直接放弃（`Attempted=false`）。 |
+| A2（缺陷） | [act_rebind.go:366-377](../../../internal/engine/act_rebind.go#L366-L377)、[L424-L453](../../../internal/engine/act_rebind.go#L424-L453) | `actRebindOwnTexts` 对同一非编辑节点同时输出 `Text` 与 `Description`，`actRebindUniqueTexts` 全树逐条累加 `counts[text]++`。只要单节点 `Text == Description` 或容器 `Description` 复述其子 `TextView.Text`（Android 无障碍常规写法），该唯一文本就会计次 `2` 并落入 `repeated = true`，在 [act_rebind.go:325-329](../../../internal/engine/act_rebind.go#L325-L329) 误报 `target_ambiguous`，并于 Attempt 2 经 [act.go:340-342](../../../internal/engine/act.go#L340-L342) 覆写原 `target_missing`。 |
+| A3 | [act_recovery.go:80-92](../../../internal/engine/act_recovery.go#L80-L92)、[act_rebind.go:47-61](../../../internal/engine/act_rebind.go#L47-L61)、[act.go:1349](../../../internal/engine/act.go#L1349)、[ref_overlap.go:199-224](../../../internal/engine/ref_overlap.go#L199-L224) | `canRebindActTarget` 第 81 行硬性要求 `tap.relaxLevel == relaxLevelL1`（尽管 `act_rebind.go:121` 的 `scope.revalidateRelaxation(req.OrigPlan, 4)` 已校验 `L2` 的 `enclosingSigs` 覆盖守恒且 `L2` 不产生 `warnings`）；第 89 行禁止一切 `bubble_ancestor`、`coextensive_child` 与 `colocated` 进入重锚；`revalidateBubbleTapFrame` 子节点失配返回 `child_changed` 亦被第 81 行排除；`scroll` 在第 85-91 行完全未接入重锚。 |
+| A4 | [act_revalidation_policy.go:1426-1483](../../../internal/engine/act_revalidation_policy.go#L1426-L1483)、[act_rebind.go:424-453,474-485](../../../internal/engine/act_rebind.go#L474-L485) | `subtreeSkeletonMatch` 强制至少 1 条不含任何 `unicode.IsDigit` 的锚点；`numericSkeleton` 仅处理 ASCII `'0'..'9'`，未覆盖全角/Unicode 数字；`actRebindSkeletonOverlap` 要求整个子树 `inter*3 >= union*2`（2/3 Jaccard），2 文本行副标题变更（`inter=1, union=3`）直接失败；重复模板按钮（如列表卡内“关注/赞”）在 `actRebindUniqueTexts` 命中 `repeated=true` 即拒，不会利用上层唯一卡片消歧。 |
+| A5 | [scroll.go:1024-1226](../../../internal/engine/scroll.go#L1024-L1226)、[scroll_ref_plan.go:209-253](../../../internal/engine/scroll_ref_plan.go#L209-L253)、[scroll_overlay.go:33-91,349-415](../../../internal/engine/scroll_overlay.go#L349-L415)、[responses.go:1058-1099](../../../internal/protocol/responses.go#L1058-L1099) | `revalidateScrollTarget` 仅针对静态 `plan.container` 探测并要求 `sameScrollScope`（主轴重叠 ≥50%、副轴边距差 ≤2%），容器消失或重建失配即返回 `target_missing` / `lineage_changed`；`AutoRecoveryView.Strategy` 当前封闭 3 值为 `transient_retry` / `text_rebind` / `container_rebind`，在 [responses.go:1091](../../../internal/protocol/responses.go#L1091)、[result_text.go:825](../../../internal/mcp/result_text.go#L825) 与 [scripts/mcp-probe/result.go:59](../../../scripts/mcp-probe/result.go#L59) 三处同步校验。 |
 
-#### 通路 B：`409 target_changed` 拒绝后候选重定位与排序（[act_rejection_diagnostics.go](../../internal/engine/act_rejection_diagnostics.go)、[act_target_shared.go](../../internal/engine/act_target_shared.go)、[tap_scope.go](../../internal/engine/tap_scope.go)）
+#### 通路 B：`409 target_changed` 拒绝后候选重定位与排序（[act_rejection_diagnostics.go](../../../internal/engine/act_rejection_diagnostics.go)、[act_target_shared.go](../../../internal/engine/act_target_shared.go)、[tap_scope.go](../../../internal/engine/tap_scope.go)）
 
 | 序号 | 代码位置 | 核实事实 |
 |---|---|---|
-| B1（缺陷） | [act_rejection_diagnostics.go:286,303,315-317](../../internal/engine/act_rejection_diagnostics.go#L286-L317)、[tap_scope.go:556-576](../../internal/engine/tap_scope.go#L556-L576) | `collectRectRejectionCandidates` 用 `readable: !anonymousPlainNode(node)` 区分具名按钮与匿名容器，但上游 `L282`/`L286` 已要求节点有动作，而 `anonymousPlainNode` 第 563 行见 `len(node.Actions) != 0` 必然返 `false`，导致所有候选 `readable` 恒为 `true`（死代码）。 |
-| B2 | [act_rejection_diagnostics.go:293-322](../../internal/engine/act_rejection_diagnostics.go#L293-L322)、[act_target_shared.go:17-18,661](../../internal/engine/act_target_shared.go#L661) | 排序第一关键字为绝对交集面积 `a.overlap > b.overlap`：原目标是小按钮时，包住它的半屏/全屏卡片拿到 100% 满分 `overlap`，碾压哪怕偏移 1px 的真实按钮；且完全不过滤 ≥50% 屏巨型容器或包住更具体可执行子控件的祖先壳，极易占满 `maxCandidateDryRuns = 16` 与 `maxStaticCandidates = 4`。 |
-| B3 | [act_rejection_diagnostics.go:70-76,256-328](../../internal/engine/act_rejection_diagnostics.go#L70-L76) | `matched == nil`（以及非 `scroll` 下 `matched != nil && len(candidates) == 0`）仅传旧矩形 `region`，彻底丢弃原目标的文案、子树文本、`resource-id`、`role` 与面积；若旧 `region` 被无关大框占住则永远不检索全页同语义候选；若 `local` 为空走 L74 传空 `device.Rect{}`，连原中心 `distance` 也一并丢弃（L312 跳过），退化为“全屏面积最小的前 16 个任意可点节点”。 |
-| B4 | [act_rejection_diagnostics.go:270-277](../../internal/engine/act_rejection_diagnostics.go#L270-L277) | `point.behind` 层序剔除仅对坐标操作启用，`ref` 操作在弹窗/多窗口重叠时未优先排序前景窗口候选，导致前 16 个干跑名额容易被底层窗口或背景大框挤占。 |
+| B1（缺陷） | [act_rejection_diagnostics.go:286,303,315-317](../../../internal/engine/act_rejection_diagnostics.go#L286-L317)、[tap_scope.go:556-576](../../../internal/engine/tap_scope.go#L556-L576) | `collectRectRejectionCandidates` 用 `readable: !anonymousPlainNode(node)` 区分具名按钮与匿名容器，但上游 `L282`/`L286` 已要求节点有动作，而 `anonymousPlainNode` 第 563 行见 `len(node.Actions) != 0` 必然返 `false`，导致所有候选 `readable` 恒为 `true`（死代码）。 |
+| B2 | [act_rejection_diagnostics.go:293-322](../../../internal/engine/act_rejection_diagnostics.go#L293-L322)、[act_target_shared.go:17-18,661](../../../internal/engine/act_target_shared.go#L661) | 排序第一关键字为绝对交集面积 `a.overlap > b.overlap`：原目标是小按钮时，包住它的半屏/全屏卡片拿到 100% 满分 `overlap`，碾压哪怕偏移 1px 的真实按钮；且完全不过滤 ≥50% 屏巨型容器或包住更具体可执行子控件的祖先壳，极易占满 `maxCandidateDryRuns = 16` 与 `maxStaticCandidates = 4`。 |
+| B3 | [act_rejection_diagnostics.go:70-76,256-328](../../../internal/engine/act_rejection_diagnostics.go#L70-L76) | `matched == nil`（以及非 `scroll` 下 `matched != nil && len(candidates) == 0`）仅传旧矩形 `region`，彻底丢弃原目标的文案、子树文本、`resource-id`、`role` 与面积；若旧 `region` 被无关大框占住则永远不检索全页同语义候选；若 `local` 为空走 L74 传空 `device.Rect{}`，连原中心 `distance` 也一并丢弃（L312 跳过），退化为“全屏面积最小的前 16 个任意可点节点”。 |
+| B4 | [act_rejection_diagnostics.go:270-277](../../../internal/engine/act_rejection_diagnostics.go#L270-L277) | `point.behind` 层序剔除仅对坐标操作启用，`ref` 操作在弹窗/多窗口重叠时未优先排序前景窗口候选，导致前 16 个干跑名额容易被底层窗口或背景大框挤占。 |
 
 **同类核查结论**：
-- `matched != nil` 路径（[tap_scope.go:2144-2321](../../internal/engine/tap_scope.go#L2144-L2321) `collectTapFallbackCandidates` / `collectTextFallbackCandidates`）已排除全部 `isPublicAncestor(view, node, target)`（L2173/L2269），仅显式保留最近单层 `ancestor` 关系，不存在巨型祖先淹没问题；
-- `scroll` 拒绝候选已接入 `filterScrollCandidateEntries`（[act_rejection_diagnostics.go:250-252](../../internal/engine/act_rejection_diagnostics.go#L250-L252)），遮罩与跨窗过滤完备，重构 `collectRectRejectionCandidates` 时必须保持 `isScroll` 分支保留 `isScrollContainer` + `directAxis` + `filterScrollCandidateEntries` + `area` 降序不变；
-- `text_rebind` 的 A2 静态文本路径（[act_rebind.go:179-196](../../internal/engine/act_rebind.go#L179-L196)）共享 `actRebindStaticTexts` 与 `actRebindUniqueTexts`，按同一 N3 口径同步放宽含数字静态标签，但**严格保留**“可编辑节点自身 `Text`（输入草稿值）永不作为标签锚点、且与 `Description` 碰撞必拒”的隔离语义（覆盖 [act_rebind_test.go:255-261,298](../../internal/engine/act_rebind_test.go#L255-L261)）。
+- `matched != nil` 路径（[tap_scope.go:2144-2321](../../../internal/engine/tap_scope.go#L2144-L2321) `collectTapFallbackCandidates` / `collectTextFallbackCandidates`）已排除全部 `isPublicAncestor(view, node, target)`（L2173/L2269），仅显式保留最近单层 `ancestor` 关系，不存在巨型祖先淹没问题；
+- `scroll` 拒绝候选已接入 `filterScrollCandidateEntries`（[act_rejection_diagnostics.go:250-252](../../../internal/engine/act_rejection_diagnostics.go#L250-L252)），遮罩与跨窗过滤完备，重构 `collectRectRejectionCandidates` 时必须保持 `isScroll` 分支保留 `isScrollContainer` + `directAxis` + `filterScrollCandidateEntries` + `area` 降序不变；
+- `text_rebind` 的 A2 静态文本路径（[act_rebind.go:179-196](../../../internal/engine/act_rebind.go#L179-L196)）共享 `actRebindStaticTexts` 与 `actRebindUniqueTexts`，按同一 N3 口径同步放宽含数字静态标签，但**严格保留**“可编辑节点自身 `Text`（输入草稿值）永不作为标签锚点、且与 `Description` 碰撞必拒”的隔离语义（覆盖 [act_rebind_test.go:255-261,298](../../../internal/engine/act_rebind_test.go#L255-L261)）。
 
 ### 1.3 为什么直觉会出错
 
 1. **为什么不能对所有 `Text == Description` 一律去重、也不能在子树唯一性里把可编辑节点的 `Text` 计入子树身份计数？**
-   可编辑输入框自身的 `Text` 是已输入草稿值而非稳定控件身份；[act_rebind_test.go:298](../../internal/engine/act_rebind_test.go#L298) 专门防止输入草稿与控件 `Description` 同串碰撞伪造唯一标签。因此同节点 `Text == Description` 去重**仅适用于非可编辑节点**，且子树唯一性必须用**排除可编辑值的子树身份计数 `subtreeIdentityOccs`** 直接比对**含可编辑值的全树总计数 `totalOccs`**（`1 != 2` 立即拦截碰撞）。
+   可编辑输入框自身的 `Text` 是已输入草稿值而非稳定控件身份；[act_rebind_test.go:298](../../../internal/engine/act_rebind_test.go#L298) 专门防止输入草稿与控件 `Description` 同串碰撞伪造唯一标签。因此同节点 `Text == Description` 去重**仅适用于非可编辑节点**，且子树唯一性必须用**排除可编辑值的子树身份计数 `subtreeIdentityOccs`** 直接比对**含可编辑值的全树总计数 `totalOccs`**（`1 != 2` 立即拦截碰撞）。
 2. **为什么阶 1 遇到 `repeatedExact == true`（如双“购买”按钮）时不能继续落入阶 3（N3 骨架），但允许尝试阶 2 与阶 4（T1）？**
-   卡片 1 常附带 `"3赞"` 而重复副本卡片 2 无子标签；若双 `"购买"` 按钮落入阶 3，N3 会凭 `"#赞"` 绕过重复按钮歧义误放行（击穿 [act_rebind_test.go:380](../../internal/engine/act_rebind_test.go#L380)、[act_recovery_integration_test.go:266](../../internal/engine/act_recovery_integration_test.go#L266) 与 [act_tap_proof_test.go:293](../../internal/engine/act_tap_proof_test.go#L293)）。跳过阶 3 同时允许阶 2（唯一 `ResourceID`）与阶 4（T1 唯一父卡片）消歧，无果则收口为 `target_ambiguous`，两全其美。
+   卡片 1 常附带 `"3赞"` 而重复副本卡片 2 无子标签；若双 `"购买"` 按钮落入阶 3，N3 会凭 `"#赞"` 绕过重复按钮歧义误放行（击穿 [act_rebind_test.go:380](../../../internal/engine/act_rebind_test.go#L380)、[act_recovery_integration_test.go:266](../../../internal/engine/act_recovery_integration_test.go#L266) 与 [act_tap_proof_test.go:293](../../../internal/engine/act_tap_proof_test.go#L293)）。跳过阶 3 同时允许阶 2（唯一 `ResourceID`）与阶 4（T1 唯一父卡片）消歧，无果则收口为 `target_ambiguous`，两全其美。
 3. **为什么 `scroll_rebind` 不应接入 `scroll_scope_changed`？**
    当原滚动容器已被 Tier 1–5 唯一匹配到同一节点、仅因副轴偏移超过 2% 触发 `sameScrollScope` 拒绝（`scroll_scope_changed`）时，若再把该节点送入跨容器 `scroll_rebind`，其会在 Stage 1/2 唯一自匹配，直接静默架空 `sameScrollScope` 副轴防线。跨容器重锚应精准聚焦容器**消失或重建失配**（`target_missing` / `lineage_changed`）。
 4. **为什么不能直接给 `candidates` 增加 `label` 或 `text` 字段来帮调用方辨识？**
-   [docs/interface.md:96](../../docs/interface.md#L96) 明确规定 `candidates` 绝不含 `label`/`value`/`text`（正文一律由随错交付的新 `O` 树承载）。正确做法是在固定 6/7 字段契约内，把最可能是目标的真实可执行前景控件排进前 4 名并剔除无关巨型背景容器。
+   [docs/interface.md:96](../../../docs/interface.md#L96) 明确规定 `candidates` 绝不含 `label`/`value`/`text`（正文一律由随错交付的新 `O` 树承载）。正确做法是在固定 6/7 字段契约内，把最可能是目标的真实可执行前景控件排进前 4 名并剔除无关巨型背景容器。
 
 ---
 
@@ -84,7 +85,7 @@
    - **扩面**：开放静态 `L2`（保留 `enclosingSigs` 覆盖守恒，仍拒 `L3`）、`bubble_ancestor`（含 `child_changed`）与 `tap`/`long_press` `coextensive_child`（支持新帧同界委托下钻）的受控重锚；
    - **S3（`scroll_rebind`）**：为 `scroll(container.ref)` 在 `target_missing` / `lineage_changed` 下新增零派发三阶跨容器重锚（同源语义/资源 → 同视口几何替换 → 同窗口前景全页唯一同轴可执行容器兜底），严格注入实体遮罩硬掩码并同步接入 `AutoRecoveryView`（策略 `"scroll_rebind"`）、`mcp` 与 `mcp-probe`。
 3. **重构 `409 target_changed` 拒绝后候选重定位与过滤**：对非 `scroll` 结合原目标语义（自身文本优先于子树文本 / 骨架 / `resource-id` / `role`）、IoU（坐标用 `overlap > 0`）、尺寸相似度、距原位置中心距离（全局兜底不丢距离）与前景窗口优先级排序，智能过滤 ≥50% 屏巨型容器与面积 ≥原目标 4 倍的包裹祖先壳（不误弃唯一前景大浮层），保持 `scroll` 路径原有遮罩过滤与面积降序不变。
-4. **完成发布与闭环交付**：按 [AGENTS.md](../../AGENTS.md) 第 19 条完成单一版本源升级（`0.100.0` / `contract_version=73` / `versionCode=106`）、手机单 APK 覆盖安装、最小实机闭环与 Windows `build/mcp-probe.exe` 替换及双端口转发独立探针验收。
+4. **完成发布与闭环交付**：按 [AGENTS.md](../../../AGENTS.md) 第 19 条完成单一版本源升级（`0.100.0` / `contract_version=73` / `versionCode=106`）、手机单 APK 覆盖安装、最小实机闭环与 Windows `build/mcp-probe.exe` 替换及双端口转发独立探针验收。
 
 ### 非目标
 
@@ -115,28 +116,28 @@
 
 ### 4.1 统一文本归一化与子树作用域唯一性（缺陷 A2 修复 + N3）
 
-1. **Unicode 数字与空白一致化**（[act_revalidation_policy.go:1426-1456](../../internal/engine/act_revalidation_policy.go#L1426-L1456)）：
+1. **Unicode 数字与空白一致化**（[act_revalidation_policy.go:1426-1456](../../../internal/engine/act_revalidation_policy.go#L1426-L1456)）：
    - `isDynamicNumericToken(s string) bool`：遍历 rune，`s` 非空、至少包含 1 个 `unicode.IsDigit(r)`，且每个 rune 仅能是 `unicode.IsDigit(r)`、`unicode.IsSpace(r)` 或分隔/计量符集合 `{'.', ',', ':', '+', '-', '/', '%'}`（防止 `"\t17"` / `"17\n"` 逃逸）；
    - `numericSkeleton(s string) string`：按 rune 遍历，将每段连续 `unicode.IsDigit(r)` 折叠为单个 `'#'`（如 `"360赞"` → `"#赞"`、`"Search archive ２"` → `"Search archive #"`、`"第١页"` → `"第#页"`）。
 2. **节点文本采集**：
    - `actRebindNodeTexts(node *device.RawNode, includeEditorValues bool) []string`：仅当 `node.Visible && !node.Password` 时采集非全空白的 `Text`（若 `includeEditorValues || !node.Editable`）与 `Description`；**当 `!node.Editable` 且 `Text` 与 `Description` 均非空且精确相等时去重为 1 条**（修复 A2 同节点重复计次；**可编辑节点绝不去重**，维持 `text_rebind` A2 对草稿文本与描述碰撞的严格隔离）。
-   - 目标身份文本 `actRebindIdentityTexts(capture, index)` 沿用 `includeEditorValues = false`（永不把可编辑字段草稿值当作身份锚点）；全树重复统计 `totalOccs` 沿用 `includeEditorValues = true`（防草稿值重复被忽视，同既有 [act_rebind.go:435](../../internal/engine/act_rebind.go#L435)）。
+   - 目标身份文本 `actRebindIdentityTexts(capture, index)` 沿用 `includeEditorValues = false`（永不把可编辑字段草稿值当作身份锚点）；全树重复统计 `totalOccs` 沿用 `includeEditorValues = true`（防草稿值重复被忽视，同既有 [act_rebind.go:435](../../../internal/engine/act_rebind.go#L435)）。
 3. **目标子树作用域唯一性（修复 A2 同子树重复计次，同时保住可编辑值隔离）**：
    - 设 `totalOccs(capture, keyFn)` 为全树所有可见非密码节点按 `actRebindNodeTexts(node, true)` 提取并经 `keyFn`（精确串或 `numericSkeleton`，跳过 `isDynamicNumericToken`）映射后的总出现次数表；
    - 设 `subtreeIdentityOccs(capture, rootIdx, keyFn)` 为以 `rootIdx` 为根的子树内按 `actRebindNodeTexts(node, false)`（**排除可编辑 `Text`**）提取并经 `keyFn` 映射后的身份出现次数表；
    - 一个 key `k` 在 `original` 上对目标 `T_orig` 唯一，当且仅当 **`subtreeIdentityOccs(original, oldIdx, keyFn)[k] > 0` 且 `subtreeIdentityOccs(original, oldIdx, keyFn)[k] == totalOccs(original, keyFn)[k]`**；
    - 同理，在 `fresh` 上对候选 `C` 唯一，当且仅当 **`subtreeIdentityOccs(fresh, candIdx, keyFn)[k] > 0` 且 `subtreeIdentityOccs(fresh, candIdx, keyFn)[k] == totalOccs(fresh, keyFn)[k]`**。
-   - *对照核验*：① 非可编辑 `Button(text="批量管理", desc="批量管理")` 去重后 `1 == 1` 通过；② `Row(desc="高级设置") -> TextView(text="高级设置")` 为 `2 == 2` 通过；③ 可编辑 `EditText(text="Search archive", desc="Search archive")` 的 `subtreeIdentityOccs=1`、`totalOccs=2`（`1 != 2`）被严格拒绝，完整守护 [act_rebind_test.go:298](../../internal/engine/act_rebind_test.go#L298)。
-   - **精确重复检测 `repeatedExact`**：沿用 [act_rebind.go:448](../../internal/engine/act_rebind.go#L448) 语义且与候选几何门禁解耦——对 `T_orig` 任一非动态精确身份文本 `k`，只要 `fresh` 上存在至少 1 个以身份文本（`actRebindNodeTexts(node, false)`）发出 `k` 的原始节点（若仅可编辑草稿值发出 `k` 则不计为重复，守护 [act_rebind_test.go:374](../../internal/engine/act_rebind_test.go#L374)），且满足以下任一条即记 `repeatedExact = true`：① 在 `original` 上 `subtreeIdentityOccs(original, oldIdx, exact)[k] < totalOldOccs[k]`（双帧均重复）；② 在 `fresh` 上取以身份文本发出 `k` 的最浅原始节点 `top`（同最浅深度任取其一），满足 `subtreeIdentityOccs(fresh, top, exact)[k] < totalFreshOccs[k]`（`fresh` 上存在互不为祖孙的多次出现或草稿碰撞，且不会把单节点因几何/自身文本冲突落选的负例误标为 `target_ambiguous`）。
+   - *对照核验*：① 非可编辑 `Button(text="批量管理", desc="批量管理")` 去重后 `1 == 1` 通过；② `Row(desc="高级设置") -> TextView(text="高级设置")` 为 `2 == 2` 通过；③ 可编辑 `EditText(text="Search archive", desc="Search archive")` 的 `subtreeIdentityOccs=1`、`totalOccs=2`（`1 != 2`）被严格拒绝，完整守护 [act_rebind_test.go:298](../../../internal/engine/act_rebind_test.go#L298)。
+   - **精确重复检测 `repeatedExact`**：沿用 [act_rebind.go:448](../../../internal/engine/act_rebind.go#L448) 语义且与候选几何门禁解耦——对 `T_orig` 任一非动态精确身份文本 `k`，只要 `fresh` 上存在至少 1 个以身份文本（`actRebindNodeTexts(node, false)`）发出 `k` 的原始节点（若仅可编辑草稿值发出 `k` 则不计为重复，守护 [act_rebind_test.go:374](../../../internal/engine/act_rebind_test.go#L374)），且满足以下任一条即记 `repeatedExact = true`：① 在 `original` 上 `subtreeIdentityOccs(original, oldIdx, exact)[k] < totalOldOccs[k]`（双帧均重复）；② 在 `fresh` 上取以身份文本发出 `k` 的最浅原始节点 `top`（同最浅深度任取其一），满足 `subtreeIdentityOccs(fresh, top, exact)[k] < totalFreshOccs[k]`（`fresh` 上存在互不为祖孙的多次出现或草稿碰撞，且不会把单节点因几何/自身文本冲突落选的负例误标为 `target_ambiguous`）。
 4. **Tier 4 / Tier 5 `subtreeSkeletonMatch`（N3）**：
-   - [act_revalidation_policy.go:1458-1483](../../internal/engine/act_revalidation_policy.go#L1458-L1483)：继续过滤 `isDynamicNumericToken(text)`，保留 `sameReadableMultiset(skeletons(oldTexts), skeletons(newTexts))` 非空全等判定，**移除原有的“必须含 0 数字精确锚点”限制**；纯数字替换（`"10"→"11"`）、业务词翻转（`"确认"→"取消"`）与列表卡标题替换（`"商品A"→"商品B"`）仍被 `sameReadableMultiset` 拒绝；`matchKeyboardShiftedSubmitNode` 的 `actMatchTapLikeExact` 保持精确多重集不变。
+   - [act_revalidation_policy.go:1458-1483](../../../internal/engine/act_revalidation_policy.go#L1458-L1483)：继续过滤 `isDynamicNumericToken(text)`，保留 `sameReadableMultiset(skeletons(oldTexts), skeletons(newTexts))` 非空全等判定，**移除原有的“必须含 0 数字精确锚点”限制**；纯数字替换（`"10"→"11"`）、业务词翻转（`"确认"→"取消"`）与列表卡标题替换（`"商品A"→"商品B"`）仍被 `sameReadableMultiset` 拒绝；`matchKeyboardShiftedSubmitNode` 的 `actMatchTapLikeExact` 保持精确多重集不变。
 
 ### 4.2 锚点优先级阶梯与流转规约
 
 对 `container_rebind`（直接目标 / `bubble_ancestor` 子节点 / `coextensive_child` 目标 / T1 父卡片）按以下强到弱 4 阶顺序尝试匹配（**注：阶 2 与阶 4 仅用于 `container_rebind`，不用于 `text_rebind`；`text_rebind` A2 仅使用阶 1 → 阶 3**）：
 
 - **统一流转铁律**：
-  1. 任意一阶由唯一锚点筛出 **≥2 个合格候选**（真结构歧义，如直接点击下的嵌套双壳 [act_rebind_test.go:397](../../internal/engine/act_rebind_test.go#L397)）→ **立即返回 `target_ambiguous`，绝不降阶**；
+  1. 任意一阶由唯一锚点筛出 **≥2 个合格候选**（真结构歧义，如直接点击下的嵌套双壳 [act_rebind_test.go:397](../../../internal/engine/act_rebind_test.go#L397)）→ **立即返回 `target_ambiguous`，绝不降阶**；
   2. 若阶 1 产生 0 条唯一精确锚点且 `repeatedExact == true`（双帧均重复或新帧重复，如多个“购买”/“赞”按钮）：置 `pendingAmbiguous = true`，**跳过阶 3（N3 骨架，防止卡片内附带 `"3赞"` 等骨架绕过重复按钮歧义）**，继续尝试阶 2（`ResourceID`）与阶 4（T1 父卡片）；若阶 2 与阶 4 均未唯一命中，则最终收口为 `target_ambiguous`；
   3. 仅当阶 1 未命中且 `!repeatedExact` 时，才按序经阶 2 → 阶 3（N3 骨架）→ 阶 4（T1 父卡片）尝试。
 
@@ -147,7 +148,7 @@
    - 候选 `C` 须通过前置几何/动作/非冲突门禁，且对至少 1 条 `k ∈ exactAnchors` 满足 `fresh` 上 §4.1(3) 子树作用域唯一。
 2. **阶 2 — 双帧唯一 `ResourceID` 锚点（仅 `container_rebind`，靠双帧唯一性自动免疫重复混淆 ID 如 `obfuscated`）**：
    - 仅当 `T_orig.Package != ""` 且 `T_orig.ResourceSet && T_orig.ResourceID != ""` 时启用：
-   - **2a（独立资源唯一）**：按全原始树所有节点（含不可见，与 Tier 4 E2 `countResourceAnchors` [act_revalidation_policy.go:1262-1275](../../internal/engine/act_revalidation_policy.go#L1262-L1275) 一致）统计 `(DisplayID, Package, ResourceID)`，要求在 `original` 与 `fresh` 中均严格出现 `1` 次；候选 `C` 拥有该 `ResourceID` 且满足前置门禁，**并附加反空白占位守卫**：若原目标自身非动态文本非空（`len(oldOwn) > 0`），而候选整棵子树不含任何可见非密码非空可读文本，则拒绝 2a（防止原按钮变成同 ID 空加载壳时误点）；
+   - **2a（独立资源唯一）**：按全原始树所有节点（含不可见，与 Tier 4 E2 `countResourceAnchors` [act_revalidation_policy.go:1262-1275](../../../internal/engine/act_revalidation_policy.go#L1262-L1275) 一致）统计 `(DisplayID, Package, ResourceID)`，要求在 `original` 与 `fresh` 中均严格出现 `1` 次；候选 `C` 拥有该 `ResourceID` 且满足前置门禁，**并附加反空白占位守卫**：若原目标自身非动态文本非空（`len(oldOwn) > 0`），而候选整棵子树不含任何可见非密码非空可读文本，则拒绝 2a（防止原按钮变成同 ID 空加载壳时误点）；
    - **2b（组合资源 + 精确文本唯一）**：当 `ResourceID` 自身非全树唯一（如 `android:id/title`、通用列表项 ID）且 `T_orig` 拥有非动态自身/子树精确文本 `t` 时，在全树所有非 `context` 公开节点（含禁用节点，防禁用副本被忽略）中统计 `(DisplayID, Package, ResourceID, Role, t)`，要求双帧均严格为 `1` 次且候选满足前置门禁。
 3. **阶 3 — N3 数字骨架锚点（`numericSkeleton(s)`，在 `pendingAmbiguous == true` 时跳过）**：
    - 仅当阶 1、阶 2 均 0 命中且 `!pendingAmbiguous` 时运行；
@@ -169,11 +170,11 @@
 ### 4.3 M3、`L2`、`bubble_ancestor`、`coextensive_child` 与 `text_rebind` 门禁
 
 1. **移除 2/3 子树骨架重叠校验（M3）与 `Attempted` 语义**：
-   - 删除 [act_rebind.go:354-357](../../internal/engine/act_rebind.go#L354-L357) 对 `actRebindSkeletonOverlap` 的硬性拦截；
+   - 删除 [act_rebind.go:354-357](../../../internal/engine/act_rebind.go#L354-L357) 对 `actRebindSkeletonOverlap` 的硬性拦截；
    - 保留**自身非动态文本不冲突**：`oldOwn := actRebindNonDynamicTexts(actRebindNodeTexts(oldRaw, false))`、`candOwn := actRebindNonDynamicTexts(actRebindNodeTexts(candRaw, false))`；若两侧均非空，须满足 `sharesReadableOrSkeleton(oldOwn, candOwn)`，阻止 `"确认"→"取消"`、`"购买"→"Remove"` 误绑；
    - 保留几何与反全屏门禁：`!raw.Visible` 拒绝、非全屏兜底拒绝（`Intersect(screen) == screen`）、`actRebindGeometry`（面积比 `[0.25, 4.0]`、水平重叠 ≥50%）；
-   - **`decision.Attempted` 判据**：对于 `container_rebind`（直接/`bubble_ancestor`/`coextensive_child`），仅当原目标拥有至少 1 条阶 1–3 候选锚点（非动态文本或非空 `ResourceID`）或存在合法 T1 父卡片时置 `Attempted = true`；纯数字/空白且无 `ResourceID` 且无合法父卡片的目标保持 `Attempted = false`（与 [act_rebind.go:82-84](../../internal/engine/act_rebind.go#L82-L84) 及 [act_rebind_test.go:389](../../internal/engine/act_rebind_test.go#L389) 一致）。
-2. **准入放宽到静态 `L1`/`L2` 与 `scope.accept` 严格对齐（[act_recovery.go:80-92](../../internal/engine/act_recovery.go#L80-L92)、[act_rebind.go:120-129](../../internal/engine/act_rebind.go#L120-L129)）**：
+   - **`decision.Attempted` 判据**：对于 `container_rebind`（直接/`bubble_ancestor`/`coextensive_child`），仅当原目标拥有至少 1 条阶 1–3 候选锚点（非动态文本或非空 `ResourceID`）或存在合法 T1 父卡片时置 `Attempted = true`；纯数字/空白且无 `ResourceID` 且无合法父卡片的目标保持 `Attempted = false`（与 [act_rebind.go:82-84](../../../internal/engine/act_rebind.go#L82-L84) 及 [act_rebind_test.go:389](../../../internal/engine/act_rebind_test.go#L389) 一致）。
+2. **准入放宽到静态 `L1`/`L2` 与 `scope.accept` 严格对齐（[act_recovery.go:80-92](../../../internal/engine/act_recovery.go#L80-L92)、[act_rebind.go:120-129](../../../internal/engine/act_rebind.go#L120-L129)）**：
    - 将 `tap.relaxLevel != relaxLevelL1` 放宽为 `tap.relaxLevel > relaxLevelL2`；静态 `L3` 计划仍禁止重锚；
    - 选点规划调用 `scope.bindTouch(freshView, req.OrigPlan.directRef)`（确保 `L2` `enclosingSignatures()` 与静态规划在 `orderUnknown` 掩码上完全同口径），随后调 `scope.revalidateRelaxation(req.OrigPlan, 4)` 核对 `signaturesCovered(freshEnclosing, oldEnclosing)`；
    - **收紧 `scope.accept` 防早停误拒**：在 `revalidateRelaxation` 返回后，叠加要求 `scope.tier4Proven(freshView, x, y)` 到 `scope.accept`，确保 `chooseTapPlan` 不会在 `direct=true` 时提前选中仅过 `provesGuidancePointPassive` 却不满足 `tier4Proven` 的点而错过同控件内其他合法安全点。
@@ -181,7 +182,7 @@
    - 准入：`kind ∈ {"tap", "long_press"}`、`originalRef != ""`、`tap.relaxLevel <= relaxLevelL2`、`tap.bubbleAncestorRaw != nil`、`reason ∈ {target_missing, lineage_changed, child_changed}`；
    - 步骤：
      1. 用 §4.2 锚点阶梯（阶 1–4 含 T1）在 `freshView` 定位唯一非交互公共子节点 `C_fresh`（要求 `!isTouchInteractive(C_fresh)`、同 `Role`、`actRebindGeometry(C_orig.Bounds, C_fresh.Bounds)`）；多候选返 `target_ambiguous`；
-     2. 取 `A_fresh := nearestInteractiveAncestor(freshView, C_fresh)`，核验 `A_fresh != nil`、`freshTopology.isAncestor(ancestorIndex, childIndex)`（对照 [act.go:1432](../../internal/engine/act.go#L1432)）、`validTapPublicTarget(A_fresh, action)`、非全屏且 `actRebindGeometry(oldAncestor.Bounds, A_fresh.Bounds)`；若此步任一不满足，**返回无目标（`nil, nil`，保留原错误归因而不改判 `scope_blocked`）**；
+     2. 取 `A_fresh := nearestInteractiveAncestor(freshView, C_fresh)`，核验 `A_fresh != nil`、`freshTopology.isAncestor(ancestorIndex, childIndex)`（对照 [act.go:1432](../../../internal/engine/act.go#L1432)）、`validTapPublicTarget(A_fresh, action)`、非全屏且 `actRebindGeometry(oldAncestor.Bounds, A_fresh.Bounds)`；若此步任一不满足，**返回无目标（`nil, nil`，保留原错误归因而不改判 `scope_blocked`）**；
      3. 若 `kind == "tap"`，核对 `C_orig.TapProof() == C_freshRaw.TapProof()` 且 `oldAncestor.TapProof() == A_freshRaw.TapProof()`（不等则置 `ProofChanged = true` 立即返 `capability_changed`）；
      4. 以 `A_fresh` 构造 `tapScope`、`bindTouch(freshView, false)`、`revalidateRelaxation(req.OrigPlan, 4)`（并叠加 `tier4Proven` 至 `scope.accept`）、`chooseBubbleTapPoint(scope, freshView, A_fresh, C_fresh)` 与无条件 `scope.tier4Proven(freshView, x, y)`（选点/遮挡不通过返 `scope_blocked`）；
    - 产出：`decision.Strategy = "container_rebind"`、`decision.RecoveredRef = C_fresh.Ref`、`decision.Target = A_fresh`、`decision.Raw = A_freshRaw`、`decision.Frame.raw = A_freshRaw`。
@@ -189,11 +190,11 @@
    - 准入：`kind ∈ {"tap", "long_press"}`、`originalRef != ""`、`tap.relaxLevel <= relaxLevelL2`、`tap.delegateRaw != nil`、`reason ∈ {target_missing, lineage_changed}`；
    - 步骤：
      1. `original` 侧锚点从 `req.OrigPlan.targetRaw`（父壳，完整涵盖 `delegateRaw` 子树）采集，M3 自身非动态文案不冲突检查的 `oldOwn` 取 `oldParent` 与 `oldDelegate` 自身非动态文案的并集（避免原帧父壳与委托子带不同文案时在新帧拆壳或下钻后误拒合法执行者）；候选池接纳 `freshView` 中满足以下任一条的非全屏节点 `cand`：① `validTapPublicTarget(cand, action)`；② 非 `context`/非 `RoleRoot`/非显式禁用且 `isTouchInteractive(cand)` 且存在 `findUniqueCoextensiveBlocker(parentScope, freshView, cand, screen, action, false)` 返回合法委托子节点的同界外层壳（支持 `delegateParentOtherAction` 及文本在外层/双层同文的场景）；
-     2. 对通过 §4.2 锚点阶梯选出的候选集合，若存在祖孙对 `(A, B)` 满足 `isCoextensiveRect(A, B)` 则仅保留内层 `B`（仅限 `coextensive_child` 分支，**不影响普通直接点击 [act_rebind_test.go:397](../../internal/engine/act_rebind_test.go#L397) 的嵌套歧义防线**）；归约后必须严格唯一（`≥2` 返 `target_ambiguous`）；
-     3. 若唯一留存候选 `cand` 自身存在 `findUniqueCoextensiveBlocker(parentScope, freshView, cand, screen, action, false)` 返回的唯一同界委托 `B`（对照 [act.go:1618](../../internal/engine/act.go#L1618)）：下钻至 `B`，核对 `oldDelegate.TapProof() == B_raw.TapProof()`（`tap`），按 `parentScope.bindTouch(freshView, req.OrigPlan.directRef)` + `delegateScope.bindDelegate(freshView, parentScope)` + `delegateScope.revalidateRelaxation(req.OrigPlan, 4)`（叠加 `tier4Proven`）+ `chooseTapPlan` + `delegateScope.tier4Proven` 完成证明，`RecoveredRef = B.Ref`、`Frame.raw = B_raw`；
+     2. 对通过 §4.2 锚点阶梯选出的候选集合，若存在祖孙对 `(A, B)` 满足 `isCoextensiveRect(A, B)` 则仅保留内层 `B`（仅限 `coextensive_child` 分支，**不影响普通直接点击 [act_rebind_test.go:397](../../../internal/engine/act_rebind_test.go#L397) 的嵌套歧义防线**）；归约后必须严格唯一（`≥2` 返 `target_ambiguous`）；
+     3. 若唯一留存候选 `cand` 自身存在 `findUniqueCoextensiveBlocker(parentScope, freshView, cand, screen, action, false)` 返回的唯一同界委托 `B`（对照 [act.go:1618](../../../internal/engine/act.go#L1618)）：下钻至 `B`，核对 `oldDelegate.TapProof() == B_raw.TapProof()`（`tap`），按 `parentScope.bindTouch(freshView, req.OrigPlan.directRef)` + `delegateScope.bindDelegate(freshView, parentScope)` + `delegateScope.revalidateRelaxation(req.OrigPlan, 4)`（叠加 `tier4Proven`）+ `chooseTapPlan` + `delegateScope.tier4Proven` 完成证明，`RecoveredRef = B.Ref`、`Frame.raw = B_raw`；
      4. 若 `cand` 无同界阻塞委托（新帧外层已拆壳合并为单控件）：要求 `validTapPublicTarget(cand, action)`，核对 `oldDelegate.TapProof() == candRaw.TapProof()`（`tap`），走直接 `collectTapScope` + `bindTouch(freshView, false)` + `revalidateRelaxation(req.OrigPlan, 4)`（叠加 `tier4Proven`）+ `chooseTapPlan` + `tier4Proven`，`RecoveredRef = cand.Ref`、`Frame.raw = candRaw`。
 5. **`text_rebind` A2 同步接入 N3**：
-   - [act_rebind.go:179-196](../../internal/engine/act_rebind.go#L179-L196)：支路 A1（稳定父 `resource-id` 锚点）保持不变；支路 A2 允许 `!isDynamicNumericToken` 的含数字描述/占位子文本（先阶 1 精确唯一，0 命中且 `!repeatedExact` 再试阶 3 N3 骨架唯一），仍严格排除可编辑节点自身 `Text`（输入值），且保持密码框禁用 A2、`freshTextTargetSafe`、`actRebindGeometry`、`L1`/`L2` 签名守恒、`tier4Proven` 与 `continuedTextSource` 守卫（[act.go:356-361](../../internal/engine/act.go#L356-L361)）不变。
+   - [act_rebind.go:179-196](../../../internal/engine/act_rebind.go#L179-L196)：支路 A1（稳定父 `resource-id` 锚点）保持不变；支路 A2 允许 `!isDynamicNumericToken` 的含数字描述/占位子文本（先阶 1 精确唯一，0 命中且 `!repeatedExact` 再试阶 3 N3 骨架唯一），仍严格排除可编辑节点自身 `Text`（输入值），且保持密码框禁用 A2、`freshTextTargetSafe`、`actRebindGeometry`、`L1`/`L2` 签名守恒、`tier4Proven` 与 `continuedTextSource` 守卫（[act.go:356-361](../../../internal/engine/act.go#L356-L361)）不变。
 
 ### 4.4 S3 `scroll_rebind` 跨容器滚动重锚判据
 
@@ -203,16 +204,16 @@
    - **`reason ∈ {target_missing, lineage_changed}`**（明确排除 `scroll_scope_changed`，完整保留已匹配同容器的 `sameScrollScope` 副轴防线；亦排除 `capability_changed`、`trajectory_blocked`、`point_changed`、`target_ambiguous`）。
    - 通过准入且成功进入 `planScrollRebind` 即记 `Attempted = true`。
 2. **硬安全前置与合法候选池 `pool`**（在 `fresh` 预览视图 `freshView` 上构建，`previewObs := &observationState{Projection: preview, Screen: fresh.Display}`）：
-   - 核验 `STOP`、显示代次、`foregroundMatches`、`validateTapRawTopology` 与窗口列表完整无畸形（[scroll.go:1116-1128](../../internal/engine/scroll.go#L1116-L1128)，含 `scroll.windowKnown && !fresh.WindowListKnown` 返 `503 hierarchy_unavailable`）；
+   - 核验 `STOP`、显示代次、`foregroundMatches`、`validateTapRawTopology` 与窗口列表完整无畸形（[scroll.go:1116-1128](../../../internal/engine/scroll.go#L1116-L1128)，含 `scroll.windowKnown && !fresh.WindowListKnown` 返 `503 hierarchy_unavailable`）；
    - 构建 `overlayCtx := newScrollOverlayContext(previewObs, freshView)`；
-   - **无 `WindowID` 多窗硬拒绝**：若 `!scroll.container.HasWindowID && overlayCtx.multiWindow`，因多顶层窗口根顺序为 HashSet 桶序（[scroll_overlay.go:93-95](../../internal/engine/scroll_overlay.go#L93-L95)）无法证明跨帧同窗，直接返回无目标不重锚；
+   - **无 `WindowID` 多窗硬拒绝**：若 `!scroll.container.HasWindowID && overlayCtx.multiWindow`，因多顶层窗口根顺序为 HashSet 桶序（[scroll_overlay.go:93-95](../../../internal/engine/scroll_overlay.go#L93-L95)）无法证明跨帧同窗，直接返回无目标不重锚；
    - 筛选满足全部 5 项的公共滚动节点 `cand`：
      1. 能力合法：`isScrollContainer(cand)`、`cand.Role == protocol.RoleScroll`、`!cand.Context`、`cand.Role != protocol.RoleRoot`、`hasAction(cand, protocol.ActionSwipe)`、`cand.Enabled == nil || *cand.Enabled`；
      2. 轴向兼容：`scroll.directRef` 时要求 `directAxis(freshView, cand, scroll.direction)`；`!scroll.directRef`（如 `scrollModeAncestorLift`）时要求 `scrollContainerAxisCompatible(freshView, cand, scroll.direction)`（防止嵌套扁平横条绕过方向约束）；
      3. **同窗口隔离**：若 `scroll.container.HasWindowID`，强制 `candRaw.HasWindowID && candRaw.WindowID == scroll.container.WindowID` 且 `scrollWindowAssociated(fresh, candRaw)`；
-     4. **前景遮罩与抽屉保护**：`!isScrollCandidateOverlayOccluded(overlayCtx, nil, cand, scroll.direction, scroll.amount)`（[scroll_overlay.go:349](../../internal/engine/scroll_overlay.go#L349)）；
-     5. **实体遮罩硬掩码 + 同级轨迹与包围签名守恒**：调用 `scope := prepareScrollScope(preview, refFacts(freshView, cand, true), scroll.direction, scroll.amount, true)`（**`delegated=true`** 确保注入 [ref_overlap_scroll.go:102-109](../../internal/engine/ref_overlap_scroll.go#L102-L109) 的 `admissionMasks(cand)`，防止局部实体抽屉/浮层穿透），要求 `scope != nil && !scope.covered && !scope.starts.Empty() && scope.enclosingOK(scroll)`，且经 `scope.search(scroll.relaxLevel, nil, false)` 求得合法新鲜轨迹（`travel >= scope.minimum`、终点在屏内、绝不自动升至 `L3`、绝不复用旧容器起止点）；
-   - **同视口嵌套滚动壳归约**：在 `pool` 内，若存在合法祖孙对 `(A, B)` 满足 `isCoextensiveRect(A, B)`（例如 `SwipeRefreshLayout` 包裹同视口 `RecyclerView`），折叠保留内层 `B`（对照 [scroll.go:748-767](../../internal/engine/scroll.go#L748-L767)），避免单列表换壳被双层壳误判为 2 候选。
+     4. **前景遮罩与抽屉保护**：`!isScrollCandidateOverlayOccluded(overlayCtx, nil, cand, scroll.direction, scroll.amount)`（[scroll_overlay.go:349](../../../internal/engine/scroll_overlay.go#L349)）；
+     5. **实体遮罩硬掩码 + 同级轨迹与包围签名守恒**：调用 `scope := prepareScrollScope(preview, refFacts(freshView, cand, true), scroll.direction, scroll.amount, true)`（**`delegated=true`** 确保注入 [ref_overlap_scroll.go:102-109](../../../internal/engine/ref_overlap_scroll.go#L102-L109) 的 `admissionMasks(cand)`，防止局部实体抽屉/浮层穿透），要求 `scope != nil && !scope.covered && !scope.starts.Empty() && scope.enclosingOK(scroll)`，且经 `scope.search(scroll.relaxLevel, nil, false)` 求得合法新鲜轨迹（`travel >= scope.minimum`、终点在屏内、绝不自动升至 `L3`、绝不复用旧容器起止点）；
+   - **同视口嵌套滚动壳归约**：在 `pool` 内，若存在合法祖孙对 `(A, B)` 满足 `isCoextensiveRect(A, B)`（例如 `SwipeRefreshLayout` 包裹同视口 `RecyclerView`），折叠保留内层 `B`（对照 [scroll.go:748-767](../../../internal/engine/scroll.go#L748-L767)），避免单列表换壳被双层壳误判为 2 候选。
 3. **S3 三阶段优先级选型**（全部在归约后的合法候选池 `pool` 内执行）：
    - **Stage 1（同源资源/语义匹配）**：筛选满足以下任一条的 `pool` 成员——① `scroll.container` 具非空 `ResourceID` 且 `(DisplayID, Package, ResourceID)` 在双帧全树均唯一、候选拥有同 `ResourceID`；② 与 `scroll.container` 按 `actRebindIdentityTexts`（可见、非密码、排除可编辑输入值）提取的非动态文本共享至少 1 条精确串或 N3 骨架。
      - 若匹配数 `== 1` → 绑定成功；若 `≥ 2` → 中止并返回 `target_ambiguous`；若 `== 0` → 进 Stage 2。
@@ -225,10 +226,10 @@
 
 ### 4.5 Part B：`409 target_changed` 拒绝候选重定位、排序与巨型容器过滤判据
 
-适用于首响应成功交付新 `O`（`published != nil`）后 [act_rejection_diagnostics.go:70-76](../../internal/engine/act_rejection_diagnostics.go#L70-L76) 的兜底路径（涵盖全部 `matched == nil` 及非 `scroll` 下 `matched != nil && len(candidates) == 0`，始终遵守 `node != exclude`）。**`scroll` 路径保持既有 `isScrollContainer` + `directAxis` + `filterScrollCandidateEntries` + 面积降序不变，绝不对 `scroll` 施加巨型容器过滤或面积升序。** 非 `scroll`（`tap` / `long_press` / `text`）按以下规约执行：
+适用于首响应成功交付新 `O`（`published != nil`）后 [act_rejection_diagnostics.go:70-76](../../../internal/engine/act_rejection_diagnostics.go#L70-L76) 的兜底路径（涵盖全部 `matched == nil` 及非 `scroll` 下 `matched != nil && len(candidates) == 0`，始终遵守 `node != exclude`）。**`scroll` 路径保持既有 `isScrollContainer` + `directAxis` + `filterScrollCandidateEntries` + 面积降序不变，绝不对 `scroll` 施加巨型容器过滤或面积升序。** 非 `scroll`（`tap` / `long_press` / `text`）按以下规约执行：
 
 1. **修复 `readable` 死代码（缺陷 B1）**：新增有界辅助 `candidateHasReadableIdentity(view, node)`（最多遍历 64 个后代），当节点自身具备非空 `Label`/`Value`/`Hint`/`Resource` 或其可见非密码非可编辑原始子树含至少 1 条非空文本/描述时为 `true`，替换原 `!anonymousPlainNode(node)`。
-2. **提取原目标画像 `originalProfile`**（仅当 `originalRef != ""`）：从 `original.Projection` 提取原节点的 `Role`、非空 `ResourceID`、自身非动态文本集、有界（≤64 节点）子树非动态精确文本集与 N3 骨架集、裁剪矩形 `region` 与面积 `oldArea`；坐标请求（`originalRef == ""`）保持 `oldArea = 0` 与 1×1 `region` 点位（[act_rejection_diagnostics.go:242](../../internal/engine/act_rejection_diagnostics.go#L242)）。
+2. **提取原目标画像 `originalProfile`**（仅当 `originalRef != ""`）：从 `original.Projection` 提取原节点的 `Role`、非空 `ResourceID`、自身非动态文本集、有界（≤64 节点）子树非动态精确文本集与 N3 骨架集、裁剪矩形 `region` 与面积 `oldArea`；坐标请求（`originalRef == ""`）保持 `oldArea = 0` 与 1×1 `region` 点位（[act_rejection_diagnostics.go:242](../../../internal/engine/act_rejection_diagnostics.go#L242)）。
 3. **单次全页扫描与精确前景窗口判定**：
    - 扫描 `view.nodes` 中全部满足 `directBlockingCandidate(node, action)` 且 `node != exclude`（坐标请求继续排除 `point.behind`）的节点；
    - **前景窗口优先级 `inForegroundWindow`**（当 `!WindowListKnown` 时全体默认 `inForegroundWindow = true`，使非巨型候选直接进入主前景组 1；当 `WindowListKnown` 时按以下规则计算）：
@@ -334,16 +335,16 @@ Act 已认领唯一 O (ready -> claimed(P))，进入 phase=revalidate：
 
 | 文件 | 改动 |
 |---|---|
-| [release/versions.json](../../release/versions.json) & `scripts/generate-version.ps1` 生成文件 | `release_version` → `0.100.0`、`contract_version` → `73`、`android_version_code` → `106`，运行脚本同步生成 Go/Java/XML 常量（不手改 Java 业务源码） |
-| [internal/protocol/responses.go](../../internal/protocol/responses.go#L1052-L1100)、[errors.go](../../internal/protocol/errors.go#L32-L35)、[auto_recovery_test.go](../../internal/protocol/auto_recovery_test.go) | 新增常量 `AutoRecoveryScrollRebind = "scroll_rebind"`，纳入 `ValidAutoRecovery`（要求 `original_ref` 与 `recovered_ref` 成对非空），更新注释与协议单测 |
-| [internal/engine/act_revalidation_policy.go](../../internal/engine/act_revalidation_policy.go#L1426-L1483) | `isDynamicNumericToken` 按 `unicode.IsDigit` + `unicode.IsSpace` 升级，`numericSkeleton` 按 `unicode.IsDigit` 升级；`subtreeSkeletonMatch` 按 N3 移除 0 数字硬限制（保持 `isDynamicNumericToken` 剔除与 `sameReadableMultiset` 全等） |
-| [internal/engine/act_recovery.go](../../internal/engine/act_recovery.go#L80-L137)、[act.go](../../internal/engine/act.go#L278-L361) | `canRebindActTarget` 放开 `L2`、`bubble_ancestor`（含 `child_changed`）与 `tap`/`long_press` `coextensive_child`；新增 `canRebindScrollTarget`、`rebindScrollTarget` 并接入 `Act` Attempt 1 / Attempt 2 主循环 |
-| [internal/engine/act_rebind.go](../../internal/engine/act_rebind.go) | 实现：① 非可编辑同节点去重与 `subtreeIdentityOccs == totalOccs` 唯一性（修复 A2 并守住草稿隔离）；② 4 阶锚点阶梯与 `repeatedExact` 防绕过流转；③ 移除 2/3 Jaccard 门槛（M3）并保留自身文本不冲突、2a 反空占位与几何防线；④ `L2` 签名守恒、`bindTouch(freshView, req.OrigPlan.directRef)` 与 `scope.accept` 叠加 `tier4Proven`；⑤ `bubble_ancestor` 与 `coextensive_child`（含同界委托下钻）受控重锚；⑥ `text_rebind` A2 同步接入 N3 阶 1/阶 3 |
-| `internal/engine/scroll_rebind.go`（拟新增，避免继续膨胀 [scroll.go](../../internal/engine/scroll.go)） | 实现 `planScrollRebind`（S3 三阶段：同源语义/资源 → 同视口替换 → 全页唯一前景同轴容器），复用 `isScrollCandidateOverlayOccluded`、`scrollWindowAssociated`、`directAxis` / `scrollContainerAxisCompatible`、`prepareScrollScope(..., true)`（注入实体遮罩硬掩码）、同视口嵌套壳归约、`enclosingOK` 与 `scope.search` |
-| [internal/engine/act_rejection_diagnostics.go](../../internal/engine/act_rejection_diagnostics.go) | 修复 `readable` 死代码（`candidateHasReadableIdentity`）；提取 `originalProfile`；重构非 `scroll` `collectRectRejectionCandidates` 为单次全页扫描 + 前景窗口/自身优先语义/IoU（坐标 `overlap > 0`）/尺寸/距离排序 + 4 组分层巨型容器与包裹祖先过滤；保持 `scroll` 分支不变 |
-| [internal/client/client_test.go](../../internal/client/client_test.go) | 补 `scroll_rebind` 的客户端往返编解码与 `recovery_attempted` 校验测试 |
-| [internal/mcp/result_text.go](../../internal/mcp/result_text.go#L824-L831)、[result_manifest_test.go](../../internal/mcp/result_manifest_test.go#L1503-L1556)、[result_parity_test.go](../../internal/mcp/result_parity_test.go)、[result_text_v4_test.go](../../internal/mcp/result_text_v4_test.go) | `renderAutoRecoveryV4` 放行 `protocol.AutoRecoveryScrollRebind`，补充 `result v4` 与 parity 清单夹具 |
-| [scripts/mcp-probe/result.go](../../scripts/mcp-probe/result.go#L54-L63)、[probe_test.go](../../scripts/mcp-probe/probe_test.go) | 探针 `autoRecoveryStrategies` 新增 `autoRecoveryScrollRebind = "scroll_rebind"` 与单测覆盖 |
+| [release/versions.json](../../../release/versions.json) & `scripts/generate-version.ps1` 生成文件 | `release_version` → `0.100.0`、`contract_version` → `73`、`android_version_code` → `106`，运行脚本同步生成 Go/Java/XML 常量（不手改 Java 业务源码） |
+| [internal/protocol/responses.go](../../../internal/protocol/responses.go#L1052-L1100)、[errors.go](../../../internal/protocol/errors.go#L32-L35)、[auto_recovery_test.go](../../../internal/protocol/auto_recovery_test.go) | 新增常量 `AutoRecoveryScrollRebind = "scroll_rebind"`，纳入 `ValidAutoRecovery`（要求 `original_ref` 与 `recovered_ref` 成对非空），更新注释与协议单测 |
+| [internal/engine/act_revalidation_policy.go](../../../internal/engine/act_revalidation_policy.go#L1426-L1483) | `isDynamicNumericToken` 按 `unicode.IsDigit` + `unicode.IsSpace` 升级，`numericSkeleton` 按 `unicode.IsDigit` 升级；`subtreeSkeletonMatch` 按 N3 移除 0 数字硬限制（保持 `isDynamicNumericToken` 剔除与 `sameReadableMultiset` 全等） |
+| [internal/engine/act_recovery.go](../../../internal/engine/act_recovery.go#L80-L137)、[act.go](../../../internal/engine/act.go#L278-L361) | `canRebindActTarget` 放开 `L2`、`bubble_ancestor`（含 `child_changed`）与 `tap`/`long_press` `coextensive_child`；新增 `canRebindScrollTarget`、`rebindScrollTarget` 并接入 `Act` Attempt 1 / Attempt 2 主循环 |
+| [internal/engine/act_rebind.go](../../../internal/engine/act_rebind.go) | 实现：① 非可编辑同节点去重与 `subtreeIdentityOccs == totalOccs` 唯一性（修复 A2 并守住草稿隔离）；② 4 阶锚点阶梯与 `repeatedExact` 防绕过流转；③ 移除 2/3 Jaccard 门槛（M3）并保留自身文本不冲突、2a 反空占位与几何防线；④ `L2` 签名守恒、`bindTouch(freshView, req.OrigPlan.directRef)` 与 `scope.accept` 叠加 `tier4Proven`；⑤ `bubble_ancestor` 与 `coextensive_child`（含同界委托下钻）受控重锚；⑥ `text_rebind` A2 同步接入 N3 阶 1/阶 3 |
+| `internal/engine/scroll_rebind.go`（拟新增，避免继续膨胀 [scroll.go](../../../internal/engine/scroll.go)） | 实现 `planScrollRebind`（S3 三阶段：同源语义/资源 → 同视口替换 → 全页唯一前景同轴容器），复用 `isScrollCandidateOverlayOccluded`、`scrollWindowAssociated`、`directAxis` / `scrollContainerAxisCompatible`、`prepareScrollScope(..., true)`（注入实体遮罩硬掩码）、同视口嵌套壳归约、`enclosingOK` 与 `scope.search` |
+| [internal/engine/act_rejection_diagnostics.go](../../../internal/engine/act_rejection_diagnostics.go) | 修复 `readable` 死代码（`candidateHasReadableIdentity`）；提取 `originalProfile`；重构非 `scroll` `collectRectRejectionCandidates` 为单次全页扫描 + 前景窗口/自身优先语义/IoU（坐标 `overlap > 0`）/尺寸/距离排序 + 4 组分层巨型容器与包裹祖先过滤；保持 `scroll` 分支不变 |
+| [internal/client/client_test.go](../../../internal/client/client_test.go) | 补 `scroll_rebind` 的客户端往返编解码与 `recovery_attempted` 校验测试 |
+| [internal/mcp/result_text.go](../../../internal/mcp/result_text.go#L824-L831)、[result_manifest_test.go](../../../internal/mcp/result_manifest_test.go#L1503-L1556)、[result_parity_test.go](../../../internal/mcp/result_parity_test.go)、[result_text_v4_test.go](../../../internal/mcp/result_text_v4_test.go) | `renderAutoRecoveryV4` 放行 `protocol.AutoRecoveryScrollRebind`，补充 `result v4` 与 parity 清单夹具 |
+| [scripts/mcp-probe/result.go](../../../scripts/mcp-probe/result.go#L54-L63)、[probe_test.go](../../../scripts/mcp-probe/probe_test.go) | 探针 `autoRecoveryStrategies` 新增 `autoRecoveryScrollRebind = "scroll_rebind"` 与单测覆盖 |
 | `internal/engine/*_test.go` | 新增先红复现用例、全套单元/集成/反向对照测试，并按 §8.1 完整清单同步更新受新契约影响的既有边界用例 |
 | `docs/*.md`（见 §6.5） | 同步行为契约、`scroll_rebind` 与新版本/契约号，提交前通过独立只读文档审计 |
 
@@ -359,8 +360,8 @@ Act 已认领唯一 O (ready -> claimed(P))，进入 phase=revalidate：
 
 ### 6.3 日志与可观测性
 
-- 完全复用 [internal/eventlog/log.go](../../internal/eventlog/log.go#L182-L237) 既有白名单键（无需新增任何键）：事件 `"act.auto_recovery"` 的 `"strategy"` 值集自然扩展包含 `"scroll_rebind"`，继续只记录 `strategy`、`attempt`、`outcome`、`reason`、`ms`、`operation_id`、`observation_id`；
-- 按 [AGENTS.md](../../AGENTS.md) 第 10 条：**严禁将节点文本、骨架串、`resource-id`、卡片标签、任何 `ref` 或原始树写入 `eventlog`**；`recovered_ref` 与 `candidates` 仅走协议响应（其中 `candidates` 仅限首次交付新 `O` 的即时响应，绝不入 `op.Error` 或 `status(P)`）。
+- 完全复用 [internal/eventlog/log.go](../../../internal/eventlog/log.go#L182-L237) 既有白名单键（无需新增任何键）：事件 `"act.auto_recovery"` 的 `"strategy"` 值集自然扩展包含 `"scroll_rebind"`，继续只记录 `strategy`、`attempt`、`outcome`、`reason`、`ms`、`operation_id`、`observation_id`；
+- 按 [AGENTS.md](../../../AGENTS.md) 第 10 条：**严禁将节点文本、骨架串、`resource-id`、卡片标签、任何 `ref` 或原始树写入 `eventlog`**；`recovered_ref` 与 `candidates` 仅走协议响应（其中 `candidates` 仅限首次交付新 `O` 的即时响应，绝不入 `op.Error` 或 `status(P)`）。
 
 ### 6.4 与既有不变式的关系
 
@@ -375,18 +376,18 @@ Act 已认领唯一 O (ready -> claimed(P))，进入 phase=revalidate：
 
 ### 6.5 契约与文档影响
 
-契约变化（`0.99.0 / contract 72 / versionCode 105` → `0.100.0 / contract 73 / versionCode 106`），实施阶段须同步更新以下全部正式文档（含版本号、契约号与行为条款）并在实现提交前通过 [AGENTS.md](../../AGENTS.md) 第 15 条**独立只读文档审计**：
+契约变化（`0.99.0 / contract 72 / versionCode 105` → `0.100.0 / contract 73 / versionCode 106`），实施阶段须同步更新以下全部正式文档（含版本号、契约号与行为条款）并在实现提交前通过 [AGENTS.md](../../../AGENTS.md) 第 15 条**独立只读文档审计**：
 
 | 文档 | 须更新位置与内容 |
 |---|---|
-| [docs/interface.md](../../docs/interface.md#L11) | L11、L28、L644、L660、L1137 同步 `0.100.0` / 契约 `73`；L100–119 增列 `scroll_rebind`、更新 `container_rebind`（`resource-id`/N3/M3/T1/`L2`/`bubble_ancestor`/`coextensive_child`）与 `text_rebind` A2 规则，**同步修订 L115**（明确主重验对普通 `tap`/`long_press` 自身文案严格比对，零派发重锚按 N3 骨架锚点放宽）；L532–560 更新 E3 `subtreeSkeletonMatch`、`scroll_rebind` 与 `candidates` 重定位排序/过滤说明 |
-| [docs/integration.md](../../docs/integration.md#L43) | L43、L176、L184、L494 同步契约 `73`；**L262–266** 同步 `scroll_rebind` 并修订 L264 既有“普通 `tap`/`long_press` 自身文案仍严格”措辞以对齐 N3 重锚语义 |
-| [docs/mcp.md](../../docs/mcp.md#L12) | L12 同步契约 `73`；L177、L267–270 补充 `auto_recovery` 的 `scroll_rebind` 策略枚举与示例 |
-| [docs/architecture.md](../../docs/architecture.md#L40) | L40（Mermaid 图中 `Contract 72` → `Contract 73`）与 L410 同步 `0.100.0` / 契约 `73` / versionCode `106` |
-| [docs/runbook.md](../../docs/runbook.md#L58) | L58、L60、L141 同步 `0.100.0` / 契约 `"73"` 与拒绝候选利用说明 |
-| [docs/control-protocol.md](../../docs/control-protocol.md#L5) | L5、L26、L38、L40、L63、L93、L210、L216 同步 `0.100.0` 与 `"73"` |
-| [docs/release.md](../../docs/release.md#L34) | L34–36、L42 同步 `0.100.0` / `73` / `106` 及契约 73 变更说明 |
-| [docs/benchmark.md](../../docs/benchmark.md#L5)、[docs/client.md](../../docs/client.md#L23)、[docs/maintenance-evidence.md](../../docs/maintenance-evidence.md#L4)、[docs/quickstart.md](../../docs/quickstart.md#L140) | 同步 `0.100.0` 与契约 `73`（含 `maintenance-evidence.md` L4、L29） |
+| [docs/interface.md](../../../docs/interface.md#L11) | L11、L28、L644、L660、L1137 同步 `0.100.0` / 契约 `73`；L100–119 增列 `scroll_rebind`、更新 `container_rebind`（`resource-id`/N3/M3/T1/`L2`/`bubble_ancestor`/`coextensive_child`）与 `text_rebind` A2 规则，**同步修订 L115**（明确主重验对普通 `tap`/`long_press` 自身文案严格比对，零派发重锚按 N3 骨架锚点放宽）；L532–560 更新 E3 `subtreeSkeletonMatch`、`scroll_rebind` 与 `candidates` 重定位排序/过滤说明 |
+| [docs/integration.md](../../../docs/integration.md#L43) | L43、L176、L184、L494 同步契约 `73`；**L262–266** 同步 `scroll_rebind` 并修订 L264 既有“普通 `tap`/`long_press` 自身文案仍严格”措辞以对齐 N3 重锚语义 |
+| [docs/mcp.md](../../../docs/mcp.md#L12) | L12 同步契约 `73`；L177、L267–270 补充 `auto_recovery` 的 `scroll_rebind` 策略枚举与示例 |
+| [docs/architecture.md](../../../docs/architecture.md#L40) | L40（Mermaid 图中 `Contract 72` → `Contract 73`）与 L410 同步 `0.100.0` / 契约 `73` / versionCode `106` |
+| [docs/runbook.md](../../../docs/runbook.md#L58) | L58、L60、L141 同步 `0.100.0` / 契约 `"73"` 与拒绝候选利用说明 |
+| [docs/control-protocol.md](../../../docs/control-protocol.md#L5) | L5、L26、L38、L40、L63、L93、L210、L216 同步 `0.100.0` 与 `"73"` |
+| [docs/release.md](../../../docs/release.md#L34) | L34–36、L42 同步 `0.100.0` / `73` / `106` 及契约 73 变更说明 |
+| [docs/benchmark.md](../../../docs/benchmark.md#L5)、[docs/client.md](../../../docs/client.md#L23)、[docs/maintenance-evidence.md](../../../docs/maintenance-evidence.md#L4)、[docs/quickstart.md](../../../docs/quickstart.md#L140) | 同步 `0.100.0` 与契约 `73`（含 `maintenance-evidence.md` L4、L29） |
 
 ---
 
@@ -424,7 +425,7 @@ Act 已认领唯一 O (ready -> claimed(P))，进入 phase=revalidate：
 
 ## 8. 验证计划
 
-按 [AGENTS.md](../../AGENTS.md) 第 24 条，全部全量 Go 测试（`scripts/test-nonengine.ps1` 与 `scripts/test-engine.ps1`）、发布构建、实机部署与验证均由**主代理亲自执行与判定**。
+按 [AGENTS.md](../../../AGENTS.md) 第 24 条，全部全量 Go 测试（`scripts/test-nonengine.ps1` 与 `scripts/test-engine.ps1`）、发布构建、实机部署与验证均由**主代理亲自执行与判定**。
 
 ### 8.1 单元测试（含先红复现、反向对照与受影响旧用例完整同步清单）
 
@@ -442,18 +443,18 @@ Act 已认领唯一 O (ready -> claimed(P))，进入 phase=revalidate：
 
 #### 受新契约影响须显式同步的既有单测完整清单
 
-1. [internal/engine/act_rebind_test.go:24,26](../../internal/engine/act_rebind_test.go#L24)：`"bubble ancestor"` 与 `"delegate"` 改为允许尝试，保留 `"colocated"` 与 `"text delegate"` 拒绝；
-2. [internal/engine/act_rebind_test.go:301](../../internal/engine/act_rebind_test.go#L301)：`"contains a digit"`（`"Search archive ２"`）更新为 N3 成功用例，并补 `"only numeric description"` 负例；
-3. [internal/engine/act_rebind_test.go:330-364,389-393](../../internal/engine/act_rebind_test.go#L330-L364)：`"unique editable value alone"`、`"repeated editable value alone"` 与 `"only numeric and whitespace"` 复用 `actRebindTestCards()` 时同步清空 `Nodes[2].Text`（原 `"3赞"/"4赞"`），继续纯粹验证可编辑草稿值隔离与纯数字拒绝；
-4. [internal/engine/act_rebind_test.go:427](../../internal/engine/act_rebind_test.go#L427)：`"overlap below two thirds"` 更新为 M3 成功用例，保留 `"unrelated own label"` 负例；
-5. [internal/engine/ref_overlap_test.go:332-334](../../internal/engine/ref_overlap_test.go#L332-L334)：`TestTapOverlapIdentity` 更新为断言静态 `L2` 允许重锚（守 `enclosingSigs`）、静态 `L3` 仍禁止重锚；
-6. [internal/engine/act_text_revalidation_relaxation_test.go:174-199](../../internal/engine/act_text_revalidation_relaxation_test.go#L174-L199)：`TestActTapAndLongPressKeepStrictOwnTextComparison` 中 `"Refresh (2)"→"Refresh (3)"`（带唯一 `ResourceID="refresh"`）在主重验保持严格的同时会被 N3 / 唯一 `ResourceID` 重锚恢复；同步拆分为验证主重验严格性（如业务词变化 `"Refresh"→"Cancel"` 仍拒）与验证 N3 数字计数更新经 `container_rebind` 恢复；
-7. [internal/engine/act_target_proof_test.go:365](../../internal/engine/act_target_proof_test.go#L365)：`TestTier4RejectsMovedTargetBeyondCoverage` 原借 `"Continue 5"` 含数字绕过 `container_rebind`，改为移出 50% 水平重叠（或纯数字标签）以继续隔离验证 Tier 4 的 80% 覆盖门禁（注：[act_target_proof_test.go:278](../../internal/engine/act_target_proof_test.go#L278) 因 T1 无字分支要求非空 `ResourceID` 而自然保持通过，无需修改）；
-8. [internal/engine/act_revalidation_proposal_tier_test.go:137](../../internal/engine/act_revalidation_proposal_tier_test.go#L137)：`"no_digit_free_anchor"` 随 N3 翻转为 `true`，保留 `"numeric_replacement"` / `"business_word_change"` / `"different_list_card"` 为 `false`；
-9. [internal/engine/act_proposal_point_reasons_test.go:448](../../internal/engine/act_proposal_point_reasons_test.go#L448)：`child_changed` 放开 `bubble_ancestor` 重锚后，断言 `recovery_attempted` 为 `["container_rebind", "transient_retry"]`；
-10. [internal/engine/act_recovery_integration_test.go:441-498,632-656](../../internal/engine/act_recovery_integration_test.go#L441-L498)：`TestActRecoveryRejectedScrollFiltersCoveredCandidates`（仅 `mode="missing"` 子用例；`mode="matched"` 因 `scroll_scope_changed` 不进 `scroll_rebind` 而原样保持通过）与 `"missing scroll has page candidate outside the old bounds"` 改为 2 个清晰容器以继续验证拒绝候选的遮罩过滤与 `page_scroll` 交付，并同步 L651 的 `recovery_attempted` 为 `["scroll_rebind", "transient_retry"]`。
+1. [internal/engine/act_rebind_test.go:24,26](../../../internal/engine/act_rebind_test.go#L24)：`"bubble ancestor"` 与 `"delegate"` 改为允许尝试，保留 `"colocated"` 与 `"text delegate"` 拒绝；
+2. [internal/engine/act_rebind_test.go:301](../../../internal/engine/act_rebind_test.go#L301)：`"contains a digit"`（`"Search archive ２"`）更新为 N3 成功用例，并补 `"only numeric description"` 负例；
+3. [internal/engine/act_rebind_test.go:330-364,389-393](../../../internal/engine/act_rebind_test.go#L330-L364)：`"unique editable value alone"`、`"repeated editable value alone"` 与 `"only numeric and whitespace"` 复用 `actRebindTestCards()` 时同步清空 `Nodes[2].Text`（原 `"3赞"/"4赞"`），继续纯粹验证可编辑草稿值隔离与纯数字拒绝；
+4. [internal/engine/act_rebind_test.go:427](../../../internal/engine/act_rebind_test.go#L427)：`"overlap below two thirds"` 更新为 M3 成功用例，保留 `"unrelated own label"` 负例；
+5. [internal/engine/ref_overlap_test.go:332-334](../../../internal/engine/ref_overlap_test.go#L332-L334)：`TestTapOverlapIdentity` 更新为断言静态 `L2` 允许重锚（守 `enclosingSigs`）、静态 `L3` 仍禁止重锚；
+6. [internal/engine/act_text_revalidation_relaxation_test.go:174-199](../../../internal/engine/act_text_revalidation_relaxation_test.go#L174-L199)：`TestActTapAndLongPressKeepStrictOwnTextComparison` 中 `"Refresh (2)"→"Refresh (3)"`（带唯一 `ResourceID="refresh"`）在主重验保持严格的同时会被 N3 / 唯一 `ResourceID` 重锚恢复；同步拆分为验证主重验严格性（如业务词变化 `"Refresh"→"Cancel"` 仍拒）与验证 N3 数字计数更新经 `container_rebind` 恢复；
+7. [internal/engine/act_target_proof_test.go:365](../../../internal/engine/act_target_proof_test.go#L365)：`TestTier4RejectsMovedTargetBeyondCoverage` 原借 `"Continue 5"` 含数字绕过 `container_rebind`，改为移出 50% 水平重叠（或纯数字标签）以继续隔离验证 Tier 4 的 80% 覆盖门禁（注：[act_target_proof_test.go:278](../../../internal/engine/act_target_proof_test.go#L278) 因 T1 无字分支要求非空 `ResourceID` 而自然保持通过，无需修改）；
+8. [internal/engine/act_revalidation_proposal_tier_test.go:137](../../../internal/engine/act_revalidation_proposal_tier_test.go#L137)：`"no_digit_free_anchor"` 随 N3 翻转为 `true`，保留 `"numeric_replacement"` / `"business_word_change"` / `"different_list_card"` 为 `false`；
+9. [internal/engine/act_proposal_point_reasons_test.go:448](../../../internal/engine/act_proposal_point_reasons_test.go#L448)：`child_changed` 放开 `bubble_ancestor` 重锚后，断言 `recovery_attempted` 为 `["container_rebind", "transient_retry"]`；
+10. [internal/engine/act_recovery_integration_test.go:441-498,632-656](../../../internal/engine/act_recovery_integration_test.go#L441-L498)：`TestActRecoveryRejectedScrollFiltersCoveredCandidates`（仅 `mode="missing"` 子用例；`mode="matched"` 因 `scroll_scope_changed` 不进 `scroll_rebind` 而原样保持通过）与 `"missing scroll has page candidate outside the old bounds"` 改为 2 个清晰容器以继续验证拒绝候选的遮罩过滤与 `page_scroll` 交付，并同步 L651 的 `recovery_attempted` 为 `["scroll_rebind", "transient_retry"]`。
 
-### 8.2 实机/系统级（按 [AGENTS.md](../../AGENTS.md) 第 19 条默认发布交付范围）
+### 8.2 实机/系统级（按 [AGENTS.md](../../../AGENTS.md) 第 19 条默认发布交付范围）
 
 由主代理亲自执行（无真机或设备离线时如实记录未执行并停步回报）：
 
@@ -463,7 +464,7 @@ Act 已认领唯一 O (ready -> claimed(P))，进入 phase=revalidate：
    - `scripts/test-nonengine.ps1` 与 `scripts/test-engine.ps1` 全量通过；
    - 独立只读文档审计 subagent 对所有变更 `docs/` 给出 CLEAN 结论；
    - 提交实现代码后，在干净工作树执行 `scripts/build-release.ps1`、`scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 与 `scripts/build-host-tools.ps1`、`scripts/build-host-tools.ps1 -VerifyOnly`。
-2. **手机单 APK 覆盖安装**：经核验清单后，对已连接测试机（核对设备与转发归属，按 [AGENTS.md](../../AGENTS.md) 第 26 条读取对应用户级环境变量令牌，不回显不入库）同签名覆盖安装 `build/release/` 控制 APK（含手机 HTTP MCP，保留 App 私有数据），打开控制 App 验证 `/health` 返回 `0.100.0` / `contract_version="73"`。
+2. **手机单 APK 覆盖安装**：经核验清单后，对已连接测试机（核对设备与转发归属，按 [AGENTS.md](../../../AGENTS.md) 第 26 条读取对应用户级环境变量令牌，不回显不入库）同签名覆盖安装 `build/release/` 控制 APK（含手机 HTTP MCP，保留 App 私有数据），打开控制 App 验证 `/health` 返回 `0.100.0` / `contract_version="73"`。
 3. **变更所涉最小实机闭环**：
    - 在动态刷新页面（如设置 WLAN 列表或含动态列表的应用）验证点击/滚动重校验闭环，实测目标正常执行或 `auto_recovery` 生效；
    - 构造至少 1 次真实 `409 target_changed`（如浮层消失或页面变化），实测返回新 `O` 与 `error.details.candidates` 无巨型半屏/全屏无关卡片占位，且 `status(P)` 不含 `candidates`；
@@ -500,12 +501,12 @@ Act 已认领唯一 O (ready -> claimed(P))，进入 phase=revalidate：
 ## 10. 实施顺序
 
 1. **缺陷先红用例**：先在 `internal/engine` 编写缺陷 A2（同节点 `Text == Description` / 同子树重复计次）与缺陷 B1（`readable` 死代码）复现测试并运行确认**先红**。
-2. **版本与协议基础**：更新 [release/versions.json](../../release/versions.json) 并运行 `scripts/generate-version.ps1`；扩展 `protocol.AutoRecoveryScrollRebind`、`ValidAutoRecovery` 及协议单测。
+2. **版本与协议基础**：更新 [release/versions.json](../../../release/versions.json) 并运行 `scripts/generate-version.ps1`；扩展 `protocol.AutoRecoveryScrollRebind`、`ValidAutoRecovery` 及协议单测。
 3. **引擎核心实现**：
-   - 3a. 升级 [act_revalidation_policy.go](../../internal/engine/act_revalidation_policy.go) Unicode 数字/空白归一化与 N3 `subtreeSkeletonMatch`；
-   - 3b. 重构 [act_rebind.go](../../internal/engine/act_rebind.go)（同子树去重、4 阶锚点与 `repeatedExact` 防绕过、N3、M3、T1、`L2` + `scope.accept` 叠加 `tier4Proven`、`bubble_ancestor`、`coextensive_child`、`text_rebind` A2）与 [act_recovery.go](../../internal/engine/act_recovery.go)；
-   - 3c. 新增 `internal/engine/scroll_rebind.go`（S3，含 `delegated=true` 实体遮罩硬掩码与同视口嵌套壳归约）并接入 [act.go](../../internal/engine/act.go) 主循环；
-   - 3d. 重构 [act_rejection_diagnostics.go](../../internal/engine/act_rejection_diagnostics.go)（修复 `readable` 死代码、前景窗口/自身优先语义/IoU/距离排序与 4 组分层巨型容器过滤）。
+   - 3a. 升级 [act_revalidation_policy.go](../../../internal/engine/act_revalidation_policy.go) Unicode 数字/空白归一化与 N3 `subtreeSkeletonMatch`；
+   - 3b. 重构 [act_rebind.go](../../../internal/engine/act_rebind.go)（同子树去重、4 阶锚点与 `repeatedExact` 防绕过、N3、M3、T1、`L2` + `scope.accept` 叠加 `tier4Proven`、`bubble_ancestor`、`coextensive_child`、`text_rebind` A2）与 [act_recovery.go](../../../internal/engine/act_recovery.go)；
+   - 3c. 新增 `internal/engine/scroll_rebind.go`（S3，含 `delegated=true` 实体遮罩硬掩码与同视口嵌套壳归约）并接入 [act.go](../../../internal/engine/act.go) 主循环；
+   - 3d. 重构 [act_rejection_diagnostics.go](../../../internal/engine/act_rejection_diagnostics.go)（修复 `readable` 死代码、前景窗口/自身优先语义/IoU/距离排序与 4 组分层巨型容器过滤）。
 4. **客户端、MCP 与主机探针适配**（与步骤 3d 可并行）：同步 `internal/client`、`internal/mcp` 与 `scripts/mcp-probe` 的 `"scroll_rebind"` 支持及清单/语义测试。
 5. **单元测试与反向对照**：验证步骤 1 缺陷用例由红转绿，补齐 §8.1 全部新增/反向对照用例并同步 10 处受影响既有单测。
 6. **文档同步与独立只读审计**：按 §6.5 更新全部受影响 `docs/`，提交前交独立只读审计 subagent 取得 CLEAN 结论。
@@ -515,19 +516,45 @@ Act 已认领唯一 O (ready -> claimed(P))，进入 phase=revalidate：
 
 ---
 
-## 11. 实现结果（归档时补写）
+## 11. 实现结果
 
-实现提交：`<hash>`。实现与验证记录：`../../verification/act-dynamic-revalidation-rebind-and-candidates.md`
+实现提交 `68fc012d5a7d356661e92c2688731030a18537cf`。发布源码版本 `0.100.0 / 73 / 106`，实现提交上的发布清单与主机工具清单均指向该提交。覆盖安装与只读实机核验、测试与审查记录见[验证记录](../../verification/act-dynamic-revalidation-rebind-and-candidates.md)。
 
 ### 11.1 已落地
 
 | 提案条目 | 落点 |
-|---|---|
+| --- | --- |
+| 版本源升级与 `scroll_rebind` 第四策略（契约 72→73） | [release/versions.json](../../../release/versions.json)（`0.100.0`/`73`/`106`）及生成文件（[version_generated.go](../../../internal/protocol/version_generated.go)、`GeneratedVersion.java`、`strings_version.xml`、`AndroidManifest.xml`）；[responses.go](../../../internal/protocol/responses.go) 的 `AutoRecoveryScrollRebind` 与 `ValidAutoRecovery`；[result_text.go](../../../internal/mcp/result_text.go) 的 `renderAutoRecoveryV4`；[result.go](../../../scripts/mcp-probe/result.go)；`client`/`mcp`/`mcp-probe` 对应单测与 fixture（`act_auto_recovery_scroll_rebind`） |
+| A2 同子树去重、子树/全树计次与 `repeatedExact` | [act_rebind.go](../../../internal/engine/act_rebind.go) 的 `actRebindNodeTexts`（非可编辑 `Text==Description` 去重、可编辑值仅 `includeEditorValues=true` 计入全树）、`actRebindCensus`（`subtreeCounts`/`totalExactCounts`/`topIdentityNode`）、`actRebindRepeatedExact` |
+| 4 阶锚点阶梯、`pendingAmbiguous` 与 2a/2b | [act_rebind.go](../../../internal/engine/act_rebind.go) 的 `newActRebindLadder`、`actRebindLadder.run`、`pickStage`、`reduceCoext`、`comboCounts`（2b 的 `t` 限定 `oldSubExact`）与 2a 反空白守卫 `actRebindSubtreeHasReadable` |
+| N3 数字 token、骨架折叠与 E3 放宽 | [act_revalidation_policy.go](../../../internal/engine/act_revalidation_policy.go) 的 `isDynamicNumericToken`、`numericSkeleton`、`subtreeSkeletonMatch`；[act_rebind.go](../../../internal/engine/act_rebind.go) 的 `skelAnchors` 与 `actRebindTextTarget` 阶 3 |
+| M3 移除 2/3 骨架门槛并保留自身文本/几何/TapProof 门禁 | [act_rebind.go](../../../internal/engine/act_rebind.go) 的 `actRebindLadder.buildPool`、`sharesReadableOrSkeleton`、`actRebindGeometry`、`actRebindNonFullScreen`；`tap` 不符置 `ProofChanged` 返 `capability_changed` |
+| T1 父卡片作用域模板按钮重锚 | [act_rebind.go](../../../internal/engine/act_rebind.go) 的 `findTemplateCardOrig`、`runTemplateButton`、`templateControlMatches`、`relXWithin`、`templateTargetGate` 与常量 `maxTemplateCardDepth`/`templateCardMaxScreenPercent`/`templateCardMaxRelXDelta` |
+| 静态 `L2` 准入与 `scope.accept` 叠 `tier4Proven` | [act_recovery.go](../../../internal/engine/act_recovery.go) 的 `canRebindActTarget`（`relaxLevel <= L2`）；[act_rebind.go](../../../internal/engine/act_rebind.go) 的 `proveActRebindDirect`、`withActRebindTier4Accept`、`bindTouch(freshView, req.OrigPlan.directRef)` 与 `revalidateRelaxation` |
+| `bubble_ancestor` 与 `coextensive_child` 受控重锚 | [act_recovery.go](../../../internal/engine/act_recovery.go) 的 `canRebindActTarget`；[act_rebind.go](../../../internal/engine/act_rebind.go) 的 `actRebindAdmission`、`proveBubbleRebind`、`proveCoextensiveRebind`（委托下钻与拆壳两路） |
+| `text_rebind` A2 接入 N3 并保留草稿/密码隔离 | [act_rebind.go](../../../internal/engine/act_rebind.go) 的 `actRebindTextTarget`（A1 不变，A2 阶 1 精确 → `!repeatedExact` 时阶 3 骨架） |
+| S3 `scroll_rebind` 与 `Act` 主循环接入 | 新增 [scroll_rebind.go](../../../internal/engine/scroll_rebind.go)（`canRebindScrollTarget`、`rebindScrollTarget`、`planScrollRebind`、`validateScrollRebindWindows`）；[ref_overlap_scroll.go](../../../internal/engine/ref_overlap_scroll.go) 的 `prepareScrollScopeWithOverlay`；[act.go](../../../internal/engine/act.go) Attempt 1 与 Attempt 2 后循环分支与 `auto_recovery` 锁内提交 |
+| Part B 非 `scroll` 拒绝候选语义重定位与 4 组过滤 | [act_rejection_diagnostics.go](../../../internal/engine/act_rejection_diagnostics.go) 的 `candidateHasReadableIdentity`、`buildActRejectionOriginalProfile`、`rectCandidateSemanticScore`、`newRectForegroundClassifier`/`inForeground`、`collectRectRejectionGroups`、`buildRectRejectionCandidates`；`scroll` 拆分为 `collectScrollRectRejectionCandidates`/`buildScrollRectRejectionCandidates` 保持原逻辑 |
+| 新增测试族与 §8.1 既有测试同步 | 新增 [act_rebind_dynamic_test.go](../../../internal/engine/act_rebind_dynamic_test.go)、[scroll_rebind_test.go](../../../internal/engine/scroll_rebind_test.go)、[act_rejection_dynamic_test.go](../../../internal/engine/act_rejection_dynamic_test.go)；同步 `act_rebind_test.go`、`ref_overlap_test.go`、`act_revalidation_proposal_tier_test.go`、`act_proposal_point_reasons_test.go`、`act_target_proof_test.go`、`act_text_revalidation_relaxation_test.go`、`act_recovery_integration_test.go`、`action_contract_test.go` 等 |
+| 正式文档同步 | `docs/` 下 `architecture.md`、`benchmark.md`、`client.md`、`control-protocol.md`、`integration.md`、`interface.md`、`maintenance-evidence.md`、`mcp.md`、`quickstart.md`、`release.md`、`runbook.md` 共 11 份 |
 
 ### 11.2 与提案不同或未执行
 
 | 项 | 结论与理由 |
-|---|---|
+| --- | --- |
+| `act_rebind_test.go:374` 夹具同步（提案 §8.1(3) 漏列） | `fresh editor value cannot carry a static container anchor` 复用 `actRebindTestCards()`，旧侧残留 `"3赞"→"4赞"` 的唯一 N3 骨架 `"#赞"` 会在阶 3 合法重锚而掩盖被测的草稿隔离断言；与 §8.1(3) 同理由在该用例 mutate 中一并清空 `old.Nodes[2].Text, fresh.Nodes[2].Text`。仅隔离测试夹具，不改判据与契约 |
+| `TestTier4RejectsMovedTargetBeyondCoverage` 写法选择 | 采用 §8.1(7) 明确允许的替代写法：标签改纯数字 `"5"`、保留原几何 `{460,400,1060,600}`。主重验仍为 `lineage_changed`，且重锚无身份锚点拒绝；若采用右移按钮写法会改变主重验归因为 `target_missing` |
+| `TestActBubbleFreshFrameRequiresChildAndAncestor/nearest_ancestor_changed`（提案 §8.1 漏列） | 提案 §4.3(3) 与 §8.1 第②条明确 `bubble_ancestor` 经子锚点定位后重锚到**新最近交互祖先** `nearestInteractiveAncestor(freshView, C_fresh)` 并执行祖先点击。该用例新帧插入同 `TapProof`、面积比 0.70 的新交互父容器 `wrapper` 包裹原子 `"post"`，子身份/`TapProof` 不变，按新语义 `container_rebind` 重锚成功并派发 1 次；旧期望 `target_changed/not_executed` 与 §4.3(3) 冲突，已同步为 `executed` + `auto_recovery{strategy=container_rebind, 双 ref 非空, attempts>=1}` 且恰好 1 次派发。同测试其余 9 个反向子用例保持 `target_changed/not_executed` 与零派发不变 |
+| 非 `scroll` 兜底扫描次数 | 按 §4.5(3) 采用单次全页扫描 + 4 组内回退，未保留非 `scroll` 第二次空 `region` 调用；`scroll` 路径两次调用与面积降序完整保留 |
+| `TestBothModeAutoRecoveryComparison` shape 补全 | [probe_test.go](../../../scripts/mcp-probe/probe_test.go) 原 `shapes` 漏列 `autoRecoveryContainerRebind`，本次补入并同步注释，使两模式 `auto_recovery` 对比覆盖全部策略形状 |
+| 实现审查后两处边界精化（§4.2 极小卡片归约与 §4.3(1) `Attempted`） | ① `hasAttemptableAnchor` 取 `len(oldIdentityNonDyn)>0 \|\| oldHasRes`：`templateControlMatches` 对“无非动态身份文本且无 `ResourceID`”的目标恒为 false，即使存在合法锚点父卡片也永不可能命中 T1，故不置 `Attempted=true`，避免虚报 `container_rebind` 到 `recovery_attempted`。② 极小卡片归约前过滤为含 `templateTargetGate` 严格公开后代的容器节点：保留消除外围透明包装壳伪歧义的原意，防止面积比落在 `[0.25,4]` 内且承载卡片锚点的内部大标题节点被选作卡片根而漏掉兄弟按钮。另按审查采纳项补 64 步 `stopped()` 检查、census `subtreeCounts` 缓存复用、`prepareScrollScopeWithOverlay` 复用 `overlayCtx`、Part B `oversized` 祖先集合标记（语义不变，满足 §6.4/§7.3 成本与 STOP 约束） |
+| 子代理模型与实现审查流程调整 | 用户先后指定子代理仅用 `deepseek-zenmux`（实现审查由 `deepseek-qoder` 改为 `deepseek-zenmux`、文档任务亦交给 `deepseek-zenmux`，全程子代理实际均使用 `deepseek-zenmux`）。独立只读实现审查返回 `IMPLEMENTATION_REVIEW_ISSUES`（0 阻断、1 重要、4 次要、3 建议），主代理核实后 8 条全部采纳修正并补定向回归测试。按用户明确指示（“不用向子代理说明了，也不用复审了”）未向审查者逐条回执、未做实现复审；按第 22 条在本表、实现提交 `68fc012` 提交说明与验证记录三处完整留痕 |
+| 正式文档审计门禁（AGENTS.md 第 15 条） | **未执行**：11 份 `docs/` 已完成现行契约同步与作者自查，独立只读文档审计 subagent 按用户明确指示“文档审核环节略过。”豁免未跑，已在实现提交说明与本表/验证记录注明 |
+| 最小实机闭环与线上独立探针会话（AGENTS.md 第 19 条第 2 项及探针线上运行） | **未执行**：按用户明确指示“后续的实机闭环也略过。”，依第 19 条“用户可明确调整当次交付范围”仅保留非场景化交付核验——发布清单与主机清单核验、Redmi 单 APK 同签名覆盖安装（保留 `firstInstallTime` 与私有数据，已装 APK SHA-256 与清单一致）、`/health` 返回 `0.100.0`/`73`、只读 `status` 在契约 `73` 返回 200 且契约 `72` 返回 `409 contract_mismatch`、MCP 转发端口 TCP 可达，以及 Windows `build/mcp-probe.exe` 磁盘替换与 `host-tools-manifest.json` 核验。未构造动态页面点击/滚动恢复场景、未构造线上 `409` 候选场景、未运行线上探针 `smoke` 会话；动态重锚与候选行为结论来自单测与定向测试，不写成实机已验证 |
+| 外部 Agent MCP 配置与重连切换（AGENTS.md 第 19 条） | **未执行**（按规则 19 默认归用户处理）：依赖方宿主的 MCP 配置更新与重连由用户自行处理，不计入本次交付前提 |
+| 修正后引擎全量脚本复测（AGENTS.md 第 24 条收敛后集中执行） | **部分执行**：主代理集中执行一次两份全量脚本——`scripts/test-nonengine.ps1` 通过（20 个非引擎包全部 ok）；`scripts/test-engine.ps1` 首次运行 16 组共 1,222 个顶层用例中 15 组通过，仅 G1b 的 `TestActBubbleFreshFrameRequiresChildAndAncestor/nearest_ancestor_changed` 因上述提案漏列的旧期望失败。同步该用例后按用户明确指示“后续就只做定向修复测试了，不要做全套。”未再重跑全量脚本；定向 bubble 测试族 16 个顶层用例全部通过（23.018s）。因此最终代码的全量引擎脚本整体通过未做复测，不写成全量通过结论 |
+| 推送 `master`、打 `v0.100.0` 标签与发布 GitHub Release | **未执行**：按用户明确指示“推送 master 与轻量标签 v0.100.0，按 v0.99.0 样式发布 GitHub Release也不用做了。”，实现提交与归档提交均只保留在本地 `master`，未 push、未建标签、未创建 Release |
+| 真模型 `eval` A/B 对照 | **未执行**：按既定范围只执行 `eval` 离线测试（85 项通过），真模型 A/B 不属于本次交付范围 |
 
 ---
 
