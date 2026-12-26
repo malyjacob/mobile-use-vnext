@@ -170,6 +170,8 @@ func TestFreezeTextPartialSingleSourceFacts(t *testing.T) {
 		if op.Error == nil || op.Error.Code != protocol.CodeTextSubmitNotExecuted {
 			t.Fatalf("frozen error = %+v, want text_submit_not_executed", op.Error)
 		}
+		requireControlledMessage(t, op.Error.Message, slimMsgTextSubmitNotExecuted,
+			"PfreezeDeadline", "PRIVACY_CANARY")
 		requireFrozenSubmitDetails(t, op.Error, "submit", "deadline_exceeded", "not_attempted")
 	})
 
@@ -206,6 +208,14 @@ func TestFreezeTextPartialSingleSourceFacts(t *testing.T) {
 				}
 				if op.Error == nil || op.Error.Code != wantCode {
 					t.Fatalf("frozen error = %+v, want %s", op.Error, wantCode)
+				}
+				if revoked {
+					requireControlledMessage(t, op.Error.Message, "原工作已撤销")
+				} else {
+					// The proposal places the budget-freeze construction under
+					// §4.3 #7 even when the preserved timely stage is verify.
+					requireControlledMessage(t, op.Error.Message, slimMsgTextSubmitNotExecuted,
+						"PfreezeVerify"+name, "PRIVACY_CANARY")
 				}
 				requireFrozenSubmitDetails(t, op.Error, "verify", wantReason, "not_attempted")
 			})
@@ -642,6 +652,8 @@ func TestActTextPartialLiveDeadlineReportsSubmitNotExecuted(t *testing.T) {
 	details := textDetailsOf(t, result)
 	requireTextDetail(t, details, "stage", "submit")
 	requireTextDetail(t, details, "reason", "deadline_exceeded")
+	requireControlledMessage(t, result.Error.Message, slimMsgTextSubmitNotExecuted,
+		"hello", "different", "PtextPartialDeadline", "agent")
 	if result.Observation != nil {
 		t.Fatalf("work-deadline partial published an observation: %+v", result.Observation)
 	}

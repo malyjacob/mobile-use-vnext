@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"sort"
+	"strings"
 
 	"github.com/malyjacob/mobile-use-vnext/internal/device"
 	"github.com/malyjacob/mobile-use-vnext/internal/eventlog"
@@ -76,7 +77,12 @@ type candidateEntry struct {
 	relation string
 }
 
+const targetChangedSuffix = "；若已返回新 O 请先读新页，否则 observe 刷新后重新定位"
+
 func targetChangedError(reason, message string) *protocol.APIError {
+	if !strings.HasSuffix(message, targetChangedSuffix) {
+		message += targetChangedSuffix
+	}
 	apiErr := protocol.NewError(409, protocol.CodeTargetChanged, message)
 	if reason != "" {
 		apiErr.WithDetail("reason", reason)

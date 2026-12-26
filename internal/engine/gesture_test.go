@@ -260,6 +260,9 @@ func TestGestureNormalRejectedWhenOnlySmallFits(t *testing.T) {
 	if reason, _ := result.Error.Details["reason"].(string); reason != "insufficient_travel" {
 		t.Fatalf("reason = %q, want insufficient_travel (%+v)", reason, result.Error)
 	}
+	requireControlledMessage(t, result.Error.Message,
+		"目标窗口内没有可证明的安全手势轨迹"+slimSuffixNoSafeCandidate,
+		"com.example", "PRIVACY_CANARY")
 	if len(gestureCalls(h)) != 0 {
 		t.Fatalf("a static rejection dispatched a gesture")
 	}

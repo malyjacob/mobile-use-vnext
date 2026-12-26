@@ -2033,14 +2033,18 @@ func TestInstructionsCheck(t *testing.T) {
 		t.Fatal("legacy tree guidance")
 	}
 	for _, required := range []string{
+		"read it first, even on error",
 		"start({})",
 		"n<ref>",
 		"!tap", "!text", "!swipe",
-		"updates", "children", "refs", "rest -", "end tree",
-		"matched_base", "visual_change", "Never repeat an action based only on these signals",
-		"text state=running", "structured operation_state=running", "phase=queued",
-		"target_changed", "stale_screen", "foreground_changed", "locate the target again",
-		"queue_full", "text_focus_conflict", "text_readback_mismatch", "text_readback_unavailable", "focus_unconfirmed", "outcome=partial", "recovery omitted",
+		"updates", "children", "refs", "rest` keeps unlisted original children", "end tree", "end result",
+		"matched_base", "tree_change", "visual_change", "never justify repeating an action",
+		"error.message", "`note` lines",
+		"bounded FIFO (6 items, 45s)",
+		"auto_submit=true", "never submit again after automatic success",
+		"status(P)", "`partial`/`uncertain`", "Never repeat an `executed` action",
+		"`unknown` != `false`", "`unique` counts targets before state", "`stable=true` cannot prove readiness",
+		"scale JPEG", "without rotating", "crop=[l,t,r,b]",
 		"recovery entry=... ref=...",
 	} {
 		if !strings.Contains(source, required) {

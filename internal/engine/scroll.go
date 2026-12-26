@@ -964,9 +964,9 @@ func newScrollUnsupportedError(reason, scope, scopeRef, ancestorRef string,
 }
 
 func newScrollNoSafeTrajectoryError(reason, scopeRef string) *protocol.APIError {
-	message := "滚动容器没有可用的手势起点"
+	message := "滚动容器没有可用的手势起点" + noSafeCandidateSuffix
 	if reason == staticReasonInsufficientTravel {
-		message = "滚动容器内没有可在屏幕内完成最小行程的起点"
+		message = "滚动容器内没有可在屏幕内完成最小行程的起点" + noSafeCandidateSuffix
 	}
 	err := protocol.NewError(422, protocol.CodeNoSafeTrajectory, message).WithDetail("reason", reason)
 	if scopeRef == "" {

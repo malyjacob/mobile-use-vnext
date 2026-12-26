@@ -660,14 +660,14 @@ func (e *Engine) textSubmitDisplayCurrent(work *workState, display device.Displa
 // confirmed write stays executed; only the submission is not_executed.
 func (e *Engine) textSubmitError(op *operationState, reason string, count *int) *protocol.APIError {
 	return e.textError(op, 409, protocol.CodeTextSubmitNotExecuted,
-		"文字已写入，但提交未执行", textStageSubmit, reason, OutcomePartial, count)
+		"文字已写入、提交未执行（提交目标或上下文未确认）；若已返回新 O 请先读新页（否则按 recovery 刷新）核对全文与按钮，仅确认未提交且授权仍在时单独补交，勿重写文字", textStageSubmit, reason, OutcomePartial, count)
 }
 
 // textSubmitVerifyError reports the confirmed write whose submission was
 // withheld at the verify boundary (readback mismatch or unavailable).
 func (e *Engine) textSubmitVerifyError(op *operationState, reason string, count *int) *protocol.APIError {
 	return e.textError(op, 409, protocol.CodeTextSubmitNotExecuted,
-		"文字已写入，但提交未执行", textStageVerify, reason, OutcomePartial, count)
+		"文字已写入、提交未执行（读回核验未通过）；若已返回新 O 请先读新页（否则 observe 刷新）核对可见全文与目标，勿删前缀或盲目重写，确认无误且授权仍在后再单独补交", textStageVerify, reason, OutcomePartial, count)
 }
 
 // textSubmitStopped is the STOP-first projection of a confirmed write whose

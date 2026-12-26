@@ -34,27 +34,33 @@ func TestServerInstructionsAreCallerOriented(t *testing.T) {
 	// elsewhere in the guide or the optional Skill cannot fill that gap.
 	sections := strings.Split(instructions, "\n# ")
 	want := [][]string{
-		{"Decide what would finish", "already prove?", "user authorized?", "prove completion", "missing evidence", "no required sequence"},
-		{"Enter or resume", "status({})", "start({})", "can_start=false", "30-minute session", "at least 20 minutes",
-			"blank/black screen (fg=none)", "Claim always", "keepalive", "shorten", "15 minutes",
-			"ready O", "session.origin", "never send explicit null", "Do not reuse an older O", "Never grants input",
-			"Static rejection", "operation.type", "target.action", "Never bypass them", "FIFO (6 items, 45s", "cache miss", "once admitted", "readOnlyHint"},
-		{"Locate the target", "match n2 hit n9", "Omit both ref and target", "ambiguous positions", "standalone wait_for",
-			"Only root and scroll show bounds l,t,r,b", "@ matches", "unknown geometry", "tap_confidence", "declared", "inferred",
-			"Keep full=false by default", "full O named by base", "updates", "rest - n12 n13", "direct refs", "end tree", "end result",
-			"independently", "observe(full=true)", "refs n12", "n11 n14 n20", "empty delta against O1"},
-		{"Choose evidence", "plain act", "wait_for alongside operation", "defaults to 5 seconds", "Standalone wait_for requires",
-			"first match", "may predate the action", "same O", "until=\"unique\"", "until=\"absent\"", "before state", "Unknown differs from false",
-			"trigger=elapsed", "three consecutive", "sparse or stable tree", "act(image=true)", "act(watch={fps,frames})", "wait_for(image=true)", "observe(image=true)",
-			"skip watch", "cannot fill a gap", "image=false by default", "image.crop", "floor(l+", "floor(t+", "Do not rotate", "sheet coordinates"},
-		{"Separate execution", "operation_id and operation_state", "omit outcome=executed", "Warning refs belong to the request O",
-			"wait.trigger", "wait.condition", "trigger=timeout", "condition=met", "without repeating the action", "matched_base", "visual_change"},
-		{"Recover only", "not_executed", "partial", "uncertain", "Never repeat an executed action", "unknown P", "recovery.reference", "placeholders",
-			"target_changed", "stale_screen", "foreground_changed", "stop using", "device_busy", "blocking_operation_id", "It can be absent",
-			"queue_full", "queue_timeout", "phase=queued", "text state=running", "structured operation_state=running",
-			"text_focus_conflict", "text_readback_mismatch", "text_readback_unavailable", "focus_unconfirmed", "suspected_decorated_prefix", "length_changed", "strict=true"},
-		{"Involve the user", "app(handoff, restore_foreground=true)", "proactively send one concise notify", "following the conversation",
-			"owned window", "end_refused_borrowed", "allow_borrowed=true", "all remaining borrowed", "cleanup are independent"},
+		{"Decide from current evidence", "latest result already proves", "what the user authorized", "windows must stay open",
+			"Reuse sufficient evidence directly", "fresh observation", "even on error"},
+		{"Session, mode, and references", "status({})", "start({})", "can_start=true", "30-minute session", "origin `P`",
+			"fg=none", "`owned` vs `borrowed`", "shares the user's screen", "never send explicit `null`",
+			"Never reuse an older `O`", "claimed `O` is consumed even on failure", "static rejection preserves `O`",
+			"never grants input", ">=20 min", "FIFO (6 items, 45s)", "capture once admitted"},
+		{"Read the tree and pick evidence", "fg=package#task", "screen=WxH@display_id",
+			"omitted role implies `text` if quoted first, else `view`", "Only `root` and `scroll` show `bounds`",
+			"`@` inherits nearest bounded ancestor", "`tap_confidence`", "tree v8 delta base=O1",
+			"apply independently to the named full `O`—never stack deltas", "Keep `full=false` unless that full is missing",
+			"`updates` replaces own fields with full-node defaults", "`children <ref>` sets final child order",
+			"`[]` clears", "`refs` reuses nodes", "`rest` keeps unlisted original children",
+			"Check `end tree` and `end result`", "Keep `image=false` by default", "`act(watch={fps,frames})`",
+			"motion starting at action confirmation", "without rotating", "crop=[l,t,r,b]", "full screen when absent"},
+		{"Act, verify, and recover", "Explore with plain `act`", "`wait_for` alongside `operation`",
+			"starts after confirmed execution, default 5s", "may predate the action", "share `target`/`state`",
+			"unique` counts targets before state", "stable=true` cannot prove readiness", "auto_submit=false", "auto_submit=true",
+			"never submit again after automatic success", "omitted on `ok`+`executed` without `state`", "`tree_change`",
+			"`unchanged`/`detail_only`/`matched_base`", "`visual_change` alone never justify repeating an action",
+			"Read `error.message` and `note` lines", "recovery entry=... ref=...", "Never repeat an `executed` action",
+			"partial`/`uncertain`", "unknown `P` cannot rule out dispatch", "Stop input after STOP, revocation, or expiry",
+			"dispatched commands may still take effect"},
+		{"Involve the user and finish safely", "never request credentials", "When the user is following chat", "`notify`",
+			"`queued` != delivered/read; do not resend or poll", "app(handoff, restore_foreground=true)", "verify the move",
+			"wait for confirmation", "virtual observations cannot see the primary screen",
+			"claim back only if automation must continue", "Before `end`, return all `borrowed` tasks",
+			"`owned` virtual window", "cleanup can drop owned windows", "Report only verified facts"},
 	}
 	if len(sections) != len(want) {
 		t.Fatalf("workflow sections = %d, want %d", len(sections), len(want))
@@ -83,6 +89,11 @@ func TestServerInstructionsAreCallerOriented(t *testing.T) {
 		"50%/25%/75%",
 		"ImageContent",
 		"422",
+		"result v3",
+		"floor(l+", "floor(t+",
+		"suspected_decorated_prefix", "focus_unconfirmed",
+		"text_readback_mismatch", "text_readback_unavailable", "text_focus_conflict",
+		"end_refused_borrowed", "allow_borrowed=true", "retry_parameter",
 	} {
 		if strings.Contains(instructions, retired) {
 			t.Errorf("server instructions retain retired implementation wording %q", retired)
@@ -107,57 +118,133 @@ func TestAppDescriptionExamples(t *testing.T) {
 	if err != nil || len(find.QueryTerms) != 2 {
 		t.Error("first example must show array lookup")
 	}
+	open, err := protocol.DecodeApp([]byte(examples[1]))
+	if err != nil || open.Kind != "open" {
+		t.Error("second example must show app open")
+	}
 }
 
+// extractEmbeddedJSONObjects walks a prose description and returns each
+// complete top-level JSON object using the real encoding/json decoder. The
+// offset advance skips nested braces inside an already decoded example.
+func extractEmbeddedJSONObjects(text string) []string {
+	var objects []string
+	for index := 0; index < len(text); index++ {
+		if text[index] != '{' {
+			continue
+		}
+		decoder := json.NewDecoder(strings.NewReader(text[index:]))
+		var raw json.RawMessage
+		if err := decoder.Decode(&raw); err != nil {
+			continue
+		}
+		offset := int(decoder.InputOffset())
+		if offset <= 0 || !strings.HasPrefix(string(raw), "{") {
+			continue
+		}
+		objects = append(objects, string(raw))
+		index += offset - 1
+	}
+	return objects
+}
+
+// TestDescriptionEmbeddedJSONExamples pins the request examples that stay
+// visible inside the status and wait_for descriptions to the real adapter
+// admission and protocol decoders.
+func TestDescriptionEmbeddedJSONExamples(t *testing.T) {
+	status := testDefinitionByName(t, "status")
+	statusObjects := extractEmbeddedJSONObjects(status.description)
+	if len(statusObjects) < 3 {
+		t.Fatalf("status examples = %d, want at least 3", len(statusObjects))
+	}
+	required := map[string]bool{`{"reference":"O1"}`: false, `{"reference":"P1"}`: false}
+	for _, object := range statusObjects {
+		if _, tracked := required[object]; tracked {
+			required[object] = true
+		}
+		if _, apiErr := prepareCall(nil, status, []byte(object)); apiErr != nil {
+			t.Errorf("status example %s rejected by prepareCall: %s", object, apiErr.Code)
+		}
+		if _, apiErr := protocol.DecodeStatus([]byte(object)); apiErr != nil {
+			t.Errorf("status example %s rejected by DecodeStatus: %s", object, apiErr.Code)
+		}
+	}
+	for object, seen := range required {
+		if !seen {
+			t.Errorf("status description lacks JSON example %s", object)
+		}
+	}
+
+	waitFor := testDefinitionByName(t, "wait_for")
+	waitObjects := extractEmbeddedJSONObjects(waitFor.description)
+	if len(waitObjects) == 0 {
+		t.Fatal("wait_for description lacks a JSON example")
+	}
+	matchedSync := false
+	for _, object := range waitObjects {
+		if _, apiErr := prepareCall(nil, waitFor, []byte(object)); apiErr != nil {
+			t.Errorf("wait_for example %s rejected by prepareCall: %s", object, apiErr.Code)
+		}
+		request, apiErr := protocol.DecodeWaitFor([]byte(object))
+		if apiErr != nil {
+			t.Errorf("wait_for example %s rejected by DecodeWaitFor: %s", object, apiErr.Code)
+			continue
+		}
+		if strings.Contains(object, `"Sync"`) {
+			matchedSync = true
+			if request.Target == nil || request.Target.Text != "Sync" || request.Until != "unique" || request.TimeoutSeconds != 5 {
+				t.Errorf("wait_for Sync example decoded differently: %+v", request)
+			}
+		}
+	}
+	if !matchedSync {
+		t.Error("wait_for description lacks the Sync target example")
+	}
+}
+
+// TestActWaitInstructionExample checks the retained V5 signal-wait principle;
+// the long inline act({...}) example now lives in the act description instead
+// of the shared instructions.
 func TestActWaitInstructionExample(t *testing.T) {
-	example := regexp.MustCompile(`act\((\{[^\n]*?\})\)`).FindStringSubmatch(ServerInstructions())
-	if example == nil {
-		t.Fatal("missing act.wait_for example")
+	guide := ServerInstructions()
+	for _, fragment := range []string{
+		"Explore with plain `act`",
+		"`wait_for` alongside `operation`",
+		"starts after confirmed execution, default 5s",
+		"may predate the action",
+		"stable=true` cannot prove readiness",
+	} {
+		if !strings.Contains(guide, fragment) {
+			t.Errorf("server instructions lack %q", fragment)
+		}
 	}
-	act, err := protocol.DecodeAct([]byte(example[1]))
-	if err != nil || act.WaitFor == nil || act.WaitFor.Target == nil || act.WaitFor.TimeoutSeconds != nil {
-		t.Fatal("expected an act target wait using the default timeout")
+	if strings.Contains(guide, "act({") {
+		t.Error("server instructions retain the inline act example")
 	}
 }
 
-// Exercise the actual snap arguments offered to callers, including the O/P
-// distinction. A matching discovery digest alone cannot detect missing advice.
+// TestSnapInstructionExamples checks the retained V5 image guidance: the
+// whole-screen downscale and crop mapping principles stay in the guide while
+// the concrete examples moved to tool descriptions and runtime notes.
 func TestSnapInstructionExamples(t *testing.T) {
 	guide := ServerInstructions()
-	examples := regexp.MustCompile(`snap\((\{[^{}\n]*\})\)`).FindAllStringSubmatch(guide, -1)
-	var node, strictNode, rect, band bool
-	for _, example := range examples {
-		if _, err := prepareCall(nil, testDefinitionByName(t, "snap"), []byte(example[1])); err != nil {
-			t.Errorf("snap example refused: %s", err.Code)
-			continue
-		}
-		req, err := protocol.DecodeSnap([]byte(example[1]))
-		if err != nil {
-			t.Errorf("invalid snap example %s: %s", example[1], err.Code)
-			continue
-		}
-		switch {
-		case req.Node != nil && req.Strict == nil:
-			node = true
-		case req.Node != nil && req.Strict != nil && *req.Strict:
-			strictNode = true
-		case req.Region != nil && req.Region.Rect != nil:
-			b := req.Region.Rect
-			if b.Left < 0 || b.Top < 0 || b.Right <= b.Left || b.Bottom <= b.Top {
-				t.Errorf("invalid example rectangle: %v", *b)
-			}
-			rect = true
-		case req.Region != nil && req.Region.Preset != "" && req.Reference[0] == 'P':
-			band = true
+	for _, fragment := range []string{
+		"Still JPEGs may be downscaled",
+		"scale JPEG `(x,y)` to `O.screen` pixels without rotating",
+		"crop=[l,t,r,b]",
+		"full screen when absent",
+		"Keep `image=false` by default",
+		"`act(watch={fps,frames})` only for motion starting at action confirmation",
+	} {
+		if !strings.Contains(guide, fragment) {
+			t.Errorf("server instructions lack %q", fragment)
 		}
 	}
-	if !node || !strictNode || !rect || !band {
-		t.Errorf("missing snap examples: node=%t, strict=%t, rectangle=%t, P band=%t", node, strictNode, rect, band)
+	if strings.Contains(guide, "snap({") {
+		t.Error("server instructions retain inline snap examples")
 	}
-	for _, field := range []string{"image.crop", "target_changed", "stale_screen"} {
-		if !strings.Contains(guide, field) {
-			t.Errorf("server instructions lack %q", field)
-		}
+	for _, fragment := range []string{"target_changed", "stale_screen", "foreground_changed", "refresh with observe"} {
+		requireTestContains(t, testDefinitionByName(t, "snap").description, fragment)
 	}
 }
 
@@ -321,36 +408,66 @@ func TestToolDescriptionsExcludeTreeGuide(t *testing.T) {
 // Keep high-cost mistakes visible even when the host hides nested fields.
 // Queue limits and the full handoff workflow belong in the shared guide.
 var descriptionDecisions = map[string][]string{
-	"start":   {"can_start=false", "fg=none", "primary", "creation succeeded", "observe", "origin P"},
-	"status":  {"can_start", "observation_state", "input_state", "phase=queued", "text state=running", "structured operation_state=running", "uncertain", "unknown P", "preserves O"},
-	"observe": {"inspect", "snap", "image=true", "wait_ms", "named full base", "P forces a full tree"},
-	"snap": {"one screenshot", "once admitted", "original position", "visual_change=unchanged", "fine details", "leaves O unchanged", "image=true",
-		"Only node allows strict, even when false", "After target_changed or stale_screen, use observe and locate the target again",
-		"On foreground_changed, use observe", "no replacement O", "Replay and status(P) omit the image"},
-	"wait_for": {"target", "state", "unique", "three consecutive", "trigger=elapsed", "condition=met", "empty delta",
-		"first sample", "timeout", "matches and unknown", "20 refs", "target_total", "unknown_total", "Stability cannot prove readiness",
-		"image=true", "standalone call requires", "include wait_for in act", "35 seconds"},
-	"act": {"ready O", "image=true", "watch={fps,frames}", "tree_change nor visual_change proves success or failure",
-		"no_safe_point", "no_safe_trajectory", "blocking_refs", "Only a ref accepts bubble", "declared and inferred", "through a blocker",
-		"auto_submit=false", "submit_ref requires explicit auto_submit=true", "no fallback to ENTER", "Never submit again after a successful automatic submission",
-		"text_input.write", "text_input.submit", "text_focus_conflict", "text_readback_mismatch", "text_readback_unavailable", "focus_unconfirmed",
-		"suspected_decorated_prefix", "length_changed", "Never strip a prefix", "submit=not_executed", "duplicate is possible",
-		"target_changed", "foreground_changed", "pre-claim", "without repeating", "Missing effect", "duration_ms", "page",
-		"one to four distinct modifiers", "HOME and APP_SWITCH forbid modifiers", "META shortcuts require primary", "pinch", "midpoint",
-		"act_watch", "wait_for alongside operation", "wait.trigger", "wait.condition", "defaults to 5 seconds", "full inside wait_for",
-		"confirmed execution", "may predate the action", "Omit wait_for and image=true with watch", "image=false", "state or until", "text for match"},
-	"inspect": {"retained O", "node", "ref", "target", "match n2 hit n9", "state", "compact tree", "inspection_too_large", "content_unavailable",
-		"Omit both ref and target", "128 KiB", "five independent blocks", "32 KiB", "truncated"},
-	"keepalive": {"duration_minutes", "shorten", "from now", "input window", "cannot be revived"},
-	"end":       {"owned", "editable", "end_refused_borrowed", "retry_parameter", "allow_borrowed=true", "all remaining borrowed", "revokes control", "pending cleanup"},
-	"app": {"Choose kind", "find(query?)", "Mail", "truncated=true", "once admitted", "type checks", "array query is accepted only for find",
-		"list(reference, scope?, app?)", "open(reference, target.app)", "open_refused_primary_foreground", "claim(reference, target)",
-		"handoff(reference, target, restore_foreground?)", "close(reference, target, allow_borrowed?)", "kill(reference, target, allow_stop_playback?)",
-		"owned windows", "borrowed", "best effort", "entire package even by task_id", "explicit authorization"},
-	"notify":   {"one-way", "following chat", "Alert once", "Supply both title and message", "saved=true with state=queued confirms queuing only", "Do not resend or poll status", "Never request credentials"},
-	"shell":    {"am start", "act", "virtual display", "timeout_s", "exit_code", "truncation", "shell_pending", "observe"},
-	"diagnose": {"schedule", "8 recent", "truncated", "coverage=record_unavailable", "status", "user help"},
-	"watch":    {"once admitted", "attach watch to act", "skip watch", "offsets", "dropped frames", "leaves O unchanged", "no tree", "Replay and status(P) omit the image"},
+	"start": {"30-minute session", "check status({}) if unsure", "resolve blocking_code first",
+		"fg=none", "open or claim a task via app", "origin P instead of restarting"},
+	"status": {"preserves O", "can_start and blocking_code", "no lease renewal",
+		"observation_state and input_state", "finished op can be uncertain",
+		"unknown P cannot rule out dispatch", "Active-session O/P renews the lease",
+		"Use observe for a live tree or diagnose for recurring trouble"},
+	"observe": {"fresh UI tree", "inspect for same-O detail", "snap for image alone",
+		"active-session O or P", "P forces full", "new ready O replaces the old one",
+		"Keep full=false unless the full base is missing", "wait_ms delays one capture"},
+	"snap": {"one live screenshot once admitted", "renews lease, preserves O", "replay/status omits image",
+		"image=true on a planned act, observe, or wait_for", "4-integer region [l,t,r,b)",
+		"node ref (mutually exclusive)", "Only node accepts strict (even false)",
+		"strict=true checks identity/position once", "Failed snap publishes no O",
+		"on target_changed, stale_screen, or foreground_changed, refresh with observe"},
+	"wait_for": {"Wait for an in-progress change", "timeout_s 1-40", ">=2 with stable=true",
+		"P forces full", "attach wait_for to act", "same compact target/state as inspect",
+		"First match ends the wait", "stable=true needs 3 equal content summaries",
+		"trigger=elapsed", "Read trigger, condition, matches/unknown", "up to 20 refs",
+		"final tree even on timeout"},
+	"act": {"static refusal preserves O", "claimed O is consumed even on failure",
+		"wait_for alongside operation", "watch={fps,frames}", "motion from action confirmation",
+		"bubble (default true) is ref-only", "never force coordinates through blockers",
+		"auto_submit=false (default) leaves drafts unsent",
+		"auto_submit=true allows one authorized submit",
+		"submit_ref requires explicit auto_submit=true",
+		"never re-submit after automatic success", "follow error.message and note lines"},
+	"inspect": {"stored details of a retained O", "without refreshing the screen", "preserves O",
+		"active-session read renews lease", "detailed-only nodes",
+		"whole detailed tree (128 KiB limit)", "match n2 hit n9",
+		"Up to 5 blocks share 32 KiB", "check matches vs total and truncated"},
+	"keepalive": {"Reset the active session deadline", "duration_minutes 5-120 from now",
+		"may shorten lease", "Does not extend O's ~15-min input window",
+		"revive an ended session", ">=20 min"},
+	"end": {"after protecting user work", "keep it open if automation must resume after user help",
+		"return borrowed tasks", "hand off any owned window", "cleanup can drop owned tasks",
+		"allow_borrowed=false protects borrowed tasks",
+		"explicit authorization to remove all remaining borrowed tasks",
+		"Acceptance revokes control immediately"},
+	"app": {"Find apps or manage tasks by kind", "array query is find-only",
+		"Primary mode allows only find, list, and open", "no session/renewal",
+		"truncated=true is a prefix only", "active O/P (preserves O, renews lease)",
+		"scope=session|primary", "consume ready O, return fresh tree",
+		"pick target.task_id preferred or target.app except open",
+		"check ownership (can be borrowed)",
+		"removing borrowed tasks needs explicit authorization",
+		"interrupting playback/FGS needs explicit authorization"},
+	"notify": {"Queue one one-way phone alert", "title + message", "no session/renewal",
+		"Prefer chat if the user is active there", "alert once", "Never request credentials",
+		"state=queued confirms queuing only", "do not resend or poll"},
+	"shell": {"authorized non-UI shell command", "active-session O or P", "no O consumption/publication",
+		"observe if screen may change", "Never bypass app or act",
+		"Not bound to virtual display by default", "Increase timeout_s beyond 60s",
+		"check termination, exit_code, and truncation"},
+	"diagnose": {"Inspect recurring failures or queue delays", "when status is not enough",
+		"up to 8 schedule items", "explicit O/P inspects one record",
+		"only active-session O/P renews lease", "Check coverage and truncated",
+		"missing records cannot rule out execution"},
+	"watch": {"Sample future frames once admitted", "renews lease, preserves O", "no tree",
+		"replay/status omits image", "For motion starting at action confirmation attach watch to act",
+		"for final appearance use snap or image=true", "Span is (frames-1)/fps"},
 }
 
 func missingDecisions(name, description string) []string {
@@ -365,10 +482,10 @@ func missingDecisions(name, description string) []string {
 
 func TestDescriptionCounterexamples(t *testing.T) {
 	for _, tc := range []struct{ name, before, after string }{
-		{"snap", "use observe and locate the target again", "use the old ref"},
-		{"notify", "confirms queuing only", "confirms delivery"},
+		{"snap", "on target_changed, stale_screen, or foreground_changed, refresh with observe", "on target_changed, stale_screen, or foreground_changed, reuse the old ref"},
+		{"notify", "state=queued confirms queuing only", "state=queued confirms delivery"},
 		{"act", "submit_ref requires explicit auto_submit=true", "submit_ref is always allowed"},
-		{"act", "Omit wait_for and image=true with watch", "Combine wait_for and watch"},
+		{"act", "auto_submit=true allows one authorized submit", "auto_submit=true allows repeated submits"},
 	} {
 		d := testDefinitionByName(t, tc.name).description
 		if len(missingDecisions(tc.name, d)) != 0 || len(missingDecisions(tc.name, strings.Replace(d, tc.before, tc.after, 1))) == 0 {

@@ -90,7 +90,8 @@ app, shell, wait, watch, act_watch, notification, diagnosis, cleanup, error, rec
 
 ### `error` 与 `details` 白名单
 
-- `code` 稳定，`message` 为受控中文短句（调用方仅依赖 `code` 与 `details` 枚举）。
+- `code` 稳定，`message` 为受控中文短句（调用方仅依赖 `code` 与 `details` 枚举；阅读 `message` 可取得当前失败的处置指引）。
+  - 低频拒绝与阶段错误的 `message` 使用静态白名单模板，不插值用户输入、树正文、包名或凭据，且不改变对应 `code`、`details` 键、`HTTPStatus` 或 `outcome`：覆盖 `end_refused_borrowed`、`close_refused_borrowed` 与已知播放态 `kill_refused_playback`（明确仅在用户明确授权时才传对应 `allow_*` 参数；`kill_refused_playback` 未知播放态分支不含该提示）、`device_busy` 的 `queue_full` 与 `queue_timeout`（区分未入队与 45 秒排队超时）、`text_target_uncertain` 与 `action_result_uncertain` 的 `focus_unconfirmed` 两种错误码、`text_submit_not_executed` 区分读回核验拦截入口 `textSubmitVerifyError`（`stage=verify`）与 `textSubmitError`/`text_partial`/`retirement` 的提交未确认或预算冻结入口（预算冻结时保留原 `details.stage`）、`snap` 严格截图的 `target_changed`/`foreground_changed`（不含 `foreground_unknown`）、`stale_screen` 的屏幕代次或身份/几何变化前缀（动作侧含 `，本次未派发`；节点采集超龄分支不含 `请先 observe 刷新页面并重新定位` 后缀）、`act` 重验 `target_changed` 与 `foreground_changed`、阻塞类 `no_safe_point`/`no_safe_trajectory`、`inspection_too_large`（提示改用 `ref` 或更窄 `target`）与 `content_unavailable` 淘汰分支（末尾附 `；重新 observe 只能获取当前新屏，无法复原历史页面`）。HTTP `/api/*`、MCP 文本 `error` 行与 `structured` 错误 `diagnostic v1` 均承载同一 `error.message`。
 - `/api/*` 的 `error.details` 仅允许以下白名单键：`limit`、`budget`、`limit_ms`、`limit_s`、`app_code`、`field`、`task_ids`、`allowed_kinds`、`allowed_scopes`、`blocking_operation_id`、`start_operation_id`、`reason`、`phase`、`kind`、`original_ref`、`recovery_attempted`、`target_actions`、`ancestor_ref`、`ancestor_actions`、`scope`、`scope_ref`、`candidates`、`blocking_refs`、`changed_ref`、`stage`、`dispatch`、`candidate_count`、`target_center`、`retry_parameter`。
   - `candidates`：至多 4 项对象数组，必有 `{ref, role, actions, bounds, relation, executable}`，可选 `tap_confidence` 按该候选自身完整动作集解释（`bounds` 为 `[l,t,r,b]`、`executable` 为布尔，绝不含 `label`/`value`/`text`）；
   - `dispatch`：固定含 `{focus, write, submit}` 三键的字符串对象；`target_center` 为 `[x, y]` 非负整数数组；
@@ -656,7 +657,7 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 无认证探活端点，仅表明进程可应答（不代表设备就绪或准入开放）：
 
 ```json
-{"status":"ok","contract_version":"72","service_instance_id":"…","release_version":"0.98.0"}
+{"status":"ok","contract_version":"72","service_instance_id":"…","release_version":"0.99.0"}
 ```
 
 ---

@@ -77,6 +77,14 @@ func TestCaptureCommitRejectsExpiryAndDisplayGenerationChange(t *testing.T) {
 			if r.Observation != nil && r.Observation.ID != "" {
 				t.Error("invalid candidate committed")
 			}
+			if change == "display_generation" {
+				if r.Observation == nil || r.Observation.Error == nil ||
+					r.Observation.Error.Code != protocol.CodeStaleScreen {
+					t.Fatalf("display generation change = %+v, want observation stale_screen", r.Observation)
+				}
+				requireControlledMessage(t, r.Observation.Error.Message,
+					"目标屏幕代次已变化"+slimSuffixStaleScreen, "changed", "Pcommit", "agent")
+			}
 			h.engine.mu.Lock()
 			count := h.engine.nextObservation
 			h.engine.mu.Unlock()

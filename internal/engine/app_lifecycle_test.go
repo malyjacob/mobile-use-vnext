@@ -328,6 +328,8 @@ func TestAppCloseBorrowedRefusedBeforeClaim(t *testing.T) {
 		result.App.HasTasks {
 		t.Fatalf("borrowed close result=%+v", result)
 	}
+	requireControlledMessage(t, result.Error.Message, slimMsgCloseBorrowed,
+		"com.example.app", "Pclose", "agent", "77")
 	requireAppSummary(t, h, result.OperationID, request, OperationFinished, "preflight", OutcomeNotExecuted, result.App)
 	requireAppRetryParameter(t, h, request, result, "allow_borrowed")
 	h.device.mu.Lock()

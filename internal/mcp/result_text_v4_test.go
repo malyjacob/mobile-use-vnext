@@ -607,3 +607,323 @@ func TestResultV4KeepsOffsetInFullBlocks(t *testing.T) {
 	requireTestContains(t, image, "at=09:08:07")
 	requireTestNotContains(t, image, "+08:00")
 }
+
+const (
+	resultV4TestWatchSummary = `{"fps":1,"requested_frames":2,"captured_frames":2,"dropped_frames":0,"cols":2,"rows":1,"elapsed_ms":1000,"frame_offsets_ms":[0,500]}`
+	resultV4TestFullImage    = `{"width":100,"height":200,"read_only":true,"screen":{"width":100,"height":200,"rotation":0}}`
+	resultV4TestCropImage    = `{"captured_at":"2026-12-24T09:08:13+08:00","width":20,"height":40,"media_type":"image/jpeg","read_only":true,"screen":{"width":20,"height":100,"rotation":1,"display_id":115},"crop":[0,30,20,70]}`
+)
+
+func expectedResultV4NoteLine(kind string) string {
+	return "note " + kind + " " + quoteResult(resultV4NoteKindTexts[kind])
+}
+
+// assertResultV4NoteTail checks the exact ordered note tail (0..3 kinds), the
+// end result trailer, and that decoding never invents a note key in the facts.
+func assertResultV4NoteTail(t *testing.T, raw []byte, isError bool, kinds ...string) string {
+	t.Helper()
+	text := assertResultTextParity(t, raw, isError)
+	var want strings.Builder
+	for _, kind := range kinds {
+		want.WriteString(expectedResultV4NoteLine(kind))
+		want.WriteByte('\n')
+	}
+	want.WriteString("end result\n")
+	if !strings.HasSuffix(text, want.String()) {
+		t.Fatalf("note tail mismatch\n got:\n%s\nwant suffix:\n%s", text, want.String())
+	}
+	if got := strings.Count(text, "\nnote "); got != len(kinds) {
+		t.Fatalf("note line count = %d, want %d in:\n%s", got, len(kinds), text)
+	}
+	decoded, _, err := decodeResultText(t, text)
+	if err != nil {
+		t.Fatalf("decode derived notes: %v\n%s", err, text)
+	}
+	if _, present := decoded["note"]; present {
+		t.Fatalf("decoded facts gained a note key:\n%s", text)
+	}
+	return text
+}
+
+func TestResultV4DerivedNotesCropAndContactSheet(t *testing.T) {
+	// crop_map only: a canonical top-level image with geometry and a valid crop.
+	cropText := assertResultV4NoteTail(t, []byte(`{"operation_id":"P10","image":`+resultV4TestCropImage+`}`), false, "crop_map")
+	requireTestContains(t, cropText, "image 20x40 read_only screen=20x100@115 rot=1 crop=[0,30,20,70] at=09:08:13\n")
+
+	// contact_sheet from a canonical top-level watch line plus a full-screen image.
+	watchRaw := `{"operation_id":"P11","image":` + resultV4TestFullImage + `,"watch":` + resultV4TestWatchSummary + `}`
+	watchText := assertResultV4NoteTail(t, []byte(watchRaw), false, "contact_sheet")
+	requireTestContains(t, watchText, "watch fps=1 frames=2/2 dropped=0 grid=2x1 elapsed=1000ms offsets=0,500ms\n")
+	requireTestNotContains(t, watchText, "note crop_map")
+
+	// A first complete act_watch delivery also implies a contact sheet.
+	actWatchRaw := `{"operation_id":"P12","image":` + resultV4TestFullImage +
+		`,"act_watch":{"status":"complete","capture_start_after_action_ms":10,"capture_to_observation_ms":20,"summary":` + resultV4TestWatchSummary + `}}`
+	assertResultV4NoteTail(t, []byte(actWatchRaw), false, "contact_sheet")
+
+	// failed and not_started act_watch facts never imply a contact sheet.
+	failedRaw := `{"operation_id":"P13","image":` + resultV4TestFullImage +
+		`,"act_watch":{"status":"failed","error":{"code":"image_capture","message":"nope"}}}`
+	assertResultV4NoteTail(t, []byte(failedRaw), false)
+	notStartedRaw := `{"operation_id":"P14","image":` + resultV4TestFullImage +
+		`,"act_watch":{"status":"not_started"}}`
+	assertResultV4NoteTail(t, []byte(notStartedRaw), false)
+
+	// A crop plus a watch line keeps both notes in table order: crop_map first.
+	bothRaw := `{"operation_id":"P15","image":` + resultV4TestCropImage + `,"watch":` + resultV4TestWatchSummary + `}`
+	bothText := assertResultV4NoteTail(t, []byte(bothRaw), false, "crop_map", "contact_sheet")
+	if strings.Index(bothText, "note crop_map ") > strings.Index(bothText, "note contact_sheet ") {
+		t.Fatalf("crop_map must precede contact_sheet:\n%s", bothText)
+	}
+
+	// A canonical image.error or its /image/error fallback suppresses both notes.
+	imageErrorRaw := `{"operation_id":"P16","image":{"width":100,"height":200,"read_only":true,` +
+		`"screen":{"width":100,"height":200,"rotation":0},"captured_at":"2026-12-24T09:08:13+08:00",` +
+		`"error":{"code":"image_capture"}},"watch":` + resultV4TestWatchSummary + `}`
+	imageErrorText := assertResultV4NoteTail(t, []byte(imageErrorRaw), false)
+	requireTestContains(t, imageErrorText, `json v1 path="/image/error" value={"code":"image_capture"}`+"\n")
+	forged := strings.Replace(imageErrorText, "end result\n", expectedResultV4NoteLine("contact_sheet")+"\nend result\n", 1)
+	if _, _, err := decodeResultTextV4(t, forged); err == nil {
+		t.Fatalf("decoder accepted a contact_sheet note despite /image/error fallback:\n%s", forged)
+	}
+
+	// crop plus error rejects the whole image object, so neither note appears.
+	cropErrorRaw := `{"operation_id":"P17","image":{"width":20,"height":40,"crop":[0,30,20,70],` +
+		`"error":{"code":"image_capture","message":"failed"}}}`
+	cropErrorText := assertResultV4NoteTail(t, []byte(cropErrorRaw), false)
+	requireTestContains(t, cropErrorText, `json v1 path="/image"`)
+	requireTestNotContains(t, cropErrorText, "crop=[")
+	// The decoder oracle also suppresses crop_map when error and crop are mixed
+	// by a hand-written projection.
+	suppressed := "result v4 ok\n" +
+		"image 20x40 read_only screen=20x100@115 crop=[0,30,20,70] at=09:08:13\n" +
+		"image.error image_capture \"failed\"\nend result\n"
+	if _, _, err := decodeResultTextV4(t, suppressed); err != nil {
+		t.Fatalf("suppressed crop/error projection rejected: %v", err)
+	}
+	forgedCrop := strings.Replace(suppressed, "end result\n", expectedResultV4NoteLine("crop_map")+"\nend result\n", 1)
+	if _, _, err := decodeResultTextV4(t, forgedCrop); err == nil {
+		t.Fatalf("decoder accepted crop_map despite image.error:\n%s", forgedCrop)
+	}
+	// The independent oracle itself records the suppression on both paths.
+	if notes := expectedCanonicalResultV4Notes(canonicalResultV4NoteFacts{
+		hasCanonicalImage: true, hasImageSize: true, hasImageCrop: true, hasImageError: true,
+		hasWatchLine: true, actWatchComplete: true,
+	}); len(notes) != 0 {
+		t.Fatalf("oracle emitted notes with hasImageError: %+v", notes)
+	}
+
+	// A frozen replay without a top-level image carries no contact_sheet or crop_map.
+	assertResultV4NoteTail(t, []byte(`{"operation_id":"P18","watch":`+resultV4TestWatchSummary+`}`), false)
+	assertResultV4NoteTail(t, []byte(`{"operation_id":"P19","act_watch":{"status":"complete","summary":`+resultV4TestWatchSummary+`}}`), false)
+}
+
+func TestResultV4DerivedNotesWarnings(t *testing.T) {
+	assertResultV4NoteTail(t, []byte(`{"operation_id":"P20","warnings":[`+
+		`{"code":"text_readback_mismatch","stage":"verify","reason":"suspected_decorated_prefix","expected_len":4,"actual_len":8}]}`), false, "text_prefix")
+	assertResultV4NoteTail(t, []byte(`{"operation_id":"P21","warnings":[`+
+		`{"code":"text_readback_mismatch","stage":"verify","reason":"length_changed","expected_len":7,"actual_len":5}]}`), false, "text_readback")
+	assertResultV4NoteTail(t, []byte(`{"operation_id":"P22","warnings":[`+
+		`{"code":"text_readback_unavailable","stage":"verify","reason":"node_stale"}]}`), false, "text_readback")
+	assertResultV4NoteTail(t, []byte(`{"operation_id":"P23","warnings":[`+
+		`{"code":"text_focus_conflict","stage":"focus","reason":"multiple_focused_editors","refs":["n1"]}]}`), false, "text_focus_conflict")
+	for _, code := range []string{"ambiguous_point", "overlapped_point", "overlapped_trajectory"} {
+		assertResultV4NoteTail(t, []byte(`{"operation_id":"P24","warnings":[`+
+			`{"code":"`+code+`","refs":["n1","n2"]}]}`), false, "touch_warning")
+	}
+	// Several warning-derived kinds keep table order and never duplicate kinds.
+	multi := assertResultV4NoteTail(t, []byte(`{"operation_id":"P25","warnings":[`+
+		`{"code":"ambiguous_point","refs":["n1"]},`+
+		`{"code":"text_readback_mismatch","stage":"verify","reason":"suspected_decorated_prefix","expected_len":4,"actual_len":8},`+
+		`{"code":"text_focus_conflict","stage":"focus","reason":"multiple_focused_editors"}]}`), false,
+		"text_prefix", "text_focus_conflict", "touch_warning")
+	if strings.Index(multi, "note text_prefix ") > strings.Index(multi, "note text_focus_conflict ") ||
+		strings.Index(multi, "note text_focus_conflict ") > strings.Index(multi, "note touch_warning ") {
+		t.Fatalf("warning note order is wrong:\n%s", multi)
+	}
+}
+
+func TestResultV4DerivedNotesQueuedAndWait(t *testing.T) {
+	queuedText := assertResultV4NoteTail(t, []byte(`{"operation_id":"P30","operation_state":"running","phase":"queued"}`), false, "queued")
+	requireTestContains(t, queuedText, "result v4 ok op=P30 state=running phase=queued\n")
+	assertResultV4NoteTail(t, []byte(`{"operation_id":"P31","operation_state":"running","phase":"acting"}`), false)
+	assertResultV4NoteTail(t, []byte(`{"operation_id":"P32","operation_state":"finished","phase":"queued"}`), false)
+	// phase fallback keeps no canonical phase fact.
+	fallbackText := assertResultV4NoteTail(t, []byte(`{"operation_id":"P33","operation_state":"running","phase":"not a token"}`), false)
+	requireTestContains(t, fallbackText, `json v1 path="/phase" value="not a token"`)
+
+	assertResultV4NoteTail(t, []byte(`{"wait":{"trigger":"timeout","observation_id":"O7","condition":"met","matches":["n4"],"total":1,"elapsed_ms":1000}}`), false, "wait_timeout_met")
+	assertResultV4NoteTail(t, []byte(`{"wait":{"trigger":"timeout","observation_id":"O7","condition":"unmet","matches":["n4"],"total":1,"elapsed_ms":1000}}`), false, "wait_timeout")
+	assertResultV4NoteTail(t, []byte(`{"wait":{"trigger":"timeout","observation_id":"O3","condition":"unknown","elapsed_ms":1200}}`), false, "wait_timeout")
+	omitted := assertResultV4NoteTail(t, []byte(`{"wait":{"trigger":"timeout","elapsed_ms":1200}}`), false, "wait_timeout")
+	requireTestContains(t, omitted, "wait trigger=timeout elapsed_ms=1200\n")
+	assertResultV4NoteTail(t, []byte(`{"wait":{"trigger":"elapsed","elapsed_ms":3010}}`), false)
+	assertResultV4NoteTail(t, []byte(`{"wait":{"trigger":"exists","observation_id":"O2","condition":"met","matches":["n1"],"total":1,"elapsed_ms":100}}`), false)
+
+	// Header phase=queued without state=running never emits queued.
+	assertResultV4NoteTail(t, []byte(`{"operation_id":"P34","phase":"queued"}`), false)
+}
+
+func TestResultV4DerivedNotesTruncationAndModeBoundary(t *testing.T) {
+	raw := []byte(`{"operation_id":"P40","warnings":[` +
+		`{"code":"ambiguous_point","refs":["n1"]},` +
+		`{"code":"text_readback_mismatch","stage":"verify","reason":"suspected_decorated_prefix","expected_len":4,"actual_len":8},` +
+		`{"code":"text_focus_conflict","stage":"focus","reason":"multiple_focused_editors"}],` +
+		`"image":` + resultV4TestCropImage + `,"watch":` + resultV4TestWatchSummary + `}`)
+	text := assertResultV4NoteTail(t, raw, false, "crop_map", "contact_sheet", "text_prefix")
+	if strings.Contains(text, "note touch_warning") || strings.Contains(text, "note text_focus_conflict") {
+		t.Fatalf("truncated notes leaked:\n%s", text)
+	}
+
+	// Mode boundary: notes exist only in the result v4 text channel.
+	source := &protocol.Result{
+		OperationID: "P41",
+		Outcome:     "executed",
+		Warnings: []protocol.WarningView{{
+			Code: "text_readback_mismatch", Stage: "verify", Reason: "suspected_decorated_prefix",
+			ExpectedLen: new(4), ActualLen: new(8),
+		}},
+	}
+	exec := &execution{result: source}
+	canonical, err := canonicalResult(exec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(canonical), `"note"`) {
+		t.Fatalf("protocol result JSON gained a note member: %s", canonical)
+	}
+	diag, err := encodeResultDiagnostic(canonical)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(diag, "\nnote ") {
+		t.Fatalf("diagnostic v1 gained a note line:\n%s", diag)
+	}
+	for _, mode := range []ResultMode{ResultModeText, ResultModeBoth, ResultModeStructured} {
+		out := projectExecution(exec, "act", mode)
+		if out.IsError {
+			t.Fatalf("mode %v projected error", mode)
+		}
+		if mode != ResultModeStructured {
+			requireTestContains(t, testTextContent(t, out), expectedResultV4NoteLine("text_prefix")+"\n")
+		}
+		if mode != ResultModeText {
+			structured := rmfStructuredBytes(t, out.StructuredContent)
+			if strings.Contains(string(structured), `"note"`) {
+				t.Fatalf("mode %v structuredContent gained a note member: %s", mode, structured)
+			}
+		}
+	}
+}
+
+func TestResultV4DerivedNotesFallbackSuppression(t *testing.T) {
+	cases := []struct {
+		name       string
+		raw        string
+		fallback   string
+		suppressed []string
+	}{
+		{
+			name:       "warnings whole-field fallback",
+			raw:        `{"operation_id":"P50","warnings":[{"code":"text_readback_mismatch","stage":"verify","reason":"length_changed","expected_len":7,"actual_len":5},{"code":"ambiguous_point"},{"code":"future_warning"}]}`,
+			fallback:   `json v1 path="/warnings"`,
+			suppressed: []string{"text_readback", "touch_warning"},
+		},
+		{
+			name:       "watch fallback",
+			raw:        `{"operation_id":"P51","image":` + resultV4TestFullImage + `,"watch":{"fps":1,"requested_frames":2,"captured_frames":2,"dropped_frames":0,"cols":2,"rows":1,"elapsed_ms":1000,"frame_offsets_ms":[0,500],"future":1}}`,
+			fallback:   `json v1 path="/watch"`,
+			suppressed: []string{"contact_sheet"},
+		},
+		{
+			name:       "act_watch fallback",
+			raw:        `{"operation_id":"P52","image":` + resultV4TestFullImage + `,"act_watch":{"status":"complete","summary":` + resultV4TestWatchSummary + `,"future":1}}`,
+			fallback:   `json v1 path="/act_watch"`,
+			suppressed: []string{"contact_sheet"},
+		},
+		{
+			name:       "image fallback",
+			raw:        `{"operation_id":"P53","image":{"width":20,"height":40,"read_only":true,"screen":{"width":20,"height":100,"rotation":1},"crop":[0,30,20,70],"media_type":"not a token"},"watch":` + resultV4TestWatchSummary + `}`,
+			fallback:   `json v1 path="/image"`,
+			suppressed: []string{"crop_map", "contact_sheet"},
+		},
+		{
+			name:       "wait fallback",
+			raw:        `{"operation_id":"P54","wait":{"trigger":"timeout","matched":["n4"],"elapsed_ms":1000}}`,
+			fallback:   `json v1 path="/wait"`,
+			suppressed: []string{"wait_timeout", "wait_timeout_met"},
+		},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			text := assertResultV4NoteTail(t, []byte(testCase.raw), false)
+			requireTestContains(t, text, testCase.fallback)
+			for _, kind := range testCase.suppressed {
+				forged := strings.Replace(text, "end result\n", expectedResultV4NoteLine(kind)+"\nend result\n", 1)
+				if _, _, err := decodeResultTextV4(t, forged); err == nil {
+					t.Fatalf("decoder accepted suppressed note %s after fallback:\n%s", kind, forged)
+				}
+			}
+		})
+	}
+}
+
+func TestResultV4DerivedNotesDecoderRejectsTampering(t *testing.T) {
+	base := func() string {
+		return "result v4 ok op=P1\n" +
+			"warning code=text_readback_mismatch stage=verify reason=suspected_decorated_prefix expected_len=4 actual_len=8\n" +
+			"warning code=text_focus_conflict stage=focus reason=multiple_focused_editors refs=n1\n" +
+			"image 100x200 read_only screen=100x200 at=09:08:13\n" +
+			"watch fps=1 frames=2/2 dropped=0 grid=2x1 elapsed=1000ms offsets=0,500ms\n" +
+			expectedResultV4NoteLine("contact_sheet") + "\n" +
+			expectedResultV4NoteLine("text_prefix") + "\n" +
+			expectedResultV4NoteLine("text_focus_conflict") + "\n" +
+			"end result\n"
+	}
+	valid := base()
+	if _, _, err := decodeResultTextV4(t, valid); err != nil {
+		t.Fatalf("baseline note text rejected: %v\n%s", err, valid)
+	}
+	base2 := "result v4 ok op=P1\n" +
+		"warning code=text_readback_mismatch stage=verify reason=suspected_decorated_prefix expected_len=4 actual_len=8\n" +
+		"image 100x200 read_only screen=100x200 at=09:08:13\n" +
+		"watch fps=1 frames=2/2 dropped=0 grid=2x1 elapsed=1000ms offsets=0,500ms\n" +
+		expectedResultV4NoteLine("contact_sheet") + "\n" +
+		expectedResultV4NoteLine("text_prefix") + "\n" +
+		"end result\n"
+	if _, _, err := decodeResultTextV4(t, base2); err != nil {
+		t.Fatalf("baseline two-note text rejected: %v\n%s", err, base2)
+	}
+	recoveryValid := "result v4 ok op=P1 state=running phase=queued\n" +
+		"recovery entry=status ref=P1\n" +
+		expectedResultV4NoteLine("queued") + "\nend result\n"
+	if _, _, err := decodeResultTextV4(t, recoveryValid); err != nil {
+		t.Fatalf("baseline recovery/note text rejected: %v\n%s", err, recoveryValid)
+	}
+	lines := strings.Split(strings.TrimSuffix(valid, "\n"), "\n")
+	mutations := []struct {
+		name string
+		text string
+	}{
+		{"missing expected note", strings.Join(append(append([]string{}, lines[:7]...), lines[8:]...), "\n") + "\n"},
+		{"extra unexpected note", strings.Replace(base2, "end result\n", expectedResultV4NoteLine("touch_warning")+"\nend result\n", 1)},
+		{"reordered notes", strings.Join([]string{lines[0], lines[1], lines[2], lines[3], lines[4], lines[5], lines[7], lines[6], lines[8]}, "\n") + "\n"},
+		{"changed note text", strings.Replace(valid, resultV4NoteKindTexts["contact_sheet"], "contact sheet frames are tiled and scale separately; never use sheet coordinates as screen coordinates", 1)},
+		{"fourth note", strings.Replace(valid, "end result\n", expectedResultV4NoteLine("wait_timeout")+"\nend result\n", 1)},
+		{"duplicate kind", strings.Replace(base2, "end result\n", expectedResultV4NoteLine("contact_sheet")+"\nend result\n", 1)},
+		{"unknown kind", strings.Replace(base2, "end result\n", "note future_note \"text\"\nend result\n", 1)},
+		{"note before recovery", "result v4 ok op=P1 state=running phase=queued\n" +
+			expectedResultV4NoteLine("queued") + "\nrecovery entry=status ref=P1\nend result\n"},
+		{"json v1 after note", strings.Replace(valid, "end result\n", "json v1 path=\"/foo\" value=1\nend result\n", 1)},
+		{"body line after note", strings.Replace(valid, "end result\n", "can_start=true\nend result\n", 1)},
+		{"block after note", strings.Replace(valid, "end result\n", "tree v8 full\nend result\n", 1)},
+		{"blank line after note", strings.Replace(valid, "end result\n", "\nend result\n", 1)},
+	}
+	for _, testCase := range mutations {
+		t.Run(testCase.name, func(t *testing.T) {
+			if _, _, err := decodeResultTextV4(t, testCase.text); err == nil {
+				t.Fatalf("accepted tampered note text:\n%s", testCase.text)
+			}
+		})
+	}
+}

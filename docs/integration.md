@@ -76,11 +76,11 @@ adb forward tcp:18883 tcp:18882
 2. 新版客户端触发 `server/discover` 与 `tools/list`；旧版客户端重新执行 `initialize`（接受服务端返回的两个旧协议之一）并继续使用该会话的 `Mcp-Session-Id` 发起 `tools/list`；
 3. 确认存在固定 **14 个工具**：`start`、`status`、`observe`、`snap`、`wait_for`、`act`、`inspect`、`keepalive`、`end`、`app`、`notify`、`shell`、`diagnose`、`watch`（其中 `status`、`inspect`、`diagnose`、`snap`、`watch` 发布 `annotations.readOnlyHint=true`）。
 
-MCP 服务在 `server/discover` 与兼容 `initialize` 响应中发布同一份英文 Server Instructions。将其与 `tools/list` 返回的 14 个工具描述和输入 Schema 一起提供给 Agent，即可获得会话、等待、按需取图、用户协作、窗口保护与恢复指引。工具目录指纹覆盖工具数量、顺序、名称、描述与输入 Schema。核对 Server Instructions 中的 `updates`、`children`、`rest` 读法和 `snap` 示例、`image.crop` 坐标说明。指纹不覆盖 Server Instructions 和只读注解。即使共同契约号相同，覆盖安装后也须刷新发现内容。
+MCP 服务在 `server/discover` 与兼容 `initialize` 响应中发布同一份英文 Server Instructions。将其与 `tools/list` 返回的 14 个工具描述和输入 Schema 一起提供给 Agent，即可获得会话、等待、按需取图、用户协作、窗口保护与恢复指引。工具目录指纹覆盖工具数量、顺序、名称、描述与输入 Schema。核对 Server Instructions 中的 `updates`、`children`、`refs`、`rest` 差分读法与整屏 JPEG 缩放回投 `O.screen`、勿重复旋转原则；Instructions 不含 `snap` JSON 示例，局部 `crop` 精确换算公式由 `result v4` 尾段 `note crop_map` 按需交付。指纹不覆盖 Server Instructions 和只读注解。即使共同契约号相同，覆盖安装后也须刷新发现内容。
 
-- 宿主应保留嵌套 Schema。`inspect`、`wait_for` 与 `act.wait_for` 共用 `target` 和 `state`，保留 `if`/`then` 等组合规则。仅在有文字时使用 `target.match`，仅在有目标时使用 `state` 和 `wait_for.until`。按 `act` 的 `properties.operation.anyOf` 读取各动作分支及单值类型枚举。`image`、`watch` 与 `wait_for` 都与 `operation` 同级。嵌套 `wait_for` 允许省略 `timeout_s`，独立工具必须填写。`app` 保留九个扁平根属性与扁平 `target`，仅 `properties.query` 使用属性级 `anyOf`（标量字符串或字符串数组），按工具描述选择对应签名。细节见 [MCP 工具契约](mcp.md)。
-- `snap.properties.region.anyOf` 的两支分别为分带字符串和四整数矩形。检查宿主投影后两支是否可见，并保留字段说明中的长度、半开边界及引用限制。部分宿主转换工具参数时会忽略 `minProperties`、`not`、`if`/`then`、`minItems`、`maxItems` 或 `uniqueItems` 等约束（全目录统一采用单标量 `type` 与 `enum`，不使用数组型 `type` 或 `const`）。如宿主只展示类型，请同时提供每个工具的完整描述，检查模型实际收到的动作分支和参数。服务端仍严格校验请求。
-- 支持 Agent Skill 的宿主可将 [英文操作手册](../skills/mobile-use/SKILL.md) 安装为 `mobile-use`，用于练习按已有证据选择工具、处理读回警告和交还窗口。未加载 Skill 时，三层 MCP 发现内容也提供调用与恢复规则。刷新工具目录时需单独更新本地 Skill 副本。加载策略由宿主决定。对照方法见 [E2E 基准评测](benchmark.md)。
+- 宿主应保留嵌套 Schema。`inspect`、`wait_for` 与 `act.wait_for` 共用 `target` 和 `state`，保留 `if`/`then` 等组合规则。仅在有文字时使用 `target.match`，仅在有目标时使用 `state` 和 `wait_for.until`。`act` 的 `properties.operation.anyOf` 固定为 7 个封闭分支：首支 `properties.type.enum` 为 `["tap","long_press"]` 两个值，其余 6 支依次为 `["text"]`、`["swipe"]`、`["scroll"]`、`["key"]`、`["double_tap"]`、`["pinch"]` 单值枚举。`tap`/`long_press` 的 `target`、`text` 的 `target` 与 `scroll` 的 `container` 为单层封闭对象 `{ref?, x?, y?}`（`minProperties:1`、`additionalProperties:false`），Schema 层不内嵌 `anyOf`；混传 `ref` 与坐标或未给全 `{x,y}` 由服务端严格解码拒绝。`double_tap`/`pinch` 的 `target` 与 `swipe` 的 `from`/`to` 为纯坐标 `{x,y}`。`image`、`watch` 与 `wait_for` 都与 `operation` 同级。嵌套 `wait_for` 允许省略 `timeout_s`，独立工具必须填写。`app` 保留九个扁平根属性与扁平 `target`，仅 `properties.query` 使用属性级 `anyOf`（标量字符串或字符串数组），按工具描述选择对应签名。细节见 [MCP 工具契约](mcp.md)。
+- `snap.properties.region.anyOf` 的两支分别为分带字符串和四整数矩形。检查宿主投影后两支是否可见，并保留字段说明中的长度、半开边界及引用限制。部分宿主转换工具参数时会忽略 `minProperties`、`not`、`if`/`then`、`minItems`、`maxItems` 或 `uniqueItems` 等约束（全目录统一采用单标量 `type` 与 `enum`，不使用数组型 `type` 或 `const`）；`ToolParams` 类投影也会剥离上述选择器与 `target` 的 `minProperties` 及分支 `not`/`if`/`then`，字段旁 `description` 保留 `{ref}`/`{x,y}` 写法、`never mix`、`bubble` 仅限 ref 等提示。如宿主只展示类型，请同时提供每个工具的完整描述，检查模型实际收到的动作分支和参数。服务端仍严格校验请求。
+- 支持 Agent Skill 的宿主可将 [英文 Skill](../skills/mobile-use/SKILL.md) 安装为 `mobile-use`：单文件手册（UTF-8 LF 不超过 `6,000` 字节）包含首屏 8 类高频故障恢复表、5 组高危跨工具反例与合法 JSON 示例。未加载 Skill 时，三层 MCP 发现内容也提供调用与恢复规则。刷新工具目录时需单独更新本地 Skill 副本。加载策略由宿主决定。对照方法见 [E2E 基准评测](benchmark.md)。
 
 切换共同契约时清除旧协议基线，重新取得 full。文本和结构化结果都按 `base` 的完整 O 独立重建当前树。保留仍可能被引用的同契约原始 full，缺失时用有效引用请求 `observe(full=true)`。
 
@@ -112,6 +112,8 @@ MCP 适配器提供三种结果表示模式，三者基于同一结果和图片�
 | **`text`（默认）** | 紧凑 `result v4` 文本与图片 | 不发送 | 只读取文本通道的宿主（正式 APK 默认） |
 | **`both`** | 紧凑 `result v4` 文本与图片 | 完整 `Result` JSON | 显式选择；同时需要两种形式（上下文占用更大） |
 | **`structured`** | 图片；`isError=true` 时附最小 `diagnostic v1` 文本 | 完整 `Result` JSON | 会把结构化 JSON 交给模型或程序的宿主 |
+
+- **`error.message` 与 `note` 读法**：低频错误（借入/播放拒绝、只读排队满或超时、聚焦未确认、半成提交、截图/重验失效、遮挡阻塞、补看超限或淘汰）的处置指引由引擎写入既有 `error.message`，三种模式均可读到（`text`/`both` 在 `error` 行，`structured` 在 `structuredContent.error.message` 及 `diagnostic v1`，`both` 两者兼有）。9 类低频非错信号（局部 `crop` 换算公式、分镜坐标禁忌、文字读回/焦点警告、触摸警告归属、`phase=queued`、`wait` 超时两分支）由 `result v4` 尾段 `note <kind> "<英文单行提示>"` 按需给出（0–3 条，紧邻 `end result` 之前），仅在 `text`/`both` 的文本块中出现。`note` 不写入 `structuredContent`，也不改变 HTTP `/api/*` JSON；同一响应的 `text` 与 `structured` 底层事实完全等价。
 
 #### 如何切换模式
 

@@ -1046,6 +1046,9 @@ func TestActTapFullyOccludedCardRejectsBeforeClaim(t *testing.T) {
 		details["scope_ref"] != card.Ref {
 		t.Fatalf("occluded details = %#v, want blocked/target/%q", details, card.Ref)
 	}
+	requireControlledMessage(t, result.Error.Message,
+		"未能从目标节点的固定候选中证明点击落点：候选点均受阻塞"+slimSuffixNoSafeCandidate,
+		card.Ref, "PRIVACY_CANARY")
 	candidates, ok := details["candidates"].([]map[string]any)
 	if !ok || len(candidates) != 2 {
 		t.Fatalf("candidates = %#v, want 2 blocking child candidates", details["candidates"])

@@ -339,6 +339,75 @@ func (w *resultV4Writer) fallback(path string, raw []byte) {
 	w.line("json v1 path=" + quoteResult(path) + " value=" + compactResultJSON(raw))
 }
 
+// resultV4NoteFacts records the canonical-render facts that gate the derived
+// tail notes. It is a pure in-memory projection fact: nothing here is persisted,
+// logged or carried in structured JSON. A field that fell back to json v1 never
+// sets its canonical fact.
+type resultV4NoteFacts struct {
+	headerState       string
+	headerPhase       string
+	textPrefix        bool
+	textReadback      bool
+	textFocusConflict bool
+	touchWarning      bool
+	hasCanonicalImage bool
+	hasImageSize      bool
+	hasImageCrop      bool
+	hasImageError     bool
+	hasWatchLine      bool
+	actWatchComplete  bool
+	waitTimeout       bool
+	waitCondition     string
+}
+
+// resultV4Note is one derived note line pair (closed kind and controlled text).
+type resultV4Note struct {
+	kind string
+	text string
+}
+
+// deriveResultV4Notes is a pure function that collects the closed set of
+// derived notes in the documented fixed order and truncates to at most three
+// entries. Each fact is a boolean or a canonical token, so a kind can appear at
+// most once.
+func deriveResultV4Notes(facts resultV4NoteFacts) []resultV4Note {
+	var notes []resultV4Note
+	add := func(kind, text string) {
+		notes = append(notes, resultV4Note{kind: kind, text: text})
+	}
+	if facts.hasCanonicalImage && !facts.hasImageError && facts.hasImageSize && facts.hasImageCrop {
+		add("crop_map", "map image pixel (x,y) to screen: (floor(l+(x+0.5)*(r-l)/W), floor(t+(y+0.5)*(b-t)/H)); do not rotate; input needs a ready O")
+	}
+	if facts.hasCanonicalImage && !facts.hasImageError && (facts.hasWatchLine || facts.actWatchComplete) {
+		add("contact_sheet", "contact sheet frames are tiled and scaled separately; never use sheet coordinates as screen coordinates")
+	}
+	if facts.textPrefix {
+		add("text_prefix", "readback equals pre-write hint plus requested text; prefix may be real; never strip or blindly rewrite; verify visible text on latest O or strict snap before any authorized submit")
+	}
+	if facts.textReadback {
+		add("text_readback", "write accepted without exact readback confirmation; verify the field on latest O or strict snap before submitting; never rewrite blindly")
+	}
+	if facts.textFocusConflict {
+		add("text_focus_conflict", "another editable field also reported focus; verify the intended field on latest O before submitting")
+	}
+	if facts.touchWarning {
+		add("touch_warning", "warning refs belong to the request O, not the new O; verify which control responded on the new O")
+	}
+	if facts.headerState == "running" && facts.headerPhase == "queued" {
+		add("queued", "still waiting in the read FIFO (6 items, 45s); device capture has not started yet")
+	}
+	if facts.waitTimeout && facts.waitCondition == "met" {
+		add("wait_timeout_met", "target condition is met on this frame despite timeout (e.g. stability pending); check the tree before repeating")
+	}
+	if facts.waitTimeout && facts.waitCondition != "met" {
+		add("wait_timeout", "wait timed out without cancelling any executed action; read the returned frame or recover a missing observation before waiting again")
+	}
+	if len(notes) > 3 {
+		notes = notes[:3]
+	}
+	return notes
+}
+
 // resultV4Time truncates one RFC3339/RFC3339Nano timestamp to its own
 // wall-clock HH:MM:SS. The structured value already carries the phone offset,
 // so the compact text keeps that local clock face instead of converting to UTC.
@@ -370,6 +439,7 @@ func encodeResultText(raw []byte, isError bool, requestRef string) (string, erro
 	}
 	w := &resultV4Writer{}
 	handled := map[string]bool{}
+	var noteFacts resultV4NoteFacts
 
 	// Header.
 	header := "result v4 "
@@ -379,17 +449,18 @@ func encodeResultText(raw []byte, isError bool, requestRef string) (string, erro
 		header += "ok"
 	}
 	var headerFallbacks []resultMember
-	headerToken := func(name, label string) {
+	headerToken := func(name, label string) (string, bool) {
 		rawValue, present := values[name]
 		if !present {
-			return
+			return "", false
 		}
 		handled[name] = true
 		if value, valid := rawStringValue(rawValue); valid && resultToken(value) {
 			header += " " + label + "=" + value
-			return
+			return value, true
 		}
 		headerFallbacks = append(headerFallbacks, resultMember{name, rawValue})
+		return "", false
 	}
 	headerToken("operation_id", "op")
 	operationState := ""
@@ -397,6 +468,7 @@ func encodeResultText(raw []byte, isError bool, requestRef string) (string, erro
 		handled["operation_state"] = true
 		if value, valid := rawStringValue(rawValue); valid && resultToken(value) {
 			operationState = value
+			noteFacts.headerState = value
 			header += " state=" + value
 		} else {
 			headerFallbacks = append(headerFallbacks, resultMember{"operation_state", rawValue})
@@ -415,7 +487,9 @@ func encodeResultText(raw []byte, isError bool, requestRef string) (string, erro
 			headerFallbacks = append(headerFallbacks, resultMember{"outcome", rawValue})
 		}
 	}
-	headerToken("phase", "phase")
+	if value, canonical := headerToken("phase", "phase"); canonical {
+		noteFacts.headerPhase = value
+	}
 	w.line(header)
 	for _, member := range headerFallbacks {
 		w.fallback("/"+pointerPart(member.name), member.value)
@@ -493,6 +567,20 @@ func encodeResultText(raw []byte, isError bool, requestRef string) (string, erro
 			w.fallback("/warnings", raw)
 		} else {
 			for _, warning := range warnings {
+				switch warning.Code {
+				case "text_readback_mismatch":
+					if warning.Reason == "suspected_decorated_prefix" {
+						noteFacts.textPrefix = true
+					} else {
+						noteFacts.textReadback = true
+					}
+				case "text_readback_unavailable":
+					noteFacts.textReadback = true
+				case "text_focus_conflict":
+					noteFacts.textFocusConflict = true
+				case "ambiguous_point", "overlapped_point", "overlapped_trajectory":
+					noteFacts.touchWarning = true
+				}
 				w.line(renderWarningV4(warning))
 			}
 		}
@@ -503,7 +591,7 @@ func encodeResultText(raw []byte, isError bool, requestRef string) (string, erro
 	// 3. Top-level snap image.
 	if rawValue, present := values["image"]; present {
 		handled["image"] = true
-		if !renderImageV4(w, "image", rawValue) {
+		if !renderImageV4(w, "image", rawValue, &noteFacts) {
 			w.fallback("/image", rawValue)
 		}
 	}
@@ -512,7 +600,9 @@ func encodeResultText(raw []byte, isError bool, requestRef string) (string, erro
 	// success; a frozen replay carries it without one).
 	if rawValue, present := values["watch"]; present {
 		handled["watch"] = true
-		if !renderWatchV4(w, rawValue) {
+		if renderWatchV4(w, rawValue) {
+			noteFacts.hasWatchLine = true
+		} else {
 			w.fallback("/watch", rawValue)
 		}
 	}
@@ -521,7 +611,13 @@ func encodeResultText(raw []byte, isError bool, requestRef string) (string, erro
 	// first complete delivery; a frozen replay carries it without one).
 	if rawValue, present := values["act_watch"]; present {
 		handled["act_watch"] = true
-		if !renderActWatchV4(w, rawValue) {
+		if renderActWatchV4(w, rawValue) {
+			if _, watchValues, ok := resultMemberMap(rawValue); ok {
+				if status, valid := rawStringValue(watchValues["status"]); valid {
+					noteFacts.actWatchComplete = status == protocol.ActWatchComplete
+				}
+			}
+		} else {
 			w.fallback("/act_watch", rawValue)
 		}
 	}
@@ -569,7 +665,17 @@ func encodeResultText(raw []byte, isError bool, requestRef string) (string, erro
 	// 9. Condition wait.
 	if rawValue, present := values["wait"]; present {
 		handled["wait"] = true
-		if !renderWaitV4(w, rawValue, values["observation"]) {
+		if renderWaitV4(w, rawValue, values["observation"]) {
+			var wait protocol.WaitResult
+			if losslessTypedResult(rawValue, &wait) && wait.Validate() == nil {
+				noteFacts.waitTimeout = wait.Trigger == "timeout"
+				if wait.ObservationID == "" {
+					noteFacts.waitCondition = ""
+				} else {
+					noteFacts.waitCondition = wait.Condition
+				}
+			}
+		} else {
 			w.fallback("/wait", rawValue)
 		}
 	}
@@ -614,6 +720,10 @@ func encodeResultText(raw []byte, isError bool, requestRef string) (string, erro
 		w.fallback("/"+pointerPart(member.name), member.value)
 	}
 
+	// Derived notes form the closed tail rank before the final envelope line.
+	for _, note := range deriveResultV4Notes(noteFacts) {
+		w.line("note " + note.kind + " " + quoteResult(note.text))
+	}
 	w.line("end result")
 	return w.String(), nil
 }
@@ -829,7 +939,10 @@ func renderNotifyV4(w *resultV4Writer, values map[string]json.RawMessage, handle
 }
 
 // renderImageV4 renders one ImageMeta object (top-level or observation image).
-func renderImageV4(w *resultV4Writer, prefix string, raw []byte) bool {
+// When facts is non-nil (only for the top-level image), the canonical render
+// facts are recorded only on the success path; a whole-object fallback leaves
+// every top-level image fact unset.
+func renderImageV4(w *resultV4Writer, prefix string, raw []byte, facts *resultV4NoteFacts) bool {
 	if rawIsNull(raw) {
 		return false
 	}
@@ -921,6 +1034,13 @@ func renderImageV4(w *resultV4Writer, prefix string, raw []byte) bool {
 		w.line(prefix + " " + strings.Join(parts, " "))
 	}
 	if rawError, present := values["error"]; present {
+		// The error branch is the last step before the success return, so the
+		// canonical image line is already written. Both the canonical image.error
+		// line and its /image/error json v1 fallback count as presence of the
+		// error fact, which suppresses crop_map and contact_sheet.
+		if facts != nil {
+			facts.hasImageError = true
+		}
 		if !renderErrorV4(w, prefix+".error", rawError) {
 			w.fallback(errorJSONPath(prefix+".error"), rawError)
 		}
@@ -931,6 +1051,11 @@ func renderImageV4(w *resultV4Writer, prefix string, raw []byte) bool {
 			continue
 		}
 		w.fallback(imageJSONPath(prefix)+"/"+pointerPart(member.name), member.value)
+	}
+	if facts != nil {
+		facts.hasCanonicalImage = true
+		facts.hasImageSize = width > 0 && height > 0
+		facts.hasImageCrop = values["crop"] != nil
 	}
 	return true
 }
@@ -1167,7 +1292,7 @@ func renderObservationV4(w *resultV4Writer, raw []byte, top map[string]json.RawM
 		w.line("obs " + strings.Join(parts, " "))
 	}
 	if rawImage, present := values["image"]; present {
-		if !renderImageV4(w, "obs.image", rawImage) {
+		if !renderImageV4(w, "obs.image", rawImage, nil) {
 			w.fallback("/observation/image", rawImage)
 		}
 	}

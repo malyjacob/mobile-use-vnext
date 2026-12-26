@@ -87,6 +87,8 @@ func TestDisplayRotationCaptureValidatedEvidence(t *testing.T) {
 		if apiErr == nil || apiErr.Code != protocol.CodeStaleScreen {
 			t.Fatalf("conflict apiErr = %+v, want 409 stale_screen", apiErr)
 		}
+		requireControlledMessage(t, apiErr.Message,
+			"目标屏幕身份或几何已变化"+slimSuffixStaleScreen, "PRIVACY_CANARY_DISPLAY")
 	})
 
 	t.Run("identity mismatch is stale screen", func(t *testing.T) {
@@ -100,6 +102,8 @@ func TestDisplayRotationCaptureValidatedEvidence(t *testing.T) {
 		if apiErr == nil || apiErr.Code != protocol.CodeStaleScreen {
 			t.Fatalf("mismatch apiErr = %+v, want 409 stale_screen", apiErr)
 		}
+		requireControlledMessage(t, apiErr.Message,
+			"目标屏幕身份或几何已变化"+slimSuffixStaleScreen, "PRIVACY_CANARY_DISPLAY")
 	})
 
 	t.Run("invalid rotation is stale screen", func(t *testing.T) {
@@ -111,6 +115,8 @@ func TestDisplayRotationCaptureValidatedEvidence(t *testing.T) {
 		if apiErr == nil || apiErr.Code != protocol.CodeStaleScreen {
 			t.Fatalf("invalid rotation apiErr = %+v, want 409 stale_screen", apiErr)
 		}
+		requireControlledMessage(t, apiErr.Message,
+			"目标屏幕身份或几何已变化"+slimSuffixStaleScreen, "PRIVACY_CANARY_DISPLAY")
 	})
 
 	t.Run("missing evidence falls back to expected", func(t *testing.T) {
@@ -135,6 +141,9 @@ func TestDisplayRotationActRevalidationGate(t *testing.T) {
 			Type: "tap", Target: &protocol.Target{UseRef: true, Ref: button.Ref},
 		})
 		requireNotExecuted(t, result, protocol.CodeStaleScreen)
+		requireControlledMessage(t, result.Error.Message,
+			"目标屏幕身份或几何已变化，本次未派发"+slimSuffixStaleScreen,
+			"com.example")
 		requireRecovery(t, result, protocol.RecoveryEntryObserve, protocol.RecoveryReferenceP,
 			protocol.RecoveryInputRetired, "")
 		if len(h.device.taps) != 0 {
@@ -211,6 +220,9 @@ func TestDisplayRotationActRevalidationGate(t *testing.T) {
 			Type: "double_tap", Target: &protocol.Target{X: 540, Y: 1200},
 		})
 		requireNotExecuted(t, result, protocol.CodeStaleScreen)
+		requireControlledMessage(t, result.Error.Message,
+			"目标屏幕身份或几何已变化，本次未派发"+slimSuffixStaleScreen,
+			"com.example")
 		if len(gestureCalls(h)) != 0 {
 			t.Fatal("gesture dispatched after rotation")
 		}
@@ -573,6 +585,8 @@ func TestDisplayRotationSnapMidReadStale(t *testing.T) {
 	if result.Error == nil || result.Error.Code != protocol.CodeStaleScreen {
 		t.Fatalf("snap mid-read rotation = %+v, want 409 stale_screen", result)
 	}
+	requireControlledMessage(t, result.Error.Message,
+		"目标屏幕身份或几何已变化"+slimSuffixStaleScreen, "PRIVACY_CANARY_DISPLAY")
 }
 
 func TestDisplayRotationWatchMidBurstStale(t *testing.T) {

@@ -147,7 +147,7 @@ func (e *Engine) EndWithOptionsCtx(ctx context.Context, agent, p string, req *pr
 		if !req.AllowBorrowed && session.Mode == "virtual" {
 			if borrowed := borrowedTaskIDsLocked(session); len(borrowed) > 0 {
 				apiErr := protocol.NewError(409, protocol.CodeEndBorrowed,
-					"会话仍有从主屏借入的任务未交还，请先用 app.handoff 归还，或传 allow_borrowed=true 强制结束并清理")
+					"会话仍活动，仍有主屏借入任务未归还；请用最新 ready O 逐个 app.handoff 归还 details.task_ids 后重试 end；仅在用户明确授权移除全部借入任务时才传 allow_borrowed=true")
 				apiErr.Outcome = OutcomeNotExecuted
 				apiErr.WithDetail("task_ids", borrowed)
 				apiErr.WithDetail("retry_parameter", "allow_borrowed")

@@ -41,7 +41,7 @@ func (e *Engine) resolveSnapCrop(work *workState, s *snapSelection) (*protocol.B
 		return &b, zero, nil
 	}
 	if obs == nil || obs.Projection == nil || obs.Projection.Tree == nil || obs.Projection.Tree.Root == nil || obs.Projection.Capture == nil {
-		return nil, zero, protocol.NewError(409, protocol.CodeContentUnavailable, "原观察节点树不可用")
+		return nil, zero, protocol.NewError(409, protocol.CodeContentUnavailable, "原观察节点树不可用；重新 observe 只能获取当前新屏，无法复原历史页面")
 	}
 	ref, projection := *s.request.Node, obs.Projection
 	root := projection.Tree.Root
@@ -53,7 +53,7 @@ func (e *Engine) resolveSnapCrop(work *workState, s *snapSelection) (*protocol.B
 		}
 	} else if idx, ok := projection.Source[ref]; ok {
 		if idx < 0 || idx >= len(projection.Capture.Nodes) {
-			return nil, zero, protocol.NewError(409, protocol.CodeContentUnavailable, "原观察节点映射不可用")
+			return nil, zero, protocol.NewError(409, protocol.CodeContentUnavailable, "原观察节点映射不可用；重新 observe 只能获取当前新屏，无法复原历史页面")
 		}
 		raw = &projection.Capture.Nodes[idx]
 		b = snapBounds(raw.Bounds.Intersect(d.Bounds()))

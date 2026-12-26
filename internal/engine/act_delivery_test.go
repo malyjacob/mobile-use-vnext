@@ -207,6 +207,9 @@ func TestActRevalidationSkipsDeliveryForUnreadableForeground(t *testing.T) {
 
 	result := h.actWith(t, "Punknown", h.tapRefRequest(t, start.Observation.ID, button.Ref))
 	requireNotExecuted(t, result, protocol.CodeForegroundChanged)
+	requireControlledMessage(t, result.Error.Message,
+		"前台窗口已变化，本次未派发"+slimSuffixForegroundChanged,
+		"com.example", "com.other", "Punknown", "agent")
 	if result.Observation != nil {
 		t.Fatalf("unreadable foreground still delivered an observation: %+v", result.Observation)
 	}
@@ -237,6 +240,9 @@ func TestActRevalidationDeliveryReverseControl(t *testing.T) {
 
 	result := h.actWith(t, "Pnogrant", h.tapRefRequest(t, start.Observation.ID, button.Ref))
 	requireNotExecuted(t, result, protocol.CodeTargetChanged)
+	requireControlledMessage(t, result.Error.Message,
+		targetChangedMessage+slimSuffixTargetChanged,
+		"OK-changed", "Pnogrant", "agent", "com.example")
 	if result.Observation != nil {
 		t.Fatalf("disabled delivery still produced an observation: %+v", result.Observation)
 	}
@@ -277,6 +283,9 @@ func TestActRevalidationDeliversOnForegroundChange(t *testing.T) {
 
 	result := h.actWith(t, "Pforeground", h.tapRefRequest(t, start.Observation.ID, button.Ref))
 	requireNotExecuted(t, result, protocol.CodeForegroundChanged)
+	requireControlledMessage(t, result.Error.Message,
+		"前台窗口已变化，本次未派发"+slimSuffixForegroundChanged,
+		"com.example", "com.other", "Pforeground", "agent")
 	if len(h.device.taps) != 0 {
 		t.Fatalf("rejected act dispatched input: %v", h.device.taps)
 	}

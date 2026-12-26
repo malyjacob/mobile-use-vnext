@@ -31,14 +31,14 @@
 
 | 字段 | 当前值 | 说明 |
 | --- | --- | --- |
-| `release_version` | `0.98.0` | 产物发行标识 |
+| `release_version` | `0.99.0` | 产物发行标识 |
 | `contract_version` | `72` | 普通 `/api/*` 与 `/v1/control/sync` 共同契约（须精确匹配；独立 STOP 不校验此值） |
-| `android_version_code` | `104` | Android APK 整数递增版本号 |
-| `source_commit` | `616b27d` | 版本冻结基线（发布清单 `source_commit` 记录实际构建时的完整 HEAD） |
+| `android_version_code` | `105` | Android APK 整数递增版本号 |
+| `source_commit` | `aa0efad` | 版本冻结基线（发布清单 `source_commit` 记录实际构建时的完整 HEAD） |
 
 - 使用 `./scripts/generate-version.ps1` 自动生成并同步 Go、Java、XML 常量与 `AndroidManifest.xml`；用 `-Check` 参数校验一致性（生成文件随源码提交）。
 - 当新增或变更 `/api/*` 请求/响应字段、严格 JSON 接入规则或控制同步契约时，**必须递增 `contract_version`**，并同步递增 `release_version` 与 `android_version_code`。
-- `GOEXPERIMENT=jsonv2` 下运行 `go run ./scripts/toolcatalog`，14 个工具的目录指纹（SHA-256）为 `7d6648e655eabc5a7a972c9e5e8ef08ce39fa0314802c97b291880786bc6fcef`。目录指纹随工具描述或 Schema 变化，独立于共同契约号。Server Instructions 与只读注解须单独核对。
+- `GOEXPERIMENT=jsonv2` 下运行 `go run ./scripts/toolcatalog`，14 个工具的目录指纹（SHA-256）为 `d851794a27b883c506a8aa25b8703eaba07251ad3fff2208d53ff84564aba84e`。目录指纹随工具描述或 Schema 变化，独立于共同契约号。Server Instructions 与只读注解须单独核对。
 - 共同契约 `72` 为 14 个公开工具接入时返回的 `invalid_request` 提供 [受控原因、字段路径和修正提示](interface.md#工具参数诊断)。`notify` 接受必填 `title` 与 `message`（移除旧键 `text`）并返回 `notification.state="queued"`，控制同步 `messages[]` 为 `{id, seq, title, message, created_at}`（允许 `title` 为空串以承接版本 1 迁移记录），同时保留 `text_readback_mismatch` 的 `suspected_decorated_prefix` 原因与[安装预留](control-protocol.md#安装预留)。服务、App、HTTP 与 Go 客户端和探针须使用匹配的契约。旧契约的普通 API 请求返回 `409 contract_mismatch`。MCP 宿主应重连并刷新工具列表、Server Instructions 和本地 Skill 副本。
 - MCP 文本格式版本 `result v4`、`tree v8`、`inspect v5`、`shell v2` 为各自独立的协议标识。[公开差分](interface.md#tree-与-delta)使用 `updates` 与 `children`。切换协议后清除旧基线并重新取得 full。
 

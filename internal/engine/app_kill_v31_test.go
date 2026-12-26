@@ -524,6 +524,12 @@ func TestAppKillPlaybackRetryParameter(t *testing.T) {
 			if result.Error == nil || result.Error.Code != protocol.CodeKillPlayback || result.Outcome != OutcomeNotExecuted {
 				t.Fatalf("playback refusal = %+v, error=%+v", result, result.Error)
 			}
+			wantMessage := slimMsgKillPlaybackUnknown
+			if tc.want == "allow_stop_playback" {
+				wantMessage = slimMsgKillPlaybackKnown
+			}
+			requireControlledMessage(t, result.Error.Message, wantMessage,
+				"com.example.app", "Pkillplayback", "agent", "77")
 			requireAppSummary(t, h, result.OperationID, req, OperationFinished, "preflight", OutcomeNotExecuted, result.App)
 			requireAppRetryParameter(t, h, req, result, tc.want)
 			if h.observationStatus(first.Observation.ID) != ObservationReady || len(h.forceStops()) != 0 {

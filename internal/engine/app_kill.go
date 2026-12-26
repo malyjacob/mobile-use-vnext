@@ -423,7 +423,7 @@ func (e *Engine) killGuard(work *workState, epoch int64, display device.Display,
 		return plan, protocol.NewError(409, protocol.CodeKillPlayback, "无法确认前台服务与播放状态，拒绝强停应用")
 	}
 	if (services.Foreground || media.Playing) && !req.AllowStopPlayback {
-		return plan, protocol.NewError(409, protocol.CodeKillPlayback, "应用有前台服务或正在播放；需要显式允许才能中断").
+		return plan, protocol.NewError(409, protocol.CodeKillPlayback, "应用有前台服务或正在播放；需要显式允许才能中断；仅在用户明确授权时才传 allow_stop_playback=true").
 			WithDetail("retry_parameter", "allow_stop_playback")
 	}
 	canForceStop, forceStopErr := e.dev.ForceStopAvailable(work.Ctx, plan.AndroidUserID)

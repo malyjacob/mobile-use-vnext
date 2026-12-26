@@ -866,7 +866,7 @@ var actRevalidationGeometryGuard = func(capture *device.Capture, obs *observatio
 // geometry. The caller keeps the standard not_executed outcome and observe
 // recovery of every capture failure.
 func actStaleScreen() *protocol.APIError {
-	return protocol.NewError(409, protocol.CodeStaleScreen, "目标屏幕身份或几何已变化，本次未派发")
+	return protocol.NewError(409, protocol.CodeStaleScreen, "目标屏幕身份或几何已变化，本次未派发；请先 observe 刷新页面并重新定位")
 }
 
 func stoppedActRevalidation() *protocol.APIError {
@@ -2336,17 +2336,17 @@ func foregroundMatches(observed, fresh device.Foreground) *protocol.APIError {
 	case device.ForegroundPresent:
 		if fresh.State != device.ForegroundPresent || fresh.Package != observed.Package {
 			return protocol.NewError(409, protocol.CodeForegroundChanged,
-				"前台窗口已变化，本次未派发")
+				"前台窗口已变化，本次未派发；若已返回新 O 请先读新页辨认弹窗或任务，否则 observe 刷新，勿跨窗追点")
 		}
 		if observed.TaskID != nil && fresh.TaskID != nil && *observed.TaskID != *fresh.TaskID {
 			return protocol.NewError(409, protocol.CodeForegroundChanged,
-				"前台任务已变化，本次未派发")
+				"前台任务已变化，本次未派发；若已返回新 O 请先读新页辨认弹窗或任务，否则 observe 刷新，勿跨窗追点")
 		}
 		return nil
 	case device.ForegroundNone:
 		if fresh.State != device.ForegroundNone {
 			return protocol.NewError(409, protocol.CodeForegroundChanged,
-				"前台窗口已变化，本次未派发")
+				"前台窗口已变化，本次未派发；若已返回新 O 请先读新页辨认弹窗或任务，否则 observe 刷新，勿跨窗追点")
 		}
 		return nil
 	default:
@@ -2684,7 +2684,7 @@ func (e *Engine) focusTextWithPointGuard(work *workState, op *operationState, se
 	}
 	if tapErr != nil || receipt != device.DispatchTerminated {
 		return textBinding{}, time.Time{}, e.textError(op, 504, protocol.CodeActionUnknown,
-			"输入已派发，但完成结果无法确认", textStageFocus, textReasonFocusUnconfirmed,
+			"聚焦点击已派发但结果超时未确认，未写入文字；请查 status(P) 或按 recovery 核验现场，勿盲目重写", textStageFocus, textReasonFocusUnconfirmed,
 			OutcomeUncertain, nil)
 	}
 
@@ -2783,7 +2783,7 @@ func (e *Engine) focusTextWithPointGuard(work *workState, op *operationState, se
 		attempt++
 	}
 	return textBinding{}, focusTapEndedAt, e.textError(op, 409, protocol.CodeTextTargetUnknown,
-		"无法唯一绑定目标输入对象", textStageFocus, textReasonFocusUnconfirmed,
+		"聚焦点击已派发但未确认焦点，未写入文字；若已返回新 ready O 请直接读新页，否则按 recovery 核验现场", textStageFocus, textReasonFocusUnconfirmed,
 		OutcomeUncertain, nil)
 }
 

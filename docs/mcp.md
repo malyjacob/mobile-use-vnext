@@ -34,7 +34,7 @@ flowchart LR
 - 对已进入工具处理器并返回 `invalid_request` 的参数拒绝，`text` / `both` 在错误行显示中文修正提示，并在 `error.details` 显示主因与可确定的字段路径；`structured` / `both` 的结果 JSON 保留同一错误。MCP 本地预校验失败先于分配 P；已通过预校验的工作工具如在上游 HTTP 体积门禁被拒，返回结果可带本地 P，服务端尚未登记该次工作。[参数诊断字段和枚举](interface.md#工具参数诊断)
 - **请求引用统一为 `reference`**：`act` 与 `app` 五个变更 kind 需当前 ready `O`；`inspect` 需保留中历史 `O`；`app.list` 支持 ready `O` 或活动原会话 `P`（`act` 与 `inspect` 的 Schema 要求以 `O` 开头）。`end` 另有可选布尔 `allow_borrowed`（默认 `false`）：活跃虚拟会话仍有未交还借入任务时默认返回 `409 end_refused_borrowed`，`details` 携带 `task_ids` 与 `retry_parameter="allow_borrowed"`。
 - **只读注解**。`app.find` 缓存未命中、`app.list`、`snap` 与 `watch` 可在引擎工作位前按 FIFO 等待（共 6 项，各 45 秒）。MCP 不聚合结果。仅 `status`、`inspect`、`diagnose`、`snap` 与 `watch` 发布 `annotations.readOnlyHint=true`。前三者无本次 `P`，`snap` 与 `watch` 仍预分配 `P` 并占工作位。
-- **发现内容**。英文 Server Instructions 从已有证据、用户授权和完成条件出发，说明会话与任务、读树定位、动作前取证选择、结果核验、恢复与交还。调用方可直接复用充分的证据，无需固定调用顺序。其中的 `snap` 示例涵盖普通节点、严格节点、原屏矩形与分区，并说明如何按 `image.crop` 回投坐标。各工具的 Description 区分相邻工具并说明误用风险及恢复动作。输入 Schema 给出字段、互斥与依赖，字段旁的提示保留宿主转换时可能丢失的限制。三层指引合用即可完成调用与恢复。宿主可另外加载含跨工具案例的 [英文 Skill](../skills/mobile-use/SKILL.md)。[目录测试](../internal/mcp/schema_test.go) 报告 SDK 序列化的工具数组与说明正文的 UTF-8 字节数，合计不含 RPC 外壳或 Skill。Schema、Server Instructions、各工具 Description 和 Skill 按正文与结构校验，字节统计只作诊断，单项及合计均不设篇幅上限。
+- **发现内容**。英文 Server Instructions 从当前证据、用户授权与窗口保护出发，说明会话与模式、O/P/ref 权利、紧凑树与 `tree v8 delta` 读法、证据选择、动作核验与恢复、用户协作与结束边界，并给出整屏 JPEG 可能按最长边缩小、JPEG 坐标须换算回 `O.screen` 且勿重复旋转的原则。调用方可直接复用充分的证据，无需固定调用顺序；Instructions 不含 `snap` JSON 示例与局部 `crop` 完整换算公式，局部 `crop` 精确换算公式由 `result v4` 尾段 `note crop_map` 在规范局部图交付时按需给出（见 [3.1](#31-result-v4-外壳投影顺序与省略清单)）。各工具的 Description 说明该工具的核心用法、正例与相邻工具分流。输入 Schema 给出字段、互斥与依赖，字段旁的提示保留宿主转换时可能丢失的限制；低频异常处置由运行时 `error.message` 与 `result v4` `note` 行承接。宿主可另外加载含首屏恢复表与高危跨工具反例的单文件 [英文 Skill](../skills/mobile-use/SKILL.md)。[目录测试](../internal/mcp/schema_test.go) 报告 SDK 序列化的工具数组与说明正文的 UTF-8 字节数，合计不含 RPC 外壳或 Skill。Schema、Server Instructions 与各工具 Description 按正文与结构校验，其字节统计只作诊断、不设篇幅上限；`SKILL.md` 按正文、恢复表、反例与可解码示例校验，并设 UTF-8 LF 体积 `≤ 6,000` 字节的回归上限（由 [skill_test.go](../internal/mcp/skill_test.go) 断言）。
 - **指引维护**。每条规则按调用方的决策确定主要说明位置、遗漏风险、宿主可能裁剪的部分及一个反例。长例只保留一处。涉及授权、不可逆后果、投影丢失和不同入口默认值的提示，可在调用点重复。
 - **校验边界**。Schema 的 `default` 说明省略时的行为。客户端应省略无关参数，避免为所有分支统一填充默认值。跨字段条件、当前授权、会话模式和设备状态仍由服务判断。
 
@@ -42,7 +42,7 @@ flowchart LR
 
 带显式 `O`/`P` 的只读工具（`status`/`inspect`/`diagnose`/`snap`/`watch`/`app list`）在该引用仍定位到本 Agent 当前未过期活动会话时续租至 20 分钟：`snap`/`watch`/`app list` 在通过工作位准入后续租，`inspect` 仅在树读取成功后重验归属再续租，`status`/`diagnose` 在按引用定位到该会话后续租；准入被拒、`inspect` 读取失败或引用未定位到当前活动会话时不续租。取得工作位后的截图失败不回退续租。`status({})`/`diagnose({})`、`app find` 与 `notify` 不续租。`keepalive` 省略或显式覆盖常规租期不影响 `O` 的 15 分钟输入窗口。
 
-- **`act`** 的根对象必填 `reference` 与 `operation`，可选 `image`、`watch` 和 `wait_for`。读取 `properties.operation.anyOf` 中的八个封闭对象，按各自的 `properties.type.enum` 单值选择动作。每个分支分别声明必填项、允许字段和默认值。节点和坐标都适用时，目标内的 `anyOf` 区分 `{ref}` 和 `{x,y}`，两种写法不可混用。
+- **`act`** 的根对象必填 `reference` 与 `operation`，可选 `image`、`watch` 和 `wait_for`。`properties.operation.anyOf` 为固定顺序的 **7 个封闭对象**：`type.enum` 依次为 `["tap","long_press"]`、`["text"]`、`["swipe"]`、`["scroll"]`、`["key"]`、`["double_tap"]`、`["pinch"]`（首支双值枚举合并 `tap` 与 `long_press`，其余 6 支单值枚举，合计不重不漏覆盖 8 种动作）。每个分支分别声明必填项、允许字段和默认值。`tap`/`long_press` 的 `target`、`text` 的 `target` 与 `scroll` 的 `container` 统一为单层封闭选择器对象 `{"type":"object","minProperties":1,"properties":{"ref":{...},"x":{...},"y":{...}},"additionalProperties":false}`（`ref` 为 1–64 字符字符串，`x`/`y` 为非负整数，不设 `required`，不内嵌 `anyOf`）：`{ref}` 与 `{x,y}` 均通过 Schema；`{}` 和未知键在 Schema 层拒绝；不带 `bubble` 的 `{"ref":"n1","x":1,"y":2}`、半坐标 `{"x":1}` 及半坐标带 `bubble` 属于 Schema 放行但由 `protocol.DecodeAct` 在认领前以 `conflicting_fields`/`missing_field` 受控拒绝的边界（不消费 `O`），而 `{"x":0,"y":1}` 携带 `bubble`（或 `ref` 混坐标携带 `bubble`）在 Schema 层即被分支 `not` 拒绝。`double_tap`/`pinch` 的 `target` 与 `swipe` 的 `from`/`to` 为纯坐标 `{x,y}` 封闭对象（`required:["x","y"]`），Schema 层即排除 `ref`。
   - `scroll`：`container`（`ref` 或坐标 `{x,y}`）+ `direction`（`up`/`down`/`left`/`right`）+ 可选 `amount`（闭合四档 `step`/`half`/`page`/`full`，在完整裁剪视口内按二维 ACTION_DOWN 起点规划，可用跨度 15%/30%/60%/85%，注入时长固定 500/450/400/300ms，最小行程 32/48/48/48px，省略为 `page`；不接受 `duration_ms`）；
   - `swipe`：`from`/`to` + 可选 `duration_ms`（50–2000，默认 300）；
   - `tap`/`long_press`：ref 目标支持 presence-aware `bubble`（默认 `true`，坐标目标禁止携带）；
@@ -103,7 +103,7 @@ flowchart LR
    - 纯写入（`auto_submit=false`）在写入获接受但读回不符/不可用时仍返回 `outcome=executed`，附后观察与 `text_readback_mismatch`（带 `stage=verify`、`reason`、`expected_len`/`actual_len`）或 `text_readback_unavailable`（`reason=node_stale|readback_timeout|readback_failed`）warning。`accepted=false` 且读回未吻合仍为 `uncertain`。
    - 已认领且 `auto_submit=true` 时发布仅含 `write` 与 `submit` 两字段的 `text_input`。自动提交在 `stage=verify` 因读回不符/不可用，或在 `stage=submit` 因目标/上下文复核失败时，均返回 `outcome=partial`（`409 text_submit_not_executed`）；首次成功交付带新 ready `O` 且省略 `recovery`，重复 `P`/冻结/交付失败投影 `observe(P, retired)`。
    - `text_readback_mismatch` 的 `suspected_decorated_prefix` 表明本次写前提示态显示的文字完整出现在请求全文之前。该前缀可能属于真实正文。覆盖写入仍可能报 `length_changed`。遇到 `partial` 先读 `text_input` 和新观察，错误结果不保证附图，必要时用 `snap` 严格核对节点。核清全文、目标和授权后只补确定未派发的搜索点击。提交不明时先核对 `status(P)` 和页面回执，有重复风险时停止。草稿保持未提交。
-   - `focus_unconfirmed`（聚焦点击已派发、写入未尝试）返回 `409 text_target_uncertain`（`stage=focus`、`outcome=uncertain`）；在原会话有效且未超时时经短暂判稳交付新 `ready O`，首次响应附 `observation` 并省略 `recovery`。交付失败、重放或 `status(P)` 不附 `observation` 并返回 `observe(P, retired)`；STOP/撤权优先返回 `409 control_revoked`。
+   - `focus_unconfirmed`（聚焦点击已派发、写入未尝试）：聚焦回执已终止但绑定失败返回 `409 text_target_uncertain`（`stage=focus`、`reason=focus_unconfirmed`、`outcome=uncertain`），在原会话有效且未超时时经短暂判稳交付新 `ready O`，首次响应附 `observation` 并省略 `recovery`；聚焦回执未知或报错返回 `504 action_result_uncertain`（`stage=focus`、`reason=focus_unconfirmed`、`outcome=uncertain`），不进入判稳交付。409 分支交付失败、重放或 `status(P)` 不附 `observation` 并返回 `observe(P, retired)`；STOP/撤权优先返回 `409 control_revoked`。
    - 阶段错误的 `error.details` 含 `stage`、`reason`、`dispatch`（固定 `focus`/`write`/`submit` 三键）及可选 `candidate_count`。文本模式写作 `error.details=<紧凑 JSON>`。详见 [接口契约 §6](interface.md#6-post-apiact)。
 2. **`kill` 结果边界**：按核验 Android 用户执行一次 `am force-stop --user <id> <pkg>`，按固定顺序投影 `package`、`android_user_id`、`source_task_id`、`target_task_ids`、`display_id`、`remaining_task_ids`、`target_pids`、`killed_pids`、`remaining_pids`、`restarted`、`package_state`（`stopped_at_check`/`still_present`/`unknown`），保留缺席、显式 `null` 与 `[]` 差异，不为展示额外扫描设备。
 
@@ -188,7 +188,8 @@ end result
 12. `cleanup` 行与错误子行；
 13. `error` 行；
 14. `recovery` 行；
-15. 其余未登记成员按 `json v1` 兜底。
+15. 其余未登记成员按 `json v1` 兜底（各字段解析失败时的内联 `json v1` 行也可出现在上述对应段落原位）；
+16. 派生 `note` 尾段（0–3 行，独立尾段 rank `26`）：位于所有正文行、块、`recovery` 与全部 `json v1` 兜底行之后、`end result` 之前。
 
 #### 显式省略清单
 
@@ -211,10 +212,30 @@ end result
 <summary>展开查看：词法规则、双引号转义与 json v1 兜底规范</summary>
 
 - **无引号 token**：须非空且不含 `<= U+0020`、`=`、`"`、`\`、`U+007F` 或非 ASCII 字符；非法值回退为 `json v1 path="<绝对 RFC 6901 Pointer>" value=<紧凑 JSON>`（`~`→`~0`，`/`→`~1`）。
-- **双引号文本负载**：`error`、`diagnosis.summary` 与 `app_items` 名称使用严格单行 JSON 字符串，转义 `\n`/`\r`/`"`/`\` 与控制字符。
+- **双引号文本负载**：`error`、`diagnosis.summary`、`app_items` 名称与 `note` 文本使用严格单行 JSON 字符串，转义 `\n`/`\r`/`"`/`\` 与控制字符；`note` 文本恒为纯可打印英文 ASCII 受控常量。
 - **块分帧规则**：块前恰 1 个空行，相邻块间恰 1 个空行，块后接行无多余空行。compact 树头不带计数。`inspect v5` 保留节点和条目计数，查询另有匹配数。`events` 与 `output_bytes` 分别用于时间线和命令输出。
 
 </details>
+
+#### `result v4` 派生 `note` 行（尾段 rank `26`）
+
+- **文法与尾段硬边界**：每行形如 `note <kind> "<单行 JSON 字符串>"`（`note` 与 `<kind>` 之间、`<kind>` 与引号之间各恰 1 个空格），每条独占一行。`<kind>` 只能取下表的 9 个值之一，双引号内为严格单行 JSON 字符串且解码后必须逐字等于该 `<kind>` 的受控文本常量。一旦某次解析遇到首条 `note ` 行，直到 `end result` 之前只允许继续出现合法 `note ` 行：其后出现空行、块、正文行、`recovery` 或任何 `json v1` 行均非法。解析方还必须拒绝未知 `kind`、重复 `kind`、表序非严格递增、超过 3 条、文案与 `<kind>` 不符，以及相对规范事实缺漏或多余的 `note`。
+- **触发事实来源与去重截断**：只根据本次**通过规范渲染（未退回 `json v1` 兜底）**的字段状态推导；唯一例外是 `image.error` 存在性标记——规范 `image.error` 行与 `json v1 path="/image/error"`（路径精确等于 `/image/error`，不含 `/observation/image/error` 或 `/image/error/details`）均置位，用于抑制 `crop_map`/`contact_sheet`。整字段退回 `json v1` 时不置对应规范标记（例如 `/warnings`、`/image`、`/watch`、`/act_watch`、`/wait` 或头行 `phase`/`operation_state` 兜底，以及 `obs.image` 内嵌字段），也不从 `json v1` 值反推。同一 `kind` 最多 1 条；同时命中超过 3 条时按下表顺序截断取前 3 条。常规无信号响应输出 0 条（`end result` 前无 `note` 行）。
+- **模式边界与事实等价**：`note` 只在 MCP `result v4`（`text` 与 `both` 模式）输出，不进入 HTTP `/api/*` JSON、`structuredContent`、`structured` 模式的非错文本（`structured` 非错不附文本块）、`diagnostic v1` 或事件日志/账本；`note` 行也不向文本解码对象写入虚拟 JSON 键，同一响应的文本投影与结构化 `Result` 底层事实保持等价。终态重放与 `status(P)` 若只含冻结摘要而无顶层 `image`/`watch`/`act_watch` 图段，按其实际规范渲染段重新判定（无图摘要不触发 `crop_map`/`contact_sheet`；排队中 `status(P)` 的规范头行 `state=running phase=queued` 触发 `queued`）。
+
+| 表序 | `<kind>` | 精确触发条件（规范渲染事实） | 受控英文提示文本（引号内原文） |
+| ---: | --- | --- | --- |
+| 1 | `crop_map` | 规范顶层 `image` 存在、无 `image.error`（含 `/image/error` 兜底）、含 `width>0`/`height>0` 的 `WxH` 段且含有效 `crop=[l,t,r,b]` 段 | `map image pixel (x,y) to screen: (floor(l+(x+0.5)*(r-l)/W), floor(t+(y+0.5)*(b-t)/H)); do not rotate; input needs a ready O` |
+| 2 | `contact_sheet` | 规范顶层 `image` 存在、无 `image.error`（含 `/image/error` 兜底），且存在规范顶层 `watch ` 行或 `status=complete` 的规范 `act_watch ` 行 | `contact sheet frames are tiled and scaled separately; never use sheet coordinates as screen coordinates` |
+| 3 | `text_prefix` | 规范 `warning ` 段（整体 `warnings` 通过校验未兜底）中存在 `code=text_readback_mismatch` 且 `reason=suspected_decorated_prefix` | `readback equals pre-write hint plus requested text; prefix may be real; never strip or blindly rewrite; verify visible text on latest O or strict snap before any authorized submit` |
+| 4 | `text_readback` | 规范 `warning ` 段中存在 `code=text_readback_unavailable`，或存在 `code=text_readback_mismatch` 且 `reason != suspected_decorated_prefix` | `write accepted without exact readback confirmation; verify the field on latest O or strict snap before submitting; never rewrite blindly` |
+| 5 | `text_focus_conflict` | 规范 `warning ` 段中存在 `code=text_focus_conflict` | `another editable field also reported focus; verify the intended field on latest O before submitting` |
+| 6 | `touch_warning` | 规范 `warning ` 段中存在 `code` 为 `ambiguous_point`、`overlapped_point` 或 `overlapped_trajectory` | `warning refs belong to the request O, not the new O; verify which control responded on the new O` |
+| 7 | `queued` | 规范头行含 `state=running` 且含 `phase=queued`（两者均规范拼入头行、未走 `headerFallbacks`） | `still waiting in the read FIFO (6 items, 45s); device capture has not started yet` |
+| 8 | `wait_timeout_met` | 规范 `wait ` 行含 `trigger=timeout` 且含 `condition=met` | `target condition is met on this frame despite timeout (e.g. stability pending); check the tree before repeating` |
+| 9 | `wait_timeout` | 规范 `wait ` 行含 `trigger=timeout` 且 `condition` 不是 `met`（含 `unmet`/`unknown` 及省略 `condition=` 的终帧失败或纯稳定超时） | `wait timed out without cancelling any executed action; read the returned frame or recover a missing observation before waiting again` |
+
+`crop_map` 文本中的 `l,t,r,b` 取自规范 `crop=[l,t,r,b]`（`O.screen` 原屏像素半开边界），`W`/`H` 为该行 `image` 的 JPEG 像素宽和高（如 `1024x683` 中的 `1024`、`683`），`(x,y)` 是 JPEG 图内像素坐标；`x+0.5` 取像素中心后乘缩放比再向下取整映射回原屏，不旋转图片。
 
 ### 3.2 对象行
 
@@ -239,7 +260,7 @@ end result
    n2 input "搜索" value="周杰伦" hint="输入关键词"
    n3 button "搜索"
   end tree
-  error text_submit_not_executed "文字已写入，但提交未执行"
+  error text_submit_not_executed "文字已写入、提交未执行（提交目标或上下文未确认）；若已返回新 O 请先读新页（否则按 recovery 刷新）核对全文与按钮，仅确认未提交且授权仍在时单独补交，勿重写文字"
   error.details={"stage":"submit","reason":"submit_target_unconfirmed","dispatch":{"focus":"not_attempted","write":"dispatched","submit":"not_attempted"}}
   end result
   ```
@@ -247,7 +268,7 @@ end result
   ```text
   auto_recovery strategy=text_rebind original_ref=n7 recovered_ref=n19 attempts=1
   ```
-- **`snap` 的图像投影**。例如 `{"reference":"O1"}` 读取整屏，`{"reference":"O1","region":[600,100,1800,900]}` 获取局部。`text` 交付 `result v4` 文本，`structured` 交付元数据，`both` 同时交付，三种模式都另附且只附一份 JPEG `ImageContent`。以下为两次独立响应的 `image` 行和对应结构化字段示例。
+- **`snap` 的图像投影**。例如 `{"reference":"O1"}` 读取整屏，`{"reference":"O1","region":[600,100,1800,900]}` 获取局部。`text` 交付 `result v4` 文本，`structured` 交付元数据，`both` 同时交付，三种模式都另附且只附一份 JPEG `ImageContent`。以下为两次独立响应的 `image` 行和对应结构化字段示例（第二行含 `crop` 且无 `image.error` 时，完整 `result v4` 尾段还会在该行之后的末尾 `end result` 前输出表序 1 的 `note crop_map` 行）。
 
   ```text
   image 461x1024 read_only screen=1080x2400@115 at=09:08:12
@@ -299,6 +320,8 @@ wait trigger=timeout observation=O4821_78 condition=unmet matches=[n7] total=1 t
 ```json
 {"trigger":"timeout","observation_id":"O4821_78","condition":"unmet","matches":["n7"],"total":1,"target_total":2,"unknown":["n9"],"unknown_total":1,"elapsed_ms":5020}
 ```
+
+上例规范 `wait` 行满足 `trigger=timeout` 且 `condition=unmet`（`!= met`），完整 `result v4` 尾段因此在 `end result` 前附带表序 9 的 `note wait_timeout` 行；若同行 `condition=met` 则附带表序 8 的 `note wait_timeout_met` 行。
 
 <details>
 <summary>展开查看：recovery 行 ref= 确定性解析顺序与 4 条安全红线</summary>

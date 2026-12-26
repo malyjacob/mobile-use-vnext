@@ -173,6 +173,154 @@ func normalizeShellV2Blocks(text string) (string, error) {
 	return out.String(), nil
 }
 
+// canonicalResultV4NoteFacts records the canonical-line facts seen by the test
+// decoder. It is deliberately independent of the encoder facts and never reads
+// values that arrived through json v1 fallback lines; the only cross-fallback
+// fact is hasImageError, which also recognizes json v1 path="/image/error".
+type canonicalResultV4NoteFacts struct {
+	headerState       string
+	headerPhase       string
+	textPrefix        bool
+	textReadback      bool
+	textFocusConflict bool
+	touchWarning      bool
+	hasCanonicalImage bool
+	hasImageSize      bool
+	hasImageCrop      bool
+	hasImageError     bool
+	hasWatchLine      bool
+	actWatchComplete  bool
+	waitTimeout       bool
+	waitCondition     string
+}
+
+// resultV4ParsedNote is one decoded note line (closed kind and controlled text).
+type resultV4ParsedNote struct {
+	kind string
+	text string
+}
+
+// resultV4NoteKindOrder and resultV4NoteKindTexts are the decoder's own copy
+// of the closed note contract. The test oracle never calls the encoder helpers.
+var resultV4NoteKindOrder = map[string]int{
+	"crop_map":            1,
+	"contact_sheet":       2,
+	"text_prefix":         3,
+	"text_readback":       4,
+	"text_focus_conflict": 5,
+	"touch_warning":       6,
+	"queued":              7,
+	"wait_timeout_met":    8,
+	"wait_timeout":        9,
+}
+
+var resultV4NoteKindTexts = map[string]string{
+	"crop_map":            "map image pixel (x,y) to screen: (floor(l+(x+0.5)*(r-l)/W), floor(t+(y+0.5)*(b-t)/H)); do not rotate; input needs a ready O",
+	"contact_sheet":       "contact sheet frames are tiled and scaled separately; never use sheet coordinates as screen coordinates",
+	"text_prefix":         "readback equals pre-write hint plus requested text; prefix may be real; never strip or blindly rewrite; verify visible text on latest O or strict snap before any authorized submit",
+	"text_readback":       "write accepted without exact readback confirmation; verify the field on latest O or strict snap before submitting; never rewrite blindly",
+	"text_focus_conflict": "another editable field also reported focus; verify the intended field on latest O before submitting",
+	"touch_warning":       "warning refs belong to the request O, not the new O; verify which control responded on the new O",
+	"queued":              "still waiting in the read FIFO (6 items, 45s); device capture has not started yet",
+	"wait_timeout_met":    "target condition is met on this frame despite timeout (e.g. stability pending); check the tree before repeating",
+	"wait_timeout":        "wait timed out without cancelling any executed action; read the returned frame or recover a missing observation before waiting again",
+}
+
+// expectedCanonicalResultV4Notes independently derives the expected tail notes
+// from the canonical facts in the fixed table order and truncates to three.
+func expectedCanonicalResultV4Notes(facts canonicalResultV4NoteFacts) []resultV4ParsedNote {
+	var notes []resultV4ParsedNote
+	add := func(kind string) {
+		notes = append(notes, resultV4ParsedNote{kind: kind, text: resultV4NoteKindTexts[kind]})
+	}
+	if facts.hasCanonicalImage && !facts.hasImageError && facts.hasImageSize && facts.hasImageCrop {
+		add("crop_map")
+	}
+	if facts.hasCanonicalImage && !facts.hasImageError && (facts.hasWatchLine || facts.actWatchComplete) {
+		add("contact_sheet")
+	}
+	if facts.textPrefix {
+		add("text_prefix")
+	}
+	if facts.textReadback {
+		add("text_readback")
+	}
+	if facts.textFocusConflict {
+		add("text_focus_conflict")
+	}
+	if facts.touchWarning {
+		add("touch_warning")
+	}
+	if facts.headerState == "running" && facts.headerPhase == "queued" {
+		add("queued")
+	}
+	if facts.waitTimeout && facts.waitCondition == "met" {
+		add("wait_timeout_met")
+	}
+	if facts.waitTimeout && facts.waitCondition != "met" {
+		add("wait_timeout")
+	}
+	if len(notes) > 3 {
+		notes = notes[:3]
+	}
+	return notes
+}
+
+// decodeResultV4NoteLine parses one strict note line `note <kind> "<text>"`.
+func decodeResultV4NoteLine(line string) (resultV4ParsedNote, int, error) {
+	rest, ok := strings.CutPrefix(line, "note ")
+	if !ok {
+		return resultV4ParsedNote{}, 0, fmt.Errorf("invalid note line")
+	}
+	separator := strings.IndexByte(rest, ' ')
+	if separator <= 0 {
+		return resultV4ParsedNote{}, 0, fmt.Errorf("invalid note line")
+	}
+	kind := rest[:separator]
+	rank, known := resultV4NoteKindOrder[kind]
+	if !known {
+		return resultV4ParsedNote{}, 0, fmt.Errorf("unknown note kind %q", kind)
+	}
+	text, err := decodeResultV4NotePayload(rest[separator+1:])
+	if err != nil {
+		return resultV4ParsedNote{}, 0, err
+	}
+	if text != resultV4NoteKindTexts[kind] {
+		return resultV4ParsedNote{}, 0, fmt.Errorf("note %s text mismatch", kind)
+	}
+	return resultV4ParsedNote{kind: kind, text: text}, rank, nil
+}
+
+// decodeResultV4NotePayload accepts exactly one single-line JSON string
+// literal. Raw control characters, trailing values and non-string scalars are
+// rejected with the same strictness as the error message column.
+func decodeResultV4NotePayload(payload string) (string, error) {
+	if len(payload) < 2 || payload[0] != '"' || payload[len(payload)-1] != '"' {
+		return "", fmt.Errorf("note payload is not a JSON string")
+	}
+	for index := 0; index < len(payload); index++ {
+		if payload[index] < 0x20 {
+			return "", fmt.Errorf("note payload contains a raw control character")
+		}
+	}
+	var text string
+	if json.Unmarshal([]byte(payload), &text) != nil {
+		return "", fmt.Errorf("note payload is not a strict JSON string")
+	}
+	return text, nil
+}
+
+// resultV4LineFieldValue reads one bare key=value token from a canonical line.
+func resultV4LineFieldValue(line, prefix, key string) string {
+	for _, part := range strings.Fields(strings.TrimPrefix(line, prefix)) {
+		name, value, ok := strings.Cut(part, "=")
+		if ok && name == key {
+			return value
+		}
+	}
+	return ""
+}
+
 // decodeResultTextV4 is an independent, test-only oracle for the compact v4
 // syntax. It reconstructs the projected facts (never calls the encoder) and
 // applies only the documented defaults: an obs line without status is the
@@ -201,6 +349,7 @@ func decodeResultTextV4(t *testing.T, text string) (map[string]any, bool, error)
 	isError := header[2] == "err"
 	root := map[string]any{}
 	seen := map[string]bool{}
+	var noteFacts canonicalResultV4NoteFacts
 	var warningRows []any
 	put := func(path string, value any) error {
 		parts, err := decodeJSONPointer(path)
@@ -254,6 +403,7 @@ func decodeResultTextV4(t *testing.T, text string) (map[string]any, bool, error)
 			if err := put("/operation_state", value); err != nil {
 				return nil, false, err
 			}
+			noteFacts.headerState = value
 		case "outcome":
 			if err := put("/outcome", value); err != nil {
 				return nil, false, err
@@ -262,14 +412,43 @@ func decodeResultTextV4(t *testing.T, text string) (map[string]any, bool, error)
 			if err := put("/phase", value); err != nil {
 				return nil, false, err
 			}
+			noteFacts.headerPhase = value
 		default:
 			return bad()
 		}
 	}
 	observationID := ""
 	previousBlank := false
+	seenNote := false
+	lastNoteRank := 0
+	var parsedNotes []resultV4ParsedNote
 	for index := 1; index < len(lines)-1; index++ {
 		line := lines[index]
+		if seenNote || strings.HasPrefix(line, "note ") {
+			// The note tail is a hard boundary: once the first note line
+			// starts, every remaining body line must be a valid note line.
+			if !strings.HasPrefix(line, "note ") {
+				return nil, false, fmt.Errorf("non-note line after note tail")
+			}
+			if strings.HasSuffix(line, " ") || strings.ContainsAny(line, "\t\r") {
+				return nil, false, fmt.Errorf("non-canonical whitespace")
+			}
+			note, rank, err := decodeResultV4NoteLine(line)
+			if err != nil {
+				return nil, false, err
+			}
+			if len(parsedNotes) >= 3 {
+				return nil, false, fmt.Errorf("more than three result v4 notes")
+			}
+			if rank <= lastNoteRank {
+				return nil, false, fmt.Errorf("result v4 notes are duplicated or out of order")
+			}
+			lastNoteRank = rank
+			parsedNotes = append(parsedNotes, note)
+			seenNote = true
+			previousBlank = false
+			continue
+		}
 		if line == "" {
 			if previousBlank {
 				return nil, false, fmt.Errorf("repeated blank line")
@@ -294,6 +473,9 @@ func decodeResultTextV4(t *testing.T, text string) (map[string]any, bool, error)
 			}
 			if err := putJSON(path, []byte(value)); err != nil {
 				return nil, false, err
+			}
+			if path == "/image/error" {
+				noteFacts.hasImageError = true
 			}
 			continue
 		}
@@ -343,6 +525,7 @@ func decodeResultTextV4(t *testing.T, text string) (map[string]any, bool, error)
 			if err := put("/image", map[string]any{}); err != nil {
 				return nil, false, err
 			}
+			noteFacts.hasCanonicalImage = true
 		case strings.HasPrefix(line, "image "):
 			image, err := decodeResultV4ImageLine(strings.TrimPrefix(line, "image "))
 			if err != nil {
@@ -351,6 +534,15 @@ func decodeResultTextV4(t *testing.T, text string) (map[string]any, bool, error)
 			if err := put("/image", image); err != nil {
 				return nil, false, err
 			}
+			if width, widthOK := image["width"].(int); widthOK && width > 0 {
+				if height, heightOK := image["height"].(int); heightOK && height > 0 {
+					noteFacts.hasImageSize = true
+				}
+			}
+			if _, present := image["crop"]; present {
+				noteFacts.hasImageCrop = true
+			}
+			noteFacts.hasCanonicalImage = true
 		case strings.HasPrefix(line, "image.error "):
 			errorValue, err := decodeResultV4ErrorLine(strings.TrimPrefix(line, "image.error "))
 			if err != nil {
@@ -359,6 +551,7 @@ func decodeResultTextV4(t *testing.T, text string) (map[string]any, bool, error)
 			if err := put("/image/error", errorValue); err != nil {
 				return nil, false, err
 			}
+			noteFacts.hasImageError = true
 		case strings.HasPrefix(line, "notify.error.details="):
 			if err := putJSON("/notification/error/details", []byte(strings.TrimPrefix(line, "notify.error.details="))); err != nil {
 				return nil, false, err
@@ -427,10 +620,15 @@ func decodeResultTextV4(t *testing.T, text string) (map[string]any, bool, error)
 			if err := decodeResultV4WaitLine(line, put); err != nil {
 				return nil, false, err
 			}
+			trigger := resultV4LineFieldValue(line, "wait ", "trigger")
+			condition := resultV4LineFieldValue(line, "wait ", "condition")
+			noteFacts.waitTimeout = trigger == "timeout"
+			noteFacts.waitCondition = condition
 		case strings.HasPrefix(line, "watch "):
 			if err := decodeResultV4WatchLine(line, put); err != nil {
 				return nil, false, err
 			}
+			noteFacts.hasWatchLine = true
 		case strings.HasPrefix(line, "act_watch.error "):
 			errorValue, err := decodeResultV4ErrorLine(strings.TrimPrefix(line, "act_watch.error "))
 			if err != nil {
@@ -442,6 +640,9 @@ func decodeResultTextV4(t *testing.T, text string) (map[string]any, bool, error)
 		case strings.HasPrefix(line, "act_watch "):
 			if err := decodeResultV4ActWatchLine(line, put); err != nil {
 				return nil, false, err
+			}
+			if resultV4LineFieldValue(line, "act_watch ", "status") == protocol.ActWatchComplete {
+				noteFacts.actWatchComplete = true
 			}
 		case strings.HasPrefix(line, "diagnosis "):
 			if err := decodeResultV4DiagnosisLine(line, put); err != nil {
@@ -528,6 +729,20 @@ func decodeResultTextV4(t *testing.T, text string) (map[string]any, bool, error)
 			if !protocol.ValidWarnings([]protocol.WarningView{w}) {
 				return bad()
 			}
+			switch w.Code {
+			case "text_readback_mismatch":
+				if w.Reason == "suspected_decorated_prefix" {
+					noteFacts.textPrefix = true
+				} else {
+					noteFacts.textReadback = true
+				}
+			case "text_readback_unavailable":
+				noteFacts.textReadback = true
+			case "text_focus_conflict":
+				noteFacts.textFocusConflict = true
+			case "ambiguous_point", "overlapped_point", "overlapped_trajectory":
+				noteFacts.touchWarning = true
+			}
 			rows := warningRows
 			if len(rows) >= 4 {
 				return bad()
@@ -579,6 +794,19 @@ func decodeResultTextV4(t *testing.T, text string) (map[string]any, bool, error)
 			default:
 				return bad()
 			}
+		}
+	}
+	// The note tail is a closed oracle: only canonical-line facts may derive
+	// expected notes, and the parsed tail must match them exactly.
+	expectedNotes := expectedCanonicalResultV4Notes(noteFacts)
+	if len(parsedNotes) != len(expectedNotes) {
+		return nil, false, fmt.Errorf("result v4 note count mismatch: got %d, want %d", len(parsedNotes), len(expectedNotes))
+	}
+	for index := range expectedNotes {
+		if parsedNotes[index] != expectedNotes[index] {
+			return nil, false, fmt.Errorf("result v4 note mismatch at %d: got %s %q, want %s %q",
+				index, parsedNotes[index].kind, parsedNotes[index].text,
+				expectedNotes[index].kind, expectedNotes[index].text)
 		}
 	}
 	// Apply the documented default that an emitted obs line implies status

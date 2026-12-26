@@ -20,8 +20,12 @@ func TestWarningsTestDecoderStrict(t *testing.T) {
 		"json v1 path=\"/warnings\" value=null\nwarning code=ambiguous_point",
 		"json v1 path=\"/warnings\" value=[null]\nwarning code=ambiguous_point",
 	} {
-		if _, _, err := decodeResultTextV4(t, "result v4 ok\n"+body+"\nend result\n"); err == nil {
+		_, _, err := decodeResultTextV4(t, "result v4 ok\n"+body+"\nend result\n")
+		if err == nil {
 			t.Fatalf("accepted malformed warning: %s", body)
+		}
+		if strings.Contains(err.Error(), "note") {
+			t.Fatalf("malformed warning failed only through the note oracle: %v: %s", err, body)
 		}
 	}
 }
@@ -31,9 +35,15 @@ func TestWarningsProjection(t *testing.T) {
 	if !strings.Contains(good, "warning code=ambiguous_point refs=n1,n2\nwarning code=text_readback_mismatch stage=verify reason=length_changed expected_len=7 actual_len=5\n") {
 		t.Fatal(good)
 	}
+	if _, _, err := decodeResultTextV4(t, good); err != nil {
+		t.Fatalf("derived note projection rejected: %v\n%s", err, good)
+	}
 	bad, _ := encodeResultText([]byte(`{"warnings":[{"code":"ambiguous_point"},{"code":"bad"}]}`), false, "")
 	if strings.Contains(bad, "warning code=") || !strings.Contains(bad, `json v1 path="/warnings"`) {
 		t.Fatal(bad)
+	}
+	if _, _, err := decodeResultTextV4(t, bad); err != nil {
+		t.Fatalf("fallback projection rejected: %v\n%s", err, bad)
 	}
 }
 

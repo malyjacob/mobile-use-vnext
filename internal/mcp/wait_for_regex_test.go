@@ -31,7 +31,7 @@ func TestMCPSharedQuerySchema(t *testing.T) {
 			t.Errorf("%s match schema = %+v", name, mode)
 		}
 		requireTestContains(t, mode.Description, "RE2")
-		requireTestContains(t, mode.Description, "case-insensitive")
+		requireTestContains(t, mode.Description, "contains")
 		if name == "wait_for" && !reflect.DeepEqual(schema.Properties.Until.Enum, []string{"exists", "absent", "unique"}) {
 			t.Errorf("until enum = %v", schema.Properties.Until.Enum)
 		}

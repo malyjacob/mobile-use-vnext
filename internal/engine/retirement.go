@@ -317,10 +317,10 @@ func (e *Engine) freezeTextLocked(op *operationState, work *workState) {
 	switch {
 	case sessionValid && deadline && partial:
 		code, reason, message = protocol.CodeTextSubmitNotExecuted, textReasonDeadlineExceeded,
-			"文字已写入，提交未执行"
+			"文字已写入、提交未执行（提交目标或上下文未确认）；若已返回新 O 请先读新页（否则按 recovery 刷新）核对全文与按钮，仅确认未提交且授权仍在时单独补交，勿重写文字"
 	case focusUnconfirmed:
 		code, reason, message = protocol.CodeTextTargetUnknown, textReasonFocusUnconfirmed,
-			"无法唯一绑定目标输入对象"
+			"聚焦点击已派发但未确认焦点，未写入文字；若已返回新 ready O 请直接读新页，否则按 recovery 核验现场"
 	case sessionValid && deadline:
 		code, reason, message = protocol.CodeTextResultUnknown, textReasonDeadlineExceeded,
 			"文字写入结果无法确认"

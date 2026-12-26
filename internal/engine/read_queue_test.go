@@ -84,6 +84,7 @@ func TestAppReadQueueCapacityAndDeadline(t *testing.T) {
 		if full.Error == nil || full.Error.Code != protocol.CodeDeviceBusy || full.Error.Details["reason"] != "queue_full" {
 			t.Fatalf("full: %+v", full)
 		}
+		requireControlledMessage(t, full.Error.Message, slimMsgQueueFull, "P7", "Pother", "agent")
 		for _, i := range []int{0, 2, 5} {
 			cancel[i]()
 			if v := <-results[i]; v.Phase != "query_cancelled" {
@@ -99,6 +100,10 @@ func TestAppReadQueueCapacityAndDeadline(t *testing.T) {
 			if v.Error == nil || v.Error.Details["reason"] != "queue_timeout" {
 				t.Fatalf("deadline: %+v", v)
 			}
+			if v.Error.Code != protocol.CodeDeviceBusy {
+				t.Fatalf("deadline code = %q, want device_busy", v.Error.Code)
+			}
+			requireControlledMessage(t, v.Error.Message, slimMsgQueueTimeout, "P8", "Pother", "agent")
 		}
 		if len(e.readFIFO.wait) != 1 || h.device.appCalls != 0 {
 			t.Fatal("expired ticket executed or retained")

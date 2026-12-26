@@ -191,17 +191,19 @@ func tapTargetSourceMissing() *protocol.APIError {
 }
 
 func tapTargetChanged() *protocol.APIError {
-	return protocol.NewError(409, protocol.CodeTargetChanged, "目标元素已变化，本次未派发")
+	return protocol.NewError(409, protocol.CodeTargetChanged, "目标元素已变化，本次未派发"+targetChangedSuffix)
 }
 
 func tapTargetGeometryError() *protocol.APIError {
 	return protocol.NewError(422, protocol.CodeInvalidTarget, "目标节点没有可用几何")
 }
 
+const noSafeCandidateSuffix = "；请先 inspect、清除遮挡或滚动，勿直接用坐标硬穿遮挡"
+
 func tapNoCandidateError(action protocol.Action) *protocol.APIError {
-	message := "无法在该节点作用域内生成可证明的点击落点"
+	message := "无法在该节点作用域内生成可证明的点击落点" + noSafeCandidateSuffix
 	if action == protocol.ActionLongPress {
-		message = "无法在该节点作用域内生成可证明的长按落点"
+		message = "无法在该节点作用域内生成可证明的长按落点" + noSafeCandidateSuffix
 	}
 	return protocol.NewError(422, protocol.CodeNoSafePoint, message)
 }
@@ -2068,7 +2070,7 @@ func newTapNoSafePointError(action protocol.Action, scope, scopeRef,
 		suffix = "候选点归属不符"
 	case staticReasonColocatedAmbiguous:
 		message := fmt.Sprintf("目标位置存在多个可%s的共位候选，无法唯一确定落点",
-			tapStaticActionLabel(action))
+			tapStaticActionLabel(action)) + noSafeCandidateSuffix
 		apiErr := protocol.NewError(422, protocol.CodeNoSafePoint, message).
 			WithDetail("reason", reason).
 			WithDetail("scope", scope).
@@ -2079,7 +2081,7 @@ func newTapNoSafePointError(action protocol.Action, scope, scopeRef,
 		return apiErr
 	}
 	message := fmt.Sprintf("未能从%s的固定候选中证明%s落点：%s",
-		tapStaticScopeNoun(scope), tapStaticActionLabel(action), suffix)
+		tapStaticScopeNoun(scope), tapStaticActionLabel(action), suffix) + noSafeCandidateSuffix
 	apiErr := protocol.NewError(422, protocol.CodeNoSafePoint, message).
 		WithDetail("reason", reason).
 		WithDetail("scope", scope).

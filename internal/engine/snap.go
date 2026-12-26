@@ -348,7 +348,7 @@ func (e *Engine) alignWorkDisplayFromProbe(work *workState, probe device.Display
 }
 
 func staleImageDisplay() *protocol.APIError {
-	return protocol.NewError(409, protocol.CodeStaleScreen, "目标屏幕代次已变化")
+	return protocol.NewError(409, protocol.CodeStaleScreen, "目标屏幕代次已变化；请先 observe 刷新页面并重新定位")
 }
 
 // imageReadUncommittedOutcomeLocked classifies an uncommitted read in the

@@ -166,7 +166,8 @@ func TestActCancellationClearsStoryboardAndEnds(t *testing.T) {
 func TestActWatchSchemaIsClosed(t *testing.T) {
 	definition := testDefinitionByName(t, "act")
 	if !strings.Contains(string(definition.schema), `"watch"`) ||
-		!strings.Contains(definition.description, "act_watch") ||
+		!strings.Contains(definition.description, "watch={fps,frames}") ||
+		!strings.Contains(definition.description, "motion from action confirmation") ||
 		!strings.Contains(definition.description, "image=true") {
 		t.Fatalf("act schema/description omit the burst contract")
 	}

@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
 )
 
 // This file is the probe-local, independent oracle for the result v4 compact
@@ -37,6 +39,11 @@ type v4Parser struct {
 	sessionSet    bool
 	sessionNull   bool
 	sessionLive   bool
+	noteFacts     canonicalNoteFacts
+	seenNote      bool
+	lastNoteRank  int
+	parsedNotes   []noteItem
+	bareImageLine bool
 }
 
 // decodeResultText parses one complete result v4 projection. It rejects a
@@ -74,6 +81,10 @@ func decodeResultText(text string) (*decodedTextResult, *checkError) {
 		object: make(map[string]any),
 		seen:   make(map[string]bool),
 		header: *header,
+		noteFacts: canonicalNoteFacts{
+			headerState: header.State,
+			headerPhase: header.Phase,
+		},
 	}
 	if header.OperationID != "" {
 		if failure := parser.set([]string{"operation_id"}, header.OperationID); failure != nil {
@@ -97,6 +108,21 @@ func decodeResultText(text string) (*decodedTextResult, *checkError) {
 	}
 	for index := 1; index < len(lines)-1; {
 		line := lines[index]
+		if parser.seenNote || strings.HasPrefix(line, "note ") {
+			// The note tail is a hard boundary: once the first note line
+			// starts, every remaining body line must be a valid note line.
+			if !strings.HasPrefix(line, "note ") {
+				return nil, failf("text_result_note_tail_invalid")
+			}
+			if failure := parser.enter(26); failure != nil {
+				return nil, failure
+			}
+			if failure := parser.decodeNoteLine(line); failure != nil {
+				return nil, failure
+			}
+			index++
+			continue
+		}
 		if strings.Contains(line, " omitted ") &&
 			(strings.HasPrefix(line, "tree v") || strings.HasPrefix(line, "inspect v") ||
 				strings.HasPrefix(line, "shell v") || strings.HasPrefix(line, "timeline v") ||
@@ -140,6 +166,9 @@ func decodeResultText(text string) (*decodedTextResult, *checkError) {
 		index = next
 	}
 	if failure := parser.finish(); failure != nil {
+		return nil, failure
+	}
+	if failure := checkResultV4Notes(parser); failure != nil {
 		return nil, failure
 	}
 
@@ -523,13 +552,32 @@ func (p *v4Parser) decodeLine(lines []string, index int) (int, *checkError) {
 		if failure := p.decodeErrorLine(line, "image.error ", []string{"image", "error"}); failure != nil {
 			return 0, failure
 		}
-	case line == "image" || strings.HasPrefix(line, "image "):
+		p.noteFacts.hasImageError = true
+	case line == "image":
+		if failure := p.enter(12); failure != nil {
+			return 0, failure
+		}
+		// A bare top-level image line carries only the image error line or
+		// member-level json v1 fallbacks; there are no metadata tokens. The
+		// image object is created by those child lines, or empty at finish.
+		p.bareImageLine = true
+		p.noteFacts.hasCanonicalImage = true
+	case strings.HasPrefix(line, "image "):
 		if failure := p.enter(12); failure != nil {
 			return 0, failure
 		}
 		if failure := p.decodeImage(line, "image", []string{"image"}); failure != nil {
 			return 0, failure
 		}
+		p.recordTopLevelImageFacts(line)
+	case strings.HasPrefix(line, "watch "):
+		if failure := p.enter(12); failure != nil {
+			return 0, failure
+		}
+		if failure := p.decodeWatch(line); failure != nil {
+			return 0, failure
+		}
+		p.noteFacts.hasWatchLine = true
 	case line == "session=null":
 		if failure := p.enter(13); failure != nil {
 			return 0, failure
@@ -605,6 +653,7 @@ func (p *v4Parser) decodeLine(lines []string, index int) (int, *checkError) {
 		if failure := p.decodeWait(line); failure != nil {
 			return 0, failure
 		}
+		p.recordWaitNoteFacts(line)
 	case strings.HasPrefix(line, "diagnosis.issues="):
 		if failure := p.enter(21); failure != nil {
 			return 0, failure
@@ -694,6 +743,9 @@ func (p *v4Parser) decodeLine(lines []string, index int) (int, *checkError) {
 		}
 		if failure := setJSONPointer(p.object, p.seen, path, value); failure != nil {
 			return 0, failure
+		}
+		if path == "/image/error" {
+			p.noteFacts.hasImageError = true
 		}
 	default:
 		return 0, failf("text_result_item_invalid")
@@ -1925,7 +1977,13 @@ func (p *v4Parser) decodeActWatch(line string) *checkError {
 	if len(summary) > 0 {
 		watch["summary"] = summary
 	}
-	return p.set([]string{"act_watch"}, watch)
+	if failure := p.set([]string{"act_watch"}, watch); failure != nil {
+		return failure
+	}
+	if status == "complete" {
+		p.noteFacts.actWatchComplete = true
+	}
+	return nil
 }
 
 func (p *v4Parser) decodeDiagnosis(line string) *checkError {
@@ -2078,6 +2136,11 @@ func (p *v4Parser) decodeRecovery(line string) *checkError {
 
 // finish applies the explicit-omission rules that need the complete body.
 func (p *v4Parser) finish() *checkError {
+	if p.bareImageLine {
+		if _, found := lookupPath(p.object, []string{"image"}); !found {
+			p.object["image"] = map[string]any{}
+		}
+	}
 	// The text layer omits effect only when it is unknown. A definite effect is
 	// projected above as its own line; the only remaining zero-cost shape is the
 	// lossless json v1 fallback, which must still not smuggle an unknown state
@@ -2272,6 +2335,21 @@ func (p *v4Parser) decodeWarning(line string) *checkError {
 	}
 	p.object["warnings"] = append(items, w)
 	p.warningLines++
+	reason, _ := w["reason"].(string)
+	switch code {
+	case "text_readback_mismatch":
+		if reason == "suspected_decorated_prefix" {
+			p.noteFacts.textPrefix = true
+		} else {
+			p.noteFacts.textReadback = true
+		}
+	case "text_readback_unavailable":
+		p.noteFacts.textReadback = true
+	case "text_focus_conflict":
+		p.noteFacts.textFocusConflict = true
+	case "ambiguous_point", "overlapped_point", "overlapped_trajectory":
+		p.noteFacts.touchWarning = true
+	}
 	return nil
 }
 
@@ -2286,4 +2364,320 @@ func parseWarningLength(value string) (int, bool) {
 	}
 	parsed, err := strconv.Atoi(value)
 	return parsed, err == nil && parsed >= 0
+}
+
+// canonicalNoteFacts records the canonical-line facts that derive the expected
+// note tail. It is deliberately independent of the encoder and never reads
+// values that arrived through json v1 fallback lines, except hasImageError when
+// the fallback path is exactly "/image/error".
+type canonicalNoteFacts struct {
+	headerState       string
+	headerPhase       string
+	textPrefix        bool
+	textReadback      bool
+	textFocusConflict bool
+	touchWarning      bool
+	hasCanonicalImage bool
+	hasImageSize      bool
+	hasImageCrop      bool
+	hasImageError     bool
+	hasWatchLine      bool
+	actWatchComplete  bool
+	waitTimeout       bool
+	waitCondition     string
+}
+
+// noteItem is one decoded note line (closed kind and controlled text).
+type noteItem struct {
+	kind string
+	text string
+}
+
+// resultV4NoteRanks and resultV4NoteTexts are the probe's own copy of the
+// closed note contract. The probe never calls the encoder helpers.
+var resultV4NoteRanks = map[string]int{
+	"crop_map":            1,
+	"contact_sheet":       2,
+	"text_prefix":         3,
+	"text_readback":       4,
+	"text_focus_conflict": 5,
+	"touch_warning":       6,
+	"queued":              7,
+	"wait_timeout_met":    8,
+	"wait_timeout":        9,
+}
+
+var resultV4NoteTexts = map[string]string{
+	"crop_map":            "map image pixel (x,y) to screen: (floor(l+(x+0.5)*(r-l)/W), floor(t+(y+0.5)*(b-t)/H)); do not rotate; input needs a ready O",
+	"contact_sheet":       "contact sheet frames are tiled and scaled separately; never use sheet coordinates as screen coordinates",
+	"text_prefix":         "readback equals pre-write hint plus requested text; prefix may be real; never strip or blindly rewrite; verify visible text on latest O or strict snap before any authorized submit",
+	"text_readback":       "write accepted without exact readback confirmation; verify the field on latest O or strict snap before submitting; never rewrite blindly",
+	"text_focus_conflict": "another editable field also reported focus; verify the intended field on latest O before submitting",
+	"touch_warning":       "warning refs belong to the request O, not the new O; verify which control responded on the new O",
+	"queued":              "still waiting in the read FIFO (6 items, 45s); device capture has not started yet",
+	"wait_timeout_met":    "target condition is met on this frame despite timeout (e.g. stability pending); check the tree before repeating",
+	"wait_timeout":        "wait timed out without cancelling any executed action; read the returned frame or recover a missing observation before waiting again",
+}
+
+// expectedResultV4Notes independently derives the expected tail notes from the
+// canonical facts in the fixed table order and truncates to three.
+func expectedResultV4Notes(facts canonicalNoteFacts) []noteItem {
+	var notes []noteItem
+	add := func(kind string) {
+		notes = append(notes, noteItem{kind: kind, text: resultV4NoteTexts[kind]})
+	}
+	if facts.hasCanonicalImage && !facts.hasImageError && facts.hasImageSize && facts.hasImageCrop {
+		add("crop_map")
+	}
+	if facts.hasCanonicalImage && !facts.hasImageError && (facts.hasWatchLine || facts.actWatchComplete) {
+		add("contact_sheet")
+	}
+	if facts.textPrefix {
+		add("text_prefix")
+	}
+	if facts.textReadback {
+		add("text_readback")
+	}
+	if facts.textFocusConflict {
+		add("text_focus_conflict")
+	}
+	if facts.touchWarning {
+		add("touch_warning")
+	}
+	if facts.headerState == "running" && facts.headerPhase == "queued" {
+		add("queued")
+	}
+	if facts.waitTimeout && facts.waitCondition == "met" {
+		add("wait_timeout_met")
+	}
+	if facts.waitTimeout && facts.waitCondition != "met" {
+		add("wait_timeout")
+	}
+	if len(notes) > 3 {
+		notes = notes[:3]
+	}
+	return notes
+}
+
+// checkResultV4Notes compares the parsed note tail with the canonical oracle.
+func checkResultV4Notes(parser *v4Parser) *checkError {
+	expected := expectedResultV4Notes(parser.noteFacts)
+	if len(parser.parsedNotes) != len(expected) {
+		return failf("text_result_note_mismatch",
+			field("expected", strconv.Itoa(len(expected))),
+			field("actual", strconv.Itoa(len(parser.parsedNotes))))
+	}
+	for index := range expected {
+		if parser.parsedNotes[index] != expected[index] {
+			return failf("text_result_note_mismatch", field("index", strconv.Itoa(index)))
+		}
+	}
+	return nil
+}
+
+// decodeNoteLine parses one strict `note <kind> "<text>"` line.
+func (p *v4Parser) decodeNoteLine(line string) *checkError {
+	tokens, failure := v4Tokens(line, "note")
+	if failure != nil {
+		return failure
+	}
+	if len(tokens) != 2 {
+		return failf("text_result_note_invalid")
+	}
+	kind := tokens[0]
+	rank, known := resultV4NoteRanks[kind]
+	if !known {
+		return failf("text_result_note_kind_invalid")
+	}
+	if !isTreeJSONString(tokens[1]) {
+		return failf("text_result_note_invalid")
+	}
+	decoded, failure := decodeJSONValue(tokens[1])
+	if failure != nil {
+		return failure
+	}
+	text, ok := decoded.(string)
+	if !ok || text != resultV4NoteTexts[kind] {
+		return failf("text_result_note_text_invalid")
+	}
+	if len(p.parsedNotes) >= 3 {
+		return failf("text_result_note_count_invalid")
+	}
+	if rank <= p.lastNoteRank {
+		return failf("text_result_note_order_invalid")
+	}
+	p.lastNoteRank = rank
+	p.parsedNotes = append(p.parsedNotes, noteItem{kind: kind, text: text})
+	p.seenNote = true
+	return nil
+}
+
+// recordTopLevelImageFacts records the canonical top-level image line facts.
+func (p *v4Parser) recordTopLevelImageFacts(line string) {
+	p.noteFacts.hasCanonicalImage = true
+	tokens, failure := v4Tokens(line, "image ")
+	if failure != nil {
+		return
+	}
+	for _, token := range tokens {
+		if looksLikeGeometryToken(token) {
+			p.noteFacts.hasImageSize = true
+		}
+		if strings.HasPrefix(token, "crop=") {
+			p.noteFacts.hasImageCrop = true
+		}
+	}
+}
+
+// recordWaitNoteFacts reads trigger= and optional condition= from one canonical
+// wait line.
+func (p *v4Parser) recordWaitNoteFacts(line string) {
+	tokens, failure := v4Tokens(line, "wait ")
+	if failure != nil {
+		return
+	}
+	for _, token := range tokens {
+		key, value, found := strings.Cut(token, "=")
+		if !found {
+			continue
+		}
+		switch key {
+		case "trigger":
+			p.noteFacts.waitTimeout = value == "timeout"
+		case "condition":
+			p.noteFacts.waitCondition = value
+		}
+	}
+}
+
+// decodeWatch parses the standalone watch burst summary line:
+//
+//	watch fps=<fps> frames=<captured>/<requested> dropped=<n> grid=<cols>x<rows> elapsed=<ms>ms[ offsets=<o0>,...ms]
+//
+// The column set and order are closed; the semantic half reuses the shared
+// protocol.ValidWatchResult rule.
+func (p *v4Parser) decodeWatch(line string) *checkError {
+	tokens, failure := v4Tokens(line, "watch ")
+	if failure != nil {
+		return failure
+	}
+	if len(tokens) < 5 || len(tokens) > 6 {
+		return failf("text_result_watch_invalid")
+	}
+	order := []string{"fps", "frames", "dropped", "grid", "elapsed", "offsets"}
+	values := make(map[string]string, len(tokens))
+	for index, token := range tokens {
+		key, value, found := strings.Cut(token, "=")
+		if !found || key != order[index] || value == "" {
+			return failf("text_result_watch_invalid")
+		}
+		values[key] = value
+	}
+	fps, err := strconv.ParseFloat(values["fps"], 64)
+	if err != nil || strconv.FormatFloat(fps, 'g', -1, 64) != values["fps"] {
+		return failf("text_result_watch_invalid", field("field", "fps"))
+	}
+	capturedText, requestedText, found := strings.Cut(values["frames"], "/")
+	if !found {
+		return failf("text_result_watch_invalid", field("field", "frames"))
+	}
+	captured, capturedOK := parseWatchDecimal(capturedText)
+	requested, requestedOK := parseWatchDecimal(requestedText)
+	if !capturedOK || !requestedOK {
+		return failf("text_result_watch_invalid", field("field", "frames"))
+	}
+	dropped, droppedOK := parseWatchDecimal(values["dropped"])
+	if !droppedOK {
+		return failf("text_result_watch_invalid", field("field", "dropped"))
+	}
+	colsText, rowsText, found := strings.Cut(values["grid"], "x")
+	if !found {
+		return failf("text_result_watch_invalid", field("field", "grid"))
+	}
+	cols, colsOK := parseWatchDecimal(colsText)
+	rows, rowsOK := parseWatchDecimal(rowsText)
+	if !colsOK || !rowsOK {
+		return failf("text_result_watch_invalid", field("field", "grid"))
+	}
+	elapsed, elapsedOK := parseWatchMilliseconds(values["elapsed"])
+	if !elapsedOK {
+		return failf("text_result_watch_invalid", field("field", "elapsed"))
+	}
+	offsets := make([]any, 0)
+	summaryOffsets := make([]int64, 0)
+	if offsetText, present := values["offsets"]; present {
+		joined, found := strings.CutSuffix(offsetText, "ms")
+		if !found {
+			return failf("text_result_watch_invalid", field("field", "offsets"))
+		}
+		for _, entry := range strings.Split(joined, ",") {
+			offset, valid := parseWatchOffset(entry)
+			if !valid {
+				return failf("text_result_watch_invalid", field("field", "offsets"))
+			}
+			offsets = append(offsets, offset)
+			summaryOffsets = append(summaryOffsets, offset)
+		}
+	}
+	summary := &protocol.WatchResult{
+		FPS:             fps,
+		RequestedFrames: requested,
+		CapturedFrames:  captured,
+		DroppedFrames:   dropped,
+		Cols:            cols,
+		Rows:            rows,
+		ElapsedMS:       elapsed,
+		FrameOffsetsMS:  summaryOffsets,
+	}
+	if !protocol.ValidWatchResult(summary) {
+		return failf("text_result_watch_invalid")
+	}
+	watch := map[string]any{
+		"fps":              fps,
+		"requested_frames": requested,
+		"captured_frames":  captured,
+		"dropped_frames":   dropped,
+		"cols":             cols,
+		"rows":             rows,
+		"elapsed_ms":       elapsed,
+		"frame_offsets_ms": offsets,
+	}
+	return p.set([]string{"watch"}, watch)
+}
+
+// watchDecimalDigits accepts one canonical non-negative decimal integer.
+func watchDecimalDigits(text string) bool {
+	if text == "" || (len(text) > 1 && text[0] == '0') {
+		return false
+	}
+	for index := 0; index < len(text); index++ {
+		if text[index] < '0' || text[index] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func parseWatchDecimal(value string) (int, bool) {
+	if !watchDecimalDigits(value) {
+		return 0, false
+	}
+	parsed, err := strconv.Atoi(value)
+	return parsed, err == nil && parsed >= 0
+}
+
+func parseWatchOffset(value string) (int64, bool) {
+	if !watchDecimalDigits(value) {
+		return 0, false
+	}
+	parsed, err := strconv.ParseInt(value, 10, 64)
+	return parsed, err == nil && parsed >= 0
+}
+
+func parseWatchMilliseconds(value string) (int64, bool) {
+	text, found := strings.CutSuffix(value, "ms")
+	if !found {
+		return 0, false
+	}
+	return parseWatchOffset(text)
 }

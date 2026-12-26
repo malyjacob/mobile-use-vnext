@@ -83,10 +83,11 @@ func TestWarningsBothModeParity(t *testing.T) {
 		t.Fatal(err)
 	}
 	good := "warning code=ambiguous_point refs=n3,n1\nwarning code=overlapped_trajectory\n"
+	touchNote := probeNoteLine("touch_warning") + "\n"
 	for _, tc := range []struct {
 		body  string
 		valid bool
-	}{{good, true}, {"", false}, {"warning code=ambiguous_point refs=n1,n3\nwarning code=overlapped_trajectory\n", false}, {"warning code=ambiguous_point refs=n3,n1\n", false}, {"warning code=overlapped_point refs=n3,n1\nwarning code=overlapped_trajectory\n", false}, {"warning code=overlapped_trajectory\nwarning code=ambiguous_point refs=n3,n1\n", false}} {
+	}{{good + touchNote, true}, {"", false}, {"warning code=ambiguous_point refs=n1,n3\nwarning code=overlapped_trajectory\n" + touchNote, false}, {"warning code=ambiguous_point refs=n3,n1\n" + touchNote, false}, {"warning code=overlapped_point refs=n3,n1\nwarning code=overlapped_trajectory\n" + touchNote, false}, {"warning code=overlapped_trajectory\nwarning code=ambiguous_point refs=n3,n1\n" + touchNote, false}} {
 		result := &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: "result v4 ok op=P1\n" + tc.body + "end result\n"}}, StructuredContent: payload}
 		_, failure := project(result, resultModeBoth)
 		if (failure == nil) != tc.valid {

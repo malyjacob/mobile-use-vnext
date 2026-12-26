@@ -582,7 +582,7 @@ func (e *Engine) publishTreeAttempt(work *workState, session *sessionState, phas
 		e.session.Display.Generation != tree.capture.Display.Generation ||
 		e.session.Display.ID != tree.capture.Display.ID {
 		e.mu.Unlock()
-		return nil, nil, protocol.NewError(409, protocol.CodeStaleScreen, "目标屏幕代次已变化")
+		return nil, nil, protocol.NewError(409, protocol.CodeStaleScreen, "目标屏幕代次已变化；请先 observe 刷新页面并重新定位")
 	}
 	if now.Sub(tree.capture.CapturedAt) > e.cfg.CaptureMaxAge {
 		e.mu.Unlock()
@@ -1282,7 +1282,7 @@ func (e *Engine) readPollCapture(ctx context.Context, session *sessionState) (de
 // the session display expected by the request.
 func resolveCaptureDisplay(expected device.Display,
 	evidence device.DisplayEvidence) (device.Display, *protocol.APIError) {
-	stale := protocol.NewError(409, protocol.CodeStaleScreen, "目标屏幕身份或几何已变化")
+	stale := protocol.NewError(409, protocol.CodeStaleScreen, "目标屏幕身份或几何已变化；请先 observe 刷新页面并重新定位")
 	if evidence.Conflict {
 		return device.Display{}, stale
 	}
@@ -1496,7 +1496,7 @@ func (e *Engine) verifyImageGeometry(ctx context.Context, target device.DisplayT
 	if state.HasGeometry && !sameScreenGeometry(device.Display{
 		Width: state.Width, Height: state.Height, Rotation: state.Rotation,
 	}, want) {
-		return protocol.NewError(409, protocol.CodeStaleScreen, "目标屏幕身份或几何已变化")
+		return protocol.NewError(409, protocol.CodeStaleScreen, "目标屏幕身份或几何已变化；请先 observe 刷新页面并重新定位")
 	}
 	return nil
 }

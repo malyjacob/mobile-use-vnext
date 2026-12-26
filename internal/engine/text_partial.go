@@ -166,7 +166,7 @@ func (e *Engine) finishPartialTerminal(work *workState, op *operationState,
 	}
 	if partialErr == nil || partialErr.Code == "" {
 		partialErr = e.textError(op, 409, protocol.CodeTextSubmitNotExecuted,
-			"文字已写入，提交未执行", textStageSubmit,
+			"文字已写入、提交未执行（提交目标或上下文未确认）；若已返回新 O 请先读新页（否则按 recovery 刷新）核对全文与按钮，仅确认未提交且授权仍在时单独补交，勿重写文字", textStageSubmit,
 			textReasonSubmitTargetUnconfirmed, OutcomePartial, nil)
 	}
 	partialErr.Outcome = OutcomePartial
@@ -199,7 +199,7 @@ func (e *Engine) finishPartialTerminal(work *workState, op *operationState,
 			// publishes no observation for it.
 			public = nil
 			errToSave = e.textErrorLocked(op, 409, protocol.CodeTextSubmitNotExecuted,
-				"文字已写入，提交未执行", partialStageLocked(op),
+				"文字已写入、提交未执行（提交目标或上下文未确认）；若已返回新 O 请先读新页（否则按 recovery 刷新）核对全文与按钮，仅确认未提交且授权仍在时单独补交，勿重写文字", partialStageLocked(op),
 				textReasonDeadlineExceeded, OutcomePartial, nil)
 		}
 		if !revokedTerminal && !deadline && public != nil &&
@@ -345,7 +345,7 @@ func (e *Engine) finishTextFocusUnconfirmedTerminal(work *workState, op *operati
 	}
 	if dispatchErr == nil || dispatchErr.Code == "" {
 		dispatchErr = e.textError(op, 409, protocol.CodeTextTargetUnknown,
-			"无法唯一绑定目标输入对象", textStageFocus, textReasonFocusUnconfirmed,
+			"聚焦点击已派发但未确认焦点，未写入文字；若已返回新 ready O 请直接读新页，否则按 recovery 核验现场", textStageFocus, textReasonFocusUnconfirmed,
 			OutcomeUncertain, nil)
 	}
 	dispatchErr.Outcome = OutcomeUncertain

@@ -12,7 +12,7 @@ import (
 
 func TestSnapCropBothAndTamper(t *testing.T) {
 	const line = "image 20x40 read_only screen=20x100@115 rot=1 crop=[0,30,20,70] at=09:08:13"
-	text := "result v4 ok op=P7391_15\n" + line + "\nend result"
+	text := "result v4 ok op=P7391_15\n" + line + "\n" + probeNoteLine("crop_map") + "\nend result"
 	obj := map[string]any{"operation_id": "P7391_15", "image": map[string]any{"captured_at": "2026-12-24T09:08:13+08:00", "width": 20, "height": 40, "media_type": "image/jpeg", "read_only": true, "screen": map[string]any{"width": 20, "height": 100, "display_id": 115, "rotation": 1}, "crop": [4]int{0, 30, 20, 70}}}
 	var buf bytes.Buffer
 	if err := jpeg.Encode(&buf, image.NewGray(image.Rect(0, 0, 20, 40)), nil); err != nil {

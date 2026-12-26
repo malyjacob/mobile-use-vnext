@@ -315,6 +315,9 @@ func TestInspectRejectsForeignMissingAndEvictedContent(t *testing.T) {
 		// inspect returns no operation, so its errors are access-layer errors:
 		// they carry no recovery projection at all.
 		t.Fatalf("evicted content must be content_unavailable/409: %+v", apiErr)
+	} else {
+		requireControlledMessage(t, apiErr.Message,
+			"原观察内容已不可用"+slimSuffixContentUnavailable, "O902", "PRIVACY_CANARY")
 	}
 }
 
@@ -328,6 +331,9 @@ func TestInspectBudgetsRejectOversizedUnits(t *testing.T) {
 	}); apiErr == nil || apiErr.Code != protocol.CodeInspectionTooLarge ||
 		apiErr.Details["limit"] != 64 {
 		t.Fatalf("full tree over budget: %+v", apiErr)
+	} else {
+		requireControlledMessage(t, apiErr.Message, slimMsgInspectionTooLarge,
+			"O903", "宽", "PRIVACY_CANARY")
 	}
 
 	huge := readonlyNode("n1", protocol.RoleRoot)
@@ -340,11 +346,17 @@ func TestInspectBudgetsRejectOversizedUnits(t *testing.T) {
 	}); apiErr == nil || apiErr.Code != protocol.CodeInspectionTooLarge ||
 		apiErr.Details["limit"] != h.engine.cfg.MaxInspectionUnitBytes {
 		t.Fatalf("oversized subtree: %+v", apiErr)
+	} else {
+		requireControlledMessage(t, apiErr.Message, slimMsgInspectionTooLarge,
+			"O903", "n2", "宽")
 	}
 	if _, apiErr := h.engine.Inspect("agent", &protocol.InspectRequest{
 		Reference: "O903", Target: &protocol.QueryTarget{Text: "宽"},
 	}); apiErr == nil || apiErr.Code != protocol.CodeInspectionTooLarge {
 		t.Fatalf("oversized query hit: %+v", apiErr)
+	} else {
+		requireControlledMessage(t, apiErr.Message, slimMsgInspectionTooLarge,
+			"O903", "宽")
 	}
 }
 
@@ -1120,12 +1132,12 @@ func TestNotifyRejectsEmptyAndOversizedText(t *testing.T) {
 	eng := New(DefaultConfig("instance-test", "agent"), nil, newFakeDevice(),
 		&fakeStore{}, &testProjector{builder: observation.NewBuilder()}, testDiffer{})
 	for name, req := range map[string]*protocol.NotifyRequest{
-		"empty-title":     {Title: "", Message: "ok"},
-		"blank-title":     {Title: " \t\n", Message: "ok"},
-		"overlong-title":  {Title: strings.Repeat("t", protocol.MaxNotifyTitleRunes+1), Message: "ok"},
-		"empty-message":   {Title: "ok", Message: ""},
-		"blank-message":   {Title: "ok", Message: " \t\n"},
-		"overlong-msg":    {Title: "ok", Message: strings.Repeat("x", protocol.MaxTextRunes+1)},
+		"empty-title":    {Title: "", Message: "ok"},
+		"blank-title":    {Title: " \t\n", Message: "ok"},
+		"overlong-title": {Title: strings.Repeat("t", protocol.MaxNotifyTitleRunes+1), Message: "ok"},
+		"empty-message":  {Title: "ok", Message: ""},
+		"blank-message":  {Title: "ok", Message: " \t\n"},
+		"overlong-msg":   {Title: "ok", Message: strings.Repeat("x", protocol.MaxTextRunes+1)},
 	} {
 		got, apiErr := eng.Notify("agent", "", req)
 		if apiErr != nil {

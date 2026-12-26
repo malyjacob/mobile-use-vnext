@@ -11,6 +11,15 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+// probeNoteLine formats one controlled canonical note line for fixtures.
+func probeNoteLine(kind string) string {
+	encoded, err := json.Marshal(resultV4NoteTexts[kind])
+	if err != nil {
+		panic(err)
+	}
+	return "note " + kind + " " + string(encoded)
+}
+
 func TestParseResultMode(t *testing.T) {
 	for _, mode := range []string{resultModeBoth, resultModeText, resultModeStructured} {
 		if actual, ok := parseResultMode(mode); !ok || actual != mode {
@@ -903,6 +912,7 @@ func TestDecodeResultTextEmptyDeltaWithWait(t *testing.T) {
 		"\n" +
 		"end tree\n" +
 		"wait trigger=timeout observation=O4821_9 condition=met matches=[n3 n8] total=2 elapsed_ms=1000\n" +
+		probeNoteLine("wait_timeout_met") + "\n" +
 		"end result\n"
 	decoded, failure := decodeResultText(text)
 	if failure != nil {
@@ -2340,5 +2350,279 @@ func TestDecodeResultTextDiagnosisSchedule(t *testing.T) {
 	}
 	if _, failure := decodeResultText(strings.Replace(text, line, line+"\n"+line, 1)); failure == nil {
 		t.Fatal("duplicate schedule accepted")
+	}
+}
+
+// noteFixtureBase returns the canonical multi-note projection used by the
+// decoder tamper controls. It carries two warnings, a full-screen image and a
+// standalone watch summary so the expected tail is contact_sheet, text_prefix,
+// text_focus_conflict in table order.
+func noteFixtureBase() string {
+	return "result v4 ok op=P1\n" +
+		"warning code=text_readback_mismatch stage=verify reason=suspected_decorated_prefix expected_len=4 actual_len=8\n" +
+		"warning code=text_focus_conflict stage=focus reason=multiple_focused_editors refs=n1\n" +
+		"image 100x200 read_only screen=100x200 at=09:08:13\n" +
+		"watch fps=1 frames=2/2 dropped=0 grid=2x1 elapsed=1000ms offsets=0,500ms\n" +
+		probeNoteLine("contact_sheet") + "\n" +
+		probeNoteLine("text_prefix") + "\n" +
+		probeNoteLine("text_focus_conflict") + "\n" +
+		"end result\n"
+}
+
+func noteFixtureTwo() string {
+	return "result v4 ok op=P1\n" +
+		"warning code=text_readback_mismatch stage=verify reason=suspected_decorated_prefix expected_len=4 actual_len=8\n" +
+		"image 100x200 read_only screen=100x200 at=09:08:13\n" +
+		"watch fps=1 frames=2/2 dropped=0 grid=2x1 elapsed=1000ms offsets=0,500ms\n" +
+		probeNoteLine("contact_sheet") + "\n" +
+		probeNoteLine("text_prefix") + "\n" +
+		"end result\n"
+}
+
+func TestResultV4DecodesTopLevelWatch(t *testing.T) {
+	const watchLine = "fps=1 frames=2/2 dropped=0 grid=2x1 elapsed=1000ms offsets=0,500ms"
+	watchText := "result v4 ok\nwatch " + watchLine + "\nend result\n"
+	decoded, failure := decodeResultText(watchText)
+	if failure != nil {
+		t.Fatalf("standalone watch rejected: %v %v", failure.reason, failure.fields)
+	}
+	watchObject, ok := lookupPath(decoded.object, []string{"watch"})
+	if !ok {
+		t.Fatal("watch object missing")
+	}
+	want := map[string]any{
+		"fps": 1.0, "requested_frames": 2, "captured_frames": 2, "dropped_frames": 0,
+		"cols": 2, "rows": 1, "elapsed_ms": int64(1000),
+		"frame_offsets_ms": []any{int64(0), int64(500)},
+	}
+	if !semanticEqual(watchObject, want) {
+		t.Fatalf("watch object = %#v", watchObject)
+	}
+
+	// A frozen no-image replay carries only the summary and still decodes.
+	payload := map[string]any{
+		"watch": map[string]any{
+			"fps": 1, "requested_frames": 2, "captured_frames": 2, "dropped_frames": 0,
+			"cols": 2, "rows": 1, "elapsed_ms": 1000,
+			"frame_offsets_ms": []any{0, 500},
+		},
+	}
+	if _, failure := project(&sdk.CallToolResult{
+		Content: []sdk.Content{&sdk.TextContent{Text: watchText}}, StructuredContent: payload,
+	}, resultModeBoth); failure != nil {
+		t.Fatalf("both-mode watch parity: %v %v", failure.reason, failure.fields)
+	}
+
+	// The act_watch complete summary uses the identical structure.
+	actWatchText := "result v4 ok\nact_watch status=complete start_after=10ms to_tree=20ms " + watchLine + "\nend result\n"
+	actDecoded, failure := decodeResultText(actWatchText)
+	if failure != nil {
+		t.Fatalf("act_watch summary rejected: %v %v", failure.reason, failure.fields)
+	}
+	summary, ok := lookupPath(actDecoded.object, []string{"act_watch", "summary"})
+	if !ok || !semanticEqual(summary, watchObject) {
+		t.Fatalf("act_watch summary = %#v, want %#v", summary, watchObject)
+	}
+}
+
+func TestResultV4WatchRejectsMalformed(t *testing.T) {
+	bad := []struct {
+		name   string
+		line   string
+		reason string
+	}{
+		{"missing dropped", "fps=1 frames=2/2 grid=2x1 elapsed=1000ms offsets=0,500ms", ""},
+		{"missing offsets", "fps=1 frames=2/2 dropped=0 grid=2x1 elapsed=1000ms", "text_result_watch_invalid"},
+		{"captured above requested", "fps=1 frames=3/2 dropped=0 grid=3x1 elapsed=1000ms offsets=0,100,200ms", "text_result_watch_invalid"},
+		{"dropped mismatch", "fps=1 frames=2/2 dropped=1 grid=2x1 elapsed=1000ms offsets=0,500ms", "text_result_watch_invalid"},
+		{"captured below minimum", "fps=1 frames=1/2 dropped=1 grid=1x1 elapsed=1000ms offsets=0ms", "text_result_watch_invalid"},
+		{"grid without rows", "fps=1 frames=2/2 dropped=0 grid=2 elapsed=1000ms offsets=0,500ms", "text_result_watch_invalid"},
+		{"grid empty trailing row", "fps=1 frames=2/2 dropped=0 grid=2x3 elapsed=1000ms offsets=0,500ms", "text_result_watch_invalid"},
+		{"fps out of set", "fps=3 frames=2/2 dropped=0 grid=2x1 elapsed=1000ms offsets=0,500ms", "text_result_watch_invalid"},
+		{"fps non canonical", "fps=1.0 frames=2/2 dropped=0 grid=2x1 elapsed=1000ms offsets=0,500ms", "text_result_watch_invalid"},
+		{"fps text", "fps=slow frames=2/2 dropped=0 grid=2x1 elapsed=1000ms offsets=0,500ms", "text_result_watch_invalid"},
+		{"frames shape", "fps=1 frames=2-2 dropped=0 grid=2x1 elapsed=1000ms offsets=0,500ms", "text_result_watch_invalid"},
+		{"elapsed without ms", "fps=1 frames=2/2 dropped=0 grid=2x1 elapsed=1000 offsets=0,500ms", "text_result_watch_invalid"},
+		{"offsets without ms", "fps=1 frames=2/2 dropped=0 grid=2x1 elapsed=1000ms offsets=0,500", "text_result_watch_invalid"},
+		{"offsets decrease", "fps=1 frames=2/2 dropped=0 grid=2x1 elapsed=1000ms offsets=100,0ms", "text_result_watch_invalid"},
+		{"extra token", "fps=1 frames=2/2 dropped=0 grid=2x1 elapsed=1000ms offsets=0,500ms future=1", ""},
+		{"reordered columns", "frames=2/2 fps=1 dropped=0 grid=2x1 elapsed=1000ms offsets=0,500ms", "text_result_watch_invalid"},
+		{"double space", "fps=1  frames=2/2 dropped=0 grid=2x1 elapsed=1000ms offsets=0,500ms", ""},
+	}
+	for _, tc := range bad {
+		t.Run(tc.name, func(t *testing.T) {
+			_, failure := decodeResultText("result v4 ok\nwatch " + tc.line + "\nend result\n")
+			if failure == nil {
+				t.Fatalf("accepted malformed watch line %q", tc.line)
+			}
+			if tc.reason != "" && failure.reason != tc.reason {
+				t.Fatalf("failure = %s, want %s", failure.reason, tc.reason)
+			}
+		})
+	}
+	// watch after session is out of rank order.
+	orderText := "result v4 ok\nsession active mode=virtual origin=P1\nwatch fps=1 frames=2/2 dropped=0 grid=2x1 elapsed=1000ms offsets=0,500ms\nend result\n"
+	if _, failure := decodeResultText(orderText); failure == nil || failure.reason != "text_result_order_invalid" {
+		t.Fatalf("watch order failure = %v, want text_result_order_invalid", failure)
+	}
+}
+
+func TestResultV4DecodesDerivedNotesPositive(t *testing.T) {
+	cases := []struct {
+		name string
+		text string
+	}{
+		{"crop_map", "result v4 ok op=P1\n" +
+			"image 20x40 read_only screen=20x100@115 rot=1 crop=[0,30,20,70] at=09:08:13\n" +
+			probeNoteLine("crop_map") + "\nend result\n"},
+		{"contact_sheet", "result v4 ok op=P1\n" +
+			"image 100x200 read_only screen=100x200 at=09:08:13\n" +
+			"watch fps=1 frames=2/2 dropped=0 grid=2x1 elapsed=1000ms offsets=0,500ms\n" +
+			probeNoteLine("contact_sheet") + "\nend result\n"},
+		{"text_prefix", "result v4 ok\n" +
+			"warning code=text_readback_mismatch stage=verify reason=suspected_decorated_prefix expected_len=4 actual_len=8\n" +
+			probeNoteLine("text_prefix") + "\nend result\n"},
+		{"text_readback", "result v4 ok\n" +
+			"warning code=text_readback_mismatch stage=verify reason=length_changed expected_len=7 actual_len=5\n" +
+			probeNoteLine("text_readback") + "\nend result\n"},
+		{"text_readback_unavailable", "result v4 ok\n" +
+			"warning code=text_readback_unavailable stage=verify reason=node_stale\n" +
+			probeNoteLine("text_readback") + "\nend result\n"},
+		{"text_focus_conflict", "result v4 ok\n" +
+			"warning code=text_focus_conflict stage=focus reason=multiple_focused_editors refs=n1\n" +
+			probeNoteLine("text_focus_conflict") + "\nend result\n"},
+		{"touch_warning", "result v4 ok\n" +
+			"warning code=ambiguous_point refs=n1,n2\n" +
+			probeNoteLine("touch_warning") + "\nend result\n"},
+		{"queued", "result v4 ok op=P1 state=running phase=queued\n" +
+			probeNoteLine("queued") + "\nend result\n"},
+		{"wait_timeout_met", "result v4 ok\n" +
+			"wait trigger=timeout observation=O7 condition=met matches=[n4] total=1 elapsed_ms=1000\n" +
+			probeNoteLine("wait_timeout_met") + "\nend result\n"},
+		{"wait_timeout_unmet", "result v4 ok\n" +
+			"wait trigger=timeout observation=O7 condition=unmet matches=[n4] total=1 elapsed_ms=1000\n" +
+			probeNoteLine("wait_timeout") + "\nend result\n"},
+		{"wait_timeout_unknown", "result v4 ok\n" +
+			"wait trigger=timeout observation=O3 condition=unknown elapsed_ms=1200\n" +
+			probeNoteLine("wait_timeout") + "\nend result\n"},
+		{"wait_timeout_omitted_condition", "result v4 ok\n" +
+			"wait trigger=timeout elapsed_ms=1200\n" +
+			probeNoteLine("wait_timeout") + "\nend result\n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			decoded, failure := decodeResultText(tc.text)
+			if failure != nil {
+				t.Fatalf("rejected valid note projection: %v %v\n%s", failure.reason, failure.fields, tc.text)
+			}
+			if _, present := decoded.object["note"]; present {
+				t.Fatal("note became a virtual fact key")
+			}
+		})
+	}
+	// No-note projections stay valid.
+	for _, text := range []string{
+		"result v4 ok\nend result\n",
+		"result v4 ok op=P1\nimage 100x200 read_only screen=100x200 at=09:08:13\nend result\n",
+		"result v4 ok\nwait trigger=elapsed elapsed_ms=3010\nend result\n",
+	} {
+		if _, failure := decodeResultText(text); failure != nil {
+			t.Fatalf("rejected no-note projection: %v %v", failure.reason, failure.fields)
+		}
+	}
+}
+
+func TestResultV4DerivedNotesDecoderRejectsTampering(t *testing.T) {
+	base := noteFixtureBase()
+	if _, failure := decodeResultText(base); failure != nil {
+		t.Fatalf("baseline note text rejected: %v %v\n%s", failure.reason, failure.fields, base)
+	}
+	base2 := noteFixtureTwo()
+	if _, failure := decodeResultText(base2); failure != nil {
+		t.Fatalf("baseline two-note text rejected: %v %v\n%s", failure.reason, failure.fields, base2)
+	}
+	recoveryValid := "result v4 ok op=P1 state=running phase=queued\n" +
+		"recovery entry=status ref=P1\n" +
+		probeNoteLine("queued") + "\nend result\n"
+	if _, failure := decodeResultText(recoveryValid); failure != nil {
+		t.Fatalf("baseline recovery/note text rejected: %v %v\n%s", failure.reason, failure.fields, recoveryValid)
+	}
+	lines := strings.Split(strings.TrimSuffix(base, "\n"), "\n")
+	tampered := []struct {
+		name string
+		text string
+	}{
+		{"missing expected note", strings.Join(append(append([]string{}, lines[:7]...), lines[8:]...), "\n") + "\n"},
+		{"extra unexpected note", strings.Replace(base2, "end result\n", probeNoteLine("touch_warning")+"\nend result\n", 1)},
+		{"reordered notes", strings.Join([]string{lines[0], lines[1], lines[2], lines[3], lines[4], lines[5], lines[7], lines[6], lines[8]}, "\n") + "\n"},
+		{"changed note text", strings.Replace(base, resultV4NoteTexts["contact_sheet"], "contact sheet frames are tiled and scale separately; never use sheet coordinates as screen coordinates", 1)},
+		{"fourth note", strings.Replace(base, "end result\n", probeNoteLine("wait_timeout")+"\nend result\n", 1)},
+		{"duplicate kind", strings.Replace(base2, "end result\n", probeNoteLine("contact_sheet")+"\nend result\n", 1)},
+		{"unknown kind", strings.Replace(base2, "end result\n", "note future_note \"text\"\nend result\n", 1)},
+		{"note before recovery", "result v4 ok op=P1 state=running phase=queued\n" +
+			probeNoteLine("queued") + "\nrecovery entry=status ref=P1\nend result\n"},
+		{"json v1 after note", strings.Replace(base, "end result\n", "json v1 path=\"/foo\" value=1\nend result\n", 1)},
+		{"body line after note", strings.Replace(base, "end result\n", "can_start=true\nend result\n", 1)},
+		{"block after note", strings.Replace(base, "end result\n", "tree v8 full\nend result\n", 1)},
+		{"blank line after note", strings.Replace(base, "end result\n", "\nend result\n", 1)},
+	}
+	for _, tc := range tampered {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, failure := decodeResultText(tc.text); failure == nil {
+				t.Fatalf("accepted tampered note text:\n%s", tc.text)
+			}
+		})
+	}
+}
+
+func TestResultV4NoteOracleSuppressesImageError(t *testing.T) {
+	if notes := expectedResultV4Notes(canonicalNoteFacts{
+		hasCanonicalImage: true, hasImageSize: true, hasImageCrop: true,
+		hasImageError: true, hasWatchLine: true, actWatchComplete: true,
+	}); len(notes) != 0 {
+		t.Fatalf("oracle emitted notes despite hasImageError: %+v", notes)
+	}
+	if notes := expectedResultV4Notes(canonicalNoteFacts{
+		hasCanonicalImage: true, hasImageSize: true, hasImageCrop: true, hasWatchLine: true,
+	}); len(notes) != 2 || notes[0].kind != "crop_map" || notes[1].kind != "contact_sheet" {
+		t.Fatalf("oracle order = %+v", notes)
+	}
+
+	// A /image/error fallback suppresses contact_sheet even with a watch line.
+	fallbackText := "result v4 ok op=P1\n" +
+		"image 100x200 read_only screen=100x200 at=09:08:13\n" +
+		"watch fps=1 frames=2/2 dropped=0 grid=2x1 elapsed=1000ms offsets=0,500ms\n" +
+		"json v1 path=\"/image/error\" value={\"code\":\"image_capture\"}\n" +
+		"end result\n"
+	if _, failure := decodeResultText(fallbackText); failure != nil {
+		t.Fatalf("image error fallback projection rejected: %v %v", failure.reason, failure.fields)
+	}
+	forged := strings.Replace(fallbackText, "end result\n", probeNoteLine("contact_sheet")+"\nend result\n", 1)
+	if _, failure := decodeResultText(forged); failure == nil || failure.reason != "text_result_note_mismatch" {
+		t.Fatalf("forged contact_sheet failure = %v, want text_result_note_mismatch", failure)
+	}
+
+	// The canonical image.error line has the same suppression effect.
+	canonicalErrorText := "result v4 ok op=P1\n" +
+		"image 100x200 read_only screen=100x200 at=09:08:13\n" +
+		"image.error image_capture \"failed\"\n" +
+		"watch fps=1 frames=2/2 dropped=0 grid=2x1 elapsed=1000ms offsets=0,500ms\n" +
+		"end result\n"
+	if _, failure := decodeResultText(canonicalErrorText); failure != nil {
+		t.Fatalf("canonical image.error projection rejected: %v %v", failure.reason, failure.fields)
+	}
+	forgedCanonical := strings.Replace(canonicalErrorText, "end result\n", probeNoteLine("contact_sheet")+"\nend result\n", 1)
+	if _, failure := decodeResultText(forgedCanonical); failure == nil || failure.reason != "text_result_note_mismatch" {
+		t.Fatalf("forged canonical contact_sheet failure = %v, want text_result_note_mismatch", failure)
+	}
+
+	// A bare top-level image line carrying only image.error is also canonical.
+	bareImageText := "result v4 ok op=P1\nimage\nimage.error image_capture \"failed\"\nend result\n"
+	if _, failure := decodeResultText(bareImageText); failure != nil {
+		t.Fatalf("bare image error projection rejected: %v %v", failure.reason, failure.fields)
+	}
+	forgedBare := strings.Replace(bareImageText, "end result\n", probeNoteLine("crop_map")+"\nend result\n", 1)
+	if _, failure := decodeResultText(forgedBare); failure == nil || failure.reason != "text_result_note_mismatch" {
+		t.Fatalf("forged bare crop_map failure = %v, want text_result_note_mismatch", failure)
 	}
 }

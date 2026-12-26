@@ -9,7 +9,7 @@ import (
 )
 
 func snapChanged() *protocol.APIError {
-	return protocol.NewError(409, protocol.CodeTargetChanged, "目标节点已变化，无法确认截图区域")
+	return protocol.NewError(409, protocol.CodeTargetChanged, "截图目标已变化且未返回新 O；请先 observe 刷新并重新定位，勿沿用旧 ref 或用普通截图代替定位")
 }
 
 func snapHierarchy() *protocol.APIError {
@@ -46,7 +46,7 @@ func snapForeground(old, live device.Foreground) *protocol.APIError {
 		return unknown
 	}
 	if foregroundMatches(old, live) != nil {
-		return protocol.NewError(409, protocol.CodeForegroundChanged, "截图目标的前台或任务已变化")
+		return protocol.NewError(409, protocol.CodeForegroundChanged, "截图目标的前台或任务已变化且未返回新 O；请先 observe 辨认当前窗口与弹窗，勿跨任务沿用旧目标")
 	}
 	if old.TaskID != nil && live.TaskID == nil {
 		return unknown

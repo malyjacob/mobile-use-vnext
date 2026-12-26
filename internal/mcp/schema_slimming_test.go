@@ -8,15 +8,17 @@ import (
 	"testing"
 )
 
-// Per-tool SHA-256 of the description-free schemas exported at 8053230.
-// Compare to that fixed source even when publishing a new catalog digest.
+// Per-tool SHA-256 of the description-free schemas. Thirteen tools remain
+// identical to the 8053230 structure; act is pinned at the V2 structure with
+// seven operation branches and the single-layer {ref,x,y} selectors.
+// Compare to these fixed sources even when publishing a new catalog digest.
 var workflowSchemaBaseline = map[string]string{
 	"start":     "d746974fa9afd5e951f76f9af38954b0ad7f436f2120dc974da65e5ee39f856f",
 	"status":    "fc1c211f28264125975b57d4dce3a063636e2b6bc39ad4a5df96a9c5dff5e993",
 	"observe":   "bfd1cdeb3f2a5f511977cb130c0574ee6877f10d054e1085f8ab7487d02aae40",
 	"snap":      "3bccdb46d641a32bc53e9cf556c3641f3dc3b1ce20e04739ac458a7a38900c9a",
 	"wait_for":  "b00565a5e657b892856938de619a93b812db64d8c6e13499dcf8c04eaefbf446",
-	"act":       "208996041e36511013d41ca50d4ad7500c59b4fc6dc3c689296c6152fc35ef27",
+	"act":       "37339bf0d05d1a9a727bdea50239bcdebd8658ff71c1fb515df898b9627007a1",
 	"inspect":   "27a5ad9611767269da16193fc7194e1588f0f898f4e83c9a6fe6f7dd8a440a35",
 	"keepalive": "35889d08c9493a83a50cb44c2848d1198f69ec0ae2b1233fc3c8cfb97b1b0970",
 	"end":       "e52c67a84a90a1c59f0518503733e6848e9564e05b5eaac53ccfa3b10f938e6e",
@@ -71,7 +73,7 @@ func TestDiscoverySchemaStructureBaseline(t *testing.T) {
 		}
 		stripDiscoverySchemaDescriptions(schema)
 		if !matchesWorkflowSchema(t, tool.Name, schema) {
-			t.Errorf("%s: structure differs from 8053230 beyond snap.region.oneOf -> anyOf", tool.Name)
+			t.Errorf("%s: structure differs from the pinned baseline (13 tools at 8053230; act at V2 7-branch)", tool.Name)
 		}
 		structure = append(structure, toolStructure{tool.Name, schema, tool.ReadOnlyHint})
 	}
@@ -79,7 +81,7 @@ func TestDiscoverySchemaStructureBaseline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const baseline = "790225d16ce8ce9279ef504c2f0beaf7454b762f3ca3a8c266124e395fbec4b5"
+	const baseline = "28c39406ee2b042d1db1f1960178c8be0e3657edd6e53a9070cec8706ec30573"
 	if got := fmt.Sprintf("%x", sha256.Sum256(wire)); got != baseline {
 		t.Fatalf("catalog structure digest = %s, want %s", got, baseline)
 	}
@@ -97,6 +99,11 @@ func TestWorkflowSchemaRejectsDrift(t *testing.T) {
 		{"snap", `"minItems":4`, `"minItems":3`},
 		{"snap", `"maxItems":4`, `"maxItems":5`},
 		{"app", `"anyOf":`, `"oneOf":`},
+		{"act", `"enum":["tap","long_press"]`, `"enum":["tap"]`},
+		{"act", `"additionalProperties":false,"properties":{"x":{"minimum":0,"type":"integer"},"y":{"minimum":0,"type":"integer"}},"required":["x","y"],"type":"object"},"type":{"enum":["double_tap"]`,
+			`"additionalProperties":true,"properties":{"x":{"minimum":0,"type":"integer"},"y":{"minimum":0,"type":"integer"}},"required":[],"type":"object"},"type":{"enum":["double_tap"]`},
+		{"act", `"bubble":{"type":"boolean"},"target":{"additionalProperties":false`, `"bubble":{"type":"boolean"},"target":{"additionalProperties":true`},
+		{"act", `"bubble":{"type":"boolean"},"target":{"additionalProperties":false,"minProperties":1`, `"bubble":{"type":"boolean"},"target":{"additionalProperties":false,"minProperties":0`},
 	} {
 		var schema map[string]any
 		if err := json.Unmarshal(testDefinitionByName(t, tc.tool).schema, &schema); err != nil {

@@ -296,7 +296,8 @@ func TestSnapLocalProjectionAndForwarding(t *testing.T) {
 			}
 			if mode != ResultModeStructured {
 				line := testTextContent(t, out)
-				if !strings.Contains(line, "\n"+tc.line+"\nend result") || strings.Contains(line, "json v1") {
+				wantNote := "note crop_map \"" + resultV4NoteKindTexts["crop_map"] + "\""
+				if !strings.Contains(line, "\n"+tc.line+"\n"+wantNote+"\nend result") || strings.Contains(line, "json v1") {
 					t.Fatal(line)
 				}
 			}

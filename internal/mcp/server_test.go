@@ -420,11 +420,9 @@ func TestToolCatalog(t *testing.T) {
 				t.Errorf("%s: reference pattern = %q, want %q", tool.Name, reference.Pattern, wantPattern)
 			}
 			if tool.Name == "act" {
-				requireTestContains(t, tool.Description, "pre-claim rejection leaves O usable")
-				for _, description := range []string{tool.Description, reference.Description} {
-					requireTestContains(t, description, "Once claimed")
-					requireTestContains(t, description, "consumed")
-				}
+				requireTestContains(t, tool.Description, "static refusal preserves O")
+				requireTestContains(t, tool.Description, "claimed O is consumed even on failure")
+				requireTestContains(t, reference.Description, "Current ready O (consumed on claim).")
 			}
 		}
 		if tool.Name == "keepalive" {

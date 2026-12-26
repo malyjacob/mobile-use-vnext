@@ -460,6 +460,8 @@ func TestEndRefusesBorrowedUntilAllowed(t *testing.T) {
 	if retry, _ := refused.Error.Details["retry_parameter"].(string); retry != "allow_borrowed" {
 		t.Fatalf("retry parameter=%+v", refused.Error.Details)
 	}
+	requireControlledMessage(t, refused.Error.Message, slimMsgEndBorrowed,
+		"com.example.app", "com.other", "Pendborrowed", "agent", "61")
 	h.engine.mu.Lock()
 	active := h.engine.session != nil && h.engine.session.State == SessionActive
 	ready := h.engine.observations[first.Observation.ID].Status == ObservationReady

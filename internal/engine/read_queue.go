@@ -72,7 +72,14 @@ func readClosed() *protocol.APIError {
 	return protocol.NewError(409, protocol.CodeRequestClosed, "读取请求已关闭")
 }
 func queueBusy(reason string) *protocol.APIError {
-	return protocol.NewError(409, protocol.CodeDeviceBusy, "设备读取队列繁忙").WithDetail("reason", reason)
+	message := "设备读取队列繁忙"
+	switch reason {
+	case "queue_full":
+		message = "只读排队已满（最多 6 项，本项未入队，无 blocking_operation_id）；请待在途工作完成后重试"
+	case "queue_timeout":
+		message = "只读排队等待 45 秒超时（无 blocking_operation_id）；请查 status 或 diagnose.schedule 后重试"
+	}
+	return protocol.NewError(409, protocol.CodeDeviceBusy, message).WithDetail("reason", reason)
 }
 
 func (q *readQueue) remove(t *readTicket) {

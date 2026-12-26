@@ -119,8 +119,12 @@ func TestSnapLocalModesAndReplay(t *testing.T) {
 	h.device.mu.Lock()
 	h.device.probeRotation = 2
 	h.device.mu.Unlock()
-	snapCheckResult(t, h, r, nil, protocol.CodeStaleScreen)
-	snapCheckResult(t, h, &protocol.SnapRequest{Reference: o, Region: &protocol.SnapRegion{Preset: "top"}}, nil, protocol.CodeStaleScreen)
+	staleNode := snapCheckResult(t, h, r, nil, protocol.CodeStaleScreen)
+	requireControlledMessage(t, staleNode.Error.Message, "目标屏幕代次已变化"+slimSuffixStaleScreen,
+		"iPhone", "n1")
+	staleRegion := snapCheckResult(t, h, &protocol.SnapRequest{Reference: o, Region: &protocol.SnapRegion{Preset: "top"}}, nil, protocol.CodeStaleScreen)
+	requireControlledMessage(t, staleRegion.Error.Message, "目标屏幕代次已变化"+slimSuffixStaleScreen,
+		"iPhone", "n1")
 	h.device.mu.Lock()
 	h.device.probeWidth, h.device.probeHeight, h.device.probeRotation = 2400, 1080, 1
 	h.device.mu.Unlock()
@@ -195,7 +199,21 @@ func TestSnapStrictSingleCapture(t *testing.T) {
 			h.device.scriptCaptures(snapFixture(test.mutate))
 			setFakeImageSource(h, at)
 			n, imgs, encs := h.device.captureCount(), fakeImageCalls(h.device), enc.callCount()
-			snapCheckResult(t, h, r, &expected, test.code)
+			out := snapCheckResult(t, h, r, &expected, test.code)
+			switch test.code {
+			case changed:
+				requireControlledMessage(t, out.Error.Message, slimMsgSnapTargetChanged,
+					"iPhone", "¥3999", "com.example")
+			case protocol.CodeForegroundChanged:
+				requireControlledMessage(t, out.Error.Message, slimMsgSnapForegroundChanged,
+					"com.example", "changed")
+			case protocol.CodeForegroundUnknown:
+				requireControlledMessage(t, out.Error.Message, "无法确认截图目标的前台归属",
+					"com.example")
+			case protocol.CodeStaleScreen:
+				requireControlledMessage(t, out.Error.Message,
+					"目标屏幕代次已变化"+slimSuffixStaleScreen, "iPhone", "com.example")
+			}
 			if test.code == "" || test.stale {
 				imgs++
 			}
@@ -414,11 +432,21 @@ func TestSnapLocalFailurePaths(t *testing.T) {
 	req := &protocol.SnapRequest{Reference: obs.ID, Node: &ref}
 	projection := obs.Projection
 	obs.Projection = nil
-	snapCheckResult(t, h, req, nil, protocol.CodeContentUnavailable)
+	missingTree := snapCheckResult(t, h, req, nil, protocol.CodeContentUnavailable)
+	requireControlledMessage(t, missingTree.Error.Message,
+		"原观察节点树不可用"+slimSuffixContentUnavailable, "iPhone", "com.example")
 	obs.Projection = projection
+	previousIndex := projection.Source[ref]
+	projection.Source[ref] = len(projection.Capture.Nodes) + 5
+	missingMapping := snapCheckResult(t, h, req, nil, protocol.CodeContentUnavailable)
+	requireControlledMessage(t, missingMapping.Error.Message,
+		"原观察节点映射不可用"+slimSuffixContentUnavailable, "iPhone", "com.example")
+	projection.Source[ref] = previousIndex
 	projection.ContextSource["n997"] = 2
 	snapCheckResult(t, h, &protocol.SnapRequest{Reference: obs.ID, Node: new("n997")}, nil, protocol.CodeInvalidTarget)
-	snapCheckResult(t, h, &protocol.SnapRequest{Reference: obs.ID, Node: &projection.Tree.Root.Ref, Strict: new(true)}, nil, protocol.CodeTargetChanged)
+	rootChanged := snapCheckResult(t, h, &protocol.SnapRequest{Reference: obs.ID, Node: &projection.Tree.Root.Ref, Strict: new(true)}, nil, protocol.CodeTargetChanged)
+	requireControlledMessage(t, rootChanged.Error.Message, slimMsgSnapTargetChanged,
+		"iPhone", "com.example")
 	h.engine.imaging = &enc.fakeImageEncoder
 	snapCheckResult(t, h, req, nil, protocol.CodeImageEncode)
 	if enc.callCount() != 0 {

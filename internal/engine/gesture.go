@@ -78,7 +78,7 @@ func gestureDisplayUnavailable() *protocol.APIError {
 }
 
 func gestureStaleScreen() *protocol.APIError {
-	return protocol.NewError(409, protocol.CodeStaleScreen, "目标屏幕身份或几何已变化，本次未派发")
+	return protocol.NewError(409, protocol.CodeStaleScreen, "目标屏幕身份或几何已变化，本次未派发；请先 observe 刷新页面并重新定位")
 }
 
 func gestureHierarchyUnavailable() *protocol.APIError {
@@ -100,7 +100,7 @@ func gestureAmbiguousPoint() *protocol.APIError {
 }
 
 func gestureNoSafeTrajectory(reason string) *protocol.APIError {
-	apiErr := protocol.NewError(422, protocol.CodeNoSafeTrajectory, "目标窗口内没有可证明的安全手势轨迹")
+	apiErr := protocol.NewError(422, protocol.CodeNoSafeTrajectory, "目标窗口内没有可证明的安全手势轨迹"+noSafeCandidateSuffix)
 	apiErr.WithDetail("reason", reason)
 	apiErr.WithDetail("scope", tapStaticScopePoint)
 	return apiErr
@@ -587,12 +587,12 @@ func (e *Engine) revalidateGestureTarget(work *workState, obs *observationState,
 	}
 	if capture.Foreground.Package != plan.foreground.Package {
 		return capture, nil, protocol.NewError(409, protocol.CodeForegroundChanged,
-			"前台窗口已变化，本次未派发")
+			"前台窗口已变化，本次未派发；若已返回新 O 请先读新页辨认弹窗或任务，否则 observe 刷新，勿跨窗追点")
 	}
 	if plan.foreground.TaskID != nil && capture.Foreground.TaskID != nil &&
 		*plan.foreground.TaskID != *capture.Foreground.TaskID {
 		return capture, nil, protocol.NewError(409, protocol.CodeForegroundChanged,
-			"前台任务已变化，本次未派发")
+			"前台任务已变化，本次未派发；若已返回新 O 请先读新页辨认弹窗或任务，否则 observe 刷新，勿跨窗追点")
 	}
 	userID, apiErr := e.gestureForegroundUser(work, plan, capture.Foreground)
 	if apiErr != nil {

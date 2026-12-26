@@ -28,6 +28,15 @@ def project(schema):
     return ToolParams.model_validate(schema).model_dump(by_alias=True, exclude_none=True)
 
 
+def model_visible_params(schema):
+    """Mirror Inspect's MCP tool wrapper, which fills a missing description with its name."""
+    params = project(schema)
+    for name, param in params.get("properties", {}).items():
+        if not param.get("description"):
+            param["description"] = name
+    return params
+
+
 def assert_region_visible(schema):
     region = schema["properties"]["region"]
     if region.get("anyOf") != [
@@ -70,12 +79,8 @@ def dropped_keys(source, visible, path):
             yield from dropped_keys(value, visible[index], f"{path}[{index}]")
 
 
-def test_tool_params_projection_losses(discovery):
-    _, catalog = discovery
-    lost = {key for tool in catalog.tools
-            for key in dropped_keys(tool.input_schema, project(tool.input_schema), tool.name)}
-    # Account for every known omission in inspect-ai 0.3.295. Reassess the
-    # nearby text fallbacks if the schema or this projection changes.
+def expected_projection_losses():
+    """Every known omission in inspect-ai 0.3.295; reassess with the schemas."""
     expected = {"inspect.not", "act.not", "act.properties.wait_for.not"}
     for selector in ("inspect", "wait_for", "act.properties.wait_for"):
         expected.update(f"{selector}.{suffix}" for suffix in (
@@ -83,12 +88,25 @@ def test_tool_params_projection_losses(discovery):
             "properties.target.then", "properties.state.minProperties",
         ))
     operation = "act.properties.operation.anyOf"
-    expected.update(f"{operation}[{i}].not" for i in (0, 1, 5))  # tap, long_press, key
-    expected.update(f"{operation}[2].{k}" for k in ("if", "then"))  # text
-    modifiers = f"{operation}[5].properties.modifiers"
+    expected.update(f"{operation}[{i}].not" for i in (0, 4))  # tap/long_press, key
+    expected.update(f"{operation}[1].{k}" for k in ("if", "then"))  # text
+    # Single-layer {ref,x,y} selectors lose minProperties: tap/long_press target,
+    # text target and scroll container.
+    for index in (0, 1):
+        expected.add(f"{operation}[{index}].properties.target.minProperties")
+    expected.add(f"{operation}[3].properties.container.minProperties")
+    modifiers = f"{operation}[4].properties.modifiers"
     expected.add(f"{modifiers}.uniqueItems")
     for array in ("snap.properties.region.anyOf[1]", "app.properties.query.anyOf[1]", modifiers):
         expected.update(f"{array}.{k}" for k in ("minItems", "maxItems"))
+    return expected
+
+
+def test_tool_params_projection_losses(discovery):
+    _, catalog = discovery
+    lost = {key for tool in catalog.tools
+            for key in dropped_keys(tool.input_schema, project(tool.input_schema), tool.name)}
+    expected = expected_projection_losses()
     assert lost == expected
 
 
@@ -113,12 +131,25 @@ def test_field_hints_survive_projection(discovery):
         if "until" in entry:
             require(entry["until"], "Only with target")
             require(entry["timeout_s"], "Minimum 2", "stable=true")
-    actions = {b["properties"]["type"]["enum"][0]: b["properties"]
-               for b in act["operation"]["anyOf"]}
+    actions = {name: b["properties"]
+               for b in act["operation"]["anyOf"]
+               for name in b["properties"]["type"]["enum"]}
     for name in ("tap", "long_press"):
         require(actions[name]["bubble"], "For a ref only", "omit for coordinates")
+    # Inspect drops minProperties from every single-layer {ref,x,y} selector, so
+    # the adjacent field description must carry the exclusivity hint.
+    for kind, member in (("tap", "target"), ("long_press", "target"), ("text", "target"), ("scroll", "container")):
+        field = actions[kind][member]
+        assert "minProperties" not in field
+        require(field, "{ref}", "{x,y}", "never mix")
     require(actions["text"]["submit_ref"], "Requires explicit auto_submit=true")
     require(actions["key"]["modifiers"], "One to four distinct", "HOME", "APP_SWITCH")
+
+
+def test_discovery_bundle_digest(discovery):
+    """Lock the cross-attachment discovery bundle digest from the proposal."""
+    _, catalog = discovery
+    assert catalog.digest == "d9ad253cd5510d0a834ff5066d2241bdae1724736f722d0dd7771a6fb31bc17c"
 
 
 @pytest.mark.parametrize("with_skill", [False, True])
@@ -145,12 +176,12 @@ def test_model_visible_catalog(discovery, with_skill, tmp_path):
                        log_dir=str(tmp_path), display="none", fail_on_error=True)[0]
     assert log.status == "success"
     for tool in catalog.tools:
-        if visible[tool.name] != (tool.description, project(tool.input_schema)):
+        if visible[tool.name] != (tool.description, model_visible_params(tool.input_schema)):
             pytest.fail(f"{tool.name} changed between ToolParams and mock model")
     assert_region_visible(visible["snap"][1])
     branches = visible["act"][1]["properties"]["operation"]["anyOf"]
     assert [b["properties"]["type"]["enum"] for b in branches] == [
-        ["tap"], ["long_press"], ["text"], ["swipe"], ["scroll"], ["key"], ["double_tap"], ["pinch"],
+        ["tap", "long_press"], ["text"], ["swipe"], ["scroll"], ["key"], ["double_tap"], ["pinch"],
     ]
     assert set(visible["app"][1]["properties"]) == {
         "kind", "query", "reference", "scope", "app", "target", "restore_foreground",

@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -65,7 +66,12 @@ func TestMobileUseSkillSync(t *testing.T) {
 		t.Error(missing)
 	}
 	checkSkillExamples(t, content)
-	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(content))); got != "8cee35bedc79f62b7d016bc0839a6b6bc8e9915f00560494752b625128b46092" {
+	if size := len([]byte(content)); size > 6000 {
+		t.Errorf("SKILL.md is %d bytes, want <= 6000", size)
+	} else {
+		t.Logf("SKILL.md bytes = %d", size)
+	}
+	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(content))); got != "c005bcb83c8837c416d7cb2956d65a88bb97ba2bc1c41b0197098cb1ad722339" {
 		t.Errorf("skill digest %s", got)
 	}
 
@@ -102,61 +108,55 @@ func skillOmissions(content string) []string {
 	sections := strings.Split(content, "\n## ")
 	want := [][]string{
 		{
-			"What would prove", "What did the user authorize?", "What must stay available?",
-			"`target_changed` or `stale_screen` | Refresh with `observe`", "Even a ready O",
-			"`foreground_changed` | Read any new O", "`not_executed`", "`recovery`",
-			"Recover just the missing evidence", "Stop if a repeat could duplicate it",
-			"Never strip a prefix", "Read the final frame", "Stop on revocation", "after cancellation",
+			"Before every call ask", "What would prove the task is done?",
+			"What did the user authorize?", "Which windows must stay open for the user?",
+			"Read the latest result first", "`error.message` and `note` lines",
 		},
 		{
-			"fg=none", "target.app", "array means OR", "truncated", "open_refused_primary_foreground",
-			"target.task_id", "borrowed", "ready O", "A P never grants input", "bounded FIFO",
+			"Quick Recovery Table", "| Evidence | Next Step | Never Assume |",
+			"`snap` reports `target_changed` / `stale_screen` | Refresh with `observe`, then re-locate the object.",
+			"Ready `O` proves position", "plain crop proves identity",
+			"`foreground_changed` | Read any new `O` first", "Old labels can be replayed across windows",
+			"`not_executed` | Check claim, new `O`, and `recovery`", "Every refusal preserves input rights",
+			"`executed` + missing tree, still, or burst | Recover only missing evidence",
+			"Repeating an executed action to get a picture is safe",
+			"`partial` or `uncertain` | Check `status(P)` and current page",
+			"complete only a proven missing, authorized step",
+			"Field readback warning | Verify full visible text and destination on latest `O`",
+			"never strip a prefix or guess-rewrite",
+			"Timeout, no match, or unchanged tree | Read the final frame",
+			"`wait.condition`", "wait for a better signal if still loading",
+			"Revocation, cancellation, or `end_refused_borrowed` | Stop device input on revocation",
+			"hand off listed borrowed `task_ids` before retrying `end`",
+			"Cancellation undid a dispatched command", "`retry_parameter` grants permission",
 		},
 		{
-			"separate child", "Omit both `ref` and `target`", "match n2 hit n9", "five separate blocks",
-			"Ava returns", "independently", "`updates`", "`rest - n12`", "observe(full=true)",
-			"`tap_confidence`", "`native`", "`declared`", "`inferred`",
-			"no_safe_point", "no_safe_trajectory", "blocking_refs", "ambiguous_point",
-			"Warning refs belong to the request O", "missing effect means movement is unknown",
-		},
-		{
-			"`target_changed` or `stale_screen`, get a fresh observation", "cannot confirm identity",
-			"strict=false", "image.crop", "crop=[", "pixel center", "round down", "Do not rotate",
-			"Skip `watch`", "image=true", "Use standalone `watch`", "dropped frames", "missed flash",
-			"tree_change", "matched_base", "visual_change=major", "Never repeat a gesture based only",
-		},
-		{
-			"plain `act`", "Standalone `wait_for`", "without tapping Search again", "wait.trigger",
-			"first match", "defaults to 5 seconds", "delays five seconds", "sparse or stable tree",
-			"real reply", "sort order", "issue number", "^Colou?r$", "distinct from false",
-			"until=\"absent\"", "until=\"unique\"", "exactly one target before", "same returned O",
-			"switch could still be a replacement", "loading ever started", "three consecutive",
-			"trigger=elapsed", "trigger=timeout", "condition=met", "`wait.condition`", "`matches`", "`unknown`", "empty delta",
-		},
-		{
-			"auto_submit=false", "`submit_ref` requires explicit `auto_submit=true`", "never falls back to ENTER",
-			"Never submit again after a successful automatic submission", "Keep drafts unsent",
-			"text_input.write", "text_input.submit", "text_focus_conflict", "text_readback_mismatch",
-			"text_readback_unavailable", "focus_unconfirmed", "`outcome=uncertain`", "outcome=partial",
-			"suspected_decorated_prefix", "length_changed", "strict=true", "entire visible query and destination",
-		},
-		{
-			"unknown P cannot rule out dispatch", "phase=queued", "`schedule`", "`coverage`", "`truncated`",
-			"`shell` only for authorized non-UI", "UI input in `act`",
-		},
-		{
-			"keepalive", "can shorten", "restore_foreground=true", "Verify the move", "following chat",
-			"proactively send one", "`queued` means saved and queued only", "Do not resend or poll `status`",
-			"cannot show progress on the primary display", "only if more automation is needed", "refresh with `observe`",
-		},
-		{
-			"`owned` virtual draft", "any risk to unsaved work", "end_refused_borrowed", "session stays active",
-			"grants no permission", "allow_borrowed=true", "**all** remaining borrowed tasks",
-			"Check the end P only if cleanup matters", "cannot confirm old cleanup",
+			"High-Risk Tradeoffs",
+			"### 1. Card vs Corner Child (`inspect` / `act`)",
+			"match n2 hit n9", "truncated=true", "no_safe_point",
+			"`no_safe_trajectory`", "blocking_refs", "never force coordinates through a blocker",
+			"### 2. Final Still vs Fleeting Burst (`snap` / `watch` / `act`)",
+			"skip images", "image=true", "Only attach `watch` to `act` for motion starting right at action confirmation",
+			"After `pinch`, check visual landmarks",
+			"### 3. Waiting for Real Completion (`wait_for` / `act`)",
+			"Wait for a unique destination control", "wait for the later signal and verify both on that same `O`",
+			"### 4. Draft vs Search vs Consequential Submit (`act`)",
+			"Keep `auto_submit=false` for drafts and multi-field forms",
+			"never submit again after automatic success",
+			"require independent evidence of the final content, destination, and receipt",
+			"### 5. User Handoff, Notifications, and Session Closure (`start` / `app` / `notify` / `keepalive` / `end`)",
+			"Check `status({})` before `start({})`",
+			"If the user is active in chat, ask there even after `app(handoff)`",
+			"send one concise `notify` only when they might miss a needed phone action",
+			"confirm `app(handoff)` before telling the user a window is ready",
+			"virtual observations cannot see the primary screen",
+			"hand off any `owned` draft window plus every `borrowed` task",
+			"handed off and later reclaimed",
+			"before `end`",
 		},
 	}
 	if len(sections) != len(want) {
-		return []string{"expected the opening and eight sections"}
+		return []string{"expected the opening, Quick Recovery Table and High-Risk Tradeoffs"}
 	}
 	var missing []string
 	for i, fragments := range want {
@@ -175,61 +175,174 @@ func TestMobileUseSkillCounterexamples(t *testing.T) {
 		t.Fatalf("cannot mutate incomplete skill: %v", missing)
 	}
 	for _, tc := range []struct{ before, after string }{
-		{"Refresh with `observe`.", "Use the old ref."},
-		{"`queued` means saved and queued only", "`queued` means delivered"},
-		{"`submit_ref` requires explicit `auto_submit=true`", "`submit_ref` is always allowed"},
+		{"`snap` reports `target_changed` / `stale_screen` | Refresh with `observe`, then re-locate the object.",
+			"`snap` reports `target_changed` / `stale_screen` | Use the old ref."},
+		{"never strip a prefix or guess-rewrite", "strip any prefix or guess-rewrite"},
+		{"Keep `auto_submit=false` for drafts and multi-field forms", "Auto-submit drafts and multi-field forms"},
+		{"never submit again after automatic success", "submit again after automatic success"},
 	} {
 		changed := strings.Replace(content, tc.before, tc.after, 1)
+		if changed == content {
+			t.Errorf("local skill lacks replacement target %q", tc.before)
+			continue
+		}
 		if len(skillOmissions(changed)) == 0 {
 			t.Errorf("local skill guard missed replacement of %q", tc.before)
 		}
 	}
 }
 
-// Inline calls name the tool directly. Each fenced request follows a sentence
-// ending in its tool name. Route both formats through the actual MCP entry.
+// Inline calls name the tool directly. Fenced requests are attributed by their
+// operation member or by unique admission across the fixed catalog. Route both
+// formats through the actual MCP entry and the protocol decoder.
 func checkSkillExamples(t *testing.T, content string) {
 	t.Helper()
 	inline := regexp.MustCompile(`\x60([a-z_]+)\((\{[^\x60\n]*\})\)\x60`).FindAllStringSubmatch(content, -1)
-	fenced := regexp.MustCompile(`(?s)\x60([a-z_]+)\x60\.\n\n\x60{3}json\n(.*?)\n\x60{3}`).FindAllStringSubmatch(content, -1)
+	fenced := regexp.MustCompile(`(?s)\x60{3}json\n(.*?)\n\x60{3}`).FindAllStringSubmatch(content, -1)
 	if len(inline) != strings.Count(content, "({") || len(fenced) != strings.Count(content, "```json") {
 		t.Fatal("unattributed Skill example")
 	}
+	decoders := map[string]func([]byte) error{
+		"start": func(body []byte) error {
+			if _, apiErr := protocol.DecodeStart(body); apiErr != nil {
+				return apiErr
+			}
+			return nil
+		},
+		"status": func(body []byte) error {
+			if _, apiErr := protocol.DecodeStatus(body); apiErr != nil {
+				return apiErr
+			}
+			return nil
+		},
+		"observe": func(body []byte) error {
+			if _, apiErr := protocol.DecodeObserve(body); apiErr != nil {
+				return apiErr
+			}
+			return nil
+		},
+		"snap": func(body []byte) error {
+			if _, apiErr := protocol.DecodeSnap(body); apiErr != nil {
+				return apiErr
+			}
+			return nil
+		},
+		"wait_for": func(body []byte) error {
+			if _, apiErr := protocol.DecodeWaitFor(body); apiErr != nil {
+				return apiErr
+			}
+			return nil
+		},
+		"act": func(body []byte) error {
+			if _, apiErr := protocol.DecodeAct(body); apiErr != nil {
+				return apiErr
+			}
+			return nil
+		},
+		"inspect": func(body []byte) error {
+			if _, apiErr := protocol.DecodeInspect(body); apiErr != nil {
+				return apiErr
+			}
+			return nil
+		},
+		"keepalive": func(body []byte) error {
+			if _, apiErr := protocol.DecodeKeepalive(body); apiErr != nil {
+				return apiErr
+			}
+			return nil
+		},
+		"end": func(body []byte) error {
+			if _, apiErr := protocol.DecodeEnd(body); apiErr != nil {
+				return apiErr
+			}
+			return nil
+		},
+		"app": func(body []byte) error {
+			if _, apiErr := protocol.DecodeApp(body); apiErr != nil {
+				return apiErr
+			}
+			return nil
+		},
+		"notify": func(body []byte) error {
+			if _, apiErr := protocol.DecodeNotify(body); apiErr != nil {
+				return apiErr
+			}
+			return nil
+		},
+		"shell": func(body []byte) error {
+			if _, apiErr := protocol.DecodeShell(body); apiErr != nil {
+				return apiErr
+			}
+			return nil
+		},
+		"diagnose": func(body []byte) error {
+			if _, apiErr := protocol.DecodeDiagnose(body); apiErr != nil {
+				return apiErr
+			}
+			return nil
+		},
+		"watch": func(body []byte) error {
+			if _, apiErr := protocol.DecodeWatch(body); apiErr != nil {
+				return apiErr
+			}
+			return nil
+		},
+	}
 	counts := map[string]int{}
-	var burst, search, find, open bool
-	var node, strictNode, rect, band bool
-	for _, example := range append(inline, fenced...) {
-		tool, body := example[1], []byte(example[2])
-		_, apiErr := prepareCall(nil, testDefinitionByName(t, tool), body)
-		if apiErr != nil {
+	var find, open, actWait bool
+	check := func(tool string, body []byte) {
+		t.Helper()
+		if _, apiErr := prepareCall(nil, testDefinitionByName(t, tool), body); apiErr != nil {
 			t.Errorf("invalid %s example: %s", tool, apiErr.Code)
-			continue
+			return
+		}
+		decoder, ok := decoders[tool]
+		if !ok {
+			t.Fatalf("no protocol decoder for %s", tool)
+		}
+		if err := decoder(body); err != nil {
+			t.Errorf("invalid %s example: %v", tool, err)
+			return
 		}
 		counts[tool]++
 		switch tool {
 		case "act":
 			act, _ := protocol.DecodeAct(body)
-			burst = burst || act.Watch != nil
-			w := act.WaitFor
-			search = search || (w != nil && w.Target != nil && w.Until == "unique" && w.TimeoutSeconds == nil && act.Image)
+			actWait = actWait || (act.WaitFor != nil && act.Image)
 		case "app":
 			app, _ := protocol.DecodeApp(body)
 			find = find || (app.Kind == "find" && len(app.QueryTerms) > 1)
 			open = open || app.Kind == "open"
-		case "snap":
-			snap, _ := protocol.DecodeSnap(body)
-			node = node || (snap.Node != nil && snap.Strict == nil)
-			strictNode = strictNode || (snap.Strict != nil && *snap.Strict)
-			if region := snap.Region; region != nil {
-				rect = rect || (region.Rect != nil && region.Rect.InScreen(1080, 2400))
-				band = band || (region.Preset != "" && snap.Reference[0] == 'P')
-			}
 		}
 	}
-	if !node || !strictNode || !rect || !band {
-		t.Errorf("missing Skill snap examples: node=%t strict=%t rectangle=%t P band=%t", node, strictNode, rect, band)
+	for _, example := range inline {
+		check(example[1], []byte(example[2]))
 	}
-	if !burst || !search || !find || !open || counts["inspect"] < 2 || counts["wait_for"] < 4 {
-		t.Errorf("missing Skill examples: watch=%t wait_for with image=%t find=%t open=%t counts=%v", burst, search, find, open, counts)
+	for _, example := range fenced {
+		body := []byte(example[1])
+		var object map[string]any
+		if err := json.Unmarshal(body, &object); err != nil {
+			t.Errorf("invalid fenced example JSON: %v", err)
+			continue
+		}
+		tool := ""
+		if _, ok := object["operation"]; ok {
+			tool = "act"
+		} else {
+			var matches []string
+			for _, definition := range toolCatalog {
+				if _, apiErr := prepareCall(nil, definition, body); apiErr == nil {
+					matches = append(matches, definition.name)
+				}
+			}
+			if len(matches) != 1 {
+				t.Fatalf("fenced example matches %d tools: %v", len(matches), matches)
+			}
+			tool = matches[0]
+		}
+		check(tool, body)
+	}
+	if !find || !open || !actWait {
+		t.Errorf("missing Skill examples: find=%t open=%t act wait_for with image=%t counts=%v", find, open, actWait, counts)
 	}
 }

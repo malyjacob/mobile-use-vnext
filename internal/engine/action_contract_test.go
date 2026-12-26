@@ -577,6 +577,8 @@ func TestActTextSubmitReadbackMismatchStopsAsPartial(t *testing.T) {
 	result := h.actWith(t, "PtextMismatch", textFlowRequest(obsRef, ref, "hello", &trueValue))
 	requirePartialTextResult(t, result, protocol.CodeTextSubmitNotExecuted,
 		"submit", "submit_target_unconfirmed")
+	requireControlledMessage(t, result.Error.Message, slimMsgTextSubmitNotExecuted,
+		"hello", "different", "PtextMismatch", "agent")
 	requireTextInput(t, result, protocol.TextInputExecuted, protocol.TextInputNotExecuted)
 	if dev.keyCalls != 0 {
 		t.Fatalf("readback mismatch sent %d ENTER calls, want 0", dev.keyCalls)
@@ -623,6 +625,8 @@ func TestActTextSubmitNotDispatchedKeepsWriteExecuted(t *testing.T) {
 	result := h.actWith(t, "PtextSubmitNo", textFlowRequest(obsRef, ref, "hello", &trueValue))
 	requirePartialTextResult(t, result, protocol.CodeTextSubmitNotExecuted,
 		"submit", "submit_not_sent")
+	requireControlledMessage(t, result.Error.Message, slimMsgTextSubmitNotExecuted,
+		"hello", "PtextSubmitNo", "agent")
 	if result.Observation == nil || result.Observation.ID == "" ||
 		result.Observation.Status == "failed" {
 		t.Fatalf("partial first response carried no ready observation: %+v", result.Observation)

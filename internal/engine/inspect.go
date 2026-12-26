@@ -81,7 +81,7 @@ func (e *Engine) inspectionSource(agent, observationID string) (*inspectionSourc
 	}
 	tree := obs.tree()
 	if tree == nil || tree.Root == nil {
-		return nil, protocol.NewError(409, protocol.CodeContentUnavailable, "原观察内容已不可用")
+		return nil, protocol.NewError(409, protocol.CodeContentUnavailable, "原观察内容已不可用；重新 observe 只能获取当前新屏，无法复原历史页面")
 	}
 	return &inspectionSource{
 		id: obs.ID, origin: obs.Origin, revision: obs.Revision, epoch: obs.SessionEpoch,
@@ -323,6 +323,6 @@ func inspectionSummary(relation string, n *protocol.Node) protocol.InspectionCon
 
 // inspectionTooLarge reports one required unit that cannot fit its budget.
 func inspectionTooLarge(limit int) *protocol.APIError {
-	return protocol.NewError(409, protocol.CodeInspectionTooLarge, "所需内容超过补看预算").
+	return protocol.NewError(409, protocol.CodeInspectionTooLarge, "所需内容超过补看预算；请改用 ref 或更窄的 target 缩小范围").
 		WithDetail("limit", limit)
 }

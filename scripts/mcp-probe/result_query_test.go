@@ -202,7 +202,11 @@ func TestActWaitProbeRejectsContradictions(t *testing.T) {
 		{map[string]any{"stable": true}, "elapsed", false},
 		{map[string]any{"target": map[string]any{"role": "input"}}, "timeout", false},
 	} {
-		text := "result v4 ok\nobs O2\nwait trigger=" + test.trigger + " elapsed_ms=5010\nend result\n"
+		text := "result v4 ok\nobs O2\nwait trigger=" + test.trigger + " elapsed_ms=5010\n"
+		if test.trigger == "timeout" {
+			text += probeNoteLine("wait_timeout") + "\n"
+		}
+		text += "end result\n"
 		payload := map[string]any{"outcome": outcomeExecuted, "observation": map[string]any{"id": "O2", "status": "complete"}, "wait": map[string]any{"trigger": test.trigger, "elapsed_ms": 5010}}
 		out, failure := project(bothModeResult(t, text, payload), resultModeBoth)
 		if failure != nil {
@@ -222,6 +226,7 @@ tree v8 delta base=O3
 
 end tree
 wait trigger=timeout observation=O7 condition=unmet matches=[n3 n4] total=2 target_total=6 unknown=[n6 n9] unknown_total=2 elapsed_ms=5432
+` + probeNoteLine("wait_timeout") + `
 end result
 `
 	payload := map[string]any{
@@ -255,7 +260,15 @@ end result
 		"trigger=elapsed",
 	} {
 		// Replay carries terminal facts without any current observation.
-		decoded, failure := decodeResultText("result v4 ok\nwait " + line + " elapsed_ms=1000\nend result\n")
+		body := "result v4 ok\nwait " + line + " elapsed_ms=1000\n"
+		if strings.HasPrefix(line, "trigger=timeout") {
+			kind := "wait_timeout"
+			if strings.Contains(line, "condition=met") {
+				kind = "wait_timeout_met"
+			}
+			body += probeNoteLine(kind) + "\n"
+		}
+		decoded, failure := decodeResultText(body + "end result\n")
 		if failure != nil {
 			t.Fatal(failure)
 		}

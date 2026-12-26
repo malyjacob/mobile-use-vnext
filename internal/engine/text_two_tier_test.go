@@ -156,6 +156,8 @@ func TestTextTwoTierMismatchMatrix(t *testing.T) {
 					details := textDetailsOf(t, result)
 					requireTextDetail(t, details, "stage", "verify")
 					requireTextDetail(t, details, "reason", "readback_mismatch")
+					requireControlledMessage(t, result.Error.Message, slimMsgTextSubmitVerifyNotExecuted,
+						tc.expected, tc.actual, opID, "agent")
 					requireTextInput(t, result, protocol.TextInputExecuted, protocol.TextInputNotExecuted)
 					if result.Observation == nil || result.Observation.Status != "complete" || result.Observation.ID == "" {
 						t.Fatalf("partial observation = %+v, want ready fresh O", result.Observation)
@@ -240,6 +242,8 @@ func TestTextTwoTierUnavailableMatrix(t *testing.T) {
 					details := textDetailsOf(t, result)
 					requireTextDetail(t, details, "stage", "verify")
 					requireTextDetail(t, details, "reason", "readback_unavailable")
+					requireControlledMessage(t, result.Error.Message, slimMsgTextSubmitVerifyNotExecuted,
+						"new", opID, "agent")
 					requireTextInput(t, result, protocol.TextInputExecuted, protocol.TextInputNotExecuted)
 					if result.Observation == nil || result.Recovery != nil {
 						t.Fatalf("partial observation=%t recovery=%+v", result.Observation != nil, result.Recovery)
@@ -453,6 +457,8 @@ func TestTextAutoSubmitEnterFocusConflictAndSourceGates(t *testing.T) {
 		details := textDetailsOf(t, result)
 		requireTextDetail(t, details, "stage", "submit")
 		requireTextDetail(t, details, "reason", "submit_context_unconfirmed")
+		requireControlledMessage(t, result.Error.Message, slimMsgTextSubmitNotExecuted,
+			"hello", "PenterClash", "agent")
 		requireTextInput(t, result, protocol.TextInputExecuted, protocol.TextInputNotExecuted)
 		if len(result.Warnings) != 1 || result.Warnings[0].Code != "text_focus_conflict" ||
 			len(result.Warnings[0].Refs) != 1 || result.Warnings[0].Refs[0] != ghost {
@@ -485,6 +491,8 @@ func TestTextAutoSubmitEnterFocusConflictAndSourceGates(t *testing.T) {
 		details := textDetailsOf(t, result)
 		requireTextDetail(t, details, "stage", "submit")
 		requireTextDetail(t, details, "reason", "submit_target_unconfirmed")
+		requireControlledMessage(t, result.Error.Message, slimMsgTextSubmitNotExecuted,
+			"hello", "PenterBlur", "agent")
 		tap, set, get, key := dev.counts()
 		if tap != 0 || set != 1 || get != 1 || key != 0 {
 			t.Fatalf("tap=%d set=%d get=%d key=%d, want 0/1/1/0", tap, set, get, key)
@@ -506,6 +514,8 @@ func TestTextAutoSubmitEnterFocusConflictAndSourceGates(t *testing.T) {
 		details := textDetailsOf(t, result)
 		requireTextDetail(t, details, "stage", "submit")
 		requireTextDetail(t, details, "reason", "submit_target_unconfirmed")
+		requireControlledMessage(t, result.Error.Message, slimMsgTextSubmitNotExecuted,
+			"hello", "PenterStale", "agent")
 		_, set, get, key := dev.counts()
 		if set != 1 || get != 1 || key != 0 {
 			t.Fatalf("set=%d get=%d key=%d, want 1/1/0", set, get, key)
@@ -530,6 +540,8 @@ func TestTextFocusUnconfirmedDeliveryAndReplay(t *testing.T) {
 		result.Error.Code != protocol.CodeTextTargetUnknown || result.HTTPStatus != 0 {
 		t.Fatalf("outcome=%q error=%+v http=%d", result.Outcome, result.Error, result.HTTPStatus)
 	}
+	requireControlledMessage(t, result.Error.Message, slimMsgTextTargetFocusUnconfirmed,
+		"hello", "old", "new", "PfocusDelivered", "agent")
 	details := textDetailsOf(t, result)
 	requireTextDetail(t, details, "stage", "focus")
 	requireTextDetail(t, details, "reason", "focus_unconfirmed")
@@ -579,6 +591,8 @@ func TestTextFocusUnconfirmedDeliveryFailureDropsPlaceholder(t *testing.T) {
 		result.Error.Code != protocol.CodeTextTargetUnknown {
 		t.Fatalf("outcome=%q error=%+v", result.Outcome, result.Error)
 	}
+	requireControlledMessage(t, result.Error.Message, slimMsgTextTargetFocusUnconfirmed,
+		"hello", "old", "PfocusFailed", "agent")
 	details := textDetailsOf(t, result)
 	requireTextDetail(t, details, "stage", "focus")
 	requireTextDetail(t, details, "reason", "focus_unconfirmed")
@@ -606,6 +620,8 @@ func TestTextFocusUnknownReceiptDoesNotDeliver(t *testing.T) {
 		result.Error.Code != protocol.CodeActionUnknown {
 		t.Fatalf("outcome=%q error=%+v", result.Outcome, result.Error)
 	}
+	requireControlledMessage(t, result.Error.Message, slimMsgActionFocusUnconfirmed,
+		"hello", "old", "PfocusUnknown", "agent")
 	details := textDetailsOf(t, result)
 	requireTextDetail(t, details, "stage", "focus")
 	requireTextDetail(t, details, "reason", "focus_unconfirmed")
@@ -747,6 +763,8 @@ func TestCommitTextWriteVerifyPartialFreezesAsPartialStageVerify(t *testing.T) {
 		op.Error.Code != protocol.CodeTextSubmitNotExecuted {
 		t.Fatalf("frozen outcome=%q error=%+v, want partial stage verify", op.Outcome, op.Error)
 	}
+	requireControlledMessage(t, op.Error.Message, slimMsgTextSubmitNotExecuted,
+		"PcommitPartial", "PRIVACY_CANARY")
 	requireFrozenSubmitDetails(t, op.Error, "verify", "deadline_exceeded", "not_attempted")
 }
 
@@ -820,7 +838,6 @@ func TestTextFocusUnconfirmedRefPathDeliversNewObservation(t *testing.T) {
 	}
 }
 
-
 func TestTextFocusUnconfirmedImageFailureDropsPlaceholder(t *testing.T) {
 	setFocusPollDelays(t, time.Millisecond, time.Millisecond)
 	h, _, obsRef, _ := newTwoTierHarness(t, twoTierPage(true, false, false, "old"))
@@ -842,7 +859,6 @@ func TestTextFocusUnconfirmedImageFailureDropsPlaceholder(t *testing.T) {
 	requireObserveRecovery(t, result.Recovery)
 }
 
-
 func TestFreezeTextFocusUnconfirmedKeepsTargetError(t *testing.T) {
 	h := newHarness(t)
 	h.startSession()
@@ -858,6 +874,8 @@ func TestFreezeTextFocusUnconfirmedKeepsTargetError(t *testing.T) {
 		op.Error.Code != protocol.CodeTextTargetUnknown {
 		t.Fatalf("frozen outcome=%q error=%+v, want focus_unconfirmed uncertain", op.Outcome, op.Error)
 	}
+	requireControlledMessage(t, op.Error.Message, slimMsgTextTargetFocusUnconfirmed,
+		"PfreezeFocus", "PRIVACY_CANARY")
 	details := op.Error.Details
 	if details["stage"] != textStageFocus || details["reason"] != textReasonFocusUnconfirmed {
 		t.Fatalf("frozen details = %+v", details)

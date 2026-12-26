@@ -103,19 +103,37 @@ type actBranches map[string]map[string]any
 
 func indexActBranches(operation map[string]any) (actBranches, *checkError) {
 	raw, ok := operation["anyOf"].([]any)
-	if !ok || operation["type"] != "object" || len(raw) != 8 {
+	if !ok || operation["type"] != "object" || len(raw) != 7 {
 		return nil, failf("act_operation_schema_invalid")
 	}
-	branches := make(actBranches, len(raw))
+	branches := make(actBranches, 8)
+	total := 0
 	for _, value := range raw {
-		branch, _ := value.(map[string]any)
+		branch, okBranch := value.(map[string]any)
+		if !okBranch {
+			return nil, failf("act_branch_invalid")
+		}
 		discriminator, _ := schemaProperty(branch, "type")
 		names := schemaEnumStrings(discriminator["enum"])
 		if branch["type"] != "object" || branch["additionalProperties"] != false || discriminator["type"] != "string" ||
-			len(names) != 1 || branches[names[0]] != nil || !schemaRequiresString(branch, "type") {
+			len(names) == 0 || len(names) > 2 || !schemaRequiresString(branch, "type") {
 			return nil, failf("act_branch_invalid")
 		}
-		branches[names[0]] = branch
+		// Only the isomorphic tap/long_press pair shares one branch, and the
+		// discriminator enum keeps the published tap-before-long_press order.
+		if len(names) == 2 && (names[0] != "tap" || names[1] != "long_press") {
+			return nil, failf("act_branch_invalid")
+		}
+		for _, name := range names {
+			if branches[name] != nil {
+				return nil, failf("act_branch_invalid")
+			}
+			branches[name] = branch
+		}
+		total += len(names)
+	}
+	if total != 8 {
+		return nil, failf("act_branch_invalid")
 	}
 	for _, kind := range []string{"tap", "long_press", "text", "swipe", "scroll", "key", "double_tap", "pinch"} {
 		if branches[kind] == nil {
@@ -249,12 +267,8 @@ func checkActSchemas(tool *sdk.Tool) *checkError {
 			member = "container"
 		}
 		target, _ := schemaProperty(branches[kind], member)
-		selectors, _ := target["anyOf"].([]any)
-		if len(selectors) != 2 || !schemaAccepts(target, map[string]any{"ref": "n1"}) ||
-			!schemaAccepts(target, map[string]any{"x": 1, "y": 2}) ||
-			schemaAccepts(target, map[string]any{"ref": "n1", "x": 1, "y": 2}) ||
-			schemaAccepts(target, map[string]any{"x": 1}) {
-			return failf("act_selector_invalid", field("type", kind))
+		if failure := checkActSelectorSchema(target, kind); failure != nil {
+			return failure
 		}
 	}
 
@@ -307,6 +321,13 @@ func checkActSchemas(tool *sdk.Tool) *checkError {
 		{"pinch_ref_with_coordinates", map[string]any{"type": "pinch", "target": map[string]any{"ref": "n1", "x": 1, "y": 2}, "direction": "expand"}, false},
 		{"pinch_no_direction", map[string]any{"type": "pinch", "target": map[string]any{"x": 0, "y": 0}}, false},
 		{"pinch_no_target", map[string]any{"type": "pinch", "direction": "expand"}, false},
+		{"tap_target_both_no_bubble", map[string]any{"type": "tap", "target": map[string]any{"ref": "n1", "x": 1, "y": 2}}, true},
+		{"long_press_target_both_no_bubble", map[string]any{"type": "long_press", "target": map[string]any{"ref": "n1", "x": 1, "y": 2}}, true},
+		{"tap_target_half_coord", map[string]any{"type": "tap", "target": map[string]any{"x": 1}}, true},
+		{"tap_target_half_coord_bubble_false", map[string]any{"type": "tap", "target": map[string]any{"x": 1}, "bubble": false}, true},
+		{"tap_target_empty", map[string]any{"type": "tap", "target": map[string]any{}}, false},
+		{"tap_target_unknown_key", map[string]any{"type": "tap", "target": map[string]any{"ref": "n1", "foo": 1}}, false},
+		{"tap_ref_and_coords_bubble", map[string]any{"type": "tap", "target": map[string]any{"ref": "n1", "x": 1, "y": 2}, "bubble": false}, false},
 	}
 	for _, instance := range instances {
 		if schemaAccepts(operation, instance.fields) != instance.want {
@@ -315,6 +336,94 @@ func checkActSchemas(tool *sdk.Tool) *checkError {
 				reason = "act_gesture_condition_admitted"
 			}
 			return failf(reason, field("case", instance.name))
+		}
+	}
+
+	// A single-layer {ref,x,y} selector intentionally admits mixed and
+	// half-coordinate shapes at the Schema layer; the strict decoder still
+	// rejects them before any claim. Pin both sides of that boundary together so
+	// a looser decoder or a narrower schema cannot drift silently.
+	for _, tc := range []struct {
+		name   string
+		fields map[string]any
+		admit  bool
+	}{
+		{"tap_target_both_no_bubble", map[string]any{"type": "tap", "target": map[string]any{"ref": "n1", "x": 1, "y": 2}}, false},
+		{"long_press_target_both_no_bubble", map[string]any{"type": "long_press", "target": map[string]any{"ref": "n1", "x": 1, "y": 2}}, false},
+		{"tap_target_half_coord", map[string]any{"type": "tap", "target": map[string]any{"x": 1}}, false},
+		{"tap_target_half_coord_bubble_false", map[string]any{"type": "tap", "target": map[string]any{"x": 1}, "bubble": false}, false},
+		{"tap_target_empty", map[string]any{"type": "tap", "target": map[string]any{}}, false},
+		{"tap_ref_and_coords_bubble", map[string]any{"type": "tap", "target": map[string]any{"ref": "n1", "x": 1, "y": 2}, "bubble": false}, false},
+		{"tap_target_ref_only", map[string]any{"type": "tap", "target": map[string]any{"ref": "n1"}}, true},
+		{"tap_target_coords_only", map[string]any{"type": "tap", "target": map[string]any{"x": 1, "y": 2}}, true},
+	} {
+		encoded, err := json.Marshal(map[string]any{"reference": "O1", "operation": tc.fields})
+		if err != nil {
+			return failf("act_selector_admission_mismatch", field("case", tc.name))
+		}
+		if _, apiErr := protocol.DecodeAct(encoded); (apiErr == nil) != tc.admit {
+			return failf("act_selector_admission_mismatch", field("case", tc.name))
+		}
+	}
+	return nil
+}
+
+// checkActSelectorSchema pins one single-layer closed {ref,x,y} selector. The
+// Schema layer permits both selectors and the mixed or half-coordinate shapes;
+// protocol.DecodeAct stays the authority that rejects every ambiguous request.
+func checkActSelectorSchema(target map[string]any, kind string) *checkError {
+	if target == nil || target["type"] != "object" || target["additionalProperties"] != false {
+		return failf("act_selector_invalid", field("type", kind))
+	}
+	if minimum, ok := schemaIntValue(target["minProperties"]); !ok || minimum != 1 {
+		return failf("act_selector_invalid", field("type", kind))
+	}
+	if _, nested := target["anyOf"]; nested {
+		return failf("act_selector_invalid", field("type", kind))
+	}
+	if rawRequired, present := target["required"]; present {
+		required, ok := rawRequired.([]any)
+		if !ok || len(required) != 0 {
+			return failf("act_selector_invalid", field("type", kind))
+		}
+	}
+	properties, ok := target["properties"].(map[string]any)
+	if !ok || len(properties) != 3 {
+		return failf("act_selector_invalid", field("type", kind))
+	}
+	ref, found := properties["ref"].(map[string]any)
+	if !found || ref["type"] != "string" {
+		return failf("act_selector_invalid", field("type", kind))
+	}
+	if minLength, ok := schemaIntValue(ref["minLength"]); !ok || minLength != 1 {
+		return failf("act_selector_invalid", field("type", kind))
+	}
+	if maxLength, ok := schemaIntValue(ref["maxLength"]); !ok || maxLength != 64 {
+		return failf("act_selector_invalid", field("type", kind))
+	}
+	for _, axis := range []string{"x", "y"} {
+		coordinate, found := properties[axis].(map[string]any)
+		if !found || coordinate["type"] != "integer" {
+			return failf("act_selector_invalid", field("type", kind))
+		}
+		if minimum, ok := schemaIntValue(coordinate["minimum"]); !ok || minimum != 0 {
+			return failf("act_selector_invalid", field("type", kind))
+		}
+	}
+	for _, tc := range []struct {
+		name     string
+		instance map[string]any
+		want     bool
+	}{
+		{"ref", map[string]any{"ref": "n1"}, true},
+		{"coords", map[string]any{"x": 1, "y": 2}, true},
+		{"ref_with_coords", map[string]any{"ref": "n1", "x": 1, "y": 2}, true},
+		{"half_coords", map[string]any{"x": 1}, true},
+		{"empty", map[string]any{}, false},
+		{"unknown_member", map[string]any{"ref": "n1", "z": 1}, false},
+	} {
+		if schemaAccepts(target, tc.instance) != tc.want {
+			return failf("act_selector_invalid", field("type", kind))
 		}
 	}
 	return nil

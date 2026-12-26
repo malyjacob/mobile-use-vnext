@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"unicode"
@@ -21,7 +22,7 @@ func TestDiscoveryContent(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := fmt.Sprintf("%x", sha256.Sum256(append([]byte(ServerInstructions()), wire...)))
-	const want = "7a8c09d7efb4784960210e28371accfbf27a198fa3e3bf5a9712fa849e9230a7"
+	const want = "ed8dabf0c87b8a35dc81102179eea8850f5f5bf032e77bd0474a96fa1e103cb7"
 	if got != want {
 		t.Fatalf("discovery content digest = %s, want %s", got, want)
 	}
@@ -171,18 +172,97 @@ func TestPublishedSchemas(t *testing.T) {
 				check(`{"reference":"P1","fps":3}`, false, false)
 				check(`{"reference":"P1","frames":1}`, false, false)
 			case "act":
+				type actSelector struct {
+					Type                 string                     `json:"type"`
+					MinProperties        *int                       `json:"minProperties"`
+					AdditionalProperties *bool                      `json:"additionalProperties"`
+					Properties           map[string]json.RawMessage `json:"properties"`
+				}
+				type actBranch struct {
+					Properties struct {
+						Type struct {
+							Enum []string `json:"enum"`
+						} `json:"type"`
+						Target    actSelector `json:"target"`
+						Container actSelector `json:"container"`
+					} `json:"properties"`
+				}
+				var actSchema struct {
+					Properties struct {
+						Operation struct {
+							AnyOf []actBranch `json:"anyOf"`
+						} `json:"operation"`
+					} `json:"properties"`
+				}
+				if err := json.Unmarshal(def.schema, &actSchema); err != nil {
+					t.Fatalf("decode act schema: %v", err)
+				}
+				branches := actSchema.Properties.Operation.AnyOf
+				if len(branches) != 7 {
+					t.Fatalf("act operation branches = %d, want 7", len(branches))
+				}
+				for index, wantEnums := range [][]string{
+					{"tap", "long_press"}, {"text"}, {"swipe"}, {"scroll"}, {"key"}, {"double_tap"}, {"pinch"},
+				} {
+					if got := branches[index].Properties.Type.Enum; !reflect.DeepEqual(got, wantEnums) {
+						t.Errorf("act branch %d type enum = %v, want %v", index, got, wantEnums)
+					}
+				}
+				checkSelector := func(name string, selector actSelector) {
+					t.Helper()
+					if selector.Type != "object" || selector.MinProperties == nil || *selector.MinProperties != 1 ||
+						selector.AdditionalProperties == nil || *selector.AdditionalProperties {
+						t.Errorf("%s selector shape = %+v", name, selector)
+					}
+					for _, property := range []string{"ref", "x", "y"} {
+						if _, ok := selector.Properties[property]; !ok {
+							t.Errorf("%s selector lacks %s", name, property)
+						}
+					}
+					if len(selector.Properties) != 3 {
+						t.Errorf("%s selector properties = %d, want 3", name, len(selector.Properties))
+					}
+				}
+				checkSelector("tap/long_press target", branches[0].Properties.Target)
+				checkSelector("text target", branches[1].Properties.Target)
+				checkSelector("scroll container", branches[3].Properties.Container)
+				for _, branch := range []struct {
+					name     string
+					selector actSelector
+				}{
+					{"double_tap target", branches[5].Properties.Target},
+					{"pinch target", branches[6].Properties.Target},
+				} {
+					if branch.selector.AdditionalProperties == nil || *branch.selector.AdditionalProperties {
+						t.Errorf("%s must stay closed", branch.name)
+					}
+					if _, ok := branch.selector.Properties["ref"]; ok {
+						t.Errorf("%s must reject ref", branch.name)
+					}
+					for _, property := range []string{"x", "y"} {
+						if _, ok := branch.selector.Properties[property]; !ok {
+							t.Errorf("%s lacks %s", branch.name, property)
+						}
+					}
+				}
 				act := func(op, extra string, shape, admit bool) {
 					t.Helper()
 					check(`{"reference":"O1","operation":`+op+extra+"}", shape, admit)
 				}
 				for _, op := range []string{
 					`{"type":"tap","target":{"ref":"n1"}}`,
-					`{"type":"long_press","target":{"x":1,"y":1}}`,
+					`{"type":"tap","target":{"x":1,"y":2}}`,
+					`{"type":"tap","target":{"ref":"n1"},"bubble":false}`,
+					`{"type":"long_press","target":{"ref":"n1"}}`,
+					`{"type":"long_press","target":{"x":1,"y":2}}`,
+					`{"type":"long_press","target":{"ref":"n1"},"bubble":false}`,
 					`{"type":"text","text":"a","target":{"ref":"n1"}}`,
+					`{"type":"text","text":"a","target":{"x":1,"y":2}}`,
 					`{"type":"text","text":"","auto_submit":false,"target":{"ref":"n1"}}`,
 					`{"type":"text","text":"a","auto_submit":true,"target":{"ref":"n1"},"submit_ref":"n2"}`,
 					`{"type":"swipe","from":{"x":0,"y":0},"to":{"x":5,"y":5}}`,
 					`{"type":"scroll","container":{"ref":"n1"},"direction":"down"}`,
+					`{"type":"scroll","container":{"x":1,"y":2},"direction":"down"}`,
 					`{"type":"key","key":"BACK"}`,
 					`{"type":"double_tap","target":{"x":1,"y":1}}`,
 					`{"type":"pinch","target":{"x":1,"y":1},"direction":"expand"}`,
@@ -194,6 +274,23 @@ func TestPublishedSchemas(t *testing.T) {
 					act(op, `,"wait_for":{"stable":true,"timeout_s":2}`, true, true)
 					act(op, `,"wait_for":{"target":{"role":"input","action":"text"},"state":{"focused":false,"value":""},"until":"unique","full":true},"image":true`, true, true)
 					act(op, `,"watch":{},"wait_for":{},"image":false`, false, false)
+				}
+				// Single-layer {ref,x,y} selectors accept mixed or partial objects
+				// by shape, then the strict protocol decoder rejects them.
+				for _, op := range []string{
+					`{"type":"tap","target":{"ref":"n1","x":1,"y":2}}`,
+					`{"type":"tap","target":{"x":1}}`,
+					`{"type":"tap","target":{"x":1},"bubble":false}`,
+					`{"type":"long_press","target":{"ref":"n1","x":1,"y":2}}`,
+					`{"type":"long_press","target":{"x":1}}`,
+					`{"type":"long_press","target":{"x":1},"bubble":false}`,
+					`{"type":"text","text":"a","target":{"ref":"n1","x":1,"y":2}}`,
+					`{"type":"text","text":"a","target":{"x":1}}`,
+					`{"type":"text","text":"a","target":{"y":2}}`,
+					`{"type":"scroll","container":{"ref":"n1","x":1,"y":2},"direction":"down"}`,
+					`{"type":"scroll","container":{"x":1},"direction":"down"}`,
+				} {
+					act(op, "", true, false)
 				}
 				const key = `{"type":"key","key":"BACK"}`
 				act(`{"type":"key","key":"A","modifiers":["CTRL"]}`, "", true, true)
@@ -214,18 +311,33 @@ func TestPublishedSchemas(t *testing.T) {
 				}
 				for _, op := range []string{
 					`{"type":"tap"}`,
-					`{"type":"tap","target":{"ref":"n2","x":1,"y":2}}`,
-					`{"type":"long_press","target":{"x":1,"y":2},"bubble":false}`,
+					`{"type":"tap","target":{}}`,
+					`{"type":"tap","target":{"z":1}}`,
+					`{"type":"tap","target":{"x":0,"y":1},"bubble":false}`,
+					`{"type":"tap","target":{"ref":"n1","x":1,"y":2},"bubble":false}`,
+					`{"type":"long_press","target":{}}`,
+					`{"type":"long_press","target":{"z":1}}`,
+					`{"type":"long_press","target":{"x":0,"y":1},"bubble":false}`,
+					`{"type":"long_press","target":{"ref":"n1","x":1,"y":2},"bubble":false}`,
+					`{"type":"text","text":"a","target":{}}`,
+					`{"type":"text","text":"a","target":{"z":1}}`,
+					`{"type":"text","text":"a","target":{"ref":"n1"},"bubble":false}`,
 					`{"type":"text","text":"a","target":{"ref":"n1"},"submit_ref":"n2"}`,
 					`{"type":"text","text":"","auto_submit":false,"target":{"ref":"n1"},"submit_ref":"n2"}`,
+					`{"type":"scroll","container":{},"direction":"down"}`,
+					`{"type":"scroll","container":{"z":1},"direction":"down"}`,
+					`{"type":"scroll","container":{"ref":"n1"},"direction":"down","amount":"normal"}`,
 					`{"type":"key","key":"HOME","modifiers":["CTRL"]}`,
 					`{"type":"key","key":"APP_SWITCH","modifiers":["ALT"]}`,
 					`{"type":"key","key":"A","modifiers":[]}`,
 					`{"type":"key","key":"A","modifiers":["CTRL","ALT","SHIFT","META","CTRL"]}`,
 					`{"type":"key","key":"A","modifiers":["CTRL","CTRL"]}`,
-					`{"type":"scroll","container":{"ref":"n1"},"direction":"down","amount":"normal"}`,
 					`{"type":"pinch","target":{"x":1,"y":1},"direction":"expand","amount":"full"}`,
+					`{"type":"pinch","target":{"ref":"n1"},"direction":"expand"}`,
+					`{"type":"pinch","target":{"y":1},"direction":"expand"}`,
 					`{"type":"double_tap","target":{"ref":"n1"}}`,
+					`{"type":"double_tap","target":{"x":1}}`,
+					`{"type":"swipe","from":{"ref":"n1"},"to":{"x":5,"y":5}}`,
 					`{"type":"swipe","from":{"x":0,"y":0},"to":{"x":5,"y":5},"duration_ms":49}`,
 				} {
 					act(op, "", false, false)
