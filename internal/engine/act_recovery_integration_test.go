@@ -463,10 +463,23 @@ func TestActRecoveryRejectedScrollFiltersCoveredCandidates(t *testing.T) {
 					shifted.Left, shifted.Right = 60, 960
 					capture = base(display, shifted)
 				}
-				for _, item := range []struct {
+				items := []struct {
 					name   string
 					bounds device.Rect
-				}{{"covered list", covered}, {"clear list", backup}} {
+				}{{"covered list", covered}, {"clear list", backup}}
+				if mode == "missing" {
+					// Two distinct clear containers keep S3 from binding a unique
+					// fallback so this test stays on rejection-candidate filtering.
+					items = []struct {
+						name   string
+						bounds device.Rect
+					}{
+						{"covered list", covered},
+						{"clear list", device.Rect{Left: 100, Top: 1600, Right: 520, Bottom: 2250}},
+						{"second clear list", device.Rect{Left: 560, Top: 1600, Right: 980, Bottom: 2250}},
+					}
+				}
+				for _, item := range items {
 					list := proposalScrollNode(0, 0, 0, display, item.bounds, "android.widget.ScrollView")
 					list.Text, list.TextSet = item.name, true
 					actRebindTestAppend(&capture, 0, list)
@@ -487,6 +500,11 @@ func TestActRecoveryRejectedScrollFiltersCoveredCandidates(t *testing.T) {
 				reason = targetChangedReasonScrollScopeChanged
 			}
 			requireActRejectionDetails(t, result, "scroll", target.Ref, reason)
+			if mode == "matched" {
+				requireRecoveryAttempts(t, result, protocol.AutoRecoveryTransientRetry)
+			} else {
+				requireRecoveryAttempts(t, result, protocol.AutoRecoveryScrollRebind, protocol.AutoRecoveryTransientRetry)
+			}
 			requireDeliveredActCandidate(t, h, result, "clear list")
 			coveredNode := mustFindNodeByTextOrResource(t, currentTree(t, h.engine).Root, "covered list")
 			if slices.Contains(proposalCandidateRefs(proposalCandidates(t, result.Error.Details)), coveredNode.Ref) {
@@ -643,12 +661,23 @@ func TestActRecoveryRejectedDiagnostics(t *testing.T) {
 		h.device.scriptCaptures(page(300, "old_scroll"))
 		start := h.startSession()
 		old := mustFindNodeByTextOrResource(t, currentTree(t, h.engine).Root, "old_scroll")
-		h.device.scriptCaptures(page(1000, "backup_scroll"))
+		h.device.scriptCaptures(proposalCaptureStep(func(display device.Display) device.Capture {
+			capture := proposalPointScrollPage(display,
+				device.Rect{Left: 100, Top: 1000, Right: 980, Bottom: 1400}, false)
+			capture.Nodes[1].ResourceID, capture.Nodes[1].ResourceSet = "backup_scroll", true
+			capture.Nodes[1].Text, capture.Nodes[1].TextSet = "backup_scroll", true
+			extra := proposalScrollNode(0, 0, 0, display,
+				device.Rect{Left: 100, Top: 1500, Right: 980, Bottom: 1950}, "android.widget.ScrollView")
+			extra.ResourceID, extra.ResourceSet = "extra_scroll", true
+			extra.Text, extra.TextSet = "extra_scroll", true
+			actRebindTestAppend(&capture, 0, extra)
+			return capture
+		}))
 		result := h.actP(t, "PmissingScroll", start.Observation.ID, protocol.Operation{
 			Type: "scroll", Container: &protocol.Target{Ref: old.Ref, UseRef: true}, Direction: "down",
 		})
 		requireActRejectionDetails(t, result, "scroll", old.Ref, targetChangedReasonTargetMissing)
-		requireRecoveryAttempts(t, result, protocol.AutoRecoveryTransientRetry)
+		requireRecoveryAttempts(t, result, protocol.AutoRecoveryScrollRebind, protocol.AutoRecoveryTransientRetry)
 		if candidate := requireDeliveredActCandidate(t, h, result, "backup_scroll"); candidate["relation"] != candidateRelationPageScroll {
 			t.Fatalf("missing container did not fall back to page scrolls: %v", candidate)
 		}

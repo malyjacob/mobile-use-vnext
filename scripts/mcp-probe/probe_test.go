@@ -3504,6 +3504,16 @@ func TestDecodeResultTextAutoRecovery(t *testing.T) {
 			},
 		},
 		{
+			name: "scroll rebind publishes the replacement ref",
+			text: "result v4 ok op=P1\n" +
+				"auto_recovery strategy=scroll_rebind original_ref=n40 recovered_ref=n41 attempts=1\n" +
+				"end result\n",
+			want: map[string]any{
+				"strategy":     autoRecoveryScrollRebind,
+				"original_ref": "n40", "recovered_ref": "n41", "attempts": 1,
+			},
+		},
+		{
 			name: "coordinate retry omits both refs",
 			text: "result v4 ok op=P1\n" +
 				"auto_recovery strategy=transient_retry attempts=2\n" +
@@ -3569,6 +3579,21 @@ func TestDecodeResultTextAutoRecovery(t *testing.T) {
 			reason: "text_result_auto_recovery_invalid",
 		},
 		{
+			name:   "scroll rebind original ref only",
+			text:   "result v4 ok\n" + "auto_recovery strategy=scroll_rebind original_ref=n40 attempts=1\n" + "end result\n",
+			reason: "text_result_auto_recovery_invalid",
+		},
+		{
+			name:   "scroll rebind recovered ref only",
+			text:   "result v4 ok\n" + "auto_recovery strategy=scroll_rebind recovered_ref=n41 attempts=1\n" + "end result\n",
+			reason: "text_result_auto_recovery_invalid",
+		},
+		{
+			name:   "scroll rebind without refs",
+			text:   "result v4 ok\n" + "auto_recovery strategy=scroll_rebind attempts=1\n" + "end result\n",
+			reason: "text_result_auto_recovery_invalid",
+		},
+		{
 			name:   "text rebind without refs",
 			text:   "result v4 ok\n" + "auto_recovery strategy=text_rebind attempts=2\n" + "end result\n",
 			reason: "text_result_auto_recovery_invalid",
@@ -3618,7 +3643,7 @@ func TestDecodeResultTextAutoRecovery(t *testing.T) {
 }
 
 // TestCheckAutoRecovery guards the typed marker: an absent object is valid, the
-// three published strategies and attempts >= 1 are required, and the two public
+// four published strategies and attempts >= 1 are required, and the two public
 // node refs are both-or-none. Only a transient retry may omit both refs, and it
 // must repeat the original ref when it carries them.
 func TestCheckAutoRecovery(t *testing.T) {
@@ -3628,6 +3653,7 @@ func TestCheckAutoRecovery(t *testing.T) {
 		{Strategy: autoRecoveryTransientRetry, OriginalRef: "n7", RecoveredRef: "n7", Attempts: 2},
 		{Strategy: autoRecoveryTextRebind, OriginalRef: "n12", RecoveredRef: "n31", Attempts: 2},
 		{Strategy: autoRecoveryContainerRebind, OriginalRef: "n3", RecoveredRef: "n8", Attempts: 1},
+		{Strategy: autoRecoveryScrollRebind, OriginalRef: "n40", RecoveredRef: "n41", Attempts: 1},
 	}
 	for _, recovery := range legal {
 		if failure := checkAutoRecovery(recovery); failure != nil {
@@ -3646,6 +3672,9 @@ func TestCheckAutoRecovery(t *testing.T) {
 		{&autoRecoveryView{Strategy: autoRecoveryTextRebind, RecoveredRef: "n8", Attempts: 2}, "auto_recovery_refs_incomplete"},
 		{&autoRecoveryView{Strategy: autoRecoveryTextRebind, Attempts: 2}, "auto_recovery_refs_missing"},
 		{&autoRecoveryView{Strategy: autoRecoveryContainerRebind, Attempts: 2}, "auto_recovery_refs_missing"},
+		{&autoRecoveryView{Strategy: autoRecoveryScrollRebind, Attempts: 2}, "auto_recovery_refs_missing"},
+		{&autoRecoveryView{Strategy: autoRecoveryScrollRebind, OriginalRef: "n40", Attempts: 2}, "auto_recovery_refs_incomplete"},
+		{&autoRecoveryView{Strategy: autoRecoveryScrollRebind, RecoveredRef: "n41", Attempts: 2}, "auto_recovery_refs_incomplete"},
 		{&autoRecoveryView{Strategy: autoRecoveryTextRebind, OriginalRef: "n0", RecoveredRef: "n8", Attempts: 2}, "auto_recovery_ref_invalid"},
 		{&autoRecoveryView{Strategy: autoRecoveryContainerRebind, OriginalRef: "abc", RecoveredRef: "n8", Attempts: 2}, "auto_recovery_ref_invalid"},
 		{&autoRecoveryView{Strategy: autoRecoveryTransientRetry, OriginalRef: "n7", RecoveredRef: "n8", Attempts: 2}, "auto_recovery_transient_refs_differ"},
@@ -3660,7 +3689,8 @@ func TestCheckAutoRecovery(t *testing.T) {
 
 // TestBothModeAutoRecoveryComparison proves the both-mode gate compares the
 // marker member for member: a missing, extra, or value-changed marker fails and
-// the four documented shapes round trip through the fake emitter and parser.
+// all four rebind/transient strategy shapes plus coordinate-only retry round
+// trip through the fake emitter and parser.
 func TestBothModeAutoRecoveryComparison(t *testing.T) {
 	shapes := []map[string]any{
 		{
@@ -3670,6 +3700,14 @@ func TestBothModeAutoRecoveryComparison(t *testing.T) {
 		{
 			"strategy":     autoRecoveryTextRebind,
 			"original_ref": "n12", "recovered_ref": "n31", "attempts": 2,
+		},
+		{
+			"strategy":     autoRecoveryContainerRebind,
+			"original_ref": "n3", "recovered_ref": "n8", "attempts": 2,
+		},
+		{
+			"strategy":     autoRecoveryScrollRebind,
+			"original_ref": "n40", "recovered_ref": "n41", "attempts": 1,
 		},
 		{"strategy": autoRecoveryTransientRetry, "attempts": 2},
 	}

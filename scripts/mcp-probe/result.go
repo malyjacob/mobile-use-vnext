@@ -48,18 +48,20 @@ const (
 	textInputUncertain   = "uncertain"
 	textInputExecuted    = "executed"
 
-	// The three published zero-dispatch recovery strategy names. The probe
+	// The four published zero-dispatch recovery strategy names. The probe
 	// repeats them instead of importing protocol constants so the live wire is
 	// compared with an independent copy of the contract.
 	autoRecoveryTransientRetry  = "transient_retry"
 	autoRecoveryTextRebind      = "text_rebind"
 	autoRecoveryContainerRebind = "container_rebind"
+	autoRecoveryScrollRebind    = "scroll_rebind"
 )
 
 var autoRecoveryStrategies = map[string]bool{
 	autoRecoveryTransientRetry:  true,
 	autoRecoveryTextRebind:      true,
 	autoRecoveryContainerRebind: true,
+	autoRecoveryScrollRebind:    true,
 }
 
 // Frozen public enumerations of the act quality/effect projection. The probe
@@ -470,7 +472,7 @@ func checkTextInputSnapshot(input *textInputView) *checkError {
 }
 
 // checkAutoRecovery validates the explicit zero-dispatch recovery marker. An
-// absent object is valid; a present object must name one of the three published
+// absent object is valid; a present object must name one of the four published
 // strategies, keep attempts >= 1, and carry either both public node refs or
 // neither. Only a coordinate-only transient retry omits both refs: a rebind
 // always publishes the replacement ref, and a transient retry revalidated the

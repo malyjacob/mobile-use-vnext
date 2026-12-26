@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/malyjacob/mobile-use-vnext/internal/device"
@@ -69,9 +70,13 @@ func (e *Engine) attachActRejectionDiagnostics(ctx context.Context, resultErr *p
 	// A geometry-only fallback must not undo that window filter.
 	if len(candidates) == 0 && ctx.Err() == nil && (scroll == nil || matched == nil) {
 		region := actDiagnosticRegion(original, published, operation, originalRef)
-		candidates = buildRectRejectionCandidates(published, view, operation, matched, region)
-		if len(candidates) == 0 && !region.Empty() {
-			candidates = buildRectRejectionCandidates(published, view, operation, matched, device.Rect{})
+		if operation.Type == "scroll" {
+			candidates = buildScrollRectRejectionCandidates(published, view, operation, matched, region)
+			if len(candidates) == 0 && !region.Empty() {
+				candidates = buildScrollRectRejectionCandidates(published, view, operation, matched, device.Rect{})
+			}
+		} else {
+			candidates = buildRectRejectionCandidates(original, published, view, operation, matched, region, originalRef)
 		}
 	}
 	if len(candidates) > 0 {
@@ -244,16 +249,16 @@ func actDiagnosticRegion(original, published *observationState, operation *proto
 	return device.Rect{}
 }
 
-func buildRectRejectionCandidates(obs *observationState, view *tapPublicView,
+func buildScrollRectRejectionCandidates(obs *observationState, view *tapPublicView,
 	operation *protocol.Operation, exclude *protocol.Node, region device.Rect) []map[string]any {
-	entries := collectRectRejectionCandidates(obs, view, operation, exclude, region)
-	if operation.Type == "scroll" {
-		entries = filterScrollCandidateEntries(obs, view, operation, nil, entries)
-	}
+	entries := collectScrollRectRejectionCandidates(obs, view, operation, exclude, region)
+	entries = filterScrollCandidateEntries(obs, view, operation, nil, entries)
 	return buildActionCandidates(obs, view, operation, entries, true)
 }
 
-func collectRectRejectionCandidates(obs *observationState, view *tapPublicView,
+// collectScrollRectRejectionCandidates preserves the scroll-specific collection
+// and area-descending order unchanged.
+func collectScrollRectRejectionCandidates(obs *observationState, view *tapPublicView,
 	operation *protocol.Operation, exclude *protocol.Node, region device.Rect) []candidateEntry {
 	type scoredCandidate struct {
 		entry    candidateEntry
@@ -265,25 +270,9 @@ func collectRectRejectionCandidates(obs *observationState, view *tapPublicView,
 	screen := screenRectFromDisplay(obs.Screen)
 	local := !region.Empty()
 	x, y := region.Center()
-	isScroll := operation.Type == "scroll"
-	var point *pointHitFrame
-	if local && !isScroll && operation.Target != nil && !operation.Target.UseRef {
-		if topo, ok := ensureTapViewTopology(obs, view); ok {
-			point, _ = resolvePointFrame(view, topo, x, y, operation)
-		}
-	}
 	var scored []scoredCandidate
 	for _, node := range view.nodes {
-		if node == exclude || point != nil && point.behind(view.info[node].rawIndex) {
-			continue
-		}
-		relation := candidateRelationCompeting
-		if isScroll {
-			if !isScrollContainer(node) || !directAxis(view, node, operation.Direction) {
-				continue
-			}
-			relation = candidateRelationPageScroll
-		} else if !directBlockingCandidate(node, protocol.Action(operation.Type)) {
+		if node == exclude || !isScrollContainer(node) || !directAxis(view, node, operation.Direction) {
 			continue
 		}
 		bounds, ok := publicNodeClippedRect(node, screen)
@@ -294,6 +283,7 @@ func collectRectRejectionCandidates(obs *observationState, view *tapPublicView,
 		if local && overlap == 0 {
 			continue
 		}
+		relation := candidateRelationPageScroll
 		if local {
 			relation = candidateRelationOverlapping
 		}
@@ -315,14 +305,467 @@ func collectRectRejectionCandidates(obs *observationState, view *tapPublicView,
 		if a.readable != b.readable {
 			return a.readable
 		}
-		if isScroll {
-			return a.area > b.area
-		}
-		return a.area < b.area
+		return a.area > b.area
 	})
 	entries := make([]candidateEntry, 0, len(scored))
 	for _, candidate := range scored {
 		entries = append(entries, candidate.entry)
 	}
 	return entries
+}
+
+const (
+	oversizedAncestorAreaRatio = 4
+	maxCandidateReadableNodes  = 64
+	maxCandidateProfileNodes   = 64
+)
+
+// candidateHasReadableIdentity reports a real non-blank label/value/hint/resource
+// or a bounded non-editable visible unprotected raw subtree text/description.
+func candidateHasReadableIdentity(view *tapPublicView, node *protocol.Node) bool {
+	if view == nil || node == nil {
+		return false
+	}
+	for _, label := range node.Label {
+		if strings.TrimSpace(label) != "" {
+			return true
+		}
+	}
+	for _, value := range []*string{node.Value, node.Hint, node.Resource} {
+		if value != nil && strings.TrimSpace(*value) != "" {
+			return true
+		}
+	}
+	info := view.info[node]
+	if info == nil || !info.hasSource || view.capture == nil ||
+		info.rawIndex < 0 || info.rawIndex >= len(view.capture.Nodes) {
+		return false
+	}
+	stack := []int{info.rawIndex}
+	seen := make(map[int]struct{}, 8)
+	visited := 0
+	for len(stack) > 0 && visited < maxCandidateReadableNodes {
+		if view.planningCancelled() {
+			return false
+		}
+		index := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if index < 0 || index >= len(view.capture.Nodes) {
+			continue
+		}
+		if _, dup := seen[index]; dup {
+			continue
+		}
+		seen[index] = struct{}{}
+		visited++
+		raw := &view.capture.Nodes[index]
+		if raw.Visible && !raw.Password && !raw.Editable {
+			if raw.TextSet && strings.TrimSpace(raw.Text) != "" ||
+				raw.DescSet && strings.TrimSpace(raw.Description) != "" {
+				return true
+			}
+		}
+		stack = append(stack, raw.Children...)
+	}
+	return false
+}
+
+// boundedCandidateTexts collects non-dynamic identity exact strings and N3
+// skeletons over at most maxNodes raw nodes of the subtree (including root).
+func boundedCandidateTexts(capture *device.Capture, rootIdx, maxNodes int,
+	stopped func() bool) (map[string]struct{}, map[string]struct{}) {
+	exactSet := make(map[string]struct{})
+	skelSet := make(map[string]struct{})
+	if capture == nil || rootIdx < 0 || rootIdx >= len(capture.Nodes) {
+		return exactSet, skelSet
+	}
+	stack := []int{rootIdx}
+	seen := make(map[int]struct{}, 16)
+	visited := 0
+	for len(stack) > 0 && visited < maxNodes {
+		if stopped != nil && stopped() {
+			return exactSet, skelSet
+		}
+		index := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if index < 0 || index >= len(capture.Nodes) {
+			continue
+		}
+		if _, dup := seen[index]; dup {
+			continue
+		}
+		seen[index] = struct{}{}
+		visited++
+		for _, text := range actRebindNodeTexts(&capture.Nodes[index], false) {
+			if text == "" || isDynamicNumericToken(text) {
+				continue
+			}
+			exactSet[text] = struct{}{}
+			if sk := numericSkeleton(text); sk != text {
+				skelSet[sk] = struct{}{}
+			}
+		}
+		stack = append(stack, capture.Nodes[index].Children...)
+	}
+	return exactSet, skelSet
+}
+
+type actRejectionOriginalProfile struct {
+	valid    bool
+	role     protocol.Role
+	resource string
+	subExact map[string]struct{}
+	skels    map[string]struct{}
+	oldArea  int64
+}
+
+func buildActRejectionOriginalProfile(original *observationState, originalRef string, region device.Rect) actRejectionOriginalProfile {
+	profile := actRejectionOriginalProfile{
+		subExact: make(map[string]struct{}),
+		skels:    make(map[string]struct{}),
+	}
+	if originalRef != "" && !region.Empty() {
+		profile.oldArea = rectArea64(region)
+	}
+	if originalRef == "" || original == nil || original.Projection == nil ||
+		original.Projection.Capture == nil {
+		return profile
+	}
+	capture := original.Projection.Capture
+	raw := sourceNode(original, originalRef)
+	rawIndex := indexOf(capture, raw)
+	if raw == nil || rawIndex < 0 {
+		return profile
+	}
+	profile.valid = true
+	if original.Projection.Tree != nil {
+		if pub, ok := findPublicNodeBounded(original.Projection.Tree.Root, originalRef); ok && pub != nil {
+			profile.role = pub.Role
+			if pub.Resource != nil && *pub.Resource != "" {
+				profile.resource = *pub.Resource
+			}
+		}
+	}
+	if raw.ResourceSet && raw.ResourceID != "" {
+		profile.resource = raw.ResourceID
+	}
+	profile.subExact, profile.skels = boundedCandidateTexts(capture, rawIndex, maxCandidateProfileNodes, nil)
+	return profile
+}
+
+func intersectsTwoSets(a, b map[string]struct{}) bool {
+	if len(a) == 0 || len(b) == 0 {
+		return false
+	}
+	for key := range a {
+		if _, ok := b[key]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+func windowTouchableRect(w device.WindowFact) device.Rect {
+	r := w.Touchable
+	if r.Empty() {
+		r = w.Bounds
+	}
+	return r
+}
+
+// rectForegroundClassifier computes exact window-layer foreground membership
+// against region.Center() and each candidate's own center.
+type rectForegroundClassifier struct {
+	known          bool
+	windows        []device.WindowFact
+	layerByID      map[int]int
+	regionCovered  bool
+	regionTopLayer int
+}
+
+func newRectForegroundClassifier(capture *device.Capture, region device.Rect) rectForegroundClassifier {
+	c := rectForegroundClassifier{}
+	if capture == nil || !capture.WindowListKnown {
+		return c
+	}
+	c.known = true
+	c.windows = capture.Windows
+	c.layerByID = make(map[int]int, len(capture.Windows))
+	for _, w := range capture.Windows {
+		c.layerByID[w.ID] = w.Layer
+	}
+	if !region.Empty() {
+		rx, ry := region.Center()
+		for _, w := range capture.Windows {
+			if windowTouchableRect(w).Contains(rx, ry) && (!c.regionCovered || w.Layer > c.regionTopLayer) {
+				c.regionCovered = true
+				c.regionTopLayer = w.Layer
+			}
+		}
+	}
+	return c
+}
+
+func (c *rectForegroundClassifier) inForeground(raw *device.RawNode, centerX, centerY int) bool {
+	if c == nil || !c.known {
+		return true
+	}
+	nodeLayer, layerFound, nodeWinID := 0, false, -1
+	if raw != nil && raw.HasWindowID {
+		nodeWinID = raw.WindowID
+		if layer, ok := c.layerByID[raw.WindowID]; ok {
+			nodeLayer, layerFound = layer, true
+		}
+	}
+	if !layerFound {
+		const lowestLayer = -int(^uint(0)>>1) - 1
+		nodeLayer = lowestLayer
+		for _, w := range c.windows {
+			if windowTouchableRect(w).Contains(centerX, centerY) && (!layerFound || w.Layer > nodeLayer) {
+				nodeLayer = w.Layer
+				layerFound = true
+				if raw == nil || !raw.HasWindowID {
+					nodeWinID = w.ID
+				}
+			}
+		}
+	}
+	centerClear := true
+	for _, w := range c.windows {
+		if w.Layer <= nodeLayer || (nodeWinID >= 0 && w.ID == nodeWinID) {
+			continue
+		}
+		if windowTouchableRect(w).Contains(centerX, centerY) {
+			centerClear = false
+			break
+		}
+	}
+	if c.regionCovered {
+		return layerFound && nodeLayer >= c.regionTopLayer && centerClear
+	}
+	return centerClear
+}
+
+func buildRectRejectionCandidates(original, obs *observationState, view *tapPublicView,
+	operation *protocol.Operation, exclude *protocol.Node, region device.Rect, originalRef string) []map[string]any {
+	groups := collectRectRejectionGroups(original, obs, view, operation, exclude, region, originalRef)
+	for group := range groups {
+		if view.planningCancelled() {
+			return nil
+		}
+		if candidates := buildActionCandidates(obs, view, operation, groups[group], true); len(candidates) > 0 {
+			return candidates
+		}
+	}
+	return nil
+}
+
+func collectRectRejectionGroups(original, obs *observationState, view *tapPublicView,
+	operation *protocol.Operation, exclude *protocol.Node, region device.Rect, originalRef string) [4][]candidateEntry {
+	var groups [4][]candidateEntry
+	if obs == nil || view == nil || operation == nil {
+		return groups
+	}
+	type scoredCandidate struct {
+		node         *protocol.Node
+		relation     string
+		readable     bool
+		inForeground bool
+		isGiant      bool
+		oversized    bool
+		semScore     int
+		area         int64
+		overlap      int64
+		iouPermille  int64
+		sizeMatch    bool
+		distance     int64
+		order        int
+	}
+	screen := screenRectFromDisplay(obs.Screen)
+	if screen.Empty() {
+		return groups
+	}
+	sameGeo := original != nil && sameScreenGeometry(original.Screen, obs.Screen)
+	if !sameGeo {
+		region = device.Rect{}
+	}
+	profile := buildActRejectionOriginalProfile(original, originalRef, region)
+	local := !region.Empty()
+	regionCenterX, regionCenterY := 0, 0
+	if local {
+		regionCenterX, regionCenterY = region.Center()
+	}
+	foreground := newRectForegroundClassifier(obs.Projection.Capture, region)
+	var point *pointHitFrame
+	if local && operation.Target != nil && !operation.Target.UseRef {
+		if topo, ok := ensureTapViewTopology(obs, view); ok {
+			point, _ = resolvePointFrame(view, topo, regionCenterX, regionCenterY, operation)
+		}
+	}
+	screenArea := rectArea64(screen)
+	action := protocol.Action(operation.Type)
+	var scored []scoredCandidate
+	for i, node := range view.nodes {
+		if i%64 == 0 && view.planningCancelled() {
+			return groups
+		}
+		if node == exclude || point != nil && point.behind(view.info[node].rawIndex) ||
+			!directBlockingCandidate(node, action) {
+			continue
+		}
+		bounds, ok := publicNodeClippedRect(node, screen)
+		if !ok {
+			continue
+		}
+		info := view.info[node]
+		if info == nil || !info.hasSource || obs.Projection.Capture == nil ||
+			info.rawIndex < 0 || info.rawIndex >= len(obs.Projection.Capture.Nodes) {
+			continue
+		}
+		raw := &obs.Projection.Capture.Nodes[info.rawIndex]
+		area := rectArea64(bounds)
+		overlap := rectArea64(bounds.Intersect(region))
+		centerX, centerY := bounds.Center()
+		relation := candidateRelationCompeting
+		if overlap > 0 {
+			relation = candidateRelationOverlapping
+		}
+		sc := scoredCandidate{
+			node: node, relation: relation, area: area, overlap: overlap,
+			readable: candidateHasReadableIdentity(view, node), isGiant: area*2 >= screenArea,
+			inForeground: foreground.inForeground(raw, centerX, centerY), order: tapPublicOrder(view, node),
+		}
+		if local {
+			sc.distance = pointDistSq64(centerX, centerY, regionCenterX, regionCenterY)
+		}
+		if profile.oldArea > 0 {
+			unionArea := area + profile.oldArea - overlap
+			if unionArea > 0 {
+				sc.iouPermille = overlap * 1000 / unionArea
+			}
+			sc.sizeMatch = min(area, profile.oldArea)*4 >= max(area, profile.oldArea)
+		}
+		if profile.valid {
+			sc.semScore = rectCandidateSemanticScore(node, raw, info.rawIndex, obs.Projection.Capture, profile, sc.isGiant, view.planningCancelled)
+		}
+		scored = append(scored, sc)
+	}
+
+	var smallTargets []*protocol.Node
+	for _, sc := range scored {
+		if !sc.isGiant && (sc.overlap > 0 || sc.semScore > 0) {
+			smallTargets = append(smallTargets, sc.node)
+		}
+	}
+	smallTargetAncestors := make(map[*protocol.Node]struct{})
+	for i, target := range smallTargets {
+		if i%64 == 0 && view.planningCancelled() {
+			return groups
+		}
+		visited := map[*protocol.Node]bool{target: true}
+		for cur := target; cur != nil; {
+			info := view.info[cur]
+			if info == nil || info.parent == nil {
+				break
+			}
+			parent := info.parent
+			if visited[parent] {
+				break
+			}
+			visited[parent] = true
+			smallTargetAncestors[parent] = struct{}{}
+			cur = parent
+		}
+	}
+	for i := range scored {
+		if i%64 == 0 && view.planningCancelled() {
+			return groups
+		}
+		sc := &scored[i]
+		if profile.oldArea > 0 && sc.area >= profile.oldArea*oversizedAncestorAreaRatio {
+			_, sc.oversized = smallTargetAncestors[sc.node]
+		}
+	}
+
+	sort.SliceStable(scored, func(i, j int) bool {
+		a, b := scored[i], scored[j]
+		if a.inForeground != b.inForeground {
+			return a.inForeground
+		}
+		if a.semScore != b.semScore {
+			return a.semScore > b.semScore
+		}
+		if local {
+			if profile.oldArea > 0 && a.iouPermille != b.iouPermille {
+				return a.iouPermille > b.iouPermille
+			}
+			if profile.oldArea == 0 && (a.overlap > 0) != (b.overlap > 0) {
+				return a.overlap > 0
+			}
+		}
+		if profile.oldArea > 0 && a.sizeMatch != b.sizeMatch {
+			return a.sizeMatch
+		}
+		if local && a.distance != b.distance {
+			return a.distance < b.distance
+		}
+		if a.readable != b.readable {
+			return a.readable
+		}
+		if a.area != b.area {
+			return a.area < b.area
+		}
+		return a.order < b.order
+	})
+
+	for _, sc := range scored {
+		entry := candidateEntry{node: sc.node, relation: sc.relation}
+		switch {
+		case sc.inForeground && !sc.isGiant && !sc.oversized:
+			groups[0] = append(groups[0], entry)
+		case sc.inForeground && (sc.isGiant || sc.oversized):
+			groups[1] = append(groups[1], entry)
+		case !sc.inForeground && !sc.isGiant && !sc.oversized:
+			groups[2] = append(groups[2], entry)
+		default:
+			groups[3] = append(groups[3], entry)
+		}
+	}
+	return groups
+}
+
+func rectCandidateSemanticScore(node *protocol.Node, candRaw *device.RawNode, rawIndex int,
+	fresh *device.Capture, profile actRejectionOriginalProfile, isGiant bool, stopped func() bool) int {
+	if !profile.valid || candRaw == nil {
+		return 0
+	}
+	candOwnList := actRebindNonDynamicTexts(actRebindNodeTexts(candRaw, false))
+	candOwnSet := stringSet(candOwnList)
+	candSub, candSkel := boundedCandidateTexts(fresh, rawIndex, maxCandidateProfileNodes, stopped)
+	candRes := ""
+	if candRaw.ResourceSet && candRaw.ResourceID != "" {
+		candRes = candRaw.ResourceID
+	} else if node.Resource != nil {
+		candRes = *node.Resource
+	}
+	sameRes := profile.resource != "" && candRes != "" && profile.resource == candRes
+	sameRole := profile.role != protocol.Role("") && node.Role == profile.role
+	hitOwnExact := intersectsTwoSets(candOwnSet, profile.subExact)
+	hitSubExact := intersectsTwoSets(candSub, profile.subExact)
+	hitSkel := intersectsTwoSets(candSkel, profile.skels)
+
+	switch {
+	case hitOwnExact && (sameRes || sameRole):
+		return 5
+	case hitOwnExact || (hitSubExact && sameRes):
+		return 4
+	case hitSubExact:
+		return 3
+	case (sameRes && sameRole && !isGiant) || (hitSkel && sameRole):
+		return 2
+	case sameRes || hitSkel:
+		return 1
+	default:
+		return 0
+	}
 }

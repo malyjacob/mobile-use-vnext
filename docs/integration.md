@@ -40,7 +40,7 @@ adb forward tcp:18881 tcp:18880
 adb forward tcp:18883 tcp:18882
 ```
 
-- **认证头**：两个入口均使用 `Authorization: Bearer <接入密钥>`；裸 HTTP 工具请求还必须携带 `X-Mobile-Use-Contract: 72`。
+- **认证头**：两个入口均使用 `Authorization: Bearer <接入密钥>`；裸 HTTP 工具请求还必须携带 `X-Mobile-Use-Contract: 73`。
 - **密钥轮换**：轮换后旧密钥立即失效，须从控制 App 复制新密钥并重新配置所有调用方，详见 [手机侧运维](phone-operations.md#6-凭据与轮换)。
 - **回环隔离**：服务仅监听 `127.0.0.1`，请保持宿主配置私有，不要将端口或凭据暴露到局域网或公网。
 
@@ -173,7 +173,7 @@ MCP 适配器提供三种结果表示模式，三者基于同一结果和图片�
 
 ```text
 Authorization: Bearer <接入密钥>
-X-Mobile-Use-Contract: 72
+X-Mobile-Use-Contract: 73
 Content-Type: application/json; charset=utf-8
 ```
 
@@ -181,7 +181,7 @@ Content-Type: application/json; charset=utf-8
 $accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
     Authorization           = "Bearer $accessToken"
-    'X-Mobile-Use-Contract' = '72'
+    'X-Mobile-Use-Contract' = '73'
 }
 Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
   -Headers $headers -ContentType 'application/json' -Body '{}'
@@ -261,7 +261,7 @@ Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
    - `submit_ref="n..."` 认领前按不含直接 ref 被动扩展的 `tap` 规划器校验（写前灰置亦接受），写后复核文字并重验按钮启用、遮挡与落点，失败不补发 ENTER。`enter_key` 的来源路径任何读回失败/失焦/零候选均直接走 `partial`，不滑入遗留无来源重绑；仅无来源遗留路径保留一次零候选重绑。详见 [接口契约 §6](interface.md#6-post-apiact)。
 4. **阶段错误与 `auto_recovery`**：
    - `text` 派发失败读取 `error.details.stage`/`reason`/`dispatch`（不要解析 `message`）；`tap`/`long_press`/`text`/`scroll` 的认领后重验 `409 target_changed` 按统一 `phase=revalidate` 处理，坐标手势只带 `reason`（`point_changed`/`trajectory_blocked`）。
-   - 静态解析与委托不写 `Result.auto_recovery`；零派发重验自动恢复并进入派发时，仅 `tap`/`long_press`/`text`/`scroll` 携带 `Result.auto_recovery`（raw `swipe` 与坐标手势不携带；纯坐标省略 `original_ref`/`recovered_ref`）；`attempts` 为 `1` 或 `2`，`1` 表示第 1 帧已直接重锚。`text` 主重验在双侧可编辑时容忍输入值与 `Clickable`/`LongClickable` 翻转，普通 `tap`/`long_press` 自身文案仍严格。写入或提交仍 `uncertain` 且会话活动时按 `recovery entry=observe ref=<P>` 用新 P 核验现场，不要循环 `status(P)`。
+   - 静态解析与委托不写 `Result.auto_recovery`；零派发重验自动恢复并进入派发时，仅 `tap`/`long_press`/`text`/`scroll` 携带 `Result.auto_recovery`（raw `swipe` 与坐标手势不携带；纯坐标省略 `original_ref`/`recovered_ref`）；`strategy` 封闭为 `transient_retry`/`text_rebind`/`container_rebind`/`scroll_rebind`，`attempts` 为 `1` 或 `2`，`1` 表示第 1 帧已直接重锚。`text` 主重验在双侧可编辑时容忍输入值与 `Clickable`/`LongClickable` 翻转；普通 `tap`/`long_press` 的 Tier 1–5 主重验对自身文案仍严格，主重验失配后的零派发 `container_rebind` 按 N3 数字骨架与 M3 规则可跟随数字计数跳变（如 `"Refresh (2)"`→`"Refresh (3)"`），业务词翻转（如 `"确认"`→`"取消"`）仍拒绝。写入或提交仍 `uncertain` 且会话活动时按 `recovery entry=observe ref=<P>` 用新 P 核验现场，不要循环 `status(P)`。
 5. **坐标手势（`double_tap`/`pinch`）**：
    - 静态规划只读原 `O`：屏外坐标 `422 invalid_coordinates`；显示读数缺失 `503 display_unavailable`，读数冲突或与 `O.screen` 不符 `409 stale_screen`；窗口证据不可用 `503 hierarchy_unavailable`；唯一最高窗口不是前台应用的矩形窗口 `422 invalid_target`（`reason=no_geometry`），同层竞争 `422 ambiguous_point`（`reason=competing_targets`）；同窗中心竞争改为放行并附 ambiguous_point warning。
    - `pinch` 在屏与窗口可触区内依次避让、完全包围让位、局部重叠评分，评分平局时水平轴优先，同一档位不降级；两轴都放不下固定行程 `422 no_safe_trajectory`（`reason=insufficient_travel`），至少一轴放得下但均受异窗阻挡为 `reason=trajectory_blocked`。静态拒绝保留 `O`；认领后重验失败消费 `O`，显示/前台/窗口失败给 `503`/`409` 或 `409 target_changed`（`reason=point_changed`），`pinch` 轨迹失败给 `409 target_changed`（`reason=trajectory_blocked`），瞬态失败至多经 `150ms` 等待复检一帧且不重锚、不改轴、不降档。
@@ -465,7 +465,7 @@ $act.act_watch.capture_to_observation_ms       # 采样结束到最终树确定
 | `504 app_launch_unconfirmed` | `app.open` 已派发但归属未确认 | 按 `recovery` 用新 `P` 调 `observe`/`app.list` 核验（传输超时先查 `status(P)`），不重放启动 |
 | `409 inspection_too_large` | 整树超过 128 KiB 或首个完整展开块连同必要字段超过 32 KiB | 按 `details.limit` 核对预算，换用更具体的 `target` 或子节点 `ref` |
 | `409 node_not_found` / `content_unavailable` | 补看编号不在对应 O 内，或历史树内容已淘汰 | 核对编号和 O 的配对。历史内容丢失时，活动会话可用 `observe` 获取当前状态 |
-| `409 observation_expired` / `target_changed` | `O` 过期或目标变化 | `target_changed` 若附带新 `observation`，直接用新 `O` + 新 `P` 重试；否则重新 `observe`。`reason=lineage_changed` 若附 `details.changed_ref`，指向首个缺失公共祖先（`bubble_ancestor` 指向原交互祖先），勿据此直接重放旧动作 |
+| `409 observation_expired` / `target_changed` | `O` 过期或目标变化 | `target_changed` 若附带新 `observation`，直接用新 `O` + 新 `P` 重试；否则重新 `observe`。`details.candidates` 仅随首次成功交付新 `O` 的响应出现：`scroll` 候选保持遮罩/跨窗过滤与面积降序，非 `scroll` 候选按原目标语义、前景窗口、尺寸与距离排序并分层过滤 ≥50% 屏巨型容器与 ≥4 倍包裹祖先，核对 `executable=true` 后使用新 `O` + 新 `P` 重试。`reason=lineage_changed` 若附 `details.changed_ref`，指向首个缺失公共祖先（`bubble_ancestor` 指向原交互祖先），勿据此直接重放旧动作 |
 | `409 text_result_uncertain` | 全文证据不足、写入未获接受且读回未吻合，或工作期限到期 | 核对 `text_input.write`（若有）与现场，禁止自动提交；按 `reason`（`readback_mismatch`/`readback_unavailable`/`deadline_exceeded`）与 `recovery` 处理 |
 | `409 text_target_uncertain`（`focus`/`focus_unconfirmed`） | 聚焦点击已派发但未绑定、未写入；首次响应可能附新页面 `ready O` 并省略 `recovery` | 优先使用返回的新 `O`；无新 `O` 时按 `observe(P, retired)` 重新观察 |
 | `409 text_submit_not_executed` | `text` 写入已确认、提交确定未派发（`outcome=partial`），含 `stage=verify` 读回拦截与 `stage=submit` 复核拦截 | 直接使用结果附带的新 ready `O` 与 warning 继续（无新 `O` 时按 `recovery` 调 `observe`）；不重放原文字或盲目补 submit |
@@ -491,7 +491,7 @@ $act.act_watch.capture_to_observation_ms       # 采样结束到最终树确定
 $accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
     Authorization           = "Bearer $accessToken"
-    'X-Mobile-Use-Contract' = '72'
+    'X-Mobile-Use-Contract' = '73'
 }
 $start = Invoke-RestMethod http://127.0.0.1:18881/api/start -Method Post `
   -Headers $headers -ContentType 'application/json' -Body '{}'

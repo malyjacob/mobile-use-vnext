@@ -8,7 +8,7 @@
 
 | 类别 | 端点 / 章节 | 说明 |
 | --- | --- | --- |
-| **全局规则** | [§1 接入约定](#1-接入约定) · [§2 结果分层与错误](#2-结果分层与错误) | 方法、认证、契约头 `72`、严格 JSON、结果对象与 HTTP 错误映射 |
+| **全局规则** | [§1 接入约定](#1-接入约定) · [§2 结果分层与错误](#2-结果分层与错误) | 方法、认证、契约头 `73`、严格 JSON、结果对象与 HTTP 错误映射 |
 | **会话控制** | [§3 `start`](#3-post-apistart) · [§4 `status`](#4-post-apistatus) · [§12 `keepalive`](#post-apikeepalive) · [§7 `end`](#7-post-apiend) | 会话创建、只读查询、租期显式覆盖与独立撤权收尾 |
 | **观察与等待** | [§5 `observe`](#5-post-apiobserve) · [§5.1 `snap`](#51-post-apisnap) · [§5.2 `watch`](#52-post-apiwatch) · [§14 `wait_for`](#14-post-apiwait_for) · [§12 `inspect`](#post-apiinspect) | 观察树与附图、只读单图、连续分镜采样、服务端条件等待与历史补看 |
 | **交互与系统** | [§6 `act`](#6-post-apiact) · [§12 `app`](#post-apiapp) · [§12 `shell`](#post-apishell) | 界面操作（8 种动作）、应用生命周期（7 种 kind）与受管命令 |
@@ -25,7 +25,7 @@
 | **HTTP 方法** | 全部业务端点只接受 `POST`（除 `GET /health`）；其他方法返回 `405`，错误码 `invalid_request` |
 | **身份认证** | `/api/*` 用 `agent_token`；`/v1/control/*` 用 `control_token`；`Authorization: Bearer <token>` |
 | **身份隔离** | `agent_token` 不能访问 `/v1/control/*`，`control_token` 不能访问 `/api/*`；越权返回 `401 unauthorized` |
-| **共同契约** | `/api/*` 必须带 `X-Mobile-Use-Contract: 72`（精确相等）；缺失或不等返回 `409 contract_mismatch` |
+| **共同契约** | `/api/*` 必须带 `X-Mobile-Use-Contract: 73`（精确相等）；缺失或不等返回 `409 contract_mismatch` |
 | **预分配 `P`** | `/api/*` 可带 `X-Mobile-Use-Operation: P…`；缺省由服务端分配；`status` 不使用该头 |
 | **追踪头** | `/api/*` 可带 `X-Mobile-Use-Request`（匹配 `^[A-Za-z0-9_-]{1,64}$`）用于日志跨进程关联；缺失或非法时静默替换为新生成 ID，绝不拒绝请求 |
 | **请求体上限** | 必须为单个 JSON 对象：`start`/`status`/`end`/`wait_for` `16 KiB`；`observe`/`shell`/`sync` `32 KiB`；`snap`/`watch`/`inspect`/`keepalive`/`diagnose`/`app`/`stop` `8 KiB`；`act` `64 KiB`；`notify` `16 KiB` |
@@ -103,16 +103,29 @@ app, shell, wait, watch, act_watch, notification, diagnosis, cleanup, error, rec
 
 | 成员 | 取值与含义 |
 | --- | --- |
-| `strategy` | `transient_retry`（第 1 帧瞬态失配经可中断 `150ms` 等待后第 2 帧原绑定通过） / `text_rebind`（`text` ref 在第 1 或第 2 帧按唯一稳定父 `resource-id` 或全树唯一静态非数字描述/占位子文本重锚） / `container_rebind`（`tap`/`long_press` 静态 L1 纯直接 ref在第 1 或第 2 帧按全树唯一静态非数字文本与数字骨架 2/3 多重集覆盖重锚） |
+| `strategy` | 封闭 4 值：`transient_retry`（第 1 帧瞬态失配经可中断 `150ms` 等待后第 2 帧原绑定通过） / `text_rebind`（`text` ref 在第 1 或第 2 帧按唯一稳定父 `resource-id`、全树唯一非动态描述/占位子文本或 N3 数字骨架重锚） / `container_rebind`（`tap`/`long_press` 的直接目标、`bubble_ancestor` 子节点或 `coextensive_child` 静态 L1/L2 ref 在第 1 或第 2 帧按 4 阶锚点阶梯与 M3 规则重锚） / `scroll_rebind`（`scroll(container.ref)` 静态 L1/L2 在 `target_missing`/`lineage_changed` 下按三阶跨容器选型重锚到同窗前景同轴滚动容器） |
 | `original_ref` | 请求的原始 `ref`（`target.ref` 或 `container.ref`）；纯坐标请求省略 |
-| `recovered_ref` | `transient_retry` 等于 `original_ref`；`rebind` 为第 1 或第 2 帧公共 `ref`（仅诊断本次恢复，非后续引用）；纯坐标请求省略 |
+| `recovered_ref` | `transient_retry` 等于 `original_ref`；`rebind` 为第 1 或第 2 帧公共 `ref`（仅诊断本次恢复，非后续引用；`bubble_ancestor` 为子节点 ref，点击在最近交互祖先执行）；纯坐标请求省略 |
 | `attempts` | 整数，`1` 或 `2`：`1` 表示第 1 帧已取得合法替代绑定并直接重锚（省去 `150ms` 瞬态等待与第 2 帧采集），`2` 表示经第 2 帧瞬态复检或重锚恢复 |
 
 <details>
-<summary>展开查看：text_rebind 锚点统计与 auto_recovery 边界条件</summary>
+<summary>展开查看：text_rebind / container_rebind / scroll_rebind 锚点统计与 auto_recovery 边界条件</summary>
 
-- `text_rebind` 的父 `resource-id` 支路要求原观察该父容器下原本只有请求这一个输入（旧父唯一性按原始 raw `Editable` 与公共正面积 `role=input` 节点并集统计；多栏则父锚不合格，退回全树静态文本支路），且第 1 或第 2 帧该父下仅有唯一可用输入；全树静态文本支路不把可编辑输入框自身 `Text`（已输入值）当静态锚点，仅采信 `Description` 或不可编辑占位子文本。
-- `text` 的认领后主重验（ref 与坐标路径）在**新旧节点双侧均为 `Editable`**时忽略可编辑节点自身 `Text`（字段值）以及 `Clickable`/`LongClickable`（聚焦/输入法相关能力位）的翻转；`Description`、`Resource`、`Editable`、`Enabled`、`Password`、`Scrollable`、`Checked`/`Checkable`、祖先链与几何仍严格比对，变化后的 `Text` 不作为身份证据。普通 `tap`/`long_press` 自身文案（含数字计数）保持严格比对。
+- **主重验严格性**：`text` 的认领后主重验（ref 与坐标路径）在**新旧节点双侧均为 `Editable`**时忽略可编辑节点自身 `Text`（字段值）以及 `Clickable`/`LongClickable`（聚焦/输入法相关能力位）的翻转；`Description`、`Resource`、`Editable`、`Enabled`、`Password`、`Scrollable`、`Checked`/`Checkable`、祖先链与几何仍严格比对，变化后的 `Text` 不作为身份证据。主重验（Tier 1–5）对普通 `tap`/`long_press` 自身文案（含数字计数）仍严格比对；主重验失配后的零派发 `container_rebind` 可按 N3 数字骨架锚点与 M3 规则跟随数字计数跳变（如 `"Refresh (2)"`→`"Refresh (3)"`），业务词翻转（如 `"确认"`→`"取消"`、`"Refresh"`→`"Cancel"`）仍拒绝。
+- **`text_rebind`**：准入即记 `Attempted=true`。支路 A1（稳定父 `resource-id`）要求原观察该父容器下原本只有请求这一个输入（旧父唯一性按原始 raw `Editable` 与公共正面积 `role=input` 节点并集统计；多栏则父锚不合格，退回 A2），且第 1 或第 2 帧该父下仅有唯一可用输入；支路 A2（全树静态文本）不把可编辑输入框自身 `Text`（已输入值）当静态锚点，仅采信 `Description` 或不可编辑占位子文本，允许 `!isDynamicNumericToken` 的含数字描述/占位标签（先阶 1 精确唯一，0 命中且 `!repeatedExact` 再试阶 3 N3 骨架唯一），密码框禁用 A2，仍保留 `freshTextTargetSafe`、`actRebindGeometry`、L1/L2 签名覆盖守恒、`tier4Proven` 与 `continuedTextSource` 守卫。
+- **文本身份统计**：非可编辑节点 `Text` 与 `Description` 均非空且精确相等时去重为 1 条；可编辑节点自身 `Text` 是草稿值，不作身份锚点，也不与 `Description` 去重。目标子树身份计数（排除可编辑 `Text`）须等于全树总计数（含可编辑 `Text`）才视为子树作用域唯一。
+- **`container_rebind` 适用面与尝试判据**：`tap`/`long_press` 的静态 L1/L2 直接 `ref` 目标、`bubble_ancestor` 子节点（`reason` 为 `target_missing`/`lineage_changed`/`child_changed`）与 `tap`/`long_press` 的 `coextensive_child`（`reason` 限 `target_missing`/`lineage_changed`）；静态 L3、`bubble_colocated` 与 `text` 委托禁止重锚。容器重锚仅当原目标有非动态身份文本或非空 `ResourceID`（且带包名）或合法 T1 父卡片时记 `Attempted=true`；纯数字/空白且无 `ResourceID` 与合法父卡片的目标不记为尝试（`coextensive_child` 不启用 T1 父卡片）。
+- **4 阶锚点阶梯**（任一阶由唯一锚点筛出 ≥2 个合格候选立即返回 `target_ambiguous`，不降阶）：
+  1. **阶 1 非动态精确文本**：非纯数字 token 的精确串（如 `"高级设置"`、`"Wi-Fi 6"`、`"5G"`、`"赛博朋克2077"`）可作为锚点，要求原目标子树作用域唯一（`subtreeIdentityOccs == totalOccs`）且候选在新帧同口径子树唯一。
+  2. **阶 2 双帧唯一 `ResourceID`**（仅 `container_rebind`，仅原目标带非空包名与 `ResourceID` 时启用）：2a 按全原始树所有节点（含不可见）统计 `(DisplayID, Package, ResourceID)`，要求双帧均严格出现 1 次，并附加反空白占位守卫（原目标自身非动态文本非空而候选整棵子树无可见非密码可读文本时拒绝）；2b 当该 `ResourceID` 不唯一时，在非 `context` 公开节点（含禁用节点）中统计 `(DisplayID, Package, ResourceID, Role, t)`（`t` 为非动态子树精确文本），要求双帧严格唯一。
+  3. **阶 3 N3 数字骨架**（仅在阶 1、阶 2 均 0 命中且 `!repeatedExact` 时运行）：`numericSkeleton` 将连续 `unicode.IsDigit` 数字折叠为 `#`；骨架来自非纯数字身份文本（含 `unicode.IsDigit` 字符），要求双帧子树作用域唯一。
+  4. **阶 4 T1 父卡片作用域**（仅 `container_rebind` 的直接目标与 `bubble_ancestor` 子节点，不递归用于父卡片自身，不用于 `text_rebind`；仅当前 3 阶均未命中时触发）：沿原父链向上最多 6 层，遇窗口根、可滚动节点或 `≥50%` 屏面积即停；取最近满足可见、同显示、同包、`<50%` 屏且带双帧唯一定位锚点（阶 1 精确文本、阶 2a 唯一 `ResourceID` 或阶 3 N3 骨架）的祖先作为父卡片。卡内模板按钮匹配 `templateControlMatches` 要求同显示/包/`Role`、任一侧有非空 `ResourceID` 时双侧精确相等、有非动态身份文本时共享精确或 N3 骨架且自身非动态文本不冲突、无非动态身份文本（纯图标或纯数字计数）时双侧同非空 `ResourceID` 与同 `ClassName` 且候选自身无非动态文本；原卡片严格后代内命中须唯一且为原目标，新帧卡片按极小卡片根归约后须唯一，新帧卡内按钮须满足面积比 `[0.25, 4.0]`、水平重叠与卡内归一化中心横坐标差 `≤0.25` 且严格唯一。
+- **`repeatedExact` 防绕过**：任一非动态身份精确文本在原帧或新帧全树重复（如双 `"购买"` 按钮）时，若阶 1 为 0 命中且 `repeatedExact=true`，跳过阶 3（防止附带 `"3赞"` 子标签的骨架绕过重复按钮歧义），仍尝试阶 2 与阶 4；均未唯一命中时收口为 `target_ambiguous`。
+- **M3 门禁**：取消 2/3 子树骨架重叠门槛；保留自身非动态文本不冲突（`sharesReadableOrSkeleton`，阻止 `"确认"`→`"取消"` 等业务词翻转误绑）、不可见节点拒绝、非全屏兜底拒绝、面积比 `[0.25, 4.0]`、相对较小跨度水平重叠 `≥50%`、`TapProof`（`tap` 改变即 `capability_changed`）与全树遮挡证明 `tier4Proven`。
+- **静态 L2 重锚**：选点规划调用 `bindTouch(freshView, OrigPlan.directRef)`，核对 `revalidateRelaxation(OrigPlan, 4)` 的 `enclosingSigs` 覆盖守恒，并把 `tier4Proven` 叠加到 `scope.accept`；静态 `L3` 仍禁止重锚。
+- **`bubble_ancestor`**：用锚点阶梯定位唯一非交互新公共子节点，取最近交互祖先，核验祖先关系、`validTapPublicTarget`、非窗口根、非全屏、几何与 `TapProof`（`tap`）；无合法祖先时返回无目标并保留原错误归因（不改判 `scope_blocked`）；成功时 `recovered_ref` 为子节点 ref，点击在最近交互祖先执行，落点经 `chooseBubbleTapPoint` 与无条件 `tier4Proven` 证明。
+- **`coextensive_child`**（仅 `tap`/`long_press`）：候选为合法直接目标，或非 `context`/非 `RoleRoot`/非显式禁用且 `isTouchInteractive` 并存在唯一同界阻塞委托的节点；同界祖孙对归约到最内层后须严格唯一；若唯一候选存在唯一同界委托则下钻至该子节点（父作用域 `bindTouch(OrigPlan.directRef)` + 子作用域 `bindDelegate` + `revalidateRelaxation(OrigPlan, 4)` + `tier4Proven`），否则按拆壳单节点走直接绑定；`TapProof`、`tier4Proven` 与 `scope_blocked` 门禁同直接重锚。
+- **`scroll_rebind`**：仅限 `scroll(container.ref)`、`scroll.relaxLevel <= L2` 且 `reason` 为 `target_missing`/`lineage_changed`；`scroll_scope_changed`、`capability_changed`、`trajectory_blocked`、`point_changed`、`target_ambiguous` 与坐标 `scroll({x,y})`、静态 L3 均不进入（完整保留 `sameScrollScope` 副轴防线）。准入后须通过 STOP/显示代次/前台/窗口清单与拓扑校验（原帧已知窗口而新帧未知返回 `503 hierarchy_unavailable`）；无 `WindowID` 且多顶层窗口时不重锚，`container` 带 `WindowID` 时强制候选同窗，候选均须 `scrollWindowAssociated`；候选须为启用、可执行 `swipe` 的公开 `role=scroll` 容器，轴兼容（直接 ref 用 `directAxis`，否则 `scrollContainerAxisCompatible`），经前景遮罩过滤（`isScrollCandidateOverlayOccluded`）、`prepareScrollScope(..., delegated=true)` 注入实体遮罩硬掩码与 `admissionMasks`、`enclosingOK` 守恒，并经 `scope.search` 求得合法新鲜轨迹（`travel >= minimum`、终点在屏内、不升至 L3、不复用旧起止点）。同视口 `coextensive` 嵌套滚动壳归约到内层。选型三阶段：Stage 1 双帧唯一 `ResourceID` 或共享非动态精确文本/N3 骨架 → Stage 2 同视口 `overlapRatio >= 0.50` 且面积比 `[0.25, 4.0]` 替换 → Stage 3 归约后前景同轴候选池兜底（不限面积）。Stage 1/2 命中 ≥2 返回 `target_ambiguous`，Stage 3 仅 `len(pool)==1` 时绑定、否则保留原 `target_missing`/`lineage_changed` 归因；成功时写入 `auto_recovery`（`strategy="scroll_rebind"`、`original_ref`、`recovered_ref`、`attempts`）。已知固有权衡：全页只剩唯一另一个同轴容器时 Stage 3 会重锚过去；局部小横滑条滚出屏幕而别处恰剩唯一同轴容器时同理。
 - `auto_recovery` 仅标记恢复路径，不改变 `outcome`、`error` 或后观察分层。
 
 </details>
@@ -450,7 +463,7 @@ ref 规划依次采用 L1 常规避让、L2 完全包围者 E 静默让位、L3 
 
 L1 优先避开背景 soft，再允许与背景重叠（scroll 中同行程优先避开已证背景，但不为避让背景缩短可达行程）；L2 不生成 warning；L3 分别生成 `overlapped_point` / `overlapped_trajectory`（scroll 仅列实际覆盖静态起点的风险节点，按绘制前景、同动作、公开遍历序升序去重取前 3，不计中段和终点擦过的节点）。豁免层下的被动后代仅在到分叉点的全部交互祖先均获当前规划级别豁免时透传。点须通过子树归属与载体绑定，scroll 须在几何可行起手区内满足最低行程；有界网格（每轴至多 128 条去重边线）超限退化为确定性采样集，L4 不保证数学上无解。
 
-ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原帧覆盖；L3 无论复用原点/原轨迹还是重选，实际命中的绘制前景或同动作局部遮挡签名多重集都须被原计划对应集合覆盖。通用签名含窗口、类名、资源存在性与资源 ID、点击/长按/编辑/滚动能力，不含文案、几何或完整祖先链。scroll 的 L3 签名额外包含内外来源（内部未知子级 vs 外部局部遮挡）、绘制前景位与同动作位，重选前按原子单元过滤超额签名再合并；原段复用还要求原起点仍在新帧几何可行域且满足梯队与签名、终点仍在屏内、轴向与档位不变且原行程 `d` 满足 `D_min ≤ d ≤ D_f + max(8, floor(D_f/50))`（`D_f` 为新帧目标行程），超额或起点失效时在同容器按原梯队上限重选。窗口清单已知时，进入规划与重验的滚动容器必须有有效 `WindowID` 且在本帧清单唯一命中，缺失或无法关联返回 `503 hierarchy_unavailable`；原清单已知而新帧未知亦返回 `503 hierarchy_unavailable`，有效关联且已证换窗返回 `409 target_changed(point_changed)`。残余区域及 Tier 4/5 二次门禁共享同级豁免。L2/L3 不参与重锚。
+ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原帧覆盖；L3 无论复用原点/原轨迹还是重选，实际命中的绘制前景或同动作局部遮挡签名多重集都须被原计划对应集合覆盖。通用签名含窗口、类名、资源存在性与资源 ID、点击/长按/编辑/滚动能力，不含文案、几何或完整祖先链。scroll 的 L3 签名额外包含内外来源（内部未知子级 vs 外部局部遮挡）、绘制前景位与同动作位，重选前按原子单元过滤超额签名再合并；原段复用还要求原起点仍在新帧几何可行域且满足梯队与签名、终点仍在屏内、轴向与档位不变且原行程 `d` 满足 `D_min ≤ d ≤ D_f + max(8, floor(D_f/50))`（`D_f` 为新帧目标行程），超额或起点失效时在同容器按原梯队上限重选。窗口清单已知时，进入规划与重验的滚动容器必须有有效 `WindowID` 且在本帧清单唯一命中，缺失或无法关联返回 `503 hierarchy_unavailable`；原清单已知而新帧未知亦返回 `503 hierarchy_unavailable`，有效关联且已证换窗返回 `409 target_changed(point_changed)`。残余区域及 Tier 4/5 二次门禁共享同级豁免。静态 L3 不参与重锚；静态 L2 可在 `container_rebind` 中按 `enclosingSigs` 覆盖守恒与 `tier4Proven` 重锚。
 
 同签名等量替换、同窗静态模态层与透明手势层可能无法区分；等大同动作兄弟也可在 L2 静默放行。调用方须结合截图与后观察核对业务效果。
 
@@ -531,7 +544,7 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 
 ### 认领后重验（`409 target_changed`）与零派发交付
 
-静态检查通过后取得唯一工作位 → `O` 单向 `ready→claimed` → 普通续期（`max(expires_at, now+20min)`）→ 锁外实时重验（至多读 2 帧：首帧命中 `target_missing`/`lineage_changed`、请求带 `ref` 且静态计划可重锚时，先基于已取得的合法首帧在纯内存中尝试一次重锚恢复；命中即以 `attempts=1` 进入派发，未命中再经可中断 `150ms` 暂停复检第 2 帧；其余瞬态归因直接复检第 2 帧。第 2 帧通过或重锚成功按 `Result.auto_recovery` 进入派发）。重锚守卫（STOP、显示代次、前台切换）返回非 `target_changed` 终结错误时立即结束，不等待复检。`double_tap`/`pinch` 不使用重锚：其 `409 target_changed` 只带 `reason`（`point_changed`/`trajectory_blocked`），不附加 `phase`/`kind`/`original_ref`/`recovery_attempted` 等公共重验字段，同为瞬态时仍至多复检两帧。
+静态检查通过后取得唯一工作位 → `O` 单向 `ready→claimed` → 普通续期（`max(expires_at, now+20min)`）→ 锁外实时重验（至多读 2 帧：首帧 `409 target_changed` 且请求带 `ref`、静态计划可重锚时，先基于已取得的合法首帧在纯内存中尝试一次零派发重锚恢复（`tap`/`long_press`/`text` 的 `container_rebind`/`text_rebind` 与 `scroll(container.ref)` 的 `scroll_rebind`，准入与规则见 §2 `auto_recovery`）；命中即以 `attempts=1` 进入派发，未命中再经可中断 `150ms` 暂停复检第 2 帧；其余瞬态归因直接复检第 2 帧。第 2 帧通过或重锚成功按 `Result.auto_recovery` 进入派发；第 2 帧仍 `target_changed` 时按同门禁再尝试一次重锚）。重锚守卫（STOP、显示代次、前台切换）返回非 `target_changed` 终结错误时立即结束，不等待复检。`double_tap`/`pinch` 不使用重锚：其 `409 target_changed` 只带 `reason`（`point_changed`/`trajectory_blocked`），不附加 `phase`/`kind`/`original_ref`/`recovery_attempted` 等公共重验字段，同为瞬态时仍至多复检两帧。
 - **`key` 轻重验**：`key` 没有 `ref` 目标，派发也不读取新帧；其前置重验固定只做目标显示探测与前台归属核对（虚拟屏上控制 App 成为前台即 `409 control_ui_on_virtual_display`），正常路径不读取节点树。仅 `foreground_changed` 在剩余预算内补抓一帧作为零派发交付证据；`foreground_unknown` 不补抓，仍按原拒绝码与既有恢复投影返回。`tap`/`long_press`/`text`/`swipe`/`scroll` 的完整重验不变。
 
 | 重验 `409 target_changed` 字段 | 条件与规则（除坐标手势外固定 `phase="revalidate"`） |
@@ -539,12 +552,30 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 | `phase` / `kind` / `reason` | 必出；`kind` 为 `tap`/`long_press`/`text`/`scroll`（raw `swipe` 保持既有起点错误形状；`double_tap`/`pinch` 只带 `reason`，不带本组） |
 | `original_ref` | 请求带 `target.ref` 或 `container.ref` 时必出；纯坐标省略 |
 | `changed_ref` | 仅 `reason="lineage_changed"` 且能唯一定位首个确实缺失公开祖先（不含合成显示根与 `root`；`bubble_ancestor` 指原交互祖先）时可选给出 |
-| `recovery_attempted` | 重验最终以 `target_changed` 失败且实际进入过至少一次恢复尝试时给出；按实际尝试的时间顺序去重（如首帧尝试重锚后再复检为 `["container_rebind","transient_retry"]`） |
+| `recovery_attempted` | 重验最终以 `target_changed` 失败且实际进入过至少一次恢复尝试时给出；元素取自 `auto_recovery.strategy` 的 4 值封闭集合（`transient_retry`/`text_rebind`/`container_rebind`/`scroll_rebind`），按实际尝试的时间顺序去重（如首帧尝试重锚后再复检为 `["container_rebind","transient_retry"]`，滚动容器重锚后复检为 `["scroll_rebind","transient_retry"]`） |
 | `candidates` / `blocking_refs` | 仅首次响应成功交付新 `ready O` 时基于新帧计算出现（`status(P)` 与重复 `P` 永不出现）。阻塞引用针对原计划，候选的 `executable` 按新观察上的独立请求计算 |
 
 **9 类封闭 `reason`**：`child_changed`、`target_missing`、`target_ambiguous`、`lineage_changed`、`capability_changed`、`scroll_scope_changed`、`trajectory_blocked`、`scope_blocked`、`point_changed`。
 
 - **零派发观察交付**：`target_changed`、`foreground_changed` 与重验 `node_not_found` 若取得可用新帧并通过交付门禁，首次结果附带新的 `ready observation`（复用末次重验帧）并给 `recovery(retry, O, effective)`；未交付（如 `display_unavailable`/`hierarchy_unavailable`/`foreground_unknown`）或门禁拒绝（`tree_too_large`/`stale_screen` 等）给 `recovery(observe, P, retired)`；`control_revoked`/`session_ended` 给 `end(P, revoked)`。
+
+<details>
+<summary>展开查看：`409 target_changed` 拒绝候选（`candidates`）重定位、排序与过滤规则</summary>
+
+- **交付边界**：仅首次响应成功交付新 `ready O` 时基于新帧计算出现；`status(P)`、重复 `P` 与写入 `op.Error` 均不携带。候选对象仍为 6/7 字段结构（`{ref, role, actions, bounds, relation, executable}` 与可选 `tap_confidence`），绝不含 `label`/`value`/`text`，`executable` 按新观察上的独立请求干跑。
+- **兜底路径**：已唯一匹配原目标的路径沿用既有祖先/页面候选收集；未匹配（`matched == nil`）与非 `scroll` 下匹配但候选为空（`matched != nil && len(candidates) == 0`）时，`tap`/`long_press`/`text` 执行一次全页语义重定位扫描（始终排除 `exclude`；坐标请求按 `point.behind` 排除层后节点）。
+- **`scroll` 路径**：保持 `isScrollContainer` + `directAxis` + 遮罩/跨窗过滤（`filterScrollCandidateEntries`）+ 面积降序不变；不施加巨型容器过滤或面积升序。局域内按交集面积降序、距离升序、`readable` 与面积降序；无局域命中时以空区域重试全页同轴容器。
+- **非 `scroll` 原目标画像**：请求带 `original_ref` 时，从原观察提取原节点 `Role`、非空 `ResourceID`、自身非动态文本集、有界（≤64 节点）子树非动态精确文本集与 N3 骨架集、裁剪矩形 `region` 与面积 `oldArea`；坐标请求保持 `oldArea=0` 与 1×1 `region` 点位。
+- **语义档位 `semScore`（0–5，仅 `original_ref` 非空）**：`5` = 候选自身非动态文本精确命中原自身/子树精确文本且同非空 `ResourceID` 或同 `Role`；`4` = 候选自身非动态文本精确命中，或候选子树精确命中且同非空 `ResourceID`；`3` = 候选子树非动态文本精确命中；`2` = 同非空 `ResourceID` 且同 `Role`（且非巨型容器），或命中 N3 骨架且同 `Role`；`1` = 同非空 `ResourceID` 或命中 N3 骨架；`0` = 无语义命中。
+- **前景窗口判定 `inForegroundWindow`**：`!WindowListKnown` 时全体为 `true`；已知时若 `region.Center()` 有窗口覆盖，取覆盖它的最高窗口层 `topLayer`，要求候选所在窗口层 `≥ topLayer` 且候选自身中心未被更高层异窗可触区域覆盖；无窗口覆盖 `region.Center()` 时退化为“候选自身中心未被更高层异窗可触区域覆盖”。窗口可触区域优先 `Touchable`，空时回退 `Bounds`。
+- **`readable`**：节点自身 `Label`/`Value`/`Hint`/`Resource` 任一非空白，或有界（≤64 节点）可见非密码非可编辑原始子树含至少一条非空文本/描述（`candidateHasReadableIdentity`）。
+- **关系 `relation`**：与 `region` 交集面积 `>0` 为 `overlapping`，否则为 `competing`。
+- **巨型容器与包裹祖先**：`isGiant` 为裁剪矩形面积 `≥50%` 屏；`isOversizedAncestor` 为 `oldArea > 0` 且 `area >= oldArea*4`，且是某个非巨型且（`overlap > 0` 或 `semScore > 0`）候选的严格公开祖先。
+- **4 组分层回退**（在至多 `16` 次干跑截断前，按序尝试直到某组产出至少 1 个 `executable=true` 候选）：① 前景非巨型非包裹祖先；② 仅组 1 无产物时的前景巨型/包裹容器；③ 仅组 1+2 无产物时的其余非巨型非包裹祖先；④ 前 3 组均无产物时的其余容器。
+- **确定性排序键**（`sort.SliceStable`，组内统一）：① `inForegroundWindow`（`true` 在前）；② `semScore` 降序；③ `region` 非空时：`oldArea>0` 按 `iouPermille`（交集面积 ×1000 / 并集面积）降序，`oldArea==0`（坐标请求）按 `overlap>0` 在前；④ `oldArea>0` 时 `sizeMatch`（较小面积×4 ≥ 较大面积，`true` 在前）；⑤ `region` 非空时距原目标中心距离升序（`overlap==0` 也保留）；⑥ `readable`（`true` 在前）；⑦ `area` 升序；⑧ 公开遍历序 `order` 升序。
+- **收集中断**：收集自身遇到 `ctx.Err() != nil` 时立即中止并返回空候选，不阻塞错误返回。
+
+</details>
 
 <details>
 <summary>展开查看：Tier 1–5 双向匹配、坐标证明兜底与 E1/E2/E3 抗重建详情</summary>
@@ -553,9 +584,10 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
    - **Tier 1**：bounds 相同 + L1 祖先链（不比祖先 bounds/Focused/Selected）；
    - **Tier 2**：L1 相同 + 微移（重叠率 ≥0.50、尺寸/中心/屏内校验）；
    - **Tier 3**：去噪后透明层 L2 祖先链（忽略非目标祖先 `Text`/`Description`/`Checked`、要求非根强锚点）+ 重叠率 ≥0.60；
-   - **Tier 4**：Tier 1–3 全零候选且祖先链失配时进入；要求同显示、结构无冲突、双向面积覆盖 ≥80%、尺寸差 ≤`max(8, 较大边/5)`、中心位移 ≤`max(16, 较大边/4)`，加 E1（自身非空文案/描述等）/ E2（全树双向唯一非空资源）/ E3（有界 64 后代子树可读文案多重集或数字骨架守恒）；
+   - **Tier 4**：Tier 1–3 全零候选且祖先链失配时进入；要求同显示、结构无冲突、双向面积覆盖 ≥80%、尺寸差 ≤`max(8, 较大边/5)`、中心位移 ≤`max(16, 较大边/4)`，加 E1（自身非空文案/描述等）/ E2（全树双向唯一非空资源）/ E3（有界 64 后代子树可读文案多重集或数字骨架守恒；`subtreeSkeletonMatch` 按 Unicode `unicode.IsDigit`/`unicode.IsSpace` 判定纯数字 token，剔除纯数字 token 后比较非空骨架多重集全等，不要求存在无数字精确锚点；纯数字替换 `10→11`、业务词翻转与列表卡标题变化仍拒绝）；
    - **Tier 5**：要求同水平带（左右边差 ≤`max(8, 最大宽/50)`、宽高差 ≤`max(8, 最大边/5)`）+ L1 或去噪 L2 含强锚点 + E1/E2/E3（`scroll` 的 E3 为共享文案或同非空资源且面积覆盖 ≥85%；`bubble_colocated` 两侧任一进 Tier 5 另校验双节点纵向共同位移 `|ΔY1−ΔY2| ≤ max(16, maxH/4)`）。Tier 4/5 点击与输入落点还须按当前绑定作用域通过全树遮挡证明，各绑定使用上述同级豁免与被动后代透传规则。
 2. **坐标重验**：普通坐标按上述窗口级边界，坐标 scroll 保留选定容器身份与同级轨迹。raw swipe 仅核对起点结构、维度与防新遮挡（尺寸重叠 ≥0.60、面积比 ≤4 倍，忽略被动叶文案；静态 >64 节点降级前台校验，重验不能以降级替代已有集合证明）。
+3. **E3 数字骨架与严格提交匹配**：`subtreeSkeletonMatch` 用 `unicode.IsDigit`/`unicode.IsSpace` 判定纯数字 token，`numericSkeleton` 将每段连续 Unicode 数字折叠为 `#`，剔除纯数字 token 后保留 `sameReadableMultiset` 非空骨架多重集全等判定，不要求存在不含数字的精确锚点；纯数字替换（如 `10`→`11`）、业务词翻转与列表卡标题替换仍拒绝。写后提交 `matchKeyboardShiftedSubmitNode` 使用 `actMatchTapLikeExact`，保持精确多重集不变。
 
 </details>
 
@@ -641,7 +673,7 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 可选顶层对象 [`install`](control-protocol.md#安装预留) 只用于申请和释放安装预留。请求携带该对象时，成功响应返回同序号的 `install` 回执。更新检查和后台下载不改变普通心跳。
 
 控制 App 自适应心跳同步接口（常规 1000ms，虚拟屏预览可见且活跃时 250ms），完整请求/响应示例及规则见 **[控制端协议 §2](control-protocol.md#2-心跳控制同步)**。核心要点：
-- 必填（App 必发）：`contract_version`（必须 `"72"`）、`app_instance_id`、`selected_mode`、`mode_generation`、`input_generation`；App 应发 `app_version`/`mode_ready`/`stop_ready`/`notifications_enabled`/`background_running`，可选 `install`/`power_interactive`/`keyguard_locked`/`primary_display`/`display`/`display_lost`/`command_results`/`stop_pending`/`message_acks`/`utc_offset_minutes`（空闲校准，见控制端协议）。虚拟屏预览可见时带 `preview_visible_since_ms`，同代已有源帧时另带 `preview_frame_ms`。`input_generation` 为 App 本地输入授权代次 UUID，服务按 App 实例保存并在工作接纳时冻结；显式 `null`/空串或非 UUID 拒绝该拍，省略时该实例的坐标手势不可用（`503 device_unavailable`）。
+- 必填（App 必发）：`contract_version`（必须 `"73"`）、`app_instance_id`、`selected_mode`、`mode_generation`、`input_generation`；App 应发 `app_version`/`mode_ready`/`stop_ready`/`notifications_enabled`/`background_running`，可选 `install`/`power_interactive`/`keyguard_locked`/`primary_display`/`display`/`display_lost`/`command_results`/`stop_pending`/`message_acks`/`utc_offset_minutes`（空闲校准，见控制端协议）。虚拟屏预览可见时带 `preview_visible_since_ms`，同代已有源帧时另带 `preview_frame_ms`。`input_generation` 为 App 本地输入授权代次 UUID，服务按 App 实例保存并在工作接纳时冻结；显式 `null`/空串或非 UUID 拒绝该拍，省略时该实例的坐标手势不可用（`503 device_unavailable`）。
 - 响应返回 `contract_version`、`service_instance_id`、`control`（单调 `revision`、`availability`、`session`、`work`、`last_work`、`cleanup`）、`commands`（每拍 ≤1 条显示命令）、`messages`（每拍 ≤8 条 / 32 KiB 标题与正文 UTF-8 字节合计）、`preview_hud`（必填受控数组，最多 8 条虚拟屏预览画布操作轨迹，空时为 `[]`，不影响 `control.revision`）、仅在匹配有效可见虚拟屏时返回的 `preview_content` 与条件性 `stop`、`install` 确认。[预览画布的内容状态](control-protocol.md#预览画布的内容状态)与 `preview_hud` 均不改变 `/api/*` 请求、响应字段或 MCP 工具目录。
 
 ---
@@ -657,7 +689,7 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 无认证探活端点，仅表明进程可应答（不代表设备就绪或准入开放）：
 
 ```json
-{"status":"ok","contract_version":"72","service_instance_id":"…","release_version":"0.99.0"}
+{"status":"ok","contract_version":"73","service_instance_id":"…","release_version":"0.100.0"}
 ```
 
 ---
@@ -1134,4 +1166,4 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 ## 维护证据与日志导出端点
 
 - **观察证据**：默认关闭的 `/maintenance/evidence` 与 `/maintenance/evidence/export` 使用独立维护版本。其请求、预算、P 重放及 STOP 后历史读取规则见[维护观察证据](maintenance-evidence.md)；普通 `/api/*` 与 MCP 字段不变。
-- **白名单日志导出**：常驻只读端点 `POST /maintenance/logs/export` 独立于 14 个 `/api/*` 与 MCP 工具，使用 `agent_token`、`X-Mobile-Use-Contract: 72` 与 `X-Mobile-Use-Logs-Version: 1`（不符返回 `409 logs_version_mismatch`），请求体须为严格空对象 `{}`（上限 `1 KiB`）。未配置 `-log-file` 返回 `409 logs_unavailable`，并发导出返回 `409 logs_export_busy`。该端点不占用设备工作位、不续租、不阻断 STOP；响应为流式 Deflate ZIP（写超时 `15s`，包含固定 5 文件白名单与 `manifest.json`），主机拉取用法见 [运行手册](runbook.md#导出白名单日志)。
+- **白名单日志导出**：常驻只读端点 `POST /maintenance/logs/export` 独立于 14 个 `/api/*` 与 MCP 工具，使用 `agent_token`、`X-Mobile-Use-Contract: 73` 与 `X-Mobile-Use-Logs-Version: 1`（不符返回 `409 logs_version_mismatch`），请求体须为严格空对象 `{}`（上限 `1 KiB`）。未配置 `-log-file` 返回 `409 logs_unavailable`，并发导出返回 `409 logs_export_busy`。该端点不占用设备工作位、不续租、不阻断 STOP；响应为流式 Deflate ZIP（写超时 `15s`，包含固定 5 文件白名单与 `manifest.json`），主机拉取用法见 [运行手册](runbook.md#导出白名单日志)。

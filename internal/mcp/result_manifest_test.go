@@ -1542,6 +1542,19 @@ func rmfResultFixtures() []rmfFixture {
 			},
 		},
 	}
+	autoRecoveryScrollRebind := rmfFixture{
+		name: "act_auto_recovery_scroll_rebind",
+		result: protocol.Result{
+			OperationID: "P36",
+			Outcome:     "executed",
+			AutoRecovery: &protocol.AutoRecoveryView{
+				Strategy:     protocol.AutoRecoveryScrollRebind,
+				OriginalRef:  "n40",
+				RecoveredRef: "n41",
+				Attempts:     1,
+			},
+		},
+	}
 	autoRecoveryCoordinate := rmfFixture{
 		name: "act_auto_recovery_coordinate_retry",
 		result: protocol.Result{
@@ -1695,7 +1708,7 @@ func rmfResultFixtures() []rmfFixture {
 		textInputWriteOnly, textInputNotDispatched, textInputSubmitUncertain, textInputPartial,
 		staticNoSafeTrajectory,
 		autoRecoveryTransientRetry, autoRecoveryTextRebind, autoRecoveryContainerRebind,
-		autoRecoveryCoordinate, revalidateRejection,
+		autoRecoveryScrollRebind, autoRecoveryCoordinate, revalidateRejection,
 	}
 }
 

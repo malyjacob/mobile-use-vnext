@@ -161,6 +161,10 @@ func TestResultV4AutoRecoveryLine(t *testing.T) {
 		`"auto_recovery":{"strategy":"text_rebind","original_ref":"n12","recovered_ref":"n31","attempts":1}}`), false)
 	requireTestContains(t, oneAttempt, "auto_recovery strategy=text_rebind original_ref=n12 recovered_ref=n31 attempts=1\n")
 
+	scrollRebind := assertResultTextParity(t, []byte(`{"operation_id":"P4","outcome":"executed",`+
+		`"auto_recovery":{"strategy":"scroll_rebind","original_ref":"n40","recovered_ref":"n41","attempts":1}}`), false)
+	requireTestContains(t, scrollRebind, "auto_recovery strategy=scroll_rebind original_ref=n40 recovered_ref=n41 attempts=1\n")
+
 	// Every member outside the documented shape keeps its complete fact through
 	// the json v1 fallback; no partial auto_recovery line is emitted. The shape
 	// is closed: an unknown strategy, one-sided refs, a rebind without a
@@ -175,7 +179,7 @@ func TestResultV4AutoRecoveryLine(t *testing.T) {
 		{"empty strategy", `{"strategy":"","attempts":2}`},
 		{"non-token strategy", `{"strategy":"transient retry","attempts":2}`},
 		{"unknown strategy", `{"strategy":"future_retry","attempts":2}`},
-		{"unknown rebind strategy", `{"strategy":"scroll_rebind","original_ref":"n3","recovered_ref":"n8","attempts":2}`},
+		{"unknown rebind strategy", `{"strategy":"region_rebind","original_ref":"n3","recovered_ref":"n8","attempts":2}`},
 		{"missing attempts", `{"strategy":"transient_retry"}`},
 		{"zero attempts", `{"strategy":"transient_retry","attempts":0}`},
 		{"negative attempts", `{"strategy":"transient_retry","attempts":-1}`},
@@ -188,6 +192,11 @@ func TestResultV4AutoRecoveryLine(t *testing.T) {
 		{"recovered ref only", `{"strategy":"container_rebind","recovered_ref":"n8","attempts":2}`},
 		{"text rebind without refs", `{"strategy":"text_rebind","attempts":2}`},
 		{"container rebind without refs", `{"strategy":"container_rebind","attempts":2}`},
+		{"scroll rebind original ref only", `{"strategy":"scroll_rebind","original_ref":"n40","attempts":1}`},
+		{"scroll rebind recovered ref only", `{"strategy":"scroll_rebind","recovered_ref":"n41","attempts":1}`},
+		{"scroll rebind without refs", `{"strategy":"scroll_rebind","attempts":1}`},
+		{"scroll rebind zero attempts", `{"strategy":"scroll_rebind","original_ref":"n40","recovered_ref":"n41","attempts":0}`},
+		{"scroll rebind extra token", `{"strategy":"scroll_rebind","original_ref":"n40","recovered_ref":"n41","attempts":1,"extra":"x"}`},
 		{"transient retry changes the ref", `{"strategy":"transient_retry","original_ref":"n7","recovered_ref":"n8","attempts":2}`},
 		{"unknown member", `{"strategy":"transient_retry","attempts":2,"future":true}`},
 	}
@@ -215,12 +224,16 @@ func TestAutoRecoveryProjectionMatchesProtocolValidity(t *testing.T) {
 		{"transient coordinate omits refs", `{"strategy":"transient_retry","attempts":2}`},
 		{"text rebind publishes the replacement", `{"strategy":"text_rebind","original_ref":"n12","recovered_ref":"n31","attempts":2}`},
 		{"container rebind one attempt", `{"strategy":"container_rebind","original_ref":"n3","recovered_ref":"n8","attempts":1}`},
+		{"scroll rebind publishes the replacement", `{"strategy":"scroll_rebind","original_ref":"n40","recovered_ref":"n41","attempts":1}`},
 		{"unknown strategy", `{"strategy":"future_retry","attempts":2}`},
 		{"transient changes the ref", `{"strategy":"transient_retry","original_ref":"n7","recovered_ref":"n8","attempts":2}`},
 		{"single original ref", `{"strategy":"text_rebind","original_ref":"n12","attempts":2}`},
 		{"single recovered ref", `{"strategy":"container_rebind","recovered_ref":"n8","attempts":2}`},
+		{"scroll single original ref", `{"strategy":"scroll_rebind","original_ref":"n40","attempts":1}`},
+		{"scroll single recovered ref", `{"strategy":"scroll_rebind","recovered_ref":"n41","attempts":1}`},
 		{"text rebind without refs", `{"strategy":"text_rebind","attempts":2}`},
 		{"container rebind without refs", `{"strategy":"container_rebind","attempts":2}`},
+		{"scroll rebind without refs", `{"strategy":"scroll_rebind","attempts":1}`},
 		{"zero attempts", `{"strategy":"transient_retry","attempts":0}`},
 	}
 	for _, testCase := range cases {

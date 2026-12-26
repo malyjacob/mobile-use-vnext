@@ -1049,20 +1049,21 @@ func (v *TextInputView) MarshalJSONTo(enc *jsontext.Encoder) error {
 	return enc.WriteToken(jsontext.EndObject)
 }
 
-// Auto-recovery strategy names. The three values are the closed set published
+// Auto-recovery strategy names. The four values are the closed set published
 // on the wire: transient_retry revalidated the original binding after the
-// bounded wait, text_rebind rebound one text target and container_rebind
-// rebound one directly tappable container, both from the revalidation frame
-// without an extra capture.
+// bounded wait, text_rebind rebound one text target, container_rebind rebound
+// one tappable container and scroll_rebind rebound one scrollable container,
+// all from the revalidation frame without an extra capture.
 const (
 	AutoRecoveryTransientRetry  = "transient_retry"
 	AutoRecoveryTextRebind      = "text_rebind"
 	AutoRecoveryContainerRebind = "container_rebind"
+	AutoRecoveryScrollRebind    = "scroll_rebind"
 )
 
 // AutoRecoveryView states that one accepted action reached dispatch only after
 // a zero-dispatch revalidation recovery. Strategy is required and must be one
-// of the three closed names; Attempts is required and at least 1. OriginalRef
+// of the four closed names; Attempts is required and at least 1. OriginalRef
 // and RecoveredRef appear together or not at all. A coordinate-only request
 // omits both. A transient retry on a ref request repeats that ref in
 // RecoveredRef, while a rebind always names both refs because it only happens
@@ -1091,7 +1092,7 @@ func ValidAutoRecovery(v *AutoRecoveryView) bool {
 	switch v.Strategy {
 	case AutoRecoveryTransientRetry:
 		return !hasOriginal || v.RecoveredRef == v.OriginalRef
-	case AutoRecoveryTextRebind, AutoRecoveryContainerRebind:
+	case AutoRecoveryTextRebind, AutoRecoveryContainerRebind, AutoRecoveryScrollRebind:
 		return hasOriginal
 	default:
 		return false

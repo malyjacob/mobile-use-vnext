@@ -12,28 +12,45 @@ const actRebindTestNoTarget = "no target"
 
 func TestPlanActRebind(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		mutate func(*actRebindRequest)
+		name        string
+		wantAllowed bool
+		mutate      func(*actRebindRequest)
 	}{
-		{"coordinate text", func(req *actRebindRequest) { req.Kind, req.TargetRef = "text", "" }},
-		{"coordinate tap", func(req *actRebindRequest) { req.TargetRef = "" }},
-		{"scroll", func(req *actRebindRequest) { req.Kind = "scroll" }},
-		{"capability changed", func(req *actRebindRequest) { req.Reason = targetChangedReasonCapabilityChanged }},
-		{"already blocked", func(req *actRebindRequest) { req.Reason = targetChangedReasonScopeBlocked }},
-		{"no original plan", func(req *actRebindRequest) { req.OrigPlan = nil }},
-		{"bubble ancestor", func(req *actRebindRequest) { req.OrigPlan.bubbleAncestorRaw = req.OrigRaw }},
-		{"colocated", func(req *actRebindRequest) { req.OrigPlan.colocatedRaw = req.OrigRaw }},
-		{"delegate", func(req *actRebindRequest) { req.OrigPlan.delegateRaw = req.OrigRaw }},
-		{"text without original plan", func(req *actRebindRequest) { req.Kind, req.OrigPlan = "text", nil }},
-		{"text delegate", func(req *actRebindRequest) { req.Kind, req.OrigPlan.delegateRaw = "text", req.OrigRaw }},
+		{"direct", true, func(*actRebindRequest) {}},
+		{"bubble ancestor", true, func(req *actRebindRequest) { req.OrigPlan.bubbleAncestorRaw = req.OrigRaw }},
+		{"bubble ancestor child changed", true, func(req *actRebindRequest) {
+			req.OrigPlan.bubbleAncestorRaw = req.OrigRaw
+			req.Reason = targetChangedReasonChildChanged
+		}},
+		{"delegate", true, func(req *actRebindRequest) { req.OrigPlan.delegateRaw = req.OrigRaw }},
+		{"colocated", false, func(req *actRebindRequest) { req.OrigPlan.colocatedRaw = req.OrigRaw }},
+		{"text delegate", false, func(req *actRebindRequest) { req.Kind, req.OrigPlan.delegateRaw = "text", req.OrigRaw }},
+		{"coordinate text", false, func(req *actRebindRequest) { req.Kind, req.TargetRef = "text", "" }},
+		{"coordinate tap", false, func(req *actRebindRequest) { req.TargetRef = "" }},
+		{"scroll", false, func(req *actRebindRequest) { req.Kind = "scroll" }},
+		{"capability changed", false, func(req *actRebindRequest) { req.Reason = targetChangedReasonCapabilityChanged }},
+		{"child changed direct", false, func(req *actRebindRequest) { req.Reason = targetChangedReasonChildChanged }},
+		{"child changed delegate", false, func(req *actRebindRequest) {
+			req.OrigPlan.delegateRaw = req.OrigRaw
+			req.Reason = targetChangedReasonChildChanged
+		}},
+		{"already blocked", false, func(req *actRebindRequest) { req.Reason = targetChangedReasonScopeBlocked }},
+		{"no original plan", false, func(req *actRebindRequest) { req.OrigPlan = nil }},
+		{"text without original plan", false, func(req *actRebindRequest) { req.Kind, req.OrigPlan = "text", nil }},
+		{"static L3", false, func(req *actRebindRequest) { req.OrigPlan.relaxLevel = relaxLevelL3 }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req := actRebindRequest{Kind: "tap", Reason: targetChangedReasonTargetMissing,
 				TargetRef: "n2", OrigPlan: &tapPlan{}, OrigRaw: &device.RawNode{}}
 			tc.mutate(&req)
+			_, _, allowed := actRebindAdmission(req)
+			gateAllowed := canRebindActTarget(req.Kind, req.TargetRef, req.Reason, req.OrigPlan)
+			if allowed != tc.wantAllowed || gateAllowed != tc.wantAllowed {
+				t.Fatalf("admission = %v / gate = %v, want %v", allowed, gateAllowed, tc.wantAllowed)
+			}
 			decision, apiErr := planActRebind(req)
-			if apiErr != nil || decision != (actRebindDecision{}) {
-				t.Fatalf("gate: decision=%+v err=%v", decision, apiErr)
+			if !tc.wantAllowed && (apiErr != nil || decision != (actRebindDecision{})) {
+				t.Fatalf("rejected gate: decision=%+v err=%v", decision, apiErr)
 			}
 		})
 	}
@@ -298,8 +315,11 @@ func TestActRebind(t *testing.T) {
 			{name: "two matching attributes on one raw node", reason: actRebindTestNoTarget, mutate: func(_, fresh *device.Capture) {
 				fresh.Nodes[1].Text = label
 			}},
-			{name: "contains a digit", reason: actRebindTestNoTarget, mutate: func(old, fresh *device.Capture) {
+			{name: "contains a digit", reason: "", mutate: func(old, fresh *device.Capture) {
 				old.Nodes[1].Description, fresh.Nodes[1].Description = "Search archive ２", "Search archive ２"
+			}},
+			{name: "only numeric description", reason: actRebindTestNoTarget, mutate: func(old, fresh *device.Capture) {
+				old.Nodes[1].Description, fresh.Nodes[1].Description = "２", "２"
 			}},
 			{name: "area outside ratio", reason: actRebindTestNoTarget, mutate: func(_, fresh *device.Capture) {
 				fresh.Nodes[1].Bounds.Bottom = fresh.Nodes[1].Bounds.Top + 3
@@ -341,6 +361,7 @@ func TestActRebind(t *testing.T) {
 				const draft = "Private draft"
 				original, fresh := actRebindTestCards()
 				for _, capture := range []*device.Capture{&original, &fresh} {
+					capture.Nodes[2].Text = ""
 					if !tc.staticLabel {
 						capture.Nodes[1].Text, capture.Nodes[3].Text = "", ""
 					}
@@ -374,6 +395,7 @@ func TestActRebind(t *testing.T) {
 			{name: "fresh editor value cannot carry a static container anchor", kind: "tap", reason: actRebindTestNoTarget, mutate: func(old, fresh *device.Capture) {
 				const anchor = "Saved search"
 				old.Nodes[1].Text, fresh.Nodes[1].Text = "", ""
+				old.Nodes[2].Text, fresh.Nodes[2].Text = "", ""
 				old.Nodes[3].Text = anchor
 				fresh.Nodes[3] = revalEditText(3, 1, 2, fresh.Display.ID, fresh.Nodes[3].Bounds, anchor, "", "", false)
 			}},
@@ -388,7 +410,7 @@ func TestActRebind(t *testing.T) {
 			}},
 			{name: "only numeric and whitespace", kind: "tap", noAttempt: true, mutate: func(old, fresh *device.Capture) {
 				for _, capture := range []*device.Capture{old, fresh} {
-					capture.Nodes[1].Text, capture.Nodes[3].Text = "17", " \t "
+					capture.Nodes[1].Text, capture.Nodes[2].Text, capture.Nodes[3].Text = "17", "", " \t "
 				}
 			}},
 			{name: "blocked by floating window", kind: "tap", reason: targetChangedReasonScopeBlocked, mutate: func(_, fresh *device.Capture) {
@@ -424,7 +446,7 @@ func TestActRebind(t *testing.T) {
 				old.Nodes[1].RawBounds = old.Nodes[1].Bounds
 				fresh.Nodes[1].Bounds, fresh.Nodes[1].RawBounds = fresh.Display.Bounds(), fresh.Display.Bounds()
 			}},
-			{name: "overlap below two thirds", kind: "tap", reason: actRebindTestNoTarget, mutate: func(_, fresh *device.Capture) {
+			{name: "M3 subtitle change below old two thirds", kind: "tap", reason: "", mutate: func(_, fresh *device.Capture) {
 				fresh.Nodes[3].Text = "New status"
 			}},
 			{name: "unrelated own label", kind: "tap", reason: actRebindTestNoTarget, mutate: func(old, fresh *device.Capture) {

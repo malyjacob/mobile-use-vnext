@@ -134,7 +134,7 @@ func TestRevalidateNumericSkeletonE3AndCarrierUnbind(t *testing.T) {
 		{"numeric_replacement", []string{"10"}, []string{"11"}, false},
 		{"business_word_change", []string{"操作", "确认"}, []string{"操作", "取消"}, false},
 		{"different_list_card", []string{"商品A", "加入购物车"}, []string{"商品B", "加入购物车"}, false},
-		{"no_digit_free_anchor", []string{"2分钟前", "第١页"}, []string{"3分钟前", "第١页"}, false},
+		{"no_digit_free_anchor", []string{"2分钟前", "第١页"}, []string{"3分钟前", "第١页"}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			original := capture(false, tc.old)

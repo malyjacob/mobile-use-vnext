@@ -630,7 +630,7 @@ func (v *TextInputView) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 }
 
 // UnmarshalJSONFrom decodes the fixed auto_recovery object. strategy is one of
-// the three closed names and attempts is required and at least 1; the two ref
+// the four closed names and attempts is required and at least 1; the two ref
 // members appear together or not at all; a transient retry repeats its original
 // ref and a rebind always carries both refs. Unknown members are rejected and
 // explicit null is not a value for any member.

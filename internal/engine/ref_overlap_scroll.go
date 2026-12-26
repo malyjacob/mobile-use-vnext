@@ -87,6 +87,11 @@ func classifyScrollChild(v *tapPublicView, n *protocol.Node, dir string) scrollC
 }
 
 func prepareScrollScope(p *Projection, f *refEvidence, dir, amount string, delegated bool) *scrollScope {
+	return prepareScrollScopeWithOverlay(p, f, dir, amount, delegated, nil)
+}
+
+func prepareScrollScopeWithOverlay(p *Projection, f *refEvidence, dir, amount string, delegated bool,
+	overlay *scrollOverlayContext) *scrollScope {
 	if f == nil || p == nil || p.Capture != f.view.capture || f.view.planningCancelled() || !scrollWindowAssociated(p.Capture, &p.Capture.Nodes[f.target]) {
 		return nil
 	}
@@ -100,8 +105,11 @@ func prepareScrollScope(p *Projection, f *refEvidence, dir, amount string, deleg
 	// Never mutate the input evidence. A before/after proof may share it.
 	s.hard = append(s.hard, f.hard...)
 	if delegated {
-		obs := &observationState{Projection: p, Screen: p.Capture.Display}
-		for _, r := range newScrollOverlayContext(obs, v).admissionMasks(v.byRaw[f.target]) {
+		if overlay == nil || overlay.view != v || overlay.projection != p {
+			obs := &observationState{Projection: p, Screen: p.Capture.Display}
+			overlay = newScrollOverlayContext(obs, v)
+		}
+		for _, r := range overlay.admissionMasks(v.byRaw[f.target]) {
 			if clip := r.Intersect(f.base); !clip.Empty() {
 				s.hard = append(s.hard, tapBlockedRect{rect: clip, hard: true})
 			}

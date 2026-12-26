@@ -37,7 +37,7 @@ flowchart TB
         ENG --> AND
     end
 
-    ICLI -->|HTTP + Bearer + Contract 72| HTTP
+    ICLI -->|HTTP + Bearer + Contract 73| HTTP
     UI <-->|/v1/control/sync & stop| HTTP
     App -.->|监督 stdin/stdout 回执| MCP
     App -.->|监督 & 桥接 Shizuku| SVC
@@ -165,7 +165,7 @@ G 和 I 的单元恰有一个无标签图像叶和一个 1–16 码点的文字�
 
 ref 使用[同窗重叠四级梯队](interface.md#同窗重叠四级梯队)：L1 常规避让，L2 完全包围层静默让位，L3 永久禁区以外按局部重叠评分放行并警告，L4 未找到可接受方案时拒绝。永久禁区包括跨窗、禁用/受保护、内部交互边界、外部严格真子集小控件；滚动另保留 DrawerLayout 实体抽屉、委托准入合成遮罩、具明确绘制前景证据且支持请求轴的外部局部滚动容器及内部非同视口同轴/双向子滚动容器。bubble/共位/同视口委托仅用 L1/L2。评分、子树归属、载体绑定、被动后代透传及 Tier 4/5 二次门禁共享同级豁免。
 
-重验保持目标身份 Tier 1–5、能力、显示与前台检查，不得升级梯队。L2/L3 检查 E 签名多重集增长（滚动正交子容器不进 E）；L3 原点/原轨迹及重选均检查相关局部遮挡签名覆盖（滚动 L3 签名另区分内外来源与绘制前景/同动作证据）。轻量签名不含文案、几何与完整祖先路径，同签名等量替换可能通过。L2/L3 不重锚，但遇瞬态 `target_changed` 仍可经可中断 150ms 进行第二帧瞬态复检；L1 另可按既有条件在首帧纯内存重锚。
+重验保持目标身份 Tier 1–5、能力、显示与前台检查，不得升级梯队。L2/L3 检查 E 签名多重集增长（滚动正交子容器不进 E）；L3 原点/原轨迹及重选均检查相关局部遮挡签名覆盖（滚动 L3 签名另区分内外来源与绘制前景/同动作证据）。轻量签名不含文案、几何与完整祖先路径，同签名等量替换可能通过。静态 L3 不重锚；静态 L1/L2 可按既有条件零派发重锚（`container_rebind`/`text_rebind`/`scroll_rebind`，L2 重锚须满足 `enclosingSigs` 覆盖守恒与 `tier4Proven`）；其余瞬态 `target_changed` 仍可经可中断 150ms 进行第二帧瞬态复检。
 
 ### 受控滚动与原始手势
 
@@ -407,7 +407,7 @@ flowchart LR
 
 ### 发布
 
-版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.99.0` / 契约 `72` / versionCode `105`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹，手机清单的 `mcp` 字段固定记录 SDK 版本、最新协议 `2026-07-28` 与有序 `supported_protocols=["2026-07-28","2025-11-25","2025-06-18"]`。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物，手机清单核验同时强制比对 `mcp` 字段。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。
+版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.100.0` / 契约 `73` / versionCode `106`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹，手机清单的 `mcp` 字段固定记录 SDK 版本、最新协议 `2026-07-28` 与有序 `supported_protocols=["2026-07-28","2025-11-25","2025-06-18"]`。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物，手机清单核验同时强制比对 `mcp` 字段。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。
 
 ## 维护采证隔离
 

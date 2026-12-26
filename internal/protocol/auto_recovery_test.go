@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// TestAutoRecoveryStrategyVocabulary pins the three published strategy names.
+// TestAutoRecoveryStrategyVocabulary pins the four published strategy names.
 // They are the whole closed set; renaming one silently would break the
 // documented result v4 projection and the client mapping.
 func TestAutoRecoveryStrategyVocabulary(t *testing.T) {
@@ -13,6 +13,7 @@ func TestAutoRecoveryStrategyVocabulary(t *testing.T) {
 		AutoRecoveryTransientRetry:  "transient_retry",
 		AutoRecoveryTextRebind:      "text_rebind",
 		AutoRecoveryContainerRebind: "container_rebind",
+		AutoRecoveryScrollRebind:    "scroll_rebind",
 	} {
 		if got != want {
 			t.Fatalf("strategy = %q, want %q", got, want)
@@ -58,6 +59,8 @@ func TestAutoRecoveryRoundTrip(t *testing.T) {
 	views := []AutoRecoveryView{
 		{Strategy: AutoRecoveryTransientRetry, OriginalRef: "n3", RecoveredRef: "n3", Attempts: 2},
 		{Strategy: AutoRecoveryContainerRebind, OriginalRef: "n3", RecoveredRef: "n8", Attempts: 2},
+		{Strategy: AutoRecoveryScrollRebind, OriginalRef: "n12", RecoveredRef: "n31", Attempts: 1},
+		{Strategy: AutoRecoveryScrollRebind, OriginalRef: "n12", RecoveredRef: "n31", Attempts: 2},
 		{Strategy: AutoRecoveryTransientRetry, Attempts: 1},
 		{Strategy: AutoRecoveryTransientRetry, Attempts: 2},
 	}
@@ -154,6 +157,10 @@ func TestAutoRecoveryDecodeRejectsInvalidShapes(t *testing.T) {
 		{"single-sided recovered ref", `{"auto_recovery":{"strategy":"transient_retry","recovered_ref":"n1","attempts":2}}`},
 		{"text rebind without refs", `{"auto_recovery":{"strategy":"text_rebind","attempts":2}}`},
 		{"container rebind without refs", `{"auto_recovery":{"strategy":"container_rebind","attempts":2}}`},
+		{"scroll rebind without refs", `{"auto_recovery":{"strategy":"scroll_rebind","attempts":2}}`},
+		{"scroll rebind single original ref", `{"auto_recovery":{"strategy":"scroll_rebind","original_ref":"n1","attempts":2}}`},
+		{"scroll rebind single recovered ref", `{"auto_recovery":{"strategy":"scroll_rebind","recovered_ref":"n2","attempts":2}}`},
+		{"scroll rebind zero attempts", `{"auto_recovery":{"strategy":"scroll_rebind","original_ref":"n1","recovered_ref":"n2","attempts":0}}`},
 		{"transient ref mismatch", `{"auto_recovery":{"strategy":"transient_retry","original_ref":"n1","recovered_ref":"n2","attempts":2}}`},
 		{"null original ref", `{"auto_recovery":{"strategy":"text_rebind","original_ref":null,"recovered_ref":"n2","attempts":2}}`},
 		{"null recovered ref", `{"auto_recovery":{"strategy":"text_rebind","original_ref":"n1","recovered_ref":null,"attempts":2}}`},
@@ -180,6 +187,8 @@ func TestAutoRecoveryValidityRule(t *testing.T) {
 		{Strategy: AutoRecoveryTransientRetry, Attempts: 2},
 		{Strategy: AutoRecoveryTextRebind, OriginalRef: "n3", RecoveredRef: "n9", Attempts: 2},
 		{Strategy: AutoRecoveryContainerRebind, OriginalRef: "n3", RecoveredRef: "n9", Attempts: 2},
+		{Strategy: AutoRecoveryScrollRebind, OriginalRef: "n3", RecoveredRef: "n9", Attempts: 1},
+		{Strategy: AutoRecoveryScrollRebind, OriginalRef: "n3", RecoveredRef: "n9", Attempts: 2},
 	}
 	for _, view := range valid {
 		if !ValidAutoRecovery(&view) {
@@ -196,6 +205,10 @@ func TestAutoRecoveryValidityRule(t *testing.T) {
 		{Strategy: AutoRecoveryTransientRetry, OriginalRef: "n3", RecoveredRef: "n4", Attempts: 2},
 		{Strategy: AutoRecoveryTextRebind, Attempts: 2},
 		{Strategy: AutoRecoveryContainerRebind, Attempts: 2},
+		{Strategy: AutoRecoveryScrollRebind, Attempts: 2},
+		{Strategy: AutoRecoveryScrollRebind, Attempts: 0},
+		{Strategy: AutoRecoveryScrollRebind, OriginalRef: "n3", Attempts: 2},
+		{Strategy: AutoRecoveryScrollRebind, RecoveredRef: "n9", Attempts: 2},
 	}
 	for _, view := range invalid {
 		if ValidAutoRecovery(&view) {
@@ -220,6 +233,10 @@ func TestAutoRecoveryEncodeRejectsInvalidView(t *testing.T) {
 		{Strategy: AutoRecoveryTransientRetry, OriginalRef: "n3", RecoveredRef: "n4", Attempts: 2},
 		{Strategy: AutoRecoveryTextRebind, Attempts: 2},
 		{Strategy: AutoRecoveryContainerRebind, Attempts: 2},
+		{Strategy: AutoRecoveryScrollRebind, Attempts: 2},
+		{Strategy: AutoRecoveryScrollRebind, Attempts: 0},
+		{Strategy: AutoRecoveryScrollRebind, OriginalRef: "n3", Attempts: 2},
+		{Strategy: AutoRecoveryScrollRebind, RecoveredRef: "n9", Attempts: 2},
 	}
 	for _, view := range invalid {
 		if _, err := JSON(&Result{AutoRecovery: &view}); err == nil {

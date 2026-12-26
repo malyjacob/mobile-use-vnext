@@ -361,10 +361,11 @@ func TestTier4RejectsAmbiguousRebuild(t *testing.T) {
 
 // TestTier4RejectsMovedTargetBeyondCoverage proves the bidirectional 80%
 // coverage gate: a target that moved out of its old rectangle is not Tier 4.
-// The label contains a digit, so it does not provide a container rebind anchor.
+// The pure numeric label provides no N3/container rebind anchor, isolating the
+// Tier 4 coverage assertion from zero-dispatch rebind.
 func TestTier4RejectsMovedTargetBeyondCoverage(t *testing.T) {
 	display := targetProofDisplay()
-	const label = "Continue 5"
+	const label = "5"
 	original := targetProofPanelPage(display, "old_panel",
 		proposalClickableNode(2, 1, 2, display,
 			device.Rect{Left: 200, Top: 400, Right: 800, Bottom: 600},

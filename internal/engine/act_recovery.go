@@ -78,15 +78,27 @@ func appendRecoveryAttempt(attempted []string, strategy string) []string {
 }
 
 func canRebindActTarget(kind, ref, reason string, tap *tapPlan) bool {
-	if ref == "" || tap == nil || tap.relaxLevel != relaxLevelL1 || (reason != targetChangedReasonTargetMissing &&
-		reason != targetChangedReasonLineageChanged) {
+	if ref == "" || tap == nil || tap.relaxLevel > relaxLevelL2 {
 		return false
 	}
 	switch kind {
 	case "text":
-		return tap.delegateRaw == nil
+		if tap.delegateRaw != nil || tap.bubbleAncestorRaw != nil || tap.colocatedRaw != nil {
+			return false
+		}
+		return reason == targetChangedReasonTargetMissing || reason == targetChangedReasonLineageChanged
 	case "tap", "long_press":
-		return tap.bubbleAncestorRaw == nil && tap.colocatedRaw == nil && tap.delegateRaw == nil
+		switch {
+		case tap.colocatedRaw != nil:
+			return false
+		case tap.bubbleAncestorRaw != nil:
+			return reason == targetChangedReasonTargetMissing ||
+				reason == targetChangedReasonLineageChanged ||
+				reason == targetChangedReasonChildChanged
+		default:
+			return reason == targetChangedReasonTargetMissing ||
+				reason == targetChangedReasonLineageChanged
+		}
 	}
 	return false
 }

@@ -31,10 +31,11 @@ import (
 // container.ref and is always omitted for a coordinate-only request.
 // recovery_attempted is []string and names the zero-dispatch recovery
 // strategies that actually ran before the rejection (transient_retry,
-// text_rebind, container_rebind); it is omitted when the first revalidation
-// attempt rejected directly. changed_ref is the one optional public n-prefixed
-// ancestor ref that attributes a target_changed rejection to the concrete
-// changed ancestor; it is omitted whenever it cannot be located uniquely.
+// text_rebind, container_rebind, scroll_rebind); it is omitted when the first
+// revalidation attempt rejected directly. changed_ref is the one optional
+// public n-prefixed ancestor ref that attributes a target_changed rejection to
+// the concrete changed ancestor; it is omitted whenever it cannot be located
+// uniquely.
 // candidates is fixed to []map[string]any whose objects contain ref, role,
 // actions ([]string), bounds ([]int [left, top, right, bottom]), relation, and
 // executable (bool), plus optional tap_confidence for their own tap.

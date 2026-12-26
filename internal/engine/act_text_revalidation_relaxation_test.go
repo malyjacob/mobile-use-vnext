@@ -168,12 +168,35 @@ func TestPointProofTextOptionsOnlyRelaxEditableNodes(t *testing.T) {
 	}
 }
 
-// TestActTapAndLongPressKeepStrictOwnTextComparison proves the deliberate
-// non-goal: a tap/long_press target whose own numeric label changed is still
-// rejected, including the container-rebind path that never uses dynamic text.
+// TestActTapAndLongPressKeepStrictOwnTextComparison proves main revalidation
+// still compares ordinary tap/long_press own text strictly, while a numeric
+// count update may be recovered by the N3/resource-id zero-dispatch rebind and a
+// business-word flip is never recovered.
 func TestActTapAndLongPressKeepStrictOwnTextComparison(t *testing.T) {
 	for _, kind := range []string{"tap", "long_press"} {
-		t.Run(kind, func(t *testing.T) {
+		t.Run(kind+"/business_word_flip_rejected", func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				h := newHarnessWithLogger(t, false, nil)
+				bounds := device.Rect{Left: 100, Top: 300, Right: 900, Bottom: 400}
+				page := func(text string) captureStep {
+					return proposalCaptureStep(func(display device.Display) device.Capture {
+						button := revalButton(1, 0, 1, display.ID, bounds, text, "", "refresh")
+						return revalCapture(display, revalRoot(display.ID, 1), button)
+					})
+				}
+				h.device.scriptCaptures(page("Refresh"))
+				start := h.startSession()
+				button := mustFindNodeByTextOrResource(t, currentTree(t, h.engine).Root, "Refresh")
+				h.device.scriptCaptures(page("Cancel"))
+				request := h.tapRefRequest(t, start.Observation.ID, button.Ref)
+				request.Operation.Type = kind
+				result := h.actWith(t, "Pstrict"+kind, request)
+				requireActRejectionDetails(t, result, kind, button.Ref, targetChangedReasonTargetMissing)
+				requireRecoveryAttempts(t, result, protocol.AutoRecoveryContainerRebind, protocol.AutoRecoveryTransientRetry)
+				proposalRequireNoDispatch(t, h)
+			})
+		})
+		t.Run(kind+"/numeric_count_rebound", func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				h := newHarnessWithLogger(t, false, nil)
 				bounds := device.Rect{Left: 100, Top: 300, Right: 900, Bottom: 400}
@@ -189,10 +212,17 @@ func TestActTapAndLongPressKeepStrictOwnTextComparison(t *testing.T) {
 				h.device.scriptCaptures(page("Refresh (3)"))
 				request := h.tapRefRequest(t, start.Observation.ID, button.Ref)
 				request.Operation.Type = kind
-				result := h.actWith(t, "Pstrict"+kind, request)
-				requireActRejectionDetails(t, result, kind, button.Ref, targetChangedReasonTargetMissing)
-				requireRecoveryAttempts(t, result, protocol.AutoRecoveryTransientRetry)
-				proposalRequireNoDispatch(t, h)
+				result := h.actWith(t, "Pn3"+kind, request)
+				proposalRequireExecuted(t, result)
+				if result.AutoRecovery == nil ||
+					result.AutoRecovery.Strategy != protocol.AutoRecoveryContainerRebind ||
+					result.AutoRecovery.Attempts != 1 || result.AutoRecovery.OriginalRef != button.Ref ||
+					result.AutoRecovery.RecoveredRef == "" {
+					t.Fatalf("auto_recovery = %+v, want container_rebind recovery", result.AutoRecovery)
+				}
+				if len(h.device.taps) != 1 {
+					t.Fatalf("expected one rebound tap, got %v", h.device.taps)
+				}
 			})
 		})
 	}

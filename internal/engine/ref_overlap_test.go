@@ -329,8 +329,13 @@ func TestTapOverlapIdentity(t *testing.T) {
 		if plan.targetRaw.Index != index || plan.delegateRaw != nil || !plan.directRef {
 			t.Fatalf("wrong target: %+v", plan)
 		}
-		if index == 2 && canRebindActTarget("tap", plan.targetRef, targetChangedReasonTargetMissing, plan) {
-			t.Fatal("L2 rebind allowed")
+		if !canRebindActTarget("tap", plan.targetRef, targetChangedReasonTargetMissing, plan) {
+			t.Fatalf("static L%d rebind must be allowed", plan.relaxLevel+1)
+		}
+		l3 := *plan
+		l3.relaxLevel = relaxLevelL3
+		if canRebindActTarget("tap", plan.targetRef, targetChangedReasonTargetMissing, &l3) {
+			t.Fatal("L3 rebind allowed")
 		}
 		fresh := overlapClone(c)
 		// Plan must use obs's raw identity for the actual matcher.

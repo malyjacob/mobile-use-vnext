@@ -287,6 +287,14 @@ func TestAutoRecoveryModeParity(t *testing.T) {
 			line: "auto_recovery strategy=container_rebind original_ref=n3 recovered_ref=n8 attempts=2",
 		},
 		{
+			name: "scroll rebind publishes the replacement ref",
+			view: protocol.AutoRecoveryView{
+				Strategy:    protocol.AutoRecoveryScrollRebind,
+				OriginalRef: "n40", RecoveredRef: "n41", Attempts: 1,
+			},
+			line: "auto_recovery strategy=scroll_rebind original_ref=n40 recovered_ref=n41 attempts=1",
+		},
+		{
 			name: "coordinate retry omits both refs",
 			view: protocol.AutoRecoveryView{
 				Strategy: protocol.AutoRecoveryTransientRetry, Attempts: 2,

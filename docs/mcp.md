@@ -9,7 +9,7 @@
 flowchart LR
     Host["MCP 宿主<br/>(RikkaHub / Cursor / Antigravity / Claude)"] -->|POST /mcp + Bearer + 可选 Result-Mode| Adapter["cmd/device-mcp (127.0.0.1:18882)"]
     Adapter -->|strict decode + P 预分配| Client["internal/client"]
-    Client -->|POST /api/tool + Contract 72| Service["device-service (127.0.0.1:18880)"]
+    Client -->|POST /api/tool + Contract 73| Service["device-service (127.0.0.1:18880)"]
     Adapter -.->|文本投影| Text["result v4 + tree v8 / inspect v5 / shell v2 + ImageContent"]
     Adapter -.->|结构化投影| Struct["structuredContent (无损 Result JSON) + ImageContent"]
 ```
@@ -91,7 +91,7 @@ flowchart LR
 <details>
 <summary>展开查看：act（tap / scroll / text / 坐标手势）静态解析、5 码 422 收口与 kill 投影规则细节</summary>
 
-[触摸目标与遮挡](interface.md#触摸目标与遮挡)与[同窗重叠四级梯队](interface.md#同窗重叠四级梯队)由 engine 统一规划。ref 优先常规避让，完全包围层在 L2 静默让位，局部重叠 L3 放行并警告；bubble 与共位仅用 L1/L2。scroll 仅在 `ACTION_DOWN` 起点判定遮挡并在二维可行域选点，`MOVE`/`UP` 允许穿过遮挡且终点仅需在屏内；L1 与 L2（含完全包围层 E、正交子滚动容器及未知轴嵌套扁平条带）共同最大化实际行程（等长优先 L1），良性区均达不到最低行程时才进入 L3 并附 `overlapped_trajectory`；具明确绘制前景且支持请求轴的外部局部滚动容器、非同视口同轴/双向子滚动容器、委托准入合成遮罩、跨窗、禁用/受保护、内部交互边界、外部小控件与 DrawerLayout 实体抽屉仍为永久禁区。重验不升级梯队，L2/L3 检查包围层 E 签名增长（正交子滚动不进 E），L3 原点段与重选均检查相关局部签名覆盖（scroll 区分内外来源与绘制/同动作证据，原段复用受新跨度超额容差约束）。
+[触摸目标与遮挡](interface.md#触摸目标与遮挡)与[同窗重叠四级梯队](interface.md#同窗重叠四级梯队)由 engine 统一规划。ref 优先常规避让，完全包围层在 L2 静默让位，局部重叠 L3 放行并警告；bubble 与共位仅用 L1/L2。scroll 仅在 `ACTION_DOWN` 起点判定遮挡并在二维可行域选点，`MOVE`/`UP` 允许穿过遮挡且终点仅需在屏内；L1 与 L2（含完全包围层 E、正交子滚动容器及未知轴嵌套扁平条带）共同最大化实际行程（等长优先 L1），良性区均达不到最低行程时才进入 L3 并附 `overlapped_trajectory`；具明确绘制前景且支持请求轴的外部局部滚动容器、非同视口同轴/双向子滚动容器、委托准入合成遮罩、跨窗、禁用/受保护、内部交互边界、外部小控件与 DrawerLayout 实体抽屉仍为永久禁区。重验不升级梯队，L2/L3 检查包围层 E 签名增长（正交子滚动不进 E），L3 原点段与重选均检查相关局部签名覆盖（scroll 区分内外来源与绘制/同动作证据，原段复用受新跨度超额容差约束）。静态 L1/L2 可按条件零派发重锚（`container_rebind`/`text_rebind`/`scroll_rebind`），静态 L3 不重锚。
 
 普通坐标同窗竞争放行并警告，认领后只核对显示、前台/任务和窗口硬边界；原窗口已知而新帧未知返回 hierarchy_unavailable。坐标 scroll 保留选定容器身份与同级轨迹。double_tap/pinch 保留显示双读数、UID 与唯一最高前台应用窗口要求；pinch 范围为屏与窗口可触区，固定档位先避让、再包围层让位、最后局部评分选轴。raw swipe 行为不变。精确错误与容器选择规则以[act 契约](interface.md#6-post-apiact)为准。
 
@@ -174,7 +174,7 @@ end result
 
 #### 固定成员输出顺序
 
-1. 动作与状态控制标量：`effect=<observed|not_observed>`（`unknown` 条件省略）、`text_input write=… submit=…`（仅两字段）、`target_reference=`、`request_closed=<true|false>`（永不省略）、`blocking_operation_id=`、`can_start=`、`blocking_code=`、`start_operation_id=`、`observation_state=`、`input_state=`、`auto_recovery strategy=… [original_ref=…] [recovered_ref=…] attempts=…`、紧随其后的 `warning code=… [stage=…] [reason=…] [expected_len=… actual_len=…] [refs=n1,n2]`；
+1. 动作与状态控制标量：`effect=<observed|not_observed>`（`unknown` 条件省略）、`text_input write=… submit=…`（仅两字段）、`target_reference=`、`request_closed=<true|false>`（永不省略）、`blocking_operation_id=`、`can_start=`、`blocking_code=`、`start_operation_id=`、`observation_state=`、`input_state=`、`auto_recovery strategy=<transient_retry|text_rebind|container_rebind|scroll_rebind> [original_ref=…] [recovered_ref=…] attempts=…`、紧随其后的 `warning code=… [stage=…] [reason=…] [expected_len=… actual_len=…] [refs=n1,n2]`；
 2. `notify` 聚合行与错误子行；
 3. 顶层 `image` 行与错误子行；
 4. `watch` 摘要行（成功的首响紧随图片；重复 `P`/`status(P)` 只带摘要）；`act_watch` 行（`complete` 首响紧随分镜图；`failed` 另带 `act_watch.error` 子行；重复 `P`/`status(P)` 只带对象摘要）；
@@ -264,9 +264,10 @@ end result
   error.details={"stage":"submit","reason":"submit_target_unconfirmed","dispatch":{"focus":"not_attempted","write":"dispatched","submit":"not_attempted"}}
   end result
   ```
-- **`auto_recovery` 示例**（`transient_retry`/`text_rebind`/`container_rebind`；`recovered_ref` 仅用于诊断本次恢复，纯坐标省略 ref；`attempts` 为 `1` 或 `2`，`1` 表示第 1 帧已直接重锚）：
+- **`auto_recovery` 示例**（`transient_retry`/`text_rebind`/`container_rebind`/`scroll_rebind`；`recovered_ref` 仅用于诊断本次恢复，纯坐标省略 ref；`attempts` 为 `1` 或 `2`，`1` 表示第 1 帧已直接重锚）：
   ```text
   auto_recovery strategy=text_rebind original_ref=n7 recovered_ref=n19 attempts=1
+  auto_recovery strategy=scroll_rebind original_ref=n3 recovered_ref=n8 attempts=1
   ```
 - **`snap` 的图像投影**。例如 `{"reference":"O1"}` 读取整屏，`{"reference":"O1","region":[600,100,1800,900]}` 获取局部。`text` 交付 `result v4` 文本，`structured` 交付元数据，`both` 同时交付，三种模式都另附且只附一份 JPEG `ImageContent`。以下为两次独立响应的 `image` 行和对应结构化字段示例（第二行含 `crop` 且无 `image.error` 时，完整 `result v4` 尾段还会在该行之后的末尾 `end result` 前输出表序 1 的 `note crop_map` 行）。
 

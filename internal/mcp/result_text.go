@@ -796,7 +796,7 @@ func renderTextInputV4(raw []byte) (string, bool) {
 //
 //	auto_recovery strategy=<strategy> [original_ref=<ref>] [recovered_ref=<ref>] attempts=<n>
 //
-// The documented shape is closed: strategy names one of the three published
+// The documented shape is closed: strategy names one of the four published
 // recoveries, attempts is at least 1, the two refs are either both present or
 // both omitted (only a coordinate-only transient_retry omits them), a
 // transient retry repeats the original ref, and a rebind always publishes the
@@ -824,7 +824,8 @@ func renderAutoRecoveryV4(raw []byte) (string, bool) {
 	rebind := false
 	switch strategy {
 	case protocol.AutoRecoveryTransientRetry:
-	case protocol.AutoRecoveryTextRebind, protocol.AutoRecoveryContainerRebind:
+	case protocol.AutoRecoveryTextRebind, protocol.AutoRecoveryContainerRebind,
+		protocol.AutoRecoveryScrollRebind:
 		rebind = true
 	default:
 		return "", false

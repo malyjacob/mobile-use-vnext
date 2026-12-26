@@ -445,7 +445,7 @@ func TestProposalTargetChangedNineReasonMatrix(t *testing.T) {
 				},
 			})
 		requireActRejectionDetails(t, result, "tap", child.Ref, targetChangedReasonChildChanged)
-		requireRecoveryAttempts(t, result, protocol.AutoRecoveryTransientRetry)
+		requireRecoveryAttempts(t, result, protocol.AutoRecoveryContainerRebind, protocol.AutoRecoveryTransientRetry)
 		proposalRequireNoDispatch(t, harnessUnderTest)
 	})
 

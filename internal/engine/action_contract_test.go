@@ -175,7 +175,9 @@ func TestActBubbleDefaultsToOneInteractiveAncestor(t *testing.T) {
 }
 
 // TestActBubbleFreshFrameRequiresChildAndAncestor proves both identities are
-// revalidated and the child cannot silently unbind to a still-unique ancestor.
+// revalidated and the child cannot silently unbind to a still-unique ancestor;
+// a uniquely re-identified child whose nearest interactive ancestor changed is
+// re-anchored to that new ancestor via container_rebind.
 func TestActBubbleFreshFrameRequiresChildAndAncestor(t *testing.T) {
 	cardBounds := device.Rect{Left: 100, Top: 300, Right: 900, Bottom: 800}
 	childBounds := device.Rect{Left: 200, Top: 400, Right: 700, Bottom: 600}
@@ -277,9 +279,13 @@ func TestActBubbleFreshFrameRequiresChildAndAncestor(t *testing.T) {
 			},
 			check: func(t *testing.T, result *protocol.Result) {
 				t.Helper()
-				if result.Outcome != OutcomeNotExecuted || result.Error == nil ||
-					result.Error.Code != protocol.CodeTargetChanged {
-					t.Fatalf("nearest ancestor changed result=%+v, want target_changed/not_executed", result)
+				if result.Outcome != OutcomeExecuted || result.Error != nil || result.AutoRecovery == nil {
+					t.Fatalf("nearest ancestor changed result=%+v, want executed container_rebind recovery", result)
+				}
+				ar := result.AutoRecovery
+				if ar.Strategy != actRebindContainer || ar.OriginalRef == "" ||
+					ar.RecoveredRef == "" || ar.Attempts < 1 {
+					t.Fatalf("nearest ancestor changed auto_recovery=%+v, want container_rebind child recovery", ar)
 				}
 			},
 		},
@@ -333,6 +339,12 @@ func TestActBubbleFreshFrameRequiresChildAndAncestor(t *testing.T) {
 				t.Logf("error=%+v", result.Error)
 			}
 			tc.check(t, result)
+			if tc.name == "nearest_ancestor_changed" {
+				if len(h.device.taps) != 1 {
+					t.Fatalf("recovered bubble ancestor tap must dispatch once, got %v", h.device.taps)
+				}
+				return
+			}
 			if len(h.device.taps) != 0 {
 				t.Fatalf("fresh rejection dispatched taps = %v, want none", h.device.taps)
 			}

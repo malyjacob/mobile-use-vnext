@@ -2871,6 +2871,49 @@ func TestAutoRecoveryOverHTTP(t *testing.T) {
 		}
 	})
 
+	t.Run("scroll rebind carries the marker", func(t *testing.T) {
+		source := &protocol.Result{
+			OperationID: "Pscroll",
+			Outcome:     "executed",
+			AutoRecovery: &protocol.AutoRecoveryView{
+				Strategy:     protocol.AutoRecoveryScrollRebind,
+				OriginalRef:  "n12",
+				RecoveredRef: "n31",
+				Attempts:     1,
+			},
+		}
+		body, err := protocol.JSON(source)
+		if err != nil {
+			t.Fatalf("encode service result: %v", err)
+		}
+		if !bytes.Contains(body, []byte(`"strategy":"scroll_rebind"`)) {
+			t.Fatalf("service encoding lost scroll_rebind: %s", body)
+		}
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+			writeResponse(w, http.StatusOK, string(body))
+		}))
+		defer server.Close()
+
+		client := newTestClient(t, server.URL)
+		response, err := client.Act(context.Background(), actRequest, WithOperationID("Pscroll"))
+		if err != nil {
+			t.Fatalf("Act() error: %v", err)
+		}
+		if response.Result == nil || response.Result.AutoRecovery == nil {
+			t.Fatal("client dropped scroll_rebind auto_recovery")
+		}
+		if *response.Result.AutoRecovery != *source.AutoRecovery {
+			t.Fatalf("auto_recovery = %+v, want %+v",
+				*response.Result.AutoRecovery, *source.AutoRecovery)
+		}
+		if response.Result.AutoRecovery.Strategy != protocol.AutoRecoveryScrollRebind ||
+			response.Result.AutoRecovery.OriginalRef != "n12" ||
+			response.Result.AutoRecovery.RecoveredRef != "n31" ||
+			response.Result.AutoRecovery.Attempts != 1 {
+			t.Fatalf("scroll rebind fields changed: %+v", *response.Result.AutoRecovery)
+		}
+	})
+
 	t.Run("coordinate retry omits both refs", func(t *testing.T) {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 			writeResponse(w, http.StatusOK,
@@ -2973,6 +3016,53 @@ func TestAutoRecoveryOverHTTP(t *testing.T) {
 		}
 	})
 
+	t.Run("rejected revalidation decodes scroll rebind attempted", func(t *testing.T) {
+		source := &protocol.Result{
+			OperationID:    "Pscrollbad",
+			OperationState: "finished",
+			Outcome:        "not_executed",
+			Error: &protocol.Error{
+				Code:    protocol.CodeTargetChanged,
+				Message: "目标已变化",
+				Details: map[string]any{
+					"phase":              "revalidate",
+					"kind":               "scroll",
+					"reason":             "scroll_scope_changed",
+					"original_ref":       "n40",
+					"recovery_attempted": []string{"transient_retry", "scroll_rebind"},
+				},
+			},
+		}
+		body, err := protocol.JSON(source)
+		if err != nil {
+			t.Fatalf("encode service result: %v", err)
+		}
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+			writeResponse(w, http.StatusConflict, string(body))
+		}))
+		defer server.Close()
+
+		client := newTestClient(t, server.URL)
+		response, err := client.Act(context.Background(), actRequest, WithOperationID("Pscrollbad"))
+		if response == nil {
+			t.Fatal("structured revalidation failure dropped the response")
+		}
+		clientErr := requireClientError(t, err)
+		if clientErr.Code != protocol.CodeTargetChanged || clientErr.Result == nil ||
+			clientErr.Result.Error == nil {
+			t.Fatalf("structured failure changed: %+v", clientErr)
+		}
+		if response.Result.AutoRecovery != nil {
+			t.Fatalf("rejected revalidation invented auto_recovery: %+v", response.Result.AutoRecovery)
+		}
+		attempted, ok := clientErr.Result.Error.Details["recovery_attempted"].([]any)
+		if !ok || len(attempted) != 2 || attempted[0] != "transient_retry" ||
+			attempted[1] != "scroll_rebind" {
+			t.Fatalf("recovery_attempted = %#v",
+				clientErr.Result.Error.Details["recovery_attempted"])
+		}
+	})
+
 	t.Run("malformed marker is an invalid response", func(t *testing.T) {
 		bodies := []string{
 			`{"operation_id":"Pbad","outcome":"executed","auto_recovery":{"strategy":"transient_retry","attempts":0}}`,
@@ -2981,6 +3071,9 @@ func TestAutoRecoveryOverHTTP(t *testing.T) {
 			`{"operation_id":"Pbad","outcome":"executed","auto_recovery":null}`,
 			`{"operation_id":"Pbad","outcome":"executed","auto_recovery":{"strategy":"transient_retry","attempts":2,"future":true}}`,
 			`{"operation_id":"Pbad","outcome":"executed","auto_recovery":{"strategy":"transient_retry","original_ref":null,"attempts":2}}`,
+			`{"operation_id":"Pbad","outcome":"executed","auto_recovery":{"strategy":"scroll_rebind","original_ref":"n12","attempts":2}}`,
+			`{"operation_id":"Pbad","outcome":"executed","auto_recovery":{"strategy":"scroll_rebind","recovered_ref":"n31","attempts":2}}`,
+			`{"operation_id":"Pbad","outcome":"executed","auto_recovery":{"strategy":"scroll_rebind","original_ref":"n12","recovered_ref":"n31","attempts":0}}`,
 		}
 		var index atomic.Int32
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {

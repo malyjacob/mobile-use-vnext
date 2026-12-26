@@ -278,7 +278,31 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 		if attempt == 1 && revalidateErr.Code == protocol.CodeTargetChanged &&
 			hasActRevalidationDetails(operation.Type) && fresh != nil {
 			reason, _ := revalidateErr.Details["reason"].(string)
-			if canRebindActTarget(operation.Type, originalRef, reason, tap) {
+			if operation.Type == "scroll" {
+				if canRebindScrollTarget(originalRef, reason, scroll) {
+					decision, rebindErr := e.rebindScrollTarget(work, op, obs, fresh, scroll, originalRef, reason)
+					switch {
+					case rebindErr != nil && rebindErr.Code != protocol.CodeTargetChanged:
+						revalidateErr = rebindErr
+					case rebindErr == nil && decision.Frame != nil:
+						frame = decision.Frame
+						fresh = decision.Frame.capture
+						revalidateErr = nil
+						retryReason = reason
+						autoRecovery = &protocol.AutoRecoveryView{
+							Strategy: protocol.AutoRecoveryScrollRebind, Attempts: 1,
+							OriginalRef: originalRef, RecoveredRef: decision.RecoveredRef,
+						}
+					default:
+						if decision.Attempted {
+							attempted = appendRecoveryAttempt(attempted, protocol.AutoRecoveryScrollRebind)
+						}
+					}
+					if revalidateErr == nil || revalidateErr.Code != protocol.CodeTargetChanged {
+						break
+					}
+				}
+			} else if canRebindActTarget(operation.Type, originalRef, reason, tap) {
 				decision, rebindErr := e.rebindActTarget(work, op, obs, fresh, tap,
 					operation.Type, tap.targetRef, reason)
 				switch {
@@ -332,7 +356,26 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 			}
 		} else if revalidateErr.Code == protocol.CodeTargetChanged {
 			reason, _ := revalidateErr.Details["reason"].(string)
-			if canRebindActTarget(operation.Type, originalRef, reason, tap) {
+			if operation.Type == "scroll" {
+				if canRebindScrollTarget(originalRef, reason, scroll) {
+					decision, rebindErr := e.rebindScrollTarget(work, op, obs, fresh, scroll, originalRef, reason)
+					if decision.Attempted {
+						attempted = appendRecoveryAttempt(attempted, protocol.AutoRecoveryScrollRebind)
+					}
+					if rebindErr != nil {
+						revalidateErr = rebindErr
+					} else if decision.Frame != nil {
+						frame = decision.Frame
+						fresh = decision.Frame.capture
+						revalidateErr = nil
+						retryReason = reason
+						autoRecovery = &protocol.AutoRecoveryView{
+							Strategy: protocol.AutoRecoveryScrollRebind, Attempts: attempt,
+							OriginalRef: originalRef, RecoveredRef: decision.RecoveredRef,
+						}
+					}
+				}
+			} else if canRebindActTarget(operation.Type, originalRef, reason, tap) {
 				decision, rebindErr := e.rebindActTarget(work, op, obs, fresh, tap, operation.Type, tap.targetRef, reason)
 				if decision.Attempted {
 					attempted = appendRecoveryAttempt(attempted, decision.Strategy)

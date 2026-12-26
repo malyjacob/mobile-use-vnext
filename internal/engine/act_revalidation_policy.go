@@ -1427,9 +1427,9 @@ func isDynamicNumericToken(s string) bool {
 	hasDigit := false
 	for _, r := range s {
 		switch {
-		case r >= '0' && r <= '9':
+		case unicode.IsDigit(r):
 			hasDigit = true
-		case strings.ContainsRune(".,:+-/% ", r):
+		case unicode.IsSpace(r) || strings.ContainsRune(".,:+-/%", r):
 		default:
 			return false
 		}
@@ -1440,16 +1440,15 @@ func isDynamicNumericToken(s string) bool {
 func numericSkeleton(s string) string {
 	var skeleton strings.Builder
 	inDigits := false
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c >= '0' && c <= '9' {
+	for _, r := range s {
+		if unicode.IsDigit(r) {
 			if !inDigits {
 				skeleton.WriteByte('#')
 			}
 			inDigits = true
 			continue
 		}
-		skeleton.WriteByte(c)
+		skeleton.WriteRune(r)
 		inDigits = false
 	}
 	return skeleton.String()
@@ -1465,21 +1464,7 @@ func subtreeSkeletonMatch(oldTexts, newTexts []string) bool {
 		}
 		return result
 	}
-	if !sameReadableMultiset(skeletons(oldTexts), skeletons(newTexts)) {
-		return false
-	}
-	anchors := make(map[string]struct{})
-	for _, text := range oldTexts {
-		if text != "" && strings.IndexFunc(text, unicode.IsDigit) < 0 {
-			anchors[text] = struct{}{}
-		}
-	}
-	for _, text := range newTexts {
-		if _, ok := anchors[text]; ok {
-			return true
-		}
-	}
-	return false
+	return sameReadableMultiset(skeletons(oldTexts), skeletons(newTexts))
 }
 
 // sharesReadableText reports whether both sides share at least one readable
