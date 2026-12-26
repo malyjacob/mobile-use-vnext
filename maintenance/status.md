@@ -1,5 +1,7 @@
 # 项目实施状态
 
+2026-12-26，`0.98.0`（契约 72，versionCode 104，实现 `fd57e81`）为 14 个公开工具的参数拒绝增加受控原因、规范字段路径和修正提示。60 组单错按提示修正后通过接入，三组多错在不同键序下均返回稳定主因。两份全量 Go 测试通过。OnePlus PKR110 覆盖安装后，手机 HTTP 与 MCP 对全部 14 个工具返回一致诊断，Windows 新探针独立验收 `RESULT PASS`。见[提案归档](proposals/implemented/tool-argument-diagnostics.md)和[验证记录](verification/tool-argument-diagnostics.md)。
+
 2026-12-26，`0.97.0`（契约 71，versionCode 103，实现 `706d56e`）将 `notify` 入参改为必填非全空白 `title`（1–128 码点）与 `message`（1–4096 码点，废除 `text`、无默认值、保持 `invalidDecode` 不变），成功响应 `notification.state` 由 `pending` 改为 `queued`，同步升级控制同步 `messages[]` 与 `messages.json`（写 v2 兼容读 v1、预算计 `title+message`）并抽离纯 Java `MessageStoreCodec`；控制 App 四处展示面按 Zinc 预览同步适配。全量 Go（非引擎 20 包 + 引擎 1,213 项/16 组）、Android（JVM 含 `MessageStoreCodecTest` + Vitest 115 项）、`eval`（84 项）、`linux/arm64` 构建与 12 份 `docs/` 独立只读审计均通过；双清单核验、OnePlus PKR110 保数据覆盖安装、HTTP/MCP `notify` 契约与 `state=queued` 闭环及 Windows `build/mcp-probe.exe` 独立验证 `RESULT PASS`。依赖方刷新与重连由用户处理。见[提案归档](proposals/implemented/notify-title-message-and-queued/README.md)与[验证记录](verification/notify-title-message-and-queued.md)。
 
 2026-12-25，`0.96.0`（契约 70，versionCode 102，实现 `9b633a8`）按调用决策重排 MCP 发现与可选 Skill。Inspect AI 0.3.295 投影保留 snap 分带与矩形两支。OnePlus PKR110 完成保数据覆盖、Windows 新探针独立验收和同任务导航、内联唯一命中、两类区域截图核对，收尾 complete。依赖方刷新与重连由用户处理。见[提案归档](proposals/implemented/workflow-first-mcp-guidance.md)与[验证记录](verification/workflow-first-mcp-guidance.md)。

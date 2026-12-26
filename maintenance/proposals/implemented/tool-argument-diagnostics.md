@@ -1,6 +1,6 @@
 # 提案：让 Agent 从一次参数拒绝定位字段并完成修正
 
-状态：提案，未实现。
+状态：已实现并归档。实现提交 `fd57e813fb4b93e125aa59c809872b1549419b6a`，2026-12-26。§0–10 保留确认时的调查与计划；实际结果见 §11。
 
 基线提交：`616b27da2c97e848d2cfa1a95949f7afb6ee5fd7`（分支 `master`，2026-12-26）。
 
@@ -21,7 +21,7 @@ Agent 收到参数错误后，需要知道改哪里、改成哪种形状，以�
 
 ### 1.1 现象与代价
 
-`notify` 使用旧键 `body` 和使用数值型 `message` 都会收到“请求参数不符合工具契约”。前者要改键，后者要改值的类型。仓库早期的[通知提案](implemented/notify-title-message-and-queued/README.md)记录过字段误用导致的额外 1–2 次尝试。这个数字只适用于该记录，当前所有工具的线上发生率未知。
+`notify` 使用旧键 `body` 和使用数值型 `message` 都会收到“请求参数不符合工具契约”。前者要改键，后者要改值的类型。仓库早期的[通知提案](notify-title-message-and-queued/README.md)记录过字段误用导致的额外 1–2 次尝试。这个数字只适用于该记录，当前所有工具的线上发生率未知。
 
 在 Windows、Go 1.27.1、`GOEXPERIMENT=jsonv2` 下，以仓库外的临时 `go test -overlay` 调用 14 个现行 `Decode*`，观察 53 份合成请求。6 份通过解码，1 份返回既有 `unsupported_key`，46 份返回 `422 invalid_request`。后者中 17 份的消息是上述通用句，4 份带 `field`，0 份带 `reason`。这是刻意选取的诊断样本，不是生产频率。另运行 `go test ./internal/httpapi ./internal/mcp -run '^(TestEveryAPIRouteRejectsStrictAdmissionViolations|TestStrictAdmission)$' -count=1`，两包通过。这些基线测试证明现行拒绝路径，不证明拟议提示已经可用。
 
@@ -31,7 +31,7 @@ Agent 收到参数错误后，需要知道改哪里、改成哪种形状，以�
 
 **信息在哪里丢失。** `decodeStrict` 分存在性与类型两次解码，`invalidDecode` 丢掉失败类别和位置，`checkNulls` 遍历 map 值时丢掉字段名（`internal/protocol/requests.go:1600–1633`）。`inspect/wait_for` 走另一套 `Decode`、`member[T]` 和内层子文档解码（`internal/protocol/query.go:187,223,271`，`decode_response.go:40`）。正则分支自行填相对路径，外层复用时直接返回（`requests.go:846,1100`）。例如同一个非法正则在 standalone 和 `act.wait_for` 下都回 `field=target.text`。部分语义校验合并了不同原因，如 `snap` 的节点编号、引用种类和选区互斥（`requests.go:128`）。
 
-**逐工具盘点。** 下表的“反例”均为合成输入的关键片段，未列出的前置参数取合法值。行号指向当前协议代码；HTTP 与 MCP 目录另可对照 [HTTP 接入用例](../../internal/httpapi/admission_test.go) 和 [MCP 工具目录](../../internal/mcp/schema.go)。
+**逐工具盘点。** 下表的“反例”均为合成输入的关键片段，未列出的前置参数取合法值。行号指向当前协议代码；HTTP 与 MCP 目录另可对照 [HTTP 接入用例](../../../internal/httpapi/admission_test.go) 和 [MCP 工具目录](../../../internal/mcp/schema.go)。
 
 | 工具 | 接入形状与分支 | 调查中的反例或对照；实施要区分的事实 | 源码 |
 | --- | --- | --- | --- |
@@ -52,7 +52,7 @@ Agent 收到参数错误后，需要知道改哪里、改成哪种形状，以�
 
 **分支与共享子对象。** 八种 act 动作均已取样。tap/long_press 接受 ref 或坐标，bubble 限 ref；text 的空串有效，submit_ref 依赖显式有效的 auto_submit=true；swipe 是两个不同坐标点与可选毫秒数；scroll 是 container 与上下左右方向及滚动量；key 有按键与有序归一化的修饰键；double_tap 限坐标；pinch 限坐标且方向、幅度各有自己的枚举。八个分支的已知异支字段应指到多余成员。区分 `operation.from.x`、`operation.target.x`、`operation.container.x`。键名/修饰键值不支持已有 `unsupported_key`；其中“重复修饰键优先于未知修饰键”的现有判据见 `requests.go:710–740,1237–1423,1518–1584`。
 
-app.find 的 query 可以是字符串或 1–16 项非空白字符串数组，每项最多 256 码点；list 有 scope/app 筛选，open 限 `target.app`，claim/handoff/close/kill 均可用 task_id 或 app 二选一，后三者各有独有布尔选项。七个 kind 均已取样。实测 `find` 附无效枚举的闲置 scope 和形状正确但内容无效的闲置 target 可通过；该 target 的 task_id 若改为字符串则拒绝。不能复用 act 的跨分支成员拒绝规则。详见 `surface.go:191–383` 及[现行接口](../../docs/interface.md#post-apiapp)。
+app.find 的 query 可以是字符串或 1–16 项非空白字符串数组，每项最多 256 码点；list 有 scope/app 筛选，open 限 `target.app`，claim/handoff/close/kill 均可用 task_id 或 app 二选一，后三者各有独有布尔选项。七个 kind 均已取样。实测 `find` 附无效枚举的闲置 scope 和形状正确但内容无效的闲置 target 可通过；该 target 的 task_id 若改为字符串则拒绝。不能复用 act 的跨分支成员拒绝规则。详见 `surface.go:191–383` 及[现行接口](../../../docs/interface.md#post-apiapp)。
 
 **其他同码出口。** HTTP 业务体有不同字节上限（`internal/httpapi/server.go:397–684,804`），app 解码器另有 8 KiB 入口门禁（`surface.go:61,208`）。Go 客户端主动构造请求时，部分 Encode 错误会被改写成通用句（`internal/protocol/encode.go:218`，`internal/client/client.go:273`）；MCP 无服务结果时另走本地错误投影（`internal/mcp/server.go:534,614`）。引擎在已经登记 P 后也可能因设备事实返回相同大码，例如行动时屏幕信息无效（`internal/engine/act.go:85,707`）。单凭错误码无法判定是工具参数错。
 
@@ -138,7 +138,7 @@ HTTP 现有日志会取 `details.field`，MCP 的 `mcp.tool` 当前取 code（`i
 
 ### 6.5 契约与文档影响
 
-实施时同步 [接口](../../docs/interface.md)、[MCP](../../docs/mcp.md)、[接入指南](../../docs/integration.md) 和[发布](../../docs/release.md)，检查客户端说明及仓库内明示当前版本的引用。工具名、请求 Schema 与描述没有改动理由，目录指纹应与基线一致。按 `docs/release.md:40`，本基线建议发行 `0.98.0`、共同契约 `72`、versionCode `104`；如版本已占用，按实施基线递增。只手改 [versions.json](../../release/versions.json)，运行生成脚本并以 `-Check` 校验。
+实施时同步 [接口](../../../docs/interface.md)、[MCP](../../../docs/mcp.md)、[接入指南](../../../docs/integration.md) 和[发布](../../../docs/release.md)，检查客户端说明及仓库内明示当前版本的引用。工具名、请求 Schema 与描述没有改动理由，目录指纹应与基线一致。按 `docs/release.md:40`，本基线建议发行 `0.98.0`、共同契约 `72`、versionCode `104`；如版本已占用，按实施基线递增。只手改 [versions.json](../../../release/versions.json)，运行生成脚本并以 `-Check` 校验。
 
 ## 7. 预期效果与能力边界
 
@@ -207,7 +207,24 @@ HTTP 现有日志会取 `details.field`，MCP 的 `mcp.tool` 当前取 code（`i
 5. 同一实现提交完成 §8.2 的手机覆盖安装、最小实机闭环以及 Windows 探针替换与独立验证；依赖方切换单列。
 6. 以实现提交 hash 归档提案，补 §11、审阅意见取舍与验证记录，单独提交归档。
 
-## 11. 实现结果（归档时补写）
+## 11. 实现结果
+
+### 11.1 已落地
+
+实现提交 `fd57e813fb4b93e125aa59c809872b1549419b6a`。0.98.0 / 契约 72 / versionCode 104 同时交付手机 APK 和 Windows 探针。[验证记录](../../verification/tool-argument-diagnostics.md)列有两份产物的哈希、逐工具矩阵、基准测量和实机结果。
+
+| 提案项 | 结果 |
+| --- | --- |
+| §4–5 原因、路径与稳定主因 | 14 个公开解码器均在原有拒绝路径交付诊断。受控原因覆盖语法、结构、值域、分支、依赖及正则。 |
+| §6 通道与工作归属 | HTTP 和 MCP 共用协议错误。区分本地预检无 P 与已分配本地 P 后收到上游字节超限。合成隐私标记未出现在受检回包或日志。 |
+| §8.1 逐工具验收 | 60 组单错及对应修正通过，含八种动作、七种 app kind。三组多错各两种键序、每种十次，主因稳定。两份全量 Go 脚本通过。 |
+| §8.2 交付 | 手机和主机清单均验证通过。OnePlus PKR110 保数据覆盖安装，HTTP 与手机 MCP 对 14 工具逐项比对，实测 status 一次修正成功、observe 键序交换仍指向 full，Windows 新探针独立运行 smoke 通过。 |
+
+### 11.2 与提案不同或未执行的部分、审阅取舍
+
+- 具体落点采用各工具已有解码器加共享的拒绝诊断。原解码器保留接纳、规范化及专用错误码的决定权。MCP 和客户端原投影已能传递 details，三种模式和修正请求的规范编码往返检查通过，因此这些生产文件沿用原实现。
+- 采纳提案审阅关于仅有大小写变体与两者并存区分、app.open 唯一选择器、notify 码点与上游字节预算的三项反馈。这些情况分别影响一次修正和 P 的解释。正式文档独立审计提出的消息位置、数组先判长度及专用错误码边界均已采纳，复检 clean。
+- Windows 探针实际从限定当前用户、核验读取进程的一次性命名管道读取私有配置，避免把令牌写入磁盘。实机额外对 14 个工具各核对了拒绝样本。线上重试率、其他机型与依赖方重连均超出本次验证样本。
 
 ## 附：本提案不改变的事项
 
