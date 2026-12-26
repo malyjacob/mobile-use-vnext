@@ -770,6 +770,10 @@ func parseKeyModifiers(raw jsontext.Value) ([]string, bool, *APIError) {
 
 // DecodeStart admits an empty JSON object only.
 func DecodeStart(body []byte) (*StartRequest, *APIError) {
+	return decodeArguments("start", body, decodeStart)
+}
+
+func decodeStart(body []byte) (*StartRequest, *APIError) {
 	var presence struct{}
 	if err := decodeStrict(body, &presence, &presence); err != nil {
 		return nil, invalidDecode(err)
@@ -779,6 +783,10 @@ func DecodeStart(body []byte) (*StartRequest, *APIError) {
 
 // DecodeStatus admits status(reference).
 func DecodeStatus(body []byte) (*StatusRequest, *APIError) {
+	return decodeArguments("status", body, decodeStatus)
+}
+
+func decodeStatus(body []byte) (*StatusRequest, *APIError) {
 	var presence struct {
 		Reference jsontext.Value `json:"reference"`
 	}
@@ -802,6 +810,10 @@ func DecodeStatus(body []byte) (*StatusRequest, *APIError) {
 
 // DecodeObserve admits observe(reference, full, image, wait_ms).
 func DecodeObserve(body []byte) (*ObserveRequest, *APIError) {
+	return decodeArguments("observe", body, decodeObserve)
+}
+
+func decodeObserve(body []byte) (*ObserveRequest, *APIError) {
 	var presence struct {
 		Reference jsontext.Value `json:"reference"`
 		Full      jsontext.Value `json:"full"`
@@ -849,25 +861,23 @@ func CompileWaitQuery(name, pattern string) (*regexp.Regexp, *APIError) {
 	if err != nil {
 		var syntaxErr *syntax.Error
 		if errors.As(err, &syntaxErr) && syntaxErr.Code == syntax.ErrLarge {
-			return nil, Invalid(name+" 正则编译规模超过上限").
-				WithDetail("field", name).WithDetail("limit", MaxQueryRegexProgram)
+			return nil, argumentError("regex_too_complex", name, name+" 请简化正则以满足编译规模限制").WithDetail("limit", MaxQueryRegexProgram)
 		}
-		return nil, Invalid(name+" 正则语法无效").WithDetail("field", name)
+		return nil, argumentError("invalid_regex", name, name+" 请提供语法有效的 RE2 正则表达式")
 	}
 	if regexCanMatchEmptyWidth(parsed) {
-		return nil, Invalid(name+" 正则最小匹配宽度必须大于 0").WithDetail("field", name)
+		return nil, argumentError("regex_empty_match", name, name+" 的正则必须至少匹配一个字符")
 	}
 	program, err := syntax.Compile(parsed.Simplify())
 	if err != nil {
-		return nil, Invalid(name+" 正则语法无效").WithDetail("field", name)
+		return nil, argumentError("invalid_regex", name, name+" 请提供语法有效的 RE2 正则表达式")
 	}
 	if len(program.Inst) > MaxQueryRegexProgram {
-		return nil, Invalid(name+" 正则编译规模超过上限").
-			WithDetail("field", name).WithDetail("limit", MaxQueryRegexProgram)
+		return nil, argumentError("regex_too_complex", name, name+" 请简化正则以满足编译规模限制").WithDetail("limit", MaxQueryRegexProgram)
 	}
 	compiled, err := regexp.Compile(expression)
 	if err != nil {
-		return nil, Invalid(name+" 正则语法无效").WithDetail("field", name)
+		return nil, argumentError("invalid_regex", name, name+" 请提供语法有效的 RE2 正则表达式")
 	}
 	return compiled, nil
 }
@@ -927,6 +937,10 @@ func regexCanMatchEmptyWidth(re *syntax.Regexp) bool {
 
 // DecodeSnap uses the same strict object and combination rules as the SDK.
 func DecodeSnap(body []byte) (*SnapRequest, *APIError) {
+	return decodeArguments("snap", body, decodeSnap)
+}
+
+func decodeSnap(body []byte) (*SnapRequest, *APIError) {
 	var presence struct {
 		Reference jsontext.Value `json:"reference"`
 		Node      jsontext.Value `json:"node"`
@@ -975,6 +989,10 @@ func DecodeSnap(body []byte) (*SnapRequest, *APIError) {
 // EffectiveFPS/EffectiveFrames, while an explicit null, wrong JSON type or
 // value outside the closed set/range is refused before any device work.
 func DecodeWatch(body []byte) (*WatchRequest, *APIError) {
+	return decodeArguments("watch", body, decodeWatch)
+}
+
+func decodeWatch(body []byte) (*WatchRequest, *APIError) {
 	var presence struct {
 		Reference jsontext.Value `json:"reference"`
 		FPS       jsontext.Value `json:"fps"`
@@ -1018,6 +1036,10 @@ func DecodeWatch(body []byte) (*WatchRequest, *APIError) {
 
 // DecodeEnd admits end(reference, allow_borrowed=false).
 func DecodeEnd(body []byte) (*EndRequest, *APIError) {
+	return decodeArguments("end", body, decodeEnd)
+}
+
+func decodeEnd(body []byte) (*EndRequest, *APIError) {
 	var presence struct {
 		Reference     jsontext.Value `json:"reference"`
 		AllowBorrowed jsontext.Value `json:"allow_borrowed"`
@@ -1048,6 +1070,10 @@ func DecodeEnd(body []byte) (*EndRequest, *APIError) {
 
 // DecodeAct checks operation and post-action options before any claim.
 func DecodeAct(body []byte) (*ActRequest, *APIError) {
+	return decodeArguments("act", body, decodeAct)
+}
+
+func decodeAct(body []byte) (*ActRequest, *APIError) {
 	var presence struct {
 		Reference jsontext.Value `json:"reference"`
 		Operation jsontext.Value `json:"operation"`

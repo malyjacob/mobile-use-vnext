@@ -206,7 +206,7 @@ func TestAppRouteRejectsBodyOverLimit(t *testing.T) {
 	if result.Error == nil || result.Error.Code != protocol.CodeInvalidRequest {
 		t.Fatalf("error = %+v, want invalid_request", result.Error)
 	}
-	if result.Error.Message != "请求体超过大小上限" {
+	if result.Error.Details["reason"] != "body_too_large" || !strings.Contains(result.Error.Message, "8192") {
 		t.Fatalf("message = %q, want the size-limit rejection", result.Error.Message)
 	}
 	if result.App != nil || result.OperationID != "" {
@@ -229,7 +229,7 @@ func TestAppRouteAdmitsBodyAtLimitBeforeStrictDecode(t *testing.T) {
 		t.Fatalf("status = %d, want 422", recorder.Code)
 	}
 	if result.Error == nil || result.Error.Code != protocol.CodeInvalidRequest ||
-		result.Error.Message != "请求参数不符合工具契约" {
+		result.Error.Details["reason"] != "unknown_field" {
 		t.Fatalf("error = %+v, want the strict-decode rejection", result.Error)
 	}
 }

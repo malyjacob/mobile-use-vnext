@@ -40,7 +40,7 @@ adb forward tcp:18881 tcp:18880
 adb forward tcp:18883 tcp:18882
 ```
 
-- **认证头**：两个入口均使用 `Authorization: Bearer <接入密钥>`；裸 HTTP 工具请求还必须携带 `X-Mobile-Use-Contract: 71`。
+- **认证头**：两个入口均使用 `Authorization: Bearer <接入密钥>`；裸 HTTP 工具请求还必须携带 `X-Mobile-Use-Contract: 72`。
 - **密钥轮换**：轮换后旧密钥立即失效，须从控制 App 复制新密钥并重新配置所有调用方，详见 [手机侧运维](phone-operations.md#6-凭据与轮换)。
 - **回环隔离**：服务仅监听 `127.0.0.1`，请保持宿主配置私有，不要将端口或凭据暴露到局域网或公网。
 
@@ -171,7 +171,7 @@ MCP 适配器提供三种结果表示模式，三者基于同一结果和图片�
 
 ```text
 Authorization: Bearer <接入密钥>
-X-Mobile-Use-Contract: 71
+X-Mobile-Use-Contract: 72
 Content-Type: application/json; charset=utf-8
 ```
 
@@ -179,7 +179,7 @@ Content-Type: application/json; charset=utf-8
 $accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
     Authorization           = "Bearer $accessToken"
-    'X-Mobile-Use-Contract' = '71'
+    'X-Mobile-Use-Contract' = '72'
 }
 Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
   -Headers $headers -ContentType 'application/json' -Body '{}'
@@ -433,6 +433,8 @@ $act.act_watch.capture_to_observation_ms       # 采样结束到最终树确定
 
 ## 4. 错误与恢复映射
 
+收到工具参数 `invalid_request` 时，查看 `error.message`、`error.details.reason` 与可选的 `error.details.field`，按提示修改该处后再调用。比如 `field_case / kind` 在只传 `Kind` 时应改名为 `kind`，两种拼写并存时应保留 `kind` 并移除变体；`requires_field_value / operation.submit_ref` 应按输入意图选择，纯文字输入移除该字段，确需自动提交时才设置 `operation.auto_submit=true`。一次拒绝给出一个主因，其余错误可能在修正后出现。[工具参数诊断](interface.md#工具参数诊断)
+
 | 现象 / 错误码 | 含义 | 推荐处理 |
 | --- | --- | --- |
 | `/mcp` 无 token 返回 `401` | 正常：MCP 在监听且要求认证 | 携带 `Authorization: Bearer <接入密钥>` |
@@ -487,7 +489,7 @@ $act.act_watch.capture_to_observation_ms       # 采样结束到最终树确定
 $accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
     Authorization           = "Bearer $accessToken"
-    'X-Mobile-Use-Contract' = '71'
+    'X-Mobile-Use-Contract' = '72'
 }
 $start = Invoke-RestMethod http://127.0.0.1:18881/api/start -Method Post `
   -Headers $headers -ContentType 'application/json' -Body '{}'

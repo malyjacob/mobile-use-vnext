@@ -29,7 +29,7 @@ func TestWatchRouteRejectsBodyOverLimit(t *testing.T) {
 	if result.Error == nil || result.Error.Code != protocol.CodeInvalidRequest {
 		t.Fatalf("error = %+v, want invalid_request", result.Error)
 	}
-	if result.Error.Message != "请求体超过大小上限" {
+	if result.Error.Details["reason"] != "body_too_large" || !strings.Contains(result.Error.Message, "8192") {
 		t.Fatalf("message = %q, want the size-limit rejection", result.Error.Message)
 	}
 	if result.Watch != nil || result.Image != nil || result.OperationID != "" {

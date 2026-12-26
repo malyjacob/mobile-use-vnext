@@ -371,7 +371,7 @@ func TestAppBranchTolerance(t *testing.T) {
 }
 
 // TestAppListMissingReference proves the named 422 for a list without its
-// effective reference and that only the existing field detail is published.
+// effective reference; a present empty value has a different repair.
 func TestAppListMissingReference(t *testing.T) {
 	for _, body := range []string{`{"kind":"list"}`, `{"kind":"list","reference":""}`} {
 		execution := (&adapter{}).run(context.Background(), testDefinitionByName(t, "app"), []byte(body))
@@ -390,8 +390,12 @@ func TestAppListMissingReference(t *testing.T) {
 		if field, ok := errorValue.Details["field"].(string); !ok || field != "reference" {
 			t.Fatalf("details.field = %#v, want reference", errorValue.Details["field"])
 		}
-		if len(errorValue.Details) != 1 {
-			t.Fatalf("details = %#v, want only field", errorValue.Details)
+		reason := "missing_field"
+		if strings.Contains(body, "reference") {
+			reason = "empty_value"
+		}
+		if len(errorValue.Details) != 2 || errorValue.Details["reason"] != reason {
+			t.Fatalf("details = %#v, want field and %s", errorValue.Details, reason)
 		}
 	}
 }

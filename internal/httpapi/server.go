@@ -809,7 +809,11 @@ func readBodyCtx(w http.ResponseWriter, r *http.Request, limit int64) ([]byte, b
 		return nil, false
 	}
 	if int64(len(body)) > limit {
-		writeAPIErrorCtx(w, r, protocol.Invalid("请求体超过大小上限"))
+		err := protocol.Invalid("请求体超过大小上限")
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			err = protocol.ArgumentBodyTooLarge(limit)
+		}
+		writeAPIErrorCtx(w, r, err)
 		return nil, false
 	}
 	return body, true

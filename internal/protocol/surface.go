@@ -206,6 +206,10 @@ func checkAppQueryTerms(terms []string) *APIError {
 // DecodeApp checks the shape of every supplied member and validates and
 // retains only the members effective for the selected kind.
 func DecodeApp(body []byte) (*AppRequest, *APIError) {
+	return decodeArguments("app", body, decodeApp)
+}
+
+func decodeApp(body []byte) (*AppRequest, *APIError) {
 	if len(body) > maxAppBodyBytes {
 		return nil, Invalid("请求体超过大小上限")
 	}
@@ -384,6 +388,10 @@ func parseAppTarget(kind string, raw appTargetWire) (*AppTarget, *APIError) {
 // present, non-null, non-empty and not whitespace-only; legacy keys such as
 // text or body are rejected as unknown members.
 func DecodeNotify(body []byte) (*NotifyRequest, *APIError) {
+	return decodeArguments("notify", body, decodeNotify)
+}
+
+func decodeNotify(body []byte) (*NotifyRequest, *APIError) {
 	var presence struct {
 		Title   jsontext.Value `json:"title"`
 		Message jsontext.Value `json:"message"`
@@ -420,6 +428,10 @@ func DecodeNotify(body []byte) (*NotifyRequest, *APIError) {
 // `timeout` name is an unknown member and is rejected together with a body that
 // supplies both names.
 func DecodeShell(body []byte) (*ShellRequest, *APIError) {
+	return decodeArguments("shell", body, decodeShell)
+}
+
+func decodeShell(body []byte) (*ShellRequest, *APIError) {
 	var presence struct {
 		Reference      jsontext.Value `json:"reference"`
 		Command        jsontext.Value `json:"command"`
@@ -470,6 +482,10 @@ func DecodeShell(body []byte) (*ShellRequest, *APIError) {
 
 // DecodeKeepalive admits keepalive(reference, duration_minutes).
 func DecodeKeepalive(body []byte) (*KeepaliveRequest, *APIError) {
+	return decodeArguments("keepalive", body, decodeKeepalive)
+}
+
+func decodeKeepalive(body []byte) (*KeepaliveRequest, *APIError) {
 	var presence struct {
 		Reference       jsontext.Value `json:"reference"`
 		DurationMinutes jsontext.Value `json:"duration_minutes"`
@@ -502,6 +518,10 @@ func DecodeKeepalive(body []byte) (*KeepaliveRequest, *APIError) {
 
 // DecodeDiagnose admits diagnose(reference).
 func DecodeDiagnose(body []byte) (*DiagnoseRequest, *APIError) {
+	return decodeArguments("diagnose", body, decodeDiagnose)
+}
+
+func decodeDiagnose(body []byte) (*DiagnoseRequest, *APIError) {
 	var presence struct {
 		Reference jsontext.Value `json:"reference"`
 	}

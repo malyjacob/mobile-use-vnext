@@ -9,7 +9,7 @@
 flowchart LR
     Host["MCP 宿主<br/>(RikkaHub / Cursor / Antigravity / Claude)"] -->|POST /mcp + Bearer + 可选 Result-Mode| Adapter["cmd/device-mcp (127.0.0.1:18882)"]
     Adapter -->|strict decode + P 预分配| Client["internal/client"]
-    Client -->|POST /api/tool + Contract 71| Service["device-service (127.0.0.1:18880)"]
+    Client -->|POST /api/tool + Contract 72| Service["device-service (127.0.0.1:18880)"]
     Adapter -.->|文本投影| Text["result v4 + tree v8 / inspect v5 / shell v2 + ImageContent"]
     Adapter -.->|结构化投影| Struct["structuredContent (无损 Result JSON) + ImageContent"]
 ```
@@ -31,6 +31,7 @@ flowchart LR
 
 - 每个工具均以显式 JSON Schema 发布：`type=object`、`properties`、`required` 与 `additionalProperties=false`。
 - 入参在进入客户端前由 `internal/protocol` 严格解码器校验：未知成员、重复键、大小写变体、尾随第二个 JSON 值、类型混用与未声明 `null` 均直接返回 `IsError=true` 与 `invalid_request`，不产生设备调用。
+- 对已进入工具处理器并返回 `invalid_request` 的参数拒绝，`text` / `both` 在错误行显示中文修正提示，并在 `error.details` 显示主因与可确定的字段路径；`structured` / `both` 的结果 JSON 保留同一错误。MCP 本地预校验失败先于分配 P；已通过预校验的工作工具如在上游 HTTP 体积门禁被拒，返回结果可带本地 P，服务端尚未登记该次工作。[参数诊断字段和枚举](interface.md#工具参数诊断)
 - **请求引用统一为 `reference`**：`act` 与 `app` 五个变更 kind 需当前 ready `O`；`inspect` 需保留中历史 `O`；`app.list` 支持 ready `O` 或活动原会话 `P`（`act` 与 `inspect` 的 Schema 要求以 `O` 开头）。`end` 另有可选布尔 `allow_borrowed`（默认 `false`）：活跃虚拟会话仍有未交还借入任务时默认返回 `409 end_refused_borrowed`，`details` 携带 `task_ids` 与 `retry_parameter="allow_borrowed"`。
 - **只读注解**。`app.find` 缓存未命中、`app.list`、`snap` 与 `watch` 可在引擎工作位前按 FIFO 等待（共 6 项，各 45 秒）。MCP 不聚合结果。仅 `status`、`inspect`、`diagnose`、`snap` 与 `watch` 发布 `annotations.readOnlyHint=true`。前三者无本次 `P`，`snap` 与 `watch` 仍预分配 `P` 并占工作位。
 - **发现内容**。英文 Server Instructions 从已有证据、用户授权和完成条件出发，说明会话与任务、读树定位、动作前取证选择、结果核验、恢复与交还。调用方可直接复用充分的证据，无需固定调用顺序。其中的 `snap` 示例涵盖普通节点、严格节点、原屏矩形与分区，并说明如何按 `image.crop` 回投坐标。各工具的 Description 区分相邻工具并说明误用风险及恢复动作。输入 Schema 给出字段、互斥与依赖，字段旁的提示保留宿主转换时可能丢失的限制。三层指引合用即可完成调用与恢复。宿主可另外加载含跨工具案例的 [英文 Skill](../skills/mobile-use/SKILL.md)。[目录测试](../internal/mcp/schema_test.go) 报告 SDK 序列化的工具数组与说明正文的 UTF-8 字节数，合计不含 RPC 外壳或 Skill。Schema、Server Instructions、各工具 Description 和 Skill 按正文与结构校验，字节统计只作诊断，单项及合计均不设篇幅上限。

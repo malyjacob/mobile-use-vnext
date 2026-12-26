@@ -142,6 +142,17 @@ func TestEveryAPIRouteRejectsStrictAdmissionViolations(t *testing.T) {
 					if result.Error == nil || result.Error.Code != protocol.CodeInvalidRequest {
 						t.Fatalf("error = %+v, want invalid_request", result.Error)
 					}
+					want := map[string]string{
+						"unknown-member": "unknown_field", "trailing-second-value": "trailing_value",
+						"duplicate-member": "duplicate_field", "case-variant": "field_case",
+						"type-mixing": "wrong_type", "explicit-null": "null_not_allowed",
+					}[mutation.name]
+					if mutation.name == "case-variant" && route.firstKey == "" {
+						want = "unknown_field"
+					}
+					if result.Error.Details["reason"] != want || result.OperationID != "" {
+						t.Fatalf("want %s before registration, got %+v", want, result.Error)
+					}
 					if result.Outcome != "" || result.Observation != nil ||
 						result.Session != nil || result.App != nil || result.Shell != nil {
 						t.Fatalf("admission rejection carried business facts: %+v", result)

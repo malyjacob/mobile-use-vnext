@@ -221,6 +221,10 @@ func decodeQuery(targetRaw, stateRaw jsontext.Value) (*QueryTarget, *QueryState,
 
 // DecodeInspect admits only the tree, ref, and target request forms.
 func DecodeInspect(body []byte) (*InspectRequest, *APIError) {
+	return decodeArguments("inspect", body, decodeInspect)
+}
+
+func decodeInspect(body []byte) (*InspectRequest, *APIError) {
 	var w struct {
 		Reference member[string] `json:"reference"`
 		Ref       member[string] `json:"ref"`
@@ -269,6 +273,10 @@ func (w *rawWaitOptions) options() (*ActWaitOptions, *APIError) {
 
 // DecodeWaitFor admits a target wait, a stability-only wait or a timed wait.
 func DecodeWaitFor(body []byte) (*WaitForRequest, *APIError) {
+	return decodeArguments("wait_for", body, decodeWaitFor)
+}
+
+func decodeWaitFor(body []byte) (*WaitForRequest, *APIError) {
 	var w struct {
 		rawWaitOptions
 		Reference member[string] `json:"reference"`

@@ -180,7 +180,7 @@ func TestDecodeActScrollSchema(t *testing.T) {
 		wantContainer *Target
 		wantDirection string
 		wantAmount    string
-		wantMessage   string
+		wantReason    string
 	}{
 		{
 			name:          "ref container page",
@@ -242,22 +242,22 @@ func TestDecodeActScrollSchema(t *testing.T) {
 			ok:        false,
 		},
 		{
-			name:        "unknown amount",
-			operation:   `{"type":"scroll","container":{"ref":"n1"},"direction":"down","amount":"tiny"}`,
-			ok:          false,
-			wantMessage: "amount 只接受 step、half、page 或 full",
+			name:       "unknown amount",
+			operation:  `{"type":"scroll","container":{"ref":"n1"},"direction":"down","amount":"tiny"}`,
+			ok:         false,
+			wantReason: "invalid_enum",
 		},
 		{
-			name:        "percentage amount",
-			operation:   `{"type":"scroll","container":{"ref":"n1"},"direction":"down","amount":"50%"}`,
-			ok:          false,
-			wantMessage: "amount 只接受 step、half、page 或 full",
+			name:       "percentage amount",
+			operation:  `{"type":"scroll","container":{"ref":"n1"},"direction":"down","amount":"50%"}`,
+			ok:         false,
+			wantReason: "invalid_enum",
 		},
 		{
-			name:        "upper case amount",
-			operation:   `{"type":"scroll","container":{"ref":"n1"},"direction":"down","amount":"Page"}`,
-			ok:          false,
-			wantMessage: "amount 只接受 step、half、page 或 full",
+			name:       "upper case amount",
+			operation:  `{"type":"scroll","container":{"ref":"n1"},"direction":"down","amount":"Page"}`,
+			ok:         false,
+			wantReason: "invalid_enum",
 		},
 		{
 			name:      "missing container",
@@ -280,10 +280,10 @@ func TestDecodeActScrollSchema(t *testing.T) {
 			ok:        false,
 		},
 		{
-			name:        "null amount",
-			operation:   `{"type":"scroll","container":{"ref":"n1"},"direction":"down","amount":null}`,
-			ok:          false,
-			wantMessage: "amount 不接受 null",
+			name:       "null amount",
+			operation:  `{"type":"scroll","container":{"ref":"n1"},"direction":"down","amount":null}`,
+			ok:         false,
+			wantReason: "null_not_allowed",
 		},
 		{
 			name:      "numeric direction",
@@ -291,10 +291,10 @@ func TestDecodeActScrollSchema(t *testing.T) {
 			ok:        false,
 		},
 		{
-			name:        "numeric amount",
-			operation:   `{"type":"scroll","container":{"ref":"n1"},"direction":"down","amount":1}`,
-			ok:          false,
-			wantMessage: "amount 必须是字符串",
+			name:       "numeric amount",
+			operation:  `{"type":"scroll","container":{"ref":"n1"},"direction":"down","amount":1}`,
+			ok:         false,
+			wantReason: "wrong_type",
 		},
 		{
 			name:      "container ref and point",
@@ -352,8 +352,8 @@ func TestDecodeActScrollSchema(t *testing.T) {
 				if err.Code != CodeInvalidRequest {
 					t.Fatalf("expected invalid_request, got %v", err)
 				}
-				if tc.wantMessage != "" && err.Message != tc.wantMessage {
-					t.Fatalf("message = %q, want %q", err.Message, tc.wantMessage)
+				if tc.wantReason != "" && (err.Details["reason"] != tc.wantReason || err.Details["field"] != "operation.amount") {
+					t.Fatalf("details = %+v, want operation.amount / %s", err.Details, tc.wantReason)
 				}
 				return
 			}
