@@ -1135,19 +1135,54 @@ func (n *NotificationView) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	return nil
 }
 
+// Historical entries have a closed shape even though ordinary response
+// objects tolerate unknown fields for forward compatibility.
+type historicalIssues []DiagnosisIssue
+
+func (h *historicalIssues) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	var items []struct {
+		Phase string `json:"phase"`
+		Code  string `json:"code"`
+	}
+	if err := json.UnmarshalDecode(dec, &items, json.RejectUnknownMembers(true)); err != nil {
+		return err
+	}
+	if len(items) < 1 || len(items) > 2 {
+		return fmt.Errorf("expected one or two historical issues")
+	}
+	*h = make(historicalIssues, len(items))
+	for i, item := range items {
+		(*h)[i] = DiagnosisIssue(item)
+	}
+	return nil
+}
+
+func validateHistoricalIssues(items []DiagnosisIssue, coverage string) error {
+	if coverage != "own_records" || len(items) < 1 || len(items) > 2 || len(items) == 2 && items[0] == items[1] {
+		return fmt.Errorf("invalid diagnosis.historical_issues")
+	}
+	for _, item := range items {
+		if item.Phase != "cleanup" || item.Code == "" {
+			return fmt.Errorf("invalid historical cleanup issue")
+		}
+	}
+	return nil
+}
+
 // UnmarshalJSONFrom decodes the bounded diagnose report.
 func (d *DiagnosisView) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	var wire struct {
-		Summary     member[string]              `json:"summary"`
-		Issues      member[[]DiagnosisIssue]    `json:"issues"`
-		Schedule    member[[]DiagnosisSchedule] `json:"schedule"`
-		ErrorCounts member[map[string]int]      `json:"error_counts"`
-		TimingMS    member[map[string]int64]    `json:"timing_ms"`
-		Timeline    member[[]DiagnosisEvent]    `json:"timeline"`
-		Coverage    member[string]              `json:"coverage"`
-		Truncated   member[bool]                `json:"truncated"`
-		Operation   member[string]              `json:"operation_id"`
-		Outcome     member[string]              `json:"outcome"`
+		Summary          member[string]              `json:"summary"`
+		HistoricalIssues member[historicalIssues]    `json:"historical_issues"`
+		Issues           member[[]DiagnosisIssue]    `json:"issues"`
+		Schedule         member[[]DiagnosisSchedule] `json:"schedule"`
+		ErrorCounts      member[map[string]int]      `json:"error_counts"`
+		TimingMS         member[map[string]int64]    `json:"timing_ms"`
+		Timeline         member[[]DiagnosisEvent]    `json:"timeline"`
+		Coverage         member[string]              `json:"coverage"`
+		Truncated        member[bool]                `json:"truncated"`
+		Operation        member[string]              `json:"operation_id"`
+		Outcome          member[string]              `json:"outcome"`
 	}
 	if err := readObject(dec, "diagnosis", &wire); err != nil {
 		return err
@@ -1168,6 +1203,11 @@ func (d *DiagnosisView) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	if err != nil {
 		return err
 	}
+	if wire.HistoricalIssues.Present {
+		if err := validateHistoricalIssues(wire.HistoricalIssues.Value, coverage); err != nil {
+			return err
+		}
+	}
 	if wire.Schedule.Present {
 		if err := validateSchedule(wire.Schedule.Value, coverage, wire.Operation.Value); err != nil {
 			return err
@@ -1185,16 +1225,17 @@ func (d *DiagnosisView) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 		}
 	}
 	*d = DiagnosisView{
-		Summary:     summary,
-		Issues:      issues,
-		Schedule:    wire.Schedule.Value,
-		ErrorCounts: counts,
-		TimingMS:    wire.TimingMS.Value,
-		Timeline:    wire.Timeline.Value,
-		Coverage:    coverage,
-		Truncated:   truncated,
-		Operation:   wire.Operation.Value,
-		Outcome:     wire.Outcome.Value,
+		Summary:          summary,
+		Issues:           issues,
+		HistoricalIssues: wire.HistoricalIssues.Value,
+		Schedule:         wire.Schedule.Value,
+		ErrorCounts:      counts,
+		TimingMS:         wire.TimingMS.Value,
+		Timeline:         wire.Timeline.Value,
+		Coverage:         coverage,
+		Truncated:        truncated,
+		Operation:        wire.Operation.Value,
+		Outcome:          wire.Outcome.Value,
 	}
 	return nil
 }

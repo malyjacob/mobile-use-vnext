@@ -8,7 +8,7 @@
 
 | 类别 | 端点 / 章节 | 说明 |
 | --- | --- | --- |
-| **全局规则** | [§1 接入约定](#1-接入约定) · [§2 结果分层与错误](#2-结果分层与错误) | 方法、认证、契约头 `75`、严格 JSON、结果对象与 HTTP 错误映射 |
+| **全局规则** | [§1 接入约定](#1-接入约定) · [§2 结果分层与错误](#2-结果分层与错误) | 方法、认证、契约头 `76`、严格 JSON、结果对象与 HTTP 错误映射 |
 | **会话控制** | [§3 `start`](#3-post-apistart) · [§4 `status`](#4-post-apistatus) · [§12 `keepalive`](#post-apikeepalive) · [§7 `end`](#7-post-apiend) | 会话创建、只读查询、租期显式覆盖与独立撤权收尾 |
 | **观察与等待** | [§5 `observe`](#5-post-apiobserve) · [§5.1 `snap`](#51-post-apisnap) · [§5.2 `watch`](#52-post-apiwatch) · [§14 `wait_for`](#14-post-apiwait_for) · [§12 `inspect`](#post-apiinspect) | 观察树与附图、只读单图、连续分镜采样、服务端条件等待与历史补看 |
 | **交互与系统** | [§6 `act`](#6-post-apiact) · [§12 `app`](#post-apiapp) · [§12 `shell`](#post-apishell) | 界面操作（8 种动作）、应用生命周期（7 种 kind）与受管命令 |
@@ -25,7 +25,7 @@
 | **HTTP 方法** | 全部业务端点只接受 `POST`（除 `GET /health`）；其他方法返回 `405`，错误码 `invalid_request` |
 | **身份认证** | `/api/*` 用 `agent_token`；`/v1/control/*` 用 `control_token`；`Authorization: Bearer <token>` |
 | **身份隔离** | `agent_token` 不能访问 `/v1/control/*`，`control_token` 不能访问 `/api/*`；越权返回 `401 unauthorized` |
-| **共同契约** | `/api/*` 必须带 `X-Mobile-Use-Contract: 75`（精确相等）；缺失或不等返回 `409 contract_mismatch` |
+| **共同契约** | `/api/*` 必须带 `X-Mobile-Use-Contract: 76`（精确相等）；缺失或不等返回 `409 contract_mismatch` |
 | **预分配 `P`** | `/api/*` 可带 `X-Mobile-Use-Operation: P…`；缺省由服务端分配；`status` 不使用该头 |
 | **追踪头** | `/api/*` 可带 `X-Mobile-Use-Request`（匹配 `^[A-Za-z0-9_-]{1,64}$`）用于日志跨进程关联；缺失或非法时静默替换为新生成 ID，绝不拒绝请求 |
 | **请求体上限** | 必须为单个 JSON 对象：`start`/`status`/`end`/`wait_for` `16 KiB`；`observe`/`shell`/`sync` `32 KiB`；`snap`/`watch`/`inspect`/`keepalive`/`diagnose`/`app`/`stop` `8 KiB`；`act` `64 KiB`；`notify` `16 KiB` |
@@ -679,7 +679,7 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 可选顶层对象 [`install`](control-protocol.md#安装预留) 只用于申请和释放安装预留。请求携带该对象时，成功响应返回同序号的 `install` 回执。更新检查和后台下载不改变普通心跳。
 
 控制 App 自适应心跳同步接口（常规 1000ms，虚拟屏预览可见且活跃时 250ms），完整请求/响应示例及规则见 **[控制端协议 §2](control-protocol.md#2-心跳控制同步)**。核心要点：
-- 必填（App 必发）：`contract_version`（必须 `"75"`）、`app_instance_id`、`selected_mode`、`mode_generation`、`input_generation`；App 应发 `app_version`/`mode_ready`/`stop_ready`/`notifications_enabled`/`background_running`，可选 `install`/`power_interactive`/`keyguard_locked`/`primary_display`/`display`/`display_lost`/`command_results`/`stop_pending`/`message_acks`/`utc_offset_minutes`（空闲校准，见控制端协议）。虚拟屏预览可见时带 `preview_visible_since_ms`，同代已有源帧时另带 `preview_frame_ms`。`input_generation` 为 App 本地输入授权代次 UUID，服务按 App 实例保存并在工作接纳时冻结；显式 `null`/空串或非 UUID 拒绝该拍，省略时该实例的坐标手势不可用（`503 device_unavailable`）。
+- 必填（App 必发）：`contract_version`（必须 `"76"`）、`app_instance_id`、`selected_mode`、`mode_generation`、`input_generation`；App 应发 `app_version`/`mode_ready`/`stop_ready`/`notifications_enabled`/`background_running`，可选 `install`/`power_interactive`/`keyguard_locked`/`primary_display`/`display`/`display_lost`/`command_results`/`stop_pending`/`message_acks`/`utc_offset_minutes`（空闲校准，见控制端协议）。虚拟屏预览可见时带 `preview_visible_since_ms`，同代已有源帧时另带 `preview_frame_ms`。`input_generation` 为 App 本地输入授权代次 UUID，服务按 App 实例保存并在工作接纳时冻结；显式 `null`/空串或非 UUID 拒绝该拍，省略时该实例的坐标手势不可用（`503 device_unavailable`）。
 - 响应返回 `contract_version`、`service_instance_id`、`control`（单调 `revision`、`availability`、`session`、`work`、`last_work`、`cleanup`）、`commands`（每拍 ≤1 条显示命令）、`messages`（每拍 ≤8 条 / 32 KiB 标题与正文 UTF-8 字节合计）、`preview_hud`（必填受控数组，最多 8 条虚拟屏预览画布操作轨迹，空时为 `[]`，不影响 `control.revision`）、仅在匹配有效可见虚拟屏时返回的 `preview_content` 与条件性 `stop`、`install` 确认。[预览画布的内容状态](control-protocol.md#预览画布的内容状态)与 `preview_hud` 均不改变 `/api/*` 请求、响应字段或 MCP 工具目录。
 
 ---
@@ -695,7 +695,7 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 无认证探活端点，仅表明进程可应答（不代表设备就绪或准入开放）：
 
 ```json
-{"status":"ok","contract_version":"75","service_instance_id":"…","release_version":"0.103.0"}
+{"status":"ok","contract_version":"76","service_instance_id":"…","release_version":"0.104.0"}
 ```
 
 ---
@@ -833,6 +833,8 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 **精简顺序。** 先裁去可见短边 ≤4 px 的无字默认态普通 `view` 叶（可只带点击或长按），去掉 `input` 与 `value` 重复的单段标签。对有动作、非 `input`、非 `context` 的节点，每个超过 250 个 Unicode 码点的标签段只保留前 250 个码点，置 `truncated=true`，不加省略号。被动正文、`input.value` 和下述提升的文字保留全文。
 
 孩子按原顺序递归投影。随后裁去五项状态均为已知默认值、无标注和资源名的非上下文被动图片叶，以及被祖先标签覆盖的纯被动文字叶（检查词边界）。对位置已知且不交付几何的匿名包装，投影后变空则清除，仍有孩子则按原顺序拍平。最后依次处理文字提升、资源短名提取和整树资源名省略。省略资源名不会触发第二次裁剪或提升。
+
+仅在 `compact` 中，整树省略资源名的同一趟遍历自底向上折叠纯 `context` 分组（无几何、五态全未知、无自身内容和动作）。按精简后剩余的直接孩子计数，零个则移除分组，一个则由该孩子原位替代并保留其 `ref`，两个及以上保留分组及孩子顺序。折叠不再次触发文字提升或卡片合并。`detailed` 保留原有层级。
 
 **文字提升。** 无自身标签、值、提示或轴的非上下文 `view` 有 `tap`，且至少有一个剩余孩子、所有剩余孩子都是纯被动文字叶时，父节点改为 `button`，按原顺序接收标签段并清空孩子。纯被动文字叶须有标签、已知但省略的位置和五项已知默认状态，且没有动作、值、提示、资源名或轴。
 
@@ -1040,7 +1042,10 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 {"reference":"O2"}
 ```
 
-- **无参**：本 Agent 有未结束会话时过滤该会话及其起点起无归属操作（否则查全部近期操作），返回 `summary`、`issues`（按 `(phase, code)` 去重，至多 8 条）、`timing_ms`、短 `timeline`（至多 8 条）、`coverage`、`truncated` 与可选 `error_counts`（统计完整窗口全部已结束失败或不确定操作；超过 16 KiB 预算依序裁剪调度摘要、 `timeline`、`issues` 与计数表并置 `truncated=true`）。
+- **无参**：返回 `coverage=own_records`。有本 Agent 未结束会话（含启动中）时，操作窗口只含该会话及自其起点起创建的本人无归属操作。无活动会话时汇总本 Agent 保留的近期操作。`summary` 标明窗口，按裁剪前主组有问题、有运行中操作、未记录到问题的优先级生成。有计时数据时返回 `timing_ms`。`timeline` 列出最近至多 8 条运行或失败事件，无事件时省略。
+- **主组**：`issues` 必出，依次列出当前可用性问题、当前未结束会话的收尾问题、窗口内由新到旧的操作问题。按 `(phase, code)` 去重，最多 8 项。可选 `error_counts` 按完整操作窗口统计已结束的失败或不确定操作，不计独立收尾提示和可用性问题。
+- **历史收尾**：仅无参可带 `historical_issues`，空时省略。按序列出全局曾淘汰未确认收尾记录的匿名提示 `retired_cleanup_dropped`（不指明 Agent 或会话）和本人最近会话已结束时的收尾问题。后者优先用收尾错误码，没有错误且状态为 `unconfirmed` 时用 `cleanup_unconfirmed`。当前会话存在时不另查旧会话。数组含 1–2 个不同的 `{"phase":"cleanup","code":"非空错误码"}`，不占主组名额，不影响摘要。
+- **无参截断**：仅当不同主组问题超过 8 项，或诊断对象超过 16 KiB 而发生裁剪，才置 `truncated=true`。按需依次删最旧调度、最旧时间线、历史组末项、主组末项、整个计数表。调度和时间线正常滚动、问题去重均不触发截断。`false` 不保证覆盖已淘汰记录。
 - **指定 `O`/`P`**：仅查原归属（不返回 `error_counts`；未知/他人引用返回 `coverage=record_unavailable`，无顶层 error；显式引用定位到当前未过期活动会话时按 20min 续租，无参查询不续租）。永不返回树、日志或正文。
 
 ### `POST /api/app`
@@ -1184,4 +1189,4 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 ## 维护证据与日志导出端点
 
 - **观察证据**：默认关闭的 `/maintenance/evidence` 与 `/maintenance/evidence/export` 使用独立维护版本。其请求、预算、P 重放及 STOP 后历史读取规则见[维护观察证据](maintenance-evidence.md)；普通 `/api/*` 与 MCP 字段不变。
-- **白名单日志导出**：常驻只读端点 `POST /maintenance/logs/export` 独立于 14 个 `/api/*` 与 MCP 工具，使用 `agent_token`、`X-Mobile-Use-Contract: 75` 与 `X-Mobile-Use-Logs-Version: 1`（不符返回 `409 logs_version_mismatch`），请求体须为严格空对象 `{}`（上限 `1 KiB`）。未配置 `-log-file` 返回 `409 logs_unavailable`，并发导出返回 `409 logs_export_busy`。该端点不占用设备工作位、不续租、不阻断 STOP；响应为流式 Deflate ZIP（写超时 `15s`，包含固定 5 文件白名单与 `manifest.json`），主机拉取用法见 [运行手册](runbook.md#导出白名单日志)。
+- **白名单日志导出**：常驻只读端点 `POST /maintenance/logs/export` 独立于 14 个 `/api/*` 与 MCP 工具，使用 `agent_token`、`X-Mobile-Use-Contract: 76` 与 `X-Mobile-Use-Logs-Version: 1`（不符返回 `409 logs_version_mismatch`），请求体须为严格空对象 `{}`（上限 `1 KiB`）。未配置 `-log-file` 返回 `409 logs_unavailable`，并发导出返回 `409 logs_export_busy`。该端点不占用设备工作位、不续租、不阻断 STOP；响应为流式 Deflate ZIP（写超时 `15s`，包含固定 5 文件白名单与 `manifest.json`），主机拉取用法见 [运行手册](runbook.md#导出白名单日志)。

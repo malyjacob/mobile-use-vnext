@@ -5,8 +5,8 @@ package protocol
 // ContractVersion is the single ordinary-contract version shared by the device
 // service, the SDK/MCP and the paired control App. Ordinary work requires exact
 // equality; the minimal STOP carrier does not use it.
-const ContractVersion = "75"
+const ContractVersion = "76"
 
 // ReleaseVersion identifies this build artifact. It is not a contract and does
 // not take part in capability negotiation.
-var ReleaseVersion = "0.103.0"
+var ReleaseVersion = "0.104.0"

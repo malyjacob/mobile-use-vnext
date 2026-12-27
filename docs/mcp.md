@@ -9,7 +9,7 @@
 flowchart LR
     Host["MCP 宿主<br/>(RikkaHub / Cursor / Antigravity / Claude)"] -->|POST /mcp + Bearer + 可选 Result-Mode| Adapter["cmd/device-mcp (127.0.0.1:18882)"]
     Adapter -->|strict decode + P 预分配| Client["internal/client"]
-    Client -->|POST /api/tool + Contract 75| Service["device-service (127.0.0.1:18880)"]
+    Client -->|POST /api/tool + Contract 76| Service["device-service (127.0.0.1:18880)"]
     Adapter -.->|文本投影| Text["result v4 + tree v8 / inspect v5 / shell v2 + ImageContent"]
     Adapter -.->|结构化投影| Struct["structuredContent (无损 Result JSON) + ImageContent"]
 ```
@@ -33,6 +33,7 @@ flowchart LR
 - 入参在进入客户端前由 `internal/protocol` 严格解码器校验：未知成员、重复键、大小写变体、尾随第二个 JSON 值、类型混用与未声明 `null` 均直接返回 `IsError=true` 与 `invalid_request`，不产生设备调用。
 - 对已进入工具处理器并返回 `invalid_request` 的参数拒绝，`text` / `both` 在错误行显示中文修正提示，并在 `error.details` 显示主因与可确定的字段路径；`structured` / `both` 的结果 JSON 保留同一错误。MCP 本地预校验失败先于分配 P；已通过预校验的工作工具如在上游 HTTP 体积门禁被拒，返回结果可带本地 P，服务端尚未登记该次工作。[参数诊断字段和枚举](interface.md#工具参数诊断)
 - **请求引用统一为 `reference`**：`act` 与 `app` 五个变更 kind 需当前 ready `O`；`inspect` 需保留中历史 `O`；`app.list` 支持 ready `O` 或活动原会话 `P`（`act` 与 `inspect` 的 Schema 要求以 `O` 开头）。`end` 另有可选布尔 `allow_borrowed`（默认 `false`）：活跃虚拟会话仍有未交还借入任务时默认返回 `409 end_refused_borrowed`，`details` 携带 `task_ids` 与 `retry_parameter="allow_borrowed"`。
+- **显式 `end` 的收尾等待**：仅当首次调用成功且 `outcome=executed`、`cleanup.state=pending` 时，MCP 用本次 `end` 的 `operation_id` 查询 `status(P)`。首次回执后最多等待 5 秒，含查询耗时。查询前从 100 毫秒开始逐次加倍等待，单次间隔上限 1 秒。仅更新原回执的 `cleanup` 和 `recovery`，收尾不再是 `pending` 即返回。查询失败、响应不匹配或预算耗尽时交付最后可信结果，仍为 `pending` 时可继续查询该 P。调用取消按取消规则处理。直接 HTTP `/api/end` 和取消时自动补发的 `end` 均不做上述轮询。
 - **只读注解**。`app.find` 缓存未命中、`app.list`、`snap` 与 `watch` 可在引擎工作位前按 FIFO 等待（共 6 项，各 45 秒）。MCP 不聚合结果。仅 `status`、`inspect`、`diagnose`、`snap` 与 `watch` 发布 `annotations.readOnlyHint=true`。前三者无本次 `P`，`snap` 与 `watch` 仍预分配 `P` 并占工作位。
 - **发现内容**。英文 Server Instructions 从当前证据、用户授权与窗口保护出发，说明会话与模式、O/P/ref 权利、紧凑树与 `tree v8 delta` 读法、证据选择、动作核验与恢复、用户协作与结束边界，并给出整屏 JPEG 可能按最长边缩小、JPEG 坐标须换算回 `O.screen` 且勿重复旋转的原则。调用方可直接复用充分的证据，无需固定调用顺序；Instructions 不含 `snap` JSON 示例与局部 `crop` 完整换算公式，局部 `crop` 精确换算公式由 `result v4` 尾段 `note crop_map` 在规范局部图交付时按需给出（见 [3.1](#31-result-v4-外壳投影顺序与省略清单)）。各工具的 Description 说明该工具的核心用法、正例与相邻工具分流。输入 Schema 给出字段、互斥与依赖，字段旁的提示保留宿主转换时可能丢失的限制；低频异常处置由运行时 `error.message` 与 `result v4` `note` 行承接。宿主可另外加载含首屏恢复表与高危跨工具反例的单文件 [英文 Skill](../skills/mobile-use/SKILL.md)。[目录测试](../internal/mcp/schema_test.go) 报告 SDK 序列化的工具数组与说明正文的 UTF-8 字节数，合计不含 RPC 外壳或 Skill。Schema、Server Instructions 与各工具 Description 按正文与结构校验，其字节统计只作诊断、不设篇幅上限；`SKILL.md` 按正文、恢复表、反例与可解码示例校验，并设 UTF-8 LF 体积 `≤ 6,000` 字节的回归上限（由 [skill_test.go](../internal/mcp/skill_test.go) 断言）。
 - **指引维护**。每条规则按调用方的决策确定主要说明位置、遗漏风险、宿主可能裁剪的部分及一个反例。长例只保留一处。涉及授权、不可逆后果、投影丢失和不同入口默认值的提示，可在调用点重复。
@@ -185,7 +186,7 @@ end result
 8. `app` 行与 `app_items v1`、`app_tasks v1` 块；
 9. `shell v2` 块；
 10. `wait` 行；
-11. `diagnosis` 行、`diagnosis.issues`/可选 `diagnosis.schedule`/`diagnosis.error_counts`/`diagnosis.timing_ms` 行与 `timeline v1` 块；
+11. `diagnosis` 行、`diagnosis.issues`/可选 `diagnosis.historical_issues`/可选 `diagnosis.schedule`/可选 `diagnosis.error_counts`/可选 `diagnosis.timing_ms` 行与可选 `timeline v1` 块；
 12. `cleanup` 行与错误子行；
 13. `error` 行；
 14. `recovery` 行；
@@ -302,7 +303,7 @@ end result
   - 单行头：`app <kind> [pkg=…] [task=…] [user=…] [src_task=…] [target_tasks=…] [src_display=…] [display=…] [remaining_tasks=…] [ownership=…] [reused=…] [state_preserved=…] [fg_restore=…] [complete=…] [target_pids=…] [killed_pids=…] [remaining_pids=…] [restarted=…] [package_state=…] [total=…] [truncated=…] [fg=…] [at=…]`
   - `app_items v1 kind=find|list count=<n> ... end app_items`
   - `app_tasks v1 count=<n> ... end app_tasks`
-- **`diagnosis` 行**：`diagnosis summary="…" coverage=… truncated=… [op=…] [outcome=…]` 接 `diagnosis.issues=` / 可选 `diagnosis.schedule=` / `diagnosis.error_counts=` / `diagnosis.timing_ms=` 及可选 `timeline v1`。
+- **`diagnosis` 行**：`diagnosis summary="…" coverage=… truncated=… [op=…] [outcome=…]` 接 `diagnosis.issues=` / 可选 `diagnosis.historical_issues=` / 可选 `diagnosis.schedule=` / 可选 `diagnosis.error_counts=` / 可选 `diagnosis.timing_ms=` 及可选 `timeline v1`。无参历史组为紧凑 JSON 数组，空时省略。调度和时间线各取最近至多 8 项，正常滚动不触发截断，详见[诊断契约](interface.md#post-apidiagnose)。
 
 #### 等待终帧与重放
 

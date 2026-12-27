@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/malyjacob/mobile-use-vnext/internal/device"
@@ -141,6 +142,9 @@ func TestActTextSubmitRefNoInteractiveAncestorAttachesTargetCenter(t *testing.T)
 	request := submitTextActRequest(start.Observation.ID, input.Ref, "hello", &trueValue, submit.Ref)
 	result := h.actWith(t, "Ptexttargetcenter", request)
 	details := requireStaticRejection(t, result, "unsupported_node_action", "no_interactive_ancestor")
+	if strings.Contains(result.Error.Message, "assume_action") {
+		t.Fatalf("text submit cannot use assume_action: %q", result.Error.Message)
+	}
 	requireDetailString(t, details, "scope", "target")
 	requireDetailString(t, details, "scope_ref", submit.Ref)
 	requireDetailIntSlice(t, details, "target_center", 590, 2250)

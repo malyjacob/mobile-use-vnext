@@ -234,7 +234,7 @@ func baselineSelectionCurrentBaseline(t *testing.T, h *harness) *baselineState {
 	}
 }
 
-// B retains the contexts, so A adds them while B updates a long label.
+// A adds the four promoted text leaves while B updates a passive label.
 func TestBaselineSelectionUsesTextOrderWhenJSONOrderIsOpposite(t *testing.T) {
 	h := newHarness(t)
 	const count = 12
@@ -242,7 +242,8 @@ func TestBaselineSelectionUsesTextOrderWhenJSONOrderIsOpposite(t *testing.T) {
 	targetNodes := baselineSelectionNodes(count)
 	// Keep the long label passive to avoid actionable label truncation.
 	targetNodes[2].clickable = false
-	targetNodes[2].label = strings.Repeat("x", 740)
+	// Keep B between A's text and JSON costs after unary context folding.
+	targetNodes[2].label = strings.Repeat("x", 320)
 	targetContexts := []baselineSelectionContext{
 		{
 			id: "baseline-context-00", childID: "baseline-context-child-00",

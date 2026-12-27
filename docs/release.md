@@ -31,15 +31,16 @@
 
 | 字段 | 当前值 | 说明 |
 | --- | --- | --- |
-| `release_version` | `0.103.0` | 产物发行标识 |
-| `contract_version` | `75` | 普通 `/api/*` 与 `/v1/control/sync` 共同契约（须精确匹配；独立 STOP 不校验此值） |
-| `android_version_code` | `109` | Android APK 整数递增版本号 |
-| `source_commit` | `3d5e96d` | 版本冻结基线（发布清单 `source_commit` 记录实际构建时的完整 HEAD） |
+| `release_version` | `0.104.0` | 产物发行标识 |
+| `contract_version` | `76` | 普通 `/api/*` 与 `/v1/control/sync` 共同契约（须精确匹配；独立 STOP 不校验此值） |
+| `android_version_code` | `110` | Android APK 整数递增版本号 |
+| `source_commit` | `d33b20b` | 版本冻结基线（发布清单 `source_commit` 记录实际构建时的完整 HEAD） |
 
 - 使用 `./scripts/generate-version.ps1` 自动生成并同步 Go、Java、XML 常量与 `AndroidManifest.xml`；用 `-Check` 参数校验一致性（生成文件随源码提交）。
 - 当新增或变更 `/api/*` 请求/响应字段、严格 JSON 接入规则或控制同步契约时，**必须递增 `contract_version`**，并同步递增 `release_version` 与 `android_version_code`。
-- `GOEXPERIMENT=jsonv2` 下运行 `go run ./scripts/toolcatalog`，14 个工具的目录指纹（SHA-256）为 `2b9e2c551bc8c8e795f9bc778a964fab2d8f11e4e6d2d4a2d3ce5f5da29b9b22`。目录指纹随工具描述或 Schema 变化，独立于共同契约号。Server Instructions 与只读注解须单独核对。
-- 共同契约 `75` 的 [act](interface.md#6-post-apiact) 使用根字段 `kind` 选择动作。引用点击和长按支持 `assume_action`，依赖假定派发时附 `action_assumed` 警告。契约 73 的 `operation` 对象和顶层 `type` 均不接受。普通 API 的契约头不匹配返回 `409 contract_mismatch`。服务、App、HTTP 与 Go 客户端和探针使用同一契约。使用者重连 MCP 宿主并刷新工具列表、Server Instructions 和本地 Skill 副本。
+- `GOEXPERIMENT=jsonv2` 下运行 `go run ./scripts/toolcatalog`，14 个工具的目录指纹（SHA-256）为 `c188d9ab79cf7c2a58006f2f7402e109ae7dc103bbf72b943767dc325e886ce4`。目录指纹随工具描述或 Schema 变化，独立于共同契约号。Server Instructions 与只读注解须单独核对。
+- 无参诊断的历史收尾提示由 `diagnosis.historical_issues` 单列，调度和时间线正常滚动不触发截断。旧探针与严格客户端需同步升级。
+- 共同契约 `76` 的 [act](interface.md#6-post-apiact) 使用根字段 `kind` 选择动作。引用点击和长按支持 `assume_action`，依赖假定派发时附 `action_assumed` 警告。契约 73 的 `operation` 对象和顶层 `type` 均不接受。普通 API 的契约头不匹配返回 `409 contract_mismatch`。服务、App、HTTP 与 Go 客户端和探针使用同一契约。使用者重连 MCP 宿主并刷新工具列表、Server Instructions 和本地 Skill 副本。
 - 契约号 72 的沿革：为 14 个公开工具接入时返回的 `invalid_request` 提供 [受控原因、字段路径和修正提示](interface.md#工具参数诊断)。`notify` 接受必填 `title` 与 `message`（移除旧键 `text`）并返回 `notification.state="queued"`，控制同步 `messages[]` 为 `{id, seq, title, message, created_at}`（允许 `title` 为空串以承接版本 1 迁移记录），同时保留 `text_readback_mismatch` 的 `suspected_decorated_prefix` 原因与[安装预留](control-protocol.md#安装预留)。
 - MCP 文本格式版本 `result v4`、`tree v8`、`inspect v5`、`shell v2` 为各自独立的协议标识。[公开差分](interface.md#tree-与-delta)使用 `updates` 与 `children`。切换协议后清除旧基线并重新取得 full。
 

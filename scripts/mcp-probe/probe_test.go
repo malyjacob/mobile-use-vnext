@@ -896,10 +896,16 @@ func (f *fakeAdapter) handle(ctx context.Context, name string, request *sdk.Call
 			},
 		}, ""), nil
 	case "diagnose":
+		if _, ok := arguments["reference"]; !ok {
+			return f.result(map[string]any{"diagnosis": map[string]any{
+				"summary": "own", "issues": []any{}, "historical_issues": []any{map[string]any{"phase": "cleanup", "code": "retired_cleanup_dropped"}},
+				"coverage": "own_records", "truncated": false,
+			}}, ""), nil
+		}
 		return f.result(map[string]any{
 			"diagnosis": map[string]any{
-				"summary": "probe diagnosis",
-				"issues":  []any{},
+				"summary": "probe diagnosis", "operation_id": arguments["reference"],
+				"issues": []any{},
 				"error_counts": map[string]any{
 					"no_safe_point": 2, "uncertain": 1,
 				},
@@ -1710,6 +1716,10 @@ func writeFakeDiagnosis(builder *strings.Builder, diagnosis map[string]any) {
 		encoded, _ := json.Marshal(issues)
 		builder.WriteString("diagnosis.issues=" + string(encoded) + "\n")
 	}
+	if history, present := diagnosis["historical_issues"]; present {
+		encoded, _ := json.Marshal(history)
+		builder.WriteString("diagnosis.historical_issues=" + string(encoded) + "\n")
+	}
 	if counts, present := diagnosis["error_counts"]; present {
 		encoded, _ := json.Marshal(counts)
 		builder.WriteString("diagnosis.error_counts=" + string(encoded) + "\n")
@@ -2247,7 +2257,8 @@ func (f *fakeRecoveryService) serve(writer http.ResponseWriter, request *http.Re
 	case "/api/shell":
 		f.writeShell(writer, operationID, body)
 	case "/api/diagnose":
-		f.writeDiagnosis(writer)
+		req, _ := protocol.DecodeDiagnose(body)
+		f.writeDiagnosis(writer, req.Reference)
 	default:
 		writer.WriteHeader(http.StatusNotFound)
 	}
@@ -2656,11 +2667,15 @@ func (f *fakeRecoveryService) writeShell(writer http.ResponseWriter, operationID
 	f.writeResult(writer, result)
 }
 
-func (f *fakeRecoveryService) writeDiagnosis(writer http.ResponseWriter) {
+func (f *fakeRecoveryService) writeDiagnosis(writer http.ResponseWriter, ref string) {
+	if ref == "" {
+		f.writeResult(writer, &protocol.Result{Diagnosis: &protocol.DiagnosisView{Summary: "own", Coverage: "own_records", Issues: []protocol.DiagnosisIssue{}, HistoricalIssues: []protocol.DiagnosisIssue{{Phase: "cleanup", Code: "retired_cleanup_dropped"}}}})
+		return
+	}
 	f.writeResult(writer, &protocol.Result{
 		Diagnosis: &protocol.DiagnosisView{
-			Summary: "probe diagnosis",
-			Issues:  []protocol.DiagnosisIssue{},
+			Summary: "probe diagnosis", Operation: ref,
+			Issues: []protocol.DiagnosisIssue{},
 			Timeline: []protocol.DiagnosisEvent{{
 				At: time.Now().UTC().Format(time.RFC3339Nano), Phase: "session", Code: sessionActive,
 			}},

@@ -119,7 +119,7 @@ var rmfCompositeInventory = map[string]string{
 	"NotificationView":  "State Error",
 	"Recovery":          "Entry Reference InputState Cause",
 	"Cleanup":           "State Execution Tasks Recents Display Error",
-	"DiagnosisView":     "Summary Issues Schedule ErrorCounts TimingMS Timeline Coverage Truncated Operation Outcome",
+	"DiagnosisView":     "Summary Issues HistoricalIssues Schedule ErrorCounts TimingMS Timeline Coverage Truncated Operation Outcome",
 	"DiagnosisSchedule": "OperationID Tool CacheHit QueueDepth WaitMS ExitReason EnqueueSeq AcquireSeq ReleaseSeq ExitSeq",
 	"AppView":           "Kind Items TaskItems HasItems Total HasTotal Truncated CapturedAt DisplayID Foreground Package TaskID Ownership Reused StatePreserved HasStatePreserved SourceDisplayID ForegroundRestore Tasks HasTasks Complete AndroidUserID SourceTaskID TargetTaskIDs HasTargetTaskIDs RemainingTaskIDs HasRemainingTaskIDs TargetPIDs KilledPIDs RemainingPIDs HasTargetPIDs HasKilledPIDs HasRemainingPIDs Restarted HasRestarted PackageState",
 	"TextInputView":     "Write Submit",
@@ -1695,6 +1695,7 @@ func rmfResultFixtures() []rmfFixture {
 	}
 
 	return []rmfFixture{
+		{name: "diagnosis_history", result: protocol.Result{Diagnosis: &protocol.DiagnosisView{Summary: "own", Coverage: "own_records", Issues: []protocol.DiagnosisIssue{}, HistoricalIssues: []protocol.DiagnosisIssue{{Phase: "cleanup", Code: "retired_cleanup_dropped"}}}}},
 		{name: "act_warnings", result: protocol.Result{OperationID: "Pwarning", Outcome: "executed", Warnings: []protocol.WarningView{
 			{Code: "ambiguous_point", Refs: []string{"n1", "n2"}},
 			{Code: "text_focus_conflict", Stage: "focus", Reason: "multiple_focused_editors", Refs: []string{"n3"}},
@@ -1832,10 +1833,11 @@ func rmfDeterministicResult(iteration int) *protocol.Result {
 			}},
 		},
 		Diagnosis: &protocol.DiagnosisView{
-			Issues:      []protocol.DiagnosisIssue{},
-			ErrorCounts: counts,
-			TimingMS:    timing,
-			Coverage:    "request",
+			Issues:           []protocol.DiagnosisIssue{},
+			HistoricalIssues: []protocol.DiagnosisIssue{{Phase: "cleanup", Code: "retired_cleanup_dropped"}},
+			ErrorCounts:      counts,
+			TimingMS:         timing,
+			Coverage:         "own_records",
 		},
 	}
 }

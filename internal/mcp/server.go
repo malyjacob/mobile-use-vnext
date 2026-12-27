@@ -283,6 +283,9 @@ func (a *adapter) invoke(ctx context.Context, call *preparedCall, operationID st
 
 	select {
 	case outcome := <-done:
+		if tool == "end" && outcome.err == nil && outcome.response != nil {
+			waitEndCleanup(ctx, operationID, outcome.response.Result, a.client.Status)
+		}
 		if ctx.Err() != nil {
 			return a.cancelledWithTrace(reqID, tool, call, operationID, done, outcome, true)
 		}

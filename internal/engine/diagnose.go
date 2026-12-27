@@ -25,7 +25,7 @@ type diagnosisEvent struct {
 
 // Diagnose reports bounded facts about one original record or about the
 // caller's own recent state. It performs no device I/O, takes no work position,
-// allocates no operation and renews no lease.
+// allocates no operation and only renews a lease for an explicit live reference.
 func (e *Engine) Diagnose(agent string, req *protocol.DiagnoseRequest) (*protocol.Result, *protocol.APIError) {
 	now := time.Now()
 	e.mu.Lock()
@@ -198,16 +198,24 @@ func (e *Engine) diagnoseOwnLocked(agent string, now time.Time) *protocol.Diagno
 		Timeline: make([]protocol.DiagnosisEvent, 0, maxDiagnosisEntries),
 	}
 	if e.droppedUnconfirmed > 0 {
-		view.Issues = append(view.Issues, protocol.DiagnosisIssue{Phase: "cleanup", Code: "retired_cleanup_dropped"})
+		view.HistoricalIssues = append(view.HistoricalIssues, protocol.DiagnosisIssue{Phase: "cleanup", Code: "retired_cleanup_dropped"})
 	}
-	cleanup := e.cleanupForSessionLocked(e.latestSessionForAgentLocked(agent))
+	latest := e.latestSessionForAgentLocked(agent)
+	cleanup := e.cleanupForSessionLocked(latest)
 	e.addCleanupTimingLocked(view.TimingMS, cleanup, now)
 	if state, reason := e.availabilityLocked(now); state != AvailabilityReady && reason != "" {
 		view.Issues = append(view.Issues, protocol.DiagnosisIssue{
 			Phase: "availability", Code: reason,
 		})
 	}
-	e.appendCleanupIssueLocked(&view.Issues, cleanup)
+	if latest != nil && latest.State == SessionEnded {
+		e.appendCleanupIssueLocked(&view.HistoricalIssues, cleanup)
+		if len(view.HistoricalIssues) == 2 && view.HistoricalIssues[0] == view.HistoricalIssues[1] {
+			view.HistoricalIssues = view.HistoricalIssues[:1]
+		}
+	} else {
+		e.appendCleanupIssueLocked(&view.Issues, cleanup)
+	}
 
 	var activeSession *sessionState
 	if e.session != nil && e.session.Agent == agent && e.session.State != SessionEnded {
@@ -247,6 +255,9 @@ func (e *Engine) diagnoseOwnLocked(agent string, now time.Time) *protocol.Diagno
 	})
 	// Newest distinct failures fill the slots left by availability and cleanup.
 	seenOpIssue := make(map[protocol.DiagnosisIssue]bool, maxDiagnosisEntries)
+	for _, issue := range view.Issues {
+		seenOpIssue[issue] = true
+	}
 	uniqueOverflow := false
 	for i := len(failed) - 1; i >= 0; i-- {
 		op := failed[i]
@@ -282,16 +293,24 @@ func (e *Engine) diagnoseOwnLocked(agent string, now time.Time) *protocol.Diagno
 	if len(counts) > 0 {
 		view.ErrorCounts = counts
 	}
-	var dropped bool
-	view.Timeline, dropped = e.diagnosisEventsLocked(events, maxDiagnosisEntries)
-	view.Truncated = uniqueOverflow || dropped || recent.dropped
+	view.Timeline, _ = e.diagnosisEventsLocked(events, maxDiagnosisEntries)
+	view.Truncated = uniqueOverflow
 	switch {
 	case len(view.Issues) > 0:
-		view.Summary = "记录到近期问题"
+		view.Summary = "当前会话记录到问题"
+		if activeSession == nil {
+			view.Summary = "当前无活动会话，近期记录到问题"
+		}
 	case len(running) > 0:
-		view.Summary = "有操作仍在进行"
+		view.Summary = "当前会话有操作仍在进行"
+		if activeSession == nil {
+			view.Summary = "当前无活动会话，仍有操作在进行"
+		}
 	default:
-		view.Summary = "未记录到近期问题"
+		view.Summary = "当前会话未记录到问题"
+		if activeSession == nil {
+			view.Summary = "当前无活动会话，近期未记录到问题"
+		}
 	}
 	return view
 }
@@ -395,6 +414,10 @@ func trimDiagnosisBudget(view *protocol.DiagnosisView, limit int) {
 			view.Schedule = view.Schedule[:len(view.Schedule)-1]
 		case len(view.Timeline) > 0:
 			view.Timeline = view.Timeline[1:]
+		case len(view.HistoricalIssues) > 0:
+			view.HistoricalIssues = view.HistoricalIssues[:len(view.HistoricalIssues)-1]
+		case view.Coverage == "own_records" && len(view.Issues) > 0:
+			view.Issues = view.Issues[:len(view.Issues)-1]
 		case len(view.Issues) > 0:
 			view.Issues = view.Issues[1:]
 		case len(view.ErrorCounts) > 0:

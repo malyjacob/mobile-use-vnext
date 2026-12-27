@@ -106,7 +106,7 @@ func TestDiagnoseOwnDeduplicatesRepeatedIssues(t *testing.T) {
 	if len(view.Issues) != 1 || !hasDiagnosisIssue(view, "admission", protocol.CodeDeviceBusy) {
 		t.Fatalf("issues = %+v, want one admission/device_busy issue", view.Issues)
 	}
-	if len(view.Timeline) != maxDiagnosisEntries || !view.Truncated {
+	if len(view.Timeline) != maxDiagnosisEntries || view.Truncated {
 		t.Fatalf("timeline should keep only the latest %d events: %+v", maxDiagnosisEntries, view)
 	}
 	if first := view.Timeline[0].At; first != formatTimeUTC(time.Unix(3, 0)) {
@@ -119,7 +119,7 @@ func TestDiagnoseOwnDeduplicatesRepeatedIssues(t *testing.T) {
 
 func TestDiagnoseOwnUniqueIssueOverflow(t *testing.T) {
 	// An unavailable engine contributes one global issue, leaving seven slots.
-	e := &Engine{operations: make(map[string]*operationState)}
+	e := &Engine{droppedUnconfirmed: 1, operations: make(map[string]*operationState)}
 	codes := []string{
 		protocol.CodeOperationUnknown, protocol.CodeDeviceBusy, protocol.CodeDeviceBusy,
 		protocol.CodeSessionExists, protocol.CodeSessionExpired, protocol.CodeTargetChanged,
@@ -143,7 +143,7 @@ func TestDiagnoseOwnUniqueIssueOverflow(t *testing.T) {
 	check := func(t *testing.T, truncated bool) {
 		t.Helper()
 		view := diagnosisForTest(t, e, "")
-		if !slices.Equal(view.Issues, wantIssues) || len(view.Timeline) != len(codes) {
+		if len(view.HistoricalIssues) != 1 || !slices.Equal(view.Issues, wantIssues) || len(view.Timeline) != len(codes) {
 			t.Fatalf("diagnosis = %+v, want issues %v and %d timeline entries", view, wantIssues, len(codes))
 		}
 		if view.Truncated != truncated {
@@ -181,7 +181,8 @@ func TestDiagnoseOwnErrorCountFallback(t *testing.T) {
 func TestDiagnoseBudgetTrimsCountsLast(t *testing.T) {
 	view := &protocol.DiagnosisView{
 		Summary: "记录到近期问题", Coverage: "own_records",
-		ErrorCounts: map[string]int{protocol.CodeDeviceBusy: 10},
+		ErrorCounts:      map[string]int{protocol.CodeDeviceBusy: 10},
+		HistoricalIssues: []protocol.DiagnosisIssue{{Phase: "cleanup", Code: "retired_cleanup_dropped"}},
 		Issues: []protocol.DiagnosisIssue{
 			{Phase: "availability", Code: protocol.CodeDeviceUnavailable},
 			{Phase: "admission", Code: protocol.CodeDeviceBusy},
@@ -191,6 +192,14 @@ func TestDiagnoseBudgetTrimsCountsLast(t *testing.T) {
 			{At: "2026-11-28T00:00:01Z", Phase: "observe", Code: protocol.CodeDeviceBusy},
 		},
 	}
+	full, err := protocol.JSON(view)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trimDiagnosisBudget(view, len(full))
+	if view.Truncated {
+		t.Fatal("exact fit reported a cut")
+	}
 	want := *view
 	want.Truncated = true
 	steps := []struct {
@@ -199,8 +208,9 @@ func TestDiagnoseBudgetTrimsCountsLast(t *testing.T) {
 	}{
 		{"first event", func() { want.Timeline = want.Timeline[1:] }},
 		{"second event", func() { want.Timeline = want.Timeline[1:] }},
-		{"first issue", func() { want.Issues = want.Issues[1:] }},
-		{"second issue", func() { want.Issues = want.Issues[1:] }},
+		{"historical issue", func() { want.HistoricalIssues = nil }},
+		{"last issue", func() { want.Issues = want.Issues[:1] }},
+		{"first issue", func() { want.Issues = nil }},
 		{"counts", func() { want.ErrorCounts = nil }},
 	}
 	for _, step := range steps {
@@ -219,4 +229,37 @@ func TestDiagnoseBudgetTrimsCountsLast(t *testing.T) {
 			t.Fatalf("after dropping %s\ngot  %s\nwant %s", step.name, got, encoded)
 		}
 	}
+}
+
+func TestDiagnoseHistoryScope(t *testing.T) {
+	h := newHarness(t)
+	e := h.engine
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	now := time.Now()
+	e.droppedUnconfirmed = 2
+	e.session = &sessionState{Origin: "P1", Agent: "agent", State: SessionActive, StartedAt: now}
+	e.operations["Pother"] = &operationState{Agent: "other", State: OperationFinished, Error: &protocol.Error{Code: "foreign"}}
+	check := func(summary string, issues, history int) {
+		t.Helper()
+		d := e.diagnoseOwnLocked("agent", now)
+		if d.Summary != summary || len(d.Issues) != issues || len(d.HistoricalIssues) != history || d.HistoricalIssues[0].Code != "retired_cleanup_dropped" || d.Truncated || len(d.ErrorCounts) != 0 {
+			t.Fatalf("unexpected diagnosis %+v", d)
+		}
+	}
+	check("当前会话未记录到问题", 0, 1)
+	e.operations["P2"] = &operationState{ID: "P2", Agent: "agent", State: OperationRunning, Kind: "observe", CreatedAt: now}
+	check("当前会话有操作仍在进行", 0, 1)
+	e.cleanup = &cleanupState{State: protocol.CleanupUnconfirmed}
+	check("当前会话记录到问题", 1, 1)
+	e.session.State = SessionEnded
+	check("当前无活动会话，仍有操作在进行", 0, 2)
+	delete(e.operations, "P2")
+	check("当前无活动会话，近期未记录到问题", 0, 2)
+	e.cleanup.State = protocol.CleanupPending
+	check("当前无活动会话，近期未记录到问题", 0, 1)
+	e.cleanup.Error = &protocol.Error{Code: "execution_unconfirmed"}
+	check("当前无活动会话，近期未记录到问题", 0, 2)
+	e.deviceReady = false
+	check("当前无活动会话，近期记录到问题", 1, 2)
 }

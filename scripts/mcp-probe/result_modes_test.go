@@ -2626,3 +2626,19 @@ func TestResultV4NoteOracleSuppressesImageError(t *testing.T) {
 		t.Fatalf("forged bare crop_map failure = %v, want text_result_note_mismatch", failure)
 	}
 }
+
+func TestDecodeResultTextDiagnosisHistory(t *testing.T) {
+	line := `diagnosis.historical_issues=[{"phase":"cleanup","code":"retired_cleanup_dropped"}]`
+	text := "result v4 ok\ndiagnosis summary=\"own\" coverage=own_records truncated=false\ndiagnosis.issues=[]\n" + line + "\nend result\n"
+	decoded, failure := decodeResultText(text)
+	if failure != nil {
+		t.Fatal(failure.reason)
+	}
+	history := decoded.object["diagnosis"].(map[string]any)["historical_issues"].([]any)
+	if len(history) != 1 || history[0].(map[string]any)["code"] != "retired_cleanup_dropped" {
+		t.Fatal("lost history")
+	}
+	if _, failure := decodeResultText(strings.Replace(text, line, line+"\n"+line, 1)); failure == nil {
+		t.Fatal("accepted duplicate history")
+	}
+}

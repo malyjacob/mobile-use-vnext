@@ -837,7 +837,7 @@ func TestDiagnoseOwnCleanState(t *testing.T) {
 		t.Fatalf("diagnose must not fabricate an operation or error: %+v", result)
 	}
 	view := result.Diagnosis
-	if view == nil || view.Coverage != "own_records" || view.Summary != "未记录到近期问题" {
+	if view == nil || view.Coverage != "own_records" || view.Summary != "当前无活动会话，近期未记录到问题" {
 		t.Fatalf("clean diagnosis: %+v", view)
 	}
 	if len(view.Issues) != 0 || view.ErrorCounts != nil || len(view.Timeline) != 0 || view.Truncated {
@@ -865,7 +865,7 @@ func TestDiagnoseReportsOwnRecentFailure(t *testing.T) {
 		t.Fatalf("diagnose rejected: %v", apiErr)
 	}
 	view := result.Diagnosis
-	if view.Coverage != "own_records" || view.Summary != "记录到近期问题" {
+	if view.Coverage != "own_records" || view.Summary != "当前会话记录到问题" {
 		t.Fatalf("own diagnosis: %+v", view)
 	}
 	if !hasDiagnosisIssue(view, "admission", protocol.CodeOperationUnknown) {

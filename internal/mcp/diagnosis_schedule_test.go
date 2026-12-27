@@ -11,3 +11,9 @@ func TestResultV4DiagnosisSchedule(t *testing.T) {
 	}
 	assertResultTextParity(t, []byte(`{"operation_id":"P1","operation_state":"running","phase":"queued"}`), false)
 }
+
+func TestDiagnosisHistoricalIssues(t *testing.T) {
+	const items = `[{"phase":"cleanup","code":"retired_cleanup_dropped"}]`
+	text := assertResultTextParity(t, []byte(`{"diagnosis":{"summary":"s","coverage":"own_records","issues":[],"historical_issues":`+items+`,"truncated":false}}`), false)
+	requireTestContains(t, text, "diagnosis.issues=[]\ndiagnosis.historical_issues="+items+"\n")
+}

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/malyjacob/mobile-use-vnext/internal/device"
@@ -26,7 +27,13 @@ func TestActAssumeAction(t *testing.T) {
 				}
 				return q
 			}
-			requireStaticRejection(t, h.actWith(t, "Pplain", request("")), "unsupported_node_action", "no_interactive_ancestor")
+			plain := h.actWith(t, "Pplain", request(""))
+			requireStaticRejection(t, plain, "unsupported_node_action", "no_interactive_ancestor")
+			for _, hint := range []string{"仅在", "原 ref", "assume_action=true"} {
+				if !strings.Contains(plain.Error.Message, hint) {
+					t.Fatalf("missing %q in %q", hint, plain.Error.Message)
+				}
+			}
 			q := request(`,"assume_action":true`)
 			r := h.actWith(t, "Passume", q)
 			if r.Outcome != OutcomeExecuted {

@@ -1336,12 +1336,29 @@ func (p *probe) contentProjectionCheck(ctx context.Context, startID, observation
 	p.reporter.pass("shell_projection",
 		field("mode", p.mode()), "termination=exited", "exit_code=0", "output=present")
 
+	own, failure := p.call(ctx, "diagnose", map[string]any{})
+	if failure != nil {
+		p.reporter.fail("diagnosis_own", failure.reason, failure.fields...)
+		return false
+	}
+	view := own.view.Diagnosis
+	if own.result.IsError || view == nil || view.Coverage != "own_records" || view.Issues == nil || len(view.HistoricalIssues) > 2 {
+		p.reporter.fail("diagnosis_own", "invalid_own_records")
+		return false
+	}
+	for i, item := range view.HistoricalIssues {
+		if item.Phase != "cleanup" || item.Code == "" || i > 0 && item == view.HistoricalIssues[0] {
+			p.reporter.fail("diagnosis_own", "invalid_historical_issue")
+			return false
+		}
+	}
+	p.reporter.pass("diagnosis_own", field("mode", p.mode()), field("coverage", view.Coverage))
 	diagnosis, failure := p.call(ctx, "diagnose", map[string]any{"reference": startID})
 	if failure != nil {
 		p.reporter.fail("timeline_projection", failure.reason, failure.fields...)
 		return false
 	}
-	if diagnosis.result.IsError || diagnosis.view.Diagnosis == nil {
+	if diagnosis.result.IsError || diagnosis.view.Diagnosis == nil || diagnosis.view.Diagnosis.Operation != startID || diagnosis.view.Diagnosis.Coverage != "original_record" || len(diagnosis.view.Diagnosis.HistoricalIssues) != 0 {
 		p.reporter.fail("timeline_projection", "diagnosis_result_missing", field("code", codeOf(diagnosis.view)))
 		return false
 	}

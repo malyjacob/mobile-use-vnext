@@ -145,9 +145,18 @@ type diagnosisEvent struct {
 	Code  string `json:"code"`
 }
 
+type diagnosisIssue struct {
+	Phase string `json:"phase"`
+	Code  string `json:"code"`
+}
+
 type diagnosisView struct {
-	Timeline    []diagnosisEvent `json:"timeline"`
-	ErrorCounts map[string]int   `json:"error_counts"`
+	Operation        string           `json:"operation_id"`
+	Coverage         string           `json:"coverage"`
+	Issues           []diagnosisIssue `json:"issues"`
+	HistoricalIssues []diagnosisIssue `json:"historical_issues"`
+	Timeline         []diagnosisEvent `json:"timeline"`
+	ErrorCounts      map[string]int   `json:"error_counts"`
 }
 
 // treeView keeps only the tree format and delta base.

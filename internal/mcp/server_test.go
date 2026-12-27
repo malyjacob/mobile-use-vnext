@@ -1119,6 +1119,9 @@ func TestCancellationWorkToolDirect(t *testing.T) {
 		t.Fatal("cancelled act did not return")
 	}
 	endRequests := fake.waitFor(t, "end", 1, mcpTestTimeout)
+	if fake.requestCount("status") != 0 {
+		t.Fatal("automatic cancellation end polled cleanup")
+	}
 	if len(fake.requestsFor("act")) != 1 {
 		t.Fatal("cancelled act was dispatched more than once")
 	}

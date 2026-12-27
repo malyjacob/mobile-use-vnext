@@ -93,7 +93,7 @@ func compactWithOrigins(t *protocol.Tree, origins labelOrigins, d map[string][]i
 	screen.origins = origins
 	screen.decorations = d
 	root := projectCompactNodes(t.Root, screen, nil)[0]
-	omitNamedResources(root, d)
+	finalizeCompact(root, d)
 	return &protocol.ReadTree{
 		Format: "full", Scope: protocol.Scope, View: protocol.ViewCompact,
 		Root: root,
@@ -378,9 +378,11 @@ func compactResourceTail(resource string) string {
 	return segments[len(segments)-1]
 }
 
-// omitNamedResources runs after every structural decision. A target may use
-// passive descendants to describe itself but never names its own parent.
-func omitNamedResources(n *protocol.ReadNode, d map[string][]int) bool {
+// Fold pure context wrappers only after text and card hoisting. Each child
+// contributes at most one node, so the postorder pass can reuse the slice.
+// A target may use passive descendants to describe itself but never names
+// its own parent.
+func finalizeCompact(n *protocol.ReadNode, d map[string][]int) bool {
 	if d[n.Ref] != nil {
 		return false
 	}
@@ -391,11 +393,22 @@ func omitNamedResources(n *protocol.ReadNode, d map[string][]int) bool {
 			break
 		}
 	}
+	kept := n.Children[:0]
 	for _, child := range n.Children {
-		if omitNamedResources(child, d) {
+		if finalizeCompact(child, d) {
 			named = true
 		}
+		if child.Context && child.Role == protocol.RoleGroup && child.Bounds.Kind == protocol.GeometryUnknown &&
+			child.Enabled == nil && child.Focused == nil && child.Selected == nil &&
+			child.Checked == nil && child.Protected == nil && compactNoReadableContent(child) &&
+			len(child.Children) <= 1 {
+			kept = append(kept, child.Children...)
+			continue
+		}
+		kept = append(kept, child)
 	}
+	clear(n.Children[len(kept):])
+	n.Children = kept
 	if named && n.Resource != nil && *n.Resource != "" {
 		n.Resource = nil
 	}

@@ -121,14 +121,15 @@ func TestDiagnoseScheduleLimit(t *testing.T) {
 		e.scheduleReleaseLocked(op)
 	}
 	e.mu.Unlock()
+	e.session = &sessionState{State: SessionActive, Origin: "Pnew", Agent: "agent", StartedAt: time.Now()}
 	d := diagnosisForTest(t, e, "")
-	if !d.Truncated || len(d.Schedule) != 8 || d.Schedule[0].OperationID != "P9" || d.Schedule[7].OperationID != "P2" || len(diagnosisForTest(t, e, "P0").Schedule) != 1 {
+	if d.Truncated || len(d.Schedule) != 8 || d.Schedule[0].OperationID != "P9" || d.Schedule[7].OperationID != "P2" || len(diagnosisForTest(t, e, "P0").Schedule) != 1 {
 		t.Fatalf("limit: %+v", d)
 	}
 	d.Timeline = []protocol.DiagnosisEvent{{At: "now", Phase: "snap"}}
 	raw, _ := protocol.JSON(d)
 	trimDiagnosisBudget(d, len(raw)-1)
-	if len(d.Schedule) != 7 || d.Schedule[6].OperationID != "P3" || len(d.Timeline) != 1 {
+	if !d.Truncated || len(d.Schedule) != 7 || d.Schedule[6].OperationID != "P3" || len(d.Timeline) != 1 {
 		t.Fatalf("budget: %+v", d)
 	}
 }

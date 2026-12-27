@@ -1161,16 +1161,17 @@ type InspectionContext struct {
 // DiagnosisView is the bounded diagnose report. It contains only controlled
 // phases, codes, times and coverage, never raw logs or user content.
 type DiagnosisView struct {
-	Summary     string
-	Issues      []DiagnosisIssue
-	Schedule    []DiagnosisSchedule
-	ErrorCounts map[string]int
-	TimingMS    map[string]int64
-	Timeline    []DiagnosisEvent
-	Coverage    string
-	Truncated   bool
-	Operation   string
-	Outcome     string
+	Summary          string
+	Issues           []DiagnosisIssue
+	HistoricalIssues []DiagnosisIssue
+	Schedule         []DiagnosisSchedule
+	ErrorCounts      map[string]int
+	TimingMS         map[string]int64
+	Timeline         []DiagnosisEvent
+	Coverage         string
+	Truncated        bool
+	Operation        string
+	Outcome          string
 }
 
 // DiagnosisIssue is one controlled phase/code pair.
@@ -1200,34 +1201,16 @@ func (d *DiagnosisView) MarshalJSONTo(enc *jsontext.Encoder) error {
 	if err := writeString(enc, d.Summary); err != nil {
 		return err
 	}
-	if err := writeName(enc, "issues"); err != nil {
+	if err := writeDiagnosisIssues(enc, "issues", d.Issues); err != nil {
 		return err
 	}
-	if err := enc.WriteToken(jsontext.BeginArray); err != nil {
-		return err
-	}
-	for _, issue := range d.Issues {
-		if err := enc.WriteToken(jsontext.BeginObject); err != nil {
+	if len(d.HistoricalIssues) > 0 {
+		if err := validateHistoricalIssues(d.HistoricalIssues, d.Coverage); err != nil {
 			return err
 		}
-		if err := writeName(enc, "phase"); err != nil {
+		if err := writeDiagnosisIssues(enc, "historical_issues", d.HistoricalIssues); err != nil {
 			return err
 		}
-		if err := writeString(enc, issue.Phase); err != nil {
-			return err
-		}
-		if err := writeName(enc, "code"); err != nil {
-			return err
-		}
-		if err := writeString(enc, issue.Code); err != nil {
-			return err
-		}
-		if err := enc.WriteToken(jsontext.EndObject); err != nil {
-			return err
-		}
-	}
-	if err := enc.WriteToken(jsontext.EndArray); err != nil {
-		return err
 	}
 	if len(d.Schedule) > 0 {
 		if err := writeName(enc, "schedule"); err != nil {
@@ -1353,6 +1336,39 @@ func (d *DiagnosisView) MarshalJSONTo(enc *jsontext.Encoder) error {
 		}
 	}
 	return enc.WriteToken(jsontext.EndObject)
+}
+
+func writeDiagnosisIssues(enc *jsontext.Encoder, name string, issues []DiagnosisIssue) error {
+	if err := writeName(enc, name); err != nil {
+		return err
+	}
+	if err := enc.WriteToken(jsontext.BeginArray); err != nil {
+		return err
+	}
+	for _, issue := range issues {
+		if err := enc.WriteToken(jsontext.BeginObject); err != nil {
+			return err
+		}
+		if err := writeName(enc, "phase"); err != nil {
+			return err
+		}
+		if err := writeString(enc, issue.Phase); err != nil {
+			return err
+		}
+		if err := writeName(enc, "code"); err != nil {
+			return err
+		}
+		if err := writeString(enc, issue.Code); err != nil {
+			return err
+		}
+		if err := enc.WriteToken(jsontext.EndObject); err != nil {
+			return err
+		}
+	}
+	if err := enc.WriteToken(jsontext.EndArray); err != nil {
+		return err
+	}
+	return nil
 }
 
 func writeInt64(enc *jsontext.Encoder, value int64) error {

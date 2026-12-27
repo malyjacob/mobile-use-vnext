@@ -33,3 +33,17 @@ func TestDecodeDiagnosisSchedule(t *testing.T) {
 		}
 	}
 }
+
+func TestDiagnosisHistoricalIssues(t *testing.T) {
+	roundTripDecode(t, &DiagnosisView{Summary: "own", Coverage: "own_records", Issues: []DiagnosisIssue{}, HistoricalIssues: []DiagnosisIssue{{Phase: "cleanup", Code: "retired_cleanup_dropped"}, {Phase: "cleanup", Code: "cleanup_unconfirmed"}}})
+	const item = `{"phase":"cleanup","code":"retired_cleanup_dropped"}`
+	const prefix = `{"summary":"own","issues":[],"truncated":false,"coverage":"own_records","historical_issues":`
+	for _, bad := range []string{"null", "[]", "[null]", "true", "[" + item + "," + item + "]", "[" + item + "," + item + "," + item + "]", `[{"phase":"cleanup"}]`, `[{"phase":"cleanup","code":""}]`, `[{"phase":"session","code":"x"}]`, `[{"phase":"cleanup","code":"x","extra":0}]`, `[{"Phase":"cleanup","code":"x"}]`, `[{"phase":"cleanup","code":"x","code":"y"}]`} {
+		if json.Unmarshal([]byte(prefix+bad+"}"), &DiagnosisView{}) == nil {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+	if json.Unmarshal([]byte(strings.Replace(prefix, "own_records", "original_record", 1)+"["+item+"]}"), &DiagnosisView{}) == nil {
+		t.Fatal("accepted history on an explicit query")
+	}
+}

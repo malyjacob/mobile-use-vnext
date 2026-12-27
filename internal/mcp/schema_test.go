@@ -463,7 +463,7 @@ var descriptionDecisions = map[string][]string{
 		"Not bound to virtual display by default", "Increase timeout_s beyond 60s",
 		"check termination, exit_code, and truncation"},
 	"diagnose": {"Inspect recurring failures or queue delays", "when status is not enough",
-		"up to 8 schedule items", "explicit O/P inspects one record",
+		"historical_issues", "latest 8 schedule and timeline entries are samples", "truncated flags issue overflow or budget cuts", "explicit O/P inspects one record",
 		"only active-session O/P renews lease", "Check coverage and truncated",
 		"missing records cannot rule out execution"},
 	"watch": {"Sample future frames once admitted", "renews lease, preserves O", "no tree",

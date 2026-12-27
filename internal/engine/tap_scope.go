@@ -2962,7 +2962,13 @@ func planBubbleOrColocated(obs *observationState, view *tapPublicView,
 
 func staticTapRefCheck(obs *observationState, operation *protocol.Operation) (
 	*pointCheck, *scrollPlan, *tapPlan, *protocol.APIError) {
-	return staticTapRefCheckWithOptions(obs, operation, tapPlanOptions{})
+	point, scroll, plan, apiErr := staticTapRefCheckWithOptions(obs, operation, tapPlanOptions{})
+	// text.submit_ref shares the planner but cannot accept assume_action.
+	if apiErr != nil && apiErr.Code == protocol.CodeNodeUnsupported &&
+		apiErr.Details["reason"] == tapStaticReasonNoInteractiveAncestor {
+		apiErr.Message += "。仅在有明确依据判断目标本身支持该动作时，才可保留原 ref，设置 assume_action=true 重试"
+	}
+	return point, scroll, plan, apiErr
 }
 
 // staticTapRefCheckWithOptions is the one static tap planner. The ordinary

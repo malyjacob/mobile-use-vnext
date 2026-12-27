@@ -657,6 +657,10 @@ func decodeResultTextV4(t *testing.T, text string) (map[string]any, bool, error)
 			if err := putJSON("/diagnosis/issues", []byte(strings.TrimPrefix(line, "diagnosis.issues="))); err != nil {
 				return nil, false, err
 			}
+		case strings.HasPrefix(line, "diagnosis.historical_issues="):
+			if err := putJSON("/diagnosis/historical_issues", []byte(strings.TrimPrefix(line, "diagnosis.historical_issues="))); err != nil {
+				return nil, false, err
+			}
 		case strings.HasPrefix(line, "diagnosis.schedule="):
 			if err := putJSON("/diagnosis/schedule", []byte(strings.TrimPrefix(line, "diagnosis.schedule="))); err != nil {
 				return nil, false, err

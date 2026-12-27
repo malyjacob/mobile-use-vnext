@@ -43,3 +43,18 @@ func TestClientReadSchedule(t *testing.T) {
 		})
 	}
 }
+
+func TestClientDiagnosisHistory(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeResponse(w, 200, `{"diagnosis":{"summary":"own","coverage":"own_records","issues":[],"historical_issues":[{"phase":"cleanup","code":"retired_cleanup_dropped"}],"truncated":false}}`)
+	}))
+	defer s.Close()
+	res, err := newTestClient(t, s.URL).Diagnose(t.Context(), &protocol.DiagnoseRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := res.Result.Diagnosis
+	if len(d.Issues) != 0 || len(d.HistoricalIssues) != 1 || d.HistoricalIssues[0].Code != "retired_cleanup_dropped" || d.Truncated {
+		t.Fatalf("unexpected diagnosis: %+v", d)
+	}
+}

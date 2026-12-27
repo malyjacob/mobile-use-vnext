@@ -133,15 +133,11 @@ func (s *scheduleState) snapshot(now time.Time) protocol.DiagnosisSchedule {
 // Keep only the eight newest transitions during the existing per-agent scan.
 type recentSchedules struct {
 	entries [maxDiagnosisEntries]*scheduleState
-	dropped bool
 }
 
 func (r *recentSchedules) add(s *scheduleState) {
 	if s.last == 0 {
 		return
-	}
-	if r.entries[len(r.entries)-1] != nil {
-		r.dropped = true
 	}
 	for i, prev := range r.entries {
 		if prev == nil || s.last > prev.last {

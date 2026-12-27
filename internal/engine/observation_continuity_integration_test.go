@@ -871,7 +871,11 @@ func assertInspectReadOnly(t *testing.T, h *harness, before inspectReadOnlyGuard
 // delta and historical inspection chain.
 func TestI01EntryPathObservationContinuityAndInspect(t *testing.T) {
 	h := continuationHarness(t)
-	h.device.scriptCaptures(continuationCapture("i01-start", boolAddress(false)))
+	// Keep enough stable content for delta delivery after context folding.
+	frame := func(marker string) captureStep {
+		return continuationCapture(marker, boolAddress(false), "stable_a", "stable_b", "stable_c")
+	}
+	h.device.scriptCaptures(frame("i01-start"))
 	start := h.startSession()
 	startObservation := publishedObservation(t, start, "start")
 	if startObservation.Tree.Full == nil || startObservation.Tree.Delta != nil {
@@ -883,7 +887,7 @@ func TestI01EntryPathObservationContinuityAndInspect(t *testing.T) {
 	assertInspectionMatchesObservation(t, h.engine, startObservation.ID)
 
 	beforeObserveCaptures := h.device.captureCount()
-	h.device.scriptCaptures(continuationCapture("i01-observe", boolAddress(false)))
+	h.device.scriptCaptures(frame("i01-observe"))
 	observed, apiErr := h.engine.Observe(context.Background(), "agent", "Pi01observe",
 		&protocol.ObserveRequest{Reference: startObservation.ID})
 	if apiErr != nil {
@@ -898,7 +902,7 @@ func TestI01EntryPathObservationContinuityAndInspect(t *testing.T) {
 		startObservation.ID)
 
 	beforeWaitCaptures := h.device.captureCount()
-	h.device.scriptCaptures(continuationCapture("i01-wait", boolAddress(false)))
+	h.device.scriptCaptures(frame("i01-wait"))
 	waited, apiErr := h.engine.WaitFor(context.Background(), "agent", "Pi01wait",
 		&protocol.WaitForRequest{
 			Reference:      observeObservation.ID,
@@ -920,7 +924,7 @@ func TestI01EntryPathObservationContinuityAndInspect(t *testing.T) {
 		observationStateByID(t, h.engine, startObservation.ID).Compact, startObservation.ID)
 
 	beforeAppCaptures := h.device.captureCount()
-	h.device.scriptCaptures(continuationCapture("i01-app", boolAddress(false)))
+	h.device.scriptCaptures(frame("i01-app"))
 	h.device.launchTask = &device.Task{
 		TaskID: 77, RootID: 77, Package: "com.example.app",
 		Component: "com.example.app/.MainActivity",
