@@ -35,7 +35,7 @@ func buildS3RebindRequest(t *testing.T, original, fresh device.Capture, directio
 		t.Fatalf("no public target at raw %d", origRawIdx)
 	}
 	plan, apiErr := resolveScrollPlan(obs, &protocol.Operation{
-		Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: target.Ref},
+		Type: "scroll", Target: &protocol.Target{UseRef: true, Ref: target.Ref},
 		Direction: direction, Amount: amount,
 	})
 	if apiErr != nil || plan == nil {
@@ -507,7 +507,7 @@ func TestActScrollRebindS3(t *testing.T) {
 					s3ScrollNode(1, 0, display, smallBounds, "android.widget.HorizontalScrollView", "", "far_strip"))
 			}))
 			request := &protocol.ActRequest{Reference: start.Observation.ID, Operation: protocol.Operation{
-				Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: container.Ref},
+				Type: "scroll", Target: &protocol.Target{UseRef: true, Ref: container.Ref},
 				Direction: "right", Amount: protocol.ScrollAmountStep,
 			}}
 			result := h.actWith(t, "PscrollStage3", request)

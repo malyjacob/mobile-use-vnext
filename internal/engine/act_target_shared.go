@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"context"
 	"sort"
 	"strings"
 
@@ -44,9 +43,8 @@ const (
 
 	staticReasonNoScrollContainer         = "no_scroll_container"
 	staticReasonNotScrollable             = "not_scrollable"
-	staticReasonCompetingTargets          = "competing_targets"
-	staticReasonCompetingScrollContainers = "competing_scroll_containers"
-	staticReasonColocatedAmbiguous        = "colocated_ambiguous"
+	staticReasonCompetingTargets   = "competing_targets"
+	staticReasonColocatedAmbiguous = "colocated_ambiguous"
 	staticReasonTrajectoryBlocked         = "trajectory_blocked"
 	staticReasonInsufficientTravel        = "insufficient_travel"
 	staticReasonAxisMismatch              = "axis_mismatch"
@@ -77,7 +75,27 @@ type candidateEntry struct {
 	relation string
 }
 
-const targetChangedSuffix = "；若已返回新 O 请先读新页，否则 observe 刷新后重新定位"
+const targetChangedSuffix = "；请先读新 O 或按 recovery 重新定位"
+
+var targetChangedMessages = map[string]string{
+	targetChangedReasonTargetMissing:      "目标在最新界面已不存在，本次未派发" + targetChangedSuffix,
+	targetChangedReasonTargetAmbiguous:    "最新界面存在多个匹配目标，本次未派发" + targetChangedSuffix,
+	targetChangedReasonLineageChanged:     "目标所在结构已变化，本次未派发" + targetChangedSuffix,
+	targetChangedReasonChildChanged:       "目标内部子元素已变化，本次未派发" + targetChangedSuffix,
+	targetChangedReasonCapabilityChanged:  "目标已不可执行该操作，本次未派发" + targetChangedSuffix,
+	targetChangedReasonScopeBlocked:       "目标在最新界面被遮挡，本次未派发" + targetChangedSuffix,
+	targetChangedReasonScrollScopeChanged: "滚动容器区域已变化，本次未派发" + targetChangedSuffix,
+	targetChangedReasonTrajectoryBlocked:  "最新界面无安全手势轨迹，本次未派发" + targetChangedSuffix,
+	targetChangedReasonPointChanged:       "目标点所在窗口或归属已变化，本次未派发" + targetChangedSuffix,
+}
+
+func targetChangedByReason(reason string) *protocol.APIError {
+	message, ok := targetChangedMessages[reason]
+	if !ok {
+		message = targetChangedMessage
+	}
+	return targetChangedError(reason, message)
+}
 
 func targetChangedError(reason, message string) *protocol.APIError {
 	if !strings.HasSuffix(message, targetChangedSuffix) {
@@ -90,14 +108,14 @@ func targetChangedError(reason, message string) *protocol.APIError {
 	return apiErr
 }
 
-func probeTargetChangedError(state actProbeState, match actMatch, message string) *protocol.APIError {
+func probeTargetChangedError(state actProbeState, match actMatch) *protocol.APIError {
 	if state == actProbeAmbiguous {
-		return targetChangedError(targetChangedReasonTargetAmbiguous, message)
+		return targetChangedByReason(targetChangedReasonTargetAmbiguous)
 	}
 	if match.lineageMismatch {
-		return targetChangedError(targetChangedReasonLineageChanged, message)
+		return targetChangedByReason(targetChangedReasonLineageChanged)
 	}
-	return targetChangedError(targetChangedReasonTargetMissing, message)
+	return targetChangedByReason(targetChangedReasonTargetMissing)
 }
 
 // The write-submit revalidation signal is the closed submit reason literal of the
@@ -235,16 +253,9 @@ func (e *Engine) actTargetLogWithReason(operationID, outcome string, tier, attem
 	e.log.Event(eventlog.Debug, "act.target", fields...)
 }
 
-// bubbleRelationChangedError reports a C->A relationship change and attributes
-// it to the original public ancestor ref. The nearest-interactive-ancestor
-// relationship is precisely what changed, so the parent ref is the attribution.
-func bubbleRelationChangedError(ancestorRef string) *protocol.APIError {
-	apiErr := targetChangedError(targetChangedReasonLineageChanged,
-		targetChangedMessage)
-	if ancestorRef != "" {
-		apiErr.WithDetail("changed_ref", ancestorRef)
-	}
-	return apiErr
+// bubbleRelationChangedError reports a C->A relationship change.
+func bubbleRelationChangedError() *protocol.APIError {
+	return targetChangedByReason(targetChangedReasonLineageChanged)
 }
 
 // tapFrameTier4OcclusionProven reports whether a Tier 4 or higher landing
@@ -305,136 +316,6 @@ func hasValidDirectNonInteractivePath(view *tapPublicView, target, hit *protocol
 		hit = info.parent
 	}
 	return false
-}
-
-// attachChangedRef adds the optional changed_ref detail to a lineage_changed
-// 409. The attribution is bounded pure CPU and never overrides the primary
-// error: an unresolvable or ambiguous change omits the detail rather than
-// guessing.
-func attachChangedRef(ctx context.Context, apiErr *protocol.APIError,
-	obs *observationState, fresh *device.Capture, want *device.RawNode,
-	options actMatchOptions) {
-	if apiErr == nil || obs == nil || obs.Projection == nil ||
-		obs.Projection.Capture == nil || obs.Projection.Tree == nil ||
-		fresh == nil || want == nil {
-		return
-	}
-	if apiErr.Code != protocol.CodeTargetChanged ||
-		apiErr.Details["reason"] != targetChangedReasonLineageChanged {
-		return
-	}
-	if _, exists := apiErr.Details["changed_ref"]; exists {
-		return
-	}
-	if ref := changedPublicAncestorRef(ctx, obs, fresh, want, options); ref != "" {
-		apiErr.WithDetail("changed_ref", ref)
-	}
-}
-
-// changedPublicAncestorRef names the nearest public ancestor that no longer
-// aligns on the fresh frame. The whole attribution is bounded: the candidate scan
-// and both lineage walks charge the shared budget and inspect STOP, and at most
-// maxChangedRefAncestors levels are examined. A hidden raw wrapper has no public
-// ref and therefore never masquerades as a public layer: the search continues
-// outward until a level is uniquely locatable. "" means "not provable".
-func changedPublicAncestorRef(ctx context.Context, obs *observationState,
-	fresh *device.Capture, want *device.RawNode, options actMatchOptions) string {
-	original := obs.Projection.Capture
-	oldIndex := indexOf(original, want)
-	if oldIndex < 0 {
-		return ""
-	}
-	limits := defaultActMatchLimits()
-	budget := &matchBudget{
-		ctx: ctx, candidateLimit: len(original.Nodes) + len(fresh.Nodes),
-		lineageLimit: limits.lineageLimit, lineageDepth: limits.lineageDepth,
-	}
-	candidate, ok := changedStructureCandidate(original, oldIndex, fresh, budget, options)
-	if !ok {
-		return ""
-	}
-	oldChain, ok := lineageL1(original, oldIndex, budget)
-	if !ok {
-		return ""
-	}
-	newChain, ok := lineageL1(fresh, candidate, budget)
-	if !ok {
-		return ""
-	}
-	// An ancestor is only blamed when the old chain itself lost it. A level that
-	// still has exactly one structural counterpart in the fresh ancestor chain is
-	// merely shifted (for example behind a newly inserted wrapper) and is never
-	// reported as changed. Two or more possible counterparts are ambiguous, so
-	// the whole attribution is omitted rather than guessed.
-	for level := 0; level < len(oldChain) && level < maxChangedRefAncestors; level++ {
-		if !budget.consumeCandidate() {
-			return ""
-		}
-		entry := oldChain[level]
-		counterparts := 0
-		for depth := 0; depth < len(newChain) && depth < maxChangedRefAncestors; depth++ {
-			if !budget.consumeCandidate() {
-				return ""
-			}
-			if newChain[depth].root == entry.root &&
-				newChain[depth].key == entry.key {
-				counterparts++
-			}
-		}
-		switch {
-		case counterparts == 1:
-			continue
-		case counterparts > 1:
-			return ""
-		}
-		// The level is gone. A hidden raw wrapper has no public ref and never
-		// masquerades as a public layer: keep walking outward to the nearest
-		// ancestor that is uniquely addressable.
-		if ref := projectionPublicRefForRaw(obs.Projection, entry.parent); ref != "" {
-			return ref
-		}
-	}
-	return ""
-}
-
-// maxChangedRefAncestors bounds one changed_ref attribution walk.
-const maxChangedRefAncestors = 64
-
-// changedStructureCandidate finds the single fresh node that still carries the
-// failed target's source structure within the tier-2 geometry band. None or more
-// than one candidate leaves the change unattributable. The scan is budget-and-
-// ctx bounded.
-func changedStructureCandidate(original *device.Capture, oldIndex int,
-	fresh *device.Capture, budget *matchBudget, options actMatchOptions) (int, bool) {
-	if original == nil || fresh == nil || budget == nil || oldIndex < 0 ||
-		oldIndex >= len(original.Nodes) {
-		return -1, false
-	}
-	want := &original.Nodes[oldIndex]
-	screen := fresh.Display.Bounds()
-	candidate := -1
-	for index := range fresh.Nodes {
-		if !budget.consumeCandidate() {
-			return -1, false
-		}
-		node := &fresh.Nodes[index]
-		if node.DisplayID != want.DisplayID {
-			continue
-		}
-		if compatible, _ := sameStructureForAct(want, node, options); !compatible {
-			continue
-		}
-		if want.Bounds != node.Bounds &&
-			!geometryCompatible(want.Bounds, node.Bounds, screen,
-				actTier2MinOverlap) {
-			continue
-		}
-		if candidate >= 0 {
-			return -1, false
-		}
-		candidate = index
-	}
-	return candidate, candidate >= 0
 }
 
 // projectionPublicRefForRaw resolves one raw index back to a public ref through
@@ -667,7 +548,6 @@ func buildActionCandidates(obs *observationState, view *tapPublicView,
 	}
 	type evaluatedCandidate struct {
 		entry      candidateEntry
-		clipped    device.Rect
 		executable bool
 	}
 	evaluated := make([]evaluatedCandidate, 0, len(deduped))
@@ -675,8 +555,7 @@ func buildActionCandidates(obs *observationState, view *tapPublicView,
 		if view.planningCancelled() {
 			return nil
 		}
-		clipped, ok := publicNodeClippedRect(entry.node, screen)
-		if !ok {
+		if _, ok := publicNodeClippedRect(entry.node, screen); !ok {
 			continue
 		}
 		executable := false
@@ -698,7 +577,6 @@ func buildActionCandidates(obs *observationState, view *tapPublicView,
 		}
 		evaluated = append(evaluated, evaluatedCandidate{
 			entry:      entry,
-			clipped:    clipped,
 			executable: executable,
 		})
 	}
@@ -711,9 +589,6 @@ func buildActionCandidates(obs *observationState, view *tapPublicView,
 		item := evaluated[index]
 		candidate := map[string]any{
 			"ref":        item.entry.node.Ref,
-			"role":       string(item.entry.node.Role),
-			"actions":    tapPublicActions(item.entry.node),
-			"bounds":     []int{item.clipped.Left, item.clipped.Top, item.clipped.Right, item.clipped.Bottom},
 			"relation":   item.entry.relation,
 			"executable": item.executable,
 		}

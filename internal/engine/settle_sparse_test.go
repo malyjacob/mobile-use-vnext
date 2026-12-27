@@ -492,7 +492,7 @@ func TestSettleActAllTiersSparseContinuation(t *testing.T) {
 			Reference: start.Observation.ID,
 			Operation: protocol.Operation{
 				Type:      "scroll",
-				Container: &protocol.Target{UseRef: true, Ref: scroller.Ref},
+				Target: &protocol.Target{UseRef: true, Ref: scroller.Ref},
 				Direction: protocol.ScrollDirectionDown,
 				Amount:    protocol.ScrollAmountPage,
 			},

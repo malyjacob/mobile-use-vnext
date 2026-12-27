@@ -42,8 +42,8 @@ func TestHTTPNestedErrorDetailsAcrossModes(t *testing.T) {
 			`{"operation_id":"P15","operation_state":"finished","outcome":"not_executed",`+
 				`"error":{"code":"no_safe_trajectory","message":"无法生成安全滚动轨迹","details":`+
 				`{"reason":"trajectory_blocked","scope":"target","scope_ref":"n56","candidates":[`+
-				`{"ref":"n66","role":"scroll","actions":["swipe"],"bounds":[0,363,1080,2265],"relation":"child","executable":true},`+
-				`{"ref":"n57","role":"scroll","actions":["swipe"],"bounds":[0,363,1080,2265],"relation":"child","executable":false}],`+
+				`{"ref":"n66","relation":"child","executable":true},`+
+				`{"ref":"n57","relation":"child","executable":false}],`+
 				`"blocking_refs":["n57","n58"]}},`+
 				`"recovery":{"entry":"retry","reference":"O","input_state":"effective"}}`)
 	})
@@ -59,12 +59,8 @@ func TestHTTPNestedErrorDetailsAcrossModes(t *testing.T) {
 		t.Fatalf("client lost candidates: %#v", details)
 	}
 	first, ok := candidates[0].(map[string]any)
-	if !ok || first["ref"] != "n66" || first["executable"] != true {
+	if !ok || len(first) != 3 || first["ref"] != "n66" || first["relation"] != "child" || first["executable"] != true {
 		t.Fatalf("client lost first executable candidate: %#v", candidates[0])
-	}
-	bounds, ok := first["bounds"].([]any)
-	if !ok || len(bounds) != 4 || bounds[0] != float64(0) || bounds[3] != float64(2265) {
-		t.Fatalf("client lost candidate bounds: %#v", first["bounds"])
 	}
 	blocking, ok := details["blocking_refs"].([]any)
 	if !ok || len(blocking) != 2 || blocking[0] != "n57" || blocking[1] != "n58" {
@@ -411,8 +407,8 @@ func resultModeFixtures() []resultModeFixture {
 	add("act", "no_safe_trajectory_details", `{"operation_id":"P15","operation_state":"finished","outcome":"not_executed",`+
 		`"error":{"code":"no_safe_trajectory","message":"无法生成安全滚动轨迹","details":`+
 		`{"reason":"trajectory_blocked","scope":"target","scope_ref":"n56","candidates":[`+
-		`{"ref":"n66","role":"scroll","actions":["swipe"],"bounds":[0,363,1080,2265],"relation":"child","executable":true},`+
-		`{"ref":"n57","role":"scroll","actions":["swipe"],"bounds":[0,363,1080,2265],"relation":"child","executable":false}],`+
+		`{"ref":"n66","relation":"child","executable":true},`+
+		`{"ref":"n57","relation":"child","executable":false}],`+
 		`"blocking_refs":["n57","n58"]}},`+
 		`"recovery":{"entry":"retry","reference":"O","input_state":"effective"}}`)
 	// The static taxonomy carries empty action arrays, candidate maps and
@@ -424,14 +420,14 @@ func resultModeFixtures() []resultModeFixture {
 	add("act", "no_safe_point_details", `{"operation_id":"P17","operation_state":"finished","outcome":"not_executed",`+
 		`"error":{"code":"no_safe_point","message":"未能证明点击安全点","details":`+
 		`{"reason":"mixed","scope":"target","scope_ref":"n2",`+
-		`"candidates":[{"ref":"n3","role":"button","actions":["tap"],"bounds":[10,20,30,40],"relation":"overlapping","executable":true}],`+
+		`"candidates":[{"ref":"n3","relation":"overlapping","executable":true}],`+
 		`"blocking_refs":["n4","n5"]}},`+
 		`"recovery":{"entry":"retry","reference":"O","input_state":"effective"}}`)
-	// A rejected revalidation names the nearest changed public ancestor in
-	// error.details.changed_ref; the controlled diagnostic must keep it.
+	// A rejected revalidation carries only the closed reason (plus optional
+	// fresh-O diagnostics on first delivery), without legacy frame keys.
 	add("act", "lineage_changed", `{"operation_id":"P19","operation_state":"finished","outcome":"not_executed",`+
-		`"error":{"code":"target_changed","message":"目标祖先已变化","details":`+
-		`{"reason":"lineage_changed","scope":"target","scope_ref":"n2","changed_ref":"n820"}},`+
+		`"error":{"code":"target_changed","message":"目标所在结构已变化，本次未派发；请先读新 O 或按 recovery 重新定位","details":`+
+		`{"reason":"lineage_changed"}},`+
 		`"recovery":{"entry":"retry","reference":"O","input_state":"effective"}}`)
 	add("act", "scroll_effect_quality", `{"operation_id":"P1","outcome":"executed","phase":"completed","effect":{"state":"observed"},"target_reference":"O1","observation":{"status":"complete","id":"O2","origin":"P1","revision":2,"quality":{"state":"unstable","samples":5,"stop_reason":"max_samples"},"tree":`+testFullTreeJSON+`}}`)
 	add("act", "scroll_effect_unknown", `{"operation_id":"P1","outcome":"uncertain","effect":{"state":"unknown"},"observation":{"status":"complete","id":"O3","quality":{"state":"unknown","samples":0,"stop_reason":"not_sampled"}},"error":{"code":"action_unknown","message":"动作结果不确定"}}`)
@@ -465,9 +461,8 @@ func resultModeFixtures() []resultModeFixture {
 		`"auto_recovery":{"strategy":"transient_retry","attempts":2}}`)
 	add("act", "revalidate_target_changed", `{"operation_id":"P35","operation_state":"finished","outcome":"not_executed",`+
 		`"text_input":{"write":"not_executed","submit":"not_executed"},`+
-		`"error":{"code":"target_changed","message":"目标祖先已变化","details":`+
-		`{"phase":"revalidate","kind":"text","reason":"lineage_changed","original_ref":"n2",`+
-		`"changed_ref":"n820","recovery_attempted":["transient_retry"]}},`+
+		`"error":{"code":"target_changed","message":"目标所在结构已变化，本次未派发；请先读新 O 或按 recovery 重新定位","details":`+
+		`{"reason":"lineage_changed"}},`+
 		`"recovery":{"entry":"retry","reference":"O","input_state":"effective"}}`)
 	fixtures = append(fixtures, resultModeFixture{tool: "act", name: "executed_cancelled", raw: `{"outcome":"executed"}`, cancelled: true})
 	// The inspection tree scope carries the detailed view inside the nested
@@ -706,7 +701,7 @@ func TestHTTPModesSelectProjectionPerCall(t *testing.T) {
 }
 
 func TestCatalogFingerprintBaseline(t *testing.T) {
-	const baseline = "c188d9ab79cf7c2a58006f2f7402e109ae7dc103bbf72b943767dc325e886ce4"
+	const baseline = "1f76fa2ed10eea34800205e5366a0cf03a9105a78d3dca8071ee5f981444dc28"
 	if got := CatalogFingerprint(); got != baseline {
 		t.Fatalf("catalog changed: %s", got)
 	}

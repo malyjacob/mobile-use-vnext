@@ -336,7 +336,7 @@ func TestEncodedMembersArePublic(t *testing.T) {
 }
 
 // TestActScrollEncodeRoundTrip proves the scroll encoder writes exactly the
-// strict container/direction/amount shape the decoder admits.
+// strict target/direction/amount shape the decoder admits.
 func TestActScrollEncodeRoundTrip(t *testing.T) {
 	cases := []struct {
 		name        string
@@ -346,32 +346,32 @@ func TestActScrollEncodeRoundTrip(t *testing.T) {
 		wantMembers []string
 	}{
 		{
-			name:        "ref container page",
-			operation:   Operation{Type: "scroll", Container: &Target{UseRef: true, Ref: "n372"}, Direction: ScrollDirectionDown, Amount: ScrollAmountPage},
+			name:        "ref target page",
+			operation:   Operation{Type: "scroll", Target: &Target{UseRef: true, Ref: "n372"}, Direction: ScrollDirectionDown, Amount: ScrollAmountPage},
 			wantAmount:  ScrollAmountPage,
-			wantMembers: []string{`"container":{"ref":"n372"}`, `"direction":"down"`, `"amount":"page"`},
+			wantMembers: []string{`"target":{"ref":"n372"}`, `"direction":"down"`, `"amount":"page"`},
 		},
 		{
-			name:        "point container step",
-			operation:   Operation{Type: "scroll", Container: &Target{X: 540, Y: 1200}, Direction: ScrollDirectionDown, Amount: ScrollAmountStep},
+			name:        "point target step",
+			operation:   Operation{Type: "scroll", Target: &Target{X: 540, Y: 1200}, Direction: ScrollDirectionDown, Amount: ScrollAmountStep},
 			wantAmount:  ScrollAmountStep,
-			wantMembers: []string{`"container":{"x":540,"y":1200}`, `"direction":"down"`, `"amount":"step"`},
+			wantMembers: []string{`"target":{"x":540,"y":1200}`, `"direction":"down"`, `"amount":"step"`},
 		},
 		{
-			name:        "ref container full",
-			operation:   Operation{Type: "scroll", Container: &Target{UseRef: true, Ref: "n1"}, Direction: ScrollDirectionDown, Amount: ScrollAmountFull},
+			name:        "ref target full",
+			operation:   Operation{Type: "scroll", Target: &Target{UseRef: true, Ref: "n1"}, Direction: ScrollDirectionDown, Amount: ScrollAmountFull},
 			wantAmount:  ScrollAmountFull,
-			wantMembers: []string{`"container":{"ref":"n1"}`, `"direction":"down"`, `"amount":"full"`},
+			wantMembers: []string{`"target":{"ref":"n1"}`, `"direction":"down"`, `"amount":"full"`},
 		},
 		{
-			name:        "point container half",
-			operation:   Operation{Type: "scroll", Container: &Target{X: 540, Y: 1200}, Direction: ScrollDirectionLeft, Amount: ScrollAmountHalf},
+			name:        "point target half",
+			operation:   Operation{Type: "scroll", Target: &Target{X: 540, Y: 1200}, Direction: ScrollDirectionLeft, Amount: ScrollAmountHalf},
 			wantAmount:  ScrollAmountHalf,
-			wantMembers: []string{`"container":{"x":540,"y":1200}`, `"direction":"left"`, `"amount":"half"`},
+			wantMembers: []string{`"target":{"x":540,"y":1200}`, `"direction":"left"`, `"amount":"half"`},
 		},
 		{
 			name:        "omitted amount decodes to page",
-			operation:   Operation{Type: "scroll", Container: &Target{UseRef: true, Ref: "n1"}, Direction: ScrollDirectionUp},
+			operation:   Operation{Type: "scroll", Target: &Target{UseRef: true, Ref: "n1"}, Direction: ScrollDirectionUp},
 			omitAmount:  true,
 			wantAmount:  ScrollAmountPage,
 			wantMembers: []string{`"direction":"up"`},
@@ -391,6 +391,9 @@ func TestActScrollEncodeRoundTrip(t *testing.T) {
 			if tc.omitAmount && strings.Contains(string(body), `"amount"`) {
 				t.Fatalf("omitted amount was encoded: %s", body)
 			}
+			if strings.Contains(string(body), `"container"`) {
+				t.Fatalf("retired container key was encoded: %s", body)
+			}
 			req, apiErr := DecodeAct(body)
 			if apiErr != nil {
 				t.Fatalf("DecodeAct(%s): %v", body, apiErr)
@@ -399,8 +402,8 @@ func TestActScrollEncodeRoundTrip(t *testing.T) {
 			if decoded.Type != "scroll" {
 				t.Fatalf("type = %q", decoded.Type)
 			}
-			if !reflect.DeepEqual(decoded.Container, tc.operation.Container) {
-				t.Fatalf("container = %#v, want %#v", decoded.Container, tc.operation.Container)
+			if !reflect.DeepEqual(decoded.Target, tc.operation.Target) {
+				t.Fatalf("target = %#v, want %#v", decoded.Target, tc.operation.Target)
 			}
 			if decoded.Direction != tc.operation.Direction {
 				t.Fatalf("direction = %q", decoded.Direction)
@@ -408,7 +411,7 @@ func TestActScrollEncodeRoundTrip(t *testing.T) {
 			if decoded.Amount != tc.wantAmount {
 				t.Fatalf("amount = %q, want %q", decoded.Amount, tc.wantAmount)
 			}
-			if decoded.DurationMS != 0 || decoded.Target != nil || decoded.From != nil ||
+			if decoded.DurationMS != 0 || decoded.From != nil ||
 				decoded.To != nil || decoded.Key != "" || decoded.Text != "" {
 				t.Fatalf("scroll carried a foreign member: %#v", decoded)
 			}
@@ -464,19 +467,21 @@ func TestActEncoderRejectsInvalidShapes(t *testing.T) {
 	point := &Target{X: 1, Y: 2}
 	operations := []Operation{
 		{Type: "scroll"},
-		{Type: "scroll", Container: &Target{UseRef: true}, Direction: ScrollDirectionDown},
-		{Type: "scroll", Container: point, Direction: "DOWN"},
-		{Type: "scroll", Container: point},
-		{Type: "scroll", Container: point, Direction: ScrollDirectionDown, Amount: "tiny"},
-		{Type: "scroll", Container: point, Direction: ScrollDirectionDown, Amount: "50%"},
-		{Type: "scroll", Container: point, Direction: ScrollDirectionDown, Amount: "Page"},
-		{Type: "scroll", Container: point, Direction: ScrollDirectionDown, DurationMS: 300},
-		{Type: "scroll", Container: point, Direction: ScrollDirectionDown, From: &Point{}},
-		{Type: "scroll", Container: point, Direction: ScrollDirectionDown, Target: &Target{UseRef: true, Ref: "n1"}},
-		{Type: "scroll", Container: point, Direction: ScrollDirectionDown, Key: "BACK"},
-		{Type: "scroll", Container: point, Direction: ScrollDirectionDown, Text: "x"},
-		{Type: "scroll", Container: &Target{X: -1, Y: 2}, Direction: ScrollDirectionDown},
-		{Type: "swipe", From: &Point{}, To: &Point{X: 1, Y: 2}, Container: &Target{UseRef: true, Ref: "n1"}},
+		{Type: "scroll", Target: &Target{UseRef: true}, Direction: ScrollDirectionDown},
+		{Type: "scroll", Target: point, Direction: "DOWN"},
+		{Type: "scroll", Target: point},
+		{Type: "scroll", Target: point, Direction: ScrollDirectionDown, Amount: "tiny"},
+		{Type: "scroll", Target: point, Direction: ScrollDirectionDown, Amount: "50%"},
+		{Type: "scroll", Target: point, Direction: ScrollDirectionDown, Amount: "Page"},
+		{Type: "scroll", Target: point, Direction: ScrollDirectionDown, DurationMS: 300},
+		{Type: "scroll", Target: point, Direction: ScrollDirectionDown, From: &Point{}},
+		{Type: "scroll", Target: point, Direction: ScrollDirectionDown, Key: "BACK"},
+		{Type: "scroll", Target: point, Direction: ScrollDirectionDown, Text: "x"},
+		{Type: "scroll", Target: point, Direction: ScrollDirectionDown, Bubble: false, HasBubble: true},
+		{Type: "scroll", Target: &Target{UseRef: true, Ref: "n1"}, Direction: ScrollDirectionDown, AssumeAction: true, HasAssumeAction: true},
+		{Type: "scroll", Target: point, Direction: ScrollDirectionDown, AutoSubmit: false, HasAutoSubmit: true},
+		{Type: "scroll", Target: point, Direction: ScrollDirectionDown, SubmitRef: SubmitRefEnterKey, HasSubmitRef: true},
+		{Type: "scroll", Target: &Target{X: -1, Y: 2}, Direction: ScrollDirectionDown},
 		{Type: "swipe", From: &Point{}, To: &Point{X: 1, Y: 2}, Direction: ScrollDirectionDown},
 		{Type: "swipe", From: &Point{}, To: &Point{X: 1, Y: 2}, Amount: ScrollAmountPage},
 		{Type: "swipe", From: &Point{X: 1, Y: 2}, To: &Point{X: 1, Y: 2}},
@@ -487,7 +492,6 @@ func TestActEncoderRejectsInvalidShapes(t *testing.T) {
 		{Type: "long_press", Target: &Target{UseRef: true, Ref: "n1"}, DurationMS: 300},
 		{Type: "text", Target: &Target{UseRef: true, Ref: "n1"}, Text: "x", DurationMS: 300},
 		{Type: "key", Key: "BACK", Direction: ScrollDirectionDown},
-		{Type: "key", Key: "BACK", Container: &Target{UseRef: true, Ref: "n1"}},
 		{Type: "key", Key: "BACK", Amount: ScrollAmountHalf},
 	}
 	for _, operation := range operations {

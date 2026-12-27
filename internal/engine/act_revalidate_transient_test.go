@@ -45,11 +45,8 @@ func TestActRevalidateTransientSingleRetryAndStop(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				var logged bytes.Buffer
-				var logger *eventlog.Logger
-				if tc.code == "" {
-					logger = eventlog.New(&logged, "instance-test")
-					defer logger.Close()
-				}
+				logger := eventlog.New(&logged, "instance-test")
+				defer logger.Close()
 				h := newHarnessWithLogger(t, false, logger)
 				rec := &revalDevice{fakeDevice: h.device}
 				h.engine.dev = rec
@@ -199,17 +196,41 @@ func TestActRevalidateTransientSingleRetryAndStop(t *testing.T) {
 				if result.AutoRecovery != nil {
 					t.Fatalf("rejected attempt saved recovery: %+v", result.AutoRecovery)
 				}
+				logger.Close()
+				events := parseEngineEvents(t, logged.String())
+				recoveryEvents := filterEngineEvents(events, "act.auto_recovery")
 				switch tc.reason {
 				case targetChangedReasonTargetMissing:
 					requireActRejectionDetails(t, result, "tap", button.Ref, tc.reason)
-					requireRecoveryAttempts(t, result, protocol.AutoRecoveryContainerRebind, protocol.AutoRecoveryTransientRetry)
+					if len(recoveryEvents) != 3 {
+						t.Fatalf("target_missing recoveryEvents = %v, want 3 Warn events", recoveryEvents)
+					}
+					wants := []map[string]any{
+						{"level": "WARN", "strategy": protocol.AutoRecoveryContainerRebind, "attempt": 1, "outcome": "rejected", "reason": targetChangedReasonTargetMissing},
+						{"level": "WARN", "strategy": protocol.AutoRecoveryTransientRetry, "attempt": 2, "outcome": "rejected", "reason": targetChangedReasonTargetMissing},
+						{"level": "WARN", "strategy": protocol.AutoRecoveryContainerRebind, "attempt": 2, "outcome": "rejected", "reason": targetChangedReasonTargetMissing},
+					}
+					for i, want := range wants {
+						if !hasEventFields(recoveryEvents[i], want) {
+							t.Fatalf("recoveryEvents[%d] = %v, want %v", i, recoveryEvents[i], want)
+						}
+					}
 				case targetChangedReasonCapabilityChanged:
 					requireActRejectionDetails(t, result, "tap", button.Ref, tc.reason)
-					requireRecoveryAttempts(t, result)
+					if len(recoveryEvents) != 0 {
+						t.Fatalf("capability_changed recoveryEvents = %v, want none", recoveryEvents)
+					}
 				default:
-					for _, key := range []string{"phase", "kind", "recovery_attempted", "original_ref"} {
+					for _, key := range []string{"phase", "kind", "recovery_attempted", "original_ref", "changed_ref"} {
 						if _, exists := result.Error.Details[key]; exists {
 							t.Fatalf("%s failure unexpectedly includes %s: %v", tc.code, key, result.Error.Details)
+						}
+					}
+					if tc.name == "stop_interrupts_wait" || tc.name == "deadline_interrupts_wait" {
+						if len(recoveryEvents) != 2 ||
+							!hasEventFields(recoveryEvents[0], map[string]any{"level": "WARN", "strategy": protocol.AutoRecoveryContainerRebind, "attempt": 1, "outcome": "rejected", "reason": targetChangedReasonTargetMissing}) ||
+							!hasEventFields(recoveryEvents[1], map[string]any{"level": "WARN", "strategy": protocol.AutoRecoveryTransientRetry, "attempt": 1, "outcome": "failed", "reason": targetChangedReasonTargetMissing}) {
+							t.Fatalf("%s recoveryEvents = %v", tc.name, recoveryEvents)
 						}
 					}
 				}

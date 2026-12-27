@@ -51,7 +51,7 @@ func (e *Engine) attachActRejectionDiagnostics(ctx context.Context, resultErr *p
 			blockers = refs
 		}
 	} else if reason == targetChangedReasonPointChanged && operation.Target != nil &&
-		sameScreenGeometry(original.Screen, published.Screen) {
+		operation.Type != "scroll" && sameScreenGeometry(original.Screen, published.Screen) {
 		blockers = e.changedPointBlockingRefs(ctx, original, published, view, operation)
 	}
 	if scroll != nil && reason == targetChangedReasonTrajectoryBlocked {
@@ -240,9 +240,6 @@ func actDiagnosticRegion(original, published *observationState, operation *proto
 		return device.Rect{}
 	}
 	target := operation.Target
-	if operation.Type == "scroll" {
-		target = operation.Container
-	}
 	if target != nil && inScreen(target.X, target.Y, published.Screen) {
 		return device.Rect{Left: target.X, Top: target.Y, Right: target.X + 1, Bottom: target.Y + 1}
 	}

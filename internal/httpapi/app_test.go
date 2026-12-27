@@ -45,34 +45,14 @@ func decodeAppResult(t *testing.T, recorder *httptest.ResponseRecorder) *protoco
 	return &result
 }
 
-func requireWireCandidate(t *testing.T, raw any, wantRef, wantRole string,
-	wantActions []string, wantBounds []int, wantRelation string, wantExecutable bool) {
+func requireWireCandidate(t *testing.T, raw any, wantRef, wantRelation string, wantExecutable bool) {
 	t.Helper()
 	candidate, ok := raw.(map[string]any)
-	if !ok || len(candidate) != 6 {
-		t.Fatalf("candidate = %#v, want the six fixed fields", raw)
+	if !ok || len(candidate) != 3 {
+		t.Fatalf("candidate = %#v, want the three fixed fields", raw)
 	}
-	if candidate["ref"] != wantRef || candidate["role"] != wantRole ||
-		candidate["relation"] != wantRelation {
+	if candidate["ref"] != wantRef || candidate["relation"] != wantRelation {
 		t.Fatalf("candidate identity = %#v", candidate)
-	}
-	actions, ok := candidate["actions"].([]any)
-	if !ok || actions == nil || len(actions) != len(wantActions) {
-		t.Fatalf("candidate actions = %#v, want %v", candidate["actions"], wantActions)
-	}
-	for index, want := range wantActions {
-		if actions[index] != want {
-			t.Fatalf("candidate actions = %#v, want %v", actions, wantActions)
-		}
-	}
-	bounds, ok := candidate["bounds"].([]any)
-	if !ok || bounds == nil || len(bounds) != len(wantBounds) {
-		t.Fatalf("candidate bounds = %#v, want %v", candidate["bounds"], wantBounds)
-	}
-	for index, want := range wantBounds {
-		if bounds[index] != float64(want) {
-			t.Fatalf("candidate bounds = %#v, want %v", bounds, wantBounds)
-		}
 	}
 	executable, ok := candidate["executable"].(bool)
 	if !ok || executable != wantExecutable {
@@ -80,9 +60,8 @@ func requireWireCandidate(t *testing.T, raw any, wantRef, wantRole string,
 	}
 }
 
-// TestAPIErrorCandidatesWire pins the server-side static rejection shape.
-// Every candidate field survives the APIError.Public ownership copy, bounds
-// remain exact integer-valued numbers on the wire, empty actions stay [], and
+// TestAPIErrorCandidatesWire pins the server-side slimmed candidate shape.
+// Every candidate field survives the APIError.Public ownership copy, and
 // blocking_refs is omitted when no blocking ref was proven.
 func TestAPIErrorCandidatesWire(t *testing.T) {
 	cases := []struct {
@@ -103,17 +82,11 @@ func TestAPIErrorCandidatesWire(t *testing.T) {
 			candidates: []map[string]any{
 				{
 					"ref":        "n5232",
-					"role":       "button",
-					"actions":    []string{"tap"},
-					"bounds":     []int{915, 1675, 1028, 1787},
 					"relation":   "overlapping",
 					"executable": true,
 				},
 				{
 					"ref":        "n5231",
-					"role":       "group",
-					"actions":    []string{},
-					"bounds":     []int{0, 1600, 1080, 1900},
 					"relation":   "child",
 					"executable": false,
 				},
@@ -128,9 +101,6 @@ func TestAPIErrorCandidatesWire(t *testing.T) {
 			scopeRef: "n56",
 			candidates: []map[string]any{{
 				"ref":        "n66",
-				"role":       "scroll",
-				"actions":    []string{"swipe"},
-				"bounds":     []int{0, 363, 1080, 2265},
 				"relation":   "child",
 				"executable": true,
 			}},
@@ -167,12 +137,13 @@ func TestAPIErrorCandidatesWire(t *testing.T) {
 			}
 			for index, candidate := range candidates {
 				want := tc.candidates[index]
-				requireWireCandidate(t, candidate, want["ref"].(string), want["role"].(string),
-					want["actions"].([]string), want["bounds"].([]int),
+				requireWireCandidate(t, candidate, want["ref"].(string),
 					want["relation"].(string), want["executable"].(bool))
 			}
-			if strings.Contains(recorder.Body.String(), `"actions":[]`) != (tc.name == "no safe point") {
-				t.Fatalf("empty actions encoding differs: %s", recorder.Body.String())
+			for _, removed := range []string{`"role"`, `"actions"`, `"bounds"`} {
+				if strings.Contains(recorder.Body.String(), removed) {
+					t.Fatalf("removed candidate field %s emitted: %s", removed, recorder.Body.String())
+				}
 			}
 			blockingRefs, present := details["blocking_refs"]
 			if tc.blockingRefs == nil {

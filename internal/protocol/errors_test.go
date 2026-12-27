@@ -28,7 +28,7 @@ func TestAPIErrorPublicOwnsNestedDetails(t *testing.T) {
 
 	t.Run("nested map", func(t *testing.T) {
 		source := NewError(http.StatusUnprocessableEntity, CodeNodeUnsupported, "目标节点不支持点击").
-			WithDetail("candidates", []map[string]any{{"ref": "n2", "role": "button"}})
+			WithDetail("candidates", []map[string]any{{"ref": "n2", "relation": "child"}})
 		first := source.Public()
 		second := source.Public()
 
@@ -82,9 +82,6 @@ func TestAPIErrorPublicPreservesControlledDetailTypes(t *testing.T) {
 		WithDetail("allowed_kinds", []string{"find", "list"}).
 		WithDetail("candidates", []map[string]any{{
 			"ref":        "n2",
-			"role":       "button",
-			"actions":    []string{"tap"},
-			"bounds":     []int{0, 10, 20, 30},
 			"relation":   "overlapping",
 			"executable": true,
 		}}).
@@ -101,11 +98,8 @@ func TestAPIErrorPublicPreservesControlledDetailTypes(t *testing.T) {
 	if !ok || len(candidates) != 1 {
 		t.Fatalf("candidates type changed to %T", public.Details["candidates"])
 	}
-	if _, ok := candidates[0]["actions"].([]string); !ok {
-		t.Fatalf("candidates[0].actions type changed to %T", candidates[0]["actions"])
-	}
-	if _, ok := candidates[0]["bounds"].([]int); !ok {
-		t.Fatalf("candidates[0].bounds type changed to %T", candidates[0]["bounds"])
+	if got, ok := candidates[0]["executable"].(bool); !ok || !got {
+		t.Fatalf("candidates[0].executable type changed to %T", candidates[0]["executable"])
 	}
 	if _, ok := public.Details["blocking_refs"].([]string); !ok {
 		t.Fatalf("blocking_refs type changed to %T", public.Details["blocking_refs"])
@@ -169,25 +163,18 @@ func TestStaticTargetTaxonomyStatus(t *testing.T) {
 	}
 }
 
-// TestCloneErrorDetailsCopiesStaticCandidates proves candidates and
+// TestCloneErrorDetailsCopiesStaticCandidates proves slimmed candidates and
 // blocking_refs are deep-copied with their concrete in-memory container types.
-// Mutating the source maps, outer slices, inner action slices or bounds slices
-// must not reach the clone.
+// Mutating the source maps or outer slices must not reach the clone.
 func TestCloneErrorDetailsCopiesStaticCandidates(t *testing.T) {
 	candidates := []map[string]any{
 		{
 			"ref":        "n5232",
-			"role":       "button",
-			"actions":    []string{"tap"},
-			"bounds":     []int{915, 1675, 1028, 1787},
 			"relation":   "overlapping",
 			"executable": true,
 		},
 		{
 			"ref":        "n5231",
-			"role":       "group",
-			"actions":    []string{},
-			"bounds":     []int{0, 1600, 1080, 1900},
 			"relation":   "child",
 			"executable": false,
 		},
@@ -209,25 +196,14 @@ func TestCloneErrorDetailsCopiesStaticCandidates(t *testing.T) {
 	}
 
 	candidates[0]["ref"] = "mutated"
-	candidates[0]["actions"].([]string)[0] = "long_press"
-	candidates[0]["bounds"].([]int)[0] = 1
 	candidates[0]["executable"] = false
 	blockingRefs[0] = "mutated"
 
 	if got := clonedCandidates[0]["ref"]; got != "n5232" {
 		t.Fatalf("candidate ref followed the source mutation: %#v", got)
 	}
-	if got := clonedCandidates[0]["actions"].([]string)[0]; got != "tap" {
-		t.Fatalf("candidate actions followed the source mutation: %#v", got)
-	}
-	if got := clonedCandidates[0]["bounds"].([]int)[0]; got != 915 {
-		t.Fatalf("candidate bounds followed the source mutation: %#v", got)
-	}
 	if got, ok := clonedCandidates[0]["executable"].(bool); !ok || !got {
 		t.Fatalf("candidate executable followed the source mutation: %#v", clonedCandidates[0]["executable"])
-	}
-	if actions, ok := clonedCandidates[1]["actions"].([]string); !ok || actions == nil || len(actions) != 0 {
-		t.Fatalf("empty candidate actions lost its non-nil []string: %#v", clonedCandidates[1]["actions"])
 	}
 	if got := cloned["blocking_refs"].([]string)[0]; got != "n5230" {
 		t.Fatalf("blocking_refs followed the source mutation: %#v", got)
@@ -245,9 +221,6 @@ func TestAPIErrorPublicCopiesStaticTaxonomyDetails(t *testing.T) {
 		WithDetail("target_actions", []string{}).
 		WithDetail("candidates", []map[string]any{{
 			"ref":        "n3",
-			"role":       "button",
-			"actions":    []string{"tap"},
-			"bounds":     []int{0, 10, 20, 30},
 			"relation":   "overlapping",
 			"executable": true,
 		}}).
@@ -257,8 +230,7 @@ func TestAPIErrorPublicCopiesStaticTaxonomyDetails(t *testing.T) {
 
 	firstCandidate := first.Details["candidates"].([]map[string]any)[0]
 	firstCandidate["ref"] = "mutated"
-	firstCandidate["actions"].([]string)[0] = "long_press"
-	firstCandidate["bounds"].([]int)[0] = 99
+	firstCandidate["executable"] = false
 	first.Details["blocking_refs"].([]string)[0] = "mutated"
 	first.Details["target_actions"] = []string{"tap"}
 
@@ -266,11 +238,8 @@ func TestAPIErrorPublicCopiesStaticTaxonomyDetails(t *testing.T) {
 	if got := sourceCandidate["ref"]; got != "n3" {
 		t.Fatalf("Public shared a candidate map with APIError: %#v", source.Details)
 	}
-	if got := sourceCandidate["actions"].([]string)[0]; got != "tap" {
-		t.Fatalf("Public shared candidate actions with APIError: %#v", source.Details)
-	}
-	if got := sourceCandidate["bounds"].([]int)[0]; got != 0 {
-		t.Fatalf("Public shared candidate bounds with APIError: %#v", source.Details)
+	if got, ok := sourceCandidate["executable"].(bool); !ok || !got {
+		t.Fatalf("Public shared candidate executable with APIError: %#v", source.Details)
 	}
 	if got := source.Details["blocking_refs"].([]string)[0]; got != "n4" {
 		t.Fatalf("Public shared blocking_refs with APIError: %#v", source.Details)
@@ -310,38 +279,30 @@ func TestErrorEncodesEmptyActionList(t *testing.T) {
 	}
 }
 
-// TestCloneErrorDetailsCopiesRevalidateTaxonomy proves the unified revalidate
-// detail shapes are independent copies: the scalar phase/kind/original_ref stay
-// by value and the recovery_attempted string slice, candidates objects and
-// blocking refs never alias the APIError or a second Public projection.
+// TestCloneErrorDetailsCopiesTargetChangedTaxonomy proves the slimmed
+// 409 target_changed detail shapes are independent copies: reason stays by
+// value, and candidates objects and blocking refs never alias the APIError or
+// a second Public projection.
 // Reverse control: sharing any nested container makes these assertions fail.
-func TestCloneErrorDetailsCopiesRevalidateTaxonomy(t *testing.T) {
-	source := NewError(http.StatusConflict, CodeTargetChanged, "目标在复核时已变化").
-		WithDetail("phase", "revalidate").
-		WithDetail("kind", "text").
+func TestCloneErrorDetailsCopiesTargetChangedTaxonomy(t *testing.T) {
+	source := NewError(http.StatusConflict, CodeTargetChanged, "目标在最新界面已不存在，本次未派发；请先读新 O 或按 recovery 重新定位").
 		WithDetail("reason", "target_missing").
-		WithDetail("original_ref", "n7").
-		WithDetail("recovery_attempted", []string{"transient_retry", "text_rebind"}).
 		WithDetail("candidates", []map[string]any{{
 			"ref":        "n9",
-			"role":       "input",
-			"actions":    []string{"text"},
-			"bounds":     []int{0, 10, 200, 60},
-			"relation":   "nearby",
+			"relation":   "competing",
 			"executable": true,
 		}}).
 		WithDetail("blocking_refs", []string{"n4"})
 
 	first := source.Public()
 	second := source.Public()
-	first.Details["recovery_attempted"].([]string)[0] = "mutated"
+	first.Details["reason"] = "mutated"
 	first.Details["blocking_refs"].([]string)[0] = "mutated"
 	firstCandidate := first.Details["candidates"].([]map[string]any)[0]
 	firstCandidate["ref"] = "mutated"
-	first.Details["original_ref"] = "mutated"
 
-	if got := source.Details["recovery_attempted"].([]string)[0]; got != "transient_retry" {
-		t.Fatalf("Public shared recovery_attempted with APIError: %#v", source.Details)
+	if got := source.Details["reason"]; got != "target_missing" {
+		t.Fatalf("Public shared reason with APIError: %#v", source.Details)
 	}
 	if got := source.Details["blocking_refs"].([]string)[0]; got != "n4" {
 		t.Fatalf("Public shared blocking_refs with APIError: %#v", source.Details)
@@ -349,17 +310,14 @@ func TestCloneErrorDetailsCopiesRevalidateTaxonomy(t *testing.T) {
 	if got := source.Details["candidates"].([]map[string]any)[0]["ref"]; got != "n9" {
 		t.Fatalf("Public shared a candidate map with APIError: %#v", source.Details)
 	}
-	if got := source.Details["original_ref"]; got != "n7" || source.Details["phase"] != "revalidate" {
-		t.Fatalf("Public shared a scalar detail with APIError: %#v", source.Details)
-	}
-	if got := second.Details["recovery_attempted"].([]string)[1]; got != "text_rebind" {
-		t.Fatalf("two Public projections shared recovery_attempted: %#v", second.Details)
+	if got := second.Details["blocking_refs"].([]string)[0]; got != "n4" {
+		t.Fatalf("two Public projections shared blocking_refs: %#v", second.Details)
 	}
 	if got := second.Details["candidates"].([]map[string]any)[0]["ref"]; got != "n9" {
 		t.Fatalf("two Public projections shared a candidate map: %#v", second.Details)
 	}
-	if got := second.Details["kind"]; got != "text" {
-		t.Fatalf("kind lost from the second projection: %#v", second.Details)
+	if got := second.Details["reason"]; got != "target_missing" {
+		t.Fatalf("reason lost from the second projection: %#v", second.Details)
 	}
 }
 

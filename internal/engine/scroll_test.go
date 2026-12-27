@@ -208,7 +208,7 @@ func TestScrollRefContainerAcceptedAndDispatched(t *testing.T) {
 	)
 
 	result := h.actP(t, "", start.Observation.ID, protocol.Operation{
-		Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: container},
+		Type: "scroll", Target: &protocol.Target{UseRef: true, Ref: container},
 		Direction: protocol.ScrollDirectionDown,
 	})
 	if result.Outcome != OutcomeExecuted {
@@ -269,17 +269,17 @@ func TestScrollRejectsNonContainersWithoutClaim(t *testing.T) {
 	}
 
 	for name, operation := range map[string]protocol.Operation{
-		"root": {Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: root.Ref},
+		"root": {Type: "scroll", Target: &protocol.Target{UseRef: true, Ref: root.Ref},
 			Direction: protocol.ScrollDirectionDown},
-		"leaf": {Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: leaf.Ref},
+		"leaf": {Type: "scroll", Target: &protocol.Target{UseRef: true, Ref: leaf.Ref},
 			Direction: protocol.ScrollDirectionDown},
-		"disabled": {Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: disabled.Ref},
+		"disabled": {Type: "scroll", Target: &protocol.Target{UseRef: true, Ref: disabled.Ref},
 			Direction: protocol.ScrollDirectionDown},
-		"no_bounds": {Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: noBounds.Ref},
+		"no_bounds": {Type: "scroll", Target: &protocol.Target{UseRef: true, Ref: noBounds.Ref},
 			Direction: protocol.ScrollDirectionDown},
-		"context": {Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: contextNode.Ref},
+		"context": {Type: "scroll", Target: &protocol.Target{UseRef: true, Ref: contextNode.Ref},
 			Direction: protocol.ScrollDirectionDown},
-		"missing": {Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: "n9999"},
+		"missing": {Type: "scroll", Target: &protocol.Target{UseRef: true, Ref: "n9999"},
 			Direction: protocol.ScrollDirectionDown},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -312,7 +312,7 @@ func TestScrollPointSameContainerCandidatesAccepted(t *testing.T) {
 	start := h.startSession()
 
 	result := h.actP(t, "", start.Observation.ID, protocol.Operation{
-		Type: "scroll", Container: &protocol.Target{X: 540, Y: 1100},
+		Type: "scroll", Target: &protocol.Target{X: 540, Y: 1100},
 		Direction: protocol.ScrollDirectionDown,
 	})
 	if result.Outcome != OutcomeExecuted {
@@ -341,7 +341,7 @@ func TestScrollPointTwoScrollScopesAmbiguous(t *testing.T) {
 	competing := tapPublicNode(root, protocol.RoleScroll, specs[2].Bounds).Ref
 	h.device.scriptCaptures(scrollPageStep(specs), scrollPageStep(specs))
 	result := h.actP(t, "", start.Observation.ID, protocol.Operation{
-		Type: "scroll", Container: &protocol.Target{X: 540, Y: 1100},
+		Type: "scroll", Target: &protocol.Target{X: 540, Y: 1100},
 		Direction: protocol.ScrollDirectionDown,
 	})
 	proposalRequireExecuted(t, result)
@@ -367,7 +367,7 @@ func TestScrollPointWithoutContainerUnsupported(t *testing.T) {
 	start := h.startSession()
 
 	requireScrollRejected(t, h, start.Observation.ID, protocol.Operation{
-		Type: "scroll", Container: &protocol.Target{X: 540, Y: 2300},
+		Type: "scroll", Target: &protocol.Target{X: 540, Y: 2300},
 		Direction: protocol.ScrollDirectionDown,
 	}, protocol.CodeInvalidTarget)
 }
@@ -389,7 +389,7 @@ func TestScrollTooSmallContainerRejectedBeforeClaim(t *testing.T) {
 
 	for _, amount := range []string{protocol.ScrollAmountPage, protocol.ScrollAmountHalf} {
 		requireScrollRejected(t, h, start.Observation.ID, protocol.Operation{
-			Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: container},
+			Type: "scroll", Target: &protocol.Target{UseRef: true, Ref: container},
 			Direction: protocol.ScrollDirectionDown, Amount: amount,
 		}, protocol.CodeNoSafeTrajectory)
 	}
@@ -417,20 +417,18 @@ func TestScrollDefensiveValidation(t *testing.T) {
 	container := &protocol.Target{UseRef: true, Ref: scrollContainerRef(t, h)}
 
 	for name, operation := range map[string]protocol.Operation{
-		"missing_container": {Type: "scroll", Direction: protocol.ScrollDirectionDown},
-		"bad_direction":     {Type: "scroll", Container: container, Direction: "sideways"},
-		"bad_amount":        {Type: "scroll", Container: container, Direction: protocol.ScrollDirectionDown, Amount: "wide"},
-		"target": {Type: "scroll", Container: container, Direction: protocol.ScrollDirectionDown,
-			Target: &protocol.Target{UseRef: true, Ref: "n1"}},
-		"from": {Type: "scroll", Container: container, Direction: protocol.ScrollDirectionDown,
+		"missing_target": {Type: "scroll", Direction: protocol.ScrollDirectionDown},
+		"bad_direction":  {Type: "scroll", Target: container, Direction: "sideways"},
+		"bad_amount":     {Type: "scroll", Target: container, Direction: protocol.ScrollDirectionDown, Amount: "wide"},
+		"from": {Type: "scroll", Target: container, Direction: protocol.ScrollDirectionDown,
 			From: &protocol.Point{X: 1, Y: 2}},
-		"to": {Type: "scroll", Container: container, Direction: protocol.ScrollDirectionDown,
+		"to": {Type: "scroll", Target: container, Direction: protocol.ScrollDirectionDown,
 			To: &protocol.Point{X: 1, Y: 2}},
-		"key": {Type: "scroll", Container: container, Direction: protocol.ScrollDirectionDown,
+		"key": {Type: "scroll", Target: container, Direction: protocol.ScrollDirectionDown,
 			Key: "BACK"},
-		"text": {Type: "scroll", Container: container, Direction: protocol.ScrollDirectionDown,
+		"text": {Type: "scroll", Target: container, Direction: protocol.ScrollDirectionDown,
 			Text: "hello"},
-		"duration": {Type: "scroll", Container: container, Direction: protocol.ScrollDirectionDown,
+		"duration": {Type: "scroll", Target: container, Direction: protocol.ScrollDirectionDown,
 			DurationMS: 300},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -441,7 +439,7 @@ func TestScrollDefensiveValidation(t *testing.T) {
 	// A static rejection never records the scroll action fact.
 	root := currentTree(t, h.engine).Root
 	rejected := h.actP(t, "Pstaticfail", start.Observation.ID, protocol.Operation{
-		Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: root.Ref},
+		Type: "scroll", Target: &protocol.Target{UseRef: true, Ref: root.Ref},
 		Direction: protocol.ScrollDirectionDown,
 	})
 	requireNotExecuted(t, rejected, protocol.CodeInvalidTarget)
@@ -466,7 +464,7 @@ func TestScrollBusyKeepsObservationReady(t *testing.T) {
 	captures, swipes := h.device.captureCount(), swipeCount(h)
 
 	result := h.actP(t, "Pbusy", start.Observation.ID, protocol.Operation{
-		Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: container},
+		Type: "scroll", Target: &protocol.Target{UseRef: true, Ref: container},
 		Direction: protocol.ScrollDirectionDown,
 	})
 	requireNotExecuted(t, result, protocol.CodeDeviceBusy)
@@ -488,7 +486,7 @@ func TestScrollBusyKeepsObservationReady(t *testing.T) {
 	duplicate, apiErr := h.engine.Act(context.Background(), "agent", "Pbusy", &protocol.ActRequest{
 		Reference: start.Observation.ID,
 		Operation: protocol.Operation{Type: "scroll",
-			Container: &protocol.Target{UseRef: true, Ref: container}, Direction: protocol.ScrollDirectionDown},
+			Target: &protocol.Target{UseRef: true, Ref: container}, Direction: protocol.ScrollDirectionDown},
 	})
 	if apiErr != nil || duplicate.Outcome != OutcomeNotExecuted || duplicate.Effect != nil {
 		t.Fatalf("duplicate busy P = %+v, apiErr=%v", duplicate, apiErr)
@@ -500,7 +498,7 @@ func TestScrollBusyKeepsObservationReady(t *testing.T) {
 	// The same observation is still usable by a new P.
 	h.device.scriptCaptures(scrollPageStep(scrollPageSpecs(screenRect(), device.Rect{Top: 1000})))
 	retry := h.actP(t, "Pretry", start.Observation.ID, protocol.Operation{
-		Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: container},
+		Type: "scroll", Target: &protocol.Target{UseRef: true, Ref: container},
 		Direction: protocol.ScrollDirectionDown,
 	})
 	if retry.Outcome != OutcomeExecuted {
@@ -517,7 +515,7 @@ func TestScrollPlanRecordsControlledFacts(t *testing.T) {
 	container := scrollContainerRef(t, h)
 	h.device.scriptCaptures(scrollPageStep(scrollPageSpecs(screenRect(), device.Rect{Top: 1000})))
 	result := h.actP(t, "P-log", start.Observation.ID, protocol.Operation{
-		Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: container},
+		Type: "scroll", Target: &protocol.Target{UseRef: true, Ref: container},
 		Direction: protocol.ScrollDirectionDown,
 	})
 	if result.Outcome != OutcomeExecuted {
@@ -642,7 +640,7 @@ func TestScrollSafeSpanAvoidsTabBar(t *testing.T) {
 			h.device.scriptCaptures(page, page)
 
 			result := h.actP(t, "", start.Observation.ID, protocol.Operation{
-				Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: container},
+				Type: "scroll", Target: &protocol.Target{UseRef: true, Ref: container},
 				Direction: testCase.direction, Amount: testCase.amount,
 			})
 			if result.Outcome != OutcomeExecuted {
@@ -697,7 +695,7 @@ func TestScrollSafeSpanTravelThresholds(t *testing.T) {
 			start := h.startSession()
 			container := scrollContainerRef(t, h)
 			operation := protocol.Operation{
-				Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: container},
+				Type: "scroll", Target: &protocol.Target{UseRef: true, Ref: container},
 				Direction: protocol.ScrollDirectionDown, Amount: testCase.amount,
 			}
 			if !testCase.ok {
@@ -747,7 +745,7 @@ func TestScrollSafeSpanFullyBlockedRejectedBeforeClaim(t *testing.T) {
 
 	for _, amount := range []string{protocol.ScrollAmountPage, protocol.ScrollAmountHalf} {
 		requireScrollRejected(t, h, start.Observation.ID, protocol.Operation{
-			Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: container},
+			Type: "scroll", Target: &protocol.Target{UseRef: true, Ref: container},
 			Direction: protocol.ScrollDirectionDown, Amount: amount,
 		}, protocol.CodeNoSafeTrajectory)
 	}
@@ -774,7 +772,7 @@ func TestScrollSafeSpanKeepsOuterAncestorAndNestedSelection(t *testing.T) {
 	// Start outside [400,2000) and traverse the nested list without shrinking.
 	h.device.scriptCaptures(scrollPageStep(specs), scrollPageStep(specs))
 	outerResult := h.actP(t, "", start.Observation.ID, protocol.Operation{
-		Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: outer},
+		Type: "scroll", Target: &protocol.Target{UseRef: true, Ref: outer},
 		Direction: protocol.ScrollDirectionDown,
 	})
 	if outerResult.Outcome != OutcomeExecuted {
@@ -788,7 +786,7 @@ func TestScrollSafeSpanKeepsOuterAncestorAndNestedSelection(t *testing.T) {
 
 	h.device.scriptCaptures(scrollPageStep(specs), scrollPageStep(specs))
 	nestedResult := h.actP(t, "Pnested", outerResult.Observation.ID, protocol.Operation{
-		Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: nested},
+		Type: "scroll", Target: &protocol.Target{UseRef: true, Ref: nested},
 		Direction: protocol.ScrollDirectionDown,
 	})
 	if nestedResult.Outcome != OutcomeExecuted {
@@ -821,7 +819,7 @@ func TestScrollSafeSpanDoesNotInheritNonCrossingParentScope(t *testing.T) {
 
 	h.device.scriptCaptures(scrollPageStep(specs), scrollPageStep(specs))
 	result := h.actP(t, "", start.Observation.ID, protocol.Operation{
-		Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: container},
+		Type: "scroll", Target: &protocol.Target{UseRef: true, Ref: container},
 		Direction: protocol.ScrollDirectionDown,
 	})
 	if result.Outcome != OutcomeExecuted {
@@ -861,7 +859,7 @@ func TestScrollSafeSpanTieBreak(t *testing.T) {
 			container := scrollContainerRef(t, h)
 			h.device.scriptCaptures(page, page)
 			result := h.actP(t, "", start.Observation.ID, protocol.Operation{
-				Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: container},
+				Type: "scroll", Target: &protocol.Target{UseRef: true, Ref: container},
 				Direction: testCase.direction,
 			})
 			if result.Outcome != OutcomeExecuted {
@@ -1038,7 +1036,7 @@ func TestScrollRevalidateLogSeparatesSegment(t *testing.T) {
 	h.device.scriptCaptures(scrollPageStep(fresh), scrollPageStep(fresh))
 
 	result := h.actP(t, "Psegment", start.Observation.ID, protocol.Operation{
-		Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: container},
+		Type: "scroll", Target: &protocol.Target{UseRef: true, Ref: container},
 		Direction: protocol.ScrollDirectionDown,
 	})
 	requireNotExecuted(t, result, protocol.CodeTargetChanged)
@@ -1087,7 +1085,7 @@ func TestScrollSafeSpanIgnoresDisabledScrollScope(t *testing.T) {
 	h.device.scriptCaptures(page, page)
 
 	result := h.actP(t, "", start.Observation.ID, protocol.Operation{
-		Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: container},
+		Type: "scroll", Target: &protocol.Target{UseRef: true, Ref: container},
 		Direction: protocol.ScrollDirectionDown,
 	})
 	if result.Outcome != OutcomeExecuted {
@@ -1195,7 +1193,7 @@ func TestScrollEffectIndependentOfTreeChange(t *testing.T) {
 	post := effectTextPage(-50, longTexts...)
 	h.device.scriptCaptures(scrollPageStep(pre), scrollPageStep(post))
 	result := h.actP(t, "", start.Observation.ID, protocol.Operation{
-		Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: container},
+		Type: "scroll", Target: &protocol.Target{UseRef: true, Ref: container},
 		Direction: protocol.ScrollDirectionDown,
 	})
 	requireEffect(t, result, protocol.EffectObserved)
@@ -1220,7 +1218,7 @@ func TestScrollEffectOnSparseDelta(t *testing.T) {
 	post := effectTextPage(-50, texts...)
 	h.device.scriptCaptures(scrollPageStep(pre), scrollPageStep(post))
 	result := h.actP(t, "", start.Observation.ID, protocol.Operation{
-		Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: container},
+		Type: "scroll", Target: &protocol.Target{UseRef: true, Ref: container},
 		Direction: protocol.ScrollDirectionDown,
 	})
 	requireEffect(t, result, protocol.EffectObserved)
@@ -1240,7 +1238,7 @@ func TestScrollEffectUnknownOnSparsePage(t *testing.T) {
 	post := effectTextPage(-50, texts...)
 	h.device.scriptCaptures(scrollPageStep(pre), scrollPageStep(post))
 	result := h.actP(t, "", start.Observation.ID, protocol.Operation{
-		Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: container},
+		Type: "scroll", Target: &protocol.Target{UseRef: true, Ref: container},
 		Direction: protocol.ScrollDirectionDown,
 	})
 	requireEffect(t, result, protocol.EffectUnknown)

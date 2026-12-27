@@ -365,7 +365,7 @@ var toolCatalog = []toolDefinition{
 			"  - tap / long_press: target {ref} or {x,y}; bubble (default true) and assume_action (default false) are ref-only. Assume only with independent evidence the target itself responds; never use routinely or to bypass a safety error. Verify the effect before retrying. Prefer the node's own action; check declared/inferred taps and never force coordinates through blockers.\n" +
 			"  - text: focuses and replaces field (\"\" clears). auto_submit=false (default) leaves drafts unsent; auto_submit=true allows one authorized submit (omit submit_ref for ENTER, or pass button ref with no ENTER fallback; submit_ref requires explicit auto_submit=true). Write-only omits text_input; never re-submit after automatic success. Involve the user for protected input.\n" +
 			"  - swipe: from/to pixels, optional duration_ms (50-2000, default 300).\n" +
-			"  - scroll: container ({ref} or {x,y}), content direction to reveal, optional amount (default page). Compare edge items with effect (missing = unknown).\n" +
+			"  - scroll: target ({ref} of scroll container or item inside it, or {x,y}), content direction to reveal, optional amount (default page). Compare edge items with effect (missing = unknown).\n" +
 			"  - key: 59-key name, optional 1-4 distinct modifiers (HOME/APP_SWITCH forbid modifiers; HOME/APP_SWITCH/META require primary mode).\n" +
 			"  - double_tap / pinch: screen pixels only; pinch takes midpoint, expand/contract, optional amount (default normal).\n" +
 			"- Results: judge execution separately from observation, image, act_watch, and warnings; follow error.message and note lines.",
@@ -573,11 +573,11 @@ var toolCatalog = []toolDefinition{
         "double_tap",
         "pinch"
       ],
-      "description": "Only use fields for the selected action. tap/long_press: target, optional bubble and assume_action. text: target and text, optional auto_submit and submit_ref. swipe: from and to, optional duration_ms. scroll: container and direction, optional amount. key: key, optional modifiers. double_tap: target (x,y). pinch: target (x,y) and direction, optional amount."
+      "description": "Only use fields for the selected action. tap/long_press: target, optional bubble and assume_action. text: target and text, optional auto_submit and submit_ref. swipe: from and to, optional duration_ms. scroll: target (scroll container, item inside it, or x,y) and direction, optional amount. key: key, optional modifiers. double_tap: target (x,y). pinch: target (x,y) and direction, optional amount."
     },
     "target": {
       "type": "object",
-      "description": "{ref} (preferred) or {x,y}; never mix.",
+      "description": "{ref} (preferred) or {x,y}; never mix. For scroll, targets the container or an item inside it (not a destination to reveal).",
       "minProperties": 1,
       "properties": {
         "ref": {
@@ -664,27 +664,6 @@ var toolCatalog = []toolDefinition{
       "minimum": 50,
       "maximum": 2000,
       "default": 300
-    },
-    "container": {
-      "type": "object",
-      "description": "{ref} (preferred) or {x,y}; never mix.",
-      "minProperties": 1,
-      "properties": {
-        "ref": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 64
-        },
-        "x": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "y": {
-          "type": "integer",
-          "minimum": 0
-        }
-      },
-      "additionalProperties": false
     },
     "direction": {
       "type": "string",

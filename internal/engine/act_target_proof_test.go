@@ -13,8 +13,8 @@ import (
 )
 
 // This file states the #36 target-proof criteria of §4.2/§4.3/§5.2 as
-// executable expectations: the anti-rebuild Tier 4 for ref targets, the
-// changed_ref attribution, and the layered coordinate/bare-swipe proofs.
+// executable expectations: the anti-rebuild Tier 4 for ref targets and the
+// layered coordinate/bare-swipe proofs.
 
 // TestActTargetLogRecordsProvenTier proves the #36 log fact: one proven ref
 // target records the bounded integer level that actually matched.
@@ -257,8 +257,6 @@ func TestTier4RejectsWithoutSemanticEvidence(t *testing.T) {
 	root := currentTree(t, h.engine).Root
 	target := targetProofNodeByBounds(t, root,
 		device.Rect{Left: 200, Top: 400, Right: 800, Bottom: 600})
-	panel := targetProofNodeByBounds(t, root,
-		device.Rect{Left: 50, Top: 200, Right: 1030, Bottom: 1000})
 	h.device.scriptCaptures(proposalCaptureStep(func(display device.Display) device.Capture {
 		fresh.Display = display
 		return fresh
@@ -268,13 +266,14 @@ func TestTier4RejectsWithoutSemanticEvidence(t *testing.T) {
 		Type: "tap", Target: &protocol.Target{UseRef: true, Ref: target.Ref},
 	})
 	proposalRequireTargetChanged(t, result, "lineage_changed")
-	targetProofRequireDetailsString(t, result, "changed_ref", panel.Ref)
+	if changed, exists := result.Error.Details["changed_ref"]; exists {
+		t.Fatalf("changed_ref unexpectedly present: %#v", changed)
+	}
 	proposalRequireNoDispatch(t, h)
 }
 
-// TestTier4InsertionOnlyWrapperOmitsChangedRef proves the strict attribution:
-// when the old ancestors are all still uniquely present behind a newly inserted
-// opaque wrapper, no old public ancestor is blamed and changed_ref is omitted.
+// TestTier4InsertionOnlyWrapperOmitsChangedRef confirms that an insertion-only
+// wrapper still returns lineage_changed with no retired ancestor ref detail.
 func TestTier4InsertionOnlyWrapperOmitsChangedRef(t *testing.T) {
 	display := targetProofDisplay()
 	original := targetProofPanelPage(display, "old_panel",

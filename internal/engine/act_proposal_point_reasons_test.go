@@ -445,7 +445,6 @@ func TestProposalTargetChangedNineReasonMatrix(t *testing.T) {
 				},
 			})
 		requireActRejectionDetails(t, result, "tap", child.Ref, targetChangedReasonChildChanged)
-		requireRecoveryAttempts(t, result, protocol.AutoRecoveryContainerRebind, protocol.AutoRecoveryTransientRetry)
 		proposalRequireNoDispatch(t, harnessUnderTest)
 	})
 
@@ -546,8 +545,6 @@ func TestProposalTargetChangedNineReasonMatrix(t *testing.T) {
 				root := currentTree(t, harnessUnderTest.engine).Root
 				target := targetProofNodeByBounds(t, root,
 					device.Rect{Left: 200, Top: 400, Right: 800, Bottom: 600})
-				panel := targetProofNodeByBounds(t, root,
-					device.Rect{Left: 50, Top: 200, Right: 1030, Bottom: 1000})
 				harnessUnderTest.device.scriptCaptures(freshStep)
 
 				result := harnessUnderTest.actP(t, "", start.Observation.ID,
@@ -558,8 +555,8 @@ func TestProposalTargetChangedNineReasonMatrix(t *testing.T) {
 						},
 					})
 				proposalRequireTargetChanged(t, result, "lineage_changed")
-				if got := result.Error.Details["changed_ref"]; got != panel.Ref {
-					t.Fatalf("changed_ref = %#v, want %q", got, panel.Ref)
+				if _, exists := result.Error.Details["changed_ref"]; exists {
+					t.Fatalf("changed_ref unexpectedly present: %#v", result.Error.Details)
 				}
 				proposalRequireNoDispatch(t, harnessUnderTest)
 			})
@@ -612,7 +609,7 @@ func TestProposalTargetChangedNineReasonMatrix(t *testing.T) {
 		result := harnessUnderTest.actP(t, "", start.Observation.ID,
 			protocol.Operation{
 				Type: "scroll",
-				Container: &protocol.Target{
+				Target: &protocol.Target{
 					UseRef: true, Ref: containers[0].Ref,
 				},
 				Direction: protocol.ScrollDirectionDown,
@@ -642,13 +639,12 @@ func TestProposalTargetChangedNineReasonMatrix(t *testing.T) {
 		result := harnessUnderTest.actP(t, "", start.Observation.ID,
 			protocol.Operation{
 				Type: "scroll",
-				Container: &protocol.Target{
+				Target: &protocol.Target{
 					UseRef: true, Ref: containers[0].Ref,
 				},
 				Direction: protocol.ScrollDirectionDown,
 			})
 		requireActRejectionDetails(t, result, "scroll", containers[0].Ref, targetChangedReasonTrajectoryBlocked)
-		requireRecoveryAttempts(t, result, protocol.AutoRecoveryTransientRetry)
 		if result.Observation == nil {
 			t.Fatal("blocked trajectory did not deliver an observation")
 		}

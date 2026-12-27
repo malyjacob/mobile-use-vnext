@@ -37,7 +37,7 @@ func TestFlatActRequiredAndForeignFields(t *testing.T) {
 	for kind, fields := range map[string]map[string]any{
 		"tap": {"target": point}, "long_press": {"target": point}, "text": {"target": point, "text": ""},
 		"swipe":  {"from": point, "to": map[string]int{"x": 1, "y": 2}},
-		"scroll": {"container": point, "direction": "down"}, "key": {"key": "BACK"},
+		"scroll": {"target": point, "direction": "down"}, "key": {"key": "BACK"},
 		"double_tap": {"target": point}, "pinch": {"target": point, "direction": "expand"},
 	} {
 		t.Run(kind, func(t *testing.T) {

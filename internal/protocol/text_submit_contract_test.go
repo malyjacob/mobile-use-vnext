@@ -18,7 +18,7 @@ func TestPressEnterIsRetired(t *testing.T) {
 		`{"kind":"long_press","target":{"ref":"n1"},"press_enter":true}`,
 		`{"kind":"key","key":"BACK","press_enter":false}`,
 		`{"kind":"swipe","from":{"x":1,"y":2},"to":{"x":3,"y":4},"press_enter":false}`,
-		`{"kind":"scroll","container":{"ref":"n1"},"direction":"down","press_enter":false}`,
+		`{"kind":"scroll","target":{"ref":"n1"},"direction":"down","press_enter":false}`,
 	}
 	for _, operation := range bodies {
 		_, apiErr := actOperation(t, operation)
@@ -263,13 +263,11 @@ func TestTextSubmitNotExecutedStatus(t *testing.T) {
 	}
 }
 
-// TestChangedRefDetailContract pins changed_ref as an optional controlled
-// target_changed detail that survives the result wire in both directions and
-// never restates the rejection reason.
-func TestChangedRefDetailContract(t *testing.T) {
-	apiErr := NewError(Status(CodeTargetChanged), CodeTargetChanged, "目标已变化").
-		WithDetail("reason", "lineage_changed").
-		WithDetail("changed_ref", "n42")
+// TestTargetChangedReasonDetailContract pins the slimmed target_changed
+// details shape without the retired changed_ref key.
+func TestTargetChangedReasonDetailContract(t *testing.T) {
+	apiErr := NewError(Status(CodeTargetChanged), CodeTargetChanged, "目标所在结构已变化，本次未派发；请先读新 O 或按 recovery 重新定位").
+		WithDetail("reason", "lineage_changed")
 	if got := Status(CodeTargetChanged); got != http.StatusConflict {
 		t.Fatalf("target_changed status = %d, want 409", got)
 	}
@@ -278,29 +276,21 @@ func TestChangedRefDetailContract(t *testing.T) {
 		Error: apiErr.Public(),
 	})
 	if err != nil {
-		t.Fatalf("encode changed_ref result: %v", err)
+		t.Fatalf("encode target_changed result: %v", err)
 	}
 	decoded, err := decodeResult(t, string(body))
 	if err != nil {
-		t.Fatalf("decode changed_ref result: %v", err)
+		t.Fatalf("decode target_changed result: %v", err)
 	}
 	if decoded.Error == nil || decoded.Error.Code != CodeTargetChanged {
 		t.Fatalf("decoded error = %+v", decoded.Error)
 	}
-	if decoded.Error.Details["changed_ref"] != "n42" ||
-		decoded.Error.Details["reason"] != "lineage_changed" {
+	if decoded.Error.Details["reason"] != "lineage_changed" {
 		t.Fatalf("decoded details = %#v", decoded.Error.Details)
 	}
-
-	// The detail is optional: a rejection that cannot locate the ancestor
-	// simply omits it, and no other detail key is invented.
-	plain := NewError(Status(CodeTargetChanged), CodeTargetChanged, "目标已变化").
-		WithDetail("reason", "lineage_changed")
-	plainBody, err := JSON(&Result{Error: plain.Public()})
-	if err != nil {
-		t.Fatalf("encode plain target_changed: %v", err)
-	}
-	if strings.Contains(string(plainBody), "changed_ref") {
-		t.Fatalf("changed_ref was invented: %s", plainBody)
+	for _, retired := range []string{"phase", "kind", "original_ref", "changed_ref", "recovery_attempted"} {
+		if strings.Contains(string(body), `"`+retired+`"`) {
+			t.Fatalf("%s was emitted: %s", retired, body)
+		}
 	}
 }

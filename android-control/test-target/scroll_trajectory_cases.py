@@ -255,11 +255,11 @@ def observe_checked(invoke, ref, expected_display):
 
 
 def act_operation(scene, target, amount):
-    op = {"type": "scroll", "direction": "down", "amount": amount, "container": {"ref": target["ref"]}}
+    op = {"type": "scroll", "direction": "down", "amount": amount, "target": {"ref": target["ref"]}}
     if scene == "window_point":
-        op["container"] = {"x": 5, "y": 1005}
+        op["target"] = {"x": 5, "y": 1005}
     elif scene == "dense_point":
-        op["container"] = {"x": target["bounds"][0] + 5, "y": target["bounds"][1] + 5}
+        op["target"] = {"x": target["bounds"][0] + 5, "y": target["bounds"][1] + 5}
     return op
 
 
@@ -296,21 +296,8 @@ def assert_case(scene, amount, resp, after, target, orig_refs, risk_ref, before_
                 raise RuntimeError("dynamic_revision", case_id, after.get("revision"))
             if err.get("code") != "target_changed":
                 raise RuntimeError("dynamic_code", case_id, err.get("code"))
-            if (
-                details.get("phase") != "revalidate"
-                or details.get("kind") != "scroll"
-                or details.get("reason") != "trajectory_blocked"
-                or details.get("original_ref") != target["ref"]
-                or "transient_retry" not in (details.get("recovery_attempted") or [])
-            ):
-                raise RuntimeError(
-                    "dynamic_details",
-                    case_id,
-                    details.get("phase"),
-                    details.get("kind"),
-                    details.get("reason"),
-                    details.get("recovery_attempted"),
-                )
+            if details.get("reason") != "trajectory_blocked":
+                raise RuntimeError("dynamic_details", case_id, details.get("reason"))
             fresh_obs = resp.get("observation")
             if fresh_obs and details.get("blocking_refs"):
                 if fresh_obs.get("id") and invoke is not None:
@@ -403,7 +390,6 @@ def package_result(label, amount, resp, after, before_rev, status_matched=None):
         "error_reason": details.get("reason"),
         "error_scope": details.get("scope"),
         "has_scope_ref": "scope_ref" in details,
-        "recovery_attempted": details.get("recovery_attempted"),
         "travel": after.get("travel"),
         "drift": after.get("drift"),
         "main_delta": after.get("dy0"),

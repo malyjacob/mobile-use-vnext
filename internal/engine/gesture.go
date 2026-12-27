@@ -107,13 +107,11 @@ func gestureNoSafeTrajectory(reason string) *protocol.APIError {
 }
 
 func gestureTargetChangedPoint() *protocol.APIError {
-	return targetChangedError(targetChangedReasonPointChanged,
-		"目标窗口或中心归属已变化，本次未派发")
+	return targetChangedByReason(targetChangedReasonPointChanged)
 }
 
 func gestureTargetChangedTrajectory() *protocol.APIError {
-	return targetChangedError(targetChangedReasonTrajectoryBlocked,
-		"原手势轨迹在最新界面上不再安全，本次未派发")
+	return targetChangedByReason(targetChangedReasonTrajectoryBlocked)
 }
 
 func gestureForegroundUnknown() *protocol.APIError {

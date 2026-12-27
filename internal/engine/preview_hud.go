@@ -448,8 +448,8 @@ func (e *Engine) emitStaticFailedHud(obs *observationState, local *observationSt
 				fallbackBounds = lookupPublicNodeBounds(local, op.Target.Ref)
 			}
 		case protocol.PreviewHudKindScroll:
-			if scroll == nil && op.Container != nil && op.Container.UseRef {
-				fallbackBounds = lookupPublicNodeBounds(local, op.Container.Ref)
+			if scroll == nil && op.Target != nil && op.Target.UseRef {
+				fallbackBounds = lookupPublicNodeBounds(local, op.Target.Ref)
 			}
 		}
 	}
@@ -527,13 +527,13 @@ func (e *Engine) emitStaticFailedHud(obs *observationState, local *observationSt
 				if from != nil && to != nil {
 					ev.From, ev.To = from, to
 				}
-			} else if op.Container != nil && op.Container.UseRef {
+			} else if op.Target != nil && op.Target.UseRef {
 				if fallbackBounds != nil {
 					ev.TargetRect = clipPreviewHudRectCoords(
 						fallbackBounds.Left, fallbackBounds.Top, fallbackBounds.Right, fallbackBounds.Bottom, d)
 				}
-			} else if op.Container != nil {
-				ev.Point = hudPointIfInDisplay(op.Container.X, op.Container.Y, d)
+			} else if op.Target != nil {
+				ev.Point = hudPointIfInDisplay(op.Target.X, op.Target.Y, d)
 			}
 		}
 	}

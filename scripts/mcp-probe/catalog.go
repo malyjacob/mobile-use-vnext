@@ -149,7 +149,7 @@ func checkActSchemas(tool *sdk.Tool) *checkError {
 		return failure
 	}
 	props, _ := doc["properties"].(map[string]any)
-	names := []string{"reference", "kind", "image", "watch", "wait_for", "target", "container", "from", "to", "duration_ms", "amount", "direction", "key", "modifiers", "text", "bubble", "assume_action", "auto_submit", "submit_ref"}
+	names := []string{"reference", "kind", "image", "watch", "wait_for", "target", "from", "to", "duration_ms", "amount", "direction", "key", "modifiers", "text", "bubble", "assume_action", "auto_submit", "submit_ref"}
 	if doc["type"] != "object" || doc["additionalProperties"] != false || doc["anyOf"] != nil || len(props) != len(names) || !sameStringSet(schemaEnumStrings(doc["required"]), []string{"reference", "kind"}) {
 		return failf("act_schema_invalid")
 	}
@@ -172,11 +172,9 @@ func checkActSchemas(tool *sdk.Tool) *checkError {
 	if duration["type"] != "integer" || duration["minimum"] != float64(50) || duration["maximum"] != float64(2000) || duration["default"] != float64(300) {
 		return failf("act_duration_bounds_mismatch")
 	}
-	for _, member := range []string{"target", "container"} {
-		target, _ := schemaProperty(doc, member)
-		if failure := checkActSelectorSchema(target, member); failure != nil {
-			return failure
-		}
+	target, _ := schemaProperty(doc, "target")
+	if failure := checkActSelectorSchema(target, "target"); failure != nil {
+		return failure
 	}
 	textIf, okIf := doc["if"].(map[string]any)
 	textThen, okThen := doc["then"].(map[string]any)
@@ -215,14 +213,15 @@ func checkActSchemas(tool *sdk.Tool) *checkError {
 		{"text_submit_ref_without_auto_submit", map[string]any{"kind": "text", "target": map[string]any{"ref": "n1"}, "text": "x", "submit_ref": "n2"}, false, false},
 		{"text_submit_ref_with_auto_submit_false", map[string]any{"kind": "text", "target": map[string]any{"ref": "n1"}, "text": "x", "auto_submit": false, "submit_ref": "n2"}, false, false},
 		{"home_modifiers", map[string]any{"kind": "key", "key": "HOME", "modifiers": []any{"CTRL"}}, false, false},
-		{"scroll_down", map[string]any{"kind": "scroll", "container": map[string]any{"ref": "n1"}, "direction": "down"}, true, true},
-		{"scroll_page", map[string]any{"kind": "scroll", "container": map[string]any{"ref": "n1"}, "direction": "down", "amount": "page"}, true, true},
+		{"scroll_down", map[string]any{"kind": "scroll", "target": map[string]any{"ref": "n1"}, "direction": "down"}, true, true},
+		{"scroll_page", map[string]any{"kind": "scroll", "target": map[string]any{"ref": "n1"}, "direction": "down", "amount": "page"}, true, true},
+		{"scroll_retired_container", map[string]any{"kind": "scroll", "container": map[string]any{"ref": "n1"}, "direction": "down"}, false, false},
 		{"pinch_expand", map[string]any{"kind": "pinch", "target": map[string]any{"x": 0, "y": 0}, "direction": "expand"}, true, true},
 		{"pinch_small", map[string]any{"kind": "pinch", "target": map[string]any{"x": 0, "y": 0}, "direction": "contract", "amount": "small"}, true, true},
 		{"double_tap_target", map[string]any{"kind": "double_tap", "target": map[string]any{"x": 0, "y": 0}}, true, true},
-		{"scroll_expand_swapped", map[string]any{"kind": "scroll", "container": map[string]any{"ref": "n1"}, "direction": "expand"}, true, false},
+		{"scroll_expand_swapped", map[string]any{"kind": "scroll", "target": map[string]any{"ref": "n1"}, "direction": "expand"}, true, false},
 		{"pinch_down_swapped", map[string]any{"kind": "pinch", "target": map[string]any{"x": 0, "y": 0}, "direction": "down"}, true, false},
-		{"scroll_small_swapped", map[string]any{"kind": "scroll", "container": map[string]any{"ref": "n1"}, "direction": "down", "amount": "small"}, true, false},
+		{"scroll_small_swapped", map[string]any{"kind": "scroll", "target": map[string]any{"ref": "n1"}, "direction": "down", "amount": "small"}, true, false},
 		{"pinch_page_swapped", map[string]any{"kind": "pinch", "target": map[string]any{"x": 0, "y": 0}, "direction": "expand", "amount": "page"}, true, false},
 		{"double_tap_amount", map[string]any{"kind": "double_tap", "target": map[string]any{"x": 0, "y": 0}, "amount": "normal"}, true, false},
 		{"double_tap_direction", map[string]any{"kind": "double_tap", "target": map[string]any{"x": 0, "y": 0}, "direction": "expand"}, true, false},

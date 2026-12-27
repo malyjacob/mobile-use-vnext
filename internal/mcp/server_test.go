@@ -454,7 +454,7 @@ func TestToolCatalog(t *testing.T) {
 }
 
 // TestActScrollForwarded proves the admitted scroll branch reaches the device
-// service with the canonical container/direction/amount body, projects the
+// service with the canonical target/direction/amount body, projects the
 // concluded effect as an explicit text line and omits the quality evidence
 // object from readable text while retaining both in structured content.
 func TestActScrollForwarded(t *testing.T) {
@@ -471,7 +471,7 @@ func TestActScrollForwarded(t *testing.T) {
 	result := callTestTool(t, session, "act", map[string]any{
 		"reference": "O1",
 		"kind":      "scroll",
-		"container": map[string]any{"ref": "n372"},
+		"target":    map[string]any{"ref": "n372"},
 		"direction": "down",
 		"amount":    "page",
 	})
@@ -480,7 +480,7 @@ func TestActScrollForwarded(t *testing.T) {
 	}
 	requests := fake.requestsFor("act")
 	wantBody := `{"reference":"O1","kind":"scroll",` +
-		`"container":{"ref":"n372"},"direction":"down","amount":"page","image":false}`
+		`"target":{"ref":"n372"},"direction":"down","amount":"page","image":false}`
 	if len(requests) != 1 || requests[0].Body != wantBody {
 		t.Fatalf("scroll body changed: %+v", requests)
 	}

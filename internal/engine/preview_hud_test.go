@@ -428,7 +428,7 @@ func TestPreviewHudAllEightActKindsAndNoLeak(t *testing.T) {
 	res, err = hh.engine.Act(context.Background(), "agent", "P-scroll", &protocol.ActRequest{
 		Reference: obsRes.Observation.ID,
 		Operation: protocol.Operation{
-			Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: scrollRef},
+			Type: "scroll", Target: &protocol.Target{UseRef: true, Ref: scrollRef},
 			Direction: "down", Amount: "page",
 		},
 	})

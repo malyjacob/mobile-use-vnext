@@ -29,7 +29,7 @@ func (s *argumentSurvey) required(form, key string, obj argumentObject) bool {
 			return true
 		case "target":
 			return slices.Contains(actionMembers[s.branch], "target")
-		case "text", "key", "container", "from", "to", "direction":
+		case "text", "key", "from", "to", "direction":
 			return slices.Contains(actionMembers[s.branch], key)
 		}
 	case "point":

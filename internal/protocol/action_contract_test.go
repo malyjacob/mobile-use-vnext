@@ -51,7 +51,7 @@ func TestActEffectiveBranchMembers(t *testing.T) {
 		{"key_auto_submit", `{"kind":"key","key":"BACK","auto_submit":true}`, false, false, false, false, false, "", false},
 		{"key_submit_ref", `{"kind":"key","key":"BACK","submit_ref":"n2"}`, false, false, false, false, false, "", false},
 		{"swipe_auto_submit", `{"kind":"swipe","from":{"x":1,"y":2},"to":{"x":3,"y":4},"auto_submit":true}`, false, false, false, false, false, "", false},
-		{"scroll_submit_ref", `{"kind":"scroll","container":{"ref":"n1"},"direction":"down","submit_ref":"n2"}`, false, false, false, false, false, "", false},
+		{"scroll_submit_ref", `{"kind":"scroll","target":{"ref":"n1"},"direction":"down","submit_ref":"n2"}`, false, false, false, false, false, "", false},
 		{"bubble_null", `{"kind":"tap","target":{"ref":"n1"},"bubble":null}`, false, false, false, false, false, "", false},
 		{"bubble_string", `{"kind":"tap","target":{"ref":"n1"},"bubble":"true"}`, false, false, false, false, false, "", false},
 		{"auto_submit_null", `{"kind":"text","target":{"ref":"n1"},"text":"x","auto_submit":null}`, false, false, false, false, false, "", false},

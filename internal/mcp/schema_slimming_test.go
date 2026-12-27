@@ -18,7 +18,7 @@ var workflowSchemaBaseline = map[string]string{
 	"observe":   "bfd1cdeb3f2a5f511977cb130c0574ee6877f10d054e1085f8ab7487d02aae40",
 	"snap":      "3bccdb46d641a32bc53e9cf556c3641f3dc3b1ce20e04739ac458a7a38900c9a",
 	"wait_for":  "b00565a5e657b892856938de619a93b812db64d8c6e13499dcf8c04eaefbf446",
-	"act":       "e221cec2043f4f6a29c26738247b916d7f27b2ed71597f90d62831913723307e",
+	"act":       "30796ad076568c87aced6e5955efbd889a1174e1a0bcbf224dff902b0fc9eace",
 	"inspect":   "27a5ad9611767269da16193fc7194e1588f0f898f4e83c9a6fe6f7dd8a440a35",
 	"keepalive": "35889d08c9493a83a50cb44c2848d1198f69ec0ae2b1233fc3c8cfb97b1b0970",
 	"end":       "e52c67a84a90a1c59f0518503733e6848e9564e05b5eaac53ccfa3b10f938e6e",
@@ -73,7 +73,7 @@ func TestDiscoverySchemaStructureBaseline(t *testing.T) {
 		}
 		stripDiscoverySchemaDescriptions(schema)
 		if !matchesWorkflowSchema(t, tool.Name, schema) {
-			t.Errorf("%s: structure differs from the pinned baseline (13 tools at 8053230; act at contract 75)", tool.Name)
+			t.Errorf("%s: structure differs from the pinned baseline (13 tools at 8053230; act at contract 77)", tool.Name)
 		}
 		structure = append(structure, toolStructure{tool.Name, schema, tool.ReadOnlyHint})
 	}
@@ -81,7 +81,7 @@ func TestDiscoverySchemaStructureBaseline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const baseline = "9d8301786a610597c231304200ab71b655c68d942be5dff67ea6f786e58999c1"
+	const baseline = "e2118ead3bce0bab388b710d1eb9b51462f0c947a21afea77f6dd4a65b7c1f63"
 	if got := fmt.Sprintf("%x", sha256.Sum256(wire)); got != baseline {
 		t.Fatalf("catalog structure digest = %s, want %s", got, baseline)
 	}
@@ -102,7 +102,6 @@ func TestWorkflowSchemaRejectsDrift(t *testing.T) {
 		{"act", `"kind":{"enum":["tap","long_press",`, `"kind":{"enum":["tap",`},
 		{"act", `"from":{"additionalProperties":false`, `"from":{"additionalProperties":true`},
 		{"act", `"target":{"additionalProperties":false,"minProperties":1,"properties":{"ref"`, `"target":{"additionalProperties":true,"minProperties":1,"properties":{"ref"`},
-		{"act", `"container":{"additionalProperties":false,"minProperties":1`, `"container":{"additionalProperties":false,"minProperties":0`},
 	} {
 		var schema map[string]any
 		if err := json.Unmarshal(testDefinitionByName(t, tc.tool).schema, &schema); err != nil {

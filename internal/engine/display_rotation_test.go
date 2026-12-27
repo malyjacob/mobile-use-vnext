@@ -202,7 +202,7 @@ func TestDisplayRotationActRevalidationGate(t *testing.T) {
 		container := scrollContainerRef(t, h)
 		h.device.scriptCaptures(displayRotationWrapStep(scrollPageStep(specs), displayRotationW, displayRotationH, 1))
 		result := h.actP(t, "", start.Observation.ID, protocol.Operation{
-			Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: container}, Direction: "down",
+			Type: "scroll", Target: &protocol.Target{UseRef: true, Ref: container}, Direction: "down",
 		})
 		requireNotExecuted(t, result, protocol.CodeStaleScreen)
 		if swipeCount(h) != 0 {

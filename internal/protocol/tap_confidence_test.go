@@ -55,7 +55,7 @@ func TestTapConfidenceSetWire(t *testing.T) {
 }
 
 func TestTapConfidenceCandidates(t *testing.T) {
-	const raw = `{"code":"no_safe_point","message":"blocked","details":{"candidates":[{"ref":"n3","role":"view","actions":["tap"],"bounds":[0,0,30,50],"relation":"child","executable":true`
+	const raw = `{"code":"no_safe_point","message":"blocked","details":{"candidates":[{"ref":"n3","relation":"child","executable":true`
 	for _, tc := range []struct {
 		extra         string
 		good, emitted bool
@@ -66,6 +66,8 @@ func TestTapConfidenceCandidates(t *testing.T) {
 		{`,"tap_confidence":"declared","tap_confidence":"inferred"`, false, false},
 		{`,"tap_confidence":17`, false, false}, {`,"Tap_Confidence":"declared"`, false, false},
 		{`,"confidence":"declared"`, false, false}, {`,"label":["x"]`, false, false},
+		{`,"role":"view"`, false, false}, {`,"actions":["tap"]`, false, false},
+		{`,"bounds":[0,0,30,50]`, false, false},
 	} {
 		var e Error
 		err := json.Unmarshal([]byte(raw+tc.extra+"}]}}"), &e)
@@ -79,9 +81,29 @@ func TestTapConfidenceCandidates(t *testing.T) {
 			}
 		}
 	}
-	for _, bad := range []string{strings.Replace(raw, `["tap"]`, `["swipe"]`, 1), strings.Replace(raw, `"view"`, `"root"`, 1), strings.Replace(raw, `"ref":"n3",`, "", 1)} {
-		if json.Unmarshal([]byte(bad+`,"tap_confidence":"inferred"}]}}`), new(Error)) == nil {
-			t.Fatal("accepted inconsistent candidate")
+	for _, relation := range []string{"child", "ancestor", "overlapping", "competing", "page_scroll"} {
+		body := `{"code":"no_safe_point","message":"blocked","details":{"candidates":[{"ref":"n3","relation":"` + relation + `","executable":true}]}}`
+		if err := json.Unmarshal([]byte(body), new(Error)); err != nil {
+			t.Fatalf("rejected valid relation %q: %v", relation, err)
+		}
+	}
+	for _, bad := range []string{
+		`{"code":"no_safe_point","message":"blocked","details":{"candidates":null}}`,
+		`{"code":"no_safe_point","message":"blocked","details":{"candidates":{}}}`,
+		`{"code":"no_safe_point","message":"blocked","details":{"candidates":[{"ref":"n1","relation":"child","executable":true},{"ref":"n2","relation":"child","executable":true},{"ref":"n3","relation":"child","executable":true},{"ref":"n4","relation":"child","executable":true},{"ref":"n5","relation":"child","executable":true}]}}`,
+		`{"code":"no_safe_point","message":"blocked","details":{"candidates":[{"relation":"child","executable":true}]}}`,
+		`{"code":"no_safe_point","message":"blocked","details":{"candidates":[{"ref":"","relation":"child","executable":true}]}}`,
+		`{"code":"no_safe_point","message":"blocked","details":{"candidates":[{"ref":"x1","relation":"child","executable":true}]}}`,
+		`{"code":"no_safe_point","message":"blocked","details":{"candidates":[{"ref":"n0","relation":"child","executable":true}]}}`,
+		`{"code":"no_safe_point","message":"blocked","details":{"candidates":[{"ref":"n3","relation":"sibling","executable":true}]}}`,
+		`{"code":"no_safe_point","message":"blocked","details":{"candidates":[{"ref":"n3","relation":"nearby","executable":true}]}}`,
+		`{"code":"no_safe_point","message":"blocked","details":{"candidates":[{"ref":"n3","relation":"","executable":true}]}}`,
+		`{"code":"no_safe_point","message":"blocked","details":{"candidates":[{"ref":"n3","executable":true}]}}`,
+		`{"code":"no_safe_point","message":"blocked","details":{"candidates":[{"ref":"n3","relation":"child"}]}}`,
+		`{"code":"no_safe_point","message":"blocked","details":{"candidates":[{"ref":"n3","relation":"child","executable":"true"}]}}`,
+	} {
+		if json.Unmarshal([]byte(bad), new(Error)) == nil {
+			t.Fatalf("accepted invalid candidate payload: %s", bad)
 		}
 	}
 }

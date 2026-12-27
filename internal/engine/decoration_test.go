@@ -48,7 +48,7 @@ func TestDecorationEngine(t *testing.T) {
 		op := &protocol.Operation{Type: kind, Target: target}
 		if kind == "scroll" {
 			op.Target = nil
-			op.Container = target
+			op.Target = target
 			op.Direction = "up"
 		}
 		_, _, _, _, err := staticActContentCheckWithTap(obs, op)

@@ -76,7 +76,7 @@ func TestActRevalidateScrollOverlapSignaturesZeroDispatch(t *testing.T) {
 			old := *h.engine.current
 			h.engine.mu.Unlock()
 			n := publicNodeByRawIndex(old.Projection, 2)
-			request := &protocol.ActRequest{Reference: id, Operation: protocol.Operation{Type: "scroll", Direction: "down", Amount: "step", Container: &protocol.Target{UseRef: true, Ref: n.Ref}}}
+			request := &protocol.ActRequest{Reference: id, Operation: protocol.Operation{Type: "scroll", Direction: "down", Amount: "step", Target: &protocol.Target{UseRef: true, Ref: n.Ref}}}
 			plan, err := resolveScrollPlan(&old, &request.Operation)
 			if err != nil || plan == nil || plan.relaxLevel != relaxLevelL3 {
 				t.Fatalf("L3 fixture: %+v %v", plan, err)

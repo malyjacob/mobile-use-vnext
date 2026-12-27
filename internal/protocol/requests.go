@@ -382,9 +382,6 @@ type Operation struct {
 	// array.
 	Modifiers    []string
 	HasModifiers bool
-	// Container is the scroll-only container selector; it has the same
-	// reference-or-coordinate semantics as Target.
-	Container *Target
 	// Direction is shared by the scroll and pinch branches with a
 	// branch-specific closed set: the ScrollDirection* values for scroll and
 	// GestureDirectionExpand/GestureDirectionContract for pinch.
@@ -498,7 +495,7 @@ func (o *Operation) ValidateEffectiveDefaults() *APIError {
 		}
 	case "key":
 		if o.Target != nil || o.From != nil || o.To != nil || o.Text != "" ||
-			o.Container != nil || o.Direction != "" || o.Amount != "" || o.DurationMS != 0 {
+			o.Direction != "" || o.Amount != "" || o.DurationMS != 0 {
 			return Invalid("key 操作只接受 key 与可选的 modifiers")
 		}
 		if o.HasBubble {
@@ -559,7 +556,7 @@ func (o *Operation) ValidateEffectiveDefaults() *APIError {
 // excluded because pinch shares them; double_tap checks those separately.
 func (o *Operation) hasForeignGestureMembers() bool {
 	return o.From != nil || o.To != nil || o.Key != "" ||
-		o.HasModifiers || o.Modifiers != nil || o.Text != "" || o.Container != nil ||
+		o.HasModifiers || o.Modifiers != nil || o.Text != "" ||
 		o.DurationMS != 0 || o.HasBubble || o.HasAutoSubmit || o.HasSubmitRef
 }
 
@@ -1185,7 +1182,6 @@ type rawOperation struct {
 	Key          jsontext.Value `json:"key"`
 	Modifiers    jsontext.Value `json:"modifiers"`
 	Text         jsontext.Value `json:"text"`
-	Container    optionalObject `json:"container"`
 	Direction    jsontext.Value `json:"direction"`
 	Amount       jsontext.Value `json:"amount"`
 	DurationMS   jsontext.Value `json:"duration_ms"`
@@ -1272,7 +1268,7 @@ func parseOperation(raw *rawOperation) (*Operation, *APIError) {
 			return nil, Invalid("该操作需要 target")
 		}
 		if raw.From.Present || raw.To.Present || hasKey || hasModifiers || hasText ||
-			raw.Container.Present || hasDirection || hasAmount || hasDuration ||
+			hasDirection || hasAmount || hasDuration ||
 			hasAutoSubmit || hasSubmitRef {
 			return nil, Invalid("该操作只接受 target、bubble 和 assume_action")
 		}
@@ -1289,7 +1285,7 @@ func parseOperation(raw *rawOperation) (*Operation, *APIError) {
 			return nil, Invalid("text 操作需要 target")
 		}
 		if raw.From.Present || raw.To.Present || hasKey || hasModifiers ||
-			raw.Container.Present || hasDirection || hasAmount || hasDuration || hasBubble {
+			hasDirection || hasAmount || hasDuration || hasBubble {
 			return nil, Invalid("text 操作只接受 target、text 与可选的 auto_submit、submit_ref")
 		}
 		if !hasText || string(raw.Text) == "null" {
@@ -1309,7 +1305,7 @@ func parseOperation(raw *rawOperation) (*Operation, *APIError) {
 		op.Target = target
 		op.Text = text
 	case "swipe":
-		if raw.Target.Present || raw.Container.Present || hasKey || hasModifiers || hasText ||
+		if raw.Target.Present || hasKey || hasModifiers || hasText ||
 			hasDirection || hasAmount || hasBubble || hasAutoSubmit || hasSubmitRef {
 			return nil, Invalid("swipe 只接受 from、to 与 duration_ms")
 		}
@@ -1339,18 +1335,18 @@ func parseOperation(raw *rawOperation) (*Operation, *APIError) {
 		}
 		op.From, op.To, op.DurationMS = from, to, duration
 	case "scroll":
-		if raw.Target.Present || raw.From.Present || raw.To.Present ||
+		if raw.From.Present || raw.To.Present ||
 			hasKey || hasModifiers || hasText || hasDuration || hasBubble ||
-			hasAutoSubmit || hasSubmitRef {
-			return nil, Invalid("scroll 只接受 container、direction 与 amount")
+			present || hasAutoSubmit || hasSubmitRef {
+			return nil, Invalid("scroll 只接受 target、direction 与 amount")
 		}
-		if !raw.Container.Present {
-			return nil, Invalid("scroll 操作需要 container")
+		if !raw.Target.Present {
+			return nil, Invalid("scroll 操作需要 target")
 		}
-		if raw.Container.Value == nil {
-			return nil, Invalid("container 不接受 null")
+		if raw.Target.Value == nil {
+			return nil, Invalid("target 不接受 null")
 		}
-		container, err := parseTarget(raw.Container.Value)
+		target, err := parseTarget(raw.Target.Value)
 		if err != nil {
 			return nil, err
 		}
@@ -1368,7 +1364,7 @@ func parseOperation(raw *rawOperation) (*Operation, *APIError) {
 				return nil, err
 			}
 		}
-		op.Container, op.Direction, op.Amount = container, direction, amount
+		op.Target, op.Direction, op.Amount = target, direction, amount
 	case "double_tap":
 		if raw.Target.Value == nil {
 			if raw.Target.Present {
@@ -1377,7 +1373,7 @@ func parseOperation(raw *rawOperation) (*Operation, *APIError) {
 			return nil, Invalid("double_tap 操作需要 target")
 		}
 		if raw.From.Present || raw.To.Present || hasKey || hasModifiers || hasText ||
-			raw.Container.Present || hasDirection || hasAmount || hasDuration ||
+			hasDirection || hasAmount || hasDuration ||
 			hasBubble || hasAutoSubmit || hasSubmitRef {
 			return nil, Invalid("double_tap 只接受 target 的 {x,y} 坐标")
 		}
@@ -1394,7 +1390,7 @@ func parseOperation(raw *rawOperation) (*Operation, *APIError) {
 			return nil, Invalid("pinch 操作需要 target")
 		}
 		if raw.From.Present || raw.To.Present || hasKey || hasModifiers || hasText ||
-			raw.Container.Present || hasDuration || hasBubble ||
+			hasDuration || hasBubble ||
 			hasAutoSubmit || hasSubmitRef {
 			return nil, Invalid("pinch 只接受 target 的 {x,y} 坐标、direction 与可选的 amount")
 		}
@@ -1419,7 +1415,7 @@ func parseOperation(raw *rawOperation) (*Operation, *APIError) {
 		op.Target, op.Direction, op.Amount = target, direction, amount
 	case "key":
 		if raw.Target.Present || raw.From.Present || raw.To.Present || hasText ||
-			raw.Container.Present || hasDirection || hasAmount || hasDuration ||
+			hasDirection || hasAmount || hasDuration ||
 			hasBubble || hasAutoSubmit || hasSubmitRef {
 			return nil, Invalid("key 操作只接受 key 与可选的 modifiers")
 		}

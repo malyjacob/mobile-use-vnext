@@ -33,7 +33,7 @@ func scrollOverlayReject(t *testing.T, h *harness, observationID string, target 
 	t.Helper()
 	captures := h.device.captureCount()
 	result := h.actP(t, "", observationID, protocol.Operation{
-		Type: "scroll", Container: target, Direction: direction, Amount: amount,
+		Type: "scroll", Target: target, Direction: direction, Amount: amount,
 	})
 	details := proposalRequireStaticReason(t, result, code, reason)
 	if h.device.captureCount() != captures || observationStatus(h, observationID) != ObservationReady {
@@ -172,7 +172,7 @@ func TestScrollOverlayOccludedCandidatesExcluded(t *testing.T) {
 			target := scrollOverlayRefTarget(t, h, tc.role, tc.bounds)
 			if tc.name == "drawer_list" {
 				h.device.scriptCaptures(scrollPageStep(drawerSpecs), scrollPageStep(drawerSpecs))
-				result := h.actP(t, "", start.Observation.ID, protocol.Operation{Type: "scroll", Container: target, Direction: tc.direction, Amount: protocol.ScrollAmountHalf})
+				result := h.actP(t, "", start.Observation.ID, protocol.Operation{Type: "scroll", Target: target, Direction: tc.direction, Amount: protocol.ScrollAmountHalf})
 				issue42RequireExecutedScroll(t, result)
 				return
 			}

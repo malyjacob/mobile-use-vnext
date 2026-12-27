@@ -32,7 +32,6 @@ func TestActTapProofRebind(t *testing.T) {
 		before := h.device.captureCount()
 		result := h.actWith(t, "PproofRebind", h.tapRefRequest(t, start.Observation.ID, card.Ref))
 		requireActRejectionDetails(t, result, "tap", card.Ref, targetChangedReasonCapabilityChanged)
-		requireRecoveryAttempts(t, result, protocol.AutoRecoveryContainerRebind)
 		proposalRequireNoDispatch(t, h)
 		if h.device.captureCount() != before+1 {
 			t.Fatal("retried a unique mismatched proof")
@@ -182,7 +181,6 @@ func TestActTapProofChanges(t *testing.T) {
 			before := h.device.captureCount()
 			r := h.actWith(t, "PproofChange", bubbleRequest(start.Observation.ID, ref, nil))
 			requireActRejectionDetails(t, r, "tap", ref, targetChangedReasonCapabilityChanged)
-			requireRecoveryAttempts(t, r)
 			proposalRequireNoDispatch(t, h)
 			if h.device.captureCount() != before+1 || observationStatus(h, start.Observation.ID) != ObservationRetired || r.Observation == nil {
 				t.Fatalf("bad retirement or retry: %+v", r)
@@ -309,7 +307,6 @@ func TestActTapProofRebindAmbiguity(t *testing.T) {
 		}))
 		result := h.actWith(t, "PproofAmbiguous", h.tapRefRequest(t, start.Observation.ID, card.Ref))
 		requireActRejectionDetails(t, result, "tap", card.Ref, targetChangedReasonTargetAmbiguous)
-		requireRecoveryAttempts(t, result, protocol.AutoRecoveryContainerRebind, protocol.AutoRecoveryTransientRetry)
 		proposalRequireNoDispatch(t, h)
 	})
 }

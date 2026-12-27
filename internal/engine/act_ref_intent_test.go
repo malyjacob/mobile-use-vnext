@@ -29,7 +29,7 @@ func TestRefIntentScroll(t *testing.T) {
 			h.device.scriptCaptures(step, step, step)
 			start := h.startSession()
 			target := scrollOverlayRefTarget(t, h, protocol.RoleScroll, r)
-			result := h.actP(t, "", start.Observation.ID, protocol.Operation{Type: "scroll", Container: target, Direction: "down", Amount: "step"})
+			result := h.actP(t, "", start.Observation.ID, protocol.Operation{Type: "scroll", Target: target, Direction: "down", Amount: "step"})
 			issue42RequireExecutedScroll(t, result)
 			if !tc.strips {
 				proposalRequireSwipe(t, h, swipeCall{displayID: 12, x1: 500, y1: 116, x2: 500, y2: 84, durationMS: 500})

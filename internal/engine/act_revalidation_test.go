@@ -1177,7 +1177,7 @@ func TestScrollDynamicRevalidation(t *testing.T) {
 			Reference: start.Observation.ID,
 			Operation: protocol.Operation{
 				Type:      "scroll",
-				Container: &protocol.Target{UseRef: true, Ref: listNode.Ref},
+				Target: &protocol.Target{UseRef: true, Ref: listNode.Ref},
 				Direction: "down",
 			},
 		})
@@ -1206,7 +1206,7 @@ func TestScrollDynamicRevalidation(t *testing.T) {
 			Reference: start.Observation.ID,
 			Operation: protocol.Operation{
 				Type:      "scroll",
-				Container: &protocol.Target{UseRef: true, Ref: listNode.Ref},
+				Target: &protocol.Target{UseRef: true, Ref: listNode.Ref},
 				Direction: "down",
 			},
 		})
@@ -1238,7 +1238,7 @@ func TestScrollDynamicRevalidation(t *testing.T) {
 			Reference: start.Observation.ID,
 			Operation: protocol.Operation{
 				Type:      "scroll",
-				Container: &protocol.Target{UseRef: true, Ref: listNode.Ref},
+				Target: &protocol.Target{UseRef: true, Ref: listNode.Ref},
 				Direction: "down",
 			},
 		})
@@ -1278,7 +1278,7 @@ func TestScrollDynamicRevalidation(t *testing.T) {
 			Reference: start.Observation.ID,
 			Operation: protocol.Operation{
 				Type:      "scroll",
-				Container: &protocol.Target{UseRef: true, Ref: listNode.Ref},
+				Target: &protocol.Target{UseRef: true, Ref: listNode.Ref},
 				Direction: "down",
 			},
 		})
@@ -1317,7 +1317,7 @@ func TestScrollDynamicRevalidation(t *testing.T) {
 			Reference: start.Observation.ID,
 			Operation: protocol.Operation{
 				Type:      "scroll",
-				Container: &protocol.Target{UseRef: true, Ref: listNode.Ref},
+				Target: &protocol.Target{UseRef: true, Ref: listNode.Ref},
 				Direction: "down",
 			},
 		})

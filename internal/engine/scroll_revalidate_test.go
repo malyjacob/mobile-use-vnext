@@ -71,7 +71,7 @@ func TestScrollContainerAxialGeometryAllowed(t *testing.T) {
 			h.device.scriptCaptures(scrollPageStep(scrollSpecWithContainerBounds(rect)))
 
 			result := h.actP(t, "", start.Observation.ID, protocol.Operation{
-				Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: container},
+				Type: "scroll", Target: &protocol.Target{UseRef: true, Ref: container},
 				Direction: protocol.ScrollDirectionDown,
 			})
 			if result.Outcome != OutcomeExecuted {
@@ -109,7 +109,7 @@ func TestScrollContentMovesContainerStableExecuted(t *testing.T) {
 	h.device.scriptCaptures(scrollPageStep(fresh), scrollPageStep(post))
 
 	result := h.actP(t, "", start.Observation.ID, protocol.Operation{
-		Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: container},
+		Type: "scroll", Target: &protocol.Target{UseRef: true, Ref: container},
 		Direction: protocol.ScrollDirectionDown,
 	})
 	if result.Outcome != OutcomeExecuted {
@@ -155,7 +155,7 @@ func TestScrollStaticAvoidsInnerScope(t *testing.T) {
 			h.device.scriptCaptures(page, page)
 
 			result := h.actP(t, "", start.Observation.ID, protocol.Operation{
-				Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: outer},
+				Type: "scroll", Target: &protocol.Target{UseRef: true, Ref: outer},
 				Direction: protocol.ScrollDirectionDown,
 			})
 			if result.Outcome != OutcomeExecuted {
@@ -194,7 +194,7 @@ func TestScrollDynamicSegmentConflictReplans(t *testing.T) {
 			h.device.scriptCaptures(scrollPageStep(fresh), scrollPageStep(fresh))
 
 			result := h.actP(t, "", start.Observation.ID, protocol.Operation{
-				Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: container},
+				Type: "scroll", Target: &protocol.Target{UseRef: true, Ref: container},
 				Direction: protocol.ScrollDirectionDown,
 			})
 			if result.Outcome != OutcomeExecuted {
@@ -224,7 +224,7 @@ func TestScrollFreshChangeOutsideSegmentKeepsPlan(t *testing.T) {
 	h.device.scriptCaptures(scrollPageStep(fresh), scrollPageStep(fresh))
 
 	result := h.actP(t, "", start.Observation.ID, protocol.Operation{
-		Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: container},
+		Type: "scroll", Target: &protocol.Target{UseRef: true, Ref: container},
 		Direction: protocol.ScrollDirectionDown,
 	})
 	if result.Outcome != OutcomeExecuted {
@@ -258,7 +258,7 @@ func TestScrollPointSelectorAvoidsInnerScope(t *testing.T) {
 	h.device.scriptCaptures(page, page)
 
 	result := h.actP(t, "", start.Observation.ID, protocol.Operation{
-		Type: "scroll", Container: &protocol.Target{X: 540, Y: 1100},
+		Type: "scroll", Target: &protocol.Target{X: 540, Y: 1100},
 		Direction: protocol.ScrollDirectionDown,
 	})
 	if result.Outcome != OutcomeExecuted {
@@ -291,7 +291,7 @@ func TestScrollPublishedOverlayScopeAvoided(t *testing.T) {
 	h.device.scriptCaptures(scrollPageStep(specs), scrollPageStep(specs))
 
 	result := h.actP(t, "", start.Observation.ID, protocol.Operation{
-		Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: outer},
+		Type: "scroll", Target: &protocol.Target{UseRef: true, Ref: outer},
 		Direction: protocol.ScrollDirectionDown,
 	})
 	if result.Outcome != OutcomeExecuted {
@@ -331,7 +331,7 @@ func TestScrollOuterScrollAncestorAllowed(t *testing.T) {
 	h.device.scriptCaptures(scrollPageStep(specs))
 
 	result := h.actP(t, "", start.Observation.ID, protocol.Operation{
-		Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: selected.Ref},
+		Type: "scroll", Target: &protocol.Target{UseRef: true, Ref: selected.Ref},
 		Direction: protocol.ScrollDirectionDown,
 	})
 	if result.Outcome != OutcomeExecuted {
@@ -532,7 +532,7 @@ func TestScrollUncertainReceiptProjectsUnknown(t *testing.T) {
 	h.device.scriptCaptures(scrollPageStep(scrollPageSpecs(screenRect(), device.Rect{Top: 1000})))
 
 	result := h.actP(t, "Punknown", start.Observation.ID, protocol.Operation{
-		Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: container},
+		Type: "scroll", Target: &protocol.Target{UseRef: true, Ref: container},
 		Direction: protocol.ScrollDirectionDown,
 	})
 	if result.Outcome != OutcomeUncertain {
@@ -561,7 +561,7 @@ func TestScrollPostObservationFailedProjectsUnknown(t *testing.T) {
 	h.device.scriptCaptures(page, failingCapture())
 
 	result := h.actP(t, "Ppostfail", start.Observation.ID, protocol.Operation{
-		Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: container},
+		Type: "scroll", Target: &protocol.Target{UseRef: true, Ref: container},
 		Direction: protocol.ScrollDirectionDown,
 	})
 	if result.Outcome != OutcomeExecuted {
@@ -587,7 +587,7 @@ func TestScrollSuccessEffectReplaysOnStatusAndDuplicate(t *testing.T) {
 	h.device.scriptCaptures(page, page)
 
 	result := h.actP(t, "Psuccess", start.Observation.ID, protocol.Operation{
-		Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: container},
+		Type: "scroll", Target: &protocol.Target{UseRef: true, Ref: container},
 		Direction: protocol.ScrollDirectionDown,
 	})
 	requireEffect(t, result, protocol.EffectNotObserved)
@@ -650,7 +650,7 @@ func TestScrollClosedAndEvictedOperationFacts(t *testing.T) {
 	container := scrollContainerRef(t, h2)
 	h2.device.scriptCaptures(page, page)
 	first := h2.actP(t, "Pevict", start.Observation.ID, protocol.Operation{
-		Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: container},
+		Type: "scroll", Target: &protocol.Target{UseRef: true, Ref: container},
 		Direction: protocol.ScrollDirectionDown,
 	})
 	requireEffect(t, first, protocol.EffectNotObserved)
@@ -693,7 +693,7 @@ func TestScrollStopDuringDispatchKeepsUncertainFacts(t *testing.T) {
 	h.device.mu.Unlock()
 
 	result := h.actP(t, "Pstop", start.Observation.ID, protocol.Operation{
-		Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: container},
+		Type: "scroll", Target: &protocol.Target{UseRef: true, Ref: container},
 		Direction: protocol.ScrollDirectionDown,
 	})
 	if result.Outcome != OutcomeUncertain {
@@ -722,7 +722,7 @@ func TestScrollStopDuringSettleKeepsExecutedFacts(t *testing.T) {
 	h.engine.cfg.Settle.ActGesture.MinDwell = 1500 * time.Millisecond
 
 	done := h.actAsync("Pstops", start.Observation.ID, protocol.Operation{
-		Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: container},
+		Type: "scroll", Target: &protocol.Target{UseRef: true, Ref: container},
 		Direction: protocol.ScrollDirectionDown,
 	})
 	time.Sleep(250 * time.Millisecond)

@@ -13,7 +13,7 @@ func TestActWaitRoundTrip(t *testing.T) {
 		`{"kind":"long_press","target":{"ref":"n1"}}`,
 		`{"kind":"text","target":{"ref":"n1"},"text":"abc"}`,
 		`{"kind":"swipe","from":{"x":1,"y":2},"to":{"x":3,"y":4}}`,
-		`{"kind":"scroll","container":{"ref":"n1"},"direction":"down"}`,
+		`{"kind":"scroll","target":{"ref":"n1"},"direction":"down"}`,
 		`{"kind":"double_tap","target":{"x":1,"y":2}}`,
 		`{"kind":"pinch","target":{"x":1,"y":2},"direction":"expand"}`,
 		`{"kind":"key","key":"BACK"}`,

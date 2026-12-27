@@ -734,7 +734,6 @@ func TestActRebindL2BubbleAndCoextensive(t *testing.T) {
 				Type: "tap", Target: &protocol.Target{UseRef: true, Ref: child.Ref},
 			})
 			requireActRejectionDetails(t, result, "tap", child.Ref, targetChangedReasonCapabilityChanged)
-			requireRecoveryAttempts(t, result, protocol.AutoRecoveryContainerRebind)
 			proposalRequireNoDispatch(t, h)
 			if h.device.captureCount() != before+1 {
 				t.Fatalf("ProofChanged must not pay Attempt 2 capture: before=%d after=%d", before, h.device.captureCount())

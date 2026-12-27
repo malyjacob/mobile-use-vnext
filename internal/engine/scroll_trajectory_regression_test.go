@@ -379,11 +379,11 @@ func TestScrollTrajectoryFiveEntriesConsistent(t *testing.T) {
 		op   protocol.Operation
 		mode string
 	}{
-		{"direct", protocol.Operation{Type: "scroll", Direction: "down", Amount: "page", Container: &protocol.Target{UseRef: true, Ref: v.byRaw[2].Ref}}, scrollModeDirect},
-		{"lift", protocol.Operation{Type: "scroll", Direction: "down", Amount: "page", Container: &protocol.Target{UseRef: true, Ref: v.byRaw[3].Ref}}, scrollModeAncestorLift},
-		{"axis_fallback", protocol.Operation{Type: "scroll", Direction: "down", Amount: "page", Container: &protocol.Target{UseRef: true, Ref: v.byRaw[4].Ref}}, scrollModeAxisFallback},
-		{"inner_delegate", protocol.Operation{Type: "scroll", Direction: "down", Amount: "page", Container: &protocol.Target{UseRef: true, Ref: v.byRaw[1].Ref}}, scrollModeInnerFallback},
-		{"point", protocol.Operation{Type: "scroll", Direction: "down", Amount: "page", Container: &protocol.Target{X: 200, Y: 1200}}, scrollModePointInnermost},
+		{"direct", protocol.Operation{Type: "scroll", Direction: "down", Amount: "page", Target: &protocol.Target{UseRef: true, Ref: v.byRaw[2].Ref}}, scrollModeDirect},
+		{"lift", protocol.Operation{Type: "scroll", Direction: "down", Amount: "page", Target: &protocol.Target{UseRef: true, Ref: v.byRaw[3].Ref}}, scrollModeAncestorLift},
+		{"axis_fallback", protocol.Operation{Type: "scroll", Direction: "down", Amount: "page", Target: &protocol.Target{UseRef: true, Ref: v.byRaw[4].Ref}}, scrollModeAxisFallback},
+		{"inner_delegate", protocol.Operation{Type: "scroll", Direction: "down", Amount: "page", Target: &protocol.Target{UseRef: true, Ref: v.byRaw[1].Ref}}, scrollModeInnerFallback},
+		{"point", protocol.Operation{Type: "scroll", Direction: "down", Amount: "page", Target: &protocol.Target{X: 200, Y: 1200}}, scrollModePointInnermost},
 	}
 
 	var first *scrollPlan

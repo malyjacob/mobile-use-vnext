@@ -416,12 +416,12 @@ func tryPlanScrollBase(obs *observationState, view *tapPublicView, node *protoco
 // caller read and computes the initial trajectory. It performs no device I/O
 // and never claims; the returned plan is the only input of fresh revalidation.
 func resolveScrollPlan(obs *observationState, operation *protocol.Operation) (*scrollPlan, *protocol.APIError) {
-	if operation.Container == nil {
-		return nil, protocol.Invalid("scroll 缺少 container")
+	if operation.Target == nil {
+		return nil, protocol.Invalid("scroll 缺少 target")
 	}
-	if operation.Target != nil || operation.From != nil || operation.To != nil ||
+	if operation.From != nil || operation.To != nil ||
 		operation.Key != "" || operation.Text != "" || operation.DurationMS != 0 {
-		return nil, protocol.Invalid("scroll 不接受 target/from/to/key/text/duration_ms")
+		return nil, protocol.Invalid("scroll 不接受 from/to/key/text/duration_ms")
 	}
 	direction := operation.Direction
 	switch direction {
@@ -447,10 +447,10 @@ func resolveScrollPlan(obs *observationState, operation *protocol.Operation) (*s
 		Amount:    amount,
 	}
 	var plan *scrollPlan
-	if operation.Container.UseRef {
-		plan, apiErr = resolveScrollRefPlan(obs, view, &normalizedOp, operation.Container.Ref)
+	if operation.Target.UseRef {
+		plan, apiErr = resolveScrollRefPlan(obs, view, &normalizedOp, operation.Target.Ref)
 	} else {
-		plan, apiErr = resolveScrollPointPlan(obs, view, &normalizedOp, operation.Container.X, operation.Container.Y)
+		plan, apiErr = resolveScrollPointPlan(obs, view, &normalizedOp, operation.Target.X, operation.Target.Y)
 	}
 	if view.planningCancelled() {
 		return nil, stoppedActRevalidation()
@@ -1102,9 +1102,7 @@ func (e *Engine) revalidateScrollTarget(work *workState, obs *observationState,
 		return capture, nil, protocol.NewError(503, protocol.CodeHierarchyFailed,
 			"实时目标重验失败")
 	case actProbeNone, actProbeAmbiguous:
-		changedErr := probeTargetChangedError(matchState, match, "滚动容器或实际轨迹已变化，本次未派发")
-		attachChangedRef(work.Ctx, changedErr, obs, capture, plan.container,
-			actMatchOptionsForOperation("scroll"))
+		changedErr := probeTargetChangedError(matchState, match)
 		reason, _ := changedErr.Details["reason"].(string)
 		e.actTargetLogWithReason(work.OperationID, actTargetProbeOutcome(matchState), 0, attempt, reason)
 		e.logScrollRevalidate(work.OperationID, false, false, false, false, qualityState, reason)
@@ -1131,7 +1129,7 @@ func (e *Engine) revalidateScrollTarget(work *workState, obs *observationState,
 	}
 	if plan.container.HasWindowID && (!freshContainer.HasWindowID || freshContainer.WindowID != plan.container.WindowID) {
 		e.logScrollRevalidate(work.OperationID, true, false, false, false, qualityState, targetChangedReasonPointChanged)
-		return capture, nil, targetChangedError(targetChangedReasonPointChanged, "滚动容器所在窗口已变化，本次未派发")
+		return capture, nil, targetChangedByReason(targetChangedReasonPointChanged)
 	}
 	freshIndex := indexOf(capture, freshContainer)
 	if freshIndex < 0 {
@@ -1166,8 +1164,7 @@ func (e *Engine) revalidateScrollTarget(work *workState, obs *observationState,
 		(containerPublic.Enabled != nil && !*containerPublic.Enabled) {
 		e.logScrollRevalidate(work.OperationID, true, false, false, false,
 			qualityState, targetChangedReasonCapabilityChanged)
-		return capture, nil, targetChangedError(targetChangedReasonCapabilityChanged,
-			"滚动容器已失去滚动能力，本次未派发")
+		return capture, nil, targetChangedByReason(targetChangedReasonCapabilityChanged)
 	}
 	oldScreen := obs.Projection.Capture.Display.Bounds()
 	newScreen := capture.Display.Bounds()
@@ -1177,14 +1174,12 @@ func (e *Engine) revalidateScrollTarget(work *workState, obs *observationState,
 			oldScreen, newScreen, plan.direction) {
 		e.logScrollRevalidate(work.OperationID, true, false, false, false,
 			qualityState, targetChangedReasonScrollScopeChanged)
-		return capture, nil, targetChangedError(targetChangedReasonScrollScopeChanged,
-			"滚动容器作用域已变化，本次未派发")
+		return capture, nil, targetChangedByReason(targetChangedReasonScrollScopeChanged)
 	}
 	if containerPublic.Bounds == nil || !isScrollContainer(containerPublic) {
 		e.logScrollRevalidate(work.OperationID, true, false, false, false,
 			qualityState, targetChangedReasonCapabilityChanged)
-		return capture, nil, targetChangedError(targetChangedReasonCapabilityChanged,
-			"滚动容器已失去滚动能力，本次未派发")
+		return capture, nil, targetChangedByReason(targetChangedReasonCapabilityChanged)
 	}
 	// The fresh published axis may now explicitly conflict with the planned
 	// direction. sameScrollScope already pinned the container geometry, so only
@@ -1197,8 +1192,7 @@ func (e *Engine) revalidateScrollTarget(work *workState, obs *observationState,
 		if conflict {
 			e.logScrollRevalidate(work.OperationID, true, false, false, false,
 				qualityState, targetChangedReasonCapabilityChanged)
-			return capture, nil, targetChangedError(targetChangedReasonCapabilityChanged,
-				"滚动容器已失去请求方向的滚动能力，本次未派发")
+			return capture, nil, targetChangedByReason(targetChangedReasonCapabilityChanged)
 		}
 	}
 	scope := prepareScrollScope(projection, refFacts(view, containerPublic, true), plan.direction, plan.amount, plan.mode == scrollModeInnerFallback)
@@ -1213,7 +1207,7 @@ func (e *Engine) revalidateScrollTarget(work *workState, obs *observationState,
 		startOK := scope.enclosingOK(plan) && scope.acceptStart(plan.start, plan.relaxLevel, plan)
 		endOK := newScreen.Contains(plan.end.X, plan.end.Y)
 		e.logScrollRevalidate(work.OperationID, true, startOK, endOK, false, qualityState, targetChangedReasonTrajectoryBlocked)
-		return capture, nil, targetChangedError(targetChangedReasonTrajectoryBlocked, "滚动容器在最新界面上无可证明的安全起点，本次未派发")
+		return capture, nil, targetChangedByReason(targetChangedReasonTrajectoryBlocked)
 	}
 	e.logScrollRevalidate(work.OperationID, true, true, true, true, qualityState, "")
 	if e.workRevoked(work) || work.Ctx.Err() != nil {
@@ -1234,8 +1228,7 @@ func (e *Engine) revalidateScrollTarget(work *workState, obs *observationState,
 // dispatched is not_executed, anything unconfirmed after dispatch is uncertain.
 func (e *Engine) dispatchScroll(work *workState, frame *scrollFrame) (string, *protocol.APIError) {
 	if frame == nil {
-		return OutcomeNotExecuted, targetChangedError(targetChangedReasonTrajectoryBlocked,
-			"滚动容器或实际轨迹已变化，本次未派发")
+		return OutcomeNotExecuted, targetChangedByReason(targetChangedReasonTrajectoryBlocked)
 	}
 	session := e.sessionForWork(work)
 	if session == nil || e.workRevoked(work) {

@@ -2,13 +2,11 @@ package engine
 
 import (
 	"context"
-	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/malyjacob/mobile-use-vnext/internal/device"
-	"github.com/malyjacob/mobile-use-vnext/internal/observation"
 	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
 )
 
@@ -192,7 +190,6 @@ func TestActTapAndLongPressKeepStrictOwnTextComparison(t *testing.T) {
 				request.Operation.Type = kind
 				result := h.actWith(t, "Pstrict"+kind, request)
 				requireActRejectionDetails(t, result, kind, button.Ref, targetChangedReasonTargetMissing)
-				requireRecoveryAttempts(t, result, protocol.AutoRecoveryContainerRebind, protocol.AutoRecoveryTransientRetry)
 				proposalRequireNoDispatch(t, h)
 			})
 		})
@@ -263,36 +260,6 @@ func TestActTextRejectedDiagnosticsSurviveValueChange(t *testing.T) {
 	proposalRequireNoDispatch(t, h)
 }
 
-// TestChangedPublicAncestorRefRelaxesChangedEditableValue pins the changed_ref
-// attribution: a changed panel above an editor whose own value also changed is
-// still named.
-func TestChangedPublicAncestorRefRelaxesChangedEditableValue(t *testing.T) {
-	display := targetProofDisplay()
-	build := func(panelResource, text string) *device.Capture {
-		panel := proposalNode(1, 0, 1, display,
-			device.Rect{Left: 30, Top: 120, Right: 900, Bottom: 950}, "android.widget.FrameLayout", "")
-		panel.ResourceID, panel.ResourceSet, panel.Children = panelResource, true, []int{2}
-		input := revalEditText(2, 1, 2, display.ID,
-			device.Rect{Left: 100, Top: 700, Right: 600, Bottom: 800}, text, "", "", false)
-		capture := revalCapture(display, revalRoot(display.ID, 1), panel, input)
-		return &capture
-	}
-	oldCapture, freshCapture := build("old_panel", "old value"), build("new_panel", "new value")
-	oldProjection, err := (&testProjector{builder: observation.NewBuilder()}).Preview(oldCapture)
-	if err != nil {
-		t.Fatalf("old preview failed: %v", err)
-	}
-	obs := &observationState{Projection: oldProjection}
-	if got := changedPublicAncestorRef(context.Background(), obs, freshCapture,
-		&oldProjection.Capture.Nodes[2], actMatchOptionsForOperation("text")); got == "" {
-		t.Fatal("relaxed changed_ref attribution found no changed ancestor")
-	}
-	if got := changedPublicAncestorRef(context.Background(), obs, freshCapture,
-		&oldProjection.Capture.Nodes[2], defaultActMatchOptions()); got != "" {
-		t.Fatalf("strict changed_ref attribution = %q, want none for a changed value", got)
-	}
-}
-
 // TestActAttemptOneRebindAbortsOnNonTargetTerminal proves a terminal rebind
 // guard error (here a display-generation change) stops immediately instead of
 // sleeping 150ms or opening Attempt 2.
@@ -320,18 +287,6 @@ func TestActAttemptOneRebindAbortsOnNonTargetTerminal(t *testing.T) {
 		}
 		proposalRequireNoDispatch(t, h)
 	})
-}
-
-// TestAppendRecoveryAttemptKeepsFirstOrderAndDeduplicates pins the published
-// recovery_attempted chronology.
-func TestAppendRecoveryAttemptKeepsFirstOrderAndDeduplicates(t *testing.T) {
-	got := appendRecoveryAttempt(nil, protocol.AutoRecoveryTextRebind)
-	got = appendRecoveryAttempt(got, protocol.AutoRecoveryTransientRetry)
-	got = appendRecoveryAttempt(got, protocol.AutoRecoveryTextRebind)
-	want := []string{protocol.AutoRecoveryTextRebind, protocol.AutoRecoveryTransientRetry}
-	if !slices.Equal(got, want) {
-		t.Fatalf("recovery attempts = %v, want %v", got, want)
-	}
 }
 
 // TestActTextRevalidationRejectsLostEditableIdentity proves the relaxation

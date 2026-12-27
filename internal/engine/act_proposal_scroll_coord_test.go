@@ -98,7 +98,7 @@ func TestProposalScrollLiftNonScrollItemExecutesAndSkipsItemRevalidate(
 	result := harnessUnderTest.actP(testingHandle, "", start.Observation.ID,
 		protocol.Operation{
 			Type: "scroll",
-			Container: &protocol.Target{
+			Target: &protocol.Target{
 				UseRef: true, Ref: itemNode.Ref,
 			},
 			Direction: protocol.ScrollDirectionDown,
@@ -210,9 +210,6 @@ func TestProposalScrollMissingSwipeLiftsOrKeepsStaticRejection(t *testing.T) {
 					proposalRequireCandidateRefs(t, candidates, fallback.Ref)
 					proposalRequireCandidateExecutable(t, candidates, fallback.Ref)
 					proposalRequireCandidateRelation(t, candidates, fallback.Ref, candidateRelationPageScroll)
-					if candidate := proposalScrollCandidateByRef(t, candidates, fallback.Ref); candidate["role"] != string(protocol.RoleScroll) {
-						t.Fatalf("fallback candidate role = %#v, want %q", candidate["role"], protocol.RoleScroll)
-					}
 				}
 			}
 		})
@@ -243,7 +240,7 @@ func TestProposalScrollNonScrollNoScrollAncestorReturnsPageScrollCandidates(
 	result := harnessUnderTest.actP(testingHandle, "", start.Observation.ID,
 		protocol.Operation{
 			Type: "scroll",
-			Container: &protocol.Target{
+			Target: &protocol.Target{
 				UseRef: true, Ref: targetNode.Ref,
 			},
 			Direction: protocol.ScrollDirectionDown,
@@ -285,7 +282,7 @@ func TestProposalScrollDirectContainerUniqueInnerFallback(testingHandle *testing
 	result := harnessUnderTest.actP(testingHandle, "", start.Observation.ID,
 		protocol.Operation{
 			Type: "scroll",
-			Container: &protocol.Target{
+			Target: &protocol.Target{
 				UseRef: true, Ref: outerNode.Ref,
 			},
 			Direction: protocol.ScrollDirectionDown,
@@ -325,7 +322,7 @@ func TestProposalScrollCoordNestedStackPicksInnermost(testingHandle *testing.T) 
 	result := harnessUnderTest.actP(testingHandle, "", start.Observation.ID,
 		protocol.Operation{
 			Type:      "scroll",
-			Container: &protocol.Target{X: coordX, Y: coordY},
+			Target: &protocol.Target{X: coordX, Y: coordY},
 			Direction: protocol.ScrollDirectionDown,
 		})
 	proposalRequireExecuted(testingHandle, result)
@@ -355,7 +352,7 @@ func TestProposalScrollCoordInnerAxisConflictFallsBackToAncestor(
 	result := harnessUnderTest.actP(testingHandle, "", start.Observation.ID,
 		protocol.Operation{
 			Type:      "scroll",
-			Container: &protocol.Target{X: coordX, Y: coordY},
+			Target: &protocol.Target{X: coordX, Y: coordY},
 			Direction: protocol.ScrollDirectionDown,
 		})
 	proposalRequireExecuted(testingHandle, result)
@@ -390,7 +387,7 @@ func TestProposalScrollCoordNoContainerReturnsInvalidTargetWithPageScrolls(
 	result := harnessUnderTest.actP(testingHandle, "", start.Observation.ID,
 		protocol.Operation{
 			Type:      "scroll",
-			Container: &protocol.Target{X: coordX, Y: coordY},
+			Target: &protocol.Target{X: coordX, Y: coordY},
 			Direction: protocol.ScrollDirectionDown,
 		})
 	details := proposalRequireStaticReason(testingHandle, result,
@@ -429,7 +426,7 @@ func TestProposalScrollCoordCompetingContainersDisambiguateAndReject(
 		result := harnessUnderTest.actP(testingCase, "", start.Observation.ID,
 			protocol.Operation{
 				Type:      "scroll",
-				Container: &protocol.Target{X: coordX, Y: coordY},
+				Target: &protocol.Target{X: coordX, Y: coordY},
 				Direction: protocol.ScrollDirectionDown,
 			})
 		proposalRequireExecuted(testingCase, result)
@@ -470,7 +467,7 @@ func TestProposalScrollCoordCompetingContainersDisambiguateAndReject(
 		result := harnessUnderTest.actP(testingCase, "", start.Observation.ID,
 			protocol.Operation{
 				Type:      "scroll",
-				Container: &protocol.Target{X: coordX, Y: coordY},
+				Target: &protocol.Target{X: coordX, Y: coordY},
 				Direction: protocol.ScrollDirectionDown,
 			})
 		proposalRequireExecuted(testingCase, result)

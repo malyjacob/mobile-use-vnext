@@ -392,7 +392,6 @@ func TestActRevalidateCoextensiveRecovery(t *testing.T) {
 				result := h.actWith(t, "Pcoextensiverevalidation", request)
 				if tc.reason != "" {
 					requireActRejectionDetails(t, result, tc.kind, parent.Ref, tc.reason)
-					requireRecoveryAttempts(t, result, protocol.AutoRecoveryTransientRetry)
 					proposalRequireNoDispatch(t, h)
 					if len(recorder.recordedSetTextTargets()) != 0 || len(h.device.keys) != 0 {
 						t.Fatalf("rejected delegation dispatched text or a key: writes=%v keys=%v", h.device.texts, h.device.keys)

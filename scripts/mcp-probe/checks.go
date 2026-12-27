@@ -429,7 +429,7 @@ func (p *probe) catalogCheck(ctx context.Context) bool {
 		return false
 	}
 	p.reporter.pass("act_scroll_schema",
-		"type=scroll", "container=declared", "direction=up/down/left/right",
+		"type=scroll", "target=declared", "direction=up/down/left/right",
 		"amount=step/half/page/full", "swipe_duration_ms=50-2000")
 	actTool := findTool(list.Tools, "act")
 	if failure := checkActKeySchema(actTool); failure != nil {
@@ -507,6 +507,9 @@ func checkSchemas(tools []*sdk.Tool) *checkError {
 			}
 			if _, retired := schema.Properties["observation_id"]; retired {
 				return failf("act_retired_observation_id", field("tool", "act"))
+			}
+			if _, retired := schema.Properties["container"]; retired {
+				return failf("act_retired_container", field("member", "container"))
 			}
 			for _, member := range []string{"bubble", "assume_action"} {
 				option, _ := schema.Properties[member].(map[string]any)

@@ -795,8 +795,7 @@ func actTapContentGuidance(t *testing.T, h *harness, p string) (*protocol.Result
 		t.Fatalf("content guidance details = %#v, want target_missing_action/target/%q",
 			details, content.Ref)
 	}
-	requireGuidanceCandidate(t, details, card.Ref, candidateRelationAncestor,
-		[]int{tapCardBounds.Left, tapCardBounds.Top, tapCardBounds.Right, tapCardBounds.Bottom}, true)
+	requireGuidanceCandidate(t, details, card.Ref, candidateRelationAncestor, true)
 	if len(h.device.taps) != 0 {
 		t.Fatalf("content guidance dispatched input: %v", h.device.taps)
 	}
@@ -835,8 +834,7 @@ func TestActTapContentGuidanceFallsBackToCenterSpan(t *testing.T) {
 		t.Fatalf("content guidance details = %#v, want target_missing_action/target/%q",
 			details, content.Ref)
 	}
-	requireGuidanceCandidate(t, details, card.Ref, candidateRelationAncestor,
-		[]int{tapCardBounds.Left, tapCardBounds.Top, tapCardBounds.Right, tapCardBounds.Bottom}, true)
+	requireGuidanceCandidate(t, details, card.Ref, candidateRelationAncestor, true)
 	if len(h.device.taps) != 0 {
 		t.Fatalf("guidance rejection dispatched input: %v", h.device.taps)
 	}
@@ -1007,8 +1005,7 @@ func TestActLongPressContentGuidanceAndIndependentNextTurn(t *testing.T) {
 		t.Fatalf("long_press guidance details = %#v, want target_missing_action/target/%q",
 			details, content.Ref)
 	}
-	requireGuidanceCandidate(t, details, card.Ref, candidateRelationAncestor,
-		[]int{tapCardBounds.Left, tapCardBounds.Top, tapCardBounds.Right, tapCardBounds.Bottom}, true)
+	requireGuidanceCandidate(t, details, card.Ref, candidateRelationAncestor, true)
 	if len(h.device.taps) != 0 {
 		t.Fatalf("long_press guidance dispatched input: %v", h.device.taps)
 	}
@@ -1676,39 +1673,38 @@ func TestActTapPreviewMissingCaptureIsHierarchyFailure(t *testing.T) {
 func TestActTapGuidanceViewsOwnNestedDetails(t *testing.T) {
 	h := newTapScopeHarness(t)
 	first, card, _, request := actTapContentGuidance(t, h, "Powner")
-	wantBounds := []int{tapCardBounds.Left, tapCardBounds.Top, tapCardBounds.Right, tapCardBounds.Bottom}
 
 	candidates, ok := first.Error.Details["candidates"].([]map[string]any)
 	if !ok || len(candidates) == 0 {
 		t.Fatalf("candidates = %#v, want non-empty slice", first.Error.Details["candidates"])
 	}
 	candidates[0]["ref"] = "mutated"
-	candidates[0]["bounds"].([]int)[0] = 99
-	candidates[0]["actions"].([]string)[0] = "mutated"
+	candidates[0]["relation"] = "mutated"
+	candidates[0]["executable"] = false
 
 	status, apiErr := h.engine.Status("agent", "Powner")
 	if apiErr != nil {
 		t.Fatalf("status rejected: %v", apiErr)
 	}
-	requireGuidanceCandidate(t, status.Error.Details, card.Ref, candidateRelationAncestor, wantBounds, true)
+	requireGuidanceCandidate(t, status.Error.Details, card.Ref, candidateRelationAncestor, true)
 
 	replay, apiErr := h.engine.Act(context.Background(), "agent", "Powner", request)
 	if apiErr != nil {
 		t.Fatalf("duplicate act rejected: %v", apiErr)
 	}
-	requireGuidanceCandidate(t, replay.Error.Details, card.Ref, candidateRelationAncestor, wantBounds, true)
+	requireGuidanceCandidate(t, replay.Error.Details, card.Ref, candidateRelationAncestor, true)
 	replayCandidates := replay.Error.Details["candidates"].([]map[string]any)
-	replayCandidates[0]["bounds"].([]int)[1] = 0
-	replayCandidates[0]["actions"].([]string)[0] = "polluted"
-	requireGuidanceCandidate(t, status.Error.Details, card.Ref, candidateRelationAncestor, wantBounds, true)
+	replayCandidates[0]["ref"] = "polluted"
+	replayCandidates[0]["executable"] = false
+	requireGuidanceCandidate(t, status.Error.Details, card.Ref, candidateRelationAncestor, true)
 
 	h.engine.mu.Lock()
 	stored := h.engine.operations["Powner"].Error
 	h.engine.mu.Unlock()
 	storedCandidates := stored.Details["candidates"].([]map[string]any)
 	if storedCandidates[0]["ref"] != card.Ref ||
-		!reflect.DeepEqual(storedCandidates[0]["bounds"], wantBounds) ||
-		!reflect.DeepEqual(storedCandidates[0]["actions"], []string{"tap", "long_press"}) {
+		storedCandidates[0]["relation"] != candidateRelationAncestor ||
+		storedCandidates[0]["executable"] != true {
 		t.Fatalf("stored operation details were polluted: %#v", stored.Details)
 	}
 }
@@ -1786,7 +1782,7 @@ func requireNoLegacyTapDetailKeys(t *testing.T, details map[string]any) {
 }
 
 func requireGuidanceCandidate(t *testing.T, details map[string]any,
-	wantRef, wantRelation string, wantBounds []int, wantExecutable bool) {
+	wantRef, wantRelation string, wantExecutable bool) {
 	t.Helper()
 	if details == nil {
 		t.Fatal("missing guidance details")
@@ -1802,11 +1798,10 @@ func requireGuidanceCandidate(t *testing.T, details map[string]any,
 		t.Fatalf("candidates[0] = %#v, want ref=%q relation=%q executable=%t",
 			first, wantRef, wantRelation, wantExecutable)
 	}
-	if !reflect.DeepEqual(first["bounds"], wantBounds) {
-		t.Fatalf("candidates[0].bounds = %#v, want %#v", first["bounds"], wantBounds)
-	}
-	if actions, ok := first["actions"].([]string); !ok || len(actions) == 0 {
-		t.Fatalf("candidates[0].actions = %#v, want non-empty []string", first["actions"])
+	for _, removed := range []string{"role", "actions", "bounds"} {
+		if _, exists := first[removed]; exists {
+			t.Fatalf("candidates[0] unexpectedly contains removed key %q: %#v", removed, first)
+		}
 	}
 }
 

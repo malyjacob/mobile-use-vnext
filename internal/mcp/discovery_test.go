@@ -22,7 +22,7 @@ func TestDiscoveryContent(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := fmt.Sprintf("%x", sha256.Sum256(append([]byte(ServerInstructions()), wire...)))
-	const want = "456c66723a230fd9124cc4b5e65a77537f6faaad81e4ef5cabd1c84383b8ef43"
+	const want = "45afb26fc553287df08b7d078246c065314f44bd9c735dbf9970a18aba302e00"
 	if got != want {
 		t.Fatalf("discovery content digest = %s, want %s", got, want)
 	}
@@ -183,8 +183,7 @@ func TestPublishedSchemas(t *testing.T) {
 						Kind struct {
 							Enum []string `json:"enum"`
 						} `json:"kind"`
-						Target    actSelector `json:"target"`
-						Container actSelector `json:"container"`
+						Target actSelector `json:"target"`
 					} `json:"properties"`
 				}
 				if err := json.Unmarshal(def.schema, &actSchema); err != nil {
@@ -210,7 +209,13 @@ func TestPublishedSchemas(t *testing.T) {
 					}
 				}
 				checkSelector("target", actSchema.Properties.Target)
-				checkSelector("container", actSchema.Properties.Container)
+				var rawAct map[string]any
+				if err := json.Unmarshal(def.schema, &rawAct); err != nil {
+					t.Fatal(err)
+				}
+				if _, hasContainer := rawAct["properties"].(map[string]any)["container"]; hasContainer {
+					t.Errorf("act schema must not declare retired container property")
+				}
 				check(`{"reference":"O1","operation":{"type":"key","key":"BACK"}}`, false, false)
 				act := func(op, extra string, shape, admit bool) {
 					t.Helper()
@@ -230,8 +235,8 @@ func TestPublishedSchemas(t *testing.T) {
 					`{"kind":"text","text":"","auto_submit":false,"target":{"ref":"n1"}}`,
 					`{"kind":"text","text":"a","auto_submit":true,"target":{"ref":"n1"},"submit_ref":"n2"}`,
 					`{"kind":"swipe","from":{"x":0,"y":0},"to":{"x":5,"y":5}}`,
-					`{"kind":"scroll","container":{"ref":"n1"},"direction":"down"}`,
-					`{"kind":"scroll","container":{"x":1,"y":2},"direction":"down"}`,
+					`{"kind":"scroll","target":{"ref":"n1"},"direction":"down"}`,
+					`{"kind":"scroll","target":{"x":1,"y":2},"direction":"down"}`,
 					`{"kind":"key","key":"BACK"}`,
 					`{"kind":"double_tap","target":{"x":1,"y":1}}`,
 					`{"kind":"pinch","target":{"x":1,"y":1},"direction":"expand"}`,
@@ -256,8 +261,8 @@ func TestPublishedSchemas(t *testing.T) {
 					`{"kind":"text","text":"a","target":{"ref":"n1","x":1,"y":2}}`,
 					`{"kind":"text","text":"a","target":{"x":1}}`,
 					`{"kind":"text","text":"a","target":{"y":2}}`,
-					`{"kind":"scroll","container":{"ref":"n1","x":1,"y":2},"direction":"down"}`,
-					`{"kind":"scroll","container":{"x":1},"direction":"down"}`,
+					`{"kind":"scroll","target":{"ref":"n1","x":1,"y":2},"direction":"down"}`,
+					`{"kind":"scroll","target":{"x":1},"direction":"down"}`,
 				} {
 					act(op, "", true, false)
 				}
@@ -280,7 +285,7 @@ func TestPublishedSchemas(t *testing.T) {
 				}
 				act(`{"kind":"tap"}`, "", true, false)
 				act(`{"kind":"text","text":"a","target":{"ref":"n1"},"bubble":false}`, "", true, false)
-				act(`{"kind":"scroll","container":{"ref":"n1"},"direction":"down","amount":"normal"}`, "", true, false)
+				act(`{"kind":"scroll","target":{"ref":"n1"},"direction":"down","amount":"normal"}`, "", true, false)
 				act(`{"kind":"pinch","target":{"x":1,"y":1},"direction":"expand","amount":"full"}`, "", true, false)
 				act(`{"kind":"pinch","target":{"ref":"n1"},"direction":"expand"}`, "", true, false)
 				act(`{"kind":"pinch","target":{"y":1},"direction":"expand"}`, "", true, false)
@@ -301,8 +306,9 @@ func TestPublishedSchemas(t *testing.T) {
 					`{"kind":"text","text":"a","target":{"z":1}}`,
 					`{"kind":"text","text":"a","target":{"ref":"n1"},"submit_ref":"n2"}`,
 					`{"kind":"text","text":"","auto_submit":false,"target":{"ref":"n1"},"submit_ref":"n2"}`,
-					`{"kind":"scroll","container":{},"direction":"down"}`,
-					`{"kind":"scroll","container":{"z":1},"direction":"down"}`,
+					`{"kind":"scroll","target":{},"direction":"down"}`,
+					`{"kind":"scroll","target":{"z":1},"direction":"down"}`,
+					`{"kind":"scroll","container":{"ref":"n1"},"direction":"down"}`,
 					`{"kind":"key","key":"HOME","modifiers":["CTRL"]}`,
 					`{"kind":"key","key":"APP_SWITCH","modifiers":["ALT"]}`,
 					`{"kind":"key","key":"A","modifiers":[]}`,

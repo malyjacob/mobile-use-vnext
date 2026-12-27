@@ -379,7 +379,7 @@ func TestRevalidateTier23AmbiguousSafetyGuards(t *testing.T) {
 		if match.lineageMismatch {
 			t.Fatal("Tier 5 miss kept the earlier lineage mismatch")
 		}
-		apiErr := probeTargetChangedError(state, match, targetChangedMessage)
+		apiErr := probeTargetChangedError(state, match)
 		if apiErr == nil || apiErr.Code != protocol.CodeTargetChanged ||
 			apiErr.Details["reason"] != targetChangedReasonTargetMissing {
 			t.Fatalf("error=%+v, want target_changed/%s", apiErr,

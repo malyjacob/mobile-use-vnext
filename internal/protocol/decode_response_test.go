@@ -558,40 +558,19 @@ func TestDecodeErrorResultWithDetails(t *testing.T) {
 	}
 }
 
-// requireDecodedCandidate checks the fixed candidate object carried by an
-// error.details.candidates array after a generic JSON decode. Numeric bounds
-// are float64 on the in-memory side but must remain exact integers.
-func requireDecodedCandidate(t *testing.T, raw any, wantRef, wantRole string,
-	wantActions []string, wantBounds []int, wantRelation string, wantExecutable bool) {
+// requireDecodedCandidate checks the slimmed candidate object carried by an
+// error.details.candidates array after a generic JSON decode.
+func requireDecodedCandidate(t *testing.T, raw any, wantRef, wantRelation string, wantExecutable bool) {
 	t.Helper()
 	candidate, ok := raw.(map[string]any)
 	if !ok {
 		t.Fatalf("candidate = %T, want object", raw)
 	}
-	if len(candidate) != 6 {
-		t.Fatalf("candidate fields = %#v, want exactly ref/role/actions/bounds/relation/executable", candidate)
+	if len(candidate) != 3 {
+		t.Fatalf("candidate fields = %#v, want exactly ref/relation/executable", candidate)
 	}
-	if candidate["ref"] != wantRef || candidate["role"] != wantRole ||
-		candidate["relation"] != wantRelation {
+	if candidate["ref"] != wantRef || candidate["relation"] != wantRelation {
 		t.Fatalf("candidate identity = %#v", candidate)
-	}
-	actions, ok := candidate["actions"].([]any)
-	if !ok || actions == nil || len(actions) != len(wantActions) {
-		t.Fatalf("candidate actions = %#v, want %v", candidate["actions"], wantActions)
-	}
-	for index, want := range wantActions {
-		if actions[index] != want {
-			t.Fatalf("candidate actions = %#v, want %v", actions, wantActions)
-		}
-	}
-	bounds, ok := candidate["bounds"].([]any)
-	if !ok || bounds == nil || len(bounds) != len(wantBounds) {
-		t.Fatalf("candidate bounds = %#v, want %v", candidate["bounds"], wantBounds)
-	}
-	for index, want := range wantBounds {
-		if bounds[index] != float64(want) {
-			t.Fatalf("candidate bounds = %#v, want %v", bounds, wantBounds)
-		}
 	}
 	executable, ok := candidate["executable"].(bool)
 	if !ok || executable != wantExecutable {
@@ -616,18 +595,15 @@ func requireSameJSONValue(t *testing.T, want, got []byte) {
 }
 
 // TestDecodeErrorResultWithCandidates pins the strict response decoder's
-// unified static rejection details: candidate objects and their nested arrays
-// stay intact, an empty action list stays [] rather than null, and blocking
-// refs retain their string values. Re-encoding preserves every value.
+// slimmed candidate details: candidate objects keep ref/relation/executable and
+// blocking refs retain their string values. Re-encoding preserves every value.
 func TestDecodeErrorResultWithCandidates(t *testing.T) {
 	body := []byte(`{"operation_id":"P15","operation_state":"finished","outcome":"not_executed",` +
 		`"error":{"code":"no_safe_point","message":"共位目标冲突","details":` +
 		`{"reason":"colocated_ambiguous","scope":"target","scope_ref":"n5233",` +
 		`"candidates":[` +
-		`{"ref":"n5232","role":"button","actions":["tap"],"bounds":[915,1675,1028,1787],` +
-		`"relation":"overlapping","executable":true},` +
-		`{"ref":"n5231","role":"group","actions":[],"bounds":[0,1600,1080,1900],` +
-		`"relation":"child","executable":false}],` +
+		`{"ref":"n5232","relation":"overlapping","executable":true},` +
+		`{"ref":"n5231","relation":"child","executable":false}],` +
 		`"blocking_refs":["n5230","n5253"]}}}`)
 	var decoded Result
 	if err := json.Unmarshal(body, &decoded); err != nil {
@@ -645,10 +621,8 @@ func TestDecodeErrorResultWithCandidates(t *testing.T) {
 	if !ok || len(candidates) != 2 {
 		t.Fatalf("candidates = %#v, want two objects", details["candidates"])
 	}
-	requireDecodedCandidate(t, candidates[0], "n5232", "button",
-		[]string{"tap"}, []int{915, 1675, 1028, 1787}, "overlapping", true)
-	requireDecodedCandidate(t, candidates[1], "n5231", "group",
-		[]string{}, []int{0, 1600, 1080, 1900}, "child", false)
+	requireDecodedCandidate(t, candidates[0], "n5232", "overlapping", true)
+	requireDecodedCandidate(t, candidates[1], "n5231", "child", false)
 	blockingRefs, ok := details["blocking_refs"].([]any)
 	if !ok || len(blockingRefs) != 2 ||
 		blockingRefs[0] != "n5230" || blockingRefs[1] != "n5253" {
@@ -663,8 +637,8 @@ func TestDecodeErrorResultWithCandidates(t *testing.T) {
 }
 
 // TestAPIErrorPublicCandidatesRoundTrip follows the production projection and
-// response-decoder path for a static scroll rejection. The fixed candidate
-// fields, optional blocking refs and integer bounds survive unchanged.
+// response-decoder path for a static scroll rejection. The slimmed candidate
+// fields and optional blocking refs survive unchanged.
 func TestAPIErrorPublicCandidatesRoundTrip(t *testing.T) {
 	apiErr := NewError(http.StatusUnprocessableEntity, CodeNoSafeTrajectory, "无安全滚动轨迹").
 		WithDetail("reason", "trajectory_blocked").
@@ -672,9 +646,6 @@ func TestAPIErrorPublicCandidatesRoundTrip(t *testing.T) {
 		WithDetail("scope_ref", "n56").
 		WithDetail("candidates", []map[string]any{{
 			"ref":        "n66",
-			"role":       "scroll",
-			"actions":    []string{"swipe"},
-			"bounds":     []int{0, 363, 1080, 2265},
 			"relation":   "child",
 			"executable": true,
 		}}).
@@ -701,8 +672,7 @@ func TestAPIErrorPublicCandidatesRoundTrip(t *testing.T) {
 	if !ok || len(candidates) != 1 {
 		t.Fatalf("candidates = %#v", details["candidates"])
 	}
-	requireDecodedCandidate(t, candidates[0], "n66", "scroll",
-		[]string{"swipe"}, []int{0, 363, 1080, 2265}, "child", true)
+	requireDecodedCandidate(t, candidates[0], "n66", "child", true)
 	if refs, ok := details["blocking_refs"].([]any); !ok || len(refs) != 1 || refs[0] != "n57" {
 		t.Fatalf("blocking_refs = %#v", details["blocking_refs"])
 	}

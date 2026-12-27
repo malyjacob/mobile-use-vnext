@@ -12,33 +12,25 @@ import (
 // app_code, field, task_ids, allowed_kinds, allowed_scopes,
 // blocking_operation_id, start_operation_id, reason, target_actions,
 // ancestor_ref, ancestor_actions, scope, scope_ref, candidates, blocking_refs,
-// changed_ref, phase, kind, original_ref, recovery_attempted, stage, dispatch
-// (focus/write/submit closed-state object), candidate_count (non-negative
-// integer), target_center (objective center point []int), retry_parameter
-// (controlled parameter name).
+// stage, dispatch (focus/write/submit closed-state object), candidate_count
+// (non-negative integer), target_center (objective center point []int),
+// retry_parameter (controlled parameter name).
 //
 // The act static rejection taxonomy owns reason, target_actions, ancestor_ref,
 // ancestor_actions, scope, scope_ref, candidates, and blocking_refs.
 //
-// The act revalidate rejection taxonomy owns phase, kind, reason, original_ref,
-// recovery_attempted and, on the immediate response only, candidates and
-// blocking_refs. Every act kind shares it on a 409 target_changed revalidation
-// failure: phase is the single value revalidate, kind is the closed set
-// tap/long_press/text/scroll, and reason is the closed nine-value revalidate
-// enum (child_changed, target_missing, target_ambiguous, lineage_changed,
+// The act 409 target_changed taxonomy owns reason and, on the immediate
+// response only for tap/long_press/text/scroll when a new ready observation is
+// delivered, candidates and blocking_refs belonging to that new observation.
+// Every spatial act kind (tap, long_press, text, scroll, swipe, double_tap,
+// pinch) uses this shape with reason drawn from the closed nine-value enum
+// (child_changed, target_missing, target_ambiguous, lineage_changed,
 // capability_changed, scroll_scope_changed, trajectory_blocked, scope_blocked,
-// point_changed). original_ref repeats the request's target.ref or
-// container.ref and is always omitted for a coordinate-only request.
-// recovery_attempted is []string and names the zero-dispatch recovery
-// strategies that actually ran before the rejection (transient_retry,
-// text_rebind, container_rebind, scroll_rebind); it is omitted when the first
-// revalidation attempt rejected directly. changed_ref is the one optional
-// public n-prefixed ancestor ref that attributes a target_changed rejection to
-// the concrete changed ancestor; it is omitted whenever it cannot be located
-// uniquely.
-// candidates is fixed to []map[string]any whose objects contain ref, role,
-// actions ([]string), bounds ([]int [left, top, right, bottom]), relation, and
-// executable (bool), plus optional tap_confidence for their own tap.
+// point_changed).
+// candidates is fixed to []map[string]any whose objects contain ref, relation
+// (closed five-value enum: child, ancestor, overlapping, competing,
+// page_scroll), and executable (bool), plus optional tap_confidence
+// (declared or inferred).
 // Static guidance belongs to the historical operation and is deep-copied.
 // Revalidation candidates and blocking_refs describe the new observation
 // only on immediate delivery. They do not enter status(P) or duplicate P.
@@ -47,10 +39,10 @@ import (
 // candidate_count and no other tool inherits that vocabulary: stage is
 // target/focus/write/verify/submit and dispatch always carries the three keys
 // focus, write and submit. It covers the static text_target_uncertain rejection
-// and the text dispatch stages; it does not describe the phase=revalidate
-// target_changed rejection, which follows the unified revalidate taxonomy above
-// while a present top-level text_input states the untouched not_executed
-// write/submit pair. The static text_target_uncertain rejection (stage=target,
+// and the text dispatch stages; it does not describe a 409 target_changed
+// rejection, which follows the unified target_changed taxonomy above while a
+// present top-level text_input states the untouched not_executed write/submit
+// pair. The static text_target_uncertain rejection (stage=target,
 // reason=target_not_editable) may additionally carry the existing whitelisted
 // candidates key when a legal candidate input field exists; the protected and
 // disabled input exits carry no candidates.

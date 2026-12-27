@@ -190,7 +190,7 @@ func TestScrollOverlapEnclosingAndCoordinate(t *testing.T) {
 	c.Nodes[2].ClassName = "android.widget.ScrollView"
 	obs := intentObservation(t, c)
 	n := publicNodeByRawIndex(obs.Projection, 2)
-	p, err := resolveScrollPlan(obs, &protocol.Operation{Type: "scroll", Direction: "down", Amount: "step", Container: &protocol.Target{UseRef: true, Ref: n.Ref}})
+	p, err := resolveScrollPlan(obs, &protocol.Operation{Type: "scroll", Direction: "down", Amount: "step", Target: &protocol.Target{UseRef: true, Ref: n.Ref}})
 	if err != nil || p == nil || p.relaxLevel != relaxLevelL2 || len(p.warnings) != 0 {
 		t.Fatalf("scroll %+v %v", p, err)
 	}
@@ -297,7 +297,7 @@ func TestScrollOverlapPartialAndSameLevel(t *testing.T) {
 	b.DrawingOrder = 3
 	obs := intentObservation(t, c)
 	n := publicNodeByRawIndex(obs.Projection, 2)
-	p, err := resolveScrollPlan(obs, &protocol.Operation{Type: "scroll", Direction: "down", Amount: "step", Container: &protocol.Target{UseRef: true, Ref: n.Ref}})
+	p, err := resolveScrollPlan(obs, &protocol.Operation{Type: "scroll", Direction: "down", Amount: "step", Target: &protocol.Target{UseRef: true, Ref: n.Ref}})
 	if err != nil || p == nil || p.relaxLevel != relaxLevelL3 || len(p.warnings) != 1 || len(p.warnings[0].Refs) != 1 {
 		t.Fatalf("partial scroll %+v %v", p, err)
 	}
@@ -377,13 +377,13 @@ func TestScrollOverlapCoordinateUsesMinimumTravel(t *testing.T) {
 	c.Nodes[2].ClassName = "android.widget.ScrollView"
 	c.Nodes[1].DrawingOrder = 2
 	obs := intentObservation(t, c)
-	p, err := resolveScrollPlan(obs, &protocol.Operation{Type: "scroll", Direction: "down", Amount: "step", Container: &protocol.Target{X: 300, Y: 200}})
+	p, err := resolveScrollPlan(obs, &protocol.Operation{Type: "scroll", Direction: "down", Amount: "step", Target: &protocol.Target{X: 300, Y: 200}})
 	if p == nil || err != nil || p.start.Y-p.end.Y != 32 {
 		t.Fatalf("coordinate missing minimum travel: %+v %v", p, err)
 	}
 	a, b := p.start, p.end
 	n := publicNodeByRawIndex(obs.Projection, 2)
-	p, err = resolveScrollPlan(obs, &protocol.Operation{Type: "scroll", Direction: "down", Amount: "step", Container: &protocol.Target{UseRef: true, Ref: n.Ref}})
+	p, err = resolveScrollPlan(obs, &protocol.Operation{Type: "scroll", Direction: "down", Amount: "step", Target: &protocol.Target{UseRef: true, Ref: n.Ref}})
 	if p == nil || err != nil || p.start != a || p.end != b {
 		t.Fatalf("direct ref minimum travel missing: %+v %v", p, err)
 	}

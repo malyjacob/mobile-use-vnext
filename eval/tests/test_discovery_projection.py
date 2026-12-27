@@ -87,8 +87,7 @@ def expected_projection_losses():
             "if", "then", "properties.target.minProperties", "properties.target.if",
             "properties.target.then", "properties.state.minProperties",
         ))
-    expected.update({"act.if", "act.then", "act.properties.target.minProperties",
-                     "act.properties.container.minProperties"})
+    expected.update({"act.if", "act.then", "act.properties.target.minProperties"})
     modifiers = "act.properties.modifiers"
     expected.add(f"{modifiers}.uniqueItems")
     for array in ("snap.properties.region.anyOf[1]", "app.properties.query.anyOf[1]", modifiers):
@@ -130,7 +129,7 @@ def test_field_hints_survive_projection(discovery):
     require(act["kind"], "tap/long_press", "pinch")
     # Inspect drops minProperties from every single-layer {ref,x,y} selector, so
     # the adjacent field description must carry the exclusivity hint.
-    for kind, member in (("tap", "target"), ("long_press", "target"), ("text", "target"), ("scroll", "container")):
+    for kind, member in (("tap", "target"), ("long_press", "target"), ("text", "target"), ("scroll", "target")):
         field = act[member]
         assert "minProperties" not in field
         require(field, "{ref}", "{x,y}", "never mix")
@@ -141,7 +140,7 @@ def test_field_hints_survive_projection(discovery):
 def test_discovery_bundle_digest(discovery):
     """Lock the cross-attachment discovery bundle digest from the proposal."""
     _, catalog = discovery
-    assert catalog.digest == "f1e48c0708466e82044beda33ec015e3abc9952018c6f41d48ad5021adfafcec"
+    assert catalog.digest == "572bb275e3fb653a73905cdb917e0deb9e199235c3aa9234d61031efc94f9961"
 
 
 @pytest.mark.parametrize("with_skill", [False, True])

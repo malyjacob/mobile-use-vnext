@@ -2,7 +2,6 @@ package engine
 
 import (
 	"context"
-	"reflect"
 	"slices"
 	"testing"
 	"testing/synctest"
@@ -14,31 +13,26 @@ import (
 
 func requireActRejectionDetails(t *testing.T, result *protocol.Result, kind, ref, reason string) {
 	t.Helper()
+	_ = kind
+	_ = ref
 	requireNotExecuted(t, result, protocol.CodeTargetChanged)
 	details := result.Error.Details
-	for key, want := range map[string]string{"phase": "revalidate", "kind": kind, "reason": reason} {
-		if details[key] != want {
-			t.Fatalf("%s = %v, want %q in %v", key, details[key], want, details)
-		}
+	if details["reason"] != reason {
+		t.Fatalf("reason = %v, want %q in %v", details["reason"], reason, details)
 	}
-	if got, exists := details["original_ref"]; exists != (ref != "") || (exists && got != ref) {
-		t.Fatalf("original_ref = %v (present=%v), want %q", got, exists, ref)
+	if want, ok := targetChangedMessages[reason]; ok && result.Error.Message != want {
+		t.Fatalf("message = %q, want %q", result.Error.Message, want)
 	}
-	for _, key := range []string{"stage", "dispatch", "recovered_ref", "candidate_count"} {
+	for _, key := range []string{
+		"phase", "kind", "original_ref", "changed_ref", "recovery_attempted",
+		"stage", "dispatch", "recovered_ref", "candidate_count",
+	} {
 		if _, exists := details[key]; exists {
 			t.Fatalf("revalidation details unexpectedly contain %s: %v", key, details)
 		}
 	}
 	if result.AutoRecovery != nil {
 		t.Fatalf("rejection has recovery marker: %+v", result.AutoRecovery)
-	}
-}
-
-func requireRecoveryAttempts(t *testing.T, result *protocol.Result, strategies ...string) {
-	t.Helper()
-	got, exists := result.Error.Details["recovery_attempted"]
-	if exists != (len(strategies) > 0) || (exists && !reflect.DeepEqual(got, strategies)) {
-		t.Fatalf("recovery_attempted = %v, want %v", got, strategies)
 	}
 }
 
@@ -139,7 +133,6 @@ func TestActRecoveryRebindDispatch(t *testing.T) {
 					h.device.scriptCaptures(freshStep)
 					result := h.actWith(t, "Pwrappermissing", request)
 					requireActRejectionDetails(t, result, "text", request.Operation.Target.Ref, targetChangedReasonTargetMissing)
-					requireRecoveryAttempts(t, result, protocol.AutoRecoveryTextRebind, protocol.AutoRecoveryTransientRetry)
 					proposalRequireNoDispatch(t, h)
 					return
 				}
@@ -287,7 +280,6 @@ func TestActRecoveryRebindRejectsAmbiguousOrBlocked(t *testing.T) {
 				}))
 				result := h.actWith(t, "PunsafeRebind", h.tapRefRequest(t, start.Observation.ID, card.Ref))
 				requireActRejectionDetails(t, result, "tap", card.Ref, reason)
-				requireRecoveryAttempts(t, result, protocol.AutoRecoveryContainerRebind, protocol.AutoRecoveryTransientRetry)
 				proposalRequireNoDispatch(t, h)
 			})
 		})
@@ -416,9 +408,10 @@ func requireDeliveredActCandidate(t *testing.T, h *harness, result *protocol.Res
 	if len(candidates) == 0 || len(candidates) > maxStaticCandidates {
 		t.Fatalf("unexpected candidate count: %v", candidates)
 	}
-	for _, candidate := range candidates {
+	for i, candidate := range candidates {
 		ref, _ := candidate["ref"].(string)
-		if len(candidate) != 6 || findPublicNode(root, ref) == nil {
+		proposalValidateCandidate(t, i, candidate)
+		if findPublicNode(root, ref) == nil {
 			t.Fatalf("invalid candidate in delivered O: %v", candidate)
 		}
 		if ref == want.Ref && candidate["executable"] == true {
@@ -493,18 +486,13 @@ func TestActRecoveryRejectedScrollFiltersCoveredCandidates(t *testing.T) {
 				return capture
 			}))
 			result := h.actP(t, "PscrollOverlay", start.Observation.ID, protocol.Operation{
-				Type: "scroll", Container: &protocol.Target{Ref: target.Ref, UseRef: true}, Direction: "down",
+				Type: "scroll", Target: &protocol.Target{Ref: target.Ref, UseRef: true}, Direction: "down",
 			})
 			reason := targetChangedReasonTargetMissing
 			if mode == "matched" {
 				reason = targetChangedReasonScrollScopeChanged
 			}
 			requireActRejectionDetails(t, result, "scroll", target.Ref, reason)
-			if mode == "matched" {
-				requireRecoveryAttempts(t, result, protocol.AutoRecoveryTransientRetry)
-			} else {
-				requireRecoveryAttempts(t, result, protocol.AutoRecoveryScrollRebind, protocol.AutoRecoveryTransientRetry)
-			}
 			requireDeliveredActCandidate(t, h, result, "clear list")
 			coveredNode := mustFindNodeByTextOrResource(t, currentTree(t, h.engine).Root, "covered list")
 			if slices.Contains(proposalCandidateRefs(proposalCandidates(t, result.Error.Details)), coveredNode.Ref) {
@@ -544,7 +532,6 @@ func TestActRecoveryRejectedDiagnostics(t *testing.T) {
 		request := longPressRefRequest(start.Observation.ID, button.Ref)
 		result := h.actWith(t, "Pblocked", request)
 		requireActRejectionDetails(t, result, "long_press", button.Ref, targetChangedReasonScopeBlocked)
-		requireRecoveryAttempts(t, result, protocol.AutoRecoveryTransientRetry)
 		requireDeliveredActBlocker(t, h, result, "cover")
 		if candidate := requireDeliveredActCandidate(t, h, result, "backup"); candidate["relation"] != candidateRelationChild {
 			t.Fatalf("matched target lost its fresh child relationship: %v", candidate)
@@ -555,7 +542,6 @@ func TestActRecoveryRejectedDiagnostics(t *testing.T) {
 		}
 		for _, replay := range []*protocol.Result{status, h.actWith(t, result.OperationID, request)} {
 			requireActRejectionDetails(t, replay, "long_press", button.Ref, targetChangedReasonScopeBlocked)
-			requireRecoveryAttempts(t, replay, protocol.AutoRecoveryTransientRetry)
 			if replay.Observation != nil || replay.Error.Details["candidates"] != nil || replay.Error.Details["blocking_refs"] != nil {
 				t.Fatalf("replay retained frame-specific evidence: %+v", replay)
 			}
@@ -591,7 +577,6 @@ func TestActRecoveryRejectedDiagnostics(t *testing.T) {
 			Type: "tap", Target: &protocol.Target{X: 500, Y: 150},
 		})
 		requireActRejectionDetails(t, result, "tap", "", targetChangedReasonPointChanged)
-		requireRecoveryAttempts(t, result, protocol.AutoRecoveryTransientRetry)
 		requireDeliveredActBlocker(t, h, result, "sheet")
 		requireDeliveredActCandidate(t, h, result, "sheet")
 		if len(proposalCandidates(t, result.Error.Details)) != 1 {
@@ -636,13 +621,10 @@ func TestActRecoveryRejectedDiagnostics(t *testing.T) {
 		start := h.startSession()
 		root := currentTree(t, h.engine).Root
 		input := mustFindFirstNodeWithAction(t, root, protocol.ActionText)
-		panel := targetProofNodeByBounds(t, root, device.Rect{Left: 30, Top: 120, Right: 900, Bottom: 950})
 		h.device.scriptCaptures(page("new_panel", true))
 		trueValue := true
 		result := h.actWith(t, "PlineageText", textFlowRequest(start.Observation.ID, input.Ref, "test", &trueValue))
 		requireActRejectionDetails(t, result, "text", input.Ref, targetChangedReasonLineageChanged)
-		requireRecoveryAttempts(t, result, protocol.AutoRecoveryTextRebind, protocol.AutoRecoveryTransientRetry)
-		targetProofRequireDetailsString(t, result, "changed_ref", panel.Ref)
 		requireTextInput(t, result, protocol.TextInputNotExecuted, protocol.TextInputNotExecuted)
 		proposalRequireNoDispatch(t, h)
 	})
@@ -674,10 +656,9 @@ func TestActRecoveryRejectedDiagnostics(t *testing.T) {
 			return capture
 		}))
 		result := h.actP(t, "PmissingScroll", start.Observation.ID, protocol.Operation{
-			Type: "scroll", Container: &protocol.Target{Ref: old.Ref, UseRef: true}, Direction: "down",
+			Type: "scroll", Target: &protocol.Target{Ref: old.Ref, UseRef: true}, Direction: "down",
 		})
 		requireActRejectionDetails(t, result, "scroll", old.Ref, targetChangedReasonTargetMissing)
-		requireRecoveryAttempts(t, result, protocol.AutoRecoveryScrollRebind, protocol.AutoRecoveryTransientRetry)
 		if candidate := requireDeliveredActCandidate(t, h, result, "backup_scroll"); candidate["relation"] != candidateRelationPageScroll {
 			t.Fatalf("missing container did not fall back to page scrolls: %v", candidate)
 		}
@@ -723,7 +704,6 @@ func TestActRecoveryRejectedDiagnostics(t *testing.T) {
 		trueValue := true
 		result := h.actWith(t, "PkeyboardText", textFlowRequest(start.Observation.ID, old.Ref, "test", &trueValue))
 		requireActRejectionDetails(t, result, "text", old.Ref, targetChangedReasonTargetMissing)
-		requireRecoveryAttempts(t, result, protocol.AutoRecoveryTextRebind, protocol.AutoRecoveryTransientRetry)
 		if candidate := requireDeliveredActCandidate(t, h, result, "new_editor"); candidate["relation"] != candidateRelationCompeting {
 			t.Fatalf("keyboard displacement did not fall back to page: %v", candidate)
 		}

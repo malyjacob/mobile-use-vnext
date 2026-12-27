@@ -53,3 +53,82 @@ func TestBothModeTapConfidence(t *testing.T) {
 		t.Fatal("lost detailed grade")
 	}
 }
+
+func TestCandidateDetailsValidation(t *testing.T) {
+	mkResult := func(details map[string]any) *callResult {
+		obj := map[string]any{}
+		if details != nil {
+			obj["error"] = map[string]any{"code": "no_safe_point", "details": details}
+		}
+		return &callResult{object: obj, structured: []byte("{}"), textOnly: true}
+	}
+
+	valid := []struct {
+		name    string
+		details map[string]any
+	}{
+		{"absent_details", nil},
+		{"absent_candidates", map[string]any{"reason": "mixed"}},
+		{"empty_list", map[string]any{"candidates": []any{}}},
+		{"all_relations", map[string]any{"candidates": []any{
+			map[string]any{"ref": "n1", "relation": "child", "executable": true},
+			map[string]any{"ref": "n2", "relation": "ancestor", "executable": false},
+			map[string]any{"ref": "n3", "relation": "overlapping", "executable": true, "tap_confidence": "declared"},
+			map[string]any{"ref": "n4", "relation": "competing", "executable": false, "tap_confidence": "inferred"},
+		}}},
+		{"page_scroll", map[string]any{"candidates": []any{
+			map[string]any{"ref": "n10", "relation": "page_scroll", "executable": true},
+		}}},
+	}
+	for _, tc := range valid {
+		t.Run("valid_"+tc.name, func(t *testing.T) {
+			if failure := checkTapConfidence(mkResult(tc.details)); failure != nil {
+				t.Fatalf("unexpected failure: %v", failure)
+			}
+		})
+	}
+
+	item := func(extra map[string]any) map[string]any {
+		base := map[string]any{"ref": "n2", "relation": "child", "executable": true}
+		for k, v := range extra {
+			if v == nil {
+				delete(base, k)
+			} else {
+				base[k] = v
+			}
+		}
+		return base
+	}
+	invalid := []struct {
+		name    string
+		details map[string]any
+	}{
+		{"null_candidates", map[string]any{"candidates": nil}},
+		{"string_candidates", map[string]any{"candidates": "bad"}},
+		{"object_candidates", map[string]any{"candidates": map[string]any{}}},
+		{"five_candidates", map[string]any{"candidates": []any{item(nil), item(nil), item(nil), item(nil), item(nil)}}},
+		{"non_object_item", map[string]any{"candidates": []any{"n2"}}},
+		{"legacy_role", map[string]any{"candidates": []any{item(map[string]any{"role": "button"})}}},
+		{"legacy_actions", map[string]any{"candidates": []any{item(map[string]any{"actions": []any{"tap"}})}}},
+		{"legacy_bounds", map[string]any{"candidates": []any{item(map[string]any{"bounds": []any{0, 0, 1, 1}})}}},
+		{"unknown_key", map[string]any{"candidates": []any{item(map[string]any{"extra": true})}}},
+		{"missing_ref", map[string]any{"candidates": []any{item(map[string]any{"ref": nil})}}},
+		{"invalid_ref_zero", map[string]any{"candidates": []any{item(map[string]any{"ref": "n0"})}}},
+		{"invalid_ref_word", map[string]any{"candidates": []any{item(map[string]any{"ref": "bad"})}}},
+		{"missing_relation", map[string]any{"candidates": []any{item(map[string]any{"relation": nil})}}},
+		{"invalid_relation_sibling", map[string]any{"candidates": []any{item(map[string]any{"relation": "sibling"})}}},
+		{"invalid_relation_nearby", map[string]any{"candidates": []any{item(map[string]any{"relation": "nearby"})}}},
+		{"missing_executable", map[string]any{"candidates": []any{item(map[string]any{"executable": nil})}}},
+		{"non_bool_executable", map[string]any{"candidates": []any{item(map[string]any{"executable": "true"})}}},
+		{"native_tap_confidence", map[string]any{"candidates": []any{item(map[string]any{"tap_confidence": "native"})}}},
+		{"null_tap_confidence", map[string]any{"candidates": []any{map[string]any{"ref": "n2", "relation": "child", "executable": true, "tap_confidence": nil}}}},
+		{"unknown_tap_confidence", map[string]any{"candidates": []any{item(map[string]any{"tap_confidence": "guess"})}}},
+	}
+	for _, tc := range invalid {
+		t.Run("invalid_"+tc.name, func(t *testing.T) {
+			if failure := checkTapConfidence(mkResult(tc.details)); failure == nil || failure.reason != "invalid_tap_confidence" {
+				t.Fatalf("got failure=%v, want invalid_tap_confidence", failure)
+			}
+		})
+	}
+}

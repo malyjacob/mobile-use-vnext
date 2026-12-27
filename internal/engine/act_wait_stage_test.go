@@ -188,7 +188,7 @@ func TestActWaitScrollSingleFrame(t *testing.T) {
 		page := scrollPageStep(scrollPageSpecs(screenRect(), device.Rect{Top: 1000}))
 		h.device.scriptCaptures(page)
 		start := h.startSession()
-		req := &protocol.ActRequest{Reference: start.Observation.ID, Operation: protocol.Operation{Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: scrollContainerRef(t, h)}, Direction: protocol.ScrollDirectionDown},
+		req := &protocol.ActRequest{Reference: start.Observation.ID, Operation: protocol.Operation{Type: "scroll", Target: &protocol.Target{UseRef: true, Ref: scrollContainerRef(t, h)}, Direction: protocol.ScrollDirectionDown},
 			WaitFor: &protocol.ActWaitOptions{Target: &protocol.QueryTarget{Text: "missing"}, Until: "absent"}}
 		at := time.Now()
 		r := h.actWith(t, "Pscroll", req)

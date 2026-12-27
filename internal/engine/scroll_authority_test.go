@@ -37,9 +37,9 @@ func TestScrollTrajectoryWindowBinding(t *testing.T) {
 			op := trajectoryOp(t, obs, 1, "page")
 			switch mode {
 			case "point":
-				op.Container = &protocol.Target{X: 100, Y: 250}
+				op.Target = &protocol.Target{X: 100, Y: 250}
 			case "lift":
-				op.Container.Ref = v.byRaw[2].Ref
+				op.Target.Ref = v.byRaw[2].Ref
 			}
 			if p, e := resolveScrollPlan(obs, op); p != nil || e == nil || e.Code != protocol.CodeHierarchyFailed {
 				t.Fatalf("%s missing=%t: %+v %+v", mode, missing, p, e)
@@ -55,7 +55,7 @@ func TestScrollTrajectoryWindowBinding(t *testing.T) {
 		c.Nodes[2].WindowID = 8
 		c.Nodes[2].HasWindowID = !missing
 		obs := intentObservation(t, c)
-		op := &protocol.Operation{Type: "scroll", Direction: "down", Container: &protocol.Target{X: 500, Y: 300}}
+		op := &protocol.Operation{Type: "scroll", Direction: "down", Target: &protocol.Target{X: 500, Y: 300}}
 		p, e := resolveScrollPlan(obs, op)
 		if e != nil || p == nil || p.containerIndex != 1 || p.mode != scrollModePointInnermost {
 			t.Fatalf("lower owner survived filtering: %+v %v", p, e)
@@ -86,9 +86,9 @@ func TestScrollTrajectoryCutoffs(t *testing.T) {
 			c = trajectoryFixture(d, d.Bounds(), scrollOverlayTestList(1, r(200, 200, 880, 1400)), n, cover(r(200, 200, 880, 1400)))
 		}
 		obs, v := trajectoryView(t, c)
-		op := &protocol.Operation{Type: "scroll", Direction: "down", Container: &protocol.Target{UseRef: true, Ref: v.byRaw[3].Ref}}
+		op := &protocol.Operation{Type: "scroll", Direction: "down", Target: &protocol.Target{UseRef: true, Ref: v.byRaw[3].Ref}}
 		if entry == "point" {
-			op.Container = &protocol.Target{X: 500, Y: 500}
+			op.Target = &protocol.Target{X: 500, Y: 500}
 		}
 		p, e := resolveScrollPlan(obs, op)
 		if p != nil || e == nil || e.Details["scope_ref"] != v.byRaw[2].Ref || e.Details["reason"] != staticReasonTrajectoryBlocked || e.Details["candidates"] != nil {
@@ -102,7 +102,7 @@ func TestScrollTrajectoryCutoffs(t *testing.T) {
 			nodes = append(nodes, cover(right))
 		}
 		obs, v := trajectoryView(t, trajectoryFixture(d, d.Bounds(), nodes...))
-		op := &protocol.Operation{Type: "scroll", Direction: "down", Container: &protocol.Target{X: 500, Y: 500}}
+		op := &protocol.Operation{Type: "scroll", Direction: "down", Target: &protocol.Target{X: 500, Y: 500}}
 		p, e := resolveScrollPlan(obs, op)
 		if p != nil || e == nil || e.Details["reason"] != staticReasonTrajectoryBlocked || both && (e.Details["scope"] != "point" || e.Details["scope_ref"] != nil) || !both && (e.Details["scope"] != "target" || e.Details["scope_ref"] != v.byRaw[2].Ref) {
 			t.Fatalf("cutoff both=%t: %+v %v", both, p, e)
@@ -181,7 +181,6 @@ func TestScrollTrajectoryRevalidation(t *testing.T) {
 						reason = targetChangedReasonPointChanged
 					}
 					requireActRejectionDetails(t, result, "scroll", ref, reason)
-					requireRecoveryAttempts(t, result, protocol.AutoRecoveryTransientRetry)
 					if len(result.Warnings) > 0 {
 						t.Fatalf("warning escaped rejected act: %+v", result.Warnings)
 					}

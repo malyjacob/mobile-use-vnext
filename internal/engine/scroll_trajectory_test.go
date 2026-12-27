@@ -23,7 +23,7 @@ func trajectoryOp(t testing.TB, obs *observationState, index int, amount string)
 	if !isScrollContainer(n) {
 		t.Fatalf("fixture missing scroll container %d", index)
 	}
-	return &protocol.Operation{Type: "scroll", Direction: "down", Amount: amount, Container: &protocol.Target{UseRef: true, Ref: n.Ref}}
+	return &protocol.Operation{Type: "scroll", Direction: "down", Amount: amount, Target: &protocol.Target{UseRef: true, Ref: n.Ref}}
 }
 
 func horizontalChild(parent int, r device.Rect) rawNodeSpec {
@@ -107,9 +107,9 @@ func TestScrollTrajectoryCoordinateFailure(t *testing.T) {
 			}
 			obs := intentObservation(t, c)
 			op := trajectoryOp(t, obs, 1, "page")
-			ref := op.Container.Ref
+			ref := op.Target.Ref
 			if name != "missing_window" {
-				op.Container = &protocol.Target{X: 540, Y: 10}
+				op.Target = &protocol.Target{X: 540, Y: 10}
 			}
 			plan, e := resolveScrollPlan(obs, op)
 			if plan != nil || e == nil || e.Code != want {
@@ -150,7 +150,7 @@ func TestScrollTrajectoryFreshWindowShrink(t *testing.T) {
 	old, fresh := step(0), step(1600)
 	h.device.scriptCaptures(old, fresh, fresh, fresh)
 	s := h.startSession()
-	result := h.actP(t, "", s.Observation.ID, protocol.Operation{Type: "scroll", Direction: "down", Container: &protocol.Target{UseRef: true, Ref: scrollContainerRef(t, h)}})
+	result := h.actP(t, "", s.Observation.ID, protocol.Operation{Type: "scroll", Direction: "down", Target: &protocol.Target{UseRef: true, Ref: scrollContainerRef(t, h)}})
 	issue42RequireExecutedScroll(t, result)
 	calls := swipeCalls(h)
 	if len(calls) != 1 || calls[0].y1-calls[0].y2 != 384 || calls[0].y1 < 1600 {
@@ -192,7 +192,7 @@ func BenchmarkScrollTrajectory(b *testing.B) {
 			obs := intentObservation(b, trajectoryBenchmarkCase(name))
 			op := trajectoryOp(b, obs, 1, "page")
 			if name == "branches" {
-				op.Container = &protocol.Target{X: 100, Y: 10}
+				op.Target = &protocol.Target{X: 100, Y: 10}
 			}
 			b.ReportAllocs()
 			for b.Loop() {
@@ -210,13 +210,13 @@ func TestScrollTrajectoryMultipleOwners(t *testing.T) {
 	h := scrollOverlayTestRect(0, 400, 1080, 600)
 	c := trajectoryFixture(d, d.Bounds(), scrollOverlayTestList(1, r), horizontalChild(2, h), horizontalChild(1, h))
 	obs := intentObservation(t, c)
-	op := &protocol.Operation{Type: "scroll", Direction: "down", Amount: "page", Container: &protocol.Target{X: 500, Y: 500}}
+	op := &protocol.Operation{Type: "scroll", Direction: "down", Amount: "page", Target: &protocol.Target{X: 500, Y: 500}}
 	p, e := resolveScrollPlan(obs, op)
 	if e != nil || p == nil || p.containerIndex != 2 || len(p.warnings) != 1 || p.warnings[0].Code != "ambiguous_point" || len(p.warnings[0].Refs) != 0 {
 		t.Fatalf("want nonshared ancestor, no competitors, got %+v %v", p, e)
 	}
 	obs = intentObservation(t, trajectoryBenchmarkCase("branches"))
-	op.Container.Y = 10
+	op.Target.Y = 10
 	p, e = resolveScrollPlan(obs, op)
 	if p != nil || e == nil || e.Details["reason"] != "insufficient_travel" || e.Details["scope"] != "point" || e.Details["scope_ref"] != nil {
 		t.Fatalf("multiple short branches: %+v %+v", p, e)

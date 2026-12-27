@@ -78,7 +78,7 @@ func TestActKeyModifiersRejected(t *testing.T) {
 		{"tap modifiers", `{"kind":"tap","target":{"ref":"n1"},"modifiers":["SHIFT"]}`, CodeInvalidRequest},
 		{"text modifiers", `{"kind":"text","target":{"ref":"n1"},"text":"x","modifiers":["CTRL"]}`, CodeInvalidRequest},
 		{"swipe modifiers", `{"kind":"swipe","from":{"x":1,"y":2},"to":{"x":3,"y":4},"modifiers":["ALT"]}`, CodeInvalidRequest},
-		{"scroll modifiers", `{"kind":"scroll","container":{"ref":"n1"},"direction":"down","modifiers":["META"]}`, CodeInvalidRequest},
+		{"scroll modifiers", `{"kind":"scroll","target":{"ref":"n1"},"direction":"down","modifiers":["META"]}`, CodeInvalidRequest},
 		{"keycode prefix", `{"kind":"key","key":"KEYCODE_BACK"}`, CodeInvalidKey},
 		{"unknown key", `{"kind":"key","key":"VOLUME_UP"}`, CodeInvalidKey},
 		{"missing key", `{"kind":"key"}`, CodeInvalidRequest},

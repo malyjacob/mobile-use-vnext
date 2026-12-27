@@ -298,7 +298,7 @@ func TestIssue42TabStripDownFallsBackToOuterList(t *testing.T) {
 	h.device.scriptCaptures(page, page)
 	result := h.actP(t, "", start.Observation.ID, protocol.Operation{
 		Type:      "scroll",
-		Container: &protocol.Target{UseRef: true, Ref: tab.Ref},
+		Target: &protocol.Target{UseRef: true, Ref: tab.Ref},
 		Direction: protocol.ScrollDirectionDown,
 		Amount:    protocol.ScrollAmountPage,
 	})
@@ -356,7 +356,7 @@ func TestIssue42TabStripRightScrolledDirectly(t *testing.T) {
 
 	result := h.actP(t, "", start.Observation.ID, protocol.Operation{
 		Type:      "scroll",
-		Container: &protocol.Target{UseRef: true, Ref: tab.Ref},
+		Target: &protocol.Target{UseRef: true, Ref: tab.Ref},
 		Direction: protocol.ScrollDirectionRight,
 		Amount:    protocol.ScrollAmountHalf,
 	})
@@ -399,7 +399,7 @@ func TestIssue42TransverseOnlyPageRejectsDownWithoutClaim(t *testing.T) {
 
 	details := issue42RequireStaticRejection(t, h, start.Observation.ID, protocol.Operation{
 		Type:      "scroll",
-		Container: &protocol.Target{UseRef: true, Ref: bar.Ref},
+		Target: &protocol.Target{UseRef: true, Ref: bar.Ref},
 		Direction: protocol.ScrollDirectionDown,
 		Amount:    protocol.ScrollAmountPage,
 	}, staticReasonAxisMismatch)
@@ -415,7 +415,7 @@ func TestIssue42TransverseOnlyPageRejectsDownWithoutClaim(t *testing.T) {
 	h.device.scriptCaptures(page, page)
 	result := h.actP(t, "", start.Observation.ID, protocol.Operation{
 		Type:      "scroll",
-		Container: &protocol.Target{UseRef: true, Ref: bar.Ref},
+		Target: &protocol.Target{UseRef: true, Ref: bar.Ref},
 		Direction: protocol.ScrollDirectionRight,
 		Amount:    protocol.ScrollAmountHalf,
 	})
@@ -449,7 +449,7 @@ func TestIssue42TabTitleTextDownLiftsToOuterList(t *testing.T) {
 	h.device.scriptCaptures(page, page)
 	result := h.actP(t, "", start.Observation.ID, protocol.Operation{
 		Type:      "scroll",
-		Container: &protocol.Target{UseRef: true, Ref: title.Ref},
+		Target: &protocol.Target{UseRef: true, Ref: title.Ref},
 		Direction: protocol.ScrollDirectionDown,
 		Amount:    protocol.ScrollAmountPage,
 	})
@@ -494,7 +494,7 @@ func TestIssue42TabTitleWithOnlyTransverseAncestorRejected(t *testing.T) {
 
 	details := issue42RequireStaticRejection(t, h, start.Observation.ID, protocol.Operation{
 		Type:      "scroll",
-		Container: &protocol.Target{UseRef: true, Ref: title.Ref},
+		Target: &protocol.Target{UseRef: true, Ref: title.Ref},
 		Direction: protocol.ScrollDirectionDown,
 		Amount:    protocol.ScrollAmountPage,
 	}, staticReasonAxisMismatch)
@@ -527,7 +527,7 @@ func TestIssue42PointOnTabStripDownFallsBackToOuterList(t *testing.T) {
 
 	result := h.actP(t, "", start.Observation.ID, protocol.Operation{
 		Type:      "scroll",
-		Container: &protocol.Target{X: 540, Y: 230},
+		Target: &protocol.Target{X: 540, Y: 230},
 		Direction: protocol.ScrollDirectionDown,
 		Amount:    protocol.ScrollAmountPage,
 	})
@@ -578,7 +578,7 @@ func TestScrollAxisIssue42UnknownAxisFlatStripDownFallsBack(t *testing.T) {
 	h.device.scriptCaptures(page, page)
 	result := h.actP(t, "", start.Observation.ID, protocol.Operation{
 		Type:      "scroll",
-		Container: &protocol.Target{UseRef: true, Ref: strip.Ref},
+		Target: &protocol.Target{UseRef: true, Ref: strip.Ref},
 		Direction: protocol.ScrollDirectionDown,
 		Amount:    protocol.ScrollAmountPage,
 	})
@@ -623,7 +623,7 @@ func TestScrollAxisIssue42NoMisFallbackForVerticalTargets(t *testing.T) {
 		h.device.scriptCaptures(page, page)
 		result := h.actP(t, "", start.Observation.ID, protocol.Operation{
 			Type:      "scroll",
-			Container: &protocol.Target{UseRef: true, Ref: inner.Ref},
+			Target: &protocol.Target{UseRef: true, Ref: inner.Ref},
 			Direction: protocol.ScrollDirectionDown,
 			Amount:    protocol.ScrollAmountPage,
 		})
@@ -659,7 +659,7 @@ func TestScrollAxisIssue42NoMisFallbackForVerticalTargets(t *testing.T) {
 		h.device.scriptCaptures(page, page)
 		result := h.actP(t, "", start.Observation.ID, protocol.Operation{
 			Type:      "scroll",
-			Container: &protocol.Target{UseRef: true, Ref: wheel.Ref},
+			Target: &protocol.Target{UseRef: true, Ref: wheel.Ref},
 			Direction: protocol.ScrollDirectionDown,
 			Amount:    protocol.ScrollAmountPage,
 		})
@@ -689,7 +689,7 @@ func TestIssue42AxisMismatchOffersExecutableVerticalCandidate(t *testing.T) {
 
 	details := issue42RequireStaticRejection(t, h, start.Observation.ID, protocol.Operation{
 		Type:      "scroll",
-		Container: &protocol.Target{UseRef: true, Ref: bar.Ref},
+		Target: &protocol.Target{UseRef: true, Ref: bar.Ref},
 		Direction: protocol.ScrollDirectionDown,
 		Amount:    protocol.ScrollAmountPage,
 	}, staticReasonAxisMismatch)
@@ -709,7 +709,7 @@ func TestIssue42AxisMismatchOffersExecutableVerticalCandidate(t *testing.T) {
 	h.device.scriptCaptures(page, page)
 	result := h.actP(t, "", start.Observation.ID, protocol.Operation{
 		Type:      "scroll",
-		Container: &protocol.Target{UseRef: true, Ref: list.Ref},
+		Target: &protocol.Target{UseRef: true, Ref: list.Ref},
 		Direction: protocol.ScrollDirectionDown,
 		Amount:    protocol.ScrollAmountPage,
 	})

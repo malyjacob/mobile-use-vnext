@@ -178,7 +178,7 @@ func TestScrollSlowCaptureStillProducesNotObserved(t *testing.T) {
 	h.device.scriptCaptures(slowCapture(450*time.Millisecond, page))
 
 	result := h.actP(t, "Pslowscroll", start.Observation.ID, protocol.Operation{
-		Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: container},
+		Type: "scroll", Target: &protocol.Target{UseRef: true, Ref: container},
 		Direction: protocol.ScrollDirectionDown,
 	})
 	if result.Outcome != OutcomeExecuted {

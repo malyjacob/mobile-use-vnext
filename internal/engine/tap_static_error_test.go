@@ -267,8 +267,7 @@ func TestActTapTargetMissingActionReportsEmptyActionsAndGuidance(t *testing.T) {
 	requireDetailStringSlice(t, details, "target_actions")
 	requireDetailString(t, details, "scope", "target")
 	requireDetailString(t, details, "scope_ref", content.Ref)
-	requireGuidanceCandidate(t, details, card.Ref, candidateRelationAncestor,
-		[]int{tapCardBounds.Left, tapCardBounds.Top, tapCardBounds.Right, tapCardBounds.Bottom}, true)
+	requireGuidanceCandidate(t, details, card.Ref, candidateRelationAncestor, true)
 	requireDetailAbsent(t, details, "ancestor_ref")
 	requireDetailAbsent(t, details, "target_center")
 	requireNoLegacyTapDetailKeys(t, details)
@@ -471,8 +470,7 @@ func TestActTapInvalidTargetReasons(t *testing.T) {
 		details := requireStaticRejection(t, result, "invalid_target", "no_geometry")
 		requireDetailString(t, details, "scope", "target")
 		requireDetailString(t, details, "scope_ref", target.Ref)
-		requireGuidanceCandidate(t, details, card.Ref, candidateRelationAncestor,
-			[]int{tapCardBounds.Left, tapCardBounds.Top, tapCardBounds.Right, tapCardBounds.Bottom}, true)
+		requireGuidanceCandidate(t, details, card.Ref, candidateRelationAncestor, true)
 		requireNoLegacyTapDetailKeys(t, details)
 		requireReadyObservation(t, h, start.Observation.ID)
 	})

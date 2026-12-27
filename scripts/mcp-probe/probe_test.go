@@ -3169,13 +3169,13 @@ func TestProbeAgainstRealHTTPAdapter(t *testing.T) {
 
 // ---------------------------------------------------------------- act quality/effect
 
-// scrollActArguments is the contract-10 scroll operation the fake service
-// accepts: a container ref plus a declared direction, never a device target.
+// scrollActArguments is the scroll operation the fake service accepts: a
+// target selector plus a declared direction.
 func scrollActArguments() map[string]any {
 	return map[string]any{
 		"reference": "O1",
 		"kind":      "scroll",
-		"container": map[string]any{"ref": "n2"},
+		"target":    map[string]any{"ref": "n2"},
 		"direction": "down",
 	}
 }

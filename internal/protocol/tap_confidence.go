@@ -143,6 +143,15 @@ func (s SetNode) MarshalJSONTo(enc *jsontext.Encoder) error {
 	return MarshalJSONTo(enc, wire(s))
 }
 
+func validCandidateRelation(relation string) bool {
+	switch relation {
+	case "child", "ancestor", "overlapping", "competing", "page_scroll":
+		return true
+	default:
+		return false
+	}
+}
+
 // Error details stay maps for client compatibility. Validate the closed
 // candidate object before exposing that map and normalize explicit native.
 func validateCandidateDetails(details map[string]any) error {
@@ -161,31 +170,20 @@ func validateCandidateDetails(details map[string]any) error {
 		}
 		for k := range c {
 			switch k {
-			case "ref", "role", "bounds", "actions", "executable", "relation", "tap_confidence":
+			case "ref", "relation", "executable", "tap_confidence":
 			default:
 				return fmt.Errorf("unexpected candidate member")
 			}
 		}
 		ref, refOK := c["ref"].(string)
-		role, roleOK := c["role"].(string)
-		_, execOK := c["executable"].(bool)
 		relation, relationOK := c["relation"].(string)
-		bounds, boundsOK := c["bounds"].([]any)
-		list, listOK := c["actions"].([]any)
-		if !refOK || ref == "" || !roleOK || !Role(role).Valid() || !execOK || !relationOK || relation == "" || !boundsOK || len(bounds) != 4 || !listOK {
+		_, execOK := c["executable"].(bool)
+		if !refOK || !ValidPublicRef(ref) || !relationOK || !validCandidateRelation(relation) || !execOK {
 			return fmt.Errorf("invalid candidate fields")
-		}
-		tap := false
-		for _, a := range list {
-			value, ok := a.(string)
-			if !ok || !Action(value).Valid() {
-				return fmt.Errorf("invalid candidate actions")
-			}
-			tap = tap || Action(value) == ActionTap
 		}
 		if value, has := c["tap_confidence"]; has {
 			grade, ok := value.(string)
-			if !ok || !TapConfidence(grade).Valid() || !tap || Role(role) == RoleRoot {
+			if !ok || !TapConfidence(grade).Valid() {
 				return fmt.Errorf("invalid candidate tap_confidence")
 			}
 			if TapConfidence(grade) == TapNative {

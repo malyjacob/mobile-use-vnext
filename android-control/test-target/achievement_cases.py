@@ -176,7 +176,7 @@ def perform(scene, test, expected, label=None, point=False, advance=False):
     x, y = center(n)
     if test in ("background", "page", "panel", "stable_panel"):
         op = dict(
-            type="scroll", container=dict(ref=n["ref"]), direction="down", amount="half"
+            type="scroll", target=dict(ref=n["ref"]), direction="down", amount="half"
         )
     else:
         op = dict(type="tap", target=dict(x=x, y=y) if point else dict(ref=n["ref"]))

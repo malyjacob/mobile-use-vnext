@@ -46,6 +46,10 @@ func TestActPrepareCallSharesBooleanBranchValidation(t *testing.T) {
 		{"pinch_scroll_direction", `{"reference":"O1","kind":"pinch","target":{"x":1,"y":2},"direction":"down"}`},
 		{"pinch_scroll_amount", `{"reference":"O1","kind":"pinch","target":{"x":1,"y":2},"direction":"expand","amount":"page"}`},
 		{"pinch_ref", `{"reference":"O1","kind":"pinch","target":{"ref":"n1"},"direction":"expand"}`},
+		{"scroll_retired_container", `{"reference":"O1","kind":"scroll","container":{"ref":"n1"},"direction":"down"}`},
+		{"tap_retired_container", `{"reference":"O1","kind":"tap","container":{"ref":"n1"}}`},
+		{"scroll_foreign_bubble", `{"reference":"O1","kind":"scroll","target":{"ref":"n1"},"direction":"down","bubble":false}`},
+		{"scroll_foreign_assume_action", `{"reference":"O1","kind":"scroll","target":{"ref":"n1"},"direction":"down","assume_action":true}`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -67,6 +71,8 @@ func TestActPrepareCallSharesBooleanBranchValidation(t *testing.T) {
 		{"double_tap_zero", `{"reference":"O1","kind":"double_tap","target":{"x":0,"y":0}}`},
 		{"pinch_default_amount", `{"reference":"O1","kind":"pinch","target":{"x":540,"y":1200},"direction":"expand"}`},
 		{"pinch_small", `{"reference":"O1","kind":"pinch","target":{"x":540,"y":1200},"direction":"contract","amount":"small"}`},
+		{"scroll_target_ref", `{"reference":"O1","kind":"scroll","target":{"ref":"n1"},"direction":"down"}`},
+		{"scroll_target_coords", `{"reference":"O1","kind":"scroll","target":{"x":540,"y":1200},"direction":"down","amount":"half"}`},
 	} {
 		t.Run("valid_"+valid.name, func(t *testing.T) {
 			if _, apiErr := prepareCall(nil, definition, []byte(valid.body)); apiErr != nil {

@@ -42,7 +42,7 @@ func TestScrollTouchLayersForeground(t *testing.T) {
 			if mode == "point" || mode == "equal_point" {
 				target = &protocol.Target{X: 400, Y: 400}
 			}
-			result := h.actP(t, "", start.Observation.ID, protocol.Operation{Type: "scroll", Container: target, Direction: protocol.ScrollDirectionDown, Amount: protocol.ScrollAmountHalf})
+			result := h.actP(t, "", start.Observation.ID, protocol.Operation{Type: "scroll", Target: target, Direction: protocol.ScrollDirectionDown, Amount: protocol.ScrollAmountHalf})
 			if result.Outcome != OutcomeExecuted {
 				t.Fatalf("foreground scroll rejected: %s %+v", result.Outcome, result.Error)
 			}
@@ -96,7 +96,7 @@ func TestScrollTouchLayersAxes(t *testing.T) {
 			if tc.ref {
 				target = &protocol.Target{UseRef: true, Ref: v.byRaw[1].Ref}
 			}
-			p, err := resolveScrollPlan(obs, &protocol.Operation{Type: "scroll", Container: target, Direction: "down"})
+			p, err := resolveScrollPlan(obs, &protocol.Operation{Type: "scroll", Target: target, Direction: "down"})
 			if tc.x < 0 {
 				if p != nil || err == nil || err.Code != protocol.CodeNoSafeTrajectory {
 					t.Fatalf("expected no trajectory, got %+v %+v", p, err)
@@ -176,7 +176,7 @@ func TestScrollTouchLayersRevalidate(t *testing.T) {
 				}
 				fresh := frame(tc.fresh, tc.order)
 				h.device.scriptCaptures(fresh, fresh, fresh)
-				result := h.actP(t, "", start.Observation.ID, protocol.Operation{Type: "scroll", Container: target, Direction: "down"})
+				result := h.actP(t, "", start.Observation.ID, protocol.Operation{Type: "scroll", Target: target, Direction: "down"})
 				if tc.x < 0 {
 					requireActRejectionDetails(t, result, "scroll", target.Ref, targetChangedReasonTrajectoryBlocked)
 					requireDeliveredActBlocker(t, h, result, "obstacle")
@@ -237,7 +237,7 @@ func TestScrollTouchLayersSelector(t *testing.T) {
 			} else {
 				h.device.scriptCaptures(fresh, fresh, fresh)
 			}
-			result := h.actP(t, "", start.Observation.ID, protocol.Operation{Type: "scroll", Container: &protocol.Target{X: 200, Y: 200}, Direction: "down"})
+			result := h.actP(t, "", start.Observation.ID, protocol.Operation{Type: "scroll", Target: &protocol.Target{X: 200, Y: 200}, Direction: "down"})
 			if mode == "remove_background" || mode == "add_background" {
 				issue42RequireExecutedScroll(t, result)
 				requireEffect(t, result, protocol.EffectObserved)
@@ -287,7 +287,7 @@ func TestScrollTouchLayersCandidates(t *testing.T) {
 func TestScrollTouchLayersGuardrails(t *testing.T) {
 	root := rawNodeSpec{Parent: -1, Bounds: screenRect(), Class: "android.widget.FrameLayout"}
 	full := scrollOverlayTestList(0, screenRect())
-	point := protocol.Operation{Type: "scroll", Container: &protocol.Target{X: 200, Y: 200}, Direction: "down"}
+	point := protocol.Operation{Type: "scroll", Target: &protocol.Target{X: 200, Y: 200}, Direction: "down"}
 	t.Run("axis_conflict_in_front", func(t *testing.T) {
 		horizontal := scrollOverlayTestList(0, scrollOverlayTestRect(0, 0, 1080, 400))
 		horizontal.Class = "android.widget.HorizontalScrollView"
@@ -347,7 +347,7 @@ func TestScrollTouchLayersGuardrails(t *testing.T) {
 }
 
 func TestScrollTouchLayersWindowAndCancellation(t *testing.T) {
-	op := protocol.Operation{Type: "scroll", Container: &protocol.Target{X: 100, Y: 100}, Direction: "down"}
+	op := protocol.Operation{Type: "scroll", Target: &protocol.Target{X: 100, Y: 100}, Direction: "down"}
 	specs := []rawNodeSpec{
 		{Parent: -1, Bounds: screenRect(), Class: "android.widget.FrameLayout"},
 		scrollOverlayTestList(0, screenRect()),

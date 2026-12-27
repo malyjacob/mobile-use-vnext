@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"slices"
 	"testing"
 
 	"github.com/malyjacob/mobile-use-vnext/internal/device"
@@ -215,14 +214,13 @@ func proposalRequireStatic422Contract(t *testing.T, result *protocol.Result) {
 func proposalValidateCandidate(t *testing.T, index int, candidate map[string]any) {
 	t.Helper()
 	allowed := map[string]bool{
-		"ref": true, "role": true, "actions": true,
-		"bounds": true, "relation": true, "executable": true,
+		"ref": true, "relation": true, "executable": true,
 	}
 	if _, has := candidate["tap_confidence"]; has {
 		allowed["tap_confidence"] = true
 	}
 	if len(candidate) != len(allowed) {
-		t.Fatalf("candidate[%d] = %#v, want six required keys and optional tap_confidence", index, candidate)
+		t.Fatalf("candidate[%d] = %#v, want three required keys and optional tap_confidence", index, candidate)
 	}
 	for key := range candidate {
 		if !allowed[key] {
@@ -230,29 +228,11 @@ func proposalValidateCandidate(t *testing.T, index int, candidate map[string]any
 		}
 	}
 	ref, ok := candidate["ref"].(string)
-	if !ok || ref == "" {
-		t.Fatalf("candidate[%d].ref = %#v, want a non-empty string", index, candidate["ref"])
+	if !ok || !protocol.ValidPublicRef(ref) {
+		t.Fatalf("candidate[%d].ref = %#v, want a valid public ref", index, candidate["ref"])
 	}
-	role, ok := candidate["role"].(string)
-	if !ok || role == "" {
-		t.Fatalf("candidate[%d].role = %#v, want a non-empty string", index, candidate["role"])
-	}
-	rawActions, ok := candidate["actions"].([]string)
-	if !ok {
-		t.Fatalf("candidate[%d].actions = %#v (%T), want []string",
-			index, candidate["actions"], candidate["actions"])
-	}
-	proposalRequireActionOrder(t, "candidate.actions", rawActions)
-	if c, has := candidate["tap_confidence"]; has && (!slices.Contains(rawActions, "tap") || (c != "declared" && c != "inferred")) {
+	if c, has := candidate["tap_confidence"]; has && c != "declared" && c != "inferred" {
 		t.Fatalf("invalid candidate grade: %#v", candidate)
-	}
-	bounds, ok := candidate["bounds"].([]int)
-	if !ok || len(bounds) != 4 {
-		t.Fatalf("candidate[%d].bounds = %#v (%T), want []int length 4",
-			index, candidate["bounds"], candidate["bounds"])
-	}
-	if bounds[2] <= bounds[0] || bounds[3] <= bounds[1] {
-		t.Fatalf("candidate[%d].bounds is not a positive rectangle: %#v", index, bounds)
 	}
 	relation, ok := candidate["relation"].(string)
 	if !ok {
@@ -466,7 +446,7 @@ func TestProposalScrollCoextensiveStackOuterRefExecutes(t *testing.T) {
 
 	result := harnessUnderTest.actP(t, "", start.Observation.ID, protocol.Operation{
 		Type: "scroll",
-		Container: &protocol.Target{
+		Target: &protocol.Target{
 			UseRef: true, Ref: scrollNodes[0].Ref,
 		},
 		Direction: protocol.ScrollDirectionDown,
@@ -502,7 +482,7 @@ func TestProposalScrollOverflowChildFallsBackWithoutSameViewport(t *testing.T) {
 
 	result := harnessUnderTest.actP(t, "", start.Observation.ID, protocol.Operation{
 		Type: "scroll",
-		Container: &protocol.Target{
+		Target: &protocol.Target{
 			UseRef: true, Ref: outerNode.Ref,
 		},
 		Direction: protocol.ScrollDirectionDown,
@@ -541,7 +521,7 @@ func TestProposalScrollAvoidsLocalTabAndHorizontalCard(t *testing.T) {
 
 	result := harnessUnderTest.actP(t, "", start.Observation.ID, protocol.Operation{
 		Type: "scroll",
-		Container: &protocol.Target{
+		Target: &protocol.Target{
 			UseRef: true, Ref: outerNode.Ref,
 		},
 		Direction: protocol.ScrollDirectionDown,
@@ -585,7 +565,7 @@ func TestProposalScrollHalfScreenChildrenReturnNoSafeTrajectory(t *testing.T) {
 
 	result := harnessUnderTest.actP(t, "", start.Observation.ID, protocol.Operation{
 		Type: "scroll",
-		Container: &protocol.Target{
+		Target: &protocol.Target{
 			UseRef: true, Ref: outerNode.Ref,
 		},
 		Direction: protocol.ScrollDirectionDown,
@@ -626,7 +606,7 @@ func TestProposalScrollBottomContainerUsesCenteredTrajectory(t *testing.T) {
 
 	result := harnessUnderTest.actP(t, "", start.Observation.ID, protocol.Operation{
 		Type: "scroll",
-		Container: &protocol.Target{
+		Target: &protocol.Target{
 			UseRef: true, Ref: container.Ref,
 		},
 		Direction: protocol.ScrollDirectionDown,
@@ -659,7 +639,7 @@ func TestProposalScrollUsesClosestInsetBesidePillar(t *testing.T) {
 
 	result := harnessUnderTest.actP(t, "", start.Observation.ID, protocol.Operation{
 		Type: "scroll",
-		Container: &protocol.Target{
+		Target: &protocol.Target{
 			UseRef: true, Ref: outerNode.Ref,
 		},
 		Direction: protocol.ScrollDirectionDown,

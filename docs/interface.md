@@ -8,7 +8,7 @@
 
 | 类别 | 端点 / 章节 | 说明 |
 | --- | --- | --- |
-| **全局规则** | [§1 接入约定](#1-接入约定) · [§2 结果分层与错误](#2-结果分层与错误) | 方法、认证、契约头 `76`、严格 JSON、结果对象与 HTTP 错误映射 |
+| **全局规则** | [§1 接入约定](#1-接入约定) · [§2 结果分层与错误](#2-结果分层与错误) | 方法、认证、契约头 `77`、严格 JSON、结果对象与 HTTP 错误映射 |
 | **会话控制** | [§3 `start`](#3-post-apistart) · [§4 `status`](#4-post-apistatus) · [§12 `keepalive`](#post-apikeepalive) · [§7 `end`](#7-post-apiend) | 会话创建、只读查询、租期显式覆盖与独立撤权收尾 |
 | **观察与等待** | [§5 `observe`](#5-post-apiobserve) · [§5.1 `snap`](#51-post-apisnap) · [§5.2 `watch`](#52-post-apiwatch) · [§14 `wait_for`](#14-post-apiwait_for) · [§12 `inspect`](#post-apiinspect) | 观察树与附图、只读单图、连续分镜采样、服务端条件等待与历史补看 |
 | **交互与系统** | [§6 `act`](#6-post-apiact) · [§12 `app`](#post-apiapp) · [§12 `shell`](#post-apishell) | 界面操作（8 种动作）、应用生命周期（7 种 kind）与受管命令 |
@@ -25,7 +25,7 @@
 | **HTTP 方法** | 全部业务端点只接受 `POST`（除 `GET /health`）；其他方法返回 `405`，错误码 `invalid_request` |
 | **身份认证** | `/api/*` 用 `agent_token`；`/v1/control/*` 用 `control_token`；`Authorization: Bearer <token>` |
 | **身份隔离** | `agent_token` 不能访问 `/v1/control/*`，`control_token` 不能访问 `/api/*`；越权返回 `401 unauthorized` |
-| **共同契约** | `/api/*` 必须带 `X-Mobile-Use-Contract: 76`（精确相等）；缺失或不等返回 `409 contract_mismatch` |
+| **共同契约** | `/api/*` 必须带 `X-Mobile-Use-Contract: 77`（精确相等）；缺失或不等返回 `409 contract_mismatch` |
 | **预分配 `P`** | `/api/*` 可带 `X-Mobile-Use-Operation: P…`；缺省由服务端分配；`status` 不使用该头 |
 | **追踪头** | `/api/*` 可带 `X-Mobile-Use-Request`（匹配 `^[A-Za-z0-9_-]{1,64}$`）用于日志跨进程关联；缺失或非法时静默替换为新生成 ID，绝不拒绝请求 |
 | **请求体上限** | 必须为单个 JSON 对象：`start`/`status`/`end`/`wait_for` `16 KiB`；`observe`/`shell`/`sync` `32 KiB`；`snap`/`watch`/`inspect`/`keepalive`/`diagnose`/`app`/`stop` `8 KiB`；`act` `64 KiB`；`notify` `16 KiB` |
@@ -92,8 +92,8 @@ app, shell, wait, watch, act_watch, notification, diagnosis, cleanup, error, rec
 
 - `code` 稳定，`message` 为受控中文短句（调用方仅依赖 `code` 与 `details` 枚举；阅读 `message` 可取得当前失败的处置指引）。
   - 低频拒绝与阶段错误的 `message` 使用静态白名单模板，不插值用户输入、树正文、包名或凭据，且不改变对应 `code`、`details` 键、`HTTPStatus` 或 `outcome`：覆盖 `end_refused_borrowed`、`close_refused_borrowed` 与已知播放态 `kill_refused_playback`（明确仅在用户明确授权时才传对应 `allow_*` 参数；`kill_refused_playback` 未知播放态分支不含该提示）、`device_busy` 的 `queue_full` 与 `queue_timeout`（区分未入队与 45 秒排队超时）、`text_target_uncertain` 与 `action_result_uncertain` 的 `focus_unconfirmed` 两种错误码、`text_submit_not_executed` 区分读回核验拦截入口 `textSubmitVerifyError`（`stage=verify`）与 `textSubmitError`/`text_partial`/`retirement` 的提交未确认或预算冻结入口（预算冻结时保留原 `details.stage`）、`snap` 严格截图的 `target_changed`/`foreground_changed`（不含 `foreground_unknown`）、`stale_screen` 的屏幕代次或身份/几何变化前缀（动作侧含 `，本次未派发`；节点采集超龄分支不含 `请先 observe 刷新页面并重新定位` 后缀）、`act` 重验 `target_changed` 与 `foreground_changed`、阻塞类 `no_safe_point`/`no_safe_trajectory`、`inspection_too_large`（提示改用 `ref` 或更窄 `target`）与 `content_unavailable` 淘汰分支（末尾附 `；重新 observe 只能获取当前新屏，无法复原历史页面`）。HTTP `/api/*`、MCP 文本 `error` 行与 `structured` 错误 `diagnostic v1` 均承载同一 `error.message`。
-- `/api/*` 的 `error.details` 仅允许以下白名单键：`limit`、`budget`、`limit_ms`、`limit_s`、`app_code`、`field`、`task_ids`、`allowed_kinds`、`allowed_scopes`、`blocking_operation_id`、`start_operation_id`、`reason`、`phase`、`kind`、`original_ref`、`recovery_attempted`、`target_actions`、`ancestor_ref`、`ancestor_actions`、`scope`、`scope_ref`、`candidates`、`blocking_refs`、`changed_ref`、`stage`、`dispatch`、`candidate_count`、`target_center`、`retry_parameter`。
-  - `candidates`：至多 4 项对象数组，必有 `{ref, role, actions, bounds, relation, executable}`，可选 `tap_confidence` 按该候选自身完整动作集解释（`bounds` 为 `[l,t,r,b]`、`executable` 为布尔，绝不含 `label`/`value`/`text`）；
+- `/api/*` 的 `error.details` 仅允许以下白名单键：`limit`、`budget`、`limit_ms`、`limit_s`、`app_code`、`field`、`task_ids`、`allowed_kinds`、`allowed_scopes`、`blocking_operation_id`、`start_operation_id`、`reason`、`target_actions`、`ancestor_ref`、`ancestor_actions`、`scope`、`scope_ref`、`candidates`、`blocking_refs`、`stage`、`dispatch`、`candidate_count`、`target_center`、`retry_parameter`。
+  - `candidates`：至多 4 项对象数组，必有 `{ref, relation, executable}`，可选 `tap_confidence`（仅 `declared` 或 `inferred`；显式 `"native"` 在解码时归一化移除，不含 `role`/`actions`/`bounds`/`label`/`value`/`text`）；
   - `dispatch`：固定含 `{focus, write, submit}` 三键的字符串对象；`target_center` 为 `[x, y]` 非负整数数组；
   - 可选键无事实时省略（不写 `null` 或 `""`），已声明必出动作数组为空时输出 `[]`；`mcp.*` 为 [MCP 适配器](mcp.md) 保留命名空间，服务端 `/api/*` 永不输出。
 
@@ -103,8 +103,8 @@ app, shell, wait, watch, act_watch, notification, diagnosis, cleanup, error, rec
 
 | 成员 | 取值与含义 |
 | --- | --- |
-| `strategy` | 封闭 4 值：`transient_retry`（第 1 帧瞬态失配经可中断 `150ms` 等待后第 2 帧原绑定通过） / `text_rebind`（`text` ref 在第 1 或第 2 帧按唯一稳定父 `resource-id`、全树唯一非动态描述/占位子文本或 N3 数字骨架重锚） / `container_rebind`（`tap`/`long_press` 的直接目标、`bubble_ancestor` 子节点或 `coextensive_child` 静态 L1/L2 ref 在第 1 或第 2 帧按 4 阶锚点阶梯与 M3 规则重锚） / `scroll_rebind`（`scroll(container.ref)` 静态 L1/L2 在 `target_missing`/`lineage_changed` 下按三阶跨容器选型重锚到同窗前景同轴滚动容器） |
-| `original_ref` | 请求的原始 `ref`（`target.ref` 或 `container.ref`）；纯坐标请求省略 |
+| `strategy` | 封闭 4 值：`transient_retry`（第 1 帧瞬态失配经可中断 `150ms` 等待后第 2 帧原绑定通过） / `text_rebind`（`text` ref 在第 1 或第 2 帧按唯一稳定父 `resource-id`、全树唯一非动态描述/占位子文本或 N3 数字骨架重锚） / `container_rebind`（`tap`/`long_press` 的直接目标、`bubble_ancestor` 子节点或 `coextensive_child` 静态 L1/L2 ref 在第 1 或第 2 帧按 4 阶锚点阶梯与 M3 规则重锚） / `scroll_rebind`（`scroll(target.ref)` 静态 L1/L2 在 `target_missing`/`lineage_changed` 下按三阶跨容器选型重锚到同窗前景同轴滚动容器） |
+| `original_ref` | 请求的原始 `ref`（`target.ref`）；纯坐标请求省略 |
 | `recovered_ref` | `transient_retry` 等于 `original_ref`；`rebind` 为第 1 或第 2 帧公共 `ref`（仅诊断本次恢复，非后续引用；`bubble_ancestor` 为子节点 ref，点击在最近交互祖先执行）；纯坐标请求省略 |
 | `attempts` | 整数，`1` 或 `2`：`1` 表示第 1 帧已取得合法替代绑定并直接重锚（省去 `150ms` 瞬态等待与第 2 帧采集），`2` 表示经第 2 帧瞬态复检或重锚恢复 |
 
@@ -125,7 +125,7 @@ app, shell, wait, watch, act_watch, notification, diagnosis, cleanup, error, rec
 - **静态 L2 重锚**：选点规划调用 `bindTouch(freshView, OrigPlan.directRef)`，核对 `revalidateRelaxation(OrigPlan, 4)` 的 `enclosingSigs` 覆盖守恒，并把 `tier4Proven` 叠加到 `scope.accept`；静态 `L3` 仍禁止重锚。
 - **`bubble_ancestor`**：用锚点阶梯定位唯一非交互新公共子节点，取最近交互祖先，核验祖先关系、`validTapPublicTarget`、非窗口根、非全屏、几何与 `TapProof`（`tap`）；无合法祖先时返回无目标并保留原错误归因（不改判 `scope_blocked`）；成功时 `recovered_ref` 为子节点 ref，点击在最近交互祖先执行，落点经 `chooseBubbleTapPoint` 与无条件 `tier4Proven` 证明。
 - **`coextensive_child`**（仅 `tap`/`long_press`）：候选为合法直接目标，或非 `context`/非 `RoleRoot`/非显式禁用且 `isTouchInteractive` 并存在唯一同界阻塞委托的节点；同界祖孙对归约到最内层后须严格唯一；若唯一候选存在唯一同界委托则下钻至该子节点（父作用域 `bindTouch(OrigPlan.directRef)` + 子作用域 `bindDelegate` + `revalidateRelaxation(OrigPlan, 4)` + `tier4Proven`），否则按拆壳单节点走直接绑定；`TapProof`、`tier4Proven` 与 `scope_blocked` 门禁同直接重锚。
-- **`scroll_rebind`**：仅限 `scroll(container.ref)`、`scroll.relaxLevel <= L2` 且 `reason` 为 `target_missing`/`lineage_changed`；`scroll_scope_changed`、`capability_changed`、`trajectory_blocked`、`point_changed`、`target_ambiguous` 与坐标 `scroll({x,y})`、静态 L3 均不进入（完整保留 `sameScrollScope` 副轴防线）。准入后须通过 STOP/显示代次/前台/窗口清单与拓扑校验（原帧已知窗口而新帧未知返回 `503 hierarchy_unavailable`）；无 `WindowID` 且多顶层窗口时不重锚，`container` 带 `WindowID` 时强制候选同窗，候选均须 `scrollWindowAssociated`；候选须为启用、可执行 `swipe` 的公开 `role=scroll` 容器，轴兼容（直接 ref 用 `directAxis`，否则 `scrollContainerAxisCompatible`），经前景遮罩过滤（`isScrollCandidateOverlayOccluded`）、`prepareScrollScope(..., delegated=true)` 注入实体遮罩硬掩码与 `admissionMasks`、`enclosingOK` 守恒，并经 `scope.search` 求得合法新鲜轨迹（`travel >= minimum`、终点在屏内、不升至 L3、不复用旧起止点）。同视口 `coextensive` 嵌套滚动壳归约到内层。选型三阶段：Stage 1 双帧唯一 `ResourceID` 或共享非动态精确文本/N3 骨架 → Stage 2 同视口 `overlapRatio >= 0.50` 且面积比 `[0.25, 4.0]` 替换 → Stage 3 归约后前景同轴候选池兜底（不限面积）。Stage 1/2 命中 ≥2 返回 `target_ambiguous`，Stage 3 仅 `len(pool)==1` 时绑定、否则保留原 `target_missing`/`lineage_changed` 归因；成功时写入 `auto_recovery`（`strategy="scroll_rebind"`、`original_ref`、`recovered_ref`、`attempts`）。已知固有权衡：全页只剩唯一另一个同轴容器时 Stage 3 会重锚过去；局部小横滑条滚出屏幕而别处恰剩唯一同轴容器时同理。
+- **`scroll_rebind`**：仅限 `scroll(target.ref)`、`scroll.relaxLevel <= L2` 且 `reason` 为 `target_missing`/`lineage_changed`；`scroll_scope_changed`、`capability_changed`、`trajectory_blocked`、`point_changed`、`target_ambiguous` 与坐标 `scroll({x,y})`、静态 L3 均不进入（完整保留 `sameScrollScope` 副轴防线）。准入后须通过 STOP/显示代次/前台/窗口清单与拓扑校验（原帧已知窗口而新帧未知返回 `503 hierarchy_unavailable`）；无 `WindowID` 且多顶层窗口时不重锚，原滚动容器带 `WindowID` 时强制候选同窗，候选均须 `scrollWindowAssociated`；候选须为启用、可执行 `swipe` 的公开 `role=scroll` 容器，轴兼容（直接 ref 用 `directAxis`，否则 `scrollContainerAxisCompatible`），经前景遮罩过滤（`isScrollCandidateOverlayOccluded`）、`prepareScrollScope(..., delegated=true)` 注入实体遮罩硬掩码与 `admissionMasks`、`enclosingOK` 守恒，并经 `scope.search` 求得合法新鲜轨迹（`travel >= minimum`、终点在屏内、不升至 L3、不复用旧起止点）。同视口 `coextensive` 嵌套滚动壳归约到内层。选型三阶段：Stage 1 双帧唯一 `ResourceID` 或共享非动态精确文本/N3 骨架 → Stage 2 同视口 `overlapRatio >= 0.50` 且面积比 `[0.25, 4.0]` 替换 → Stage 3 归约后前景同轴候选池兜底（不限面积）。Stage 1/2 命中 ≥2 返回 `target_ambiguous`，Stage 3 仅 `len(pool)==1` 时绑定、否则保留原 `target_missing`/`lineage_changed` 归因；成功时写入 `auto_recovery`（`strategy="scroll_rebind"`、`original_ref`、`recovered_ref`、`attempts`）。已知固有权衡：全页只剩唯一另一个同轴容器时 Stage 3 会重锚过去；局部小横滑条滚出屏幕而别处恰剩唯一同轴容器时同理。
 - `auto_recovery` 仅标记恢复路径，不改变 `outcome`、`error` 或后观察分层。
 
 </details>
@@ -425,14 +425,14 @@ JPEG 为 `w×h` 时，边界点 `(u,v)` 回投为 `(l+u×(r-l)/w, t+v×(b-t)/h)`
 | `long_press` | `target` + 可选 `bubble`、`assume_action` | 同上 |
 | `text` | `target` + `text` + 可选 `auto_submit` + 可选 `submit_ref` | `text` 必填字符串（可 `""`，≤4096 码点）；`auto_submit` 默认 `false`（省略或 `false` 不提交，永远省略 `text_input`）；`submit_ref` 仅在 `auto_submit=true` 时允许（省略或 `auto_submit=false` 时携带返回 `422 invalid_request`），`auto_submit=true` 时省略按 `"enter_key"` 或指定 `^n[1-9][0-9]*$`（≤64 字符） |
 | `swipe` | `from` + `to` + 可选 `duration_ms` | 坐标对象（起点≠终点，不接 `ref`）；`duration_ms` 为 `50–2000` 整数（省略 `300`） |
-| `scroll` | `container` + `direction` + 可选 `amount` | `container` 为 `ref` 或 `{x,y}`；`direction` 为 `up`/`down`/`left`/`right`；`amount` 为 `step`/`half`/`page`/`full`（省略 `page`，不接 `duration_ms`） |
+| `scroll` | `target` + `direction` + 可选 `amount` | `target` 为 `ref` 或 `{x,y}`（指向滚动容器或其内部元素/坐标，拒绝旧键 `container`）；`direction` 为 `up`/`down`/`left`/`right`；`amount` 为 `step`/`half`/`page`/`full`（省略 `page`，不接 `duration_ms`） |
 | `key` | `key` + 可选 `modifiers` | `key` 为 59 键封闭白名单（精确大写短名，见下）；`modifiers` 为 `CTRL`/`ALT`/`SHIFT`/`META` 的非空、无重复、≤4 项数组，校验后按 `CTRL`→`ALT`→`SHIFT`→`META` 归一化；`HOME`/`APP_SWITCH` 仅主屏 `display_id==0` 且不接受修饰键；含 `META` 的组合仅主屏可用 |
-| `double_tap` | `target` | `target` 恰为 `{"x","y"}` 非负整数屏幕像素；同一像素完成两次接触。不接 `ref`、`bubble`、`duration_ms`、`from`/`to`、`key`/`modifiers`、`text`、`container`、`auto_submit`/`submit_ref` 或 `direction`/`amount` |
-| `pinch` | `target` + `direction` + 可选 `amount` | `target` 为两触点固定中点（`{"x","y"}` 非负整数屏幕像素）；`direction` 为 `expand`/`contract`（触点间距增大/减小）；`amount` 为 `small`/`normal`（省略 `normal`）。不接 `ref`、`bubble`、`duration_ms`、`from`/`to`、`key`/`modifiers`、`text`、`container`、`auto_submit`/`submit_ref` |
+| `double_tap` | `target` | `target` 恰为 `{"x","y"}` 非负整数屏幕像素；同一像素完成两次接触。不接 `ref`、`bubble`、`duration_ms`、`from`/`to`、`key`/`modifiers`、`text`、`auto_submit`/`submit_ref` 或 `direction`/`amount` |
+| `pinch` | `target` + `direction` + 可选 `amount` | `target` 为两触点固定中点（`{"x","y"}` 非负整数屏幕像素）；`direction` 为 `expand`/`contract`（触点间距增大/减小）；`amount` 为 `small`/`normal`（省略 `normal`）。不接 `ref`、`bubble`、`duration_ms`、`from`/`to`、`key`/`modifiers`、`text`、`auto_submit`/`submit_ref` |
 
 `key` 白名单分组：导航/系统 `BACK`、`HOME`、`APP_SWITCH`、`ESCAPE`、`ENTER`；编辑/方向 `DEL`、`TAB`、`DPAD_UP`、`DPAD_DOWN`、`DPAD_LEFT`、`DPAD_RIGHT`、`DPAD_CENTER`、`FORWARD_DEL`、`MOVE_HOME`、`MOVE_END`、`PAGE_UP`、`PAGE_DOWN`、`SPACE`、`MENU`、`SEARCH`；剪贴板 `COPY`、`CUT`、`PASTE`；字母 `A`–`Z`；数字 `0`–`9`。不接受 `KEYCODE_` 前缀、数字码别名或标点/`F1`–`F12`/音量/媒体/电源等设备控制键。省略 `modifiers` 表示无修饰单键；显式 `null`、空数组、超 4 项、非字符串元素、重复项与跨分支携带返回 `422 invalid_request`，未知键名或未知修饰键返回 `422 unsupported_key`。单键与组合键都以一次受控 `input -d <display_id> keyevent/keycombination KEYCODE_*` 派发；控制同步仅发布脱敏后的受控摘要（见 [控制端协议](control-protocol.md)）。
 
-> `target`/`container`/`from`/`to` 中 `ref` 与 `{x,y}` 互斥（坐标 ≥0 整数）。`kind` 只接受上表八个值，未列出的类型、跨分支成员与显式 `null`（未声明 nullable 时）均返回 `422 invalid_request`；分支成员严格互斥。已废除的 `allow_ancestor_fallback`、`press_enter` 与 `observation_id` 均按未知成员拒绝。
+> `target`/`from`/`to` 中 `ref` 与 `{x,y}` 互斥（坐标 ≥0 整数）。`kind` 只接受上表八个值，未列出的类型、跨分支成员与显式 `null`（未声明 nullable 时）均返回 `422 invalid_request`；分支成员严格互斥。已废除的 `container`、`allow_ancestor_fallback`、`press_enter` 与 `observation_id` 均按未知成员拒绝。
 
 ### `scroll` 方向与手势映射
 
@@ -535,9 +535,9 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
    - 目标本身可交互但缺本次动作且 `bubble=true` 时仅向下委托唯一同视口子容器，绝不向祖先冒泡；`bubble=false` 禁用 `bubble_ancestor`、`bubble_colocated` 与异动作向下委托（自身有动作仍可 `coextensive_child`）。
 2. **`scroll` 容器选择、二维起点规划与前景遮罩过滤**：
    - 轴向兼容性：公开 `axis` 显式支持请求轴即兼容（豁免扁平判据）；显式冲突按不兼容处理，直接 ref 的布局冲突按上节例外处理；`axis` 未知时处于非同视口外层滚动祖先内且为极端扁平条带（正交边 ≥2× 请求边且请求轴跨度 <25% 参照跨度）判不兼容。
-   - `container.ref` 四路：① 有效且兼容 → 直接规划（原容器在 L3 合法可行时不提前委托；原目标无可用起点且未被外部硬层整体覆盖时可退唯一非同视口内层兜底）；② 有效但轴不兼容 → 先沿父链向兼容祖先规划，均败后再试唯一严格内层兼容滚动容器（同视口/非同视口均可，经 `want=nil` 遮罩过滤并折叠唯一）；③ `role=scroll` 缺 `swipe` → 向上兼容祖先提升（仅最近祖先禁用/无几何停在 `ancestor_invalid`）；④ 非滚动节点 → 优先沿链向上找兼容祖先（最近祖先缺 `swipe` 继续提升），仅当“无滚动祖先或有效祖先均仅因轴失配被跳过且无兼容祖先进入规划”且无 `ancestor_invalid` 时，下探覆盖主体 ≥50% 的唯一兼容内层容器。显式滚动目标或进入规划的兼容祖先被外部硬层整体覆盖时立即以该容器真实 `ref` 截断本分支回退，不继续向外试探或附带被挡分支候选：轴向允许进入规划时（含兼容祖先）报 `trajectory_blocked`，显式滚动目标轴向不兼容（`!directAxis`）时仍报 `422 unsupported_node_action(axis_mismatch)`。
+   - `target.ref` 四路：① 有效且兼容 → 直接规划（原容器在 L3 合法可行时不提前委托；原目标无可用起点且未被外部硬层整体覆盖时可退唯一非同视口内层兜底）；② 有效但轴不兼容 → 先沿父链向兼容祖先规划，均败后再试唯一严格内层兼容滚动容器（同视口/非同视口均可，经 `want=nil` 遮罩过滤并折叠唯一）；③ `role=scroll` 缺 `swipe` → 向上兼容祖先提升（仅最近祖先禁用/无几何停在 `ancestor_invalid`）；④ 非滚动节点 → 优先沿链向上找兼容祖先（最近祖先缺 `swipe` 继续提升），仅当“无滚动祖先或有效祖先均仅因轴失配被跳过且无兼容祖先进入规划”且无 `ancestor_invalid` 时，下探覆盖主体 ≥50% 的唯一兼容内层容器。显式滚动目标或进入规划的兼容祖先被外部硬层整体覆盖时立即以该容器真实 `ref` 截断本分支回退，不继续向外试探或附带被挡分支候选：轴向允许进入规划时（含兼容祖先）报 `trajectory_blocked`，显式滚动目标轴向不兼容（`!directAxis`）时仍报 `422 unsupported_node_action(axis_mismatch)`。
    - 公开轴冲突但允许原目标先试时，若直接规划失败且无整体遮挡，按轴失配顺序先试兼容祖先，再试允许同视口的唯一兼容内层。均失败时优先返回首个兼容祖先的规划错误，其次返回原目标轨迹错误。整体遮挡禁止换对象。
-   - 坐标 `container={x,y}`：先校验屏幕边界（屏外报 `422 invalid_coordinates`）与窗口门禁（窗口溢出 >64、损坏或 ID 重复报 `503 hierarchy_unavailable`，同层最高窗竞争报 `422 ambiguous_point(competing_targets, scope=point)`）。在已知窗口清单下先按唯一最高窗及其单矩形可触区过滤命中，再重算最内层拥有者与前景：局部高层窗挡住选择点（含窗内无滚动节点）或清单已知无覆盖窗均报 `422 no_safe_trajectory(trajectory_blocked, scope=point)`，无有效最高窗命中且存在无法关联的命中报 `503 hierarchy_unavailable`，完全无几何命中报 `invalid_target(no_scroll_container)`。单一拥有者按自身及同窗兼容祖先由近及远尝试（整体硬覆盖截断分支）；多拥有者先取直接兼容者，直接兼容为空时每条分支仅向上尝试首个可执行的非共享兼容祖先（遇共享祖先即停，整体硬覆盖截断本支）。唯一前景兼容候选（或无已证前景且仅单个直接兼容候选成功）静默选用；其余多分支竞争按裁剪面积最小、中心最近、遍历靠后择优，多分支存在多个可行候选、走入非共享祖先回退，或已证唯一前景非胜出者时前置 `ambiguous_point`（只列其他分支同轴竞争者，排除所选节点及其祖孙链，空则只留 code），必要时另附 `overlapped_trajectory`。多候选全部规划失败按不同候选去重：全为 `insufficient_travel` 才报该原因否则 `trajectory_blocked`；单候选用 `scope=target` 与真实 `scope_ref`，多候选用 `scope=point` 并省略 `scope_ref`，各阻塞 ref 按最大有效贡献面积合并排序。
+   - 坐标 `target={x,y}`：先校验屏幕边界（屏外报 `422 invalid_coordinates`）与窗口门禁（窗口溢出 >64、损坏或 ID 重复报 `503 hierarchy_unavailable`，同层最高窗竞争报 `422 ambiguous_point(competing_targets, scope=point)`）。在已知窗口清单下先按唯一最高窗及其单矩形可触区过滤命中，再重算最内层拥有者与前景：局部高层窗挡住选择点（含窗内无滚动节点）或清单已知无覆盖窗均报 `422 no_safe_trajectory(trajectory_blocked, scope=point)`，无有效最高窗命中且存在无法关联的命中报 `503 hierarchy_unavailable`，完全无几何命中报 `invalid_target(no_scroll_container)`。单一拥有者按自身及同窗兼容祖先由近及远尝试（整体硬覆盖截断分支）；多拥有者先取直接兼容者，直接兼容为空时每条分支仅向上尝试首个可执行的非共享兼容祖先（遇共享祖先即停，整体硬覆盖截断本支）。唯一前景兼容候选（或无已证前景且仅单个直接兼容候选成功）静默选用；其余多分支竞争按裁剪面积最小、中心最近、遍历靠后择优，多分支存在多个可行候选、走入非共享祖先回退，或已证唯一前景非胜出者时前置 `ambiguous_point`（只列其他分支同轴竞争者，排除所选节点及其祖孙链，空则只留 code），必要时另附 `overlapped_trajectory`。多候选全部规划失败按不同候选去重：全为 `insufficient_travel` 才报该原因否则 `trajectory_blocked`；单候选用 `scope=target` 与真实 `scope_ref`，多候选用 `scope=point` 并省略 `scope_ref`，各阻塞 ref 按最大有效贡献面积合并排序。
    - 子滚动分级与委托遮罩：遍历容器完整公开子树，先对目标与后代各取 `publicBounds ∩ screen` 判双向 ≥85% 同视口（同视口仅豁免自身并继续下钻，含 `y → x → y` 嵌套），再按公开轴、类名方向与嵌套扁平条带将非同视口子滚动分为同轴硬禁 `C_same`、正交 L2 让位 `C_ortho`、方向冲突或未知 L3 风险 `C_unknown`；非滚动子项不继承父级禁区。唯一内层委托另从当前投影按帧重建准入遮罩（符合独立背景遮罩条件的 scrim 与自身无交互、非滚动且可见内容覆盖 ≥50% 的外部实体面板），作为无主 `F_ext` 并入委托静态选点、重验、拒绝归因与判稳。
    - 静态候选与各类内层委托（同轴兜底、轴失配委托与包装壳下探）在去重干跑前按前景过滤：保留 `want != nil` 且叠加合成硬遮罩仍可直接规划的快路径；其余先判合成遮罩是否单独封死全部几何可行起点且在候选有效区 `f.base` 内覆盖 ≥50%，再从扣除非滚动控件后的同一组基础掩码重建遮罩前/后作用域并在相同网格或采样预算下做反事实比较（仅遮罩前可行且遮罩后不可行判阻断）；无来源候选仅做几何过滤。全部被剔除时省略 `candidates`，绝不回退被遮挡背景页；保留项按公共祖先深度降序与 `executable=true` 优先截取前 4 项。
 3. **`text(ref)` 定向绑定、聚焦与 `submit_ref` 校验**：
@@ -550,29 +550,38 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 
 ### 认领后重验（`409 target_changed`）与零派发交付
 
-静态检查通过后取得唯一工作位 → `O` 单向 `ready→claimed` → 普通续期（`max(expires_at, now+20min)`）→ 锁外实时重验（至多读 2 帧：首帧 `409 target_changed` 且请求带 `ref`、静态计划可重锚时，先基于已取得的合法首帧在纯内存中尝试一次零派发重锚恢复（`tap`/`long_press`/`text` 的 `container_rebind`/`text_rebind` 与 `scroll(container.ref)` 的 `scroll_rebind`，准入与规则见 §2 `auto_recovery`）；命中即以 `attempts=1` 进入派发，未命中再经可中断 `150ms` 暂停复检第 2 帧；其余瞬态归因直接复检第 2 帧。第 2 帧通过或重锚成功按 `Result.auto_recovery` 进入派发；第 2 帧仍 `target_changed` 时按同门禁再尝试一次重锚）。重锚守卫（STOP、显示代次、前台切换）返回非 `target_changed` 终结错误时立即结束，不等待复检。`double_tap`/`pinch` 不使用重锚：其 `409 target_changed` 只带 `reason`（`point_changed`/`trajectory_blocked`），不附加 `phase`/`kind`/`original_ref`/`recovery_attempted` 等公共重验字段，同为瞬态时仍至多复检两帧。
+静态检查通过后取得唯一工作位 → `O` 单向 `ready→claimed` → 普通续期（`max(expires_at, now+20min)`）→ 锁外实时重验（至多读 2 帧：首帧 `409 target_changed` 且请求带 `ref`、静态计划可重锚时，先基于已取得的合法首帧在纯内存中尝试一次零派发重锚恢复（`tap`/`long_press`/`text` 的 `container_rebind`/`text_rebind` 与 `scroll(target.ref)` 的 `scroll_rebind`，准入与规则见 §2 `auto_recovery`）；命中即以 `attempts=1` 进入派发，未命中再经可中断 `150ms` 暂停复检第 2 帧；其余瞬态归因直接复检第 2 帧。第 2 帧通过或重锚成功按 `Result.auto_recovery` 进入派发；第 2 帧仍 `target_changed` 时按同门禁再尝试一次重锚）。重锚守卫（STOP、显示代次、前台切换）返回非 `target_changed` 终结错误时立即结束，不等待复检。全部 7 种空间动作（`tap`/`long_press`/`text`/`scroll`/`swipe`/`double_tap`/`pinch`）的 `409 target_changed` 均统一使用 `{reason[, blocking_refs][, candidates]}`（不再输出 `phase`/`kind`/`original_ref`/`changed_ref`/`recovery_attempted`）。`double_tap`/`pinch` 不使用重锚，瞬态失败时仍至多复检两帧。失败路径下每次实际进入且未通过的零派发恢复尝试按时间顺序逐条写入 `act.auto_recovery` 事件日志（不含节点 `ref`）。
 - **`key` 轻重验**：`key` 没有 `ref` 目标，派发也不读取新帧；其前置重验固定只做目标显示探测与前台归属核对（虚拟屏上控制 App 成为前台即 `409 control_ui_on_virtual_display`），正常路径不读取节点树。仅 `foreground_changed` 在剩余预算内补抓一帧作为零派发交付证据；`foreground_unknown` 不补抓，仍按原拒绝码与既有恢复投影返回。`tap`/`long_press`/`text`/`swipe`/`scroll` 的完整重验不变。
 
-| 重验 `409 target_changed` 字段 | 条件与规则（除坐标手势外固定 `phase="revalidate"`） |
+| 重验 `409 target_changed` 字段 | 条件与规则（7 种空间动作统一形状） |
 | --- | --- |
-| `phase` / `kind` / `reason` | 必出；`kind` 为 `tap`/`long_press`/`text`/`scroll`（裸 `swipe` 的窗口变化只带 `reason=point_changed`；`double_tap`/`pinch` 只带 `reason`，不带本组） |
-| `original_ref` | 请求带 `target.ref` 或 `container.ref` 时必出；纯坐标省略 |
-| `changed_ref` | 仅 `reason="lineage_changed"` 且能唯一定位首个确实缺失公开祖先（不含合成显示根与 `root`；`bubble_ancestor` 指原交互祖先）时可选给出 |
-| `recovery_attempted` | 重验最终以 `target_changed` 失败且实际进入过至少一次恢复尝试时给出；元素取自 `auto_recovery.strategy` 的 4 值封闭集合（`transient_retry`/`text_rebind`/`container_rebind`/`scroll_rebind`），按实际尝试的时间顺序去重（如首帧尝试重锚后再复检为 `["container_rebind","transient_retry"]`，滚动容器重锚后复检为 `["scroll_rebind","transient_retry"]`） |
-| `candidates` / `blocking_refs` | 仅首次响应成功交付新 `ready O` 时基于新帧计算出现（`status(P)` 与重复 `P` 永不出现）。阻塞引用针对原计划，候选的 `executable` 按新观察上的独立请求计算 |
+| `reason` | 必出，取下方 9 类封闭枚举之一；`double_tap`/`pinch` 仅输出 `point_changed`/`trajectory_blocked`，裸 `swipe` 窗口变化仅输出 `point_changed` |
+| `blocking_refs` / `candidates` | 仅 `tap`/`long_press`/`text`/`scroll` 首次响应成功交付新 `ready O` 时基于新帧计算出现（坐标 `scroll` 的 `point_changed` 不扫描普通坐标 `blocking_refs`；`status(P)` 与重复 `P` 永不出现）。`blocking_refs` 至多 3 项，瘦身 `candidates` 为 `{ref, relation, executable[, tap_confidence]}`（至多 4 项），确保 `error.details` 内全部 `ref` 严格归属新交付 `O` |
 
-**9 类封闭 `reason`**：`child_changed`、`target_missing`、`target_ambiguous`、`lineage_changed`、`capability_changed`、`scroll_scope_changed`、`trajectory_blocked`、`scope_blocked`、`point_changed`。
+**9 类封闭 `reason` 与受控 `error.message`**（固定后缀 `；请先读新 O 或按 recovery 重新定位`，首响与重放双侧一致）：
+
+| `reason` | 受控 `error.message` |
+| --- | --- |
+| `target_missing` | `目标在最新界面已不存在，本次未派发；请先读新 O 或按 recovery 重新定位` |
+| `target_ambiguous` | `最新界面存在多个匹配目标，本次未派发；请先读新 O 或按 recovery 重新定位` |
+| `lineage_changed` | `目标所在结构已变化，本次未派发；请先读新 O 或按 recovery 重新定位` |
+| `child_changed` | `目标内部子元素已变化，本次未派发；请先读新 O 或按 recovery 重新定位` |
+| `capability_changed` | `目标已不可执行该操作，本次未派发；请先读新 O 或按 recovery 重新定位` |
+| `scope_blocked` | `目标在最新界面被遮挡，本次未派发；请先读新 O 或按 recovery 重新定位` |
+| `scroll_scope_changed` | `滚动容器区域已变化，本次未派发；请先读新 O 或按 recovery 重新定位` |
+| `trajectory_blocked` | `最新界面无安全手势轨迹，本次未派发；请先读新 O 或按 recovery 重新定位` |
+| `point_changed` | `目标点所在窗口或归属已变化，本次未派发；请先读新 O 或按 recovery 重新定位` |
 
 - **零派发观察交付**：`target_changed`、`foreground_changed` 与重验 `node_not_found` 若取得可用新帧并通过交付门禁，首次结果附带新的 `ready observation`（复用末次重验帧）并给 `recovery(retry, O, effective)`；未交付（如 `display_unavailable`/`hierarchy_unavailable`/`foreground_unknown`）或门禁拒绝（`tree_too_large`/`stale_screen` 等）给 `recovery(observe, P, retired)`；`control_revoked`/`session_ended` 给 `end(P, revoked)`。
 
 <details>
 <summary>展开查看：`409 target_changed` 拒绝候选（`candidates`）重定位、排序与过滤规则</summary>
 
-- **交付边界**：仅首次响应成功交付新 `ready O` 时基于新帧计算出现；`status(P)`、重复 `P` 与写入 `op.Error` 均不携带。候选对象仍为 6/7 字段结构（`{ref, role, actions, bounds, relation, executable}` 与可选 `tap_confidence`），绝不含 `label`/`value`/`text`，`executable` 按新观察上的独立请求干跑。
+- **交付边界**：仅首次响应成功交付新 `ready O` 时基于新帧计算出现；`status(P)`、重复 `P` 与写入 `op.Error` 均不携带。候选对象为 3/4 字段结构（`{ref, relation, executable}` 与可选 `tap_confidence`：`declared`/`inferred`），绝不含 `role`/`actions`/`bounds`/`label`/`value`/`text`，`executable` 按新观察上的独立请求干跑。
 - **兜底路径**：已唯一匹配原目标的路径沿用既有祖先/页面候选收集；未匹配（`matched == nil`）与非 `scroll` 下匹配但候选为空（`matched != nil && len(candidates) == 0`）时，`tap`/`long_press`/`text` 执行一次全页语义重定位扫描（始终排除 `exclude`；坐标请求按 `point.behind` 排除层后节点）。
 - **`scroll` 路径**：保持 `isScrollContainer` + `directAxis` + 遮罩/跨窗过滤（`filterScrollCandidateEntries`）+ 面积降序不变；不施加巨型容器过滤或面积升序。局域内按交集面积降序、距离升序、`readable` 与面积降序；无局域命中时以空区域重试全页同轴容器。
-- **非 `scroll` 原目标画像**：请求带 `original_ref` 时，从原观察提取原节点 `Role`、非空 `ResourceID`、自身非动态文本集、有界（≤64 节点）子树非动态精确文本集与 N3 骨架集、裁剪矩形 `region` 与面积 `oldArea`；坐标请求保持 `oldArea=0` 与 1×1 `region` 点位。
-- **语义档位 `semScore`（0–5，仅 `original_ref` 非空）**：`5` = 候选自身非动态文本精确命中原自身/子树精确文本且同非空 `ResourceID` 或同 `Role`；`4` = 候选自身非动态文本精确命中，或候选子树精确命中且同非空 `ResourceID`；`3` = 候选子树非动态文本精确命中；`2` = 同非空 `ResourceID` 且同 `Role`（且非巨型容器），或命中 N3 骨架且同 `Role`；`1` = 同非空 `ResourceID` 或命中 N3 骨架；`0` = 无语义命中。
+- **非 `scroll` 原目标画像**：请求带 `target.ref` 时，从原观察提取原节点 `Role`、非空 `ResourceID`、自身非动态文本集、有界（≤64 节点）子树非动态精确文本集与 N3 骨架集、裁剪矩形 `region` 与面积 `oldArea`；坐标请求保持 `oldArea=0` 与 1×1 `region` 点位。
+- **语义档位 `semScore`（0–5，仅 `target.ref` 非空）**：`5` = 候选自身非动态文本精确命中原自身/子树精确文本且同非空 `ResourceID` 或同 `Role`；`4` = 候选自身非动态文本精确命中，或候选子树精确命中且同非空 `ResourceID`；`3` = 候选子树非动态文本精确命中；`2` = 同非空 `ResourceID` 且同 `Role`（且非巨型容器），或命中 N3 骨架且同 `Role`；`1` = 同非空 `ResourceID` 或命中 N3 骨架；`0` = 无语义命中。
 - **前景窗口判定 `inForegroundWindow`**：`!WindowListKnown` 时全体为 `true`；已知时若 `region.Center()` 有窗口覆盖，取覆盖它的最高窗口层 `topLayer`，要求候选所在窗口层 `≥ topLayer` 且候选自身中心未被更高层异窗可触区域覆盖；无窗口覆盖 `region.Center()` 时退化为“候选自身中心未被更高层异窗可触区域覆盖”。窗口可触区域优先 `Touchable`，空时回退 `Bounds`。
 - **`readable`**：节点自身 `Label`/`Value`/`Hint`/`Resource` 任一非空白，或有界（≤64 节点）可见非密码非可编辑原始子树含至少一条非空文本/描述（`candidateHasReadableIdentity`）。
 - **关系 `relation`**：与 `region` 交集面积 `>0` 为 `overlapping`，否则为 `competing`。
@@ -609,7 +618,7 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 | **`uncertain`** | 已派发但结果无法确认（传输/读回/确认超时；焦点已派发而写未派发、`focus_unconfirmed`、写入 `accepted=false` 且读回未吻合、提交回执未知均属此）。附 `error`（`action_result_uncertain` / `text_target_uncertain` / `text_result_uncertain` 等，终止错误优先）、`recovery`（活动会话下 `text` 语义指向 `observe(P, retired)`，受实时阻塞覆盖）；`focus_unconfirmed` 首次响应在交付新 `ready O` 成功时附 `observation` 且省略 `recovery`；`scroll` 必带 `effect=unknown`。 |
 
 - **`text_input`**：仅 `auto_submit=true` 的已认领请求发布，固定只含 `write` 与 `submit` 两个必填字段；合法组合为 `(not_executed,not_executed)`、`(uncertain,not_executed)`、`(executed,not_executed)`、`(executed,uncertain)`、`(executed,executed)`。`auto_submit=false`（或省略）的纯写入请求永远省略整个对象。`selection_restore` 已废除，响应解码拒绝该成员。
-- **`text` 阶段性 `error.details`**（认领前静态拒绝与派发后失败携带，重验 `409 target_changed` 使用上文 `phase=revalidate` 不携带此组）：包含 `stage`（`target`/`focus`/`write`/`verify`/`submit`）、`reason`、`dispatch`（固定只含 `focus`、`write`、`submit` 三键，各项取 `not_attempted`/`not_dispatched`/`dispatched`/`unknown`）与可选 `candidate_count`（无可靠计数时省略，`target_not_editable` 有合法输入框候选时另附 `candidates`）。
+- **`text` 阶段性 `error.details`**（认领前静态拒绝与派发后失败携带，重验 `409 target_changed` 不携带此组）：包含 `stage`（`target`/`focus`/`write`/`verify`/`submit`）、`reason`、`dispatch`（固定只含 `focus`、`write`、`submit` 三键，各项取 `not_attempted`/`not_dispatched`/`dispatched`/`unknown`）与可选 `candidate_count`（无可靠计数时省略，`target_not_editable` 有合法输入框候选时另附 `candidates`）。
 
 | `stage` | `reason` | 错误码 / HTTP | 含义 |
 | --- | --- | --- | --- |
@@ -679,7 +688,7 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 可选顶层对象 [`install`](control-protocol.md#安装预留) 只用于申请和释放安装预留。请求携带该对象时，成功响应返回同序号的 `install` 回执。更新检查和后台下载不改变普通心跳。
 
 控制 App 自适应心跳同步接口（常规 1000ms，虚拟屏预览可见且活跃时 250ms），完整请求/响应示例及规则见 **[控制端协议 §2](control-protocol.md#2-心跳控制同步)**。核心要点：
-- 必填（App 必发）：`contract_version`（必须 `"76"`）、`app_instance_id`、`selected_mode`、`mode_generation`、`input_generation`；App 应发 `app_version`/`mode_ready`/`stop_ready`/`notifications_enabled`/`background_running`，可选 `install`/`power_interactive`/`keyguard_locked`/`primary_display`/`display`/`display_lost`/`command_results`/`stop_pending`/`message_acks`/`utc_offset_minutes`（空闲校准，见控制端协议）。虚拟屏预览可见时带 `preview_visible_since_ms`，同代已有源帧时另带 `preview_frame_ms`。`input_generation` 为 App 本地输入授权代次 UUID，服务按 App 实例保存并在工作接纳时冻结；显式 `null`/空串或非 UUID 拒绝该拍，省略时该实例的坐标手势不可用（`503 device_unavailable`）。
+- 必填（App 必发）：`contract_version`（必须 `"77"`）、`app_instance_id`、`selected_mode`、`mode_generation`、`input_generation`；App 应发 `app_version`/`mode_ready`/`stop_ready`/`notifications_enabled`/`background_running`，可选 `install`/`power_interactive`/`keyguard_locked`/`primary_display`/`display`/`display_lost`/`command_results`/`stop_pending`/`message_acks`/`utc_offset_minutes`（空闲校准，见控制端协议）。虚拟屏预览可见时带 `preview_visible_since_ms`，同代已有源帧时另带 `preview_frame_ms`。`input_generation` 为 App 本地输入授权代次 UUID，服务按 App 实例保存并在工作接纳时冻结；显式 `null`/空串或非 UUID 拒绝该拍，省略时该实例的坐标手势不可用（`503 device_unavailable`）。
 - 响应返回 `contract_version`、`service_instance_id`、`control`（单调 `revision`、`availability`、`session`、`work`、`last_work`、`cleanup`）、`commands`（每拍 ≤1 条显示命令）、`messages`（每拍 ≤8 条 / 32 KiB 标题与正文 UTF-8 字节合计）、`preview_hud`（必填受控数组，最多 8 条虚拟屏预览画布操作轨迹，空时为 `[]`，不影响 `control.revision`）、仅在匹配有效可见虚拟屏时返回的 `preview_content` 与条件性 `stop`、`install` 确认。[预览画布的内容状态](control-protocol.md#预览画布的内容状态)与 `preview_hud` 均不改变 `/api/*` 请求、响应字段或 MCP 工具目录。
 
 ---
@@ -695,7 +704,7 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 无认证探活端点，仅表明进程可应答（不代表设备就绪或准入开放）：
 
 ```json
-{"status":"ok","contract_version":"76","service_instance_id":"…","release_version":"0.105.0"}
+{"status":"ok","contract_version":"77","service_instance_id":"…","release_version":"0.106.0"}
 ```
 
 ---
@@ -1189,4 +1198,4 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 ## 维护证据与日志导出端点
 
 - **观察证据**：默认关闭的 `/maintenance/evidence` 与 `/maintenance/evidence/export` 使用独立维护版本。其请求、预算、P 重放及 STOP 后历史读取规则见[维护观察证据](maintenance-evidence.md)；普通 `/api/*` 与 MCP 字段不变。
-- **白名单日志导出**：常驻只读端点 `POST /maintenance/logs/export` 独立于 14 个 `/api/*` 与 MCP 工具，使用 `agent_token`、`X-Mobile-Use-Contract: 76` 与 `X-Mobile-Use-Logs-Version: 1`（不符返回 `409 logs_version_mismatch`），请求体须为严格空对象 `{}`（上限 `1 KiB`）。未配置 `-log-file` 返回 `409 logs_unavailable`，并发导出返回 `409 logs_export_busy`。该端点不占用设备工作位、不续租、不阻断 STOP；响应为流式 Deflate ZIP（写超时 `15s`，包含固定 5 文件白名单与 `manifest.json`），主机拉取用法见 [运行手册](runbook.md#导出白名单日志)。
+- **白名单日志导出**：常驻只读端点 `POST /maintenance/logs/export` 独立于 14 个 `/api/*` 与 MCP 工具，使用 `agent_token`、`X-Mobile-Use-Contract: 77` 与 `X-Mobile-Use-Logs-Version: 1`（不符返回 `409 logs_version_mismatch`），请求体须为严格空对象 `{}`（上限 `1 KiB`）。未配置 `-log-file` 返回 `409 logs_unavailable`，并发导出返回 `409 logs_export_busy`。该端点不占用设备工作位、不续租、不阻断 STOP；响应为流式 Deflate ZIP（写超时 `15s`，包含固定 5 文件白名单与 `manifest.json`），主机拉取用法见 [运行手册](runbook.md#导出白名单日志)。

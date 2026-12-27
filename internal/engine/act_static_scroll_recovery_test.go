@@ -8,7 +8,7 @@ import (
 )
 
 func staticScrollOperation(ref, direction string) protocol.Operation {
-	return protocol.Operation{Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: ref},
+	return protocol.Operation{Type: "scroll", Target: &protocol.Target{UseRef: true, Ref: ref},
 		Direction: direction, Amount: protocol.ScrollAmountPage}
 }
 
@@ -296,7 +296,7 @@ func TestStaticScrollWrapperFallback(t *testing.T) {
 				}
 			}
 			if tc.blocked {
-				scrollOverlayReject(t, h, start.Observation.ID, operation.Container, operation.Direction, operation.Amount,
+				scrollOverlayReject(t, h, start.Observation.ID, operation.Target, operation.Direction, operation.Amount,
 					protocol.CodeNoSafeTrajectory, tc.reason)
 				return
 			}

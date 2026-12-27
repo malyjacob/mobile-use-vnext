@@ -361,7 +361,7 @@ func TestActRejectionCandidateRelocationAndFiltering(t *testing.T) {
 		ctx := buildRejViewCtx(t, revalCapture(display, revalRoot(display.ID, 1, 2), big, small))
 		operation := &protocol.Operation{
 			Type: "scroll", Direction: "down", Amount: protocol.ScrollAmountPage,
-			Container: &protocol.Target{UseRef: true, Ref: "n_any"},
+			Target: &protocol.Target{UseRef: true, Ref: "n_any"},
 		}
 		region := device.Rect{Left: 0, Top: 500, Right: 1080, Bottom: 1000}
 		entries := collectScrollRectRejectionCandidates(ctx.obs, ctx.view, operation, nil, region)

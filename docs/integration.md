@@ -40,7 +40,7 @@ adb forward tcp:18881 tcp:18880
 adb forward tcp:18883 tcp:18882
 ```
 
-- **认证头**：两个入口均使用 `Authorization: Bearer <接入密钥>`；裸 HTTP 工具请求还必须携带 `X-Mobile-Use-Contract: 76`。
+- **认证头**：两个入口均使用 `Authorization: Bearer <接入密钥>`；裸 HTTP 工具请求还必须携带 `X-Mobile-Use-Contract: 77`。
 - **密钥轮换**：轮换后旧密钥立即失效，须从控制 App 复制新密钥并重新配置所有调用方，详见 [手机侧运维](phone-operations.md#6-凭据与轮换)。
 - **回环隔离**：服务仅监听 `127.0.0.1`，请保持宿主配置私有，不要将端口或凭据暴露到局域网或公网。
 
@@ -78,7 +78,7 @@ adb forward tcp:18883 tcp:18882
 
 MCP 服务在 `server/discover` 与兼容 `initialize` 响应中发布同一份英文 Server Instructions。将其与 `tools/list` 返回的 14 个工具描述和输入 Schema 一起提供给 Agent，即可获得会话、等待、按需取图、用户协作、窗口保护与恢复指引。工具目录指纹覆盖工具数量、顺序、名称、描述与输入 Schema。核对 Server Instructions 中的 `updates`、`children`、`refs`、`rest` 差分读法与整屏 JPEG 缩放回投 `O.screen`、勿重复旋转原则；Instructions 不含 `snap` JSON 示例，局部 `crop` 精确换算公式由 `result v4` 尾段 `note crop_map` 按需交付。指纹不覆盖 Server Instructions 和只读注解。即使共同契约号相同，覆盖安装后也须刷新发现内容。
 
-- 宿主应保留嵌套 Schema。`inspect`、`wait_for` 与 `act.wait_for` 共用 `target` 和 `state`，保留 `if`/`then` 等组合规则。仅在有文字时使用 `target.match`，仅在有目标时使用 `state` 和 `wait_for.until`。`act` 在根对象用 `kind` 指定一个动作，按动作填写同级参数，服务端拒绝跨动作字段。`tap`/`long_press` 的 `target`、`text` 的 `target` 与 `scroll` 的 `container` 为单层封闭对象 `{ref?, x?, y?}`（`minProperties:1`、`additionalProperties:false`），Schema 层不内嵌 `anyOf`；混传 `ref` 与坐标或未给全 `{x,y}` 由服务端严格解码拒绝。`double_tap`/`pinch` 的 `target` 与 `swipe` 的 `from`/`to` 为纯坐标 `{x,y}`。`image`、`watch` 与 `wait_for` 都与 `kind` 同级。嵌套 `wait_for` 允许省略 `timeout_s`，独立工具必须填写。`app` 保留九个扁平根属性与扁平 `target`，仅 `properties.query` 使用属性级 `anyOf`（标量字符串或字符串数组），按工具描述选择对应签名。细节见 [MCP 工具契约](mcp.md)。
+- 宿主应保留嵌套 Schema。`inspect`、`wait_for` 与 `act.wait_for` 共用 `target` 和 `state`，保留 `if`/`then` 等组合规则。仅在有文字时使用 `target.match`，仅在有目标时使用 `state` 和 `wait_for.until`。`act` 在根对象用 `kind` 指定一个动作，按动作填写同级参数，服务端拒绝跨动作字段。`tap`/`long_press`/`text`/`scroll` 的 `target` 为单层封闭对象 `{ref?, x?, y?}`（`minProperties:1`、`additionalProperties:false`），Schema 层不内嵌 `anyOf`；混传 `ref` 与坐标或未给全 `{x,y}` 由服务端严格解码拒绝。`scroll` 的 `target` 指向被滚动的容器或其内部元素/坐标（拒绝旧键 `container`）。`double_tap`/`pinch` 的 `target` 与 `swipe` 的 `from`/`to` 为纯坐标 `{x,y}`。`image`、`watch` 与 `wait_for` 都与 `kind` 同级。嵌套 `wait_for` 允许省略 `timeout_s`，独立工具必须填写。`app` 保留九个扁平根属性与扁平 `target`，仅 `properties.query` 使用属性级 `anyOf`（标量字符串或字符串数组），按工具描述选择对应签名。细节见 [MCP 工具契约](mcp.md)。
 - `snap.properties.region.anyOf` 的两支分别为分带字符串和四整数矩形。检查宿主投影后两支是否可见，并保留字段说明中的长度、半开边界及引用限制。部分宿主转换工具参数时会忽略 `minProperties`、`not`、`if`/`then`、`minItems`、`maxItems` 或 `uniqueItems` 等约束（全目录统一采用单标量 `type` 与 `enum`，不使用数组型 `type` 或 `const`）；`ToolParams` 类投影也会剥离上述选择器与 `target` 的 `minProperties` 及分支 `not`/`if`/`then`，字段旁 `description` 保留 `{ref}`/`{x,y}` 写法、`never mix`、`bubble` 与 `assume_action` 仅限 ref 等提示。如宿主只展示类型，请同时提供每个工具的完整描述，检查模型实际收到的动作分支和参数。服务端仍严格校验请求。
 - 支持 Agent Skill 的宿主可将 [英文 Skill](../skills/mobile-use/SKILL.md) 安装为 `mobile-use`：单文件手册（UTF-8 LF 不超过 `6,000` 字节）包含首屏 8 类高频故障恢复表、5 组高危跨工具反例与合法 JSON 示例。未加载 Skill 时，三层 MCP 发现内容也提供调用与恢复规则。刷新工具目录时需单独更新本地 Skill 副本。加载策略由宿主决定。对照方法见 [E2E 基准评测](benchmark.md)。
 
@@ -88,15 +88,15 @@ MCP 服务在 `server/discover` 与兼容 `initialize` 响应中发布同一份�
 <summary>展开查看：act（scroll / text / 坐标手势）与基线池的 MCP 关键行为边界</summary>
 
 - **`act` schema 要点**：
-  - `scroll` 分支包含 `container`/`direction`/`amount`（闭合四档 `step`/`half`/`page`/`full`，省略为 `page`，不接受 `duration_ms`，注入时长由服务端按档位固定）；`swipe` 分支包含可选 `duration_ms`。
+  - `scroll` 分支包含 `target`/`direction`/`amount`（闭合四档 `step`/`half`/`page`/`full`，省略为 `page`，不接受 `duration_ms`，注入时长由服务端按档位固定）；`swipe` 分支包含可选 `duration_ms`。
   - `text` 分支包含 `auto_submit`（默认 `false`）与 `submit_ref`（仅在 `auto_submit=true` 时允许，Schema 通过 `if`/`then` 与 `enum: [true]` 声明该条件且服务端认领前严格拒绝在 `auto_submit` 省略或 `false` 时携带；`auto_submit=true` 时省略按 `"enter_key"`，或指定满足 `^n[1-9][0-9]*$` 且 ≤64 字符的公开节点编号）。
   - `double_tap` 只接受 `target:{x,y}`；`pinch` 接受 `target:{x,y}`、`direction`（`expand`/`contract`）与可选 `amount`（`small`/`normal`，默认 `normal`）。坐标按 `O.screen` 像素解释。共享的 `target` 属性允许引用，服务端在认领前拒绝这两种动作上的引用和跨动作参数。
 优先使用 ref 的[四级梯队](interface.md#同窗重叠四级梯队)。L2 完全包围层静默让位，L3 局部重叠放行时带 warnings。warnings 提示规划降级或运行期 text 取证事实，outcome 是执行事实，两者都不保证业务成功；应核对后观察。warning.refs 属于请求原 O，不属于响应新 O。必要时可结合截图使用坐标逃生入口，同窗竞争不会单独硬拒，但显示、前台与跨窗检查仍生效。
 
 - **`scroll` 容器解析、起点规划与内层自动委托**：
   - 选定容器后，全部入口（直接 `ref`、子项提升、轴向回退、唯一内层委托与坐标）共用同一二维 `ACTION_DOWN` 起点规划器：按容器完整裁剪视口计算目标行程，仅在起点检查遮挡，`MOVE`/`UP` 允许经过同窗或异窗障碍且终点只需留在屏内；L1 与 L2（完全包围层 E、正交子滚动容器及未知轴嵌套扁平条带）共同最大化实际行程（等长优先 L1），良性区无解时才进入 L3 并附 `overlapped_trajectory`。
-  - 自动内层委托仅用于 `container.ref` 路径，坐标 `container={x,y}` 不触发。
-  - `container.ref` 为有效 `role=scroll` 但轴向不兼容时，先沿公开父链回退兼容外层滚动祖先，全部试败后才允许唯一轴向兼容的严格内层子滚动容器接管（不要求双向 ≥85% 同视口或面积占比门槛）；均无解时返回兼容祖先的首个规划错误或 `422 unsupported_node_action`（`reason=axis_mismatch`）。同轴原目标在 L3 合法时不提前委托，无可用起点且未被整体硬覆盖时的内层兜底仍不接受同视口子容器。显式目标或进入规划的兼容祖先被外部硬层整体覆盖时截断该分支回退。
+  - 自动内层委托仅用于 `scroll` 的 `target.ref` 路径，坐标 `target={x,y}` 不触发。
+  - `target.ref` 为有效 `role=scroll` 但轴向不兼容时，先沿公开父链回退兼容外层滚动祖先，全部试败后才允许唯一轴向兼容的严格内层子滚动容器接管（不要求双向 ≥85% 同视口或面积占比门槛）；均无解时返回兼容祖先的首个规划错误或 `422 unsupported_node_action`（`reason=axis_mismatch`）。同轴原目标在 L3 合法时不提前委托，无可用起点且未被整体硬覆盖时的内层兜底仍不接受同视口子容器。显式目标或进入规划的兼容祖先被外部硬层整体覆盖时截断该分支回退。
   - 非滚动包装壳仅在“没有滚动祖先，或至少一个有几何的有效滚动祖先仅因轴向失配被跳过且无兼容祖先进入规划”且无首层 `ancestor_invalid` 时，下探覆盖主体（≥50%）的唯一内层滚动容器；缺 `swipe` 的未禁用 `role=scroll` 节点（含非滚动目标的最近滚动祖先）向兼容祖先提升（`ancestor_invalid` 首层停步只适用于该提升路径）。各类内层委托（同轴兜底、轴失配委托与包装壳下探）在筛选阶段经遮罩/浮层过滤，并在最终选点、重验与判稳中按帧重建准入遮罩；无兼容祖先进入规划时按原入口返回 `not_scrollable` / `target_missing_action` / `ancestor_missing_action` 等 `422`。
 - **多基线池**：保存 1 条当前基线（跨度 1–12）与至多 4 条备用 full（跨度 1–10），要求同会话、同目标显示及代次，且采集龄 `< 180s`。仅考虑 `tree v8` 正文严格小于对应 full 的 80% 的差分，选取 UTF-8 字节最少的一份。备用 full 选回后从下一次发布起成为当前基线。不能按修订数提前淘汰仍可能被引用的 full。
 - 完整判据与树编码见 [接口契约](interface.md) 与 [MCP 入口](mcp.md)。
@@ -173,7 +173,7 @@ MCP 适配器提供三种结果表示模式，三者基于同一结果和图片�
 
 ```text
 Authorization: Bearer <接入密钥>
-X-Mobile-Use-Contract: 76
+X-Mobile-Use-Contract: 77
 Content-Type: application/json; charset=utf-8
 ```
 
@@ -181,7 +181,7 @@ Content-Type: application/json; charset=utf-8
 $accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
     Authorization           = "Bearer $accessToken"
-    'X-Mobile-Use-Contract' = '76'
+    'X-Mobile-Use-Contract' = '77'
 }
 Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
   -Headers $headers -ContentType 'application/json' -Body '{}'
@@ -226,7 +226,7 @@ Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
 {"reference":"O4821_72","kind":"tap","target":{"ref":"n2"}}
 {"reference":"O4821_72","kind":"text","target":{"ref":"n5"},"text":"草稿"}
 {"reference":"O4821_72","kind":"tap","target":{"x":100,"y":200}}
-{"reference":"O4821_72","kind":"scroll","container":{"ref":"n3"},"direction":"down"}
+{"reference":"O4821_72","kind":"scroll","target":{"ref":"n3"},"direction":"down"}
 {"reference":"O4821_72","kind":"tap","target":{"ref":"n2"},"bubble":false}
 {"reference":"O4821_72","kind":"text","target":{"ref":"n5"},"text":"查询","auto_submit":true}
 {"reference":"O4821_72","kind":"text","target":{"ref":"n5"},"text":"周杰伦","auto_submit":true,"submit_ref":"n7"}
@@ -250,9 +250,9 @@ Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
    - 优先使用已有动作和正常冒泡。仅当截图或上下文独立表明目标自身响应此手势时才用 `{"reference":"O1","kind":"tap","target":{"ref":"n42"},"assume_action":true}`。目标缺动作时直接规划，保留安全检查和正常直接路径委托。拒绝本身或文案匹配不足以开启。看到 `action_assumed` 后核验响应对象和业务效果，不盲目重试。
    - 未开启假定时，目标自身无 `tap`/`long_press`/`text` 且 `bubble=true` 时，先在视觉区尝试最近交互祖先提升（遇竞争控件止漂），不可行再吸附唯一局部共位控件 `bubble_colocated`（优先内层共位）；目标可交互但缺本次动作且 `bubble=true` 时只向下委托唯一同视口子容器、绝不向祖先冒泡。坐标目标不传 `bubble` 或 `assume_action`。
 2. **`scroll` 容器解析、二维起点规划与遮罩过滤**：
-   - `container.ref` 支持同视口滚动栈直传；原容器 L3 可行时不提前委托，轴向不兼容时先沿父链回退兼容外层滚动祖先，均败后尝试唯一轴向兼容内层滚动容器（同视口/非同视口均可，无面积门槛），均无解则返回首个兼容祖先规划错误或 `422 unsupported_node_action`（`reason=axis_mismatch`）；同轴原目标无可用起点时的内层兜底仍不接受同视口子容器。被外部硬层整体覆盖的目标或兼容祖先截断本分支回退。
+   - `target.ref` 支持同视口滚动栈直传；原容器 L3 可行时不提前委托，轴向不兼容时先沿父链回退兼容外层滚动祖先，均败后尝试唯一轴向兼容内层滚动容器（同视口/非同视口均可，无面积门槛），均无解则返回首个兼容祖先规划错误或 `422 unsupported_node_action`（`reason=axis_mismatch`）；同轴原目标无可用起点时的内层兜底仍不接受同视口子容器。被外部硬层整体覆盖的目标或兼容祖先截断本分支回退。
    - 非滚动包装壳仅在“无滚动祖先，或至少一个有几何的有效滚动祖先仅因轴失配被跳过且无兼容祖先进入规划”且无首层 `ancestor_invalid` 时，下探覆盖主体（≥50%）的唯一内层滚动容器；缺 `swipe` 的未禁用 `role=scroll` 节点（含非滚动目标的最近滚动祖先）向兼容祖先提升（`ancestor_invalid` 首层停步仅适用于该祖先提升路径，不适用于有效滚动目标的轴失配回退）。
-   - 坐标 `container={x,y}` 先执行已知窗口过滤（同层最高窗竞争报 `422 ambiguous_point`，局部高层窗挡住选择点报 `422 no_safe_trajectory(trajectory_blocked, scope=point)`，清单损坏/溢出或命中无法关联报 `503 hierarchy_unavailable`），再归约最内层拥有者；直接兼容为空时每条分支仅尝试首个可执行的非共享兼容祖先。唯一前景兼容者（或无已证前景且仅单个直接兼容候选成功）静默选用，其余多分支按面积、中心距离与遍历序择优，并在多可行候选、走入非共享祖先回退或已证前景非胜出者时附 `ambiguous_point`（不触发内层委托）；多候选全败使用 `scope=point` 且省略 `scope_ref`。选定后与 `ref` 共用二维起点规划、容器身份与同级轨迹重验。
+   - 坐标 `target={x,y}` 先执行已知窗口过滤（同层最高窗竞争报 `422 ambiguous_point`，局部高层窗挡住选择点报 `422 no_safe_trajectory(trajectory_blocked, scope=point)`，清单损坏/溢出或命中无法关联报 `503 hierarchy_unavailable`），再归约最内层拥有者；直接兼容为空时每条分支仅尝试首个可执行的非共享兼容祖先。唯一前景兼容者（或无已证前景且仅单个直接兼容候选成功）静默选用，其余多分支按面积、中心距离与遍历序择优，并在多可行候选、走入非共享祖先回退或已证前景非胜出者时附 `ambiguous_point`（不触发内层委托）；多候选全败使用 `scope=point` 且省略 `scope_ref`。选定后与 `ref` 共用二维起点规划、容器身份与同级轨迹重验。
    - `scroll` 静态 `candidates` 与各类内层委托（同轴兜底、轴失配委托与包装壳下探）在筛选阶段结合 `want != nil` 快路径、有效区 50% 独立遮挡门槛及同预算遮罩前后反事实比较剔除被挡容器；全部被剔除时省略 `candidates`，绝不回退被遮挡背景页。实际内层委托另按帧重建独立背景遮罩与非交互实体面板准入遮罩。
 3. **`text(ref)` 定向绑定、聚焦与读回**：
    - 直接合法输入框要求 `role=input`、含 `text`、未禁用、正面积几何且 `protected=false`（不要求 `tap`；`protected` 仅用于此类直接输入，`role=input` 缺 `text` 仍报 `target_not_editable`）。
@@ -261,8 +261,8 @@ Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
    - 写入获接受且即时读回吻合时立即确认；清空还可在获接受且控件上报 `hintMatchesText=true` 时确认。写后刷新不要求保持焦点/启用/可见，提示态或 `getText()==null` 时读回值归为空串。读回不符/不可用按封闭原因记录 `text_readback_mismatch`/`text_readback_unavailable` warning：纯写入仍为 `executed` 并附后观察；自动提交拦截提交并走 `partial`。写前写后均不再使用反射事件监听或主动挪光标探测，确认仅针对取证时刻，应用仍可能改写。写入阶段同屏其他聚焦编辑框不再阻断，附 `text_focus_conflict` warning；`enter_key` 在派发前复核目标持焦与焦点冲突，`submit_ref` 按钮提交不受输入焦点冲突影响。
    - `submit_ref="n..."` 认领前按不含直接 ref 被动扩展的 `tap` 规划器校验（写前灰置亦接受），写后复核文字并重验按钮启用、遮挡与落点，失败不补发 ENTER。`enter_key` 的来源路径任何读回失败/失焦/零候选均直接走 `partial`，不滑入遗留无来源重绑；仅无来源遗留路径保留一次零候选重绑。详见 [接口契约 §6](interface.md#6-post-apiact)。
 4. **阶段错误与 `auto_recovery`**：
-   - `text` 派发失败读取 `error.details.stage`/`reason`/`dispatch`（不要解析 `message`）；`tap`/`long_press`/`text`/`scroll` 的认领后重验 `409 target_changed` 按统一 `phase=revalidate` 处理，坐标手势只带 `reason`（`point_changed`/`trajectory_blocked`）。
-   - 裸 `swipe` 按原起终点派发。起点最高可触窗口同层竞争时，静态 `422 ambiguous_point` 保留 O，可改选起点。重验时换窗或出现最高层竞争返回 `409 target_changed`（`reason=point_changed`），原窗口清单已知而新帧未知返回 `503 hierarchy_unavailable`，均消费 O。同窗切页或自绘浮层可能改变手势接收对象，需要绑定滚动容器时使用 `scroll(container.ref)`。
+   - `text` 派发失败读取 `error.details.stage`/`reason`/`dispatch`（不要解析 `message`）；`tap`/`long_press`/`text`/`scroll`/`swipe`/`double_tap`/`pinch` 的认领后重验 `409 target_changed` 统一使用 `{reason[, blocking_refs][, candidates]}`（不含 `phase`/`kind`/`original_ref`/`changed_ref`/`recovery_attempted`；`blocking_refs`/`candidates` 仅在 `tap`/`long_press`/`text`/`scroll` 首次成功交付新 `O` 时附带）。
+   - 裸 `swipe` 按原起终点派发。起点最高可触窗口同层竞争时，静态 `422 ambiguous_point` 保留 O，可改选起点。重验时换窗或出现最高层竞争返回 `409 target_changed`（`reason=point_changed`），原窗口清单已知而新帧未知返回 `503 hierarchy_unavailable`，均消费 O。同窗切页或自绘浮层可能改变手势接收对象，需要绑定滚动容器时使用 `scroll(target.ref)`。
    - 静态解析与委托不写 `Result.auto_recovery`；零派发重验自动恢复并进入派发时，仅 `tap`/`long_press`/`text`/`scroll` 携带 `Result.auto_recovery`（raw `swipe` 与坐标手势不携带；纯坐标省略 `original_ref`/`recovered_ref`）；`strategy` 封闭为 `transient_retry`/`text_rebind`/`container_rebind`/`scroll_rebind`，`attempts` 为 `1` 或 `2`，`1` 表示第 1 帧已直接重锚。`text` 主重验在双侧可编辑时容忍输入值与 `Clickable`/`LongClickable` 翻转；普通 `tap`/`long_press` 的 Tier 1–5 主重验对自身文案仍严格，主重验失配后的零派发 `container_rebind` 按 N3 数字骨架与 M3 规则可跟随数字计数跳变（如 `"Refresh (2)"`→`"Refresh (3)"`），业务词翻转（如 `"确认"`→`"取消"`）仍拒绝。写入或提交仍 `uncertain` 且会话活动时按 `recovery entry=observe ref=<P>` 用新 P 核验现场，不要循环 `status(P)`。
 5. **坐标手势（`double_tap`/`pinch`）**：
    - 静态规划只读原 `O`：屏外坐标 `422 invalid_coordinates`；显示读数缺失 `503 display_unavailable`，读数冲突或与 `O.screen` 不符 `409 stale_screen`；窗口证据不可用 `503 hierarchy_unavailable`；唯一最高窗口不是前台应用的矩形窗口 `422 invalid_target`（`reason=no_geometry`），同层竞争 `422 ambiguous_point`（`reason=competing_targets`）；同窗中心竞争改为放行并附 ambiguous_point warning。
@@ -469,7 +469,7 @@ $act.act_watch.capture_to_observation_ms       # 采样结束到最终树确定
 | `504 app_launch_unconfirmed` | `app.open` 已派发但归属未确认 | 按 `recovery` 用新 `P` 调 `observe`/`app.list` 核验（传输超时先查 `status(P)`），不重放启动 |
 | `409 inspection_too_large` | 整树超过 128 KiB 或首个完整展开块连同必要字段超过 32 KiB | 按 `details.limit` 核对预算，换用更具体的 `target` 或子节点 `ref` |
 | `409 node_not_found` / `content_unavailable` | 补看编号不在对应 O 内，或历史树内容已淘汰 | 核对编号和 O 的配对。历史内容丢失时，活动会话可用 `observe` 获取当前状态 |
-| `409 observation_expired` / `target_changed` | `O` 过期或目标变化 | `target_changed` 若附带新 `observation`，直接用新 `O` + 新 `P` 重试；否则重新 `observe`。`details.candidates` 仅随首次成功交付新 `O` 的响应出现：`scroll` 候选保持遮罩/跨窗过滤与面积降序，非 `scroll` 候选按原目标语义、前景窗口、尺寸与距离排序并分层过滤 ≥50% 屏巨型容器与 ≥4 倍包裹祖先，核对 `executable=true` 后使用新 `O` + 新 `P` 重试。`reason=lineage_changed` 若附 `details.changed_ref`，指向首个缺失公共祖先（`bubble_ancestor` 指向原交互祖先），勿据此直接重放旧动作 |
+| `409 observation_expired` / `target_changed` | `O` 过期或目标变化 | `target_changed` 若附带新 `observation`，直接用新 `O` + 新 `P` 重试；否则重新 `observe`。7 种空间动作的 `details` 统一为 `{reason[, blocking_refs][, candidates]}`（不含 `phase`/`kind`/`original_ref`/`changed_ref`/`recovery_attempted`）；`details.blocking_refs` 与瘦身 `details.candidates`（`{ref, relation, executable[, tap_confidence]}`）仅随 `tap`/`long_press`/`text`/`scroll` 首次成功交付新 `O` 的响应出现：`scroll` 候选保持遮罩/跨窗过滤与面积降序，非 `scroll` 候选按原目标语义、前景窗口、尺寸与距离排序并分层过滤 ≥50% 屏巨型容器与 ≥4 倍包裹祖先，核对 `executable=true` 后使用新 `O` + 新 `P` 重试。 |
 | `409 text_result_uncertain` | 全文证据不足、写入未获接受且读回未吻合，或工作期限到期 | 核对 `text_input.write`（若有）与现场，禁止自动提交；按 `reason`（`readback_mismatch`/`readback_unavailable`/`deadline_exceeded`）与 `recovery` 处理 |
 | `409 text_target_uncertain`（`focus`/`focus_unconfirmed`） | 聚焦点击已派发但未绑定、未写入；首次响应可能附新页面 `ready O` 并省略 `recovery` | 优先使用返回的新 `O`；无新 `O` 时按 `observe(P, retired)` 重新观察 |
 | `409 text_submit_not_executed` | `text` 写入已确认、提交确定未派发（`outcome=partial`），含 `stage=verify` 读回拦截与 `stage=submit` 复核拦截 | 直接使用结果附带的新 ready `O` 与 warning 继续（无新 `O` 时按 `recovery` 调 `observe`）；不重放原文字或盲目补 submit |
@@ -495,7 +495,7 @@ $act.act_watch.capture_to_observation_ms       # 采样结束到最终树确定
 $accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
     Authorization           = "Bearer $accessToken"
-    'X-Mobile-Use-Contract' = '76'
+    'X-Mobile-Use-Contract' = '77'
 }
 $start = Invoke-RestMethod http://127.0.0.1:18881/api/start -Method Post `
   -Headers $headers -ContentType 'application/json' -Body '{}'

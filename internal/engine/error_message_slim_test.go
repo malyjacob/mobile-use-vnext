@@ -29,7 +29,7 @@ const (
 	slimMsgSnapForegroundChanged = "截图目标的前台或任务已变化且未返回新 O；请先 observe 辨认当前窗口与弹窗，勿跨任务沿用旧目标"
 
 	slimSuffixStaleScreen        = "；请先 observe 刷新页面并重新定位"
-	slimSuffixTargetChanged      = "；若已返回新 O 请先读新页，否则 observe 刷新后重新定位"
+	slimSuffixTargetChanged      = "；请先读新 O 或按 recovery 重新定位"
 	slimSuffixForegroundChanged  = "；若已返回新 O 请先读新页辨认弹窗或任务，否则 observe 刷新，勿跨窗追点"
 	slimSuffixNoSafeCandidate    = "；请先 inspect、清除遮挡或滚动，勿直接用坐标硬穿遮挡"
 	slimSuffixContentUnavailable = "；重新 observe 只能获取当前新屏，无法复原历史页面"
@@ -92,68 +92,59 @@ func TestErrorMessageSlimConstructors(t *testing.T) {
 		if targetChangedMessage != "目标元素已变化，本次未派发" {
 			t.Fatalf("targetChangedMessage = %q, want the preserved base literal", targetChangedMessage)
 		}
-		want := targetChangedMessage + slimSuffixTargetChanged
-		for _, reason := range []string{
-			targetChangedReasonChildChanged,
-			targetChangedReasonTargetMissing,
-			targetChangedReasonTargetAmbiguous,
-			targetChangedReasonLineageChanged,
-			targetChangedReasonCapabilityChanged,
-			targetChangedReasonScrollScopeChanged,
-			targetChangedReasonTrajectoryBlocked,
-			targetChangedReasonScopeBlocked,
-			targetChangedReasonPointChanged,
-		} {
-			apiErr := targetChangedError(reason, targetChangedMessage)
+		wantByReason := map[string]string{
+			targetChangedReasonTargetMissing:      "目标在最新界面已不存在，本次未派发" + slimSuffixTargetChanged,
+			targetChangedReasonTargetAmbiguous:    "最新界面存在多个匹配目标，本次未派发" + slimSuffixTargetChanged,
+			targetChangedReasonLineageChanged:     "目标所在结构已变化，本次未派发" + slimSuffixTargetChanged,
+			targetChangedReasonChildChanged:       "目标内部子元素已变化，本次未派发" + slimSuffixTargetChanged,
+			targetChangedReasonCapabilityChanged:  "目标已不可执行该操作，本次未派发" + slimSuffixTargetChanged,
+			targetChangedReasonScopeBlocked:       "目标在最新界面被遮挡，本次未派发" + slimSuffixTargetChanged,
+			targetChangedReasonScrollScopeChanged: "滚动容器区域已变化，本次未派发" + slimSuffixTargetChanged,
+			targetChangedReasonTrajectoryBlocked:  "最新界面无安全手势轨迹，本次未派发" + slimSuffixTargetChanged,
+			targetChangedReasonPointChanged:       "目标点所在窗口或归属已变化，本次未派发" + slimSuffixTargetChanged,
+		}
+		for reason, want := range wantByReason {
+			apiErr := targetChangedByReason(reason)
 			if apiErr == nil || apiErr.Code != protocol.CodeTargetChanged || apiErr.HTTPStatus != 409 {
-				t.Fatalf("targetChangedError(%q) = %+v", reason, apiErr)
+				t.Fatalf("targetChangedByReason(%q) = %+v", reason, apiErr)
 			}
-			if apiErr.Details["reason"] != reason {
-				t.Fatalf("targetChangedError(%q) details = %#v", reason, apiErr.Details)
+			if apiErr.Details["reason"] != reason || len(apiErr.Details) != 1 {
+				t.Fatalf("targetChangedByReason(%q) details = %#v", reason, apiErr.Details)
 			}
 			requireControlledMessage(t, apiErr.Message, want, "PRIVACY_CANARY_TARGET", "com.example")
 			requireSuffixOnce(t, apiErr.Message, slimSuffixTargetChanged)
 		}
+		defaultWant := targetChangedMessage + slimSuffixTargetChanged
 		// A message that already ends with the suffix is never appended twice.
 		once := targetChangedError(targetChangedReasonPointChanged, targetChangedMessage+slimSuffixTargetChanged)
-		requireControlledMessage(t, once.Message, want)
+		requireControlledMessage(t, once.Message, defaultWant)
 		requireSuffixOnce(t, once.Message, slimSuffixTargetChanged)
-		twice := targetChangedError(targetChangedReasonPointChanged, want)
-		requireControlledMessage(t, twice.Message, want)
+		twice := targetChangedError(targetChangedReasonPointChanged, defaultWant)
+		requireControlledMessage(t, twice.Message, defaultWant)
 		requireSuffixOnce(t, twice.Message, slimSuffixTargetChanged)
 
-		tap := tapTargetChanged()
-		if tap == nil || tap.Code != protocol.CodeTargetChanged || tap.HTTPStatus != 409 {
-			t.Fatalf("tapTargetChanged = %+v", tap)
-		}
-		if len(tap.Details) != 0 {
-			t.Fatalf("tapTargetChanged details = %#v, want none", tap.Details)
-		}
-		requireControlledMessage(t, tap.Message, want, "PRIVACY_CANARY_TARGET", "com.example")
-		requireSuffixOnce(t, tap.Message, slimSuffixTargetChanged)
-		requireControlledMessage(t, tapTargetChangedReason(targetChangedReasonCapabilityChanged).Message, want)
+		requireControlledMessage(t, tapTargetChangedReason(targetChangedReasonCapabilityChanged).Message,
+			wantByReason[targetChangedReasonCapabilityChanged])
 
 		submit := submitFrameDisabledError()
 		if submit == nil || submit.Details["reason"] != submitFrameReasonDisabled {
 			t.Fatalf("submitFrameDisabledError details = %#v", submit)
 		}
-		requireControlledMessage(t, submit.Message, want)
+		requireControlledMessage(t, submit.Message, defaultWant)
 		requireSuffixOnce(t, submit.Message, slimSuffixTargetChanged)
 
 		for _, tc := range []struct {
-			name, prefix, reason string
-			apiErr               *protocol.APIError
+			name, reason string
+			apiErr       *protocol.APIError
 		}{
-			{"gesture_point", "目标窗口或中心归属已变化，本次未派发",
-				targetChangedReasonPointChanged, gestureTargetChangedPoint()},
-			{"gesture_trajectory", "原手势轨迹在最新界面上不再安全，本次未派发",
-				targetChangedReasonTrajectoryBlocked, gestureTargetChangedTrajectory()},
+			{"gesture_point", targetChangedReasonPointChanged, gestureTargetChangedPoint()},
+			{"gesture_trajectory", targetChangedReasonTrajectoryBlocked, gestureTargetChangedTrajectory()},
 		} {
 			if tc.apiErr == nil || tc.apiErr.Code != protocol.CodeTargetChanged ||
 				tc.apiErr.Details["reason"] != tc.reason {
 				t.Fatalf("%s = %+v", tc.name, tc.apiErr)
 			}
-			requireControlledMessage(t, tc.apiErr.Message, tc.prefix+slimSuffixTargetChanged)
+			requireControlledMessage(t, tc.apiErr.Message, wantByReason[tc.reason])
 			requireSuffixOnce(t, tc.apiErr.Message, slimSuffixTargetChanged)
 		}
 	})
@@ -625,7 +616,7 @@ func TestErrorMessageSlimCanaryFlows(t *testing.T) {
 		start := h.startSession()
 		container := scrollContainerMatching(t, h, screenRect())
 		result := h.actP(t, "PslimScrollBlocked", start.Observation.ID, protocol.Operation{
-			Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: container},
+			Type: "scroll", Target: &protocol.Target{UseRef: true, Ref: container},
 			Direction: protocol.ScrollDirectionDown, Amount: protocol.ScrollAmountPage,
 		})
 		requireNotExecuted(t, result, protocol.CodeNoSafeTrajectory)

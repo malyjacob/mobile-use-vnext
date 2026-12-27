@@ -385,7 +385,7 @@ func encodeOperation(enc *jsontext.Encoder, op *Operation) error {
 			}
 		}
 	case "swipe":
-		if op.Target != nil || op.Container != nil || op.Direction != "" || op.Amount != "" {
+		if op.Target != nil || op.Direction != "" || op.Amount != "" {
 			return errors.New("swipe accepts only from, to and duration_ms")
 		}
 		if err := rejectKeyMembers(op); err != nil {
@@ -419,22 +419,22 @@ func encodeOperation(enc *jsontext.Encoder, op *Operation) error {
 			}
 		}
 	case "scroll":
-		if op.Target != nil || op.From != nil || op.To != nil || op.Key != "" || op.Text != "" {
-			return errors.New("scroll accepts only container, direction and amount")
+		if op.From != nil || op.To != nil || op.Key != "" || op.Text != "" {
+			return errors.New("scroll accepts only target, direction and amount")
 		}
 		if err := rejectKeyMembers(op); err != nil {
 			return err
 		}
-		if op.HasBubble || op.HasAutoSubmit || op.HasSubmitRef {
-			return errors.New("scroll accepts only container, direction and amount")
+		if op.HasBubble || op.HasAssumeAction || op.HasAutoSubmit || op.HasSubmitRef {
+			return errors.New("scroll accepts only target, direction and amount")
 		}
 		if err := rejectSwipeDuration(op); err != nil {
 			return err
 		}
-		if op.Container == nil {
-			return errors.New("scroll requires a container")
+		if op.Target == nil {
+			return errors.New("scroll requires a target")
 		}
-		if err := validateContainer(op.Container); err != nil {
+		if err := validateScrollTarget(op.Target); err != nil {
 			return err
 		}
 		if !validScrollDirection(op.Direction) {
@@ -443,7 +443,7 @@ func encodeOperation(enc *jsontext.Encoder, op *Operation) error {
 		if op.Amount != "" && !validScrollAmount(op.Amount) {
 			return errors.New("scroll amount must be step, half, page or full")
 		}
-		if err := writeTargetOrPoint(enc, "container", op.Container, nil); err != nil {
+		if err := writeTargetOrPoint(enc, "target", op.Target, nil); err != nil {
 			return err
 		}
 		if err := writeName(enc, "direction"); err != nil {
@@ -560,9 +560,6 @@ func rejectKeyMembers(op *Operation) error {
 
 // rejectScrollMembers refuses the scroll-only members on another branch.
 func rejectScrollMembers(op *Operation) error {
-	if op.Container != nil {
-		return errors.New("container is only valid for scroll")
-	}
 	if op.Direction != "" {
 		return errors.New("direction is only valid for scroll")
 	}
@@ -580,16 +577,16 @@ func rejectSwipeDuration(op *Operation) error {
 	return nil
 }
 
-// validateContainer checks the caller-supplied scroll container selector.
-func validateContainer(container *Target) error {
-	if container.UseRef {
-		if container.Ref == "" {
-			return errors.New("scroll container ref must not be empty")
+// validateScrollTarget checks the caller-supplied scroll target selector.
+func validateScrollTarget(target *Target) error {
+	if target.UseRef {
+		if target.Ref == "" {
+			return errors.New("scroll target ref must not be empty")
 		}
 		return nil
 	}
-	if container.X < 0 || container.Y < 0 {
-		return errors.New("scroll container coordinates must not be negative")
+	if target.X < 0 || target.Y < 0 {
+		return errors.New("scroll target coordinates must not be negative")
 	}
 	return nil
 }
@@ -607,7 +604,7 @@ func validScrollDirection(direction string) bool {
 // admits. Direction and amount stay branch-checked because pinch shares them
 // with scroll.
 func rejectGestureForeignMembers(op *Operation) error {
-	if op.From != nil || op.To != nil || op.Container != nil || op.DurationMS != 0 {
+	if op.From != nil || op.To != nil || op.DurationMS != 0 {
 		return errors.New("gesture operations accept only a coordinate target")
 	}
 	if err := rejectKeyMembers(op); err != nil {

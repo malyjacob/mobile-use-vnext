@@ -195,10 +195,6 @@ func tapTargetSourceMissing() *protocol.APIError {
 	return protocol.NewError(409, protocol.CodeNodeNotFound, "目标节点来源不可用")
 }
 
-func tapTargetChanged() *protocol.APIError {
-	return protocol.NewError(409, protocol.CodeTargetChanged, "目标元素已变化，本次未派发"+targetChangedSuffix)
-}
-
 func tapTargetGeometryError() *protocol.APIError {
 	return protocol.NewError(422, protocol.CodeInvalidTarget, "目标节点没有可用几何")
 }

@@ -229,7 +229,7 @@ func actOperationDocument(t *testing.T, act *sdk.Tool) (map[string]any, map[stri
 }
 
 func TestActFlatMutations(t *testing.T) {
-	for _, name := range []string{"kind", "direction", "amount", "target", "container", "duration_ms", "required", "extra", "closed", "not", "default", "anyOf"} {
+	for _, name := range []string{"kind", "direction", "amount", "target", "duration_ms", "required", "extra", "closed", "not", "default", "anyOf"} {
 		t.Run(name, func(t *testing.T) {
 			act := actToolFrom(t, sourceCatalogTools(t))
 			doc, props := actOperationDocument(t, act)
@@ -246,7 +246,7 @@ func TestActFlatMutations(t *testing.T) {
 				doc["anyOf"] = []any{map[string]any{}}
 			case "default":
 				props["amount"].(map[string]any)["default"] = "page"
-			case "target", "container":
+			case "target":
 				props[name].(map[string]any)["minProperties"] = float64(0)
 			case "duration_ms":
 				props[name].(map[string]any)["minimum"] = float64(0)
@@ -283,7 +283,8 @@ func TestActSelectorShapeAndAdmissionMatrix(t *testing.T) {
 		{"tap_ref_with_bubble_false", map[string]any{"kind": "tap", "target": map[string]any{"ref": "n1"}, "bubble": false}, true, true},
 		{"long_press_coords_only", map[string]any{"kind": "long_press", "target": map[string]any{"x": 0, "y": 0}}, true, true},
 		{"text_ref_only", map[string]any{"kind": "text", "target": map[string]any{"ref": "n1"}, "text": "x"}, true, true},
-		{"scroll_container_ref_only", map[string]any{"kind": "scroll", "container": map[string]any{"ref": "n1"}, "direction": "down"}, true, true},
+		{"scroll_target_ref_only", map[string]any{"kind": "scroll", "target": map[string]any{"ref": "n1"}, "direction": "down"}, true, true},
+		{"scroll_retired_container", map[string]any{"kind": "scroll", "container": map[string]any{"ref": "n1"}, "direction": "down"}, false, false},
 		{"double_tap_ref_rejected", map[string]any{"kind": "double_tap", "target": map[string]any{"ref": "n1"}}, true, false},
 	}
 	for _, tc := range cases {
@@ -333,6 +334,10 @@ func TestDiscoveryMutations(t *testing.T) {
 	option["description"] = "drift"
 	if failure := checkLiveCatalog(tools); failure == nil || failure.reason != "catalog_schema_mismatch" {
 		t.Fatalf("failure = %v", failure)
+	}
+	props["container"] = map[string]any{"type": "object"}
+	if failure := checkSchemas(tools); failure == nil || failure.reason != "act_retired_container" {
+		t.Fatalf("retired container failure = %v, want act_retired_container", failure)
 	}
 }
 

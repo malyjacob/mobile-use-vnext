@@ -241,7 +241,7 @@ func TestActRevalidationDeliveryReverseControl(t *testing.T) {
 	result := h.actWith(t, "Pnogrant", h.tapRefRequest(t, start.Observation.ID, button.Ref))
 	requireNotExecuted(t, result, protocol.CodeTargetChanged)
 	requireControlledMessage(t, result.Error.Message,
-		targetChangedMessage+slimSuffixTargetChanged,
+		targetChangedMessages[targetChangedReasonTargetMissing],
 		"OK-changed", "Pnogrant", "agent", "com.example")
 	if result.Observation != nil {
 		t.Fatalf("disabled delivery still produced an observation: %+v", result.Observation)

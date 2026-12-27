@@ -48,7 +48,7 @@ func checkTapConfidence(r *callResult) *checkError {
 	obs, _ := r.object["observation"].(map[string]any)
 	apiErr, _ := r.object["error"].(map[string]any)
 	details, _ := apiErr["details"].(map[string]any)
-	if !check(obs["tree"], false) || !check(r.object["inspection"], true) || !check(details["candidates"], false) {
+	if !check(obs["tree"], false) || !check(r.object["inspection"], true) || !checkCandidateDetails(details) {
 		return failf("invalid_tap_confidence")
 	}
 	if r.textOnly || len(r.texts) != 1 || len(r.structured) == 0 {
@@ -86,4 +86,46 @@ func checkTapConfidence(r *callResult) *checkError {
 		body = append(body, row)
 	}
 	return nil
+}
+
+// checkCandidateDetails validates error.details.candidates independently from
+// tree/inspection nodes. Slim candidates omit role/actions/bounds and form a
+// closed 4-key object: required ref, relation, executable, and optional
+// tap_confidence in {"declared","inferred"}.
+func checkCandidateDetails(details map[string]any) bool {
+	raw, present := details["candidates"]
+	if !present {
+		return true
+	}
+	candidates, ok := raw.([]any)
+	if !ok || len(candidates) > 4 {
+		return false
+	}
+	for _, item := range candidates {
+		c, ok := item.(map[string]any)
+		if !ok {
+			return false
+		}
+		for k := range c {
+			switch k {
+			case "ref", "relation", "executable", "tap_confidence":
+			default:
+				return false
+			}
+		}
+		ref, refOK := c["ref"].(string)
+		relation, relationOK := c["relation"].(string)
+		_, execOK := c["executable"].(bool)
+		if !refOK || !isPublicRef(ref) || !execOK || !relationOK ||
+			!oneOf(relation, "child", "ancestor", "overlapping", "competing", "page_scroll") {
+			return false
+		}
+		if rawGrade, hasGrade := c["tap_confidence"]; hasGrade {
+			grade, ok := rawGrade.(string)
+			if !ok || !oneOf(grade, "declared", "inferred") {
+				return false
+			}
+		}
+	}
+	return true
 }

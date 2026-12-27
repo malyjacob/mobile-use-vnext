@@ -169,176 +169,186 @@ func actBody(operation string) string {
 }
 
 // TestDecodeActScrollSchema is the strict schema matrix for the scroll branch:
-// valid container selectors, all four directions, the four-tier
+// valid target selectors, all four directions, the four-tier
 // step/half/page/full amount and the page default; every unknown, missing, null
-// or foreign member is rejected.
+// or foreign member (including the retired container key) is rejected.
 func TestDecodeActScrollSchema(t *testing.T) {
 	cases := []struct {
 		name          string
 		operation     string
 		ok            bool
-		wantContainer *Target
+		wantTarget    *Target
 		wantDirection string
 		wantAmount    string
 		wantReason    string
 	}{
 		{
-			name:          "ref container page",
-			operation:     `{"kind":"scroll","container":{"ref":"n372"},"direction":"down","amount":"page"}`,
+			name:          "ref target page",
+			operation:     `{"kind":"scroll","target":{"ref":"n372"},"direction":"down","amount":"page"}`,
 			ok:            true,
-			wantContainer: &Target{UseRef: true, Ref: "n372"},
+			wantTarget:    &Target{UseRef: true, Ref: "n372"},
 			wantDirection: ScrollDirectionDown,
 			wantAmount:    ScrollAmountPage,
 		},
 		{
-			name:          "ref container step",
-			operation:     `{"kind":"scroll","container":{"ref":"n1"},"direction":"down","amount":"step"}`,
+			name:          "ref target step",
+			operation:     `{"kind":"scroll","target":{"ref":"n1"},"direction":"down","amount":"step"}`,
 			ok:            true,
-			wantContainer: &Target{UseRef: true, Ref: "n1"},
+			wantTarget:    &Target{UseRef: true, Ref: "n1"},
 			wantDirection: ScrollDirectionDown,
 			wantAmount:    ScrollAmountStep,
 		},
 		{
-			name:          "ref container full",
-			operation:     `{"kind":"scroll","container":{"ref":"n1"},"direction":"down","amount":"full"}`,
+			name:          "ref target full",
+			operation:     `{"kind":"scroll","target":{"ref":"n1"},"direction":"down","amount":"full"}`,
 			ok:            true,
-			wantContainer: &Target{UseRef: true, Ref: "n1"},
+			wantTarget:    &Target{UseRef: true, Ref: "n1"},
 			wantDirection: ScrollDirectionDown,
 			wantAmount:    ScrollAmountFull,
 		},
 		{
-			name:          "point container default amount",
-			operation:     `{"kind":"scroll","container":{"x":540,"y":1200},"direction":"up"}`,
+			name:          "point target default amount",
+			operation:     `{"kind":"scroll","target":{"x":540,"y":1200},"direction":"up"}`,
 			ok:            true,
-			wantContainer: &Target{X: 540, Y: 1200},
+			wantTarget:    &Target{X: 540, Y: 1200},
 			wantDirection: ScrollDirectionUp,
 			wantAmount:    ScrollAmountPage,
 		},
 		{
 			name:          "direction left half",
-			operation:     `{"kind":"scroll","container":{"ref":"n1"},"direction":"left","amount":"half"}`,
+			operation:     `{"kind":"scroll","target":{"ref":"n1"},"direction":"left","amount":"half"}`,
 			ok:            true,
-			wantContainer: &Target{UseRef: true, Ref: "n1"},
+			wantTarget:    &Target{UseRef: true, Ref: "n1"},
 			wantDirection: ScrollDirectionLeft,
 			wantAmount:    ScrollAmountHalf,
 		},
 		{
 			name:          "direction right half",
-			operation:     `{"kind":"scroll","container":{"x":0,"y":0},"direction":"right","amount":"half"}`,
+			operation:     `{"kind":"scroll","target":{"x":0,"y":0},"direction":"right","amount":"half"}`,
 			ok:            true,
-			wantContainer: &Target{X: 0, Y: 0},
+			wantTarget:    &Target{X: 0, Y: 0},
 			wantDirection: ScrollDirectionRight,
 			wantAmount:    ScrollAmountHalf,
 		},
 		{
 			name:          "upper case direction",
-			operation:     `{"kind":"scroll","container":{"ref":"n1"},"direction":"DOWN"}`,
+			operation:     `{"kind":"scroll","target":{"ref":"n1"},"direction":"DOWN"}`,
 			ok:            false,
 			wantDirection: ScrollDirectionDown,
 		},
 		{
 			name:      "unknown direction",
-			operation: `{"kind":"scroll","container":{"ref":"n1"},"direction":"forward"}`,
+			operation: `{"kind":"scroll","target":{"ref":"n1"},"direction":"forward"}`,
 			ok:        false,
 		},
 		{
 			name:       "unknown amount",
-			operation:  `{"kind":"scroll","container":{"ref":"n1"},"direction":"down","amount":"tiny"}`,
+			operation:  `{"kind":"scroll","target":{"ref":"n1"},"direction":"down","amount":"tiny"}`,
 			ok:         false,
 			wantReason: "invalid_enum",
 		},
 		{
 			name:       "percentage amount",
-			operation:  `{"kind":"scroll","container":{"ref":"n1"},"direction":"down","amount":"50%"}`,
+			operation:  `{"kind":"scroll","target":{"ref":"n1"},"direction":"down","amount":"50%"}`,
 			ok:         false,
 			wantReason: "invalid_enum",
 		},
 		{
 			name:       "upper case amount",
-			operation:  `{"kind":"scroll","container":{"ref":"n1"},"direction":"down","amount":"Page"}`,
+			operation:  `{"kind":"scroll","target":{"ref":"n1"},"direction":"down","amount":"Page"}`,
 			ok:         false,
 			wantReason: "invalid_enum",
 		},
 		{
-			name:      "missing container",
+			name:      "missing target",
 			operation: `{"kind":"scroll","direction":"down"}`,
 			ok:        false,
 		},
 		{
-			name:      "missing direction",
-			operation: `{"kind":"scroll","container":{"ref":"n1"}}`,
+			name:      "retired container key",
+			operation: `{"kind":"scroll","container":{"ref":"n1"},"direction":"down"}`,
 			ok:        false,
 		},
 		{
-			name:      "null container",
+			name:      "retired null container key",
 			operation: `{"kind":"scroll","container":null,"direction":"down"}`,
 			ok:        false,
 		},
 		{
+			name:      "missing direction",
+			operation: `{"kind":"scroll","target":{"ref":"n1"}}`,
+			ok:        false,
+		},
+		{
+			name:      "null target",
+			operation: `{"kind":"scroll","target":null,"direction":"down"}`,
+			ok:        false,
+		},
+		{
 			name:      "null direction",
-			operation: `{"kind":"scroll","container":{"ref":"n1"},"direction":null}`,
+			operation: `{"kind":"scroll","target":{"ref":"n1"},"direction":null}`,
 			ok:        false,
 		},
 		{
 			name:       "null amount",
-			operation:  `{"kind":"scroll","container":{"ref":"n1"},"direction":"down","amount":null}`,
+			operation:  `{"kind":"scroll","target":{"ref":"n1"},"direction":"down","amount":null}`,
 			ok:         false,
 			wantReason: "null_not_allowed",
 		},
 		{
 			name:      "numeric direction",
-			operation: `{"kind":"scroll","container":{"ref":"n1"},"direction":1}`,
+			operation: `{"kind":"scroll","target":{"ref":"n1"},"direction":1}`,
 			ok:        false,
 		},
 		{
 			name:       "numeric amount",
-			operation:  `{"kind":"scroll","container":{"ref":"n1"},"direction":"down","amount":1}`,
+			operation:  `{"kind":"scroll","target":{"ref":"n1"},"direction":"down","amount":1}`,
 			ok:         false,
 			wantReason: "wrong_type",
 		},
 		{
-			name:      "container ref and point",
-			operation: `{"kind":"scroll","container":{"ref":"n1","x":1,"y":2},"direction":"down"}`,
+			name:      "target ref and point",
+			operation: `{"kind":"scroll","target":{"ref":"n1","x":1,"y":2},"direction":"down"}`,
 			ok:        false,
 		},
 		{
-			name:      "container one coordinate",
-			operation: `{"kind":"scroll","container":{"x":1},"direction":"down"}`,
+			name:      "target one coordinate",
+			operation: `{"kind":"scroll","target":{"x":1},"direction":"down"}`,
 			ok:        false,
 		},
 		{
-			name:      "container empty ref",
-			operation: `{"kind":"scroll","container":{"ref":""},"direction":"down"}`,
+			name:      "target empty ref",
+			operation: `{"kind":"scroll","target":{"ref":""},"direction":"down"}`,
 			ok:        false,
 		},
 		{
-			name:      "container negative point",
-			operation: `{"kind":"scroll","container":{"x":-1,"y":2},"direction":"down"}`,
+			name:      "target negative point",
+			operation: `{"kind":"scroll","target":{"x":-1,"y":2},"direction":"down"}`,
 			ok:        false,
 		},
 		{
-			name:      "container unknown member",
-			operation: `{"kind":"scroll","container":{"ref":"n1","role":"scroll"},"direction":"down"}`,
+			name:      "target unknown member",
+			operation: `{"kind":"scroll","target":{"ref":"n1","role":"scroll"},"direction":"down"}`,
 			ok:        false,
 		},
 		{
 			name:      "duplicate direction",
-			operation: `{"kind":"scroll","container":{"ref":"n1"},"direction":"down","direction":"up"}`,
+			operation: `{"kind":"scroll","target":{"ref":"n1"},"direction":"down","direction":"up"}`,
 			ok:        false,
 		},
 		{
-			name:      "duplicate container",
-			operation: `{"kind":"scroll","container":{"ref":"n1"},"container":{"ref":"n2"},"direction":"down"}`,
+			name:      "duplicate target",
+			operation: `{"kind":"scroll","target":{"ref":"n1"},"target":{"ref":"n2"},"direction":"down"}`,
 			ok:        false,
 		},
 		{
-			name:      "duplicate container ref",
-			operation: `{"kind":"scroll","container":{"ref":"n1","ref":"n2"},"direction":"down"}`,
+			name:      "duplicate target ref",
+			operation: `{"kind":"scroll","target":{"ref":"n1","ref":"n2"},"direction":"down"}`,
 			ok:        false,
 		},
 		{
 			name:      "unknown operation member",
-			operation: `{"kind":"scroll","container":{"ref":"n1"},"direction":"down","scrollable":true}`,
+			operation: `{"kind":"scroll","target":{"ref":"n1"},"direction":"down","scrollable":true}`,
 			ok:        false,
 		},
 	}
@@ -363,8 +373,8 @@ func TestDecodeActScrollSchema(t *testing.T) {
 			if req.Operation.Type != "scroll" {
 				t.Fatalf("type = %q", req.Operation.Type)
 			}
-			if !reflect.DeepEqual(req.Operation.Container, tc.wantContainer) {
-				t.Fatalf("container = %#v, want %#v", req.Operation.Container, tc.wantContainer)
+			if !reflect.DeepEqual(req.Operation.Target, tc.wantTarget) {
+				t.Fatalf("target = %#v, want %#v", req.Operation.Target, tc.wantTarget)
 			}
 			if req.Operation.Direction != tc.wantDirection {
 				t.Fatalf("direction = %q, want %q", req.Operation.Direction, tc.wantDirection)
@@ -425,21 +435,26 @@ func TestDecodeActSwipeDuration(t *testing.T) {
 }
 
 // TestDecodeActBranchMutex is the reverse control for the strict branch mutex.
-// Every case is a member that belongs to another branch; removing any of the
-// per-branch rejection checks makes the corresponding case decode successfully
-// and this test fails.
+// Every case is a member that belongs to another branch or a retired key;
+// removing any of the per-branch rejection checks makes the corresponding case
+// decode successfully and this test fails.
 func TestDecodeActBranchMutex(t *testing.T) {
 	cases := []struct {
 		name      string
 		operation string
 	}{
-		{"scroll with target", `{"kind":"scroll","container":{"ref":"n1"},"direction":"down","target":{"ref":"n2"}}`},
-		{"scroll with null target", `{"kind":"scroll","container":{"ref":"n1"},"direction":"down","target":null}`},
-		{"scroll with from", `{"kind":"scroll","container":{"ref":"n1"},"direction":"down","from":{"x":1,"y":2}}`},
-		{"scroll with to", `{"kind":"scroll","container":{"ref":"n1"},"direction":"down","to":{"x":1,"y":2}}`},
-		{"scroll with key", `{"kind":"scroll","container":{"ref":"n1"},"direction":"down","key":"BACK"}`},
-		{"scroll with text", `{"kind":"scroll","container":{"ref":"n1"},"direction":"down","text":"x"}`},
-		{"scroll with duration", `{"kind":"scroll","container":{"ref":"n1"},"direction":"down","duration_ms":300}`},
+		{"scroll with container", `{"kind":"scroll","target":{"ref":"n1"},"direction":"down","container":{"ref":"n2"}}`},
+		{"scroll with null container", `{"kind":"scroll","target":{"ref":"n1"},"direction":"down","container":null}`},
+		{"scroll with bubble", `{"kind":"scroll","target":{"ref":"n1"},"direction":"down","bubble":false}`},
+		{"scroll with assume_action", `{"kind":"scroll","target":{"ref":"n1"},"direction":"down","assume_action":true}`},
+		{"scroll with from", `{"kind":"scroll","target":{"ref":"n1"},"direction":"down","from":{"x":1,"y":2}}`},
+		{"scroll with to", `{"kind":"scroll","target":{"ref":"n1"},"direction":"down","to":{"x":1,"y":2}}`},
+		{"scroll with key", `{"kind":"scroll","target":{"ref":"n1"},"direction":"down","key":"BACK"}`},
+		{"scroll with modifiers", `{"kind":"scroll","target":{"ref":"n1"},"direction":"down","modifiers":["CTRL"]}`},
+		{"scroll with text", `{"kind":"scroll","target":{"ref":"n1"},"direction":"down","text":"x"}`},
+		{"scroll with duration", `{"kind":"scroll","target":{"ref":"n1"},"direction":"down","duration_ms":300}`},
+		{"scroll with auto_submit", `{"kind":"scroll","target":{"ref":"n1"},"direction":"down","auto_submit":false}`},
+		{"scroll with submit_ref", `{"kind":"scroll","target":{"ref":"n1"},"direction":"down","submit_ref":"enter_key"}`},
 		{"swipe with container", `{"kind":"swipe","from":{"x":1,"y":2},"to":{"x":3,"y":4},"container":{"ref":"n1"}}`},
 		{"swipe with null container", `{"kind":"swipe","from":{"x":1,"y":2},"to":{"x":3,"y":4},"container":null}`},
 		{"swipe with direction", `{"kind":"swipe","from":{"x":1,"y":2},"to":{"x":3,"y":4},"direction":"down"}`},

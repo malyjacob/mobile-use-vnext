@@ -29,7 +29,7 @@ func TestDecodeActDoubleTapSchema(t *testing.T) {
 			if op.Type != "double_tap" || !reflect.DeepEqual(op.Target, tc.want) {
 				t.Fatalf("operation = %#v, want target %#v", op, tc.want)
 			}
-			if op.Direction != "" || op.Amount != "" || op.Container != nil ||
+			if op.Direction != "" || op.Amount != "" ||
 				op.From != nil || op.To != nil || op.Key != "" || op.Text != "" ||
 				op.DurationMS != 0 || op.HasBubble || op.HasAutoSubmit || op.HasSubmitRef ||
 				op.HasModifiers || op.Modifiers != nil {
@@ -127,7 +127,7 @@ func TestDecodeActPinchSchema(t *testing.T) {
 				t.Fatalf("direction/amount = %q/%q, want %q/%q",
 					op.Direction, op.Amount, tc.wantDirection, tc.wantAmount)
 			}
-			if op.Container != nil || op.From != nil || op.To != nil || op.Key != "" ||
+			if op.From != nil || op.To != nil || op.Key != "" ||
 				op.Text != "" || op.DurationMS != 0 || op.HasBubble ||
 				op.HasAutoSubmit || op.HasSubmitRef || op.HasModifiers || op.Modifiers != nil {
 				t.Fatalf("pinch carried a foreign member: %#v", op)
@@ -199,10 +199,10 @@ func TestDecodeActPinchSchema(t *testing.T) {
 // and pinch rejects the four scroll values.
 func TestDecodeActScrollGestureCrossBranch(t *testing.T) {
 	rejected := []string{
-		`{"kind":"scroll","container":{"ref":"n1"},"direction":"expand"}`,
-		`{"kind":"scroll","container":{"ref":"n1"},"direction":"contract"}`,
-		`{"kind":"scroll","container":{"ref":"n1"},"direction":"down","amount":"small"}`,
-		`{"kind":"scroll","container":{"ref":"n1"},"direction":"down","amount":"normal"}`,
+		`{"kind":"scroll","target":{"ref":"n1"},"direction":"expand"}`,
+		`{"kind":"scroll","target":{"ref":"n1"},"direction":"contract"}`,
+		`{"kind":"scroll","target":{"ref":"n1"},"direction":"down","amount":"small"}`,
+		`{"kind":"scroll","target":{"ref":"n1"},"direction":"down","amount":"normal"}`,
 		`{"kind":"pinch","target":{"x":1,"y":2},"direction":"up"}`,
 		`{"kind":"pinch","target":{"x":1,"y":2},"direction":"right"}`,
 	}
@@ -308,7 +308,6 @@ func TestActGestureEncoderRejectsInvalidShapes(t *testing.T) {
 		{Type: "double_tap", Target: point, Key: "BACK"},
 		{Type: "double_tap", Target: point, Modifiers: []string{KeyModifierCtrl}, HasModifiers: true},
 		{Type: "double_tap", Target: point, Text: "x"},
-		{Type: "double_tap", Target: point, Container: &Target{UseRef: true, Ref: "n1"}},
 		{Type: "double_tap", Target: point, DurationMS: 300},
 		{Type: "double_tap", Target: point, Bubble: false, HasBubble: true},
 		{Type: "double_tap", Target: point, AutoSubmit: false, HasAutoSubmit: true},
@@ -324,8 +323,6 @@ func TestActGestureEncoderRejectsInvalidShapes(t *testing.T) {
 		{Type: "pinch", Target: point, Direction: GestureDirectionExpand, From: &Point{}},
 		{Type: "pinch", Target: point, Direction: GestureDirectionExpand, Key: "BACK"},
 		{Type: "pinch", Target: point, Direction: GestureDirectionExpand, Text: "x"},
-		{Type: "pinch", Target: point, Direction: GestureDirectionExpand,
-			Container: &Target{UseRef: true, Ref: "n1"}},
 		{Type: "pinch", Target: point, Direction: GestureDirectionExpand, DurationMS: 300},
 		{Type: "pinch", Target: point, Direction: GestureDirectionExpand, Bubble: true, HasBubble: true},
 		{Type: "pinch", Target: point, Direction: GestureDirectionExpand,
@@ -384,8 +381,6 @@ func TestActGestureEffectiveDefaults(t *testing.T) {
 		{Type: "pinch", Target: &Target{X: 1, Y: 2}, Direction: ScrollDirectionDown},
 		{Type: "pinch", Target: &Target{X: 1, Y: 2}, Direction: GestureDirectionExpand, Amount: ScrollAmountStep},
 		{Type: "pinch", Target: &Target{X: 1, Y: 2}, Direction: GestureDirectionExpand, Amount: "normal "},
-		{Type: "pinch", Target: &Target{X: 1, Y: 2}, Direction: GestureDirectionExpand,
-			Container: &Target{UseRef: true, Ref: "n1"}},
 	} {
 		if apiErr := operation.ValidateEffectiveDefaults(); apiErr == nil {
 			t.Fatalf("invalid pinch admitted: %#v", operation)

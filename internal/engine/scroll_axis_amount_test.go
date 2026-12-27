@@ -95,7 +95,7 @@ func TestScrollAmountTierDurationsAndTrajectories(t *testing.T) {
 			h.device.scriptCaptures(scrollPageStep(page), scrollPageStep(page))
 
 			result := h.actP(t, "", start.Observation.ID, protocol.Operation{
-				Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: container},
+				Type: "scroll", Target: &protocol.Target{UseRef: true, Ref: container},
 				Direction: protocol.ScrollDirectionDown, Amount: testCase.amount,
 			})
 			if result.Outcome != OutcomeExecuted {
@@ -114,7 +114,7 @@ func TestScrollAmountTierDurationsAndTrajectories(t *testing.T) {
 // scrollActWire builds one act body with a raw amount fragment.
 func scrollActWire(amountFragment string) []byte {
 	body := `{"reference":"O123","kind":"scroll",` +
-		`"container":{"x":540,"y":1100},"direction":"down"` + amountFragment + `}`
+		`"target":{"x":540,"y":1100},"direction":"down"` + amountFragment + `}`
 	return []byte(body)
 }
 
@@ -291,7 +291,7 @@ func TestScrollAxisFlatStripGuard(t *testing.T) {
 		h.device.scriptCaptures(page, page)
 
 		result := h.actP(t, "", start.Observation.ID, protocol.Operation{
-			Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: strip},
+			Type: "scroll", Target: &protocol.Target{UseRef: true, Ref: strip},
 			Direction: protocol.ScrollDirectionDown,
 		})
 		if result.Outcome != OutcomeExecuted {
@@ -316,7 +316,7 @@ func TestScrollAxisFlatStripGuard(t *testing.T) {
 		h.device.scriptCaptures(page, page)
 
 		result := h.actP(t, "", start.Observation.ID, protocol.Operation{
-			Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: strip},
+			Type: "scroll", Target: &protocol.Target{UseRef: true, Ref: strip},
 			Direction: protocol.ScrollDirectionRight,
 		})
 		if result.Outcome != OutcomeExecuted {
@@ -338,7 +338,7 @@ func TestScrollAxisFlatStripGuard(t *testing.T) {
 		h.device.scriptCaptures(page, page)
 
 		result := h.actP(t, "", start.Observation.ID, protocol.Operation{
-			Type: "scroll", Container: &protocol.Target{X: 540, Y: 375},
+			Type: "scroll", Target: &protocol.Target{X: 540, Y: 375},
 			Direction: protocol.ScrollDirectionDown,
 		})
 		if result.Outcome != OutcomeExecuted {
@@ -373,7 +373,7 @@ func TestScrollAxisFlatStripGuard(t *testing.T) {
 
 		details := scrollAxisRequireStaticRejection(t, h, start.Observation.ID,
 			protocol.Operation{
-				Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: strip},
+				Type: "scroll", Target: &protocol.Target{UseRef: true, Ref: strip},
 				Direction: protocol.ScrollDirectionDown,
 			}, staticReasonAxisMismatch)
 		proposalRequireDetailString(t, details, "scope", tapStaticScopeTarget)
@@ -416,7 +416,7 @@ func TestScrollAxisExplicitVerticalExemptsFlatStripGuard(t *testing.T) {
 		h.device.scriptCaptures(page, page)
 
 		result := h.actP(t, "", start.Observation.ID, protocol.Operation{
-			Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: wheel},
+			Type: "scroll", Target: &protocol.Target{UseRef: true, Ref: wheel},
 			Direction: protocol.ScrollDirectionDown,
 		})
 		if result.Outcome != OutcomeExecuted {
@@ -456,7 +456,7 @@ func TestScrollAxisExplicitVerticalExemptsFlatStripGuard(t *testing.T) {
 		h.device.scriptCaptures(page, page)
 
 		result := h.actP(t, "", start.Observation.ID, protocol.Operation{
-			Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: bar},
+			Type: "scroll", Target: &protocol.Target{UseRef: true, Ref: bar},
 			Direction: protocol.ScrollDirectionDown,
 		})
 		if result.Outcome != OutcomeExecuted {
@@ -479,7 +479,7 @@ func TestScrollAxisExplicitVerticalExemptsFlatStripGuard(t *testing.T) {
 		h.device.scriptCaptures(page, page)
 
 		result := h.actP(t, "", start.Observation.ID, protocol.Operation{
-			Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: bar},
+			Type: "scroll", Target: &protocol.Target{UseRef: true, Ref: bar},
 			Direction: protocol.ScrollDirectionRight,
 		})
 		if result.Outcome != OutcomeExecuted {
@@ -522,7 +522,7 @@ func TestScrollPointAxisCompatibleUniqueSelection(t *testing.T) {
 		h.device.scriptCaptures(step, step)
 
 		result := h.actP(t, "", start.Observation.ID, protocol.Operation{
-			Type: "scroll", Container: &protocol.Target{X: 540, Y: 1100},
+			Type: "scroll", Target: &protocol.Target{X: 540, Y: 1100},
 			Direction: protocol.ScrollDirectionDown,
 		})
 		if result.Outcome != OutcomeExecuted {
@@ -545,7 +545,7 @@ func TestScrollPointAxisCompatibleUniqueSelection(t *testing.T) {
 
 		details := scrollAxisRequireStaticRejection(t, h, start.Observation.ID,
 			protocol.Operation{
-				Type: "scroll", Container: &protocol.Target{X: 540, Y: 1100},
+				Type: "scroll", Target: &protocol.Target{X: 540, Y: 1100},
 				Direction: protocol.ScrollDirectionDown,
 			}, staticReasonAxisMismatch)
 		proposalRequireDetailString(t, details, "scope", tapStaticScopePoint)
@@ -587,7 +587,7 @@ func TestScrollAxisInnerFallbackFilter(t *testing.T) {
 		h.device.scriptCaptures(page, page)
 
 		result := h.actP(t, "", start.Observation.ID, protocol.Operation{
-			Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: pager},
+			Type: "scroll", Target: &protocol.Target{UseRef: true, Ref: pager},
 			Direction: protocol.ScrollDirectionDown,
 		})
 		if result.Outcome != OutcomeExecuted {
@@ -616,7 +616,7 @@ func TestScrollAxisInnerFallbackFilter(t *testing.T) {
 
 		details := scrollAxisRequireStaticRejection(t, h, start.Observation.ID,
 			protocol.Operation{
-				Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: pager},
+				Type: "scroll", Target: &protocol.Target{UseRef: true, Ref: pager},
 				Direction: protocol.ScrollDirectionDown,
 			}, staticReasonAxisMismatch)
 		proposalRequireDetailString(t, details, "scope", tapStaticScopeTarget)
@@ -660,7 +660,7 @@ func TestScrollRevalidateLayoutOnlyConflictKeepsContainer(t *testing.T) {
 	h.device.scriptCaptures(scrollPageStep(fresh))
 
 	result := h.actP(t, "", start.Observation.ID, protocol.Operation{
-		Type: "scroll", Container: &protocol.Target{UseRef: true, Ref: containerNode.Ref},
+		Type: "scroll", Target: &protocol.Target{UseRef: true, Ref: containerNode.Ref},
 		Direction: protocol.ScrollDirectionDown,
 	})
 	issue42RequireExecutedScroll(t, result)
@@ -676,7 +676,7 @@ func TestScrollPointHardBlockedInnerCannotPromoteAncestor(t *testing.T) {
 		{Parent: 0, Bounds: inner, Class: "android.widget.Button", Clickable: true, Disabled: true},
 	}
 	obs, _ := scrollAxisTestInputs(t, specs)
-	p, err := resolveScrollPlan(obs, &protocol.Operation{Type: "scroll", Container: &protocol.Target{X: 540, Y: 1100}, Direction: "down"})
+	p, err := resolveScrollPlan(obs, &protocol.Operation{Type: "scroll", Target: &protocol.Target{X: 540, Y: 1100}, Direction: "down"})
 	if p != nil || err == nil || err.Code != protocol.CodeNoSafeTrajectory {
 		t.Fatalf("hard-blocked inner escaped through ancestor: %+v %v", p, err)
 	}
@@ -689,7 +689,7 @@ func TestScrollPointHardBlockedInnerCannotPromoteAncestor(t *testing.T) {
 		control.Nodes[i].WindowID = 7
 	}
 	clean := intentObservation(t, control)
-	p, err = resolveScrollPlan(clean, &protocol.Operation{Type: "scroll", Container: &protocol.Target{X: 540, Y: 1100}, Direction: "down"})
+	p, err = resolveScrollPlan(clean, &protocol.Operation{Type: "scroll", Target: &protocol.Target{X: 540, Y: 1100}, Direction: "down"})
 	if err != nil || p == nil || p.containerIndex != 2 || p.relaxLevel != relaxLevelL2 || len(p.warnings) != 0 {
 		t.Fatalf("enclosure lost its selected inner scope: %+v %v", p, err)
 	}

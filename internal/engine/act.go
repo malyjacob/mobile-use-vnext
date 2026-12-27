@@ -247,7 +247,8 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 	var gestureFrame *gestureFrame
 	var revalidateErr *protocol.APIError
 	var autoRecovery *protocol.AutoRecoveryView
-	var attempted []string
+	var failedAttempts []recoveryAttemptLog
+	transientRetryAttempted := false
 	attempt := 1
 	for ; attempt <= actRevalidateMaxAttempts; attempt++ {
 		if !e.actRevalidationAuthorized(work, op, obs) {
@@ -284,6 +285,14 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 					switch {
 					case rebindErr != nil && rebindErr.Code != protocol.CodeTargetChanged:
 						revalidateErr = rebindErr
+						if decision.Attempted {
+							failedAttempts = append(failedAttempts, recoveryAttemptLog{
+								strategy: protocol.AutoRecoveryScrollRebind,
+								attempt:  1,
+								outcome:  "failed",
+								reason:   apiErrReason(rebindErr, reason),
+							})
+						}
 					case rebindErr == nil && decision.Frame != nil:
 						frame = decision.Frame
 						fresh = decision.Frame.capture
@@ -295,7 +304,12 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 						}
 					default:
 						if decision.Attempted {
-							attempted = appendRecoveryAttempt(attempted, protocol.AutoRecoveryScrollRebind)
+							failedAttempts = append(failedAttempts, recoveryAttemptLog{
+								strategy: protocol.AutoRecoveryScrollRebind,
+								attempt:  1,
+								outcome:  "rejected",
+								reason:   apiErrReason(rebindErr, reason),
+							})
 						}
 					}
 					if revalidateErr == nil || revalidateErr.Code != protocol.CodeTargetChanged {
@@ -310,10 +324,25 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 					// A STOP, display or foreground terminal owns the result:
 					// never wait, never open Attempt 2.
 					revalidateErr = rebindErr
+					if decision.Attempted && decision.Strategy != "" {
+						failedAttempts = append(failedAttempts, recoveryAttemptLog{
+							strategy: decision.Strategy,
+							attempt:  1,
+							outcome:  "failed",
+							reason:   apiErrReason(rebindErr, reason),
+						})
+					}
 				case decision.ProofChanged:
 					// A unique replacement was found by the original rules.
 					// Do not let a later frame hide its different tap identity.
-					attempted = appendRecoveryAttempt(attempted, decision.Strategy)
+					if decision.Attempted && decision.Strategy != "" {
+						failedAttempts = append(failedAttempts, recoveryAttemptLog{
+							strategy: decision.Strategy,
+							attempt:  1,
+							outcome:  "rejected",
+							reason:   apiErrReason(rebindErr, reason),
+						})
+					}
 					revalidateErr = rebindErr
 				case rebindErr == nil && decision.Frame != nil:
 					tapFrame, revalidateErr = decision.Frame, nil
@@ -324,8 +353,13 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 						OriginalRef: originalRef, RecoveredRef: decision.RecoveredRef,
 					}
 				default:
-					if decision.Attempted {
-						attempted = appendRecoveryAttempt(attempted, decision.Strategy)
+					if decision.Attempted && decision.Strategy != "" {
+						failedAttempts = append(failedAttempts, recoveryAttemptLog{
+							strategy: decision.Strategy,
+							attempt:  1,
+							outcome:  "rejected",
+							reason:   apiErrReason(rebindErr, reason),
+						})
 					}
 				}
 				if revalidateErr == nil || revalidateErr.Code != protocol.CodeTargetChanged {
@@ -338,14 +372,28 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 			break
 		}
 		retryReason, _ = revalidateErr.Details["reason"].(string)
-		attempted = appendRecoveryAttempt(attempted, protocol.AutoRecoveryTransientRetry)
 		if !pauseInterruptible(work.Ctx, actRevalidateRetryDelay) {
+			failedAttempts = append(failedAttempts, recoveryAttemptLog{
+				strategy: protocol.AutoRecoveryTransientRetry,
+				attempt:  1,
+				outcome:  "failed",
+				reason:   retryReason,
+			})
 			break
 		}
+		transientRetryAttempted = true
 		// The next attempt owns every result, including a capture failure.
 		fresh, tapFrame, frame, gestureFrame = nil, nil, nil, nil
 	}
 
+	if transientRetryAttempted && revalidateErr != nil {
+		failedAttempts = append(failedAttempts, recoveryAttemptLog{
+			strategy: protocol.AutoRecoveryTransientRetry,
+			attempt:  attempt,
+			outcome:  recoveryFailureOutcome(revalidateErr),
+			reason:   apiErrReason(revalidateErr, retryReason),
+		})
+	}
 	if !e.actRevalidationAuthorized(work, op, obs) {
 		revalidateErr = stoppedActRevalidation()
 	} else if attempt == actRevalidateMaxAttempts && hasActRevalidationDetails(operation.Type) {
@@ -356,15 +404,12 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 			}
 		} else if revalidateErr.Code == protocol.CodeTargetChanged {
 			reason, _ := revalidateErr.Details["reason"].(string)
+			err2Reason := apiErrReason(revalidateErr, retryReason)
 			if operation.Type == "scroll" {
 				if canRebindScrollTarget(originalRef, reason, scroll) {
 					decision, rebindErr := e.rebindScrollTarget(work, op, obs, fresh, scroll, originalRef, reason)
-					if decision.Attempted {
-						attempted = appendRecoveryAttempt(attempted, protocol.AutoRecoveryScrollRebind)
-					}
-					if rebindErr != nil {
-						revalidateErr = rebindErr
-					} else if decision.Frame != nil {
+					switch {
+					case rebindErr == nil && decision.Frame != nil:
 						frame = decision.Frame
 						fresh = decision.Frame.capture
 						revalidateErr = nil
@@ -373,22 +418,50 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 							Strategy: protocol.AutoRecoveryScrollRebind, Attempts: attempt,
 							OriginalRef: originalRef, RecoveredRef: decision.RecoveredRef,
 						}
+					default:
+						if decision.Attempted {
+							outcome := "rejected"
+							if rebindErr != nil && rebindErr.Code != protocol.CodeTargetChanged {
+								outcome = "failed"
+							}
+							failedAttempts = append(failedAttempts, recoveryAttemptLog{
+								strategy: protocol.AutoRecoveryScrollRebind,
+								attempt:  attempt,
+								outcome:  outcome,
+								reason:   apiErrReason(rebindErr, err2Reason),
+							})
+						}
+						if rebindErr != nil {
+							revalidateErr = rebindErr
+						}
 					}
 				}
 			} else if canRebindActTarget(operation.Type, originalRef, reason, tap) {
 				decision, rebindErr := e.rebindActTarget(work, op, obs, fresh, tap, operation.Type, tap.targetRef, reason)
-				if decision.Attempted {
-					attempted = appendRecoveryAttempt(attempted, decision.Strategy)
-				}
-				if rebindErr != nil {
-					revalidateErr = rebindErr
-				} else if decision.Frame != nil {
+				switch {
+				case rebindErr == nil && decision.Frame != nil:
 					tapFrame, revalidateErr = decision.Frame, nil
 					tapFrame.rebound = true
 					retryReason = reason
 					autoRecovery = &protocol.AutoRecoveryView{
 						Strategy: decision.Strategy, Attempts: attempt,
 						OriginalRef: originalRef, RecoveredRef: decision.RecoveredRef,
+					}
+				default:
+					if decision.Attempted && decision.Strategy != "" {
+						outcome := "rejected"
+						if rebindErr != nil && rebindErr.Code != protocol.CodeTargetChanged {
+							outcome = "failed"
+						}
+						failedAttempts = append(failedAttempts, recoveryAttemptLog{
+							strategy: decision.Strategy,
+							attempt:  attempt,
+							outcome:  outcome,
+							reason:   apiErrReason(rebindErr, err2Reason),
+						})
+					}
+					if rebindErr != nil {
+						revalidateErr = rebindErr
 					}
 				}
 			}
@@ -399,34 +472,45 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 	if revalidateErr == nil && operation.Type == "text" && tapFrame != nil && tapFrame.rebound {
 		if old := plannedTextEditor(tap); old != nil && old.TextSource != "" &&
 			(tapFrame.raw == nil || continuedTextSource(obs.Projection.Capture, fresh, old) != tapFrame.raw) {
+			prevAttempts := attempt
+			if autoRecovery != nil && autoRecovery.Attempts > 0 {
+				prevAttempts = autoRecovery.Attempts
+			}
+			autoRecovery = nil
 			revalidateErr = tapTargetChangedReason(targetChangedReasonCapabilityChanged)
+			failedAttempts = append(failedAttempts, recoveryAttemptLog{
+				strategy: protocol.AutoRecoveryTextRebind,
+				attempt:  prevAttempts,
+				outcome:  "rejected",
+				reason:   targetChangedReasonCapabilityChanged,
+			})
 		}
 	}
 	if revalidateErr != nil {
-		if e.log != nil && len(attempted) > 0 {
-			outcome := "failed"
-			if revalidateErr.Code == protocol.CodeTargetChanged {
-				outcome = "rejected"
+		if e.log != nil {
+			elapsed := time.Since(revalidationStarted)
+			for _, entry := range failedAttempts {
+				if entry.strategy == "" {
+					continue
+				}
+				fields := []eventlog.Field{
+					eventlog.Str("strategy", entry.strategy),
+					eventlog.Int("attempt", entry.attempt),
+					eventlog.Str("outcome", entry.outcome),
+					eventlog.Duration("ms", elapsed),
+					eventlog.Str("operation_id", op.ID),
+					eventlog.Str("observation_id", obs.ID),
+				}
+				if entry.reason != "" {
+					fields = append(fields, eventlog.Str("reason", entry.reason))
+				}
+				e.log.EventCtx(work.Ctx, eventlog.Warn, "act.auto_recovery", fields...)
 			}
-			fields := []eventlog.Field{
-				eventlog.Str("strategy", attempted[len(attempted)-1]),
-				eventlog.Int("attempt", attempt),
-				eventlog.Str("outcome", outcome),
-				eventlog.Duration("ms", time.Since(revalidationStarted)),
-				eventlog.Str("operation_id", op.ID),
-				eventlog.Str("observation_id", obs.ID),
-			}
-			if reason, ok := revalidateErr.Details["reason"].(string); ok && reason != "" {
-				fields = append(fields, eventlog.Str("reason", reason))
-			} else if retryReason != "" {
-				fields = append(fields, eventlog.Str("reason", retryReason))
-			}
-			e.log.EventCtx(work.Ctx, eventlog.Warn, "act.auto_recovery", fields...)
 		}
 		e.finishWorkHud(work, hudID, protocol.PreviewHudStageFailed)
 		e.logActPoint(op.ID, point, false, attempt)
 		return e.finishActRevalidation(work, op, session, obs, fresh, &operation, tap, point, scroll,
-			revalidateErr, originalRef, attempted), nil
+			revalidateErr, originalRef), nil
 	}
 	if !e.commitActDispatch(work, op, obs, autoRecovery) {
 		e.finishWorkHud(work, hudID, protocol.PreviewHudStageFailed)
@@ -732,9 +816,9 @@ func staticActContentCheck(obs *observationState, operation *protocol.Operation)
 		if operation.From == nil || operation.To == nil {
 			return nil, nil, protocol.Invalid("swipe 缺少起终点")
 		}
-		if operation.Target != nil || operation.Container != nil || operation.Key != "" ||
+		if operation.Target != nil || operation.Key != "" ||
 			operation.Text != "" || operation.Direction != "" || operation.Amount != "" {
-			return nil, nil, protocol.Invalid("swipe 不接受 target/container/key/text/direction/amount")
+			return nil, nil, protocol.Invalid("swipe 不接受 target/key/text/direction/amount")
 		}
 		if !inScreen(operation.From.X, operation.From.Y, screen) ||
 			!inScreen(operation.To.X, operation.To.Y, screen) {
@@ -1187,7 +1271,7 @@ func freshTextTargetSafe(raw *device.RawNode) bool {
 const targetChangedMessage = "目标元素已变化，本次未派发"
 
 func tapTargetChangedReason(reason string) *protocol.APIError {
-	return targetChangedError(reason, targetChangedMessage)
+	return targetChangedByReason(reason)
 }
 
 // sameNonCapabilityStructure reports whether two nodes have the same
@@ -1349,9 +1433,7 @@ func probeTapTargetChangedError(ctx context.Context, obs *observationState,
 			return tapTargetChangedReason(targetChangedReasonCapabilityChanged)
 		}
 	}
-	apiErr := probeTargetChangedError(state, match, targetChangedMessage)
-	attachChangedRef(ctx, apiErr, obs, fresh, want, options)
-	return apiErr
+	return probeTargetChangedError(state, match)
 }
 
 // revalidateBubbleTapFrame re-proves both identities of a C->A target lift on
@@ -1468,10 +1550,10 @@ func (e *Engine) revalidateBubbleTapFrame(ctx context.Context,
 		return nil, tapTargetChangedReason(targetChangedReasonCapabilityChanged)
 	}
 	if !topology.isAncestor(ancestorIndex, childIndex) {
-		return nil, bubbleRelationChangedError(plan.bubbleAncestorRef)
+		return nil, bubbleRelationChangedError()
 	}
 	if nearestInteractiveAncestor(view, childPublic) != ancestorPublic {
-		return nil, bubbleRelationChangedError(plan.bubbleAncestorRef)
+		return nil, bubbleRelationChangedError()
 	}
 	if apiErr := framePublicTargetError(ancestorPublic,
 		protocol.Action(plan.action), true, opts); apiErr != nil {
@@ -2191,7 +2273,7 @@ func (e *Engine) provePointTarget(ctx context.Context, revoked func() bool,
 }
 
 func targetChangedAtPoint() *protocol.APIError {
-	return targetChangedError(targetChangedReasonPointChanged, "目标点已变化，本次未派发")
+	return targetChangedByReason(targetChangedReasonPointChanged)
 }
 
 // logActPoint records one coordinate-target decision. Only the operation, the

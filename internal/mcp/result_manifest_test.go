@@ -41,17 +41,11 @@ func rmfNoSafeTrajectoryDetails() map[string]any {
 		"candidates": []map[string]any{
 			{
 				"ref":        "n66",
-				"role":       "scroll",
-				"actions":    []string{"swipe"},
-				"bounds":     []int{0, 363, 1080, 2265},
 				"relation":   "child",
 				"executable": true,
 			},
 			{
 				"ref":        "n57",
-				"role":       "scroll",
-				"actions":    []string{"swipe"},
-				"bounds":     []int{0, 363, 1080, 2265},
 				"relation":   "child",
 				"executable": false,
 			},
@@ -509,17 +503,9 @@ func TestCancellationDetailsParity(t *testing.T) {
 						t.Fatalf("canonical details lost candidates: %#v", details)
 					}
 					first, ok := candidates[0].(map[string]any)
-					if !ok || first["ref"] != "n66" || first["role"] != "scroll" ||
+					if !ok || len(first) != 3 || first["ref"] != "n66" ||
 						first["relation"] != "child" || first["executable"] != true {
 						t.Fatalf("canonical details lost first candidate: %#v", candidates[0])
-					}
-					bounds, ok := first["bounds"].([]any)
-					if !ok || len(bounds) != 4 || bounds[0] != float64(0) || bounds[3] != float64(2265) {
-						t.Fatalf("canonical details lost candidate bounds: %#v", first["bounds"])
-					}
-					actions, ok := first["actions"].([]any)
-					if !ok || len(actions) != 1 || actions[0] != "swipe" {
-						t.Fatalf("canonical details lost candidate actions: %#v", first["actions"])
 					}
 					blocking, ok := details["blocking_refs"].([]any)
 					if !ok || len(blocking) != 2 || blocking[0] != "n57" || blocking[1] != "n58" {
@@ -1566,7 +1552,7 @@ func rmfResultFixtures() []rmfFixture {
 			},
 		},
 	}
-	// A rejected revalidation publishes the unified phase=revalidate details
+	// A rejected revalidation publishes the slim target_changed details
 	// and never the recovered marker: the action was not dispatched.
 	revalidateRejection := rmfFixture{
 		name: "act_revalidate_target_changed",
@@ -1578,20 +1564,13 @@ func rmfResultFixtures() []rmfFixture {
 				Code:    protocol.CodeTargetChanged,
 				Message: "目标已变化",
 				Details: map[string]any{
-					"phase":              "revalidate",
-					"kind":               "tap",
-					"reason":             "lineage_changed",
-					"original_ref":       "n7",
-					"changed_ref":        "n820",
-					"recovery_attempted": []string{"transient_retry", "container_rebind"},
+					"reason": "lineage_changed",
 					"candidates": []map[string]any{
 						{
-							"ref":        "n66",
-							"role":       "button",
-							"actions":    []string{"tap"},
-							"bounds":     []int{0, 363, 1080, 2265},
-							"relation":   "sibling",
-							"executable": true,
+							"ref":            "n66",
+							"relation":       "competing",
+							"executable":     true,
+							"tap_confidence": "declared",
 						},
 					},
 					"blocking_refs": []string{"n57"},

@@ -94,7 +94,7 @@ func TestScrollTrajectoryNestedScopes(t *testing.T) {
 		obs := intentObservation(t, c)
 		op := trajectoryOp(t, obs, 1, "page")
 		if point {
-			op.Container = &protocol.Target{X: 540, Y: 1500}
+			op.Target = &protocol.Target{X: 540, Y: 1500}
 		}
 		p, e := resolveScrollPlan(obs, op)
 		if p == nil || e != nil || p.start.Y-p.end.Y != 1152 || p.relaxLevel != relaxLevelL2 || len(p.warnings) > 0 {

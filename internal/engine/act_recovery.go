@@ -16,12 +16,8 @@ func cloneAutoRecovery(recovery *protocol.AutoRecoveryView) *protocol.AutoRecove
 }
 
 func actOriginalRef(operation *protocol.Operation) string {
-	target := operation.Target
-	if operation.Type == "scroll" {
-		target = operation.Container
-	}
-	if target != nil && target.UseRef {
-		return target.Ref
+	if operation.Target != nil && operation.Target.UseRef {
+		return operation.Target.Ref
 	}
 	return ""
 }
@@ -61,20 +57,27 @@ func (e *Engine) commitActDispatch(work *workState, op *operationState, obs *obs
 	return true
 }
 
-// appendRecoveryAttempt records one zero-dispatch recovery strategy in the
-// order it was actually tried. The list is deduplicated by strategy because the
-// published detail names the kinds of recovery that happened, not how many
-// frames each one consumed.
-func appendRecoveryAttempt(attempted []string, strategy string) []string {
-	if strategy == "" {
-		return attempted
-	}
-	for _, existing := range attempted {
-		if existing == strategy {
-			return attempted
+type recoveryAttemptLog struct {
+	strategy string
+	attempt  int
+	outcome  string
+	reason   string
+}
+
+func apiErrReason(apiErr *protocol.APIError, fallback string) string {
+	if apiErr != nil {
+		if reason, ok := apiErr.Details["reason"].(string); ok && reason != "" {
+			return reason
 		}
 	}
-	return append(attempted, strategy)
+	return fallback
+}
+
+func recoveryFailureOutcome(apiErr *protocol.APIError) string {
+	if apiErr != nil && apiErr.Code == protocol.CodeTargetChanged {
+		return "rejected"
+	}
+	return "failed"
 }
 
 func canRebindActTarget(kind, ref, reason string, tap *tapPlan) bool {
@@ -149,20 +152,11 @@ func (e *Engine) rebindActTarget(work *workState, op *operationState, obs *obser
 
 func (e *Engine) finishActRevalidation(work *workState, op *operationState, session *sessionState,
 	obs *observationState, fresh *device.Capture, operation *protocol.Operation, tap *tapPlan,
-	point *pointCheck, scroll *scrollPlan, apiErr *protocol.APIError, originalRef string, attempted []string) *protocol.Result {
+	point *pointCheck, scroll *scrollPlan, apiErr *protocol.APIError, originalRef string) *protocol.Result {
 	if !e.actRevalidationAuthorized(work, op, obs) {
 		apiErr = stoppedActRevalidation()
 	}
 	unified := apiErr.Code == protocol.CodeTargetChanged && hasActRevalidationDetails(operation.Type)
-	if unified {
-		apiErr.WithDetail("phase", "revalidate").WithDetail("kind", operation.Type)
-		if originalRef != "" {
-			apiErr.WithDetail("original_ref", originalRef)
-		}
-		if len(attempted) > 0 {
-			apiErr.WithDetail("recovery_attempted", attempted)
-		}
-	}
 	apiErr.Outcome = OutcomeNotExecuted
 	var public *protocol.Observation
 	var published *observationState

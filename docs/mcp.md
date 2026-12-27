@@ -9,7 +9,7 @@
 flowchart LR
     Host["MCP 宿主<br/>(RikkaHub / Cursor / Antigravity / Claude)"] -->|POST /mcp + Bearer + 可选 Result-Mode| Adapter["cmd/device-mcp (127.0.0.1:18882)"]
     Adapter -->|strict decode + P 预分配| Client["internal/client"]
-    Client -->|POST /api/tool + Contract 76| Service["device-service (127.0.0.1:18880)"]
+    Client -->|POST /api/tool + Contract 77| Service["device-service (127.0.0.1:18880)"]
     Adapter -.->|文本投影| Text["result v4 + tree v8 / inspect v5 / shell v2 + ImageContent"]
     Adapter -.->|结构化投影| Struct["structuredContent (无损 Result JSON) + ImageContent"]
 ```
@@ -44,8 +44,8 @@ flowchart LR
 带显式 `O`/`P` 的只读工具（`status`/`inspect`/`diagnose`/`snap`/`watch`/`app list`）在该引用仍定位到本 Agent 当前未过期活动会话时续租至 20 分钟：`snap`/`watch`/`app list` 在通过工作位准入后续租，`inspect` 仅在树读取成功后重验归属再续租，`status`/`diagnose` 在按引用定位到该会话后续租；准入被拒、`inspect` 读取失败或引用未定位到当前活动会话时不续租。取得工作位后的截图失败不回退续租。`status({})`/`diagnose({})`、`app find` 与 `notify` 不续租。`keepalive` 省略或显式覆盖常规租期不影响 `O` 的 15 分钟输入窗口。
 
 - **`act`** 的封闭根对象必填 `reference` 和 `kind`，动作参数与可选的 `image`、`watch`、`wait_for` 同级。按 [八种动作](interface.md#kind-八分支规范) 选择必填和可选参数。Schema 用一份属性表描述各动作，`direction` 和 `amount` 枚举各取并集，`amount` 无全局默认值。服务端在认领前拒绝缺参、跨动作字段和不适用的枚举，即使调用方通过 Schema 校验也可能收到 `invalid_request`。
-  - `target` 和 `container` 为单层封闭对象，至少有一个成员，只声明 `ref`（1–64 字符）、`x` 和 `y`（非负整数）。服务端要求引用和完整坐标二选一。根 `not` 排除带完整坐标的 `target` 与 `bubble` 或 `assume_action` 并存。双击与缩放只接受坐标，服务端拒绝引用。`swipe` 的 `from` 和 `to` 在 Schema 中均要求完整坐标。
-  - `scroll`：`container`（`ref` 或坐标 `{x,y}`）+ `direction`（`up`/`down`/`left`/`right`）+ 可选 `amount`（闭合四档 `step`/`half`/`page`/`full`，在完整裁剪视口内按二维 ACTION_DOWN 起点规划，可用跨度 15%/30%/60%/85%，注入时长固定 500/450/400/300ms，最小行程 32/48/48/48px，省略为 `page`；不接受 `duration_ms`）；
+  - `target` 为单层封闭对象，至少有一个成员，只声明 `ref`（1–64 字符）、`x` 和 `y`（非负整数）。服务端要求引用和完整坐标二选一。对于 `scroll`，`target` 指向要滚动的容器或其内部元素/坐标（而非待滚动查找的终点元素）。根 `not` 排除带完整坐标的 `target` 与 `bubble` 或 `assume_action` 并存。双击与缩放只接受坐标，服务端拒绝引用。`swipe` 的 `from` 和 `to` 在 Schema 中均要求完整坐标。
+  - `scroll`：`target`（`ref` 或坐标 `{x,y}`）+ `direction`（`up`/`down`/`left`/`right`）+ 可选 `amount`（闭合四档 `step`/`half`/`page`/`full`，在完整裁剪视口内按二维 ACTION_DOWN 起点规划，可用跨度 15%/30%/60%/85%，注入时长固定 500/450/400/300ms，最小行程 32/48/48/48px，省略为 `page`；不接受 `duration_ms`）；
   - `swipe`：`from`/`to` + 可选 `duration_ms`（50–2000，默认 300）；
   - `tap`/`long_press`：ref 目标支持 `bubble`（默认 `true`）与 `assume_action`（默认 `false`）。仅在有独立证据时假定目标自身支持缺失动作，直接规划并保留安全检查。坐标禁止携带这两个字段；
   - `text`：支持 presence-aware `auto_submit`（默认 `false`）与 `submit_ref`（仅在 `auto_submit=true` 时允许，Schema 通过 `if`/`then` 与 `enum: [true]` 声明该条件，服务端在认领前严格拒绝省略或 `auto_submit=false` 时携带 `submit_ref`；`auto_submit=true` 时省略按 `"enter_key"` 或指定 `^n[1-9][0-9]*$` ≤64 字符；已废除 `press_enter`）；

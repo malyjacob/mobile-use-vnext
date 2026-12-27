@@ -901,38 +901,19 @@ func TestAppDecodesClaimAmbiguity(t *testing.T) {
 	}
 }
 
-func requireClientCandidate(t *testing.T, raw any, wantRef, wantRole string,
-	wantActions []string, wantBounds []int, wantRelation string, wantExecutable bool, confidence any) {
+func requireClientCandidate(t *testing.T, raw any, wantRef, wantRelation string,
+	wantExecutable bool, confidence any) {
 	t.Helper()
 	candidate, ok := raw.(map[string]any)
-	size := 6
+	size := 3
 	if confidence != nil {
 		size++
 	}
 	if !ok || len(candidate) != size || candidate["tap_confidence"] != confidence {
-		t.Fatalf("candidate = %#v, want six fixed fields and confidence %v", raw, confidence)
+		t.Fatalf("candidate = %#v, want three fixed fields and confidence %v", raw, confidence)
 	}
-	if candidate["ref"] != wantRef || candidate["role"] != wantRole ||
-		candidate["relation"] != wantRelation {
+	if candidate["ref"] != wantRef || candidate["relation"] != wantRelation {
 		t.Fatalf("candidate identity = %#v", candidate)
-	}
-	actions, ok := candidate["actions"].([]any)
-	if !ok || actions == nil || len(actions) != len(wantActions) {
-		t.Fatalf("candidate actions = %#v, want %v", candidate["actions"], wantActions)
-	}
-	for index, want := range wantActions {
-		if actions[index] != want {
-			t.Fatalf("candidate actions = %#v, want %v", actions, wantActions)
-		}
-	}
-	bounds, ok := candidate["bounds"].([]any)
-	if !ok || bounds == nil || len(bounds) != len(wantBounds) {
-		t.Fatalf("candidate bounds = %#v, want %v", candidate["bounds"], wantBounds)
-	}
-	for index, want := range wantBounds {
-		if bounds[index] != float64(want) {
-			t.Fatalf("candidate bounds = %#v, want %v", bounds, wantBounds)
-		}
 	}
 	executable, ok := candidate["executable"].(bool)
 	if !ok || executable != wantExecutable {
@@ -941,9 +922,8 @@ func requireClientCandidate(t *testing.T, raw any, wantRef, wantRole string,
 }
 
 // TestActCandidatesErrorDetailsOverHTTP exercises the actual client transport
-// and strict response decoder for the unified static rejection contract. All
-// candidate fields, empty action arrays and optional blocking refs survive the
-// round trip, with integer bounds numerically exact after float64 decoding.
+// and strict response decoder for the slimmed candidate contract. All
+// candidate fields and optional blocking refs survive the round trip.
 func TestActCandidatesErrorDetailsOverHTTP(t *testing.T) {
 	cases := []struct {
 		name         string
@@ -965,17 +945,11 @@ func TestActCandidatesErrorDetailsOverHTTP(t *testing.T) {
 				{
 					"tap_confidence": "declared",
 					"ref":            "n5232",
-					"role":           "button",
-					"actions":        []string{"tap"},
-					"bounds":         []int{915, 1675, 1028, 1787},
 					"relation":       "overlapping",
 					"executable":     true,
 				},
 				{
 					"ref":        "n5231",
-					"role":       "group",
-					"actions":    []string{},
-					"bounds":     []int{0, 1600, 1080, 1900},
 					"relation":   "child",
 					"executable": false,
 				},
@@ -997,9 +971,6 @@ func TestActCandidatesErrorDetailsOverHTTP(t *testing.T) {
 			scopeRef: "n56",
 			candidates: []map[string]any{{
 				"ref":        "n66",
-				"role":       "scroll",
-				"actions":    []string{"swipe"},
-				"bounds":     []int{0, 363, 1080, 2265},
 				"relation":   "child",
 				"executable": true,
 			}},
@@ -1007,7 +978,7 @@ func TestActCandidatesErrorDetailsOverHTTP(t *testing.T) {
 				Reference: "O1",
 				Operation: protocol.Operation{
 					Type:      "scroll",
-					Container: &protocol.Target{UseRef: true, Ref: "n56"},
+					Target:    &protocol.Target{UseRef: true, Ref: "n56"},
 					Direction: protocol.ScrollDirectionDown,
 					Amount:    protocol.ScrollAmountPage,
 				},
@@ -1066,8 +1037,7 @@ func TestActCandidatesErrorDetailsOverHTTP(t *testing.T) {
 			}
 			for index, candidate := range candidates {
 				want := tc.candidates[index]
-				requireClientCandidate(t, candidate, want["ref"].(string), want["role"].(string),
-					want["actions"].([]string), want["bounds"].([]int),
+				requireClientCandidate(t, candidate, want["ref"].(string),
 					want["relation"].(string), want["executable"].(bool), want["tap_confidence"])
 			}
 			blockingRefs, present := gotDetails["blocking_refs"]
@@ -1467,7 +1437,7 @@ func TestActDecodesEffectAndQuality(t *testing.T) {
 				Reference: "O1",
 				Operation: protocol.Operation{
 					Type:      "scroll",
-					Container: &protocol.Target{UseRef: true, Ref: "n372"},
+					Target:    &protocol.Target{UseRef: true, Ref: "n372"},
 					Direction: protocol.ScrollDirectionDown,
 					Amount:    protocol.ScrollAmountPage,
 				},
@@ -2945,20 +2915,12 @@ func TestAutoRecoveryOverHTTP(t *testing.T) {
 			},
 			Error: &protocol.Error{
 				Code:    protocol.CodeTargetChanged,
-				Message: "目标已变化",
+				Message: "目标所在结构已变化，本次未派发；请先读新 O 或按 recovery 重新定位",
 				Details: map[string]any{
-					"phase":              "revalidate",
-					"kind":               "text",
-					"reason":             "lineage_changed",
-					"original_ref":       "n12",
-					"changed_ref":        "n820",
-					"recovery_attempted": []string{"transient_retry", "text_rebind"},
+					"reason": "lineage_changed",
 					"candidates": []map[string]any{{
 						"ref":        "n31",
-						"role":       "input",
-						"actions":    []string{"text"},
-						"bounds":     []int{0, 300, 1080, 420},
-						"relation":   "sibling",
+						"relation":   "competing",
 						"executable": true,
 					}},
 					"blocking_refs": []string{"n57"},
@@ -2989,18 +2951,13 @@ func TestAutoRecoveryOverHTTP(t *testing.T) {
 			t.Fatalf("rejected revalidation invented auto_recovery: %+v", response.Result.AutoRecovery)
 		}
 		details := clientErr.Result.Error.Details
-		for key, want := range map[string]any{
-			"phase": "revalidate", "kind": "text", "reason": "lineage_changed",
-			"original_ref": "n12", "changed_ref": "n820",
-		} {
-			if details[key] != want {
-				t.Fatalf("details[%q] = %#v, want %#v", key, details[key], want)
-			}
+		if details["reason"] != "lineage_changed" {
+			t.Fatalf("details[\"reason\"] = %#v, want \"lineage_changed\"", details["reason"])
 		}
-		attempted, ok := details["recovery_attempted"].([]any)
-		if !ok || len(attempted) != 2 || attempted[0] != "transient_retry" ||
-			attempted[1] != "text_rebind" {
-			t.Fatalf("recovery_attempted = %#v", details["recovery_attempted"])
+		for _, removed := range []string{"phase", "kind", "original_ref", "changed_ref", "recovery_attempted"} {
+			if _, exists := details[removed]; exists {
+				t.Fatalf("removed target_changed detail %q present: %#v", removed, details)
+			}
 		}
 		blocking, ok := details["blocking_refs"].([]any)
 		if !ok || len(blocking) != 1 || blocking[0] != "n57" {
@@ -3010,26 +2967,19 @@ func TestAutoRecoveryOverHTTP(t *testing.T) {
 		if !ok || len(candidates) != 1 {
 			t.Fatalf("candidates = %#v", details["candidates"])
 		}
-		first, ok := candidates[0].(map[string]any)
-		if !ok || first["ref"] != "n31" || first["executable"] != true {
-			t.Fatalf("candidate = %#v", candidates[0])
-		}
+		requireClientCandidate(t, candidates[0], "n31", "competing", true, nil)
 	})
 
-	t.Run("rejected revalidation decodes scroll rebind attempted", func(t *testing.T) {
+	t.Run("rejected revalidation decodes slimmed scroll target_changed", func(t *testing.T) {
 		source := &protocol.Result{
 			OperationID:    "Pscrollbad",
 			OperationState: "finished",
 			Outcome:        "not_executed",
 			Error: &protocol.Error{
 				Code:    protocol.CodeTargetChanged,
-				Message: "目标已变化",
+				Message: "滚动容器区域已变化，本次未派发；请先读新 O 或按 recovery 重新定位",
 				Details: map[string]any{
-					"phase":              "revalidate",
-					"kind":               "scroll",
-					"reason":             "scroll_scope_changed",
-					"original_ref":       "n40",
-					"recovery_attempted": []string{"transient_retry", "scroll_rebind"},
+					"reason": "scroll_scope_changed",
 				},
 			},
 		}
@@ -3055,11 +3005,11 @@ func TestAutoRecoveryOverHTTP(t *testing.T) {
 		if response.Result.AutoRecovery != nil {
 			t.Fatalf("rejected revalidation invented auto_recovery: %+v", response.Result.AutoRecovery)
 		}
-		attempted, ok := clientErr.Result.Error.Details["recovery_attempted"].([]any)
-		if !ok || len(attempted) != 2 || attempted[0] != "transient_retry" ||
-			attempted[1] != "scroll_rebind" {
-			t.Fatalf("recovery_attempted = %#v",
-				clientErr.Result.Error.Details["recovery_attempted"])
+		if got := clientErr.Result.Error.Details["reason"]; got != "scroll_scope_changed" {
+			t.Fatalf("reason = %#v, want scroll_scope_changed", got)
+		}
+		if len(clientErr.Result.Error.Details) != 1 {
+			t.Fatalf("details = %#v, want only reason", clientErr.Result.Error.Details)
 		}
 	})
 
