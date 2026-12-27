@@ -1,5 +1,7 @@
 # 项目实施状态
 
+2026-12-28，`0.105.0`（契约 76，versionCode 111，实现 `0a5e260`）为 `app.open`（执行成功路径）与全部 4 档无 `wait_for` `act` 增加纯服务端近空树条件续采（`maxSettleBudget=5s`、`compact` 树 `textRunes < 20 && interactive < 4`、前景/退化守卫、单次近空期与到期静态收口、带图刷新 `ImageMaxSpan` 护栏、`eventlog` 白名单键 `sparse_samples`/`sparse_resolved`），对外契约与 14 工具目录指纹不变。全量测试（非引擎 20 包、Android 41 JVM + 115 Vitest、引擎 1,250 用例/16 组）与独立只读文档审计均通过；双清单核验、OnePlus PKR110 保数据覆盖安装、冷启动近空破空白名单日志实测、快路径与 `wait_for` 对照及 Windows 新 `mcp-probe.exe` 独立验证 `RESULT PASS`。外部 Agent 宿主重连由用户处理。见[提案归档](proposals/implemented/settle-sparse-continuation.md)与[验证记录](verification/settle-sparse-continuation.md)。
+
 2026-12-28，`0.104.0`（契约 76，versionCode 110，`b95856a`）无参诊断分列历史收尾，正常窗口滚动不报截断。合入 ref 重试提示、compact 纯上下文折叠、MCP 显式 end 有界等待及文本历史回归。OnePlus 覆盖安装、九次调度、TouchOnly 同 O 重试、收尾与 Windows 新探针独立验证通过。见[验证记录](verification/diagnose-session-history.md)。
 
 2026-12-28，`0.103.0`（契约 75，versionCode 109，`caf3a5d`）ref 点击与长按支持单次动作假定。OnePlus 保数据覆盖、独立 HTTP MCP 探针和 TouchOnly 两动作同 O 重试、警告回放、禁用拒绝通过。见[验证记录](verification/assume-action.md)。

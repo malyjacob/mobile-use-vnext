@@ -1,10 +1,11 @@
 # 提案：为 app.open 与全量 act 后置收敛增加近空树条件续采
 
-状态：提案，未实现。
+状态：已实现（实现提交 `0a5e260b419155c819393bdd9e13a4f3cfbcbc0c`，2026-12-28）。
+实现与验证记录：[近空树条件续采及 0.105.0 交付](../../verification/settle-sparse-continuation.md)。
 基线提交：`091f5e66b784dc0252b4524f36bf4d90accc2897`（分支 `master`，`2026-12-28`）。
 适用范围：`app(kind="open")` 的后置观察，以及全部不带 `wait_for` 的 `act` 后置观察（覆盖 `Act`、`ActGesture`、`ActTextWrite`、`ActKeyEdit` 四档，含 `text` 部分结果回退与 `focus_unconfirmed` 交付路径）；不改变 `start`/`StartVirtual`、`app.claim`/`app.handoff`/`app.close`/`app.kill`、`observe`、独立 `wait_for`、`act(wait_for=...)`、`shell` 与重验零派发交付。
 影响范围：`release/versions.json` 及生成版本产物、`internal/engine/{settle.go,settle_sparse.go,capture.go,act.go,app.go,text_partial.go,engine_test.go,settle_test.go,settle_tiers_test.go,settle_start_virtual_test.go,settle_sparse_test.go,observation_continuity_integration_test.go}`、`internal/eventlog/{log.go,log_test.go}`、`docs/{architecture.md,interface.md,release.md,benchmark.md,control-protocol.md,runbook.md}` 与发布产物。
-契约（`/api/*` 字段与 `contract_version`）：**不改变** `/api/*` 请求/响应字段、错误码、枚举、严格 JSON 接入规则、控制同步协议与 MCP 14 工具目录指纹；共同 `contract_version` 保持 `76`，发版时仅按 [单一版本源](../../release/versions.json) 递增 `release_version`（`0.104.0 → 0.105.0`）、`android_version_code`（`110 → 111`）并更新 `source_commit`。
+契约（`/api/*` 字段与 `contract_version`）：**不改变** `/api/*` 请求/响应字段、错误码、枚举、严格 JSON 接入规则、控制同步协议与 MCP 14 工具目录指纹；共同 `contract_version` 保持 `76`，发版时仅按 [单一版本源](../../../release/versions.json) 递增 `release_version`（`0.104.0 → 0.105.0`）、`android_version_code`（`110 → 111`）并更新 `source_commit`。
 
 本文引用的函数名、行号、常量与默认值均以该基线提交为准；实现落地前若代码已前进，须按当时的 `HEAD` 重新核对（重点：`internal/engine/{settle.go,capture.go,act.go,openapp.go,app.go,text_partial.go}`、`internal/eventlog/log.go`、`docs/{architecture.md,interface.md,release.md}`、`release/versions.json`）。
 
@@ -27,29 +28,29 @@
 可观测代价：
 1. **额外往返与模型成本**：每次漏出近空树至少增加 1 轮 LLM 推理（重送整段对话与 14 工具目录上下文）+ 1 次 `observe(wait_ms=500)` 设备往返，实际墙钟增加约 `1.5–4 s`。
 2. **既有预算大量闲置**：`OpenApp` 拥有 `3000 ms` 预算、`Act` 拥有 `2200 ms` 预算，但静态近空壳在 `~450–550 ms` 即以 `quality={stable, 2, stable}` 退出，超过 `75%` 的预算根本未被使用。
-3. **带图调用附带白屏**：`act(image=true)` 在 `settleCapture` 结束后读图（[capture.go](../../internal/engine/capture.go#L259-L277)），提前判稳会连带把加载白屏拍成截图传给模型。
+3. **带图调用附带白屏**：`act(image=true)` 在 `settleCapture` 结束后读图（[capture.go](../../../internal/engine/capture.go#L259-L277)），提前判稳会连带把加载白屏拍成截图传给模型。
 
 ### 1.2 证据链
 
 按独立通路分别核实基线源码：
 
 1. **静态近空帧过早判稳通路（`settle.go`）**：
-   - [acceptSettleFrame](../../internal/engine/settle.go#L493-L521) 第 504 行仅比较 `next.digest == previous.digest && run.samples >= policy.MinSamples`（所有默认档 `MinSamples == 2`），不检查帧内容是否为空根或近空壳。
-   - [DefaultSettlePolicies](../../internal/engine/settle.go#L66-L102) 当前配置：`Act`（`InitialDelay=200ms, MinDwell=260ms, MaxSamples=4, MaxBudget=2200ms`）、`ActGesture`（`500ms / 175ms / 4 / 2500ms`）、`ActTextWrite`（`80ms / 200ms / 3 / 1400ms`）、`ActKeyEdit`（`80ms / 200ms / 3 / 1400ms`）、`OpenApp`（`150ms / 300ms / 5 / 3000ms`）；全局上限 [maxSettleBudget](../../internal/engine/settle.go#L21) 为 `3s`。
+   - [acceptSettleFrame](../../../internal/engine/settle.go#L493-L521) 第 504 行仅比较 `next.digest == previous.digest && run.samples >= policy.MinSamples`（所有默认档 `MinSamples == 2`），不检查帧内容是否为空根或近空壳。
+   - [DefaultSettlePolicies](../../../internal/engine/settle.go#L66-L102) 当前配置：`Act`（`InitialDelay=200ms, MinDwell=260ms, MaxSamples=4, MaxBudget=2200ms`）、`ActGesture`（`500ms / 175ms / 4 / 2500ms`）、`ActTextWrite`（`80ms / 200ms / 3 / 1400ms`）、`ActKeyEdit`（`80ms / 200ms / 3 / 1400ms`）、`OpenApp`（`150ms / 300ms / 5 / 3000ms`）；全局上限 [maxSettleBudget](../../../internal/engine/settle.go#L21) 为 `3s`。
    - 经 `0.56.0` 与 `0.63.0` 底层提速（`IBinder.dump` 与按屏 `/hierarchy`）后，单次抓树已降至约 `50–80 ms`，正常 2 帧静态比对在 `Act` 上仅约 `200 + 260 + 55 ≈ 515 ms`、`OpenApp` 上仅约 `150 + 300 + 55 ≈ 505 ms` 即收口。
 2. **`app.open` 启动确认与锚点扣减通路（`launch.go` / `openapp.go` / `app.go`）**：
-   - [LaunchApp](../../internal/android/launch.go#L103-L104) 执行 `am start -W`，仅保证系统完成启动窗/首帧派发，不等待应用异步 inflate、WebView/跨端引擎初始化或网络回填。
-   - [finishOpenVirtual](../../internal/engine/openapp.go#L355)（L355、L402）与 [finishOpenPrimary](../../internal/engine/openapp.go#L749)（L749、L793）在回执确认后立即写入 `work.SettleAnchor = time.Now()`，随后的 [verifyLaunchedTaskV2](../../internal/engine/openapp.go#L487-L545) / [verifyLaunchedTask](../../internal/engine/openapp.go#L947-L983) / [verifyForeground](../../internal/engine/openapp.go#L915-L939) 耗时由 [settleInitialWait](../../internal/engine/settle.go#L384-L400) 从 `OpenApp.InitialDelay (150ms)` 中扣减，导致第 1 帧往往紧贴任务落屏立即采集。
-   - [appPostObservation](../../internal/engine/app.go#L364-L379) 第 372 行以 `phase="app.open"`、`previousObs=nil` 调入 `captureAndPublish`；注意该函数同时被已确认成功的 [finishAppExecuted](../../internal/engine/app.go#L398) 与归属失败/不确定路径 [finishAppUncertainWorkAfter](../../internal/engine/app.go#L440)（含 `launchStayedOnPrimary`、`launchMovedElsewhere`、`verifyForeground == false` 等）调用，后者目标屏可能根本未落入任务，不应再触发 `fg=none` 空屏续采。
+   - [LaunchApp](../../../internal/android/launch.go#L103-L104) 执行 `am start -W`，仅保证系统完成启动窗/首帧派发，不等待应用异步 inflate、WebView/跨端引擎初始化或网络回填。
+   - [finishOpenVirtual](../../../internal/engine/openapp.go#L355)（L355、L402）与 [finishOpenPrimary](../../../internal/engine/openapp.go#L749)（L749、L793）在回执确认后立即写入 `work.SettleAnchor = time.Now()`，随后的 [verifyLaunchedTaskV2](../../../internal/engine/openapp.go#L487-L545) / [verifyLaunchedTask](../../../internal/engine/openapp.go#L947-L983) / [verifyForeground](../../../internal/engine/openapp.go#L915-L939) 耗时由 [settleInitialWait](../../../internal/engine/settle.go#L384-L400) 从 `OpenApp.InitialDelay (150ms)` 中扣减，导致第 1 帧往往紧贴任务落屏立即采集。
+   - [appPostObservation](../../../internal/engine/app.go#L364-L379) 第 372 行以 `phase="app.open"`、`previousObs=nil` 调入 `captureAndPublish`；注意该函数同时被已确认成功的 [finishAppExecuted](../../../internal/engine/app.go#L398) 与归属失败/不确定路径 [finishAppUncertainWorkAfter](../../../internal/engine/app.go#L440)（含 `launchStayedOnPrimary`、`launchMovedElsewhere`、`verifyForeground == false` 等）调用，后者目标屏可能根本未落入任务，不应再触发 `fg=none` 空屏续采。
 3. **`act` 全部四档及部分/未确认聚焦回退通路（`act.go` / `text_partial.go` / `capture.go`）**：
-   - 普通 `act`（无 `wait_for`）在 [act.go](../../internal/engine/act.go#L532-L534) 写入 `work.SettleAnchor` 并在 [act.go](../../internal/engine/act.go#L562) 以 `phase="act"`、`previousObs=obs` 调用 `captureAndPublish`；[captureAndPublishWithSettle](../../internal/engine/capture.go#L259-L260) 调用 `settleCapture` 时当前未传入 `previousObs`。
-   - `text` 路径存在两处独立回退重采：[deliverTextPartialObservation](../../internal/engine/text_partial.go#L35-L38)（显式使用 `ActTextWrite`）与 [finishTextFocusUnconfirmed](../../internal/engine/text_partial.go#L324-L329)（聚焦点击可能已切页，显式使用 `Act`）。两者均刻意传入 `previousObs=nil` 以满足 [capture.go](../../internal/engine/capture.go#L494-L504) 对 `tree_change`/`visual_change` 省略的契约约束，因此若需为这两条路径提供动作前观察作近空守卫，必须与 `tree_change`/`visual_change` 的 `previousObs` 参数分离，不得直接复用 `previousObs`。
+   - 普通 `act`（无 `wait_for`）在 [act.go](../../../internal/engine/act.go#L532-L534) 写入 `work.SettleAnchor` 并在 [act.go](../../../internal/engine/act.go#L562) 以 `phase="act"`、`previousObs=obs` 调用 `captureAndPublish`；[captureAndPublishWithSettle](../../../internal/engine/capture.go#L259-L260) 调用 `settleCapture` 时当前未传入 `previousObs`。
+   - `text` 路径存在两处独立回退重采：[deliverTextPartialObservation](../../../internal/engine/text_partial.go#L35-L38)（显式使用 `ActTextWrite`）与 [finishTextFocusUnconfirmed](../../../internal/engine/text_partial.go#L324-L329)（聚焦点击可能已切页，显式使用 `Act`）。两者均刻意传入 `previousObs=nil` 以满足 [capture.go](../../../internal/engine/capture.go#L494-L504) 对 `tree_change`/`visual_change` 省略的契约约束，因此若需为这两条路径提供动作前观察作近空守卫，必须与 `tree_change`/`visual_change` 的 `previousObs` 参数分离，不得直接复用 `previousObs`。
 4. **动态过渡被 `MaxSamples` 提前截停通路（`settle.go`）**：
-   - [settleUntilStable](../../internal/engine/settle.go#L458-L468) 先检 `run.samples+1 > policy.MaxSamples` 再检 `MaxBudget`。单帧 `~55 ms` 时，`Act` 4 帧在 `~1.03 s`、`OpenApp` 5 帧在 `~1.40 s` 即以 `max_samples` 退出，均不足各自 `MaxBudget` 的一半。
+   - [settleUntilStable](../../../internal/engine/settle.go#L458-L468) 先检 `run.samples+1 > policy.MaxSamples` 再检 `MaxBudget`。单帧 `~55 ms` 时，`Act` 4 帧在 `~1.03 s`、`OpenApp` 5 帧在 `~1.40 s` 即以 `max_samples` 退出，均不足各自 `MaxBudget` 的一半。
 5. **与 `wait_for`、`ImageMaxSpan` 及历史稀疏树校准的边界（`act_wait.go` / `wait_for.go` / `capture.go`）**：
-   - `act(wait_for=...)` 经 [act.go](../../internal/engine/act.go#L559-L560) 走 [captureActWait](../../internal/engine/act_wait.go#L40-L83)，仅借用 `policy.InitialDelay`，完全绕开 `settleCapture`；独立 `wait_for` 走 [pollWaitConditions](../../internal/engine/wait_for.go#L220-L360)，使用独立 `WaitPolicy`（`MinDwell=600ms, StableFrames=3`，[engine.go](../../internal/engine/engine.go#L171-L179)）。
-   - 带图路径在 [captureSettledTree](../../internal/engine/capture.go#L1193-L1223) 读图后刷新一帧并可能继续调用 `settleUntilStable`，随后由 [staleImage](../../internal/engine/capture.go#L1538-L1547) 校验 `|tree.CapturedAt - image.CapturedAt| <= ImageMaxSpan (3s)`（[engine.go](../../internal/engine/engine.go#L259)）。若 `Act*` 的 `MaxBudget` 超过 `3s` 而带图刷新阶段不受 `ImageMaxSpan` 约束，慢刷新可能把有效截图推成 `503 image_stale`。
-   - 历史实机校准记录 [signal-precision-schema-slimming-and-diagnostics.md](implemented/signal-precision-schema-slimming-and-diagnostics.md#L33-L34) 已验证 `textRunes < 20 && interactive < 4` 可稳定覆盖真实空树/近空过渡帧（`1n/0r/0i`、`2n/0r/1i`、`2n/11r/0i`）且不误命中真实小弹窗（`12n/6i/26r`）；[tree-and-visual-change-separation.md](implemented/tree-and-visual-change-separation.md#L54-L56) 已确立不把页面分类或提示放进公开 `Observation` 的契约原则。
+   - `act(wait_for=...)` 经 [act.go](../../../internal/engine/act.go#L559-L560) 走 [captureActWait](../../../internal/engine/act_wait.go#L40-L83)，仅借用 `policy.InitialDelay`，完全绕开 `settleCapture`；独立 `wait_for` 走 [pollWaitConditions](../../../internal/engine/wait_for.go#L220-L360)，使用独立 `WaitPolicy`（`MinDwell=600ms, StableFrames=3`，[engine.go](../../../internal/engine/engine.go#L171-L179)）。
+   - 带图路径在 [captureSettledTree](../../../internal/engine/capture.go#L1193-L1223) 读图后刷新一帧并可能继续调用 `settleUntilStable`，随后由 [staleImage](../../../internal/engine/capture.go#L1538-L1547) 校验 `|tree.CapturedAt - image.CapturedAt| <= ImageMaxSpan (3s)`（[engine.go](../../../internal/engine/engine.go#L259)）。若 `Act*` 的 `MaxBudget` 超过 `3s` 而带图刷新阶段不受 `ImageMaxSpan` 约束，慢刷新可能把有效截图推成 `503 image_stale`。
+   - 历史实机校准记录 [signal-precision-schema-slimming-and-diagnostics.md](signal-precision-schema-slimming-and-diagnostics.md#L33-L34) 已验证 `textRunes < 20 && interactive < 4` 可稳定覆盖真实空树/近空过渡帧（`1n/0r/0i`、`2n/0r/1i`、`2n/11r/0i`）且不误命中真实小弹窗（`12n/6i/26r`）；[tree-and-visual-change-separation.md](tree-and-visual-change-separation.md#L54-L56) 已确立不把页面分类或提示放进公开 `Observation` 的契约原则。
 
 ### 1.3 为什么直觉会出错
 
@@ -125,8 +126,8 @@
 
 1. **必须启用且近空**：`!guard.enabled || !frame.sparse` → 直接返回 `false`。
 2. **`open_app` / `app.open` 已确认执行路径（`guard.requireTransition == false`）**：
-   - 仅 [finishAppExecuted](../../internal/engine/app.go#L383-L408) 传入 `allowOpenSparse=true`（虚拟屏 [finishOpenVirtual](../../internal/engine/openapp.go#L356-L432) 与主屏 [finishOpenPrimary](../../internal/engine/openapp.go#L750-L813) 均已确认任务落地或置前成功），此时即使首帧瞬态出现 `foreground.state == "none"` 或 `"unknown"` 亦允许空根续采；
-   - [finishAppUncertainWorkAfter](../../internal/engine/app.go#L422-L452)（`launchStayedOnPrimary`、`launchMovedElsewhere`、`verifyForeground == false`、`LaunchUnknown` 等）固定传入 `allowOpenSparse=false`，不在未确认落屏的空虚拟屏上额外空烧 `2.8 s`。
+   - 仅 [finishAppExecuted](../../../internal/engine/app.go#L383-L408) 传入 `allowOpenSparse=true`（虚拟屏 [finishOpenVirtual](../../../internal/engine/openapp.go#L356-L432) 与主屏 [finishOpenPrimary](../../../internal/engine/openapp.go#L750-L813) 均已确认任务落地或置前成功），此时即使首帧瞬态出现 `foreground.state == "none"` 或 `"unknown"` 亦允许空根续采；
+   - [finishAppUncertainWorkAfter](../../../internal/engine/app.go#L422-L452)（`launchStayedOnPrimary`、`launchMovedElsewhere`、`verifyForeground == false`、`LaunchUnknown` 等）固定传入 `allowOpenSparse=false`，不在未确认落屏的空虚拟屏上额外空烧 `2.8 s`。
 3. **`act` 全部四档路径（`guard.requireTransition == true`，含 `text_partial` 回退与 `focus_unconfirmed` 交付）**：
    - 若 `frame.capture.Foreground.State == device.ForegroundNone` → 返回 `false`（虚拟屏上操作关闭最后一个窗口退回合法空屏时不得空等）。
    - 必须满足以下**三项退化/切页条件之一**才返回 `true`：
@@ -152,15 +153,15 @@
      - 若此时已满足 `run.lastPairEqual && run.samples >= policy.MinSamples && run.lastPairSpan >= policy.MinDwell`（说明末两帧本已跨越静默窗口且完全静止）：先置 `run.normalSamples = max(1, policy.MinSamples - 1)`（确保后续若带图刷新且相等可直接通过 `normalSamples >= MinSamples`、若刷新帧变化则不遗留迟发进入前的旧 `normalSamples` 导致立刻 `max_samples`），再置 `run.stable = true, run.stopReason = QualityStopStable` **立即退出**，不空耗为破空预留的后半段 `MaxBudget`；
      - 否则（如慢设备上仅采了 1 帧，或末两帧仍在变化，或末对间隔 `< MinDwell`）：置 `run.normalSamples = 1`，无缝转入常规收敛段继续在剩余 `MaxBudget` 内判定。
    - **迟发近空进入**：若常规段中前帧未收敛（`acceptSettleFrame` 返回 `false`），而新帧满足 `!run.sparseExhausted && sparseEligible(guard, next)` 且 `run.sparseSamples < policy.SparseMaxSamples && run.samples < maxTotalSamples && time.Since(run.started) < policy.SparseMaxWait`，允许切入 `run.inSparse = true`（覆盖第 1 帧仍是旧页、第 2 帧才切进空白壳的延迟转场）；否则若条件不满足，不再进入近空期。
-4. **`quality` 映射完全复用既有 `qualityOf`**（[settle.go](../../internal/engine/settle.go#L530-L559)）：
+4. **`quality` 映射完全复用既有 `qualityOf`**（[settle.go](../../../internal/engine/settle.go#L530-L559)）：
    - `samples` 永远为真实 `run.samples`；
    - `stable=true` → `{stable, run.samples, stable}`；
    - 未收敛且 `run.samples >= 2` → `{unstable, run.samples, stopReason}`（`budget` / `max_samples` / `unreadable`）；
    - 未收敛且 `run.samples == 1` → `{unknown, 1, stopReason}`；
    - 绝不新增 `quality.state` 或 `quality.stop_reason` 枚举值。
 5. **带图刷新隔离、`allowRelax` 与 `ImageMaxSpan` 护栏**：
-   - `captureAndPublishWithSettle` 在读图成功（`attempt.read == true`）时将 `run.imageAt = attempt.source.CapturedAt` 写入 `run`，并在调用 [captureSettledTree](../../internal/engine/capture.go#L1193-L1223) 前（以及 `captureSettledTree` 入口防御性）置 `run.inSparse = false`、`run.sparseExhausted = true`（不改 `captureSettledTree` 函数签名）。
-   - `captureSettledTree` 中手势放宽开关（[capture.go](../../internal/engine/capture.go#L1209-L1211)）改为按常规段与总上限共同判定：`allowRelax := work.GestureSettle != nil && run.normalSamples+1 <= policy.MaxSamples && run.samples+1 <= maxTotalSamples && !run.budgetExited && time.Since(run.started)+gestureProofBudget <= policy.MaxBudget`，避免 `ActGesture` 破空后因 `run.samples` 已达 `MaxSamples` 而误禁合法的破空后三帧放宽。
+   - `captureAndPublishWithSettle` 在读图成功（`attempt.read == true`）时将 `run.imageAt = attempt.source.CapturedAt` 写入 `run`，并在调用 [captureSettledTree](../../../internal/engine/capture.go#L1193-L1223) 前（以及 `captureSettledTree` 入口防御性）置 `run.inSparse = false`、`run.sparseExhausted = true`（不改 `captureSettledTree` 函数签名）。
+   - `captureSettledTree` 中手势放宽开关（[capture.go](../../../internal/engine/capture.go#L1209-L1211)）改为按常规段与总上限共同判定：`allowRelax := work.GestureSettle != nil && run.normalSamples+1 <= policy.MaxSamples && run.samples+1 <= maxTotalSamples && !run.budgetExited && time.Since(run.started)+gestureProofBudget <= policy.MaxBudget`，避免 `ActGesture` 破空后因 `run.samples` 已达 `MaxSamples` 而误禁合法的破空后三帧放宽。
    - 常规段预算预检额外校验：`!run.imageAt.IsZero() && time.Since(run.imageAt)+gap+run.lastTook > e.cfg.ImageMaxSpan`（与 `MaxBudget` 预检对称计入 `run.lastTook`，防止定时器过冲与慢帧在贴近 `3 s` 边界时撞穿 `staleImage` 返回 `503 image_stale`）。
    - **近空标志保真（防 `sparse_resolved` 误报）**：凡 `run.sparseEntered == true` 的收敛运行，后续常规段采样与 `captureSettledTree` 刷新采样均保持 `needSparse = true` 计算 `frame.sparse`（未进近空期的 90%+ 快路径保持零额外计算），确保 `logSettle` 的 `sparse_resolved = !run.frame.sparse` 在到期转常规、慢机补第 2 帧及带图刷新等全部出口均严格准确。
 
@@ -376,7 +377,7 @@ t=1655   预检 f6: 1655 + 295 + 55 = 2005ms > SparseMaxWait(1800ms) -> 退出�
 
 ### 6.3 日志与可观测性
 
-- 复用 `observation.settle`（Debug 级，[settle.go](../../internal/engine/settle.go#L699-L710)）既有 6 键（`operation_id`、`phase`、`samples`、`stable`、`stop_reason`、`ms`）。
+- 复用 `observation.settle`（Debug 级，[settle.go](../../../internal/engine/settle.go#L699-L710)）既有 6 键（`operation_id`、`phase`、`samples`、`stable`、`stop_reason`、`ms`）。
 - 仅在本次收敛**实际进入过近空期**（`run.sparseEntered == true`）时追加两项白名单键：
   - `sparse_samples`（`int`）：近空续采读取帧数；
   - `sparse_resolved`（`bool`）：最终发布的帧是否已脱离近空（`!run.frame.sparse`）。
@@ -453,13 +454,13 @@ t=1655   预检 f6: 1655 + 295 + 55 = 2005ms > SparseMaxWait(1800ms) -> 退出�
 | `TestSettlePolicyValidationAndDefaults` | `maxSettleBudget=5s` 上限校验（`5s` 合法、`6s` 拒绝）；非法 `Sparse*` 组合拒绝；`DefaultSettlePolicies()` 各启用档破空后净余量 `>= 1s`（`ActGesture` 三帧净余量 `>= 1s`）且 `<= 10%` 工作窗口 |
 | `TestSettleSparseEventLogWhitelist` | 正常页 `observation.settle` 不含 `sparse_*` 键；进入近空期时在破空成功（`sparse_resolved=true`）、到期静态收口（`sparse_resolved=false`）、到期转常规仍空根（`sparse_resolved=false`）及静态空根叠加 `image=true` 刷新仍空根（`sparse_resolved=false`）全部路径上均准确记录 `sparse_samples` 与 `sparse_resolved`，且日志不含任何正文 |
 
-（按 [AGENTS.md](../../AGENTS.md) 第 25 条，所有计时/到期/护栏单测均采用短时限测试策略或 `testing/synctest` 可控时钟，避免拖慢 `scripts/test-engine.ps1` `G5e` 分组与真实定时器抖动。）
+（按 [AGENTS.md](../../../AGENTS.md) 第 25 条，所有计时/到期/护栏单测均采用短时限测试策略或 `testing/synctest` 可控时钟，避免拖慢 `scripts/test-engine.ps1` `G5e` 分组与真实定时器抖动。）
 
 全量回归由主代理在代码与文档收敛后集中执行：`./scripts/generate-version.ps1 -Check`、`GOEXPERIMENT=jsonv2 GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build ./...`、`go vet ./...`、`./scripts/test-nonengine.ps1`、`./scripts/test-engine.ps1`、`./android-control/test.ps1`。
 
 ### 8.2 实机/系统级与发布交付（默认三项范围）
 
-按 [AGENTS.md](../../AGENTS.md) 第 19 条与第 26 条执行完整三项发布交付（依赖 Agent 的配置与重连由用户处理，独立于发布验收；如无真机连接或用户调整范围则如实标明未执行与原因）：
+按 [AGENTS.md](../../../AGENTS.md) 第 19 条与第 26 条执行完整三项发布交付（依赖 Agent 的配置与重连由用户处理，独立于发布验收；如无真机连接或用户调整范围则如实标明未执行与原因）：
 
 1. **产物构建与手机覆盖安装**：
    - 在干净已提交工作树执行 `./scripts/build-release.ps1` 与 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json`；
@@ -524,20 +525,29 @@ t=1655   预检 f6: 1655 + 295 + 55 = 2005ms > SparseMaxWait(1800ms) -> 退出�
 
 ---
 
-## 11. 实现结果（归档时补写）
+## 11. 实现结果
 
-实现提交：`<hash>`。实现与验证记录：`../../verification/settle-sparse-continuation.md`
-（本节在归档移动之后补写，届时文件在 `implemented/` 下，故链接比新建时多一层）。
+实现提交：`0a5e260b419155c819393bdd9e13a4f3cfbcbc0c`。实现与验证记录：[近空树条件续采及 0.105.0 交付](../../verification/settle-sparse-continuation.md)。
 
 ### 11.1 已落地
 
 | 提案条目 | 落点 |
 | --- | --- |
+| §4.1–§4.2 近空判据与守卫 | 新增 `internal/engine/settle_sparse.go`，实现 `sparseMaxTextRunes=20`、`sparseMaxInteractive=4`、`sparseStatsOf`、`newSettleSparseGuard`（`phase` 封闭白名单）与 `sparseEligible` |
+| §4.3、§5、§6.1–§6.2 两阶段收敛与预算表 | `internal/engine/settle.go` 将 `maxSettleBudget` 调至 `5s`，更新 `OpenApp` 及全部 4 档 `Act*` 默认预算与 `Sparse*` 配置及 `validate()`/`Validate()` 硬校验；保留 5 参 `settleCapture` 薄包装；落地 `acceptSettleFrame` 双计数判稳、单次近空期封闭重入、到期静态提前收口、`imageAt+gap+lastTook > ImageMaxSpan` 护栏与 `run.sparseEntered` 驱动的 `needSparse` 保真 |
+| §6.1 调用点分离与带图护栏 | `internal/engine/capture.go` 新增 `captureAndPublishWithOptions` 分离 `previousObs` 与 `sparsePrev`/`allowOpenSparse`、读图后写入 `run.imageAt` 并在 `captureSettledTree` 入口强制封闭近空且按双上限判定 `allowRelax`；`internal/engine/app.go` 仅 `finishAppExecuted` 传 `allowSparse=true`、`finishAppUncertainWorkAfter` 传 `false`；`internal/engine/act.go` 与 `text_partial.go` 向 `text_partial` 回退与 `focus_unconfirmed` 透传动作前 `obs` 作近空守卫基线同时保持 `previousObs=nil` |
+| §6.3 白名单日志 | `internal/eventlog/{log.go,log_test.go}` 与 `internal/engine/settle.go` 同步落地 `sparse_samples`（int）与 `sparse_resolved`（bool），通过 `TestRepoWhitelistClean` |
+| §6.5、§8.1 版本、正式文档与全量回归 | `release/versions.json` 更新至 `0.105.0` / 契约 `76` / `versionCode 111` / `source_commit 091f5e6` 并生成常量；同步 6 份正式文档经独立只读审计修正 3 处后 `CLEAN`；新增 `internal/engine/settle_sparse_test.go`（先红后绿）并适配既有策略与夹具测试，全量测试全绿 |
+| §8.2 发布交付三件套 | 同提交 `0a5e260` 构建并核验双清单，OnePlus PKR110 保数据同签名覆盖安装，实机闭环及白名单日志核验与 Windows 新 `build/mcp-probe.exe` 独立 HTTP MCP 验证全部通过 |
 
 ### 11.2 与提案不同或未执行
 
 | 项 | 结论与理由 |
 | --- | --- |
+| `internal/engine/settle_tiers_test.go` | 未修改：在 `text_partial.go` 保留了原 4 参 `deliverTextPartialObservation` 薄包装并新增内部 `deliverTextPartialObservationWithPrev`，既有调用完全兼容 |
+| 提案审阅与正式文档审计处置 | 提案初审 13 项（B1–B2、M1–M4、m1–m4、S1–S3）全部采纳并于二轮复检收敛为 `CLEAN`；正式文档审计在 `docs/architecture.md:272-274` 指出遗漏 `IsChain()`、首张刷新帧与后续 `settleUntilStable` 的 `ImageMaxSpan` 时机区分及 `maxTotal` 变量名 3 项偏差，全部采纳修正后复检 `CLEAN` |
+| 实机覆盖边界 | OnePlus PKR110 实机实测了冷启动 `app.open` 两例真实近空续采破空（`com.oppo.store` 与 `com.coloros.alarmclock` 均在白名单日志记录 `sparse_samples` 与 `sparse_resolved=true` 并直接返回完整内容树）、快路径对照、`act(image=true)` 无 `image_stale`、`start` 与 `wait_for`/`act(wait_for)` 排除路径及独立探针验收；`act` 触发近空破空、`focus_unconfirmed`、`text_partial` 回退、近空到期静态收口、STOP 瞬时中断与慢刷新撞 `ImageMaxSpan` 护栏由 Go 单元测试覆盖，未在真机人工构造故障注入 |
+| 依赖方切换 | 按 AGENTS.md 第 19 条，外部 Agent 宿主的配置与重连由用户自行处理（契约保持 `76`、目录指纹未变） |
 
 ---
 
