@@ -1,6 +1,7 @@
 # 提案：统一 act.scroll 目标参数为 target，收紧 target_changed 详情并瘦身候选对象
 
-状态：提案，未实现。
+状态：已实现（实现提交 `7209582e3d65ff1a103d9224acd97727496ed930`，2026-12-28）。
+实现与验证记录：[unify-scroll-target-and-slim-act-error-details.md](../../verification/unify-scroll-target-and-slim-act-error-details.md)。
 基线提交：`fc086c441a7e9c1b60dffd1c95611b388d90a249`（分支 `master`，`2026-12-28`）。
 适用范围：HTTP `POST /api/act`、MCP `act`、Go 客户端、探针与 `eval` 调用方的 `scroll` 请求；`act` 全动作 `409 target_changed` 的 `error.details`、`error.message` 与重验恢复日志；`act` 静态 `422` 与动态 `409` 共用的 `error.details.candidates` 对象。
 影响范围：`internal/{protocol,engine,mcp,client}` 及测试、`internal/httpapi/app_test.go`、`scripts/mcp-probe`、`eval/tests`、`android-control/test-target` 测试脚本、`release/versions.json` 与版本生成文件、正式文档 `docs/{interface,mcp,integration,client,runbook,architecture,release,control-protocol,quickstart,benchmark,maintenance-evidence}.md` 及发布交付物。不改动 Android 控制 App 业务代码与 Web 界面（仅由 `scripts/generate-version.ps1` 同步 3 份版本生成文件）、固定 `uiautomator` 制品、`internal/httpapi` 生产代码、`internal/eventlog` 白名单与 `skills/mobile-use/SKILL.md`。
@@ -26,7 +27,7 @@
 ### 1.1 现象与代价
 
 1. **`act.scroll` 孤立使用 `container` 引发扁平 Schema 冗余与跨分支误用**：
-   - `act` 在契约 74（[flatten-act-request.md](implemented/flatten-act-request.md)）拍平为单一属性表后，8 个动作中 `tap`/`long_press`/`text`/`double_tap`/`pinch` 共 5 个使用 `target`，唯独 `scroll` 使用 `container`，且两者的 JSON Schema 结构与字段描述逐字重复。
+   - `act` 在契约 74（[flatten-act-request.md](flatten-act-request.md)）拍平为单一属性表后，8 个动作中 `tap`/`long_press`/`text`/`double_tap`/`pinch` 共 5 个使用 `target`，唯独 `scroll` 使用 `container`，且两者的 JSON Schema 结构与字段描述逐字重复。
    - 引擎早在后续演进中支持了非滚动子节点向上提升、包装壳下探与轴向回退，当初契约 10 用 `container` 强制“只能传 `role=scroll`”的硬前提已松绑。调用方在 `scroll` 上按惯性传 `target` 虽在认领前静态拒绝（不消费 `O`），但每次 `422 invalid_request`（`field_not_allowed`）均消耗一整轮模型推理与 MCP 往返。
 2. **`409 target_changed` 的 `error.details` 新旧 `O` 引用混杂、冗余键多且跨动作割裂**：
    - 一次典型的 `tap` 重验拒绝在 MCP `text` 模式下产出单行 `error.details=` 达 463 字节（132 `o200k_base` token）：同一 JSON 对象中同时混合了已退役旧 `O` 的 `original_ref`/`changed_ref` 与刚交付新 `O` 的 `blocking_refs`/`candidates`，没有任何字段前缀或标记区分归属帧。
@@ -40,25 +41,25 @@
 ### 1.2 证据链
 
 #### 通路一：`act.scroll` 的 `container` 与 `target` 重复链
-- 协议结构体与解码：[requests.go:372-388](../../internal/protocol/requests.go#L372-L388) 将 `Operation.Container` 定义为与 `Operation.Target` 完全相同的 `*Target`；[requests.go:1188](../../internal/protocol/requests.go#L1188) 与 [requests.go:1341-1371](../../internal/protocol/requests.go#L1341-L1371) 在 `scroll` 分支读取 `raw.Container` 并拒绝 `raw.Target`；[encode.go:421-462,563-595](../../internal/protocol/encode.go#L421-L462) 单独维护 `validateContainer` 并写出 `"container"`（注意 `writeTargetOrPoint` 本身不校验空 `ref` 或负坐标，[encode_test.go:467,478](../../internal/protocol/encode_test.go#L467) 反向依赖 `validateContainer`）。
-- 参数诊断：[argument_diagnostics.go:52,65](../../internal/protocol/argument_diagnostics.go#L52) 与 [argument_rules.go:32](../../internal/protocol/argument_rules.go#L32) 将 `container` 列为 `act` 独立属性及 `scroll` 必填成员。
-- MCP 目录与探针：[schema.go:578-598](../../internal/mcp/schema.go#L578-L598) 的 `target` 与 [schema.go:668-688](../../internal/mcp/schema.go#L668-L688) 的 `container` 定义与描述完全一致；[scripts/mcp-probe/catalog.go:152,175,218-225](../../scripts/mcp-probe/catalog.go#L152) 与 [checks.go:431-433](../../scripts/mcp-probe/checks.go#L431-L433) 及 [eval/tests/test_discovery_projection.py:91,133,144](../../eval/tests/test_discovery_projection.py#L91) 锁死 `container` 及目录摘要。
-- 引擎实际语义：[scroll.go:419-454,532-650](../../internal/engine/scroll.go#L419-L454) 在入口检查 `operation.Container == nil` 与 `operation.Target != nil`，随后即对非滚动子节点执行祖先提升与内层下探，并对横向/轴向冲突执行父链回退与唯一内层委托；`act.go:735`、`act_recovery.go:18-27`、`act_rejection_diagnostics.go:242-246`、`preview_hud.go:451-536` 为仅存的 4 处其他 `.Container` 生产读取点；同时 [act_rejection_diagnostics.go:53-56](../../internal/engine/act_rejection_diagnostics.go#L53-L56) 以 `operation.Target != nil` 门控坐标 `point_changed` 的跨窗阻塞扫描，收拢 `Operation.Container` 后须显式守卫避免改变坐标 `scroll` 的既有行为。
+- 协议结构体与解码：[requests.go:372-388](../../../internal/protocol/requests.go#L372-L388) 将 `Operation.Container` 定义为与 `Operation.Target` 完全相同的 `*Target`；[requests.go:1188](../../../internal/protocol/requests.go#L1188) 与 [requests.go:1341-1371](../../../internal/protocol/requests.go#L1341-L1371) 在 `scroll` 分支读取 `raw.Container` 并拒绝 `raw.Target`；[encode.go:421-462,563-595](../../../internal/protocol/encode.go#L421-L462) 单独维护 `validateContainer` 并写出 `"container"`（注意 `writeTargetOrPoint` 本身不校验空 `ref` 或负坐标，[encode_test.go:467,478](../../../internal/protocol/encode_test.go#L467) 反向依赖 `validateContainer`）。
+- 参数诊断：[argument_diagnostics.go:52,65](../../../internal/protocol/argument_diagnostics.go#L52) 与 [argument_rules.go:32](../../../internal/protocol/argument_rules.go#L32) 将 `container` 列为 `act` 独立属性及 `scroll` 必填成员。
+- MCP 目录与探针：[schema.go:578-598](../../../internal/mcp/schema.go#L578-L598) 的 `target` 与 [schema.go:668-688](../../../internal/mcp/schema.go#L668-L688) 的 `container` 定义与描述完全一致；[scripts/mcp-probe/catalog.go:152,175,218-225](../../../scripts/mcp-probe/catalog.go#L152) 与 [checks.go:431-433](../../../scripts/mcp-probe/checks.go#L431-L433) 及 [eval/tests/test_discovery_projection.py:91,133,144](../../../eval/tests/test_discovery_projection.py#L91) 锁死 `container` 及目录摘要。
+- 引擎实际语义：[scroll.go:419-454,532-650](../../../internal/engine/scroll.go#L419-L454) 在入口检查 `operation.Container == nil` 与 `operation.Target != nil`，随后即对非滚动子节点执行祖先提升与内层下探，并对横向/轴向冲突执行父链回退与唯一内层委托；`act.go:735`、`act_recovery.go:18-27`、`act_rejection_diagnostics.go:242-246`、`preview_hud.go:451-536` 为仅存的 4 处其他 `.Container` 生产读取点；同时 [act_rejection_diagnostics.go:53-56](../../../internal/engine/act_rejection_diagnostics.go#L53-L56) 以 `operation.Target != nil` 门控坐标 `point_changed` 的跨窗阻塞扫描，收拢 `Operation.Container` 后须显式守卫避免改变坐标 `scroll` 的既有行为。
 
 #### 通路二：`409 target_changed` 详情、文案与恢复日志链
-- 详情注入割裂：[act_recovery.go:29-35,156-165](../../internal/engine/act_recovery.go#L29-L35) 仅对 `tap`/`long_press`/`text`/`scroll` 附加 `phase="revalidate"`、`kind`、`original_ref`（旧 `O`）与 `recovery_attempted`；`swipe`（[act.go:2193-2195](../../internal/engine/act.go#L2193-L2195)）与 `double_tap`/`pinch`（[gesture.go:109-117](../../internal/engine/gesture.go#L109-L117)）只产出 `reason`；`snap(strict=true)`（[snap_strict.go:11-13](../../internal/engine/snap_strict.go#L11-L13)）无 `details`。全仓核查确认除 `act_recovery.go:158-160` 外，无任何其他错误生产方写入 `details.phase`/`details.kind`/`details.original_ref`。
-- 新旧 `ref` 混杂：[act_target_shared.go:241-248,314-398](../../internal/engine/act_target_shared.go#L241-L248) 在 `lineage_changed` 时向 `error.details` 写入旧 `O` 的 `changed_ref`（由 [act.go:1353,1471,1474](../../internal/engine/act.go#L1353) 与 [scroll.go:1106](../../internal/engine/scroll.go#L1106) 调用）；[act_rejection_diagnostics.go:15-88](../../internal/engine/act_rejection_diagnostics.go#L15-L88) 又在首响交付新 `O` 后向同一个 `resultErr.Details` 写入新 `O` 的 `candidates` 与 `blocking_refs`。
-- 错误文案不齐与死代码：[act.go:1187-1191](../../internal/engine/act.go#L1187-L1191) 让 `tap`/`long_press`/`text` 全部 9 类原因共用 `targetChangedMessage = "目标元素已变化，本次未派发"`；[scroll.go:1105-1238](../../internal/engine/scroll.go#L1105-L1238) 与 [gesture.go:109-117](../../internal/engine/gesture.go#L109-L117) 各自维护分散文案；[tap_scope.go:198-200](../../internal/engine/tap_scope.go#L198-L200) 的 `tapTargetChanged()` 与 [act_target_shared.go:48](../../internal/engine/act_target_shared.go#L48) 的 `staticReasonCompetingScrollContainers` 已无生产调用。
-- 日志覆盖缺口与白名单边界：[act.go:406-425](../../internal/engine/act.go#L406-L425) 在失败退出时只写一条 `act.auto_recovery`，且 `strategy` 仅取 `attempted[len(attempted)-1]`，丢失第 1 帧已尝试的重锚策略；同时 [eventlog/log.go:233-237](../../internal/eventlog/log.go#L233-L237) 与 [eventlog/log_test.go:228](../../internal/eventlog/log_test.go#L228) 明确禁止任何 `ref`/`changed_ref` 进入事件日志（日志仅记 `act.target` 的 `reason="lineage_changed"` 与 `act.auto_recovery` 的 `strategy`/`attempt`/`outcome`/`reason`）。
+- 详情注入割裂：[act_recovery.go:29-35,156-165](../../../internal/engine/act_recovery.go#L29-L35) 仅对 `tap`/`long_press`/`text`/`scroll` 附加 `phase="revalidate"`、`kind`、`original_ref`（旧 `O`）与 `recovery_attempted`；`swipe`（[act.go:2193-2195](../../../internal/engine/act.go#L2193-L2195)）与 `double_tap`/`pinch`（[gesture.go:109-117](../../../internal/engine/gesture.go#L109-L117)）只产出 `reason`；`snap(strict=true)`（[snap_strict.go:11-13](../../../internal/engine/snap_strict.go#L11-L13)）无 `details`。全仓核查确认除 `act_recovery.go:158-160` 外，无任何其他错误生产方写入 `details.phase`/`details.kind`/`details.original_ref`。
+- 新旧 `ref` 混杂：[act_target_shared.go:241-248,314-398](../../../internal/engine/act_target_shared.go#L241-L248) 在 `lineage_changed` 时向 `error.details` 写入旧 `O` 的 `changed_ref`（由 [act.go:1353,1471,1474](../../../internal/engine/act.go#L1353) 与 [scroll.go:1106](../../../internal/engine/scroll.go#L1106) 调用）；[act_rejection_diagnostics.go:15-88](../../../internal/engine/act_rejection_diagnostics.go#L15-L88) 又在首响交付新 `O` 后向同一个 `resultErr.Details` 写入新 `O` 的 `candidates` 与 `blocking_refs`。
+- 错误文案不齐与死代码：[act.go:1187-1191](../../../internal/engine/act.go#L1187-L1191) 让 `tap`/`long_press`/`text` 全部 9 类原因共用 `targetChangedMessage = "目标元素已变化，本次未派发"`；[scroll.go:1105-1238](../../../internal/engine/scroll.go#L1105-L1238) 与 [gesture.go:109-117](../../../internal/engine/gesture.go#L109-L117) 各自维护分散文案；[tap_scope.go:198-200](../../../internal/engine/tap_scope.go#L198-L200) 的 `tapTargetChanged()` 与 [act_target_shared.go:48](../../../internal/engine/act_target_shared.go#L48) 的 `staticReasonCompetingScrollContainers` 已无生产调用。
+- 日志覆盖缺口与白名单边界：[act.go:406-425](../../../internal/engine/act.go#L406-L425) 在失败退出时只写一条 `act.auto_recovery`，且 `strategy` 仅取 `attempted[len(attempted)-1]`，丢失第 1 帧已尝试的重锚策略；同时 [eventlog/log.go:233-237](../../../internal/eventlog/log.go#L233-L237) 与 [eventlog/log_test.go:228](../../../internal/eventlog/log_test.go#L228) 明确禁止任何 `ref`/`changed_ref` 进入事件日志（日志仅记 `act.target` 的 `reason="lineage_changed"` 与 `act.auto_recovery` 的 `strategy`/`attempt`/`outcome`/`reason`）。
 
 #### 通路三：`candidates` 生产与校验链
-- 单一生产点：[act_target_shared.go:637-729](../../internal/engine/act_target_shared.go#L637-L729) 的 `buildActionCandidates` 同时服务全部静态 `422`（[tap_scope.go](../../internal/engine/tap_scope.go)、[scroll.go](../../internal/engine/scroll.go)、[scroll_overlay.go](../../internal/engine/scroll_overlay.go)、[scroll_touch_layers.go](../../internal/engine/scroll_touch_layers.go)）与动态 `409`（[act_rejection_diagnostics.go:43,50,256,556](../../internal/engine/act_rejection_diagnostics.go#L43)），固定写入 `ref`/`role`/`actions`/`bounds`/`relation`/`executable` 及可选 `tap_confidence`。
-- 两处校验点：[decode_response.go:154-159](../../internal/protocol/decode_response.go#L154-L159) 调用 [tap_confidence.go:148-197](../../internal/protocol/tap_confidence.go#L148-L197) 的 `validateCandidateDetails`，严格校验上述 6/7 键并借助 `actions`/`role` 核验 `tap_confidence`；[scripts/mcp-probe/tap_confidence.go:12-53](../../scripts/mcp-probe/tap_confidence.go#L12-L53) 复用同一树节点闭包检查 `details["candidates"]`，同样依赖 `actions` 存在。
+- 单一生产点：[act_target_shared.go:637-729](../../../internal/engine/act_target_shared.go#L637-L729) 的 `buildActionCandidates` 同时服务全部静态 `422`（[tap_scope.go](../../../internal/engine/tap_scope.go)、[scroll.go](../../../internal/engine/scroll.go)、[scroll_overlay.go](../../../internal/engine/scroll_overlay.go)、[scroll_touch_layers.go](../../../internal/engine/scroll_touch_layers.go)）与动态 `409`（[act_rejection_diagnostics.go:43,50,256,556](../../../internal/engine/act_rejection_diagnostics.go#L43)），固定写入 `ref`/`role`/`actions`/`bounds`/`relation`/`executable` 及可选 `tap_confidence`。
+- 两处校验点：[decode_response.go:154-159](../../../internal/protocol/decode_response.go#L154-L159) 调用 [tap_confidence.go:148-197](../../../internal/protocol/tap_confidence.go#L148-L197) 的 `validateCandidateDetails`，严格校验上述 6/7 键并借助 `actions`/`role` 核验 `tap_confidence`；[scripts/mcp-probe/tap_confidence.go:12-53](../../../scripts/mcp-probe/tap_confidence.go#L12-L53) 复用同一树节点闭包检查 `details["candidates"]`，同样依赖 `actions` 存在。
 
 ### 1.3 为什么直觉会出错
 
 - **“同时保留 `container` 和 `target` 作为别名，避免破坏性升级”**：违背本仓库“不双读、不留别名”的严格接入契约；且在扁平 `act` Schema 下保留 `container` 无法消除顶层重复定义，还会引入两者同时传入的歧义分支。
-- **“把 `changed_ref` 也挪进 `eventlog`”**：直接违反工程约束第 10 条及 [eventlog/log.go:235](../../internal/eventlog/log.go#L235) 硬禁令——节点 `ref` 绝不允许写入事件日志。日志里保留 `act.target` 的 `reason=lineage_changed` 与 `act.auto_recovery` 的每步策略即可，不必也不得把旧 `ref` 写进日志。
+- **“把 `changed_ref` 也挪进 `eventlog`”**：直接违反工程约束第 10 条及 [eventlog/log.go:235](../../../internal/eventlog/log.go#L235) 硬禁令——节点 `ref` 绝不允许写入事件日志。日志里保留 `act.target` 的 `reason=lineage_changed` 与 `act.auto_recovery` 的每步策略即可，不必也不得把旧 `ref` 写进日志。
 - **“只删 `candidates` 里的 `bounds`/`role`/`actions`，忘记改 `tap_confidence` 校验器”**：`validateCandidateDetails` 与探针 `checkTapConfidence` 当前都要求 `candidates` 带 `actions`/`role`/`bounds` 来反推 `tap_confidence` 合法性；不联动更新会导致所有客户端解码与探针直接报 `invalid_response` / `invalid_tap_confidence`。
 - **“在 `target_changed` 的 `error.message` 里按当次是否交付了新 `O` 写死‘已返回新 O’”**：`finishWithError` 会把 `apiErr.Public()` 持久化到 `op.Error` 供 `status(P)` 与重复 `P` 重放，而重放响应永远不附带 `observation`；若消息写死“已返回新 O”，`status(P)` 重放时就会与事实矛盾。消息必须保持首响与重放双侧皆真。
 - **“把 `no_scroll_container`、`container_rebind` 或日志 `container_proven` 一并改名”**：这些名称表达的是 UI 滚动容器/点击容器的领域语义，并非请求参数名，改名不仅扩大无关契约破坏面，还会降低语义清晰度（例如 `no_scroll_target` 反而不如 `no_scroll_container` 准确）。
@@ -114,8 +115,8 @@
 ### 4.2 `act` `409 target_changed` 详情、文案与日志判据
 1. **统一 `error.details` 封闭集合**（覆盖 `tap`/`long_press`/`text`/`scroll`/`swipe`/`double_tap`/`pinch` 全部 7 种空间动作）：
    - 必出 `reason`：取既有 9 值封闭枚举（`child_changed`、`target_missing`、`target_ambiguous`、`lineage_changed`、`capability_changed`、`scroll_scope_changed`、`trajectory_blocked`、`scope_blocked`、`point_changed`）。
-   - 可选 `blocking_refs`（最多 3 个公开 `ref`）与 `candidates`（最多 4 个瘦身候选对象）：仅在 `tap`/`long_press`/`text`/`scroll` 的**首次响应且成功交付新 `ready O`** 时基于新 `O` 计算附加，绝不写入持久化 `op.Error`，`status(P)` 与重复 `P` 永不携带。坐标 `scroll` 在 `point_changed` 时保持既有行为，不进入普通坐标的 `changedPointBlockingRefs`（[act_rejection_diagnostics.go:53](../../internal/engine/act_rejection_diagnostics.go#L53) 显式加 `&& operation.Type != "scroll"`）。
-   - **彻底移除键**：`phase`、`kind`、`original_ref`、`changed_ref`、`recovery_attempted` 均不再写入任何 `error.details`，并从 [errors.go](../../internal/protocol/errors.go#L15) 与 [docs/interface.md](../../docs/interface.md#L95) 白名单中删除。由此保证 `409 target_changed` `error.details` 内出现的全部 `ref` 严格归属新交付 `O`。
+   - 可选 `blocking_refs`（最多 3 个公开 `ref`）与 `candidates`（最多 4 个瘦身候选对象）：仅在 `tap`/`long_press`/`text`/`scroll` 的**首次响应且成功交付新 `ready O`** 时基于新 `O` 计算附加，绝不写入持久化 `op.Error`，`status(P)` 与重复 `P` 永不携带。坐标 `scroll` 在 `point_changed` 时保持既有行为，不进入普通坐标的 `changedPointBlockingRefs`（[act_rejection_diagnostics.go:53](../../../internal/engine/act_rejection_diagnostics.go#L53) 显式加 `&& operation.Type != "scroll"`）。
+   - **彻底移除键**：`phase`、`kind`、`original_ref`、`changed_ref`、`recovery_attempted` 均不再写入任何 `error.details`，并从 [errors.go](../../../internal/protocol/errors.go#L15) 与 [docs/interface.md](../../../docs/interface.md#L95) 白名单中删除。由此保证 `409 target_changed` `error.details` 内出现的全部 `ref` 严格归属新交付 `O`。
 2. **统一受控 `error.message` 表**（固定后缀 `targetChangedSuffix = "；请先读新 O 或按 recovery 重新定位"`，首响与重放双侧皆真，不含 Markdown 反引号或用户内容）：
 
 | `reason` | 受控 `error.message` |
@@ -130,23 +131,23 @@
 | `trajectory_blocked` | `最新界面无安全手势轨迹，本次未派发；请先读新 O 或按 recovery 重新定位` |
 | `point_changed` | `目标点所在窗口或归属已变化，本次未派发；请先读新 O 或按 recovery 重新定位` |
 
-   - 内部哨兵 `submitFrameDisabledError()`（[act_target_shared.go:112](../../internal/engine/act_target_shared.go#L112)）仅在 `text_submit.go:1000` 内部映射为 `409 text_submit_not_executed`，永不作为公开 `CodeTargetChanged` 暴露；其继续携带内部 `reason="submit_disabled"` 与默认可控文案。
+   - 内部哨兵 `submitFrameDisabledError()`（[act_target_shared.go:112](../../../internal/engine/act_target_shared.go#L112)）仅在 `text_submit.go:1000` 内部映射为 `409 text_submit_not_executed`，永不作为公开 `CodeTargetChanged` 暴露；其继续携带内部 `reason="submit_disabled"` 与默认可控文案。
 3. **重验恢复日志完整化（仅失败路径逐条落盘）**：
    - 重验期间在内存切片中按时间顺序暂存每一步**实际已进入且未通过**的零派发恢复尝试记录（含 `strategy`/`attempt`/`outcome`/`reason`；重锚步骤严格以 `decision.Attempted` 为准且 `strategy` 非空，守卫早退导致 `Attempted == false` 时不记录、`scroll_rebind` 固定使用 `scroll_rebind`）：
      - 若后续某步成功恢复进入派发（`revalidateErr == nil`），仅维持既有单条 `Debug` + `outcome="proven"` 的 `act.auto_recovery` 日志，不刷写此前的中间失败记录（保持成功恢复路径日志数量与 `act_revalidate_transient_test.go:165` 口径一致）；
      - 若最终以错误退出（`revalidateErr != nil`，含 `pauseInterruptible` 中断与 `act.go:399-404` 的 `continuedTextSource` 后置拒绝），按暂存顺序逐条写入 `act.auto_recovery`（`Warn`，字段限定既有白名单 `strategy`/`attempt`/`outcome`/`reason`/`ms`/`operation_id`/`observation_id`）；每条的 `reason` 优先取该步自身返回错的 `reason`（`rebindErr` 或 `revalidateErr`），缺失时回退到触发该步的原 `reason`。
    - `lineage_changed` 的归因仍由既有 `act.target` 事件记录 `reason="lineage_changed"`；严守日志白名单，不记录任何 `ref`。
-4. **死代码清理**：删除 [tap_scope.go:198-200](../../internal/engine/tap_scope.go#L198-L200) 的 `tapTargetChanged()` 与 [act_target_shared.go:48](../../internal/engine/act_target_shared.go#L48) 的 `staticReasonCompetingScrollContainers`，删除 `attachChangedRef`、`changedPublicAncestorRef`、`changedStructureCandidate`、`maxChangedRefAncestors` 及 `bubbleRelationChangedError` 中的 `changed_ref` 写入（`bubbleRelationChangedError` 直接收口为 `targetChangedByReason(targetChangedReasonLineageChanged)`）。
+4. **死代码清理**：删除 [tap_scope.go:198-200](../../../internal/engine/tap_scope.go#L198-L200) 的 `tapTargetChanged()` 与 [act_target_shared.go:48](../../../internal/engine/act_target_shared.go#L48) 的 `staticReasonCompetingScrollContainers`，删除 `attachChangedRef`、`changedPublicAncestorRef`、`changedStructureCandidate`、`maxChangedRefAncestors` 及 `bubbleRelationChangedError` 中的 `changed_ref` 写入（`bubbleRelationChangedError` 直接收口为 `targetChangedByReason(targetChangedReasonLineageChanged)`）。
 
 ### 4.3 `error.details.candidates` 瘦身与校验判据
 1. **统一结构**（同时适用静态 `422` 与动态 `409`，最多 4 项）：
    - 必填：`ref`（`ValidPublicRef` 合法公开节点号）、`relation`（封闭 5 值：`child`/`ancestor`/`overlapping`/`competing`/`page_scroll`）、`executable`（布尔，代表按本次请求动作的干跑结果）。
    - 可选：`tap_confidence`（仅 `declared` 或 `inferred`；`native` 与非 `tap` 节点省略；引擎生产侧只在节点自身 `TapConfidence` 为 `TapDeclared`/`TapInferred` 时写入）。
    - 禁止出现 `role`、`actions`、`bounds` 或任何其他未声明键（`label`/`value`/`text` 继续严禁出现）。
-2. **协议解码校验**（[tap_confidence.go:148-197](../../internal/protocol/tap_confidence.go#L148-L197) `validateCandidateDetails`）：
+2. **协议解码校验**（[tap_confidence.go:148-197](../../../internal/protocol/tap_confidence.go#L148-L197) `validateCandidateDetails`）：
    - 拒绝长度 `> 4`、非对象项、非上述 4 键的任意成员（含旧 `role`/`actions`/`bounds`）、非法 `ref`（空或非 `ValidPublicRef`）、非法 `relation`（不在 5 值封闭集内）、非布尔 `executable`。
    - `tap_confidence` 存在时须为合法 `TapConfidence` 字符串（拒绝 `null`/非串/未知值）；显式 `"native"` 在解码时归一化删除，与 `Node`/`ReadNode` 口径一致。
-3. **探针校验**（[scripts/mcp-probe/tap_confidence.go](../../scripts/mcp-probe/tap_confidence.go)）：
+3. **探针校验**（[scripts/mcp-probe/tap_confidence.go](../../../scripts/mcp-probe/tap_confidence.go)）：
    - 树节点（`obs.tree`）与补看（`inspection`）保持原有对 `actions`/`role`/`context`/`chain` 的 `tap_confidence` 交叉校验；
    - `error.details.candidates` 改走独立的候选校验函数：当 `"candidates"` 键存在时，拒绝非数组（含 `null`）与长度 `> 4`，逐项核验 4 键闭集、`ValidPublicRef`、`relation` 5 值、`executable` 布尔及可选 `tap_confidence ∈ {"declared","inferred"}`。
 
@@ -252,7 +253,7 @@ Attempt 1: revalidate(obs, op)
 ### 6.2 配置与取值
 - 不新增任何配置项、开关或环境变量。
 - `candidates` 上限维持 `4`、`blocking_refs` 上限维持 `3`、`relation` 维持封闭 5 值（`child`/`ancestor`/`overlapping`/`competing`/`page_scroll`），`target_changed` 的 `reason` 维持封闭 9 值。
-- 版本源按基线顺延：`release_version` `0.105.0 → 0.106.0`、`contract_version` `76 → 77`、`android_version_code` `111 → 112`（仅实施阶段手改 [release/versions.json](../../release/versions.json)）。
+- 版本源按基线顺延：`release_version` `0.105.0 → 0.106.0`、`contract_version` `76 → 77`、`android_version_code` `111 → 112`（仅实施阶段手改 [release/versions.json](../../../release/versions.json)）。
 
 ### 6.3 日志与可观测性
 - **复用既有事件与白名单，零新增键**：
@@ -274,13 +275,13 @@ Attempt 1: revalidate(obs, op)
 ### 6.5 契约与文档影响
 - **破坏性升级（`contract_version 76 → 77`）**，不双读。
 - 需同步更新以下全部 11 份正式文档（`scripts/generate-version.ps1` 仅更新代码与 Android 版本生成文件，不修改 `docs/`），并在提交前经独立只读文档审计（工程约束第 15 条）：
-  - [docs/interface.md](../../docs/interface.md)：§2 错误白名单与 `candidates` 说明、§6 `kind` 八分支表、`scroll` 路径说明、`409 target_changed` 详情表与候选规则；
-  - [docs/mcp.md](../../docs/mcp.md)：§2 `act` 核心 Schema 要点（合并 `target`、删除 `container`）、契约版本号；
-  - [docs/integration.md](../../docs/integration.md)：`act` Schema 说明、`scroll` 示例与委托说明、`409 target_changed` 处置表；
-  - [docs/client.md](../../docs/client.md)：`candidates` 规则与 `Act` 编码/`409 target_changed` 解码说明；
-  - [docs/runbook.md](../../docs/runbook.md)：`409 target_changed` 排障表（移除 `original_ref`/`recovery_attempted`/`changed_ref` 引用，指向 `act.auto_recovery` 日志）；
-  - [docs/architecture.md](../../docs/architecture.md)、[docs/release.md](../../docs/release.md)、[docs/control-protocol.md](../../docs/control-protocol.md)、[docs/quickstart.md](../../docs/quickstart.md)、[docs/benchmark.md](../../docs/benchmark.md)、[docs/maintenance-evidence.md](../../docs/maintenance-evidence.md)：同步契约号 `77`、发行号 `0.106.0`、Android `versionCode 112` 及契约 77 变更摘要。
-- [skills/mobile-use/SKILL.md](../../skills/mobile-use/SKILL.md) 经核对未出现 `container` 或被删 `error.details` 键，无需改动。
+  - [docs/interface.md](../../../docs/interface.md)：§2 错误白名单与 `candidates` 说明、§6 `kind` 八分支表、`scroll` 路径说明、`409 target_changed` 详情表与候选规则；
+  - [docs/mcp.md](../../../docs/mcp.md)：§2 `act` 核心 Schema 要点（合并 `target`、删除 `container`）、契约版本号；
+  - [docs/integration.md](../../../docs/integration.md)：`act` Schema 说明、`scroll` 示例与委托说明、`409 target_changed` 处置表；
+  - [docs/client.md](../../../docs/client.md)：`candidates` 规则与 `Act` 编码/`409 target_changed` 解码说明；
+  - [docs/runbook.md](../../../docs/runbook.md)：`409 target_changed` 排障表（移除 `original_ref`/`recovery_attempted`/`changed_ref` 引用，指向 `act.auto_recovery` 日志）；
+  - [docs/architecture.md](../../../docs/architecture.md)、[docs/release.md](../../../docs/release.md)、[docs/control-protocol.md](../../../docs/control-protocol.md)、[docs/quickstart.md](../../../docs/quickstart.md)、[docs/benchmark.md](../../../docs/benchmark.md)、[docs/maintenance-evidence.md](../../../docs/maintenance-evidence.md)：同步契约号 `77`、发行号 `0.106.0`、Android `versionCode 112` 及契约 77 变更摘要。
+- [skills/mobile-use/SKILL.md](../../../skills/mobile-use/SKILL.md) 经核对未出现 `container` 或被删 `error.details` 键，无需改动。
 
 ---
 
@@ -380,19 +381,28 @@ Attempt 1: revalidate(obs, op)
 
 ---
 
-## 11. 实现结果（归档时补写）
+## 11. 实现结果
 
-实现提交：`<待实现提交后填写>`。实现与验证记录：`../../verification/unify-scroll-target-and-slim-act-error-details.md`
+实现提交：`7209582e3d65ff1a103d9224acd97727496ed930`。用户已在实施前确认 R3（B+C 联动与默认发布交付范围）。§0–10 保留提案时点与基线，实际测试与实机验收见[实现与验证记录](../../verification/unify-scroll-target-and-slim-act-error-details.md)。
 
 ### 11.1 已落地
 
 | 提案条目 | 落点 |
 | --- | --- |
+| §4.1 `act.scroll` 统一为 `target` 与 Go `Operation` 收拢 | `internal/protocol/{requests,encode,argument_diagnostics,argument_rules}.go`（删除 `Operation.Container`/`rawOperation.Container`，`validateContainer → validateScrollTarget`）、`internal/engine/{act,act_recovery,act_rejection_diagnostics,preview_hud,scroll}.go`（`scroll.go:422` 去掉 `operation.Target != nil`，`act_rejection_diagnostics.go:53` 加 `&& operation.Type != "scroll"`）及协议/引擎/客户端/HTTP 测试迁移 |
+| §4.2 `409 target_changed` 详情、文案统一、死代码清理与多步失败日志 | `internal/protocol/errors.go`（更新 24 键白名单）、`internal/engine/act_target_shared.go`（`targetChangedByReason` 与 9 类受控文案表、删除 `changed_ref` 归因函数与 `staticReasonCompetingScrollContainers`）、`internal/engine/tap_scope.go`（删除 `tapTargetChanged()`）、`internal/engine/act_recovery.go`（移除 `phase`/`kind`/`original_ref`/`recovery_attempted` 注入）、`internal/engine/act.go`（`failedAttempts []recoveryAttemptLog` 失败路径按序暂存落盘 `act.auto_recovery` `Warn`）、`internal/engine/{scroll,gesture}.go` 与 `internal/engine/act_contract77_test.go` |
+| §4.3 `error.details.candidates` 瘦身与解码/探针校验 | `internal/engine/act_target_shared.go`（`buildActionCandidates` 输出 `{ref, relation, executable[, tap_confidence]}`）、`internal/protocol/tap_confidence.go`（`validateCandidateDetails` 封闭 4 键 + `ValidPublicRef` + 5 值 `relation` + `tap_confidence` 校验）、`scripts/mcp-probe/tap_confidence.go`（拆分 `checkCandidateDetails`）及 `internal/httpapi/app_test.go` / `internal/client/client_test.go` / `internal/mcp/result_manifest_test.go` 夹具迁移 |
+| §4.1 / §6.1 / §6.5 MCP 目录、探针、`eval`、版本与 11 份正式文档 | `internal/mcp/schema.go`（删除 `properties.container`、更新 `act`/`kind`/`target` 描述，14 工具目录指纹 `1f76fa2ed10eea34800205e5366a0cf03a9105a78d3dca8071ee5f981444dc28`）、`scripts/mcp-probe/{catalog,checks}.go`、`eval/tests/test_discovery_projection.py`、`android-control/test-target/{scroll_trajectory_cases,achievement_cases}.py`、`release/versions.json`（`0.106.0 / 77 / 112 / fc086c4`）与 4 份生成文件、`docs/{interface,mcp,integration,client,runbook,architecture,release,control-protocol,quickstart,benchmark,maintenance-evidence}.md` |
+| §8 / §10 全量验证、文档审计与发布交付 | 独立只读文档审计（Gemini Helium High）复检 `CLEAN`；主代理全量 `test-nonengine`（20 包）、`test-engine`（1,252 顶层用例/16 组）、`eval` pytest（85 项）、`go vet`、`linux/arm64` 构建全过；双清单 `PASS`；OnePlus PKR110 保数据覆盖安装、`build/mcp-probe.exe` 同源替换与独立验收 `RESULT PASS`、OnePlus 最小实机闭环与线上目录字节/token 复算通过 |
 
 ### 11.2 与提案不同或未执行
 
 | 项 | 结论与理由 |
 | --- | --- |
+| 提案独立审阅与文档审计取舍 | 提案初审全部 10 项发现（含 B1 失败路径暂存日志模型、I1 `act_rejection_diagnostics.go:53` 坐标 `scroll` 保护、I2 `validateScrollTarget`、I3 `httpapi/app_test.go` 等夹具、I4 全量 11 份 `docs/`）及文档审计 3 项发现（`integration.md:184,498` 旧契约头、`interface.md:128` 歧义反引号）均已采纳收敛。 |
+| 实机人工制造 `409 target_changed` 竞态 | 未执行：不在真机人工注入跨帧竞态；9 类受控文案、5 个已移除键缺失、重放一致性、多步失败 `act.auto_recovery` 日志与 `snap(strict=true)` 隔离均由 `internal/engine` 与 `internal/protocol` 单元测试验证，实机闭环已覆盖废弃 `container` 拒绝保 `O`、新 `target` HTTP/MCP 滚动与静态 `422` 瘦身 `candidates`。 |
+| `android-control/test.ps1` 单独重跑 | 未执行：本次未改动 Android 控制 App 业务代码或 Web 界面（仅版本生成脚本同步 3 份版本常量文件），且已通过 `scripts/build-release.ps1` 完整编译打包、双清单核验与 OnePlus 真机安装运行。 |
+| 依赖 Agent 宿主切换 | 按约定由用户处理，未修改外部 Agent MCP 配置、重连或仓外 Skill 副本。 |
 
 ---
 
