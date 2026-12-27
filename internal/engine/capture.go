@@ -201,8 +201,8 @@ var planPublicationRetention = (*Engine).planRetentionWithPoolPressureLocked
 func (e *Engine) captureAndPublish(ctx context.Context, work *workState, session *sessionState,
 	forceFull bool, wantImage bool, phase string,
 	previousObs *observationState) (*protocol.Observation, *observationState, *protocol.APIError) {
-	return e.captureAndPublishWithSettle(ctx, work, session, forceFull, wantImage, phase,
-		previousObs, nil)
+	return e.captureAndPublishWithOptions(ctx, work, session, forceFull, wantImage, phase,
+		previousObs, previousObs, nil, false)
 }
 
 // captureAndPublishWithSettle is captureAndPublish with one explicit settle
@@ -213,6 +213,16 @@ func (e *Engine) captureAndPublish(ctx context.Context, work *workState, session
 func (e *Engine) captureAndPublishWithSettle(ctx context.Context, work *workState, session *sessionState,
 	forceFull bool, wantImage bool, phase string, previousObs *observationState,
 	explicit *SettlePolicy) (*protocol.Observation, *observationState, *protocol.APIError) {
+	return e.captureAndPublishWithOptions(ctx, work, session, forceFull, wantImage, phase,
+		previousObs, previousObs, explicit, false)
+}
+
+// captureAndPublishWithOptions separates sparsePrev (used solely as the sparse
+// continuation baseline) from previousObs (which controls tree_change /
+// visual_change diff emission).
+func (e *Engine) captureAndPublishWithOptions(ctx context.Context, work *workState, session *sessionState,
+	forceFull bool, wantImage bool, phase string, previousObs, sparsePrev *observationState,
+	explicit *SettlePolicy, allowOpenSparse bool) (*protocol.Observation, *observationState, *protocol.APIError) {
 	e.setWorkPhase(work, phase+".capture")
 	snapshot := e.sessionForWork(work)
 	if session == nil || snapshot == nil || snapshot.Epoch != session.Epoch {
@@ -257,7 +267,8 @@ func (e *Engine) captureAndPublishWithSettle(ctx context.Context, work *workStat
 	// encoder), so the aggregation below never blocks.
 	var encodeCh <-chan imageEncodeOutcome
 	if policy.Enabled {
-		run, coreErr = e.settleCapture(ctx, work, session, phase, policy)
+		guard := newSettleSparseGuard(phase, policy, sparsePrev, allowOpenSparse)
+		run, coreErr = e.settleCaptureWithGuard(ctx, work, session, phase, policy, guard)
 		if coreErr != nil && coreErr.Code == protocol.CodeStopped {
 			// Revoked work never publishes an observation.
 			return nil, nil, coreErr
@@ -282,6 +293,9 @@ func (e *Engine) captureAndPublishWithSettle(ctx context.Context, work *workStat
 			return nil, nil, protocol.NewError(409, protocol.CodeStopped, "原会话已撤销")
 		}
 		if attempt.read {
+			if run != nil {
+				run.imageAt = attempt.source.CapturedAt
+			}
 			// Start the pure-CPU encode before the target verification so the
 			// image surface check and the refreshed tree overlap it. The
 			// goroutine reads only immutable values and never touches engine
@@ -316,6 +330,8 @@ func (e *Engine) captureAndPublishWithSettle(ctx context.Context, work *workStat
 	}
 	if coreErr == nil {
 		if run != nil {
+			run.inSparse = false
+			run.sparseExhausted = true
 			tree, coreErr = e.captureSettledTree(ctx, work, session, phase, policy, run, wantImage)
 		} else {
 			tree, coreErr = e.captureTree(ctx, work, session, phase)
@@ -1192,8 +1208,10 @@ func (e *Engine) captureTree(ctx context.Context, work *workState, session *sess
 // most once.
 func (e *Engine) captureSettledTree(ctx context.Context, work *workState, session *sessionState,
 	phase string, policy SettlePolicy, run *settleRun, imageRead bool) (*treeAttempt, *protocol.APIError) {
+	run.inSparse = false
+	run.sparseExhausted = true
 	if imageRead {
-		frame, apiErr := e.captureSample(ctx, work, session, phase)
+		frame, apiErr := e.captureSample(ctx, work, session, phase, run.sparseEntered)
 		switch {
 		case apiErr != nil && apiErr.Code == protocol.CodeStopped:
 			return nil, apiErr
@@ -1206,14 +1224,17 @@ func (e *Engine) captureSettledTree(ctx context.Context, work *workState, sessio
 			// three-frame relaxation only applies while the ordinary frame cap
 			// still holds, the ordinary loop did not exit on budget and enough
 			// budget remains for the bounded comparison.
+			maxTotal := policy.MaxSamples + policy.SparseMaxSamples
 			allowRelax := work.GestureSettle != nil &&
-				run.samples+1 <= policy.MaxSamples && !run.budgetExited &&
+				run.normalSamples+1 <= policy.MaxSamples &&
+				run.samples+1 <= maxTotal &&
+				!run.budgetExited &&
 				time.Since(run.started)+gestureProofBudget <= policy.MaxBudget
 			if e.acceptSettleFrame(policy, run, frame, work.GestureSettle, allowRelax) {
 				e.logSettle(work.OperationID, phase, run)
 				return e.projectCapture(work, phase, run.frame.capture)
 			}
-			if apiErr := e.settleUntilStable(ctx, work, session, phase, policy, run); apiErr != nil {
+			if apiErr := e.settleUntilStable(ctx, work, session, phase, policy, settleSparseGuard{}, run); apiErr != nil {
 				return nil, apiErr
 			}
 		}

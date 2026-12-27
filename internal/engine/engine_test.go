@@ -388,7 +388,7 @@ func (f *fakeDevice) captureLocked(display device.Display) (device.Capture, erro
 		{
 			Index: 3, Parent: 0, Depth: 1, DisplayID: display.ID, Visible: true,
 			RawBounds: device.Rect{Left: 900, Top: 100, Right: 1000, Bottom: 200}, Bounds: device.Rect{Left: 900, Top: 100, Right: 1000, Bottom: 200},
-			Package: "com.example", ClassName: "android.widget.CheckBox", Text: "Remember",
+			Package: "com.example", ClassName: "android.widget.CheckBox", Text: "Remember this choice on device",
 			TextSet: true, HasCheckable: true, Checkable: true,
 			HasChecked: true, Checked: f.checked,
 			HasClickable: true, Clickable: true, HasEnabled: true, Enabled: true,

@@ -695,7 +695,7 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 无认证探活端点，仅表明进程可应答（不代表设备就绪或准入开放）：
 
 ```json
-{"status":"ok","contract_version":"76","service_instance_id":"…","release_version":"0.104.0"}
+{"status":"ok","contract_version":"76","service_instance_id":"…","release_version":"0.105.0"}
 ```
 
 ---
@@ -728,7 +728,7 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 ```
 
 - **固定编码顺序**：`status`、`id`、`origin`、`revision`、`captured_at`、`actionable_until`、`quality`、`screen`、`foreground`、`tree_change`、`visual_change`、`tree`、`missing`、`image`、`error`。
-- **`quality`**：出现时固定 `state`（`stable`/`unstable`/`unknown`）、`samples`（有效可比帧数；`observe`/重验交付为 `0`，普通 `act` 默认无图 ≤4/有图 ≤5，`text(auto_submit 省略或 false)` 与轻量编辑键无图 ≤3/有图 ≤4，`start` ≤4，`app` 变更 ≤5）、`stop_reason`（`stable`/`max_samples`/`budget`/`unreadable`/`not_sampled`/`condition`/`timeout`）。`quality` 仅材料事实，不限制后续动作授权（`complete+unstable` 与 `partial+stable` 均合法）。动作后等待与独立等待采用 §14 的质量规则。普通 `scroll`/`swipe` 的 `stable` 可由连续两帧全等或连续三帧位移证据取得；后者只在唯一视口、同轴刚性平移、近期减速与连续几何余量均成立时使用。
+- **`quality`**：出现时固定 `state`（`stable`/`unstable`/`unknown`）、`samples`（有效可比帧数；`observe`/重验交付为 `0`，启用近空条件续采的默认档位上限为 `app.open` 无图 `≤12`、普通 `act` 无图 `≤10`/有图刷新 `≤11`、`scroll`/`swipe` 无图 `≤9`/有图刷新 `≤10`、`text(auto_submit 省略或 false)` 与轻量编辑键无图 `≤7`/有图刷新 `≤8`，其余默认档位为 `start` `≤4`、`app.claim`/`app.handoff`/`app.close`/`app.kill` `≤5`）、`stop_reason`（`stable`/`max_samples`/`budget`/`unreadable`/`not_sampled`/`condition`/`timeout`）。`quality` 仅材料事实，不限制后续动作授权（`complete+unstable` 与 `partial+stable` 均合法）。动作后等待与独立等待采用 §14 的质量规则。普通 `scroll`/`swipe` 的 `stable` 可由连续两帧全等或连续三帧位移证据取得；后者只在唯一视口、同轴刚性平移、近期减速与连续几何余量均成立时使用。
 - **`tree_change`** 在 `act` 完整执行并发布后观察树时比较动作前后公开树与前景、屏幕语境，含 `act.wait_for` 选中的终帧。可取 `unchanged`（紧凑树与完整树均同）、`detail_only`（紧凑树同但完整树不同）、`matched_base`（内容或语境有变但差分零差异命中历史基线；不是“未生效”）。常规变化输出非空差分/full 时省略。
 - **`visual_change`** 可选。仅在 `act` 完整执行并发布后观察树（含 `act.wait_for` 终帧）、前台与屏幕几何相同，且满足以下任一条件时比较画面。紧凑树相同，或仅有极小被动文本变化，或操作为 `pinch` / `double_tap`。纯写入 `text`（`auto_submit` 省略或 `false`）和最终命中 `matched_base` 的观察一律省略。若虚屏渲染器在动作前明确确认当前代次尚未消费首帧且无消费错误，也省略 `visual_change`。本次不为比较补抓截图，不影响请求的附图或连拍。请求图片失败但树有效仍可比较。
   - `unchanged` 表示样本差异未达显著阈值，`minor` 和 `major` 表示较小和较大的有效变化面积。`unknown` 表示符合比较条件但样本不可靠，省略表示没有提供比较结果。

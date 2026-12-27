@@ -561,3 +561,32 @@ func TestWaitTriggerEnumOnly(t *testing.T) {
 		t.Fatal("closed trigger vocabulary lost")
 	}
 }
+
+func TestSparseSettleKeysAreWhitelisted(t *testing.T) {
+	var out bytes.Buffer
+	l := New(&out, "svc")
+	l.Event(Debug, "observation.settle",
+		Str("operation_id", "P1"),
+		Str("phase", "open_app"),
+		Int("samples", 5),
+		Bool("stable", true),
+		Str("stop_reason", "stable"),
+		Int("sparse_samples", 3),
+		Bool("sparse_resolved", true),
+	)
+	l.Close()
+
+	events, err := ParseLines(out.String())
+	if err != nil {
+		t.Fatalf("ParseLines failed: %v\n%s", err, out.String())
+	}
+	if len(events) != 1 {
+		t.Fatalf("event count = %d, want 1", len(events))
+	}
+	if events[0]["sparse_samples"] != float64(3) || events[0]["sparse_resolved"] != true {
+		t.Fatalf("unexpected sparse settle fields: %#v", events[0])
+	}
+	if l.RejectedKeys() != 0 {
+		t.Fatalf("RejectedKeys() = %d, want 0", l.RejectedKeys())
+	}
+}

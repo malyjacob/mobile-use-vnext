@@ -254,20 +254,25 @@ flowchart LR
 <details>
 <summary>展开查看：收敛采样预算、compact 投影、6 阶段保号与图片约束</summary>
 
-1. **收敛采样策略**：`start`、普通 `act` 后观察（含连拍后观察）与 5 种 `app` 变更后观察执行收敛采样。`act.wait_for` 进入等待后只沿用动作档的 `InitialDelay`。普通采样在连续 2 帧的节点身份链、公开树规范编码与前台/几何摘要一致时停止。`scroll`/`swipe` 还可依据下文的连续三帧位移证据停止采样。每个策略固定持有 `InitialDelay`（首帧前可中断静默延后）、`MinSamples`、`MaxSamples`、`MinDwell` 与 `MaxBudget`；`act` 按动作分流，`text` 的 `auto_submit` 省略时按有效 `false` 归入纯写入档 `ActTextWrite`（仅显式 `auto_submit=true` 归入转场档 `Act`）。请求 `watch` 的 `act` 先在同一工作位完成连拍子阶段（绝对节拍、至少 2 帧、单张分镜编码；子期限为 `min(动作确认 + 计划跨度 + WatchWorkReserve, 原工作截止 − 10s)`），再进入后观察；连拍耗时直接扣减 `InitialDelay` 的剩余等待，判稳规则不变。对 `act` 路径与 `app.open`，`InitialDelay` 以动作派发确认完成时刻（`SettleAnchor`；`app.open` 在 `FocusTask`/`LaunchApp` 回执确认后写入，复合 `text` 若提交未派发产出 `outcome=partial` 则沿用写入确认时刻）为起算基准，进入 `settleCapture` 时扣减派发后至采样起点已耗时，仅在剩余时长为正时补等，已耗满或超出则立即采集第 1 帧（未设锚点时全额等待 `InitialDelay`）；`MaxBudget` 仍从 `settleCapture` 入口起算。预算耗尽照常发布末帧，结果记录 `observation.quality`：
+1. **收敛采样策略**：`start`、普通 `act` 后观察（含连拍后观察）与 5 种 `app` 变更后观察执行收敛采样。`act.wait_for` 进入等待后只沿用动作档的 `InitialDelay`。普通采样在连续 2 帧的节点身份链、公开树规范编码与前台/几何摘要一致时停止。`scroll`/`swipe` 还可依据下文的连续三帧位移证据停止采样。每个策略固定持有 `InitialDelay`（首帧前可中断静默延后）、`MinSamples`、`MaxSamples`、`MinDwell`、`MaxBudget`（全局上限 `maxSettleBudget = 5s`）以及可选的近空续采参数 `SparseMaxWait`、`SparsePollInterval`、`SparseMaxSamples`；`act` 按动作分流，`text` 的 `auto_submit` 省略时按有效 `false` 归入纯写入档 `ActTextWrite`（仅显式 `auto_submit=true` 归入转场档 `Act`）。请求 `watch` 的 `act` 先在同一工作位完成连拍子阶段（绝对节拍、至少 2 帧、单张分镜编码；子期限为 `min(动作确认 + 计划跨度 + WatchWorkReserve, 原工作截止 − 10s)`），再进入后观察；连拍耗时直接扣减 `InitialDelay` 的剩余等待，判稳规则不变。对 `act` 路径与 `app.open`，`InitialDelay` 以动作派发确认完成时刻（`SettleAnchor`；`app.open` 在 `FocusTask`/`LaunchApp` 回执确认后写入，复合 `text` 若提交未派发产出 `outcome=partial` 则沿用写入确认时刻）为起算基准，进入 `settleCapture` 时扣减派发后至采样起点已耗时，仅在剩余时长为正时补等，已耗满或超出则立即采集第 1 帧（未设锚点时全额等待 `InitialDelay`）；`MaxBudget` 与 `SparseMaxWait` 均从 `settleCapture` 入口起算。预算耗尽照常发布末帧，结果记录 `observation.quality`：
 
-| 策略 | 覆盖路径 | `InitialDelay` | `MinSamples` | `MaxSamples` | `MinDwell` | `MaxBudget` |
-| --- | --- | ---: | ---: | ---: | ---: | ---: |
-| `Act` | `tap`/`long_press`/`double_tap`/`pinch`/`text(auto_submit=true)`/导航与命令键（`BACK`/`HOME`/`ENTER`/`APP_SWITCH`/`ESCAPE`/`DPAD_CENTER`/`MENU`/`SEARCH`）/含 `CTRL`、`ALT` 或 `META` 的组合键与 `SHIFT` + 非编辑导航组合 | 200ms | 2 | 4 | 260ms | 2200ms |
-| `ActGesture` | `scroll`/`swipe` | 500ms | 2 | 4 | 175ms | 2500ms |
-| `ActTextWrite` | `text(auto_submit 省略或 false)` 与 `text` 部分结果重采 | 80ms | 2 | 3 | 200ms | 1400ms |
-| `ActKeyEdit` | 编辑/光标/方向/剪贴板/字母数字单键（`DEL`/`FORWARD_DEL`/`TAB`/`DPAD_UP`/`DPAD_DOWN`/`DPAD_LEFT`/`DPAD_RIGHT`/`MOVE_HOME`/`MOVE_END`/`PAGE_UP`/`PAGE_DOWN`/`SPACE`/`COPY`/`CUT`/`PASTE`/`A`–`Z`/`0`–`9`）及仅 `SHIFT` 的上述键与 `ENTER` | 80ms | 2 | 3 | 200ms | 1400ms |
-| `AppAction` | `app.claim`/`app.handoff`/`app.close`/`app.kill` | 0ms | 2 | 5 | 400ms | 2000ms |
-| `Start` | 主屏 `start` | 0ms | 2 | 4 | 300ms | 1500ms |
-| `StartVirtual` | 虚拟屏 `start`（未启用时回退 `Start`） | 0ms | 2 | 4 | 100ms | 1500ms |
-| `OpenApp` | `open_app`/`app.open` | 150ms | 2 | 5 | 300ms | 3000ms |
+| 策略 | 覆盖路径 | `InitialDelay` | `MinSamples` | `MaxSamples` | `MinDwell` | `MaxBudget` | `SparseMaxWait` | `SparsePollInterval` | `SparseMaxSamples` | 默认 `samples` 上限（无图 / 有图） |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| `Act` | `tap`/`long_press`/`double_tap`/`pinch`/`text(auto_submit=true)`/导航与命令键（`BACK`/`HOME`/`ENTER`/`APP_SWITCH`/`ESCAPE`/`DPAD_CENTER`/`MENU`/`SEARCH`）/含 `CTRL`、`ALT` 或 `META` 的组合键与 `SHIFT` + 非编辑导航组合 | 200ms | 2 | 4 | 260ms | 3500ms | 1800ms | 350ms | 6 | `≤10` / `≤11` |
+| `ActGesture` | `scroll`/`swipe` | 500ms | 2 | 4 | 175ms | 3800ms | 2100ms | 350ms | 5 | `≤9` / `≤10` |
+| `ActTextWrite` | `text(auto_submit 省略或 false)` 与 `text` 部分结果重采 | 80ms | 2 | 3 | 200ms | 2600ms | 1200ms | 300ms | 4 | `≤7` / `≤8` |
+| `ActKeyEdit` | 编辑/光标/方向/剪贴板/字母数字单键（`DEL`/`FORWARD_DEL`/`TAB`/`DPAD_UP`/`DPAD_DOWN`/`DPAD_LEFT`/`DPAD_RIGHT`/`MOVE_HOME`/`MOVE_END`/`PAGE_UP`/`PAGE_DOWN`/`SPACE`/`COPY`/`CUT`/`PASTE`/`A`–`Z`/`0`–`9`）及仅 `SHIFT` 的上述键与 `ENTER` | 80ms | 2 | 3 | 200ms | 2600ms | 1200ms | 300ms | 4 | `≤7` / `≤8` |
+| `AppAction` | `app.claim`/`app.handoff`/`app.close`/`app.kill` | 0ms | 2 | 5 | 400ms | 2000ms | 0 | 0 | 0 | `≤5` |
+| `Start` | 主屏 `start` | 0ms | 2 | 4 | 300ms | 1500ms | 0 | 0 | 0 | `≤4` |
+| `StartVirtual` | 虚拟屏 `start`（未启用时回退 `Start`） | 0ms | 2 | 4 | 100ms | 1500ms | 0 | 0 | 0 | `≤4` |
+| `OpenApp` | `open_app`/`app.open` | 150ms | 2 | 5 | 300ms | 4500ms | 2800ms | 400ms | 7 | `≤12`（无图） |
 
-启用策略要求 `InitialDelay + (MinSamples-1)*MinDwell < MaxBudget`（严格小于），默认各档在名义等待下限外至少保留 `1000ms` 抓帧余量，慢帧不会跳过第 2 帧；`ActGesture` 另要求 `MaxBudget - (InitialDelay + 2*MinDwell) >= 1000ms` 以容纳第 3 帧。`observe` 与重验交付不做采样（`unknown/0/not_sampled`）。
+启用策略要求 `MaxBudget <= maxSettleBudget (5s)` 且 `InitialDelay + (MinSamples-1)*MinDwell < MaxBudget`（严格小于），默认各档在名义等待下限外至少保留 `1000ms` 抓帧余量，慢帧不会跳过第 2 帧；`ActGesture` 另要求 `MaxBudget - (InitialDelay + 2*MinDwell) >= 1000ms` 以容纳第 3 帧。启用近空续采时（`SparseMaxWait > 0`），另要求 `SparseMaxSamples >= 1`、`SparseMaxWait > InitialDelay`、`SparseMaxWait + (MinSamples-1)*MinDwell < MaxBudget`，且 `ActGesture` 要求 `MaxBudget - (SparseMaxWait + 2*MinDwell) >= 1000ms`（`SparseMaxWait == 0` 时要求 `SparsePollInterval == 0` 且 `SparseMaxSamples == 0`）。`observe` 与重验交付不做采样（`unknown/0/not_sampled`）。
+
+   **近空树条件续采**：仅对 `app.open` 已确认执行路径与全部四档 `act`（含 `text` 部分结果回退与 `focus_unconfirmed` 交付路径）启用，通过 `phase` 封闭白名单排除 `start`/`StartVirtual`、`app.claim`/`app.handoff`/`app.close`/`app.kill`、`observe`、独立 `wait_for`、`act.wait_for` 与 `app.open` 的未确认归属分支。`compact` 树近空判据（A+B）跳过 `root`、`context`、链占位符（`IsChain()`）与离屏 `GeometryUnknown` 节点本身（继续递归其子节点），累计非空白码点数 `textRunes`（`Label`、非受保护 `Value` 与 `Hint`）与交互节点数 `interactive`（`len(Actions) > 0`），以 `tree == nil || tree.Root == nil || (textRunes < 20 && interactive < 4)` 判定近空；不采信类名、资源 ID、节点面积或业务文案关键词。前景与退化守卫：已确认执行的 `app.open` 允许首帧 `foreground.state` 为 `none` 或 `unknown` 时续采，未确认归属分支禁用近空续采；`act` 在动作后 `foreground.state == "none"` 时不续采，仅在满足“富页变近空（`!prevSparse`）”、“前台 `State`/`Package`/`TaskID` 切换”或“交互归零退化（`prevInteractive > 0 && curInteractive == 0`）”之一时进入近空期。
+
+   单次收敛至多进入一次近空期（支持迟发进入）；近空期内不因相邻两帧全等或手势三帧位移提前结束，按 `SparsePollInterval` 续采。总有效帧硬上限 `maxTotal = MaxSamples + SparseMaxSamples`（带图刷新帧可在此基础上多 1 帧）。破空时封闭重入（`sparseExhausted=true`），重置常规帧计数 `normalSamples=1` 及手势三帧窗口，转入常规收敛并独立按 `normalSamples >= MinSamples` 判稳。到达 `SparseMaxWait`、`SparseMaxSamples`、`maxTotal` 或 `MaxBudget` 时封闭重入：若末两帧已全等且跨度 `>= MinDwell`（且 `samples >= MinSamples`），立即置 `stable` 收口而不空耗破空预留余量；否则置 `normalSamples=1` 转入常规收敛。带图路径读图后强制关闭近空续采（`inSparse=false`、`sparseExhausted=true`），先采集至多一次刷新帧；若未收口而继续进入 `settleUntilStable`，后续采样另受 `(now - imageAt) + gap + lastTook <= ImageMaxSpan (3s)` 护栏封顶（最终附图的树-图跨度仍由 `staleImage` 按 `ImageMaxSpan` 校验）；手势放宽开关 `allowRelax` 按 `normalSamples+1 <= MaxSamples` 与 `maxTotal` 共同判定。`observation.settle` 事件仅在当次收敛进入过近空期时附白名单键 `sparse_samples`（整数）与 `sparse_resolved`（布尔），不进入公开响应、`quality` 或账本。
+
    `scroll`/`swipe` 保留两帧全等快速路径，并增加连续三帧位移证据：三帧须为同一次采样、显示/前台语境一致、唯一对应同一滚动容器或同一已证明起点视口；视口内可见子树只沿请求轴做同向刚性平移，交互对象与行唯一且顺序一致，尺寸、正交轴位置和结构不变。至少三个唯一锚点的位移区间须证明近期减速（`vBC 上界 < vAB 下界`），且预测漂移 `D = vBC 上界 × 250ms + 1px` 严格小于 C 帧的连续命中、可见性和轨迹安全余量 `M`（其中 `scroll` 在 A/B 帧验证原容器于静态梯队上限内存在可行起点并随帧重建委托准入遮罩，在 C 帧优先校验仍合法的原派发起点、否则按同上限重选代表起点，再按静态梯队上限计算移动子滚动容器进入该起点的首个正碰撞距离：各梯队均查同轴子级，L1/L2 另查未知轴，仅 L1 再查正交轴）。读取耗时、时间不确定度、预算或刷新帧使证据不足时回退严格比较；`text` 与其他动作保持原判据。
 2. **安全门禁与容量预算**：`CaptureMaxAge=15s`（超时报 `stale_screen`）；虚拟屏出现控制 App 报 `control_ui_on_virtual_display`；公开 full 上限 `128 KiB`，内部快照上限 `4 MiB`，留存总预算上限 `32 MiB`（超限报 `503 tree_too_large`）。
 3. **标签净化与 compact 投影**：
@@ -413,7 +418,7 @@ flowchart LR
 
 ### 发布
 
-版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.104.0` / 契约 `76` / versionCode `110`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹，手机清单的 `mcp` 字段固定记录 SDK 版本、最新协议 `2026-07-28` 与有序 `supported_protocols=["2026-07-28","2025-11-25","2025-06-18"]`。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物，手机清单核验同时强制比对 `mcp` 字段。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。
+版本号与契约号唯一源自 [release/versions.json](../release/versions.json)（当前 `0.105.0` / 契约 `76` / versionCode `111`）。`./scripts/build-release.ps1` 与 `./scripts/build-host-tools.ps1` 在干净工作树生成清单，清单包含 `14` 工具的 `scripts/toolcatalog` 指纹，手机清单的 `mcp` 字段固定记录 SDK 版本、最新协议 `2026-07-28` 与有序 `supported_protocols=["2026-07-28","2025-11-25","2025-06-18"]`。构建后分别运行 `./scripts/verify-manifest.ps1 -Manifest build/release/manifest.json` 和 `./scripts/build-host-tools.ps1 -VerifyOnly`，两项核验均检查源码脏状态、提交和产物，手机清单核验同时强制比对 `mcp` 字段。正式发布遵循“核验清单 → 同签名覆盖安装（保留私有数据）→ 核验 `/health` 与 `status` → 独立探针验收 → 宿主重连”，完整流程见 [发布与回退](release.md)。
 
 ## 维护采证隔离
 

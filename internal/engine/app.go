@@ -361,7 +361,7 @@ func (e *Engine) finishAppError(op *operationState, phase string, view *protocol
 // appPostObservation performs the single full, image-free observation of the
 // original session display after one app action. A revoked session publishes
 // nothing; a failed capture is reported without rewriting the action outcome.
-func (e *Engine) appPostObservation(work *workState, op *operationState) (*protocol.Observation, string) {
+func (e *Engine) appPostObservation(work *workState, op *operationState, allowSparse bool) (*protocol.Observation, string) {
 	if e.detachedWorkRevoked(work) {
 		return nil, ""
 	}
@@ -369,7 +369,8 @@ func (e *Engine) appPostObservation(work *workState, op *operationState) (*proto
 	if session == nil {
 		return nil, ""
 	}
-	public, _, postErr := e.captureAndPublish(work.Ctx, work, session, true, false, appTool+"."+op.AppKind, nil)
+	public, _, postErr := e.captureAndPublishWithOptions(work.Ctx, work, session, true, false,
+		appTool+"."+op.AppKind, nil, nil, nil, allowSparse)
 	if postErr != nil {
 		return &protocol.Observation{
 			Status: "failed", Missing: []string{"tree"}, Error: postErr.Public(),
@@ -395,7 +396,7 @@ func (e *Engine) finishAppExecuted(work *workState, op *operationState, view *pr
 		e.addSessionIfEnded(result)
 		return result, nil
 	}
-	public, phase := e.appPostObservation(work, op)
+	public, phase := e.appPostObservation(work, op, true)
 	if public != nil {
 		result.Observation = public
 	}
@@ -437,7 +438,7 @@ func (e *Engine) finishAppUncertainWorkAfter(work *workState, op *operationState
 	result.Error = apiErr.Public()
 	phase := "dispatch"
 	if work != nil {
-		if public, postPhase := e.appPostObservation(work, op); public != nil {
+		if public, postPhase := e.appPostObservation(work, op, false); public != nil {
 			result.Observation = public
 			phase = postPhase
 		}

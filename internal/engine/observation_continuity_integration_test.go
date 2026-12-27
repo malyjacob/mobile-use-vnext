@@ -30,6 +30,16 @@ func continuationHarness(t *testing.T) *harness {
 	h.engine.cfg.Settle.AppAction.MinDwell = 0
 	h.engine.cfg.Settle.Start.MinDwell = 0
 	h.engine.cfg.Settle.OpenApp.MinDwell = 0
+	clearSparse := func(p *SettlePolicy) {
+		p.SparseMaxWait = 0
+		p.SparsePollInterval = 0
+		p.SparseMaxSamples = 0
+	}
+	clearSparse(&h.engine.cfg.Settle.Act)
+	clearSparse(&h.engine.cfg.Settle.ActGesture)
+	clearSparse(&h.engine.cfg.Settle.ActTextWrite)
+	clearSparse(&h.engine.cfg.Settle.ActKeyEdit)
+	clearSparse(&h.engine.cfg.Settle.OpenApp)
 	h.engine.cfg.Wait.MinDwell = 0
 	h.engine.cfg.Wait.StableFrames = 2
 	h.engine.cfg.Wait.MaxSamples = 8

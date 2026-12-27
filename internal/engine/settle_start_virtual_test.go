@@ -29,7 +29,10 @@ func TestDefaultSettleStartVirtualAndOpenAppCalibration(t *testing.T) {
 	if !policies.OpenApp.Enabled || policies.OpenApp.InitialDelay != 150*time.Millisecond ||
 		policies.OpenApp.MinDwell != 300*time.Millisecond ||
 		policies.OpenApp.MinSamples != 2 || policies.OpenApp.MaxSamples != 5 ||
-		policies.OpenApp.MaxBudget != 3*time.Second {
+		policies.OpenApp.MaxBudget != 4500*time.Millisecond ||
+		policies.OpenApp.SparseMaxWait != 2800*time.Millisecond ||
+		policies.OpenApp.SparsePollInterval != 400*time.Millisecond ||
+		policies.OpenApp.SparseMaxSamples != 7 {
 		t.Fatalf("open_app policy=%+v", policies.OpenApp)
 	}
 	if err := policies.Validate(); err != nil {

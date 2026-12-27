@@ -23,6 +23,11 @@ const textPartialPhase = "act.partial"
 // one standard acquisition.
 func (e *Engine) deliverTextPartialObservation(work *workState, session *sessionState,
 	partial *device.Capture, wantImage bool) (*protocol.Observation, *protocol.APIError) {
+	return e.deliverTextPartialObservationWithPrev(work, session, nil, partial, wantImage)
+}
+
+func (e *Engine) deliverTextPartialObservationWithPrev(work *workState, session *sessionState,
+	prevObs *observationState, partial *device.Capture, wantImage bool) (*protocol.Observation, *protocol.APIError) {
 	if !wantImage && partial != nil && partialForegroundUsable(partial.Foreground) {
 		public, stopped := e.publishTextPartialCapture(work, session, *partial)
 		if stopped != nil {
@@ -33,8 +38,8 @@ func (e *Engine) deliverTextPartialObservation(work *workState, session *session
 		}
 	}
 	policy := e.actSettlePolicy(settleActionTextWrite)
-	public, _, postErr := e.captureAndPublishWithSettle(work.Ctx, work, session, false, wantImage, "act", nil,
-		&policy)
+	public, _, postErr := e.captureAndPublishWithOptions(work.Ctx, work, session, false, wantImage,
+		"act", nil, prevObs, &policy, false)
 	return public, postErr
 }
 
@@ -115,7 +120,7 @@ func (e *Engine) publishTextPartialCapture(work *workState, session *sessionStat
 // revoked work never publishes and reports control_revoked, never a text
 // submission code.
 func (e *Engine) finishPartialText(work *workState, op *operationState,
-	session *sessionState, partialCapture *device.Capture,
+	session *sessionState, prevObs *observationState, partialCapture *device.Capture,
 	partialErr *protocol.APIError, wantImage bool) *protocol.Result {
 	e.clearDispatchUnknown(work)
 	e.mu.Lock()
@@ -124,7 +129,7 @@ func (e *Engine) finishPartialText(work *workState, op *operationState,
 	var public *protocol.Observation
 	if !revoked && !deadline {
 		var postErr *protocol.APIError
-		public, postErr = e.deliverTextPartialObservation(work, session, partialCapture, wantImage)
+		public, postErr = e.deliverTextPartialObservationWithPrev(work, session, prevObs, partialCapture, wantImage)
 		switch {
 		case postErr != nil && postErr.Code == protocol.CodeStopped:
 			public = nil
@@ -310,8 +315,8 @@ func focusUnconfirmedOutcome(op *operationState) bool {
 // clears the dispatch-unknown marker and runs one Act-tier settle capture while
 // the original authority still holds.
 func (e *Engine) finishTextFocusUnconfirmed(work *workState, op *operationState,
-	session *sessionState, focusTapEndedAt time.Time, dispatchErr *protocol.APIError,
-	wantImage bool) *protocol.Result {
+	session *sessionState, prevObs *observationState, focusTapEndedAt time.Time,
+	dispatchErr *protocol.APIError, wantImage bool) *protocol.Result {
 	e.clearDispatchUnknown(work)
 	e.mu.Lock()
 	revoked, deadline := e.textDeliveryAuthorityLocked(work, time.Now())
@@ -324,8 +329,8 @@ func (e *Engine) finishTextFocusUnconfirmed(work *workState, op *operationState,
 		work.SettleAnchor = focusTapEndedAt
 		policy := e.actSettlePolicy(settleActionAct)
 		var postErr *protocol.APIError
-		public, _, postErr = e.captureAndPublishWithSettle(work.Ctx, work, session, false,
-			wantImage, "act", nil, &policy)
+		public, _, postErr = e.captureAndPublishWithOptions(work.Ctx, work, session, false,
+			wantImage, "act", nil, prevObs, &policy, false)
 		if postErr != nil || !deliveredReadyObservation(public) {
 			public = nil
 		}

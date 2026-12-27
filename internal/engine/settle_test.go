@@ -391,7 +391,8 @@ func TestSettlePolicyValidation(t *testing.T) {
 		"dwell above budget":      {Act: SettlePolicy{Enabled: true, MinSamples: 2, MaxSamples: 4, MinDwell: 2 * time.Second, MaxBudget: time.Second}},
 		"negative initial delay":  {Act: SettlePolicy{Enabled: true, MinSamples: 2, MaxSamples: 4, InitialDelay: -time.Millisecond, MaxBudget: time.Second}},
 		"zero budget":             {Act: SettlePolicy{Enabled: true, MinSamples: 2, MaxSamples: 4, MaxBudget: 0}},
-		"budget above limit":      {OpenApp: SettlePolicy{Enabled: true, MinSamples: 2, MaxSamples: 5, MaxBudget: 4 * time.Second}},
+		"budget above limit":      {OpenApp: SettlePolicy{Enabled: true, MinSamples: 2, MaxSamples: 5, MaxBudget: 6 * time.Second}},
+		"budget at limit":         {OpenApp: SettlePolicy{Enabled: true, MinSamples: 2, MaxSamples: 5, MaxBudget: 5 * time.Second}},
 		"zero margin is rejected": {Act: SettlePolicy{Enabled: true, MinSamples: 2, MaxSamples: 4, MinDwell: time.Second, MaxBudget: time.Second}},
 		"delay makes margin zero": {Act: SettlePolicy{Enabled: true, MinSamples: 2, MaxSamples: 4,
 			InitialDelay: 900 * time.Millisecond, MinDwell: 100 * time.Millisecond, MaxBudget: time.Second}},
@@ -404,7 +405,7 @@ func TestSettlePolicyValidation(t *testing.T) {
 		t.Fatalf("the documented policy was rejected: %v", err)
 	}
 	for name, policies := range cases {
-		wantRejected := name != "disabled tier is exempt"
+		wantRejected := name != "disabled tier is exempt" && name != "budget at limit"
 		if err := policies.Validate(); (err != nil) != wantRejected {
 			t.Fatalf("%s: validate error = %v, want rejected=%v", name, err, wantRejected)
 		}
@@ -434,6 +435,18 @@ func TestDefaultSettlePoliciesLeaveCaptureMargin(t *testing.T) {
 		floor := policy.InitialDelay + time.Duration(policy.MinSamples-1)*policy.MinDwell
 		if margin := policy.MaxBudget - floor; margin < time.Second {
 			t.Fatalf("%s capture margin = %s, want at least 1s", name, margin)
+		}
+		if policy.SparseMaxWait > 0 {
+			breakoutFloor := policy.SparseMaxWait + time.Duration(policy.MinSamples-1)*policy.MinDwell
+			if margin := policy.MaxBudget - breakoutFloor; margin < time.Second {
+				t.Fatalf("%s sparse breakout margin = %s, want at least 1s", name, margin)
+			}
+			if name == "act_gesture" {
+				gestureFloor := policy.SparseMaxWait + 2*policy.MinDwell
+				if margin := policy.MaxBudget - gestureFloor; margin < time.Second {
+					t.Fatalf("%s sparse gesture three-frame margin = %s, want at least 1s", name, margin)
+				}
+			}
 		}
 	}
 }

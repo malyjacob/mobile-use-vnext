@@ -12,13 +12,14 @@ import (
 
 	"github.com/malyjacob/mobile-use-vnext/internal/device"
 	"github.com/malyjacob/mobile-use-vnext/internal/eventlog"
+	"github.com/malyjacob/mobile-use-vnext/internal/observation"
 	"github.com/malyjacob/mobile-use-vnext/internal/protocol"
 )
 
 // maxSettleBudget bounds any single settle run. Together with the per-phase
 // work windows this keeps one convergence wait inside a small fraction of the
 // operation it belongs to.
-const maxSettleBudget = 3 * time.Second
+const maxSettleBudget = 5 * time.Second
 
 // SettlePolicy is the fixed convergence policy of one acquisition phase. It is
 // service policy: no request field carries it and the calling agent can
@@ -34,6 +35,12 @@ type SettlePolicy struct {
 	// that cannot agree with the quiet frame yet. The run clock and budget both
 	// start before the delay, so the delay is always inside MaxBudget.
 	InitialDelay time.Duration
+	// SparseMaxWait, SparsePollInterval and SparseMaxSamples bound the optional
+	// continuation window when an admitted phase lands on a sparse compact tree.
+	// Zero values disable sparse continuation.
+	SparseMaxWait      time.Duration
+	SparsePollInterval time.Duration
+	SparseMaxSamples   int
 }
 
 // SettlePolicies holds the per-phase policies. observe and shell have none:
@@ -67,23 +74,35 @@ func DefaultSettlePolicies() SettlePolicies {
 	return SettlePolicies{
 		Act: SettlePolicy{
 			Enabled: true, MinSamples: 2, MaxSamples: 4,
-			MinDwell: 260 * time.Millisecond, MaxBudget: 2200 * time.Millisecond,
-			InitialDelay: 200 * time.Millisecond,
+			MinDwell: 260 * time.Millisecond, MaxBudget: 3500 * time.Millisecond,
+			InitialDelay:       200 * time.Millisecond,
+			SparseMaxWait:      1800 * time.Millisecond,
+			SparsePollInterval: 350 * time.Millisecond,
+			SparseMaxSamples:   6,
 		},
 		ActGesture: SettlePolicy{
 			Enabled: true, MinSamples: 2, MaxSamples: 4,
-			MinDwell: 175 * time.Millisecond, MaxBudget: 2500 * time.Millisecond,
-			InitialDelay: 500 * time.Millisecond,
+			MinDwell: 175 * time.Millisecond, MaxBudget: 3800 * time.Millisecond,
+			InitialDelay:       500 * time.Millisecond,
+			SparseMaxWait:      2100 * time.Millisecond,
+			SparsePollInterval: 350 * time.Millisecond,
+			SparseMaxSamples:   5,
 		},
 		ActTextWrite: SettlePolicy{
 			Enabled: true, MinSamples: 2, MaxSamples: 3,
-			MinDwell: 200 * time.Millisecond, MaxBudget: 1400 * time.Millisecond,
-			InitialDelay: 80 * time.Millisecond,
+			MinDwell: 200 * time.Millisecond, MaxBudget: 2600 * time.Millisecond,
+			InitialDelay:       80 * time.Millisecond,
+			SparseMaxWait:      1200 * time.Millisecond,
+			SparsePollInterval: 300 * time.Millisecond,
+			SparseMaxSamples:   4,
 		},
 		ActKeyEdit: SettlePolicy{
 			Enabled: true, MinSamples: 2, MaxSamples: 3,
-			MinDwell: 200 * time.Millisecond, MaxBudget: 1400 * time.Millisecond,
-			InitialDelay: 80 * time.Millisecond,
+			MinDwell: 200 * time.Millisecond, MaxBudget: 2600 * time.Millisecond,
+			InitialDelay:       80 * time.Millisecond,
+			SparseMaxWait:      1200 * time.Millisecond,
+			SparsePollInterval: 300 * time.Millisecond,
+			SparseMaxSamples:   4,
 		},
 		AppAction: SettlePolicy{
 			Enabled: true, MinSamples: 2, MaxSamples: 5,
@@ -95,9 +114,14 @@ func DefaultSettlePolicies() SettlePolicies {
 		StartVirtual: SettlePolicy{Enabled: true, MinSamples: 2, MaxSamples: 4, MinDwell: 100 * time.Millisecond, MaxBudget: 1500 * time.Millisecond},
 		// The launch/focus verification already consumed part of the transition;
 		// the initial delay is deducted through work.SettleAnchor.
-		OpenApp: SettlePolicy{Enabled: true, MinSamples: 2, MaxSamples: 5,
+		OpenApp: SettlePolicy{
+			Enabled: true, MinSamples: 2, MaxSamples: 5,
 			InitialDelay: 150 * time.Millisecond, MinDwell: 300 * time.Millisecond,
-			MaxBudget: 3 * time.Second},
+			MaxBudget:          4500 * time.Millisecond,
+			SparseMaxWait:      2800 * time.Millisecond,
+			SparsePollInterval: 400 * time.Millisecond,
+			SparseMaxSamples:   7,
+		},
 	}
 }
 
@@ -125,6 +149,10 @@ func (p SettlePolicies) Validate() error {
 			// windows to leave a real capture window for the reacting frames.
 			if entry.policy.MaxBudget-(entry.policy.InitialDelay+2*entry.policy.MinDwell) < time.Second {
 				return fmt.Errorf("%s: budget must leave at least 1000ms beyond the first delay and two dwell windows", entry.name)
+			}
+			if entry.policy.SparseMaxWait > 0 &&
+				entry.policy.MaxBudget-(entry.policy.SparseMaxWait+2*entry.policy.MinDwell) < time.Second {
+				return fmt.Errorf("%s: budget must leave at least 1000ms beyond sparse wait and two dwell windows", entry.name)
 			}
 		}
 	}
@@ -154,6 +182,24 @@ func (p SettlePolicy) validate() error {
 	// frame reads and scheduling variance. Equality already leaves none.
 	if p.InitialDelay+time.Duration(p.MinSamples-1)*p.MinDwell >= p.MaxBudget {
 		return errors.New("initial delay plus minimum dwell must stay below the budget")
+	}
+	if p.SparseMaxWait < 0 || p.SparsePollInterval < 0 || p.SparseMaxSamples < 0 {
+		return errors.New("sparse policy fields must not be negative")
+	}
+	if p.SparseMaxWait == 0 {
+		if p.SparsePollInterval != 0 || p.SparseMaxSamples != 0 {
+			return errors.New("sparse poll interval and max samples must be zero when sparse wait is disabled")
+		}
+		return nil
+	}
+	if p.SparseMaxSamples < 1 {
+		return errors.New("sparse max samples must be at least 1 when sparse wait is enabled")
+	}
+	if p.SparseMaxWait <= p.InitialDelay {
+		return errors.New("sparse max wait must exceed initial delay")
+	}
+	if p.SparseMaxWait+time.Duration(p.MinSamples-1)*p.MinDwell >= p.MaxBudget {
+		return errors.New("sparse max wait plus minimum dwell must stay below the budget")
 	}
 	return nil
 }
@@ -322,9 +368,11 @@ type sampleFrame struct {
 	projection *Projection
 	digest     sampleDigest
 	took       time.Duration // wall-clock cost of reading and digesting this frame
-	readTook   time.Duration // wall-clock hierarchy read cost, from
+	readTook time.Duration // wall-clock hierarchy read cost, from
 	// CapturedAt to the end of the read. It is the time uncertainty of the
 	// content this frame proves.
+	sparse            bool
+	sparseInteractive int
 }
 
 // settleRun is the accumulated state of one convergence attempt. It is local
@@ -332,12 +380,14 @@ type sampleFrame struct {
 // observation. stopReason is always one of the protocol quality stop reasons
 // once the run is complete, so a projection can never leave it empty.
 type settleRun struct {
-	frame      *sampleFrame
-	samples    int
-	stable     bool
-	stopReason string
-	started    time.Time
-	lastTook   time.Duration
+	frame         *sampleFrame
+	samples       int
+	normalSamples int
+	sparseSamples int
+	stable        bool
+	stopReason    string
+	started       time.Time
+	lastTook      time.Duration
 	// window holds at most three consecutive valid frames of a gesture run.
 	// It is the local evidence of the three-frame displacement proof and is
 	// discarded with the run.
@@ -345,13 +395,19 @@ type settleRun struct {
 	// budgetExited records that the ordinary loop stopped because the next
 	// sample no longer fit the budget. A later image refresh may only complete
 	// an exact pair then.
-	budgetExited bool
+	budgetExited    bool
+	inSparse        bool
+	sparseEntered   bool
+	sparseExhausted bool
+	lastPairEqual   bool
+	lastPairSpan    time.Duration
+	imageAt         time.Time
 }
 
 // captureSample reads one frame and digests it without touching continuity
 // state. It runs entirely outside the state lock.
 func (e *Engine) captureSample(ctx context.Context, work *workState, session *sessionState,
-	phase string) (*sampleFrame, *protocol.APIError) {
+	phase string, needSparse bool) (*sampleFrame, *protocol.APIError) {
 	started := time.Now()
 	cap, apiErr := e.readCapture(ctx, work, session, phase+".settle")
 	if apiErr != nil {
@@ -369,6 +425,12 @@ func (e *Engine) captureSample(ctx context.Context, work *workState, session *se
 	frame := &sampleFrame{
 		capture: cap, digest: digest,
 		took: time.Since(started), readTook: readTook,
+	}
+	if needSparse {
+		compact := observation.ProjectCompactTreeWithDecorations(projection.Tree, projection.DecorationSource)
+		stats := sparseStatsOf(compact)
+		frame.sparse = stats.isSparse
+		frame.sparseInteractive = stats.interactive
 	}
 	if work.GestureSettle != nil {
 		// The three-frame proof compares raw evidence and the public mapping.
@@ -407,6 +469,11 @@ func settleInitialWait(policy SettlePolicy, work *workState, started time.Time) 
 // exactly like the quiet-window waits.
 func (e *Engine) settleCapture(ctx context.Context, work *workState, session *sessionState,
 	phase string, policy SettlePolicy) (*settleRun, *protocol.APIError) {
+	return e.settleCaptureWithGuard(ctx, work, session, phase, policy, settleSparseGuard{})
+}
+
+func (e *Engine) settleCaptureWithGuard(ctx context.Context, work *workState, session *sessionState,
+	phase string, policy SettlePolicy, guard settleSparseGuard) (*settleRun, *protocol.APIError) {
 	// not_sampled is the zero fact of a run that never reached its first
 	// comparison; every completed exit below overwrites it with the real reason.
 	run := &settleRun{started: time.Now(), stopReason: protocol.QualityStopNotSampled}
@@ -420,17 +487,23 @@ func (e *Engine) settleCapture(ctx context.Context, work *workState, session *se
 	if e.workRevoked(work) || ctx.Err() != nil {
 		return nil, stopped
 	}
-	frame, apiErr := e.captureSample(ctx, work, session, phase)
+	frame, apiErr := e.captureSample(ctx, work, session, phase, guard.enabled)
 	if apiErr != nil {
 		return nil, apiErr
 	}
 	run.frame = frame
 	run.samples = 1
+	run.normalSamples = 1
 	run.lastTook = frame.took
 	if work.GestureSettle != nil {
 		run.window = append(run.window, frame)
 	}
-	if apiErr := e.settleUntilStable(ctx, work, session, phase, policy, run); apiErr != nil {
+	if sparseEligible(guard, frame) {
+		run.inSparse = true
+		run.sparseEntered = true
+		run.window = nil
+	}
+	if apiErr := e.settleUntilStable(ctx, work, session, phase, policy, guard, run); apiErr != nil {
 		return nil, apiErr
 	}
 	return run, nil
@@ -442,11 +515,66 @@ func (e *Engine) settleCapture(ctx context.Context, work *workState, session *se
 // distance between two sample starts, which is why a converged pair is always
 // published as its later frame: the earlier one is never re-sent after a wait.
 func (e *Engine) settleUntilStable(ctx context.Context, work *workState, session *sessionState,
-	phase string, policy SettlePolicy, run *settleRun) *protocol.APIError {
+	phase string, policy SettlePolicy, guard settleSparseGuard, run *settleRun) *protocol.APIError {
 	stopped := protocol.NewError(409, protocol.CodeStopped, "原会话已撤销")
+	maxTotal := policy.MaxSamples + policy.SparseMaxSamples
 	for {
 		if e.workRevoked(work) || ctx.Err() != nil {
 			return stopped
+		}
+		if run.inSparse {
+			gap := policy.SparsePollInterval - time.Since(run.frame.capture.CapturedAt)
+			if gap < 0 {
+				gap = 0
+			}
+			elapsed := time.Since(run.started)
+			canPoll := run.sparseSamples < policy.SparseMaxSamples &&
+				run.samples < maxTotal &&
+				elapsed+gap+run.lastTook <= policy.SparseMaxWait &&
+				elapsed+gap+run.lastTook <= policy.MaxBudget
+			if !canPoll {
+				run.inSparse = false
+				run.sparseExhausted = true
+				if run.lastPairEqual && run.samples >= policy.MinSamples && run.lastPairSpan >= policy.MinDwell {
+					run.normalSamples = max(1, policy.MinSamples-1)
+					run.stable = true
+					run.stopReason = protocol.QualityStopStable
+					return nil
+				}
+				run.normalSamples = 1
+				continue
+			}
+			if !pauseInterruptible(ctx, gap) {
+				return stopped
+			}
+			next, apiErr := e.captureSample(ctx, work, session, phase, true)
+			if apiErr != nil {
+				if apiErr.Code == protocol.CodeStopped {
+					return apiErr
+				}
+				run.stopReason = protocol.QualityStopUnreadable
+				return nil
+			}
+			prev := run.frame
+			run.samples++
+			run.sparseSamples++
+			run.lastTook = next.took
+			run.lastPairEqual = next.digest == prev.digest
+			run.lastPairSpan = next.capture.CapturedAt.Sub(prev.capture.CapturedAt)
+			run.frame = next
+			run.stable = false
+			if !sparseEligible(guard, next) {
+				run.inSparse = false
+				run.sparseExhausted = true
+				run.normalSamples = 1
+				run.lastPairEqual = false
+				if work.GestureSettle != nil {
+					run.window = []*sampleFrame{next}
+				}
+			} else {
+				run.window = nil
+			}
+			continue
 		}
 		gap := policy.MinDwell - time.Since(run.frame.capture.CapturedAt)
 		if gap < 0 {
@@ -455,13 +583,14 @@ func (e *Engine) settleUntilStable(ctx context.Context, work *workState, session
 		// Frame limit and budget are checked before the wait so a run never
 		// starts a sample it cannot keep. They stay separate so the published
 		// quality can name the real reason the run ended.
-		if run.samples+1 > policy.MaxSamples {
+		if run.normalSamples+1 > policy.MaxSamples || run.samples+1 > maxTotal {
 			run.stopReason = protocol.QualityStopMaxSamples
 			return nil
 		}
 		// Budget pre-check: estimate the next sample from the measured cost of
 		// the previous one and never start a sample that cannot fit.
-		if time.Since(run.started)+gap+run.lastTook > policy.MaxBudget {
+		if time.Since(run.started)+gap+run.lastTook > policy.MaxBudget ||
+			(!run.imageAt.IsZero() && time.Since(run.imageAt)+gap+run.lastTook > e.cfg.ImageMaxSpan) {
 			run.stopReason = protocol.QualityStopBudget
 			run.budgetExited = true
 			return nil
@@ -469,7 +598,8 @@ func (e *Engine) settleUntilStable(ctx context.Context, work *workState, session
 		if !pauseInterruptible(ctx, gap) {
 			return stopped
 		}
-		next, apiErr := e.captureSample(ctx, work, session, phase)
+		needSparse := run.sparseEntered || (guard.enabled && !run.sparseExhausted)
+		next, apiErr := e.captureSample(ctx, work, session, phase, needSparse)
 		if apiErr != nil {
 			if apiErr.Code == protocol.CodeStopped {
 				return apiErr
@@ -483,6 +613,18 @@ func (e *Engine) settleUntilStable(ctx context.Context, work *workState, session
 		if e.acceptSettleFrame(policy, run, next, work.GestureSettle, true) {
 			return nil
 		}
+		if guard.enabled && !run.sparseExhausted && sparseEligible(guard, next) {
+			if run.sparseSamples < policy.SparseMaxSamples &&
+				run.samples < maxTotal &&
+				time.Since(run.started) < policy.SparseMaxWait {
+				run.inSparse = true
+				run.sparseEntered = true
+				run.lastPairEqual = false
+				run.window = nil
+			} else {
+				run.sparseExhausted = true
+			}
+		}
 	}
 }
 
@@ -494,6 +636,7 @@ func (e *Engine) acceptSettleFrame(policy SettlePolicy, run *settleRun,
 	next *sampleFrame, clue *gestureSettleClue, allowRelax bool) bool {
 	previous := run.frame
 	run.samples++
+	run.normalSamples++
 	run.lastTook = next.took
 	if clue != nil {
 		run.window = append(run.window, next)
@@ -501,7 +644,7 @@ func (e *Engine) acceptSettleFrame(policy SettlePolicy, run *settleRun,
 			run.window = run.window[len(run.window)-3:]
 		}
 	}
-	if next.digest == previous.digest && run.samples >= policy.MinSamples {
+	if next.digest == previous.digest && run.normalSamples >= policy.MinSamples {
 		run.frame = next
 		run.stable = true
 		run.stopReason = protocol.QualityStopStable
@@ -700,13 +843,21 @@ func (e *Engine) logSettle(operationID, phase string, run *settleRun) {
 	if run == nil {
 		return
 	}
-	e.log.Event(eventlog.Debug, "observation.settle",
+	fields := []eventlog.Field{
 		eventlog.Str("operation_id", operationID),
 		eventlog.Str("phase", phase),
 		eventlog.Int("samples", run.samples),
 		eventlog.Bool("stable", run.stable),
 		eventlog.Str("stop_reason", run.stopReason),
-		eventlog.Duration("ms", time.Since(run.started)))
+		eventlog.Duration("ms", time.Since(run.started)),
+	}
+	if run.sparseEntered {
+		fields = append(fields,
+			eventlog.Int("sparse_samples", run.sparseSamples),
+			eventlog.Bool("sparse_resolved", run.frame != nil && !run.frame.sparse),
+		)
+	}
+	e.log.Event(eventlog.Debug, "observation.settle", fields...)
 }
 
 // logQuality records the quality of one publication attempt after its commit

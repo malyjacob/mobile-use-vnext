@@ -499,7 +499,7 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 		}
 	}
 	if operation.Type == "text" && !focusTapEndedAt.IsZero() && isFocusUnconfirmedError(dispatchErr) {
-		return e.finishTextFocusUnconfirmed(work, op, session, focusTapEndedAt, dispatchErr, req.Image), nil
+		return e.finishTextFocusUnconfirmed(work, op, session, obs, focusTapEndedAt, dispatchErr, req.Image), nil
 	}
 	if outcome == OutcomeUncertain {
 		e.markDispatchUnknown(work)
@@ -520,7 +520,7 @@ func (e *Engine) Act(ctx context.Context, agent, p string, req *protocol.ActRequ
 		// neither executed nor uncertain: it is the honest partial fact, with no
 		// unknown physical side effect. The delivery path clears the unknown
 		// dispatch marker itself before publishing.
-		return e.finishPartialText(work, op, session, partialCapture, dispatchErr, req.Image), nil
+		return e.finishPartialText(work, op, session, obs, partialCapture, dispatchErr, req.Image), nil
 	}
 	if outcome == OutcomeNotExecuted {
 		dispatchErr.Outcome = OutcomeNotExecuted
