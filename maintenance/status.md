@@ -1,5 +1,7 @@
 # 项目实施状态
 
+2026-12-28，`0.103.0`（契约 75，versionCode 109，`caf3a5d`）ref 点击与长按支持单次动作假定。OnePlus 保数据覆盖、独立 HTTP MCP 探针和 TouchOnly 两动作同 O 重试、警告回放、禁用拒绝通过。见[验证记录](verification/assume-action.md)。
+
 2026-12-27，`0.102.0`（契约 74，versionCode 108，`1fe0cd2`）act 请求拍平为顶层 kind。Go 全量、相关 eval 测试、双清单核验、OnePlus 保数据覆盖安装、独立 HTTP MCP 探针和拒绝后同 O 点击等待闭环通过。见[验证记录](verification/flatten-act-request.md)。
 
 2026-12-27，`0.101.0`（契约 73，versionCode 107，`e1b3701`）公开树装饰摘要与占位资源省略。全量回归、双清单、OnePlus 保数据覆盖安装及独立 HTTP MCP 探针通过。见[验证记录](verification/public-tree-decoration-folding.md)。

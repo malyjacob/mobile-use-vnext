@@ -1,6 +1,7 @@
 # 提案：允许调用方为 ref 点击与长按显式假定目标自身的动作能力
 
-状态：提案，未实现。
+状态：已实现（实现提交 `caf3a5de8a4437782539c8fbc5ab1b8f9e5c193e`，2026-12-28）。
+[实现与验证记录](../../verification/assume-action.md)
 基线提交：`3d5e96da4ffd08b95c923b310704a41b270a5fa6`（分支 `master`，`2026-12-28`）。
 适用范围：HTTP / MCP act 的 tap、long_press ref，终态回放与调用指导。
 影响范围：internal/{protocol,engine,client,mcp}、scripts/mcp-probe、skills/mobile-use、docs、release/versions.json 及生成文件，详见 §6。
@@ -173,6 +174,26 @@ Skill 对照独立自绘按钮与卡片标题，提示高风险操作先核对�
 3. 正式文档由独立只读子代理审计并收敛。代码和文档稳定后主代理集中执行 scripts/test-nonengine.ps1 与 scripts/test-engine.ps1，记录真实结果，先提交实现。
 4. 主代理从同一源码提交构建并核验清单，手机单 APK 保数据覆盖安装，完成 §8.2 最小实机闭环。核验主机清单并替换 Windows build/mcp-probe.exe，经双端口转发独立验证手机 HTTP MCP。依赖方配置和重连由用户处理。
 5. 补验证记录、实现 hash 与 §11，移入 implemented/ 并重写相对链接，单独提交归档。
+
+## 11. 实现结果
+
+### 11.1 已落地
+
+| 提案条目 | 代码落点 |
+| --- | --- |
+| §4 单次布尔、严格接入 | internal/protocol/requests.go 的 Operation.ValidateEffectiveDefaults、DecodeAct，encode.go 的 encodeOperation 和参数诊断表 |
+| §5 静态规划与新帧 | internal/engine/tap_scope.go 的 staticTapRefCheckWithOptions、tapPlan.acceptsTarget，act.go 的直接与委托父重验，act_rebind.go 的 buildPool、templateTargetGate 与 proveCoextensiveRebind |
+| §6 终态警告与指引 | protocol.ValidWarnings、原有 act 派发警告合并，internal/mcp/result_text.go 的 deriveResultV4Notes、schema.go 和 skills/mobile-use/SKILL.md |
+| §8 验证与交付 | scripts/mcp-probe 的目录、分支校验、decodeWarning 与 expectedResultV4Notes。双清单、手机覆盖、独立探针和实测见验证记录 |
+
+### 11.2 与提案不同或未执行
+
+| 项 | 结论与理由 |
+| --- | --- |
+| 审阅两项 | 均采纳并复检通过。探针独立校验目录和封闭警告码，必须同步。复用 touch_warning 同一顺位可保留其他提示预算 |
+| 客户端与结果编码 | 沿用请求编码和响应校验共用路径，仅新增客户端测试。既有结果编码调用 ValidWarnings，无需重复分支 |
+| 验证粒度 | STOP、超时、候选、换窗、瞬态重试等共用门禁沿用既有回归，未逐一与新参数作笛卡尔积。重叠、委托和重锚由主机验证。实机只测受控夹具，不外推第三方 App 或长按菜单效果 |
+| 外部依赖 | 按约定未切换依赖 Agent 或外部技能副本，仓库内更新技能指引 |
 
 ## 附：本提案不改变的事项
 
