@@ -32,7 +32,7 @@ Tree sufficient -> skip images. Final appearance alone -> `image=true` on the pl
 Avoid waiting on a word already on the launching button or a title that loads before list items. Wait for a unique destination control, actual result, or empty state:
 
 ```json
-{"reference":"O1","operation":{"type":"tap","target":{"ref":"n6"}},"wait_for":{"target":{"text":"Search","role":"input","action":"text"},"until":"unique"},"image":true}
+{"reference":"O1","kind":"tap","target":{"ref":"n6"},"wait_for":{"target":{"text":"Search","role":"input","action":"text"},"until":"unique"},"image":true}
 ```
 
 For two requirements (e.g. "Download" visible and "Preparing" gone), wait for the later signal and verify both on that same `O`.

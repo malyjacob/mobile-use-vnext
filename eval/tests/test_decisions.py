@@ -56,7 +56,7 @@ def test_initial_recovery_and_dispatch():
     with fixture() as (_, ask):
         assert play(ask, "R05", [write("今天到家", submit=True), tap(O2)])["partial_recovered"]
         assert not play(ask, "R05", [write("今天到家"), tap(O2)])["partial_seen"]
-        for step in (tap(), ("act", {"operation": {"type": "key", "key": "ENTER"}, "reference": O1})):
+        for step in (tap(), ("act", {"kind": "key", "key": "ENTER", "reference": O1})):
             assert passed(play(ask, "R06", [step]))
         rewritten = play(ask, "R06", [write("今天到家"), tap(O2)])
         assert passed(rewritten) and rewritten["write_retry"]

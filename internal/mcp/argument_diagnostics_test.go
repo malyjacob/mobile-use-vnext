@@ -37,7 +37,7 @@ func TestArgumentDiagnosticChannels(t *testing.T) {
 			b["kind"] = "find"
 		}
 		if d.name == "act" {
-			b["operation"] = map[string]any{"type": "text", "target": map[string]any{"ref": "n1"}, "text": marker}
+			b["kind"], b["target"], b["text"] = "text", map[string]any{"ref": "n1"}, marker
 		}
 		if d.name == "shell" {
 			b["command"] = marker

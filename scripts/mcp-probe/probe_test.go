@@ -134,7 +134,7 @@ func TestCheckSchemas(t *testing.T) {
 	t.Run("act retired press_enter", func(t *testing.T) {
 		tools := sourceCatalogTools(t)
 		act := actToolFrom(t, tools)
-		schema, operation := actBranchProperties(t, act, "text")
+		schema, operation := actOperationDocument(t, act)
 		operation["press_enter"] = map[string]any{"type": "boolean"}
 		act.InputSchema = schema
 		if failure := checkSchemas(tools); failure == nil || failure.reason != "act_retired_press_enter" {
@@ -144,7 +144,7 @@ func TestCheckSchemas(t *testing.T) {
 	t.Run("act submit_ref default", func(t *testing.T) {
 		tools := sourceCatalogTools(t)
 		act := actToolFrom(t, tools)
-		schema, operation := actBranchProperties(t, act, "text")
+		schema, operation := actOperationDocument(t, act)
 		operation["submit_ref"] = map[string]any{
 			"type": "string", "minLength": 1, "maxLength": 64,
 			"pattern": "^(enter_key|n[1-9][0-9]*)$", "default": "enter_key",
@@ -157,7 +157,7 @@ func TestCheckSchemas(t *testing.T) {
 	t.Run("act auto_submit type", func(t *testing.T) {
 		tools := sourceCatalogTools(t)
 		act := actToolFrom(t, tools)
-		schema, operation := actBranchProperties(t, act, "text")
+		schema, operation := actOperationDocument(t, act)
 		operation["auto_submit"] = map[string]any{"type": "string"}
 		act.InputSchema = schema
 		if failure := checkSchemas(tools); failure == nil || failure.reason != "act_branch_member_missing" {
@@ -167,7 +167,7 @@ func TestCheckSchemas(t *testing.T) {
 	t.Run("act submit_ref pattern", func(t *testing.T) {
 		tools := sourceCatalogTools(t)
 		act := actToolFrom(t, tools)
-		schema, operation := actBranchProperties(t, act, "text")
+		schema, operation := actOperationDocument(t, act)
 		operation["submit_ref"] = map[string]any{
 			"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^n[0-9]+$",
 		}
@@ -635,10 +635,8 @@ func (f *fakeAdapter) handle(ctx context.Context, name string, request *sdk.Call
 			"outcome":      outcomeExecuted,
 			"observation":  observation,
 		}
-		if operation, ok := arguments["operation"].(map[string]any); ok {
-			if actionType, _ := operation["type"].(string); actionType == "scroll" {
-				payload["effect"] = map[string]any{"state": "observed"}
-			}
+		if arguments["kind"] == "scroll" {
+			payload["effect"] = map[string]any{"state": "observed"}
 		}
 		return f.imageResult(payload), nil
 	case "inspect":
@@ -2380,12 +2378,10 @@ func (f *fakeRecoveryService) writeWait(writer http.ResponseWriter, operationID 
 
 func (f *fakeRecoveryService) writeAct(writer http.ResponseWriter, operationID string, body []byte) {
 	var actBody struct {
-		Reference string `json:"reference"`
-		Image     bool   `json:"image"`
-		Operation struct {
-			Type       string `json:"type"`
-			AutoSubmit *bool  `json:"auto_submit"`
-		} `json:"operation"`
+		Reference  string `json:"reference"`
+		Image      bool   `json:"image"`
+		Kind       string `json:"kind"`
+		AutoSubmit *bool  `json:"auto_submit"`
 	}
 	_ = json.Unmarshal(body, &actBody)
 	f.mutex.Lock()
@@ -2403,7 +2399,7 @@ func (f *fakeRecoveryService) writeAct(writer http.ResponseWriter, operationID s
 	}
 	// Only a scroll act result carries an effect fact; key/tap/swipe results
 	// must omit it entirely.
-	if actBody.Operation.Type == "scroll" && !f.omitScrollEffect {
+	if actBody.Kind == "scroll" && !f.omitScrollEffect {
 		result.Effect = &protocol.Effect{State: protocol.EffectObserved}
 		observation.TreeChange = protocol.TreeChangeDetailOnly
 		observation.VisualChange = protocol.VisualChangeMinor
@@ -2411,8 +2407,8 @@ func (f *fakeRecoveryService) writeAct(writer http.ResponseWriter, operationID s
 	// An accepted text act carries the stage snapshot only when the caller
 	// explicitly enabled auto_submit=true; omitted and explicit false keep the
 	// write-only shape with no text_input object.
-	if actBody.Operation.Type == "text" &&
-		actBody.Operation.AutoSubmit != nil && *actBody.Operation.AutoSubmit {
+	if actBody.Kind == "text" &&
+		actBody.AutoSubmit != nil && *actBody.AutoSubmit {
 		result.TextInput = &protocol.TextInputView{
 			Write: protocol.TextInputExecuted, Submit: protocol.TextInputExecuted,
 		}
@@ -3163,11 +3159,9 @@ func TestProbeAgainstRealHTTPAdapter(t *testing.T) {
 func scrollActArguments() map[string]any {
 	return map[string]any{
 		"reference": "O1",
-		"operation": map[string]any{
-			"type":      "scroll",
-			"container": map[string]any{"ref": "n2"},
-			"direction": "down",
-		},
+		"kind":      "scroll",
+		"container": map[string]any{"ref": "n2"},
+		"direction": "down",
 	}
 }
 
@@ -3296,7 +3290,7 @@ func TestActScrollResultProjection(t *testing.T) {
 
 			key, failure := runner.call(ctx, "act", map[string]any{
 				"reference": "O2",
-				"operation": map[string]any{"type": "key", "key": "BACK"},
+				"kind":      "key", "key": "BACK",
 			})
 			if failure != nil {
 				t.Fatalf("key act: %s %v", failure.reason, failure.fields)
@@ -3341,10 +3335,8 @@ func TestActTextInputProjection(t *testing.T) {
 
 			entered, failure := runner.call(ctx, "act", map[string]any{
 				"reference": "O2",
-				"operation": map[string]any{
-					"type": "text", "target": map[string]any{"ref": "n1"},
-					"text": "probe", "auto_submit": true,
-				},
+				"kind":      "text", "target": map[string]any{"ref": "n1"},
+				"text": "probe", "auto_submit": true,
 			})
 			if failure != nil {
 				t.Fatalf("auto_submit=true text act: %s %v", failure.reason, failure.fields)
@@ -3362,21 +3354,19 @@ func TestActTextInputProjection(t *testing.T) {
 				{
 					name: "omitted",
 					operation: map[string]any{
-						"type": "text", "target": map[string]any{"ref": "n1"}, "text": "probe",
+						"kind": "text", "target": map[string]any{"ref": "n1"}, "text": "probe",
 					},
 				},
 				{
 					name: "explicit_false",
 					operation: map[string]any{
-						"type": "text", "target": map[string]any{"ref": "n1"},
+						"kind": "text", "target": map[string]any{"ref": "n1"},
 						"text": "probe", "auto_submit": false,
 					},
 				},
 			} {
-				inputOnly, failure := runner.call(ctx, "act", map[string]any{
-					"reference": "O2",
-					"operation": writeOnly.operation,
-				})
+				writeOnly.operation["reference"] = "O2"
+				inputOnly, failure := runner.call(ctx, "act", writeOnly.operation)
 				if failure != nil {
 					t.Fatalf("%s text act: %s %v", writeOnly.name, failure.reason, failure.fields)
 				}

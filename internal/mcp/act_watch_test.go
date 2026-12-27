@@ -39,7 +39,7 @@ func TestActWatchForwardsPlanAndProjectsBothHalves(t *testing.T) {
 	})
 	adapter := &adapter{client: newTestDeviceClient(t, fake)}
 	execution := adapter.run(context.Background(), testDefinitionByName(t, "act"),
-		[]byte(`{"reference":"O1","operation":{"type":"key","key":"BACK"},"watch":{"fps":1,"frames":6}}`))
+		[]byte(`{"reference":"O1","kind":"key","key":"BACK","watch":{"fps":1,"frames":6}}`))
 	if execution.result == nil || execution.result.ActWatch == nil || execution.image == nil {
 		t.Fatalf("execution = %+v", execution)
 	}
@@ -98,8 +98,8 @@ func TestActWatchFailureKeepsTheActionSucceeded(t *testing.T) {
 	session := connectTestInMemory(t, newTestMCPServer(t, fake))
 	result := callTestTool(t, session, "act", map[string]any{
 		"reference": "O1",
-		"operation": map[string]any{"type": "key", "key": "BACK"},
-		"watch":     map[string]any{},
+		"kind":      "key", "key": "BACK",
+		"watch": map[string]any{},
 	})
 	if result.IsError {
 		t.Fatalf("executed act with a failed burst reported an error: %s", testTextContent(t, result))
@@ -172,7 +172,7 @@ func TestActWatchSchemaIsClosed(t *testing.T) {
 		t.Fatalf("act schema/description omit the burst contract")
 	}
 	if _, err := prepareCall(nil, definition, []byte(`{"reference":"O1",`+
-		`"operation":{"type":"key","key":"BACK"},"watch":{"fps":1,"frames":6}}`)); err != nil {
+		`"kind":"key","key":"BACK","watch":{"fps":1,"frames":6}}`)); err != nil {
 		t.Fatalf("prepareCall: %v", err)
 	}
 	_ = context.Background()

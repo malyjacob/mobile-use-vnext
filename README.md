@@ -248,7 +248,7 @@ Pass these arguments to `act` if `n6` opens Search and the field itself displays
 ```json
 {
   "reference": "O4821_72",
-  "operation": {"type": "tap", "target": {"ref": "n6"}},
+  "kind": "tap", "target": {"ref": "n6"},
   "wait_for": {
     "target": {"text": "Search", "role": "input", "action": "text"},
     "until": "unique"
@@ -268,11 +268,9 @@ Pass these arguments to `act`, replacing the observation ID and field reference 
 ```json
 {
   "reference": "O4821_72",
-  "operation": {
-    "type": "text",
-    "target": { "ref": "n2" },
-    "text": "Bluetooth"
-  }
+  "kind": "text",
+  "target": { "ref": "n2" },
+  "text": "Bluetooth"
 }
 ```
 

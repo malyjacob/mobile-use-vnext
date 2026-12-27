@@ -117,17 +117,17 @@ func TestFinishDecoratedPrefix(t *testing.T) {
 // engine work.
 func TestActRouteRejectsRetiredAndIllegalSubmitMembers(t *testing.T) {
 	bodies := []string{
-		`{"reference":"O1","operation":{"type":"text","target":{"ref":"n1"},"text":"x","press_enter":false}}`,
-		`{"reference":"O1","operation":{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":null}}`,
-		`{"reference":"O1","operation":{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":"true"}}`,
-		`{"reference":"O1","operation":{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":null}}`,
-		`{"reference":"O1","operation":{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":""}}`,
-		`{"reference":"O1","operation":{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":"enter"}}`,
-		`{"reference":"O1","operation":{"type":"text","target":{"ref":"n1"},"text":"x","submit_ref":"n5"}}`,
-		`{"reference":"O1","operation":{"type":"text","target":{"ref":"n1"},"text":"x","submit_ref":"enter_key"}}`,
-		`{"reference":"O1","operation":{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":false,"submit_ref":"n5"}}`,
-		`{"reference":"O1","operation":{"type":"key","key":"BACK","auto_submit":false}}`,
-		`{"reference":"O1","operation":{"type":"tap","target":{"ref":"n1"},"submit_ref":"n5"}}`,
+		`{"reference":"O1","kind":"text","target":{"ref":"n1"},"text":"x","press_enter":false}`,
+		`{"reference":"O1","kind":"text","target":{"ref":"n1"},"text":"x","auto_submit":null}`,
+		`{"reference":"O1","kind":"text","target":{"ref":"n1"},"text":"x","auto_submit":"true"}`,
+		`{"reference":"O1","kind":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":null}`,
+		`{"reference":"O1","kind":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":""}`,
+		`{"reference":"O1","kind":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":"enter"}`,
+		`{"reference":"O1","kind":"text","target":{"ref":"n1"},"text":"x","submit_ref":"n5"}`,
+		`{"reference":"O1","kind":"text","target":{"ref":"n1"},"text":"x","submit_ref":"enter_key"}`,
+		`{"reference":"O1","kind":"text","target":{"ref":"n1"},"text":"x","auto_submit":false,"submit_ref":"n5"}`,
+		`{"reference":"O1","kind":"key","key":"BACK","auto_submit":false}`,
+		`{"reference":"O1","kind":"tap","target":{"ref":"n1"},"submit_ref":"n5"}`,
 	}
 	for _, body := range bodies {
 		server := newAppTestServer()

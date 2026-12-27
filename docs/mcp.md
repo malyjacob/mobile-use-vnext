@@ -9,7 +9,7 @@
 flowchart LR
     Host["MCP 宿主<br/>(RikkaHub / Cursor / Antigravity / Claude)"] -->|POST /mcp + Bearer + 可选 Result-Mode| Adapter["cmd/device-mcp (127.0.0.1:18882)"]
     Adapter -->|strict decode + P 预分配| Client["internal/client"]
-    Client -->|POST /api/tool + Contract 73| Service["device-service (127.0.0.1:18880)"]
+    Client -->|POST /api/tool + Contract 74| Service["device-service (127.0.0.1:18880)"]
     Adapter -.->|文本投影| Text["result v4 + tree v8 / inspect v5 / shell v2 + ImageContent"]
     Adapter -.->|结构化投影| Struct["structuredContent (无损 Result JSON) + ImageContent"]
 ```
@@ -42,15 +42,16 @@ flowchart LR
 
 带显式 `O`/`P` 的只读工具（`status`/`inspect`/`diagnose`/`snap`/`watch`/`app list`）在该引用仍定位到本 Agent 当前未过期活动会话时续租至 20 分钟：`snap`/`watch`/`app list` 在通过工作位准入后续租，`inspect` 仅在树读取成功后重验归属再续租，`status`/`diagnose` 在按引用定位到该会话后续租；准入被拒、`inspect` 读取失败或引用未定位到当前活动会话时不续租。取得工作位后的截图失败不回退续租。`status({})`/`diagnose({})`、`app find` 与 `notify` 不续租。`keepalive` 省略或显式覆盖常规租期不影响 `O` 的 15 分钟输入窗口。
 
-- **`act`** 的根对象必填 `reference` 与 `operation`，可选 `image`、`watch` 和 `wait_for`。`properties.operation.anyOf` 为固定顺序的 **7 个封闭对象**：`type.enum` 依次为 `["tap","long_press"]`、`["text"]`、`["swipe"]`、`["scroll"]`、`["key"]`、`["double_tap"]`、`["pinch"]`（首支双值枚举合并 `tap` 与 `long_press`，其余 6 支单值枚举，合计不重不漏覆盖 8 种动作）。每个分支分别声明必填项、允许字段和默认值。`tap`/`long_press` 的 `target`、`text` 的 `target` 与 `scroll` 的 `container` 统一为单层封闭选择器对象 `{"type":"object","minProperties":1,"properties":{"ref":{...},"x":{...},"y":{...}},"additionalProperties":false}`（`ref` 为 1–64 字符字符串，`x`/`y` 为非负整数，不设 `required`，不内嵌 `anyOf`）：`{ref}` 与 `{x,y}` 均通过 Schema；`{}` 和未知键在 Schema 层拒绝；不带 `bubble` 的 `{"ref":"n1","x":1,"y":2}`、半坐标 `{"x":1}` 及半坐标带 `bubble` 属于 Schema 放行但由 `protocol.DecodeAct` 在认领前以 `conflicting_fields`/`missing_field` 受控拒绝的边界（不消费 `O`），而 `{"x":0,"y":1}` 携带 `bubble`（或 `ref` 混坐标携带 `bubble`）在 Schema 层即被分支 `not` 拒绝。`double_tap`/`pinch` 的 `target` 与 `swipe` 的 `from`/`to` 为纯坐标 `{x,y}` 封闭对象（`required:["x","y"]`），Schema 层即排除 `ref`。
+- **`act`** 的封闭根对象必填 `reference` 和 `kind`，动作参数与可选的 `image`、`watch`、`wait_for` 同级。按 [八种动作](interface.md#kind-八分支规范) 选择必填和可选参数。Schema 用一份属性表描述各动作，`direction` 和 `amount` 枚举各取并集，`amount` 无全局默认值。服务端在认领前拒绝缺参、跨动作字段和不适用的枚举，即使调用方通过 Schema 校验也可能收到 `invalid_request`。
+  - `target` 和 `container` 为单层封闭对象，至少有一个成员，只声明 `ref`（1–64 字符）、`x` 和 `y`（非负整数）。服务端要求引用和完整坐标二选一。根 `not` 排除带完整坐标的 `target` 与 `bubble` 并存。双击与缩放只接受坐标，服务端拒绝引用。`swipe` 的 `from` 和 `to` 在 Schema 中均要求完整坐标。
   - `scroll`：`container`（`ref` 或坐标 `{x,y}`）+ `direction`（`up`/`down`/`left`/`right`）+ 可选 `amount`（闭合四档 `step`/`half`/`page`/`full`，在完整裁剪视口内按二维 ACTION_DOWN 起点规划，可用跨度 15%/30%/60%/85%，注入时长固定 500/450/400/300ms，最小行程 32/48/48/48px，省略为 `page`；不接受 `duration_ms`）；
   - `swipe`：`from`/`to` + 可选 `duration_ms`（50–2000，默认 300）；
   - `tap`/`long_press`：ref 目标支持 presence-aware `bubble`（默认 `true`，坐标目标禁止携带）；
   - `text`：支持 presence-aware `auto_submit`（默认 `false`）与 `submit_ref`（仅在 `auto_submit=true` 时允许，Schema 通过 `if`/`then` 与 `enum: [true]` 声明该条件，服务端在认领前严格拒绝省略或 `auto_submit=false` 时携带 `submit_ref`；`auto_submit=true` 时省略按 `"enter_key"` 或指定 `^n[1-9][0-9]*$` ≤64 字符；已废除 `press_enter`）；
   - `key`：`key` 为 59 键固定枚举（导航/编辑/光标/剪贴板/`A`–`Z`/`0`–`9`），可选 `modifiers` 数组（`CTRL`/`ALT`/`SHIFT`/`META`，1–4 项、无重复、无 Schema 默认值）；`HOME`/`APP_SWITCH` 仅主屏且不接受修饰键，含 `META` 的组合仅主屏。
-  - `double_tap`：有效成员为 `type` 与 `target:{x,y}`（`O.screen` 像素、非负整数）。同一像素完成两次接触；该分支的 Schema 排除节点引用及所有其他动作专用字段。
-  - `pinch`：有效成员为 `type`、`target:{x,y}`（两触点固定中点）、必填 `direction`（`expand`/`contract`）与可选 `amount`（`small`/`normal`，省略 `normal`）；该分支的 Schema 排除节点引用及其他动作专用字段。触点沿固定中点对称张开或收拢，应用决定实际缩放比例。
-  - 知道要找的终页时，八种动作都可在 `operation` 同级传 `wait_for`。完整执行确认后按 [动作契约](interface.md#6-post-apiact) 选择后观察。内层只接受 `target/state/until/timeout_s/stable/full`，与独立等待共用三种模式。超时默认 5 秒，范围 1–40，要求稳定时至少 2 秒。空对象表示定时 5 秒。顶层 `image=true` 可附终页图，`watch` 与 `wait_for` 同传会在认领前被拒绝。
+  - `double_tap`：动作参数为 `kind` 与 `target:{x,y}`（`O.screen` 像素、非负整数）。同一像素完成两次接触；服务端拒绝节点引用及其他动作专用字段。
+  - `pinch`：动作参数为 `kind`、`target:{x,y}`（两触点固定中点）、必填 `direction`（`expand`/`contract`）与可选 `amount`（`small`/`normal`，省略 `normal`）；服务端拒绝节点引用及其他动作专用字段。触点沿固定中点对称张开或收拢，应用决定实际缩放比例。
+  - 知道要找的终页时，八种动作都可在顶层传 `wait_for`。完整执行确认后按 [动作契约](interface.md#6-post-apiact) 选择后观察。内层只接受 `target/state/until/timeout_s/stable/full`，与独立等待共用三种模式。超时默认 5 秒，范围 1–40，要求稳定时至少 2 秒。空对象表示定时 5 秒。顶层 `image=true` 可附终页图，`watch` 与 `wait_for` 同传会在认领前被拒绝。
   - 可选顶层 `watch={fps,frames}`：动作确认后、后观察树之前按独立连拍子阶段采样，成功时在同一次响应中交付一张分镜 JPEG（`ImageContent`）与最终 `O`，并用 `act_watch` 报告 `complete`/`failed`/`not_started`；根对象通过 `not` 声明与 `image=true` 互斥，严格解码在认领前拒绝该组合。MCP 返回 `isError=true` 和 `invalid_request`，直接调用 HTTP API 时返回 `422 invalid_request`。`image=false` 可与 `watch` 同传。八种动作均可携带。
 - **`snap`**：必填 `reference`（`O…`/`P…`，≤64 字节，拒绝自引用本次 `P`）。省略选择器读取全屏。`properties.region.anyOf` 依次列出 `top`/`middle`/`bottom` 字符串和四整数数组 `[left,top,right,bottom)`（右下边界不含）。两支类型互斥，故此处与 `oneOf` 接纳集合相同。仅 `O` 可传矩形或改用 `node`。`node` 与 `region` 互斥。显式 `strict` 即使为 `false` 也要求 `node`，默认 `false`，开启时装饰摘要返回 `422 invalid_target`，其他有效目标读图前重验一次，仍截原位置。遇 `target_changed`、`stale_screen` 或 `foreground_changed`，先重新观察、核对前台与目标。截图失败不交付替代 `O`。不消费 `O`，取位后按 20min 续租。见[截图规则与坐标回投](interface.md#51-post-apisnap)。
 - **`watch`**：必填 `reference`（`O…`/`P…`，≤64；拒绝自引用本次 `P`），可选 `fps`（闭合 `0.5`/`1`/`2`，默认 `1`）与 `frames`（整数 `2–12`，默认 `6`）。在单次调用内按绝对节拍连续采样，成功返回一张带 `#1..#N` 角标的分镜 JPEG（长边 ≤`2048px`、≤`2 MiB`）与 `watch` 摘要，共 1 个 `ImageContent`；不读树、不消费 `O`；引用通过准入后按 20min 续租。动作刚发生后的短暂画面优先用 `act(watch=…)`，采样从动作确认开始而不是等下一次工具调用。
@@ -62,7 +63,7 @@ flowchart LR
 
 ### 精简对象查询共用的目标和状态
 
-`inspect`、`wait_for` 和 `act.wait_for` 的输入 Schema 都内联同一对封闭对象。条件默认值在字段描述中给出，宿主无需补齐 `match` 或 `until`。`target` 和 `state` 是同级字段。它们描述页面条件，`act.operation.target` 和 `app.target` 各自使用本工具的字段。
+`inspect`、`wait_for` 和 `act.wait_for` 的输入 Schema 都内联同一对封闭对象。条件默认值在字段描述中给出，宿主无需补齐 `match` 或 `until`。`target` 和 `state` 是同级字段。它们描述页面条件，`act.target` 和 `app.target` 各自使用本工具的字段。
 
 | 字段 | 含义 |
 | --- | --- |

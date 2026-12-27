@@ -460,7 +460,7 @@ func TestDeviceMCPHTTPShutdownBlockedLegacyPostForcedExit(t *testing.T) {
 		"Mcp-Session-Id":       sid,
 		"Mcp-Protocol-Version": "2025-11-25",
 	}, `{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"act","arguments":`+
-		`{"reference":"O1","operation":{"type":"key","key":"BACK"}}}}`)
+		`{"reference":"O1","kind":"key","key":"BACK"}}}`)
 	postDone := make(chan struct{})
 	go func() {
 		response, err := http.DefaultClient.Do(postRequest)

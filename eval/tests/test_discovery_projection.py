@@ -87,15 +87,9 @@ def expected_projection_losses():
             "if", "then", "properties.target.minProperties", "properties.target.if",
             "properties.target.then", "properties.state.minProperties",
         ))
-    operation = "act.properties.operation.anyOf"
-    expected.update(f"{operation}[{i}].not" for i in (0, 4))  # tap/long_press, key
-    expected.update(f"{operation}[1].{k}" for k in ("if", "then"))  # text
-    # Single-layer {ref,x,y} selectors lose minProperties: tap/long_press target,
-    # text target and scroll container.
-    for index in (0, 1):
-        expected.add(f"{operation}[{index}].properties.target.minProperties")
-    expected.add(f"{operation}[3].properties.container.minProperties")
-    modifiers = f"{operation}[4].properties.modifiers"
+    expected.update({"act.if", "act.then", "act.properties.target.minProperties",
+                     "act.properties.container.minProperties"})
+    modifiers = "act.properties.modifiers"
     expected.add(f"{modifiers}.uniqueItems")
     for array in ("snap.properties.region.anyOf[1]", "app.properties.query.anyOf[1]", modifiers):
         expected.update(f"{array}.{k}" for k in ("minItems", "maxItems"))
@@ -131,25 +125,22 @@ def test_field_hints_survive_projection(discovery):
         if "until" in entry:
             require(entry["until"], "Only with target")
             require(entry["timeout_s"], "Minimum 2", "stable=true")
-    actions = {name: b["properties"]
-               for b in act["operation"]["anyOf"]
-               for name in b["properties"]["type"]["enum"]}
-    for name in ("tap", "long_press"):
-        require(actions[name]["bubble"], "For a ref only", "omit for coordinates")
+    require(act["bubble"], "For a ref only", "omit for coordinates")
+    require(act["kind"], "tap/long_press", "pinch")
     # Inspect drops minProperties from every single-layer {ref,x,y} selector, so
     # the adjacent field description must carry the exclusivity hint.
     for kind, member in (("tap", "target"), ("long_press", "target"), ("text", "target"), ("scroll", "container")):
-        field = actions[kind][member]
+        field = act[member]
         assert "minProperties" not in field
         require(field, "{ref}", "{x,y}", "never mix")
-    require(actions["text"]["submit_ref"], "Requires explicit auto_submit=true")
-    require(actions["key"]["modifiers"], "One to four distinct", "HOME", "APP_SWITCH")
+    require(act["submit_ref"], "Requires explicit auto_submit=true")
+    require(act["modifiers"], "One to four distinct", "HOME", "APP_SWITCH")
 
 
 def test_discovery_bundle_digest(discovery):
     """Lock the cross-attachment discovery bundle digest from the proposal."""
     _, catalog = discovery
-    assert catalog.digest == "d9ad253cd5510d0a834ff5066d2241bdae1724736f722d0dd7771a6fb31bc17c"
+    assert catalog.digest == "bad959ec71cd23250f86ff9c6c9b8bb92e74a4f378225b10fe31eebda96af074"
 
 
 @pytest.mark.parametrize("with_skill", [False, True])
@@ -179,9 +170,10 @@ def test_model_visible_catalog(discovery, with_skill, tmp_path):
         if visible[tool.name] != (tool.description, model_visible_params(tool.input_schema)):
             pytest.fail(f"{tool.name} changed between ToolParams and mock model")
     assert_region_visible(visible["snap"][1])
-    branches = visible["act"][1]["properties"]["operation"]["anyOf"]
-    assert [b["properties"]["type"]["enum"] for b in branches] == [
-        ["tap", "long_press"], ["text"], ["swipe"], ["scroll"], ["key"], ["double_tap"], ["pinch"],
+    act = visible["act"][1]["properties"]
+    assert "operation" not in act
+    assert act["kind"]["enum"] == [
+        "tap", "long_press", "text", "swipe", "scroll", "key", "double_tap", "pinch",
     ]
     assert set(visible["app"][1]["properties"]) == {
         "kind", "query", "reference", "scope", "app", "target", "restore_foreground",

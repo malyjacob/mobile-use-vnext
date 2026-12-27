@@ -20,17 +20,17 @@ func TestDecodeActWatchAdmission(t *testing.T) {
 		wantFrames    int
 		wantHasFrames bool
 	}{
-		{name: "omitted", body: `{"reference":"O1","operation":{"type":"key","key":"BACK"}}`,
+		{name: "omitted", body: `{"reference":"O1","kind":"key","key":"BACK"}`,
 			wantRef: "O1"},
-		{name: "empty object", body: `{"reference":"O1","operation":{"type":"key","key":"BACK"},"watch":{}}`,
+		{name: "empty object", body: `{"reference":"O1","kind":"key","key":"BACK","watch":{}}`,
 			wantRef: "O1"},
-		{name: "fps only", body: `{"reference":"O1","operation":{"type":"key","key":"BACK"},"watch":{"fps":2}}`,
+		{name: "fps only", body: `{"reference":"O1","kind":"key","key":"BACK","watch":{"fps":2}}`,
 			wantRef: "O1", wantFPS: 2, wantHasFPS: true},
-		{name: "frames only", body: `{"reference":"O1","operation":{"type":"key","key":"BACK"},"watch":{"frames":12}}`,
+		{name: "frames only", body: `{"reference":"O1","kind":"key","key":"BACK","watch":{"frames":12}}`,
 			wantRef: "O1", wantFrames: 12, wantHasFrames: true},
-		{name: "both members", body: `{"reference":"O1","operation":{"type":"key","key":"BACK"},"watch":{"fps":0.5,"frames":2}}`,
+		{name: "both members", body: `{"reference":"O1","kind":"key","key":"BACK","watch":{"fps":0.5,"frames":2}}`,
 			wantRef: "O1", wantFPS: 0.5, wantHasFPS: true, wantFrames: 2, wantHasFrames: true},
-		{name: "explicit image false", body: `{"reference":"O1","operation":{"type":"key","key":"BACK"},"image":false,"watch":{"fps":1}}`,
+		{name: "explicit image false", body: `{"reference":"O1","kind":"key","key":"BACK","image":false,"watch":{"fps":1}}`,
 			wantRef: "O1", wantFPS: 1, wantHasFPS: true},
 	}
 	for _, tc := range okCases {
@@ -64,21 +64,21 @@ func TestDecodeActWatchAdmission(t *testing.T) {
 		name string
 		body string
 	}{
-		{name: "null watch", body: `{"reference":"O1","operation":{"type":"key","key":"BACK"},"watch":null}`},
-		{name: "watch with image", body: `{"reference":"O1","operation":{"type":"key","key":"BACK"},"image":true,"watch":{"fps":1}}`},
-		{name: "watch not object", body: `{"reference":"O1","operation":{"type":"key","key":"BACK"},"watch":1}`},
-		{name: "watch array", body: `{"reference":"O1","operation":{"type":"key","key":"BACK"},"watch":[]}`},
-		{name: "unknown member", body: `{"reference":"O1","operation":{"type":"key","key":"BACK"},"watch":{"fps":1,"interval":500}}`},
-		{name: "duplicate fps", body: `{"reference":"O1","operation":{"type":"key","key":"BACK"},"watch":{"fps":1,"fps":2}}`},
-		{name: "null fps", body: `{"reference":"O1","operation":{"type":"key","key":"BACK"},"watch":{"fps":null}}`},
-		{name: "string fps", body: `{"reference":"O1","operation":{"type":"key","key":"BACK"},"watch":{"fps":"1"}}`},
-		{name: "interpolated fps", body: `{"reference":"O1","operation":{"type":"key","key":"BACK"},"watch":{"fps":1.5}}`},
-		{name: "unrepresentable fps", body: `{"reference":"O1","operation":{"type":"key","key":"BACK"},"watch":{"fps":1e400}}`},
-		{name: "null frames", body: `{"reference":"O1","operation":{"type":"key","key":"BACK"},"watch":{"frames":null}}`},
-		{name: "fractional frames", body: `{"reference":"O1","operation":{"type":"key","key":"BACK"},"watch":{"frames":2.5}}`},
-		{name: "frames below range", body: `{"reference":"O1","operation":{"type":"key","key":"BACK"},"watch":{"frames":1}}`},
-		{name: "frames above range", body: `{"reference":"O1","operation":{"type":"key","key":"BACK"},"watch":{"frames":13}}`},
-		{name: "watch on unknown operation", body: `{"reference":"O1","operation":{"type":"hover"},"watch":{"fps":1}}`},
+		{name: "null watch", body: `{"reference":"O1","kind":"key","key":"BACK","watch":null}`},
+		{name: "watch with image", body: `{"reference":"O1","kind":"key","key":"BACK","image":true,"watch":{"fps":1}}`},
+		{name: "watch not object", body: `{"reference":"O1","kind":"key","key":"BACK","watch":1}`},
+		{name: "watch array", body: `{"reference":"O1","kind":"key","key":"BACK","watch":[]}`},
+		{name: "unknown member", body: `{"reference":"O1","kind":"key","key":"BACK","watch":{"fps":1,"interval":500}}`},
+		{name: "duplicate fps", body: `{"reference":"O1","kind":"key","key":"BACK","watch":{"fps":1,"fps":2}}`},
+		{name: "null fps", body: `{"reference":"O1","kind":"key","key":"BACK","watch":{"fps":null}}`},
+		{name: "string fps", body: `{"reference":"O1","kind":"key","key":"BACK","watch":{"fps":"1"}}`},
+		{name: "interpolated fps", body: `{"reference":"O1","kind":"key","key":"BACK","watch":{"fps":1.5}}`},
+		{name: "unrepresentable fps", body: `{"reference":"O1","kind":"key","key":"BACK","watch":{"fps":1e400}}`},
+		{name: "null frames", body: `{"reference":"O1","kind":"key","key":"BACK","watch":{"frames":null}}`},
+		{name: "fractional frames", body: `{"reference":"O1","kind":"key","key":"BACK","watch":{"frames":2.5}}`},
+		{name: "frames below range", body: `{"reference":"O1","kind":"key","key":"BACK","watch":{"frames":1}}`},
+		{name: "frames above range", body: `{"reference":"O1","kind":"key","key":"BACK","watch":{"frames":13}}`},
+		{name: "watch on unknown operation", body: `{"reference":"O1","kind":"hover","watch":{"fps":1}}`},
 	}
 	for _, tc := range badBodies {
 		t.Run(tc.name, func(t *testing.T) {
@@ -108,7 +108,7 @@ func TestActWatchRequestEncoding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(body) != `{"reference":"O1","operation":{"type":"key","key":"BACK"},"image":false}` {
+	if string(body) != `{"reference":"O1","kind":"key","key":"BACK","image":false}` {
 		t.Fatalf("omitted watch body = %s", body)
 	}
 	req = base(&ActWatchOptions{FPS: 2, HasFPS: true, Frames: 4, HasFrames: true})
@@ -116,7 +116,7 @@ func TestActWatchRequestEncoding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(body) != `{"reference":"O1","operation":{"type":"key","key":"BACK"},"image":false,"watch":{"fps":2,"frames":4}}` {
+	if string(body) != `{"reference":"O1","kind":"key","key":"BACK","image":false,"watch":{"fps":2,"frames":4}}` {
 		t.Fatalf("present watch body = %s", body)
 	}
 	req = base(&ActWatchOptions{})
@@ -124,7 +124,7 @@ func TestActWatchRequestEncoding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(body) != `{"reference":"O1","operation":{"type":"key","key":"BACK"},"image":false,"watch":{}}` {
+	if string(body) != `{"reference":"O1","kind":"key","key":"BACK","image":false,"watch":{}}` {
 		t.Fatalf("empty watch body = %s", body)
 	}
 	bad := base(&ActWatchOptions{FPS: 1.5, HasFPS: true})

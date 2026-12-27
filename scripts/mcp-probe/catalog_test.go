@@ -6,7 +6,6 @@ import (
 	"encoding/json/v2"
 	"os"
 	"path/filepath"
-	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -226,339 +225,74 @@ func actOperationDocument(t *testing.T, act *sdk.Tool) (map[string]any, map[stri
 	if !ok {
 		t.Fatal("act properties missing")
 	}
-	operation, ok := properties["operation"].(map[string]any)
-	if !ok {
-		t.Fatal("act operation missing")
-	}
-	return document, operation
+	return document, properties
 }
 
-func actBranchProperties(t *testing.T, act *sdk.Tool, kind string) (map[string]any, map[string]any) {
-	t.Helper()
-	doc, operation := actOperationDocument(t, act)
-	raw, ok := operation["anyOf"].([]any)
-	if !ok {
-		t.Fatal("act operation anyOf missing")
-	}
-	for _, value := range raw {
-		branch, ok := value.(map[string]any)
-		if !ok {
-			continue
-		}
-		discriminator, found := schemaProperty(branch, "type")
-		if !found || !containsString(schemaEnumStrings(discriminator["enum"]), kind) {
-			continue
-		}
-		properties, ok := branch["properties"].(map[string]any)
-		if !ok {
-			t.Fatalf("act branch %q properties missing", kind)
-		}
-		return doc, properties
-	}
-	t.Fatalf("act branch %q missing", kind)
-	return nil, nil
-}
-
-// Exercise the focused checks directly, without the live/source equality gate.
-func TestActBranchMutations(t *testing.T) {
-	cases := []struct {
-		name, kind string
-		change     func(map[string]any)
-	}{
-		{"old shared shape", "", func(op map[string]any) { delete(op, "anyOf"); op["properties"] = map[string]any{} }},
-		{"missing branch", "", func(op map[string]any) { op["anyOf"] = op["anyOf"].([]any)[:6] }},
-		{"duplicate type", "pinch", func(b map[string]any) { p, _ := schemaProperty(b, "type"); p["enum"] = []any{"scroll"} }},
-		{"unknown type", "pinch", func(b map[string]any) { p, _ := schemaProperty(b, "type"); p["enum"] = []any{"drag"} }},
-		{"open branch", "key", func(b map[string]any) { b["additionalProperties"] = true }},
-		{"missing container", "scroll", func(b map[string]any) { delete(b["properties"].(map[string]any), "container") }},
-		{"scroll tiers", "scroll", func(b map[string]any) { p, _ := schemaProperty(b, "amount"); p["enum"] = []any{"small", "normal"} }},
-		{"pinch tiers", "pinch", func(b map[string]any) {
-			p, _ := schemaProperty(b, "amount")
-			p["enum"] = []any{"step", "half", "page", "full"}
-		}},
-		{"wrong scroll default", "scroll", func(b map[string]any) { p, _ := schemaProperty(b, "amount"); p["default"] = "step" }},
-		{"wrong pinch default", "pinch", func(b map[string]any) { p, _ := schemaProperty(b, "amount"); p["default"] = "small" }},
-		{"scroll direction", "scroll", func(b map[string]any) {
-			p, _ := schemaProperty(b, "direction")
-			p["enum"] = []any{"expand", "contract"}
-		}},
-		{"pinch direction", "pinch", func(b map[string]any) { p, _ := schemaProperty(b, "direction"); p["enum"] = []any{"up", "down"} }},
-		{"pinch missing direction", "pinch", func(b map[string]any) { b["required"] = []any{"type", "target"} }},
-		{"open coordinates", "double_tap", func(b map[string]any) { p, _ := schemaProperty(b, "target"); p["additionalProperties"] = true }},
-		{"pinch missing x", "pinch", func(b map[string]any) { p, _ := schemaProperty(b, "target"); p["required"] = []any{"y"} }},
-		{"double tap amount", "double_tap", func(b map[string]any) { b["properties"].(map[string]any)["amount"] = map[string]any{} }},
-		{"text selector missing minProperties", "text", func(b map[string]any) { p, _ := schemaProperty(b, "target"); delete(p, "minProperties") }},
-		{"swipe duration", "swipe", func(b map[string]any) { p, _ := schemaProperty(b, "duration_ms"); p["minimum"] = float64(10) }},
-		{"coordinates with bubble", "tap", func(b map[string]any) { delete(b, "not") }},
-		{"submit_ref without auto_submit", "text", func(b map[string]any) { delete(b, "if"); delete(b, "then") }},
-		{"text then uses const", "text", func(b map[string]any) {
-			then := b["then"].(map[string]any)
-			props := then["properties"].(map[string]any)
-			props["auto_submit"] = map[string]any{"const": true}
-		}},
-		{"home modifiers", "key", func(b map[string]any) { delete(b, "not") }},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+func TestActFlatMutations(t *testing.T) {
+	for _, name := range []string{"kind", "direction", "amount", "target", "container", "duration_ms", "required", "extra", "closed", "not", "default", "anyOf"} {
+		t.Run(name, func(t *testing.T) {
 			act := actToolFrom(t, sourceCatalogTools(t))
-			doc, op := actOperationDocument(t, act)
-			branches, err := indexActBranches(op)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if tc.kind == "" {
-				tc.change(op)
-			} else {
-				tc.change(branches[tc.kind])
+			doc, props := actOperationDocument(t, act)
+			switch name {
+			case "required":
+				doc["required"] = []any{"kind"}
+			case "extra":
+				props["operation"] = map[string]any{}
+			case "closed":
+				doc["additionalProperties"] = true
+			case "not":
+				delete(doc, "not")
+			case "anyOf":
+				doc["anyOf"] = []any{map[string]any{}}
+			case "default":
+				props["amount"].(map[string]any)["default"] = "page"
+			case "target", "container":
+				props[name].(map[string]any)["minProperties"] = float64(0)
+			case "duration_ms":
+				props[name].(map[string]any)["minimum"] = float64(0)
+			default:
+				props[name].(map[string]any)["enum"] = []any{"tap"}
 			}
 			act.InputSchema = doc
 			if checkActSchemas(act) == nil {
-				t.Fatal("invalid schema accepted")
+				t.Fatal("schema drift accepted")
 			}
 		})
 	}
 }
 
-// TestActOperationSevenBranchesV2 pins the merged operation branch list: one
-// shared tap/long_press branch in that exact discriminator order, six
-// single-kind branches, eight unique kinds in total, and reverse controls for
-// every branch-count, order and coverage mutation.
-func TestActOperationSevenBranchesV2(t *testing.T) {
-	t.Run("source act schema passes", func(t *testing.T) {
-		act := actToolFrom(t, sourceCatalogTools(t))
-		if failure := checkActSchemas(act); failure != nil {
-			t.Fatalf("source act schema rejected: %s %v", failure.reason, failure.fields)
-		}
-	})
-	t.Run("shared branch and order", func(t *testing.T) {
-		act := actToolFrom(t, sourceCatalogTools(t))
-		_, operation := actOperationDocument(t, act)
-		branches, failure := indexActBranches(operation)
-		if failure != nil {
-			t.Fatalf("source branches rejected: %s %v", failure.reason, failure.fields)
-		}
-		raw, _ := operation["anyOf"].([]any)
-		if len(raw) != 7 {
-			t.Fatalf("operation branches = %d, want 7", len(raw))
-		}
-		if reflect.ValueOf(branches["tap"]).Pointer() != reflect.ValueOf(branches["long_press"]).Pointer() {
-			t.Fatal("tap and long_press must share one branch")
-		}
-		first, found := schemaProperty(branches["tap"], "type")
-		if !found {
-			t.Fatal("shared branch discriminator missing")
-		}
-		enum := schemaEnumStrings(first["enum"])
-		if len(enum) != 2 || enum[0] != "tap" || enum[1] != "long_press" {
-			t.Fatalf("shared branch enum = %v, want [tap long_press]", enum)
-		}
-	})
-	mutations := []struct {
-		name   string
-		change func(operation map[string]any, branches actBranches)
-	}{
-		{"eight branches", func(op map[string]any, _ actBranches) {
-			raw := op["anyOf"].([]any)
-			op["anyOf"] = append(append([]any{}, raw...), raw[len(raw)-1])
-		}},
-		{"six branches", func(op map[string]any, _ actBranches) {
-			op["anyOf"] = op["anyOf"].([]any)[:6]
-		}},
-		{"shared branch missing long_press", func(_ map[string]any, branches actBranches) {
-			discriminator, _ := schemaProperty(branches["tap"], "type")
-			discriminator["enum"] = []any{"tap"}
-		}},
-		{"shared branch reversed enum", func(_ map[string]any, branches actBranches) {
-			discriminator, _ := schemaProperty(branches["tap"], "type")
-			discriminator["enum"] = []any{"long_press", "tap"}
-		}},
-		{"shared branch third kind", func(_ map[string]any, branches actBranches) {
-			discriminator, _ := schemaProperty(branches["tap"], "type")
-			discriminator["enum"] = []any{"tap", "long_press", "text"}
-		}},
-		{"text branch mixes double_tap", func(_ map[string]any, branches actBranches) {
-			discriminator, _ := schemaProperty(branches["text"], "type")
-			discriminator["enum"] = []any{"text", "double_tap"}
-		}},
-		{"second branch duplicates double_tap", func(_ map[string]any, branches actBranches) {
-			discriminator, _ := schemaProperty(branches["text"], "type")
-			discriminator["enum"] = []any{"double_tap"}
-		}},
-		{"shared branch open", func(_ map[string]any, branches actBranches) {
-			branches["tap"]["additionalProperties"] = true
-		}},
-		{"shared branch type not required", func(_ map[string]any, branches actBranches) {
-			branches["tap"]["required"] = []any{"target"}
-		}},
-		{"shared branch non-string enum", func(_ map[string]any, branches actBranches) {
-			discriminator, _ := schemaProperty(branches["tap"], "type")
-			discriminator["enum"] = []any{"tap", float64(1)}
-		}},
-	}
-	for _, tc := range mutations {
-		t.Run(tc.name, func(t *testing.T) {
-			act := actToolFrom(t, sourceCatalogTools(t))
-			doc, operation := actOperationDocument(t, act)
-			branches, failure := indexActBranches(operation)
-			if failure != nil {
-				t.Fatalf("source branches rejected: %s %v", failure.reason, failure.fields)
-			}
-			tc.change(operation, branches)
-			act.InputSchema = doc
-			if failure := checkActSchemas(act); failure == nil {
-				t.Fatal("invalid operation schema accepted")
-			}
-		})
-	}
-}
-
-// TestActSelectorSingleLayerMutations pins the single-layer closed {ref,x,y}
-// selector and proves every loosening or nested alternative is refused by the
-// focused act check. The snap.region and app.query guards stay pinned too.
-func TestActSelectorSingleLayerMutations(t *testing.T) {
-	selectorCases := []struct {
-		name   string
-		kind   string
-		member string
-		change func(map[string]any)
-	}{
-		{"tap target loses additionalProperties", "tap", "target", func(p map[string]any) { delete(p, "additionalProperties") }},
-		{"long_press target opens", "long_press", "target", func(p map[string]any) { p["additionalProperties"] = true }},
-		{"tap target loses minProperties", "tap", "target", func(p map[string]any) { delete(p, "minProperties") }},
-		{"tap target minProperties widened", "tap", "target", func(p map[string]any) { p["minProperties"] = float64(0) }},
-		{"text target gains nested anyOf", "text", "target", func(p map[string]any) {
-			p["anyOf"] = []any{
-				map[string]any{"type": "object", "required": []any{"ref"}, "additionalProperties": false},
-				map[string]any{"type": "object", "required": []any{"x", "y"}, "additionalProperties": false},
-			}
-		}},
-		{"text target gains required", "text", "target", func(p map[string]any) { p["required"] = []any{"ref"} }},
-		{"scroll container loses minProperties", "scroll", "container", func(p map[string]any) { delete(p, "minProperties") }},
-		{"scroll container loses additionalProperties", "scroll", "container", func(p map[string]any) { delete(p, "additionalProperties") }},
-		{"tap target drops ref maxLength", "tap", "target", func(p map[string]any) {
-			ref, _ := schemaProperty(p, "ref")
-			delete(ref, "maxLength")
-		}},
-		{"tap target widens ref maxLength", "tap", "target", func(p map[string]any) {
-			ref, _ := schemaProperty(p, "ref")
-			ref["maxLength"] = float64(65)
-		}},
-		{"tap target relaxes ref minLength", "tap", "target", func(p map[string]any) {
-			ref, _ := schemaProperty(p, "ref")
-			ref["minLength"] = float64(0)
-		}},
-		{"tap target drops coordinate minimum", "tap", "target", func(p map[string]any) {
-			x, _ := schemaProperty(p, "x")
-			delete(x, "minimum")
-		}},
-		{"tap target shifts coordinate minimum", "tap", "target", func(p map[string]any) {
-			y, _ := schemaProperty(p, "y")
-			y["minimum"] = float64(1)
-		}},
-		{"tap target renames coordinate type", "tap", "target", func(p map[string]any) {
-			y, _ := schemaProperty(p, "y")
-			y["type"] = "number"
-		}},
-		{"tap target adds undeclared member", "tap", "target", func(p map[string]any) {
-			p["properties"].(map[string]any)["z"] = map[string]any{"type": "integer"}
-		}},
-		{"double_tap target admits ref", "double_tap", "target", func(p map[string]any) {
-			p["properties"].(map[string]any)["ref"] = map[string]any{"type": "string"}
-		}},
-		{"double_tap target becomes open", "double_tap", "target", func(p map[string]any) { p["additionalProperties"] = true }},
-	}
-	for _, tc := range selectorCases {
-		t.Run(tc.name, func(t *testing.T) {
-			act := actToolFrom(t, sourceCatalogTools(t))
-			doc, operation := actOperationDocument(t, act)
-			branches, failure := indexActBranches(operation)
-			if failure != nil {
-				t.Fatalf("source branches rejected: %s %v", failure.reason, failure.fields)
-			}
-			selector, found := schemaProperty(branches[tc.kind], tc.member)
-			if !found {
-				t.Fatalf("branch %s missing %s", tc.kind, tc.member)
-			}
-			tc.change(selector)
-			act.InputSchema = doc
-			if failure := checkActSchemas(act); failure == nil {
-				t.Fatal("invalid selector accepted")
-			}
-		})
-	}
-	t.Run("snap region still guarded", func(t *testing.T) {
-		tools := sourceCatalogTools(t)
-		snap := findTool(tools, "snap")
-		var schema map[string]any
-		if err := json.Unmarshal(snap.InputSchema.(jsontext.Value), &schema); err != nil {
-			t.Fatal(err)
-		}
-		region, _ := schemaProperty(schema, "region")
-		band := region["anyOf"].([]any)[0].(map[string]any)
-		band["enum"] = []any{"top", "bottom"}
-		snap.InputSchema = schema
-		if failure := checkSchemas(tools); failure == nil || failure.reason != "snap_region_schema_invalid" {
-			t.Fatalf("failure = %v, want snap_region_schema_invalid", failure)
-		}
-	})
-	t.Run("app query still guarded", func(t *testing.T) {
-		tools := sourceCatalogTools(t)
-		app := findTool(tools, "app")
-		var schema map[string]any
-		if err := json.Unmarshal(app.InputSchema.(jsontext.Value), &schema); err != nil {
-			t.Fatal(err)
-		}
-		query, _ := schemaProperty(schema, "query")
-		array := query["anyOf"].([]any)[1].(map[string]any)
-		array["maxItems"] = float64(17)
-		app.InputSchema = schema
-		if failure := checkSchemas(tools); failure == nil || failure.reason != "app_query_schema_invalid" {
-			t.Fatalf("failure = %v, want app_query_schema_invalid", failure)
-		}
-	})
-}
-
-// TestActSelectorShapeAndAdmissionMatrix pins the documented (shape, admit)
-// boundary: the single-layer Schema admits the mixed and half-coordinate
-// combinations, while protocol.DecodeAct remains the authority that refuses
-// them before any claim.
 func TestActSelectorShapeAndAdmissionMatrix(t *testing.T) {
 	act := actToolFrom(t, sourceCatalogTools(t))
-	_, operation := actOperationDocument(t, act)
-	branches, failure := indexActBranches(operation)
-	if failure != nil {
-		t.Fatalf("source branches rejected: %s %v", failure.reason, failure.fields)
-	}
+	doc, _ := actOperationDocument(t, act)
 	cases := []struct {
 		name   string
-		kind   string
 		fields map[string]any
 		shape  bool
 		admit  bool
 	}{
-		{"tap_ref_and_coords_no_bubble", "tap", map[string]any{"type": "tap", "target": map[string]any{"ref": "n1", "x": 1, "y": 2}}, true, false},
-		{"long_press_ref_and_coords_no_bubble", "long_press", map[string]any{"type": "long_press", "target": map[string]any{"ref": "n1", "x": 1, "y": 2}}, true, false},
-		{"tap_half_coord", "tap", map[string]any{"type": "tap", "target": map[string]any{"x": 1}}, true, false},
-		{"tap_half_coord_bubble_false", "tap", map[string]any{"type": "tap", "target": map[string]any{"x": 1}, "bubble": false}, true, false},
-		{"tap_coords_bubble_false", "tap", map[string]any{"type": "tap", "target": map[string]any{"x": 0, "y": 1}, "bubble": false}, false, false},
-		{"tap_ref_and_coords_bubble_false", "tap", map[string]any{"type": "tap", "target": map[string]any{"ref": "n1", "x": 1, "y": 2}, "bubble": false}, false, false},
-		{"tap_target_empty", "tap", map[string]any{"type": "tap", "target": map[string]any{}}, false, false},
-		{"tap_target_unknown_member", "tap", map[string]any{"type": "tap", "target": map[string]any{"ref": "n1", "foo": 1}}, false, false},
-		{"tap_ref_only", "tap", map[string]any{"type": "tap", "target": map[string]any{"ref": "n1"}}, true, true},
-		{"tap_coords_only", "tap", map[string]any{"type": "tap", "target": map[string]any{"x": 1, "y": 2}}, true, true},
-		{"tap_ref_with_bubble_false", "tap", map[string]any{"type": "tap", "target": map[string]any{"ref": "n1"}, "bubble": false}, true, true},
-		{"long_press_coords_only", "long_press", map[string]any{"type": "long_press", "target": map[string]any{"x": 0, "y": 0}}, true, true},
-		{"text_ref_only", "text", map[string]any{"type": "text", "target": map[string]any{"ref": "n1"}, "text": "x"}, true, true},
-		{"scroll_container_ref_only", "scroll", map[string]any{"type": "scroll", "container": map[string]any{"ref": "n1"}, "direction": "down"}, true, true},
-		{"double_tap_ref_rejected", "double_tap", map[string]any{"type": "double_tap", "target": map[string]any{"ref": "n1"}}, false, false},
+		{"tap_ref_and_coords_no_bubble", map[string]any{"kind": "tap", "target": map[string]any{"ref": "n1", "x": 1, "y": 2}}, true, false},
+		{"long_press_ref_and_coords_no_bubble", map[string]any{"kind": "long_press", "target": map[string]any{"ref": "n1", "x": 1, "y": 2}}, true, false},
+		{"tap_half_coord", map[string]any{"kind": "tap", "target": map[string]any{"x": 1}}, true, false},
+		{"tap_half_coord_bubble_false", map[string]any{"kind": "tap", "target": map[string]any{"x": 1}, "bubble": false}, true, false},
+		{"tap_coords_bubble_false", map[string]any{"kind": "tap", "target": map[string]any{"x": 0, "y": 1}, "bubble": false}, false, false},
+		{"tap_ref_and_coords_bubble_false", map[string]any{"kind": "tap", "target": map[string]any{"ref": "n1", "x": 1, "y": 2}, "bubble": false}, false, false},
+		{"tap_target_empty", map[string]any{"kind": "tap", "target": map[string]any{}}, false, false},
+		{"tap_target_unknown_member", map[string]any{"kind": "tap", "target": map[string]any{"ref": "n1", "foo": 1}}, false, false},
+		{"tap_ref_only", map[string]any{"kind": "tap", "target": map[string]any{"ref": "n1"}}, true, true},
+		{"tap_coords_only", map[string]any{"kind": "tap", "target": map[string]any{"x": 1, "y": 2}}, true, true},
+		{"tap_ref_with_bubble_false", map[string]any{"kind": "tap", "target": map[string]any{"ref": "n1"}, "bubble": false}, true, true},
+		{"long_press_coords_only", map[string]any{"kind": "long_press", "target": map[string]any{"x": 0, "y": 0}}, true, true},
+		{"text_ref_only", map[string]any{"kind": "text", "target": map[string]any{"ref": "n1"}, "text": "x"}, true, true},
+		{"scroll_container_ref_only", map[string]any{"kind": "scroll", "container": map[string]any{"ref": "n1"}, "direction": "down"}, true, true},
+		{"double_tap_ref_rejected", map[string]any{"kind": "double_tap", "target": map[string]any{"ref": "n1"}}, true, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			branch := branches[tc.kind]
-			if shape := schemaAccepts(branch, tc.fields); shape != tc.shape {
+			tc.fields["reference"] = "O1"
+			if shape := schemaAccepts(doc, tc.fields); shape != tc.shape {
 				t.Fatalf("schemaAccepts = %t, want %t", shape, tc.shape)
 			}
-			encoded, err := json.Marshal(map[string]any{"reference": "O1", "operation": tc.fields})
+			encoded, err := json.Marshal(tc.fields)
 			if err != nil {
 				t.Fatalf("marshal: %v", err)
 			}
@@ -567,47 +301,6 @@ func TestActSelectorShapeAndAdmissionMatrix(t *testing.T) {
 				t.Fatalf("DecodeAct admit = %t, want %t (err = %v)", admit, tc.admit, apiErr)
 			}
 		})
-	}
-}
-
-// TestActBranchPropertiesCompatibility proves the shared helper resolves the
-// shared tap/long_press branch by discriminator enum membership while keeping
-// its signature for the sibling probe tests.
-func TestActBranchPropertiesCompatibility(t *testing.T) {
-	act := actToolFrom(t, sourceCatalogTools(t))
-	_, operation := actOperationDocument(t, act)
-	branches, failure := indexActBranches(operation)
-	if failure != nil {
-		t.Fatalf("source branches rejected: %s %v", failure.reason, failure.fields)
-	}
-	if reflect.ValueOf(branches["tap"]).Pointer() != reflect.ValueOf(branches["long_press"]).Pointer() {
-		t.Fatal("tap and long_press must share one branch")
-	}
-	if reflect.ValueOf(branches["tap"]).Pointer() == reflect.ValueOf(branches["text"]).Pointer() {
-		t.Fatal("text must own a separate branch")
-	}
-	_, tap := actBranchProperties(t, act, "tap")
-	_, longPress := actBranchProperties(t, act, "long_press")
-	_, text := actBranchProperties(t, act, "text")
-	if !semanticEqual(tap, longPress) {
-		t.Fatal("tap and long_press must return identical branch properties")
-	}
-	if semanticEqual(tap, text) {
-		t.Fatal("text must return its own branch properties")
-	}
-	tapType, found := tap["type"].(map[string]any)
-	if !found {
-		t.Fatal("shared branch discriminator missing")
-	}
-	if enum := schemaEnumStrings(tapType["enum"]); len(enum) != 2 || enum[0] != "tap" || enum[1] != "long_press" {
-		t.Fatalf("shared branch enum = %v, want [tap long_press]", enum)
-	}
-	textType, found := text["type"].(map[string]any)
-	if !found {
-		t.Fatal("text branch discriminator missing")
-	}
-	if enum := schemaEnumStrings(textType["enum"]); len(enum) != 1 || enum[0] != "text" {
-		t.Fatalf("text branch enum = %v, want [text]", enum)
 	}
 }
 
@@ -629,7 +322,7 @@ func TestDiscoveryMutations(t *testing.T) {
 	}
 	tools = sourceCatalogTools(t)
 	act := actToolFrom(t, tools)
-	doc, props := actBranchProperties(t, act, "text")
+	doc, props := actOperationDocument(t, act)
 	act.InputSchema = doc
 	option := props["auto_submit"].(map[string]any)
 	option["default"] = true
@@ -799,12 +492,8 @@ func TestSchemaDialectAndAppQueryMutations(t *testing.T) {
 	t.Run("act text const rejected by both checkSchemas and checkActSchemas", func(t *testing.T) {
 		tools := sourceCatalogTools(t)
 		act := actToolFrom(t, tools)
-		doc, op := actOperationDocument(t, act)
-		branches, err := indexActBranches(op)
-		if err != nil {
-			t.Fatal(err)
-		}
-		then := branches["text"]["then"].(map[string]any)
+		doc, _ := actOperationDocument(t, act)
+		then := doc["then"].(map[string]any)
 		thenProps := then["properties"].(map[string]any)
 		thenProps["auto_submit"] = map[string]any{"const": true}
 		act.InputSchema = doc
@@ -876,7 +565,7 @@ func TestCheckActKeySchema(t *testing.T) {
 	})
 	t.Run("key enum missing entry", func(t *testing.T) {
 		act := actToolFrom(t, sourceCatalogTools(t))
-		schema, operation := actBranchProperties(t, act, "key")
+		schema, operation := actOperationDocument(t, act)
 		key, ok := operation["key"].(map[string]any)
 		if !ok {
 			t.Fatal("operation.key missing")
@@ -900,7 +589,7 @@ func TestCheckActKeySchema(t *testing.T) {
 	})
 	t.Run("modifiers missing", func(t *testing.T) {
 		act := actToolFrom(t, sourceCatalogTools(t))
-		schema, operation := actBranchProperties(t, act, "key")
+		schema, operation := actOperationDocument(t, act)
 		delete(operation, "modifiers")
 		act.InputSchema = schema
 		if failure := checkActKeySchema(act); failure == nil ||
@@ -910,7 +599,7 @@ func TestCheckActKeySchema(t *testing.T) {
 	})
 	t.Run("modifiers default published", func(t *testing.T) {
 		act := actToolFrom(t, sourceCatalogTools(t))
-		schema, operation := actBranchProperties(t, act, "key")
+		schema, operation := actOperationDocument(t, act)
 		modifiers, ok := operation["modifiers"].(map[string]any)
 		if !ok {
 			t.Fatal("operation.modifiers missing")
@@ -924,7 +613,7 @@ func TestCheckActKeySchema(t *testing.T) {
 	})
 	t.Run("modifiers bounds mismatch", func(t *testing.T) {
 		act := actToolFrom(t, sourceCatalogTools(t))
-		schema, operation := actBranchProperties(t, act, "key")
+		schema, operation := actOperationDocument(t, act)
 		modifiers, ok := operation["modifiers"].(map[string]any)
 		if !ok {
 			t.Fatal("operation.modifiers missing")
@@ -938,7 +627,7 @@ func TestCheckActKeySchema(t *testing.T) {
 	})
 	t.Run("modifiers unique missing", func(t *testing.T) {
 		act := actToolFrom(t, sourceCatalogTools(t))
-		schema, operation := actBranchProperties(t, act, "key")
+		schema, operation := actOperationDocument(t, act)
 		modifiers, ok := operation["modifiers"].(map[string]any)
 		if !ok {
 			t.Fatal("operation.modifiers missing")
@@ -952,7 +641,7 @@ func TestCheckActKeySchema(t *testing.T) {
 	})
 	t.Run("modifiers items mismatch", func(t *testing.T) {
 		act := actToolFrom(t, sourceCatalogTools(t))
-		schema, operation := actBranchProperties(t, act, "key")
+		schema, operation := actOperationDocument(t, act)
 		modifiers, ok := operation["modifiers"].(map[string]any)
 		if !ok {
 			t.Fatal("operation.modifiers missing")

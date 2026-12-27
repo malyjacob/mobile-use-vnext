@@ -113,8 +113,8 @@ func TestScrollAmountTierDurationsAndTrajectories(t *testing.T) {
 
 // scrollActWire builds one act body with a raw amount fragment.
 func scrollActWire(amountFragment string) []byte {
-	body := `{"reference":"O123","operation":{"type":"scroll",` +
-		`"container":{"x":540,"y":1100},"direction":"down"` + amountFragment + `}}`
+	body := `{"reference":"O123","kind":"scroll",` +
+		`"container":{"x":540,"y":1100},"direction":"down"` + amountFragment + `}`
 	return []byte(body)
 }
 

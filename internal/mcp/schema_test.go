@@ -48,7 +48,7 @@ func TestServerInstructionsAreCallerOriented(t *testing.T) {
 			"`[]` clears", "`refs` reuses nodes", "`rest` keeps unlisted original children",
 			"Check `end tree` and `end result`", "Keep `image=false` by default", "`act(watch={fps,frames})`",
 			"motion starting at action confirmation", "without rotating", "crop=[l,t,r,b]", "full screen when absent"},
-		{"Act, verify, and recover", "Explore with plain `act`", "`wait_for` alongside `operation`",
+		{"Act, verify, and recover", "Explore with plain `act`", "`wait_for` at the top level",
 			"starts after confirmed execution, default 5s", "may predate the action", "share `target`/`state`",
 			"unique` counts targets before state", "stable=true` cannot prove readiness", "auto_submit=false", "auto_submit=true",
 			"never submit again after automatic success", "omitted on `ok`+`executed` without `state`", "`tree_change`",
@@ -209,7 +209,7 @@ func TestActWaitInstructionExample(t *testing.T) {
 	guide := ServerInstructions()
 	for _, fragment := range []string{
 		"Explore with plain `act`",
-		"`wait_for` alongside `operation`",
+		"`wait_for` at the top level",
 		"starts after confirmed execution, default 5s",
 		"may predate the action",
 		"stable=true` cannot prove readiness",
@@ -428,7 +428,7 @@ var descriptionDecisions = map[string][]string{
 		"trigger=elapsed", "Read trigger, condition, matches/unknown", "up to 20 refs",
 		"final tree even on timeout"},
 	"act": {"static refusal preserves O", "claimed O is consumed even on failure",
-		"wait_for alongside operation", "watch={fps,frames}", "motion from action confirmation",
+		"wait_for at the top level", "watch={fps,frames}", "motion from action confirmation",
 		"bubble (default true) is ref-only", "never force coordinates through blockers",
 		"auto_submit=false (default) leaves drafts unsent",
 		"auto_submit=true allows one authorized submit",

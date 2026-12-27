@@ -17,18 +17,17 @@ func (s *argumentSurvey) relations(form, path string, obj argumentObject) {
 		if obj["watch"] != nil && string(obj["image"]) == "true" {
 			s.report(dependencyPriority, "conflicting_fields", "", "需要连拍请移除 image 或设为 false；需要单图请移除 watch")
 		}
-	case "operation":
 		if obj["bubble"] != nil && argumentFields(obj["target"])["ref"] == nil {
-			s.report(dependencyPriority, "requires_field_value", child("bubble"), "坐标操作请移除 operation.bubble；该选项只适用于 ref 目标")
+			s.report(dependencyPriority, "requires_field_value", child("bubble"), "坐标操作请移除 bubble；该选项只适用于 ref 目标")
 		}
 		if obj["submit_ref"] != nil && string(obj["auto_submit"]) != "true" {
-			s.report(dependencyPriority, "requires_field_value", child("submit_ref"), "仅输入文字请移除 operation.submit_ref；确需提交时才将 operation.auto_submit 设为 true")
+			s.report(dependencyPriority, "requires_field_value", child("submit_ref"), "仅输入文字请移除 submit_ref；确需提交时才将 auto_submit 设为 true")
 		}
 		if s.branch == "swipe" {
 			a, b := argumentFields(obj["from"]), argumentFields(obj["to"])
 			from, to := decodedArgumentPoint(a), decodedArgumentPoint(b)
 			if from != nil && to != nil && *from == *to {
-				s.report(dependencyPriority, "conflicting_fields", path, "operation.from 与 operation.to 请提供两个不同坐标")
+				s.report(dependencyPriority, "conflicting_fields", path, "from 与 to 请提供两个不同坐标")
 			}
 		}
 	case "point":

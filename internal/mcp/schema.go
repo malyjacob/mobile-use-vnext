@@ -55,7 +55,7 @@ Read ` + "`" + `fg=package#task` + "`" + ` and ` + "`" + `screen=WxH@display_id`
 
 # Act, verify, and recover
 
-- Explore with plain ` + "`" + `act` + "`" + `; attach ` + "`" + `wait_for` + "`" + ` alongside ` + "`" + `operation` + "`" + ` only for a known signal (starts after confirmed execution, default 5s; first match may predate the action). ` + "`" + `inspect` + "`" + `, ` + "`" + `wait_for` + "`" + `, and ` + "`" + `act.wait_for` + "`" + ` share ` + "`" + `target` + "`" + `/` + "`" + `state` + "`" + ` on compact objects (` + "`" + `unknown` + "`" + ` != ` + "`" + `false` + "`" + `; ` + "`" + `unique` + "`" + ` counts targets before state; ` + "`" + `stable=true` + "`" + ` cannot prove readiness).
+- Explore with plain ` + "`" + `act` + "`" + `; attach ` + "`" + `wait_for` + "`" + ` at the top level only for a known signal (starts after confirmed execution, default 5s; first match may predate the action). ` + "`" + `inspect` + "`" + `, ` + "`" + `wait_for` + "`" + `, and ` + "`" + `act.wait_for` + "`" + ` share ` + "`" + `target` + "`" + `/` + "`" + `state` + "`" + ` on compact objects (` + "`" + `unknown` + "`" + ` != ` + "`" + `false` + "`" + `; ` + "`" + `unique` + "`" + ` counts targets before state; ` + "`" + `stable=true` + "`" + ` cannot prove readiness).
 - Default ` + "`" + `text` + "`" + ` is write-only (` + "`" + `auto_submit=false` + "`" + `). Set ` + "`" + `auto_submit=true` + "`" + ` only for one authorized submission; never submit again after automatic success.
 - Separate execution (` + "`" + `outcome` + "`" + `, omitted on ` + "`" + `ok` + "`" + `+` + "`" + `executed` + "`" + ` without ` + "`" + `state` + "`" + `), observation, ` + "`" + `wait` + "`" + `/` + "`" + `image` + "`" + `/` + "`" + `act_watch` + "`" + `, and the user's goal. ` + "`" + `tree_change` + "`" + ` (` + "`" + `unchanged` + "`" + `/` + "`" + `detail_only` + "`" + `/` + "`" + `matched_base` + "`" + `) and ` + "`" + `visual_change` + "`" + ` alone never justify repeating an action. Read ` + "`" + `error.message` + "`" + ` and ` + "`" + `note` + "`" + ` lines on warnings, crops, queues, or failures for exact handling.
 - Follow ` + "`" + `recovery entry=... ref=...` + "`" + ` (replace abstract ` + "`" + `O` + "`" + `/` + "`" + `P` + "`" + ` with the real full ID). Never repeat an ` + "`" + `executed` + "`" + ` action for a missing tree or image; on ` + "`" + `partial` + "`" + `/` + "`" + `uncertain` + "`" + `, check ` + "`" + `status(P)` + "`" + ` and the current page and stop if duplication is possible; an unknown ` + "`" + `P` + "`" + ` cannot rule out dispatch. Stop input after STOP, revocation, or expiry; dispatched commands may still take effect.
@@ -360,8 +360,8 @@ var toolCatalog = []toolDefinition{
 	{
 		name: "act",
 		description: "Run one UI action on the current ready O (static refusal preserves O; claimed O is consumed even on failure).\n" +
-			"- Evidence: plain act to explore; attach wait_for alongside operation for a known signal (default 5s; {} delays 5s; full inside wait_for, image at top level). Use image=true for final look, or watch={fps,frames} for motion from action confirmation (omit wait_for and image=true; image=false allowed).\n" +
-			"- Actions (one operation.type):\n" +
+			"- Evidence: plain act to explore; attach wait_for at the top level for a known signal (default 5s; {} delays 5s; full inside wait_for, image at top level). Use image=true for final look, or watch={fps,frames} for motion from action confirmation (omit wait_for and image=true; image=false allowed).\n" +
+			"- Actions (one kind):\n" +
 			"  - tap / long_press: target {ref} or {x,y}; bubble (default true) is ref-only. Prefer the node's own action; check declared/inferred taps and never force coordinates through blockers.\n" +
 			"  - text: focuses and replaces field (\"\" clears). auto_submit=false (default) leaves drafts unsent; auto_submit=true allows one authorized submit (omit submit_ref for ENTER, or pass button ref with no ENTER fallback; submit_ref requires explicit auto_submit=true). Write-only omits text_input; never re-submit after automatic success. Involve the user for protected input.\n" +
 			"  - swipe: from/to pixels, optional duration_ms (50-2000, default 300).\n" +
@@ -378,464 +378,6 @@ var toolCatalog = []toolDefinition{
       "maxLength": 64,
       "pattern": "^O",
       "description": "Current ready O (consumed on claim)."
-    },
-    "operation": {
-      "type": "object",
-      "anyOf": [
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "enum": [
-                "tap",
-                "long_press"
-              ],
-              "description": "Tap once or press and hold."
-            },
-            "target": {
-              "type": "object",
-              "description": "{ref} (preferred) or {x,y}; never mix.",
-              "minProperties": 1,
-              "properties": {
-                "ref": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 64
-                },
-                "x": {
-                  "type": "integer",
-                  "minimum": 0
-                },
-                "y": {
-                  "type": "integer",
-                  "minimum": 0
-                }
-              },
-              "additionalProperties": false
-            },
-            "bubble": {
-              "type": "boolean",
-              "description": "For a ref only (default true); omit for coordinates."
-            }
-          },
-          "required": [
-            "type",
-            "target"
-          ],
-          "additionalProperties": false,
-          "not": {
-            "required": [
-              "bubble",
-              "target"
-            ],
-            "properties": {
-              "target": {
-                "required": [
-                  "x",
-                  "y"
-                ]
-              }
-            }
-          }
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "enum": [
-                "text"
-              ],
-              "description": "Focus and replace editable field text."
-            },
-            "target": {
-              "type": "object",
-              "description": "{ref} (preferred) or {x,y}; never mix.",
-              "minProperties": 1,
-              "properties": {
-                "ref": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 64
-                },
-                "x": {
-                  "type": "integer",
-                  "minimum": 0
-                },
-                "y": {
-                  "type": "integer",
-                  "minimum": 0
-                }
-              },
-              "additionalProperties": false
-            },
-            "text": {
-              "type": "string",
-              "maxLength": 4096,
-              "description": "Replacement text (\"\" clears)."
-            },
-            "auto_submit": {
-              "type": "boolean",
-              "default": false,
-              "description": "False (default) writes only; true allows one submit."
-            },
-            "submit_ref": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 64,
-              "pattern": "^(enter_key|n[1-9][0-9]*)$",
-              "description": "Requires explicit auto_submit=true. Omit for ENTER or give button ref (no ENTER fallback)."
-            }
-          },
-          "required": [
-            "type",
-            "target",
-            "text"
-          ],
-          "additionalProperties": false,
-          "if": {
-            "required": [
-              "submit_ref"
-            ]
-          },
-          "then": {
-            "required": [
-              "auto_submit"
-            ],
-            "properties": {
-              "auto_submit": {
-                "enum": [
-                  true
-                ]
-              }
-            }
-          }
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "enum": [
-                "swipe"
-              ],
-              "description": "Drag finger from pixel to pixel."
-            },
-            "from": {
-              "type": "object",
-              "description": "Start pixels (O.screen).",
-              "properties": {
-                "x": {
-                  "type": "integer",
-                  "minimum": 0
-                },
-                "y": {
-                  "type": "integer",
-                  "minimum": 0
-                }
-              },
-              "required": [
-                "x",
-                "y"
-              ],
-              "additionalProperties": false
-            },
-            "to": {
-              "type": "object",
-              "description": "End pixels distinct from start.",
-              "properties": {
-                "x": {
-                  "type": "integer",
-                  "minimum": 0
-                },
-                "y": {
-                  "type": "integer",
-                  "minimum": 0
-                }
-              },
-              "required": [
-                "x",
-                "y"
-              ],
-              "additionalProperties": false
-            },
-            "duration_ms": {
-              "type": "integer",
-              "minimum": 50,
-              "maximum": 2000,
-              "default": 300
-            }
-          },
-          "required": [
-            "type",
-            "from",
-            "to"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "enum": [
-                "scroll"
-              ],
-              "description": "Reveal content in a scrollable container."
-            },
-            "container": {
-              "type": "object",
-              "description": "{ref} (preferred) or {x,y}; never mix.",
-              "minProperties": 1,
-              "properties": {
-                "ref": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 64
-                },
-                "x": {
-                  "type": "integer",
-                  "minimum": 0
-                },
-                "y": {
-                  "type": "integer",
-                  "minimum": 0
-                }
-              },
-              "additionalProperties": false
-            },
-            "direction": {
-              "type": "string",
-              "enum": [
-                "up",
-                "down",
-                "left",
-                "right"
-              ],
-              "description": "Content direction to reveal (down reveals lower content)."
-            },
-            "amount": {
-              "type": "string",
-              "enum": [
-                "step",
-                "half",
-                "page",
-                "full"
-              ],
-              "default": "page",
-              "description": "step 15%, half 30%, page 60% (default), full 85%."
-            }
-          },
-          "required": [
-            "type",
-            "container",
-            "direction"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "enum": [
-                "key"
-              ],
-              "description": "Send key or shortcut."
-            },
-            "key": {
-              "type": "string",
-              "enum": [
-                "BACK",
-                "ENTER",
-                "DEL",
-                "TAB",
-                "ESCAPE",
-                "DPAD_UP",
-                "DPAD_DOWN",
-                "DPAD_LEFT",
-                "DPAD_RIGHT",
-                "DPAD_CENTER",
-                "FORWARD_DEL",
-                "MOVE_HOME",
-                "MOVE_END",
-                "PAGE_UP",
-                "PAGE_DOWN",
-                "SPACE",
-                "MENU",
-                "SEARCH",
-                "COPY",
-                "CUT",
-                "PASTE",
-                "HOME",
-                "APP_SWITCH",
-                "A",
-                "B",
-                "C",
-                "D",
-                "E",
-                "F",
-                "G",
-                "H",
-                "I",
-                "J",
-                "K",
-                "L",
-                "M",
-                "N",
-                "O",
-                "P",
-                "Q",
-                "R",
-                "S",
-                "T",
-                "U",
-                "V",
-                "W",
-                "X",
-                "Y",
-                "Z",
-                "0",
-                "1",
-                "2",
-                "3",
-                "4",
-                "5",
-                "6",
-                "7",
-                "8",
-                "9"
-              ],
-              "description": "HOME/APP_SWITCH: primary mode only, no modifiers."
-            },
-            "modifiers": {
-              "type": "array",
-              "items": {
-                "type": "string",
-                "enum": [
-                  "CTRL",
-                  "ALT",
-                  "SHIFT",
-                  "META"
-                ]
-              },
-              "minItems": 1,
-              "maxItems": 4,
-              "uniqueItems": true,
-              "description": "One to four distinct modifiers; omit for plain key, HOME, or APP_SWITCH (META: primary only)."
-            }
-          },
-          "required": [
-            "type",
-            "key"
-          ],
-          "additionalProperties": false,
-          "not": {
-            "required": [
-              "modifiers",
-              "key"
-            ],
-            "properties": {
-              "key": {
-                "enum": [
-                  "HOME",
-                  "APP_SWITCH"
-                ]
-              }
-            }
-          }
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "enum": [
-                "double_tap"
-              ],
-              "description": "Tap fixed pixel twice."
-            },
-            "target": {
-              "type": "object",
-              "description": "O.screen pixels only.",
-              "properties": {
-                "x": {
-                  "type": "integer",
-                  "minimum": 0
-                },
-                "y": {
-                  "type": "integer",
-                  "minimum": 0
-                }
-              },
-              "required": [
-                "x",
-                "y"
-              ],
-              "additionalProperties": false
-            }
-          },
-          "required": [
-            "type",
-            "target"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "enum": [
-                "pinch"
-              ],
-              "description": "Two-finger zoom around midpoint."
-            },
-            "target": {
-              "type": "object",
-              "description": "Midpoint in O.screen pixels only.",
-              "properties": {
-                "x": {
-                  "type": "integer",
-                  "minimum": 0
-                },
-                "y": {
-                  "type": "integer",
-                  "minimum": 0
-                }
-              },
-              "required": [
-                "x",
-                "y"
-              ],
-              "additionalProperties": false
-            },
-            "direction": {
-              "type": "string",
-              "enum": [
-                "expand",
-                "contract"
-              ]
-            },
-            "amount": {
-              "type": "string",
-              "enum": [
-                "small",
-                "normal"
-              ],
-              "default": "normal"
-            }
-          },
-          "required": [
-            "type",
-            "target",
-            "direction"
-          ],
-          "additionalProperties": false
-        }
-      ],
-      "description": "One action object selected by type. Omit unused fields and nulls."
     },
     "wait_for": {
       "type": "object",
@@ -1018,36 +560,311 @@ var toolCatalog = []toolDefinition{
       },
       "required": [],
       "additionalProperties": false
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "tap",
+        "long_press",
+        "text",
+        "swipe",
+        "scroll",
+        "key",
+        "double_tap",
+        "pinch"
+      ],
+      "description": "Only use fields for the selected action. tap/long_press: target, optional bubble. text: target and text, optional auto_submit and submit_ref. swipe: from and to, optional duration_ms. scroll: container and direction, optional amount. key: key, optional modifiers. double_tap: target (x,y). pinch: target (x,y) and direction, optional amount."
+    },
+    "target": {
+      "type": "object",
+      "description": "{ref} (preferred) or {x,y}; never mix.",
+      "minProperties": 1,
+      "properties": {
+        "ref": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "x": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "y": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "bubble": {
+      "type": "boolean",
+      "description": "For a ref only (default true); omit for coordinates."
+    },
+    "text": {
+      "type": "string",
+      "maxLength": 4096,
+      "description": "Replacement text (\"\" clears)."
+    },
+    "auto_submit": {
+      "type": "boolean",
+      "default": false,
+      "description": "False (default) writes only; true allows one submit."
+    },
+    "submit_ref": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^(enter_key|n[1-9][0-9]*)$",
+      "description": "Requires explicit auto_submit=true. Omit for ENTER or give button ref (no ENTER fallback)."
+    },
+    "from": {
+      "type": "object",
+      "description": "Start pixels (O.screen).",
+      "properties": {
+        "x": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "y": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "x",
+        "y"
+      ],
+      "additionalProperties": false
+    },
+    "to": {
+      "type": "object",
+      "description": "End pixels distinct from start.",
+      "properties": {
+        "x": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "y": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "x",
+        "y"
+      ],
+      "additionalProperties": false
+    },
+    "duration_ms": {
+      "type": "integer",
+      "minimum": 50,
+      "maximum": 2000,
+      "default": 300
+    },
+    "container": {
+      "type": "object",
+      "description": "{ref} (preferred) or {x,y}; never mix.",
+      "minProperties": 1,
+      "properties": {
+        "ref": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "x": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "y": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "direction": {
+      "type": "string",
+      "enum": [
+        "up",
+        "down",
+        "left",
+        "right",
+        "expand",
+        "contract"
+      ],
+      "description": "Scroll: up/down/left/right to reveal content. Pinch: expand/contract."
+    },
+    "amount": {
+      "type": "string",
+      "enum": [
+        "step",
+        "half",
+        "page",
+        "full",
+        "small",
+        "normal"
+      ],
+      "description": "Scroll: step 15%, half 30%, page 60% (default), full 85%. Pinch: small or normal (default)."
+    },
+    "key": {
+      "type": "string",
+      "enum": [
+        "BACK",
+        "ENTER",
+        "DEL",
+        "TAB",
+        "ESCAPE",
+        "DPAD_UP",
+        "DPAD_DOWN",
+        "DPAD_LEFT",
+        "DPAD_RIGHT",
+        "DPAD_CENTER",
+        "FORWARD_DEL",
+        "MOVE_HOME",
+        "MOVE_END",
+        "PAGE_UP",
+        "PAGE_DOWN",
+        "SPACE",
+        "MENU",
+        "SEARCH",
+        "COPY",
+        "CUT",
+        "PASTE",
+        "HOME",
+        "APP_SWITCH",
+        "A",
+        "B",
+        "C",
+        "D",
+        "E",
+        "F",
+        "G",
+        "H",
+        "I",
+        "J",
+        "K",
+        "L",
+        "M",
+        "N",
+        "O",
+        "P",
+        "Q",
+        "R",
+        "S",
+        "T",
+        "U",
+        "V",
+        "W",
+        "X",
+        "Y",
+        "Z",
+        "0",
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9"
+      ],
+      "description": "HOME/APP_SWITCH: primary mode only, no modifiers."
+    },
+    "modifiers": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "CTRL",
+          "ALT",
+          "SHIFT",
+          "META"
+        ]
+      },
+      "minItems": 1,
+      "maxItems": 4,
+      "uniqueItems": true,
+      "description": "One to four distinct modifiers; omit for plain key, HOME, or APP_SWITCH (META: primary only)."
     }
   },
   "required": [
     "reference",
-    "operation"
+    "kind"
   ],
   "additionalProperties": false,
   "not": {
-    "required": [
-      "watch"
-    ],
     "anyOf": [
       {
         "required": [
-          "wait_for"
+          "watch"
+        ],
+        "anyOf": [
+          {
+            "required": [
+              "wait_for"
+            ]
+          },
+          {
+            "required": [
+              "image"
+            ],
+            "properties": {
+              "image": {
+                "enum": [
+                  true
+                ]
+              }
+            }
+          }
         ]
       },
       {
         "required": [
-          "image"
+          "bubble",
+          "target"
         ],
         "properties": {
-          "image": {
+          "target": {
+            "required": [
+              "x",
+              "y"
+            ]
+          }
+        }
+      },
+      {
+        "required": [
+          "modifiers",
+          "key"
+        ],
+        "properties": {
+          "key": {
             "enum": [
-              true
+              "HOME",
+              "APP_SWITCH"
             ]
           }
         }
       }
     ]
+  },
+  "if": {
+    "required": [
+      "submit_ref"
+    ]
+  },
+  "then": {
+    "required": [
+      "auto_submit"
+    ],
+    "properties": {
+      "auto_submit": {
+        "enum": [
+          true
+        ]
+      }
+    }
   }
 }`),
 	},

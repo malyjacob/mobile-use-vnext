@@ -49,7 +49,7 @@ func TestHTTPNestedErrorDetailsAcrossModes(t *testing.T) {
 	})
 	a := &adapter{client: newTestDeviceClient(t, fake)}
 	execution := a.run(context.Background(), testDefinitionByName(t, "act"),
-		[]byte(`{"reference":"O1","operation":{"type":"tap","target":{"ref":"n491"}}}`))
+		[]byte(`{"reference":"O1","kind":"tap","target":{"ref":"n491"}}`))
 	if execution.result == nil || execution.result.Error == nil {
 		t.Fatalf("HTTP nested failure was not projected: %#v", execution)
 	}
@@ -706,7 +706,7 @@ func TestHTTPModesSelectProjectionPerCall(t *testing.T) {
 }
 
 func TestCatalogFingerprintBaseline(t *testing.T) {
-	const baseline = "d851794a27b883c506a8aa25b8703eaba07251ad3fff2208d53ff84564aba84e"
+	const baseline = "6712522c13710d73e7cdb3053a47317568bf9818a34838e94c6700aafa58b5d9"
 	if got := CatalogFingerprint(); got != baseline {
 		t.Fatalf("catalog changed: %s", got)
 	}
@@ -787,7 +787,7 @@ func TestHTTPTextErrorDetailsAcrossModes(t *testing.T) {
 	})
 	a := &adapter{client: newTestDeviceClient(t, fake)}
 	execution := a.run(context.Background(), testDefinitionByName(t, "act"),
-		[]byte(`{"reference":"O1","operation":{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":false}}`))
+		[]byte(`{"reference":"O1","kind":"text","target":{"ref":"n1"},"text":"x","auto_submit":false}`))
 	if execution.result == nil || execution.result.Error == nil {
 		t.Fatalf("HTTP text failure was not projected: %#v", execution)
 	}

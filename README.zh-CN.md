@@ -248,7 +248,7 @@ end tree
 ```json
 {
   "reference": "O4821_72",
-  "operation": {"type": "tap", "target": {"ref": "n6"}},
+  "kind": "tap", "target": {"ref": "n6"},
   "wait_for": {
     "target": {"text": "搜索", "role": "input", "action": "text"},
     "until": "unique"
@@ -268,11 +268,9 @@ end tree
 ```json
 {
   "reference": "O4821_72",
-  "operation": {
-    "type": "text",
-    "target": { "ref": "n2" },
-    "text": "Bluetooth"
-  }
+  "kind": "text",
+  "target": { "ref": "n2" },
+  "text": "Bluetooth"
 }
 ```
 

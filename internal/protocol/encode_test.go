@@ -325,7 +325,7 @@ func TestEncodedMembersArePublic(t *testing.T) {
 	}
 	for name := range raw {
 		switch name {
-		case "reference", "operation", "image":
+		case "reference", "kind", "from", "to", "image":
 		default:
 			t.Fatalf("unexpected member %q", name)
 		}

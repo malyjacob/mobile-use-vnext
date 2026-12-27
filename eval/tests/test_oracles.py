@@ -516,7 +516,7 @@ def test_import_ics_grants_uri_and_omits_flag_f1(monkeypatch: pytest.MonkeyPatch
     assert " -f " not in shell_cmds[1]
     assert shell_cmds[2] == f"force_stop:{CALENDAR_PACKAGE}"
     client.call_tool.assert_awaited_once_with("inspect", {"reference": "O1_2"})
-    client.act.assert_awaited_once_with("O1_2", {"type": "tap", "target": {"ref": "n22"}})
+    client.act.assert_awaited_once_with("O1_2", {"kind": "tap", "target": {"ref": "n22"}})
     client.ensure_session_ended.assert_awaited_once()
 
 
@@ -616,10 +616,10 @@ def test_readback_calendar_uses_inspect_to_switch_to_simple_list(
     events = asyncio.run(readback_calendar_events_virtual(client, adb))
     assert any("[C03] 保留例会A" in ev.raw_text for ev in events)
     assert any("14:00 - 15:00" in ev.raw_text for ev in events)
-    assert client.act.await_args_list[0].args == ("O1_3", {"type": "tap", "target": {"ref": "n14"}})
-    assert client.act.await_args_list[1].args == ("O1_5", {"type": "tap", "target": {"ref": "n79"}})
-    assert client.act.await_args_list[2].args == ("O1_7", {"type": "tap", "target": {"ref": "n88"}})
-    assert client.act.await_args_list[3].args == ("O1_9", {"type": "key", "key": "back"})
+    assert client.act.await_args_list[0].args == ("O1_3", {"kind": "tap", "target": {"ref": "n14"}})
+    assert client.act.await_args_list[1].args == ("O1_5", {"kind": "tap", "target": {"ref": "n79"}})
+    assert client.act.await_args_list[2].args == ("O1_7", {"kind": "tap", "target": {"ref": "n88"}})
+    assert client.act.await_args_list[3].args == ("O1_9", {"kind": "key", "key": "BACK"})
     client.ensure_session_ended.assert_awaited_once()
 
 

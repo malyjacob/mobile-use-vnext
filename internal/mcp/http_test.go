@@ -350,7 +350,7 @@ func TestHTTPSSECancellationEndsOperation(t *testing.T) {
 			Name: "act",
 			Arguments: map[string]any{
 				"reference": "O1",
-				"operation": map[string]any{"type": "key", "key": "BACK"},
+				"kind":      "key", "key": "BACK",
 			},
 		})
 		callDone <- err
@@ -703,7 +703,7 @@ func TestHTTPProtocolVersionsFullLoop(t *testing.T) {
 			t.Fatalf("modern status result = %+v", status)
 		}
 		act := callTestTool(t, session, "act", map[string]any{
-			"reference": "O1", "operation": map[string]any{"type": "key", "key": "BACK"},
+			"reference": "O1", "kind": "key", "key": "BACK",
 		})
 		if act.IsError {
 			t.Fatal("modern act failed")
@@ -770,7 +770,7 @@ func TestHTTPProtocolVersionsFullLoop(t *testing.T) {
 			}
 			beforeAct := len(afterStatus)
 			act := callTestTool(t, session, "act", map[string]any{
-				"reference": "O1", "operation": map[string]any{"type": "key", "key": "BACK"},
+				"reference": "O1", "kind": "key", "key": "BACK",
 			})
 			if act.IsError {
 				t.Fatal("legacy act failed")
@@ -922,7 +922,7 @@ func TestHTTPProtocolMixGates(t *testing.T) {
 		sessionIDHeader:       sid,
 		protocolVersionHeader: legacyProtocolVersion20251125,
 	}, `{"jsonrpc":"2.0","id":77,"method":"tools/call","params":{"name":"act","arguments":`+
-		`{"reference":"O1","operation":{"type":"key","key":"BACK"}}}}`)
+		`{"reference":"O1","kind":"key","key":"BACK"}}}`)
 	type rawOutcome struct {
 		response *http.Response
 		err      error
@@ -1228,7 +1228,7 @@ func TestHTTPLegacyCancellationIsolation(t *testing.T) {
 			sessionIDHeader:       sids[index],
 			protocolVersionHeader: versions[index],
 		}, rawToolCallBody(requestID, "act",
-			`{"reference":"O1","operation":{"type":"key","key":"BACK"}}`))
+			`{"reference":"O1","kind":"key","key":"BACK"}`))
 		return startRawMCPAsync(request)
 	}
 	callA := startCall(0)
@@ -1363,7 +1363,7 @@ func TestHTTPLegacyCancellationFacts(t *testing.T) {
 				Name: "act",
 				Arguments: map[string]any{
 					"reference": "O1",
-					"operation": map[string]any{"type": "key", "key": "BACK"},
+					"kind":      "key", "key": "BACK",
 				},
 			})
 			callDone <- err
@@ -1417,7 +1417,7 @@ func TestHTTPLegacyCancellationFacts(t *testing.T) {
 			sessionIDHeader:       sid,
 			protocolVersionHeader: legacyProtocolVersion20251125,
 			ResultModeHeader:      "structured",
-		}, rawToolCallBody(201, "act", `{"reference":"O1","operation":{"type":"key","key":"BACK"}}`))
+		}, rawToolCallBody(201, "act", `{"reference":"O1","kind":"key","key":"BACK"}`))
 		callDone := startRawMCPAsync(callRequest)
 		workOperation := fake.waitFor(t, "act", 1, mcpTestTimeout)[0].OperationID
 		notification := doRawMCP(t, ctx, http.MethodPost, httpServer.URL, "secret-token", map[string]string{
@@ -1481,7 +1481,7 @@ func TestHTTPLegacyCancellationFacts(t *testing.T) {
 			sessionIDHeader:       session.ID(),
 			protocolVersionHeader: legacyProtocolVersion20251125,
 			ResultModeHeader:      "structured",
-		}, rawToolCallBody(202, "act", `{"reference":"O1","operation":{"type":"key","key":"BACK"}}`))
+		}, rawToolCallBody(202, "act", `{"reference":"O1","kind":"key","key":"BACK"}`))
 		callDone := startRawMCPAsync(callRequest)
 		fake.waitFor(t, "act", 1, mcpTestTimeout)
 		notification := doRawMCP(t, ctx, http.MethodPost, httpServer.URL, "secret-token", map[string]string{
@@ -1567,7 +1567,7 @@ func TestHTTPLegacyCancellationFacts(t *testing.T) {
 			sessionIDHeader:       session.ID(),
 			protocolVersionHeader: legacyProtocolVersion20251125,
 			ResultModeHeader:      "structured",
-		}, rawToolCallBody(203, "act", `{"reference":"O1","operation":{"type":"key","key":"BACK"}}`))
+		}, rawToolCallBody(203, "act", `{"reference":"O1","kind":"key","key":"BACK"}`))
 		callDone := startRawMCPAsync(callRequest)
 		var workOperation string
 		select {

@@ -14,9 +14,9 @@ const (
 	MaxTextRunes        = 4096
 	MaxNotifyTitleRunes = 128
 	MaxQueryRunes       = 256
-	MaxCommandRunes = 4096
-	MaxWaitMS       = 10000
-	MaxReferenceLen = 64
+	MaxCommandRunes     = 4096
+	MaxWaitMS           = 10000
+	MaxReferenceLen     = 64
 	// MaxQueryRegexProgram bounds the compiled RE2 program of one compact
 	// regex condition. It keeps one frame's worst-case match work and the
 	// retained matcher memory inside a fixed budget; patterns that expand past
@@ -459,7 +459,7 @@ func (o *Operation) IsSubmitTap() bool {
 // calls. It never computes a default for a branch where the member is invalid.
 func (o *Operation) ValidateEffectiveDefaults() *APIError {
 	if o == nil {
-		return Invalid("operation 必须是对象")
+		return Invalid("act 缺少动作参数")
 	}
 	switch o.Type {
 	case "tap", "long_press":
@@ -1074,51 +1074,45 @@ func DecodeAct(body []byte) (*ActRequest, *APIError) {
 }
 
 func decodeAct(body []byte) (*ActRequest, *APIError) {
-	var presence struct {
-		Reference jsontext.Value `json:"reference"`
-		Operation jsontext.Value `json:"operation"`
-		Image     jsontext.Value `json:"image"`
-		Watch     jsontext.Value `json:"watch"`
-		WaitFor   jsontext.Value `json:"wait_for"`
-	}
+	var presence map[string]jsontext.Value
 	var wire struct {
-		Reference string          `json:"reference"`
-		Operation *rawOperation   `json:"operation"`
-		Image     bool            `json:"image"`
-		Watch     *rawActWatch    `json:"watch"`
-		WaitFor   *rawWaitOptions `json:"wait_for"`
+		Reference string `json:"reference"`
+		rawOperation
+		Image   bool            `json:"image"`
+		Watch   *rawActWatch    `json:"watch"`
+		WaitFor *rawWaitOptions `json:"wait_for"`
 	}
 	if err := decodeStrict(body, &presence, &wire); err != nil {
 		return nil, invalidDecode(err)
 	}
-	if len(presence.Reference) == 0 || string(presence.Reference) == "null" {
+	if len(presence["reference"]) == 0 || string(presence["reference"]) == "null" {
 		return nil, Invalid("act 需要 reference")
 	}
-	if len(presence.Operation) == 0 || string(presence.Operation) == "null" {
-		return nil, Invalid("act 需要 operation 对象")
+	if len(presence["kind"]) == 0 || string(presence["kind"]) == "null" {
+		return nil, Invalid("act 需要 kind")
 	}
-	if err := checkNulls(map[string]jsontext.Value{"image": presence.Image, "wait_for": presence.WaitFor}); err != nil {
+	if err := checkNulls(map[string]jsontext.Value{"image": presence["image"], "wait_for": presence["wait_for"]}); err != nil {
 		return nil, err
 	}
-	if len(presence.Watch) != 0 && len(presence.WaitFor) != 0 {
+	if len(presence["watch"]) != 0 && len(presence["wait_for"]) != 0 {
 		return nil, Invalid("watch 与 wait_for 互斥")
 	}
 	if err := checkReference(wire.Reference); err != nil {
 		return nil, err
 	}
-	op, apiErr := parseOperation(wire.Operation)
+	op, apiErr := parseOperation(&wire.rawOperation)
 	if apiErr != nil {
 		return nil, apiErr
 	}
 	req := &ActRequest{Reference: wire.Reference, Operation: *op, Image: wire.Image}
-	if len(presence.Watch) > 0 {
-		if isJSONNull(presence.Watch) {
+	if len(presence["watch"]) > 0 {
+		if isJSONNull(presence["watch"]) {
 			return nil, Invalid("watch 不接受 null；省略该字段或提供对象")
 		}
 		if wire.Image {
 			return nil, Invalid("watch 与 image=true 互斥")
 		}
-		watch, apiErr := parseActWatch(presence.Watch)
+		watch, apiErr := parseActWatch(presence["watch"])
 		if apiErr != nil {
 			return nil, apiErr
 		}
@@ -1178,7 +1172,7 @@ func parseActWatch(raw jsontext.Value) (*ActWatchOptions, *APIError) {
 }
 
 type rawOperation struct {
-	Type       string         `json:"type"`
+	Type       string         `json:"kind"`
 	Target     optionalObject `json:"target"`
 	From       optionalObject `json:"from"`
 	To         optionalObject `json:"to"`
@@ -1228,7 +1222,7 @@ func (o *optionalObject) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 
 func parseOperation(raw *rawOperation) (*Operation, *APIError) {
 	if raw == nil {
-		return nil, Invalid("operation 必须是对象")
+		return nil, Invalid("act 缺少动作参数")
 	}
 	op := &Operation{Type: raw.Type}
 	hasKey := len(raw.Key) > 0
@@ -1438,7 +1432,7 @@ func parseOperation(raw *rawOperation) (*Operation, *APIError) {
 		op.Key = key
 		op.Modifiers, op.HasModifiers = canonical, modifiersPresent
 	default:
-		return nil, Invalid("不支持的 operation.type")
+		return nil, Invalid("不支持的 kind")
 	}
 	if apiErr := op.ValidateEffectiveDefaults(); apiErr != nil {
 		return nil, apiErr

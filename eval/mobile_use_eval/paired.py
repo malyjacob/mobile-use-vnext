@@ -128,9 +128,10 @@ def steps(messages):
                 kind = args.get("kind")
                 flags.append(kind if kind in KINDS else "other")
             elif name == "act":
-                op = args.get("operation")
-                op = op if isinstance(op, dict) else {}
-                action = op.get("type")
+                # Older offline traces stored the action under operation.type.
+                legacy = args.get("operation")
+                op = legacy if "kind" not in args and isinstance(legacy, dict) else args
+                action = op.get("kind") if op is args else op.get("type")
                 flags.append(action if action in ACTIONS else "other")
                 if action == "text":
                     flags.append("draft" if op.get("auto_submit") is not True else

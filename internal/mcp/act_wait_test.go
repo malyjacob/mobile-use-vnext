@@ -40,7 +40,7 @@ func TestActWaitForwardingAndProjection(t *testing.T) {
 				writeTestJSON(w, status, fmt.Sprintf(`{"operation_id":%q,"outcome":"executed","wait":%s,%s}`, testOperationHeader(r), tc.wait, post))
 			})
 			a := &adapter{client: newTestDeviceClient(t, fake)}
-			body := []byte(`{"reference":"O1","operation":{"type":"tap","target":{"ref":"n6"}},"image":true,"wait_for":` + tc.options + `}`)
+			body := []byte(`{"reference":"O1","kind":"tap","target":{"ref":"n6"},"image":true,"wait_for":` + tc.options + `}`)
 			e := a.run(context.Background(), testDefinitionByName(t, "act"), body)
 			requests := fake.requestsFor("act")
 			if len(requests) != 1 || fake.requestCount("wait_for") != 0 {
@@ -89,7 +89,7 @@ func TestActWaitCancellation(t *testing.T) {
 		writeTestJSON(w, http.StatusOK, `{"operation_id":"P7","request_closed":true}`)
 	})
 	a := &adapter{client: newTestDeviceClient(t, fake)}
-	call, err := prepareCall(a.client, testDefinitionByName(t, "act"), []byte(`{"reference":"O1","operation":{"type":"key","key":"BACK"},"wait_for":{},"image":true}`))
+	call, err := prepareCall(a.client, testDefinitionByName(t, "act"), []byte(`{"reference":"O1","kind":"key","key":"BACK","wait_for":{},"image":true}`))
 	if err != nil {
 		t.Fatal(err)
 	}

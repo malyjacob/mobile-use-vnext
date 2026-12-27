@@ -251,9 +251,6 @@ func (r *ActRequest) Encode() ([]byte, error) {
 		if err := writeString(enc, r.Reference); err != nil {
 			return err
 		}
-		if err := writeName(enc, "operation"); err != nil {
-			return err
-		}
 		if err := encodeOperation(enc, &r.Operation); err != nil {
 			return err
 		}
@@ -307,10 +304,7 @@ func encodeOperation(enc *jsontext.Encoder, op *Operation) error {
 	if op == nil {
 		return errors.New("act requires an operation")
 	}
-	if err := enc.WriteToken(jsontext.BeginObject); err != nil {
-		return err
-	}
-	if err := writeName(enc, "type"); err != nil {
+	if err := writeName(enc, "kind"); err != nil {
 		return err
 	}
 	if err := writeString(enc, op.Type); err != nil {
@@ -542,7 +536,7 @@ func encodeOperation(enc *jsontext.Encoder, op *Operation) error {
 	default:
 		return errors.New("unsupported operation type")
 	}
-	return enc.WriteToken(jsontext.EndObject)
+	return nil
 }
 
 // rejectKeyMembers refuses the key-only members on another branch.

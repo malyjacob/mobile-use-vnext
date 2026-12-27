@@ -80,7 +80,7 @@ func newActWaitHTTP(t *testing.T) (*Server, *actWaitDevice, string) {
 	if err != nil || start.Observation == nil || start.Observation.ID == "" {
 		t.Fatal("start failed", err)
 	}
-	prefix := fmt.Sprintf(`{"reference":%q,"operation":{"type":"key","key":"BACK"},`, start.Observation.ID)
+	prefix := fmt.Sprintf(`{"reference":%q,"kind":"key","key":"BACK",`, start.Observation.ID)
 	return s, d, prefix
 }
 
@@ -92,6 +92,7 @@ func TestActWaitHTTPBeforeClaim(t *testing.T) {
 			t.Fatal("global server write timeout changed")
 		}
 		for _, tail := range []string{
+			`"operation":{"type":"key","key":"BACK"}}`, `"type":"key"}`, `"auto_submit":false}`,
 			`"wait_for":null}`, `"wait_for":{},"watch":{}}`, `"wait_for":{"stable":true,"timeout_s":1}}`,
 			`"wait_for":{"target":{"match":"regex","text":"("}}}`, `"wait_for":{}}` + strings.Repeat(" ", 64<<10),
 		} {

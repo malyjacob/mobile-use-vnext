@@ -37,7 +37,7 @@ def _synthetic_eval_log() -> EvalLog:
             tool_calls=[
                 ToolCall(id="c1", function="start", arguments={}),
                 ToolCall(id="c2", function="app", arguments={"kind": "open", "reference": "O1_1", "target": {"app": "org.videolan.vlc"}}),
-                ToolCall(id="c3", function="act", arguments={"reference": "O1_2", "operation": {"type": "tap", "target": {"ref": "n4"}}, "image": True}),
+                ToolCall(id="c3", function="act", arguments={"reference": "O1_2", "kind": "tap", "target": {"ref": "n4"}, "image": True}),
                 ToolCall(id="c4", function="snap", arguments={"reference": "O1_3"}),
                 ToolCall(id="c5", function="watch", arguments={"reference": "O1_3", "fps": 0.5, "frames": 5}),
                 ToolCall(id="c6", function="shell", arguments={"command": "echo PRIVATE_CMD_SECRET"}),

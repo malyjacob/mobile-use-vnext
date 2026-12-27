@@ -5,18 +5,18 @@ import (
 	"testing"
 )
 
-const actWaitPrefix = `{"reference":"O1","operation":{"type":"key","key":"BACK"},`
+const actWaitPrefix = `{"reference":"O1","kind":"key","key":"BACK",`
 
 func TestActWaitRoundTrip(t *testing.T) {
 	operations := []string{
-		`{"type":"tap","target":{"ref":"n1"}}`,
-		`{"type":"long_press","target":{"ref":"n1"}}`,
-		`{"type":"text","target":{"ref":"n1"},"text":"abc"}`,
-		`{"type":"swipe","from":{"x":1,"y":2},"to":{"x":3,"y":4}}`,
-		`{"type":"scroll","container":{"ref":"n1"},"direction":"down"}`,
-		`{"type":"double_tap","target":{"x":1,"y":2}}`,
-		`{"type":"pinch","target":{"x":1,"y":2},"direction":"expand"}`,
-		`{"type":"key","key":"BACK"}`,
+		`{"kind":"tap","target":{"ref":"n1"}}`,
+		`{"kind":"long_press","target":{"ref":"n1"}}`,
+		`{"kind":"text","target":{"ref":"n1"},"text":"abc"}`,
+		`{"kind":"swipe","from":{"x":1,"y":2},"to":{"x":3,"y":4}}`,
+		`{"kind":"scroll","container":{"ref":"n1"},"direction":"down"}`,
+		`{"kind":"double_tap","target":{"x":1,"y":2}}`,
+		`{"kind":"pinch","target":{"x":1,"y":2},"direction":"expand"}`,
+		`{"kind":"key","key":"BACK"}`,
 	}
 	for _, op := range operations {
 		for _, tc := range []struct {
@@ -32,7 +32,7 @@ func TestActWaitRoundTrip(t *testing.T) {
 				&ActWaitOptions{Target: &QueryTarget{Role: RoleInput, Text: "abc", Match: QueryMatchRegex, Action: ActionText},
 					State: &QueryState{Checked: new(false), Value: new("")}, Until: WaitTriggerUnique, TimeoutSeconds: new(40), Stable: true, Full: true}},
 		} {
-			body := `{"reference":"O1","operation":` + op + `,"image":true` + tc.tail + `}`
+			body := `{"reference":"O1",` + op[1:len(op)-1] + `,"image":true` + tc.tail + `}`
 			req, err := DecodeAct([]byte(body))
 			if err != nil || !req.Image || !reflect.DeepEqual(req.WaitFor, tc.want) {
 				t.Fatalf("act admission %s: %+v (%v)", body, req, err)
@@ -67,7 +67,7 @@ func TestActWaitStrictAdmission(t *testing.T) {
 			t.Errorf("act admitted %s (%v)", tail, err)
 		}
 	}
-	if _, err := DecodeAct([]byte(`{"reference":"O1","operation":{"type":"key","key":"BACK","wait_for":{}}}`)); err == nil {
+	if _, err := DecodeAct([]byte(`{"reference":"O1","kind":"key","key":"BACK","operation":{"wait_for":{}}}`)); err == nil {
 		t.Fatal("operation admitted wait_for")
 	}
 	if _, err := DecodeWaitFor([]byte(`{"reference":"O1","stable":true}`)); err == nil {

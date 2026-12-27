@@ -34,8 +34,8 @@ func TestActKeyWhitelist(t *testing.T) {
 // TestActKeyModifiersCanonicalOrder proves caller order never leaks: decode
 // sorts into CTRL/ALT/SHIFT/META and the encoder writes the same sequence.
 func TestActKeyModifiersCanonicalOrder(t *testing.T) {
-	body := []byte(`{"reference":"O1","operation":{"type":"key","key":"A",` +
-		`"modifiers":["META","SHIFT","CTRL","ALT"]}}`)
+	body := []byte(`{"reference":"O1","kind":"key","key":"A",` +
+		`"modifiers":["META","SHIFT","CTRL","ALT"]}`)
 	req, apiErr := DecodeAct(body)
 	if apiErr != nil {
 		t.Fatalf("DecodeAct: %v", apiErr)
@@ -63,29 +63,29 @@ func TestActKeyModifiersRejected(t *testing.T) {
 		body string
 		code string
 	}{
-		{"null modifiers", `{"type":"key","key":"A","modifiers":null}`, CodeInvalidRequest},
-		{"empty modifiers", `{"type":"key","key":"A","modifiers":[]}`, CodeInvalidRequest},
-		{"over long", `{"type":"key","key":"A","modifiers":["CTRL","ALT","SHIFT","META","CTRL"]}`, CodeInvalidRequest},
-		{"non string", `{"type":"key","key":"A","modifiers":[1]}`, CodeInvalidRequest},
-		{"null element", `{"type":"key","key":"A","modifiers":[null]}`, CodeInvalidRequest},
-		{"object", `{"type":"key","key":"A","modifiers":{"CTRL":true}}`, CodeInvalidRequest},
-		{"duplicate", `{"type":"key","key":"A","modifiers":["CTRL","CTRL"]}`, CodeInvalidRequest},
-		{"duplicate before unknown", `{"type":"key","key":"A","modifiers":["CTRL","BAD","CTRL"]}`, CodeInvalidRequest},
-		{"lowercase", `{"type":"key","key":"A","modifiers":["ctrl"]}`, CodeInvalidKey},
-		{"left alias", `{"type":"key","key":"A","modifiers":["CTRL_LEFT"]}`, CodeInvalidKey},
-		{"home shift", `{"type":"key","key":"HOME","modifiers":["SHIFT"]}`, CodeInvalidKey},
-		{"app switch ctrl", `{"type":"key","key":"APP_SWITCH","modifiers":["CTRL"]}`, CodeInvalidKey},
-		{"tap modifiers", `{"type":"tap","target":{"ref":"n1"},"modifiers":["SHIFT"]}`, CodeInvalidRequest},
-		{"text modifiers", `{"type":"text","target":{"ref":"n1"},"text":"x","modifiers":["CTRL"]}`, CodeInvalidRequest},
-		{"swipe modifiers", `{"type":"swipe","from":{"x":1,"y":2},"to":{"x":3,"y":4},"modifiers":["ALT"]}`, CodeInvalidRequest},
-		{"scroll modifiers", `{"type":"scroll","container":{"ref":"n1"},"direction":"down","modifiers":["META"]}`, CodeInvalidRequest},
-		{"keycode prefix", `{"type":"key","key":"KEYCODE_BACK"}`, CodeInvalidKey},
-		{"unknown key", `{"type":"key","key":"VOLUME_UP"}`, CodeInvalidKey},
-		{"missing key", `{"type":"key"}`, CodeInvalidRequest},
+		{"null modifiers", `{"kind":"key","key":"A","modifiers":null}`, CodeInvalidRequest},
+		{"empty modifiers", `{"kind":"key","key":"A","modifiers":[]}`, CodeInvalidRequest},
+		{"over long", `{"kind":"key","key":"A","modifiers":["CTRL","ALT","SHIFT","META","CTRL"]}`, CodeInvalidRequest},
+		{"non string", `{"kind":"key","key":"A","modifiers":[1]}`, CodeInvalidRequest},
+		{"null element", `{"kind":"key","key":"A","modifiers":[null]}`, CodeInvalidRequest},
+		{"object", `{"kind":"key","key":"A","modifiers":{"CTRL":true}}`, CodeInvalidRequest},
+		{"duplicate", `{"kind":"key","key":"A","modifiers":["CTRL","CTRL"]}`, CodeInvalidRequest},
+		{"duplicate before unknown", `{"kind":"key","key":"A","modifiers":["CTRL","BAD","CTRL"]}`, CodeInvalidRequest},
+		{"lowercase", `{"kind":"key","key":"A","modifiers":["ctrl"]}`, CodeInvalidKey},
+		{"left alias", `{"kind":"key","key":"A","modifiers":["CTRL_LEFT"]}`, CodeInvalidKey},
+		{"home shift", `{"kind":"key","key":"HOME","modifiers":["SHIFT"]}`, CodeInvalidKey},
+		{"app switch ctrl", `{"kind":"key","key":"APP_SWITCH","modifiers":["CTRL"]}`, CodeInvalidKey},
+		{"tap modifiers", `{"kind":"tap","target":{"ref":"n1"},"modifiers":["SHIFT"]}`, CodeInvalidRequest},
+		{"text modifiers", `{"kind":"text","target":{"ref":"n1"},"text":"x","modifiers":["CTRL"]}`, CodeInvalidRequest},
+		{"swipe modifiers", `{"kind":"swipe","from":{"x":1,"y":2},"to":{"x":3,"y":4},"modifiers":["ALT"]}`, CodeInvalidRequest},
+		{"scroll modifiers", `{"kind":"scroll","container":{"ref":"n1"},"direction":"down","modifiers":["META"]}`, CodeInvalidRequest},
+		{"keycode prefix", `{"kind":"key","key":"KEYCODE_BACK"}`, CodeInvalidKey},
+		{"unknown key", `{"kind":"key","key":"VOLUME_UP"}`, CodeInvalidKey},
+		{"missing key", `{"kind":"key"}`, CodeInvalidRequest},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
-			body := []byte(`{"reference":"O1","operation":` + testCase.body + `}`)
+			body := []byte(`{"reference":"O1",` + testCase.body[1:])
 			_, apiErr := DecodeAct(body)
 			if apiErr == nil {
 				t.Fatalf("DecodeAct admitted %s", testCase.body)
@@ -173,11 +173,11 @@ func TestActEncoderKeyModifiers(t *testing.T) {
 
 func jsonBody(t *testing.T, key, modifiers string) []byte {
 	t.Helper()
-	body := `{"reference":"O1","operation":{"type":"key","key":"` + key + `"`
+	body := `{"reference":"O1","kind":"key","key":"` + key + `"`
 	if modifiers != "" {
 		body += `,"modifiers":` + modifiers
 	}
-	return []byte(body + `}}`)
+	return []byte(body + `}`)
 }
 
 func sameStrings(actual, expected []string) bool {

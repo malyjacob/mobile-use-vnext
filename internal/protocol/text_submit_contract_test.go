@@ -11,14 +11,14 @@ import (
 // alias: admission fails with the strict 422 invalid_request.
 func TestPressEnterIsRetired(t *testing.T) {
 	bodies := []string{
-		`{"type":"text","target":{"ref":"n1"},"text":"x","press_enter":true}`,
-		`{"type":"text","target":{"ref":"n1"},"text":"x","press_enter":false}`,
-		`{"type":"text","target":{"ref":"n1"},"text":"x","press_enter":null}`,
-		`{"type":"tap","target":{"ref":"n1"},"press_enter":false}`,
-		`{"type":"long_press","target":{"ref":"n1"},"press_enter":true}`,
-		`{"type":"key","key":"BACK","press_enter":false}`,
-		`{"type":"swipe","from":{"x":1,"y":2},"to":{"x":3,"y":4},"press_enter":false}`,
-		`{"type":"scroll","container":{"ref":"n1"},"direction":"down","press_enter":false}`,
+		`{"kind":"text","target":{"ref":"n1"},"text":"x","press_enter":true}`,
+		`{"kind":"text","target":{"ref":"n1"},"text":"x","press_enter":false}`,
+		`{"kind":"text","target":{"ref":"n1"},"text":"x","press_enter":null}`,
+		`{"kind":"tap","target":{"ref":"n1"},"press_enter":false}`,
+		`{"kind":"long_press","target":{"ref":"n1"},"press_enter":true}`,
+		`{"kind":"key","key":"BACK","press_enter":false}`,
+		`{"kind":"swipe","from":{"x":1,"y":2},"to":{"x":3,"y":4},"press_enter":false}`,
+		`{"kind":"scroll","container":{"ref":"n1"},"direction":"down","press_enter":false}`,
 	}
 	for _, operation := range bodies {
 		_, apiErr := actOperation(t, operation)
@@ -31,7 +31,7 @@ func TestPressEnterIsRetired(t *testing.T) {
 		}
 	}
 	if _, apiErr := DecodeAct([]byte(`{"reference":"O1","press_enter":false,` +
-		`"operation":{"type":"text","target":{"ref":"n1"},"text":"x"}}`)); apiErr == nil {
+		`"kind":"text","target":{"ref":"n1"},"text":"x"}`)); apiErr == nil {
 		t.Fatal("accepted a top-level press_enter")
 	}
 }
@@ -44,27 +44,27 @@ func TestSubmitRefAdmissionErrors(t *testing.T) {
 		name      string
 		operation string
 	}{
-		{"auto_submit_null", `{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":null}`},
-		{"auto_submit_int", `{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":0}`},
-		{"auto_submit_text", `{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":"true"}`},
-		{"submit_ref_null", `{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":null}`},
-		{"submit_ref_int", `{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":9}`},
-		{"submit_ref_object", `{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":{}}`},
-		{"submit_ref_empty", `{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":""}`},
-		{"submit_ref_enter_key_case", `{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":"Enter_Key"}`},
-		{"submit_ref_digits", `{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":"1"}`},
-		{"submit_ref_zero", `{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":"n0"}`},
-		{"submit_ref_padded", `{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":"n007"}`},
-		{"submit_ref_space", `{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":" n7"}`},
-		{"submit_ref_long", `{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":"n` +
+		{"auto_submit_null", `{"kind":"text","target":{"ref":"n1"},"text":"x","auto_submit":null}`},
+		{"auto_submit_int", `{"kind":"text","target":{"ref":"n1"},"text":"x","auto_submit":0}`},
+		{"auto_submit_text", `{"kind":"text","target":{"ref":"n1"},"text":"x","auto_submit":"true"}`},
+		{"submit_ref_null", `{"kind":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":null}`},
+		{"submit_ref_int", `{"kind":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":9}`},
+		{"submit_ref_object", `{"kind":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":{}}`},
+		{"submit_ref_empty", `{"kind":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":""}`},
+		{"submit_ref_enter_key_case", `{"kind":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":"Enter_Key"}`},
+		{"submit_ref_digits", `{"kind":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":"1"}`},
+		{"submit_ref_zero", `{"kind":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":"n0"}`},
+		{"submit_ref_padded", `{"kind":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":"n007"}`},
+		{"submit_ref_space", `{"kind":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":" n7"}`},
+		{"submit_ref_long", `{"kind":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":"n` +
 			strings.Repeat("7", MaxSubmitRefLen) + `"}`},
-		{"submit_ref_omitted_auto_submit_node", `{"type":"text","target":{"ref":"n1"},"text":"x","submit_ref":"n7"}`},
-		{"submit_ref_omitted_auto_submit_enter", `{"type":"text","target":{"ref":"n1"},"text":"x","submit_ref":"enter_key"}`},
-		{"submit_ref_auto_submit_false_node", `{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":false,"submit_ref":"n7"}`},
-		{"submit_ref_auto_submit_false_enter", `{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":false,"submit_ref":"enter_key"}`},
-		{"submit_ref_auto_submit_false_empty", `{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":false,"submit_ref":""}`},
-		{"submit_ref_on_tap", `{"type":"tap","target":{"ref":"n1"},"submit_ref":"n2"}`},
-		{"auto_submit_on_key", `{"type":"key","key":"BACK","auto_submit":true}`},
+		{"submit_ref_omitted_auto_submit_node", `{"kind":"text","target":{"ref":"n1"},"text":"x","submit_ref":"n7"}`},
+		{"submit_ref_omitted_auto_submit_enter", `{"kind":"text","target":{"ref":"n1"},"text":"x","submit_ref":"enter_key"}`},
+		{"submit_ref_auto_submit_false_node", `{"kind":"text","target":{"ref":"n1"},"text":"x","auto_submit":false,"submit_ref":"n7"}`},
+		{"submit_ref_auto_submit_false_enter", `{"kind":"text","target":{"ref":"n1"},"text":"x","auto_submit":false,"submit_ref":"enter_key"}`},
+		{"submit_ref_auto_submit_false_empty", `{"kind":"text","target":{"ref":"n1"},"text":"x","auto_submit":false,"submit_ref":""}`},
+		{"submit_ref_on_tap", `{"kind":"tap","target":{"ref":"n1"},"submit_ref":"n2"}`},
+		{"auto_submit_on_key", `{"kind":"key","key":"BACK","auto_submit":true}`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

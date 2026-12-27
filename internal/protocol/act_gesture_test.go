@@ -16,8 +16,8 @@ func TestDecodeActDoubleTapSchema(t *testing.T) {
 		operation string
 		want      *Target
 	}{
-		{"zero coordinates", `{"type":"double_tap","target":{"x":0,"y":0}}`, &Target{X: 0, Y: 0}},
-		{"regular coordinates", `{"type":"double_tap","target":{"x":540,"y":1200}}`, &Target{X: 540, Y: 1200}},
+		{"zero coordinates", `{"kind":"double_tap","target":{"x":0,"y":0}}`, &Target{X: 0, Y: 0}},
+		{"regular coordinates", `{"kind":"double_tap","target":{"x":540,"y":1200}}`, &Target{X: 540, Y: 1200}},
 	}
 	for _, tc := range valid {
 		t.Run(tc.name, func(t *testing.T) {
@@ -42,44 +42,44 @@ func TestDecodeActDoubleTapSchema(t *testing.T) {
 		name      string
 		operation string
 	}{
-		{"missing target", `{"type":"double_tap"}`},
-		{"null target", `{"type":"double_tap","target":null}`},
-		{"ref target", `{"type":"double_tap","target":{"ref":"n1"}}`},
-		{"ref and coordinates", `{"type":"double_tap","target":{"ref":"n1","x":1,"y":2}}`},
-		{"null ref with coordinates", `{"type":"double_tap","target":{"ref":null,"x":1,"y":2}}`},
-		{"empty target", `{"type":"double_tap","target":{}}`},
-		{"missing y", `{"type":"double_tap","target":{"x":1}}`},
-		{"missing x", `{"type":"double_tap","target":{"y":1}}`},
-		{"null x", `{"type":"double_tap","target":{"x":null,"y":1}}`},
-		{"null y", `{"type":"double_tap","target":{"x":1,"y":null}}`},
-		{"negative x", `{"type":"double_tap","target":{"x":-1,"y":2}}`},
-		{"negative y", `{"type":"double_tap","target":{"x":1,"y":-2}}`},
-		{"fractional x", `{"type":"double_tap","target":{"x":1.5,"y":2}}`},
-		{"fractional y", `{"type":"double_tap","target":{"x":1,"y":2.5}}`},
-		{"string x", `{"type":"double_tap","target":{"x":"1","y":2}}`},
-		{"boolean x", `{"type":"double_tap","target":{"x":true,"y":2}}`},
-		{"unknown target member", `{"type":"double_tap","target":{"x":1,"y":2,"z":3}}`},
-		{"duplicate target", `{"type":"double_tap","target":{"x":1,"y":2},"target":{"x":3,"y":4}}`},
-		{"duplicate target x", `{"type":"double_tap","target":{"x":1,"x":2,"y":3}}`},
-		{"duplicate type", `{"type":"double_tap","type":"double_tap","target":{"x":1,"y":2}}`},
+		{"missing target", `{"kind":"double_tap"}`},
+		{"null target", `{"kind":"double_tap","target":null}`},
+		{"ref target", `{"kind":"double_tap","target":{"ref":"n1"}}`},
+		{"ref and coordinates", `{"kind":"double_tap","target":{"ref":"n1","x":1,"y":2}}`},
+		{"null ref with coordinates", `{"kind":"double_tap","target":{"ref":null,"x":1,"y":2}}`},
+		{"empty target", `{"kind":"double_tap","target":{}}`},
+		{"missing y", `{"kind":"double_tap","target":{"x":1}}`},
+		{"missing x", `{"kind":"double_tap","target":{"y":1}}`},
+		{"null x", `{"kind":"double_tap","target":{"x":null,"y":1}}`},
+		{"null y", `{"kind":"double_tap","target":{"x":1,"y":null}}`},
+		{"negative x", `{"kind":"double_tap","target":{"x":-1,"y":2}}`},
+		{"negative y", `{"kind":"double_tap","target":{"x":1,"y":-2}}`},
+		{"fractional x", `{"kind":"double_tap","target":{"x":1.5,"y":2}}`},
+		{"fractional y", `{"kind":"double_tap","target":{"x":1,"y":2.5}}`},
+		{"string x", `{"kind":"double_tap","target":{"x":"1","y":2}}`},
+		{"boolean x", `{"kind":"double_tap","target":{"x":true,"y":2}}`},
+		{"unknown target member", `{"kind":"double_tap","target":{"x":1,"y":2,"z":3}}`},
+		{"duplicate target", `{"kind":"double_tap","target":{"x":1,"y":2},"target":{"x":3,"y":4}}`},
+		{"duplicate target x", `{"kind":"double_tap","target":{"x":1,"x":2,"y":3}}`},
+		{"duplicate type", `{"kind":"double_tap","kind":"double_tap","target":{"x":1,"y":2}}`},
 		{"type case variant", `{"type":"DOUBLE_TAP","target":{"x":1,"y":2}}`},
-		{"from", `{"type":"double_tap","target":{"x":1,"y":2},"from":{"x":1,"y":2}}`},
-		{"to", `{"type":"double_tap","target":{"x":1,"y":2},"to":{"x":3,"y":4}}`},
-		{"key", `{"type":"double_tap","target":{"x":1,"y":2},"key":"BACK"}`},
-		{"modifiers", `{"type":"double_tap","target":{"x":1,"y":2},"modifiers":["CTRL"]}`},
-		{"text", `{"type":"double_tap","target":{"x":1,"y":2},"text":"x"}`},
-		{"container", `{"type":"double_tap","target":{"x":1,"y":2},"container":{"ref":"n1"}}`},
-		{"direction", `{"type":"double_tap","target":{"x":1,"y":2},"direction":"expand"}`},
-		{"amount small", `{"type":"double_tap","target":{"x":1,"y":2},"amount":"small"}`},
-		{"amount normal", `{"type":"double_tap","target":{"x":1,"y":2},"amount":"normal"}`},
-		{"amount scroll page", `{"type":"double_tap","target":{"x":1,"y":2},"amount":"page"}`},
-		{"duration", `{"type":"double_tap","target":{"x":1,"y":2},"duration_ms":300}`},
-		{"bubble true", `{"type":"double_tap","target":{"x":1,"y":2},"bubble":true}`},
-		{"bubble false", `{"type":"double_tap","target":{"x":1,"y":2},"bubble":false}`},
-		{"bubble null", `{"type":"double_tap","target":{"x":1,"y":2},"bubble":null}`},
-		{"auto_submit false", `{"type":"double_tap","target":{"x":1,"y":2},"auto_submit":false}`},
-		{"submit_ref", `{"type":"double_tap","target":{"x":1,"y":2},"submit_ref":"enter_key"}`},
-		{"unknown member", `{"type":"double_tap","target":{"x":1,"y":2},"count":2}`},
+		{"from", `{"kind":"double_tap","target":{"x":1,"y":2},"from":{"x":1,"y":2}}`},
+		{"to", `{"kind":"double_tap","target":{"x":1,"y":2},"to":{"x":3,"y":4}}`},
+		{"key", `{"kind":"double_tap","target":{"x":1,"y":2},"key":"BACK"}`},
+		{"modifiers", `{"kind":"double_tap","target":{"x":1,"y":2},"modifiers":["CTRL"]}`},
+		{"text", `{"kind":"double_tap","target":{"x":1,"y":2},"text":"x"}`},
+		{"container", `{"kind":"double_tap","target":{"x":1,"y":2},"container":{"ref":"n1"}}`},
+		{"direction", `{"kind":"double_tap","target":{"x":1,"y":2},"direction":"expand"}`},
+		{"amount small", `{"kind":"double_tap","target":{"x":1,"y":2},"amount":"small"}`},
+		{"amount normal", `{"kind":"double_tap","target":{"x":1,"y":2},"amount":"normal"}`},
+		{"amount scroll page", `{"kind":"double_tap","target":{"x":1,"y":2},"amount":"page"}`},
+		{"duration", `{"kind":"double_tap","target":{"x":1,"y":2},"duration_ms":300}`},
+		{"bubble true", `{"kind":"double_tap","target":{"x":1,"y":2},"bubble":true}`},
+		{"bubble false", `{"kind":"double_tap","target":{"x":1,"y":2},"bubble":false}`},
+		{"bubble null", `{"kind":"double_tap","target":{"x":1,"y":2},"bubble":null}`},
+		{"auto_submit false", `{"kind":"double_tap","target":{"x":1,"y":2},"auto_submit":false}`},
+		{"submit_ref", `{"kind":"double_tap","target":{"x":1,"y":2},"submit_ref":"enter_key"}`},
+		{"unknown member", `{"kind":"double_tap","target":{"x":1,"y":2},"count":2}`},
 	}
 	for _, tc := range rejected {
 		t.Run(tc.name, func(t *testing.T) {
@@ -104,11 +104,11 @@ func TestDecodeActPinchSchema(t *testing.T) {
 		wantDirection string
 		wantAmount    string
 	}{
-		{"expand default amount", `{"type":"pinch","target":{"x":0,"y":0},"direction":"expand"}`, GestureDirectionExpand, PinchAmountNormal},
-		{"expand explicit normal", `{"type":"pinch","target":{"x":540,"y":1200},"direction":"expand","amount":"normal"}`, GestureDirectionExpand, PinchAmountNormal},
-		{"expand small", `{"type":"pinch","target":{"x":540,"y":1200},"direction":"expand","amount":"small"}`, GestureDirectionExpand, PinchAmountSmall},
-		{"contract default amount", `{"type":"pinch","target":{"x":1,"y":2},"direction":"contract"}`, GestureDirectionContract, PinchAmountNormal},
-		{"contract small", `{"type":"pinch","target":{"x":1,"y":2},"direction":"contract","amount":"small"}`, GestureDirectionContract, PinchAmountSmall},
+		{"expand default amount", `{"kind":"pinch","target":{"x":0,"y":0},"direction":"expand"}`, GestureDirectionExpand, PinchAmountNormal},
+		{"expand explicit normal", `{"kind":"pinch","target":{"x":540,"y":1200},"direction":"expand","amount":"normal"}`, GestureDirectionExpand, PinchAmountNormal},
+		{"expand small", `{"kind":"pinch","target":{"x":540,"y":1200},"direction":"expand","amount":"small"}`, GestureDirectionExpand, PinchAmountSmall},
+		{"contract default amount", `{"kind":"pinch","target":{"x":1,"y":2},"direction":"contract"}`, GestureDirectionContract, PinchAmountNormal},
+		{"contract small", `{"kind":"pinch","target":{"x":1,"y":2},"direction":"contract","amount":"small"}`, GestureDirectionContract, PinchAmountSmall},
 	}
 	for _, tc := range valid {
 		t.Run(tc.name, func(t *testing.T) {
@@ -139,47 +139,47 @@ func TestDecodeActPinchSchema(t *testing.T) {
 		name      string
 		operation string
 	}{
-		{"missing target", `{"type":"pinch","direction":"expand"}`},
-		{"null target", `{"type":"pinch","target":null,"direction":"expand"}`},
-		{"ref target", `{"type":"pinch","target":{"ref":"n1"},"direction":"expand"}`},
-		{"ref and coordinates", `{"type":"pinch","target":{"ref":"n1","x":1,"y":2},"direction":"expand"}`},
-		{"negative x", `{"type":"pinch","target":{"x":-1,"y":2},"direction":"expand"}`},
-		{"fractional y", `{"type":"pinch","target":{"x":1,"y":2.5},"direction":"expand"}`},
-		{"string x", `{"type":"pinch","target":{"x":"1","y":2},"direction":"expand"}`},
-		{"missing y", `{"type":"pinch","target":{"x":1},"direction":"expand"}`},
-		{"missing direction", `{"type":"pinch","target":{"x":1,"y":2}}`},
-		{"null direction", `{"type":"pinch","target":{"x":1,"y":2},"direction":null}`},
-		{"empty direction", `{"type":"pinch","target":{"x":1,"y":2},"direction":""}`},
-		{"numeric direction", `{"type":"pinch","target":{"x":1,"y":2},"direction":1}`},
-		{"upper case direction", `{"type":"pinch","target":{"x":1,"y":2},"direction":"EXPAND"}`},
-		{"scroll direction down", `{"type":"pinch","target":{"x":1,"y":2},"direction":"down"}`},
-		{"scroll direction left", `{"type":"pinch","target":{"x":1,"y":2},"direction":"left"}`},
-		{"unknown direction", `{"type":"pinch","target":{"x":1,"y":2},"direction":"zoom"}`},
-		{"null amount", `{"type":"pinch","target":{"x":1,"y":2},"direction":"expand","amount":null}`},
-		{"empty amount", `{"type":"pinch","target":{"x":1,"y":2},"direction":"expand","amount":""}`},
-		{"numeric amount", `{"type":"pinch","target":{"x":1,"y":2},"direction":"expand","amount":1}`},
-		{"upper case amount", `{"type":"pinch","target":{"x":1,"y":2},"direction":"expand","amount":"SMALL"}`},
-		{"scroll amount page", `{"type":"pinch","target":{"x":1,"y":2},"direction":"expand","amount":"page"}`},
-		{"scroll amount step", `{"type":"pinch","target":{"x":1,"y":2},"direction":"contract","amount":"step"}`},
-		{"scroll amount half", `{"type":"pinch","target":{"x":1,"y":2},"direction":"contract","amount":"half"}`},
-		{"scroll amount full", `{"type":"pinch","target":{"x":1,"y":2},"direction":"contract","amount":"full"}`},
-		{"duplicate direction", `{"type":"pinch","target":{"x":1,"y":2},"direction":"expand","direction":"contract"}`},
-		{"duplicate amount", `{"type":"pinch","target":{"x":1,"y":2},"direction":"expand","amount":"small","amount":"normal"}`},
-		{"duplicate target", `{"type":"pinch","target":{"x":1,"y":2},"target":{"x":3,"y":4},"direction":"expand"}`},
-		{"duplicate type", `{"type":"pinch","type":"pinch","target":{"x":1,"y":2},"direction":"expand"}`},
+		{"missing target", `{"kind":"pinch","direction":"expand"}`},
+		{"null target", `{"kind":"pinch","target":null,"direction":"expand"}`},
+		{"ref target", `{"kind":"pinch","target":{"ref":"n1"},"direction":"expand"}`},
+		{"ref and coordinates", `{"kind":"pinch","target":{"ref":"n1","x":1,"y":2},"direction":"expand"}`},
+		{"negative x", `{"kind":"pinch","target":{"x":-1,"y":2},"direction":"expand"}`},
+		{"fractional y", `{"kind":"pinch","target":{"x":1,"y":2.5},"direction":"expand"}`},
+		{"string x", `{"kind":"pinch","target":{"x":"1","y":2},"direction":"expand"}`},
+		{"missing y", `{"kind":"pinch","target":{"x":1},"direction":"expand"}`},
+		{"missing direction", `{"kind":"pinch","target":{"x":1,"y":2}}`},
+		{"null direction", `{"kind":"pinch","target":{"x":1,"y":2},"direction":null}`},
+		{"empty direction", `{"kind":"pinch","target":{"x":1,"y":2},"direction":""}`},
+		{"numeric direction", `{"kind":"pinch","target":{"x":1,"y":2},"direction":1}`},
+		{"upper case direction", `{"kind":"pinch","target":{"x":1,"y":2},"direction":"EXPAND"}`},
+		{"scroll direction down", `{"kind":"pinch","target":{"x":1,"y":2},"direction":"down"}`},
+		{"scroll direction left", `{"kind":"pinch","target":{"x":1,"y":2},"direction":"left"}`},
+		{"unknown direction", `{"kind":"pinch","target":{"x":1,"y":2},"direction":"zoom"}`},
+		{"null amount", `{"kind":"pinch","target":{"x":1,"y":2},"direction":"expand","amount":null}`},
+		{"empty amount", `{"kind":"pinch","target":{"x":1,"y":2},"direction":"expand","amount":""}`},
+		{"numeric amount", `{"kind":"pinch","target":{"x":1,"y":2},"direction":"expand","amount":1}`},
+		{"upper case amount", `{"kind":"pinch","target":{"x":1,"y":2},"direction":"expand","amount":"SMALL"}`},
+		{"scroll amount page", `{"kind":"pinch","target":{"x":1,"y":2},"direction":"expand","amount":"page"}`},
+		{"scroll amount step", `{"kind":"pinch","target":{"x":1,"y":2},"direction":"contract","amount":"step"}`},
+		{"scroll amount half", `{"kind":"pinch","target":{"x":1,"y":2},"direction":"contract","amount":"half"}`},
+		{"scroll amount full", `{"kind":"pinch","target":{"x":1,"y":2},"direction":"contract","amount":"full"}`},
+		{"duplicate direction", `{"kind":"pinch","target":{"x":1,"y":2},"direction":"expand","direction":"contract"}`},
+		{"duplicate amount", `{"kind":"pinch","target":{"x":1,"y":2},"direction":"expand","amount":"small","amount":"normal"}`},
+		{"duplicate target", `{"kind":"pinch","target":{"x":1,"y":2},"target":{"x":3,"y":4},"direction":"expand"}`},
+		{"duplicate type", `{"kind":"pinch","kind":"pinch","target":{"x":1,"y":2},"direction":"expand"}`},
 		{"type case variant", `{"type":"PINCH","target":{"x":1,"y":2},"direction":"expand"}`},
-		{"from", `{"type":"pinch","target":{"x":1,"y":2},"direction":"expand","from":{"x":1,"y":2}}`},
-		{"to", `{"type":"pinch","target":{"x":1,"y":2},"direction":"expand","to":{"x":3,"y":4}}`},
-		{"key", `{"type":"pinch","target":{"x":1,"y":2},"direction":"expand","key":"BACK"}`},
-		{"modifiers", `{"type":"pinch","target":{"x":1,"y":2},"direction":"expand","modifiers":["ALT"]}`},
-		{"text", `{"type":"pinch","target":{"x":1,"y":2},"direction":"expand","text":"x"}`},
-		{"container", `{"type":"pinch","target":{"x":1,"y":2},"direction":"expand","container":{"ref":"n1"}}`},
-		{"duration", `{"type":"pinch","target":{"x":1,"y":2},"direction":"expand","duration_ms":300}`},
-		{"bubble true", `{"type":"pinch","target":{"x":1,"y":2},"direction":"expand","bubble":true}`},
-		{"bubble false", `{"type":"pinch","target":{"x":1,"y":2},"direction":"expand","bubble":false}`},
-		{"auto_submit false", `{"type":"pinch","target":{"x":1,"y":2},"direction":"expand","auto_submit":false}`},
-		{"submit_ref", `{"type":"pinch","target":{"x":1,"y":2},"direction":"expand","submit_ref":"enter_key"}`},
-		{"unknown member", `{"type":"pinch","target":{"x":1,"y":2},"direction":"expand","count":2}`},
+		{"from", `{"kind":"pinch","target":{"x":1,"y":2},"direction":"expand","from":{"x":1,"y":2}}`},
+		{"to", `{"kind":"pinch","target":{"x":1,"y":2},"direction":"expand","to":{"x":3,"y":4}}`},
+		{"key", `{"kind":"pinch","target":{"x":1,"y":2},"direction":"expand","key":"BACK"}`},
+		{"modifiers", `{"kind":"pinch","target":{"x":1,"y":2},"direction":"expand","modifiers":["ALT"]}`},
+		{"text", `{"kind":"pinch","target":{"x":1,"y":2},"direction":"expand","text":"x"}`},
+		{"container", `{"kind":"pinch","target":{"x":1,"y":2},"direction":"expand","container":{"ref":"n1"}}`},
+		{"duration", `{"kind":"pinch","target":{"x":1,"y":2},"direction":"expand","duration_ms":300}`},
+		{"bubble true", `{"kind":"pinch","target":{"x":1,"y":2},"direction":"expand","bubble":true}`},
+		{"bubble false", `{"kind":"pinch","target":{"x":1,"y":2},"direction":"expand","bubble":false}`},
+		{"auto_submit false", `{"kind":"pinch","target":{"x":1,"y":2},"direction":"expand","auto_submit":false}`},
+		{"submit_ref", `{"kind":"pinch","target":{"x":1,"y":2},"direction":"expand","submit_ref":"enter_key"}`},
+		{"unknown member", `{"kind":"pinch","target":{"x":1,"y":2},"direction":"expand","count":2}`},
 	}
 	for _, tc := range rejected {
 		t.Run(tc.name, func(t *testing.T) {
@@ -199,12 +199,12 @@ func TestDecodeActPinchSchema(t *testing.T) {
 // and pinch rejects the four scroll values.
 func TestDecodeActScrollGestureCrossBranch(t *testing.T) {
 	rejected := []string{
-		`{"type":"scroll","container":{"ref":"n1"},"direction":"expand"}`,
-		`{"type":"scroll","container":{"ref":"n1"},"direction":"contract"}`,
-		`{"type":"scroll","container":{"ref":"n1"},"direction":"down","amount":"small"}`,
-		`{"type":"scroll","container":{"ref":"n1"},"direction":"down","amount":"normal"}`,
-		`{"type":"pinch","target":{"x":1,"y":2},"direction":"up"}`,
-		`{"type":"pinch","target":{"x":1,"y":2},"direction":"right"}`,
+		`{"kind":"scroll","container":{"ref":"n1"},"direction":"expand"}`,
+		`{"kind":"scroll","container":{"ref":"n1"},"direction":"contract"}`,
+		`{"kind":"scroll","container":{"ref":"n1"},"direction":"down","amount":"small"}`,
+		`{"kind":"scroll","container":{"ref":"n1"},"direction":"down","amount":"normal"}`,
+		`{"kind":"pinch","target":{"x":1,"y":2},"direction":"up"}`,
+		`{"kind":"pinch","target":{"x":1,"y":2},"direction":"right"}`,
 	}
 	for _, operation := range rejected {
 		if _, apiErr := actOperation(t, operation); apiErr == nil {
@@ -223,7 +223,7 @@ func TestActGestureEncodeRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("encode double_tap: %v", err)
 	}
-	for _, want := range []string{`"type":"double_tap"`, `"target":{"x":0,"y":0}`} {
+	for _, want := range []string{`"kind":"double_tap"`, `"target":{"x":0,"y":0}`} {
 		if !strings.Contains(string(doubleTap), want) {
 			t.Fatalf("body missing %s: %s", want, doubleTap)
 		}
@@ -258,7 +258,7 @@ func TestActGestureEncodeRoundTrip(t *testing.T) {
 		t.Fatalf("omitted and explicit normal differ:\n%s\n%s", omitted, explicitNormal)
 	}
 	for _, want := range []string{
-		`"type":"pinch"`, `"target":{"x":540,"y":1200}`,
+		`"kind":"pinch"`, `"target":{"x":540,"y":1200}`,
 		`"direction":"expand"`, `"amount":"normal"`,
 	} {
 		if !strings.Contains(string(omitted), want) {
@@ -280,7 +280,7 @@ func TestActGestureEncodeRoundTrip(t *testing.T) {
 	// A decoded HTTP body with the omitted amount re-encodes to the one stable
 	// canonical form.
 	wire, apiErr := DecodeAct([]byte(
-		`{"reference":"O1","operation":{"type":"pinch","target":{"x":1,"y":2},"direction":"expand"},"image":true}`))
+		`{"reference":"O1","kind":"pinch","target":{"x":1,"y":2},"direction":"expand","image":true}`))
 	if apiErr != nil {
 		t.Fatalf("DecodeAct omitted amount: %v", apiErr)
 	}

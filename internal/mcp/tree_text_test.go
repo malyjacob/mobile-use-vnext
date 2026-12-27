@@ -1903,7 +1903,7 @@ func TestTextCarriesTreeBlock(t *testing.T) {
 			trailer:  "end tree\n",
 		},
 		{
-			name: "act", tool: "act", arguments: `{"reference":"O1","operation":{"type":"key","key":"BACK"}}`,
+			name: "act", tool: "act", arguments: `{"reference":"O1","kind":"key","key":"BACK"}`,
 			response: `{"operation_id":"P2","outcome":"executed","observation":` + observation + `}`,
 			header:   "tree v8 full",
 			trailer:  "end tree\n",

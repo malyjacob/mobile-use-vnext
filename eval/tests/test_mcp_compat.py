@@ -28,10 +28,10 @@ PROTOCOL_VERSION = "2025-11-25"
 def test_act_preserves_omitted_and_empty_wait_options_and_top_level_image() -> None:
     client = MobileUseControlClient()
     client.call_tool = AsyncMock()
-    operation = {"type": "tap", "target": {"ref": "n3"}}
+    operation = {"kind": "tap", "target": {"ref": "n3"}}
     for options in (None, {}, {"target": {"role": "input"}, "state": {"value": ""}}):
         asyncio.run(client.act("O1", operation, image=True, wait_for=options))
-        expected = {"reference": "O1", "operation": operation, "image": True}
+        expected = {"reference": "O1", **operation, "image": True}
         if options is not None:
             expected["wait_for"] = options
         client.call_tool.assert_awaited_once_with("act", expected)

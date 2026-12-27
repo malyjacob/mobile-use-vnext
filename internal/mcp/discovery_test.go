@@ -22,7 +22,7 @@ func TestDiscoveryContent(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := fmt.Sprintf("%x", sha256.Sum256(append([]byte(ServerInstructions()), wire...)))
-	const want = "ed8dabf0c87b8a35dc81102179eea8850f5f5bf032e77bd0474a96fa1e103cb7"
+	const want = "33529fe9bc326c967fda97118417f818b7df8008402177bee84fc3ff6082eef7"
 	if got != want {
 		t.Fatalf("discovery content digest = %s, want %s", got, want)
 	}
@@ -178,35 +178,21 @@ func TestPublishedSchemas(t *testing.T) {
 					AdditionalProperties *bool                      `json:"additionalProperties"`
 					Properties           map[string]json.RawMessage `json:"properties"`
 				}
-				type actBranch struct {
+				var actSchema struct {
 					Properties struct {
-						Type struct {
+						Kind struct {
 							Enum []string `json:"enum"`
-						} `json:"type"`
+						} `json:"kind"`
 						Target    actSelector `json:"target"`
 						Container actSelector `json:"container"`
 					} `json:"properties"`
 				}
-				var actSchema struct {
-					Properties struct {
-						Operation struct {
-							AnyOf []actBranch `json:"anyOf"`
-						} `json:"operation"`
-					} `json:"properties"`
-				}
 				if err := json.Unmarshal(def.schema, &actSchema); err != nil {
-					t.Fatalf("decode act schema: %v", err)
+					t.Fatal(err)
 				}
-				branches := actSchema.Properties.Operation.AnyOf
-				if len(branches) != 7 {
-					t.Fatalf("act operation branches = %d, want 7", len(branches))
-				}
-				for index, wantEnums := range [][]string{
-					{"tap", "long_press"}, {"text"}, {"swipe"}, {"scroll"}, {"key"}, {"double_tap"}, {"pinch"},
-				} {
-					if got := branches[index].Properties.Type.Enum; !reflect.DeepEqual(got, wantEnums) {
-						t.Errorf("act branch %d type enum = %v, want %v", index, got, wantEnums)
-					}
+				want := []string{"tap", "long_press", "text", "swipe", "scroll", "key", "double_tap", "pinch"}
+				if !reflect.DeepEqual(actSchema.Properties.Kind.Enum, want) {
+					t.Fatalf("act kind: %v", actSchema.Properties.Kind.Enum)
 				}
 				checkSelector := func(name string, selector actSelector) {
 					t.Helper()
@@ -223,49 +209,30 @@ func TestPublishedSchemas(t *testing.T) {
 						t.Errorf("%s selector properties = %d, want 3", name, len(selector.Properties))
 					}
 				}
-				checkSelector("tap/long_press target", branches[0].Properties.Target)
-				checkSelector("text target", branches[1].Properties.Target)
-				checkSelector("scroll container", branches[3].Properties.Container)
-				for _, branch := range []struct {
-					name     string
-					selector actSelector
-				}{
-					{"double_tap target", branches[5].Properties.Target},
-					{"pinch target", branches[6].Properties.Target},
-				} {
-					if branch.selector.AdditionalProperties == nil || *branch.selector.AdditionalProperties {
-						t.Errorf("%s must stay closed", branch.name)
-					}
-					if _, ok := branch.selector.Properties["ref"]; ok {
-						t.Errorf("%s must reject ref", branch.name)
-					}
-					for _, property := range []string{"x", "y"} {
-						if _, ok := branch.selector.Properties[property]; !ok {
-							t.Errorf("%s lacks %s", branch.name, property)
-						}
-					}
-				}
+				checkSelector("target", actSchema.Properties.Target)
+				checkSelector("container", actSchema.Properties.Container)
+				check(`{"reference":"O1","operation":{"type":"key","key":"BACK"}}`, false, false)
 				act := func(op, extra string, shape, admit bool) {
 					t.Helper()
-					check(`{"reference":"O1","operation":`+op+extra+"}", shape, admit)
+					check(`{"reference":"O1",`+op[1:len(op)-1]+extra+"}", shape, admit)
 				}
 				for _, op := range []string{
-					`{"type":"tap","target":{"ref":"n1"}}`,
-					`{"type":"tap","target":{"x":1,"y":2}}`,
-					`{"type":"tap","target":{"ref":"n1"},"bubble":false}`,
-					`{"type":"long_press","target":{"ref":"n1"}}`,
-					`{"type":"long_press","target":{"x":1,"y":2}}`,
-					`{"type":"long_press","target":{"ref":"n1"},"bubble":false}`,
-					`{"type":"text","text":"a","target":{"ref":"n1"}}`,
-					`{"type":"text","text":"a","target":{"x":1,"y":2}}`,
-					`{"type":"text","text":"","auto_submit":false,"target":{"ref":"n1"}}`,
-					`{"type":"text","text":"a","auto_submit":true,"target":{"ref":"n1"},"submit_ref":"n2"}`,
-					`{"type":"swipe","from":{"x":0,"y":0},"to":{"x":5,"y":5}}`,
-					`{"type":"scroll","container":{"ref":"n1"},"direction":"down"}`,
-					`{"type":"scroll","container":{"x":1,"y":2},"direction":"down"}`,
-					`{"type":"key","key":"BACK"}`,
-					`{"type":"double_tap","target":{"x":1,"y":1}}`,
-					`{"type":"pinch","target":{"x":1,"y":1},"direction":"expand"}`,
+					`{"kind":"tap","target":{"ref":"n1"}}`,
+					`{"kind":"tap","target":{"x":1,"y":2}}`,
+					`{"kind":"tap","target":{"ref":"n1"},"bubble":false}`,
+					`{"kind":"long_press","target":{"ref":"n1"}}`,
+					`{"kind":"long_press","target":{"x":1,"y":2}}`,
+					`{"kind":"long_press","target":{"ref":"n1"},"bubble":false}`,
+					`{"kind":"text","text":"a","target":{"ref":"n1"}}`,
+					`{"kind":"text","text":"a","target":{"x":1,"y":2}}`,
+					`{"kind":"text","text":"","auto_submit":false,"target":{"ref":"n1"}}`,
+					`{"kind":"text","text":"a","auto_submit":true,"target":{"ref":"n1"},"submit_ref":"n2"}`,
+					`{"kind":"swipe","from":{"x":0,"y":0},"to":{"x":5,"y":5}}`,
+					`{"kind":"scroll","container":{"ref":"n1"},"direction":"down"}`,
+					`{"kind":"scroll","container":{"x":1,"y":2},"direction":"down"}`,
+					`{"kind":"key","key":"BACK"}`,
+					`{"kind":"double_tap","target":{"x":1,"y":1}}`,
+					`{"kind":"pinch","target":{"x":1,"y":1},"direction":"expand"}`,
 				} {
 					act(op, "", true, true)
 					act(op, `,"image":false,"watch":{}`, true, true)
@@ -278,30 +245,30 @@ func TestPublishedSchemas(t *testing.T) {
 				// Single-layer {ref,x,y} selectors accept mixed or partial objects
 				// by shape, then the strict protocol decoder rejects them.
 				for _, op := range []string{
-					`{"type":"tap","target":{"ref":"n1","x":1,"y":2}}`,
-					`{"type":"tap","target":{"x":1}}`,
-					`{"type":"tap","target":{"x":1},"bubble":false}`,
-					`{"type":"long_press","target":{"ref":"n1","x":1,"y":2}}`,
-					`{"type":"long_press","target":{"x":1}}`,
-					`{"type":"long_press","target":{"x":1},"bubble":false}`,
-					`{"type":"text","text":"a","target":{"ref":"n1","x":1,"y":2}}`,
-					`{"type":"text","text":"a","target":{"x":1}}`,
-					`{"type":"text","text":"a","target":{"y":2}}`,
-					`{"type":"scroll","container":{"ref":"n1","x":1,"y":2},"direction":"down"}`,
-					`{"type":"scroll","container":{"x":1},"direction":"down"}`,
+					`{"kind":"tap","target":{"ref":"n1","x":1,"y":2}}`,
+					`{"kind":"tap","target":{"x":1}}`,
+					`{"kind":"tap","target":{"x":1},"bubble":false}`,
+					`{"kind":"long_press","target":{"ref":"n1","x":1,"y":2}}`,
+					`{"kind":"long_press","target":{"x":1}}`,
+					`{"kind":"long_press","target":{"x":1},"bubble":false}`,
+					`{"kind":"text","text":"a","target":{"ref":"n1","x":1,"y":2}}`,
+					`{"kind":"text","text":"a","target":{"x":1}}`,
+					`{"kind":"text","text":"a","target":{"y":2}}`,
+					`{"kind":"scroll","container":{"ref":"n1","x":1,"y":2},"direction":"down"}`,
+					`{"kind":"scroll","container":{"x":1},"direction":"down"}`,
 				} {
 					act(op, "", true, false)
 				}
-				const key = `{"type":"key","key":"BACK"}`
-				act(`{"type":"key","key":"A","modifiers":["CTRL"]}`, "", true, true)
-				act(`{"type":"key","key":"A","modifiers":["CTRL","ALT","SHIFT","META"]}`, "", true, true)
-				act(`{"type":"text","text":"x","target":{"ref":"n1"},"auto_submit":true}`, "", true, true)
+				const key = `{"kind":"key","key":"BACK"}`
+				act(`{"kind":"key","key":"A","modifiers":["CTRL"]}`, "", true, true)
+				act(`{"kind":"key","key":"A","modifiers":["CTRL","ALT","SHIFT","META"]}`, "", true, true)
+				act(`{"kind":"text","text":"x","target":{"ref":"n1"},"auto_submit":true}`, "", true, true)
 				act(key, `,"wait_for":{"timeout_s":1,"stable":false}`, true, true)
 				act(key, `,"wait_for":{"timeout_s":40,"target":{"text":"Loading"},"until":"absent"}`, true, true)
 				act(key, `,"wait_for":{"target":{"text":"[","match":"regex"}}`, true, false)
 				act(key, `,"wait_for":{"timeout_s":2,"timeout_s":2}`, true, false)
 				act(key, `,"wait_for":{},"full":true`, false, false)
-				act(`{"type":"key","key":"BACK","wait_for":{}}`, "", false, false)
+				act(`{"kind":"tap","target":{"ref":"n1"},"auto_submit":false}`, "", true, false)
 				for _, options := range []string{
 					`null`, `{"timeout_s":null}`, `{"Timeout_s":3}`, `{"timeout_s":"1"}`, `{"timeout_s":0}`, `{"timeout_s":41}`,
 					`{"timeout_s":1,"stable":true}`, `{"image":false}`, `{"reference":"O1"}`, `{"target":{"ref":"n2"}}`,
@@ -309,40 +276,40 @@ func TestPublishedSchemas(t *testing.T) {
 				} {
 					act(key, `,"wait_for":`+options, false, false)
 				}
+				act(`{"kind":"tap"}`, "", true, false)
+				act(`{"kind":"text","text":"a","target":{"ref":"n1"},"bubble":false}`, "", true, false)
+				act(`{"kind":"scroll","container":{"ref":"n1"},"direction":"down","amount":"normal"}`, "", true, false)
+				act(`{"kind":"pinch","target":{"x":1,"y":1},"direction":"expand","amount":"full"}`, "", true, false)
+				act(`{"kind":"pinch","target":{"ref":"n1"},"direction":"expand"}`, "", true, false)
+				act(`{"kind":"pinch","target":{"y":1},"direction":"expand"}`, "", true, false)
+				act(`{"kind":"double_tap","target":{"ref":"n1"}}`, "", true, false)
+				act(`{"kind":"double_tap","target":{"x":1}}`, "", true, false)
 				for _, op := range []string{
-					`{"type":"tap"}`,
-					`{"type":"tap","target":{}}`,
-					`{"type":"tap","target":{"z":1}}`,
-					`{"type":"tap","target":{"x":0,"y":1},"bubble":false}`,
-					`{"type":"tap","target":{"ref":"n1","x":1,"y":2},"bubble":false}`,
-					`{"type":"long_press","target":{}}`,
-					`{"type":"long_press","target":{"z":1}}`,
-					`{"type":"long_press","target":{"x":0,"y":1},"bubble":false}`,
-					`{"type":"long_press","target":{"ref":"n1","x":1,"y":2},"bubble":false}`,
-					`{"type":"text","text":"a","target":{}}`,
-					`{"type":"text","text":"a","target":{"z":1}}`,
-					`{"type":"text","text":"a","target":{"ref":"n1"},"bubble":false}`,
-					`{"type":"text","text":"a","target":{"ref":"n1"},"submit_ref":"n2"}`,
-					`{"type":"text","text":"","auto_submit":false,"target":{"ref":"n1"},"submit_ref":"n2"}`,
-					`{"type":"scroll","container":{},"direction":"down"}`,
-					`{"type":"scroll","container":{"z":1},"direction":"down"}`,
-					`{"type":"scroll","container":{"ref":"n1"},"direction":"down","amount":"normal"}`,
-					`{"type":"key","key":"HOME","modifiers":["CTRL"]}`,
-					`{"type":"key","key":"APP_SWITCH","modifiers":["ALT"]}`,
-					`{"type":"key","key":"A","modifiers":[]}`,
-					`{"type":"key","key":"A","modifiers":["CTRL","ALT","SHIFT","META","CTRL"]}`,
-					`{"type":"key","key":"A","modifiers":["CTRL","CTRL"]}`,
-					`{"type":"pinch","target":{"x":1,"y":1},"direction":"expand","amount":"full"}`,
-					`{"type":"pinch","target":{"ref":"n1"},"direction":"expand"}`,
-					`{"type":"pinch","target":{"y":1},"direction":"expand"}`,
-					`{"type":"double_tap","target":{"ref":"n1"}}`,
-					`{"type":"double_tap","target":{"x":1}}`,
-					`{"type":"swipe","from":{"ref":"n1"},"to":{"x":5,"y":5}}`,
-					`{"type":"swipe","from":{"x":0,"y":0},"to":{"x":5,"y":5},"duration_ms":49}`,
+					`{"kind":"tap","target":{}}`,
+					`{"kind":"tap","target":{"z":1}}`,
+					`{"kind":"tap","target":{"x":0,"y":1},"bubble":false}`,
+					`{"kind":"tap","target":{"ref":"n1","x":1,"y":2},"bubble":false}`,
+					`{"kind":"long_press","target":{}}`,
+					`{"kind":"long_press","target":{"z":1}}`,
+					`{"kind":"long_press","target":{"x":0,"y":1},"bubble":false}`,
+					`{"kind":"long_press","target":{"ref":"n1","x":1,"y":2},"bubble":false}`,
+					`{"kind":"text","text":"a","target":{}}`,
+					`{"kind":"text","text":"a","target":{"z":1}}`,
+					`{"kind":"text","text":"a","target":{"ref":"n1"},"submit_ref":"n2"}`,
+					`{"kind":"text","text":"","auto_submit":false,"target":{"ref":"n1"},"submit_ref":"n2"}`,
+					`{"kind":"scroll","container":{},"direction":"down"}`,
+					`{"kind":"scroll","container":{"z":1},"direction":"down"}`,
+					`{"kind":"key","key":"HOME","modifiers":["CTRL"]}`,
+					`{"kind":"key","key":"APP_SWITCH","modifiers":["ALT"]}`,
+					`{"kind":"key","key":"A","modifiers":[]}`,
+					`{"kind":"key","key":"A","modifiers":["CTRL","ALT","SHIFT","META","CTRL"]}`,
+					`{"kind":"key","key":"A","modifiers":["CTRL","CTRL"]}`,
+					`{"kind":"swipe","from":{"ref":"n1"},"to":{"x":5,"y":5}}`,
+					`{"kind":"swipe","from":{"x":0,"y":0},"to":{"x":5,"y":5},"duration_ms":49}`,
 				} {
 					act(op, "", false, false)
 				}
-				act(`{"type":"swipe","from":{"x":0,"y":0},"to":{"x":0,"y":0}}`, "", true, false)
+				act(`{"kind":"swipe","from":{"x":0,"y":0},"to":{"x":0,"y":0}}`, "", true, false)
 			case "app":
 				check(`{"action":"find","query":"Mail"}`, false, false)
 				check(`{"kind":"find","action":"find"}`, false, false)

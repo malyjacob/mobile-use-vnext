@@ -143,7 +143,7 @@ func TestActWaitProbeDelivery(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
 			args := map[string]any{
-				"reference": "O1", "image": true, "operation": map[string]any{"type": "key", "key": "BACK"},
+				"reference": "O1", "image": true, "kind": "key", "key": "BACK",
 				"wait_for": map[string]any{"target": map[string]any{"text": "Ready"}, "until": "unique", "stable": true},
 			}
 			out, failure := p.call(ctx, "act", args)

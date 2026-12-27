@@ -1320,7 +1320,7 @@ async def import_ics_virtual_session(
             require_tap=True,
         )
         if confirm_ref:
-            acted = await client.act(obs_ref, {"type": "tap", "target": {"ref": confirm_ref}})
+            acted = await client.act(obs_ref, {"kind": "tap", "target": {"ref": confirm_ref}})
             obs_ref = acted.obs_id or obs_ref
             await client.wait_for(obs_ref, timeout=10, stable=True)
     finally:
@@ -1369,7 +1369,7 @@ async def readback_calendar_events_virtual(
             and "简单活动列表" not in tree_text
             and "Simple event list" not in tree_text
         ):
-            acted = await client.act(obs_ref, {"type": "tap", "target": {"ref": switch_ref}})
+            acted = await client.act(obs_ref, {"kind": "tap", "target": {"ref": switch_ref}})
             obs_ref = acted.obs_id or obs_ref
             waited = await client.wait_for(obs_ref, timeout=5, stable=True)
             obs_ref = waited.obs_id or obs_ref
@@ -1380,7 +1380,7 @@ async def readback_calendar_events_virtual(
             tree_text, ("简单活动列表", "Simple event list"), require_tap=True
         )
         if list_opt_ref:
-            acted = await client.act(obs_ref, {"type": "tap", "target": {"ref": list_opt_ref}})
+            acted = await client.act(obs_ref, {"kind": "tap", "target": {"ref": list_opt_ref}})
             obs_ref = acted.obs_id or obs_ref
             waited = await client.wait_for(obs_ref, timeout=5, stable=True)
             obs_ref = waited.obs_id or obs_ref
@@ -1400,7 +1400,7 @@ async def readback_calendar_events_virtual(
                 if ev_ref in tapped_refs:
                     continue
                 tapped_refs.add(ev_ref)
-                tapped = await client.act(obs_ref, {"type": "tap", "target": {"ref": ev_ref}})
+                tapped = await client.act(obs_ref, {"kind": "tap", "target": {"ref": ev_ref}})
                 if not tapped.is_error:
                     obs_ref = tapped.obs_id or obs_ref
                     detail_wait = await client.wait_for(obs_ref, timeout=5, stable=True)
@@ -1409,7 +1409,7 @@ async def readback_calendar_events_virtual(
                     records.extend(
                         _parse_calendar_tree_events(detail_insp.text or detail_wait.text)
                     )
-                    back = await client.act(obs_ref, {"type": "key", "key": "back"})
+                    back = await client.act(obs_ref, {"kind": "key", "key": "BACK"})
                     obs_ref = back.obs_id or obs_ref
                     back_wait = await client.wait_for(obs_ref, timeout=5, stable=True)
                     obs_ref = back_wait.obs_id or obs_ref

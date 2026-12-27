@@ -60,11 +60,11 @@ func TestArgumentRepair(t *testing.T) {
 		{"inspect", `{"reference":"O1","target":{"role":"text"},"state":{"value":""}}`, `{"reference":"O1","target":{"role":"text"},"state":{}}`, "empty_value", "state", "value"},
 		{"inspect", `{"reference":"O1","target":{"text":"a","match":"exact"}}`, `{"reference":"O1","target":{"match":"exact"}}`, "requires_field_value", "target.match", "target.text"},
 		{"inspect", `{"reference":"O1","target":{"role":"text"}}`, `{"reference":"O1","target":{"role":"unknown"}}`, "invalid_enum", "target.role", "text"},
-		{"act", `{"reference":"O1","operation":{"type":"key","key":"A"}}`, `{"reference":"O1","operation":{"type":"key","key":"A","text":"bad"}}`, "field_not_allowed", "operation.text", "移除"},
-		{"act", `{"reference":"O1","operation":{"type":"key","key":"A"}}`, `{"reference":"O1","operation":{"type":"key","key":"A","Text":"bad"}}`, "field_case", "operation.text", "移除"},
-		{"act", `{"reference":"O1","operation":{"type":"key","key":"A"},"watch":{}}`, `{"reference":"O1","operation":{"type":"key","key":"A"},"watch":{},"wait_for":{}}`, "conflicting_fields", "", "wait_for"},
-		{"act", `{"reference":"O1","operation":{"type":"swipe","from":{"x":1,"y":2},"to":{"x":3,"y":4}}}`, `{"reference":"O1","operation":{"type":"swipe","from":{"x":1},"to":{"x":3,"y":4}}}`, "missing_field", "operation.from.y", "整数"},
-		{"act", `{"reference":"O1","operation":{"type":"tap","target":{"ref":"n1"}}}`, `{"reference":"O1","operation":{"type":"tap","target":{"ref":"n1","x":0,"y":0}}}`, "conflicting_fields", "operation.target", "二选一"},
+		{"act", `{"reference":"O1","kind":"key","key":"A"}`, `{"reference":"O1","kind":"key","key":"A","text":"bad"}`, "field_not_allowed", "text", "移除"},
+		{"act", `{"reference":"O1","kind":"key","key":"A"}`, `{"reference":"O1","kind":"key","key":"A","Text":"bad"}`, "field_case", "text", "移除"},
+		{"act", `{"reference":"O1","kind":"key","key":"A","watch":{}}`, `{"reference":"O1","kind":"key","key":"A","watch":{},"wait_for":{}}`, "conflicting_fields", "", "wait_for"},
+		{"act", `{"reference":"O1","kind":"swipe","from":{"x":1,"y":2},"to":{"x":3,"y":4}}`, `{"reference":"O1","kind":"swipe","from":{"x":1},"to":{"x":3,"y":4}}`, "missing_field", "from.y", "整数"},
+		{"act", `{"reference":"O1","kind":"tap","target":{"ref":"n1"}}`, `{"reference":"O1","kind":"tap","target":{"ref":"n1","x":0,"y":0}}`, "conflicting_fields", "target", "二选一"},
 		{"notify", `{"title":"x","message":"y"}`, `{"title":"","message":"y"}`, "empty_value", "title", "空白"},
 		{"shell", `{"reference":"P1","command":"x"}`, `{"reference":"P1","command":"x\u0000"}`, "invalid_format", "command", "NUL"},
 		{"app", `{"kind":"find"}`, `{"kind":"find","query":[]}`, "invalid_length", "query", "16"},
@@ -83,16 +83,16 @@ func TestArgumentRepair(t *testing.T) {
 		{"inspect", `{"reference":"O1","target":{"action":"tap"},"state":{"focused":false}}`, `{"reference":"O1","target":{"action":"tap"},"state":{"focused":"false"}}`, "wrong_type", "state.focused", "布尔"},
 		{"inspect", `{"reference":"O1","ref":"n1"}`, `{"reference":"O1","ref":"bad"}`, "invalid_format", "ref", "n1"},
 		{"inspect", `{"reference":"O1"}`, `{"reference":"P1"}`, "invalid_format", "reference", "O"},
-		{"act", `{"reference":"O1","operation":{"type":"tap","target":{"ref":"n1"}}}`, `{"reference":"O1","operation":{"Type":"tap","target":{"ref":"n1"}}}`, "field_case", "operation.type", "type"},
-		{"act", `{"reference":"O1","operation":{"type":"long_press","target":{"x":0,"y":0}}}`, `{"reference":"O1","operation":{"type":"long_press","target":{"x":0,"y":null}}}`, "null_not_allowed", "operation.target.y", "整数"},
-		{"act", `{"reference":"O1","operation":{"type":"text","target":{"ref":"n1"},"text":""}}`, `{"reference":"O1","operation":{"type":"text","target":{"ref":"n1"},"text":"","submit_ref":"enter_key"}}`, "requires_field_value", "operation.submit_ref", "auto_submit"},
-		{"act", `{"reference":"O1","operation":{"type":"swipe","from":{"x":0,"y":0},"to":{"x":1,"y":0}}}`, `{"reference":"O1","operation":{"type":"swipe","from":{"x":0,"y":0},"to":{"x":0,"y":0}}}`, "conflicting_fields", "operation", "to"},
-		{"act", `{"reference":"O1","operation":{"type":"scroll","container":{"ref":"n1"},"direction":"down"}}`, `{"reference":"O1","operation":{"type":"scroll","container":{"ref":"n1"},"direction":"near"}}`, "invalid_enum", "operation.direction", "down"},
-		{"act", `{"reference":"O1","operation":{"type":"key","key":"A","modifiers":["CTRL"]}}`, `{"reference":"O1","operation":{"type":"key","key":"A","modifiers":["CTRL","CTRL"]}}`, "duplicate_item", "operation.modifiers[1]", "重复"},
-		{"act", `{"reference":"O1","operation":{"type":"double_tap","target":{"x":1,"y":0}}}`, `{"reference":"O1","operation":{"type":"double_tap","target":{"ref":"n1"}}}`, "field_not_allowed", "operation.target.ref", "x"},
-		{"act", `{"reference":"O1","operation":{"type":"pinch","direction":"expand","target":{"x":1,"y":0}}}`, `{"reference":"O1","operation":{"type":"pinch","direction":"up","target":{"x":1,"y":0}}}`, "invalid_enum", "operation.direction", "expand"},
-		{"act", `{"reference":"O1","operation":{"type":"key","key":"A"},"watch":{"frames":6}}`, `{"reference":"O1","operation":{"type":"key","key":"A"},"watch":{"frames":"6"}}`, "wrong_type", "watch.frames", "整数"},
-		{"act", `{"reference":"O1","operation":{"type":"key","key":"A"},"wait_for":{"target":{"match":"regex","text":"a"}}}`, `{"reference":"O1","operation":{"type":"key","key":"A"},"wait_for":{"target":{"match":"regex","text":"["}}}`, "invalid_regex", "wait_for.target.text", "正则"},
+		{"act", `{"reference":"O1","kind":"tap","target":{"ref":"n1"}}`, `{"reference":"O1","Kind":"tap","target":{"ref":"n1"}}`, "field_case", "kind", "kind"},
+		{"act", `{"reference":"O1","kind":"long_press","target":{"x":0,"y":0}}`, `{"reference":"O1","kind":"long_press","target":{"x":0,"y":null}}`, "null_not_allowed", "target.y", "整数"},
+		{"act", `{"reference":"O1","kind":"text","target":{"ref":"n1"},"text":""}`, `{"reference":"O1","kind":"text","target":{"ref":"n1"},"text":"","submit_ref":"enter_key"}`, "requires_field_value", "submit_ref", "auto_submit"},
+		{"act", `{"reference":"O1","kind":"swipe","from":{"x":0,"y":0},"to":{"x":1,"y":0}}`, `{"reference":"O1","kind":"swipe","from":{"x":0,"y":0},"to":{"x":0,"y":0}}`, "conflicting_fields", "", "to"},
+		{"act", `{"reference":"O1","kind":"scroll","container":{"ref":"n1"},"direction":"down"}`, `{"reference":"O1","kind":"scroll","container":{"ref":"n1"},"direction":"near"}`, "invalid_enum", "direction", "down"},
+		{"act", `{"reference":"O1","kind":"key","key":"A","modifiers":["CTRL"]}`, `{"reference":"O1","kind":"key","key":"A","modifiers":["CTRL","CTRL"]}`, "duplicate_item", "modifiers[1]", "重复"},
+		{"act", `{"reference":"O1","kind":"double_tap","target":{"x":1,"y":0}}`, `{"reference":"O1","kind":"double_tap","target":{"ref":"n1"}}`, "field_not_allowed", "target.ref", "x"},
+		{"act", `{"reference":"O1","kind":"pinch","direction":"expand","target":{"x":1,"y":0}}`, `{"reference":"O1","kind":"pinch","direction":"up","target":{"x":1,"y":0}}`, "invalid_enum", "direction", "expand"},
+		{"act", `{"reference":"O1","kind":"key","key":"A","watch":{"frames":6}}`, `{"reference":"O1","kind":"key","key":"A","watch":{"frames":"6"}}`, "wrong_type", "watch.frames", "整数"},
+		{"act", `{"reference":"O1","kind":"key","key":"A","wait_for":{"target":{"match":"regex","text":"a"}}}`, `{"reference":"O1","kind":"key","key":"A","wait_for":{"target":{"match":"regex","text":"["}}}`, "invalid_regex", "wait_for.target.text", "正则"},
 		{"app", `{"kind":"find","query":["ok","abc"]}`, `{"kind":"find","query":["ok",null]}`, "null_not_allowed", "query[1]", "字符串"},
 		{"app", `{"kind":"list","reference":"P1"}`, `{"kind":"list"}`, "missing_field", "reference", "list"},
 		{"app", `{"kind":"open","reference":"O1","target":{"app":"com.example"}}`, `{"kind":"open","reference":"O1","target":{}}`, "missing_field", "target.app", "包名"},
@@ -131,7 +131,7 @@ func TestArgumentRepair(t *testing.T) {
 func TestArgumentStablePrimary(t *testing.T) {
 	for _, tc := range []struct{ tool, reason, field, a, b string }{
 		{"observe", "null_not_allowed", "full", `{"reference":"O1","image":null,"full":null}`, `{"full":null,"image":null,"reference":"O1"}`},
-		{"act", "invalid_enum", "operation.type", `{"reference":"O1","image":null,"operation":{"type":"bad","PRIVATE":1}}`, `{"operation":{"PRIVATE":1,"type":"bad"},"image":null,"reference":"O1"}`},
+		{"act", "invalid_enum", "kind", `{"reference":"O1","image":null,"kind":"bad","PRIVATE":1}`, `{"PRIVATE":1,"kind":"bad","image":null,"reference":"O1"}`},
 		{"app", "missing_field", "kind", `{"target":42,"query":null}`, `{"query":null,"target":42}`},
 	} {
 		var message string
@@ -149,9 +149,9 @@ func TestArgumentStablePrimary(t *testing.T) {
 
 func BenchmarkToolArguments(b *testing.B) {
 	for _, tc := range []struct{ tool, name, raw string }{
-		{"act", "valid", `{"reference":"O1","operation":{"type":"key","key":"A"}}`},
+		{"act", "valid", `{"reference":"O1","kind":"key","key":"A"}`},
 		{"app", "valid", `{"kind":"find","query":["ok"]}`},
-		{"act", "multiple", `{"reference":"O1","operation":{"type":"bad","extra":false},"image":null}`},
+		{"act", "multiple", `{"reference":"O1","kind":"bad","extra":false,"image":null}`},
 		{"app", "multiple", `{"kind":"find","query":[null],"extraneous":1}`},
 	} {
 		b.Run(tc.tool+"/"+tc.name, func(b *testing.B) {

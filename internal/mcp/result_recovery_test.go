@@ -313,7 +313,7 @@ func TestPrepareCallRequestRef(t *testing.T) {
 		{"observe", `{"reference":"O2_1"}`, "O2_1"},
 		{"snap", `{"reference":"O3_1"}`, "O3_1"},
 		{"wait_for", `{"reference":"O4_1","timeout_s":2}`, "O4_1"},
-		{"act", `{"reference":"O5_1","operation":{"type":"key","key":"BACK"}}`, "O5_1"},
+		{"act", `{"reference":"O5_1","kind":"key","key":"BACK"}`, "O5_1"},
 		{"inspect", `{"reference":"O6_1"}`, "O6_1"},
 		{"keepalive", `{"reference":"O7_1"}`, "O7_1"},
 		{"end", `{"reference":"P8_1"}`, "P8_1"},

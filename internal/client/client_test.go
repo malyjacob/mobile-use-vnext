@@ -1118,7 +1118,7 @@ func TestActTextSubmitBody(t *testing.T) {
 			op: protocol.Operation{
 				Type: "text", Target: &protocol.Target{UseRef: true, Ref: "n1"}, Text: "x",
 			},
-			body: `{"reference":"O1","operation":{"type":"text","target":{"ref":"n1"},"text":"x"},"image":false}`,
+			body: `{"reference":"O1","kind":"text","target":{"ref":"n1"},"text":"x","image":false}`,
 		},
 		{
 			name: "auto_submit false",
@@ -1126,7 +1126,7 @@ func TestActTextSubmitBody(t *testing.T) {
 				Type: "text", Target: &protocol.Target{UseRef: true, Ref: "n1"}, Text: "x",
 				AutoSubmit: false, HasAutoSubmit: true,
 			},
-			body: `{"reference":"O1","operation":{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":false},"image":false}`,
+			body: `{"reference":"O1","kind":"text","target":{"ref":"n1"},"text":"x","auto_submit":false,"image":false}`,
 		},
 		{
 			name: "auto_submit true",
@@ -1134,7 +1134,7 @@ func TestActTextSubmitBody(t *testing.T) {
 				Type: "text", Target: &protocol.Target{UseRef: true, Ref: "n1"}, Text: "x",
 				AutoSubmit: true, HasAutoSubmit: true,
 			},
-			body: `{"reference":"O1","operation":{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":true},"image":false}`,
+			body: `{"reference":"O1","kind":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"image":false}`,
 		},
 		{
 			name: "submit ref node",
@@ -1143,7 +1143,7 @@ func TestActTextSubmitBody(t *testing.T) {
 				AutoSubmit: true, HasAutoSubmit: true,
 				SubmitRef: "n5", HasSubmitRef: true,
 			},
-			body: `{"reference":"O1","operation":{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":"n5"},"image":false}`,
+			body: `{"reference":"O1","kind":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":"n5","image":false}`,
 		},
 	}
 	for _, tc := range cases {

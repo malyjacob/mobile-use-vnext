@@ -865,7 +865,7 @@ func TestContractVersionMatchesGenerated(t *testing.T) {
 // TestRecoveryRejectedOnRequest is T12, the second reverse control: the service
 // only writes recovery; it never reads one from a request.
 func TestRecoveryRejectedOnRequest(t *testing.T) {
-	body := []byte(`{"reference":"O1","operation":{"type":"key","key":"BACK"},` +
+	body := []byte(`{"reference":"O1","kind":"key","key":"BACK",` +
 		`"recovery":{"entry":"retry","reference":"O"}}`)
 	if _, apiErr := protocol.DecodeAct(body); apiErr == nil ||
 		apiErr.Code != protocol.CodeInvalidRequest {

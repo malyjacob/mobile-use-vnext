@@ -28,7 +28,7 @@ func checkActWaitSchema(tree any) *checkError {
 		{obj{"full": true}, false},
 	} {
 		pair.args["reference"] = "O1"
-		pair.args["operation"] = obj{"type": "key", "key": "BACK"}
+		pair.args["kind"], pair.args["key"] = "key", "BACK"
 		if schemaAccepts(doc, pair.args) != pair.want {
 			return failf("act_wait_schema_combinations")
 		}

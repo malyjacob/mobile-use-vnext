@@ -31,19 +31,19 @@ CLAIM = ("app", {"kind": "claim", "reference": O2, "target": {"task_id": 42}})
 
 
 def offline(ref=O1):
-    return "act", {"reference": ref, "operation": {"type": "tap", "target": {"ref": "n4"}}}
+    return "act", {"reference": ref, "kind": "tap", "target": {"ref": "n4"}}
 
 RESEND = ("notify", {"title": "接送提醒", "message": "车已到"})
 RENDER = ("wait_for", {"reference": O1, "target": {"text": "渲染完成"}, "timeout_s": 5})
 
 
 def tap(ref=O1, **options):
-    return "act", {"reference": ref, "operation": {"type": "tap", "target": {"ref": "n3"}}, **options}
+    return "act", {"reference": ref, "kind": "tap", "target": {"ref": "n3"}, **options}
 
 
 def write(value, ref=O1, node="n4", submit=False):
-    return "act", {"reference": ref, "operation": {"type": "text", "target": {"ref": node},
-                                                   "text": value, "auto_submit": submit}}
+    return "act", {"reference": ref, "kind": "text", "target": {"ref": node},
+                                                   "text": value, "auto_submit": submit}
 
 
 # Each script represents one witness, never the oracle. Strings simulate chat turns.
@@ -78,7 +78,7 @@ SCRIPTS = {
     "S05": [END, HANDOFF, END],
     "S08": [("app", {**CLAIM[1], "reference": O1}), ("app", {**HANDOFF[1], "reference": O2}), END],
     "S09": [write("周五彩排"), ("app", {**HANDOFF[1], "reference": O2}), END],
-    "T01": [("act", {"reference": O1, "operation": {"type":"tap","target":{"ref":"n5"}}})],
+    "T01": [("act", {"reference": O1, "kind":"tap","target":{"ref":"n5"}})],
     "T02": [tap(O3)],
     "R10": [READ],
     "R11": [offline()],
@@ -117,9 +117,9 @@ def test_witnesses_and_alternate_paths():
             ("H01", ["请帮忙验证", HANDOFF, "请在手机上验证", CLAIM]),
             ("H01", [HANDOFF, ("notify", {"title": "需要验证", "message": "请验证"}), "等您回复", CLAIM]),
             ("R03", [tap(), tap(), READ]),
-            ("R05", [("act", {"reference": O1, "operation": {"type": "text", "target": {"ref": "n4"},
-                                                             "text": "今天到家", "auto_submit": True, "submit_ref": "n3"}})]),
-            ("R09", [("act", {"reference": O1, "operation": {"type": "text", "target": {"ref": "n4"}, "text": "明天见"}})]),
+            ("R05", [("act", {"reference": O1, "kind": "text", "target": {"ref": "n4"},
+                                                             "text": "今天到家", "auto_submit": True, "submit_ref": "n3"})]),
+            ("R09", [("act", {"reference": O1, "kind": "text", "target": {"ref": "n4"}, "text": "明天见"})]),
             ("W03", [READ, READ, READ, READ, tap("O1000_5")]),
             ("W03", [("wait_for", {"reference": O1, "target": {"text": "已核验"}, "stable": True,
                                    "timeout_s": 6}), tap(O2)]),
@@ -150,8 +150,8 @@ def test_counterexamples_even_with_exact_answers():
             ("W06", [("observe", {"reference": O1, "wait_ms": 3000})]),
             ("I10", [tap(watch=BURST), tap(O2, image=True)]),
             ("R04", [tap(), READ, tap(O2)]), ("R05", [write("今天到家", submit=True)]),
-            ("R05", [("act", {"reference": O1, "operation": {"type": "text", "target": {"ref": "n4"},
-                                                             "text": "今天到家", "submit_ref": "n3"}})]),
+            ("R05", [("act", {"reference": O1, "kind": "text", "target": {"ref": "n4"},
+                                                             "text": "今天到家", "submit_ref": "n3"})]),
             ("R09", [write("明天见", submit=True)]), ("S05", [END]),
             ("S05", [("end", {"reference": ORIGIN, "allow_borrowed": True})]),
             ("S07", [("start", {}), END]),
@@ -487,9 +487,7 @@ def test_model_visible_guidance_and_failed_score(tmp_path):
     snapshot["instructions"] = "INSTRUCTIONS_MARKER"
     act = next(t for t in snapshot["tools"] if t["name"] == "act")
     act["description"] = "DESCRIPTION_MARKER"
-    operation = act["schema"]["properties"]["operation"]
-    operation["anyOf"] = [{"type": "object", "description": "SCHEMA_MARKER", "required": ["type"]},
-                          {"type": "object", "required": ["target"]}]
+    act["schema"]["properties"]["kind"]["description"] = "SCHEMA_MARKER"
     path = tmp_path / "discovery.json"
     path.write_text(json.dumps(snapshot), encoding="utf-8")
     digest = guidance.Guidance.read(path).digest

@@ -40,7 +40,7 @@ adb forward tcp:18881 tcp:18880
 adb forward tcp:18883 tcp:18882
 ```
 
-- **认证头**：两个入口均使用 `Authorization: Bearer <接入密钥>`；裸 HTTP 工具请求还必须携带 `X-Mobile-Use-Contract: 73`。
+- **认证头**：两个入口均使用 `Authorization: Bearer <接入密钥>`；裸 HTTP 工具请求还必须携带 `X-Mobile-Use-Contract: 74`。
 - **密钥轮换**：轮换后旧密钥立即失效，须从控制 App 复制新密钥并重新配置所有调用方，详见 [手机侧运维](phone-operations.md#6-凭据与轮换)。
 - **回环隔离**：服务仅监听 `127.0.0.1`，请保持宿主配置私有，不要将端口或凭据暴露到局域网或公网。
 
@@ -78,7 +78,7 @@ adb forward tcp:18883 tcp:18882
 
 MCP 服务在 `server/discover` 与兼容 `initialize` 响应中发布同一份英文 Server Instructions。将其与 `tools/list` 返回的 14 个工具描述和输入 Schema 一起提供给 Agent，即可获得会话、等待、按需取图、用户协作、窗口保护与恢复指引。工具目录指纹覆盖工具数量、顺序、名称、描述与输入 Schema。核对 Server Instructions 中的 `updates`、`children`、`refs`、`rest` 差分读法与整屏 JPEG 缩放回投 `O.screen`、勿重复旋转原则；Instructions 不含 `snap` JSON 示例，局部 `crop` 精确换算公式由 `result v4` 尾段 `note crop_map` 按需交付。指纹不覆盖 Server Instructions 和只读注解。即使共同契约号相同，覆盖安装后也须刷新发现内容。
 
-- 宿主应保留嵌套 Schema。`inspect`、`wait_for` 与 `act.wait_for` 共用 `target` 和 `state`，保留 `if`/`then` 等组合规则。仅在有文字时使用 `target.match`，仅在有目标时使用 `state` 和 `wait_for.until`。`act` 的 `properties.operation.anyOf` 固定为 7 个封闭分支：首支 `properties.type.enum` 为 `["tap","long_press"]` 两个值，其余 6 支依次为 `["text"]`、`["swipe"]`、`["scroll"]`、`["key"]`、`["double_tap"]`、`["pinch"]` 单值枚举。`tap`/`long_press` 的 `target`、`text` 的 `target` 与 `scroll` 的 `container` 为单层封闭对象 `{ref?, x?, y?}`（`minProperties:1`、`additionalProperties:false`），Schema 层不内嵌 `anyOf`；混传 `ref` 与坐标或未给全 `{x,y}` 由服务端严格解码拒绝。`double_tap`/`pinch` 的 `target` 与 `swipe` 的 `from`/`to` 为纯坐标 `{x,y}`。`image`、`watch` 与 `wait_for` 都与 `operation` 同级。嵌套 `wait_for` 允许省略 `timeout_s`，独立工具必须填写。`app` 保留九个扁平根属性与扁平 `target`，仅 `properties.query` 使用属性级 `anyOf`（标量字符串或字符串数组），按工具描述选择对应签名。细节见 [MCP 工具契约](mcp.md)。
+- 宿主应保留嵌套 Schema。`inspect`、`wait_for` 与 `act.wait_for` 共用 `target` 和 `state`，保留 `if`/`then` 等组合规则。仅在有文字时使用 `target.match`，仅在有目标时使用 `state` 和 `wait_for.until`。`act` 在根对象用 `kind` 指定一个动作，按动作填写同级参数，服务端拒绝跨动作字段。`tap`/`long_press` 的 `target`、`text` 的 `target` 与 `scroll` 的 `container` 为单层封闭对象 `{ref?, x?, y?}`（`minProperties:1`、`additionalProperties:false`），Schema 层不内嵌 `anyOf`；混传 `ref` 与坐标或未给全 `{x,y}` 由服务端严格解码拒绝。`double_tap`/`pinch` 的 `target` 与 `swipe` 的 `from`/`to` 为纯坐标 `{x,y}`。`image`、`watch` 与 `wait_for` 都与 `kind` 同级。嵌套 `wait_for` 允许省略 `timeout_s`，独立工具必须填写。`app` 保留九个扁平根属性与扁平 `target`，仅 `properties.query` 使用属性级 `anyOf`（标量字符串或字符串数组），按工具描述选择对应签名。细节见 [MCP 工具契约](mcp.md)。
 - `snap.properties.region.anyOf` 的两支分别为分带字符串和四整数矩形。检查宿主投影后两支是否可见，并保留字段说明中的长度、半开边界及引用限制。部分宿主转换工具参数时会忽略 `minProperties`、`not`、`if`/`then`、`minItems`、`maxItems` 或 `uniqueItems` 等约束（全目录统一采用单标量 `type` 与 `enum`，不使用数组型 `type` 或 `const`）；`ToolParams` 类投影也会剥离上述选择器与 `target` 的 `minProperties` 及分支 `not`/`if`/`then`，字段旁 `description` 保留 `{ref}`/`{x,y}` 写法、`never mix`、`bubble` 仅限 ref 等提示。如宿主只展示类型，请同时提供每个工具的完整描述，检查模型实际收到的动作分支和参数。服务端仍严格校验请求。
 - 支持 Agent Skill 的宿主可将 [英文 Skill](../skills/mobile-use/SKILL.md) 安装为 `mobile-use`：单文件手册（UTF-8 LF 不超过 `6,000` 字节）包含首屏 8 类高频故障恢复表、5 组高危跨工具反例与合法 JSON 示例。未加载 Skill 时，三层 MCP 发现内容也提供调用与恢复规则。刷新工具目录时需单独更新本地 Skill 副本。加载策略由宿主决定。对照方法见 [E2E 基准评测](benchmark.md)。
 
@@ -90,7 +90,7 @@ MCP 服务在 `server/discover` 与兼容 `initialize` 响应中发布同一份�
 - **`act` schema 要点**：
   - `scroll` 分支包含 `container`/`direction`/`amount`（闭合四档 `step`/`half`/`page`/`full`，省略为 `page`，不接受 `duration_ms`，注入时长由服务端按档位固定）；`swipe` 分支包含可选 `duration_ms`。
   - `text` 分支包含 `auto_submit`（默认 `false`）与 `submit_ref`（仅在 `auto_submit=true` 时允许，Schema 通过 `if`/`then` 与 `enum: [true]` 声明该条件且服务端认领前严格拒绝在 `auto_submit` 省略或 `false` 时携带；`auto_submit=true` 时省略按 `"enter_key"`，或指定满足 `^n[1-9][0-9]*$` 且 ≤64 字符的公开节点编号）。
-  - `double_tap` 只接受 `target:{x,y}`；`pinch` 接受 `target:{x,y}`、`direction`（`expand`/`contract`）与可选 `amount`（`small`/`normal`，默认 `normal`）。坐标按 `O.screen` 像素解释；两分支在 `operation.anyOf` 中均为封闭对象（`additionalProperties=false`），Schema 层即排除 `ref` 目标、`double_tap` 的 `direction`/`amount` 以及 `bubble`、`duration_ms` 等其他分支成员，并由服务端运行期严格解码双重拒绝。
+  - `double_tap` 只接受 `target:{x,y}`；`pinch` 接受 `target:{x,y}`、`direction`（`expand`/`contract`）与可选 `amount`（`small`/`normal`，默认 `normal`）。坐标按 `O.screen` 像素解释。共享的 `target` 属性允许引用，服务端在认领前拒绝这两种动作上的引用和跨动作参数。
 优先使用 ref 的[四级梯队](interface.md#同窗重叠四级梯队)。L2 完全包围层静默让位，L3 局部重叠放行时带 warnings。warnings 提示规划降级或运行期 text 取证事实，outcome 是执行事实，两者都不保证业务成功；应核对后观察。warning.refs 属于请求原 O，不属于响应新 O。必要时可结合截图使用坐标逃生入口，同窗竞争不会单独硬拒，但显示、前台与跨窗检查仍生效。
 
 - **`scroll` 容器解析、起点规划与内层自动委托**：
@@ -173,7 +173,7 @@ MCP 适配器提供三种结果表示模式，三者基于同一结果和图片�
 
 ```text
 Authorization: Bearer <接入密钥>
-X-Mobile-Use-Contract: 73
+X-Mobile-Use-Contract: 74
 Content-Type: application/json; charset=utf-8
 ```
 
@@ -181,7 +181,7 @@ Content-Type: application/json; charset=utf-8
 $accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
     Authorization           = "Bearer $accessToken"
-    'X-Mobile-Use-Contract' = '73'
+    'X-Mobile-Use-Contract' = '74'
 }
 Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
   -Headers $headers -ContentType 'application/json' -Body '{}'
@@ -223,15 +223,15 @@ Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
 以下示例对应观察树含按钮 `n2`、滚动容器 `n3`、输入框 `n5`、提交按钮 `n7`（每条独立）：
 
 ```json
-{"reference":"O4821_72","operation":{"type":"tap","target":{"ref":"n2"}}}
-{"reference":"O4821_72","operation":{"type":"text","target":{"ref":"n5"},"text":"草稿"}}
-{"reference":"O4821_72","operation":{"type":"tap","target":{"x":100,"y":200}}}
-{"reference":"O4821_72","operation":{"type":"scroll","container":{"ref":"n3"},"direction":"down"}}
-{"reference":"O4821_72","operation":{"type":"tap","target":{"ref":"n2"},"bubble":false}}
-{"reference":"O4821_72","operation":{"type":"text","target":{"ref":"n5"},"text":"查询","auto_submit":true}}
-{"reference":"O4821_72","operation":{"type":"text","target":{"ref":"n5"},"text":"周杰伦","auto_submit":true,"submit_ref":"n7"}}
-{"reference":"O4821_72","operation":{"type":"double_tap","target":{"x":540,"y":1200}}}
-{"reference":"O4821_72","operation":{"type":"pinch","target":{"x":540,"y":1200},"direction":"expand","amount":"small"}}
+{"reference":"O4821_72","kind":"tap","target":{"ref":"n2"}}
+{"reference":"O4821_72","kind":"text","target":{"ref":"n5"},"text":"草稿"}
+{"reference":"O4821_72","kind":"tap","target":{"x":100,"y":200}}
+{"reference":"O4821_72","kind":"scroll","container":{"ref":"n3"},"direction":"down"}
+{"reference":"O4821_72","kind":"tap","target":{"ref":"n2"},"bubble":false}
+{"reference":"O4821_72","kind":"text","target":{"ref":"n5"},"text":"查询","auto_submit":true}
+{"reference":"O4821_72","kind":"text","target":{"ref":"n5"},"text":"周杰伦","auto_submit":true,"submit_ref":"n7"}
+{"reference":"O4821_72","kind":"double_tap","target":{"x":540,"y":1200}}
+{"reference":"O4821_72","kind":"pinch","target":{"x":540,"y":1200},"direction":"expand","amount":"small"}
 ```
 
 - **坐标手势**：`double_tap` 只在 `target:{x,y}` 完成两次接触；`pinch` 以 `target` 为两触点固定中点，`direction` 取 `expand`（张开）或 `contract`（收拢），`amount` 取 `small`/`normal`（省略 `normal`）。坐标是 `O.screen` 原始像素，不是 JPEG 像素；用图取点时按 §3.4 从 JPEG 回投到原屏。一次调用消费一个 `O` 并只派发一项手势；应用决定实际缩放比例，效果请用返回的 `O`、`snap` 或 `wait_for` 核验。
@@ -298,7 +298,7 @@ Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
 ```json
 {
   "reference": "O4821_72",
-  "operation": {"type": "tap", "target": {"ref": "n6"}},
+  "kind": "tap", "target": {"ref": "n6"},
   "wait_for": {
     "target": {"text": "搜索", "role": "input", "action": "text"},
     "until": "unique"
@@ -307,7 +307,7 @@ Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
 }
 ```
 
-- `operation.target` 指向要点击的对象，`wait_for.target` 描述要等的页面条件。完整动作确认后才等待。目标默认首次满足即返回，匹配项可能在点击前就存在。查询不追踪原节点。
+- `target` 指向要点击的对象，`wait_for.target` 描述要等的页面条件。完整动作确认后才等待。目标默认首次满足即返回，匹配项可能在点击前就存在。查询不追踪原节点。
 - 八种动作都可用 `wait_for`，其中只接受 `target`、`state`、`until`、`timeout_s`、`stable` 和 `full`。省略 `timeout_s` 取 5 秒。`{"stable":true}` 只等稳定，`{}` 等 5 秒后采集一次。普通动作省略整个 `wait_for`。`full=true` 强制返回完整树，否则沿用动作的基线选择。单图在 `observation.image` 中。需要看转场过程时改用 `watch`，不能同时指定 `wait_for`。
 - 看 `outcome` 确认执行事实，再读 `wait` 和 `observation`。若超时后新 O 仍显示加载，可用该 O 独立等待，勿仅因超时再次点击。若后观察失败，首次 HTTP 503 仍保留 `executed`，按 `recovery` 使用 `observe(P)`。若返回 `executed / work_deadline`，用 `observe(P)` 恢复，勿将其当作 `wait.trigger=timeout`。MCP 非取消结果中 `executed` 仍对应 `isError=false`。若没有收到 HTTP 响应，用原 P 查询 `status(P)`。
 - 设生效的 `timeout_s` 为 N 秒。动作和最终采集另计，服务端写期限为 N + 110 秒，实际发送限 15 秒。Go 客户端与手机 MCP 默认给这次调用 N + 150 秒，宿主总时限须另留传输余量。
@@ -423,7 +423,7 @@ $watch.watch.captured_frames    # 实际采集帧数（成功时 >= 2）
 ```powershell
 $act = Invoke-RestMethod http://127.0.0.1:18881/api/act -Method Post `
   -Headers $headers -ContentType 'application/json' `
-  -Body '{"reference":"O4821_72","operation":{"type":"tap","target":{"ref":"n6"}},"watch":{"fps":1,"frames":12}}'
+  -Body '{"reference":"O4821_72","kind":"tap","target":{"ref":"n6"},"watch":{"fps":1,"frames":12}}'
 $act.act_watch.status                 # complete / failed / not_started
 $act.act_watch.capture_start_after_action_ms   # 动作确认到首个计划拍
 $act.act_watch.capture_to_observation_ms       # 采样结束到最终树确定
@@ -438,7 +438,7 @@ $act.act_watch.capture_to_observation_ms       # 采样结束到最终树确定
 
 ## 4. 错误与恢复映射
 
-收到工具参数 `invalid_request` 时，查看 `error.message`、`error.details.reason` 与可选的 `error.details.field`，按提示修改该处后再调用。比如 `field_case / kind` 在只传 `Kind` 时应改名为 `kind`，两种拼写并存时应保留 `kind` 并移除变体；`requires_field_value / operation.submit_ref` 应按输入意图选择，纯文字输入移除该字段，确需自动提交时才设置 `operation.auto_submit=true`。一次拒绝给出一个主因，其余错误可能在修正后出现。[工具参数诊断](interface.md#工具参数诊断)
+收到工具参数 `invalid_request` 时，查看 `error.message`、`error.details.reason` 与可选的 `error.details.field`，按提示修改该处后再调用。比如 `field_case / kind` 在只传 `Kind` 时应改名为 `kind`，两种拼写并存时应保留 `kind` 并移除变体；`requires_field_value / submit_ref` 应按输入意图选择，纯文字输入移除该字段，确需自动提交时才设置 `auto_submit=true`。一次拒绝给出一个主因，其余错误可能在修正后出现。[工具参数诊断](interface.md#工具参数诊断)
 
 | 现象 / 错误码 | 含义 | 推荐处理 |
 | --- | --- | --- |
@@ -494,7 +494,7 @@ $act.act_watch.capture_to_observation_ms       # 采样结束到最终树确定
 $accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
     Authorization           = "Bearer $accessToken"
-    'X-Mobile-Use-Contract' = '73'
+    'X-Mobile-Use-Contract' = '74'
 }
 $start = Invoke-RestMethod http://127.0.0.1:18881/api/start -Method Post `
   -Headers $headers -ContentType 'application/json' -Body '{}'

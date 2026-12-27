@@ -71,7 +71,7 @@ func TestMobileUseSkillSync(t *testing.T) {
 	} else {
 		t.Logf("SKILL.md bytes = %d", size)
 	}
-	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(content))); got != "c005bcb83c8837c416d7cb2956d65a88bb97ba2bc1c41b0197098cb1ad722339" {
+	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(content))); got != "81eae2426060069a5b3a9b4a903922358e88e7627d208732d04400bf0308a000" {
 		t.Errorf("skill digest %s", got)
 	}
 
@@ -326,7 +326,7 @@ func checkSkillExamples(t *testing.T, content string) {
 			continue
 		}
 		tool := ""
-		if _, ok := object["operation"]; ok {
+		if _, err := protocol.DecodeAct(body); err == nil {
 			tool = "act"
 		} else {
 			var matches []string

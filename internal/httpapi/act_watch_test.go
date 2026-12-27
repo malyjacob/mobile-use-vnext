@@ -29,12 +29,12 @@ func TestActWatchRouteRejectsMutualExclusionBeforeEngine(t *testing.T) {
 		name string
 		body string
 	}{
-		{"watch with image", `{"reference":"O1","operation":{"type":"key","key":"BACK"},"image":true,"watch":{"fps":1}}`},
-		{"null watch", `{"reference":"O1","operation":{"type":"key","key":"BACK"},"watch":null}`},
-		{"unknown watch member", `{"reference":"O1","operation":{"type":"key","key":"BACK"},"watch":{"fps":1,"interval":2}}`},
-		{"unsupported fps", `{"reference":"O1","operation":{"type":"key","key":"BACK"},"watch":{"fps":1.5}}`},
-		{"frames out of range", `{"reference":"O1","operation":{"type":"key","key":"BACK"},"watch":{"frames":13}}`},
-		{"null fps", `{"reference":"O1","operation":{"type":"key","key":"BACK"},"watch":{"fps":null}}`},
+		{"watch with image", `{"reference":"O1","kind":"key","key":"BACK","image":true,"watch":{"fps":1}}`},
+		{"null watch", `{"reference":"O1","kind":"key","key":"BACK","watch":null}`},
+		{"unknown watch member", `{"reference":"O1","kind":"key","key":"BACK","watch":{"fps":1,"interval":2}}`},
+		{"unsupported fps", `{"reference":"O1","kind":"key","key":"BACK","watch":{"fps":1.5}}`},
+		{"frames out of range", `{"reference":"O1","kind":"key","key":"BACK","watch":{"frames":13}}`},
+		{"null fps", `{"reference":"O1","kind":"key","key":"BACK","watch":{"fps":null}}`},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -63,6 +63,6 @@ func TestActWatchRouteReachesEngine(t *testing.T) {
 		}
 	}()
 	recorder := doAppRequest(t, newAppTestServer(), http.MethodPost, "/api/act",
-		`{"reference":"O1","operation":{"type":"key","key":"BACK"},"watch":{"fps":2,"frames":4}}`, true)
+		`{"reference":"O1","kind":"key","key":"BACK","watch":{"fps":2,"frames":4}}`, true)
 	t.Fatalf("request did not reach the engine: status=%d", recorder.Code)
 }

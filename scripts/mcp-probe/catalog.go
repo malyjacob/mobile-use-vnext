@@ -98,63 +98,16 @@ func checkLiveCatalog(tools []*sdk.Tool) *checkError {
 	return checkActSchemas(live["act"])
 }
 
-// Index by discriminator, not the display order chosen by the host.
-type actBranches map[string]map[string]any
-
-func indexActBranches(operation map[string]any) (actBranches, *checkError) {
-	raw, ok := operation["anyOf"].([]any)
-	if !ok || operation["type"] != "object" || len(raw) != 7 {
-		return nil, failf("act_operation_schema_invalid")
-	}
-	branches := make(actBranches, 8)
-	total := 0
-	for _, value := range raw {
-		branch, okBranch := value.(map[string]any)
-		if !okBranch {
-			return nil, failf("act_branch_invalid")
-		}
-		discriminator, _ := schemaProperty(branch, "type")
-		names := schemaEnumStrings(discriminator["enum"])
-		if branch["type"] != "object" || branch["additionalProperties"] != false || discriminator["type"] != "string" ||
-			len(names) == 0 || len(names) > 2 || !schemaRequiresString(branch, "type") {
-			return nil, failf("act_branch_invalid")
-		}
-		// Only the isomorphic tap/long_press pair shares one branch, and the
-		// discriminator enum keeps the published tap-before-long_press order.
-		if len(names) == 2 && (names[0] != "tap" || names[1] != "long_press") {
-			return nil, failf("act_branch_invalid")
-		}
-		for _, name := range names {
-			if branches[name] != nil {
-				return nil, failf("act_branch_invalid")
-			}
-			branches[name] = branch
-		}
-		total += len(names)
-	}
-	if total != 8 {
-		return nil, failf("act_branch_invalid")
-	}
-	for _, kind := range []string{"tap", "long_press", "text", "swipe", "scroll", "key", "double_tap", "pinch"} {
-		if branches[kind] == nil {
-			return nil, failf("act_branch_missing", field("type", kind))
-		}
-	}
-	return branches, nil
-}
-
-func decodeActBranches(tool *sdk.Tool) (map[string]any, actBranches, *checkError) {
+func decodeActSchema(tool *sdk.Tool) (map[string]any, *checkError) {
 	if tool == nil {
-		return nil, nil, failf("act_tool_missing")
+		return nil, failf("act_tool_missing")
 	}
 	encoded, err := json.Marshal(tool.InputSchema)
 	var document map[string]any
 	if err != nil || json.Unmarshal(encoded, &document) != nil {
-		return nil, nil, failf("act_schema_unusable")
+		return nil, failf("act_schema_unusable")
 	}
-	operation, _ := schemaProperty(document, "operation")
-	branches, failure := indexActBranches(operation)
-	return operation, branches, failure
+	return document, nil
 }
 
 func containsHiddenResultTerm(description string) bool {
@@ -189,91 +142,44 @@ func checkSnapRegionSchema(raw any) *checkError {
 	return nil
 }
 
-// Check each branch independently of live/source equality. In particular, a
-// misplaced duration or a shared amount enum must fail even if both ends drift.
+// Validate the shared field surface separately from per-action admission.
 func checkActSchemas(tool *sdk.Tool) *checkError {
-	operation, branches, failure := decodeActBranches(tool)
+	doc, failure := decodeActSchema(tool)
 	if failure != nil {
 		return failure
 	}
-	for _, spec := range []struct {
-		kind               string
-		required, optional []string
-	}{
-		{"tap", []string{"type", "target"}, []string{"bubble"}},
-		{"long_press", []string{"type", "target"}, []string{"bubble"}},
-		{"text", []string{"type", "target", "text"}, []string{"auto_submit", "submit_ref"}},
-		{"swipe", []string{"type", "from", "to"}, []string{"duration_ms"}},
-		{"scroll", []string{"type", "container", "direction"}, []string{"amount"}},
-		{"key", []string{"type", "key"}, []string{"modifiers"}},
-		{"double_tap", []string{"type", "target"}, nil},
-		{"pinch", []string{"type", "target", "direction"}, []string{"amount"}},
-	} {
-		branch := branches[spec.kind]
-		props, _ := branch["properties"].(map[string]any)
-		if !sameStringSet(schemaEnumStrings(branch["required"]), spec.required) || len(props) != len(spec.required)+len(spec.optional) {
-			return failf("act_branch_members", field("type", spec.kind))
-		}
-		for _, list := range [][]string{spec.required, spec.optional} {
-			for _, member := range list {
-				if _, ok := schemaProperty(branch, member); !ok {
-					return failf("act_branch_member_missing", field("member", member))
-				}
-			}
+	props, _ := doc["properties"].(map[string]any)
+	names := []string{"reference", "kind", "image", "watch", "wait_for", "target", "container", "from", "to", "duration_ms", "amount", "direction", "key", "modifiers", "text", "bubble", "auto_submit", "submit_ref"}
+	if doc["type"] != "object" || doc["additionalProperties"] != false || doc["anyOf"] != nil || len(props) != len(names) || !sameStringSet(schemaEnumStrings(doc["required"]), []string{"reference", "kind"}) {
+		return failf("act_schema_invalid")
+	}
+	for _, name := range names {
+		if _, ok := schemaProperty(doc, name); !ok {
+			return failf("act_branch_member_missing", field("member", name))
 		}
 	}
-	duration, _ := schemaProperty(branches["swipe"], "duration_ms")
+	for name, values := range map[string][]string{
+		"kind":      {"tap", "long_press", "text", "swipe", "scroll", "key", "double_tap", "pinch"},
+		"direction": {"up", "down", "left", "right", "expand", "contract"},
+		"amount":    {"step", "half", "page", "full", "small", "normal"},
+	} {
+		x, _ := schemaProperty(doc, name)
+		if _, hasDefault := x["default"]; hasDefault || x["type"] != "string" || !sameStringSet(schemaEnumStrings(x["enum"]), values) {
+			return failf("act_enum_invalid", field("member", name))
+		}
+	}
+	duration, _ := schemaProperty(doc, "duration_ms")
 	if duration["type"] != "integer" || duration["minimum"] != float64(50) || duration["maximum"] != float64(2000) || duration["default"] != float64(300) {
 		return failf("act_duration_bounds_mismatch")
 	}
-	scroll := branches["scroll"]
-	if direction, found := schemaProperty(scroll, "direction"); !found ||
-		!sameStringSet(schemaEnumStrings(direction["enum"]),
-			[]string{"up", "down", "left", "right"}) {
-		return failf("act_scroll_direction_condition_mismatch")
-	}
-	if amount, found := schemaProperty(scroll, "amount"); !found ||
-		!sameStringSet(schemaEnumStrings(amount["enum"]),
-			[]string{"step", "half", "page", "full"}) || amount["default"] != "page" {
-		return failf("act_scroll_amount_condition_mismatch")
-	}
-
-	pinch := branches["pinch"]
-	if direction, found := schemaProperty(pinch, "direction"); !found ||
-		!sameStringSet(schemaEnumStrings(direction["enum"]), []string{"expand", "contract"}) {
-		return failf("act_pinch_direction_condition_mismatch")
-	}
-	if amount, found := schemaProperty(pinch, "amount"); !found ||
-		!sameStringSet(schemaEnumStrings(amount["enum"]), []string{"small", "normal"}) ||
-		amount["default"] != "normal" {
-		return failf("act_pinch_amount_condition_mismatch")
-	}
-	for _, kind := range []string{"double_tap", "pinch"} {
-		target, _ := schemaProperty(branches[kind], "target")
-		members, _ := target["properties"].(map[string]any)
-		if target["additionalProperties"] != false || len(members) != 2 || !sameStringSet(schemaEnumStrings(target["required"]), []string{"x", "y"}) {
-			return failf("act_coordinate_target_invalid", field("type", kind))
-		}
-		for _, axis := range []string{"x", "y"} {
-			coordinate, _ := schemaProperty(target, axis)
-			if coordinate["type"] != "integer" || coordinate["minimum"] != float64(0) {
-				return failf("act_coordinate_target_invalid", field("type", kind))
-			}
-		}
-	}
-	for _, kind := range []string{"tap", "long_press", "text", "scroll"} {
-		member := "target"
-		if kind == "scroll" {
-			member = "container"
-		}
-		target, _ := schemaProperty(branches[kind], member)
-		if failure := checkActSelectorSchema(target, kind); failure != nil {
+	for _, member := range []string{"target", "container"} {
+		target, _ := schemaProperty(doc, member)
+		if failure := checkActSelectorSchema(target, member); failure != nil {
 			return failure
 		}
 	}
-
-	textIf, okIf := branches["text"]["if"].(map[string]any)
-	textThen, okThen := branches["text"]["then"].(map[string]any)
+	textIf, okIf := doc["if"].(map[string]any)
+	textThen, okThen := doc["then"].(map[string]any)
 	if !okIf || !okThen || !schemaRequiresString(textIf, "submit_ref") || !schemaRequiresString(textThen, "auto_submit") {
 		return failf("act_text_condition_invalid")
 	}
@@ -290,74 +196,53 @@ func checkActSchemas(tool *sdk.Tool) *checkError {
 	}
 
 	instances := []struct {
-		name   string
-		fields map[string]any
-		want   bool
+		name         string
+		fields       map[string]any
+		shape, admit bool
 	}{
-		{"tap_ref", map[string]any{"type": "tap", "target": map[string]any{"ref": "n1"}, "bubble": false}, true},
-		{"tap_coords_bubble", map[string]any{"type": "tap", "target": map[string]any{"x": 0, "y": 1}, "bubble": false}, false},
-		{"long_press_coords_bubble", map[string]any{"type": "long_press", "target": map[string]any{"x": 0, "y": 1}, "bubble": true}, false},
-		{"text_default", map[string]any{"type": "text", "target": map[string]any{"ref": "n1"}, "text": "x"}, true},
-		{"text_auto_submit_false", map[string]any{"type": "text", "target": map[string]any{"ref": "n1"}, "text": "x", "auto_submit": false}, true},
-		{"text_auto_submit_true", map[string]any{"type": "text", "target": map[string]any{"ref": "n1"}, "text": "x", "auto_submit": true}, true},
-		{"text_submit_ref_with_auto_submit", map[string]any{"type": "text", "target": map[string]any{"ref": "n1"}, "text": "x", "auto_submit": true, "submit_ref": "n2"}, true},
-		{"text_submit_ref_without_auto_submit", map[string]any{"type": "text", "target": map[string]any{"ref": "n1"}, "text": "x", "submit_ref": "n2"}, false},
-		{"text_submit_ref_with_auto_submit_false", map[string]any{"type": "text", "target": map[string]any{"ref": "n1"}, "text": "x", "auto_submit": false, "submit_ref": "n2"}, false},
-		{"home_modifiers", map[string]any{"type": "key", "key": "HOME", "modifiers": []any{"CTRL"}}, false},
-		{"scroll_down", map[string]any{"type": "scroll", "container": map[string]any{"ref": "n1"}, "direction": "down"}, true},
-		{"scroll_page", map[string]any{"type": "scroll", "container": map[string]any{"ref": "n1"}, "direction": "down", "amount": "page"}, true},
-		{"pinch_expand", map[string]any{"type": "pinch", "target": map[string]any{"x": 0, "y": 0}, "direction": "expand"}, true},
-		{"pinch_small", map[string]any{"type": "pinch", "target": map[string]any{"x": 0, "y": 0}, "direction": "contract", "amount": "small"}, true},
-		{"double_tap_target", map[string]any{"type": "double_tap", "target": map[string]any{"x": 0, "y": 0}}, true},
-		{"scroll_expand_swapped", map[string]any{"type": "scroll", "container": map[string]any{"ref": "n1"}, "direction": "expand"}, false},
-		{"pinch_down_swapped", map[string]any{"type": "pinch", "target": map[string]any{"x": 0, "y": 0}, "direction": "down"}, false},
-		{"scroll_small_swapped", map[string]any{"type": "scroll", "container": map[string]any{"ref": "n1"}, "direction": "down", "amount": "small"}, false},
-		{"pinch_page_swapped", map[string]any{"type": "pinch", "target": map[string]any{"x": 0, "y": 0}, "direction": "expand", "amount": "page"}, false},
-		{"double_tap_amount", map[string]any{"type": "double_tap", "target": map[string]any{"x": 0, "y": 0}, "amount": "normal"}, false},
-		{"double_tap_direction", map[string]any{"type": "double_tap", "target": map[string]any{"x": 0, "y": 0}, "direction": "expand"}, false},
-		{"double_tap_ref", map[string]any{"type": "double_tap", "target": map[string]any{"ref": "n1"}}, false},
-		{"double_tap_no_target", map[string]any{"type": "double_tap"}, false},
-		{"pinch_ref", map[string]any{"type": "pinch", "target": map[string]any{"ref": "n1"}, "direction": "expand"}, false},
-		{"pinch_ref_with_coordinates", map[string]any{"type": "pinch", "target": map[string]any{"ref": "n1", "x": 1, "y": 2}, "direction": "expand"}, false},
-		{"pinch_no_direction", map[string]any{"type": "pinch", "target": map[string]any{"x": 0, "y": 0}}, false},
-		{"pinch_no_target", map[string]any{"type": "pinch", "direction": "expand"}, false},
-		{"tap_target_both_no_bubble", map[string]any{"type": "tap", "target": map[string]any{"ref": "n1", "x": 1, "y": 2}}, true},
-		{"long_press_target_both_no_bubble", map[string]any{"type": "long_press", "target": map[string]any{"ref": "n1", "x": 1, "y": 2}}, true},
-		{"tap_target_half_coord", map[string]any{"type": "tap", "target": map[string]any{"x": 1}}, true},
-		{"tap_target_half_coord_bubble_false", map[string]any{"type": "tap", "target": map[string]any{"x": 1}, "bubble": false}, true},
-		{"tap_target_empty", map[string]any{"type": "tap", "target": map[string]any{}}, false},
-		{"tap_target_unknown_key", map[string]any{"type": "tap", "target": map[string]any{"ref": "n1", "foo": 1}}, false},
-		{"tap_ref_and_coords_bubble", map[string]any{"type": "tap", "target": map[string]any{"ref": "n1", "x": 1, "y": 2}, "bubble": false}, false},
+		{"tap_ref", map[string]any{"kind": "tap", "target": map[string]any{"ref": "n1"}, "bubble": false}, true, true},
+		{"tap_coords_bubble", map[string]any{"kind": "tap", "target": map[string]any{"x": 0, "y": 1}, "bubble": false}, false, false},
+		{"long_press_coords_bubble", map[string]any{"kind": "long_press", "target": map[string]any{"x": 0, "y": 1}, "bubble": true}, false, false},
+		{"text_default", map[string]any{"kind": "text", "target": map[string]any{"ref": "n1"}, "text": "x"}, true, true},
+		{"text_auto_submit_false", map[string]any{"kind": "text", "target": map[string]any{"ref": "n1"}, "text": "x", "auto_submit": false}, true, true},
+		{"text_auto_submit_true", map[string]any{"kind": "text", "target": map[string]any{"ref": "n1"}, "text": "x", "auto_submit": true}, true, true},
+		{"text_submit_ref_with_auto_submit", map[string]any{"kind": "text", "target": map[string]any{"ref": "n1"}, "text": "x", "auto_submit": true, "submit_ref": "n2"}, true, true},
+		{"text_submit_ref_without_auto_submit", map[string]any{"kind": "text", "target": map[string]any{"ref": "n1"}, "text": "x", "submit_ref": "n2"}, false, false},
+		{"text_submit_ref_with_auto_submit_false", map[string]any{"kind": "text", "target": map[string]any{"ref": "n1"}, "text": "x", "auto_submit": false, "submit_ref": "n2"}, false, false},
+		{"home_modifiers", map[string]any{"kind": "key", "key": "HOME", "modifiers": []any{"CTRL"}}, false, false},
+		{"scroll_down", map[string]any{"kind": "scroll", "container": map[string]any{"ref": "n1"}, "direction": "down"}, true, true},
+		{"scroll_page", map[string]any{"kind": "scroll", "container": map[string]any{"ref": "n1"}, "direction": "down", "amount": "page"}, true, true},
+		{"pinch_expand", map[string]any{"kind": "pinch", "target": map[string]any{"x": 0, "y": 0}, "direction": "expand"}, true, true},
+		{"pinch_small", map[string]any{"kind": "pinch", "target": map[string]any{"x": 0, "y": 0}, "direction": "contract", "amount": "small"}, true, true},
+		{"double_tap_target", map[string]any{"kind": "double_tap", "target": map[string]any{"x": 0, "y": 0}}, true, true},
+		{"scroll_expand_swapped", map[string]any{"kind": "scroll", "container": map[string]any{"ref": "n1"}, "direction": "expand"}, true, false},
+		{"pinch_down_swapped", map[string]any{"kind": "pinch", "target": map[string]any{"x": 0, "y": 0}, "direction": "down"}, true, false},
+		{"scroll_small_swapped", map[string]any{"kind": "scroll", "container": map[string]any{"ref": "n1"}, "direction": "down", "amount": "small"}, true, false},
+		{"pinch_page_swapped", map[string]any{"kind": "pinch", "target": map[string]any{"x": 0, "y": 0}, "direction": "expand", "amount": "page"}, true, false},
+		{"double_tap_amount", map[string]any{"kind": "double_tap", "target": map[string]any{"x": 0, "y": 0}, "amount": "normal"}, true, false},
+		{"double_tap_direction", map[string]any{"kind": "double_tap", "target": map[string]any{"x": 0, "y": 0}, "direction": "expand"}, true, false},
+		{"double_tap_ref", map[string]any{"kind": "double_tap", "target": map[string]any{"ref": "n1"}}, true, false},
+		{"double_tap_no_target", map[string]any{"kind": "double_tap"}, true, false},
+		{"pinch_ref", map[string]any{"kind": "pinch", "target": map[string]any{"ref": "n1"}, "direction": "expand"}, true, false},
+		{"pinch_ref_with_coordinates", map[string]any{"kind": "pinch", "target": map[string]any{"ref": "n1", "x": 1, "y": 2}, "direction": "expand"}, true, false},
+		{"pinch_no_direction", map[string]any{"kind": "pinch", "target": map[string]any{"x": 0, "y": 0}}, true, false},
+		{"pinch_no_target", map[string]any{"kind": "pinch", "direction": "expand"}, true, false},
+		{"tap_target_both_no_bubble", map[string]any{"kind": "tap", "target": map[string]any{"ref": "n1", "x": 1, "y": 2}}, true, false},
+		{"long_press_target_both_no_bubble", map[string]any{"kind": "long_press", "target": map[string]any{"ref": "n1", "x": 1, "y": 2}}, true, false},
+		{"tap_target_half_coord", map[string]any{"kind": "tap", "target": map[string]any{"x": 1}}, true, false},
+		{"tap_target_half_coord_bubble_false", map[string]any{"kind": "tap", "target": map[string]any{"x": 1}, "bubble": false}, true, false},
+		{"tap_target_empty", map[string]any{"kind": "tap", "target": map[string]any{}}, false, false},
+		{"tap_target_unknown_key", map[string]any{"kind": "tap", "target": map[string]any{"ref": "n1", "foo": 1}}, false, false},
+		{"tap_ref_and_coords_bubble", map[string]any{"kind": "tap", "target": map[string]any{"ref": "n1", "x": 1, "y": 2}, "bubble": false}, false, false},
+		{"tap_foreign", map[string]any{"kind": "tap", "target": map[string]any{"ref": "n1"}, "auto_submit": false}, true, false},
+		{"old", map[string]any{"operation": map[string]any{"type": "key", "key": "BACK"}}, false, false},
 	}
-	for _, instance := range instances {
-		if schemaAccepts(operation, instance.fields) != instance.want {
-			reason := "act_gesture_condition_rejected"
-			if !instance.want {
-				reason = "act_gesture_condition_admitted"
-			}
-			return failf(reason, field("case", instance.name))
+	for _, tc := range instances {
+		tc.fields["reference"] = "O1"
+		if schemaAccepts(doc, tc.fields) != tc.shape {
+			return failf("act_shape_mismatch", field("case", tc.name))
 		}
-	}
-
-	// A single-layer {ref,x,y} selector intentionally admits mixed and
-	// half-coordinate shapes at the Schema layer; the strict decoder still
-	// rejects them before any claim. Pin both sides of that boundary together so
-	// a looser decoder or a narrower schema cannot drift silently.
-	for _, tc := range []struct {
-		name   string
-		fields map[string]any
-		admit  bool
-	}{
-		{"tap_target_both_no_bubble", map[string]any{"type": "tap", "target": map[string]any{"ref": "n1", "x": 1, "y": 2}}, false},
-		{"long_press_target_both_no_bubble", map[string]any{"type": "long_press", "target": map[string]any{"ref": "n1", "x": 1, "y": 2}}, false},
-		{"tap_target_half_coord", map[string]any{"type": "tap", "target": map[string]any{"x": 1}}, false},
-		{"tap_target_half_coord_bubble_false", map[string]any{"type": "tap", "target": map[string]any{"x": 1}, "bubble": false}, false},
-		{"tap_target_empty", map[string]any{"type": "tap", "target": map[string]any{}}, false},
-		{"tap_ref_and_coords_bubble", map[string]any{"type": "tap", "target": map[string]any{"ref": "n1", "x": 1, "y": 2}, "bubble": false}, false},
-		{"tap_target_ref_only", map[string]any{"type": "tap", "target": map[string]any{"ref": "n1"}}, true},
-		{"tap_target_coords_only", map[string]any{"type": "tap", "target": map[string]any{"x": 1, "y": 2}}, true},
-	} {
-		encoded, err := json.Marshal(map[string]any{"reference": "O1", "operation": tc.fields})
+		encoded, err := json.Marshal(tc.fields)
 		if err != nil {
 			return failf("act_selector_admission_mismatch", field("case", tc.name))
 		}
@@ -650,11 +535,11 @@ func schemaTypeMatches(expected string, instance any) bool {
 // default. The whole-schema semantic equality and the 14-tool count are proven
 // by the caller before this focused check runs.
 func checkActKeySchema(tool *sdk.Tool) *checkError {
-	_, branches, failure := decodeActBranches(tool)
+	doc, failure := decodeActSchema(tool)
 	if failure != nil {
 		return failure
 	}
-	members, _ := branches["key"]["properties"].(map[string]any)
+	members, _ := doc["properties"].(map[string]any)
 	key, declared := members["key"].(map[string]any)
 	if !declared || key["type"] != "string" {
 		return failf("act_key_schema_invalid")

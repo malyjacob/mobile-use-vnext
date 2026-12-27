@@ -8,7 +8,7 @@ import (
 
 func actOperation(t *testing.T, operation string) (*ActRequest, *APIError) {
 	t.Helper()
-	return DecodeAct([]byte(`{"reference":"O1","operation":` + operation + `}`))
+	return DecodeAct([]byte(`{"reference":"O1",` + operation[1:]))
 }
 
 // TestActEffectiveBranchMembers covers the branch-qualified presence matrix.
@@ -24,53 +24,53 @@ func TestActEffectiveBranchMembers(t *testing.T) {
 		submitRef     string
 		hasSubmitRef  bool
 	}{
-		{"ref_tap_omitted", `{"type":"tap","target":{"ref":"n1"}}`, true, false, false, false, false, "", false},
-		{"ref_tap_true", `{"type":"tap","target":{"ref":"n1"},"bubble":true}`, true, true, true, false, false, "", false},
-		{"ref_tap_false", `{"type":"tap","target":{"ref":"n1"},"bubble":false}`, true, false, true, false, false, "", false},
-		{"ref_long_press_false", `{"type":"long_press","target":{"ref":"n1"},"bubble":false}`, true, false, true, false, false, "", false},
-		{"coords_tap_omitted", `{"type":"tap","target":{"x":1,"y":2}}`, true, false, false, false, false, "", false},
-		{"coords_tap_bubble_true", `{"type":"tap","target":{"x":1,"y":2},"bubble":true}`, false, false, false, false, false, "", false},
-		{"coords_tap_bubble_false", `{"type":"tap","target":{"x":1,"y":2},"bubble":false}`, false, false, false, false, false, "", false},
-		{"key_bubble", `{"type":"key","key":"BACK","bubble":false}`, false, false, false, false, false, "", false},
-		{"swipe_bubble", `{"type":"swipe","from":{"x":1,"y":2},"to":{"x":3,"y":4},"bubble":false}`, false, false, false, false, false, "", false},
-		{"text_bubble", `{"type":"text","target":{"ref":"n1"},"text":"x","bubble":false}`, false, false, false, false, false, "", false},
-		{"text_omitted", `{"type":"text","target":{"ref":"n1"},"text":"x"}`, true, false, false, false, false, "", false},
-		{"text_auto_submit_true", `{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":true}`, true, false, false, true, true, "", false},
-		{"text_auto_submit_false", `{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":false}`, true, false, false, false, true, "", false},
-		{"text_submit_ref_enter_without_auto_submit", `{"type":"text","target":{"ref":"n1"},"text":"x","submit_ref":"enter_key"}`, false, false, false, false, false, "", false},
-		{"text_submit_ref_node_without_auto_submit", `{"type":"text","target":{"ref":"n1"},"text":"x","submit_ref":"n42"}`, false, false, false, false, false, "", false},
-		{"coords_text_submit_ref_node_without_auto_submit", `{"type":"text","target":{"x":1,"y":2},"text":"x","submit_ref":"n42"}`, false, false, false, false, false, "", false},
-		{"text_auto_submit_false_with_ref", `{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":false,"submit_ref":"n99"}`, false, false, false, false, false, "", false},
-		{"text_auto_submit_false_with_enter", `{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":false,"submit_ref":"enter_key"}`, false, false, false, false, false, "", false},
-		{"text_both_members_enter", `{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":"enter_key"}`, true, false, false, true, true, SubmitRefEnterKey, true},
-		{"text_both_members_node", `{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":"n42"}`, true, false, false, true, true, "n42", true},
-		{"coords_text_both_members_node", `{"type":"text","target":{"x":1,"y":2},"text":"x","auto_submit":true,"submit_ref":"n42"}`, true, false, false, true, true, "n42", true},
-		{"tap_auto_submit", `{"type":"tap","target":{"ref":"n1"},"auto_submit":false}`, false, false, false, false, false, "", false},
-		{"tap_submit_ref", `{"type":"tap","target":{"ref":"n1"},"submit_ref":"n2"}`, false, false, false, false, false, "", false},
-		{"long_press_submit_ref", `{"type":"long_press","target":{"ref":"n1"},"submit_ref":"enter_key"}`, false, false, false, false, false, "", false},
-		{"key_auto_submit", `{"type":"key","key":"BACK","auto_submit":true}`, false, false, false, false, false, "", false},
-		{"key_submit_ref", `{"type":"key","key":"BACK","submit_ref":"n2"}`, false, false, false, false, false, "", false},
-		{"swipe_auto_submit", `{"type":"swipe","from":{"x":1,"y":2},"to":{"x":3,"y":4},"auto_submit":true}`, false, false, false, false, false, "", false},
-		{"scroll_submit_ref", `{"type":"scroll","container":{"ref":"n1"},"direction":"down","submit_ref":"n2"}`, false, false, false, false, false, "", false},
-		{"bubble_null", `{"type":"tap","target":{"ref":"n1"},"bubble":null}`, false, false, false, false, false, "", false},
-		{"bubble_string", `{"type":"tap","target":{"ref":"n1"},"bubble":"true"}`, false, false, false, false, false, "", false},
-		{"auto_submit_null", `{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":null}`, false, false, false, false, false, "", false},
-		{"auto_submit_string", `{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":"false"}`, false, false, false, false, false, "", false},
-		{"auto_submit_number", `{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":0}`, false, false, false, false, false, "", false},
-		{"submit_ref_null", `{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":null}`, false, false, false, false, false, "", false},
-		{"submit_ref_number", `{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":42}`, false, false, false, false, false, "", false},
-		{"submit_ref_empty", `{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":""}`, false, false, false, false, false, "", false},
-		{"submit_ref_upper_case", `{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":"ENTER_KEY"}`, false, false, false, false, false, "", false},
-		{"submit_ref_bare_digits", `{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":"42"}`, false, false, false, false, false, "", false},
-		{"submit_ref_zero", `{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":"n0"}`, false, false, false, false, false, "", false},
-		{"submit_ref_leading_zero", `{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":"n01"}`, false, false, false, false, false, "", false},
-		{"submit_ref_trailing_space", `{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":"n1 "}`, false, false, false, false, false, "", false},
-		{"submit_ref_enter_key_space", `{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":" enter_key"}`, false, false, false, false, false, "", false},
-		{"submit_ref_too_long", `{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":"n` + strings.Repeat("1", MaxSubmitRefLen) + `"}`, false, false, false, false, false, "", false},
-		{"submit_ref_max_len", `{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":"n` + strings.Repeat("1", MaxSubmitRefLen-1) + `"}`, true, false, false, true, true, "n" + strings.Repeat("1", MaxSubmitRefLen-1), true},
-		{"press_enter_retired", `{"type":"text","target":{"ref":"n1"},"text":"x","press_enter":true}`, false, false, false, false, false, "", false},
-		{"press_enter_retired_on_tap", `{"type":"tap","target":{"ref":"n1"},"press_enter":false}`, false, false, false, false, false, "", false},
-		{"old_alias", `{"type":"tap","target":{"ref":"n1"},"allow_ancestor_fallback":false}`, false, false, false, false, false, "", false},
+		{"ref_tap_omitted", `{"kind":"tap","target":{"ref":"n1"}}`, true, false, false, false, false, "", false},
+		{"ref_tap_true", `{"kind":"tap","target":{"ref":"n1"},"bubble":true}`, true, true, true, false, false, "", false},
+		{"ref_tap_false", `{"kind":"tap","target":{"ref":"n1"},"bubble":false}`, true, false, true, false, false, "", false},
+		{"ref_long_press_false", `{"kind":"long_press","target":{"ref":"n1"},"bubble":false}`, true, false, true, false, false, "", false},
+		{"coords_tap_omitted", `{"kind":"tap","target":{"x":1,"y":2}}`, true, false, false, false, false, "", false},
+		{"coords_tap_bubble_true", `{"kind":"tap","target":{"x":1,"y":2},"bubble":true}`, false, false, false, false, false, "", false},
+		{"coords_tap_bubble_false", `{"kind":"tap","target":{"x":1,"y":2},"bubble":false}`, false, false, false, false, false, "", false},
+		{"key_bubble", `{"kind":"key","key":"BACK","bubble":false}`, false, false, false, false, false, "", false},
+		{"swipe_bubble", `{"kind":"swipe","from":{"x":1,"y":2},"to":{"x":3,"y":4},"bubble":false}`, false, false, false, false, false, "", false},
+		{"text_bubble", `{"kind":"text","target":{"ref":"n1"},"text":"x","bubble":false}`, false, false, false, false, false, "", false},
+		{"text_omitted", `{"kind":"text","target":{"ref":"n1"},"text":"x"}`, true, false, false, false, false, "", false},
+		{"text_auto_submit_true", `{"kind":"text","target":{"ref":"n1"},"text":"x","auto_submit":true}`, true, false, false, true, true, "", false},
+		{"text_auto_submit_false", `{"kind":"text","target":{"ref":"n1"},"text":"x","auto_submit":false}`, true, false, false, false, true, "", false},
+		{"text_submit_ref_enter_without_auto_submit", `{"kind":"text","target":{"ref":"n1"},"text":"x","submit_ref":"enter_key"}`, false, false, false, false, false, "", false},
+		{"text_submit_ref_node_without_auto_submit", `{"kind":"text","target":{"ref":"n1"},"text":"x","submit_ref":"n42"}`, false, false, false, false, false, "", false},
+		{"coords_text_submit_ref_node_without_auto_submit", `{"kind":"text","target":{"x":1,"y":2},"text":"x","submit_ref":"n42"}`, false, false, false, false, false, "", false},
+		{"text_auto_submit_false_with_ref", `{"kind":"text","target":{"ref":"n1"},"text":"x","auto_submit":false,"submit_ref":"n99"}`, false, false, false, false, false, "", false},
+		{"text_auto_submit_false_with_enter", `{"kind":"text","target":{"ref":"n1"},"text":"x","auto_submit":false,"submit_ref":"enter_key"}`, false, false, false, false, false, "", false},
+		{"text_both_members_enter", `{"kind":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":"enter_key"}`, true, false, false, true, true, SubmitRefEnterKey, true},
+		{"text_both_members_node", `{"kind":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":"n42"}`, true, false, false, true, true, "n42", true},
+		{"coords_text_both_members_node", `{"kind":"text","target":{"x":1,"y":2},"text":"x","auto_submit":true,"submit_ref":"n42"}`, true, false, false, true, true, "n42", true},
+		{"tap_auto_submit", `{"kind":"tap","target":{"ref":"n1"},"auto_submit":false}`, false, false, false, false, false, "", false},
+		{"tap_submit_ref", `{"kind":"tap","target":{"ref":"n1"},"submit_ref":"n2"}`, false, false, false, false, false, "", false},
+		{"long_press_submit_ref", `{"kind":"long_press","target":{"ref":"n1"},"submit_ref":"enter_key"}`, false, false, false, false, false, "", false},
+		{"key_auto_submit", `{"kind":"key","key":"BACK","auto_submit":true}`, false, false, false, false, false, "", false},
+		{"key_submit_ref", `{"kind":"key","key":"BACK","submit_ref":"n2"}`, false, false, false, false, false, "", false},
+		{"swipe_auto_submit", `{"kind":"swipe","from":{"x":1,"y":2},"to":{"x":3,"y":4},"auto_submit":true}`, false, false, false, false, false, "", false},
+		{"scroll_submit_ref", `{"kind":"scroll","container":{"ref":"n1"},"direction":"down","submit_ref":"n2"}`, false, false, false, false, false, "", false},
+		{"bubble_null", `{"kind":"tap","target":{"ref":"n1"},"bubble":null}`, false, false, false, false, false, "", false},
+		{"bubble_string", `{"kind":"tap","target":{"ref":"n1"},"bubble":"true"}`, false, false, false, false, false, "", false},
+		{"auto_submit_null", `{"kind":"text","target":{"ref":"n1"},"text":"x","auto_submit":null}`, false, false, false, false, false, "", false},
+		{"auto_submit_string", `{"kind":"text","target":{"ref":"n1"},"text":"x","auto_submit":"false"}`, false, false, false, false, false, "", false},
+		{"auto_submit_number", `{"kind":"text","target":{"ref":"n1"},"text":"x","auto_submit":0}`, false, false, false, false, false, "", false},
+		{"submit_ref_null", `{"kind":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":null}`, false, false, false, false, false, "", false},
+		{"submit_ref_number", `{"kind":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":42}`, false, false, false, false, false, "", false},
+		{"submit_ref_empty", `{"kind":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":""}`, false, false, false, false, false, "", false},
+		{"submit_ref_upper_case", `{"kind":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":"ENTER_KEY"}`, false, false, false, false, false, "", false},
+		{"submit_ref_bare_digits", `{"kind":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":"42"}`, false, false, false, false, false, "", false},
+		{"submit_ref_zero", `{"kind":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":"n0"}`, false, false, false, false, false, "", false},
+		{"submit_ref_leading_zero", `{"kind":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":"n01"}`, false, false, false, false, false, "", false},
+		{"submit_ref_trailing_space", `{"kind":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":"n1 "}`, false, false, false, false, false, "", false},
+		{"submit_ref_enter_key_space", `{"kind":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":" enter_key"}`, false, false, false, false, false, "", false},
+		{"submit_ref_too_long", `{"kind":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":"n` + strings.Repeat("1", MaxSubmitRefLen) + `"}`, false, false, false, false, false, "", false},
+		{"submit_ref_max_len", `{"kind":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":"n` + strings.Repeat("1", MaxSubmitRefLen-1) + `"}`, true, false, false, true, true, "n" + strings.Repeat("1", MaxSubmitRefLen-1), true},
+		{"press_enter_retired", `{"kind":"text","target":{"ref":"n1"},"text":"x","press_enter":true}`, false, false, false, false, false, "", false},
+		{"press_enter_retired_on_tap", `{"kind":"tap","target":{"ref":"n1"},"press_enter":false}`, false, false, false, false, false, "", false},
+		{"old_alias", `{"kind":"tap","target":{"ref":"n1"},"allow_ancestor_fallback":false}`, false, false, false, false, false, "", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -106,56 +106,56 @@ func TestActEffectiveBranchMembers(t *testing.T) {
 // the applicable branch, while explicit false is preserved, and that only a
 // text operation with an effective node submit_ref reports a submit tap.
 func TestActEffectiveDefaults(t *testing.T) {
-	omitted, apiErr := actOperation(t, `{"type":"tap","target":{"ref":"n1"}}`)
+	omitted, apiErr := actOperation(t, `{"kind":"tap","target":{"ref":"n1"}}`)
 	if apiErr != nil || !omitted.Operation.EffectiveBubble() {
 		t.Fatalf("omitted ref bubble effective = %v err=%+v", omitted, apiErr)
 	}
-	explicitTrue, apiErr := actOperation(t, `{"type":"tap","target":{"ref":"n1"},"bubble":true}`)
+	explicitTrue, apiErr := actOperation(t, `{"kind":"tap","target":{"ref":"n1"},"bubble":true}`)
 	if apiErr != nil || !explicitTrue.Operation.EffectiveBubble() {
 		t.Fatalf("explicit true bubble effective = %v err=%+v", explicitTrue, apiErr)
 	}
-	explicitFalse, apiErr := actOperation(t, `{"type":"tap","target":{"ref":"n1"},"bubble":false}`)
+	explicitFalse, apiErr := actOperation(t, `{"kind":"tap","target":{"ref":"n1"},"bubble":false}`)
 	if apiErr != nil || explicitFalse.Operation.EffectiveBubble() {
 		t.Fatalf("explicit false bubble effective = %v err=%+v", explicitFalse, apiErr)
 	}
 
-	textOmitted, apiErr := actOperation(t, `{"type":"text","target":{"ref":"n1"},"text":"x"}`)
+	textOmitted, apiErr := actOperation(t, `{"kind":"text","target":{"ref":"n1"},"text":"x"}`)
 	if apiErr != nil || textOmitted.Operation.EffectiveAutoSubmit() ||
 		textOmitted.Operation.EffectiveSubmitRef() != SubmitRefEnterKey ||
 		textOmitted.Operation.IsSubmitTap() {
 		t.Fatalf("omitted text submit defaults = %+v err=%+v", textOmitted.Operation, apiErr)
 	}
-	textFalse, apiErr := actOperation(t, `{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":false}`)
+	textFalse, apiErr := actOperation(t, `{"kind":"text","target":{"ref":"n1"},"text":"x","auto_submit":false}`)
 	if apiErr != nil || textFalse.Operation.EffectiveAutoSubmit() ||
 		textFalse.Operation.IsSubmitTap() {
 		t.Fatalf("explicit false auto_submit = %+v err=%+v", textFalse.Operation, apiErr)
 	}
-	textTrue, apiErr := actOperation(t, `{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":true}`)
+	textTrue, apiErr := actOperation(t, `{"kind":"text","target":{"ref":"n1"},"text":"x","auto_submit":true}`)
 	if apiErr != nil || !textTrue.Operation.EffectiveAutoSubmit() ||
 		textTrue.Operation.EffectiveSubmitRef() != SubmitRefEnterKey ||
 		textTrue.Operation.IsSubmitTap() {
 		t.Fatalf("explicit true auto_submit = %+v err=%+v", textTrue.Operation, apiErr)
 	}
-	textRef, apiErr := actOperation(t, `{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":"n42"}`)
+	textRef, apiErr := actOperation(t, `{"kind":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":"n42"}`)
 	if apiErr != nil || !textRef.Operation.EffectiveAutoSubmit() ||
 		!textRef.Operation.IsSubmitTap() || textRef.Operation.EffectiveSubmitRef() != "n42" {
 		t.Fatalf("explicit node submit_ref = %+v err=%+v", textRef.Operation, apiErr)
 	}
-	coordRef, apiErr := actOperation(t, `{"type":"text","target":{"x":1,"y":2},"text":"x","auto_submit":true,"submit_ref":"n7"}`)
+	coordRef, apiErr := actOperation(t, `{"kind":"text","target":{"x":1,"y":2},"text":"x","auto_submit":true,"submit_ref":"n7"}`)
 	if apiErr != nil || !coordRef.Operation.IsSubmitTap() {
 		t.Fatalf("coordinate text submit_ref = %+v err=%+v", coordRef.Operation, apiErr)
 	}
-	if _, apiErr := actOperation(t, `{"type":"text","target":{"ref":"n1"},"text":"x","submit_ref":"n99"}`); apiErr == nil || apiErr.Code != CodeInvalidRequest {
+	if _, apiErr := actOperation(t, `{"kind":"text","target":{"ref":"n1"},"text":"x","submit_ref":"n99"}`); apiErr == nil || apiErr.Code != CodeInvalidRequest {
 		t.Fatalf("omitted auto_submit with submit_ref err = %+v, want %s", apiErr, CodeInvalidRequest)
 	}
-	if _, apiErr := actOperation(t, `{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":false,"submit_ref":"n99"}`); apiErr == nil || apiErr.Code != CodeInvalidRequest {
+	if _, apiErr := actOperation(t, `{"kind":"text","target":{"ref":"n1"},"text":"x","auto_submit":false,"submit_ref":"n99"}`); apiErr == nil || apiErr.Code != CodeInvalidRequest {
 		t.Fatalf("auto_submit=false with submit_ref err = %+v, want %s", apiErr, CodeInvalidRequest)
 	}
-	enterRef, apiErr := actOperation(t, `{"type":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":"enter_key"}`)
+	enterRef, apiErr := actOperation(t, `{"kind":"text","target":{"ref":"n1"},"text":"x","auto_submit":true,"submit_ref":"enter_key"}`)
 	if apiErr != nil || !enterRef.Operation.EffectiveAutoSubmit() || enterRef.Operation.IsSubmitTap() {
 		t.Fatalf("enter_key reported a submit tap: %+v err=%+v", enterRef.Operation, apiErr)
 	}
-	tapOp, apiErr := actOperation(t, `{"type":"tap","target":{"ref":"n1"}}`)
+	tapOp, apiErr := actOperation(t, `{"kind":"tap","target":{"ref":"n1"}}`)
 	if apiErr != nil || tapOp.Operation.IsSubmitTap() {
 		t.Fatalf("tap reported a submit tap: %+v err=%+v", tapOp.Operation, apiErr)
 	}
@@ -281,7 +281,7 @@ func TestActEncoderRejectsInapplicableMembers(t *testing.T) {
 
 // TestDecodeReferenceUnification covers act/inspect and the app reference field.
 func TestDecodeReferenceUnification(t *testing.T) {
-	if _, apiErr := DecodeAct([]byte(`{"observation_id":"O1","operation":{"type":"key","key":"BACK"}}`)); apiErr == nil {
+	if _, apiErr := DecodeAct([]byte(`{"observation_id":"O1","kind":"key","key":"BACK"}`)); apiErr == nil {
 		t.Fatal("act accepted the retired observation_id")
 	}
 	if _, apiErr := DecodeInspect([]byte(`{"observation_id":"O1"}`)); apiErr == nil {

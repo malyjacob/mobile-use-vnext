@@ -36,27 +36,27 @@ func TestStrictAdmission(t *testing.T) {
 		{"end allow_borrowed case variant", `{"reference":"P1","Allow_Borrowed":true}`, false},
 		{"end allow_borrowed duplicate", `{"reference":"P1","allow_borrowed":true,"allow_borrowed":false}`, false},
 		{"end unknown", `{"reference":"P1","session_id":"x"}`, false},
-		{"act ok tap ref", `{"reference":"O1","operation":{"type":"tap","target":{"ref":"n1"}}}`, true},
-		{"act tap coords", `{"reference":"O1","operation":{"type":"tap","target":{"x":1,"y":2}}}`, true},
-		{"act tap bool coord", `{"reference":"O1","operation":{"type":"tap","target":{"x":true,"y":2}}}`, false},
-		{"act tap float coord", `{"reference":"O1","operation":{"type":"tap","target":{"x":1.5,"y":2}}}`, false},
-		{"act tap both", `{"reference":"O1","operation":{"type":"tap","target":{"ref":"n1","x":1,"y":2}}}`, false},
-		{"act tap one coord", `{"reference":"O1","operation":{"type":"tap","target":{"x":1}}}`, false},
-		{"act swipe ok", `{"reference":"O1","operation":{"type":"swipe","from":{"x":1,"y":2},"to":{"x":3,"y":4}}}`, true},
-		{"act swipe same", `{"reference":"O1","operation":{"type":"swipe","from":{"x":1,"y":2},"to":{"x":1,"y":2}}}`, false},
-		{"act swipe extra", `{"reference":"O1","operation":{"type":"swipe","from":{"x":1,"y":2},"to":{"x":3,"y":4},"text":"x"}}`, false},
-		{"act key ok", `{"reference":"O1","operation":{"type":"key","key":"BACK"}}`, true},
-		{"act key bad", `{"reference":"O1","operation":{"type":"key","key":"VOLUME_UP"}}`, false},
-		{"act key null", `{"reference":"O1","operation":{"type":"key","key":null}}`, false},
-		{"act key extra", `{"reference":"O1","operation":{"type":"key","key":"BACK","target":{"ref":"n1"}}}`, false},
-		{"act text empty", `{"reference":"O1","operation":{"type":"text","target":{"ref":"n1"},"text":""}}`, true},
-		{"act text null", `{"reference":"O1","operation":{"type":"text","target":{"ref":"n1"},"text":null}}`, false},
-		{"act text missing", `{"reference":"O1","operation":{"type":"text","target":{"ref":"n1"}}}`, false},
-		{"act unknown op", `{"reference":"O1","operation":{"type":"hover"}}`, false},
-		{"act unknown member", `{"reference":"O1","operation":{"type":"tap","target":{"ref":"n1"},"duration":10}}`, false},
-		{"act image null", `{"reference":"O1","operation":{"type":"tap","target":{"ref":"n1"}},"image":null}`, false},
-		{"act old observation_id", `{"observation_id":"O1","operation":{"type":"key","key":"BACK"}}`, false},
-		{"act missing reference", `{"operation":{"type":"key","key":"BACK"}}`, false},
+		{"act ok tap ref", `{"reference":"O1","kind":"tap","target":{"ref":"n1"}}`, true},
+		{"act tap coords", `{"reference":"O1","kind":"tap","target":{"x":1,"y":2}}`, true},
+		{"act tap bool coord", `{"reference":"O1","kind":"tap","target":{"x":true,"y":2}}`, false},
+		{"act tap float coord", `{"reference":"O1","kind":"tap","target":{"x":1.5,"y":2}}`, false},
+		{"act tap both", `{"reference":"O1","kind":"tap","target":{"ref":"n1","x":1,"y":2}}`, false},
+		{"act tap one coord", `{"reference":"O1","kind":"tap","target":{"x":1}}`, false},
+		{"act swipe ok", `{"reference":"O1","kind":"swipe","from":{"x":1,"y":2},"to":{"x":3,"y":4}}`, true},
+		{"act swipe same", `{"reference":"O1","kind":"swipe","from":{"x":1,"y":2},"to":{"x":1,"y":2}}`, false},
+		{"act swipe extra", `{"reference":"O1","kind":"swipe","from":{"x":1,"y":2},"to":{"x":3,"y":4},"text":"x"}`, false},
+		{"act key ok", `{"reference":"O1","kind":"key","key":"BACK"}`, true},
+		{"act key bad", `{"reference":"O1","kind":"key","key":"VOLUME_UP"}`, false},
+		{"act key null", `{"reference":"O1","kind":"key","key":null}`, false},
+		{"act key extra", `{"reference":"O1","kind":"key","key":"BACK","target":{"ref":"n1"}}`, false},
+		{"act text empty", `{"reference":"O1","kind":"text","target":{"ref":"n1"},"text":""}`, true},
+		{"act text null", `{"reference":"O1","kind":"text","target":{"ref":"n1"},"text":null}`, false},
+		{"act text missing", `{"reference":"O1","kind":"text","target":{"ref":"n1"}}`, false},
+		{"act unknown op", `{"reference":"O1","kind":"hover"}`, false},
+		{"act unknown member", `{"reference":"O1","kind":"tap","target":{"ref":"n1"},"duration":10}`, false},
+		{"act image null", `{"reference":"O1","kind":"tap","target":{"ref":"n1"},"image":null}`, false},
+		{"act old observation_id", `{"observation_id":"O1","kind":"key","key":"BACK"}`, false},
+		{"act missing reference", `{"kind":"key","key":"BACK"}`, false},
 		{"wait_for ok sleep", `{"reference":"O1","timeout_s":1}`, true},
 		{"wait_for ok conditions", `{"reference":"O1","target":{"text":"加载"},"until":"absent","timeout_s":40,"stable":true,"full":true,"image":true}`, true},
 		{"wait_for missing timeout", `{"reference":"O1"}`, false},
@@ -157,7 +157,7 @@ func TestDecodeAppRejectsInvalidMemberShapes(t *testing.T) {
 
 func TestTextTooLong(t *testing.T) {
 	text := strings.Repeat("测", MaxTextRunes+1)
-	body := `{"reference":"O1","operation":{"type":"text","target":{"ref":"n1"},"text":"` + text + `"}}`
+	body := `{"reference":"O1","kind":"text","target":{"ref":"n1"},"text":"` + text + `"}`
 	if _, err := DecodeAct([]byte(body)); err == nil {
 		t.Fatal("expected text_too_long")
 	}
@@ -165,7 +165,7 @@ func TestTextTooLong(t *testing.T) {
 
 // actBody wraps one raw operation object in the act envelope.
 func actBody(operation string) string {
-	return `{"reference":"O1","operation":` + operation + `}`
+	return `{"reference":"O1",` + operation[1:]
 }
 
 // TestDecodeActScrollSchema is the strict schema matrix for the scroll branch:
@@ -184,7 +184,7 @@ func TestDecodeActScrollSchema(t *testing.T) {
 	}{
 		{
 			name:          "ref container page",
-			operation:     `{"type":"scroll","container":{"ref":"n372"},"direction":"down","amount":"page"}`,
+			operation:     `{"kind":"scroll","container":{"ref":"n372"},"direction":"down","amount":"page"}`,
 			ok:            true,
 			wantContainer: &Target{UseRef: true, Ref: "n372"},
 			wantDirection: ScrollDirectionDown,
@@ -192,7 +192,7 @@ func TestDecodeActScrollSchema(t *testing.T) {
 		},
 		{
 			name:          "ref container step",
-			operation:     `{"type":"scroll","container":{"ref":"n1"},"direction":"down","amount":"step"}`,
+			operation:     `{"kind":"scroll","container":{"ref":"n1"},"direction":"down","amount":"step"}`,
 			ok:            true,
 			wantContainer: &Target{UseRef: true, Ref: "n1"},
 			wantDirection: ScrollDirectionDown,
@@ -200,7 +200,7 @@ func TestDecodeActScrollSchema(t *testing.T) {
 		},
 		{
 			name:          "ref container full",
-			operation:     `{"type":"scroll","container":{"ref":"n1"},"direction":"down","amount":"full"}`,
+			operation:     `{"kind":"scroll","container":{"ref":"n1"},"direction":"down","amount":"full"}`,
 			ok:            true,
 			wantContainer: &Target{UseRef: true, Ref: "n1"},
 			wantDirection: ScrollDirectionDown,
@@ -208,7 +208,7 @@ func TestDecodeActScrollSchema(t *testing.T) {
 		},
 		{
 			name:          "point container default amount",
-			operation:     `{"type":"scroll","container":{"x":540,"y":1200},"direction":"up"}`,
+			operation:     `{"kind":"scroll","container":{"x":540,"y":1200},"direction":"up"}`,
 			ok:            true,
 			wantContainer: &Target{X: 540, Y: 1200},
 			wantDirection: ScrollDirectionUp,
@@ -216,7 +216,7 @@ func TestDecodeActScrollSchema(t *testing.T) {
 		},
 		{
 			name:          "direction left half",
-			operation:     `{"type":"scroll","container":{"ref":"n1"},"direction":"left","amount":"half"}`,
+			operation:     `{"kind":"scroll","container":{"ref":"n1"},"direction":"left","amount":"half"}`,
 			ok:            true,
 			wantContainer: &Target{UseRef: true, Ref: "n1"},
 			wantDirection: ScrollDirectionLeft,
@@ -224,7 +224,7 @@ func TestDecodeActScrollSchema(t *testing.T) {
 		},
 		{
 			name:          "direction right half",
-			operation:     `{"type":"scroll","container":{"x":0,"y":0},"direction":"right","amount":"half"}`,
+			operation:     `{"kind":"scroll","container":{"x":0,"y":0},"direction":"right","amount":"half"}`,
 			ok:            true,
 			wantContainer: &Target{X: 0, Y: 0},
 			wantDirection: ScrollDirectionRight,
@@ -232,113 +232,113 @@ func TestDecodeActScrollSchema(t *testing.T) {
 		},
 		{
 			name:          "upper case direction",
-			operation:     `{"type":"scroll","container":{"ref":"n1"},"direction":"DOWN"}`,
+			operation:     `{"kind":"scroll","container":{"ref":"n1"},"direction":"DOWN"}`,
 			ok:            false,
 			wantDirection: ScrollDirectionDown,
 		},
 		{
 			name:      "unknown direction",
-			operation: `{"type":"scroll","container":{"ref":"n1"},"direction":"forward"}`,
+			operation: `{"kind":"scroll","container":{"ref":"n1"},"direction":"forward"}`,
 			ok:        false,
 		},
 		{
 			name:       "unknown amount",
-			operation:  `{"type":"scroll","container":{"ref":"n1"},"direction":"down","amount":"tiny"}`,
+			operation:  `{"kind":"scroll","container":{"ref":"n1"},"direction":"down","amount":"tiny"}`,
 			ok:         false,
 			wantReason: "invalid_enum",
 		},
 		{
 			name:       "percentage amount",
-			operation:  `{"type":"scroll","container":{"ref":"n1"},"direction":"down","amount":"50%"}`,
+			operation:  `{"kind":"scroll","container":{"ref":"n1"},"direction":"down","amount":"50%"}`,
 			ok:         false,
 			wantReason: "invalid_enum",
 		},
 		{
 			name:       "upper case amount",
-			operation:  `{"type":"scroll","container":{"ref":"n1"},"direction":"down","amount":"Page"}`,
+			operation:  `{"kind":"scroll","container":{"ref":"n1"},"direction":"down","amount":"Page"}`,
 			ok:         false,
 			wantReason: "invalid_enum",
 		},
 		{
 			name:      "missing container",
-			operation: `{"type":"scroll","direction":"down"}`,
+			operation: `{"kind":"scroll","direction":"down"}`,
 			ok:        false,
 		},
 		{
 			name:      "missing direction",
-			operation: `{"type":"scroll","container":{"ref":"n1"}}`,
+			operation: `{"kind":"scroll","container":{"ref":"n1"}}`,
 			ok:        false,
 		},
 		{
 			name:      "null container",
-			operation: `{"type":"scroll","container":null,"direction":"down"}`,
+			operation: `{"kind":"scroll","container":null,"direction":"down"}`,
 			ok:        false,
 		},
 		{
 			name:      "null direction",
-			operation: `{"type":"scroll","container":{"ref":"n1"},"direction":null}`,
+			operation: `{"kind":"scroll","container":{"ref":"n1"},"direction":null}`,
 			ok:        false,
 		},
 		{
 			name:       "null amount",
-			operation:  `{"type":"scroll","container":{"ref":"n1"},"direction":"down","amount":null}`,
+			operation:  `{"kind":"scroll","container":{"ref":"n1"},"direction":"down","amount":null}`,
 			ok:         false,
 			wantReason: "null_not_allowed",
 		},
 		{
 			name:      "numeric direction",
-			operation: `{"type":"scroll","container":{"ref":"n1"},"direction":1}`,
+			operation: `{"kind":"scroll","container":{"ref":"n1"},"direction":1}`,
 			ok:        false,
 		},
 		{
 			name:       "numeric amount",
-			operation:  `{"type":"scroll","container":{"ref":"n1"},"direction":"down","amount":1}`,
+			operation:  `{"kind":"scroll","container":{"ref":"n1"},"direction":"down","amount":1}`,
 			ok:         false,
 			wantReason: "wrong_type",
 		},
 		{
 			name:      "container ref and point",
-			operation: `{"type":"scroll","container":{"ref":"n1","x":1,"y":2},"direction":"down"}`,
+			operation: `{"kind":"scroll","container":{"ref":"n1","x":1,"y":2},"direction":"down"}`,
 			ok:        false,
 		},
 		{
 			name:      "container one coordinate",
-			operation: `{"type":"scroll","container":{"x":1},"direction":"down"}`,
+			operation: `{"kind":"scroll","container":{"x":1},"direction":"down"}`,
 			ok:        false,
 		},
 		{
 			name:      "container empty ref",
-			operation: `{"type":"scroll","container":{"ref":""},"direction":"down"}`,
+			operation: `{"kind":"scroll","container":{"ref":""},"direction":"down"}`,
 			ok:        false,
 		},
 		{
 			name:      "container negative point",
-			operation: `{"type":"scroll","container":{"x":-1,"y":2},"direction":"down"}`,
+			operation: `{"kind":"scroll","container":{"x":-1,"y":2},"direction":"down"}`,
 			ok:        false,
 		},
 		{
 			name:      "container unknown member",
-			operation: `{"type":"scroll","container":{"ref":"n1","role":"scroll"},"direction":"down"}`,
+			operation: `{"kind":"scroll","container":{"ref":"n1","role":"scroll"},"direction":"down"}`,
 			ok:        false,
 		},
 		{
 			name:      "duplicate direction",
-			operation: `{"type":"scroll","container":{"ref":"n1"},"direction":"down","direction":"up"}`,
+			operation: `{"kind":"scroll","container":{"ref":"n1"},"direction":"down","direction":"up"}`,
 			ok:        false,
 		},
 		{
 			name:      "duplicate container",
-			operation: `{"type":"scroll","container":{"ref":"n1"},"container":{"ref":"n2"},"direction":"down"}`,
+			operation: `{"kind":"scroll","container":{"ref":"n1"},"container":{"ref":"n2"},"direction":"down"}`,
 			ok:        false,
 		},
 		{
 			name:      "duplicate container ref",
-			operation: `{"type":"scroll","container":{"ref":"n1","ref":"n2"},"direction":"down"}`,
+			operation: `{"kind":"scroll","container":{"ref":"n1","ref":"n2"},"direction":"down"}`,
 			ok:        false,
 		},
 		{
 			name:      "unknown operation member",
-			operation: `{"type":"scroll","container":{"ref":"n1"},"direction":"down","scrollable":true}`,
+			operation: `{"kind":"scroll","container":{"ref":"n1"},"direction":"down","scrollable":true}`,
 			ok:        false,
 		},
 	}
@@ -352,7 +352,7 @@ func TestDecodeActScrollSchema(t *testing.T) {
 				if err.Code != CodeInvalidRequest {
 					t.Fatalf("expected invalid_request, got %v", err)
 				}
-				if tc.wantReason != "" && (err.Details["reason"] != tc.wantReason || err.Details["field"] != "operation.amount") {
+				if tc.wantReason != "" && (err.Details["reason"] != tc.wantReason || err.Details["field"] != "amount") {
 					t.Fatalf("details = %+v, want operation.amount / %s", err.Details, tc.wantReason)
 				}
 				return
@@ -381,7 +381,7 @@ func TestDecodeActScrollSchema(t *testing.T) {
 // out-of-range/fractional/string values are rejected.
 func TestDecodeActSwipeDuration(t *testing.T) {
 	swipe := func(extra string) string {
-		return `{"type":"swipe","from":{"x":500,"y":1800},"to":{"x":500,"y":600}` + extra + `}`
+		return `{"kind":"swipe","from":{"x":500,"y":1800},"to":{"x":500,"y":600}` + extra + `}`
 	}
 	cases := []struct {
 		name      string
@@ -433,34 +433,34 @@ func TestDecodeActBranchMutex(t *testing.T) {
 		name      string
 		operation string
 	}{
-		{"scroll with target", `{"type":"scroll","container":{"ref":"n1"},"direction":"down","target":{"ref":"n2"}}`},
-		{"scroll with null target", `{"type":"scroll","container":{"ref":"n1"},"direction":"down","target":null}`},
-		{"scroll with from", `{"type":"scroll","container":{"ref":"n1"},"direction":"down","from":{"x":1,"y":2}}`},
-		{"scroll with to", `{"type":"scroll","container":{"ref":"n1"},"direction":"down","to":{"x":1,"y":2}}`},
-		{"scroll with key", `{"type":"scroll","container":{"ref":"n1"},"direction":"down","key":"BACK"}`},
-		{"scroll with text", `{"type":"scroll","container":{"ref":"n1"},"direction":"down","text":"x"}`},
-		{"scroll with duration", `{"type":"scroll","container":{"ref":"n1"},"direction":"down","duration_ms":300}`},
-		{"swipe with container", `{"type":"swipe","from":{"x":1,"y":2},"to":{"x":3,"y":4},"container":{"ref":"n1"}}`},
-		{"swipe with null container", `{"type":"swipe","from":{"x":1,"y":2},"to":{"x":3,"y":4},"container":null}`},
-		{"swipe with direction", `{"type":"swipe","from":{"x":1,"y":2},"to":{"x":3,"y":4},"direction":"down"}`},
-		{"swipe with amount", `{"type":"swipe","from":{"x":1,"y":2},"to":{"x":3,"y":4},"amount":"page"}`},
-		{"swipe with target", `{"type":"swipe","from":{"x":1,"y":2},"to":{"x":3,"y":4},"target":{"ref":"n1"}}`},
-		{"swipe with null target", `{"type":"swipe","from":{"x":1,"y":2},"to":{"x":3,"y":4},"target":null}`},
-		{"swipe with key", `{"type":"swipe","from":{"x":1,"y":2},"to":{"x":3,"y":4},"key":"BACK"}`},
-		{"swipe with null from", `{"type":"swipe","from":null,"to":{"x":3,"y":4}}`},
-		{"tap with container", `{"type":"tap","target":{"ref":"n1"},"container":{"ref":"n2"}}`},
-		{"tap with null from", `{"type":"tap","target":{"ref":"n1"},"from":null}`},
-		{"tap with direction", `{"type":"tap","target":{"ref":"n1"},"direction":"down"}`},
-		{"tap with amount", `{"type":"tap","target":{"ref":"n1"},"amount":"page"}`},
-		{"tap with duration", `{"type":"tap","target":{"ref":"n1"},"duration_ms":300}`},
-		{"long press with duration", `{"type":"long_press","target":{"ref":"n1"},"duration_ms":300}`},
-		{"text with duration", `{"type":"text","target":{"ref":"n1"},"text":"x","duration_ms":300}`},
-		{"text with direction", `{"type":"text","target":{"ref":"n1"},"text":"x","direction":"down"}`},
-		{"key with container", `{"type":"key","key":"BACK","container":{"ref":"n1"}}`},
-		{"key with direction", `{"type":"key","key":"BACK","direction":"down"}`},
-		{"key with amount", `{"type":"key","key":"BACK","amount":"page"}`},
-		{"key with duration", `{"type":"key","key":"BACK","duration_ms":300}`},
-		{"key with null target", `{"type":"key","key":"BACK","target":null}`},
+		{"scroll with target", `{"kind":"scroll","container":{"ref":"n1"},"direction":"down","target":{"ref":"n2"}}`},
+		{"scroll with null target", `{"kind":"scroll","container":{"ref":"n1"},"direction":"down","target":null}`},
+		{"scroll with from", `{"kind":"scroll","container":{"ref":"n1"},"direction":"down","from":{"x":1,"y":2}}`},
+		{"scroll with to", `{"kind":"scroll","container":{"ref":"n1"},"direction":"down","to":{"x":1,"y":2}}`},
+		{"scroll with key", `{"kind":"scroll","container":{"ref":"n1"},"direction":"down","key":"BACK"}`},
+		{"scroll with text", `{"kind":"scroll","container":{"ref":"n1"},"direction":"down","text":"x"}`},
+		{"scroll with duration", `{"kind":"scroll","container":{"ref":"n1"},"direction":"down","duration_ms":300}`},
+		{"swipe with container", `{"kind":"swipe","from":{"x":1,"y":2},"to":{"x":3,"y":4},"container":{"ref":"n1"}}`},
+		{"swipe with null container", `{"kind":"swipe","from":{"x":1,"y":2},"to":{"x":3,"y":4},"container":null}`},
+		{"swipe with direction", `{"kind":"swipe","from":{"x":1,"y":2},"to":{"x":3,"y":4},"direction":"down"}`},
+		{"swipe with amount", `{"kind":"swipe","from":{"x":1,"y":2},"to":{"x":3,"y":4},"amount":"page"}`},
+		{"swipe with target", `{"kind":"swipe","from":{"x":1,"y":2},"to":{"x":3,"y":4},"target":{"ref":"n1"}}`},
+		{"swipe with null target", `{"kind":"swipe","from":{"x":1,"y":2},"to":{"x":3,"y":4},"target":null}`},
+		{"swipe with key", `{"kind":"swipe","from":{"x":1,"y":2},"to":{"x":3,"y":4},"key":"BACK"}`},
+		{"swipe with null from", `{"kind":"swipe","from":null,"to":{"x":3,"y":4}}`},
+		{"tap with container", `{"kind":"tap","target":{"ref":"n1"},"container":{"ref":"n2"}}`},
+		{"tap with null from", `{"kind":"tap","target":{"ref":"n1"},"from":null}`},
+		{"tap with direction", `{"kind":"tap","target":{"ref":"n1"},"direction":"down"}`},
+		{"tap with amount", `{"kind":"tap","target":{"ref":"n1"},"amount":"page"}`},
+		{"tap with duration", `{"kind":"tap","target":{"ref":"n1"},"duration_ms":300}`},
+		{"long press with duration", `{"kind":"long_press","target":{"ref":"n1"},"duration_ms":300}`},
+		{"text with duration", `{"kind":"text","target":{"ref":"n1"},"text":"x","duration_ms":300}`},
+		{"text with direction", `{"kind":"text","target":{"ref":"n1"},"text":"x","direction":"down"}`},
+		{"key with container", `{"kind":"key","key":"BACK","container":{"ref":"n1"}}`},
+		{"key with direction", `{"kind":"key","key":"BACK","direction":"down"}`},
+		{"key with amount", `{"kind":"key","key":"BACK","amount":"page"}`},
+		{"key with duration", `{"kind":"key","key":"BACK","duration_ms":300}`},
+		{"key with null target", `{"kind":"key","key":"BACK","target":null}`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

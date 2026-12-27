@@ -51,11 +51,11 @@ def test_step_whitelist():
         return SimpleNamespace(function=name, arguments=kw)
     messages = [SimpleNamespace(role="assistant", tool_calls=[
         call("notify", title="private", message="private"),
-        call("act", operation={"type": "text", "text": "private", "auto_submit": False}),
+        call("act", kind="text", text="private", auto_submit=False),
         call("act", operation={"type": "text", "text": "private"}),
         call("act", operation={"type": "text", "text": "private", "auto_submit": True}),
         call("act", operation={"type": "text", "text": "private", "auto_submit": True, "submit_ref": "n3"}),
-        call("act", operation={"type": "tap"}, image=True,
+        call("act", kind="tap", image=True,
              wait_for={"target": {"text": "private"}, "state": {"value": "private"}, "until": "unique", "stable": True}),
         call("act", operation={"type": "tap"}, wait_for={}),
         call("act", operation={"type": "tap"}, wait_for={"stable": True}),

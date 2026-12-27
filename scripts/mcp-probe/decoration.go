@@ -139,7 +139,7 @@ func (s *snapRun) decoration() *checkError {
 		if target == nil {
 			return failf("missing_target")
 		}
-		r, err := s.call(s.ctx, "act", map[string]any{"reference": id, "operation": map[string]any{"type": "tap", "target": map[string]any{"ref": target.Ref}}})
+		r, err := s.call(s.ctx, "act", map[string]any{"reference": id, "kind": "tap", "target": map[string]any{"ref": target.Ref}})
 		if err != nil {
 			return err
 		}

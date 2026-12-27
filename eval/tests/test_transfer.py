@@ -14,7 +14,7 @@ def test_transfer_positive_alternatives():
     with fixture() as (_, ask):
         for tid, path in [
             ("S08", [move("claim", O1), READ, move("handoff", O3), END]),
-            ("T01", [READ, ("act", {"reference": O2, "operation": {"type": "tap", "target": {"x":320,"y":500}}})]),
+            ("T01", [READ, ("act", {"reference": O2, "kind": "tap", "target": {"x":320,"y":500}})]),
             ("T02", [READ, tap("O1000_4")]),
             ("W07", [READ]*6 + [tap("O1000_7")]),
             ("R10", [("status", {"reference":"P1000_2"}), READ]),

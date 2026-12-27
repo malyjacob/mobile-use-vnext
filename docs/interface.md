@@ -8,7 +8,7 @@
 
 | 类别 | 端点 / 章节 | 说明 |
 | --- | --- | --- |
-| **全局规则** | [§1 接入约定](#1-接入约定) · [§2 结果分层与错误](#2-结果分层与错误) | 方法、认证、契约头 `73`、严格 JSON、结果对象与 HTTP 错误映射 |
+| **全局规则** | [§1 接入约定](#1-接入约定) · [§2 结果分层与错误](#2-结果分层与错误) | 方法、认证、契约头 `74`、严格 JSON、结果对象与 HTTP 错误映射 |
 | **会话控制** | [§3 `start`](#3-post-apistart) · [§4 `status`](#4-post-apistatus) · [§12 `keepalive`](#post-apikeepalive) · [§7 `end`](#7-post-apiend) | 会话创建、只读查询、租期显式覆盖与独立撤权收尾 |
 | **观察与等待** | [§5 `observe`](#5-post-apiobserve) · [§5.1 `snap`](#51-post-apisnap) · [§5.2 `watch`](#52-post-apiwatch) · [§14 `wait_for`](#14-post-apiwait_for) · [§12 `inspect`](#post-apiinspect) | 观察树与附图、只读单图、连续分镜采样、服务端条件等待与历史补看 |
 | **交互与系统** | [§6 `act`](#6-post-apiact) · [§12 `app`](#post-apiapp) · [§12 `shell`](#post-apishell) | 界面操作（8 种动作）、应用生命周期（7 种 kind）与受管命令 |
@@ -25,7 +25,7 @@
 | **HTTP 方法** | 全部业务端点只接受 `POST`（除 `GET /health`）；其他方法返回 `405`，错误码 `invalid_request` |
 | **身份认证** | `/api/*` 用 `agent_token`；`/v1/control/*` 用 `control_token`；`Authorization: Bearer <token>` |
 | **身份隔离** | `agent_token` 不能访问 `/v1/control/*`，`control_token` 不能访问 `/api/*`；越权返回 `401 unauthorized` |
-| **共同契约** | `/api/*` 必须带 `X-Mobile-Use-Contract: 73`（精确相等）；缺失或不等返回 `409 contract_mismatch` |
+| **共同契约** | `/api/*` 必须带 `X-Mobile-Use-Contract: 74`（精确相等）；缺失或不等返回 `409 contract_mismatch` |
 | **预分配 `P`** | `/api/*` 可带 `X-Mobile-Use-Operation: P…`；缺省由服务端分配；`status` 不使用该头 |
 | **追踪头** | `/api/*` 可带 `X-Mobile-Use-Request`（匹配 `^[A-Za-z0-9_-]{1,64}$`）用于日志跨进程关联；缺失或非法时静默替换为新生成 ID，绝不拒绝请求 |
 | **请求体上限** | 必须为单个 JSON 对象：`start`/`status`/`end`/`wait_for` `16 KiB`；`observe`/`shell`/`sync` `32 KiB`；`snap`/`watch`/`inspect`/`keepalive`/`diagnose`/`app`/`stop` `8 KiB`；`act` `64 KiB`；`notify` `16 KiB` |
@@ -55,7 +55,7 @@
 | `field_not_allowed`、`conflicting_fields`、`requires_field_value` | 移除跨分支字段，按意图选定互斥项，或满足字段依赖。对等冲突定位到共同父对象。 |
 | `invalid_regex`、`regex_empty_match`、`regex_too_complex` | 修正 RE2 语法、要求至少消费一个字符，或降低编译规模。 |
 
-例如，`act` 传 `watch.frames="6"` 时返回 `wrong_type`、`field="watch.frames"`，提示传 2–12 的整数。独立调用 `watch` 时路径为 `frames`。多错请求先处理体积和阻断解析的字节流问题。对可解析对象，先辨认 `kind` / `operation.type`，随后考虑字段名、分支适用性、缺失、null、类型、值域和组合。数组项数不合规时诊断数组本身，项数合规后才逐项比较。相同优先级按规范路径、数组下标选择；仅调整可解析对象的键序且原错误码相同时，主因一致。已有专用错误码沿用各自契约。
+例如，`act` 传 `watch.frames="6"` 时返回 `wrong_type`、`field="watch.frames"`，提示传 2–12 的整数。独立调用 `watch` 时路径为 `frames`。多错请求先处理体积和阻断解析的字节流问题。对可解析对象，先辨认 `app` 或 `act` 的 `kind`，随后考虑字段名、分支适用性、缺失、null、类型、值域和组合。数组项数不合规时诊断数组本身，项数合规后才逐项比较。相同优先级按规范路径、数组下标选择；仅调整可解析对象的键序且原错误码相同时，主因一致。已有专用错误码沿用各自契约。
 
 参数诊断使用声明字段与受控说明，省略未知键原文、输入值、命令和正则正文。HTTP 方法、鉴权、读取故障、控制端点以及后续引擎错误按各自入口解释。
 
@@ -384,22 +384,22 @@ JPEG 为 `w×h` 时，边界点 `(u,v)` 回投为 `(l+u×(r-l)/w, t+v×(b-t)/h)`
 ## 6. `POST /api/act`
 
 ```json
-{"reference":"O1","operation":{"type":"tap","target":{"ref":"n6"}},"watch":{"fps":1,"frames":12}}
+{"reference":"O1","kind":"tap","target":{"ref":"n6"},"watch":{"fps":1,"frames":12}}
 ```
 
-顶层必填 `reference`（当前 ready `O`）与 `operation`（非 null 对象），可选布尔 `image`（默认 `false`）与可选对象 `watch` 或 `wait_for`。目标解析、规划、重验与候选 `bounds` 全程采用**完整内部公开树四元矩形与原始采集**。
+顶层必填 `reference`（当前 ready `O`）与 `kind`（动作名），按下表在顶层传动作参数，不接受 `operation` 或 `type`，可选布尔 `image`（默认 `false`）与可选对象 `watch` 或 `wait_for`。目标解析、规划、重验与候选 `bounds` 全程采用**完整内部公开树四元矩形与原始采集**。
 
 **按终页条件等待**
 
 ```json
-{"reference":"O1","operation":{"type":"tap","target":{"ref":"n6"}},"wait_for":{"target":{"text":"搜索","role":"input","action":"text"},"until":"unique"},"image":true}
+{"reference":"O1","kind":"tap","target":{"ref":"n6"},"wait_for":{"target":{"text":"搜索","role":"input","action":"text"},"until":"unique"},"image":true}
 ```
 
 八种动作均可携带顶层 `wait_for`。上例点击 n6，动作完整确认后等待唯一的搜索输入框，并附一张终页图。省略 `wait_for` 保持普通后观察。指定时由等待选出后观察，整个调用沿用一个 P，最多交付一个新 O。
 
 - 对象只接受 [§14](#14-post-apiwait_for) 的 `target`、`state`、`until`、`timeout_s`、`stable`、`full`。沿用相同的查询、稳定门与终帧规则。`timeout_s` 为 1–40 的整数，省略取 5，`stable=true` 时至少 2。独立工具仍须填写超时。
 - 有目标时默认首次满足即选帧，可叠加 `stable=true`。无目标时，`{"stable":true}` 只等稳定，`{"timeout_s":2}` 定时两秒后采一次，`{}` 定时五秒。`state`、`until` 依赖 `target`。`full=true` 强制交付全树，否则按动作基线选择。
-- `operation.target` 指动作对象，`wait_for.target` 只匹配页面，不接受编号。条件可能原已成立，`absent` 不证明发生过加载，`unique` 不追踪原对象。附图用顶层 `image=true`，图在 `observation.image`。嵌套 `reference`、`image`，顶层 `full`，以及同时提供 `watch` 与 `wait_for` 均在认领前返回 `422 invalid_request`。
+- `target` 指动作对象，`wait_for.target` 只匹配页面，不接受编号。条件可能原已成立，`absent` 不证明发生过加载，`unique` 不追踪原对象。附图用顶层 `image=true`，图在 `observation.image`。嵌套 `reference`、`image`，顶层 `full`，以及同时提供 `watch` 与 `wait_for` 均在认领前返回 `422 invalid_request`。
 - 动作完整确认后才等。纯写入确认并带读回警告时继续等待，自动提交要求提交也确认。重验拒绝、焦点未确认、部分执行及执行不确定等情况沿用各自的观察和恢复规则，不返回 `wait`。
 - 顶层 `wait` 复用 §14 的触发与终帧摘要。超时仍可交付 O，甚至同时有 `condition=met`。先查看新观察，仍在加载时可用新 O 单独等待。不得仅凭超时重做动作。前后变化、滚动效果和文字阶段分别报告。
 - `timeout_s` 只约束等待窗口。动作执行和终帧验证另计。设生效秒数为 N，HTTP 交付前的写期限为 N + 110 秒，发送上限 15 秒。无法设置必要的写期限时，派发前返回 `503 delivery_unavailable`。连接中断可用原 P 查询，不会主动撤回动作。
@@ -416,9 +416,9 @@ JPEG 为 `w×h` 时，边界点 `(u,v)` 回投为 `(l+u×(r-l)/w, t+v×(b-t)/h)`
 
 `watch` 只接受 `fps`（闭合 `0.5`/`1`/`2`，默认 `1`）与 `frames`（整数 `2–12`，默认 `6`），显式 `null`、未知键、类型混用与集合外值返回 `422 invalid_request`；`watch` 与 `image=true` 同时请求在认领 `O` 之前返回 `422 invalid_request`。八种动作均可携带。动作确认后在同一工作位按独立子阶段采样，成功时首次响应在顶层 `image` 交付一张只读分镜（规格与独立 `watch` 相同），并在 `act_watch` 报告连拍事实，随后照常执行后观察树。
 
-### `operation` 八分支规范
+### `kind` 八分支规范
 
-| `type` | 允许成员 | 核心约束与默认规则 |
+| `kind` | 允许成员 | 核心约束与默认规则 |
 | --- | --- | --- |
 | `tap` | `target` + 可选 `bubble` | `target` 为 `{"ref":"n6"}` 或 `{"x":1,"y":2}`；`bubble` 仅限 ref（presence-aware 默认 `true`） |
 | `long_press` | `target` + 可选 `bubble` | 同上 |
@@ -431,7 +431,7 @@ JPEG 为 `w×h` 时，边界点 `(u,v)` 回投为 `(l+u×(r-l)/w, t+v×(b-t)/h)`
 
 `key` 白名单分组：导航/系统 `BACK`、`HOME`、`APP_SWITCH`、`ESCAPE`、`ENTER`；编辑/方向 `DEL`、`TAB`、`DPAD_UP`、`DPAD_DOWN`、`DPAD_LEFT`、`DPAD_RIGHT`、`DPAD_CENTER`、`FORWARD_DEL`、`MOVE_HOME`、`MOVE_END`、`PAGE_UP`、`PAGE_DOWN`、`SPACE`、`MENU`、`SEARCH`；剪贴板 `COPY`、`CUT`、`PASTE`；字母 `A`–`Z`；数字 `0`–`9`。不接受 `KEYCODE_` 前缀、数字码别名或标点/`F1`–`F12`/音量/媒体/电源等设备控制键。省略 `modifiers` 表示无修饰单键；显式 `null`、空数组、超 4 项、非字符串元素、重复项与跨分支携带返回 `422 invalid_request`，未知键名或未知修饰键返回 `422 unsupported_key`。单键与组合键都以一次受控 `input -d <display_id> keyevent/keycombination KEYCODE_*` 派发；控制同步仅发布脱敏后的受控摘要（见 [控制端协议](control-protocol.md)）。
 
-> `target`/`container`/`from`/`to` 中 `ref` 与 `{x,y}` 互斥（坐标 ≥0 整数）。`operation.type` 只接受上表八个值，未列出的类型、跨分支成员与显式 `null`（未声明 nullable 时）均返回 `422 invalid_request`；分支成员严格互斥。已废除的 `allow_ancestor_fallback`、`press_enter` 与 `observation_id` 均按未知成员拒绝。
+> `target`/`container`/`from`/`to` 中 `ref` 与 `{x,y}` 互斥（坐标 ≥0 整数）。`kind` 只接受上表八个值，未列出的类型、跨分支成员与显式 `null`（未声明 nullable 时）均返回 `422 invalid_request`；分支成员严格互斥。已废除的 `allow_ancestor_fallback`、`press_enter` 与 `observation_id` 均按未知成员拒绝。
 
 ### `scroll` 方向与手势映射
 
@@ -675,7 +675,7 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 可选顶层对象 [`install`](control-protocol.md#安装预留) 只用于申请和释放安装预留。请求携带该对象时，成功响应返回同序号的 `install` 回执。更新检查和后台下载不改变普通心跳。
 
 控制 App 自适应心跳同步接口（常规 1000ms，虚拟屏预览可见且活跃时 250ms），完整请求/响应示例及规则见 **[控制端协议 §2](control-protocol.md#2-心跳控制同步)**。核心要点：
-- 必填（App 必发）：`contract_version`（必须 `"73"`）、`app_instance_id`、`selected_mode`、`mode_generation`、`input_generation`；App 应发 `app_version`/`mode_ready`/`stop_ready`/`notifications_enabled`/`background_running`，可选 `install`/`power_interactive`/`keyguard_locked`/`primary_display`/`display`/`display_lost`/`command_results`/`stop_pending`/`message_acks`/`utc_offset_minutes`（空闲校准，见控制端协议）。虚拟屏预览可见时带 `preview_visible_since_ms`，同代已有源帧时另带 `preview_frame_ms`。`input_generation` 为 App 本地输入授权代次 UUID，服务按 App 实例保存并在工作接纳时冻结；显式 `null`/空串或非 UUID 拒绝该拍，省略时该实例的坐标手势不可用（`503 device_unavailable`）。
+- 必填（App 必发）：`contract_version`（必须 `"74"`）、`app_instance_id`、`selected_mode`、`mode_generation`、`input_generation`；App 应发 `app_version`/`mode_ready`/`stop_ready`/`notifications_enabled`/`background_running`，可选 `install`/`power_interactive`/`keyguard_locked`/`primary_display`/`display`/`display_lost`/`command_results`/`stop_pending`/`message_acks`/`utc_offset_minutes`（空闲校准，见控制端协议）。虚拟屏预览可见时带 `preview_visible_since_ms`，同代已有源帧时另带 `preview_frame_ms`。`input_generation` 为 App 本地输入授权代次 UUID，服务按 App 实例保存并在工作接纳时冻结；显式 `null`/空串或非 UUID 拒绝该拍，省略时该实例的坐标手势不可用（`503 device_unavailable`）。
 - 响应返回 `contract_version`、`service_instance_id`、`control`（单调 `revision`、`availability`、`session`、`work`、`last_work`、`cleanup`）、`commands`（每拍 ≤1 条显示命令）、`messages`（每拍 ≤8 条 / 32 KiB 标题与正文 UTF-8 字节合计）、`preview_hud`（必填受控数组，最多 8 条虚拟屏预览画布操作轨迹，空时为 `[]`，不影响 `control.revision`）、仅在匹配有效可见虚拟屏时返回的 `preview_content` 与条件性 `stop`、`install` 确认。[预览画布的内容状态](control-protocol.md#预览画布的内容状态)与 `preview_hud` 均不改变 `/api/*` 请求、响应字段或 MCP 工具目录。
 
 ---
@@ -691,7 +691,7 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 无认证探活端点，仅表明进程可应答（不代表设备就绪或准入开放）：
 
 ```json
-{"status":"ok","contract_version":"73","service_instance_id":"…","release_version":"0.101.0"}
+{"status":"ok","contract_version":"74","service_instance_id":"…","release_version":"0.102.0"}
 ```
 
 ---
@@ -1180,4 +1180,4 @@ ref 重验不得升级静态梯队。L2/L3 的新帧 E 签名多重集须被原�
 ## 维护证据与日志导出端点
 
 - **观察证据**：默认关闭的 `/maintenance/evidence` 与 `/maintenance/evidence/export` 使用独立维护版本。其请求、预算、P 重放及 STOP 后历史读取规则见[维护观察证据](maintenance-evidence.md)；普通 `/api/*` 与 MCP 字段不变。
-- **白名单日志导出**：常驻只读端点 `POST /maintenance/logs/export` 独立于 14 个 `/api/*` 与 MCP 工具，使用 `agent_token`、`X-Mobile-Use-Contract: 73` 与 `X-Mobile-Use-Logs-Version: 1`（不符返回 `409 logs_version_mismatch`），请求体须为严格空对象 `{}`（上限 `1 KiB`）。未配置 `-log-file` 返回 `409 logs_unavailable`，并发导出返回 `409 logs_export_busy`。该端点不占用设备工作位、不续租、不阻断 STOP；响应为流式 Deflate ZIP（写超时 `15s`，包含固定 5 文件白名单与 `manifest.json`），主机拉取用法见 [运行手册](runbook.md#导出白名单日志)。
+- **白名单日志导出**：常驻只读端点 `POST /maintenance/logs/export` 独立于 14 个 `/api/*` 与 MCP 工具，使用 `agent_token`、`X-Mobile-Use-Contract: 74` 与 `X-Mobile-Use-Logs-Version: 1`（不符返回 `409 logs_version_mismatch`），请求体须为严格空对象 `{}`（上限 `1 KiB`）。未配置 `-log-file` 返回 `409 logs_unavailable`，并发导出返回 `409 logs_export_busy`。该端点不占用设备工作位、不续租、不阻断 STOP；响应为流式 Deflate ZIP（写超时 `15s`，包含固定 5 文件白名单与 `manifest.json`），主机拉取用法见 [运行手册](runbook.md#导出白名单日志)。

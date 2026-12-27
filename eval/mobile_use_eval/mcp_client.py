@@ -469,7 +469,9 @@ class MobileUseControlClient:
         image: bool = False,
         wait_for: dict[str, Any] | None = None,
     ) -> McpCallResult:
-        args: dict[str, Any] = {"reference": reference, "operation": operation}
+        if operation.keys() & {"reference", "image", "wait_for", "watch", "operation", "type"}:
+            raise ValueError("act expects kind and action fields only")
+        args: dict[str, Any] = {"reference": reference, **operation}
         if image:
             args["image"] = True
         if wait_for is not None:

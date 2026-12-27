@@ -359,7 +359,7 @@ func TestToolCatalog(t *testing.T) {
 		"snap":      {"reference"},
 		"watch":     {"reference"},
 		"wait_for":  {"reference", "timeout_s"},
-		"act":       {"reference", "operation"},
+		"act":       {"reference", "kind"},
 		"inspect":   {"reference"},
 		"keepalive": {"reference"},
 		"end":       {"reference"},
@@ -470,19 +470,17 @@ func TestActScrollForwarded(t *testing.T) {
 	session := connectTestInMemory(t, newTestMCPServer(t, fake))
 	result := callTestTool(t, session, "act", map[string]any{
 		"reference": "O1",
-		"operation": map[string]any{
-			"type":      "scroll",
-			"container": map[string]any{"ref": "n372"},
-			"direction": "down",
-			"amount":    "page",
-		},
+		"kind":      "scroll",
+		"container": map[string]any{"ref": "n372"},
+		"direction": "down",
+		"amount":    "page",
 	})
 	if result.IsError {
 		t.Fatalf("scroll act reported an error: %s", testTextContent(t, result))
 	}
 	requests := fake.requestsFor("act")
-	wantBody := `{"reference":"O1","operation":{"type":"scroll",` +
-		`"container":{"ref":"n372"},"direction":"down","amount":"page"},"image":false}`
+	wantBody := `{"reference":"O1","kind":"scroll",` +
+		`"container":{"ref":"n372"},"direction":"down","amount":"page","image":false}`
 	if len(requests) != 1 || requests[0].Body != wantBody {
 		t.Fatalf("scroll body changed: %+v", requests)
 	}
@@ -516,18 +514,16 @@ func TestActKeyModifiersForwarded(t *testing.T) {
 	session := connectTestInMemory(t, newTestMCPServer(t, fake))
 	result := callTestTool(t, session, "act", map[string]any{
 		"reference": "O1",
-		"operation": map[string]any{
-			"type":      "key",
-			"key":       "A",
-			"modifiers": []any{"SHIFT", "CTRL"},
-		},
+		"kind":      "key",
+		"key":       "A",
+		"modifiers": []any{"SHIFT", "CTRL"},
 	})
 	if result.IsError {
 		t.Fatalf("key act reported an error: %s", testTextContent(t, result))
 	}
 	requests := fake.requestsFor("act")
-	wantBody := `{"reference":"O1","operation":{"type":"key","key":"A",` +
-		`"modifiers":["CTRL","SHIFT"]},"image":false}`
+	wantBody := `{"reference":"O1","kind":"key","key":"A",` +
+		`"modifiers":["CTRL","SHIFT"],"image":false}`
 	if len(requests) != 1 || requests[0].Body != wantBody {
 		t.Fatalf("key modifiers body changed: %+v", requests)
 	}
@@ -548,25 +544,25 @@ func TestStrictAdmission(t *testing.T) {
 		{name: "unknown member", tool: "start", arguments: map[string]any{"extra": true}},
 		{name: "retired act observation_id", tool: "act", arguments: map[string]any{
 			"observation_id": "O1",
-			"operation":      map[string]any{"type": "key", "key": "BACK"},
+			"kind":           "key", "key": "BACK",
 		}},
 		{name: "act wait and watch", tool: "act", arguments: map[string]any{
-			"reference": "O1", "operation": map[string]any{"type": "key", "key": "BACK"},
+			"reference": "O1", "kind": "key", "key": "BACK",
 			"wait_for": map[string]any{}, "watch": map[string]any{}, "image": false,
 		}},
 		{name: "act wait invalid regex", tool: "act", arguments: map[string]any{
-			"reference": "O1", "operation": map[string]any{"type": "key", "key": "BACK"},
+			"reference": "O1", "kind": "key", "key": "BACK",
 			"wait_for": map[string]any{"target": map[string]any{"text": "[", "match": "regex"}},
 		}},
 		{name: "key modifiers on tap", tool: "act", arguments: map[string]any{
 			"reference": "O1",
-			"operation": map[string]any{"type": "tap", "target": map[string]any{"ref": "n1"},
-				"modifiers": []any{"CTRL"}},
+			"kind":      "tap", "target": map[string]any{"ref": "n1"},
+			"modifiers": []any{"CTRL"},
 		}},
 		{name: "key duplicate modifiers", tool: "act", arguments: map[string]any{
 			"reference": "O1",
-			"operation": map[string]any{"type": "key", "key": "A",
-				"modifiers": []any{"CTRL", "CTRL"}},
+			"kind":      "key", "key": "A",
+			"modifiers": []any{"CTRL", "CTRL"},
 		}},
 		{name: "retired inspect node", tool: "inspect", arguments: map[string]any{"reference": "O1", "node": "n1"}},
 		{name: "retired inspect query", tool: "inspect", arguments: map[string]any{"reference": "O1", "query": "n1"}},
@@ -805,7 +801,7 @@ func TestActOutcomes(t *testing.T) {
 		session := connectTestInMemory(t, newTestMCPServer(t, fake))
 		result := callTestTool(t, session, "act", map[string]any{
 			"reference": "O1",
-			"operation": map[string]any{"type": "key", "key": "BACK"},
+			"kind":      "key", "key": "BACK",
 		})
 		if result.IsError {
 			t.Fatalf("executed act reported an error: %s", testTextContent(t, result))
@@ -831,10 +827,8 @@ func TestActOutcomes(t *testing.T) {
 		session := connectTestInMemory(t, newTestMCPServer(t, fake))
 		result := callTestTool(t, session, "act", map[string]any{
 			"reference": "O1",
-			"operation": map[string]any{
-				"type": "text", "target": map[string]any{"ref": "n1"}, "text": "x",
-				"auto_submit": true, "submit_ref": "enter_key",
-			},
+			"kind":      "text", "target": map[string]any{"ref": "n1"}, "text": "x",
+			"auto_submit": true, "submit_ref": "enter_key",
 		})
 		if !result.IsError {
 			t.Fatal("partial act should be an error")
@@ -858,7 +852,7 @@ func TestActOutcomes(t *testing.T) {
 		session := connectTestInMemory(t, newTestMCPServer(t, fake))
 		result := callTestTool(t, session, "act", map[string]any{
 			"reference": "O1",
-			"operation": map[string]any{"type": "tap", "target": map[string]any{"ref": "n7"}},
+			"kind":      "tap", "target": map[string]any{"ref": "n7"},
 		})
 		if !result.IsError {
 			t.Fatal("not_executed act should be an error")
@@ -1112,7 +1106,7 @@ func TestCancellationWorkToolDirect(t *testing.T) {
 	resultChannel := make(chan *execution, 1)
 	go func() {
 		resultChannel <- adapter.run(ctx, testDefinitionByName(t, "act"),
-			[]byte(`{"reference":"O1","operation":{"type":"key","key":"BACK"}}`))
+			[]byte(`{"reference":"O1","kind":"key","key":"BACK"}`))
 	}()
 	actRequests := fake.waitFor(t, "act", 1, mcpTestTimeout)
 	operation := actRequests[0].OperationID
@@ -1215,7 +1209,7 @@ func TestTransportFailureKeepsAllocatedOperationRecovery(t *testing.T) {
 	adapter := &adapter{client: newTestDeviceClient(t, fake)}
 	fake.Close()
 	for _, test := range []struct{ tool, args string }{
-		{"act", `{"reference":"O1","operation":{"type":"key","key":"BACK"}}`},
+		{"act", `{"reference":"O1","kind":"key","key":"BACK"}`},
 		{"snap", `{"reference":"O1"}`},
 		{"app", `{"kind":"find"}`},
 	} {
@@ -1318,7 +1312,7 @@ func TestCancellationInMemorySDK(t *testing.T) {
 			Name: "act",
 			Arguments: map[string]any{
 				"reference": "O1",
-				"operation": map[string]any{"type": "key", "key": "BACK"},
+				"kind":      "key", "key": "BACK",
 			},
 		})
 		callDone <- err

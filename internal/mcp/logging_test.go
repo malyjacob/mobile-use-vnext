@@ -155,7 +155,7 @@ func TestMCPToolCancelledForwardsSameRequestIDToEnd(t *testing.T) {
 	done := make(chan *sdk.CallToolResult, 1)
 	go func() {
 		done <- a.handle(ctx, testDefinitionByName(t, "act"),
-			[]byte(`{"reference":"O1","operation":{"type":"key","key":"BACK"}}`))
+			[]byte(`{"reference":"O1","kind":"key","key":"BACK"}`))
 	}()
 	fake.waitFor(t, "act", 1, mcpTestTimeout)
 	cancel()

@@ -23,9 +23,9 @@ func (s *argumentSurvey) required(form, key string, obj argumentObject) bool {
 		return true
 	case "status", "diagnose":
 		return false
-	case "operation":
+	case "act":
 		switch key {
-		case "type":
+		case "kind":
 			return true
 		case "target":
 			return slices.Contains(actionMembers[s.branch], "target")
@@ -37,7 +37,7 @@ func (s *argumentSurvey) required(form, key string, obj argumentObject) bool {
 			return obj["ref"] == nil && (obj["x"] != nil || obj["y"] != nil)
 		}
 	}
-	return key == "reference" || form == "wait_for" && key == "timeout_s" || form == "shell" && key == "command" || form == "act" && key == "operation"
+	return key == "reference" || form == "wait_for" && key == "timeout_s" || form == "shell" && key == "command"
 }
 
 func (s *argumentSurvey) fieldHint(form, key, path, fieldForm string) string {
@@ -137,8 +137,6 @@ func (s *argumentSurvey) fieldHint(form, key, path, fieldForm string) string {
 			return path + " 请提供同时含 x 和 y 的坐标对象"
 		}
 		return path + " 请提供含 ref 或同时含 x 和 y 的对象"
-	case "operation":
-		return path + " 请提供含 type 和相应动作参数的对象"
 	default:
 		return path + " 请传 JSON 对象"
 	}

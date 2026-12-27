@@ -524,8 +524,8 @@ class Scene:
         return response("\n" + header + "\n\n" + (body + "\n" if body else "") + "end inspect")
 
     def act(self, args: dict):
-        op = args["operation"]
-        kind = op["type"]
+        op = args
+        kind = op["kind"]
         ref = self.target(op["target"]) if "target" in op else ""
         send = kind == "key" and op["key"] == "ENTER"
         if kind == "text":

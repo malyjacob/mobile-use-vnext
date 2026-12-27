@@ -499,7 +499,7 @@ func checkSchemas(tools []*sdk.Tool) *checkError {
 				return failf("required_mismatch", field("tool", "observe"))
 			}
 		case "act":
-			if !sameStringSet(schema.Required, []string{"reference", "operation"}) {
+			if !sameStringSet(schema.Required, []string{"reference", "kind"}) {
 				return failf("required_mismatch", field("tool", "act"))
 			}
 			if failure := checkActWaitSchema(tree); failure != nil {
@@ -508,25 +508,15 @@ func checkSchemas(tools []*sdk.Tool) *checkError {
 			if _, retired := schema.Properties["observation_id"]; retired {
 				return failf("act_retired_observation_id", field("tool", "act"))
 			}
-			operation, ok := schema.Properties["operation"].(map[string]any)
-			if !ok {
-				return failf("act_operation_schema_invalid", field("tool", "act"))
+			bubble, _ := schema.Properties["bubble"].(map[string]any)
+			if bubble["type"] != "boolean" {
+				return failf("act_branch_member_missing", field("member", "bubble"))
 			}
-			branches, failure := indexActBranches(operation)
-			if failure != nil {
-				return failure
+			if _, found := bubble["default"]; found {
+				return failf("act_branch_member_default", field("member", "bubble"))
 			}
-			for _, kind := range []string{"tap", "long_press"} {
-				bubble, _ := schemaProperty(branches[kind], "bubble")
-				if bubble["type"] != "boolean" {
-					return failf("act_branch_member_missing", field("member", "bubble"))
-				}
-				if _, found := bubble["default"]; found {
-					return failf("act_branch_member_default", field("member", "bubble"))
-				}
-			}
-			properties, _ := branches["text"]["properties"].(map[string]any)
-			auto, _ := schemaProperty(branches["text"], "auto_submit")
+			properties := schema.Properties
+			auto, _ := properties["auto_submit"].(map[string]any)
 			if auto["type"] != "boolean" {
 				return failf("act_branch_member_missing", field("member", "auto_submit"))
 			}
@@ -1588,8 +1578,8 @@ func (p *probe) actCheck(ctx context.Context, observationID string) bool {
 	started := time.Now()
 	projected, failure := p.call(ctx, "act", map[string]any{
 		"reference": observationID,
-		"operation": map[string]any{"type": "key", "key": "BACK"},
-		"image":     true,
+		"kind":      "key", "key": "BACK",
+		"image": true,
 	})
 	if failure != nil {
 		p.reporter.fail("act", failure.reason, failure.fields...)

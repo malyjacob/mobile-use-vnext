@@ -49,14 +49,15 @@ var argumentMembers = map[string]map[string]string{
 	"inspect":      {"reference": "string", "ref": "string", "target": "queryTarget", "state": "state"},
 	"wait_for":     {"reference": "string", "image": "bool", "target": "queryTarget", "state": "state", "timeout_s": "int", "stable": "bool", "until": "string", "full": "bool"},
 	"waitOptions":  {"target": "queryTarget", "state": "state", "timeout_s": "int", "stable": "bool", "until": "string", "full": "bool"},
-	"act":          {"reference": "string", "operation": "operation", "watch": "watchOptions", "wait_for": "waitOptions", "image": "bool"},
-	"operation":    {"type": "string", "target": "point", "from": "point", "to": "point", "container": "point", "direction": "string", "amount": "string", "duration_ms": "int", "key": "string", "modifiers": "modifiers", "bubble": "bool", "text": "string", "auto_submit": "bool", "submit_ref": "string"},
+	"act":          {"reference": "string", "watch": "watchOptions", "wait_for": "waitOptions", "image": "bool", "kind": "string", "target": "point", "from": "point", "to": "point", "container": "point", "direction": "string", "amount": "string", "duration_ms": "int", "key": "string", "modifiers": "modifiers", "bubble": "bool", "text": "string", "auto_submit": "bool", "submit_ref": "string"},
 	"point":        {"x": "int", "y": "int", "ref": "string"},
 	"app":          {"kind": "string", "reference": "string", "query": "query", "scope": "string", "app": "string", "target": "appTarget", "restore_foreground": "bool", "allow_borrowed": "bool", "allow_stop_playback": "bool"},
 	"appTarget":    {"app": "string", "task_id": "int"},
 	"queryTarget":  {"text": "string", "match": "string", "role": "string", "action": "string"},
 	"state":        {"selected": "bool", "enabled": "bool", "focused": "bool", "checked": "bool", "value": "string"},
 }
+
+var actCommonMembers = []string{"reference", "kind", "image", "watch", "wait_for"}
 
 var actionMembers = map[string][]string{
 	"tap": {"target", "bubble"}, "long_press": {"target", "bubble"},
@@ -214,9 +215,7 @@ func explainArguments(tool string, body []byte, original *APIError) *APIError {
 	case "app":
 		s.selectBranch(obj, "", "kind", AppKinds)
 	case "act":
-		if op := argumentFields(obj["operation"]); op != nil {
-			s.selectBranch(op, "operation", "type", slices.Sorted(maps.Keys(actionMembers)))
-		}
+		s.selectBranch(obj, "", "kind", slices.Sorted(maps.Keys(actionMembers)))
 	}
 	if s.best != nil {
 		return s.best
@@ -235,7 +234,7 @@ func minimalArguments(tool string) string {
 	case "start", "status", "diagnose":
 		return "可传 {}"
 	case "act":
-		return "提供 reference 和 operation（含 type 与对应动作参数）"
+		return "提供 reference、kind 与对应动作参数"
 	case "app":
 		return "提供 kind 和该分支所需参数，例如 {\"kind\":\"find\"}"
 	case "notify":
@@ -298,7 +297,7 @@ func (s *argumentSurvey) selectBranch(obj argumentObject, parent, key string, al
 		s.branch = argumentString(v)
 		if !slices.Contains(allowed, s.branch) {
 			e := argumentError("invalid_enum", path, hint)
-			if key == "kind" {
+			if s.tool == "app" && key == "kind" {
 				e.WithDetail("allowed_kinds", AppKinds)
 			}
 			s.offer(selectorPriority, e)
@@ -308,8 +307,8 @@ func (s *argumentSurvey) selectBranch(obj argumentObject, parent, key string, al
 
 func (s *argumentSurvey) allowedFields(form string) string {
 	fields := slices.Sorted(maps.Keys(argumentMembers[form]))
-	if form == "operation" && s.branch != "" {
-		fields = append([]string{"type"}, actionMembers[s.branch]...)
+	if form == "act" && s.branch != "" {
+		fields = slices.Concat(actCommonMembers, actionMembers[s.branch])
 	}
 	return strings.Join(fields, "、")
 }
@@ -332,7 +331,7 @@ func (s *argumentSurvey) object(form, path string, obj argumentObject) {
 	for name, count := range variants {
 		p := joinArgument(path, name)
 		hint := caseHint(p, obj[name] != nil, count)
-		if form == "operation" && name != "type" && !slices.Contains(actionMembers[s.branch], name) {
+		if form == "act" && !slices.Contains(actCommonMembers, name) && !slices.Contains(actionMembers[s.branch], name) {
 			hint = "当前动作不使用 " + p + "，请移除该字段的大小写变体"
 		} else if form == "appTarget" && s.branch == AppKindOpen && name == "task_id" {
 			hint = "open 使用 target.app 包名，请移除 target.task_id 的大小写变体"
@@ -363,7 +362,7 @@ func (s *argumentSurvey) object(form, path string, obj argumentObject) {
 			}
 			continue
 		}
-		if form == "operation" && key != "type" && !slices.Contains(actionMembers[s.branch], key) {
+		if form == "act" && !slices.Contains(actCommonMembers, key) && !slices.Contains(actionMembers[s.branch], key) {
 			s.report(branchPriority, "field_not_allowed", p, "请从 "+s.branch+" 动作中移除 "+p+"；该动作使用 "+s.allowedFields(form))
 			continue
 		}
