@@ -1,6 +1,7 @@
 # 提案：分列 diagnose 的历史收尾问题，区分滚动窗口与信息截断
 
-状态：提案，未实现。
+状态：已实现（实现提交 `b95856a183fa771f02295194a1565d8497786c98`，2026-12-28）。
+实现与验证记录：[诊断历史分组及 0.104.0 交付](../../verification/diagnose-session-history.md)。
 基线提交：`d33b20bcd424f461ad7d48e05db7cbb6aca73171`（分支 `master`，`2026-12-28`）。
 适用范围：无参 `POST /api/diagnose` 与 MCP `diagnose({})`，含 Go 客户端及 Windows 探针。
 影响范围：`internal/engine/diagnose*.go`、`internal/protocol/{surface,decode_response}.go`、`internal/mcp/{schema,result_text}.go`、`scripts/mcp-probe/{result_v4,checks}.go`、关联测试、版本产物与正式文档，详见 §6。
@@ -204,19 +205,25 @@ T3  按既有 HTTP/MCP 模式交付
 5. 按 §8.2 核验后覆盖安装手机单 APK，完成最小实机闭环，同提交替换并核验 Windows 探针，经双端口转发独立验证手机 HTTP MCP。依赖 Agent 切换由用户处理。
 6. 单独提交验证记录与归档。归档头补实现 hash，填写 §11，移入 implemented 并重写相对链接，按实际结果标注缺口。
 
-## 11. 实现结果（归档时补写）
+## 11. 实现结果
 
-实现提交与验证记录在归档时填写。
+实现提交 `b95856a183fa771f02295194a1565d8497786c98`。详见[验证记录](../../verification/diagnose-session-history.md)。
 
 ### 11.1 已落地
 
 | 提案条目 | 落点 |
 | --- | --- |
+| §4–5 | `internal/engine/diagnose.go` 的 diagnoseOwnLocked 和 trimDiagnosisBudget 分组并改变截断判据。recentSchedules 只选最近八项 |
+| §6 | DiagnosisView、严格历史数组解码、MCP 结果字段表及渲染、工具说明、探针反解与无参对照，契约 76 |
+| §8 | 两份 Go 脚本、基准修正后 MCP 包复测、双清单、一加覆盖安装、真实历史提示与九次调度、新探针独立进程验证 |
 
 ### 11.2 与提案不同或未执行
 
 | 项 | 结论与理由 |
 | --- | --- |
+| 审阅与范围 | 采纳两项初审意见，主机工具使用 build-host-tools，并补无参对照，避免只测指定 P。探针另更新 result.go 中独立的字段投影，否则检查无法读取新增字段。正式文档复检 clean |
+| 测试 | 非引擎脚本唯一失败为发现内容摘要旧基准，核实仅 diagnose 说明变化后更新并复测 MCP 包，未重复运行整套脚本 |
+| 同批交付 | 用户明确要求合入先前提示、compact、显式 end 与文本历史回归。未切换外部 Agent，按约定由用户处理 |
 
 ---
 

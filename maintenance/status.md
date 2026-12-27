@@ -1,5 +1,7 @@
 # 项目实施状态
 
+2026-12-28，`0.104.0`（契约 76，versionCode 110，`b95856a`）无参诊断分列历史收尾，正常窗口滚动不报截断。合入 ref 重试提示、compact 纯上下文折叠、MCP 显式 end 有界等待及文本历史回归。OnePlus 覆盖安装、九次调度、TouchOnly 同 O 重试、收尾与 Windows 新探针独立验证通过。见[验证记录](verification/diagnose-session-history.md)。
+
 2026-12-28，`0.103.0`（契约 75，versionCode 109，`caf3a5d`）ref 点击与长按支持单次动作假定。OnePlus 保数据覆盖、独立 HTTP MCP 探针和 TouchOnly 两动作同 O 重试、警告回放、禁用拒绝通过。见[验证记录](verification/assume-action.md)。
 
 2026-12-27，`0.102.0`（契约 74，versionCode 108，`1fe0cd2`）act 请求拍平为顶层 kind。Go 全量、相关 eval 测试、双清单核验、OnePlus 保数据覆盖安装、独立 HTTP MCP 探针和拒绝后同 O 点击等待闭环通过。见[验证记录](verification/flatten-act-request.md)。
