@@ -1,5 +1,7 @@
 # 项目实施状态
 
+2026-12-27，`0.102.0`（契约 74，versionCode 108，`1fe0cd2`）act 请求拍平为顶层 kind。Go 全量、相关 eval 测试、双清单核验、OnePlus 保数据覆盖安装、独立 HTTP MCP 探针和拒绝后同 O 点击等待闭环通过。见[验证记录](verification/flatten-act-request.md)。
+
 2026-12-27，`0.101.0`（契约 73，versionCode 107，`e1b3701`）公开树装饰摘要与占位资源省略。全量回归、双清单、OnePlus 保数据覆盖安装及独立 HTTP MCP 探针通过。见[验证记录](verification/public-tree-decoration-folding.md)。
 
 2026-12-27，a620b60 将节点连续保号与固定 full 差分分开，主机回归分组通过（截图夹具修正后复测 G5e）。按用户要求未做实机测试和发版。见[验证记录](verification/continuous-refs-fixed-full.md)。

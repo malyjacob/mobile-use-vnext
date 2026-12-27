@@ -1,6 +1,7 @@
 # 提案：将 act 的动作类型和参数提升到请求顶层
 
-状态：提案，未实现。
+状态：已实现（实现提交 `1fe0cd27729e642474570f28421e3b43e959b08b`，2026-12-27）。
+[实现与验证记录](../../verification/flatten-act-request.md)。
 基线提交：`1708260444f75efdff1c02194b78b45aebbb5d20`（分支 `master`，`2026-12-27`）。
 适用范围：HTTP /api/act、MCP act、Go 客户端、探针和 eval 调用方。
 影响范围：internal/{protocol,httpapi,client,mcp,engine} 相关代码或测试、scripts/mcp-probe、eval、版本生成物与正式文档。
@@ -33,7 +34,7 @@
 
 ### 1.2 证据链
 
-- [接口契约](../../docs/interface.md) 第 387–419、1046 行分别要求 act 的 operation 和 app 的 kind。app 允许已知但不生效的成员。act 的分支白名单见 internal/protocol/argument_diagnostics.go:61–67，实际拒绝路径见 requests.go:1229–1290、1441。
+- [接口契约](../../../docs/interface.md) 第 387–419、1046 行分别要求 act 的 operation 和 app 的 kind。app 允许已知但不生效的成员。act 的分支白名单见 internal/protocol/argument_diagnostics.go:61–67，实际拒绝路径见 requests.go:1229–1290、1441。
 - HTTP 在 internal/httpapi/server.go:529–534 解码失败即写错返回。MCP 在 internal/mcp/server.go:811–820 解码失败即返回，成功后才安排 client.Act。internal/client/client.go:244–260 经 internal/protocol/encode.go:218 起重新编码后 POST。只改 MCP 目录会导致请求无法通过解码。
 - internal/protocol/requests.go:598–604、1076–1125 分隔动作与后观察并检查字段出现性。internal/engine/act.go:40–70 在认领前检查默认值、等待查询与连拍。internal/protocol/errors.go:177、333–335 定义 invalid_request 与 422。
 - internal/mcp/server.go:81 直接采用 definition.schema。internal/mcp/schema.go:382–839 的七组分支覆盖八种动作，tap 和 long_press 共用一组。internal/mcp/schema_slimming_test.go:11–22 固定结构摘要，scripts/mcp-probe/catalog.go:104–109 要求七组。eval/mobile_use_eval/mcp_client.py:472 组装旧请求，paired.py:131 读取旧层级。
@@ -243,3 +244,25 @@ for enc in ('o200k_base','cl100k_base'):
 3. 独立只读 docs 审计并收敛，主代理集中执行 scripts/test-nonengine.ps1、scripts/test-engine.ps1 及相关探针和 eval 测试。通过后先提交实现。
 4. 主代理按同一提交构建、核验清单，完成手机单 APK 保数据覆盖安装和 Windows 探针替换，双端口转发后独立验证 HTTP MCP 与 §8 最小实机闭环。依赖 Agent 切换由用户负责。
 5. 记录实际结果和审阅取舍，移入 implemented、重写链接、补 §11，单独提交归档。
+
+## 11. 实现结果
+
+实现提交：`1fe0cd27729e642474570f28421e3b43e959b08b`。用户已在实现前确认 R3。§0–10 保留提案时点与基线，实际结果见[验证记录](../../verification/flatten-act-request.md)。
+
+### 11.1 已落地
+
+| 条目 | 落点 |
+| --- | --- |
+| §4–5 扁平请求、严格分支、出现性 | internal/protocol/requests.go 的 decodeAct、parseOperation 与 encode.go 的 ActRequest.Encode、encodeOperation，保留内部 Operation |
+| §6 诊断 | argument_diagnostics.go 的 selectBranch、allowedFields、object，argument_rules.go 的 required 与 argument_relations.go 的 relations |
+| §6–7 目录 | internal/mcp/schema.go 的 toolCatalog 及初始化说明、scripts/mcp-probe/catalog.go 的 checkActSchemas、checks.go 的 checkSchemas，更新目录、Skill 与投影基线 |
+| §6 调用方 | eval/mobile_use_eval/mcp_client.py 的 MobileUseControlClient.act、scenarios.py 的 act、oracles.py 调用、paired.py 离线分析及相关夹具 |
+| §8–10 回归与发布 | 0.102.0 / 74 / 108。双清单同源，OnePlus 覆盖安装与点击闭环、Windows 探针替换与独立验收通过。实际目录计数与 §7 一致 |
+
+### 11.2 与提案不同或未执行
+
+| 项 | 结论与理由 |
+| --- | --- |
+| 送审意见 | 采纳两项。将 allowed_kinds 限定到 app，防止 act 的同名 kind 返回应用枚举，补双向负例。扩展行号覆盖整个 pinch 定义，补齐诊断依据 |
+| 旧记录 | 仅离线 paired.py 读取历史 operation.type，便于比较既有轨迹。两条在线入口均拒绝旧格式 |
+| 依赖方切换 | 按约定由用户负责，未改外部 Agent 配置、重连或替换仓库外 Skill。未测模型计费或成功率，目录计量无法证明这些指标 |
