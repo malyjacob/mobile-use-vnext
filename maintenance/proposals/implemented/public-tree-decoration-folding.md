@@ -1,6 +1,7 @@
 # 提案：在公开树折叠循环数字与重复短文本，省略混淆资源名
 
-状态：提案，未实现。
+状态：已实现（实现提交 `e1b3701cb9e708a23d6b979da6bfb10438b2b46d`，2026-12-27）。
+[实现与验证记录](../../verification/public-tree-decoration-folding.md)。
 基线提交：`1834271dfe43c5824da99bb6860693732df424a8`（分支 `master`，`2026-12-27`）。
 适用范围：所有 App 的完整公开树、compact、full/delta、inspect、wait_for、snap、act 静态/重验规划及动作后观察。
 影响范围：`internal/observation`（build、match、history、tree、read、card_text、query、新增 decoration 及测试）、`internal/engine`（engine、capture、inspect、wait_for、snap_region、tap_scope、act_layer_ref_paths、act_revalidation_policy、point、scroll、scroll_overlay、settle_gesture、control_activity 及测试）、`cmd/device-service/main.go`、`internal/mcp` 回归、`release/versions.json` 及生成版本常量、`android-control/test-target`、`docs/`。
@@ -161,8 +162,8 @@ PrepareTap(带 ctx 取消) → project → 扫描各父原始直接子序，构�
 
 ### 6.5 契约与文档影响
 
-- 行为说明同步：[架构](../../docs/architecture.md)、[接口](../../docs/interface.md)（含 §5.1 `snap` 对摘要 `strict=true` 返回 `422 invalid_target`、资源省略、查询基数与输入限制）、[MCP](../../docs/mcp.md)、[集成](../../docs/integration.md)。
-- 版本号同步（`0.101.0` / `versionCode 107` / 契约 `73`）：[发布与回退](../../docs/release.md)、[架构](../../docs/architecture.md)、[接口](../../docs/interface.md)、[运行手册](../../docs/runbook.md)、[控制协议](../../docs/control-protocol.md)、[基准](../../docs/benchmark.md)。
+- 行为说明同步：[架构](../../../docs/architecture.md)、[接口](../../../docs/interface.md)（含 §5.1 `snap` 对摘要 `strict=true` 返回 `422 invalid_target`、资源省略、查询基数与输入限制）、[MCP](../../../docs/mcp.md)、[集成](../../../docs/integration.md)。
+- 版本号同步（`0.101.0` / `versionCode 107` / 契约 `73`）：[发布与回退](../../../docs/release.md)、[架构](../../../docs/architecture.md)、[接口](../../../docs/interface.md)、[运行手册](../../../docs/runbook.md)、[控制协议](../../../docs/control-protocol.md)、[基准](../../../docs/benchmark.md)。
 - 沿用 `tree v8` 与 `inspect v5` 的标签表示，无新增协议字段或解析要求。
 
 ## 7. 预期效果与能力边界
@@ -251,3 +252,24 @@ PrepareTap(带 ctx 取消) → project → 扫描各父原始直接子序，构�
 - 采集制品（`u2.jar`/`applist.dex`）、原始 `Capture` 事实与原始 `ResourceID` 字段。
 - 动作复验策略、会话与输入授权规则、80% 差分基线选择阈值。
 - `/api/*` 与 `/v1/control/sync` 字段与共同契约 `73`、14 个 MCP 工具目录指纹、`passive_text.go` 与 `evidence.go` 证据归档成员结构。
+
+## 11. 实现结果
+
+### 11.1 已落地
+
+| 提案条目 | 实现提交与落点 |
+| --- | --- |
+| §4–5 段识别、资源过滤与滚动轴 | `a5bf68e`，`internal/observation/decoration.go` 的 `foldDecorations`、`decorationNode` 和 `placeholderResource`，`build.go` 的 `buildAgainst`、`needsResourceHint`、`scrollAxisSamples` |
+| §5.1 保号 | `match.go` 的 `buildPublicMatchIndex`、`matchRefs` 与 `matchDecorations`，`history.go` 的 `recoverHistory` 排除摘要 |
+| §5.2 阅读与查询 | `ProjectCompactTreeWithDecorations`、`InspectWithDecorations`、`compactCardText`，`cmd/device-service` 双向适配器与引擎观察、等待、详情、严格截图投影 |
+| §5.3 输入与截图 | `internal/engine` 的 `buildDecorationView`、`checkTapSourceMapping`、`collectTapScope`、`resolveTapScopePoint`、`resolveScrollRefPlan`、`scrollContentUnits`、`isSolidOverlayPanel` 和 `resolveSnapCrop` |
+| §6–8 发行与验证 | `a5bf68e` 的版本源、生成常量、正式文档、Go 测试、`DecorationActivity` 与 `mcp-probe -suite decoration`。`e1b3701` 仅修正测试夹具空隙按钮位置。双清单与最终安装来自后者。 |
+
+### 11.2 与提案不同或未执行
+
+| 项目 | 结论与理由 |
+| --- | --- |
+| 摘要证据 | 两侧均传只读成员索引，按不可变采集重建键，避免维护两份身份。几何视图在构建时展开，因此 `wholeHits`、`resolvePointFrame` 直接消费成员。公开树字段和 `tree.go` 的比较规则足够表达两段标签。 |
+| §5.3 拒绝码 | 提案写作 `node_unsupported`，沿用仓库 `CodeNodeUnsupported` 的线值 `unsupported_node_action`，避免改变契约 73。拒绝原因按提案。 |
+| 夹具与探针 | 旧探针没有此套件，新增独立验收入口。首版夹具中 Android 把按钮排在第 20 项后，正确断成两段。保留同场对照结果，移按钮至末行空位验证单段。未对调整后的布局单独回装旧版，避免降级，降幅只比较首版同场数据。 |
+| 审计与交付 | 采纳独立文档审计 clean 结论。审计指出的旧清单来自旧构建，按流程在干净实现提交重建核验。仅测试 OnePlus 虚拟屏探针 App。按约定未切换依赖宿主。 |
