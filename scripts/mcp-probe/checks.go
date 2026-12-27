@@ -508,12 +508,14 @@ func checkSchemas(tools []*sdk.Tool) *checkError {
 			if _, retired := schema.Properties["observation_id"]; retired {
 				return failf("act_retired_observation_id", field("tool", "act"))
 			}
-			bubble, _ := schema.Properties["bubble"].(map[string]any)
-			if bubble["type"] != "boolean" {
-				return failf("act_branch_member_missing", field("member", "bubble"))
-			}
-			if _, found := bubble["default"]; found {
-				return failf("act_branch_member_default", field("member", "bubble"))
+			for _, member := range []string{"bubble", "assume_action"} {
+				option, _ := schema.Properties[member].(map[string]any)
+				if option["type"] != "boolean" {
+					return failf("act_branch_member_missing", field("member", member))
+				}
+				if _, found := option["default"]; found {
+					return failf("act_branch_member_default", field("member", member))
+				}
 			}
 			properties := schema.Properties
 			auto, _ := properties["auto_submit"].(map[string]any)

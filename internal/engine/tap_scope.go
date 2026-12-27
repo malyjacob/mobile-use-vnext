@@ -56,6 +56,7 @@ type tapPlanOptions struct {
 // tapPlan is the immutable request-local result of static planning. It never
 // enters the public tree, the session or the recovery ledger.
 type tapPlan struct {
+	actionAssumed             bool // Only the original target lacks the requested action.
 	relaxLevel                int
 	enclosingSigs             overlapSignatures
 	partialSigs               overlapSignatures
@@ -1278,6 +1279,10 @@ func validTapPublicTarget(node *protocol.Node, action protocol.Action) bool {
 // unchanged and the fresh post-write frame still has to prove the transition.
 func validTapPublicTargetAllowed(node *protocol.Node, action protocol.Action,
 	allowInitiallyDisabled bool) bool {
+	return eligibleTapTarget(node, allowInitiallyDisabled) && hasAction(node, action)
+}
+
+func eligibleTapTarget(node *protocol.Node, allowInitiallyDisabled bool) bool {
 	if node == nil || node.Context || node.Role == protocol.RoleRoot ||
 		node.Bounds == nil || node.Bounds.Width() <= 0 || node.Bounds.Height() <= 0 {
 		return false
@@ -1285,7 +1290,16 @@ func validTapPublicTargetAllowed(node *protocol.Node, action protocol.Action,
 	if !allowInitiallyDisabled && node.Enabled != nil && !*node.Enabled {
 		return false
 	}
-	return hasAction(node, action)
+	return true
+}
+
+// A stable absence on the original target can satisfy this plan only.
+// Never change the public tree, raw proof or capabilities of a delegate.
+func (p *tapPlan) acceptsTarget(node *protocol.Node, action protocol.Action) bool {
+	if p == nil || !p.actionAssumed {
+		return validTapPublicTarget(node, action)
+	}
+	return eligibleTapTarget(node, false) && !hasAction(node, action)
 }
 
 // nearestInteractiveAncestor returns the first touch-interactive public
@@ -2996,7 +3010,9 @@ func staticTapRefCheckWithOptions(obs *observationState, operation *protocol.Ope
 		return nil, nil, nil, protocol.NewError(409, protocol.CodeNodeDisabled, "目标节点已禁用")
 	}
 	targetActions := tapPublicActions(target)
-	if !hasAction(target, action) {
+	missing := !hasAction(target, action)
+	assumed := missing && operation.HasAssumeAction && operation.AssumeAction
+	if missing && !assumed {
 		if operation.EffectiveBubble() && !isTouchInteractive(target) {
 			bubblePlan, bubbleErr := planBubbleOrColocated(obs, view, operation, target,
 				action, started, options)
@@ -3021,7 +3037,12 @@ func staticTapRefCheckWithOptions(obs *observationState, operation *protocol.Ope
 		attachStaticCandidates(errOut, buildStaticCandidates(obs, view, operation, entries))
 		return nil, nil, nil, errOut
 	}
-	return planDirectTapRef(obs, view, operation, target, action, true, started, options)
+	point, scroll, plan, err := planDirectTapRef(obs, view, operation, target, action, true, started, options)
+	if err == nil && assumed {
+		plan.actionAssumed = true
+		plan.warnings = append(plan.warnings, protocol.WarningView{Code: "action_assumed", Refs: []string{target.Ref}})
+	}
+	return point, scroll, plan, err
 }
 
 // resolveEditableTextTarget finds a replacement only for a non-input ref.

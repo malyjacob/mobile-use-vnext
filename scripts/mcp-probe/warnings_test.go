@@ -113,3 +113,30 @@ func TestWarningsFallbackBothModeParity(t *testing.T) {
 		t.Fatal("accepted partial structured warnings")
 	}
 }
+
+func TestWarningsAssumed(t *testing.T) {
+	for _, dual := range []bool{true, false} {
+		p := &v4Parser{object: map[string]any{}, seen: map[string]bool{}}
+		if dual {
+			if err := p.decodeWarning("warning code=overlapped_point refs=n57"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := p.decodeWarning("warning code=action_assumed refs=n42"); err != nil {
+			t.Fatal(err)
+		}
+		p.noteFacts.waitTimeout = true
+		if p.decodeNoteLine(probeNoteLine("touch_warning")) == nil {
+			t.Fatal("accepted wrong note")
+		}
+		if err := p.decodeNoteLine(`note touch_warning "` + assumedTouchNote + `"`); err != nil {
+			t.Fatal(err)
+		}
+		if err := p.decodeNoteLine(probeNoteLine("wait_timeout")); err != nil {
+			t.Fatal(err)
+		}
+		if err := checkResultV4Notes(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

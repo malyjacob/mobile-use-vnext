@@ -330,6 +330,14 @@ func encodeOperation(enc *jsontext.Encoder, op *Operation) error {
 		if err := writeTargetOrPoint(enc, "target", op.Target, nil); err != nil {
 			return err
 		}
+		if op.HasAssumeAction {
+			if err := writeName(enc, "assume_action"); err != nil {
+				return err
+			}
+			if err := writeBool(enc, op.AssumeAction); err != nil {
+				return err
+			}
+		}
 		if op.HasBubble {
 			if err := writeName(enc, "bubble"); err != nil {
 				return err

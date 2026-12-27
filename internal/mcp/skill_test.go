@@ -71,7 +71,7 @@ func TestMobileUseSkillSync(t *testing.T) {
 	} else {
 		t.Logf("SKILL.md bytes = %d", size)
 	}
-	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(content))); got != "81eae2426060069a5b3a9b4a903922358e88e7627d208732d04400bf0308a000" {
+	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(content))); got != "f9389b81cddbbc8d1f56edafacaec47ba77063bd7c2e8b0d0a8edcc330835277" {
 		t.Errorf("skill digest %s", got)
 	}
 

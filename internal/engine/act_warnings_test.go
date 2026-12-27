@@ -92,9 +92,9 @@ func TestActWarningsRunningQueryAndTerminalProjection(t *testing.T) {
 	for _, outcome := range []string{OutcomeExecuted, OutcomeUncertain, OutcomePartial, OutcomeNotExecuted} {
 		t.Run(outcome, func(t *testing.T) {
 			e := &Engine{}
-			op := &operationState{ID: "Pwarning", State: OperationRunning, Kind: "act", Warnings: []protocol.WarningView{{Code: "overlapped_point", Refs: []string{"n4"}}}}
+			op := &operationState{ID: "Pwarning", State: OperationRunning, Kind: "act", Warnings: []protocol.WarningView{{Code: "overlapped_point", Refs: []string{"n4"}}, {Code: "action_assumed", Refs: []string{"n5"}}}}
 			first := e.newResult(op)
-			if len(e.operationViewLocked(op).Warnings) != 0 || len(op.Warnings) != 1 {
+			if len(e.operationViewLocked(op).Warnings) != 0 || len(op.Warnings) != 2 {
 				t.Fatal("running projection changed accumulated dispatch facts")
 			}
 			op.State, op.Outcome = OperationFinished, outcome
@@ -109,7 +109,7 @@ func TestActWarningsRunningQueryAndTerminalProjection(t *testing.T) {
 					t.Fatal("not_executed retained warnings")
 				}
 			} else {
-				if len(first.Warnings) != 1 {
+				if len(first.Warnings) != 2 {
 					t.Fatal("terminal lost warning")
 				}
 				first.Warnings[0].Refs[0] = "n99"

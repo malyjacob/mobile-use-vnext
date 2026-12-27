@@ -54,6 +54,11 @@ func ValidWarnings(v []WarningView) bool {
 			return false
 		}
 		switch w.Code {
+		case "action_assumed":
+			if len(w.Refs) != 1 {
+				return false
+			}
+			fallthrough
 		case "ambiguous_point", "overlapped_point", "overlapped_trajectory":
 			if w.Stage != "" || w.Reason != "" || w.ExpectedLen != nil || w.ActualLen != nil {
 				return false

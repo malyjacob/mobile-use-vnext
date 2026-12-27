@@ -125,6 +125,7 @@ def test_field_hints_survive_projection(discovery):
         if "until" in entry:
             require(entry["until"], "Only with target")
             require(entry["timeout_s"], "Minimum 2", "stable=true")
+    require(act["assume_action"], "Default false", "target itself", "Verify the effect")
     require(act["bubble"], "For a ref only", "omit for coordinates")
     require(act["kind"], "tap/long_press", "pinch")
     # Inspect drops minProperties from every single-layer {ref,x,y} selector, so
@@ -140,7 +141,7 @@ def test_field_hints_survive_projection(discovery):
 def test_discovery_bundle_digest(discovery):
     """Lock the cross-attachment discovery bundle digest from the proposal."""
     _, catalog = discovery
-    assert catalog.digest == "bad959ec71cd23250f86ff9c6c9b8bb92e74a4f378225b10fe31eebda96af074"
+    assert catalog.digest == "f1e48c0708466e82044beda33ec015e3abc9952018c6f41d48ad5021adfafcec"
 
 
 @pytest.mark.parametrize("with_skill", [False, True])

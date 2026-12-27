@@ -362,7 +362,7 @@ var toolCatalog = []toolDefinition{
 		description: "Run one UI action on the current ready O (static refusal preserves O; claimed O is consumed even on failure).\n" +
 			"- Evidence: plain act to explore; attach wait_for at the top level for a known signal (default 5s; {} delays 5s; full inside wait_for, image at top level). Use image=true for final look, or watch={fps,frames} for motion from action confirmation (omit wait_for and image=true; image=false allowed).\n" +
 			"- Actions (one kind):\n" +
-			"  - tap / long_press: target {ref} or {x,y}; bubble (default true) is ref-only. Prefer the node's own action; check declared/inferred taps and never force coordinates through blockers.\n" +
+			"  - tap / long_press: target {ref} or {x,y}; bubble (default true) and assume_action (default false) are ref-only. Assume only with independent evidence the target itself responds; never use routinely or to bypass a safety error. Verify the effect before retrying. Prefer the node's own action; check declared/inferred taps and never force coordinates through blockers.\n" +
 			"  - text: focuses and replaces field (\"\" clears). auto_submit=false (default) leaves drafts unsent; auto_submit=true allows one authorized submit (omit submit_ref for ENTER, or pass button ref with no ENTER fallback; submit_ref requires explicit auto_submit=true). Write-only omits text_input; never re-submit after automatic success. Involve the user for protected input.\n" +
 			"  - swipe: from/to pixels, optional duration_ms (50-2000, default 300).\n" +
 			"  - scroll: container ({ref} or {x,y}), content direction to reveal, optional amount (default page). Compare edge items with effect (missing = unknown).\n" +
@@ -573,7 +573,7 @@ var toolCatalog = []toolDefinition{
         "double_tap",
         "pinch"
       ],
-      "description": "Only use fields for the selected action. tap/long_press: target, optional bubble. text: target and text, optional auto_submit and submit_ref. swipe: from and to, optional duration_ms. scroll: container and direction, optional amount. key: key, optional modifiers. double_tap: target (x,y). pinch: target (x,y) and direction, optional amount."
+      "description": "Only use fields for the selected action. tap/long_press: target, optional bubble and assume_action. text: target and text, optional auto_submit and submit_ref. swipe: from and to, optional duration_ms. scroll: container and direction, optional amount. key: key, optional modifiers. double_tap: target (x,y). pinch: target (x,y) and direction, optional amount."
     },
     "target": {
       "type": "object",
@@ -595,6 +595,10 @@ var toolCatalog = []toolDefinition{
         }
       },
       "additionalProperties": false
+    },
+    "assume_action": {
+      "type": "boolean",
+      "description": "Default false. Only for tap/long_press by ref when visual or contextual evidence supports the missing action on the target itself. Skips missing-action bubbling. Never use routinely or to bypass safety errors. Verify the effect before retrying."
     },
     "bubble": {
       "type": "boolean",
@@ -818,6 +822,17 @@ var toolCatalog = []toolDefinition{
             }
           }
         ]
+      },
+      {
+        "required": [
+          "assume_action",
+          "target"
+        ],
+        "properties": {
+          "target": {
+            "required": ["x", "y"]
+          }
+        }
       },
       {
         "required": [

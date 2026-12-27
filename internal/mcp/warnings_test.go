@@ -49,7 +49,7 @@ func TestWarningsProjection(t *testing.T) {
 
 func TestWarningsModeParity(t *testing.T) {
 	expectedLen, actualLen := 12, 12
-	for _, warnings := range [][]protocol.WarningView{nil, {{Code: "overlapped_point", Refs: []string{"n3", "n1"}}}, {{Code: "ambiguous_point"}, {Code: "overlapped_trajectory", Refs: []string{"n2"}}}, {
+	for _, warnings := range [][]protocol.WarningView{nil, {{Code: "action_assumed", Refs: []string{"n42"}}}, {{Code: "overlapped_point", Refs: []string{"n57"}}, {Code: "action_assumed", Refs: []string{"n42"}}}, {{Code: "overlapped_point", Refs: []string{"n3", "n1"}}}, {{Code: "ambiguous_point"}, {Code: "overlapped_trajectory", Refs: []string{"n2"}}}, {
 		{Code: "text_focus_conflict", Stage: "focus", Reason: "multiple_focused_editors", Refs: []string{"n3708"}},
 		{Code: "text_readback_mismatch", Stage: "verify", Reason: "whitespace_normalized", ExpectedLen: &expectedLen, ActualLen: &actualLen},
 		{Code: "text_readback_unavailable", Stage: "verify", Reason: "node_stale"},

@@ -898,7 +898,7 @@ func (l *actRebindLadder) buildPool() []actRebindPoolItem {
 		}
 		switch l.mode {
 		case actRebindDirect:
-			if !validTapPublicTarget(node, l.action) ||
+			if !l.req.OrigPlan.acceptsTarget(node, l.action) ||
 				!actRebindGeometry(l.oldInput.targetRaw.Bounds, raw.Bounds) {
 				continue
 			}
@@ -921,9 +921,9 @@ func (l *actRebindLadder) buildPool() []actRebindPoolItem {
 			if !actRebindGeometry(l.oldInput.targetRaw.Bounds, raw.Bounds) {
 				continue
 			}
-			branchOK := validTapPublicTarget(node, l.action)
+			branchOK := l.req.OrigPlan.acceptsTarget(node, l.action)
 			var delegate *protocol.Node
-			if !branchOK && !explicitlyDisabledPublic(node) && isTouchInteractive(node) {
+			if !branchOK && !l.req.OrigPlan.actionAssumed && !explicitlyDisabledPublic(node) && isTouchInteractive(node) {
 				if parentScope := l.coextParentScopeFor(node, rawIndex); parentScope != nil {
 					delegate = findUniqueCoextensiveBlocker(parentScope, l.freshView, node, l.screen, l.action, false)
 					branchOK = delegate != nil
@@ -1284,7 +1284,7 @@ func proveCoextensiveRebind(req actRebindRequest, decision actRebindDecision, ca
 	}
 
 	// Step 4: outer shell merged into one directly executable control.
-	if !validTapPublicTarget(cand, action) {
+	if !req.OrigPlan.acceptsTarget(cand, action) {
 		return blocked()
 	}
 	if req.Kind == "tap" && oldDelegate != nil && oldDelegate.TapProof() != candRaw.TapProof() {
@@ -1393,7 +1393,7 @@ func (l *actRebindLadder) templateTargetGate(node *protocol.Node) bool {
 	if l.mode == actRebindBubbleChild {
 		return !isTouchInteractive(node) && node.Role == l.oldInput.target.Role
 	}
-	return validTapPublicTarget(node, l.action)
+	return l.req.OrigPlan.acceptsTarget(node, l.action)
 }
 
 func (l *actRebindLadder) templateControlMatches(oldRaw, candRaw *device.RawNode, oldPub, candPub *protocol.Node,

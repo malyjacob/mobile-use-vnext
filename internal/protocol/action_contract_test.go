@@ -413,3 +413,35 @@ func TestTextInputWireMatrix(t *testing.T) {
 		t.Fatal("encoded an illegal text_input combination")
 	}
 }
+
+func TestActAssumeAction(t *testing.T) {
+	for _, kind := range []string{"tap", "long_press"} {
+		for _, v := range []string{"false", "true"} {
+			q, e := actOperation(t, `{"kind":"`+kind+`","target":{"ref":"n1"},"bubble":false,"assume_action":`+v+`}`)
+			if e != nil {
+				t.Fatal(e)
+			}
+			b, err := q.Encode()
+			if err != nil || !strings.Contains(string(b), `"assume_action":`+v) {
+				t.Fatalf("%s %v", b, err)
+			}
+		}
+	}
+	for _, s := range []string{
+		`{"kind":"text","text":"x","target":{"ref":"n1"},"assume_action":false}`,
+		`{"kind":"tap","target":{"x":1,"y":1},"assume_action":false}`,
+		`{"kind":"long_press","target":{"ref":"n1"},"assume_action":null}`,
+		`{"kind":"tap","target":{"ref":"n1"},"assume_action":"true"}`,
+		`{"kind":"tap","target":{"ref":"n1"},"Assume_action":true}`,
+		`{"kind":"tap","target":{"ref":"n1"},"assume_action":true,"assume_action":false}`,
+	} {
+		if _, e := actOperation(t, s); e == nil {
+			t.Error(s)
+		}
+	}
+	for _, refs := range [][]string{nil, {"n1", "n2"}, {"n1"}, {"n0"}} {
+		if ValidWarnings([]WarningView{{Code: "action_assumed", Refs: refs}}) != (len(refs) == 1 && refs[0] == "n1") {
+			t.Error(refs)
+		}
+	}
+}

@@ -316,9 +316,10 @@ func TestActRevalidateResidualTapRecovery(t *testing.T) {
 func TestActRevalidateCoextensiveRecovery(t *testing.T) {
 	for _, tc := range []struct {
 		name, kind, reason string
-		moveBadge          bool
+		moveBadge, assume  bool
 	}{
 		{name: "B1 other action", kind: "long_press"},
+		{name: "assumed parent with genuine child", kind: "long_press", assume: true},
 		{name: "E3a editable delegate", kind: "text"},
 		{name: "E3a delegate missing", kind: "text", reason: targetChangedReasonTargetMissing},
 		{name: "E3b clear small badge", kind: "tap"},
@@ -359,6 +360,7 @@ func TestActRevalidateCoextensiveRecovery(t *testing.T) {
 				parent := mustFindNodeByTextOrResource(t, obs.tree().Root, "parent")
 				request := h.tapRefRequest(t, start.Observation.ID, parent.Ref)
 				request.Operation.Type = tc.kind
+				request.Operation.HasAssumeAction, request.Operation.AssumeAction = tc.assume, tc.assume
 				var plan *tapPlan
 				var apiErr *protocol.APIError
 				if tc.kind == "text" {
@@ -369,7 +371,7 @@ func TestActRevalidateCoextensiveRecovery(t *testing.T) {
 					_, _, plan, apiErr = staticTapRefCheck(obs, &request.Operation)
 				}
 				if apiErr != nil || plan == nil || plan.delegateRaw == nil || plan.strategy != tapModeCoextensiveChild ||
-					plan.delegateParentOtherAction != (tc.kind == "long_press") {
+					plan.actionAssumed != tc.assume || plan.delegateParentOtherAction != (tc.kind == "long_press" && !tc.assume) {
 					t.Fatalf("static plan = %+v, error = %+v, want coextensive child delegation", plan, apiErr)
 				}
 				fresh := page(true)

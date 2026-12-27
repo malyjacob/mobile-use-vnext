@@ -349,6 +349,7 @@ type resultV4NoteFacts struct {
 	textPrefix        bool
 	textReadback      bool
 	textFocusConflict bool
+	actionAssumed     bool
 	touchWarning      bool
 	hasCanonicalImage bool
 	hasImageSize      bool
@@ -390,7 +391,9 @@ func deriveResultV4Notes(facts resultV4NoteFacts) []resultV4Note {
 	if facts.textFocusConflict {
 		add("text_focus_conflict", "another editable field also reported focus; verify the intended field on latest O before submitting")
 	}
-	if facts.touchWarning {
+	if facts.actionAssumed {
+		add("touch_warning", "action assumed; warning refs belong to the request O, not the new O; verify which control responded before retrying")
+	} else if facts.touchWarning {
 		add("touch_warning", "warning refs belong to the request O, not the new O; verify which control responded on the new O")
 	}
 	if facts.headerState == "running" && facts.headerPhase == "queued" {
@@ -578,6 +581,8 @@ func encodeResultText(raw []byte, isError bool, requestRef string) (string, erro
 					noteFacts.textReadback = true
 				case "text_focus_conflict":
 					noteFacts.textFocusConflict = true
+				case "action_assumed":
+					noteFacts.actionAssumed = true
 				case "ambiguous_point", "overlapped_point", "overlapped_trajectory":
 					noteFacts.touchWarning = true
 				}

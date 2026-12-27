@@ -3213,3 +3213,20 @@ func TestSnapCropBoundToRequest(t *testing.T) {
 		})
 	}
 }
+
+func TestActAssumeAction(t *testing.T) {
+	captures := make(chan requestCapture, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		captures <- captureRequest(t, r)
+		writeResponse(w, http.StatusOK, `{"operation_id":"Passume","outcome":"executed","warnings":[{"code":"action_assumed","refs":["n1"]}]}`)
+	}))
+	defer server.Close()
+	op := protocol.Operation{Type: "long_press", Target: &protocol.Target{UseRef: true, Ref: "n1"}, HasAssumeAction: true, AssumeAction: true}
+	res, err := newTestClient(t, server.URL).Act(context.Background(), &protocol.ActRequest{Reference: "O1", Operation: op}, WithOperationID("Passume"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains((<-captures).body, `"assume_action":true`) || len(res.Result.Warnings) != 1 || res.Result.Warnings[0].Code != "action_assumed" {
+		t.Fatal("missing assumption")
+	}
+}

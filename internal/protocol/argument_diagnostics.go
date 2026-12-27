@@ -49,7 +49,7 @@ var argumentMembers = map[string]map[string]string{
 	"inspect":      {"reference": "string", "ref": "string", "target": "queryTarget", "state": "state"},
 	"wait_for":     {"reference": "string", "image": "bool", "target": "queryTarget", "state": "state", "timeout_s": "int", "stable": "bool", "until": "string", "full": "bool"},
 	"waitOptions":  {"target": "queryTarget", "state": "state", "timeout_s": "int", "stable": "bool", "until": "string", "full": "bool"},
-	"act":          {"reference": "string", "watch": "watchOptions", "wait_for": "waitOptions", "image": "bool", "kind": "string", "target": "point", "from": "point", "to": "point", "container": "point", "direction": "string", "amount": "string", "duration_ms": "int", "key": "string", "modifiers": "modifiers", "bubble": "bool", "text": "string", "auto_submit": "bool", "submit_ref": "string"},
+	"act":          {"reference": "string", "watch": "watchOptions", "wait_for": "waitOptions", "image": "bool", "kind": "string", "target": "point", "from": "point", "to": "point", "container": "point", "direction": "string", "amount": "string", "duration_ms": "int", "key": "string", "modifiers": "modifiers", "bubble": "bool", "assume_action": "bool", "text": "string", "auto_submit": "bool", "submit_ref": "string"},
 	"point":        {"x": "int", "y": "int", "ref": "string"},
 	"app":          {"kind": "string", "reference": "string", "query": "query", "scope": "string", "app": "string", "target": "appTarget", "restore_foreground": "bool", "allow_borrowed": "bool", "allow_stop_playback": "bool"},
 	"appTarget":    {"app": "string", "task_id": "int"},
@@ -60,7 +60,7 @@ var argumentMembers = map[string]map[string]string{
 var actCommonMembers = []string{"reference", "kind", "image", "watch", "wait_for"}
 
 var actionMembers = map[string][]string{
-	"tap": {"target", "bubble"}, "long_press": {"target", "bubble"},
+	"tap": {"target", "bubble", "assume_action"}, "long_press": {"target", "bubble", "assume_action"},
 	"text":  {"target", "text", "auto_submit", "submit_ref"},
 	"swipe": {"from", "to", "duration_ms"}, "scroll": {"container", "direction", "amount"},
 	"key": {"key", "modifiers"}, "double_tap": {"target"}, "pinch": {"target", "direction", "amount"},

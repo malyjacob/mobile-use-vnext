@@ -25,6 +25,8 @@ Before every call ask: (1) What would prove the task is done? (2) What did the u
 ### 1. Card vs Corner Child (`inspect` / `act`)
 In a note card, a promoted title can match the outer card (`match n2 hit n9`) while a star icon is a separate child button. Check which control owns the action before tapping; if `inspect` returns `truncated=true`, narrow by `target` or `ref` instead of treating 5 blocks as all matches. On `no_safe_point`, `no_safe_trajectory`, or `blocking_refs`, clear the overlay or scroll—never force coordinates through a blocker.
 
+For ref tap or long_press, prefer the declared or inferred action and normal bubbling for a card title. Use `assume_action=true` only when independent evidence, such as a screenshot of a separate custom button or known app behavior, supports that gesture on the target itself. It skips bubbling for a missing action. Matching text or `unsupported_node_action` alone is insufficient. Never enable it routinely or to bypass blockers or stale targets. Check authorization and the exact control for sensitive actions. After `action_assumed`, verify which control responded before retrying, even if the page looks unchanged.
+
 ### 2. Final Still vs Fleeting Burst (`snap` / `watch` / `act`)
 Tree sufficient -> skip images. Final appearance alone -> `image=true` on the planned `act`/`wait_for`/`observe`, or `snap` for a live still (`node`, `region` band/rect). Only attach `watch` to `act` for motion starting right at action confirmation (a standalone `watch` cannot recover earlier frames). After `pinch`, check visual landmarks rather than `tree_change`/`visual_change` alone.
 

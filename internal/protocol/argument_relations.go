@@ -17,6 +17,9 @@ func (s *argumentSurvey) relations(form, path string, obj argumentObject) {
 		if obj["watch"] != nil && string(obj["image"]) == "true" {
 			s.report(dependencyPriority, "conflicting_fields", "", "需要连拍请移除 image 或设为 false；需要单图请移除 watch")
 		}
+		if obj["assume_action"] != nil && argumentFields(obj["target"])["ref"] == nil {
+			s.report(dependencyPriority, "requires_field_value", child("assume_action"), "坐标操作请移除 assume_action，该选项只适用于 ref 目标")
+		}
 		if obj["bubble"] != nil && argumentFields(obj["target"])["ref"] == nil {
 			s.report(dependencyPriority, "requires_field_value", child("bubble"), "坐标操作请移除 bubble；该选项只适用于 ref 目标")
 		}

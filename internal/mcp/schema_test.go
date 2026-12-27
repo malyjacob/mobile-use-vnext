@@ -429,7 +429,8 @@ var descriptionDecisions = map[string][]string{
 		"final tree even on timeout"},
 	"act": {"static refusal preserves O", "claimed O is consumed even on failure",
 		"wait_for at the top level", "watch={fps,frames}", "motion from action confirmation",
-		"bubble (default true) is ref-only", "never force coordinates through blockers",
+		"bubble (default true) and assume_action (default false) are ref-only",
+		"independent evidence the target itself responds", "never use routinely or to bypass a safety error", "Verify the effect before retrying.", "never force coordinates through blockers",
 		"auto_submit=false (default) leaves drafts unsent",
 		"auto_submit=true allows one authorized submit",
 		"submit_ref requires explicit auto_submit=true",
@@ -484,6 +485,7 @@ func TestDescriptionCounterexamples(t *testing.T) {
 	for _, tc := range []struct{ name, before, after string }{
 		{"snap", "on target_changed, stale_screen, or foreground_changed, refresh with observe", "on target_changed, stale_screen, or foreground_changed, reuse the old ref"},
 		{"notify", "state=queued confirms queuing only", "state=queued confirms delivery"},
+		{"act", "never use routinely or to bypass a safety error", "use on every tap"},
 		{"act", "submit_ref requires explicit auto_submit=true", "submit_ref is always allowed"},
 		{"act", "auto_submit=true allows one authorized submit", "auto_submit=true allows repeated submits"},
 	} {

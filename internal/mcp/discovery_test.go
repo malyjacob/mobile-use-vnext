@@ -22,7 +22,7 @@ func TestDiscoveryContent(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := fmt.Sprintf("%x", sha256.Sum256(append([]byte(ServerInstructions()), wire...)))
-	const want = "33529fe9bc326c967fda97118417f818b7df8008402177bee84fc3ff6082eef7"
+	const want = "233a535f41796b3e5a0ac110bc6f5fb7b88798a91e17e922cd7babad675e7694"
 	if got != want {
 		t.Fatalf("discovery content digest = %s, want %s", got, want)
 	}
@@ -219,6 +219,8 @@ func TestPublishedSchemas(t *testing.T) {
 				for _, op := range []string{
 					`{"kind":"tap","target":{"ref":"n1"}}`,
 					`{"kind":"tap","target":{"x":1,"y":2}}`,
+					`{"kind":"tap","target":{"ref":"n1"},"assume_action":true}`,
+					`{"kind":"long_press","target":{"ref":"n1"},"assume_action":false}`,
 					`{"kind":"tap","target":{"ref":"n1"},"bubble":false}`,
 					`{"kind":"long_press","target":{"ref":"n1"}}`,
 					`{"kind":"long_press","target":{"x":1,"y":2}}`,
@@ -287,6 +289,8 @@ func TestPublishedSchemas(t *testing.T) {
 				for _, op := range []string{
 					`{"kind":"tap","target":{}}`,
 					`{"kind":"tap","target":{"z":1}}`,
+					`{"kind":"tap","target":{"x":0,"y":1},"assume_action":false}`,
+					`{"kind":"long_press","target":{"x":0,"y":1},"assume_action":true}`,
 					`{"kind":"tap","target":{"x":0,"y":1},"bubble":false}`,
 					`{"kind":"tap","target":{"ref":"n1","x":1,"y":2},"bubble":false}`,
 					`{"kind":"long_press","target":{}}`,

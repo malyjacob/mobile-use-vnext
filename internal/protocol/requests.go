@@ -404,6 +404,9 @@ type Operation struct {
 	// target or any other operation type is rejected.
 	Bubble    bool
 	HasBubble bool
+	// AssumeAction applies only to the requested ref, never to a delegate.
+	AssumeAction    bool
+	HasAssumeAction bool
 	// AutoSubmit is the presence-aware text member. Omitted means effective
 	// false (write only). Explicit true allows one bounded submission after
 	// independent rechecking of the field and submit context.
@@ -460,6 +463,9 @@ func (o *Operation) IsSubmitTap() bool {
 func (o *Operation) ValidateEffectiveDefaults() *APIError {
 	if o == nil {
 		return Invalid("act 缺少动作参数")
+	}
+	if o.HasAssumeAction && ((o.Type != "tap" && o.Type != "long_press") || o.Target == nil || !o.Target.UseRef) {
+		return Invalid("assume_action 只适用于 tap 或 long_press 的 ref 目标")
 	}
 	switch o.Type {
 	case "tap", "long_press":
@@ -1172,20 +1178,21 @@ func parseActWatch(raw jsontext.Value) (*ActWatchOptions, *APIError) {
 }
 
 type rawOperation struct {
-	Type       string         `json:"kind"`
-	Target     optionalObject `json:"target"`
-	From       optionalObject `json:"from"`
-	To         optionalObject `json:"to"`
-	Key        jsontext.Value `json:"key"`
-	Modifiers  jsontext.Value `json:"modifiers"`
-	Text       jsontext.Value `json:"text"`
-	Container  optionalObject `json:"container"`
-	Direction  jsontext.Value `json:"direction"`
-	Amount     jsontext.Value `json:"amount"`
-	DurationMS jsontext.Value `json:"duration_ms"`
-	Bubble     jsontext.Value `json:"bubble"`
-	AutoSubmit jsontext.Value `json:"auto_submit"`
-	SubmitRef  jsontext.Value `json:"submit_ref"`
+	Type         string         `json:"kind"`
+	Target       optionalObject `json:"target"`
+	From         optionalObject `json:"from"`
+	To           optionalObject `json:"to"`
+	Key          jsontext.Value `json:"key"`
+	Modifiers    jsontext.Value `json:"modifiers"`
+	Text         jsontext.Value `json:"text"`
+	Container    optionalObject `json:"container"`
+	Direction    jsontext.Value `json:"direction"`
+	Amount       jsontext.Value `json:"amount"`
+	DurationMS   jsontext.Value `json:"duration_ms"`
+	AssumeAction jsontext.Value `json:"assume_action"`
+	Bubble       jsontext.Value `json:"bubble"`
+	AutoSubmit   jsontext.Value `json:"auto_submit"`
+	SubmitRef    jsontext.Value `json:"submit_ref"`
 }
 
 type rawTarget struct {
@@ -1243,6 +1250,11 @@ func parseOperation(raw *rawOperation) (*Operation, *APIError) {
 		return nil, autoSubmitErr
 	}
 	op.Bubble, op.HasBubble = bubble, bubblePresent
+	assume, present, errAssume := parseOptionalBool("assume_action", raw.AssumeAction)
+	if errAssume != nil {
+		return nil, errAssume
+	}
+	op.AssumeAction, op.HasAssumeAction = assume, present
 	op.AutoSubmit, op.HasAutoSubmit = autoSubmit, autoSubmitPresent
 	if hasSubmitRef {
 		if isJSONNull(raw.SubmitRef) {
@@ -1262,7 +1274,7 @@ func parseOperation(raw *rawOperation) (*Operation, *APIError) {
 		if raw.From.Present || raw.To.Present || hasKey || hasModifiers || hasText ||
 			raw.Container.Present || hasDirection || hasAmount || hasDuration ||
 			hasAutoSubmit || hasSubmitRef {
-			return nil, Invalid("该操作只接受 target 与按分支解释的 bubble")
+			return nil, Invalid("该操作只接受 target、bubble 和 assume_action")
 		}
 		target, err := parseTarget(raw.Target.Value)
 		if err != nil {

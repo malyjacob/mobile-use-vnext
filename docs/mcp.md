@@ -9,7 +9,7 @@
 flowchart LR
     Host["MCP 宿主<br/>(RikkaHub / Cursor / Antigravity / Claude)"] -->|POST /mcp + Bearer + 可选 Result-Mode| Adapter["cmd/device-mcp (127.0.0.1:18882)"]
     Adapter -->|strict decode + P 预分配| Client["internal/client"]
-    Client -->|POST /api/tool + Contract 74| Service["device-service (127.0.0.1:18880)"]
+    Client -->|POST /api/tool + Contract 75| Service["device-service (127.0.0.1:18880)"]
     Adapter -.->|文本投影| Text["result v4 + tree v8 / inspect v5 / shell v2 + ImageContent"]
     Adapter -.->|结构化投影| Struct["structuredContent (无损 Result JSON) + ImageContent"]
 ```
@@ -43,10 +43,10 @@ flowchart LR
 带显式 `O`/`P` 的只读工具（`status`/`inspect`/`diagnose`/`snap`/`watch`/`app list`）在该引用仍定位到本 Agent 当前未过期活动会话时续租至 20 分钟：`snap`/`watch`/`app list` 在通过工作位准入后续租，`inspect` 仅在树读取成功后重验归属再续租，`status`/`diagnose` 在按引用定位到该会话后续租；准入被拒、`inspect` 读取失败或引用未定位到当前活动会话时不续租。取得工作位后的截图失败不回退续租。`status({})`/`diagnose({})`、`app find` 与 `notify` 不续租。`keepalive` 省略或显式覆盖常规租期不影响 `O` 的 15 分钟输入窗口。
 
 - **`act`** 的封闭根对象必填 `reference` 和 `kind`，动作参数与可选的 `image`、`watch`、`wait_for` 同级。按 [八种动作](interface.md#kind-八分支规范) 选择必填和可选参数。Schema 用一份属性表描述各动作，`direction` 和 `amount` 枚举各取并集，`amount` 无全局默认值。服务端在认领前拒绝缺参、跨动作字段和不适用的枚举，即使调用方通过 Schema 校验也可能收到 `invalid_request`。
-  - `target` 和 `container` 为单层封闭对象，至少有一个成员，只声明 `ref`（1–64 字符）、`x` 和 `y`（非负整数）。服务端要求引用和完整坐标二选一。根 `not` 排除带完整坐标的 `target` 与 `bubble` 并存。双击与缩放只接受坐标，服务端拒绝引用。`swipe` 的 `from` 和 `to` 在 Schema 中均要求完整坐标。
+  - `target` 和 `container` 为单层封闭对象，至少有一个成员，只声明 `ref`（1–64 字符）、`x` 和 `y`（非负整数）。服务端要求引用和完整坐标二选一。根 `not` 排除带完整坐标的 `target` 与 `bubble` 或 `assume_action` 并存。双击与缩放只接受坐标，服务端拒绝引用。`swipe` 的 `from` 和 `to` 在 Schema 中均要求完整坐标。
   - `scroll`：`container`（`ref` 或坐标 `{x,y}`）+ `direction`（`up`/`down`/`left`/`right`）+ 可选 `amount`（闭合四档 `step`/`half`/`page`/`full`，在完整裁剪视口内按二维 ACTION_DOWN 起点规划，可用跨度 15%/30%/60%/85%，注入时长固定 500/450/400/300ms，最小行程 32/48/48/48px，省略为 `page`；不接受 `duration_ms`）；
   - `swipe`：`from`/`to` + 可选 `duration_ms`（50–2000，默认 300）；
-  - `tap`/`long_press`：ref 目标支持 presence-aware `bubble`（默认 `true`，坐标目标禁止携带）；
+  - `tap`/`long_press`：ref 目标支持 `bubble`（默认 `true`）与 `assume_action`（默认 `false`）。仅在有独立证据时假定目标自身支持缺失动作，直接规划并保留安全检查。坐标禁止携带这两个字段；
   - `text`：支持 presence-aware `auto_submit`（默认 `false`）与 `submit_ref`（仅在 `auto_submit=true` 时允许，Schema 通过 `if`/`then` 与 `enum: [true]` 声明该条件，服务端在认领前严格拒绝省略或 `auto_submit=false` 时携带 `submit_ref`；`auto_submit=true` 时省略按 `"enter_key"` 或指定 `^n[1-9][0-9]*$` ≤64 字符；已废除 `press_enter`）；
   - `key`：`key` 为 59 键固定枚举（导航/编辑/光标/剪贴板/`A`–`Z`/`0`–`9`），可选 `modifiers` 数组（`CTRL`/`ALT`/`SHIFT`/`META`，1–4 项、无重复、无 Schema 默认值）；`HOME`/`APP_SWITCH` 仅主屏且不接受修饰键，含 `META` 的组合仅主屏。
   - `double_tap`：动作参数为 `kind` 与 `target:{x,y}`（`O.screen` 像素、非负整数）。同一像素完成两次接触；服务端拒绝节点引用及其他动作专用字段。
@@ -127,7 +127,7 @@ flowchart LR
 
 每条 warning 在 auto_recovery 之后独占一行，固定键序为 `code` → `stage` → `reason` → `expected_len` → `actual_len` → `refs`：
 `warning code=<code> [stage=<stage>] [reason=<reason>] [expected_len=<n> actual_len=<m>] [refs=n1,n2]`
-code 为 `ambiguous_point` / `overlapped_point` / `overlapped_trajectory` / `text_focus_conflict` / `text_readback_mismatch` / `text_readback_unavailable`，最多四条且 code 不重复，每条 refs 最多三个；各 code 的字段约束见 [接口契约 §2](interface.md#2-结果分层与错误)。非法或未知结构整字段退回 `json v1 path="/warnings" value=...`，不半渲染。三模式共享同一 warning 事实，running 不输出，终态首次响应与重放一致。
+code 为 `action_assumed` / `ambiguous_point` / `overlapped_point` / `overlapped_trajectory` / `text_focus_conflict` / `text_readback_mismatch` / `text_readback_unavailable`，最多四条且 code 不重复，每条 refs 最多三个，`action_assumed` 必须仅列原目标；各 code 的字段约束见 [接口契约 §2](interface.md#2-结果分层与错误)。非法或未知结构整字段退回 `json v1 path="/warnings" value=...`，不半渲染。三模式共享同一 warning 事实，running 不输出，终态首次响应与重放一致。
 
 以下示例中，请求和写前提示态原文各有 4 个码点。读回值符合[疑似前缀的全部条件](interface.md#6-post-apiact)，文本模式输出一行警告。
 
@@ -231,7 +231,8 @@ end result
 | 3 | `text_prefix` | 规范 `warning ` 段（整体 `warnings` 通过校验未兜底）中存在 `code=text_readback_mismatch` 且 `reason=suspected_decorated_prefix` | `readback equals pre-write hint plus requested text; prefix may be real; never strip or blindly rewrite; verify visible text on latest O or strict snap before any authorized submit` |
 | 4 | `text_readback` | 规范 `warning ` 段中存在 `code=text_readback_unavailable`，或存在 `code=text_readback_mismatch` 且 `reason != suspected_decorated_prefix` | `write accepted without exact readback confirmation; verify the field on latest O or strict snap before submitting; never rewrite blindly` |
 | 5 | `text_focus_conflict` | 规范 `warning ` 段中存在 `code=text_focus_conflict` | `another editable field also reported focus; verify the intended field on latest O before submitting` |
-| 6 | `touch_warning` | 规范 `warning ` 段中存在 `code` 为 `ambiguous_point`、`overlapped_point` 或 `overlapped_trajectory` | `warning refs belong to the request O, not the new O; verify which control responded on the new O` |
+| 6 | `touch_warning` | 含 `action_assumed`，与其他触摸警告并存也只出这一条提示 | `action assumed; warning refs belong to the request O, not the new O; verify which control responded before retrying` |
+| 6 | `touch_warning` | 不含 `action_assumed` 且规范 `warning ` 段中存在 `code` 为 `ambiguous_point`、`overlapped_point` 或 `overlapped_trajectory` | `warning refs belong to the request O, not the new O; verify which control responded on the new O` |
 | 7 | `queued` | 规范头行含 `state=running` 且含 `phase=queued`（两者均规范拼入头行、未走 `headerFallbacks`） | `still waiting in the read FIFO (6 items, 45s); device capture has not started yet` |
 | 8 | `wait_timeout_met` | 规范 `wait ` 行含 `trigger=timeout` 且含 `condition=met` | `target condition is met on this frame despite timeout (e.g. stability pending); check the tree before repeating` |
 | 9 | `wait_timeout` | 规范 `wait ` 行含 `trigger=timeout` 且 `condition` 不是 `met`（含 `unmet`/`unknown` 及省略 `condition=` 的终帧失败或纯稳定超时） | `wait timed out without cancelling any executed action; read the returned frame or recover a missing observation before waiting again` |

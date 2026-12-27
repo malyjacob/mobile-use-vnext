@@ -149,7 +149,7 @@ func checkActSchemas(tool *sdk.Tool) *checkError {
 		return failure
 	}
 	props, _ := doc["properties"].(map[string]any)
-	names := []string{"reference", "kind", "image", "watch", "wait_for", "target", "container", "from", "to", "duration_ms", "amount", "direction", "key", "modifiers", "text", "bubble", "auto_submit", "submit_ref"}
+	names := []string{"reference", "kind", "image", "watch", "wait_for", "target", "container", "from", "to", "duration_ms", "amount", "direction", "key", "modifiers", "text", "bubble", "assume_action", "auto_submit", "submit_ref"}
 	if doc["type"] != "object" || doc["additionalProperties"] != false || doc["anyOf"] != nil || len(props) != len(names) || !sameStringSet(schemaEnumStrings(doc["required"]), []string{"reference", "kind"}) {
 		return failf("act_schema_invalid")
 	}
@@ -200,6 +200,11 @@ func checkActSchemas(tool *sdk.Tool) *checkError {
 		fields       map[string]any
 		shape, admit bool
 	}{
+		{"tap_assume", map[string]any{"kind": "tap", "target": map[string]any{"ref": "n1"}, "assume_action": true}, true, true},
+		{"long_press_assume", map[string]any{"kind": "long_press", "target": map[string]any{"ref": "n1"}, "assume_action": false}, true, true},
+		{"tap_coords_assume", map[string]any{"kind": "tap", "target": map[string]any{"x": 0, "y": 1}, "assume_action": false}, false, false},
+		{"long_press_coords_assume", map[string]any{"kind": "long_press", "target": map[string]any{"x": 0, "y": 1}, "assume_action": true}, false, false},
+		{"text_assume", map[string]any{"kind": "text", "target": map[string]any{"ref": "n1"}, "text": "x", "assume_action": false}, true, false},
 		{"tap_ref", map[string]any{"kind": "tap", "target": map[string]any{"ref": "n1"}, "bubble": false}, true, true},
 		{"tap_coords_bubble", map[string]any{"kind": "tap", "target": map[string]any{"x": 0, "y": 1}, "bubble": false}, false, false},
 		{"long_press_coords_bubble", map[string]any{"kind": "long_press", "target": map[string]any{"x": 0, "y": 1}, "bubble": true}, false, false},

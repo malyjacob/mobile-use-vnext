@@ -183,6 +183,7 @@ type canonicalResultV4NoteFacts struct {
 	textPrefix        bool
 	textReadback      bool
 	textFocusConflict bool
+	actionAssumed     bool
 	touchWarning      bool
 	hasCanonicalImage bool
 	hasImageSize      bool
@@ -228,6 +229,8 @@ var resultV4NoteKindTexts = map[string]string{
 
 // expectedCanonicalResultV4Notes independently derives the expected tail notes
 // from the canonical facts in the fixed table order and truncates to three.
+const testAssumeNote = "action assumed; warning refs belong to the request O, not the new O; verify which control responded before retrying"
+
 func expectedCanonicalResultV4Notes(facts canonicalResultV4NoteFacts) []resultV4ParsedNote {
 	var notes []resultV4ParsedNote
 	add := func(kind string) {
@@ -248,7 +251,9 @@ func expectedCanonicalResultV4Notes(facts canonicalResultV4NoteFacts) []resultV4
 	if facts.textFocusConflict {
 		add("text_focus_conflict")
 	}
-	if facts.touchWarning {
+	if facts.actionAssumed {
+		notes = append(notes, resultV4ParsedNote{kind: "touch_warning", text: testAssumeNote})
+	} else if facts.touchWarning {
 		add("touch_warning")
 	}
 	if facts.headerState == "running" && facts.headerPhase == "queued" {
@@ -285,7 +290,7 @@ func decodeResultV4NoteLine(line string) (resultV4ParsedNote, int, error) {
 	if err != nil {
 		return resultV4ParsedNote{}, 0, err
 	}
-	if text != resultV4NoteKindTexts[kind] {
+	if text != resultV4NoteKindTexts[kind] && !(kind == "touch_warning" && text == testAssumeNote) {
 		return resultV4ParsedNote{}, 0, fmt.Errorf("note %s text mismatch", kind)
 	}
 	return resultV4ParsedNote{kind: kind, text: text}, rank, nil
@@ -740,6 +745,8 @@ func decodeResultTextV4(t *testing.T, text string) (map[string]any, bool, error)
 				noteFacts.textReadback = true
 			case "text_focus_conflict":
 				noteFacts.textFocusConflict = true
+			case "action_assumed":
+				noteFacts.actionAssumed = true
 			case "ambiguous_point", "overlapped_point", "overlapped_trajectory":
 				noteFacts.touchWarning = true
 			}

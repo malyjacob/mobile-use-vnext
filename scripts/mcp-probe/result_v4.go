@@ -2246,6 +2246,13 @@ func (p *v4Parser) decodeWarning(line string) *checkError {
 	}
 	w := map[string]any{"code": code}
 	switch code {
+	case "action_assumed":
+		value, ok := next("refs")
+		refs, valid := parseRefs(value)
+		if !ok || !valid || len(refs) != 1 {
+			return failf("text_result_warning_invalid")
+		}
+		w["refs"] = refs
 	case "ambiguous_point", "overlapped_point", "overlapped_trajectory":
 		if refs, ok := next("refs"); ok {
 			parsed, valid := parseRefs(refs)
@@ -2349,6 +2356,8 @@ func (p *v4Parser) decodeWarning(line string) *checkError {
 		p.noteFacts.textFocusConflict = true
 	case "ambiguous_point", "overlapped_point", "overlapped_trajectory":
 		p.noteFacts.touchWarning = true
+	case "action_assumed":
+		p.noteFacts.actionAssumed = true
 	}
 	return nil
 }
@@ -2376,6 +2385,7 @@ type canonicalNoteFacts struct {
 	textPrefix        bool
 	textReadback      bool
 	textFocusConflict bool
+	actionAssumed     bool
 	touchWarning      bool
 	hasCanonicalImage bool
 	hasImageSize      bool
@@ -2406,6 +2416,8 @@ var resultV4NoteRanks = map[string]int{
 	"wait_timeout_met":    8,
 	"wait_timeout":        9,
 }
+
+const assumedTouchNote = "action assumed; warning refs belong to the request O, not the new O; verify which control responded before retrying"
 
 var resultV4NoteTexts = map[string]string{
 	"crop_map":            "map image pixel (x,y) to screen: (floor(l+(x+0.5)*(r-l)/W), floor(t+(y+0.5)*(b-t)/H)); do not rotate; input needs a ready O",
@@ -2441,7 +2453,9 @@ func expectedResultV4Notes(facts canonicalNoteFacts) []noteItem {
 	if facts.textFocusConflict {
 		add("text_focus_conflict")
 	}
-	if facts.touchWarning {
+	if facts.actionAssumed {
+		notes = append(notes, noteItem{kind: "touch_warning", text: assumedTouchNote})
+	} else if facts.touchWarning {
 		add("touch_warning")
 	}
 	if facts.headerState == "running" && facts.headerPhase == "queued" {
@@ -2497,7 +2511,11 @@ func (p *v4Parser) decodeNoteLine(line string) *checkError {
 		return failure
 	}
 	text, ok := decoded.(string)
-	if !ok || text != resultV4NoteTexts[kind] {
+	expected := resultV4NoteTexts[kind]
+	if kind == "touch_warning" && p.noteFacts.actionAssumed {
+		expected = assumedTouchNote
+	}
+	if !ok || text != expected {
 		return failf("text_result_note_text_invalid")
 	}
 	if len(p.parsedNotes) >= 3 {

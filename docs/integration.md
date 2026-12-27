@@ -40,7 +40,7 @@ adb forward tcp:18881 tcp:18880
 adb forward tcp:18883 tcp:18882
 ```
 
-- **认证头**：两个入口均使用 `Authorization: Bearer <接入密钥>`；裸 HTTP 工具请求还必须携带 `X-Mobile-Use-Contract: 74`。
+- **认证头**：两个入口均使用 `Authorization: Bearer <接入密钥>`；裸 HTTP 工具请求还必须携带 `X-Mobile-Use-Contract: 75`。
 - **密钥轮换**：轮换后旧密钥立即失效，须从控制 App 复制新密钥并重新配置所有调用方，详见 [手机侧运维](phone-operations.md#6-凭据与轮换)。
 - **回环隔离**：服务仅监听 `127.0.0.1`，请保持宿主配置私有，不要将端口或凭据暴露到局域网或公网。
 
@@ -79,7 +79,7 @@ adb forward tcp:18883 tcp:18882
 MCP 服务在 `server/discover` 与兼容 `initialize` 响应中发布同一份英文 Server Instructions。将其与 `tools/list` 返回的 14 个工具描述和输入 Schema 一起提供给 Agent，即可获得会话、等待、按需取图、用户协作、窗口保护与恢复指引。工具目录指纹覆盖工具数量、顺序、名称、描述与输入 Schema。核对 Server Instructions 中的 `updates`、`children`、`refs`、`rest` 差分读法与整屏 JPEG 缩放回投 `O.screen`、勿重复旋转原则；Instructions 不含 `snap` JSON 示例，局部 `crop` 精确换算公式由 `result v4` 尾段 `note crop_map` 按需交付。指纹不覆盖 Server Instructions 和只读注解。即使共同契约号相同，覆盖安装后也须刷新发现内容。
 
 - 宿主应保留嵌套 Schema。`inspect`、`wait_for` 与 `act.wait_for` 共用 `target` 和 `state`，保留 `if`/`then` 等组合规则。仅在有文字时使用 `target.match`，仅在有目标时使用 `state` 和 `wait_for.until`。`act` 在根对象用 `kind` 指定一个动作，按动作填写同级参数，服务端拒绝跨动作字段。`tap`/`long_press` 的 `target`、`text` 的 `target` 与 `scroll` 的 `container` 为单层封闭对象 `{ref?, x?, y?}`（`minProperties:1`、`additionalProperties:false`），Schema 层不内嵌 `anyOf`；混传 `ref` 与坐标或未给全 `{x,y}` 由服务端严格解码拒绝。`double_tap`/`pinch` 的 `target` 与 `swipe` 的 `from`/`to` 为纯坐标 `{x,y}`。`image`、`watch` 与 `wait_for` 都与 `kind` 同级。嵌套 `wait_for` 允许省略 `timeout_s`，独立工具必须填写。`app` 保留九个扁平根属性与扁平 `target`，仅 `properties.query` 使用属性级 `anyOf`（标量字符串或字符串数组），按工具描述选择对应签名。细节见 [MCP 工具契约](mcp.md)。
-- `snap.properties.region.anyOf` 的两支分别为分带字符串和四整数矩形。检查宿主投影后两支是否可见，并保留字段说明中的长度、半开边界及引用限制。部分宿主转换工具参数时会忽略 `minProperties`、`not`、`if`/`then`、`minItems`、`maxItems` 或 `uniqueItems` 等约束（全目录统一采用单标量 `type` 与 `enum`，不使用数组型 `type` 或 `const`）；`ToolParams` 类投影也会剥离上述选择器与 `target` 的 `minProperties` 及分支 `not`/`if`/`then`，字段旁 `description` 保留 `{ref}`/`{x,y}` 写法、`never mix`、`bubble` 仅限 ref 等提示。如宿主只展示类型，请同时提供每个工具的完整描述，检查模型实际收到的动作分支和参数。服务端仍严格校验请求。
+- `snap.properties.region.anyOf` 的两支分别为分带字符串和四整数矩形。检查宿主投影后两支是否可见，并保留字段说明中的长度、半开边界及引用限制。部分宿主转换工具参数时会忽略 `minProperties`、`not`、`if`/`then`、`minItems`、`maxItems` 或 `uniqueItems` 等约束（全目录统一采用单标量 `type` 与 `enum`，不使用数组型 `type` 或 `const`）；`ToolParams` 类投影也会剥离上述选择器与 `target` 的 `minProperties` 及分支 `not`/`if`/`then`，字段旁 `description` 保留 `{ref}`/`{x,y}` 写法、`never mix`、`bubble` 与 `assume_action` 仅限 ref 等提示。如宿主只展示类型，请同时提供每个工具的完整描述，检查模型实际收到的动作分支和参数。服务端仍严格校验请求。
 - 支持 Agent Skill 的宿主可将 [英文 Skill](../skills/mobile-use/SKILL.md) 安装为 `mobile-use`：单文件手册（UTF-8 LF 不超过 `6,000` 字节）包含首屏 8 类高频故障恢复表、5 组高危跨工具反例与合法 JSON 示例。未加载 Skill 时，三层 MCP 发现内容也提供调用与恢复规则。刷新工具目录时需单独更新本地 Skill 副本。加载策略由宿主决定。对照方法见 [E2E 基准评测](benchmark.md)。
 
 切换共同契约时清除旧协议基线，重新取得 full。文本和结构化结果都按 `base` 的完整 O 独立重建当前树。保留仍可能被引用的同契约原始 full，缺失时用有效引用请求 `observe(full=true)`。
@@ -173,7 +173,7 @@ MCP 适配器提供三种结果表示模式，三者基于同一结果和图片�
 
 ```text
 Authorization: Bearer <接入密钥>
-X-Mobile-Use-Contract: 74
+X-Mobile-Use-Contract: 75
 Content-Type: application/json; charset=utf-8
 ```
 
@@ -181,7 +181,7 @@ Content-Type: application/json; charset=utf-8
 $accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
     Authorization           = "Bearer $accessToken"
-    'X-Mobile-Use-Contract' = '74'
+    'X-Mobile-Use-Contract' = '75'
 }
 Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
   -Headers $headers -ContentType 'application/json' -Body '{}'
@@ -247,7 +247,8 @@ Invoke-RestMethod http://127.0.0.1:18881/api/status -Method Post `
 
 1. **ref `tap` / `long_press`（默认 `bubble=true`）**：
    - 直接目标按[四级梯队](interface.md#同窗重叠四级梯队)规划，各级归属检查复用同级豁免集合。L1/L2 内使用子树候选、2D 残余安全区与被动多命中定位；允许的同视口子容器委托仍保留独立身份检查，直接目标 L3 按局部重叠评分选点。
-   - 目标自身无 `tap`/`long_press`/`text` 且 `bubble=true` 时，先在视觉区尝试最近交互祖先提升（遇竞争控件止漂），不可行再吸附唯一局部共位控件 `bubble_colocated`（优先内层共位）；目标可交互但缺本次动作且 `bubble=true` 时只向下委托唯一同视口子容器、绝不向祖先冒泡。坐标目标不传 `bubble`。
+   - 优先使用已有动作和正常冒泡。仅当截图或上下文独立表明目标自身响应此手势时才用 `{"reference":"O1","kind":"tap","target":{"ref":"n42"},"assume_action":true}`。目标缺动作时直接规划，保留安全检查和正常直接路径委托。拒绝本身或文案匹配不足以开启。看到 `action_assumed` 后核验响应对象和业务效果，不盲目重试。
+   - 未开启假定时，目标自身无 `tap`/`long_press`/`text` 且 `bubble=true` 时，先在视觉区尝试最近交互祖先提升（遇竞争控件止漂），不可行再吸附唯一局部共位控件 `bubble_colocated`（优先内层共位）；目标可交互但缺本次动作且 `bubble=true` 时只向下委托唯一同视口子容器、绝不向祖先冒泡。坐标目标不传 `bubble` 或 `assume_action`。
 2. **`scroll` 容器解析、二维起点规划与遮罩过滤**：
    - `container.ref` 支持同视口滚动栈直传；原容器 L3 可行时不提前委托，轴向不兼容时先沿父链回退兼容外层滚动祖先，均败后尝试唯一轴向兼容内层滚动容器（同视口/非同视口均可，无面积门槛），均无解则返回首个兼容祖先规划错误或 `422 unsupported_node_action`（`reason=axis_mismatch`）；同轴原目标无可用起点时的内层兜底仍不接受同视口子容器。被外部硬层整体覆盖的目标或兼容祖先截断本分支回退。
    - 非滚动包装壳仅在“无滚动祖先，或至少一个有几何的有效滚动祖先仅因轴失配被跳过且无兼容祖先进入规划”且无首层 `ancestor_invalid` 时，下探覆盖主体（≥50%）的唯一内层滚动容器；缺 `swipe` 的未禁用 `role=scroll` 节点（含非滚动目标的最近滚动祖先）向兼容祖先提升（`ancestor_invalid` 首层停步仅适用于该祖先提升路径，不适用于有效滚动目标的轴失配回退）。
@@ -494,7 +495,7 @@ $act.act_watch.capture_to_observation_ms       # 采样结束到最终树确定
 $accessToken = Read-Host "接入密钥" -MaskInput
 $headers = @{
     Authorization           = "Bearer $accessToken"
-    'X-Mobile-Use-Contract' = '74'
+    'X-Mobile-Use-Contract' = '75'
 }
 $start = Invoke-RestMethod http://127.0.0.1:18881/api/start -Method Post `
   -Headers $headers -ContentType 'application/json' -Body '{}'

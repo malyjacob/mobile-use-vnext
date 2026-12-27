@@ -1629,6 +1629,10 @@ func (e *Engine) revalidateCoextensiveChildFrame(ctx context.Context,
 			explicitlyDisabledPublic(freshParent) || !isTouchInteractive(freshParent) {
 			return nil, tapTargetChangedReason(targetChangedReasonCapabilityChanged)
 		}
+	} else if plan.actionAssumed {
+		if !plan.acceptsTarget(freshParent, action) {
+			return nil, tapTargetChangedReason(targetChangedReasonCapabilityChanged)
+		}
 	} else if apiErr := framePublicTargetError(freshParent, action, false, opts); apiErr != nil {
 		return nil, apiErr
 	}
@@ -2051,7 +2055,11 @@ func (e *Engine) revalidateTapTargetFrameWith(ctx context.Context,
 		return nil, stoppedActRevalidation()
 	}
 	targetPublic := view.byRaw[targetIndex]
-	if apiErr := framePublicTargetError(targetPublic,
+	if plan.actionAssumed {
+		if !plan.acceptsTarget(targetPublic, protocol.Action(plan.action)) {
+			return nil, tapTargetChangedReason(targetChangedReasonCapabilityChanged)
+		}
+	} else if apiErr := framePublicTargetError(targetPublic,
 		protocol.Action(plan.action), true, opts); apiErr != nil {
 		return nil, apiErr
 	}

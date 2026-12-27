@@ -92,7 +92,7 @@ func TestActWaitHTTPBeforeClaim(t *testing.T) {
 			t.Fatal("global server write timeout changed")
 		}
 		for _, tail := range []string{
-			`"operation":{"type":"key","key":"BACK"}}`, `"type":"key"}`, `"auto_submit":false}`,
+			`"operation":{"type":"key","key":"BACK"}}`, `"type":"key"}`, `"auto_submit":false}`, `"assume_action":false}`,
 			`"wait_for":null}`, `"wait_for":{},"watch":{}}`, `"wait_for":{"stable":true,"timeout_s":1}}`,
 			`"wait_for":{"target":{"match":"regex","text":"("}}}`, `"wait_for":{}}` + strings.Repeat(" ", 64<<10),
 		} {
